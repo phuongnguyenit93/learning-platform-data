@@ -1,65 +1,65 @@
-# Phân quyền theo vai trò cho người xem, người chạy và người quản trị
+# Role-Based Access Control for Viewers, Operators, and Administrators
 
-Một tổ chức có thể dùng cùng hệ thống AWX hoặc Automation Controller để quản lý hàng trăm máy Linux, Windows, thiết bị mạng và dịch vụ đám mây. Tuy nhiên, người cần **xem kết quả công việc** không nhất thiết được phép **chạy playbook**, còn người có quyền **chạy một công việc đã kiểm chứng** không nhất thiết được phép **sửa playbook, đổi inventory hoặc xem credential**. Nếu tất cả nhân sự đều được cấp quyền quản trị, lỗi cấu hình hoặc tài khoản bị chiếm quyền có thể gây tác động tới toàn bộ hạ tầng.
+An organization can use a single AWX or Automation Controller instance to manage hundreds of Linux hosts, Windows servers, network devices, and cloud services. However, someone who needs to **view job outcomes** does not necessarily need permission to **run playbooks**, and someone authorized to **run a verified job** does not necessarily need permission to **edit playbooks, change inventories, or view credentials**. If all staff receive administrative rights, misconfigurations or compromised accounts can impact the entire infrastructure.
 
-**Role-Based Access Control (RBAC)** giúp xác định **ai có thể làm hành động gì trên tài nguyên nào**. Bài học thuộc chương **AWX và Controller** trong lộ trình tự động hóa cấu hình hạ tầng bằng Ansible: inventory, kết nối, playbook, module, biến Jinja2, roles/collections, Ansible Vault và kiểm tra thay đổi trước khi chạy. Trọng tâm ở đây là thiết kế quyền **người xem – người chạy – người quản trị**, kết hợp nguyên tắc **đặc quyền tối thiểu** (*least privilege*) với cách tổ chức vận hành nhiều máy nhất quán.
+**Role-Based Access Control (RBAC)** defines **who can perform which actions on which resources**. This lesson belongs to the **AWX and Controller** chapter of the Ansible infrastructure configuration automation track: inventories, connections, playbooks, modules, Jinja2 variables, roles/collections, Ansible Vault, and pre-run change verification. The focus here is designing **viewer – operator – administrator** permissions, combining **least privilege** with consistent multi-host operations.
 
-> **Lưu ý phạm vi:** AWX là dự án nguồn mở upstream; Automation Controller là thành phần điều phối thuộc Red Hat Ansible Automation Platform (AAP). Tên role, màn hình cấu hình, cơ chế phân quyền cấp nền tảng và đường dẫn API có thể khác theo phiên bản. Bài sử dụng các khái niệm và chính sách RBAC ở mức có thể áp dụng chung; khi cấu hình thực tế, phải đối chiếu tài liệu và danh sách quyền khả dụng của **đúng bản AWX/AAP đang dùng**.
+> **Scope note:** AWX is the open-source upstream project; Automation Controller is the orchestration component of Red Hat Ansible Automation Platform (AAP). Role names, configuration screens, platform-level authorization mechanisms, and API paths can vary by version. This lesson uses RBAC concepts and policies that apply generally; when configuring a live system, cross-check the documentation and available permissions of **the exact AWX/AAP version in use**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **authentication** (xác thực danh tính) và **authorization** (cho phép hành động) trong AWX/Automation Controller.
-- Giải thích các khái niệm **User, Team, Organization, Resource, Role, Role Assignment** và cách quyền được cấp trên từng tài nguyên.
-- Xây ma trận quyền cho người **xem kết quả**, người **chạy Job Template**, người **quản trị phạm vi** và người **quản trị toàn hệ thống**.
-- Giới hạn quyền đối với Project, Inventory, Credentials, Execution Environments, Job Templates, Workflow Templates, Schedules và API tokens.
-- Phát hiện đường **leo thang đặc quyền gián tiếp**, ví dụ một người có thể sửa mã playbook rồi chạy nó bằng credential có quyền cao.
-- Thiết kế kiểm tra tích cực/tiêu cực để chứng minh quyền được cấp **đúng và không vượt phạm vi**, kể cả khi chạy qua CI/CD.
-- Lập quy trình onboarding, review định kỳ, offboarding và xử lý sự cố liên quan quyền truy cập.
+- Distinguish **authentication** (verifying identity) from **authorization** (permitting actions) in AWX/Automation Controller.
+- Explain **User, Team, Organization, Resource, Role, and Role Assignment** and how permissions are granted on each resource.
+- Build a permission matrix for **job viewers**, **Job Template runners**, **scoped resource administrators**, and **system administrators**.
+- Constrain permissions on Projects, Inventories, Credentials, Execution Environments, Job Templates, Workflow Templates, Schedules, and API tokens.
+- Spot **indirect privilege escalation paths**, such as a user able to edit playbook code and then run it with a privileged credential.
+- Design positive and negative tests proving granted permissions are **accurate and stay within scope**, including via CI/CD.
+- Establish processes for onboarding, periodic reviews, offboarding, and troubleshooting access issues.
 
-## 2. RBAC trả lời ba câu hỏi
+## 2. RBAC answers three questions
 
-RBAC không chỉ là lựa chọn một nhãn «Viewer» hoặc «Admin». Mọi quyền cần làm rõ:
+RBAC is more than picking a label like "Viewer" or "Admin." Every permission must clarify:
 
-1. **Ai?** Một user, team, service account hoặc danh tính đến từ hệ thống SSO.
-2. **Được làm gì?** Xem, chạy, sử dụng, tạo, sửa, xóa, quản quyền, xem lịch sử, phê duyệt hay lên lịch.
-3. **Trên đối tượng nào?** Một Project, Inventory, Credential, Job Template, Workflow, Organization hoặc tài nguyên cụ thể khác.
+1. **Who?** A user, team, service account, or identity coming from SSO.
+2. **What can they do?** View, run, use, create, edit, delete, manage permissions, inspect history, approve, or schedule.
+3. **On which object?** A specific Project, Inventory, Credential, Job Template, Workflow, Organization, or other resource.
 
-Ví dụ một chính sách:
+Example policy:
 
 ~~~text
 Principal : Team "web-operators"
 Action    : Execute/Launch
 Resource  : Job Template "Restart Web - Staging"
-Scope     : Chỉ môi trường staging
-Result    : Được chạy template đã được duyệt
-            Không được sửa Project/Inventory/Credential
+Scope     : Staging environment only
+Result    : Permitted to run approved template
+            Denied editing Project/Inventory/Credential
 ~~~
 
-Trong hệ thống thật, quyền được cấp qua các role/role assignment mà phiên bản sản phẩm hỗ trợ, thay vì khai báo trực tiếp một bản ghi YAML như trên. Đây là **mô hình chính sách để phân tích**, không phải cú pháp có thể import vào AWX/Controller.
+In a real system, permissions are granted through the roles/role assignments supported by your product version, rather than importing a YAML block like the one above. This is a **policy model for analysis**, not valid AWX/Controller import syntax.
 
-### 2.1. Authentication khác authorization
+### 2.1. Authentication differs from authorization
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Authentication** | Người hoặc hệ thống gọi API là ai? | Đăng nhập local, LDAP, SAML/OIDC hoặc token |
-| **Authorization** | Danh tính đó được phép thực hiện hành động này không? | User chỉ có quyền đọc Job, không có quyền Execute Job Template |
-| **Execution privilege** | Playbook thực thi trên máy đích với quyền gì? | Machine Credential, SSH user, WinRM account, `become` |
-| **Change approval** | Thay đổi này đã qua kiểm duyệt nghiệp vụ/vận hành chưa? | Git review, workflow approval, change window |
+| **Authentication** | Who is the human or API caller? | Local login, LDAP, SAML/OIDC, or token |
+| **Authorization** | Is that identity allowed to perform this action? | User has Job Read permission only, not Job Template Execute |
+| **Execution privilege** | With what host privileges does the playbook execute? | Machine Credential, SSH user, WinRM account, `become` |
+| **Change approval** | Has this change passed business/ops review? | Git review, workflow approval, change window |
 
-**Không đánh đồng bốn lớp.** Đăng nhập thành công không có nghĩa được chạy job. Quyền Execute ở Controller cũng không đồng nghĩa user được xem mật khẩu SSH; nhưng một job được phép chạy có thể thực hiện các thao tác theo **credential và mã playbook** của job đó. Một workflow có nút approval vẫn cần chính sách bảo đảm người có quyền approve khác người không được tự ý phê duyệt thay đổi của mình.
+**Do not conflate these four layers.** Successful login does not imply permission to run jobs. Execute rights in Controller do not mean the user can read the SSH password; yet an authorized job executes actions using **the job's credential and playbook code**. A workflow with an approval node still needs policy ensuring approvers cannot rubber-stamp their own changes.
 
-## 3. Những đối tượng cấu thành RBAC
+## 3. Building blocks of RBAC
 
-### 3.1. User, Team và Organization
+### 3.1. User, Team, and Organization
 
-- **User:** một danh tính người dùng được xác thực. Tùy phiên bản và cách tích hợp, có thể đến từ identity provider hoặc được quản trị trong hệ thống.
-- **Team:** nhóm người dùng có nhiệm vụ chung. Cấp quyền cho team giúp giảm thao tác cấp quyền cho từng cá nhân và đơn giản hóa offboarding.
-- **Organization:** phạm vi quản trị tập hợp tài nguyên và nhóm người của một đơn vị. Nó giúp phân chia quyền, nhưng không nên mặc định là ranh giới cách ly tuyệt đối cho mọi dữ liệu hoặc execution node.
-- **Service account / API identity:** danh tính được sử dụng bởi CI/CD hoặc automation khác; cần owner, mục đích, quyền hạn, cách bảo vệ và vòng đời token rõ ràng.
+- **User:** an authenticated user identity. Depending on version and integration, it may come from an identity provider or be managed internally.
+- **Team:** a group of users sharing responsibilities. Assigning permissions to teams cuts down per-user grants and simplifies offboarding.
+- **Organization:** administrative scope grouping a unit's resources and teams. It helps separate privileges, yet should not be treated by default as an absolute isolation boundary for all data or execution nodes.
+- **Service account / API identity:** an identity used by CI/CD or other automation; requires a clear owner, purpose, scope, secret storage, and token lifecycle.
 
-Ví dụ:
+Example:
 
 ~~~text
 Organization: Platform Operations
@@ -76,93 +76,93 @@ Organization: Network Operations
     network-resource-admins
 ~~~
 
-Tên trên chỉ là cách tổ chức minh họa. Chính sách cần xác định người thuộc team nào và tài nguyên thuộc phạm vi nào, không cấp quyền quản trị toàn hệ thống chỉ vì một người là trưởng nhóm kỹ thuật.
+These names are illustrative. Policy must define who belongs to which team and which resources belong to which scope, never granting system-wide admin merely because someone is a technical lead.
 
-### 3.2. Resource và Role Assignment
+### 3.2. Resource and Role Assignment
 
-Tài nguyên trong AWX/Controller có thể gồm:
+Resources in AWX/Controller can include:
 
-| Tài nguyên | Chức năng | Rủi ro khi cấp quyền quá rộng |
+| Resource | Function | Risk when over-provisioned |
 | --- | --- | --- |
-| **Project** | Liên kết và đồng bộ mã playbook/role từ SCM | Cho chạy mã chưa review hoặc đổi repository/revision |
-| **Inventory** | Xác định host, group, biến, nguồn động | Chạy nhầm production hoặc sửa biến đích |
-| **Credential** | Cấp quyền xác thực đến máy, API, Vault | Mượn quyền mạnh để tác động tài nguyên đích |
-| **Execution Environment** | Cung cấp runtime/collections/dependencies | Chạy image không tin cậy hoặc khác phiên bản |
-| **Job Template** | Định nghĩa playbook và đầu vào của một job | Chạy task nhạy cảm hoặc thay đổi limit/extra vars |
-| **Workflow Job Template** | Ghép nhiều job, điều kiện và approval | Bỏ qua gate kiểm thử hoặc gọi job ngoài phạm vi |
-| **Schedule** | Tự động launch theo thời điểm | Chạy ngoài change window hoặc tiếp tục sau thu hồi quyền người tạo |
-| **Notification** | Gửi sự kiện/kết quả đến hệ thống khác | Lộ metadata và log tới kênh ngoài ý muốn |
-| **Organization/Team** | Quản trị nhóm người và tài nguyên | Lan truyền quyền lớn tới nhiều đối tượng |
+| **Project** | Links and syncs playbook/role code from SCM | Running unreviewed code or swapping repositories/revisions |
+| **Inventory** | Defines hosts, groups, variables, dynamic sources | Hitting production by mistake or altering target variables |
+| **Credential** | Supplies auth to machines, APIs, Vault | Leveraging strong privileges to affect target systems |
+| **Execution Environment** | Supplies runtime/collections/dependencies | Running untrusted images or mismatched versions |
+| **Job Template** | Defines playbook and inputs for a job | Running sensitive tasks or altering limits/extra vars |
+| **Workflow Job Template** | Chains jobs, conditions, and approvals | Bypassing test gates or invoking out-of-scope jobs |
+| **Schedule** | Auto-launches at scheduled times | Running outside change windows or continuing after creator offboarding |
+| **Notification** | Sends events/results to external systems | Leaking metadata and logs to unintended channels |
+| **Organization / Team** | Governs user groups and resources | Propagating broad privileges to many objects |
 
-Một role thường được gán **cho một principal trên một resource** hoặc ở một scope nhất định. Các role và permission action thực tế có thể khác giữa AWX, Automation Controller và các bản AAP mới với nền tảng danh tính/gateway tập trung. Không suy luận rằng tên role giống nhau luôn có mọi quyền giống hệt nhau.
+A role is generally assigned **to a principal on a resource** or within a defined scope. Exact role names and permission actions can vary across AWX, Automation Controller, and newer AAP versions with centralized identity/gateways. Never assume identically named roles carry identical permissions everywhere.
 
-## 4. Ba nhóm người vận hành và phạm vi quyền
+## 4. Three operator personas and their scopes
 
-### 4.1. Người xem (*Viewer / Read-only*)
+### 4.1. Viewer (*Read-only*)
 
-Nhu cầu chính: theo dõi job nào đã chạy, kết quả `successful`/`failed`, số host thay đổi, thời điểm, người khởi chạy và những bằng chứng được phép hiển thị.
+Primary need: track which jobs ran, `successful`/`failed` results, changed host counts, timestamps, launchers, and permitted evidence.
 
-**Nên có:** quyền đọc đúng các Job Template, Jobs, Inventories hoặc Project cần theo dõi; truy cập dashboard/log đã được bảo vệ theo vai trò và chính sách.
+**Should have:** read permission on the specific Job Templates, Jobs, Inventories, or Projects being monitored; access to dashboards/logs protected per role and policy.
 
-**Không nên có:** quyền Execute nếu không cần; sửa biến/inventory/SCM, quản credential, chỉnh workflow hoặc cấp quyền cho người khác.
+**Should not have:** Execute permission unless required; editing variables/inventories/SCM, managing credentials, altering workflows, or granting permissions to others.
 
-**Lưu ý:** quyền đọc lịch sử hoặc output **có thể tiết lộ dữ liệu nhạy cảm** nếu playbook ghi plaintext, `debug` in secret, output có token hoặc kết quả chứa hostname/địa chỉ nội bộ. Vì vậy không thể mặc định `Read` là quyền hoàn toàn vô hại.
+**Note:** reading job history or output **can still expose sensitive data** if playbooks write plaintext, `debug` prints secrets, output leaks tokens, or logs contain internal hostnames/IPs. Therefore, never assume `Read` is completely risk-free.
 
-### 4.2. Người chạy (*Operator / Execute*)
+### 4.2. Operator (*Execute*)
 
-Nhu cầu chính: khởi chạy một hoặc một số **Job Template đã được quản trị viên chuẩn hóa**, theo đúng inventory, credential và EE mà tổ chức cho phép.
+Primary need: launch one or more **administrator-standardized Job Templates** using the organization's approved inventories, credentials, and EEs.
 
-**Nên có:** quyền Execute/Launch trên template cụ thể; quyền xem trạng thái job do chính sách yêu cầu; quyền chọn giới hạn host hoặc survey **chỉ khi đã được thẩm định**.
+**Should have:** Execute/Launch on specific templates; job status visibility per policy; host limits or survey selection **only when vetted**.
 
-**Không nên có:** quyền sửa Project/SCM, thay Machine Credential, chọn inventory production khác, thay EE hoặc sửa nội dung playbook mà không qua review.
+**Should not have:** editing Projects/SCM, swapping Machine Credentials, picking other production inventories, changing EEs, or altering playbook content without review.
 
-**Lưu ý:** quyền Execute là quyền **kích hoạt khả năng của job**, chứ không chỉ quyền bấm một nút. Nếu job chứa tác vụ xóa dữ liệu hoặc dùng credential có quyền domain admin, người Execute có thể gây tác động tương ứng dù không biết mật khẩu. Bởi vậy phải kết hợp RBAC với **giới hạn quyền của credential trên máy đích** và review logic playbook.
+**Note:** Execute permission means **triggering the job's capabilities**, not just clicking a button. If a job deletes data or uses a domain-admin credential, an Execute user can trigger that impact without knowing the password. Thus combine RBAC with **least-privilege target credentials** and playbook logic reviews.
 
-### 4.3. Người quản trị (*Resource / Organization Administrator*)
+### 4.3. Resource / Organization Administrator
 
-Nhu cầu chính: tạo và bảo trì Project, Inventory, Job Template, workflow, lịch, quyền cho team và cấu hình liên quan trong **phạm vi được giao**.
+Primary need: create and maintain Projects, Inventories, Job Templates, workflows, schedules, team access, and related settings within **the assigned scope**.
 
-**Nên có:** quyền quản lý cụ thể trên các resource thuộc tổ chức/dịch vụ mình phụ trách, kèm trách nhiệm review và audit.
+**Should have:** explicit management rights over resources belonging to the services/organization they own, accompanied by review and audit duties.
 
-**Không nên mặc nhiên có:** quyền quản trị mọi Organization hoặc platform, quản mọi credential, sửa tất cả nền tảng xác thực hay vô hiệu hóa kiểm soát production.
+**Should not have by default:** rights to administer every Organization or platform, manage all credentials, alter global auth backends, or disable production controls.
 
-**Lưu ý:** cần phân biệt **Admin của tài nguyên**, **Admin cấp Organization** và **System/Platform Administrator**. Phạm vi và cách kế thừa quyền phụ thuộc phiên bản, không thể thay thế nhau.
+**Note:** distinguish **Resource Admin**, **Organization Admin**, and **System/Platform Administrator**. Their scopes and inheritance rules differ by version and are not interchangeable.
 
-### 4.4. Quản trị viên nền tảng (*System/Platform Administrator*)
+### 4.4. Platform Administrator (*System/Platform Administrator*)
 
-Quyền rộng nhất thường liên quan cấu hình toàn hệ thống, chính sách xác thực, người dùng/role assignment ở cấp nền tảng, kết nối, cài đặt và các tài nguyên khác. Chỉ nên cấp cho số lượng nhỏ tài khoản vận hành có kiểm soát, bảo vệ bằng MFA/SSO, cơ chế break-glass và audit thích hợp.
+The broadest scope generally covers system-wide settings, auth policies, platform-level user/role assignments, connections, installations, and global resources. Grant only to a small set of controlled operational accounts protected by MFA/SSO, break-glass procedures, and proper auditing.
 
-Không dùng tài khoản platform admin làm credential cho mọi pipeline và không coi việc «cần chạy một template» là lý do cấp quyền system admin.
+Never use a platform admin account as the credential for routine pipelines, and never treat "needs to run one template" as a reason to grant system admin.
 
-## 5. Ma trận quyền tham khảo
+## 5. Reference permission matrix
 
-Đây là **ma trận chính sách mong muốn**, không phải tên các role built-in được bảo đảm giống nhau ở mọi bản AWX/AAP.
+This is a **desired policy matrix**, not guaranteed built-in role names across every AWX/AAP release.
 
-| Hành động | Viewer | Operator staging | Production operator | Resource admin | Platform admin |
+| Action | Viewer | Staging operator | Production operator | Resource admin | Platform admin |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| Xem job/log được cho phép | Có | Có | Có | Có | Có theo phạm vi |
-| Launch template kiểm tra staging | Không | Có | Theo nhu cầu | Có nếu được giao | Theo chính sách |
-| Launch template thay đổi production | Không | Không | Có, sau gate | Chỉ khi được giao | Chỉ khi có quy trình |
-| Đổi inventory/limit ngoài phạm vi | Không | Không | Không | Chỉ phạm vi quản lý | Có nhưng phải audit |
-| Sửa playbook trong Git | Không theo RBAC Controller | Không theo RBAC Controller | Không theo RBAC Controller | Theo quyền Git riêng | Theo quyền Git riêng |
-| Sửa Project/Job Template | Không | Không | Không | Có theo phạm vi | Có theo nhiệm vụ |
-| Cấp/sửa credential | Không | Không | Không | Chỉ đối tượng được giao | Có theo chính sách |
-| Gán quyền cho team | Không | Không | Không | Theo scope được phép | Có ở scope nền tảng |
-| Thay cấu hình danh tính toàn hệ thống | Không | Không | Không | Thường không | Có |
+| View permitted jobs/logs | Yes | Yes | Yes | Yes | Scoped yes |
+| Launch staging verification template | No | Yes | As needed | If delegated | Per policy |
+| Launch production change template | No | No | Yes, after gate | Only if delegated | Only via procedure |
+| Change inventory/limit out of scope | No | No | No | Only within managed scope | Yes, audited |
+| Edit playbooks in Git | Not via Controller RBAC | Not via Controller RBAC | Not via Controller RBAC | Per separate Git permissions | Per separate Git permissions |
+| Edit Project / Job Template | No | No | No | Yes within scope | Per duties |
+| Grant / edit credentials | No | No | No | Only assigned objects | Per policy |
+| Assign team permissions | No | No | No | Within permitted scope | Platform scope |
+| Change global identity settings | No | No | No | Usually no | Yes |
 
-**Hai điểm không được bỏ qua:**
+**Two critical points not to miss:**
 
-1. Hàng «Sửa playbook trong Git» **không được AWX/Controller RBAC kiểm soát một mình**. Git repository có cơ chế phân quyền và review riêng. Nếu người chỉ có Execute vẫn sửa được branch mà Project tự sync, họ có thể thay mã thực thi.
-2. Quyền xem/log và quyền dùng credential có thể đến từ **nhiều role, team và assignment kế thừa**. Phải đánh giá **quyền hiệu lực** sau khi cộng mọi nguồn cấp, không chỉ kiểm tra một role trực tiếp.
+1. The row "Edit playbooks in Git" **is not controlled by AWX/Controller RBAC alone**. Git repositories enforce their own access and review controls. If someone holding only Execute can push to a branch auto-synced by a Project, they can alter the executed code.
+2. Log visibility and credential usage can derive from **multiple inherited roles, teams, and assignments**. Always evaluate **effective permissions** across all grants rather than checking a single direct role.
 
-## 6. Thiết kế tách biệt staging và production
+## 6. Designing staging vs. production separation
 
-Một chính sách thực tiễn là phân biệt hai loại ranh giới:
+A practical policy separates two boundaries:
 
-- **Ranh giới môi trường:** staging khác production về host, secret, nhóm triển khai và gate.
-- **Ranh giới chức năng:** người xem, người chạy job đã duyệt và người cấu hình job là những vai trò khác nhau.
+- **Environment boundary:** staging differs from production in hosts, secrets, deploy groups, and gates.
+- **Functional boundary:** viewing jobs, running approved jobs, and configuring jobs are distinct roles.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
                  SSO / Identity Provider
@@ -176,7 +176,7 @@ Sơ đồ khái niệm:
       Viewers       Staging Operators   Production Operators
           |                |                 |
           |           Execute only      Execute only,
-          |           staging jobs      sau approval
+          |           staging jobs      after approval
           |                |                 |
           v                v                 v
       Read Jobs       Staging Templates  Production Templates
@@ -191,35 +191,35 @@ Sơ đồ khái niệm:
                                    |
                               Managed Hosts
 
-     Resource Admins: bảo trì một phạm vi template/inventory
-     Platform Admins: quản trị hệ thống, không dùng cho CI thường ngày
+     Resource Admins: maintain a scoped set of templates/inventories
+     Platform Admins: administer platform, never used for routine CI
 ~~~
 
-**Không nhất thiết phải tạo hai Controller** chỉ vì có hai môi trường: một Controller có thể quản lý nhiều Inventory, Job Templates và roles. Tuy nhiên với yêu cầu cách ly đặc biệt, tổ chức có thể chọn nhiều deployment/tenant hoặc control plane riêng. Quyết định dựa trên threat model, phạm vi tổ chức, rủi ro tài khoản bị chiếm quyền và yêu cầu compliance.
+**You do not always need two separate Controllers** just because you have two environments: one Controller can manage separate Inventories, Job Templates, and roles. However, for strict isolation requirements, organizations may deploy separate instances/tenants or control planes. Decide based on threat model, org structure, account compromise blast radius, and compliance rules.
 
-### 6.1. Cách chia tài nguyên
+### 6.1. Partitioning resources
 
-| Tài nguyên | Staging | Production |
+| Resource | Staging | Production |
 | --- | --- | --- |
-| Project | Cùng repo nhưng revision đã review | Cùng revision được promote |
+| Project | Same repo, reviewed revision | Same revision promoted forward |
 | Inventory | `web-staging` | `web-production` |
-| Credential | `ssh-staging`, secret staging | `ssh-production`, secret production |
-| EE | Image/digest đã thử nghiệm | Cùng image/digest được duyệt |
+| Credential | `ssh-staging`, staging secrets | `ssh-production`, production secrets |
+| EE | Tested image/digest | Same approved image/digest |
 | Apply template | `Apply Web - Staging` | `Apply Web - Production` |
 | Verify template | `Verify Web - Staging` | `Verify Web - Production` |
 | Execute role | Team staging-operators | Team production-operators |
-| Approval | Theo quy trình lab | Có gate và người có thẩm quyền |
+| Approval | Per lab process | Gated by authorized approvers |
 
-Đừng dùng inventory `all` và cho operator nhập tuỳ ý `--limit` rồi coi đó là cách phân tách môi trường. Nếu Job Template có thể chạy vào mọi host, limit là **một trường chọn** chứ không phải ranh giới bảo mật vững chắc khi người được phép launch còn có thể tùy biến nó.
+Never use an `all` inventory and let operators pass arbitrary `--limit` values as environment separation. If a Job Template can reach every host, limit is merely **a selector field**, not a hard security boundary if launchers can alter it.
 
-## 7. Thực hành mô phỏng: ba loại tài khoản và hai Job Template
+## 7. Simulated practice: three account types and two Job Templates
 
-Giả sử đội vận hành muốn quản một dịch vụ web mẫu. Hai job:
+Suppose an operations team manages a sample web service. Two jobs:
 
-- `Verify Web - Staging`: chỉ đọc trạng thái Nginx và HTTP health, cho phép Viewer xem kết quả, Operator staging được chạy.
-- `Apply Web - Production`: chỉnh cấu hình web trên host production, chỉ cho phép Production Operator chạy **sau** gate được phê duyệt.
+- `Verify Web - Staging`: read-only check of Nginx status and HTTP health; Viewers may read results, Staging Operators may launch.
+- `Apply Web - Production`: modifies web configuration on production hosts; only Production Operators may launch **after** an approval gate.
 
-### 7.1. Repository Ansible tối giản
+### 7.1. Minimal Ansible repository
 
 ~~~text
 web-automation/
@@ -232,7 +232,7 @@ web-automation/
 └── requirements.yml
 ~~~
 
-Ví dụ inventory staging trong `inventories/staging/hosts.yml`:
+Example staging inventory in `inventories/staging/hosts.yml`:
 
 ~~~yaml
 ---
@@ -246,29 +246,29 @@ all:
           ansible_host: 192.0.2.42
 ~~~
 
-Địa chỉ `192.0.2.0/24` và tên miền `.invalid` chỉ là dữ liệu tài liệu. Thay bằng host lab thực tế được phép; không dùng các ví dụ trên để tác động production.
+`192.0.2.0/24` addresses and `.invalid` domains are documentation placeholders. Substitute real authorized lab hosts; never use these examples against production.
 
-### 7.2. Playbook chỉ đọc để thử quyền Execute
+### 7.2. Read-only playbook for testing Execute rights
 
 ~~~yaml
 # playbooks/verify-web.yml
 ---
-- name: Kiểm tra trạng thái dịch vụ web trong lab
+- name: Check web service status in lab
   hosts: web_servers
   gather_facts: false
 
   tasks:
-    - name: Đọc thông tin dịch vụ
+    - name: Gather service status
       ansible.builtin.service_facts:
 
-    - name: Xác minh Nginx đang chạy
+    - name: Confirm Nginx is running
       ansible.builtin.assert:
         that:
           - "'nginx.service' in ansible_facts.services"
           - "ansible_facts.services['nginx.service'].state == 'running'"
-        fail_msg: "Nginx chưa ở trạng thái running"
+        fail_msg: "Nginx is not running"
 
-    - name: Thử health endpoint HTTP nội bộ
+    - name: Check local HTTP health endpoint
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -283,23 +283,23 @@ all:
         (health.content | default('') | trim) == 'ready'
 ~~~
 
-Playbook trên **giả định** đã có Nginx trên máy Linux dùng systemd, cổng 8080 và endpoint trả body `ready`. Nó không cài hay cấu hình dịch vụ. Nếu muốn chạy trên Windows hoặc network OS, thay bằng các module phù hợp với nền tảng; không mặc định `service_facts` hoặc `uri` hoạt động trên mọi managed node.
+This playbook **assumes** Nginx runs on systemd Linux on port 8080 with an endpoint returning `ready`. It neither installs nor configures the service. For Windows or network OS targets, swap in platform-appropriate modules; do not assume `service_facts` or `uri` works on every managed node.
 
-Đây là template thử quyền Execute an toàn hơn một template có thể xóa file hoặc sửa mạng. Tuy nhiên, một job đọc trạng thái vẫn sử dụng network và credential nên chỉ được chạy trong lab được phép, và có thể thấy thông tin hạ tầng được phân quyền.
+This makes a safer Execute-test template than one that deletes files or alters networking. Still, a read-only check uses network reachability and credentials, so run it only in authorized labs with access-controlled visibility.
 
-### 7.3. Một playbook apply minh họa sự khác biệt đặc quyền
+### 7.3. An apply playbook illustrating privilege differences
 
 ~~~yaml
 # playbooks/configure-web.yml
 ---
-- name: Bảo đảm file đánh dấu cấu hình web đã được triển khai
+- name: Ensure web configuration marker file is deployed
   hosts: web_servers
   become: true
   gather_facts: false
   serial: 1
 
   tasks:
-    - name: Tạo thư mục metadata cấu hình
+    - name: Create config metadata directory
       ansible.builtin.file:
         path: /etc/web-automation
         state: directory
@@ -307,7 +307,7 @@ Playbook trên **giả định** đã có Nginx trên máy Linux dùng systemd, 
         group: root
         mode: "0755"
 
-    - name: Ghi revision được cấp qua inventory hoặc pipeline
+    - name: Write revision provided by inventory or pipeline
       ansible.builtin.copy:
         dest: /etc/web-automation/revision
         content: "{{ configuration_revision }}\n"
@@ -316,118 +316,118 @@ Playbook trên **giả định** đã có Nginx trên máy Linux dùng systemd, 
         mode: "0644"
 ~~~
 
-Đoạn này chỉ minh họa quyền **ghi file trên host** và không cấu hình Nginx thật. Để chạy thành công cần khai báo `configuration_revision`, credential kết nối có quyền `become` và host Linux thích hợp. Trong quy trình sản xuất, revision nên được lấy từ commit đã kiểm chứng, có kiểm tra kiểu/độ dài và hậu kiểm. Người chỉ có quyền Execute trên `Verify Web` **không cần quyền launch** playbook apply này.
+This snippet illustrates **host file-write privileges** without configuring real Nginx. Running it requires defining `configuration_revision`, a credential with `become` rights, and a suitable Linux host. In production workflows, pull revision from a verified commit, validate type/length, and run post-checks. Someone holding only Execute on `Verify Web` **needs no launch rights** on this apply playbook.
 
-**Bài học bảo mật:** việc giấu mật khẩu khỏi operator **không làm cho credential trở nên vô hại**. Nếu operator có thể tạo/sửa Job Template hoặc thay Project để chạy một playbook khác, họ có thể tận dụng quyền trên host mà credential đó sở hữu.
+**Security lesson:** hiding a password from operators **does not render a credential harmless**. If an operator can create/edit Job Templates or alter a Project to run a different playbook, they can leverage the host privileges held by that credential.
 
-### 7.4. Gán quyền bằng giao diện theo đúng phiên bản
+### 7.4. Assigning permissions via version-appropriate UI
 
-Trong một AWX/Controller lab, có thể triển khai theo các bước **khái niệm** sau:
+In an AWX/Controller lab, follow these **conceptual** steps:
 
-1. Tạo Organization phù hợp; kết nối SSO hoặc tạo các tài khoản thử nghiệm đã được phê duyệt.
-2. Tạo ba Team: `web-viewers`, `web-staging-operators` và `web-resource-admins`.
-3. Tạo Project trỏ tới repository thử nghiệm, Inventory `web-staging`, Machine Credential cho lab và một EE đã được kiểm tra.
-4. Tạo Job Template `Verify Web - Staging` trỏ tới `playbooks/verify-web.yml` với inventory và credential staging.
-5. Cấp cho Team `web-viewers` **chỉ quyền đọc** các kết quả/tài nguyên được phép xem.
-6. Cấp cho Team `web-staging-operators` **quyền Execute/Launch trên chính Job Template verify**, không cấp Edit Project hay quyền quản inventory/credential.
-7. Cấp cho Team `web-resource-admins` những quyền quản trị **có phạm vi** để bảo trì Project/Job Template staging theo phân công, không dùng role system administrator nếu không cần.
-8. Đăng nhập thử bằng từng danh tính để kiểm tra cả hành động được phép **và** hành động bị từ chối.
+1. Create the target Organization; connect SSO or create approved test accounts.
+2. Create three Teams: `web-viewers`, `web-staging-operators`, and `web-resource-admins`.
+3. Create the Project pointing to the test repository, Inventory `web-staging`, a lab Machine Credential, and a tested EE.
+4. Create Job Template `Verify Web - Staging` pointing to `playbooks/verify-web.yml` with staging inventory and credential.
+5. Grant Team `web-viewers` **read-only access** to permitted results/resources.
+6. Grant Team `web-staging-operators` **Execute/Launch on the verify Job Template**, without granting Edit Project or inventory/credential management rights.
+7. Grant Team `web-resource-admins` **scoped** admin rights to maintain assigned staging Projects/Job Templates, avoiding system administrator unless truly required.
+8. Log in as each persona to test both permitted actions **and** denied actions.
 
-Màn hình cấp quyền có thể dùng tên **Roles**, **Access**, **Users/Teams** hoặc **Role Assignments** và cấu trúc khác nhau giữa AWX/Controller/AAP gateway. Cần chọn role theo **permission và scope hiển thị trong bản cài thực**, không suy diễn vị trí menu hay nhãn mặc định.
+Permission screens may be labeled **Roles**, **Access**, **Users/Teams**, or **Role Assignments**, varying across AWX/Controller/AAP gateway. Select roles based on **the exact permissions and scope displayed in your live install**, never guessing menu positions or default labels.
 
-## 8. Ma trận kiểm thử quyền: phải kiểm tra cả trường hợp bị từ chối
+## 8. Permission test matrix: test denials as well as grants
 
-Một chính sách RBAC chỉ được xem là kiểm chứng khi có **positive tests** và **negative tests**. Ví dụ cho lab:
+An RBAC policy is verified only when covered by **positive tests** and **negative tests**. Lab example:
 
-| Trường hợp kiểm tra | Viewer | Staging Operator | Staging Resource Admin |
+| Test case | Viewer | Staging operator | Staging resource admin |
 | --- | --- | --- | --- |
-| Đăng nhập bằng danh tính riêng | Cho phép | Cho phép | Cho phép |
-| Xem Job của `Verify Web - Staging` trong scope | Cho phép | Cho phép | Cho phép |
-| Launch `Verify Web - Staging` | **Từ chối** | Cho phép | Cho phép nếu có phân quyền |
-| Sửa Git Project URL/revision trong Controller | **Từ chối** | **Từ chối** | Cho phép trong scope |
-| Sửa Inventory source/host vars | **Từ chối** | **Từ chối** | Chỉ khi được giao |
-| Xem plaintext Machine Credential | **Từ chối** | **Từ chối** | Không mặc định cho phép |
-| Tạo Job Template tùy ý dùng credential mạnh | **Từ chối** | **Từ chối** | Phải có policy riêng |
-| Launch `Apply Web - Production` | **Từ chối** | **Từ chối** | **Từ chối** nếu chỉ quản staging |
-| Gán quyền System/Platform Admin | **Từ chối** | **Từ chối** | **Từ chối** |
+| Log in with own identity | Allow | Allow | Allow |
+| View Jobs for `Verify Web - Staging` in scope | Allow | Allow | Allow |
+| Launch `Verify Web - Staging` | **Deny** | Allow | Allow if delegated |
+| Edit Git Project URL/revision in Controller | **Deny** | **Deny** | Allow within scope |
+| Edit Inventory source / host vars | **Deny** | **Deny** | Only if delegated |
+| View plaintext Machine Credential | **Deny** | **Deny** | Not permitted by default |
+| Create arbitrary Job Template using strong credential | **Deny** | **Deny** | Requires separate policy |
+| Launch `Apply Web - Production` | **Deny** | **Deny** | **Deny** if staging-only admin |
+| Grant System/Platform Admin role | **Deny** | **Deny** | **Deny** |
 
-Những ô «Cho phép» thể hiện **kỳ vọng sau khi gán role phù hợp**, không phải hành vi mặc định của AWX/AAP. Không có lý do để gán quyền rộng cho một user chỉ vì test đang thất bại; hãy sửa role/scope theo policy đã được duyệt.
+"Allow" cells reflect **expectations after assigning proper roles**, not AWX/AAP defaults. Never widen a user's permissions merely to make a failing test pass; fix the role/scope to match approved policy.
 
-### 8.1. Quy trình kiểm thử thủ công
+### 8.1. Manual testing flow
 
-1. Đăng nhập bằng tài khoản viewer: mở trang Job được phép và đọc kết quả; thử launch verify và xác nhận bị từ chối.
-2. Đăng nhập bằng operator: launch verify-only trên lab, lưu Job ID; thử sửa Inventory, Project, Credential và xác nhận bị từ chối.
-3. Đăng nhập bằng resource admin: sửa một thuộc tính của **tài nguyên lab** trong phạm vi, kiểm tra change được audit; xác nhận không được cấp quyền ngoài scope.
-4. Đăng nhập bằng user thuộc một Team khác: xác nhận không xem được dữ liệu nhạy cảm/Job của tổ chức khác trừ trường hợp được policy cho phép.
-5. Thử một user thuộc **hai Team**; kiểm tra quyền hiệu lực do các assignment cộng lại có vượt dự kiến không.
-6. Sau khi thu hồi membership/role, xác nhận hành động trước đó không còn hợp lệ, kể cả qua API và session/token theo cơ chế của phiên bản.
+1. Log in as viewer: open a permitted Job page and read results; attempt launching verify and confirm denial.
+2. Log in as operator: launch verify-only in lab and record Job ID; attempt editing Inventory, Project, and Credential and confirm denial.
+3. Log in as resource admin: edit one property on an **in-scope lab resource**, confirm audit entry; verify out-of-scope grants fail.
+4. Log in as a user in another Team: confirm no visibility into sensitive data/Jobs of other orgs unless policy allows.
+5. Test a user belonging to **two Teams**; verify combined effective permissions do not exceed intent.
+6. After revoking a membership/role, confirm prior actions fail, including via API and active sessions/tokens per version behavior.
 
-**Tuyệt đối không thử quyền bằng cách chạy một Job Template có thể xóa dữ liệu thật.** Dùng template thử nghiệm chỉ đọc, môi trường lab hoặc đối tượng tài nguyên được tạo riêng để test RBAC. Với API test, đừng gửi yêu cầu thay đổi vào production chỉ để xác nhận hệ thống có trả lỗi.
+**Never test permissions by launching a Job Template capable of deleting live data.** Use read-only test templates, lab environments, or dedicated RBAC test resources. For API tests, never send mutating requests to production just to see whether an error comes back.
 
-### 8.2. Kiểm thử qua API
+### 8.2. Testing via API
 
-Giao diện không phải cổng vào duy nhất. Một số người dùng không thấy nút Launch nhưng vẫn có thể thử gọi API bằng token. Hệ thống phải **kiểm tra quyền ở phía server**.
+The UI is not the only entry point. A user missing a Launch button in the UI might still try calling the API with a token. The system must **enforce permissions server-side**.
 
-Ví dụ ý tưởng, chỉ dùng với endpoint **read-only** và token của tài khoản thử nghiệm:
+Conceptual example using a **read-only** endpoint and a test account token:
 
 ~~~bash
-# Đường dẫn minh họa cho triển khai hỗ trợ API dạng /api/v2.
-# Endpoint thực tế phụ thuộc phiên bản AWX/AAP/gateway.
-# Cấp USER_TOKEN qua secret manager; không in token trong log.
+# Illustrative path for deployments supporting /api/v2.
+# Actual endpoint depends on AWX/AAP/gateway version.
+# Supply USER_TOKEN via secret manager; never print tokens in logs.
 curl --silent --show-error \
   --header "Authorization: Bearer $USER_TOKEN" \
   "https://controller.example.invalid/api/v2/job_templates/42/"
 ~~~
 
-ID `42` và hostname `.invalid` chỉ là placeholder. Đọc được metadata của template khi role cho phép **không đồng nghĩa** có quyền Execute. Để kiểm thử yêu cầu bị từ chối đối với hành động có tác dụng phụ, hãy tạo Job Template **verify-only trong lab** và dùng tài khoản/role được tách biệt, ghi nhận HTTP status, response và audit ID. Cũng cần tính đến API có thể trả `403`, `404` hoặc phản hồi khác khi che giấu resource; tiêu chí chính là **không thực thi hành động trái phép**, không phải ép một mã status cố định.
+ID `42` and `.invalid` hostnames are placeholders. Being able to read template metadata when a role allows **does not imply** Execute permission. To test denials on side-effect actions, use a **verify-only lab Job Template** and isolated test accounts/roles, recording HTTP status, response, and audit ID. Also note APIs may return `403`, `404`, or other responses when hiding unauthorized resources; the core check is **unauthorized action was blocked**, not expecting one rigid HTTP status code.
 
-## 9. Năm đường leo thang đặc quyền gián tiếp cần kiểm tra
+## 9. Five indirect privilege escalation paths to audit
 
-### 9.1. Sửa mã nguồn nhưng chỉ có quyền Execute trong Controller
+### 9.1. Editing source code while holding only Execute in Controller
 
-Một Operator không được quyền Edit Job Template nhưng lại có quyền push code vào branch mà Project tự đồng bộ. Họ có thể thay một task bình thường thành task gọi API nhạy cảm hoặc sao chép tệp mà credential của Job có quyền đọc.
+An Operator barred from editing a Job Template can push code to the branch auto-synced by its Project. They swap a benign task for one calling sensitive APIs or reading files accessible to the Job's credential.
 
-**Phòng ngừa:** bảo vệ Git branch, review pull request, pin revision khi chạy production, tách quyền sửa SCM khỏi quyền launch và giám sát Project sync. RBAC ở Controller **không tự bảo vệ Git repository**.
+**Mitigation:** protect Git branches, require pull request reviews, pin revisions for production, separate SCM write rights from launch rights, and monitor Project syncs. Controller RBAC **does not automatically protect Git repositories**.
 
-### 9.2. Chọn sai Inventory hoặc thay đổi các biến có thể nhập khi launch
+### 9.2. Picking a different Inventory or overriding launch-time variables
 
-Một Job Template được cấu hình dùng Inventory staging, nhưng người launch được phép chọn inventory khác hoặc nhập `extra_vars` tùy ý; playbook dùng biến đó để chọn host, URL, đường dẫn file hoặc chế độ `state: absent`.
+A Job Template defaults to staging Inventory, yet launchers are allowed to swap Inventory or enter arbitrary `extra_vars`; the playbook uses those variables to choose hosts, URLs, file paths, or `state: absent`.
 
-**Phòng ngừa:** chỉ bật prompt/survey cần thiết, xác thực dữ liệu bằng `assert`/argument specs, cố định hoặc giới hạn inventory, tách template production và không coi `--limit` là biên giới bảo mật độc lập.
+**Mitigation:** enable only necessary prompts/surveys, validate inputs with `assert`/argument specs, lock or constrain inventories, separate production templates, and never treat `--limit` as a standalone security boundary.
 
-### 9.3. Dùng credential mạnh cho một job có input tùy ý
+### 9.3. Attaching overly powerful credentials to jobs taking flexible inputs
 
-Một Machine Credential có quyền `sudo` rộng hoặc account Windows đặc quyền cao được gắn với Job Template có thể thực thi mã do người dùng nhập.
+A Machine Credential with broad `sudo` or a high-privilege Windows account attached to a Job Template can execute user-influenced commands.
 
-**Phòng ngừa:** cấp đúng quyền cho credential trên host đích, dùng service account chuyên trách, giới hạn playbook/roles được chạy, review template và bảo vệ input. Credential object có thể che mật khẩu nhưng **không giới hạn bản chất hành động mà account trên máy đích thực thi được**.
+**Mitigation:** scope target host rights on credentials, use dedicated service accounts, constrain runnable playbooks/roles, review templates, and sanitize inputs. Credential objects mask passwords yet **cannot restrict what actions the target OS account itself is permitted to perform**.
 
-### 9.4. Thay Workflow, Schedule hoặc Notification
+### 9.4. Editing Workflows, Schedules, or Notifications
 
-Một người không được chạy production trực tiếp nhưng có quyền sửa workflow hoặc schedule liên kết tới production template, dẫn đến tác động tương đương qua đường gián tiếp.
+Someone barred from running production directly can edit a workflow or schedule wired to a production template, achieving equivalent impact indirectly.
 
-**Phòng ngừa:** review quyền sửa Workflow Job Template và Schedule, bảo vệ approval nodes và định nghĩa rõ ai được phép thay đổi đồ thị công việc. Notification endpoint cũng cần kiểm soát vì job log/metadata có thể bị gửi đến nơi không mong muốn.
+**Mitigation:** review edit rights on Workflow Job Templates and Schedules, protect approval nodes, and restrict who can modify execution graphs. Lock down Notification endpoints too, since job logs/metadata could be exfiltrated to unwanted destinations.
 
-### 9.5. Dùng Execution Environment hoặc plugin không đáng tin
+### 9.5. Using untrusted Execution Environments or plugins
 
-Một EE image chứa mã tùy biến (collections, callback, dependencies) được cấp quyền truy cập secret và mạng từ job. Nếu người dùng có thể thay image registry/tag không được kiểm soát, cùng playbook có thể chạy mã khác.
+An EE image containing custom code (collections, callbacks, dependencies) gains access to injected secrets and network paths during job execution. If users can swap image registries/tags freely, the same playbook executes different code.
 
-**Phòng ngừa:** pin EE image digest, dùng registry tin cậy, kiểm soát quyền chỉnh EE, review collections/plugins và ràng buộc cùng image đã qua kiểm thử giữa staging và production.
+**Mitigation:** pin EE image digests, enforce trusted registries, lock down EE edits, review collections/plugins, and promote identical tested images from staging to production.
 
-**Kết luận:** kiểm tra RBAC phải xét cả **đồ thị quyền đi gián tiếp qua Project, Inventory, Credential, Job Template, Workflow, Schedule, EE, Git và token API**.
+**Conclusion:** RBAC audits must examine **indirect permission paths across Projects, Inventories, Credentials, Job Templates, Workflows, Schedules, EEs, Git, and API tokens**.
 
-## 10. Quyền đối với Credential và Ansible Vault
+## 10. Permissions for Credentials and Ansible Vault
 
-Thông tin xác thực là phần đặc biệt nhạy cảm. Trong nhiều quy trình AWX/Controller:
+Authentication data is especially sensitive. In typical AWX/Controller workflows:
 
-- Người quản trị được phép tạo/cấp credential theo scope có thể không cần xem lại plaintext secret sau khi lưu.
-- Người chạy một template được cấp sẵn credential có thể **sử dụng khả năng của credential** thông qua job mà không nhận trực tiếp mật khẩu.
-- Một job thực thi task do người chạy hoặc người sửa mã có thể kiểm soát phải được xem là vùng có khả năng tác động tương ứng với credential.
-- Vault Credential (hoặc cách cấp mật khẩu Vault khác theo sản phẩm) cho phép giải mã dữ liệu `!vault` hoặc encrypted files khi job chạy, nhưng không thay thế `no_log` và kiểm soát log.
+- Admins permitted to create/grant credentials within scope may never need to view plaintext secrets again after saving.
+- Users launching a pre-configured template can **exercise the credential's capability** through the job without receiving the raw password.
+- Any job executing tasks controlled by the launcher or code editor must be treated as capable of exercising that credential's full reach.
+- Vault Credentials (or product-supported Vault password inputs) decrypt `!vault` values or encrypted files at runtime, yet do not replace `no_log` and log controls.
 
-Ví dụ biến bí mật trong playbook:
+Example secret task in a playbook:
 
 ~~~yaml
-- name: Render file cấu hình chứa token ở nơi được phép
+- name: Render config file containing token in authorized location
   ansible.builtin.template:
     src: templates/widget-secrets.ini.j2
     dest: /etc/widget/secrets.ini
@@ -437,26 +437,26 @@ Ví dụ biến bí mật trong playbook:
   no_log: true
 ~~~
 
-Đây là đoạn task Linux minh họa; giả định tài khoản `widget` và thư mục/role/template đã tồn tại. `no_log: true` giúp giảm nguy cơ lộ output task, **không bảo đảm** ngăn mọi đường rò rỉ từ ứng dụng, file đích, callback tùy biến, backup, EE hoặc người có quyền sửa mã.
+This is an illustrative Linux task assuming the `widget` group and directories/roles/templates already exist. `no_log: true` reduces task output leaks, **yet cannot stop leaks** via target applications, output files, custom callbacks, backups, EEs, or users able to modify playbook code.
 
-### 10.1. Nguyên tắc cấp quyền bí mật
+### 10.1. Secret access principles
 
-| Nhóm | Nên được cấp | Không nên được cấp |
+| Persona | Should be granted | Should not be granted |
 | --- | --- | --- |
-| Viewer | Job status/metadata cần cho vận hành | Nội dung credential hoặc secret từ job log |
-| Operator | Quyền Execute template đã được kiểm soát | Quyền thay credential hoặc chọn secret production bất kỳ |
-| Credential manager | Quản lý đúng credential được giao | Quyền sửa mọi project/job nếu không cần |
-| Production approver | Xem evidence và quyết định approve | Mật khẩu root/Domain Admin chỉ để duyệt |
-| CI service account | Quyền gọi đúng workflow/template cho môi trường | System admin hoặc token dài hạn không giám sát |
+| Viewer | Operational job status/metadata | Credential values or secrets via job logs |
+| Operator | Execute on vetted templates | Swapping credentials or picking arbitrary prod secrets |
+| Credential manager | Managing assigned credentials | Broad edit rights over all projects/jobs unless needed |
+| Production approver | Reviewing evidence and approving | Root/Domain Admin passwords just to approve |
+| CI service account | Calling exact environment workflows/templates | System admin or unmonitored long-lived tokens |
 
-Phân quyền credential không được đánh giá tách rời người có quyền thay **code** và **đầu vào job**. Nếu ai đó có thể chỉnh Project chạy với credential mạnh, quyền đó cần review ở cấp độ tương đương quyền thao tác trực tiếp với hệ thống đích.
+Credential permissions must never be evaluated apart from who controls **code** and **job inputs**. If someone can edit a Project running with strong credentials, audit that right on par with direct access to target systems.
 
-## 11. RBAC trong CI/CD: ai được chạy, ai được duyệt?
+## 11. RBAC in CI/CD: who runs, who approves?
 
-Một quy trình triển khai cấu hình có thể như sau:
+A configuration rollout flow may look like:
 
 ~~~text
-Developer chỉnh playbook qua pull request
+Developer edits playbook via pull request
                   |
                   v
            Code review / lint
@@ -484,34 +484,34 @@ Developer chỉnh playbook qua pull request
                   Post-check / rollout
 ~~~
 
-Phân vai:
+Role separation:
 
-1. **Developer** được sửa Git theo PR/review, không vì thế có quyền launch production.
-2. **Staging operator/CI account** có quyền Execute những template staging cần thiết.
-3. **Approver** xem evidence staging, phạm vi thay đổi và rollback plan để cho phép production; không tự động có quyền sửa credential.
-4. **Production operator/CI account** chạy template production đã được duyệt, theo canary/batch và phạm vi giới hạn.
-5. **Resource admin** bảo trì template/workflow trong scope, còn **platform admin** quản hệ thống và quyền rộng với cơ chế audit riêng.
+1. **Developer** updates Git via PR/review; this grants zero rights to launch production.
+2. **Staging operator / CI account** holds Execute on required staging templates.
+3. **Approver** inspects staging evidence, change scope, and rollback plan to authorize production; does not automatically gain credential edit rights.
+4. **Production operator / CI account** launches approved production templates in canary/batch scope.
+5. **Resource admin** maintains templates/workflows in scope, while **platform admin** manages platform settings and broad permissions under separate audits.
 
-**Một node approval không đủ chứng minh tách biệt nhiệm vụ.** Nếu người launch workflow cũng có thể chỉnh node approval, tự phê duyệt hoặc thay credential được dùng, cần thêm biện pháp quyền, chính sách hoặc cơ chế phê duyệt độc lập. Cách workflow approval/RBAC vận hành thay đổi theo phiên bản, nên phải test chính tình huống đó.
+**An approval node alone does not prove separation of duties.** If the workflow launcher can edit the approval node, self-approve, or swap credentials, enforce additional permission, policy, or independent approval controls. How workflow approvals/RBAC behave varies by version, so test that exact scenario.
 
-### 11.1. API token của pipeline
+### 11.1. Pipeline API tokens
 
-Token CI/CD cần:
+CI/CD tokens must:
 
-- Thuộc danh tính riêng, có owner và mục đích rõ ràng.
-- Chỉ có quyền launch template/workflow được phép và xem trạng thái cần thiết.
-- Lưu trong secret manager hoặc protected CI variables; không commit trong Git.
-- Có giới hạn thời hạn/quy trình rotate và khả năng thu hồi.
-- Không có quyền sửa Project, Credential, RBAC, hệ thống danh tính hoặc production inventory ngoài nhiệm vụ.
+- Belong to dedicated identities with clear owners and purposes.
+- Hold Execute rights strictly on permitted templates/workflows and read status as needed.
+- Live in secret managers or protected CI variables; never commit to Git.
+- Have bounded lifetimes/rotation schedules and revocation procedures.
+- Lack permission to edit Projects, Credentials, RBAC, identity backends, or out-of-scope production inventories.
 
-API trả mã HTTP thành công khi **tạo yêu cầu launch** không chứng minh Job đã chạy thành công. Pipeline phải theo dõi **Job ID và trạng thái cuối**, đồng thời xác minh hậu kiểm ứng dụng/mạng tương ứng.
+An API returning HTTP 2xx when **creating a launch request** does not mean the Job succeeded. Pipelines must poll **the Job ID until terminal status** and verify application/network post-checks.
 
-## 12. Đăng ký quyền, kiểm tra và audit
+## 12. Requesting, verifying, and auditing permissions
 
-Một tổ chức có thể theo dõi từng yêu cầu cấp quyền trong hệ thống quản trị thay đổi hoặc IAM:
+Organizations can track access requests inside change management or IAM tools:
 
 ~~~yaml
-# Minh họa dữ liệu hồ sơ quyền; KHÔNG phải cú pháp role import của AWX/AAP
+# Illustrative access-record metadata; NOT AWX/AAP role import syntax
 access_request:
   principal: "team:web-staging-operators"
   resource_type: job_template
@@ -520,187 +520,187 @@ access_request:
   environment: staging
   business_owner: "web-platform"
   approver: "web-platform-lead"
-  justification: "Hậu kiểm sau phát hành staging"
+  justification: "Post-release verification on staging"
   review_cadence: quarterly
 ~~~
 
-Khi duyệt quyền, cần ghi:
+When approving access, record:
 
-- **Principal:** ai hoặc team nào được cấp?
-- **Resource và scope:** tài nguyên/organization nào, môi trường nào?
-- **Action/role:** được đọc, launch, use, modify hay administer?
-- **Mục đích và owner:** công việc nào yêu cầu quyền?
-- **Người duyệt:** có quyền duyệt độc lập và phù hợp không?
-- **Thời điểm:** ngày bắt đầu, thời hạn nếu cần, chu kỳ review.
-- **Evidence:** test hành động cho phép/từ chối và audit event.
+- **Principal:** which user or team receives access?
+- **Resource and scope:** which resource/organization and environment?
+- **Action/role:** read, launch, use, modify, or administer?
+- **Justification and owner:** which duty requires this permission?
+- **Approver:** independent and authorized approver?
+- **Timestamps:** effective date, expiration if temporary, review cadence.
+- **Evidence:** positive/negative test results and audit events.
 
-Không nên chỉ lưu một ảnh chụp màn hình role assignment. Phải có khả năng truy lại **quyền hiệu lực** của user sau khi cộng quyền từ các team và role khác nhau.
+Do not save just a single role-assignment screenshot. Maintain visibility into a user's **effective permissions** summed across all teams and roles.
 
-### 12.1. Sự kiện nào cần audit?
+### 12.1. Events to audit
 
-| Hoạt động | Lý do cần theo dõi |
+| Activity | Why track it |
 | --- | --- |
-| User login và thất bại xác thực | Phát hiện truy cập bất thường |
-| Thêm/xóa Team membership | Quyền có thể thay đổi gián tiếp |
-| Gán/gỡ role assignment | Biết ai đã cấp hoặc thu hồi quyền |
-| Sửa Project/SCM URL/branch | Có thể thay mã thực thi |
-| Sửa Inventory/variables/sources | Có thể thay phạm vi host và dữ liệu |
-| Sửa Credential hoặc cách cấp secret | Ảnh hưởng khả năng truy cập máy/API |
-| Sửa Job/Workflow Template, Schedule | Có thể đổi quyền năng của job hoặc lịch chạy |
-| Thay EE image/registry | Có thể thay dependency hoặc code thực thi |
-| Launch/Cancel Job, approval action | Đối chiếu người, thời điểm và kết quả |
-| API token creation/revocation | Quản vòng đời quyền tự động hóa |
+| User logins and auth failures | Detect anomalous access |
+| Team membership additions/removals | Permissions can shift indirectly |
+| Role assignment grants/revocations | Identify who granted or removed access |
+| Project / SCM URL / branch edits | Can swap executed code |
+| Inventory / variable / source edits | Can alter host scope and inputs |
+| Credential or secret-source edits | Affects target system/API reach |
+| Job/Workflow Template, Schedule edits | Can change job power or run timings |
+| EE image / registry edits | Can swap dependencies or runtime code |
+| Job Launch/Cancel, approval actions | Correlate actor, timestamp, and outcome |
+| API token creation/revocation | Govern automation credential lifecycles |
 
-AWX/AAP có các cơ chế lịch sử Job và các thông tin quản trị theo phiên bản, nhưng **không mặc định** mọi hành động trong bảng được lưu vô thời hạn hay xuất tự động đến SIEM. Phải thiết kế retention, tích hợp audit và bảo vệ dữ liệu theo quy định của tổ chức.
+AWX/AAP offers job history and admin audit tools depending on version, yet **does not automatically** retain everything forever or ship to your SIEM by default. Design retention, SIEM forwarding, and log protection per organizational rules.
 
-## 13. Onboarding, thay đổi vị trí và offboarding
+## 13. Onboarding, role transfers, and offboarding
 
-### 13.1. Khi cấp quyền lần đầu
+### 13.1. Initial access provisioning
 
-1. Xác nhận nhiệm vụ và môi trường mà nhân sự cần truy cập.
-2. Dùng Team theo chức năng thay vì cấp từng quyền trực tiếp nếu policy cho phép.
-3. Chọn role hẹp nhất đáp ứng nhiệm vụ; tránh cấp Admin để xử lý lỗi thiếu Execute.
-4. Kiểm tra cả quyền tích cực và quyền bị từ chối bằng tài khoản thử tương đương.
-5. Ghi người duyệt, lý do, owner và thời hạn review.
+1. Verify the person's duties and required environments.
+2. Assign via functional Teams rather than individual direct grants when policy allows.
+3. Pick the narrowest role fulfilling the job; avoid granting Admin to fix missing Execute.
+4. Run positive and negative tests with an equivalent test account.
+5. Record approver, justification, owner, and review date.
 
-### 13.2. Khi thay đổi vai trò
+### 13.2. Role changes
 
-Nếu một operator staging chuyển sang nhóm production:
+When a staging operator moves to production:
 
-- Không chỉ **thêm** Team production; phải đánh giá Team staging và các quyền trực tiếp không còn phù hợp.
-- Kiểm tra quyền kế thừa hoặc Role Assignment còn sót.
-- Review các API tokens, lịch chạy và credential liên quan.
-- Thử nghiệm lại điều kiện được phép/bị từ chối với quyền hiệu lực mới.
+- Do not just **add** the production Team; re-evaluate staging Team membership and obsolete direct grants.
+- Check remaining inherited permissions or Role Assignments.
+- Review API tokens, schedules, and related credentials.
+- Re-test allow/deny cases against the new effective permissions.
 
-### 13.3. Khi rời nhóm hoặc ngừng sử dụng
+### 13.3. Leaving the team or offboarding
 
-Thu hồi Team membership, role assignment, session/token theo cơ chế sản phẩm và quyền ở SCM/SSO/secret manager tương ứng. Kiểm tra account có đang sở hữu Schedule, webhook hoặc job automation cần bàn giao hay không; không xóa nhầm các công việc phục vụ sản xuất mà không có kế hoạch thay thế.
+Revoke Team memberships, role assignments, sessions/tokens via product mechanisms alongside SCM/SSO/secret manager permissions. Check whether the account owns active Schedules, webhooks, or automation jobs requiring handover; avoid breaking production automation without a transition plan.
 
-**Thu hồi một role không đương nhiên thu hồi mọi khả năng truy cập** nếu danh tính còn API token, được gán quyền qua team khác, hoặc có credentials độc lập ngoài Controller. Phải kiểm tra theo một checklist nhiều hệ thống.
+**Revoking one role does not automatically sever all access** if the identity still holds API tokens, access via another team, or external credentials outside Controller. Follow a cross-system checklist.
 
-## 14. Lỗi thường gặp khi phân quyền
+## 14. Common RBAC troubleshooting issues
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng xử lý |
+| Symptom | Likely cause | Remediation |
 | --- | --- | --- |
-| Viewer không thấy một Job cần xem | Thiếu role Read trong đúng scope, hoặc job thuộc resource khác | Đối chiếu organization, template, inventory và role assignment |
-| Operator thấy template nhưng không launch được | Có Read nhưng thiếu Execute, hoặc thiếu prerequisite permission | Kiểm tra role thực tế và cấu hình template/credential |
-| Operator launch được nhầm production | Role gán nhầm, template cho prompt inventory hoặc workflow rộng | Thu hẹp assignment và input; kiểm tra đường gián tiếp |
-| User bị từ chối trên UI nhưng API vẫn cho phép | Sai giả định về quyền hiệu lực hoặc endpoint | Test phía server và audit; xem token/team roles |
-| Người có Execute thay được mã job | Có quyền Git/Project/Workflow gián tiếp | Review SCM permissions, Project sync, template edit |
-| Một user vẫn có quyền sau khi gỡ role trực tiếp | Có role từ Team/Organization khác | Đánh giá đầy đủ effective permissions |
-| Job chạy thất bại «permission denied» ở host | Credential/SSH user thiếu quyền trên managed node | Tách lỗi quyền Controller với lỗi `become`/sudo/WinRM |
-| Job chạy thành công nhưng log bị lộ secret | Playbook in biến nhạy cảm, output callback, quyền Read quá rộng | Sửa task, `no_log`, log policy và phân quyền xem |
-| Không tìm thấy menu Role như tài liệu cũ | Phiên bản AAP/gateway UI khác | Đối chiếu đúng tài liệu release và role assignment |
-| CI nhận HTTP 2xx nhưng pipeline vẫn fail | API chỉ nhận yêu cầu launch, job/hậu kiểm thất bại | Poll/truy vấn Job ID và trạng thái cuối |
-| Workflow có approval nhưng có thể bypass | Quyền sửa workflow, launch node trực tiếp, policy chưa chặt | Kiểm tra cách đi vòng gate và quyền trực tiếp template |
-| Offboard nhưng schedule vẫn chạy | Schedule gắn service identity hoặc cấu hình chưa bàn giao | Kiểm tra owner, tokens, quyền runtime và lịch vận hành |
+| Viewer cannot see a needed Job | Missing Read role in right scope, or job belongs to another resource | Check organization, template, inventory, and role assignments |
+| Operator sees template yet cannot launch | Holds Read without Execute, or lacks prerequisite permission | Inspect actual roles and template/credential settings |
+| Operator accidentally launches production | Misassigned role, prompted inventory, or overly broad workflow | Narrow assignments/prompts; trace indirect paths |
+| UI denies user yet API still succeeds | Wrong assumption about effective permissions or endpoints | Test server-side and audit; check tokens and team roles |
+| Execute-only user alters job code | Indirect Git/Project/Workflow edit rights | Audit SCM permissions, Project sync, template edit rights |
+| User retains access after direct role removal | Permissions inherited from another Team/Organization | Evaluate full effective permissions |
+| Job fails with `permission denied` on host | Credential/SSH user lacks OS privileges on target node | Separate Controller RBAC errors from host `become`/sudo/WinRM errors |
+| Job succeeds yet log leaks secrets | Playbook prints sensitive vars, callback logs, broad Read access | Fix task, `no_log`, log policies, and viewer scope |
+| Role menus differ from old tutorials | Different AAP/gateway UI version | Follow exact release docs and role-assignment model |
+| CI gets HTTP 2xx yet pipeline fails | API only queued launch; job or post-check failed | Poll Job ID to terminal status and verify health |
+| Workflow approval can be bypassed | Edit workflow rights, direct node launch, lax policy | Audit bypass paths and direct template permissions |
+| Schedule keeps running after offboarding | Schedule bound to service identity or unhanded-over config | Audit owners, tokens, runtime rights, and schedules |
 
-**Mẹo chẩn đoán:** luôn xác định **principal**, **role assignment**, **resource**, **action** và **cơ chế gọi** (UI/API/Schedule/Workflow). Sau đó phân biệt lỗi **quyền bên trong AWX/Controller** với lỗi **xác thực/quyền trên host đích** và lỗi **dependency trong EE**.
+**Diagnostic tip:** always identify **principal**, **role assignment**, **resource**, **action**, and **invocation channel** (UI/API/Schedule/Workflow). Then separate **AWX/Controller permission errors** from **target-host auth/OS privilege errors** and **EE dependency errors**.
 
-## 15. Tình huống thực tế: quyền Execute bị biến thành quyền quản production
+## 15. Real-world scenario: Execute rights turned into production control
 
-Một doanh nghiệp có 60 Linux host và một số thiết bị mạng. Team `web-operators` được cấp Execute cho Job Template `Deploy Web`, có Machine Credential được phép `sudo` trên production. Để linh hoạt, template cho phép nhập tùy ý `extra_vars` và luôn chạy branch `main` của một Project.
+An enterprise manages 60 Linux hosts and several network devices. Team `web-operators` holds Execute on Job Template `Deploy Web`, whose Machine Credential has `sudo` on production. For flexibility, the template enables arbitrary `extra_vars` and tracks Project branch `main`.
 
-Một operator không có quyền Edit template nhưng có thể push trực tiếp lên `main`. Họ thêm task ghi file cấu hình nhạy cảm, rồi launch template. Dù AWX/Controller không hiện mật khẩu SSH, job vẫn chạy với credential mạnh và thực hiện task mới. Đây là **lỗ hổng thiết kế tổng thể**, không chỉ là vấn đề màn hình cấp role.
+An operator lacking template Edit rights still has direct push rights to `main`. They add a task writing a sensitive config file, then launch the template. Although AWX/Controller never displays the SSH password, the job runs with the privileged credential and executes the new task. This is a **systemic design flaw**, not merely a role-screen issue.
 
-### 15.1. Phân tích
+### 15.1. Analysis
 
-| Thành phần | Vấn đề |
+| Component | Flaw |
 | --- | --- |
-| Git | Cho push mã chưa review vào branch được chạy production |
-| Project | Sync branch mutable mà không gắn commit đã duyệt |
-| Job Template | Cho input linh hoạt hơn cần thiết |
-| Credential | Quyền `sudo` rộng trên toàn bộ production |
-| RBAC | Chỉ kiểm soát launch mà không xét tác động của mã được launch |
-| Pipeline | Không có gate staging/post-check/approval độc lập |
+| Git | Allows unreviewed pushes to a branch deployed to production |
+| Project | Syncs a mutable branch without pinning approved commits |
+| Job Template | Allows more input flexibility than needed |
+| Credential | Broad `sudo` across all of production |
+| RBAC | Governs launch without considering control over launched code |
+| Pipeline | Lacks staging/post-check/independent approval gates |
 
-### 15.2. Thiết kế cải tiến
+### 15.2. Improved design
 
-1. Bảo vệ Git branch, bắt buộc PR/review, khóa revision thực thi production.
-2. Chia Job Template theo mục đích: verify-only, staging apply, production apply; tách Inventory và Credential.
-3. Chỉ cấp quyền Execute cho Team cần chạy **đúng template**; không cấp Edit Project, Inventory hoặc Workflow nếu không cần.
-4. Giới hạn survey/prompt và kiểm tra biến Jinja2/đầu vào bằng `assert` hoặc argument specs phù hợp.
-5. Giảm quyền Machine Credential trên host, dùng account chuyên trách và policy sudo/WinRM phù hợp.
-6. Dùng staging validation, approval và canary/serial production; kiểm tra ứng dụng, trạng thái service và đường người dùng sau job.
-7. Bật/thu thập audit về Project sync, role assignment, job launch, workflow approval và thay đổi các tài nguyên liên quan.
+1. Protect Git branches, require PR/review, pin production execution revisions.
+2. Split Job Templates by purpose: verify-only, staging apply, production apply; separate Inventories and Credentials.
+3. Grant Execute only to Teams needing **that exact template**; withhold Edit on Projects, Inventories, or Workflows unless required.
+4. Restrict surveys/prompts and validate Jinja2/input variables with `assert` or argument specs.
+5. Minimize Machine Credential OS rights on hosts using dedicated service accounts and tight sudo/WinRM rules.
+6. Enforce staging validation, approvals, and canary/serial production; check app health, services, and user paths post-job.
+7. Enable/collect audits on Project syncs, role assignments, job launches, workflow approvals, and resource edits.
 
-Kết quả mong muốn: operator vẫn thực hiện được **công việc hợp lệ**, nhưng không thể tự biến một template đã duyệt thành công cụ chạy mã tùy ý trên production.
+Intended result: operators still accomplish **legitimate work**, yet cannot turn an approved template into arbitrary code execution on production.
 
-## 16. Checklist thiết kế RBAC trước khi đưa vào sử dụng
+## 16. Pre-rollout RBAC design checklist
 
-### 16.1. Chính sách danh tính và nhóm
+### 16.1. Identity and group policy
 
-- Mỗi người có danh tính riêng, MFA/SSO theo chính sách.
-- Team được đặt tên theo chức năng và môi trường; không dùng tài khoản admin chung.
-- Có danh sách owner và người duyệt cho các Team/role quan trọng.
-- Service accounts/tokens cho CI được tách khỏi tài khoản cá nhân.
-- Có quy trình thu hồi quyền và chuyển giao lịch chạy.
+- Every person has an individual identity with MFA/SSO per policy.
+- Teams are named by duty and environment; no shared admin accounts.
+- Owners and approvers documented for critical Teams/roles.
+- CI service accounts/tokens separated from human accounts.
+- Revocation and schedule-handover procedures established.
 
-### 16.2. Chính sách tài nguyên
+### 16.2. Resource policy
 
-- Project source/branch/revision được review, không bị thay tùy ý.
-- Inventory staging/production tách rõ, cập nhật nguồn động được kiểm soát.
-- Machine/Cloud/Vault Credentials được phân quyền riêng, không dùng chung bừa bãi.
-- EE image có nguồn tin cậy và phiên bản/digest phù hợp môi trường.
-- Job Templates có playbook, inventory, limit và input phù hợp trách nhiệm người Execute.
-- Workflow và Approval được bảo vệ trước quyền sửa/bypass.
-- Schedule và Webhook được coi là một đường launch thực sự, không phải cấu hình phụ vô hại.
+- Project source/branch/revision reviewed and protected from arbitrary edits.
+- Staging/production inventories strictly separated; dynamic source updates controlled.
+- Machine/Cloud/Vault Credentials access-controlled individually, never broadly shared.
+- EE images come from trusted registries with environment-appropriate versions/digests.
+- Job Templates align playbooks, inventories, limits, and inputs with operator duties.
+- Workflows and Approvals guarded against edits and direct-launch bypasses.
+- Schedules and Webhooks treated as real launch vectors, never harmless side settings.
 
-### 16.3. Chính sách vận hành
+### 16.3. Operational policy
 
-- Người xem chỉ có quyền xem dữ liệu cần thiết và log được bảo vệ.
-- Người chạy chỉ Execute công việc đã được chuẩn hóa.
-- Resource admin chỉ quản trị trong scope được giao; platform admin được cấp hạn chế.
-- Kiểm thử positive/negative permissions qua UI và API trong lab.
-- Kiểm tra quyền hiệu lực khi user thuộc nhiều Team.
-- Audit event/retention được cấu hình, có quy trình review quyền định kỳ.
-- Khi có thay đổi role, token hoặc Git/EE, đánh giá lại rủi ro quyền thực thi.
+- Viewers see only required data and redacted/protected logs.
+- Operators Execute only standardized jobs.
+- Resource admins manage only assigned scopes; platform admins strictly limited.
+- Positive/negative permissions verified via UI and API in lab.
+- Effective permissions audited for users in multiple Teams.
+- Audit event capture/retention configured with periodic access reviews.
+- Re-assess execution risk whenever roles, tokens, Git rules, or EEs change.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-1. **Vẽ mô hình RBAC.** Với hai Organization `Platform` và `Network`, tạo sơ đồ User, Team, Project, Inventory, Credential và Job Template. Vẽ đường cấp quyền Execute và Read theo tài nguyên.
-2. **Xây ma trận quyền.** Cho bốn vai trò Viewer, Staging Operator, Production Operator và Resource Admin. Xác định ai có thể xem Job, launch staging, launch production, chỉnh Project, chỉnh Credential và gán role.
-3. **Cấu hình lab.** Tạo một Job Template verify-only trên các host giả lập, cấp Viewer quyền Read và Operator quyền Execute. Đăng nhập bằng từng tài khoản và ghi lại kết quả positive/negative test.
-4. **Kiểm tra quyền gián tiếp.** Tạo một user thuộc hai Team (một Team được Read, Team còn lại được Execute). Xác định **effective permissions** và giải thích tại sao kiểm tra chỉ một role là không đủ.
-5. **Thử policy Git.** Giả lập người có Execute và quyền push vào một nhánh Project. Mô tả đường leo thang và đề xuất cách branch protection/commit pinning ngăn tác động.
-6. **Kiểm tra survey.** Thiết kế một Job Template có biến `target_environment` và `dry_run`. Xác định input nào operator được phép thay và cách giới hạn/validate để không chạy sang production ngoài ý muốn.
-7. **Thử API an toàn.** Dùng hai token test với quyền Read và Execute trên template verify-only; ghi nhận hành động được phép/bị từ chối tại API của đúng phiên bản.
-8. **Onboarding/offboarding.** Viết checklist cấp và thu hồi quyền cho nhân sự chuyển từ staging sang production, gồm Team, role trực tiếp, API token, Schedule, Git, SSO và credential.
-9. **Thiết kế workflow.** Vẽ `staging apply → verify → approval → production canary → post-check`. Chỉ ra ai được chạy, ai được duyệt và ai được sửa từng node.
-10. **Kiểm tra bảo mật.** Xem một playbook giả định in nội dung `db_password` bằng `debug`; giải thích tại sao Viewer đọc log có thể lộ bí mật và đề xuất sửa đúng lớp.
+1. **Diagram an RBAC model.** With two Organizations `Platform` and `Network`, diagram Users, Teams, Projects, Inventories, Credentials, and Job Templates. Draw Execute and Read grants per resource.
+2. **Build a permission matrix.** Cover Viewer, Staging Operator, Production Operator, and Resource Admin. Define who can view Jobs, launch staging, launch production, edit Projects, edit Credentials, and assign roles.
+3. **Lab configuration.** Create a verify-only Job Template over mock hosts; grant Viewer Read and Operator Execute. Log in as each account and record positive/negative test results.
+4. **Audit indirect permissions.** Put one user into two Teams (one holding Read, the other Execute). Determine **effective permissions** and explain why inspecting only one role is insufficient.
+5. **Test Git policy.** Simulate a user with Execute plus push rights to a Project branch. Describe the escalation path and show how branch protection/commit pinning blocks the risk.
+6. **Review surveys.** Design a Job Template with `target_environment` and `dry_run`. Decide which inputs operators may change and how to constrain/validate them against unintended production runs.
+7. **Safe API test.** Use two test tokens holding Read and Execute on a verify-only template; record allowed/denied actions against your version's API.
+8. **Onboarding/offboarding.** Write a grant/revocation checklist for someone moving from staging to production covering Teams, direct roles, API tokens, Schedules, Git, SSO, and credentials.
+9. **Workflow design.** Sketch `staging apply → verify → approval → production canary → post-check`. Label who can run, approve, and edit each node.
+10. **Security review.** Inspect a hypothetical playbook printing `db_password` via `debug`; explain why a Viewer reading logs exposes secrets and propose fixes at the proper layers.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**Hỏi:** Khác biệt quan trọng giữa Viewer và Operator là gì?
+**Q:** What is the core difference between a Viewer and an Operator?
 
-**Đáp:** Viewer chủ yếu xem dữ liệu/job trong phạm vi được cấp; Operator có thể **kích hoạt một Job Template** đã được cho phép. Quyền Execute có thể gây tác động thật trên managed node nên phải bảo vệ code, credential và input.
+**A:** A Viewer primarily views data/jobs in granted scope; an Operator can **launch an authorized Job Template**. Execute rights can modify live managed nodes, so code, credentials, and inputs must be protected.
 
-**Hỏi:** Được quyền Execute có đồng nghĩa biết mật khẩu Machine Credential không?
+**Q:** Does holding Execute mean knowing the Machine Credential password?
 
-**Đáp:** Không nhất thiết. Nền tảng có thể sử dụng credential trong job mà không hiển thị plaintext. Tuy nhiên, nếu người đó có thể điều khiển mã/đầu vào nhạy cảm, họ có thể khai thác **khả năng** của credential, nên vẫn cần đặc quyền tối thiểu và kiểm soát SCM.
+**A:** Not necessarily. The platform can inject credentials during execution without displaying plaintext. However, anyone able to control sensitive code or inputs can leverage **the credential's capabilities**, requiring least privilege and SCM controls.
 
-**Hỏi:** Một Resource Admin có phải là System Administrator không?
+**Q:** Is a Resource Admin a System Administrator?
 
-**Đáp:** Không mặc định. Resource Admin được cấp quyền trên tài nguyên hoặc scope cụ thể; System/Platform Administrator có quyền quản trị rộng hơn theo sản phẩm và phiên bản.
+**A:** Not by default. Resource Admins hold rights on specific resources or scopes; System/Platform Administrators hold broader administrative control depending on product and version.
 
-**Hỏi:** Tại sao thu hồi role trực tiếp của một user vẫn có thể chưa thu hồi hết quyền?
+**Q:** Why might revoking a user's direct role still leave them with access?
 
-**Đáp:** User có thể được cấp quyền qua Team, Organization, role khác hoặc token/danh tính ngoài hệ thống. Phải đánh giá **quyền hiệu lực** và toàn bộ đường truy cập.
+**A:** They may still receive permissions through Teams, Organizations, other roles, or external tokens/identities. Evaluate **effective permissions** across all paths.
 
-**Hỏi:** Khi job bị lỗi `permission denied` trên Linux host, có chắc phải cấp thêm role trong AWX/Controller?
+**Q:** When a job fails with `permission denied` on a Linux host, must you add more roles in AWX/Controller?
 
-**Đáp:** Không. Lỗi có thể nằm ở SSH user, `sudo/become`, file permission hoặc network trên managed node. Cần xác định lỗi ở lớp điều phối hay lớp thực thi trước khi điều chỉnh.
+**A:** No. The error may lie in the SSH user, `sudo/become`, filesystem permissions, or network on the managed node. Distinguish orchestration-layer permissions from execution-layer permissions before making changes.
 
-**Hỏi:** Một người chỉ có Execute nhưng được push mã lên Git branch của production có thể gây rủi ro gì?
+**Q:** What risk arises if an Execute-only user can push to a production Project's Git branch?
 
-**Đáp:** Họ có thể thay playbook mà template thực thi với credential mạnh, tạo đường leo thang quyền gián tiếp. Cần branch protection, review, khóa revision và giới hạn quyền người chạy.
+**A:** They can swap the playbook executed under privileged credentials, creating an indirect privilege escalation path. Enforce branch protection, reviews, pinned revisions, and restricted runner privileges.
 
-**Hỏi:** Vì sao phải thử cả negative test qua API?
+**Q:** Why must negative tests also run via API?
 
-**Đáp:** Vì ẩn nút trên UI không chứng minh server từ chối hành động. API và các đường launch khác phải thực thi cùng chính sách RBAC; thử nghiệm có kiểm soát giúp phát hiện cấp quyền vượt phạm vi.
+**A:** Hiding a button in the UI does not prove the server blocks the request. APIs and other launch channels must enforce the same RBAC policy; controlled testing catches over-privileged grants.
 
-**Hỏi:** Workflow có approval node thì có thể bỏ qua kiểm soát phân vai không?
+**Q:** If a workflow includes an approval node, can role separation be skipped?
 
-**Đáp:** Không. Phải kiểm tra quyền sửa workflow, quyền approve, khả năng launch trực tiếp job production và khả năng tự phê duyệt theo chính sách.
+**A:** No. Audit workflow edit rights, approver rights, direct launch rights on production child jobs, and self-approval policies.
 
-**Ghi nhớ:** RBAC trong AWX và Automation Controller phải được thiết kế theo **danh tính × hành động × tài nguyên × phạm vi**. **Viewer chỉ xem**, **Operator chỉ chạy job đã chuẩn hóa**, **Resource Admin quản trị trong scope**, còn **Platform Admin được cấp hạn chế**. Đừng đánh giá quyền ở giao diện đơn lẻ: hãy kiểm tra cả Git, Project, Inventory, Credential, EE, Workflow, API và quyền trên managed node; xác minh bằng các phép thử cho phép và từ chối trước khi đưa quyền vào vận hành production.
+**Key takeaway:** RBAC in AWX and Automation Controller must be designed across **identity × action × resource × scope**. **Viewers only read**, **Operators run standardized jobs**, **Resource Admins administer within scope**, and **Platform Admins stay tightly restricted**. Never judge permissions from a single UI screen: inspect Git, Projects, Inventories, Credentials, EEs, Workflows, APIs, and managed-node privileges together, and verify with both allow and deny tests before production rollout.

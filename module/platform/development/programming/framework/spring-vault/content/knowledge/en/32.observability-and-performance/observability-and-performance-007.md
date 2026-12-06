@@ -1,140 +1,140 @@
-# Chọn số kết nối và giới hạn đồng thời
+# Choosing Connection Counts and Concurrency Limits
 
-## 1. Vì sao số kết nối tới Vault ảnh hưởng cả hiệu năng lẫn độ tin cậy?
+## 1. Why Connection Counts to Vault Affect Both Performance and Reliability
 
-Một ứng dụng Spring Boot có thể đồng thời đọc secret KV, dùng Transit mã hóa dữ liệu, lấy thông tin xác thực database động và xin chứng thư PKI. Tất cả đều có thể tạo HTTP request tới **HashiCorp Vault** thông qua **Spring Vault**. Nếu mỗi request tạo một kết nối TLS mới, hệ thống tốn thời gian bắt tay và tài nguyên mạng. Nếu connection pool quá nhỏ, các luồng xử lý phải chờ lấy kết nối; nếu cho phép quá nhiều request đồng thời, ứng dụng có thể gây quá tải Vault, làm tăng timeout và tạo vòng lặp retry.
+A Spring Boot application may concurrently read KV secrets, encrypt data with Transit, fetch dynamic database credentials, and request PKI certificates. All of these can generate HTTP requests to **HashiCorp Vault** via **Spring Vault**. If every request opens a fresh TLS connection, the system wastes time on handshakes and network resources. If the connection pool is too small, worker threads wait for connections; if too many concurrent requests are allowed, the application can overload Vault, raise timeouts, and trigger retry loops.
 
-Bài học thuộc chương **Quan sát và hiệu năng** của module **SPRING_VAULT**. Trọng tâm là **chọn số kết nối và giới hạn đồng thời** cho các ứng dụng Java sử dụng `VaultTemplate`/`VaultOperations`; phối hợp với xác thực theo workload, Vault policy, vòng đời token và lease, hoạt động KV/Transit/PKI, đo lường và kiểm thử tích hợp.
+This lesson belongs to the **Observability and Performance** chapter of the **SPRING_VAULT** module. The focus is **choosing connection counts and concurrency limits** for Java applications using `VaultTemplate`/`VaultOperations`, coordinated with workload authentication, Vault policies, token and lease lifecycles, KV/Transit/PKI operations, observability, and integration testing.
 
-Một cấu hình tốt cần trả lời đồng thời bốn câu hỏi:
+A sound configuration must answer four questions simultaneously:
 
-1. Một instance ứng dụng cần bao nhiêu **kết nối HTTP có thể tái sử dụng** đến Vault?
-2. Có bao nhiêu **lời gọi Vault được phép thực hiện đồng thời**?
-3. Khi nhu cầu vượt giới hạn, request sẽ **đợi có thời hạn, bị từ chối hay được xếp hàng**?
-4. Nếu một request chậm, thất bại hoặc bị retry, hệ thống có bảo vệ được **login, renewal và các luồng quan trọng khác** không?
+1. How many **reusable HTTP connections** to Vault does one application instance need?
+2. How many **concurrent Vault calls** are permitted?
+3. When demand exceeds the limit, will requests **wait with a timeout, fail fast, or queue**?
+4. If a request is slow, fails, or retries, can the system protect **login, renewal, and other critical paths**?
 
-Không có con số cố định như “mọi ứng dụng nên mở 100 kết nối”. Cần đo tải, thời gian phản hồi, quy mô replica và năng lực Vault trong môi trường gần production.
+There is no magic constant like "every application should open 100 connections." You must measure load, response times, replica scale, and Vault capacity in a production-like environment.
 
-## 2. Phân biệt kết nối, đồng thời, tốc độ và luồng thực thi
+## 2. Distinguishing Connections, Concurrency, Rate, and Threads
 
-Các khái niệm này liên quan nhưng **không tương đương**:
+These concepts are related but **not equivalent**:
 
-| Khái niệm | Ý nghĩa | Công cụ kiểm soát |
+| Concept | Meaning | Control Mechanism |
 | --- | --- | --- |
-| **TCP/TLS connection** | Kênh mạng tới Vault endpoint hoặc proxy; có thể tái sử dụng | HTTP client connection pool, keep-alive |
-| **Max connections per route** | Số kết nối HTTP tối đa tới một đích/route cụ thể | HTTP connection manager |
-| **Max connections total** | Tổng kết nối HTTP tối đa trong một client | HTTP connection manager |
-| **In-flight requests / concurrency** | Số lời gọi đang xử lý hoặc chờ response đồng thời | Semaphore, bulkhead, worker pool |
-| **Request rate / RPS** | Số request mới gửi mỗi giây | Rate limiter, token bucket, queue |
-| **HTTP client thread** | Luồng thực thi chờ I/O trong client đồng bộ | Executor/thread pool hoặc virtual threads |
-| **Timeout** | Thời gian cho phép tại từng giai đoạn gọi | Client request factory, HTTP client, ứng dụng |
-| **Connection pool của database** | Số kết nối JDBC tới database, ví dụ HikariCP | HikariCP, **không phải** Vault HTTP pool |
+| **TCP/TLS connection** | Network channel to a Vault endpoint or proxy; reusable | HTTP client connection pool, keep-alive |
+| **Max connections per route** | Maximum HTTP connections to a specific target/route | HTTP connection manager |
+| **Max connections total** | Maximum HTTP connections across one client | HTTP connection manager |
+| **In-flight requests / concurrency** | Calls currently executing or awaiting a response simultaneously | Semaphore, bulkhead, worker pool |
+| **Request rate / RPS** | New requests dispatched per second | Rate limiter, token bucket, queue |
+| **HTTP client thread** | Execution thread waiting on I/O in a synchronous client | Executor/thread pool or virtual threads |
+| **Timeout** | Time allowed at each call stage | Client request factory, HTTP client, application |
+| **Database connection pool** | JDBC connections to the database, e.g., HikariCP | HikariCP, **not** the Vault HTTP pool |
 
-Với cách gọi đồng bộ dựa trên HTTP/1.1, thường một kết nối xử lý một request đang chờ response tại một thời điểm; keep-alive giúp tái sử dụng kết nối đó cho request khác. Với HTTP/2, multiplexing có thể thay đổi mối quan hệ giữa số kết nối và số request đồng thời. **Hãy dựa trên khả năng thực tế của HTTP client/proxy/Vault trong triển khai**, không mặc định mọi kết nối luôn hỗ trợ HTTP/2.
+In synchronous HTTP/1.1 calls, one connection typically handles one in-flight request at a time; keep-alive allows reusing that connection for subsequent requests. With HTTP/2, multiplexing changes the relationship between connection count and concurrent requests. **Base decisions on the actual capabilities of your HTTP client/proxy/Vault deployment**, rather than assuming every connection uses HTTP/2.
 
-**Tăng số kết nối không tự làm tăng RPS** nếu bottleneck nằm ở Vault storage, CPU, network, TLS proxy hoặc cơ sở dữ liệu được secrets engine sử dụng. Ngược lại, tăng số worker mà không tăng giới hạn pool có thể chỉ khiến nhiều worker chờ trong hàng đợi HTTP.
+**Increasing connection count will not raise RPS** if the bottleneck sits in Vault storage, CPU, network, TLS proxy, or a database used by a secrets engine. Conversely, adding more workers without raising pool limits may simply queue more workers waiting on HTTP connections.
 
-### 2.1. Ba hàng đợi cần nhìn thấy
+### 2.1. Three Queues You Need to See
 
 ~~~mermaid
 flowchart LR
-    A[HTTP/gRPC requests đến ứng dụng] --> B[Queue hoặc executor]
-    B --> C[Semaphore giới hạn Vault calls]
+    A[HTTP/gRPC requests arriving at app] --> B[Queue or executor]
+    B --> C[Semaphore limiting Vault calls]
     C --> D[HTTP client connection pool]
     D --> E[Load balancer / Vault endpoint]
     E --> F[Vault core, auth, secrets engine, storage]
-    F --> G[DB/PKI backend nếu engine cần]
+    F --> G[DB/PKI backend if engine needs it]
 ~~~
 
-Một request có thể chờ ở **executor**, tiếp tục chờ **permit** và cuối cùng còn chờ **HTTP connection**. Nếu không đo từng vị trí, toàn bộ độ trễ dễ bị gán nhầm là “Vault chậm”. Tốt nhất là thiết kế một hoặc hai hàng đợi có giới hạn, thay vì tạo ba hàng đợi dài không có người chịu trách nhiệm.
+A request may wait in the **executor**, then wait for a **permit**, and finally wait for an **HTTP connection**. Without measuring each stage, all latency gets blamed on "Vault is slow." It is far better to design one or two bounded queues than three deep unowned queues.
 
-## 3. Đặc điểm lưu lượng Vault trong một ứng dụng Spring Boot
+## 3. Vault Traffic Characteristics in a Spring Boot Application
 
-Không phải mọi API của Vault có cùng độ trễ và độ quan trọng.
+Not all Vault APIs have the same latency or criticality.
 
-| Hoạt động | Ví dụ | Tính chất tải |
+| Operation | Example | Load Characteristics |
 | --- | --- | --- |
-| **KV read** | `secret/data/orders/config` | Đọc cấu hình; có thể cache theo chính sách |
-| **Transit encrypt/decrypt** | `transit/encrypt/orders` | Có thể tăng theo số request nghiệp vụ; cân nhắc batch |
-| **Transit rewrap** | `transit/rewrap/orders` | Tác vụ migration/batch, dễ tạo burst |
-| **Database dynamic credentials** | `database/creds/orders-ro` | Mỗi lần đọc có thể **cấp credential và lease mới** |
-| **PKI issue/revoke** | `pki/issue/service` | Có thể tạo hoặc thu hồi chứng thư; retry cần thận trọng |
-| **Workload authentication** | Kubernetes, AppRole, JWT | Cần thiết để duy trì quyền truy cập Vault |
-| **Token/lease renewal** | Gia hạn token hoặc lease | Có hạn thời gian; bị starvation có thể gây sự cố dây chuyền |
+| **KV read** | `secret/data/orders/config` | Configuration read; cacheable per policy |
+| **Transit encrypt/decrypt** | `transit/encrypt/orders` | Scales with business requests; consider batching |
+| **Transit rewrap** | `transit/rewrap/orders` | Migration/batch workload; easily creates bursts |
+| **Database dynamic credentials** | `database/creds/orders-ro` | Each read can **mint a new credential and lease** |
+| **PKI issue/revoke** | `pki/issue/service` | Creates or revokes certificates; retries require caution |
+| **Workload authentication** | Kubernetes, AppRole, JWT | Essential to retain Vault access |
+| **Token/lease renewal** | Renewing tokens or leases | Time-bounded; starvation triggers cascading outages |
 
-**Khác biệt quan trọng:** nhiều request KV read hoặc Transit decrypt có thể mang tính đọc; nhưng PKI issue hay Database credentials read **có tác dụng phụ** là tạo tài nguyên mới. Không dùng cùng một retry policy “thử lại mọi lỗi” cho tất cả engine.
+**Crucial difference:** many KV reads or Transit decrypts are read-only or idempotent in intent, whereas PKI issuance or dynamic database credential reads **have side effects** that allocate new resources. Never apply a blanket "retry on any error" policy across all engines.
 
-Bên cạnh request chủ động từ controller/service, Spring Vault hoặc Spring Cloud Vault còn có thể gọi Vault để **đăng nhập lại, renew token và renew/revoke lease**. Khi sizing, phải cộng thêm luồng này và **chừa khoảng dự phòng** cho tác vụ có deadline. Nếu job encrypt dùng hết mọi connection slot và mọi worker, token/lease có thể hết hạn trước khi kịp renew.
+Besides explicit controller/service calls, Spring Vault or Spring Cloud Vault also calls Vault to **re-login, renew tokens, and renew/revoke leases**. When sizing, account for this traffic and **reserve headroom** for deadline-sensitive tasks. If an encryption job consumes every connection slot and worker thread, tokens/leases can expire before they can be renewed.
 
-## 4. Tính số kết nối bắt đầu từ phép đo
+## 4. Calculating Initial Connection Counts from Measurements
 
-### 4.1. Little's Law cho số request đang xử lý
+### 4.1. Little's Law for In-Flight Requests
 
-Với hệ thống tương đối ổn định, **Little's Law**:
+For a relatively steady system, **Little's Law** states:
 
 \[
 L = \lambda \times W
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là số request đang nằm trong hệ thống (trung bình).
-- \(\lambda\) là lưu lượng hoàn thành trung bình, tính bằng request/giây.
-- \(W\) là thời gian một request ở trong hệ thống, tính bằng giây.
+- \(L\) is the average number of requests in the system.
+- \(\lambda\) is the average completion throughput in requests/second.
+- \(W\) is the average time a request spends in the system in seconds.
 
-Nếu đo **60 Vault request/giây cho mỗi instance** và thời gian HTTP call trung bình **120 ms** thì:
+If you measure **60 Vault requests/second per instance** with an average HTTP call duration of **120 ms**:
 
 \[
 L_{\mathrm{avg}} = 60 \times 0.120 = 7.2
 \]
 
-Trung bình có khoảng 7–8 request đang chờ/được phục vụ. Đây là **mức đồng thời trung bình**, không phải giá trị max connection pool nên cấu hình ngay. Lưu lượng thường tăng theo burst và thời gian phản hồi ở p95/p99 cao hơn trung bình.
+On average, roughly 7–8 requests are waiting or being served. This is **average concurrency**, not the max connection pool size to configure immediately. Traffic arrives in bursts, and p95/p99 latencies exceed the mean.
 
-### 4.2. Dùng p95 làm giả định sizing thận trọng
+### 4.2. Using p95 as a Conservative Sizing Assumption
 
-Giả sử cùng instance có:
+Suppose the same instance has:
 
-- Peak throughput cần đáp ứng: **60 request/giây**.
-- Latency trung bình của lời gọi Vault: **120 ms**.
-- Latency p95 trong phép đo tải: **250 ms**.
-- Dự phòng minh họa: **50%**.
+- Target peak throughput: **60 requests/second**.
+- Mean Vault call latency: **120 ms**.
+- Load-test p95 latency: **250 ms**.
+- Illustrative safety headroom: **50%**.
 
-Một phép **ước lượng capacity**, không phải Little's Law chính xác khi thay mean bằng p95:
+A **capacity estimate** (noting that substituting p95 for mean is an engineering approximation, not strict Little's Law):
 
 \[
 C_{\mathrm{estimate}} \approx
   60 \times 0.250 \times 1.5 = 22.5
 \]
 
-Có thể chọn một **điểm bắt đầu** như **24 kết nối per route** cho instance, **32 kết nối total**, đồng thời cho phép **20 lời gọi nghiệp vụ** ở cổng semaphore, để còn khoảng trống cho các request quản trị/renewal dùng cùng HTTP pool.
+You might pick a **starting point** like **24 connections per route** per instance, **32 connections total**, and allow **20 business calls** through a semaphore gate so headroom remains for management/renewal requests sharing the HTTP pool.
 
-Các con số là **giả định bài tập**, không phải khuyến nghị mặc định của HashiCorp hoặc Spring. Phải kiểm chứng dưới tải thật và cân nhắc cách Spring Vault phục vụ auth/session. Một semaphore 20 permit không tự dành riêng 4 connection cho renewal nếu pool có nhiều caller khác không đi qua cùng gate; cần xác định rõ các client cùng dùng pool và điều phối mức ưu tiên.
+These numbers are **exercise assumptions**, not default HashiCorp or Spring recommendations. Validate under real load and account for how Spring Vault handles auth/sessions. A 20-permit semaphore does not strictly reserve 4 connections for renewals if other callers use the pool outside the gate; identify every caller sharing the pool and manage priority explicitly.
 
-### 4.3. Tính tổng theo số replica
+### 4.3. Scaling Across Replicas
 
-Nếu mỗi Pod cho phép tối đa **24 kết nối** tới Vault và có **6 Pod**:
+If each Pod allows up to **24 connections** to Vault and you run **6 Pods**:
 
 \[
 C_{\mathrm{fleet}} \leq 24 \times 6 = 144
 \]
 
-Đây mới chỉ là một nhóm service; phải cộng workload khác, CI jobs, Vault Agent/proxy và tác vụ quản trị. Khi HPA scale từ 6 lên 20 Pod, mức kết nối tiềm năng thành **480**, dù cấu hình mỗi Pod không đổi.
+That is just one service; add other workloads, CI jobs, Vault Agent/proxies, and administrative tasks. When HPA scales from 6 to 20 Pods, potential connections rise to **480**, even with unchanged per-Pod config.
 
-**Vì vậy cần đo cả cấp instance và cấp cụm.** Giới hạn per-Pod không thay thế một cơ chế kiểm soát tổng tải của cả fleet nếu autoscaling có thể khiến mọi Pod cùng tăng lưu lượng.
+**Therefore measure at both instance and cluster levels.** Per-Pod caps do not replace fleet-wide load control if autoscaling can multiply traffic across all Pods simultaneously.
 
-### 4.4. Một công thức không giải quyết được mọi bottleneck
+### 4.4. No Single Formula Fixes Every Bottleneck
 
-Nếu Vault backend chịu tải cao, tăng `maxConnections` không làm latency giảm. Nếu hệ thống đang thiếu connection pool, biểu đồ thường cho thấy **pending connection requests** tăng trong khi Vault CPU/storage latency vẫn thấp. Nếu lỗi bắt đầu từ token auth hoặc database plugin, triệu chứng sẽ khác.
+If the Vault backend is overloaded, raising `maxConnections` will not reduce latency. If the system is starved for pool connections, graphs typically show **pending connection requests** climbing while Vault CPU/storage latency remains low. If failures start at token auth or a database plugin, symptoms differ again.
 
-Phương pháp đúng là **đo → giả thuyết bottleneck → thay một biến → đo lại**, không tinh chỉnh connection count chỉ dựa trên trực giác.
+The right method is **measure -> hypothesize bottleneck -> change one variable -> re-measure**, never tuning connection counts by guesswork.
 
-## 5. Cấu hình HTTP connection pool cho Spring Vault
+## 5. Configuring an HTTP Connection Pool for Spring Vault
 
-`VaultOperations`/`VaultTemplate` thường gọi REST API qua thành phần HTTP client đồng bộ. Tùy phiên bản Spring Framework, Spring Vault và cách cấu hình, HTTP transport có thể sử dụng JDK HTTP hoặc Apache HttpClient. Để tận dụng connection pooling có kiểm soát, một cách làm là cung cấp `ClientHttpRequestFactory` dùng Apache HttpClient với pool riêng cho Vault.
+`VaultOperations`/`VaultTemplate` typically invokes REST APIs through a synchronous HTTP client. Depending on Spring Framework, Spring Vault versions, and configuration, transport may use JDK HTTP or Apache HttpClient. To gain controlled connection pooling, one option is supplying a `ClientHttpRequestFactory` backed by Apache HttpClient with a Vault-specific pool.
 
-### 5.1. Ví dụ Spring Boot 3 / Spring Framework 6 + Apache HttpClient 5
+### 5.1. Spring Boot 3 / Spring Framework 6 + Apache HttpClient 5 Example
 
-Ví dụ dưới đây sử dụng **HttpClient 5** và một connection manager có giới hạn. Dependency cần phù hợp với phiên bản Spring của dự án, ví dụ `org.apache.httpcomponents.client5:httpclient5`. Đừng trộn nhầm import Apache HttpClient **4.x** và **5.x**.
+The example below uses **HttpClient 5** and a bounded connection manager. Ensure the dependency matches your Spring version, e.g., `org.apache.httpcomponents.client5:httpclient5`. Never mix Apache HttpClient **4.x** and **5.x** imports.
 
 ~~~java
 package com.example.vault.config;
@@ -188,22 +188,22 @@ public class VaultHttpPoolConfiguration {
 }
 ~~~
 
-**Các tham số trong ví dụ:**
+**Parameters in this example:**
 
-- `setMaxConnTotal(32)`: giới hạn tổng kết nối trong **một HTTP client**.
-- `setMaxConnPerRoute(24)`: giới hạn kết nối tới một route, thường là Vault endpoint/host:port tương ứng. Nếu client đi qua proxy, cần kiểm tra cách route được xác định.
-- `setConnectionRequestTimeout(300 ms)`: thời gian tối đa một request được chờ **mượn connection từ pool**.
-- `setResponseTimeout(3 s)`: timeout ở giai đoạn chờ HTTP response; không thay thế ngân sách thời gian end-to-end của ứng dụng.
-- `setSoTimeout(3 s)`: socket read timeout ở transport tương ứng; hành vi chính xác phụ thuộc client/version.
-- `evictExpiredConnections()`: làm sạch kết nối đã hết hiệu lực theo cơ chế của HTTP client.
+- `setMaxConnTotal(32)`: caps total connections in **one HTTP client**.
+- `setMaxConnPerRoute(24)`: caps connections to one route, typically the Vault endpoint/host:port. If traffic goes through a proxy, verify how routes are keyed.
+- `setConnectionRequestTimeout(300 ms)`: max time a request waits to **borrow a connection from the pool**.
+- `setResponseTimeout(3 s)`: timeout waiting for the HTTP response; does not replace the application's end-to-end deadline budget.
+- `setSoTimeout(3 s)`: socket read timeout at the transport layer; exact behavior depends on client/version.
+- `evictExpiredConnections()`: cleans up expired connections using the HTTP client's mechanism.
 
-Ví dụ **chưa trình bày toàn bộ cấu hình TLS**: trong production phải xác minh certificate chain, hostname, truststore và các chính sách TLS của Vault/LB. Không dùng `TrustAllStrategy` hoặc tắt hostname verification để tối ưu thời gian kết nối.
+This example **does not show full TLS configuration**: in production you must verify certificate chains, hostnames, truststores, and Vault/LB TLS policies. Never use `TrustAllStrategy` or disable hostname verification to speed up connections.
 
-**Lưu ý về connect timeout:** giới hạn thời gian bắt tay kết nối TCP và TLS cần được cấu hình riêng theo các API tương thích của HttpClient version (ví dụ connection config/manager hoặc request factory). Không cho rằng `responseTimeout` đã giới hạn mọi giai đoạn DNS, TCP connect, TLS handshake và chờ permit. Timeout tổng thể phải được kiểm tra bằng integration test.
+**Connect timeout note:** TCP connect and TLS handshake limits must be configured separately via the compatible APIs for your HttpClient version (e.g., connection config/manager or request factory). Do not assume `responseTimeout` bounds DNS, TCP connect, TLS handshake, and permit waiting combined. Verify overall timeouts with integration tests.
 
-### 5.2. Gắn request factory với VaultTemplate
+### 5.2. Wiring the Request Factory into VaultTemplate
 
-Cần bảo đảm **chính HTTP client được VaultTemplate sử dụng**, không phải chỉ một `RestTemplate` khác trong ứng dụng. Ví dụ phác thảo wiring với `VaultEndpoint` và `ClientAuthentication` do ứng dụng đã cấu hình theo workload:
+Ensure you configure **the exact HTTP client used by `VaultTemplate`**, not just another `RestTemplate` in the app. Example sketch wiring `VaultEndpoint` and workload-configured `ClientAuthentication`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -225,21 +225,21 @@ VaultOperations vaultOperations(
 }
 ~~~
 
-Đây là ví dụ tích hợp để nêu rõ **HTTP factory được tiêm vào client Vault**, không phải hướng dẫn tự tạo token. Tùy Spring Vault version và session manager được dùng, constructor/configuration hỗ trợ có thể khác. Nếu dùng **Spring Cloud Vault auto-configuration**, hãy cấu hình client/factory theo extension point của phiên bản đó thay vì tạo hai bean VaultTemplate cạnh tranh hoặc tưởng thay đổi bean RestTemplate chung sẽ tự áp dụng cho Vault.
+This integration snippet highlights **injecting the HTTP factory into the Vault client**, not manual token creation. Depending on Spring Vault version and session manager, supported constructors/configurations may differ. If using **Spring Cloud Vault auto-configuration**, customize the client/factory via that version's extension points rather than creating two competing `VaultTemplate` beans or assuming changing a general `RestTemplate` bean automatically affects Vault.
 
-Khi cấu hình auth theo workload, cần xét cả các HTTP call để đăng nhập, renew token và xử lý lease. Nếu chúng dùng HTTP client hoặc session manager khác, phải đo và cấu hình **từng đường gọi thực sự**.
+When configuring workload auth, also account for HTTP calls that perform login, token renewal, and lease management. If they use a separate HTTP client or session manager, measure and configure **each actual call path**.
 
-### 5.3. Pool connection cần có lifecycle
+### 5.3. Connection Pools Need a Lifecycle
 
-Pool là tài nguyên; nên có bean lifecycle để **đóng client khi ứng dụng dừng**, không tạo một `CloseableHttpClient` mới cho mỗi lời gọi. Cần xác minh connection reuse qua metrics hoặc trace mạng không chứa secret, và kiểm tra trường hợp Vault/LB đóng kết nối idle lâu ngày.
+Pools hold system resources; give them a bean lifecycle so the client **closes on application shutdown**, rather than creating a new `CloseableHttpClient` per call. Verify connection reuse via metrics or secret-free network traces, and test how Vault/LBs close long-idle connections.
 
-Nếu có HA/load balancer, các backend node có thể thay đổi. Client cần xử lý stale connections và kết nối mới an toàn; không cố ghim IP node hoặc làm mất xác minh chứng chỉ chỉ để tránh DNS/TLS overhead.
+Behind an HA setup or load balancer, backend nodes can rotate. Clients must handle stale connections and new connections cleanly; never pin node IPs or break certificate verification just to avoid DNS/TLS overhead.
 
-## 6. Giới hạn đồng thời bằng semaphore / bulkhead
+## 6. Limiting Concurrency with a Semaphore / Bulkhead
 
-Connection pool bảo vệ **số kết nối**, nhưng không nhất thiết bảo vệ **số lời gọi nghiệp vụ đang chờ**. Nếu 500 thread cùng gọi Vault và pool chỉ có 24 connection, 476 thread còn lại có thể chờ trong queue của connection manager, tiêu tốn tài nguyên ứng dụng và gây timeout dây chuyền.
+A connection pool protects **connection count**, not necessarily **queued business calls waiting for connections**. If 500 threads call Vault concurrently against a 24-connection pool, the other 476 threads may queue inside the connection manager, tying up app resources and causing cascading timeouts.
 
-Giải pháp là đặt một **concurrency gate** bên ngoài các thao tác Vault do nghiệp vụ chủ động tạo. Ví dụ Java 17+:
+The fix is placing a **concurrency gate** outside business-initiated Vault operations. Java 17+ example:
 
 ~~~java
 package com.example.vault.resilience;
@@ -304,7 +304,7 @@ public final class VaultConcurrencyGate {
 }
 ~~~
 
-Ví dụ wiring giới hạn **20 lời gọi nghiệp vụ** với thời gian đợi permit tối đa **200 ms**:
+Example bean wiring capping **20 business calls** with a max permit wait of **200 ms**:
 
 ~~~java
 @Bean
@@ -314,7 +314,7 @@ VaultConcurrencyGate vaultConcurrencyGate() {
 }
 ~~~
 
-Sử dụng với `VaultOperations`:
+Using it with `VaultOperations`:
 
 ~~~java
 VaultResponse response = gate.execute(
@@ -326,124 +326,124 @@ if (response == null || response.getData() == null) {
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- `Semaphore` đếm **lời gọi đang trong critical section**, không phải số kết nối thực. Mọi lệnh trong một wrapper chỉ giữ permit trong thời gian thực hiện Vault call; tránh giữ permit trong lúc xử lý DB/CPU dài sau response.
-- Khi vượt giới hạn, chương trình **từ chối hoặc trả backpressure** thay vì chờ vô hạn. Tầng API phải ánh xạ exception sang phản hồi phù hợp (ví dụ 503 với chính sách retry) hoặc đưa vào queue bounded.
-- `finally` bảo đảm trả permit khi lời gọi ném exception.
-- Khi `InterruptedException`, bảo toàn interrupt flag; không tiếp tục gọi Vault.
-- Chế độ semaphore `fair=true` giảm khả năng starvation nhưng có thể giảm throughput; benchmark nếu độ trễ nhạy cảm.
-- Gate phải là **singleton per application instance**, không tạo mới trong mỗi request.
-- Không bọc một lời gọi `gate.execute()` vào `gate.execute()` khác cùng gate; tránh deadlock do semaphore không re-entrant.
-- Nếu dùng reactive hoặc virtual threads, số thread rẻ hơn **không có nghĩa Vault chịu tải đồng thời vô hạn**. Vẫn cần bulkhead tại ranh giới I/O.
+- `Semaphore` counts **calls inside the critical section**, not raw physical connections. Keep only the Vault call inside the wrapper; avoid holding permits during lengthy post-response DB or CPU processing.
+- When limits are exceeded, **fail fast or apply backpressure** instead of waiting forever. Upper API layers should map the exception to an appropriate response (e.g., 503 with retry guidance) or a bounded queue.
+- `finally` ensures permits are released even when calls throw exceptions.
+- On `InterruptedException`, restore the interrupt flag and do not proceed to call Vault.
+- `fair=true` reduces starvation risk at some throughput cost; benchmark if latency-sensitive.
+- The gate must be a **singleton per application instance**, never instantiated per request.
+- Never nest `gate.execute()` inside another `gate.execute()` on the same gate; semaphores are not re-entrant and nesting risks deadlocks.
+- With reactive stacks or virtual threads, cheaper threads **do not mean Vault handles infinite concurrency**. You still need a bulkhead at the I/O boundary.
 
-**Chưa giải quyết:** Gate này chỉ giới hạn các lời gọi **đi qua nó**. Nếu Spring Vault session, token renewal hoặc lease renewal gọi Vault ngoài gate, chúng vẫn có thể sử dụng các kết nối trong HTTP pool. Điều đó có thể có chủ đích để ưu tiên renewal; phải kiểm tra tổng tải và khả năng dành capacity thực tế.
+**Open caveat:** This gate only constrains calls **passing through it**. If Spring Vault sessions, token renewals, or lease renewals call Vault outside the gate, they still draw from the HTTP pool. That may be intentional to prioritize renewals; verify total load and real capacity reservation.
 
-## 7. Rate limiting khác concurrency limiting
+## 7. Rate Limiting Is Not Concurrency Limiting
 
-Semaphore giữ số request đồng thời không vượt `N`. Nhưng nếu mỗi request hoàn thành trong 5 ms, gate 20 permit về lý thuyết vẫn cho phép RPS rất cao. Ngược lại, rate limiter 50 RPS có thể có 50 request cùng đang chờ nếu latency tăng lên 1 giây.
+A semaphore caps concurrent requests at `N`. Yet if every request finishes in 5 ms, a 20-permit gate still allows very high theoretical RPS. Conversely, a 50 RPS rate limiter can accumulate 50 concurrent waiting requests if latency climbs to 1 second.
 
-| Mục tiêu | Kỹ thuật |
+| Goal | Technique |
 | --- | --- |
-| Không quá 20 lời gọi Vault đang chạy | Semaphore/bulkhead |
-| Không tạo hơn 100 request Vault mỗi giây | Rate limiter/token bucket |
-| Không để queue grow vô hạn | Bounded queue + thời gian đợi hữu hạn |
-| Không quá 32 kết nối trong HTTP client | Connection manager |
-| Không chờ quá SLA | End-to-end deadline + timeout từng giai đoạn |
-| Không để batch job giành hết tài nguyên | Separate gate/worker pool, admission control |
+| No more than 20 active Vault calls | Semaphore / bulkhead |
+| No more than 100 Vault requests per second | Rate limiter / token bucket |
+| Prevent unbounded queue growth | Bounded queue + bounded wait time |
+| No more than 32 connections in the HTTP client | Connection manager |
+| Never exceed SLA wait budget | End-to-end deadline + per-stage timeouts |
+| Prevent batch jobs from starving interactive work | Separate gate/worker pool, admission control |
 
-Với nhiều Pod, giới hạn cục bộ `20 concurrent` chỉ bảo đảm **mỗi Pod** tối đa 20, không phải toàn service. Nếu cần giới hạn RPS **toàn fleet**, một hệ thống điều phối rate limit hoặc cơ chế admission control tập trung có thể cần thiết; nó cũng phải được thiết kế để không trở thành điểm lỗi duy nhất.
+Across multiple Pods, a local `20 concurrent` limit caps only **each Pod** at 20, not the whole service. If a **fleet-wide** RPS limit is required, a distributed rate-limiting or admission-control mechanism may be needed—designed carefully so it does not become a single point of failure.
 
-Không dùng connection count như công cụ rate limiting thay thế: giới hạn ít connection có thể tạo hàng chờ dài nhưng không bảo đảm số request mỗi giây nếu response rất nhanh.
+Never use connection count as a substitute for rate limiting: small connection limits build long queues without capping RPS when responses are fast.
 
-## 8. Ưu tiên request có deadline: authentication và lease renewal
+## 8. Prioritizing Deadline-Sensitive Requests: Authentication and Lease Renewal
 
-Một rủi ro vận hành là **starvation**. Job batch gọi Transit có thể chiếm phần lớn connection và permit, trong khi một thao tác renew token hoặc database lease có deadline ngắn lại bị chặn.
+One operational risk is **starvation**. A batch job calling Transit can monopolize connections and permits, blocking short-deadline token or database lease renewals.
 
-### 8.1. Thiết kế hai nhóm tải
+### 8.1. Designing Two Workload Classes
 
-Ví dụ service có hai nhóm hoạt động:
+Suppose a service has two activity classes:
 
-| Nhóm | Ví dụ | Yêu cầu |
+| Class | Examples | Requirement |
 | --- | --- | --- |
-| **Interactive / security-critical** | Đăng nhập lại, token/lease renewal, đọc secret cần để tiếp tục phục vụ | Deadline rõ ràng, hạn chế starvation |
-| **Background / bulk** | Rewrap hàng loạt, đồng bộ mã hóa, import dữ liệu | Có thể tạm dừng, batch, giới hạn throughput |
+| **Interactive / security-critical** | Re-login, token/lease renewal, reading secrets needed to keep serving | Strict deadlines, minimal starvation |
+| **Background / bulk** | Bulk rewrap, encryption sync, data imports | Pausable, batchable, throughput-capped |
 
-Có thể dùng **hai concurrency gate**: gate nhỏ cho batch (ví dụ 8) và gate riêng cho request nghiệp vụ cần đáp ứng nhanh, trong khi vẫn đặt giới hạn ở HTTP connection manager. Nếu cần ưu tiên thật sự, có thể **tách HTTP client/pool** cho renewal và batch hoặc dành một lượng capacity cụ thể, không chỉ đặt tên “priority” mà tất cả đều tranh cùng pool kín slot.
+You can use **two concurrency gates**: a small gate for batch work (e.g., 8) and a separate gate for latency-sensitive business requests, alongside HTTP connection manager caps. For true isolation, **separate the HTTP client/pool** for renewals vs. batch work or explicitly reserve capacity, rather than merely labeling "priority" while all callers fight over one saturated slot pool.
 
-Trước khi tách client, xác minh Spring Vault/session manager nào đang thực hiện renew và cách tránh tạo hai bộ quản lý token cạnh tranh. Không tự ý renew cùng token/lease từ nhiều scheduler mà không hiểu lifecycle.
+Before splitting clients, check which Spring Vault/session manager handles renewals and avoid creating two competing token managers. Never renew the same token/lease independently from multiple schedulers without understanding the lifecycle.
 
-### 8.2. Chống startup thundering herd
+### 8.2. Preventing Startup Thundering Herds
 
-Nếu 30 Pod khởi động cùng lúc và tất cả đều:
+If 30 Pods start at once and all of them:
 
-1. Đăng nhập Vault.
-2. Đọc cùng secret KV.
-3. Lấy một database credential động.
-4. Khởi tạo connection pool JDBC.
+1. Log in to Vault.
+2. Read the same KV secrets.
+3. Request a dynamic database credential.
+4. Initialize a JDBC connection pool.
 
-thì Vault và PostgreSQL có thể nhận burst lớn trong vài giây. Các kỹ thuật cần cân nhắc:
+then Vault and PostgreSQL can absorb a massive burst within seconds. Techniques to consider:
 
-- Rolling deployment và giới hạn số Pod khởi động đồng thời.
-- Jitter nhỏ ở bước không mang tính deadline, hoặc queue có kiểm soát.
-- Cache cấu hình KV phù hợp với chính sách cập nhật (không cache token/credential quá hạn).
-- Không cấp dynamic database credential mới cho **mỗi HTTP request**.
-- Theo dõi số role/user/lease được phát hành và connection count tại PostgreSQL.
-- Không retry đồng loạt khi Vault mới phục hồi.
+- Rolling deployments with limits on simultaneously starting Pods.
+- Small jitter on non-deadline steps, or controlled queuing.
+- KV config caching aligned with update policy (never cache expired tokens/credentials).
+- Never mint a new dynamic database credential on **every HTTP request**.
+- Monitor issued roles/users/leases and connection counts on PostgreSQL.
+- Avoid simultaneous retry bursts right as Vault recovers.
 
-**TTL của Vault authentication token và lease không phụ thuộc vào HTTP keep-alive.** Một connection còn mở không làm token hoặc lease tiếp tục hợp lệ; ngược lại token được renew không đồng nghĩa connection HTTP đã sẵn sàng.
+**Vault authentication token and lease TTLs are independent of HTTP keep-alive.** An open connection does not keep a token or lease valid; conversely, renewing a token does not guarantee an HTTP connection is healthy.
 
-## 9. Ngân sách timeout và retry khi có tải
+## 9. Timeout and Retry Budgets Under Load
 
-Một request đi qua nhiều bước: chờ semaphore, chờ HTTP connection, TCP/TLS connect, gửi request, chờ Vault response, giải mã JSON và xử lý ứng dụng. Nếu mọi bước có timeout riêng lớn mà không có deadline tổng, latency người dùng có thể vượt SLA nhiều lần.
+A single request passes through multiple stages: waiting on semaphore, waiting on HTTP connection, TCP/TLS connect, sending request, awaiting Vault response, JSON decoding, and app processing. If every stage has a large independent timeout with no overall deadline, user latency can exceed SLAs many times over.
 
-Ví dụ ngân sách minh họa cho một lời gọi trực tiếp:
+Illustrative budget for a direct call:
 
-| Giai đoạn | Ngưỡng khởi đầu để thử nghiệm | Ghi chú |
+| Stage | Starting Threshold to Test | Notes |
 | --- | --- | --- |
-| Chờ semaphore | 200 ms | Hết hạn thì trả backpressure |
-| Chờ lấy connection | 300 ms | Pool bão hòa là tín hiệu cần đo |
-| TCP/TLS connect | 1–2 s | Chỉ dùng khi cần kết nối mới |
-| Chờ response | 3 s | Phụ thuộc endpoint và SLA |
-| Toàn bộ lời gọi | Theo deadline nghiệp vụ, có tính retry | Không phải phép cộng tối đa bất tận |
+| Semaphore wait | 200 ms | Return backpressure on expiry |
+| Connection pool wait | 300 ms | Pool saturation is a signal to measure |
+| TCP/TLS connect | 1–2 s | Only paid when opening a new connection |
+| Response wait | 3 s | Depends on endpoint and SLA |
+| Total call | Per business deadline, including retries | Not an unbounded sum of maximums |
 
-Các ngưỡng trên **không** mặc định hợp lý cho mọi môi trường. Transit encrypt, PKI issue, dynamic database credential và KV read có thể có latency khác nhau. Hãy đo p95/p99 riêng và đặt deadline theo yêu cầu của service.
+These thresholds are **not** universally reasonable defaults. Transit encrypt, PKI issue, dynamic database credentials, and KV reads all have different latency profiles. Measure p95/p99 separately and set deadlines per service requirements.
 
-### 9.1. Retry cũng tiêu tốn connection
+### 9.1. Retries Also Consume Connections
 
-Mỗi lần retry là **một request mới** dùng permit, connection và capacity Vault. Khi Vault quá tải, retry không giới hạn tạo **retry storm**, làm sự cố trầm trọng hơn.
+Every retry is **a brand-new request** consuming a permit, a connection, and Vault capacity. When Vault is overloaded, unbounded retries trigger a **retry storm**, compounding the outage.
 
-Quy tắc chung:
+General rules:
 
-- Chỉ retry **lỗi tạm thời** có dấu hiệu rõ, ví dụ 429/5xx hoặc timeout theo chính sách API.
-- Dùng **exponential backoff + jitter**, số lần hữu hạn và retry budget.
-- Tuân thủ `Retry-After` khi backend/proxy trả header hợp lệ.
-- Không retry 403 do policy, 404 do sai path, 400 do dữ liệu sai hoặc KV CAS mismatch bằng cách gửi lại payload cũ.
-- Với thao tác có tác dụng phụ như `database/creds` hoặc `pki/issue`, timeout có thể xảy ra **sau khi Vault đã tạo credential/chứng thư**; cần đối soát và hạn chế phát hành trùng trước khi retry.
-- Không tăng concurrency để “bù” Vault đang chậm. Khi latency tăng, số request đang xử lý cũng tăng theo; càng cần backpressure.
+- Retry only clear **transient errors**, such as 429/5xx or timeouts allowed by API policy.
+- Use **exponential backoff + jitter**, finite attempt counts, and retry budgets.
+- Respect `Retry-After` when a backend/proxy returns a valid header.
+- Never retry policy 403s, bad-path 404s, invalid-input 400s, or KV CAS mismatches by resending the identical payload.
+- For operations with side effects like `database/creds` or `pki/issue`, a timeout can happen **after Vault already created the credential/certificate**; reconcile and limit duplicate issuance before retrying.
+- Never raise concurrency to "compensate" for a slow Vault. As latency grows, in-flight requests grow too—you need more backpressure, not less.
 
-### 9.2. Circuit breaker không thay bulkhead
+### 9.2. Circuit Breakers Do Not Replace Bulkheads
 
-Circuit breaker có thể ngắt tạm các request sau nhiều lỗi; bulkhead giới hạn số request **đồng thời** và giới hạn hàng chờ. Chúng giải quyết những vấn đề khác nhau. Nếu dùng circuit breaker, cần xem xét cho phép các luồng login/renewal quan trọng tiếp tục theo chính sách riêng, thay vì ngắt mọi API tới Vault mà không phân biệt.
+A circuit breaker trips temporarily after repeated failures; a bulkhead caps **concurrent** requests and bounds queues. They solve different problems. If using a circuit breaker, consider letting critical login/renewal paths proceed under separate rules rather than tripping all Vault APIs indiscriminately.
 
-## 10. Metrics cần thu thập để chọn số kết nối
+## 10. Metrics to Collect When Choosing Connection Counts
 
-Chỉ số phải thể hiện được **Vault client** lẫn **Vault server**. Không kết luận Vault chậm chỉ từ một biểu đồ thời gian API của Spring Boot.
+Metrics must cover both the **Vault client** and the **Vault server**. Never conclude Vault is slow from a single Spring Boot API timing chart alone.
 
-| Nhóm | Chỉ số | Dùng để tìm vấn đề nào? |
+| Group | Metrics | What Issue They Pinpoint |
 | --- | --- | --- |
-| HTTP connection pool | **leased/active, available/idle, pending**, max total/per-route | Pool cạn, request đang chờ mượn connection |
-| Application bulkhead | Số permit đang dùng, số caller chờ, từ chối do full | Concurrency cap quá thấp hoặc tải đột biến |
-| HTTP calls | RPS, p50/p95/p99 latency, timeout, 429/5xx | Capacity và độ trễ thực tế |
-| Operation mix | KV/Transit/PKI/database/auth/lease renew | Loại request nào tạo burst |
-| Vault token/lease | Auth failures, renew success/failure, TTL còn lại | Nguy cơ không kịp gia hạn |
-| Vault server | CPU, memory, request latency, storage/backend health | Vault hoặc storage có phải bottleneck? |
-| Fleet | Pod count, connection potential, RPS theo Pod | Autoscaling làm tổng tải tăng thế nào? |
+| HTTP connection pool | **leased/active, available/idle, pending**, max total/per-route | Pool exhaustion, requests queued waiting for connections |
+| Application bulkhead | Active permits, waiting callers, full rejections | Concurrency cap too tight or traffic spike |
+| HTTP calls | RPS, p50/p95/p99 latency, timeouts, 429/5xx | Actual capacity and latency |
+| Operation mix | KV/Transit/PKI/database/auth/lease renew | Which request type drives bursts |
+| Vault tokens/leases | Auth failures, renew successes/failures, remaining TTL | Risk of missing renewal deadlines |
+| Vault server | CPU, memory, request latency, storage/backend health | Is Vault or storage the bottleneck? |
+| Fleet | Pod count, potential connections, per-Pod RPS | How autoscaling amplifies total load |
 
-Tùy HTTP client, pool có thể cung cấp số liệu từ `PoolingHttpClientConnectionManager.getTotalStats()` và stats theo route. Ví dụ ý tưởng:
+Depending on the HTTP client, the pool can expose stats via `PoolingHttpClientConnectionManager.getTotalStats()` and per-route stats. Conceptual example:
 
 ~~~java
-// Phác thảo khi bạn giữ reference đến manager của HttpClient 5.
+// Sketch when you retain a reference to HttpClient 5's connection manager.
 var stats = connectionManager.getTotalStats();
 
 int leased = stats.getLeased();
@@ -451,12 +451,12 @@ int available = stats.getAvailable();
 int pending = stats.getPending();
 int max = stats.getMax();
 
-// Đưa vào metrics kiểu gauge tại ứng dụng; không log secret.
+// Publish as application gauges; never log secrets.
 ~~~
 
-Trong cấu hình production, manager nên được tạo dưới dạng bean/đối tượng có thể quan sát, thay vì chỉ là biến local trong factory nếu muốn gắn gauge. **Tên metric phụ thuộc code instrument và phiên bản client**, không có một bộ metric pool mặc định chung cho mọi cấu hình Spring Vault.
+In production config, expose the manager as an observable bean/object rather than a local variable inside a factory if you want to bind gauges. **Metric names depend on your instrumentation code and client version**—there is no universal default pool metric set across all Spring Vault setups.
 
-### 10.1. Metrics đề xuất cho ứng dụng
+### 10.1. Suggested Application Metrics
 
 ~~~text
 app_vault_http_requests_total{operation="kv_read",result="success"}
@@ -469,61 +469,61 @@ app_vault_token_renew_failures_total
 app_vault_lease_renew_failures_total
 ~~~
 
-Các tên này chỉ là **đề xuất instrument**, không phải metric Vault chắc chắn có sẵn. Không đưa đường dẫn chứa tên khách hàng, `Vault token`, AppRole SecretID, request body, private key, plaintext hoặc ciphertext vào metric label.
+These names are **instrumentation suggestions**, not guaranteed built-in Vault metrics. Never put paths containing customer names, `Vault token`, AppRole SecretID, request bodies, private keys, plaintext, or ciphertext into metric labels.
 
-### 10.2. Trace và log an toàn
+### 10.2. Safe Tracing and Logging
 
-Khi bật HTTP trace/observability, một request tới Vault có thể mang secret trong response (KV, database credentials), request (Transit plaintext đã Base64, token, PKI private key tùy flow) hoặc header (`X-Vault-Token`). **Không lưu raw HTTP payload hay header auth** vào trace/log tập trung.
+When HTTP tracing/observability is enabled, a Vault request can carry secrets in responses (KV, database credentials), requests (Base64 Transit plaintext, tokens, PKI private keys depending on flow), or headers (`X-Vault-Token`). **Never store raw HTTP payloads or auth headers** in centralized traces/logs.
 
-Nên ghi những trường đã chuẩn hóa như:
+Record normalized fields such as:
 
 - `operation_class`: `kv_read`, `transit_encrypt`, `pki_issue`, `token_renew`.
-- HTTP status nhóm 2xx/4xx/5xx và loại exception.
-- Thời gian chờ permit, chờ connection, thời gian response.
-- Số request/tỷ lệ lỗi, số Pod, mã đối chiếu nội bộ không chứa secret.
+- HTTP status groups `2xx`/`4xx`/`5xx` and exception category.
+- Permit wait time, connection wait time, and response time.
+- Request count/error rate, Pod count, and secret-free internal correlation IDs.
 
-HashiCorp Vault audit logs có thể hỗ trợ điều tra, nhưng cần kiểm soát quyền xem, retention và chính sách hash/redact; đừng giả định mọi dữ liệu trong audit luôn an toàn để xuất rộng rãi.
+HashiCorp Vault audit logs can assist investigations, but govern read permissions, retention, and hash/redaction policies; never assume all audit data is safe for broad export.
 
-## 11. Cách nhận biết giới hạn nào đang nghẽn
+## 11. Identifying Which Limit Is the Bottleneck
 
-Một số dấu hiệu thực tế:
+Practical diagnostic patterns:
 
-| Dấu hiệu | Giả thuyết chính | Hành động cần kiểm chứng |
+| Symptom | Primary Hypothesis | Action to Verify |
 | --- | --- | --- |
-| Pool `pending` tăng, Vault latency server thấp | Pool per-route quá nhỏ so với concurrency | Tăng nhẹ pool hoặc giảm gate, đo lại |
-| Bulkhead bị từ chối liên tục nhưng pool còn idle | Gate/queue admission quá chặt, hoặc tải vượt mục tiêu | Điều chỉnh gate theo SLA hoặc phân loại interactive/batch |
-| Vault latency p99 và 5xx tăng khi nâng concurrency | Vault/backend đã đến giới hạn | Hạ concurrency; tối ưu engine/storage hoặc scale phù hợp |
-| Token/lease renewal timeout trong lúc batch chạy | Starvation hoặc chia sẻ slot không hợp lý | Dành capacity cho renewal, giảm batch concurrency |
-| Connection mới tốn nhiều TLS handshake | Keep-alive thấp, idle eviction quá gắt hoặc proxy reset | Kiểm tra reuse, idle timeout, health và TLS |
-| Nhiều 403 sau một thời gian hoạt động | Token hết hạn, policy/session manager lỗi | Kiểm tra re-login/renewal, không tăng connection pool |
-| 429 tăng khi số Pod scale-out | Fleet vượt server-side limit | Giảm concurrency/rate và điều phối rollout |
-| JDBC pool pending cao nhưng Vault call bình thường | Database pool/query là bottleneck | Chỉnh Hikari/SQL; không sửa Vault HTTP pool |
+| Pool `pending` climbs while Vault server latency is low | Per-route pool is too small for concurrency | Raise pool slightly or lower gate, re-measure |
+| Bulkhead rejects frequently while pool stays idle | Gate/admission queue is too tight, or load exceeds target | Tune gate per SLA or split interactive/batch |
+| Vault p99 latency and 5xx rise with concurrency | Vault/backend hit saturation | Lower concurrency; optimize engine/storage or scale appropriately |
+| Token/lease renewals time out while batch runs | Starvation or improper slot sharing | Reserve capacity for renewals, throttle batch concurrency |
+| New connections incur frequent TLS handshakes | Low keep-alive, aggressive idle eviction, or proxy resets | Check reuse, idle timeouts, health checks, and TLS |
+| Rising 403s after running for a while | Token expired, policy/session manager error | Inspect re-login/renewal; do not grow the connection pool |
+| 429s rise as Pods scale out | Fleet exceeds server-side limits | Reduce concurrency/rate and stagger rollouts |
+| JDBC pool pending high while Vault calls look normal | Database pool/queries are the bottleneck | Tune Hikari/SQL; leave Vault HTTP pool alone |
 
-**Không nhầm connection pool của Vault với HikariCP.** Khi cấp database credential động, Spring Vault có một HTTP call để lấy credential, còn mỗi ứng dụng tạo nhiều JDBC connection tới database. Tăng `maximumPoolSize` của Hikari không trực tiếp tăng số HTTP connection tới Vault, nhưng có thể làm database backend quá tải.
+**Do not confuse the Vault connection pool with HikariCP.** When fetching dynamic database credentials, Spring Vault makes one HTTP call for credentials, while each app opens multiple JDBC connections to the database. Raising Hikari's `maximumPoolSize` does not directly raise HTTP connections to Vault, though it can overload the database backend.
 
-## 12. Kiểm thử tải và fault injection
+## 12. Load Testing and Fault Injection
 
-Để chọn số kết nối, cần đo trên môi trường test cô lập hoặc gần production. Không đưa traffic thử nghiệm nặng vào Vault production nếu chưa có kế hoạch và quyền vận hành rõ ràng.
+To size connection counts, measure in an isolated or production-like test environment. Never send heavy synthetic load to production Vault without an explicit plan and operational approval.
 
-### 12.1. Thiết kế phép thử có ý nghĩa
+### 12.1. Designing Meaningful Tests
 
-1. **Baseline:** một Pod, concurrency thấp, đo throughput, p50/p95/p99 của từng operation.
-2. **Step load:** tăng theo bước, ví dụ 5 → 10 → 20 → 30 lời gọi đồng thời, giữ payload và tỷ lệ operation tương đương.
-3. **Pool sweep:** giữ gate cố định, thử các giới hạn per-route khác nhau, quan sát pending/leased connection.
-4. **Replica scaling:** tăng số Pod và tính tổng kết nối; kiểm tra 429/5xx, Vault server latency và backend.
-5. **Mixed workload:** KV read + Transit encrypt cùng token/lease renewal, không chỉ một endpoint rất nhanh.
-6. **Burst test:** mô phỏng nhiều Pod startup đồng thời và job rewrap chạy lúc traffic cao.
-7. **Fault injection:** thêm latency cho Vault, đóng kết nối idle từ proxy, làm lỗi 503/429, mất kết nối trước/sau response.
-8. **Recovery:** khôi phục Vault rồi quan sát retry storm, queue drain, token re-login và lease renewal.
+1. **Baseline:** single Pod, low concurrency; measure throughput and p50/p95/p99 per operation.
+2. **Step load:** ramp in steps, e.g., 5 -> 10 -> 20 -> 30 concurrent calls, keeping payload and operation mix constant.
+3. **Pool sweep:** hold the gate constant, vary per-route pool limits, and observe pending/leased connections.
+4. **Replica scaling:** scale Pod count and compute total connections; watch 429/5xx, Vault server latency, and backends.
+5. **Mixed workload:** KV reads + Transit encrypts alongside token/lease renewals, not just one trivial fast endpoint.
+6. **Burst test:** simulate simultaneous multi-Pod startup and a rewrap batch job during peak traffic.
+7. **Fault injection:** inject Vault latency, proxy idle connection closes, 503/429 errors, and disconnects before/after response.
+8. **Recovery:** restore Vault and watch retry storms, queue draining, token re-logins, and lease renewals.
 
-Mục tiêu là tìm **điểm gãy**: khi tăng concurrency không còn tăng throughput đáng kể nhưng p99/timeout/rejection tăng mạnh. Chọn cấu hình vận hành **bên dưới điểm gãy** với headroom, thay vì tối đa hóa số connection.
+The goal is finding the **knee/breaking point**: where raising concurrency stops increasing throughput meaningfully while p99/timeouts/rejections surge. Choose an operating point **below the knee** with headroom rather than maximizing connection counts.
 
-### 12.2. Unit test cho giới hạn đồng thời
+### 12.2. Unit Testing the Concurrency Limit
 
-Một test unit có thể tạo 50 tác vụ chạy cùng gate 20 permit, dùng `AtomicInteger` đếm số tác vụ hiện đang ở trong critical section, rồi xác minh peak không vượt 20.
+A unit test can launch 50 tasks against a 20-permit gate, use an `AtomicInteger` to track tasks currently inside the critical section, and assert the peak never exceeds 20.
 
 ~~~java
-// Pseudocode cho JUnit: executor và latch phải được test thiết lập.
+// JUnit pseudocode: executor and latches must be set up by the test.
 AtomicInteger active = new AtomicInteger();
 AtomicInteger peak = new AtomicInteger();
 
@@ -538,39 +538,39 @@ Runnable task = () -> gate.execute(() -> {
     }
 });
 
-// Chạy đồng thời các task, chờ toàn bộ Future hoàn thành.
-// Một số task có thể bị từ chối nếu timeout chờ permit.
+// Run tasks concurrently and wait for all Futures to finish.
+// Some tasks may be rejected if permit wait times out.
 assertThat(peak.get()).isLessThanOrEqualTo(20);
 ~~~
 
-Test chỉ xác minh **giới hạn tại JVM**, không chứng minh HTTP client pooling, Vault latency hay fairness ở nhiều Pod. Integration test nên dùng Vault test instance, workload authentication giả lập hợp lý, token/lease có TTL ngắn để quan sát renewal và các lỗi mạng thực.
+This test verifies only the **JVM-local limit**; it does not test HTTP client pooling, Vault latency, or fairness across Pods. Integration tests should use a test Vault instance, realistic workload authentication, and short-TTL tokens/leases to observe renewals and real network faults.
 
-### 12.3. Kiểm thử không làm rò secret
+### 12.3. Testing Without Leaking Secrets
 
-Test load có thể tạo hàng nghìn request/trace, vì vậy dễ vô tình lộ thông tin nhạy cảm hơn bình thường. Chỉ dùng secret/test credential giả, không bật log request/response body, không dump Vault token, không gắn `reference` chứa PII vào metrics. Dọn lease, token và chứng thư test theo lifecycle phù hợp.
+Load tests can emit thousands of requests/traces, raising accidental leak risk. Use only dummy secrets/test credentials, disable request/response body logging, never dump Vault tokens, and never put PII references into metrics. Clean up test leases, tokens, and certificates per lifecycle.
 
-## 13. Quy trình chọn thông số ban đầu
+## 13. Step-by-Step Initial Sizing Process
 
-Áp dụng tuần tự:
+Follow in order:
 
-1. **Liệt kê loại request**: bao nhiêu KV, Transit, PKI, database credentials, auth/renewal trong một giây và khi peak.
-2. **Đo latency**: mean, p95/p99 và timeout của từng operation từ load test phù hợp.
-3. **Tính concurrency tham khảo** với `L = λ × Wmean`, rồi ước lượng headroom cho burst và p95.
-4. **Chọn giới hạn HTTP pool** per route và total, có tính đến số endpoint/proxy và số replica.
-5. **Đặt bulkhead nhỏ hơn hoặc tương ứng năng lực pool**, chừa capacity cho request có deadline.
-6. **Đặt timeout từng giai đoạn** và end-to-end deadline; không tạo queue vô hạn.
-7. **Giới hạn RPS riêng** nếu cluster có server-side rate limit hoặc nhiều Pod có thể cộng dồn tải lớn.
-8. **Đo metrics** leased/pending, gate wait/rejections, error rate, p95/p99 và token/lease renew outcomes.
-9. **Stress/fault test**, ghi lại ngưỡng chấp nhận và quy trình rollback.
-10. **Đánh giá lại khi thay đổi** số Pod, Vault version, HTTP client, secrets engine, key policies hoặc workload mix.
+1. **Inventory request types:** how many KV, Transit, PKI, database credentials, and auth/renewal calls per second at average and peak.
+2. **Measure latency:** mean, p95/p99, and timeouts per operation from realistic load tests.
+3. **Calculate reference concurrency** via `L = λ × Wmean`, then add headroom for bursts and p95.
+4. **Set HTTP pool limits** per route and total, factoring in endpoint/proxy counts and replica counts.
+5. **Size the bulkhead at or below pool capacity**, reserving capacity for deadline-critical calls.
+6. **Set per-stage timeouts** and end-to-end deadlines; never allow unbounded queues.
+7. **Add separate RPS limits** if the cluster enforces server-side rate limits or multi-Pod bursts aggregate heavily.
+8. **Measure metrics:** leased/pending connections, gate waits/rejections, error rates, p95/p99, and token/lease renewal outcomes.
+9. **Stress/fault test**, documenting acceptable thresholds and rollback procedures.
+10. **Re-evaluate whenever changing** Pod counts, Vault versions, HTTP clients, secrets engines, key policies, or workload mixes.
 
-### 13.1. Ví dụ quyết định sizing
+### 13.1. Example Sizing Decision
 
-Giả sử thử nghiệm cho thấy mỗi Pod đạt peak **60 Vault RPS**, p95 **250 ms**. Bắt đầu kiểm thử cấu hình:
+Suppose testing shows each Pod hits a peak of **60 Vault RPS** at **250 ms** p95. Start testing with:
 
 ~~~yaml
-# Config vận hành của ứng dụng (minh họa, KHÔNG phải
-# thuộc tính Spring Vault tự động hiểu nếu không có code bind).
+# Application operational config (illustrative, NOT
+# built-in Spring Vault properties without custom binding code).
 app:
   vault:
     http:
@@ -583,41 +583,41 @@ app:
       max-wait-ms: 200
 ~~~
 
-Đây là **cấu hình minh họa cho bean tự triển khai** ở các mục trên, không phải các key `spring.cloud.vault.*` có sẵn. Với 6 Pod, số connection per-route tiềm năng là 144. Kết quả load test có thể yêu cầu giảm xuống 12, tăng lên 32 hoặc tách pool tùy backend — không áp dụng máy móc.
+This is **illustrative configuration for the custom beans** above, not built-in `spring.cloud.vault.*` keys. With 6 Pods, potential per-route connections equal 144. Load-test results may call for lowering to 12, raising to 32, or splitting pools depending on the backend—never apply numbers mechanically.
 
-Trong báo cáo kết quả, ghi tối thiểu: số Pod, RPS peak, mix endpoint, concurrency gate, max per-route/total, leased/pending connection, p95/p99, error rate, tỷ lệ retry, token/lease renewal success và phản ứng khi một node Vault/LB bị lỗi.
+In your test report, record at least: Pod count, peak RPS, endpoint mix, concurrency gate, max per-route/total, leased/pending connections, p95/p99, error rate, retry rate, token/lease renewal success, and behavior when a Vault/LB node fails.
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-**Tình huống:** dịch vụ `orders-api` chạy 6 replica, dùng Spring Vault để đọc KV, mã hóa Transit và lấy database credentials khi khởi động. Mục tiêu đáp ứng tải thường xuyên nhưng không để job batch làm hỏng token/lease renewal.
+**Scenario:** the `orders-api` service runs 6 replicas, using Spring Vault to read KV, encrypt with Transit, and fetch database credentials at startup. The goal is handling steady traffic without letting a batch job break token/lease renewals.
 
-1. Triển khai Vault test và Spring Boot client qua TLS, dùng authentication theo workload và policy chỉ cấp quyền cần thiết.
-2. Gắn Apache HttpClient 5 pooling vào **Vault client thực**, không chỉ RestTemplate khác.
-3. Đặt ban đầu `maxTotal=32`, `perRoute=24`, bulkhead cho nghiệp vụ `20`, rồi quan sát số connection leased/idle/pending.
-4. Tạo tải hỗn hợp KV read/Transit encrypt với peak từ thấp đến cao; đo latency và RPS theo Pod.
-5. Thêm một job rewrap batch; kiểm tra nếu renewal bị chậm, giảm hoặc tách concurrency của batch.
-6. Mô phỏng 429, 503, 403 và timeout; chứng minh retry có giới hạn và không retry thao tác phát hành secret động một cách mù quáng.
-7. Tăng số Pod để quan sát tổng số kết nối; ghi kết quả khi Vault server là bottleneck.
-8. Kiểm tra log/tracing không chứa token, plaintext, AppRole SecretID, database password hoặc private key.
-9. Điều chỉnh thông số dựa trên số liệu, nêu rõ tại sao cấu hình cuối cùng tốt hơn cấu hình trước.
+1. Deploy a test Vault and Spring Boot client over TLS, using workload authentication and least-privilege policies.
+2. Wire Apache HttpClient 5 pooling into the **actual Vault client**, not an unrelated `RestTemplate`.
+3. Start with `maxTotal=32`, `perRoute=24`, and a business bulkhead of `20`, then observe leased/idle/pending connections.
+4. Generate mixed KV read / Transit encrypt load from low to peak; measure latency and per-Pod RPS.
+5. Add a batch rewrap job; check if renewals slow down, and throttle or isolate batch concurrency.
+6. Simulate 429, 503, 403, and timeouts; verify bounded retries and no blind retries on dynamic secret issuance.
+7. Scale Pod counts to observe total connections; record results when the Vault server becomes the bottleneck.
+8. Verify logs/traces contain no tokens, plaintext, AppRole SecretIDs, database passwords, or private keys.
+9. Tune parameters from data and explain why the final configuration outperforms the initial one.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Số kết nối HTTP tới Vault có giống số JDBC connection của HikariCP không?
-2. Vì sao `maxConnTotal=100` không bảo đảm 100 request Vault chạy đồng thời?
-3. Little's Law dùng mean latency hay p95, và p95 dùng để ước lượng capacity cần ghi chú gì?
-4. Nếu 20 Pod đều có `perRoute=24`, có bao nhiêu kết nối tiềm năng tới route đó?
-5. Semaphore và rate limiter khác nhau thế nào?
-6. Nếu HTTP pool đầy còn token/lease cần gia hạn, hệ thống cần thiết kế gì để tránh starvation?
-7. Khi Vault trả 403, tại sao tăng connection pool hoặc retry nhiều lần không phải cách giải quyết?
-8. Khi timeout ở `pki/issue` hoặc `database/creds`, rủi ro của retry ngay là gì?
-9. Dấu hiệu nào cho thấy bottleneck nằm ở pool của Java thay vì Vault server?
-10. Những thông tin nào tuyệt đối không được gắn vào metric label hoặc HTTP trace?
+1. Are HTTP connection counts to Vault the same as HikariCP JDBC connection counts?
+2. Why does `maxConnTotal=100` not guarantee 100 Vault requests execute concurrently?
+3. Does Little's Law use mean latency or p95, and what caveat applies when using p95 for capacity estimation?
+4. If 20 Pods each have `perRoute=24`, how many potential connections can target that route?
+5. How do a semaphore and a rate limiter differ?
+6. If the HTTP pool is full while tokens/leases need renewal, what design prevents starvation?
+7. When Vault returns 403, why are enlarging the connection pool and retrying repeatedly the wrong fixes?
+8. On a timeout calling `pki/issue` or `database/creds`, what is the risk of retrying immediately?
+9. What signals indicate the bottleneck is in Java's pool rather than the Vault server?
+10. What data must never be attached to metric labels or HTTP traces?
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Chọn số kết nối và giới hạn đồng thời** là một quyết định về capacity và độ tin cậy, không chỉ là chỉnh một thuộc tính HTTP client. Với **Spring Vault**, cần phối hợp **connection pooling**, **bulkhead/semaphore**, **rate limiting khi cần**, **timeout/retry có ngân sách** và **giám sát hai phía**. Sizing nên bắt đầu từ throughput, latency và tổng số replica, sau đó kiểm chứng dưới tải hỗn hợp cùng tình huống Vault chậm/lỗi.
+**Choosing connection counts and concurrency limits** is a capacity and reliability decision, not just tweaking a single HTTP client property. With **Spring Vault**, combine **connection pooling**, **bulkheads/semaphores**, **rate limiting when needed**, **budgeted timeouts/retries**, and **two-sided observability**. Base initial sizing on throughput, latency, and replica count, then validate under mixed workloads plus slow/failing Vault scenarios.
 
-Các lời gọi **đăng nhập, token/lease renewal, KV, Transit, PKI và database credentials** có tác dụng phụ, deadline và rủi ro khác nhau. Một cấu hình tốt bảo đảm batch job không làm cạn tài nguyên cần cho xác thực/renewal, không tạo retry storm, không ghi log secret và có thể giải thích dựa trên metrics. Đây là nền tảng để vận hành ứng dụng Java kết nối HashiCorp Vault hiệu quả và an toàn khi tăng tải.
+**Logins, token/lease renewals, KV, Transit, PKI, and database credentials** carry different side effects, deadlines, and risks. A sound configuration ensures batch jobs never starve auth/renewal resources, prevents retry storms, keeps secrets out of logs, and stays explainable through metrics. That is the foundation for running Java applications connected to HashiCorp Vault efficiently and safely at scale.
 
-**Tham khảo:** [HashiCorp Vault documentation](https://developer.hashicorp.com/vault/docs), [Spring Vault reference](https://docs.spring.io/spring-vault/reference/), [Apache HttpClient 5 documentation](https://hc.apache.org/httpcomponents-client-5.4.x/) và [Micrometer documentation](https://docs.micrometer.io/micrometer/reference/). Cần kiểm tra API, phiên bản và cấu hình thực tế trước khi áp dụng vào production.
+**References:** [HashiCorp Vault documentation](https://developer.hashicorp.com/vault/docs), [Spring Vault reference](https://docs.spring.io/spring-vault/reference/), [Apache HttpClient 5 documentation](https://hc.apache.org/httpcomponents-client-5.4.x/), and [Micrometer documentation](https://docs.micrometer.io/micrometer/reference/). Always verify APIs, versions, and real configurations before applying to production.

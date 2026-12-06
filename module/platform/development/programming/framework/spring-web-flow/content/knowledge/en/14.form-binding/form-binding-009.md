@@ -1,51 +1,51 @@
-# Phân biệt lỗi binding với lỗi kiểm tra quy tắc dữ liệu
+# Distinguishing Binding Errors from Data Validation Errors
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Bài học thuộc chương **Liên kết biểu mẫu** của module `SPRING_WEB_FLOW`. Spring Web Flow mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow. Trong mỗi view state, dữ liệu người dùng gửi lên phải được chuyển thành thuộc tính của model trước khi ứng dụng có thể kiểm tra các quy tắc nghiệp vụ. Hai công việc này có liên quan nhưng khác nhau: **binding** chuyển dữ liệu đầu vào thành giá trị có kiểu; **validation** đánh giá xem các giá trị đó có hợp lệ theo yêu cầu của ứng dụng hay không.
+This lesson belongs to the **Form Binding** chapter of the `SPRING_WEB_FLOW` module. Spring Web Flow models multi-step web journeys with states, events, transitions, and subflows. In each view state, user-submitted data must be converted into model properties before the application can validate business rules. These two tasks are related yet distinct: **binding** turns raw input into typed values; **validation** evaluates whether those values satisfy application requirements.
 
-Nếu không phân biệt hai loại lỗi, nhóm phát triển dễ viết validator để xử lý một giá trị chưa chuyển đổi được, hiển thị thông báo sai chỗ hoặc cho phép flow chuyển state dù dữ liệu chưa đáp ứng điều kiện nghiệp vụ. Bài học này đặt hai loại lỗi vào đúng thứ tự trong vòng đời xử lý form của Spring Web Flow.
+Without distinguishing the two error types, teams easily end up writing validators to handle unconverted values, displaying errors in the wrong place, or letting flows transition states when data violates business constraints. This lesson puts both error kinds in their proper sequence within Spring Web Flow's form-processing lifecycle.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quá trình bind request parameter vào model của view state.
-- Nhận diện lỗi chuyển đổi/ghi thuộc tính và lỗi quy tắc dữ liệu.
-- Thiết kế thông báo lỗi gắn đúng field và đúng nguyên nhân.
-- Cấu hình binder, validator và transition để flow chỉ đi tiếp khi dữ liệu hợp lệ.
-- Kiểm thử riêng binding, validation và các trường hợp kết hợp cả hai.
+- Explain how request parameters bind onto a view state's model.
+- Identify conversion/property-assignment errors versus data-rule validation errors.
+- Design error messages attached to the right field and right root cause.
+- Configure binders, validators, and transitions so the flow advances only when data is valid.
+- Test binding, validation, and combined cases independently.
 
-## 1. Binding và validation giải quyết hai câu hỏi khác nhau
+## 1. Binding and Validation Answer Two Different Questions
 
-Khi người dùng gửi form, ứng dụng cần trả lời hai câu hỏi theo thứ tự:
+When a user submits a form, the application must answer two questions in order:
 
-1. **Binding:** Giá trị nhận được có thể chuyển thành kiểu dữ liệu mà model yêu cầu và ghi vào thuộc tính tương ứng hay không?
-2. **Validation:** Sau khi có các giá trị đã bind, chúng có đáp ứng quy tắc của màn hình và nghiệp vụ hay không?
+1. **Binding:** Can the received value be converted to the type required by the model and written to the target property?
+2. **Validation:** Once bound values exist, do they satisfy screen and business rules?
 
-Binding quan tâm đến việc chuyển dữ liệu từ dạng truyền qua HTTP (thường là chuỗi) sang kiểu Java, tìm đúng thuộc tính và ghi giá trị. Validation quan tâm đến ý nghĩa của giá trị: số lượng có nằm trong giới hạn cho phép không, ngày kết thúc có sau ngày bắt đầu không, hoặc người dùng có đủ điều kiện thực hiện hành động không.
+Binding handles translating HTTP payloads (typically strings) into Java types, resolving the right property, and assigning the value. Validation handles the meaning of the values: is the quantity within allowed bounds, is the end date after the start date, or is the user eligible for the action?
 
-Ví dụ một form đặt phòng có các trường:
+For example, consider a booking form with fields:
 
-- `numberOfGuests`: số khách, kiểu `Integer`.
-- `checkIn`: ngày nhận phòng, kiểu `LocalDate`.
-- `checkOut`: ngày trả phòng, kiểu `LocalDate`.
+- `numberOfGuests`: guest count, type `Integer`.
+- `checkIn`: check-in date, type `LocalDate`.
+- `checkOut`: check-out date, type `LocalDate`.
 
-Các tình huống sau cho thấy ranh giới giữa hai loại lỗi:
+The following scenarios illustrate the boundary between the two error types:
 
-| Dữ liệu gửi lên | Kết quả binding | Kết quả validation |
+| Submitted data | Binding result | Validation result |
 | --- | --- | --- |
-| `numberOfGuests=abc` | Lỗi: chuỗi `abc` không chuyển được thành `Integer` | Không thể đánh giá quy tắc số khách trên giá trị chưa chuyển đổi thành công |
-| `numberOfGuests=0` | Thành công: giá trị trở thành số nguyên 0 | Lỗi: số khách phải lớn hơn 0 |
-| `checkIn=2026-12-20`, `checkOut=2026-12-18` | Thành công: cả hai ngày đều chuyển được | Lỗi: ngày trả phòng phải sau ngày nhận phòng |
-| `numberOfGuests=2`, các ngày hợp lệ | Thành công | Thành công nếu các quy tắc khác cũng đạt |
-| `checkIn=ngaymai` | Lỗi: chuỗi không chuyển được thành ngày theo định dạng được hỗ trợ | Không thể kiểm tra thứ tự ngày khi ngày nhận phòng chưa có giá trị hợp lệ |
+| `numberOfGuests=abc` | Error: string `abc` cannot convert to `Integer` | Cannot evaluate guest count rule on an unconverted value |
+| `numberOfGuests=0` | Success: value becomes integer `0` | Error: guest count must be greater than 0 |
+| `checkIn=2026-12-20`, `checkOut=2026-12-18` | Success: both dates convert cleanly | Error: check-out date must be after check-in date |
+| `numberOfGuests=2`, valid dates | Success | Success if all other rules pass |
+| `checkIn=tomorrow` | Error: string cannot convert to a date under supported formats | Cannot check date ordering without a valid check-in date |
 
-Một giá trị có thể bind thành công nhưng vẫn không hợp lệ về nghiệp vụ. Ngược lại, nếu binding thất bại thì validator không nên cố diễn giải chuỗi đầu vào như thể model đã nhận được một giá trị có kiểu đúng.
+A value can bind cleanly yet remain invalid under business rules. Conversely, when binding fails, a validator should not attempt to interpret the raw input string as though the model had received a properly typed value.
 
-## 2. Binding diễn ra như thế nào trong Spring Web Flow?
+## 2. How Does Binding Work in Spring Web Flow?
 
-Một view state có thể chỉ định model dùng để nhận dữ liệu form. Khi event submit được gửi, Spring Web Flow lấy các tham số request, áp dụng quy tắc binding và chuyển đổi, rồi ghi giá trị vào các thuộc tính được cho phép của model.
+A view state can specify a `model` used to receive form data. When a submit event arrives, Spring Web Flow reads request parameters, applies binding and conversion rules, and writes values onto allowed model properties.
 
-Ví dụ, flow dùng model `booking` trong view state:
+For example, a flow uses model `booking` in a view state:
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -59,9 +59,9 @@ Ví dụ, flow dùng model `booking` trong view state:
 </view-state>
 ```
 
-Phần `binder` khai báo những thuộc tính mà form được phép bind. Đây là nơi kiểm soát phạm vi dữ liệu có thể ghi vào model. Với form thực tế, chỉ nên mở những thuộc tính mà người dùng được phép thay đổi; không đưa các thuộc tính như giá đã tính, trạng thái thanh toán, quyền sở hữu hoặc cờ phê duyệt vào danh sách bind chỉ vì chúng có mặt trong object.
+The `binder` section declares which properties the form may bind. This controls the scope of data written into the model. In real forms, expose only properties users are allowed to change; never add fields such as computed price, payment status, ownership, or approval flags merely because they exist on the object.
 
-Model Java có thể có cấu trúc như sau:
+The Java model might look like:
 
 ```java
 public class Booking {
@@ -69,55 +69,55 @@ public class Booking {
     private LocalDate checkIn;
     private LocalDate checkOut;
 
-    // getters và setters
+    // getters and setters
 }
 ```
 
-Giá trị HTTP thường đến dưới dạng chuỗi. ConversionService hoặc cơ chế chuyển đổi được cấu hình cho ứng dụng sẽ chuyển chuỗi thành kiểu thuộc tính. Ví dụ:
+HTTP values usually arrive as strings. The `ConversionService` or conversion mechanism configured for the app translates strings into property types. For example:
 
-- `"3"` có thể chuyển thành `Integer.valueOf(3)`.
-- `"2026-12-20"` có thể chuyển thành `LocalDate` nếu bộ chuyển đổi/formatter hỗ trợ định dạng đó.
-- `"ba"` không thể chuyển thành số nguyên.
-- `"20-13-2026"` không phải ngày hợp lệ theo định dạng ngày được cấu hình.
+- `"3"` converts to `Integer.valueOf(3)`.
+- `"2026-12-20"` converts to `LocalDate` if the converter/formatter supports that format.
+- `"three"` cannot convert to an integer.
+- `"20-13-2026"` is not a valid date under the configured date format.
 
-Khi không thể chuyển đổi hoặc ghi giá trị, binding tạo ra lỗi gắn với thuộc tính. Giá trị model có thể vẫn giữ giá trị cũ hoặc giá trị mặc định; không được coi giá trị đó là dữ liệu người dùng vừa gửi thành công.
+When conversion or assignment fails, binding attaches an error to the property. The model may keep its old value or default value; do not treat that retained value as valid user-submitted input.
 
-### Giới hạn thuộc tính được bind
+### Restricting Bindable Properties
 
-Binder giúp kiểm soát dữ liệu form đi vào model. Nếu model có nhiều thuộc tính hơn số trường trên giao diện, hãy khai báo rõ các thuộc tính được phép nhận dữ liệu. Việc chỉ ẩn một input ở giao diện không bảo vệ được thuộc tính phía server: người dùng có thể tự gửi thêm tham số HTTP.
+The binder helps govern form input entering the model. If the model contains more properties than UI fields, explicitly declare which properties may receive data. Merely hiding an input in the UI does not protect a server property: users can append extra HTTP parameters themselves.
 
-Với dữ liệu lồng nhau, collection hoặc object con, cần xem xét đường dẫn thuộc tính nào được phép bind, giới hạn kích thước collection và các trường hợp index bất thường. Không để form ghi trực tiếp vào cấu trúc object nhạy cảm mà không có kiểm soát.
+For nested data, collections, or child objects, evaluate which property paths may bind, bound collection sizes, and check edge-case indices. Never allow forms to write directly into sensitive object structures without control.
 
-### Binding error thường gặp
+### Common Binding Errors
 
-| Nguyên nhân | Ví dụ | Cách xử lý |
+| Cause | Example | How to handle |
 | --- | --- | --- |
-| Sai kiểu dữ liệu | Gửi `abc` cho thuộc tính số nguyên | Hiển thị thông báo yêu cầu nhập số; giữ nguyên trạng thái form phù hợp để người dùng sửa |
-| Sai định dạng | Gửi ngày không khớp formatter | Thông báo định dạng ngày được chấp nhận |
-| Giá trị vượt giới hạn chuyển đổi | Số quá lớn so với kiểu đích | Thông báo giá trị nằm ngoài phạm vi có thể nhận |
-| Thiếu trường được đánh dấu bắt buộc trong binder | Request không có một parameter bắt buộc theo cấu hình binding | Kiểm tra tên input và gửi đủ trường |
-| Không thể ghi thuộc tính | Setter hoặc đường dẫn thuộc tính không dùng được | Sửa model/binder và kiểm tra lỗi cấu hình |
+| Wrong data type | Sending `abc` for an integer property | Show a message requesting a number; stay on the form so the user can fix it |
+| Wrong format | Sending a date not matching the formatter | State the accepted date format |
+| Value exceeds conversion range | Number too large for target type | Report that the value is outside the accepted range |
+| Missing field marked required in binder | Request lacks a parameter marked required in binding config | Check input names and submit required fields |
+| Unable to write property | Setter or property path unusable | Fix model/binder and inspect configuration errors |
 
-Một giá trị rỗng không phải lúc nào cũng là binding error. Tùy kiểu đích và converter, chuỗi rỗng có thể được chuyển thành `null`, chuỗi rỗng hoặc một giá trị khác. Nếu chuyển đổi thành công thành `null`, quy tắc “không được để trống” thường thuộc validation. Nếu binder đánh dấu trường là bắt buộc và parameter không có mặt, đó có thể là lỗi ở giai đoạn binding. Hãy kiểm tra cấu hình và kiểu đích thay vì gộp mọi trường hợp rỗng vào một nguyên nhân.
+An empty value is not always a binding error. Depending on target type and converter, an empty string may become `null`, an empty string, or something else. If conversion to `null` succeeds, a "must not be blank" rule typically belongs to validation. If the binder marks the field required and the parameter is missing, that may error during binding. Check your configuration and target types rather than lumping every empty case into one cause.
 
-## 3. Validation kiểm tra giá trị đã bind
+## 3. Validation Checks Already-Bound Values
 
-Sau khi binding tạo ra model có kiểu dữ liệu phù hợp, validation kiểm tra các quy tắc của ứng dụng. Các quy tắc thường gồm:
+After binding produces a model with properly typed fields, validation enforces application rules. Typical rules include:
 
-- Trường bắt buộc phải có giá trị.
-- Số lượng phải nằm trong giới hạn cho phép.
-- Ngày bắt đầu không được ở quá khứ.
-- Ngày trả phòng phải sau ngày nhận phòng.
-- Hai trường xác nhận phải khớp nhau.
-- Người dùng phải có quyền hoặc thỏa điều kiện nghiệp vụ để tiếp tục.
+- Mandatory fields must have values.
+- Quantities must lie within allowed limits.
+- Start dates cannot be in the past.
+- Check-out dates must follow check-in dates.
+- Two confirmation fields must match.
+- The user must be authorized or meet business eligibility to continue.
 
-Một số quy tắc chỉ kiểm tra một field; các quy tắc khác cần so sánh nhiều field hoặc gọi dịch vụ nghiệp vụ. Ví dụ, `numberOfGuests=0` là giá trị số nguyên hợp lệ về mặt kiểu, nhưng không hợp lệ đối với quy tắc đặt phòng.
+Some rules inspect a single field; others compare multiple fields or call a business service. For instance, `numberOfGuests=0` is a valid integer by type, yet violates booking rules.
 
-### Validation trong view state
+### Validation in a View State
 
-Spring Web Flow hỗ trợ kích hoạt validation khi xử lý transition của view state. Có thể đặt rõ `validate="true"` trên transition submit để yêu cầu kiểm tra model trước khi chuyển tới state kế tiếp.
+Spring Web Flow supports triggering validation when processing a view-state transition. You can explicitly set `validate="true"` on the submit transition to validate the model before moving to the next state.
 
-Một cách triển khai phổ biến là đặt phương thức validation theo quy ước tên view state trên model. Ví dụ với state `enterBookingDetails`, phương thức có thể là `validateEnterBookingDetails` và nhận `ValidationContext`:
+One common implementation places a validation method named after the view state on the model. For example, for state `enterBookingDetails`, the method can be `validateEnterBookingDetails` taking `ValidationContext`:
 
 ```java
 public void validateEnterBookingDetails(ValidationContext context) {
@@ -129,7 +129,7 @@ public void validateEnterBookingDetails(ValidationContext context) {
                 .error()
                 .source("numberOfGuests")
                 .code("booking.guests.minimum")
-                .defaultText("Số khách phải lớn hơn hoặc bằng 1.")
+                .defaultText("Number of guests must be at least 1.")
                 .build()
         );
     }
@@ -141,125 +141,125 @@ public void validateEnterBookingDetails(ValidationContext context) {
                 .error()
                 .source("checkOut")
                 .code("booking.dateOrder")
-                .defaultText("Ngày trả phòng phải sau ngày nhận phòng.")
+                .defaultText("Check-out date must be after check-in date.")
                 .build()
         );
     }
 }
 ```
 
-Ví dụ minh họa cách thêm lỗi vào `MessageContext` bằng `MessageBuilder`. Trong dự án, cần đặt phương thức ở đúng model/bean theo cơ chế validation đang dùng, kiểm tra quy ước tên của view state và bảo đảm validator được gọi khi transition submit được xử lý.
+This example shows adding errors to `MessageContext` via `MessageBuilder`. In a real project, place the method on the right model/bean according to your validation mechanism, follow the view-state naming convention, and ensure the validator runs when the submit transition is processed.
 
-Nếu dự án dùng Spring `Validator`, Bean Validation hoặc validator riêng, hãy cấu hình việc tích hợp rõ ràng. Các annotation như `@NotNull`, `@Min` hoặc `@Size` chỉ có tác dụng khi có cơ chế validation thực sự được gọi; chỉ khai báo annotation trên model không đảm bảo mọi form submit đều tự động được kiểm tra.
+If the project uses Spring `Validator`, Bean Validation, or a custom validator, wire that integration explicitly. Annotations like `@NotNull`, `@Min`, or `@Size` take effect only when a validation engine is actually invoked; merely placing annotations on the model does not guarantee every form submit is checked automatically.
 
-### Validation error thường gặp
+### Common Validation Errors
 
-| Quy tắc | Giá trị đã bind | Lỗi |
+| Rule | Bound value | Error |
 | --- | --- | --- |
-| Số khách tối thiểu là 1 | `0` | Số khách phải lớn hơn hoặc bằng 1 |
-| Số khách tối đa là 8 | `12` | Mỗi đặt phòng chỉ được tối đa 8 khách |
-| Ngày trả phòng phải sau ngày nhận phòng | Hai ngày đều hợp lệ về định dạng nhưng ngày trả phòng sớm hơn | Ngày trả phòng phải sau ngày nhận phòng |
-| Mã xác nhận phải khớp | Hai chuỗi đều bind được nhưng khác nhau | Mã xác nhận không khớp |
-| Người đặt phải đủ điều kiện | ID và dữ liệu đã chuyển đổi được | Người đặt không đủ điều kiện theo chính sách |
+| Minimum guest count is 1 | `0` | Number of guests must be at least 1 |
+| Maximum guest count is 8 | `12` | Each booking allows at most 8 guests |
+| Check-out must follow check-in | Both dates validly formatted, yet check-out is earlier | Check-out date must be after check-in date |
+| Confirmation code must match | Two strings both bound cleanly, yet differ | Confirmation codes do not match |
+| Booked user must be eligible | ID and data converted cleanly | User is ineligible under policy |
 
-Validation có thể cần kiểm tra dữ liệu từ database hoặc dịch vụ. Khi đó, nên tách logic nghiệp vụ vào service/validator phù hợp, xử lý lỗi dịch vụ riêng và tránh để mỗi lần validation gọi dịch vụ không cần thiết. Nếu kiểm tra phụ thuộc dữ liệu thay đổi theo thời gian, vẫn cần kiểm tra lại tại thời điểm thực hiện thao tác cuối cùng để tránh race condition.
+Validation may need to query database or service data. In that case, separate business logic into appropriate services/validators, handle service errors cleanly, and avoid redundant service calls on every validation pass. When checks rely on time-sensitive state, re-verify them at final persistence time to prevent race conditions.
 
-## 4. Thứ tự xử lý khi submit form
+## 4. Processing Order on Form Submission
 
-Một chu trình submit điển hình trong view state gồm các bước:
+A typical submit cycle inside a view state includes these steps:
 
-1. Trình duyệt gửi event, thường là `submit`, cùng các field của form.
-2. Spring Web Flow xác định view state và model đang hoạt động.
-3. Binder đọc các request parameter được phép và chuyển đổi giá trị sang kiểu của model.
-4. Nếu binding có lỗi, các lỗi được ghi nhận để hiển thị; transition không nên tiếp tục như thể model đã được bind đầy đủ.
-5. Nếu binding thành công và transition yêu cầu validation, validator kiểm tra các quy tắc dữ liệu.
-6. Nếu validation có lỗi, flow ở lại view state hiện tại để người dùng sửa form.
-7. Nếu không còn lỗi cản trở, transition được thực hiện và flow chuyển sang state kế tiếp.
+1. Browser submits an event, usually `submit`, with form fields.
+2. Spring Web Flow identifies the active view state and model.
+3. The binder reads permitted request parameters and converts values to model types.
+4. If binding has errors, errors are recorded for display; the transition should not proceed as if the model bound completely.
+5. If binding succeeds and the transition requires validation, the validator checks data rules.
+6. If validation has errors, the flow stays in the current view state so the user can fix the form.
+7. If no blocking errors remain, the transition executes and the flow moves to the next state.
 
 ```mermaid
 flowchart TD
-    A["Người dùng submit form"] --> B["Đọc request parameters"]
-    B --> C["Bind và chuyển đổi vào model"]
-    C --> D{"Binding thành công?"}
-    D -- "Không" --> E["Ghi nhận binding errors"]
-    E --> F["Render lại view state"]
-    D -- "Có" --> G["Chạy validation nếu transition yêu cầu"]
-    G --> H{"Có validation errors?"}
-    H -- "Có" --> I["Ghi nhận lỗi quy tắc dữ liệu"]
+    A["User submits form"] --> B["Read request parameters"]
+    B --> C["Bind and convert onto model"]
+    C --> D{"Binding succeeded?"}
+    D -- "No" --> E["Record binding errors"]
+    E --> F["Re-render view state"]
+    D -- "Yes" --> G["Run validation if transition requires"]
+    G --> H{"Validation errors?"}
+    H -- "Yes" --> I["Record data rule errors"]
     I --> F
-    H -- "Không" --> J["Thực hiện transition"]
-    J --> K["Đi tới state tiếp theo"]
+    H -- "No" --> J["Execute transition"]
+    J --> K["Advance to next state"]
 ```
 
-Binding và validation có thể cùng xuất hiện trong phần thông báo lỗi của view, nhưng nguồn gốc và cách khắc phục khác nhau. Người dùng cần sửa cách nhập hoặc định dạng khi binding thất bại; họ cần thay đổi giá trị để đáp ứng quy tắc khi validation thất bại.
+Binding and validation errors may both appear in a view's error section, yet their causes and fixes differ. Users must adjust input syntax/format when binding fails; they must change values to satisfy rules when validation fails.
 
-## 5. Hiển thị lỗi đúng field và đúng nguyên nhân
+## 5. Displaying Errors on the Right Field with the Right Cause
 
-Một lỗi hữu ích cần cho người dùng biết:
+A helpful error tells the user:
 
-- Field nào có vấn đề.
-- Giá trị hoặc quy tắc nào chưa đạt.
-- Cách sửa dữ liệu.
-- Có thể tiếp tục hay cần thực hiện lại thao tác.
+- Which field has a problem.
+- Which value or rule failed.
+- How to fix the input.
+- Whether they can continue or must retry.
 
-Thông báo “Dữ liệu không hợp lệ” thường quá chung. Với binding error, có thể hiển thị “Số khách phải là một số nguyên”. Với validation error, có thể hiển thị “Số khách phải từ 1 đến 8”. Cả hai cùng nói về một field nhưng hướng dẫn sửa khác nhau.
+A message like "Invalid data" is usually too vague. For a binding error, display "Number of guests must be a whole number." For a validation error, display "Number of guests must be between 1 and 8." Both concern the same field, yet give different guidance.
 
-Trong Spring Web Flow, `MessageContext` quản lý các message của flow. `MessageBuilder` cho phép chỉ định loại message, source, code và nội dung mặc định. Source nên là tên field phù hợp với view để giao diện có thể hiển thị lỗi cạnh input. Code giúp tách nội dung khỏi mã nguồn để hỗ trợ message bundle và đa ngôn ngữ.
+In Spring Web Flow, `MessageContext` manages flow messages. `MessageBuilder` lets you specify severity, source, code, and default text. `source` should match the field name used by the view so the UI can render errors beside the input. `code` decouples text from Java code to support message bundles and localization.
 
-Ví dụ các message code có thể được tổ chức:
+Example message code structure:
 
-| Code minh họa | Nội dung |
+| Illustrative code | Message |
 | --- | --- |
-| `typeMismatch.booking.numberOfGuests` | Số khách phải là số nguyên |
-| `booking.guests.minimum` | Số khách phải lớn hơn hoặc bằng 1 |
-| `booking.guests.maximum` | Số khách không được vượt quá giới hạn |
-| `booking.dateOrder` | Ngày trả phòng phải sau ngày nhận phòng |
+| `typeMismatch.booking.numberOfGuests` | Number of guests must be an integer |
+| `booking.guests.minimum` | Number of guests must be at least 1 |
+| `booking.guests.maximum` | Number of guests must not exceed the limit |
+| `booking.dateOrder` | Check-out date must be after check-in date |
 
-Tên code thực tế phụ thuộc cấu hình message resolver và quy ước của ứng dụng. Không nên phụ thuộc cứng vào một mã chưa được xác minh trong cấu hình. Hãy kiểm tra message code được framework tạo ra trong trường hợp binding lỗi, rồi khai báo bundle tương ứng.
+Actual message codes depend on your message resolver configuration and application conventions. Never hard-depend on a code unverified in your configuration. Inspect the exact message codes produced by the framework on binding errors and define your message bundles accordingly.
 
-Khi render form, cần giữ lại các giá trị người dùng đã nhập được và đặt lỗi cạnh field tương ứng. Với giá trị không thể chuyển đổi, model có thể không giữ được chuỗi thô trong thuộc tính có kiểu. Cơ chế binding/view cần được cấu hình để hiển thị lại giá trị từ request và lỗi chuyển đổi phù hợp, thay vì hiển thị một giá trị mặc định khiến người dùng không hiểu điều gì đã xảy ra.
+When rendering the form, preserve entered valid values and place errors beside their corresponding fields. For unconvertible input, the typed model property cannot hold the raw string. Configure your binding/view layer to redisplay the submitted string alongside the conversion error rather than displaying a default value that leaves users confused about what happened.
 
-## 6. Phân biệt lỗi binding và validation trong thực tế
+## 6. Distinguishing Binding vs. Validation Errors in Practice
 
-Xét form nhập thông tin đặt phòng với `numberOfGuests`, `checkIn` và `checkOut`.
+Consider a booking form with `numberOfGuests`, `checkIn`, and `checkOut`.
 
-**Tình huống A: người dùng nhập “ba” vào số khách.**
+**Scenario A: user enters "three" for number of guests.**
 
-- Request chứa chuỗi `"ba"`.
-- Binder không thể chuyển chuỗi này thành `Integer`.
-- Binding error được ghi nhận cho field `numberOfGuests`.
-- Validator không thể kiểm tra chính xác giới hạn số khách từ giá trị chưa bind được.
-- View state được render lại với thông báo yêu cầu nhập số.
+- Request carries string `"three"`.
+- Binder cannot convert this string into an `Integer`.
+- A binding error is recorded for field `numberOfGuests`.
+- Validator cannot accurately check guest-count bounds on an unbound value.
+- The view state re-renders with a message asking for a number.
 
-**Tình huống B: người dùng nhập 0 khách.**
+**Scenario B: user enters 0 guests.**
 
-- Binder chuyển `"0"` thành số nguyên 0.
-- Binding thành công.
-- Validator phát hiện số khách nhỏ hơn giới hạn tối thiểu.
-- Validation error được gắn với field `numberOfGuests`.
-- Flow giữ người dùng ở view state để sửa.
+- Binder converts `"0"` to integer `0`.
+- Binding succeeds.
+- Validator detects guest count is below the minimum limit.
+- A validation error attaches to field `numberOfGuests`.
+- Flow keeps the user on the view state to fix it.
 
-**Tình huống C: người dùng nhập ngày hợp lệ về định dạng nhưng ngày trả phòng trước ngày nhận phòng.**
+**Scenario C: user enters validly formatted dates, yet check-out precedes check-in.**
 
-- Cả hai chuỗi chuyển thành `LocalDate`.
-- Binding thành công.
-- Validator so sánh hai ngày và phát hiện quy tắc thứ tự ngày không đạt.
-- Lỗi được gắn với field `checkOut` hoặc vùng thông báo phù hợp.
+- Both strings convert to `LocalDate`.
+- Binding succeeds.
+- Validator compares the two dates and detects the ordering rule failure.
+- Error attaches to `checkOut` or an appropriate message area.
 
-**Tình huống D: người dùng nhập một ngày sai định dạng và số khách bằng 0.**
+**Scenario D: user enters a malformed date and 0 guests.**
 
-- Binding cho ngày thất bại; số khách có thể bind thành công.
-- Ứng dụng cần hiển thị binding error cho ngày.
-- Validator không nên so sánh ngày nếu một trong hai giá trị chưa có kiểu hợp lệ.
-- Tùy cách tích hợp, validation có thể không được gọi khi binding đã có lỗi; dù vậy, validator cũng nên kiểm tra null an toàn để không tạo thêm lỗi thứ cấp gây nhiễu.
+- Date binding fails; guest count may bind cleanly.
+- Application should display the date binding error.
+- Validator must not compare dates when either value lacks a valid typed value.
+- Depending on integration, validation may not run once binding errors exist; even so, validators should check for `null` safely so they do not emit noisy secondary errors.
 
-Bốn tình huống cho thấy không nên xử lý mọi lỗi bằng một câu “form invalid”. Cần biết lỗi phát sinh ở bước chuyển đổi hay bước đánh giá quy tắc để chọn cách khắc phục đúng.
+These four scenarios show why you should not handle every error with a single "form invalid" message. Knowing whether an error arose during conversion or rule evaluation leads to the right fix.
 
-## 7. Kiểm soát transition và tránh bỏ qua validation
+## 7. Controlling Transitions and Avoiding Bypassed Validation
 
-Transition submit là ranh giới quan trọng: chỉ chuyển sang state xác nhận hoặc hoàn tất khi dữ liệu đáp ứng yêu cầu. Với transition cần validation, đặt `validate="true"` rõ ràng và kiểm tra rằng validator thực sự được gọi. Với transition chỉ dùng để quay lại hoặc hủy, việc validation có chạy hay không cần được quyết định theo nghiệp vụ.
+The submit transition is a key boundary: advance to confirmation or completion only when data satisfies requirements. On transitions needing validation, set `validate="true"` explicitly and verify the validator is actually invoked. For transitions that merely go back or cancel, decide whether validation runs based on business policy.
 
-Ví dụ, người dùng đang ở form nhập đặt phòng:
+For example, when the user is on the booking entry form:
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -274,89 +274,88 @@ Ví dụ, người dùng đang ở form nhập đặt phòng:
 </view-state>
 ```
 
-Trong ví dụ, submit yêu cầu kiểm tra dữ liệu trước khi đi tới `review`; cancel cho phép rời form mà không bắt người dùng sửa các field đang nhập dở. Hãy xác nhận hành vi cụ thể của cấu hình và phiên bản Web Flow đang dùng, nhất là khi có action trong transition hoặc validator tùy chỉnh.
+In this example, `submit` requires data validation before moving to `review`; `cancel` lets the user leave the form without forcing them to fix half-entered fields. Verify the exact behavior of your configuration and Web Flow version, especially when transitions carry actions or custom validators.
 
-Không nên tắt validation trên một transition có thể tạo dữ liệu chính thức hoặc kích hoạt tác dụng phụ. Nếu một transition có nhiều action, hãy bảo đảm các action ghi dữ liệu hoặc gọi service chỉ chạy sau khi các điều kiện cần thiết đã được kiểm tra. Đặc biệt, không xem validation phía form là cơ chế bảo vệ duy nhất: service nghiệp vụ vẫn phải kiểm tra các bất biến quan trọng ở phía server tại thời điểm lưu.
+Do not disable validation on a transition that creates official records or triggers side effects. If a transition runs multiple actions, ensure data-writing or service-calling actions execute only after required conditions pass. Above all, never treat form validation as the sole safeguard: business services must still enforce key invariants server-side at write time.
 
-## 8. Lỗi binding và validation trong subflow
+## 8. Binding and Validation Errors in Subflows
 
-Subflow thường có form và model riêng. Khi flow cha gọi subflow, dữ liệu input được chuyển vào flow con; người dùng nhập form trong view state của flow con; khi hoàn tất, output được trả lại cho flow cha.
+Subflows typically have their own forms and models. When a parent flow calls a subflow, inputs pass into the child flow; the user fills forms inside the child's view states; upon completion, outputs return to the parent flow.
 
-Ví dụ: flow `checkout` gọi subflow `address`. Subflow có model `addressForm` và các field địa chỉ. Binding error trong view state của `address` phải được xử lý tại view state đó. Validation error về quy tắc địa chỉ cũng được hiển thị tại flow con. Chỉ khi địa chỉ đạt yêu cầu và subflow kết thúc bằng event thành công, output mới được trả cho flow cha.
+Example: a `checkout` flow invokes an `address` subflow. The subflow holds an `addressForm` model and address fields. Binding errors in `address`'s view state must be handled in that view state. Address-rule validation errors are also displayed inside the child flow. Only when the address satisfies requirements and the subflow finishes via a success end state do outputs return to the parent flow.
 
-Cần giữ rõ các ranh giới:
+Keep boundaries clear:
 
-- Input của subflow là dữ liệu khởi tạo từ flow cha, không phải dữ liệu form đã được xác thực.
-- Binding errors thuộc lần submit của view state trong flow con.
-- Validation errors kiểm tra model của flow con theo quy tắc địa chỉ.
-- Output chỉ nên chứa dữ liệu mà flow cha được phép nhận sau khi subflow hoàn tất theo nhánh tương ứng.
-- Flow cha vẫn cần kiểm tra điều kiện nghiệp vụ của chính nó trước khi xác nhận đơn hàng.
+- Subflow inputs are initialization data from the parent flow, not validated form input.
+- Binding errors belong to a view state's submit pass inside the child flow.
+- Validation errors check the child flow's model against address rules.
+- Outputs should return only data the parent flow is permitted to receive after the matching end outcome.
+- The parent flow must still validate its own business rules before confirming the order.
 
-Ví dụ, subflow xác nhận mã bưu chính hợp lệ không đồng nghĩa toàn bộ đơn hàng đã hợp lệ. Flow cha còn có thể phải kiểm tra phí giao hàng, giới hạn khu vực hoặc trạng thái tồn kho trước khi đi tiếp.
+For example, a subflow confirming a valid postal code does not mean the entire order is valid. The parent flow may still need to check shipping fees, regional restrictions, or inventory before proceeding.
 
-## 9. Kiểm thử riêng từng loại lỗi
+## 9. Testing Each Error Kind Separately
 
-Một bộ test tốt cần phân biệt binding failure với validation failure thay vì chỉ kiểm tra rằng trang có hiển thị thông báo.
+A good test suite distinguishes binding failures from validation failures rather than merely asserting that the page shows some message.
 
-| Ca kiểm thử | Dữ liệu gửi lên | Điều cần xác minh |
+| Test case | Submitted data | What to verify |
 | --- | --- | --- |
-| Kiểu số sai | `numberOfGuests=abc` | Binding error xuất hiện đúng field; validator không tạo lỗi thứ cấp dựa trên giá trị không hợp lệ |
-| Ngày sai định dạng | `checkIn=not-a-date` | Conversion error được ghi nhận và view được render lại |
-| Giá trị nhỏ hơn giới hạn | `numberOfGuests=0` | Binding thành công; validation error của quy tắc tối thiểu xuất hiện |
-| Giá trị lớn hơn giới hạn | `numberOfGuests=99` | Binding thành công; validation error của quy tắc tối đa xuất hiện |
-| Hai ngày đảo thứ tự | `checkIn=2026-12-20`, `checkOut=2026-12-18` | Binding thành công; lỗi liên field được gắn đúng nơi |
-| Tất cả dữ liệu hợp lệ | Số khách và ngày hợp lệ | Validator không thêm lỗi; transition đi tới state tiếp theo |
-| Thiếu parameter bắt buộc | Bỏ một field được cấu hình required trong binder | Binding báo thiếu dữ liệu theo cấu hình |
-| Field không được cho phép | Gửi thêm parameter như `price` hoặc `approved` | Giá trị nhạy cảm không bị ghi vào model |
-| Cancel khi form đang lỗi | Gửi event cancel | Flow đi theo nhánh hủy nếu nghiệp vụ cho phép mà không buộc sửa form |
-| Lỗi trong subflow | Gửi dữ liệu sai ở form địa chỉ | Flow con giữ người dùng ở đúng view; flow cha chưa nhận output thành công |
+| Invalid numeric type | `numberOfGuests=abc` | Binding error appears on the exact field; validator produces no spurious secondary errors from invalid input |
+| Malformed date | `checkIn=not-a-date` | Conversion error is recorded and view re-renders |
+| Below minimum | `numberOfGuests=0` | Binding succeeds; minimum-rule validation error appears |
+| Above maximum | `numberOfGuests=99` | Binding succeeds; maximum-rule validation error appears |
+| Inverted dates | `checkIn=2026-12-20`, `checkOut=2026-12-18` | Binding succeeds; cross-field error attaches properly |
+| All data valid | Valid guest count and dates | Validator adds no errors; transition moves to next state |
+| Missing required parameter | Omit a field marked required in binder | Binding reports missing input per configuration |
+| Disallowed field | Inject extra parameter like `price` or `approved` | Sensitive value is not written into the model |
+| Cancel while form invalid | Send `cancel` event | Flow follows cancel branch per policy without forcing form fixes |
+| Error inside subflow | Submit invalid data in address form | Child flow keeps user on its view; parent flow receives no success output |
 
-Ngoài kiểm thử đơn vị cho validator, nên kiểm thử flow qua event thực tế để xác minh thứ tự binding, validation và transition. Với conversion, cần kiểm thử cả định dạng hợp lệ lẫn không hợp lệ theo ConversionService/formatter của ứng dụng. Với giao diện, kiểm tra thông báo có đúng field, giữ dữ liệu hợp lệ đã nhập và không tiết lộ chi tiết exception nội bộ.
+Besides unit testing validators, test flows via real events to verify binding, validation, and transition order. For conversion, test both valid and invalid formats against your application's `ConversionService`/formatters. In the UI, confirm messages attach to the right fields, preserve valid entered data, and never leak internal exception details.
 
-## 10. Quy trình tìm nguyên nhân khi form không chuyển state
+## 10. Root-Cause Workflow When a Form Fails to Transition
 
-Khi người dùng submit mà vẫn ở nguyên màn hình, hãy kiểm tra theo thứ tự:
+When a user submits and remains on the same screen, check in order:
 
-1. Xác nhận request gửi đúng event và đúng tên field mà view state đang chờ.
-2. Kiểm tra model được chỉ định trong view state có tồn tại và có đúng kiểu không.
-3. Kiểm tra binder có cho phép bind các thuộc tính gửi lên hay không.
-4. Kiểm tra conversion service/formatter và các binding error của từng field.
-5. Nếu binding thành công, xác nhận transition có yêu cầu validation không và validator có được gọi không.
-6. Kiểm tra các message trong MessageContext, gồm source, code và loại lỗi.
-7. Kiểm tra validator có tạo lỗi liên field hoặc gọi dịch vụ nghiệp vụ thất bại không.
-8. Nếu không còn lỗi, kiểm tra transition đích, guard, action và exception trong quá trình chuyển state.
+1. Confirm the request sends the exact event and field names expected by the view state.
+2. Verify the model named in the view state exists and has the expected type.
+3. Check whether the binder allows binding the submitted properties.
+4. Inspect the conversion service/formatters and per-field binding errors.
+5. If binding succeeded, confirm the transition enables validation and the validator runs.
+6. Inspect messages in `MessageContext`, including source, code, and severity.
+7. Check whether the validator raised cross-field errors or a service check failed.
+8. If no errors exist, inspect transition targets, guards, actions, and exceptions during state transition.
 
-Cách truy vết này giúp tránh sửa validator khi nguyên nhân thực sự là converter, hoặc thay đổi binder khi dữ liệu đã bind đúng nhưng không thỏa quy tắc nghiệp vụ.
+Tracing in this order avoids editing a validator when the true culprit is a converter, or altering a binder when values bound cleanly yet broke a business rule.
 
-## 11. Checklist thiết kế form
+## 11. Form Design Checklist
 
-- [ ] View state khai báo đúng model dùng cho form.
-- [ ] Binder chỉ cho phép các thuộc tính người dùng được quyền thay đổi.
-- [ ] Các kiểu dữ liệu có converter/formatter phù hợp với định dạng form.
-- [ ] Binding error và validation error có thông báo khác nhau, dễ hiểu.
-- [ ] Validator chỉ kiểm tra quy tắc trên dữ liệu có kiểu hợp lệ và xử lý null an toàn.
-- [ ] Lỗi được gắn với đúng field hoặc vùng thông báo.
-- [ ] Transition submit chỉ đi tiếp sau khi binding và validation đạt yêu cầu.
-- [ ] Transition hủy/quay lại có chính sách validation rõ ràng.
-- [ ] Subflow xử lý lỗi trong phạm vi form của nó và chỉ trả output theo nhánh thành công phù hợp.
-- [ ] Service nghiệp vụ vẫn kiểm tra bất biến quan trọng trước khi lưu hoặc thực hiện tác dụng phụ.
+- [ ] View state declares the right `model` for the form.
+- [ ] Binder permits only properties users are authorized to modify.
+- [ ] Data types have converters/formatters matching form formats.
+- [ ] Binding errors and validation errors have distinct, clear messages.
+- [ ] Validators check rules only on validly typed data and handle `null` safely.
+- [ ] Errors attach to the matching field or message area.
+- [ ] Submit transition advances only after binding and validation pass.
+- [ ] Cancel/back transitions define clear validation policies.
+- [ ] Subflows handle errors within their own forms and return outputs only on valid outcomes.
+- [ ] Business services still enforce key invariants before saving or triggering side effects.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Xây dựng view state nhập thông tin đặt phòng với các field `numberOfGuests`, `checkIn`, `checkOut` và một transition `submit` sang state `review`.
+Build a booking-details view state with fields `numberOfGuests`, `checkIn`, `checkOut`, and a `submit` transition to `review`.
 
-1. Khai báo model Java với `Integer` cho số khách và `LocalDate` cho hai ngày.
-2. Cấu hình binder cho ba thuộc tính được phép nhận dữ liệu.
-3. Gửi chuỗi `abc` cho `numberOfGuests` và ghi nhận binding error.
-4. Gửi số 0 và chứng minh binding thành công nhưng validation thất bại.
-5. Gửi hai ngày hợp lệ về định dạng nhưng đảo thứ tự và tạo validation error liên field.
-6. Gửi bộ dữ liệu hợp lệ và xác minh flow đi tới state `review`.
-7. Gửi event cancel khi form có lỗi và xác minh nhánh hủy theo chính sách đã chọn.
-8. Bổ sung test cho trường không được phép bind để bảo đảm người dùng không thể thay đổi giá hoặc trạng thái phê duyệt qua request.
+1. Declare a Java model with `Integer` for guest count and `LocalDate` for the two dates.
+2. Configure a binder allowing those three bindable properties.
+3. Submit `"abc"` for `numberOfGuests` and observe the binding error.
+4. Submit `0` and prove binding succeeds while validation fails.
+5. Submit two validly formatted yet inverted dates to trigger a cross-field validation error.
+6. Submit a valid dataset and verify the flow advances to `review`.
+7. Submit the `cancel` event while the form has errors and verify the cancel branch per your policy.
+8. Add a test for a non-bindable field to ensure users cannot alter price or approval status via requests.
 
-**Tiêu chí hoàn thành:** người học phân loại chính xác lỗi chuyển đổi với lỗi quy tắc dữ liệu; giải thích được thứ tự binding trước validation; tạo được thông báo gắn đúng field; và chứng minh transition chỉ đi tới bước review khi dữ liệu đã bind và đạt các quy tắc cần thiết.
+**Completion criteria:** learners accurately classify conversion errors versus data-rule errors; explain why binding precedes validation; produce messages attached to the right fields; and demonstrate that transitions reach the review step only when data has bound and passed required rules.
 
-## Kết luận
+## Conclusion
 
-Binding chuyển dữ liệu request thành giá trị có kiểu trong model; validation kiểm tra ý nghĩa và tính đúng đắn của các giá trị đó. Trong Spring Web Flow, cần cấu hình model và binder cho view state, kiểm soát conversion, chạy validator ở transition phù hợp và hiển thị message theo đúng field. Phân biệt hai loại lỗi giúp form dễ sửa, flow chỉ chuyển state khi dữ liệu đạt yêu cầu và các subflow trả kết quả đúng ranh giới nghiệp vụ.
-
+Binding converts request payloads into typed model values; validation verifies the meaning and correctness of those values. In Spring Web Flow, configure models and binders on view states, control type conversion, run validators on the appropriate transitions, and render messages beside the right fields. Distinguishing these two error types keeps forms easy to correct, ensures flows transition only on valid data, and keeps subflow outputs aligned with business boundaries.

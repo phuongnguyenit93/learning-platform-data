@@ -1,42 +1,42 @@
-# Thứ tự kết quả, bộ lọc và phân trang phải được định nghĩa rõ
+# Result Ordering, Filtering, and Pagination Must Be Explicitly Defined
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — tìm hiểu cách ứng dụng Java truy cập các mô hình lưu trữ NoSQL (document, key-value, wide-column, graph), chọn driver và thiết kế đọc/ghi với MongoDB, Redis, Cassandra, Neo4j. Trong chương **Mô hình truy cập**, bài này tập trung vào hợp đồng trả danh sách: **lọc theo điều kiện nào, sắp xếp theo thứ tự nào và lấy trang kế tiếp ra sao**.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — learn how Java applications access NoSQL storage models (document, key-value, wide-column, graph), choose drivers, and design reads/writes across MongoDB, Redis, Cassandra, and Neo4j. Within the **Access Models** chapter, this lesson focuses on list-query contracts: **which conditions filter data, how results are ordered, and how the next page is fetched**.
 
-Một API có thể trả đúng 20 bản ghi ở trang đầu nhưng trả trùng, bỏ sót hoặc đổi thứ tự ở trang sau. Nguyên nhân thường không nằm ở cú pháp `LIMIT`: đó là việc chưa định nghĩa bộ lọc, khóa sắp xếp duy nhất và quy tắc phân trang khi dữ liệu thay đổi. Với NoSQL, các lựa chọn này còn ảnh hưởng trực tiếp đến mô hình lưu trữ, chỉ mục, partition key, độ trễ và chi phí truy vấn.
+An API may return the right 20 records on page one yet produce duplicates, skipped items, or shifting order on page two. The root cause rarely lies in `LIMIT` syntax: it is failing to define filters, a unique sort key, and pagination rules under mutating data. In NoSQL, those choices also directly affect storage layout, indexes, partition keys, latency, and query cost.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Viết hợp đồng API danh sách có **bộ lọc, thứ tự, cách xử lý giá trị thiếu/`null`, giới hạn trang và ngữ nghĩa trang kế tiếp** rõ ràng.
-2. Giải thích vì sao cần **thứ tự toàn phần, ổn định**: `ORDER BY createdAt DESC` chưa đủ khi nhiều bản ghi có cùng thời gian; cần thêm khóa phân biệt duy nhất.
-3. Phân biệt **offset/limit**, **keyset/seek cursor**, **paging state của driver** và **snapshot/as-of pagination**, gồm chi phí và giới hạn dưới cập nhật đồng thời.
-4. Thiết kế truy vấn phù hợp cho MongoDB, Redis, Cassandra và Neo4j từ Java, tránh quét dữ liệu ngoài ý muốn.
-5. Kiểm chứng các tình huống nhiều bản ghi trùng giá trị sắp xếp, dữ liệu bị chèn/xóa/sửa giữa các trang, token sai hoặc hết hạn và quyền truy cập đa tenant.
+1. Write list API contracts specifying **filters, sort order, missing/`null` handling, page limits, and next-page semantics** clearly.
+2. Explain why a **total, deterministic order** is needed: `ORDER BY createdAt DESC` is insufficient when multiple records share timestamps; a unique tie-breaker key is required.
+3. Distinguish **offset/limit**, **keyset/seek cursors**, **driver paging state**, and **snapshot/as-of pagination**, including costs and limitations under concurrent updates.
+4. Design appropriate queries for MongoDB, Redis, Cassandra, and Neo4j from Java while avoiding unintended full scans.
+5. Verify edge cases with tied sort values, concurrent inserts/updates/deletes across pages, tampered or expired tokens, and multi-tenant isolation.
 
-## 2. Bắt đầu từ hợp đồng API, không bắt đầu từ câu truy vấn
+## 2. Start from the API Contract, Not the Query
 
-Giả sử ứng dụng Java cung cấp danh sách đơn hàng của một tenant:
+Suppose a Java application exposes a tenant's order list:
 
 ```http
 GET /v1/orders?status=PAID&createdFrom=2026-11-01T00:00:00Z&createdTo=2026-12-01T00:00:00Z&pageSize=20&pageToken=...
 Authorization: Bearer <access-token>
 ```
 
-Một đặc tả đủ rõ có thể là:
+A sufficiently clear specification might read:
 
-| Thuộc tính | Hợp đồng có thể kiểm thử |
+| Property | Testable Contract |
 | --- | --- |
-| **Phạm vi dữ liệu** | Chỉ xem đơn thuộc tenant lấy từ quyền đăng nhập; không tin `tenantId` do client tự điền để phân quyền |
-| **Bộ lọc** | `status` thuộc tập giá trị hợp lệ; `createdFrom` **bao gồm**, `createdTo` **không bao gồm**; các điều kiện kết hợp bằng AND |
-| **Thứ tự** | `createdAt DESC, id DESC`; `createdAt` được lưu theo cùng chuẩn thời gian; `id` duy nhất và bất biến |
-| **Kích thước trang** | Mặc định 20, tối đa 100; giá trị 0, âm hoặc quá lớn bị từ chối |
-| **Điểm tiếp tục** | Trang sau lấy bản ghi đứng **sau phần tử cuối cùng đã trả**, theo đúng thứ tự và bộ lọc ban đầu |
-| **Token** | Token không cho sửa tenant, filter hay sort; có phiên bản và hạn dùng; client nhận chuỗi opaque |
-| **Thay đổi đồng thời** | Trang thông thường phản ánh dữ liệu hiện tại, **không hứa hẹn snapshot toàn tập**; nêu rõ trường hợp bản ghi đổi trạng thái hoặc khóa sort |
-| **Kết quả** | Trả `items`, `nextPageToken` nếu còn, `hasMore`; `totalCount` chỉ xuất hiện khi thật sự có yêu cầu và cơ chế tính được mô tả |
+| **Data scope** | Only view orders belonging to the tenant from auth credentials; never trust client-supplied `tenantId` for authorization |
+| **Filters** | `status` within valid enum values; `createdFrom` **inclusive**, `createdTo` **exclusive**; predicates combined with AND |
+| **Ordering** | `createdAt DESC, id DESC`; `createdAt` stored in a unified time standard; `id` unique and immutable |
+| **Page size** | Default 20, max 100; zero, negative, or oversized values rejected |
+| **Continuation** | Subsequent page fetches records **after the last returned item**, preserving original order and filters |
+| **Token** | Token cannot alter tenant, filters, or sort; versioned and time-limited; client receives an opaque string |
+| **Concurrent changes** | Standard pages reflect live data, **without promising a full-dataset snapshot**; specify behavior when status or sort keys change |
+| **Response** | Returns `items`, `nextPageToken` if more exist, `hasMore`; include `totalCount` only when genuinely required and its calculation documented |
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -52,15 +52,15 @@ Ví dụ response:
 }
 ```
 
-Câu “sắp xếp mới nhất” không phải hợp đồng đủ rõ. Cần chỉ ra **mới nhất theo trường nào**, quy tắc khi trùng thời gian, trạng thái đã hủy/xóa mềm có xuất hiện không, múi giờ, độ chính xác của thời gian và tác động khi dữ liệu thay đổi.
+Saying "sort newest first" is not a clear enough contract. Specify **newest by which field**, tie-breaking rules, whether canceled/soft-deleted items appear, timezone, timestamp precision, and mutation behavior.
 
-## 3. Thứ tự kết quả: cần thứ tự toàn phần
+## 3. Result Ordering: Total Order Is Required
 
-### 3.1. Không có ORDER BY nghĩa là không có thứ tự được cam kết
+### 3.1. No ORDER BY Means No Guaranteed Order
 
-Đừng dựa vào “thứ tự tự nhiên”, vị trí vật lý, thứ tự insert, khóa hash hoặc thứ tự trả về tình cờ khi thử trên dữ liệu ít. Khi thêm replica, thay index, chạy parallel scan hoặc đổi query plan, cùng một truy vấn có thể trả thứ tự khác.
+Never rely on "natural order," physical storage order, insertion order, hash order, or coincidental ordering seen on tiny test datasets. Adding replicas, changing indexes, running parallel scans, or altering query plans can make the same query return different orders.
 
-Ví dụ bảng sau được sắp theo `createdAt DESC`:
+Consider the table sorted by `createdAt DESC`:
 
 | `id` | `createdAt` |
 | --- | --- |
@@ -70,110 +70,110 @@ Ví dụ bảng sau được sắp theo `createdAt DESC`:
 | `o-06` | 10:04:59.000 |
 | `o-05` | 10:04:58.000 |
 
-Nếu trang 1 chỉ lấy hai phần tử, ba đơn có cùng `createdAt` có thể bị hoán đổi giữa hai lần gọi. Chỉ định **`ORDER BY createdAt DESC, id DESC`** sẽ loại bỏ độ mơ hồ, miễn là `id` là duy nhất và phép so sánh được định nghĩa nhất quán.
+If page 1 takes two items, three orders sharing `createdAt` can swap positions across two calls. Specifying **`ORDER BY createdAt DESC, id DESC`** removes ambiguity, provided `id` is unique and comparison rules are consistent.
 
-Với sort giảm dần theo hai trường, bản ghi nằm **sau** cursor `(lastCreatedAt, lastId)` thỏa:
+For descending two-field sorting, records **after** cursor `(lastCreatedAt, lastId)` satisfy:
 
 ```text
 createdAt < lastCreatedAt
 OR (createdAt = lastCreatedAt AND id < lastId)
 ```
 
-Với sort tăng dần thì đảo chiều dấu so sánh. Khi có chiều sort hỗn hợp (`score DESC, id ASC`), phải xây điều kiện từ quy tắc so sánh của **từng trường**; không thể đảo một dấu bất kỳ là đủ.
+For ascending sort, flip the comparison operators. With mixed sort directions (`score DESC, id ASC`), construct predicates from **each field's** comparison rule; flipping one sign blindly is not enough.
 
-### 3.2. Những trường hợp phải quyết định trước
+### 3.2. Edge Cases to Decide Upfront
 
-- **Giá trị thiếu hoặc `null`:** Có xuất hiện không? Nếu có, nằm đầu hay cuối, có khác trường không tồn tại hay không? Tránh để mỗi database tự quyết và trả kết quả không đồng nhất giữa dịch vụ.
-- **Chuỗi và collation:** `An`, `an`, ký tự có dấu được so sánh theo byte, theo Unicode chuẩn hóa hay theo collation ngôn ngữ? Cấu hình ở cả chỉ mục và truy vấn cho nhất quán.
-- **Thời gian:** Dùng một dạng thời gian chuẩn (thường UTC) và độ chính xác xác định; `2026-11-20T10:00:00Z` khác giờ địa phương chưa quy đổi.
-- **Khóa duy nhất:** `id`/`_id` phải duy nhất trong phạm vi kết quả và có phép so sánh ổn định. UUID v4 dạng chuỗi vẫn có thể làm tie-breaker, dù không mã hóa trình tự thời gian.
-- **Giá trị biến động:** `updatedAt`, `score`, `popularity` có thể thay giữa các trang; sort theo chúng cần cam kết rõ mức ổn định hoặc một phiên bản/ranking snapshot.
+- **Missing or `null` values:** Should they appear? If so, first or last, and is missing treated differently from `null`? Avoid letting each database pick defaults inconsistently across services.
+- **Strings and collation:** Are `An`, `an`, and accented characters compared byte-wise, normalized Unicode, or language collation? Configure indexes and queries consistently.
+- **Time:** Use one canonical time standard (typically UTC) and defined precision; `2026-11-20T10:00:00Z` differs from unconverted local time.
+- **Unique key:** `id`/`_id` must be unique within the result scope and have stable ordering. String UUID v4 can still act as a tie-breaker even without encoding chronological order.
+- **Mutable sort fields:** `updatedAt`, `score`, and `popularity` can change between pages; sorting by them requires clearly stating stability expectations or using a ranking version/snapshot.
 
-**Lưu ý:** Truy vấn có `ORDER BY` đúng vẫn có thể phân trang sai nếu thiếu tie-breaker hoặc dữ liệu bị thay đổi theo cách làm phần tử dịch chuyển qua ranh giới trang.
+**Note:** A query with a proper `ORDER BY` can still paginate incorrectly if a tie-breaker is missing or records mutate in ways that shift them across page boundaries.
 
-## 4. Bộ lọc: rõ điều kiện, phạm vi và semantics
+## 4. Filtering: Clear Predicates, Ranges, and Semantics
 
-Tập kết quả phải được xác định **trước khi sắp xếp và lấy trang**:
+The result set must be determined **before sorting and paginating**:
 
 ```mermaid
 flowchart LR
-    A[Kiểm tra quyền và tenant] --> B[Chuẩn hóa bộ lọc]
-    B --> C[Áp dụng điều kiện lên dữ liệu]
-    C --> D[Sắp xếp toàn phần]
-    D --> E[Áp điều kiện cursor]
-    E --> F[Lấy pageSize + 1]
-    F --> G[Trả trang và token]
+    A[Verify permissions and tenant] --> B[Normalize filters]
+    B --> C[Apply predicates to data]
+    C --> D[Total ordering]
+    D --> E[Apply cursor predicate]
+    E --> F[Fetch pageSize + 1]
+    F --> G[Return page and token]
 ```
 
-Nếu lọc ở Java **sau khi database đã trả 20 phần tử**, API có thể chỉ còn 4 phần tử dù trong database vẫn còn hàng trăm bản ghi phù hợp. Tệ hơn, các trang tiếp theo có thể bỏ sót phần tử vì cursor dựa trên tập dữ liệu chưa lọc.
+If filtering occurs in Java **after the database returns 20 items**, the API may yield only 4 items even though hundreds of matching records remain in the database. Worse, subsequent pages can skip items because the cursor advances over the unfiltered slice.
 
-| Quyết định | Ví dụ rõ ràng | Tránh nhầm lẫn |
+| Decision | Clear Example | Confusion to Avoid |
 | --- | --- | --- |
-| Tổ hợp điều kiện | `status IN (PAID, SHIPPED) AND amount >= 100` | Nhầm AND với OR |
-| Khoảng thời gian | `createdAt >= from AND createdAt < to` | Dùng `<= 23:59:59`, bỏ sót phần mili/vi giây cuối |
-| Null/missing | `deletedAt` không tồn tại hoặc bằng null được coi là chưa xóa nếu hợp đồng cho phép | Một store phân biệt missing/null, store khác không |
-| Chuỗi | Lọc `name` theo exact match, prefix hay substring? Có phân biệt hoa thường/dấu không? | Dùng “search” chung nhưng không định nghĩa toán tử |
-| Enum | `status=PAID` hợp lệ; trạng thái không biết trả 400 | Trả danh sách trống cho lỗi nhập liệu |
-| Mặc định | Không truyền `status` nghĩa là tất cả trạng thái người dùng được phép xem | Thực thi như status mặc định mà không ghi trong API |
-| Quyền truy cập | Tenant từ token xác thực luôn là điều kiện bắt buộc | Tin `tenantId` gửi trong query hoặc trong cursor |
-| Soft delete | Mặc định `deletedAt IS NULL` theo quy tắc đã định | Dữ liệu xóa mềm xuất hiện lại khi thay đường truy vấn |
+| Predicate combination | `status IN (PAID, SHIPPED) AND amount >= 100` | Mixing up AND with OR |
+| Time ranges | `createdAt >= from AND createdAt < to` | Using `<= 23:59:59`, missing the last sub-second |
+| Null/missing | `deletedAt` absent or null treated as not deleted per contract | One store distinguishes missing/null while another does not |
+| Strings | Filter `name` by exact match, prefix, or substring? Case/diacritic sensitive? | Using generic "search" without defining the operator |
+| Enums | `status=PAID` valid; unknown status returns 400 | Returning an empty list for invalid input |
+| Defaults | Omitting `status` means all statuses the user is allowed to view | Enforcing an undocumented default status filter |
+| Access control | Tenant from verified auth token is always mandatory | Trusting `tenantId` passed in query params or cursor |
+| Soft delete | Default `deletedAt IS NULL` per defined rule | Soft-deleted rows reappearing on a different query path |
 
-Khi filter thay đổi, **token trang cũ không còn hợp lệ**. Cũng cần xác định filter nào có index hỗ trợ; API “lọc mọi thuộc tính” thường dẫn đến scan toàn bộ dataset, chi phí không giới hạn hoặc truy vấn không được hệ lưu trữ chấp nhận.
+When filters change, **previous page tokens become invalid**. Also determine which filters have index support; "filter on any attribute" APIs often trigger full scans, unbounded cost, or rejected queries.
 
-## 5. Các cách phân trang và đánh đổi
+## 5. Pagination Approaches and Trade-offs
 
-### 5.1. Offset/limit: đơn giản nhưng đắt dần và dễ dịch trang
+### 5.1. Offset/Limit: Simple Yet Increasingly Costly and Prone to Drift
 
 ```text
 GET /orders?offset=0&limit=20
 GET /orders?offset=20&limit=20
 ```
 
-Offset có ích với dataset nhỏ, danh sách gần như tĩnh, hoặc UI cần nhảy tới trang 12. Nhưng nhiều hệ phải bỏ qua các bản ghi đầu tiên trước khi lấy trang sau, nên độ trễ thường tăng khi offset lớn. Nếu có bản ghi mới chèn vào phía đầu giữa hai request, bản ghi cuối trang 1 có thể lặp ở trang 2; nếu bản ghi đầu bị xóa, một phần tử có thể bị bỏ qua.
+Offset works well for small datasets, nearly static lists, or UIs needing to jump to page 12. However, many stores must scan and discard leading records before returning a page, so latency climbs with large offsets. If new records are inserted at the top between requests, the last item on page 1 repeats on page 2; if an early record is deleted, an item is skipped.
 
-**Không dùng offset vô hạn** như hợp đồng mặc định cho feed hoặc kho dữ liệu lớn. Nếu có offset, đặt giới hạn và dự kiến rõ chi phí, khả năng thay đổi kết quả.
+**Do not use unbounded offsets** as the default contract for feeds or large datasets. Where offset exists, cap maximum offset and document cost and drift behavior.
 
-### 5.2. Keyset/seek cursor: đi tiếp từ khóa cuối trang
+### 5.2. Keyset/Seek Cursor: Continuing from the Page's Last Key
 
-Thay vì hỏi “bỏ qua 1 triệu dòng”, client hỏi “lấy 20 phần tử đứng sau `(createdAt, id)` này”. Với chỉ mục phù hợp, truy vấn có thể bắt đầu tại vùng khóa cần đọc.
+Instead of asking "skip 1 million rows," the client asks "fetch 20 items after `(createdAt, id)`." With an appropriate index, the query can seek directly to the target key range.
 
-Giả sử sort `createdAt DESC, id DESC`, trang cuối cùng đã hiển thị `(10:05:00, o-08)`. Trang tiếp theo sẽ lấy các phần tử có cặp khóa nhỏ hơn cặp đó theo thứ tự giảm dần. Khi một đơn mới xuất hiện trước cursor, nó **không làm dịch vị trí** các phần tử ở phía sau cursor như offset.
+Assuming `createdAt DESC, id DESC`, if page 1 ended at `(10:05:00, o-08)`, page 2 fetches pairs smaller than that tuple in descending order. When a new order is inserted ahead of the cursor, it **does not shift positions** of items behind the cursor as offset does.
 
-Đặc tả triển khai:
+Implementation spec:
 
-1. Truy vấn với **cùng filter và cùng sort**, thêm điều kiện “sau cursor”.
-2. Lấy tối đa `pageSize + 1` bản ghi.
-3. Trả tối đa `pageSize`; phần tử dư là bằng chứng còn trang sau tại thời điểm truy vấn.
-4. Nếu còn, tạo token từ **phần tử cuối cùng thực sự trả**, không lấy phần tử dư làm mốc.
-5. Khi không còn, `nextPageToken = null`.
+1. Query with the **same filters and same sort**, adding the "after cursor" predicate.
+2. Fetch up to `pageSize + 1` records.
+3. Return at most `pageSize`; the extra item proves another page exists at query time.
+4. If more exist, build the token from **the last item actually returned**, not the extra probe item.
+5. When no extra item exists, `nextPageToken = null`.
 
-Cursor chỉ hoạt động tốt nếu khóa sort có thể so sánh, có tie-breaker duy nhất và có đường truy vấn/index hỗ trợ. **Keyset không tự tạo snapshot**: bản ghi bị đổi sort key hoặc filter giữa các request vẫn có thể bị lặp hoặc bỏ sót.
+Cursors work well only when sort keys are comparable, include a unique tie-breaker, and are backed by a query path/index. **Keyset does not create a snapshot**: records changing sort keys or matching filters between requests can still duplicate or disappear.
 
-### 5.3. Paging state của driver: token nội bộ của database
+### 5.3. Driver Paging State: Database Internal Tokens
 
-Một số driver (đặc biệt Cassandra) cung cấp paging state để đọc tiếp cùng một truy vấn mà không tự xây điều kiện khóa. Paging state là dữ liệu **opaque** gắn với câu truy vấn, tham số, phiên bản/cấu hình và các giả định của driver; không được coi là khóa sắp xếp nghiệp vụ hoặc lưu vĩnh viễn.
+Some drivers (notably Cassandra) provide paging state to continue the same query without manually constructing key predicates. Paging state is **opaque** data tied to the exact query string, parameters, driver version/config, and internal assumptions; never treat it as a business sort key or persist it long-term.
 
-- Không dùng lại paging state cho query khác, tenant khác, filter khác hoặc sort khác.
-- Không tự giải mã/sửa token; nếu đưa ra client, phải ràng buộc quyền, phiên bản, hạn dùng và toàn vẹn.
-- Paging state **không mặc nhiên là một ảnh chụp nhất quán** của mọi dữ liệu tại thời điểm trang 1.
+- Do not reuse paging state across different queries, tenants, filters, or sorts.
+- Never parse or tamper with the token; when exposing to clients, bind authorization, version, expiry, and integrity checks.
+- Paging state **is not by default a consistent snapshot** across page 1 through the end.
 
-### 5.4. Snapshot/as-of pagination: khi cần một tập kết quả nhất quán
+### 5.4. Snapshot/As-Of Pagination: When a Consistent Result Set Is Needed
 
-Báo cáo đối soát, xuất dữ liệu kiểm toán hoặc tác vụ phân phối toàn bộ tập bản ghi có thể cần “trang 1 đến trang cuối nhìn cùng một phiên bản dữ liệu”. Khi ấy cần một cơ chế snapshot/transaction có giới hạn phù hợp, cơ chế phiên bản dữ liệu, tập ID đã chốt, hoặc một luồng sự kiện/điểm kiểm tra bất biến.
+Reconciliation reports, audit exports, or batch jobs traversing every record may require "page 1 through the last page see the same data version." This requires an appropriately scoped snapshot/transaction mechanism, data versioning, a frozen ID list, or an immutable checkpointed event stream.
 
-Đưa thời gian `asOf=...` vào token **không tự biến một truy vấn thành snapshot** nếu dữ liệu lịch sử không được lưu hoặc database không cung cấp đọc theo phiên bản đó. “Chỉ lấy `createdAt <= asOf`” ngăn một số bản ghi mới nhưng không giải quyết được cập nhật/xóa hoặc ghi trễ có thời gian cũ.
+Putting `asOf=...` into a token **does not magically turn a query into a snapshot** unless historical versions are stored or the database supports versioned reads. Adding `createdAt <= asOf` blocks newer inserts, yet fails to handle updates, deletes, or backdated late writes.
 
-| Tiêu chí | Offset | Keyset cursor | Driver paging state | Snapshot / phiên bản dữ liệu |
+| Criterion | Offset | Keyset Cursor | Driver Paging State | Snapshot / Data Versioning |
 | --- | --- | --- | --- | --- |
-| Nhảy tới trang bất kỳ | Tự nhiên | Khó | Thường không | Phụ thuộc thiết kế |
-| Trang sâu | Thường tốn chi phí bỏ qua | Hiệu quả nếu có index | Phụ thuộc store/partition | Phụ thuộc cơ chế đọc |
-| Chống dịch trang do chèn trước mốc | Kém | Tốt hơn | Không được bảo đảm chung | Tốt nếu snapshot thực sự |
-| Giữ ổn định khi sửa/xóa bản ghi | Không | Không hoàn toàn | Không mặc nhiên | Theo snapshot/version |
-| Phù hợp | Tập nhỏ, quản trị | Feed, danh sách lớn | Truy vấn Cassandra theo partition | Export, kiểm toán, đối soát |
+| Jump to arbitrary page | Natural | Hard | Typically no | Depends on design |
+| Deep pages | Often costly to skip | Efficient with index | Depends on store/partition | Depends on read mechanism |
+| Resists drift from head inserts | Poor | Better | Not generally guaranteed | Good if true snapshot |
+| Stable under edits/deletes | No | Not completely | Not by default | Per snapshot/version |
+| Best fit | Small sets, admin views | Feeds, large lists | Cassandra single-partition reads | Exports, audits, reconciliation |
 
-## 6. MongoDB: kết hợp filter, compound index và keyset trong Java
+## 6. MongoDB: Combining Filters, Compound Indexes, and Keyset in Java
 
-Document store cho phép kết hợp bộ lọc với thứ tự và giới hạn. Với truy vấn:
+Document stores allow combining filters, ordering, and limits. For this query:
 
 ```javascript
 db.orders.find({
@@ -182,7 +182,7 @@ db.orders.find({
 }).sort({ createdAt: -1, _id: -1 }).limit(21);
 ```
 
-Thiết kế chỉ mục tương ứng khi hai điều kiện đầu luôn là equality:
+Design the matching index when the first two predicates are always equality checks:
 
 ```javascript
 db.orders.createIndex({
@@ -193,9 +193,9 @@ db.orders.createIndex({
 });
 ```
 
-`_id` duy nhất làm tie-breaker; `createdAt` nên bất biến. Chỉ mục này không nhất thiết tối ưu cho mọi tổ hợp filter khác. Nếu API cho phép bỏ `status` hoặc sort theo `amount`, hãy cân nhắc index và kế hoạch truy vấn riêng qua `explain()`, không suy luận rằng một index phục vụ tất cả.
+Unique `_id` acts as tie-breaker; `createdAt` should be immutable. This index is not necessarily optimal for other filter combinations. If the API allows omitting `status` or sorting by `amount`, evaluate dedicated indexes and query plans via `explain()` instead of assuming one index serves all.
 
-Ví dụ với **MongoDB Java Sync Driver** (các import được lược bớt; `collection` là `MongoCollection<Document>`):
+Example using **MongoDB Java Sync Driver** (imports omitted; `collection` is `MongoCollection<Document>`):
 
 ```java
 record Anchor(Date createdAt, ObjectId id) {}
@@ -209,7 +209,7 @@ static Page loadPage(
     int pageSize
 ) {
     if (pageSize < 1 || pageSize > 100) {
-        throw new IllegalArgumentException("pageSize phai trong [1, 100]");
+        throw new IllegalArgumentException("pageSize must be in [1, 100]");
     }
 
     List<Bson> conditions = new ArrayList<>();
@@ -251,19 +251,19 @@ static Page loadPage(
 }
 ```
 
-Ví dụ này dùng `Date` và `ObjectId` theo kiểu dữ liệu đã lưu. Ở tầng HTTP, không gửi trực tiếp `Anchor` trần cho client: hãy mã hóa thành token có kiểm tra toàn vẹn, tenant, bộ lọc, sort và hạn dùng như phần 10.
+This example uses `Date` and `ObjectId` matching stored types. At the HTTP layer, never send a raw `Anchor` to the client: encode it into a token enforcing integrity, tenant, filters, sort, and expiration as shown in section 10.
 
-**Điểm cần xét:** `skip(n)` vẫn có thể thích hợp khi `n` nhỏ, nhưng cần tránh offset sâu. `readPreference` đọc replica và `readConcern` ảnh hưởng độ mới nhìn thấy; index không bảo đảm các trang khác thời điểm nhìn cùng snapshot. Truy vấn nhiều trang trong một transaction snapshot có giới hạn vận hành và không nên giữ transaction mở dài chỉ để người dùng cuộn giao diện.
+**Points to consider:** `skip(n)` remains reasonable when `n` is small, but avoid deep offsets. Replica `readPreference` and `readConcern` affect observed freshness; indexes do not guarantee pages read at different times share a snapshot. Holding a snapshot transaction open across multiple UI pages hits operational limits and should not be used just for scrolling.
 
-## 7. Redis: cần tự thiết kế cấu trúc có thứ tự
+## 7. Redis: Ordered Structures Must Be Explicitly Designed
 
-Redis **Hash** hoặc các lệnh truy cập key thông thường không cung cấp sẵn “lọc rồi sort mọi record” như một công cụ tìm kiếm tổng quát. Thường phải tạo cấu trúc phục vụ truy cập:
+Redis **Hashes** and plain key lookups do not offer built-in "filter and sort all records" like a general search engine. Typically you must maintain ordered access structures:
 
-- **Sorted Set (ZSET):** phần tử có `score`, phù hợp bảng xếp hạng, thời điểm hay feed; `ZRANGE`/`ZREVRANGE` truy vấn một khoảng theo thứ tự. Khi nhiều phần tử cùng score, Redis dùng thứ tự từ điển của member để phân biệt.
-- **Set/ZSET theo điều kiện:** Nếu thường lọc theo `tenant + status`, có thể duy trì index `orders:{t-42}:PAID`; khi status đổi phải chuyển membership đúng cách và xem xét tính nguyên tử, đặc biệt với Redis Cluster.
-- **Redis Streams:** `XREAD` đi tiếp theo Stream ID, thích hợp lịch sử sự kiện theo thứ tự ID của stream; không thay thế lọc linh hoạt theo mọi thuộc tính.
+- **Sorted Set (ZSET):** members carry a `score`, suited for leaderboards, timestamps, or feeds; `ZRANGE`/`ZREVRANGE` query ordered ranges. When members share the same score, Redis breaks ties lexicographically by member.
+- **Filtered Set/ZSET:** If filtering routinely by `tenant + status`, maintain an index `orders:{t-42}:PAID`; on status change, move membership properly and evaluate atomicity, especially under Redis Cluster.
+- **Redis Streams:** `XREAD` advances by Stream ID, suited to stream-ordered event logs; does not replace arbitrary attribute filtering.
 
-Ví dụ chỉ mục thời gian tạo đơn:
+Example order-creation time index:
 
 ```redis
 ZADD orders:{t-42}:PAID 1795169730000 "ord-104"
@@ -272,15 +272,15 @@ ZADD orders:{t-42}:PAID 1795169729000 "ord-102"
 ZRANGE orders:{t-42}:PAID +inf -inf BYSCORE REV LIMIT 0 21 WITHSCORES
 ```
 
-`score` dùng thời gian dạng epoch mili giây, `member` là ID duy nhất. Với score bằng nhau, thứ tự member quyết định tie-breaker; phải định nghĩa rõ nếu muốn khớp quy tắc `createdAt DESC, id DESC`. Đọc trang đầu bằng `LIMIT` hoặc chỉ số rank là đơn giản, nhưng **đi tiếp chính xác theo cặp (score, member)** không thể chỉ lấy `score < lastScore` vì sẽ bỏ sót phần tử cùng score. Các lựa chọn là xử lý nhóm đồng score có quy tắc, thiết kế khóa xếp hạng ghép có thể seek, hoặc chọn cấu trúc lưu khác phục vụ yêu cầu cursor.
+`score` stores epoch milliseconds and `member` holds the unique ID. For equal scores, member lexicographical order decides ties; specify rules if you must match `createdAt DESC, id DESC`. Reading page 1 with `LIMIT` or rank is simple, whereas **seeking accurately by `(score, member)`** cannot just check `score < lastScore` because tied members would be skipped. Options include handling tied groups deterministically, encoding composite seekable rank keys, or picking another store better suited to cursor pagination.
 
-Khi chỉ sử dụng offset theo rank (`ZREVRANGE key start stop`), các thành viên thêm/xóa/đổi score sẽ làm vị trí rank thay đổi giữa trang. `SCAN`/`HSCAN`/`ZSCAN` chỉ là lệnh duyệt tăng dần để xử lý dữ liệu; **không cam kết trả kết quả theo thứ tự business** và có thể trả lặp khi dữ liệu biến động.
+Using rank-based offsets (`ZREVRANGE key start stop`) causes rank positions to shift whenever members are added, deleted, or re-scored between pages. `SCAN`/`HSCAN`/`ZSCAN` are incremental iteration commands only; they **do not guarantee business sort order** and may emit duplicates while mutating.
 
-**Giao dịch và đồng bộ:** Duy trì dữ liệu gốc cùng ZSET index bằng Lua/MULTI theo ranh giới khóa được hỗ trợ; nếu nguồn sự thật ở MongoDB/Cassandra thì đồng bộ ZSET thường bất đồng bộ và phải nêu chậm trễ được chấp nhận. Dữ liệu ZSET còn liên quan cấu hình persistence và khả năng mất thay đổi gần nhất sau failover.
+**Transactions and sync:** Maintain source data alongside ZSET indexes via Lua/MULTI within supported key boundaries; when MongoDB/Cassandra holds the truth, ZSET updates are usually asynchronous and must declare acceptable lag. ZSETs are also subject to persistence config and potential loss of recent edits upon failover.
 
-## 8. Cassandra: partition key và clustering order quyết định đường truy cập
+## 8. Cassandra: Partition Keys and Clustering Order Dictate Access Paths
 
-Wide-column store như Cassandra yêu cầu thiết kế bảng theo truy vấn. Nếu API chủ yếu liệt kê đơn theo tenant, trạng thái và tháng, hãy tạo bảng phục vụ đúng query:
+Wide-column stores like Cassandra require query-driven tables. If an API lists orders by tenant, status, and month, create a table tailored to that query:
 
 ```sql
 CREATE TABLE orders_by_tenant_status_month (
@@ -301,7 +301,7 @@ CREATE TABLE orders_by_tenant_status_month (
 );
 ```
 
-Truy vấn một partition xác định:
+Querying a single known partition:
 
 ```sql
 SELECT order_id, amount, created_at
@@ -311,9 +311,9 @@ WHERE tenant_id = ?
   AND yyyy_mm = ?;
 ```
 
-Trong mỗi partition, clustering columns quyết định thứ tự được lưu và truy xuất. `created_at` có thể trùng; `order_id` phân biệt và hoàn thiện thứ tự. Bảng này không tự trả danh sách **nhiều tháng và mọi status** theo một thứ tự toàn cục. Để hỗ trợ những truy vấn ấy, cần bảng truy cập khác, một lớp hợp nhất kết quả nhiều partition với cursor riêng, hoặc thay đổi contract API.
+Within each partition, clustering columns govern storage and retrieval order. `created_at` may collide; `order_id` breaks ties and yields a total order. This table does not automatically return a list across **multiple months and all statuses** in one global order. Supporting that requires additional access tables, a multi-partition merge layer with custom cursors, or adjusted API contracts.
 
-Với **DataStax/Apache Cassandra Java Driver 4**, có thể đặt kích thước fetch và dùng paging state của driver:
+With **DataStax/Apache Cassandra Java Driver 4**, configure fetch size and use driver paging state:
 
 ```java
 PreparedStatement prepared = session.prepare(
@@ -326,22 +326,22 @@ BoundStatement statement = prepared.bind(
     tenantId, status, yearMonth
 ).setPageSize(20);
 
-// Nếu lấy trang tiếp theo, cung cấp paging state hợp lệ
-// cho cùng câu truy vấn và cùng tập tham số.
+// For subsequent pages, supply a valid paging state
+// for the exact same query and parameter values.
 ResultSet rows = session.execute(statement);
-// Truy xuất từng trang và paging state theo API của phiên bản driver
-// được sử dụng; tránh tiêu thụ toàn bộ ResultSet ngoài ý muốn.
+// Extract a single page and paging state per the driver version's API;
+// avoid unintentionally consuming the entire ResultSet.
 ```
 
-**Phân biệt:** `setPageSize(20)` điều khiển kích thước **mỗi lần fetch** từ Cassandra, không tự tạo response HTTP chỉ có đúng 20 record. Driver có thể tự tải trang kế tiếp khi code tiếp tục duyệt `ResultSet`. Muốn đưa paging state vào API, cần tách rõ vòng đọc một trang, kiểm tra state và bảo vệ token. Paging state gắn với nội dung statement, không phải ảnh chụp bất biến của cơ sở dữ liệu.
+**Distinction:** `setPageSize(20)` controls **per-fetch page size** from Cassandra, not an HTTP cap of 20 records. The driver transparently fetches subsequent pages if code keeps iterating `ResultSet`. To surface paging state in an API, explicitly loop over one page, validate state, and protect the token. Paging state binds to the statement text, not an immutable database snapshot.
 
-Tránh dùng `ALLOW FILTERING` như giải pháp tổng quát để lọc `amount`, `status` tùy ý trên bảng không được thiết kế cho truy vấn đó: nó có thể quét quá nhiều dữ liệu và tạo latency không dự đoán được. Nếu có nhiều đường truy cập, thiết kế thêm bảng theo query (denormalization), chỉ mục phù hợp với workload hoặc hệ thống tìm kiếm chuyên dụng.
+Avoid using `ALLOW FILTERING` as a general solution to filter `amount` or arbitrary `status` values on tables not built for it: it can scan vast data and cause unpredictable latency. For multiple access paths, design additional query tables (denormalization), workload-appropriate indexes, or a dedicated search engine.
 
-## 9. Neo4j: lọc đồ thị trước khi order và limit
+## 9. Neo4j: Filter the Graph Before Ordering and Limiting
 
-Graph database cho phép lọc trên quan hệ rồi trả thuộc tính nút. Nhưng nếu match hàng triệu đường đi trước khi sort, truy vấn có thể rất tốn bộ nhớ. Cần phân biệt rõ **lọc theo quan hệ** và **thứ tự của các bản ghi kết quả**.
+Graph databases allow filtering relationships and returning node properties. However, matching millions of paths before sorting can exhaust memory. Clearly separate **relationship filtering** from **ordering result records**.
 
-Ví dụ danh sách bài viết đã công bố của một tác giả:
+Example listing an author's published posts:
 
 ```cypher
 MATCH (author:User {id: $authorId})-[:PUBLISHED]->(p:Post)
@@ -361,7 +361,7 @@ ORDER BY p.publishedAt DESC, p.id DESC
 LIMIT $fetchLimit
 ```
 
-Ứng dụng Java gọi bằng Neo4j Java Driver, chẳng hạn:
+Java invocation using Neo4j Java Driver:
 
 ```java
 try (var session = neo4jDriver.session(
@@ -383,13 +383,13 @@ try (var session = neo4jDriver.session(
 }
 ```
 
-**Lưu ý code:** Phần tham số dùng `HashMap` vì ở trang đầu `afterPublishedAt` và `afterId` có thể bằng `null` (`Map.of` không chấp nhận `null`). Các biến `cypher` và `afterIsoTime` là đầu vào đã được chuẩn hóa/kiểm tra. Cần đặt uniqueness constraint cho `User.id` và `Post.id` theo thiết kế; dùng `EXPLAIN`/`PROFILE` để xem truy vấn có tận dụng index và giới hạn cardinality hiệu quả không.
+**Code note:** Parameters use `HashMap` because on page 1, `afterPublishedAt` and `afterId` can be `null` (`Map.of` rejects `null`). `cypher` and `afterIsoTime` are validated/normalized inputs. Place uniqueness constraints on `User.id` and `Post.id` per design; inspect `EXPLAIN`/`PROFILE` to verify index usage and effective cardinality bounds.
 
-Nếu đường `MATCH` có thể trả cùng bài nhiều lần (nhiều quan hệ/đường đi), hãy định nghĩa có cần `DISTINCT` trước khi lấy trang hay không. Nếu không, một bài có thể chiếm nhiều “slot” trong trang. Đọc từ các thành viên cluster và dùng bookmarks có thể liên quan read-your-writes, nhưng bookmarks không tự biến chuỗi nhiều trang thành snapshot.
+If a `MATCH` pattern can yield the same post multiple times (multiple relationships/paths), decide whether `DISTINCT` is required before paginating. Without it, one post can consume multiple "slots" on a page. Reading from cluster members and passing bookmarks affects read-your-writes, yet bookmarks do not turn multi-page sequences into snapshots.
 
-## 10. Thiết kế page token an toàn và có thể tiến hóa
+## 10. Designing Secure, Evolvable Page Tokens
 
-Một page token thực tế nên là chuỗi opaque, được tạo bởi server. Phần dữ liệu logic có thể như sau (minh họa trước khi mã hóa và ký):
+A practical page token should be an opaque server-generated string. Its logical payload might look like (shown prior to encoding and signing):
 
 ```json
 {
@@ -404,16 +404,16 @@ Một page token thực tế nên là chuỗi opaque, được tạo bởi serve
 }
 ```
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. **Chuẩn hóa filter** thành định dạng nhất quán (thời gian UTC, tập enum, chuỗi, ranh giới ngày), rồi tạo hash; bao gồm cả các filter ngầm định như soft-delete và quyền truy cập nếu chúng ảnh hưởng tập dữ liệu.
-2. **Gắn tenant và quyền:** tenant phải được lấy từ danh tính đã xác thực trên request hiện tại. Kiểm tra token có phù hợp với tenant và filter/sort được yêu cầu hay không.
-3. **Bảo vệ toàn vẹn:** mã hóa base64url và ký bằng HMAC hoặc dùng token đã được xác thực tương đương. Base64 đơn thuần **không bảo vệ khỏi sửa nội dung**. Nếu token chứa dữ liệu nhạy cảm, cần mã hóa hoặc chỉ lưu tham chiếu tới state phía server.
-4. **Có phiên bản và hạn dùng:** từ chối token hết hạn, không hợp lệ hoặc thuộc cách sắp xếp cũ. Đưa thông báo rõ để client tải lại từ trang đầu.
-5. **Khống chế tài nguyên:** giới hạn `pageSize`, độ dài token, số filter và độ phức tạp truy vấn. Không để client chọn tùy ý trường sort khi chưa xác định đường index.
-6. **Không hứa “exactly once” chỉ nhờ cursor:** cần cơ chế chống lặp/đối soát riêng nếu quá trình quét dùng để xử lý tác vụ kinh doanh.
+1. **Normalize filters** into a canonical form (UTC times, enum sets, strings, date bounds), then hash them; include implicit filters like soft-delete and access rules that affect the dataset.
+2. **Bind tenant and permissions:** derive tenant from the authenticated identity on the current request. Verify the token matches the requested tenant, filters, and sort.
+3. **Protect integrity:** base64url-encode and sign with HMAC or use an equivalent authenticated token. Plain Base64 **does not stop tampering**. If tokens contain sensitive values, encrypt them or store only an opaque server-side state reference.
+4. **Version and expire:** reject expired, malformed, or legacy-sort tokens. Return a clear error instructing clients to restart from page 1.
+5. **Cap resources:** bound `pageSize`, token length, filter count, and query complexity. Never allow clients to pick arbitrary sort fields lacking index support.
+6. **Do not promise "exactly once" from cursors alone:** add dedicated deduplication/reconciliation if scanning drives business side effects.
 
-Cấu trúc response Java ở tầng API có thể đơn giản:
+A simple API-layer Java response model:
 
 ```java
 record PageResponse<T>(
@@ -423,55 +423,55 @@ record PageResponse<T>(
 ) {}
 ```
 
-Nếu trả thêm `totalCount`, nêu rõ đó là **chính xác tại thời điểm truy vấn**, **ước lượng**, hay **không có**. Trên dataset phân tán, truy vấn count có thể tốn hơn rất nhiều so với truy vấn lấy một trang; số tổng cũng có thể thay đổi giữa các request.
+If returning `totalCount`, clarify whether it is **exact at query time**, **estimated**, or **omitted**. On distributed datasets, count queries can cost vastly more than fetching one page, and totals can change between requests.
 
-## 11. Trường hợp dữ liệu thay đổi đồng thời
+## 11. Handling Concurrently Mutating Data
 
-Hãy xét danh sách đã trả trang 1 theo `createdAt DESC, id DESC`:
+Consider page 1 returned sorted by `createdAt DESC, id DESC`:
 
 ```text
-Trang 1: [o-09, o-08]   cursor = (10:05:00, o-08)
-Phần còn lại: [o-07, o-06, o-05]
+Page 1: [o-09, o-08]   cursor = (10:05:00, o-08)
+Remaining: [o-07, o-06, o-05]
 ```
 
-| Sự kiện giữa hai request | Offset dễ gặp | Keyset thường hành xử ra sao | Hợp đồng cần nêu |
+| Event Between Two Requests | Offset Failure Mode | Typical Keyset Behavior | Contract to State |
 | --- | --- | --- | --- |
-| Chèn `o-10` ở đầu | Lặp lại `o-08` ở trang 2 | `o-10` nằm trước cursor, không lọt vào trang 2 | Bản ghi mới chỉ thấy khi tải lại từ đầu |
-| Xóa `o-09` | Có thể bỏ qua `o-07` | Tiếp tục từ `o-08` và thấy `o-07` nếu còn | Bản ghi xóa không cần xuất hiện |
-| Đổi `createdAt` của `o-07` từ cũ thành mới hơn cursor | Có thể trùng/bỏ sót | `o-07` vượt lên trước cursor, có thể không được thấy | Sort key nên bất biến hoặc cần snapshot |
-| Đổi `status` của `o-07` khỏi tập lọc | Trang có thể ít phần tử hơn | `o-07` không còn phù hợp | Filter được áp ở thời điểm mỗi truy vấn |
-| Đổi score liên tục | Trang thường rung/lặp | Keyset vẫn có thể lặp hoặc sót do score đổi | Chốt ranking version/window hoặc định nghĩa danh sách live |
+| Insert `o-10` at head | Repeats `o-08` on page 2 | `o-10` precedes cursor, stays out of page 2 | New items appear only on reload from start |
+| Delete `o-09` | May skip `o-07` | Resumes from `o-08` and sees `o-07` if still present | Deleted items need not appear |
+| Update `o-07`'s `createdAt` newer than cursor | May duplicate/skip | `o-07` jumps ahead of cursor, may be missed | Sort keys should be immutable or snapshots used |
+| Change `o-07`'s `status` out of filter | Page may have fewer items | `o-07` no longer matches | Filters apply at each query's point in time |
+| Scores change continuously | Pages jitter/duplicate | Keyset can still repeat or miss due to score changes | Pin ranking version/window or label list as live |
 
-Một lời hứa như “client duyệt được **mọi bản ghi đúng một lần** qua 100 trang khi dữ liệu liên tục cập nhật” là yêu cầu mạnh. Phải có snapshot/cutoff thực sự, bảng phiên bản, ID immutable và cơ chế ghi nhận tiến độ; chỉ thêm `ORDER BY` hoặc cursor không đủ.
+Promising "clients read **every record exactly once** across 100 pages while data mutates continuously" is a strong requirement. It demands real snapshots/cutoffs, versioned tables, immutable IDs, and progress tracking; adding `ORDER BY` or a cursor alone will not suffice.
 
-## 12. Kiểm chứng hợp đồng bằng test và số liệu
+## 12. Verifying Contracts with Tests and Metrics
 
-| Bài kiểm thử | Dữ liệu/tác động | Kết quả mong muốn |
+| Test Case | Data / Action | Expected Outcome |
 | --- | --- | --- |
-| Tie-breaker | 50 bản ghi cùng `createdAt`, `pageSize=7` | Không lặp/không sót ở dataset tĩnh; thứ tự ID nhất quán |
-| Lọc trước phân trang | 100 bản ghi, chỉ 13 thỏa filter | Lấy đúng 13 qua các trang; không lọc sau `LIMIT` |
-| Thời gian ranh giới | Bản ghi đúng `from`, đúng `to`, trước/sau 1 ms | Bao gồm `from`, loại `to` theo hợp đồng `[from,to)` |
-| Chuẩn hóa chuỗi | Trộn chữ hoa/thường, dấu, Unicode | Khớp quy tắc collation đã mô tả |
-| Thêm bản ghi trước cursor | Trang 1 xong thì thêm phần tử mới nhất | Không trùng do dịch offset; phần tử mới không xuất hiện bất ngờ ở trang 2 |
-| Thay đổi sort/filter | Một đơn bị đổi `updatedAt` hoặc `status` giữa hai request | Hành vi đúng giới hạn đã công bố; nếu cần snapshot thì thử snapshot |
-| Bảo vệ token | Sửa `tenant`, filter hash, timestamp hoặc signature | Bị từ chối; không trả dữ liệu tenant khác |
-| Token hết hạn/đổi phiên bản | Gửi token cũ | Phản hồi lỗi rõ ràng để khởi động lại |
-| Giới hạn trang | `pageSize=0`, `101`, token quá dài | Từ chối đúng hợp đồng; không cấp tài nguyên vô hạn |
-| Hiệu năng trang sâu | Đọc trang đầu, giữa, sâu với dữ liệu lớn | Đo p95/p99, lượng dữ liệu đọc, scan/index usage, CPU |
-| Thay nút/đọc replica | Failover hoặc đổi read replica giữa hai trang | Mức độ ổn định và độ mới tuân thủ cam kết, không giả định snapshot |
-| Cassandra đa partition | Query sang tháng khác và bộ lọc status khác | Không dùng lại state sai query; merge có quy tắc nếu API hỗ trợ |
+| Tie-breaker | 50 records with identical `createdAt`, `pageSize=7` | Zero duplicates/skips on static data; consistent ID order |
+| Filter before paginate | 100 records, only 13 match filter | Retrieves all 13 across pages; never filters post-`LIMIT` |
+| Time boundaries | Records at exact `from`, exact `to`, and ±1 ms | Includes `from`, excludes `to` per `[from,to)` contract |
+| String normalization | Mixed case, diacritics, Unicode | Matches documented collation rules |
+| Head insert before cursor | Insert newest item after page 1 | No duplicates from offset shift; new item does not leak onto page 2 |
+| Sort/filter mutation | Order changes `updatedAt` or `status` between calls | Matches documented bounds; test snapshot if snapshot promised |
+| Token tampering | Alter `tenant`, filter hash, timestamp, or signature | Rejected; never leaks cross-tenant data |
+| Expired/old-version token | Send legacy token | Clear error response prompting restart |
+| Page bounds | `pageSize=0`, `101`, oversized token | Rejected per contract; no unbounded resource allocation |
+| Deep page performance | Read early, middle, deep pages on large dataset | Measure p95/p99, rows read, index/scan usage, CPU |
+| Node swap/replica reads | Failover or switch read replica between pages | Stability and freshness match guarantees, no assumed snapshot |
+| Multi-partition Cassandra | Query different month and status filter | Never reuses state on wrong query; defined merge if supported |
 
-Đo qua **`explain`/execution plan** của MongoDB, **`EXPLAIN`/`PROFILE`** của Neo4j, thống kê lệnh và latency Redis, traces và paging metrics của Cassandra. Chỉ số quan trọng gồm số bản ghi phải quét cho mỗi bản ghi trả, độ trễ p95/p99, số trang token lỗi, tốc độ di chuyển index và mức tăng latency theo độ sâu trang.
+Measure via MongoDB **`explain`/execution plans**, Neo4j **`EXPLAIN`/`PROFILE`**, Redis command/latency stats, and Cassandra traces and paging metrics. Key metrics include rows scanned per row returned, p95/p99 latency, invalid token rates, index traversal efficiency, and latency growth versus page depth.
 
-## 13. Bài tập thực hành và câu hỏi phản biện
+## 13. Practice Exercise and Review Questions
 
-**Tình huống:** Ứng dụng Java cần cung cấp ba API:
+**Scenario:** A Java application must provide three APIs:
 
-- **A.** Danh sách 1 triệu đơn hàng theo `tenantId`, `status` và khoảng ngày; hiển thị mới nhất trước, hỗ trợ cuộn vô hạn.
-- **B.** Bảng xếp hạng 1.000 người dùng theo điểm có thể thay đổi từng giây.
-- **C.** Nhật ký sự kiện của một tài khoản, đọc tuần tự theo thời gian, dữ liệu được chia bucket theo tháng.
+- **A.** List 1 million orders by `tenantId`, `status`, and date range; newest first, supporting infinite scroll.
+- **B.** Leaderboard of 1,000 users whose scores can change every second.
+- **C.** Account event log read sequentially in time, bucketed by month.
 
-**Yêu cầu:** Với mỗi API, tự điền bảng đặc tả sau trước khi chọn cơ sở dữ liệu:
+**Task:** For each API, fill out this specification template before choosing a database:
 
 ```text
 scope_and_authorization:
@@ -486,24 +486,23 @@ failure_and_expiration_behavior:
 test_cases:
 ```
 
-Gợi ý hướng phân tích:
+Analysis hints:
 
-- **A:** MongoDB có thể kết hợp điều kiện và compound index; keyset theo `createdAt, _id` giúp tránh offset sâu. Nếu cần nhiều filter/sort linh hoạt, phải đo và giới hạn các tổ hợp hợp lệ.
-- **B:** Redis ZSET thuận tiện cho ranking, nhưng score đổi liên tục và tie-breaker cần được đặc tả. Với bảng xếp hạng không muốn “rung”, cân nhắc chốt một bản ranking theo chu kỳ.
-- **C:** Cassandra phù hợp khi partition theo tài khoản/bucket và clustering key phản ánh thứ tự thời gian; khi nối nhiều bucket cần định nghĩa thuật toán merge hoặc giới hạn một bucket mỗi yêu cầu. Paging state của driver cần xử lý như token nội bộ gắn với query.
+- **A:** MongoDB combines filters and compound indexes; keyset on `createdAt, _id` avoids deep offsets. If arbitrary filter/sort flexibility is requested, measure and restrict valid combinations.
+- **B:** Redis ZSET works well for rankings, though volatile scores and tie-breakers must be specified. For jitter-free leaderboards, consider pinning periodic ranking snapshots.
+- **C:** Cassandra fits when partitioned by account/bucket and clustering keys match chronological order; spanning multiple buckets requires defining a merge algorithm or capping queries to one bucket per request. Driver paging state must be treated as an internal query-bound token.
 
-**Các câu hỏi cần trả lời được:** Nếu hai phần tử có cùng khóa sort thì ai đứng trước? Nếu filter là `status=PAID` nhưng bản ghi đổi thành `REFUNDED` giữa hai trang thì client thấy gì? Nếu trang 2 đi tới replica trễ hơn, kết quả còn bảo đảm như mô tả không? Nếu token đã được ký nhưng mang tenant khác thì có hợp lệ không? Nếu muốn xuất đúng toàn bộ bản ghi tại một thời điểm, keyset bình thường đã đủ hay cần snapshot?
+**Questions to answer:** If two items share the same sort key, which comes first? If filtering `status=PAID` and a record flips to `REFUNDED` between pages, what does the client see? If page 2 hits a lagging replica, do guarantees still hold? Is a signed token carrying another tenant valid? To export all records at one point in time, is plain keyset sufficient or is a snapshot needed?
 
-## 14. Checklist trước khi xuất API danh sách
+## 14. Pre-Release Checklist for List APIs
 
-- [ ] Phạm vi truy cập/tenant được áp dụng tại query, độc lập với dữ liệu cursor do client cung cấp.
-- [ ] Filter được mô tả chính xác: toán tử, AND/OR, timezone, enum, giá trị thiếu, soft-delete.
-- [ ] Sort là thứ tự toàn phần với tie-breaker duy nhất; quy tắc collation/null nhất quán.
-- [ ] Có chiến lược phân trang phù hợp: offset có giới hạn, keyset có index, hoặc driver paging state được bảo vệ.
-- [ ] Token ràng buộc query và quyền, có signature/expiry/version; giới hạn kích thước và tài nguyên.
-- [ ] Ngữ nghĩa khi insert/update/delete giữa các trang được mô tả và kiểm chứng.
-- [ ] Index/partition/rank structure hỗ trợ đúng query; không dựa vào scan bất ngờ.
-- [ ] Đã test dữ liệu trùng khóa, thay đổi đồng thời, trang sâu, failover và hành vi khi token sai.
+- [ ] Access scope/tenant applied in the query, independent of client-supplied cursor contents.
+- [ ] Filters precisely documented: operators, AND/OR, timezone, enums, missing values, soft-deletes.
+- [ ] Total sort order with unique tie-breaker; consistent collation/null rules.
+- [ ] Appropriate pagination strategy: bounded offset, indexed keyset, or protected driver paging state.
+- [ ] Tokens bind query and permissions with signature/expiry/version; size and resources capped.
+- [ ] Behavior under concurrent inserts/updates/deletes between pages documented and tested.
+- [ ] Indexes/partitions/rank structures support the exact query; no accidental scans.
+- [ ] Tested duplicate sort keys, concurrent mutations, deep pages, failovers, and invalid tokens.
 
-**Điểm cốt lõi:** Mô hình truy cập NoSQL bắt đầu từ *điều kiện chọn tập dữ liệu*, *quy tắc xếp thứ tự toàn phần* và *cam kết tiếp tục qua các trang*. Khi ba yếu tố đó được viết thành hợp đồng kiểm thử được, ứng dụng Java mới có cơ sở chọn đúng MongoDB, Redis, Cassandra hay Neo4j cùng cấu trúc index, driver và cơ chế đọc phù hợp.
-
+**Core takeaway:** NoSQL access modeling starts from *dataset selection predicates*, *total ordering rules*, and *cross-page continuation guarantees*. Only once those three form a testable contract does a Java application have a sound basis for choosing MongoDB, Redis, Cassandra, or Neo4j alongside matching indexes, drivers, and read paths.

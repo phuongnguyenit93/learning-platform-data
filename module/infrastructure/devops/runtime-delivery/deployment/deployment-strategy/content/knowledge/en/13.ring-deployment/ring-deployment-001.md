@@ -1,180 +1,180 @@
-# Hiểu triển khai theo vòng (ring deployment) và phạm vi từng nhóm nhận trước
+# Understanding Ring Deployment and the Scope of Each Early-Recipient Group
 
-**Ring deployment** (triển khai theo vòng) là cách phát hành một phiên bản mới lần lượt tới các nhóm mục tiêu đã xác định trước. Nhóm đầu tiên thường nhỏ và có khả năng phản hồi nhanh, chẳng hạn nhân viên nội bộ hoặc môi trường pilot. Sau khi phiên bản vượt qua các điều kiện kiểm tra, nhóm vận hành mở rộng sang các nhóm lớn hơn, đại diện hơn, rồi mới phát hành cho toàn bộ đối tượng.
+**Ring deployment** is a method of releasing a new version sequentially to predefined target groups. The first group is usually small and able to provide fast feedback, such as internal employees or a pilot environment. After the version passes verification checks, the operations team expands to larger, more representative groups, and only then releases to the entire audience.
 
-Điểm quan trọng của ring deployment là mỗi vòng có **phạm vi người nhận và mục đích riêng**. Vòng đầu giúp phát hiện lỗi khởi động và lỗi chức năng cơ bản; vòng pilot kiểm tra với cách sử dụng thực tế; vòng đại diện kiểm tra thêm tải, khu vực và loại khách hàng; vòng rộng xác nhận khả năng vận hành ở quy mô lớn. Bài học này thuộc chương **Triển khai theo vòng** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Người học sẽ xác định phạm vi từng ring, lựa chọn thứ tự mở rộng, thiết kế điều kiện promote và thực hành điều phối nhóm nhận phiên bản trên Kubernetes hoặc cloud.
+The key point of ring deployment is that each ring has **its own recipient scope and purpose**. The first ring helps detect startup errors and basic functional bugs; the pilot ring tests against real-world usage; the representative ring additionally tests load, regions, and customer types; the broad ring confirms operational capability at large scale. This lesson belongs to the **Ring Deployment** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, a module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level. Learners will define the scope of each ring, choose the expansion order, design promotion criteria, and practice orchestrating version recipient groups on Kubernetes or the cloud.
 
-## 1. Ring deployment hoạt động như thế nào?
+## 1. How Does Ring Deployment Work?
 
-Thay vì đưa phiên bản mới tới tất cả người dùng hoặc thiết bị cùng lúc, đội phát hành chia đối tượng thành các ring. Mỗi ring được xác định bằng tiêu chí cụ thể và có thứ tự triển khai. Khi ring hiện tại đạt tiêu chí, nhóm mới chuyển sang ring kế tiếp.
+Instead of delivering a new version to all users or devices at the same time, the release team divides the audience into rings. Each ring is defined by specific criteria and has a deployment order. Only when the current ring meets the criteria does the team move to the next ring.
 
 ```text
-Chuẩn bị release
+Prepare release
       |
       v
-Ring 0: nội bộ / lab
+Ring 0: internal / lab
       |
-      v  kiểm tra cơ bản đạt
-Ring 1: pilot / beta opt-in
+      v  basic checks pass
+Ring 1: pilot / opt-in beta
       |
-      v  đủ mẫu, không vi phạm guardrail
-Ring 2: nhóm đại diện / một số tenant hoặc khu vực
+      v  sufficient samples, no guardrail violations
+Ring 2: representative group / selected tenants or regions
       |
-      v  ổn định ở quy mô rộng hơn
-Ring 3: phần lớn đối tượng
+      v  stable at broader scale
+Ring 3: majority of audience
       |
-      v  xác nhận cuối
-Ring 4: toàn bộ đối tượng đủ điều kiện
+      v  final verification
+Ring 4: all eligible audience
 ```
 
-Ví dụ, một bản cập nhật ứng dụng nội bộ có thể được cài trước cho nhóm IT, sau đó cho một phòng ban pilot, tiếp theo cho một số đơn vị kinh doanh ở các khu vực khác nhau và cuối cùng cho toàn công ty. Với một dịch vụ SaaS, ring có thể là nhóm tenant nội bộ, tenant beta, một nhóm tenant đại diện, một số region rồi toàn bộ tenant.
+For example, an internal application update can be installed first for the IT team, then for a pilot department, next for several business units across different regions, and finally for the entire company. For a SaaS service, rings can be internal tenants, beta tenants, a representative group of tenants, certain regions, and then all tenants.
 
-Ring deployment là một quy trình phát hành có kiểm soát theo nhóm. Ring không nhất thiết tương ứng với một tỷ lệ phần trăm cố định. Một ring có thể gồm 20 nhân viên, 10 tenant, một cluster, một region hoặc một tập thiết bị có cùng cấu hình. Điều quan trọng là nhóm phải biết chính xác ai hoặc hệ thống nào nằm trong từng vòng và vì sao nhóm đó được chọn.
+Ring deployment is a group-based controlled release process. A ring does not necessarily correspond to a fixed percentage. A ring can consist of 20 employees, 10 tenants, a cluster, a region, or a set of devices with the same configuration. What matters is that the team knows exactly who or which systems belong in each ring and why that group was selected.
 
-## 2. Vì sao chia phạm vi thành nhiều ring?
+## 2. Why Split the Scope into Multiple Rings?
 
-Triển khai theo vòng giúp giảm blast radius — phạm vi bị ảnh hưởng nếu release có lỗi — và tạo cơ hội thu thập phản hồi trước khi mở rộng. Nó cũng giúp phân biệt lỗi chỉ xuất hiện ở một loại môi trường với lỗi phổ biến trên toàn hệ thống.
+Deploying by rings helps reduce the blast radius—the scope affected if a release has a defect—and creates an opportunity to gather feedback before expanding. It also helps distinguish bugs that only appear in one type of environment from systemic bugs across the entire system.
 
-Các mục tiêu chính gồm:
+Key objectives include:
 
-- **Phát hiện sớm:** tìm lỗi khởi động, cấu hình, tương thích và chức năng ở nhóm nhỏ.
-- **Giới hạn ảnh hưởng:** nếu bản mới lỗi, chỉ nhóm đã nhận release chịu tác động trực tiếp.
-- **Tăng tính đại diện:** mở rộng từ nhóm nội bộ sang các nhóm có thiết bị, dữ liệu, khu vực và hành vi đa dạng.
-- **Tạo thời gian quan sát:** mỗi ring có khoảng soak time để metric và phản hồi phản ánh điều kiện thực tế.
-- **Hỗ trợ điều phối:** đội vận hành có thể lập lịch, thông báo và hỗ trợ theo từng nhóm.
-- **Quyết định dựa trên bằng chứng:** chỉ mở ring tiếp theo khi các điều kiện kỹ thuật và nghiệp vụ đã đạt.
+- **Early detection:** finding startup, configuration, compatibility, and functional issues in a small group.
+- **Impact containment:** if the new version is faulty, only the groups that have already received the release are directly affected.
+- **Increased representativeness:** expanding from internal groups to groups with diverse devices, data, regions, and behaviors.
+- **Observation window:** each ring has a soak time so metrics and feedback reflect real-world conditions.
+- **Coordination support:** operations teams can schedule, notify, and provide support per group.
+- **Evidence-based decisions:** only opening the next ring when technical and business criteria have been met.
 
-Ring deployment không tự làm phiên bản mới an toàn. Nếu mọi ring dùng chung database và bản mới thực hiện migration phá hủy, lỗi dữ liệu có thể ảnh hưởng cả những nhóm chưa được chuyển. Vì vậy vẫn cần tương thích schema, kiểm soát side effect, telemetry theo release và phương án rollback.
+Ring deployment does not make a new version safe on its own. If all rings share the same database and the new version executes a destructive migration, data corruption can affect groups that have not even been transitioned yet. Therefore, schema compatibility, side-effect control, per-release telemetry, and a rollback plan are still required.
 
-## 3. Xác định phạm vi từng ring
+## 3. Defining the Scope of Each Ring
 
-Phạm vi ring cần được thiết kế dựa trên kiến trúc và cách sử dụng của sản phẩm. Một ring tốt đủ nhỏ để giới hạn rủi ro, nhưng đủ đa dạng để phát hiện vấn đề mà nhóm đầu tiên có thể không gặp.
+Ring scope should be designed based on the product's architecture and usage patterns. A good ring is small enough to limit risk, yet diverse enough to uncover issues that the first group might not encounter.
 
-### Các chiều có thể dùng để phân nhóm
+### Dimensions for Grouping
 
-| Chiều phân nhóm | Ví dụ | Khi hữu ích | Rủi ro cần kiểm soát |
+| Grouping Dimension | Examples | When Useful | Risks to Control |
 | --- | --- | --- | --- |
-| Vai trò người dùng | IT, kỹ sư hỗ trợ, nhân viên nội bộ, beta tester | Nhóm đầu có thể phản hồi nhanh và hiểu cách báo lỗi | Nhân viên nội bộ có thể không đại diện hành vi khách hàng |
-| Tenant/account | Tenant nội bộ, tenant beta, nhóm khách hàng theo quy mô | SaaS B2B, dữ liệu và cấu hình theo tổ chức | Tenant lớn có thể chiếm tỷ lệ tải cao hơn số lượng tenant |
-| Khu vực/region | Một region hoặc một cụm datacenter | Hạ tầng đa vùng, mạng và dependency khác nhau | Lỗi ở region khác có thể chưa được phát hiện |
-| Thiết bị/nền tảng | Một nhóm OS, phiên bản client hoặc loại thiết bị | Ứng dụng desktop/mobile/IoT | Một nhóm thiết bị có thể thiếu bản vá hoặc cấu hình đặc thù |
-| Cluster/node pool | Dev cluster, staging, một production cluster | Kubernetes hoặc hạ tầng phân tán | Cluster đầu tiên có thể không đại diện capacity toàn hệ thống |
-| Mức độ sử dụng | Người dùng ít hoạt động, nhóm pilot, nhóm tải cao | Kiểm tra dần từ tải thấp tới tải lớn | Chỉ thử tải thấp có thể bỏ sót vấn đề saturation |
-| Tính năng/luồng nghiệp vụ | Nhóm dùng thanh toán, báo cáo hoặc tích hợp cụ thể | Release chỉ tác động một capability | Cần tránh bỏ sót các luồng ít dùng nhưng quan trọng |
+| User role | IT, support engineers, internal staff, beta testers | The first group can respond quickly and knows how to report bugs | Internal staff may not represent customer behavior |
+| Tenant/account | Internal tenants, beta tenants, customer groups by size | B2B SaaS, organization-specific data and configurations | Large tenants can generate a higher share of load than tenant count suggests |
+| Region/zone | One region or one datacenter cluster | Multi-region infrastructure with differing networks and dependencies | Bugs in other regions may remain undetected |
+| Device/platform | An OS group, client version, or device type | Desktop/mobile/IoT applications | One device group may lack patches or have specific configurations |
+| Cluster/node pool | Dev cluster, staging, a single production cluster | Kubernetes or distributed infrastructure | The first cluster may not represent system-wide capacity |
+| Usage level | Low-activity users, pilot group, high-load group | Gradually testing from low load to high load | Testing only low load may miss saturation issues |
+| Feature/business flow | Group using billing, reporting, or specific integrations | Releases affecting only one capability | Must avoid missing infrequently used but critical flows |
 
-Không nên chia ring chỉ theo danh sách ngẫu nhiên nếu mục tiêu là kiểm tra sự khác biệt về môi trường. Ví dụ, nếu ring đầu chỉ gồm nhân viên dùng một loại laptop và một mạng văn phòng, nhóm có thể không phát hiện lỗi trên thiết bị cũ, mạng di động hoặc region khác.
+Do not split rings merely by a random list if the goal is to test environmental differences. For example, if the first ring only includes employees using one type of laptop on one office network, the team might miss bugs on older devices, mobile networks, or other regions.
 
-### Ví dụ phạm vi ring cho dịch vụ SaaS
+### Example Ring Scope for a SaaS Service
 
-| Ring | Nhóm nhận trước | Mục đích kiểm tra |
+| Ring | Early-Recipient Group | Testing Purpose |
 | --- | --- | --- |
-| Ring 0 — Internal | Tenant nội bộ và tài khoản kiểm thử của đội vận hành | Khởi động, đăng nhập, luồng cơ bản, log và cấu hình |
-| Ring 1 — Pilot | Một số tenant beta đã đồng ý tham gia | Luồng nghiệp vụ thực, tích hợp, phản hồi người dùng |
-| Ring 2 — Representative | Tenant thuộc các ngành/quy mô/khu vực khác nhau | Tính đại diện của dữ liệu, cấu hình và hành vi |
-| Ring 3 — Broad | Phần lớn tenant đủ điều kiện, có thể chia theo region | Tải production rộng, latency, capacity và lỗi hiếm |
-| Ring 4 — General | Tất cả tenant còn lại | Hoàn tất phát hành và xác nhận không còn nhóm bị bỏ sót |
+| Ring 0 — Internal | Internal tenants and operations team test accounts | Startup, login, basic flows, logs, and configuration |
+| Ring 1 — Pilot | Selected beta tenants that have opted in | Real business flows, integrations, user feedback |
+| Ring 2 — Representative | Tenants across different industries, sizes, and regions | Representativeness of data, configuration, and behavior |
+| Ring 3 — Broad | Majority of eligible tenants, optionally split by region | Broad production load, latency, capacity, and rare bugs |
+| Ring 4 — General | All remaining tenants | Complete the release and verify no groups are missed |
 
-Đây là cấu trúc minh họa. Một sản phẩm có thể chỉ cần ba ring hoặc cần nhiều ring hơn nếu có nhiều nền tảng, region hay nhóm khách hàng có rủi ro khác nhau.
+This is an illustrative structure. A product may only need three rings or may need more rings if it has multiple platforms, regions, or customer groups with different risk profiles.
 
-## 4. Chọn kích thước và thứ tự ring
+## 4. Choosing Ring Size and Order
 
-Kích thước ring không nên chỉ dựa trên số lượng đối tượng. Một ring gồm 5 tenant có thể tạo 40% lưu lượng, trong khi 50 tenant nhỏ chỉ tạo 2%. Cần xem cả số đối tượng, tỷ trọng request, mức độ quan trọng nghiệp vụ và mức độ đa dạng.
+Ring size should not be based solely on entity count. A ring of 5 tenants can generate 40% of traffic, while 50 small tenants generate only 2%. You need to look at entity count, request share, business criticality, and diversity together.
 
-Khi thiết kế thứ tự, cân nhắc:
+When designing the order, consider:
 
-1. **Blast radius:** nếu release lỗi, số người dùng, giao dịch hoặc thiết bị bị ảnh hưởng là bao nhiêu?
-2. **Khả năng phản hồi:** nhóm có thể phát hiện và báo lỗi nhanh không? Có đầu mối hỗ trợ không?
-3. **Tính đại diện:** ring có bao gồm các kiểu dữ liệu, thiết bị, region và tích hợp quan trọng không?
-4. **Tải:** nhóm có tạo đủ traffic để đánh giá latency, throughput và resource utilization không?
-5. **Khả năng rollback:** có thể đưa riêng ring đó về bản trước mà không ảnh hưởng các ring đã nâng cấp không?
-6. **Phụ thuộc:** ring có dùng chung database, queue, API hoặc cấu hình với các ring khác không?
-7. **Lịch vận hành:** có đủ người trực và thời gian quan sát cho toàn bộ ring không?
+1. **Blast radius:** if the release fails, how many users, transactions, or devices are affected?
+2. **Feedback responsiveness:** can the group detect and report bugs quickly? Is there a support point of contact?
+3. **Representativeness:** does the ring cover key data shapes, devices, regions, and integrations?
+4. **Load:** does the group generate enough traffic to evaluate latency, throughput, and resource utilization?
+5. **Rollback capability:** can that specific ring be reverted to the previous version without affecting already-upgraded rings?
+6. **Dependencies:** does the ring share databases, queues, APIs, or configurations with other rings?
+7. **Operational schedule:** are there enough on-call staff and observation time for all rings?
 
-Một quy tắc hữu ích là tăng phạm vi theo từng bước có ý nghĩa, thay vì tăng theo cấp số nhân một cách máy móc. Nếu ring 0 chỉ kiểm tra chức năng cơ bản, ring 1 nên bổ sung nhóm người dùng thực; ring 2 nên bổ sung tính đa dạng; ring 3 mới kiểm tra quy mô rộng.
+A useful rule is to expand scope in meaningful steps rather than mechanically increasing exponentially. If Ring 0 only verifies basic functionality, Ring 1 should add real user groups; Ring 2 should add diversity; and Ring 3 tests broad scale.
 
-## 5. Ring deployment khác Canary, Rolling Update và Blue-Green như thế nào?
+## 5. How Does Ring Deployment Differ from Canary, Rolling Update, and Blue-Green?
 
-Các chiến lược có thể kết hợp với nhau, nhưng mô tả những lớp điều khiển khác nhau.
+These strategies can be combined, as they describe different layers of control.
 
-| Kỹ thuật | Đơn vị/đối tượng chính | Cách mở rộng | Câu hỏi trọng tâm |
+| Technique | Primary Unit/Target | How It Expands | Core Question |
 | --- | --- | --- | --- |
-| **Ring deployment** | Các nhóm được xác định trước: người dùng, tenant, thiết bị, cluster hoặc region | Mở lần lượt từ ring này sang ring kế tiếp sau khi đạt gate | Nhóm nào nhận trước và khi nào nhóm tiếp theo được phép nhận? |
-| **Canary** | Một tỷ lệ request, connection hoặc cohort được chọn | Tăng weight/tỷ lệ candidate theo các chặng | Phiên bản mới có đủ an toàn để tăng traffic không? |
-| **Rolling Update** | Pod/replica trong một Deployment | Thay Pod cũ bằng Pod mới theo `maxSurge` và `maxUnavailable` | Làm sao thay workload mà duy trì số Pod khả dụng? |
-| **Blue-Green** | Hai môi trường/backend độc lập | Kiểm tra Green rồi chuyển tuyến từ Blue sang Green | Khi nào chuyển phần lớn/toàn bộ traffic sang môi trường mới? |
-| **Feature flag** | Nhánh hành vi hoặc tính năng trong cùng codebase | Bật theo user/tenant/cohort hoặc điều kiện | Ai được sử dụng hành vi mới trong phiên bản đã deploy? |
+| **Ring deployment** | Predefined groups: users, tenants, devices, clusters, or regions | Open sequentially from one ring to the next after passing gates | Which group receives it first and when is the next group allowed to receive it? |
+| **Canary** | A percentage of requests, connections, or a selected cohort | Increase candidate weight/share across stages | Is the new version safe enough to increase traffic? |
+| **Rolling Update** | Pods/replicas within a Deployment | Replace old Pods with new Pods according to `maxSurge` and `maxUnavailable` | How do we replace workloads while maintaining available Pod count? |
+| **Blue-Green** | Two independent environments/backends | Verify Green then switch routing from Blue to Green | When do we shift most/all traffic to the new environment? |
+| **Feature flag** | Code branches or features within the same codebase | Enable by user/tenant/cohort or condition | Who gets to use the new behavior in the deployed version? |
 
-Ring deployment là cách tổ chức phạm vi phát hành theo nhóm. Canary thường được mô tả bằng tỷ lệ traffic; một Canary có thể là một ring nếu nhóm người nhận được xác định trước. Rolling Update là cơ chế thay Pod; một ring có thể được cập nhật bằng Rolling Update trong phạm vi cluster đó. Blue-Green có thể được thực hiện riêng cho từng ring hoặc cho toàn hệ thống.
+Ring deployment is a way of organizing release scope by group. Canary is usually described by traffic percentage; a Canary can serve as a ring if the recipient group is predefined. Rolling Update is a Pod replacement mechanism; a ring can be updated using Rolling Update within that cluster's scope. Blue-Green can be performed separately per ring or across the entire system.
 
-Ví dụ: nhóm chọn tenant nội bộ làm Ring 0, rồi dùng Gateway route để đưa các tenant đó tới backend Green. Sau khi đạt tiêu chí, nhóm thêm tenant pilot vào Ring 1. Trong mỗi ring, Deployment của Green có thể được cập nhật bằng Rolling Update. Như vậy ring xác định **ai được nhận**, còn cơ chế deployment/routing quyết định **mã được triển khai và request được xử lý như thế nào**.
+For example, a team selects internal tenants as Ring 0, then uses Gateway routing to direct those tenants to the Green backend. After meeting criteria, the team adds pilot tenants to Ring 1. Within each ring, the Green Deployment can be updated via Rolling Update. Thus, the ring determines **who receives it**, while the deployment/routing mechanism determines **how code is deployed and how requests are handled**.
 
-## 6. Thiết kế promotion gate cho từng ring
+## 6. Designing Promotion Gates for Each Ring
 
-Mỗi ring cần điều kiện vào, thời gian quan sát và điều kiện ra rõ ràng. Không nên mở ring tiếp theo chỉ vì đã qua một số giờ nếu số mẫu chưa đủ hoặc metric chưa đạt.
+Each ring needs clear entry conditions, an observation window, and exit conditions. Do not open the next ring simply because a certain number of hours have passed if the sample size is insufficient or metrics have not met thresholds.
 
-Một promotion gate có thể gồm:
+A promotion gate can include:
 
-- **Health:** Pod/instance healthy, readiness đạt, restart không bất thường.
-- **Reliability:** error rate, timeout và availability nằm trong ngưỡng.
-- **Performance:** p95/p99 latency, throughput, CPU/RAM và queue lag không xấu hơn giới hạn.
-- **Business correctness:** các giao dịch đại diện thành công, dữ liệu không sai lệch.
-- **Compatibility:** phiên bản mới tương thích với schema, API, event và consumer hiện tại.
-- **Feedback:** không có lỗi nghiêm trọng chưa giải quyết từ người dùng trong ring.
-- **Coverage:** đủ request, thiết bị, tenant hoặc luồng nghiệp vụ cần đánh giá.
-- **Approval:** người chịu trách nhiệm release xác nhận bằng chứng và quyết định promote.
+- **Health:** Pods/instances healthy, readiness passing, no abnormal restarts.
+- **Reliability:** error rate, timeouts, and availability within thresholds.
+- **Performance:** p95/p99 latency, throughput, CPU/RAM, and queue lag no worse than limits.
+- **Business correctness:** representative transactions succeed, no data discrepancies.
+- **Compatibility:** new version is compatible with current schemas, APIs, events, and consumers.
+- **Feedback:** no unresolved severe bugs from users in the ring.
+- **Coverage:** sufficient requests, devices, tenants, or business flows evaluated.
+- **Approval:** the release owner verifies evidence and makes the promotion decision.
 
-| Loại gate | Ví dụ kiểm tra | Khi nào không được promote |
+| Gate Type | Check Examples | When Not to Promote |
 | --- | --- | --- |
-| Kỹ thuật | Readiness, crash loop, 5xx, timeout | Pod chưa ổn định hoặc lỗi vượt ngưỡng |
-| Hiệu năng | p95/p99, CPU, RAM, throttling | Có dấu hiệu quá tải hoặc latency tăng đáng kể |
-| Dữ liệu | Đối soát số bản ghi, giao dịch, event | Có mất/trùng/sai dữ liệu chưa giải thích |
-| Trải nghiệm | Hoàn tất workflow, phản hồi pilot | Luồng quan trọng thất bại hoặc có phản hồi nghiêm trọng |
-| Phạm vi | Tỷ lệ ring nhận thành công, số mẫu, loại thiết bị | Chưa bao phủ nhóm cần kiểm tra |
-| Vận hành | Runbook, rollback, người trực | Không có người quyết định hoặc đường phục hồi khả thi |
+| Technical | Readiness, crash loops, 5xx, timeouts | Pods are unstable or errors exceed threshold |
+| Performance | p95/p99, CPU, RAM, throttling | Signs of overload or significant latency increase |
+| Data | Record count, transaction, and event reconciliation | Unexplained lost/duplicate/incorrect data |
+| Experience | Workflow completion, pilot feedback | Critical flows fail or severe feedback is received |
+| Scope | Successful ring adoption rate, sample count, device types | Required test groups have not been covered |
+| Operational | Runbook, rollback, on-call coverage | No decision-maker available or no viable recovery path |
 
-Với lỗi nghiêm trọng như sai tiền, mất dữ liệu hoặc lộ thông tin, dừng rollout ngay theo runbook; không chờ hết soak time. Với metric dao động nhỏ, dùng ngưỡng và khoảng quan sát đã định trước để tránh quyết định theo một mẫu bất thường.
+For severe failures such as financial inaccuracies, data loss, or data leaks, halt the rollout immediately per the runbook; do not wait for soak time to finish. For minor metric fluctuations, use predefined thresholds and observation windows to avoid reacting to an anomalous sample.
 
-## 7. Soak time và phản hồi của từng ring
+## 7. Soak Time and Per-Ring Feedback
 
-**Soak time** là khoảng thời gian phiên bản được vận hành trong một ring trước khi quyết định mở rộng. Thời gian này cần đủ để quan sát các chu kỳ sử dụng phù hợp với hệ thống.
+**Soak time** is the duration a version operates in a ring before deciding to expand. This duration must be long enough to observe usage cycles appropriate for the system.
 
-Ví dụ:
+Examples:
 
-- Ứng dụng nội bộ có thể cần vài giờ để kiểm tra login, workflow cơ bản và tích hợp.
-- Dịch vụ SaaS có giao dịch theo ngày có thể cần quan sát qua một chu kỳ nghiệp vụ hoặc thời điểm cao tải.
-- Thiết bị IoT có thể cần lâu hơn để quan sát kết nối không ổn định, đồng bộ chậm và pin.
-- Hệ thống xử lý batch có thể cần chờ ít nhất một lần chạy batch hoàn chỉnh.
+- An internal application may need a few hours to verify login, basic workflows, and integrations.
+- A SaaS service with daily transactions may need observation across one business cycle or peak-load period.
+- IoT devices may need longer to observe unstable connectivity, slow synchronization, and battery impact.
+- Batch processing systems may need to wait for at least one complete batch run.
 
-Không có một soak time chuẩn cho mọi sản phẩm. Cần dựa trên tần suất giao dịch, độ trễ phát hiện lỗi, tính mùa vụ và hậu quả nếu mở rộng quá sớm.
+There is no single standard soak time for every product. Base it on transaction frequency, failure detection latency, seasonality, and the consequences of expanding too early.
 
-### Thu thập phản hồi có cấu trúc
+### Collecting Structured Feedback
 
-Với ring nội bộ/pilot, chuẩn bị kênh báo lỗi và mẫu phản hồi thống nhất:
+For internal/pilot rings, prepare a bug-reporting channel and a standardized feedback template:
 
-- Release ID, ring, tenant/thiết bị ở dạng định danh phù hợp.
-- Thời điểm và khu vực xảy ra lỗi.
-- Chức năng hoặc workflow bị ảnh hưởng.
-- Kết quả mong đợi và kết quả thực tế.
-- Mã request/correlation ID và ảnh chụp/log đã loại bỏ dữ liệu nhạy cảm nếu cần.
-- Mức độ ảnh hưởng: blocker, nghiêm trọng, trung bình hoặc nhỏ.
+- Release ID, ring, and tenant/device in an appropriate identifier format.
+- Timestamp and region where the error occurred.
+- Affected feature or workflow.
+- Expected result versus actual result.
+- Request/correlation ID and screenshots/logs with sensitive data redacted if needed.
+- Severity level: blocker, critical, moderate, or minor.
 
-Không chỉ dựa vào khảo sát “có ổn không?”. Phản hồi định tính cần được kết hợp với telemetry và kiểm thử nghiệp vụ. Người dùng có thể không báo lỗi nhỏ, trong khi metric cho thấy latency hoặc tỷ lệ retry đang tăng.
+Do not rely solely on an "is it okay?" survey. Qualitative feedback must be combined with telemetry and business testing. Users might not report minor errors while metrics show latency or retry rates climbing.
 
-## 8. Quản lý ring và assignment nhất quán
+## 8. Managing Rings and Consistent Assignment
 
-Để điều phối theo vòng, hệ thống cần biết đối tượng nào thuộc ring nào và release nào được phép phục vụ đối tượng đó.
+To orchestrate by rings, the system must know which entity belongs to which ring and which release is allowed to serve that entity.
 
-Một chính sách ring nên ghi:
+A ring policy should record:
 
-- Ring ID và tên dễ hiểu.
-- Tiêu chí thành viên: user, tenant, thiết bị, cluster, region hoặc danh sách được phê duyệt.
-- Phiên bản/release được gán cho ring.
-- Thời điểm bắt đầu, trạng thái hiện tại và người sở hữu.
-- Điều kiện promote, pause và rollback.
-- Cách xử lý đối tượng mới phát sinh trong khi rollout.
-- Cách xử lý khi một đối tượng chuyển tenant, region hoặc loại thiết bị.
+- Ring ID and human-readable name.
+- Membership criteria: user, tenant, device, cluster, region, or an approved allowlist.
+- Version/release assigned to the ring.
+- Start time, current status, and owner.
+- Promote, pause, and rollback conditions.
+- How to handle new entities created during a rollout.
+- How to handle an entity changing tenant, region, or device type.
 
-Ví dụ cấu hình chính sách minh họa:
+Illustrative policy configuration example:
 
 ```yaml
 release: checkout-2026.11
@@ -200,29 +200,29 @@ rings:
     gate: regional-slo-and-data-check
 ```
 
-Đây là cấu hình khái niệm do ứng dụng hoặc release orchestrator quản lý, không phải schema Kubernetes chuẩn. Cần thay danh sách thành viên và gate theo hệ thống thực tế. Không ghi thông tin cá nhân hoặc secret vào policy; dùng ID nội bộ và phân quyền truy cập.
+This is a conceptual configuration managed by the application or release orchestrator, not a standard Kubernetes schema. Replace member lists and gates according to the actual system. Do not store personal information or secrets in the policy; use internal IDs and access controls.
 
-### Giữ assignment ổn định
+### Keeping Assignment Stable
 
-Nếu cùng một tenant hoặc user thay đổi ring liên tục giữa các request, trải nghiệm và dữ liệu có thể không nhất quán. Nên dùng mapping được quản lý tập trung hoặc hash ổn định với seed cố định khi phù hợp. Khi thay đổi ring membership, ghi version của policy và thời điểm hiệu lực.
+If the same tenant or user switches rings repeatedly between requests, experience and data can become inconsistent. Use centrally managed mappings or consistent hashing with a fixed seed where appropriate. When changing ring membership, record the policy version and effective timestamp.
 
-Nếu một tenant lớn được đưa vào Ring 1, tất cả request của tenant có thể tạo tải đáng kể. Cần đo cả số thành viên và tỷ trọng traffic. Với một số hệ thống, có thể chia nhỏ theo workspace hoặc user; với hệ thống khác, phải giữ nguyên tenant để tránh dữ liệu và workflow bị chia phiên bản.
+If a large tenant is placed in Ring 1, all requests from that tenant can generate substantial load. Measure both member count and traffic share. In some systems, you can split by workspace or user; in others, the entire tenant must remain together to avoid splitting data and workflows across versions.
 
-## 9. Điều phối ring trên Kubernetes và cloud
+## 9. Orchestrating Rings on Kubernetes and Cloud
 
-Kubernetes không có resource chuẩn tên `RingDeployment` để tự quản lý các vòng phát hành. Ring thường được thực hiện bằng sự kết hợp của pipeline/orchestrator, Deployment, Service, Gateway/Ingress, feature flag và metadata thành viên ring.
+Kubernetes does not have a built-in resource named `RingDeployment` to manage release rings automatically. Rings are typically implemented using a combination of pipelines/orchestrators, Deployments, Services, Gateways/Ingress, feature flags, and ring membership metadata.
 
-### Cách 1 — Tách workload theo cluster hoặc namespace
+### Approach 1 — Separating Workloads by Cluster or Namespace
 
-Với ring theo cluster/region, pipeline có thể triển khai release vào cluster Ring 0 trước, quan sát, rồi lần lượt triển khai sang cluster Ring 1, Ring 2. Mỗi cluster có thể dùng cùng Helm chart/Kustomize nhưng nhận giá trị cấu hình và image digest đã pin.
+For cluster/region-based rings, the pipeline can deploy the release into the Ring 0 cluster first, observe, and then sequentially deploy to Ring 1 and Ring 2 clusters. Each cluster can use the same Helm chart/Kustomize while receiving pinned configuration values and image digests.
 
-Ưu điểm là phạm vi hạ tầng rõ và có thể rollback theo cluster. Cần chú ý dependency dùng chung: database, message broker hoặc control plane toàn cục có thể khiến lỗi từ cluster đầu ảnh hưởng các ring chưa nâng cấp.
+The advantage is a clear infrastructure boundary and per-cluster rollback capability. Watch out for shared dependencies: a global database, message broker, or control plane can cause errors from the first cluster to impact rings that have not been upgraded yet.
 
-### Cách 2 — Tách Service và route theo ring
+### Approach 2 — Separating Services and Routing by Ring
 
-Với ring theo tenant/user trong cùng cluster, có thể duy trì Service stable và candidate riêng. Gateway định tuyến theo identity hoặc header nội bộ do thành phần đáng tin cậy gắn vào request.
+For tenant/user-based rings within the same cluster, separate stable and candidate Services can be maintained. The Gateway routes based on verified identity or an internal header attached to the request by a trusted component.
 
-Ví dụ HTTPRoute cho Ring 0:
+HTTPRoute example for Ring 0:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -249,169 +249,169 @@ spec:
           port: 80
 ```
 
-Ví dụ giả định Gateway API controller, Gateway, listener và hai Service đã được cấu hình. Edge gateway phải xác thực tenant/user, xóa header `X-Deployment-Ring` do client gửi và tự ghi header nội bộ trước khi route được đánh giá. Nếu không, client có thể tự nhận mình thuộc Ring 0.
+This example assumes a Gateway API controller, Gateway, listener, and both Services are already configured. The edge gateway must authenticate the tenant/user, strip any client-sent `X-Deployment-Ring` header, and set the internal header itself before the route is evaluated. Otherwise, clients could claim to belong to Ring 0.
 
-Khi promote, cập nhật policy để thêm thành viên của ring tiếp theo hoặc tạo rule phù hợp. Kiểm tra trạng thái `HTTPRoute`, metric theo backend và request thực. Gateway API controller khác nhau có thể có cách triển khai và thời gian hội tụ khác nhau; cần kiểm tra implementation đang chạy.
+When promoting, update the policy to add members of the next ring or create appropriate rules. Check the `HTTPRoute` status, per-backend metrics, and live requests. Different Gateway API controllers may have different implementations and convergence times; verify the running implementation.
 
-### Cách 3 — Feature flag theo ring
+### Approach 3 — Feature Flags by Ring
 
-Nếu cùng một phiên bản mã đã deploy cho tất cả Pod nhưng chỉ muốn bật tính năng cho một số nhóm, feature flag có thể gán hành vi theo tenant/user/ring. Cách này hữu ích khi ring là phạm vi sử dụng tính năng, không phải phạm vi thay image hoặc hạ tầng.
+If the same code version is already deployed to all Pods, but you only want to enable a feature for certain groups, feature flags can assign behavior by tenant/user/ring. This is useful when the ring scopes feature usage rather than image or infrastructure changes.
 
-Flag cần có fallback, owner, audit và rule membership rõ ràng. Đảm bảo mọi Pod hỗ trợ flag trước khi bật; khi rollout có nhiều phiên bản cùng chạy, cần giữ tương thích giữa các phiên bản.
+Flags need fallbacks, owners, audits, and clear membership rules. Ensure all Pods support the flag before enabling it; during a rollout with multiple versions running simultaneously, maintain cross-version compatibility.
 
-### Chọn cách triển khai
+### Choosing an Implementation Approach
 
-| Phạm vi ring | Cơ chế phù hợp | Điều cần xác minh |
+| Ring Scope | Suitable Mechanism | What to Verify |
 | --- | --- | --- |
-| Cluster/region | Pipeline triển khai tuần tự tới cluster hoặc region | Database/dependency dùng chung, capacity và failover |
-| Tenant/user | Gateway/Ingress/service mesh routing hoặc feature flag | Identity đáng tin cậy, session affinity, metric theo cohort |
-| Thiết bị/client app | MDM, app store phased release hoặc update service | Tỷ lệ thiết bị online, rollback package và phiên bản OS |
-| Node pool/workload | Deployment/Helm theo namespace hoặc pool | Scheduling, quota, PDB, resource và endpoint |
+| Cluster/region | Pipeline deploying sequentially to clusters or regions | Shared databases/dependencies, capacity, and failover |
+| Tenant/user | Gateway/Ingress/service mesh routing or feature flags | Trusted identity, session affinity, per-cohort metrics |
+| Device/client app | MDM, app store phased release, or update service | Online device rate, package rollback, and OS versions |
+| Node pool/workload | Deployment/Helm by namespace or pool | Scheduling, quota, PDB, resources, and endpoints |
 
-## 10. Theo dõi metric theo ring
+## 10. Monitoring Per-Ring Metrics
 
-Metric gộp toàn hệ thống có thể che khuất lỗi trong ring nhỏ. Telemetry nên gắn release ID và ring ID để so sánh từng nhóm với baseline.
+System-wide aggregated metrics can mask errors in a small ring. Telemetry should be tagged with release ID and ring ID to compare each group against its baseline.
 
-| Nhóm | Chỉ số cần theo dõi | Câu hỏi |
+| Category | Metrics to Track | Questions |
 | --- | --- | --- |
-| Coverage | Số user/tenant/cluster/thiết bị trong ring, số đã nhận release | Có đúng đối tượng dự kiến được cập nhật không? |
-| Reliability | 5xx, timeout, crash, restart, availability | Ring hiện tại có lỗi tăng không? |
-| Performance | p50/p95/p99, throughput, CPU/RAM, throttling | Phiên bản có đáp ứng tải của ring không? |
-| Business | Giao dịch thành công, đơn lỗi, thanh toán, workflow completion | Hành vi nghiệp vụ có chính xác không? |
-| Data | Schema errors, duplicate/missing records, event lag | Dữ liệu có nhất quán giữa phiên bản không? |
-| Feedback | Ticket, lỗi được báo, mức độ ảnh hưởng | Nhóm nhận trước có gặp vấn đề chưa được telemetry phát hiện không? |
-| Rollback | Thời gian phát hiện, thời gian đưa ring về bản cũ | Khả năng phục hồi có đáp ứng RTO không? |
+| Coverage | Number of users/tenants/clusters/devices in ring, number that received release | Did the intended targets actually receive the update? |
+| Reliability | 5xx, timeouts, crashes, restarts, availability | Is the current ring seeing increased errors? |
+| Performance | p50/p95/p99, throughput, CPU/RAM, throttling | Does the version handle the ring's load? |
+| Business | Successful transactions, failed orders, payments, workflow completion | Is business behavior accurate? |
+| Data | Schema errors, duplicate/missing records, event lag | Is data consistent across versions? |
+| Feedback | Tickets, reported bugs, severity impact | Are early recipients facing issues not caught by telemetry? |
+| Rollback | Time to detect, time to revert ring to old version | Does recovery meet the RTO? |
 
-So sánh ring với baseline phù hợp. Ring nội bộ có thể có request pattern khác khách hàng; không nên lấy số liệu của ring 0 làm đại diện duy nhất cho toàn bộ sản phẩm. Khi mở rộng, kiểm tra metric theo endpoint, region, tenant size và loại thiết bị.
+Compare each ring against an appropriate baseline. Internal rings may have different request patterns than customers; do not treat Ring 0 figures as the sole representative for the whole product. As you expand, inspect metrics by endpoint, region, tenant size, and device type.
 
-## 11. Quy trình promote, pause và rollback
+## 11. Promote, Pause, and Rollback Workflow
 
-Mỗi lần chuyển ring cần có trạng thái và quyết định rõ ràng. Một ring có thể ở các trạng thái `Planned`, `Deploying`, `Observing`, `ReadyToPromote`, `Paused`, `RollingBack` hoặc `Completed`.
+Each ring transition needs explicit states and decisions. A ring can be in states such as `Planned`, `Deploying`, `Observing`, `ReadyToPromote`, `Paused`, `RollingBack`, or `Completed`.
 
-Quy trình điển hình:
+Typical workflow:
 
-1. **Plan:** chốt release, danh sách thành viên, thứ tự ring, gate và người trực.
-2. **Deploy:** triển khai candidate vào phạm vi ring hiện tại; kiểm tra image digest, cấu hình, secret và readiness.
-3. **Observe:** theo dõi metric, log, trace, phản hồi và các luồng nghiệp vụ trong soak time.
-4. **Evaluate:** so sánh với baseline và kiểm tra promotion gate.
-5. **Promote:** mở ring kế tiếp khi gate đạt và có người xác nhận.
-6. **Pause:** dừng mở rộng khi thiếu mẫu, có lỗi chưa rõ nguyên nhân hoặc cần chờ phản hồi.
-7. **Rollback:** đưa riêng ring bị ảnh hưởng về release trước nếu dữ liệu và kiến trúc cho phép; nếu lỗi có phạm vi toàn cục, dừng cả rollout.
-8. **Close:** khi toàn bộ ring hoàn tất, cập nhật release record, cấu hình mong muốn và tài liệu vận hành.
+1. **Plan:** finalize the release, member list, ring order, gates, and on-call owner.
+2. **Deploy:** deploy candidate to the current ring scope; verify image digest, configuration, secrets, and readiness.
+3. **Observe:** monitor metrics, logs, traces, feedback, and business flows during soak time.
+4. **Evaluate:** compare against baseline and check promotion gates.
+5. **Promote:** open the next ring once gates pass and an approver confirms.
+6. **Pause:** halt expansion when samples are insufficient, root causes of errors are unclear, or waiting on feedback.
+7. **Rollback:** revert only the affected ring to the previous release if data and architecture allow; if the fault has global scope, halt the entire rollout.
+8. **Close:** once all rings are complete, update release records, desired state configuration, and operational documentation.
 
-### Khi nào nên pause?
+### When Should You Pause?
 
-- Metric có xu hướng xấu nhưng chưa đủ bằng chứng để rollback.
-- Ring chưa có đủ traffic hoặc chưa trải qua chu kỳ nghiệp vụ cần thiết.
-- Có phản hồi nghiêm trọng cần tái hiện.
-- Dependency hoặc hạ tầng đang có sự cố độc lập với release.
-- Không đủ nhân sự hỗ trợ ring tiếp theo trong khoảng thời gian dự kiến.
+- Metrics trend downward without sufficient evidence yet to roll back.
+- The ring has not received enough traffic or has not gone through a necessary business cycle.
+- Severe feedback needs reproduction.
+- A dependency or infrastructure component is experiencing an incident independent of the release.
+- Insufficient support staff are available for the next ring within the planned window.
 
-Pause giữ phạm vi hiện tại và ngăn thêm nhóm nhận release. Nó không tự đưa những nhóm đã cập nhật về phiên bản cũ. Nếu đã có tác động dữ liệu hoặc lỗi nghiêm trọng, cần quyết định riêng có rollback ring đã mở hay không.
+Pausing holds the current scope and prevents additional groups from receiving the release. It does not automatically revert already-updated groups to the old version. If there is data impact or a severe bug, make a separate decision on whether to roll back already-opened rings.
 
-### Rollback theo ring
+### Per-Ring Rollback
 
-Nếu các ring độc lập về routing và workload, có thể rollback ring bị lỗi trong khi các ring khác tiếp tục ở phiên bản hiện tại. Tuy nhiên, nếu tất cả ring dùng chung schema đã thay đổi hoặc cùng queue, rollback một ring có thể không an toàn. Cần kiểm tra:
+If rings are independent in routing and workloads, the faulty ring can be rolled back while other rings continue on the current version. However, if all rings share a modified schema or the same queue, rolling back a single ring may be unsafe. Check:
 
-- Phiên bản cũ có đọc được dữ liệu do phiên bản mới tạo không?
-- Migration có thay đổi phá hủy không?
-- Có message/event mới mà consumer cũ không hiểu không?
-- Session, cache và file có tương thích không?
-- Có thể route riêng ring về stable mà không ảnh hưởng ring khác không?
+- Can the old version read data created by the new version?
+- Did the migration introduce destructive changes?
+- Are there new messages/events that old consumers do not understand?
+- Are sessions, caches, and files compatible?
+- Can that specific ring be routed back to stable without impacting other rings?
 
-Không dùng rollback routing như thể đó là rollback dữ liệu. Nếu schema hoặc dữ liệu đã chuyển sang định dạng mới, có thể cần roll forward hoặc migration phục hồi có kiểm soát.
+Do not treat routing rollback as data rollback. If schemas or data have transitioned to a new format, you may need a roll-forward or controlled recovery migration.
 
-## 12. Quản lý thông báo và hỗ trợ theo ring
+## 12. Managing Notifications and Support per Ring
 
-Ring deployment giúp đội phát hành biết nhóm nào nhận release trước, từ đó có thể chuẩn bị thông báo và hỗ trợ theo từng nhóm.
+Ring deployment lets the release team know which group receives a release first, enabling targeted notifications and support per group.
 
-Với ring nội bộ/pilot:
+For internal/pilot rings:
 
-- Thông báo release ID, mục tiêu thử nghiệm, thời gian và chức năng cần kiểm tra.
-- Cung cấp kênh báo lỗi, hướng dẫn lấy correlation ID và người liên hệ.
-- Nêu rõ đây là nhóm nhận trước và có thể có thay đổi hoặc gián đoạn.
-- Ghi nhận phản hồi có cấu trúc, tránh thu thập dữ liệu nhạy cảm không cần thiết.
+- Announce the release ID, testing goals, schedule, and features to test.
+- Provide a bug-reporting channel, instructions for capturing correlation IDs, and points of contact.
+- State clearly that this is an early-recipient group and changes or disruptions may occur.
+- Capture structured feedback while avoiding unnecessary collection of sensitive data.
 
-Với ring khách hàng:
+For customer rings:
 
-- Xác định tenant/khu vực được đưa vào và đầu mối hỗ trợ.
-- Truyền đạt thay đổi theo chính sách phát hành và cam kết dịch vụ.
-- Chuẩn bị hướng dẫn khi người dùng gặp lỗi và cách chuyển về phiên bản ổn định nếu có.
-- Theo dõi ticket và sự cố theo ring để nhận diện mẫu lỗi.
+- Identify the included tenants/regions and support contacts.
+- Communicate changes in accordance with release policies and service commitments.
+- Prepare guidance for when users encounter errors and how to switch back to the stable version if available.
+- Track tickets and incidents by ring to identify error patterns.
 
-Không thông báo một release đã hoàn tất cho toàn bộ khách hàng nếu vẫn còn ring chưa nhận bản mới hoặc đang bị pause. Release record nên phản ánh trạng thái thực tế của từng ring.
+Do not announce a release as complete to all customers if any ring has not yet received the new version or is paused. Release records should reflect the actual status of each ring.
 
-## 13. Những lỗi thường gặp khi thiết kế ring
+## 13. Common Ring Design Pitfalls
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Ring 0 chỉ gồm người dùng kỹ thuật | Bỏ sót lỗi trong workflow và dữ liệu thực tế | Bổ sung ring pilot có người dùng nghiệp vụ đại diện |
-| Chọn ring theo số lượng mà không đo traffic | Ring nhỏ có thể tạo tải rất lớn | Đo request, giao dịch và tài nguyên theo nhóm |
-| Mở ring kế tiếp theo lịch cố định | Bỏ qua lỗi chưa được phát hiện hoặc thiếu mẫu | Dùng gate và soak time dựa trên bằng chứng |
-| Không giữ assignment ổn định | Một user/tenant liên tục đổi phiên bản | Dùng mapping hoặc hash ổn định, ghi policy version |
-| Không tách telemetry theo ring | Lỗi ở nhóm nhỏ bị metric tổng che khuất | Gắn ring ID, release ID và backend vào telemetry |
-| Chỉ rollback router | Dữ liệu do phiên bản mới ghi vẫn còn | Kiểm tra schema, event, session và đối soát dữ liệu |
-| Quên dependency dùng chung | Ring chưa nâng cấp vẫn bị ảnh hưởng | Lập bản đồ database, queue, cache và control plane dùng chung |
-| Không cập nhật trạng thái rollout | Đội hỗ trợ không biết nhóm nào đã nhận release | Duy trì release record và danh sách thành viên ring |
+| Ring 0 consists only of technical users | Misses bugs in real workflows and data | Add a pilot ring with representative business users |
+| Choosing rings by count without measuring traffic | A small ring can generate massive load | Measure requests, transactions, and resources per group |
+| Opening the next ring on a fixed schedule | Skips undetected errors or insufficient samples | Use evidence-based gates and soak times |
+| Failing to keep assignment stable | A user/tenant constantly switches versions | Use consistent mappings or stable hashing and record policy version |
+| Not separating telemetry by ring | Errors in small groups are masked by aggregate metrics | Tag telemetry with ring ID, release ID, and backend |
+| Rolling back only the router | Data written by the new version remains | Check schemas, events, sessions, and reconcile data |
+| Forgetting shared dependencies | Un-upgraded rings are still impacted | Map shared databases, queues, caches, and control planes |
+| Not updating rollout status | Support teams do not know which groups received the release | Maintain release records and ring member lists |
 
-## 14. Thực hành: triển khai checkout API theo từng ring
+## 14. Practice: Deploying the Checkout API Ring by Ring
 
-**Bối cảnh:** `checkout-api:v1` đang phục vụ các tenant production. Nhóm chuẩn bị `v2` có tối ưu truy vấn và thay đổi cách tính phí vận chuyển. Các tenant dùng chung database, nhưng gateway có thể định tuyến theo tenant đã xác thực. Mục tiêu là mở rộng `v2` theo ring và giữ khả năng quay lại stable nếu phát hiện lỗi.
+**Context:** `checkout-api:v1` is serving production tenants. The team prepared `v2` with query optimizations and a change to shipping fee calculation. Tenants share the same database, but the gateway can route based on authenticated tenant identity. The goal is to expand `v2` ring by ring while preserving the ability to revert to stable if bugs are detected.
 
-### Phần A — Xác định ring
+### Part A — Define Rings
 
-1. Chọn Ring 0 gồm tenant nội bộ và tài khoản kiểm thử.
-2. Chọn Ring 1 gồm một số tenant pilot có đầu mối phản hồi.
-3. Chọn Ring 2 gồm tenant đại diện cho quy mô, khu vực và loại nghiệp vụ khác nhau.
-4. Chọn Ring 3 để mở rộng phần lớn traffic, sau đó Ring 4 cho toàn bộ tenant còn lại.
-5. Ghi số tenant, tỷ trọng request, loại workflow và người hỗ trợ của từng ring.
+1. Select Ring 0 consisting of internal tenants and test accounts.
+2. Select Ring 1 consisting of a few pilot tenants with feedback contacts.
+3. Select Ring 2 consisting of tenants representative of different sizes, regions, and business types.
+4. Select Ring 3 to expand to most traffic, followed by Ring 4 for all remaining tenants.
+5. Record tenant count, request share, workflow types, and support owners for each ring.
 
-### Phần B — Chuẩn bị release
+### Part B — Prepare the Release
 
-1. Kiểm tra `v2` và schema database tương thích với `v1` trong thời gian cùng phục vụ.
-2. Tạo Service stable và candidate riêng; kiểm tra readiness và capacity.
-3. Cấu hình gateway lấy tenant từ identity đã xác thực, xóa header ring do client gửi và tự gắn ring nội bộ.
-4. Bật telemetry theo `release_id`, `ring_id`, endpoint và tenant group.
-5. Đặt gate, soak time, ngưỡng dừng và người quyết định cho từng ring.
+1. Verify `v2` and the database schema are compatible with `v1` while serving concurrently.
+2. Create separate stable and candidate Services; verify readiness and capacity.
+3. Configure the gateway to derive tenant from verified identity, strip client-sent ring headers, and attach the internal ring header itself.
+4. Enable telemetry tagged with `release_id`, `ring_id`, endpoint, and tenant group.
+5. Define gates, soak times, stop thresholds, and decision-makers for each ring.
 
-### Phần C — Mở rộng từng ring
+### Part C — Expand Ring by Ring
 
-1. Đưa Ring 0 tới `v2`, chạy smoke test và luồng tính phí.
-2. Theo dõi đủ thời gian, kiểm tra lỗi, latency, tài nguyên và đối soát dữ liệu.
-3. Nếu đạt, mở Ring 1; thu thập phản hồi pilot và kiểm tra tích hợp.
-4. Tiếp tục Ring 2 để đánh giá tính đại diện; so sánh theo loại tenant và khu vực.
-5. Chỉ mở Ring 3/Ring 4 khi promotion gate đạt và người chịu trách nhiệm xác nhận.
+1. Move Ring 0 to `v2`, running smoke tests and fee calculation flows.
+2. Observe for an adequate duration, checking errors, latency, resources, and data reconciliation.
+3. If passing, open Ring 1; gather pilot feedback and verify integrations.
+4. Proceed to Ring 2 to evaluate representativeness; compare across tenant types and regions.
+5. Only open Ring 3/Ring 4 when promotion gates pass and the responsible owner approves.
 
-### Phần D — Pause và rollback
+### Part D — Pause and Rollback
 
-Trong môi trường thực hành, tạo một lỗi có kiểm soát khi Ring 2 nhận `v2`, ví dụ kết quả tính phí sai ở một loại đơn cụ thể. Pause các ring chưa mở rộng, xác định tenant bị ảnh hưởng và đưa riêng Ring 2 về stable nếu dữ liệu tương thích. Kiểm tra các đơn đã được tạo, message và cache do `v2` xử lý; ghi thời gian phát hiện và phục hồi.
+In the lab environment, inject a controlled error when Ring 2 receives `v2`, such as an incorrect fee calculation for a specific order type. Pause unexpanded rings, identify affected tenants, and revert only Ring 2 to stable if data is compatible. Inspect orders, messages, and cache entries processed by `v2`; record time to detect and time to recover.
 
-### Phiếu ghi kết quả
+### Result Record Sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to Record |
 | --- | --- |
-| Ring definition | ID, tiêu chí thành viên, số tenant/thiết bị/cluster và owner |
-| Release | Image digest, manifest, cấu hình và migration version |
-| Routing | Policy version, backend đích và thời điểm áp dụng |
-| Coverage | Đối tượng đã nhận, request share và luồng nghiệp vụ đã thử |
-| Soak time | Bắt đầu/kết thúc quan sát và số mẫu |
-| Promotion gate | Metric, guardrail, phản hồi và người xác nhận |
-| Pause/rollback | Ring bị dừng, phạm vi ảnh hưởng, thời gian route về stable |
-| Data correctness | Đối soát đơn, event, queue và dữ liệu dùng chung |
-| Final state | Trạng thái từng ring và release record sau phát hành |
+| Ring definition | ID, membership criteria, tenant/device/cluster count, and owner |
+| Release | Image digest, manifest, configuration, and migration version |
+| Routing | Policy version, target backend, and effective timestamp |
+| Coverage | Recipients updated, request share, and tested business flows |
+| Soak time | Observation start/end times and sample count |
+| Promotion gate | Metrics, guardrails, feedback, and approver |
+| Pause/rollback | Halted rings, impact scope, time to route back to stable |
+| Data correctness | Order, event, queue, and shared data reconciliation |
+| Final state | Status of each ring and post-release record |
 
-## 15. Tiêu chí hoàn thành bài thực hành
+## 15. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete this lesson when they can:
 
-1. Giải thích ring deployment và lý do phát hành theo các nhóm có phạm vi xác định.
-2. Thiết kế ring dựa trên vai trò, tenant, region, thiết bị, cluster hoặc mức độ sử dụng.
-3. Chọn kích thước và thứ tự ring theo blast radius, tính đại diện, traffic và khả năng hỗ trợ.
-4. Phân biệt ring deployment với Canary, Rolling Update, Blue-Green và feature flag.
-5. Định nghĩa promotion gate, soak time và bằng chứng cần có trước khi mở rộng.
-6. Giữ assignment nhất quán và định tuyến theo identity tin cậy.
-7. Theo dõi metric theo ring, phát hiện lỗi và quyết định promote/pause/rollback.
-8. Đánh giá ảnh hưởng của database, queue, cache và dependency dùng chung khi rollback một ring.
-9. Thực hành mở rộng và thu hồi release theo ring trên Kubernetes hoặc cloud.
+1. Explain ring deployment and why releases are delivered to scoped groups.
+2. Design rings based on roles, tenants, regions, devices, clusters, or usage levels.
+3. Choose ring size and order based on blast radius, representativeness, traffic, and supportability.
+4. Distinguish ring deployment from Canary, Rolling Update, Blue-Green, and feature flags.
+5. Define promotion gates, soak times, and required evidence before expanding.
+6. Maintain consistent assignment and route using trusted identity.
+7. Monitor per-ring metrics, detect failures, and decide to promote/pause/roll back.
+8. Assess the impact of shared databases, queues, caches, and dependencies when rolling back a ring.
+9. Practice expanding and rolling back a release by rings on Kubernetes or the cloud.
 
-Ring deployment giúp phát hành theo phạm vi có chủ đích: nhóm đầu nhỏ để kiểm tra nhanh, nhóm tiếp theo đa dạng hơn để tăng độ tin cậy, rồi mới mở rộng toàn bộ. Chất lượng của quy trình phụ thuộc vào việc chọn đúng thành viên cho từng ring, đo đúng tín hiệu và chỉ promote khi có bằng chứng rằng phiên bản mới an toàn cho phạm vi lớn hơn.
+Ring deployment enables intentional scoped releases: a small initial group for rapid validation, subsequent more diverse groups to build confidence, and then full expansion. The quality of the process depends on selecting the right members for each ring, measuring the right signals, and promoting only when there is evidence that the new version is safe for a broader scope.

@@ -1,25 +1,25 @@
-# Chuẩn hóa mã danh mục theo bảng đối chiếu
+# Normalizing Category Codes Using Lookup Tables
 
-Trong một hệ thống xử lý dữ liệu, cùng một danh mục có thể được ghi bằng nhiều mã khác nhau tùy nguồn. Hệ thống bán hàng gửi `DT`, kho hàng gửi `PHONE`, ứng dụng chăm sóc khách hàng gửi `01`, còn dữ liệu nhập tay có thể chứa `điện thoại` hoặc ` dt `. Nếu gom nhóm hoặc join trực tiếp trên các giá trị thô, báo cáo doanh thu theo danh mục bị chia thành nhiều nhóm, các phép đối chiếu thất bại và kết quả tổng hợp khó kiểm chứng.
+In a data processing system, the same category may be recorded with different codes depending on the source. The point-of-sale system sends `DT`, the warehouse sends `PHONE`, the CRM app sends `01`, and manual entry may contain `điện thoại` or ` dt `. Grouping or joining directly on raw values fragments category revenue reports into multiple groups, breaks reconciliations, and makes aggregates hard to verify.
 
-**Chuẩn hóa mã danh mục theo bảng đối chiếu** (reference mapping/lookup table) là quá trình đưa những giá trị nguồn về **mã danh mục chuẩn** đã được định nghĩa, bằng một bộ quy tắc rõ ràng và có khả năng truy vết. Bài học thuộc chương **Chuẩn hóa dữ liệu** của module **DATA_PROCESSING**. Nội dung liên hệ việc chuẩn hóa với pipeline lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API; đồng thời xem xét batch, streaming, xử lý phân tán, trạng thái, điều tiết tải, lỗi và kiểm chứng kết quả.
+**Normalizing category codes using lookup tables** (reference mapping) maps source values to well-defined **canonical category codes** via explicit, traceable rules. This lesson belongs to the **Data Normalization** chapter of the **DATA_PROCESSING** module. It connects normalization with filtering, transformation, grouping, joining, and aggregation pipelines using Java Collections and the Stream API, while covering batch, streaming, distributed execution, state, backpressure, errors, and verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giá trị nguồn**, **khóa dùng để đối chiếu**, **mã danh mục chuẩn** và **tên hiển thị**.
-2. Thiết kế bảng mapping với ràng buộc khóa, phạm vi nguồn, hiệu lực và phiên bản phù hợp.
-3. Dùng Java Collections và Stream API để chuẩn hóa khóa, tạo index tra cứu, phát hiện mapping trùng và chuẩn hóa từng bản ghi.
-4. Xây dựng chính sách cho mã không tìm thấy, mã không hợp lệ và mapping mơ hồ.
-5. Chọn chiến lược join trong batch, streaming hoặc phân tán; đảm bảo khả năng tái lập kết quả.
-6. Kiểm chứng tính đúng đắn của dữ liệu sau chuẩn hóa bằng bất biến, thống kê và ví dụ biên.
+1. Distinguish **source values**, **lookup keys**, **canonical category codes**, and **display names**.
+2. Design a mapping table with proper key constraints, source scoping, validity intervals, and versioning.
+3. Use Java Collections and the Stream API to normalize keys, build lookup indexes, detect duplicate mappings, and normalize individual records.
+4. Establish policies for unmapped codes, invalid keys, and ambiguous mappings.
+5. Choose join strategies across batch, streaming, and distributed pipelines while preserving result reproducibility.
+6. Verify post-normalization correctness using invariants, metrics, and boundary test cases.
 
-## 2. Vấn đề thực tế: nhiều mã nguồn cho một danh mục
+## 2. Real-World Problem: Multiple Source Codes for One Category
 
-Giả sử ba hệ thống gửi sự kiện bán hàng:
+Suppose three systems emit sales events:
 
-| Nguồn | Giá trị danh mục gốc | Mã danh mục chuẩn mong muốn |
+| Source | Raw category value | Desired canonical category code |
 |---|---|---|
 | POS | `DT` | `PHONE` |
 | POS | `điện thoại` | `PHONE` |
@@ -28,94 +28,94 @@ Giả sử ba hệ thống gửi sự kiện bán hàng:
 | CRM | `02` | `LAPTOP` |
 | WMS | `PHONE` | `PHONE` |
 
-Mã `01` **không có nghĩa cố định trên mọi hệ thống**: ở một nguồn khác, nó có thể đại diện cho danh mục khác. Vì vậy, tra cứu theo duy nhất `rawCode` có thể sai. Trong trường hợp này, **khóa tra cứu phải chứa cả nguồn**.
+Code `01` **does not carry a universal meaning across systems**: in another source, it could stand for a different category. Thus, looking up solely by `rawCode` can produce wrong results. Here, **the lookup key must include the source**.
 
-Một mô hình hợp lý gồm bốn lớp giá trị:
+A sound model separates four value layers:
 
-| Lớp | Ví dụ | Vai trò |
+| Layer | Example | Role |
 |---|---|---|
-| Giá trị nguồn (`rawCode`) | `" dt "` | Giữ nguyên để đối soát, điều tra dữ liệu |
-| Giá trị đã chuẩn hóa để tra cứu (`normalizedAlias`) | `"DT"` | Xóa khác biệt kỹ thuật được cho phép, như khoảng trắng đầu/cuối |
-| Mã chuẩn (`canonicalCode`) | `"PHONE"` | Khóa nghiệp vụ dùng cho `groupBy`, `join`, báo cáo |
-| Tên hiển thị (`displayName`) | `"Điện thoại"` | Thông tin giao diện; có thể đổi ngôn ngữ mà không đổi danh tính |
+| Source value (`rawCode`) | `" dt "` | Preserved as-is for reconciliation and data investigation |
+| Normalized lookup value (`normalizedAlias`) | `"DT"` | Removes permitted technical variations such as leading/trailing whitespace |
+| Canonical code (`canonicalCode`) | `"PHONE"` | Business key used for `groupBy`, `join`, and reporting |
+| Display name (`displayName`) | `"Điện thoại"` | UI label; can change language or wording without changing identity |
 
-Đừng thay thế mã chuẩn bằng tên hiển thị. Tên như "Điện thoại" có thể được dịch, đổi cách viết hoặc đổi vì thương hiệu; một mã chuẩn ổn định giúp giữ quan hệ và lịch sử dễ quản lý hơn.
+Never replace the canonical code with the display name. Labels like `"Điện thoại"` can be translated, reworded, or rebranded; a stable canonical code keeps relationships and history manageable.
 
-### Chuẩn hóa cú pháp khác với chuẩn hóa ngữ nghĩa
+### Syntactic Normalization vs. Semantic Normalization
 
-**Chuẩn hóa cú pháp** tạo khóa tra cứu thống nhất từ giá trị đầu vào, chẳng hạn bỏ khoảng trắng thừa ở đầu/cuối và thống nhất chữ hoa. **Chuẩn hóa ngữ nghĩa** dùng bảng đối chiếu để quyết định rằng `DT` và `điện thoại` cùng mang nghĩa `PHONE`.
+**Syntactic normalization** produces a uniform lookup key from raw input—for example stripping boundary whitespace and standardizing letter case. **Semantic normalization** uses the lookup table to establish that `DT` and `điện thoại` both mean `PHONE`.
 
-Không thể chỉ dùng `toUpperCase()`, bỏ dấu hay thay ký tự để suy ra quan hệ danh mục: `MOBILE`, `PHONE`, `TABLET` có thể là những danh mục khác nhau theo quy tắc nghiệp vụ. Quan hệ tương đương phải được xác nhận trong bảng mapping.
+You cannot rely solely on `toUpperCase()`, stripping diacritics, or replacing characters to infer category relationships: `MOBILE`, `PHONE`, and `TABLET` may be distinct categories under business rules. Equivalence must be explicitly established in the mapping table.
 
-## 3. Mô hình dữ liệu và hợp đồng bảng đối chiếu
+## 3. Data Model and Lookup Table Contract
 
-Một bảng mapping tối thiểu nên có:
+A minimal mapping table should include:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `sourceSystem` | Phạm vi mã nguồn | `POS` |
-| `rawAlias` | Mã hoặc tên nguồn được chấp nhận | `dt` |
-| `normalizedAlias` | Alias qua quy tắc chuẩn hóa đã thống nhất | `DT` |
-| `canonicalCode` | Mã danh mục chuẩn | `PHONE` |
-| `displayName` | Nhãn để hiển thị; không dùng làm khóa | `Điện thoại` |
+| `sourceSystem` | Scope of the source code | `POS` |
+| `rawAlias` | Accepted source code or label | `dt` |
+| `normalizedAlias` | Alias after applying the agreed normalization rule | `DT` |
+| `canonicalCode` | Canonical category code | `PHONE` |
+| `displayName` | Display label; never used as a key | `Điện thoại` |
 
-Trong triển khai có lịch sử thay đổi, bổ sung `validFrom`, `validTo`, `mappingVersion`, trạng thái phê duyệt, người hoặc quy trình thay đổi, và thông tin nguồn gốc. Một bảng mã danh mục chuẩn riêng còn có thể lưu `canonicalCode`, tên, cấp cha và trạng thái còn hiệu lực.
+In implementations tracking change history, add `validFrom`, `validTo`, `mappingVersion`, approval status, modifier/workflow actor, and provenance metadata. A separate canonical category master table can also store `canonicalCode`, name, parent category, and active status.
 
-**Các quy tắc dữ liệu cốt lõi:**
+**Core data rules:**
 
-1. `sourceSystem`, `normalizedAlias` và `canonicalCode` không được rỗng với dòng mapping có hiệu lực.
-2. Trong cùng một phiên bản hoặc một thời điểm, khóa `(sourceSystem, normalizedAlias)` chỉ có **một** ánh xạ hợp lệ. Hai dòng có cùng khóa nhưng trỏ tới hai mã chuẩn khác nhau là **mâu thuẫn**; không được chọn ngẫu nhiên.
-3. Mọi `canonicalCode` trong mapping phải tồn tại trong danh mục chuẩn hợp lệ, trừ khi quy trình cho phép tạo mã mới có kiểm soát.
-4. Các khoảng hiệu lực của cùng khóa không được chồng lấn nếu hệ thống chỉ cho phép một kết quả tại mỗi thời điểm.
-5. Quy tắc chuẩn hóa alias phải được áp dụng **giống nhau cho dữ liệu nguồn và bảng mapping**; nếu chỉ chuẩn hóa một bên, join có thể bị trượt.
-6. Mapping một-nhiều cần một khóa nghiệp vụ bổ sung hoặc quy tắc phân loại khác. Không ép một alias mơ hồ thành một mã chuẩn chỉ dựa vào thứ tự dòng.
+1. `sourceSystem`, `normalizedAlias`, and `canonicalCode` must be non-empty for active mapping rows.
+2. Within a single version or point in time, `(sourceSystem, normalizedAlias)` must have **at most one** valid mapping. Two rows sharing the same key yet pointing to different canonical codes are a **conflict**; never pick one arbitrarily.
+3. Every `canonicalCode` in the mapping must exist in the valid canonical catalog, unless a controlled workflow allows introducing new codes.
+4. Validity intervals for the same key must not overlap if the system permits only one result at any point in time.
+5. Alias normalization rules must be applied **identically to source data and the mapping table**; normalizing only one side causes join misses.
+6. One-to-many mappings require an additional business key or different classification rules. Never force an ambiguous alias into one canonical code based on row order.
 
-Trong thực tế, khóa đủ có thể là `(tenantId, sourceSystem, fieldName, normalizedAlias)` thay vì chỉ `(sourceSystem, normalizedAlias)`, nếu cùng một hệ thống sử dụng các danh sách mã cho nhiều trường hoặc nhiều khách hàng.
+In practice, the full key may be `(tenantId, sourceSystem, fieldName, normalizedAlias)` instead of just `(sourceSystem, normalizedAlias)` if one source uses code lists across multiple fields or tenants.
 
-### Khóa đối chiếu và ranh giới nghiệp vụ
+### Lookup Keys and Domain Boundaries
 
-Giả sử `A` có nghĩa là "Đồ điện tử" trong trường `department` nhưng là "Đang hoạt động" trong trường `status`. Nếu bảng đối chiếu chứa mã của cả hai trường, chỉ dùng `sourceSystem + A` sẽ tạo xung đột. Hãy định nghĩa rõ **loại mã/danh sách mã** ngay trong hợp đồng mapping, hoặc tách bảng theo miền nghiệp vụ.
+Suppose `A` means "Electronics" in `department` yet means "Active" in `status`. If one lookup table stores codes for both fields, keying solely on `sourceSystem + A` creates collisions. Clearly define the **code type/code list** in the mapping contract, or separate tables by business domain.
 
-## 4. Luồng xử lý khuyến nghị
+## 4. Recommended Processing Flow
 
 ```mermaid
 flowchart TD
-    A[Bản ghi nguồn kèm source và rawCode] --> B[Kiểm tra trường bắt buộc]
-    B --> C[Chuẩn hóa khóa đối chiếu]
-    C --> D[Tra bảng mapping theo nguồn và khóa]
-    D --> E{Kết quả tra cứu}
-    E -->|Đúng một mapping| F[Gắn canonicalCode và mappingVersion]
-    E -->|Không tìm thấy| G[UNMAPPED: lưu lỗi hoặc chờ bổ sung]
-    E -->|Mâu thuẫn| H[CONFLICT: từ chối mapping hoặc chặn batch]
-    B -->|Thiếu khóa| I[INVALID_KEY: xử lý theo hợp đồng]
-    F --> J[Gom nhóm, join, tổng hợp theo mã chuẩn]
-    G --> K[Quan sát và đối soát]
+    A[Source record with source and rawCode] --> B[Validate required fields]
+    B --> C[Normalize lookup key]
+    C --> D[Look up mapping by source and key]
+    D --> E{Lookup result}
+    E -->|Exactly one mapping| F[Attach canonicalCode and mappingVersion]
+    E -->|Not found| G[UNMAPPED: log or hold for mapping update]
+    E -->|Conflict| H[CONFLICT: reject mapping or halt batch]
+    B -->|Missing key| I[INVALID_KEY: handle per contract]
+    F --> J[Group, join, aggregate by canonical code]
+    G --> K[Observe and reconcile]
     H --> K
     I --> K
     J --> K
 ```
 
-Thứ tự các bước rất quan trọng. Ví dụ, nếu `filter` loại bản ghi không hợp lệ trước khi tính tỷ lệ mapping, **mẫu số** của chỉ số độ bao phủ phải phản ánh tập bản ghi đã lọc. Nếu phép `groupBy` chạy trước bước mapping, các alias cùng nghĩa đã bị chia thành những nhóm riêng; có thể gộp lại bằng bước bổ sung, nhưng công việc tăng và dễ sai khi các nhóm có ngữ nghĩa khác nhau.
+Step ordering matters. For example, if `filter` drops invalid records before computing mapping coverage, the **denominator** of coverage must reflect the filtered record set. If `groupBy` runs before mapping, synonymous aliases split into separate groups; they can be merged afterward, yet extra work is incurred and bugs arise easily when raw codes are semantically overloaded.
 
-**Nên giữ dấu vết:** `rawCode`, `normalizedAlias`, `canonicalCode`, `sourceSystem`, `mappingVersion` và `mappingStatus` (hoặc mã lỗi). Không nhất thiết giữ tất cả trong bảng báo cáo cuối, nhưng nên có dữ liệu đối soát và khả năng truy ngược nguồn đã được phê duyệt.
+**Preserve lineage:** `rawCode`, `normalizedAlias`, `canonicalCode`, `sourceSystem`, `mappingVersion`, and `mappingStatus` (or error code). Not all fields must live in the final reporting table, but reconciliation data and approved source traceability should exist.
 
-## 5. Định nghĩa quy tắc chuẩn hóa khóa trước khi lookup
+## 5. Defining Key Normalization Rules Before Lookup
 
-Các thao tác thường dùng:
+Common operations:
 
-- Xác thực kiểu dữ liệu; mã số như `01` phải được giữ dưới dạng chuỗi để không biến thành `1`.
-- Bỏ khoảng trắng đầu/cuối khi hợp đồng nguồn cho phép.
-- Thống nhất cách viết hoa/thường bằng `Locale.ROOT` cho những mã không phân biệt hoa thường.
-- Chuẩn hóa Unicode theo NFC nếu cần thống nhất cách biểu diễn ký tự tổ hợp; xem xét thử nghiệm trên dữ liệu thực trước khi đổi.
-- Chỉ xử lý dấu gạch nối, dấu chấm, khoảng trắng bên trong, số 0 ở đầu hoặc dấu tiếng Việt nếu **có quy tắc nghiệp vụ xác nhận**.
+- Validate data types; numeric-looking codes like `01` must stay strings so they do not turn into `1`.
+- Strip leading/trailing whitespace when permitted by the source contract.
+- Standardize letter case with `Locale.ROOT` for case-insensitive codes.
+- Apply Unicode NFC normalization if combining-character forms need alignment; test against real data before changing.
+- Handle hyphens, dots, internal spaces, leading zeros, or Vietnamese diacritics only when **confirmed by a business rule**.
 
-Ví dụ, `" dt "` và `"DT"` có thể được coi là cùng alias. Nhưng `"A-B"` và `"AB"` không nên bị gộp chỉ vì một thuật toán xóa dấu gạch nối. Tương tự, tự động bỏ dấu từ `"má"` thành `"ma"` có thể tạo va chạm không mong muốn.
+For instance, `" dt "` and `"DT"` may represent the same alias. However, `"A-B"` and `"AB"` should not merge just because a helper strips hyphens. Likewise, blindly stripping diacritics from `"má"` to `"ma"` can cause unwanted collisions.
 
-**Cần quan sát va chạm chuẩn hóa.** Nếu hai alias thô khác nhau biến thành cùng `normalizedAlias` nhưng trỏ đến hai danh mục, đó là vấn đề dữ liệu hoặc quy tắc; không thể sửa bằng `Map.put()` ghi đè âm thầm.
+**Monitor normalization collisions.** If two distinct raw aliases collapse into the same `normalizedAlias` while pointing to different categories, that is a data or rule defect; it cannot be fixed by silently overwriting in `Map.put()`.
 
-## 6. Ví dụ Java 17+: tra bảng đối chiếu bằng Collections và Stream API
+## 6. Java 17+ Example: Lookup Table Normalization via Collections and Stream API
 
-Ví dụ dưới đây dùng một **snapshot mapping tĩnh** trong bộ nhớ, đủ để minh họa phép chuẩn hóa một-một theo `(sourceSystem, alias)`. Khi xây dựng index, chương trình chặn mapping trùng hoặc không hợp lệ. Với đầu vào thiếu mã và mã chưa được ánh xạ, chương trình trả trạng thái riêng để downstream xử lý; không tự gán thành `OTHER`.
+The example below uses an in-memory **static mapping snapshot**, sufficient to illustrate one-to-one normalization by `(sourceSystem, alias)`. When building the index, the program rejects duplicate or invalid mappings. For missing or unmapped codes, it emits explicit statuses for downstream handling rather than defaulting to `OTHER`.
 
 ```java
 import java.text.Normalizer;
@@ -155,8 +155,8 @@ public class CategoryMappingDemo {
             MappingStatus mappingStatus
     ) {}
 
-    // Hợp đồng demo: trim, NFC, không phân biệt hoa/thường.
-    // Không tự xóa dấu tiếng Việt, dấu nối hoặc số 0 ở đầu.
+    // Demo contract: strip, NFC, case-insensitive.
+    // Do not strip Vietnamese diacritics, hyphens, or leading zeros.
     static String normalizeAlias(String raw) {
         if (raw == null || raw.isBlank()) {
             return null;
@@ -178,18 +178,18 @@ public class CategoryMappingDemo {
                     || row.canonicalCode() == null
                     || row.canonicalCode().isBlank()) {
                 throw new IllegalArgumentException(
-                        "Dòng mapping thiếu trường bắt buộc: " + row);
+                        "Mapping row missing required field: " + row);
             }
 
             LookupKey key = new LookupKey(source, alias);
             Mapping previous = index.putIfAbsent(key, row);
             if (previous != null) {
                 throw new IllegalArgumentException(
-                        "Mapping trùng hoặc mâu thuẫn tại " + key
+                        "Duplicate or conflicting mapping at " + key
                         + ": " + previous + " / " + row);
             }
         }
-        return Map.copyOf(index); // Snapshot không cho phép thay đổi qua Map.
+        return Map.copyOf(index); // Snapshot disallowed from mutation via Map.
     }
 
     static NormalizedEvent normalizeEvent(
@@ -241,7 +241,7 @@ public class CategoryMappingDemo {
                 .map(event -> normalizeEvent(event, index))
                 .toList();
 
-        // Chỉ tổng hợp các bản ghi đã ánh xạ thành công.
+        // Aggregate only successfully mapped records.
         Map<String, Long> totalsByCategory = new HashMap<>();
         for (NormalizedEvent event : output) {
             if (event.mappingStatus() == MappingStatus.MAPPED) {
@@ -259,7 +259,7 @@ public class CategoryMappingDemo {
                 e.mappingStatus() == MappingStatus.INVALID_KEY).count();
 
         output.forEach(System.out::println);
-        System.out.println("Tổng theo mã chuẩn: " + totalsByCategory);
+        System.out.println("Totals by canonical code: " + totalsByCategory);
         System.out.printf(Locale.ROOT,
                 "input=%d mapped=%d unmapped=%d invalid=%d%n",
                 events.size(), mapped, unmapped, invalid);
@@ -267,86 +267,86 @@ public class CategoryMappingDemo {
 }
 ```
 
-Điểm cần kiểm tra trong ví dụ:
+Key checks in the example:
 
-- Hai alias `" dt "` và `"Điện thoại"` của POS đều thành `PHONE`, còn `"01"` của CRM thành `PHONE` nhờ phạm vi nguồn. Đầu ra hợp lệ được tổng hợp thành `PHONE = 2000` (đơn vị cent).
-- Sự kiện có mã `XX` nhận `UNMAPPED`; sự kiện thiếu mã nhận `INVALID_KEY`. Hai sự kiện này vẫn xuất hiện ở danh sách kết quả để đối soát nhưng không được tính vào tổng theo danh mục chuẩn.
-- Số lượng bản ghi là `input = 5`, `mapped = 3`, `unmapped = 1`, `invalid = 1`. Bất biến `5 = 3 + 1 + 1` được bảo toàn.
-- `Map.copyOf(index)` tạo map không sửa được bằng thao tác thông thường; các `record Mapping` trong ví dụ cũng bất biến. Trong hệ thống thật, cần quản lý phiên bản snapshot bên ngoài.
-- Một mapping trùng sau chuẩn hóa sẽ làm `buildIndex()` thất bại ngay. Đây là lựa chọn **fail-fast ở cấp cấu hình**, tránh lựa chọn kết quả dựa vào thứ tự của danh sách.
+- Both POS aliases `" dt "` and `"Điện thoại"` map to `PHONE`, while CRM's `"01"` also maps to `PHONE` thanks to source scoping. Valid outputs sum to `PHONE = 2000` (in cents).
+- The event with code `XX` receives `UNMAPPED`; the event missing a code receives `INVALID_KEY`. Both remain in the output list for reconciliation while excluded from canonical category totals.
+- Record counts are `input = 5`, `mapped = 3`, `unmapped = 1`, `invalid = 1`. The invariant `5 = 3 + 1 + 1` holds.
+- `Map.copyOf(index)` produces an unmodifiable map; `record Mapping` instances are also immutable. Production systems still need external snapshot version management.
+- A duplicate mapping after normalization fails `buildIndex()` immediately. This is **configuration-level fail-fast**, avoiding outcomes dependent on list ordering.
 
-Độ phức tạp khi index có `M` dòng và dữ liệu có `N` sự kiện: trung bình `O(M)` để tạo bảng băm và `O(N)` để tra từng sự kiện, chưa kể chi phí xử lý chuỗi và kiểm tra đầu vào. Bộ nhớ cho index xấp xỉ `O(M)`; ví dụ lưu toàn bộ đầu ra thành `List` nên dùng thêm `O(N)`. Với dữ liệu lớn, nên xử lý và ghi kết quả **từng batch** hoặc theo record để tránh giữ toàn bộ đầu vào và đầu ra.
+Time complexity for `M` mapping rows and `N` events: average `O(M)` to build the hash table and `O(N)` to look up each event, excluding string processing and validation costs. Memory for the index is roughly `O(M)`; the example collects all outputs into a `List`, taking another `O(N)`. For large datasets, process and emit results **in batches** or streaming record-by-record to avoid holding all inputs and outputs in memory.
 
-### Stream API và thay đổi mapping giữa chừng
+### Stream API and Mid-Run Mapping Changes
 
-`Stream.map()` hoạt động tốt khi dùng một bảng mapping không thay đổi trong suốt lượt xử lý. Nếu một thread cập nhật trực tiếp `HashMap` trong lúc các thread khác tra cứu, có thể xảy ra sai lệch và lỗi concurrency. Cách dễ kiểm chứng là xây dựng **snapshot hoàn chỉnh**, xác thực rồi công bố snapshot mới bằng một cơ chế thay thế nguyên tử và ghi rõ phiên bản được sử dụng. Không nên hiểu `Map.copyOf()` là công cụ đồng bộ cập nhật giữa nhiều thread; nó chỉ trả một map không cho phép sửa qua API.
+`Stream.map()` works well when using a mapping table that remains unchanged throughout the run. If one thread mutates a `HashMap` directly while other threads read it, inconsistencies and concurrency bugs occur. A verifiable pattern is building a **complete snapshot**, validating it, then publishing the new snapshot atomically while recording the version used. Do not mistake `Map.copyOf()` for a multi-thread synchronization tool; it only returns a map that disallows mutation through its API.
 
-## 7. Chiến lược xử lý giá trị không tìm thấy hoặc mâu thuẫn
+## 7. Strategies for Handling Unmapped or Conflicting Values
 
-Một pipeline cần xác định kết quả **trước khi đi vào tổng hợp**:
+A pipeline must classify lookup outcomes **before entering aggregation**:
 
-| Trạng thái | Ý nghĩa | Xử lý khả dụng |
+| Status | Meaning | Possible handling |
 |---|---|---|
-| `MAPPED` | Tìm đúng một mapping hợp lệ | Gắn `canonicalCode`, tiếp tục pipeline |
-| `UNMAPPED` | Khóa hợp lệ nhưng chưa có trong bảng đối chiếu | Ghi log/quarantine, yêu cầu bổ sung mapping, xử lý theo SLA |
-| `INVALID_KEY` | Mã thiếu, rỗng hoặc sai định dạng | Chặn, loại có đếm, hoặc chuyển sang luồng dữ liệu lỗi |
-| `CONFLICT` | Có nhiều mapping cùng khóa/phạm vi/hiệu lực | Từ chối publish bảng mapping, hoặc chặn job tùy chính sách |
-| `EXPIRED` (nếu có hiệu lực thời gian) | Có alias trong bảng nhưng không hợp lệ tại thời điểm sự kiện | Chờ bổ sung lịch sử hoặc chuyển luồng đối soát |
+| `MAPPED` | Exactly one valid mapping found | Attach `canonicalCode` and continue pipeline |
+| `UNMAPPED` | Key is valid but missing from lookup table | Log/quarantine, request mapping addition, handle per SLA |
+| `INVALID_KEY` | Missing, blank, or malformed code | Block, exclude with counter, or route to error stream |
+| `CONFLICT` | Multiple mappings share key/scope/validity | Reject mapping publish or fail job per policy |
+| `EXPIRED` (when time-bounded) | Alias exists in table but is inactive at event time | Await historical correction or route to reconciliation |
 
-**Không tự mặc định mọi mã lạ thành `OTHER`** nếu nghiệp vụ chưa quy định. Làm như vậy có thể biến lỗi dữ liệu thành một nhóm danh mục lớn, ảnh hưởng báo cáo và che mất tỷ lệ mapping lỗi. Nếu hợp đồng yêu cầu danh mục "Khác", hãy tách rõ `OTHER` có ý nghĩa nghiệp vụ với `UNMAPPED` có nghĩa là chưa biết quy tắc.
+**Do not default unknown codes to `OTHER`** unless explicitly specified by business rules. Doing so turns data errors into a large catch-all category, distorting reports and hiding mapping error rates. If the contract defines an "Other" category, cleanly separate business-meaningful `OTHER` from `UNMAPPED` (meaning no rule exists yet).
 
-Ví dụ chính sách cho batch báo cáo doanh thu:
+Example policy for a batch revenue report:
 
-1. Đọc dữ liệu và mapping snapshot đã phê duyệt.
-2. Kiểm tra xung đột mapping trước khi xử lý.
-3. Chuẩn hóa từng sự kiện và ghi kết quả có trạng thái.
-4. Chỉ tổng hợp `MAPPED`; thống kê số lượng/số tiền của `UNMAPPED` và `INVALID_KEY` trong báo cáo chất lượng.
-5. Nếu tỷ lệ không ánh xạ vượt ngưỡng đã được nghiệp vụ phê duyệt, dừng publish báo cáo hoặc đánh dấu kết quả chưa đạt điều kiện.
+1. Load data and the approved mapping snapshot.
+2. Check for mapping conflicts before processing.
+3. Normalize each event and record outputs with status.
+4. Aggregate only `MAPPED` records; report counts and monetary amounts of `UNMAPPED` and `INVALID_KEY` in a quality report.
+5. If the unmapped rate exceeds a business-approved threshold, block report publication or flag the output as failing quality gates.
 
-Không dùng một ngưỡng chung cho mọi hệ thống: 0,1% mã lỗi có thể quá cao với đối soát tài chính nhưng chấp nhận được ở nguồn log thử nghiệm. Ngưỡng phải gắn với hậu quả nghiệp vụ và chất lượng nguồn.
+Never apply one threshold across all systems: 0.1% unmapped codes may be unacceptable for financial reconciliation yet tolerable for experimental telemetry logs. Thresholds must reflect business impact and source quality.
 
-## 8. Phiên bản và thời gian hiệu lực của bảng đối chiếu
+## 8. Versioning and Validity Periods of Lookup Tables
 
-Danh mục không bất biến. Doanh nghiệp có thể đổi mã, hợp nhất hoặc tách danh mục và cập nhật cách phân loại. Ví dụ:
+Categories are not static. Businesses rename, merge, or split categories and update classifications. For example:
 
-| Nguồn | Alias | Mã chuẩn | Hiệu lực từ | Hiệu lực đến |
+| Source | Alias | Canonical code | Valid from | Valid to |
 |---|---|---|---|---|
 | POS | `ACC` | `ACCESSORY` | 2025-01-01 | 2026-01-01 |
-| POS | `ACC` | `MOBILE_ACCESSORY` | 2026-01-01 | Không giới hạn |
+| POS | `ACC` | `MOBILE_ACCESSORY` | 2026-01-01 | Unbounded |
 
-Với khoảng hiệu lực **nửa mở**, điều kiện join là:
+With **half-open** validity intervals, the join condition is:
 
 ```text
 mapping.validFrom <= event.eventTime
 AND event.eventTime < mapping.validTo
 ```
 
-Khi `validTo` không giới hạn, cần biểu diễn nhất quán bằng `null` được xử lý rõ hoặc giá trị sentinel đã định nghĩa. Một sự kiện tại đúng `2026-01-01T00:00:00` nằm trong mapping thứ hai, không nằm trong mapping thứ nhất. Ví dụ ngày tháng là minh họa; hệ thống thực phải quyết định múi giờ, độ chính xác và loại timestamp.
+When `validTo` is unbounded, represent it consistently with explicitly handled `null` or a defined sentinel value. An event at exactly `2026-01-01T00:00:00` matches the second mapping, not the first. Date examples are illustrative; real systems must define timezone, precision, and timestamp type.
 
-**Câu hỏi then chốt:** chuẩn hóa dựa trên **mã đúng tại thời điểm sự kiện** hay **danh mục hiện tại**? Đó là hai báo cáo có thể cho kết quả khác nhau. Không tự lấy mapping mới nhất cho dữ liệu quá khứ nếu yêu cầu tái lập kết quả lịch sử.
+**Key question:** should normalization use **the code valid at event time** or **the current category**? Those are two different reports that yield different numbers. Never silently apply the latest mapping to historical data when historical reproducibility is required.
 
-### Batch: khóa snapshot để có thể chạy lại
+### Batch: Pin Snapshots for Reproducibility
 
-Khi xử lý lô, cố định `mappingVersion` hoặc snapshot đã phê duyệt cho toàn job. Log hoặc metadata kết quả phải chứa phiên bản cùng quy tắc chuẩn hóa, thời gian chạy và phạm vi dữ liệu. Nếu chạy lại cùng dữ liệu với cùng mapping version thì đầu ra chuẩn hóa phải có thể tái lập theo hợp đồng.
+In batch processing, pin `mappingVersion` or the approved snapshot for the entire job. Job logs or result metadata must record the version alongside normalization rules, run time, and data scope. Re-running identical data with the same mapping version must reproduce identical normalized outputs per contract.
 
-Nếu mapping đổi giữa hai lần chạy mà không lưu phiên bản, số liệu báo cáo có thể thay đổi dù dữ liệu nguồn không đổi, khiến việc đối soát trở nên khó khăn.
+If mappings change between runs without recording versions, report numbers can shift even though source data stayed constant, making reconciliation difficult.
 
-### Streaming: quản lý cập nhật khi job đang hoạt động
+### Streaming: Managing Updates While a Job Runs
 
-Với luồng liên tục, có thể cần cập nhật bảng đối chiếu mà không dừng job:
+For continuous streams, you may need to update lookup tables without stopping the job:
 
-- Dùng **broadcast state** hoặc cache mapping cập nhật phiên bản theo cơ chế của framework để mọi worker nhìn thấy cùng một trạng thái logic theo quy tắc xác định.
-- Đảm bảo bản cập nhật được áp dụng đầy đủ, không để worker đọc bảng mapping đang cập nhật dở.
-- Quy định hành vi với sự kiện đến muộn: lookup theo `eventTime` và lịch sử mapping, hay theo mapping có hiệu lực tại `processingTime`? Phải nhất quán với yêu cầu nghiệp vụ.
-- Khi có checkpoint/recovery, ghi và khôi phục phiên bản mapping hoặc trạng thái mapping tương ứng với tiến độ đã xử lý. Tránh khôi phục dữ liệu cũ rồi áp mapping mới một cách âm thầm.
+- Use **broadcast state** or versioned mapping caches provided by the framework so all workers observe consistent logical state under deterministic rules.
+- Ensure updates apply atomically; never let workers read partially updated mapping tables.
+- Define late-event behavior: look up by `eventTime` against mapping history, or by mapping active at `processingTime`? Stay consistent with business requirements.
+- On checkpoint/recovery, persist and restore the mapping version or state matching processed progress. Avoid restoring old data and silently applying a newer mapping.
 
-Trong thực tế, **event-time lookup** cần giữ đủ lịch sử mapping theo khoảng hiệu lực; snapshot hiện tại không đủ cho mọi late event. Lượng state cần giới hạn theo chính sách lưu giữ, watermark và mức trễ được hỗ trợ.
+In practice, **event-time lookup** requires retaining sufficient mapping history across validity windows; the current snapshot alone cannot serve all late events. Bound retained state using retention policies, watermarks, and supported lateness bounds.
 
-## 9. Join dữ liệu sự kiện với bảng mapping
+## 9. Joining Event Data with Lookup Tables
 
-### 9.1. Join trong database hoặc hệ xử lý SQL
+### 9.1. Joins in a Database or SQL Engine
 
-Khi dữ liệu và mapping đã có các cột khóa tra cứu chuẩn hóa, một phép `LEFT JOIN` thường thích hợp để giữ lại dòng không tìm thấy:
+When both event data and mapping tables carry normalized lookup columns, a `LEFT JOIN` is typically appropriate to retain unmatched rows:
 
 ```sql
 SELECT
@@ -366,36 +366,36 @@ LEFT JOIN category_mapping AS m
    AND (m.valid_to IS NULL OR e.event_time < m.valid_to);
 ```
 
-Đây là **mẫu minh họa**: dữ liệu đầu vào đã được kiểm tra mã thiếu, và bảng mapping phải đảm bảo không có các khoảng hiệu lực chồng lấn. Nếu một event khớp **hai dòng mapping**, `LEFT JOIN` sẽ nhân đôi event và có thể nhân đôi doanh thu; việc kiểm tra khóa và khoảng thời gian trước join là bắt buộc. Các cú pháp timestamp, collation và index cần được điều chỉnh theo hệ quản trị cơ sở dữ liệu.
+This is an **illustrative pattern**: input data has already been checked for missing codes, and the mapping table must guarantee non-overlapping validity intervals. If one event matches **two mapping rows**, `LEFT JOIN` duplicates the event and can double revenue; checking key uniqueness and intervals before joining is mandatory. Adapt timestamp syntax, collations, and indexes to your database engine.
 
-Khi có thể, tạo cột `alias_norm` từ cùng hợp đồng chuẩn hóa ở cả hai bảng và đánh index khóa join; liên tục gọi hàm chuyển đổi trên cột trong điều kiện join có thể làm kế hoạch truy vấn kém hiệu quả. Kiểm soát `NULL`, các khác biệt collation và kiểu dữ liệu đặc biệt ở từng DB.
+When possible, precompute `alias_norm` under the same normalization contract on both tables and index the join keys; calling transformation functions on columns inside join predicates often degrades query plans. Account for `NULL`s, collation differences, and engine-specific data types.
 
-### 9.2. Join phía ứng dụng bằng Map
+### 9.2. Application-Side Joins with `Map`
 
-Với bảng đối chiếu nhỏ và có thể vừa bộ nhớ, Java `HashMap<LookupKey, Mapping>` tạo phép lookup trung bình gần `O(1)` cho mỗi bản ghi. Điều này phù hợp dữ liệu tuần tự, batch nhỏ hoặc map được phát tán tới các worker.
+For lookup tables small enough to fit in memory, a Java `HashMap<LookupKey, Mapping>` gives roughly `O(1)` average lookup time per record. This fits sequential processing, small batches, or tables broadcast to workers.
 
-Tuy nhiên, khi bảng mapping rất lớn, truyền toàn bộ tới từng worker có thể gây tốn RAM, thời gian khởi tạo hoặc network. Hãy cân nhắc join phân tán, keyed-state lookup, truy vấn reference store có cache và giới hạn số request. Không nên làm từng event gọi một truy vấn database từ xa nếu throughput lớn và độ trễ/connection pool có giới hạn.
+However, when the mapping table is very large, broadcasting it to every worker strains RAM, startup time, and network bandwidth. Consider distributed joins, keyed-state lookups, or cached reference-store lookups with request limits. Never issue one remote database query per event under high throughput with constrained latency and connection pools.
 
-### 9.3. Lưu ý về độ lệch khóa
+### 9.3. Watch Out for Key Skew
 
-Rất nhiều sự kiện có thể cùng mã nguồn `DT` hoặc cùng một mã không xác định. Nếu dùng `groupBy` hoặc shuffle theo khóa danh mục, một số partition có thể thành **hot partition**. Tách nhỏ khóa để tăng song song chỉ an toàn với phép xử lý có thể tổng hợp/gộp đúng. Với join mapping một-một, lựa chọn phát tán bảng nhỏ thường giúp tránh shuffle hàng triệu sự kiện theo khóa; với mapping lớn, vẫn cần đo phân bố và quyết định chiến lược cụ thể.
+Many events may share a source code like `DT` or a single unknown code. Running `groupBy` or shuffling by category key can create **hot partitions**. Salting/splitting keys to increase parallelism is safe only for aggregations that combine cleanly. For one-to-one mapping joins, broadcasting the small lookup table usually avoids shuffling millions of events by key; for large mappings, measure key distribution and pick a tailored strategy.
 
-## 10. Chất lượng mapping và cách kiểm chứng
+## 10. Mapping Quality and Verification
 
-Các phép kiểm tra nên chạy **trước** khi publish bảng mapping và **sau** khi chuẩn hóa sự kiện.
+Checks should run **before** publishing a mapping table and **after** normalizing events.
 
-### 10.1. Kiểm tra bảng đối chiếu
+### 10.1. Validating the Lookup Table
 
-| Kiểm tra | Điều kiện | Nếu vi phạm |
+| Check | Condition | On violation |
 |---|---|---|
-| Trường bắt buộc | Nguồn, alias, mã chuẩn không rỗng | Từ chối mapping |
-| Duy nhất khóa | Một `(source, alias_norm)` trong cùng hiệu lực chỉ có một kết quả | Báo xung đột, không chọn đại |
-| Khóa chuẩn hợp lệ | Mã chuẩn có trong danh mục chuẩn | Sửa mapping hoặc cập nhật danh mục |
-| Khoảng hiệu lực | Không chồng lấn đối với cùng khóa | Chỉnh mốc thời gian/phiên bản |
-| Va chạm chuẩn hóa | Các alias bị gộp đều có cùng ý nghĩa theo quy tắc | Xem lại hàm chuẩn hóa hoặc mở rộng khóa |
-| Phê duyệt phiên bản | Version đã được chốt, có ngày hiệu lực | Không publish snapshot chưa xác nhận |
+| Required fields | Source, alias, and canonical code are non-empty | Reject mapping |
+| Key uniqueness | One `(source, alias_norm)` per validity window has one target | Report conflict; do not pick arbitrarily |
+| Valid canonical key | Canonical code exists in canonical catalog | Fix mapping or update catalog |
+| Validity intervals | Non-overlapping intervals for the same key | Adjust timestamps/versions |
+| Normalization collisions | Merged aliases genuinely share meaning per rules | Review normalizer or widen key |
+| Version approval | Version finalized with effective date | Do not publish unapproved snapshot |
 
-Ví dụ SQL đơn giản để phát hiện khóa trùng trong một snapshot (đã chuẩn hóa sẵn alias):
+Simple SQL query to detect duplicate keys within one snapshot (with pre-normalized aliases):
 
 ```sql
 SELECT source_system, alias_norm, COUNT(*) AS row_count
@@ -404,11 +404,11 @@ GROUP BY source_system, alias_norm
 HAVING COUNT(*) > 1;
 ```
 
-Truy vấn này chỉ tìm trùng **trong một snapshot**; với mapping có lịch sử cần kiểm tra **chồng lấn khoảng hiệu lực**, không chỉ đếm số dòng cùng khóa.
+This query only detects duplicates **within a single snapshot**; for historical mappings, check for **overlapping validity intervals**, not merely duplicate key counts.
 
-### 10.2. Đối soát số lượng và số tiền
+### 10.2. Reconciling Record Counts and Monetary Amounts
 
-Với tập dữ liệu không lọc hoặc loại trùng trước khi phân loại:
+For datasets not filtered or deduplicated prior to classification:
 
 ```text
 totalInput = mapped + unmapped + invalid
@@ -417,74 +417,74 @@ totalAmountInput
   = totalAmountMapped + totalAmountUnmapped + totalAmountInvalid
 ```
 
-Nếu có phân loại `CONFLICT` ở cấp sự kiện, phải bổ sung trạng thái đó vào đẳng thức, tránh tính lặp trạng thái. Khi quy trình loại trùng hoặc lọc trước mapping, tính bất biến trên **tập bản ghi sau đúng những bước đó**. Dùng đơn vị số nguyên hoặc `BigDecimal` cho tiền và kiểm soát làm tròn.
+If an event-level `CONFLICT` state exists, include it in the equation without double-counting. When deduplication or filtering precedes mapping, compute invariants over **the record set resulting from those exact steps**. Use integer minor units or `BigDecimal` for money and control rounding.
 
-**Tỷ lệ bao phủ mapping** thường được tính như sau:
+**Mapping coverage** is commonly computed as:
 
 ```text
 mappingCoverage = mapped / eligibleInput * 100%
 ```
 
-Trong đó `eligibleInput` phải được định nghĩa rõ: ví dụ các bản ghi hợp lệ có mã cần ánh xạ. Không tự trộn bản ghi lỗi cấu trúc vào mẫu số mà không ghi chú; nên báo riêng `invalidRate` và `unmappedRate`.
+Here `eligibleInput` must be explicitly defined—for example, valid records carrying a mappable code. Never silently fold structurally invalid records into the denominator without noting it; report `invalidRate` and `unmappedRate` separately.
 
-Các metrics có ích:
+Useful metrics:
 
-- Số lượng và tỷ lệ `MAPPED`, `UNMAPPED`, `INVALID_KEY` theo từng nguồn, danh mục và thời gian.
-- Top alias chưa map, số tiền chưa map, sự thay đổi mapping coverage theo ngày/batch/window.
-- Số khóa trùng, số khoảng hiệu lực chồng lấn, mapping không còn được dùng.
-- `mappingVersion` đã xử lý và tỉ lệ các worker đang sử dụng version mong muốn.
-- Độ trễ lookup, cache hit/miss, số lần retry và backlog khi nguồn mapping bị chậm.
+- Counts and rates of `MAPPED`, `UNMAPPED`, and `INVALID_KEY` by source, category, and time.
+- Top unmapped aliases, unmapped monetary value, and mapping coverage trends by day/batch/window.
+- Duplicate key counts, overlapping interval counts, and unused mappings.
+- Active `mappingVersion` and the share of workers running the expected version.
+- Lookup latency, cache hit/miss ratios, retries, and backlog when mapping sources slow down.
 
-### 10.3. Bộ ca kiểm thử thiết yếu
+### 10.3. Essential Test Suite
 
-| Đầu vào | Kỳ vọng |
+| Input | Expected outcome |
 |---|---|
-| `" dt "`, `"DT"` ở POS | Cùng `PHONE` nếu chuẩn hóa trim/uppercase được phê duyệt |
-| `"01"` ở CRM và POS | Tra theo **nguồn**; không suy ra cùng mã chuẩn |
-| `null`, `""`, toàn khoảng trắng | `INVALID_KEY` |
-| `"XX"` chưa có mapping | `UNMAPPED`, bảo toàn mã thô |
-| Mapping `"a"` và `"A"` trỏ hai mã chuẩn khác nhau | Bị chặn vì trùng khóa sau chuẩn hóa |
-| Hai khoảng hiệu lực liên tiếp [A, B), [B, C) | Tại B chỉ khớp khoảng thứ hai |
-| Hai khoảng hiệu lực chồng lấn | Bị phát hiện trước join để tránh nhân đôi kết quả |
-| Mapping thay đổi sau một batch | Chạy lại với cùng snapshot vẫn cho kết quả cũ |
-| Sự kiện đến muộn thuộc phiên bản cũ | Phân loại đúng theo chính sách thời gian đã chọn |
+| `" dt "`, `"DT"` in POS | Same `PHONE` if trim/uppercase normalization is approved |
+| `"01"` in CRM and POS | Looked up by **source**; never assumed to share a canonical code |
+| `null`, `""`, whitespace-only | `INVALID_KEY` |
+| Unmapped `"XX"` | `UNMAPPED`, preserving raw code |
+| Mappings `"a"` and `"A"` pointing to different canonical codes | Blocked due to key collision after normalization |
+| Consecutive validity intervals `[A, B)`, `[B, C)` | At `B`, matches only the second interval |
+| Overlapping validity intervals | Caught prior to join to prevent output duplication |
+| Mapping changes after a batch | Re-running with the same snapshot reproduces the old result |
+| Late event belonging to an old version | Classified under the chosen temporal policy |
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-1. **Dùng trực tiếp giá trị thô để `groupBy` hoặc join:** cùng một danh mục bị chia thành nhiều nhóm.
-2. **Chỉ dùng `rawCode` làm khóa:** mã giống nhau nhưng ở nguồn hoặc trường khác nhau có thể mang nghĩa khác nhau.
-3. **Tự suy mã chuẩn bằng cách bỏ dấu/xóa ký tự:** có thể gộp nhầm các danh mục khác nghĩa.
-4. **Ghi đè khi `Map.put()` gặp khóa trùng:** chọn mapping theo thứ tự đọc mà không phát hiện mâu thuẫn.
-5. **Dùng `INNER JOIN` mà không theo dõi mã lạ:** bản ghi không match bị rơi khỏi tập kết quả, làm sai tổng.
-6. **Không chốt phiên bản mapping:** chạy lại cùng batch có thể sinh báo cáo khác.
-7. **Dùng mapping hiện tại cho mọi sự kiện lịch sử:** bỏ qua ngày hiệu lực và chính sách event time.
-8. **Gán tất cả mã lạ vào `OTHER`:** che lỗi chất lượng và tạo nhóm nóng không có ý nghĩa nghiệp vụ.
-9. **Chỉ đếm số dòng hợp lệ mà không đối soát số tiền hoặc số bản ghi gốc:** lỗi join nhân đôi có thể bị bỏ qua.
-10. **Cập nhật cache mapping trực tiếp khi nhiều worker đang đọc:** xuất hiện kết quả không nhất quán trong cùng batch/window.
+1. **Grouping or joining directly on raw values:** splits a single category across multiple groups.
+2. **Keying solely on `rawCode`:** identical codes across sources or fields can mean different things.
+3. **Guessing canonical codes by stripping diacritics/punctuation:** risks merging semantically distinct categories.
+4. **Overwriting on duplicate keys with `Map.put()`:** picks mappings by read order while hiding conflicts.
+5. **Using `INNER JOIN` without tracking unmatched codes:** drops unmatched records silently, distorting totals.
+6. **Failing to pin mapping versions:** re-running the same batch can alter reports.
+7. **Applying current mappings to all historical events:** ignores effective dates and event-time rules.
+8. **Dumping all unknown codes into `OTHER`:** hides data quality errors and creates meaningless hot groups.
+9. **Counting only valid rows without reconciling amounts or input counts:** duplicate-inducing join bugs go unnoticed.
+10. **Mutating shared mapping caches while workers read:** yields inconsistent results within the same batch/window.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Bài 1 — Thiết kế bảng mapping.** Nguồn POS có `"dt"` và `"điện thoại"`; CRM có `"01"`, trong khi nguồn ERP cũng có `"01"` nhưng chỉ "Dịch vụ". Hãy thiết kế các trường khóa đủ để ánh xạ đúng và giải thích vì sao chỉ dùng alias sẽ sai.
+**Exercise 1 — Designing a mapping table.** POS has `"dt"` and `"điện thoại"`; CRM has `"01"`, while ERP also has `"01"` meaning "Services." Design sufficient key fields for accurate lookup and explain why keying on alias alone fails.
 
-**Bài 2 — Kiểm tra xung đột.** Hai dòng mapping cùng nguồn POS có alias `"dt"` và `" DT "`, một dòng trỏ `PHONE`, dòng kia trỏ `TABLET`. Hãy mô tả điều gì xảy ra trong `buildIndex()` của ví dụ Java và cách nhóm dữ liệu cần xử lý trước khi publish.
+**Exercise 2 — Conflict detection.** Two POS mapping rows have aliases `"dt"` and `" DT "`, one targeting `PHONE` and the other targeting `TABLET`. Describe what happens in `buildIndex()` of the Java example and how the data team should resolve it before publishing.
 
-**Bài 3 — SQL join.** Có 100.000 sự kiện và 1% không được ánh xạ. Hãy giải thích sự khác nhau giữa `INNER JOIN` và `LEFT JOIN` khi tổng hợp doanh thu. Đề xuất metrics để xác định số và giá trị tiền bị ảnh hưởng.
+**Exercise 3 — SQL joins.** Out of 100,000 events, 1% are unmapped. Explain the difference between `INNER JOIN` and `LEFT JOIN` when aggregating revenue. Propose metrics to quantify affected row counts and monetary values.
 
-**Bài 4 — Lịch sử.** Mapping của `ACC` thay đổi từ ngày 2026-01-01. Một sự kiện phát sinh ngày 2025-12-31 nhưng được xử lý ngày 2026-01-02 nên dùng mapping nào nếu báo cáo theo danh mục tại ngày giao dịch? Hãy nêu điều kiện join và cách lưu phiên bản.
+**Exercise 4 — Historical mappings.** The mapping for `ACC` changes starting 2026-01-01. Which mapping should an event occurring on 2025-12-31 but processed on 2026-01-02 use if reports reflect the category at transaction date? State the join condition and versioning approach.
 
-**Bài 5 — Streaming.** Hệ thống nhận 10.000 sự kiện/giây và bảng mapping thay đổi vài lần trong ngày. Hãy cân nhắc snapshot/broadcast state, quản lý sự kiện đến muộn, khả năng khôi phục từ checkpoint và cách tránh cập nhật nửa chừng.
+**Exercise 5 — Streaming.** A system handles 10,000 events/second and the lookup table updates several times per day. Discuss snapshot/broadcast state, late-event handling, checkpoint recovery, and avoiding partial updates.
 
-**Bài 6 — Kiểm chứng.** Một batch có 1.000 dòng, trong đó 930 mapped, 50 unmapped và 20 invalid; tổng tiền đầu vào 4.000.000 cent. Viết các bất biến kiểm chứng số dòng và tổng tiền theo ba trạng thái. Giải thích tại sao phải theo dõi **số tiền unmapped**, không chỉ số dòng unmapped.
+**Exercise 6 — Verification.** A batch has 1,000 rows: 930 mapped, 50 unmapped, and 20 invalid, with total input amount 4,000,000 cents. Write the reconciliation invariants for row counts and total cents across all three statuses. Explain why tracking **unmapped monetary value** matters in addition to unmapped row count.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Chuẩn hóa mã danh mục theo bảng đối chiếu là một phép **chuyển đổi ngữ nghĩa có hợp đồng rõ ràng**, không đơn thuần là sửa kiểu chữ. Một pipeline DATA_PROCESSING đáng tin cậy cần:
+Normalizing category codes via lookup tables is an **explicit semantic transformation**, not simple string reformatting. A reliable DATA_PROCESSING pipeline must:
 
-1. Chuẩn hóa alias nhất quán ở hai phía trước khi lookup.
-2. Xác định khóa tra cứu đầy đủ và kiểm tra mapping duy nhất.
-3. Giữ giá trị nguồn, mã chuẩn, trạng thái và phiên bản để truy vết.
-4. Có chính sách minh bạch cho mã không hợp lệ, chưa map hoặc mâu thuẫn.
-5. Cố định mapping theo lô hoặc quản lý lịch sử/phiên bản khi xử lý streaming.
-6. Đối soát bản ghi, giá trị tổng hợp và chỉ số vận hành sau khi chuẩn hóa.
+1. Normalize aliases identically on both sides prior to lookup.
+2. Define full lookup keys and enforce unique mappings.
+3. Retain source values, canonical codes, statuses, and versions for traceability.
+4. Establish transparent policies for invalid, unmapped, or conflicting codes.
+5. Pin mappings per batch or manage history/versions in streaming.
+6. Reconcile record counts, aggregated amounts, and operational metrics post-normalization.
 
-Khi những điều kiện này được đáp ứng, `groupBy`, `join` và các phép tổng hợp ở những bước sau có thể dùng mã chuẩn nhất quán, tránh mất bản ghi, gộp nhầm danh mục hoặc thay đổi kết quả không thể giải thích.
+When these conditions hold, downstream `groupBy`, `join`, and aggregations operate on consistent canonical codes—preventing lost records, unintended category merges, and unexplainable result drift.

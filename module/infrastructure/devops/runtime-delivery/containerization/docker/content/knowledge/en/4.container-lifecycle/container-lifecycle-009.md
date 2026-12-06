@@ -1,26 +1,26 @@
-# Phân biệt chạy lại container cũ với tạo container từ image mới
+# Distinguishing Restarting an Old Container from Creating a Container from a New Image
 
-Một hiểu lầm phổ biến khi bắt đầu sử dụng Docker là: “Tôi đã build hoặc pull image mới rồi, chỉ cần `docker restart` container đang chạy là ứng dụng sẽ tự cập nhật.” Thực tế, **container đã được tạo từ một image cụ thể tại thời điểm tạo**. Khởi động lại container đó chỉ chạy lại các tiến trình trong **chính container cũ**, còn muốn chạy mã và cấu hình từ **image mới** thì thông thường phải **tạo container mới**.
+A common misconception when starting with Docker is: "I already built or pulled a new image, so I just need to run `docker restart` on the running container and the app will update itself." In reality, **a container is created from a specific image at creation time**. Restarting that container only restarts the processes inside **that same old container**; to run code and configuration from the **new image**, you normally have to **create a new container**.
 
-Bài học thuộc chương **Vòng đời container** của module Docker trong hệ thống triển khai và vận hành ứng dụng. Nó giúp bạn hiểu mối liên hệ giữa Docker Engine, image, container, lớp ghi, network, volume, lệnh CLI và Docker Compose; từ đó chọn đúng cách khởi động lại, cập nhật, rollback hoặc khắc phục sự cố mà vẫn kiểm soát dữ liệu, tài nguyên và rủi ro bảo mật.
+This lesson belongs to the **Container Lifecycle** chapter of the Docker module within application deployment and operations. It clarifies the relationships among Docker Engine, images, containers, writable layers, networks, volumes, CLI commands, and Docker Compose—helping you pick the right approach to restarting, updating, rolling back, or troubleshooting while keeping data, resources, and security risks under control.
 
-## 1. Phân biệt ba đối tượng: image, container và tiến trình
+## 1. Distinguishing Three Objects: Image, Container, and Process
 
-**Image** là bản mẫu bất biến về nội dung đối với một image ID: gồm các lớp filesystem và metadata như cấu hình khởi động, biến môi trường mặc định, user, working directory, v.v. **Tag** như `demo:latest` chỉ là tên tham chiếu có thể được gán lại cho một image khác sau khi build, pull hoặc retag.
+An **image** is an immutable template by content for a given image ID: it comprises filesystem layers and metadata such as startup command, default environment variables, user, working directory, and so forth. A **tag** such as `demo:latest` is merely a reference name that can be reassigned to a different image after a build, pull, or retag.
 
-**Container** là đối tượng Docker được tạo từ một image ID, cùng với cấu hình lúc tạo: lệnh khởi động, biến môi trường, ánh xạ cổng, mount, network, giới hạn tài nguyên ban đầu và **lớp filesystem có thể ghi**. Docker Engine lưu metadata của đối tượng ấy; container có thể chạy, dừng và chạy lại mà vẫn giữ danh tính.
+A **container** is a Docker object instantiated from an image ID, together with creation-time settings: startup command, environment variables, port mappings, mounts, networks, initial resource limits, and a **writable filesystem layer**. Docker Engine stores that object's metadata; the container can start, stop, and restart while retaining its identity.
 
-**Tiến trình** là ứng dụng thực sự chạy bên trong container. Mỗi lần container được khởi động, tiến trình chính có thể nhận PID mới và thực thi lại lệnh khởi động; điều đó **không làm thay đổi image ID đã dùng để tạo container**.
+A **process** is the actual application running inside the container. Each time the container starts, the main process may receive a new PID and re-execute the startup command; this **does not change the image ID used to create the container**.
 
-| Đối tượng | Định danh quan trọng | Thay đổi khi nào? |
+| Object | Key identifier | When does it change? |
 |---|---|---|
-| Image | **Image ID** dạng `sha256:...` | Khi nội dung image mới được build/tải về có ID khác |
-| Tên image | **Repository:tag**, ví dụ `web:dev` | Có thể trỏ sang image ID khác sau mỗi lần build/pull |
-| Container | **Container ID**, tên tùy chọn như `web-old` | Container ID giữ nguyên khi start/restart; thay khi xóa và tạo container mới |
-| Tiến trình trong container | PID và trạng thái chạy | Tiến trình có thể được khởi tạo lại khi start/restart |
-| Named volume | Tên/ID volume và dữ liệu được quản lý riêng | Thường tồn tại qua xóa/tạo lại container, trừ khi bị xóa rõ ràng |
+| Image | **Image ID** like `sha256:...` | When newly built/pulled image content produces a different ID |
+| Image name | **Repository:tag**, e.g., `web:dev` | Can point to a different image ID after each build/pull |
+| Container | **Container ID**, optional name like `web-old` | Container ID stays fixed across start/restart; changes when deleted and recreated |
+| Process inside container | PID and running state | Process can be recreated on start/restart |
+| Named volume | Volume name/ID and independently managed data | Usually persists across container deletion/recreation unless explicitly deleted |
 
-Có thể hình dung hai nhánh từ một container đang tồn tại:
+We can visualize the two branches starting from an existing container:
 
 ~~~mermaid
 flowchart TD
@@ -28,59 +28,59 @@ flowchart TD
   C1 -->|"docker stop"| STOP["C1: stopped"]
   STOP -->|"docker start"| C1
   C1 -->|"docker restart"| C1
-  B["Build/pull image mới"] --> I2["Image ID B<br/>tag app:dev → B"]
+  B["Build/pull new image"] --> I2["Image ID B<br/>tag app:dev → B"]
   I2 -->|"docker run/create"| C2["Container C2<br/>Image=B; writable layer C2"]
-  I1 -.->|"C1 vẫn gắn Image=A"| C1
-  V["Named volume lưu dữ liệu"] --- C1
+  I1 -.->|"C1 remains bound to Image=A"| C1
+  V["Named volume storing data"] --- C1
   V --- C2
 ~~~
 
-Trong sơ đồ, tag `app:dev` đổi đích từ image A sang image B, nhưng **container C1 vẫn gắn image A**. C2 là container mới lấy image B. Có thể gắn lại cùng named volume cho C2 khi chủ động thực hiện migration/cập nhật; không nên để hai phiên bản ghi đồng thời vào dữ liệu nếu ứng dụng không hỗ trợ.
+In the diagram, the `app:dev` tag switches its target from image A to image B, yet **container C1 stays bound to image A**. C2 is a new container created from image B. You can attach the same named volume to C2 during an intentional migration/update; avoid letting two versions write concurrently to the same data unless the application supports it.
 
-## 2. Cùng chữ “chạy”, nhưng các lệnh khác nhau hoàn toàn
+## 2. Same Word "Run," Completely Different Commands
 
-| Lệnh | Dùng container nào? | Có lấy lại image mới không? | Lớp ghi và cấu hình container |
+| Command | Which container does it use? | Does it pick up a new image? | Writable layer and container config |
 |---|---|---|---|
-| `docker start <name>` | Container **đã tồn tại**, đang dừng | **Không** | Giữ nguyên |
-| `docker restart <name>` | Container **đã tồn tại**; Docker dừng rồi khởi động lại | **Không** | Giữ nguyên |
-| `docker stop <name>` | Container đã tồn tại | Không | Giữ container để có thể start lại |
-| `docker create --name <name> image:tag` | **Tạo container mới** nhưng chưa khởi động | Chọn image ID mà tham chiếu trỏ tới lúc tạo; tự pull nếu cần | Tạo lớp ghi và cấu hình mới |
-| `docker run --name <name> image:tag` | **Tạo container mới rồi khởi động** | Chọn image ID tại thời điểm tạo, có thể pull theo chính sách | Tạo lớp ghi và cấu hình mới |
-| `docker rm <name>` | Xóa container đã dừng | Không | Lớp ghi của container bị xóa; named volume thường được giữ lại |
-| `docker build -t image:tag .` | Không tạo/chạy container ứng dụng | **Build image mới**, có thể gán lại tag | Không cập nhật container đã có |
-| `docker pull image:tag` | Không tạo/chạy container | Cập nhật image cục bộ cho tag từ registry nếu có bản khác | Không cập nhật container đã có |
+| `docker start <name>` | **Existing** stopped container | **No** | Preserved |
+| `docker restart <name>` | **Existing** container; Docker stops then starts it | **No** | Preserved |
+| `docker stop <name>` | Existing container | No | Keeps container so it can be started again |
+| `docker create --name <name> image:tag` | **Creates a new container** without starting it | Picks the image ID the reference points to at creation; pulls if needed | Creates fresh writable layer and config |
+| `docker run --name <name> image:tag` | **Creates a new container and starts it** | Picks the image ID at creation time; may pull per policy | Creates fresh writable layer and config |
+| `docker rm <name>` | Removes a stopped container | No | Container writable layer is deleted; named volumes usually persist |
+| `docker build -t image:tag .` | Does not create/run an app container | **Builds a new image**, potentially reassigning the tag | Does not update existing containers |
+| `docker pull image:tag` | Does not create/run an app container | Updates local image for tag from registry if a newer version exists | Does not update existing containers |
 
-Các lệnh viết `<name>` là ký hiệu chỗ cần thay bằng tên hoặc ID container thật.
+`<name>` in these commands is a placeholder for an actual container name or ID.
 
-### 2.1. `start` không giống `run`
+### 2.1. `start` is not `run`
 
-`docker start web` tìm một container có tên `web` **đã được tạo trước đó** rồi chạy nó. Nếu container đã bị xóa, lệnh báo không tìm thấy đối tượng.
+`docker start web` looks up a **previously created** container named `web` and runs it. If the container has been removed, the command reports that the object was not found.
 
-`docker run --name web nginx:alpine` luôn **tạo một container mới**. Nếu vẫn còn container cũ cũng mang tên `web`, Docker báo **name conflict**, kể cả container đó đang dừng. Bạn phải dùng tên mới hoặc chủ động xóa/đổi tên container cũ sau khi đã xét nhu cầu giữ dữ liệu.
+`docker run --name web nginx:alpine` always **creates a new container**. If an old container also named `web` still exists, Docker reports a **name conflict**, even if that old container is stopped. You must pick a new name or intentionally remove/rename the old container after reviewing data retention needs.
 
-`docker run` không phải “lệnh khởi động lại” và không tự động thay thế container cùng tên.
+`docker run` is not a "restart command" and does not automatically replace a container sharing the same name.
 
-### 2.2. `restart` không giống “deploy lại”
+### 2.2. `restart` is not "redeploy"
 
-`docker restart web` dừng tiến trình cũ và thực thi lại lệnh khởi động đã lưu trong container. Container ID, image ID, các mount và cấu hình tạo ban đầu **giữ nguyên**. Lớp ghi của container cũng còn nguyên qua một lần stop/start/restart bình thường.
+`docker restart web` stops the old process and re-executes the startup command stored in the container. Container ID, image ID, mounts, and initial creation settings **stay unchanged**. The container's writable layer also survives a normal stop/start/restart.
 
-Một số thiết lập tài nguyên hoặc restart policy có thể điều chỉnh riêng bằng `docker update`, nhưng thay đổi image, Dockerfile, các biến môi trường hay ánh xạ cổng đã dùng để tạo container **không được áp dụng chỉ bằng restart**. Với cập nhật ứng dụng, cách thông dụng là tạo container thay thế theo cấu hình mới.
+Certain resource limits or restart policies can be adjusted separately with `docker update`, whereas changing the image, Dockerfile, environment variables, or port mappings specified at container creation **is not applied merely by restarting**. For application updates, the standard approach is creating a replacement container with the updated configuration.
 
-### 2.3. Build và pull khác chạy ứng dụng
+### 2.3. Build and pull differ from running an application
 
-- `docker build` chuyển mã nguồn + Dockerfile + build context thành image; BuildKit có thể dùng cache để tăng tốc. Hoàn tất build **không có nghĩa ứng dụng đang chạy đã đổi phiên bản**.
-- `docker pull` tải image từ registry. Nếu tag `app:stable` được nhà phát hành cập nhật, pull có thể khiến tham chiếu cục bộ trỏ tới image ID khác; container cũ vẫn giữ image ID ban đầu.
-- `docker run` chọn image ID theo tham chiếu tại **thời điểm tạo container mới**. Với image từ registry, nếu muốn yêu cầu kiểm tra/tải bản mới ngay khi tạo, có thể dùng `docker run --pull=always ...`. Khi cần tái lập bản triển khai, ưu tiên tag phiên bản rõ ràng hoặc tham chiếu bằng digest đã xác minh.
+- `docker build` turns source code + Dockerfile + build context into an image; BuildKit may use cache to speed it up. Completing a build **does not mean the running application has changed versions**.
+- `docker pull` fetches an image from a registry. If the publisher updated `app:stable`, pulling can update the local reference to a different image ID; old containers retain their original image ID.
+- `docker run` resolves the image ID from the reference at **new container creation time**. For registry images, to force checking/pulling the newest version at creation, you can pass `docker run --pull=always ...`. For reproducible deployments, prefer explicit version tags or verified digest references.
 
-## 3. Thí nghiệm tái lập: build v1, rebuild v2, rồi so sánh
+## 3. Reproducible Experiment: Build v1, Rebuild v2, and Compare
 
-Mục tiêu là tự quan sát năm điều: **container ID không đổi qua restart; image ID của container cũ không đổi; tag có thể trỏ sang image khác; tạo container mới nhận image mới; dữ liệu ghi trực tiếp trong lớp ghi container không tự đi sang container mới**.
+The goal is to observe five facts firsthand: **container ID does not change across restart; the old container's image ID does not change; a tag can be repointed to a different image; creating a new container picks up the new image; data written directly to a container's writable layer does not automatically carry over to a new container**.
 
-Điều kiện: Docker Engine đang chạy ở chế độ **Linux containers**, có Docker CLI và quyền build image. Có thể thực hiện trong terminal Linux/macOS hoặc PowerShell, vì các lệnh Docker bên dưới không phụ thuộc shell; riêng thao tác tạo/sửa Dockerfile hãy dùng editor của bạn.
+Prerequisites: Docker Engine running in **Linux containers** mode, Docker CLI, and permission to build images. Commands work in Linux/macOS terminals or PowerShell, as Docker commands below are shell-agnostic; use your preferred editor to create/modify the Dockerfile.
 
-### 3.1. Tạo image v1
+### 3.1. Create image v1
 
-Tạo một thư mục thực hành trống, ví dụ `container-lifecycle-lab`, rồi tạo file `Dockerfile` có nội dung:
+Create an empty practice directory, e.g., `container-lifecycle-lab`, and create a `Dockerfile` with:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -88,9 +88,9 @@ LABEL org.example.lesson-version="v1"
 CMD ["sh", "-c", "echo app-version=v1; exec sleep 3600"]
 ~~~
 
-`echo` ghi phiên bản ra stdout để xem bằng Docker logs; `exec sleep 3600` giữ container đang chạy đủ lâu để quan sát. Đây chỉ là ứng dụng giả lập, dùng để làm rõ vòng đời, không phải cấu hình cho ứng dụng sản xuất.
+`echo` prints the version to stdout for viewing via Docker logs; `exec sleep 3600` keeps the container running long enough to observe. This is purely a mock app to clarify lifecycle behavior, not a production pattern.
 
-Đứng trong thư mục chứa Dockerfile:
+From the directory containing the Dockerfile:
 
 ~~~bash
 docker build -t lifecycle-demo:lab .
@@ -100,31 +100,31 @@ docker logs lifecycle-old
 docker ps --filter name=lifecycle-old
 ~~~
 
-Kết quả log ban đầu:
+Initial log output:
 
 ~~~text
 app-version=v1
 ~~~
 
-Ghi nhận hai định danh sau (không cần biết giá trị cụ thể):
+Note down both identifiers (exact values do not matter):
 
 ~~~bash
 docker inspect lifecycle-old --format 'container={{.Id}} image={{.Image}}'
 docker image inspect lifecycle-demo:lab --format 'image={{.Id}}'
 ~~~
 
-**Điểm kiểm chứng:** trường `.Image` từ `docker inspect` của container và `.Id` từ image hiện tại cùng chỉ đến **image v1**. Trường `.Id` của container là một ID khác, định danh chính container.
+**Verification point:** `.Image` from `docker inspect` on the container and `.Id` from the current image both point to **image v1**. The container's `.Id` is a distinct ID identifying the container itself.
 
-### 3.2. Ghi dữ liệu vào lớp ghi của container cũ
+### 3.2. Write data into the old container's writable layer
 
-Tạo một file ngay trong container:
+Create a file directly inside the container:
 
 ~~~bash
-docker exec lifecycle-old sh -c 'echo "ghi-trong-container-cu" > /tmp/lesson-state.txt'
+docker exec lifecycle-old sh -c 'echo "written-in-old-container" > /tmp/lesson-state.txt'
 docker exec lifecycle-old cat /tmp/lesson-state.txt
 ~~~
 
-Đây là dữ liệu ghi vào filesystem container, **không gắn volume**. Quan sát nó qua stop/start:
+This data is written to the container filesystem, **with no volume attached**. Observe it across stop/start:
 
 ~~~bash
 docker stop lifecycle-old
@@ -134,20 +134,20 @@ docker exec lifecycle-old cat /tmp/lesson-state.txt
 docker inspect lifecycle-old --format 'container={{.Id}} image={{.Image}}'
 ~~~
 
-File vẫn có nội dung, container ID và image ID vẫn giữ nguyên. PID tiến trình được chạy lại, nhưng Docker không tạo một container mới.
+The file still holds its contents, and the container ID and image ID remain unchanged. A new process PID runs, yet Docker did not create a new container.
 
-Có thể thực hiện thêm:
+You can also run:
 
 ~~~bash
 docker restart lifecycle-old
 docker logs --tail 10 lifecycle-old
 ~~~
 
-Bạn có thể thấy nhiều dòng `app-version=v1` vì Docker giữ các log trước đó và ghi thêm log khi tiến trình khởi động lại. Hãy xem thời điểm log và trạng thái container khi đọc log, không suy luận rằng nhìn thấy nhiều dòng nghĩa là có nhiều container mới.
+You may see multiple `app-version=v1` lines because Docker retains prior logs and appends new output when the process restarts. Check log timestamps and container state when reading logs rather than assuming multiple lines mean multiple new containers were created.
 
-### 3.3. Rebuild từ cùng tag nhưng với nội dung v2
+### 3.3. Rebuild with the same tag but v2 content
 
-Sửa **duy nhất file Dockerfile** thành:
+Edit **only the Dockerfile** to:
 
 ~~~dockerfile
 FROM alpine:3.21
@@ -155,7 +155,7 @@ LABEL org.example.lesson-version="v2"
 CMD ["sh", "-c", "echo app-version=v2; exec sleep 3600"]
 ~~~
 
-Build lại **cùng tên tag**:
+Rebuild with the **exact same tag name**:
 
 ~~~bash
 docker build -t lifecycle-demo:lab .
@@ -164,13 +164,13 @@ docker inspect lifecycle-old --format 'old-container-image={{.Image}}'
 docker image ls
 ~~~
 
-Hai giá trị `current-image` và `old-container-image` bây giờ **khác nhau**:
+`current-image` and `old-container-image` are now **different**:
 
-- Tag `lifecycle-demo:lab` đã được cập nhật để trỏ tới image **v2**.
-- Container `lifecycle-old` vẫn tham chiếu image **v1** mà nó được tạo từ trước.
-- Image cũ có thể xuất hiện dưới dạng **untagged/dangling** (ví dụ `<none>`) sau khi tag được chuyển, nhưng vẫn còn được container cũ tham chiếu. Không dựa vào tên tag hiện tại để suy luận phiên bản của container đang chạy.
+- Tag `lifecycle-demo:lab` has been updated to point to image **v2**.
+- Container `lifecycle-old` still references image **v1** from which it was originally created.
+- The old image may appear as **untagged/dangling** (e.g., `<none>`) after the tag moved, yet it remains referenced by the old container. Never rely on the current tag name to deduce the version of a running container.
 
-Thử khởi động lại container cũ:
+Try restarting the old container:
 
 ~~~bash
 docker restart lifecycle-old
@@ -178,13 +178,13 @@ docker logs --tail 3 lifecycle-old
 docker inspect lifecycle-old --format 'old-container-image={{.Image}}'
 ~~~
 
-**Kết quả đúng:** log khởi động vẫn ghi `app-version=v1`, image ID của `lifecycle-old` không đổi và file `/tmp/lesson-state.txt` vẫn còn. Tất cả xảy ra dù image `lifecycle-demo:lab` hiện đã là v2.
+**Expected result:** startup logs still print `app-version=v1`, `lifecycle-old`'s image ID has not changed, and `/tmp/lesson-state.txt` still exists. All of this happens even though `lifecycle-demo:lab` is now v2.
 
-Đây là minh chứng cốt lõi: **rebuild image không cập nhật container đã tạo; restart không làm container “chuyển” sang image khác**.
+This is the core demonstration: **rebuilding an image does not update an existing container; restarting does not "switch" a container to another image**.
 
-### 3.4. Tạo container mới từ image v2
+### 3.4. Create a new container from image v2
 
-Bây giờ chạy:
+Now run:
 
 ~~~bash
 docker run -d --name lifecycle-new lifecycle-demo:lab
@@ -193,75 +193,75 @@ docker inspect lifecycle-new --format 'container={{.Id}} image={{.Image}}'
 docker image inspect lifecycle-demo:lab --format 'image={{.Id}}'
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 app-version=v2
 ~~~
 
-Image ID của `lifecycle-new` trùng ID mà tag `lifecycle-demo:lab` đang chỉ tới. Container ID của `lifecycle-new` khác `lifecycle-old`, vì đây là đối tượng mới.
+`lifecycle-new`'s image ID matches the ID currently pointed to by `lifecycle-demo:lab`. `lifecycle-new`'s container ID differs from `lifecycle-old` because it is a brand-new object.
 
-Kiểm chứng dữ liệu lớp ghi **không tự chuyển**:
+Verify that writable-layer data **did not carry over automatically**:
 
 ~~~bash
-docker exec lifecycle-new sh -c 'if [ -f /tmp/lesson-state.txt ]; then cat /tmp/lesson-state.txt; else echo "khong-co-file-cu"; fi'
+docker exec lifecycle-new sh -c 'if [ -f /tmp/lesson-state.txt ]; then cat /tmp/lesson-state.txt; else echo "no-old-file"; fi'
 docker exec lifecycle-old cat /tmp/lesson-state.txt
 ~~~
 
-`lifecycle-new` in `khong-co-file-cu`, còn `lifecycle-old` vẫn đọc được file cũ.
+`lifecycle-new` prints `no-old-file`, while `lifecycle-old` can still read the old file.
 
-### 3.5. Đặt cạnh nhau để phân biệt rõ
+### 3.5. Side-by-side comparison
 
-| Thuộc tính | `lifecycle-old` sau `restart` | `lifecycle-new` sau `run` |
+| Attribute | `lifecycle-old` after `restart` | `lifecycle-new` after `run` |
 |---|---|---|
-| Container ID | Giữ ID ban đầu | ID mới |
-| Image ID thực tế | v1 | v2 |
-| Dòng log khi khởi động | `app-version=v1` | `app-version=v2` |
-| File `/tmp/lesson-state.txt` | Còn từ trước khi restart | Không có |
-| Cấu hình tạo container | Giữ như khi tạo `lifecycle-old` | Nhận cấu hình của `docker run` mới |
-| Tác động từ thay đổi tag `lifecycle-demo:lab` | Không đổi image của container cũ | Container mới được tạo theo tag hiện tại |
+| Container ID | Keeps original ID | New ID |
+| Actual Image ID | v1 | v2 |
+| Startup log line | `app-version=v1` | `app-version=v2` |
+| File `/tmp/lesson-state.txt` | Remains from before restart | Absent |
+| Container creation config | Preserved from `lifecycle-old` creation | Receives config from the new `docker run` |
+| Effect of changing `lifecycle-demo:lab` tag | Does not alter old container's image | New container is created from the current tag |
 
-Dọn đúng các container thực hành:
+Clean up only the practice containers:
 
 ~~~bash
 docker rm -f lifecycle-old lifecycle-new
 docker image rm lifecycle-demo:lab
 ~~~
 
-Lệnh xóa tag/image cuối có thể còn image v1 không gắn tag trong cache vì image từng được sử dụng; việc dọn image cũ nên xác minh bằng image ID trước khi xóa. **Không chạy `docker system prune --volumes` chỉ để dọn thử nghiệm**, vì có thể xóa dữ liệu của những dự án khác.
+Removing the final tag/image may leave the untagged v1 image in cache since it was previously in use; verify old image IDs before deleting them. **Do not run `docker system prune --volumes` just to clean up an experiment**, as it can delete data from other projects.
 
-## 4. Khi nào nên start lại, khi nào phải tạo container mới?
+## 4. When to Restart vs. When to Create a New Container
 
-Chọn lệnh theo **điều gì đã thay đổi** và **cần giữ đối tượng nào**.
+Choose the command based on **what changed** and **which object must be preserved**.
 
-| Tình huống | Hành động phù hợp | Lý do |
+| Scenario | Appropriate action | Reason |
 |---|---|---|
-| Container đã stop; muốn chạy tiếp **cùng phiên bản và cấu hình** | `docker start <name>` | Sử dụng lại container hiện có |
-| Tiến trình bị treo; muốn dừng rồi khởi động lại **cùng phiên bản** | `docker restart <name>`, kết hợp kiểm tra log/nguyên nhân | Tạo lại tiến trình bên trong container cũ |
-| Dockerfile hoặc mã ứng dụng đã sửa và **image đã build mới** | Tạo container **mới** từ image mới | Container cũ vẫn dùng image ID ban đầu |
-| Image từ registry đã có bản mới | `docker pull` rồi tạo/tái tạo container theo bản được chọn | Pull không thay image cho container đang chạy |
-| Thay `-p`, `-e`, lệnh khởi động, mount cơ bản của container | Tạo container mới theo cấu hình cập nhật | Restart sử dụng cấu hình tạo trước đó |
-| Chỉ muốn xem log hoặc chạy lệnh kiểm tra | `docker logs`, `docker exec` | Không cần tái tạo hoặc khởi động lại |
-| Cần sửa dữ liệu bền vững | Xem mount/volume, backup và migration | Khởi động lại hay tạo mới không thay thế quản lý dữ liệu |
+| Container is stopped; want to resume the **same version and config** | `docker start <name>` | Reuses existing container |
+| Process hung; want to stop and restart the **same version** | `docker restart <name>`, paired with log/root-cause inspection | Re-creates the process inside the old container |
+| Dockerfile or app code changed and a **new image was built** | Create a **new** container from the new image | Old container stays bound to its original image ID |
+| Registry image has a newer release | `docker pull` then create/recreate container from the selected image | Pulling does not swap the image of running containers |
+| Changing `-p`, `-e`, startup command, or container mounts | Create a new container with updated settings | Restart reuses creation-time configuration |
+| Only want to read logs or run a diagnostic check | `docker logs`, `docker exec` | No need to recreate or restart |
+| Need to update persistent data | Inspect mounts/volumes, backups, and migrations | Restarting or recreating does not replace data management |
 
-**Ngoại lệ cần hiểu:** nếu bạn dùng bind mount để gắn trực tiếp mã nguồn từ host, hoặc tiến trình tự tải lại cấu hình/mã từ bên ngoài, có thể quan sát thay đổi mà không build image. Đây là thay đổi qua **dữ liệu/tiến trình ở thời điểm chạy**, không làm cho Docker tự thay image ID của container. Với triển khai tái lập và kiểm soát chuỗi cung ứng, nên quản lý phiên bản artifact/image và tái tạo container khi phát hành.
+**Important exception:** if you use a bind mount to attach host source code directly, or the process hot-reloads external config/code, you may see changes without rebuilding the image. Those are runtime **data/process** changes and do not cause Docker to change the container's image ID. For reproducible deployments and supply-chain control, version artifacts/images and recreate containers on release.
 
-## 5. Tác động đến dữ liệu: lớp ghi, bind mount và named volume
+## 5. Data Impact: Writable Layer, Bind Mounts, and Named Volumes
 
-Lớp filesystem có thể ghi của container tồn tại gắn với **container ID**. Dừng và khởi động lại không xóa lớp đó; **xóa container sẽ xóa lớp ghi**, trừ dữ liệu nằm ở mount được quản lý riêng.
+A container's writable filesystem layer lives tied to its **container ID**. Stopping and restarting does not delete that layer; **removing the container deletes the writable layer**, except for data stored in separately managed mounts.
 
-| Nơi đặt dữ liệu | Stop/start/restart cùng container | Xóa container rồi tạo mới | Nên dùng cho |
+| Data location | Stop/start/restart same container | Delete container and create a new one | Best used for |
 |---|---|---|---|
-| Lớp ghi của container (ví dụ `/tmp/state.txt` không mount) | **Còn** | **Mất** | Dữ liệu tạm thời, cache có thể tái tạo |
-| Named volume (ví dụ `app-data:/data`) | Còn | **Thường còn** và có thể gắn vào container mới | Dữ liệu ứng dụng cần tồn tại qua triển khai |
-| Bind mount (ví dụ thư mục host vào `/app/uploads`) | Còn | Dữ liệu trên host vẫn còn nếu không bị xóa riêng | Tệp cần trao đổi với host, mã nguồn lúc phát triển |
-| tmpfs mount | Chỉ tồn tại khi mount hoạt động; không dùng để lưu lâu dài | Không còn khi container bị dừng/xóa | Dữ liệu tạm nhạy cảm, không cần ghi ra đĩa |
+| Container writable layer (e.g., unmounted `/tmp/state.txt`) | **Preserved** | **Lost** | Temporary files, reproducible cache |
+| Named volume (e.g., `app-data:/data`) | Preserved | **Usually preserved** and attachable to new container | Application data needing persistence across deploys |
+| Bind mount (e.g., host directory to `/app/uploads`) | Preserved | Host data remains unless deleted externally | Files shared with host, development source code |
+| tmpfs mount | Exists only while mounted; not for durable storage | Gone when container stops/is removed | Sensitive temporary data that should not hit disk |
 
-Cẩn trọng: **named volume không đồng nghĩa backup**. Xóa volume, lỗi ổ đĩa, thay đổi định dạng dữ liệu không tương thích hoặc reset môi trường Docker có thể làm mất hoặc hỏng dữ liệu. Cần có backup độc lập và kiểm tra khả năng khôi phục.
+Caution: **a named volume is not a backup**. Deleting the volume, disk failure, incompatible data format upgrades, or resetting the Docker environment can destroy or corrupt data. Maintain independent backups and test restore procedures.
 
-### 5.1. Ví dụ chuyển container nhưng giữ volume
+### 5.1. Example: switching containers while preserving a volume
 
-Giả sử dùng image có công cụ `sh`, tạo volume rồi gắn vào hai container **theo thứ tự**, không ghi song song:
+Using an image with `sh`, create a volume and attach it to two containers **sequentially**, not writing concurrently:
 
 ~~~bash
 docker volume create lifecycle-persist
@@ -269,39 +269,39 @@ docker run --rm -v lifecycle-persist:/data alpine:3.21 sh -c 'echo 42 > /data/co
 docker run --rm -v lifecycle-persist:/data alpine:3.21 cat /data/counter.txt
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 42
 ~~~
 
-Trong ví dụ này, mỗi lệnh `docker run --rm` tạo một container mới và xóa container sau khi lệnh kết thúc. Dữ liệu vẫn còn vì hai container gắn **cùng named volume**, không phải vì Docker giữ lớp ghi cũ.
+In this example, each `docker run --rm` creates a fresh container and deletes it once finished. The data persists because both containers mounted the **same named volume**, not because Docker kept an old writable layer.
 
-Khi đã chắc chắn chỉ dùng volume thực hành:
+Once certain you are only using a practice volume:
 
 ~~~bash
 docker volume rm lifecycle-persist
 ~~~
 
-Khi cập nhật một dịch vụ cơ sở dữ liệu thật, cần thêm phương án backup, dừng ghi, migration schema và khôi phục phù hợp. Không nên gắn một volume chứa database vào hai container cùng ghi dữ liệu trừ khi công nghệ lưu trữ/ứng dụng hỗ trợ điều đó.
+When upgrading a real database service, also plan backups, write quiescing, schema migrations, and compatible rollbacks. Never mount one database volume into two containers writing simultaneously unless the storage/database engine supports it.
 
-## 6. Thay đổi cấu hình khởi chạy: restart có áp dụng không?
+## 6. Changing Startup Configuration: Does Restart Apply It?
 
-Giả sử container đầu tiên được tạo như sau:
+Suppose the initial container was created as follows:
 
 ~~~bash
 docker run -d --name api-old -p 127.0.0.1:8080:80 -e APP_MODE=dev nginx:alpine
 ~~~
 
-Sau đó bạn muốn chuyển cổng host sang 9090, thay biến môi trường thành `APP_MODE=prod` hoặc nâng cấp bản Nginx. Các tham số `-p` và `-e` là cấu hình truyền vào khi **tạo container**. Chạy:
+Later you want to move the host port to 9090, change the environment variable to `APP_MODE=prod`, or upgrade Nginx. Parameters like `-p` and `-e` are configurations passed at **container creation time**. Running:
 
 ~~~bash
 docker restart api-old
 ~~~
 
-sẽ **không tự đổi cổng 8080 thành 9090**, không tự sửa `APP_MODE` và không tự tải image Nginx mới.
+will **not change port 8080 to 9090**, will not alter `APP_MODE`, and will not pull a newer Nginx image.
 
-Muốn tạo lại theo cấu hình mới:
+To recreate with new settings:
 
 ~~~bash
 docker pull nginx:alpine
@@ -310,21 +310,21 @@ docker run -d --name api-new -p 127.0.0.1:9090:80 -e APP_MODE=prod nginx:alpine
 docker inspect api-new --format '{{.Config.Image}} {{.Image}}'
 ~~~
 
-Trong lab có thể xóa container tạm. Với ứng dụng thật, **chưa nên xóa container cũ trước khi kiểm tra backup và kế hoạch rollback**: có thể chuẩn bị container thay thế ở một cổng khác, healthcheck/kiểm thử, rồi chuyển traffic theo phương án triển khai được phép.
+In a lab you can delete the temporary container. For real applications, **do not delete the old container before checking backups and rollback plans**: you can stage the replacement container on a different port, run healthchecks/tests, and switch traffic via your approved rollout strategy.
 
-Sau khi thử, dọn container:
+After testing, clean up:
 
 ~~~bash
 docker rm -f api-new
 ~~~
 
-Biến môi trường `APP_MODE` ở đây chỉ là minh họa cấu hình tạo container; bản image `nginx:alpine` mặc định không dùng biến này để đổi chế độ Nginx.
+The `APP_MODE` variable here merely illustrates creation-time configuration; the default `nginx:alpine` image does not use it to alter Nginx behavior.
 
-## 7. Docker Compose: `restart` khác `up` như thế nào?
+## 7. Docker Compose: How `restart` Differs from `up`
 
-Docker Compose quản lý một dự án gồm service, image, container, network và volume. Sự phân biệt ở Docker CLI vẫn đúng khi sử dụng Compose.
+Docker Compose manages a project comprising services, images, containers, networks, and volumes. The distinctions from the Docker CLI apply equally in Compose.
 
-Giả sử thư mục dự án có `Dockerfile` và `compose.yaml`:
+Suppose a project directory contains `Dockerfile` and `compose.yaml`:
 
 ~~~yaml
 services:
@@ -335,7 +335,7 @@ services:
     restart: unless-stopped
 ~~~
 
-Với Dockerfile v1 hoặc v2 từ mục 3:
+Using Dockerfile v1 or v2 from Section 3:
 
 ~~~bash
 docker compose up -d --build
@@ -343,27 +343,27 @@ docker compose ps
 docker compose images
 ~~~
 
-Sau khi chỉnh Dockerfile từ v1 sang v2, hãy phân biệt:
+After editing the Dockerfile from v1 to v2, distinguish:
 
-| Lệnh Compose | Tác động | Có dùng image mới không? |
+| Compose command | Effect | Uses the new image? |
 |---|---|---|
-| `docker compose restart app` | Dừng và khởi động lại **container hiện có** của service | **Không**; không áp dụng image/cấu hình mới |
-| `docker compose build app` | Build image của service từ Dockerfile | **Chỉ build**; chưa thay container đang chạy |
-| `docker compose up -d --build app` | Build image rồi đồng bộ service với cấu hình và image hiện hành; có thể **tái tạo container** khi image/cấu hình đổi | **Có**, khi Compose phát hiện thay đổi và tái tạo |
-| `docker compose up -d --force-recreate app` | Buộc **tạo lại** container kể cả khi cấu hình/image không đổi | Dùng image đang được cấu hình tại thời điểm tạo; **không tự tải/build bản mới** nếu không yêu cầu |
-| `docker compose pull app` | Tải image cho service dùng image từ registry | **Chỉ tải**; chưa thay container đang chạy |
-| `docker compose down` | Dừng và xóa các container/network của dự án | Lần `up` tiếp theo tạo container mới; named volume mặc định vẫn được giữ |
-| `docker compose down --volumes` | Giống `down` và xóa các volume thuộc phạm vi lệnh | **Có nguy cơ mất dữ liệu** nếu volume đang chứa dữ liệu quan trọng |
+| `docker compose restart app` | Stops and restarts the service's **existing container** | **No**; does not apply new image/config |
+| `docker compose build app` | Builds the service image from the Dockerfile | **Build only**; does not replace running containers yet |
+| `docker compose up -d --build app` | Builds the image then reconciles the service with current config and image; can **recreate containers** when image/config changes | **Yes**, when Compose detects changes and recreates |
+| `docker compose up -d --force-recreate app` | Forces **recreating** the container even when config/image didn't change | Uses whichever image is currently configured at creation time; **does not auto-pull/build** unless requested |
+| `docker compose pull app` | Pulls the registry image for a service | **Pull only**; does not replace running containers yet |
+| `docker compose down` | Stops and removes project containers/networks | Next `up` creates new containers; named volumes are kept by default |
+| `docker compose down --volumes` | Same as `down` plus deletes volumes in scope | **Risk of data loss** if volumes hold important data |
 
-Trong file Compose mẫu trên, service có `build:` nên `docker compose up --build` sẽ build trước khi chạy. Nếu dự án chỉ khai báo `image: registry/app:version` và không khai báo `build:`, quy trình thường là **chọn/pull image cần triển khai** rồi chạy `docker compose up -d` để cập nhật các container theo phiên bản được chọn.
+In the sample Compose file above, the service defines `build:`, so `docker compose up --build` builds before starting. If a project only specifies `image: registry/app:version` with no `build:`, the standard flow is **selecting/pulling the target image** and running `docker compose up -d` to update containers to the chosen version.
 
-### 7.1. Khác biệt giữa restart policy và triển khai phiên bản
+### 7.1. Difference between restart policies and version deployment
 
-`restart: unless-stopped` trong Compose là **chính sách để Docker Engine khởi động lại container trong một số tình huống dừng**, không phải lệnh tải image mới. Ví dụ, container gặp lỗi và được khởi động lại theo chính sách thì **vẫn dùng image ID lúc tạo**.
+`restart: unless-stopped` in Compose is a **policy instructing Docker Engine to restart containers under certain stop conditions**, not a command to fetch a new image. For example, if a container crashes and restarts per policy, it **still uses its creation-time image ID**.
 
-Khi cần cập nhật bản vá bảo mật của thư viện, nền image hoặc mã ứng dụng, phải đưa image đã vá vào quy trình build/pull và **tạo/tái tạo container** theo image mới. Một restart policy sẽ không tự vá lỗ hổng trong image cũ.
+To apply security patches in libraries, base images, or application code, move the patched image through build/pull and **create/recreate containers** from the new image. A restart policy will never patch vulnerabilities inside an old image.
 
-### 7.2. Ví dụ quy trình cập nhật Compose có kiểm chứng
+### 7.2. Example verified Compose update workflow
 
 ~~~bash
 docker compose config --quiet
@@ -372,28 +372,28 @@ docker compose ps
 docker compose logs --tail 30 app
 ~~~
 
-Nếu Dockerfile có dòng `echo app-version=v2` từ lab, log của container mới sẽ hiển thị `app-version=v2`. Kiểm tra container và image thực tế:
+If the Dockerfile has `echo app-version=v2` from the lab, the new container's logs will print `app-version=v2`. Verify the actual container and image:
 
 ~~~bash
 docker compose ps -q app
 docker compose images
 ~~~
 
-Có thể lấy ID của container bằng `docker compose ps -q app` rồi dùng `docker inspect <id> --format '{{.Image}}'` để đối chiếu với image ID mới.
+You can grab the container ID with `docker compose ps -q app` and run `docker inspect <id> --format '{{.Image}}'` to match it against the new image ID.
 
-Dọn tài nguyên lab:
+Clean up lab resources:
 
 ~~~bash
 docker compose down
 ~~~
 
-Nếu đã dùng volume cho dữ liệu, **không tùy tiện thêm `--volumes`**. Với hệ thống production, quy trình còn cần artifact version rõ ràng, healthcheck, rollout/rollback và backup tùy mức yêu cầu tính sẵn sàng.
+If volumes hold data, **do not carelessly add `--volumes`**. In production systems, workflows also require explicit artifact versioning, healthchecks, rollout/rollback procedures, and backups aligned with availability targets.
 
-## 8. Cách biết container đang chạy image cũ hay mới
+## 8. How to Tell Whether a Container Runs an Old or New Image
 
-Chỉ nhìn `docker ps` và tên tag có thể gây nhầm lẫn. Trường `IMAGE` thường hiển thị **tên image đã được chỉ định khi tạo**, trong khi tag cùng tên có thể đã trỏ sang image khác.
+Looking only at `docker ps` and tag names can mislead you. The `IMAGE` column normally displays **the image name specified when the container was created**, while that same tag may already point to a different image.
 
-Các phép kiểm tra hữu ích:
+Useful verification commands:
 
 ~~~bash
 docker ps -a
@@ -403,88 +403,88 @@ docker image inspect <image:tag> --format 'current-image-id={{.Id}}'
 docker logs --tail 50 <container>
 ~~~
 
-Trong đó:
+Where:
 
-- `.Id` ở `docker inspect <container>` là **container ID**.
-- `.Image` ở `docker inspect <container>` là **image ID được container sử dụng thực tế**.
-- `.Config.Image` có thể là **tên tham chiếu** được dùng khi tạo container, ví dụ `lifecycle-demo:lab`; tên này không bảo đảm tag hiện tại vẫn trỏ cùng image.
-- `.Id` ở `docker image inspect <image:tag>` là **image ID hiện được gán cho tag đó**.
+- `.Id` in `docker inspect <container>` is the **container ID**.
+- `.Image` in `docker inspect <container>` is the **actual image ID used by the container**.
+- `.Config.Image` may be the **reference name** supplied at container creation, such as `lifecycle-demo:lab`; it does not guarantee the current tag still points to that same image.
+- `.Id` in `docker image inspect <image:tag>` is the **image ID currently assigned to that tag**.
 
-**Cách xác định:** so sánh **image ID của container** với **image ID của tag dự kiến**. Nếu khác nhau, container được tạo từ một image khác với image đang được tag tham chiếu. Điều này có thể hợp lệ khi chủ động giữ bản cũ, nhưng là tín hiệu quan trọng nếu bạn tưởng rằng đã triển khai bản mới.
+**How to verify:** compare the **container's image ID** against the **expected tag's image ID**. If they differ, the container was created from a different image than the one the tag currently references. That may be intentional when keeping an older instance around, yet it is an important red flag if you thought you deployed the new version.
 
-Khi cần sự chắc chắn về nội dung từ registry, tag như `stable` hoặc `latest` không phải định danh bất biến. Có thể triển khai bằng digest:
+When certainty about registry content is required, tags like `stable` or `latest` are not immutable identifiers. You can deploy by digest:
 
 ~~~text
-registry.example.org/team/app@sha256:<digest-da-xac-minh>
+registry.example.org/team/app@sha256:<verified-digest>
 ~~~
 
-Chuỗi trên chỉ minh họa cấu trúc, **không phải digest có thể chạy ngay**. Dùng digest thật lấy từ registry và được kiểm tra phù hợp kiến trúc CPU/môi trường; image ID của Docker và manifest digest của registry là các khái niệm có liên quan nhưng **không mặc nhiên là cùng một chuỗi**.
+This string merely illustrates syntax and is **not a runnable digest**. Use real digests fetched from your registry and verified for your CPU architecture/environment; Docker's local image ID and the registry manifest digest are related concepts yet **are not automatically identical strings**.
 
-## 9. Vận hành an toàn khi thay container
+## 9. Safe Operations When Replacing Containers
 
-### 9.1. Cập nhật không đồng nghĩa dừng rồi xóa ngay
+### 9.1. Updating does not mean stopping and deleting immediately
 
-Trong môi trường phát triển, `docker rm -f` đơn giản để thử nghiệm. Trên hệ thống đang phục vụ người dùng, thay container phải quan tâm:
+In development, `docker rm -f` is convenient for quick experiments. On user-facing systems, replacing containers requires considering:
 
-1. **Phiên bản đầu ra:** build/pull image mới từ nguồn tin cậy, kiểm tra dependency và lỗ hổng, lưu tag/digest phiên bản phục vụ rollback.
-2. **Dữ liệu:** xác định dữ liệu nào trong container, volume hoặc dịch vụ bên ngoài; backup trước thay đổi có nguy cơ không tương thích.
-3. **Khả năng phục vụ:** chuẩn bị container mới, healthcheck readiness, kiểm thử truy cập mạng và chuyển lưu lượng theo phương án phù hợp.
-4. **Tài nguyên:** xác định giới hạn CPU/RAM, dung lượng volume, số kết nối và thời gian khởi động; container mới cần được cấu hình hợp lý.
-5. **Cấu hình và secrets:** đưa biến môi trường, mount, network và secrets qua cơ chế triển khai được kiểm soát; tránh đưa secrets vào Dockerfile/image.
-6. **Quan sát và rollback:** theo dõi log, health, lỗi và độ trễ sau cập nhật; nếu hỏng, quay về image/config phiên bản trước **nếu dữ liệu còn tương thích**.
+1. **Release artifacts:** build/pull the new image from trusted sources, check dependencies and vulnerabilities, and record version tags/digests for rollback.
+2. **Data:** identify where data lives (container, volumes, or external services); back up before potentially incompatible changes.
+3. **Service availability:** stage the new container, verify healthcheck readiness, test network reachability, and shift traffic via an approved method.
+4. **Resources:** define CPU/RAM limits, volume capacity, connection counts, and startup time; configure the new container appropriately.
+5. **Configuration and secrets:** supply env vars, mounts, networks, and secrets through controlled deployment mechanisms; keep secrets out of Dockerfiles/images.
+6. **Observability and rollback:** watch logs, health, error rates, and latency post-update; if broken, revert to the previous image/config version **if data remains compatible**.
 
-Với một Docker host đơn lẻ và cổng host cố định, không thể mặc nhiên chạy đồng thời hai container cùng bind một cổng host. Có thể dùng reverse proxy/load balancer, cổng khác hoặc giải pháp điều phối để giảm thời gian gián đoạn. `docker compose up` trên một host giúp quản lý service nhưng **không tự bảo đảm zero downtime**.
+On a single Docker host with a fixed host port, two containers cannot simultaneously bind the same host port by default. Use a reverse proxy/load balancer, alternate ports, or an orchestrator to minimize downtime. `docker compose up` on a single host manages services but **does not inherently guarantee zero downtime**.
 
-### 9.2. Những thay đổi nào vẫn tồn tại qua restart?
+### 9.2. Which changes persist across a restart?
 
-- **Container ID, image ID, tên, mount, network/config tạo:** thông thường giữ nguyên qua restart.
-- **File trong lớp ghi container:** giữ nguyên qua restart; mất khi xóa container.
-- **Biến môi trường của tiến trình:** được cung cấp lại từ cấu hình container tại lúc start; sửa `.env` trên host không tự thay cấu hình của container cũ.
-- **Tiến trình và kết nối đang mở:** bị chấm dứt/khởi tạo lại; kết nối mạng hoặc trạng thái chỉ có trong bộ nhớ tiến trình có thể mất.
-- **Volume:** dữ liệu còn theo vòng đời của volume; việc mount lại vào container mới phải được khai báo đúng.
-- **Log:** có thể vẫn giữ qua restart của cùng container, phụ thuộc logging driver và chính sách log; khi xóa container, không nên giả định log vẫn có sẵn để điều tra.
+- **Container ID, image ID, name, mounts, creation network/config:** normally preserved across restart.
+- **Files in the container writable layer:** preserved across restart; lost when the container is removed.
+- **Process environment variables:** re-supplied from the container's stored config at start; editing `.env` on the host does not automatically update an old container.
+- **Processes and open connections:** terminated/reinitialized; network connections or in-memory state may be lost.
+- **Volumes:** data follows the volume's lifecycle; remounting into a new container must be declared properly.
+- **Logs:** may persist across restarts of the same container depending on logging driver and log policies; once a container is removed, do not assume its logs remain available for investigation.
 
-Trong thực tế, ứng dụng cần xử lý graceful shutdown, retry/reconnect, readiness và idempotency để restart hoặc recreate không gây lỗi dây chuyền.
+In practice, applications must support graceful shutdown, retries/reconnects, readiness checks, and idempotency so restarts or recreates do not trigger cascading failures.
 
-## 10. Lỗi thường gặp và cách kiểm chứng
+## 10. Common Errors and Verification
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra và cách xử lý |
+| Symptom | Common cause | Verification and resolution |
 |---|---|---|
-| Đã build lại nhưng container vẫn chạy mã cũ | Chỉ `docker restart` container cũ | So sánh image ID; tạo container mới hoặc `docker compose up --build` |
-| `docker run --name web ...` báo name conflict | Container tên `web` vẫn tồn tại, kể cả đã stop | `docker ps -a`; quyết định dùng `start`, đổi tên mới hay xóa sau khi sao lưu |
-| `docker start web` báo không thấy container | Container đã bị xóa hoặc đang trỏ sai Engine/context | `docker ps -a`, `docker context ls`; nếu cần tạo lại từ image |
-| `docker run` vẫn dùng bản image cũ | Tag local chưa được pull/build, hoặc đang dùng tag không rõ phiên bản | `docker image inspect`, `docker pull`/`docker build`; cân nhắc `--pull=always` và digest |
-| `docker compose restart` không áp dụng `.env`/`compose.yaml` vừa sửa | Restart không tái tạo container | `docker compose config` rồi `docker compose up -d` để đồng bộ cấu hình |
-| Tạo container mới nhưng mất dữ liệu | Dữ liệu được ghi trong lớp ghi container cũ | Xác định mount/volume và backup; không thể khôi phục file đã mất chỉ bằng start |
-| Tạo container mới nhưng không truy cập được cổng cũ | Container mới có cấu hình `ports` khác, cổng host trùng hoặc app chưa sẵn sàng | `docker ps`, `docker port`, log, readiness; kiểm tra địa chỉ host và cổng container |
-| Container ID đổi sau cập nhật Compose | Compose đã tái tạo service container | Đây là hành vi dự kiến khi recreate; kiểm tra image và volume đúng |
-| Container cứ thoát rồi tự chạy lại | Restart policy đang hoạt động; tiến trình chính lỗi | `docker ps -a`, `docker logs`, exit code từ `docker inspect`; sửa nguyên nhân ứng dụng |
-| Sau cập nhật bản mới, rollback vẫn lỗi | Dữ liệu/schema đã bị thay đổi hoặc thiếu artifact cũ | Cần image cũ đúng digest và chiến lược backup/migration tương thích |
+| Rebuilt image yet container still runs old code | Only ran `docker restart` on the old container | Compare image IDs; create a new container or run `docker compose up --build` |
+| `docker run --name web ...` reports name conflict | Container named `web` still exists, even if stopped | Run `docker ps -a`; choose `start`, rename, or remove after backing up |
+| `docker start web` reports no such container | Container was removed or targeting wrong Engine/context | Check `docker ps -a`, `docker context ls`; recreate from image if needed |
+| `docker run` still uses an old image | Local tag was not pulled/built, or using an ambiguous tag | Run `docker image inspect`, `docker pull`/`docker build`; consider `--pull=always` and digests |
+| `docker compose restart` ignores edited `.env`/`compose.yaml` | Restart does not recreate containers | Run `docker compose config` then `docker compose up -d` to sync configuration |
+| Created new container yet lost data | Data was written inside the old container's writable layer | Check mounts/volumes and backups; lost files cannot be recovered by starting |
+| Created new container yet old port is unreachable | New container has different `ports`, host port conflict, or app not ready | Check `docker ps`, `docker port`, logs, readiness; verify host address and container port |
+| Container ID changed after Compose update | Compose recreated the service container | Expected behavior upon recreate; verify correct image and volumes |
+| Container keeps exiting and restarting | Restart policy active; main process errors | Check `docker ps -a`, `docker logs`, exit code in `docker inspect`; fix app root cause |
+| Rollback after new release still fails | Data/schema was altered or old artifact is missing | Need the old image by exact digest plus compatible backup/migration strategy |
 
-Khi chẩn đoán, hỏi theo thứ tự: **đang nối Docker Engine nào → container ID nào đang chạy → image ID nào được container dùng → tag hiện trỏ đến image nào → dữ liệu nằm ở đâu → thao tác nào thật sự đã xảy ra**. Chuỗi câu hỏi này phân biệt rõ lỗi ở image, container, cấu hình và dữ liệu.
+When diagnosing, ask in order: **which Docker Engine am I connected to → which container ID is running → which image ID is the container using → which image does the tag currently point to → where does the data live → which operation actually ran**. This sequence cleanly separates image, container, configuration, and data issues.
 
-## 11. Bài tập tổng hợp và tiêu chí hoàn thành
+## 11. Comprehensive Exercise and Completion Criteria
 
-**Đề bài:** một dịch vụ được build từ Dockerfile đang ở phiên bản v1. Người triển khai đổi mã thành v2 và chạy `docker restart`, nhưng API vẫn trả v1. Hãy mô tả nguyên nhân, sửa quy trình triển khai và chứng minh dữ liệu cần giữ không mất.
+**Prompt:** a service built from a Dockerfile is running v1. A deployer updates the code to v2 and runs `docker restart`, yet the API still returns v1. Explain the cause, fix the deployment workflow, and prove that data needing retention is not lost.
 
-Gợi ý thực hành theo thứ tự:
+Suggested practice sequence:
 
-1. Dùng lab ở mục 3 tạo image `lifecycle-demo:lab` v1, chạy `lifecycle-old` và ghi file vào `/tmp`.
-2. Ghi container ID, image ID và nội dung log của v1 trước khi restart.
-3. Sửa Dockerfile thành v2, build lại **cùng tag**, so sánh image ID của tag và container cũ.
-4. Restart container cũ; xác nhận log vẫn là v1, container ID không đổi và file ghi trong lớp ghi vẫn còn.
-5. Tạo `lifecycle-new` từ tag v2; xác nhận log v2, container ID khác và file trong lớp ghi cũ không tự xuất hiện.
-6. Lặp lại bài toán dữ liệu với **named volume**; thử hai container tạo tuần tự, cùng gắn volume để đọc được dữ liệu.
-7. Nếu dùng Compose, thử `docker compose restart` và `docker compose up --build`; so sánh container/image ID trước và sau.
-8. Trình bày một quy trình cập nhật có healthcheck, backup, chọn image cố định và rollback phù hợp.
+1. Use the Section 3 lab to build `lifecycle-demo:lab` v1, run `lifecycle-old`, and write a file under `/tmp`.
+2. Record the container ID, image ID, and v1 log output before restarting.
+3. Update the Dockerfile to v2, rebuild with the **same tag**, and compare the tag's image ID with the old container's image ID.
+4. Restart the old container; confirm logs still show v1, container ID is unchanged, and the file in the writable layer remains.
+5. Create `lifecycle-new` from the v2 tag; confirm v2 logs, a different container ID, and that the old writable-layer file does not appear automatically.
+6. Repeat the data scenario using a **named volume**; run two sequential containers mounting the same volume to read preserved data.
+7. If using Compose, try `docker compose restart` vs. `docker compose up --build`; compare container/image IDs before and after.
+8. Outline an update workflow incorporating healthchecks, backups, pinned images, and compatible rollback.
 
-Các câu hỏi tự đánh giá:
+Self-assessment questions:
 
-- **Một tag `app:latest` đã cập nhật thì container đang chạy có tự chuyển sang image mới không?** Không. Container vẫn giữ image ID tại thời điểm tạo.
-- **Vì sao `docker start` và `docker restart` không được xem là phát hành bản mới?** Chúng vận hành container hiện có; không tạo một container từ image mới.
-- **Vì sao sau khi `docker rm`, `docker run` cùng tên đôi khi ứng dụng mất dữ liệu?** Vì container mới có lớp ghi mới; dữ liệu không được lưu ngoài container đã mất cùng container cũ.
-- **Tại sao `docker compose up --force-recreate` không luôn đồng nghĩa cập nhật phiên bản?** Vì lệnh chỉ buộc tạo container mới; image được dùng vẫn có thể là image cũ nếu bạn chưa build/pull/chỉ định bản mới.
-- **Dùng gì để kiểm tra bản thực sự đang chạy?** Kiểm tra container ID, image ID trong `docker inspect`, image ID của tag và dấu hiệu ứng dụng/health/log; đừng chỉ đọc tên tag hiển thị.
-- **Vì sao thay container là phần của bảo mật chuỗi cung ứng?** Bản vá nằm trong image mới sẽ không được áp dụng cho container cũ chỉ bằng restart; triển khai phải chọn artifact mới đã kiểm tra và tái tạo workload.
+- **Once an `app:latest` tag is updated, does a running container automatically switch to the new image?** No. The container stays bound to its creation-time image ID.
+- **Why are `docker start` and `docker restart` not considered deploying a new release?** They operate on an existing container; they do not instantiate a container from a new image.
+- **Why does `docker run` with the same name after `docker rm` sometimes lose application data?** Because the new container gets a fresh writable layer; unpersisted data inside the old container disappeared with it.
+- **Why does `docker compose up --force-recreate` not always mean a version upgrade?** Because it only forces recreating containers; the underlying image may still be old unless rebuilt, pulled, or updated.
+- **What should you inspect to confirm which version is actually running?** Container ID, `.Image` ID in `docker inspect`, the tag's image ID, and app/health/log indicators—not just the displayed tag name.
+- **Why is replacing containers part of supply-chain security?** Patches in a new image do not apply to an old container via restart; deployments must select the verified new artifact and recreate the workload.
 
-Nắm chắc ranh giới giữa **khởi động lại đối tượng container**, **tạo container mới** và **thay tham chiếu image** sẽ giúp bạn ra quyết định chính xác trong phát triển lẫn vận hành. Từ đó, các thao tác BuildKit, Compose, volume, quản lý tài nguyên và cập nhật bảo mật có nền tảng rõ ràng: **đổi image muốn đổi ứng dụng đang chạy thì phải triển khai container theo image mới, còn dữ liệu bền vững cần được quản lý độc lập với container**.
+Mastering the boundary between **restarting a container object**, **creating a new container**, and **updating an image reference** leads to sound decisions in both development and operations. From there, BuildKit, Compose, volumes, resource management, and security patching all rest on a clear principle: **to change the running application image you must deploy a container from the new image, while persistent data must be managed independently of containers**.

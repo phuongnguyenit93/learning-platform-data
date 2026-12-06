@@ -1,56 +1,56 @@
-# Lưu cấu hình có phiên bản và phát hiện sai lệch giữa các môi trường
+# Version-Controlled Configuration and Drift Detection Across Environments
 
-> **Chương:** Cấu hình và chính sách  
-> **Bối cảnh:** Xây dựng và vận hành hệ thống nhắn tin bất đồng bộ với RabbitMQ trên Java/Spring AMQP. Bài học tập trung vào việc lưu cấu hình RabbitMQ có phiên bản, áp dụng có kiểm soát và phát hiện khác biệt giữa trạng thái mong muốn với trạng thái thực tế tại development, staging và production.
+> **Chapter:** Configuration and Policies  
+> **Context:** Building and operating asynchronous messaging systems with RabbitMQ on Java/Spring AMQP. This lesson focuses on keeping RabbitMQ configuration under version control, applying changes safely, and detecting differences between desired state and actual state across development, staging, and production.
 
-## 1. Vì sao phải quản lý cấu hình RabbitMQ như mã nguồn?
+## 1. Why Manage RabbitMQ Configuration as Code?
 
-Giả sử một hệ thống đặt hàng có ba môi trường:
+Suppose an order-processing system has three environments:
 
-- **Development:** queue `orders.created.q` là classic, message TTL 30 giây.
-- **Staging:** queue cùng tên là quorum, policy retry 3 lần.
-- **Production:** queue quorum, nhưng người vận hành đã sửa trực tiếp dead-letter exchange trong Management UI lúc xử lý sự cố.
+- **Development:** queue `orders.created.q` is classic, message TTL 30 seconds.
+- **Staging:** queue with the same name is quorum, retry policy 3 attempts.
+- **Production:** queue is quorum, but an operator edited the dead-letter exchange directly in the Management UI during an incident.
 
-Cùng một phiên bản Spring Boot có thể hoạt động khác nhau ở ba môi trường:
+The exact same Spring Boot release can behave differently across the three environments:
 
-- Message hết hạn quá sớm tại development.
-- Staging chạy đúng do retry/dead-letter đã cấu hình.
-- Production gửi message lỗi tới exchange không có binding, khiến việc xử lý lỗi không đi đúng kế hoạch.
+- Messages expire too early in development.
+- Staging works properly because retry/dead-lettering are configured.
+- Production sends failed messages to an exchange with no binding, breaking error handling.
 
-Mã Java của producer/consumer không thay đổi, nhưng **topology và broker policy đã khác nhau**. Nếu những thay đổi chỉ được lưu trong giao diện quản trị, nhóm phát triển không biết ai đổi, đổi khi nào, có được duyệt không và cách khôi phục.
+Producer/consumer Java code did not change, yet **topology and broker policies diverged**. When changes live only inside the admin UI, developers cannot tell who changed what, when, whether it was approved, or how to restore it.
 
-**Lưu cấu hình có phiên bản (version-controlled configuration)** nghĩa là lưu mô tả cấu hình mong muốn trong hệ thống quản lý phiên bản, thường là Git; mỗi thay đổi có diff, tác giả, review, kiểm thử và dấu vết triển khai.
+**Version-controlled configuration** means storing the desired configuration specification in a version control system—typically Git—so every change has a diff, author, review, tests, and deployment trail.
 
-**Phát hiện sai lệch (configuration drift detection)** nghĩa là so sánh cấu hình **đang chạy** với cấu hình **đã được phê duyệt** cho môi trường đó, từ đó phát hiện thay đổi ngoài quy trình, thiếu tài nguyên, khác tham số hoặc khác policy.
+**Configuration drift detection** means comparing the **running** configuration against the **approved** configuration for that environment to catch out-of-band edits, missing resources, mismatched parameters, or altered policies.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân loại các tầng cấu hình RabbitMQ cần đưa vào quản lý phiên bản.
-2. Thiết kế repository chứa cấu hình chung, giá trị riêng theo môi trường và các tài liệu migration.
-3. Export definitions và quan sát effective broker configuration mà không làm lộ bí mật.
-4. Chuẩn hóa JSON, so sánh topology/policies và phân loại drift thực sự.
-5. Hiểu thứ tự ưu tiên giữa queue arguments, regular policies và operator policies.
-6. Thiết kế quy trình review → validate → stage → apply → verify → audit và rollback có giới hạn.
-7. Biết thay đổi nào có thể cập nhật động, thay đổi nào phải migration queue/vhost.
-8. Tích hợp GitOps với Java/Spring AMQP, CI/CD, security và theo dõi vận hành.
+1. Categorize RabbitMQ configuration layers that belong under version control.
+2. Structure a repository containing shared configuration, environment-specific values, and migration docs.
+3. Export definitions and inspect effective broker configuration without leaking secrets.
+4. Normalize JSON, compare topology/policies, and classify genuine drift.
+5. Understand precedence among queue arguments, regular policies, and operator policies.
+6. Design a review → validate → stage → apply → verify → audit workflow with bounded rollback.
+7. Recognize which changes update dynamically and which require queue/vhost migration.
+8. Integrate GitOps with Java/Spring AMQP, CI/CD, security, and operational monitoring.
 
-## 2. Cấu hình RabbitMQ nằm ở nhiều tầng
+## 2. RabbitMQ Configuration Spans Multiple Layers
 
-Một file `definitions.json` **không chứa toàn bộ cấu hình RabbitMQ**. Các phần khác nhau được lưu và áp dụng theo cơ chế khác nhau.
+A single `definitions.json` file **does not contain all RabbitMQ configuration**. Different layers are stored and applied through different mechanisms.
 
-| Tầng | Ví dụ | Nguồn cấu hình hay dùng | Phạm vi |
+| Layer | Examples | Common Configuration Source | Scope |
 | --- | --- | --- | --- |
-| **Node/server** | listeners, TLS, memory/disk watermark, cluster formation | `rabbitmq.conf`, `advanced.config`, biến môi trường, Helm/operator values | Node/cluster |
-| **Plugin** | `rabbitmq_management`, `rabbitmq_prometheus` | `enabled_plugins` hoặc khai báo hạ tầng | Node hoặc cluster tùy plugin |
-| **Virtual host, users, permissions** | `/orders`, quyền `configure/write/read` | Definitions, provisioning/API, identity automation | Broker/vhost |
-| **Topology** | exchange, queue, binding | Definitions, `RabbitAdmin`, migration scripts | Vhost |
-| **Regular policy** | TTL, dead-letter exchange, max-length | Definitions/Management API/`rabbitmqctl set_policy` | Queue/exchange khớp pattern |
-| **Operator policy** | Giới hạn bảo vệ do nền tảng đặt | Quản trị broker/operator | Vhost; giới hạn vận hành |
-| **Client application** | host, vhost, prefetch, listener concurrency, confirms | Spring Boot `application.yml`, secrets, deployment values | Ứng dụng |
+| **Node/server** | listeners, TLS, memory/disk watermarks, cluster formation | `rabbitmq.conf`, `advanced.config`, env vars, Helm/operator values | Node/cluster |
+| **Plugins** | `rabbitmq_management`, `rabbitmq_prometheus` | `enabled_plugins` or infrastructure manifests | Node or cluster depending on plugin |
+| **Virtual hosts, users, permissions** | `/orders`, `configure/write/read` permissions | Definitions, provisioning/API, identity automation | Broker/vhost |
+| **Topology** | exchanges, queues, bindings | Definitions, `RabbitAdmin`, migration scripts | Vhost |
+| **Regular policies** | TTL, dead-letter exchange, max-length | Definitions/Management API/`rabbitmqctl set_policy` | Matching queues/exchanges |
+| **Operator policies** | Platform-enforced safety guardrails | Broker/operator administration | Vhost; operational limits |
+| **Client application** | host, vhost, prefetch, listener concurrency, confirms | Spring Boot `application.yml`, secrets, deployment values | Application |
 
-Các file cấu hình ở tầng node có thể cần **restart/reload theo từng loại thiết lập**; còn nhiều policy được cập nhật động. Không được giả định import definitions sẽ thay đổi TLS listener, memory watermark hay plugin đang bật. Ngược lại, chỉ kiểm tra `rabbitmq.conf` sẽ bỏ sót một policy bị sửa trực tiếp trong Management UI.
+Node-layer config files may require **restarts/reloads depending on the setting**, while many policies update dynamically. Never assume importing definitions changes TLS listeners, memory watermarks, or enabled plugins. Conversely, checking only `rabbitmq.conf` will miss a policy edited manually in the Management UI.
 
 ```mermaid
 flowchart TD
@@ -66,38 +66,38 @@ flowchart TD
     O --> N[Normalize / compare]
     G --> N
     N --> F{Drift?}
-    F -->|Không| OK[Compliant]
-    F -->|Có| PR[Alert / review / reconcile]
+    F -->|No| OK[Compliant]
+    F -->|Yes| PR[Alert / review / reconcile]
 ```
 
-**Nguyên tắc quản trị:** mọi tầng cần có **chủ sở hữu rõ ràng**. Chẳng hạn team nền tảng sở hữu `rabbitmq.conf`, operator policies, user provisioning; team ứng dụng sở hữu exchange/queue/binding của vhost; nhóm phát triển sở hữu `RabbitTemplate` và listener settings. Nếu hai bên cùng cập nhật một queue không có quy ước ownership, GitOps sẽ liên tục tạo xung đột.
+**Governance principle:** every layer needs **clear ownership**. For example, the platform team owns `rabbitmq.conf`, operator policies, and user provisioning; app teams own vhost exchanges/queues/bindings; developers own `RabbitTemplate` and listener settings. If two parties modify the same queue without an ownership contract, GitOps will generate constant conflicts.
 
-## 3. Desired state, observed state và effective behavior
+## 3. Desired State, Observed State, and Effective Behavior
 
-Có ba khái niệm dễ nhầm:
+Three easily confused concepts:
 
-- **Desired state:** cấu hình đã được phê duyệt trong Git cho đúng môi trường.
-- **Observed state:** cấu hình truy xuất từ broker đang chạy, ví dụ policies, definitions, queue arguments.
-- **Effective behavior:** hành vi thực tế sau khi RabbitMQ kết hợp các khai báo, chính sách và trạng thái runtime.
+- **Desired state:** configuration approved in Git for that specific environment.
+- **Observed state:** configuration fetched from the running broker (policies, definitions, queue arguments).
+- **Effective behavior:** actual behavior once RabbitMQ combines declarations, policies, and runtime state.
 
-Ví dụ Git quy định queue `orders.created.q` được gắn regular policy `message-ttl=60000`. Nhưng queue đã khai báo với argument `x-message-ttl=10000`. Khi đó **queue argument do client cung cấp thường ưu tiên hơn regular policy**; việc nhìn thấy policy đúng không chứng minh TTL thực sự là 60 giây.
+For instance, Git specifies that `orders.created.q` receives regular policy `message-ttl=60000`. Yet the queue was declared with `x-message-ttl=10000`. Because **client-supplied queue arguments usually beat regular policies**, seeing the right policy does not prove the effective TTL is 60 seconds.
 
-Một số **operator policies** có thể đặt trần/giới hạn và thay đổi kết quả khi kết hợp với các giá trị client/policy; với những tham số dạng số được hỗ trợ, giá trị nghiêm ngặt hơn có thể có hiệu lực. Phải xem **effective configuration** và tài liệu của đúng phiên bản, không suy diễn mọi trường đều tuân theo một công thức ưu tiên chung.
+Certain **operator policies** can cap values and alter the resolved outcome alongside client/policy settings; for supported numeric parameters, the stricter value may apply. Always inspect **effective configuration** and docs for your exact version rather than assuming every field follows one universal precedence formula.
 
-### Bốn loại drift
+### Four Kinds of Drift
 
-| Loại | Ví dụ | Mức tác động |
+| Kind | Example | Impact Level |
 | --- | --- | --- |
-| **Thiếu** | Binding `orders.created` không còn | Message không được route |
-| **Thừa** | Queue cũ không có trong manifest | Tốn tài nguyên, có thể chứa dữ liệu cần giữ |
-| **Khác giá trị** | TTL mong muốn 1 giờ, thực tế 5 phút | Message có thể hết hạn sớm |
-| **Khác bản chất/immutable** | Git yêu cầu quorum nhưng queue hiện có là classic | Không thể sửa bằng redeclare thông thường |
+| **Missing** | Binding `orders.created` disappeared | Messages are not routed |
+| **Extra** | Legacy queue absent from manifest | Consumes resources, may hold data that must be kept |
+| **Value mismatch** | Desired TTL 1 hour, actual 5 minutes | Messages may expire prematurely |
+| **Immutable/structural mismatch** | Git expects quorum, existing queue is classic | Cannot be fixed by ordinary redeclaration |
 
-Không phải mọi khác biệt đều là lỗi. Số lượng message `ready/unacked` thay đổi theo tải và **không phải configuration drift**; phiên bản RabbitMQ khác nhau có thể sinh thêm metadata runtime hoặc trường JSON mới. Bộ so sánh phải bỏ các trường không thuộc contract, nhưng **không bỏ qua thuộc tính quan trọng** như queue type, durable, binding, policy pattern/priority.
+Not every difference is an error. `ready/unacked` message counts fluctuate with traffic and are **not configuration drift**; different RabbitMQ versions may emit extra runtime metadata or new JSON fields. Your comparator must ignore non-contract fields while **never ignoring critical properties** like queue type, `durable`, bindings, or policy pattern/priority.
 
-## 4. Thiết kế repository Configuration as Code
+## 4. Designing a Configuration-as-Code Repository
 
-Một cấu trúc minh họa:
+Illustrative structure:
 
 ```text
 rabbitmq-config/
@@ -131,39 +131,39 @@ rabbitmq-config/
     change-policy.md
 ```
 
-Đây là **mẫu tổ chức**, không phải các file cần tạo trong nhiệm vụ hiện tại. Với dự án nhỏ, có thể bắt đầu chỉ từ `environments/<env>/desired-definitions.json` và tài liệu kiểm thử; khi nhu cầu tăng mới tách base/overlay.
+This is an **organizational pattern**, not files required in the current task. Small projects can start with just `environments/<env>/desired-definitions.json` and verification docs, splitting into base/overlays as complexity grows.
 
-Các nguyên tắc:
+Principles:
 
-1. **Git là nguồn sự thật của desired state**, không phải bản export cuối cùng tùy ý lấy từ production.
-2. Có baseline chung để giảm trùng lặp; mỗi môi trường có overlay **được khai báo rõ**, không có khác biệt ngầm.
-3. Những giá trị có lý do khác nhau giữa dev/staging/prod được ghi nhận như cấu hình hợp lệ, ví dụ retention, replica count hoặc resource limit.
-4. Thay đổi kèm PR, người duyệt, issue/migration plan, phiên bản manifest và bằng chứng apply.
-5. Không lưu mật khẩu, token, Erlang cookie hoặc private key dưới dạng plaintext trong Git.
-6. Các tài nguyên runtime sinh động (temporary/exclusive queue) cần quy tắc exclude rõ ràng khỏi phạm vi drift.
-7. Với queue chứa dữ liệu quan trọng, **xóa tài nguyên không phải bước “tự sửa drift” mặc định**.
+1. **Git is the source of truth for desired state**, not whatever arbitrary export was last pulled from production.
+2. Keep a shared baseline to reduce duplication; each environment defines **explicit** overlays with no hidden divergence.
+3. Valid environmental differences (retention, replica count, resource limits) are documented intentionally.
+4. Changes go through PRs, reviewers, issue/migration plans, manifest versions, and apply evidence.
+5. Never store plaintext passwords, tokens, Erlang cookies, or private keys in Git.
+6. Dynamically created runtime resources (temporary/exclusive queues) need explicit drift exclusion rules.
+7. For queues holding critical data, **deleting resources is never the default "auto-remediation" step**.
 
-### Cùng logic nhưng không cần cấu hình giống hệt
+### Logically Consistent Without Identical Values
 
-Mục tiêu không phải ép production và development có cùng toàn bộ giá trị. Mục tiêu là **mỗi môi trường khớp với cấu hình đã được phê duyệt riêng cho nó**.
+The goal is not forcing production and development to share identical numbers everywhere. The goal is ensuring **each environment matches its own approved configuration**.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Development | Staging | Production |
+| Property | Development | Staging | Production |
 | --- | --- | --- | --- |
 | Vhost | `/orders-dev` | `/orders-stg` | `/orders` |
-| Queue type | Quorum để kiểm thử đường đi chính | Quorum | Quorum |
+| Queue type | Quorum to test primary path | Quorum | Quorum |
 | DLX | `orders.dlx` | `orders.dlx` | `orders.dlx` |
-| TTL | 10 phút | 1 giờ | 24 giờ theo yêu cầu nghiệp vụ |
-| Quorum replicas | Theo tài nguyên lab được duyệt | 3 nếu cluster 3 node | Theo topology production |
-| Retention/overflow | Giới hạn nhỏ, cho test | Gần production | Được review theo SLO/capacity |
-| Quyền ứng dụng | User test riêng | User staging riêng | Least privilege, secret rotation |
+| TTL | 10 minutes | 1 hour | 24 hours per business requirement |
+| Quorum replicas | Per approved lab resources | 3 on a 3-node cluster | Per production topology |
+| Retention/overflow | Small limits for testing | Production-like | Reviewed against SLO/capacity |
+| App permissions | Dedicated test user | Dedicated staging user | Least privilege, secret rotation |
 
-Số replica quorum queue phải kiểm tra trên **queue đang chạy**; node count của cluster không tự bảo đảm replica count cho mọi queue.
+Quorum replica counts must be verified on **running queues**; cluster node count alone does not guarantee replica counts on every queue.
 
-## 5. Ví dụ desired definitions cho một vhost
+## 5. Example Desired Definitions for a Vhost
 
-Tập JSON dưới đây minh họa cấu hình tối thiểu của một luồng `orders.created`. Trong hệ thống thực, definitions có thể bao gồm users, permissions, parameters, policies và nhiều vhost khác.
+The JSON below illustrates minimal configuration for an `orders.created` flow. In real systems, definitions may also include users, permissions, parameters, policies, and additional vhosts.
 
 ```json
 {
@@ -241,20 +241,20 @@ Tập JSON dưới đây minh họa cấu hình tối thiểu của một luồn
 }
 ```
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- Đây là **ví dụ phần cấu hình cần quản lý** chứ không phải bản export đầy đủ cho mọi phiên bản RabbitMQ. Công cụ import/definitions API có thể yêu cầu cấu trúc, field bổ sung hoặc metadata tương ứng. Trước khi dùng, validate theo schema/version broker mục tiêu.
-- `x-queue-type=quorum` là **queue declaration argument**, không phải policy có thể tự đổi queue classic tồn tại thành quorum.
-- TTL policy ở đây chỉ áp dụng đúng `orders.created.q`; DLQ không tự bị đặt TTL bởi pattern đó.
-- `message-ttl=600000` là **mili giây** (10 phút). Nếu business cần 24 giờ, giá trị production sẽ khác và phải được duyệt.
-- Queue bền vững và policy DLX **không tự bảo đảm xử lý đúng một lần**. Producer vẫn cần confirms/returns, consumer cần ACK và idempotency.
-- Thay đổi TTL từ lớn xuống nhỏ có thể làm message tồn đọng nhanh chóng đủ điều kiện hết hạn; đó là thay đổi có tác động dữ liệu, không chỉ “thêm một dòng cấu hình”.
+- This is an **example of managed configuration fields**, not a complete export across all RabbitMQ versions. Import tools/definitions APIs may require specific structures, extra fields, or metadata. Validate against the target broker's schema/version first.
+- `x-queue-type=quorum` is a **queue declaration argument**, not a policy that converts an existing classic queue into quorum.
+- The TTL policy here applies solely to `orders.created.q`; the DLQ does not get a TTL from that pattern.
+- `message-ttl=600000` is in **milliseconds** (10 minutes). If the business requires 24 hours, production uses a different approved value.
+- Durable queues and DLX policies **do not guarantee exactly-once processing**. Producers still need confirms/returns, and consumers need ACKs and idempotency.
+- Lowering TTL from a large value to a small one can make existing queued messages immediately eligible for expiration; that is a data-impacting change, not just "a one-line config tweak."
 
-## 6. Phân biệt regular policy với operator policy
+## 6. Distinguishing Regular Policies from Operator Policies
 
-RabbitMQ cho phép policy áp dụng tới nhóm queue/exchange theo regex pattern. Đây là cách quan trọng để thay đổi hành vi mà không cần sửa trực tiếp từng producer.
+RabbitMQ lets policies apply to groups of queues/exchanges by regex pattern—key for changing behavior without modifying every producer directly.
 
-Ví dụ lệnh điều chỉnh regular policy trên **vhost test**:
+Example command updating a regular policy on a **test vhost**:
 
 ```bash
 rabbitmqctl set_policy -p /orders-dev \
@@ -265,20 +265,20 @@ rabbitmqctl set_policy -p /orders-dev \
   --priority 20
 ```
 
-Cú pháp `rabbitmqctl set_policy` và các cờ có thể thay đổi theo phiên bản CLI. Khi triển khai, xác minh `rabbitmqctl help set_policy` và đọc lại policy sau khi apply; không dùng lệnh minh họa trực tiếp trên production nếu chưa duyệt.
+`rabbitmqctl set_policy` syntax and flags can vary by CLI version. Verify `rabbitmqctl help set_policy` and read back the policy after applying; never run illustrative commands directly in production without approval.
 
-**Các yếu tố quyết định policy thực tế:**
+**Factors determining effective policy:**
 
-- Regex `pattern`: queue/exchange nào match.
-- `apply-to`: phạm vi đối tượng phù hợp.
-- `priority`: chọn policy nào khi nhiều policy thường cùng match.
-- `definition`: các key policy mà broker hỗ trợ.
-- **Queue arguments** khi declare: nhiều key có mức ưu tiên hơn regular policies.
-- **Operator policies**: giới hạn do nền tảng áp đặt, thường được dùng như guardrail; cách kết hợp với client arguments và regular policies phụ thuộc từng key.
+- Regex `pattern`: which queues/exchanges match.
+- `apply-to`: matching resource types.
+- `priority`: selects which regular policy wins when multiple match.
+- `definition`: policy keys supported by the broker.
+- **Queue arguments** at declare time: many keys take precedence over regular policies.
+- **Operator policies**: platform-imposed limits acting as guardrails; how they combine with client arguments and regular policies depends on the key.
 
-### Vì sao cần review cả policy và queue arguments?
+### Why Review Both Policies and Queue Arguments?
 
-Giả sử desired policy đặt TTL 600000 ms, nhưng queue đã tồn tại với argument:
+Suppose desired policy sets TTL 600000 ms, while the existing queue carries arguments:
 
 ```json
 {
@@ -287,51 +287,51 @@ Giả sử desired policy đặt TTL 600000 ms, nhưng queue đã tồn tại v�
 }
 ```
 
-Dù policy `message-ttl=600000` hoàn toàn giống Git, TTL có hiệu lực có thể vẫn là 30000 ms do queue argument ưu tiên. Một drift detector chỉ so `policies` sẽ báo “compliant” sai. Cần đọc queue arguments cùng những policy đang áp dụng, hoặc kiểm chứng effective behavior trong môi trường test.
+Even though `message-ttl=600000` matches Git verbatim, effective TTL may remain 30000 ms because the queue argument wins. A drift detector checking only `policies` would falsely report "compliant." Inspect queue arguments alongside active policies, or verify effective behavior in a test environment.
 
-**Operator policy không giống regular policy**: nhóm vận hành nền tảng có thể áp đặt giới hạn an toàn, và application team không nên tự sửa operator policy để “khắc phục drift” ngoài quyền sở hữu. Khi chính sách nền tảng và ứng dụng xung đột, báo rõ đội chịu trách nhiệm và đánh giá hệ quả.
+**Operator policies differ from regular policies:** platform operations may impose safety caps, and application teams should not alter operator policies to "fix drift" outside their ownership. When platform guardrails and application desires conflict, notify the owning teams and evaluate consequences.
 
-## 7. Export definitions: lấy observed state từ broker
+## 7. Exporting Definitions: Capturing Observed Broker State
 
-RabbitMQ có thể export definitions qua CLI hoặc Management HTTP API. Một ví dụ CLI trên broker test:
+RabbitMQ can export definitions via CLI or the Management HTTP API. CLI example on a test broker:
 
 ```bash
 rabbitmqctl export_definitions /tmp/rabbitmq-observed.json
 ```
 
-Với Management plugin được bật, endpoint thông dụng:
+With the Management plugin enabled, common endpoints are:
 
 ```text
 GET /api/definitions
 GET /api/definitions/{vhost}
 ```
 
-Vhost trong URL phải percent-encode, ví dụ vhost `/orders` được encode theo quy tắc HTTP path segment. Quyền truy cập endpoint cần phù hợp; không để tài khoản ứng dụng production có quyền đọc toàn bộ definitions nếu không cần.
+Vhosts in URLs must be percent-encoded—for example, `/orders` follows HTTP path-segment encoding rules. Restrict endpoint access appropriately; production application accounts should not hold read access to cluster-wide definitions unnecessarily.
 
-**Cảnh báo bảo mật:** bản export definitions có thể chứa user definitions, permission records, parameter có thông tin nhạy cảm hoặc password hashes. Không đẩy raw export lên repository, CI artifact công khai hay log chat. Hạn chế quyền truy cập, thời gian lưu, và tạo **bản chuẩn hóa đã loại phần nhạy cảm** trước khi dùng làm evidence.
+**Security warning:** definitions exports may contain user records, permission entries, sensitive runtime parameters, or password hashes. Never push raw exports into repositories, public CI artifacts, or chat logs. Restrict access, minimize retention, and generate a **sanitized copy** before storing as evidence.
 
-### Definitions không phải sao lưu message
+### Definitions Are Not Message Backups
 
-Export definitions ghi nhận metadata về vhost, queue, exchange, binding, user/policy... tùy phiên bản và scope. Nó **không chứa message payload đang nằm trong queues**, không thay thế backup database, snapshot disk, quorum replication hay kế hoạch khôi phục thảm họa. Import definitions cũng không “khôi phục hàng nghìn message đã mất”.
+Definitions export captures metadata for vhosts, queues, exchanges, bindings, users/policies, etc., depending on version and scope. It **does not contain message payloads sitting inside queues**, and cannot replace database backups, disk snapshots, quorum replication, or disaster recovery plans. Importing definitions will not "restore thousands of lost messages."
 
-### Definitions không cho biết mọi trạng thái runtime
+### Definitions Do Not Capture Every Runtime State
 
-Để kiểm tra những thứ ngoài definitions, có thể cần:
+To inspect what lies outside definitions, you may also need:
 
-- Thông tin version và plugin của broker.
-- Effective node configuration (chỉ xem trong môi trường có quyền và bảo vệ secrets).
-- Queue type/arguments/leader/membership hiện tại.
-- Chính sách operator, client properties và runtime constraints.
-- Permissions thực tế cho service accounts.
-- Số consumer, alarms và tính sẵn sàng, vốn là dữ liệu quan sát chứ không phải desired topology.
+- Broker version and enabled plugins.
+- Effective node configuration (inspect only in authorized environments while protecting secrets).
+- Current queue types/arguments/leaders/membership.
+- Operator policies, client properties, and runtime constraints.
+- Actual service account permissions.
+- Consumer counts, alarms, and availability—observability metrics rather than desired topology.
 
-Lệnh `rabbitmq-diagnostics environment` có thể cho biết effective configuration của node, nhưng **có nguy cơ lộ secret**; không đẩy output thô vào hệ thống log chung.
+`rabbitmq-diagnostics environment` reveals effective node configuration, but **risks exposing secrets**; never forward raw output into shared logging pipelines.
 
-## 8. Chuẩn hóa observed JSON trước khi so sánh
+## 8. Canonicalizing Observed JSON Before Comparing
 
-Một bản definitions export có thể chứa metadata khác nhau theo phiên bản và thứ tự của các arrays thay đổi dù cấu hình logic như nhau. So sánh văn bản thô dễ phát sinh **false positive**.
+Definitions exports can vary in metadata by version and array ordering even when logically identical. Raw text comparison easily produces **false positives**.
 
-Ví dụ hai binding tương đương có thứ tự khác nhau trong array:
+Example of two equivalent bindings in different array order:
 
 ```json
 [
@@ -340,7 +340,7 @@ Ví dụ hai binding tương đương có thứ tự khác nhau trong array:
 ]
 ```
 
-và
+and
 
 ```json
 [
@@ -349,9 +349,9 @@ và
 ]
 ```
 
-Nếu chỉ dùng `diff` raw, có thể thấy hàng loạt dòng đổi dù không có thay đổi logic. Cần **canonicalization**: chọn field cần quản lý, sắp xếp arrays theo khóa ổn định, sắp xếp keys trong objects, chuẩn hóa kiểu dữ liệu được cho phép.
+A raw `diff` flags noisy line changes even with zero logical difference. You need **canonicalization**: select managed fields, sort arrays by stable keys, sort object keys, and normalize permitted data types.
 
-### Ví dụ jq minh họa chuẩn hóa definitions
+### Illustrative `jq` Script for Normalizing Definitions
 
 ```jq
 {
@@ -396,7 +396,7 @@ Nếu chỉ dùng `diff` raw, có thể thấy hàng loạt dòng đổi dù kh�
 }
 ```
 
-Nếu lưu jq filter thành `normalize-definitions.jq`, có thể sử dụng:
+Saving the `jq` filter as `normalize-definitions.jq`, you can run:
 
 ```bash
 jq -S -f normalize-definitions.jq desired-definitions.json > desired.normalized.json
@@ -404,62 +404,62 @@ jq -S -f normalize-definitions.jq observed-definitions.json > observed.normalize
 diff -u desired.normalized.json observed.normalized.json
 ```
 
-Đây là quy trình minh họa; trong CI production nên lưu observed export ở **đường dẫn bảo mật tạm thời**, không phải workspace công khai, và xóa khi không còn cần. Bộ filter trên chỉ so vhosts, exchanges, queues, bindings, regular policies theo ví dụ; nó **không bao phủ** users, permissions, parameters, operator policies hay node config. Nếu các thành phần đó nằm trong phạm vi quản lý, cần bộ filter/validator riêng.
+This workflow is illustrative; in production CI, store observed exports in a **secure temporary path** rather than a public workspace and delete them afterward. The filter above compares only vhosts, exchanges, queues, bindings, and regular policies; it **excludes** users, permissions, parameters, operator policies, and node config. If those layers are in scope, build dedicated filters/validators for them.
 
-### Chọn khóa định danh đúng
+### Choosing the Right Identity Keys
 
-| Tài nguyên | Khóa định danh logic cho diff |
+| Resource | Logical Identity Key for Diffing |
 | --- | --- |
 | Virtual host | `name` |
 | Exchange | `vhost + name` |
 | Queue | `vhost + name` |
 | Binding | `vhost + source + destination + destination_type + routing_key + arguments` |
-| Regular policy | `vhost + name`, sau đó so pattern/apply-to/priority/definition |
-| Permission | `vhost + user`, so configure/write/read |
-| Operator policy | `vhost + name`, so pattern/apply-to/priority/definition |
+| Regular policy | `vhost + name`, then compare pattern/`apply-to`/priority/definition |
+| Permission | `vhost + user`, compare configure/write/read |
+| Operator policy | `vhost + name`, compare pattern/`apply-to`/priority/definition |
 
-Với binding, `arguments` cũng là một phần identity/equivalence. Nếu dùng `sort_by` mà không tính arguments trong khóa sắp xếp, vẫn có thể phát sinh đổi thứ tự cho hai binding giống nhau ở các field còn lại. Bộ so sánh production nên canonicalize `arguments` rồi dùng chuỗi canonical của nó như khóa sắp xếp bổ sung.
+For bindings, `arguments` is also part of identity/equivalence. Sorting without including canonicalized `arguments` can still reorder two bindings that match on all other fields. Production comparators should canonicalize `arguments` and include its canonical string as an extra sort key.
 
-### Không chuẩn hóa quá mức
+### Avoid Over-Normalizing
 
-Không được bỏ hoặc gộp một cách mù quáng những field quan trọng:
+Never blindly strip or collapse critical fields:
 
 - `queue arguments`: `x-queue-type`, TTL, DLX, quorum-related settings.
-- `durable`, `auto_delete` của queue và exchange.
-- `routing_key` và binding arguments.
-- Policy `pattern`, `priority` và `definition`.
-- Virtual host name và quyền ứng dụng.
-- Các key có semantics khác nhau giữa các phiên bản broker.
+- `durable` and `auto_delete` on queues and exchanges.
+- `routing_key` and binding arguments.
+- Policy `pattern`, `priority`, and `definition`.
+- Virtual host names and application permissions.
+- Keys whose semantics differ across broker versions.
 
-Nếu loại bỏ một field để giảm “noise”, cần ghi rõ **vì sao field đó không nằm trong contract**. Một report chỉ có giá trị khi người duyệt biết chính xác những gì đã được/không được so sánh.
+Whenever a field is excluded to reduce noise, document **why it is outside the contract**. A drift report is trustworthy only when reviewers know exactly what was and wasn't compared.
 
-## 9. Drift trong cùng môi trường và khác biệt giữa môi trường
+## 9. Intra-Environment Drift vs. Cross-Environment Differences
 
-Có **hai phép so sánh khác nhau**:
+There are **two distinct comparisons**:
 
-1. **Desired-vs-observed trong một môi trường:** kiểm tra production có khớp `environments/prod` trong Git hay không.
-2. **Cross-environment comparison:** xem staging và production khác nhau ở các yếu tố nào, và những khác biệt đó đã được cho phép hay chưa.
+1. **Desired-vs-observed within one environment:** verify whether production matches `environments/prod` in Git.
+2. **Cross-environment comparison:** inspect how staging and production differ and whether those differences are explicitly authorized.
 
-Không nên so nguyên JSON giữa staging và production rồi báo drift chỉ vì vhost hoặc TTL được thiết kế khác. Phải so **logical resources** sau khi áp dụng mapping môi trường rõ ràng, nhưng vẫn đối chiếu **tên vhost thật** với desired state của môi trường.
+Never diff raw JSON across staging and production and scream "drift" merely because vhosts or TTLs were intentionally designed differently. Compare **logical resources** after applying explicit environment mappings, while still verifying **actual vhost names** against each environment's desired state.
 
-Ví dụ phát hiện:
+Example findings:
 
-| Thuộc tính | Desired staging | Observed staging | Kết luận |
+| Property | Desired Staging | Observed Staging | Conclusion |
 | --- | --- | --- | --- |
-| Queue type | `quorum` | `quorum` | Khớp |
-| Policy TTL | `3600000` | `3600000` | Khớp |
+| Queue type | `quorum` | `quorum` | Match |
+| Policy TTL | `3600000` | `3600000` | Match |
 | Dead-letter exchange | `orders.dlx` | `orders.legacy.dlx` | **Drift** |
-| Queue `orders.old.q` | Không có | Có 7.000 message | Resource thừa; **không tự xóa** |
-| Exchange type | `topic` | `direct` | Khác immutable; cần migration |
-| Permissions | Read/write theo ứng dụng | User được thêm `configure=.*` | **Drift bảo mật** |
+| Queue `orders.old.q` | Absent | Holds 7,000 messages | Extra resource; **do not auto-delete** |
+| Exchange type | `topic` | `direct` | Immutable mismatch; migration needed |
+| Permissions | App-scoped read/write | User granted `configure=.*` | **Security drift** |
 
-Với cross-env, một TTL staging 1 giờ và production 24 giờ có thể là **khác biệt hợp lệ** nếu được ghi trong overlays. Nếu production đột ngột giảm xuống 10 phút ngoài Git, đó mới là drift cần điều tra.
+Cross-environmentally, a 1-hour staging TTL vs. 24-hour production TTL can be a **valid intentional difference** recorded in overlays. If production suddenly drops to 10 minutes outside Git, that is genuine drift requiring investigation.
 
-## 10. Từ diff thành báo cáo có hành động
+## 10. Turning Diffs into Actionable Reports
 
-Một drift detector hữu ích không chỉ trả “hai file khác nhau”. Nó cần chỉ ra **tài nguyên, trường, mức độ và remediation**.
+A useful drift detector does more than print "two files differ." It should state **resource, field, severity, and remediation**.
 
-Ví dụ output minh họa:
+Illustrative output format:
 
 ```text
 ENV=production
@@ -485,22 +485,22 @@ REVIEW:
   ACTION = assess ownership/retention; no auto-delete
 ```
 
-Mẫu này thể hiện **cách ghi report**, không phải output thực của RabbitMQ CLI.
+This sample illustrates **report formatting**, not actual RabbitMQ CLI output.
 
-### Gợi ý mức độ drift
+### Suggested Drift Severities
 
-| Loại | Mức độ tham khảo | Hành động |
+| Kind | Reference Severity | Action |
 | --- | --- | --- |
-| Queue type không đúng, DLX route sai, permission mở rộng | High/Critical | Chặn deployment rủi ro, điều tra ngay |
-| TTL/overflow/delivery limit khác contract | High | Đánh giá mất message và retry trước khi sửa |
-| Missing binding/queue | High | Xác minh topology và producer returns |
-| Resource thừa nhưng còn message | Review | Xác định owner và migration trước khi xóa |
-| Metadata runtime hoặc thứ tự array thay đổi | Ignore | Không đưa vào diff chính |
-| Label/naming lệch không ảnh hưởng hành vi | Low/Review | Sửa theo lịch và phạm vi ownership |
+| Wrong queue type, wrong DLX route, broadened permissions | High/Critical | Block risky deployments; investigate immediately |
+| TTL/overflow/delivery-limit differs from contract | High | Evaluate message loss and retries before fixing |
+| Missing binding/queue | High | Verify topology and producer returns |
+| Extra resource still holding messages | Review | Identify owner and migrate before deleting |
+| Runtime metadata or array ordering changed | Ignore | Exclude from main diff |
+| Naming/label discrepancy without behavioral effect | Low/Review | Fix on schedule within ownership scope |
 
-Mức độ nên phụ thuộc **nghiệp vụ và SLO**. Một queue chỉ dùng cho cache có TTL lệch có thể ít nghiêm trọng hơn queue giao dịch tiền.
+Severity should reflect **business criticality and SLOs**. A TTL mismatch on a cache-warming queue is less severe than on a payment settlement queue.
 
-## 11. CI/CD và GitOps: đưa cấu hình qua quy trình review
+## 11. CI/CD and GitOps: Putting Configuration Through Review
 
 ```mermaid
 flowchart LR
@@ -516,84 +516,84 @@ flowchart LR
     OBS -->|Drift| ALERT[Alert / reconcile PR]
 ```
 
-Một pipeline có thể gồm:
+A pipeline can include:
 
-1. **Pull request:** diff cho từng exchange, queue, binding, policy và node config; nêu chủ sở hữu, tính tương thích và blast radius.
-2. **Lint/schema:** JSON/YAML hợp lệ, không chứa secrets, regex policy hợp lệ, resource names tuân convention.
-3. **Semantic checks:** bindings dẫn đến đúng queue, DLX tồn tại, DLQ có binding phù hợp, queue type đúng, retention không vượt guardrail.
-4. **Integration test:** import/provision vào một broker test cô lập, gửi/nhận qua Java hoặc Spring AMQP.
-5. **Staging:** áp dụng thay đổi, đo producer returns, confirms, consumer ACK, retry/DLQ.
-6. **Production gate:** review tác động dữ liệu, giờ triển khai, plan rollback và người chịu trách nhiệm.
-7. **Apply:** triển khai bằng automation có log, hạn chế quyền và kiểm tra kết quả API.
-8. **Post-deploy:** export observed state, normalize/diff, xác minh các invariants đang chạy.
-9. **Audit:** ghi Git commit SHA, người duyệt, thời gian apply, môi trường và kết quả.
+1. **Pull request:** diffs per exchange, queue, binding, policy, and node config; identify owner, compatibility, and blast radius.
+2. **Lint/schema:** valid JSON/YAML, no secrets, valid policy regexes, resource naming conventions met.
+3. **Semantic checks:** bindings point to right queues, DLXs exist, DLQs have matching bindings, right queue types, retention respects guardrails.
+4. **Integration test:** import/provision onto an isolated test broker, send/receive via Java or Spring AMQP.
+5. **Staging:** apply changes, measure producer returns, confirms, consumer ACKs, and retry/DLQ behavior.
+6. **Production gate:** review data impact, deployment window, rollback plan, and accountable owner.
+7. **Apply:** execute via logged, least-privilege automation and verify API results.
+8. **Post-deploy:** export observed state, normalize/diff, verify running invariants.
+9. **Audit:** record Git commit SHA, approver, apply timestamp, environment, and outcome.
 
-**Không đồng nghĩa GitOps với chạy `rabbitmqctl import_definitions` rồi coi là đồng bộ hoàn toàn.** Import definitions có thể tạo/cập nhật một số tài nguyên, nhưng **không phải công cụ reconciliation tổng quát có khả năng xóa mọi resource thừa, sửa mọi thuộc tính immutable và phục hồi message**. Phải xác định rõ semantics của version RabbitMQ/công cụ triển khai và có migration plan cho thay đổi đặc biệt.
+**Do not equate GitOps with running `rabbitmqctl import_definitions` and assuming complete synchronization.** Importing definitions can create/update some objects, yet **is not a universal reconciler capable of deleting extra resources, altering immutable properties, or recovering messages**. Understand exact semantics for your RabbitMQ version/tooling and use migration plans for structural changes.
 
-### Dry-run và ý nghĩa của “plan”
+### Dry-Run and What "Plan" Means
 
-Nếu công cụ hiện tại không có dry-run thật, pipeline có thể:
+If your current tooling lacks a true dry-run, the pipeline can:
 
-- So sánh manifest mong muốn với observed state (read-only).
-- Tạo **change plan**: create/update/review/delete proposal.
-- Validate plan trên broker test tương thích.
-- Yêu cầu người duyệt chấp thuận các thay đổi destructive.
-- Áp dụng chỉ khi precondition về commit/version và observed state vẫn còn đúng.
+- Compare desired manifests against observed state (read-only).
+- Generate a **change plan**: create/update/review/delete proposals.
+- Validate the plan against a compatible test broker.
+- Require human approval for destructive changes.
+- Apply only if preconditions on commit/version and observed state still hold.
 
-Một “dry-run” chỉ in lệnh ra log không chứng minh lệnh sẽ thành công trên broker; cần thêm integration test và post-apply verification.
+A "dry-run" that merely echoes commands to stdout does not prove commands will succeed on the broker; supplement with integration tests and post-apply verification.
 
-## 12. Những thay đổi không nên tự động áp dụng
+## 12. Changes That Must Not Be Auto-Applied
 
-RabbitMQ có cả thuộc tính dễ đổi (ví dụ nhiều policy values) và thuộc tính **không thể sửa in-place một cách an toàn**.
+RabbitMQ has both easily mutable attributes (many policy values) and attributes that **cannot be changed safely in place**.
 
-| Thay đổi | Có thể làm trực tiếp? | Cách xử lý đúng |
+| Change | Safe to Apply Directly? | Proper Handling |
 | --- | --- | --- |
-| Thêm binding mới | Thường có, nếu exchange/queue tồn tại | Apply, smoke-test routing, rollback binding nếu an toàn |
-| Chỉnh regular policy `message-ttl` | Có thể cập nhật động | Đánh giá tác động lên backlog hiện có |
-| Thay pattern/priority policy | Có thể cập nhật | Liệt kê queue bị ảnh hưởng trước và sau |
-| Chỉnh queue type classic ↔ quorum | **Không** qua redeclare bình thường | Queue mới, migration/dual routing, cutover |
-| Thay một số queue declaration arguments | Nhiều argument **immutable** khi queue đã tồn tại | Tạo tài nguyên mới hoặc procedure chuyên biệt |
-| Xóa queue có message | **Destructive** | Drain/backup theo chính sách, explicit approval |
-| Xóa exchange còn publisher đang dùng | Dễ gây unroutable/errors | Chuyển producer/bindings trước |
-| Thu hẹp permissions | Có thể thay đổi động | Kiểm tra clients/services đang phụ thuộc |
-| Thay TLS listeners/cluster settings | Tùy setting cần restart/rolling change | Phối hợp platform/operator và kế hoạch HA |
+| Add a new binding | Usually yes, if exchange/queue exist | Apply, smoke-test routing, unbind to roll back if safe |
+| Adjust regular policy `message-ttl` | Dynamically updatable | Assess impact on existing backlog |
+| Change policy pattern/priority | Updatable | List affected queues before and after |
+| Switch queue type classic ↔ quorum | **No** via standard redeclare | New queue, migration/dual routing, cutover |
+| Change certain queue declaration arguments | Many are **immutable** once queue exists | Create new resource or run specialized procedure |
+| Delete a queue holding messages | **Destructive** | Drain/back up per policy; explicit approval |
+| Delete an exchange used by publishers | Causes unroutable/errors | Migrate producers/bindings first |
+| Tighten permissions | Dynamically changeable | Audit dependent clients/services |
+| Change TLS listeners/cluster settings | Often requires restart/rolling change | Coordinate platform/operator and HA plan |
 
-### Tại sao “tự sửa drift” có thể gây mất dữ liệu?
+### Why Can "Auto-Remediation of Drift" Lose Data?
 
-Giả sử observed queue là classic trong khi Git yêu cầu quorum. Một reconciler non-guarded có thể:
+Suppose observed queue is classic while Git specifies quorum. An unguarded reconciler might:
 
-1. Xóa queue classic.
-2. Tạo queue quorum cùng tên.
-3. Báo “drift fixed”.
+1. Delete the classic queue.
+2. Create a quorum queue with the same name.
+3. Report "drift fixed."
 
-Nếu queue cũ còn 100.000 message, bước xóa có thể làm **mất toàn bộ backlog**. Đây là lý do mỗi tài nguyên cần class rủi ro; **không auto-delete, không auto-recreate** chỉ để khớp JSON.
+If the old queue held 100,000 messages, deleting it **wipes the entire backlog**. That is why every resource needs a risk classification: **never auto-delete or auto-recreate** just to make JSON match.
 
-### Migration queue mẫu
+### Sample Queue Migration
 
-1. Tạo `orders.created.v2.q` với queue type/cấu hình mới.
-2. Thiết kế routing/dual publish có kiểm soát hoặc kế hoạch chuyển luồng đảm bảo tránh mất và lặp.
-3. Cho consumer có idempotency key ổn định; đo cả queue cũ và queue mới.
-4. Drain message cũ theo kế hoạch và đối soát event IDs/business effects.
-5. Chuyển binding/publisher/consumer sang tài nguyên mới.
-6. Chỉ xóa queue cũ sau khi thỏa retention, rollback window và approval.
+1. Create `orders.created.v2.q` with the new queue type/settings.
+2. Design controlled routing/dual-publishing or cutover steps preventing message loss and duplicate effects.
+3. Ensure consumers use a stable idempotency key; monitor both old and new queues.
+4. Drain old messages per plan and reconcile event IDs/business side effects.
+5. Move bindings/publishers/consumers to the new resource.
+6. Delete the old queue only after meeting retention, rollback window, and approval criteria.
 
-Đây là một kế hoạch tổng quát; tùy SLA, topology và khả năng downtime mà lựa chọn chiến lược cutover phù hợp. **Không** có một lệnh redeclare nào tự chuyển toàn bộ message giữa hai queue type.
+This is a general blueprint; pick a cutover strategy matching your SLA, topology, and downtime tolerance. There is **no** single redeclare command that migrates messages across queue types automatically.
 
-## 13. Rollout policy an toàn trong production
+## 13. Safe Production Policy Rollout
 
-Đối với policy có thể thay đổi động, vẫn cần rollout để giảm blast radius.
+Even dynamically updatable policies require staged rollouts to contain blast radius.
 
-**Tình huống:** giảm `message-ttl` từ 24 giờ xuống 1 giờ.
+**Scenario:** lowering `message-ttl` from 24 hours to 1 hour.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Đánh giá tuổi các message hiện có, backlog và tác động tới SLA.
-2. Xác định queue nào match pattern trước khi áp dụng; kiểm tra cả operator policies và queue arguments.
-3. Test policy mới với workload/TTL tương tự trên broker test.
-4. Áp dụng staging, đo expired/dead-letter rate và DLQ.
-5. Lên lịch production trong change window phù hợp, có người theo dõi.
-6. Sau apply, export policy, kiểm tra effective TTL và số message đổi trạng thái.
-7. Nếu có sự cố, rollback policy **không có nghĩa khôi phục được message đã hết hạn hoặc đã bị loại**.
+1. Assess age of existing messages, backlog size, and SLA impact.
+2. Preview which queues match the pattern before applying; also inspect operator policies and queue arguments.
+3. Test the new policy against similar workload/TTL on a test broker.
+4. Apply in staging, measuring expired/dead-letter rates and DLQs.
+5. Schedule production inside an appropriate change window with active monitoring.
+6. After applying, export policies, verify effective TTL, and watch message state transitions.
+7. If issues arise, remember rolling back the policy **does not restore messages already expired or discarded**.
 
 ```mermaid
 flowchart TD
@@ -603,26 +603,26 @@ flowchart TD
     D --> E[Apply policy]
     E --> F[Observe effective state and metrics]
     F --> G{Safe?}
-    G -->|Có| H[Record deployment]
-    G -->|Không| I[Pause / rollback configuration]
+    G -->|Yes| H[Record deployment]
+    G -->|No| I[Pause / rollback configuration]
     I --> J[Reconcile data consequences separately]
 ```
 
-### Rollback cấu hình không đồng nghĩa rollback dữ liệu
+### Rolling Back Config Does Not Roll Back Data
 
-Một số ví dụ:
+Examples:
 
-- Xóa một binding rồi tạo lại: những message publish trong khoảng binding thiếu **có thể đã bị return/drop**; tạo lại binding không tự phát lại chúng.
-- Hạ message TTL rồi rollback: message đã expire không tự trở lại.
-- Sửa dead-letter exchange rồi rollback: những message đã đi vào route sai cần tìm/đối soát riêng.
-- Thay quyền ứng dụng gây từ chối publish: producer có thể có attempt `IN_DOUBT`, cần confirms/outbox để retry có kiểm soát.
-- Xóa queue rồi tạo lại: message cũ **không hồi sinh**.
+- Deleting and recreating a binding: messages published while the binding was missing **may have been returned or dropped**; recreating the binding does not replay them.
+- Lowering message TTL and rolling back: expired messages do not return.
+- Changing a dead-letter exchange and rolling back: messages sent down the wrong route must be located/reconciled separately.
+- Changing permissions causing publish denials: producers may have `IN_DOUBT` attempts requiring confirms/outbox for controlled retries.
+- Deleting and recreating a queue: old messages **do not resurrect**.
 
-Cần theo dõi **data correctness** cùng **config correctness**: Git rollback chỉ thay desired state, không tự đảo ngược side effects của broker.
+Track **data correctness** alongside **config correctness**: a Git revert restores only desired state, without reversing broker side effects.
 
-## 14. Spring AMQP và vấn đề “hai nguồn sự thật”
+## 14. Spring AMQP and the "Two Sources of Truth" Problem
 
-Một ứng dụng Spring Boot thường có thể tự declare topology qua các Spring beans:
+A Spring Boot application often auto-declares topology via Spring beans:
 
 ```java
 @Configuration
@@ -650,58 +650,58 @@ public class OrderTopology {
 }
 ```
 
-Tương ứng với các import `org.springframework.amqp.core.*`, `org.springframework.context.annotation.*`. Khi `RabbitAdmin` auto-declaration hoạt động, ứng dụng có thể khai báo các tài nguyên này lúc kết nối broker.
+With imports `org.springframework.amqp.core.*` and `org.springframework.context.annotation.*`. When `RabbitAdmin` auto-declaration is active, the app declares these resources upon connecting to the broker.
 
-Nếu cùng một queue cũng được quản lý bằng definitions/GitOps:
+If the same queue is also managed via definitions/GitOps:
 
-- **Khớp**: có thể hoạt động, nhưng cần quy định owner của giá trị và thứ tự triển khai.
-- **Khác durable/type/arguments**: có thể nhận `PRECONDITION_FAILED` khi declare, ảnh hưởng listener startup và recovery.
-- **Ứng dụng khai báo arguments cứng** nhưng GitOps thay policy: effective behavior cần kiểm tra precedence; policy có thể không đạt ý định.
+- **Aligned:** works, though you still need clear ownership of values and deployment ordering.
+- **Different `durable`/type/arguments:** can raise `PRECONDITION_FAILED` on declare, breaking listener startup and recovery.
+- **App hard-codes arguments** while GitOps adjusts policies: effective behavior depends on precedence; policies may not produce the intended effect.
 
-### Ba mô hình ownership phổ biến
+### Three Common Ownership Models
 
-| Mô hình | Ai sở hữu topology? | Ưu điểm | Rủi ro |
+| Model | Who Owns Topology? | Pros | Risks |
 | --- | --- | --- | --- |
-| App-owned | Các `@Bean Queue/Exchange/Binding` và `RabbitAdmin` | Dev deploy cùng topology | Dễ khác nhau khi nhiều app cùng declare |
-| Platform-owned | Definitions/operator/GitOps apply trước | Review tập trung, triển khai có kiểm soát | App phải phụ thuộc topology đã sẵn sàng |
-| Shared contract | App khai báo topology bất biến; platform sở hữu policies/permissions | Tách trách nhiệm | Cần quy ước không ghi đè lẫn nhau |
+| App-owned | `@Bean Queue/Exchange/Binding` and `RabbitAdmin` | Devs deploy topology alongside code | Easy divergence when multiple apps declare |
+| Platform-owned | Definitions/operator/GitOps apply beforehand | Centralized review, controlled rollout | Apps depend on topology already existing |
+| Shared contract | Apps declare immutable topology; platform owns policies/permissions | Clear separation of concerns | Requires discipline not to overwrite each other |
 
-Một mô hình rõ ràng sẽ quy định:
+An explicit ownership model answers:
 
-1. Exchange/queue/binding do ai create/update/delete?
-2. Queue arguments nào được đặt trong code, policy nào do platform quản lý?
-3. Khi thay đổi có migration, app deploy trước hay broker apply trước?
-4. Nếu drift phát hiện từ app tự declare, xử lý bằng code change hay platform change?
-5. Ai phê duyệt thay đổi chính sách retention, DLX, quorum, permissions?
+1. Who creates/updates/deletes exchanges, queues, and bindings?
+2. Which queue arguments live in code vs. platform-managed policies?
+3. During migrations, does the app deploy first or does broker provisioning run first?
+4. When drift stems from app declarations, is it resolved via a code PR or platform change?
+5. Who approves changes to retention, DLX, quorum settings, and permissions?
 
-**Không tắt auto-declaration một cách tùy tiện** nếu ứng dụng đang dựa vào nó để tạo queue. Khi chuyển sang platform-owned topology, phải có bước provision trước startup và health check xác nhận tài nguyên tồn tại. Cấu hình Spring `spring.rabbitmq.dynamic=false` liên quan đến auto-configuration của `AmqpAdmin`; cách sử dụng cụ thể tùy phiên bản Boot, cần kiểm tra factory và các bean custom trong project.
+**Never disable auto-declaration carelessly** if the app relies on it to create queues. When shifting to platform-owned topology, provision ahead of startup and add health checks confirming resources exist. Spring's `spring.rabbitmq.dynamic=false` controls `AmqpAdmin` auto-configuration; exact behavior varies by Boot version, so inspect factories and custom beans in your project.
 
-## 15. Secrets, quyền và audit trail
+## 15. Secrets, Permissions, and Audit Trails
 
-Cấu hình có phiên bản rất dễ trở thành kênh lộ bí mật nếu xử lý tùy tiện.
+Version-controlled configuration can easily become a secret leak vector if mishandled.
 
-**Không commit:**
+**Never commit:**
 
-- Plaintext password của RabbitMQ, tài khoản quản trị hay service account.
-- Erlang cookie và secret dùng để kết nối cluster.
-- Private keys/TLS certificates chứa private key.
-- Credentials của LDAP/OAuth backend, plugin parameters nhạy cảm.
-- Raw exported definitions chứa password hashes hoặc credential-bearing parameters mà chưa kiểm soát.
+- Plaintext RabbitMQ passwords for admin or service accounts.
+- Erlang cookies and cluster join secrets.
+- Private keys or TLS bundles containing private keys.
+- LDAP/OAuth backend credentials or sensitive plugin parameters.
+- Unsanitized raw definitions exports containing password hashes or credential-bearing parameters.
 
-Nên dùng secret manager/CI secrets/Kubernetes Secrets với chính sách truy cập phù hợp. Trong Git chỉ lưu **tham chiếu bí mật**, schema yêu cầu và quyền truy cập mong muốn; secret thực được inject khi deploy. Vẫn cần quản lý rotation và audit khi một secret thay đổi mà Git file không đổi.
+Use a secret manager, CI secrets, or Kubernetes Secrets with strict access policies. Store only **secret references**, expected schemas, and desired permission models in Git; inject actual secrets at deploy time. Also manage rotation and auditing when a secret changes without any Git diff.
 
-### Phân tách quyền
+### Permission Separation
 
-- Credential để **observe drift**: read-only/monitoring tối thiểu đủ xem tài nguyên thuộc phạm vi quản lý.
-- Credential để **apply topology/policy**: quyền tạo/cập nhật đúng vhost được cấp, không mặc định là superuser toàn cluster.
-- Credential để **tạo vhost/user/operator policy**: admin chuyên biệt, không cấp cho ứng dụng tiêu thụ message.
-- Credential của **producer/consumer**: chỉ những configure/write/read quyền cần thiết theo vhost và naming pattern.
+- Credentials to **observe drift**: minimal read-only/monitoring permissions scoped to managed resources.
+- Credentials to **apply topology/policies**: create/update rights only on designated vhosts, never cluster-wide superuser by default.
+- Credentials to **manage vhosts/users/operator policies**: dedicated admin accounts, never given to message-consuming apps.
+- **Producer/consumer** credentials: strictly required configure/write/read permissions per vhost and naming pattern.
 
-Với ứng dụng Spring, không nên dùng `guest/guest` cho production; cần user và vhost riêng, TLS nếu yêu cầu, chính sách rotate. RabbitMQ permissions là chính sách bảo mật, vì vậy drift mở rộng quyền cần được đánh giá như thay đổi security, không chỉ config.
+In Spring apps, never use `guest/guest` in production; use dedicated users and vhosts, TLS where required, and rotation policies. RabbitMQ permissions are security policy—any drift expanding permissions must be treated as a security incident, not mere config drift.
 
-### Audit một lần triển khai
+### Auditing a Deployment
 
-Một deployment record tối thiểu:
+A minimal deployment record:
 
 ```text
 environment: production
@@ -718,84 +718,84 @@ data_impact: reviewed
 rollback_reference: CHG-2049-rollback
 ```
 
-Các giá trị trên chỉ để minh họa cấu trúc audit, không phải record thực tế. Nếu lưu snapshot observed, phải bảo đảm đã loại bí mật và metadata không cần thiết.
+These values illustrate audit structure, not an actual record. When storing observed snapshots, ensure secrets and unnecessary metadata are stripped.
 
-## 16. Kiểm thử cấu hình như một thành phần sản phẩm
+## 16. Testing Configuration as a Product Artifact
 
-Một cấu hình mới **không được coi hoàn tất chỉ vì import thành công**. Cần kiểm thử semantics thực.
+A configuration change **is not complete simply because import succeeded**. Verify true runtime semantics.
 
-### Unit/static validation
+### Unit / Static Validation
 
-- JSON parse thành công và schema hợp lệ.
-- Mỗi queue/exchange có tên duy nhất trong vhost tương ứng.
-- Binding tham chiếu exchange và destination đã khai báo.
-- DLX tồn tại và có DLQ/binding theo routing key mong muốn.
-- Policy regex và apply-to không match ngoài phạm vi dự định.
-- Queue type, TTL, retention, delivery-limit phù hợp business contract.
-- Không có secret plaintext hoặc account admin ngoài danh sách được phép.
+- Valid JSON parsing and schema compliance.
+- Unique queue/exchange names within each vhost.
+- Bindings reference declared exchanges and destinations.
+- DLX exists and DLQ has a matching routing-key binding.
+- Policy regexes and `apply-to` do not match unintended resources.
+- Queue type, TTL, retention, and delivery limits satisfy business contracts.
+- Zero plaintext secrets or unauthorized admin accounts.
 
-### Integration test trên RabbitMQ thật
+### Integration Tests on Real RabbitMQ
 
-Dùng broker test riêng (Testcontainers hoặc cluster lab phù hợp) để provision desired topology:
+Use a dedicated test broker (Testcontainers or an appropriate lab cluster) to provision desired topology:
 
-1. Áp dụng definitions/policies.
-2. Tạo producer Java hoặc `RabbitTemplate` publish payload với message ID.
-3. Kiểm tra message route tới queue đúng.
-4. Cố ý gửi routing key không có binding với `mandatory=true`, xác minh returned message.
-5. Cho consumer xử lý thành công, kiểm tra ACK sau business commit.
-6. Tạo lỗi dữ liệu và reject không requeue, kiểm tra DLQ.
-7. Với TTL/delivery-limit, kiểm tra sau thời gian hợp lý bằng eventually assertions, không dùng sleep cứng.
-8. Export trạng thái test, normalize và so desired; không còn drift ngoài danh sách allowed.
-9. Với quorum queue/cụm, chỉ tuyên bố HA nếu đã xác minh đủ replicas và fault test trên cluster thật.
+1. Apply definitions/policies.
+2. Have a Java producer or `RabbitTemplate` publish a payload with a message ID.
+3. Verify the message routes to the expected queue.
+4. Intentionally send an unroutable routing key with `mandatory=true` and verify returned messages.
+5. Have a consumer succeed and verify ACK after business commit.
+6. Inject bad data, reject without requeue, and verify DLQ arrival.
+7. For TTL/delivery-limit, verify asynchronously using eventually assertions rather than fixed sleeps.
+8. Export test broker state, normalize, and diff against desired; ensure zero unexpected drift.
+9. For quorum queues/clusters, claim HA only after verifying replica counts and fault tests on a real cluster.
 
-### Kiểm thử drift detector
+### Testing the Drift Detector
 
-Tạo các lỗi có chủ đích trên broker test:
+Inject deliberate faults on a test broker:
 
-| Biến đổi | Kỳ vọng detector |
+| Mutation | Expected Detector Result |
 | --- | --- |
-| Xóa một binding của test | Báo missing binding |
-| Đổi policy TTL 600000 → 30000 | Báo value drift và tác động retention |
-| Đổi priority policy | Báo khác priority |
-| Tạo queue thừa | Báo extra resource, **không auto-delete** |
-| Thêm permission ngoài desired | Báo security drift nếu quyền nằm trong scope |
-| Đổi thứ tự các phần tử JSON khi export | **Không** báo drift giả |
-| Thêm runtime field không thuộc contract | Bỏ qua có ghi nhận |
-| Thay queue argument `x-queue-type` trong desired | Báo migration-required nếu actual không khớp |
+| Delete a test binding | Reports missing binding |
+| Change policy TTL 600000 → 30000 | Reports value drift and retention impact |
+| Change policy priority | Reports priority mismatch |
+| Create an extra queue | Reports extra resource, **does not auto-delete** |
+| Grant an unapproved permission | Reports security drift if within scope |
+| Reorder JSON elements on export | Reports **no** false drift |
+| Add non-contract runtime field | Ignored with documentation |
+| Change `x-queue-type` in desired | Reports migration-required when actual differs |
 
-Một detector tốt phải có **kiểm thử âm tính**: hai trạng thái logic tương đương không tạo cảnh báo. Ngược lại, không nên “giảm false alarm” bằng cách bỏ hết queue arguments hoặc policies có tác động nghiệp vụ.
+A good detector also has **negative tests**: two logically equivalent states produce zero alerts. Conversely, never "silence false alarms" by dropping business-critical queue arguments or policies from comparison.
 
-## 17. Hệ thống giám sát drift và thông báo
+## 17. Drift Monitoring and Alerting System
 
-Drift detection chỉ có ích khi có vòng xử lý tiếp theo. Có thể chạy:
+Drift detection matters only when paired with a response loop. Run it:
 
-- Sau mỗi lần triển khai config.
-- Trước hoặc sau triển khai một release ứng dụng quan trọng.
-- Định kỳ qua CI/scheduler/platform controller.
-- Khi phát hiện hoạt động quản trị ngoài change window.
-- Sau recovery/restore broker để chắc chắn topology không quay về trạng thái cũ.
+- After every configuration deployment.
+- Before or after major application releases.
+- Periodically via CI, scheduler, or platform controller.
+- When administrative activity occurs outside change windows.
+- After broker recovery/restore to ensure topology did not revert to an older state.
 
-Các metric/report gợi ý:
+Suggested metrics/reports:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `rabbitmq_config_drift_resources` | Số tài nguyên lệch desired state |
-| `rabbitmq_config_drift_critical` | Drift có nguy cơ làm mất message hoặc sai routing/quyền |
-| `rabbitmq_config_last_verified_timestamp` | Lần cuối đối soát thành công |
-| `rabbitmq_config_apply_failures_total` | Số lần apply không thành công |
-| `rabbitmq_config_policy_change_total` | Thay đổi policies đã được ghi nhận |
-| `rabbitmq_config_unmanaged_resources` | Tài nguyên không có owner/desired record |
-| `rabbitmq_config_secret_exposure_findings` | Phát hiện secret trong artifacts/configs |
+| `rabbitmq_config_drift_resources` | Count of resources diverging from desired state |
+| `rabbitmq_config_drift_critical` | Drift risking message loss, wrong routing, or escalated permissions |
+| `rabbitmq_config_last_verified_timestamp` | Timestamp of last successful reconciliation check |
+| `rabbitmq_config_apply_failures_total` | Count of failed apply runs |
+| `rabbitmq_config_policy_change_total` | Recorded policy changes |
+| `rabbitmq_config_unmanaged_resources` | Resources lacking an owner/desired record |
+| `rabbitmq_config_secret_exposure_findings` | Secrets detected in artifacts/configs |
 
-Đây là **tên metric minh họa**, không phải metric RabbitMQ mặc định. Nếu dùng Prometheus/Grafana, instrument từ reconciliation controller và tránh gắn tên queue/vhost vào label theo cách làm cardinality bùng nổ.
+These are **illustrative metric names**, not built-in RabbitMQ metrics. If exporting to Prometheus/Grafana, instrument from the reconciliation controller and avoid adding queue/vhost names as high-cardinality labels.
 
-### Khi phát hiện drift cần làm gì?
+### What to Do When Drift Is Detected?
 
 ```mermaid
 flowchart TD
     D[Drift detected] --> O{Known owner / approved exception?}
-    O -->|Có| E[Validate expiry and document]
-    O -->|Không| I[Investigate who/when/why]
+    O -->|Yes| E[Validate expiry and document]
+    O -->|No| I[Investigate who/when/why]
     E --> R{Change safe to reconcile?}
     I --> R
     R -->|Non-destructive| P[PR / approved automation]
@@ -805,131 +805,131 @@ flowchart TD
     V --> A[Close alert and audit]
 ```
 
-Không nên tạo một bot tự động xóa mọi queue không nằm trong Git. Một queue “thừa” có thể là tạm thời hợp lệ, queue do ứng dụng khác sở hữu hoặc queue chứa backlog quan trọng. Phải có policy phân loại scope/owner và **explicit approval** cho thao tác destructive.
+Never build a bot that blindly deletes every queue absent from Git. An "extra" queue could be a valid temporary queue, owned by another app, or holding critical backlogs. Require scope/owner classification and **explicit approval** for destructive actions.
 
-## 18. Break-glass: thay đổi khẩn cấp nhưng vẫn giữ dấu vết
+## 18. Break-Glass: Emergency Changes While Preserving Traceability
 
-Đôi khi production sự cố và operator cần sửa policy ngay trên broker trước khi quy trình PR thông thường hoàn tất. Đây là tình huống **break-glass change**, không phải lý do bỏ versioning.
+Occasionally production suffers an incident requiring an immediate broker policy fix before a normal PR cycle can finish. That is a **break-glass change**, not an excuse to abandon version control.
 
-Một quy trình tối thiểu:
+Minimum workflow:
 
-1. Ghi incident ID, người thực hiện, lý do và thời điểm bắt đầu.
-2. Chụp/sao lưu **phần cấu hình liên quan** một cách an toàn (không phát tán secrets).
-3. Đánh giá rủi ro message loss, đặc biệt TTL, overflow, DLX và policy priority.
-4. Apply thay đổi ở vhost/tài nguyên mục tiêu, không sửa rộng hơn cần thiết.
-5. Theo dõi confirm/return/ACK, DLQ và backlog; rollback nếu gây tác động xấu.
-6. Tạo PR cập nhật desired state hoặc PR hoàn nguyên thay đổi khẩn cấp.
-7. Đánh dấu exception có **thời hạn**; khi hết hạn, reconciliation quay về bình thường.
-8. Rà soát sau sự cố: vì sao cần sửa tay, có thể đưa vào runbook/automation không?
+1. Record incident ID, operator, reason, and start time.
+2. Securely back up/snapshot the **relevant configuration section** (without leaking secrets).
+3. Assess message-loss risk—especially TTL, overflow, DLX, and policy priority.
+4. Apply the fix narrowly to the target vhost/resource without broad edits.
+5. Watch confirms/returns/ACKs, DLQs, and backlogs; roll back if harmful.
+6. Open a PR updating desired state or a PR reverting the emergency change.
+7. Give the exception an **expiration**; once expired, normal reconciliation resumes.
+8. Post-incident review: why was a manual fix needed, and can it be captured in a runbook/automation?
 
-Điều cần tránh là **silent drift kéo dài**: observed state đã đổi nhưng Git vẫn là cấu hình cũ, lần deploy sau có thể ghi đè trở lại và tái tạo sự cố.
+Avoid **prolonged silent drift**: observed state changed while Git still holds old config, causing the next deploy to overwrite the fix and re-trigger the incident.
 
-## 19. Tình huống thực hành: từ Git tới phát hiện drift
+## 19. Practical Lab: From Git to Drift Detection
 
-**Bối cảnh:** dịch vụ `order-service` dùng RabbitMQ exchange `orders.events`, work queue `orders.created.q` và DLQ. Ba môi trường dev, staging, production được khai báo bằng manifest riêng.
+**Context:** `order-service` uses RabbitMQ exchange `orders.events`, work queue `orders.created.q`, and a DLQ. Dev, staging, and production each have dedicated manifests.
 
-### Phần A — Tạo desired state
+### Part A — Create Desired State
 
-1. Chọn một vhost thử nghiệm, ví dụ `/orders-dev`.
-2. Tạo manifest mô tả topic exchange, quorum queue, DLX, DLQ và các binding.
-3. Đặt policy `orders-work-ttl-dlx` chỉ áp dụng cho work queue qua regex neo đầu/cuối.
-4. Lưu manifest vào Git với commit SHA và mô tả owner.
-5. Định nghĩa overlay staging/prod; ghi rõ khác biệt TTL/replica/capacity hợp lệ.
+1. Choose a test vhost, e.g., `/orders-dev`.
+2. Author a manifest defining the topic exchange, quorum queue, DLX, DLQ, and bindings.
+3. Configure policy `orders-work-ttl-dlx` matching only the work queue via start/end anchors.
+4. Commit the manifest to Git with commit SHA and owner metadata.
+5. Define staging/prod overlays, explicitly documenting legitimate TTL/replica/capacity differences.
 
-### Phần B — Provision trong môi trường test
+### Part B — Provision in Test Environment
 
-1. Chạy RabbitMQ test broker hoặc cluster lab có quyền riêng.
-2. Apply manifest bằng công cụ provisioning phù hợp phiên bản.
-3. Xác minh queue type/arguments, binding, policy priority và DLX.
-4. Publish event `evt-100` và kiểm tra route tới work queue.
-5. Reject một message test với `requeue=false` và xác minh DLQ nhận message nếu đã có DLX hợp lệ.
+1. Start a test RabbitMQ broker or lab cluster with separate permissions.
+2. Apply the manifest using version-compatible provisioning tooling.
+3. Verify queue type/arguments, bindings, policy priority, and DLX.
+4. Publish event `evt-100` and verify routing to the work queue.
+5. Reject a test message with `requeue=false` and verify DLQ arrival given a valid DLX.
 
-### Phần C — Cố tình tạo drift
+### Part C — Intentionally Introduce Drift
 
-1. Đổi TTL policy trên broker test mà **không đổi Git**.
-2. Xóa một binding của test.
-3. Tạo một queue tên `orders.unmanaged.q` có vài message test.
-4. Export observed definitions và chuẩn hóa.
-5. So với desired state cho **cùng vhost/môi trường**.
-6. Viết report: resource, field, expected, actual, severity, owner và remediation.
+1. Change the TTL policy on the test broker **without updating Git**.
+2. Delete one test binding.
+3. Create a queue `orders.unmanaged.q` containing a few test messages.
+4. Export observed definitions and normalize them.
+5. Diff against desired state for the **same vhost/environment**.
+6. Write a drift report: resource, field, expected, actual, severity, owner, and remediation.
 
-### Phần D — Phân loại và sửa an toàn
+### Part D — Classify and Remediate Safely
 
-1. Với missing binding, đề xuất apply lại sau khi xác minh không ảnh hưởng ngoài scope.
-2. Với TTL drift, đánh giá tác động message đã hết hạn trước khi rollback policy.
-3. Với queue thừa đang chứa message, **không delete tự động**; xác định owner và retention.
-4. Xác minh không còn drift sau thay đổi và ghi audit commit/time.
-5. Tái chạy integration test publish/consume/reject/DLQ.
+1. For the missing binding, propose reapplying after confirming no out-of-scope side effects.
+2. For TTL drift, assess impact on expired messages before rolling back the policy.
+3. For the extra queue holding messages, **do not auto-delete**; identify owner and retention.
+4. Verify zero remaining drift afterward and log audit commit/timestamp.
+5. Re-run publish/consume/reject/DLQ integration tests.
 
-### Phần E — Tương tác Spring AMQP
+### Part E — Spring AMQP Interaction
 
-1. Tạo `@Bean Queue` với type classic trong một ứng dụng test trong khi broker đã có queue quorum cùng tên.
-2. Quan sát lỗi declare tương thích và giải thích `PRECONDITION_FAILED`.
-3. Điều chỉnh ownership: hoặc thống nhất code và manifest, hoặc để platform quản lý topology và ứng dụng chỉ kết nối.
-4. Kiểm tra một policy TTL có bị queue argument `x-message-ttl` override không.
-5. Viết lại runbook để release sau không lặp xung đột.
+1. Declare a classic `@Bean Queue` in a test app while the broker already has a quorum queue of the same name.
+2. Observe the resulting declaration error and explain `PRECONDITION_FAILED`.
+3. Align ownership: either unify code and manifest, or let the platform manage topology while the app only connects.
+4. Check whether a TTL policy is shadowed by queue argument `x-message-ttl`.
+5. Update the runbook so future releases avoid repeating the conflict.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Mỗi môi trường có desired state có phiên bản và owner.
-- Có quy trình export/normalize/diff mà không làm lộ secret.
-- Phát hiện đúng missing binding, policy value drift, queue thừa và incompatible queue type.
-- Không báo drift giả do thứ tự JSON/runtime fields.
-- Không xóa queue đang có message chỉ để khớp manifest.
-- Có test và audit sau apply; phân biệt rollback cấu hình với tác động dữ liệu không thể đảo ngược.
+- Each environment has a versioned desired state with clear ownership.
+- Export/normalize/diff workflow runs without leaking secrets.
+- Accurately detects missing bindings, policy value drift, extra queues, and incompatible queue types.
+- Produces zero false positives from JSON ordering or runtime fields.
+- Never deletes queues holding messages solely to match manifests.
+- Performs post-apply tests and auditing; distinguishes config rollback from irreversible data effects.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lưu một bản export production làm desired state mà không review | Drift bị hợp thức hóa vô tình | Git PR, review semantic, secret hygiene |
-| Chỉ version control `rabbitmq.conf` | Thiếu topology/policy/permissions | Quản lý từng tầng cấu hình |
-| Chỉ version control definitions | Bỏ sót node config/plugins/TLS | Quản lý deployment settings riêng |
-| So sánh raw JSON như chuỗi | False positive do thứ tự/metadata | Canonicalize keys, arrays và schema |
-| Bỏ queue arguments khỏi diff | Không phát hiện khác queue type/TTL/DLX | Chọn field đúng semantic |
-| So staging trực tiếp với prod | Báo sai drift do vhost/TTL khác hợp lệ | Diff từng env với desired; cross-env qua mapping được duyệt |
-| Thấy policy đúng rồi kết luận TTL đúng | Queue arguments/operator policy có thể tác động | Kiểm tra precedence/effective state |
-| Auto-delete queue không có trong Git | Có thể mất backlog | Phân loại extra resource và approval |
-| Dùng redeclare để đổi classic → quorum | `PRECONDITION_FAILED` hoặc migration thất bại | Queue mới và cutover plan |
-| Import definitions và coi là reconcile hoàn chỉnh | Stale resources và immutable mismatch còn lại | Plan, apply, post-verify, migration |
-| Thay TTL mà không đánh giá backlog | Message hết hạn bất ngờ | Impact analysis, stage, canary, monitor |
-| Rollback policy và nghĩ message quay lại | Message đã discard không phục hồi | Reconciliation dữ liệu/outbox |
-| Commit raw definitions chứa password hash | Lộ dữ liệu nhạy cảm | Sanitize, least privilege, bảo vệ artifacts |
-| Spring app và GitOps cùng sửa queue | Xung đột khai báo | Quy ước ownership và thứ tự rollout |
-| Chỉ so manifest, không smoke-test routing | Cấu hình đúng hình thức nhưng sai nghiệp vụ | Publish/receive/DLQ integration tests |
-| Không ghi nhận break-glass | Git và broker khác mãi về sau | Incident ID, PR follow-up, exception expiry |
-| Gọi tất cả drift là critical | Cảnh báo nhiễu, khó ưu tiên | Severity theo tác động nghiệp vụ |
+| Saving a raw production export as desired state unreviewed | Accidentally legitimizes drift | Git PRs, semantic reviews, secret hygiene |
+| Version-controlling only `rabbitmq.conf` | Misses topology/policies/permissions | Manage every configuration layer |
+| Version-controlling only definitions | Misses node config/plugins/TLS | Manage deployment settings separately |
+| Comparing raw JSON as plain text | False positives from ordering/metadata | Canonicalize keys, arrays, and schema |
+| Stripping queue arguments from diffs | Misses queue type/TTL/DLX differences | Keep semantically meaningful fields |
+| Diffing staging directly against prod | False alarms on valid vhost/TTL differences | Diff each env against its own desired state; compare cross-env via approved mappings |
+| Assuming matching policy implies right effective TTL | Queue arguments/operator policies may override | Verify precedence/effective state |
+| Auto-deleting queues missing from Git | Risks losing backlogs | Classify extra resources and require approval |
+| Redeclaring to switch classic → quorum | `PRECONDITION_FAILED` or failed migration | New queue and cutover plan |
+| Treating definitions import as full reconciliation | Stale resources and immutable mismatches remain | Plan, apply, post-verify, migrate |
+| Lowering TTL without assessing backlog | Messages expire unexpectedly | Impact analysis, staging, canary, monitor |
+| Rolling back policy expecting messages to return | Discarded messages do not recover | Data/outbox reconciliation |
+| Committing raw definitions with password hashes | Sensitive credential exposure | Sanitize, least privilege, protect artifacts |
+| Spring app and GitOps both edit a queue | Declaration conflicts | Ownership contract and rollout ordering |
+| Comparing manifests without routing smoke tests | Syntactically valid yet functionally broken | Publish/receive/DLQ integration tests |
+| Skipping break-glass tracking | Git and broker diverge permanently | Incident ID, follow-up PR, exception expiry |
+| Marking all drift as critical | Alert fatigue obscures real emergencies | Severity tied to business impact |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. `rabbitmq.conf` và RabbitMQ definitions khác nhau ở điểm nào?
-2. Vì sao export definitions không thể thay thế backup message data?
-3. Nêu bốn loại configuration drift thường gặp.
-4. Khi so sánh observed state, vì sao phải sort arrays và chọn fields có chủ đích?
-5. Tại sao không nên bỏ queue `arguments` khỏi phép diff?
-6. Vì sao development và production không cần có TTL giống hệt nhau?
-7. Regular policy, operator policy và client-provided queue arguments có quan hệ thế nào?
-8. Nếu policy TTL là 1 giờ nhưng queue argument là 30 giây, cần kiểm tra điều gì?
-9. Có thể đổi queue type classic sang quorum bằng import definitions hoặc redeclare không?
-10. Tại sao queue “thừa” nhưng còn nhiều message không nên bị xóa tự động?
-11. Spring `RabbitAdmin` và công cụ GitOps có thể xung đột thế nào?
-12. Tại sao rollback TTL policy không khôi phục message đã hết hạn?
-13. Publisher confirms và consumer acknowledgements giúp kiểm thử config routing ở những bước nào?
-14. Những dữ liệu nhạy cảm nào có thể xuất hiện trong definitions export?
-15. Khi nào cần dùng quy trình break-glass và làm gì sau khi sự cố kết thúc?
-16. Vì sao phải có integration test và post-apply drift check dù diff trong PR đã hợp lệ?
-17. Một Git commit SHA trong audit trail giúp ích gì cho kiểm chứng triển khai?
-18. Drift detector nên xử lý thế nào với tài nguyên runtime được tạo hợp lệ?
+1. How do `rabbitmq.conf` and RabbitMQ definitions differ?
+2. Why can't definitions export replace message data backups?
+3. Name four common types of configuration drift.
+4. When comparing observed state, why must arrays be sorted and fields selected deliberately?
+5. Why shouldn't queue `arguments` be excluded from diffs?
+6. Why don't development and production need identical TTLs?
+7. How do regular policies, operator policies, and client-provided queue arguments relate?
+8. If policy TTL is 1 hour while queue argument TTL is 30 seconds, what must be checked?
+9. Can a classic queue be converted to quorum via definitions import or redeclaration?
+10. Why shouldn't an "extra" queue still holding many messages be deleted automatically?
+11. How can Spring `RabbitAdmin` and GitOps tooling conflict?
+12. Why doesn't rolling back a TTL policy recover already-expired messages?
+13. At which steps do publisher confirms and consumer acknowledgements help test routing configs?
+14. What sensitive data can appear inside a definitions export?
+15. When is a break-glass workflow needed, and what must happen once the incident ends?
+16. Why are integration tests and post-apply drift checks necessary even after a valid PR diff?
+17. How does a Git commit SHA in an audit trail help deployment verification?
+18. How should a drift detector handle legitimately created runtime resources?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Lưu cấu hình có phiên bản** giúp biến các thay đổi RabbitMQ thành quyết định có thể xem lại, kiểm thử và truy vết. **Drift detection** xác minh broker và ứng dụng đang chạy có khớp trạng thái mong muốn của **chính môi trường đó** hay không; nó không có nghĩa ép mọi môi trường phải giống nhau.
+**Version-controlled configuration** turns RabbitMQ changes into reviewable, testable, and traceable decisions. **Drift detection** verifies the running broker and applications match the approved desired state **for that environment**—it does not mean forcing every environment to look identical.
 
-Để làm đúng, hãy quản lý **node config, topology, policies, permissions và client settings theo ownership**, export observed state an toàn, canonicalize JSON và phân loại drift theo tác động. Hiểu thứ tự ưu tiên giữa queue arguments, policies và operator policies; không xem import definitions như công cụ tự sửa mọi thuộc tính. Thay đổi queue type, xóa queue hoặc giảm TTL cần migration/impact review thay vì reconcile mù quáng.
+To do this right, govern **node config, topology, policies, permissions, and client settings with clear ownership**, export observed state safely, canonicalize JSON, and classify drift by impact. Understand precedence among queue arguments, policies, and operator policies; never treat definitions import as a magic fixer for every property. Changing queue types, deleting queues, or lowering TTL requires migration and impact review rather than blind reconciliation.
 
-Trong hệ thống RabbitMQ kết hợp Java/Spring AMQP, quy trình tin cậy là **Git PR → validate → integration test → stage → approve → apply → export/verify → audit**. Dù cấu hình đã đúng, vẫn phải dùng publisher confirms, consumer ACK, retry/DLQ và idempotency theo yêu cầu nghiệp vụ để kiểm soát rủi ro dữ liệu trong thời gian thay đổi.
+In RabbitMQ systems with Java/Spring AMQP, the reliable workflow is **Git PR → validate → integration test → stage → approve → apply → export/verify → audit**. Even with clean configuration, still use publisher confirms, consumer ACKs, retries/DLQs, and idempotency per business requirements to protect data during changes.
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Definitions and Schema](https://www.rabbitmq.com/docs/definitions)
 - [RabbitMQ — Configuration](https://www.rabbitmq.com/docs/configure)

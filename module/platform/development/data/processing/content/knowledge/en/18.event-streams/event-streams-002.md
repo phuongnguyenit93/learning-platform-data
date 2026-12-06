@@ -1,67 +1,67 @@
-# Luồng đẩy và luồng kéo dưới góc độ nhận dữ liệu
+# Push Streams and Pull Streams from a Data Ingestion Perspective
 
-Một hệ thống thanh toán muốn chuyển các sự kiện `PAID` đến pipeline tổng hợp doanh thu. Có hai cách tổ chức giao tiếp phổ biến:
+A payment system needs to send `PAID` events to a revenue aggregation pipeline. There are two common ways to organize communication:
 
-- **Luồng đẩy (push):** bên phát sự kiện chủ động chuyển dữ liệu đến đầu nhận, chẳng hạn dịch vụ thanh toán gọi **HTTP webhook** khi có giao dịch.
-- **Luồng kéo (pull):** bên nhận chủ động hỏi nguồn xem có sự kiện mới hay không, chẳng hạn consumer **poll** một log sự kiện theo partition/offset.
+- **Push stream:** the event emitter proactively sends data to the receiver—for example, a payment service calls an **HTTP webhook** when a transaction occurs.
+- **Pull stream:** the receiver proactively asks the source for new events—for example, a consumer **polls** an event log by partition/offset.
 
-Nhìn bề ngoài, hai cách đều đưa một sự kiện đến bước xử lý Java. Nhưng góc nhìn **nhận dữ liệu** rất khác: bên nào quyết định lúc gửi, bên nào giới hạn tốc độ, ai lưu sự kiện khi đầu nhận bị chậm, khi nào xác nhận đã tiếp nhận, và điều gì xảy ra sau mất kết nối?
+On the surface, both approaches deliver an event to a Java processing step. Yet from an **ingestion** perspective they differ substantially: which side decides when to send, which side limits the rate, who buffers events when the receiver slows down, when receipt is acknowledged, and what happens after a connection drop?
 
-Bài thuộc chương **Luồng sự kiện** của module **DATA_PROCESSING**. Ta sẽ dùng ví dụ thanh toán để nối hoạt động nhận dữ liệu với các bước **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** bằng Java Collections và Stream API. Đồng thời, bài phân tích sự khác nhau trong **batch, streaming và xử lý phân tán**, có xét **state, cửa sổ thời gian, backpressure, lỗi, phát lại và đối soát kết quả**.
+This lesson belongs to the **Event Streams** chapter of the **DATA_PROCESSING** module. We will use the payment example to connect data ingestion with **normalization, filtering, transformation, joins, grouping, and aggregation** using Java Collections and Stream API. At the same time, it analyzes differences across **batch, streaming, and distributed processing**, taking into account **state, time windows, backpressure, failures, replay, and result reconciliation**.
 
-## 1. Push và pull nói về quyền chủ động ở một ranh giới
+## 1. Push and Pull Describe Initiative at a Boundary
 
-**Push** và **pull** mô tả *ai khởi động việc chuyển dữ liệu qua một ranh giới cụ thể*, không mô tả toàn bộ kiến trúc của một hệ thống.
+**Push** and **pull** describe *who initiates data transfer across a specific boundary*, not the entire architecture of a system.
 
-| Câu hỏi | Push | Pull |
+| Question | Push | Pull |
 | --- | --- | --- |
-| Ai chủ động bắt đầu chuyển dữ liệu? | Nguồn/producer hoặc bên trung gian phát | Consumer/đầu nhận gửi yêu cầu |
-| Điều gì kích hoạt? | Sự kiện mới, lịch đẩy, thông báo subscription | Lệnh poll, lịch kéo, hoặc yêu cầu đọc tiếp |
-| Ai thường điều khiển nhịp nhận trực tiếp? | Nguồn cần tuân theo tín hiệu từ phía nhận | Consumer chọn thời điểm, kích thước batch và số lượt đọc |
-| Khi đầu nhận chậm? | Cần backpressure/flow control, buffer có giới hạn, retry hoặc broker | Consumer giảm poll/giảm in-flight; nguồn lưu backlog nếu được thiết kế để giữ |
-| Trạng thái đọc thường nằm ở đâu? | Có thể cần tracking delivery/ack/retry ở bên phát | Thường có cursor, checkpoint, offset hoặc continuation token ở bên kéo |
-| Ví dụ dễ hình dung | Webhook, event subscription callback | HTTP polling API, consumer đọc broker theo offset |
+| Who initiates the data transfer? | Source/producer or an intermediary emitter | Consumer/receiver sends a request |
+| What triggers it? | New event, push schedule, subscription notification | Poll command, pull schedule, or next-read request |
+| Who usually controls the immediate ingestion pace? | Source must obey signals from the receiving side | Consumer chooses timing, batch size, and read frequency |
+| When the receiver is slow? | Needs backpressure/flow control, bounded buffers, retries, or a broker | Consumer reduces polling/in-flight work; source retains backlog if designed to hold it |
+| Where does read state typically live? | May require delivery/ack/retry tracking on the sender | Usually has a cursor, checkpoint, offset, or continuation token on the puller |
+| Intuitive examples | Webhook, event subscription callback | HTTP polling API, consumer reading a broker by offset |
 
-**Một pipeline có thể đồng thời sử dụng cả hai.** Ví dụ:
+**A single pipeline can use both simultaneously.** For example:
 
 ```mermaid
 flowchart LR
     A["Payment service"] -->|"PUSH webhook"| B["Ingress HTTP"]
-    B -->|"Ghi bền vững"| C["Event log / broker"]
+    B -->|"Durable write"| C["Event log / broker"]
     D["Java consumer"] -->|"PULL poll"| C
     C -->|"Batch/records"| D
     D --> E["Validate → dedup → transform → aggregate"]
 ```
 
-Webhook từ payment service đến ingress là **push**. Consumer lấy bản ghi từ broker là **pull**. Không có mâu thuẫn: mỗi chữ mô tả **một cạnh của pipeline**.
+The webhook from the payment service to ingress is **push**. The consumer fetching records from the broker is **pull**. There is no contradiction: each word describes **one edge of the pipeline**.
 
-> Đừng đồng nhất “push = thời gian thực, pull = chạy batch”. Một consumer pull có thể dùng **long poll** và nhận dữ liệu với độ trễ thấp; một hệ push cũng có thể gom sự kiện thành batch rồi mới gửi.
+> Do not equate "push = real time, pull = batch." A pull consumer can use **long polling** and receive data with low latency; a push system can also batch events before sending.
 
-### 1.1. Khái niệm “dữ liệu đã đến” cần được định nghĩa
+### 1.1. What "Data Has Arrived" Means Must Be Defined
 
-Một sự kiện có thể đã:
+An event may have:
 
-1. Đến card mạng hoặc socket;
-2. Được HTTP handler hoặc poll client đọc;
-3. Được đặt vào hàng đợi RAM;
-4. Được ghi bền vững vào log/state store;
-5. Được chuẩn hóa/kiểm tra và ra quyết định;
-6. Được ghi kết quả nghiệp vụ vào sink;
-7. Được checkpoint/commit tiến độ nguồn.
+1. Reached a network card or socket;
+2. Been read by an HTTP handler or poll client;
+3. Been placed into an in-memory queue;
+4. Been durably written to a log/state store;
+5. Been normalized/validated and decided upon;
+6. Had its business output written to a sink;
+7. Had its source progress checkpointed/committed.
 
-Các mốc này **không tương đương**. Một HTTP response `200 OK` chỉ xác nhận **điều mà hợp đồng của endpoint định nghĩa**, không tự chứng minh sự kiện đã góp vào báo cáo doanh thu. Một consumer tăng offset chỉ cho biết tiến độ đã được ghi nhận theo cơ chế cụ thể; nếu tăng quá sớm, dữ liệu có thể bị mất sau crash.
+These milestones are **not equivalent**. An HTTP `200 OK` response only confirms **what the endpoint's contract defines**; it does not prove the event has contributed to the revenue report. A consumer advancing an offset only indicates progress recorded by a specific mechanism; advancing it too early can lose data after a crash.
 
-Để so sánh push và pull công bằng, hãy tách:
+To compare push and pull fairly, separate:
 
-- **Delivery:** đưa một bản ghi từ nguồn sang consumer.
-- **Durability:** sự kiện đã được lưu ở đâu để phục hồi khi lỗi.
-- **Processing:** chuẩn hóa, lọc, dedup, join và tính toán.
-- **Acknowledgement/commit:** thông báo phần việc nào đã được hoàn tất.
-- **Publication:** kết quả đầu ra nào đã có hiệu lực với bên tiêu thụ.
+- **Delivery:** transferring a record from source to consumer.
+- **Durability:** where the event is stored to recover from failures.
+- **Processing:** normalization, filtering, deduplication, joining, and computation.
+- **Acknowledgement/commit:** signaling which portion of work is complete.
+- **Publication:** which output results are visible to downstream consumers.
 
-## 2. Luồng đẩy: nguồn chủ động gửi, đầu nhận phải sẵn sàng
+## 2. Push Streams: Source Sends Proactively, Receiver Must Be Ready
 
-Một kịch bản push điển hình là webhook:
+A typical push scenario is a webhook:
 
 ```mermaid
 sequenceDiagram
@@ -70,56 +70,56 @@ sequenceDiagram
     participant Q as Durable queue
     participant W as Processing worker
     P->>I: POST event E1 + delivery ID
-    I->>I: Xác thực, kiểm tra envelope, giới hạn dung lượng
-    I->>Q: Ghi sự kiện bền vững
-    Q-->>I: Ghi thành công
-    I-->>P: HTTP 2xx: đã nhận theo hợp đồng ingress
-    W->>Q: Nhận sự kiện để xử lý
-    W->>W: Validate, dedup, tổng hợp
-    W->>Q: Xác nhận/commit sau khi lưu hiệu ứng đúng
+    I->>I: Authenticate, check envelope, enforce size limits
+    I->>Q: Durably write event
+    Q-->>I: Write succeeded
+    I-->>P: HTTP 2xx: received per ingress contract
+    W->>Q: Receive event for processing
+    W->>W: Validate, dedup, aggregate
+    W->>Q: Ack/commit after persisting valid effects
 ```
 
-Trong sơ đồ, ingress **chỉ trả thành công sau khi việc nhận bền vững đã được xác nhận**. Đó là một hợp đồng nhận dữ liệu an toàn thường dùng; không phải mọi webhook ngoài thực tế đều làm như vậy.
+In the diagram, ingress **only returns success after durable ingestion is confirmed**. That is a commonly used safe ingestion contract; not every webhook in practice behaves this way.
 
-### 2.1. Ưu điểm của push
+### 2.1. Advantages of Push
 
-- **Ít độ trễ chờ poll** khi producer gửi ngay sau khi sự kiện xuất hiện và mạng thông suốt.
-- Không cần gửi yêu cầu định kỳ chỉ để nhận câu trả lời “chưa có dữ liệu”.
-- Phù hợp với nguồn bên ngoài chỉ hỗ trợ callback/notification.
-- Có thể tách kết nối qua ingress/broker để worker xử lý và mở rộng độc lập.
+- **Low poll-wait latency** when the producer sends immediately upon event occurrence and the network is healthy.
+- No need to send periodic requests only to get "no data yet" responses.
+- Fits external sources that only support callbacks/notifications.
+- Connections can be decoupled via ingress/broker so workers process and scale independently.
 
-### 2.2. Các khó khăn của push
+### 2.2. Challenges of Push
 
-- **Burst:** 10.000 sự kiện đến cùng lúc có thể vượt worker, queue, giới hạn kết nối hoặc ngân sách RAM.
-- **Đầu nhận không sẵn sàng:** producer cần chính sách retry, backoff và cách giữ payload cho đến khi được xác nhận.
-- **Không kiểm soát nguồn ngoài:** mỗi đối tác có giới hạn retry, thời gian timeout và định nghĩa status code riêng.
-- **Bảo mật endpoint:** phải xác thực nguồn, kiểm tra chữ ký/token, hạn chế replay và không tin tưởng payload vừa tới.
-- **Nhiều delivery:** nếu response thành công bị thất lạc, producer có thể gửi lại cùng một sự kiện.
+- **Bursts:** 10,000 events arriving at once can overwhelm workers, queues, connection limits, or RAM budgets.
+- **Receiver unavailability:** the producer needs retry policies, backoff, and a way to retain payloads until acknowledged.
+- **No control over external sources:** each partner has its own retry limits, timeouts, and status code semantics.
+- **Endpoint security:** must authenticate sources, verify signatures/tokens, mitigate replays, and never trust incoming payloads blindly.
+- **Multiple deliveries:** if a success response is lost, the producer may redeliver the same event.
 
-Push không có nghĩa “nguồn muốn gửi bao nhiêu cũng được”. Một server nhận sự kiện tốt cần **giới hạn kết nối đồng thời, payload size, thời gian xử lý, in-flight và byte đang chờ**, đồng thời báo quá tải theo giao thức.
+Push does not mean "the source can send as much as it wants." A sound event-receiving server must **bound concurrent connections, payload size, processing time, in-flight items, and queued bytes**, and signal overload via protocol semantics.
 
-### 2.3. ACK trong push: nhận được hay xử lý xong?
+### 2.3. ACK in Push: Received or Finished Processing?
 
-Giả sử endpoint nhận E1, thêm E1 vào `ArrayDeque` trong RAM rồi lập tức trả `200`. Máy chủ crash trước khi worker xử lý; E1 biến mất khỏi RAM nhưng producer đã được báo thành công. Đây là lỗi **ACK sớm**.
+Suppose an endpoint receives E1, pushes E1 onto an in-memory `ArrayDeque`, and immediately returns `200`. The server crashes before a worker processes it; E1 vanishes from RAM while the producer was told it succeeded. This is an **early ACK** bug.
 
-Ba thiết kế thường gặp:
+Three common designs:
 
-| Hợp đồng phản hồi | Được coi là hoàn thành khi nào? | Điều cần có |
+| Response Contract | Considered Complete When? | Requirements |
 | --- | --- | --- |
-| **Đã chuyển vào bộ nhớ** | Server đọc và lưu tạm trong RAM | Chỉ phù hợp khi chủ đích chấp nhận mất dữ liệu |
-| **Đã nhận bền vững** | Event được ghi vào durable log/inbox | Worker xử lý async, producer có thể ngừng retry |
-| **Đã xử lý nghiệp vụ** | Sink đã ghi hiệu ứng đúng và có thể xác minh | Latency phản hồi dài, timeout/retry phức tạp hơn |
+| **Handed off to memory** | Server reads and buffers temporarily in RAM | Suitable only when data loss is explicitly acceptable |
+| **Durably ingested** | Event is written to a durable log/inbox | Workers process asynchronously; producer can stop retrying |
+| **Business processed** | Sink has written valid effects verifiably | Longer response latency, more complex timeouts/retries |
 
-Không được **trả `2xx` trước rồi hy vọng** một hàng đợi chưa bền sẽ không mất điện, nếu hợp đồng yêu cầu không mất sự kiện.
+Never **return `2xx` first and hope** an undurable queue won't lose power if the contract requires zero event loss.
 
-Với webhook HTTP, `429 Too Many Requests` hoặc `503 Service Unavailable` có thể là tín hiệu quá tải **nếu bên gửi có quy tắc retry phù hợp**. Kiểm tra tài liệu/thỏa thuận bên gửi: không phải nguồn webhook nào cũng retry mọi mã lỗi, và độ trễ/backoff có thể khác nhau. Không sử dụng mã lỗi như một hàng đợi bền vững nếu producer không có cam kết giữ và gửi lại.
+For HTTP webhooks, `429 Too Many Requests` or `503 Service Unavailable` can act as overload signals **if the sender has suitable retry rules**. Check the sender's documentation/agreement: not every webhook source retries every error code, and backoff/delays vary. Do not treat error codes as a durable queue if the producer does not guarantee retention and redelivery.
 
-## 3. Luồng kéo: consumer chủ động hỏi nguồn
+## 3. Pull Streams: Consumer Proactively Queries the Source
 
-Pull thường có hai hình thức:
+Pull typically takes two forms:
 
-- **Polling API:** định kỳ gọi endpoint để lấy các bản ghi hoặc phần dữ liệu mới hơn cursor/timestamp.
-- **Đọc log/broker:** consumer yêu cầu dữ liệu theo partition/offset, lấy tối đa một lượng dữ liệu trong mỗi lượt và commit tiến độ đã xử lý.
+- **Polling API:** periodically calling an endpoint to fetch records or data newer than a cursor/timestamp.
+- **Log/broker reading:** consumer requests data by partition/offset, fetches up to a limit per turn, and commits processed progress.
 
 ```mermaid
 sequenceDiagram
@@ -129,57 +129,57 @@ sequenceDiagram
     C->>B: poll(partition, offset, maxRecords)
     B-->>C: batch E1, E2, E3
     C->>C: Validate + dedup + aggregate
-    C->>S: Ghi state/kết quả theo checkpoint
-    S-->>C: Ghi thành công
-    C->>B: Commit offset phù hợp
+    C->>S: Write state/results per checkpoint
+    S-->>C: Write succeeded
+    C->>B: Commit appropriate offset
     C->>B: poll(next offset, maxRecords)
 ```
 
-### 3.1. Ưu điểm của pull
+### 3.1. Advantages of Pull
 
-- Consumer chủ động quyết định **kích thước batch**, số công việc đồng thời và tần suất lấy.
-- Dễ **tạm dừng nhận thêm** khi CPU, state hoặc sink bị quá tải, nếu nguồn lưu backlog đủ lâu.
-- Có thể replay một phạm vi từ **offset/cursor** đã lưu nếu nguồn hỗ trợ retention và đọc lại.
-- Phù hợp cho ingest nhiều partition, micro-batch, backfill hoặc consumer nhóm theo khóa.
+- Consumer controls **batch size**, concurrency, and fetch frequency.
+- Easy to **pause taking more work** when CPU, state, or sink is overloaded, provided the source holds backlog long enough.
+- Can replay a range from a saved **offset/cursor** if the source supports retention and re-reading.
+- Well suited for multi-partition ingestion, micro-batching, backfill, or key-grouped consumers.
 
-### 3.2. Các khó khăn của pull
+### 3.2. Challenges of Pull
 
-- **Empty polls:** hỏi quá thường xuyên gây tốn request và CPU khi ít sự kiện; hỏi quá thưa tăng độ trễ.
-- **Quản lý cursor/offset:** sai một đơn vị, bỏ qua khoảng offset hoặc commit sớm có thể mất dữ liệu; commit muộn có thể dẫn đến phát lại.
-- **Retention:** nếu consumer chậm lâu hơn thời gian dữ liệu được giữ, một số log có thể không còn đủ dữ liệu để replay.
-- **Pagination/rate limit:** cursor API có thể hết hạn, trang có bản ghi bị thêm/xóa trong lúc phân trang hoặc dữ liệu không có thứ tự ổn định.
-- **Lỗi phân vùng:** một partition chậm hoặc một khóa nóng có thể làm độ trễ tăng mặc dù tổng throughput hệ thống vẫn tốt.
+- **Empty polls:** polling too often wastes requests and CPU when events are sparse; polling too rarely increases latency.
+- **Cursor/offset management:** an off-by-one error, skipping an offset range, or committing early can lose data; committing late can trigger replays.
+- **Retention:** if the consumer falls behind longer than data retention, log segments may no longer have enough data for replay.
+- **Pagination/rate limits:** API cursors may expire, pages may have insertions/deletions mid-pagination, or data may lack a stable order.
+- **Partition skew:** one slow partition or hot key can raise latency even while overall throughput looks fine.
 
-### 3.3. Polling ngắn, long polling và luồng kết nối dài
+### 3.3. Short Polling, Long Polling, and Long-Lived Streams
 
-| Cơ chế | Cách nhận | Lưu ý |
+| Mechanism | Reception Style | Notes |
 | --- | --- | --- |
-| Short polling | Gửi request theo chu kỳ, nguồn trả ngay | Có thể nhiều response rỗng và độ trễ giữa các kỳ poll |
-| Long polling | Gửi request, nguồn đợi đến khi có dữ liệu/timeout | Giảm empty polls; vẫn là consumer chủ động yêu cầu |
-| Server-Sent Events | Client mở kết nối; server phát event trên kết nối đó | Xét trên kết nối đã mở, server **đẩy** dữ liệu; cần xử lý reconnect và cursor |
-| WebSocket | Hai chiều sau handshake | Cần xét **ai chủ động phát từng message**; không mặc nhiên toàn kết nối là push hoặc pull |
-| Reactive Streams / Flow | Publisher phát theo số phần tử Subscriber đã yêu cầu | Kết hợp **delivery kiểu push** với **backpressure dựa trên demand** |
-| Broker consumer poll | Consumer yêu cầu batch theo position | Broker lưu log và cung cấp cơ chế theo dõi tiến độ tùy sản phẩm |
+| Short polling | Send periodic requests; source responds immediately | Can cause many empty responses and inter-poll delay |
+| Long polling | Send request; source waits until data arrives or timeout | Reduces empty polls; consumer still initiates requests |
+| Server-Sent Events | Client opens connection; server emits events over it | Over the open connection, server **pushes** data; needs reconnect and cursor handling |
+| WebSocket | Bidirectional after handshake | Must examine **who initiates each message**; don't label the whole connection push or pull |
+| Reactive Streams / Flow | Publisher emits up to Subscriber's requested count | Combines **push-style delivery** with **demand-based backpressure** |
+| Broker consumer poll | Consumer requests batches by position | Broker stores log and tracks progress per product design |
 
-Trong Java, `java.util.concurrent.Flow` định nghĩa giao thức publisher/subscriber có `Subscription.request(n)`. Nguồn có thể **gọi `onNext` để đẩy**, nhưng chỉ theo **demand** được subscriber yêu cầu. Đó là ví dụ phản chứng cho ý nghĩ “push chắc chắn không thể backpressure”.
+In Java, `java.util.concurrent.Flow` defines a publisher/subscriber protocol with `Subscription.request(n)`. The source can **call `onNext` to push**, but only according to **demand** requested by the subscriber. That is a counterexample to the belief that "push can never have backpressure."
 
-Ngược lại, consumer pull gọi `poll` không có nghĩa nó đã áp dụng backpressure end-to-end: producer khác vẫn có thể ghi dữ liệu vào broker nhanh hơn consumer đọc, làm **lag tăng**.
+Conversely, a pull consumer calling `poll` does not mean it has end-to-end backpressure: producers can still write to the broker faster than the consumer reads, causing **lag growth**.
 
-## 4. Push và pull không quyết định bảo đảm delivery
+## 4. Push and Pull Do Not Determine Delivery Guarantees
 
-Một sự kiện E1 có thể được phát nhiều lần hoặc bị mất trong **cả hai mô hình**, tùy cơ chế ACK, lưu trữ, retry và commit.
+An event E1 can be delivered multiple times or lost in **both models**, depending on ACK, storage, retry, and commit mechanisms.
 
-### 4.1. At-most-once, at-least-once, exactly-once effect
+### 4.1. At-Most-Once, At-Least-Once, Exactly-Once Effect
 
-| Cách hiểu | Cách vận hành điển hình | Đánh đổi |
+| Interpretation | Typical Operation | Trade-off |
 | --- | --- | --- |
-| **At-most-once delivery** | Xác nhận/bỏ qua tiến độ trước khi hiệu ứng bền vững hoàn tất | Không nhân bản theo đường delivery đó, nhưng có thể mất |
-| **At-least-once delivery** | Chỉ xác nhận khi đã xử lý đủ an toàn; lỗi có thể phát lại | Không mất trong phạm vi retention/retry được bảo đảm, nhưng có thể trùng |
-| **Exactly-once processing effect** | Dedup/transaction/state+sink+source progress phối hợp đúng | Hiệu ứng logic xuất hiện một lần; không có nghĩa network chỉ truyền một lần |
+| **At-most-once delivery** | Acknowledge/advance progress before durable effects complete | No duplication along that delivery path, but may lose data |
+| **At-least-once delivery** | Acknowledge only after safe processing; failures may redeliver | No loss within guaranteed retention/retry bounds, but duplicates possible |
+| **Exactly-once processing effect** | Dedup/transaction/state+sink+source progress coordinated properly | Logical effect occurs once; does not mean network transmitted once |
 
-**Exactly-once không phải tính chất tự động của push hay pull.** Nếu webhook gửi lại E1 do timeout, hoặc consumer đọc lại E1 sau crash trước commit, đầu xử lý phải ngăn một giao dịch được cộng hai lần.
+**Exactly-once is not an automatic property of push or pull.** If a webhook retries E1 due to timeout, or a consumer re-reads E1 after crashing before commit, the processing side must prevent a transaction from being added twice.
 
-### 4.2. Phải phân biệt ba định danh
+### 4.2. Distinguish Three Identifiers
 
 ```text
 sourceRef          = orders-webhook/request-0082
@@ -187,29 +187,29 @@ deliveryAttemptId  = attempt-3
 businessEventKey   = (tenantId=T1, eventId=E1)
 ```
 
-- `sourceRef` truy vết bản ghi đến từ đâu; offset có thể là source reference của log.
-- `deliveryAttemptId` có thể thay đổi mỗi lần phát lại **cùng sự kiện**.
-- `businessEventKey` là định danh logic mà pipeline dùng để chống cộng trùng nếu hợp đồng bảo đảm ổn định.
+- `sourceRef` traces where a record came from; an offset can serve as a log's source reference.
+- `deliveryAttemptId` may change on every redelivery of **the same event**.
+- `businessEventKey` is the logical identifier the pipeline uses to prevent double-counting when contracts guarantee stability.
 
-**Không dedup theo HTTP request ID nếu mỗi retry tạo request ID mới.** Cũng không được dedup chỉ theo `eventId` khi nhiều tenant có thể tạo cùng ID. Nếu nguồn gửi hai payload khác nhau cho cùng một event key, cần tách **xung đột phiên bản** khỏi **duplicate cùng nội dung**.
+**Do not deduplicate by HTTP request ID if every retry generates a new request ID.** Nor should you deduplicate solely by `eventId` when multiple tenants can generate the same ID. If the source sends two different payloads for the same event key, separate **version conflicts** from **identical duplicates**.
 
-### 4.3. Tình huống crash và quyết định ACK
+### 4.3. Crash Scenarios and ACK Decisions
 
 ```text
-A. Nhận E1
-B. Chuẩn hóa, dedup
-C. Cộng vào state
-D. Ghi snapshot kết quả hoặc durable state
-E. Commit offset / trả ACK
+A. Receive E1
+B. Normalize, dedup
+C. Add to state
+D. Write result snapshot or durable state
+E. Commit offset / return ACK
 ```
 
-Nếu crash **trước D**, cần có cách đọc lại E1; state RAM chưa được chốt không thể tự cứu. Nếu crash **sau D nhưng trước E**, E1 có thể được gửi lại; khi đó phải biết **E1 đã có hiệu lực ở D** để tránh cộng lần nữa.
+If a crash happens **before D**, there must be a way to re-read E1; unpersisted RAM state cannot save itself. If a crash happens **after D but before E**, E1 may be redelivered; you must know **E1 already took effect at D** to avoid adding it again.
 
-Các cách giải quyết có thể dùng **transaction** gắn kết state và tiến độ, **inbox/outbox**, idempotent upsert theo khóa/phiên bản, hoặc trạng thái dedup bền vững đi cùng output. `HashSet` trong RAM chỉ là ví dụ thuật toán, **không đủ bảo đảm sau restart**.
+Solutions include **transactions** binding state and progress, **inbox/outbox**, idempotent upserts by key/version, or durable dedup state persisted alongside output. An in-memory `HashSet` is only an algorithmic illustration and is **insufficient after restart**.
 
-## 5. Backpressure, queue và giới hạn tài nguyên
+## 5. Backpressure, Queues, and Resource Limits
 
-Giả sử nguồn tạo `1.200 sự kiện/giây`, phía xử lý chỉ hoàn thành `900 sự kiện/giây`:
+Suppose a source generates `1,200 events/second` while processing completes only `900 events/second`:
 
 ```text
 inputRate = 1200/s
@@ -218,121 +218,121 @@ backlogGrowth ≈ max(0, 1200 - 900) = 300/s
 after 5 minutes ≈ 300 × 300 = 90.000 events
 ```
 
-Đây là ước lượng cho tốc độ đều; lưu lượng thực có thể bùng phát và một số bản ghi tốn thời gian xử lý hơn nhiều. Nếu mỗi event trong queue chiếm trung bình 600 byte đã tính sơ bộ cả payload/object, 90.000 bản ghi có thể chiếm khoảng **54 MB**, chưa kể overhead khác, dedup state, join buffer, GC và checkpoint.
+This assumes a steady rate; real traffic can burst and some records take far longer to process. If each queued event takes an average of 600 bytes roughly including payload/object, 90,000 records occupy about **54 MB**, excluding other overhead, dedup state, join buffers, GC, and checkpoints.
 
-### 5.1. Push: giới hạn in-flight và trả quyền nhận
+### 5.1. Push: Bound In-Flight Work and Push Back on Admission
 
-Một cổng nhận push nên:
+A push ingress gateway should:
 
-1. Giới hạn **kết nối đồng thời**, request size, payload byte và số sự kiện chờ.
-2. Xác thực request, kiểm tra schema/envelope ở bước thích hợp.
-3. Khi nhận đủ, ghi event vào **durable queue** hoặc xử lý/commit trực tiếp theo hợp đồng.
-4. Khi đầy, phát tín hiệu backpressure (demand, quota, protocol flow control) hoặc trả phản hồi quá tải theo thỏa thuận.
-5. Giữ metric: rejected admission, queue depth, backlog, tuổi chờ và tỉ lệ retry.
+1. Bound **concurrent connections**, request size, payload bytes, and queued event count.
+2. Authenticate requests and validate schemas/envelopes at the proper stage.
+3. Once admitted, write the event to a **durable queue** or process/commit directly per contract.
+4. When full, emit backpressure signals (demand, quota, protocol flow control) or return an overload response per agreement.
+5. Track metrics: rejected admissions, queue depth, backlog, wait age, and retry rate.
 
-**Queue đầy không phải lý do hợp lệ để âm thầm loại giao dịch đã được chấp nhận.** `offer()` trả `false` phải được xử lý. Nếu không giữ được bản ghi mà vẫn trả thành công, đó có thể là mất dữ liệu.
+**A full queue is not a valid excuse to silently drop accepted transactions.** A `false` return from `offer()` must be handled. Failing to persist a record after returning success is data loss.
 
-### 5.2. Pull: giảm lượt đọc mà không làm mất offset
+### 5.2. Pull: Throttle Reads Without Losing Offsets
 
-Consumer pull có thể điều chỉnh:
+A pull consumer can tune:
 
-- `maxRecords`, `maxBytes` và số request/partition đang xử lý;
-- Số worker xử lý, tốc độ ghi sink và cơ chế queue giữa poll và processor;
-- Tần suất poll, thời gian long poll, tốc độ tiếp nhận theo quota nguồn;
-- Thời điểm commit **sau xử lý bền vững**, không commit khi chỉ mới nhận vào RAM.
+- `maxRecords`, `maxBytes`, and concurrent requests/partitions;
+- Processing worker count, sink write rate, and queueing between poll and processor;
+- Poll frequency, long-poll timeout, and ingestion rate per source quota;
+- Commit timing **after durable processing**, never upon buffering in RAM alone.
 
-Một nguồn log có retention giới hạn sẽ trở thành nút rủi ro nếu consumer liên tục chậm: backlog trên broker có thể vượt retention. Vì vậy, **pull dễ điều tiết lượt nhận hơn nhưng không được phép bỏ qua bài toán công suất và tuổi backlog**.
+A log source with finite retention becomes a risk point if the consumer lags persistently: the broker backlog may outlive retention. Hence, **pull makes throttling reads easier, but you still cannot ignore capacity and backlog age**.
 
-### 5.3. Bộ đệm hữu hạn không chỉ đếm phần tử
+### 5.3. Bounded Buffers Count More Than Elements
 
-Giới hạn `1000 bản ghi` chưa đủ nếu một bản ghi có thể chứa payload 30 MB. Nên đặt **cả giới hạn theo số lượng, byte, chiều dài trường, số khóa state, dung lượng pending join và concurrency**.
+A limit of `1000 records` is not enough if a single record can carry a 30 MB payload. Set **limits on count, bytes, field lengths, state key count, pending join capacity, and concurrency**.
 
-Nếu một nguồn yêu cầu thời gian phản hồi thấp nhưng sink rất chậm, tách ingress và worker bằng broker bền vững có thể giúp chống burst. Tuy nhiên, broker không phải kho vô hạn: cần theo dõi dung lượng, retention và rate end-to-end.
+If a source demands low response latency while the sink is very slow, decoupling ingress and workers with a durable broker helps absorb bursts. Still, a broker is not infinite storage: monitor disk capacity, retention, and end-to-end rate.
 
-## 6. Hợp đồng sự kiện dùng chung cho push và pull
+## 6. Shared Event Contract for Both Push and Pull
 
-Không nên để đường push và pull tạo hai ý nghĩa doanh thu khác nhau chỉ vì transport khác. Sau khi **nhận an toàn**, cùng một pipeline nghiệp vụ nên xử lý:
+Push and pull paths should not produce different revenue interpretations simply because transport differs. After **safe ingestion**, the same business pipeline should process:
 
 ```text
 Envelope:
-  sourceSystem / sourceRef / partition / offset (nếu có)
+  sourceSystem / sourceRef / partition / offset (if any)
   deliveryAttemptId
   tenantId, eventId, eventTime, ingestedAt
   schemaVersion, payload, integrity/authentication metadata
 
 Domain:
   status: PAID | CANCELLED
-  amountVnd: số nguyên không âm
+  amountVnd: non-negative integer
   businessDay: LocalDate(eventTime at Asia/Ho_Chi_Minh)
   groupKey: (businessDay, tenantId)
 ```
 
-`ingestedAt` cho biết khi đầu nhận thấy một sự kiện; `eventTime` chỉ thời điểm nghiệp vụ xảy ra. Hai đồng hồ có thể rất khác nhau khi mạng gián đoạn hoặc consumer có backlog. **Không được dùng ngày nhận thay ngày sự kiện** nếu dashboard được định nghĩa theo event time.
+`ingestedAt` shows when the receiver saw an event; `eventTime` indicates when the business event occurred. Those two clocks can diverge widely during network outages or consumer backlogs. **Do not substitute ingestion date for event date** when dashboards are defined by event time.
 
-### 6.1. Nhận khác với chấp nhận vào chỉ số
+### 6.1. Ingestion Differs from Metric Inclusion
 
-Sau parsing/normalization và kiểm tra:
+After parsing/normalization and validation:
 
 ```text
 RECEIVED
   ├─ ACCEPTED_UNIQUE ─┬─ INCLUDED_BY_RULE  (PAID)
   │                  └─ EXCLUDED_BY_RULE  (CANCELLED)
-  ├─ DUPLICATE_DELIVERY                 (cùng event key/nội dung)
-  └─ REJECTED                           (sai schema, amount, ID xung đột...)
+  ├─ DUPLICATE_DELIVERY                 (same event key/content)
+  └─ REJECTED                           (bad schema, amount, conflicting ID...)
 ```
 
-Trong ví dụ này, các nhánh loại trừ nhau tại cùng một phạm vi:
+In this example, branches are mutually exclusive within the same scope:
 
 ```text
 received = acceptedUnique + duplicateDeliveries + rejected
 acceptedUnique = includedByRule + excludedByRule
 sum(group.count) = includedByRule
-sum(group.sum) = sum(amountVnd của các included events)
+sum(group.sum) = sum(amountVnd of included events)
 ```
 
-Nếu còn `PENDING_REFERENCE`, `RETRYING` hay bản cập nhật revision, phương trình số lần nhận phải bổ sung nhánh hoặc phân định thời điểm chốt phù hợp. **REJECTED nghiệp vụ** (đã có quyết định cách ly theo hợp đồng) khác **lỗi hạ tầng tạm thời**: khi chưa ghi được audit/quarantine, không thể coi bản ghi đã xử lý an toàn chỉ vì parse thất bại.
+If there are `PENDING_REFERENCE`, `RETRYING`, or revision updates, the receipt equation must add branches or define an explicit finalization point. **Business REJECTED** (a quarantined contract decision) differs from **transient infrastructure error**: when audit/quarantine cannot be durably written, a record cannot be considered safely handled merely because parsing failed.
 
-### 6.2. Thứ tự: offset không phải event time
+### 6.2. Ordering: Offset Is Not Event Time
 
-- Log thường bảo đảm **thứ tự vị trí trong một partition**, không tự đảm bảo thứ tự thời gian giữa mọi partition.
-- Webhook từ nhiều nguồn có thể đến **không theo thứ tự sự kiện xảy ra**.
-- Batch poll có thể nhận một phần theo cursor nhưng các worker xử lý **song song** và hoàn thành khác thứ tự.
-- Nếu hai bản ghi là revision của cùng đơn, dùng **revision/version hoặc quy tắc phân xử**; không mặc định “bản nhận cuối cùng là đúng” khi dữ liệu đến lệch.
-- Sắp xếp output theo event time là một bước xử lý riêng, không phải bảo đảm mặc định của cơ chế push hoặc pull.
+- Logs usually guarantee **positional order within a partition**, not temporal order across all partitions.
+- Webhooks from multiple sources can arrive **out of occurrence order**.
+- Batch polls may fetch a slice by cursor while workers process **in parallel** and finish out of order.
+- If two records are revisions of the same order, use **revision/version or arbitration rules**; do not assume "last arrived wins" when data arrives skewed.
+- Sorting output by event time is a separate processing step, not a built-in guarantee of push or pull.
 
-## 7. Java 17: hai cách nhận, một kết quả nghiệp vụ
+## 7. Java 17: Two Ingestion Modes, One Business Outcome
 
-Ví dụ dưới đây dùng **cùng 10 lượt delivery** để mô phỏng:
+The example below uses **the same 10 deliveries** to simulate:
 
-1. **Push:** nguồn lần lượt chuyển delivery vào `ArrayDeque` có capacity 2. Khi queue đầy, demo **xử lý một delivery đang chờ trước khi nhận tiếp**; số lần gặp giới hạn được đếm thành `backpressureSignals`.
-2. **Pull:** consumer đọc các delivery từ một danh sách giả lập log theo **batch tối đa 3 bản ghi**, rồi ghi nhận cursor sau khi xử lý trọn batch.
-3. Hai nhánh dùng cùng `normalize()` và `IngestionState`; cùng nhận một sự kiện gửi trùng ở timestamp khác biểu diễn nhưng cùng `Instant`, một amount sai và một event key xung đột.
-4. So sánh tập nhóm, số đếm và tổng tiền để chứng minh rằng **khác kiểu delivery không bắt buộc làm khác kết quả nghiệp vụ**.
+1. **Push:** the source feeds deliveries sequentially into an `ArrayDeque` of capacity 2. When full, the demo **processes one waiting delivery before accepting the next**; the number of limit hits is counted as `backpressureSignals`.
+2. **Pull:** the consumer reads deliveries from a simulated log list in **batches of at most 3 records**, then records the cursor after processing the full batch.
+3. Both paths share `normalize()` and `IngestionState`; both see one duplicate delivery with a differently formatted timestamp representing the same `Instant`, one invalid amount, and one conflicting event key.
+4. Compare group sets, counts, and sums to prove that **different delivery modes do not have to change business outcomes**.
 
-**Đây là mô phỏng trong một JVM, không phải một máy chủ HTTP, broker, state store hay giao thức ACK bền vững.** Queue và cursor chỉ ở RAM. Đối với dữ liệu thật, nguồn phải có cơ chế giữ và phát lại, việc công bố kết quả và checkpoint phải phối hợp bền vững. Ví dụ chủ ý **không chạy build/QA chuyên môn** trong bước viết bài.
+**This is a single-JVM simulation, not an HTTP server, broker, state store, or durable ACK protocol.** Queues and cursors live only in RAM. For real data, sources need retention and replay, and result publication plus checkpoints must coordinate durably. The example intentionally **does not execute build/specialized QA** during authoring.
 
-### 7.1. Bộ dữ liệu
+### 7.1. Dataset
 
-Trong 10 lượt nhận:
+Across the 10 deliveries:
 
-| Delivery | Tenant/eventId | Status | Tiền VND | Quyết định |
+| Delivery | Tenant/eventId | Status | Amount VND | Decision |
 | ---: | --- | --- | ---: | --- |
 | 1 | T1/E1 | PAID | 100 | ACCEPTED |
 | 2 | T1/E2 | PAID | 200 | ACCEPTED |
-| 3 | T1/E3 | CANCELLED | 300 | ACCEPTED nhưng EXCLUDED |
-| 4 | T2/E1 | PAID | 50 | ACCEPTED, cùng eventId nhưng tenant khác |
-| 5 | T1/E4 | PAID | 75 | ACCEPTED, thuộc ngày 28/11 |
-| 6 | T1/E5 | PAID | -5 | REJECTED: tiền âm |
-| 7 | T1/E2 | ` paid ` | 200 | DUPLICATE: cùng Instant sau chuẩn hóa |
+| 3 | T1/E3 | CANCELLED | 300 | ACCEPTED but EXCLUDED |
+| 4 | T2/E1 | PAID | 50 | ACCEPTED, same eventId but different tenant |
+| 5 | T1/E4 | PAID | 75 | ACCEPTED, belongs to 28/11 |
+| 6 | T1/E5 | PAID | -5 | REJECTED: negative amount |
+| 7 | T1/E2 | ` paid ` | 200 | DUPLICATE: same Instant after normalization |
 | 8 | T2/E2 | PAID | 25 | ACCEPTED |
 | 9 | T1/E6 | PAID | 125 | ACCEPTED |
-| 10 | T1/E1 | PAID | 101 | REJECTED: ID xung đột với delivery 1 |
+| 10 | T1/E1 | PAID | 101 | REJECTED: ID conflicts with delivery 1 |
 
-Đầu ra đúng: **7 sự kiện hợp lệ duy nhất**, trong đó **6 PAID** đóng góp **575 VND**, **1 CANCELLED** bị loại theo quy tắc; **1 duplicate**, **2 rejected**. Các sự kiện được gom theo ngày nghiệp vụ Việt Nam và tenant.
+Correct output: **7 unique valid events**, of which **6 PAID** contribute **575 VND** and **1 CANCELLED** is excluded by rule; **1 duplicate**, **2 rejected**. Events are grouped by Vietnam business day and tenant.
 
-### 7.2. Chương trình độc lập
+### 7.2. Standalone Program
 
-Lưu nội dung sau thành `PushPullReceivingDemo.java` khi tự thực hành:
+Save the following as `PushPullReceivingDemo.java` for practice:
 
 ```java
 import java.math.BigDecimal;
@@ -499,8 +499,8 @@ public class PushPullReceivingDemo {
 
         for (Delivery delivery : source) {
             if (pending.size() == PUSH_QUEUE_CAPACITY) {
-                // Giả lập nguồn chờ khi ingress hết chỗ:
-                // xử lý một delivery trước khi cho phép nhận thêm.
+                // Simulate source waiting when ingress is full:
+                // process one delivery before admitting another.
                 backpressureSignals++;
                 state.consume(pending.removeFirst());
             }
@@ -522,11 +522,11 @@ public class PushPullReceivingDemo {
         while (nextOffset < source.size()) {
             int end = Math.min(
                 nextOffset + PULL_BATCH_SIZE, source.size());
-            // Giả lập poll một đoạn log cố định theo vị trí.
+            // Simulate polling a fixed log segment by position.
             for (int pos = nextOffset; pos < end; pos++) {
                 state.consume(source.get(pos));
             }
-            // Chỉ là biến mô phỏng: chưa có durable checkpoint.
+            // Simulation variable only: no durable checkpoint yet.
             committedExclusive = end;
             polls++;
             nextOffset = end;
@@ -626,14 +626,14 @@ public class PushPullReceivingDemo {
 }
 ```
 
-Chạy thử khi thực hành ở môi trường Java 17:
+Run in a Java 17 environment when practicing:
 
 ```text
 javac PushPullReceivingDemo.java
 java PushPullReceivingDemo
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ```text
 PUSH received=10 accepted=7 duplicate=1 rejected=2 included=6 excluded=1 sum=575
@@ -646,77 +646,77 @@ PULL polls=4 batchSize=3 committedExclusive=10
 RECONCILIATION=PASS
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-- `T1/E2` ở delivery 7 có status khác cách viết nhưng cùng giá trị chuẩn hóa và cùng `Instant` với delivery 2, nên được xem là **DUPLICATE**, không cộng thêm 200 VND.
-- `T2/E1` không trùng `T1/E1` vì khóa logic có cả tenant.
-- Delivery 6 có amount âm và delivery 10 có cùng key `T1/E1` nhưng tiền khác; cả hai là **REJECTED** theo hợp đồng ví dụ.
-- Sự kiện `CANCELLED` hợp lệ nhưng không thuộc doanh thu; không được gộp vào nhánh dữ liệu lỗi.
-- Sự kiện `T1/E4` xảy ra lúc `16:59Z` nên vẫn thuộc **ngày 28/11 ở Việt Nam**, dù phần lớn sự kiện khác thuộc ngày 29.
-- Queue push chưa từng vượt 2 phần tử; 8 lần tiếp theo sau khi queue đã đầy làm mô phỏng phải **xử lý trước rồi mới tiếp nhận**.
-- Pull dùng batch 3,3,3,1 và cập nhật `committedExclusive=10`: trong mô hình đánh số 0–9, vị trí **10 là ranh giới kế tiếp chưa đọc**, không phải một delivery đã được xử lý.
+- `T1/E2` in delivery 7 has differently formatted status text yet the same normalized value and `Instant` as delivery 2, so it is treated as **DUPLICATE** and does not add 200 VND again.
+- `T2/E1` does not collide with `T1/E1` because the logical key includes tenant.
+- Delivery 6 has a negative amount and delivery 10 shares key `T1/E1` with a different amount; both are **REJECTED** per the example contract.
+- The `CANCELLED` event is valid but excluded from revenue; it must not be lumped into the error branch.
+- Event `T1/E4` occurred at `16:59Z`, so it still belongs to **November 28 in Vietnam**, even though most other events belong to November 29.
+- The push queue never exceeded 2 items; the 8 subsequent admissions after filling forced the simulation to **process first before accepting**.
+- Pull used batches 3, 3, 3, 1 and updated `committedExclusive=10`: in 0–9 numbering, position **10 is the next unread boundary**, not a processed delivery.
 
-### 7.3. Những giới hạn của chương trình minh họa
+### 7.3. Limitations of the Demo Program
 
-Chương trình **không làm HTTP request, không đọc Kafka, không ghi database**; cả nguồn `List`, queue và `Map` đều tồn tại trong bộ nhớ. Nó không bảo đảm **không mất dữ liệu sau crash**, dù in ra `RECONCILIATION=PASS`. Đây chỉ là kiểm tra **logic xử lý hai đường nhận trên cùng một tập hữu hạn**.
+The program **makes no HTTP requests, reads no Kafka, and writes no database**; the `List` source, queue, and `Map` all reside in memory. It does not guarantee **no data loss after a crash**, even though it prints `RECONCILIATION=PASS`. This only verifies **processing logic across two ingestion paths on the same finite set**.
 
-Trong sản xuất, phải thiết kế ít nhất:
+In production, you must design at least:
 
-- Durable inbox/log cho push; nguồn có retry và tín hiệu admission minh bạch.
-- Consumer progress/offset có liên hệ với state và sink đã ghi bền vững.
-- Dedup bền vững và chính sách replay horizon/TTL; nếu nguồn có **revision**, không dùng xử lý conflict đơn giản như ví dụ.
-- Giới hạn theo byte và payload, authentication, checksum, timeouts, dead-letter/quarantine có nguồn truy vết.
-- Flow control thật giữa nhiều luồng/worker; ví dụ `ArrayDeque` không thread-safe và không thích hợp để dùng chung không đồng bộ trong server đa luồng.
-- Trạng thái `Map` và `audit` trong demo tăng theo số event/khóa. Với nguồn lớn phải thay bằng state store, batch checkpoint, partition và retention phù hợp.
+- Durable inbox/log for push; sources with clear retries and admission signals.
+- Consumer progress/offsets linked with durably written state and sinks.
+- Durable deduplication and replay horizon/TTL policies; if the source has **revisions**, do not use simple conflict handling like the demo.
+- Byte and payload limits, authentication, checksums, timeouts, and traceable dead-letter/quarantine.
+- Real flow control across threads/workers; e.g., `ArrayDeque` is not thread-safe and unsuitable for unsynchronized sharing in multi-threaded servers.
+- `Map` and `audit` state in the demo grow with event/key counts. Large sources require state stores, batch checkpoints, partitioning, and proper retention.
 
-### 7.4. Từ Collections/Stream API đến nguồn thật
+### 7.4. From Collections/Stream API to Real Sources
 
-`List.stream()`, `map/filter` và `Collectors.groupingBy` là công cụ mạnh khi tập đang xử lý **hữu hạn và vừa bộ nhớ**. Nhưng gọi `toList()` hoặc `collect(...)` trên một stream không giới hạn sẽ không tạo kết quả toàn cục “lúc nào cũng sẵn” như một engine streaming có state/window.
+`List.stream()`, `map/filter`, and `Collectors.groupingBy` are powerful when the processed set is **finite and fits in memory**. However, calling `toList()` or `collect(...)` on an unbounded stream will not produce an "always-ready" global result like a stateful/windowed streaming engine.
 
-Để nhận **push** thật, adapter có thể đặt sự kiện vào **bounded durable handoff** trước khi ACK. Để nhận **pull** thật, adapter có thể poll từng batch, đưa vào cùng hàm `normalize/consume` và commit sau khi sink/state được xác nhận. Những phần còn lại của pipeline có thể dùng **chung logic nghiệp vụ** thay vì tạo hai thuật toán xử lý tiền khác nhau.
+To ingest real **push**, an adapter can place events into a **bounded durable handoff** before ACKing. To ingest real **pull**, an adapter can poll batches, feed the same `normalize/consume` functions, and commit after sink/state confirmation. The rest of the pipeline can share **the same business logic** rather than building two different money-calculation algorithms.
 
-## 8. Event time, cửa sổ và dữ liệu đến muộn
+## 8. Event Time, Windows, and Late Data
 
-Thời điểm **nhận** không quyết định sự kiện thuộc cửa sổ nào nếu chỉ số dùng **event time**.
+**Ingestion** time does not determine which window an event belongs to if metrics use **event time**.
 
-Ví dụ cửa sổ tumbling:
+Tumbling window example:
 
 ```text
 window A = [10:00, 10:05)
 window B = [10:05, 10:10)
 
 E1.eventTime   = 10:03
-E1.ingestedAt  = 10:12 (đầu nhận khôi phục sau ngắt kết nối)
+E1.ingestedAt  = 10:12 (receiver recovered after disconnect)
 
-E1 thuộc window A theo event time,
-không phải window B chỉ vì nhận trễ.
+E1 belongs to window A by event time,
+not window B merely because it was ingested late.
 ```
 
-Trong **push**, webhook có thể bị retry sau vài phút. Trong **pull**, consumer có thể bị lag 10 phút vì sink chậm rồi mới đọc lại một offset cũ. **Cả hai** có thể tạo dữ liệu đến muộn hoặc không theo thứ tự thời gian. Không gán sự kiện sang cửa sổ mới chỉ để che độ trễ vận hành.
+In **push**, webhooks may retry minutes later. In **pull**, a consumer may lag 10 minutes due to a slow sink and then read an old offset. **Both** can produce late or out-of-order data. Never assign an event to a newer window just to hide operational lag.
 
-### 8.1. Cửa sổ và watermark
+### 8.1. Windows and Watermarks
 
-- **Event time:** thời điểm nghiệp vụ được ghi trong sự kiện, cần parse timezone/offset chính xác.
-- **Processing time:** lúc worker thực sự xử lý; thay đổi khi retry hoặc backlog.
-- **Ingestion time:** lúc một ranh giới nhận ghi nhận sự kiện; có thể khác processing time.
-- **Watermark:** ước lượng tiến độ event time mà engine dùng để quản lý thời điểm phát kết quả và dọn state; không phải bằng chứng tuyệt đối rằng sẽ không còn sự kiện cũ.
-- **Allowed lateness:** khoảng xử lý bổ sung cho dữ liệu đến muộn; phải đi cùng chính sách cập nhật/retract/quarantine.
+- **Event time:** business occurrence timestamp recorded in the event, requiring accurate timezone/offset parsing.
+- **Processing time:** when the worker actually processes it; shifts under retries or backlog.
+- **Ingestion time:** when an ingestion boundary records the event; may differ from processing time.
+- **Watermark:** estimated event-time progress used by engines to manage result emission and state cleanup; not absolute proof that no older event will arrive.
+- **Allowed lateness:** extra window processing span for late data; must pair with update/retract/quarantine policies.
 
-Nếu cửa sổ `[10:00,10:05)` đã phát `count=10, sum=500` nhưng E1 từ 10:03 đến lúc 10:12:
+If window `[10:00,10:05)` already emitted `count=10, sum=500` yet E1 from 10:03 arrives at 10:12:
 
-1. Nếu chính sách còn cho phép cập nhật, cần **tính lại trạng thái** cửa sổ và phát **upsert hoặc changelog delta** theo cùng khóa/phiên bản.
-2. Nếu cửa sổ đã được chốt và state dọn, có thể cần **batch backfill** hoặc tuyến xử lý late-event riêng; không cộng E1 sang cửa sổ 10:10.
-3. Consumer downstream phải phân biệt **snapshot mới** với **delta thay đổi**. Cộng cả snapshot cũ lẫn snapshot mới như hai nhóm khác nhau sẽ nhân đôi số liệu.
+1. If policy still allows updates, **recompute window state** and emit an **upsert or changelog delta** under the same key/version.
+2. If the window is finalized and state cleaned up, a **batch backfill** or separate late-event path may be needed; never add E1 to window 10:10.
+3. Downstream consumers must distinguish **new snapshots** from **delta changes**. Summing both old and new snapshots as distinct groups doubles the numbers.
 
-### 8.2. Backpressure tác động đến lateness
+### 8.2. Backpressure Affects Lateness
 
-Thời gian chờ ở push queue và pull broker làm tăng khoảng cách giữa event time và processing time. Nếu chỉ đo latency trong worker mà không tính queue lag, dashboard có thể báo “xử lý 5 ms” trong khi sự kiện thực tế đã chờ 30 phút.
+Wait times in push queues and pull brokers widen the gap between event time and processing time. If you measure only in-worker latency without queue lag, dashboards can report "5 ms processing" while events actually waited 30 minutes.
 
-Vì thế nên đo **end-to-end event-time lag**, lag theo partition/tenant, tuổi bản ghi chờ và tỉ lệ late. Nếu watermark dừng tiến vì một partition không có dữ liệu, cần cơ chế **idle partition handling** theo tính năng/giả định engine; không tự giả định toàn hệ đã vượt qua timestamp chỉ vì một partition chạy nhanh.
+Thus, measure **end-to-end event-time lag**, per-partition/tenant lag, queued record age, and late-event ratio. If watermarks stall because a partition has no data, configure **idle partition handling** per engine features/assumptions; never assume the entire system has passed a timestamp simply because one partition moved fast.
 
-### 8.3. Push/pull và nhóm dữ liệu liên tục
+### 8.3. Push/Pull and Continuous Grouping
 
-Một lời gọi:
+A call like:
 
 ```java
 var groups = finiteBatch.stream()
@@ -724,143 +724,143 @@ var groups = finiteBatch.stream()
         Event::businessDay));
 ```
 
-chỉ tạo kết quả sau khi **tập hữu hạn đã kết thúc**. Trong streaming thực sự, phải duy trì keyed state và window, cập nhật dần theo sự kiện đã nhận; không chờ “hết tất cả sự kiện” trong một luồng vô hạn. Đối với một batch đã chốt từ nguồn pull, ta có thể `groupingBy` trên batch rồi merge partial theo khóa, **nhưng không được coi mỗi batch là một nhóm cuối cùng độc lập** nếu khóa xuất hiện ở nhiều batch.
+only yields results after **the finite set ends**. In real streaming, you must maintain keyed state and windows, updating incrementally as events arrive rather than waiting for "all events to finish" in an unbounded stream. For finalized batches from a pull source, you can run `groupingBy` per batch and merge partials by key, **but never treat each batch as an independent final group** if keys span multiple batches.
 
-## 9. Tổ chức batch, streaming và phân tán
+## 9. Organizing Batch, Streaming, and Distributed Processing
 
-### 9.1. Batch/micro-batch từ nguồn pull
+### 9.1. Batch/Micro-Batch from a Pull Source
 
-Một ETL có thể chạy mỗi 5 phút:
+An ETL job might run every 5 minutes:
 
 ```text
-checkpoint trước: offset 100
-poll được: offsets [100..149]
-validate + transform + aggregate / ghi partial
-commit output và checkpoint mới: nextOffset=150
+previous checkpoint: offset 100
+polled: offsets [100..149]
+validate + transform + aggregate / write partials
+commit output and new checkpoint: nextOffset=150
 ```
 
-Phải thống nhất **ranh giới half-open `[100,150)`** trong logic đọc, xử lý và commit. Nếu job lỗi giữa chừng, replay từ ranh giới đã commit có thể phát lại một số record; cách ghi partial/sink phải idempotent. Nếu source trả trang theo `nextPageToken` thay vì offset số, cần lưu token và snapshot/consistency contract tương ứng.
+Agree on the **half-open boundary `[100,150)`** across read, process, and commit logic. If the job fails mid-run, replaying from the committed boundary may redeliver some records; partial/sink writes must be idempotent. If a source paginates via `nextPageToken` instead of numeric offsets, persist the token and corresponding snapshot/consistency contract.
 
-**Micro-batch không tự biến pull thành batch-only**: một hệ streaming có thể poll nhiều lần mỗi giây, và một job batch có thể nhận dữ liệu từ nguồn push đã đệm vào inbox.
+**Micro-batching does not make pull batch-only**: a streaming system can poll multiple times per second, and a batch job can read from a push source buffered into an inbox.
 
-### 9.2. Nhận push trong hệ phân tán
+### 9.2. Push Ingestion in Distributed Systems
 
-Nhiều ingress replica giúp cân bằng yêu cầu HTTP, nhưng cần bảo đảm:
+Multiple ingress replicas balance HTTP traffic, but require ensuring:
 
-- Một `eventId` có thể được gửi tới **bất kỳ replica nào**; dedup không thể chỉ nằm trong `HashSet` RAM của từng replica.
-- Một nguồn retry sang replica khác vẫn phải sinh **một hiệu ứng logic**.
-- Retry/ACK cần cùng trạng thái bền vững với queue/sink, tránh phản hồi thành công rồi làm mất payload.
-- Nếu có yêu cầu thứ tự theo khóa, phải thiết kế route theo `(tenantId,orderId)` hoặc revision; load balancer HTTP không tự tạo thứ tự nghiệp vụ.
-- Mỗi replica phải có quota/limit, còn tổng hệ thống phải có chính sách chống quá tải và vận hành khi broker/sink không sẵn sàng.
+- An `eventId` can hit **any replica**; dedup cannot live solely in each replica's in-memory `HashSet`.
+- A source retrying to another replica must still yield **one logical effect**.
+- Retry/ACK must align with durable queue/sink state, avoiding returning success and dropping payloads.
+- If per-key ordering is required, design routing by `(tenantId,orderId)` or revisions; HTTP load balancers do not create business ordering automatically.
+- Each replica needs quotas/limits, and the overall system needs overload protection and behavior for broker/sink unavailability.
 
-### 9.3. Nhận pull từ nhiều partition
+### 9.3. Pull Ingestion Across Multiple Partitions
 
-Consumer group có thể chia các partition để tăng song song. Điều quan trọng:
+Consumer groups divide partitions for parallelism. Key considerations:
 
-- `offset` thường thuộc **một partition**; không dùng một offset toàn cục cho nhiều partition.
-- Khi partition được chuyển chủ (rebalance), consumer cũ phải kết thúc/ghi nhận state phù hợp; consumer mới tiếp tục từ checkpoint chính thức.
-- Cùng business key nên có **cơ chế partitioning** hoặc trạng thái nhất quán để revision của một thực thể không bị áp sai thứ tự.
-- Nếu một partition bị poison record và không thể tiến, không được lặng lẽ commit vượt nó mà không có quyết định xử lý lỗi và audit.
-- Nếu checkpoint của nhóm phụ thuộc đầu ra của nhiều partition, chỉ công bố kết quả tương ứng **một ranh giới nhất quán**.
+- `offset` normally belongs to **one partition**; never use one global offset across multiple partitions.
+- On partition reassignment (rebalance), the old consumer must finish/flush state properly; the new consumer resumes from the official checkpoint.
+- Same business keys should have a **partitioning scheme** or consistent state so entity revisions are not applied out of order.
+- If a partition hits a poison record and stalls, do not silently commit past it without error handling and audit decisions.
+- If a group checkpoint spans outputs from multiple partitions, publish results only at **a consistent boundary**.
 
-### 9.4. Không mặc nhiên kỳ vọng thứ tự toàn cục
+### 9.4. Do Not Expect Global Order by Default
 
-Giả sử partition 0 có `E1(eventTime=10:05)`, partition 1 có `E2(eventTime=10:01)`. Consumer poll partition 0 trước có thể xử lý E1 trước E2. Điều này **không chứng minh nguồn hỏng**: poll/arrival order và event-time order là hai khái niệm.
+Suppose partition 0 has `E1(eventTime=10:05)` and partition 1 has `E2(eventTime=10:01)`. A consumer polling partition 0 first may process E1 before E2. This **does not prove the source is broken**: poll/arrival order and event-time order are separate concepts.
 
-Nếu kết quả yêu cầu thứ tự toàn cục cho một snapshot hữu hạn, phải có bước sắp xếp hoặc merge theo comparator. Nếu là stream vô hạn, không thể chờ sự kiện nhỏ nhất trong tương lai vô hạn; phải định nghĩa **cửa sổ, watermark và giới hạn lateness**.
+If results require global ordering over a finite snapshot, include a sort or comparator merge step. For unbounded streams, you cannot wait for the minimum future event indefinitely; define **windows, watermarks, and lateness limits**.
 
-## 10. Cân nhắc bảo mật và khả năng quan sát
+## 10. Security and Observability Considerations
 
-### 10.1. Webhook/push không được coi payload là đáng tin
+### 10.1. Never Trust External Push/Webhook Payloads
 
-Với ingress nhận từ bên ngoài:
+For external ingress:
 
-- Xác thực đối tác qua **HMAC/chữ ký, mTLS hoặc cơ chế được thống nhất**; xử lý xoay vòng khóa và thay đổi phiên bản giao thức.
-- Chữ ký phải được kiểm tra trên **nội dung gốc và quy tắc canonicalization chính xác** mà bên gửi quy định; parse rồi serialize lại có thể thay đổi byte và làm xác minh sai.
-- Kiểm tra timestamp/nonce nếu giao thức có, giới hạn cửa sổ replay và dùng khóa idempotency; **chữ ký hợp lệ không chứng minh delivery chưa từng nhận**.
-- Giới hạn payload size, depth và định dạng; từ chối content không đạt schema và không log token/bí mật hoặc toàn bộ dữ liệu nhạy cảm.
-- Phân biệt **authentication failure** với **data validation failure**; phản hồi và retention khác nhau theo chính sách bảo mật.
+- Authenticate partners via **HMAC/signatures, mTLS, or an agreed mechanism**; handle key rotation and protocol version changes.
+- Verify signatures over the **raw bytes and exact canonicalization rules** specified by the sender; parsing and re-serializing can alter bytes and break verification.
+- Validate timestamps/nonces if present, bound replay windows, and use idempotency keys; **a valid signature does not prove a delivery is unseen**.
+- Bound payload size, depth, and format; reject non-conforming payloads and never log tokens/secrets or full sensitive payloads.
+- Separate **authentication failure** from **data validation failure**; responses and retention differ under security policy.
 
-Một webhook có chữ ký đúng nhưng `amountVnd=-5` vẫn **không hợp lệ về nghiệp vụ** trong schema chỉ cho tiền không âm. Ngược lại, một sự kiện nghiệp vụ có cấu trúc đúng nhưng chữ ký sai **không nên được xử lý như dữ liệu tin cậy**.
+A webhook with a valid signature yet `amountVnd=-5` is still **business-invalid** under a non-negative money schema. Conversely, a well-structured business event with an invalid signature **must not be processed as trusted data**.
 
-### 10.2. Pull phải bảo vệ cursor, token và quyền đọc
+### 10.2. Pull Must Protect Cursors, Tokens, and Read Permissions
 
-Consumer pull thường lưu credential, cursor/offset, subscription/group identity và checkpoint. Cần:
+Pull consumers store credentials, cursors/offsets, subscription/group identities, and checkpoints. You need:
 
-- Quyền tối thiểu cho topic/API, TLS và bảo vệ secret ở nơi phù hợp.
-- Tránh log access token, payload nhạy cảm, thông tin khách hàng không cần thiết.
-- Phát hiện cursor hết hạn, offset nằm ngoài retention, snapshot thay đổi giữa các trang.
-- Ghi lại nguồn, partition, offset, lần thử và version để có thể đối soát.
-- Áp dụng rate limit/backoff theo API thay vì request vô hạn khi gặp `429`.
+- Least-privilege topic/API permissions, TLS, and proper secret protection.
+- Avoid logging access tokens, sensitive payloads, or unnecessary customer details.
+- Detect expired cursors, offsets outside retention, and snapshots shifting mid-pagination.
+- Record source, partition, offset, attempt, and version for reconciliation.
+- Apply API rate limits/backoff instead of spinning infinitely on `429`.
 
-Không được xem `offset` là một định danh event **ổn định xuyên mọi nguồn**, hoặc dùng `offset` của partition này để dedup event thuộc partition khác.
+Never treat `offset` as an event identifier **stable across all sources**, or use one partition's `offset` to deduplicate events from another partition.
 
-## 11. Xử lý lỗi: quyết định tiếp tục, retry hay dừng
+## 11. Error Handling: Continue, Retry, or Stop
 
-Một pipeline cần phân loại lỗi **trước** khi chọn ACK, retry hoặc commit offset.
+A pipeline must classify errors **before** choosing to ACK, retry, or commit offsets.
 
-| Sự cố | Push nên làm gì? | Pull nên làm gì? | Bất biến cần giữ |
+| Incident | What should Push do? | What should Pull do? | Invariant to Preserve |
 | --- | --- | --- | --- |
-| Bản ghi đúng nhưng **gửi lại** | ACK lại sau khi xác nhận đã có hiệu ứng phù hợp | Dedup trước cộng, commit đúng tiến độ | Cùng event key không làm doanh thu tăng hai lần |
-| Payload sai schema hoặc tiền âm | Cách ly/audit theo hợp đồng rồi ACK hay phản hồi lỗi có chủ đích | Ghi quarantine bền vững rồi commit nếu đã xử lý lỗi xong | Received được đối soát với rejected |
-| Cùng event ID nhưng dữ liệu xung đột | Không chọn ngẫu nhiên delivery sau; đưa vào nhánh conflict | Tương tự, không ghi đè bừa state | Không âm thầm đổi doanh thu |
-| Network timeout **sau** khi server nhận | Producer có thể retry cùng logical ID | Poll có thể phải lấy lại batch sau lỗi kết nối | Idempotency xử lý delivery trùng |
-| Broker hoặc durable inbox lỗi | Ngừng ACK thành công; phản hồi quá tải/lỗi theo contract | Dừng/giảm poll, retry khi phục hồi | Không nói đã nhận bền vững khi chưa ghi |
-| Sink viết thất bại | Không chốt hiệu ứng/ACK vượt checkpoint | Không commit offset vượt phần đã xử lý an toàn | Không mất dữ liệu hoặc nhân đôi do retry |
-| Queue đầy | Flow control, trả quá tải có chính sách, buffer bền | Giảm poll/in-flight, giữ backlog ở broker | Không drop im lặng |
-| Một partition có poison record | Chặn hoặc chuyển DLQ theo quy tắc, có audit | Xử lý/quarantine bền vững trước khi tiến offset | Không bỏ gap không dấu vết |
-| Reference/join service tạm lỗi | Durable pending/retry; không tự gán UNKNOWN_CUSTOMER | Tạm dừng hoặc retry batch liên quan | Lỗi kỹ thuật không hóa thành lỗi nghiệp vụ |
-| Reference thật sự thiếu trong snapshot hoàn chỉnh | Áp chính sách `REJECTED/PENDING` đã chốt | Tương tự | Phân biệt không khớp với lỗi hạ tầng |
-| Consumer chạy chậm hơn producer | Điều tiết, mở rộng, giảm overhead và bảo vệ durable queue | Tối ưu batch/concurrency; theo dõi retention và lag | Giữ dữ liệu trong phạm vi cam kết |
+| Valid record **redelivered** | Re-ACK after confirming proper effect applied | Dedup before adding, commit progress appropriately | Same event key never doubles revenue |
+| Bad schema or negative amount | Quarantine/audit per contract, then ACK or deliberately return error | Durably write quarantine, then commit once error handled | Received reconciles with rejected |
+| Same event ID, conflicting data | Never arbitrarily pick later delivery; route to conflict branch | Same; never blindly overwrite state | Never silently alter revenue |
+| Network timeout **after** server received | Producer may retry with same logical ID | Poll may re-fetch batch after connection error | Idempotency handles duplicate deliveries |
+| Broker or durable inbox failure | Stop returning success ACK; return overload/error per contract | Pause/reduce polling, retry on recovery | Never claim durable receipt before writing |
+| Sink write failure | Do not finalize effect/ACK past checkpoint | Do not commit offsets past safely processed records | No lost data or duplication from retries |
+| Queue full | Flow control, policy-based overload response, durable buffer | Throttle polls/in-flight work, keep backlog in broker | Never drop silently |
+| Poison record on a partition | Block or move to DLQ per rules, with audit | Durably handle/quarantine before advancing offset | No untracked gaps |
+| Reference/join service transient failure | Durable pending/retry; do not assign UNKNOWN_CUSTOMER | Pause or retry affected batch | Technical error doesn't become business error |
+| Reference truly absent in complete snapshot | Apply agreed `REJECTED/PENDING` policy | Same | Distinguish miss from infra failure |
+| Consumer slower than producer | Throttle, scale, cut overhead, protect durable queues | Tune batch/concurrency; monitor retention and lag | Keep data within committed scope |
 
-### 11.1. Retry không có giới hạn cũng là lỗi thiết kế
+### 11.1. Unbounded Retries Are Also a Design Bug
 
-Nếu một payload sai schema bị retry vô hạn, sự kiện sẽ liên tục chiếm tài nguyên mà không bao giờ thành công. Ngược lại, một lỗi mạng thoáng qua có thể phục hồi sau vài giây; đưa nó vào DLQ ngay cũng gây mất dữ liệu vận hành.
+If a schema-invalid payload retries forever, it wastes resources endlessly without ever succeeding. Conversely, a transient network glitch may clear in seconds; sending it straight to a DLQ disrupts operations.
 
-Một retry policy tốt phân biệt **lỗi có thể phục hồi** và **lỗi dữ liệu không thể tự biến thành đúng**; đặt giới hạn số lần, backoff có jitter, giới hạn tuổi chờ và nguồn audit. Nếu sau thời hạn vẫn chưa xử lý được, phải có cách quản lý **DLQ/replay** mà không phá vỡ idempotency hoặc thứ tự theo khóa.
+A good retry policy separates **recoverable errors** from **data errors that cannot self-heal**; enforce retry caps, jittered backoff, max wait age, and audit logs. If unresolved past the limit, manage **DLQ/replay** without breaking idempotency or per-key ordering.
 
-### 11.2. ACK/DLQ cũng phải có dấu vết
+### 11.2. ACK/DLQ Must Leave an Audit Trail
 
-Nếu một bản ghi sai tiền được cách ly, việc commit offset hoặc trả ACK chỉ an toàn khi **quyết định cách ly đã được ghi bền** theo hợp đồng; nếu không, có thể bỏ qua bản ghi mà không còn bằng chứng tại sao.
+If a record with an invalid amount is quarantined, committing the offset or returning an ACK is safe only after **the quarantine decision is durably persisted** per contract; otherwise the record can be skipped with no trace of why.
 
-Khi replay từ DLQ, dùng lại **logical event identity** và ghi nguồn/replay run ID, không tự tạo ID mới khiến cùng giao dịch được nhận như sự kiện hoàn toàn khác.
+When replaying from a DLQ, preserve the **logical event identity** and tag the source/replay run ID—never mint a new ID that treats the same transaction as a brand-new event.
 
-## 12. Chọn mô hình nhận cho từng tình huống
+## 12. Choosing an Ingestion Model by Scenario
 
-| Nhu cầu | Thường chọn | Vì sao | Cần bổ sung |
+| Need | Typical Choice | Why | Must Add |
 | --- | --- | --- | --- |
-| SaaS thanh toán chỉ cung cấp webhook | **Push** đến ingress | Nguồn chủ động thông báo | Xác thực chữ ký, durable inbox, dedup, retry |
-| Log bền vững có consumer group và offset | **Pull** từ broker | Consumer điều khiển batch, replay | Checkpoint, retention, lag, partition ownership |
-| Giao diện cần thông báo nhanh qua kết nối đang mở | **Push** trên SSE/WebSocket phù hợp | Server phát cập nhật khi có dữ liệu | Reconnect, resume cursor, giới hạn in-flight |
-| Đồng bộ lịch sử API theo trang | **Pull** | Cần cursor, pagination, snapshot | Backfill, gap detection, rate limit |
-| Đối tác gửi burst lớn, worker nội bộ có tốc độ khác | **Push ingress → broker → pull worker** | Tách admission khỏi xử lý | Durable ACK, quota, capacity và end-to-end lag |
-| Hệ thống telemetry cho phép mất một phần theo hợp đồng | Push/pull tùy giao thức | Có thể áp sampling | Công bố sampling/error và metric drop |
-| Sổ cái/tài chính yêu cầu đối soát chính xác | Cả hai đều được nếu thiết kế đúng | Delivery mode không quyết định tính đúng | Immutable source, idempotency, audit, reconcile |
+| Payment SaaS offers only webhooks | **Push** to ingress | Source pushes proactively | Signature verification, durable inbox, dedup, retries |
+| Durable log with consumer groups & offsets | **Pull** from broker | Consumer controls batching, replay | Checkpoints, retention, lag, partition ownership |
+| UI needing fast updates over open socket | **Push** over SSE/WebSocket | Server pushes updates as data arrives | Reconnect, resume cursor, in-flight limits |
+| Paginated API historical sync | **Pull** | Needs cursor, pagination, snapshot | Backfill, gap detection, rate limits |
+| Partner sends huge bursts; workers have different pace | **Push ingress → broker → pull worker** | Decouples admission from processing | Durable ACK, quotas, capacity, end-to-end lag |
+| Telemetry allowing contract-defined partial loss | Push/pull per protocol | Sampling may apply | Documented sampling/error & drop metrics |
+| Ledger/finance needing exact reconciliation | Either works if designed right | Delivery mode doesn't dictate correctness | Immutable source, idempotency, audit, reconcile |
 
-**Không nên chọn chỉ dựa trên latency mong muốn.** Một push trực tiếp vào dịch vụ quá tải có thể chậm hoặc mất dữ liệu hơn pull từ log được vận hành tốt. Ngược lại, pull dùng interval 1 phút sẽ có độ trễ polling không cần thiết khi nguồn hỗ trợ long poll. Cần cân nhắc quyền kiểm soát nguồn, tính bền, replay, lưu lượng burst, vận hành, bảo mật và ngân sách xử lý.
+**Do not choose solely by desired latency.** Direct push into an overloaded service can be slower or drop more data than pulling from a well-run log. Conversely, 1-minute pull intervals add needless delay when long polling is supported. Weigh source control, durability, replay, burstiness, operations, security, and compute budget.
 
-## 13. Quan sát và đối soát end-to-end
+## 13. End-to-End Observability and Reconciliation
 
-Để biết lỗi nằm ở cách nhận hay logic xử lý, cần metric cả ở **nguồn**, **ranh giới ingress/consumer** và **output**:
+To tell whether a bug lies in ingestion or processing logic, emit metrics at **source**, **ingress/consumer boundary**, and **output**:
 
-| Metric | Ý nghĩa | Dấu hiệu bất thường |
+| Metric | Meaning | Anomaly Signal |
 | --- | --- | --- |
-| `source_emitted_count` | Số logical events/deliveries nguồn đã phát theo phạm vi | Không khớp với những gì nguồn cam kết |
-| `push_requests_total/status` | Yêu cầu push theo status code | Nhiều timeout/429/503 |
-| `push_ack_latency` | Thời gian nhận và xác nhận | Đầu nhận chậm, queue hoặc storage lỗi |
-| `pull_poll_count`, `empty_poll_count` | Số lượt kéo và poll rỗng | Poll quá dày hoặc nguồn ít dữ liệu |
-| `pull_batch_records/bytes` | Số lượng/byte mỗi lần poll | Batch quá lớn, GC hoặc sink chậm |
-| `inflight_records/bytes` | Số event đang chờ trong RAM | Gần budget; nguy cơ mất khi crash |
-| `broker_lag_records`, `oldest_unprocessed_age` | Backlog và tuổi bản ghi chưa xử lý | Vượt retention hoặc SLO |
-| `accepted_unique`, `duplicate_delivery` | Số sự kiện được nhận thật so với phát lại | Duplicate tăng sau mất kết nối |
-| `rejected_by_reason`, `quarantine_write_failures` | Lỗi dữ liệu và tính bền của tuyến lỗi | Không thể commit an toàn |
-| `checkpoint_age`, `commit_failures` | Tiến độ bền vững của consumer | Replay hoặc gap tăng |
-| `event_time_lag_p95/p99`, `late_event_count` | Chậm so với thời điểm nghiệp vụ | Window phát sai hoặc sửa nhiều |
-| `output_group_count/sum`, `reconciliation_diff` | Count, tiền và lệch so với nguồn | Nhân đôi, bỏ sót, lỗi join/group |
+| `source_emitted_count` | Logical events/deliveries emitted by source in scope | Mismatch with source guarantees |
+| `push_requests_total/status` | Push requests by status code | Spikes in timeouts/429/503 |
+| `push_ack_latency` | Time from receive to ACK | Slow receiver, queue or storage issue |
+| `pull_poll_count`, `empty_poll_count` | Poll attempts and empty polls | Polling too tightly or quiet source |
+| `pull_batch_records/bytes` | Count/bytes per poll | Batches too large, GC or slow sink |
+| `inflight_records/bytes` | Events waiting in RAM | Near budget; crash data-loss risk |
+| `broker_lag_records`, `oldest_unprocessed_age` | Backlog and age of oldest unprocessed record | Exceeding retention or SLO |
+| `accepted_unique`, `duplicate_delivery` | Truly new events vs. redeliveries | Duplicate surge after disconnects |
+| `rejected_by_reason`, `quarantine_write_failures` | Data errors and error-path durability | Cannot commit safely |
+| `checkpoint_age`, `commit_failures` | Consumer durable progress | Growing replays or gaps |
+| `event_time_lag_p95/p99`, `late_event_count` | Lag behind business occurrence time | Wrong window emission or heavy updates |
+| `output_group_count/sum`, `reconciliation_diff` | Counts, totals, and drift vs. source | Double-counting, drops, join/group bugs |
 
-### 13.1. Đối soát phải dùng cùng phạm vi
+### 13.1. Reconciliation Must Use the Same Scope
 
-Không so `sourceEmittedToday` với `consumerProcessedToday` nếu “today” bên nguồn theo UTC, bên consumer theo `Asia/Ho_Chi_Minh`, hoặc consumer còn backlog từ ngày trước. Cần chốt:
+Never compare `sourceEmittedToday` against `consumerProcessedToday` if "today" is UTC at the source, `Asia/Ho_Chi_Minh` at the consumer, or if the consumer still has yesterday's backlog. Pin:
 
 ```text
 sourceSnapshot / partitionOffsetVector
@@ -870,57 +870,57 @@ sinkCheckpoint / outputVersion
 
 received = acceptedUnique + duplicates + rejected [+ pending...]
 acceptedUnique = included + excluded
-sum(group.count) = included (với tumbling/nhóm không nhân đóng góp)
+sum(group.count) = included (for tumbling/non-multiplying groups)
 sum(group.sum) = sum(included.amountVnd)
 ```
 
-Nếu source có nhiều partition, offset vector phải phản ánh **đúng tập delivery đã xử lý**. Trong streaming có window chồng nhau, một sự kiện có thể góp vào nhiều cửa sổ nên công thức group count cần tính tới membership. Nếu join một–nhiều, phải kiểm soát bội số, không lấy nguyên công thức bảo toàn count mà bỏ qua nhân cặp.
+If a source has multiple partitions, the offset vector must reflect **the exact processed delivery set**. In streaming with overlapping windows, one event can contribute to multiple windows, so group-count equations must account for membership. For one-to-many joins, track multiplicity instead of blindly applying a count-conservation formula.
 
-### 13.2. Kiểm thử biên cần có
+### 13.2. Required Boundary Tests
 
-| Trường hợp | Điều phải kiểm tra |
+| Case | What to Verify |
 | --- | --- |
-| Nguồn không có sự kiện | Pull không vòng nóng vô hạn, push ingress vẫn sẵn sàng |
-| Push burst vượt capacity | Có backpressure/429/queue bền, không ACK rồi drop |
-| Pull batch cuối không đủ `maxRecords` | Xử lý hết và commit đúng ranh giới |
-| Mất response push thành công | Sender retry nhưng logical effect chỉ tính một lần |
-| Crash sau sink write trước offset commit | Consumer phát lại không cộng trùng |
-| Schema sai hoặc payload quá lớn | Từ chối/cách ly có audit, không nuốt lặng lẽ |
-| Trùng event ID xuyên tenant | Hai key hợp lệ riêng biệt |
-| Cùng key/revision nhưng payload xung đột | Conflict policy, không tùy tiện chọn bản đến sau |
-| Hai partition đến khác thứ tự event time | Vẫn nhóm theo event time đúng |
-| Dữ liệu đến muộn sau window đã phát | Upsert/retraction/backfill đúng hợp đồng |
-| Consumer lag vượt retention | Phát hiện và xử lý gap/rebuild, không báo đủ dữ liệu |
-| Rebalance partition trong khi đang xử lý | Không có hai owner commit hiệu ứng mâu thuẫn |
-| DLQ được replay sau khi sửa schema | Không mất dấu vết và không tính trùng |
-| Webhook signature đúng nhưng nội dung sai | Vẫn phải kiểm tra schema/nghiệp vụ |
+| Empty source | Pull does not busy-spin; push ingress stays ready |
+| Push burst above capacity | Backpressure/429/durable queue activates; no ACK-then-drop |
+| Final pull batch smaller than `maxRecords` | All records processed and boundary committed |
+| Lost push success response | Sender retries yet logical effect counts once |
+| Crash after sink write before offset commit | Consumer replay does not double-count |
+| Invalid schema or oversized payload | Rejected/quarantined with audit, never silently swallowed |
+| Same event ID across tenants | Two valid distinct keys |
+| Same key/revision with conflicting payload | Conflict policy applied, never arbitrarily last-wins |
+| Two partitions arriving out of event-time order | Still grouped by event time accurately |
+| Late data after window emitted | Upsert/retraction/backfill matches contract |
+| Consumer lag exceeds retention | Gap/rebuild detected and handled, never falsely reports complete |
+| Partition rebalance mid-processing | Two owners never commit conflicting effects |
+| DLQ replayed after schema fix | No lost trace and no double-counting |
+| Valid webhook signature with bad content | Still undergoes schema/business validation |
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Phân loại từng ranh giới.** Payment service gọi webhook vào ingress, ingress ghi event vào broker, consumer dùng `poll` đọc log, dashboard nhận thông báo qua WebSocket. Hãy phân loại push/pull **ở từng cạnh**, và nói rõ vì sao không thể gán một nhãn push/pull duy nhất cho toàn hệ.
+**Exercise 1 — Classify each boundary.** A payment service calls a webhook on ingress, ingress writes events to a broker, a consumer uses `poll` to read the log, and a dashboard receives updates over WebSocket. Classify push/pull **on each edge**, and explain why one single push/pull label cannot describe the whole system.
 
-**Bài 2 — Backpressure.** Producer tạo 1.200 event/s, consumer xử lý 900 event/s. Sau 5 phút hàng đợi tăng thêm khoảng bao nhiêu bản ghi nếu không điều tiết? Nếu một queue RAM chỉ chứa 20.000 event, nên làm gì ở trường hợp push và pull để không âm thầm mất sự kiện?
+**Exercise 2 — Backpressure.** Producer emits 1,200 events/s while consumer processes 900 events/s. Over 5 minutes, roughly how many records does the queue gain without throttling? If an in-memory queue holds only 20,000 events, what should push and pull do to avoid silently losing events?
 
-**Bài 3 — Thời điểm ACK.** Webhook đã được đặt vào `ArrayDeque` nhưng chưa ghi log bền vững. Server trả `200` rồi bị mất điện. Vì sao producer có thể không retry? Hãy đề xuất một giao thức ACK/durable inbox an toàn hơn.
+**Exercise 3 — ACK timing.** A webhook is placed into an `ArrayDeque` without durable logging. The server returns `200` and loses power. Why might the producer not retry? Propose a safer ACK/durable-inbox protocol.
 
-**Bài 4 — Cursor và retry.** Pull batch offsets `[100,150)`, xử lý và ghi output thành công nhưng crash trước khi commit next offset 150. Sau restart, cùng batch được đọc lại. Làm thế nào giữ hiệu ứng một lần? Vì sao commit offset 150 trước khi ghi output cũng nguy hiểm?
+**Exercise 4 — Cursor and retry.** Pull batch offsets `[100,150)` is processed and written to the output successfully, then crashes before committing next offset 150. After restart, the same batch is re-read. How do you preserve a single effect? Why is committing offset 150 before writing output also dangerous?
 
-**Bài 5 — Thứ tự và event time.** Một sự kiện xảy ra 10:03 đến lúc 10:12 do push retry; một consumer khác đọc từ broker sự kiện xảy ra 10:07 ngay lúc 10:07. Nếu chỉ số theo window event time 5 phút, mỗi sự kiện thuộc cửa sổ nào? Đầu nhận có thể dùng thứ tự arrival để tính đúng hay không?
+**Exercise 5 — Ordering and event time.** An event occurring at 10:03 arrives at 10:12 due to webhook retries; another consumer reads an event from the broker occurring at 10:07 right at 10:07. If metrics use 5-minute event-time windows, which window does each belong to? Can the receiver rely on arrival order for accuracy?
 
-**Bài 6 — Dedup.** Hai sự kiện có cùng `eventId=E1` nhưng ở tenant T1 và T2; sau đó nguồn gửi lại `T1/E1` với `deliveryAttemptId` khác. Chọn khóa dedup nào? Nếu cùng `T1/E1` nhưng amount khác, vì sao không được coi là duplicate đơn giản?
+**Exercise 6 — Dedup.** Two events share `eventId=E1` across tenants T1 and T2; later the source redelivers `T1/E1` with a different `deliveryAttemptId`. Which dedup key do you choose? If `T1/E1` has the same key but a different amount, why must it not be treated as a simple duplicate?
 
-**Bài 7 — Chọn kiến trúc.** Một đối tác chỉ có webhook, lưu lượng tăng gấp 20 trong ngày hội mua sắm, còn worker tổng hợp có giới hạn. Hãy chọn giữa push trực tiếp vào worker, push qua durable inbox rồi pull nội bộ, hoặc polling API đối tác không hỗ trợ. Giải thích quyết định qua backpressure, ACK, replay và lag.
+**Exercise 7 — Choosing an architecture.** A partner offers only webhooks, traffic spikes 20x during shopping holidays, and aggregation workers have bounded capacity. Choose among direct push to workers, push to durable inbox then internal pull, or polling a partner API that doesn't exist. Justify via backpressure, ACK, replay, and lag.
 
-**Bài 8 — Phân tán và offset.** Consumer có 3 partition với tiến độ `p0=110, p1=95, p2=240`. Vì sao không đủ để lưu một offset `240` cho toàn job? Nếu p1 bị chậm, việc đối soát output với nguồn phải chọn phạm vi thế nào?
+**Exercise 8 — Distribution and offsets.** A consumer has 3 partitions with progress `p0=110, p1=95, p2=240`. Why is storing a single offset `240` for the whole job wrong? If p1 lags, how should source-to-output reconciliation define its scope?
 
-**Bài 9 — Java demo.** Với 10 delivery của ví dụ, tính tay `received`, `acceptedUnique`, `duplicate`, `rejected`, `included` và `sum`. Tại sao mô phỏng push có 8 lần gặp queue đầy? Tại sao pull có 4 polls và cursor cuối là 10? Việc `RECONCILIATION=PASS` đã chứng minh durability hay exactly-once sau crash chưa?
+**Exercise 9 — Java demo.** On the example's 10 deliveries, hand-compute `received`, `acceptedUnique`, `duplicate`, `rejected`, `included`, and `sum`. Why does the push simulation hit a full queue 8 times? Why does pull have 4 polls and final cursor 10? Does `RECONCILIATION=PASS` prove crash durability or exactly-once?
 
-**Gợi ý đối chiếu:** Bài 1: payment→ingress push, consumer→broker pull, dashboard qua WebSocket nhận message do server đẩy; bài 2 backlog tăng khoảng **90.000 event**, phải điều tiết hoặc giữ backlog bền; bài 3 ACK RAM có thể làm mất dữ liệu, cần xác nhận ghi durable; bài 4 phải phối hợp sink/state và offset, không commit sớm; bài 5 thuộc `[10:00,10:05)` và `[10:05,10:10)`; bài 6 khóa `(tenantId,eventId)` và conflict riêng; bài 7 push→broker→pull worker thường là cách tách tải phù hợp khi nguồn chỉ có webhook; bài 8 cần vector offset; bài 9 `10=7+1+2`, `7=6+1`, tổng **575 VND**, số lượt queue đầy **8**, pull có **4 batch**, cursor kế tiếp **10**, nhưng demo chưa có durability.
+**Verification hints:** Ex. 1: payment→ingress push, consumer→broker pull, WebSocket dashboard receives server-pushed messages; Ex. 2 backlog grows by ~**90,000 events**, must throttle or retain durably; Ex. 3 RAM ACK risks data loss, confirm durable write first; Ex. 4 coordinate sink/state and offset, never commit early; Ex. 5 belong to `[10:00,10:05)` and `[10:05,10:10)`; Ex. 6 key `(tenantId,eventId)` with separate conflict handling; Ex. 7 push→broker→pull worker usually decouples burst load well for webhook-only sources; Ex. 8 needs offset vector; Ex. 9 `10=7+1+2`, `7=6+1`, total **575 VND**, full-queue hits **8**, pull has **4 batches**, next cursor **10**, yet demo lacks durability.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Push** là nguồn chủ động chuyển dữ liệu; **pull** là đầu nhận chủ động yêu cầu dữ liệu. Hai hình thức có thể **cùng tồn tại trong một pipeline** và không tự quyết định tốc độ, độ bền hay bảo đảm delivery.
-- **ACK, durable handoff, cursor/offset và retry** cần một hợp đồng nhất quán. Chỉ nhận vào RAM chưa đủ để báo sự kiện đã được lưu an toàn; phát lại phải đi kèm idempotency.
-- **Push vẫn có backpressure**, pull vẫn có thể bị backlog vượt retention. Cả hai cần giới hạn theo bản ghi/byte, capacity planning và giám sát end-to-end lag.
-- **Event time khác processing/ingestion time**; push retry hoặc pull lag đều có thể tạo sự kiện đến muộn. Cần watermark, allowed lateness, window state và đường cập nhật/bù phù hợp.
-- Trong batch, streaming và phân tán, chỉ số cuối phải được **chuẩn hóa, lọc, chống trùng, join, group và đối soát trên cùng tập dữ liệu/phiên bản**. Chọn push hay pull là quyết định giao tiếp; tính đúng vẫn phụ thuộc thiết kế dữ liệu, state và commit.
+- **Push** means the source initiates transfer; **pull** means the receiver requests data. Both can **coexist in one pipeline** and do not by themselves dictate speed, durability, or delivery guarantees.
+- **ACK, durable handoff, cursors/offsets, and retries** need a consistent contract. Buffering in RAM is not enough to report safe storage; redeliveries require idempotency.
+- **Push still has backpressure**, and pull can still lag past retention. Both need record/byte limits, capacity planning, and end-to-end lag monitoring.
+- **Event time differs from processing/ingestion time**; both push retries and pull lag create late data. Watermarks, allowed lateness, window state, and update/backfill paths are needed.
+- Across batch, streaming, and distributed systems, final metrics must be **normalized, filtered, deduplicated, joined, grouped, and reconciled on the same dataset/version**. Push vs. pull is a transport choice; correctness still rests on data, state, and commit design.

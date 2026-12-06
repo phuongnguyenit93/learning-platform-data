@@ -1,27 +1,27 @@
-# Cấu hình validator và các listener cần thiết trong Spring Web Flow
+# Configuring Validators and Required Listeners in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), một flow cần hai nhóm thành phần hỗ trợ để chạy ổn định trong ứng dụng thực tế:
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), a flow needs two supporting component groups to run reliably in a real application:
 
-- **Validator** kiểm tra model sau khi dữ liệu form được bind, trước khi flow đi tiếp qua transition.
-- **Flow execution listener** quan sát hoặc tham gia vào các mốc trong vòng đời flow execution, chẳng hạn kiểm tra quyền, quản lý persistence context, khởi tạo FacesContext hoặc ghi nhận lịch sử.
+- **Validators** check the model after form data is bound and before the flow advances along a transition.
+- **Flow execution listeners** observe or participate in milestones across a flow execution's lifecycle, such as authorization checks, persistence context management, `FacesContext` initialization, or audit logging.
 
-Hai nhóm này được cấu hình ở hai nơi khác nhau. Validator gắn với **flow-builder-services** mà flow registry dùng khi dựng định nghĩa flow. Listener gắn với **flow-executor**, nơi tạo hoặc khôi phục một flow execution. Hiểu đúng ranh giới này giúp tránh tình trạng đã khai báo bean nhưng Web Flow không gọi nó.
+These two groups are configured in two different places. Validators attach to **flow-builder-services**, which the flow registry uses when building flow definitions. Listeners attach to **flow-executor**, which creates or restores flow executions. Understanding this boundary prevents the classic mistake of declaring a bean that Web Flow never invokes.
 
-Bài thuộc chương **Cấu hình hệ thống** hướng dẫn cấu hình validator theo Bean Validation và theo quy ước Web Flow, đăng ký listener trong XML và Java, chọn listener theo nhu cầu ứng dụng, và kiểm thử việc tích hợp. Ví dụ dùng Spring Web Flow 2.5.x; các API cấu hình tương ứng cũng có trong dòng 3.0.x. Hãy giữ phiên bản Spring Framework, Web Flow, Bean Validation provider và các thư viện tích hợp đồng bộ.
+This lesson in the **System Configuration** chapter guides you through configuring Bean Validation and convention-based Web Flow validators, registering listeners in XML and Java, choosing listeners based on application needs, and testing the integration. The examples use Spring Web Flow 2.5.x; the corresponding configuration APIs also exist in the 3.0.x line. Keep your Spring Framework, Web Flow, Bean Validation provider, and integration libraries aligned in compatible versions.
 
-## 1. Phân biệt validator, flow-builder-services và flow execution listener
+## 1. Distinguishing Validators, flow-builder-services, and Flow Execution Listeners
 
-Một flow thường đi qua các bước: nhận request, bind dữ liệu vào model, kiểm tra dữ liệu, xử lý event, chuyển state và render view. Validator và listener can thiệp ở các thời điểm khác nhau.
+A flow typically runs through receiving a request, binding data to a model, validating data, processing an event, transitioning states, and rendering a view. Validators and listeners intervene at different points.
 
-| Thành phần | Được cấu hình ở đâu? | Trách nhiệm | Ví dụ |
+| Component | Where Is It Configured? | Responsibility | Examples |
 | --- | --- | --- | --- |
-| `FlowBuilderServices` | `flow-builder-services` | Cung cấp dịch vụ dùng khi dựng flow definition | Validator, conversion service, expression parser, view factory creator |
-| `Validator` | Thuộc tính `validator` của flow-builder-services hoặc quy ước validator bean | Kiểm tra model sau binding | `LocalValidatorFactoryBean`, `BookingValidator` |
-| `FlowExecutionListener` | `flow-execution-listeners` trong flow-executor | Quan sát hoặc tham gia vòng đời flow execution | Security, JPA, Hibernate, Faces, audit |
-| `FlowRegistry` | `flow-registry` | Đăng ký và dựng các flow definition | Ánh xạ file XML thành flow ID |
-| `FlowExecutor` | `flow-executor` | Khởi tạo, tiếp tục và kết thúc flow execution | Dùng registry cùng listener đã đăng ký |
+| `FlowBuilderServices` | `flow-builder-services` | Provides services used when building flow definitions | Validator, conversion service, expression parser, view factory creator |
+| `Validator` | `validator` attribute of `flow-builder-services` or validator bean convention | Validates the model after binding | `LocalValidatorFactoryBean`, `BookingValidator` |
+| `FlowExecutionListener` | `flow-execution-listeners` inside `flow-executor` | Observes or participates in the flow execution lifecycle | Security, JPA, Hibernate, Faces, audit |
+| `FlowRegistry` | `flow-registry` | Registers and builds flow definitions | Maps XML files to flow IDs |
+| `FlowExecutor` | `flow-executor` | Launches, resumes, and terminates flow executions | Uses the registry together with registered listeners |
 
-Có thể hình dung mối quan hệ:
+You can picture the relationship as follows:
 
 ```mermaid
 flowchart TD
@@ -36,17 +36,17 @@ flowchart TD
     E --> H
     H --> I["Flow execution: request, event, state, transition"]
     I --> J["Bind model"]
-    J --> K["Validator kiểm tra model"]
-    K --> L["Listener quan sát lifecycle / security / persistence"]
+    J --> K["Validator checks model"]
+    K --> L["Listeners observe lifecycle / security / persistence"]
 ```
 
-`flow-builder-services` là cấu hình **build-time** của flow definition. `flow-execution-listeners` là cấu hình **runtime** cho các lần thực thi flow. Một validator bean không tự trở thành listener; một listener cũng không thay thế validation của model.
+`flow-builder-services` is **build-time** configuration for flow definitions. `flow-execution-listeners` is **runtime** configuration for flow executions. A validator bean does not automatically become a listener, and a listener does not replace model validation.
 
-## 2. Cấu hình flow-builder-services cho flow registry
+## 2. Configuring flow-builder-services for the Flow Registry
 
-Khi không khai báo `flow-builder-services`, Web Flow dùng các implementation mặc định. Khi muốn cấu hình validator, conversion service hoặc view factory riêng, hãy tạo builder services và gắn nó vào registry.
+When `flow-builder-services` is omitted, Web Flow uses default implementations. When you want a custom validator, conversion service, or view factory, create builder services and attach them to the registry.
 
-Ví dụ XML tối thiểu:
+Minimal XML example:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -58,23 +58,23 @@ Ví dụ XML tối thiểu:
 <webflow:flow-builder-services id="flowBuilderServices" />
 ```
 
-Trong ví dụ này, registry dùng bộ dịch vụ có ID `flowBuilderServices` để dựng flow. Nếu bỏ thuộc tính `flow-builder-services`, registry dùng dịch vụ mặc định của framework.
+In this example, the registry uses the service bundle with ID `flowBuilderServices` to build flows. If you omit the `flow-builder-services` attribute, the registry falls back to the framework's defaults.
 
-Các dịch vụ có thể cấu hình trong flow-builder-services gồm:
+Services configurable on `flow-builder-services` include:
 
-- `validator`: validator của Spring dùng để kiểm tra model sau binding.
-- `validation-hint-resolver`: chuyển validation hints trong flow thành các validation groups.
-- `conversion-service`: chuyển đổi giá trị giữa các kiểu dữ liệu.
-- `expression-parser`: phân tích các biểu thức EL trong flow.
-- `view-factory-creator`: tạo view factory phù hợp với công nghệ render.
+- `validator`: Spring validator used to validate models after binding.
+- `validation-hint-resolver`: translates validation hints in flows into validation groups.
+- `conversion-service`: converts values between data types.
+- `expression-parser`: parses EL expressions inside flows.
+- `view-factory-creator`: creates view factories suited to the rendering technology.
 
-Chỉ cấu hình những thành phần ứng dụng thật sự cần thay đổi. Với JSP/Spring MVC thông thường, view factory mặc định có thể đã phù hợp; với JSF, hãy dùng cấu hình Spring Faces tương ứng thay vì tự thay view factory theo ví dụ MVC.
+Only configure the components your application actually needs to customize. For standard JSP/Spring MVC applications, the default view factory may already suffice; for JSF, use the corresponding Spring Faces setup rather than swapping in MVC view factory examples.
 
-## 3. Đăng ký Bean Validation bằng LocalValidatorFactoryBean
+## 3. Registering Bean Validation with LocalValidatorFactoryBean
 
-Spring Web Flow hỗ trợ Bean Validation (JSR-303/JSR-380 tùy phiên bản provider) thông qua validator của Spring Framework. Cách phổ biến là khai báo `LocalValidatorFactoryBean` rồi tham chiếu bean đó trong thuộc tính `validator`.
+Spring Web Flow supports Bean Validation (JSR-303/JSR-380 depending on your provider version) through Spring Framework's validator abstraction. The common approach is to declare `LocalValidatorFactoryBean` and reference it via the `validator` attribute.
 
-Cấu hình XML:
+XML configuration:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -90,7 +90,7 @@ Cấu hình XML:
       class="org.springframework.validation.beanvalidation.LocalValidatorFactoryBean" />
 ```
 
-Khi được cấu hình, validator này được áp dụng cho các model của view-state sau khi Web Flow thực hiện data binding. Model có thể dùng annotation:
+Once configured, this validator is applied to `view-state` models after Web Flow performs data binding. Models can use annotations:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -109,25 +109,25 @@ public class BookingForm {
     @Positive
     private Integer guestCount;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Ví dụ trên minh họa namespace Jakarta Validation. Với tổ hợp Spring Web Flow 2.5.x/Spring Framework 5 và provider thế hệ cũ, import annotation thường thuộc `javax.validation.constraints`. Với tổ hợp Spring Web Flow 3.0.x/Spring Framework 6, dùng API Jakarta tương ứng. Không trộn hai namespace trong cùng một ứng dụng.
+The snippet above illustrates the Jakarta Validation namespace. With Spring Web Flow 2.5.x / Spring Framework 5 and older providers, constraint annotations typically reside in `javax.validation.constraints`. With Spring Web Flow 3.0.x / Spring Framework 6, use the corresponding Jakarta API. Never mix both namespaces in the same application.
 
-Để annotation được thực thi, ứng dụng phải có Bean Validation API và implementation provider tương thích trên classpath. Nếu thiếu provider hoặc phiên bản không tương thích, validator có thể không khởi tạo được khi application context khởi động.
+For annotations to execute, the application must have a compatible Bean Validation API and implementation provider on the classpath. If the provider is missing or incompatible, the validator may fail to initialize when the application context starts.
 
-## 4. Validation groups cho từng bước của flow
+## 4. Validation Groups per Flow Step
 
-Một form nhiều bước thường không cần kiểm tra mọi trường ở mọi màn hình. Ví dụ:
+A multi-step form rarely needs to validate every field on every screen. For example:
 
-- Bước thông tin khách kiểm tra tên và email.
-- Bước địa chỉ kiểm tra tỉnh/thành phố và mã bưu chính.
-- Bước xác nhận kiểm tra toàn bộ điều kiện cần thiết trước khi tạo booking.
+- The guest details step validates name and email.
+- The address step validates city and postal code.
+- The confirmation step validates all prerequisites before creating the booking.
 
-Bean Validation groups cho phép chọn tập constraint cần áp dụng ở mỗi view-state hoặc transition.
+Bean Validation groups let you select which constraint set applies to each `view-state` or transition.
 
-Khai báo group trong Java:
+Declaring groups in Java:
 
 ```java
 import jakarta.validation.constraints.Email;
@@ -135,7 +135,7 @@ import jakarta.validation.constraints.NotBlank;
 
 public class BookingForm {
 
-    // BeanValidationHintResolver có thể phân giải các group lồng trong model.
+    // BeanValidationHintResolver can resolve groups nested inside the model.
     public interface GuestDetailsChecks {
     }
 
@@ -154,11 +154,11 @@ public class BookingForm {
     @NotBlank(groups = AddressChecks.class)
     private String postalCode;
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
-Cấu hình hints trong flow:
+Configuring hints in the flow:
 
 ```xml
 <view-state id="enterGuestDetails"
@@ -174,15 +174,15 @@ Cấu hình hints trong flow:
 </view-state>
 ```
 
-`validation-hints` là expression. Trong ví dụ, chuỗi group được đặt trong dấu nháy bên trong expression. `BeanValidationHintResolver` mặc định cố gắng phân giải tên group thành class validation tương ứng; có thể dùng tên class đầy đủ nếu cần. Khi dự án có quy ước group riêng, có thể cung cấp implementation `ValidationHintResolver` tùy chỉnh qua flow-builder-services.
+`validation-hints` is an expression. In the snippet, the group name string is quoted inside the expression. By default, `BeanValidationHintResolver` attempts to resolve the group name to the matching validation class; you can supply the fully qualified class name if needed. When a project has its own group naming conventions, you can plug in a custom `ValidationHintResolver` implementation via `flow-builder-services`.
 
-Đừng dùng validation group như một cơ chế phân quyền. Group chỉ chọn tập constraint cần chạy; quyền sửa hoặc xác nhận dữ liệu vẫn phải được kiểm tra ở tầng security/service.
+Do not use validation groups as an authorization mechanism. Groups only choose which constraints run; permissions to modify or confirm data must still be enforced at the security/service layer.
 
-## 5. Validator theo quy ước trên model
+## 5. Convention-Based Validators on the Model
 
-Ngoài Bean Validation, Web Flow có thể tự gọi method validation theo quy ước tên dựa trên ID của view-state.
+Beyond Bean Validation, Web Flow can automatically invoke validation methods named by convention after the `view-state` ID.
 
-Nếu view-state có ID `enterBookingDetails`, model có thể khai báo method:
+If a `view-state` has ID `enterBookingDetails`, the model can declare:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -201,7 +201,7 @@ public class BookingForm {
                     new MessageBuilder()
                             .error()
                             .source("guestName")
-                            .defaultText("Vui lòng nhập tên khách.")
+                            .defaultText("Please enter the guest name.")
                             .build());
         }
 
@@ -210,12 +210,12 @@ public class BookingForm {
                     new MessageBuilder()
                             .error()
                             .source("email")
-                            .defaultText("Vui lòng nhập email hợp lệ.")
+                            .defaultText("Please enter a valid email.")
                             .build());
         }
     }
 
-    // Getter và setter
+    // Getters and setters
 }
 ```
 
@@ -232,15 +232,15 @@ Flow:
 </view-state>
 ```
 
-Web Flow tự tìm và gọi `validateEnterBookingDetails(ValidationContext)` trong vòng đời postback của view-state khi validation được bật. Quy ước này phù hợp với quy tắc đơn giản, gắn chặt với một model và một màn hình.
+Web Flow automatically finds and invokes `validateEnterBookingDetails(ValidationContext)` during the `view-state` postback lifecycle when validation is enabled. This convention works well for simple rules tightly coupled to one model and one screen.
 
-Nếu model được chỉnh sửa qua nhiều view-state, có thể khai báo một method riêng cho từng state. Tuy nhiên, tránh để model phải phụ thuộc repository hoặc service phức tạp chỉ để thực hiện validation.
+If the model is edited across several view-states, you can declare a separate method per state. However, avoid making the model depend on repositories or complex services solely to perform validation.
 
-## 6. Tách validator thành Spring bean theo quy ước model
+## 6. Extracting Validators into Model-Convention Spring Beans
 
-Khi validation cần truy cập service hoặc được dùng lại ở nhiều flow, hãy đặt logic trong validator bean riêng. Web Flow tìm bean theo quy ước tên **tên model + Validator**.
+When validation needs access to services or reuse across multiple flows, place the logic in a dedicated validator bean. Web Flow looks up a bean named by the convention **model name + Validator**.
 
-Ví dụ model trong flow là `booking` thì bean cần có tên `bookingValidator`:
+For example, if the model in the flow is `booking`, name the bean `bookingValidator`:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -266,66 +266,66 @@ public class BookingValidator {
                     new MessageBuilder()
                             .error()
                             .source("guestCount")
-                            .defaultText("Số khách vượt sức chứa phòng.")
+                            .defaultText("Guest count exceeds room capacity.")
                             .build());
         }
     }
 
     public void validate(BookingForm booking,
                          ValidationContext context) {
-        // Quy tắc chung cho mọi view-state dùng model booking.
+        // Common rules for every view-state using the booking model.
     }
 }
 ```
 
-Các quy tắc phân giải:
+Resolution rules:
 
-- Model expression `booking` tương ứng bean `bookingValidator`.
-- ID state `enterBookingDetails` tương ứng method `validateEnterBookingDetails`.
-- Method state-specific được gọi trước method mặc định `validate` nếu cả hai được khai báo.
-- Method mặc định được gọi mỗi lần model đó được validation, trừ khi transition đã tắt validation.
-- Validator phải là Spring bean để Web Flow có thể phân giải theo quy ước.
+- Model expression `booking` maps to bean `bookingValidator`.
+- State ID `enterBookingDetails` maps to method `validateEnterBookingDetails`.
+- The state-specific method runs before the default `validate` method if both are declared.
+- The default method runs whenever that model is validated, unless the transition disables validation.
+- The validator must be a Spring bean so Web Flow can resolve it by convention.
 
-Đừng nhầm quy ước này với thuộc tính `validator` của flow-builder-services. Bean `bookingValidator` là validator được phát hiện theo tên model và method; bean `flowValidator` trong `flow-builder-services` là validator Spring được cấu hình chung cho model sau binding. Hai cơ chế có thể cùng được áp dụng, vì vậy hãy tránh lặp một quy tắc ở cả hai nơi.
+Do not confuse this convention with the `validator` attribute on `flow-builder-services`. The `bookingValidator` bean is discovered by model and method name; the `flowValidator` bean in `flow-builder-services` is a general Spring Validator applied to models after binding. Both mechanisms can run together, so avoid duplicating the same rule in both places.
 
-Hai hợp đồng validator cũng khác nhau:
+The two validator contracts also differ:
 
-| Cơ chế | Kiểu/API | Chữ ký thường gặp |
+| Mechanism | Type / API | Typical Signature |
 | --- | --- | --- |
-| `flow-builder-services validator` | `org.springframework.validation.Validator` của Spring Framework | `validate(Object target, Errors errors)` |
-| Validation theo convention | Method trên model hoặc bean `${model}Validator` | `validate${state}(Model, ValidationContext)` |
+| `flow-builder-services validator` | Spring Framework's `org.springframework.validation.Validator` | `validate(Object target, Errors errors)` |
+| Convention-based validation | Method on model or `${model}Validator` bean | `validate${state}(Model, ValidationContext)` |
 
-`ValidationContext` thuộc Spring Binding và cung cấp `MessageContext`, event cùng principal của lần validation. `Errors` thuộc Spring Framework và được dùng bởi các Spring Validator hiện có. Không truyền một context thay cho context còn lại; nếu cần tái sử dụng validator cũ, hãy dùng chữ ký `Errors` mà Web Flow hỗ trợ hoặc một adapter phù hợp.
+`ValidationContext` belongs to Spring Binding and exposes `MessageContext`, the current event, and the user principal. `Errors` belongs to Spring Framework and is used by existing Spring Validators. Do not pass one context in place of the other; to reuse an existing validator, rely on the `Errors` signature supported by Web Flow or write a suitable adapter.
 
-## 7. ValidationContext và MessageContext
+## 7. ValidationContext and MessageContext
 
-Các method validation theo quy ước nhận `ValidationContext`. Context cung cấp thông tin về lần validation hiện tại:
+Convention-based validation methods receive a `ValidationContext`, which provides information about the current validation pass:
 
-- `getMessageContext()` để thêm lỗi hoặc thông báo.
-- `getUserEvent()` để biết event nào đã kích hoạt validation.
-- `getUserPrincipal()` để biết danh tính người dùng hiện tại.
-- `getUserValue(property)` để đọc giá trị người dùng nhập cho một property đã bind.
+- `getMessageContext()` to record errors or informational messages.
+- `getUserEvent()` to inspect which event triggered validation.
+- `getUserPrincipal()` to inspect the current user identity.
+- `getUserValue(property)` to read the user-submitted value for a bound property.
 
-Ví dụ ghi lỗi gắn với field:
+Example recording a field-bound error:
 
 ```java
 context.getMessageContext().addMessage(
         new MessageBuilder()
                 .error()
                 .source("email")
-                .defaultText("Email không hợp lệ.")
+                .defaultText("Invalid email address.")
                 .build());
 ```
 
-Lỗi gắn với `source("email")` giúp view hiển thị thông báo gần trường email. Có thể thêm message toàn cục bằng cách không chỉ định source.
+An error tied to `source("email")` lets the view render the message next to the email field. You can add a global message by omitting `source`.
 
-Dùng `getUserPrincipal()` để lấy danh tính, sau đó gọi service authorization để kiểm tra quyền thực tế. Principal không tự chứng minh người dùng sở hữu booking, và dữ liệu do trình duyệt gửi không thể thay thế kiểm tra quyền ở backend.
+Use `getUserPrincipal()` to obtain the identity, then call an authorization service to verify real permissions. A principal alone does not prove ownership of a booking, and browser-submitted data can never substitute for backend authorization checks.
 
-## 8. Kiểm soát thời điểm binding và validation
+## 8. Controlling When Binding and Validation Run
 
-Binding, validation và transition có quan hệ với nhau nhưng là các bước riêng.
+Binding, validation, and transitions are related yet separate steps.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="editBooking"
@@ -352,22 +352,22 @@ Ví dụ:
 </view-state>
 ```
 
-| Cấu hình | Binding | Model validation | Tình huống |
+| Configuration | Binding | Model Validation | Use Case |
 | --- | --- | --- | --- |
-| Mặc định | Có | Có | Submit bình thường |
-| `validate="false"` | Có | Bỏ qua | Quay lại khi form chưa hoàn chỉnh |
-| `bind="false"` | Bỏ qua | Bỏ qua | Hủy form hoặc thoát màn hình |
-| `bind="true" validate="true"` | Có | Có | Ghi rõ hợp đồng của transition |
+| Default | Yes | Yes | Normal form submission |
+| `validate="false"` | Yes | Skipped | Going back while the form is still incomplete |
+| `bind="false"` | Skipped | Skipped | Cancelling the form or leaving the screen |
+| `bind="true" validate="true"` | Yes | Yes | Making the transition contract explicit |
 
-Lỗi conversion và required binding được phát hiện ở bước binding. Validator nghiệp vụ được gọi sau binding theo vòng đời view-state khi validation được bật. Không mong validator xử lý một giá trị chưa bind được thành kiểu Java.
+Conversion errors and required-binding errors are caught during the binding step. Business validators run after binding in the `view-state` lifecycle when validation is enabled. Do not expect a validator to process a value that failed to bind into its Java type.
 
-Đừng tắt validation cho event xác nhận chỉ để người dùng đi tiếp. Nếu có một nhánh như lưu bản nháp cho phép dữ liệu chưa hoàn chỉnh, hãy định nghĩa rõ các điều kiện tối thiểu mà service lưu draft phải kiểm tra.
+Never disable validation on a confirmation event just to let users move forward. If you support a branch such as saving a draft with incomplete data, explicitly define the minimum invariants that the draft-saving service must enforce.
 
-## 9. Đăng ký listener trong flow-executor
+## 9. Registering Listeners in flow-executor
 
-`FlowExecutionListener` là interface dành cho thành phần muốn quan sát hoặc phản hồi vòng đời của flow execution. Các listener được đăng ký trong `flow-executor`, không phải trong `flow-builder-services`.
+`FlowExecutionListener` is the interface for components that observe or react to a flow execution's lifecycle. Listeners are registered inside `flow-executor`, not inside `flow-builder-services`.
 
-Ví dụ XML:
+XML example:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -382,9 +382,9 @@ Ví dụ XML:
       class="org.springframework.webflow.security.SecurityFlowExecutionListener" />
 ```
 
-Một flow executor có thể nhận nhiều listener. Framework sẽ gắn chúng với flow execution khi execution được tạo hoặc được khôi phục từ repository. Vì vậy, hãy đăng ký listener khi cấu hình executor, không đợi flow đang chạy rồi mới thêm listener.
+A flow executor can accept multiple listeners. The framework attaches them to flow executions whenever an execution is created or restored from the repository. Register listeners when configuring the executor rather than trying to attach them dynamically mid-flow.
 
-Có thể giới hạn listener chỉ theo dõi một số flow ID:
+You can restrict a listener to specific flow IDs:
 
 ```xml
 <webflow:flow-execution-listeners>
@@ -395,40 +395,40 @@ Có thể giới hạn listener chỉ theo dõi một số flow ID:
 </webflow:flow-execution-listeners>
 ```
 
-Cách lọc này hữu ích khi một listener chỉ áp dụng cho flow có bảo mật hoặc nghiệp vụ riêng. Giá trị `criteria` là danh sách flow ID được phân tách bằng dấu phẩy.
+This filtering is helpful when a listener applies only to flows with specific security or business concerns. The `criteria` value is a comma-separated list of flow IDs.
 
-## 10. Các callback chính của FlowExecutionListener
+## 10. Key Callbacks of FlowExecutionListener
 
-Listener có thể quan sát nhiều mốc trong vòng đời:
+A listener can observe numerous lifecycle milestones:
 
-| Callback | Thời điểm | Công việc phù hợp |
+| Callback | Timing | Suitable Work |
 | --- | --- | --- |
-| `sessionCreating` | Trước khi tạo flow session | Từ chối khởi tạo nếu điều kiện cấp flow không đạt |
-| `sessionStarting` | Session đã được tạo, trước khi bắt đầu | Chuẩn bị input/attribute cho flow |
-| `sessionStarted` | Sau khi state bắt đầu đã được vào | Ghi nhận flow bắt đầu |
-| `requestSubmitted` | Client gửi request để tiếp tục flow | Theo dõi lần gửi request |
-| `eventSignaled` | Event được phát trước khi transition chạy | Ghi nhận event điều hướng |
-| `transitionExecuting` | Transition đã khớp, trước khi thực hiện | Theo dõi transition sắp chạy |
-| `stateEntering` | Trước khi vào state mới | Kiểm tra điều kiện vào state; có thể veto |
-| `stateEntered` | Sau khi đã chuyển vào state | Ghi nhận state mới |
-| `viewRendering` / `viewRendered` | Trước/sau khi render view | Theo dõi thời gian hoặc lỗi render |
-| `exceptionThrown` | Khi flow ném exception, trước exception handler | Ghi nhận sự cố |
-| `paused` / `resuming` | Khi execution tạm dừng và tiếp tục | Theo dõi vòng đời giữa các request |
-| `sessionEnding` / `sessionEnded` | Trước/sau khi session kết thúc | Ghi nhận outcome và output |
+| `sessionCreating` | Before creating a flow session | Veto launch if flow-level preconditions fail |
+| `sessionStarting` | Session created, before starting | Prepare flow inputs/attributes |
+| `sessionStarted` | After the start state has been entered | Record that the flow started |
+| `requestSubmitted` | Client submits a request to continue the flow | Track request submissions |
+| `eventSignaled` | Event signaled, before transition runs | Audit navigation events |
+| `transitionExecuting` | Transition matched, before executing | Track upcoming transition |
+| `stateEntering` | Before entering a new state | Check entry conditions; may veto |
+| `stateEntered` | After transitioning into a state | Record the new state |
+| `viewRendering` / `viewRendered` | Before/after rendering a view | Measure timing or capture rendering issues |
+| `exceptionThrown` | When a flow throws an exception, before exception handlers | Record incidents |
+| `paused` / `resuming` | When an execution pauses and resumes | Track cross-request lifecycle |
+| `sessionEnding` / `sessionEnded` | Before/after the session ends | Record outcome and outputs |
 
-Các callback nhận `RequestContext` để truy cập thông tin của lần xử lý hiện tại. Một listener có thể chỉ override những callback nó cần; các method mặc định còn lại không cần triển khai.
+Callbacks receive `RequestContext` to access information about the current processing cycle. A listener can override only the callbacks it cares about; the remaining default methods do not need implementation.
 
-Listener là điểm mở rộng cho xử lý xuyên suốt flow như audit, security hoặc quản lý tài nguyên. Đặt nghiệp vụ cốt lõi vào action/service của flow để thứ tự và kết quả của nghiệp vụ được thể hiện rõ trong flow definition.
+Listeners are extension hooks for cross-cutting flow concerns such as auditing, security, or resource management. Keep core business logic in flow actions and services so business sequencing and outcomes remain visible in the flow definition.
 
-## 11. SecurityFlowExecutionListener: bảo vệ flow theo Spring Security
+## 11. SecurityFlowExecutionListener: Securing Flows with Spring Security
 
-Chỉ khai báo `<secured>` trong flow là chưa đủ để thực thi các quy tắc bảo mật. Ứng dụng cần đồng thời:
+Declaring `<secured>` inside a flow alone does not enforce security rules. Your application must combine all three:
 
-1. Cấu hình Spring Security để xác thực và cung cấp quyền.
-2. Đặt `<secured>` ở flow, state hoặc transition cần bảo vệ.
-3. Đăng ký `SecurityFlowExecutionListener` vào flow executor.
+1. Configure Spring Security to authenticate users and grant authorities.
+2. Place `<secured>` on the flows, states, or transitions to protect.
+3. Register `SecurityFlowExecutionListener` on the flow executor.
 
-Ví dụ flow:
+Example flow:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -455,18 +455,18 @@ Listener:
       class="org.springframework.webflow.security.SecurityFlowExecutionListener" />
 ```
 
-Nếu người dùng không có quyền, listener có thể làm phát sinh `AccessDeniedException`. Hãy để exception đi lên Spring Security để framework xử lý việc từ chối hoặc yêu cầu xác thực; không bắt và nuốt exception này trong một listener audit chung.
+If the user lacks the required authority, the listener can throw `AccessDeniedException`. Let that exception propagate up to Spring Security so the framework handles denial or authentication redirection; do not catch and swallow it inside a generic audit listener.
 
-`SecurityFlowExecutionListener` bổ sung bảo vệ tại flow level. Nó không thay thế filter chain, URL authorization hoặc kiểm tra quyền trong service khi truy cập dữ liệu nhạy cảm.
+`SecurityFlowExecutionListener` adds protection at the flow level. It does not replace the Spring Security filter chain, URL authorization, or service-layer permission checks when accessing sensitive data.
 
-## 12. JpaFlowExecutionListener và HibernateFlowExecutionListener
+## 12. JpaFlowExecutionListener and HibernateFlowExecutionListener
 
-Nếu ứng dụng dùng **flow-managed persistence context**, listener phù hợp sẽ quản lý persistence context theo vòng đời flow. Web Flow cung cấp:
+If your application uses a **flow-managed persistence context**, the corresponding listener manages the persistence context across the flow lifecycle. Web Flow provides:
 
-- `JpaFlowExecutionListener` cho JPA.
-- `HibernateFlowExecutionListener` cho Hibernate.
+- `JpaFlowExecutionListener` for JPA.
+- `HibernateFlowExecutionListener` for Hibernate.
 
-Với JPA, cấu hình listener:
+For JPA, configure the listener:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -483,7 +483,7 @@ Với JPA, cấu hình listener:
 </bean>
 ```
 
-Flow phải khai báo persistence context:
+The flow must declare a persistence context:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -499,24 +499,24 @@ Flow phải khai báo persistence context:
 </flow>
 ```
 
-Listener tạo và quản lý `EntityManager` cho flow; khi end-state có `commit="true"`, thay đổi được commit theo cơ chế flow-managed persistence. Với Hibernate, dùng listener Hibernate tương ứng.
+The listener creates and manages an `EntityManager` for the flow; when an `end-state` specifies `commit="true"`, changes are committed under flow-managed persistence rules. For Hibernate, use the corresponding Hibernate listener.
 
-Chỉ dùng mô hình này khi ứng dụng muốn giữ persistence context trong suốt flow. Nếu service layer đã quản lý transaction và làm việc với detached object theo cách thông thường, không cần thêm listener persistence chỉ vì ứng dụng có JPA hoặc Hibernate.
+Use this pattern only when the application intentionally keeps a persistence context open across an entire flow. If your service layer already manages transactions and works with detached objects in the standard way, do not add a persistence listener merely because the application uses JPA or Hibernate.
 
-Flow-managed persistence cũng không thay thế transaction boundary và chính sách optimistic locking. Hãy kiểm thử cả kết thúc thành công, hủy flow, exception và session timeout để bảo đảm dữ liệu được commit/rollback theo đúng thiết kế.
+Flow-managed persistence also does not replace transaction boundaries or optimistic locking policies. Test happy-path completion, cancellation, exceptions, and session timeouts to confirm data commits or rolls back as designed.
 
-## 13. FlowFacesContextLifecycleListener cho ứng dụng JSF
+## 13. FlowFacesContextLifecycleListener for JSF Applications
 
-Khi tích hợp Spring Web Flow với JSF, listener `FlowFacesContextLifecycleListener` quản lý một `FacesContext` trong thời gian xử lý một request Web Flow.
+When integrating Spring Web Flow with JSF, `FlowFacesContextLifecycleListener` manages a `FacesContext` for the duration of a Web Flow request.
 
-Khai báo bean:
+Bean declaration:
 
 ```xml
 <bean id="facesContextListener"
       class="org.springframework.faces.webflow.FlowFacesContextLifecycleListener" />
 ```
 
-Đăng ký vào executor:
+Executor registration:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -527,15 +527,15 @@ Khai báo bean:
 </webflow:flow-executor>
 ```
 
-Listener này dành cho môi trường JSF. Nó không cần thiết với ứng dụng chỉ dùng Spring MVC/JSP hoặc Thymeleaf. Mỗi request Web Flow có vòng đời FacesContext riêng; listener không giữ một FacesContext xuyên suốt toàn bộ flow nhiều request.
+This listener is specifically for JSF environments. It is unnecessary in applications using only Spring MVC/JSP or Thymeleaf. Each Web Flow request has its own `FacesContext` lifecycle; the listener does not hold a single `FacesContext` open across an entire multi-request flow.
 
-Trong ứng dụng JSF, còn cần flow builder services và view factory tương ứng với Faces. Chỉ thêm listener không hoàn tất toàn bộ cấu hình JSF.
+In a JSF application, you also need the corresponding Spring Faces flow builder services and view factory. Adding the listener alone does not complete JSF configuration.
 
-## 14. Viết listener riêng để audit event và exception
+## 14. Writing a Custom Listener to Audit Events and Exceptions
 
-Khi cần ghi lịch sử điều hướng hoặc theo dõi lỗi, có thể implement `FlowExecutionListener`. Từ Spring Web Flow 2.5 trở lên, interface cung cấp các method mặc định nên class chỉ cần override callback quan tâm.
+When you need navigation auditing or error tracking, implement `FlowExecutionListener`. From Spring Web Flow 2.5 onward, the interface provides default methods so your class only needs to override the callbacks it cares about.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.booking.audit;
@@ -568,7 +568,7 @@ public class BookingAuditListener implements FlowExecutionListener {
 }
 ```
 
-Đăng ký listener:
+Registering the listener:
 
 ```xml
 <bean id="bookingAuditListener"
@@ -582,17 +582,17 @@ public class BookingAuditListener implements FlowExecutionListener {
 </webflow:flow-execution-listeners>
 ```
 
-Callback `exceptionThrown` được gọi trước khi exception handler của flow xử lý exception. Vì vậy, listener có thể ghi nhận sự cố dù flow sau đó được chuyển tới state phục hồi.
+The `exceptionThrown` callback fires before the flow's exception handlers process the exception. Thus, the listener can record an incident even if the flow subsequently transitions to a recovery state.
 
-Trong ứng dụng thật, audit cần ghi correlation ID, flow ID, event/state và danh tính theo chính sách logging của hệ thống. Không ghi mật khẩu, token, dữ liệu form nhạy cảm hoặc toàn bộ object model vào log.
+In real applications, audit logs should capture correlation IDs, flow IDs, events/states, and user identities per your logging policy. Never log passwords, tokens, sensitive form inputs, or entire model objects.
 
-Listener bean thường được dùng chung bởi nhiều flow execution. Hãy giữ listener stateless hoặc bảo đảm thread-safe; không lưu `RequestContext`, event hiện tại hay dữ liệu riêng của một request vào instance field.
+Listener beans are typically shared across many flow executions. Keep listeners stateless or thread-safe; never store `RequestContext`, the current event, or request-specific data in instance fields.
 
-## 15. Java configuration: kết nối validator, registry và listener
+## 15. Java Configuration: Connecting Validators, Registry, and Listeners
 
-Nếu ứng dụng dùng Java configuration, có thể khai báo builder services và executor trong một class kế thừa `AbstractFlowConfiguration`.
+If your application uses Java configuration, declare both builder services and the executor in a subclass of `AbstractFlowConfiguration`.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.booking.config;
@@ -654,86 +654,86 @@ public class WebFlowConfiguration extends AbstractFlowConfiguration {
 }
 ```
 
-Đây là ví dụ cấu trúc để thể hiện hai điểm đăng ký:
+This structural example highlights the two registration points:
 
-- `setValidator(...)` đặt Spring Validator vào flow-builder-services.
-- `addFlowExecutionListener(...)` gắn listener vào flow executor.
+- `setValidator(...)` attaches a Spring Validator to `flow-builder-services`.
+- `addFlowExecutionListener(...)` attaches listeners to the flow executor.
 
-Trong ứng dụng thực tế, dùng constructor injection cho các dependency của configuration class hoặc tham chiếu bean theo cơ chế dependency injection của dự án. Đảm bảo `AuditService` và các bean cần thiết đã được khai báo. Nếu muốn lọc listener theo flow ID, dùng overload `addFlowExecutionListener(listener, "booking")` khi API của phiên bản đang dùng hỗ trợ.
+In real applications, use constructor injection for configuration class dependencies or reference beans via your project's DI conventions. Ensure `AuditService` and all required beans are declared. If you want to filter a listener by flow ID, use the `addFlowExecutionListener(listener, "booking")` overload when supported by your version's API.
 
-## 16. Chọn listener theo nhu cầu, không đăng ký tất cả một cách máy móc
+## 16. Choose Listeners by Need, Not Mechanically
 
-| Nhu cầu | Thành phần cần cấu hình | Ghi chú |
+| Need | Component to Configure | Notes |
 | --- | --- | --- |
-| Kiểm tra annotation trên model | `LocalValidatorFactoryBean` qua flow-builder-services | Cần Bean Validation provider |
-| Validation theo từng view-state | Method `validate${state}` hoặc `${model}Validator` | Web Flow tự gọi theo convention |
-| Phân quyền trong flow | `SecurityFlowExecutionListener` và `secured` | Đồng thời cấu hình Spring Security |
-| Quản lý JPA persistence trong flow | `JpaFlowExecutionListener` và `persistence-context` | Chỉ dùng cho flow-managed persistence |
-| Quản lý Hibernate session trong flow | `HibernateFlowExecutionListener` | Chọn khi dùng Hibernate flow-managed persistence |
-| Tích hợp JSF | `FlowFacesContextLifecycleListener` | Cần cấu hình Spring Faces đầy đủ |
-| Audit, theo dõi event và exception | Listener riêng triển khai `FlowExecutionListener` | Giữ stateless và không log dữ liệu nhạy cảm |
-| Chuyển đổi kiểu dữ liệu riêng | Conversion service trong flow-builder-services | Không phải listener |
-| Dùng view technology riêng | View factory creator trong flow-builder-services | Không phải listener |
+| Validate annotations on the model | `LocalValidatorFactoryBean` via `flow-builder-services` | Requires a Bean Validation provider |
+| Per-view-state validation | `validate${state}` method or `${model}Validator` | Automatically invoked by Web Flow convention |
+| Flow-level authorization | `SecurityFlowExecutionListener` and `<secured>` | Configure Spring Security alongside it |
+| Flow-managed JPA persistence | `JpaFlowExecutionListener` and `<persistence-context>` | Use only for flow-managed persistence |
+| Flow-managed Hibernate sessions | `HibernateFlowExecutionListener` | Use when relying on Hibernate flow-managed persistence |
+| JSF integration | `FlowFacesContextLifecycleListener` | Requires full Spring Faces setup |
+| Auditing, tracking events and exceptions | Custom `FlowExecutionListener` implementation | Keep stateless and avoid logging sensitive data |
+| Custom type conversion | Conversion service in `flow-builder-services` | Not a listener |
+| Custom view technology | View factory creator in `flow-builder-services` | Not a listener |
 
-Không có một danh sách listener bắt buộc giống nhau cho mọi ứng dụng. Chọn listener theo kiến trúc persistence, security và view technology thực tế. Một ứng dụng MVC dùng service-layer transaction có thể chỉ cần security listener và audit listener; ứng dụng JSF hoặc flow-managed JPA sẽ có thêm listener chuyên biệt.
+There is no universal mandatory list of listeners for every application. Choose listeners according to your actual persistence architecture, security setup, and view technology. An MVC application with service-layer transactions might only need a security listener and an audit listener; a JSF or flow-managed JPA app will add specialized listeners.
 
-## 17. Các lỗi cấu hình thường gặp
+## 17. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Bean Validation annotation không chạy | Chưa cấu hình `validator` trong flow-builder-services hoặc thiếu provider | Kiểm tra bean `LocalValidatorFactoryBean` và dependency |
-| Validator convention không được gọi | Tên bean không theo `${model}Validator` hoặc method sai tên state | So tên model, bean ID và view-state ID |
-| Lỗi validation bị lặp | Bean Validation và convention cùng kiểm tra một quy tắc | Rà constraint và method validator |
-| Validation group không được áp dụng | Hint expression sai hoặc resolver không tìm được group | Kiểm tra `validation-hints` và class group |
-| Listener không được gọi | Listener chưa được gắn vào đúng flow executor | Kiểm tra `flow-execution-listeners` |
-| Security rule không có tác dụng | Có `secured` nhưng thiếu SecurityFlowExecutionListener hoặc Spring Security | Kiểm tra đủ ba thành phần security |
-| JPA listener không tạo persistence context | Flow thiếu `<persistence-context/>` hoặc bean thiếu factory/transaction manager | Kiểm tra flow XML và constructor arguments |
-| JSF báo thiếu FacesContext | Chưa đăng ký FlowFacesContextLifecycleListener vào executor | Kiểm tra listener và JSF integration |
-| Listener audit ghi dữ liệu trùng | Cùng listener được đăng ký nhiều lần hoặc callback bị ghi ở nhiều điểm | Rà cấu hình executor và callback |
-| Flow lỗi khi listener truy cập dependency | Listener bean không được khởi tạo trong application context | Kiểm tra component scan, constructor injection và bean lifecycle |
-| Dữ liệu request bị rò giữa các flow | Listener singleton giữ state trong instance field | Chuyển dữ liệu request sang biến local hoặc context hiện tại |
-| Flow bị chậm khi submit | Listener thực hiện I/O đồng bộ hoặc gọi service lâu | Đo thời gian từng callback, đưa tác vụ phụ trợ sang cơ chế phù hợp |
+| Bean Validation annotations do not run | `validator` not configured in `flow-builder-services` or missing provider | Check `LocalValidatorFactoryBean` bean and dependencies |
+| Convention validator not invoked | Bean name does not follow `${model}Validator` or method has wrong state name | Compare model name, bean ID, and `view-state` ID |
+| Validation errors appear twice | Both Bean Validation and convention validator check the same rule | Review constraints and validator methods |
+| Validation group is not applied | Wrong hint expression or resolver cannot locate group | Check `validation-hints` and group class |
+| Listener is not invoked | Listener not attached to the right flow executor | Check `flow-execution-listeners` |
+| Security rules have no effect | `<secured>` present without `SecurityFlowExecutionListener` or Spring Security | Verify all three security pieces |
+| JPA listener fails to create persistence context | Flow lacks `<persistence-context/>` or bean lacks factory/transaction manager | Check flow XML and constructor arguments |
+| JSF reports missing `FacesContext` | `FlowFacesContextLifecycleListener` not registered on executor | Check listener and JSF integration |
+| Audit listener writes duplicate records | Same listener registered twice or callback logs in multiple places | Audit executor config and callbacks |
+| Flow fails when listener accesses dependency | Listener bean not initialized in application context | Check component scan, constructor injection, and bean lifecycle |
+| Request data leaks across flows | Singleton listener stores state in instance fields | Move request data to local variables or the current context |
+| Flow slows down on submit | Listener performs synchronous I/O or slow service calls | Time each callback and offload auxiliary tasks appropriately |
 
-Khi debug, ghi nhận flow ID, state ID, event, callback, validator được chọn và message lỗi. Tránh bật log quá chi tiết trong production nếu log có thể chứa dữ liệu cá nhân.
+When debugging, record the flow ID, state ID, event, callback, selected validator, and error messages. Avoid overly verbose logging in production if logs might capture personal data.
 
-## 18. Kiểm thử validator và listener
+## 18. Testing Validators and Listeners
 
-Nên kiểm thử ở cả cấp validator và cấp flow execution.
+Test at both the validator level and the flow execution level.
 
-### Unit test validator
+### Validator Unit Tests
 
-Kiểm tra:
+Verify:
 
-- Model hợp lệ không sinh lỗi.
-- Model không hợp lệ sinh lỗi đúng field.
-- Validation group chọn đúng constraint.
-- Method state-specific và method mặc định không lặp cùng một quy tắc.
-- Validator không giữ model hoặc context của request trong instance field.
+- Valid models produce no errors.
+- Invalid models attach errors to the right fields.
+- Validation groups select the right constraints.
+- State-specific and default methods do not duplicate the same rule.
+- Validators do not retain request models or contexts in instance fields.
 
-### Integration test validator
+### Validator Integration Tests
 
-Khởi chạy flow với view-state có model, đăng ký validator trong application context và gửi event postback. Xác nhận Web Flow thực sự gọi validator và giữ flow ở view-state khi có lỗi.
+Launch a flow with a `view-state` having a model, register the validator in the application context, and send a postback event. Confirm Web Flow actually invokes the validator and keeps the flow in the `view-state` when errors occur.
 
-### Integration test listener
+### Listener Integration Tests
 
-| Kịch bản | Kết quả cần xác nhận |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Khởi chạy flow | Callback session-start được gọi |
-| Gửi event tiếp tục | Listener nhận event ID đúng |
-| Chuyển state | Callback state transition được gọi |
-| Flow ném exception | Callback exception được gọi trước exception handler |
-| Kết thúc flow | Callback session-ending/session-ended được gọi |
-| Listener có criteria | Chỉ flow ID phù hợp mới được theo dõi |
-| Security user đủ quyền | Flow vào state được bảo vệ |
-| Security user thiếu quyền | Access bị từ chối và được Spring Security xử lý |
-| JPA flow-managed persistence | Context được tạo và commit theo end-state policy |
-| JSF request | FacesContext được quản lý trong request Web Flow |
+| Launch flow | Session-start callbacks are invoked |
+| Submit continuation event | Listener receives the right event ID |
+| State transition | State transition callbacks are invoked |
+| Flow throws exception | Exception callback fires before the exception handler |
+| Flow ends | `sessionEnding`/`sessionEnded` callbacks are invoked |
+| Listener with `criteria` | Only matching flow IDs are observed |
+| Authorized security user | Flow enters the protected state |
+| Unauthorized security user | Access is denied and handled by Spring Security |
+| JPA flow-managed persistence | Context is created and committed per `end-state` policy |
+| JSF request | `FacesContext` is managed within the Web Flow request |
 
-Dùng flow test framework để kiểm tra state và outcome, đồng thời dùng test web integration khi cần xác nhận Spring Security filter chain, servlet hoặc JSF runtime. Unit test cho listener chỉ chứng minh callback ghi nhận đúng; nó không chứng minh listener đã được đăng ký trong executor.
+Use the flow test framework to assert states and outcomes, and use web integration tests when you need to verify the Spring Security filter chain, servlet container, or JSF runtime. Unit-testing a listener alone only proves its callback logs properly; it does not prove the listener is registered in the executor.
 
-## 19. Bài thực hành: vì sao validation chạy nhưng security listener không hoạt động?
+## 19. Exercise: Why Does Validation Run While the Security Listener Does Nothing?
 
-Một ứng dụng có cấu hình:
+An application has the following configuration:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -766,27 +766,27 @@ Flow:
 </flow>
 ```
 
-Bean Validator đã chạy khi người dùng submit form, nhưng người dùng không có quyền vẫn vào được flow state được bảo vệ.
+Bean Validation runs when a user submits the form, yet an unauthorized user can still enter the protected flow state.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Validator được gắn ở tầng cấu hình nào?
-2. Vì sao Bean Validation vẫn hoạt động?
-3. Listener nào còn thiếu trong flow executor?
-4. Chỉ thêm listener có đủ bảo vệ URL của ứng dụng không?
-5. Cần viết integration test nào để chứng minh security rule thực sự được áp dụng?
+1. At which configuration layer is the validator attached?
+2. Why is Bean Validation still working?
+3. Which listener is missing from the flow executor?
+4. Is adding the listener alone enough to protect the application's URLs?
+5. What integration tests should you write to prove the security rule is truly enforced?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- `flowValidator` được cấu hình trong `flow-builder-services` và được registry dùng khi dựng flow.
-- Bean Validation chạy sau binding vì `LocalValidatorFactoryBean` đã được đăng ký đúng.
-- Flow executor thiếu `SecurityFlowExecutionListener` trong `flow-execution-listeners`.
-- Cần cấu hình Spring Security filter chain và authorization rules ở tầng web; listener thực thi các rule `secured` bên trong flow.
-- Test với user có và không có authority `ROLE_BOOKING_MANAGER`, xác nhận người có quyền vào state và người thiếu quyền bị từ chối qua Spring Security.
+- `flowValidator` is configured in `flow-builder-services` and used by the registry when building flows.
+- Bean Validation runs after binding because `LocalValidatorFactoryBean` was registered properly.
+- The flow executor is missing `SecurityFlowExecutionListener` under `flow-execution-listeners`.
+- You also need the Spring Security filter chain and web-level authorization rules; the listener enforces `<secured>` rules inside the flow.
+- Test with users both having and lacking `ROLE_BOOKING_MANAGER`, verifying authorized users enter the state while unauthorized users are rejected via Spring Security.
 
-**Điểm cần nhớ:** Validator thuộc **flow-builder-services** và được gọi trong vòng đời binding/validation của view-state. Listener thuộc **flow-executor** và quan sát hoặc tham gia vòng đời flow execution. Hãy cấu hình validator theo Bean Validation hoặc convention phù hợp; đăng ký listener theo nhu cầu security, persistence, Faces và audit. Kiểm thử cả hai nhóm ở cấp flow execution sẽ giúp cấu hình hệ thống rõ ràng và dễ vận hành hơn.
+**Key takeaway:** Validators belong to **flow-builder-services** and run during the `view-state` binding/validation lifecycle. Listeners belong to **flow-executor** and observe or participate in the flow execution lifecycle. Configure validators via Bean Validation or conventions as appropriate, and register listeners according to security, persistence, Faces, and audit needs. Testing both groups at the flow-execution level keeps system configuration clear and maintainable.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Web Flow 2.5.1 Reference Guide — Rendering Views, Validation](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html)
 - [Spring Web Flow 2.5.1 Reference Guide — System Setup](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html)
@@ -797,4 +797,4 @@ Bean Validator đã chạy khi người dùng submit form, nhưng người dùng
 - [JpaFlowExecutionListener API — Spring Web Flow 2.5.1](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/persistence/JpaFlowExecutionListener.html)
 - [SecurityFlowExecutionListener API — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/security/SecurityFlowExecutionListener.html)
 
-Đối chiếu tài liệu và API đúng phiên bản đang dùng, đặc biệt với Bean Validation namespace, Spring Security và persistence listener.
+Cross-check documentation and APIs against the exact version you are using, especially regarding Bean Validation namespaces, Spring Security, and persistence listeners.

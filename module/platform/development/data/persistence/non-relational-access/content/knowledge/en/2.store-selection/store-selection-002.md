@@ -1,58 +1,58 @@
-# Đánh giá hình dạng dữ liệu, kích thước bản ghi và tốc độ tăng trưởng
+# Evaluating Data Shape, Record Size, and Growth Rate
 
-Khi lựa chọn kho dữ liệu NoSQL cho ứng dụng Java, câu hỏi đầu tiên không nên là “MongoDB, Redis, Cassandra hay Neo4j nhanh hơn?”, mà là **dữ liệu có hình dạng gì, mỗi đơn vị lưu trữ lớn đến đâu và khối lượng đó thay đổi như thế nào theo thời gian?** Ba yếu tố này quyết định cách đặt khóa, tổ chức bản ghi, lập chỉ mục, chia dữ liệu, bố trí bộ nhớ và dự trù chi phí vận hành. Chúng phải được xem cùng với kiểu truy vấn, tỷ lệ đọc/ghi, độ trễ và yêu cầu nhất quán.
+When choosing a NoSQL data store for a Java application, the first question should not be "Is MongoDB, Redis, Cassandra, or Neo4j faster?", but rather **what shape does the data have, how large is each storage unit, and how does that volume change over time?** These three factors determine key design, record organization, indexing, data partitioning, memory layout, and operational cost estimation. They must be examined alongside query patterns, read/write ratios, latency, and consistency requirements.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Mô tả một tập dữ liệu bằng cấu trúc, quan hệ, độ biến thiên, phân phối khóa và cách truy cập thường gặp.
-- Đo kích thước bản ghi điển hình và các trường hợp lớn bất thường, phân biệt dữ liệu logic với dung lượng thực tế trong kho lưu trữ.
-- Ước tính tốc độ tăng số bản ghi, tốc độ ghi đỉnh, dung lượng lưu giữ và tác động của bản sao, chỉ mục, TTL.
-- Nhận diện các rủi ro đặc thù của MongoDB, Redis, Cassandra và Neo4j trước khi chọn mô hình truy cập từ Java.
-- Xây dựng một thử nghiệm đủ đại diện để xác nhận hoặc bác bỏ phương án lưu trữ.
+- Describe a dataset in terms of structure, relationships, variability, key distribution, and common access patterns.
+- Measure typical record sizes and unusually large cases, distinguishing logical data from actual storage footprint in the store.
+- Estimate record growth rates, peak write rates, retained capacity, and the impact of replicas, indexes, and TTL.
+- Identify specific risks of MongoDB, Redis, Cassandra, and Neo4j before choosing an access model from Java.
+- Build a sufficiently representative test to confirm or refute a storage approach.
 
-## 1. Bắt đầu từ đơn vị dữ liệu và thao tác truy cập
+## 1. Start from Data Units and Access Operations
 
-Một thực thể nghiệp vụ không nhất thiết tương ứng với một bản ghi vật lý. Đơn hàng có thể gồm một document chứa thông tin hiện tại, nhiều sự kiện thay đổi trạng thái và một số khóa cache; một thiết bị có thể tạo hàng triệu dòng đo theo thời gian; một khách hàng có thể có hàng nghìn quan hệ với khách hàng khác.
+A business entity does not necessarily map one-to-one to a physical record. An order may consist of a document holding current state, multiple status-change events, and several cache keys; a device may generate millions of time-series measurements; a customer may have thousands of relationships with other customers.
 
-Hãy xác định **đơn vị được đọc, ghi và cập nhật cùng nhau** trước khi thiết kế schema. Với mỗi loại dữ liệu, cần trả lời:
+Identify the **unit that is read, written, and updated together** before designing a schema. For each data category, answer:
 
-| Câu hỏi khảo sát | Ví dụ cần ghi nhận | Ý nghĩa đối với thiết kế |
+| Investigation Question | Examples to Record | Design Implications |
 | --- | --- | --- |
-| Ứng dụng đọc bằng khóa nào? | `orderId`, `customerId`, `deviceId` + khoảng thời gian | Quyết định khóa truy cập, chỉ mục và partition key |
-| Đọc một thực thể hay nhiều thực thể liên quan? | Xem một đơn hàng; duyệt bạn của bạn | Phân biệt document lookup với graph traversal |
-| Ghi mới hay cập nhật tại chỗ? | Append sự kiện; tăng bộ đếm; sửa thuộc tính hồ sơ | Ảnh hưởng cách tổ chức bản ghi và khả năng tranh chấp |
-| Dữ liệu có tăng bên trong một bản ghi? | Mảng `statusHistory` được nối thêm mỗi lần đổi trạng thái | Dễ tạo document hoặc giá trị lớn không giới hạn |
-| Khóa và lưu lượng phân bố ra sao? | 1% thiết bị gửi 50% số sự kiện | Phát hiện hot key và hot partition |
-| Dữ liệu sống bao lâu? | Session 30 phút; log 180 ngày; hồ sơ nhiều năm | Quyết định TTL, chính sách lưu giữ và dung lượng ổn định |
-| Thao tác cần nhất quán ở mức nào? | Đọc ngay sau ghi; cập nhật đồng thời nhiều thực thể | Ảnh hưởng giao dịch, đường đọc/ghi và lựa chọn engine |
+| Which key does the application read by? | `orderId`, `customerId`, `deviceId` + time range | Determines access keys, indexes, and partition keys |
+| Read one entity or many related entities? | View one order; traverse friends of friends | Distinguishes document lookup from graph traversal |
+| Append new records or update in place? | Append events; increment counters; edit profile attributes | Affects record layout and contention likelihood |
+| Does data grow inside a single record? | A `statusHistory` array appended on every status change | Easily creates unbounded documents or values |
+| How are keys and traffic distributed? | 1% of devices emit 50% of events | Surfaces hot keys and hot partitions |
+| How long does the data live? | 30-minute sessions; 180-day logs; multi-year profiles | Determines TTL, retention policy, and steady-state capacity |
+| What consistency level do operations need? | Read-your-writes; concurrent updates across multiple entities | Affects transactions, read/write paths, and engine choice |
 
-Ví dụ, API `GET /orders/{id}` cần đọc toàn bộ thông tin hiện tại của một đơn hàng. Nhưng API `GET /orders/{id}/events?from=...` cần đọc **dãy sự kiện theo thời gian**. Có thể lưu đơn hàng hiện tại trong một document và lưu lịch sử ở tập bản ghi riêng. Nếu nhúng toàn bộ lịch sử vào mảng `events` của một document, bản ghi sẽ ngày càng lớn dù thông tin đơn hàng cốt lõi không thay đổi.
+For example, `GET /orders/{id}` needs to read the current details of an order. However, `GET /orders/{id}/events?from=...` needs to read a **chronological sequence of events**. You can store the current order in one document and store history in a separate set of records. Embedding the entire history in an `events` array within one document makes the record grow continuously even when core order information does not change.
 
-## 2. Phân tích hình dạng dữ liệu
+## 2. Analyzing Data Shape
 
-“Hình dạng” không chỉ là JSON có những trường nào. Cần khảo sát ít nhất sáu chiều sau:
+"Shape" is not just which fields exist in JSON. At least six dimensions should be examined:
 
-1. **Cấu trúc:** phẳng, lồng nhau, dạng cột thưa (sparse), cặp khóa–giá trị hay mạng quan hệ.
-2. **Biến thiên schema:** mọi bản ghi cùng trường hay mỗi loại khách hàng, sự kiện có những trường tùy chọn khác nhau; schema thay đổi nhanh đến mức nào.
-3. **Quan hệ và cách điều hướng:** đọc một đối tượng trọn vẹn, join các đối tượng hay duyệt nhiều bước qua các cạnh.
-4. **Cập nhật:** thay thế toàn bản ghi, cập nhật một vài trường, nối thêm một phần tử, tăng đếm hoặc chỉ ghi nối tiếp (append-only).
-5. **Phân phối:** khóa nào phổ biến, số phần tử trong mảng, số sự kiện trên mỗi thiết bị, số quan hệ trên mỗi nút; đo cả phân vị cao và phần tử cực đại.
-6. **Chiều thời gian:** trường nào tăng theo tuổi đối tượng, dữ liệu nào hết hạn, sự kiện đến trễ hay cần truy vấn theo cửa sổ thời gian.
+1. **Structure:** flat, nested, sparse columns, key–value pairs, or relationship networks.
+2. **Schema variability:** whether every record shares the same fields or each customer/event type has different optional fields; how fast the schema evolves.
+3. **Relationships and navigation:** reading a whole object, joining objects, or traversing multiple hops across edges.
+4. **Updates:** full-record replacement, updating a few fields, appending an element, incrementing a counter, or append-only writes.
+5. **Distribution:** which keys are hot, number of elements in arrays, events per device, relationships per node; measure both high percentiles and extreme maximums.
+6. **Time dimension:** which fields grow with object age, which data expires, whether events arrive late, or whether time-window queries are needed.
 
-### Hình dạng nào gợi ý mô hình nào?
+### Which Shape Suggests Which Model?
 
-| Hình dạng và truy vấn chủ đạo | Mô hình đáng thử | Điều cần kiểm tra |
+| Dominant Shape and Query | Model Worth Testing | Things to Check |
 | --- | --- | --- |
-| Đối tượng có thuộc tính lồng nhau, thường đọc/cập nhật theo ID | Document trong **MongoDB** | Kích thước BSON, mảng tăng không giới hạn, chỉ mục, tính nguyên tử của cập nhật |
-| Giá trị nhỏ, truy cập trực tiếp theo khóa, bộ đếm hoặc session có TTL | Key–value trong **Redis** | Tổng bộ nhớ, số khóa, overhead của cấu trúc dữ liệu, eviction và chính sách lưu bền |
-| Dòng sự kiện có lưu lượng ghi lớn, truy vấn dự đoán được theo thực thể và thời gian | Wide-column trong **Cassandra** | Partition key, kích thước partition, hot partition, tombstone và compaction |
-| Quan hệ thay đổi thường xuyên, cần duyệt nhiều bước qua đồ thị | Graph trong **Neo4j** | Số cạnh/nút, nút bậc rất cao, độ sâu duyệt và độ chọn lọc điểm bắt đầu |
+| Objects with nested attributes, commonly read/updated by ID | Document in **MongoDB** | BSON size, unbounded arrays, indexes, atomicity of updates |
+| Small values, direct key access, counters, or sessions with TTL | Key–value in **Redis** | Total memory, key count, data structure overhead, eviction, and persistence policy |
+| High-write event streams, predictable queries by entity and time | Wide-column in **Cassandra** | Partition key, partition size, hot partitions, tombstones, and compaction |
+| Frequently changing relationships requiring multi-hop graph traversal | Graph in **Neo4j** | Edges per node, high-degree nodes, traversal depth, and starting-point selectivity |
 
-Đây là **gợi ý để lập danh sách thử nghiệm**, không phải quy tắc một kiểu dữ liệu chỉ dùng được một sản phẩm. Chẳng hạn MongoDB có thể lưu sự kiện theo thời gian; Neo4j vẫn có thuộc tính dạng document nhỏ; Redis có nhiều cấu trúc dữ liệu. Quyết định cuối cùng phụ thuộc truy vấn thực tế và kết quả đo.
+These are **suggestions for building a test shortlist**, not a rule that one data type can only use one product. For example, MongoDB can store time-based events; Neo4j still supports small document-like properties; Redis has multiple data structures. The final decision depends on actual queries and measurement results.
 
-### Ví dụ: tách trường có kích thước bị chặn khỏi lịch sử tăng mãi
+### Example: Separating Bounded Fields from Unbounded History
 
-Thông tin hiện tại của đơn hàng thường có kích thước hữu hạn:
+Current order details usually have a bounded size:
 
 ```json
 {
@@ -63,7 +63,7 @@ Thông tin hiện tại của đơn hàng thường có kích thước hữu h�
 }
 ```
 
-Trong khi đó, mỗi lần đổi trạng thái có thể thành một bản ghi sự kiện độc lập:
+Meanwhile, each status change can be an independent event record:
 
 ```json
 {
@@ -76,34 +76,34 @@ Trong khi đó, mỗi lần đổi trạng thái có thể thành một bản gh
 }
 ```
 
-Thiết kế này cho phép đọc trạng thái hiện tại bằng khóa đơn hàng và đọc lịch sử theo `orderId` + thời gian. Nếu hai phần được lưu ở các hệ khác nhau, ứng dụng phải xác định rõ nguồn dữ liệu chuẩn, cơ chế đồng bộ và cách xử lý khi một bước ghi thất bại. Việc tách bản ghi giải quyết vấn đề tăng kích thước; tự nó không bảo đảm tính nhất quán xuyên các kho.
+This design allows reading current status by order key and reading history by `orderId` + time. If the two parts live in different systems, the application must clearly define the authoritative source of truth, synchronization mechanism, and failure handling if one write step fails. Splitting records solves the size-growth issue; by itself it does not guarantee cross-store consistency.
 
-## 3. Đo kích thước bản ghi đúng cách
+## 3. Measuring Record Size Properly
 
-Kích thước **payload logic** là số byte của nội dung ứng dụng; **kích thước lưu trữ vật lý** còn chịu tác động của metadata, khóa, chỉ mục, định dạng mã hóa, nén, phiên bản dữ liệu, cấu trúc phân vùng và bản sao. Cần tránh lấy độ dài một chuỗi JSON rồi coi đó là số byte đĩa hoặc byte RAM của database.
+**Logical payload size** is the byte count of application content; **physical storage size** is also affected by metadata, keys, indexes, encoding formats, compression, data versions, partitioning structures, and replicas. Avoid taking the length of a JSON string and treating it as database disk bytes or RAM bytes.
 
-Thay vì chỉ dùng giá trị trung bình, đo **P50, P95, P99, cực đại** cho kích thước bản ghi và cho số phần tử trong cấu trúc có thể tăng:
+Instead of relying solely on averages, measure **P50, P95, P99, and max** for record sizes and for element counts in structures that can grow:
 
-| Thước đo | Câu hỏi được trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| Trung bình | Dùng để ước tính khối lượng logic tổng thể trong điều kiện đại diện |
-| P50 | Một bản ghi điển hình lớn bao nhiêu? |
-| P95/P99 | Đuôi phân phối có gây quá tải bộ nhớ, truyền mạng hoặc độ trễ không? |
-| Max, kích thước theo tuổi | Có document, value, partition hoặc nút tăng bất thường không? |
-| Số bản ghi/khóa và số cạnh/nút | Có tập trung dữ liệu quá nhiều vào một khóa hoặc một nút không? |
+| Average | Used to estimate overall logical volume under representative conditions |
+| P50 | How large is a typical record? |
+| P95/P99 | Does the distribution tail overload memory, network transfer, or latency? |
+| Max, size by age | Do any documents, values, partitions, or nodes grow abnormally? |
+| Records/key and edges/node | Is too much data concentrated on a single key or node? |
 
-Ví dụ cùng có trung bình 2 KB nhưng tập A gần như toàn bản ghi 2 KB, còn tập B có 99% bản ghi nhỏ và 1% bản ghi vài trăm KB. Tập B dễ phát sinh chi phí đọc/ghi và phân bổ bộ nhớ bất thường; trung bình không biểu hiện được rủi ro đó.
+For example, two datasets might both average 2 KB, yet dataset A consists almost entirely of 2 KB records while dataset B has 99% small records and 1% records of several hundred KB. Dataset B is prone to erratic read/write costs and memory allocation spikes; the average hides that risk.
 
-### Điểm cần đo theo từng loại lưu trữ
+### What to Measure per Storage Type
 
-- **MongoDB:** đo kích thước BSON của document, số phần tử mảng, kích thước chỉ mục và working set. MongoDB giới hạn kích thước **một BSON document ở 16 MiB**; blob lớn nên được quản lý qua giải pháp phù hợp như GridFS hoặc object storage kèm tham chiếu. Không nên đợi document chạm giới hạn mới tách dữ liệu.
-- **Redis:** đo byte thực tế mà key/value và cấu trúc dữ liệu chiếm trong RAM, kể cả overhead của nhiều khóa nhỏ, allocator và replication. TTL giúp giới hạn số khóa còn sống nhưng cần kiểm tra chính sách loại bỏ khóa và mức memory headroom.
-- **Cassandra:** đo kích thước **partition** bên cạnh kích thước row; số row trong partition và phân bố theo partition key có thể quan trọng hơn kích thước một row. Phân vùng quá lớn hoặc quá nóng khiến đọc, compaction và phục hồi khó dự đoán.
-- **Neo4j:** đo kích thước thuộc tính của node/relationship, số quan hệ trên node và số node/edge phải duyệt ở mỗi truy vấn. Một “supernode” có hàng triệu cạnh có thể gây vấn đề dù từng node nhỏ.
+- **MongoDB:** measure document BSON size, array element counts, index sizes, and working set. MongoDB limits **a single BSON document to 16 MiB**; large blobs should be managed via appropriate solutions such as GridFS or object storage with references. Do not wait until documents approach the limit before splitting data.
+- **Redis:** measure actual bytes occupied in RAM by keys/values and data structures, including overhead for many small keys, allocator overhead, and replication buffers. TTL helps cap live key counts, but eviction policies and memory headroom must be checked.
+- **Cassandra:** measure **partition** size in addition to row size; the number of rows in a partition and distribution across partition keys can matter more than single-row size. Overly large or hot partitions make reads, compaction, and recovery unpredictable.
+- **Neo4j:** measure node/relationship property sizes, relationships per node, and nodes/edges traversed per query. A "supernode" with millions of edges can cause problems even when individual nodes are small.
 
-### Đo sơ bộ payload từ ứng dụng Java
+### Preliminary Payload Measurement from a Java Application
 
-Có thể lấy mẫu các đối tượng điển hình, serialize bằng Jackson rồi tính phân phối kích thước UTF-8. Đoạn mã sau **chỉ minh họa phép đo**, dữ liệu thật cần hàng nghìn mẫu đại diện cho nhiều nhóm người dùng và nhiều thời điểm:
+You can sample typical objects, serialize them with Jackson, and compute the UTF-8 size distribution. The snippet below **only illustrates the measurement**; real data requires thousands of samples representing diverse user groups and time periods:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -134,119 +134,119 @@ public class PayloadSizeCheck {
 }
 ```
 
-Kích thước JSON UTF-8 trên đây **không bằng** kích thước BSON của MongoDB, encoding của Cassandra, dữ liệu Redis trong RAM hoặc cấu trúc lưu Neo4j. Sau bước ước lượng, phải ghi dữ liệu thử nghiệm bằng **driver Java thực tế**, đọc thống kê của hệ lưu trữ, kiểm tra kích thước chỉ mục, độ trễ và bộ nhớ/đĩa. Nếu cần P99 đáng tin cậy, phải có đủ mẫu và tách phân phối theo từng loại bản ghi; ba mẫu trong ví dụ chỉ để minh họa cách tính.
+The UTF-8 JSON size above **does not equal** MongoDB BSON size, Cassandra encoding, Redis in-RAM data, or Neo4j storage structures. After estimation, write test data using the **actual Java driver**, read storage engine statistics, and check index size, latency, and memory/disk usage. For a reliable P99, enough samples are needed and distributions should be separated per record type; the three samples in the example only demonstrate the calculation.
 
-## 4. Ước tính tăng trưởng theo thời gian
+## 4. Estimating Growth Over Time
 
-Cần tách bốn đại lượng:
+Separate four quantities:
 
-1. **Tốc độ phát sinh:** số bản ghi mới mỗi giây/ngày, phân biệt trung bình và đỉnh.
-2. **Kích thước mỗi bản ghi:** trung bình và đuôi phân phối; lưu ý bản ghi có thể lớn dần do cập nhật hoặc mảng nối thêm.
-3. **Thời gian lưu giữ:** số ngày, TTL, chính sách archive, xóa và tuân thủ lưu trữ.
-4. **Chi phí vận hành:** replication, chỉ mục, nén, compaction, snapshot, headroom và quá trình mở rộng/migration.
+1. **Generation rate:** new records per second/day, distinguishing average and peak.
+2. **Size per record:** average and distribution tail; watch for records growing via updates or appended arrays.
+3. **Retention period:** number of days, TTL, archive, deletion, and retention compliance policies.
+4. **Operational overhead:** replication, indexes, compression, compaction, snapshots, headroom, and scaling/migration processes.
 
-Với loại sự kiện có kích thước tương đối ổn định:
+For event types with relatively stable sizes:
 
 ```text
-Logical bytes/ngày ≈ số sự kiện/ngày × byte logic trung bình/sự kiện
-Logical bytes còn sống ≈ tổng logical bytes của các ngày nằm trong retention
-Bytes cluster ước lượng ≈ logical bytes còn sống × hệ số vật lý × số bản sao
-                         + chỉ mục và phần chiếm dụng vận hành chưa tính vào hệ số
-Dung lượng cần cấp ≈ bytes cluster ước lượng / mức sử dụng mục tiêu
+Logical bytes/day ≈ events/day × average logical bytes/event
+Live logical bytes ≈ sum of logical bytes for days within retention
+Estimated cluster bytes ≈ live logical bytes × physical factor × replica count
+                         + indexes and operational overhead not included in the factor
+Provisioned capacity ≈ estimated cluster bytes / target utilization
 ```
 
-“Hệ số vật lý” phải đo trên dữ liệu và engine thực tế: nén có thể giảm dung lượng, còn metadata hay cơ chế lưu trữ có thể tăng dung lượng. Chỉ mục và bản sao phải được tính đúng một lần; tránh cộng trùng khi dùng số liệu đo toàn cluster. Sao lưu nằm ngoài cluster cần dự toán riêng.
+The "physical factor" must be measured on real data and the target engine: compression can reduce space, while metadata or storage layout can increase it. Count indexes and replicas once; avoid double-counting when using cluster-wide measurements. Off-cluster backups must be budgeted separately.
 
-**Ví dụ định lượng:** dịch vụ Java nhận `2.000.000` sự kiện/ngày, trung bình `1,5 KB` mỗi sự kiện (dùng KB thập phân), giữ `180 ngày`, không có tăng trưởng trong khoảng này.
+**Quantitative example:** a Java service receives `2,000,000` events/day, averaging `1.5 KB` per event (decimal KB), retained for `180 days`, with no traffic growth during this window.
 
-| Đại lượng | Cách tính | Kết quả xấp xỉ |
+| Metric | Calculation | Approximate Result |
 | --- | --- | ---: |
-| Payload logic/ngày | 2.000.000 × 1,5 KB | 3 GB/ngày |
-| Payload logic còn sống | 3 GB × 180 | 540 GB |
-| Ba bản sao, trước overhead/nén | 540 GB × 3 | 1,62 TB |
-| Tốc độ ghi trung bình | 2.000.000 / 86.400 | 23,1 sự kiện/giây |
-| Đỉnh gấp 20 lần trung bình | 23,1 × 20 | 463 sự kiện/giây |
+| Logical payload/day | 2,000,000 × 1.5 KB | 3 GB/day |
+| Live logical payload | 3 GB × 180 | 540 GB |
+| Three replicas, before overhead/compression | 540 GB × 3 | 1.62 TB |
+| Average write rate | 2,000,000 / 86,400 | 23.1 events/sec |
+| Peak at 20× average | 23.1 × 20 | 463 events/sec |
 
-Con số 1,62 TB **chưa phải dung lượng cần mua**: còn phụ thuộc nén, chỉ mục, compaction, hệ số dự phòng, backup và phân bố dữ liệu giữa các node. Tốc độ ghi đỉnh cũng phải được đo theo cửa sổ vài giây/phút, không chỉ suy từ số bản ghi mỗi ngày. Nếu lưu lượng tăng 30% mỗi năm, cùng một cửa sổ giữ 180 ngày sẽ chứa nhiều sự kiện hơn khi sang năm; không được lấy 540 GB làm dự báo cố định.
+The 1.62 TB figure is **not the storage capacity to purchase**: it still depends on compression, indexes, compaction, headroom, backups, and data distribution across nodes. Peak write rate must also be measured over windows of a few seconds/minutes, not merely derived from daily totals. If traffic grows 30% per year, the same 180-day retention window will hold more events next year; do not treat 540 GB as a fixed forecast.
 
-Với một đối tượng tăng kích thước qua từng lần cập nhật, cần mô hình thêm:
+For an object that grows in size across updates, also model:
 
 ```text
-Size(object, t) ≈ size_ban_đầu + số_phần_tử_tăng_đến_t × byte_mỗi_phần_tử
+Size(object, t) ≈ initial_size + elements_added_until_t × bytes_per_element
 ```
 
-Ví dụ một mảng thêm 500 byte mỗi ngày sẽ tăng khoảng 182,5 KB/năm cho **mỗi đối tượng**, chưa kể overhead; nếu có 1 triệu đối tượng thì phần tăng này đã đáng kể. Đối với Redis, TTL có thể làm tổng bộ nhớ đi vào trạng thái ổn định; đối với Cassandra, xóa/TTL vẫn phát sinh tombstone và cần thời gian compaction để thu hồi dung lượng; đối với document, mảng tăng liên tục có thể đòi hỏi tách thành tập bản ghi riêng.
+For example, an array adding 500 bytes per day grows by roughly 182.5 KB/year **per object**, excluding overhead; across 1 million objects that growth becomes substantial. For Redis, TTL can bring total memory to a steady state; for Cassandra, deletes/TTL still generate tombstones and require compaction time to reclaim space; for documents, continuously growing arrays may require splitting into separate records.
 
-Để dự báo sát hơn, lập ba kịch bản: **cơ sở**, **lưu lượng tăng nhanh**, **có đỉnh bất thường**. Mỗi kịch bản nên nêu số người dùng/thiết bị, bản ghi trên mỗi người mỗi ngày, thay đổi kích thước payload, retention và chi phí sao lưu. Xem xét cả việc dữ liệu lịch sử được cập nhật hoặc xóa, chứ không giả định mọi thứ chỉ được append.
+For sharper forecasts, build three scenarios: **baseline**, **rapid traffic growth**, and **abnormal spikes**. Each scenario should state user/device count, records per entity per day, payload size changes, retention, and backup cost. Account for historical records being updated or deleted rather than assuming everything is append-only.
 
-## 5. Chuyển kết quả khảo sát thành phương án NoSQL
+## 5. Turning Investigation Results into a NoSQL Approach
 
-### MongoDB: ranh giới document phải phù hợp với ranh giới đọc và cập nhật
+### MongoDB: Document Boundaries Must Match Read and Update Boundaries
 
-MongoDB hợp lý khi phần lớn truy vấn lấy một aggregate theo ID và các trường liên quan thường được sử dụng cùng nhau. Có thể nhúng tập dữ liệu con **nhỏ, có giới hạn** để giảm số lượt truy vấn. Khi một mảng tăng theo giao dịch hoặc thời gian, hãy cân nhắc lưu phần đó dưới dạng các document riêng, với chỉ mục phục vụ truy vấn thường dùng.
+MongoDB makes sense when most queries fetch an aggregate by ID and related fields are commonly used together. **Small, bounded** subsets can be embedded to reduce query round-trips. When an array grows with transactions or time, consider storing that part as separate documents with indexes serving common queries.
 
-Cần thử nghiệm P95/P99 kích thước document, số trường tùy chọn, độ chọn lọc của chỉ mục, tốc độ cập nhật và mức tăng của working set. Nếu triển khai sharding, phải xem việc phân bố shard key có tạo ra điểm nóng do ghi tập trung theo thời gian hay không.
+Test P95/P99 document sizes, optional field counts, index selectivity, update rate, and working set growth. If deploying sharding, verify whether shard key distribution creates hot spots from time-concentrated writes.
 
-### Redis: đo số khóa và byte trong RAM, cùng thời gian sống
+### Redis: Measure Key Counts and RAM Bytes Along with Lifetimes
 
-Redis thường phù hợp để lưu session, cache kết quả hoặc giá trị đọc qua khóa với độ trễ thấp. Một triệu khóa rất nhỏ vẫn có overhead đáng kể; một vài giá trị lớn có thể làm tăng độ trễ thao tác và áp lực truyền dữ liệu. Đo tổng số key còn sống, phân bố TTL, bộ nhớ thực tế cho từng loại giá trị, peak memory và hành vi khi gần giới hạn bộ nhớ.
+Redis is often suitable for sessions, cached results, or values read by key at low latency. A million very small keys still incur significant overhead; a few large values can increase operation latency and network transfer pressure. Measure total live keys, TTL distribution, actual memory per value type, peak memory, and behavior near memory limits.
 
-Không nên mặc định Redis là nơi lưu dữ liệu nguồn lâu dài chỉ vì truy cập nhanh. Nếu dùng Redis làm nguồn dữ liệu chính, phải thiết kế rõ durability, persistence/replication và quy trình phục hồi phù hợp với mức mất dữ liệu chấp nhận được.
+Do not default to Redis as a long-term source of truth solely because access is fast. If using Redis as a primary store, explicitly design durability, persistence/replication, and recovery procedures aligned with acceptable data loss.
 
-### Cassandra: thiết kế partition theo truy vấn và kiểm soát độ phình
+### Cassandra: Design Partitions Around Queries and Control Bloat
 
-Với dữ liệu sự kiện thiết bị, chỉ dùng partition key `tenantId` có thể dồn tất cả dữ liệu của tenant lớn vào một partition. Một phương án thử nghiệm là dùng `(tenantId, deviceId, dayBucket)` làm các thành phần partition key, rồi sắp xếp sự kiện theo `eventTime` trong clustering columns. Cách này hỗ trợ truy vấn một thiết bị trong một ngày; truy vấn nhiều ngày cần truy cập nhiều partition và tổng hợp ở ứng dụng.
+For device event data, using only `tenantId` as the partition key can funnel all data of a large tenant into one partition. One candidate to test is using `(tenantId, deviceId, dayBucket)` as partition key components and ordering events by `eventTime` in clustering columns. This supports querying one device for one day; multi-day queries must access multiple partitions and aggregate in the application.
 
-Nếu một thiết bị có lưu lượng cực cao, có thể cần bucket theo giờ hoặc bổ sung phân mảnh có kiểm soát. Cần kiểm tra cả số partition phải đọc cho một yêu cầu và kích thước partition P99. TTL giúp giới hạn dữ liệu còn sống nhưng có thể tạo nhiều tombstone; thử nghiệm ghi, đọc và compaction trên dữ liệu có TTL đại diện.
+If one device has extremely high traffic, hourly buckets or controlled sharding may be required. Check both the number of partitions read per request and P99 partition size. TTL helps bound live data but can generate many tombstones; test writes, reads, and compaction with representative TTL data.
 
-### Neo4j: hình dạng quan hệ và độ phân nhánh mới là trọng tâm
+### Neo4j: Relationship Shape and Branching Are Central
 
-Với bài toán “tìm sản phẩm được mua bởi bạn của bạn” hay “đường đi ngắn giữa hai thực thể”, số lượng node đơn lẻ chưa mô tả đủ tải. Cần đo số relationship trên mỗi node, bậc nút cực đại, độ sâu traversal, độ chọn lọc của truy vấn tìm node xuất phát và tần suất cập nhật cạnh.
+For problems like "find products bought by friends of friends" or "shortest path between two entities", standalone node count does not adequately describe load. Measure relationships per node, maximum node degree, traversal depth, selectivity of starting-node lookups, and edge update frequency.
 
-Chọn mô hình graph khi quan hệ và phép duyệt thực sự là truy vấn chủ đạo. Nếu ứng dụng chỉ đọc hồ sơ theo ID, biểu diễn mọi thứ thành graph có thể làm hệ thống phức tạp hơn mà không mang lại lợi ích đo được.
+Choose a graph model when relationships and traversals are genuinely the dominant queries. If the application only reads profiles by ID, representing everything as a graph can make the system more complex without measurable benefit.
 
-## 6. Ví dụ: thiết kế dữ liệu cho một nền tảng bán hàng
+## 6. Example: Designing Data for an E-Commerce Platform
 
-Một hệ thống Java xử lý các chức năng: xem đơn hàng, giữ session đăng nhập, lưu sự kiện giao hàng và gợi ý các sản phẩm có quan hệ. Bốn nhóm dữ liệu có đặc tính rất khác nhau:
+A Java system handles: viewing orders, keeping login sessions, storing shipping events, and recommending related products. The four data groups have very different characteristics:
 
-| Nhóm dữ liệu | Hình dạng và tăng trưởng | Truy vấn chính | Hướng thiết kế để thử |
+| Data Group | Shape and Growth | Primary Query | Design Direction to Test |
 | --- | --- | --- | --- |
-| Đơn hàng hiện tại | Document có danh sách mặt hàng thường giới hạn; số đơn tăng theo khách | Lấy đơn bằng ID, tra các đơn gần đây của khách | MongoDB, nhúng `items` nhưng tách lịch sử trạng thái tăng không giới hạn |
-| Session | Key–value nhỏ, nhiều lần đọc/ghi, tự hết hạn | Lấy theo session ID, gia hạn hoặc xóa | Redis với TTL và giám sát số khóa/bộ nhớ |
-| Sự kiện giao hàng | Append-only, tăng liên tục, cần giữ 180 ngày | Đọc theo đơn/thiết bị và thời gian | Cassandra với partition theo truy vấn và bucket thời gian; MongoDB cũng cần được thử nếu quy mô phù hợp |
-| Quan hệ giữa sản phẩm | Node/cạnh, số liên kết biến thiên | Duyệt sản phẩm liên quan nhiều bước | Neo4j khi traversal phức tạp là yêu cầu trọng tâm |
+| Current order | Document with a usually bounded item list; order count grows per customer | Fetch order by ID, list customer's recent orders | MongoDB, embedding `items` while separating unbounded status history |
+| Session | Small key–value, frequent reads/writes, auto-expiring | Get by session ID, extend, or delete | Redis with TTL and key/memory monitoring |
+| Shipping events | Append-only, continuously growing, 180-day retention | Read by order/device and time | Cassandra partitioned by query and time bucket; also test MongoDB if scale fits |
+| Product relationships | Nodes/edges, variable link counts | Multi-hop traversal of related products | Neo4j when complex traversal is a core requirement |
 
-Bảng chỉ là **tập giả thuyết**. Không bắt buộc một hệ thống phải dùng cả bốn database. Nếu yêu cầu nhỏ, cách đơn giản hơn có thể tốt hơn: ít hệ thống vận hành, ít đồng bộ dữ liệu, ít loại driver và ít điểm lỗi. Ngược lại, khi tách kho, ứng dụng phải xác định độ nhất quán mong muốn và cơ chế xử lý ghi thất bại giữa các kho.
+The table is a **set of hypotheses**. A system is not required to use all four databases. At small scale, a simpler approach may be better: fewer systems to operate, less data synchronization, fewer driver types, and fewer failure points. Conversely, when splitting stores, the application must define desired consistency and failure handling for cross-store writes.
 
-Trong Java, lớp truy cập dữ liệu cần thể hiện rõ truy vấn mục tiêu. Chẳng hạn, thay vì viết hàm chung chung `findAllEvents()` rồi lọc trên bộ nhớ, hãy thiết kế lời gọi như `findEvents(orderId, from, to, pageSize)` và bảo đảm khóa/partition hỗ trợ thao tác đó. Driver, timeout, retry, idempotency và kích thước trang kết quả phải được thử dưới tải tương đương sản xuất. Retry một thao tác ghi không idempotent có thể làm tăng đếm hoặc tạo bản ghi trùng, bất kể lựa chọn lưu trữ nào.
+In Java, the data access layer should express target queries explicitly. For instance, instead of writing a generic `findAllEvents()` and filtering in memory, design calls such as `findEvents(orderId, from, to, pageSize)` and ensure keys/partitions support that operation. Drivers, timeouts, retries, idempotency, and page sizes must be tested under production-equivalent load. Retrying a non-idempotent write can double-increment counters or create duplicate records, regardless of storage choice.
 
-## 7. Quy trình đánh giá và kiểm chứng
+## 7. Evaluation and Verification Process
 
-Một quyết định chọn kho dữ liệu nên đi kèm hồ sơ đo và một phép thử có thể lặp lại:
+A data store selection decision should be accompanied by measurement records and a repeatable test:
 
-1. **Lấy mẫu đại diện:** thu thập (hoặc tổng hợp mô phỏng có kiểm soát) nhiều loại dữ liệu, gồm bản ghi P99, thực thể lâu đời, tenant lớn và các trường tùy chọn. Ẩn dữ liệu nhạy cảm trong tập thử.
-2. **Thống kê hình dạng:** số trường, độ sâu lồng nhau, số item trong mảng, số sự kiện/khóa, số cạnh/node, top khóa nóng và các truy vấn phổ biến.
-3. **Đo kích thước:** đo payload từ Java, ghi bằng driver của từng ứng viên, rồi thu kích thước dữ liệu, chỉ mục, bộ nhớ hoặc partition thực tế. Tách dữ liệu logic, dữ liệu vật lý và dung lượng nhân bản.
-4. **Dự báo:** tính ngày hiện tại, 6 tháng, 1 năm và thời điểm lưu lượng tăng đột biến; áp dụng retention và dự tính yêu cầu mở rộng, backup, phục hồi.
-5. **Chạy tải điển hình:** thử đồng thời đọc, ghi, cập nhật, truy vấn phân trang, key nóng, phân vị payload cao và TTL/xóa. Đo thông lượng, latency P95/P99, lỗi, GC phía Java và mức tải hệ lưu trữ.
-6. **Ghi quyết định:** nêu mô hình được chọn, truy vấn được tối ưu, đánh đổi về consistency, giới hạn đã quan sát, phương án khi kích thước hoặc lưu lượng tăng vượt dự báo.
+1. **Collect representative samples:** gather (or perform controlled synthetic generation of) diverse data types, including P99 records, long-lived entities, large tenants, and optional fields. Mask sensitive data in test sets.
+2. **Profile data shape:** field counts, nesting depth, array item counts, events/keys, edges/nodes, top hot keys, and common queries.
+3. **Measure size:** measure payloads from Java, write via each candidate's driver, and collect actual data, index, memory, or partition sizes. Separate logical data, physical data, and replicated capacity.
+4. **Forecast:** calculate today, 6 months, 1 year, and traffic spikes; apply retention and estimate scaling, backup, and recovery needs.
+5. **Run representative load:** test concurrent reads, writes, updates, paginated queries, hot keys, high-percentile payloads, and TTL/deletes. Measure throughput, P95/P99 latency, errors, Java-side GC, and storage system load.
+6. **Document the decision:** state the selected model, optimized queries, consistency trade-offs, observed limits, and plans when size or traffic exceeds forecasts.
 
-| Tín hiệu khi thử nghiệm | Diễn giải và hành động khả dĩ |
+| Signal During Testing | Interpretation and Possible Action |
 | --- | --- |
-| P99 document tăng rất nhanh theo tuổi đơn hàng | Xem lại mảng lịch sử, tách event và giới hạn kích thước aggregate |
-| Redis memory tăng dù số session mới ổn định | Kiểm tra TTL, key không hết hạn, kích thước giá trị và overhead thực |
-| Cassandra có ít partition rất lớn hoặc quá nóng | Đổi/bổ sung bucket trong partition key và đo lại fan-out truy vấn |
-| Neo4j truy vấn chậm ở một số node có nhiều cạnh | Kiểm tra điểm xuất phát, độ chọn lọc và cách mô hình quan hệ |
-| Dung lượng ổn nhưng độ trễ đỉnh vượt mục tiêu | Xem phân phối khóa, kích thước truy vấn, chỉ mục, working set và contention |
+| P99 document size grows rapidly with order age | Review history arrays, split out events, and bound aggregate size |
+| Redis memory grows even when new session count is stable | Check TTL, non-expiring keys, value sizes, and actual overhead |
+| Cassandra shows a few very large or hot partitions | Change/add bucket to partition key and re-measure query fan-out |
+| Neo4j queries are slow on certain high-edge nodes | Check starting points, selectivity, and relationship modeling |
+| Storage is stable but peak latency exceeds target | Inspect key distribution, query size, indexes, working set, and contention |
 
-Không có ngưỡng kích thước hay thông lượng “tốt cho mọi ứng dụng”. Một partition 20 MB, document 2 MB hoặc giá trị cache 50 KB có thể phù hợp trong workload này nhưng không phù hợp trong workload khác. Sử dụng giới hạn kỹ thuật chính thức làm rào chắn, đồng thời sử dụng **SLO và kết quả benchmark của chính hệ thống** để quyết định ngưỡng vận hành.
+There is no single size or throughput threshold "good for every application". A 20 MB partition, 2 MB document, or 50 KB cache value may fit one workload and fail another. Use official technical limits as guardrails, and use **your own system's SLOs and benchmark results** to decide operational thresholds.
 
-## 8. Bài tập áp dụng
+## 8. Practice Exercise
 
-Một ứng dụng Java thu thập vị trí của `50.000` xe. Mỗi xe gửi `12` bản ghi/phút, mỗi bản ghi trung bình `800 byte` (định nghĩa byte payload logic), giữ dữ liệu 30 ngày. API chính là “lấy lịch sử của một xe trong khoảng 2 giờ”.
+A Java application collects locations from `50,000` vehicles. Each vehicle sends `12` records/minute, each record averaging `800 bytes` (defined as logical payload bytes), retained for 30 days. The primary API is "fetch a vehicle's history over a 2-hour window".
 
-**Yêu cầu:** (a) tính bản ghi/giây trung bình và dung lượng logic trong 30 ngày; (b) đề xuất khóa truy vấn và bucket thời gian; (c) nêu ba phép đo cần thực hiện trước khi chọn MongoDB hoặc Cassandra.
+**Tasks:** (a) calculate average records/sec and 30-day logical capacity; (b) propose an access key and time bucket; (c) list three measurements needed before choosing MongoDB or Cassandra.
 
-**Gợi ý đối chiếu:** `50.000 × 12 / 60 = 10.000` bản ghi/giây trung bình; mỗi ngày có `864.000.000` bản ghi, tương đương `691,2 GB` payload logic/ngày; 30 ngày khoảng `20,736 TB` logic, chưa tính nén, chỉ mục và bản sao. Truy vấn chủ đạo có thể dùng `vehicleId` kết hợp bucket ngày/giờ và sắp xếp theo timestamp. Cần đo phân phối sự kiện theo xe (đặc biệt xe gửi nhiều bất thường), kích thước partition/document và số bucket phải đọc trong một truy vấn 2 giờ; cuối cùng chạy thử đỉnh ghi và độ trễ truy vấn với retention/TTL thực tế.
+**Reference guidance:** `50,000 × 12 / 60 = 10,000` records/sec average; each day produces `864,000,000` records, equal to `691.2 GB` logical payload/day; 30 days is about `20.736 TB` logical, before compression, indexes, and replicas. The dominant query can use `vehicleId` combined with a day/hour bucket and sort by timestamp. Measure event distribution per vehicle (especially unusually chatty vehicles), partition/document sizes, and the number of buckets read in a 2-hour query; finally benchmark write peaks and query latency with realistic retention/TTL.
 
-**Điểm cần ghi nhớ:** quyết định chọn document, key–value, wide-column hay graph chỉ đáng tin cậy khi hình dạng và cách truy cập được mô tả bằng số liệu; kích thước được đo theo phân phối; và tăng trưởng được tính cả theo **dung lượng còn sống** lẫn **tải đọc/ghi đỉnh**.
+**Key takeaway:** decisions among document, key–value, wide-column, and graph stores are only reliable when shape and access patterns are quantified, sizes are measured across distributions, and growth accounts for both **live capacity** and **peak read/write load**.

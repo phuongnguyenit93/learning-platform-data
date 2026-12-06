@@ -1,58 +1,58 @@
-# Cấu hình môi trường phát triển, kiểm thử và triển khai
+# Configuring Development, Testing, and Deployment Environments
 
-Một ứng dụng Java có thể kết nối MongoDB, Redis, Cassandra hoặc Neo4j thành công trên máy lập trình nhưng thất bại sau khi đưa lên CI hoặc production vì tên máy chủ khác nhau, thiếu TLS, secret không được cấp, sai datacenter, cạn pool kết nối hoặc hệ lưu trữ chưa sẵn sàng. Do đó, **cấu hình kết nối là một phần của kiến trúc truy cập dữ liệu**, ảnh hưởng trực tiếp đến tính đúng đắn, khả năng phục hồi, bảo mật và hiệu năng.
+A Java application may connect to MongoDB, Redis, Cassandra, or Neo4j successfully on a developer's laptop yet fail once promoted to CI or production due to different hostnames, missing TLS, unprovisioned secrets, wrong datacenters, exhausted connection pools, or unready storage. Thus, **connection configuration is part of data-access architecture**, directly affecting correctness, resilience, security, and performance.
 
-Bài học thuộc chương **Kết nối và cấu hình** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Phạm vi là cách ứng dụng Java tổ chức cấu hình theo môi trường cho bốn nhóm NoSQL: document (MongoDB), key–value (Redis), wide-column (Cassandra) và graph (Neo4j). Những quyết định về driver, đọc/ghi, chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi cần được kiểm tra trên các môi trường gần với thực tế triển khai.
+This lesson belongs to the **Connection and Configuration** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. Its scope is how Java applications organize environment-specific configuration across four NoSQL categories: document (MongoDB), key–value (Redis), wide-column (Cassandra), and graph (Neo4j). Decisions on drivers, reads/writes, indexing, consistency, transactions, scaling, and error handling must be validated across environments close to real deployments.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt mục tiêu, vòng đời dữ liệu và cấu hình cần thiết ở **development**, **test/CI**, **staging** và **production**.
-- Đưa endpoint, xác thực, TLS, timeout và pool ra khỏi mã nguồn; kiểm tra cấu hình bắt buộc khi khởi động.
-- Khởi tạo và quản lý vòng đời client/driver Java phù hợp với MongoDB, Redis, Cassandra và Neo4j.
-- Sử dụng dịch vụ cục bộ hoặc container tạm thời để kiểm thử tích hợp, tránh phụ thuộc một database dùng chung.
-- Thiết kế quy trình triển khai có kiểm tra kết nối, quản lý secret, migration, quan sát lỗi và khôi phục.
+- Distinguish goals, data lifecycles, and required configurations across **development**, **test/CI**, **staging**, and **production**.
+- Externalize endpoints, credentials, TLS, timeouts, and pools from source code; validate required config at startup.
+- Initialize and manage Java client/driver lifecycles suitable for MongoDB, Redis, Cassandra, and Neo4j.
+- Use local services or ephemeral containers for integration tests rather than depending on a shared database.
+- Design deployment workflows covering connectivity verification, secret management, migrations, error observability, and recovery.
 
-## 1. Mỗi môi trường có mục tiêu khác nhau
+## 1. Each Environment Has Different Goals
 
-| Môi trường | Mục tiêu | Dữ liệu và hạ tầng | Chính sách cấu hình điển hình |
+| Environment | Goal | Data and Infrastructure | Typical Configuration Policy |
 | --- | --- | --- | --- |
-| **Development (dev)** | Thử tính năng nhanh, có thể tái tạo | Dữ liệu giả, database local/container; có thể chỉ bật engine đang dùng | Endpoint local; log đủ chẩn đoán; credential riêng cho dev; có thể xóa và tạo lại dữ liệu |
-| **Integration test/CI** | Chứng minh driver, mapper, truy vấn, index và retry hoạt động | Container hoặc database test cách ly cho từng job; fixture cố định | Endpoint cấp động; test tạo schema/index; timeout có giới hạn; dọn dữ liệu sau test |
-| **Staging/pre-production** | Tập dượt triển khai, kiểm thử cấu hình, migration và hiệu năng đại diện | Cấu trúc gần production, dữ liệu tổng hợp hoặc đã ẩn danh | TLS, IAM/secret manager, phân quyền, giám sát, quy trình rollout tương tự production |
-| **Production (prod)** | Phục vụ lưu lượng thật với SLO và yêu cầu bảo mật | Cluster có replica/backup, giám sát, kế hoạch mở rộng | TLS phù hợp, secret luân chuyển, pool/timeout đã đo, kết nối qua mạng được kiểm soát |
+| **Development (dev)** | Iterate rapidly on features, reproducible | Synthetic data, local/container DBs; optionally run only active engines | Local endpoints; diagnostic-friendly logs; dev-only credentials; data can be wiped and recreated |
+| **Integration test/CI** | Prove drivers, mappers, queries, indexes, and retries work | Isolated container or test DB per job; deterministic fixtures | Dynamic endpoints; tests create schema/indexes; bounded timeouts; clean up data after tests |
+| **Staging/pre-production** | Rehearse deployments, validate config, migrations, and representative performance | Topology near production, synthetic or anonymized data | TLS, IAM/secret manager, RBAC, monitoring, and rollout procedures mirroring production |
+| **Production (prod)** | Serve live traffic meeting SLOs and security requirements | Clustered with replicas/backups, monitoring, scaling plan | Proper TLS, rotated secrets, measured pools/timeouts, controlled network access |
 
-**Không dùng chung namespace dữ liệu/credentials giữa test và production.** Một test dọn toàn bộ collection, flush Redis hoặc tạo lại keyspace nếu nhầm endpoint có thể gây hư hại dữ liệu. Vì vậy, tài khoản CI cần bị giới hạn quyền vào tài nguyên test và môi trường triển khai cần xác nhận đích rõ ràng.
+**Never share data namespaces or credentials between test and production.** A test that drops a collection, flushes Redis, or recreates a keyspace against the wrong endpoint can cause severe data damage. Therefore, CI accounts must be restricted to test resources and deployment environments must explicitly validate their targets.
 
-Điểm khác nhau giữa các môi trường nên nằm ở **giá trị cấu hình và hạ tầng**. Cùng một phiên bản ứng dụng cần thực hiện các quy tắc nghiệp vụ như nhau; không nên có nhánh mã “nếu prod thì bỏ validation” hay một đường ghi khác chưa được kiểm thử.
+Differences across environments should live in **configuration values and infrastructure**. The same application build should execute identical business rules; never introduce code branches like "if prod skip validation" or an untested alternative write path.
 
-## 2. Nhóm cấu hình cần quản lý
+## 2. Configuration Groups to Manage
 
-Một cấu hình database thường có các nhóm sau:
+A database configuration typically covers these groups:
 
-| Nhóm | Thuộc tính ví dụ | Vì sao cần |
+| Group | Example Properties | Why Needed |
 | --- | --- | --- |
-| Định tuyến | URI, hostname, cổng, DNS, seed nodes, routing | Định vị đúng cluster và có thể tìm các node |
-| Phạm vi dữ liệu | MongoDB database/collection, Redis prefix, Cassandra keyspace, Neo4j database | Tránh ghi nhầm tenant, môi trường hoặc ứng dụng |
-| Xác thực | Username/password, token, TLS client certificate, IAM | Cấp quyền tối thiểu cho dịch vụ |
-| Bảo mật đường truyền | TLS, truststore/CA, hostname verification | Xác minh máy chủ và bảo vệ dữ liệu truyền |
-| Khả năng chịu lỗi | Connection timeout, request timeout, retry, backoff | Tránh chờ vô hạn, xác định hành vi khi kết quả ghi chưa rõ |
-| Tài nguyên | Pool size, số kết nối, paging/fetch size, buffer | Tránh cạn tài nguyên cả ở client lẫn server |
-| Hành vi dữ liệu | Read/write concern, consistency level, session, transaction | Đáp ứng yêu cầu nhất quán và tính nguyên tử |
-| Vận hành | Log, metrics, tracing, health/readiness, shutdown | Phát hiện lỗi và triển khai an toàn |
+| Routing | URI, hostname, port, DNS, seed nodes, routing | Locates the right cluster and discovers nodes |
+| Data scope | MongoDB database/collection, Redis prefix, Cassandra keyspace, Neo4j database | Prevents writing to the wrong tenant, environment, or app |
+| Authentication | Username/password, token, TLS client certificate, IAM | Grants least-privilege service access |
+| Transport security | TLS, truststore/CA, hostname verification | Authenticates server identity and protects data in transit |
+| Fault tolerance | Connection timeout, request timeout, retries, backoff | Prevents hanging indefinitely, defines behavior on uncertain write outcomes |
+| Resources | Pool size, connection limits, paging/fetch size, buffers | Prevents client and server resource exhaustion |
+| Data semantics | Read/write concern, consistency level, sessions, transactions | Meets consistency and atomicity requirements |
+| Operations | Logs, metrics, tracing, health/readiness, shutdown | Detects failures and enables safe rollouts |
 
-Các giá trị cần cấu hình **từng phần theo workload**. Không có một con số timeout hoặc pool chung cho tất cả MongoDB, Redis, Cassandra và Neo4j. Tăng pool khi câu lệnh chậm có thể khiến server quá tải hơn.
+Values must be tuned **individually by workload**. There is no single timeout or pool number suitable for all of MongoDB, Redis, Cassandra, and Neo4j. Raising pool size when queries are slow can overload the server further.
 
-### Phân biệt configuration, secret và state
+### Distinguishing Configuration, Secrets, and State
 
-- **Configuration:** endpoint, database name, pool size, timeout, feature flag; có thể ghi trong file cấu hình không chứa bí mật.
-- **Secret:** password, token, private key; lấy từ biến môi trường được cấp bảo vệ, secret store hoặc workload identity và chỉ dùng tại nơi cần thiết.
-- **State:** bản ghi, chỉ mục, keyspace, dữ liệu migration, backup; không được coi là cấu hình và không nên xóa bằng cách đổi profile.
+- **Configuration:** endpoints, database names, pool sizes, timeouts, feature flags; can be stored in non-secret config files.
+- **Secrets:** passwords, tokens, private keys; obtained from protected environment variables, secret stores, or workload identity and used only where needed.
+- **State:** records, indexes, keyspaces, migration history, backups; never treated as configuration and must not be wiped by switching profiles.
 
-Không để password thật trong `application.yml`, mã nguồn, image container, log, chuỗi lỗi hay cấu hình commit vào Git. Biến môi trường vẫn có thể bị lộ qua hệ quản trị, diagnostics hoặc quyền truy cập máy; dùng secret manager hoặc tệp mount có quyền hạn phù hợp khi có thể. **Không in toàn bộ MongoDB URI hoặc Redis URL** nếu chúng có chứa user/password.
+Never store real passwords in `application.yml`, source code, container images, logs, error strings, or Git-committed configs. Environment variables can still leak via admin UIs, diagnostics, or host access; prefer a secret manager or restricted-permission mounted files where available. **Never print full MongoDB URIs or Redis URLs** if they contain usernames/passwords.
 
-## 3. Một hợp đồng cấu hình chung cho ứng dụng Java
+## 3. A Common Configuration Contract for Java Applications
 
-Ứng dụng nên có điểm đọc cấu hình xác định, kiểm tra bắt buộc khi khởi động và chỉ khởi tạo driver cho những kho thực sự sử dụng. Ví dụ đối với adapter MongoDB:
+Applications should have a single well-defined configuration loader, validate required settings at startup, and initialize drivers only for stores actually in use. Example for a MongoDB adapter:
 
 ```java
 import java.time.Duration;
@@ -83,22 +83,22 @@ public record MongoConnectionConfig(String uri, Duration requestTimeout) {
 }
 ```
 
-Ứng dụng đọc:
+The application loads it:
 
 ```java
 MongoConnectionConfig cfg = MongoConnectionConfig.fromEnvironment(System.getenv());
 ```
 
-Ví dụ chỉ kiểm tra sự tồn tại và giá trị dương; adapter cần tiếp tục xác thực định dạng URI, chính sách TLS và các giới hạn vận hành phù hợp trước khi mở client. Thông báo lỗi chỉ nêu **tên biến**. Tránh đưa nguyên giá trị cấu hình chứa secret vào exception hoặc log.
+This example checks only presence and positive duration; the adapter must also validate URI format, TLS policy, and operational bounds before opening a client. Error messages state only **variable names**. Avoid putting raw configuration values containing secrets into exceptions or logs.
 
-Đối với Spring Boot, có thể sử dụng `@ConfigurationProperties` để bind và validate cấu hình có kiểu, rồi tạo Bean cho driver. Khi dùng Spring Data hoặc auto-configuration, kiểm tra đúng tên thuộc tính của **phiên bản framework** đang chạy để tránh vừa khởi tạo driver thủ công, vừa vô tình tạo thêm client/pool từ cơ chế tự động.
+In Spring Boot, `@ConfigurationProperties` can bind and validate typed settings before creating driver beans. When using Spring Data or auto-configuration, verify exact property names for your **framework version** to avoid both manually constructing a driver and accidentally letting auto-configuration spawn an extra client/pool.
 
-### Cấu hình bằng biến môi trường
+### Environment-Variable Configuration
 
-Có thể định nghĩa nhóm tên nhất quán:
+You can standardize a consistent naming scheme:
 
 ```text
-# Chỉ những biến ứng dụng thực sự cần mới là bắt buộc
+# Only variables the application actually uses are required
 APP_MONGO_URI
 APP_MONGO_DATABASE
 APP_REDIS_URI
@@ -111,19 +111,19 @@ APP_NEO4J_DATABASE
 APP_NEO4J_USERNAME
 APP_NEO4J_PASSWORD
 
-# Ví dụ các giá trị điều chỉnh theo ứng dụng
+# Example application-tunable settings
 APP_DATA_CONNECT_TIMEOUT_MS=3000
 APP_DATA_REQUEST_TIMEOUT_MS=5000
 APP_DATA_MAX_CONNECTIONS=30
 ```
 
-Một ứng dụng chỉ dùng MongoDB không cần yêu cầu biến Redis, Cassandra và Neo4j. Khóa cấu hình chung cũng không nhất thiết phải chuyển nguyên xi cho cả bốn driver: mỗi driver diễn giải timeout, pool và routing khác nhau; adapter phải ánh xạ rõ và giữ giới hạn phù hợp.
+An application using only MongoDB should not require Redis, Cassandra, or Neo4j variables. Nor should generic keys be passed verbatim across all four drivers: each driver interprets timeouts, pools, and routing differently; adapters must map them explicitly within appropriate bounds.
 
-Trong trường hợp ứng dụng dùng profile, file cấu hình có thể tham chiếu biến môi trường:
+Where applications use profiles, config files can reference environment variables:
 
 ```yaml
-# Ví dụ cấu hình ứng dụng tự định nghĩa, không phải tên thuộc tính
-# auto-configuration mặc định của bất kỳ framework nào.
+# Example custom application configuration, not default auto-configuration
+# property names of any specific framework.
 app:
   data:
     mongodb:
@@ -133,15 +133,15 @@ app:
     request-timeout-ms: ${APP_DATA_REQUEST_TIMEOUT_MS:5000}
 ```
 
-Giá trị `APP_MONGO_URI` phải được cấp ở môi trường dùng adapter MongoDB. Không cần ghi URI chứa mật khẩu trong YAML. Các giá trị `3000` và `5000` ở đây là **ví dụ để bắt đầu thử nghiệm**, cần đo lại theo latency, SLO, chính sách retry và khả năng chịu tải.
+`APP_MONGO_URI` must be supplied in environments running the MongoDB adapter. Never embed URIs with passwords inside YAML. Values like `3000` and `5000` here are **starting test examples** that must be re-measured against latency, SLOs, retry policies, and load capacity.
 
-## 4. Cấu hình development: tái tạo được và không phụ thuộc máy cá nhân
+## 4. Development Configuration: Reproducible and Machine-Independent
 
-Môi trường dev cần khởi tạo nhanh, cố định phiên bản dịch vụ và có cách xóa hoặc nạp lại dữ liệu giả. Có thể dùng Docker Compose cho các kho đang làm việc. Ví dụ dưới đây minh họa một stack **chỉ dành cho máy phát triển**, với MongoDB và Redis chạy mặc định; Cassandra và Neo4j được bật khi cần:
+Dev environments need fast startup, pinned service versions, and a clean way to reset or reload synthetic data. Docker Compose works well for active stores. The example below illustrates a stack **strictly for developer machines**, starting MongoDB and Redis by default while enabling Cassandra and Neo4j on demand:
 
 ```yaml
-# compose.dev.yml (minh họa; pin phiên bản cụ thể đã được kiểm thử
-# trong dự án thay cho tag dạng major khi vận hành lâu dài)
+# compose.dev.yml (illustrative; pin exact tested patch versions
+# in real projects rather than major tags for long-term stability)
 services:
   mongo:
     image: mongo:7
@@ -169,9 +169,9 @@ services:
       - "127.0.0.1:7687:7687"
 ```
 
-Các dịch vụ trong ví dụ chạy **không có xác thực**, chỉ phù hợp với dữ liệu giả trên máy cá nhân đã bảo vệ và các cổng được bind vào loopback. Không sao chép cấu hình này sang staging/production hoặc host công khai. Cassandra và Neo4j có thể tiêu thụ nhiều bộ nhớ; chọn profile phù hợp chức năng đang phát triển.
+These example services run **without authentication**, suitable only for synthetic data on a secured local machine with ports bound to loopback. Never copy this setup to staging/production or public hosts. Cassandra and Neo4j can consume substantial memory; enable only profiles needed for current work.
 
-Các lệnh sử dụng:
+Usage commands:
 
 ```bash
 docker compose -f compose.dev.yml up -d
@@ -180,46 +180,46 @@ docker compose -f compose.dev.yml --profile graph up -d
 docker compose -f compose.dev.yml down
 ```
 
-`down` dừng và xóa container/network do Compose tạo; với cấu hình không có volume lưu bền như ví dụ, dữ liệu container không được bảo đảm còn sau khi tạo lại container. Không dùng `down -v` với volume chứa dữ liệu cần giữ. Trong môi trường phát triển nghiêm túc, có thể khai báo named volumes và một lệnh reset dữ liệu giả có chủ đích.
+`down` stops and removes containers/networks created by Compose; without persistent volumes as shown here, container data is not preserved across container recreation. Never run `down -v` on volumes holding data you intend to keep. For serious development workflows, define named volumes alongside an intentional synthetic-data reset command.
 
-### Phân biệt hostname từ máy host và từ container
+### Distinguishing Hostnames from Host vs. Container
 
-| Ứng dụng Java chạy ở đâu? | MongoDB | Redis | Cassandra | Neo4j |
+| Where Does the Java App Run? | MongoDB | Redis | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Trực tiếp trên máy lập trình | `localhost:27017` | `localhost:6379` | `localhost:9042` | `bolt://localhost:7687` |
-| Container cùng mạng Compose | `mongo:27017` | `redis:6379` | `cassandra:9042` | `bolt://neo4j:7687` |
-| CI/prod | Endpoint được cấp riêng | Endpoint được cấp riêng | Seed/contact points và datacenter phù hợp | Endpoint/routing cluster phù hợp |
+| Directly on developer machine | `localhost:27017` | `localhost:6379` | `localhost:9042` | `bolt://localhost:7687` |
+| Container on same Compose network | `mongo:27017` | `redis:6379` | `cassandra:9042` | `bolt://neo4j:7687` |
+| CI/prod | Provisioned endpoint | Provisioned endpoint | Appropriate seeds/contact points and datacenter | Appropriate cluster/routing endpoint |
 
-`localhost` trong **container ứng dụng** là container đó, không phải container database. Đó là nguyên nhân phổ biến khiến cấu hình hoạt động khi chạy từ IDE nhưng thất bại khi container hóa ứng dụng.
+`localhost` inside an **application container** refers to that container itself, not the database container. That is a common reason configurations work from the IDE yet fail once the application is containerized.
 
-Cassandra có thể quảng bá địa chỉ kết nối của node sau bước discovery; khi chạy khác mạng/container cần kiểm tra cấu hình quảng bá địa chỉ và route, không chỉ kiểm tra cổng `9042` có mở hay không. MongoDB replica set, Redis Cluster và Neo4j cluster cũng có cơ chế discovery/routing; endpoint seed truy cập được chưa đủ bảo đảm toàn bộ node được định tuyến đúng.
+Cassandra can advertise node connection addresses after discovery; across different networks/containers, inspect advertised-address settings and routing rather than only checking whether port `9042` is open. MongoDB replica sets, Redis Cluster, and Neo4j clusters also perform discovery/routing; reaching a seed endpoint alone does not guarantee every node routes properly.
 
-### Dữ liệu giả và bootstrap
+### Synthetic Data and Bootstrapping
 
-Development cần các thao tác có thể lặp lại:
+Development needs repeatable operations:
 
-1. Tạo database/keyspace/constraint/index theo cơ chế migration/khởi tạo có kiểm soát.
-2. Nạp fixture giả có kích thước đại diện: vài đơn hàng, key TTL, một số phân vùng theo thời gian và graph nhỏ.
-3. Có cách reset namespace dev mà không động đến môi trường khác.
-4. Giữ một README vận hành tại dự án về lệnh khởi động và biến môi trường; bài học này chỉ mô tả quy trình.
+1. Create databases/keyspaces/constraints/indexes via controlled initialization or migrations.
+2. Seed representative synthetic fixtures: a handful of orders, TTL keys, time-bucketed partitions, and a small graph.
+3. Provide a way to reset the dev namespace without touching any other environment.
+4. Maintain an operational README in the project documenting startup commands and environment variables; this lesson describes the workflow only.
 
-Không nên dựa vào thứ tự `docker compose up` như bằng chứng database đã sẵn sàng. Container ở trạng thái “running” có thể còn đang khởi tạo, đặc biệt với Cassandra. Dùng health check/readiness hoặc cơ chế retry kết nối có giới hạn.
+Do not rely on `docker compose up` ordering as proof a database is ready. A container marked "running" may still be initializing, especially Cassandra. Use health checks/readiness probes or bounded connection retries.
 
-## 5. Cấu hình kiểm thử: cách ly và sát hành vi driver
+## 5. Testing Configuration: Isolation and Real Driver Behavior
 
-**Unit test** cho quy tắc nghiệp vụ/mapper thuần Java có thể dùng đối tượng trong bộ nhớ, không cần database. **Integration test** phải chạm đến driver và engine thật để phát hiện khác biệt về serialization, index, transaction, TTL, query, paging và lỗi kết nối.
+**Unit tests** for pure Java business rules and mappers can use in-memory objects without databases. **Integration tests** must hit real drivers and engines to catch differences in serialization, indexing, transactions, TTLs, queries, paging, and connection errors.
 
-Một chiến lược phổ biến:
+Common strategy:
 
-- Mỗi test suite hoặc mỗi job CI sở hữu database/container tạm thời; không dùng chung tài khoản vào kho production.
-- Endpoint của test được cấp động sau khi container sẵn sàng; không hardcode `localhost:27017` cho mọi runner.
-- Fixture có dữ liệu bình thường và trường hợp khó: document thiếu field, key hết hạn, partition lớn, node có nhiều cạnh.
-- Test thiết lập schema/constraint/index và dọn namespace có kiểm soát, không giả định database đã được chuẩn bị thủ công.
-- Test concurrency và failure mode thiết yếu; không chỉ kiểm tra “ping thành công”.
+- Each test suite or CI job owns ephemeral databases/containers; never share accounts into production stores.
+- Test endpoints are injected dynamically once containers are ready; never hardcode `localhost:27017` for all runners.
+- Fixtures include normal cases and edge cases: missing fields, expired keys, wide partitions, high-degree graph nodes.
+- Tests establish schemas/constraints/indexes and clean namespaces deterministically rather than assuming manual pre-setup.
+- Test concurrency and essential failure modes; never stop at just "ping succeeded."
 
-### Ví dụ kiểm thử tích hợp MongoDB bằng Testcontainers
+### MongoDB Integration Test Example with Testcontainers
 
-Đây là ví dụ JUnit 5 với Testcontainers MongoDB module; tên artifact/package có thể thay đổi theo major version Testcontainers, nên khóa phiên bản phụ thuộc tương thích của dự án:
+This JUnit 5 example uses the Testcontainers MongoDB module; artifact/package names can vary by Testcontainers major version, so pin compatible project dependencies:
 
 ```java
 import com.mongodb.client.MongoClient;
@@ -253,34 +253,34 @@ class MongoOrderRepositoryIT {
 }
 ```
 
-Test trên chứng minh kết nối và CRUD cơ bản; bài kiểm thử repository thực tế cần thêm tính đúng đắn của mapper, index, cập nhật theo phiên bản, lỗi và số lượng request. Testcontainers cần container runtime sẵn có trên CI. Phụ thuộc Maven/Gradle và API trong code phải được đồng bộ với version Testcontainers cùng driver được dự án chọn.
+This test verifies basic connectivity and CRUD; real repository tests should also verify mappers, indexes, versioned updates, error cases, and load behavior. Testcontainers requires a container runtime on CI. Keep Maven/Gradle dependencies and code APIs aligned with the Testcontainers and driver versions selected by the project.
 
-Với Redis, có thể dùng GenericContainer và cấu hình `RedisClient`/Lettuce hoặc Jedis từ host/port đã publish. Với Cassandra, cần đợi node sẵn sàng và tạo keyspace/schema trước test; kiểm tra `localDatacenter`, paging, timeout, conditional write nếu dùng. Với Neo4j, dùng Neo4j container module và chạy constraint/Cypher phục vụ bài test. Mỗi engine nên có integration test cho **query thật** mà adapter sử dụng.
+For Redis, use `GenericContainer` and configure Lettuce `RedisClient` or Jedis from the published host/port. For Cassandra, wait for node readiness and create the keyspace/schema before tests; test `localDatacenter`, paging, timeouts, and conditional writes if used. For Neo4j, use the Neo4j container module and apply test constraints/Cypher. Every engine should have integration tests running the **real queries** used by adapters.
 
-### Test cần phân lớp và đặt kỳ vọng rõ
+### Layer Tests and Set Clear Expectations
 
-| Loại kiểm thử | Kiểm tra | Ví dụ |
+| Test Type | What It Checks | Example |
 | --- | --- | --- |
-| Unit | Quy tắc và ánh xạ không cần IO | Domain `Order` từ chối trạng thái sai |
-| Mapper/codec | Đọc và viết format, trường tùy chọn, schema cũ | BSON datetime và giá tiền không đổi nghĩa |
-| Repository integration | Driver, index, truy vấn, transaction/conditional update | MongoDB update version; Cassandra query partition |
-| Resilience integration | Timeout, mất kết nối, kết quả ghi không rõ, retry | Không tạo trùng lệnh thanh toán khi timeout |
-| Performance/staging | SLO với tải và dữ liệu có phân phối đại diện | P99 đọc khi đồng thời có ghi và backup |
+| Unit | Rules and mapping without I/O | `Order` domain rejects invalid status transitions |
+| Mapper/codec | Format serialization, optional fields, legacy schemas | BSON datetimes and monetary amounts preserve precision |
+| Repository integration | Drivers, indexes, queries, transactions/conditional updates | MongoDB versioned update; Cassandra partition query |
+| Resilience integration | Timeouts, disconnects, unknown write outcomes, retries | No duplicate payment charges on timeout |
+| Performance/staging | SLOs under representative load and data distributions | Read P99 while concurrent writes and backups run |
 
-Không nên lạm dụng `Thread.sleep` để chờ database khởi động hoặc TTL hết hạn. Dùng readiness có timeout và kiểm tra điều kiện cuối cùng trong một khoảng giới hạn. Test TTL/phân tán có thể không quan sát kết quả chính xác tại một mili giây cố định.
+Avoid abusing `Thread.sleep` to wait for database startup or TTL expiration. Use bounded-timeout readiness checks and eventual-condition polling within fixed limits. TTL/distributed behavior may not become visible at an exact millisecond boundary.
 
-## 6. Kết nối Java: tạo một lần, đóng đúng vòng đời
+## 6. Java Connections: Create Once, Close with Proper Lifecycle
 
-Driver là thành phần có kết nối mạng, thread và pool. Trong phần lớn ứng dụng, **client/driver/session nên được tạo theo vòng đời ứng dụng**, và request nghiệp vụ mượn tài nguyên từ pool. Tạo client mới cho mỗi HTTP request có thể gây tốn socket, handshake và thread.
+Drivers manage network sockets, threads, and pools. In most applications, **clients/drivers/sessions should align with the application lifecycle**, while business requests borrow resources from pools. Creating a new client per HTTP request wastes sockets, handshakes, and threads.
 
-| Engine | Đối tượng kết nối chính trong Java | Ví dụ quyết định cấu hình |
+| Engine | Primary Java Connection Object | Example Configuration Decisions |
 | --- | --- | --- |
-| MongoDB | `MongoClient` của MongoDB Java Driver | Connection string, TLS, pool, server selection, read/write concern |
-| Redis | `RedisClient` và `StatefulRedisConnection` của Lettuce hoặc client Jedis | Endpoint, TLS, timeout, topology; connection có thể dùng chung tùy API/client |
-| Cassandra | `CqlSession` của DataStax/Apache Java Driver | Contact points, local datacenter, keyspace, TLS, request timeout, execution profile |
-| Neo4j | `Driver` của Neo4j Java Driver, `Session`/transaction cho thao tác | Routing URI, auth, TLS, pool, database, transaction timeout |
+| MongoDB | `MongoClient` (MongoDB Java Driver) | Connection string, TLS, pool, server selection, read/write concern |
+| Redis | Lettuce `RedisClient` and `StatefulRedisConnection` or Jedis client | Endpoint, TLS, timeout, topology; connections can be shared depending on API/client |
+| Cassandra | `CqlSession` (DataStax/Apache Java Driver) | Contact points, local datacenter, keyspace, TLS, request timeout, execution profiles |
+| Neo4j | `Driver` (Neo4j Java Driver), `Session`/transaction per operation | Routing URI, auth, TLS, pool, database, transaction timeout |
 
-Nhiều API và tên lớp thay đổi theo phiên bản; luôn căn chỉnh với bộ dependency đã khóa của ứng dụng. Bảng này mô tả **cách tổ chức vòng đời**, không bảo đảm các client của bốn hệ có cùng tính thread-safe hoặc cách chia sẻ session.
+Many APIs and class names evolve across versions; always align with the pinned application dependencies. This table describes **lifecycle organization**, and does not imply clients across the four systems share identical thread-safety or session-sharing semantics.
 
 ### MongoDB Java Driver
 
@@ -304,9 +304,9 @@ public final class MongoClientFactory {
 }
 ```
 
-Dùng một `MongoClient` dùng chung; đóng khi shutdown. URI production có thể dùng DNS seed list hoặc nhiều host, kèm `tls=true`, authentication database và các tùy chọn phù hợp. `connectTimeout` ở ví dụ trên chỉ kiểm soát một pha kết nối; còn **server selection timeout, thời gian thực thi yêu cầu và deadline ở application** phải được cân nhắc riêng. `maxSize=30` là giá trị minh họa, không phải kích thước pool khuyến nghị chung.
+Use one shared `MongoClient` and close it on shutdown. Production URIs may use DNS seed lists or multiple hosts alongside `tls=true`, authentication database, and appropriate options. `connectTimeout` above governs only one connection phase; **server selection timeout, operation execution time, and application deadlines** must be configured separately. `maxSize=30` is illustrative, not a universal recommended pool size.
 
-### Redis (ví dụ Lettuce)
+### Redis (Lettuce Example)
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -331,7 +331,7 @@ public final class RedisConnectionExample {
 }
 ```
 
-Đây là ví dụ vòng đời độc lập. Với ứng dụng server, tạo `RedisClient` và connection phù hợp lúc startup thay vì mỗi request gọi `create()/connect()/shutdown()`. URI `redis://` thường dùng kết nối không TLS; `rediss://` dùng TLS khi client/server hỗ trợ. Với Redis Cluster cần client/topology cấu hình cho cluster, không giả định một endpoint standalone đủ để xử lý `MOVED`/failover. TTL và key prefix theo môi trường cũng phải nằm trong thiết kế.
+This is a standalone lifecycle example. In server applications, create `RedisClient` and appropriate connections at startup instead of calling `create()/connect()/shutdown()` per request. `redis://` URIs normally indicate non-TLS connections; `rediss://` enables TLS when supported by client/server. Redis Cluster requires a cluster-configured client/topology rather than assuming a standalone endpoint handles `MOVED`/failover. Environment-specific TTLs and key prefixes must also be part of the design.
 
 ### Cassandra Java Driver
 
@@ -350,7 +350,7 @@ public final class CassandraSessionFactory {
 }
 ```
 
-Đoạn ví dụ chỉ kết nối node local hoặc test: production thường cần nhiều contact point/endpoint quản lý cluster, authentication, TLS và cấu hình cloud provider thích hợp. `localDc` phải khớp datacenter thực sự của cluster; sai tên có thể dẫn đến lỗi kết nối hoặc chọn sai node. Keyspace có thể chọn ở `session` hoặc ghi trong câu CQL theo thiết kế; migration tạo keyspace/schema nên là bước có kiểm soát.
+This example connects only to a local or test node: production typically needs multiple contact points or managed-cluster endpoints, authentication, TLS, and cloud provider settings where applicable. `localDc` must match the cluster's real datacenter; a wrong name causes connection failures or misrouted nodes. Keyspace can be chosen on the `session` or qualified in CQL per design; migrations creating keyspaces/schemas should run as controlled steps.
 
 ### Neo4j Java Driver
 
@@ -366,142 +366,141 @@ public final class Neo4jDriverFactory {
 }
 ```
 
-`Driver` dùng chung theo vòng đời ứng dụng; session và transaction được tạo theo thao tác, rồi đóng đúng cách. Trong cluster, `neo4j://` dùng routing, còn cấu hình URI TLS được chọn theo hạ tầng, chẳng hạn `neo4j+s://` với chứng chỉ phù hợp. Khác biệt giữa URI routing và direct cần được xác nhận theo topology; không thay đổi scheme bằng suy đoán. Khi triển khai, gọi kiểm tra kết nối có deadline và định danh database đích trong thao tác/query service.
+`Driver` is shared over the application lifecycle; sessions and transactions are created per operation and closed properly. In a cluster, `neo4j://` enables routing while TLS URI schemes depend on infrastructure, such as `neo4j+s://` with proper certificates. Differences between routing and direct URIs must be verified against topology; never switch schemes by guesswork. In deployment, run bounded-deadline connectivity checks and specify the target database in query services.
 
-## 7. Bảo mật kết nối giữa các môi trường
+## 7. Securing Connections Across Environments
 
-### TLS và xác minh máy chủ
+### TLS and Server Verification
 
-Kết nối production nên đáp ứng chính sách TLS của tổ chức hoặc nhà cung cấp dịch vụ. Cần:
+Production connections should comply with organizational or vendor TLS policies:
 
-- Cấp CA/truststore phù hợp cho client Java; kiểm tra hostname của endpoint với chứng chỉ.
-- Với mTLS, cấp client certificate và private key qua secret store hoặc mount có quyền hạn hạn chế.
-- Không vô hiệu hóa xác minh chứng chỉ để “cho chạy được” trong staging/prod.
-- Kiểm tra việc xoay vòng chứng chỉ/secret, thời điểm client tái kết nối và cách xử lý khi credential hết hạn.
-- Xem URI và error log trước khi ghi để loại bỏ username/password, token và thông tin nhạy cảm.
+- Supply appropriate CAs/truststores to the Java client; verify endpoint hostnames against certificates.
+- For mTLS, inject client certificates and private keys via secret stores or restricted-permission mounts.
+- Never disable certificate verification just to "make it work" in staging/prod.
+- Account for certificate/secret rotation, client reconnection timing, and expired-credential handling.
+- Inspect URIs and error logs before writing them to strip usernames/passwords, tokens, and sensitive info.
 
-Các engine có hình thức cấu hình riêng:
+Each engine has specific configuration points:
 
-| Engine | Điểm bảo mật cần xác nhận |
+| Engine | Security Items to Verify |
 | --- | --- |
-| MongoDB | TLS và trust chain, auth source/mechanism phù hợp, quyền theo database/collection |
-| Redis | `rediss://` hoặc cấu hình TLS tương ứng, ACL/quyền key/command và chính sách Redis Cluster |
-| Cassandra | SSL/TLS trên native protocol, authentication, quyền keyspace/table, datacenter/seed config |
-| Neo4j | URI scheme và TLS policy, username/password hoặc cơ chế auth hỗ trợ, quyền database/role |
+| MongoDB | TLS and trust chain, appropriate auth source/mechanism, database/collection permissions |
+| Redis | `rediss://` or matching TLS config, ACL key/command permissions, and Redis Cluster policy |
+| Cassandra | SSL/TLS on native protocol, authentication, keyspace/table permissions, datacenter/seed config |
+| Neo4j | URI scheme and TLS policy, username/password or supported auth mechanism, database/role permissions |
 
-Không đưa một mật khẩu toàn quyền vào mọi workload. Dịch vụ chỉ đọc nên dùng account có quyền đọc tương ứng; job migration có thể dùng account riêng có quyền thay đổi schema. Nếu dùng shared cluster, prefix/keyspace/database không thay thế kiểm soát quyền ở server.
+Never give one all-powerful password to every workload. Read-only services should use read-scoped accounts; migration jobs can use separate schema-altering accounts. On shared clusters, prefixes/keyspaces/databases do not replace server-side access controls.
 
-### Các profile phải từ chối cấu hình nguy hiểm
+### Profiles Must Reject Dangerous Configurations
 
-Một số guardrail có thể kiểm tra khi khởi động:
+Startup guardrails can validate:
 
-- Nếu `ENVIRONMENT=prod` và endpoint trỏ về `localhost` hoặc dùng phương thức auth không phù hợp, thất bại sớm.
-- Bắt buộc có database/keyspace và tên môi trường; không dùng database mặc định do quên cấu hình.
-- Nếu bật TLS, yêu cầu chain chứng chỉ hợp lệ; không cho phép `trustAll` trong deployment.
-- Không log toàn bộ configuration object khi lỗi validation.
-- Dùng network policy/firewall/allowlist chặn đường kết nối không được cấp quyền.
+- If `ENVIRONMENT=prod` and an endpoint points to `localhost` or uses an unsuitable auth mode, fail fast.
+- Require explicit database/keyspace and environment names; never rely on implicit defaults due to missing config.
+- When TLS is enabled, require a valid certificate chain; disallow `trustAll` in deployments.
+- Never log the entire configuration object on validation failure.
+- Enforce network policies/firewalls/allowlists to block unauthorized connection paths.
 
-Guardrail là lớp bảo vệ bổ sung, không thay thế quyền mạng, IAM, bí mật và kiểm tra triển khai.
+Guardrails are an extra defense layer and do not replace network controls, IAM, secret management, and deployment reviews.
 
-## 8. Timeout, connection pool và retry phải phù hợp với SLO
+## 8. Timeouts, Connection Pools, and Retries Must Match SLOs
 
-Một yêu cầu API có thể đi qua nhiều bước:
+An API request passes through multiple steps:
 
 ```text
-API deadline (ví dụ 800 ms)
-  ├── lấy connection từ pool
-  ├── chọn node / DNS / handshake (nếu cần)
-  ├── thực thi lệnh trên database
-  └── nhận và xử lý kết quả
+API deadline (e.g., 800 ms)
+  ├── acquire connection from pool
+  ├── node selection / DNS / handshake (if needed)
+  ├── execute command on database
+  └── receive and process result
 ```
 
-Mỗi pha có timeout riêng tùy driver. Tổng thời gian chờ, retry và backoff phải **nằm trong deadline của request** hoặc tuân theo chính sách xử lý bất đồng bộ có chủ đích. Ví dụ application deadline 800 ms nhưng driver request timeout 5 giây sẽ làm nhiều request chờ quá lâu nếu không có timeout từ phía application.
+Each phase has its own driver timeouts. Total wait, retries, and backoff must **fit within the request deadline** or follow an explicit asynchronous processing policy. For example, an 800 ms application deadline paired with a 5-second driver request timeout keeps requests waiting too long unless application-level cancellation/bounds exist.
 
-**Pool:** theo dõi số kết nối đang dùng, thời gian chờ pool, số lỗi cấp phát và tài nguyên server. Không đặt pool bằng số HTTP request tối đa nếu database không thể phục vụ chừng đó truy vấn đồng thời.
+**Pools:** monitor active connections, pool wait times, allocation errors, and server capacity. Never size a pool equal to max concurrent HTTP requests if the database cannot handle that many simultaneous queries.
 
-**Retry:** phân biệt lỗi kết nối tạm thời, timeout đọc, lỗi auth/TLS (không nên retry vô hạn), và lỗi ghi có kết quả không xác định. Với một lệnh như `INCR` Redis hoặc ghi một sự kiện không có khóa idempotency, chạy lại sau timeout có thể thực hiện tác dụng phụ hai lần. Cần dùng operation ID, conditional update, idempotency key hoặc đọc lại trạng thái theo semantics nghiệp vụ trước khi retry. Driver có thể có retry mặc định; phải biết policy đó trước khi thêm retry ở tầng ứng dụng để tránh nhân số lần thử.
+**Retries:** distinguish transient connection errors, read timeouts, auth/TLS failures (never retry unboundedly), and writes with unknown outcomes. For commands like Redis `INCR` or event inserts lacking idempotency keys, retrying after a timeout can apply the side effect twice. Use operation IDs, conditional updates, idempotency keys, or state re-reads per business semantics before retrying. Drivers may have built-in default retries; understand those policies before layering application retries on top to avoid multiplying attempts.
 
-**Circuit breaker/backpressure:** khi database đang lỗi, giới hạn request đợi và không xếp hàng vô hạn. Trả lỗi thích hợp hoặc giảm chức năng thay vì đẩy toàn bộ lưu lượng trở lại database ngay khi phục hồi.
+**Circuit breakers/backpressure:** when a database is failing, cap waiting requests instead of queueing indefinitely. Return controlled errors or degrade features rather than slamming a recovering database with pent-up traffic.
 
-## 9. Cấu hình triển khai: từ staging đến production
+## 9. Deployment Configuration: From Staging to Production
 
-Một quy trình deploy có thể thực hiện như sau:
+A deployment workflow can follow these steps:
 
-1. **Chuẩn bị tài nguyên:** xác định database/keyspace, node/cluster, DNS, cổng, quyền mạng, TLS và credential cho đúng môi trường; không cấp quyền vượt nhu cầu.
-2. **Cấp cấu hình:** ứng dụng nhận endpoint, secret và policy từ hệ điều phối, secret manager hoặc môi trường runtime. Image/application artifact được build một lần và triển khai với cấu hình khác nhau.
-3. **Kiểm tra dependency:** validate biến bắt buộc, DNS, auth/TLS và kết nối đến đúng database. Không nhầm lẫn “TCP mở” với “query thực hiện được”.
-4. **Migration có kiểm soát:** tạo index MongoDB, Redis key design/TTL policy, Cassandra keyspace/table, Neo4j constraint/index bằng job hoặc quy trình tương thích phiên bản. Không để mọi pod tự động chạy DDL cạnh tranh lúc startup.
-5. **Rollout từng phần:** deploy canary hoặc rolling; bảo đảm schema cũ và mới có thể cùng được đọc/ghi trong giai đoạn chuyển tiếp. Theo dõi latency, lỗi và cạn pool.
-6. **Kiểm tra sau deploy:** smoke query đúng quyền, metrics, logs, trạng thái read replica và khả năng rollback. Nếu migration không tương thích, rollback code đơn lẻ có thể không đủ.
-7. **Bảo trì:** backup/restore drill, xoay credential, cập nhật CA/certificate, kiểm tra phiên bản driver với phiên bản server, điều chỉnh pool/timeout theo telemetry.
+1. **Provision resources:** configure databases/keyspaces, nodes/clusters, DNS, ports, network permissions, TLS, and credentials per environment without over-granting permissions.
+2. **Inject configuration:** applications receive endpoints, secrets, and policies from orchestration, secret managers, or runtime environment. Application artifacts/images are built once and deployed across environments with different configurations.
+3. **Verify dependencies:** validate required variables, DNS, auth/TLS, and connectivity to the target database. Never confuse "TCP port open" with "queries can execute."
+4. **Controlled migrations:** create MongoDB indexes, Redis key/TTL policies, Cassandra keyspaces/tables, and Neo4j constraints/indexes via jobs or version-compatible workflows. Never let every pod run competing DDL concurrently at startup.
+5. **Progressive rollout:** canary or rolling deploys; ensure old and new schemas can coexist for reads/writes during transitions. Monitor latency, errors, and pool exhaustion.
+6. **Post-deploy verification:** run least-privilege smoke queries, inspect metrics, logs, replica status, and rollback readiness. For incompatible migrations, code rollback alone may be insufficient.
+7. **Ongoing maintenance:** backup/restore drills, credential rotation, CA/certificate updates, driver/server version alignment, and tuning pools/timeouts from telemetry.
 
-### Liveness và readiness
+### Liveness and Readiness
 
-- **Liveness** trả lời liệu process còn hoạt động; không nên luôn phụ thuộc vào việc database nhất thời mất kết nối, tránh restart hàng loạt khi kho dữ liệu gặp sự cố.
-- **Readiness** trả lời liệu instance có thể nhận tải; có thể kiểm tra những dependency thực sự bắt buộc, có timeout và tránh truy vấn quá tốn kém.
-- **Startup** dành cho khởi động dài hoặc làm ấm cần có giới hạn; không thay thế migration độc lập.
+- **Liveness** checks whether the process itself is healthy; it should not unconditionally depend on transient database reachability, avoiding mass restarts during database outages.
+- **Readiness** checks whether an instance can accept traffic; it can verify genuinely mandatory dependencies with tight timeouts and inexpensive checks.
+- **Startup** probes cover slow initialization or bounded warm-up; they do not replace standalone migrations.
 
-Ví dụ, ứng dụng chỉ đọc cache Redis nhưng có đường fallback sang MongoDB có thể vẫn sẵn sàng khi Redis lỗi; ứng dụng chỉ ghi sự kiện Cassandra và không có hàng đợi bền có thể phải báo chưa sẵn sàng. Quyết định phụ thuộc chức năng và SLO chứ không phải cứ ping tất cả database rồi cho `DOWN`.
+For example, an app reading a Redis cache with fallback to MongoDB can stay ready when Redis is down; an app writing Cassandra events without a durable queue may need to report unready. Decisions depend on functionality and SLOs, not simply pinging every database and returning `DOWN`.
 
-### Quan sát và phân loại lỗi
+### Observability and Error Classification
 
-| Biểu hiện | Nguyên nhân thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common Cause | First Check |
 | --- | --- | --- |
-| `Connection refused` ở local | Sai hostname/port, container chưa chạy, bind nhầm mạng | Host/container network, port mapping, readiness |
-| Không bắt tay TLS | CA không được tin, sai hostname, scheme/protocol không khớp | URI, truststore, chứng chỉ và tên DNS |
-| Authentication failed | Sai secret, auth source, role chưa cấp | Secret mount, account và quyền tối thiểu |
-| Cassandra không chọn được node | Sai contact point, local DC, topology quảng bá | Local datacenter, node discovery, route |
-| MongoDB server selection timeout | Không tìm được server phù hợp, node lỗi hoặc topology sai | DNS, replica set/routing, TLS và driver logs đã lọc secret |
-| Redis `MOVED`/cluster error | Dùng client standalone hoặc cấu hình topology chưa đúng | Redis Cluster client và endpoint seed |
-| Neo4j routing/database error | Sai URI scheme, database, cluster routing, quyền truy cập | URI, DB name, credentials, routing và query |
-| Pool wait và P99 tăng | Tải vượt giới hạn hoặc câu truy vấn chậm | Pool metrics, query plan, server saturation |
-| Sau deploy có lỗi parse dữ liệu | Schema/codec thay đổi không tương thích | Migration, schema version, rollback strategy |
+| `Connection refused` locally | Wrong host/port, container not running, wrong network binding | Host/container network, port mapping, readiness |
+| TLS handshake failure | Untrusted CA, hostname mismatch, scheme/protocol mismatch | URI, truststore, certificate, and DNS name |
+| Authentication failed | Wrong secret, wrong auth source, missing role | Secret mount, account, and least-privilege grants |
+| Cassandra cannot select node | Wrong contact points, local DC, advertised topology | Local datacenter, node discovery, network route |
+| MongoDB server selection timeout | No eligible server found, down nodes, wrong topology | DNS, replica set/routing, TLS, redacted driver logs |
+| Redis `MOVED`/cluster error | Standalone client used or misconfigured topology | Redis Cluster client and seed endpoints |
+| Neo4j routing/database error | Wrong URI scheme, database name, cluster routing, permissions | URI, DB name, credentials, routing, and query |
+| Rising pool wait and P99 | Load exceeding capacity or slow queries | Pool metrics, query plans, server saturation |
+| Post-deploy data parsing errors | Incompatible schema/codec changes | Migrations, schema version, rollback strategy |
 
-Metrics quan trọng gồm số request theo operation, latency P50/P95/P99, pool đang dùng/chờ, timeout, retry, lỗi auth/TLS, số kết nối và mức tải cluster. Đừng gắn toàn bộ URI hoặc key nhạy cảm làm label metrics vì có thể tăng cardinality và lộ dữ liệu. Với truy vấn, log dạng đã loại bỏ tham số nhạy cảm.
+Key metrics include request counts by operation, P50/P95/P99 latency, active/waiting pools, timeouts, retries, auth/TLS errors, connection counts, and cluster load. Never attach full URIs or sensitive keys as metric labels to avoid high cardinality and data leaks. Log queries with sensitive parameters redacted.
 
-## 10. Một kịch bản xuyên môi trường
+## 10. A Cross-Environment Scenario
 
-Giả sử dịch vụ Java có API đọc đơn hàng từ MongoDB và cache tóm tắt tại Redis:
+Suppose a Java service exposes an API reading orders from MongoDB and caching summaries in Redis:
 
 ```text
 Development:
-  - MongoDB/Redis bằng Compose và dữ liệu giả
-  - APP_MONGO_URI trỏ localhost nếu chạy từ IDE
+  - MongoDB/Redis via Compose with synthetic data
+  - APP_MONGO_URI points to localhost when run from IDE
   - APP_REDIS_URI=redis://localhost:6379
 
 Integration test:
-  - Testcontainers tạo MongoDB/Redis tạm thời
-  - Test inject URI/port động, tạo index và fixture
-  - Kiểm tra cache miss, cache hit, TTL và khi Redis lỗi
+  - Testcontainers spins up ephemeral MongoDB/Redis
+  - Tests inject dynamic URIs/ports, create indexes and fixtures
+  - Tests cover cache miss, cache hit, TTL, and Redis outage
 
 Staging:
-  - URI riêng được cấp từ secret store
-  - TLS, xác thực, replica/cluster giống phương án production
-  - Test failover, dữ liệu giả với phân bố kích thước gần thực tế
+  - Dedicated URIs injected from secret store
+  - TLS, auth, replica/cluster topology matching production
+  - Tests failover and synthetic data sized like real distributions
 
 Production:
-  - URI/secret riêng, hạn chế quyền; backup và giám sát
-  - MongoDB là nguồn trạng thái của đơn, Redis chỉ là cache
-  - Timeout và pool được đo dưới lưu lượng thực
+  - Dedicated URIs/secrets, restricted permissions; backups and monitoring
+  - MongoDB is source of truth for order state; Redis is cache only
+  - Timeouts and pools tuned under live traffic
 ```
 
-Luồng `GET /orders/{id}` có thể tìm Redis trước, cache miss thì đọc MongoDB, rồi cập nhật cache theo TTL. Nếu Redis không sẵn sàng, phải định nghĩa fallback; nếu MongoDB không sẵn sàng, không được trả một bản cache quá cũ cho hành động nghiệp vụ đòi hỏi trạng thái mới nhất. Tương tự, `PATCH /orders/{id}/status` cần kiểm soát cập nhật đồng thời ở kho nguồn và xử lý invalidation cache sau khi ghi; cập nhật cache lỗi không có nghĩa trạng thái nguồn chưa được ghi.
+The `GET /orders/{id}` flow checks Redis first, falls back to MongoDB on miss, and refreshes the cache with a TTL. If Redis is unavailable, fallback must be defined; if MongoDB is unavailable, never serve overly stale cache entries for actions requiring authoritative state. Likewise, `PATCH /orders/{id}/status` must guard concurrent updates at the source store and handle cache invalidation after writing; a failed cache update does not mean the authoritative state failed to save.
 
-Chỉ triển khai Cassandra hoặc Neo4j nếu có truy vấn phù hợp với chúng. Khi thêm engine mới, phải cập nhật ma trận cấu hình, test tích hợp, migration, credentials, observability và phương án khôi phục; không nên chỉ thêm một dependency và URI.
+Adopt Cassandra or Neo4j only where access patterns genuinely fit them. Whenever adding a new engine, update the configuration matrix, integration tests, migrations, credentials, observability, and recovery plans—never just drop in a dependency and URI.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Một hệ thống Java thu thập thông tin giao hàng có ba chức năng: lưu trạng thái hiện tại trong MongoDB, cache vị trí mới nhất trong Redis và lưu lịch sử sự kiện lớn ở Cassandra. Một chức năng đề xuất tuyến vận chuyển dựa vào quan hệ điểm giao nhận đang được nghiên cứu với Neo4j.
+A Java delivery-tracking system has three functions: storing current status in MongoDB, caching latest locations in Redis, and storing high-volume event history in Cassandra. A route-suggestion feature based on hub relationships is being evaluated with Neo4j.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất ma trận cấu hình theo dev, CI, staging, prod: endpoint, database/keyspace, TLS, account/quyền, pool, timeout và cách cấp secrets.
-2. Trong dev, ứng dụng chạy bằng IDE; trong CI ứng dụng chạy trong container. Nêu hostname/URI phù hợp và lý do không thể dùng chung `localhost` cho mọi trường hợp.
-3. Viết test tích hợp bảo đảm một sự kiện đã ghi có thể đọc theo khóa truy vấn; thêm test xử lý trường hợp mất kết nối và retry trùng.
-4. Nêu sự khác nhau giữa probe kiểm tra process và probe kiểm tra khả năng phục vụ ghi sự kiện.
-5. Xác định những thay đổi cần có trước khi bật Neo4j trong production: tài khoản, TLS, index/constraint, query plan, timeout và giám sát.
+1. Propose a configuration matrix for dev, CI, staging, and prod: endpoints, databases/keyspaces, TLS, accounts/permissions, pools, timeouts, and secret delivery.
+2. In dev, the app runs from the IDE; in CI, the app runs inside a container. Specify suitable hostnames/URIs and explain why `localhost` cannot be reused everywhere.
+3. Write an integration test verifying a written event can be queried by partition key; add a test handling disconnect and duplicate retries.
+4. Explain the difference between a probe checking process health and a probe checking event-write readiness.
+5. Identify prerequisites before enabling Neo4j in production: accounts, TLS, indexes/constraints, query plans, timeouts, and monitoring.
 
-**Gợi ý đối chiếu:** trong dev có thể dùng các container local và dữ liệu giả; CI cấp URI động qua Testcontainers và tạo schema riêng. Staging dùng auth/TLS và topology gần production, còn production dùng secret manager, account giới hạn quyền, rollout từng phần và monitoring. MongoDB `MongoClient`, Cassandra `CqlSession` và Neo4j `Driver` có vòng đời gắn với ứng dụng; Redis client/connection được quản lý tương ứng. Việc ghi sự kiện phải có event ID để nhận diện retry, đặc biệt khi timeout khiến kết quả commit chưa rõ. Readiness của service ghi sự kiện chỉ PASS nếu đường ghi bắt buộc có thể hoạt động hoặc có hàng đợi bền được thiết kế để chịu gián đoạn.
+**Reference guidance:** dev can use local containers and synthetic data; CI injects dynamic URIs via Testcontainers and initializes dedicated schemas. Staging mirrors production auth/TLS and topology, while production enforces secret managers, scoped accounts, progressive rollouts, and monitoring. MongoDB `MongoClient`, Cassandra `CqlSession`, and Neo4j `Driver` follow application lifecycles; Redis clients/connections are managed accordingly. Event writes require an event ID to deduplicate retries, especially when timeouts leave commit status uncertain. Event-writer readiness should pass only when required write paths work or a durable buffer absorbs outages.
 
-**Điểm cần nhớ:** cấu hình NoSQL đúng gồm **đúng đích dữ liệu, đúng quyền, đúng cách kết nối và đúng hành vi khi lỗi**. Dev phải dễ tái tạo, test phải cách ly và kiểm chứng truy vấn thật, staging phải kiểm tra đường triển khai, còn production phải có secret/TLS, giới hạn tài nguyên, telemetry và quy trình khôi phục đã chuẩn bị.
-
+**Key takeaway:** proper NoSQL configuration means **right data target, right permissions, right connection lifecycle, and right failure behavior**. Dev must be easy to reproduce, tests must be isolated and exercise real queries, staging must validate deployment paths, and production must enforce secrets/TLS, resource bounds, telemetry, and rehearsed recovery procedures.

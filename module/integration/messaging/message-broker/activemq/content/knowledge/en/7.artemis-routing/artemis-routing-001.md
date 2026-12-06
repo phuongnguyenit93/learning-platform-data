@@ -1,16 +1,16 @@
-# Address, queue, binding và routing type trong mô hình Artemis
+# Address, queue, binding, and routing type in the Artemis model
 
-> **Chương:** Định tuyến Artemis  
-> **Phạm vi:** Apache ActiveMQ Artemis, sử dụng trong hệ thống Java/JMS bất đồng bộ với queue, topic, producer/consumer và vận hành broker.
+> **Chapter:** Artemis Routing  
+> **Scope:** Apache ActiveMQ Artemis, used in asynchronous Java/JMS systems with queues, topics, producers/consumers, and broker operations.
 
-## 1. Mục tiêu: hiểu chính xác broker gửi message tới queue nào
+## 1. Goal: understand exactly which queue the broker sends a message to
 
-Giả sử hệ thống đơn hàng có hai yêu cầu:
+Suppose an order system has two requirements:
 
-- **Lệnh xử lý đơn hàng** `ProcessOrder` phải được **một nhóm worker** đảm nhiệm; mỗi lệnh chỉ cần được giao tới một queue công việc.
-- **Sự kiện đơn hàng** `OrderCreated` phải đến **cả hai nhóm** billing và analytics, kể cả khi một nhóm tạm thời không có consumer.
+- **Order processing command** `ProcessOrder` must be handled by **one worker group**; each command only needs to be delivered to one work queue.
+- **Order event** `OrderCreated` must reach **both** the billing and analytics groups, even when one group temporarily has no consumer.
 
-Trong Artemis, hai yêu cầu trên không được quyết định chỉ bởi tên `Queue` hay `Topic` của JMS. Chúng phụ thuộc trực tiếp vào **address**, **queue binding** và **routing type**.
+In Artemis, these two requirements are not decided solely by the JMS `Queue` or `Topic` name. They depend directly on the **address**, **queue binding**, and **routing type**.
 
 ```mermaid
 flowchart LR
@@ -25,20 +25,20 @@ flowchart LR
     R --> CR["Analytics consumer"]
 ```
 
-Sau bài này, bạn cần trả lời được: **Một message gửi tới address X sẽ được đưa vào queue nào, được nhân bản logic mấy lần, được lưu ở đâu khi consumer offline và vì sao một queue không nhận được message?**
+After this lesson, you should be able to answer: **Which queue will a message sent to address X be placed into, how many logical copies will be made, where will it be stored when a consumer is offline, and why might a queue not receive a message?**
 
-## 2. Bốn thành phần và ranh giới trách nhiệm
+## 2. Four components and responsibility boundaries
 
-| Thành phần | Trách nhiệm | Điểm cần nhớ |
+| Component | Responsibility | Key point to remember |
 |---|---|---|
-| **Address** | Điểm đến logic mà producer gửi message tới; broker tìm các binding ứng với address | Address không đồng nghĩa một queue vật lý |
-| **Queue** | Tài nguyên lưu các message/reference để consumer lấy và ACK | Queue giữ backlog ngay cả khi tạm thời không có consumer, nếu queue vẫn tồn tại và policy cho phép |
-| **Binding** | Quan hệ liên kết một queue với một address; broker dùng binding để xác định đích có thể định tuyến tới | Một address có thể bind nhiều queue; không phải một consumer |
-| **Routing type** | Xác định cách message đi từ address tới các queue phù hợp | Chủ yếu là `ANYCAST` hoặc `MULTICAST` |
+| **Address** | Logical destination to which a producer sends messages; the broker looks up bindings matching the address | An address does not mean a single physical queue |
+| **Queue** | Resource storing messages/references for consumers to pull and ACK | A queue retains backlog even when there is temporarily no consumer, provided the queue still exists and policy allows |
+| **Binding** | Relationship linking a queue to an address; the broker uses bindings to determine routable destinations | One address can bind multiple queues; it is not a consumer |
+| **Routing type** | Determines how messages travel from an address to matching queues | Primarily `ANYCAST` or `MULTICAST` |
 
-### 2.1. Address: nơi producer gửi
+### 2.1. Address: where the producer sends
 
-Producer thường **gửi vào address**. Broker không nhất thiết đưa message trực tiếp cho một consumer đang kết nối.
+Producers typically **send to an address**. The broker does not necessarily hand the message directly to a connected consumer.
 
 ```text
 Producer --send("orders.events")--> Address "orders.events"
@@ -47,15 +47,15 @@ Producer --send("orders.events")--> Address "orders.events"
                                       +--> queue analytics.events
 ```
 
-Tên address có thể trùng tên queue, ví dụ `orders.commands` ở cả hai vị trí, nhưng đây chỉ là **cách đặt tên tiện lợi**, không phải quy tắc bắt buộc.
+An address name can match a queue name, for example `orders.commands` in both places, but this is only a **convenient naming convention**, not a mandatory rule.
 
-Một address có thể tồn tại trước khi có consumer, có nhiều queue hoặc thậm chí chưa có queue. Việc **address tồn tại** chưa chứng minh message sẽ được lưu giữ: cần có queue binding phù hợp và kiểm tra cấu hình tự tạo tài nguyên, xử lý message không có route, expiry, dead-letter và các chính sách liên quan.
+An address can exist before any consumer exists, can have multiple queues, or can even have no queues yet. The fact that an **address exists** does not prove messages will be retained: a matching queue binding is required, along with checking auto-create resource settings, unrouted message handling, expiry, dead-letter, and related policies.
 
-### 2.2. Queue: nơi giữ message chờ xử lý
+### 2.2. Queue: where messages wait for processing
 
-Mỗi queue thuộc một address và có **routing type** tương ứng. Sau khi message được định tuyến vào queue, queue quản lý việc dispatch cho consumer, trạng thái chưa ACK, rollback/redelivery và backlog theo các policy áp dụng.
+Each queue belongs to one address and has a corresponding **routing type**. After a message is routed into a queue, the queue manages dispatching to consumers, unacknowledged state, rollback/redelivery, and backlog according to applicable policies.
 
-Ví dụ:
+Example:
 
 ```text
 Address: orders.events
@@ -63,15 +63,15 @@ Address: orders.events
     +-- queue: analytics.events  (MULTICAST, 17 messages pending)
 ```
 
-Billing đã ACK 13 sự kiện không làm Analytics tự động ACK 13 sự kiện đó. Hai queue có trạng thái giao nhận độc lập.
+Billing ACKing 13 events does not cause Analytics to automatically ACK those 13 events. The two queues have independent delivery states.
 
-**Queue và consumer khác nhau:** Một queue có thể chứa nhiều message nhưng không có consumer; ngược lại, nhiều consumer có thể cùng đọc **một queue** để chia tải. Số consumer không tự quyết định số bản sao được định tuyến từ address.
+**Queue and consumer are different:** A queue can hold many messages with no consumers; conversely, many consumers can read from **one queue** to share load. The number of consumers does not by itself determine how many copies are routed from the address.
 
-### 2.3. Binding: liên kết địa chỉ với queue
+### 2.3. Binding: linking an address to a queue
 
-Một **queue binding** đưa queue vào tập đích định tuyến của một address. Nó không có nghĩa “đang kết nối tới consumer” và không tự nói rằng queue sẽ nhận mọi message.
+A **queue binding** puts a queue into the routing destination set of an address. It does not mean "currently connected to a consumer" and does not by itself mean the queue will receive every message.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```xml
 <address name="orders.events">
@@ -82,7 +82,7 @@ Ví dụ cấu hình:
 </address>
 ```
 
-Sơ đồ tương ứng:
+Corresponding diagram:
 
 ```mermaid
 flowchart TB
@@ -91,24 +91,24 @@ flowchart TB
     A -->|"binding 2<br/>MULTICAST"| Q2["analytics.events"]
 ```
 
-Khi một message MULTICAST gửi tới `orders.events`, broker kiểm tra các binding phù hợp; thông thường message được thêm vào **cả hai queue**. Đây là **hai bản sao logic của lượt phân phối**, không khẳng định broker sao chép toàn bộ payload thành hai file riêng trên đĩa.
+When a MULTICAST message is sent to `orders.events`, the broker checks matching bindings; typically the message is added to **both queues**. These are **two logical copies of the distribution**, without asserting that the broker duplicates the entire payload into two separate files on disk.
 
-Một queue được tạo từ JMS durable topic subscription cũng là một queue bound vào address multicast, dù tên queue có thể do broker/client tạo tự động theo quy tắc phiên bản.
+A queue created from a JMS durable topic subscription is also a queue bound to a multicast address, even though the queue name may be auto-generated by the broker/client according to version rules.
 
-### 2.4. Routing type: quy tắc từ address sang queue
+### 2.4. Routing type: rule from address to queue
 
-Artemis dùng hai routing type phổ biến:
+Artemis uses two common routing types:
 
-- `ANYCAST`: một message được định tuyến tới **một queue phù hợp** trong số các anycast queue bound vào address.
-- `MULTICAST`: một message được định tuyến tới **từng multicast queue phù hợp** bound vào address.
+- `ANYCAST`: a message is routed to **one matching queue** among the anycast queues bound to the address.
+- `MULTICAST`: a message is routed to **each matching multicast queue** bound to the address.
 
-Từ “phù hợp” bao gồm routing type và các filter/điều kiện cấu hình khác. Quy tắc này diễn ra **trước** bước các consumer cạnh tranh nhận message trong một queue.
+"Matching" includes the routing type and other filters/configuration conditions. This rule occurs **before** the step where consumers compete to receive messages within a queue.
 
-## 3. ANYCAST: một lượt định tuyến đến một queue
+## 3. ANYCAST: one routing pass to one queue
 
-### 3.1. Một address, một anycast queue, nhiều consumer
+### 3.1. One address, one anycast queue, multiple consumers
 
-Đây là kiểu phổ biến của JMS Queue và các tác vụ worker:
+This is the common pattern for JMS Queues and worker tasks:
 
 ```mermaid
 flowchart LR
@@ -119,11 +119,11 @@ flowchart LR
     Q --> W3["Worker C"]
 ```
 
-Với mỗi lần enqueue thành công, message nằm ở **một queue**; các worker A/B/C cạnh tranh lấy message từ queue đó. Một message được dispatch cho một consumer trong mỗi lượt giao. Nếu consumer chưa ACK và bị lỗi, message có thể được redeliver sang consumer khác.
+For each successful enqueue, the message resides in **one queue**; workers A/B/C compete to pull messages from that queue. One message is dispatched to one consumer per delivery attempt. If the consumer has not ACKed and fails, the message may be redelivered to another consumer.
 
-**Hệ quả:** Scale từ một worker lên ba worker **không** làm mỗi lệnh được nhân thành ba bản. Bạn tăng năng lực tiêu thụ của **cùng một queue**.
+**Consequence:** Scaling from one worker to three workers does **not** multiply each command into three copies. You increase the consumption capacity of **the same queue**.
 
-Ví dụ cấu hình đặt trong phần `<addresses>` của `etc/broker.xml`:
+Configuration example placed inside the `<addresses>` section of `etc/broker.xml`:
 
 ```xml
 <addresses>
@@ -135,9 +135,9 @@ Ví dụ cấu hình đặt trong phần `<addresses>` của `etc/broker.xml`:
 </addresses>
 ```
 
-### 3.2. Một address, hai anycast queue: không phải fan-out
+### 3.2. One address, two anycast queues: not fan-out
 
-Giả sử:
+Suppose:
 
 ```xml
 <address name="orders.jobs">
@@ -148,27 +148,27 @@ Giả sử:
 </address>
 ```
 
-Hai binding cùng kiểu ANYCAST **không** có nghĩa mỗi message được sao chép vào cả Blue và Green.
+Two bindings with the same ANYCAST type do **not** mean each message is copied to both Blue and Green.
 
 ```text
-Producer gửi M1, M2, M3, M4 vào orders.jobs với ANYCAST
+Producer sends M1, M2, M3, M4 to orders.jobs with ANYCAST
    |
-   +--> orders.jobs.blue   nhận một phần các message
+   +--> orders.jobs.blue   receives a subset of messages
    |
-   +--> orders.jobs.green  nhận phần message còn lại
+   +--> orders.jobs.green  receives the remaining messages
 ```
 
-Artemis chọn **một queue anycast phù hợp cho mỗi message** theo cơ chế định tuyến của broker. Không cam kết mỗi queue nhận số lượng bằng nhau cho mọi tải, nhất là khi có filter, nhiều producer, cluster hoặc queue khác trạng thái. Nếu cần hai bộ phận đều thấy mỗi event, hãy dùng MULTICAST với hai queue phù hợp.
+Artemis selects **one matching anycast queue per message** according to the broker's routing mechanism. It does not guarantee each queue receives an equal count under all loads, especially when there are filters, multiple producers, clustering, or queues in different states. If two departments both need to see every event, use MULTICAST with two appropriate queues.
 
-**Lựa chọn kiến trúc thực dụng:** Để chia tải một loại công việc cho nhiều instance, **một queue + nhiều consumer** thường dễ giám sát và kiểm soát hơn việc tự tạo nhiều anycast queue.
+**Pragmatic architectural choice:** To share the load of one job type across multiple instances, **one queue + multiple consumers** is usually easier to monitor and control than creating multiple anycast queues yourself.
 
-### 3.3. ANYCAST không bảo đảm exactly-once nghiệp vụ
+### 3.3. ANYCAST does not guarantee business-level exactly-once
 
-Một message thường chỉ được giao cho một consumer **trong một lượt**, nhưng nếu consumer xử lý xong mà ACK/commit bị mất, broker có thể giao lại. Handler cần idempotency theo `eventId` hoặc business key. Routing type không thay thế acknowledgment/transaction.
+A message is usually delivered to one consumer **in a single attempt**, but if a consumer finishes processing and the ACK/commit is lost, the broker may redeliver it. Handlers need idempotency by `eventId` or business key. Routing type does not replace acknowledgment/transactions.
 
-## 4. MULTICAST: mỗi queue phù hợp nhận một bản sao logic
+## 4. MULTICAST: each matching queue receives one logical copy
 
-Giả sử billing và analytics đều cần cùng một sự kiện:
+Suppose billing and analytics both need the same event:
 
 ```xml
 <address name="orders.events">
@@ -179,28 +179,28 @@ Giả sử billing và analytics đều cần cùng một sự kiện:
 </address>
 ```
 
-Khi một message `E42` được gửi tới address này với MULTICAST:
+When a message `E42` is sent to this address with MULTICAST:
 
-| Đích | Kết quả |
+| Destination | Result |
 |---|---|
-| Queue `billing.events` | Có một reference/bản sao logic của `E42` |
-| Queue `analytics.events` | Có một reference/bản sao logic của `E42` |
-| Consumer billing ACK | `E42` được xác nhận **trên billing.events** |
-| Consumer analytics chưa chạy | `E42` vẫn có thể đang chờ **trên analytics.events** |
+| Queue `billing.events` | Has one logical reference/copy of `E42` |
+| Queue `analytics.events` | Has one logical reference/copy of `E42` |
+| Billing consumer ACKs | `E42` is acknowledged **on billing.events** |
+| Analytics consumer not running yet | `E42` can still wait **on analytics.events** |
 
-MULTICAST là cơ chế fan-out **theo queue binding**, không mặc định theo số process đang kết nối. Nếu `analytics.events` có năm consumer cùng đọc queue đó, năm consumer không đương nhiên nhận năm bản sao. Chúng chia tải trên **một bản sao của queue**.
+MULTICAST is a fan-out mechanism **by queue binding**, not by default by the number of connected processes. If `analytics.events` has five consumers reading from that queue, the five consumers do not automatically receive five copies. They share load on **the queue's single copy**.
 
-### 4.1. Khi queue không có consumer
+### 4.1. When a queue has no consumer
 
-Nếu `analytics.events` đã tồn tại, được bind với routing type MULTICAST và message không bị filter/expiry/policy loại bỏ, broker vẫn có thể giữ sự kiện chờ Analytics. Consumer offline **không phải điều kiện khiến route bị bỏ qua**.
+If `analytics.events` already exists, is bound with routing type MULTICAST, and the message is not filtered out or dropped by expiry/policy, the broker can still hold the event waiting for Analytics. An offline consumer **is not a condition that causes routing to be skipped**.
 
-Ngược lại, nếu **không có queue multicast nào** được bind tại lúc publish, broker không có queue đích để duy trì backlog của event đó theo định tuyến thông thường. Việc tạo subscription mới **sau khi publish** không tự khôi phục event quá khứ.
+Conversely, if **no multicast queue** is bound at publish time, the broker has no destination queue to retain a backlog of that event under normal routing. Creating a new subscription **after publishing** does not automatically recover past events.
 
-Đây là một lý do durable topic subscription phải được tạo **trước** khi cần bảo đảm lưu message trong thời gian consumer offline.
+This is one reason durable topic subscriptions must be created **before** you need to guarantee message retention while consumers are offline.
 
-### 4.2. Filter ở queue binding làm fan-out có điều kiện
+### 4.2. Queue-binding filters enable conditional fan-out
 
-Giả sử Analytics chỉ nhận event của tenant A:
+Suppose Analytics only receives events for tenant A:
 
 ```xml
 <address name="orders.events">
@@ -213,20 +213,20 @@ Giả sử Analytics chỉ nhận event của tenant A:
 </address>
 ```
 
-Với hai event:
+With two events:
 
-| Event | Thuộc tính | `billing.events` | `analytics.events` |
+| Event | Property | `billing.events` | `analytics.events` |
 |---|---|---|---|
-| `E1` | `tenant = 'A'` | Nhận | Nhận |
-| `E2` | `tenant = 'B'` | Nhận | Không nhận |
+| `E1` | `tenant = 'A'` | Receives | Receives |
+| `E2` | `tenant = 'B'` | Receives | Does not receive |
 
-Bộ lọc áp dụng tại queue giúp ngăn message không phù hợp được đưa vào queue đó. Cần phân biệt với **JMS consumer selector**, vốn là bộ lọc áp vào consumer/subscription theo quy tắc provider; trong các ứng dụng dùng shared queue và selector, vị trí filter ảnh hưởng backlog và việc phân phối. Không giả định filter trên queue và selector của từng consumer luôn cho cùng kết quả vận hành.
+A filter applied at the queue prevents non-matching messages from being placed into that queue. Distinguish this from a **JMS consumer selector**, which is a filter applied to a consumer/subscription per provider rules; in applications using shared queues and selectors, filter placement affects backlog and distribution. Do not assume queue filters and per-consumer selectors always produce the same operational result.
 
-**Quy ước thuộc tính:** `tenant` trong ví dụ là một JMS message property; nó **không** phải chuỗi được broker tự đọc từ body `TextMessage`.
+**Property convention:** `tenant` in the example is a JMS message property; it is **not** a string automatically parsed by the broker from a `TextMessage` body.
 
-## 5. Mô hình hỗn hợp: address có cả ANYCAST lẫn MULTICAST
+## 5. Mixed model: an address with both ANYCAST and MULTICAST
 
-Artemis cho phép cấu hình hai routing type dưới cùng một address:
+Artemis allows configuring both routing types under the same address:
 
 ```xml
 <address name="orders.bus">
@@ -240,109 +240,109 @@ Artemis cho phép cấu hình hai routing type dưới cùng một address:
 </address>
 ```
 
-Điểm quan trọng: **kết quả phụ thuộc routing type của message khi gửi và quy tắc ánh xạ của protocol**.
+Key point: **the outcome depends on the message's routing type when sent and the protocol's mapping rules**.
 
-| Message gửi với | Nhóm queue có thể được route | Ý nghĩa |
+| Message sent with | Queue group eligible for routing | Meaning |
 |---|---|---|
-| `ANYCAST` | Một queue anycast phù hợp, ví dụ `orders.work` | Gửi một lệnh cần xử lý một lần ở mức routing |
-| `MULTICAST` | Các queue multicast phù hợp: `orders.audit` và `orders.metrics` | Phát tán một sự kiện tới nhiều nhóm |
-| Không chỉ rõ type | Phụ thuộc cơ chế mặc định/protocol và cấu hình broker; cần xác minh thực tế | Không được mặc định coi như ANYCAST hoặc MULTICAST |
+| `ANYCAST` | One matching anycast queue, e.g. `orders.work` | Send a command that needs one-time processing at the routing level |
+| `MULTICAST` | Matching multicast queues: `orders.audit` and `orders.metrics` | Broadcast an event to multiple groups |
+| Type not specified | Depends on default/protocol mechanism and broker config; must be verified in practice | Never assume it behaves as ANYCAST or MULTICAST by default |
 
-Với **JMS trên Artemis**, đối tượng destination `Queue` thông thường được ánh xạ theo semantics **anycast**, còn `Topic` được ánh xạ theo **multicast**. Tuy vậy, với OpenWire, AMQP, Core hoặc tên destination đặc biệt, hãy kiểm tra cách protocol manager gán routing type và quy tắc tự tạo tài nguyên của phiên bản broker đang chạy.
+With **JMS on Artemis**, a `Queue` destination object is typically mapped to **anycast** semantics, while a `Topic` is mapped to **multicast**. However, with OpenWire, AMQP, Core, or special destination names, check how the protocol manager assigns routing types and the resource auto-creation rules of the running broker version.
 
-**Khuyến nghị:** Trong hệ thống có hai nhóm semantics, đặt address riêng `orders.commands` và `orders.events` thường giúp tránh việc gửi sai type. Nếu cố ý dùng chung address mixed-routing, luôn kiểm thử type thực tế tại điểm vào của từng protocol.
+**Recommendation:** In systems with both semantics, using separate addresses `orders.commands` and `orders.events` usually helps avoid sending with the wrong type. If you intentionally share a mixed-routing address, always test the actual routing type at the entry point of each protocol.
 
-## 6. Quá trình định tuyến diễn ra theo thứ tự nào?
+## 6. In what order does routing occur?
 
-Một mô hình xử lý hữu ích:
+A useful processing model:
 
 ```mermaid
 flowchart TD
-    S["Producer SEND"] --> A{"Address tồn tại?"}
-    A -->|"Có"| RT["Xác định routing type của message"]
-    A -->|"Không"| AC{"Cho phép auto-create address?"}
-    AC -->|"Không"| NR["Không có route; xử lý theo protocol/policy"]
-    AC -->|"Có"| CR["Tạo address theo policy"]
+    S["Producer SEND"] --> A{"Address exists?"}
+    A -->|"Yes"| RT["Determine message routing type"]
+    A -->|"No"| AC{"Auto-create address allowed?"}
+    AC -->|"No"| NR["No route; handle per protocol/policy"]
+    AC -->|"Yes"| CR["Create address per policy"]
     CR --> RT
-    RT --> B["Tìm queue bindings phù hợp<br/>type + filter"]
-    B --> Q{"Có queue đích?"}
-    Q -->|"Không"| NR2["Không có queue nhận:<br/>xem auto-create / no-route policy"]
-    Q -->|"Có"| R{"Routing type"}
-    R -->|"ANYCAST"| ONE["Chọn một queue phù hợp"]
-    R -->|"MULTICAST"| ALL["Chọn tất cả queue phù hợp"]
-    ONE --> ENQ["Enqueue / ghi queue reference"]
+    RT --> B["Find matching queue bindings<br/>type + filter"]
+    B --> Q{"Any destination queue?"}
+    Q -->|"No"| NR2["No receiving queue:<br/>check auto-create / no-route policy"]
+    Q -->|"Yes"| R{"Routing type"}
+    R -->|"ANYCAST"| ONE["Select one matching queue"]
+    R -->|"MULTICAST"| ALL["Select all matching queues"]
+    ONE --> ENQ["Enqueue / write queue reference"]
     ALL --> ENQ
-    ENQ --> C["Consumer nhận, xử lý, ACK/commit"]
+    ENQ --> C["Consumer receives, processes, ACKs/commits"]
 ```
 
-Đây là sơ đồ khái niệm. Artemis còn có **đường xử lý đặc thù** như diverts, cluster routing, queue filters, expiry, security, paging và transaction; thứ tự chi tiết có thể khác theo protocol và phiên bản. Nhưng ranh giới trách nhiệm rất rõ:
+This is a conceptual diagram. Artemis also has **specialized processing paths** such as diverts, cluster routing, queue filters, expiry, security, paging, and transactions; exact ordering may vary by protocol and version. Still, the responsibility boundaries are clear:
 
-1. **Address** cho broker biết không gian định tuyến.
-2. **Binding + routing type + filter** xác định queue đích.
-3. **Queue** giữ message/reference cho tới khi xử lý/ACK hoặc policy khác có hiệu lực.
-4. **Consumer** nhận từ queue, không trực tiếp quyết định Artemis nhân bản message ra bao nhiêu queue.
+1. **Address** tells the broker the routing namespace.
+2. **Binding + routing type + filter** determine destination queues.
+3. **Queue** holds messages/references until processed/ACKed or another policy takes effect.
+4. **Consumer** pulls from a queue; it does not directly determine how many queues Artemis replicates the message to.
 
-Đừng dùng số consumer để suy ra số bản sao tại bước 2.
+Do not use the number of consumers to infer the number of copies at step 2.
 
-### 6.1. Binding không tồn tại và hành vi tự tạo
+### 6.1. Non-existent bindings and auto-create behavior
 
-Một số môi trường Artemis bật `auto-create-addresses`, `auto-create-queues`: khi client tạo một JMS destination hoặc đăng ký, broker có thể tự tạo tài nguyên. Điều này thuận tiện cho phát triển nhưng dễ che lỗi cấu hình.
+Some Artemis environments enable `auto-create-addresses` and `auto-create-queues`: when a client creates a JMS destination or subscribes, the broker can automatically create the resource. This is convenient for development but easily masks configuration errors.
 
-Ví dụ, producer tưởng gửi tới `orders.events` ở chế độ multicast nhưng một client hoặc bộ mặc định lại tạo queue anycast cùng tên. Broker có thể kết nối thành công mà hành vi không đáp ứng yêu cầu fan-out.
+For example, a producer expects to send to `orders.events` in multicast mode, yet a client or default setting creates an anycast queue with the same name. The broker can connect successfully while behavior fails to meet the fan-out requirement.
 
-Khi cần topology ổn định:
+When a stable topology is needed:
 
-- Khai báo tường minh address và queue quan trọng.
-- Chỉ định routing type đúng ở phía producer và destination.
-- Kiểm tra queue thật sự bind vào address nào, type nào và filter nào.
-- Cân nhắc tắt auto-create ở môi trường production để phát hiện tên destination sai; đồng thời phải cung cấp cơ chế tạo subscription queues hợp lệ.
-- Gán quyền `createAddress`/`createDurableQueue`/`createNonDurableQueue` có kiểm soát thay vì cho phép tất cả ứng dụng tạo tuỳ ý.
+- Explicitly declare important addresses and queues.
+- Specify the correct routing type on the producer and destination side.
+- Verify which address a queue is actually bound to, with which type and filter.
+- Consider disabling auto-create in production to catch wrong destination names; at the same time, provide a mechanism to create valid subscription queues.
+- Grant `createAddress`/`createDurableQueue`/`createNonDurableQueue` permissions in a controlled way rather than allowing all applications to create resources arbitrarily.
 
-### 6.2. Gửi thành công không đồng nghĩa có queue nhận
+### 6.2. Successful send does not guarantee a receiving queue exists
 
-Một producer có thể nhận được xác nhận gửi thành công ở tầng protocol/transaction dù thiết kế routing chưa tạo ra backlog như kỳ vọng, tùy cấu hình không có route và chính sách broker. Khi đánh giá đúng đắn nghiệp vụ, kiểm tra **message count / messages added** ở **queue đích**, không chỉ log “send successful” phía producer.
+A producer can receive a send success acknowledgment at the protocol/transaction layer even when the routing design did not create the expected backlog, depending on no-route configuration and broker policies. When verifying business correctness, check **message count / messages added** on the **destination queue**, not just "send successful" logs on the producer side.
 
-## 7. FQQN: chỉ đích queue cụ thể trong một address
+## 7. FQQN: targeting a specific queue within an address
 
-Artemis hỗ trợ cú pháp **Fully Qualified Queue Name**:
+Artemis supports the **Fully Qualified Queue Name** syntax:
 
 ```text
 address::queue
 ```
 
-Ví dụ:
+Example:
 
 ```text
 orders.events::billing.events
 orders.events::analytics.events
 ```
 
-Ở đây:
+Here:
 
-- `orders.events` là **address** có routing type MULTICAST.
-- `billing.events` và `analytics.events` là **hai queue bound vào address đó**.
-- FQQN cho client xác định **queue cụ thể** để consume hoặc thao tác quản trị phù hợp với protocol.
+- `orders.events` is the **address** with routing type MULTICAST.
+- `billing.events` and `analytics.events` are **two queues bound to that address**.
+- FQQN lets a client specify a **specific queue** for consumption or management operations supported by the protocol.
 
 ```mermaid
 flowchart LR
     A["Address: orders.events"]
     A --> B["Queue billing.events"]
     A --> C["Queue analytics.events"]
-    X["Consumer đích<br/>orders.events::analytics.events"] --> C
+    X["Targeted consumer<br/>orders.events::analytics.events"] --> C
 ```
 
-**FQQN không tạo ra một bản sao mới** và không tự biến queue multicast thành một queue anycast khác. Nó là cách viết tham chiếu tới queue đã có (hoặc queue được quản lý theo quy tắc client/broker). Khi gửi vào address, vẫn phải xác định **routing type**; khi tiêu thụ bằng FQQN, client chỉ rõ queue nhận.
+**FQQN does not create a new copy** and does not automatically turn a multicast queue into a different anycast queue. It is a notation referencing an existing queue (or a queue managed according to client/broker rules). When sending to an address, **routing type** must still be determined; when consuming via FQQN, the client explicitly identifies the receiving queue.
 
-Đừng nhầm `orders.events::analytics.events` là **tên một topic mới**, cũng đừng kỳ vọng rằng chỉ cần dùng FQQN là broker sẽ tự dựng mọi queue theo ý muốn.
+Do not mistake `orders.events::analytics.events` for **the name of a new topic**, and do not expect that merely using FQQN will cause the broker to automatically build whatever queues you want.
 
-## 8. Cấu hình ví dụ hoàn chỉnh trong `broker.xml`
+## 8. Complete configuration example in `broker.xml`
 
-Thiết kế sau phục vụ hai loại giao tiếp:
+The following design serves two communication patterns:
 
-- `orders.commands`: command queue anycast, nhiều worker cùng đọc.
-- `orders.events`: sự kiện multicast, hai queue subscription cố định; analytics chỉ nhận tenant A.
+- `orders.commands`: anycast command queue, read by multiple workers.
+- `orders.events`: multicast events, two fixed subscription queues; analytics only receives tenant A.
 
-Đặt phần sau trong **phần tử `<addresses>` hiện có** của `etc/broker.xml`; không tạo một `<addresses>` thứ hai nếu file cấu hình đã có:
+Place the following inside the **existing `<addresses>` element** of `etc/broker.xml`; do not create a second `<addresses>` element if the configuration file already has one:
 
 ```xml
 <addresses>
@@ -363,19 +363,19 @@ Thiết kế sau phục vụ hai loại giao tiếp:
 </addresses>
 ```
 
-### 8.1. Phân tích chính xác từng binding
+### 8.1. Exact breakdown of each binding
 
-| Address | Queue binding | Routing type | Filter | Tác dụng |
+| Address | Queue binding | Routing type | Filter | Effect |
 |---|---|---|---|---|
-| `orders.commands` | `orders.commands` | `ANYCAST` | Không | Mỗi command vào queue công việc |
-| `orders.events` | `billing.events` | `MULTICAST` | Không | Nhận mọi event phù hợp với address |
-| `orders.events` | `analytics.events` | `MULTICAST` | `tenant='A'` | Chỉ nhận event tenant A |
+| `orders.commands` | `orders.commands` | `ANYCAST` | None | Each command enters the work queue |
+| `orders.events` | `billing.events` | `MULTICAST` | None | Receives all events matching the address |
+| `orders.events` | `analytics.events` | `MULTICAST` | `tenant='A'` | Receives only tenant A events |
 
-Đặt tên queue khác tên address ở multicast cho thấy mô hình Artemis **không ép** quan hệ 1 address = 1 queue. Mỗi queue có backlog, consumer và ACK riêng.
+Giving queues names different from the address under multicast shows that the Artemis model **does not enforce** a 1-address = 1-queue relationship. Each queue has its own backlog, consumers, and ACKs.
 
-### 8.2. Phiên bản thử nghiệm dùng Core/JMS protocol
+### 8.2. Test configuration using Core/JMS protocol
 
-Đối với Artemis Core, broker cần acceptor có hỗ trợ `CORE`. Ví dụ trong phần `<acceptors>` của `broker.xml`:
+For Artemis Core, the broker needs an acceptor supporting `CORE`. Example inside the `<acceptors>` section of `broker.xml`:
 
 ```xml
 <acceptors>
@@ -385,24 +385,24 @@ Thiết kế sau phục vụ hai loại giao tiếp:
 </acceptors>
 ```
 
-Đây là cấu hình minh họa. **Không khai báo thêm một listener trùng cổng** nếu Artemis đã có acceptor `61616`. Khi broker đang phục vụ nhiều protocol, có thể sử dụng acceptor hiện có được cấu hình phù hợp. Trong production cần kiểm tra TLS, tài khoản, role và network binding; không xem ví dụ thử nghiệm như cấu hình bảo mật mặc định.
+This is an illustrative configuration. **Do not declare another listener on the same port** if Artemis already has acceptor `61616`. When the broker serves multiple protocols, an existing properly configured acceptor can be used. In production, verify TLS, accounts, roles, and network binding; do not treat the test snippet as a default security configuration.
 
-### 8.3. Auto-create và routing defaults
+### 8.3. Auto-create and routing defaults
 
-Artemis có các thiết lập trong `address-settings` để điều chỉnh `auto-create-addresses`, `auto-create-queues`, `default-address-routing-type` và `default-queue-routing-type`. Giá trị mặc định có thể ảnh hưởng tài nguyên được tạo **khi chưa được khai báo tường minh**; nó không thay thế việc kiểm tra queue routing type thực tế.
+Artemis provides settings in `address-settings` to control `auto-create-addresses`, `auto-create-queues`, `default-address-routing-type`, and `default-queue-routing-type`. Default values can affect resources created **when not explicitly declared**; they do not replace checking the actual queue routing type.
 
-Ví dụ một môi trường muốn chỉ cho phép sử dụng các tài nguyên `orders.commands` đã chuẩn bị trước có thể đặt policy tương ứng cho address pattern, nhưng phải tránh vô tình chặn tạo durable subscription cần thiết trên `orders.events`. Vì vậy, bài thực hành bên dưới dựa vào **queue đã khai báo tường minh**, không phụ thuộc auto-create.
+For example, an environment wanting to allow only pre-prepared `orders.commands` resources can set corresponding policies for that address pattern, while avoiding accidentally blocking creation of required durable subscriptions on `orders.events`. Therefore, the hands-on exercise below relies on **explicitly declared queues**, without depending on auto-create.
 
-## 9. Thực hành Java JMS: chứng minh ANYCAST và MULTICAST
+## 9. Java JMS hands-on: proving ANYCAST and MULTICAST
 
-Dùng **Artemis JMS client** với `javax.jms` để gửi command vào JMS Queue, publish event vào JMS Topic và nhận trực tiếp từ hai queue multicast thông qua FQQN.
+Use the **Artemis JMS client** with `javax.jms` to send a command to a JMS Queue, publish an event to a JMS Topic, and receive directly from two multicast queues via FQQN.
 
-Mục tiêu quan sát:
+Observable goals:
 
-1. Message `C1` vào `orders.commands` và được một consumer của queue xử lý.
-2. Event `E1` có `tenant='A'` xuất hiện **trên cả** `billing.events` và `analytics.events`.
-3. Consumer billing commit không làm mất event đang chờ tại analytics.
-4. Nếu đổi `tenant` thành `B`, filter sẽ khiến analytics không nhận event đó.
+1. Message `C1` enters `orders.commands` and is processed by one consumer of the queue.
+2. Event `E1` with `tenant='A'` appears **on both** `billing.events` and `analytics.events`.
+3. Billing consumer commit does not remove the pending event in analytics.
+4. Changing `tenant` to `B` causes the filter to prevent analytics from receiving that event.
 
 ### 9.1. Maven
 
@@ -414,11 +414,11 @@ Mục tiêu quan sát:
 </dependency>
 ```
 
-Phiên bản ở đây là **ví dụ cố định** thuộc nhánh client hỗ trợ `javax.jms`. Khi triển khai thực, chọn phiên bản tương thích với Java, JMS API và broker đang chạy. Artemis cũng có client cho `jakarta.jms`; hai namespace API không thể thay thế nhau bằng cách chỉ đổi imports.
+The version here is a **fixed example** from the client branch supporting `javax.jms`. In real deployments, choose a version compatible with your Java, JMS API, and running broker. Artemis also provides a client for `jakarta.jms`; the two API namespaces cannot be swapped merely by changing imports.
 
-### 9.2. Chương trình Java
+### 9.2. Java program
 
-Tạo `ArtemisRoutingDemo.java`:
+Create `ArtemisRoutingDemo.java`:
 
 ```java
 import javax.jms.Connection;
@@ -463,7 +463,7 @@ public final class ArtemisRoutingDemo {
     private static void publish(Connection connection)
             throws JMSException {
 
-        // Một JMS session transacted để commit cả hai lần gửi.
+        // One transacted JMS session to commit both sends.
         Session s = connection.createSession(
                 true, Session.SESSION_TRANSACTED);
         try {
@@ -485,7 +485,7 @@ public final class ArtemisRoutingDemo {
                 events.send(event);
 
                 s.commit();
-                System.out.println("Đã commit command C1 và event E1");
+                System.out.println("Committed command C1 and event E1");
             } catch (JMSException | RuntimeException ex) {
                 s.rollback();
                 throw ex;
@@ -508,11 +508,11 @@ public final class ArtemisRoutingDemo {
                 true, Session.SESSION_TRANSACTED);
 
         try {
-            // Cùng address và queue name cho command ANYCAST.
+            // Same address and queue name for ANYCAST command.
             MessageConsumer commandConsumer =
                     s.createConsumer(s.createQueue("orders.commands"));
 
-            // Hai FQQN chỉ thẳng đến hai queue MULTICAST đã bind.
+            // Two FQQNs pointing directly to the two bound MULTICAST queues.
             MessageConsumer billing =
                     s.createConsumer(
                             s.createQueue("orders.events::billing.events"));
@@ -550,7 +550,7 @@ public final class ArtemisRoutingDemo {
         if (!(received instanceof TextMessage)) {
             s.rollback();
             throw new IllegalStateException(
-                    "Không có TextMessage trên queue: " + label);
+                    "No TextMessage on queue: " + label);
         }
 
         TextMessage text = (TextMessage) received;
@@ -561,94 +561,94 @@ public final class ArtemisRoutingDemo {
                 text.getStringProperty("tenant"),
                 text.getText());
 
-        // Commit nhận trên queue hiện tại. Không ACK hộ queue khác.
+        // Commit receive on the current queue. Does not ACK on behalf of other queues.
         s.commit();
     }
 }
 ```
 
-**Các tiền điều kiện:** Broker Artemis đang chạy, đúng ba queue như cấu hình `broker.xml`, Core acceptor hoạt động, user có quyền send/consume và quyền tương tác cần thiết với destinations. Thực hành nên chạy trên broker riêng không có consumer cạnh tranh hoặc dữ liệu cũ.
+**Prerequisites:** An Artemis broker is running with the exact three queues as configured in `broker.xml`, the Core acceptor is active, and the user has send/consume and required destination interaction permissions. Run the exercise on a dedicated broker without competing consumers or old data.
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
-Đã commit command C1 và event E1
+Committed command C1 and event E1
 commands <- eventId=C1, tenant=null, payload=ProcessOrder: O-100
 billing <- eventId=E1, tenant=A, payload=OrderCreated: O-100
 analytics <- eventId=E1, tenant=A, payload=OrderCreated: O-100
 ```
 
-Kết quả xác nhận rằng **một lần publish E1** đã được route tới **hai queue multicast** và hai consumer có thể commit độc lập. Một consumer khác đọc `orders.commands` có thể cạnh tranh nhận command; để demo ổn định, chỉ chạy một consumer lệnh.
+The output confirms that **one publish of E1** was routed to **two multicast queues** and the two consumers can commit independently. Another consumer reading `orders.commands` could compete for the command; for a stable demo, run only one command consumer.
 
-**Lưu ý quan trọng về session:** Ví dụ tạo ba consumer trong **một transacted session**, nhưng lần lượt nhận và commit nên quan sát rõ ranh giới. Trong ứng dụng đồng thời thật, thường dùng session riêng cho từng luồng xử lý, vì JMS Session thường không được sử dụng đồng thời bởi nhiều thread.
+**Important note on sessions:** The example creates three consumers in **one transacted session**, but receives and commits sequentially so the boundaries are clearly visible. In real concurrent applications, separate sessions are typically used per processing thread, because a JMS Session is generally not used concurrently by multiple threads.
 
-### 9.3. Thử nghiệm thay đổi routing
+### 9.3. Experimenting with routing changes
 
-Sau khi chạy thành công, sửa **giá trị message property** tại producer và quan sát từng queue:
+After a successful run, change the **message property value** at the producer and observe each queue:
 
 ```java
 event.setStringProperty("tenant", "B");
 ```
 
-Dự kiến event vẫn đến `billing.events`; `analytics.events` không có event tenant B vì filter `tenant = 'A'`.
+As expected, the event still reaches `billing.events`; `analytics.events` does not receive the tenant B event because of the filter `tenant = 'A'`.
 
-Nếu muốn thử nhiều message trong cùng một lần chạy, **đừng quên** dữ liệu còn từ lần trước hoặc các consumer khác; hãy dùng queue thử nghiệm sạch và `eventId` mới, đồng thời đo `MessagesAdded` của từng queue. Tên queue có thể trùng nhưng routing/filter không tự đổi theo dữ liệu cũ.
+If you want to test multiple messages in a single run, **do not forget** leftover data from previous runs or other consumers; use clean test queues and new `eventId` values, and measure `MessagesAdded` on each queue. Queue names may stay the same, but routing/filtering does not retroactively change existing data.
 
-## 10. Các lỗi cấu hình thường gặp và cách chẩn đoán
+## 10. Common configuration errors and how to diagnose them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh/sửa |
+| Symptom | Possible cause | How to verify/fix |
 |---|---|---|
-| Producer gửi thành công nhưng consumer không nhận | Address đúng nhưng chưa có queue binding phù hợp | Xem danh sách queue trên address, routing type và policy no-route |
-| Chỉ một trong hai nhóm nhận event | Dùng ANYCAST với hai queue thay vì MULTICAST | Kiểm tra `<anycast>`/`<multicast>` của queue |
-| Queue A nhận message tenant A, queue B không nhận | Filter ở queue B loại message | Kiểm tra `filter string` và JMS properties |
-| Có message ở queue nhưng không consumer nào xử lý | Queue không có consumer hoặc consumer selector/prefetch/permission khác | Kiểm tra consumer count, delivering count, selector và lỗi connect |
-| Client nhận queue name không đúng | Nhầm address với queue; FQQN sai | Xác minh đúng `address::queue`, queue đã tồn tại và binding đúng |
-| Sử dụng JMS Topic nhưng message đi vào queue lệnh | Cấu hình mixed-routing, client/destination chọn sai type hoặc auto-create không đúng | Kiểm tra routing type message, protocol và queue definitions |
-| Event mất khi subscriber tạo mới sau publish | Chưa có subscription queue phù hợp tại thời điểm publish | Tạo durable subscription trước hoặc khai báo queue multicast lâu dài |
-| Thêm worker khiến mỗi event không được nhân cho tất cả worker | Tất cả worker cùng đọc một queue/shared subscription | Nếu cần fan-out, tạo queue/subscription riêng cho từng nhóm |
-| Backlog một nhóm tăng khi nhóm khác xử lý bình thường | Nhiều queue multicast có trạng thái ACK độc lập | Theo dõi `MessageCount`, `DeliveringCount`, ACK và DLQ từng queue |
-| Resource được tạo bất ngờ | `auto-create-addresses/queues` cho phép client tự tạo | Rà soát address settings, quyền tạo resource và tên destination |
+| Producer sends successfully but consumer does not receive | Address is right but no matching queue binding exists | Inspect the queue list on the address, routing type, and no-route policy |
+| Only one of two groups receives the event | Using ANYCAST with two queues instead of MULTICAST | Check `<anycast>`/`<multicast>` on the queues |
+| Queue A receives tenant A message, queue B does not | Filter on queue B excludes the message | Check `filter string` and JMS properties |
+| Messages are in queue but no consumer processes them | Queue has no consumer, or consumer selector/prefetch/permissions differ | Check consumer count, delivering count, selector, and connection errors |
+| Client receives from wrong queue name | Confusing address with queue; wrong FQQN | Verify exact `address::queue`, that queue exists, and binding is correct |
+| Using JMS Topic yet message goes to command queue | Mixed-routing config, client/destination chose wrong type, or wrong auto-create | Check message routing type, protocol, and queue definitions |
+| Events lost when new subscriber is created after publish | No matching subscription queue existed at publish time | Create durable subscription beforehand or declare persistent multicast queue |
+| Adding workers does not replicate events to all workers | All workers read the same queue/shared subscription | If fan-out is needed, create a separate queue/subscription per group |
+| Backlog of one group grows while another processes normally | Multiple multicast queues have independent ACK states | Monitor `MessageCount`, `DeliveringCount`, ACK, and DLQ per queue |
+| Resources created unexpectedly | `auto-create-addresses/queues` allows clients to auto-create | Review address settings, resource creation permissions, and destination names |
 
-### 10.1. Quy trình điều tra một message “đi sai nơi”
+### 10.1. Investigation workflow for a "misrouted" message
 
-Với `eventId=E42` không tới Analytics:
+Given `eventId=E42` did not reach Analytics:
 
-1. Xác minh producer gửi **tới address nào**, qua protocol nào và dùng JMS Queue hay Topic.
-2. Kiểm tra message có **routing type** dự kiến không; ở mixed address càng cần thiết.
-3. Kiểm tra `analytics.events` **thật sự là queue binding** dưới address `orders.events` với MULTICAST.
-4. Kiểm tra queue filter `tenant='A'` và giá trị property trên message; phân biệt chữ hoa/thường và kiểu dữ liệu.
-5. Xem **message count, messages added, delivering, acknowledged** của queue đích, cùng log lỗi và DLQ/expiry.
-6. Kiểm tra consumer thực sự đọc **đúng queue**; với FQQN, tránh nhầm sang queue tự động tạo có tên tương tự.
-7. Cuối cùng mới phân tích listener, transaction, rollback, prefetch hoặc database transaction ở ứng dụng.
+1. Verify **which address** the producer sent to, via which protocol, and whether it used JMS Queue or Topic.
+2. Check whether the message had the expected **routing type**; this is especially critical on mixed addresses.
+3. Verify that `analytics.events` **is actually a queue binding** under address `orders.events` with MULTICAST.
+4. Check queue filter `tenant='A'` and the property value on the message; watch case sensitivity and data type.
+5. Check **message count, messages added, delivering, acknowledged** on the destination queue, along with error logs and DLQ/expiry.
+6. Verify the consumer is actually reading **the right queue**; with FQQN, avoid accidentally reading an auto-created queue with a similar name.
+7. Only last should you inspect listener logic, transactions, rollbacks, prefetch, or database transactions in the application.
 
-Trình tự này giúp xác định lỗi nằm ở **routing tới queue** hay **delivery/ACK từ queue tới consumer**.
+This sequence distinguishes whether the bug is in **routing to the queue** or **delivery/ACK from the queue to the consumer**.
 
-## 11. Bài tập vận dụng
+## 11. Practice exercises
 
-**Bài 1 — Chọn routing type:** Hai dịch vụ `billing` và `reporting` phải cùng nhận mọi sự kiện `PaymentCompleted`. Chọn cấu hình một address và hai queue như thế nào? Hai queue có thể dùng cùng tên không?
+**Exercise 1 — Choosing routing type:** Two services `billing` and `reporting` must both receive every `PaymentCompleted` event. How should you configure one address and two queues? Can the two queues share the same name?
 
-**Bài 2 — Scale worker:** Một queue `image.jobs` có ba worker. Muốn tăng gấp đôi tốc độ xử lý, thêm ba worker cùng subscribe queue hay thêm ba queue anycast? Phân tích ảnh hưởng tới backlog và điều phối.
+**Exercise 2 — Scaling workers:** A queue `image.jobs` has three workers. To double processing throughput, should you add three workers subscribing to the same queue or add three anycast queues? Analyze the impact on backlog and coordination.
 
-**Bài 3 — Filter:** Một address có hai queue multicast; queue A không filter, queue B lọc `region='VN'`. Producer gửi `M1(region='VN')` và `M2(region='SG')`. Hãy tính số message đi vào mỗi queue, rồi thử đổi message property thành giá trị thiếu/null.
+**Exercise 3 — Filters:** An address has two multicast queues; queue A has no filter, queue B filters `region='VN'`. The producer sends `M1(region='VN')` and `M2(region='SG')`. Calculate how many messages enter each queue, then try changing the message property to missing/null.
 
-**Bài 4 — FQQN:** Một multicast address `inventory.events` có queue `stock.audit`. Viết tên FQQN để consumer đọc đúng queue. Giải thích vì sao FQQN không làm phát sinh thêm bản sao.
+**Exercise 4 — FQQN:** A multicast address `inventory.events` has queue `stock.audit`. Write the FQQN name so a consumer reads the right queue. Explain why FQQN does not create an extra copy.
 
-**Bài 5 — Mixed routing:** Address `business.bus` có một queue anycast và hai queue multicast. Hai producer dùng các protocol khác nhau nhưng cùng gửi vào address này. Nêu tối thiểu bốn kiểm thử để xác minh chúng không gửi sai routing type.
+**Exercise 5 — Mixed routing:** Address `business.bus` has one anycast queue and two multicast queues. Two producers use different protocols yet send to this same address. List at least four tests to verify they are not sending with the wrong routing type.
 
-### Gợi ý đáp án ngắn
+### Brief answer hints
 
-1. Một multicast address, hai queue với **hai tên khác nhau**, mỗi queue bind MULTICAST.
-2. Với mô hình competing consumers thông thường, thêm worker cùng queue; sau đó đo throughput, lock contention và downstream capacity.
-3. Queue A nhận 2, queue B nhận 1 với hai message trên; property thiếu hoặc null thường không thỏa điều kiện so sánh bằng một chuỗi cụ thể.
-4. `inventory.events::stock.audit`; đây là định danh queue đã tồn tại dưới address.
-5. So sánh queue đích thực tế, message count từng queue, behavior khi không nêu type, auto-create và selector/filter theo từng protocol.
+1. One multicast address, two queues with **two different names**, each bound as MULTICAST.
+2. For standard competing consumers, add workers to the same queue; then measure throughput, lock contention, and downstream capacity.
+3. Queue A receives 2, queue B receives 1 for those two messages; a missing or null property usually does not satisfy an equality check against a specific string.
+4. `inventory.events::stock.audit`; this is the identifier of an existing queue under the address.
+5. Compare actual destination queues, message count per queue, behavior when routing type is omitted, auto-create behavior, and selectors/filters per protocol.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): khái niệm address, queue, routing type, anycast, multicast và FQQN.
-- [Apache ActiveMQ Artemis — Configuring Routing](https://artemis.apache.org/components/artemis/documentation/latest/using-core.html): Core client và routing bằng API Artemis.
-- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): auto-create, default routing type, policy và quản trị address.
-- [Apache ActiveMQ Artemis — Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): Queue/Topic và connection factory ở phía Java.
-- [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): quan sát queue, address, binding và các metric.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, queue, routing type, anycast, multicast, and FQQN concepts.
+- [Apache ActiveMQ Artemis — Configuring Routing](https://artemis.apache.org/components/artemis/documentation/latest/using-core.html): Core client and routing via the Artemis API.
+- [Apache ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): auto-create, default routing type, policies, and address management.
+- [Apache ActiveMQ Artemis — Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): Queue/Topic and connection factory on the Java side.
+- [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): observing queues, addresses, bindings, and metrics.
 
-**Ghi nhớ:** Trong Artemis, **producer gửi tới address**, **binding nối address với queue**, **routing type quyết định gửi vào một queue (ANYCAST) hay tất cả queue phù hợp (MULTICAST)**, và **consumer nhận từ queue rồi ACK**. Hiểu đúng các ranh giới này là nền tảng để tránh mất fan-out, tạo backlog sai chỗ và chẩn đoán hành vi JMS chính xác.
+**Key takeaway:** In Artemis, **producers send to an address**, **bindings connect addresses to queues**, **routing type decides whether to send to one queue (ANYCAST) or all matching queues (MULTICAST)**, and **consumers receive from a queue and then ACK**. Understanding these boundaries correctly is the foundation for avoiding lost fan-out, misplaced backlogs, and accurately diagnosing JMS behavior.

@@ -1,32 +1,32 @@
-# `@Embeddable` và `@Embedded` cho đối tượng giá trị trong Hibernate
+# `@Embeddable` and `@Embedded` for Value Objects in Hibernate
 
-Trong thiết kế hướng đối tượng, nhiều khái niệm của nghiệp vụ có **giá trị riêng** nhưng không cần một định danh hay vòng đời độc lập. Một địa chỉ giao hàng gồm số nhà, đường và thành phố; một khoảng tiền gồm số tiền và đơn vị tiền tệ; một khoảng thời gian gồm thời điểm bắt đầu và kết thúc. Chúng thường được mô hình hóa thành **value object**: phần dữ liệu được nhận diện bằng nội dung và thuộc về một đối tượng khác.
+In object-oriented design, many domain concepts have **their own value** without needing an independent identifier or lifecycle. A shipping address consists of a street, city, and postal code; a monetary amount consists of an amount and a currency; a date range consists of a start time and an end time. These are commonly modeled as **value objects**: pieces of data identified by their content and owned by another object.
 
-Hibernate và Jakarta Persistence cung cấp `@Embeddable` và `@Embedded` để đưa các value object như vậy vào mô hình ORM mà không bắt buộc tạo bảng hay entity riêng cho chúng. Bài này giải thích cách khai báo, bố trí cột, dùng lại một kiểu nhúng nhiều lần, ánh xạ đối tượng lồng nhau và tập hợp, cũng như những giới hạn quan trọng về danh tính, null, dirty checking và thiết kế schema.
+Hibernate and Jakarta Persistence provide `@Embeddable` and `@Embedded` to bring such value objects into the ORM model without requiring a separate table or entity for them. This lesson explains how to declare them, lay out columns, reuse an embedded type multiple times, map nested objects and collections, as well as important limitations around identity, null, dirty checking, and schema design.
 
-Các ví dụ sử dụng `jakarta.persistence.*` và cách ánh xạ Hibernate ORM 6.x. Những API đặc thù như JSON aggregate hoặc khả năng dùng Java `record` làm embeddable phụ thuộc phiên bản Hibernate và provider; **mapping tiêu chuẩn** được trình bày trước để có thể áp dụng rộng rãi.
+The examples use `jakarta.persistence.*` and Hibernate ORM 6.x mapping style. Specific APIs such as JSON aggregates or the ability to use a Java `record` as an embeddable depend on the Hibernate version and provider; **standard mapping** is presented first so it can be applied broadly.
 
-## 1. Entity và value object giải quyết hai bài toán khác nhau
+## 1. Entities and value objects solve two different problems
 
-Xét một đơn hàng có địa chỉ giao hàng. Hai đơn hàng có thể cùng lưu địa chỉ "12 Lê Lợi, Quận 1", nhưng điều đó không có nghĩa chúng đang tham chiếu tới **cùng một bản ghi địa chỉ có danh tính riêng**.
+Consider an order that has a shipping address. Two orders may both store the address "12 Lê Lợi, Quận 1", but that does not mean they are referencing **the same address record with its own identity**.
 
-| Đặc điểm | Entity (`@Entity`) | Value object nhúng (`@Embeddable`) |
+| Characteristic | Entity (`@Entity`) | Embedded value object (`@Embeddable`) |
 | --- | --- | --- |
-| Danh tính | Có định danh để phân biệt các instance nghiệp vụ, thường qua `@Id` | Không có định danh entity riêng theo mô hình embedded |
-| Vòng đời | Có thể tồn tại và được truy cập độc lập theo thiết kế | Thường tồn tại như một phần của entity sở hữu |
-| Ví dụ | `Customer`, `PurchaseOrder`, `Product` | `Address`, `Money`, `Dimensions` |
-| Cách ánh xạ thông thường | Entity mapping, bảng/các bảng tùy inheritance và cấu hình | Các thuộc tính được trải vào các cột của bảng entity chứa nó |
-| Quan hệ giữa hai đối tượng | Có thể tham chiếu bằng foreign key | Không cần foreign key cho chính giá trị nhúng |
-| Tái sử dụng một instance | Có thể có nhiều quan hệ tham chiếu cùng entity | Nên xem các lần sử dụng là các giá trị độc lập |
-| Truy vấn | Truy vấn entity theo định danh, quan hệ và thuộc tính | Truy vấn qua đường dẫn thuộc tính của entity sở hữu |
+| Identity | Has an identifier to distinguish business instances, usually via `@Id` | Has no separate entity identifier in the embedded model |
+| Lifecycle | Can exist and be accessed independently by design | Usually exists as part of the owning entity |
+| Examples | `Customer`, `PurchaseOrder`, `Product` | `Address`, `Money`, `Dimensions` |
+| Typical mapping | Entity mapping, table/tables depending on inheritance and configuration | Attributes are flattened into columns of the containing entity's table |
+| Relationship between two objects | Can be referenced via a foreign key | Does not need a foreign key for the embedded value itself |
+| Reusing an instance | Multiple relationships can reference the same entity | Each usage should be treated as an independent value |
+| Querying | Query entity by identifier, relationships, and attributes | Query through the property path of the owning entity |
 
-**Điểm cốt lõi:** `@Embeddable` là một **loại mapping**, không phải quy tắc ngôn ngữ Java bắt buộc một lớp phải immutable. Tuy nhiên, nếu mô hình hóa đúng tinh thần value object, bất biến hoặc hạn chế thay đổi và so sánh theo giá trị thường là lựa chọn tốt.
+**Core point:** `@Embeddable` is a **mapping type**, not a Java language rule that forces a class to be immutable. However, if modeled in the true spirit of a value object, immutability or restricting mutation and comparing by value are usually good choices.
 
-Một lớp được đánh dấu `@Embeddable` không trở thành một entity được quản lý độc lập. Không thể dùng `entityManager.find(Address.class, id)` để tải một địa chỉ nhúng như entity riêng. Muốn một địa chỉ có vòng đời, danh tính, quyền sở hữu và chia sẻ độc lập (ví dụ sổ địa chỉ của khách hàng), hãy cân nhắc `@Entity`.
+A class annotated with `@Embeddable` does not become an independently managed entity. You cannot call `entityManager.find(Address.class, id)` to load an embedded address as a standalone entity. If you want an address with an independent lifecycle, identity, ownership, and sharing (such as a customer address book), consider `@Entity`.
 
-## 2. Ví dụ tối thiểu: nhúng `Address` vào `Customer`
+## 2. Minimal example: embedding `Address` into `Customer`
 
-### 2.1. Khai báo lớp giá trị
+### 2.1. Declaring the value class
 
 ```java
 import jakarta.persistence.Column;
@@ -45,7 +45,7 @@ public class Address {
     private String postalCode;
 
     protected Address() {
-        // JPA/Hibernate có thể cần constructor không tham số.
+        // JPA/Hibernate may require a no-arg constructor.
     }
 
     public Address(String street, String city, String postalCode) {
@@ -60,9 +60,9 @@ public class Address {
 }
 ```
 
-Annotation `@Embeddable` cho biết Hibernate có thể xem các thuộc tính persistent của `Address` như **các thành phần của một giá trị nhúng**. Bản thân lớp này không khai báo `@Id`. Constructor không tham số được giữ để tương thích với mô hình JPA phổ biến; ví dụ dùng field access, Hibernate đọc/ghi các field persistent.
+The `@Embeddable` annotation tells Hibernate that the persistent attributes of `Address` can be treated as **components of an embedded value**. The class itself does not declare `@Id`. The no-arg constructor is kept for compatibility with the common JPA model; since the example uses field access, Hibernate reads and writes the persistent fields.
 
-### 2.2. Đưa giá trị vào entity
+### 2.2. Adding the value to an entity
 
 ```java
 import jakarta.persistence.Embedded;
@@ -100,7 +100,7 @@ public class Customer {
 }
 ```
 
-Khi cấu hình naming như trong ví dụ và tạo schema tương ứng, bảng có thể có các cột:
+When configured with naming as in the example and generating the corresponding schema, the table can have the columns:
 
 ```sql
 create table customers (
@@ -112,7 +112,7 @@ create table customers (
 );
 ```
 
-Đây là **DDL minh họa**, cú pháp identity, tên kiểu SQL và độ dài mặc định tùy `Dialect`/DBMS. Quan trọng hơn là ba field của `Address` được trải vào **cùng bảng** `customers`, không tự phát sinh bảng `addresses` chỉ vì có `@Embeddable`.
+This is an **illustrative DDL**; the identity syntax, SQL type names, and default lengths depend on the `Dialect`/DBMS. More importantly, the three fields of `Address` are flattened into the **same table** `customers`, without automatically generating an `addresses` table just because `@Embeddable` is present.
 
 ```text
 Customer (entity)
@@ -124,7 +124,7 @@ Customer (entity)
     └── postalCode: String    -> customers.postal_code
 ```
 
-Một thao tác lưu có thể viết:
+A save operation can be written as:
 
 ```java
 Customer customer = new Customer(
@@ -137,40 +137,40 @@ entityManager.persist(customer);
 entityManager.getTransaction().commit();
 ```
 
-Ví dụ giả sử ứng dụng đang dùng `EntityManager` kiểu resource-local có transaction được quản lý trực tiếp; trong Spring/JTA, transaction thường do framework kiểm soát. Hibernate xử lý insert/update cho entity `Customer`; nó không phát một insert độc lập cho `Address`.
+The example assumes the application uses a resource-local `EntityManager` with directly managed transactions; in Spring/JTA, transactions are typically controlled by the framework. Hibernate handles inserts/updates for the `Customer` entity; it does not issue a separate insert for `Address`.
 
-### 2.3. Có phải lúc nào cũng cần `@Embedded`?
+### 2.3. Is `@Embedded` always required?
 
-Với thuộc tính có kiểu đã được nhận diện là embeddable, JPA/Hibernate có thể suy ra kiểu ánh xạ embedded ngay cả khi không ghi `@Embedded` trong một số ngữ cảnh. Tuy nhiên, khai báo tường minh thường làm mô hình dễ đọc, đặc biệt khi thêm `@AttributeOverride` hoặc phân biệt với converter/basic mapping đặc thù.
+For an attribute whose type is already recognized as embeddable, JPA/Hibernate can infer embedded mapping even without writing `@Embedded` in some contexts. However, declaring it explicitly usually makes the model easier to read, especially when adding `@AttributeOverride` or distinguishing it from a converter or specialized basic mapping.
 
-Hai annotation có vai trò khác nhau:
+The two annotations have different roles:
 
-- `@Embeddable` đặt trên **lớp định nghĩa value type**.
-- `@Embedded` đặt tại **vị trí sử dụng** value type trong entity hoặc embeddable khác.
+- `@Embeddable` is placed on the **class defining the value type**.
+- `@Embedded` is placed at the **usage site** of the value type inside an entity or another embeddable.
 
-Một lớp `Address` có thể tái sử dụng ở nhiều owner mà không phải sao chép định nghĩa các thành phần của địa chỉ.
+A single `Address` class can be reused across multiple owners without duplicating the definitions of the address components.
 
-## 3. Vòng đời: embedded value thuộc về owner
+## 3. Lifecycle: the embedded value belongs to its owner
 
-Khi `Customer` được đưa vào persistence context, Hibernate theo dõi trạng thái các trường persistent bên trong `Address` như **một phần của trạng thái Customer**. Embedded object không có persistence context entry với entity ID riêng.
+When `Customer` is placed into the persistence context, Hibernate tracks the state of the persistent fields inside `Address` as **part of the Customer's state**. An embedded object does not have a persistence context entry with its own entity ID.
 
 ```mermaid
 flowchart LR
     A[Customer entity managed] --> B[Embedded Address]
     A --> C[(customers)]
-    B -. các field thành cột .-> C
+    B -. fields become columns .-> C
     D[Transaction commit / flush] --> A
 ```
 
-Điều này dẫn tới các quy tắc thực hành:
+This leads to practical rules:
 
-1. **Persist owner:** lưu entity chứa giá trị; không gọi `persist(address)` riêng.
-2. **Update owner:** gán một `Address` mới hoặc sửa field được quản lý đúng cách; Hibernate phát hiện thay đổi của owner khi flush theo mapping.
-3. **Delete owner:** nếu hàng entity bị xóa thì các cột chứa embedded value bị xóa cùng hàng; không có entity `Address` độc lập để cascade remove.
-4. **Detach owner:** nếu entity tách khỏi persistence context, phần dữ liệu nhúng đi theo trạng thái detached của entity; đừng kỳ vọng một `Address` được quản lý riêng.
-5. **Không dùng một instance mutable làm giá trị dùng chung:** hai entity trỏ cùng một Java `Address` có thể cùng nhìn thấy thay đổi bộ nhớ, dù không có relationship DB giữa chúng.
+1. **Persist the owner:** save the entity containing the value; do not call `persist(address)` separately.
+2. **Update the owner:** assign a new `Address` or modify managed fields properly; Hibernate detects changes on the owner during flush according to the mapping.
+3. **Delete the owner:** if the entity row is deleted, the columns holding the embedded value are deleted along with the row; there is no independent `Address` entity to cascade remove.
+4. **Detach the owner:** if the entity detaches from the persistence context, the embedded data follows the detached state of the entity; do not expect an independently managed `Address`.
+5. **Do not share a mutable instance as a shared value:** two entities pointing to the same Java `Address` can both see in-memory mutations, even though there is no DB relationship between them.
 
-Ví dụ thiết kế giảm khả năng chia sẻ nhầm:
+An example design that reduces the chance of accidental sharing:
 
 ```java
 public void changeAddress(String street, String city, String postalCode) {
@@ -178,11 +178,11 @@ public void changeAddress(String street, String city, String postalCode) {
 }
 ```
 
-Thay toàn bộ value object bằng một instance mới thường giúp người đọc code hiểu rằng địa chỉ là **một giá trị mới**. Tuy nhiên, khi nào Hibernate phát `UPDATE` và cột nào được cập nhật còn phụ thuộc dirty checking, bytecode enhancement, dynamic update và cấu hình thực tế.
+Replacing the entire value object with a new instance usually helps code readers understand that the address is **a new value**. However, when Hibernate issues an `UPDATE` and which columns are updated also depend on dirty checking, bytecode enhancement, dynamic update, and the actual configuration.
 
-## 4. Dùng cùng một kiểu nhúng nhiều lần với `@AttributeOverride`
+## 4. Reusing the same embedded type multiple times with `@AttributeOverride`
 
-Một đơn hàng thường có **địa chỉ lập hóa đơn** và **địa chỉ giao hàng** cùng cấu trúc. Nếu dùng hai thuộc tính `Address`, tên cột suy ra có thể xung đột. Cách chuẩn của JPA là **ghi đè mapping cột tại từng vị trí nhúng**.
+An order often has both a **billing address** and a **shipping address** with the same structure. If two `Address` attributes are used, the inferred column names may conflict. The standard JPA approach is to **override column mappings at each embedded site**.
 
 ```java
 import jakarta.persistence.AttributeOverride;
@@ -229,9 +229,9 @@ public class PurchaseOrder {
 }
 ```
 
-Schema logic tương ứng:
+Corresponding logical schema:
 
-| Thuộc tính Java | Cột trong `purchase_orders` |
+| Java Attribute | Column in `purchase_orders` |
 | --- | --- |
 | `billingAddress.street` | `billing_street` |
 | `billingAddress.city` | `billing_city` |
@@ -240,13 +240,13 @@ Schema logic tương ứng:
 | `shippingAddress.city` | `shipping_city` |
 | `shippingAddress.postalCode` | `shipping_postal_code` |
 
-**`@AttributeOverride.name` là tên thuộc tính Java trong embeddable**, không phải tên cột SQL mà `@Column` đã khai báo trước đó. Vì vậy `name = "postalCode"` hợp lệ, trong khi `name = "postal_code"` thường không trỏ tới đúng thuộc tính.
+**`@AttributeOverride.name` is the Java attribute name inside the embeddable**, not the SQL column name declared earlier in `@Column`. Therefore `name = "postalCode"` is valid, while `name = "postal_code"` usually does not point to the right attribute.
 
-Trong Hibernate còn có cơ chế `ImplicitNamingStrategy` và `PhysicalNamingStrategy` để suy ra/chuyển tên cột. Một số chiến lược đặt tên dành cho component có thể giảm các annotation cần thiết, nhưng **không nên phụ thuộc vào naming mặc định** khi hai embedded value có thể sinh tên trùng. `@AttributeOverride` diễn đạt rõ hợp đồng schema và hữu ích cho dự án có migration được quản lý.
+Hibernate also provides `ImplicitNamingStrategy` and `PhysicalNamingStrategy` to infer/transform column names. Some component naming strategies can reduce the required annotations, but **you should not rely on default naming** when two embedded values could generate colliding names. `@AttributeOverride` expresses the schema contract clearly and is useful for projects with managed migrations.
 
-### 4.1. Override không chỉ đổi tên cột
+### 4.1. Overriding more than just column names
 
-`@Column` bên trong `@AttributeOverride` còn có thể mô tả `nullable`, `length`, `precision`, `scale`, `insertable` hoặc `updatable` tùy nhu cầu mapping:
+`@Column` inside `@AttributeOverride` can also describe `nullable`, `length`, `precision`, `scale`, `insertable`, or `updatable` depending on mapping needs:
 
 ```java
 @Embedded
@@ -257,13 +257,13 @@ Trong Hibernate còn có cơ chế `ImplicitNamingStrategy` và `PhysicalNamingS
 private Address billingAddress;
 ```
 
-Đoạn này giả định các cột khác trong `Address` không xung đột ở nơi nhúng. Tùy trường hợp, annotation ghi đè phải khai báo đầy đủ các thuộc tính cột cần giữ vì nó là **mô tả cột thay thế** cho vị trí đó, không nên suy đoán mọi thông số cũ được gộp tự động.
+This snippet assumes other columns in `Address` do not conflict at the embedded site. Depending on the case, the overriding annotation should declare all column attributes that need to be preserved because it serves as a **replacement column description** for that position; you should not assume all previous parameters are merged automatically.
 
-`nullable = false` nói về mapping/ràng buộc cột; nó **không phải** kiểm tra đầu vào đầy đủ ở tầng Java. Ràng buộc nghiệp vụ có thể dùng constructor, logic domain, Jakarta Bean Validation và database constraints.
+`nullable = false` refers to column mapping/constraints; it is **not** a complete input validation check at the Java layer. Business constraints can use constructors, domain logic, Jakarta Bean Validation, and database constraints.
 
-## 5. Embedded value lồng nhau
+## 5. Nested embedded values
 
-Value object có thể được cấu thành từ các value object nhỏ hơn. Ví dụ `Address` chứa tọa độ `GeoPoint`.
+A value object can be composed of smaller value objects. For example, `Address` or `Location` containing `GeoPoint` coordinates.
 
 ```java
 import jakarta.persistence.Column;
@@ -304,7 +304,7 @@ public class Location {
 }
 ```
 
-Trong entity:
+Inside the entity:
 
 ```java
 @Embedded
@@ -319,13 +319,13 @@ Trong entity:
 private Location pickupLocation;
 ```
 
-Tên đường dẫn `point.latitude` và `point.longitude` chỉ **đi qua tên property** của component lồng nhau. Hibernate ánh xạ chúng tới các cột trong bảng owner; không tạo bảng riêng cho `GeoPoint` hoặc `Location` theo mapping thông thường.
+The path names `point.latitude` and `point.longitude` simply **traverse the property names** of the nested component. Hibernate maps them to columns in the owner's table; no separate tables are created for `GeoPoint` or `Location` under standard mapping.
 
-Mô hình lồng sâu quá mức sẽ tạo nhiều cột và cấu hình override khó hiểu. Nếu một component có vòng đời hoặc quan hệ truy vấn riêng, hãy xem liệu nó nên là entity hoặc bảng phụ thay vì thêm các tầng `@Embedded`.
+Overly deep nesting produces many columns and hard-to-follow override configurations. If a component has its own lifecycle or query relationships, evaluate whether it should be an entity or a secondary table rather than adding more `@Embedded` levels.
 
-## 6. `@AssociationOverride`: khi embeddable chứa relationship
+## 6. `@AssociationOverride`: when an embeddable contains a relationship
 
-Một embeddable **có thể chứa association đến entity** theo quy định mapping áp dụng. Ví dụ một địa chỉ gồm đường/phố và tham chiếu tới entity `Country` dùng chung:
+An embeddable **can contain an association to an entity** according to applicable mapping rules. For instance, an address consisting of street/city and a reference to a shared `Country` entity:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -359,7 +359,7 @@ public class Country {
 }
 ```
 
-Nếu một entity có hai `MailingAddress`, cần phân biệt **cả tên cột basic lẫn tên join column**:
+If an entity has two `MailingAddress` fields, you must distinguish **both the basic column names and the join column names**:
 
 ```java
 @Embedded
@@ -389,20 +389,20 @@ private MailingAddress billingAddress;
 private MailingAddress shippingAddress;
 ```
 
-Phân biệt:
+Distinction:
 
-- `@AttributeOverride` ghi đè mapping **basic column** của thuộc tính thuộc embeddable.
-- `@AssociationOverride` ghi đè **join column/join table** của association do embeddable khai báo.
+- `@AttributeOverride` overrides the **basic column** mapping of an attribute belonging to the embeddable.
+- `@AssociationOverride` overrides the **join column / join table** of an association declared by the embeddable.
 
-`MailingAddress` vẫn không có identity riêng. `Country` là **entity độc lập**, được trỏ tới qua foreign key trong bảng owner. Không được hiểu rằng vì `Country` nằm trong một embedded value nên Hibernate sẽ tự `cascade = ALL` tới mọi `Country`.
+`MailingAddress` still has no independent identity. `Country` is an **independent entity**, pointed to via a foreign key in the owner's table. Do not assume that because `Country` is inside an embedded value, Hibernate will automatically `cascade = ALL` to every `Country`.
 
-Với association, còn phải xét fetch strategy, tính hợp lệ của foreign key và lifecycle. Đừng thiết lập cascade remove từ địa chỉ sang dữ liệu dùng chung như quốc gia; xóa owner không nên tự xóa một `Country` mà các owner khác cũng dùng.
+With associations, you must also consider fetch strategy, foreign key validity, and lifecycle. Do not set cascade remove from an address to shared data like a country; deleting an owner should not delete a `Country` that other owners also use.
 
-## 7. Quy tắc truy cập field/property và constructor
+## 7. Field/property access rules and constructors
 
-Hibernate phải biết đọc thuộc tính từ **field** hay **getter/setter**. Ở JPA, access strategy thường được xác định bởi vị trí annotation xác định ID trên entity (hoặc `@Access` được khai báo tường minh). Điều này ảnh hưởng cách các thành phần embedded được nhận diện.
+Hibernate needs to know whether to read attributes from **fields** or **getters/setters**. In JPA, the access strategy is normally determined by the placement of the ID annotation on the entity (or an explicitly declared `@Access`). This affects how embedded components are recognized.
 
-Ví dụ field access nhất quán:
+Example of consistent field access:
 
 ```java
 @Entity
@@ -430,21 +430,21 @@ public class ProfileName {
 }
 ```
 
-Với property access, đặt annotation tại getter theo quy ước phù hợp. Tránh đặt `@Column` trên field rồi để `@Id` ở getter trong cùng hierarchy mà không chỉ định `@Access`; Hibernate có thể không nhìn nhận property theo cách mong đợi.
+For property access, place annotations on getters according to the appropriate convention. Avoid placing `@Column` on a field while placing `@Id` on a getter in the same hierarchy without specifying `@Access`; Hibernate might not interpret the properties as expected.
 
-Về tạo object:
+Regarding object creation:
 
-- Cách tương thích JPA truyền thống là **lớp concrete có constructor không tham số** ít nhất `protected`, để provider khởi tạo khi hydrate dữ liệu.
-- Các field không bắt buộc phải `public`; với field access, Hibernate có thể truy cập field trực tiếp theo mô hình mapping.
-- Embeddable có thể có phương thức nghiệp vụ, validation trong constructor/factory, `equals` và `hashCode`; không cần giống DTO chỉ có getter/setter.
-- **Khả năng instantiate immutable class, Java record hoặc constructor binding** là phần phụ thuộc Hibernate/version. Một số phiên bản Hibernate 6 hỗ trợ record embeddable hoặc custom instantiator, nhưng không nên áp đặt một ví dụ record lên mọi JPA provider nếu tính di động là yêu cầu.
-- Không gán ý nghĩa persistence cho các field `static`, `transient` hay `@Transient`; Hibernate không lưu chúng như thuộc tính persistent thông thường.
+- The traditional JPA-compatible approach is a **concrete class with a no-arg constructor** that is at least `protected`, so the provider can instantiate it when hydrating data.
+- Fields do not need to be `public`; with field access, Hibernate can access fields directly according to the mapping model.
+- An embeddable can have business methods, validation in constructors/factories, `equals`, and `hashCode`; it does not have to look like a DTO with only getters/setters.
+- **Support for instantiating immutable classes, Java records, or constructor binding** depends on the Hibernate version. Some Hibernate 6 versions support record embeddables or custom instantiators, but you should not assume a record example works across all JPA providers if portability is required.
+- Do not assign persistence meaning to `static`, `transient`, or `@Transient` fields; Hibernate does not store them as regular persistent attributes.
 
-Đối với domain object bất biến, một cách đơn giản và tương thích hơn là không cung cấp setter công khai, tạo object mới khi giá trị thay đổi, nhưng vẫn giữ constructor không tham số cho ORM và hiểu rằng provider có thể điền các field qua reflection/bytecode.
+For immutable domain objects, a simpler and more compatible approach is to omit public setters, create a new object when values change, while still keeping a no-arg constructor for the ORM and recognizing that the provider may populate fields via reflection or bytecode.
 
-## 8. Giá trị, equality, `hashCode` và tính bất biến
+## 8. Values, equality, `hashCode`, and immutability
 
-Một value object được xem là bằng nhau khi **những thành phần nghiệp vụ quan trọng** của nó bằng nhau. Điều này khác entity có identity lâu dài. Ví dụ:
+A value object is considered equal when **its significant domain components** are equal. This differs from an entity with long-lived identity. For example:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -483,22 +483,22 @@ public class Money {
 }
 ```
 
-Ví dụ cố ý so sánh `BigDecimal` bằng `equals()`; trong Java, `new BigDecimal("1.0")` và `new BigDecimal("1.00")` không bằng nhau theo `equals()` dù `compareTo()` trả về 0. Khi thiết kế `Money`, hãy **chọn quy tắc chuẩn hóa/so sánh số tiền có chủ đích**, và bảo đảm `hashCode()` phù hợp. Ngoài ra phải xác định currency chính xác và giới hạn precision/scale ở schema.
+The example intentionally compares `BigDecimal` using `equals()`; in Java, `new BigDecimal("1.0")` and `new BigDecimal("1.00")` are not equal under `equals()` even though `compareTo()` returns 0. When designing `Money`, **choose an intentional normalization/comparison rule for amounts**, and ensure `hashCode()` matches. Additionally, define the currency precisely and enforce precision/scale limits in the schema.
 
-Nếu một value object xuất hiện trong `HashSet` hoặc làm khóa `HashMap`, việc thay đổi field ảnh hưởng `equals/hashCode` sau khi đưa vào collection có thể làm cấu trúc băm hoạt động không đúng. Vì vậy **ưu tiên bất biến** đặc biệt quan trọng với embeddable dùng làm phần tử của `Set`, key của `Map` hoặc composite identifier.
+If a value object appears in a `HashSet` or serves as a `HashMap` key, mutating fields that affect `equals/hashCode` after inserting it into the collection can break hash structure behavior. Therefore, **favoring immutability** is especially important for embeddables used as elements of a `Set`, keys of a `Map`, or composite identifiers.
 
-Hibernate có cơ chế dirty checking theo mapping; việc một class cài `equals` không đồng nghĩa toàn bộ thay đổi nested mutable state sẽ luôn được nhận diện trong mọi cấu hình. Với một embeddable chứa list mutable không được ánh xạ đúng, đừng kỳ vọng ORM tự snapshot sâu tất cả object con tùy ý.
+Hibernate has its own mapping-based dirty checking mechanism; implementing `equals` on a class does not mean every change to nested mutable state will always be detected in all configurations. With an embeddable containing an improperly mapped mutable list, do not expect the ORM to automatically deep-snapshot arbitrary child objects.
 
-## 9. Embedded value và `@ElementCollection`: một giá trị so với tập giá trị
+## 9. Embedded values and `@ElementCollection`: single value vs. collection of values
 
-Một entity có **một địa chỉ giao hàng**:
+An entity has **one shipping address**:
 
 ```java
 @Embedded
 private Address shippingAddress;
 ```
 
-Còn một khách hàng có **nhiều số điện thoại, mỗi số là một value object**. Khi mỗi phần tử cần lưu thành một hàng của bảng phụ, dùng `@ElementCollection`:
+Whereas a customer has **multiple phone numbers, where each number is a value object**. When each element needs to be stored as a row in an auxiliary table, use `@ElementCollection`:
 
 ```java
 import jakarta.persistence.Column;
@@ -527,7 +527,7 @@ public class PhoneNumber {
         this.localNumber = localNumber;
     }
 
-    // Với Set<PhoneNumber>, cung cấp equals/hashCode dựa trên giá trị.
+    // For Set<PhoneNumber>, provide value-based equals/hashCode.
 }
 
 @Entity
@@ -547,7 +547,7 @@ public class CustomerContact {
 }
 ```
 
-Schema logic:
+Logical schema:
 
 ```text
 customer_contact
@@ -559,18 +559,18 @@ customer_phone_numbers
   local_number
 ```
 
-Ở đây `PhoneNumber` là embeddable; **collection table** chứa nhiều giá trị của một owner, không tạo entity `PhoneNumber` có `@Id` riêng. Nếu cần từng số điện thoại có trạng thái xác minh, lịch sử, độc lập được tham chiếu và thao tác bởi hệ thống khác, entity riêng có thể hợp lý hơn.
+Here `PhoneNumber` is an embeddable; the **collection table** holds multiple values for an owner without creating a `PhoneNumber` entity with its own `@Id`. If each phone number needs a verification status, history, and independent referencing and manipulation by other systems, a separate entity may be more appropriate.
 
-| Trường hợp | Mapping gợi ý |
+| Case | Suggested mapping |
 | --- | --- |
-| Mỗi đơn hàng có một `Address` | `@Embedded Address` trong entity đơn hàng |
-| Mỗi khách hàng có nhiều `PhoneNumber`, mỗi phần tử chỉ là giá trị | `@ElementCollection Set<PhoneNumber>` |
-| Mỗi địa chỉ có danh tính, được phân quyền, chia sẻ giữa nhiều đối tượng | `@Entity AddressEntity` và association |
-| Một tập giá trị nhỏ cần lưu trong một cột JSON/ARRAY | Basic JSON/ARRAY mapping của Hibernate khi phiên bản và `Dialect` hỗ trợ |
+| Each order has one `Address` | `@Embedded Address` inside the order entity |
+| Each customer has multiple `PhoneNumber`s, each element is just a value | `@ElementCollection Set<PhoneNumber>` |
+| Each address has identity, permissions, and is shared across multiple objects | `@Entity AddressEntity` and an association |
+| A small set of values to store in a JSON/ARRAY column | Hibernate basic JSON/ARRAY mapping when supported by version and `Dialect` |
 
-### 9.1. Ghi đè cột trong collection element
+### 9.1. Overriding columns in collection elements
 
-Có thể ghi đè tên cột của một embeddable nằm trong `@ElementCollection`:
+You can override column names of an embeddable inside an `@ElementCollection`:
 
 ```java
 @ElementCollection
@@ -585,19 +585,19 @@ Có thể ghi đè tên cột của một embeddable nằm trong `@ElementCollec
 private Set<PhoneNumber> phoneNumbers = new HashSet<>();
 ```
 
-`name` ở `@AttributeOverride` tiếp tục là thuộc tính trong `PhoneNumber`. Một số trường hợp với collection `Map` có các cú pháp đường dẫn áp dụng cho key/value riêng; cần dựa vào quy tắc mapping của phiên bản JPA/Hibernate và không suy ra bằng cách đổi tên ngẫu nhiên.
+`name` in `@AttributeOverride` continues to refer to the attribute inside `PhoneNumber`. Some cases with `Map` collections have separate path syntaxes applying to keys/values; rely on the mapping rules of your JPA/Hibernate version rather than guessing by renaming arbitrarily.
 
-### 9.2. Collection value khác relationship giữa entity
+### 9.2. Value collections differ from entity relationships
 
-`@ElementCollection` dành cho basic/embeddable values do owner quản lý. Không dùng nó để thay cho `@OneToMany` khi phần tử là một entity có danh tính riêng. Tương tự, một `@Embedded` đơn lẻ cũng không tự thể hiện quan hệ many-to-one giữa hai entity.
+`@ElementCollection` is intended for basic/embeddable values managed by the owner. Do not use it in place of `@OneToMany` when the element is an entity with its own identity. Likewise, a standalone `@Embedded` does not by itself represent a many-to-one relationship between two entities.
 
-Khi dùng `Set<PhoneNumber>`, quy tắc `equals/hashCode` của phần tử phải ổn định. Nếu thường xuyên chỉnh sửa từng phần tử có thể thay đổi khóa băm, hãy cân nhắc thay object bằng giá trị mới hoặc dùng cách lưu/collection semantics thích hợp.
+When using `Set<PhoneNumber>`, the element's `equals/hashCode` rules must be stable. If elements are frequently edited in ways that can change their hash key, consider replacing the object with a new value or using an appropriate storage/collection semantics.
 
-## 10. Truy vấn thuộc tính của embeddable bằng JPQL và Criteria
+## 10. Querying embeddable attributes with JPQL and Criteria
 
-Vì embedded fields thuộc model của owner, có thể truy vấn chúng qua **đường dẫn thuộc tính Java**.
+Because embedded fields belong to the owner's model, they can be queried via **Java property paths**.
 
-Ví dụ với `PurchaseOrder.shippingAddress.city`:
+Example with `PurchaseOrder.shippingAddress.city`:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -613,9 +613,9 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-Mặc dù câu query viết `o.shippingAddress.city`, SQL được Hibernate sinh ra tham chiếu **cột** tương ứng trong bảng `purchase_orders`, chẳng hạn `shipping_city`. Không viết tên cột SQL trực tiếp vào đường dẫn JPQL.
+Although the query writes `o.shippingAddress.city`, the SQL generated by Hibernate references the corresponding **column** in the `purchase_orders` table, such as `shipping_city`. Do not write SQL column names directly into JPQL paths.
 
-Ví dụ Criteria khi cần xây dựng truy vấn động:
+Criteria example when dynamic queries are needed:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -631,24 +631,24 @@ cq.select(order)
 List<PurchaseOrder> result = entityManager.createQuery(cq).getResultList();
 ```
 
-Các import tương ứng gồm `jakarta.persistence.criteria.CriteriaBuilder`, `CriteriaQuery` và `Root`. Với static metamodel có thể giảm lỗi do gõ nhầm tên property. Với database lớn, điều kiện trên cột embedded vẫn cần index thích hợp nếu truy vấn thường xuyên; `@Embedded` không tự tạo một index cho mọi field.
+Relevant imports include `jakarta.persistence.criteria.CriteriaBuilder`, `CriteriaQuery`, and `Root`. Using the static metamodel can reduce errors from mistyping property names. For large databases, conditions on embedded columns still need appropriate indexes if queried frequently; `@Embedded` does not automatically create an index for every field.
 
-### 10.1. Partial update và số lượng cột
+### 10.1. Partial updates and column counts
 
-Thay một thành phần embedded làm Hibernate nhận diện entity bị dirty. Câu `UPDATE` thực tế có thể bao gồm **nhiều cột hơn trường vừa đổi** theo chiến lược cập nhật của entity; trong một số cấu hình, `@DynamicUpdate` có thể giúp giới hạn cột trong update statement. Đừng suy ra từ object graph rằng SQL sẽ luôn chỉ cập nhật `shipping_city`.
+Replacing an embedded component marks the entity as dirty to Hibernate. The actual `UPDATE` statement may include **more columns than just the changed field** depending on the entity's update strategy; in some configurations, `@DynamicUpdate` can help limit the columns in the update statement. Do not infer from the object graph that SQL will always update only `shipping_city`.
 
-Lựa chọn này liên quan tới SQL batching, statement plan cache và hành vi dirty tracking; cần hiểu cấu hình và tác động tới database trước khi tối ưu.
+This choice relates to SQL batching, statement plan caching, and dirty tracking behavior; understand the configuration and database impact before optimizing.
 
-## 11. `null` và giá trị nhúng rỗng: ranh giới cần định nghĩa
+## 11. `null` and empty embedded values: a boundary that needs definition
 
-Xét một entity có:
+Consider an entity with:
 
 ```java
 @Embedded
 private Address address;
 ```
 
-Hai trường hợp trong Java khác nhau:
+Two cases are distinct in Java:
 
 ```java
 customer.changeAddress(null);
@@ -656,17 +656,17 @@ customer.changeAddress(null);
 customer.changeAddress(new Address(null, null, null));
 ```
 
-Nhưng khi trải vào bảng, cả hai có thể cùng dẫn tới **các cột địa chỉ đều mang SQL `NULL`**. Khi Hibernate đọc hàng có tất cả cột của component đều `NULL`, provider và cấu hình có thể chọn đại diện Java là `null` cho embeddable thay vì một instance có toàn field `null`. Đừng thiết kế nghiệp vụ phụ thuộc việc Hibernate phân biệt hai trường hợp chỉ nhờ các cột đều rỗng.
+However, when flattened into a table, both can result in **all address columns holding SQL `NULL`**. When Hibernate reads a row where all columns of the component are `NULL`, the provider and configuration may choose to represent the embeddable in Java as `null` rather than an instance with all-`null` fields. Do not design business logic that depends on Hibernate distinguishing the two cases solely from all-empty columns.
 
-Nếu nghiệp vụ cần phân biệt "chưa có địa chỉ" và "địa chỉ đã tạo nhưng không điền thông tin", hãy có **trường trạng thái riêng**, ít nhất một giá trị có ý nghĩa, hoặc mô hình lưu trữ khác biểu đạt rõ sự khác biệt.
+If the domain needs to distinguish "no address yet" from "address created without filled information", use a **separate status field**, at least one meaningful value, or another storage model that explicitly expresses the difference.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- `@Column(nullable = false)`: yêu cầu mapping/ràng buộc cột ở database nếu schema được tạo phù hợp.
-- `@NotNull` của Jakarta Bean Validation: ràng buộc có thể được validator áp dụng trong quá trình chạy, tùy tích hợp và nhóm validation.
-- Kiểm tra trong constructor/factory: quy tắc bất biến domain do ứng dụng tự bảo vệ.
+- `@Column(nullable = false)`: mapping/column constraint requirement in the database if schema is generated accordingly.
+- Jakarta Bean Validation `@NotNull`: a constraint that can be applied by a validator at runtime, depending on integration and validation groups.
+- Checks in constructors/factories: domain invariant rules enforced by the application itself.
 
-Ví dụ có thể áp dụng validation lồng nhau:
+Example where nested validation can be applied:
 
 ```java
 import jakarta.validation.Valid;
@@ -678,13 +678,13 @@ import jakarta.validation.constraints.NotNull;
 private Address shippingAddress;
 ```
 
-Để validation đi vào các field bên trong `Address`, cần thêm các constraint tương ứng trên embeddable và có Bean Validation provider được cấu hình. `@Valid` không thay thế `NOT NULL` cho từng cột trong database. Các annotation trên còn tùy cách framework tích hợp validation vào JPA lifecycle.
+For validation to descend into fields inside `Address`, corresponding constraints must be added on the embeddable and a Bean Validation provider must be configured. `@Valid` does not replace `NOT NULL` on individual columns in the database. These annotations also depend on how the framework integrates validation into the JPA lifecycle.
 
-## 12. `@EmbeddedId`: trường hợp đặc biệt dùng value object làm khóa tổng hợp
+## 12. `@EmbeddedId`: the special case of using a value object as a composite key
 
-Ngoài `@Embedded` để chứa dữ liệu nghiệp vụ thông thường, JPA dùng `@EmbeddedId` để khai báo **khóa chính gồm nhiều thành phần**.
+In addition to `@Embedded` for regular business data, JPA uses `@EmbeddedId` to declare a **primary key composed of multiple components**.
 
-Ví dụ: một dòng chi tiết đơn hàng được xác định bằng `orderId` và `lineNo`.
+Example: an order line item identified by `orderId` and `lineNo`.
 
 ```java
 import jakarta.persistence.Column;
@@ -723,7 +723,7 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Entity dùng khóa đó:
+Entity using that key:
 
 ```java
 @Entity
@@ -740,22 +740,22 @@ public class OrderLine {
 }
 ```
 
-`OrderLineId` là một value type nhưng đảm nhiệm vai trò **entity identifier**. Nó cần quy tắc equality/hashCode tương thích với khóa DB, khả năng serialize theo yêu cầu JPA cho composite key và giá trị khóa nên ổn định sau khi entity đã được persist. Nếu entity có relationship đến `PurchaseOrder` và khóa dùng chung `order_id`, `@MapsId` có thể phối hợp association với thành phần của embedded ID; đó là bài toán identity mapping chuyên biệt, không phải yêu cầu của mọi `@Embedded`.
+`OrderLineId` is a value type, yet it takes on the role of an **entity identifier**. It needs equality/hashCode rules compatible with the DB key, serializability per JPA requirements for composite keys, and key values that remain stable after the entity has been persisted. If the entity has a relationship to `PurchaseOrder` and shares `order_id`, `@MapsId` can coordinate the association with a component of the embedded ID; that is a specialized identity-mapping problem, not a requirement for every `@Embedded`.
 
-Không gán `@Id` trên từng field trong `OrderLineId` chỉ vì nó là embeddable. Với dạng này `@EmbeddedId` trên owner xác định toàn bộ composite ID.
+Do not place `@Id` on individual fields inside `OrderLineId` just because it is an embeddable. With this pattern, `@EmbeddedId` on the owner identifies the entire composite ID.
 
-## 13. Khác biệt giữa `@Embeddable`, `@Convert` và JSON aggregate
+## 13. Differences between `@Embeddable`, `@Convert`, and JSON aggregates
 
-Đôi khi cùng một kiểu domain có thể được lưu theo nhiều cách. Ví dụ `Money` gồm `amount` và `currency`:
+Sometimes the same domain type can be stored in multiple ways. For example, `Money` consisting of `amount` and `currency`:
 
-| Hướng ánh xạ | Hình thức lưu | Phù hợp khi | Đánh đổi |
+| Mapping approach | Storage form | Suitable when | Trade-offs |
 | --- | --- | --- | --- |
-| `@Embedded Money` | Hai cột `amount` và `currency` trong bảng owner | Cần lọc/sắp xếp theo số tiền, dùng constraint/index SQL, giữ mô hình giá trị rõ ràng | Cột tăng theo số component và vị trí nhúng |
-| `@Convert` sang `String` | Một cột text do converter mã hóa | Đã có định dạng text ổn định, ít cần truy vấn thành phần | Cần tự định nghĩa serialization; query/constraint khó hơn |
-| Hibernate JSON aggregate | Một cột JSON chứa object có cấu trúc | Dữ liệu lồng nhau, cần đọc/ghi cả tài liệu, DB hỗ trợ | Phụ thuộc Hibernate version, `Dialect` và format mapper; query/index JSON đặc thù |
-| `@Entity MoneyRecord` và association | Bảng và ID riêng | Giá trị thực sự cần danh tính/lifecycle/chia sẻ | Quan hệ và chi phí quản lý cao hơn |
+| `@Embedded Money` | Two columns `amount` and `currency` in the owner's table | Need to filter/sort by amount, use SQL constraints/indexes, keep value model clear | Column count grows with components and embedded sites |
+| `@Convert` to `String` | One text column encoded by converter | Already have a stable text format, little need to query components | Must define serialization yourself; querying/constraints are harder |
+| Hibernate JSON aggregate | One JSON column containing a structured object | Nested data, need to read/write whole document, supported by DB | Depends on Hibernate version, `Dialect`, and mapper format; JSON querying/indexing is DB-specific |
+| `@Entity MoneyRecord` and association | Separate table and ID | Value truly needs identity/lifecycle/sharing | Higher relationship and management overhead |
 
-Cách phổ biến:
+Common approach:
 
 ```java
 @Embeddable
@@ -777,15 +777,15 @@ public class Invoice {
 }
 ```
 
-Đối với bài toán chỉ cần tính toán và báo cáo số tiền theo currency, hai cột quan hệ thường là cách dễ dùng và kiểm soát nhất. Một custom `AttributeConverter<Money, String>` sẽ mất khả năng truy vấn số tiền trực tiếp trừ khi viết logic truy vấn phụ thuộc biểu diễn lưu trữ.
+For problems that only require calculating and reporting monetary amounts by currency, two relational columns are usually the easiest approach to use and control. A custom `AttributeConverter<Money, String>` loses the ability to query the amount directly unless you write query logic dependent on the storage representation.
 
-Hibernate 6 có hỗ trợ các dạng **aggregate embeddable mapping** sang JSON/XML/SQL structured type trong những phiên bản và điều kiện nhất định. Khi dùng cách đó, một `@Embedded` có thể được chứa trong **một cột aggregate** thay vì trải ra các cột thông thường. Đây là khả năng Hibernate-specific: cần xác nhận chính xác API, hỗ trợ loại dữ liệu lồng bên trong, `Dialect` và migration schema; không được xem đó là hành vi mặc định của JPA `@Embeddable`.
+Hibernate 6 supports forms of **aggregate embeddable mapping** to JSON/XML/SQL structured types under certain versions and conditions. When using that approach, an `@Embedded` can be held inside **a single aggregate column** instead of being flattened into regular columns. This is a Hibernate-specific capability: verify the exact API, support for nested data types, `Dialect`, and schema migrations; do not treat it as default behavior of JPA `@Embeddable`.
 
-## 14. Đặt ranh giới mô hình cho một value object
+## 14. Setting model boundaries for a value object
 
-Không phải cứ nhóm ba field lại thì nên thêm `@Embeddable`. Một value object tốt biểu đạt **khái niệm nghiệp vụ có quy tắc nhất quán**.
+Grouping any three fields together is not a reason to add `@Embeddable`. A good value object expresses a **domain concept with consistent rules**.
 
-Ví dụ `DateRange`:
+Example `DateRange`:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -817,9 +817,9 @@ public class DateRange {
 }
 ```
 
-Chúng ta đưa quy tắc "ngày kết thúc không trước ngày bắt đầu" vào type thay vì lặp lại ở controller/repository. Nhưng do ORM có thể tạo instance qua constructor không tham số và điền field khi đọc, **chỉ đặt validation ở constructor không bảo đảm dữ liệu có sẵn trong database luôn hợp lệ**. Phải có validation/migration/constraint tương ứng nếu đây là invariant bắt buộc của toàn hệ thống.
+We encapsulate the rule "end date is not before start date" inside the type rather than repeating it across controllers/repositories. However, because the ORM can create instances via the no-arg constructor and populate fields when reading, **putting validation only in the constructor does not guarantee that existing database data is always valid**. There must be corresponding validation, migrations, or constraints if this is a mandatory system-wide invariant.
 
-Một cách thiết kế hiệu quả là để entity sử dụng API giá trị:
+An effective design is to have the entity expose a value-oriented API:
 
 ```java
 public void schedule(LocalDate start, LocalDate end) {
@@ -827,39 +827,39 @@ public void schedule(LocalDate start, LocalDate end) {
 }
 ```
 
-Điều này giúp hạn chế trường hợp người gọi sửa `startDate` mà quên sửa `endDate`, đồng thời làm rõ ranh giới thay đổi giá trị.
+This helps prevent callers from changing `startDate` while forgetting to adjust `endDate`, and clarifies the boundary of value changes.
 
-## 15. Những vấn đề dễ gặp khi triển khai và cách nhận diện
+## 15. Common implementation issues and how to recognize them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `Repeated column in mapping` hoặc lỗi cột bị trùng | Hai `@Embedded` cùng kiểu dùng tên cột mặc định giống nhau | Ghi đè từng cột bằng `@AttributeOverride(s)` hoặc chiến lược đặt tên phù hợp |
-| `Unknown path/property` khi query | Dùng tên SQL column thay tên Java property hoặc sai đường dẫn nested | JPQL/Criteria truy cập theo `owner.embedded.property` |
-| Đọc lại địa chỉ thành `null` | Mọi cột component đều `NULL` hoặc cách Hibernate tái tạo all-null embeddable | Xác định semantics null và schema, tránh phụ thuộc phân biệt "null" với "object rỗng" |
-| Đổi tên field làm schema lệch | Implicit naming hoặc annotation override đổi tên cột nhưng migration chưa chạy | Dùng migration có phiên bản, so metadata và schema thật |
-| Tưởng phải `persist(address)` | Nhầm value object với entity | `persist` owner; không quản lý embedded value như một entity |
-| Sửa giá trị trong `HashSet` rồi tìm/xóa không được | `equals/hashCode` phụ thuộc field mutable đã thay đổi | Sử dụng value object bất biến hoặc thay phần tử bằng remove/add phù hợp |
-| Update không hiện ngay trong DB | Hibernate flush theo transaction/flush mode | Kiểm tra ranh giới transaction, dirty checking và thời điểm flush |
-| Hai vị trí nhúng cùng Java object bị đổi theo nhau | Vô tình chia sẻ một instance mutable | Tạo các giá trị riêng, hạn chế setter, áp dụng copy khi cần |
-| `LazyInitializationException` với association trong embeddable | Association liên kết tới entity và cần persistence context để tải | Thiết kế fetch plan/DTO trong transaction; không nghĩ mọi embedded field đều là scalar |
-| `@Column(nullable = false)` mà vẫn tạo dữ liệu invalid | Annotation không thay toàn bộ validation nghiệp vụ | Constraint DB, Bean Validation và phương thức tạo domain hợp lệ |
-| Đổi từ `@Embedded` sang `@Entity` cần sửa nhiều code | Hai cách lưu có identity/lifecycle khác hẳn | Thiết kế migration, khóa ngoại, truy vấn và domain API, không chỉ đổi annotation |
+| `Repeated column in mapping` or duplicate column error | Two `@Embedded` fields of the same type use the same default column names | Override each column with `@AttributeOverride(s)` or an appropriate naming strategy |
+| `Unknown path/property` during query | Using SQL column name instead of Java property name, or wrong nested path | JPQL/Criteria traverses `owner.embedded.property` |
+| Reading address back as `null` | All component columns are `NULL` or Hibernate reconstructs all-null embeddables as null | Define null semantics and schema; avoid relying on distinguishing "null" from "empty object" |
+| Renaming a field causes schema mismatch | Implicit naming or override annotation changed column name without running migration | Use versioned migrations and compare metadata against real schema |
+| Thinking `persist(address)` is needed | Confusing value object with entity | `persist` the owner; do not manage an embedded value as an entity |
+| Modifying a value in `HashSet` breaks lookup/removal | `equals/hashCode` depends on a mutable field that changed | Use immutable value objects or replace elements via remove/add properly |
+| Updates do not appear immediately in DB | Hibernate flushes according to transaction/flush mode | Check transaction boundaries, dirty checking, and flush timing |
+| Two embedded sites change together via one Java object | Accidentally sharing one mutable instance | Create separate values, avoid setters, copy when needed |
+| `LazyInitializationException` with association in embeddable | Association links to an entity and requires persistence context to load | Design fetch plan/DTO inside transaction; do not assume every embedded field is scalar |
+| `@Column(nullable = false)` still allows invalid data | Annotation does not replace all business validation | DB constraints, Bean Validation, and valid domain creation methods |
+| Switching from `@Embedded` to `@Entity` requires extensive code changes | The two storage models have completely different identity/lifecycle | Plan migrations, foreign keys, queries, and domain APIs—not just annotation changes |
 
-### 15.1. Một lời nhắc về equality của entity và value object
+### 15.1. A reminder on entity vs. value object equality
 
-Việc override `equals/hashCode` của `Address` hay `Money` để so sánh theo nội dung thường phù hợp; áp dụng y nguyên cho entity có `@GeneratedValue` lại là một vấn đề khác vì entity có danh tính thay đổi trong vòng đời. Đừng xem hai chiến lược như công thức dùng chung.
+Overriding `equals/hashCode` on `Address` or `Money` to compare by content is usually appropriate; applying the exact same approach to an entity with `@GeneratedValue` is a different matter because an entity's identity can change across its lifecycle. Do not treat the two strategies as a one-size-fits-all formula.
 
-### 15.2. Một lời nhắc về hiệu suất
+### 15.2. A reminder on performance
 
-Nhiều cột embedded thường không làm tăng số bảng phải join, vì các cột nằm ngay trong bảng owner. Nhưng một entity có hàng trăm cột từ nhiều lớp embeddable cũng tạo tác động tới độ rộng row, kích thước index, cấu trúc query và migration. Không nhất thiết nhúng mọi thứ chỉ để tránh join; quyết định cần dựa vào access pattern và trách nhiệm nghiệp vụ.
+Many embedded columns generally do not increase the number of joined tables, since the columns reside right inside the owner's table. Yet an entity with hundreds of columns from many embeddable layers also impacts row width, index size, query structure, and migrations. Do not embed everything just to avoid joins; decisions should be based on access patterns and domain responsibilities.
 
-Với association bên trong embeddable, fetch liên quan có thể tạo SQL bổ sung hoặc join tùy mapping/query. Không suy ra "embedded = không bao giờ truy vấn thêm" trong mọi trường hợp.
+With associations inside an embeddable, related fetches can still trigger additional SQL or joins depending on mapping and queries. Do not deduce that "embedded = never executes extra queries" in all scenarios.
 
-## 16. Từ schema cũ sang `@Embeddable`
+## 16. Moving from a legacy schema to `@Embeddable`
 
-Giả sử bảng `customers` hiện có các cột `street`, `city`, `postal_code` và entity đang khai báo ba trường chuỗi rời rạc. Tái cấu trúc sang `Address` **có thể không cần thay đổi dữ liệu DB** nếu mapping cột giữ nguyên:
+Suppose the `customers` table already has columns `street`, `city`, `postal_code` and the entity declares three separate string fields. Refactoring to `Address` **may not require database data changes** if column mappings remain unchanged:
 
-Trước:
+Before:
 
 ```java
 @Column(name = "street")
@@ -872,49 +872,49 @@ private String city;
 private String postalCode;
 ```
 
-Sau:
+After:
 
 ```java
 @Embedded
 private Address address;
 ```
 
-Với điều kiện các cột trong `Address` được khai báo đúng tên, độ dài và ràng buộc, đây là **refactor mô hình Java** giữ nguyên schema về mặt nguyên tắc. Tuy nhiên, phải cập nhật code truy cập từ `customer.getCity()` thành `customer.getAddress().getCity()`, JPQL path, DTO mapping và code xử lý null; không được chỉ nhìn vào tên cột SQL.
+Provided the columns in `Address` are declared with the exact names, lengths, and constraints, this is a **Java model refactor** that preserves the schema in principle. However, access code must be updated from `customer.getCity()` to `customer.getAddress().getCity()`, along with JPQL paths, DTO mappings, and null-handling code; do not look only at SQL column names.
 
-Ngược lại, nếu trước đó có bảng `addresses` được entity tham chiếu qua foreign key, chuyển thành `@Embedded` có nghĩa **chuyển dữ liệu từ bảng phụ vào các cột owner**, xử lý quan hệ chia sẻ và dữ liệu trùng lặp. Đây là thay đổi mô hình lưu trữ thực sự, cần migration và chiến lược rollback.
+Conversely, if there was previously an `addresses` table referenced by the entity via a foreign key, switching to `@Embedded` means **migrating data from the auxiliary table into the owner's columns**, handling shared relationships and duplicate data. That is a real storage-model change requiring migrations and a rollback strategy.
 
-Một lộ trình chuyển đổi hợp lý:
+A sensible migration path:
 
-1. Xác nhận địa chỉ có hay không **danh tính nghiệp vụ và chia sẻ độc lập**; nếu có, giữ entity.
-2. Xác nhận cột SQL sẽ nằm ở bảng nào, tên và constraints thế nào.
-3. Viết value type với quy tắc hợp lệ và equality rõ ràng.
-4. Ánh xạ một vị trí nhúng, sau đó áp dụng `@AttributeOverride` nếu có nhiều vị trí.
-5. Đồng bộ migration/schema và đường dẫn truy vấn với tên field mới.
-6. Đánh giá null, dirty checking, value immutability và DTO ở ranh giới transaction.
+1. Confirm whether the address has **domain identity and independent sharing**; if so, keep it as an entity.
+2. Confirm which table holds the SQL columns, their names, and their constraints.
+3. Write the value type with clear validation rules and equality.
+4. Map one embedded site, then apply `@AttributeOverride` if there are multiple sites.
+5. Synchronize migrations/schema and query paths with the new field names.
+6. Evaluate null handling, dirty checking, value immutability, and DTOs at transaction boundaries.
 
-## 17. Tình huống luyện tập
+## 17. Practice scenarios
 
-### Bài tập A — Hai địa chỉ trong một đơn hàng
+### Exercise A — Two addresses on one order
 
-Cho entity `PurchaseOrder` có `Address billingAddress` và `Address shippingAddress`. Hãy thiết kế mapping sao cho database có:
+Given a `PurchaseOrder` entity with `Address billingAddress` and `Address shippingAddress`. Design the mapping so the database has:
 
 ```text
 billing_street, billing_city, billing_postal_code
 shipping_street, shipping_city, shipping_postal_code
 ```
 
-Cách giải trực tiếp là hai `@Embedded` cùng kiểu và hai bộ `@AttributeOverrides`. Không cần bảng `address` nếu hai địa chỉ chỉ là snapshot thuộc đơn hàng.
+The direct solution is two `@Embedded` fields of the same type and two sets of `@AttributeOverrides`. No `address` table is needed if both addresses are merely snapshots belonging to the order.
 
-### Bài tập B — Tập số điện thoại
+### Exercise B — A collection of phone numbers
 
-Một tài khoản có nhiều số điện thoại, mỗi số gồm mã quốc gia và số nội hạt; không có ID riêng. Dùng `@Embeddable PhoneNumber` và `@ElementCollection` để lưu ở bảng riêng. Hãy cân nhắc xem nên dùng `List` (có thứ tự và có thể trùng) hay `Set` (không trùng theo `equals/hashCode`), và đặt constraint DB thế nào để chống dữ liệu trùng khi có concurrent update.
+An account has multiple phone numbers, each consisting of a country code and a local number; there is no separate ID. Use `@Embeddable PhoneNumber` and `@ElementCollection` to store them in a separate table. Consider whether to use a `List` (ordered and allowing duplicates) or a `Set` (unique per `equals/hashCode`), and how to place DB constraints to prevent duplicate data during concurrent updates.
 
-### Bài tập C — Giá trị tiền và khóa tổng hợp
+### Exercise C — Monetary amounts and composite keys
 
-Một đơn hàng có tổng tiền (`Money`) và nhiều chi tiết được xác định bằng `(order_id, line_no)`. Đối với tổng tiền, dùng `@Embedded Money`. Với khóa chi tiết, dùng `@EmbeddedId OrderLineId` nếu composite key là lựa chọn đã chốt. Hai type đều là embeddable nhưng có **vai trò hoàn toàn khác nhau trong mapping**.
+An order has a total amount (`Money`) and multiple line items identified by `(order_id, line_no)`. For the total amount, use `@Embedded Money`. For the line item key, use `@EmbeddedId OrderLineId` if a composite key is the chosen design. Both types are embeddables, yet they play **completely different roles in the mapping**.
 
-## 18. Kết luận về trách nhiệm mapping
+## 18. Summary of mapping responsibilities
 
-`@Embeddable` diễn đạt **cấu trúc và ngữ nghĩa của một giá trị**; `@Embedded` khai báo **nơi giá trị đó thuộc về entity khác**. Hibernate theo dõi giá trị nhúng thông qua owner và, trong mapping quan hệ tiêu chuẩn, trải các thuộc tính thành cột ở bảng owner. Khi một kiểu được sử dụng nhiều lần, `@AttributeOverride` và `@AssociationOverride` làm rõ vị trí các cột và khóa ngoại. Khi có nhiều giá trị, `@ElementCollection` mô tả collection table; khi giá trị làm khóa tổng hợp, `@EmbeddedId` mô tả một identifier chuyên biệt.
+`@Embeddable` expresses **the structure and semantics of a value**; `@Embedded` declares **where that value belongs to another entity**. Hibernate tracks the embedded value through its owner and, in standard relational mapping, flattens the attributes into columns in the owner's table. When a type is used multiple times, `@AttributeOverride` and `@AssociationOverride` clarify column and foreign key locations. When there are multiple values, `@ElementCollection` describes a collection table; when a value serves as a composite key, `@EmbeddedId` describes a specialized identifier.
 
-Chọn `@Embeddable` khi **danh tính riêng không có ý nghĩa và các trường tạo thành một khái niệm giá trị thống nhất**. Giữ quy tắc equality, null, bất biến, tên cột và vòng đời dữ liệu nhất quán từ domain tới schema. Khi dữ liệu thực sự cần tham chiếu, quyền sở hữu hoặc vòng đời độc lập, một entity riêng thường phản ánh nghiệp vụ chính xác hơn.
+Choose `@Embeddable` when **independent identity has no meaning and the fields form a cohesive value concept**. Keep equality, null handling, immutability, column naming, and data lifecycle consistent from the domain down to the schema. When data genuinely requires independent referencing, ownership, or lifecycle, a separate entity usually reflects the domain more accurately.

@@ -1,62 +1,62 @@
-# Bảo vệ tài nguyên cần xác nhận hoặc được miễn pruning và deletion
+# Protecting Resources Requiring Confirmation or Exempt from Pruning and Deletion
 
-Một Application có thể được xóa mà dữ liệu bên dưới vẫn cần giữ. Ngược lại, một resource có thể bị loại khỏi Git trong khi Application tiếp tục tồn tại. Hai tình huống này đi qua những đường xử lý khác nhau trong Argo CD.
+An Application may be deleted while underlying data must stay. Conversely, a resource may be removed from Git while the Application continues to exist. These two situations follow different processing paths in Argo CD.
 
-Bảo vệ đúng bắt đầu bằng câu hỏi: **đang muốn chặn pruning khi đồng bộ, hay chặn việc dọn tài nguyên khi xóa Application?** Sau đó mới chọn giữa giữ lại có chủ đích và yêu cầu xác nhận trước khi tiếp tục.
+Proper protection begins with the question: **do you want to block pruning during sync, or block resource cleanup when deleting the Application?** Only then choose between intentional retention and requiring confirmation before proceeding.
 
-Bài thuộc chương **Vòng đời tài nguyên** của module **DEVOPS_ARGO_CD**. Nội dung tập trung vào `Prune=false`, `Prune=confirm`, `Delete=false`, `Delete=confirm`, cách đưa chúng vào nguồn khai báo và cách kiểm chứng trước khi vận hành tài nguyên quan trọng.
+This lesson belongs to the **Resource Lifecycle** chapter of the **DEVOPS_ARGO_CD** module. Content covers `Prune=false`, `Prune=confirm`, `Delete=false`, `Delete=confirm`, placing them into declarative sources, and verifying them before operating critical resources.
 
-## 1. Phân biệt hai đường làm mất resource
+## 1. Distinguishing Two Paths That Remove Resources
 
-### Pruning trong một lần sync
+### Pruning During a Sync
 
-Giả sử Git từng khai báo ConfigMap `catalog-settings`, resource đã được triển khai và Argo CD còn nhận diện nó thuộc Application. Sau một commit, manifest đó không còn trong desired state.
+Suppose Git previously declared ConfigMap `catalog-settings`, the resource was deployed, and Argo CD still recognizes it as belonging to the Application. After a commit, that manifest is no longer in desired state.
 
-Một lần sync có bật prune có thể dọn resource thừa tương ứng. Application vẫn tồn tại; điều thay đổi là tập resource mong muốn.
+A sync with prune enabled can clean up the corresponding extraneous resource. The Application still exists; what changed is the desired resource set.
 
-### Dọn resource khi xóa Application
+### Resource Cleanup Upon Application Deletion
 
-Một người hoặc controller yêu cầu xóa Application. Nếu cơ chế cascading deletion được dùng, application controller dọn những resource thuộc phạm vi xóa của Application trước khi hoàn tất việc xóa Application.
+A person or controller requests deleting the Application. If cascading deletion is used, the application controller cleans up resources within the Application's deletion scope before finalizing Application deletion.
 
-Argo CD sử dụng finalizer cho cơ chế này. Xóa không cascading là một lựa chọn khác, giữ resource và chỉ bỏ Application theo hành vi tương ứng. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+Argo CD uses finalizers for this mechanism. Non-cascading deletion is another option that keeps resources and removes only the Application under its corresponding behavior. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-| Tình huống | Nhóm tùy chọn cần đánh giá |
+| Situation | Option Group to Evaluate |
 |---|---|
-| Resource rời desired state, sync có prune | Prune |
-| Application bị xóa và controller dọn resource | Delete |
-| Người khác gọi API xóa trực tiếp resource | Không được bảo vệ đầy đủ bằng các tùy chọn Argo CD này |
-| Namespace chứa resource bị xóa | Phải xét lifecycle của namespace và mọi tài nguyên bên trong |
-| Một workflow apply có thể thay thế/tạo lại object | Phải xét hành vi apply và tác động riêng |
+| Resource leaves desired state, sync has prune | Prune |
+| Application deleted and controller cleans up resources | Delete |
+| Someone calls API to delete resource directly | Not fully protected by these Argo CD options |
+| Namespace containing resource gets deleted | Must evaluate namespace lifecycle and everything inside |
+| An apply workflow may replace/recreate object | Must evaluate apply behavior and side effects separately |
 
-Vì vậy, câu “đã có annotation bảo vệ” chưa đủ. Cần nêu tên tùy chọn, đường thao tác và nguồn phát sinh thao tác đó.
+Therefore, saying "it has a protection annotation" is insufficient. Specify the option name, operation path, and source triggering that operation.
 
-## 2. Ma trận chọn giữ lại hoặc yêu cầu xác nhận
+## 2. Matrix for Choosing Retention or Confirmation
 
-| Ý định | Cấu hình trên resource | Kết quả cần kiểm chứng |
+| Intent | Configuration on Resource | Result to Verify |
 |---|---|---|
-| Giữ object khi nó cần được prune | Prune=false | Resource không bị prune qua đường này |
-| Cho prune sau một quyết định xác nhận | Prune=confirm | Operation chờ xác nhận phù hợp |
-| Giữ object khi Application bị dọn cascading | Delete=false | Resource được bỏ qua trong bước dọn Application |
-| Cho dọn khi xóa Application sau xác nhận | Delete=confirm | Việc dọn chờ xác nhận phù hợp |
-| Giữ qua cả hai đường | Prune=false,Delete=false | Cả hai tình huống được thử riêng |
-| Yêu cầu xác nhận qua cả hai đường | Prune=confirm,Delete=confirm | Kiểm chứng từng loại operation |
+| Keep object when it would be pruned | Prune=false | Resource is not pruned via this path |
+| Allow pruning after a confirmation decision | Prune=confirm | Operation waits for appropriate confirmation |
+| Keep object during cascading Application deletion | Delete=false | Resource is skipped in Application cleanup step |
+| Allow cleanup on Application deletion after confirmation | Delete=confirm | Cleanup waits for appropriate confirmation |
+| Keep across both paths | Prune=false,Delete=false | Both scenarios tested separately |
+| Require confirmation across both paths | Prune=confirm,Delete=confirm | Verify each operation type |
 
-Tên và cách dùng bốn tùy chọn được mô tả trong [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/). Ví dụ trong bài đặt cấu hình ở annotation của resource để phạm vi tác động dễ đọc.
+Names and usage of the four options are documented in [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/). Examples in this lesson place configuration in the resource annotation so impact scope is easy to read.
 
-### Giữ lại không giống chờ một lần duyệt
+### Retention Differs from Waiting for One-Time Approval
 
-`false` thể hiện quyết định bỏ qua việc dọn theo đường đó. Không nên vận hành nó như một bước “đợi duyệt rồi tự chạy”.
+`false` expresses a decision to skip cleanup along that path. Do not operate it as a "wait for approval then auto-run" step.
 
-`confirm` thể hiện có một hành động đang chờ quyền tiếp tục. Người duyệt phải đọc danh sách resource và ngữ cảnh operation trước khi xác nhận.
+`confirm` indicates an action waiting for authorization to proceed. Reviewers must inspect the resource list and operation context before confirming.
 
-Hai nhu cầu thường dẫn đến quy trình khác nhau:
+Two needs typically lead to different workflows:
 
-- Một PVC cần sống lâu hơn Application có thể cần retention và chủ sở hữu tiếp nhận.
-- Một resource sẽ hết nhu cầu sau migration có thể cần một điểm xác nhận khi điều kiện thu hồi đã đủ.
+- A PVC that must outlive its Application may need retention and a receiving owner.
+- A resource no longer needed after migration may need a confirmation gate once decommissioning conditions are met.
 
-## 3. Khai báo annotation tại đúng resource
+## 3. Declaring the Annotation on the Exact Resource
 
-Ví dụ một ConfigMap cần được giữ khi nó rời desired state và khi Application bị xóa:
+Example ConfigMap that must stay when leaving desired state and when the Application is deleted:
 
 ```yaml
 apiVersion: v1
@@ -70,7 +70,7 @@ data:
   lifecycle: retained-until-handover
 ```
 
-Một resource cần được review ở cả hai đường:
+A resource requiring review on both paths:
 
 ```yaml
 metadata:
@@ -78,41 +78,41 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=confirm,Delete=confirm
 ```
 
-Nếu resource đã có tùy chọn khác trong cùng annotation, hợp nhất vào một giá trị đúng cú pháp. Không tạo hai key `argocd.argoproj.io/sync-options` trùng nhau trong YAML rồi trông chờ cả hai được giữ.
+If the resource already carries another option in the same annotation, merge them into one syntactically valid value. Do not create duplicate `argocd.argoproj.io/sync-options` keys in YAML expecting both to be preserved.
 
-Không gán đồng thời hai giá trị khác nhau cho cùng tên tùy chọn, chẳng hạn `Prune=false,Prune=confirm`. Hãy biểu đạt một quyết định rõ ràng cho mỗi đường thao tác.
+Do not assign two conflicting values for the same option name simultaneously, such as `Prune=false,Prune=confirm`. Express one clear decision per operation path.
 
-### Resource đích và Application chứa nó là hai object khác nhau
+### Target Resource and Containing Application Are Different Objects
 
-Nếu muốn giữ ConfigMap, đặt tùy chọn lên ConfigMap. Annotation trên Application có thể có ý nghĩa đối với Application như một resource của một nguồn cấp trên; nó không tự được sao chép xuống mọi object con.
+To keep a ConfigMap, place the option on the ConfigMap. An annotation on the Application may apply to the Application as a resource of an upper source; it is not automatically copied down to every child object.
 
-Tài liệu hiện hành còn có những tùy chọn mặc định ở `spec.syncPolicy.syncOptions` của Application. Nếu dùng cách đó, kiểm tra phiên bản và quy tắc resource override thực tế. Không giả định môi trường cũ hỗ trợ giống tài liệu stable mới; lab dùng annotation từng resource.
+Current documentation also describes default options in `spec.syncPolicy.syncOptions` on the Application. If using that approach, verify version support and actual resource override rules. Do not assume older environments behave identically to recent stable docs; the lab uses per-resource annotations.
 
-## 4. Đưa bảo vệ xuống live trước khi loại manifest
+## 4. Propagate Protection Live Before Removing the Manifest
 
-Một lỗi quy trình thường gặp:
+A common workflow mistake:
 
 ```text
-Resource live chưa có Prune=false
+Live resource does not yet have Prune=false
 ↓
-Một commit vừa dự định thêm bảo vệ vừa xóa file manifest
+One commit intends to add protection and delete the manifest file at once
 ↓
-Desired state không còn object để áp dụng annotation
+Desired state no longer has the object to apply the annotation
 ```
 
-Ý định “đã thêm annotation trong kế hoạch” không có nghĩa API đã nhận nó.
+Intending "added annotation in the plan" does not mean the API received it.
 
-Với một resource đang được quản lý, dùng hai mốc riêng:
+For a managed resource, use two separate milestones:
 
-1. Sửa nguồn để thêm bảo vệ, review và sync cấu hình này.
-2. Đọc live xác nhận annotation đúng; sau đó mới review bước loại manifest hoặc xóa Application.
+1. Edit source to add protection, review, and sync this configuration.
+2. Read live state to confirm exact annotation; only then review removing the manifest or deleting the Application.
 
-Một đoạn đọc metadata có mục tiêu:
+A targeted metadata read snippet:
 
 ```powershell
 $resourceState = kubectl --context workload-prod get configmap durable-settings `
     -n catalog-prod -o json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được resource cần bảo vệ' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read resource requiring protection' }
 [PSCustomObject]@{
     Namespace = $resourceState.metadata.namespace
     Name = $resourceState.metadata.name
@@ -122,39 +122,39 @@ if ($LASTEXITCODE -ne 0) { throw 'Không đọc được resource cần bảo v�
 }
 ```
 
-Thay context, loại resource và tên bằng mục tiêu đã xác minh. Không dùng một lượt quét toàn cluster khi chỉ cần xác nhận một nhóm object đã chốt.
+Substitute verified context, resource kind, and name. Do not run a cluster-wide scan when verifying a specific set of objects.
 
-### Tại sao phải đọc cả UID và deletionTimestamp?
+### Why Read Both UID and deletionTimestamp?
 
-UID giúp phát hiện object đã bị thay bằng bản khác cùng tên. deletionTimestamp cho biết API đã tiếp nhận yêu cầu xóa; lúc này thêm một annotation không nên được xem như thao tác hoàn tác yêu cầu đó.
+UID helps detect if the object was replaced by another instance with the same name. `deletionTimestamp` indicates the API already accepted a delete request; adding an annotation at that point must not be treated as undoing that request.
 
-Một kế hoạch phục hồi cần xử lý tình trạng đã xảy ra thật, thay vì chỉ đảo commit và kỳ vọng lịch sử API tự quay lại.
+A recovery plan must address what actually happened rather than reverting commits and expecting API history to rewind.
 
-## 5. Hiểu trạng thái khi prune bị bỏ qua hoặc chờ duyệt
+## 5. Understanding Status When Pruning Is Skipped or Pending Approval
 
-Một resource còn live nhưng không còn desired vẫn là chênh lệch cần được giải thích. Với `Prune=false`, result có thể cho biết pruning bị bỏ qua và Application vẫn OutOfSync.
+A resource still live yet absent from desired state remains a difference needing explanation. With `Prune=false`, results may show pruning skipped while the Application stays `OutOfSync`.
 
-Với `Prune=confirm`, operation có thể ở trạng thái chờ xác nhận pruning. Phân biệt điều này với lỗi API, lỗi quyền hoặc việc xóa đã được gửi nhưng resource còn finalizer Kubernetes.
+With `Prune=confirm`, the operation may wait for pruning confirmation. Distinguish this from API errors, permission errors, or deletions already sent where the resource retains a Kubernetes finalizer.
 
-Engine hiện hành có nhánh riêng để phát hiện prune disabled và prune confirmation từ annotation/default tương ứng. [Prune handling trong sync engine](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
+The current engine has dedicated branches to detect prune-disabled and prune-confirmation from corresponding annotations/defaults. [Prune handling in sync engine](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
 
-| Quan sát | Điều cần đọc tiếp |
+| Observation | What to Read Next |
 |---|---|
-| Pruning skipped | Tùy chọn false có đúng ý định và live đã nhận chưa? |
-| Waiting for pruning confirmation | Danh sách resource chờ duyệt của operation hiện tại |
-| Resource có deletionTimestamp | API đã nhận xóa; xem controller/finalizer liên quan |
-| Forbidden | Quyền thực thi, không tự diễn giải thành retention |
-| App OutOfSync nhưng resource được giữ | Desired/live và lý do giữ lại đã được ghi rõ chưa? |
+| Pruning skipped | Is the `false` option intentional and present live? |
+| Waiting for pruning confirmation | List of resources pending approval in current operation |
+| Resource has deletionTimestamp | API accepted delete; inspect relevant controller/finalizer |
+| Forbidden | Execution permissions; do not misinterpret as retention |
+| App OutOfSync while resource kept | Are desired/live state and retention reason documented? |
 
-### Không dùng màu xanh để thay quyết định lifecycle
+### Do Not Use Green Status to Replace Lifecycle Decisions
 
-`IgnoreExtraneous` là một compare option ảnh hưởng cách tính sync status của resource thừa. Nó không là tùy chọn retention hoặc một bản phê duyệt xóa. Health có thể vẫn ảnh hưởng health của ứng dụng. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
+`IgnoreExtraneous` is a compare option affecting how sync status is calculated for extraneous resources. It is not a retention option or a deletion approval. Health may still influence application health. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
 
-Nếu dùng để giảm nhiễu cho một resource được giữ có chủ đích, vẫn cần hồ sơ owner, consumer và tiêu chí thu hồi. Trong lab, giữ nguyên tín hiệu chênh lệch để quan sát rõ hành vi.
+If used to reduce noise for an intentionally retained resource, you still need an owner profile, consumer list, and decommissioning criteria. In the lab, keep the diff signal visible to clearly observe behavior.
 
-## 6. Xác nhận nằm trên Application và gắn với thời điểm operation
+## 6. Confirmation Lives on the Application and Binds to Operation Time
 
-Cơ chế được tài liệu mô tả sử dụng annotation sau trên Application:
+The documented mechanism uses this annotation on the Application:
 
 ```yaml
 metadata:
@@ -162,30 +162,30 @@ metadata:
     argocd.argoproj.io/deletion-approved: "2026-12-01T09:30:00Z"
 ```
 
-Timestamp trên chỉ minh họa cấu trúc, không dùng nguyên giá trị mẫu làm quyết định cho một operation thật.
+The timestamp above only illustrates structure; do not reuse the sample value as a decision for a real operation.
 
-Trong mã hiện hành, hàm kiểm tra yêu cầu timestamp hợp lệ theo RFC3339 và không sớm hơn mốc được truyền vào. Sync truyền thời điểm bắt đầu operation; đường xóa Application dùng thời điểm Application bị yêu cầu xóa. [Approval timestamp trong API](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/types.go), [Sync confirmation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync.go).
+In current code, the check function requires a valid RFC3339 timestamp not earlier than the passed-in reference time. Sync passes the operation start time; Application deletion passes the time the Application was requested for deletion. [Approval timestamp in API](https://raw.githubusercontent.com/argoproj/argo-cd/stable/pkg/apis/application/v1alpha1/types.go), [Sync confirmation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync.go).
 
-Hệ quả vận hành:
+Operational consequences:
 
-- Annotation cũ không phải sự chấp thuận chung cho mọi operation về sau.
-- Đặt annotation lên resource cần dọn không thay việc xác nhận ở Application.
-- Không tạo timestamp xa trong tương lai để né các lần review sau.
-- Không đưa một timestamp phê duyệt cố định vào template Git dùng mãi.
+- An old annotation is not blanket approval for all future operations.
+- Putting the annotation on the resource to clean up does not substitute for approving on the Application.
+- Do not fabricate a far-future timestamp to bypass future reviews.
+- Do not hardcode a static approval timestamp into a Git template forever.
 
-### Quyết định duyệt phải có phạm vi review
+### Approval Decisions Must Have a Reviewed Scope
 
-Trước khi xác nhận, ghi Application, cluster đích, revision hoặc nguồn cấu hình, operation đang chờ và toàn bộ resource liên quan. Annotation cấp Application không biểu đạt một danh sách UID riêng cho từng object.
+Before confirming, record the Application, target cluster, revision or configuration source, pending operation, and all involved resources. An Application-level annotation does not encode a per-object UID list.
 
-Nếu phạm vi đã đổi từ lúc review, đọc lại trước khi tạo approval. Không suy rằng bấm một resource trong UI luôn có nghĩa mọi cơ chế chỉ tác động duy nhất resource đó.
+If scope changed since review, re-read before generating approval. Do not assume clicking one resource in the UI always means every mechanism touches only that single resource.
 
-Quyền sửa annotation trên Application là một phần của quy trình cho phép tiếp tục. Tách trách nhiệm review và quyền thao tác theo mô hình tổ chức khi cần; một lời nhắn trong ticket chưa phải bằng chứng hệ thống đã nhận approval.
+Permission to edit the annotation on the Application is part of the authorization flow to proceed. Separate review accountability and operational execution permissions per organizational model when needed; a comment in a ticket is not proof the system received approval.
 
-## 7. Delete=false và Delete=confirm trong cascading deletion
+## 7. Delete=false and Delete=confirm in Cascading Deletion
 
-Khi Application được xóa cascading, controller phải quyết định resource nào được đưa vào danh sách dọn và resource nào đòi hỏi xác nhận. `Delete=false` được xử lý ở đường này, khác với lựa chọn prune của một lần sync. [Application deletion controller](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/appcontroller.go).
+When an Application is cascade-deleted, the controller decides which resources enter the cleanup list and which require confirmation. `Delete=false` is processed on this path, distinct from a sync operation's prune option. [Application deletion controller](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/appcontroller.go).
 
-Ví dụ resource chỉ có:
+Example resource carrying only:
 
 ```yaml
 metadata:
@@ -193,54 +193,54 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false
 ```
 
-Không kết luận nó được giữ khi Application bị xóa. Nếu lifecycle yêu cầu giữ qua cả hai đường, biểu đạt cả `Prune=false` và `Delete=false`, rồi kiểm chứng riêng.
+Do not conclude it will be kept if the Application is deleted. If lifecycle requires retention across both paths, express both `Prune=false` and `Delete=false`, and verify each separately.
 
-Tương tự, chỉ có `Delete=false` không phải lý do để cho phép một lần prune mà chưa đánh giá tác động.
+Similarly, having only `Delete=false` is no reason to allow a prune without assessing impact.
 
-### Xác nhận giao diện và xác nhận resource có thể là hai bước
+### UI Confirmation and Resource Confirmation Can Be Two Steps
 
-Một hộp thoại hỏi có muốn xóa Application chưa chứng minh resource mang `Delete=confirm` đã được duyệt theo cơ chế cần thiết. Đọc trạng thái Application/controller và danh sách resource chờ sau yêu cầu xóa.
+A dialog asking whether to delete the Application does not prove resources carrying `Delete=confirm` were approved under the required mechanism. Inspect Application/controller state and the pending resource list after submitting the delete request.
 
-Không bỏ finalizer của Application chỉ vì nó chưa biến mất ngay. Application có thể đang chờ đúng điều kiện mà đội vận hành chủ động đặt ra.
+Do not remove the Application's finalizer just because it has not disappeared immediately. The Application may be waiting on the exact condition operators intentionally configured.
 
-Nếu muốn đổi từ cascading sang giữ resource, phải đánh giá tình trạng hiện tại, những yêu cầu xóa đã gửi và ownership sau đó. Gỡ finalizer không phục hồi object đã mất và không tự tạo kế hoạch nhận quản lý mới.
+To switch from cascading to keeping resources, evaluate current state, already-sent delete requests, and subsequent ownership. Stripping the finalizer does not restore lost objects and does not automatically create a new management adoption plan.
 
-## 8. Giới hạn cần tính trong thiết kế bảo vệ
+## 8. Limits to Account for When Designing Protection
 
-Những tùy chọn trong bài là chính sách cho những đường xử lý Argo CD tương ứng. Chúng không bao phủ mọi cách object có thể bị mất hoặc bị thay đổi.
+The options in this lesson represent policies for corresponding Argo CD processing paths. They do not cover every way an object can be lost or modified.
 
-### Namespace và owner/dependent
+### Namespaces and Owner/Dependent
 
-Một ConfigMap có `Delete=false` vẫn nằm trong lifecycle của namespace chứa nó. Không thiết kế retention dữ liệu với giả định namespace có thể được dọn tùy ý.
+A ConfigMap with `Delete=false` still sits inside the lifecycle of its containing namespace. Do not design data retention assuming the namespace can be wiped arbitrarily.
 
-Quan hệ ownerReference và garbage collection cũng cần được kiểm tra theo loại resource. Kubernetes có cơ chế dọn dependent riêng; annotation Argo CD không thay định nghĩa của những quan hệ đó. [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
+OwnerReference and garbage collection relationships must also be checked per resource type. Kubernetes has its own dependent cleanup mechanisms; Argo CD annotations do not alter definitions of those relationships. [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
 
-### API trực tiếp và các writer khác
+### Direct API and Other Writers
 
-Một tài khoản có quyền xóa trực tiếp resource, một operator hoặc một công cụ khác không nhất thiết đọc chính sách Argo CD. Nếu mục tiêu là ngăn mọi người xóa tùy tiện, cần thiết kế quyền và chính sách API tương ứng, không chỉ thêm annotation.
+An account with direct resource delete permissions, an operator, or another tool does not necessarily read Argo CD policies. If the goal is preventing arbitrary deletion by anyone, design matching API permissions and policies rather than relying solely on annotations.
 
-### Apply và thay thế object
+### Apply and Object Replacement
 
-Không suy rằng miễn prune/deletion đồng nghĩa mọi lần apply sẽ giữ nguyên dữ liệu hoặc UID. Các cách replace, force, hook cleanup hay controller chuyên biệt cần được đánh giá theo hành vi của chúng.
+Do not assume prune/deletion exemption means every apply preserves data or UIDs. Replace, force, hook cleanup, or specialized controllers must be evaluated by their own behavior.
 
-### Giữ PVC không đồng nghĩa đã bảo vệ toàn bộ dữ liệu
+### Keeping a PVC Does Not Mean All Data Is Protected
 
-Một PVC còn tồn tại không tự chứng minh có backup dùng được. Khi đánh giá thu hồi, đọc thêm PV, StorageClass/reclaim policy, cơ chế lưu trữ và quy trình phục hồi thực tế. [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
+An existing PVC does not itself prove usable backups exist. When evaluating decommissioning, also check the PV, StorageClass/reclaim policy, storage backend, and real restore procedures. [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
 
-Retention ở tầng GitOps là một thành phần của lifecycle dữ liệu. Nó không thay bài kiểm chứng restore và không quyết định thay chính sách lưu trữ bên dưới.
+Retention at the GitOps layer is one component of data lifecycle. It does not replace restore verification and does not override underlying storage policies.
 
-## 9. Lab: so sánh bốn chính sách bằng ConfigMap
+## 9. Lab: Comparing Four Policies Using ConfigMaps
 
-Lab dùng ConfigMap để dễ quan sát và không cần storage thật. Chuẩn bị:
+The lab uses ConfigMaps for easy observation without needing real storage. Preparation:
 
-- Namespace đích `lifecycle-guard-lab` đã tồn tại, dành riêng cho thực hành.
-- Argo CD và CLI có quyền phù hợp; context/cluster đích được xác minh.
-- Repository lab do người học quản lý; Application trong bài được tạo trực tiếp, không bị một ApplicationSet hoặc app cha tạo lại.
-- Namespace đích không được đưa vào cùng tập manifest để dọn trong bài.
+- Dedicated target namespace `lifecycle-guard-lab` already exists for practice.
+- Argo CD and CLI have appropriate permissions; context/target cluster are verified.
+- Lab repository is learner-managed; the lesson's Application is created directly, not recreated by an ApplicationSet or parent app.
+- The target namespace is not included in the same manifest set for cleanup in this exercise.
 
-Ví dụ dùng Argo CD ở namespace `argocd`, cluster đích in-cluster. Nếu môi trường khác, thay server và context bằng giá trị đã được đăng ký/xác minh.
+Examples assume Argo CD in namespace `argocd` and an in-cluster destination. If your environment differs, replace server and context with registered/verified values.
 
-### 9.1. Project và Application riêng
+### 9.1. Dedicated Project and Application
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -274,9 +274,9 @@ spec:
     namespace: lifecycle-guard-lab
 ```
 
-Thay repository bằng nguồn thật, tạo project/Application theo quy trình lab. Không bật automated sync để quan sát từng operation. Không đặt `IgnoreExtraneous` trong bài.
+Substitute the real repository source, create the project/Application per lab procedures. Leave automated sync disabled to observe each operation. Do not set `IgnoreExtraneous` in this exercise.
 
-### 9.2. Khai báo bốn ConfigMap ở path nguồn
+### 9.2. Declare Four ConfigMaps in the Source Path
 
 ```yaml
 apiVersion: v1
@@ -320,7 +320,7 @@ data:
   role: observe-application-deletion-confirmation
 ```
 
-Xác minh những tên này chưa thuộc công cụ khác trong namespace lab. Commit/push rồi review và triển khai:
+Confirm these names are not owned by another tool in the lab namespace. Commit/push, then review and deploy:
 
 ```bash
 argocd app diff lifecycle-guard-lab
@@ -329,19 +329,19 @@ argocd app get lifecycle-guard-lab --refresh
 kubectl get configmaps -n lifecycle-guard-lab
 ```
 
-Trước bước tiếp theo, đọc annotation và ghi UID của cả bốn ConfigMap. Nếu live chưa nhận đúng tùy chọn, dừng ở đây để xử lý khác biệt; chưa thực hành xóa.
+Before the next step, read annotations and record UIDs for all four ConfigMaps. If live objects have not received the exact options, stop here to resolve the discrepancy; do not practice deletion yet.
 
-### 9.3. Loại hai resource thuộc nhóm prune khỏi Git
+### 9.3. Remove the Two Prune-Group Resources from Git
 
-Sửa nguồn để chỉ còn `delete-exempt` và `delete-review`. Không xóa chúng khỏi API bằng kubectl. Commit/push thay đổi nguồn, đọc diff và danh sách resource.
+Edit the source so only `delete-exempt` and `delete-review` remain. Do not delete them from the API via `kubectl`. Commit/push the source change, inspect diff and resource list.
 
-Sau khi xác nhận phạm vi chỉ là những ConfigMap lab, khởi tạo sync có prune:
+Once scope is confirmed to involve only lab ConfigMaps, trigger sync with prune:
 
 ```bash
 argocd app sync lifecycle-guard-lab --prune
 ```
 
-Operation có thể chờ xác nhận và CLI chưa trả kết quả cuối. Dùng một phiên terminal khác hoặc UI để đọc:
+The operation may pause waiting for confirmation and the CLI may not return a final result yet. Use another terminal session or the UI to read:
 
 ```bash
 argocd app get lifecycle-guard-lab --show-operation
@@ -349,130 +349,130 @@ kubectl get application lifecycle-guard-lab -n argocd -o yaml
 kubectl get configmaps -n lifecycle-guard-lab
 ```
 
-Ghi nhận:
+Record:
 
-| Resource | Mong đợi cần kiểm chứng |
+| Resource | Expected Behavior to Verify |
 |---|---|
-| prune-exempt | Không được prune qua chính sách false |
-| prune-review | Chờ xác nhận phù hợp trước khi prune |
-| delete-exempt | Vẫn nằm trong desired state |
-| delete-review | Vẫn nằm trong desired state |
+| prune-exempt | Not pruned under `false` policy |
+| prune-review | Waits for proper confirmation before pruning |
+| delete-exempt | Still in desired state |
+| delete-review | Still in desired state |
 
-Không dùng một lệnh sync mới để thay thao tác duyệt cho operation đang chờ. Đọc revision, result và message của chính operation hiện tại.
+Do not issue a new sync command in place of approving the pending operation. Read the revision, result, and message of the current operation itself.
 
-### 9.4. Duyệt đúng operation pruning của lab
+### 9.4. Approve Only the Lab's Pruning Operation
 
-Có thể dùng UI/CLI theo phiên bản đang chạy. Ví dụ cách đặt annotation trực tiếp sau khi đã review toàn bộ phạm vi lab:
+You can use UI/CLI according to your running version. Example setting the annotation directly after reviewing the full lab scope:
 
 ```powershell
 $approvalTime = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')
 kubectl annotate application lifecycle-guard-lab -n argocd `
     "argocd.argoproj.io/deletion-approved=$approvalTime" --overwrite
-if ($LASTEXITCODE -ne 0) { throw 'Không ghi được approval của operation lab' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to record approval for lab operation' }
 ```
 
-Đây là bước cho phép tiếp tục, chỉ thực hiện sau khi đã thấy operation cần duyệt. Đọc trạng thái sau đó:
+This step permits continuation; perform it only after seeing the operation needing approval. Read status afterward:
 
 ```bash
 argocd app get lifecycle-guard-lab --refresh --show-operation
 kubectl get configmaps -n lifecycle-guard-lab
 ```
 
-Xác minh `prune-review` đã được dọn, `prune-exempt` còn lại và hai resource của nhóm deletion vẫn tồn tại. Application có thể vẫn OutOfSync vì `prune-exempt` còn live nhưng không còn desired.
+Verify `prune-review` was cleaned up, `prune-exempt` remains, and the two deletion-group resources still exist. The Application may remain OutOfSync because `prune-exempt` is live yet no longer desired.
 
-Không thêm timestamp vào nguồn Git để lần sau tự duyệt. Timestamp của lần prune này cũng không được coi là sự đồng ý cho bước xóa Application phía sau.
+Do not add the timestamp to Git source to auto-approve future runs. This prune timestamp must also not be treated as approval for the subsequent Application deletion step.
 
-### 9.5. Yêu cầu xóa Application cascading
+### 9.5. Request Cascading Application Deletion
 
-Chỉ tiếp tục khi operation pruning đã hoàn tất và đã ghi kết quả. Lệnh sau dành cho Application lab vừa tạo:
+Proceed only after the pruning operation completes and results are recorded. The command below targets the newly created lab Application:
 
 ```bash
 argocd app delete lifecycle-guard-lab --cascade
 ```
 
-Đọc câu hỏi của CLI và xác nhận đúng tên/phạm vi lab. Sau yêu cầu này, đọc Application bằng kubectl trong một phiên khác nếu cần:
+Read the CLI prompt and confirm the exact lab name/scope. After this request, inspect the Application via `kubectl` in another session if needed:
 
 ```bash
 kubectl get application lifecycle-guard-lab -n argocd -o yaml
 kubectl get configmaps -n lifecycle-guard-lab
 ```
 
-Kiểm tra deletionTimestamp, finalizer, trạng thái/resource cần xác nhận và log controller phù hợp. Không dùng việc Application còn tồn tại làm lý do tự gỡ finalizer.
+Inspect `deletionTimestamp`, finalizer, status/resources requiring confirmation, and relevant controller logs. Do not use the Application still existing as a reason to manually strip its finalizer.
 
-Resource `delete-review` được dùng để quan sát điều kiện xác nhận ở đường deletion. Sau khi đọc đúng phạm vi và xác nhận lab có thể dọn, tạo **một approval hiện tại cho yêu cầu xóa này**, theo cùng dạng lệnh annotation ở bước trước.
+Resource `delete-review` is used to observe the confirmation condition on the deletion path. After checking exact scope and confirming the lab can be cleaned up, create **a current approval for this delete request**, following the same annotation command format from the previous step.
 
-### 9.6. Đối chiếu kết quả cuối
+### 9.6. Verify Final Results
 
-Sau khi việc dọn Application hoàn tất:
+After Application cleanup finishes:
 
-| Resource | Kết quả của kịch bản lab |
+| Resource | Lab Scenario Outcome |
 |---|---|
-| prune-review | Đã được prune ở operation trước |
-| prune-exempt | Có thể được dọn khi xóa Application vì chỉ có Prune=false |
-| delete-review | Được dọn sau approval phù hợp cho deletion |
-| delete-exempt | Được giữ theo Delete=false |
+| prune-review | Pruned in the earlier operation |
+| prune-exempt | Can be cleaned up on Application deletion because it only had `Prune=false` |
+| delete-review | Cleaned up after appropriate approval for deletion |
+| delete-exempt | Retained under `Delete=false` |
 
-Xác minh bằng API, không chỉ ảnh chụp UI. Ghi UID/dữ liệu của `delete-exempt` còn lại và việc Application đã được xóa.
+Verify via API, not just UI screenshots. Record the UID/data of the remaining `delete-exempt` and the fact that the Application was deleted.
 
-Nếu kết quả khác, lưu trạng thái hiện tại, kiểm tra đúng version, annotation live và nguồn sở hữu; không lặp lệnh xóa hàng loạt để ép kết quả khớp bảng.
+If results differ, save current state, inspect exact version, live annotations, and owning source; do not repeat bulk delete commands to force results to match the table.
 
-Lab cố ý để lại một resource. Ghi chủ sở hữu và quyết định thu hồi riêng cho nó. Chỉ dọn đúng object lab sau khi kết thúc quan sát; không dùng xóa Namespace như cách mặc định vì namespace có thể chứa tài nguyên khác.
+The lab intentionally leaves one resource behind. Record its owner and separate decommissioning decision. Clean up only the exact lab object once observation concludes; do not default to deleting the Namespace because namespaces may hold other resources.
 
-## 10. Khi ApplicationSet hoặc app cha quản lý Application
+## 10. When ApplicationSet or a Parent App Manages the Application
 
-Một Application có thể được tạo bởi ApplicationSet hoặc nằm trong nguồn của Application cha. Khi đó có nhiều lifecycle liên quan:
+An Application may be created by an ApplicationSet or reside in a parent Application's source. Multiple lifecycles are then involved:
 
 ```text
-Nguồn cấp trên → Application CR → resource ứng dụng → dependent hoặc tài sản bên ngoài
+Upper source → Application CR → application resources → dependents or external assets
 ```
 
-Nếu mục tiêu là giữ resource khi Application do ApplicationSet sinh ra bị thu hồi, cần xem cả chính sách ở lớp ApplicationSet và resource-level retention. `preserveResourcesOnDeletion` thuộc lớp ApplicationSet, không phải tên gọi khác của `Prune=false` trên ConfigMap. [ApplicationSet Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+If the goal is keeping resources when an Application generated by ApplicationSet is retired, check both ApplicationSet-layer policies and resource-level retention. `preserveResourcesOnDeletion` belongs to the ApplicationSet layer, not another name for `Prune=false` on a ConfigMap. [ApplicationSet Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Không chỉnh Application sinh tự động rồi bỏ qua template/generator. Nguồn cấp trên có thể tạo lại Application hoặc phục hồi policy, khiến quy trình tưởng đã dừng lại tiếp tục phát sinh thao tác.
+Do not edit an auto-generated Application while ignoring its template/generator. The upper source may recreate the Application or restore policies, causing a workflow thought stopped to resume issuing operations.
 
-Khi review, ghi rõ object nào bị loại khỏi nguồn của object nào. Xóa một child Application khỏi desired của app cha có thể là pruning ở lớp cha, rồi kéo theo deletion ở lớp Application con tùy cơ chế/finalizer.
+When reviewing, clearly record which object is removed from which object's source. Removing a child Application from a parent app's desired state can be pruning at the parent layer, triggering deletion at the child Application layer depending on mechanisms/finalizers.
 
-## 11. Thu hồi một ngoại lệ có chủ đích
+## 11. Retiring an Intentional Exception
 
-Một resource giữ lại lâu dài cần hồ sơ lifecycle, không chỉ một annotation tồn tại vô thời hạn:
+A long-lived retained resource needs a lifecycle record, not just an annotation sitting indefinitely:
 
-| Nội dung | Câu hỏi cần có lời đáp |
+| Item | Question Requiring an Answer |
 |---|---|
-| Chủ sở hữu | Ai nhận trách nhiệm sau khi Application biến mất? |
-| Consumer | Workload hoặc hệ thống nào vẫn cần resource? |
-| Nguồn cấu hình | Còn GitOps quản lý hay đã chuyển sang quy trình khác? |
-| Giá trị cần giữ | Dữ liệu, danh tính, endpoint hoặc lịch sử nào quan trọng? |
-| Phục hồi | Cách khôi phục đã được kiểm chứng ra sao? |
-| Thu hồi | Điều kiện nào cho phép dọn và ai thực hiện? |
+| Owner | Who takes accountability after the Application disappears? |
+| Consumers | Which workloads or systems still need the resource? |
+| Config source | Still managed by GitOps or moved to another workflow? |
+| Preserved value | What data, identity, endpoint, or history matters? |
+| Recovery | How has restore been verified? |
+| Retirement | What conditions allow cleanup and who executes it? |
 
-Khi muốn bỏ `Prune=false`, nguồn desired có thể đã không còn object đó. Vì vậy không thể chỉ “sửa lại dòng trong file đã xóa” rồi coi live đã đổi.
+When wanting to remove `Prune=false`, the desired source might no longer contain that object. Thus you cannot simply "edit the line in a deleted file" and assume live state changed.
 
-Chuẩn bị một bước chuyển có phạm vi: đưa resource trở lại nguồn phù hợp để cập nhật policy, hoặc áp dụng một quy trình thay đổi live được tổ chức kiểm soát. Sau đó đọc metadata và review operation thu hồi. Tránh làm cả chuyển quyền, đổi policy và xóa trong một bước không quan sát được.
+Prepare a scoped transition step: bring the resource back into an appropriate source to update policy, or apply a controlled live change process. Then read metadata and review the decommissioning operation. Avoid combining ownership transfer, policy change, and deletion into a single unobservable step.
 
-Nếu resource được chuyển sang Application khác, bảo đảm nguồn cũ không tiếp tục ghi/prune và nguồn mới đã được kiểm thử cách nhận quản lý. Retention chỉ giúp giữ object qua một đường dọn; nó không hoàn tất việc bàn giao ownership.
+If transferring the resource to another Application, ensure the old source stops writing/pruning and the new source's adoption path has been tested. Retention only carries an object past a cleanup path; it does not complete ownership handover.
 
-## 12. Điều tra khi hành vi không như dự kiến
+## 12. Investigating Unexpected Behavior
 
-| Hiện tượng | Kiểm tra trước khi sửa |
+| Observation | Check Before Fixing |
 |---|---|
-| Prune=false trong Git nhưng resource vẫn bị prune | Annotation đã từng được sync xuống đúng live object chưa? |
-| Chỉ có Delete=false mà mất sau một lần prune | Có nhầm hai đường pruning và Application deletion không? |
-| Chỉ có Prune=false mà mất khi app bị xóa | Policy deletion có được khai báo và kiểm chứng riêng không? |
-| confirm chờ dù đã đặt annotation | Approval có nằm trên Application, đúng định dạng/thời điểm và đúng instance không? |
-| Application đang Terminating | Nó đang chờ approval, API, finalizer, hook hoặc controller nào? |
-| Approval đã ghi nhưng không tiếp tục | Đọc message/log, quyền, clock và trạng thái operation hiện tại |
-| Resource được giữ nhưng workload mất | Namespace, owner/dependent hoặc tài sản ngoài resource có bị dọn không? |
-| Chính sách quay lại giá trị cũ | Nguồn Helm/Kustomize/ApplicationSet hoặc workflow nào đang đối soát? |
-| Object cùng tên còn nhưng dữ liệu/UID khác | Có đường xóa/tạo lại hoặc writer khác đã hoạt động không? |
+| `Prune=false` in Git, yet resource was pruned | Was the annotation ever synced down to the exact live object? |
+| Only `Delete=false` set, yet lost after a prune | Were pruning and Application deletion paths confused? |
+| Only `Prune=false` set, yet lost when app deleted | Was deletion policy declared and verified separately? |
+| `confirm` waiting despite setting annotation | Is approval on the Application, in the right format/time, and on the right instance? |
+| Application stuck `Terminating` | Is it waiting on approval, API, finalizer, hook, or which controller? |
+| Approval recorded yet does not proceed | Check messages/logs, permissions, clock, and current operation state |
+| Resource kept, yet workload lost | Were Namespace, owner/dependent, or off-resource assets cleaned up? |
+| Policy reverts to old value | Which Helm/Kustomize/ApplicationSet source or workflow is reconciling? |
+| Same-named object exists, yet data/UID differs | Was there a delete/recreate path or another active writer? |
 
-### Không biến waiting thành lỗi cần cưỡng chế
+### Do Not Turn Intended Waiting into an Error to Force Past
 
-Một operation đang chờ đúng confirmation là hành vi đã được thiết kế. Trước khi bỏ annotation, gỡ finalizer hoặc ép tiến trình kết thúc, xác định ai đặt điều kiện và mục đích của nó.
+An operation waiting on valid confirmation is designed behavior. Before stripping annotations, removing finalizers, or forcing termination, identify who placed the condition and its purpose.
 
-Ngược lại, một resource đã có deletionTimestamp nhưng bị finalizer khác giữ lại không phải bằng chứng Argo CD đã ngăn yêu cầu xóa. Cần đọc cơ chế đang thật sự chờ, rồi xử lý đúng chủ sở hữu của điều kiện đó.
+Conversely, a resource with a `deletionTimestamp` held back by another finalizer is not proof Argo CD blocked the delete request. Inspect the mechanism actually waiting, then address that condition's owner.
 
-## 13. Kết quả cần đạt
+## 13. Desired Outcomes
 
-Bạn cần chọn được đúng cặp Prune/Delete cho từng đường thao tác, đưa bảo vệ xuống live trước thay đổi lifecycle và phân biệt được “giữ lại” với “đang chờ xác nhận”.
+You should be able to choose the right Prune/Delete pair for each operation path, propagate protection live before lifecycle changes, and distinguish "retained" from "pending confirmation."
 
-Quyết định retention tốt luôn đi cùng chủ sở hữu và kế hoạch thu hồi. Quyết định xác nhận tốt dựa trên operation, revision, danh sách resource và hậu quả thực tế đã được đọc lại. Bốn tùy chọn giúp biểu đạt những quyết định đó trong GitOps, còn việc bảo toàn dữ liệu và bàn giao trách nhiệm cần được kiểm chứng trên toàn bộ lifecycle liên quan.
+Good retention decisions always accompany an owner and a retirement plan. Good confirmation decisions rest on re-checked operation, revision, resource list, and real consequences. The four options express those decisions in GitOps, while data preservation and accountability handover must be verified across the entire relevant lifecycle.

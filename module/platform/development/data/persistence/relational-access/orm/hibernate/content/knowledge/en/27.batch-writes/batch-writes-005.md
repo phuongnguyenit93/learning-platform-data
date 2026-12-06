@@ -1,10 +1,10 @@
-# Flush rồi clear theo từng lô để giới hạn Persistence Context
+# Flush Then Clear in Chunks to Bound the Persistence Context
 
-Khi dùng Hibernate/JPA để `persist()` hoặc cập nhật hàng chục nghìn, hàng trăm nghìn entity trong một transaction, đoạn code có thể chạy đúng ở quy mô nhỏ nhưng tiêu thụ ngày càng nhiều bộ nhớ, chậm dần và cuối cùng gặp áp lực GC hoặc `OutOfMemoryError`.
+When using Hibernate/JPA to `persist()` or update tens of thousands or hundreds of thousands of entities in a single transaction, code may work fine at small scale yet consume more and more memory, slow down progressively, and eventually hit GC pressure or `OutOfMemoryError`.
 
-Một nguyên nhân lớn là **Persistence Context** (*first-level cache*). Mỗi entity đang được quản lý có thể cần identity entry, trạng thái theo dõi thay đổi (*dirty checking*), các collection/proxy liên quan và những cấu trúc nội bộ của Hibernate. Nếu cứ tiếp tục đưa entity mới vào cùng một context mà không giải phóng những entity đã hoàn tất, chi phí quản lý sẽ tăng theo tổng số object tích lũy, ngay cả khi database xử lý INSERT khá nhanh.
+A major cause is the **Persistence Context** (*first-level cache*). Every managed entity can require an identity entry, change-tracking state (*dirty checking*), associated collections/proxies, and Hibernate internal structures. If you keep adding new entities to the same context without releasing completed ones, management overhead grows with the total number of accumulated objects, even if the database processes INSERTs quite quickly.
 
-Kỹ thuật cơ bản để ghi theo lô là:
+The fundamental technique for chunked writing is:
 
 ```java
 entityManager.persist(entity);
@@ -15,18 +15,18 @@ if (processed % chunkSize == 0) {
 }
 ```
 
-Trong đó:
+Here:
 
-- `flush()` yêu cầu Hibernate **đồng bộ các thay đổi đang chờ** từ Persistence Context sang database bằng các thao tác SQL phù hợp.
-- `clear()` **detach toàn bộ entity** khỏi Persistence Context để Hibernate không tiếp tục giữ và dirty-check chúng.
-- `chunkSize` giới hạn số lượng object/aggregate được xử lý trước mỗi lần flush/clear.
-- **Không có `commit()` ở hai lệnh trên**: việc commit hoặc rollback vẫn do transaction quản lý.
+- `flush()` asks Hibernate to **synchronize pending changes** from the Persistence Context to the database via appropriate SQL operations.
+- `clear()` **detaches all entities** from the Persistence Context so Hibernate stops holding and dirty-checking them.
+- `chunkSize` bounds the number of objects/aggregates processed before each flush/clear.
+- **There is no `commit()` in those two calls**: committing or rolling back remains managed by the transaction.
 
-`flush()` và `clear()` không thay thế **JDBC batching** (`hibernate.jdbc.batch_size`), cũng không bảo đảm một transaction khổng lồ sẽ trở nên phù hợp cho production. Chúng giải quyết những lớp vấn đề khác nhau. Bài học phân tích từng lớp, cách triển khai an toàn, các lỗi với entity detached/cascade, chiến lược transaction theo chunk và cách đo lường hiệu quả.
+`flush()` and `clear()` do not replace **JDBC batching** (`hibernate.jdbc.batch_size`), nor do they make a giant transaction automatically suitable for production. They solve different layers of the problem. This lesson analyzes each layer, safe implementation patterns, errors with detached entities/cascades, chunked transaction strategies, and how to measure effectiveness.
 
-## 1. Vì sao ghi nhiều entity làm Persistence Context phình to?
+## 1. Why does writing many entities bloat the Persistence Context?
 
-Xét đoạn code:
+Consider:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -40,9 +40,9 @@ for (int i = 0; i < 100_000; i++) {
 tx.commit();
 ```
 
-Nếu không có thao tác giải phóng context, sau hàng chục nghìn lần `persist()` Hibernate có thể còn quản lý một lượng rất lớn `OrderEvent`.
+Without clearing the context, after tens of thousands of `persist()` calls Hibernate may hold a massive number of `OrderEvent` instances.
 
-Hình dung:
+Conceptually:
 
 ```text
 EntityManager / Hibernate Session
@@ -56,22 +56,22 @@ EntityManager / Hibernate Session
        └─ OrderEvent#100_000 [managed]
                |
                v
-         Tăng heap + GC + chi phí quản lý
+         Growing heap + GC + management overhead
 ```
 
-Persistence Context làm những việc hữu ích:
+The Persistence Context performs useful tasks:
 
-1. Đảm bảo một persistent identity có một managed representation trong context.
-2. Giữ thông tin quản lý lifecycle và trạng thái.
-3. Theo dõi thay đổi của entity đã được load hoặc persist.
-4. Giữ các proxy/collection wrappers liên quan.
-5. Hỗ trợ flush thay đổi theo một đơn vị công việc.
+1. Guarantees one managed representation per persistent identity in the context.
+2. Holds lifecycle and state management metadata.
+3. Tracks changes on loaded or persisted entities.
+4. Holds related proxies/collection wrappers.
+5. Supports flushing changes as a unit of work.
 
-Nhưng lợi ích này không miễn phí. Trong import lớn, ta thường **không cần giữ 100.000 entity managed cùng lúc** sau khi đã gửi các thay đổi của chúng xuống database.
+However, these benefits are not free. In a large import, we usually **do not need to keep 100,000 managed entities simultaneously** after sending their changes down to the database.
 
-### 1.1. Không phải toàn bộ heap đều do Hibernate giữ
+### 1.1. Not all heap usage is held by Hibernate
 
-Ngay cả khi gọi `clear()`, nếu application vẫn giữ:
+Even when calling `clear()`, if the application still keeps:
 
 ```java
 List<OrderEvent> all = new ArrayList<>();
@@ -83,26 +83,26 @@ for (...) {
 }
 ```
 
-thì `all` vẫn tham chiếu tới mọi object; GC không thể thu hồi chúng. `clear()` chỉ giải phóng các tham chiếu quản lý trong Persistence Context, **không xóa các Java references ở nơi khác**.
+then `all` still references every object; GC cannot reclaim them. `clear()` only releases management references inside the Persistence Context; **it does not delete Java references elsewhere**.
 
-Để thực sự giới hạn memory, input và output cũng cần được đọc/xử lý theo luồng hoặc từng phần có giới hạn.
+To truly bound memory, inputs and outputs must also be read/processed in streams or bounded chunks.
 
-## 2. `persist()`, `flush()`, `clear()` và `commit()` khác nhau thế nào?
+## 2. How do `persist()`, `flush()`, `clear()`, and `commit()` differ?
 
-| Thao tác | Ý nghĩa chính | Entity còn managed? | SQL có thể được gửi? | Transaction đã commit? |
+| Operation | Main effect | Entity still managed? | Can SQL be sent? | Transaction committed? |
 | --- | --- | --- | --- | --- |
-| `persist(x)` | Chuyển entity mới thành managed, lên kế hoạch INSERT | Có | Có thể, tùy ID strategy/cascade | Chưa |
-| `flush()` | Đồng bộ pending changes vào DB | Có | Có; thực thi INSERT/UPDATE/DELETE cần thiết | Chưa |
-| `clear()` | Detach tất cả managed entities khỏi context | Không | Không phải thao tác flush | Chưa |
-| `detach(x)` | Detach một entity cụ thể | Với `x`: không | Không tự flush | Chưa |
-| `commit()` | Kết thúc transaction thành công | Tùy lifecycle của context | Có thể auto-flush trước commit | Có |
-| `rollback()` | Hủy các thay đổi trong transaction DB | Không tự phục hồi object graph Java | DB rollback các SQL trong tx | Không |
+| `persist(x)` | Makes new entity managed, schedules INSERT | Yes | Possibly, depending on ID strategy/cascade | Not yet |
+| `flush()` | Synchronizes pending changes to DB | Yes | Yes; executes required INSERT/UPDATE/DELETE | Not yet |
+| `clear()` | Detaches all managed entities from context | No | Not a flush operation | Not yet |
+| `detach(x)` | Detaches a specific entity | For `x`: no | Does not auto-flush | Not yet |
+| `commit()` | Successfully ends transaction | Depends on context lifecycle | May auto-flush before commit | Yes |
+| `rollback()` | Undoes DB transaction changes | Does not automatically restore Java object graph | DB rolls back SQL in tx | No |
 
-**Flush là đồng bộ SQL trong transaction, không phải commit.** Sau `flush()`, một lần `rollback()` vẫn có thể hoàn tác các INSERT/UPDATE/DELETE của cùng transaction.
+**Flush synchronizes SQL within the transaction, it is not commit.** After `flush()`, a `rollback()` can still undo the INSERT/UPDATE/DELETE operations of the same transaction.
 
-**Clear là detach, không phải xóa database.** Sau `clear()`, dữ liệu đã flush vẫn đang ở trong transaction; nếu transaction rollback, dữ liệu đó không được commit.
+**Clear detaches, it does not delete from the database.** After `clear()`, flushed data remains inside the transaction; if the transaction rolls back, that data is not committed.
 
-### 2.1. Dòng thời gian của một lô
+### 2.1. Timeline of a chunk
 
 ```text
 BEGIN TRANSACTION
@@ -113,24 +113,24 @@ BEGIN TRANSACTION
       |
       v
   FLUSH
-      └─ SQL gửi tới database trong transaction
+      └─ SQL sent to database inside transaction
       |
       v
   CLEAR
-      └─ Các entity trong lô không còn managed
+      └─ Entities in chunk are no longer managed
   persist #51
   ...
   FLUSH
   CLEAR
   COMMIT
-      └─ Database commit tất cả các lô trong transaction
+      └─ Database commits all chunks in the transaction
 ```
 
-Nếu lỗi trước `COMMIT`, transaction có thể rollback **tất cả lô đã flush**. Điều đó rất khác chiến lược commit sau mỗi chunk.
+If an error happens before `COMMIT`, the transaction can roll back **all previously flushed chunks**. That is very different from a strategy that commits after every chunk.
 
-## 3. Mô hình ví dụ: nhập nhiều `OrderEvent`
+## 3. Example model: importing many `OrderEvent` records
 
-Để tập trung vào batch insert, dùng một entity đơn giản:
+To focus on batch inserts, use a simple entity:
 
 ```java
 import jakarta.persistence.*;
@@ -191,9 +191,9 @@ public class OrderEvent {
 }
 ```
 
-Ví dụ dùng `SEQUENCE` với `allocationSize = 50` vì chiến lược này có thể hỗ trợ cấp phát ID theo nhóm và JDBC insert batching tốt hơn `IDENTITY` trong nhiều cấu hình Hibernate.
+The example uses `SEQUENCE` with `allocationSize = 50` because this strategy supports pooled ID allocation and JDBC insert batching better than `IDENTITY` in many Hibernate setups.
 
-**Lưu ý DBMS:** `GenerationType.SEQUENCE` cần database/dialect hỗ trợ sequence và cấu hình sequence phù hợp. Với H2/PostgreSQL, có thể cần migration tạo sequence. Nếu database sequence đã có, increment/allocation phải tương thích với mapping và cách Hibernate kiểm tra schema.
+**DBMS note:** `GenerationType.SEQUENCE` requires a database/dialect supporting sequences and matching sequence setup. For H2/PostgreSQL, a migration creating the sequence may be needed. If the database sequence already exists, its increment/allocation must match the mapping and Hibernate's schema checks.
 
 Input DTO:
 
@@ -208,11 +208,11 @@ public record EventInput(
 ) {}
 ```
 
-`EventInput` là dữ liệu đầu vào, không phải entity managed.
+`EventInput` is input data, not a managed entity.
 
-## 4. Code mẫu một transaction và flush/clear định kỳ
+## 4. Sample code: single transaction with periodic flush/clear
 
-Giả định caller cung cấp `Iterator<EventInput>` không giữ toàn bộ dữ liệu trong heap.
+Assume the caller provides an `Iterator<EventInput>` that does not hold the entire dataset on the heap.
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -284,9 +284,9 @@ public final class EventImporter {
 }
 ```
 
-Đây là chiến lược **một transaction duy nhất**, nhưng Hibernate chỉ tích lũy tối đa khoảng một chunk các entity `OrderEvent` đơn giản đang chờ trong Persistence Context giữa các lần `clear()`.
+This is a **single-transaction** strategy, yet Hibernate accumulates at most around one chunk of simple pending `OrderEvent` entities in the Persistence Context between `clear()` calls.
 
-Nếu có 10.023 events và `chunkSize = 100`:
+If there are 10,023 events and `chunkSize = 100`:
 
 ```text
 100 events -> flush -> clear
@@ -297,19 +297,19 @@ Nếu có 10.023 events và `chunkSize = 100`:
 commit
 ```
 
-Tổng là 101 lượt xử lý flush/clear: 100 lô đầy đủ và một lô cuối 23 events.
+Total is 101 flush/clear passes: 100 full chunks and a final chunk of 23 events.
 
-### 4.1. Vì sao cuối vòng lặp phải xử lý phần dư?
+### 4.1. Why handle the remainder at the end of the loop?
 
-Nếu chỉ flush khi:
+If you only flush when:
 
 ```java
 processed % chunkSize == 0
 ```
 
-thì lô cuối chưa đủ `chunkSize` vẫn còn pending. Khi commit với flush mode bình thường, Hibernate thường tự flush, nhưng **không nên dựa hoàn toàn vào commit khi muốn có một thuật toán chunk rõ ràng**.
+then the last incomplete chunk remains pending. On commit under normal flush mode, Hibernate usually auto-flushes, but **you should not rely purely on commit when you want an explicit chunk algorithm**.
 
-Đoạn:
+This block:
 
 ```java
 if (processed % chunkSize != 0) {
@@ -318,55 +318,55 @@ if (processed % chunkSize != 0) {
 }
 ```
 
-làm ranh giới lô cuối tường minh. Nếu `processed == 0` hoặc số lượng chia hết cho batch size, nhánh này không chạy.
+makes the final chunk boundary explicit. If `processed == 0` or the count divides evenly by batch size, this branch does not run.
 
-### 4.2. Có bắt buộc clear sau lượt flush cuối không?
+### 4.2. Is clearing after the final flush mandatory?
 
-Không. Nếu chỉ còn commit rồi đóng EntityManager, clear cuối có thể không cần thiết cho memory vì context sẽ được đóng ngay. Nhưng dùng cặp `flush(); clear();` nhất quán giúp mô tả rõ vòng đời từng chunk.
+No. If only commit and closing the EntityManager remain, the final clear may be unnecessary for memory because the context is about to close. However, pairing `flush(); clear();` consistently makes each chunk's lifecycle explicit.
 
-Nếu sau import còn cần dùng entity managed trong cùng transaction, việc clear toàn bộ context có thể không phù hợp; cần thiết kế ranh giới quản lý state thay vì áp dụng máy móc.
+If subsequent steps in the same transaction still need managed entities after the import, clearing the entire context may not fit; design state management boundaries instead of applying this mechanically.
 
-### 4.3. Đừng giả định Context size luôn đúng bằng chunkSize
+### 4.3. Do not assume Context size always equals chunkSize
 
-Một `persist(parent)` có thể cascade tạo hàng trăm child entities. Một query trong vòng lặp có thể load thêm nhiều entity. Vì vậy số managed instances có thể lớn hơn số lần lặp `processed`.
+One `persist(parent)` can cascade to create hundreds of child entities. A query inside the loop can load many more entities. Thus the number of managed instances can exceed the `processed` loop counter.
 
-`chunkSize` ở ví dụ này là **số input records**, không phải một lời hứa Hibernate chỉ giữ chính xác từng ấy object.
+`chunkSize` in this example is the **number of input records**, not a guarantee that Hibernate holds strictly that many objects.
 
-## 5. Vì sao thứ tự phải là `flush()` rồi `clear()`?
+## 5. Why must the order be `flush()` then `clear()`?
 
-Thứ tự đúng:
+Right order:
 
 ```java
 em.flush();
 em.clear();
 ```
 
-Thứ tự nguy hiểm:
+Dangerous order:
 
 ```java
 em.clear();
 em.flush();
 ```
 
-`clear()` detach mọi entity. Những thay đổi chưa flush có thể không được database đồng bộ vì Hibernate không còn theo dõi các object đó.
+`clear()` detaches all entities. Unflushed changes may fail to synchronize to the database because Hibernate no longer tracks those objects.
 
-Ví dụ:
+Example:
 
 ```java
 OrderEvent event = new OrderEvent(...);
 em.persist(event);
 
-em.clear(); // Không nên detach trước khi đảm bảo pending work đã flush.
+em.clear(); // Do not detach before ensuring pending work is flushed.
 em.flush();
 ```
 
-Đừng nghĩ lệnh `flush()` phía sau sẽ “tìm lại” những entity đã bị detach rồi tự viết SQL theo toàn bộ state Java. Nó chỉ xử lý những thay đổi còn nằm trong Persistence Context theo semantics provider.
+Do not think the subsequent `flush()` will "rediscover" detached entities and write SQL from their Java state. It only processes changes still inside the Persistence Context per provider semantics.
 
-**Quy tắc:** nếu muốn giải phóng context mà vẫn lưu tất cả công việc của chunk, phải flush thành công **trước** khi clear.
+**Rule:** if you want to release the context while saving all work in the chunk, you must flush successfully **before** clearing.
 
-## 6. `clear()` thay đổi trạng thái entity như thế nào?
+## 6. How does `clear()` change entity state?
 
-Trước clear:
+Before clear:
 
 ```java
 em.persist(event);
@@ -374,7 +374,7 @@ em.persist(event);
 System.out.println(em.contains(event)); // true
 ```
 
-Sau flush/clear:
+After flush/clear:
 
 ```java
 em.flush();
@@ -383,127 +383,127 @@ em.clear();
 System.out.println(em.contains(event)); // false
 ```
 
-Entity `event` đã trở thành **detached**.
+The `event` entity has become **detached**.
 
-Hệ quả:
+Consequences:
 
-- Sửa field trên `event` sau clear **không tự động được dirty-check**.
-- Lazy association chưa khởi tạo có thể không tải được nếu context gốc không còn liên kết phù hợp.
-- Muốn tiếp tục thao tác managed, có thể tải lại bằng `find()` hoặc dùng `merge()` theo lifecycle phù hợp.
-- `event.getId()` có thể vẫn trả ID đã cấp phát; detach không xóa field ID.
-- `clear()` không đặt ID về `null`, không xóa row trong database và không commit.
+- Modifying fields on `event` after clear **is not automatically dirty-checked**.
+- Uninitialized lazy associations may fail to load without an active bound context.
+- To continue managed operations, reload via `find()` or use `merge()` according to the appropriate lifecycle.
+- `event.getId()` can still return the allocated ID; detaching does not erase the ID field.
+- `clear()` does not set the ID to `null`, does not delete database rows, and does not commit.
 
-### 6.1. Không sửa detached entity rồi mong tự lưu
+### 6.1. Do not mutate a detached entity expecting it to save automatically
 
 ```java
 em.persist(event);
 em.flush();
 em.clear();
 
-event.setPayload("changed"); // Giả sử có setter.
-// Không có managed dirty checking cho sự thay đổi này.
+event.setPayload("changed"); // Assuming a setter exists.
+// No managed dirty checking for this change.
 ```
 
-Nếu muốn sửa sau clear, phải chủ động làm việc với managed instance trong transaction:
+To modify after clear, work with a managed instance in the transaction:
 
 ```java
 OrderEvent managed = em.find(OrderEvent.class, event.getId());
 managed.updatePayload("changed");
 ```
 
-Hoặc, nếu thực sự cần merge detached object:
+Or, if merging a detached object is genuinely needed:
 
 ```java
 OrderEvent managedCopy = em.merge(event);
 ```
 
-`merge()` trả **managed copy**, còn `event` ban đầu vẫn detached. Không nên merge hàng chục nghìn graph phức tạp chỉ để “undo” một `clear()` không cần thiết.
+`merge()` returns a **managed copy**, while the original `event` remains detached. Do not merge tens of thousands of complex graphs just to "undo" an unnecessary `clear()`.
 
-## 7. `flush()` có thể phát SQL sớm hơn dự kiến
+## 7. `flush()` can emit SQL earlier than expected
 
-Trong ví dụ, ta đặt flush sau mỗi chunk. Nhưng Hibernate có thể phải thực hiện SQL **trước thời điểm đó**:
+In the example, we placed flush after each chunk. However, Hibernate may have to execute SQL **earlier**:
 
-- ID generator `IDENTITY` có thể cần INSERT sớm để lấy ID.
-- Một query trong vòng lặp có thể kích hoạt auto-flush ở flush mode `AUTO`.
-- Cascade/constraint hoặc các thao tác khác có thể cần đồng bộ theo cơ chế provider.
-- Code có thể gọi `flush()` tường minh ở helper/repository khác.
+- The `IDENTITY` ID generator may require an early INSERT to obtain the ID.
+- A query inside the loop can trigger auto-flush under flush mode `AUTO`.
+- Cascades/constraints or other operations may require synchronization per provider mechanics.
+- Code may call `flush()` explicitly in another helper/repository.
 
-Vì vậy, khi đo số lần thực thi SQL, đừng suy luận chỉ từ số lần bạn gọi `flush()`.
+Therefore, when measuring SQL execution counts, do not deduce them solely from how many times you called `flush()`.
 
-### 7.1. `persist()` không phải luôn chỉ lưu trong RAM
+### 7.1. `persist()` does not always stay purely in RAM
 
-Với `SEQUENCE`, Hibernate có thể lấy/gán identifier trước rồi hoãn INSERT tới flush. Với `IDENTITY`, INSERT có thể cần xảy ra ngay để lấy generated key, tùy provider/configuration.
+With `SEQUENCE`, Hibernate can obtain/assign identifiers beforehand and defer INSERT until flush. With `IDENTITY`, INSERT may need to run immediately to obtain the generated key, depending on provider/configuration.
 
-Điểm quan trọng là **lịch INSERT và cơ hội JDBC batching phụ thuộc ID strategy**.
+The key point is that **INSERT timing and JDBC batching opportunities depend on the ID strategy**.
 
-## 8. `hibernate.jdbc.batch_size` khác `chunkSize`
+## 8. `hibernate.jdbc.batch_size` differs from `chunkSize`
 
-Hai khái niệm thường bị gọi chung là “batch”, nhưng chức năng khác nhau:
+Both concepts are often loosely called "batch", yet their functions differ:
 
-- `hibernate.jdbc.batch_size`: số statement DML tương thích Hibernate/JDBC cố gắng gom trong một JDBC batch.
-- `chunkSize` trong code: số entity/input xử lý trước khi `flush()` và `clear()` để quản lý kích thước Persistence Context.
+- `hibernate.jdbc.batch_size`: number of compatible DML statements Hibernate/JDBC attempts to group into one JDBC batch.
+- `chunkSize` in code: number of entities/inputs processed before `flush()` and `clear()` to manage Persistence Context size.
 
-Ví dụ:
+Example:
 
 ```properties
 hibernate.jdbc.batch_size=25
 ```
 
-và:
+and:
 
 ```java
 int chunkSize = 100;
 ```
 
-Có thể hiểu khái niệm:
+Conceptually:
 
 ```text
-100 entity managed trong một chunk
+100 managed entities in one chunk
         |
         | flush
         v
-JDBC layer có thể gom các INSERT tương thích
+JDBC layer can group compatible INSERTs
         |
-        ├─ batch khoảng 25 statements
-        ├─ batch khoảng 25 statements
-        ├─ batch khoảng 25 statements
-        └─ batch khoảng 25 statements
+        ├─ batch of ~25 statements
+        ├─ batch of ~25 statements
+        ├─ batch of ~25 statements
+        └─ batch of ~25 statements
         |
         v
-clear -> detach entity khỏi Persistence Context
+clear -> detach entities from Persistence Context
 ```
 
-Đây là hình minh họa. Nếu INSERT thuộc nhiều bảng/SQL shapes khác nhau, hoặc driver/ID strategy không hỗ trợ, số JDBC batches có thể khác nhiều.
+This is an illustration. If INSERTs span multiple tables/SQL shapes, or the driver/ID strategy lacks support, the number of JDBC batches can differ significantly.
 
-### 8.1. Bảng so sánh
+### 8.1. Comparison table
 
-| Tiêu chí | JDBC batching | Flush/clear theo chunk |
+| Criterion | JDBC batching | Chunked flush/clear |
 | --- | --- | --- |
-| Mục tiêu | Giảm chi phí round trip khi gửi DML | Giới hạn managed state/dirty-checking |
-| Điều khiển chính | `hibernate.jdbc.batch_size` | Biến `chunkSize` và `em.flush()/clear()` |
-| Đơn vị | JDBC statement batch | Entity/input units trong context |
-| Tác động đến memory L1 | Không tự giải phóng managed entities | Có, sau `clear()` |
-| Tác động transaction | Không tự commit | Không tự commit |
-| Có thể dùng riêng | Có | Có |
-| Nên phối hợp khi insert/update lớn | Thường có | Thường có |
+| Goal | Reduce round-trip cost when sending DML | Bound managed state/dirty-checking |
+| Main control | `hibernate.jdbc.batch_size` | `chunkSize` variable and `em.flush()/clear()` |
+| Unit | JDBC statement batch | Entity/input units in context |
+| Impact on L1 memory | Does not release managed entities itself | Yes, after `clear()` |
+| Impact on transaction | Does not auto-commit | Does not auto-commit |
+| Can be used alone | Yes | Yes |
+| Should combine for large inserts/updates | Usually yes | Usually yes |
 
-### 8.2. Đừng nhầm với `@BatchSize`
+### 8.2. Do not confuse with `@BatchSize`
 
 ```java
 @org.hibernate.annotations.BatchSize(size = 16)
 ```
 
-và:
+and:
 
 ```properties
 hibernate.default_batch_fetch_size=16
 ```
 
-là các cơ chế **batch fetching khi đọc lazy entities/collections**, không phải JDBC insert/update batching.
+are mechanisms for **batch fetching when reading lazy entities/collections**, not JDBC insert/update batching.
 
-## 9. Cấu hình Hibernate JDBC batching
+## 9. Configuring Hibernate JDBC batching
 
-Với Hibernate ORM:
+With Hibernate ORM:
 
 ```properties
 hibernate.jdbc.batch_size=25
@@ -511,7 +511,7 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Với Spring Boot:
+With Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=25
@@ -519,29 +519,29 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-Giải thích:
+Explanation:
 
-- `hibernate.jdbc.batch_size`: kích thước JDBC batch mặc định.
-- `hibernate.order_inserts`: cho Hibernate cơ hội sắp xếp nhóm INSERT theo entity type/SQL shape, có thể tăng batching.
-- `hibernate.order_updates`: sắp xếp UPDATE theo entity type/PK, có thể tăng batching hoặc giảm deadlock trong một số workload.
+- `hibernate.jdbc.batch_size`: default JDBC batch size.
+- `hibernate.order_inserts`: lets Hibernate group INSERTs by entity type/SQL shape, potentially increasing batching.
+- `hibernate.order_updates`: sorts UPDATEs by entity type/PK, potentially increasing batching or reducing deadlocks in some workloads.
 
-**Không phải cứ bật ba setting thì mọi DML chắc chắn được batch.** ID generator, SQL shape, driver, cascade, version handling và statement ordering đều ảnh hưởng.
+**Enabling all three settings does not guarantee every DML is batched.** ID generators, SQL shapes, drivers, cascades, version handling, and statement ordering all play a role.
 
-### 9.1. Batch size hợp lý là bao nhiêu?
+### 9.1. What is a reasonable batch size?
 
-Giá trị 20–50 thường là điểm khởi đầu thử nghiệm trong nhiều hướng dẫn Hibernate, nhưng không phải quy tắc cố định. Với workload thực tế, hãy benchmark 10, 25, 50 hoặc giá trị khác.
+Values 20–50 are common experimental starting points in Hibernate guides, not a fixed rule. For real workloads, benchmark 10, 25, 50, or other values.
 
-Một batch rất lớn có thể:
+A very large batch can:
 
-- Tăng số parameter/statement giữ ở driver.
-- Tăng memory buffers.
-- Làm quá trình báo lỗi/diagnostic khó hơn.
-- Gặp giới hạn driver hoặc database.
-- Không cải thiện nếu bottleneck là disk index/constraint thay vì network round trip.
+- Increase the number of parameters/statements held in the driver.
+- Increase memory buffers.
+- Make error reporting/diagnostics harder.
+- Hit driver or database limits.
+- Fail to improve throughput if the bottleneck is disk indexes/constraints rather than network round trips.
 
-### 9.2. Cấu hình riêng từng Session
+### 9.2. Per-Session configuration
 
-Hibernate version hiện đại có API có thể đặt JDBC batch size ở scope Session:
+Modern Hibernate versions have an API to set JDBC batch size at Session scope:
 
 ```java
 import org.hibernate.Session;
@@ -550,11 +550,11 @@ Session session = em.unwrap(Session.class);
 session.setJdbcBatchSize(25);
 ```
 
-Cần kiểm tra API của version đang sử dụng và nhớ rằng đây là Hibernate-specific. `chunkSize` trong vòng lặp vẫn do code ứng dụng quản lý.
+Check the API of your version and remember this is Hibernate-specific. `chunkSize` in the loop remains managed by application code.
 
-## 10. `GenerationType.IDENTITY` có thể cản trở JDBC INSERT batching
+## 10. `GenerationType.IDENTITY` can hinder JDBC INSERT batching
 
-Ví dụ:
+Example:
 
 ```java
 @Id
@@ -562,29 +562,29 @@ Ví dụ:
 private Long id;
 ```
 
-Khi dùng identity column, Hibernate thường phải thực hiện INSERT để lấy generated identifier cho entity. Hibernate User Guide ghi nhận identity-based ID generation làm Hibernate không sử dụng JDBC batching cho INSERT trong trường hợp thông thường.
+When using an identity column, Hibernate usually has to execute the INSERT to retrieve the generated identifier for the entity. The Hibernate User Guide notes that identity-based ID generation causes Hibernate not to use JDBC batching for INSERTs in the normal case.
 
-Điều này có nghĩa:
+This means:
 
 ```properties
 hibernate.jdbc.batch_size=50
 ```
 
-**không đủ** để bảo đảm 50 INSERT entity dùng `IDENTITY` được gửi thành JDBC batch.
+is **not enough** to make 50 INSERTs of an `IDENTITY` entity be sent as a JDBC batch.
 
-So sánh khái quát:
+High-level comparison:
 
-| ID strategy | Đặc điểm | Ảnh hưởng đến insert batching |
+| ID strategy | Characteristics | Impact on insert batching |
 | --- | --- | --- |
-| `IDENTITY` | DB sinh ID tại INSERT | Thường cản trở Hibernate JDBC INSERT batching |
-| `SEQUENCE` | ORM có thể lấy ID trước INSERT | Có thể batch INSERT tốt hơn |
-| Sequence với allocation/pooling | Hibernate lấy trước nhiều ID từ sequence | Giảm round trip cấp ID, thuận lợi batching |
-| Assigned UUID/ID | ID có trước INSERT | Có thể batch, nhưng cần xét mapping và index |
-| `TABLE` generator | Dùng bảng cấp ID | Có overhead/lock, thường không phải lựa chọn ưu tiên nếu DB có sequence |
+| `IDENTITY` | DB generates ID at INSERT | Usually hinders Hibernate JDBC INSERT batching |
+| `SEQUENCE` | ORM can fetch ID before INSERT | Can batch INSERTs better |
+| Sequence with allocation/pooling | Hibernate pre-fetches multiple IDs from sequence | Reduces ID allocation round trips, favors batching |
+| Assigned UUID/ID | ID known before INSERT | Can batch, though mapping and indexes must be weighed |
+| `TABLE` generator | Uses ID allocation table | Has overhead/locking, usually not preferred if DB supports sequences |
 
-Không thay đổi ID strategy trên hệ thống production chỉ để “bật batch”: migration, uniqueness, sequence allocation, foreign keys và dữ liệu cũ cần được kiểm tra.
+Do not change an ID strategy in production solely to "enable batching": migration, uniqueness, sequence allocation, foreign keys, and existing data must all be checked.
 
-### 10.1. `allocationSize` của sequence
+### 10.1. Sequence `allocationSize`
 
 ```java
 @SequenceGenerator(
@@ -594,15 +594,15 @@ Không thay đổi ID strategy trên hệ thống production chỉ để “bậ
 )
 ```
 
-giúp Hibernate có thể cấp phát một nhóm ID mà không cần hỏi database cho từng entity.
+allows Hibernate to allocate a block of IDs without querying the database for every entity.
 
-Nhưng DB sequence và mapping allocation cần tương thích với optimizer/DDL thực tế. Trong dự án dùng schema validation, mismatch có thể dẫn đến lỗi bootstrap. Một migration phải được lập kế hoạch nếu thay đổi allocation trên schema đã vận hành.
+However, the DB sequence and mapping allocation must match the actual optimizer/DDL. In projects using schema validation, mismatches can cause bootstrap errors. A migration must be planned if changing allocation on a live schema.
 
-## 11. Batch INSERT với quan hệ và cascade
+## 11. Batch INSERT with relationships and cascades
 
-Không phải mọi vòng lặp chỉ persist một entity độc lập.
+Not every loop persists a standalone entity.
 
-Giả sử:
+Suppose:
 
 ```text
 Order
@@ -611,13 +611,13 @@ Order
   └─ OrderLine
 ```
 
-Một lần:
+A single:
 
 ```java
 em.persist(order);
 ```
 
-có thể cascade persist tới các `OrderLine` nhờ:
+can cascade persist to `OrderLine` instances thanks to:
 
 ```java
 @OneToMany(
@@ -627,60 +627,60 @@ có thể cascade persist tới các `OrderLine` nhờ:
 private List<OrderLine> lines;
 ```
 
-Nếu một order có 500 lines, `chunkSize = 50 orders` có thể tạo **hơn 25.000 managed entities** trong một chunk.
+If an order has 500 lines, `chunkSize = 50 orders` can create **over 25,000 managed entities** in a single chunk.
 
-### 11.1. Chọn đơn vị chunk theo aggregate graph
+### 11.1. Choose chunk unit based on the aggregate graph
 
-Đơn vị chunk có thể là:
+The chunk unit can be:
 
-- Số entity đơn giản.
-- Số aggregate roots.
-- Ước lượng tổng entity con.
-- Dung lượng payload đã đọc.
-- Số lượng DML dự kiến.
-- Memory/latency giới hạn theo benchmark.
+- Number of simple entities.
+- Number of aggregate roots.
+- Estimated total child entities.
+- Volume of payload read.
+- Expected number of DML statements.
+- Memory/latency limit per benchmark.
 
-Không khẳng định `chunkSize=100` tương đương “chỉ 100 entities trong L1”.
+Do not claim `chunkSize=100` means "only 100 entities in L1".
 
-### 11.2. Giữ thứ tự quan hệ hợp lệ
+### 11.2. Keep relationship order valid
 
-Nếu child có FK `NOT NULL` tới parent, SQL phải thỏa dependency. Hibernate thường lập kế hoạch action ordering theo mapping/cascade nhưng không nên dùng thứ tự list Java để cam kết thứ tự SQL duy nhất.
+If a child has a `NOT NULL` FK to its parent, SQL must satisfy the dependency. Hibernate typically plans action ordering from mappings/cascades, but do not rely on Java list order as a guarantee of unique SQL ordering.
 
-Cần:
+You should:
 
-- Thiết lập owning side của relationship.
-- Cascade persist đúng phạm vi aggregate.
-- Kiểm tra FK constraints trên database.
-- Không clear khi child vẫn chưa được persist/flush đúng.
-- Không dùng CascadeType.ALL lên association tới entity dùng chung chỉ để tiết kiệm lệnh persist.
+- Set the owning side of the relationship.
+- Scope cascade persist appropriately to the aggregate.
+- Verify FK constraints in the database.
+- Do not clear before children are properly persisted/flushed.
+- Do not put `CascadeType.ALL` on associations to shared entities just to save a persist call.
 
-## 12. Không giữ parent managed xuyên nhiều chunk một cách vô ý
+## 12. Do not inadvertently keep a parent managed across multiple chunks
 
-Giả sử cùng một `Customer` được dùng cho 10.000 `OrderEvent`.
+Suppose the same `Customer` is used for 10,000 `OrderEvent` records.
 
 ```java
 Customer customer = em.find(Customer.class, customerId);
 
 for (...) {
-    // persist các child có association tới customer
+    // persist children with an association to customer
     ...
     em.flush();
     em.clear();
 }
 ```
 
-Sau `em.clear()`, biến `customer` vẫn tồn tại trong Java nhưng là **detached**.
+After `em.clear()`, the `customer` variable still exists in Java, but is **detached**.
 
-Nếu tiếp tục dùng nó như một managed object và cascade PERSIST không phù hợp, Hibernate có thể báo lỗi liên quan detached entity hoặc không theo dõi thay đổi như mong muốn.
+If you continue using it like a managed object with an inappropriate PERSIST cascade, Hibernate may throw errors about detached entities or fail to track changes as intended.
 
-Các hướng:
+Options:
 
-1. Đừng cache một managed parent instance xuyên các chunk sau clear.
-2. Lưu **ID**, rồi lấy `em.getReference(Customer.class, customerId)` trong context hiện tại khi cần gán FK.
-3. Hoặc `em.find()` lại nếu cần state/thẩm định.
-4. Không cascade persist tới một parent đã tồn tại và được chia sẻ chỉ vì child mới cần tham chiếu nó.
+1. Do not cache a managed parent instance across chunks after clear.
+2. Store the **ID**, then fetch `em.getReference(Customer.class, customerId)` in the current context when assigning the FK.
+3. Or `em.find()` again if state/validation is required.
+4. Do not cascade persist to an already-existing shared parent just because a new child references it.
 
-Ví dụ:
+Example:
 
 ```java
 Long customerId = ...;
@@ -689,7 +689,7 @@ for (...) {
     Customer customerRef =
         em.getReference(Customer.class, customerId);
 
-    OrderEvent event = ...; // Nếu event có association tới Customer.
+    OrderEvent event = ...; // Assuming event has an association to Customer.
     event.setCustomer(customerRef);
 
     em.persist(event);
@@ -701,13 +701,13 @@ for (...) {
 }
 ```
 
-Đây là phác thảo cho một entity có `Customer` association, **khác entity `OrderEvent` chỉ chứa `Long orderId` ở phần đầu bài**. `getReference()` có thể tạo proxy mà chưa kiểm tra row tồn tại; FK/constraint hoặc một access sau đó mới phát hiện ID không hợp lệ.
+This is a sketch for an entity with a `Customer` association, **distinct from the `OrderEvent` with only `Long orderId` at the start of the lesson**. `getReference()` can create a proxy without checking row existence; an FK/constraint or subsequent access later discovers an invalid ID.
 
-## 13. Batch UPDATE và dirty checking theo lô
+## 13. Batch UPDATE and chunked dirty checking
 
-Import không phải use case duy nhất. Có thể cần cập nhật hàng trăm nghìn order.
+Importing is not the only use case. You may need to update hundreds of thousands of orders.
 
-Mẫu xử lý:
+Processing pattern:
 
 ```java
 long updated = 0L;
@@ -739,13 +739,13 @@ if (updated % chunkSize != 0) {
 tx.commit();
 ```
 
-Ở đây `setStatus()` là method nghiệp vụ minh họa, `PurchaseOrder`/`OrderStatus` phải được định nghĩa trong ứng dụng.
+Here `setStatus()` is an illustrative business method; `PurchaseOrder`/`OrderStatus` must be defined in the application.
 
-Hibernate dirty-check các managed entities và tạo `UPDATE` khi flush nếu state thay đổi phù hợp.
+Hibernate dirty-checks managed entities and generates `UPDATE`s on flush if state changed accordingly.
 
-### 13.1. Batch UPDATE khác `update query`
+### 13.1. Batch UPDATE vs `update query`
 
-Hai cách:
+Two approaches:
 
 **Entity-by-entity:**
 
@@ -754,10 +754,10 @@ Order order = em.find(Order.class, id);
 order.archive();
 ```
 
-- Sử dụng lifecycle và dirty checking.
-- Có thể kích hoạt callbacks.
-- Có thể áp dụng optimistic version check.
-- Cần quản lý L1 context và số SELECT.
+- Uses lifecycle and dirty checking.
+- Can trigger callbacks.
+- Can apply optimistic version checks.
+- Needs L1 context and SELECT count management.
 
 **Bulk HQL/SQL:**
 
@@ -772,16 +772,16 @@ int affected = em.createQuery("""
     .executeUpdate();
 ```
 
-- Một bulk statement có thể xử lý nhiều rows.
-- Không qua dirty checking từng entity như khi thay đổi managed object.
-- Có thể bỏ qua entity callbacks/version semantics mặc định; cần thiết kế rõ.
-- Persistence Context đã load entities có thể giữ state cũ.
+- One bulk statement can process many rows.
+- Does not go through per-entity dirty checking like mutating managed objects.
+- Can bypass default entity callbacks/version semantics; must design explicitly.
+- Already-loaded entities in the Persistence Context may hold stale state.
 
-Nếu chỉ thay một cột trên rất nhiều hàng và không cần entity lifecycle, bulk UPDATE có thể phù hợp hơn loop `find` + flush/clear. Nhưng không coi hai cách là tương đương về behavior.
+If only changing one column across massive rows without needing entity lifecycle, a bulk UPDATE may fit better than a `find` + flush/clear loop. However, do not treat the two approaches as behaviorally equivalent.
 
-## 14. Tránh `merge()` hàng loạt nếu không cần
+## 14. Avoid bulk `merge()` when unnecessary
 
-Một cách dễ mắc lỗi:
+An error-prone pattern:
 
 ```java
 for (DetachedOrder order : input) {
@@ -789,38 +789,38 @@ for (DetachedOrder order : input) {
 }
 ```
 
-Vấn đề không chỉ là memory:
+The issue is not just memory:
 
-- `merge()` có thể cần SELECT để lấy managed state.
-- Cascade MERGE có thể đi qua object graph lớn.
-- `merge()` trả **managed copy**, không làm object được truyền trở thành managed.
-- Detached graph stale có thể ghi đè field hoặc association mới hơn.
-- `@Version`/optimistic locking có thể báo conflict tại merge/flush.
-- Sau `clear()`, mọi managed copy cũng bị detach.
+- `merge()` may need a SELECT to obtain managed state.
+- Cascade MERGE can traverse a large object graph.
+- `merge()` returns a **managed copy**, without making the passed-in object managed.
+- A stale detached graph can overwrite newer fields or associations.
+- `@Version`/optimistic locking can raise conflicts at merge/flush.
+- After `clear()`, all managed copies also become detached.
 
-Nếu input chỉ chứa ID và vài trường cần sửa, thường rõ hơn:
+If input contains only an ID and a few fields to change, it is usually clearer to do:
 
 ```java
 Order managed = em.find(Order.class, input.id());
 managed.changeStatus(input.newStatus());
 ```
 
-và flush/clear theo chunk. Hoặc dùng update query có version/constraint phù hợp khi không cần lifecycle.
+and flush/clear in chunks. Or use an update query with appropriate version/constraints when lifecycle is unnecessary.
 
-Không lấy `merge()` làm giải pháp tự động để né mọi lỗi detached sau clear.
+Do not use `merge()` as an automatic workaround to dodge every detached error after clear.
 
-## 15. Nhiều transaction theo chunk: khác một transaction lớn
+## 15. Multiple chunk transactions vs. one large transaction
 
-Một transaction lớn với nhiều lần flush/clear vẫn giữ:
+A single large transaction with many flush/clear calls still holds:
 
-- Transaction DB mở tới cuối toàn bộ import.
-- Các row locks/transaction resources tùy loại DML/isolation.
-- Undo/WAL/redo logs và MVCC snapshots cho transaction dài.
-- Rủi ro rollback toàn bộ nếu có một lỗi ở cuối.
+- The DB transaction open until the end of the entire import.
+- Row locks/transaction resources depending on DML/isolation.
+- Undo/WAL/redo logs and MVCC snapshots for a long transaction.
+- Risk of rolling back everything on a late error.
 
-Với import hàng triệu rows, dù L1 memory đã được giới hạn, **database transaction vẫn có thể quá lớn**.
+For multi-million-row imports, even with L1 memory bounded, **the database transaction can still be too large**.
 
-Một chiến lược khác là **mỗi chunk là một transaction riêng**:
+Another strategy is **each chunk is a separate transaction**:
 
 ```text
 Chunk 1: BEGIN -> persist -> flush -> COMMIT
@@ -829,29 +829,29 @@ Chunk 3: BEGIN -> persist -> flush -> COMMIT
 ...
 ```
 
-Điều này giảm thời gian giữ một transaction, nhưng đánh đổi:
+This shortens transaction hold time, at the trade-off of:
 
-- Chunk đã commit không bị rollback nếu chunk sau lỗi.
-- Import không còn atomic ở mức toàn bộ file.
-- Cần thiết kế retry, idempotency, checkpoint và trạng thái job.
-- Người đọc có thể thấy dữ liệu mới được nạp một phần.
+- Committed chunks do not roll back if a later chunk fails.
+- The import is no longer atomic at the whole-file level.
+- Requires designing retries, idempotency, checkpoints, and job status.
+- Readers can see partially loaded new data.
 
-### 15.1. Bảng quyết định
+### 15.1. Decision table
 
-| Tiêu chí | Một transaction, flush/clear nhiều lần | Mỗi chunk một transaction |
+| Criterion | One transaction, multiple flush/clear | One transaction per chunk |
 | --- | --- | --- |
-| Atomicity toàn bộ import | Có, nếu một DB transaction duy nhất | Không |
-| Persistence Context bounded | Có, nếu clear đúng | Có, nếu context/transaction được quản lý đúng |
-| DB locks/undo/WAL duration | Có thể rất dài | Thường ngắn hơn mỗi chunk |
-| Rollback khi lỗi ở chunk cuối | Hoàn tác toàn bộ | Chỉ chunk lỗi/chưa commit |
-| Resume/checkpoint | Đơn giản hơn về atomicity nhưng rollback tốn kém | Bắt buộc thiết kế khi cần |
-| Phù hợp | Đợt vừa phải, yêu cầu all-or-nothing | Dữ liệu lớn, chấp nhận partial progress |
+| Full-import atomicity | Yes, if a single DB transaction | No |
+| Bounded Persistence Context | Yes, if cleared properly | Yes, if context/transaction managed properly |
+| DB locks/undo/WAL duration | Can be very long | Usually shorter per chunk |
+| Rollback on error in last chunk | Undoes everything | Only failed/uncommitted chunk |
+| Resume/checkpoint | Simpler atomicity, expensive rollback | Mandatory to design when needed |
+| Suitable for | Moderate batches requiring all-or-nothing | Large datasets accepting partial progress |
 
-Không thể vừa “commit từng chunk để giảm transaction dài” vừa “một rollback sẽ hoàn tác mọi chunk đã commit” nếu không có cơ chế bù trừ hoặc điều phối transaction ngoài phạm vi cơ bản.
+You cannot simultaneously "commit per chunk to shorten long transactions" and "have one rollback undo every already-committed chunk" without compensation mechanisms or distributed coordination beyond basic transactions.
 
-## 16. Ví dụ commit từng chunk bằng Jakarta Persistence
+## 16. Example committing per chunk with Jakarta Persistence
 
-Một hướng đơn giản là mở EntityManager/transaction mới cho mỗi nhóm input:
+A straightforward approach is opening a fresh EntityManager/transaction for each input group:
 
 ```java
 public long importInCommittedChunks(
@@ -902,23 +902,23 @@ public long importInCommittedChunks(
 }
 ```
 
-Mỗi chunk dùng một `EntityManager` mới và đóng nó sau transaction, nên không cần gọi `clear()` để giải phóng context sau khi đóng. Nếu một transaction quản lý nhiều chunks trong cùng EntityManager, lúc đó flush/clear vẫn cần.
+Each chunk uses a fresh `EntityManager` and closes it after the transaction, so `clear()` is not needed to free the context after closing. If a single transaction manages multiple chunks in the same EntityManager, flush/clear remains necessary.
 
-### 16.1. Thứ tự đọc input và retry
+### 16.1. Input reading order and retries
 
-Ví dụ trên lấy từng item khỏi `Iterator` trước commit. Nếu chunk thất bại, source đã tiến lên; **không thể tự retry cùng chunk** trừ khi dữ liệu được lưu lại hoặc source có checkpoint/replay.
+The example above pulls each item from the `Iterator` before commit. If the chunk fails, the source has already advanced; **you cannot automatically retry the same chunk** unless the data was buffered or the source supports checkpoints/replay.
 
-Trong production, hãy cân nhắc:
+In production, consider:
 
-- Đọc và giữ chunk input bounded đến khi commit.
-- Chỉ đánh dấu checkpoint sau commit thành công.
-- Ghi log job ID/chunk offset.
-- Sử dụng idempotency key và unique constraint cho dữ liệu nhập.
-- Thiết kế retry transaction mới và không làm lặp rows.
+- Reading and holding the bounded chunk input until commit.
+- Marking the checkpoint only after a successful commit.
+- Logging job ID/chunk offset.
+- Using idempotency keys and unique constraints for imported data.
+- Retrying in a new transaction without duplicating rows.
 
-## 17. Spring `@Transactional`: một transaction lớn hay nhiều chunk?
+## 17. Spring `@Transactional`: one large transaction or multiple chunks?
 
-Một service:
+A service:
 
 ```java
 @Service
@@ -943,17 +943,17 @@ public class ImportService {
 }
 ```
 
-vẫn là **một transaction** quanh toàn bộ method, không phải 100 transactions chỉ vì gọi flush/clear mỗi 100 item.
+is still **one transaction** around the entire method, not 100 transactions just because `flush/clear` is called every 100 items.
 
-Spring sẽ commit khi method kết thúc thành công theo transaction manager phù hợp. Trong example, `toEntity()` là helper ứng dụng.
+Spring commits when the method completes successfully per the configured transaction manager. In the example, `toEntity()` is an application helper.
 
-### 17.1. `@Transactional(readOnly = true)` không dành cho batch ghi
+### 17.1. `@Transactional(readOnly = true)` is not for batch writes
 
-Một số cấu hình Hibernate/Spring có thể tối ưu flush/dirty checking khi transaction read-only. Không đánh dấu job import là `readOnly = true`; muốn ghi cần transaction write phù hợp.
+Some Hibernate/Spring setups optimize flushing/dirty checking when a transaction is read-only. Do not mark an import job `readOnly = true`; writes require an appropriate write transaction.
 
-### 17.2. Per-chunk transactions trong một bean khác
+### 17.2. Per-chunk transactions in a separate bean
 
-Một thiết kế:
+A design:
 
 ```java
 @Service
@@ -973,7 +973,7 @@ public class ChunkWriter {
 }
 ```
 
-Một coordinator khác gọi:
+Another coordinator calls it:
 
 ```java
 @Service
@@ -995,44 +995,44 @@ public class ImportCoordinator {
 }
 ```
 
-Các helper `toEntity`, `nextChunk`, `checkpointAfterSuccessfulCommit` là thành phần ứng dụng cần triển khai. Với Spring proxy-based transactions, `ChunkWriter.write()` phải được gọi **qua proxy Spring** từ bean khác; self-invocation trong cùng class có thể không tạo transaction mới như mong muốn.
+The `toEntity`, `nextChunk`, and `checkpointAfterSuccessfulCommit` helpers are application components to implement. With Spring proxy-based transactions, `ChunkWriter.write()` must be called **through the Spring proxy** from another bean; self-invocation inside the same class may fail to start a new transaction as expected.
 
-### 17.3. Chú ý thời điểm checkpoint
+### 17.3. Mind the timing of checkpoints
 
-`writer.write(chunk)` trở về sau khi transaction interceptor đã hoàn tất commit nếu gọi qua proxy đúng cấu hình. Nhưng checkpoint ghi ở nơi khác vẫn cần quyết định transaction/độ tin cậy. Một crash giữa commit và checkpoint có thể khiến chunk bị xử lý lại. Vì vậy nên dùng unique business keys, `INSERT ... ON CONFLICT` thích hợp hoặc idempotent upsert logic tùy domain.
+`writer.write(chunk)` returns after the transaction interceptor finishes committing when invoked properly through a proxy. However, checkpoints written elsewhere still require transaction/reliability design. A crash between commit and checkpoint can cause the chunk to be reprocessed. Therefore, use unique business keys, appropriate `INSERT ... ON CONFLICT`, or idempotent upsert logic depending on the domain.
 
-## 18. Spring `saveAll()` có tự giải quyết tất cả không?
+## 18. Does Spring `saveAll()` solve everything automatically?
 
-Với Spring Data JPA:
+With Spring Data JPA:
 
 ```java
 repository.saveAll(entities);
 ```
 
-không bảo đảm ứng dụng đã có toàn bộ chiến lược batch tối ưu.
+does not guarantee the application has a complete optimal batching strategy.
 
-Tùy entity state, repository có thể gọi `persist` hoặc `merge` từng entity. Việc saveAll một danh sách lớn trong một transaction vẫn có thể làm Persistence Context giữ nhiều objects.
+Depending on entity state, the repository may call `persist` or `merge` per entity. Calling `saveAll` on a massive list in one transaction can still cause the Persistence Context to retain many objects.
 
 ```java
 repository.saveAllAndFlush(entities);
 ```
 
-có thể gọi flush, nhưng **flush không phải clear**. Nếu entity vẫn managed, L1 cache vẫn có thể lớn.
+can trigger a flush, yet **flush is not clear**. While entities remain managed, the L1 cache can still grow large.
 
-Với import quy mô lớn:
+For large-scale imports:
 
-- Xem transaction boundary.
-- Xem Hibernate JDBC batch settings.
-- Xem ID strategy.
-- Chọn chunk input bounded.
-- Sử dụng EntityManager flush/clear hoặc mở context/transaction theo chunk.
-- Đo SQL/JDBC batches thật.
+- Check transaction boundaries.
+- Check Hibernate JDBC batch settings.
+- Check ID strategy.
+- Choose bounded input chunks.
+- Use EntityManager flush/clear or open a context/transaction per chunk.
+- Measure actual SQL/JDBC batches.
 
-Không đánh giá “đã batch” chỉ vì tên method có `All`.
+Do not assume it "is already batched" just because the method name contains `All`.
 
-## 19. Đọc input lớn mà không nạp tất cả vào heap
+## 19. Reading large inputs without loading everything onto the heap
 
-Nếu source là một file CSV có hàng triệu dòng, đoạn:
+If the source is a CSV file with millions of lines, this code:
 
 ```java
 List<EventInput> all = Files.lines(path)
@@ -1040,9 +1040,9 @@ List<EventInput> all = Files.lines(path)
     .toList();
 ```
 
-có thể giữ toàn bộ input ở heap. Dù có `em.clear()` trong vòng lặp xử lý, danh sách `all` vẫn tồn tại.
+holds the entire input on the heap. Even with `em.clear()` in the processing loop, the `all` list remains alive.
 
-Một hướng streaming:
+A streaming approach:
 
 ```java
 try (Stream<String> lines = Files.lines(path)) {
@@ -1055,24 +1055,24 @@ try (Stream<String> lines = Files.lines(path)) {
 }
 ```
 
-Ở đây:
+Here:
 
-- Stream file được đóng khi rời `try`.
-- Mỗi dòng được parse khi iterator tiến tới.
-- Persistence Context được flush/clear theo chunk.
-- Không giữ toàn bộ file trong List.
+- The file stream closes when leaving `try`.
+- Each line is parsed as the iterator advances.
+- The Persistence Context is flushed/cleared per chunk.
+- The whole file is never held in a List.
 
-Cần thêm validation, encoding UTF-8, CSV quoting/escaping, lỗi dòng và kiểm soát kích thước payload. `String.split(",")` không đủ cho CSV chuẩn có dấu phẩy trong dấu ngoặc kép.
+Add validation, UTF-8 encoding, CSV quoting/escaping, line-error handling, and payload size limits. `String.split(",")` is insufficient for standard CSV containing commas inside quotes.
 
-### 19.1. Input nguồn là database khác
+### 19.1. Source input is another database
 
-Nếu copy dữ liệu từ database source sang target, việc đọc hàng triệu source entities trong cùng Persistence Context có thể phình heap. Ưu tiên projection ID/DTO, pagination hoặc cursor có lifecycle rõ.
+If copying data from a source database to a target, reading millions of source entities in the same Persistence Context can bloat the heap. Prefer ID/DTO projections, pagination, or cursors with clear lifecycles.
 
-Đừng nghĩ chỉ clear target EntityManager là source Session cũng được giải phóng; chúng có thể là hai persistence contexts riêng.
+Do not think clearing only the target EntityManager releases the source Session; they may be two distinct persistence contexts.
 
-## 20. Đọc entity để UPDATE: keyset pagination
+## 20. Reading entities to UPDATE: keyset pagination
 
-Giả sử cần cập nhật một bảng lớn. Không nên:
+Suppose a large table needs updating. Avoid:
 
 ```java
 List<Order> all = em.createQuery(
@@ -1083,9 +1083,9 @@ List<Order> all = em.createQuery(
 for (Order order : all) { ... }
 ```
 
-vì `all` giữ toàn bộ Java references và Hibernate quản lý nhiều entities.
+because `all` holds all Java references and Hibernate manages a vast number of entities.
 
-Một hướng đọc IDs theo keyset:
+An approach reading IDs via keyset pagination:
 
 ```java
 long lastSeenId = 0L;
@@ -1120,13 +1120,13 @@ while (true) {
 }
 ```
 
-Đây là mẫu khái niệm, giả định IDs là số dương tăng dần, có index PK và mọi thao tác nằm trong transaction boundary được thiết kế rõ.
+This is a conceptual pattern assuming positive ascending IDs, a PK index, and all operations inside well-designed transaction boundaries.
 
-### 20.1. Vì sao không dùng OFFSET tăng dần khi thay đổi tập dữ liệu?
+### 20.1. Why not use incrementing OFFSET while modifying the dataset?
 
-Nếu một query paging lọc `status = 'ACTIVE'` nhưng bạn đang đổi trạng thái từng row từ ACTIVE sang ARCHIVED, tập kết quả shrink sau mỗi chunk. `OFFSET 100`, `OFFSET 200` có thể **bỏ qua rows** vì những rows đầu đã không còn match filter.
+If a paging query filters `status = 'ACTIVE'` while you change each row's status from ACTIVE to ARCHIVED, the result set shrinks after every chunk. `OFFSET 100`, `OFFSET 200` can **skip rows** because earlier rows no longer match the filter.
 
-Keyset pagination theo ID ổn định:
+Keyset pagination on a stable ID:
 
 ```sql
 WHERE id > :lastSeenId
@@ -1134,68 +1134,68 @@ ORDER BY id
 LIMIT :pageSize
 ```
 
-thường tránh lỗi offset-shift đó. Tuy nhiên:
+usually avoids this offset-shift bug. However:
 
-- Concurrent inserts/deletes vẫn ảnh hưởng tập dữ liệu nhìn thấy.
-- ID không monotonic theo ý nghĩa nghiệp vụ ở mọi schema.
-- Nếu sort theo nhiều cột, cần keyset tuple/tie-breaker phù hợp.
-- Nếu cần snapshot chính xác, xác định transaction isolation/snapshot policy.
+- Concurrent inserts/deletes can still affect the visible dataset.
+- IDs are not monotonically meaningful in business terms in every schema.
+- If sorting by multiple columns, an appropriate keyset tuple/tie-breaker is needed.
+- If an exact snapshot is needed, define a transaction isolation/snapshot policy.
 
-### 20.2. Có nên stream JPA entities rồi clear trong vòng lặp?
+### 20.2. Should you stream JPA entities and clear inside the loop?
 
-Hibernate hỗ trợ cursor/scroll/stream APIs, nhưng đọc entities từ một cursor và đồng thời `clear()` trên cùng Session có các ràng buộc về cursor lifecycle, connection, lazy loading và provider behavior.
+Hibernate supports cursor/scroll/stream APIs, but reading entities from a cursor while calling `clear()` on the same Session has constraints regarding cursor lifecycle, connections, lazy loading, and provider behavior.
 
-Với import/update quan trọng, **phân trang IDs/DTO rồi load từng chunk** thường dễ kiểm soát hơn. Nếu sử dụng `scroll()`/`Stream` cho khối lượng lớn, cần test provider/dialect, đóng cursor, giới hạn memory và tránh làm transaction kéo dài vô hạn.
+For critical imports/updates, **paginating IDs/DTOs and loading per chunk** is usually easier to control. If using `scroll()`/`Stream` at scale, test provider/dialect behavior, close cursors, bound memory, and avoid transactions staying open indefinitely.
 
-## 21. Xử lý lỗi phát sinh tại flush
+## 21. Handling errors raised at flush
 
-Một lời gọi `persist()` chưa phát INSERT ngay. Vì vậy exception có thể chỉ xuất hiện ở:
+A `persist()` call does not immediately issue an INSERT. Consequently, an exception may appear only at:
 
 ```java
 em.flush();
 ```
 
-Ví dụ:
+For example:
 
-- Vi phạm UNIQUE constraint.
-- Foreign key trỏ tới hàng không tồn tại.
+- UNIQUE constraint violation.
+- Foreign key pointing to a non-existent row.
 - NOT NULL/CHECK violation.
-- JDBC batch lỗi ở một statement.
+- JDBC batch error on a statement.
 - Deadlock/lock timeout.
-- Optimistic lock failure khi UPDATE/DELETE.
-- Database connection lỗi.
+- Optimistic lock failure on UPDATE/DELETE.
+- Database connection failure.
 
-Trong JDBC batch, lỗi có thể được bọc trong `BatchUpdateException`, `PersistenceException` hoặc exception Hibernate/Spring phù hợp.
+In a JDBC batch, errors may be wrapped in `BatchUpdateException`, `PersistenceException`, or an appropriate Hibernate/Spring exception.
 
-### 21.1. Sau lỗi flush, không tiếp tục dùng context như chưa có gì xảy ra
+### 21.1. After a flush error, do not continue using the context as if nothing happened
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 try {
     em.flush();
 } catch (Exception ex) {
-    // Log rồi tiếp tục em.persist(...) trong cùng transaction.
+    // Log and continue em.persist(...) in the same transaction.
 }
 ```
 
-Nếu flush thất bại, transaction/session có thể đang ở trạng thái không còn sử dụng an toàn. Hướng xử lý thường là:
+If flush fails, the transaction/session may no longer be in a safe state to use. Standard handling is:
 
-1. Ghi nhận lỗi.
-2. Rollback transaction.
-3. Đóng/discard EntityManager/Session bị lỗi.
-4. Bắt đầu transaction mới nếu retry hợp lệ.
-5. Đọc lại dữ liệu cần và xác định idempotency/concurrency policy.
+1. Record the error.
+2. Roll back the transaction.
+3. Close/discard the failed EntityManager/Session.
+4. Start a new transaction if retry is valid.
+5. Re-read needed data and follow your idempotency/concurrency policy.
 
-Không chỉ `em.clear()` rồi tiếp tục để “sửa” một JDBC batch đã lỗi. Clear không làm database transaction trở lại trạng thái sạch.
+Do not simply call `em.clear()` and continue to "fix" a failed JDBC batch. Clear does not restore the database transaction to a clean state.
 
-### 21.2. Không khẳng định biết chính xác record nào lỗi từ thứ tự SQL
+### 21.2. Do not claim to know the exact failing record from SQL order
 
-Hibernate có thể reorder INSERT/UPDATE và JDBC driver có thể báo affected counts không đầy đủ. Nếu cần xác định record lỗi, hãy bổ sung input ID/business key, audit logging và chiến lược cô lập/thu nhỏ chunk khi retry, thay vì dựa vào vị trí statement trong batch.
+Hibernate can reorder INSERTs/UPDATEs and JDBC drivers can report incomplete affected counts. To identify failing records, add input IDs/business keys, audit logging, and chunk isolation/shrinking on retry, rather than relying on statement position in the batch.
 
-## 22. Rollback toàn bộ hay xử lý partial success?
+## 22. Roll back everything or handle partial success?
 
-Với một transaction lớn:
+With one large transaction:
 
 ```text
 BEGIN
@@ -1205,9 +1205,9 @@ BEGIN
 ROLLBACK
 ```
 
-Các SQL đã flush ở chunk 1 và 2 vẫn nằm trong transaction và sẽ được rollback cùng chunk 3.
+SQL flushed in chunks 1 and 2 remains inside the transaction and will be rolled back along with chunk 3.
 
-Với per-chunk commit:
+With per-chunk commits:
 
 ```text
 chunk 1 -> COMMIT ✓
@@ -1215,11 +1215,11 @@ chunk 2 -> COMMIT ✓
 chunk 3 -> ROLLBACK ✗
 ```
 
-Chunks 1 và 2 vẫn tồn tại trong DB. Job cần biết bắt đầu lại từ đâu.
+Chunks 1 and 2 remain in the DB. The job needs to know where to resume.
 
-### 22.1. Idempotency quan trọng hơn retry vô điều kiện
+### 22.1. Idempotency matters more than blind retries
 
-Ví dụ mỗi input event có `externalEventId` duy nhất. Có thể thêm unique constraint:
+For example, if each input event has a unique `externalEventId`, you can add a unique constraint:
 
 ```sql
 ALTER TABLE order_events
@@ -1227,29 +1227,29 @@ ADD CONSTRAINT uk_order_events_external_event
 UNIQUE (external_event_id);
 ```
 
-DDL này giả định schema có cột `external_event_id`; phải bổ sung migration/field trước nếu áp dụng.
+This DDL assumes the schema has an `external_event_id` column; add the migration/field first if applying it.
 
-Khi retry chunk đã commit nhưng checkpoint chưa lưu, unique key hoặc upsert idempotent giúp tránh tạo event trùng. Tùy domain, duplicate có thể:
+When retrying a chunk that already committed before the checkpoint was saved, a unique key or idempotent upsert prevents creating duplicate events. Depending on the domain, duplicates can:
 
-- Được bỏ qua như retry an toàn.
-- Báo conflict.
-- Được update có kiểm soát.
-- Được chuyển vào dead-letter queue.
+- Be ignored as a safe retry.
+- Report a conflict.
+- Be updated in a controlled way.
+- Be routed to a dead-letter queue.
 
-Không nên tự động bỏ qua mọi constraint exception: một vi phạm UNIQUE có thể đại diện dữ liệu sai, không chỉ retry trùng.
+Do not automatically ignore every constraint exception: a UNIQUE violation can represent bad data, not just a duplicate retry.
 
-## 23. Batch update và optimistic locking
+## 23. Batch updates and optimistic locking
 
-Entity có:
+An entity with:
 
 ```java
 @Version
 private long version;
 ```
 
-Khi cập nhật managed entity, Hibernate thường dùng version trong `WHERE` để phát hiện stale writes.
+When updating a managed entity, Hibernate normally includes the version in `WHERE` to detect stale writes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```sql
 UPDATE purchase_orders
@@ -1257,15 +1257,15 @@ SET status = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu một transaction khác đã thay đổi version, số row update có thể không như dự kiến, dẫn tới optimistic locking exception.
+If another transaction modified the version, the updated row count may not match expectations, leading to an optimistic locking exception.
 
-Với JDBC batching, driver phải hỗ trợ cơ chế affected row counts phù hợp để Hibernate xử lý optimistic locking. Các chi tiết và configuration phụ thuộc Hibernate/driver version.
+With JDBC batching, the driver must support appropriate affected row counts so Hibernate can process optimistic locking. Details and configuration depend on Hibernate/driver version.
 
-**Flush/clear không tắt optimistic locking.** Một conflict có thể chỉ xuất hiện ở flush sau 100 entity. Lúc đó hãy rollback và xử lý lại theo nghiệp vụ trong transaction mới.
+**Flush/clear does not disable optimistic locking.** A conflict may surface only at flush after 100 entities. When that happens, roll back and resolve in a new transaction per business rules.
 
-### 23.1. Native/bulk DML không tự có cùng version semantics
+### 23.1. Native/bulk DML does not automatically carry the same version semantics
 
-Nếu thay entity loop bằng native SQL:
+If replacing an entity loop with native SQL:
 
 ```sql
 UPDATE purchase_orders
@@ -1273,15 +1273,15 @@ SET status = 'ARCHIVED'
 WHERE status = 'COMPLETED';
 ```
 
-DB thực thi trực tiếp; SQL này không tự tăng version/check version như Hibernate managed updates. Muốn bảo vệ concurrency phải thiết kế version predicate/increment phù hợp.
+the DB executes it directly; this SQL does not automatically increment or check version like Hibernate managed updates. To protect concurrency, design an appropriate version predicate/increment.
 
-Không coi bulk update là tương đương hoàn toàn về lifecycle, callbacks và version.
+Do not treat bulk updates as fully equivalent in lifecycle, callbacks, and versioning.
 
-## 24. Dirty checking và số entity đang managed
+## 24. Dirty checking and the number of managed entities
 
-Hibernate dirty-check managed entities khi flush để xác định cần UPDATE hay không. Với nhiều managed instances, công việc kiểm tra state có thể tăng.
+Hibernate dirty-checks managed entities on flush to decide whether UPDATEs are needed. With many managed instances, state inspection work grows.
 
-Ví dụ:
+Example:
 
 ```java
 List<Order> orders = em.createQuery(
@@ -1295,59 +1295,59 @@ for (Order order : orders) {
 em.flush();
 ```
 
-Nếu orders chứa 100.000 entities, ORM phải quản lý state trên một tập lớn. Việc tách thành chunks giúp:
+If `orders` contains 100,000 entities, the ORM must manage state across a massive set. Splitting into chunks helps:
 
-- Tạm thời giới hạn số entity loaded trong một đợt.
-- Giảm snapshots/collections giữ trong context.
-- Giảm số đối tượng cần cân nhắc ở các lần flush sau.
-- Hạ áp lực heap/GC.
+- Temporarily bound the number of entities loaded at once.
+- Reduce snapshots/collections held in context.
+- Reduce objects considered on subsequent flushes.
+- Lower heap/GC pressure.
 
-Bytecode enhancement có thể tối ưu một phần cơ chế dirty tracking, nhưng **không tự giải quyết** việc ứng dụng giữ quá nhiều managed entities/collection graph.
+Bytecode enhancement can optimize part of dirty tracking, but **does not solve** an application holding too many managed entities/collection graphs.
 
-## 25. `clear()` không giải phóng mọi loại cache
+## 25. `clear()` does not free every kind of cache
 
-Có nhiều lớp cache:
+There are multiple cache layers:
 
-| Lớp | Phạm vi | `em.clear()` làm gì? |
+| Layer | Scope | What does `em.clear()` do? |
 | --- | --- | --- |
-| Java List/Map do ứng dụng giữ | Application code | Không xóa references |
-| L1 Persistence Context | EntityManager/Session | Detach tất cả managed entities |
-| Hibernate action/dirty tracking state | Theo Session | Flush rồi clear giúp bỏ state đã hoàn tất |
-| L2 cache | SessionFactory/shared cache | Không tự xóa L2 cache |
-| Query cache | Theo cấu hình provider | Không tự xóa tất cả entries |
-| Database buffer pool | DB server | Không liên quan |
-| JDBC driver statement buffers | Driver/connection | Không trực tiếp giải phóng mọi tài nguyên driver |
+| Application-held Java List/Map | Application code | Does not clear references |
+| L1 Persistence Context | EntityManager/Session | Detaches all managed entities |
+| Hibernate action/dirty tracking state | Per Session | Flush then clear drops completed state |
+| L2 cache | SessionFactory/shared cache | Does not clear L2 cache |
+| Query cache | Per provider config | Does not evict all entries |
+| Database buffer pool | DB server | Unrelated |
+| JDBC driver statement buffers | Driver/connection | Does not directly free all driver resources |
 
-Đừng gọi `em.clear()` với kỳ vọng nó reset toàn bộ heap hoặc tất cả caches của hệ thống.
+Do not call `em.clear()` expecting it to reset the entire heap or all caches in the system.
 
-### 25.1. Dùng `detach(entity)` thay clear khi nào?
+### 25.1. When to use `detach(entity)` instead of clear?
 
-Nếu chỉ muốn detach một entity:
+If you only want to detach a single entity:
 
 ```java
 em.detach(entity);
 ```
 
-có thể phù hợp hơn `clear()` trong một unit of work vẫn cần quản lý các entities khác. Nhưng để import một chuỗi independent aggregates theo chunks, `clear()` thường đơn giản hơn.
+may fit better than `clear()` inside a unit of work that still needs to manage other entities. However, for importing a stream of independent aggregates in chunks, `clear()` is usually simpler.
 
-Không detach từng entity trước khi flush nếu còn pending changes.
+Do not detach individual entities before flushing if pending changes remain.
 
-## 26. Flush mode ảnh hưởng tới thời điểm đồng bộ
+## 26. Flush mode affects synchronization timing
 
-JPA có:
+JPA provides:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 em.setFlushMode(FlushModeType.COMMIT);
 ```
 
-- `AUTO`: provider có thể flush trước query nếu cần bảo đảm semantics query.
-- `COMMIT`: đẩy flush gần commit hơn trong những trường hợp tương thích; ảnh hưởng kết quả các query trong transaction có thể theo quy định/provider.
-- Hibernate còn có các flush modes riêng tùy API/version.
+- `AUTO`: the provider may flush before queries when needed to uphold query semantics.
+- `COMMIT`: defers flush closer to commit in compatible situations; effects on queries inside the transaction follow specification/provider rules.
+- Hibernate also has its own flush modes depending on API/version.
 
-Với batch import, không nên tùy tiện đặt `MANUAL` hoặc vô hiệu auto-flush khi không hiểu semantics. Thuật toán đã chủ động gọi `em.flush()` theo chunk; hãy giữ configuration nhất quán và test khi có query xen vào vòng lặp.
+For batch imports, do not arbitrarily set `MANUAL` or disable auto-flush without understanding the semantics. The algorithm already explicitly calls `em.flush()` per chunk; keep configuration consistent and test whenever queries interleave in the loop.
 
-### 26.1. Query giữa lô có thể làm phát SQL sớm
+### 26.1. Queries mid-chunk can trigger early SQL
 
 ```java
 em.persist(event1);
@@ -1359,88 +1359,88 @@ Long count = em.createQuery(
 ).getSingleResult();
 ```
 
-Ở `AUTO` mode, Hibernate có thể flush pending INSERT trước count query. Nếu job cần throughput cao, tránh truy vấn không cần thiết bên trong hot loop.
+In `AUTO` mode, Hibernate can flush pending INSERTs before the count query. If a job needs high throughput, avoid unnecessary queries inside the hot loop.
 
-## 27. Ordering SQL và constraints
+## 27. SQL ordering and constraints
 
-`hibernate.order_inserts=true`/`order_updates=true` có thể reorder DML để tăng khả năng batching. Điều này **không phải cam kết giữ thứ tự insert theo vòng lặp**.
+`hibernate.order_inserts=true`/`order_updates=true` can reorder DML to improve batching. This is **not a guarantee of preserving loop insertion order**.
 
-Ví dụ:
+Example:
 
 ```java
 em.persist(eventA);
 em.persist(eventB);
 ```
 
-không có nghĩa SQL statement/order trong DB luôn có A trước B khi có nhiều entity types/relationships.
+does not mean the SQL statement/DB order always puts A before B when multiple entity types/relationships exist.
 
-Nếu nghiệp vụ cần thứ tự sự kiện, lưu một trường sequence/timestamp được xác định rõ và dùng `ORDER BY` khi đọc. Không dùng thứ tự vật lý của INSERT để biểu diễn event ordering.
+If business logic needs event ordering, store an explicit sequence/timestamp column and use `ORDER BY` when reading. Do not use physical INSERT order to represent event ordering.
 
-### 27.1. Unique constraint và “đổi chỗ” dữ liệu
+### 27.1. Unique constraints and "swapping" data
 
-Khi hai entities trao đổi giá trị UNIQUE trong cùng transaction, việc UPDATE theo một thứ tự cụ thể có thể vi phạm constraint trung gian, dù final state hợp lệ trên giấy. `flush()` không tự làm database constraints defer.
+When two entities swap a UNIQUE value in the same transaction, executing UPDATEs in a particular order can trigger an intermediate constraint violation even though the final state is valid on paper. `flush()` does not make database constraints deferred.
 
-Cần thiết kế schema/transaction/SQL rõ (ví dụ constraint deferrable nếu DBMS hỗ trợ, hoặc update thông qua giá trị tạm hợp lệ) thay vì hy vọng Hibernate action ordering luôn giải quyết.
+Design schema/transactions/SQL explicitly (e.g., deferrable constraints if DBMS supports them, or updating via a valid temporary value) rather than hoping Hibernate action ordering always resolves it.
 
-## 28. Benchmark batch size và chunk size độc lập
+## 28. Benchmark batch size and chunk size independently
 
-Giả sử:
+Suppose:
 - `hibernate.jdbc.batch_size = 25`.
 - `chunkSize = 100`.
 
-Thử các cặp:
+Test pairs like:
 
-| JDBC batch size | Chunk size | Ý tưởng thử nghiệm |
+| JDBC batch size | Chunk size | Experiment idea |
 | ---: | ---: | --- |
-| 0 | 100 | Baseline không JDBC batching nhưng bounded context |
-| 10 | 100 | DML batching nhỏ |
-| 25 | 100 | Điểm bắt đầu |
-| 50 | 100 | JDBC batch lớn hơn |
-| 25 | 50 | Flush/clear thường xuyên hơn |
-| 25 | 500 | Ít flush hơn nhưng context lớn hơn |
-| 50 | 500 | Cân bằng theo throughput/heap thực tế |
+| 0 | 100 | Baseline without JDBC batching, bounded context |
+| 10 | 100 | Small DML batching |
+| 25 | 100 | Starting point |
+| 50 | 100 | Larger JDBC batches |
+| 25 | 50 | More frequent flush/clear |
+| 25 | 500 | Fewer flushes, larger context |
+| 50 | 500 | Balance against real throughput/heap |
 
-Đừng thay cả hai tham số cùng lúc rồi không biết cái nào giúp cải thiện.
+Do not change both parameters simultaneously or you will not know which one drove the improvement.
 
-### 28.1. Những chỉ số nên đo
+### 28.1. Metrics to measure
 
-- Số records thành công/giây.
-- Thời gian tổng import và p95/p99 chunk latency.
-- Heap used/peak, GC pauses, CPU.
-- Số JDBC batch executions/round trips thực tế.
-- Số prepared statements, SQL INSERT/UPDATE.
+- Successful records/second.
+- Total import duration and p95/p99 chunk latency.
+- Used/peak heap, GC pauses, CPU.
+- Actual JDBC batch executions/round trips.
+- Prepared statements, SQL INSERT/UPDATE counts.
 - Database CPU, WAL/redo/undo, lock waits, transaction duration.
-- Query/cache behavior nếu có SELECT xen kẽ.
-- Thời gian rollback khi lỗi giữa hoặc cuối job.
+- Query/cache behavior if SELECTs are interleaved.
+- Rollback duration on mid-job or late-job failures.
 
-### 28.2. JDBC batch có thực sự được kích hoạt?
+### 28.2. Is JDBC batching actually enabled?
 
-Cần xem:
-- ID strategy có cho phép batch INSERT không.
-- SQL insert statements có cùng shape/table không.
-- Hibernate/JDBC batch size có được set vào đúng Session không.
-- Driver có hỗ trợ batch execution không.
-- `order_inserts` có giúp nhóm statements cùng kiểu không.
-- Có SQL phát sớm do `IDENTITY`/query auto-flush không.
+Check:
+- Whether the ID strategy allows batch INSERTs.
+- Whether SQL insert statements share the same shape/table.
+- Whether Hibernate/JDBC batch size is set on the right Session.
+- Whether the driver supports batch execution.
+- Whether `order_inserts` helps group statements of the same kind.
+- Whether early SQL occurs due to `IDENTITY`/query auto-flush.
 
-Một log hiển thị 100 câu INSERT **không tự chứng minh** driver đã gửi 100 network round trips; tương tự, ít log lines không chứng minh SQL được batch. Có thể dùng datasource proxy, JDBC driver metrics, database logs hoặc tracing phù hợp.
+A log showing 100 INSERT statements **does not prove** the driver sent 100 network round trips; likewise, fewer log lines do not prove SQL was batched. Use a datasource proxy, JDBC driver metrics, database logs, or appropriate tracing.
 
-## 29. Hibernate Statistics và SQL logging
+## 29. Hibernate Statistics and SQL logging
 
-Có thể bật:
+You can enable:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Trong Spring Boot:
+In Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Đọc thống kê:
+Reading statistics:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -1454,7 +1454,7 @@ stats.clear();
 
 long before = stats.getEntityInsertCount();
 
-// Thực thi một import/test riêng.
+// Execute an isolated import/test.
 
 long inserted =
     stats.getEntityInsertCount() - before;
@@ -1469,13 +1469,13 @@ System.out.println(
 );
 ```
 
-**Statistics là ở phạm vi SessionFactory**; test chạy song song có thể làm số liệu nhiễu. `getPrepareStatementCount()` không bằng số network round trips hoặc số JDBC batches. Dùng metrics driver/datasource nếu muốn xác nhận batching thật.
+**Statistics are SessionFactory-scoped**; parallel tests can pollute numbers. `getPrepareStatementCount()` does not equal network round trips or JDBC batch counts. Use driver/datasource metrics to verify real batching.
 
-Không bật bind-parameter logging cho dữ liệu nhạy cảm ở production.
+Do not enable bind-parameter logging for sensitive data in production.
 
-## 30. Integration test: flush/clear làm detach entity
+## 30. Integration test: flush/clear detaches entities
 
-Một test cần một `EntityManagerFactory` thực với schema phù hợp. Ví dụ:
+A test requires a real `EntityManagerFactory` with a matching schema. Example:
 
 ```java
 @Test
@@ -1518,9 +1518,9 @@ void clearDetachesEntitiesAfterFlush() {
 }
 ```
 
-Đây là **test body minh họa**, cần JUnit imports, fixture `emf`, schema/sequence và teardown phù hợp. `EntityManager` hỗ trợ `close()`; cú pháp `try-with-resources` phụ thuộc Jakarta Persistence version áp dụng và API trong dự án — nếu version không implement `AutoCloseable`, dùng `try/finally` để đóng.
+This is an **illustrative test body**, requiring JUnit imports, an `emf` fixture, schema/sequence setup, and proper teardown. `EntityManager` supports `close()`; `try-with-resources` syntax depends on the Jakarta Persistence version and project API — if the version does not implement `AutoCloseable`, use `try/finally` to close.
 
-### 30.1. Test rollback dù đã flush
+### 30.1. Testing rollback despite flush
 
 ```java
 tx.begin();
@@ -1532,73 +1532,73 @@ em.clear();
 tx.rollback();
 ```
 
-Sau rollback, EntityManager mới query theo business key/ID và xác nhận row chưa được commit. Bài học: **flush không phải commit**.
+After rollback, open a new EntityManager, query by business key/ID, and verify the row was not committed. Lesson: **flush is not commit**.
 
-### 30.2. Test cuối chunk chưa đủ batch size
+### 30.2. Testing an incomplete final chunk
 
-Nhập 23 input với chunk size 10. Kiểm tra sau commit đủ 23 rows, không phải 20. Test này bắt lỗi quên final remainder flush logic.
+Import 23 inputs with chunk size 10. Verify after commit there are all 23 rows, not 20. This test catches forgetting the final remainder flush logic.
 
-### 30.3. Test memory behavior đúng trọng tâm
+### 30.3. Testing memory behavior accurately
 
-Một test nhỏ 20 records không chứng minh heap bounded ở 2 triệu records. Dùng benchmark/profile riêng với input streaming, đo heap/GC và số managed instances; không dùng một threshold heap cứng dễ nhiễu trong unit tests.
+A small test of 20 records does not prove bounded heap at 2 million records. Use a dedicated benchmark/profile with streaming input, measuring heap/GC and managed instance counts; do not put flaky hardcoded heap thresholds in unit tests.
 
-## 31. Các lỗi thường gặp
+## 31. Common issues
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Import rất chậm/heap tăng đều | L1 giữ tất cả managed entities | Flush rồi clear theo chunk, stream input |
-| Gọi flush nhưng heap vẫn cao | Chưa clear; List ứng dụng vẫn giữ objects | Clear context và giải phóng references ngoài ORM |
-| Mất thay đổi cuối lô | Clear trước flush hoặc quên phần dư | Flush trước clear, xử lý remainder |
-| Gọi flush rồi tưởng đã commit | Nhầm transaction semantics | Commit/rollback tường minh |
-| JDBC batch không hoạt động | `IDENTITY`, batch size 0, SQL shape khác | Kiểm tra ID strategy/driver/settings |
-| `saveAllAndFlush` vẫn ngốn memory | Flush không giải phóng managed instances | Cân nhắc clear/chunk context |
-| Entity sau clear không được update | Đã detached | Find/merge managed copy có kiểm soát |
-| Cascade báo detached entity | Reuse parent detached hoặc cascade sai | Dùng ID/getReference trong context hiện tại |
-| Flush lỗi UNIQUE sau 100 records | Constraint được kiểm tra ở flush | Rollback và xử lý chunk lỗi trong transaction mới |
-| Lỗi flush rồi tiếp tục gây lỗi khác | Persistence Context/transaction không còn an toàn | Rollback và discard context |
-| Commit-per-chunk làm import dở dang | Atomicity toàn job không còn | Checkpoint, idempotency, retry policy |
-| `@Transactional` inner method không tạo tx mới | Self-invocation bypass proxy | Bean khác/proxy hoặc TransactionTemplate |
-| Batch update bỏ qua bản ghi | OFFSET trên tập dữ liệu đang shrink | Keyset pagination theo stable key |
-| Stats cho thấy nhiều prepared statements | Stats không trực tiếp đếm JDBC batch trips | Dùng datasource/driver metrics |
-| Chạy với H2 nhanh nhưng PostgreSQL chậm | Driver/DB plan/constraints khác | Benchmark trên DB production-like |
-| Clear làm lazy collection lỗi | Entity/proxy đã detached | Load dữ liệu cần trước clear hoặc DTO |
-| Batch lớn làm lock/undo kéo dài | Một DB transaction quá lớn | Xem xét commit từng chunk với đánh đổi atomicity |
+| Import very slow / heap grows steadily | L1 retains all managed entities | Flush then clear in chunks, stream input |
+| Called flush yet heap remains high | Didn't clear; application List still holds objects | Clear context and release non-ORM references |
+| Lost changes in final chunk | Cleared before flush or forgot remainder | Flush before clear, handle remainder |
+| Called flush thinking it committed | Confused transaction semantics | Commit/rollback explicitly |
+| JDBC batching not working | `IDENTITY`, batch size 0, varying SQL shapes | Check ID strategy/driver/settings |
+| `saveAllAndFlush` still eats memory | Flush does not detach managed instances | Consider clear/chunked context |
+| Entity not updated after clear | Became detached | Find/merge managed copy deliberately |
+| Cascade throws detached entity error | Reused detached parent or wrong cascade | Use ID/getReference in current context |
+| Flush fails UNIQUE after 100 records | Constraint checked at flush | Roll back and handle failing chunk in new tx |
+| Flush failed, continuing causes more errors | Persistence Context/tx no longer safe | Roll back and discard context |
+| Commit-per-chunk leaves partial import | Full-job atomicity no longer applies | Checkpoints, idempotency, retry policy |
+| `@Transactional` inner method fails to open new tx | Self-invocation bypasses proxy | Separate bean/proxy or TransactionTemplate |
+| Batch update skips records | OFFSET on shrinking dataset | Keyset pagination on stable key and tx policy |
+| Stats show many prepared statements | Stats do not directly count JDBC batch trips | Use datasource/driver metrics |
+| Fast on H2 yet slow on PostgreSQL | Different driver/DB plan/constraints | Benchmark on production-like DB |
+| Clear causes lazy collection error | Entity/proxy was detached | Load needed data before clear or use DTOs |
+| Large batches lengthen locks/undo | One giant DB transaction | Consider per-chunk commits weighing atomicity |
 
-## 32. Quy trình lựa chọn chiến lược
+## 32. Strategy selection workflow
 
-**Bước 1 — Xác định yêu cầu atomicity.** Toàn bộ import phải all-or-nothing hay chấp nhận commit từng chunk?
+**Step 1 — Determine atomicity requirements.** Must the whole import be all-or-nothing, or is per-chunk commit acceptable?
 
-**Bước 2 — Đo baseline.** Heap, GC, throughput, số SQL/JDBC batches, transaction duration.
+**Step 2 — Measure baseline.** Heap, GC, throughput, SQL/JDBC batch counts, transaction duration.
 
-**Bước 3 — Kiểm tra ID strategy.** Nếu INSERT dùng `IDENTITY`, đừng kỳ vọng JDBC insert batching giống SEQUENCE.
+**Step 3 — Check ID strategy.** If INSERTs use `IDENTITY`, do not expect JDBC insert batching like SEQUENCE.
 
-**Bước 4 — Cấu hình JDBC batching.** Chọn `hibernate.jdbc.batch_size` vừa phải, kiểm tra driver và `order_inserts`/`order_updates`.
+**Step 4 — Configure JDBC batching.** Choose moderate `hibernate.jdbc.batch_size`, check driver and `order_inserts`/`order_updates`.
 
-**Bước 5 — Chọn đơn vị chunk.** Theo số entity/aggregate và kích thước object graph; không chỉ theo số root.
+**Step 5 — Choose chunk unit.** By entity/aggregate count and object graph size; not just root count.
 
-**Bước 6 — Sắp xếp vòng lặp.** `persist`/mutate → `flush` → `clear`, cuối cùng xử lý remainder.
+**Step 6 — Structure the loop.** `persist`/mutate → `flush` → `clear`, and handle the remainder at the end.
 
-**Bước 7 — Đảm bảo input bounded.** Streaming/paginated IDs/DTO, tránh List hàng triệu objects.
+**Step 7 — Ensure bounded input.** Streaming/paginated IDs/DTOs, avoid Lists of millions of objects.
 
-**Bước 8 — Xử lý detached references.** Sau clear, đừng dùng một managed parent cũ; load/reference lại khi cần.
+**Step 8 — Handle detached references.** After clear, do not reuse an old managed parent; reload/re-reference when needed.
 
-**Bước 9 — Chọn transaction boundaries.** Một transaction lớn nếu cần atomicity và khả năng DB chịu được; per-chunk transactions nếu dữ liệu lớn và partial progress được quản lý.
+**Step 9 — Choose transaction boundaries.** One large transaction if atomicity is required and the DB handles it; per-chunk transactions if data is massive and partial progress is managed.
 
-**Bước 10 — Xử lý lỗi và idempotency.** Rollback/discard context sau flush failure, retry từ chunk checkpoint, unique business keys.
+**Step 10 — Handle errors and idempotency.** Roll back/discard context after flush failure, retry from chunk checkpoint, unique business keys.
 
-**Bước 11 — Kiểm tra SQL và constraints.** FK, UNIQUE, version, callbacks, reordering, JDBC batch execution.
+**Step 11 — Verify SQL and constraints.** FKs, UNIQUE, versioning, callbacks, reordering, JDBC batch execution.
 
-**Bước 12 — Benchmark production-like.** Không chọn batch/chunk size chỉ từ một test in-memory nhỏ.
+**Step 12 — Production-like benchmark.** Do not pick batch/chunk sizes solely from a tiny in-memory test.
 
-## 33. Bài tập tình huống
+## 33. Scenario exercises
 
-### Bài 1 — Flush và commit
+### Exercise 1 — Flush and commit
 
-Sau `em.flush()` cho 100 events, transaction rollback. Events có còn trong DB không?
+After `em.flush()` for 100 events, the transaction rolls back. Do the events remain in the DB?
 
-**Đáp án:** Không, nếu database transaction rollback thành công. Flush không commit.
+**Answer:** No, assuming the database transaction rolls back successfully. Flush does not commit.
 
-### Bài 2 — Clear trước flush
+### Exercise 2 — Clear before flush
 
 ```java
 em.persist(event);
@@ -1606,125 +1606,125 @@ em.clear();
 em.flush();
 ```
 
-Có an toàn không?
+Is this safe?
 
-**Đáp án:** Không. Clear detach trước khi đồng bộ pending changes; cần flush trước clear.
+**Answer:** No. Clear detaches before synchronizing pending changes; you must flush before clearing.
 
-### Bài 3 — Giới hạn Persistence Context
+### Exercise 3 — Bounding the Persistence Context
 
-Nhập 100.000 entities với `chunkSize=100`; mỗi 100 gọi flush/clear. L1 có còn tích lũy tất cả 100.000 managed instances không?
+Importing 100,000 entities with `chunkSize=100`; flushing/clearing every 100. Will L1 still accumulate all 100,000 managed instances?
 
-**Đáp án:** Trong mô hình đơn giản, không: các instances đã xử lý được detach định kỳ. Tuy nhiên memory khác có thể còn do List/cascade/query và object graph.
+**Answer:** In a simple model, no: processed instances are detached periodically. However, other memory may remain due to Lists/cascades/queries and the object graph.
 
-### Bài 4 — Hibernate batch 25
+### Exercise 4 — Hibernate batch 25
 
-Cấu hình `hibernate.jdbc.batch_size=25`, nhưng không gọi clear. Memory có được giải quyết tự động không?
+Configured `hibernate.jdbc.batch_size=25`, without calling clear. Is memory automatically resolved?
 
-**Đáp án:** Không. JDBC batching giảm chi phí DML round trip; L1 vẫn giữ managed entities nếu không clear/đóng context.
+**Answer:** No. JDBC batching reduces DML round-trip cost; L1 still holds managed entities if you do not clear/close the context.
 
-### Bài 5 — `@BatchSize`
+### Exercise 5 — `@BatchSize`
 
-Có dùng `@BatchSize(size=25)` để batch 25 INSERT được không?
+Can `@BatchSize(size=25)` be used to batch 25 INSERTs?
 
-**Đáp án:** Không. Annotation phục vụ lazy fetch khi đọc, không phải JDBC DML batching.
+**Answer:** No. That annotation is for lazy fetching on reads, not JDBC DML batching.
 
-### Bài 6 — IDENTITY
+### Exercise 6 — IDENTITY
 
-Entity dùng `GenerationType.IDENTITY`, `hibernate.jdbc.batch_size=50` nhưng Hibernate vẫn INSERT riêng. Vì sao?
+Entity uses `GenerationType.IDENTITY`, `hibernate.jdbc.batch_size=50`, yet Hibernate still issues individual INSERTs. Why?
 
-**Đáp án:** Identity ID thường phải được lấy ngay sau INSERT; Hibernate không dùng JDBC insert batching theo cách thông thường cho identity-generated IDs.
+**Answer:** Identity IDs usually must be retrieved right after INSERT; Hibernate does not use standard JDBC insert batching for identity-generated IDs.
 
-### Bài 7 — Chọn sequence
+### Exercise 7 — Choosing sequence
 
-Đổi `IDENTITY` sang `SEQUENCE` là chỉ thêm annotation?
+Is switching `IDENTITY` to `SEQUENCE` just adding an annotation?
 
-**Đáp án:** Không. Phải kiểm tra schema, migration, allocationSize/DB sequence increment, ID ranges, FK và production rollout.
+**Answer:** No. You must check schema, migrations, allocationSize/DB sequence increment, ID ranges, FKs, and production rollout.
 
-### Bài 8 — Detached entity
+### Exercise 8 — Detached entity
 
-Sau `flush(); clear();`, sửa `event` rồi commit. Có chắc UPDATE không?
+After `flush(); clear();`, you modify `event` and commit. Is an UPDATE guaranteed?
 
-**Đáp án:** Không. Event detached, không còn dirty checking; cần managed instance mới/merge thích hợp.
+**Answer:** No. Event is detached, no longer dirty-checked; a fresh managed instance or appropriate merge is needed.
 
-### Bài 9 — Per-chunk commit
+### Exercise 9 — Per-chunk commit
 
-Chunk 1 và 2 đã commit, chunk 3 lỗi. Rollback chunk 3 có xóa dữ liệu chunk 1 và 2 không?
+Chunks 1 and 2 committed, chunk 3 failed. Does rolling back chunk 3 delete data from chunks 1 and 2?
 
-**Đáp án:** Không. Các chunk trước đã commit. Cần checkpoint/idempotency hoặc compensation nếu nghiệp vụ yêu cầu.
+**Answer:** No. Prior chunks already committed. Checkpoints/idempotency or compensation are needed if business logic requires it.
 
-### Bài 10 — Spring transaction
+### Exercise 10 — Spring transaction
 
-Một method `@Transactional` gọi `flush(); clear();` 50 lần. Có tạo 50 transactions không?
+A `@Transactional` method calls `flush(); clear();` 50 times. Does it create 50 transactions?
 
-**Đáp án:** Không. Vẫn một transaction quanh method, trừ khi được tách transaction boundaries thực sự.
+**Answer:** No. Still one transaction wrapping the method, unless genuinely separate transaction boundaries are created.
 
-### Bài 11 — `saveAllAndFlush()`
+### Exercise 11 — `saveAllAndFlush()`
 
-Tại sao `saveAllAndFlush()` không đủ để giới hạn L1?
+Why is `saveAllAndFlush()` insufficient to bound L1?
 
-**Đáp án:** Flush không detach managed instances. Cần clear, context đóng hoặc transaction chunks.
+**Answer:** Flush does not detach managed instances. Clearing, closing the context, or chunked transactions are needed.
 
-### Bài 12 — CSV streaming
+### Exercise 12 — CSV streaming
 
-Code dùng `List<Input> all = ...toList()` rồi flush/clear. Heap vẫn cao, vì sao?
+Code uses `List<Input> all = ...toList()` and then flush/clear. Heap stays high—why?
 
-**Đáp án:** `all` vẫn giữ toàn bộ input records; clear chỉ giải phóng Hibernate L1 references.
+**Answer:** `all` still holds all input records; clear only releases Hibernate L1 references.
 
-### Bài 13 — Update bằng OFFSET
+### Exercise 13 — Updating with OFFSET
 
-Trang đầu `status=ACTIVE` được đổi thành ARCHIVED; trang sau dùng OFFSET 100. Có thể bỏ sót gì?
+First page of `status=ACTIVE` is changed to ARCHIVED; next page uses OFFSET 100. What might be skipped?
 
-**Đáp án:** Tập ACTIVE co lại khiến OFFSET skip records chưa xử lý. Dùng keyset pagination theo stable key và transaction policy phù hợp.
+**Answer:** The ACTIVE set shrinks, causing OFFSET to skip unprocessed records. Use keyset pagination on a stable key and an appropriate transaction policy.
 
-### Bài 14 — Flush thất bại
+### Exercise 14 — Flush fails
 
-`em.flush()` báo foreign-key violation. Có nên `clear()` rồi tiếp tục cùng transaction không?
+`em.flush()` throws a foreign-key violation. Should you `clear()` and continue in the same transaction?
 
-**Đáp án:** Không. Rollback và bỏ context/transaction bị lỗi; sửa input và bắt đầu transaction mới.
+**Answer:** No. Roll back and discard the failed context/transaction; fix input and start a new transaction.
 
-### Bài 15 — Cascade graph
+### Exercise 15 — Cascade graph
 
-`chunkSize=50` aggregate roots, mỗi root có 100 children. Hibernate có chỉ giữ tối đa 50 entities không?
+`chunkSize=50` aggregate roots, each root having 100 children. Does Hibernate hold at most 50 entities?
 
-**Đáp án:** Không. Có thể giữ hơn 5.000 entities; chunk phải tính cả graph size.
+**Answer:** No. It can hold over 5,000 entities; chunking must account for graph size.
 
-### Bài 16 — JDBC metrics
+### Exercise 16 — JDBC metrics
 
-Hibernate log cho thấy 100 dòng INSERT. Kết luận được JDBC driver gửi 100 round trips không?
+Hibernate logs show 100 INSERT lines. Can you conclude the JDBC driver sent 100 round trips?
 
-**Đáp án:** Không. SQL logging và JDBC batch execution/network metrics là hai lớp khác nhau; cần driver/datasource tracing.
+**Answer:** No. SQL logging and JDBC batch execution/network metrics are two different layers; driver/datasource tracing is required.
 
-### Bài 17 — Optimistic locking
+### Exercise 17 — Optimistic locking
 
-Batch UPDATE 100 entities có @Version; conflict xuất hiện ở `flush()`. Cần làm gì?
+Batch updating 100 entities with `@Version`; a conflict occurs at `flush()`. What should you do?
 
-**Đáp án:** Rollback, bỏ context bị lỗi, đọc lại state và quyết định retry/conflict trong transaction mới, không cố tiếp tục batch cũ.
+**Answer:** Roll back, discard the failed context, re-read state, and decide retry/conflict handling in a new transaction—do not try to continue the old batch.
 
-### Bài 18 — Chọn transaction strategy
+### Exercise 18 — Choosing transaction strategy
 
-Một job nhập 5 triệu events có thể restart và chấp nhận dữ liệu xuất hiện từng phần. Có cần một transaction 5 triệu rows không?
+A job importing 5 million events can restart and tolerates data appearing gradually. Is one 5-million-row transaction needed?
 
-**Đáp án:** Thường nên đánh giá commit-per-chunk với idempotency/checkpoint và test consistency, vì một transaction quá dài có chi phí DB lớn. Quyết định phụ thuộc yêu cầu atomicity và operational constraints.
+**Answer:** Typically you should evaluate commit-per-chunk with idempotency/checkpoints and consistency tests, as an overly long transaction carries heavy DB costs. The decision depends on atomicity requirements and operational constraints.
 
-## 34. Tài liệu tham khảo chính thức
+## 34. Official references
 
-- [Hibernate ORM User Guide — Batch processing](https://docs.hibernate.org/stable/orm/userguide/html_single/#batch): JDBC batching, flush/clear khi insert/update lớn, IDENTITY strategy và stateless session.
+- [Hibernate ORM User Guide — Batch processing](https://docs.hibernate.org/stable/orm/userguide/html_single/#batch): JDBC batching, flush/clear during large inserts/updates, IDENTITY strategy, and stateless sessions.
 - [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/stable/orm/userguide/html_single/#pc): managed/detached states, first-level cache, dirty checking.
-- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/stable/orm/userguide/html_single/#flushing): flush modes, thời điểm đồng bộ SQL và commit.
-- [Hibernate ORM User Guide — Identifiers](https://docs.hibernate.org/stable/orm/userguide/html_single/#identifiers): sequence/identity generation và allocation strategies.
-- [Hibernate ORM Javadoc — `Session`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/Session.html): `flush`, `clear`, `setJdbcBatchSize` và session lifecycle.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): lifecycle entity, flush, persistence context, transaction và detach.
+- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/stable/orm/userguide/html_single/#flushing): flush modes, SQL synchronization timing, and commit.
+- [Hibernate ORM User Guide — Identifiers](https://docs.hibernate.org/stable/orm/userguide/html_single/#identifiers): sequence/identity generation and allocation strategies.
+- [Hibernate ORM Javadoc — `Session`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/Session.html): `flush`, `clear`, `setJdbcBatchSize`, and session lifecycle.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): entity lifecycle, flush, persistence context, transactions, and detach.
 - [Jakarta Persistence 3.2 — `EntityManager`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/EntityManager.html): `persist`, `flush`, `clear`, `detach`, `merge`.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): `@Transactional`, propagation, proxy semantics và rollback.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): `@Transactional`, propagation, proxy semantics, and rollback.
 - [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): repository save, persist/merge semantics.
-- [PostgreSQL Documentation — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): transaction boundaries, commit và rollback.
+- [PostgreSQL Documentation — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): transaction boundaries, commit, and rollback.
 
-`hibernate.jdbc.batch_size`, `hibernate.order_inserts`, `hibernate.order_updates`, Hibernate `Session` và `StatelessSession` là Hibernate-specific. SQL batching behavior và generated ID details phụ thuộc version/dialect/driver. Hãy kiểm tra trên đúng stack đang triển khai, không mặc định H2/test driver phản ánh production.
+`hibernate.jdbc.batch_size`, `hibernate.order_inserts`, `hibernate.order_updates`, Hibernate `Session`, and `StatelessSession` are Hibernate-specific. SQL batching behavior and generated ID details depend on version/dialect/driver. Test on your exact deployment stack rather than assuming H2/test drivers mirror production.
 
-## Kết luận
+## Conclusion
 
-**Flush rồi clear theo từng lô** là kỹ thuật nền tảng để giới hạn Persistence Context khi Hibernate xử lý khối lượng ghi lớn. `flush()` gửi các thay đổi pending xuống database **trong transaction hiện tại**; `clear()` detach các entity đã xử lý để L1 không tăng mãi. Thứ tự đúng là `flush()` **trước** `clear()`, và phần lô cuối chưa đủ kích thước vẫn cần được đồng bộ.
+**Flushing then clearing in chunks** is a foundational technique for bounding the Persistence Context when Hibernate processes large write volumes. `flush()` sends pending changes to the database **within the current transaction**; `clear()` detaches processed entities so L1 does not grow indefinitely. The right order is `flush()` **before** `clear()`, and the final incomplete chunk still needs synchronization.
 
-Để tối ưu thực tế, phải phân biệt `chunkSize` giới hạn managed state với `hibernate.jdbc.batch_size` gom DML ở JDBC. Xem xét ID generator (`IDENTITY` thường cản trở INSERT batching), cascade graph size, detached references, dirty checking, SQL ordering, constraints và optimistic locking. Đồng thời tránh giữ toàn bộ input trong List, lựa chọn transaction boundaries phù hợp và có rollback/retry/idempotency khi commit từng chunk.
+To optimize practically, distinguish `chunkSize` (bounding managed state) from `hibernate.jdbc.batch_size` (grouping DML at JDBC). Account for ID generators (`IDENTITY` usually hinders INSERT batching), cascade graph size, detached references, dirty checking, SQL ordering, constraints, and optimistic locking. Avoid holding all inputs in a List, choose appropriate transaction boundaries, and design rollback/retry/idempotency when committing per chunk.
 
-Cuối cùng, **một transaction có nhiều flush không phải nhiều commit**. Flush/clear giúp Hibernate quản lý heap, nhưng không xóa bỏ chi phí transaction dài ở database. Chọn cấu hình qua benchmark và kiểm thử trên dữ liệu/driver/DBMS giống production, dựa vào heap, số JDBC batches, throughput, locking và transaction duration thay vì chỉ nhìn số dòng `persist()` trong vòng lặp.
+Finally, **a transaction with multiple flushes is not multiple commits**. Flush/clear helps Hibernate manage the heap, but does not eliminate the database costs of long transactions. Select configurations through benchmarks and tests on production-like data/drivers/DBMSs, looking at heap, JDBC batch counts, throughput, locking, and transaction duration rather than just counting `persist()` iterations in a loop.

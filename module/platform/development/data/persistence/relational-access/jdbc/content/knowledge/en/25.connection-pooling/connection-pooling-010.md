@@ -1,24 +1,24 @@
-# Quản lý `PreparedStatement` cache và giới hạn tài nguyên trong pool kết nối JDBC
+# Managing `PreparedStatement` Cache and Resource Limits in a JDBC Connection Pool
 
-Trong ứng dụng Java dùng JDBC, một truy vấn có tham số thường được thực hiện qua `PreparedStatement`: tạo statement từ SQL có dấu `?`, gán tham số, gọi `executeQuery()` hoặc `executeUpdate()`, rồi đóng statement. Khi cùng một mẫu SQL được lặp lại hàng nghìn lần, việc chuẩn bị câu lệnh có thể tạo thêm chi phí phân tích SQL, trao đổi với server hoặc cấp phát đối tượng. Một số **JDBC driver** và **connection pool** cung cấp *prepared-statement cache* để tái sử dụng một phần công việc chuẩn bị đó.
+In a Java application using JDBC, a parameterized query is usually executed through a `PreparedStatement`: create a statement from SQL with `?` placeholders, bind parameters, call `executeQuery()` or `executeUpdate()`, and then close the statement. When the same SQL template is repeated thousands of times, preparing the statement can introduce extra SQL parsing, server round trips, or object allocation overhead. Some **JDBC drivers** and **connection pools** provide a *prepared-statement cache* to reuse part of that preparation work.
 
-Nhưng cache không miễn phí. Mỗi mục có thể giữ metadata, bộ nhớ phía driver, một handle phía database hoặc tài nguyên liên quan tới phiên kết nối. Nếu pool có nhiều kết nối và mỗi kết nối giữ một cache lớn, tổng mức tiêu thụ tài nguyên có thể tăng rất nhanh. Vì vậy, câu hỏi đúng không chỉ là **“có bật cache không?”** mà còn là **“cache ở tầng nào, bao nhiêu mục, theo kết nối nào, và khi nào tài nguyên được giải phóng?”**.
+However, caching is not free. Each entry can retain metadata, driver-side memory, a database-side handle, or session-bound resources. If a pool has many connections and each connection maintains a large cache, total resource consumption can grow very quickly. Therefore, the right question is not merely **“should caching be enabled?”** but **“at which layer is caching done, how many entries, per which connection, and when are resources freed?”**.
 
-Bài thuộc chương **Pool kết nối** của module **JDBC**, tập trung vào quản lý cache dành cho `PreparedStatement` và giới hạn tài nguyên. Các ví dụ dùng API chuẩn `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, `SQLException` và SQL tham số hóa; tên tùy chọn cache cụ thể cần tra theo driver/pool được triển khai, không phải API JDBC thống nhất.
+This lesson belongs to the **Connection Pooling** chapter of the **JDBC** module, focusing on managing `PreparedStatement` caches and resource limits. Examples use standard `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, `SQLException`, and parameterized SQL; specific cache option names must be looked up for the deployed driver/pool, as there is no unified JDBC API for them.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cache tại **driver**, **connection pool** và **database server**.
-- Hiểu vì sao statement thường gắn với **kết nối vật lý**, không thể chia sẻ tùy ý giữa các request.
-- Viết code JDBC đóng statement đúng cách ngay cả khi cache đang bật.
-- Tính ngân sách tài nguyên dựa trên số kết nối, sức chứa cache và số instance ứng dụng.
-- Giảm số mẫu SQL khác nhau để cải thiện khả năng tái sử dụng mà vẫn an toàn trước SQL injection.
-- Theo dõi cache hit/miss, số kết nối, tài nguyên DB và phát hiện rò rỉ thực tế.
-- Lựa chọn cấu hình, phép kiểm thử và phương án xử lý khi cache gây lỗi hoặc không có lợi ích.
+- Distinguish caching at the **driver**, **connection pool**, and **database server**.
+- Understand why statements are typically bound to a **physical connection**, and cannot be shared arbitrarily across requests.
+- Write JDBC code that closes statements properly even when caching is enabled.
+- Calculate resource budgets based on connection count, cache capacity, and application instance count.
+- Reduce distinct SQL templates to improve reusability while staying safe against SQL injection.
+- Monitor cache hits/misses, connection counts, and DB resources, and detect actual leaks.
+- Choose configurations, test procedures, and remedies when caching causes errors or yields no benefit.
 
-## 1. Vì sao cùng một câu SQL lại cần chuẩn bị nhiều lần?
+## 1. Why Does the Same SQL Statement Get Prepared Repeatedly?
 
-Xét một truy vấn gọi nhiều lần:
+Consider a frequently called query:
 
 ```sql
 SELECT account_id, display_name, active
@@ -26,7 +26,7 @@ FROM customer_account
 WHERE account_id = ?;
 ```
 
-Ở lời gọi thứ nhất, ứng dụng gán `account_id = 10`; lời gọi tiếp theo gán `account_id = 20`. **Cấu trúc SQL giống nhau**, chỉ khác giá trị truyền qua placeholder.
+On the first call, the application binds `account_id = 10`; on the next call, `account_id = 20`. **The SQL structure is identical**, differing only in the value passed through the placeholder.
 
 ```text
 Request A                          Request B
@@ -35,45 +35,45 @@ setLong(1, 10)                   setLong(1, 20)
    |                                  |
 PreparedStatement                PreparedStatement
    |                                  |
-   +------- Cùng SQL template --------+
+   +------- Same SQL template --------+
                       |
              Driver / pool / DB
                       |
-              Có thể tái sử dụng
-              công việc chuẩn bị
+             May reuse preparation
+                    work
 ```
 
-Tùy hệ thống, quá trình chuẩn bị có thể bao gồm phân tích cú pháp, mô tả tham số, tạo handle câu lệnh trên server hoặc chọn kế hoạch thực thi. **Không phải mọi lời gọi `prepareStatement()` đều tạo một prepared statement trên server**, và cache không bảo đảm một kế hoạch truy vấn sẽ được tái dùng vĩnh viễn: driver có thể chuẩn bị ở client, DB có thể tự dùng plan cache, hoặc kế hoạch có thể bị hủy khi schema hay điều kiện thực thi thay đổi.
+Depending on the system, preparation can involve syntax parsing, parameter description, creating a server-side statement handle, or choosing an execution plan. **Not every `prepareStatement()` call creates a prepared statement on the server**, and caching does not guarantee a query plan will be reused forever: the driver may prepare client-side, the DB may use its own plan cache, or plans may be invalidated when schemas or execution conditions change.
 
-`PreparedStatement` trước hết là công cụ **tham số hóa và thực thi SQL an toàn**. Cache là một tối ưu hóa tùy chọn; câu SQL vẫn phải chạy đúng khi cache tắt hoặc không được hỗ trợ.
+`PreparedStatement` is first and foremost a tool for **parameterizing and executing SQL safely**. Caching is an optional optimization; SQL must still run correctly when caching is disabled or unsupported.
 
-### Dấu hiệu workload phù hợp với cache
+### Workload Characteristics Suitable for Caching
 
-| Đặc điểm workload | Ý nghĩa với cache |
+| Workload Characteristic | Meaning for Caching |
 | --- | --- |
-| Lặp lại ít mẫu SQL với các bộ tham số khác nhau | Có khả năng tái sử dụng cao |
-| Mỗi request tạo câu SQL hoàn toàn khác | Dễ cache miss và làm nhiều mục cũ bị đẩy ra |
-| Truy vấn có thời gian chạy rất dài | Chi phí prepare có thể nhỏ so với chi phí thực thi |
-| Nhiều truy vấn ngắn được gọi liên tục | Overhead của prepare có thể đáng kể; cần đo |
-| Nhiều kết nối vật lý trong pool | Mỗi kết nối có thể cần chuẩn bị/cache riêng cùng một mẫu SQL |
-| DB giới hạn số statement/handle trên session | Cache lớn có thể gây cạn tài nguyên dù ứng dụng ít request |
+| Repeating a small set of SQL templates with different parameter sets | High potential for reuse |
+| Each request generates completely different SQL | Prone to cache misses and evicting older entries |
+| Queries with very long execution times | Preparation cost may be tiny compared to execution cost |
+| Many short queries called continuously | Preparation overhead may be significant; measure it |
+| Many physical connections in the pool | Each connection may need to prepare/cache the same SQL template separately |
+| DB limits statement/handle counts per session | A large cache can exhaust resources even with few requests |
 
-Không nên bật cache chỉ vì “mọi ứng dụng JDBC đều cần”. Nếu driver và server đã tối ưu việc chuẩn bị đủ tốt, lợi ích thêm của cache tại pool có thể thấp hơn chi phí bộ nhớ và độ phức tạp vận hành.
+Do not enable caching simply because “every JDBC app needs it.” If the driver and server already optimize preparation well enough, the extra benefit of pool-level caching may be outweighed by memory cost and operational complexity.
 
-## 2. Ba tầng dễ bị nhầm là cùng một cache
+## 2. Three Layers Often Confused as One Cache
 
-Khái niệm *prepared-statement cache* có thể chỉ những cơ chế rất khác nhau:
+The term *prepared-statement cache* can refer to very different mechanisms:
 
-| Tầng | Có thể cache cái gì? | Phạm vi thường gặp | Ai cấu hình? |
+| Layer | What Can It Cache? | Typical Scope | Who Configures It? |
 | --- | --- | --- | --- |
-| **JDBC driver** | Thông tin phân tích SQL, metadata tham số, handle prepared statement theo kết nối | Thường theo kết nối vật lý; phụ thuộc driver | Thuộc tính driver hoặc `DataSource` của driver |
-| **Connection pool** | Wrapper hoặc statement được trả về để tái sử dụng, nếu pool có tính năng đó | Thường gắn với một kết nối vật lý trong pool | Cấu hình pool, nếu được hỗ trợ |
-| **Database server** | Prepared statement thuộc session, parsed statement hoặc execution plan | Có thể theo session, database hay cache kế hoạch chung tùy DB | Cấu hình DB và giao thức driver |
+| **JDBC driver** | SQL parse info, parameter metadata, prepared statement handles per connection | Usually per physical connection; driver-dependent | Driver properties or driver `DataSource` |
+| **Connection pool** | Statement wrappers or objects returned for reuse, if the pool supports this feature | Usually bound to a physical connection in the pool | Pool configuration, if supported |
+| **Database server** | Session-bound prepared statements, parsed statements, or execution plans | May be per session, database, or shared plan cache depending on DB | DB configuration and driver protocol |
 
-**Đừng đồng nhất ba tầng này.** Một driver có thể cache prepared handle nhưng pool không có statement cache; một DB có plan cache ngay cả khi ứng dụng không bật prepared-statement cache; một pool có thể cache các object phía Java mà server không giữ handle tương ứng.
+**Do not equate these three layers.** A driver may cache prepared handles while the pool has no statement cache; a DB may have a plan cache even when the application has no prepared-statement cache enabled; a pool may cache Java-side objects while the server holds no corresponding handle.
 
 ```text
-Ứng dụng Java
+Java Application
     |
     | DataSource.getConnection()
     v
@@ -83,26 +83,26 @@ Connection pool
     |   physical connection #3 ---- Driver cache #3 ---- DB session #3
     |
     v
-Ứng dụng mượn logical Connection
+Application borrows logical Connection
     |
-    +-- prepareStatement(SQL) -> dùng lại nếu cơ chế hỗ trợ
-    +-- statement.close()     -> giải phóng hoặc đưa về cache
-    +-- connection.close()    -> trả kết nối về pool
+    +-- prepareStatement(SQL) -> reuse if mechanism supports
+    +-- statement.close()     -> release or return to cache
+    +-- connection.close()    -> return connection to pool
 ```
 
-Sơ đồ chỉ diễn tả **mô hình thường gặp**, không mô tả chính xác mọi sản phẩm. Có pool không triển khai cache statement; có driver dùng cache phạm vi khác; có DB chia sẻ plan giữa nhiều session. Phải xác định thành phần nào **thực sự** được bật trong hệ thống trước khi đo hoặc thay đổi cấu hình.
+The diagram shows a **common pattern**, not an exact description of every product. Some pools do not implement statement caching; some drivers use a different cache scope; some DBs share plans across sessions. Verify which components are **actually** enabled in your system before measuring or changing settings.
 
-### `Connection.close()` và `PreparedStatement.close()` có còn ý nghĩa không?
+### Do `Connection.close()` and `PreparedStatement.close()` Still Matter?
 
-**Có.** Theo hợp đồng JDBC, code ứng dụng phải đóng những tài nguyên mà nó sở hữu. Khi dùng pool, `Connection.close()` trên kết nối logic thường trả kết nối vật lý về pool thay vì đóng socket ngay. Khi dùng statement cache, `PreparedStatement.close()` có thể giúp driver/pool trả statement đủ điều kiện vào cache, hoặc thực sự đóng tài nguyên nếu không cache.
+**Yes.** Under the JDBC contract, application code must close the resources it owns. When using a pool, `Connection.close()` on a logical connection usually returns the physical connection to the pool instead of closing the socket immediately. When using a statement cache, `PreparedStatement.close()` allows the driver/pool to return eligible statements to the cache, or actually close resources if uncached.
 
-Ứng dụng **không được dựa vào hành vi nội bộ** để bỏ `close()`. Việc không đóng `PreparedStatement` có thể làm statement vẫn đang được mượn, giữ `ResultSet`/cursor mở hoặc làm cạn giới hạn tài nguyên. Cache không phải công cụ sửa lỗi leak.
+Applications **must not rely on internal behavior** to skip `close()`. Failing to close `PreparedStatement` can keep the statement borrowed, keep `ResultSet`/cursors open, or exhaust resource limits. Caching is not a fix for leaks.
 
-## 3. Cache thường gắn với kết nối vật lý
+## 3. Caching Is Typically Bound to a Physical Connection
 
-Trong nhiều DB và driver, prepared statement hoặc handle phía server thuộc **một session/kết nối vật lý**. Nếu pool có ba kết nối vật lý và cả ba cùng thực thi SQL giống nhau, mỗi kết nối có thể chuẩn bị hoặc cache một phiên bản riêng của SQL đó. Không thể mặc định một statement tạo ở kết nối A sẽ tái sử dụng được ở kết nối B.
+In many DBs and drivers, prepared statements or server-side handles belong to **one physical session/connection**. If a pool has three physical connections and all three execute the same SQL, each connection may prepare or cache its own copy of that SQL. You cannot assume a statement created on connection A will be reused on connection B.
 
-Ví dụ:
+Example:
 
 ```text
 Pool size = 3
@@ -111,16 +111,16 @@ Connection A: cache [SELECT by id, UPDATE status]
 Connection B: cache [SELECT by id]
 Connection C: cache [SELECT by email, INSERT account]
 
-Tổng số mục đang giữ = 2 + 1 + 2 = 5
+Total held entries = 2 + 1 + 2 = 5
 ```
 
-Các mục không nhất thiết được phân phối đều. Một request chỉ đến kết nối B có thể cache miss dù SQL ấy đã nằm trong cache của kết nối A. Tương tự, khi một kết nối vật lý bị pool loại bỏ vì hết vòng đời, lỗi mạng hoặc thay đổi cấu hình, những mục cache gắn với kết nối đó thường mất hiệu lực và phải được chuẩn bị lại trên kết nối mới.
+Entries are not necessarily distributed evenly. A request landing on connection B may suffer a cache miss even though that SQL is already cached on connection A. Likewise, when a physical connection is evicted by the pool due to max lifetime, network failure, or config change, cached entries bound to that connection normally become invalid and must be re-prepared on the new connection.
 
-**Hệ quả thiết kế:** không lưu `PreparedStatement` làm trường tĩnh (`static`) hoặc singleton để dùng chung giữa các thread. Nó gắn với `Connection`, giữ trạng thái tham số và kết quả, không có bảo đảm dùng đồng thời an toàn. Một `DataSource`/pool có thể được chia sẻ cho nhiều request; **statement được tạo và đóng trong phạm vi thao tác hoặc một lần mượn kết nối**.
+**Design consequence:** do not store `PreparedStatement` as a `static` field or singleton shared across threads. It is tied to a `Connection`, holds parameter and result state, and has no guarantee of thread-safe concurrent use. A `DataSource`/pool can be shared across requests; **statements are created and closed within the scope of an operation or a single connection borrow**.
 
-### Cache khác với tái sử dụng thủ công trong một phương thức
+### Caching vs. Manual Reuse Within One Method
 
-Tái sử dụng thủ công:
+Manual reuse:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -129,22 +129,22 @@ try (Connection connection = dataSource.getConnection();
     for (long id : ids) {
         statement.setLong(1, id);
         try (ResultSet rs = statement.executeQuery()) {
-            // Đọc xong ResultSet trước khi đổi tham số và thực thi tiếp.
+            // Finish reading ResultSet before changing parameters and running next.
         }
     }
 }
 ```
 
-Trong ví dụ này, một đối tượng `PreparedStatement` được dùng lại **trong một lần mượn kết nối**. Đây là tối ưu hóa hợp lệ ngay cả khi cache bị tắt. Còn *statement cache* ở driver/pool thường liên quan tới việc **một lần gọi sau** có thể tạo statement từ cùng SQL và tái sử dụng công việc chuẩn bị khi statement cũ đã đóng hoặc được trả về cache.
+In this example, one `PreparedStatement` object is reused **within a single connection borrow**. This is a valid optimization even when caching is disabled. By contrast, driver/pool *statement caching* relates to **a subsequent call** being able to create a statement from the same SQL and reuse preparation work after the old statement has been closed or returned to the cache.
 
-Không nên giữ statement sống trong một service chỉ để tránh gọi `prepareStatement()` ở request sau. Làm vậy kéo dài quyền sở hữu kết nối, khó kiểm soát đồng thời và phá vỡ mô hình trả kết nối về pool.
+Do not keep statements alive inside a service across requests just to avoid calling `prepareStatement()`. Doing so extends connection ownership, complicates concurrency control, and breaks the return-to-pool model.
 
-## 4. Mẫu SQL ổn định quyết định tỷ lệ cache hit
+## 4. Stable SQL Templates Determine Cache Hit Rate
 
-Cache thường nhận diện mục từ SQL đã chuẩn bị và các thuộc tính liên quan. **Giá trị tham số không phải lý do để tạo một SQL template mới**.
+Caches usually identify entries from the prepared SQL and related attributes. **Parameter values are never a reason to create a new SQL template**.
 
 ```java
-// NÊN: SQL cố định, dữ liệu được bind qua placeholder.
+// PREFER: Fixed SQL, data bound through placeholders.
 String sql = "SELECT account_id FROM customer_account WHERE email = ?";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setString(1, requestedEmail);
@@ -154,30 +154,30 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-So với:
+Compared to:
 
 ```java
-// KHÔNG NÊN: Ghép dữ liệu vào SQL, vừa giảm tái sử dụng vừa nguy cơ SQL injection.
+// AVOID: Concatenating data into SQL, harming reuse and risking SQL injection.
 String sql = "SELECT account_id FROM customer_account WHERE email = '"
         + requestedEmail + "'";
 ```
 
-Trong ví dụ sai, mỗi email tạo chuỗi SQL khác và dữ liệu không còn được tham số hóa. **Prepared-statement cache không tự biến SQL ghép chuỗi thành an toàn.** Dùng `PreparedStatement` đúng cách là yêu cầu bảo mật độc lập với hiệu năng cache.
+In the flawed example, each email produces a different SQL string and data is no longer parameterized. **A prepared-statement cache does not make string-concatenated SQL safe.** Using `PreparedStatement` properly is a security requirement independent of cache performance.
 
-### Cache key không chỉ là giá trị câu SQL trong mọi driver
+### Cache Keys Are Not Just the SQL String in Every Driver
 
-Tùy driver/pool, khóa của cache có thể còn phụ thuộc:
+Depending on the driver/pool, cache keys may also depend on:
 
-- Loại statement và overload `prepareStatement`, ví dụ có yêu cầu `RETURN_GENERATED_KEYS` hay không.
-- `ResultSet` type, concurrency, holdability hoặc các thuộc tính statement liên quan.
-- Catalog, schema, ngữ cảnh session, tùy chọn truy vấn hay kiểu tham số mà driver cần phân biệt.
-- Cách SQL được chuẩn hóa (hoặc **không** chuẩn hóa), bao gồm khoảng trắng và comment.
+- Statement type and `prepareStatement` overload, e.g., whether `RETURN_GENERATED_KEYS` is requested.
+- `ResultSet` type, concurrency, holdability, or related statement attributes.
+- Catalog, schema, session context, query options, or parameter types the driver needs to distinguish.
+- How SQL is normalized (or **not** normalized), including whitespace and comments.
 
-Do đó, không khẳng định hai chuỗi SQL chỉ khác khoảng trắng chắc chắn cùng một cache entry. Nếu repository đang tạo SQL tự động, nên giữ format ổn định thay vì cố làm một bộ chuẩn hóa SQL tùy tiện có nguy cơ thay đổi literal hay comment. Những khác biệt về schema, quyền hoặc session state cũng có thể khiến việc tái sử dụng một statement không còn hợp lệ.
+Therefore, do not assume two SQL strings differing only in whitespace definitely share a cache entry. If a repository generates SQL automatically, keep formatting consistent rather than building an ad-hoc SQL normalizer that risks altering literals or comments. Differences in schema, permissions, or session state can also make reusing a statement invalid.
 
-### `IN` động và số mẫu SQL bùng nổ
+### Dynamic `IN` Lists and SQL Template Explosion
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT account_id, display_name
@@ -185,17 +185,17 @@ FROM customer_account
 WHERE account_id IN (?, ?, ?);
 ```
 
-Nếu ứng dụng tạo đúng một dấu `?` cho mỗi ID, danh sách 1 ID, 2 ID, 3 ID ... có thể tạo ra **nhiều mẫu SQL khác nhau**. Bên cạnh cache miss, danh sách quá dài có thể vượt giới hạn tham số hoặc kích thước statement của DB. Có thể cân nhắc:
+If an application generates one `?` per ID, lists of 1 ID, 2 IDs, 3 IDs... can produce **many distinct SQL templates**. Besides cache misses, overly long lists can exceed DB parameter or statement-size limits. You can consider:
 
-- Chia truy vấn thành các mẫu độ dài đã kiểm soát hoặc những trang dữ liệu nhỏ.
-- Dùng array parameter, table-valued parameter hoặc bảng tạm **khi DB/driver có hỗ trợ**.
-- Chọn một hình thức truy vấn khác nếu cần xử lý hàng nghìn ID, sau khi đo chi phí thực tế.
+- Splitting queries into controlled-length templates or small pages.
+- Using array parameters, table-valued parameters, or temporary tables **when supported by the DB/driver**.
+- Choosing a different query form if thousands of IDs must be handled, after measuring real costs.
 
-Không được bù dấu `?` bằng cách chèn thêm giá trị giả vào danh sách mà có thể làm thay đổi kết quả. Cũng không tự dùng `?` để truyền **tên bảng hoặc tên cột**: placeholder chỉ đại diện cho giá trị dữ liệu, không thay phần cấu trúc SQL. Với định danh SQL động, dùng danh sách cho phép rõ ràng.
+Do not pad `?` placeholders by inserting dummy values that could alter results. Nor can `?` be used to pass **table names or column names**: placeholders only represent data values, not SQL structural elements. For dynamic SQL identifiers, use an explicit allowlist.
 
-## 5. Ví dụ repository JDBC vẫn đúng dù cache bật hoặc tắt
+## 5. JDBC Repository Example That Works With Caching Enabled or Disabled
 
-Để thấy ranh giới tài nguyên, xét bảng minh họa:
+To see resource boundaries, consider an illustrative table:
 
 ```sql
 CREATE TABLE customer_account (
@@ -206,7 +206,7 @@ CREATE TABLE customer_account (
 );
 ```
 
-Cú pháp `BOOLEAN` và ràng buộc thực tế có thể khác tùy DBMS. Repository sau dùng cùng những mẫu SQL cố định cho mỗi request, nhưng **không tự cài cache**. Việc tái sử dụng các prepared statement phía dưới do driver/pool được cấu hình quyết định.
+Exact `BOOLEAN` syntax and constraints may differ by DBMS. The following repository uses identical fixed SQL templates for every request, without **implementing its own cache**. Reusing underlying prepared statements is handled by the configured driver/pool.
 
 ```java
 import java.sql.Connection;
@@ -279,20 +279,20 @@ public final class AccountRepository {
 }
 ```
 
-Mã dùng Java 17 trở lên (`record` và text block). Những điểm quan trọng:
+The code uses Java 17 or later (`record` and text blocks). Key points:
 
-1. `DataSource` là thành phần lâu sống, có thể được nhiều request sử dụng đồng thời.
-2. Mỗi phương thức mượn **một `Connection`** và tạo **một `PreparedStatement` cho thao tác của mình**.
-3. Các giá trị `id` và `active` được bind qua `setXxx`, không làm thay đổi chuỗi SQL.
-4. `ResultSet` được đóng trước statement; statement được đóng trước connection nhờ `try-with-resources`.
-5. Nếu driver/pool có cache, việc đóng statement **có thể** cho phép cache thu hồi hoặc lưu tài nguyên chuẩn bị để tái dùng; nếu không có cache, API và tính đúng đắn không đổi.
-6. Không có statement nào được trả ra ngoài repository hoặc chia sẻ với thread khác.
+1. `DataSource` is a long-lived component usable concurrently by many requests.
+2. Each method borrows **one `Connection`** and creates **one `PreparedStatement` for its operation**.
+3. `id` and `active` values are bound via `setXxx`, never altering the SQL string.
+4. `ResultSet` closes before statement; statement closes before connection via `try-with-resources`.
+5. If the driver/pool has a cache, closing the statement **may** allow the cache to reclaim or keep prepared resources for reuse; if there is no cache, the API and correctness are unchanged.
+6. No statement is returned outside the repository or shared with other threads.
 
-Đoạn `setActive` là một câu DML đơn lẻ; với các thao tác gồm nhiều lệnh cập nhật phải thành công cùng nhau, vẫn cần một transaction qua `setAutoCommit(false)`, `commit()` và `rollback()` theo ranh giới nghiệp vụ. Cache **không** thay thế transaction hoặc khóa đồng thời.
+`setActive` is a single DML statement; for operations involving multiple updates that must succeed together, a transaction via `setAutoCommit(false)`, `commit()`, and `rollback()` is still needed per business boundaries. Caching **does not** replace transactions or concurrency locking.
 
-## 6. Tái sử dụng statement trong batch và trong một lần mượn kết nối
+## 6. Reusing Statements in Batches and Within a Single Borrow
 
-Một cách giảm số lần tạo statement **không cần cache** là chuẩn bị một SQL duy nhất và thực thi nhiều bộ tham số ngay trên cùng kết nối. Ví dụ tăng trạng thái cho nhiều ID:
+One way to reduce statement creation counts **without caching** is preparing a single SQL statement and executing multiple parameter sets on the same connection. For instance, updating status for multiple IDs:
 
 ```java
 String sql = "UPDATE customer_account SET active = ? WHERE account_id = ?";
@@ -308,7 +308,7 @@ try (Connection connection = dataSource.getConnection()) {
             }
 
             int[] counts = statement.executeBatch();
-            // Áp dụng chính sách kiểm tra counts của nghiệp vụ tại đây.
+            // Apply business policy for checking counts here.
         }
         connection.commit();
     } catch (SQLException | RuntimeException failure) {
@@ -322,120 +322,120 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn mã minh họa vòng đời statement và transaction; `accountIds` là danh sách ID do tầng gọi cung cấp. Một ứng dụng thật cần kiểm tra đủ số hàng và các mã trạng thái `Statement.SUCCESS_NO_INFO`, `EXECUTE_FAILED`, cũng như giới hạn batch size và khả năng xử lý `BatchUpdateException` của driver. `executeBatch()` chỉ gom lệnh, không bảo đảm nguyên tử; giao dịch trên `Connection` mới là ranh giới rollback.
+This snippet illustrates statement and transaction lifecycles; `accountIds` is a list of IDs provided by the caller. A real application must verify row counts and status codes `Statement.SUCCESS_NO_INFO`, `EXECUTE_FAILED`, as well as batch size limits and how the driver handles `BatchUpdateException`. `executeBatch()` only groups commands, without guaranteeing atomicity; the transaction on `Connection` defines the rollback boundary.
 
-**Hai cách tái sử dụng có vai trò khác nhau:**
+**The two reuse approaches have different roles:**
 
-| Cách | Phạm vi | Cần cấu hình cache? |
+| Approach | Scope | Requires Cache Configuration? |
 | --- | --- | --- |
-| Tái sử dụng cùng `PreparedStatement` trong vòng lặp/batch | Trong thời gian statement đang mở trên một kết nối | Không |
-| Driver/pool tái sử dụng công việc chuẩn bị sau khi statement đã đóng | Giữa các lần tạo statement với điều kiện tương thích | Có, nếu cơ chế cache được hỗ trợ và bật |
+| Reusing the same `PreparedStatement` in a loop/batch | While the statement remains open on one connection | No |
+| Driver/pool reusing preparation work after statement closes | Across statement creations under compatible conditions | Yes, if caching is supported and enabled |
 
-Không cố để `PreparedStatement` mở qua nhiều request để đạt hiệu quả cache. Hãy để driver/pool quản lý vòng đời của cache và giữ code nghiệp vụ ngắn gọn, đóng tài nguyên đúng quy tắc.
+Do not try keeping `PreparedStatement` open across requests to achieve cache-like effects. Let the driver/pool manage cache lifecycles and keep business code concise, closing resources properly.
 
-## 7. Tính giới hạn tài nguyên theo toàn bộ pool
+## 7. Calculating Resource Limits Across the Entire Pool
 
-Giả sử một instance ứng dụng có:
+Suppose an application instance has:
 
-- `P`: số kết nối vật lý tối đa trong pool.
-- `C`: số mục prepared-statement cache tối đa **trên mỗi kết nối vật lý**, nếu driver/pool dùng loại cache này.
-- `N`: số instance ứng dụng cùng nối tới database.
+- `P`: maximum physical connections in the pool.
+- `C`: maximum prepared-statement cache entries **per physical connection**, if the driver/pool uses this cache model.
+- `N`: number of application instances connecting to the database.
 
-Số mục cache tiềm năng ở quy mô triển khai có thể ước tính:
+Potential cache entries at deployment scale can be estimated as:
 
 \[
 \text{Cached entries}_{\max} \approx P \times C \times N
 \]
 
-Ví dụ một instance có `P = 20`, mỗi kết nối giữ tối đa `C = 50` mục thì sức chứa cộng gộp là **1.000 mục/instance**. Nếu chạy **4 instance**, con số có thể lên tới **4.000 mục**. Đây là ngân sách sức chứa, không phải dự báo chắc chắn sẽ có đúng bấy nhiêu statement phía server: việc cache có tạo server handle, những mục nào được nạp và cơ chế chia sẻ kế hoạch còn phụ thuộc driver/DB.
+For example, an instance with `P = 20` and each connection holding up to `C = 50` entries has an aggregate capacity of **1,000 entries/instance**. Running **4 instances** can reach **4,000 entries**. This is a capacity budget, not a guarantee there will be exactly that many server statements: whether caching creates server handles, which entries get populated, and plan-sharing mechanisms depend on the driver/DB.
 
-Đối với tài nguyên thực, cần xem thêm:
+For real resources, also consider:
 
-| Giới hạn | Tác động cần xem |
+| Limit | Impact to Inspect |
 | --- | --- |
-| **Số kết nối vật lý** | Socket, session, memory, giới hạn kết nối DB |
-| **Số prepared statement trên kết nối** | Handle/cursor server, metadata, native resources, cache entries |
-| **Số statement đang được mượn** | Không thể tái sử dụng nếu còn đang thực thi hoặc còn result set |
-| **Số result set/cursor mở** | Có thể giữ tài nguyên server cho tới khi đóng/đọc xong |
-| **Bộ nhớ ứng dụng** | Metadata SQL, wrapper, bộ đệm tham số và kết quả |
-| **Số instance/pod** | Nhân tổng nhu cầu kết nối và cache lên theo số tiến trình |
-| **Giới hạn DBMS** | Max connections, max open cursors/prepared statements, memory quota theo session |
+| **Physical connection count** | Sockets, sessions, memory, DB connection limits |
+| **Prepared statements per connection** | Server handles/cursors, metadata, native resources, cache entries |
+| **Currently borrowed statements** | Cannot be reused while still executing or holding a result set |
+| **Open result sets/cursors** | May hold server resources until closed/fully read |
+| **Application memory** | SQL metadata, wrappers, parameter and result buffers |
+| **Instance/pod count** | Multiplies total connection and cache demand by process count |
+| **DBMS limits** | Max connections, max open cursors/prepared statements, per-session memory quotas |
 
-Nếu DB giới hạn tài nguyên theo session, **cache càng lớn không nhất thiết càng tốt**. Cấu hình pool 40 kết nối và cache 200 mục trên mỗi kết nối có thể giữ nhiều tài nguyên hơn đáng kể so với pool 10 kết nối và cache 30 mục, dù workload có thể không cần tất cả các mục đó.
+If the DB restricts resources per session, **a larger cache is not necessarily better**. A pool of 40 connections with a 200-entry cache per connection can hold significantly more resources than a pool of 10 connections with a 30-entry cache, even though the workload may not need all those entries.
 
-### Cần phân biệt dung lượng cache và số statement mở đồng thời
+### Distinguish Cache Capacity From Concurrently Open Statements
 
-Một cache có giới hạn `C = 50` mục không nhất thiết chặn một request cố mở **100 `PreparedStatement` đang hoạt động** trên cùng connection. Tùy provider, cache chỉ lưu các mục đã trả lại, trong khi statement đang được mượn và `ResultSet` chưa đóng tiếp tục tiêu tốn tài nguyên. Vì vậy, phải giới hạn cả **kiểu sử dụng trong code** lẫn cấu hình cache.
+A cache capped at `C = 50` entries does not necessarily stop a request from trying to open **100 active `PreparedStatement`s** on the same connection. Depending on the provider, the cache only stores returned entries, while currently borrowed statements and unclosed `ResultSet`s continue consuming resources. Therefore, bound both **usage patterns in code** and cache settings.
 
-Tương tự, giới hạn cache entries không thay thế giới hạn thời gian chờ mượn kết nối. Nếu tất cả `Connection` đều bận, request vẫn có thể timeout trước khi đụng tới statement cache; muốn tìm nguyên nhân phải xem metrics của pool và các transaction đang mở.
+Similarly, bounding cache entries does not replace connection borrow wait timeouts. If all `Connection`s are busy, requests can still time out before ever touching the statement cache; to diagnose, inspect pool metrics and open transactions.
 
-## 8. Khi cache đầy, điều gì xảy ra?
+## 8. What Happens When the Cache Is Full?
 
-Cache thường có một chính sách loại bỏ mục cũ hoặc ít được dùng, chẳng hạn biến thể của **LRU** (*least recently used*). Tuy nhiên, **JDBC không chuẩn hóa thuật toán eviction cho prepared-statement cache**. Các driver/pool có thể dùng giới hạn theo số mục, độ dài SQL, bộ nhớ, thời gian sống hoặc quy tắc riêng.
+Caches typically have an eviction policy for old or rarely used entries, such as a variant of **LRU** (*least recently used*). However, **JDBC does not standardize eviction algorithms for prepared-statement caches**. Drivers/pools may use limits by entry count, SQL length, memory, lifetime, or custom rules.
 
-Khi một mẫu SQL không còn trong cache, lần gọi tương ứng có thể chuẩn bị lại statement và tăng chi phí. Hiện tượng **cache churn** xảy ra khi số mẫu SQL được dùng thường xuyên vượt quá sức chứa cache: các mục vừa lưu đã bị đẩy ra trước khi có lần tái sử dụng tiếp theo.
+When a SQL template is no longer in the cache, the corresponding call may re-prepare the statement and incur extra cost. **Cache churn** happens when the number of frequently used SQL templates exceeds cache capacity: newly stored entries are evicted before their next reuse.
 
 ```text
 Cache capacity = 3
 
-Tải tuần tự: SQL-A, SQL-B, SQL-C, SQL-D, SQL-A, SQL-B, ...
+Sequential load: SQL-A, SQL-B, SQL-C, SQL-D, SQL-A, SQL-B, ...
 
-Cache có thể liên tục đẩy các mục cũ ra để nhận mẫu mới.
-Nếu workload có nhiều mẫu hơn sức chứa, hit ratio giảm.
+The cache may continuously evict older entries to accept new templates.
+If the workload has more templates than capacity, hit ratio drops.
 ```
 
-Không nên sửa churn bằng cách **tăng cache vô hạn**. Trước hết cần hiểu số mẫu SQL thực sự hữu ích, độ lặp của từng mẫu, kích thước statement và chi phí tài nguyên ở server. Đôi khi sửa việc sinh SQL không ổn định hoặc giữ các truy vấn có tham số cố định đem lại lợi ích lớn hơn tăng số mục cache.
+Do not fix churn by **growing the cache indefinitely**. First understand how many SQL templates are actually useful, each template's repetition frequency, statement sizes, and server resource costs. Fixing unstable SQL generation or keeping queries consistently parameterized often brings larger gains than raising cache entry counts.
 
-### Statement bị vô hiệu sau DDL hay thay đổi session
+### Statements Invalidated After DDL or Session Changes
 
-Thay đổi schema (`ALTER TABLE`, thay đổi kiểu cột, xóa bảng), điều chỉnh quyền, thay đổi session hay lỗi kết nối có thể làm prepared handle hoặc execution plan cũ không còn sử dụng được. Một số driver/DB tự xử lý chuẩn bị lại; số khác có thể báo `SQLException` khi statement được dùng tiếp.
+Schema changes (`ALTER TABLE`, column type changes, dropping tables), permission updates, session changes, or connection errors can make old prepared handles or execution plans unusable. Some drivers/DBs automatically re-prepare; others may throw `SQLException` when the statement is next used.
 
-Ứng dụng không nên tự **bắt mọi `SQLException` rồi thử lại vô hạn** với câu lệnh ghi: lỗi có thể đến từ dữ liệu, ràng buộc, transaction đã hỏng hoặc trạng thái commit không rõ. Khi triển khai migration, cần kiểm tra hành vi invalidate cache, điều kiện thay mới kết nối và chính sách retry an toàn trên DB/driver đích.
+Applications should not **catch every `SQLException` and retry writes indefinitely**: errors can stem from data, constraints, broken transactions, or indeterminate commit status. When deploying migrations, test cache invalidation behavior, connection replacement conditions, and safe retry policies on the target DB/driver.
 
-## 9. Cấu hình cache: chỉ dùng tùy chọn đúng với thành phần thực tế
+## 9. Configuring Caching: Only Use Options Matching the Actual Component
 
-JDBC chuẩn có `DataSource` và `Connection.prepareStatement()`, nhưng **không có một thuộc tính chung tên `maxPreparedStatementCacheSize` áp dụng cho mọi pool và driver**. Một số driver hỗ trợ cache statement ở client hoặc cache handle server; một số pool có tính năng caching của riêng chúng; nhiều pool chủ động để driver quản lý việc cache.
+Standard JDBC has `DataSource` and `Connection.prepareStatement()`, yet **there is no universal `maxPreparedStatementCacheSize` property across all pools and drivers**. Some drivers support client-side statement metadata caching or server handle caching; some pools provide their own caching features; many pools deliberately let the driver manage caching.
 
-Quy trình cấu hình phù hợp:
+An appropriate configuration process:
 
-1. **Xác định JDBC driver và phiên bản**, DBMS/phiên bản, và thư viện connection pool.
-2. **Xác định tầng thật sự có cache**; không bật hai cache độc lập vì tưởng chúng bổ sung cho nhau khi chưa biết tương tác.
-3. **Chọn giới hạn theo tài nguyên**: số mục tối đa trên mỗi kết nối, kích thước SQL có được cache, thời gian sống hoặc cách eviction nếu có.
-4. **Kiểm tra server-side preparation**: một số driver có tùy chọn quyết định khi nào chuẩn bị statement phía server; điều này khác với cache metadata ở client.
-5. **Đo với workload thật** và kiểm tra metrics DB: bộ nhớ, số prepared handles, truy vấn/giây, độ trễ và lỗi tài nguyên.
-6. **Kiểm tra hành vi sau rollback, DDL và đổi kết nối** trước khi đưa ra môi trường nhiều instance.
+1. **Identify the JDBC driver and version**, DBMS/version, and connection pool library.
+2. **Identify which layer actually caches**; do not turn on two independent caches assuming they complement each other without knowing their interaction.
+3. **Choose resource-based limits**: max entries per connection, max cacheable SQL size, lifetime, or eviction rules if available.
+4. **Check server-side preparation**: some drivers have options controlling when statements are prepared server-side; this differs from client-side metadata caching.
+5. **Measure with real workloads** and inspect DB metrics: memory, prepared handle counts, queries/second, latency, and resource errors.
+6. **Test behavior after rollbacks, DDL, and connection switches** before rolling out to multi-instance environments.
 
-Từng driver có tên thuộc tính riêng, và những tên đó có thể thay đổi theo phiên bản. Vì vậy bài này không gán một bộ khóa cấu hình giả định cho tất cả sản phẩm. Khi dùng PostgreSQL JDBC, MySQL Connector/J, Oracle JDBC hoặc SQL Server JDBC, hãy đọc tài liệu **đúng phiên bản**, đặc biệt các phần statement cache, server-side prepare, cursor và statement close.
+Each driver has its own property names, and those names can change across versions. Therefore, this lesson does not assign a hypothetical set of config keys to all products. When using PostgreSQL JDBC, MySQL Connector/J, Oracle JDBC, or SQL Server JDBC, consult documentation for the **exact version**, especially sections on statement caching, server-side prepare, cursors, and statement closing.
 
-### `Statement.setPoolable(...)` là gợi ý, không phải cache bắt buộc
+### `Statement.setPoolable(...)` Is a Hint, Not Mandatory Caching
 
-JDBC cung cấp một API để statement báo rằng nó có phù hợp với pooling hay không:
+JDBC provides an API for a statement to indicate whether it is suitable for pooling:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setPoolable(true);
-    // ... bind tham số, thực thi, đọc kết quả ...
+    // ... bind parameters, execute, read results ...
 }
 ```
 
-`setPoolable(true)` là **hint** tới driver/pool theo hỗ trợ thực tế; không có nghĩa cache chắc chắn bật hoặc mục này sẽ được giữ lại. `statement.isPoolable()` trả trạng thái gợi ý của statement, **không phải phép đo cache hit**. Với statement không nên cache (chẳng hạn câu SQL cực hiếm hoặc dữ liệu SQL sinh ra rất dài), có thể cân nhắc `setPoolable(false)` nếu driver xem xét hint này; vẫn phải thử nghiệm vì không phải mọi triển khai đều xử lý như nhau.
+`setPoolable(true)` is a **hint** to the driver/pool depending on actual support; it does not mean caching is guaranteed on or that this entry will be retained. `statement.isPoolable()` returns the statement's hint status, **not a cache hit measurement**. For statements that should not be cached (such as extremely rare SQL or huge generated SQL strings), you can consider `setPoolable(false)` if the driver honors this hint; still test because not all implementations handle it identically.
 
-Thay vì tự viết `Map<String, PreparedStatement>` toàn cục trong ứng dụng, nên dùng cơ chế đã được kiểm chứng của driver/pool. Một map tự viết dễ giữ nhầm statement từ kết nối đã đóng, trả cùng statement cho nhiều thread, không làm sạch tham số hoặc không giới hạn handle DB đúng cách.
+Instead of hand-rolling a global `Map<String, PreparedStatement>` in the application, use the proven mechanism of your driver/pool. A custom map easily retains statements from closed connections, hands the same statement to multiple threads, fails to clean parameters, or fails to bound DB handles properly.
 
-## 10. Các trạng thái statement phải được xử lý khi tái sử dụng
+## 10. Statement State That Must Be Handled on Reuse
 
-Một `PreparedStatement` là đối tượng **có trạng thái**: giá trị tham số, batch đang chờ, `ResultSet` hiện tại, cảnh báo, `queryTimeout`, `fetchSize`, `maxRows` và nhiều lựa chọn thực thi có thể thay đổi trong đời sống của statement. Khi driver/pool cache và phát lại statement, nó cần có chiến lược reset hợp lệ; API JDBC không cho phép ứng dụng giả định mọi tùy chọn đã về một giá trị cụ thể chỉ vì vừa gọi `prepareStatement()`.
+A `PreparedStatement` is a **stateful** object: parameter values, pending batch commands, current `ResultSet`, warnings, `queryTimeout`, `fetchSize`, `maxRows`, and various execution options can change during a statement's lifetime. When a driver/pool caches and reissues a statement, it needs a valid reset strategy; the JDBC API does not let applications assume every option starts at a specific value simply because `prepareStatement()` was just called.
 
-Do đó, code nghiệp vụ nên bảo vệ chính nó:
+Therefore, business code should protect itself:
 
-- Gán **đầy đủ tất cả placeholder** mỗi lần thực thi, kể cả những vị trí được phép `NULL`.
-- Dùng `setNull(index, Types.X)` với kiểu SQL phù hợp khi cần truyền SQL `NULL`.
-- Đặt rõ `queryTimeout`, `fetchSize` hoặc cấu hình khác khi hành vi của request **phụ thuộc** vào chúng; không dựa vào trạng thái do request trước để lại.
-- Gọi `clearBatch()` khi muốn bỏ các lệnh batch **chưa** thực thi; đừng nhầm nó với `rollback()`.
-- Đóng mọi `ResultSet` sau khi đọc và luôn đóng `PreparedStatement` khi xong.
-- Không truyền một statement đã đóng hoặc thuộc kết nối đã trả về pool cho luồng khác.
+- Bind **every placeholder** on each execution, including positions allowed to be `NULL`.
+- Use `setNull(index, Types.X)` with the proper SQL type when passing SQL `NULL`.
+- Explicitly set `queryTimeout`, `fetchSize`, or other options whenever a request's behavior **depends** on them; do not rely on state left behind by an earlier request.
+- Call `clearBatch()` when discarding **unexecuted** batch commands; do not confuse it with `rollback()`.
+- Close every `ResultSet` after reading and always close `PreparedStatement` when finished.
+- Never pass a closed statement or one belonging to a connection returned to the pool to another thread.
 
-Ví dụ với tham số nullable:
+Example with a nullable parameter:
 
 ```java
 String sql = "UPDATE customer_account SET display_name = ? WHERE account_id = ?";
@@ -450,125 +450,125 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Đoạn mã chỉ minh họa cách bind đủ tham số. Với schema `display_name NOT NULL` ở phần trước, `newName == null` sẽ **bị DB từ chối**; đó là điều đúng theo ràng buộc. Ứng dụng thật nên kiểm tra đầu vào để không cố truyền `NULL` vào cột bắt buộc. Điểm quan trọng là **không bỏ qua lần gán tham số 1** và vô tình dùng lại giá trị từ lần thực thi khác.
+The snippet solely illustrates binding all parameters. With the `display_name NOT NULL` schema from earlier, `newName == null` will **be rejected by the DB**; that is right per the constraint. Real applications should validate inputs so they do not try passing `NULL` into required columns. The key takeaway is **never skip binding parameter 1** and accidentally reuse a value from another execution.
 
-### `clearParameters()` có vai trò gì?
+### What Role Does `clearParameters()` Play?
 
-`PreparedStatement.clearParameters()` xóa **các giá trị tham số hiện đang gán**, hữu ích trong một số luồng dùng lại cùng statement. Nó không xóa các lệnh đã đưa vào batch (`clearBatch()` làm việc đó), không thay thế đóng statement và không phải lệnh xóa cache. Khi mỗi lượt luôn gán đủ tham số, không cần gọi `clearParameters()` một cách máy móc trước mọi lần thực thi.
+`PreparedStatement.clearParameters()` clears **currently bound parameter values**, useful in some loops reusing the same statement. It does not clear commands added to a batch (`clearBatch()` does that), does not replace closing the statement, and is not a cache-clearing command. When each turn binds all parameters, calling `clearParameters()` mechanically before every execution is unnecessary.
 
-## 11. Theo dõi cache và pool bằng chỉ số vận hành
+## 11. Monitoring Caches and Pools With Operational Metrics
 
-Không có một API JDBC chuẩn trả các số **statement-cache hit**, **miss** hoặc **eviction** cho mọi driver. Các thông số này thường nằm ở metrics, JMX, log hoặc công cụ theo dõi riêng của driver/pool/DBMS.
+There is no standard JDBC API returning **statement-cache hits**, **misses**, or **evictions** across all drivers. These numbers usually reside in metrics, JMX, logs, or monitoring tools specific to the driver/pool/DBMS.
 
-| Nhóm chỉ số | Câu hỏi cần trả lời |
+| Metric Group | Questions to Answer |
 | --- | --- |
-| Pool: active / idle / total connections | Pool có đủ kết nối không? Có kết nối nào bị giữ quá lâu? |
-| Pool: pending threads / acquisition latency | Request có phải chờ mượn kết nối không? |
-| Cache: hit, miss, eviction nếu có | Mẫu SQL có tái sử dụng được không, hay cache đang churn? |
-| DB: open prepared statements/cursors theo session | Cache có đẩy tài nguyên phía server đến gần giới hạn không? |
-| DB: parse/prepare rate và query execution time | Thời gian chuẩn bị có phải nút thắt thực sự? |
-| JVM: heap/native memory, GC | Cache có tạo áp lực bộ nhớ không? |
-| Error: timeout/too many statements/invalid statement | Có lỗi vượt giới hạn hay invalidation sau migration không? |
+| Pool: active / idle / total connections | Does the pool have enough connections? Are any connections held too long? |
+| Pool: pending threads / acquisition latency | Are requests waiting to borrow connections? |
+| Cache: hits, misses, evictions if available | Are SQL templates reusable, or is the cache churning? |
+| DB: open prepared statements/cursors per session | Is caching pushing server-side resources near limits? |
+| DB: parse/prepare rate and query execution time | Is preparation time actually a real bottleneck? |
+| JVM: heap/native memory, GC | Is caching creating memory pressure? |
+| Errors: timeouts/too many statements/invalid statements | Are there limit-exceeded errors or invalidations after migrations? |
 
-**Cache hit ratio** thường được tính từ hit và miss mà một thành phần thực sự xuất ra:
+**Cache hit ratio** is usually calculated from hits and misses actually emitted by a component:
 
 \[
 \text{Hit ratio} = \frac{\text{hits}}{\text{hits} + \text{misses}}
 \]
 
-Đây là công thức tham khảo. Nếu driver không công bố hit/miss, **không tự suy ra con số đó từ thời gian truy vấn**. Một truy vấn nhanh có thể do dữ liệu nằm trong buffer cache của DB, execution plan cache hoặc mạng gần, chứ không nhất thiết là cache hit của prepared statement.
+This is a reference formula. If the driver does not publish hits/misses, **do not infer that ratio from query duration**. A fast query might be due to data in the DB's buffer cache, execution plan cache, or low network distance, not necessarily a prepared-statement cache hit.
 
-Không lấy hit ratio cao làm mục tiêu duy nhất. Một cache có 99% hit nhưng khiến DB giữ quá nhiều cursor cũng có thể là cấu hình tệ. Hãy đánh giá **độ trễ, throughput, memory, khả năng chịu lỗi và giới hạn DB** cùng lúc.
+Do not make a high hit ratio the sole goal. A cache with 99% hits that causes the DB to hold too many cursors can still be a bad configuration. Evaluate **latency, throughput, memory, fault tolerance, and DB limits** together.
 
-### Phân biệt leak kết nối với cache giữ tài nguyên hợp lệ
+### Distinguishing Connection Leaks From Legitimate Cache Resource Retention
 
-Một pool có 20 kết nối idle nhưng phía DB vẫn thấy nhiều prepared handle **không tự chứng minh có leak**: handle có thể đang được cache hợp lệ trên session idle. Ngược lại, statement chưa được đóng có thể gây leak ngay cả khi cache size được đặt nhỏ.
+A pool with 20 idle connections while the DB still shows many prepared handles **does not automatically prove a leak**: handles may be legitimately cached on idle sessions. Conversely, unclosed statements can leak even when cache size is set small.
 
-Để chẩn đoán, cần quan sát vòng đời `Connection`/`PreparedStatement` trong code, số handle tăng theo thời gian, lượng cache ổn định sau warm-up và việc tài nguyên có giảm khi kết nối vật lý thực sự bị đóng không. Khi nghi ngờ leak, kiểm tra `try-with-resources` và những đường lỗi trước; đừng chỉ tắt cache rồi coi triệu chứng biến mất là nguyên nhân đã được giải quyết.
+To diagnose, trace `Connection`/`PreparedStatement` lifecycles in code, watch whether handle counts climb over time versus stabilizing after warm-up, and verify whether resources drop when physical connections actually close. When suspecting a leak, inspect `try-with-resources` and error paths first; do not just disable caching and treat the disappearing symptom as a fixed root cause.
 
-## 12. Kiểm thử hiệu quả và tính đúng đắn khi bật cache
+## 12. Testing Effectiveness and Correctness When Caching Is Enabled
 
-Một benchmark có ích cần so sánh **cùng workload** giữa cache bật và cache tắt, cùng pool size, cùng SQL, cùng tập dữ liệu và cùng số kết nối đồng thời. Nên đo cả giai đoạn **warm-up** và giai đoạn đã ổn định, vì những lần đầu có thể phải chuẩn bị statement và lấp đầy cache.
+A useful benchmark compares **the same workload** with caching enabled versus disabled, with the same pool size, same SQL, same dataset, and same concurrent connections. Measure both the **warm-up** phase and steady state, since initial runs must prepare statements and populate the cache.
 
-| Tình huống | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| SQL cố định lặp lại | Gọi `findById` nhiều lần trên các ID khác nhau | Kết quả đúng; nếu có metrics thì quan sát tỷ lệ tái sử dụng |
-| Cache tắt | Chạy cùng workload mà không bật cache | Chức năng không đổi, đo baseline thời gian và resource |
-| Nhiều kết nối vật lý | Tăng request đồng thời trong giới hạn pool | Xem cache/handle theo kết nối, không giả định một cache chia sẻ |
-| Nhiều mẫu SQL hiếm dùng | Phát sinh nhiều template khác nhau | Phát hiện churn, eviction hoặc chi phí prepare nếu có metrics |
-| Statement/result set được đóng | Chạy tải lâu và theo dõi tài nguyên | Không tăng vô hạn số handle hay số kết nối đang mượn |
-| Thiếu bind một tham số | Tạo test kiểm tra nhánh setter | Code phát hiện hoặc gán đủ tham số, không lấy giá trị cũ từ request trước |
-| Batch lỗi giữa chừng | Ném lỗi từ một `executeBatch` có transaction | Rollback đúng ranh giới, không tạo kết quả một phần ngoài hợp đồng |
-| Schema thay đổi trong môi trường thử nghiệm | Migration rồi chạy lại SQL liên quan | Driver/DB xử lý invalidation hoặc báo lỗi rõ ràng; ứng dụng không nuốt lỗi |
-| Kết nối vật lý bị thay | Buộc pool tạo lại connection trong test | Statement cũ không bị dùng trái kết nối; cache mới được warm-up nếu cần |
-| Hệ thống nhiều instance | Nhân số tiến trình ứng dụng | Tổng số kết nối/handle vẫn nằm trong ngân sách DB |
+| Repeated fixed SQL | Call `findById` many times across different IDs | Correct results; if metrics exist, observe reuse rate |
+| Cache disabled | Run the same workload with caching off | Unchanged functionality; measure baseline time and resources |
+| Multiple physical connections | Increase concurrent requests within pool bounds | Inspect cache/handles per connection; do not assume one shared cache |
+| Many rarely used SQL templates | Generate many distinct templates | Observe churn, evictions, or prepare overhead if metrics exist |
+| Statements/result sets closed | Run sustained load and watch resources | No unbounded growth in handles or borrowed connections |
+| Missing binding for one parameter | Write test checking setter branches | Code catches or binds all parameters; never reuses old values from prior requests |
+| Batch fails mid-way | Throw error from an `executeBatch` inside a transaction | Rollback at right boundary, no out-of-contract partial results |
+| Schema change in test environment | Run migration then re-run related SQL | Driver/DB handles invalidation or reports clear error; app does not swallow error |
+| Physical connection replaced | Force pool to recreate connections in test | Old statements are not used across connections; new cache warms up if needed |
+| Multi-instance system | Multiply application processes | Total connections/handles remain within DB budget |
 
-### Kiểm chứng bằng thử nghiệm có kiểm soát
+### Verification via Controlled Experiments
 
-Một quy trình đo đạc ngắn:
+A brief measurement procedure:
 
-1. Chọn **2–5 SQL template được gọi nhiều nhất**, cố định bộ dữ liệu và độ phức tạp truy vấn.
-2. Chạy với cache tắt và pool size phù hợp để có baseline.
-3. Bật cache đúng một tầng đã xác định, đặt sức chứa **nhỏ và có giới hạn**.
-4. Warm-up các SQL template trên đủ kết nối mà workload thực tế sử dụng.
-5. So sánh độ trễ p50/p95/p99, throughput, parse/prepare rate và tài nguyên DB.
-6. Tăng số mẫu SQL để quan sát churn, sau đó nâng/hạ kích thước cache nếu kết quả đo biện minh được.
-7. Kiểm thử lỗi và migration; chỉ dùng cấu hình mới nếu tính đúng đắn và giới hạn tài nguyên đều được giữ.
+1. Pick **2–5 most frequently called SQL templates**, fixing dataset and query complexity.
+2. Run with caching off and appropriate pool size to get a baseline.
+3. Enable caching at one clearly identified layer, setting a **small, bounded** capacity.
+4. Warm up the SQL templates across enough connections used by the real workload.
+5. Compare p50/p95/p99 latency, throughput, parse/prepare rate, and DB resources.
+6. Increase template count to observe churn, then raise/lower cache size if measurements justify it.
+7. Test errors and migrations; only adopt the new config if both correctness and resource limits hold.
 
-Tránh chạy thử chỉ một thread rồi suy luận hiệu năng khi triển khai hàng chục instance. Tỷ lệ cache hit, số kết nối hoạt động và áp lực DB thường thay đổi khi tăng concurrency; ở một số workload, việc giữ nhiều kết nối vật lý còn khiến cache phân tán hơn.
+Avoid testing with only one thread and extrapolating performance when deploying dozens of instances. Cache hit rates, active connections, and DB pressure often shift under higher concurrency; in some workloads, keeping many physical connections spreads caches even thinner.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không đóng `PreparedStatement` vì đã có cache | Giữ statement/cursor đang hoạt động, có thể cạn tài nguyên | Luôn dùng `try-with-resources` |
-| Lưu statement trong singleton chia sẻ nhiều thread | Race condition ở tham số, kết quả và vòng đời Connection | Chỉ chia sẻ `DataSource`, không chia sẻ statement mutable |
-| Tưởng pool luôn có statement cache | Bật sai chỗ hoặc đánh giá sai mức tái sử dụng | Kiểm tra tài liệu driver/pool theo phiên bản |
-| Bật cache đồng thời ở nhiều tầng mà không hiểu tương tác | Tăng memory/handle, khó chẩn đoán lợi ích | Xác định một chiến lược caching và đo thực tế |
-| Chỉ tính cache size trên một kết nối | Tổng tài nguyên có thể nhân theo pool size và số instance | Tính ngân sách `P × C × N` kèm giới hạn DB |
-| Tăng cache size vô hạn để cải thiện hit ratio | Có thể vượt memory, max cursors hoặc quota session | Đặt giới hạn, quan sát eviction và resource |
-| Tạo SQL bằng ghép dữ liệu người dùng | SQL injection và rất nhiều SQL template | Dùng tham số `?` và setter JDBC |
-| Dùng `ORDER BY`, comment hay whitespace động vô hạn | Cache key có thể thay đổi liên tục | Giữ SQL template ổn định khi có thể |
-| Tin rằng `setPoolable(true)` bảo đảm cache hit | Hiểu sai API hint của JDBC | Kiểm tra metrics thực tế của driver/pool |
-| Quên gán một tham số khi statement được dùng lại | Dùng nhầm giá trị cũ hoặc gặp lỗi tham số | Bind đủ placeholder mỗi lần |
-| Dùng `clearParameters()` thay `close()` | Không trả statement/resource về đúng vòng đời | `close()` đúng lúc; clear chỉ xóa tham số hiện tại |
-| Thấy DB giữ prepared handles rồi kết luận leak | Có thể là cache hợp lệ của kết nối idle | Quan sát chu kỳ cache, close và session lifetime |
-| Nuốt mọi `SQLException` rồi tự retry câu `UPDATE` | Có thể lặp tác động, hỏng transaction hoặc mất lỗi thật | Phân loại lỗi, rollback và retry toàn giao dịch khi an toàn |
+| Not closing `PreparedStatement` because caching is on | Holds active statements/cursors, can exhaust resources | Always use `try-with-resources` |
+| Storing statements in a singleton shared across threads | Race conditions on parameters, results, and Connection lifecycle | Share `DataSource` only, never share mutable statements |
+| Assuming pools always include a statement cache | Enabled in the wrong place or misjudging reuse | Check version-specific driver/pool docs |
+| Enabling caching at multiple layers simultaneously without understanding interaction | Increases memory/handles, hard to diagnose benefit | Pick one caching strategy and measure in practice |
+| Sizing cache only for a single connection | Total resources multiply by pool size and instance count | Budget `P × C × N` alongside DB limits |
+| Increasing cache size indefinitely to improve hit ratio | Can exceed memory, max cursors, or session quotas | Set bounds, monitor evictions and resources |
+| Building SQL by concatenating user input | SQL injection and huge number of SQL templates | Use `?` parameters and JDBC setters |
+| Unlimited dynamic `ORDER BY`, comments, or whitespace | Cache key may change continuously | Keep SQL templates stable whenever possible |
+| Believing `setPoolable(true)` guarantees cache hits | Misunderstands JDBC hint API | Inspect real driver/pool metrics |
+| Forgetting to bind a parameter when statement is reused | Accidentally uses stale value or gets parameter error | Bind every placeholder each time |
+| Using `clearParameters()` instead of `close()` | Fails to return statement/resources to proper lifecycle | `close()` promptly; clear only resets current parameters |
+| Seeing DB hold prepared handles and concluding a leak | May be legitimate caching on idle connections | Observe cache cycle, close paths, and session lifetimes |
+| Swallowing all `SQLException`s and auto-retrying `UPDATE` | May duplicate side effects, break transactions, or lose real errors | Classify errors, roll back, and retry whole transaction when safe |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1 — Tính ngân sách.** Một hệ thống chạy 3 instance, mỗi instance có pool tối đa 15 kết nối vật lý; cache của driver chứa tối đa 40 mục trên mỗi kết nối. Tổng sức chứa lý thuyết của các cache theo kết nối là bao nhiêu?
+**Exercise 1 — Resource budgeting.** A system runs 3 instances, each with a pool of at most 15 physical connections; the driver's cache holds at most 40 entries per connection. What is the theoretical total capacity of the per-connection caches?
 
-**Đáp án:** `3 × 15 × 40 = 1.800` mục. Đây không nhất thiết là 1.800 handle server, vì cách lưu cache phụ thuộc driver và DB.
+**Answer:** `3 × 15 × 40 = 1,800` entries. This does not necessarily equal 1,800 server handles, since cache storage depends on the driver and DB.
 
-**Bài 2 — Có nên bỏ `close()`?** Khi `PreparedStatement.close()` có thể trả statement về cache, vì sao vẫn phải gọi nó trong `try-with-resources`?
+**Exercise 2 — Should `close()` be omitted?** Since `PreparedStatement.close()` may return a statement to the cache, why must it still be called in `try-with-resources`?
 
-**Đáp án:** Đóng statement là cách ứng dụng kết thúc quyền sở hữu và cho phép driver/pool giải phóng hoặc tái sử dụng đúng cách. Bỏ `close()` có thể khiến statement vẫn đang hoạt động và giữ tài nguyên.
+**Answer:** Closing the statement is how the application ends ownership and lets the driver/pool release or reuse it properly. Skipping `close()` can leave the statement active and holding resources.
 
-**Bài 3 — Một cache cho cả pool?** Có hai `Connection` vật lý A và B. A đã cache SQL `SELECT ... WHERE id = ?`; B chưa từng dùng SQL ấy. Có thể khẳng định lời gọi trên B chắc chắn là cache hit không?
+**Exercise 3 — One cache for the whole pool?** There are two physical `Connection`s A and B. A has cached `SELECT ... WHERE id = ?`; B has never run that SQL. Can we state a call on B is guaranteed to be a cache hit?
 
-**Đáp án:** Không. Prepared-statement cache thường gắn với kết nối vật lý; chỉ có thể kết luận từ cơ chế cụ thể của driver/pool và metrics của nó.
+**Answer:** No. Prepared-statement caches are usually bound to physical connections; you can only conclude from the specific driver/pool mechanism and its metrics.
 
-**Bài 4 — SQL động.** Một chương trình tạo SQL `SELECT ... WHERE email = 'a@example.test'` và thay email trực tiếp vào chuỗi ở mỗi request. Hãy chỉ ra hai vấn đề liên quan bảo mật và cache.
+**Exercise 4 — Dynamic SQL.** A program builds `SELECT ... WHERE email = 'a@example.test'` and substitutes the email directly into the string on each request. Point out two issues regarding security and caching.
 
-**Đáp án:** Dữ liệu không được tham số hóa nên có nguy cơ SQL injection; các email khác nhau tạo SQL template khác nhau, làm giảm khả năng tái sử dụng cache. Sửa thành `WHERE email = ?` và `setString(1, email)`.
+**Answer:** Data is unparameterized, creating SQL injection risk; different emails produce different SQL templates, lowering cache reusability. Fix to `WHERE email = ?` and `setString(1, email)`.
 
-**Bài 5 — `setPoolable`.** Một statement trả `isPoolable() == true`. Có thể kết luận statement hiện nằm trong cache và lần chạy tiếp theo sẽ nhanh hơn không?
+**Exercise 5 — `setPoolable`.** A statement returns `isPoolable() == true`. Can we conclude the statement is currently in the cache and the next run will be faster?
 
-**Đáp án:** Không. Đây là trạng thái gợi ý về pooling, không phải thống kê hit/miss hay bảo đảm về kế hoạch thực thi.
+**Answer:** No. This is a pooling hint status, not hit/miss statistics or a guarantee about execution plans.
 
-**Bài 6 — Chẩn đoán tài nguyên.** Pool có nhiều kết nối idle, DB còn giữ nhiều prepared handle và số handle ổn định sau khi warm-up. Đây chắc chắn là leak hay không? Bạn cần xem thêm chỉ số nào?
+**Exercise 6 — Diagnosing resources.** A pool has many idle connections, the DB still holds many prepared handles, and the handle count stays steady after warm-up. Is this definitely a leak? What additional metrics should you inspect?
 
-**Gợi ý:** Không chắc. Quan sát tài nguyên theo session, số statement đang mở, cache entries, vòng đời close, pool active/idle và hành vi khi đóng hẳn kết nối vật lý.
+**Hint:** Not necessarily. Inspect per-session resources, open statement counts, cache entries, close lifecycles, pool active/idle, and behavior when physical connections actually close.
 
-**Bài 7 — Transaction và cache.** Trong một transaction chuyển tiền, lệnh trừ tiền thành công nhưng lệnh cộng tiền thất bại. Prepared-statement cache có làm hai thay đổi thành nguyên tử không?
+**Exercise 7 — Transactions and caching.** In a money-transfer transaction, the debit command succeeds while the credit command fails. Does a prepared-statement cache make the two changes atomic?
 
-**Đáp án:** Không. Cần cùng `Connection`, `autoCommit = false`, `commit()` nếu cả hai thành công hoặc `rollback()` nếu lỗi. Cache chỉ tác động đến chi phí chuẩn bị statement.
+**Answer:** No. You need the same `Connection`, `autoCommit = false`, `commit()` if both succeed, or `rollback()` on failure. Caching only affects statement preparation overhead.
 
-**Bài 8 — Chọn cấu hình.** Hai workload có cùng 10.000 request/phút: workload A lặp 5 SQL template, workload B tạo 8.000 SQL template hiếm dùng. Workload nào có khả năng được lợi hơn từ cache dung lượng nhỏ?
+**Exercise 8 — Choosing configuration.** Two workloads both have 10,000 requests/minute: workload A repeats 5 SQL templates, workload B generates 8,000 rarely used SQL templates. Which workload is more likely to benefit from a small-capacity cache?
 
-**Đáp án:** Workload A thường có cơ hội hit cao hơn. Với B, cache nhỏ dễ churn; nên xem lại việc sinh SQL hoặc chọn chiến lược truy vấn phù hợp trước khi tăng cache.
+**Answer:** Workload A generally has a higher hit opportunity. For B, a small cache easily churns; review SQL generation or pick an appropriate query strategy before increasing cache size.
 
-## Tổng kết
+## Summary
 
-Trong JDBC, `PreparedStatement` cache là **cơ chế tối ưu tùy driver/pool/DB**, không phải một phần bắt buộc của `Connection.prepareStatement()`. Giá trị chính của cache là tái sử dụng công việc chuẩn bị đối với **những mẫu SQL ổn định**, nhưng mỗi kết nối vật lý có thể giữ tài nguyên riêng và tổng ngân sách có thể tăng theo **pool size × cache size × số instance**. Dù cache bật hay tắt, code ứng dụng vẫn phải bind đủ tham số, dùng `try-with-resources` để đóng `ResultSet`/statement/connection, không chia sẻ statement giữa thread và quản lý transaction bằng API JDBC chuẩn. Hãy chọn giới hạn tài nguyên có kiểm soát, đo hit/miss và chi phí server khi các metrics đó có sẵn, kiểm thử invalidation và trường hợp lỗi, đồng thời tối ưu SQL template trước khi mở rộng cache.
+In JDBC, a `PreparedStatement` cache is a **driver/pool/DB-dependent optimization**, not a mandatory part of `Connection.prepareStatement()`. Its main value is reusing preparation work for **stable SQL templates**, though each physical connection may hold its own resources and the total budget scales with **pool size × cache size × instance count**. Whether caching is on or off, application code must bind all parameters, use `try-with-resources` to close `ResultSet`/statements/connections, never share statements across threads, and manage transactions using standard JDBC APIs. Choose bounded resource limits, measure hits/misses and server costs where metrics are available, test invalidation and failure cases, and optimize SQL templates before expanding caches.

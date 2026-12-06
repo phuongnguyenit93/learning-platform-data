@@ -1,49 +1,49 @@
-# Kiểm thử custom action với workspace và API ngoài được kiểm soát
+# Testing Custom Actions with Controlled Workspaces and External APIs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Kiểm thử** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After completing this lesson in the **Testing** chapter of **DEVOPS_BACKSTAGE**, you will be able to:
 
-1. Phân biệt unit test cho handler, test cho API client, integration test cho Scaffolder backend và dry-run test cho template.
-2. Tạo workspace cô lập bằng createMockDirectory và truyền workspacePath vào createMockActionContext.
-3. Gọi handler của custom action với context có input, logger, output, signal và workspace được kiểm soát.
-4. Xác minh file được tạo đúng vị trí, nội dung đúng và không ghi ra ngoài workspace.
-5. Mock API bên ngoài qua dependency injection để test thành công, lỗi HTTP, response không hợp lệ và cancellation mà không gọi mạng thật.
-6. Kiểm tra input schema, output, lỗi nghiệp vụ, dry run và hành vi khi API từ chối yêu cầu.
-7. Tách unit test cho action khỏi test HTTP adapter và integration test cho backend module.
-8. Kiểm tra custom action đã được đăng ký trong Scaffolder backend và có thể được template gọi.
-9. Bảo vệ credential, endpoint, workspace và dữ liệu nhạy cảm trong test lẫn production.
-10. Xây dựng bộ kiểm thử lặp lại được cho các custom action phục vụ Software Templates trong DEVOPS_BACKSTAGE.
+1. Distinguish handler unit tests, API client tests, Scaffolder backend integration tests, and template dry-run tests.
+2. Create an isolated workspace using `createMockDirectory` and pass `workspacePath` to `createMockActionContext`.
+3. Invoke a custom action handler with a context having controlled `input`, `logger`, `output`, `signal`, and workspace.
+4. Verify files are created in the right location with the right content and nothing is written outside the workspace.
+5. Mock external APIs via dependency injection to test success, HTTP errors, malformed responses, and cancellation without hitting real networks.
+6. Test input schemas, outputs, business errors, dry runs, and API rejection behavior.
+7. Separate action unit tests from HTTP adapter tests and backend module integration tests.
+8. Verify that custom actions are registered in the Scaffolder backend and can be invoked by templates.
+9. Protect credentials, endpoints, workspaces, and sensitive data in both tests and production.
+10. Build a repeatable test suite for custom actions powering Software Templates in DEVOPS_BACKSTAGE.
 
-## 1. Vì sao custom action cần workspace và API giả lập?
+## 1. Why Do Custom Actions Need Mocked Workspaces and APIs?
 
-Software Templates giúp developer tạo repository, cấu hình service và khởi tạo tài nguyên theo quy trình chuẩn. Khi action được mở rộng, handler có thể đồng thời:
+Software Templates help developers create repositories, configure services, and provision resources through standardized workflows. When actions are extended, a handler may simultaneously:
 
-- Đọc template files từ workspace.
-- Sinh manifest, cấu hình hoặc báo cáo.
-- Gọi API nội bộ để kiểm tra policy hoặc tạo tài nguyên.
-- Ghi kết quả vào workspace.
-- Trả output để các step tiếp theo sử dụng.
+- Read template files from the workspace.
+- Generate manifests, configs, or reports.
+- Call internal APIs to check policies or create resources.
+- Write results into the workspace.
+- Return outputs for subsequent steps to consume.
 
-Một unit test gọi API thật hoặc ghi file vào thư mục làm việc của developer sẽ khó lặp lại và có thể gây side effect. Ví dụ:
+A unit test that calls live APIs or writes files into a developer's working directory is hard to repeat and can cause side effects. For instance:
 
-- Test vô tình tạo project trên hệ thống thật.
-- Test phụ thuộc vào token còn hiệu lực.
-- API staging bị rate limit khiến test thất bại ngẫu nhiên.
-- File cũ trong workspace làm kết quả không còn xác định.
-- Một test ghi đè file của test khác.
-- API timeout khiến toàn bộ test suite bị chậm.
+- A test accidentally creates a project in a live system.
+- A test depends on an unexpired token.
+- Staging API rate limits cause intermittent failures.
+- Leftover workspace files make outcomes non-deterministic.
+- One test overwrites files created by another test.
+- API timeouts slow down the entire test suite.
 
-Vì vậy, cần cô lập hai biên chính:
+Therefore, isolate two primary boundaries:
 
-1. **Workspace:** dùng thư mục tạm do test quản lý, kiểm tra file qua nội dung thư mục đó.
-2. **API ngoài:** inject một client có thể thay thế bằng mock, điều khiển response và lỗi theo từng test.
+1. **Workspace:** use a test-managed temporary directory and assert file creation via its contents.
+2. **External APIs:** inject a mockable client and control responses and errors per test.
 
-Trong ví dụ của bài học, DEVOPS_BACKSTAGE có custom action tên acme:service:checkPolicy. Action kiểm tra service với một Policy API nội bộ, sau đó ghi kết quả đã được duyệt vào workspace. Unit test sẽ không kết nối tới Policy API thật.
+In this lesson's example, DEVOPS_BACKSTAGE has a custom action named `acme:service:checkPolicy`. The action checks a service against an internal Policy API, then writes the approved result to the workspace. Unit tests will not connect to the live Policy API.
 
-## 2. Các lớp kiểm thử của custom action
+## 2. Testing Layers of a Custom Action
 
-Một custom action có nhiều thành phần cần kiểm tra. Không nên gộp tất cả vào một test gọi backend production.
+A custom action has multiple components to verify. Do not lump everything into a single test hitting a production backend.
 
 ~~~mermaid
 flowchart TD
@@ -58,39 +58,39 @@ flowchart TD
     REG --> HANDLER
 ~~~
 
-| Lớp | Mục tiêu | Công cụ phù hợp |
+| Layer | Goal | Suitable Tools |
 | --- | --- | --- |
-| Input/schema | Kiểm tra kiểu, trường bắt buộc và giới hạn | Zod schema, test schema hoặc task-level integration |
-| Action handler | Kiểm tra nghiệp vụ, file, output và lỗi | createMockActionContext |
-| Workspace | Kiểm tra file được tạo/xóa đúng phạm vi | createMockDirectory |
-| API client | Kiểm tra request, headers, response và lỗi HTTP | Jest mock cho fetch |
-| Backend module | Kiểm tra action được đăng ký và backend khởi động | startTestBackend hoặc backend test |
-| Template | Kiểm tra wiring, expressions và dry-run | Template Editor, Scaffolder dry-run |
-| Production flow | Kiểm tra quyền, credential và hệ thống thật | Staging integration test có kiểm soát |
+| Input/schema | Verify types, required fields, and constraints | Zod schema, schema tests, or task-level integration |
+| Action handler | Verify business logic, files, outputs, and errors | `createMockActionContext` |
+| Workspace | Verify files are created/deleted within bounds | `createMockDirectory` |
+| API client | Verify requests, headers, responses, and HTTP errors | Jest mock for `fetch` |
+| Backend module | Verify action registration and backend startup | `startTestBackend` or backend tests |
+| Template | Verify wiring, expressions, and dry-run | Template Editor, Scaffolder dry-run |
+| Production flow | Verify permissions, credentials, and real systems | Controlled staging integration tests |
 
-### 2.1. Unit test cho handler
+### 2.1. Handler Unit Tests
 
-Gọi trực tiếp action.handler với context giả lập. Test này nhanh và phù hợp với phần lớn logic nghiệp vụ.
+Invoke `action.handler` directly with a mock context. These tests run fast and cover most business logic.
 
-### 2.2. Test API adapter
+### 2.2. API Adapter Tests
 
-Kiểm tra cách client tạo HTTP request và xử lý response. Không cần chạy toàn bộ Scaffolder.
+Verify how the client constructs HTTP requests and parses responses without booting all of Scaffolder.
 
-### 2.3. Integration test cho backend module
+### 2.3. Backend Module Integration Tests
 
-Xác minh module được nạp cùng Scaffolder backend và action được đăng ký. Unit test handler không chứng minh module đã được cài vào backend.
+Confirm the module loads alongside the Scaffolder backend and registers the action. Handler unit tests do not prove the module is wired into the backend.
 
-### 2.4. Dry-run test
+### 2.4. Dry-Run Tests
 
-Kiểm tra action có thể mô phỏng kết quả mà không tạo tài nguyên thật hoặc gọi API có side effect.
+Verify the action can simulate results without creating real resources or calling APIs with side effects.
 
-### 2.5. Staging test
+### 2.5. Staging Tests
 
-Chỉ thực hiện các thao tác có side effect trên môi trường thử nghiệm với credential và dữ liệu được giới hạn. Đây không phải test mặc định của mỗi lần chạy unit test.
+Only execute side-effecting operations in a test environment with scoped credentials and test data. These are not part of default unit test runs.
 
-## 3. Cấu trúc ví dụ
+## 3. Example Structure
 
-Giả sử module custom action của DEVOPS_BACKSTAGE có cấu trúc:
+Suppose the DEVOPS_BACKSTAGE custom action module has this layout:
 
 ~~~text
 plugins/
@@ -106,28 +106,28 @@ plugins/
       index.ts
 ~~~
 
-Các phần có trách nhiệm riêng:
+Each file has a focused responsibility:
 
-- servicePolicy.ts định nghĩa action, validate input, gọi client và ghi file.
-- policyClient.ts đóng gói HTTP request tới Policy API.
-- servicePolicy.test.ts kiểm thử handler với workspace và API client giả.
-- policyClient.test.ts kiểm thử HTTP adapter bằng fetch mock.
-- module.ts đăng ký action vào Scaffolder backend.
-- index.ts export backend module.
+- `servicePolicy.ts` defines the action, validates input, calls the client, and writes files.
+- `policyClient.ts` encapsulates HTTP requests to the Policy API.
+- `servicePolicy.test.ts` tests the handler with a mock workspace and mock API client.
+- `policyClient.test.ts` tests the HTTP adapter with a `fetch` mock.
+- `module.ts` registers the action with the Scaffolder backend.
+- `index.ts` exports the backend module.
 
-Có thể scaffold package bằng Backstage CLI:
+You can scaffold the package using the Backstage CLI:
 
 ~~~bash
 yarn backstage-cli new
 ~~~
 
-Chọn scaffolder-backend-module rồi đặt tên module. CLI tạo boilerplate để đăng ký custom action. Hãy giữ các file scaffold cần thiết và thêm action/client theo cấu trúc của workspace.
+Select `scaffolder-backend-module` and name the module. The CLI generates boilerplate to register a custom action. Keep the necessary scaffolded files and add the action/client following workspace conventions.
 
-## 4. Thiết kế custom action có thể kiểm thử
+## 4. Designing Testable Custom Actions
 
-Một action dễ kiểm thử thường nhận dependency qua constructor/factory thay vì tự tạo client bên trong handler.
+A testable action receives dependencies via a constructor/factory instead of instantiating clients inside the handler.
 
-Ví dụ:
+Example:
 
 ~~~ts
 export interface PolicyClient {
@@ -147,49 +147,49 @@ export type PolicyDecision = {
 export const createServicePolicyAction = (options: {
   policyClient: PolicyClient;
 }) => {
-  // Trả về createTemplateAction(...)
+  // Return createTemplateAction(...)
 };
 ~~~
 
-Điểm quan trọng là action phụ thuộc vào interface PolicyClient. Khi chạy production, module inject HTTP client thật. Khi chạy test, test inject object có method Jest mock.
+The key point is that the action depends on the `PolicyClient` interface. In production, the module injects the real HTTP client. In tests, the test injects an object with Jest mock methods.
 
-Không tạo HTTP client hoặc gọi fetch trực tiếp từ bên trong handler nếu điều đó khiến test không thể thay thế dependency.
+Never instantiate HTTP clients or call `fetch` directly inside a handler if doing so prevents tests from swapping the dependency.
 
-### 4.1. Action ID và schema
+### 4.1. Action ID and Schema
 
-Backstage khuyến nghị action ID có namespace và tên theo dạng provider:entity:verb. Ưu tiên camelCase trong tên action để tránh lỗi khi template expression tham chiếu step output.
+Backstage recommends namespaced action IDs formatted as `provider:entity:verb`. Prefer camelCase in action names to avoid issues when template expressions reference step outputs.
 
-Ví dụ action ID:
+Example action ID:
 
 ~~~text
 acme:service:checkPolicy
 ~~~
 
-Input của action:
+Action inputs:
 
-| Field | Kiểu | Quy tắc |
+| Field | Type | Rule |
 | --- | --- | --- |
-| serviceName | string | Chỉ chữ thường, số và dấu gạch nối; không rỗng |
-| environment | enum | development, staging hoặc production |
+| `serviceName` | `string` | Lowercase letters, digits, and hyphens only; non-empty |
+| `environment` | `enum` | `development`, `staging`, or `production` |
 
-Output:
+Outputs:
 
-| Field | Kiểu | Ý nghĩa |
+| Field | Type | Meaning |
 | --- | --- | --- |
-| reportPath | string | Đường dẫn tương đối tới báo cáo trong workspace |
-| policyId | string | Mã kết quả kiểm tra từ Policy API |
+| `reportPath` | `string` | Relative path to the report in the workspace |
+| `policyId` | `string` | Check result ID from the Policy API |
 
-### 4.2. Giữ endpoint và token ngoài template input
+### 4.2. Keep Endpoints and Tokens Out of Template Inputs
 
-Template chỉ nên gửi serviceName và environment. Không cho người dùng truyền tùy ý API base URL hoặc bearer token.
+Templates should supply only `serviceName` and `environment`. Never let users supply arbitrary API base URLs or bearer tokens.
 
-Nếu template được phép nhập endpoint tùy ý, action có thể trở thành SSRF proxy, khiến backend truy cập localhost, metadata service hoặc host nội bộ. Endpoint phải đến từ backend configuration được operator kiểm soát.
+If templates accept arbitrary endpoints, the action can become an SSRF proxy allowing the backend to reach localhost, metadata services, or internal hosts. Endpoints must come from operator-controlled backend configuration.
 
-Token cũng phải được đọc từ secret/environment config phía backend. Không đưa token vào template parameters, output, log hoặc file workspace.
+Tokens must likewise be read from backend secrets/environment config. Never place tokens into template parameters, outputs, logs, or workspace files.
 
-## 5. Policy API client có thể inject
+## 5. Injectable Policy API Client
 
-Tách HTTP adapter khỏi action. Ví dụ file policyClient.ts:
+Separate the HTTP adapter from the action. Example `policyClient.ts`:
 
 ~~~ts
 import { z } from 'zod/v3';
@@ -241,29 +241,29 @@ export function createPolicyClient(options: {
 }
 ~~~
 
-Client nhận fetchApi như dependency tùy chọn. Production dùng fetch mặc định; test truyền mock fetch để kiểm soát response.
+The client accepts `fetchApi` as an optional dependency. Production uses the default `fetch`; tests pass a mock `fetch` to control responses.
 
-### 5.1. Tại sao validate response?
+### 5.1. Why Validate Responses?
 
-Không nên tin rằng API luôn trả đúng cấu trúc. Có thể endpoint thay đổi, proxy trả HTML error page hoặc service trả JSON không hợp lệ.
+Never assume an API always returns the expected shape. Endpoints may change, proxies may return HTML error pages, or services may emit invalid JSON.
 
-Zod schema kiểm tra:
+The Zod schema verifies:
 
-- approved là boolean.
-- policyId là chuỗi không rỗng.
-- reason là chuỗi tùy chọn.
+- `approved` is a boolean.
+- `policyId` is a non-empty string.
+- `reason` is an optional string.
 
-Nếu response không đúng hợp đồng, client ném lỗi và action không ghi báo cáo thành công.
+If the response violates the contract, the client throws an error and the action does not write a success report.
 
-### 5.2. Truyền AbortSignal
+### 5.2. Forwarding `AbortSignal`
 
-Action context có signal. Client chuyển signal đó cho fetch để request có thể được hủy khi Scaffolder task bị cancel hoặc cần dừng.
+The action context provides `signal`. The client forwards that signal to `fetch` so requests can be cancelled if a Scaffolder task is cancelled or needs to stop.
 
-Đặt timeout cho HTTP request theo client/policy của tổ chức. AbortSignal giúp truyền cancellation; nó không thay thế timeout và giới hạn tài nguyên ở mọi dependency khác.
+Configure HTTP request timeouts according to client/organization policy. `AbortSignal` propagates cancellation; it does not replace timeouts and resource limits across other dependencies.
 
-## 6. Viết custom action
+## 6. Writing the Custom Action
 
-Ví dụ file servicePolicy.ts:
+Example `servicePolicy.ts`:
 
 ~~~ts
 import { resolveSafeChildPath } from '@backstage/backend-plugin-api';
@@ -345,23 +345,23 @@ export const createServicePolicyAction = (options: {
   });
 ~~~
 
-### 6.1. Vì sao dùng resolveSafeChildPath?
+### 6.1. Why Use `resolveSafeChildPath`?
 
-Workspace là thư mục làm việc của một lần chạy template. Khi action tạo file, đường dẫn đích phải nằm bên trong workspace đó.
+The workspace is the working directory for a single template execution. When an action creates files, target paths must remain inside that workspace.
 
-resolveSafeChildPath ngăn path traversal khi đường dẫn có thể chứa thành phần như ../. Trong ví dụ này reportPath là hằng số do action kiểm soát. Nếu sau này cho phép template truyền filename, luôn resolve đường dẫn từ workspace bằng helper an toàn và thêm test cho path traversal.
+`resolveSafeChildPath` prevents path traversal when paths might contain segments like `../`. In this example, `reportPath` is an action-controlled constant. If the action is later extended to accept a template-supplied filename, always resolve from the workspace using this safe helper and add path-traversal tests.
 
-Không dùng path.join(workspacePath, input.filename) rồi giả định kết quả luôn nằm trong workspace.
+Never use `path.join(workspacePath, input.filename)` and assume the output stays inside the workspace.
 
-### 6.2. Vì sao dry-run không gọi API?
+### 6.2. Why Does Dry-Run Skip the API Call?
 
-Ví dụ này dùng Policy API read-only, nhưng dry-run được thiết kế hoàn toàn deterministic: không gọi mạng và không ghi file. Điều đó giúp người dùng xem trước luồng mà không phụ thuộc trạng thái của hệ thống ngoài.
+Although this example uses a read-only Policy API, dry-run is designed to be fully deterministic: no network calls and no file writes. This lets users preview workflows independently of external system state.
 
-Nếu một action cần đọc dữ liệu ngoài để tạo preview, hãy xác định rõ API đó thực sự read-only, có giới hạn và không làm phát sinh side effect. Với action tạo resource, dry-run tuyệt đối không được tạo resource thật.
+If an action needs to fetch external data to build a preview, ensure the API is genuinely read-only, bounded, and produces no side effects. For resource-creating actions, dry-run must never create real resources.
 
-## 7. Tạo mock workspace bằng createMockDirectory
+## 7. Creating a Mock Workspace with `createMockDirectory`
 
-Backstage cung cấp createMockDirectory từ package @backstage/backend-test-utils. Thư mục mock được tự động dọn sau test suite.
+Backstage provides `createMockDirectory` from `@backstage/backend-test-utils`. Mock directories are automatically cleaned up after the test suite.
 
 ~~~ts
 import { createMockDirectory } from '@backstage/backend-test-utils';
@@ -378,27 +378,27 @@ describe('custom action', () => {
 });
 ~~~
 
-Một số API hữu ích:
+Useful APIs:
 
-| API | Mục đích |
+| API | Purpose |
 | --- | --- |
-| createMockDirectory() | Tạo thư mục tạm tự dọn sau test suite |
-| resolve(...paths) | Tạo path bên trong thư mục mock |
-| setContent(content) | Đặt lại toàn bộ nội dung |
-| addContent(content) | Thêm hoặc ghi đè một phần nội dung |
-| content({ path }) | Đọc nội dung của toàn bộ mock directory hoặc một thư mục con |
-| clear() | Xóa nội dung và giữ thư mục gốc |
-| remove() | Xóa mock directory |
+| `createMockDirectory()` | Create a temporary directory auto-cleaned after the test suite |
+| `resolve(...paths)` | Resolve a path inside the mock directory |
+| `setContent(content)` | Reset the entire directory contents |
+| `addContent(content)` | Add or overwrite a subset of contents |
+| `content({ path })` | Read contents of the whole mock directory or a subdirectory |
+| `clear()` | Delete contents while keeping the root directory |
+| `remove()` | Delete the mock directory |
 
-### 7.1. Không chia sẻ workspace giữa test
+### 7.1. Never Share Workspaces Across Tests
 
-Mỗi test cần bắt đầu từ trạng thái sạch. Nếu test A tạo reports/service-policy.json và test B không xóa file đó, test B có thể pass do dữ liệu cũ.
+Each test must start from a clean slate. If test A creates `reports/service-policy.json` and test B does not clear it, test B could falsely pass using leftover data.
 
-Dùng setContent trong beforeEach hoặc clear rồi tạo lại workspace. Không dùng thư mục repository hiện tại làm workspace test.
+Use `setContent` in `beforeEach`, or `clear` and re-initialize the workspace. Never use the live repository directory as a test workspace.
 
-### 7.2. Đọc file sau khi action chạy
+### 7.2. Reading Files After Running the Action
 
-MockDirectory.content có thể trả nội dung file theo cấu trúc thư mục:
+`MockDirectory.content` returns file contents mapped by directory structure:
 
 ~~~ts
 const files = mockDir.content({ path: workspacePath });
@@ -410,7 +410,7 @@ expect(files).toMatchObject({
 });
 ~~~
 
-Sau đó parse JSON để kiểm tra dữ liệu:
+Then parse the JSON to assert its contents:
 
 ~~~ts
 const workspace = mockDir.content({
@@ -431,11 +431,11 @@ expect(report).toMatchObject({
 });
 ~~~
 
-## 8. Tạo mock action context
+## 8. Creating a Mock Action Context
 
-Action handler nhận context do Scaffolder cung cấp. Không nên tự dựng toàn bộ object bằng tay vì context có nhiều field và có thể thay đổi theo phiên bản.
+Action handlers receive a context provided by Scaffolder. Do not manually construct the entire object by hand because it contains many fields that can change across versions.
 
-Dùng createMockActionContext từ package @backstage/plugin-scaffolder-node-test-utils:
+Use `createMockActionContext` from `@backstage/plugin-scaffolder-node-test-utils`:
 
 ~~~ts
 import { createMockActionContext } from '@backstage/plugin-scaffolder-node-test-utils';
@@ -449,17 +449,17 @@ const context = createMockActionContext({
 });
 ~~~
 
-Mock context cung cấp những thành phần cần thiết như:
+The mock context provides essential fields including:
 
-- input.
-- workspacePath.
-- logger.
-- output mock.
-- signal và các context field hỗ trợ test.
+- `input`.
+- `workspacePath`.
+- `logger`.
+- Mock `output`.
+- `signal` and supporting test context fields.
 
-Khi tạo context bên trong từng test, truyền workspacePath rõ ràng nếu muốn dùng thư mục riêng của test.
+When constructing a context inside each test, pass `workspacePath` explicitly if using a test-specific directory.
 
-### 8.1. Gọi handler trực tiếp
+### 8.1. Calling the Handler Directly
 
 ~~~ts
 const action = createServicePolicyAction({ policyClient });
@@ -467,11 +467,11 @@ const action = createServicePolicyAction({ policyClient });
 await action.handler(context);
 ~~~
 
-Cách này kiểm tra logic handler trực tiếp. Nó không chạy toàn bộ Scaffolder task engine, không kiểm tra permission policy và không xác minh module registration. Các phần đó cần test riêng.
+This tests handler logic directly. It does not run the full Scaffolder task engine, verify permission policies, or confirm module registration. Those aspects require separate tests.
 
-## 9. Unit test cho action handler
+## 9. Unit Testing the Action Handler
 
-Ví dụ file servicePolicy.test.ts:
+Example `servicePolicy.test.ts`:
 
 ~~~ts
 import { createMockDirectory } from '@backstage/backend-test-utils';
@@ -548,14 +548,14 @@ describe('acme:service:checkPolicy', () => {
 });
 ~~~
 
-Test này xác minh cả hai biên:
+This test verifies both boundaries:
 
-- PolicyClient nhận đúng serviceName, environment và signal.
-- Action tạo file trong workspace được test kiểm soát.
-- Nội dung báo cáo khớp kết quả API.
-- Output được trả về cho step tiếp theo.
+- `PolicyClient` receives the exact `serviceName`, `environment`, and `signal`.
+- The action creates the file inside the test-controlled workspace.
+- Report contents match the API result.
+- Outputs are emitted for subsequent steps.
 
-### 9.1. Kiểm tra API từ chối policy
+### 9.1. Testing Policy Rejection by the API
 
 ~~~ts
 it('fails when the policy API rejects the service', async () => {
@@ -583,9 +583,9 @@ it('fails when the policy API rejects the service', async () => {
 });
 ~~~
 
-Khi policy từ chối, action không được tạo báo cáo approved và không được trả output thành công.
+When the policy rejects, the action must neither generate an approved report nor emit success outputs.
 
-### 9.2. Kiểm tra API bị lỗi
+### 9.2. Testing API Failures
 
 ~~~ts
 it('does not write a report when the API fails', async () => {
@@ -610,9 +610,9 @@ it('does not write a report when the API fails', async () => {
 });
 ~~~
 
-Không biến lỗi API thành kết quả approved mặc định. Nếu dependency ngoài không phản hồi, action phải thất bại rõ ràng để task được đánh dấu failed và operator có thể điều tra.
+Never default an API error into an approved outcome. If the external dependency fails to respond, the action must fail cleanly so the task is marked failed and operators can investigate.
 
-### 9.3. Kiểm tra dry-run
+### 9.3. Testing Dry-Run
 
 ~~~ts
 it('does not call the API or write files during dry run', async () => {
@@ -636,18 +636,18 @@ it('does not call the API or write files during dry run', async () => {
 });
 ~~~
 
-Action khai báo supportsDryRun: true và kiểm tra ctx.isDryRun trước khi gọi API. Test cần xác nhận cả network dependency lẫn workspace đều không bị tác động.
+The action sets `supportsDryRun: true` and checks `ctx.isDryRun` before calling the API. Tests must confirm neither network dependencies nor the workspace are mutated.
 
-### 9.4. Kiểm tra input sai
+### 9.4. Testing Invalid Input
 
-Action schema được Scaffolder task engine dùng để validate input khi chạy template. Khi gọi handler trực tiếp trong unit test, không nên giả định toàn bộ schema validation đã được thực thi.
+The action schema is used by the Scaffolder task engine to validate inputs when executing a template. Calling the handler directly in unit tests bypasses full task-engine schema validation.
 
-Vì vậy có hai cách kiểm tra:
+Therefore, verify validation in two ways:
 
-1. Test rule thuần như serviceNamePattern bằng unit test riêng.
-2. Chạy template/action qua Scaffolder integration hoặc dry-run để xác minh input schema thực sự được áp dụng.
+1. Test pure validation rules such as `serviceNamePattern` in dedicated unit tests.
+2. Run the template/action through Scaffolder integration or dry-run to confirm the input schema is enforced.
 
-Ví dụ test rule:
+Example rule test:
 
 ~~~ts
 import { isValidServiceName } from './servicePolicy';
@@ -669,13 +669,13 @@ describe('service name validation', () => {
 });
 ~~~
 
-Nếu pattern là private constant trong module, export một validator thuần hoặc đặt validation trong file riêng để test. Không export implementation detail chỉ để test nếu có thể kiểm tra hành vi qua public API.
+If a pattern is a private constant inside a module, export a pure validator or place validation in a separate file for testing. Avoid exporting internal implementation details solely for testing if behavior can be verified through public APIs.
 
-## 10. Test HTTP adapter bằng fetch mock
+## 10. Testing the HTTP Adapter with a `fetch` Mock
 
-Unit test handler chỉ xác minh action gọi PolicyClient. Nó chưa xác minh PolicyClient tạo request đúng URL, method, headers và body.
+Handler unit tests only prove the action invokes `PolicyClient`. They do not verify `PolicyClient` constructs the right URL, method, headers, and body.
 
-Tách test cho createPolicyClient.
+Write dedicated tests for `createPolicyClient`.
 
 ~~~ts
 import { createPolicyClient } from './policyClient';
@@ -739,9 +739,9 @@ describe('createPolicyClient', () => {
 });
 ~~~
 
-Không có HTTP request thật nào được gửi. Mock fetch trả Response có cấu trúc xác định và cho phép kiểm tra request options.
+No real HTTP requests are sent. The mock `fetch` returns a deterministic `Response` and lets us inspect request options.
 
-### 10.1. Kiểm tra HTTP error
+### 10.1. Testing HTTP Errors
 
 ~~~ts
 it('throws when the policy API returns 503', async () => {
@@ -767,7 +767,7 @@ it('throws when the policy API returns 503', async () => {
 });
 ~~~
 
-### 10.2. Kiểm tra response không hợp lệ
+### 10.2. Testing Malformed Responses
 
 ~~~ts
 it('rejects a response that does not match the policy schema', async () => {
@@ -803,9 +803,9 @@ it('rejects a response that does not match the policy schema', async () => {
 });
 ~~~
 
-### 10.3. Kiểm tra cancellation
+### 10.3. Testing Cancellation
 
-Test API client cần xác minh AbortSignal được truyền tiếp tới fetch. Nếu request đã bị hủy, action không nên tiếp tục ghi báo cáo thành công.
+API client tests must verify `AbortSignal` is forwarded to `fetch`. If a request is aborted, the action must not proceed to write a success report.
 
 ~~~ts
 it('forwards an aborted signal to fetch', async () => {
@@ -844,46 +844,46 @@ it('forwards an aborted signal to fetch', async () => {
 });
 ~~~
 
-Trong một số runtime hoặc test environment, DOMException có thể được cung cấp bởi Node Web APIs. Nếu môi trường test không có sẵn, dùng error có name là AbortError để mô phỏng cancellation.
+In some runtimes or test environments, `DOMException` may be provided by Node Web APIs. If unavailable in your test environment, use an `Error` with `name = 'AbortError'` to simulate cancellation.
 
-## 11. Mock API bằng dependency injection hay HTTP interception?
+## 11. Mocking APIs via Dependency Injection vs. HTTP Interception
 
-Có hai mức test khác nhau:
+There are two distinct levels of testing:
 
-| Cách | Test điều gì? | Khi nên dùng |
+| Approach | What It Tests | When to Use |
 | --- | --- | --- |
-| Inject PolicyClient mock | Nghiệp vụ action, input và output | Unit test handler; chạy nhanh và ít phụ thuộc |
-| Inject fetch mock | URL, method, headers, body, response parser | Unit test HTTP adapter |
-| MSW hoặc HTTP interception | Request đi qua HTTP stack và được bắt tại boundary mạng | Integration test client với request thật trong process |
-| API staging thật | Contract và quyền tích hợp trên môi trường thực | Staging test có giới hạn, chạy có chủ đích |
+| Inject `PolicyClient` mock | Action business logic, inputs, and outputs | Handler unit tests; fast with minimal dependencies |
+| Inject `fetch` mock | URL, method, headers, body, response parser | HTTP adapter unit tests |
+| MSW or HTTP interception | Request passes through the HTTP stack and is caught at the network boundary | Client integration tests with real in-process requests |
+| Real staging API | Integration contracts and permissions on a live environment | Scoped staging tests, run intentionally |
 
-Không cần dùng MSW hoặc Nock cho mọi unit test. Nếu action đã nhận PolicyClient qua constructor, mock client là đủ để kiểm tra logic của action.
+You do not need MSW or Nock for every unit test. When an action already accepts `PolicyClient` via options, mocking the client suffices for action logic.
 
-Nếu muốn kiểm tra URL, headers và serialization, inject fetch mock vào HTTP adapter. Nếu cần xác minh hành vi qua HTTP layer, dùng MSW hoặc một test server cục bộ thay vì gọi endpoint production.
+To verify URLs, headers, and serialization, inject a `fetch` mock into the HTTP adapter. To test behavior across the HTTP layer, use MSW or a local test server rather than calling production endpoints.
 
-### 11.1. Quy tắc khi dùng MSW
+### 11.1. Rules When Using MSW
 
-- Khai báo handler cho đúng host/path và method.
-- Không dùng wildcard rộng có thể vô tình bắt nhầm request.
-- Đặt server ở chế độ fail khi request không được khai báo.
-- Reset handler giữa các test.
-- Không cho test fallback sang mạng thật.
-- Dùng fixture không chứa dữ liệu production hoặc secret.
+- Define handlers for exact hosts/paths and methods.
+- Do not use overly broad wildcards that accidentally intercept unrelated requests.
+- Configure the server to fail on unhandled requests.
+- Reset handlers between tests.
+- Never allow tests to fall back to the real network.
+- Use fixtures without production data or secrets.
 
-## 12. Kiểm tra workspace an toàn
+## 12. Verifying Workspace Safety
 
-Workspace có thể chứa source template và file do action tạo. Các test cần xác minh:
+Workspaces may contain template sources and action-generated files. Tests should verify:
 
-- File được ghi đúng relative path.
-- Nội dung đúng schema.
-- Không ghi file ra thư mục repository hoặc OS temp ngoài ý muốn.
-- Không ghi đè file không thuộc action.
-- Path traversal bị chặn nếu filename đến từ input.
-- File tạm được xóa hoặc không bị đưa vào output khi không cần.
+- Files are written to exact relative paths.
+- Contents match the expected schema.
+- No files are written into the repository or OS temp dirs unexpectedly.
+- Files not owned by the action are not overwritten.
+- Path traversal is blocked if filenames come from input.
+- Temporary files are cleaned up or excluded from outputs when unnecessary.
 
-### 12.1. Test file path traversal
+### 12.1. Testing Path Traversal
 
-Nếu action có input filename, cần test các giá trị:
+If an action accepts an input filename, test values such as:
 
 ~~~text
 ../../outside.txt
@@ -892,32 +892,32 @@ Nếu action có input filename, cần test các giá trị:
 nested/../../outside.txt
 ~~~
 
-Kỳ vọng action từ chối đường dẫn nằm ngoài workspace. Dùng resolveSafeChildPath từ @backstage/backend-plugin-api để resolve đường dẫn an toàn.
+Expect the action to reject paths resolving outside the workspace. Use `resolveSafeChildPath` from `@backstage/backend-plugin-api` to resolve paths safely.
 
-Trong ví dụ Policy action, reportPath là hằng số nội bộ nên người dùng template không điều khiển được path. Nếu mở rộng action để nhận filename, thêm validation và test traversal riêng trước khi cho phép.
+In the Policy action example, `reportPath` is an internal constant so template users cannot control the path. If extending the action to accept filenames, add validation and dedicated traversal tests before permitting it.
 
-### 12.2. Không dùng shared temp directory
+### 12.2. Never Use a Shared Temp Directory
 
-Không dùng một thư mục cố định bên ngoài test suite cho tất cả test. Hai test chạy song song có thể ghi đè dữ liệu của nhau.
+Do not use a single fixed directory outside the test suite across all tests. Parallel tests can overwrite each other's files.
 
-createMockDirectory tạo thư mục cô lập và tự dọn sau test suite. Nếu test cần temporary directory qua API của action context, sử dụng createTemporaryDirectory do context cung cấp.
+`createMockDirectory` creates an isolated directory and cleans it up after the suite. If tests need a temporary directory via the action context API, use `createTemporaryDirectory` supplied by the context.
 
-## 13. Kiểm thử action có side effect và task recovery
+## 13. Testing Actions with Side Effects and Task Recovery
 
-Ví dụ Policy API chỉ đọc trạng thái nên không tạo resource bên ngoài. Nhưng nhiều custom action có thể tạo:
+The Policy API example is read-only and creates no external resources. However, many custom actions create:
 
-- Cloud project.
-- Repository.
-- Webhook.
-- Database.
-- Deployment.
-- Service account.
+- Cloud projects.
+- Repositories.
+- Webhooks.
+- Databases.
+- Deployments.
+- Service accounts.
 
-Khi Scaffolder task được khôi phục hoặc chạy lại, side effect có thể bị lặp. Action cần idempotency.
+When a Scaffolder task recovers or retries, side effects can repeat. Actions require idempotency.
 
-### 13.1. Dùng checkpoint
+### 13.1. Using Checkpoints
 
-Scaffolder action context hỗ trợ checkpoint để bỏ qua callback đã hoàn thành thành công trong lần chạy trước:
+The Scaffolder action context supports checkpoints to skip callbacks that already succeeded in an earlier run:
 
 ~~~ts
 const result = await ctx.checkpoint?.({
@@ -930,39 +930,39 @@ const result = await ctx.checkpoint?.({
 });
 ~~~
 
-Checkpoint key phải duy nhất trong phạm vi task. Khi thay đổi cấu trúc hoặc kiểu dữ liệu trả về, hãy đổi version của key.
+Checkpoint keys must be unique within the scope of a task. When changing the return structure or types, bump the key version.
 
-Checkpoint giúp task recovery tránh gọi lại callback đã thành công. Nó không thay thế idempotency ở API ngoài trong mọi trường hợp, đặc biệt khi request đã được remote service xử lý nhưng backend mất kết nối trước khi lưu checkpoint.
+Checkpoints help task recovery avoid re-invoking already-completed callbacks. They do not replace external API idempotency in every case—especially if a remote service processed the request yet the backend lost connectivity before persisting the checkpoint.
 
-### 13.2. Dùng idempotency key
+### 13.2. Using Idempotency Keys
 
-Nếu external API hỗ trợ, gửi idempotency key gắn với task/step. Ví dụ:
+If the external API supports it, send an idempotency key tied to the task/step. For example:
 
 ~~~ts
 const idempotencyKey = ctx.task.id + ':' + ctx.step?.id;
 ~~~
 
-API nguồn có thể dùng key đó để nhận diện request lặp và trả lại kết quả cũ thay vì tạo resource mới.
+The upstream API can use that key to recognize duplicate requests and return the original result rather than creating a second resource.
 
-### 13.3. Test retry và recovery
+### 13.3. Testing Retries and Recovery
 
-- Callback thành công lần đầu thì lần phục hồi không tạo resource lần hai.
-- API trả lỗi trước khi tạo resource thì lần retry có thể chạy lại.
-- API tạo resource nhưng response bị mất thì idempotency key giúp tránh trùng.
-- Checkpoint key được giữ ổn định giữa các phiên bản tương thích.
-- Khi đổi kiểu dữ liệu checkpoint, version key được thay đổi.
+- If a callback succeeds on the first try, recovery does not create the resource a second time.
+- If the API errors before creating the resource, retries can run again.
+- If the API creates the resource yet the response is lost, the idempotency key prevents duplicates.
+- Checkpoint keys remain stable across compatible versions.
+- When changing checkpoint return shapes, version keys are updated.
 
-Không viết test chỉ xác minh callback được gọi một lần trong một process. Cần kiểm tra hành vi khi task được chạy lại hoặc recovery.
+Do not write tests that only check a callback was called once in a single process. Test behavior across task re-runs and recovery scenarios.
 
-## 14. Kiểm tra action hỗ trợ dry run
+## 14. Testing Actions That Support Dry-Run
 
-Dry run cho phép template editor mô phỏng kết quả mà không thực hiện side effect. Custom action cần khai báo:
+Dry-run lets the template editor simulate results without performing side effects. Custom actions must declare:
 
 ~~~ts
 supportsDryRun: true,
 ~~~
 
-Trong handler:
+Inside the handler:
 
 ~~~ts
 if (ctx.isDryRun) {
@@ -972,22 +972,22 @@ if (ctx.isDryRun) {
 }
 ~~~
 
-### 14.1. Test dry run cần xác minh gì?
+### 14.1. What Must Dry-Run Tests Verify?
 
-- Không gọi API có side effect.
-- Không tạo repository/project/webhook.
-- Không ghi file ngoài phạm vi dry-run được cho phép.
-- Không xuất secret hoặc credential.
-- Output mô phỏng đủ để step tiếp theo có thể được kiểm tra.
-- Log ghi rõ đây là dry run.
+- No side-effecting APIs are called.
+- No repositories/projects/webhooks are created.
+- No files are written outside permitted dry-run bounds.
+- No secrets or credentials are emitted.
+- Simulated outputs are sufficient for downstream steps to be validated.
+- Logs clearly indicate a dry-run execution.
 
-### 14.2. Dry run không thay thế unit test
+### 14.2. Dry-Run Does Not Replace Unit Tests
 
-Dry run chạy template qua một phần Scaffolder task pipeline và hữu ích để xác minh wiring/expressions. Nó không thay thế các test riêng cho API client, lỗi HTTP, workspace path và business logic.
+Dry-run executes a template through part of the Scaffolder task pipeline and is useful for checking wiring/expressions. It does not replace dedicated tests for API clients, HTTP errors, workspace paths, and business logic.
 
-## 15. Kiểm thử Template sử dụng custom action
+## 15. Testing Templates Using Custom Actions
 
-Sau khi handler đã có unit test, kiểm tra một template sử dụng action:
+Once the handler has unit tests, test a template invoking the action:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -1029,30 +1029,30 @@ spec:
         content: Report written to ${{ steps.policyCheck.output.reportPath }}
 ~~~
 
-Template có hai lớp kiểm tra:
+Templates have two validation layers:
 
-- Form schema giúp frontend hướng dẫn người dùng nhập đúng dữ liệu.
-- Action schema xác thực input ở backend khi task thực thi.
+- Form schemas guide frontend users to enter valid inputs.
+- Action schemas validate inputs on the backend when tasks execute.
 
-Không chỉ dựa vào form validation vì request có thể được gửi trực tiếp tới backend API. Backend action phải tự có schema và kiểm tra các điều kiện quan trọng.
+Do not rely solely on form validation because requests can be sent directly to backend APIs. Backend actions must define their own schemas and enforce critical constraints.
 
-### 15.1. Test expression và output
+### 15.1. Testing Expressions and Outputs
 
-Xác minh:
+Verify:
 
-- Action ID khớp chính xác với ID đã đăng ký.
-- Step ID duy nhất.
-- Template expressions đọc đúng parameter.
-- Output field có tên đúng schema.
-- Step tiếp theo đọc được output của action.
-- Tên action dùng camelCase ở phần verb, tránh dấu gạch nối gây lỗi expression.
-- Template có owner và metadata hợp lệ.
+- Action ID matches the registered ID exactly.
+- Step IDs are unique.
+- Template expressions read the right parameters.
+- Output field names match the schema.
+- Downstream steps can read the action's outputs.
+- Action names use camelCase in the verb segment, avoiding hyphens that break expressions.
+- Template has a valid owner and metadata.
 
-## 16. Đăng ký custom action trong backend module
+## 16. Registering Custom Actions in a Backend Module
 
-Action unit test có thể pass dù module chưa được cài vào backend. Cần kiểm tra extension point registration.
+Action unit tests can pass even when the module has never been installed in the backend. You must test extension point registration.
 
-Ví dụ module.ts:
+Example `module.ts`:
 
 ~~~ts
 import {
@@ -1087,7 +1087,7 @@ export const scaffolderModuleAcmePolicy = createBackendModule({
 });
 ~~~
 
-Backend config ví dụ:
+Example backend config:
 
 ~~~yaml
 acme:
@@ -1096,11 +1096,11 @@ acme:
     token: ${ACME_POLICY_TOKEN}
 ~~~
 
-Trong production, token phải được cấp qua secret manager hoặc environment injection. Không commit giá trị secret vào repository.
+In production, tokens must be injected via a secret manager or environment variables. Never commit secret values into repositories.
 
-### 16.1. Cài module cùng Scaffolder backend
+### 16.1. Installing the Module with the Scaffolder Backend
 
-Trong packages/backend/src/index.ts:
+In `packages/backend/src/index.ts`:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -1115,267 +1115,266 @@ backend.add(
 backend.start();
 ~~~
 
-Module mở rộng plugin scaffolder và phải được cài trong cùng backend instance với plugin đó. Nếu chỉ cài package mà không thêm module vào backend, action sẽ không được đăng ký.
+The module extends the `scaffolder` plugin and must be installed in the same backend instance as that plugin. Installing the package without adding the module to the backend will leave the action unregistered.
 
-### 16.2. Kiểm tra action đã đăng ký
+### 16.2. Verifying Registered Actions
 
-Sau khi backend khởi động:
+After the backend starts:
 
-1. Mở trang /create/actions.
-2. Tìm action acme:service:checkPolicy.
-3. Xác minh description và input/output schema hiển thị đúng.
-4. Chạy template thử nghiệm ở staging hoặc dry-run.
-5. Kiểm tra log startup nếu action không xuất hiện.
+1. Open `/create/actions`.
+2. Locate the `acme:service:checkPolicy` action.
+3. Verify the description and input/output schemas render accurately.
+4. Run a test template in staging or dry-run.
+5. Inspect startup logs if the action does not appear.
 
-Không đưa token hoặc endpoint nội bộ nhạy cảm vào description hay TemplateExample.
+Never expose tokens or sensitive internal endpoints in action descriptions or `TemplateExample`.
 
-## 17. Integration test cho backend module
+## 17. Backend Module Integration Tests
 
-Unit test handler không kiểm tra extension point. Integration test nên xác minh:
+Handler unit tests do not verify extension points. Integration tests should verify:
 
-- Scaffolder backend khởi động cùng module custom.
-- Module đăng ký action qua scaffolderActionsExtensionPoint.
-- Action ID không bị trùng.
-- Cấu hình được đọc từ root config.
-- PolicyClient được tạo với base URL/token test.
-- Backend không cần gọi Policy API thật khi chỉ kiểm tra registration.
+- The Scaffolder backend starts alongside the custom module.
+- The module registers the action via `scaffolderActionsExtensionPoint`.
+- Action IDs do not collide.
+- Configuration is read from root config.
+- `PolicyClient` is constructed with test base URL/token.
+- The backend does not call the live Policy API when simply verifying registration.
 
-Có thể dùng startTestBackend từ @backstage/backend-test-utils để dựng backend test với plugin và module cần thiết. Dùng cấu hình test và mock dependency phù hợp.
+Use `startTestBackend` from `@backstage/backend-test-utils` to spin up a test backend with the required plugin and module. Supply test configs and appropriate mock dependencies.
 
-Nếu muốn xác minh endpoint action list hoặc chạy một template end-to-end, sử dụng test backend đã đăng ký plugin/module và gọi API tương ứng của phiên bản Scaffolder đang cài. Đừng hardcode route từ một phiên bản cũ nếu backend đang dùng API khác.
+To verify the action list endpoint or execute an end-to-end template, use a test backend with the plugin/module registered and call the endpoints matching your installed Scaffolder version. Do not hardcode legacy routes if the backend exposes a newer API.
 
-### 17.1. Integration test không nên làm gì?
+### 17.1. What Should Integration Tests Avoid?
 
-- Không kết nối production SCM.
-- Không tạo repository hoặc cloud resource thật.
-- Không dùng service token production.
-- Không dùng Catalog production.
-- Không gọi endpoint nội bộ ngoài allowlist.
-- Không dùng database dùng chung của developer.
+- Do not connect to production SCMs.
+- Do not create real repositories or cloud resources.
+- Do not use production service tokens.
+- Do not point at the production Catalog.
+- Do not call internal endpoints outside allowlists.
+- Do not use a developer's shared database.
 
-Dùng mock server hoặc test container riêng nếu integration test cần database hoặc HTTP server thật.
+Use a mock server or isolated test containers when integration tests require a real database or HTTP server.
 
-## 18. Kiểm thử lỗi và tình huống biên
+## 18. Testing Errors and Edge Cases
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Input hợp lệ | Action gọi client và tạo report |
-| Service name rỗng | Schema/validator từ chối |
-| Service name chứa path hoặc ký tự không cho phép | Bị từ chối |
-| Environment không nằm trong enum | Bị từ chối |
-| API trả approved=false | Action thất bại, không tạo report |
-| API trả 401/403 | Action thất bại, không lộ token |
-| API trả 404 | Action xử lý theo contract, không coi là approved |
-| API trả 429 | Lỗi được nhận diện; retry có giới hạn nếu được thiết kế |
-| API trả 5xx | Action thất bại và không tạo report |
-| API trả JSON sai schema | Client từ chối response |
-| API timeout | Task thất bại theo timeout policy |
-| Task bị cancel | Signal được truyền và request dừng |
-| Workspace không ghi được | Action thất bại rõ ràng |
-| Workspace path không hợp lệ | Không ghi ra ngoài workspace |
-| Dry run | Không có API side effect và không ghi file |
-| API từ chối policy | Không có output thành công |
-| Action được gọi hai lần | Không tạo side effect trùng nếu action có side effect |
-| Backend module chưa đăng ký | Integration test phát hiện action không có trong registry |
+| Valid input | Action calls client and generates report |
+| Empty service name | Schema/validator rejects |
+| Service name contains path or disallowed characters | Rejected |
+| Environment outside enum | Rejected |
+| API returns `approved=false` | Action fails, no report generated |
+| API returns 401/403 | Action fails, token not leaked |
+| API returns 404 | Action handles per contract, never treats as approved |
+| API returns 429 | Error recognized; bounded retry if designed |
+| API returns 5xx | Action fails and writes no report |
+| API returns invalid JSON schema | Client rejects response |
+| API timeout | Task fails per timeout policy |
+| Task cancelled | Signal forwarded and request aborted |
+| Unwritable workspace | Action fails clearly |
+| Invalid workspace path | Nothing written outside workspace |
+| Dry run | No API side effects and no files written |
+| API rejects policy | No success outputs emitted |
+| Action invoked twice | No duplicate side effects for side-effecting actions |
+| Backend module unregistered | Integration test detects missing action in registry |
 
-## 19. Bảo mật khi kiểm thử custom action
+## 19. Security When Testing Custom Actions
 
-Custom action chạy trong backend Scaffolder và có thể sử dụng credential được cấu hình ở backend. Test cần bảo đảm ranh giới tin cậy không bị phá vỡ.
+Custom actions run inside the Scaffolder backend and may use backend-configured credentials. Tests must ensure trust boundaries stay intact.
 
-### 19.1. Không dùng secret production
+### 19.1. Never Use Production Secrets
 
-- Dùng token giả như test-token.
-- Không lấy secret production từ shell environment để chạy unit test.
-- Không snapshot log chứa header Authorization.
-- Không ghi token vào fixture, workspace hoặc output.
-- Xóa/rotate credential test nếu đã bị commit nhầm.
+- Use dummy tokens like `test-token`.
+- Do not pull production secrets from shell environments to run unit tests.
+- Do not snapshot logs containing `Authorization` headers.
+- Do not write tokens into fixtures, workspaces, or outputs.
+- Delete/rotate test credentials if accidentally committed.
 
-### 19.2. Giới hạn external endpoint
+### 19.2. Restrict External Endpoints
 
-- Base URL lấy từ backend config.
-- Không nhận URL tùy ý từ template input.
-- Chỉ cho phép host được operator cấu hình.
-- Dùng HTTPS trong production.
-- Đặt request timeout và giới hạn response.
-- Validate JSON response.
-- Không follow redirect sang host ngoài allowlist nếu policy không cho phép.
-- Không log toàn bộ response nếu có dữ liệu nhạy cảm.
+- Load base URLs from backend config.
+- Never accept arbitrary URLs from template input.
+- Permit only operator-configured hosts.
+- Require HTTPS in production.
+- Configure request timeouts and response size limits.
+- Validate JSON responses.
+- Do not follow redirects to hosts outside the allowlist unless explicitly permitted by policy.
+- Do not log full responses if they may contain sensitive data.
 
-### 19.3. Workspace là dữ liệu đầu vào không đáng tin
+### 19.3. Workspaces Are Untrusted Input
 
-Workspace có thể chứa file do người dùng cung cấp thông qua template source. Không thực thi file trong workspace chỉ vì action đã đọc được nó.
+A workspace may contain user-supplied files from template sources. Never execute files inside a workspace merely because an action read them.
 
-- Dùng resolveSafeChildPath cho đường dẫn ghi.
-- Không thực thi shell command từ input chưa được validate.
-- Không đọc file bí mật ngoài workspace.
-- Không ghi credential vào report.
-- Giới hạn kích thước file và dữ liệu đầu vào.
-- Tránh path traversal và symlink escape.
+- Use `resolveSafeChildPath` for write paths.
+- Never run shell commands built from unvalidated input.
+- Never read secret files outside the workspace.
+- Never write credentials into reports.
+- Enforce file size and input size limits.
+- Prevent path traversal and symlink escapes.
 
-### 19.4. Quyền của người chạy template
+### 19.4. Permissions of Template Runners
 
-Action có thể thực hiện thao tác bằng service credential ở backend. Nếu action tạo resource hoặc thay đổi hệ thống ngoài, hãy xác định người dùng được phép chạy action đó.
+Actions may perform operations using backend service credentials. If an action creates resources or modifies external systems, control which users are authorized to invoke it.
 
-Dùng Scaffolder permission framework để kiểm soát task/action khi phù hợp. Không chỉ ẩn template khỏi frontend hoặc kiểm tra role trong form; backend phải thực thi authorization.
+Use the Scaffolder permission framework to govern tasks/actions where appropriate. Do not rely solely on hiding templates in the frontend or validating roles in forms; the backend must enforce authorization.
 
 ## 20. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không import được createMockActionContext | Thiếu test utility package trong workspace test | Thêm @backstage/plugin-scaffolder-node-test-utils vào đúng workspace |
-| createMockActionContext dùng sai thư mục | Không truyền workspacePath khi tạo context riêng | Truyền workspacePath từ createMockDirectory |
-| File không xuất hiện trong mockDir.content | Action chưa gọi outputFile hoặc path khác dự kiến | Kiểm tra resolveSafeChildPath và reportPath |
-| Test đọc file cũ | Workspace không được reset giữa test | Dùng setContent hoặc clear trong beforeEach |
-| Action handler không có input đúng | Test truyền input sai hoặc không theo schema | Kiểm tra context input và test schema riêng |
-| Test không bắt được schema error | Gọi handler trực tiếp bỏ qua task-engine validation | Dùng schema unit test hoặc Scaffolder integration/dry-run |
-| API mock không được gọi | Handler đi vào dry-run hoặc lỗi trước bước gọi client | Kiểm tra isDryRun và input validation |
-| Test vô tình gọi mạng thật | Action tự gọi global fetch thay vì inject client | Inject PolicyClient hoặc fetchApi và cấm network ngoài |
-| Mock response không được parse | Thiếu content-type hoặc JSON shape sai | Dùng Response fixture đúng schema |
-| Test 503 không fail | Client không kiểm tra response.ok | Kiểm tra HTTP status trước response.json |
-| Test cancellation treo | Fetch mock bỏ qua AbortSignal | Cho mock kiểm tra signal và reject AbortError |
-| File ghi ra ngoài workspace | Dùng path.join với input path không an toàn | Dùng resolveSafeChildPath và test traversal |
-| Output không xuất hiện trong template | Sai output schema hoặc tên field | So khớp schema.output và ctx.output |
-| Action không hiện ở /create/actions | Module chưa được đăng ký hoặc plugin chưa cài | Kiểm tra backend index và extension point |
-| Action ID trùng | Module khác đã đăng ký cùng ID | Dùng namespace riêng và ID duy nhất |
-| Token bị lộ trong log | Log request options hoặc config | Redact header và không log secret |
-| Dry-run vẫn tạo resource | Handler không kiểm tra ctx.isDryRun | Thêm supportsDryRun và nhánh dry-run |
-| Retry tạo resource trùng | Action không idempotent | Dùng checkpoint và idempotency key |
-| Test pass nhưng production lỗi | Chưa test backend registration, config hoặc permission | Thêm integration/staging test phù hợp |
+| Cannot import `createMockActionContext` | Missing test utility package in workspace tests | Add `@backstage/plugin-scaffolder-node-test-utils` to the right workspace |
+| `createMockActionContext` uses wrong directory | Omitted `workspacePath` when creating custom context | Pass `workspacePath` from `createMockDirectory` |
+| File missing from `mockDir.content` | Action did not call `outputFile` or path differs | Check `resolveSafeChildPath` and `reportPath` |
+| Test reads stale files | Workspace not reset between tests | Use `setContent` or `clear` in `beforeEach` |
+| Action handler receives wrong input | Test passes invalid input or bypasses schema | Check context input and test schema separately |
+| Test misses schema errors | Calling handler directly skips task-engine validation | Add schema unit tests or Scaffolder integration/dry-run |
+| API mock never called | Handler hits dry-run or fails earlier at validation | Inspect `isDryRun` and input validation |
+| Test hits real network | Action calls global `fetch` instead of injected client | Inject `PolicyClient` or `fetchApi` and block external network |
+| Mock response fails to parse | Missing `content-type` or wrong JSON shape | Use a `Response` fixture matching the schema |
+| 503 test does not fail | Client does not check `response.ok` | Check HTTP status before calling `response.json` |
+| Cancellation test hangs | `fetch` mock ignores `AbortSignal` | Have mock inspect `signal` and reject with `AbortError` |
+| File written outside workspace | Using `path.join` with unsafe input paths | Use `resolveSafeChildPath` and test traversal |
+| Output missing in template | Mismatched output schema or field name | Align `schema.output` and `ctx.output` |
+| Action missing on `/create/actions` | Module unregistered or plugin not installed | Check backend index and extension point |
+| Duplicate action ID | Another module registered the same ID | Use unique namespaces and IDs |
+| Token leaked in logs | Logging request options or configs | Redact headers and never log secrets |
+| Dry-run still creates resources | Handler fails to check `ctx.isDryRun` | Add `supportsDryRun` and a dry-run branch |
+| Retry creates duplicate resources | Action is not idempotent | Use checkpoints and idempotency keys |
+| Tests pass yet production fails | Missing tests for backend registration, config, or permissions | Add appropriate integration/staging tests |
 
-## 21. Quy trình kiểm thử đề xuất cho DEVOPS_BACKSTAGE
+## 21. Recommended Testing Workflow for DEVOPS_BACKSTAGE
 
-Khi phát triển một custom action mới:
+When developing a new custom action:
 
-1. Xác định input/output và side effect.
-2. Tách client API thành dependency có thể inject.
-3. Xác định file nào action được phép đọc/ghi trong workspace.
-4. Dùng resolveSafeChildPath cho mọi đường dẫn ghi từ input.
-5. Viết unit test cho validator và mapping.
-6. Tạo mock workspace bằng createMockDirectory.
-7. Tạo context bằng createMockActionContext.
-8. Mock PolicyClient cho success, reject và network error.
-9. Assert file output, nội dung và ctx.output.
-10. Test dry-run và AbortSignal.
-11. Test HTTP adapter với fetch mock.
-12. Test malformed response, HTTP status và timeout.
-13. Test path traversal nếu có filename từ input.
-14. Test checkpoint/idempotency nếu action tạo resource.
-15. Đăng ký module vào Scaffolder backend.
-16. Chạy integration test với test backend.
-17. Xác minh action xuất hiện trong /create/actions.
-18. Chạy template dry-run và kiểm tra step expressions.
-19. Chạy staging test với endpoint và credential dành riêng cho staging.
-20. Thêm monitoring/audit cho action có side effect trước khi production.
+1. Define inputs, outputs, and side effects.
+2. Extract the API client into an injectable dependency.
+3. Define which workspace files the action may read or write.
+4. Use `resolveSafeChildPath` for all input-derived write paths.
+5. Write unit tests for validators and mappers.
+6. Create a mock workspace with `createMockDirectory`.
+7. Create a context with `createMockActionContext`.
+8. Mock `PolicyClient` for success, rejection, and network errors.
+9. Assert file outputs, contents, and `ctx.output`.
+10. Test dry-run and `AbortSignal`.
+11. Test the HTTP adapter with a `fetch` mock.
+12. Test malformed responses, HTTP statuses, and timeouts.
+13. Test path traversal if filenames come from input.
+14. Test checkpoints/idempotency if the action creates resources.
+15. Register the module in the Scaffolder backend.
+16. Run integration tests with `startTestBackend`.
+17. Verify the action appears on `/create/actions`.
+18. Run a template dry-run and verify step expressions.
+19. Run staging tests with dedicated staging endpoints and credentials.
+20. Add monitoring/auditing for side-effecting actions prior to production.
 
-## 22. Checklist production
+## 22. Production Checklist
 
-### Action và workspace
+### Actions and Workspace
 
-- [ ] Action ID có namespace và không trùng.
-- [ ] Input schema có type, required fields, giới hạn và mô tả rõ.
-- [ ] Output schema khớp với các giá trị ctx.output.
-- [ ] Handler có test success, reject và error.
-- [ ] Workspace được mock riêng cho từng test.
-- [ ] Test xác minh file path và file contents.
-- [ ] Mọi path từ input được resolve an toàn.
-- [ ] Không ghi file ra ngoài workspace.
-- [ ] Test không dùng thư mục repository của developer.
+- [ ] Action ID is namespaced and unique.
+- [ ] Input schema has clear types, required fields, constraints, and descriptions.
+- [ ] Output schema matches `ctx.output` values.
+- [ ] Handler has tests for success, rejection, and errors.
+- [ ] Workspaces are mocked per test.
+- [ ] Tests verify file paths and file contents.
+- [ ] All input paths are safely resolved.
+- [ ] Nothing is written outside the workspace.
+- [ ] Tests do not use the developer's repository directory.
 
-### External API
+### External APIs
 
-- [ ] API client được inject qua dependency.
-- [ ] Unit test không gọi mạng thật.
-- [ ] HTTP adapter có test request method, URL, headers và body.
-- [ ] Có test 401/403/404/429/5xx phù hợp.
-- [ ] Response được validate theo schema.
-- [ ] Timeout và AbortSignal được xử lý.
-- [ ] Có retry/backoff có giới hạn khi cần.
-- [ ] Token lấy từ backend secret/config.
-- [ ] Endpoint không do template user tùy ý điều khiển.
-- [ ] Log không chứa credential hoặc payload nhạy cảm.
+- [ ] API client is injected as a dependency.
+- [ ] Unit tests make no live network calls.
+- [ ] HTTP adapter has tests for request method, URL, headers, and body.
+- [ ] Tests cover 401/403/404/429/5xx appropriately.
+- [ ] Responses are validated against a schema.
+- [ ] Timeouts and `AbortSignal` are handled.
+- [ ] Bounded retries/backoff are implemented where needed.
+- [ ] Tokens come from backend secrets/config.
+- [ ] Endpoints cannot be arbitrarily overridden by template users.
+- [ ] Logs contain no credentials or sensitive payloads.
 
-### Scaffolder và backend
+### Scaffolder and Backend
 
-- [ ] Action được đăng ký qua scaffolderActionsExtensionPoint.
-- [ ] Module được cài cùng Scaffolder backend.
-- [ ] Action xuất hiện trong /create/actions.
-- [ ] Template gọi đúng action ID.
-- [ ] Template expressions và output được kiểm tra.
-- [ ] Dry-run không tạo side effect.
-- [ ] Permission được kiểm tra ở backend.
-- [ ] Task recovery có checkpoint/idempotency khi cần.
-- [ ] Integration test không dùng credential production.
+- [ ] Action is registered via `scaffolderActionsExtensionPoint`.
+- [ ] Module is installed with the Scaffolder backend.
+- [ ] Action appears on `/create/actions`.
+- [ ] Templates invoke the exact action ID.
+- [ ] Template expressions and outputs are tested.
+- [ ] Dry-run creates no side effects.
+- [ ] Permissions are enforced on the backend.
+- [ ] Task recovery uses checkpoints/idempotency where needed.
+- [ ] Integration tests use no production credentials.
 
-## 23. Bài tập thực hành cho DEVOPS_BACKSTAGE
+## 23. Hands-On Exercise for DEVOPS_BACKSTAGE
 
-Platform Engineering cần custom action kiểm tra service với Policy API trước khi tạo repository hoặc triển khai. Action phải ghi báo cáo JSON vào workspace để step sau sử dụng.
+Platform Engineering needs a custom action to check a service against the Policy API before creating a repository or deploying. The action must write a JSON report into the workspace for downstream steps.
 
-Hãy triển khai và kiểm thử trong package scaffolder-backend-module riêng:
+Implement and test this inside a dedicated `scaffolder-backend-module` package:
 
-1. Tạo interface PolicyClient với method checkService.
-2. Viết createPolicyClient nhận baseUrl, token và fetchApi tùy chọn.
-3. Validate response bằng Zod.
-4. Viết createServicePolicyAction nhận PolicyClient qua options.
-5. Dùng action ID acme:service:checkPolicy.
-6. Giới hạn serviceName và environment bằng input schema.
-7. Dùng resolveSafeChildPath để ghi reports/service-policy.json.
-8. Trả reportPath và policyId qua ctx.output.
-9. Hỗ trợ dry-run và không gọi API trong nhánh dry-run.
-10. Tạo mock workspace bằng createMockDirectory.
-11. Tạo context bằng createMockActionContext với workspacePath.
-12. Mock PolicyClient trả approved=true và xác minh file output.
-13. Mock approved=false và xác minh không có file.
-14. Mock HTTP 503 và malformed JSON.
-15. Test AbortSignal được truyền vào fetch.
-16. Test path traversal nếu mở rộng action để nhận filename.
-17. Đăng ký action qua scaffolderActionsExtensionPoint.
-18. Cài module cùng Scaffolder backend.
-19. Xác minh action xuất hiện trong /create/actions.
-20. Chạy template dry-run và kiểm tra output expression.
-21. Tạo staging test với Policy API giả lập hoặc endpoint staging có dữ liệu test.
-22. Ghi nhận cách xử lý lỗi và quyền thực thi action.
+1. Define the `PolicyClient` interface with method `checkService`.
+2. Implement `createPolicyClient` accepting `baseUrl`, `token`, and optional `fetchApi`.
+3. Validate responses with Zod.
+4. Implement `createServicePolicyAction` accepting `PolicyClient` via options.
+5. Use action ID `acme:service:checkPolicy`.
+6. Constrain `serviceName` and `environment` in the input schema.
+7. Use `resolveSafeChildPath` to write `reports/service-policy.json`.
+8. Emit `reportPath` and `policyId` via `ctx.output`.
+9. Support dry-run and skip API calls in the dry-run branch.
+10. Create a mock workspace using `createMockDirectory`.
+11. Create a context using `createMockActionContext` with `workspacePath`.
+12. Mock `PolicyClient` returning `approved=true` and verify the output file.
+13. Mock `approved=false` and verify no file is created.
+14. Mock HTTP 503 and malformed JSON.
+15. Test that `AbortSignal` is forwarded to `fetch`.
+16. Test path traversal if extending the action to accept a filename.
+17. Register the action via `scaffolderActionsExtensionPoint`.
+18. Install the module alongside the Scaffolder backend.
+19. Verify the action appears on `/create/actions`.
+20. Run a template dry-run and verify output expressions.
+21. Create a staging test with a mocked Policy API or staging endpoint containing test data.
+22. Document error handling and action execution permissions.
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-- createMockActionContext cung cấp context giả cho action.handler.
-- createMockDirectory tạo workspace test và hỗ trợ setContent/content.
-- Khi tạo context bên trong từng test, truyền workspacePath rõ ràng.
-- Inject client giúp test action không cần network.
-- Inject fetchApi giúp test HTTP adapter mà không gọi API thật.
-- resolveSafeChildPath bảo vệ workspace boundary.
-- ctx.signal hỗ trợ cancellation.
-- supportsDryRun và ctx.isDryRun kiểm soát side effect khi preview.
-- Checkpoint hỗ trợ task recovery và idempotent action.
-- Unit test handler không thay thế integration test cho backend module và task engine.
+- `createMockActionContext` supplies a mock context for `action.handler`.
+- `createMockDirectory` creates a test workspace supporting `setContent` and `content`.
+- When creating contexts inside each test, pass `workspacePath` explicitly.
+- Client injection lets action tests run without network access.
+- `fetchApi` injection lets HTTP adapter tests run without calling live APIs.
+- `resolveSafeChildPath` enforces workspace boundaries.
+- `ctx.signal` enables cancellation.
+- `supportsDryRun` and `ctx.isDryRun` prevent side effects during previews.
+- Checkpoints support task recovery and idempotent actions.
+- Handler unit tests do not replace backend module and task engine integration tests.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- Custom action thường có hai biên cần cô lập: workspace và hệ thống ngoài.
-- Dùng createMockDirectory để tạo workspace riêng và dọn tự động.
-- Dùng createMockActionContext để gọi handler với context phù hợp.
-- Truyền workspacePath khi tạo context riêng trong từng test.
-- Tách API client khỏi handler để mock bằng dependency injection.
-- Test HTTP adapter riêng với fetch mock hoặc MSW.
-- Kiểm tra cả success, reject, HTTP error, malformed response và cancellation.
-- Dùng resolveSafeChildPath để không ghi ra ngoài workspace.
-- Direct handler test không thực hiện toàn bộ input validation và Scaffolder task lifecycle.
-- supportsDryRun phải đi cùng logic không tạo side effect trong ctx.isDryRun.
-- Dùng checkpoint/idempotency khi action tạo tài nguyên ngoài.
-- Integration test phải xác minh module và action registration.
-- Không dùng credential production hoặc endpoint production trong unit test.
+- Custom actions typically have two boundaries to isolate: the workspace and external systems.
+- Use `createMockDirectory` to provision isolated workspaces with automatic cleanup.
+- Use `createMockActionContext` to invoke handlers with a valid context.
+- Pass `workspacePath` when constructing contexts inside individual tests.
+- Decouple API clients from handlers to mock via dependency injection.
+- Test HTTP adapters separately with a `fetch` mock or MSW.
+- Cover success, rejection, HTTP errors, malformed responses, and cancellation.
+- Use `resolveSafeChildPath` to prevent writing outside the workspace.
+- Direct handler tests bypass full input validation and the Scaffolder task lifecycle.
+- `supportsDryRun` must be paired with side-effect-free logic inside `ctx.isDryRun`.
+- Use checkpoints/idempotency when actions create external resources.
+- Integration tests must verify module and action registration.
+- Never use production credentials or production endpoints in unit tests.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Writing Tests For Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/) — createMockActionContext, workspacePath, ConfigReader và mock core services.
-2. [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/) — createTemplateAction, schema, handler context, core services và checkpoint.
-3. [Backstage — Dry Run Testing](https://backstage.io/docs/features/software-templates/dry-run-testing/) — supportsDryRun, ctx.isDryRun và kiểm thử không tạo side effect.
-4. [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — task recovery, workspace serialization và yêu cầu idempotent actions.
-5. [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/) — permission framework cho task, parameter, step và action.
-6. [Backstage — Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/) — module và extension point để đăng ký custom action.
-7. [Backstage — Backend Modules](https://backstage.io/docs/backend-system/architecture/modules/) — cách module mở rộng plugin và thứ tự khởi tạo.
-8. [Backstage — createMockDirectory API](https://backstage.io/api/stable/functions/_backstage_backend-test-utils.index.createMockDirectory.html) — tạo thư mục test tạm.
-9. [Backstage — MockDirectory API](https://backstage.io/api/stable/interfaces/_backstage_backend-test-utils.index.MockDirectory.html) — setContent, content, resolve, clear và remove.
-10. [Backstage — createMockActionContext API](https://backstage.io/api/stable/functions/_backstage_plugin-scaffolder-node-test-utils.index.createMockActionContext.html) — tạo context cho unit test Scaffolder action.
-11. [Backstage — ActionContext API](https://backstage.io/api/next/types/_backstage_plugin-scaffolder-node.index.ActionContext.html) — workspacePath, signal, isDryRun, checkpoint và task context.
-12. [Backstage — Scaffolder Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/) — cách cài action module và đăng ký trong backend.
-
+1. [Backstage — Writing Tests For Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/) — `createMockActionContext`, `workspacePath`, `ConfigReader`, and mocking core services.
+2. [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/) — `createTemplateAction`, schemas, handler context, core services, and checkpoints.
+3. [Backstage — Dry Run Testing](https://backstage.io/docs/features/software-templates/dry-run-testing/) — `supportsDryRun`, `ctx.isDryRun`, and side-effect-free testing.
+4. [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — task recovery, workspace serialization, and idempotent action requirements.
+5. [Backstage — Authorizing Scaffolder Tasks, Parameters, Steps, and Actions](https://backstage.io/docs/features/software-templates/authorizing-scaffolder-template-details/) — permission framework for tasks, parameters, steps, and actions.
+6. [Backstage — Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/) — modules and extension points for registering custom actions.
+7. [Backstage — Backend Modules](https://backstage.io/docs/backend-system/architecture/modules/) — how modules extend plugins and initialization order.
+8. [Backstage — createMockDirectory API](https://backstage.io/api/stable/functions/_backstage_backend-test-utils.index.createMockDirectory.html) — creating temporary test directories.
+9. [Backstage — MockDirectory API](https://backstage.io/api/stable/interfaces/_backstage_backend-test-utils.index.MockDirectory.html) — `setContent`, `content`, `resolve`, `clear`, and `remove`.
+10. [Backstage — createMockActionContext API](https://backstage.io/api/stable/functions/_backstage_plugin-scaffolder-node-test-utils.index.createMockActionContext.html) — creating context for Scaffolder action unit tests.
+11. [Backstage — ActionContext API](https://backstage.io/api/next/types/_backstage_plugin-scaffolder-node.index.ActionContext.html) — `workspacePath`, `signal`, `isDryRun`, `checkpoint`, and task context.
+12. [Backstage — Scaffolder Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/) — installing action modules and registering them in the backend.

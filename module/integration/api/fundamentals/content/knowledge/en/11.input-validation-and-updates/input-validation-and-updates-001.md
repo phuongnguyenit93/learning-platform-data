@@ -1,17 +1,17 @@
-# Phân bổ dữ liệu vào path, query, header và body
+# Allocating Data to Path, Query, Header, and Body
 
-Trong học phần **INTEGRATION_API_FUNDAMENTALS**, API được xem là một **hợp đồng giao tiếp giữa các hệ thống**: bên gọi phải biết gửi dữ liệu gì, ở đâu, theo định dạng nào; bên nhận phải biết cách diễn giải, kiểm tra và phản hồi. Bài này thuộc chương **Tiếp nhận đầu vào, kiểm tra hợp lệ và cập nhật**, tập trung vào quyết định thiết kế rất cơ bản nhưng ảnh hưởng trực tiếp đến tính rõ ràng, khả năng tương thích, bảo mật, hiệu năng và độ tin cậy: **đặt từng loại dữ liệu vào path, query, header hay body của HTTP request**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**: the caller must know what data to send, where, and in what format; the receiver must know how to interpret, validate, and respond. This lesson belongs to the chapter **Input Handling, Validation, and Updates**, focusing on a fundamental design decision that directly affects clarity, compatibility, security, performance, and reliability: **where to place each type of data—in the path, query, header, or body of an HTTP request**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của path, query, header và body, kể cả trong các yêu cầu tạo hoặc cập nhật tài nguyên.
-- Chọn vị trí tham số theo ý nghĩa của nó trong hợp đồng API, thay vì theo sự tiện lợi của framework.
-- Đặc tả và kiểm tra đầu vào theo từng vị trí; xử lý dữ liệu không hợp lệ một cách nhất quán.
-- Thiết kế request hỗ trợ xác thực, phân trang, cập nhật có điều kiện và tương thích khi API phát triển.
+- Distinguish the roles of path, query, header, and body, including in requests that create or update resources.
+- Choose parameter placement based on its meaning in the API contract, rather than framework convenience.
+- Specify and validate input per location; handle invalid data consistently.
+- Design requests that support authentication, pagination, conditional updates, and compatibility as the API evolves.
 
-## 1. Nhìn một HTTP request như một hợp đồng
+## 1. Viewing an HTTP Request as a Contract
 
-Ví dụ, ứng dụng cần đọc một đơn hàng, kèm các dòng sản phẩm và yêu cầu phản hồi ở định dạng JSON:
+For example, an application needs to read an order along with its line items and requests a response in JSON format:
 
 ```http
 GET /v1/orders/ord_842?include=items HTTP/1.1
@@ -21,23 +21,23 @@ Accept: application/json
 Accept-Language: vi
 ```
 
-Một request có các phần với mục đích khác nhau:
+A request has parts with different purposes:
 
-| Thành phần | Ví dụ | Câu hỏi nó trả lời |
+| Component | Example | Question it answers |
 | --- | --- | --- |
-| **HTTP method** | `GET` | Bên gọi muốn thực hiện thao tác có ngữ nghĩa HTTP nào? |
-| **Path** | `/v1/orders/ord_842` | Tài nguyên hoặc tập tài nguyên đích là gì? |
-| **Query** | `include=items` | Cần lọc, tìm kiếm hoặc điều chỉnh cách đọc/biểu diễn tài nguyên ra sao? |
-| **Header** | `Authorization`, `Accept` | Request được xử lý theo điều kiện giao thức và ngữ cảnh nào? |
-| **Body** | Không có trong ví dụ `GET` này | Dữ liệu biểu diễn hoặc nội dung lệnh mà máy chủ cần tiếp nhận là gì? |
+| **HTTP method** | `GET` | Which operation with HTTP semantics does the caller want to perform? |
+| **Path** | `/v1/orders/ord_842` | What is the target resource or resource collection? |
+| **Query** | `include=items` | How should the resource be filtered, searched, or adjusted in reading/representation? |
+| **Header** | `Authorization`, `Accept` | Under what protocol conditions and context is the request processed? |
+| **Body** | None in this `GET` example | What representation data or command payload does the server need to receive? |
 
-Path và query cùng nằm trong **request target** (phần địa chỉ URI), nhưng có vai trò khác nhau. Header nằm ngoài địa chỉ và mang metadata của request. Body, nếu có, chứa nội dung truyền đi. Method không phải một trong bốn nơi chứa dữ liệu, song phải được xét cùng chúng vì `GET`, `POST`, `PUT` và `PATCH` có ngữ nghĩa khác nhau.
+The path and query both reside in the **request target** (the URI address part), but they have different roles. Headers sit outside the address and carry request metadata. The body, if present, contains the transmitted payload. The method is not one of the four data containers, yet it must be considered alongside them because `GET`, `POST`, `PUT`, and `PATCH` have different semantics.
 
-**Nguyên tắc lựa chọn:** hãy xác định *ý nghĩa của thông tin* trước, rồi mới chọn *nơi truyền*. Cùng một chuỗi như `status=paid` có thể là bộ lọc khi đọc danh sách (query) hoặc giá trị cần ghi khi cập nhật (body). Không nên chỉ dựa vào tên trường để quyết định.
+**Selection principle:** determine the *meaning of the information* first, and only then choose *where to transmit it*. The same string such as `status=paid` can be a filter when reading a list (query) or a value to write when updating (body). Do not decide based solely on the field name.
 
-## 2. Path: định danh tài nguyên đích
+## 2. Path: Identifying the Target Resource
 
-Path biểu diễn tài nguyên hoặc tập tài nguyên mà request hướng tới. Những định danh cần thiết để chỉ rõ tài nguyên thường là **path parameter**.
+The path represents the resource or resource collection that the request targets. Identifiers required to pinpoint a resource are typically **path parameters**.
 
 ```http
 GET /v1/products/p_42 HTTP/1.1
@@ -45,30 +45,30 @@ Host: api.example.com
 Accept: application/json
 ```
 
-Ở đây, `/v1/products` chỉ tập sản phẩm và `p_42` chỉ sản phẩm cụ thể. Một cấu trúc lồng nhau có thể thể hiện quan hệ sở hữu:
+Here, `/v1/products` denotes the product collection and `p_42` denotes a specific product. A nested structure can express an ownership relationship:
 
 ```text
 GET /v1/customers/c_100/orders
 GET /v1/customers/c_100/orders/o_900
 ```
 
-Chỉ dùng path lồng nhau khi quan hệ đó thực sự có ý nghĩa trong mô hình API. Nếu `order` có định danh duy nhất và được truy cập độc lập, `/v1/orders/o_900` cũng có thể là hợp đồng hợp lý.
+Only use nested paths when that relationship is truly meaningful in the API model. If `order` has a unique identifier and is accessed independently, `/v1/orders/o_900` can also be a reasonable contract.
 
-### Quy tắc thiết kế path
+### Path Design Rules
 
-- **Dùng danh từ chỉ tài nguyên**, để method biểu thị thao tác: `GET /v1/orders/o_900`, `DELETE /v1/orders/o_900`. Tránh thiết kế nhất quán dựa vào các động từ như `/getOrder` hay `/deleteOrder`.
-- **Dùng định danh ổn định**: mã tài nguyên phù hợp hơn một thuộc tính có thể đổi như tên hiển thị hoặc email. Định danh xuất hiện ở path phải được kiểm tra cú pháp và quyền truy cập.
-- **Giữ cấu trúc dễ dự đoán**: `/v1/orders/{orderId}/items/{itemId}` chỉ thích hợp nếu item được định danh trong phạm vi đơn hàng; không lồng quá sâu chỉ để phản ánh mọi quan hệ dữ liệu nội bộ.
-- **Không đặt bí mật trong path**: URI có thể xuất hiện trong log, lịch sử, hệ thống giám sát và các thành phần trung gian.
-- **Quy định cách mã hóa ký tự**: khoảng trắng, dấu `/` hoặc ký tự dành riêng cần xử lý theo quy tắc URI. Với ID, nên dùng bộ ký tự an toàn, tránh phụ thuộc vào cách proxy/router xử lý dấu `/` đã mã hóa.
+- **Use nouns for resources**, letting the method express the operation: `GET /v1/orders/o_900`, `DELETE /v1/orders/o_900`. Avoid designing consistently around verbs such as `/getOrder` or `/deleteOrder`.
+- **Use stable identifiers**: a resource ID is better suited than a mutable attribute such as a display name or email. Identifiers appearing in the path must undergo syntax validation and access control checks.
+- **Keep the structure predictable**: `/v1/orders/{orderId}/items/{itemId}` is only appropriate if the item is identified within the scope of the order; do not nest too deeply just to mirror every internal data relationship.
+- **Do not place secrets in the path**: URIs can appear in logs, history, monitoring systems, and intermediary components.
+- **Specify character encoding**: spaces, `/` characters, or reserved characters must be handled according to URI rules. For IDs, use a safe character set and avoid relying on how proxies/routers handle encoded `/` characters.
 
-Một path parameter thường là **bắt buộc để khớp một route cụ thể**, nhưng việc ID có đúng định dạng hay tài nguyên có tồn tại vẫn là hai bước kiểm tra riêng. Ví dụ, `/v1/products/not-an-id` có thể vi phạm định dạng ID; `/v1/products/p_999` có thể đúng định dạng nhưng không tìm thấy bản ghi.
+A path parameter is usually **required to match a specific route**, yet whether the ID has a valid format and whether the resource exists remain two separate checks. For example, `/v1/products/not-an-id` may violate the ID format; `/v1/products/p_999` may match the format yet find no record.
 
-Không đưa tham số chỉ nhằm lựa chọn cách xem danh sách vào path khi nó không định danh tài nguyên. Thí dụ, `/v1/orders?status=paid` thường dễ mở rộng bộ lọc hơn `/v1/orders/paid`, vì `paid` là trạng thái của các bản ghi, không phải mã đơn hàng.
+Do not put parameters meant only for choosing a list view into the path when they do not identify a resource. For instance, `/v1/orders?status=paid` is usually easier to extend with filters than `/v1/orders/paid`, because `paid` is a status of the records, not an order ID.
 
-## 3. Query: lựa chọn, tìm kiếm và điều chỉnh kết quả
+## 3. Query: Selecting, Searching, and Adjusting Results
 
-Query thường dùng cho những tùy chọn của **thao tác đọc**: lọc, tìm kiếm, sắp xếp, phân trang hoặc chọn trường cần trả về.
+The query is typically used for options of a **read operation**: filtering, searching, sorting, pagination, or selecting fields to return.
 
 ```http
 GET /v1/orders?status=paid&sort=-createdAt&limit=20&cursor=eyJpZCI6... HTTP/1.1
@@ -77,55 +77,55 @@ Authorization: Bearer <access_token>
 Accept: application/json
 ```
 
-Trong ví dụ:
+In the example:
 
-| Query parameter | Ý nghĩa | Điều cần quy định trong hợp đồng |
+| Query parameter | Meaning | What needs to be specified in the contract |
 | --- | --- | --- |
-| `status=paid` | Chỉ lấy đơn hàng có trạng thái `paid` | Các giá trị trạng thái được hỗ trợ |
-| `sort=-createdAt` | Sắp xếp giảm dần theo thời điểm tạo | Cú pháp dấu `-` và danh sách trường được phép sắp xếp |
-| `limit=20` | Giới hạn số bản ghi trả về | Kiểu số nguyên, giá trị mặc định và giới hạn tối đa |
-| `cursor=...` | Tiếp tục từ trang trước | Cursor do server cấp, tính hợp lệ và thời hạn nếu có |
+| `status=paid` | Retrieve only orders with status `paid` | Supported status values |
+| `sort=-createdAt` | Sort descending by creation time | Syntax of the `-` sign and list of sortable fields |
+| `limit=20` | Limit the number of returned records | Integer type, default value, and maximum limit |
+| `cursor=...` | Continue from the previous page | Server-issued cursor, validity, and expiration if any |
 
-Query **thường không bắt buộc**, nhưng API vẫn có thể yêu cầu query parameter cho một thao tác cụ thể, chẳng hạn `GET /v1/search?q=api`. Tính bắt buộc cần ghi trong đặc tả; không được suy ra từ vị trí đặt tham số.
+Query parameters are **usually optional**, but an API may still require a query parameter for a specific operation, such as `GET /v1/search?q=api`. Whether a parameter is required must be documented in the specification; it must not be inferred from where the parameter is placed.
 
-Các quyết định cần làm rõ:
+Decisions to clarify:
 
-1. **Kiểu và giới hạn:** `limit` là số nguyên dương, không chấp nhận `limit=abc`, `limit=-1` hoặc giá trị vượt ngưỡng server hỗ trợ.
-2. **Giá trị mặc định:** khi thiếu `limit`, server trả bao nhiêu bản ghi? Giá trị mặc định phải ổn định và được công bố.
-3. **Tham số trùng lặp:** `?status=paid&status=pending` là một tập nhiều giá trị hay yêu cầu sai? Framework có thể diễn giải khác nhau; API cần chọn một quy tắc nhất quán.
-4. **Tham số không nhận biết:** `?srot=createdAt` có bị từ chối hay bỏ qua? Bỏ qua im lặng dễ che khuất lỗi gõ nhầm; cần công bố chính sách.
-5. **Mã hóa:** ký tự đặc biệt trong giá trị tìm kiếm phải được URL-encode, ví dụ khoảng trắng có thể viết `q=may%20lanh`; server cần giải mã an toàn trước khi kiểm tra.
+1. **Type and bounds:** `limit` is a positive integer; do not accept `limit=abc`, `limit=-1`, or values exceeding the server-supported threshold.
+2. **Default value:** when `limit` is omitted, how many records does the server return? The default value must be stable and published.
+3. **Duplicate parameters:** is `?status=paid&status=pending` a multi-value set or an invalid request? Frameworks may interpret it differently; the API must choose a consistent rule.
+4. **Unrecognized parameters:** is `?srot=createdAt` rejected or ignored? Silently ignoring easily hides typos; the policy must be published.
+5. **Encoding:** special characters in search values must be URL-encoded—for example, spaces can be written `q=may%20lanh`; the server must decode safely before validation.
 
-Không dùng query để gửi mật khẩu, access token hoặc dữ liệu nhạy cảm. Query thường được ghi nhận cùng URL tại nhiều lớp hạ tầng. Đối với bộ lọc rất lớn hoặc phức tạp, API có thể thiết kế endpoint tìm kiếm dùng `POST` và body, ví dụ `POST /v1/orders/search`; khi đó cần mô tả rõ hệ quả với cache, tính idempotent và khả năng tạo liên kết đến kết quả tìm kiếm.
+Do not use query parameters to send passwords, access tokens, or sensitive data. Queries are frequently recorded along with the URL across many infrastructure layers. For very large or complex filters, an API can design a search endpoint using `POST` and a body, such as `POST /v1/orders/search`; in that case, clearly document the implications for caching, idempotency, and linkability to search results.
 
-**Phân biệt mục đích:** `GET /v1/orders?status=paid` có nghĩa là *đọc các đơn hàng đã thanh toán*. Nếu muốn *đổi trạng thái một đơn hàng*, phải thiết kế một thao tác cập nhật có method và body phù hợp, với kiểm tra quyền và chuyển trạng thái hợp lệ.
+**Distinguishing intent:** `GET /v1/orders?status=paid` means *read paid orders*. If you want to *change an order's status*, you must design an update operation with an appropriate method and body, along with permission checks and valid state transitions.
 
-## 4. Header: metadata, bảo mật và điều kiện giao thức
+## 4. Header: Metadata, Security, and Protocol Conditions
 
-Header mô tả điều kiện xử lý request hoặc biểu diễn nội dung, thay vì là các thuộc tính nghiệp vụ của tài nguyên.
+Headers describe the conditions for processing the request or representing the content, rather than business attributes of the resource.
 
-| Header | Vai trò thông dụng | Lưu ý thiết kế |
+| Header | Common role | Design notes |
 | --- | --- | --- |
-| `Authorization: Bearer ...` | Mang thông tin xác thực | Kiểm tra token, scope/quyền; không ghi giá trị token vào log |
-| `Accept: application/json` | Khai báo kiểu phản hồi bên gọi có thể nhận | Khác với `Content-Type`; server có thể trả `406` nếu không hỗ trợ |
-| `Content-Type: application/json` | Khai báo media type của **request body** | Phải phù hợp định dạng body thực tế; có thể trả `415` nếu không hỗ trợ |
-| `Accept-Language: vi` | Ngôn ngữ phản hồi mong muốn | Nếu nội dung được cache khác nhau theo header, cân nhắc `Vary` |
-| `If-Match: "v8"` | Chỉ cập nhật khi phiên bản tài nguyên khớp ETag | Hỗ trợ chống ghi đè cập nhật đồng thời; sai điều kiện thường là `412` |
-| `Idempotency-Key: ...` | Nhận diện lần thử lại của một thao tác được API hỗ trợ | Hợp đồng phải quy định thời hạn lưu khóa, phạm vi và cách xử lý cùng khóa khác nội dung |
-| `traceparent: ...` | Chuyển ngữ cảnh truy vết phân tán | Dùng theo quy ước tracing đã thống nhất, không coi là bằng chứng định danh người dùng |
+| `Authorization: Bearer ...` | Carries authentication credentials | Validate token, scopes/permissions; do not log token values |
+| `Accept: application/json` | Declares response media type(s) the caller can accept | Different from `Content-Type`; server may return `406` if unsupported |
+| `Content-Type: application/json` | Declares the media type of the **request body** | Must match the actual body format; may return `415` if unsupported |
+| `Accept-Language: vi` | Desired response language | If content is cached differently by header, consider `Vary` |
+| `If-Match: "v8"` | Update only when the resource version matches the ETag | Helps prevent concurrent update overwrites; mismatch is typically `412` |
+| `Idempotency-Key: ...` | Identifies retries of an API-supported operation | Contract must specify key retention TTL, scope, and handling of same key with different payload |
+| `traceparent: ...` | Propagates distributed tracing context | Follow agreed tracing conventions; do not treat as proof of user identity |
 
-Phân biệt hai header dễ nhầm:
+Distinguish two easily confused headers:
 
-- **`Content-Type` nói “tôi gửi nội dung gì”**: quan trọng khi request có body, như `POST` hoặc `PATCH`.
-- **`Accept` nói “tôi muốn nhận nội dung gì”**: có thể xuất hiện cả ở `GET` không có body.
+- **`Content-Type` says “what content am I sending”**: important when the request has a body, such as `POST` or `PATCH`.
+- **`Accept` says “what content do I want to receive”**: can appear even in a `GET` with no body.
 
-Tên header HTTP **không phân biệt chữ hoa/chữ thường**; giá trị của header phải được diễn giải theo quy tắc riêng của loại header đó. Dù đến từ header, dữ liệu vẫn là **đầu vào không đáng tin cậy**: kiểm tra cấu trúc, độ dài, giá trị, xác thực và quyền tương ứng. Không tin một `X-User-Id` tự do do client gửi để quyết định danh tính; danh tính phải được suy ra từ cơ chế xác thực tin cậy.
+HTTP header names are **case-insensitive**; header values must be interpreted according to the rules specific to each header type. Even though they come from headers, the data is still **untrusted input**: validate structure, length, value, authentication, and corresponding permissions. Do not trust an arbitrary client-supplied `X-User-Id` to determine identity; identity must be derived from a trusted authentication mechanism.
 
-Ưu tiên header tiêu chuẩn nếu đã có semantics phù hợp. Header riêng chỉ nên xuất hiện khi có lý do rõ ràng và được mô tả trong hợp đồng; tránh biến header thành nơi giấu các thuộc tính nghiệp vụ cần lưu lâu dài như giá, địa chỉ giao hàng hay số lượng sản phẩm.
+Prefer standard headers when appropriate semantics already exist. Custom headers should only appear when there is a clear reason and they are documented in the contract; avoid turning headers into a hiding place for long-lived business attributes such as prices, shipping addresses, or product quantities.
 
-## 5. Body: biểu diễn dữ liệu cần tạo hoặc cập nhật
+## 5. Body: Representation of Data to Create or Update
 
-Body chứa nội dung mà thao tác cần xử lý, thường là dữ liệu nghiệp vụ có cấu trúc. Ví dụ tạo đơn hàng:
+The body contains the payload that the operation needs to process, usually structured business data. Example of creating an order:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -148,27 +148,27 @@ Idempotency-Key: 7d9c2d24-5df0-46a6-92bc-dfe1a80d9c73
 }
 ```
 
-Trong hợp đồng này:
+In this contract:
 
-- `/v1/orders` là **tập tài nguyên đích**.
-- Header xác định **quyền**, định dạng request/response và khóa thử lại nếu tính năng idempotency được cung cấp.
-- Body chứa **khách hàng, danh sách dòng hàng và địa chỉ giao** cần tạo.
-- `orderId`, `createdAt` và tổng tiền do server tính có thể là trường **chỉ đọc**, không được tự ý ghi từ client.
+- `/v1/orders` is the **target resource collection**.
+- Headers specify **authorization**, request/response format, and the retry key if idempotency is provided.
+- The body contains the **customer, list of line items, and shipping address** to be created.
+- `orderId`, `createdAt`, and server-calculated totals can be **read-only** fields that the client must not arbitrarily write.
 
-Body không tự động “đáng tin” hơn query hay path. Server cần kiểm tra JSON có parse được không, media type có đúng không, cấu trúc và kiểu dữ liệu có đúng không, field nào được phép ghi, giá trị có nằm trong giới hạn, tài nguyên tham chiếu có tồn tại và người gọi có quyền thực hiện hay không.
+The body is not automatically more “trustworthy” than the query or path. The server must check whether the JSON can be parsed, whether the media type is valid, whether the structure and data types are correct, which fields are writable, whether values fall within bounds, whether referenced resources exist, and whether the caller is authorized to perform the action.
 
-### Cập nhật bằng PUT và PATCH
+### Updating with PUT and PATCH
 
-Hai phương thức thường có cách sử dụng body khác nhau:
+The two methods typically use the body differently:
 
-| Phương thức | Ý nghĩa điển hình | Hệ quả thiết kế body |
+| Method | Typical meaning | Body design implications |
 | --- | --- | --- |
-| `PUT /v1/products/p_42` | Tạo hoặc thay thế trạng thái tài nguyên đích theo hợp đồng | Client gửi **biểu diễn đầy đủ** của trạng thái được thay thế; cần mô tả rõ trường nào được quản lý bởi server |
-| `PATCH /v1/products/p_42` | Áp dụng một tập thay đổi lên tài nguyên hiện có | Client chỉ gửi **các thay đổi**; ngữ nghĩa phụ thuộc media type và schema đã công bố |
+| `PUT /v1/products/p_42` | Create or replace the target resource state per contract | Client sends the **full representation** of the state being replaced; must clearly document which fields are server-managed |
+| `PATCH /v1/products/p_42` | Apply a set of changes to an existing resource | Client sends only **the changes**; semantics depend on the published media type and schema |
 
-Đặc biệt, `PATCH` **không đồng nghĩa với “JSON tùy ý, thiếu trường nào thì giữ nguyên trường ấy”**. Phải định nghĩa loại patch:
+In particular, `PATCH` **does not mean “arbitrary JSON where any omitted field is kept unchanged”**. The patch type must be defined:
 
-**JSON Merge Patch** (`application/merge-patch+json`) dùng cấu trúc gần giống tài nguyên và phù hợp nhiều thao tác cập nhật đơn giản:
+**JSON Merge Patch** (`application/merge-patch+json`) uses a structure similar to the resource and fits many simple update operations:
 
 ```http
 PATCH /v1/products/p_42 HTTP/1.1
@@ -184,9 +184,9 @@ If-Match: "v8"
 }
 ```
 
-Theo JSON Merge Patch, trường không xuất hiện thường giữ nguyên; **`null` mang nghĩa xóa trường** theo quy tắc của định dạng, nên cần thận trọng nếu nghiệp vụ muốn phân biệt “gán `null`” và “xóa”. Ngoài ra, mảng thường được thay thế như một giá trị toàn bộ.
+Under JSON Merge Patch, omitted fields are normally preserved; **`null` means deleting the field** per the format's rules, so caution is needed if business logic must distinguish “set to `null`” from “delete”. In addition, arrays are usually replaced as a whole value.
 
-**JSON Patch** (`application/json-patch+json`) biểu diễn các thao tác riêng biệt:
+**JSON Patch** (`application/json-patch+json`) expresses discrete operations:
 
 ```http
 PATCH /v1/products/p_42 HTTP/1.1
@@ -198,88 +198,88 @@ If-Match: "v8"
 ]
 ```
 
-Cả hai định dạng cần được server hỗ trợ rõ ràng. Không được suy rằng mọi endpoint `PATCH` đều hỗ trợ một trong hai. Khi cập nhật có khả năng bị tranh chấp, `If-Match` với **ETag nhận được từ lần đọc trước** giúp server kiểm tra phiên bản trước khi ghi; mismatch thường trả `412 Precondition Failed`. Nếu API bắt buộc điều kiện mà client không gửi, có thể trả `428 Precondition Required`.
+Both formats must be explicitly supported by the server. One must not assume that every `PATCH` endpoint supports either one. When an update is prone to contention, `If-Match` with an **ETag obtained from a prior read** lets the server verify the version before writing; a mismatch typically returns `412 Precondition Failed`. If the API requires a condition and the client omits it, it can return `428 Precondition Required`.
 
-Body của `GET` không có ngữ nghĩa chung được xác định cho hầu hết API HTTP; nhiều client/proxy không hỗ trợ nhất quán. Do đó, nên dùng query cho tùy chọn đọc thông thường. Ngược lại, `POST` không bắt buộc lúc nào cũng có body: điều đó phụ thuộc hợp đồng của thao tác.
+A `GET` body has no universally defined semantics for most HTTP APIs; many clients and proxies do not support it consistently. Therefore, use query parameters for ordinary read options. Conversely, `POST` does not always require a body: that depends on the operation's contract.
 
-## 6. Chọn vị trí dữ liệu trong các tình huống thực tế
+## 6. Choosing Data Placement in Real-World Scenarios
 
-Giả sử xây API đơn hàng. Bảng sau cho thấy cùng một dữ liệu có thể được phân bổ khác nhau tùy mục đích.
+Suppose we are building an orders API. The following table shows how the same data can be allocated differently depending on the purpose.
 
-| Nhu cầu | Method và path | Query | Header liên quan | Body |
+| Need | Method and path | Query | Related headers | Body |
 | --- | --- | --- | --- | --- |
-| Đọc một đơn hàng | `GET /v1/orders/o_900` | `include=items` nếu cần mở rộng biểu diễn | `Authorization`, `Accept` | Không |
-| Liệt kê đơn đã thanh toán | `GET /v1/orders` | `status=paid&limit=20` | `Authorization`, `Accept` | Không |
-| Tạo đơn hàng | `POST /v1/orders` | Thường không cần | `Authorization`, `Content-Type`, có thể `Idempotency-Key` | Các dòng hàng, địa chỉ giao |
-| Thay thông tin liên hệ của khách | `PATCH /v1/customers/c_100` | Thường không cần | `Authorization`, `Content-Type`, có thể `If-Match` | Các field liên hệ được phép thay đổi |
-| Xóa một tài nguyên | `DELETE /v1/cart-items/ci_55` | Thường không cần | `Authorization`, có thể `If-Match` | Thường không cần |
-| Tải tệp lên | `POST /v1/documents` | Có thể có tùy chọn được công bố | `Authorization`, `Content-Type: multipart/form-data` | Nội dung tệp và metadata theo schema |
+| Read a single order | `GET /v1/orders/o_900` | `include=items` if expanding the representation | `Authorization`, `Accept` | None |
+| List paid orders | `GET /v1/orders` | `status=paid&limit=20` | `Authorization`, `Accept` | None |
+| Create an order | `POST /v1/orders` | Usually unnecessary | `Authorization`, `Content-Type`, possibly `Idempotency-Key` | Line items, shipping address |
+| Update customer contact info | `PATCH /v1/customers/c_100` | Usually unnecessary | `Authorization`, `Content-Type`, possibly `If-Match` | Writable contact fields |
+| Delete a resource | `DELETE /v1/cart-items/ci_55` | Usually unnecessary | `Authorization`, possibly `If-Match` | Usually unnecessary |
+| Upload a file | `POST /v1/documents` | May have published options | `Authorization`, `Content-Type: multipart/form-data` | File content and metadata per schema |
 
-Từ đó có thể dùng bốn câu hỏi khi thiết kế endpoint:
+From this, four questions can guide endpoint design:
 
-1. **Thông tin này chỉ rõ tài nguyên nào?** Đặt ở **path**.
-2. **Thông tin này chọn, lọc hay điều chỉnh kết quả đọc?** Thường đặt ở **query**.
-3. **Thông tin này là metadata của giao tiếp, xác thực, định dạng hoặc điều kiện xử lý?** Đặt ở **header**, ưu tiên quy ước chuẩn.
-4. **Thông tin này là nội dung cần tạo, thay thế hoặc thay đổi?** Thường đặt ở **body**, kèm schema và media type.
+1. **Does this information specify which resource?** Place it in the **path**.
+2. **Does this information select, filter, or adjust read results?** Typically place it in the **query**.
+3. **Is this information communication metadata, authentication, format, or processing conditions?** Place it in a **header**, preferring standard conventions.
+4. **Is this information content to create, replace, or modify?** Typically place it in the **body**, accompanied by a schema and media type.
 
-Đây là quy tắc định hướng, không thay thế việc xem xét semantics của từng API. Ví dụ, một endpoint xuất báo cáo có thể dùng body để gửi bộ tiêu chí phức tạp qua `POST`; lúc đó phải ghi rõ hành vi của method và quy tắc xử lý thử lại.
+These are guiding principles, not a substitute for examining the semantics of each API. For example, a report export endpoint might use a body to send complex criteria via `POST`; in that case, document the method's behavior and retry handling rules clearly.
 
-## 7. Kiểm tra hợp lệ theo đúng vị trí nhận dữ liệu
+## 7. Validating Input According to Where It Is Received
 
-Phân bổ dữ liệu rõ ràng giúp server biết **cần kiểm tra gì, ở lớp nào và báo lỗi ở đâu**.
+Clear data allocation helps the server know **what to validate, at which layer, and where to report errors**.
 
-| Nơi nhận | Kiểm tra tiêu biểu | Ví dụ không hợp lệ |
+| Input location | Typical checks | Invalid examples |
 | --- | --- | --- |
-| **Path** | Route, định dạng ID, giới hạn độ dài, tài nguyên tồn tại, quyền truy cập tài nguyên | `/v1/products/../../admin` hoặc ID không đúng quy tắc |
-| **Query** | Tên tham số, kiểu, tập giá trị, khoảng giá trị, số lần lặp, giới hạn phân trang | `?limit=-10`, `?sort=internalSecret` |
-| **Header** | Cú pháp credential, media type, ETag, kích thước, điều kiện giao thức | `Content-Type: text/plain` nhưng endpoint chỉ hỗ trợ JSON |
-| **Body** | Parse nội dung, schema, field bắt buộc/chỉ đọc, độ dài, kiểu, quan hệ chéo và quy tắc nghiệp vụ | `{"quantity": -2}` hoặc ghi field `createdAt` chỉ đọc |
+| **Path** | Route, ID format, length limit, resource existence, resource access permission | `/v1/products/../../admin` or ID violating format rules |
+| **Query** | Parameter name, type, value set, value range, occurrence count, pagination limits | `?limit=-10`, `?sort=internalSecret` |
+| **Header** | Credential syntax, media type, ETag, size, protocol preconditions | `Content-Type: text/plain` when the endpoint only supports JSON |
+| **Body** | Payload parsing, schema, required/read-only fields, length, types, cross-field relationships, and business rules | `{"quantity": -2}` or writing the read-only `createdAt` field |
 
-Một luồng xử lý thường là:
+A typical processing flow is:
 
 ```mermaid
 flowchart TD
-    A["Nhận request"] --> B["Nhận diện method và route; giải mã an toàn"]
-    B --> C["Kiểm tra metadata, xác thực và quyền"]
-    C --> D["Parse và chuẩn hóa path, query, header, body"]
-    D --> E["Kiểm tra schema và giá trị đầu vào"]
-    E --> F["Kiểm tra quy tắc nghiệp vụ và điều kiện cập nhật"]
-    F --> G["Thực hiện đọc hoặc ghi"]
-    G --> H["Trả mã trạng thái, header và nội dung phản hồi"]
-    C --> I["Trả lỗi phù hợp"]
+    A["Receive request"] --> B["Identify method and route; decode safely"]
+    B --> C["Check metadata, authentication, and authorization"]
+    C --> D["Parse and normalize path, query, header, body"]
+    D --> E["Validate schema and input values"]
+    E --> F["Check business rules and update preconditions"]
+    F --> G["Execute read or write"]
+    G --> H["Return status code, headers, and response payload"]
+    C --> I["Return appropriate error"]
     D --> I
     E --> I
     F --> I
 ```
 
-Thứ tự chi tiết tùy kiến trúc, nhưng cần bảo đảm **không thực hiện cập nhật trước khi các kiểm tra cần thiết hoàn tất**. Giải mã URL phải được thực hiện nhất quán; tránh tình huống proxy, router và ứng dụng hiểu khác nhau về cùng một path. Không ghép trực tiếp path/query/body vào câu lệnh SQL hoặc đường dẫn tệp: luôn sử dụng API truy vấn có tham số và kiểm tra chặt các giá trị định tuyến.
+The exact order depends on the architecture, but it must ensure **no update is performed before required checks complete**. URL decoding must be performed consistently; avoid situations where the proxy, router, and application interpret the same path differently. Never concatenate path/query/body directly into SQL statements or file paths: always use parameterized query APIs and strictly validate routing values.
 
-Với một endpoint cập nhật, validation có ít nhất ba tầng:
+For an update endpoint, validation has at least three layers:
 
-- **Cú pháp:** nội dung JSON parse được không, tham số `limit` có là số nguyên không, `If-Match` có đúng định dạng không?
-- **Hợp đồng:** có đủ field yêu cầu, chỉ gửi field được phép ghi, đúng enum và giới hạn độ dài, đúng media type không?
-- **Nghiệp vụ và quyền:** sản phẩm có tồn tại, người gọi được sửa giá, giá không âm, điều kiện phiên bản còn đúng không?
+- **Syntax:** can the JSON body be parsed, is the `limit` parameter an integer, is `If-Match` properly formatted?
+- **Contract:** are required fields present, are only writable fields sent, do enums and length limits match, is the media type valid?
+- **Business and authorization:** does the product exist, is the caller allowed to change the price, is the price non-negative, is the version precondition still valid?
 
-Nên có chính sách rõ cho **field không nhận biết** và **tham số trùng**; trong API cập nhật, âm thầm nhận mọi field rất dễ dẫn đến lỗi *mass assignment* (client ghi được thuộc tính nội bộ hoặc trường không được cấp phép).
+There should be a clear policy for **unrecognized fields** and **duplicate parameters**; in an update API, silently accepting every field easily leads to *mass assignment* vulnerabilities (clients writing internal attributes or unauthorized fields).
 
-### Phản hồi lỗi cho client
+### Error Responses to the Client
 
-HTTP status giúp client phân loại lỗi, còn body lỗi cần chỉ rõ trường và vị trí sai. Những mã thường gặp:
+The HTTP status helps the client classify the error, while the error body should pinpoint the invalid field and location. Common status codes:
 
-| Mã | Khi nào dùng |
+| Code | When to use |
 | --- | --- |
-| `400 Bad Request` | Request sai cú pháp hoặc tham số không thể phân tích theo hợp đồng |
-| `401 Unauthorized` | Thiếu hoặc không hợp lệ thông tin xác thực |
-| `403 Forbidden` | Đã nhận diện người gọi nhưng không được phép thao tác |
-| `404 Not Found` | Không tìm thấy tài nguyên/route đích (hoặc không tiết lộ sự tồn tại theo chính sách bảo mật) |
-| `406 Not Acceptable` | Không thể tạo biểu diễn đáp ứng `Accept` |
-| `409 Conflict` | Xung đột với trạng thái hiện tại hoặc bất biến nghiệp vụ |
-| `412 Precondition Failed` | Điều kiện như `If-Match` không thỏa |
-| `415 Unsupported Media Type` | Không hỗ trợ `Content-Type` của body |
-| `422 Unprocessable Content` | Cú pháp và media type hiểu được nhưng nội dung vi phạm ràng buộc ngữ nghĩa/schema |
-| `428 Precondition Required` | Endpoint yêu cầu điều kiện cập nhật, chẳng hạn `If-Match`, nhưng client chưa gửi |
+| `400 Bad Request` | Malformed request syntax or parameter cannot be parsed per contract |
+| `401 Unauthorized` | Missing or invalid authentication credentials |
+| `403 Forbidden` | Caller identified but not permitted to perform the operation |
+| `404 Not Found` | Target resource/route not found (or hiding existence per security policy) |
+| `406 Not Acceptable` | Unable to produce a representation matching `Accept` |
+| `409 Conflict` | Conflict with current state or business invariant |
+| `412 Precondition Failed` | Precondition such as `If-Match` not satisfied |
+| `415 Unsupported Media Type` | Unsupported `Content-Type` of the body |
+| `422 Unprocessable Content` | Syntax and media type understood, but content violates semantic/schema constraints |
+| `428 Precondition Required` | Endpoint requires an update precondition, such as `If-Match`, which the client omitted |
 
-Ranh giới giữa `400` và `422` là một **lựa chọn trong hợp đồng** đối với nhiều lỗi validation; quan trọng là nhất quán và được mô tả. Nếu API dùng *Problem Details for HTTP APIs* (`application/problem+json`), có thể trả:
+The boundary between `400` and `422` is a **contract choice** for many validation errors; what matters is consistency and documentation. If the API uses *Problem Details for HTTP APIs* (`application/problem+json`), it can return:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -301,11 +301,11 @@ Content-Type: application/problem+json
 }
 ```
 
-`type`, `title`, `status` và `detail` theo cấu trúc Problem Details; mảng `errors` là **phần mở rộng do API tự định nghĩa**, không phải field bắt buộc của chuẩn. Thuộc tính `in` có thể dùng một tập quy ước ổn định như `path`, `query`, `header`, `body` để client định vị lỗi. Không đưa bí mật hoặc dữ liệu nội bộ nhạy cảm vào thông báo lỗi.
+`type`, `title`, `status`, and `detail` follow the Problem Details structure; the `errors` array is an **API-defined extension**, not a required field of the standard. The `in` property can use a stable set of conventions such as `path`, `query`, `header`, `body` so the client can locate the error. Do not include secrets or sensitive internal data in error messages.
 
-## 8. Ví dụ đầy đủ: cập nhật giá sản phẩm có kiểm soát
+## 8. Complete Example: Controlled Product Price Update
 
-Giả sử API cho phép vai trò quản lý cập nhật giá sản phẩm. Trước tiên, client đọc tài nguyên và nhận ETag:
+Suppose an API allows a manager role to update product prices. First, the client reads the resource and receives an ETag:
 
 ```http
 GET /v1/products/p_42 HTTP/1.1
@@ -324,7 +324,7 @@ ETag: "v8"
 }
 ```
 
-Sau đó client gửi thay đổi:
+Then the client sends the change:
 
 ```http
 PATCH /v1/products/p_42 HTTP/1.1
@@ -338,16 +338,16 @@ If-Match: "v8"
 }
 ```
 
-Máy chủ phải hiểu từng nơi nhận:
+The server must understand each input source:
 
-| Nguồn | Dữ liệu | Trách nhiệm xử lý |
+| Source | Data | Processing responsibility |
 | --- | --- | --- |
-| Path | `p_42` | Xác định sản phẩm đích; kiểm tra tồn tại và quyền với sản phẩm này |
-| Query | Không có | Không có tùy chọn đọc hoặc lọc |
-| Header | Bearer token, `Accept`, `Content-Type`, `If-Match` | Xác thực, thương lượng định dạng, parse đúng Merge Patch, kiểm tra ETag |
-| Body | `{"price": 149000}` | Kiểm tra giá là số hợp lệ, không âm và trường `price` được phép chỉnh sửa |
+| Path | `p_42` | Identify target product; check existence and permission for this product |
+| Query | None | No read or filter options |
+| Header | Bearer token, `Accept`, `Content-Type`, `If-Match` | Authentication, content negotiation, parse Merge Patch properly, verify ETag |
+| Body | `{"price": 149000}` | Validate price is a valid number, non-negative, and `price` is editable |
 
-Nếu mọi điều kiện đúng, server cập nhật atomically theo phiên bản tài nguyên và có thể trả:
+If all conditions hold, the server updates atomically against the resource version and can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -362,39 +362,39 @@ ETag: "v9"
 }
 ```
 
-Nếu ETag đã thay đổi do một request khác cập nhật trước, server trả `412` để client lấy lại dữ liệu và quyết định xử lý xung đột. Nếu body gửi `{"price": -20}`, server từ chối theo schema/quy tắc nghiệp vụ (chẳng hạn `422`). Nếu người gọi không có quyền đổi giá, trả lỗi quyền phù hợp. Mỗi loại dữ liệu được kiểm tra theo **ý nghĩa và vị trí** của nó.
+If the ETag changed because another request updated it first, the server returns `412` so the client re-reads the data and decides how to resolve the conflict. If the body sends `{"price": -20}`, the server rejects it per schema/business rules (for example, `422`). If the caller lacks permission to change the price, return the appropriate authorization error. Each piece of data is validated according to **its meaning and location**.
 
-## 9. Bảo mật, hiệu năng và khả năng tương thích
+## 9. Security, Performance, and Compatibility
 
-Quyết định đặt dữ liệu có tác động ngoài chuyện route đẹp hay xấu:
+Data placement decisions have consequences beyond whether a route looks neat or ugly:
 
-**Bảo mật và quyền riêng tư.** Path và query thường lọt vào access log, lịch sử và hệ thống quan sát. Header xác thực cũng có thể bị lộ nếu ghi log sai. Sử dụng HTTPS, che hoặc loại bỏ bí mật khỏi log, giới hạn kích thước request, kiểm tra quyền trên từng tài nguyên, và không tin dữ liệu client chỉ vì nó nằm ở một vị trí cụ thể. Đặt dữ liệu nhạy cảm trong body không loại bỏ nhu cầu mã hóa đường truyền và bảo vệ log.
+**Security and privacy.** Path and query frequently end up in access logs, history, and observability systems. Authentication headers can also leak if logged improperly. Use HTTPS, mask or strip secrets from logs, limit request sizes, enforce per-resource authorization, and never trust client data just because it appears in a particular location. Putting sensitive data in the body does not eliminate the need for transport encryption and log protection.
 
-**Cache và hiệu năng.** Với `GET`, path và query tạo nên URI được truy xuất, thường ảnh hưởng cache key. Nếu biểu diễn thay đổi theo `Accept-Language` hoặc `Accept`, cần cấu hình cache và `Vary` phù hợp. Đừng chuyển bộ lọc lớn vào body của `GET` rồi giả định mọi proxy và cache sẽ xử lý giống nhau. Giới hạn `limit` để bảo vệ hệ thống khỏi request quá tải.
+**Caching and performance.** For `GET`, path and query form the target URI, which typically affects the cache key. If representations vary by `Accept-Language` or `Accept`, configure caching and `Vary` appropriately. Do not move large filters into a `GET` body and assume all proxies and caches will handle it identically. Cap `limit` to protect the system from overloaded requests.
 
-**Độ tin cậy khi thử lại.** `GET` có semantics an toàn; `PUT` và `DELETE` có semantics idempotent ở mức HTTP. `POST` thường cần cơ chế riêng nếu client muốn thử lại mà không tạo trùng đối tượng, ví dụ `Idempotency-Key` được API thiết kế hỗ trợ. Khóa này cần quy tắc về cùng khóa/cùng payload, phạm vi và thời gian hiệu lực; chỉ thêm header không tự động tạo tính idempotent.
+**Retry reliability.** `GET` has safe semantics; `PUT` and `DELETE` have idempotent semantics at the HTTP level. `POST` typically needs its own mechanism if clients want to retry without creating duplicate objects, such as an `Idempotency-Key` supported by the API design. This key requires rules for same-key/same-payload, scope, and expiration; merely adding a header does not automatically create idempotency.
 
-**Khả năng tương thích.** Vị trí tham số là một phần của hợp đồng. Chuyển `status` từ query sang body hoặc đổi tên path parameter có thể làm hỏng client hiện có dù giá trị không đổi. Khi mở rộng API, ưu tiên bổ sung tham số tùy chọn với giá trị mặc định được công bố, mô tả field chỉ đọc/cho phép ghi, và có kế hoạch versioning hoặc migration cho thay đổi phá vỡ tương thích.
+**Compatibility.** Parameter placement is part of the contract. Moving `status` from query to body or renaming a path parameter can break existing clients even if the values are unchanged. When extending an API, prefer adding optional parameters with published defaults, document read-only/writable fields, and plan versioning or migration for breaking changes.
 
-## 10. Các lỗi thiết kế dễ gặp
+## 10. Common Design Mistakes
 
-| Thiết kế có vấn đề | Tại sao dễ gây lỗi | Hướng xử lý |
+| Problematic design | Why it causes errors | How to fix |
 | --- | --- | --- |
-| `GET /v1/orders?token=secret` | Token xuất hiện trong URI và nhiều loại log | Dùng cơ chế xác thực qua header phù hợp |
-| `GET /v1/orders` với body `{"status":"paid"}` | Không có semantics body GET dùng chung, dễ khác hành vi giữa thành phần HTTP | Dùng query cho bộ lọc đọc thông thường |
-| `PATCH /v1/products/p_42?price=149000` | Giá cần ghi bị trộn với lựa chọn kết quả; khó biểu diễn schema cập nhật | Đưa thay đổi vào body PATCH |
-| `POST /v1/orders` với `customerId` trong header riêng | Trường nghiệp vụ bị giấu trong metadata giao thức | Đưa `customerId` vào schema body |
-| `PATCH` nhận toàn bộ field của đối tượng lưu trữ | Có nguy cơ sửa ID, quyền, giá trị hệ thống ngoài ý muốn | Chỉ chấp nhận allowlist field được phép cập nhật |
-| `?limit=999999` không giới hạn | Nguy cơ truy vấn quá nặng, tiêu tốn bộ nhớ và băng thông | Đặt ngưỡng tối đa và trả lỗi rõ ràng |
-| `If-Match` bị bỏ qua khi cập nhật | Hai người cùng sửa có thể ghi đè lẫn nhau | Áp dụng kiểm tra điều kiện một cách nguyên tử |
+| `GET /v1/orders?token=secret` | Token appears in the URI and many log types | Use an appropriate header-based authentication mechanism |
+| `GET /v1/orders` with body `{"status":"paid"}` | No shared GET body semantics; behavior easily diverges across HTTP components | Use query parameters for standard read filters |
+| `PATCH /v1/products/p_42?price=149000` | Price to write is mixed with result selection; hard to express update schema | Put changes in the PATCH body |
+| `POST /v1/orders` with `customerId` in a custom header | Business field hidden inside protocol metadata | Put `customerId` in the body schema |
+| `PATCH` accepts all fields of the stored object | Risks modifying IDs, permissions, or system values unintentionally | Accept only an allowlist of updatable fields |
+| Unbounded `?limit=999999` | Risk of heavy queries, excessive memory and bandwidth use | Set a maximum threshold and return a clear error |
+| `If-Match` ignored on update | Two concurrent editors can overwrite each other | Apply conditional checks atomically |
 
-Không có quy tắc “mọi ID đều phải ở path” hay “mọi query đều tùy chọn” áp dụng cho mọi API. Điều quan trọng là **ngữ nghĩa nhất quán, có tài liệu, có validation và phù hợp hành vi HTTP**.
+There is no universal rule that “every ID must be in the path” or “every query must be optional” for all APIs. What matters is **consistent semantics, documentation, validation, and alignment with HTTP behavior**.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Tình huống A.** Xây endpoint cho nhân viên CSKH xem 20 đơn hàng mới nhất của khách hàng `c_100`, chỉ những đơn đã giao, hiển thị thông báo tiếng Việt. Hệ thống yêu cầu xác thực.
+**Scenario A.** Build an endpoint for customer support staff to view the 20 newest orders of customer `c_100`, only those that have been delivered, displaying messages in Vietnamese. The system requires authentication.
 
-Một thiết kế có thể là:
+A possible design is:
 
 ```http
 GET /v1/customers/c_100/orders?status=delivered&sort=-createdAt&limit=20 HTTP/1.1
@@ -404,23 +404,23 @@ Accept: application/json
 Accept-Language: vi
 ```
 
-Hãy tự giải thích: `c_100` ở path vì nó xác định khách hàng/tập đơn hàng cần đọc; `status`, `sort`, `limit` ở query vì chúng chọn dữ liệu trả về; `Authorization` và `Accept-Language` là metadata; request đọc này không cần body. Server vẫn phải kiểm tra nhân viên CSKH có quyền xem đơn hàng của `c_100`.
+Explain to yourself: `c_100` is in the path because it identifies the customer/order collection to read; `status`, `sort`, and `limit` are in the query because they select the returned data; `Authorization` and `Accept-Language` are metadata; this read request needs no body. The server must still verify that the support staff member is authorized to view `c_100`'s orders.
 
-**Tình huống B.** Khách hàng đổi số điện thoại liên hệ trên tài khoản. Chọn nơi đặt `customerId`, số điện thoại mới, access token và ETag hiện tại.
+**Scenario B.** A customer changes the contact phone number on their account. Choose where to place `customerId`, the new phone number, the access token, and the current ETag.
 
-Đáp án tham khảo: `customerId` ở path như `PATCH /v1/customers/c_100`; số điện thoại mới ở body theo schema cập nhật; access token trong `Authorization`; ETag hiện tại trong `If-Match`. Số điện thoại phải được chuẩn hóa và kiểm tra hợp lệ; server phải xác minh người gọi được thay đổi dữ liệu của khách hàng này, đồng thời xử lý phiên bản không còn khớp.
+Reference answer: `customerId` in the path such as `PATCH /v1/customers/c_100`; the new phone number in the body per the update schema; the access token in `Authorization`; the current ETag in `If-Match`. The phone number must be normalized and validated; the server must verify the caller is allowed to modify this customer's data while handling version mismatches.
 
-**Tự kiểm tra hợp đồng:** trước khi công bố endpoint, hãy trả lời được ai gửi từng field, field nằm ở đâu, kiểu và giới hạn là gì, có bắt buộc không, default là gì, quyền nào cần có, và client sẽ nhận mã/status/body lỗi gì khi vi phạm.
+**Contract self-check:** before publishing an endpoint, make sure you can answer who sends each field, where it is located, what its type and bounds are, whether it is required, what the default is, what permissions are needed, and what HTTP status/error body the client will receive on violation.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Path xác định “đang nói đến tài nguyên nào”; query xác định “muốn lựa chọn hoặc đọc tài nguyên theo cách nào”; header mô tả “điều kiện giao tiếp và xử lý”; body chứa “nội dung cần tiếp nhận, tạo hoặc thay đổi”.** HTTP method quyết định hành vi của thao tác. Khi bốn nơi này được phân bổ nhất quán, API dễ hiểu hơn với bên tích hợp, kiểm tra đầu vào chính xác hơn và ít lỗi hơn khi mở rộng hoặc cập nhật.
+**Path identifies “which resource we are talking about”; query specifies “how we want to select or read the resource”; header describes “communication and processing conditions”; body contains “the content to receive, create, or change”.** The HTTP method determines the operation's behavior. When these four places are allocated consistently, the API is easier for integrators to understand, validates inputs more accurately, and suffers fewer bugs during expansion or updates.
 
-### Chuẩn tham khảo
+### Reference Standards
 
-- RFC 9110 — *HTTP Semantics*: method, request, header, content negotiation, precondition và status code.
-- RFC 3986 — *Uniform Resource Identifier (URI): Generic Syntax*: cấu trúc và mã hóa URI.
-- RFC 5789 — *PATCH Method for HTTP*: ngữ nghĩa method `PATCH`.
-- RFC 7396 — *JSON Merge Patch*: định dạng `application/merge-patch+json`.
-- RFC 6902 — *JSON Patch*: định dạng `application/json-patch+json`.
-- RFC 9457 — *Problem Details for HTTP APIs*: phản hồi lỗi có cấu trúc.
+- RFC 9110 — *HTTP Semantics*: methods, requests, headers, content negotiation, preconditions, and status codes.
+- RFC 3986 — *Uniform Resource Identifier (URI): Generic Syntax*: URI structure and encoding.
+- RFC 5789 — *PATCH Method for HTTP*: `PATCH` method semantics.
+- RFC 7396 — *JSON Merge Patch*: `application/merge-patch+json` format.
+- RFC 6902 — *JSON Patch*: `application/json-patch+json` format.
+- RFC 9457 — *Problem Details for HTTP APIs*: structured error responses.

@@ -1,26 +1,26 @@
-# Viết validation cho ràng buộc dữ liệu đầu vào
+# Writing Validation for Input Data Constraints
 
-Input variable là giao diện để người dùng cung cấp dữ liệu cho một Terraform module. Khai báo type giúp Terraform hiểu cấu trúc dữ liệu, nhưng chỉ type constraint thường chưa đủ để bảo đảm giá trị có ý nghĩa với hạ tầng. Một biến có thể đúng kiểu string nhưng chứa tên rỗng; một biến number có thể là số âm; một danh sách CIDR có thể chứa phần tử trùng; một object có thể có các cổng không hợp lệ.
+An input variable is the interface through which users supply data to a Terraform module. Declaring a type helps Terraform understand the data structure, but a type constraint alone is often not enough to ensure a value makes sense for infrastructure. A string variable might be the right type yet contain an empty name; a number variable might be negative; a list of CIDRs might contain duplicate elements; an object might have invalid ports.
 
-**Variable validation** cho phép đặt các điều kiện nghiệp vụ ngay tại nơi khai báo input. Terraform kiểm tra giá trị được truyền vào module và dừng với thông báo rõ ràng khi điều kiện không đạt. Nhờ đó, lỗi được phát hiện gần giao diện module, trước khi một cấu hình sai đi sâu vào resource hoặc tạo ra thay đổi hạ tầng không mong muốn.
+**Variable validation** lets you place domain rules right where inputs are declared. Terraform checks the values passed into the module and stops with a clear message when a condition is not met. As a result, errors are caught near the module interface before a misconfiguration propagates into resources or causes unwanted infrastructure changes.
 
-Bài học này trình bày cách kết hợp type constraint với validation, kiểm tra chuỗi, số, danh sách, map và object, viết điều kiện giữa nhiều input, xử lý null, chọn thông báo lỗi hữu ích và phân biệt input validation với precondition, postcondition và check block.
+This lesson covers how to combine type constraints with validation, validate strings, numbers, lists, maps, and objects, write conditions across multiple inputs, handle null values, craft useful error messages, and distinguish input validation from preconditions, postconditions, and check blocks.
 
-## 1. Vì sao cần validation cho input?
+## 1. Why Do Inputs Need Validation?
 
-Một module Terraform thường nhận các giá trị như:
+A Terraform module commonly receives values such as:
 
-- Tên resource, môi trường và tag.
-- CIDR của VPC/subnet.
-- Kích thước instance hoặc dung lượng lưu trữ.
-- Số lượng replica, node hoặc subnet.
-- Cổng mạng, protocol và danh sách nguồn truy cập.
-- Tên bucket, database hoặc service.
-- Các object mô tả cấu hình workload.
+- Resource names, environments, and tags.
+- VPC/subnet CIDRs.
+- Instance sizes or storage capacities.
+- Replica, node, or subnet counts.
+- Network ports, protocols, and allowed source lists.
+- Bucket, database, or service names.
+- Objects describing workload configuration.
 
-Nếu chỉ kiểm tra kiểu dữ liệu, nhiều giá trị không hợp lệ vẫn có thể đi vào cấu hình.
+If you only check data types, many invalid values can still enter the configuration.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 variable "environment" {
@@ -28,66 +28,66 @@ variable "environment" {
 }
 ~~~
 
-Khai báo trên chấp nhận bất kỳ chuỗi nào, bao gồm "prodution" bị gõ sai, chuỗi rỗng hoặc một giá trị không nằm trong danh sách môi trường được hỗ trợ.
+The declaration above accepts any string, including a misspelled "prodution", an empty string, or a value outside the supported list of environments.
 
-Có thể bổ sung validation:
+Validation can be added:
 
 ~~~hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment phải là dev, staging hoặc production."
+    error_message = "environment must be dev, staging, or production."
   }
 }
 ~~~
 
-Giờ đây, giá trị phải vừa là string vừa thuộc tập giá trị cho phép.
+Now, the value must both be a string and belong to the allowed set of values.
 
-### 1.1. Validation giúp bảo vệ giao diện module
+### 1.1. Validation Protects the Module Interface
 
-Input là hợp đồng giữa module và người gọi. Nếu hợp đồng chỉ mô tả tên biến mà không mô tả điều kiện hợp lệ, người dùng phải tự đoán giới hạn.
+Inputs are the contract between a module and its callers. If the contract only describes variable names without describing validity constraints, users have to guess the limits.
 
-Validation có thể:
+Validation can:
 
-- Chặn giá trị sai trước khi Terraform thực hiện thay đổi.
-- Đưa quy tắc nghiệp vụ về gần input liên quan.
-- Giải thích rõ giá trị nào được chấp nhận.
-- Giảm lỗi lặp lại giữa nhiều root module.
-- Làm cho module tái sử dụng dễ dự đoán hơn.
-- Hỗ trợ CI/CD kiểm tra cấu hình trước khi apply.
+- Block bad values before Terraform performs changes.
+- Bring business rules close to the relevant input.
+- Clearly explain which values are accepted.
+- Reduce repeated errors across multiple root modules.
+- Make reusable modules more predictable.
+- Help CI/CD check configurations before apply.
 
-Validation không thay thế review plan, quyền truy cập hoặc kiểm thử provider. Nó chỉ kiểm tra các điều kiện được khai báo trong cấu hình.
+Validation does not replace plan review, access permissions, or provider testing. It only checks the conditions declared in the configuration.
 
-## 2. Cấu trúc variable validation
+## 2. Variable Validation Structure
 
-Một variable block có thể chứa type, default, description, nullable, sensitive và một hoặc nhiều validation block.
+A variable block can contain type, default, description, nullable, sensitive, and one or more validation blocks.
 
 ~~~hcl
 variable "instance_name" {
-  description = "Tên logic của instance"
+  description = "Logical name of the instance"
   type        = string
   nullable    = false
 
   validation {
     condition     = length(trimspace(var.instance_name)) > 0
-    error_message = "instance_name không được để trống."
+    error_message = "instance_name must not be empty."
   }
 }
 ~~~
 
-Hai thuộc tính quan trọng trong validation:
+Two key attributes in validation:
 
-- **condition:** biểu thức phải trả về giá trị boolean true khi input hợp lệ.
-- **error_message:** thông báo Terraform hiển thị khi condition không đạt.
+- **condition:** an expression that must return the boolean value true when the input is valid.
+- **error_message:** the message Terraform displays when condition fails.
 
-Nếu condition là false, Terraform báo lỗi validation và không tiếp tục thao tác theo cấu hình đó. Nếu biểu thức chưa thể xác định vì giá trị còn unknown, việc đánh giá có thể được trì hoãn cho tới khi Terraform biết giá trị.
+If condition is false, Terraform reports a validation error and does not proceed with operations using that configuration. If the expression cannot be determined yet because the value is still unknown, evaluation may be deferred until Terraform knows the value.
 
-### 2.1. Validation thuộc về variable đang khai báo
+### 2.1. Validation Belongs to the Declared Variable
 
-Trong validation của biến, có thể tham chiếu chính biến đó qua `var.<name>`:
+Inside a variable's validation, you can reference that variable itself via `var.<name>`:
 
 ~~~hcl
 variable "project_name" {
@@ -95,16 +95,16 @@ variable "project_name" {
 
   validation {
     condition     = length(var.project_name) >= 3
-    error_message = "project_name phải có ít nhất 3 ký tự."
+    error_message = "project_name must be at least 3 characters long."
   }
 }
 ~~~
 
-Quy tắc này gắn trực tiếp với input `project_name`. Khi đọc module, người dùng có thể thấy type và điều kiện chấp nhận của biến ở cùng một nơi.
+This rule is attached directly to the `project_name` input. When reading the module, users can see the variable's type and acceptance conditions in one place.
 
-### 2.2. Có thể khai báo nhiều validation block
+### 2.2. Multiple Validation Blocks Can Be Declared
 
-Một biến có thể có nhiều điều kiện độc lập để thông báo lỗi tập trung vào từng quy tắc:
+A variable can have multiple independent conditions so error messages focus on each rule:
 
 ~~~hcl
 variable "project_name" {
@@ -112,73 +112,73 @@ variable "project_name" {
 
   validation {
     condition     = length(trimspace(var.project_name)) > 0
-    error_message = "project_name không được để trống."
+    error_message = "project_name must not be empty."
   }
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{2,31}$", var.project_name))
-    error_message = "project_name phải bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch ngang."
+    error_message = "project_name must start with a lowercase letter and contain only lowercase letters, numbers, or hyphens."
   }
 }
 ~~~
 
-Tách các quy tắc giúp người đọc hiểu điều kiện nào đang được kiểm tra. Tránh gom quá nhiều logic vào một condition dài khó đọc.
+Separating rules helps readers understand which condition is being checked. Avoid packing too much logic into a single long, hard-to-read condition.
 
-## 3. Phân biệt type constraint và validation
+## 3. Distinguishing Type Constraints and Validation
 
-Type constraint xác định hình dạng dữ liệu. Validation xác định giá trị có đáp ứng quy tắc nghiệp vụ hay không.
+Type constraints define the shape of data. Validation determines whether values satisfy business rules.
 
-| Cơ chế | Kiểm tra | Ví dụ |
+| Mechanism | Checks | Example |
 |---|---|---|
-| `type = string` | Giá trị có thể được chuyển thành string theo quy tắc kiểu | Tên môi trường |
-| `type = number` | Giá trị có thể được chuyển thành number | Số lượng instance |
-| `type = list(string)` | Danh sách các phần tử string | Danh sách CIDR |
-| `type = object({...})` | Object có các thuộc tính theo schema | Cấu hình ingress rule |
-| `validation` | Quy tắc về nội dung, giới hạn và quan hệ giá trị | Port nằm trong khoảng hợp lệ |
+| `type = string` | Whether the value can be converted to a string according to type rules | Environment name |
+| `type = number` | Whether the value can be converted to a number | Instance count |
+| `type = list(string)` | A list of string elements | List of CIDRs |
+| `type = object({...})` | An object with attributes matching a schema | Ingress rule configuration |
+| `validation` | Rules on content, limits, and value relationships | Port within valid range |
 
-Type conversion của Terraform có thể chuyển đổi một số giá trị tương thích. Vì vậy, không nên coi việc khai báo type là kiểm tra nghiệp vụ đầy đủ.
+Terraform's type conversion can convert certain compatible values. Therefore, type declarations should not be treated as complete domain validation.
 
-Ví dụ `number` vẫn có thể là số âm hoặc số thập phân trong khi module chỉ chấp nhận số nguyên dương.
+For example, `number` can still be negative or a decimal when the module only accepts positive integers.
 
 ~~~hcl
 variable "replica_count" {
-  description = "Số replica cần triển khai"
+  description = "Number of replicas to deploy"
   type        = number
 
   validation {
     condition     = var.replica_count >= 1 && var.replica_count <= 10 && var.replica_count == floor(var.replica_count)
-    error_message = "replica_count phải là số nguyên từ 1 đến 10."
+    error_message = "replica_count must be an integer between 1 and 10."
   }
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Type constraint yêu cầu giá trị dạng number.
-- Điều kiện thứ nhất đặt giới hạn từ 1 đến 10.
-- Điều kiện thứ hai yêu cầu số nguyên.
+- The type constraint requires a number value.
+- The first condition sets bounds from 1 to 10.
+- The second condition requires an integer.
 
-## 4. Kiểm tra chuỗi
+## 4. Validating Strings
 
-Chuỗi thường được dùng cho tên, environment, region, identifier và tag. Các điều kiện phổ biến gồm không rỗng, độ dài, prefix, suffix và tập ký tự.
+Strings are commonly used for names, environments, regions, identifiers, and tags. Common conditions include non-empty checks, length, prefixes, suffixes, and character sets.
 
-### 4.1. Không cho phép chuỗi rỗng hoặc chỉ có khoảng trắng
+### 4.1. Disallowing Empty or Whitespace-Only Strings
 
 ~~~hcl
 variable "service_name" {
-  description = "Tên dịch vụ"
+  description = "Service name"
   type        = string
 
   validation {
     condition     = length(trimspace(var.service_name)) > 0
-    error_message = "service_name phải có ít nhất một ký tự không phải khoảng trắng."
+    error_message = "service_name must contain at least one non-whitespace character."
   }
 }
 ~~~
 
-`trimspace` loại bỏ khoảng trắng ở hai đầu trước khi kiểm tra độ dài. Cách này ngăn các giá trị như "   " được xem là tên hợp lệ.
+`trimspace` strips leading and trailing whitespace before checking length. This prevents values like "   " from being treated as valid names.
 
-### 4.2. Kiểm tra độ dài
+### 4.2. Checking Length
 
 ~~~hcl
 variable "bucket_prefix" {
@@ -186,14 +186,14 @@ variable "bucket_prefix" {
 
   validation {
     condition     = length(var.bucket_prefix) >= 3 && length(var.bucket_prefix) <= 20
-    error_message = "bucket_prefix phải có độ dài từ 3 đến 20 ký tự."
+    error_message = "bucket_prefix must be between 3 and 20 characters long."
   }
 }
 ~~~
 
-Độ dài hợp lệ phụ thuộc quy ước naming của tổ chức hoặc giới hạn dịch vụ. Nếu provider/service có giới hạn riêng, nên đối chiếu tài liệu nền tảng thay vì tự đặt con số tùy ý.
+Valid lengths depend on the organization's naming conventions or service limits. If a provider/service has specific limits, cross-check platform documentation rather than picking arbitrary numbers.
 
-### 4.3. Kiểm tra định dạng bằng regex
+### 4.3. Checking Format with Regex
 
 ~~~hcl
 variable "resource_name" {
@@ -201,23 +201,23 @@ variable "resource_name" {
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{2,31}$", var.resource_name))
-    error_message = "resource_name phải dài 3-32 ký tự, bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch ngang."
+    error_message = "resource_name must be 3-32 characters long, start with a lowercase letter, and contain only lowercase letters, numbers, or hyphens."
   }
 }
 ~~~
 
-`regex` trả về lỗi nếu chuỗi không khớp. `can` chuyển việc kiểm tra đó thành boolean để dùng trong condition.
+`regex` returns an error if the string does not match. `can` converts that check into a boolean for use in the condition.
 
-Biểu thức trên có ý nghĩa:
+The expression above means:
 
-- `^` bắt đầu chuỗi.
-- `[a-z]` ký tự đầu là chữ thường.
-- `[a-z0-9-]{2,31}` có thêm 2 tới 31 ký tự hợp lệ.
-- `$` kết thúc chuỗi.
+- `^` start of string.
+- `[a-z]` first character is a lowercase letter.
+- `[a-z0-9-]{2,31}` followed by 2 to 31 valid characters.
+- `$` end of string.
 
-Không dùng regex phức tạp khi một hàm đơn giản như `contains`, `startswith` hoặc `length` đã diễn đạt đủ quy tắc. Regex khó đọc sẽ làm việc bảo trì validation tốn kém hơn.
+Do not use complex regex when simpler functions such as `contains`, `startswith`, or `length` express the rule clearly. Hard-to-read regexes make maintaining validation more expensive.
 
-### 4.4. Giới hạn tập giá trị
+### 4.4. Restricting the Set of Values
 
 ~~~hcl
 variable "environment" {
@@ -225,14 +225,14 @@ variable "environment" {
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment chỉ nhận dev, staging hoặc production."
+    error_message = "environment only accepts dev, staging, or production."
   }
 }
 ~~~
 
-Cách này phù hợp với enum nhỏ và ổn định. Nếu tập giá trị được dùng ở nhiều nơi, hãy duy trì một quy ước thống nhất trong module hoặc tổ chức.
+This approach fits small, stable enums. If the set of values is used in multiple places, maintain a consistent convention across the module or organization.
 
-### 4.5. Kiểm tra prefix hoặc suffix
+### 4.5. Checking Prefixes or Suffixes
 
 ~~~hcl
 variable "log_group_name" {
@@ -240,34 +240,34 @@ variable "log_group_name" {
 
   validation {
     condition     = startswith(var.log_group_name, "/platform/")
-    error_message = "log_group_name phải bắt đầu bằng /platform/."
+    error_message = "log_group_name must start with /platform/."
   }
 }
 ~~~
 
-Có thể dùng `endswith` để kiểm tra hậu tố. Chỉ dùng quy tắc prefix/suffix khi nó phản ánh naming policy thực sự, không phải để tạo thêm ràng buộc tùy tiện.
+You can use `endswith` to check suffixes. Only apply prefix/suffix rules when they reflect an actual naming policy, not to create arbitrary constraints.
 
-## 5. Kiểm tra số và khoảng giá trị
+## 5. Validating Numbers and Value Ranges
 
-Các biến số thường mô tả capacity, timeout, port, replica, số node hoặc phần trăm.
+Numeric variables typically describe capacity, timeouts, ports, replicas, node counts, or percentages.
 
-### 5.1. Giới hạn dưới và trên
+### 5.1. Lower and Upper Bounds
 
 ~~~hcl
 variable "disk_size_gb" {
-  description = "Dung lượng đĩa tính bằng GB"
+  description = "Disk size in GB"
   type        = number
 
   validation {
     condition     = var.disk_size_gb >= 20 && var.disk_size_gb <= 2048
-    error_message = "disk_size_gb phải nằm trong khoảng 20-2048 GB."
+    error_message = "disk_size_gb must be between 20 and 2048 GB."
   }
 }
 ~~~
 
-Giới hạn trong ví dụ chỉ mang tính minh họa. Giá trị thực tế phải phù hợp loại volume, region và dịch vụ mà module hỗ trợ.
+The limits in the example are illustrative. Actual values must match the volume type, region, and service supported by the module.
 
-### 5.2. Yêu cầu số nguyên
+### 5.2. Requiring Integers
 
 ~~~hcl
 variable "node_count" {
@@ -275,30 +275,30 @@ variable "node_count" {
 
   validation {
     condition     = var.node_count >= 1 && var.node_count == floor(var.node_count)
-    error_message = "node_count phải là số nguyên lớn hơn hoặc bằng 1."
+    error_message = "node_count must be an integer greater than or equal to 1."
   }
 }
 ~~~
 
-Terraform dùng kiểu `number`, không có kiểu integer riêng trong HCL. Có thể kiểm tra số nguyên bằng cách so sánh giá trị với `floor` của nó.
+Terraform uses the `number` type and has no separate integer type in HCL. You can check for an integer by comparing the value with its `floor`.
 
-### 5.3. Kiểm tra port
+### 5.3. Checking Ports
 
 ~~~hcl
 variable "application_port" {
-  description = "TCP port của ứng dụng"
+  description = "Application TCP port"
   type        = number
 
   validation {
     condition     = var.application_port >= 1 && var.application_port <= 65535 && var.application_port == floor(var.application_port)
-    error_message = "application_port phải là số nguyên từ 1 đến 65535."
+    error_message = "application_port must be an integer from 1 to 65535."
   }
 }
 ~~~
 
-Port 0 có thể có ý nghĩa trong một số ngữ cảnh hệ thống, nhưng module ứng dụng thường cần một port dịch vụ cụ thể. Hãy chọn giới hạn theo ngữ nghĩa input.
+Port 0 can have meaning in certain system contexts, but application modules typically require a specific service port. Choose bounds based on the input's semantics.
 
-### 5.4. Kiểm tra phần trăm
+### 5.4. Checking Percentages
 
 ~~~hcl
 variable "cpu_threshold_percent" {
@@ -307,18 +307,18 @@ variable "cpu_threshold_percent" {
 
   validation {
     condition     = var.cpu_threshold_percent >= 1 && var.cpu_threshold_percent <= 100
-    error_message = "cpu_threshold_percent phải nằm trong khoảng 1-100."
+    error_message = "cpu_threshold_percent must be between 1 and 100."
   }
 }
 ~~~
 
-Nếu input có default, default cũng cần thỏa mãn validation. Nếu default vi phạm condition, người dùng module sẽ gặp lỗi ngay cả khi không truyền giá trị.
+If an input has a default, the default must also satisfy validation. If the default violates the condition, module users will hit an error even when passing no value.
 
-## 6. Kiểm tra danh sách
+## 6. Validating Lists
 
-List validation thường cần kiểm tra số lượng phần tử, tính duy nhất, phần tử rỗng và tính hợp lệ của từng giá trị.
+List validation typically needs to check element count, uniqueness, empty elements, and the validity of each value.
 
-### 6.1. Danh sách không được rỗng
+### 6.1. Non-Empty Lists
 
 ~~~hcl
 variable "availability_zones" {
@@ -326,12 +326,12 @@ variable "availability_zones" {
 
   validation {
     condition     = length(var.availability_zones) > 0
-    error_message = "availability_zones phải có ít nhất một phần tử."
+    error_message = "availability_zones must contain at least one element."
   }
 }
 ~~~
 
-### 6.2. Kiểm tra phần tử duy nhất
+### 6.2. Checking Unique Elements
 
 ~~~hcl
 variable "subnet_names" {
@@ -339,34 +339,34 @@ variable "subnet_names" {
 
   validation {
     condition     = length(distinct(var.subnet_names)) == length(var.subnet_names)
-    error_message = "subnet_names không được chứa phần tử trùng lặp."
+    error_message = "subnet_names must not contain duplicate elements."
   }
 }
 ~~~
 
-`distinct` giữ lại một lần xuất hiện của mỗi giá trị. So sánh độ dài trước và sau giúp phát hiện phần tử trùng.
+`distinct` keeps one occurrence of each value. Comparing the length before and after helps detect duplicate elements.
 
-### 6.3. Kiểm tra mọi phần tử
+### 6.3. Checking Every Element
 
 ~~~hcl
 variable "allowed_cidrs" {
-  description = "Các IPv4 CIDR được phép truy cập"
+  description = "Allowed IPv4 CIDRs for access"
   type        = list(string)
 
   validation {
     condition = length(var.allowed_cidrs) > 0 && alltrue([
       for cidr in var.allowed_cidrs : can(cidrnetmask(cidr))
     ])
-    error_message = "allowed_cidrs phải có ít nhất một CIDR IPv4 hợp lệ."
+    error_message = "allowed_cidrs must contain at least one valid IPv4 CIDR."
   }
 }
 ~~~
 
-`alltrue` trả về true khi tất cả biểu thức trong danh sách đều true. `can(cidrnetmask(...))` kiểm tra từng giá trị có thể được phân tích thành IPv4 CIDR hay không.
+`alltrue` returns true when all expressions in the list are true. `can(cidrnetmask(...))` checks whether each value can be parsed as an IPv4 CIDR.
 
-Nếu danh sách được phép rỗng theo nghiệp vụ, bỏ điều kiện `length(...) > 0` và chỉ giữ kiểm tra phần tử.
+If an empty list is allowed by business rules, drop the `length(...) > 0` condition and keep only the per-element check.
 
-### 6.4. Kiểm tra ít nhất một phần tử thỏa điều kiện
+### 6.4. Checking That at Least One Element Satisfies a Condition
 
 ~~~hcl
 variable "enabled_regions" {
@@ -376,14 +376,14 @@ variable "enabled_regions" {
     condition = anytrue([
       for region in var.enabled_regions : startswith(region, "ap-")
     ])
-    error_message = "enabled_regions phải có ít nhất một region thuộc khu vực ap-."
+    error_message = "enabled_regions must include at least one region in the ap- area."
   }
 }
 ~~~
 
-`anytrue` hữu ích khi chỉ cần một phần tử đáp ứng quy tắc. Nếu mục tiêu là mọi phần tử phải hợp lệ, dùng `alltrue`.
+`anytrue` is useful when only one element needs to satisfy a rule. If the goal is for every element to be valid, use `alltrue`.
 
-### 6.5. Kiểm tra chuỗi trong list
+### 6.5. Checking Strings Inside a List
 
 ~~~hcl
 variable "private_subnet_names" {
@@ -394,18 +394,18 @@ variable "private_subnet_names" {
       for name in var.private_subnet_names :
       length(trimspace(name)) > 0
     ])
-    error_message = "Mỗi private subnet phải có tên không rỗng."
+    error_message = "Each private subnet must have a non-empty name."
   }
 }
 ~~~
 
-Nên viết validation phản ánh đúng quy tắc nghiệp vụ. Nếu list được phép chứa phần tử rỗng để biểu diễn một trạng thái đặc biệt, không áp dụng điều kiện này.
+Write validation that reflects actual business rules. If a list is allowed to contain empty elements to represent a special state, do not apply this condition.
 
-## 7. Kiểm tra map
+## 7. Validating Maps
 
-Map thường dùng để mô tả nhiều resource theo key ổn định, ví dụ subnet theo tên logic hoặc node theo vai trò.
+Maps are commonly used to describe multiple resources by stable keys, such as subnets by logical name or nodes by role.
 
-### 7.1. Map phải có phần tử
+### 7.1. Map Must Have Elements
 
 ~~~hcl
 variable "subnets" {
@@ -413,12 +413,12 @@ variable "subnets" {
 
   validation {
     condition     = length(var.subnets) > 0
-    error_message = "subnets phải chứa ít nhất một subnet."
+    error_message = "subnets must contain at least one subnet."
   }
 }
 ~~~
 
-### 7.2. Kiểm tra key của map
+### 7.2. Validating Map Keys
 
 ~~~hcl
 variable "subnet_cidrs" {
@@ -429,14 +429,14 @@ variable "subnet_cidrs" {
       for name, cidr in var.subnet_cidrs :
       can(regex("^[a-z][a-z0-9-]*$", name))
     ])
-    error_message = "Mỗi key của subnet_cidrs phải bắt đầu bằng chữ thường và chỉ chứa chữ thường, số hoặc dấu gạch ngang."
+    error_message = "Each key of subnet_cidrs must start with a lowercase letter and contain only lowercase letters, numbers, or hyphens."
   }
 }
 ~~~
 
-Map key thường được dùng làm `for_each` key, do đó nên chọn tên ổn định. Tránh dùng key phụ thuộc thứ tự hoặc giá trị có thể đổi thường xuyên nếu việc đổi key làm thay đổi resource address.
+Map keys are often used as `for_each` keys, so choose stable names. Avoid using order-dependent keys or values that change frequently if changing keys alters resource addresses.
 
-### 7.3. Kiểm tra cả key và value
+### 7.3. Validating Both Keys and Values
 
 ~~~hcl
 variable "subnets" {
@@ -452,18 +452,18 @@ variable "subnets" {
       can(cidrnetmask(subnet.cidr_block)) &&
       length(trimspace(subnet.availability_zone)) > 0
     ])
-    error_message = "Mỗi subnet cần key, IPv4 CIDR và availability zone hợp lệ."
+    error_message = "Each subnet requires a valid key, IPv4 CIDR, and availability zone."
   }
 }
 ~~~
 
-Điều kiện này kiểm tra mỗi entry có tên, CIDR IPv4 hợp lệ và availability zone không rỗng. Nó chưa kiểm tra subnet có nằm trong VPC CIDR hay có overlap với subnet khác; các quy tắc đó cần logic riêng hoặc kiểm tra ở tầng khác.
+This condition checks that each entry has a non-empty name, a valid IPv4 CIDR, and a non-empty availability zone. It does not yet check whether the subnet falls inside the VPC CIDR or overlaps with other subnets; those rules require separate logic or checks at another layer.
 
-## 8. Kiểm tra object và cấu trúc lồng nhau
+## 8. Validating Objects and Nested Structures
 
-Object phù hợp khi các input liên quan tạo thành một cấu hình có cấu trúc. Type constraint xác định schema; validation kiểm tra quan hệ giữa các thuộc tính.
+Objects fit well when related inputs form a structured configuration. The type constraint defines the schema; validation checks relationships between attributes.
 
-### 8.1. Kiểm tra object đơn giản
+### 8.1. Validating a Simple Object
 
 ~~~hcl
 variable "database_config" {
@@ -478,14 +478,14 @@ variable "database_config" {
       var.database_config.storage_gb >= 20 &&
       var.database_config.backup_enabled
 
-    error_message = "database_config cần engine postgres/mysql, storage tối thiểu 20 GB và bật backup."
+    error_message = "database_config requires postgres/mysql engine, at least 20 GB storage, and backup enabled."
   }
 }
 ~~~
 
-Trong ví dụ, validation kiểm tra đồng thời engine, dung lượng và backup. Một object có thể đúng cấu trúc nhưng vẫn sai nghiệp vụ; đây là lý do cần cả type và validation.
+In the example, validation checks the engine, storage size, and backup setting together. An object can have the right structure and still violate domain rules; that is why both types and validation are needed.
 
-### 8.2. Kiểm tra quan hệ giữa hai thuộc tính
+### 8.2. Checking Relationships Between Two Attributes
 
 ~~~hcl
 variable "ingress_rule" {
@@ -501,18 +501,18 @@ variable "ingress_rule" {
       var.ingress_rule.to_port <= 65535 &&
       var.ingress_rule.from_port <= var.ingress_rule.to_port
 
-    error_message = "ingress_rule cần protocol tcp/udp và khoảng port hợp lệ từ 1 đến 65535."
+    error_message = "ingress_rule requires tcp/udp protocol and a valid port range from 1 to 65535."
   }
 }
 ~~~
 
-Điều kiện `from_port <= to_port` bảo đảm khoảng port không bị đảo. Vì cả hai thuộc tính nằm trong cùng một object variable, validation có thể kiểm tra chúng cùng nhau.
+The condition `from_port <= to_port` ensures the port range is not inverted. Because both attributes live inside the same object variable, validation can check them together.
 
-### 8.3. Dùng optional attribute có default
+### 8.3. Using Optional Attributes with Defaults
 
-Terraform hỗ trợ optional object attributes trong type constraint. Ví dụ:
+Terraform supports optional object attributes in type constraints. Example:
 
-Optional object attributes được hỗ trợ từ Terraform 1.3.0 trở lên.
+Optional object attributes are supported starting in Terraform 1.3.0.
 
 ~~~hcl
 variable "workload" {
@@ -525,11 +525,11 @@ variable "workload" {
 }
 ~~~
 
-Nếu người gọi không cung cấp `monitoring_enabled`, Terraform dùng giá trị mặc định true; nếu không cung cấp tags, dùng map rỗng.
+If the caller does not provide `monitoring_enabled`, Terraform uses the default true; if tags are not provided, it uses an empty map.
 
-Optional attribute giúp giảm input lặp lại, nhưng default phải có ý nghĩa và an toàn. Không đặt default cho thuộc tính mà người triển khai bắt buộc phải quyết định theo môi trường hoặc yêu cầu bảo mật.
+Optional attributes reduce repetitive inputs, but defaults must be meaningful and safe. Do not set defaults for attributes that the deployer must decide based on environment or security requirements.
 
-### 8.4. Kiểm tra object lồng nhau
+### 8.4. Validating Nested Objects
 
 ~~~hcl
 variable "workload" {
@@ -546,39 +546,39 @@ variable "workload" {
       var.workload.scaling.max >= var.workload.scaling.min &&
       var.workload.scaling.max <= 50
 
-    error_message = "scaling cần min >= 1, max >= min và max không vượt quá 50."
+    error_message = "scaling requires min >= 1, max >= min, and max not exceeding 50."
   }
 }
 ~~~
 
-Điều kiện kiểm tra quan hệ giữa các trường trong cùng object. Khi object có nhiều tầng, giữ schema vừa đủ sâu để người gọi vẫn hiểu cấu trúc.
+The condition checks relationships between fields inside the same object. When objects have multiple nesting levels, keep the schema shallow enough for callers to still understand the structure.
 
-## 9. Kiểm tra CIDR và dữ liệu mạng
+## 9. Validating CIDRs and Network Data
 
-Input mạng cần được kiểm tra cẩn thận vì giá trị sai có thể khiến cấu hình không hợp lệ hoặc mở rộng phạm vi truy cập ngoài ý muốn.
+Network inputs need careful validation because bad values can make a configuration invalid or unintentionally widen access scope.
 
-### 9.1. Kiểm tra IPv4 CIDR
+### 9.1. Validating an IPv4 CIDR
 
 ~~~hcl
 variable "vpc_cidr" {
-  description = "IPv4 CIDR của VPC"
+  description = "VPC IPv4 CIDR"
   type        = string
   nullable    = false
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr phải là IPv4 CIDR hợp lệ, ví dụ 10.20.0.0/16."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR, e.g., 10.20.0.0/16."
   }
 }
 ~~~
 
-`cidrnetmask` chỉ xử lý IPv4 CIDR. Nếu module cần hỗ trợ IPv6, dùng hàm phù hợp và tách rõ quy tắc cho từng loại địa chỉ.
+`cidrnetmask` only handles IPv4 CIDRs. If a module needs IPv6 support, use appropriate functions and separate rules clearly by address family.
 
-### 9.2. Kiểm tra prefix length
+### 9.2. Checking Prefix Length
 
-Có thể dùng `split` và `tonumber` để kiểm tra prefix trong một chuỗi CIDR, nhưng cần tránh tự viết parser không đầy đủ. Một cách đơn giản là kiểm tra CIDR parse được và dùng `cidrnetmask` hoặc `cidrhost` cho phần xác thực phù hợp.
+You can use `split` and `tonumber` to check the prefix in a CIDR string, but avoid writing an incomplete custom parser. A simple approach is to check that the CIDR parses and use `cidrnetmask` or `cidrhost` for the appropriate validation.
 
-Ví dụ kiểm tra subnet IPv4 có prefix nằm trong phạm vi dự án chấp nhận:
+Example checking an IPv4 subnet with a prefix in the project's accepted range:
 
 ~~~hcl
 variable "subnet_cidr" {
@@ -590,14 +590,14 @@ variable "subnet_cidr" {
       tonumber(split("/", var.subnet_cidr)[1]) <= 28
     ) : false
 
-    error_message = "subnet_cidr phải là IPv4 CIDR có prefix từ /16 đến /28."
+    error_message = "subnet_cidr must be an IPv4 CIDR with a prefix from /16 to /28."
   }
 }
 ~~~
 
-Điều kiện trên dùng `&&` để chỉ đánh giá prefix khi CIDR hợp lệ. Nếu module cần chấp nhận CIDR có dạng chuẩn hóa khác, hãy kiểm thử các trường hợp đầu vào thực tế với Terraform.
+The condition above uses a conditional check so the prefix is only evaluated when the CIDR is valid. If the module needs to accept CIDRs in other normalized forms, test actual input cases with Terraform.
 
-### 9.3. Kiểm tra danh sách CIDR duy nhất
+### 9.3. Checking a List of Unique CIDRs
 
 ~~~hcl
 variable "private_subnet_cidrs" {
@@ -609,28 +609,28 @@ variable "private_subnet_cidrs" {
         for cidr in var.private_subnet_cidrs : can(cidrnetmask(cidr))
       ])
 
-    error_message = "private_subnet_cidrs phải chứa các IPv4 CIDR hợp lệ và không trùng nhau."
+    error_message = "private_subnet_cidrs must contain valid, non-duplicate IPv4 CIDRs."
   }
 }
 ~~~
 
-Điều kiện trên kiểm tra tính hợp lệ cú pháp và giá trị trùng chính xác. Nó không phát hiện hai CIDR khác chuỗi nhưng có vùng địa chỉ overlap. Nếu cần kiểm tra overlap, hãy dùng giải pháp chuyên biệt hoặc thiết kế input/plan review để bảo đảm các dải mạng không giao nhau.
+The condition above checks syntactic validity and exact duplicate strings. It does not detect two different CIDR strings whose address ranges overlap. If overlap detection is required, use a dedicated solution or design input/plan review to guarantee non-overlapping network ranges.
 
-### 9.4. Không nhầm cú pháp hợp lệ với chính sách mạng
+### 9.4. Do Not Confuse Valid Syntax with Network Policy
 
-Một CIDR có thể hợp lệ về cú pháp nhưng không phù hợp kiến trúc. Ví dụ, dải mạng có thể trùng với mạng on-premises hoặc VPC khác. Những quy tắc phụ thuộc inventory và môi trường nên được kiểm tra ở cấp kiến trúc hoặc pipeline có đủ dữ liệu, không nên giả định một validation đơn giản có thể phát hiện mọi xung đột.
+A CIDR can be syntactically valid yet architecturally unsuitable. For example, the range might overlap with an on-premises network or another VPC. Rules that depend on inventory and environment should be checked at the architecture level or in a pipeline with sufficient data, rather than assuming a simple validation can catch every conflict.
 
-## 10. Kiểm tra quan hệ giữa nhiều input variables
+## 10. Checking Relationships Across Multiple Input Variables
 
-Nhiều quy tắc chỉ có ý nghĩa khi so sánh các biến với nhau. Ví dụ:
+Many rules only make sense when comparing variables against each other. For example:
 
-- `min_size` không được lớn hơn `max_size`.
-- `environment` production phải dùng cấu hình backup.
-- `public_subnets` phải có ít nhất một phần tử khi bật public ingress.
-- `instance_type` phải thuộc nhóm được phép cho môi trường.
-- `retention_days` phải đáp ứng policy của environment.
+- `min_size` must not exceed `max_size`.
+- Production `environment` must enable backup configuration.
+- `public_subnets` must have at least one element when public ingress is enabled.
+- `instance_type` must belong to the group allowed for the environment.
+- `retention_days` must satisfy the environment's policy.
 
-Từ Terraform 1.9.0, variable validation có thể tham chiếu các đối tượng khác trong cấu hình, bao gồm biến đầu vào khác. Nếu dùng khả năng này, hãy khai báo required_version phù hợp.
+Starting in Terraform 1.9.0, variable validation can reference other objects in the configuration, including other input variables. If you use this capability, declare an appropriate `required_version`.
 
 ~~~hcl
 terraform {
@@ -646,14 +646,14 @@ variable "max_size" {
 
   validation {
     condition     = var.max_size >= var.min_size
-    error_message = "max_size phải lớn hơn hoặc bằng min_size."
+    error_message = "max_size must be greater than or equal to min_size."
   }
 }
 ~~~
 
-Validation của `max_size` tham chiếu `min_size` để kiểm tra quan hệ. Đây là cách thể hiện invariant của input ngay trong giao diện biến.
+`max_size` validation references `min_size` to check the relationship. This expresses input invariants directly in the variable interface.
 
-### 10.1. Kiểm tra môi trường với cấu hình backup
+### 10.1. Checking Environment Against Backup Configuration
 
 ~~~hcl
 variable "environment" {
@@ -661,7 +661,7 @@ variable "environment" {
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment không hợp lệ."
+    error_message = "Invalid environment."
   }
 }
 
@@ -670,14 +670,14 @@ variable "backup_enabled" {
 
   validation {
     condition     = var.environment != "production" || var.backup_enabled
-    error_message = "Môi trường production bắt buộc bật backup."
+    error_message = "Production environment requires backup to be enabled."
   }
 }
 ~~~
 
-Quy tắc này yêu cầu backup khi environment là production. Trước Terraform 1.9.0, variable validation không thể tham chiếu biến khác theo cách này; khi cần hỗ trợ CLI cũ hơn, có thể đặt invariant ở precondition của resource hoặc data source phù hợp, hoặc nâng mức Terraform tối thiểu.
+This rule requires backup when the environment is production. Prior to Terraform 1.9.0, variable validation could not reference other variables in this way; when older CLI versions must be supported, you can place the invariant in a precondition on an appropriate resource or data source, or raise the minimum Terraform version.
 
-### 10.2. Kiểm tra nhiều biến có thể tạo thành một hợp đồng
+### 10.2. Checking Multiple Variables Forming One Contract
 
 ~~~hcl
 variable "enable_public_access" {
@@ -691,44 +691,44 @@ variable "public_subnet_ids" {
 
   validation {
     condition     = !var.enable_public_access || length(var.public_subnet_ids) > 0
-    error_message = "Khi bật public access, phải cung cấp ít nhất một public subnet."
+    error_message = "When public access is enabled, at least one public subnet must be provided."
   }
 }
 ~~~
 
-Khi bật public access, danh sách subnet không được rỗng. Validation giúp phát hiện cấu hình mâu thuẫn trước khi resource phụ thuộc vào danh sách được tạo.
+When public access is enabled, the subnet list cannot be empty. Validation catches conflicting configurations before resources depending on the list are created.
 
-### 10.3. Nếu hỗ trợ Terraform trước 1.9.0
+### 10.3. Supporting Terraform Versions Prior to 1.9.0
 
-Ở các phiên bản trước 1.9.0, variable validation bị giới hạn trong việc tham chiếu biến đang được xác thực. Không nên khai báo required_version thấp hơn rồi sử dụng cross-variable validation.
+In versions before 1.9.0, variable validation is limited to referencing the variable being validated. Do not declare a lower `required_version` and then use cross-variable validation.
 
-Có thể chọn một trong các hướng:
+You can choose one of the following approaches:
 
-- Nâng required_version lên 1.9.0 trở lên.
-- Chuyển quy tắc quan hệ sang `precondition` của resource hoặc data source phù hợp.
-- Tổ chức input thành một object duy nhất để các trường liên quan được kiểm tra trong cùng variable validation.
+- Raise `required_version` to 1.9.0 or higher.
+- Move the relational rule to a `precondition` on an appropriate resource or data source.
+- Group inputs into a single object so related fields are validated in the same variable validation.
 
-Khi chuyển sang precondition, cần nhớ nó được đánh giá ở nơi gắn điều kiện và có thể muộn hơn input validation. Chọn vị trí sao cho thông báo lỗi xuất hiện trước hành động có rủi ro.
+When moving to a precondition, remember it is evaluated where the condition is attached and may run later than input validation. Choose a location so the error message appears before any risky action.
 
-## 11. Xử lý null, default và nullable
+## 11. Handling null, default, and nullable
 
-Giá trị null có thể làm cấu hình trở nên không rõ nghĩa nếu module không xác định rõ input nào bắt buộc và input nào được bỏ qua.
+Null values can make a configuration ambiguous if the module does not clearly distinguish required inputs from ignored ones.
 
-### 11.1. Dùng nullable = false cho input bắt buộc
+### 11.1. Using nullable = false for Required Inputs
 
 ~~~hcl
 variable "region" {
-  description = "Region triển khai"
+  description = "Deployment region"
   type        = string
   nullable    = false
 }
 ~~~
 
-`nullable = false` ngăn giá trị của chính biến ở cấp cao nhất là null. Nó không tự cấm mọi thuộc tính lồng nhau trong object hoặc mọi phần tử collection có giá trị null.
+`nullable = false` prevents the variable's own top-level value from being null. It does not automatically forbid null values in nested object attributes or collection elements.
 
-Nếu cần cấm null trong trường con, hãy dùng type/validation phù hợp cho cấu trúc đó.
+If you need to forbid null inside child fields, use appropriate types/validations for that structure.
 
-### 11.2. Default và validation phải nhất quán
+### 11.2. Defaults and Validation Must Be Consistent
 
 ~~~hcl
 variable "retention_days" {
@@ -738,42 +738,42 @@ variable "retention_days" {
 
   validation {
     condition     = var.retention_days >= 7 && var.retention_days <= 365
-    error_message = "retention_days phải nằm trong khoảng 7-365 ngày."
+    error_message = "retention_days must be between 7 and 365 days."
   }
 }
 ~~~
 
-Default 30 đáp ứng validation. Khi thay default, cần kiểm tra lại điều kiện để không tạo một cấu hình mặc định tự mâu thuẫn.
+The default of 30 satisfies validation. When changing a default, re-check the condition so you do not create a self-contradictory default configuration.
 
-### 11.3. Phân biệt optional object attribute và null
+### 11.3. Distinguishing Optional Object Attributes and Null
 
-Optional attribute với default giúp gán giá trị khi người gọi không cung cấp trường. Nếu cần phân biệt “không cung cấp” với “cố ý đặt null”, hãy thiết kế type và default cẩn thận, vì optional attribute có thể chuyển giá trị thiếu/null về default tùy cách khai báo.
+Optional attributes with defaults assign a value when the caller omits the field. If you need to distinguish "not provided" from "intentionally set to null", design types and defaults carefully, because optional attributes may convert missing/null values to the default depending on how they are declared.
 
-Đừng dựa vào sự khác biệt này nếu module không thực sự cần nó. Giao diện đơn giản sẽ dễ dùng và dễ kiểm tra hơn.
+Do not rely on this distinction unless the module genuinely needs it. A simpler interface is easier to use and easier to test.
 
-## 12. Viết error_message hữu ích
+## 12. Writing Useful error_message Values
 
-Thông báo lỗi là một phần của giao diện module. Người dùng cần biết điều kiện nào thất bại và cách sửa.
+Error messages are part of the module interface. Users need to know which condition failed and how to fix it.
 
-Một thông báo tốt nên:
+A good message should:
 
-- Nêu tên input liên quan.
-- Nêu giới hạn hoặc tập giá trị được chấp nhận.
-- Dùng đơn vị rõ ràng nếu có.
-- Tránh thuật ngữ nội bộ không được giải thích.
-- Không chứa secret hoặc giá trị nhạy cảm.
-- Có thể hành động được.
+- Name the relevant input.
+- State the bounds or accepted set of values.
+- Use clear units if applicable.
+- Avoid unexplained internal jargon.
+- Contain no secrets or sensitive values.
+- Be actionable.
 
-Ví dụ tốt:
+Good example:
 
 ~~~hcl
 validation {
   condition     = var.port >= 1 && var.port <= 65535
-  error_message = "port phải nằm trong khoảng 1-65535."
+  error_message = "port must be between 1 and 65535."
 }
 ~~~
 
-Ví dụ kém:
+Poor example:
 
 ~~~hcl
 validation {
@@ -782,13 +782,13 @@ validation {
 }
 ~~~
 
-Thông báo “Invalid input” không cho người dùng biết input nào sai và cần sửa ra sao.
+The message "Invalid input" does not tell the user which input is wrong or how to fix it.
 
-### 12.1. Không đưa secret vào error message
+### 12.1. Do Not Put Secrets in Error Messages
 
-Nếu biến chứa password, token hoặc private key, không nội suy giá trị đó vào error message. Đánh dấu `sensitive = true` giúp che giá trị trong một số đầu ra, nhưng không thay thế việc bảo vệ state và plan.
+If a variable contains a password, token, or private key, do not interpolate that value into the error message. Marking `sensitive = true` helps mask values in some outputs, but does not replace protecting state and plans.
 
-Validation nên mô tả quy tắc mà không tiết lộ giá trị:
+Validation should describe the rule without revealing the value:
 
 ~~~hcl
 variable "api_token" {
@@ -797,53 +797,53 @@ variable "api_token" {
 
   validation {
     condition     = length(trimspace(var.api_token)) > 0
-    error_message = "api_token phải được cung cấp."
+    error_message = "api_token must be provided."
   }
 }
 ~~~
 
-## 13. Validation được đánh giá khi nào?
+## 13. When Is Validation Evaluated?
 
-Terraform đánh giá variable validation khi giá trị của biến đã biết. Trong trường hợp giá trị còn unknown vì được truyền từ output của một resource hoặc một module khác, việc kiểm tra có thể được trì hoãn tới khi giá trị được xác định.
+Terraform evaluates variable validation once the variable's value is known. In cases where the value is still unknown because it is passed from another resource's or module's output, checking may be deferred until the value is determined.
 
-Điều này có nghĩa:
+This means:
 
-- Giá trị literal hoặc tfvars thường được kiểm tra trong plan.
-- Giá trị lấy từ biểu thức phụ thuộc resource có thể chỉ biết ở giai đoạn sau.
-- Validation không phải lúc nào cũng có thể báo lỗi ngay khi bắt đầu lệnh.
-- Nếu điều kiện phụ thuộc trạng thái resource, precondition/postcondition có thể diễn đạt đúng vị trí hơn.
+- Literal or tfvars values are usually checked during plan.
+- Values derived from resource-dependent expressions may only be known at a later stage.
+- Validation cannot always report errors immediately at command startup.
+- If a condition depends on resource state, a precondition/postcondition may express the right place more accurately.
 
-Không nên viết validation giả định mọi input luôn known tại thời điểm parse cấu hình.
+Do not write validations assuming all inputs are always known at configuration parse time.
 
-### 13.1. Giá trị unknown và biểu thức an toàn
+### 13.1. Unknown Values and Safe Expressions
 
-Khi dùng hàm có thể lỗi như `regex`, `cidrnetmask` hoặc truy cập phần tử list, dùng `can` hoặc cấu trúc điều kiện phù hợp để condition không phát sinh lỗi không cần thiết khi input không hợp lệ.
+When using functions that can fail such as `regex`, `cidrnetmask`, or list element access, use `can` or appropriate conditional structures so the condition does not raise unnecessary evaluation errors on invalid inputs.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 validation {
   condition     = can(cidrnetmask(var.vpc_cidr))
-  error_message = "vpc_cidr phải là IPv4 CIDR hợp lệ."
+  error_message = "vpc_cidr must be a valid IPv4 CIDR."
 }
 ~~~
 
-Với biểu thức phức tạp, tách thành nhiều validation block hoặc dùng local value khi phù hợp để dễ đọc. Không biến một condition thành đoạn xử lý dài khó kiểm thử.
+For complex expressions, split into multiple validation blocks or use local values when appropriate for readability. Do not turn a condition into a long, hard-to-test processing block.
 
-## 14. Phân biệt validation, precondition, postcondition và check
+## 14. Distinguishing validation, precondition, postcondition, and check
 
-Terraform có nhiều cơ chế kiểm tra, nhưng mỗi cơ chế có đối tượng và thời điểm khác nhau.
+Terraform has multiple checking mechanisms, each with a different target and timing.
 
-| Cơ chế | Đặt ở đâu | Kiểm tra điều gì | Khi thất bại |
+| Mechanism | Where Placed | What It Checks | On Failure |
 |---|---|---|---|
-| Variable validation | Trong variable block | Input người dùng truyền vào | Terraform báo lỗi và dừng thao tác liên quan |
-| Preconditions | Trong lifecycle của resource/data source; output có precondition riêng | Giả định cần đúng trước khi thao tác hoặc công bố giá trị | Terraform báo lỗi |
-| Postconditions | Trong lifecycle của resource/data source; output có postcondition riêng | Kết quả sau khi đọc/tạo/cập nhật đối tượng | Terraform báo lỗi |
-| Check block | Ở cấp module | Điều kiện giám sát hoặc assertion về hệ thống | Phát cảnh báo; không chặn workflow như precondition |
+| Variable validation | Inside a variable block | Inputs passed by the user | Terraform reports an error and stops the related operation |
+| Preconditions | Inside lifecycle of resource/data source; outputs have their own precondition | Assumptions that must hold before an operation or publishing a value | Terraform reports an error |
+| Postconditions | Inside lifecycle of resource/data source; outputs have their own postcondition | Results after reading/creating/updating an object | Terraform reports an error |
+| Check block | At module level | Monitoring conditions or assertions about the system | Emits a warning; does not block workflow like precondition |
 
-### 14.1. Variable validation kiểm tra input
+### 14.1. Variable Validation Checks Inputs
 
-Dùng khi quy tắc gắn với giá trị người gọi truyền vào:
+Use when the rule is tied to the value passed by the caller:
 
 ~~~hcl
 variable "instance_count" {
@@ -851,14 +851,14 @@ variable "instance_count" {
 
   validation {
     condition     = var.instance_count >= 1
-    error_message = "instance_count phải lớn hơn hoặc bằng 1."
+    error_message = "instance_count must be greater than or equal to 1."
   }
 }
 ~~~
 
-### 14.2. Precondition kiểm tra giả định trước thao tác
+### 14.2. Precondition Checks Pre-Operation Assumptions
 
-Dùng khi điều kiện phụ thuộc vào resource hoặc data source:
+Use when the condition depends on a resource or data source:
 
 ~~~hcl
 data "aws_subnet" "selected" {
@@ -873,17 +873,17 @@ resource "aws_instance" "application" {
   lifecycle {
     precondition {
       condition     = data.aws_subnet.selected.vpc_id == var.expected_vpc_id
-      error_message = "Subnet phải thuộc VPC đã khai báo."
+      error_message = "Subnet must belong to the declared VPC."
     }
   }
 }
 ~~~
 
-Trong thực tế, chọn biểu thức tham chiếu phù hợp với dependency và khả năng đánh giá của data source. Mục tiêu là xác nhận giả định về đối tượng được đọc trước khi cấu hình dựa vào nó.
+In practice, choose reference expressions aligned with dependencies and the data source's evaluation capability. The goal is to confirm assumptions about the read object before the configuration relies on it.
 
-### 14.3. Postcondition kiểm tra kết quả
+### 14.3. Postcondition Checks Results
 
-Postcondition phù hợp khi cần xác nhận thuộc tính sau khi Terraform đọc hoặc tạo resource:
+Postconditions are suitable when you need to confirm attributes after Terraform reads or creates a resource:
 
 ~~~hcl
 resource "aws_s3_bucket" "logs" {
@@ -892,17 +892,17 @@ resource "aws_s3_bucket" "logs" {
   lifecycle {
     postcondition {
       condition     = self.bucket == var.bucket_name
-      error_message = "Tên bucket sau khi tạo phải khớp bucket_name."
+      error_message = "Bucket name after creation must match bucket_name."
     }
   }
 }
 ~~~
 
-Postcondition có thể dùng `self` để tham chiếu đối tượng đang được kiểm tra. Chọn điều kiện có ý nghĩa thực tế; không lặp lại những điều kiện mà provider schema đã bảo đảm nếu không tạo thêm giá trị.
+A postcondition can use `self` to reference the object being checked. Choose conditions with practical value; do not repeat conditions already guaranteed by the provider schema if they add no value.
 
-### 14.4. Check block cho điều kiện giám sát
+### 14.4. Check Blocks for Monitoring Conditions
 
-Check block phù hợp với assertion về hệ thống mà nhóm muốn quan sát:
+Check blocks fit system assertions that the team wants to observe:
 
 ~~~hcl
 check "service_endpoint" {
@@ -912,16 +912,16 @@ check "service_endpoint" {
 
   assert {
     condition     = data.http.health.status_code == 200
-    error_message = "Health endpoint không trả về HTTP 200."
+    error_message = "Health endpoint did not return HTTP 200."
   }
 }
 ~~~
 
-Check block có hành vi cảnh báo khi assertion thất bại và không thay thế validation/precondition cần chặn thao tác. Với điều kiện an toàn bắt buộc trước khi tạo resource, dùng cơ chế có tính chặn phù hợp.
+A check block emits warnings when assertions fail and does not replace validation/preconditions needed to block operations. For mandatory safety conditions before creating resources, use an appropriate blocking mechanism.
 
-## 15. Ví dụ hoàn chỉnh: validation cho module network
+## 15. Complete Example: Validation for a Network Module
 
-Ví dụ dưới đây kết hợp nhiều kiểu input và quy tắc. Nó yêu cầu Terraform 1.9.0 trở lên vì validation của `public_subnet_cidrs` tham chiếu biến `enable_public_subnets`.
+The example below combines multiple input types and rules. It requires Terraform 1.9.0 or higher because `public_subnet_cidrs` validation references `enable_public_subnets`.
 
 ~~~hcl
 terraform {
@@ -929,35 +929,35 @@ terraform {
 }
 
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
   nullable    = false
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment phải là dev, staging hoặc production."
+    error_message = "environment must be dev, staging, or production."
   }
 }
 
 variable "vpc_cidr" {
-  description = "IPv4 CIDR của VPC"
+  description = "VPC IPv4 CIDR"
   type        = string
   nullable    = false
 
   validation {
     condition     = can(cidrnetmask(var.vpc_cidr))
-    error_message = "vpc_cidr phải là IPv4 CIDR hợp lệ."
+    error_message = "vpc_cidr must be a valid IPv4 CIDR."
   }
 }
 
 variable "enable_public_subnets" {
-  description = "Có tạo public subnet hay không"
+  description = "Whether to create public subnets"
   type        = bool
   default     = false
 }
 
 variable "public_subnet_cidrs" {
-  description = "CIDR của public subnet"
+  description = "Public subnet CIDRs"
   type        = list(string)
   default     = []
 
@@ -968,17 +968,17 @@ variable "public_subnet_cidrs" {
         for cidr in var.public_subnet_cidrs : can(cidrnetmask(cidr))
       ])
     )
-    error_message = "Khi bật public subnet, cần ít nhất một IPv4 CIDR hợp lệ."
+    error_message = "When public subnets are enabled, at least one valid IPv4 CIDR is required."
   }
 
   validation {
     condition     = length(distinct(var.public_subnet_cidrs)) == length(var.public_subnet_cidrs)
-    error_message = "public_subnet_cidrs không được có CIDR trùng lặp."
+    error_message = "public_subnet_cidrs must not contain duplicate CIDRs."
   }
 }
 
 variable "tags" {
-  description = "Tag áp dụng cho tài nguyên"
+  description = "Tags applied to resources"
   type        = map(string)
   default     = {}
 
@@ -987,26 +987,26 @@ variable "tags" {
       for key, value in var.tags :
       length(trimspace(key)) > 0 && length(trimspace(value)) > 0
     ])
-    error_message = "Mỗi tag cần key và value không rỗng."
+    error_message = "Each tag requires a non-empty key and value."
   }
 }
 ~~~
 
-Các validation trong ví dụ có vai trò riêng:
+Each validation in the example has a specific role:
 
-- `environment` giới hạn tập môi trường.
-- `vpc_cidr` kiểm tra cú pháp IPv4 CIDR.
-- `public_subnet_cidrs` kiểm tra điều kiện phụ thuộc vào cờ bật subnet và từng phần tử.
-- Validation thứ hai kiểm tra CIDR trùng.
-- `tags` không cho phép key/value rỗng.
+- `environment` restricts the environment set.
+- `vpc_cidr` checks IPv4 CIDR syntax.
+- `public_subnet_cidrs` checks the condition dependent on the subnet toggle flag and each element.
+- The second validation checks for duplicate CIDRs.
+- `tags` disallows empty keys/values.
 
-Ví dụ chưa kiểm tra subnet nằm trong VPC CIDR hoặc không overlap với nhau. Đây là các quy tắc mạng cần kiểm tra bổ sung nếu module yêu cầu; không nên hiểu rằng CIDR parse thành công đồng nghĩa topology mạng đã hợp lệ.
+The example does not yet check whether subnets fall inside the VPC CIDR or overlap with each other. Those are network rules requiring additional checks if demanded by the module; successful CIDR parsing should not be taken to mean the network topology is valid.
 
-## 16. Kiểm thử validation
+## 16. Testing Validation
 
-Validation nên được kiểm thử với cả input hợp lệ và input không hợp lệ. Chỉ chạy `terraform validate` chưa đủ để chứng minh mọi giá trị đầu vào đều đáp ứng quy tắc.
+Validation should be tested with both valid and invalid inputs. Running `terraform validate` alone is not enough to prove all input values satisfy the rules.
 
-### 16.1. Kiểm tra cấu hình
+### 16.1. Checking Configuration
 
 ~~~bash
 terraform fmt -recursive
@@ -1014,49 +1014,49 @@ terraform init -backend=false
 terraform validate
 ~~~
 
-Các lệnh này giúp kiểm tra định dạng, tải dependency cần thiết và tính hợp lệ của cấu hình. Chúng không thay thế việc chạy plan với các giá trị input đại diện.
+These commands check formatting, download needed dependencies, and verify configuration validity. They do not replace running plan with representative input values.
 
-### 16.2. Chạy plan với input hợp lệ
+### 16.2. Running Plan with Valid Inputs
 
 ~~~bash
 terraform plan -var-file="dev.tfvars"
 ~~~
 
-Dùng tfvars đại diện cho môi trường. Nếu input validation đạt, Terraform tiếp tục lập plan; reviewer vẫn cần kiểm tra nội dung plan.
+Use a tfvars file representative of the environment. If input validation passes, Terraform proceeds to generate the plan; reviewers still need to inspect the plan content.
 
-### 16.3. Kiểm tra input không hợp lệ
+### 16.3. Checking Invalid Inputs
 
-Có thể tạo bộ biến thử nghiệm chứa các trường hợp sai:
+You can create a test set of variables containing invalid cases:
 
-- Environment không nằm trong tập cho phép.
-- Tên rỗng hoặc sai pattern.
-- Số lượng bằng 0, âm hoặc không nguyên.
-- CIDR sai cú pháp.
-- List rỗng khi module yêu cầu có phần tử.
-- List có phần tử trùng.
-- `min_size` lớn hơn `max_size`.
-- Production tắt backup.
+- Environment outside the allowed set.
+- Empty name or wrong pattern.
+- Zero, negative, or non-integer counts.
+- Invalid CIDR syntax.
+- Empty list when the module requires elements.
+- List with duplicate elements.
+- `min_size` greater than `max_size`.
+- Production with backup disabled.
 
-Khi plan với các input đó, Terraform cần báo lỗi validation tương ứng. Không cần apply để kiểm tra input.
+When planning with those inputs, Terraform should report the corresponding validation errors. You do not need to apply to test inputs.
 
-### 16.4. Dùng Terraform test
+### 16.4. Using Terraform Test
 
-Terraform có framework `terraform test` để kiểm thử module bằng test file. Có thể tổ chức test cho trường hợp hợp lệ và kỳ vọng thất bại theo khả năng của phiên bản Terraform đang dùng.
+Terraform provides the `terraform test` framework to test modules using test files. You can structure tests for valid cases and expected failures according to the capabilities of the Terraform version in use.
 
-Một bộ test nên xác nhận:
+A test suite should verify:
 
-- Input hợp lệ được chấp nhận.
-- Input sai bị từ chối.
-- Error message đủ rõ.
-- Default cũng thỏa mãn validation.
-- Các tổ hợp biến quan trọng được kiểm tra.
-- Thay đổi schema không vô tình làm nới hoặc siết quy tắc.
+- Valid inputs are accepted.
+- Bad inputs are rejected.
+- Error messages are clear.
+- Defaults also satisfy validation.
+- Important variable combinations are tested.
+- Schema changes do not unintentionally loosen or tighten rules.
 
-Khi dùng test, tránh kiểm thử chỉ một happy path. Các trường hợp biên thường phát hiện lỗi validation tốt hơn.
+When writing tests, avoid testing only a single happy path. Edge cases usually catch validation bugs better.
 
-### 16.5. Đưa kiểm tra vào CI/CD
+### 16.5. Adding Checks to CI/CD
 
-Một pipeline có thể chạy:
+A pipeline can run:
 
 ~~~bash
 terraform fmt -check -recursive
@@ -1066,79 +1066,79 @@ terraform test
 terraform plan -var-file="dev.tfvars"
 ~~~
 
-Cần chọn các bước phù hợp với repository và phiên bản Terraform. `terraform test` có thể cần provider/plugin và môi trường kiểm thử riêng. Plan cần credential nếu cấu hình truy cập cloud.
+Select steps suited to the repository and Terraform version. `terraform test` may require providers/plugins and a dedicated test environment. Plan needs credentials if the configuration accesses cloud APIs.
 
-CI nên kiểm tra input ở các môi trường đại diện, nhưng không đưa secret vào log. Plan production vẫn cần approval theo chính sách triển khai.
+CI should validate inputs in representative environments, without printing secrets to logs. Production plans still require approval per deployment policy.
 
-## 17. Các lỗi thường gặp khi viết validation
+## 17. Common Mistakes When Writing Validation
 
-### Chỉ dùng type constraint
+### Using Only Type Constraints
 
-`type = string` không bảo đảm tên có định dạng hợp lệ. Thêm validation cho quy tắc nội dung.
+`type = string` does not guarantee a name has a valid format. Add validation for content rules.
 
-### Condition không trả về boolean
+### Condition Does Not Return a Boolean
 
-Condition phải là biểu thức boolean. Nếu hàm có thể lỗi, bọc bằng `can` hoặc dùng biểu thức phù hợp để tránh lỗi đánh giá không mong muốn.
+Condition must be a boolean expression. If a function can error, wrap it with `can` or use an appropriate expression to avoid unexpected evaluation errors.
 
-### Regex quá phức tạp
+### Overly Complex Regex
 
-Regex khó đọc và khó sửa. Dùng hàm chuyên dụng như `contains`, `startswith`, `length` khi đủ diễn đạt quy tắc.
+Regexes are hard to read and hard to fix. Use dedicated functions like `contains`, `startswith`, and `length` when they express the rule sufficiently.
 
-### Error message không có hướng sửa
+### Error Message Lacks Fix Guidance
 
-Thông báo chung chung khiến người dùng phải đọc HCL để đoán. Nêu input, giới hạn và đơn vị cụ thể.
+Generic messages force users to read HCL to guess. State the input, bounds, and specific units.
 
-### Default vi phạm validation
+### Default Violates Validation
 
-Khi thêm validation mới, kiểm tra cả default hiện có. Một module có thể tự lỗi ngay cả khi người dùng không truyền biến.
+When adding a new validation, check existing defaults as well. A module can fail by itself even when users pass no variables.
 
-### Nhầm validation của biến với precondition
+### Confusing Variable Validation with Preconditions
 
-Quy tắc về giá trị input nên ở variable validation. Điều kiện về resource hoặc dữ liệu provider trả về nên ở precondition/postcondition phù hợp.
+Rules about input values belong in variable validation. Conditions about resources or provider-returned data belong in appropriate preconditions/postconditions.
 
-### Dùng cross-variable validation nhưng required_version quá thấp
+### Using Cross-Variable Validation with Too Low a required_version
 
-Cross-variable references trong variable validation được hỗ trợ từ Terraform 1.9.0. Nếu module cần khả năng này, khai báo mức tối thiểu tương ứng hoặc chuyển quy tắc sang cơ chế phù hợp với phiên bản cũ.
+Cross-variable references in variable validation are supported starting in Terraform 1.9.0. If a module needs this capability, declare the corresponding minimum version or move the rule to a mechanism compatible with older versions.
 
-### Giả định validation luôn chạy ngay lúc plan bắt đầu
+### Assuming Validation Always Runs Immediately at Plan Start
 
-Giá trị unknown có thể làm validation bị trì hoãn. Nếu điều kiện cần đánh giá sau khi resource được đọc hoặc tạo, xem xét precondition/postcondition.
+Unknown values can cause validation to be deferred. If a condition needs evaluation after a resource is read or created, consider preconditions/postconditions.
 
-### Coi check block như điều kiện chặn
+### Treating Check Blocks as Blocking Conditions
 
-Check block phát cảnh báo khi assertion thất bại và không thay thế variable validation hoặc precondition cần dừng thao tác.
+Check blocks emit warnings when assertions fail and do not replace variable validation or preconditions needed to stop operations.
 
-### Validation trùng lặp hoặc quá chặt
+### Duplicate or Overly Strict Validation
 
-Quy tắc lặp lại ở nhiều tầng dễ lệch nhau. Đặt điều kiện gần input sở hữu nó và chỉ thêm kiểm tra ở tầng khác khi có lý do.
+Rules duplicated across layers easily drift out of sync. Place conditions near the input that owns them and only add checks at other layers when there is a reason.
 
-### Dùng validation để thay thế chính sách bảo mật
+### Using Validation to Replace Security Policies
 
-Kiểm tra một port hoặc CIDR không chứng minh cấu hình an toàn. Cần kết hợp policy, IAM, network review và kiểm thử thực tế.
+Checking a port or CIDR does not prove a configuration is secure. Combine it with policies, IAM, network reviews, and real testing.
 
-## 18. Checklist review input validation
+## 18. Input Validation Review Checklist
 
-Trước khi merge module có input mới hoặc thay đổi validation, kiểm tra:
+Before merging a module with new inputs or validation changes, verify:
 
-- [ ] Type constraint phản ánh đúng hình dạng dữ liệu.
-- [ ] Mọi input bắt buộc có mô tả rõ.
-- [ ] String được kiểm tra rỗng, độ dài hoặc pattern khi cần.
-- [ ] Number có giới hạn và yêu cầu số nguyên khi phù hợp.
-- [ ] List/map kiểm tra số lượng, key và phần tử.
-- [ ] Object kiểm tra quan hệ giữa các thuộc tính.
-- [ ] CIDR và port được kiểm tra theo đúng loại dữ liệu.
-- [ ] Cross-variable validation yêu cầu Terraform 1.9.0+ nếu được dùng.
-- [ ] nullable/default nhất quán với validation.
-- [ ] Error message nêu rõ điều kiện và cách sửa.
-- [ ] Error message không tiết lộ secret.
-- [ ] Có test cho giá trị hợp lệ, không hợp lệ và trường hợp biên.
-- [ ] Không nhầm variable validation với precondition, postcondition hoặc check.
-- [ ] CI kiểm tra cấu hình và input đại diện trước khi apply.
+- [ ] Type constraints reflect the exact shape of the data.
+- [ ] All required inputs have clear descriptions.
+- [ ] Strings are checked for emptiness, length, or patterns when needed.
+- [ ] Numbers have bounds and integer checks when appropriate.
+- [ ] Lists/maps check counts, keys, and elements.
+- [ ] Objects check relationships between attributes.
+- [ ] CIDRs and ports are checked appropriately for their data types.
+- [ ] Cross-variable validation requires Terraform 1.9.0+ if used.
+- [ ] nullable/default are consistent with validation.
+- [ ] Error messages clearly state the condition and how to fix it.
+- [ ] Error messages do not expose secrets.
+- [ ] Tests cover valid, invalid, and edge cases.
+- [ ] Variable validation is not confused with preconditions, postconditions, or checks.
+- [ ] CI checks the configuration and representative inputs before apply.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Type constraint xác định hình dạng dữ liệu; variable validation kiểm tra nội dung và quy tắc nghiệp vụ. Dùng validation cho tên, tập giá trị, giới hạn số, tính duy nhất của list, key/value của map, cấu trúc object, CIDR và quan hệ giữa các input.
+Type constraints define data shape; variable validation checks content and business rules. Use validation for names, value sets, numeric bounds, list uniqueness, map keys/values, object structure, CIDRs, and relationships between inputs.
 
-Condition phải trả về boolean và error_message cần nói rõ cách sửa. `nullable = false` kiểm soát null ở cấp biến, còn default cũng phải đáp ứng mọi validation. Từ Terraform 1.9.0, variable validation có thể tham chiếu biến khác; với phiên bản cũ, dùng object input hoặc đặt quy tắc ở precondition phù hợp.
+Condition must return a boolean and `error_message` should state clearly how to fix the issue. `nullable = false` controls null at the variable level, and defaults must also satisfy every validation. Starting in Terraform 1.9.0, variable validation can reference other variables; for older versions, use an object input or place the rule in an appropriate precondition.
 
-Chọn cơ chế kiểm tra theo đúng đối tượng: variable validation cho input, precondition cho giả định trước thao tác, postcondition cho kết quả và check block cho điều kiện giám sát. Kiểm thử cả trường hợp hợp lệ lẫn không hợp lệ bằng plan/test trong CI, sau đó review plan trước khi apply hạ tầng.
+Choose the checking mechanism based on the target: variable validation for inputs, preconditions for pre-operation assumptions, postconditions for results, and check blocks for monitoring conditions. Test both valid and invalid cases with plan/test in CI, then review plans before applying infrastructure.

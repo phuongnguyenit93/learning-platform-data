@@ -1,24 +1,24 @@
-# Nội dung trong GET, HEAD, DELETE và giới hạn liên thông
+# Request content in GET, HEAD, DELETE and interoperability limits
 
-Khi thiết kế REST API, một câu hỏi thường gây tranh luận là: **GET, HEAD hoặc DELETE có được mang request body không?** Người học có thể thấy một HTTP client gửi JSON kèm GET, một controller Spring đọc được dữ liệu, nhưng trình duyệt hoặc API gateway lại từ chối. Một số nhóm từ đó kết luận “HTTP cấm body trong GET”; nhóm khác lại kết luận “chạy trên máy tôi thì cứ dùng”. Cả hai cách hiểu đều thiếu phần quan trọng nhất: **khả năng truyền nội dung trên dây khác với ngữ nghĩa mà HTTP chuẩn hóa và các thành phần trung gian có thể hiểu thống nhất**.
+When designing REST APIs, a frequent debate is: **may GET, HEAD, or DELETE carry a request body?** Learners may see an HTTP client send JSON with GET and a Spring controller read it, only for a browser or API gateway to reject it. Some teams conclude "HTTP forbids bodies in GET"; others conclude "it works on my machine, so just use it." Both views miss the most important part: **ability to transmit content on the wire differs from semantics standardized by HTTP and understood consistently by intermediaries**.
 
-Bài học thuộc phần **Phương thức HTTP** của module INTEGRATION_API_REST, tập trung vào hợp đồng REST dựa trên resource, URI, method và status code. Qua các ví dụ Java/Spring và HTTP thuần, bạn sẽ biết khi nào nên sử dụng query parameter, header điều kiện, POST tạo tài nguyên tác vụ, và cách kiểm thử đường đi thực tế qua client, proxy, WAF, cache và origin server.
+This lesson belongs to the **HTTP Methods** section of the INTEGRATION_API_REST module, focusing on REST contracts grounded in resources, URIs, methods, and status codes. Through Java/Spring and raw HTTP examples, you will learn when to use query parameters, conditional headers, or POST to create task resources, and how to test actual paths across clients, proxies, WAFs, caches, and origin servers.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **request content** là gì và phân biệt nó với **response content**.
-2. Mô tả chính xác vị trí ngữ nghĩa request body của **GET, HEAD, DELETE** theo HTTP Semantics (RFC 9110), không đánh đồng “có thể gửi byte” với “có ý nghĩa chuẩn”.
-3. Thiết kế API tra cứu, kiểm tra metadata, xóa resource và xóa hàng loạt với URI, phương thức, điều kiện và mã phản hồi phù hợp.
-4. Nhận diện rủi ro liên thông tại browser Fetch API, proxy, cache/CDN, gateway, WAF, client generator và controller Java/Spring.
-5. Viết hợp đồng OpenAPI, triển khai và kiểm thử để tránh phụ thuộc vào request body không có ngữ nghĩa chung.
+1. Explain what **request content** is and distinguish it from **response content**.
+2. Accurately describe the semantic status of request bodies in **GET, HEAD, and DELETE** under HTTP Semantics (RFC 9110), without equating "bytes can be sent" with "has standard meaning."
+3. Design APIs for lookup, metadata checks, resource deletion, and bulk deletion with suitable URIs, methods, preconditions, and response codes.
+4. Identify interoperability risks across browser Fetch APIs, proxies, caches/CDNs, gateways, WAFs, client generators, and Java/Spring controllers.
+5. Write OpenAPI contracts, implementations, and tests that avoid relying on request bodies lacking general semantics.
 
-## 2. Phân biệt message framing, request content và response content
+## 2. Distinguishing message framing, request content, and response content
 
-Một HTTP request được mô tả bằng **method, target URI, header fields và phần content tùy chọn**. Cách truyền content phụ thuộc phiên bản giao thức: HTTP/1.1 có cơ chế đóng khung message; HTTP/2 và HTTP/3 truyền dữ liệu qua frame. Việc có hoặc không có byte trong phần content **không tự làm thay đổi ý nghĩa chuẩn** của method.
+An HTTP request is described by **method, target URI, header fields, and optional content**. How content is transmitted depends on protocol version: HTTP/1.1 uses message framing; HTTP/2 and HTTP/3 transmit data via frames. Having or lacking content bytes **does not alter the standard meaning** of the method.
 
-Xem hai thông điệp minh họa:
+Consider two illustrative messages:
 
 ~~~http
 GET /v1/products?category=camera HTTP/1.1
@@ -35,9 +35,9 @@ Cache-Control: public, max-age=60
 {"items":[{"id":"p-1","name":"Camera A"}]}
 ~~~
 
-Thông điệp thứ nhất là **request GET không có content**; JSON ở thông điệp thứ hai là **response content**. Điều GET thường nhận JSON **không có nghĩa** GET cần JSON trong request.
+The first message is a **GET request without content**; the JSON in the second message is **response content**. That GET typically receives JSON **does not mean** GET needs JSON in the request.
 
-HTTP/1.1 vẫn có thể đóng khung một request GET chứa bytes:
+HTTP/1.1 can still frame a GET request containing bytes:
 
 ~~~http
 GET /v1/products HTTP/1.1
@@ -48,33 +48,33 @@ Content-Length: 21
 {"category":"camera"}
 ~~~
 
-Thông điệp trên được đưa ra **để phân tích vấn đề liên thông**, không phải đề xuất API. Một số server có thể đọc được 21 byte đó. Tuy nhiên, **GET request content không có ngữ nghĩa chung được HTTP định nghĩa**, và không thể dựa vào nó để thay đổi ý nghĩa hay đối tượng của request theo một hợp đồng HTTP phổ quát.
+The message above is shown **to analyze interoperability issues**, not as an API recommendation. Some servers can read those 21 bytes. However, **GET request content has no generally defined HTTP semantics**, and you cannot rely on it to alter the meaning or target of a request under a universal HTTP contract.
 
-### 2.1. “Có thể truyền” khác “nên thiết kế”
+### 2.1. "Can be transmitted" differs from "should be designed"
 
-Ba tầng cần tách bạch:
+Three layers must be kept separate:
 
-| Tầng | Câu hỏi | Điều có thể xảy ra |
+| Layer | Question | What can happen |
 |---|---|---|
-| **Định dạng truyền (wire framing)** | Có byte content trong message không? | Có thể có, tùy client và giao thức |
-| **HTTP semantics** | Method quy định content đó có ý nghĩa chuẩn nào? | GET, HEAD, DELETE không định nghĩa ý nghĩa chung cho request content |
-| **Ứng dụng và trung gian** | Client, proxy, cache, framework có chuyển tiếp và hiểu nội dung thống nhất không? | Có thể hỗ trợ, bỏ qua, chặn, từ chối hoặc xử lý khác nhau |
+| **Wire framing** | Are content bytes present in the message? | Possible, depending on client and protocol |
+| **HTTP semantics** | What standard meaning does the method assign to that content? | GET, HEAD, DELETE define no general semantics for request content |
+| **Applications and intermediaries** | Do clients, proxies, caches, and frameworks forward and interpret content consistently? | May support, ignore, block, reject, or handle differently |
 
-**Header Content-Type** chỉ mô tả kiểu dữ liệu content nếu có; nó không tự biến JSON trong GET thành bộ lọc được HTTP chuẩn hóa. **Content-Length** mô tả framing, không quy định request đó nên mang ý nghĩa nào. Ngược lại, không có body cũng không làm GET/HEAD/DELETE “thiếu dữ liệu bắt buộc” chỉ vì ứng dụng có thể nhận tham số.
+The **Content-Type header** only describes the media type of content if present; it does not turn JSON in GET into an HTTP-standardized filter. **Content-Length** describes framing, not what meaning the request should carry. Conversely, having no body does not make GET/HEAD/DELETE "missing required data" just because an application can accept parameters.
 
-## 3. Quy tắc của GET, HEAD và DELETE
+## 3. Rules for GET, HEAD, and DELETE
 
-### 3.1. GET: lấy biểu diễn của tài nguyên
+### 3.1. GET: retrieving a resource representation
 
-GET yêu cầu chuyển biểu diễn hiện hành của **target resource**. GET là phương thức **safe** (khách không yêu cầu thay đổi trạng thái ứng dụng) và **idempotent** theo ý nghĩa chuẩn. Nó cũng là phương thức chủ chốt của HTTP caching.
+GET requests transferring the current representation of the **target resource**. GET is **safe** (the client requests no application state change) and **idempotent** by standard semantics. It is also the primary method of HTTP caching.
 
-Theo HTTP Semantics, **request content trong GET không có ngữ nghĩa chung được định nghĩa**. Việc gửi content có thể khiến một số implementation từ chối request hoặc đóng kết nối vì lo ngại request smuggling. Client **SHOULD NOT** tạo content trong GET trừ trường hợp giao tiếp trực tiếp với origin server đã chủ động cho biết mục đích và khả năng hỗ trợ; origin server cũng **SHOULD NOT** dựa vào thỏa thuận riêng như vậy, vì các trung gian trên đường truyền có thể không biết.
+Under HTTP Semantics, **request content in GET has no generally defined semantics**. Sending content can cause some implementations to reject requests or close connections over request smuggling concerns. Clients **SHOULD NOT** generate content in GET unless communicating directly with an origin server that explicitly signals its purpose and support; origin servers **SHOULD NOT** rely on such private agreements either, because intermediaries along the path may not know about them.
 
-Chữ **SHOULD NOT** là khuyến nghị chuẩn mạnh nhưng khác với **MUST NOT** (cấm theo yêu cầu chuẩn). Vì vậy, phát biểu đúng là:
+**SHOULD NOT** is a strong standard recommendation, yet differs from **MUST NOT** (an absolute prohibition). Thus, the accurate statement is:
 
-> HTTP không cấm tuyệt đối mọi GET request có content, nhưng không định nghĩa ý nghĩa chung cho content đó và không bảo đảm nó liên thông qua các thành phần HTTP.
+> HTTP does not strictly forbid every GET request with content, yet it defines no general meaning for that content and does not guarantee interoperability across HTTP components.
 
-API lọc sản phẩm nên biểu diễn điều kiện tra cứu qua **query parameter**:
+A product-filtering API should express lookup criteria via **query parameters**:
 
 ~~~http
 GET /v1/products?category=camera&brand=acme&page=0&size=20 HTTP/1.1
@@ -82,11 +82,11 @@ Host: api.example.test
 Accept: application/json
 ~~~
 
-Ưu điểm: URI có thể bookmark, kiểm tra trong log/tracing đã che dữ liệu nhạy cảm, tương thích client và có khả năng cache phù hợp. Nhưng **query parameter không nên chứa secret, access token hay dữ liệu nhạy cảm** vì URI có thể xuất hiện trong history, log, referrer hoặc hệ thống giám sát.
+Advantages: URIs are bookmarkable, inspectable in redacted logs/tracing, client-compatible, and properly cacheable. However, **query parameters must not carry secrets, access tokens, or sensitive data** because URIs can appear in history, logs, referrers, or monitoring systems.
 
-### 3.2. HEAD: lấy metadata của biểu diễn GET
+### 3.2. HEAD: retrieving metadata of a GET representation
 
-HEAD giống GET về ngữ nghĩa chọn tài nguyên, **ngoại trừ server không gửi response content**. HEAD hữu ích khi cần biết resource có tồn tại không, ETag, Last-Modified hoặc các metadata liên quan đến biểu diễn mà không nhận toàn bộ dữ liệu.
+HEAD matches GET in resource-selection semantics, **except the server sends no response content**. HEAD is useful when checking resource existence, ETag, Last-Modified, or representation metadata without receiving the full payload.
 
 ~~~http
 HEAD /v1/products/p-1 HTTP/1.1
@@ -100,13 +100,13 @@ Content-Type: application/json
 
 ~~~
 
-Phần phản hồi được minh họa **không có body**. Server nên gửi các header giống GET tương ứng, ngoại trừ một số header có thể chỉ xác định khi tạo nội dung; nếu gửi **Content-Length** trên HEAD, giá trị phải phản ánh kích thước nội dung của phản hồi GET tương ứng (không phải số byte response HEAD thực sự gửi).
+The illustrated response **has no body**. The server should send the same headers as the corresponding GET, except for certain headers determinable only while generating content; if sending **Content-Length** on HEAD, the value must reflect the content size of the corresponding GET response (not the actual bytes of the HEAD response).
 
-**HEAD request content** cũng không có ngữ nghĩa chung, tương tự GET. Dù một số client cho truyền body, không nên xây dựng API “HEAD kèm JSON để tìm metadata của bộ lọc”. Trên nền tảng Spring MVC, mapping GET thông thường đã hỗ trợ HEAD theo cơ chế của framework; khi phản hồi GET đòi hỏi tạo dữ liệu lớn, cần đo và cân nhắc tối ưu metadata cho HEAD thay vì mặc định rằng HEAD luôn rẻ.
+**HEAD request content** also lacks general semantics, just like GET. Even if some clients allow sending a body, do not build an API for "HEAD with JSON to inspect filter metadata." In Spring MVC, regular GET mappings already support HEAD via framework mechanics; when GET responses require generating large payloads, measure and consider optimizing metadata for HEAD rather than assuming HEAD is automatically cheap.
 
-### 3.3. DELETE: yêu cầu loại bỏ liên kết của target resource
+### 3.3. DELETE: requesting removal of the target resource's association
 
-DELETE yêu cầu server xóa liên kết giữa target resource với chức năng hiện tại của nó. Việc thực thi có thể là xóa vật lý, xóa mềm, đánh dấu ngừng hoạt động hoặc đưa vào tác vụ bất đồng bộ, tùy hợp đồng hệ thống. **DELETE là idempotent nhưng không safe**: nó yêu cầu thay đổi trạng thái.
+DELETE requests that the server remove the association between the target resource and its current functionality. Execution may be physical deletion, soft deletion, marking inactive, or queuing an async job, depending on the system contract. **DELETE is idempotent yet not safe**: it requests a state change.
 
 ~~~http
 DELETE /v1/carts/cart-42/items/item-7 HTTP/1.1
@@ -115,37 +115,37 @@ Authorization: Bearer <access-token>
 
 ~~~
 
-Các response thông dụng:
+Common responses:
 
-| Status | Khi nào phù hợp | Response content |
+| Status | When appropriate | Response content |
 |---|---|---|
-| **204 No Content** | Thao tác xóa hoàn tất, không cần trả nội dung | Không được gửi response content |
-| **200 OK** | Xóa hoàn tất và muốn trả mô tả trạng thái/kết quả | Có thể có nội dung JSON phù hợp |
-| **202 Accepted** | Yêu cầu đã được chấp nhận, thao tác sẽ xử lý sau | Có thể trả thông tin theo dõi tác vụ |
-| **404 Not Found** | Resource không tồn tại/không được tiết lộ là tồn tại | Tùy hợp đồng lỗi |
-| **410 Gone** | Server biết resource đã bị loại bỏ và muốn công khai điều đó | Tùy hợp đồng lỗi |
-| **409 Conflict** | Trạng thái hiện tại khiến không thể xóa theo quy tắc nghiệp vụ | Nêu xung đột nếu được phép |
-| **412 Precondition Failed** | Điều kiện If-Match không còn đúng | Nêu trạng thái lỗi nếu phù hợp |
+| **204 No Content** | Deletion completed, no content needed | Must send no response content |
+| **200 OK** | Deletion completed and status/result description desired | May include suitable JSON content |
+| **202 Accepted** | Request accepted, action will process later | May return task-tracking info |
+| **404 Not Found** | Resource does not exist / existence not disclosed | Per error contract |
+| **410 Gone** | Server knows resource was removed and chooses to disclose it | Per error contract |
+| **409 Conflict** | Current state prevents deletion under business rules | State conflict if permitted |
+| **412 Precondition Failed** | If-Match condition no longer holds | State error condition if appropriate |
 
-Tương tự GET và HEAD, **request content trong DELETE không có ngữ nghĩa chung được HTTP định nghĩa**; client không nên dựa vào body theo một hợp đồng riêng mà qua nhiều trung gian có thể bị từ chối hoặc diễn giải khác nhau. Tránh thiết kế kiểu **DELETE /v1/items** với JSON danh sách ID trong body làm nguồn duy nhất xác định tài nguyên cần xóa.
+Like GET and HEAD, **request content in DELETE has no generally defined HTTP semantics**; clients should not depend on a body under a private contract that intermediaries may reject or interpret differently. Avoid designs like **DELETE /v1/items** using a JSON ID list in the body as the sole determinant of which resources to delete.
 
-### 3.4. Bảng so sánh cần nhớ
+### 3.4. Comparison table to remember
 
-| Thuộc tính | GET | HEAD | DELETE |
+| Property | GET | HEAD | DELETE |
 |---|---|---|---|
-| Ý nghĩa chuẩn | Lấy biểu diễn resource | Lấy metadata của GET tương ứng, không có response content | Yêu cầu loại bỏ liên kết resource tại target URI |
-| Safe | Có | Có | Không |
-| Idempotent | Có | Có | Có |
-| Response content | Thường có nhưng không bắt buộc với mọi status | **Không có** | 200 có thể có; 204 không có; 202 có thể có |
-| Request content | Không có ngữ nghĩa chung | Không có ngữ nghĩa chung | Không có ngữ nghĩa chung |
-| Caching | GET là phương thức cache phổ biến | Có thể cập nhật metadata phản hồi GET lưu trong cache | Response DELETE không cacheable; xử lý vô hiệu hóa cache theo quy tắc |
-| Cách truyền tiêu chí thông thường | URI/query, header điều kiện | URI và header | URI resource, header điều kiện |
+| Standard meaning | Retrieve resource representation | Retrieve metadata of corresponding GET, no response content | Request removing resource association at target URI |
+| Safe | Yes | Yes | No |
+| Idempotent | Yes | Yes | Yes |
+| Response content | Usually present, though not required for every status | **None** | 200 may have; 204 none; 202 may have |
+| Request content | No general semantics | No general semantics | No general semantics |
+| Caching | GET is the primary cached method | May update metadata of cached GET response | DELETE response is not cacheable; triggers cache invalidation per rules |
+| Typical way to pass criteria | URI/query, conditional headers | URI and headers | Resource URI, conditional headers |
 
-**Idempotent** là tính chất của **hiệu ứng dự kiến** khi lặp cùng một request, không có nghĩa mọi lần gửi phải có cùng status code. Ví dụ DELETE đầu tiên trả 204 và lần tiếp theo trả 404 vẫn có thể idempotent: trạng thái resource sau cả hai lần đều là “không còn tồn tại”.
+**Idempotency** is a property of the **intended effect** when repeating the same request; it does not mean every call returns the same status code. For instance, an initial DELETE returning 204 and the next returning 404 can still be idempotent: resource state after both calls is "no longer exists."
 
-## 4. Tại sao request body ở GET/HEAD/DELETE gây rủi ro liên thông?
+## 4. Why do request bodies in GET/HEAD/DELETE create interoperability risks?
 
-Sự cố thường xuất hiện khi ứng dụng chỉ kiểm thử “controller đọc được JSON” mà chưa thử hết **end-to-end request path**:
+Incidents often appear when teams only test "the controller can read JSON" without testing the **end-to-end request path**:
 
 ~~~mermaid
 flowchart LR
@@ -154,32 +154,32 @@ flowchart LR
     C --> D["Load balancer"]
     D --> E["REST controller"]
     E --> F["Service + DB"]
-    B -.->|"Cache key thường dựa method, URI, Vary"| G[("HTTP cache")]
+    B -.->|"Cache key typically uses method, URI, Vary"| G[("HTTP cache")]
 ~~~
 
-### 4.1. Browser và HTTP client
+### 4.1. Browsers and HTTP clients
 
-**Fetch API trong trình duyệt không cho khởi tạo GET hoặc HEAD có request body**; thường nhận lỗi trước khi gửi qua mạng. Công cụ dòng lệnh có thể cho phép gửi body với GET, nhưng đó là khả năng của một công cụ, không chứng minh browser hay SDK tạo từ OpenAPI sẽ hỗ trợ.
+**The browser Fetch API refuses to construct GET or HEAD requests with a request body**; it typically errors before sending over the network. CLI tools may allow sending bodies with GET, yet one tool's capability does not prove browsers or OpenAPI-generated SDKs will support it.
 
-**DELETE** thường có thể mang body ở nhiều client, kể cả Fetch, nhưng khả năng gửi **không đồng nghĩa** mọi WAF/proxy/SDK/origin đều xử lý body đó giống nhau. Vì vậy, “DELETE có body chạy với curl” không đủ cơ sở để coi là hợp đồng API liên thông.
+**DELETE** can carry a body in many clients, including Fetch, yet ability to send **does not mean** every WAF, proxy, SDK, and origin handles that body uniformly. Hence, "DELETE with a body works in curl" is insufficient grounds to treat it as an interoperable API contract.
 
-### 4.2. Proxy, WAF và API gateway
+### 4.2. Proxies, WAFs, and API gateways
 
-Các thành phần trung gian có thể:
+Intermediary components may:
 
-- Từ chối content ở phương thức không mong đợi theo chính sách phòng chống request smuggling.
-- Giới hạn size hoặc loại content, không chuyển tiếp body hoặc xử lý buffering khác với origin.
-- Áp dụng xác thực, chữ ký và chuẩn hóa request chỉ dựa trên method, URI và một tập header.
-- Retry hoặc định tuyến theo method mà không hiểu bộ lọc được giấu trong body.
-- Phát sinh sai khác về framing khi các hop xử lý Content-Length/Transfer-Encoding hoặc stream không nhất quán.
+- Reject content on unexpected methods under request-smuggling prevention rules.
+- Restrict content size or type, drop the body, or buffer differently from the origin.
+- Compute authentication, signatures, and request normalization strictly from method, URI, and selected headers.
+- Retry or route by method without understanding filters hidden inside the body.
+- Introduce framing mismatches when hops handle Content-Length/Transfer-Encoding or streams inconsistently.
 
-Vì đây là rủi ro **nhiều tầng**, việc trực tiếp gửi vào cổng ứng dụng rồi thấy thành công chỉ xác minh được một đoạn nhỏ của hệ thống.
+Because this is a **multi-layer** risk, testing directly against the application port only verifies a small slice of the system.
 
-### 4.3. Cache/CDN và cache key
+### 4.3. Caches/CDNs and cache keys
 
-HTTP cache chủ yếu phân biệt phản hồi theo **method + target URI** và các trường header được chọn thông qua **Vary**; request body không phải một phần của khóa chọn biểu diễn phổ quát.
+HTTP caches primarily distinguish responses by **method + target URI** and headers selected via **Vary**; the request body is not part of a universal representation-selection key.
 
-Xét một API không nên thiết kế:
+Consider an API you should not design:
 
 ~~~http
 GET /v1/reports HTTP/1.1
@@ -189,7 +189,7 @@ Content-Type: application/json
 {"year":2025}
 ~~~
 
-Và một request khác, **cùng URI**, body khác:
+And another request, **same URI**, different body:
 
 ~~~http
 GET /v1/reports HTTP/1.1
@@ -199,24 +199,24 @@ Content-Type: application/json
 {"year":2026}
 ~~~
 
-Nếu origin coi body là bộ lọc nhưng cache không phân biệt hai body, cache có thể trả báo cáo năm 2025 cho người hỏi năm 2026. Đây có thể là **lỗi tính đúng và rò dữ liệu**. Dùng GET với URI phân biệt:
+If the origin treats the body as a filter while the cache does not distinguish the two bodies, the cache can serve the 2025 report to someone asking for 2026. This can become a **correctness bug and data leak**. Use GET with distinguishing URIs:
 
 ~~~http
 GET /v1/reports?year=2025 HTTP/1.1
 Host: api.example.test
 ~~~
 
-Nếu kết quả cá nhân hóa, cache còn cần các điều kiện an toàn như **Cache-Control: private/no-store** tùy nhu cầu; không dựa vào body để giấu nội dung nhạy cảm khỏi cache.
+If results are personalized, caches also need safety directives like **Cache-Control: private/no-store** as appropriate; never rely on a body to hide sensitive content from caches.
 
-### 4.4. Chữ ký, log, tracing và OpenAPI code generation
+### 4.4. Signatures, logs, tracing, and OpenAPI code generation
 
-Một client ký request dựa trên method, path và query có thể tạo chữ ký khác với gateway kỳ vọng khi có body. Middleware có thể không ghi lại request body ở GET để giảm chi phí; điều tra sự cố sẽ thiếu bộ lọc thực sự. SDK được sinh từ OpenAPI, thư viện HTTP hoặc bộ kiểm thử contract có thể bỏ qua hoặc không cho tạo requestBody ở GET/HEAD/DELETE tùy phiên bản và cách triển khai.
+A client signing requests from method, path, and query can produce a signature different from what the gateway expects when a body is present. Middleware might skip logging GET request bodies to save cost; incident investigations will lack the actual filter. OpenAPI-generated SDKs, HTTP libraries, or contract test suites may ignore or forbid `requestBody` on GET/HEAD/DELETE depending on versions and implementations.
 
-**Khuyến nghị kỹ thuật:** dù một hệ thống tự quản cả client và server, trước khi chấp nhận ngoại lệ phải kiểm tra từng hop, chính sách bảo mật và khả năng thay client trong tương lai. Với API dùng rộng rãi, giải pháp phù hợp thường là **thiết kế lại hợp đồng** để không phụ thuộc vào request content của ba method này.
+**Engineering recommendation:** even if an organization controls both client and server, inspect every hop, security policy, and potential future client changes before accepting an exception. For widely consumed APIs, the better solution is usually **redesigning the contract** so it does not rely on request content in these three methods.
 
-## 5. Chọn URI, query và header thay cho body
+## 5. Choosing URIs, queries, and headers instead of bodies
 
-### 5.1. Lọc, phân trang, sắp xếp bằng query
+### 5.1. Filtering, pagination, and sorting via queries
 
 ~~~http
 GET /v1/orders?status=PAID&createdFrom=2026-11-01&sort=-createdAt&limit=20&cursor=eyJpZCI6... HTTP/1.1
@@ -224,19 +224,19 @@ Host: api.example.test
 Accept: application/json
 ~~~
 
-Một hợp đồng tốt định nghĩa rõ:
+A sound contract clearly defines:
 
-- Tên filter được phép, kiểu dữ liệu, giá trị mặc định và hành vi khi filter không hợp lệ.
-- Phân trang **offset/limit** hay **cursor**; thứ tự ổn định để giảm trùng/bỏ sót khi dữ liệu thay đổi.
-- Cách mã hóa URI/percent-encoding, giới hạn số filter và kích thước yêu cầu.
-- Thông tin dữ liệu nhạy cảm không xuất hiện trong query, cache hoặc log.
-- Chính sách cache, ETag hoặc Last-Modified khi kết quả phù hợp để tái sử dụng.
+- Allowed filter names, data types, defaults, and behavior on invalid filters.
+- **Offset/limit** or **cursor** pagination; stable sort order to reduce duplicates/skips when data changes.
+- URI/percent-encoding rules, filter count limits, and request size limits.
+- Ensuring sensitive data never appears in queries, caches, or logs.
+- Cache policy, ETag, or Last-Modified when results are suitable for reuse.
 
-**URI không có giới hạn chiều dài cố định chung áp dụng cho mọi triển khai HTTP**; browser, proxy, gateway và server có ngưỡng thực tế khác nhau. Nếu truy vấn quá phức tạp/dài, có thể nhận **414 URI Too Long** hoặc lỗi giới hạn khác. Không giải quyết bằng cách nhét cùng truy vấn đó vào body của GET.
+**URIs have no single fixed length limit universal across all HTTP implementations**; browsers, proxies, gateways, and servers enforce different practical thresholds. Overly complex/long queries may trigger **414 URI Too Long** or similar limit errors. Do not solve that by stuffing the same query into a GET body.
 
-### 5.2. Metadata và điều kiện bằng header
+### 5.2. Metadata and preconditions via headers
 
-HEAD dùng để lấy metadata của resource:
+HEAD retrieves resource metadata:
 
 ~~~http
 HEAD /v1/documents/doc-42 HTTP/1.1
@@ -249,7 +249,7 @@ Content-Type: application/pdf
 
 ~~~
 
-Với xóa có điều kiện, dùng **If-Match** và ETag đã nhận từ lần GET/HEAD trước:
+For conditional deletion, use **If-Match** with the ETag received from an earlier GET/HEAD:
 
 ~~~http
 DELETE /v1/documents/doc-42 HTTP/1.1
@@ -260,11 +260,11 @@ HTTP/1.1 204 No Content
 
 ~~~
 
-Nếu tài liệu đã được sửa thành phiên bản khác, server có thể trả **412 Precondition Failed** thay vì xóa phiên bản mới ngoài ý muốn. Nếu API bắt buộc mọi lần xóa phải có điều kiện, server có thể trả **428 Precondition Required** khi thiếu If-Match. Như vậy, điều kiện tranh chấp được biểu diễn bằng cơ chế HTTP chuẩn thay vì JSON mơ hồ trong DELETE body.
+If the document was updated to another version, the server can return **412 Precondition Failed** instead of unintentionally deleting the newer version. If the API requires every deletion to be conditional, the server can return **428 Precondition Required** when If-Match is missing. Thus, contention preconditions are expressed with standard HTTP mechanisms rather than ambiguous JSON in a DELETE body.
 
-### 5.3. Đặt tiêu chí xóa trong URI của tài nguyên đích
+### 5.3. Placing deletion criteria in the target resource URI
 
-**Xóa một resource cụ thể**:
+**Deleting a specific resource**:
 
 ~~~http
 DELETE /v1/carts/cart-42/items/p-17 HTTP/1.1
@@ -274,9 +274,9 @@ HTTP/1.1 204 No Content
 
 ~~~
 
-Ở đây target resource đã được xác định bằng path. Server vẫn phải kiểm tra xác thực, quyền sở hữu cart và quy tắc nghiệp vụ; biết ID không đồng nghĩa được quyền xóa.
+Here the target resource is already identified by the path. The server must still verify authentication, cart ownership, and business rules; knowing the ID does not grant permission to delete.
 
-Không dùng một DELETE body kiểu:
+Do not use a DELETE body like:
 
 ~~~http
 DELETE /v1/carts/cart-42/items HTTP/1.1
@@ -286,15 +286,15 @@ Content-Type: application/json
 {"itemIds":["p-17","p-18"]}
 ~~~
 
-làm hợp đồng chung nếu danh sách item là thông tin quyết định **xóa những gì**. Điều này dựa vào ngữ nghĩa body mà các trung gian không có nghĩa vụ hiểu. Với xóa số lượng lớn hoặc có kiểm tra nghiệp vụ phức tạp, hãy cân nhắc một **resource tác vụ** ở mục tiếp theo.
+as a general contract when the item list determines **what gets deleted**. That relies on body semantics intermediaries have no obligation to understand. For bulk deletion or complex business checks, consider a **task resource** in the next section.
 
-## 6. Khi query phức tạp hoặc xóa hàng loạt: thiết kế resource tác vụ
+## 6. Complex queries or bulk deletes: designing task resources
 
-Không phải mọi truy vấn đều biểu diễn thuận tiện bằng URI ngắn; cũng không phải mọi lần xóa đều hoàn tất ngay. HTTP có cách diễn đạt điều này mà không dựa vào GET/DELETE request body.
+Not every query fits conveniently into a short URI; nor does every deletion finish immediately. HTTP has ways to express both without relying on GET/DELETE request bodies.
 
-### 6.1. Truy vấn nhiều điều kiện: POST tạo search request
+### 6.1. Multi-criteria search: POST creating a search request
 
-Ví dụ yêu cầu tìm sản phẩm có hàng chục filter hoặc một cây biểu thức động:
+For example, searching products with dozens of filters or a dynamic expression tree:
 
 ~~~http
 POST /v1/search-requests HTTP/1.1
@@ -313,7 +313,7 @@ Idempotency-Key: search-req-92
 }
 ~~~
 
-Server có thể tạo một resource biểu diễn yêu cầu tìm kiếm, rồi trả:
+The server can create a resource representing the search request and return:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -323,7 +323,7 @@ Content-Type: application/json
 {"id":"sr-92","status":"PENDING"}
 ~~~
 
-Client theo dõi trạng thái và đọc kết quả bằng GET:
+Clients track status and read results with GET:
 
 ~~~http
 GET /v1/search-requests/sr-92/results?limit=100 HTTP/1.1
@@ -331,13 +331,13 @@ Host: api.example.test
 Accept: application/json
 ~~~
 
-Thiết kế này phù hợp với truy vấn cần nhiều thời gian hoặc có nhu cầu theo dõi/retry. Nó có **chi phí quản lý state, thời hạn resource, quyền truy cập, quota** và không nên được dùng một cách máy móc cho mọi bộ lọc đơn giản. Với tìm kiếm phức tạp nhưng cần phản hồi đồng bộ, API có thể định nghĩa một **POST /v1/products/search** nhận JSON và trả kết quả, ghi rõ đó là giao diện tìm kiếm dùng POST; không mặc định hưởng tính safe, idempotent và cache behavior của GET.
+This design fits long-running queries or queries needing tracking/retries. It carries **costs in managing state, resource TTL, access permissions, and quotas**, and should not be applied mechanically to simple filters. For complex searches needing synchronous responses, an API can define **POST /v1/products/search** accepting JSON and returning results, documenting clearly that it is a POST search interface without automatically inheriting GET's safe, idempotent, and cache behaviors.
 
-**Idempotency-Key** trong các ví dụ là **hợp đồng cấp ứng dụng**: server phải định nghĩa phạm vi duy nhất, thời gian giữ khóa, cách phát hiện cùng khóa nhưng payload khác và response khi retry. Việc gửi header này không tự khiến POST có ngữ nghĩa idempotent của HTTP.
+**Idempotency-Key** in these examples is an **application-level contract**: the server must define uniqueness scope, key retention window, mismatch detection for same key/different payload, and retry responses. Sending this header does not give POST HTTP-level idempotency automatically.
 
-### 6.2. Xóa hàng loạt: tạo deletion job có thể theo dõi
+### 6.2. Bulk deletion: creating a trackable deletion job
 
-Một yêu cầu quản trị muốn xóa 2.000 bản ghi theo danh sách và cần kiểm tra quyền, log, đối soát:
+An admin request needs to delete 2,000 records by list with permission checks, logging, and reconciliation:
 
 ~~~http
 POST /v1/deletion-jobs HTTP/1.1
@@ -360,27 +360,27 @@ Content-Type: application/json
 {"jobId":"dj-73","status":"QUEUED"}
 ~~~
 
-Sau đó client dùng **GET /v1/deletion-jobs/dj-73** để xem trạng thái, số thành công/thất bại và nguyên nhân; nếu hệ thống hỗ trợ hủy tác vụ, cần mô tả riêng cách hủy và giới hạn khi một phần kết quả đã được áp dụng.
+Clients then use **GET /v1/deletion-jobs/dj-73** to inspect progress, success/failure counts, and causes; if job cancellation is supported, separately document how to cancel and limits when partial results have already been applied.
 
-Đây không phải “cấm xóa hàng loạt bằng DELETE”. Một API có thể cho DELETE đối với **một tập resource được URI định danh rõ ràng**, miễn hợp đồng nhất quán với các hiệu ứng HTTP. Điểm quan trọng là **danh sách xóa không chỉ tồn tại trong request body mà hệ thống trung gian có thể không hiểu**. Với tác vụ lâu, POST tạo job còn hỗ trợ tracking và audit tốt hơn.
+This is not "forbidding bulk deletion via DELETE." An API may permit DELETE on **a resource set clearly identified by URI**, provided the contract aligns with HTTP effects. The point is that **the deletion list must not exist only inside a request body that intermediaries may fail to understand**. For long-running work, POST job creation also supports better tracking and auditing.
 
-### 6.3. Bảng chọn mẫu API
+### 6.3. API pattern selection table
 
-| Nhu cầu | Thiết kế ưu tiên | Tránh phụ thuộc vào |
+| Need | Preferred design | Avoid relying on |
 |---|---|---|
-| Lấy sản phẩm theo ID | GET /v1/products/{id} | GET body chứa ID |
-| Lọc/phân trang đơn hàng | GET /v1/orders?status=PAID&limit=20 | JSON filter trong GET body |
-| Xem metadata của một tài liệu | HEAD /v1/documents/{id} | HEAD body chứa câu lệnh |
-| Xóa một item giỏ hàng | DELETE /v1/carts/{cartId}/items/{itemId} | DELETE body làm selector |
-| Xóa chỉ khi chưa bị cập nhật | DELETE theo URI + If-Match | JSON expectedVersion trong DELETE body |
-| Tìm kiếm với bộ lọc phức tạp | POST search request hoặc POST search endpoint có hợp đồng rõ | GET body không có cache key phổ quát |
-| Xóa số lượng lớn, chạy nền | POST deletion-job rồi GET trạng thái | DELETE body chứa danh sách dài |
+| Fetch product by ID | GET /v1/products/{id} | GET body containing ID |
+| Filter/paginate orders | GET /v1/orders?status=PAID&limit=20 | JSON filters in GET body |
+| Inspect metadata of a document | HEAD /v1/documents/{id} | HEAD body containing instructions |
+| Delete a cart item | DELETE /v1/carts/{cartId}/items/{itemId} | DELETE body as selector |
+| Delete only if unmodified | URI DELETE + If-Match | JSON expectedVersion in DELETE body |
+| Complex filter search | POST search request or explicitly contracted POST search endpoint | GET body lacking universal cache key |
+| Large-scale background deletion | POST deletion-job then GET status | DELETE body containing long ID list |
 
-## 7. Ví dụ triển khai với Java/Spring MVC
+## 7. Implementation example with Java/Spring MVC
 
-Ví dụ sau minh họa **hợp đồng HTTP**; các lớp service, DTO, kiểm tra quyền và xử lý lỗi được lược bớt để tập trung vào request/response. Không nên coi đoạn code là ứng dụng hoàn chỉnh hoặc sao chép chạy production nếu chưa bổ sung validation, authorization, persistence, transaction và test.
+The following example illustrates the **HTTP contract**; services, DTOs, permission checks, and error handling are abbreviated to focus on requests/responses. Never treat the snippet as a complete application or copy it to production without adding validation, authorization, persistence, transactions, and tests.
 
-### 7.1. GET dùng query parameter; HEAD theo mapping GET
+### 7.1. GET using query parameters; HEAD via GET mapping
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -425,11 +425,11 @@ record ProductView(String id, String name, String versionTag) {}
 record ProductPage(List<ProductView> items, int page, int size) {}
 ~~~
 
-Trong Spring MVC, **GET mapping thường xử lý cả HEAD** và framework sẽ không gửi response content của HEAD. Nên kiểm thử đúng phiên bản Spring và các filter/serializer được dùng, nhất là khi controller xử lý stream hoặc có middleware tùy biến. Đo hiệu năng vì việc không trả body **không tự bảo đảm** server không thực hiện công việc tính nội dung đắt đỏ.
+In Spring MVC, **GET mappings normally handle HEAD too**, and the framework strips response content for HEAD. Test your exact Spring version and active filters/serializers, especially when controllers stream data or use custom middleware. Measure performance because omitting the response body **does not guarantee** the server skips expensive content-building work.
 
-Giả định **ProductService** có hai phương thức như trong ví dụ và tự bảo đảm trả lỗi phù hợp khi resource không tồn tại. Đoạn code không nhận **@RequestBody** cho GET vì điều kiện tìm kiếm đã được định nghĩa trên URI.
+Assume **ProductService** provides the two methods shown and ensures appropriate errors when a resource is missing. The snippet takes no **@RequestBody** on GET because search criteria are already defined on the URI.
 
-### 7.2. DELETE với URI và If-Match
+### 7.2. DELETE with URI and If-Match
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -464,24 +464,24 @@ class DocumentController {
 }
 ~~~
 
-**DocumentService.deleteIfCurrentVersionMatches** phải:
+**DocumentService.deleteIfCurrentVersionMatches** must:
 
-1. Xác thực danh tính và **kiểm tra quyền xóa** trên đúng document.
-2. Kiểm tra If-Match bằng **strong comparison** theo ngữ nghĩa ETag; trả 412 khi điều kiện sai.
-3. Thực hiện kiểm tra phiên bản và xóa **nguyên tử** trong ranh giới giao dịch/cơ chế cạnh tranh phù hợp; tránh race giữa kiểm tra và ghi.
-4. Xác định rõ xóa mềm, audit, giữ dữ liệu và trạng thái khi retry; không tiết lộ tài liệu mà người gọi không có quyền.
+1. Authenticate identity and **check delete permission** on that exact document.
+2. Check If-Match using **strong comparison** per ETag semantics; return 412 on mismatch.
+3. Perform version check and deletion **atomically** within a transaction/suitable concurrency mechanism; avoid races between checking and writing.
+4. Define soft deletion, auditing, retention, and retry behavior clearly; never disclose documents the caller lacks permission to access.
 
-Đoạn code là API minh họa, **không cung cấp một triển khai service đúng và đầy đủ**; các điều kiện quan trọng nhất phải được kiểm chứng ở tầng dữ liệu.
+This snippet is an API illustration, **not a complete or correct service implementation**; the most critical guarantees must be verified at the data layer.
 
-### 7.3. Đọc body trong GET/DELETE tại controller có nghĩa là được HTTP bảo đảm?
+### 7.3. Does reading a body in a GET/DELETE controller mean HTTP guarantees it?
 
-Không. Một method Java có thể khai báo **@RequestBody** trong **@GetMapping** hoặc **@DeleteMapping**, tùy cấu hình có thể được framework bind dữ liệu. Điều đó chỉ chứng minh **framework tại điểm cuối hiểu content đã tới nơi**. Nó không chứng minh browser gửi được body GET, proxy chuyển tiếp đúng, CDN phân biệt cache theo body hay code generator giữ requestBody.
+No. A Java method can declare **@RequestBody** on **@GetMapping** or **@DeleteMapping**, and depending on config the framework may bind data. That only proves **the framework at the endpoint understood content that arrived**. It does not prove browsers can send a GET body, proxies forward it properly, CDNs vary caches by body, or code generators preserve requestBody.
 
-Với API mới, hãy biểu diễn selector bằng **@PathVariable / @RequestParam**, điều kiện bằng **@RequestHeader**, và JSON phức tạp bằng **@PostMapping** hoặc phương thức khác có ngữ nghĩa phù hợp. Nếu phải tương thích API cũ dùng body cho DELETE, ghi rõ giới hạn, triển khai adapter chuyển tiếp và lộ trình thay contract thay vì mở rộng cách dùng này.
+For new APIs, express selectors with **@PathVariable / @RequestParam**, preconditions with **@RequestHeader**, and complex JSON with **@PostMapping** or another semantically appropriate method. If compatibility with a legacy API using DELETE bodies is required, document the limits, deploy a forwarding adapter, and plan a contract migration rather than expanding that pattern.
 
-### 7.4. Không nhầm 204 No Content với JSON rỗng
+### 7.4. Do not confuse 204 No Content with empty JSON
 
-Sau khi DELETE thành công, có thể trả:
+After DELETE succeeds, the server can return:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -489,13 +489,13 @@ ETag: "v9"
 
 ~~~
 
-**204 không có response content**. Không gửi chuỗi JSON **null**, object trống hoặc thông báo thành công trong body của 204. Nếu cần trả một tài liệu JSON kết quả xóa, dùng 200 với nội dung hợp lệ; nếu tác vụ chưa hoàn tất, dùng 202 và một cách truy vấn trạng thái.
+**204 has no response content**. Never send JSON **`null`**, an empty object, or a success message in a 204 body. If returning a JSON deletion-result document is needed, use 200 with valid content; if the task is incomplete, use 202 and a status-polling mechanism.
 
-## 8. OpenAPI: diễn đạt contract phù hợp với tooling
+## 8. OpenAPI: expressing tooling-friendly contracts
 
-Khi viết OpenAPI cho API công khai, nên tránh **requestBody** ở GET, HEAD và DELETE. Một số phiên bản đặc tả và công cụ có cách xử lý khác nhau với requestBody ở phương thức mà HTTP chưa định nghĩa ngữ nghĩa chung; có công cụ không hỗ trợ hoặc bỏ qua. Cách an toàn nhất cho liên thông là biểu diễn dữ liệu bằng path/query/header theo đúng vai trò.
+When writing OpenAPI for public APIs, avoid **requestBody** on GET, HEAD, and DELETE. Different spec versions and tools treat requestBody differently on methods where HTTP defines no general semantics; some tools fail to support or silently drop it. The safest choice for interoperability is expressing inputs via path/query/headers according to their roles.
 
-Ví dụ rút gọn OpenAPI 3.0.3:
+Abbreviated OpenAPI 3.0.3 example:
 
 ~~~yaml
 openapi: 3.0.3
@@ -562,29 +562,29 @@ paths:
           description: If-Match required
 ~~~
 
-Ví dụ **không có requestBody** ở ba method. Response 204 cũng **không khai báo content**. Trong API production, nên bổ sung schemas thực tế, security schemes, mô hình lỗi nhất quán, ví dụ response và giới hạn phân trang. Dù ở OpenAPI không khai báo body, cũng cần kiểm thử SDK sinh ra từ contract để chắc chắn request target và các header được tạo đúng.
+The example **has no requestBody** on the three methods. The 204 response also **declares no content**. In production APIs, add real schemas, security schemes, consistent error models, response examples, and pagination limits. Even with no body declared in OpenAPI, test SDKs generated from the contract to ensure request targets and headers are produced correctly.
 
-### 8.1. Có nên dùng GET với Content-Type: application/json?
+### 8.1. Should GET include Content-Type: application/json?
 
-Nếu GET không có request content thì **Content-Type** không có vai trò mô tả JSON gửi lên. Khách thường cần **Accept: application/json** để nói muốn nhận JSON từ server. Ngược lại, **Content-Type: application/json** có ý nghĩa khi gửi JSON trong POST/PUT/PATCH. Việc gắn Content-Type vào GET trống có thể vô hại về framing nhưng không giúp định nghĩa bộ lọc hay cải thiện tương thích.
+If GET has no request content, **Content-Type** has no role describing uploaded JSON. Clients typically need **Accept: application/json** to state they want JSON back from the server. Conversely, **Content-Type: application/json** is meaningful when sending JSON in POST/PUT/PATCH. Attaching Content-Type to an empty GET may be harmless to framing, yet neither defines filters nor improves compatibility.
 
-### 8.2. Tài liệu lỗi nên rõ ràng
+### 8.2. Error documentation should be clear
 
-Nên phân biệt:
+Distinguish:
 
-- **400 Bad Request:** cú pháp/giá trị request không hợp lệ theo hợp đồng, bao gồm một lựa chọn policy từ chối body không hỗ trợ.
-- **405 Method Not Allowed:** method không được hỗ trợ trên resource; response 405 cần header **Allow** phù hợp.
-- **412 Precondition Failed:** If-Match không phù hợp với trạng thái hiện tại.
-- **414 URI Too Long:** request target dài vượt khả năng/giới hạn được áp dụng.
-- **415 Unsupported Media Type:** định dạng content được gửi không được chấp nhận khi endpoint có xử lý content.
-- **422 Unprocessable Content:** content đúng cú pháp nhưng không thể xử lý theo quy tắc ngữ nghĩa của ứng dụng, khi phù hợp.
-- **428 Precondition Required:** server yêu cầu điều kiện cập nhật/xóa nhưng client thiếu.
+- **400 Bad Request:** invalid request syntax/values per contract, including a policy choice rejecting unsupported bodies.
+- **405 Method Not Allowed:** method unsupported on the resource; 405 responses need an appropriate **Allow** header.
+- **412 Precondition Failed:** If-Match does not match current state.
+- **414 URI Too Long:** request target length exceeds enforced capacity/limit.
+- **415 Unsupported Media Type:** sent content format not accepted when an endpoint processes content.
+- **422 Unprocessable Content:** syntactically valid content unprocessable under application semantic rules, where appropriate.
+- **428 Precondition Required:** server requires an update/delete precondition omitted by the client.
 
-Không có một mã trạng thái duy nhất mà mọi server **bắt buộc** phải trả chỉ vì GET hoặc DELETE kèm body. Cần định nghĩa policy hợp lý và viết test với hệ thống thực tế, thay vì dựa vào một quan sát duy nhất.
+There is no single status code every server **must** return solely because GET or DELETE carried a body. Define a sensible policy and test against the real system rather than relying on a single observation.
 
-## 9. Kiểm thử liên thông: đừng chỉ gọi trực tiếp vào controller
+## 9. Interoperability testing: don't just hit the controller directly
 
-Đường kiểm thử thực tế phải đi qua các thành phần tương đương production:
+Real test paths must traverse components matching production:
 
 ~~~text
 Client/Browser
@@ -595,11 +595,11 @@ Client/Browser
   -> Cache / Database
 ~~~
 
-Với ứng dụng mobile hoặc một SDK do OpenAPI sinh ra, cần thêm chính client đó vào ma trận. Một bài kiểm thử thành công với curl chỉ nói được về cặp **curl và đường đi mà lệnh thực sự sử dụng**.
+For mobile apps or OpenAPI-generated SDKs, include those exact clients in the matrix. A passing curl test speaks only to the pair of **curl and the exact path that command took**.
 
-### 9.1. Các lệnh kiểm thử cơ bản
+### 9.1. Basic test commands
 
-Lấy dữ liệu với query được mã hóa đúng:
+Fetch data with properly encoded query parameters:
 
 ~~~bash
 curl -i -G "https://api.example.test/v1/products" \
@@ -607,13 +607,13 @@ curl -i -G "https://api.example.test/v1/products" \
   --data-urlencode "size=20"
 ~~~
 
-Lấy metadata bằng HEAD:
+Fetch metadata with HEAD:
 
 ~~~bash
 curl --head "https://api.example.test/v1/documents/doc-42"
 ~~~
 
-Xóa có điều kiện:
+Conditional deletion:
 
 ~~~bash
 curl -i -X DELETE \
@@ -621,82 +621,82 @@ curl -i -X DELETE \
   "https://api.example.test/v1/documents/doc-42"
 ~~~
 
-Ở đây **-G** yêu cầu curl chuyển các cặp tham số thành **query string** cho GET; **--head** yêu cầu HEAD và chỉ nhận header phản hồi. Lệnh curl không chứng minh server đã kiểm tra quyền hay xử lý ETag đúng: các yêu cầu đó cần test riêng. Lệnh cũng chỉ là ví dụ; URL **api.example.test** không phải dịch vụ chạy thật.
+Here **-G** tells curl to turn parameter pairs into a **query string** for GET; **--head** requests HEAD and receives only response headers. Curl commands do not prove the server enforced permissions or handled ETags properly: those requirements need dedicated tests. The commands are also examples only; **api.example.test** is not a live service.
 
-Muốn quan sát một server có tiếp nhận GET body không trong môi trường thử nghiệm có kiểm soát, có thể cấu hình một HTTP client cho request GET kèm JSON rồi so sánh đường trực tiếp với đường qua proxy. **Không đưa kiểu request đó vào contract production** chỉ vì một lần thử thấy được phản hồi mong muốn.
+To observe in a controlled lab whether a server accepts a GET body, you can configure an HTTP client to send GET with JSON and compare the direct path against the proxied path. **Never put that request style into a production contract** just because one test returned the expected response.
 
-### 9.2. Ma trận kiểm thử đề xuất
+### 9.2. Recommended test matrix
 
-| Kiểm thử | Hành động | Bằng chứng/kết quả mong muốn |
+| Test | Action | Evidence/expected result |
 |---|---|---|
-| **GET query** | Gọi hai URI khác filter, có CDN và không có CDN | Mỗi URI trả đúng tập dữ liệu; cache key theo URI và policy |
-| **GET không body** | Gọi bằng browser Fetch, mobile SDK và curl | Không cần request content, hành vi thống nhất |
-| **GET body chẩn đoán** | Thử ở môi trường lab qua từng hop | Ghi nhận hop nào từ chối/bỏ qua; không lấy làm hợp đồng |
-| **HEAD metadata** | So GET và HEAD cùng URI | HEAD không có response content; ETag/metadata nhất quán theo contract |
-| **HEAD khi resource thiếu** | Gọi HEAD tới ID không tồn tại | Nhận status phù hợp, không có body |
-| **DELETE một resource** | Xóa item tồn tại rồi gửi lại yêu cầu | Trạng thái cuối ổn định; lần 2 theo contract (204/404/410) |
-| **DELETE điều kiện đúng** | Lấy ETag rồi xóa với If-Match hợp lệ | Xóa đúng phiên bản và trả status đã định nghĩa |
-| **DELETE điều kiện sai** | Thay đổi resource rồi gửi If-Match cũ | Không xóa phiên bản mới; nhận 412 khi thích hợp |
-| **DELETE không điều kiện** | Bỏ If-Match khi API yêu cầu | Không xóa; 428 theo contract |
-| **DELETE sau cache GET** | GET resource qua cache, DELETE rồi GET lại | Không phát lại biểu diễn đã bị xóa trái với chính sách |
-| **POST deletion job** | Retry cùng Idempotency-Key khi client timeout | Không tạo tác vụ xóa trùng ngoài chính sách |
-| **Độ dài URI** | Gửi query vượt ngưỡng gateway thử nghiệm | Nhận lỗi được tài liệu hóa và có cách thay thế |
-| **Kiểm thử bảo mật** | Dùng ID resource của tài khoản khác | Server từ chối truy cập/xóa; audit đầy đủ |
+| **GET query** | Call two URIs with different filters, with and without CDN | Each URI returns right dataset; cache key follows URI and policy |
+| **GET without body** | Call from browser Fetch, mobile SDK, and curl | Needs no request content; uniform behavior |
+| **Diagnostic GET body** | Test in lab hop by hop | Record which hop rejects/ignores; do not turn into contract |
+| **HEAD metadata** | Compare GET and HEAD on same URI | HEAD has no response content; ETag/metadata consistent per contract |
+| **HEAD on missing resource** | Call HEAD on nonexistent ID | Returns matching status, no body |
+| **DELETE single resource** | Delete existing item then resend | Final state stable; 2nd call matches contract (204/404/410) |
+| **DELETE valid condition** | Fetch ETag then delete with matching If-Match | Deletes exact version and returns defined status |
+| **DELETE stale condition** | Update resource then send old If-Match | Does not delete newer version; receives 412 when applicable |
+| **DELETE unconditional** | Omit If-Match when API requires it | Does not delete; 428 per contract |
+| **DELETE after cached GET** | GET resource via cache, DELETE, then GET again | Does not replay deleted representation violating policy |
+| **POST deletion job** | Retry same Idempotency-Key on client timeout | No duplicate deletion jobs outside policy |
+| **URI length** | Send query exceeding test gateway threshold | Receives documented error and has fallback path |
+| **Security test** | Use resource ID of another account | Server denies access/delete; audit complete |
 
-**Lưu ý cache invalidation:** một phản hồi thành công cho phương thức không safe có thể làm vô hiệu hóa các entry liên quan theo quy tắc HTTP caching, nhưng không nên giả định mọi cache hoặc CDN của hệ thống sẽ tự được cập nhật nếu luồng DELETE đi qua đường khác, cache đặt chính sách riêng hoặc có lớp application cache. Khi dữ liệu cần xóa ngay, cần thử **invalidation/purge end-to-end**.
+**Cache invalidation note:** a successful response to an unsafe method can invalidate related entries under HTTP caching rules, yet never assume every cache or CDN in the system refreshes automatically if DELETE flows through a different path, caches set custom policies, or an application cache layer exists. When data must vanish immediately, test **end-to-end invalidation/purging**.
 
-### 9.3. Kiểm tra response HEAD không vô tình truyền content
+### 9.3. Verifying HEAD responses never accidentally send content
 
-Đối với mỗi HEAD test, xác minh:
+For every HEAD test, verify:
 
-- Mã trạng thái phù hợp (200/304/404/... theo tình huống) và **không có response content**.
-- ETag, Last-Modified, Content-Type, Cache-Control, Vary phản ánh metadata cần thiết của GET tương ứng.
-- Nếu Content-Length có mặt, giá trị phản ánh nội dung GET tương ứng, **không bắt buộc bằng 0**.
-- Không vô tình chạy thao tác thay đổi dữ liệu trong controller/service (HEAD và GET đều safe).
-- Không mặc định HEAD nhanh hơn GET chỉ do ít byte truyền; đo CPU, query và serialization nếu cần.
+- Matching status code (200/304/404/... per scenario) and **no response content**.
+- ETag, Last-Modified, Content-Type, Cache-Control, Vary reflect the required metadata of the corresponding GET.
+- If Content-Length is present, its value reflects the corresponding GET content, **not forced to 0**.
+- No accidental data mutation runs in controller/service (HEAD and GET are both safe).
+- Do not assume HEAD is faster than GET purely from fewer transmitted bytes; measure CPU, queries, and serialization when needed.
 
-Nếu API không hỗ trợ HEAD như mong đợi, kiểm tra router, gateway và cách framework mapping GET/HEAD. Khi cố viết một HEAD handler riêng, cần đảm bảo nó không trả metadata khác hoặc sai phiên bản so với GET.
+If the API does not support HEAD as expected, check routers, gateways, and how the framework maps GET/HEAD. When writing a dedicated HEAD handler, ensure it does not return different metadata or the wrong version compared to GET.
 
-### 9.4. Kiểm tra DELETE có idempotency ở cấp nghiệp vụ
+### 9.4. Verifying business-level idempotency of DELETE
 
-HTTP định nghĩa DELETE là idempotent về **hiệu ứng dự kiến trên target resource**. Nếu một DELETE gọi hệ thống bên ngoài, phát email, trừ tiền hoặc tạo job mới mỗi lần retry, thiết kế vẫn cần xử lý **side effect** để tránh hậu quả không mong muốn.
+HTTP defines DELETE as idempotent in its **intended effect on the target resource**. If a DELETE calls external systems, sends emails, deducts money, or creates a new job on each retry, the design must still handle **side effects** to avoid unwanted outcomes.
 
-Ví dụ:
+Examples:
 
-- Xóa một file lần đầu thành công, lần hai báo không thấy: có thể hợp lệ và idempotent.
-- Gửi cùng DELETE hai lần khiến mỗi lần tạo một yêu cầu hoàn tiền khác nhau: **nguy hiểm**, dù mapping endpoint là DELETE.
-- Xóa mềm đặt deletedAt mới mỗi lần có thể tạo thêm audit log; log/audit vẫn có thể phát sinh, nhưng không nên làm đổi kết quả nghiệp vụ cần ổn định do retry.
+- Deleting a file succeeds the first time and reports not found the second time: valid and idempotent.
+- Sending the same DELETE twice causes each call to create a separate refund request: **dangerous**, even though the endpoint uses DELETE.
+- Soft delete updating deletedAt every time can write extra audit logs; logs/audits may still occur, but retries must not alter business outcomes expected to stay stable.
 
-Với tác vụ xóa bất đồng bộ, **idempotency key ứng dụng, job ID ổn định và deduplication** có thể cần thiết bên cạnh ngữ nghĩa HTTP.
+For asynchronous deletion tasks, **application idempotency keys, stable job IDs, and deduplication** may be necessary alongside HTTP semantics.
 
-## 10. Những trường hợp ngoại lệ và giới hạn thực tế
+## 10. Exceptions and practical boundaries
 
-Có hệ thống nội bộ sử dụng **GET có JSON body** cho ngôn ngữ tìm kiếm phức tạp hoặc **DELETE có body** để truyền thêm thông tin. Không thể suy ra mọi triển khai như vậy đều bất hợp lệ về định dạng message, nhưng cần đánh giá chúng theo tính liên thông:
+Some internal systems use **GET with a JSON body** for complex search languages or **DELETE with a body** to pass extra details. We cannot claim every such implementation is invalid at the message format level, yet we must evaluate them for interoperability:
 
-1. **Phạm vi client:** có browser hoặc SDK đa ngôn ngữ không? Fetch có cho GET/HEAD body không?
-2. **Đường truyền:** client có đi qua CDN, WAF, forward/reverse proxy, API gateway, service mesh không? Bản nâng cấp có thể thay hành vi?
-3. **Cache:** request content có đang quyết định dữ liệu trả về nhưng không nằm trong cache key không?
-4. **Hợp đồng và tooling:** OpenAPI generator, logging, tracing, signature và kiểm thử có cùng hiểu selector/điều kiện?
-5. **Rủi ro bảo mật:** framing hoặc cách hiểu khác nhau giữa các hop có bị lợi dụng làm request smuggling, bỏ qua xác thực hoặc sai phân quyền không?
-6. **Kế hoạch thay thế:** có thể dùng query/header hoặc POST tạo resource/query job để loại bỏ phụ thuộc riêng không?
+1. **Client scope:** are browsers or multi-language SDKs involved? Does Fetch permit GET/HEAD bodies?
+2. **Transmission path:** does traffic pass through CDNs, WAFs, forward/reverse proxies, API gateways, or service meshes? Might upgrades alter behavior?
+3. **Caching:** does request content determine returned data while sitting outside the cache key?
+4. **Contract and tooling:** do OpenAPI generators, logging, tracing, request signing, and test suites agree on selectors/conditions?
+5. **Security risks:** can framing or interpretation mismatches across hops be exploited for request smuggling, auth bypass, or authorization bugs?
+6. **Alternative plans:** can queries/headers or POST task/query resources remove the custom dependency?
 
-Trong phạm vi ứng dụng kín, tổ chức có thể chấp nhận một thỏa thuận riêng sau khi xác minh đầy đủ, nhưng **RFC 9110 khuyến nghị origin server không dựa vào thỏa thuận riêng** với request content của các method này. Với REST API cho nhiều client hoặc đối tác, hãy ưu tiên contract thông thường; lựa chọn đặc biệt cần được ghi thành ADR với bằng chứng tương thích và kế hoạch migration.
+Inside closed applications, teams may accept a private agreement after thorough verification, yet **RFC 9110 recommends origin servers not rely on private agreements** for request content of these methods. For multi-client or partner REST APIs, prefer standard contracts; exceptional choices should be recorded in an ADR with compatibility evidence and a migration plan.
 
-### 10.1. Ba nhầm lẫn phổ biến
+### 10.1. Three common misconceptions
 
-**Nhầm lẫn 1: “GET mà có body là không phải HTTP”.** Không chính xác: message có thể chứa content, nhưng GET request content không có ngữ nghĩa chung và nhiều implementation không hỗ trợ.
+**Misconception 1: "GET with a body is not HTTP."** Inaccurate: a message can frame content, yet GET request content has no general semantics and many implementations reject or fail to support it.
 
-**Nhầm lẫn 2: “DELETE luôn không có body và response cũng không có body”.** Không chính xác: request content có thể được truyền nhưng không có ý nghĩa chung; response DELETE có thể dùng **200** với nội dung, **202** cho tác vụ chưa hoàn tất, hoặc **204** không có nội dung.
+**Misconception 2: "DELETE never has a body and its response has no body either."** Inaccurate: request content can be transmitted yet lacks general semantics; DELETE responses can use **200** with content, **202** for incomplete tasks, or **204** with no content.
 
-**Nhầm lẫn 3: “HEAD trả 200 thì phải gửi JSON rỗng để client nhận”.** Không chính xác: **HEAD không có response content**, ngay cả khi GET tương ứng sẽ trả JSON. HEAD dùng status và header.
+**Misconception 3: "HEAD returning 200 must send empty JSON for the client."** Inaccurate: **HEAD has no response content**, even when the corresponding GET returns JSON. HEAD communicates via status and headers.
 
-### 10.2. Vì sao cùng một API chạy với Postman nhưng hỏng trên trình duyệt?
+### 10.2. Why does the same API work in Postman yet fail in the browser?
 
-Một số client cho phép tạo request GET với body; **Fetch trong browser không hỗ trợ**. Thêm vào đó, frontend thường đi qua CDN/WAF/gateway khác đường thử trong mạng nội bộ. Nếu bộ lọc chỉ nằm trong GET body, frontend có thể không tạo request được hoặc cache trả dữ liệu từ bộ lọc khác. Giải pháp là định nghĩa filter trong query khi phù hợp, hoặc chuyển truy vấn phức tạp thành POST với hợp đồng rõ ràng và test end-to-end.
+Some clients allow constructing GET requests with bodies; **Fetch in browsers does not**. In addition, frontends often traverse CDNs/WAFs/gateways absent from internal lab traffic. If filters sit only in a GET body, the frontend cannot issue the request or caches return responses for a different filter. The fix is defining filters in queries when appropriate, or moving complex queries to POST with a clear contract and end-to-end tests.
 
-## 11. Bài tập thực hành
+## 11. Practice exercise
 
-Một nhóm phát triển API cho hệ thống quản lý tệp có bốn endpoint đang được đề xuất:
+A file-management API team proposes four endpoints:
 
 ~~~text
 A. GET    /v1/files         body: {"ownerId":"u-10","type":"pdf"}
@@ -705,52 +705,52 @@ C. DELETE /v1/files         body: {"ids":["f-9","f-10"]}
 D. DELETE /v1/files/f-9     header: If-Match: "v4"
 ~~~
 
-Hãy trả lời:
+Answer:
 
-1. Endpoint nào có thể gặp vấn đề với browser Fetch, cache và API gateway? Giải thích cơ chế, tránh trả lời đơn giản “HTTP cấm”.
-2. Viết lại A, B và C theo thiết kế dựa trên resource. Cần POST không? Khi nào?
-3. Với D, server trả gì khi ETag không khớp hoặc resource đã bị xóa? Phân biệt lựa chọn theo hợp đồng.
-4. Một client gửi hai lần DELETE D; lần đầu 204, lần sau 404. Có vi phạm idempotency không?
-5. HEAD của một tài liệu có Content-Length lớn nhưng không có response body là đúng hay sai?
-6. Đề xuất ba kiểm thử có khả năng phát hiện vấn đề mà unit test controller không thấy.
+1. Which endpoints risk failing with browser Fetch, caches, and API gateways? Explain the mechanics instead of simply answering "HTTP forbids it."
+2. Rewrite A, B, and C using resource-oriented design. Is POST needed? When?
+3. For D, what does the server return when the ETag mismatches or the resource was already deleted? Distinguish choices by contract.
+4. A client sends DELETE D twice; the first returns 204, the second returns 404. Does this violate idempotency?
+5. Is a document HEAD with a large Content-Length and no response body right or wrong?
+6. Propose three tests capable of catching problems that controller unit tests miss.
 
-### 11.1. Lời giải tham khảo
+### 11.1. Reference answers
 
-**A — GET body:** dù origin có thể đọc JSON, bộ lọc nằm trong body không có ngữ nghĩa chung. Browser Fetch có thể từ chối, cache có thể dựa vào cùng URI **/v1/files** và trả sai dữ liệu. Nếu điều kiện ngắn và không nhạy cảm, đổi thành **GET /v1/files?ownerId=u-10&type=pdf**; server vẫn phải kiểm tra ownerId có thuộc phạm vi người gọi được phép hay không. Nếu điều kiện phức tạp/dài, dùng POST search request hoặc POST search endpoint với hợp đồng riêng.
+**A — GET body:** even if the origin can read JSON, filters in the body have no general semantics. Browser Fetch may reject it, and caches may key on the same URI **/v1/files** and serve wrong data. If criteria are short and non-sensitive, switch to **GET /v1/files?ownerId=u-10&type=pdf**; the server must still verify ownerId lies within the caller's permitted scope. If criteria are complex/long, use a POST search request or POST search endpoint with its own contract.
 
-**B — HEAD body:** HEAD phải dùng target URI và header để lấy metadata của tài liệu **f-9**, không phải điều khiển preview bằng JSON request body. Dùng **HEAD /v1/files/f-9** để lấy metadata; muốn preview thì định nghĩa resource ví dụ **GET /v1/files/f-9/preview** hoặc một liên kết preview đã được công bố, tùy model tài nguyên.
+**B — HEAD body:** HEAD must use target URI and headers to retrieve metadata for document **f-9**, not control previews via a JSON request body. Use **HEAD /v1/files/f-9** for metadata; for previews, define a resource such as **GET /v1/files/f-9/preview** or a published preview link, depending on the resource model.
 
-**C — DELETE body:** nếu muốn xóa nhóm tệp cần kiểm tra quyền, quota và xử lý nền, dùng **POST /v1/deletion-jobs** với danh sách ID trong JSON và theo dõi **GET /v1/deletion-jobs/{id}**. Nếu chỉ xóa một tệp, dùng **DELETE /v1/files/{id}**. Với resource collection được mô hình hóa rõ, có thể có lựa chọn DELETE theo URI phù hợp, nhưng không ngầm dùng request body làm selector bắt buộc.
+**C — DELETE body:** to delete a batch of files requiring permission checks, quotas, and background work, use **POST /v1/deletion-jobs** with the ID list in JSON and track **GET /v1/deletion-jobs/{id}**. To delete a single file, use **DELETE /v1/files/{id}**. With a clearly modeled collection resource, an appropriate URI-based DELETE option may exist, without implicitly relying on a request body as a required selector.
 
-**D — If-Match:** nếu phiên bản đã khác, **412 Precondition Failed** là cách phản hồi thông thường; nếu API bắt buộc If-Match nhưng request thiếu, **428 Precondition Required** phù hợp. Khi resource đã bị xóa, có thể trả 404/410 hoặc một status đã quy định; cần xem xét thứ tự kiểm tra quyền và điều kiện. Không được biến If-Match sai thành xóa thành công trên phiên bản mới.
+**D — If-Match:** if the version changed, **412 Precondition Failed** is the normal response; if the API requires If-Match and the request omitted it, **428 Precondition Required** applies. When the resource was already deleted, 404/410 or another specified status may return; consider the ordering of permission checks and preconditions. Never let a mismatched If-Match succeed in deleting a newer version.
 
-**Lặp DELETE:** lần đầu 204, lần hai 404 **không vi phạm idempotency** nếu hiệu ứng dự kiến của việc xóa vẫn ổn định.
+**Repeating DELETE:** 204 first and 404 second **does not violate idempotency** as long as the intended effect of removal remains stable.
 
-**Content-Length của HEAD:** nếu header có mặt, nó có thể cho biết kích thước nội dung GET tương ứng dù response HEAD **không gửi content**. Giá trị không nhất thiết bằng 0; phải đảm bảo phù hợp với GET tương ứng và các điều kiện tạo biểu diễn.
+**Content-Length on HEAD:** when present, this header may indicate the size of the corresponding GET content even though the HEAD response **sends no content**. Its value need not be 0; ensure it matches the corresponding GET and representation-generation rules.
 
-**Kiểm thử liên thông:** gọi từ browser Fetch thật; gọi qua CDN/WAF/API gateway ở môi trường giống production; kiểm tra cache key/invalidation và replay; bổ sung kiểm thử ETag, retry và phân quyền.
+**Interoperability tests:** call from real browser Fetch; call through CDN/WAF/API gateway in a production-like environment; test cache keys/invalidation and replays; add ETag, retry, and authorization tests.
 
-## 12. Checklist cho reviewer REST API
+## 12. Checklist for REST API reviewers
 
-- [ ] GET, HEAD và DELETE được chọn theo ý nghĩa của resource, không dựa vào khả năng framework bind JSON tùy ý.
-- [ ] Không dùng GET/HEAD/DELETE request content làm điều kiện bắt buộc chọn resource cho API liên thông.
-- [ ] GET dùng URI/query thích hợp, không đưa secret hoặc dữ liệu nhạy cảm lên query/log.
-- [ ] HEAD không có response content và metadata phù hợp với GET của cùng resource.
-- [ ] DELETE URI xác định rõ resource; policy xóa mềm/vật lý, idempotency và retry được tài liệu hóa.
-- [ ] DELETE 204 không trả JSON; 200 hoặc 202 chỉ dùng khi có ý nghĩa và hợp đồng rõ.
-- [ ] If-Match và ETag được xử lý chính xác nếu cần chống xóa nhầm phiên bản.
-- [ ] Tác vụ tìm kiếm/xóa hàng loạt phức tạp có API POST và resource trạng thái rõ ràng khi phù hợp.
-- [ ] OpenAPI không dựa vào requestBody ở GET/HEAD/DELETE và SDK được kiểm thử thực tế.
-- [ ] Cache key, Cache-Control, Vary và invalidation được kiểm chứng trên đường đi production.
-- [ ] Client browser, gateway, WAF, proxy và origin đều được kiểm thử end-to-end.
-- [ ] Lỗi phương thức, giới hạn URI, thiếu điều kiện, quyền truy cập và dữ liệu không hợp lệ có response nhất quán.
-- [ ] Retry, idempotency và các tác động ngoài hệ thống (payment, email, job) được kiểm soát.
+- [ ] GET, HEAD, and DELETE are chosen by resource meaning, not by framework ability to bind arbitrary JSON.
+- [ ] GET/HEAD/DELETE request content is never required as a selector for interoperable APIs.
+- [ ] GET uses appropriate URIs/queries without placing secrets or sensitive data in queries/logs.
+- [ ] HEAD returns no response content and its metadata matches GET for the same resource.
+- [ ] DELETE URIs clearly identify resources; soft/hard delete policies, idempotency, and retries are documented.
+- [ ] DELETE 204 returns no JSON; 200 or 202 is used only with clear meaning and contracts.
+- [ ] If-Match and ETags are handled accurately when protecting against deleting the wrong version.
+- [ ] Complex search/bulk-delete operations have POST APIs and clear status resources where appropriate.
+- [ ] OpenAPI avoids relying on requestBody in GET/HEAD/DELETE and generated SDKs are tested for real.
+- [ ] Cache keys, Cache-Control, Vary, and invalidation are verified along the production path.
+- [ ] Browser clients, gateways, WAFs, proxies, and origins are tested end-to-end.
+- [ ] Method errors, URI length limits, missing preconditions, access permissions, and invalid data return consistent responses.
+- [ ] Retries, idempotency, and external effects (payments, emails, jobs) are controlled.
 
-## Tài liệu chuẩn để tra cứu thêm
+## Authoritative references for further lookup
 
-- **RFC 9110 — HTTP Semantics**: định nghĩa phương thức GET (9.3.1), HEAD (9.3.2), DELETE (9.3.5), safe và idempotent; https://www.rfc-editor.org/rfc/rfc9110.html
-- **RFC 9111 — HTTP Caching**: cache key, validation và cache invalidation; https://www.rfc-editor.org/rfc/rfc9111.html
-- **Fetch Standard**: giới hạn tạo request có body với GET/HEAD ở môi trường dùng Fetch API; https://fetch.spec.whatwg.org/
-- **OpenAPI Specification**: mô tả parameters, requestBody, response và các yêu cầu liên thông khi sinh client; https://spec.openapis.org/oas/latest.html
+- **RFC 9110 — HTTP Semantics**: definitions of GET (9.3.1), HEAD (9.3.2), DELETE (9.3.5), safe, and idempotent; https://www.rfc-editor.org/rfc/rfc9110.html
+- **RFC 9111 — HTTP Caching**: cache keys, validation, and cache invalidation; https://www.rfc-editor.org/rfc/rfc9111.html
+- **Fetch Standard**: limits on constructing GET/HEAD requests with bodies in Fetch API environments; https://fetch.spec.whatwg.org/
+- **OpenAPI Specification**: describing parameters, requestBody, responses, and interoperability considerations for client generation; https://spec.openapis.org/oas/latest.html
 
-**Nguyên tắc cần nhớ:** HTTP có thể truyền content ở một request GET, HEAD hoặc DELETE trong một số hoàn cảnh, nhưng **không có ngữ nghĩa chung của request content** cho các method đó. REST API ổn định nên để **URI định danh resource, query mô tả cách truy vấn, header biểu diễn điều kiện và body ở phương thức phù hợp khi cần gửi dữ liệu phức tạp**. Đánh giá thành công dựa trên toàn bộ hành trình client → trung gian → server, không chỉ dựa trên một controller đọc được JSON.
+**Principle to remember:** HTTP can transmit content on a GET, HEAD, or DELETE request in some circumstances, yet **there is no general request-content semantics** for those methods. Reliable REST APIs should let **URIs identify resources, queries describe lookup criteria, headers express preconditions, and bodies live on methods meant for sending complex data**. Evaluate success across the entire client → intermediary → server journey, not just whether a controller can read JSON.

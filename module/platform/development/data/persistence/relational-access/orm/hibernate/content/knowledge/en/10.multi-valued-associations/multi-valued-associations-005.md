@@ -1,61 +1,61 @@
-# Chọn Set, List hoặc Map theo ý nghĩa nghiệp vụ trong quan hệ đa trị Hibernate
+# Choosing Set, List, or Map by Business Semantics in Hibernate Multi-Valued Associations
 
-Khi một entity có nhiều giá trị hoặc liên kết tới nhiều entity khác, Java cho phép biểu diễn bằng `Set`, `List` hoặc `Map`. Trong Hibernate, lựa chọn này còn ảnh hưởng đến cách ORM quản lý bộ sưu tập (*persistent collection*), ánh xạ bảng quan hệ, phát hiện thay đổi và sinh SQL.
+When an entity holds multiple values or links to multiple other entities, Java allows representing them with `Set`, `List`, or `Map`. In Hibernate, this choice also affects how the ORM manages the collection (*persistent collection*), maps the relational tables, detects changes, and generates SQL.
 
-Điều quan trọng nhất là **chọn kiểu collection theo ý nghĩa nghiệp vụ trước, rồi mới xác định annotation và cách tối ưu**:
+The most important principle is to **choose the collection type according to business semantics first, and only then determine annotations and optimizations**:
 
-- **`Set<E>`:** một phần tử không được xuất hiện lặp lại theo quy tắc bằng nhau của Java.
-- **`List<E>`:** các phần tử có thứ tự và có thể lặp; cần xác định thứ tự ấy có phải dữ liệu nghiệp vụ cần lưu hay không.
-- **`Map<K,V>`:** mỗi giá trị được tìm bằng một khóa; khóa `K` chỉ xuất hiện một lần trong map.
+- **`Set<E>`:** an element cannot appear more than once under Java equality rules.
+- **`List<E>`:** elements are ordered and may repeat; you must determine whether that order is business data that needs to be persisted.
+- **`Map<K,V>`:** each value is looked up by a key; a key `K` appears at most once in the map.
 
-Chẳng hạn, một khóa học có danh sách sinh viên ghi danh không trùng; một playlist có bài hát ở vị trí 1, 2, 3 và có thể phát lại bài hát cũ; một sản phẩm có bản dịch tên theo ngôn ngữ. Ba ví dụ này tương ứng khá tự nhiên với `Set<Student>`, `List<Track>` và `Map<Locale, Translation>`.
+For example, a course has a non-duplicate set of enrolled students; a playlist has tracks at positions 1, 2, 3 and can replay an earlier track; a product has translated names by language. These three examples naturally correspond to `Set<Student>`, `List<Track>`, and `Map<Locale, Translation>`.
 
-Bài học trình bày cách chọn kiểu, cách Hibernate lưu trữ chúng qua `@ElementCollection`, `@OneToMany`, `@ManyToMany`, `@OrderColumn`, `@OrderBy` và các annotation khóa của `Map`, cùng các giới hạn về equality, thứ tự và hiệu năng.
+This lesson covers how to choose the type, how Hibernate persists them via `@ElementCollection`, `@OneToMany`, `@ManyToMany`, `@OrderColumn`, `@OrderBy`, and `Map` key annotations, along with limitations around equality, ordering, and performance.
 
-## 1. Câu hỏi đầu tiên: một tập hợp thể hiện quy tắc nào?
+## 1. The first question: what rule does the collection express?
 
-Khi thiết kế thuộc tính đa trị, hãy trả lời ba câu:
+When designing a multi-valued property, answer three questions:
 
-1. **Có cho phép cùng một phần tử xuất hiện nhiều lần không?** Nếu không, `Set` thường thể hiện bất biến rõ nhất.
-2. **Vị trí phần tử có ý nghĩa nghiệp vụ không?** Nếu người dùng được kéo thả, đánh số bước, thay đổi thứ tự ưu tiên thủ công hoặc một giá trị có thể xuất hiện ở nhiều vị trí, `List` thường phù hợp.
-3. **Người dùng tra cứu giá trị bằng một khóa riêng không?** Nếu có đúng một giá trị cho mỗi mã ngôn ngữ, loại tiền, ngày hoặc mã thuộc tính, `Map` thường diễn đạt mô hình tốt hơn.
+1. **Can the same element appear multiple times?** If not, `Set` usually expresses the invariant most clearly.
+2. **Does element position carry business meaning?** If users drag and drop items, number steps, manually reorder priorities, or a value can appear at multiple positions, `List` usually fits.
+3. **Do callers look up values by a dedicated key?** If there is at most one value per language code, currency, date, or attribute code, `Map` usually expresses the model better.
 
-| Tình huống nghiệp vụ | Kiểu gợi ý | Vì sao? |
+| Business scenario | Suggested type | Why? |
 | --- | --- | --- |
-| Quyền của một tài khoản | `Set<Permission>` | Một quyền không cần thêm hai lần |
-| Nhãn gắn vào một bài viết | `Set<Tag>` | Trùng nhãn không đem lại ý nghĩa |
-| Bài hát trong playlist | `List<PlaylistItem>` | Thứ tự phát quan trọng; một bài có thể lặp |
-| Các bước trong quy trình | `List<Step>` | Chuyển vị trí làm thay đổi quy trình |
-| Các sự kiện theo thời gian | `List<Event>` với cách sắp xếp rõ ràng | Cần một trật tự xem nhất quán |
-| Bản dịch của tên sản phẩm | `Map<String, String>` | Mỗi mã locale có một bản dịch |
-| Giá theo loại tiền | `Map<CurrencyCode, Price>` | Tra cứu theo khóa loại tiền |
-| Thành viên nhóm không trùng | `Set<Member>` | Membership là một quan hệ duy nhất |
-| Dòng hàng trong giỏ | Tùy nghiệp vụ: `List<CartLine>` hoặc `Map<Sku, CartLine>` | Cần quyết định có cho một SKU nhiều dòng khác cấu hình không |
-| Ghi chú có nhiều đoạn lặp | `List<String>` | Không được tự loại các đoạn giống nhau |
+| Permissions of an account | `Set<Permission>` | A permission should not be added twice |
+| Tags attached to an article | `Set<Tag>` | Duplicate tags carry no meaning |
+| Tracks in a playlist | `List<PlaylistItem>` | Playback order matters; a track can repeat |
+| Steps in a workflow | `List<Step>` | Moving positions changes the workflow |
+| Events in chronological order | `List<Event>` with explicit sorting | Needs a consistent viewing order |
+| Translations of a product name | `Map<String, String>` | Each locale code has one translation |
+| Prices by currency | `Map<CurrencyCode, Price>` | Lookup by currency key |
+| Unique group members | `Set<Member>` | Membership is a unique relationship |
+| Line items in a cart | Depends on business rules: `List<CartLine>` or `Map<Sku, CartLine>` | Must decide if one SKU can have multiple lines with different configs |
+| Notes with repeating paragraphs | `List<String>` | Identical paragraphs must not be deduplicated automatically |
 
-**Không có quy tắc “quan hệ một-nhiều thì luôn dùng List” hoặc “nhiều-nhiều thì luôn dùng Set”.** Cardinality trong cơ sở dữ liệu là một chuyện; ý nghĩa thứ tự, trùng lặp và tra cứu khóa trong domain là chuyện khác.
+**There is no rule saying “one-to-many always uses List” or “many-to-many always uses Set”.** Database cardinality is one thing; the domain semantics of order, duplicates, and key lookup are another.
 
 ```mermaid
 flowchart TD
-    A["Thuộc tính có nhiều giá trị"] --> B{"Cần tra cứu theo khóa riêng?"}
-    B -- Có --> MAP["Map<K,V>"]
-    B -- Không --> C{"Vị trí hoặc phần tử lặp có ý nghĩa?"}
-    C -- Có --> LIST["List<E>"]
-    C -- Không --> SET["Set<E>"]
-    LIST --> O{"Thứ tự được quyết định bằng gì?"}
-    O -- "Vị trí do người dùng sắp" --> OC["@OrderColumn"]
-    O -- "Thuộc tính như time, rank" --> OB["@OrderBy hoặc query order by"]
-    MAP --> K["Xác định phạm vi duy nhất và tính ổn định của key"]
-    SET --> EQ["Định nghĩa equality phù hợp"]
+    A["Multi-valued property"] --> B{"Need lookup by dedicated key?"}
+    B -- Yes --> MAP["Map<K,V>"]
+    B -- No --> C{"Is position or duplicate elements meaningful?"}
+    C -- Yes --> LIST["List<E>"]
+    C -- No --> SET["Set<E>"]
+    LIST --> O{"What determines the order?"}
+    O -- "User-arranged position" --> OC["@OrderColumn"]
+    O -- "Attributes like time, rank" --> OB["@OrderBy or query order by"]
+    MAP --> K["Define uniqueness scope and key stability"]
+    SET --> EQ["Define suitable equality"]
 ```
 
-Sơ đồ chỉ giúp lựa chọn ban đầu. Chẳng hạn, một tập hợp không trùng nhưng cần hiển thị theo bảng chữ cái vẫn có thể là `Set` ở tầng domain và được truy vấn/sắp xếp rõ ràng khi đọc; không nhất thiết biến nó thành `List` chỉ vì UI có thứ tự.
+The flowchart only guides the initial choice. For instance, a duplicate-free set that must be displayed alphabetically can still be a `Set` at the domain layer and queried/sorted explicitly when read; you do not have to turn it into a `List` just because the UI displays it in order.
 
-## 2. Ba kiểu có ngữ nghĩa khác nhau trong Java
+## 2. Three types with different semantics in Java
 
 ### `Set<E>`
 
-`Set` bảo đảm không chứa hai phần tử được coi là bằng nhau theo quy tắc của collection (thường là `equals()` và `hashCode()`).
+`Set` guarantees it does not contain two elements considered equal under the collection's rules (typically `equals()` and `hashCode()`).
 
 ```java
 Set<String> tags = new HashSet<>();
@@ -66,11 +66,11 @@ tags.add("java");
 System.out.println(tags.size()); // 2
 ```
 
-Thứ tự duyệt của `HashSet` không được bảo đảm. `LinkedHashSet` giữ thứ tự thêm trong bộ nhớ Java, nhưng **điều đó không tự bảo đảm Hibernate sẽ lưu thứ tự ấy vào database**.
+Iteration order of `HashSet` is not guaranteed. `LinkedHashSet` preserves insertion order in Java memory, but **that does not automatically guarantee Hibernate will store that order in the database**.
 
 ### `List<E>`
 
-`List` cho phép truy cập theo vị trí, thay đổi thứ tự và giữ giá trị trùng.
+`List` supports positional access, reordering, and retaining duplicate values.
 
 ```java
 List<String> playlist = new ArrayList<>();
@@ -84,11 +84,11 @@ System.out.println(playlist.get(2)); // intro
 Collections.swap(playlist, 0, 1);
 ```
 
-Một `List` ở Java có thứ tự tại thời điểm chạy. Nhưng muốn sau khi đóng và mở lại `EntityManager`, Hibernate nạp đúng thứ tự đó, phải định nghĩa **cơ chế lưu/sắp thứ tự**. Chỉ khai báo field `List` chưa đủ để hứa thứ tự lâu dài.
+A `List` in Java is ordered at runtime. However, to ensure Hibernate reloads that exact order after closing and reopening `EntityManager`, you must define **an order persistence/sorting mechanism**. Merely declaring a `List` field is not enough to promise durable ordering.
 
 ### `Map<K,V>`
 
-`Map` lưu một giá trị ứng với mỗi khóa. `put` lần hai với cùng khóa thường **thay thế** giá trị cũ.
+`Map` stores one value per key. Calling `put` a second time with the same key usually **replaces** the old value.
 
 ```java
 Map<String, String> titles = new HashMap<>();
@@ -100,41 +100,41 @@ System.out.println(titles.get("vi")); // Sổ tay
 System.out.println(titles.size());     // 2
 ```
 
-Một `HashMap` cũng không bảo đảm thứ tự duyệt. `LinkedHashMap` có thứ tự trong bộ nhớ, còn `TreeMap` sắp theo key; khi dùng Hibernate phải hiểu cách mapping và cơ chế truy vấn/sắp xếp cụ thể thay vì suy ra thứ tự lưu từ tên implementation.
+A `HashMap` likewise does not guarantee iteration order. `LinkedHashMap` is ordered in memory, while `TreeMap` sorts by key; when using Hibernate, understand the specific mapping and querying/sorting mechanics rather than inferring persisted order from implementation names.
 
-| Thuộc tính Java | `Set` | `List` | `Map` |
+| Java property | `Set` | `List` | `Map` |
 | --- | --- | --- | --- |
-| Quy tắc không trùng | Theo phần tử `E` | Không có mặc định | Theo khóa `K` |
-| Có vị trí số nguyên | Không | Có | Không |
-| Tra cứu theo khóa riêng | Không | Không | Có |
-| Có thể lưu giá trị bằng nhau nhiều lần | Không theo equality của `E` | Có | Có, ở các key khác nhau |
-| Thứ tự duyệt `Hash...` mặc định | Không cam kết | Có thứ tự phần tử | Không cam kết |
-| Vấn đề khi ánh xạ ORM | Equality và unique constraints | Order persistence, cập nhật vị trí, bag semantics | Mapping key, unique constraints, key thay đổi |
+| Uniqueness rule | By element `E` | None by default | By key `K` |
+| Has integer position | No | Yes | No |
+| Lookup by dedicated key | No | No | Yes |
+| Can store equal values multiple times | No per `E`'s equality | Yes | Yes, under different keys |
+| Default `Hash...` iteration order | Not guaranteed | Element order | Not guaranteed |
+| ORM mapping concerns | Equality and unique constraints | Order persistence, position updates, bag semantics | Key mapping, unique constraints, mutable keys |
 
-## 3. Collection trong Hibernate không chỉ là một field Java
+## 3. A collection in Hibernate is not just a Java field
 
-JPA/Hibernate quản lý hai nhóm đa trị phổ biến:
+JPA/Hibernate manages two common categories of multi-valued fields:
 
-- **Collection của giá trị**: `Set<String>`, `List<String>`, `Map<String, String>`, hoặc tập hợp `@Embeddable`, thường dùng `@ElementCollection`.
-- **Collection của entity**: `Set<Tag>`, `List<Task>` hoặc `Map<String, Translation>`, thường dùng `@OneToMany` hoặc `@ManyToMany` theo quan hệ.
+- **Collection of values**: `Set<String>`, `List<String>`, `Map<String, String>`, or a collection of `@Embeddable`, typically using `@ElementCollection`.
+- **Collection of entities**: `Set<Tag>`, `List<Task>`, or `Map<String, Translation>`, typically using `@OneToMany` or `@ManyToMany` depending on the relationship.
 
-Ví dụ:
+For example:
 
 ```java
 @ElementCollection
 private Set<String> keywords = new HashSet<>();
 ```
 
-khác về vòng đời với:
+differs in lifecycle from:
 
 ```java
 @OneToMany(mappedBy = "article")
 private Set<Comment> comments = new HashSet<>();
 ```
 
-`String` hoặc một embeddable trong `@ElementCollection` không có định danh entity độc lập để quản lý riêng. `Comment` là một entity có `@Id`, có thể tồn tại hoặc được tham chiếu trong quy tắc vòng đời của chính nó.
+A `String` or an embeddable inside `@ElementCollection` has no independent entity identity to manage separately. `Comment` is an entity with an `@Id`, capable of existing or being referenced under its own lifecycle rules.
 
-Hibernate thường thay field collection bằng các wrapper quản lý như persistent set/list/bag/map để theo dõi thay đổi, lazy loading và flush. Code nghiệp vụ nên khai báo theo **interface** `Set`, `List` hoặc `Map` và khởi tạo collection ở entity mới:
+Hibernate usually replaces collection fields with managed wrappers such as persistent set/list/bag/map to track changes, lazy loading, and flush. Business code should declare fields using the **interfaces** `Set`, `List`, or `Map` and initialize collections on new entities:
 
 ```java
 private Set<Tag> tags = new HashSet<>();
@@ -142,31 +142,31 @@ private List<Step> steps = new ArrayList<>();
 private Map<String, String> translations = new HashMap<>();
 ```
 
-Không nên ép rằng getter luôn trả đúng `HashSet.class`, hoặc thay thẳng một collection managed bằng một instance mới mà không hiểu cascade và `orphanRemoval`. Hibernate có thể cần duy trì wrapper đang được theo dõi để xác định thay đổi.
+Do not assume getters always return `HashSet.class`, or directly replace a managed collection with a new instance without understanding cascade and `orphanRemoval`. Hibernate may need to keep the tracked wrapper to detect changes.
 
-### Không được chọn chỉ theo dạng bảng
+### Do not choose solely by table shape
 
-Cùng một bảng quan hệ hai cột có thể biểu diễn nhiều ý nghĩa khác nhau:
+The same two-column relational table can express different meanings:
 
 ```text
-article_tags(article_id, tag_id)       -> tập hợp không trùng
+article_tags(article_id, tag_id)       -> duplicate-free set
 playlist_items(playlist_id, position, track_id)
-                                       -> danh sách có thứ tự, có thể lặp track
+                                       -> ordered list, tracks can repeat
 product_titles(product_id, locale, title)
-                                       -> map theo locale
+                                       -> map by locale
 ```
 
-Tập trung vào bất biến domain giúp thiết kế constraint và annotation nhất quán với hành vi mà người dùng mong đợi.
+Focusing on domain invariants helps design constraints and annotations that match user expectations.
 
-## 4. Ví dụ hoàn chỉnh: một entity dùng cả Set, List và Map
+## 4. Complete example: one entity using Set, List, and Map
 
-Giả sử một `Document` có:
+Suppose a `Document` has:
 
-1. Các **tag không trùng**.
-2. Các **bước hướng dẫn được sắp theo vị trí**.
-3. Các **bản dịch tiêu đề theo mã ngôn ngữ**.
+1. **Unique tags**.
+2. **Instruction steps ordered by position**.
+3. **Title translations by language code**.
 
-Ta có thể biểu diễn trực tiếp bằng `@ElementCollection`.
+We can express this directly with `@ElementCollection`.
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -282,7 +282,7 @@ public class Document {
 }
 ```
 
-Trong service có transaction:
+In a transactional service:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -302,11 +302,11 @@ public class DocumentService {
 
         doc.addTag("hibernate");
         doc.addTag("java");
-        doc.addTag("hibernate"); // Set giữ lại một giá trị "hibernate".
+        doc.addTag("hibernate"); // Set retains a single "hibernate" value.
 
-        doc.addStep("Chuẩn bị dự án");
-        doc.addStep("Tạo entity");
-        doc.addStep("Chạy migration");
+        doc.addStep("Prepare project");
+        doc.addStep("Create entity");
+        doc.addStep("Run migration");
 
         doc.putTranslation("vi", "Bộ sưu tập Hibernate");
         doc.putTranslation("en", "Hibernate Collections");
@@ -319,20 +319,20 @@ public class DocumentService {
     public void reviseGuide(Long id) {
         Document doc = em.find(Document.class, id);
         if (doc == null) {
-            throw new IllegalArgumentException("Không tìm thấy tài liệu");
+            throw new IllegalArgumentException("Document not found");
         }
 
         doc.addTag("orm");
         doc.moveStep(2, 0);
         doc.putTranslation("vi", "Ánh xạ bộ sưu tập Hibernate");
-        // Hibernate theo dõi thay đổi của các collection managed.
+        // Hibernate tracks changes on managed collections.
     }
 }
 ```
 
-Ba collection sinh ra ba kiểu cấu trúc quan hệ khác nhau.
+The three collections correspond to three distinct relational table structures.
 
-### Bảng lưu Set
+### Table storing Set
 
 ```sql
 CREATE TABLE document_tags (
@@ -345,9 +345,9 @@ CREATE TABLE document_tags (
 );
 ```
 
-Một document không có hai dòng trùng cùng tag. Ràng buộc này bổ sung cho tính không trùng của `Set` tại Java.
+A document cannot have two rows with the same tag. This constraint reinforces `Set`'s uniqueness in Java.
 
-### Bảng lưu List có vị trí
+### Table storing positional List
 
 ```sql
 CREATE TABLE document_steps (
@@ -358,9 +358,9 @@ CREATE TABLE document_steps (
 );
 ```
 
-`@OrderColumn(name = "step_position")` giúp Hibernate lưu vị trí của phần tử trong danh sách. Khi nạp lại document, thứ tự được tái tạo từ cột này. Hệ thống có thể bổ sung constraint/index phù hợp, nhưng cần xét cách ORM cập nhật thứ tự khi kéo thả hoặc đổi chỗ.
+`@OrderColumn(name = "step_position")` lets Hibernate store each element's position in the list. When reloading the document, the order is reconstructed from this column. The system can add appropriate constraints/indexes, while considering how the ORM updates positions during drag-and-drop or swaps.
 
-### Bảng lưu Map
+### Table storing Map
 
 ```sql
 CREATE TABLE document_titles (
@@ -373,15 +373,15 @@ CREATE TABLE document_titles (
 );
 ```
 
-`locale` là **key của Map**, `translated_title` là value. Hai document khác nhau đều được phép có bản dịch `vi`; mỗi document chỉ có tối đa một bản dịch ứng với key đó.
+`locale` is the **Map key**, and `translated_title` is the value. Two different documents may both have a `vi` translation; each document has at most one translation for that key.
 
-DDL trên chỉ minh họa hình dạng bảng và constraint. Trong dự án thực, kiểu cột, độ dài, khả năng nullable, tên constraint và cách migration phải đồng nhất với mapping/dialect. Nếu database production quản lý schema bằng Flyway hoặc Liquibase, annotation không tự sửa DDL đã có.
+The DDL above only illustrates table shapes and constraints. In real projects, column types, lengths, nullability, constraint names, and migrations must align with mappings/dialect. If a production database manages schemas via Flyway or Liquibase, annotations do not automatically modify existing DDL.
 
-## 5. Chọn Set khi nghiệp vụ coi phần tử là duy nhất
+## 5. Choose Set when the business treats elements as unique
 
-`Set` phù hợp với những quan hệ mang ý nghĩa **membership**: một người tham gia một nhóm một lần; một vai trò được gán một lần; một bài viết gắn một tag một lần.
+`Set` fits relationships with **membership** semantics: a person joins a group once; a role is assigned once; an article has a tag once.
 
-Ví dụ `Article` và `Tag`:
+Example `Article` and `Tag`:
 
 ```java
 import jakarta.persistence.Entity;
@@ -431,7 +431,7 @@ public class Article {
 }
 ```
 
-`Tag` có một định danh ổn định do ứng dụng cung cấp:
+`Tag` has a stable identifier supplied by the application:
 
 ```java
 import jakarta.persistence.Entity;
@@ -471,43 +471,43 @@ public class Tag {
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 Tag javaTag = em.find(Tag.class, "java");
 Article article = em.find(Article.class, articleId);
 
 article.addTag(javaTag);
-article.addTag(javaTag); // Set không thêm một mục trùng.
+article.addTag(javaTag); // Set does not add a duplicate entry.
 ```
 
-Mẫu này giả định tag `java` đã tồn tại, entity được nạp managed trong transaction phù hợp và `articleId` hợp lệ. Quan hệ many-to-many dùng tag có thể được nhiều article chia sẻ; thường **không cascade REMOVE** từ article sang tag, vì xóa một article không có nghĩa phải xóa tag khỏi toàn hệ thống.
+This pattern assumes the `java` tag already exists, entities are loaded managed within an appropriate transaction, and `articleId` is valid. A many-to-many relationship using tags can be shared by many articles; normally **do not cascade REMOVE** from article to tag, because deleting an article does not mean deleting the tag system-wide.
 
-### Set loại trùng theo Java equality, không theo suy đoán ORM
+### Set deduplicates by Java equality, not by ORM guesswork
 
-Nếu hai `Tag` cùng `code` nhưng `equals()` giữ mặc định theo tham chiếu, Java `HashSet` có thể coi chúng là hai phần tử khác nhau. Khi đó việc “chọn Set” chưa đủ để bảo đảm uniqueness đúng với domain.
+If two `Tag`s share the same `code` while `equals()` keeps default reference identity, Java's `HashSet` treats them as two distinct elements. In that case, “choosing Set” alone is not enough to enforce domain uniqueness.
 
-Ngược lại, với `equals()`/`hashCode()` dựa trên `code` ổn định như trên, Set có thể loại trùng theo mã.
+Conversely, with `equals()`/`hashCode()` based on a stable `code` as above, `Set` can deduplicate by code.
 
-Với entity có ID do database sinh sau `persist`, không nên tự động dùng `hashCode()` phụ thuộc một ID chuyển từ `null` sang giá trị, đặc biệt nếu đã thêm entity vào `HashSet`. Cần thiết kế equality phù hợp với vòng đời entity, proxy Hibernate và những giá trị thực sự bất biến.
+For entities with database-generated IDs assigned after `persist`, do not blindly implement `hashCode()` depending on an ID that transitions from `null` to a value, especially if the entity is added to a `HashSet` beforehand. Design equality to fit entity lifecycles, Hibernate proxies, and truly immutable values.
 
-### Ràng buộc database vẫn cần thiết
+### Database constraints are still necessary
 
-Ngay cả khi Java dùng `Set`, hai transaction hoặc hai service có thể cố tạo cùng quan hệ. Một bảng nối có khóa chính hoặc unique constraint trên `(article_id, tag_code)` bảo đảm tính duy nhất ở database.
+Even when Java uses `Set`, two transactions or two services can try creating the same link. A join table with a primary key or unique constraint on `(article_id, tag_code)` guarantees uniqueness in the database.
 
-`Set` diễn đạt quy tắc ở mô hình đối tượng; **unique constraint** bảo vệ dữ liệu lưu trữ dưới concurrency và các đường ghi không đi qua cùng Java object.
+`Set` expresses the rule in the object model; **a unique constraint** protects stored data under concurrency and write paths not going through the same Java object.
 
-### Set không mặc định bảo đảm thứ tự
+### Set does not guarantee ordering by default
 
-`HashSet` không có trật tự nghiệp vụ. Người dùng muốn hiển thị các tag theo bảng chữ cái thì có thể sắp khi truy vấn, dùng `@OrderBy` thích hợp hoặc chuyển tập hợp sang danh sách hiển thị đã sắp, tùy thiết kế. Đừng chọn `List` chỉ để “cho nó có thứ tự” nếu việc trùng tag vẫn bị cấm và thứ tự đó không phải dữ liệu cần persist.
+`HashSet` has no business order. If users want tags displayed alphabetically, sort when querying, use an appropriate `@OrderBy`, or convert the set into a sorted display list depending on design. Do not pick `List` just to “give it an order” if duplicate tags are still forbidden and that order is not data to persist.
 
-Hibernate cũng có các khả năng sắp xếp collection như `@SortNatural`, `@SortComparator` cho `SortedSet`/`SortedMap` trong ngữ cảnh được hỗ trợ. Đây là cách sắp theo comparator của Java, khác với việc lưu thứ tự kéo thả bằng `@OrderColumn`.
+Hibernate also supports collection sorting such as `@SortNatural` and `@SortComparator` for `SortedSet`/`SortedMap` in supported contexts. Those sort via a Java comparator, which differs from persisting drag-and-drop position with `@OrderColumn`.
 
-## 6. Chọn List khi vị trí hoặc sự lặp lại có nghĩa
+## 6. Choose List when position or repetition is meaningful
 
-`List` hợp lý khi thứ tự **là một phần dữ liệu**: các bước trong hướng dẫn, chương trong khóa học, phần tử playlist, các mục trong lịch trình.
+`List` makes sense when order **is part of the data**: steps in a guide, chapters in a course, playlist items, itinerary items.
 
-Một playlist có thể chứa cùng bài hát hai lần:
+A playlist can contain the same song twice:
 
 ```text
 Playlist "Focus":
@@ -516,13 +516,13 @@ Playlist "Focus":
     [2] Intro
 ```
 
-Nếu dùng `Set<Track>`, vị trí thứ hai của `Intro` có thể bị loại bỏ. Trong trường hợp cần cùng track ở nhiều vị trí với metadata khác nhau (thời điểm thêm, người thêm, ghi chú), một entity liên kết như `PlaylistItem` có ID riêng thường là mô hình giàu ý nghĩa hơn `List<Track>` đơn giản.
+If `Set<Track>` were used, the second occurrence of `Intro` would be dropped. When the same track is needed at multiple positions with distinct metadata (added timestamp, added by, notes), an association entity such as `PlaylistItem` with its own ID is usually a richer model than a plain `List<Track>`.
 
-### `@OrderColumn`: lưu thứ tự do người dùng quyết định
+### `@OrderColumn`: persisting user-chosen order
 
-`@OrderColumn` ghi **vị trí của phần tử trong collection** vào một cột quan hệ.
+`@OrderColumn` writes **each element's position in the collection** into a relational column.
 
-Ví dụ danh sách công việc trên một bảng Kanban:
+Example of a task list on a Kanban board:
 
 ```java
 import jakarta.persistence.CascadeType;
@@ -565,7 +565,7 @@ public class TaskBoard {
 }
 ```
 
-Entity phần tử:
+Element entity:
 
 ```java
 import jakarta.persistence.Entity;
@@ -598,26 +598,26 @@ public class BoardTask {
 }
 ```
 
-Ví dụ này là một quan hệ `@OneToMany` **một chiều** có khóa ngoại `board_id` ở bảng task và cột `position` để lưu thứ tự. Nó được chọn để minh họa dễ đọc; ứng dụng thực có thể dùng quan hệ hai chiều và thiết kế sở hữu quan hệ khác.
+This example is a **unidirectional** `@OneToMany` association with a `board_id` foreign key in the task table and a `position` column storing order. It is kept simple for readability; real applications may use bidirectional associations and different ownership designs.
 
-Khi gọi:
+When calling:
 
 ```java
 TaskBoard board = em.find(TaskBoard.class, boardId);
 board.moveTask(3, 0);
 ```
 
-Hibernate có thể phát `UPDATE` cho nhiều dòng để cập nhật cột vị trí. Cách SQL cụ thể tùy mapping, phiên bản, số lượng phần tử và cách flush.
+Hibernate may issue `UPDATE` statements for multiple rows to update the position column. The exact SQL depends on mapping, version, element count, and flush behavior.
 
-**Đánh đổi:** `@OrderColumn` rất phù hợp với kéo thả thủ công, nhưng chèn/xóa ở đầu danh sách hoặc thay đổi vị trí của nhiều phần tử có thể tạo nhiều thao tác cập nhật. Nếu danh sách rất dài và phải sắp xếp liên tục, có thể cần một mô hình rank/position riêng và chiến lược cập nhật phù hợp.
+**Trade-off:** `@OrderColumn` works well for manual drag-and-drop, but inserting/deleting near the front or reordering many elements can trigger many updates. If the list is very long and reordered constantly, you may need a dedicated rank/position model and an appropriate update strategy.
 
-### `@OrderBy`: sắp xếp theo thuộc tính đã lưu
+### `@OrderBy`: sorting by stored properties
 
-Nếu muốn các sự kiện hiển thị theo thời điểm tạo, ý nghĩa thường là:
+If events should appear by creation time, the meaning is typically:
 
-> Mỗi sự kiện có thời gian tạo riêng; khi đọc, hệ thống sắp theo thời gian đó.
+> Each event has its own creation timestamp; when reading, the system sorts by that timestamp.
 
-Khi ấy có thể dùng `@OrderBy`:
+Then `@OrderBy` can be used:
 
 ```java
 @OneToMany(mappedBy = "timeline")
@@ -625,51 +625,51 @@ Khi ấy có thể dùng `@OrderBy`:
 private List<TimelineEvent> events = new ArrayList<>();
 ```
 
-Ví dụ `TimelineEvent` cần có các thuộc tính entity `createdAt` và `id`. `@OrderBy` dùng **tên thuộc tính entity**, không phải tên cột SQL; thứ tự được xác định bởi các giá trị lưu trên phần tử.
+For example, `TimelineEvent` needs entity properties `createdAt` and `id`. `@OrderBy` uses **entity property names**, not SQL column names; the order is determined by values stored on the elements.
 
-Khác biệt:
+Differences:
 
-| Nhu cầu | `@OrderColumn` | `@OrderBy` |
+| Need | `@OrderColumn` | `@OrderBy` |
 | --- | --- | --- |
-| Người dùng kéo mục từ vị trí 5 lên vị trí 1 | Phù hợp | Chỉ thay đổi thứ tự nếu thuộc tính sắp xếp thay đổi |
-| Muốn hiển thị theo `createdAt` | Không cần thiết nếu chỉ là sắp thời gian | Phù hợp |
-| Có cột vị trí do ORM quản lý | Có | Không bắt buộc |
-| Thứ tự phụ thuộc dữ liệu của phần tử | Không phải yêu cầu chính | Có |
-| Đảo `Collections.swap(...)` rồi flush | Có thể ghi thứ tự mới | Không làm đổi tiêu chí sắp xếp |
-| Cần biết vị trí như dữ liệu nghiệp vụ | Có thể dùng cột order | Có thể cần một property `rank` riêng |
+| User drags item from position 5 to position 1 | Suitable | Only changes order if the sorted property changes |
+| Want display ordered by `createdAt` | Unnecessary if merely sorting by time | Suitable |
+| Has a position column managed by ORM | Yes | Not required |
+| Order depends on element's own data | Not the primary goal | Yes |
+| Calling `Collections.swap(...)` then flushing | Can persist the new order | Does not change the sort criterion |
+| Need position as business data | Can use an order column | May need a dedicated `rank` property |
 
-Nếu dùng `@OrderBy("priority ASC")` rồi gọi `Collections.swap(list, 0, 1)`, thao tác ấy không làm tăng/giảm `priority` của entity. Sau khi nạp lại từ database, danh sách sẽ được sắp lại dựa trên `priority` như cũ.
+If you use `@OrderBy("priority ASC")` and call `Collections.swap(list, 0, 1)`, that call does not increment/decrement `priority` on the entities. After reloading from the database, the list will be sorted by `priority` again as before.
 
-Khi nhiều phần tử có cùng `createdAt`, nên bổ sung một tiêu chí ổn định như `id` để tránh thứ tự không xác định giữa các dòng đồng hạng.
+When multiple elements can share the same `createdAt`, add a deterministic tie-breaker like `id` to prevent non-deterministic ordering among tied rows.
 
-### Chỉ khai báo `List` chưa đồng nghĩa thứ tự bền vững
+### Merely declaring `List` does not mean durable order
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Nếu không có mapping vị trí và không khai báo thứ tự truy vấn, không được hứa rằng phần tử sẽ được tải đúng thứ tự lần trước thêm vào collection.
+Without position mapping or query ordering, there is no promise that elements will load in the exact order they were added last time.
 
-Hibernate thường biểu diễn `List` không có index lưu trữ như **bag** trong các cấu hình/mapping nhất định; chi tiết còn phụ thuộc quan hệ sở hữu và cấu hình như `hibernate.mapping.default_list_semantics` của những phiên bản Hibernate hỗ trợ. Một bag có thể cho phép lặp nhưng **không ghi nhận vị trí riêng của mỗi occurrence**.
+Hibernate typically represents a `List` without a stored index as a **bag** in certain configurations/mappings; details also depend on the owning side and settings like `hibernate.mapping.default_list_semantics` on Hibernate versions that support it. A bag allows duplicates but **does not record the distinct position of each occurrence**.
 
-Vì thế câu hỏi phải là: “Thứ tự có giá trị nghiệp vụ hay không?” Nếu có, chọn cách lưu/khôi phục thứ tự rõ ràng, chứ không chỉ thay `Set` thành `List`.
+Therefore the question must be: “Does order have business value?” If yes, choose an explicit way to store/restore order rather than simply changing `Set` to `List`.
 
-## 7. Chọn Map khi mỗi phần tử có một khóa tra cứu
+## 7. Choose Map when each element has a lookup key
 
-`Map<K,V>` phù hợp với các quan hệ dạng “**một khóa -> một giá trị**”, chẳng hạn:
+`Map<K,V>` fits “**one key -> one value**” relationships, such as:
 
-- Ngôn ngữ `vi` -> bản dịch tiếng Việt.
-- Mã tiền tệ `USD` -> đơn giá USD.
-- Loại cấu hình `timeout` -> giá trị timeout.
-- Mã môi trường `staging` -> cấu hình cho staging.
-- Tháng `2026-11` -> báo cáo tóm tắt tháng.
+- Language `vi` -> Vietnamese translation.
+- Currency code `USD` -> USD unit price.
+- Config key `timeout` -> timeout value.
+- Environment code `staging` -> staging configuration.
+- Month `2026-11` -> monthly summary report.
 
-Nếu business thường hỏi “lấy bản dịch theo locale này” thay vì “phần tử ở vị trí thứ mấy”, `Map` diễn đạt đúng ý hơn `List`.
+If business logic commonly asks “get the translation for this locale” rather than “what is the element at index N”, `Map` expresses the intent better than `List`.
 
-### `@MapKeyColumn` với `@ElementCollection`
+### `@MapKeyColumn` with `@ElementCollection`
 
-Mapping đã minh họa trong `Document`:
+The mapping illustrated in `Document`:
 
 ```java
 @ElementCollection
@@ -682,7 +682,7 @@ Mapping đã minh họa trong `Document`:
 private Map<String, String> translatedTitles = new HashMap<>();
 ```
 
-Trong collection table:
+In the collection table:
 
 | document_id | locale | translated_title |
 | ---: | --- | --- |
@@ -690,13 +690,13 @@ Trong collection table:
 | 8 | `en` | Guide |
 | 8 | `ja` | ガイド |
 
-Mỗi entry của Map tương ứng một cặp `(locale, translated_title)` thuộc document.
+Each Map entry corresponds to a `(locale, translated_title)` pair belonging to the document.
 
-`translatedTitles.put("vi", "Sổ tay")` thay value theo key `vi`, không tạo thêm entry `vi` thứ hai trong Java Map. Ở database, nên có `UNIQUE(document_id, locale)` hoặc khóa chính thích hợp để bảo vệ uniqueness dưới đồng thời.
+`translatedTitles.put("vi", "Sổ tay")` replaces the value for key `vi`, rather than creating a second `vi` entry in the Java Map. In the database, there should be `UNIQUE(document_id, locale)` or an appropriate primary key to enforce uniqueness under concurrency.
 
-### `@MapKey(name = "...")` khi value là entity
+### `@MapKey(name = "...")` when the value is an entity
 
-Nếu Map chứa entity `ProjectTranslation`, có thể muốn khóa map chính là thuộc tính `locale` của entity con.
+If the Map holds `ProjectTranslation` entities, you may want the map key to be the `locale` property on the child entity itself.
 
 ```java
 @Entity
@@ -713,7 +713,7 @@ public class Project {
 }
 ```
 
-và entity con:
+and the child entity:
 
 ```java
 @Entity
@@ -741,62 +741,62 @@ public class ProjectTranslation {
 }
 ```
 
-Đoạn này tập trung vào mapping của Map; ứng dụng cần bổ sung constructor, getter và phương thức quản lý hai phía của quan hệ để tạo/cập nhật entity đúng cách.
+This snippet focuses on Map mapping; the application must add constructors, getters, and bidirectional relationship management methods to create/update entities properly.
 
-Khác biệt giữa hai annotation:
+Difference between the two annotations:
 
-- `@MapKeyColumn(name = "locale")`: key được lưu như một **cột dành cho key của map**, thường thích hợp khi mapping không dùng property của value entity làm key.
-- `@MapKey(name = "locale")`: key lấy từ **thuộc tính đã ánh xạ của entity value**; `locale` là tên property của `ProjectTranslation` chứ không phải tên cột tùy tiện.
+- `@MapKeyColumn(name = "locale")`: the key is stored as a **dedicated column for the map key**, usually suitable when the mapping does not use a property of the value entity as the key.
+- `@MapKey(name = "locale")`: the key comes from **an already-mapped property of the value entity**; `locale` is a property name of `ProjectTranslation`, not an arbitrary column name.
 
-Trong ví dụ `@MapKey(name = "locale")`, tránh thay đổi `translation.locale` của một entity sau khi nó đã nằm trong Map rồi mong Java Map tự chuyển key. Map có thể vẫn giữ khóa cũ trong bộ nhớ; hãy thiết kế key ổn định hoặc có thao tác remove/reinsert và đồng bộ constraint rõ ràng.
+In the `@MapKey(name = "locale")` example, avoid changing `translation.locale` on an entity after it is already inside the Map and expecting the Java Map to automatically re-key itself. The Map may still hold the old key in memory; use stable keys or perform explicit remove/reinsert while synchronizing constraints clearly.
 
-### Map với khóa entity
+### Map with entity keys
 
-Nếu key thực sự là một entity, JPA có `@MapKeyJoinColumn` và các quy tắc ánh xạ liên quan. Với key kiểu enum hoặc temporal, có thể cần `@MapKeyEnumerated` hay annotation tương ứng. Khi key chứa nhiều thuộc tính hoặc cấu trúc quan hệ phức tạp, một entity trung gian có khóa riêng đôi khi dễ quản lý hơn Map trực tiếp.
+If the key itself is an entity, JPA provides `@MapKeyJoinColumn` and related mapping rules. For enum or temporal keys, `@MapKeyEnumerated` or the corresponding annotation may be required. When keys contain multiple attributes or complex relationships, an intermediate entity with its own key is sometimes easier to manage than a direct Map.
 
-### Map không lưu thứ tự key
+### Map does not persist key order
 
-`HashMap` không cam kết thứ tự. Nếu UI cần hiển thị các bản dịch theo tên ngôn ngữ, hãy sắp khi đọc, chọn cấu trúc phù hợp hoặc thêm một thuộc tính thứ tự riêng. Không coi thứ tự hash table là tính năng nghiệp vụ.
+`HashMap` makes no order guarantees. If the UI needs to display translations sorted by language name, sort when reading, choose an appropriate structure, or add a dedicated order property. Do not rely on hash table order as a business feature.
 
-## 8. SQL quan hệ đằng sau mỗi collection
+## 8. The relational SQL behind each collection
 
-Một cách nhìn thực tế là xem mỗi loại cần ràng buộc nào trong bảng dữ liệu.
+A practical perspective is looking at what constraints each type requires on the database table.
 
 ```text
 Set:
     article_tags(article_id, tag_id)
     UNIQUE(article_id, tag_id)
 
-List có thứ tự:
+Ordered List:
     document_steps(document_id, step_position, step_text)
-    Thứ tự phục hồi nhờ step_position
+    Order restored via step_position
 
 Map:
     document_titles(document_id, locale, translated_title)
     UNIQUE(document_id, locale)
 ```
 
-| Dạng collection | Cột phân biệt phần tử/entry | Constraint cần cân nhắc |
+| Collection form | Columns distinguishing element/entry | Constraints to consider |
 | --- | --- | --- |
-| `Set<Tag>` many-to-many | `(article_id, tag_id)` | PK/UNIQUE trên cặp |
-| `Set<String>` element collection | `(document_id, tag)` | UNIQUE trên cặp |
-| `List<String>` có `@OrderColumn` | `(document_id, step_position)` | Ràng buộc vị trí phù hợp nếu do database quản lý; xét thứ tự UPDATE |
-| `Map<Locale, Title>` | `(document_id, locale)` | UNIQUE trên cặp |
-| `List<Event>` có `@OrderBy` | ID độc lập và trường `created_at` | PK trên event, index theo truy vấn; không cần unique trên timestamp nếu có thể trùng |
+| `Set<Tag>` many-to-many | `(article_id, tag_id)` | PK/UNIQUE on pair |
+| `Set<String>` element collection | `(document_id, tag)` | UNIQUE on pair |
+| `List<String>` with `@OrderColumn` | `(document_id, step_position)` | Appropriate position constraint if DB-enforced; consider UPDATE order |
+| `Map<Locale, Title>` | `(document_id, locale)` | UNIQUE on pair |
+| `List<Event>` with `@OrderBy` | Independent ID and `created_at` field | PK on event, query index; no unique on timestamp if ties are allowed |
 
-Từ bảng quan hệ, có thể kiểm tra liệu mô hình Java và database cùng bảo vệ một quy tắc:
+From the relational table, verify whether both the Java model and the database protect the same rule:
 
-- Domain nói “không lặp” thì bảng có chặn lặp không?
-- Domain nói “có vị trí” thì database có lưu được vị trí không?
-- Domain nói “mỗi locale một tên” thì bảng có chặn hai title cùng locale trong một document không?
+- If the domain says “no duplicates”, does the table block duplicates?
+- If the domain says “has position”, can the database store the position?
+- If the domain says “one title per locale”, does the table block two titles with the same locale on one document?
 
-Nếu câu trả lời khác nhau, collection có thể vận hành đúng trong một Session đơn lẻ nhưng sai dưới concurrency, khi import dữ liệu hoặc khi dịch vụ khác ghi trực tiếp SQL.
+If the answers differ, the collection may seem to work inside a single Session yet break under concurrency, data imports, or another service writing SQL directly.
 
-## 9. Entity equality ảnh hưởng trực tiếp đến Set và Map key
+## 9. Entity equality directly impacts Set and Map keys
 
-Java `HashSet` dùng `equals()` và `hashCode()` để xác định phần tử trùng. `HashMap` dùng hai phương thức này cho key. Với Hibernate, entity có vòng đời transient, managed và detached; điều đó khiến việc chọn equality đáng cân nhắc.
+Java `HashSet` uses `equals()` and `hashCode()` to detect duplicate elements. `HashMap` uses these two methods for keys. In Hibernate, entities go through transient, managed, and detached states; this makes choosing equality an important design point.
 
-### Entity dùng ID phát sinh muộn
+### Entities using late-generated IDs
 
 ```java
 @Entity
@@ -810,93 +810,93 @@ public class Label {
 }
 ```
 
-Khi `new Label()`, ID thường chưa có. Sau `persist`, ID được database sinh. Nếu `hashCode()` tính trực tiếp từ ID, một object đã thêm vào `HashSet` trước `persist` có thể đổi hash khi ID được gán; phép `contains` hoặc `remove` có thể không tìm thấy object đúng bucket.
+Upon `new Label()`, the ID is usually absent. After `persist`, the database generates the ID. If `hashCode()` computes directly from the ID, an object added to a `HashSet` before `persist` can change its hash when the ID is assigned; `contains` or `remove` may fail to locate the object in the right bucket.
 
 ```java
 Set<Label> labels = new HashSet<>();
 Label label = new Label();
 
 labels.add(label);
-// Persist có thể gán ID mới cho label.
+// Persist may assign a new ID to label.
 entityManager.persist(label);
 
-// Nếu hashCode phụ thuộc ID thay đổi, các thao tác Set có thể lỗi.
+// If hashCode depends on the changing ID, Set operations may fail.
 ```
 
-Có những chiến lược equality an toàn hơn, ví dụ dựa trên business key thực sự bất biến, hoặc so ID chỉ khi đã có giá trị và giữ hash code ổn định. Cần xét proxy và kế thừa entity trong Hibernate; đừng dùng mẫu `equals/hashCode` bất kỳ chỉ vì IDE tự sinh.
+There are safer equality strategies, such as relying on a truly immutable business key, or comparing IDs only once assigned while keeping the hash code constant. Account for Hibernate proxies and entity inheritance; do not adopt an arbitrary IDE-generated `equals/hashCode`.
 
-### Natural/business key ổn định
+### Stable natural/business keys
 
-Nếu entity có `code` duy nhất, không đổi theo vòng đời, có thể dùng nó để xác định equality và tránh hiện tượng hash đổi khi database phát ID. Nhưng nếu `code` có thể đổi hoặc chỉ duy nhất trong một tenant, equality phải phản ánh đầy đủ phạm vi đó.
+If an entity has a unique `code` that never changes across its lifecycle, you can use it for equality and avoid hash changes when the DB assigns IDs. However, if `code` can change or is only unique within a tenant, equality must reflect that full scope.
 
-Ví dụ tag có key `(tenantId, code)` thì so sánh chỉ `code` có thể loại nhầm hai tag thuộc hai tenant khác nhau. Định nghĩa equality và unique constraint phải nhất quán với **thế nào là cùng phần tử trong domain**.
+For example, if tags are keyed by `(tenantId, code)`, comparing only `code` can mistakenly treat two tags from different tenants as equal. Equality definitions and unique constraints must match **what counts as the same element in the domain**.
 
-### Map key có thể thay đổi không?
+### Can Map keys change?
 
-Khi `Map` dùng một object làm key, việc thay đổi những field tham gia `equals()`/`hashCode()` sau khi đưa key vào map có thể khiến lookup hỏng. Với Map được key theo entity property bằng `@MapKey`, đổi property ấy cũng có thể làm map và entity state lệch nhau.
+When a `Map` uses an object as a key, mutating fields involved in `equals()`/`hashCode()` after inserting the key can break lookups. For a Map keyed by an entity property via `@MapKey`, changing that property can also put the map and entity state out of sync.
 
-Nếu key phải thay đổi, cân nhắc:
+If a key must change, consider:
 
-1. Quy trình rõ ràng: xóa entry cũ, sửa key, thêm lại entry.
-2. Dùng key bất biến ổn định và đặt tên hiển thị trong value.
-3. Dùng entity liên kết có ID riêng khi thao tác đổi key là nghiệp vụ quan trọng.
+1. An explicit procedure: remove the old entry, update the key, reinsert the entry.
+2. Using a stable immutable key and storing the display label in the value.
+3. Using an association entity with its own ID when key changes are an important business operation.
 
-## 10. Cập nhật collection managed và dirty checking
+## 10. Updating managed collections and dirty checking
 
-Trong transaction, Hibernate theo dõi collection đang được quản lý. Khi thêm, xóa hoặc chuyển vị trí, thay đổi có thể được đồng bộ khi flush.
+Within a transaction, Hibernate tracks managed collections. When adding, removing, or moving positions, changes can be synchronized at flush.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
 public void updateDocument(Long id) {
     Document doc = em.find(Document.class, id);
     if (doc == null) {
-        throw new IllegalArgumentException("Document không tồn tại");
+        throw new IllegalArgumentException("Document does not exist");
     }
 
     doc.getTags().add("orm");
-    doc.getSteps().add("Kiểm tra kết quả");
+    doc.getSteps().add("Verify results");
     doc.getTranslatedTitles().put("fr", "Guide Hibernate");
-    // Không cần gọi persist(doc) lần nữa vì doc đang managed.
+    // No need to call persist(doc) again since doc is already managed.
 }
 ```
 
-Kết quả SQL có thể là thêm dòng vào bảng tag, insert và/hoặc update các vị trí trong bảng list, và thêm/thay value trong bảng Map. **Số câu SQL cụ thể không cố định**: phụ thuộc collection type, bảng, khóa, Hibernate version, batching và tối ưu của provider.
+The SQL outcome may include inserting a row into the tag table, inserting and/or updating positions in the list table, and inserting/replacing a value in the Map table. **The exact SQL statement count is not fixed**: it depends on collection type, table, keys, Hibernate version, batching, and provider optimizations.
 
-### Không cần thay nguyên object collection để cập nhật
+### No need to replace the entire collection object to update
 
-Với entity đang managed, cách rõ ràng thường là thay đổi nội dung collection hiện có:
+For a managed entity, the clean way is usually modifying the existing collection's contents:
 
 ```java
 doc.getTags().clear();
 doc.getTags().addAll(updatedTags);
 ```
 
-Tuy nhiên, thao tác `clear/addAll` có thể làm Hibernate phát nhiều SQL, không nhất thiết hiệu quả như xác định tập hợp phần tử cần thêm/xóa thực sự.
+However, `clear/addAll` can cause Hibernate to issue many SQL statements and is not necessarily as efficient as computing the exact elements to add/remove.
 
-Một setter gán instance mới:
+A setter assigning a new instance:
 
 ```java
-// Cần thận trọng nếu Hibernate đang quản lý wrapper cũ:
+// Be cautious if Hibernate is managing the old wrapper:
 this.steps = new ArrayList<>(newSteps);
 ```
 
-có thể đặc biệt rắc rối khi collection có `orphanRemoval = true`; trong các mapping nhất định Hibernate phát hiện tham chiếu tới collection từng được theo dõi không còn được owner giữ. Thiết kế API domain thay đổi phần tử trên collection hiện hành giúp hành vi dễ hiểu hơn.
+can be especially problematic when the collection has `orphanRemoval = true`; in certain mappings Hibernate detects that the tracked collection reference is no longer held by the owning entity. Designing domain APIs that mutate elements on the existing collection makes behavior easier to reason about.
 
-### `orphanRemoval` và `cascade`
+### `orphanRemoval` and `cascade`
 
-Với `@OneToMany(orphanRemoval = true)`, xóa entity con khỏi collection có thể đánh dấu entity ấy để xóa khỏi database. Điều này khác hoàn toàn với xóa một entry trong bảng trung gian many-to-many.
+With `@OneToMany(orphanRemoval = true)`, removing a child entity from the collection can mark that entity for deletion from the database. This is completely different from deleting an entry in a many-to-many join table.
 
-- Xóa phần tử khỏi `Set<Tag>` many-to-many thường chỉ xóa **liên kết** giữa Article và Tag.
-- Xóa `BoardTask` khỏi `TaskBoard.tasks` với `orphanRemoval = true` có thể xóa **chính entity task**, vì task được xem là thành phần thuộc sở hữu board.
-- Xóa một giá trị khỏi `@ElementCollection` loại bỏ row lưu giá trị, vì value không có vòng đời entity riêng.
+- Removing an element from a many-to-many `Set<Tag>` typically deletes only the **link** between Article and Tag.
+- Removing a `BoardTask` from `TaskBoard.tasks` with `orphanRemoval = true` can delete **the task entity itself**, since the task is considered owned by the board.
+- Removing a value from `@ElementCollection` deletes the value row, because values have no independent entity lifecycle.
 
-Phải chọn cascade/orphanRemoval theo quyền sở hữu nghiệp vụ, không theo việc field là `Set` hay `List`.
+Choose cascade/orphanRemoval based on business ownership, not on whether the field is a `Set` or a `List`.
 
-## 11. Hai phía quan hệ và người sở hữu mapping
+## 11. Both sides of a relationship and mapping ownership
 
-Ví dụ quan hệ hai chiều `Project` có nhiều `Task`:
+Example bidirectional relationship where `Project` has many `Task`s:
 
 ```java
 @Entity
@@ -920,7 +920,7 @@ public class Project {
 }
 ```
 
-và:
+and:
 
 ```java
 @Entity
@@ -939,23 +939,23 @@ public class Task {
 }
 ```
 
-Đây là mẫu minh họa helper giữ hai phía đồng nhất; entity thực tế còn cần constructor, lifecycle và ID/equality phù hợp.
+This pattern illustrates helpers keeping both sides consistent; real entities also need constructors, lifecycle handling, and suitable ID/equality.
 
-Trong quan hệ `@OneToMany(mappedBy = "project")`, phía `Task.project` sở hữu foreign key. Chỉ `project.getTasks().add(task)` mà không cập nhật `task.project` có thể dẫn đến mapping không được đồng bộ như mong muốn.
+In `@OneToMany(mappedBy = "project")`, the `Task.project` side owns the foreign key. Calling only `project.getTasks().add(task)` without updating `task.project` can result in the mapping not synchronizing as intended.
 
-Quy tắc **giữ hai phía quan hệ nhất quán** áp dụng cho cả `Set`, `List` và `Map`. Kiểu collection không thay thế `mappedBy`, `@JoinColumn` và trách nhiệm cập nhật owner.
+The rule **keep both sides of a relationship consistent** applies to `Set`, `List`, and `Map` alike. Collection type does not replace `mappedBy`, `@JoinColumn`, or the responsibility to update the owner.
 
-Với quan hệ many-to-many hai chiều, cũng cần phân biệt bên sở hữu `@JoinTable` và bên dùng `mappedBy`. Khi thao tác đồng bộ hai phía, không nên để code thêm liên kết nhiều lần hoặc vô tình cascade remove tới entity được chia sẻ.
+For bidirectional many-to-many associations, likewise distinguish the side declaring `@JoinTable` from the side using `mappedBy`. When synchronizing both sides, ensure code neither inserts duplicate links nor accidentally cascades remove onto shared entities.
 
-## 12. List, bag và việc tải nhiều collection trong Hibernate
+## 12. List, bag, and fetching multiple collections in Hibernate
 
-Một điểm quan trọng với Hibernate là thuật ngữ **bag**. Bag là bộ sưu tập có thể chứa phần tử trùng, nhưng không duy trì **vị trí riêng có ý nghĩa được lưu** như indexed list.
+An important Hibernate term is **bag**. A bag is a collection that can contain duplicate elements, yet does not maintain **a persisted, meaningful index position** like an indexed list.
 
-Trong các mapping Hibernate thông thường, `List` không có `@OrderColumn` có thể được xử lý theo bag semantics; Hibernate hỗ trợ cấu hình khác ở một số phiên bản và loại quan hệ. Vì vậy, một field `List` **không chứng minh** đang có indexed list.
+In typical Hibernate mappings, a `List` without `@OrderColumn` may be handled with bag semantics; Hibernate supports different configurations in some versions and association types. Thus, a `List` field **does not prove** you have an indexed list.
 
-### Tại sao bag ảnh hưởng đến fetch?
+### Why do bags affect fetching?
 
-Ví dụ query cố fetch đồng thời hai bag collection:
+Suppose a query tries to fetch-join two bag collections simultaneously:
 
 ```java
 select p
@@ -965,72 +965,72 @@ left join fetch p.attachments
 where p.id = :id
 ```
 
-Trong Hibernate, một số trường hợp có thể phát sinh lỗi `MultipleBagFetchException` khi fetch join nhiều bag cùng lúc. Nguyên nhân liên quan đến việc kết quả JOIN nhân số dòng và Hibernate không có đủ thông tin để tái dựng các bag một cách không mơ hồ.
+In Hibernate, certain cases throw `MultipleBagFetchException` when fetch-joining multiple bags at once. The reason is that the JOIN multiplies rows and Hibernate lacks enough information to reconstruct the bags unambiguously.
 
-**Đổi tất cả List thành Set chỉ để tránh lỗi thường không phải giải pháp kiến trúc đúng.** Set có thể giúp Hibernate loại trùng trong mô hình đối tượng, nhưng câu SQL vẫn có thể tạo ra tích Descartes và truyền rất nhiều dòng khi fetch join nhiều collection.
+**Changing every List to a Set just to dodge the error is rarely the right architectural fix.** `Set` may help Hibernate deduplicate in the object model, but the SQL query can still produce a Cartesian product transferring huge numbers of rows when fetch-joining multiple collections.
 
-Các cách xử lý cần xét dựa trên use case:
+Options to consider based on the use case:
 
-- Chỉ fetch collection thực sự cần trong một truy vấn.
-- Tải các collection riêng bằng truy vấn khác trong cùng unit of work.
-- Dùng batch fetching hoặc subselect fetching khi phù hợp với Hibernate version.
-- Dùng DTO/projection cho màn hình cần dữ liệu dạng bảng hoặc summary.
-- Đo SQL thực tế và số hàng được trả về trước khi tối ưu.
+- Fetch only the collection actually needed in a single query.
+- Load separate collections in separate queries within the same unit of work.
+- Use batch fetching or subselect fetching when suitable for the Hibernate version.
+- Use DTOs/projections for screens needing tabular or summary data.
+- Measure actual SQL and returned row counts before optimizing.
 
-### N+1 không được giải quyết bằng kiểu Java
+### N+1 is not solved by Java collection type
 
-`Set`, `List` hay `Map` đều có thể là lazy collection. Nếu tải 100 project rồi truy cập collection của mỗi project trong vòng lặp, có thể gây nhiều `SELECT` (N+1). Cách chọn fetch plan, entity graph, join fetch, batch size hoặc projection mới quyết định đáng kể số round-trip.
+`Set`, `List`, and `Map` can all be lazy collections. Loading 100 projects and accessing each project's collection inside a loop can trigger many `SELECT`s (N+1). Choosing a fetch plan, entity graph, join fetch, batch size, or projection is what significantly determines round-trips.
 
-Chọn collection theo ngữ nghĩa domain, sau đó thiết kế truy vấn theo nhu cầu đọc.
+Choose the collection type by domain semantics, then design queries around read requirements.
 
-## 13. Thứ tự, tính duy nhất và hiệu năng ghi
+## 13. Ordering, uniqueness, and write performance
 
-Các quyết định mapping có chi phí khác nhau khi ghi dữ liệu.
+Mapping decisions carry different costs when writing data.
 
-### Set và phép thay đổi membership
+### Set and membership mutations
 
-Khi một Set được ánh xạ với bảng nối có khóa phù hợp, Hibernate có thể xác định dòng liên kết cần thêm/xóa. Cấu trúc cụ thể của collection, tính ổn định của equality và mapping quyết định khả năng theo dõi thay đổi hiệu quả.
+When a Set is mapped with a join table having proper keys, Hibernate can pinpoint which link rows to insert/delete. The concrete collection structure, equality stability, and mapping determine how efficiently changes are tracked.
 
-`Set` không mặc nhiên nhanh hơn `List` trong mọi tình huống. Một số mapping bag hoặc collection thiếu khóa phần tử có thể khiến Hibernate phải xóa rồi tạo lại nhiều row; các ví dụ thực tế phụ thuộc phiên bản và hình dạng bảng.
+`Set` is not automatically faster than `List` in every situation. Some bag mappings or collections lacking element keys can force Hibernate to delete and recreate many rows; actual behavior depends on version and table shape.
 
-### List có `@OrderColumn` và chi phí reorder
+### List with `@OrderColumn` and reorder cost
 
-Với danh sách:
+With a list:
 
 ```text
 [ A, B, C, D ]
 ```
 
-chuyển `D` lên đầu thành:
+moving `D` to the front:
 
 ```text
 [ D, A, B, C ]
 ```
 
-có thể làm thay đổi vị trí của nhiều hàng. ORM cần đồng bộ các giá trị `position`. Với hàng nghìn phần tử và thao tác kéo thả thường xuyên, cần cân nhắc thiết kế lưu một `rank` riêng thay vì cập nhật nhiều index liên tiếp, tùy yêu cầu UI và consistency.
+can alter the positions of many rows. The ORM must synchronize the `position` values. With thousands of elements and frequent drag-and-drop operations, consider a design storing a separate `rank` instead of updating many consecutive indexes, depending on UI and consistency needs.
 
-### Map và phép cập nhật theo key
+### Map and key-based updates
 
-`map.put("vi", title)` diễn đạt rõ việc thay bản dịch tiếng Việt. Nếu một document có một key `vi` duy nhất, Hibernate có thể phản ánh thay đổi vào entry tương ứng. Tuy nhiên, database cần unique constraint để đảm bảo hai giao dịch không tạo hai row cùng key.
+`map.put("vi", title)` clearly expresses replacing the Vietnamese translation. If a document has a unique `vi` key, Hibernate can reflect the change on that entry. However, the database still needs a unique constraint to prevent two concurrent transactions from creating two rows with the same key.
 
-Khi map key là thuộc tính của entity value, thay key có thể đòi thao tác cập nhật quan hệ, không phải một phép `put` đơn giản. Đó là lý do nên chọn key ổn định.
+When the map key is a property of the value entity, changing the key may require updating the relationship rather than a simple `put`. That is why stable keys should be preferred.
 
-### Collection rất lớn
+### Very large collections
 
-Nếu entity có hàng trăm nghìn phần tử:
+If an entity has hundreds of thousands of elements:
 
-- Tải nguyên collection để thêm một phần tử có thể quá tốn bộ nhớ.
-- Reorder `List` lớn có thể sinh nhiều `UPDATE`.
-- Ánh xạ quan hệ một-nhiều thành một aggregate khổng lồ có thể không phù hợp với transactional boundaries.
-- Các thao tác trực tiếp bằng repository/query theo child entity hoặc batch operation có thể phù hợp hơn việc luôn thao tác toàn bộ collection.
+- Loading the entire collection just to add one element can consume excessive memory.
+- Reordering a large `List` can generate many `UPDATE`s.
+- Mapping a one-to-many relationship as a gigantic aggregate may not fit transactional boundaries.
+- Operating directly via repository/queries on the child entity or batch operations may be much better than always manipulating the whole collection.
 
-Đừng vì thấy cấu trúc `Set/List/Map` thuận tiện mà bắt Hibernate tải mọi phần tử trong mỗi yêu cầu.
+Do not let the convenience of `Set/List/Map` force Hibernate to load every element on every request.
 
-## 14. Map và List không thay thế một mô hình entity liên kết
+## 14. Map and List do not replace an association entity model
 
-Một quan hệ có thông tin riêng như `addedAt`, `addedBy`, `quantity`, `position` hoặc `status` có thể cần **association entity**.
+A relationship with its own information such as `addedAt`, `addedBy`, `quantity`, `position`, or `status` may need an **association entity**.
 
-Ví dụ một playlist:
+Example of a playlist:
 
 ```text
 Playlist
@@ -1039,9 +1039,9 @@ Playlist
   -> PlaylistItem(position=2, track=Track#10, addedAt=...)
 ```
 
-Nếu dùng `Set<Track>`, bài hát `Track#10` xuất hiện hai lần sẽ bị loại trùng. Nếu dùng `List<Track>`, có thể biểu diễn phần tử lặp và thứ tự, nhưng không có nơi tự nhiên lưu thông tin `addedAt`/`addedBy` riêng cho **mỗi occurrence**.
+With `Set<Track>`, the second occurrence of `Track#10` would be deduplicated away. With `List<Track>`, duplicates and order can be represented, but there is no natural place to store `addedAt`/`addedBy` per **occurrence**.
 
-Một entity `PlaylistItem` có `@Id` riêng, `@ManyToOne` tới `Playlist` và `Track` cùng cột vị trí có thể thể hiện những yêu cầu đó rõ hơn.
+A `PlaylistItem` entity with its own `@Id`, `@ManyToOne` to `Playlist` and `Track`, plus a position column expresses these requirements far more clearly.
 
 ```java
 @Entity
@@ -1070,19 +1070,19 @@ public class PlaylistItem {
 }
 ```
 
-Trong mô hình này, có thể tải `List<PlaylistItem>` bằng `@OrderBy("position ASC")` hoặc query `order by i.position`. Ứng dụng chủ động thay đổi `position` khi người dùng reorder và dùng constraint phù hợp nếu cần mỗi position duy nhất trong playlist.
+In this model, `List<PlaylistItem>` can be loaded using `@OrderBy("position ASC")` or `order by i.position`. The application explicitly updates `position` when users reorder, and adds an appropriate constraint if each position within a playlist must be unique.
 
-**Nguyên tắc:** nếu một mục trong collection có vòng đời, metadata hoặc quyền sở hữu riêng, hãy cân nhắc biến nó thành entity thay vì cố nhét tất cả logic vào kiểu container.
+**Rule:** if an item in a collection has its own lifecycle, metadata, or ownership, consider turning it into an entity instead of cramming all logic into the container type.
 
-## 15. Tránh nhầm lẫn giữa thứ tự của UI và thứ tự lưu trữ
+## 15. Avoid confusing UI presentation order with storage order
 
-Một số màn hình luôn hiển thị danh sách theo tên:
+Some screens always display a list alphabetically:
 
 ```text
 Tags: Hibernate, Java, ORM
 ```
 
-Điều này chỉ là **cách trình bày**, chưa chắc user có khả năng sắp xếp thủ công. Domain vẫn có thể là `Set<Tag>` và view tạo danh sách đã sort:
+This is purely **presentation**, not necessarily user-controlled manual sorting. The domain can still be `Set<Tag>` while the view builds a sorted list:
 
 ```java
 List<Tag> sortedTags = article.getTags().stream()
@@ -1090,17 +1090,17 @@ List<Tag> sortedTags = article.getTags().stream()
     .toList();
 ```
 
-Trong Java cũ không có `Stream.toList()`, có thể dùng `collect(Collectors.toList())`. Phép sort này tạo dữ liệu phục vụ hiển thị và không đổi quy tắc membership của entity.
+In older Java without `Stream.toList()`, use `collect(Collectors.toList())`. This sort produces display data without altering the entity's membership rules.
 
-Ngược lại, với một chuỗi bước công việc, hoán đổi hai bước làm thay đổi thứ tự thực thi. Khi đó thứ tự **là dữ liệu domain**, nên phải có một cột vị trí hoặc một property thể hiện thứ tự được persist.
+Conversely, for a sequence of workflow steps, swapping two steps changes execution order. There, order **is domain data**, so there must be a persisted position column or order property.
 
-Đặt câu hỏi: “Nếu người dùng mở lại trang vào ngày mai, việc hai phần tử đổi chỗ có làm kết quả nghiệp vụ sai không?” Nếu có, cần mô hình hóa order persistence rõ ràng.
+Ask: “If the user reopens the page tomorrow, would two items swapping places make the business result wrong?” If yes, model order persistence explicitly.
 
-## 16. Kiểu collection và API domain
+## 16. Collection types and domain APIs
 
-Nên để entity cung cấp những phương thức diễn đạt quy tắc nghiệp vụ thay vì buộc code bên ngoài tự do sửa collection.
+Let entities expose methods expressing business rules instead of forcing external code to mutate collections freely.
 
-Với Set:
+With Set:
 
 ```java
 public boolean addMember(Member member) {
@@ -1108,9 +1108,9 @@ public boolean addMember(Member member) {
 }
 ```
 
-Giá trị boolean cho biết việc thêm có thực sự làm Set thay đổi hay không.
+The boolean return value indicates whether adding actually modified the Set.
 
-Với List:
+With List:
 
 ```java
 public void moveTask(int fromIndex, int toIndex) {
@@ -1119,28 +1119,28 @@ public void moveTask(int fromIndex, int toIndex) {
 }
 ```
 
-Mỗi lần gọi có ý nghĩa thay đổi vị trí.
+Each call expresses a positional change.
 
-Với Map:
+With Map:
 
 ```java
 public void setTranslation(String locale, String text) {
     if (locale == null || locale.isBlank()) {
-        throw new IllegalArgumentException("Locale bắt buộc");
+        throw new IllegalArgumentException("Locale is required");
     }
     translations.put(locale, text);
 }
 ```
 
-Đây là một phép gán theo key, không phải thêm mục tùy ý vào cuối.
+This is a key-based assignment, not arbitrarily appending to the end.
 
-Các helper thực tế còn có thể xác thực quyền, giới hạn số phần tử, đảm bảo hai phía association và ngăn key thay đổi. Những kiểm tra này thuộc domain; Hibernate chịu trách nhiệm ánh xạ và theo dõi trạng thái.
+Real helpers can also check permissions, enforce element limits, synchronize both sides of associations, and guard against key mutation. Those checks belong to the domain; Hibernate handles mapping and state tracking.
 
-### Có nên trả về collection trực tiếp không?
+### Should collections be returned directly?
 
-`getTags()` trả về collection mutable là cách minh họa đơn giản. Với domain phức tạp, có thể muốn chỉ expose view đọc và buộc thay đổi qua helper. Cần tránh phá việc Hibernate quản lý wrapper nếu chỉnh sửa cấu trúc collection bằng cách thay hẳn field.
+Returning a mutable collection from `getTags()` is a simple illustration. In complex domains, you may want to expose only a read-only view and require mutations through helpers. Avoid breaking Hibernate's wrapper management if structurally modifying collections by replacing the field outright.
 
-Ví dụ có thể cân nhắc:
+For example, consider:
 
 ```java
 public Set<Tag> viewTags() {
@@ -1148,13 +1148,13 @@ public Set<Tag> viewTags() {
 }
 ```
 
-Code đọc được membership mà không tự ý thêm/xóa; entity vẫn có `addTag`/`removeTag` kiểm soát thay đổi. Lưu ý các cách tạo bản copy/view, lazy loading và serialization đều cần thiết kế phù hợp với transaction boundary.
+Callers can read membership without arbitrarily adding/removing; the entity still has `addTag`/`removeTag` controlling changes. Keep in mind that copying/views, lazy loading, and serialization all must align with transaction boundaries.
 
-## 17. Truy vấn JPQL với Set, List và Map
+## 17. JPQL queries with Set, List, and Map
 
-Trong JPQL, collection field là một path của entity. Có thể join để truy cập phần tử; với Map có các biểu thức để lấy key/value.
+In JPQL, a collection field is an entity path. You can join to access elements; with Map, expressions retrieve keys and values.
 
-### Set: join theo phần tử
+### Set: joining by element
 
 ```java
 List<Article> articles = em.createQuery(
@@ -1165,11 +1165,11 @@ List<Article> articles = em.createQuery(
     .getResultList();
 ```
 
-Truy vấn không phụ thuộc `tags` là `HashSet` hay wrapper cụ thể, mà phụ thuộc mapping association tới entity `Tag`.
+The query does not depend on whether `tags` is a `HashSet` or a specific wrapper, but on the association mapping to the `Tag` entity.
 
-### List có order column: lấy vị trí
+### List with order column: reading the position
 
-Với `Document.steps` dùng `@OrderColumn`, JPQL hỗ trợ `INDEX` cho list join variable trong ngữ cảnh phù hợp:
+With `Document.steps` using `@OrderColumn`, JPQL supports `INDEX` for list join variables in appropriate contexts:
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -1181,9 +1181,9 @@ List<Object[]> rows = em.createQuery(
     .getResultList();
 ```
 
-Ở đây `INDEX(s)` mô tả vị trí trong mapped list, không phải cú pháp SQL của tên bảng vật lý. Cách provider thực thi truy vấn phụ thuộc mapping list thật sự có index.
+Here `INDEX(s)` denotes the position in the mapped list, not an SQL syntax referencing physical table names. How the provider executes the query depends on the list mapping actually having an index.
 
-### Map: lấy key và value
+### Map: retrieving keys and values
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -1194,177 +1194,177 @@ List<Object[]> rows = em.createQuery(
     .getResultList();
 ```
 
-Mỗi hàng gồm mã locale và tiêu đề tương ứng. `KEY(t)` và `VALUE(t)` thuộc cách truy cập map trong JPQL; chúng không yêu cầu tên cột SQL phải trùng với tên biến Java.
+Each row contains the locale code and corresponding title. `KEY(t)` and `VALUE(t)` are JPQL map-access constructs; they do not require SQL column names to match Java variable names.
 
-### Không ngộ nhận `JOIN FETCH` là luôn tốt
+### Do not mistakenly assume `JOIN FETCH` is always best
 
-Fetch join nhiều collection có thể nhân số dòng. Khi cần hiển thị một trang danh sách document với tag và translation, DTO/projection, phân trang phù hợp hoặc truy vấn riêng thường dễ kiểm soát hơn việc fetch toàn bộ cây entity.
+Fetch-joining multiple collections can multiply rows. When displaying a paginated list of documents with tags and translations, DTOs/projections, proper pagination, or separate queries are usually much easier to control than fetching the entire entity tree.
 
-## 18. Quy tắc riêng cho Map theo key có phạm vi tenant
+## 18. Tenant-scoped rules for Map keys
 
-Trong ứng dụng multi-tenant, key của Map có thể chỉ duy nhất trong từng tenant.
+In multi-tenant applications, a Map key may only be unique within each tenant.
 
-Ví dụ `Map<String, Price>` keyed by `sku` chỉ đúng nếu một sản phẩm có đúng một giá cho mỗi SKU trong phạm vi owner đã xác định. Nếu các giá được chia sẻ toàn hệ thống, key có thể cần thêm currency, market hoặc tenant.
+For instance, `Map<String, Price>` keyed by `sku` is only valid if a product has one price per SKU within the defined owner scope. If prices are shared system-wide, the key might need currency, market, or tenant as well.
 
 ```text
-Map key = sku                  -> đúng nếu sku đủ duy nhất.
-Map key = (tenantId, sku)      -> khi key xuyên nhiều tenant.
-Map key = (sku, currency)      -> khi giá phân biệt theo loại tiền.
+Map key = sku                  -> valid if sku is sufficiently unique.
+Map key = (tenantId, sku)      -> when keys span multiple tenants.
+Map key = (sku, currency)      -> when prices vary by currency.
 ```
 
-Một Map có key chưa đủ thông tin có thể **thay mất entry hợp lệ**: `put("SKU-01", priceUsd)` rồi `put("SKU-01", priceVnd)` chỉ còn một value. Vấn đề không nằm ở Hibernate; đó là chọn sai khóa nghiệp vụ.
+A Map with an underspecified key can **silently overwrite valid entries**: `put("SKU-01", priceUsd)` followed by `put("SKU-01", priceVnd)` leaves only one value. The bug is not in Hibernate; it is choosing the wrong business key.
 
-Tương tự, `Set<Member>` cần một quy tắc equality đủ phân biệt hai membership ở hai tổ chức. Đảm bảo phạm vi duy nhất trong Java phù hợp với primary/unique key của database.
+Similarly, `Set<Member>` needs an equality rule capable of distinguishing two memberships across two organizations. Ensure uniqueness scope in Java matches the database primary/unique key.
 
-## 19. Những lỗi thường gặp và cách sửa
+## 19. Common mistakes and how to fix them
 
-### Lỗi A: dùng Set để lưu một playlist có bài hát lặp
+### Mistake A: using Set to store a playlist with repeated songs
 
-`Set<Track>` loại trùng theo equality. Nếu người dùng muốn cùng bài xuất hiện hai lần, dùng `List<PlaylistItem>` hoặc một mô hình occurrence có ID riêng.
+`Set<Track>` deduplicates by equality. If users want the same song to appear twice, use `List<PlaylistItem>` or an occurrence model with its own ID.
 
-### Lỗi B: dùng List nhưng không lưu thứ tự
+### Mistake B: using List without persisting order
 
-Chỉ khai báo `List<Step>` và sau đó giả định vị trí được giữ sau reload. Sửa bằng `@OrderColumn` nếu user tự thay thứ tự, hoặc `@OrderBy`/query sorting khi thứ tự dựa trên thuộc tính đã lưu.
+Merely declaring `List<Step>` and assuming positions survive reloads. Fix with `@OrderColumn` if users manually arrange order, or `@OrderBy`/query sorting when order derives from stored attributes.
 
-### Lỗi C: dùng `@OrderBy` để lưu thao tác kéo thả
+### Mistake C: using `@OrderBy` to save drag-and-drop
 
-`@OrderBy("createdAt ASC")` chỉ sắp theo thời gian; `Collections.swap` không cập nhật `createdAt`. Nếu thứ tự kéo thả là dữ liệu, dùng order column hoặc một field `rank` được cập nhật chủ động.
+`@OrderBy("createdAt ASC")` only sorts by timestamp; `Collections.swap` does not update `createdAt`. If drag-and-drop order is data, use an order column or an explicitly updated `rank` field.
 
-### Lỗi D: Set vẫn có phần tử trùng về nghiệp vụ
+### Mistake D: Set still contains business duplicates
 
-Hai entity có cùng mã nhưng `equals` mặc định theo tham chiếu. Set có thể giữ cả hai. Định nghĩa equality ổn định hoặc dùng khóa nghiệp vụ, kết hợp unique constraint tương ứng ở DB.
+Two entities share the same code, yet `equals` keeps default reference comparison. `Set` can retain both. Define stable equality or use a business key, paired with a corresponding DB unique constraint.
 
-### Lỗi E: hash code đổi sau persist
+### Mistake E: hash code changes after persist
 
-Entity được gán `@GeneratedValue` và `hashCode` phụ thuộc ID lúc còn null. Khi ID thay đổi, phần tử trong HashSet/HashMap có thể không còn tra cứu được đúng. Thiết kế equality/hash code cho toàn vòng đời entity.
+An entity has `@GeneratedValue` and `hashCode` depends on an initially null ID. Once the ID is assigned, elements in a HashSet/HashMap may no longer be looked up properly. Design equality/hashCode for the whole entity lifecycle.
 
-### Lỗi F: Map key thay đổi nhưng không rekey
+### Mistake F: Map key mutates without re-keying
 
-Map keyed by `Translation.locale` chứa entry `"vi" -> translation`. Đổi property `locale` sang `"en"` không nhất thiết tự đổi khóa trong Java Map. Dùng key bất biến hoặc thao tác chuyển key rõ ràng.
+A Map keyed by `Translation.locale` contains `"vi" -> translation`. Changing the `locale` property to `"en"` does not automatically change the key in the Java Map. Use immutable keys or an explicit re-key operation.
 
-### Lỗi G: lấy Map thay cho danh sách có nhiều giá trị cùng key
+### Mistake G: picking Map when multiple values share a key
 
-Mỗi key của Map chỉ có một value. Nếu một sản phẩm có ba giá theo cùng currency vì ba khu vực hoặc ba thời kỳ, `Map<Currency, Price>` không mô tả đủ. Dùng khóa tổng hợp, danh sách giá có metadata hoặc entity riêng.
+Each Map key holds at most one value. If a product has three prices in the same currency across three regions or three time periods, `Map<Currency, Price>` cannot express it. Use a composite key, a list of prices with metadata, or a dedicated entity.
 
-### Lỗi H: tưởng `LinkedHashSet` tự lưu thứ tự vào database
+### Mistake H: assuming `LinkedHashSet` saves order to the database
 
-Thứ tự thêm phần tử của LinkedHashSet là đặc tính bộ nhớ Java, chưa phải mapping order. Muốn hiển thị có thứ tự ổn định, cần explicit sorting; muốn user reorder và persist, xem lại kiểu domain và order persistence.
+`LinkedHashSet` insertion order is a Java memory property, not a mapping order. For stable display ordering, sort explicitly; for user-reordered persistence, revisit the domain type and order persistence.
 
-### Lỗi I: chỉ tin vào Set/Map để chặn trùng trong database
+### Mistake I: relying solely on Set/Map to block database duplicates
 
-Hai transaction độc lập có thể ghi cùng cặp khóa qua các phiên khác nhau. Database vẫn cần primary/unique constraints đúng với phạm vi.
+Two independent transactions can write the same key pair across separate sessions. The database still needs primary/unique constraints matching the scope.
 
-### Lỗi J: dùng `cascade = ALL` ở many-to-many rồi xóa entity được chia sẻ
+### Mistake J: using `cascade = ALL` in many-to-many and deleting shared entities
 
-Tag/Role có thể được nhiều owner dùng chung. Cascade REMOVE từ owner sang Tag có nguy cơ xóa dữ liệu còn được bên khác tham chiếu. Thường chỉ xóa liên kết, còn xóa entity shared là use case riêng.
+Tags/Roles can be shared across many owners. Cascading REMOVE from an owner to Tag risks deleting data referenced elsewhere. Usually only remove the link, and handle deleting shared entities as a separate use case.
 
-### Lỗi K: thay collection managed trong khi có orphanRemoval
+### Mistake K: replacing a managed collection while orphanRemoval is active
 
-Gán field collection bằng một object mới có thể làm Hibernate mất tham chiếu tới wrapper quản lý, gây flush ngoài ý muốn hoặc lỗi. Cập nhật nội dung collection đúng semantics và kiểm soát vòng đời entity con.
+Assigning a new object to a collection field can make Hibernate lose the reference to its managed wrapper, causing unexpected flushes or errors. Update collection contents with proper semantics and control child lifecycles.
 
-### Lỗi L: đổi tất cả List thành Set để né MultipleBagFetchException
+### Mistake L: changing every List to Set just to avoid MultipleBagFetchException
 
-Set có thể giúp một vấn đề khôi phục kết quả truy vấn, nhưng không làm JOIN của nhiều collection hết sinh nhiều dòng. Giữ kiểu theo domain và điều chỉnh fetch strategy.
+Set can address one query-reconstruction constraint, but does not stop multi-collection JOINs from multiplying rows. Keep domain-appropriate types and adjust fetch strategies.
 
-### Lỗi M: đọc collection lazy sau khi Session đã đóng
+### Mistake M: reading a lazy collection after the Session closes
 
-`Set`, `List` và `Map` có thể được lazy load. Nếu collection chưa khởi tạo và entity đã detached, việc truy cập có thể gây `LazyInitializationException`. Fetch đúng dữ liệu trong transaction hoặc dùng DTO/projection phù hợp.
+`Set`, `List`, and `Map` can all be lazy-loaded. If uninitialized and the entity is detached, access can throw `LazyInitializationException`. Fetch needed data inside a transaction or use appropriate DTOs/projections.
 
-### Lỗi N: chuyển object entity giữa Session rồi coi collection vẫn managed
+### Mistake N: passing entity objects across Sessions and assuming collections stay managed
 
-Một entity và các collection lấy từ Session đã đóng trở thành detached trong ngữ cảnh đó. Thay collection detached không tự được flush ở transaction khác; cần tải managed entity và áp dụng thay đổi hoặc dùng merge một cách hiểu biết về state, cascade, collection và concurrency.
+An entity and its collections obtained from a closed Session become detached in that context. Mutating detached collections does not automatically flush in another transaction; load the managed entity and apply changes, or merge with full awareness of state, cascade, collections, and concurrency.
 
-## 20. Một tình huống tổng hợp: thiết kế quan hệ cho nền tảng học trực tuyến
+## 20. Comprehensive scenario: designing relationships for an e-learning platform
 
-Một khóa học trực tuyến có:
+An online course has:
 
-- Nhiều giảng viên phụ trách nhưng không muốn gán lặp cùng một giảng viên.
-- Nhiều chương với thứ tự học do biên tập viên quyết định.
-- Tiêu đề khóa học theo nhiều ngôn ngữ.
-- Nhiều lần phát lại cùng một video trong lịch học.
+- Multiple instructors, without assigning the same instructor twice.
+- Multiple chapters in an editorial learning order.
+- Course titles in multiple languages.
+- Multiple replays of the same video in the study schedule.
 
-Các kiểu phù hợp:
+Suitable types:
 
-| Thuộc tính | Mô hình gợi ý | Ràng buộc cốt lõi |
+| Property | Suggested model | Core constraint |
 | --- | --- | --- |
-| `instructors` | `Set<Instructor>` | Một instructor không gán hai lần vào cùng course |
-| `chapters` | `List<Chapter>` + `@OrderColumn` hoặc field `position` | Thứ tự chương được lưu |
-| `localizedTitles` | `Map<String, String>` | Mỗi course có một tiêu đề cho mỗi locale |
-| `playbackSchedule` | `List<PlaybackItem>` | Có thể xuất hiện nhiều occurrence của cùng video |
+| `instructors` | `Set<Instructor>` | An instructor cannot be assigned twice to the same course |
+| `chapters` | `List<Chapter>` + `@OrderColumn` or `position` field | Chapter order is persisted |
+| `localizedTitles` | `Map<String, String>` | Each course has one title per locale |
+| `playbackSchedule` | `List<PlaybackItem>` | Multiple occurrences of the same video are allowed |
 
-Trong DB, có thể có:
+In the DB, you might have:
 
 ```text
 course_instructors(course_id, instructor_id)
     UNIQUE(course_id, instructor_id)
 
 course_chapters(course_id, position, chapter_id)
-    vị trí chương được bảo vệ và duy trì phù hợp
+    chapter position protected and maintained appropriately
 
 course_titles(course_id, locale, title)
     UNIQUE(course_id, locale)
 
 playback_items(id, course_id, video_id, position, start_time)
-    id nhận diện từng occurrence; video_id được phép lặp
+    id identifies each occurrence; video_id is allowed to repeat
 ```
 
-Nếu người dùng xóa một instructor khỏi `course.instructors`, thường xóa **liên kết**; không xóa tài khoản instructor khỏi hệ thống. Nếu xóa một chương thuộc sở hữu khóa học, policy orphan removal có thể phù hợp tùy mô hình. Nếu sửa tiêu đề tiếng Việt, gọi `localizedTitles.put("vi", ...)`. Nếu phát lại cùng video ở hai vị trí, tạo hai `PlaybackItem` khác nhau.
+If a user removes an instructor from `course.instructors`, normally remove **the link**; do not delete the instructor account from the system. If deleting a chapter owned by the course, an orphan removal policy may fit depending on the model. To edit the Vietnamese title, call `localizedTitles.put("vi", ...)`. To replay the same video at two slots, create two distinct `PlaybackItem`s.
 
-Một kiểu collection đúng tạo ra API có nghĩa và giúp tránh trường hợp phải “sửa dữ liệu” sau khi lưu vì mô hình cho phép hoặc cấm sai hành vi.
+Choosing the right collection type creates a meaningful API and avoids having to “fix data” after saving because the model permitted or forbade the wrong behavior.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**1. Một user chỉ được có mỗi quyền một lần, nhưng UI luôn hiện quyền theo thứ tự chữ cái. Dùng Set hay List?**
+**1. A user may hold each permission only once, yet the UI always shows permissions alphabetically. Use Set or List?**
 
-Thường dùng `Set<Permission>` để diễn đạt không trùng, sau đó sắp xếp khi hiển thị hoặc qua query phù hợp. Thứ tự chữ cái là quy tắc trình bày chứ không nhất thiết là vị trí user lưu.
+Usually use `Set<Permission>` to express no duplicates, then sort on display or via an appropriate query. Alphabetical order is a presentation rule rather than a user-stored position.
 
-**2. Danh sách bước hướng dẫn có thể kéo thả và phải giữ thứ tự sau reload. Dùng gì?**
+**2. A list of guide steps can be dragged and dropped and must retain its order after reload. What should be used?**
 
-`List<Step>` với `@OrderColumn` hoặc một thuộc tính vị trí/rank được quản lý rõ ràng. Chỉ dùng `ArrayList` trong Java chưa đủ.
+`List<Step>` with `@OrderColumn` or an explicitly managed position/rank property. Plain `ArrayList` in Java alone is not enough.
 
-**3. `@OrderBy("createdAt ASC")` có lưu thứ tự do `Collections.swap` tạo ra không?**
+**3. Does `@OrderBy("createdAt ASC")` persist an order produced by `Collections.swap`?**
 
-Không. `@OrderBy` sắp theo thuộc tính `createdAt`. Muốn lưu reorder thủ công, phải thay đổi dữ liệu dùng để sắp hoặc có cột vị trí.
+No. `@OrderBy` sorts by the `createdAt` property. To persist manual reordering, change the data used for sorting or add a position column.
 
-**4. Một tài liệu có đúng một tiêu đề cho mỗi locale. Dùng kiểu gì?**
+**4. A document has at most one title per locale. Which type should be used?**
 
-`Map<String, String>` là lựa chọn tự nhiên. Ràng buộc `UNIQUE(document_id, locale)` bảo vệ dữ liệu database.
+`Map<String, String>` is the natural choice. A `UNIQUE(document_id, locale)` constraint protects database data.
 
-**5. Vì sao một Set<Tag> có thể vẫn chứa hai tag cùng tên?**
+**5. Why could a Set<Tag> still end up containing two tags with the same name?**
 
-Vì `Set` dùng equality của `Tag`; nếu entity không định nghĩa equality theo quy tắc domain hoặc mã tên không duy nhất, Java có thể coi chúng là hai phần tử khác.
+Because `Set` uses `Tag`'s equality; if the entity does not define equality according to domain rules or names are not unique, Java may treat them as two distinct elements.
 
-**6. Có nên luôn dùng Set để tránh MultipleBagFetchException?**
+**6. Should you always use Set to avoid MultipleBagFetchException?**
 
-Không. Hãy giữ collection type theo nghiệp vụ và thiết kế cách fetch; nhiều collection fetch join vẫn có thể tạo lượng dòng SQL rất lớn.
+No. Keep collection types faithful to the domain and design how you fetch; fetch-joining multiple collections can still generate huge SQL row counts.
 
-**7. `@MapKey(name = "locale")` khác `@MapKeyColumn(name = "locale")` như thế nào?**
+**7. How does `@MapKey(name = "locale")` differ from `@MapKeyColumn(name = "locale")`?**
 
-`@MapKey` dùng thuộc tính của value entity làm key; `@MapKeyColumn` ánh xạ cột key độc lập của map trong bảng lưu collection/quan hệ theo cấu hình.
+`@MapKey` uses a property of the value entity as the key; `@MapKeyColumn` maps an independent key column in the collection/relationship table per configuration.
 
-**8. Một playlist được phép có cùng bài hát ở vị trí 2 và 5, mỗi lần phát có ghi chú khác nhau. Mô hình nào?**
+**8. A playlist may contain the same song at positions 2 and 5, each occurrence having different notes. Which model?**
 
-`List<PlaylistItem>` với một entity `PlaylistItem` mang ID và metadata riêng cho từng occurrence. `Set<Track>` sẽ làm mất trùng lặp có ý nghĩa.
+`List<PlaylistItem>` with a `PlaylistItem` entity carrying an ID and its own metadata for each occurrence. `Set<Track>` would drop meaningful duplicates.
 
-**9. Vì sao database vẫn cần unique constraint khi Java đã dùng Set?**
+**9. Why does the database still need a unique constraint when Java already uses Set?**
 
-Java Set chỉ bảo vệ một collection trong bộ nhớ và theo một quy tắc equality. Database cần bảo vệ uniqueness dưới nhiều transaction, nhiều instance và các đường ghi khác.
+A Java Set only protects one in-memory collection under a single equality rule. The database must enforce uniqueness across concurrent transactions, multiple instances, and other write paths.
 
-**10. Có được dùng HashMap nếu thứ tự hiển thị cần ổn định không?**
+**10. Can HashMap be used if display order must be deterministic?**
 
-Có thể dùng Map cho ngữ nghĩa tra cứu theo key, nhưng `HashMap` không bảo đảm thứ tự; cần sắp xếp riêng hoặc lưu metadata thứ tự nếu đó là yêu cầu nghiệp vụ.
+You can use Map for key-lookup semantics, but `HashMap` does not guarantee order; sort separately or store order metadata if ordering is a business requirement.
 
-## 22. Nguyên tắc cuối cùng khi chọn kiểu
+## 22. Final guidelines for choosing a type
 
-| Câu hỏi thiết kế | Nếu câu trả lời là “có” | Hướng chọn |
+| Design question | If the answer is “yes” | Direction to choose |
 | --- | --- | --- |
-| Mỗi phần tử chỉ được có một lần? | Không trùng membership | `Set<E>` |
-| Cùng giá trị được phép xuất hiện nhiều lần? | Lặp lại có ý nghĩa | `List<E>` hoặc entity occurrence |
-| Vị trí trong tập hợp là dữ liệu? | Kéo thả, thứ tự quy trình | `List<E>` và mapping order |
-| Thứ tự do trường như ngày tạo quyết định? | Sắp theo thuộc tính | `@OrderBy`/query sorting |
-| Có đúng một value cho mỗi key? | Tra cứu theo mã ngôn ngữ, currency... | `Map<K,V>` |
-| Quan hệ có metadata riêng? | Trạng thái, vị trí, thời điểm, người tạo | Entity liên kết |
-| Tính không trùng cần bảo đảm dưới concurrency? | Có | Constraint DB phù hợp |
-| Collection lớn hoặc tải thường xuyên? | Có | Thiết kế fetch/query và transaction phù hợp |
+| Can each element appear only once? | Duplicate-free membership | `Set<E>` |
+| Can the same value appear multiple times? | Repetition is meaningful | `List<E>` or occurrence entity |
+| Is position in the collection data itself? | Drag-and-drop, workflow steps | `List<E>` and order mapping |
+| Is order decided by a field like creation date? | Sort by attribute | `@OrderBy`/query sorting |
+| Is there at most one value per key? | Lookup by language code, currency... | `Map<K,V>` |
+| Does the link have its own metadata? | Status, position, timestamp, creator | Association entity |
+| Must uniqueness hold under concurrency? | Yes | Appropriate DB constraint |
+| Is the collection large or loaded frequently? | Yes | Appropriate fetch/query and transaction design |
 
-**Ghi nhớ:** `Set` biểu đạt **tính duy nhất của phần tử**, `List` biểu đạt **danh sách có vị trí và có thể lặp**, còn `Map` biểu đạt **giá trị theo khóa**. Hibernate không tự suy ra toàn bộ quy tắc nghiệp vụ chỉ từ kiểu Java: bạn còn phải chọn mapping thứ tự, mapping key, equality, cascade và constraint database đúng với domain. Khi những thành phần này thống nhất, mô hình đa trị vừa dễ dùng trong Java, vừa giữ được ý nghĩa khi lưu và đọc lại qua Hibernate.
+**Remember:** `Set` expresses **element uniqueness**, `List` expresses **a positional, potentially repeating sequence**, and `Map` expresses **values keyed by a lookup key**. Hibernate does not infer all business rules from the Java type alone: you must also choose order mapping, key mapping, equality, cascade, and database constraints aligned with the domain. When those pieces align, multi-valued models are both easy to use in Java and preserve their exact meaning when persisted and reloaded through Hibernate.

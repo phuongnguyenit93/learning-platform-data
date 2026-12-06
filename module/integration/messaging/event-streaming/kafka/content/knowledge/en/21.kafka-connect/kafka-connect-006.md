@@ -1,25 +1,25 @@
-# Cài plugin, cách ly classloader và quản lý phiên bản connector
+# Plugin Installation, Classloader Isolation, and Connector Versioning
 
-Kafka Connect chạy connector bên trong tiến trình worker. Để worker nhận diện được một source connector hoặc sink connector, các JAR và dependency của plugin phải được cài đúng vị trí, được khai báo trong `plugin.path` và tương thích với phiên bản Kafka Connect đang chạy. Khi worker khởi động, Kafka Connect quét các plugin, tạo classloader phù hợp và công bố connector class mà REST API có thể sử dụng.
+Kafka Connect runs connectors inside the worker process. For a worker to recognize a source connector or sink connector, the plugin's JARs and dependencies must be installed in the right location, declared in `plugin.path`, and compatible with the running Kafka Connect version. When a worker starts, Kafka Connect scans plugins, creates appropriate classloaders, and publishes connector classes that the REST API can use.
 
-Trong cluster distributed, mọi worker có thể nhận task sau rebalance. Vì vậy, cài plugin trên một worker là chưa đủ: toàn bộ worker cần có bộ plugin và phiên bản tương thích như nhau. Classloader isolation giúp các plugin tránh xung đột dependency Java, nhưng không phải sandbox bảo mật; code connector vẫn chạy trong JVM và có quyền của tiến trình worker. Bài viết trình bày cách cài plugin, kiểm tra discovery, quản lý dependency/version và nâng cấp an toàn.
+In a distributed cluster, any worker can receive tasks after a rebalance. Therefore, installing a plugin on only one worker is not enough: all workers must have the same set of plugins and compatible versions. Classloader isolation helps plugins avoid Java dependency conflicts, but it is not a security sandbox; connector code still runs inside the JVM with the worker process's permissions. This article covers how to install plugins, verify discovery, manage dependencies/versions, and upgrade safely.
 
-## 1. Phân biệt Kafka Connect worker, connector và task
+## 1. Distinguishing Kafka Connect worker, connector, and task
 
-Kafka Connect là runtime tích hợp dữ liệu giữa Kafka và hệ thống bên ngoài. Một deployment có thể chạy standalone hoặc distributed:
+Kafka Connect is a runtime for integrating data between Kafka and external systems. A deployment can run in standalone or distributed mode:
 
-- **Worker:** tiến trình JVM chạy Kafka Connect runtime, quản lý REST API, plugin, connector và task.
-- **Connector:** instance cấu hình của một plugin, ví dụ một JDBC source đọc từ database hoặc một S3 sink ghi dữ liệu ra object storage.
-- **Task:** đơn vị công việc do connector tạo ra và được worker thực thi. Connector có thể tạo một hoặc nhiều task tùy khả năng chia nhỏ nguồn/đích và cấu hình `tasks.max`.
-- **Plugin:** gói mã Java cung cấp connector class, converter, SMT hoặc thành phần mở rộng mà Kafka Connect có thể nạp.
+- **Worker:** JVM process running the Kafka Connect runtime, managing the REST API, plugins, connectors, and tasks.
+- **Connector:** configured instance of a plugin, such as a JDBC source reading from a database or an S3 sink writing data to object storage.
+- **Task:** unit of work created by a connector and executed by a worker. A connector can create one or more tasks depending on source/destination splittability and `tasks.max`.
+- **Plugin:** Java code package providing connector classes, converters, SMTs, or extensions that Kafka Connect can load.
 
-Một connector class có thể được dùng để tạo nhiều connector instance với tên và cấu hình khác nhau. Ví dụ `io.confluent.connect.jdbc.JdbcSourceConnector` là class plugin; `orders-db-source` là tên một connector instance được tạo qua REST API.
+One connector class can be used to create multiple connector instances with different names and configurations. For example, `io.confluent.connect.jdbc.JdbcSourceConnector` is a plugin class; `orders-db-source` is the name of a connector instance created via the REST API.
 
-Plugin được cài trên worker, không cài vào Kafka broker. Broker chỉ lưu và truyền dữ liệu Kafka; worker mới tải connector code và gọi database, object storage hoặc hệ thống bên ngoài.
+Plugins are installed on workers, not on Kafka brokers. Brokers only store and serve Kafka data; workers load connector code and call databases, object storage, or external systems.
 
-## 2. Cấu trúc thư mục plugin
+## 2. Plugin directory structure
 
-Mỗi plugin nên được đặt trong thư mục riêng để quản lý JAR và dependency rõ ràng. Ví dụ cài JDBC connector thủ công:
+Each plugin should be placed in its own directory to keep JARs and dependencies clearly organized. Example manual installation of the JDBC connector:
 
 ```text
 /opt/kafka-connect/
@@ -35,15 +35,15 @@ Mỗi plugin nên được đặt trong thư mục riêng để quản lý JAR v
       dependency-d.jar
 ```
 
-Các dependency cần thiết của connector thường được đóng gói cùng plugin theo hướng dẫn của nhà cung cấp. Một số gói cài đặt dùng thư mục con `lib/`, `etc/` hoặc manifest riêng; hãy giữ nguyên layout do gói phát hành quy định thay vì tự ý chuyển JAR.
+Required connector dependencies are usually packaged with the plugin per vendor instructions. Some distribution packages use `lib/`, `etc/`, or custom manifests; preserve the layout specified by the release package instead of arbitrarily moving JARs around.
 
-Không gom tất cả connector và dependency của chúng vào một thư mục dùng chung. Ví dụ JDBC connector và S3 connector có thể yêu cầu hai phiên bản thư viện HTTP hoặc JSON khác nhau. Để chúng trong các plugin directory riêng giúp Kafka Connect tạo môi trường classloading tách biệt hơn.
+Do not dump all connectors and their dependencies into one shared directory. For example, the JDBC connector and S3 connector may require two different versions of an HTTP or JSON library. Keeping them in separate plugin directories helps Kafka Connect create isolated classloading environments.
 
-## 3. Cấu hình `plugin.path`
+## 3. Configuring `plugin.path`
 
-`plugin.path` là thuộc tính của Kafka Connect worker, không phải thuộc tính của từng connector instance. Nó nhận danh sách đường dẫn phân cách bằng dấu phẩy, chỉ tới các thư mục chứa plugin.
+`plugin.path` is a Kafka Connect worker property, not a property of an individual connector instance. It accepts a comma-separated list of paths pointing to directories containing plugins.
 
-Ví dụ trong worker properties:
+Example in worker properties:
 
 ```properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092
@@ -55,27 +55,27 @@ status.storage.topic=connect-status
 plugin.path=/opt/kafka-connect/plugins,/usr/local/share/kafka/plugins
 ```
 
-Các đường dẫn nên là đường dẫn tuyệt đối, tồn tại trên từng worker và có quyền đọc cho user chạy Kafka Connect. Có thể khai báo nhiều path để tách plugin do tổ chức quản lý với plugin của nhà cung cấp.
+Paths should be absolute, exist on every worker, and be readable by the user running Kafka Connect. Multiple paths can be declared to separate internally managed plugins from vendor plugins.
 
-Trong Docker image của Confluent Platform, biến môi trường `CONNECT_PLUGIN_PATH` thường được entrypoint ánh xạ vào cấu hình worker tương ứng. Với image Kafka Connect khác, cần kiểm tra quy ước biến môi trường của image; không mặc định mọi image đều hỗ trợ cùng tên biến.
+In Confluent Platform Docker images, the `CONNECT_PLUGIN_PATH` environment variable is typically mapped by the entrypoint to the corresponding worker setting. For other Kafka Connect images, check the image's environment variable conventions; do not assume every image supports the same variable name.
 
-Không đặt `plugin.path` trong JSON config gửi tới `POST /connectors` hoặc `PUT /connectors/{name}/config`. REST connector config chỉ cấu hình một connector instance; plugin path thuộc cấu hình khởi động của worker.
+Do not place `plugin.path` in the JSON config sent to `POST /connectors` or `PUT /connectors/{name}/config`. REST connector configs only configure a single connector instance; plugin path belongs to worker startup configuration.
 
-## 4. Cài plugin theo cách thủ công
+## 4. Installing plugins manually
 
-Quy trình cài thủ công thường gồm:
+Manual installation typically follows these steps:
 
-1. Xác định phiên bản Kafka Connect và Java runtime trên worker.
-2. Chọn bản connector được nhà cung cấp hỗ trợ cho runtime đó.
-3. Tải gói phát hành từ nguồn đáng tin cậy.
-4. Kiểm tra checksum/chữ ký và nguồn gốc artifact theo quy trình của tổ chức.
-5. Giải nén toàn bộ JAR và dependency theo đúng layout của nhà cung cấp.
-6. Đặt plugin vào thư mục nằm trong `plugin.path`.
-7. Cấp quyền đọc cho user chạy worker.
-8. Khởi động lại worker để plugin được discovery.
-9. Kiểm tra plugin bằng REST API và log startup.
+1. Identify the Kafka Connect and Java runtime versions on the worker.
+2. Select a connector release supported by the vendor for that runtime.
+3. Download the release package from a trusted source.
+4. Verify checksums/signatures and artifact provenance per organizational policy.
+5. Extract all JARs and dependencies following the exact vendor-prescribed layout.
+6. Place the plugin in a directory included in `plugin.path`.
+7. Grant read permissions to the user running the worker.
+8. Restart the worker so the plugin is discovered.
+9. Verify the plugin via the REST API and startup logs.
 
-Ví dụ trên Linux:
+Example on Linux:
 
 ```bash
 sudo mkdir -p /opt/kafka-connect/plugins/jdbc-source-sink
@@ -85,24 +85,24 @@ sudo chown -R kafka:kafka /opt/kafka-connect/plugins/jdbc-source-sink
 sudo find /opt/kafka-connect/plugins/jdbc-source-sink -type f -name '*.jar' -print
 ```
 
-Lệnh giải nén phụ thuộc cấu trúc gói phát hành. Nếu archive đã chứa thư mục gốc, hãy kiểm tra để tránh tạo layout lồng nhau ngoài dự kiến như `jdbc/jdbc/lib/...` khiến plugin scanner không nhận diện được.
+Extraction commands depend on the archive structure. If the archive already contains a root folder, check carefully to avoid unexpected nested layouts like `jdbc/jdbc/lib/...` that prevent the plugin scanner from detecting it.
 
-### Cài bằng Confluent Hub
+### Installing with Confluent Hub
 
-Nếu môi trường sử dụng Confluent Hub Client và plugin có trên Hub, có thể cài một phiên bản được pin cụ thể:
+If the environment uses Confluent Hub Client and the plugin is on Hub, you can install a specifically pinned version:
 
 ```bash
 confluent-hub install <publisher>/<connector-name>:<connector-version> \
   --component-dir /usr/share/confluent-hub-components
 ```
 
-Sau đó thêm component directory vào `plugin.path` theo cấu hình của worker. Tránh dùng tag không pin version như `latest` trong production vì cùng một lệnh có thể cài ra artifact khác ở các lần build khác nhau.
+Then add the component directory to `plugin.path` in the worker config. Avoid unpinned tags like `latest` in production because the same command can install different artifacts across builds.
 
-Không phải mọi plugin đều có trên Confluent Hub. Với plugin khác, dùng gói chính thức hoặc quy trình build nội bộ có kiểm soát.
+Not every plugin is on Confluent Hub. For other plugins, use official packages or controlled internal build pipelines.
 
-## 5. Cài plugin trong Docker/Kubernetes
+## 5. Installing plugins in Docker/Kubernetes
 
-Với container, nên đóng gói connector vào image bất biến thay vì tải JAR ngẫu nhiên mỗi lần container khởi động. Ví dụ Dockerfile khái niệm:
+For containers, package connectors into an immutable image instead of downloading random JARs every time a container starts. Conceptual Dockerfile example:
 
 ```dockerfile
 FROM <kafka-connect-runtime-image>:<pinned-version>
@@ -114,54 +114,54 @@ COPY --chown=app:app plugins/s3-sink/ \
     /opt/kafka-connect/plugins/s3-sink/
 ```
 
-Worker properties trong image hoặc config mount:
+Worker properties inside the image or mounted config:
 
 ```properties
 plugin.path=/opt/kafka-connect/plugins
 ```
 
-Thay placeholder bằng image Kafka Connect runtime thực tế của tổ chức. Tên image, user và entrypoint cần điều chỉnh theo distribution đang dùng; không dùng image broker thuần thay cho image có Kafka Connect runtime.
+Replace placeholders with your organization's actual Kafka Connect runtime image. Image name, user, and entrypoint must match the distribution in use; do not use a plain broker image in place of an image with the Kafka Connect runtime.
 
-Trong Kubernetes, mọi replica Connect phải dùng image/plugin set đồng nhất. Nếu dùng volume mount, đảm bảo volume được mount trên mọi pod, read-only nếu phù hợp, và không có pod nào nhìn thấy plugin directory khác. Image digest nên được pin để có thể tái tạo và rollback chính xác.
+In Kubernetes, all Connect replicas must use an identical image/plugin set. If using volume mounts, ensure the volume is mounted on all pods, read-only where appropriate, and no pod sees a different plugin directory. Pin image digests for reproducibility and accurate rollbacks.
 
-### Vì sao image bất biến hữu ích?
+### Why are immutable images useful?
 
-- Mỗi worker chạy cùng một bộ JAR và dependency.
-- Có thể scan CVE và tạo SBOM trong pipeline build.
-- Rollback bằng image digest đã biết.
-- Tránh worker khởi động khác nhau vì tải plugin từ internet tại runtime.
-- Dễ xác minh plugin version qua artifact và deployment manifest.
+- Every worker runs the exact same set of JARs and dependencies.
+- CVE scanning and SBOM generation can run in the build pipeline.
+- Rollbacks use a known image digest.
+- Avoids workers booting differently due to runtime downloads from the internet.
+- Easy to verify plugin versions via artifacts and deployment manifests.
 
-## 6. Kafka Connect discovery plugin khi nào?
+## 6. When does Kafka Connect discover plugins?
 
-Kafka Connect discovery plugin trong quá trình khởi động worker. Worker quét các thư mục trong `plugin.path`, tìm connector class và các plugin extension mà runtime hỗ trợ, sau đó đăng ký chúng với plugin discovery/classloader infrastructure.
+Kafka Connect discovers plugins during worker startup. The worker scans directories in `plugin.path`, locates connector classes and runtime-supported plugin extensions, and registers them with the plugin discovery/classloader infrastructure.
 
-Các điểm cần lưu ý:
+Key points to keep in mind:
 
-- Thay đổi JAR hoặc `plugin.path` cần restart worker để discovery lại.
-- Không giả định có thể chép JAR vào thư mục đang chạy rồi dùng ngay.
-- Thư mục plugin phải đọc được bởi worker process.
-- Gói phải chứa đầy đủ dependency theo layout được hỗ trợ.
-- Plugin phải tương thích với Kafka Connect API/runtime và Java version.
-- Quá nhiều JAR hoặc plugin directory lớn có thể làm thời gian startup và discovery tăng.
+- Changing JARs or `plugin.path` requires restarting the worker to re-discover.
+- Do not assume you can copy a JAR into a running worker's directory and use it immediately.
+- Plugin directories must be readable by the worker process.
+- Packages must include all dependencies in a supported layout.
+- Plugins must be compatible with the Kafka Connect API/runtime and Java version.
+- Too many JARs or oversized plugin directories can increase startup and discovery time.
 
-Log startup thường cho biết plugin nào được phát hiện và plugin nào không tải được. Khi plugin không xuất hiện trong REST API, hãy kiểm tra log worker trước khi tạo connector instance.
+Startup logs usually report which plugins were discovered and which failed to load. When a plugin does not appear in the REST API, inspect worker logs before creating connector instances.
 
-## 7. Kiểm tra plugin bằng REST API
+## 7. Verifying plugins via the REST API
 
-Kafka Connect cung cấp endpoint:
+Kafka Connect provides the endpoint:
 
 ```http
 GET /connector-plugins
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 curl -s http://connect-1:8083/connector-plugins
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```json
 [
@@ -178,19 +178,19 @@ Kết quả minh họa:
 ]
 ```
 
-Endpoint trả danh sách connector plugin mà worker xử lý request đã phát hiện. Trong distributed cluster, hãy gửi request trực tiếp tới REST endpoint của **từng worker** để xác minh tất cả node có cùng plugin set/version. Đừng chỉ kiểm tra một địa chỉ load balancer vì request có thể luôn tới cùng một node hoặc không cho biết worker nào còn thiếu plugin.
+The endpoint returns the list of connector plugins discovered by the worker handling the request. In a distributed cluster, send requests directly to **each worker's** REST endpoint to verify all nodes have the same plugin set and versions. Do not check only via a load balancer address, because requests may keep hitting the same node or hide which worker is missing a plugin.
 
-REST API có thể được bảo vệ bởi TLS, authentication hoặc reverse proxy. Dùng URL và credential nội bộ theo chính sách cluster; không mở REST listener quản trị ra internet công khai.
+The REST API may be protected by TLS, authentication, or a reverse proxy. Use internal URLs and credentials per cluster policy; do not expose management REST listeners to the public internet.
 
-## 8. Kiểm tra cấu hình connector trước khi tạo instance
+## 8. Validating connector config before creating an instance
 
-Sau khi plugin được phát hiện, có thể kiểm tra cấu hình bằng endpoint validation:
+Once the plugin is discovered, validate configurations using the validation endpoint:
 
 ```http
 PUT /connector-plugins/{connector-type}/config/validate
 ```
 
-Ví dụ với JDBC source connector:
+Example with the JDBC source connector:
 
 ```bash
 curl -X PUT http://connect-1:8083/connector-plugins/io.confluent.connect.jdbc.JdbcSourceConnector/config/validate \
@@ -207,15 +207,15 @@ curl -X PUT http://connect-1:8083/connector-plugins/io.confluent.connect.jdbc.Jd
   }'
 ```
 
-Tên connector class, property và secret expression chỉ là ví dụ; cần thay bằng tài liệu đúng phiên bản connector và secret provider đang cấu hình. Kết quả validation cho biết property nào hợp lệ, thiếu hoặc sai kiểu. Nó không bảo đảm database đang truy cập được, credential có hiệu lực hoặc task sẽ chạy thành công trong production.
+Connector class names, properties, and secret expressions are examples; replace them according to the exact connector version and configured secret provider documentation. Validation results indicate which properties are valid, missing, or mistyped. They do not guarantee the database is reachable, credentials work, or tasks will succeed in production.
 
-Sau khi validation pass, mới tạo connector instance qua `POST /connectors` hoặc cập nhật cấu hình qua `PUT /connectors/{name}/config`. Tên connector instance và `connector.class` là hai giá trị khác nhau.
+Only after validation passes should you create the connector instance via `POST /connectors` or update configuration via `PUT /connectors/{name}/config`. The connector instance name and `connector.class` are two distinct values.
 
-## 9. Cách ly classloader hoạt động ra sao?
+## 9. How does classloader isolation work?
 
-Kafka Connect chạy nhiều plugin trong cùng JVM. Mỗi plugin được nạp bằng classloader riêng theo cơ chế plugin isolation của runtime. Điều này giúp hai plugin sử dụng các phiên bản thư viện phụ thuộc khác nhau mà giảm nguy cơ xung đột class.
+Kafka Connect runs multiple plugins in the same JVM. Each plugin is loaded by its own classloader under the runtime's plugin isolation mechanism. This lets two plugins use different versions of dependent libraries while reducing class conflict risks.
 
-Ví dụ:
+Example:
 
 ```text
 Kafka Connect worker JVM
@@ -228,158 +228,158 @@ Kafka Connect worker JVM
         └── AWS SDK + dependency versions
 ```
 
-JDBC plugin có thể cần một phiên bản thư viện HTTP/JSON, trong khi S3 plugin cần phiên bản khác. Classloader isolation giúp giữ các dependency đó trong phạm vi plugin thay vì trộn tất cả vào classpath chung của worker.
+The JDBC plugin might require one version of an HTTP/JSON library, while the S3 plugin needs another. Classloader isolation keeps those dependencies scoped to each plugin rather than mixing everything on the worker's shared classpath.
 
-Các class API mà connector cần giao tiếp với runtime, như Kafka Connect API và Java platform classes, phải được chia sẻ theo quy tắc của Kafka Connect. Vì vậy, plugin cần được build theo hướng dẫn packaging của nhà cung cấp và không tự ý đóng gói một bản Connect runtime khác vào thư mục plugin.
+API classes that connectors need to communicate with the runtime—such as the Kafka Connect API and Java platform classes—must be shared according to Kafka Connect's rules. Therefore, plugins must be built following the vendor's packaging guidelines, and you must not bundle a different copy of the Connect runtime inside a plugin directory.
 
-## 10. Classloader isolation không phải sandbox bảo mật
+## 10. Classloader isolation is not a security sandbox
 
-Classloader isolation giải quyết xung đột dependency và namespace class. Nó không chạy plugin trong process/container riêng và không tạo ranh giới bảo mật mạnh.
+Classloader isolation solves dependency conflicts and class namespace collisions. It does not run plugins in separate processes/containers and does not establish a strong security boundary.
 
-Connector code vẫn chạy với quyền của Kafka Connect worker. Nếu worker có thể truy cập file, network, environment variable hoặc secret nào, plugin độc hại hoặc bị xâm nhập có thể có khả năng sử dụng các quyền đó tùy cách runtime và hệ điều hành được cấu hình.
+Connector code still executes with the permissions of the Kafka Connect worker. Whatever files, network endpoints, environment variables, or secrets the worker can access, a malicious or compromised plugin may be able to access depending on how the runtime and OS are configured.
 
-Do đó:
+Therefore:
 
-- Chỉ cài plugin từ nguồn tin cậy và đã review.
-- Kiểm tra checksum/chữ ký, dependency và lỗ hổng bảo mật.
-- Giới hạn quyền filesystem và network của worker.
-- Không chạy worker bằng root nếu không cần.
-- Không đặt secret plaintext trong connector config hoặc log.
-- Dùng secret provider và workload identity theo nền tảng.
-- Tách worker/cluster cho connector có mức độ tin cậy hoặc quyền truy cập rất khác nhau.
-- Cập nhật plugin khi nhà cung cấp phát hành bản vá bảo mật.
+- Only install plugins from trusted, reviewed sources.
+- Verify checksums/signatures, dependencies, and security vulnerabilities.
+- Restrict filesystem and network permissions of the worker.
+- Do not run workers as root unless necessary.
+- Do not place plaintext secrets in connector configs or logs.
+- Use secret providers and workload identities as provided by the platform.
+- Separate workers/clusters for connectors with significantly different trust levels or access privileges.
+- Update plugins when vendors release security patches.
 
-Không coi việc đặt plugin vào thư mục riêng là đủ để cô lập quyền truy cập database hoặc secret. Nếu hai connector cần quyền hệ thống khác nhau đáng kể, tách worker cluster/process là biện pháp cách ly mạnh hơn.
+Do not assume placing plugins in separate directories is enough to isolate database or secret access. If two connectors require substantially different system privileges, separating worker clusters/processes provides stronger isolation.
 
-## 11. Quản lý dependency của plugin
+## 11. Managing plugin dependencies
 
-Một connector plugin thường gồm connector JAR và các dependency runtime. Khi cài, cần phân biệt:
+A connector plugin typically consists of the connector JAR and runtime dependencies. When installing, distinguish:
 
-| Loại dependency | Cách quản lý |
+| Dependency type | How to manage |
 |---|---|
-| Kafka Connect API/runtime | Thường do worker cung cấp; không tự đóng gói phiên bản khác trừ khi nhà cung cấp hướng dẫn rõ |
-| Kafka client libraries | Phải tương thích với runtime; tránh đưa bản khác vào plugin directory nếu không có hướng dẫn cụ thể |
-| Java platform classes | Do JDK cung cấp; không đóng gói lại |
-| JDBC driver, AWS SDK, HTTP client, JSON libraries | Thường cần nằm trong gói plugin theo hướng dẫn connector |
-| Thư viện được shade/relocate | Tuân theo cách đóng gói của nhà cung cấp; không tự giải nén và đổi tên class |
+| Kafka Connect API/runtime | Usually provided by the worker; do not package a different version unless explicitly instructed by vendor |
+| Kafka client libraries | Must be compatible with the runtime; avoid adding different versions into plugin directories without specific guidance |
+| Java platform classes | Provided by the JDK; never repackage |
+| JDBC drivers, AWS SDK, HTTP clients, JSON libraries | Usually must be included in the plugin package per connector instructions |
+| Shaded/relocated libraries | Follow vendor packaging; do not manually unpack and rename classes |
 
-Không tải một JAR dependency bất kỳ vào plugin directory chỉ để chữa `ClassNotFoundException`. Cần xác định connector cần phiên bản nào, dependency có xung đột không và artifact đó có được nhà cung cấp hỗ trợ hay không.
+Do not drop arbitrary dependency JARs into a plugin directory just to silence a `ClassNotFoundException`. Determine which version the connector needs, whether dependencies conflict, and whether the artifact is vendor-supported.
 
-### Lỗi dependency thường gặp
+### Common dependency errors
 
-- `ClassNotFoundException`: thiếu JAR hoặc layout cài đặt sai.
-- `NoClassDefFoundError`: class có lúc discovery nhưng không có khi runtime cần nạp, hoặc dependency bị thiếu.
-- `NoSuchMethodError`: class được nạp nhưng phiên bản dependency không có method mà connector mong đợi.
-- `LinkageError`: xung đột binary/class definition giữa các thư viện.
-- `ClassCastException` dù hai class có cùng tên: cùng tên class được nạp bởi hai classloader khác nhau nên không tương thích về identity.
+- `ClassNotFoundException`: missing JAR or incorrect installation layout.
+- `NoClassDefFoundError`: class was present during discovery or compile time but missing at runtime when needed, or a transitive dependency is missing.
+- `NoSuchMethodError`: class loaded, but the dependency version lacks the method expected by the connector.
+- `LinkageError`: binary/class definition conflict across libraries.
+- `ClassCastException` even though two classes have the same name: the same class name loaded by two different classloaders is not identity-compatible.
 
-Không chữa lỗi bằng cách chép mọi JAR vào thư mục `libs/` chung của worker. Cách đó có thể làm xung đột lan sang toàn bộ connector.
+Do not fix errors by copying all JARs into the worker's shared `libs/` directory. Doing so can spread conflicts across every connector.
 
-## 12. Tương thích phiên bản connector và Kafka Connect
+## 12. Connector and Kafka Connect version compatibility
 
-Khi chọn connector, cần kiểm tra ít nhất các thành phần:
+When selecting a connector, verify at least these components:
 
-| Thành phần | Câu hỏi cần xác minh |
+| Component | Question to verify |
 |---|---|
-| Kafka Connect runtime | Connector hỗ trợ Kafka Connect API/runtime version nào? |
-| Kafka distribution | Connector có được nhà cung cấp kiểm thử với distribution đang chạy không? |
-| Java runtime | Connector yêu cầu Java version nào và có tương thích JDK của worker không? |
-| Connector version | Có hỗ trợ tính năng, cấu hình và source/sink semantics đang cần không? |
-| Dependency | Các JAR đi kèm có đúng phiên bản và không xung đột với worker/plugin khác không? |
-| Converter/SMT | Connector có giả định kiểu dữ liệu, converter hoặc Single Message Transform cụ thể không? |
-| External system | JDBC driver/API của database, cloud service hoặc storage có được hỗ trợ không? |
+| Kafka Connect runtime | Which Kafka Connect API/runtime versions does the connector support? |
+| Kafka distribution | Has the connector been vendor-tested with the running distribution? |
+| Java runtime | Which Java version does the connector require, and is it compatible with the worker JDK? |
+| Connector version | Does it support the required features, configs, and source/sink semantics? |
+| Dependencies | Are bundled JARs the right versions without conflicting with the worker or other plugins? |
+| Converters/SMTs | Does the connector assume specific data types, converters, or Single Message Transforms? |
+| External system | Are the database JDBC driver/API, cloud service, or storage version supported? |
 
-Không chỉ nhìn số version của connector. Một connector mới có thể yêu cầu Java mới hơn hoặc Connect API mới hơn; một connector cũ có thể chạy được nhưng không hỗ trợ protocol/configuration hiện tại. Kiểm tra release notes, support matrix và yêu cầu Java/Kafka Connect của đúng bản phát hành.
+Do not look only at the connector's version number. A newer connector may require newer Java or Connect APIs; an older connector might load but lack support for current protocols or configurations. Check release notes, support matrices, and Java/Kafka Connect requirements for the exact release.
 
-### Không dùng version mới nhất một cách tự động
+### Never use the latest version automatically
 
-Production nên pin phiên bản connector và dependency. Dùng `latest` hoặc tải artifact không cố định khiến cùng một cấu hình triển khai có thể tạo ra plugin khác nhau giữa hai lần build. Pin version giúp reproducibility, rollback và điều tra sự cố.
+Production should pin connector and dependency versions. Using `latest` or fetching unpinned artifacts means the same deployment config can produce different plugins across two builds. Pinning versions enables reproducibility, rollbacks, and incident investigation.
 
-## 13. Đồng nhất plugin trên mọi worker trong distributed mode
+## 13. Plugin parity across all workers in distributed mode
 
-Trong distributed mode, connector/task có thể được phân phối lại giữa các worker khi có worker mới, worker dừng hoặc task được restart. Nếu một worker thiếu plugin hoặc có version khác, task được chuyển tới worker đó có thể thất bại hoặc chạy với hành vi khác.
+In distributed mode, connectors/tasks can be redistributed across workers when new workers join, workers stop, or tasks restart. If one worker lacks a plugin or has a different version, tasks moved to that worker can fail or behave differently.
 
-Ví dụ cluster ba worker:
+Example three-worker cluster:
 
-| Worker | JDBC plugin | S3 plugin | Trạng thái |
+| Worker | JDBC plugin | S3 plugin | Status |
 |---|---|---|---|
-| `connect-1` | 10.8.x | 10.5.x | Đủ plugin |
-| `connect-2` | 10.8.x | 10.5.x | Đủ plugin |
-| `connect-3` | 10.7.x | Thiếu | Không đồng nhất |
+| `connect-1` | 10.8.x | 10.5.x | Complete plugins |
+| `connect-2` | 10.8.x | 10.5.x | Complete plugins |
+| `connect-3` | 10.7.x | Missing | Inconsistent |
 
-Nếu task JDBC được chuyển sang `connect-3`, nó có thể chạy bằng version cũ; task S3 được chuyển sang đó có thể không tìm thấy connector class. Điều này có thể chỉ xuất hiện khi rebalance, dù connector đang hoạt động bình thường trước đó.
+If a JDBC task moves to `connect-3`, it might run on an older version; an S3 task moved there will fail to find the connector class. This issue may surface only during a rebalance, even if the connector was running fine beforehand.
 
-Quy tắc vận hành:
+Operational rules:
 
-- Cài cùng plugin class và version trên mọi worker có thể nhận task.
-- Giữ layout và dependency giống nhau.
-- Kiểm tra từng worker bằng `GET /connector-plugins` trực tiếp.
-- Dùng cùng image digest/configuration trong cluster.
-- Không để một worker mới gia nhập cluster với plugin set chưa hoàn chỉnh.
-- Sau khi thay plugin, xác minh task assignment và trạng thái connector.
+- Install identical plugin classes and versions on all workers that can receive tasks.
+- Keep directory layouts and dependencies identical.
+- Query `GET /connector-plugins` directly on every worker.
+- Use the same image digest/configuration across the cluster.
+- Never allow a new worker to join the cluster with an incomplete plugin set.
+- After swapping plugins, verify task assignments and connector status.
 
-## 14. Quy trình nâng cấp connector an toàn
+## 14. Safe connector upgrade procedure
 
-Nâng cấp plugin có thể thay đổi class, dependency, default config, source offset behavior hoặc cách serialize record. Không nên thay JAR trực tiếp trong thư mục đang chạy.
+Upgrading a plugin can change classes, dependencies, default configs, source offset behavior, or how records are serialized. Never overwrite JARs directly in a running directory.
 
-Một quy trình có kiểm soát:
+A controlled procedure:
 
-1. **Inventory:** liệt kê connector instance, connector class, task, config, worker assignment và plugin version hiện tại.
-2. **Compatibility review:** đọc release notes, support matrix, thay đổi config, dependency và migration notes.
-3. **Build artifact:** tạo image/plugin package mới với version pin và checksum/SBOM.
-4. **Staging:** chạy thử với dữ liệu đại diện, xác minh source offset, sink behavior, converter, SMT và lỗi kết nối.
-5. **Plan pause/maintenance:** xác định connector nào cần pause để tránh cùng logical connector chạy hỗn hợp plugin version.
-6. **Deploy workers:** cập nhật plugin set đồng nhất trên toàn bộ worker theo chiến lược rolling có kiểm soát hoặc thay cluster.
-7. **Verify discovery:** gọi `GET /connector-plugins` trên từng worker và so sánh class/version.
-8. **Resume:** tiếp tục connector sau khi toàn bộ worker đã sẵn sàng.
-9. **Observe:** theo dõi connector/task state, lag, error rate, throughput và external system.
-10. **Rollback:** giữ image/plugin package cũ và cấu hình trước nâng cấp để có thể quay lại theo runbook.
+1. **Inventory:** list current connector instances, connector classes, tasks, configs, worker assignments, and plugin versions.
+2. **Compatibility review:** read release notes, support matrices, config changes, dependencies, and migration notes.
+3. **Build artifact:** produce a new image/plugin package with pinned versions and checksum/SBOM.
+4. **Staging:** test with representative data, verifying source offsets, sink behavior, converters, SMTs, and connection error handling.
+5. **Plan pause/maintenance:** identify which connectors need pausing to prevent the same logical connector from running mixed plugin versions.
+6. **Deploy workers:** update the plugin set uniformly across all workers using a controlled rolling strategy or cluster swap.
+7. **Verify discovery:** call `GET /connector-plugins` on each worker and compare classes/versions.
+8. **Resume:** resume connectors after all workers are ready.
+9. **Observe:** monitor connector/task state, lag, error rate, throughput, and external systems.
+10. **Rollback:** keep the old image/plugin package and pre-upgrade configs ready to revert per runbook.
 
-### Pause connector trước khi rollout
+### Pausing a connector before rollout
 
-Kafka Connect REST API hỗ trợ pause/resume connector:
+Kafka Connect's REST API supports pausing/resuming connectors:
 
 ```bash
 curl -X PUT http://connect-1:8083/connectors/orders-db-source/pause
 curl -s http://connect-1:8083/connectors/orders-db-source/status
 ```
 
-Chờ trạng thái connector/task chuyển sang `PAUSED` theo phiên bản runtime và xác minh không còn task đang xử lý. Sau khi tất cả worker đã cập nhật và plugin được discovery đúng, resume:
+Wait until the connector/task state transitions to `PAUSED` per your runtime version and confirm no tasks are still processing. After all workers are updated and plugins are discovered properly, resume:
 
 ```bash
 curl -X PUT http://connect-1:8083/connectors/orders-db-source/resume
 ```
 
-Pause có thể làm source ngừng đọc hoặc sink ngừng ghi trong thời gian bảo trì; lag hoặc backlog có thể tăng. Với yêu cầu không gián đoạn, cân nhắc triển khai Connect cluster mới (blue/green) và chuyển connector có kế hoạch, nhưng phải xử lý riêng source offsets, consumer group, sink idempotency và khả năng hai cluster cùng đọc/ghi trùng.
+Pausing stops sources from reading or sinks from writing during maintenance; lag or backlog may grow. For zero-downtime requirements, consider deploying a new Connect cluster (blue/green) and migrating connectors in a planned manner, while explicitly handling source offsets, consumer groups, sink idempotency, and the risk of two clusters reading/writing duplicates.
 
-### Không trộn hai version cùng connector class một cách tùy tiện
+### Never mix two versions of the same connector class arbitrarily
 
-Nếu cùng một fully-qualified connector class xuất hiện ở hai plugin directory với hai version khác nhau, discovery có thể tạo kết quả khó dự đoán hoặc chọn plugin không như mong muốn tùy runtime/version. Không dùng cách đặt cả bản cũ và mới cạnh nhau để hy vọng Connect tự chọn đúng. Chỉ để một version được chủ đích sử dụng trên mỗi worker trong một giai đoạn rollout.
+If the same fully qualified connector class appears in two plugin directories with two different versions, discovery can produce unpredictable results or pick an unintended plugin depending on runtime/version. Never place old and new versions side by side hoping Connect will pick the right one. Keep only one intentional version on each worker during a rollout phase.
 
-## 15. Rollback plugin
+## 15. Plugin rollback
 
-Trước khi nâng cấp, lưu:
+Before upgrading, save:
 
-- Image digest hoặc archive plugin version cũ.
-- Checksum và SBOM của plugin/dependency.
-- Connector config đã triển khai.
-- Worker properties và `plugin.path`.
-- Trạng thái connector/task và source offsets cần theo dõi.
-- Các thay đổi schema hoặc external system đi kèm.
+- Old image digest or plugin archive version.
+- Checksums and SBOMs of plugins/dependencies.
+- Deployed connector configurations.
+- Worker properties and `plugin.path`.
+- Connector/task states and source offsets to track.
+- Any accompanying schema or external system changes.
 
-Nếu bản mới lỗi:
+If the new version fails:
 
-1. Pause connector bị ảnh hưởng nếu còn hoạt động.
-2. Đưa toàn bộ worker về image/plugin set cũ thống nhất.
-3. Restart worker theo kế hoạch và kiểm tra plugin discovery.
-4. Xác minh connector config tương thích với version cũ.
-5. Resume connector và theo dõi source/sink offset, lag, duplicate và data consistency.
+1. Pause affected connectors if still active.
+2. Revert all workers uniformly to the old image/plugin set.
+3. Restart workers per plan and verify plugin discovery.
+4. Verify connector configs are compatible with the old version.
+5. Resume connectors and monitor source/sink offsets, lag, duplicates, and data consistency.
 
-Không xóa plugin cũ hoặc config backup cho tới khi thời gian quan sát sau nâng cấp đã đạt yêu cầu. Nếu bản mới đã thay đổi định dạng offset, schema hoặc dữ liệu đích, rollback binary đơn thuần có thể chưa đủ; cần theo migration/rollback notes của connector.
+Do not delete old plugins or config backups until the post-upgrade observation window passes satisfactorily. If the new version altered offset formats, schemas, or destination data, a binary-only rollback may not suffice; follow the connector's migration/rollback notes.
 
-## 16. Thêm connector instance sau khi plugin đã cài
+## 16. Adding a connector instance after plugin installation
 
-Sau khi plugin được discovery, có thể tạo connector instance qua REST API. Ví dụ cấu hình source connector:
+Once the plugin is discovered, create a connector instance via the REST API. Example source connector config:
 
 ```bash
 curl -X POST http://connect-1:8083/connectors \
@@ -399,103 +399,103 @@ curl -X POST http://connect-1:8083/connectors \
   }'
 ```
 
-Connector class phải tồn tại trên worker và cấu hình phải phù hợp với plugin version. Secret expression chỉ hoạt động nếu ConfigProvider tương ứng đã được cài và khai báo trong worker config. Không gửi password thật trong shell history hoặc lưu connector config chứa secret plaintext nếu cluster không có cơ chế bảo vệ phù hợp.
+The connector class must exist on the worker and the config must match the plugin version. Secret expressions only work if the corresponding `ConfigProvider` is installed and declared in the worker config. Never send real passwords in shell history or store connector configs containing plaintext secrets if the cluster lacks appropriate protections.
 
-Kiểm tra trạng thái:
+Check status:
 
 ```bash
 curl -s http://connect-1:8083/connectors/orders-db-source/status
 ```
 
-REST API tạo connector instance không cài plugin. Nếu class chưa được discovery, request có thể báo lỗi không tìm thấy connector class.
+The REST API creating a connector instance does not install the plugin. If the class has not been discovered, the request will fail reporting that the connector class cannot be found.
 
-## 17. Quản lý plugin ngoài connector class
+## 17. Managing plugins beyond connector classes
 
-Kafka Connect có thể mở rộng bằng các loại plugin khác nhau, không chỉ source/sink connector:
+Kafka Connect can be extended with various plugin types, not just source/sink connectors:
 
-| Plugin type | Vai trò |
+| Plugin type | Role |
 |---|---|
-| Source/Sink Connector | Đọc dữ liệu từ hệ thống ngoài vào Kafka hoặc ghi từ Kafka ra hệ thống ngoài |
-| Converter | Chuyển đổi key/value giữa bytes và representation như JSON/Avro |
-| Single Message Transform (SMT) | Biến đổi từng record trong luồng Connect |
-| ConfigProvider | Lấy cấu hình/secret từ nguồn bên ngoài theo cơ chế được hỗ trợ |
-| Predicate/extension khác | Bổ sung điều kiện hoặc chức năng theo Kafka Connect version/plugin API |
+| Source/Sink Connector | Reads data from external systems into Kafka or writes from Kafka to external systems |
+| Converter | Converts keys/values between bytes and representations like JSON/Avro |
+| Single Message Transform (SMT) | Transforms individual records within the Connect flow |
+| `ConfigProvider` | Retrieves configs/secrets from external sources via supported mechanisms |
+| Other predicates/extensions | Adds conditions or capabilities per Kafka Connect version/plugin API |
 
-Không phải mọi plugin type đều xuất hiện trong `GET /connector-plugins`; endpoint này tập trung liệt kê connector plugins. Cách kiểm tra converter, SMT hoặc ConfigProvider có thể phụ thuộc log startup, worker configuration và cách thành phần được sử dụng.
+Not all plugin types appear in `GET /connector-plugins`; that endpoint focuses on listing connector plugins. Verifying converters, SMTs, or `ConfigProvider` implementations may rely on startup logs, worker configurations, and how the components are exercised.
 
-Plugin path có thể chứa nhiều loại plugin được runtime hỗ trợ. Cần kiểm soát version và dependency của tất cả thành phần mở rộng, không chỉ connector class.
+The plugin path can hold multiple runtime-supported plugin types. Versions and dependencies must be controlled for all extension components, not just connector classes.
 
-## 18. Troubleshooting plugin không được nhận diện
+## 18. Troubleshooting unrecognized plugins
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `GET /connector-plugins` không có connector class | Plugin không nằm trong `plugin.path`, sai layout hoặc chưa restart worker | Kiểm tra worker config, filesystem, quyền đọc và restart |
-| Chỉ một worker nhìn thấy plugin | Plugin chỉ được cài trên một node hoặc image/volume không đồng nhất | Kiểm tra trực tiếp từng worker và đồng bộ deployment artifact |
-| `ClassNotFoundException` | Thiếu JAR/dependency hoặc archive giải nén sai | Cài đủ dependency đúng layout theo vendor package |
-| `NoClassDefFoundError` | Dependency có thể thiếu khi class được sử dụng runtime | Kiểm tra JAR, classpath/plugin logs và version matrix |
-| `NoSuchMethodError` | Connector và dependency không tương thích binary | Dùng dependency version được nhà cung cấp hỗ trợ; loại bỏ JAR trùng/xung đột |
-| `LinkageError` hoặc `ClassCastException` | Trùng class giữa classloader hoặc đóng gói Connect API không đúng | Tách plugin directory, không bundle API/runtime không phù hợp |
-| Connector class được tìm thấy nhưng task FAILED | Plugin đã discovery nhưng config, credentials hoặc external system lỗi | Xem connector/task trace, validate config và kiểm tra hệ thống ngoài |
-| Worker startup lâu sau khi thêm plugin | Quá nhiều JAR, scan path rộng hoặc dependency initialization chậm | Thu hẹp plugin.path, bỏ artifact thừa và xem startup log |
-| Nâng cấp xong task chạy không nhất quán | Worker đang có plugin version khác nhau | Pause connector, đồng bộ tất cả worker và xác minh lại plugin list |
-| REST validation pass nhưng task vẫn fail | Validation chỉ kiểm tra cấu hình, không bảo đảm runtime dependency/network | Kiểm tra credential, DNS, firewall, driver và external system |
+| `GET /connector-plugins` lacks connector class | Plugin not in `plugin.path`, wrong layout, or worker not restarted | Check worker config, filesystem, read permissions, and restart |
+| Only one worker sees the plugin | Plugin installed on only one node or inconsistent image/volume | Query each worker directly and synchronize deployment artifacts |
+| `ClassNotFoundException` | Missing JAR/dependency or archive extracted incorrectly | Install all dependencies with proper vendor package layout |
+| `NoClassDefFoundError` | Dependency missing when class is used at runtime | Inspect JARs, classpath/plugin logs, and version matrix |
+| `NoSuchMethodError` | Binary incompatibility between connector and dependency | Use vendor-supported dependency version; remove duplicate/conflicting JARs |
+| `LinkageError` or `ClassCastException` | Duplicate classes across classloaders or improper bundling of Connect API | Separate plugin directories; do not bundle mismatched API/runtime |
+| Connector class found but task `FAILED` | Plugin discovered, but config, credentials, or external system failed | Inspect connector/task trace, validate config, check external system |
+| Slow worker startup after adding plugin | Too many JARs, overly broad scan path, or slow dependency initialization | Narrow `plugin.path`, remove unused artifacts, check startup logs |
+| Inconsistent task behavior after upgrade | Workers running different plugin versions | Pause connector, synchronize all workers, re-verify plugin lists |
+| REST validation passes but task still fails | Validation checks configuration syntax, not runtime dependencies/network | Check credentials, DNS, firewall, drivers, and external system |
 
-## 19. Quy trình chẩn đoán theo thứ tự
+## 19. Ordered diagnostic procedure
 
-Khi connector class không xuất hiện hoặc task thất bại, kiểm tra theo thứ tự:
+When a connector class does not appear or tasks fail, inspect in order:
 
-1. Xác định worker đang xử lý request/task và địa chỉ REST tương ứng.
-2. Đọc `plugin.path` hiệu lực của worker.
-3. Kiểm tra thư mục plugin có tồn tại, user worker có quyền đọc và có JAR cần thiết.
-4. Kiểm tra layout archive, manifest và dependency theo tài liệu plugin.
-5. Đọc log startup để tìm discovery error, classloading error hoặc version mismatch.
-6. Gọi `GET /connector-plugins` trực tiếp trên từng worker và so sánh class/version.
-7. Gọi endpoint config validation cho connector class.
-8. Kiểm tra connector/task status và trace lỗi runtime.
-9. Xác minh kết nối external system, driver, secret provider và ACL Kafka.
-10. Nếu vừa thay plugin, xác nhận mọi worker đã restart và chạy cùng plugin set.
+1. Identify the worker handling the request/task and its corresponding REST address.
+2. Read the worker's effective `plugin.path`.
+3. Verify the plugin directory exists, the worker user has read access, and required JARs are present.
+4. Verify archive layout, manifests, and dependencies against plugin documentation.
+5. Read startup logs for discovery errors, classloading errors, or version mismatches.
+6. Call `GET /connector-plugins` directly on every worker and compare classes/versions.
+7. Call the config validation endpoint for the connector class.
+8. Inspect connector/task status and runtime error traces.
+9. Verify external system connectivity, drivers, secret providers, and Kafka ACLs.
+10. If plugins were just changed, confirm every worker has restarted and runs the identical plugin set.
 
-Phân biệt lỗi discovery với lỗi task runtime. Nếu class không có trong plugin list, tập trung vào cài đặt, path và classloader. Nếu class đã có nhưng task fail, tập trung vào cấu hình connector, dependency runtime, external system và quyền truy cập.
+Distinguish discovery errors from task runtime errors. If the class is absent from the plugin list, focus on installation, path, and classloaders. If the class is present but tasks fail, focus on connector configuration, runtime dependencies, external systems, and access permissions.
 
-## 20. Checklist production
+## 20. Production checklist
 
-**Cài đặt:**
+**Installation:**
 
-- Xác định Kafka Connect runtime, Java version và connector support matrix.
-- Pin connector version và dependency; xác minh checksum/chữ ký.
-- Đặt mỗi plugin trong thư mục riêng, giữ đúng layout vendor package.
-- Khai báo `plugin.path` ở worker config và dùng path tuyệt đối.
-- Bảo đảm user worker đọc được toàn bộ JAR/dependency.
-- Restart worker sau khi cài hoặc thay plugin.
+- Verify Kafka Connect runtime, Java version, and connector support matrix.
+- Pin connector versions and dependencies; verify checksums/signatures.
+- Place each plugin in its own directory, preserving vendor package layout.
+- Declare `plugin.path` in worker config using absolute paths.
+- Ensure the worker user can read all JARs and dependencies.
+- Restart workers after installing or changing plugins.
 
-**Classloader và bảo mật:**
+**Classloader and security:**
 
-- Không trộn dependency của nhiều plugin vào classpath chung.
-- Không đóng gói Kafka Connect API/runtime khác với runtime worker.
-- Chỉ dùng plugin từ nguồn tin cậy, có scan lỗ hổng/SBOM.
-- Nhớ classloader isolation không phải security sandbox.
-- Giới hạn quyền filesystem, network, secret và hệ điều hành của worker.
-- Tách Connect cluster nếu cần ranh giới bảo mật mạnh hơn.
+- Do not mix dependencies of multiple plugins onto the shared classpath.
+- Do not package a Kafka Connect API/runtime different from the worker's runtime.
+- Only use plugins from trusted sources with vulnerability scanning/SBOM.
+- Remember classloader isolation is not a security sandbox.
+- Restrict filesystem, network, secret, and OS permissions of the worker.
+- Separate Connect clusters if stronger security boundaries are required.
 
 **Distributed cluster:**
 
-- Cài cùng plugin class/version trên mọi worker.
-- Dùng image digest hoặc artifact manifest đồng nhất.
-- Gọi `GET /connector-plugins` trực tiếp trên từng worker.
-- Kiểm tra plugin set trước khi cho worker mới gia nhập cluster.
-- Không để cùng connector class có nhiều version cạnh tranh trên một worker.
+- Install identical plugin classes/versions on all workers.
+- Use identical image digests or artifact manifests.
+- Call `GET /connector-plugins` directly on every worker.
+- Verify the plugin set before allowing a new worker to join the cluster.
+- Do not let multiple versions of the same connector class compete on a worker.
 
 **Upgrade/rollback:**
 
-- Review release notes, API compatibility, Java và dependency.
-- Test source/sink offsets, converters, SMT và external system trong staging.
-- Pause connector hoặc dùng blue/green theo yêu cầu availability.
-- Cập nhật toàn bộ worker có kiểm soát.
-- Validate config và kiểm tra connector/task status sau deploy.
-- Giữ image/plugin version cũ và runbook rollback.
+- Review release notes, API compatibility, Java, and dependencies.
+- Test source/sink offsets, converters, SMTs, and external systems in staging.
+- Pause connectors or use blue/green per availability requirements.
+- Update all workers in a controlled manner.
+- Validate configs and inspect connector/task status after deployment.
+- Retain old image/plugin versions and a rollback runbook.
 
-## 21. Ghi nhớ
+## 21. Key takeaways
 
-Kafka Connect plugin được cài trên worker và được discovery khi worker khởi động thông qua `plugin.path`. Mỗi plugin nên có thư mục và dependency riêng. Classloader isolation giúp giảm xung đột thư viện nhưng không phải sandbox bảo mật: connector code vẫn chạy trong JVM với quyền của worker.
+Kafka Connect plugins are installed on workers and discovered at worker startup via `plugin.path`. Each plugin should have its own directory and dependencies. Classloader isolation reduces library conflicts but is not a security sandbox: connector code still runs inside the JVM with worker permissions.
 
-Trong distributed mode, mọi worker có thể nhận task nên phải có plugin set và version tương thích như nhau. Dùng `GET /connector-plugins` trực tiếp trên từng worker để xác minh; dùng endpoint config validation trước khi tạo connector instance. Khi nâng cấp, pin version, kiểm thử staging, pause hoặc chuyển cluster theo kế hoạch, đồng bộ plugin trên toàn bộ worker và giữ artifact cũ để rollback. Quản lý plugin như một phần của worker image và quy trình phát hành giúp tránh lỗi discovery, dependency conflict và task failure sau rebalance.
+In distributed mode, any worker can receive tasks, so all workers must carry identical plugin sets and compatible versions. Query `GET /connector-plugins` directly on each worker to verify; use the config validation endpoint before creating connector instances. When upgrading, pin versions, test in staging, pause or switch clusters as planned, synchronize plugins across all workers, and keep old artifacts for rollback. Managing plugins as part of the worker image and release pipeline prevents discovery failures, dependency conflicts, and post-rebalance task failures.

@@ -1,24 +1,24 @@
-# Làm phẳng bằng flatMap hoặc mapMulti
+# Flattening with flatMap or mapMulti
 
-> **Chương:** Java Stream  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Java Stream  
+> **Module:** `DATA_PROCESSING` — Designing data processing pipelines across normalization, filtering, transformation, grouping, joins, and aggregation, combining Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while resolving state, time windows, load throttling, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích khác biệt giữa **`map` (một đầu vào → một đầu ra)** và **`flatMap`/`mapMulti` (mỗi đầu vào → không, một hoặc nhiều đầu ra)**.
-2. Viết `Stream.flatMap` để trải phẳng danh sách con, dữ liệu lồng nhau, kết quả tra cứu trả nhiều bản ghi hoặc `Optional` thành luồng phần tử.
-3. Viết `Stream.mapMulti` (có từ Java 16; dùng trong Java 17) với `Consumer<R>` để **phát trực tiếp 0..N phần tử** mà không nhất thiết tạo `Stream` con ở mã ứng dụng cho mỗi đầu vào.
-4. So sánh tính phù hợp của hai API theo kiểu dữ liệu, độ phức tạp biểu đạt, khả năng bảo toàn ngữ cảnh nguồn, chi phí cấp phát, lỗi và giới hạn thực thi.
-5. Kiểm soát **kiểu generic** của `mapMulti`, biến thể `flatMapToInt/Long/Double` và `mapMultiToInt/Long/Double`, cùng cách xử lý `null` và `Optional`.
-6. Viết ví dụ Java 17 làm phẳng `Order → List<OrderLine> → LineContribution` bằng cả hai cách, đối chiếu `SUM/COUNT/units` từng khách với thuật toán vòng lặp độc lập.
-7. Nhận diện rủi ro **nhân bản đóng góp**, biến một join một-nhiều thành phép tổng doanh thu sai, và các ranh giới của pipeline lazy, short-circuit, parallel, streaming, batch, state và checkpoint.
-8. Thiết kế kiểm thử cho danh sách con rỗng, nhiều phần tử, null, thứ tự, lỗi chuyển kiểu, duplicate ID, retry, bộ nhớ và đầu ra theo group.
+1. Explain the difference between **`map` (one input → one output)** and **`flatMap`/`mapMulti` (each input → zero, one, or many outputs)**.
+2. Write `Stream.flatMap` to flatten child lists, nested data, multi-record lookup results, or `Optional`s into a stream of elements.
+3. Write `Stream.mapMulti` (available since Java 16; used in Java 17) with `Consumer<R>` to **emit 0..N elements directly** without necessarily creating a child `Stream` in application code per input.
+4. Compare the suitability of the two APIs by data types, expressive complexity, ability to preserve source context, allocation costs, errors, and execution limits.
+5. Control **generic typing** for `mapMulti`, `flatMapToInt/Long/Double` and `mapMultiToInt/Long/Double` variants, and handling of `null` and `Optional`.
+6. Write a Java 17 example flattening `Order → List<OrderLine> → LineContribution` both ways, reconciling `SUM/COUNT/units` per customer against an independent loop algorithm.
+7. Identify risks of **multiplying contributions**, turning a one-to-many join into an incorrect revenue total, and boundaries of lazy pipelines, short-circuiting, parallel execution, streaming, batch, state, and checkpoints.
+8. Design tests for empty child lists, multiple elements, nulls, ordering, type conversion errors, duplicate IDs, retries, memory, and per-group outputs.
 
-## 2. Bài toán: dữ liệu ở dạng lồng nhau nhưng báo cáo cần một dòng cho mỗi phần tử con
+## 2. Problem: data is nested, yet reporting needs one row per child element
 
-Một API trả về **danh sách đơn hàng**, mỗi đơn chứa từ 0 đến nhiều dòng hàng:
+An API returns a **list of orders**, each containing 0 to many order lines:
 
 ```text
 Order o-01
@@ -45,7 +45,7 @@ Order o-04
   lines = []
 ```
 
-Nếu muốn tính doanh thu theo **từng dòng hàng đã thanh toán**, cấu trúc đầu vào `List<Order>` chưa phải dạng thuận tiện nhất: `Order` chứa một danh sách `lines`. Ta muốn tạo `Stream<LineContribution>`:
+To calculate revenue by **each paid order line**, the input structure `List<Order>` is not the most convenient shape: `Order` contains a `lines` list. We want to produce `Stream<LineContribution>`:
 
 ```text
 (o-01,c-01,l-01, quantity=2, amount=20.00)
@@ -54,9 +54,9 @@ Nếu muốn tính doanh thu theo **từng dòng hàng đã thanh toán**, cấu
 ...
 ```
 
-Chú ý: `o-04` có **0 dòng**, không tạo contribution; `o-03` đang PENDING nên không đóng góp doanh thu, dù dữ liệu của nó vẫn có thể phải được kiểm tra schema theo hợp đồng.
+Note: `o-04` has **0 lines**, producing no contribution; `o-03` is PENDING so it contributes no revenue, though its data may still need schema validation per contract.
 
-Đây là thao tác **flattening**: biến cấu trúc cha–con thành luồng bản ghi phẳng, trong đó một đầu vào có thể sinh ra **0, 1 hoặc N phần tử**.
+This is **flattening**: turning a parent–child structure into a flat stream of records where one input can yield **0, 1, or N elements**.
 
 ```mermaid
 flowchart LR
@@ -70,42 +70,42 @@ flowchart LR
     G --> H["SUM(amount), COUNT(lines), SUM(quantity)"]
 ```
 
-**Flattening không đồng nghĩa aggregation.** `flatMap` và `mapMulti` thay đổi **số lượng/phạm vi phần tử** trong luồng; `collect`/`reduce` mới hợp nhất các phần tử đó thành kết quả.
+**Flattening does not mean aggregation.** `flatMap` and `mapMulti` change the **count/scope of elements** in the stream; `collect`/`reduce` are what combine those elements into a summary result.
 
-## 3. So sánh nhanh map, flatMap và mapMulti
+## 3. Quick comparison of map, flatMap, and mapMulti
 
-| API | Hàm nhận vào | Hàm tạo ra | Kiểu kết quả | Phù hợp |
+| API | Input to function | Output produced | Return type | Suitable for |
 |---|---|---|---|---|
-| `map` | Một phần tử `T` | Đúng một `R`, kể cả khi `R` là List | `Stream<R>` | Chuẩn hóa, chiếu trường, biến đổi 1:1 |
-| `flatMap` | Một phần tử `T` | Một `Stream<R>` có 0..N phần tử | `Stream<R>` sau khi trải | Dữ liệu con đã biểu diễn tốt bằng Stream, nhiều mức lồng nhau |
-| `mapMulti` | Một `T` và `Consumer<R>` | Gọi `accept` 0..N lần | `Stream<R>` sau khi phát | Mỗi đầu vào sinh ít phần tử, lọc/phân nhánh và phát trực tiếp |
+| `map` | One element `T` | Exactly one `R`, even when `R` is a List | `Stream<R>` | Normalization, field projection, 1:1 transformation |
+| `flatMap` | One element `T` | A `Stream<R>` of 0..N elements | Flattened `Stream<R>` | Child data already well-represented as a Stream, multi-level nesting |
+| `mapMulti` | One `T` and `Consumer<R>` | Calls `accept` 0..N times | Flattened `Stream<R>` | Each input yields few elements, filtering/branching and direct emission |
 
-### Ví dụ kích thước đầu ra
+### Output size example
 
-Giả sử có ba đơn với số dòng `[2,0,3]`:
+Suppose there are three orders with line counts `[2,0,3]`:
 
 ```text
 map(Order::lines):
   Stream<List<Line>>:
     [line1,line2], [], [line3,line4,line5]
-  Số PHẦN TỬ stream bên ngoài = 3.
+  Outer stream ELEMENT COUNT = 3.
 
 flatMap(order -> order.lines().stream()):
   Stream<Line>:
     line1,line2,line3,line4,line5
-  Số phần tử = 5.
+  Element count = 5.
 
 mapMulti((order,out) -> for each line out.accept(line)):
   Stream<Line>:
     line1,line2,line3,line4,line5
-  Số phần tử = 5.
+  Element count = 5.
 ```
 
-**Đừng dùng `map` rồi ép kiểu/`toString` để xử lý dữ liệu lồng nhau.** `map` có thể tạo ra `Stream<List<Line>>` hợp lệ, nhưng nếu nghiệp vụ cần duyệt mọi `Line`, còn cần bước làm phẳng.
+**Do not use `map` followed by casting/`toString` to process nested data.** `map` can legitimately create `Stream<List<Line>>`, yet if business logic needs to traverse every `Line`, a flattening step is still required.
 
-## 4. Hợp đồng của Stream.flatMap
+## 4. Contract of Stream.flatMap
 
-Với `Stream<T>`, ý tưởng của `flatMap` là:
+For `Stream<T>`, the conceptual signature of `flatMap` is:
 
 ```java
 <R> Stream<R> flatMap(
@@ -113,9 +113,9 @@ Với `Stream<T>`, ý tưởng của `flatMap` là:
 )
 ```
 
-*Đây là chữ ký rút gọn để giải thích API, không phải khai báo mới trong dự án.*
+*This is a simplified signature to explain the API, not a new declaration in the project.*
 
-Với mỗi phần tử `T`, mapper trả một luồng `Stream<R>`. `flatMap` nối các phần tử của luồng con vào luồng kết quả:
+For each element `T`, the mapper returns a `Stream<R>`. `flatMap` concatenates the elements of those substreams into the result stream:
 
 ```java
 List<List<String>> batches = List.of(
@@ -130,15 +130,15 @@ List<String> ids = batches.stream()
 // ["p-01", "p-02", "p-03"]
 ```
 
-### Một số chi tiết API dễ bỏ sót
+### Easy-to-miss API details
 
-- `flatMap` là **intermediate operation**: tạo pipeline lazy; thao tác thực tế diễn ra khi có terminal operation như `toList`/`collect`/`count`.
-- Mỗi luồng con được `flatMap` sử dụng và **đóng** khi việc xử lý luồng con đó hoàn thành theo contract. Nếu mapper tạo Stream gắn tài nguyên, xem mục 21 về việc xử lý tài nguyên và lỗi.
-- Nếu mapper của `flatMap` trả `null`, API xử lý nó **như luồng rỗng**, theo contract. Điều này không có nghĩa toàn bộ dữ liệu `null` trong các cấu trúc lồng nhau đều hợp lệ; nên chốt schema rõ và ưu tiên `Stream.empty()` để biểu đạt ý định.
-- Mapper nên **không can thiệp nguồn** (*non-interfering*) và **không phụ thuộc trạng thái mutable bên ngoài** (*stateless*) đối với phần lớn thao tác Stream.
-- Một Stream con sinh số phần tử rất lớn vẫn có thể tạo lượng công việc lớn; flatten không áp đặt quota hay bộ nhớ tối đa cho kết quả được collect.
+- `flatMap` is an **intermediate operation**: it builds a lazy pipeline; actual processing occurs when a terminal operation like `toList`/`collect`/`count` runs.
+- Each substream is consumed by `flatMap` and **closed** once processing that substream completes per contract. If the mapper creates a resource-backed Stream, see Section 21 on resource and error handling.
+- If the `flatMap` mapper returns `null`, the API treats it **as an empty stream** per contract. That does not mean all `null` data inside nested structures is valid; freeze the schema explicitly and prefer `Stream.empty()` to express intent clearly.
+- The mapper should be **non-interfering** and **stateless** (not relying on external mutable state) for most Stream operations.
+- A substream emitting a very large number of elements can still create massive work; flattening imposes no automatic quota or memory cap on collected results.
 
-### Mapper trả 0, 1 hoặc nhiều phần tử
+### Mapper returning 0, 1, or many elements
 
 ```java
 Stream<String> normalized = List.of("", " A ", " B,C ").stream()
@@ -150,11 +150,11 @@ Stream<String> normalized = List.of("", " A ", " B,C ").stream()
     });
 ```
 
-Đoạn minh họa cần import `Stream`, `Arrays`, `List`. Nó chỉ thể hiện flatten các token đơn giản, **không phải parser CSV tổng quát**: quoted comma/newline cần thư viện parser và provenance theo đúng hợp đồng dữ liệu.
+The snippet requires importing `Stream`, `Arrays`, and `List`. It only illustrates flattening simple tokens, **not a general-purpose CSV parser**: quoted commas/newlines require a proper parser library and provenance tracking per data contract.
 
-## 5. Hợp đồng của Stream.mapMulti
+## 5. Contract of Stream.mapMulti
 
-`Stream.mapMulti` xuất hiện từ **Java 16**, do đó khả dụng với Java 17 của module. Ý tưởng chữ ký:
+`Stream.mapMulti` was introduced in **Java 16**, so it is available in this module's Java 17. Conceptual signature:
 
 ```java
 <R> Stream<R> mapMulti(
@@ -162,12 +162,12 @@ Stream<String> normalized = List.of("", " A ", " B,C ").stream()
 )
 ```
 
-Thay vì trả một luồng con, callback nhận:
+Instead of returning a substream, the callback receives:
 
-1. Phần tử nguồn `T`.
-2. Một `Consumer<R> downstream` do Stream cung cấp.
+1. The source element `T`.
+2. A `Consumer<R> downstream` provided by the Stream.
 
-Để phát một phần tử, gọi `downstream.accept(value)`. **Gọi 0 lần** nghĩa là phần tử nguồn không sinh kết quả; **gọi nhiều lần** nghĩa là sinh nhiều kết quả.
+To emit an element, call `downstream.accept(value)`. **Calling 0 times** means the source element produces no result; **calling multiple times** emits multiple results.
 
 ```java
 List<List<String>> batches = List.of(
@@ -186,17 +186,17 @@ List<String> ids = batches.stream()
 // ["p-01", "p-02", "p-03"]
 ```
 
-### Điều `mapMulti` không phải
+### What `mapMulti` is not
 
-- Không phải “phân luồng đa luồng” mặc dù tên có chữ `Multi`. Nó có thể hoạt động trong Stream tuần tự hoặc parallel tùy source/pipeline.
-- Không phải một queue dùng lâu dài: **không được giữ tham chiếu `out` để gọi `accept` sau khi callback trả về** hoặc từ một task bất đồng bộ.
-- Không tự bảo đảm output không trùng; mỗi lần `accept` tạo một phần tử trong luồng, kể cả khi cùng ID.
-- Không tự quản lý source ACK, checkpoint, retry, window state, join hay side effect.
-- Không nhất thiết luôn nhanh hơn `flatMap`. Cách triển khai mặc định trong đặc tả có thể dùng buffer nội bộ và `flatMap`; đặc tính hiệu năng cần đo trên đúng JDK, loại workload và terminal operation.
+- Not "multi-threading," despite having `Multi` in its name. It can execute inside either sequential or parallel Streams depending on the source/pipeline.
+- Not a long-lived queue: **never retain a reference to `out` to call `accept` after the callback returns** or from an asynchronous task.
+- Does not automatically guarantee unique outputs; each `accept` call emits an element into the stream, even with the same ID.
+- Does not automatically manage source ACKs, checkpoints, retries, window state, joins, or side effects.
+- Not guaranteed to always be faster than `flatMap`. The default implementation described in the specification may use an internal buffer and `flatMap`; performance characteristics must be benchmarked on the target JDK, workload, and terminal operation.
 
-### Chú ý generic type inference
+### Note on generic type inference
 
-Khi `mapMulti` được gọi mà không có thông tin kiểu đích đủ rõ, Java có thể suy ra kiểu quá rộng như `Object`:
+When `mapMulti` is called without enough target type context, Java can infer an overly broad type like `Object`:
 
 ```java
 List<String> tokens = List.of("a", "", "b").stream()
@@ -208,81 +208,81 @@ List<String> tokens = List.of("a", "", "b").stream()
     .toList();
 ```
 
-`.<String>mapMulti` là **type witness** giúp trình biên dịch biết `R`. Điều này đặc biệt hữu ích khi pipeline còn tiếp tục bằng method chỉ tồn tại trên kiểu `R` hoặc khi gán kết quả `toList()`.
+`.<String>mapMulti` is a **type witness** telling the compiler `R`. This is especially useful when the pipeline continues with methods specific to type `R` or when assigning the result of `toList()`.
 
-## 6. Phân biệt ba chiều: số phần tử, ngữ nghĩa và quyền sở hữu
+## 6. Three dimensions to distinguish: element count, semantics, and ownership
 
-Một thao tác flatten không chỉ là thay đổi kiểu `Stream<List<T>>` thành `Stream<T>`; nó còn thay đổi **đơn vị được đếm và đơn vị phát sinh hiệu lực**.
+A flattening operation does more than change `Stream<List<T>>` into `Stream<T>`; it changes **what unit is counted and what unit generates business effect**.
 
-| Đang đo | Trước flatten | Sau flatten Order → Line |
+| Metric | Before flatten | After flatten Order → Line |
 |---|---|---|
-| `count()` | Số đơn hàng | Số dòng hàng phát ra |
-| `distinct()` | Đơn hàng khác nhau theo `equals/hashCode` | Dòng hàng khác nhau theo `equals/hashCode` |
-| `limit(5)` | Năm đơn | Năm dòng hàng (có thể chưa đủ một đơn) |
-| `groupingBy(customerId)` | Một đóng góp/đơn nếu `Order` được nhóm | Một đóng góp/dòng hàng |
-| `SUM` | Có thể dùng total tiền đã chuẩn hóa của đơn | Tổng các dòng hàng; cần tránh double-count |
-| `sourceOrdinal` | Chỉ số đơn trong nguồn | Cần giữ thêm `lineIndex/lineId` khi flatten |
+| `count()` | Number of orders | Number of emitted order lines |
+| `distinct()` | Distinct orders by `equals/hashCode` | Distinct order lines by `equals/hashCode` |
+| `limit(5)` | Five orders | Five order lines (might not cover even one order) |
+| `groupingBy(customerId)` | One contribution/order if `Order` is grouped | One contribution/line |
+| `SUM` | Can use normalized order total | Sum of lines; must avoid double-counting |
+| `sourceOrdinal` | Order index in source | Must also keep `lineIndex/lineId` when flattening |
 
-Nếu muốn `COUNT(orders)`, không dùng số dòng sau flatten như câu trả lời; với đơn rỗng `o-04`, số dòng bằng 0 nhưng đơn vẫn tồn tại. Ngược lại, nếu muốn `COUNT(order_lines)`, nên flatten đúng lớp dữ liệu đó.
+If you want `COUNT(orders)`, do not use the post-flatten line count as the answer; for empty order `o-04`, the line count is 0, yet the order exists. Conversely, if you want `COUNT(order_lines)`, flatten to that exact data layer.
 
-### Bảo toàn provenance khi làm phẳng
+### Preserving provenance when flattening
 
-Khi một `Order` sinh nhiều `LineContribution`, mỗi phần tử đầu ra nên mang ít nhất:
+When an `Order` spawns multiple `LineContribution`s, each output element should carry at least:
 
 ```text
 orderId, customerId, lineId, quantity, amount
 ```
 
-Trong pipeline thật còn có thể cần `sourceId`, `sourceVersion`, `recordOrdinal`, `lineOrdinal`, `schemaVersion` và `ruleVersion`. Nếu chỉ phát `amount`, về sau sẽ khó truy ngược dòng nào gây lỗi tổng.
+Real pipelines may also need `sourceId`, `sourceVersion`, `recordOrdinal`, `lineOrdinal`, `schemaVersion`, and `ruleVersion`. Emitting only `amount` makes it hard later to trace which line caused a total discrepancy.
 
-## 7. Bộ dữ liệu xuyên suốt: đơn hàng PAID, PENDING và danh sách rỗng
+## 7. Running Dataset: PAID orders, PENDING orders, and empty lists
 
-Chọn bảy đơn hàng đã chuẩn hóa:
+Consider seven normalized orders:
 
-| orderId | customerId | status | Dòng hàng (`quantity × unitPrice`) | Doanh thu hợp lệ |
+| orderId | customerId | status | Lines (`quantity × unitPrice`) | Valid revenue |
 |---|---|---|---|---:|
 | `o-01` | `c-01` | PAID | `l-01: 2×10.00`, `l-02: 1×15.00` | 35.00 |
 | `o-02` | `c-02` | PAID | `l-03: 3×5.00` | 15.00 |
 | `o-03` | `c-01` | PENDING | `l-04: 7×100.00` | 0.00 |
-| `o-04` | `c-01` | PAID | *(rỗng)* | 0.00 |
+| `o-04` | `c-01` | PAID | *(empty)* | 0.00 |
 | `o-05` | `c-03` | PAID | `l-05: 1×8.50`, `l-06: 2×4.25` | 17.00 |
 | `o-06` | `c-02` | PAID | `l-07: 1×6.00` | 6.00 |
 | `o-07` | `c-03` | PAID | `l-08: 2×9.00` | 18.00 |
 
-Đối với phép **flatten dòng hàng của đơn PAID**:
+For **flattening lines of PAID orders**:
 
-- Số đơn đầu vào = **7**.
-- Số đơn PAID = **6**; PENDING = **1**.
-- Số đơn PAID không có dòng = **1**.
-- Số dòng `LineContribution` được phát = **7** (không phải 6 đơn, cũng không phải 8 dòng mọi trạng thái).
-- Tổng số **đơn vị sản phẩm** `SUM(quantity)` = **12**.
-- Tổng doanh thu `SUM(quantity × unitPrice)` = **91.00 USD**.
+- Input orders = **7**.
+- PAID orders = **6**; PENDING = **1**.
+- PAID orders with no lines = **1**.
+- Emitted `LineContribution` rows = **7** (not 6 orders, and not 8 lines across all statuses).
+- Total **product units** `SUM(quantity)` = **12**.
+- Total revenue `SUM(quantity × unitPrice)` = **91.00 USD**.
 
-Kết quả theo khách:
+Per-customer results:
 
 | customerId | SUM(amountUsd) | COUNT(lines) | SUM(units) |
 |---|---:|---:|---:|
 | `c-01` | 35.00 | 2 | 3 |
 | `c-02` | 21.00 | 2 | 4 |
 | `c-03` | 35.00 | 3 | 5 |
-| **Tổng** | **91.00** | **7** | **12** |
+| **Total** | **91.00** | **7** | **12** |
 
-Các số trên là **oracle tính tay** để đối chiếu cả hai API. Đơn PAID rỗng không xuất hiện trong `COUNT(lines)`, nhưng nếu nghiệp vụ báo cáo `COUNT(paidOrders)` thì vẫn phải đếm nó ở tầng đơn.
+These numbers form the **hand-computed oracle** to reconcile both APIs. The empty PAID order does not appear in `COUNT(lines)`, though if business reporting asks for `COUNT(paidOrders)` it must still be counted at the order level.
 
-## 8. Java 17 hoàn chỉnh: flatMap, mapMulti và oracle vòng lặp
+## 8. Complete Java 17: flatMap, mapMulti, and loop oracle
 
-Ví dụ sau tự chứa, không cần dependency ngoài Java 17. Chương trình:
+The following example is self-contained with no dependencies outside Java 17. The program:
 
-1. Chốt nguồn là danh sách `Order` bất biến; mỗi `OrderLine` có định danh.
-2. Validate **mọi đơn và mọi line** trước khi lọc `PAID`, tránh che dữ liệu PENDING sai schema.
-3. Tạo `LineContribution` qua `flatMap`.
-4. Tạo cùng kết quả qua `mapMulti`, trong đó filter `PAID` nằm ngay bên trong callback.
-5. Đối chiếu toàn bộ danh sách contribution, thống kê theo khách và kết quả vòng lặp không dùng Stream.
-6. Kiểm tra riêng số đơn PAID, đơn rỗng và các số kỳ vọng.
+1. Freezes the source as an immutable `List<Order>`; each `OrderLine` has an ID.
+2. Validates **every order and every line** before filtering `PAID`, preventing schema-invalid PENDING records from being hidden.
+3. Builds `LineContribution` via `flatMap`.
+4. Builds the same result via `mapMulti`, where the `PAID` filter lives right inside the callback.
+5. Reconciles the entire contribution list, per-customer stats, and a non-Stream loop oracle.
+6. Verifies PAID order count, empty orders, and expected figures separately.
 
-**Hợp đồng:** `orderId` duy nhất trong snapshot, `lineId` duy nhất bên trong từng đơn, `quantity > 0`, `unitPrice` là USD có đúng hai chữ số thập phân và không âm; `Order`, `OrderLine`, `LineContribution` đều là `record` với dữ liệu dùng trong ví dụ bất biến.
+**Contract:** `orderId` unique within snapshot, `lineId` unique within each order, `quantity > 0`, `unitPrice` in USD with exactly two decimal places and non-negative; `Order`, `OrderLine`, and `LineContribution` are `record`s with immutable data used in the example.
 
-Lưu thành `FlattenOrdersExample.java`:
+Save as `FlattenOrdersExample.java`:
 
 ```java
 import java.math.BigDecimal;
@@ -398,7 +398,7 @@ public class FlattenOrdersExample {
         );
     }
 
-    // Cách A: với mỗi Order PAID tạo một Stream con.
+    // Approach A: create a substream for each PAID Order.
     static List<LineContribution> viaFlatMap(List<Order> source) {
         return source.stream()
             .map(FlattenOrdersExample::checked)
@@ -408,13 +408,13 @@ public class FlattenOrdersExample {
             .toList();
     }
 
-    // Cách B: gọi downstream.accept 0..N lần trong callback.
+    // Approach B: call downstream.accept 0..N times in callback.
     static List<LineContribution> viaMapMulti(List<Order> source) {
         return source.stream()
             .map(FlattenOrdersExample::checked)
             .<LineContribution>mapMulti((order, downstream) -> {
                 if (order.status() != Status.PAID) {
-                    return; // 0 contribution cho PENDING.
+                    return; // 0 contributions for PENDING.
                 }
                 for (OrderLine line : order.lines()) {
                     downstream.accept(contribution(order, line));
@@ -423,7 +423,7 @@ public class FlattenOrdersExample {
             .toList();
     }
 
-    // Oracle: vòng lặp thông thường, không dùng flatMap/mapMulti.
+    // Oracle: ordinary loop without flatMap/mapMulti.
     static List<LineContribution> direct(List<Order> source) {
         List<LineContribution> result = new ArrayList<>();
         for (Order order : source) {
@@ -497,8 +497,8 @@ public class FlattenOrdersExample {
         Summary flatSummary = summarize(flat);
         Summary multiSummary = summarize(multi);
 
-        // Dùng thêm Stream API để kiểm tra số đơn PAID,
-        // không nhầm lẫn với số dòng sau flatten.
+        // Also use Stream API to check PAID order count,
+        // without confusing it with post-flatten line count.
         long paidOrders = source.stream()
             .filter(o -> o.status() == Status.PAID)
             .count();
@@ -507,7 +507,7 @@ public class FlattenOrdersExample {
             .filter(o -> o.lines().isEmpty())
             .count();
 
-        // Phép tổng hợp Stream độc lập về traversal của rows.
+        // Independent Stream aggregation over row traversal.
         Map<String, Stats> streamGrouped = oracle.stream()
             .collect(Collectors.toMap(
                 LineContribution::customerId,
@@ -557,7 +557,7 @@ public class FlattenOrdersExample {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Orders=7 PaidOrders=6 EmptyPaidOrders=1
@@ -568,9 +568,9 @@ c-03 amount=35.00 lines=3 units=5
 flatMap == mapMulti == oracle: true
 ```
 
-## 9. Mổ xẻ ví dụ: hai API cùng kết quả nhưng đường đi khác nhau
+## 9. Dissecting the example: two APIs, same result, different paths
 
-### Đường `flatMap`
+### The `flatMap` path
 
 ```java
 source.stream()
@@ -581,9 +581,9 @@ source.stream()
     .toList();
 ```
 
-Một `Order` PAID được mở thành `Stream<OrderLine>`; mỗi line được chuyển sang `LineContribution`, giữ `orderId/customerId` của cha. Một `Order` có danh sách rỗng tạo luồng rỗng; PENDING bị filter trước khi flatten.
+A PAID `Order` is opened into `Stream<OrderLine>`; each line converts to `LineContribution`, retaining parent `orderId/customerId`. An `Order` with an empty list returns an empty stream; PENDING is filtered out before flattening.
 
-### Đường `mapMulti`
+### The `mapMulti` path
 
 ```java
 source.stream()
@@ -597,22 +597,22 @@ source.stream()
     .toList();
 ```
 
-Không tạo `Stream` con rõ ràng cho mỗi đơn. Trong callback:
+Does not explicitly construct a child `Stream` per order. Inside the callback:
 
-- PENDING → gọi `accept` **0 lần**.
-- PAID với `lines=[]` → gọi **0 lần**.
-- PAID với hai lines → gọi **2 lần**.
+- PENDING → calls `accept` **0 times**.
+- PAID with `lines=[]` → calls **0 times**.
+- PAID with two lines → calls **2 times**.
 
-**Đừng gộp sai thứ tự validation:** cả hai cách đều `map(checked)` trước khi quyết định đóng góp. Nếu chỉ validate các line sau filter, đơn PENDING sai schema có thể bị giấu đi; đó là thay đổi business rule chứ không phải tối ưu kỹ thuật trung tính.
+**Do not reorder validation improperly:** both paths run `map(checked)` before deciding contributions. Validating lines only after filtering could hide schema errors in PENDING orders; that changes business rules rather than being a neutral technical optimization.
 
-### Oracle và invariant
+### Oracle and invariants
 
-`direct(source)` dùng hai vòng `for`, không gọi `flatMap` hoặc `mapMulti`, để xác minh tất cả `LineContribution` theo thứ tự nguồn. `summarize` dùng `BigDecimal` và `Map.merge`; `Collectors.toMap` là phép kiểm tra bổ sung. Việc so **cả danh sách** và **`Stats` từng khách** giúp bắt lỗi nhân bản/bỏ dòng, sai customer ID và sai phép nhân tiền.
+`direct(source)` uses two `for` loops without calling `flatMap` or `mapMulti` to verify every `LineContribution` in source order. `summarize` uses `BigDecimal` and `Map.merge`; `Collectors.toMap` acts as an additional check. Comparing **both the full list** and **per-customer `Stats`** catches line duplication/drops, wrong customer IDs, and wrong price multiplications.
 
-`List.toList()` của Stream trong Java 17 trả List không sửa được; **không** giả định có thể `remove` trực tiếp như một `ArrayList`. `List.copyOf` ở oracle cũng trả List không sửa được. Nếu pipeline cần mutate một working copy, tạo `new ArrayList<>(...)` rõ ràng.
-## 10. Khi nào ưu tiên flatMap?
+`Stream.toList()` in Java 17 returns an unmodifiable List; **do not** assume you can call `remove` directly as on an `ArrayList`. `List.copyOf` in the oracle also returns an unmodifiable List. If a pipeline needs to mutate a working copy, explicitly create `new ArrayList<>(...)`.
+## 10. When to prefer flatMap?
 
-`flatMap` thường dễ đọc nhất khi mỗi phần tử **đã có một danh sách hoặc một Stream con** và phép biến đổi có thể viết ngắn gọn:
+`flatMap` is usually most readable when each element **already holds a list or child Stream** and the transformation can be written concisely:
 
 ```java
 List<String> allTags = orders.stream()
@@ -620,40 +620,40 @@ List<String> allTags = orders.stream()
     .toList();
 ```
 
-*Đoạn trên giả định `orders` chứa đối tượng có `tags(): List<String>`; đây là mẫu minh họa, không phải kiểu `Order` của chương trình ở mục 8.*
+*This snippet assumes `orders` holds objects with `tags(): List<String>`; it is an illustrative pattern, not the `Order` type from Section 8.*
 
-### Các trường hợp phổ biến
+### Common scenarios
 
-1. **Flatten List của List:** `batches.stream().flatMap(List::stream)`.
-2. **Flatten qua nhiều cấp:** đơn → line → discount, container → file → record.
-3. **Mapper đã trả Stream:** `flatMap(this::queryToStream)` giúp nối tự nhiên với API hiện có.
-4. **Optional đã có kết quả:** `Stream<Optional<T>>.flatMap(Optional::stream)` để lấy các giá trị hiện diện.
-5. **Mỗi input sinh một Stream riêng có xử lý bổ sung:** `order.lines().stream().filter(...).map(...)`.
+1. **Flattening a List of Lists:** `batches.stream().flatMap(List::stream)`.
+2. **Multi-level flattening:** order → line → discount, container → file → record.
+3. **Mapper already returning a Stream:** `flatMap(this::queryToStream)` composes naturally with existing APIs.
+4. **Optional already holding a result:** `Stream<Optional<T>>.flatMap(Optional::stream)` extracts present values.
+5. **Each input spawns a substream with additional operations:** `order.lines().stream().filter(...).map(...)`.
 
-Một pipeline `flatMap` có thể cho thấy rõ **đường đi của phần tử con** và cho phép viết filter/map riêng trên Stream con. Nhưng phải quyết định liệu việc “mở” từng Stream con có chi phí đáng kể trong workload thật hay không.
+A `flatMap` pipeline highlights the **child element flow** and lets you chain substream filter/map operations cleanly. Still, determine whether "opening" each substream carries meaningful overhead in real workloads.
 
-### Lựa chọn không nên chỉ dựa trên số dòng code
+### Do not choose purely by line count
 
-`flatMap` không mặc định sai hoặc chậm. Nó có thể phù hợp hơn `mapMulti` khi cần ghép các pipeline con có nhiều thao tác, khi nguồn đã là Stream hoặc khi sự rõ ràng quan trọng hơn lợi ích cấp phát nhỏ.
+`flatMap` is neither wrong nor slow by default. It can suit better than `mapMulti` when composing multi-stage sub-pipelines, when sources are already Streams, or when clarity outweighs tiny allocation savings.
 
-Ngược lại, nếu tất cả callback chỉ là:
+Conversely, if the entire callback is just:
 
 ```java
 .flatMap(order -> order.lines().stream())
 ```
 
-thì dùng `mapMulti` có thể tránh tạo một Stream con rõ ràng cho mỗi đơn ở **mã người dùng**, nhưng phải đánh giá theo implementation JDK và số phần tử thực.
+then `mapMulti` can avoid explicitly creating a substream per order in **user code**, though true performance depends on the JDK implementation and actual element counts.
 
-## 11. Khi nào ưu tiên mapMulti?
+## 11. When to prefer mapMulti?
 
-`mapMulti` đặc biệt dễ diễn đạt khi một phần tử có thể:
+`mapMulti` is especially expressive when an element may:
 
-- Không sinh kết quả, tương đương filter.
-- Sinh một kết quả, tương đương map có điều kiện.
-- Sinh vài kết quả bằng một vòng lặp ngắn.
-- Chọn nhánh để phát các dạng kết quả khác nhau cùng kiểu `R`.
+- Emit zero results, acting like a filter.
+- Emit one result, acting like a conditional map.
+- Emit a few results via a short loop.
+- Branch to emit different shapes sharing a common type `R`.
 
-Ví dụ chuyển các dòng văn bản thành `int` mà không tạo Stream con:
+Example parsing text lines into `int` without creating substreams:
 
 ```java
 List<Integer> ids = List.of("10", "", "20").stream()
@@ -666,11 +666,11 @@ List<Integer> ids = List.of("10", "", "20").stream()
 // [10, 20]
 ```
 
-**Chú ý:** `Integer.parseInt` vẫn ném lỗi với dữ liệu như `"abc"`. Không đặt `catch(Exception ignored)` rồi âm thầm loại bỏ input sai nếu business contract phải ghi nhận lỗi.
+**Note:** `Integer.parseInt` still throws on input like `"abc"`. Never add `catch(Exception ignored)` to silently drop bad inputs if the business contract requires recording errors.
 
-### Phân nhánh thành nhiều bản ghi
+### Branching into multiple records
 
-Một event có thể tạo 0..2 hành động **dữ liệu**:
+An event can produce 0..2 **data** actions:
 
 ```java
 record Alert(String kind, String id) {}
@@ -688,24 +688,24 @@ List<Alert> alerts = List.of("warn-1", "error-2").stream()
     .toList();
 ```
 
-Kết quả gồm một alert WARN và hai alert ERROR/AUDIT của sự kiện thứ hai. Đây chỉ là **tạo dữ liệu sự kiện trong Stream**; `out.accept` không đồng nghĩa đã gửi email, đã ghi broker hoặc đã commit audit vào database.
+The result contains one WARN alert and two ERROR/AUDIT alerts for the second event. This only **constructs event data in the Stream**; `out.accept` does not mean emails were sent, broker writes occurred, or audit records were committed to a database.
 
-### Không giữ downstream Consumer sang lúc khác
+### Do not retain the downstream Consumer for later
 
-Sai ý tưởng:
+Broken idea:
 
 ```java
-// Pseudocode SAI: sử dụng downstream sau khi mapper kết thúc.
+// WRONG pseudocode: using downstream after mapper returns.
 stream.mapMulti((value, out) -> {
     executor.submit(() -> out.accept(transform(value)));
 });
 ```
 
-Callback của `mapMulti` phải phát phần tử **ngay trong lần gọi hiện tại**. Không gửi `out` qua thread/background task, không lưu nó vào biến static/field và không dùng nó sau khi mapper trả về. Nếu cần async I/O, hãy dùng một API bất đồng bộ có completion/ordering/backpressure rõ rồi biến **kết quả đã hoàn tất** thành Stream ở ranh giới thích hợp.
+A `mapMulti` callback must emit elements **synchronously within the current invocation**. Never pass `out` to threads/background tasks, store it in static/instance fields, or use it after the mapper returns. For async I/O, use an async API with explicit completion/ordering/backpressure and turn **completed results** into a Stream at an appropriate boundary.
 
-## 12. Kiểu generic, type witness và xử lý nhiều kiểu đầu ra
+## 12. Generics, type witnesses, and handling multiple output types
 
-`mapMulti` thường cần thông tin kiểu `R` tường minh vì Java chỉ nhìn thấy lời gọi `out.accept` bên trong lambda. Khi chuỗi pipeline thiếu target typing rõ, compiler có thể suy luận `Object`.
+`mapMulti` often needs an explicit `R` type argument because Java only sees `out.accept` calls inside the lambda. When the pipeline lacks clear target typing, the compiler may infer `Object`.
 
 ```java
 List<Integer> result = List.of("1", "", "2").stream()
@@ -715,7 +715,7 @@ List<Integer> result = List.of("1", "", "2").stream()
     .toList();
 ```
 
-Dấu `.<Integer>` chỉ ra rõ kiểu đầu ra. Với `flatMap`, kiểu thường suy ra từ `Stream<Integer>` mà mapper trả về:
+`.<Integer>` states the output type explicitly. With `flatMap`, the type is usually inferred from the `Stream<Integer>` returned by the mapper:
 
 ```java
 List<Integer> result = List.of("1", "", "2").stream()
@@ -725,18 +725,18 @@ List<Integer> result = List.of("1", "", "2").stream()
     .toList();
 ```
 
-### Không nên phát các kiểu khác nhau không có hợp đồng chung
+### Do not emit unrelated types without a shared contract
 
 ```java
-// Pseudocode đáng ngờ: vừa số nguyên vừa chuỗi,
-// khiến downstream khó giữ schema ổn định.
+// Questionable pseudocode: mixing integers and strings,
+// making schema stability hard for downstream.
 .<Object>mapMulti((raw, out) -> {
     out.accept(123);
     out.accept("123");
 })
 ```
 
-Trong pipeline `DATA_PROCESSING`, nên định nghĩa type chung như `ValidationResult` hoặc sealed interface nếu thực sự cần các biến thể, để compile-time type kiểm tra được kết quả. Ví dụ:
+In `DATA_PROCESSING` pipelines, define a shared type such as `ValidationResult` or a sealed interface when variants are truly needed, so compile-time types check the outcome. Example:
 
 ```java
 sealed interface ParseOutcome
@@ -756,23 +756,23 @@ List<ParseOutcome> outcomes = List.of("100", "bad").stream()
     .toList();
 ```
 
-Ví dụ trên giữ lỗi như **dữ liệu** để phục vụ quarantine, thay vì im lặng bỏ mọi chuỗi không parse được. Nó chưa đầy đủ rule tiền tệ (currency, scale, overflow hoặc format), chỉ minh họa typed result.
+This example keeps failures as **data** for quarantine instead of silently dropping unparseable strings. It omits full currency rules (currency, scale, overflow, format), merely illustrating a typed result.
 
-## 13. Null, Optional và danh sách con vắng mặt
+## 13. Null, Optional, and absent child lists
 
-Dữ liệu nguồn thực tế có thể có:
+Real source data may contain:
 
-1. `lines=[]`: danh sách hợp lệ nhưng rỗng.
-2. `lines=null`: dữ liệu thiếu hoặc vi phạm schema, tùy hợp đồng.
-3. `line=null`: phần tử trong danh sách bị lỗi.
-4. `Optional.empty()`: kết quả tra cứu **không có giá trị** nhưng có thể là trường hợp hợp lệ.
-5. Một record con có trạng thái không đủ điều kiện được phát.
+1. `lines=[]`: valid but empty list.
+2. `lines=null`: missing data or schema violation, depending on contract.
+3. `line=null`: corrupted element inside the list.
+4. `Optional.empty()`: lookup result **has no value**, potentially a valid case.
+5. A child record whose status makes it ineligible for emission.
 
-**Đừng mặc định tất cả năm trường hợp đều là “không có contribution”.** Trong ví dụ mục 8, `lines=null` hoặc `line=null` là lỗi validation, còn `lines=[]` là hợp lệ.
+**Never assume all five cases mean "zero contribution."** In Section 8's example, `lines=null` or `line=null` are validation errors, whereas `lines=[]` is valid.
 
-### Null list — chọn reject hay coi như rỗng
+### Null list — reject vs treat as empty
 
-Khi hợp đồng nói `null` = “không có dòng”, ta *có thể* viết:
+When the contract says `null` = "no lines," you *can* write:
 
 ```java
 .flatMap(order -> order.lines() == null
@@ -780,9 +780,9 @@ Khi hợp đồng nói `null` = “không có dòng”, ta *có thể* viết:
     : order.lines().stream())
 ```
 
-Nhưng nếu `null` báo lỗi dữ liệu, dòng code này **che lỗi**. Cần validate và quarantine thay vì quy đổi sai thành rỗng.
+However, if `null` indicates corrupt data, this line **masks the error**. Validate and quarantine instead of silently converting to empty.
 
-### Optional.stream trong Java 9+
+### Optional.stream in Java 9+
 
 ```java
 List<Optional<String>> lookups = List.of(
@@ -797,17 +797,17 @@ List<String> customers = lookups.stream()
 // [c-01, c-02]
 ```
 
-`Optional::stream` tạo Stream có 0 hoặc 1 phần tử. Nếu business cần ghi nhận `REFERENCE_NOT_FOUND` cho mỗi `Optional.empty()`, không được chỉ làm phẳng rồi mất luôn source ID; phải mang một `LookupResult` chứa locator và outcome.
+`Optional::stream` creates a Stream of 0 or 1 element. If business rules require recording `REFERENCE_NOT_FOUND` for each `Optional.empty()`, do not simply flatten and lose the source ID; carry a `LookupResult` holding locator and outcome.
 
-### Stream.ofNullable và null mapper
+### Stream.ofNullable and null mappers
 
-`Stream.ofNullable(x)` (Java 9+) tạo luồng 0 phần tử nếu `x == null`, 1 phần tử nếu khác null. `flatMap` cũng coi mapper trả `null` như luồng rỗng theo contract. Dù vậy, người học nên dùng `Optional`, `Stream.empty()` hoặc error type theo chính sách, không dựa vào tính “nuốt null” để biến dữ liệu sai thành success.
+`Stream.ofNullable(x)` (Java 9+) creates a 0-element stream if `x == null`, or 1 element if non-null. `flatMap` also treats a `null` mapper return as an empty stream per contract. Even so, learners should use `Optional`, `Stream.empty()`, or typed error outcomes per policy rather than relying on "null swallowing" to turn invalid data into success.
 
-Trong `mapMulti`, callback phát `out.accept(null)` về mặt kiểu có thể được chấp nhận nhưng downstream collector/operation có thể từ chối null. Ngược lại, callback không gọi `accept` mới là “phát 0 phần tử”. Phân biệt **một phần tử có giá trị null** với **không có phần tử nào**.
+In `mapMulti`, emitting `out.accept(null)` is type-compatible, yet downstream collectors/operations may reject nulls. Conversely, never calling `accept` means "emit 0 elements." Distinguish **one null-valued element** from **zero elements**.
 
-## 14. Làm phẳng nhiều cấp mà không đánh mất thông tin của cha
+## 14. Multi-level flattening without losing parent context
 
-Một mô hình ba cấp:
+A three-level model:
 
 ```text
 Department
@@ -818,9 +818,9 @@ Department
       └── Member
 ```
 
-Muốn trả `MemberReference(departmentId,teamId,memberId)`, cần mang đủ hai parent ID.
+To emit `MemberReference(departmentId,teamId,memberId)`, you must carry both parent IDs.
 
-Ví dụ rút gọn với các record Java 17:
+Concise example with Java 17 records:
 
 ```java
 record Member(String id) {}
@@ -830,7 +830,7 @@ record MemberReference(
     String departmentId, String teamId, String memberId) {}
 ```
 
-Cách `flatMap` giữ context qua lambda lồng:
+Using `flatMap` keeping context via nested lambdas:
 
 ```java
 List<MemberReference> refs = departments.stream()
@@ -841,7 +841,7 @@ List<MemberReference> refs = departments.stream()
     .toList();
 ```
 
-Cách `mapMulti` phát trực tiếp:
+Using `mapMulti` emitting directly:
 
 ```java
 List<MemberReference> refs = departments.stream()
@@ -856,23 +856,23 @@ List<MemberReference> refs = departments.stream()
     .toList();
 ```
 
-Đoạn code minh họa giả định `departments: List<Department>` đã được khởi tạo và mọi danh sách không null. Nếu cần validate source, thực hiện trước khi flatten.
+These snippets assume `departments: List<Department>` is initialized and all lists are non-null. If source validation is needed, perform it prior to flattening.
 
-### Flatten chỉ những gì có nghĩa
+### Flatten only what makes sense
 
-Không nhất thiết **mọi** cấp đều nên làm phẳng. Nếu nghiệp vụ tính `COUNT(departments)` hoặc `COUNT(teams)`, flatten tới Member sẽ thay đơn vị đếm. Với dữ liệu nhiều-nhiều, flatten có thể tạo nhiều `MemberReference` cho cùng member trong các team khác nhau; cần quyết định uniqueness theo `(departmentId,teamId,memberId)` hay `memberId`.
+Not **every** level should be flattened. If business logic computes `COUNT(departments)` or `COUNT(teams)`, flattening down to Member changes the counted unit. With many-to-many data, flattening can emit multiple `MemberReference` rows for the same member across teams; decide whether uniqueness is by `(departmentId,teamId,memberId)` or `memberId`.
 
-## 15. Các biến thể primitive: flatMapToInt và mapMultiToInt
+## 15. Primitive variants: flatMapToInt and mapMultiToInt
 
-Nếu mỗi bản ghi sinh các giá trị số nguyên/thực và cần aggregate, Java Stream có phiên bản primitive giúp tránh một số chi phí boxing:
+When each record emits numeric primitive values for aggregation, Java Streams offer primitive specializations avoiding some boxing cost:
 
-- `flatMapToInt`, `flatMapToLong`, `flatMapToDouble` trả `IntStream`, `LongStream`, `DoubleStream`.
-- `mapMultiToInt`, `mapMultiToLong`, `mapMultiToDouble` phát trực tiếp primitive consumer và trả primitive stream.
-- `mapToInt`/`mapToLong` chỉ biến **một** phần tử thành **một** primitive; không flatten 0..N.
+- `flatMapToInt`, `flatMapToLong`, `flatMapToDouble` return `IntStream`, `LongStream`, `DoubleStream`.
+- `mapMultiToInt`, `mapMultiToLong`, `mapMultiToDouble` invoke primitive consumers directly and return primitive streams.
+- `mapToInt`/`mapToLong` turn **one** element into **one** primitive; they do not flatten 0..N.
 
-### Ví dụ đếm tổng số đơn vị hàng PAID
+### Example summing total PAID item units
 
-Với `source` và các kiểu ở mục 8:
+Using `source` and types from Section 8:
 
 ```java
 int unitsViaFlatMap = source.stream()
@@ -890,18 +890,18 @@ int unitsViaMapMulti = source.stream()
         }
     })
     .sum();
-// Cùng bằng 12 với dữ liệu mẫu.
+// Both equal 12 for the sample data.
 ```
 
-Lưu ý hai đoạn tập trung vào flatten/aggregate, giả định input đã qua validation như ví dụ chính. Trong pipeline thực, validate phải được bố trí nhất quán, không chỉ tin số `quantity` hợp lệ.
+Note that both snippets focus on flatten/aggregate, assuming inputs passed validation as in the main example. In real pipelines, validation must be placed consistently rather than trusting `quantity` blindly.
 
-### Tràn số và tiền tệ
+### Overflow and currency
 
-`IntStream.sum()` hay `LongStream.sum()` không tự bảo đảm báo lỗi khi tràn; một lượng hàng lớn có thể cần `long` và `Math.addExact` hoặc `BigInteger`. Không chuyển tiền USD sang `double` để chạy `mapMultiToDouble` nếu cần đối soát chính xác theo tiền tệ. Có thể lưu **minor units** theo `long` nếu quy tắc currency/scale và giới hạn tràn được kiểm soát.
+`IntStream.sum()` and `LongStream.sum()` do not automatically signal overflow; large unit volumes may require `long` with `Math.addExact` or `BigInteger`. Never convert USD amounts to `double` to run `mapMultiToDouble` if exact currency reconciliation is required. You may store **minor units** in `long` when currency/scale rules and overflow bounds are controlled.
 
-## 16. Thứ tự, kết quả ổn định và tác động của unordered source
+## 16. Ordering, deterministic output, and unordered sources
 
-Một `List<Order>` trong Java có **encounter order**. Nếu dùng `stream()` tuần tự, `flatMap` hoặc `mapMulti` phát các phần tử con theo thứ tự được mapper/callback tạo. Trong ví dụ chính, các dòng giữ thứ tự đơn hàng rồi thứ tự line của từng đơn.
+A Java `List<Order>` has **encounter order**. In sequential `stream()`, `flatMap` or `mapMulti` emits child elements in the order produced by the mapper/callback. In the main example, lines preserve order sequence and each order's line order.
 
 ```text
 source List:
@@ -917,51 +917,51 @@ flatten output:
   l-01, l-02, l-03, l-05, l-06, l-07, l-08
 ```
 
-### Khi nào thứ tự không đáng tin?
+### When is order unreliable?
 
-- Duyệt `HashSet`/`HashMap` không có cam kết encounter order ổn định.
-- Dùng `unordered()` có thể bỏ bảo đảm encounter order ở các thao tác sau.
-- `parallelStream().forEach` không bảo đảm callback được gọi đúng thứ tự encounter.
-- Các operation/collector hoặc sink ngoài có thể không giữ thứ tự dù upstream Stream có order.
-- Khi nhiều task/enrichment hoàn thành bất đồng bộ, thứ tự completion không tự là thứ tự event time hay version.
+- Iterating `HashSet`/`HashMap` has no guaranteed encounter order.
+- Calling `unordered()` can drop encounter order guarantees for subsequent stages.
+- `parallelStream().forEach` does not guarantee callback order matches encounter order.
+- External operations, collectors, or sinks may not retain order even when the upstream Stream is ordered.
+- When multiple enrichment tasks finish asynchronously, completion order is neither event-time nor version order.
 
-Nếu cần deterministic output cho file hoặc checksum, dùng khóa sắp xếp **đã định nghĩa trong nghiệp vụ**, ví dụ `(orderId,lineOrdinal)` hoặc `(eventTime,eventId)` và sort theo comparator. Không coi `HashMap` iteration order là một phần của hợp đồng.
+When deterministic output is needed for files or checksums, sort by a **business-defined sort key**, such as `(orderId,lineOrdinal)` or `(eventTime,eventId)` with a comparator. Never make `HashMap` iteration order part of a contract.
 
-### Đừng dùng thứ tự để thay idempotency
+### Do not use order as a substitute for idempotency
 
-Hai bản sao cùng `lineId` ở hai vị trí khác nhau vẫn được `flatMap`/`mapMulti` phát hai lần. `sorted()` chỉ đổi vị trí, không làm duplicate biến mất. `distinct()` dùng `equals/hashCode` và giữ state, chưa chắc đúng khóa business. Cần dedup theo `(source,eventId,lineId,revision)` hoặc ledger theo hợp đồng.
+Two copies of the same `lineId` at different positions are still emitted twice by `flatMap`/`mapMulti`. `sorted()` only changes position, without eliminating duplicates. `distinct()` relies on `equals/hashCode` and maintains state, which may not match business keys. Deduplicate by `(source,eventId,lineId,revision)` or a ledger per contract.
 
-## 17. Lazy evaluation, short-circuit và chi phí mở rộng
+## 17. Lazy evaluation, short-circuiting, and expansion costs
 
-Cả `flatMap` và `mapMulti` là **intermediate operations**. Chúng không chạy chỉ vì ta khai báo pipeline:
+Both `flatMap` and `mapMulti` are **intermediate operations**. They do not run merely upon pipeline declaration:
 
 ```java
 Stream<LineContribution> pipeline = source.stream()
     .flatMap(order -> order.lines().stream()
         .map(line -> contribution(order, line)));
 
-// Chưa thực hiện terminal operation.
-// Giả sử source đã validate và ví dụ chỉ làm rõ tính lazy.
-long count = pipeline.count(); // Bây giờ mới thực thi pipeline.
+// No terminal operation executed yet.
+// Assuming source is already validated; example illustrates laziness.
+long count = pipeline.count(); // Now the pipeline executes.
 ```
 
-### Short-circuit không phải cam kết mapper chỉ xử lý đúng N phần tử
+### Short-circuiting does not promise the mapper processes only N elements
 
-`findFirst`, `anyMatch` và `limit` có thể dừng một pipeline sớm. Nhưng cách các thao tác flatten tiến hành một **Stream con** hoặc một **callback mapMulti** là chi tiết phải cẩn thận:
+`findFirst`, `anyMatch`, and `limit` can stop a pipeline early. However, how flattening operations handle a **child Stream** or a **`mapMulti` callback** requires caution:
 
-- `mapMulti` callback có thể phát nhiều phần tử trong một lần gọi. `Consumer` do `mapMulti` nhận **không cung cấp tín hiệu “downstream đã đủ”** ở kiểu API, nên không được dựa vào `limit(5)` để bảo đảm callback không tạo hơn năm output.
-- Mô tả implementation mặc định của `mapMulti` cho phép gom các kết quả mapper vào buffer rồi làm phẳng, vì vậy một input có triệu phần tử con vẫn có thể gây allocation hoặc công việc lớn trước khi downstream nhận đủ.
-- `flatMap` với Stream con rất lớn cũng không phải công cụ áp quota; khả năng hủy sớm/phát từng phần tử phụ thuộc operation và implementation trong giới hạn contract.
-- Khi terminal operation là `count()` hoặc `findFirst()`, không được nhét mutation/ghi database quan trọng vào `peek`/mapper rồi giả định mỗi input được thực thi đúng một lần.
+- A `mapMulti` callback can emit many elements in one call. The `Consumer` passed to `mapMulti` **provides no "downstream is full/done" signal** at the API level, so never rely on `limit(5)` to guarantee the callback emits at most five outputs.
+- The API specification's default `mapMulti` implementation may buffer mapper outputs before flattening, meaning a single input with millions of child elements can trigger huge allocations or work before downstream gets enough.
+- `flatMap` with massive substreams is also not a quota mechanism; early cancellation/element-by-element pulling depends on operations and implementations within contract limits.
+- When the terminal is `count()` or `findFirst()`, never hide critical mutations/DB writes inside `peek`/mappers expecting each input to run once.
 
-**Nếu cần xử lý giới hạn N phần tử theo nghĩa nghiệp vụ**, hãy biểu diễn limit tại đúng tầng dữ liệu, rồi kiểm chứng event coverage, không chỉ đặt `limit` cuối pipeline và suy rằng toàn bộ upstream chi phí cũng bị giới hạn.
+**If business requires capping at N elements**, express the limit at the proper data layer and verify event coverage, rather than appending `limit` at the end and assuming all upstream costs are bounded.
 
-## 18. Side effect trong mapper, mapMulti callback và parallel Stream
+## 18. Side effects in mappers, mapMulti callbacks, and parallel Streams
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
-// Pseudocode KHÔNG NÊN: gửi tiền hoặc ghi DB trong mapper.
+// AVOID pseudocode: sending money or writing DB inside a mapper.
 source.parallelStream()
     .<LineContribution>mapMulti((order, out) -> {
         for (OrderLine line : order.lines()) {
@@ -974,79 +974,79 @@ source.parallelStream()
     .count();
 ```
 
-Vì Stream có thể thực thi song song, bị hủy sớm hoặc được cấu trúc để tránh một số thao tác trung gian theo quy tắc optimization, logic side effect quan trọng **không được dựa vào số lần gọi mapper**. Ngoài ra, database write đang nằm ngoài transaction/source ACK; khi job retry có thể cộng trùng.
+Because a Stream can execute in parallel, cancel early, or optimize away intermediate operations, critical side effects **must not rely on mapper call counts**. Moreover, DB writes sit outside transactions/source ACKs; job retries risk double-counting.
 
-### Cách đúng về mặt phân lớp
+### Proper layered design
 
-1. **Flatten trong phép biến đổi thuần:** tạo dữ liệu `LineContribution`, không ghi side effect.
-2. **Validate/dedup theo business ID** và group bằng phép tổng hợp có điều kiện rõ.
-3. **Commit output** qua sink có idempotency, transaction hoặc absolute/versioned upsert.
-4. **ACK/checkpoint** source sau khi hiệu lực an toàn theo giao thức.
-5. Ghi metric attempts và effective contributions **tách riêng**.
+1. **Flatten in pure transformations:** emit `LineContribution` data without side effects.
+2. **Validate/dedup by business ID** and group using explicit conditional aggregations.
+3. **Commit outputs** via sinks supporting idempotency, transactions, or absolute/versioned upserts.
+4. **ACK/checkpoint** the source after effects are durably secured per protocol.
+5. Track attempt metrics and effective contributions **separately**.
 
-### Parallel và shared state
+### Parallelism and shared state
 
-Không viết:
+Do not write:
 
 ```java
 Map<String, BigDecimal> totals = new HashMap<>();
 source.parallelStream().forEach(order -> {
-    // SAI: HashMap mutable không đồng bộ giữa threads.
+    // WRONG: unsynchronized mutable HashMap across threads.
     totals.merge(order.customerId(),
         new BigDecimal("1.00"), BigDecimal::add);
 });
 ```
 
-Dùng collector/aggregation thích hợp hoặc thiết kế phân vùng và merge; với tiền tệ, ưu tiên `BigDecimal`/minor units rõ chính sách rounding. `mapMulti` không làm một callback trở nên thread-safe.
+Use an appropriate collector/aggregation or partitioned merge design; for currency, prefer `BigDecimal`/minor units with clear rounding rules. `mapMulti` does not make a callback thread-safe.
 
-### Kiểm soát thứ tự và kết quả của parallel
+### Controlling ordering and parallel results
 
-Với Stream có encounter order và terminal `toList()`, kết quả theo contract giữ encounter order, nhưng không được suy ra **lệnh bên trong mapper** diễn ra theo thứ tự đó khi chạy parallel. Điều này rất quan trọng với `first/last`, CDC revision, API quota và side effect.
-## 19. Hiệu năng và độ phức tạp: chọn API theo dữ liệu, không theo khẩu hiệu
+With an ordered Stream and terminal `toList()`, the result preserves encounter order per contract, yet you must not infer that **mapper invocations execute** in that order under parallelism. This is critical for `first/last`, CDC revisions, API quotas, and side effects.
+## 19. Performance and Complexity: choose APIs by data, not slogans
 
-Gọi `N` là số phần tử cha và `M` là **tổng số phần tử con được xét** trước/hoặc sau filter theo phạm vi được nêu. Nếu một phép flatten duyệt mỗi phần tử cha và con đúng một lần, chi phí xử lý thuần thường cỡ:
+Let `N` be the parent element count and `M` be the **total child elements considered** before or after filtering as specified. If flattening visits each parent and child once, pure traversal cost is typically around:
 
 \[
 T(N,M)=O(N+M)
 \]
 
-chưa tính chi phí mapper, chuẩn hóa tiền tệ, I/O, join và collector.
+excluding mapper costs, monetary normalization, I/O, joins, and collectors.
 
-Điều đó không nói hai API có **cùng allocation profile**:
+That does not mean both APIs have the **same allocation profile**:
 
-| Đặc điểm | `flatMap` | `mapMulti` |
+| Characteristic | `flatMap` | `mapMulti` |
 |---|---|---|
-| Mapper trả | Stream con | Gọi Consumer 0..N lần |
-| Dễ ghép với API trả Stream | Có | Có thể phải viết vòng lặp hoặc adapter |
-| Mã tạo Stream con cho từng parent | Thường có | Không bắt buộc ở mã người dùng |
-| Một parent chỉ sinh 0..2 kết quả | Hợp lệ | Thường rất trực tiếp |
-| Nhiều cấp lồng nhau | Dễ xâu chuỗi Stream con | Dùng nested loops/callback |
-| Generic inference | Thường suy ra từ Stream con | Đôi khi cần `.<R>mapMulti` |
-| Đóng Stream con gắn tài nguyên | `flatMap` có contract đóng stream con | `mapMulti` không nhận Stream con làm kết quả |
-| Dùng với parallel | Theo contract Stream | Theo contract Stream; không tự an toàn side effect |
-| Hiệu năng tuyệt đối | Phụ thuộc source/JDK/workload | Phụ thuộc source/JDK/workload/implementation |
+| Mapper returns | Child Stream | Calls Consumer 0..N times |
+| Easy integration with Stream-returning APIs | Yes | May require a loop or adapter |
+| User-code child Stream allocation per parent | Usually yes | Not required in user code |
+| Parent emits only 0..2 results | Valid | Often very direct |
+| Multi-level nesting | Easy to chain child Streams | Uses nested loops/callbacks |
+| Generic inference | Usually inferred from child Stream | Sometimes needs `.<R>mapMulti` |
+| Closing resource-backed child Streams | `flatMap` has substream closing contract | `mapMulti` takes no child Stream return |
+| Parallel compatibility | Per Stream contract | Per Stream contract; not side-effect safe |
+| Absolute performance | Depends on source/JDK/workload | Depends on source/JDK/workload/implementation |
 
-### Đặc biệt: `mapMulti` không được cam kết “zero allocation”
+### Specifically: `mapMulti` does not promise "zero allocation"
 
-Tài liệu API mô tả **default implementation** của `mapMulti` có thể dùng buffer và `flatMap` để biểu diễn kết quả. Một implementation được tối ưu có thể giảm overhead ở trường hợp mỗi input sinh ít phần tử, nhưng **không** được tuyên bố mọi JDK 17/collector/pipeline đều tránh allocation.
+The API docs note that the **default implementation** of `mapMulti` may buffer and use `flatMap`. Optimized implementations can reduce overhead when each input emits few items, yet **you cannot claim** every JDK 17/collector/pipeline avoids allocations.
 
-Cần đo trên **JDK mục tiêu**, với JIT warm-up, workload ổn định, heap/GC và cùng điều kiện đầu vào. Một benchmark rất nhỏ có thể bị overhead của test, compiler optimizations hoặc chi phí logging che khuất.
+Measure on the **target JDK** with JIT warm-up, steady workloads, heap/GC profiling, and identical inputs. Microbenchmarks can easily be skewed by test overhead, compiler optimizations, or logging costs.
 
-### Khi mỗi parent sinh hàng triệu child
+### When each parent emits millions of children
 
-`mapMulti` callback tạo tất cả output của một parent bằng cách liên tục gọi `accept`. Nếu implementation phải buffer các output đó, bộ nhớ tạm có thể rất lớn. `flatMap` từ Stream con có khả năng diễn đạt nguồn phát lười từng phần tử, nhưng không có bảo đảm tổng thể rằng mọi tổ hợp `flatMap + limit + collector` đều không giữ buffer.
+A `mapMulti` callback produces all children of a parent by calling `accept` repeatedly. If the implementation must buffer those outputs, temporary memory can spike. `flatMap` over a lazy substream can express pull-based generation, yet there is no blanket guarantee that every `flatMap + limit + collector` combination avoids buffering.
 
-Với dữ liệu quá lớn:
-- Cân nhắc giới hạn số child bằng **hợp đồng nghiệp vụ**, không chỉ `limit` ở cuối.
-- Không dùng `toList()` nếu mục tiêu chỉ là aggregate per key mà kết quả phẳng rất lớn.
-- Kiểm soát số nhóm `U`, kích thước state, tài nguyên nguồn và chi phí terminal collector.
-- Nếu cần xử lý phân tán, đo **network shuffle, skew, spill, checkpoint**, không chỉ nanosecond cho callback flatten.
+For very large data:
+- Cap child expansion via **business contracts**, not just a trailing `limit`.
+- Avoid `toList()` if the goal is per-key aggregation and flattened output is huge.
+- Monitor group count `U`, state size, source resources, and terminal collector costs.
+- In distributed setups, measure **network shuffle, skew, spill, and checkpoints**, not just nanoseconds inside the flatten callback.
 
-## 20. Bộ nhớ: toList hay collect theo từng nhóm?
+## 20. Memory: toList or collect directly by group?
 
-Với ví dụ mục 8, hai cách tạo `List<LineContribution>` rồi gọi `summarize` giúp đối chiếu dễ dàng. Nhưng trong batch thật, một triệu đơn có thể tạo mười triệu dòng, khiến `toList()` giữ nhiều object trung gian.
+In Section 8, creating `List<LineContribution>` before calling `summarize` makes reconciliation easy. In real batches, however, one million orders might expand into ten million lines, making `toList()` hold many intermediate objects.
 
-Có thể **flatten rồi group trực tiếp** để không lưu một List phẳng hoàn chỉnh:
+You can **flatten and group directly** without storing a full flat List:
 
 ```java
 Map<String, Stats> totals = source.stream()
@@ -1061,27 +1061,27 @@ Map<String, Stats> totals = source.stream()
     ));
 ```
 
-Đây là code được thiết kế để đặt bên trong `FlattenOrdersExample` ở mục 8, nơi `Stats`/`contribution` đã được khai báo. Đổi `flatMap` sang `.<LineContribution>mapMulti(...)` ở phần giữa sẽ cho cùng ngữ nghĩa nếu giữ validation và điều kiện lọc.
+This snippet is designed to sit inside `FlattenOrdersExample` from Section 8, where `Stats` and `contribution` are declared. Swapping `flatMap` for `.<LineContribution>mapMulti(...)` in the middle gives identical semantics when validation and filters stay intact.
 
-**Bộ nhớ `groupBy` không bằng O(1) chỉ vì không có List trung gian.** Với `U` khóa khách hàng duy nhất, map tổng hợp thường cần bộ nhớ tương ứng `U`, cộng overhead của collector/allocator. Với hot key hoặc lượng khóa rất lớn, cần thiết kế partial aggregation, spill, partitioning hoặc external state.
+**`groupBy` memory is not O(1) just because no intermediate List exists.** With `U` unique customer keys, the summary map still requires memory proportional to `U`, plus collector/allocator overhead. For hot keys or massive key counts, design partial aggregations, spill, partitioning, or external state.
 
-### Dung lượng input và output
+### Input and output volumes
 
-Một pipeline có thể có:
-- `N=100.000` đơn.
-- `M=2.000.000` dòng sau flatten.
-- `U=8.000` khách khác nhau.
+A pipeline may have:
+- `N=100,000` orders.
+- `M=2,000,000` lines after flattening.
+- `U=8,000` distinct customers.
 
-`toList()` giữ cỡ M phần tử phẳng, còn `collect(toMap)` giữ cỡ U nhóm (bỏ qua các buffer/phụ thuộc implementation). Nếu chỉ cần báo cáo theo khách, **không nhất thiết lưu tất cả `LineContribution` trong RAM**; nhưng để audit từng dòng, có thể cần ledger hoặc file versioned tách biệt.
+`toList()` retains ~M flat elements, whereas `collect(toMap)` retains ~U groups (excluding implementation-specific buffers). If only customer summaries are needed, **you do not need to retain every `LineContribution` in RAM**; for line-level audits, keep a separate versioned ledger or file.
 
-## 21. Tài nguyên: Stream con, Files.lines và đóng nguồn
+## 21. Resources: child Streams, Files.lines, and closing sources
 
-Streams gắn với file, socket, database cursor hoặc tài nguyên I/O có vòng đời khác với List trong RAM. `Stream` extends `AutoCloseable`, nhưng **terminal operation không tự đóng một outer resource stream**.
+Streams tied to files, sockets, database cursors, or I/O resources have a different lifecycle from in-memory Lists. `Stream` extends `AutoCloseable`, yet **terminal operations do not automatically close an outer resource stream**.
 
-Ví dụ với file văn bản UTF-8:
+Example with a UTF-8 text file:
 
 ```java
-// Đặt trong phương thức có throws IOException và import
+// Place in a method declaring throws IOException and import
 // java.nio.file.Files, java.nio.file.Path,
 // java.nio.charset.StandardCharsets, java.util.stream.Stream.
 try (Stream<String> fileLines =
@@ -1093,71 +1093,71 @@ try (Stream<String> fileLines =
 }
 ```
 
-Khi hoàn thành hoặc có exception, try-with-resources đóng `fileLines`. Với `flatMap`, các Stream **do mapper trả** được đóng theo contract khi xử lý xong; song vẫn phải đóng outer stream nguồn nếu nó sở hữu resource.
+Upon completion or exception, try-with-resources closes `fileLines`. With `flatMap`, Streams **returned by the mapper** are closed per contract when consumed; nevertheless, you must still close the outer source stream if it owns a resource.
 
-### Cẩn thận với Stream con mở file
+### Caution with file-opening child Streams
 
 ```java
-// Pseudocode minh họa:
-// với mỗi path, mở một Stream<String> bằng Files.lines.
-// Chỉ dùng nếu quản lý IOException, giới hạn tài nguyên và
-// đóng outer Stream<Path> đúng theo contract.
+// Illustrative pseudocode:
+// for each path, open a Stream<String> via Files.lines.
+// Use only if managing IOException, resource limits, and
+// closing the outer Stream<Path> properly per contract.
 paths.flatMap(filePath -> openLines(filePath))
      .forEach(this::handleLine);
 ```
 
-Ở đây `openLines` phải có hợp đồng trả Stream có thể đóng và xử lý lỗi mở file; `handleLine` không nên tự tạo side effect không idempotent. Mẫu này không tự động thích hợp cho hàng triệu file/network connections.
+Here `openLines` must return a closeable Stream and handle file-open errors; `handleLine` must not produce non-idempotent side effects. This pattern does not automatically scale to millions of files or network connections.
 
-### Đối với mapMulti
+### Regarding mapMulti
 
-`mapMulti` không nhận một Stream con để có thể tự đóng sau callback. Nếu callback mở file/cursor, code callback phải tự bảo đảm đóng tài nguyên; tốt hơn nên tách đọc I/O ra khỏi thao tác flatten và dùng một adapter nguồn có vòng đời minh bạch.
+`mapMulti` receives no child Stream to close automatically after the callback. If a callback opens a file/cursor, callback code must close that resource itself; better yet, separate I/O reading from flattening using a source adapter with a clear lifecycle.
 
-### Lỗi I/O và việc đã emit một phần
+### I/O errors after partial emission
 
-Khi một mapper đã phát một số phần tử rồi ném `UncheckedIOException`, terminal operation có thể đã xử lý một phần đầu ra trong RAM hoặc đã chạy các side effect ở downstream. Không được coi “stream ném exception” nghĩa là sink chắc chắn chưa có hiệu lực. Cần transaction/idempotency/manifest khi ghi đầu ra thật.
+When a mapper has emitted some elements and then throws `UncheckedIOException`, the terminal operation may already have processed partial output in RAM or run downstream side effects. Never assume "stream threw an exception" means the sink definitely had no effect. Real output writes require transactions/idempotency/manifests.
 
-## 22. FlatMap không sửa lỗi join một-nhiều hoặc bùng nổ cardinality
+## 22. FlatMap does not fix 1:N join bugs or cardinality explosions
 
-Trong pipeline dữ liệu, một `payment` đôi khi được làm giàu bằng nhiều bản ghi `customer_profile` từ một API. Dùng:
+In data pipelines, a `payment` is sometimes enriched with multiple `customer_profile` records from an API. Writing:
 
 ```java
-// Pseudocode: mỗi payment có thể khớp nhiều profile.
+// Pseudocode: each payment may match multiple profiles.
 payments.stream()
     .flatMap(payment -> profileLookup(payment.customerId())
         .stream()
         .map(profile -> join(payment, profile)));
 ```
 
-thực hiện phép mở rộng **một-nhiều**. Nếu nghiệp vụ mong một payment khớp **đúng một** profile tại thời điểm giao dịch, việc phát tất cả profile là lỗi cardinality, không phải chỉ lựa chọn API.
+performs a **one-to-many** expansion. If business logic expects a payment to match **exactly one** profile at transaction time, emitting all profiles is a cardinality bug, not just an API style choice.
 
-Giả sử:
-- `10.000` giao dịch cùng khách.
-- `20` profile lịch sử của khách đó.
-- Join không chọn phiên bản hiệu lực.
+Suppose:
+- `10,000` transactions for the same customer.
+- `20` historical profiles for that customer.
+- The join does not select the effective version.
 
-Kết quả có thể là:
+The result can be:
 
 \[
-10.000\times20=200.000\text{ cặp}.
+10,000\times20=200,000\text{ pairs.}
 \]
 
-Nếu sau join cộng `payment.amount` một lần cho **mỗi cặp**, doanh thu có thể bị nhân lên tới 20 lần.
+If you then add `payment.amount` once per **pair**, revenue can be inflated twentyfold.
 
-### Phải chốt phép join trước khi flatten
+### Lock down join semantics before flattening
 
-1. Xác định key và tính duy nhất của bảng lookup.
-2. Nếu cần profile theo thời điểm, chọn **as-of/temporal join** dựa trên event time và reference version.
-3. Nếu hợp đồng yêu cầu đúng một profile, báo `JOIN_CARDINALITY_VIOLATION` khi có nhiều.
-4. Nếu nghiệp vụ thực sự là một-nhiều, chốt đơn vị đếm và cách phân bổ doanh thu, không mặc định cộng nguyên số tiền trên mỗi bản ghi con.
-5. Giữ source/payment ID và reference ID trong result để debug.
-6. Đối soát số input, số matching keys và `output/input ratio`.
+1. Identify lookup keys and table uniqueness.
+2. When point-in-time profiles are needed, pick an **as-of/temporal join** using event time and reference version.
+3. If the contract requires exactly one profile, raise `JOIN_CARDINALITY_VIOLATION` when multiple match.
+4. If business truly is one-to-many, lock down counting units and revenue allocation instead of blindly summing the full amount on every child row.
+5. Keep source/payment IDs and reference IDs in outputs for debugging.
+6. Reconcile input count, matching key count, and `output/input ratio`.
 
-Thay `flatMap` bằng `mapMulti` **không sửa được lỗi business join**. Hai API đều có thể phát mọi cặp và nhân bản effect như nhau.
+Replacing `flatMap` with `mapMulti` **does not fix a broken business join**. Both APIs will emit all pairs and multiply effects identically.
 
-## 23. Batch hữu hạn: flatten theo chunk, không nhầm số record nguồn
+## 23. Finite batch: flatten by chunk, do not confuse source record counts
 
-Trong batch, có thể chia input thành các chunk có giới hạn:
- 
+In batch processing, inputs can be split into bounded chunks:
+
 ```mermaid
 flowchart LR
     S[(Immutable source snapshot)] --> C["Bounded chunks / source ranges"]
@@ -1168,11 +1168,11 @@ flowchart LR
     M --> P["Versioned report publish"]
 ```
 
-Một chunk có `1.000` Order và sinh `7.500` LineContribution là bình thường. **Không** so `recordsRead=1.000` trực tiếp với `flattenedCount=7.500` như thể đó là lỗi duplicate.
+A chunk with `1,000` Orders generating `7,500` LineContributions is normal. **Do not** compare `recordsRead=1,000` directly against `flattenedCount=7,500` as if it were a duplication error.
 
-### Bất biến theo tầng
+### Layered invariants
 
-Với tất cả Order hợp lệ:
+For all valid Orders:
 
 \[
 \mathrm{ordersRead}=
@@ -1180,21 +1180,21 @@ Với tất cả Order hợp lệ:
 \mathrm{otherStatusOrders}.
 \]
 
-Với đơn PAID, nếu không có lỗi child:
+For PAID orders, assuming no child errors:
 
 \[
 \mathrm{emittedLines}=
 \sum_{\mathrm{paid}\ o}|\mathrm{lines}(o)|.
 \]
 
-Nếu mọi dòng phát tạo đúng một `LineContribution`:
+If every emitted line produces exactly one `LineContribution`:
 
 \[
 \sum_k\mathrm{groupLineCount}[k]
 =\mathrm{emittedLines}.
 \]
 
-Doanh thu:
+Revenue:
 
 \[
 \sum_k\mathrm{groupAmount}[k]
@@ -1202,107 +1202,107 @@ Doanh thu:
 \ell.\mathrm{quantity}\times\ell.\mathrm{unitPrice}.
 \]
 
-Nếu có valid/rejected/duplicate và join expansion, cần thêm số đếm tương ứng, không lấy công thức đơn giản của dữ liệu mẫu để thay cho hợp đồng thật.
+If there are valid/rejected/duplicate counts and join expansions, include their corresponding counts rather than substituting this sample formula for a real contract.
 
-### Chunk retry
+### Chunk retries
 
-Khi chunk C7 có hai task attempt vì worker crash, cả hai có thể tạo cùng `LineContribution` và cùng `SUM/COUNT`. Coordinator chỉ nên nhận **một partial hợp lệ/chunk** hoặc dùng idempotent sink theo `(sourceSnapshotId,chunkId,reportVersion)`. Cách triển khai `flatMap`/`mapMulti` hoàn toàn không quyết định retry đúng hay sai.
+When chunk C7 runs two task attempts after a worker crash, both can produce identical `LineContribution`s and `SUM/COUNT`. The coordinator must accept **only one valid partial per chunk** or use an idempotent sink keyed by `(sourceSnapshotId,chunkId,reportVersion)`. Whether you wrote `flatMap` or `mapMulti` has nothing to do with retry correctness.
 
-Một báo cáo batch hoàn chỉnh cần manifest: input snapshot, chunk range, source/rule/reference version, recordsRead, childRowsEmitted, partial checksum và số nhóm hợp lệ. Chỉ publish khi đủ chunk và reconciliation PASS.
+A complete batch report needs a manifest: input snapshot, chunk ranges, source/rule/reference versions, recordsRead, childRowsEmitted, partial checksums, and valid group counts. Publish only when all chunks finish and reconciliation PASSes.
 
-## 24. Streaming/event time: Java Stream API không phải streaming engine
+## 24. Streaming/event time: Java Stream API is not a streaming engine
 
-`Stream<T>` trong Java Collections API là abstraction cho tính toán theo pipeline; nó **không tự cung cấp**:
+`Stream<T>` in the Java Collections API is an abstraction for pipeline computation; it **does not provide**:
 
-- Event-time watermark.
-- Stateful keyed window trên cluster.
-- Broker offset/checkpoint.
-- Backpressure xuyên network.
-- Retry/rescale/fencing.
-- Exactly-once effect tại sink.
-- Quota dependency hoặc trạng thái CDC.
+- Event-time watermarks.
+- Stateful keyed windows across a cluster.
+- Broker offsets/checkpoints.
+- Network backpressure.
+- Retries/rescaling/fencing.
+- Exactly-once effects at sinks.
+- Dependency quotas or CDC state.
 
-Có thể dùng `flatMap`/`mapMulti` trong một bước xử lý event của ứng dụng streaming, nhưng cần engine/giao thức nguồn–state–sink đảm nhiệm các phần trên.
+You can use `flatMap`/`mapMulti` inside an event-processing step of a streaming application, while relying on the engine/source–state–sink protocols for everything above.
 
-### Một event sinh nhiều output theo cửa sổ
+### One event emitting multiple outputs across windows
 
-Giả sử một sự kiện cần đóng góp vào nhiều cửa sổ trượt (*sliding windows*), phép `mapMulti` có thể phát 0..N bản ghi `(eventId,windowStart,amount)`. Đây là **mở rộng có chủ đích**. Nếu source replay lại cùng eventId, mọi output window có thể phát lại. Vì vậy sink cần khóa hiệu lực thích hợp, ví dụ:
+Suppose one event contributes to multiple *sliding windows*; `mapMulti` can emit 0..N `(eventId,windowStart,amount)` records. This is **intentional expansion**. If the source replays the same `eventId`, all window outputs may re-emit. Thus the sink needs an appropriate effect key, e.g.:
 
 ```text
 (source, eventId, windowStart, ruleVersion)
 ```
 
-Khóa chính xác còn tùy nghiệp vụ có revision/correction hay không. Với cửa sổ theo event time, không lấy thời điểm callback flatten thực thi để chọn window.
+Exact keys depend on whether revisions/corrections exist. For event-time windows, never use the time the flatten callback executes to pick the window.
 
-### Trạng thái và event đến muộn
+### State and late events
 
-Nếu eventTime=10:04 được xử lý lúc 10:08, nó vẫn thuộc cửa sổ `[10:00,10:05)` của tumbling 5 phút theo UTC. Nếu cửa sổ đã công bố, cần policy late update/retraction hoặc backfill. `flatMap` không tự đẩy event sang cửa sổ mới, nhưng mapper dùng `Instant.now()` sai mục đích có thể làm vậy.
+If `eventTime=10:04` is processed at `10:08`, it still belongs to the 5-minute UTC tumbling window `[10:00,10:05)`. If that window was already published, a late-update/retraction or backfill policy is needed. `flatMap` never pushes an event into a newer window by itself, though a mapper misusing `Instant.now()` can.
 
-### Xử lý liên tục và giới hạn bộ nhớ
+### Continuous processing and memory limits
 
-Một stream vô hạn không thể luôn `toList()` toàn bộ. Cần ranh giới window/chunk/batch có giới hạn, bộ nhớ state, bounded queue, cancellation và checkpoint. Làm phẳng trước khi buffer có thể tăng tốc độ output lên nhiều lần so với input; phải đo **expansion factor** và áp backpressure cho sink.
+An unbounded stream cannot call `toList()` on everything. You need bounded window/chunk/batch boundaries, state memory caps, bounded queues, cancellation, and checkpoints. Flattening before buffering can multiply output rates relative to input; measure the **expansion factor** and apply backpressure toward the sink.
 
-## 25. Phân tán và skew: một khóa nóng có thể nóng hơn sau flatten
+## 25. Distributed processing and skew: a hot key gets hotter after flattening
 
-Một input cha có thể sinh hàng nghìn phần tử con. Nếu nhiều Order đều thuộc khách `c-hot`, sau flatten những `LineContribution` này có thể dồn vào **một** reducer khi `groupBy(customerId)`:
- 
+A single parent input can yield thousands of child elements. If many Orders belong to customer `c-hot`, after flattening their `LineContribution`s can pile onto **one** reducer under `groupBy(customerId)`:
+
 ```text
 Input:
-  1.000 Order, trong đó 800 thuộc c-hot
+  1,000 Orders, of which 800 belong to c-hot
 
 Flatten:
-  5.000 LineContribution, trong đó 4.500 thuộc c-hot
+  5,000 LineContributions, of which 4,500 belong to c-hot
 
 Shuffle:
-  hash(customerId) → c-hot tập trung một partition
+  hash(customerId) → c-hot concentrates on one partition
 ```
 
-**Tăng số partition không tự chia một khóa nóng.** Nếu `SUM/COUNT` theo khách có tính kết hợp/giao hoán trên miền số học phù hợp, có thể dùng:
- 
-1. Partial local aggregation **trước shuffle** để giảm số dòng qua mạng.
-2. Salting `(customerId,shard)` nếu cần chia việc xử lý khóa nóng; sau đó merge partial theo customerId gốc.
-3. Bounded source/chunk size và spill/partitioned aggregation nếu state lớn.
-4. Metrics của max/median row count, byte shuffle, task duration, spill và checkpoint.
+**Increasing partition count does not split a hot key.** If per-customer `SUM/COUNT` is associative/commutative over the numeric domain, you can use:
 
-Nếu phép toán yêu cầu **ordering per payment**, CDC before/after hoặc session window, salting không được phá quyền sở hữu state/version. Chỉ flatten xong và phân tán ngẫu nhiên có thể khiến revision đến sai thứ tự, làm SUM/COUNT sai.
+1. Local partial aggregation **before shuffle** to reduce network rows.
+2. Salting `(customerId,shard)` when splitting hot-key work is needed, then merging partials by original `customerId`.
+3. Bounded source/chunk sizes and spill/partitioned aggregation for large state.
+4. Metrics for max/median row counts, shuffle bytes, task duration, spill, and checkpoints.
 
-### Hiệu lực của một dòng sau retry
+If operations require **per-payment ordering**, CDC before/after handling, or session windows, salting must not break state/version ownership. Simply flattening and distributing randomly can reorder revisions and corrupt `SUM/COUNT`.
 
-Một `LineContribution` nên có identity như `(orderId,lineId,revision)` hoặc `(eventId,lineId)`, tùy dữ liệu nguồn. Nếu một task bị retry sau khi sink đã commit delta, phát lại cùng các dòng có thể nhân đôi tiền nếu sink chỉ `SUM += delta`. Cần idempotent marker, absolute upsert theo version hoặc checkpoint-aware transaction; `mapMulti` không cung cấp bảo đảm này.
+### Effect of a row after retry
 
-## 26. Xử lý lỗi, validation và cách ly dữ liệu bị sai
+A `LineContribution` should carry an identity like `(orderId,lineId,revision)` or `(eventId,lineId)`, depending on source data. If a task retries after the sink committed a delta, re-emitting the same lines can double revenue if the sink merely does `SUM += delta`. Use idempotent markers, versioned absolute upserts, or checkpoint-aware transactions; `mapMulti` provides none of these.
 
-Một trong những cách làm sai phổ biến:
+## 26. Error handling, validation, and quarantining malformed data
+
+A common broken pattern:
 
 ```java
-// Pseudocode SAI về tính đầy đủ dữ liệu:
+// WRONG pseudocode for data completeness:
 rows.stream().<LineContribution>mapMulti((row, out) -> {
     try {
         out.accept(parse(row));
     } catch (Exception ignored) {
-        // Mọi lỗi bị coi là "không có contribution".
+        // Every error is treated as "no contribution".
     }
 });
 ```
 
-Nếu một Order lỗi amount hoặc reference bị timeout, trả 0 output có thể tạo **báo cáo thiếu doanh thu nhưng không báo lỗi**.
+If an Order has a malformed amount or reference lookup times out, emitting 0 outputs can produce a **report missing revenue with no error raised**.
 
-### Phân biệt 0 output hợp lệ và 0 output do lỗi
+### Distinguishing valid 0 outputs from error-induced 0 outputs
 
-| Trường hợp | Phát bao nhiêu? | Xử lý |
-|---|---:|---|
-| `PAID` có `lines=[]` và hợp đồng cho phép | 0 | Hợp lệ; đếm empty order nếu cần |
-| `PENDING` có dữ liệu hợp lệ | 0 trong báo cáo doanh thu | Ghi số đã lọc |
-| `amountUsd` sai scale | Không phát contribution sai | Reject/quarantine có mã lỗi |
-| `quantity <= 0` ngoài contract | Không phát contribution sai | Validation error |
-| Lookup trả 0 profile hợp lệ theo hợp đồng | 0 hoặc one result với null marker, tùy schema | Quyết định business rule |
-| Lookup HTTP `503` | Chưa đủ thông tin để kết luận 0 | Retry theo budget, không coi là empty |
-| Kết quả join nhiều hơn cardinality cho phép | Không được tùy ý phát mọi bản sao | Fail hoặc quarantine `JOIN_CARDINALITY_VIOLATION` |
-| Sink commit không chắc chắn | Không suy ra output không có | Retry cùng key/kiểm tra trạng thái |
+| Case | How many emitted? | Handling |
+|---|---|---|
+| `PAID` with `lines=[]` when allowed by contract | 0 | Valid; count empty orders if needed |
+| `PENDING` with valid data | 0 in revenue report | Record filtered count |
+| `amountUsd` wrong scale | Emit no bad contribution | Reject/quarantine with error code |
+| `quantity <= 0` outside contract | Emit no bad contribution | Validation error |
+| Lookup returns 0 valid profiles per contract | 0 or one result with null marker, per schema | Business rule decision |
+| Lookup HTTP `503` | Not enough info to conclude 0 | Retry within budget; do not treat as empty |
+| Join returns more than allowed cardinality | Never arbitrarily emit all copies | Fail or quarantine `JOIN_CARDINALITY_VIOLATION` |
+| Uncertain sink commit | Never assume output is absent | Retry with same key / check state |
 
-### Phát lỗi như dữ liệu có kiểu
+### Emitting errors as typed data
 
-Nếu muốn giữ pipeline thuần và báo lỗi chi tiết, dùng outcome tường minh:
+To keep pipelines pure while reporting detailed errors, use an explicit outcome:
 
 ```java
 sealed interface Outcome permits Good, Bad {}
@@ -1311,102 +1311,102 @@ record Bad(String sourceId, String rule, String errorCode)
     implements Outcome {}
 ```
 
-Sau đó `mapMulti` phát `Good` hoặc `Bad` như các **phần tử dữ liệu**. Phải điều phối việc ghi sink kết quả và quarantine/Dead-letter queue để tránh ACK trước khi cả đường cần thiết bền vững; không cho phép `Bad` rơi mất khi chỉ filter `Good` rồi công bố success.
+Then `mapMulti` emits `Good` or `Bad` as **data elements**. Coordinate writing the result sink and quarantine/Dead-letter queue so ACKs never happen before both required paths are durable; never allow `Bad` to be lost when filtering `Good` and declaring success.
 
-### Giữ nguồn/lineage
+### Preserving source/lineage
 
-Error record sau flatten nên có `orderId, lineId, sourceLocator, sourceVersion, ruleVersion` và `stage`. Với một dòng chưa parse ra `lineId`, cần giữ vị trí/ordinal nguồn thay thế; không tự bịa ID rồi coi là độc nhất xuyên retry.
+Post-flatten error records should include `orderId, lineId, sourceLocator, sourceVersion, ruleVersion`, and `stage`. For a line that failed before `lineId` could be parsed, keep the source position/ordinal instead; never fabricate an ID and treat it as unique across retries.
 
-## 27. Ma trận kiểm thử flatMap và mapMulti
+## 27. Test matrix for flatMap and mapMulti
 
-| Ca | Input | Kỳ vọng |
+| Case | Input | Expectation |
 |---|---|---|
-| Input rỗng | `List.of()` | Hai API phát 0 phần tử, không tạo nhóm giả |
-| Một đơn không có dòng | `PAID,lines=[]` | 0 contribution, `paidOrders` vẫn tăng 1 |
-| Một đơn một dòng | `PAID,lines=[l1]` | Một contribution |
-| Một đơn nhiều dòng | `PAID,lines=[l1,l2,l3]` | Ba contribution, thứ tự đúng với source có order |
-| Đơn PENDING có dòng | `PENDING` | Không đóng góp báo cáo doanh thu |
-| PENDING có field sai | `amount=null` | Validation phát lỗi nếu hợp đồng validate toàn nguồn |
-| Danh sách con null | `lines=null` | Reject hoặc theo null policy rõ, không tự bỏ qua |
-| Phần tử con null | `lines=[null]` | Reject hợp đồng dữ liệu |
-| Hai line ID trùng trong một đơn | `l1,l1` | Báo lỗi uniqueness/contract |
-| Order ID trùng nguồn | `o1,o1` | Không tự phát như hai đơn mới nếu contract đòi duy nhất |
-| Giá bằng 0 đúng scale | `0.00` | Có thể là contribution 0 hợp lệ, count vẫn tăng |
-| Quantity âm/0 | `-1`, `0` | Reject trong ví dụ |
-| Quantity lớn | Gần `Integer.MAX_VALUE` | Cân nhắc `long` và phép tổng tránh overflow |
-| Decimal sai scale | `1.0` thay `1.00` | Reject theo rule của ví dụ |
-| Dữ liệu mẫu 7 đơn | Bảng mục 7 | 7 lines, 12 units, 91.00 USD |
-| So danh sách flat vs multi | Cùng immutable input | `flat.equals(multi)` và bằng oracle |
-| Đổi thứ tự đơn | Shuffle List snapshot có kiểm soát | Tập/stat theo key bằng nhau; encounter order có thể đổi |
-| Gọi `limit` | Một input sinh nhiều child | Không coi `limit` là quota callback |
-| `mapMulti` type inference | Không có target type | Thêm type witness `.<R>mapMulti` |
-| Optional.empty | Một lookup thiếu | Theo contract: 0 phần tử hoặc error record |
-| Parallel execution | Stream từ List có order | Kết quả collector đúng; không dùng shared mutable Map |
-| HashMap/HashSet source | Không có order contract | Không assert vị trí output không có comparator |
-| Nested join một-nhiều | Một payment khớp nhiều reference | Kiểm tra cardinality và không cộng nhân tiền |
-| Worker/chunk retry | Hai attempts cùng chunk | Chỉ một partial có hiệu lực |
-| Sink timeout after commit | Retry cùng event ID | Không cộng trùng |
-| File Stream bị lỗi | Error giữa stream | Đóng tài nguyên và không tự publish output dở |
-| Streaming window late | EventTime cũ đến muộn | Routing/window policy theo event time |
-| Hot key sau flatten | Một khách có nhiều lines | Đo skew, tránh một reducer nghẽn |
-| Large expansion | Một parent sinh rất nhiều child | Đo RAM/GC và backpressure |
-| Async callback giữ `out` | Gọi accept sau mapper | Không được phép theo hợp đồng mapMulti |
+| Empty input | `List.of()` | Both APIs emit 0 elements; no fake groups |
+| One order, zero lines | `PAID,lines=[]` | 0 contributions, `paidOrders` still increments by 1 |
+| One order, one line | `PAID,lines=[l1]` | One contribution |
+| One order, many lines | `PAID,lines=[l1,l2,l3]` | Three contributions, order matches ordered source |
+| PENDING order with lines | `PENDING` | Contributes nothing to revenue report |
+| PENDING with bad field | `amount=null` | Validation raises error if contract validates full source |
+| Null child list | `lines=null` | Reject or follow explicit null policy; never silently skip |
+| Null child element | `lines=[null]` | Reject per data contract |
+| Duplicate line IDs in one order | `l1,l1` | Raise uniqueness/contract error |
+| Duplicate order ID in source | `o1,o1` | Do not emit as two new orders if contract requires uniqueness |
+| Zero price with valid scale | `0.00` | Can be valid 0 contribution; line count still increments |
+| Negative/0 quantity | `-1`, `0` | Rejected in example |
+| Large quantity | Near `Integer.MAX_VALUE` | Consider `long` and overflow-safe sums |
+| Wrong decimal scale | `1.0` instead of `1.00` | Rejected per example rule |
+| 7-order sample dataset | Table in Section 7 | 7 lines, 12 units, 91.00 USD |
+| Compare flat vs multi lists | Same immutable input | `flat.equals(multi)` and matches oracle |
+| Reorder orders | Controlled shuffle of List snapshot | Per-key sets/stats equal; encounter order may differ |
+| Calling `limit` | One input emits many children | Do not treat `limit` as callback quota |
+| `mapMulti` type inference | Missing target type | Add type witness `.<R>mapMulti` |
+| Optional.empty | One missing lookup | Per contract: 0 elements or error record |
+| Parallel execution | Stream from ordered List | Collector result right; never share mutable Map |
+| HashMap/HashSet source | No order contract | Do not assert output positions without comparator |
+| Nested 1:N join | One payment matches multiple refs | Check cardinality and prevent multiplying revenue |
+| Worker/chunk retry | Two attempts for same chunk | Only one partial takes effect |
+| Sink timeout after commit | Retry same event ID | Do not double-count |
+| File Stream error | Mid-stream error | Close resources and never publish partial output |
+| Streaming late window | Old EventTime arrives late | Route/window policy based on event time |
+| Post-flatten hot key | One customer has many lines | Measure skew; avoid single-reducer bottleneck |
+| Large expansion | One parent emits very many children | Measure RAM/GC and backpressure |
+| Async callback keeping `out` | Calling accept after mapper | Forbidden by `mapMulti` contract |
 
-### Kiểm thử ở ba cấp
+### Testing at three levels
 
-**Unit:** so hai danh sách flatten với vòng lặp trực tiếp, kiểm 0/1/N phần tử, null, ordering và type witness.
+**Unit:** compare both flattened lists against a direct loop; test 0/1/N elements, nulls, ordering, and type witnesses.
 
-**Property-based:** sinh nhiều Order có 0..N lines với amount/quantity hợp lệ, đổi thứ tự các Order, so `SUM/COUNT/units` theo key. Với test lỗi, tạo schema bad và yêu cầu mã lỗi xác định thay vì kết quả rỗng.
+**Property-based:** generate many Orders with 0..N lines of valid amounts/quantities, permute Order order, compare `SUM/COUNT/units` per key. For negative tests, generate bad schemas and require deterministic error codes rather than empty outputs.
 
-**Integration:** chạy với chunk/replay/failover và sink có idempotency; kiểm `sourceCoverage`, `flattenedRows`, `emittedLineIds`, `groupTotals` và trạng thái đã publish. Test lỗi sau commit trước ACK để phát hiện double-count.
+**Integration:** run with chunking/replay/failover and idempotent sinks; check `sourceCoverage`, `flattenedRows`, `emittedLineIds`, `groupTotals`, and published status. Inject failures after commit before ACK to catch double-counting.
 
-## 28. Checklist lựa chọn và bài tập vận dụng
+## 28. Selection Checklist and Practice Exercises
 
-### Checklist trước khi dùng flatMap/mapMulti
+### Checklist before using flatMap/mapMulti
 
-1. **Xác định đơn vị đầu ra:** Order, OrderLine, event/window contribution hay cặp join?
-2. **Chốt 0/N semantics:** đầu vào rỗng, PENDING, null, lỗi schema và reference missing có cùng nghĩa không?
-3. **Xác định API hợp lý:** có sẵn Stream con → `flatMap`; sinh 0..vài giá trị qua điều kiện/vòng lặp → cân nhắc `mapMulti`.
-4. **Giữ kiểu generic:** dùng `.<R>mapMulti` khi trình biên dịch không suy rõ R.
-5. **Giữ identity/provenance:** `orderId/lineId`, source locator, version và business key.
-6. **Giữ validation trước filter** nếu hợp đồng đòi mọi record đều hợp lệ.
-7. **Tránh side effects trong mapper:** không ghi DB hay gọi API side-effect chỉ vì một phần tử được phát.
-8. **Kiểm soát bộ nhớ:** tránh `toList()` nếu đầu ra phẳng quá lớn; đo size nhóm và expansion factor.
-9. **Bảo toàn thứ tự khi cần:** không mặc định thứ tự của `HashMap`, callback song song hoặc completion order.
-10. **Chốt semantics join/correction:** flatten không được biến một payment thành nhiều đóng góp tiền ngoài ý muốn.
-11. **Kiểm chứng theo key:** so với oracle độc lập, không chỉ grand total.
-12. **Khôi phục an toàn:** idempotent sink, checkpoint/source ACK và versioned publication khi retry/crash.
+1. **Define output unit:** Order, OrderLine, event/window contribution, or join pair?
+2. **Lock down 0/N semantics:** do empty inputs, PENDING, nulls, schema errors, and missing references mean the same thing?
+3. **Pick the sensible API:** already have a child Stream → `flatMap`; emitting 0..a few values via conditions/loops → consider `mapMulti`.
+4. **Preserve generics:** use `.<R>mapMulti` when the compiler cannot infer R clearly.
+5. **Preserve identity/provenance:** `orderId/lineId`, source locator, version, and business key.
+6. **Keep validation before filtering** if the contract demands all records be valid.
+7. **Avoid side effects in mappers:** never write to DBs or call side-effecting APIs just because an element is emitted.
+8. **Control memory:** avoid `toList()` when flattened output is huge; monitor group sizes and expansion factors.
+9. **Preserve order when required:** never rely on `HashMap`, parallel callbacks, or completion order.
+10. **Lock down join/correction semantics:** flattening must never accidentally turn one payment into multiple monetary contributions.
+11. **Verify per key:** compare against an independent oracle, not just grand total.
+12. **Recover safely:** idempotent sink, checkpoint/source ACK, and versioned publication across retries/crashes.
 
-### Bài tập
+### Exercises
 
-**Bài 1 — Bắt đầu với map.** Cho `List<List<String>>` gồm `["a","b"]`, `[]`, `["c"]`. Viết `map(List::size)`, `map(List::stream)`, `flatMap(List::stream)` và `mapMulti`, ghi lại kiểu và số phần tử của từng kết quả.
+**Exercise 1 — Starting with map.** Given `List<List<String>>` containing `["a","b"]`, `[]`, `["c"]`. Write `map(List::size)`, `map(List::stream)`, `flatMap(List::stream)`, and `mapMulti`, recording the type and element count of each result.
 
-**Bài 2 — Hai cách trên Order.** Chạy `FlattenOrdersExample` ở mục 8. Thay `o-04` từ rỗng thành một line `(l-09, quantity=2, unitPrice=3.50)`. Tính lại số dòng, số lượng sản phẩm, tổng tiền, `Stats` c-01 và cả hai kết quả.
+**Exercise 2 — Two approaches on Order.** Run `FlattenOrdersExample` in Section 8. Change `o-04` from empty to one line `(l-09, quantity=2, unitPrice=3.50)`. Recompute line count, item units, total amount, `c-01` `Stats`, and both outputs.
 
-**Bài 3 — PENDING không tính doanh thu.** Đổi một Order PENDING thành PAID và tính lại oracle. Sau đó cố ý đặt unitPrice là `null` ở một line PENDING. Giải thích vì sao thứ tự `validate → filter` quan trọng theo hợp đồng bài này.
+**Exercise 3 — PENDING contributes no revenue.** Change a PENDING Order to PAID and recompute the oracle. Then intentionally set `unitPrice` to `null` on a PENDING line. Explain why `validate → filter` ordering matters under this lesson's contract.
 
-**Bài 4 — Type witness.** Viết `Stream<String>` làm phẳng từ `"1,2"`, `""` và `"3"` thành `List<Integer>`. Thử `mapMulti` không có `.<Integer>` rồi thêm type witness; giải thích khi nào compiler có thể suy kiểu quá rộng.
+**Exercise 4 — Type witness.** Flatten a `Stream<String>` from `"1,2"`, `""`, and `"3"` into `List<Integer>`. Try `mapMulti` without `.<Integer>`, then add the type witness; explain when the compiler can infer an overly broad type.
 
-**Bài 5 — Primitive quantities.** Dùng `flatMapToInt` và `mapMultiToInt` để tính `SUM(quantity)` của các Order PAID; đối chiếu với vòng lặp. Nếu quantity nhiều hơn giới hạn int, đề xuất kiểu/kiểm tra tràn.
+**Exercise 5 — Primitive quantities.** Use `flatMapToInt` and `mapMultiToInt` to compute `SUM(quantity)` of PAID Orders; reconcile against a loop. If quantities exceed `int` range, propose an overflow-safe type/check.
 
-**Bài 6 — Optional lookup.** Một `Order` có `Optional<CustomerProfile>` từ tham chiếu. Dùng `flatMap(Optional::stream)` để phát các profile có mặt, sau đó thiết kế nhánh `Bad` cho trường hợp không tìm thấy profile khi nghiệp vụ yêu cầu tồn tại.
+**Exercise 6 — Optional lookup.** An `Order` carries `Optional<CustomerProfile>` from a lookup. Use `flatMap(Optional::stream)` to emit present profiles, then design a `Bad` branch for missing profiles when business requires existence.
 
-**Bài 7 — Flatten ba cấp.** Với `Department → Team → Member`, viết cả `flatMap` lồng và `mapMulti`, xuất `(departmentId,teamId,memberId)`. Kiểm tra team rỗng, department rỗng và member trùng giữa các team.
+**Exercise 7 — Three-level flattening.** With `Department → Team → Member`, write both nested `flatMap` and `mapMulti`, emitting `(departmentId,teamId,memberId)`. Test empty teams, empty departments, and duplicate members across teams.
 
-**Bài 8 — Join fan-out.** Có 1.000 payment cùng khách và 5 bản profile lịch sử. Tính số cặp nếu làm phẳng tất cả, giải thích tại sao báo cáo không được `SUM(payment.amount)` trên mọi cặp nếu mỗi payment chỉ được tính một lần; thiết kế điều kiện as-of join.
+**Exercise 8 — Join fan-out.** There are 1,000 payments for the same customer and 5 historical profile versions. Calculate the pair count if flattening all combinations, explain why the report must not `SUM(payment.amount)` across all pairs if each payment is counted once, and design an as-of join condition.
 
-**Bài 9 — Large expansion.** Một parent có 1 triệu child; benchmark về RAM/GC/throughput giữa `flatMap` và `mapMulti` trên cùng JDK. Đừng chỉ công bố kết luận “luôn nhanh hơn”; ghi source size, expansion ratio, terminal operation, warm-up và heap.
+**Exercise 9 — Large expansion.** One parent has 1 million children; benchmark RAM/GC/throughput between `flatMap` and `mapMulti` on the same JDK. Never declare one "always faster"; report source size, expansion ratio, terminal operation, warm-up, and heap.
 
-**Bài 10 — Short-circuit.** Viết callback `mapMulti` phát 100 phần tử/parent, sau đó đặt `limit(5)`. Phân tích vì sao không được dựa vào `limit` để chứng minh callback chỉ tạo 5 phần tử hoặc chỉ ghi 5 side effects.
+**Exercise 10 — Short-circuit.** Write a `mapMulti` callback emitting 100 elements/parent, then append `limit(5)`. Analyze why `limit` cannot be relied upon to prove the callback generates only 5 elements or executes only 5 side effects.
 
-**Bài 11 — Batch và retry.** Một chunk có 100 Order, tạo 250 LineContribution. Worker chạy lại và tạo thêm partial giống hệt. Thiết kế `(sourceSnapshotId,chunkId,attemptId)` và coordinator chọn winner để `SUM/COUNT` không nhân đôi khi merge.
+**Exercise 11 — Batch and retry.** A chunk has 100 Orders producing 250 LineContributions. A worker retries and creates an identical partial. Design `(sourceSnapshotId,chunkId,attemptId)` and a coordinator winner selection so `SUM/COUNT` never doubles on merge.
 
-**Bài 12 — Streaming và watermark.** Một payment event sinh contribution cho hai sliding windows, bị replay và đến muộn. Đề xuất khóa hiệu lực theo `(eventId,windowStart)`, revision/checkpoint và cách sửa nếu payment chuyển customer hoặc eventTime.
+**Exercise 12 — Streaming and watermarks.** A payment event generates contributions for two sliding windows, gets replayed, and arrives late. Propose an effect key on `(eventId,windowStart)`, revision/checkpointing, and how to correct if customer or `eventTime` changes.
 
-**Bài 13 — Xác minh per-key.** Tạo hai dữ liệu input có cùng grand total nhưng phân bổ doanh thu cho hai khách khác nhau. Chứng minh vì sao chỉ assert `SUM(all)` không đủ; so `Map<customerId,Stats>` và danh tính line phát ra.
+**Exercise 13 — Per-key verification.** Construct two input datasets with identical grand totals yet different revenue splits across two customers. Prove why asserting `SUM(all)` alone is insufficient; compare `Map<customerId,Stats>` and emitted line identities.
 
-**Bài 14 — Triển khai thực tế.** Thiết kế một pipeline `read → validate → flatten → enrich → groupBy → publish`, phân biệt nơi dùng Java Stream với nơi cần streaming/distributed engine; bổ sung bounded queue, retry budget, idempotent sink, error record và manifest.
+**Exercise 14 — Production deployment.** Design a `read → validate → flatten → enrich → groupBy → publish` pipeline, distinguishing where Java Streams fit vs where a streaming/distributed engine is required; add bounded queues, retry budgets, idempotent sinks, error records, and manifests.
 
-### Ghi nhớ
+### Key Takeaways
 
-**`map` giữ quan hệ 1:1, còn `flatMap` và `mapMulti` tạo quan hệ 1:0..N giữa phần tử nguồn và phần tử đầu ra.** `flatMap` trả Stream con rồi làm phẳng; `mapMulti` gọi `Consumer.accept` trực tiếp trong callback. Hai API có thể cho cùng kết quả nghiệp vụ, nhưng không tự bảo đảm số lượng đóng góp hợp lệ, cardinality join, quản lý trạng thái, tốc độ I/O hoặc đúng một lần hiệu lực khi replay. Trong `DATA_PROCESSING`, hãy giữ source identity, validate đúng thứ tự, kiểm soát memory/ordering/side effects, đối soát `SUM/COUNT` theo khóa và chọn giao thức checkpoint/commit phù hợp khi xử lý batch, streaming và phân tán.
+**`map` preserves a 1:1 relationship, whereas `flatMap` and `mapMulti` create a 1:0..N relationship between source elements and output elements.** `flatMap` returns child Streams and flattens them; `mapMulti` invokes `Consumer.accept` directly inside a callback. Both APIs can yield identical business results, yet neither automatically guarantees valid contribution counts, join cardinality, state management, I/O speed, or once-only effects across replays. In `DATA_PROCESSING`, preserve source identities, validate in the right order, control memory/ordering/side effects, reconcile `SUM/COUNT` per key, and choose appropriate checkpoint/commit protocols for batch, streaming, and distributed processing.

@@ -1,31 +1,31 @@
-# Phân biệt dữ liệu thông điệp với dữ liệu khai báo topology trong RabbitMQ
+# Distinguishing Message Data from Topology Declaration Data in RabbitMQ
 
-## 1. Hai nhóm dữ liệu thường bị nhầm lẫn
+## 1. Two Frequently Confused Data Groups
 
-Trong một hệ thống nhắn tin bất đồng bộ với RabbitMQ, **dữ liệu thông điệp (message data)** và **dữ liệu khai báo topology (topology declaration data)** có vai trò, thời điểm sử dụng và vòng đời khác nhau. Hiểu ranh giới này giúp thiết kế đúng đường định tuyến, xây dựng publisher/consumer bằng Java hoặc Spring AMQP và tránh lỗi khi khởi động dịch vụ, triển khai phiên bản mới, retry hoặc vận hành cụm.
+In an asynchronous messaging system with RabbitMQ, **message data** and **topology declaration data** have different roles, usage times, and lifecycles. Understanding this boundary helps you design proper routing paths, build publishers and consumers in Java or Spring AMQP, and avoid errors during service startup, version rollouts, retries, and cluster operations.
 
-Ví dụ dịch vụ đơn hàng phát sự kiện `OrderCreated`:
+Suppose an order service emits an `OrderCreated` event:
 
-- **Dữ liệu thông điệp** mô tả *đơn hàng nào vừa được tạo*, mã sự kiện, payload JSON, thuộc tính AMQP và routing key sử dụng cho **lần publish đó**.
-- **Dữ liệu khai báo topology** mô tả *hạ tầng nhận sự kiện*: exchange `orders.events` thuộc loại nào, queue `orders.created.q` được cấu hình ra sao, binding nào nối exchange với queue, cùng những thiết lập áp dụng cho tài nguyên ấy.
+- **Message data** describes *which order was just created*, the event ID, JSON payload, AMQP properties, and the routing key used for **that publish**.
+- **Topology declaration data** describes the *event-receiving infrastructure*: what type the `orders.events` exchange is, how the `orders.created.q` queue is configured, which binding connects the exchange to the queue, and what settings apply to those resources.
 
-Một thông điệp đi qua topology; bản thân thông điệp **không phải** là một lệnh tạo exchange, queue hay binding.
+A message travels through topology; a message itself is **not** a command to create an exchange, queue, or binding.
 
-| Câu hỏi | Dữ liệu thông điệp | Dữ liệu khai báo topology |
+| Question | Message Data | Topology Declaration Data |
 |---|---|---|
-| Nó mô tả gì? | Một sự kiện/lệnh/yêu cầu cụ thể cần được truyền đi. | Các tài nguyên và quy tắc chuyển tiếp trong broker. |
-| Được dùng khi nào? | Khi publish, route, lưu và deliver từng message. | Khi khai báo, kiểm tra và quản lý tài nguyên broker. |
-| Ví dụ | JSON body, `messageId`, `contentType`, header, routing key. | Exchange type, queue type, durable, auto-delete, binding key, queue arguments. |
-| Thay đổi bao lâu một lần? | Có thể khác với mỗi sự kiện. | Thường thay đổi khi triển khai/cập nhật kiến trúc. |
-| Ai sở hữu? | Ứng dụng phát sự kiện và hợp đồng dữ liệu giữa các dịch vụ. | Quy trình bootstrap hạ tầng/ứng dụng và quyền quản trị RabbitMQ. |
-| Phạm vi | Một lần publish; nội dung có thể được sao chép đến nhiều queue. | Tài nguyên thường thuộc **virtual host (vhost)** cụ thể. |
-| Khi dữ liệu sai | Consumer hiểu sai schema, thiếu thuộc tính, không route đúng. | Không có đích nhận, sai binding, lỗi khai báo lại, queue khác loại dự kiến. |
+| What does it describe? | A specific event/command/request to be transmitted. | The resources and forwarding rules inside the broker. |
+| When is it used? | When publishing, routing, storing, and delivering each message. | When declaring, verifying, and managing broker resources. |
+| Examples | JSON body, `messageId`, `contentType`, headers, routing key. | Exchange type, queue type, durable, auto-delete, binding key, queue arguments. |
+| How often does it change? | Can differ with every event. | Typically changes during deployments or architecture updates. |
+| Who owns it? | The event-emitting application and inter-service data contracts. | Infrastructure/application bootstrap processes and RabbitMQ admin permissions. |
+| Scope | A single publish; content may be copied to multiple queues. | Resources typically belong to a specific **virtual host (vhost)**. |
+| When data is wrong | Consumer misreads schema, missing properties, misrouted publish. | No destination, wrong binding, redeclaration error, unexpected queue type. |
 
-## 2. Đặt hai nhóm dữ liệu lên cùng một sơ đồ
+## 2. Placing Both Data Groups on One Diagram
 
 ```mermaid
 flowchart LR
-    subgraph CONTROL["Topology — các tài nguyên và quy tắc đã khai báo"]
+    subgraph CONTROL["Topology — declared resources and rules"]
       X{"Exchange<br/>orders.events<br/>type=topic"}
       Q[("Queue<br/>orders.created.q<br/>type=quorum")]
       X -->|"Binding key:<br/>orders.created"| Q
@@ -38,22 +38,22 @@ flowchart LR
     Q -->|"delivery"| C
 ```
 
-Khi publisher gọi `basic.publish`, broker lấy **tên exchange** và **routing key** từ lệnh publish, sau đó đối chiếu với **exchange và binding đang tồn tại**. Nó không lấy `binding key` từ payload JSON. Consumer cuối cùng nhận body và properties của message, chứ không được gửi một bản khai báo topology đi kèm mỗi lần nhận.
+When the publisher calls `basic.publish`, the broker takes the **exchange name** and **routing key** from the publish command, then evaluates them against **existing exchanges and bindings**. It does not extract a `binding key` from the JSON payload. The consumer ultimately receives the message body and properties, rather than receiving a topology declaration bundle on each delivery.
 
-Trong AMQP 0-9-1, có thể hình dung hai nhóm thao tác:
+In AMQP 0-9-1, operations fall into two conceptual groups:
 
-| Nhóm thao tác | Ví dụ AMQP | Tác động |
+| Operation Group | AMQP Examples | Effect |
 |---|---|---|
-| **Khai báo/quản lý topology** | `exchange.declare`, `queue.declare`, `queue.bind`, `queue.unbind`, `queue.delete` | Tạo, xác minh hoặc thay đổi các tài nguyên và liên kết trong vhost. |
-| **Truyền/tiêu thụ message** | `basic.publish`, `basic.deliver`, `basic.consume`, `basic.ack`, `basic.nack` | Gửi, giao và xác nhận các message trên topology đã có. |
+| **Topology declaration/management** | `exchange.declare`, `queue.declare`, `queue.bind`, `queue.unbind`, `queue.delete` | Creates, verifies, or modifies resources and links within a vhost. |
+| **Message transmission/consumption** | `basic.publish`, `basic.deliver`, `basic.consume`, `basic.ack`, `basic.nack` | Sends, delivers, and acknowledges messages over existing topology. |
 
-`basic.consume` là đăng ký tiêu thụ tại thời điểm chạy; **consumer subscription** không đồng nghĩa khai báo một queue mới. `basic.ack` xác nhận lần giao message, không chỉnh sửa định nghĩa exchange/queue.
+`basic.consume` registers consumption at runtime; a **consumer subscription** does not mean declaring a new queue. `basic.ack` acknowledges a message delivery; it does not alter exchange or queue definitions.
 
-## 3. Dữ liệu thông điệp gồm những gì?
+## 3. What Does Message Data Consist Of?
 
-### 3.1. Body: nội dung nghiệp vụ
+### 3.1. Body: Business Payload
 
-Đây là payload mà các dịch vụ thống nhất đọc và xử lý. Với JSON:
+This is the payload that services agree to read and process. With JSON:
 
 ```json
 {
@@ -68,33 +68,33 @@ Trong AMQP 0-9-1, có thể hình dung hai nhóm thao tác:
 }
 ```
 
-`orderId`, `totalAmount` và `customerId` là **thông tin nghiệp vụ**; việc thêm trường `couponCode` hoặc tăng `schemaVersion` là thay đổi hợp đồng message. Thay đổi payload không yêu cầu tạo exchange mới, trừ khi hệ thống chủ động dùng versioning topology như một quyết định kiến trúc.
+`orderId`, `totalAmount`, and `customerId` are **business data**; adding a `couponCode` field or incrementing `schemaVersion` is a message contract change. Changing the payload does not require creating a new exchange unless the system deliberately adopts versioned topology as an architectural choice.
 
-RabbitMQ xem body là **chuỗi byte**; broker không tự kiểm tra JSON schema hay hiểu `totalAmount`. Ứng dụng phải tự serialize/deserialize và kiểm tra dữ liệu.
+RabbitMQ treats the body as an **opaque byte sequence**; the broker does not validate JSON schemas or understand `totalAmount`. Applications must serialize/deserialize and validate payloads themselves.
 
-### 3.2. AMQP properties: metadata của từng thông điệp
+### 3.2. AMQP Properties: Per-Message Metadata
 
-Properties giúp consumer diễn giải message hoặc giúp broker áp dụng hành vi liên quan đến message:
+Properties help consumers interpret messages or instruct the broker to apply message-specific behavior:
 
-| Property | Ý nghĩa thông thường | Phạm vi |
+| Property | Typical Meaning | Scope |
 |---|---|---|
-| `contentType` | Gợi ý định dạng body, chẳng hạn `application/json`. | Message cụ thể. |
-| `contentEncoding` | Encoding của nội dung, nếu ứng dụng sử dụng. | Message cụ thể. |
-| `messageId` | ID để truy vết/khử trùng lặp phía ứng dụng. | Message cụ thể; RabbitMQ không tự deduplicate theo ID này. |
-| `correlationId` | Liên kết request và response hoặc nhiều bước trong một workflow. | Message cụ thể. |
-| `replyTo` | Địa chỉ phản hồi theo quy ước request/reply. | Message cụ thể. |
-| `timestamp` | Thời điểm do publisher gán, không phải bằng chứng broker đã nhận lúc đó. | Message cụ thể. |
-| `type` | Tên kiểu sự kiện theo quy ước ứng dụng. | Message cụ thể. |
-| `deliveryMode=2` | Yêu cầu message persistent cho loại queue hỗ trợ. | Message cụ thể; không thay thế queue durability. |
-| `expiration` | TTL theo **từng message**, thường thể hiện dưới dạng chuỗi mili giây. | Message cụ thể. |
-| `priority` | Mức ưu tiên nếu queue phù hợp hỗ trợ và đã cấu hình. | Message cụ thể. |
-| `headers` | Các cặp khóa/giá trị như `schema-version`, `trace-id`. | Message cụ thể; headers exchange có thể dùng để route. |
+| `contentType` | Hints at body format, such as `application/json`. | Specific message. |
+| `contentEncoding` | Content encoding, if used by the application. | Specific message. |
+| `messageId` | ID for tracing or application-level deduplication. | Specific message; RabbitMQ does not automatically deduplicate by this ID. |
+| `correlationId` | Links requests and responses or steps across a workflow. | Specific message. |
+| `replyTo` | Reply address per request/reply conventions. | Specific message. |
+| `timestamp` | Timestamp set by the publisher, not proof of when the broker received it. | Specific message. |
+| `type` | Event type name by application convention. | Specific message. |
+| `deliveryMode=2` | Requests persistent message handling for supported queue types. | Specific message; does not replace queue durability. |
+| `expiration` | **Per-message** TTL, usually represented as a millisecond string. | Specific message. |
+| `priority` | Priority level if supported and configured on the queue. | Specific message. |
+| `headers` | Key/value pairs such as `schema-version`, `trace-id`. | Specific message; headers exchanges can route using them. |
 
-Không đưa khóa truy cập, mật khẩu hoặc thông tin khách hàng nhạy cảm vào headers chỉ để thuận tiện debug. Headers vẫn là dữ liệu đi cùng message và có thể bị log hoặc quan sát bởi thành phần được cấp quyền.
+Do not place access keys, passwords, or sensitive customer data in headers merely for debugging convenience. Headers travel with the message and may be logged or inspected by authorized components.
 
-### 3.3. Thuộc tính của lần publish: routing key và exchange
+### 3.3. Publish-Time Attributes: Routing Key and Exchange
 
-Khi publish, ứng dụng cung cấp:
+When publishing, the application supplies:
 
 ```text
 exchange   = "orders.events"
@@ -104,30 +104,30 @@ properties = { messageId: "evt-1001", contentType: "application/json", ... }
 body       = JSON bytes
 ```
 
-**Routing key** là giá trị *tại thời điểm publish* để exchange quyết định đích nhận. Nó khác **binding key**, là điều kiện được khai báo khi nối exchange với queue.
+A **routing key** is a *publish-time* value used by the exchange to choose target destinations. It differs from a **binding key**, which is a condition declared when linking an exchange to a queue.
 
-- Với **direct exchange**, routing key của message so khớp chính xác binding key.
-- Với **topic exchange**, binding key có thể là mẫu `orders.*` hoặc `orders.#`; message vẫn mang giá trị routing key cụ thể như `orders.created`.
-- Với **fanout exchange**, routing key không quyết định queue nào nhận.
-- Với **headers exchange**, broker dùng message headers và các điều kiện khai báo ở binding; routing key thường không được dùng để chọn đích.
+- With a **direct exchange**, the message's routing key must match the binding key exactly.
+- With a **topic exchange**, the binding key can be a pattern like `orders.*` or `orders.#`; the message still carries a concrete routing key such as `orders.created`.
+- With a **fanout exchange**, the routing key does not determine which queues receive the message.
+- With a **headers exchange**, the broker evaluates message headers against conditions declared on the binding; the routing key is normally not used for destination selection.
 
-Tên exchange trong lệnh publish là **tham chiếu đến tài nguyên**, không phải dữ liệu yêu cầu broker tạo exchange đó. Broker báo lỗi nếu exchange được chỉ định không tồn tại. Ngay cả khi exchange tồn tại, message có thể không được route đến queue nào nếu binding không khớp.
+The exchange name in a publish command is a **resource reference**, not data instructing the broker to create that exchange. The broker returns an error if the specified exchange does not exist. Even when the exchange exists, a message may route to zero queues if no binding matches.
 
-### 3.4. Đừng nhầm delivery metadata với business payload
+### 3.4. Do Not Confuse Delivery Metadata with Business Payload
 
-Khi một consumer nhận message, nó còn có thể thấy `deliveryTag`, cờ `redelivered`, exchange nguồn và routing key đã dùng. Đây là metadata của **lần giao**, do broker cung cấp trong phương thức deliver:
+When a consumer receives a message, it also sees `deliveryTag`, the `redelivered` flag, the source exchange, and the routing key used. This is **per-delivery** metadata provided by the broker in the deliver method:
 
-- `deliveryTag` chỉ có ý nghĩa trên **channel** nhận và được dùng để ack/nack; không phải ID nghiệp vụ ổn định.
-- `redelivered=true` gợi ý message có thể từng được giao trước đó, nhưng không chứng minh business operation đã chạy thành công.
-- `eventId` trong body hoặc `messageId` là lựa chọn phù hợp hơn để thiết kế idempotency.
+- `deliveryTag` is meaningful only on the receiving **channel** and is used for ack/nack; it is not a stable business ID.
+- `redelivered=true` suggests the message may have been delivered previously, but does not prove business logic succeeded.
+- `eventId` in the body or `messageId` is the right choice for designing idempotency.
 
-Một message có thể được giao lại với delivery tag mới sau khi consumer mất kết nối. Vì vậy, lưu `deliveryTag` vào database để khử trùng lặp là sai phạm vi.
+A message can be redelivered with a new delivery tag after a consumer disconnects. Storing `deliveryTag` in a database for deduplication is therefore scoped incorrectly.
 
-## 4. Dữ liệu khai báo topology gồm những gì?
+## 4. What Does Topology Declaration Data Consist Of?
 
-Topology thường được dựng trước khi publisher gửi hoặc consumer đăng ký nhận. Tài nguyên thuộc một **vhost** và có các đặc điểm tồn tại độc lập với từng message.
+Topology is normally set up before publishers send or consumers subscribe. Resources belong to a **vhost** and carry attributes independent of individual messages.
 
-### 4.1. Exchange declaration
+### 4.1. Exchange Declaration
 
 ```text
 exchange.declare(
@@ -139,18 +139,18 @@ exchange.declare(
 )
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `exchange` | Tên exchange duy nhất trong phạm vi vhost. |
-| `type` | Thuật toán định tuyến: `direct`, `topic`, `fanout`, `headers`, v.v. |
-| `durable` | Có giữ định nghĩa exchange qua broker restart hay không. |
-| `autoDelete` | Exchange có thể tự bị xóa khi đáp ứng điều kiện auto-delete. |
-| `internal` | Nếu bật, ứng dụng không publish trực tiếp vào exchange, dùng cho exchange-to-exchange routing. |
-| `arguments` | Thuộc tính mở rộng như `alternate-exchange` khi được hỗ trợ. |
+| `exchange` | Exchange name, unique within a vhost. |
+| `type` | Routing algorithm: `direct`, `topic`, `fanout`, `headers`, etc. |
+| `durable` | Whether the exchange definition persists across broker restarts. |
+| `autoDelete` | Exchange may automatically delete when auto-delete conditions are met. |
+| `internal` | When enabled, applications cannot publish directly to it; used for exchange-to-exchange routing. |
+| `arguments` | Extended attributes such as `alternate-exchange` when supported. |
 
-Định nghĩa exchange **không lưu** `orderId`, `eventId`, JSON schema hay nội dung của các message.
+An exchange definition **does not store** `orderId`, `eventId`, JSON schemas, or message payloads.
 
-### 4.2. Queue declaration
+### 4.2. Queue Declaration
 
 ```text
 queue.declare(
@@ -162,22 +162,22 @@ queue.declare(
 )
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `queue` | Tên queue trong vhost. |
-| `durable` | Có giữ định nghĩa queue qua broker restart; khác với persistence của từng message. |
-| `exclusive` | Queue bị ràng buộc với connection khai báo và bị xóa khi connection đó đóng; thích hợp cho một số queue tạm thời. |
-| `autoDelete` | Queue có thể tự xóa khi consumer cuối cùng không còn, theo điều kiện của broker. |
-| `x-queue-type` | Loại queue, chẳng hạn `classic` hoặc `quorum` (tùy phiên bản/cấu hình). |
-| `x-message-ttl` | TTL mặc định cho message nằm trong queue, đơn vị mili giây. |
-| `x-dead-letter-exchange` | Exchange nhận message bị dead-letter nếu cấu hình hợp lệ. |
-| `x-max-length` | Giới hạn số message trong queue khi loại queue hỗ trợ. |
+| `queue` | Queue name within the vhost. |
+| `durable` | Whether the queue definition survives broker restarts; distinct from per-message persistence. |
+| `exclusive` | Queue is bound to the declaring connection and deleted when it closes; suited for certain temporary queues. |
+| `autoDelete` | Queue may auto-delete once its last consumer disconnects, per broker rules. |
+| `x-queue-type` | Queue type, such as `classic` or `quorum` (depending on version/configuration). |
+| `x-message-ttl` | Default TTL for messages in the queue, in milliseconds. |
+| `x-dead-letter-exchange` | Exchange receiving dead-lettered messages if validly configured. |
+| `x-max-length` | Maximum number of messages in the queue when supported by the queue type. |
 
-Đây là cấu hình **áp dụng cho tài nguyên queue**. Chẳng hạn `x-message-ttl=60000` áp dụng quy tắc hết hạn tại queue; còn `expiration="60000"` trong AMQP property là TTL gắn với một message cụ thể. Khi cả hai được thiết lập, thời hạn hiệu lực tuân theo quy tắc của RabbitMQ; không nên coi chúng là một trường duy nhất.
+These are configurations **applied to the queue resource**. For example, `x-message-ttl=60000` applies an expiration rule at the queue level, whereas `expiration="60000"` in AMQP properties is a TTL attached to a specific message. When both are set, the effective expiration follows RabbitMQ's precedence rules; do not treat them as the same field.
 
-**Queue type** là quyết định thiết kế quan trọng: quorum queue sử dụng cơ chế sao chép theo quorum, phù hợp nhiều kịch bản cần sẵn sàng cao nhưng có đặc tính, giới hạn và chi phí khác classic queue. Không thể chỉ thay `x-queue-type` trong code rồi kỳ vọng RabbitMQ chuyển đổi queue đã tồn tại sang loại khác.
+**Queue type** is a critical design choice: quorum queues use quorum-based replication, fitting many high-availability scenarios, yet carry different characteristics, limits, and costs than classic queues. You cannot simply change `x-queue-type` in code and expect RabbitMQ to convert an existing queue in place.
 
-### 4.3. Binding declaration
+### 4.3. Binding Declaration
 
 ```text
 queue.bind(
@@ -187,35 +187,35 @@ queue.bind(
 )
 ```
 
-Binding là **quy tắc gắn exchange với queue**, tồn tại độc lập với những message đi qua:
+A binding is a **rule attaching an exchange to a queue**, existing independently of messages flowing through:
 
-| Thành phần | Giá trị ví dụ | Thuộc nhóm |
+| Element | Example Value | Category |
 |---|---|---|
-| Exchange đang được bind | `orders.events` | Topology. |
-| Queue đích | `orders.created.q` | Topology. |
+| Bound exchange | `orders.events` | Topology. |
+| Target queue | `orders.created.q` | Topology. |
 | Binding key | `orders.created` | Topology. |
-| Routing key khi publish sự kiện A | `orders.created` | Dữ liệu lần publish A. |
-| Routing key khi publish sự kiện B | `orders.cancelled` | Dữ liệu lần publish B. |
+| Routing key when publishing event A | `orders.created` | Data for publish A. |
+| Routing key when publishing event B | `orders.cancelled` | Data for publish B. |
 
-Binding trong ví dụ chỉ đưa sự kiện A vào queue. Nếu muốn nhận cả `orders.cancelled`, cần thêm binding phù hợp hoặc sửa thiết kế routing. **Đổi routing key trong payload JSON** không có tác dụng nếu publisher vẫn gọi `basic.publish` với routing key cũ.
+The binding in the example routes only event A to the queue. To also receive `orders.cancelled`, add an appropriate binding or adjust the routing design. **Changing a routing key inside the JSON payload** has no effect if the publisher still calls `basic.publish` with the old routing key.
 
-Binding của headers exchange có thể chứa các argument như `x-match=all` và điều kiện header cụ thể. **Điều kiện là topology; giá trị header trên message được kiểm tra tại runtime**.
+A headers exchange binding can hold arguments like `x-match=all` and specific header conditions. **The conditions are topology; header values on a message are evaluated at runtime.**
 
-### 4.4. Policy, permissions và runtime state có phải topology?
+### 4.4. Are Policies, Permissions, and Runtime State Topology?
 
-Để phân biệt chính xác, nên chia thành ba lớp:
+For precision, divide them into three layers:
 
-1. **Topology declaration:** exchanges, queues, bindings và các thuộc tính khai báo của chúng.
-2. **Broker administration/configuration:** vhost, policies, operator policies, user, permissions, TLS, cluster/node configuration. Những mục này quản trị hoặc chi phối topology nhưng không phải body của message và không phải tất cả đều được khai báo bằng `queue.declare`.
-3. **Runtime state:** số message `ready`/`unacked`, số consumer, connection/channel hiện mở, queue leader, tốc độ publish/deliver/ack. Đây là trạng thái đang vận hành, **không phải** định nghĩa topology mong muốn.
+1. **Topology declaration:** exchanges, queues, bindings, and their declaration attributes.
+2. **Broker administration/configuration:** vhosts, policies, operator policies, users, permissions, TLS, cluster/node configuration. These administer or govern topology but are not message bodies, nor are all of them declared via `queue.declare`.
+3. **Runtime state:** `ready`/`unacked` message counts, consumer counts, open connections/channels, queue leaders, and publish/deliver/ack rates. This is live operational state, **not** desired topology definition.
 
-Ví dụ policy có thể cung cấp `dead-letter-exchange`, TTL hoặc giới hạn queue cho những queue khớp mẫu; việc cấu hình qua policy thường thuận tiện hơn nhúng cứng `x-arguments` trong ứng dụng vì có thể điều chỉnh theo chính sách hỗ trợ mà không cần khai báo lại queue. Một số thuộc tính, như loại queue đã tạo, không thể chuyển đổi tự do bằng policy.
+For instance, a policy can supply `dead-letter-exchange`, TTL, or queue length limits for matching queues; configuring via policies is often easier than hardcoding `x-arguments` in application code because supported settings can be adjusted without redeclaring queues. Some attributes, such as an existing queue's type, cannot be switched arbitrarily by policy.
 
-## 5. Minh họa Java: lệnh khai báo và lệnh gửi message là hai việc riêng
+## 5. Java Illustration: Declaring Topology and Publishing Messages Are Separate Tasks
 
-Ví dụ dùng RabbitMQ Java Client (`com.rabbitmq:amqp-client`) và AMQP 0-9-1. Cấu hình exchange và queue được minh họa bằng một chương trình bootstrap; chương trình publisher chỉ cần tham chiếu topology đã có. Chọn RabbitMQ và Java Client có phiên bản hỗ trợ loại quorum queue được dùng.
+Examples use the RabbitMQ Java Client (`com.rabbitmq:amqp-client`) and AMQP 0-9-1. Exchange and queue setup is shown in a bootstrap program; the publisher program merely references existing topology. Use RabbitMQ and Java Client versions that support the quorum queue type used.
 
-### 5.1. Khai báo topology
+### 5.1. Declaring Topology
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -247,9 +247,9 @@ public class DeclareOrderTopology {
 }
 ```
 
-Lời gọi `exchangeDeclare`, `queueDeclare` và `queueBind` trao đổi **dữ liệu khai báo topology** với broker. Chúng không tạo `OrderCreated` và không đặt message vào queue. Nếu chạy lại với định nghĩa tương thích, khai báo thường mang tính idempotent. Nếu queue đã tồn tại với các thuộc tính không tương đương, broker có thể đóng channel với lỗi `PRECONDITION_FAILED` (thường là mã 406).
+Calling `exchangeDeclare`, `queueDeclare`, and `queueBind` exchanges **topology declaration data** with the broker. They do not create an `OrderCreated` event or enqueue any message. When re-run with equivalent definitions, declarations are generally idempotent. If a queue already exists with non-equivalent attributes, the broker may close the channel with `PRECONDITION_FAILED` (typically code 406).
 
-### 5.2. Publish message
+### 5.2. Publishing a Message
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -274,7 +274,7 @@ public class PublishOrderCreated {
             .messageId("evt-1001")
             .type("OrderCreated")
             .headers(Map.of("schema-version", 1))
-            .deliveryMode(2) // message persistent
+            .deliveryMode(2) // persistent message
             .build();
 
         try (Connection connection = factory.newConnection();
@@ -290,13 +290,13 @@ public class PublishOrderCreated {
 }
 ```
 
-Trong `basicPublish`, `"orders.events"` và `"orders.created"` là **tham số của lần gửi**, còn `properties` và `json` là metadata/body của message. Publisher không khai báo exchange, queue hay binding trong đoạn code này. Cờ `mandatory=true` cho phép broker trả `basic.return` nếu không route được; **ví dụ chưa đăng ký return listener**, nên cần bổ sung listener và xử lý returned messages trong ứng dụng thực tế. Publisher confirm chỉ cho biết broker nhận trách nhiệm theo cơ chế confirm; nó không có nghĩa consumer đã xử lý xong hoặc message chắc chắn đến đúng queue nghiệp vụ.
+In `basicPublish`, `"orders.events"` and `"orders.created"` are **send parameters**, while `properties` and `json` are message metadata/body. The publisher declares no exchange, queue, or binding in this snippet. The `mandatory=true` flag lets the broker return `basic.return` if unroutable; **this example does not register a return listener**, so real applications must add a listener and handle returned messages. A publisher confirm only indicates the broker accepted responsibility per confirm semantics; it does not mean the consumer finished processing or that the message necessarily reached the intended business queue.
 
-Phân biệt hai đoạn code giúp tránh quan niệm rằng *gửi một message sẽ tự tạo queue*. RabbitMQ yêu cầu topology phù hợp tồn tại; lựa chọn khai báo ở giai đoạn triển khai, ở startup ứng dụng hoặc qua quản trị hạ tầng phụ thuộc tổ chức.
+Separating these two snippets prevents the misconception that *sending a message automatically creates a queue*. RabbitMQ requires matching topology to exist; whether it is declared during deployment, at app startup, or by infrastructure administration depends on the organization.
 
-## 6. Minh họa Spring AMQP: bean topology khác với message gửi qua RabbitTemplate
+## 6. Spring AMQP Illustration: Topology Beans vs. Messages Sent via RabbitTemplate
 
-Trong Spring AMQP, `Declarables` biểu diễn tài nguyên cần khai báo qua `RabbitAdmin`, còn `RabbitTemplate` thực hiện gửi message:
+In Spring AMQP, `Declarables` represents resources to be declared by `RabbitAdmin`, while `RabbitTemplate` sends messages:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -349,99 +349,99 @@ public class OrderEventPublisher {
 }
 ```
 
-Các đối tượng `TopicExchange`, `Queue`, `Binding` chứa **dữ liệu định nghĩa topology**. Chuỗi `json`, `eventId` và các properties của `Message` chứa **dữ liệu thông điệp**. Với cấu hình Spring phù hợp, `RabbitAdmin` có thể tự khai báo các bean topology khi thiết lập connection; nếu quy trình triển khai quản lý topology tập trung, cần điều chỉnh auto-declaration cho nhất quán.
+The `TopicExchange`, `Queue`, and `Binding` objects hold **topology definition data**. The `json` string, `eventId`, and `Message` properties hold **message data**. With appropriate Spring configuration, `RabbitAdmin` can auto-declare topology beans when establishing a connection; if deployment pipelines manage topology centrally, adjust auto-declaration accordingly for consistency.
 
-Đoạn `RabbitTemplate` chỉ minh họa phân biệt hai lớp dữ liệu. Muốn sản xuất tin cậy cần cấu hình và xử lý publisher confirms, returned messages, retry và idempotency thích hợp. Cũng cần cấu hình JSON converter nếu truyền object Java thay vì JSON string; đừng nhầm Java object serialization mặc định với JSON.
+The `RabbitTemplate` snippet only illustrates separating the two data layers. Reliable production publishing requires configuring and handling publisher confirms, returned messages, retries, and idempotency. Also configure a JSON converter when passing Java objects instead of JSON strings; do not confuse default Java object serialization with JSON.
 
-## 7. Những cặp dễ nhầm nhất
+## 7. Most Commonly Confused Pairs
 
-| Dễ nhầm | Dữ liệu message | Dữ liệu topology | Hệ quả nếu nhầm |
+| Easily Confused | Message Data | Topology Data | Consequence if Confused |
 |---|---|---|---|
-| Routing key / binding key | `routingKey="orders.created"` ở `basic.publish`. | `queueBind(..., "orders.*")` ở topic exchange. | Publish xong nhưng không có queue phù hợp; không phải lỗi JSON body. |
-| Per-message TTL / queue TTL | Property `expiration="30000"`. | Queue argument `x-message-ttl=30000` hoặc policy tương ứng. | Đặt nhầm nơi khiến tất cả message hoặc chỉ một message hết hạn ngoài dự tính. |
-| Persistent message / durable queue | `deliveryMode=2`. | `durable=true` khi khai báo queue. | Chỉ bật một thuộc tính không đủ cho yêu cầu phục hồi sau restart. |
-| Headers / headers binding | `headers={"region":"vn"}` trên message. | Binding arguments: `x-match`, `region`. | Không đặt quy tắc route đúng dù message có header. |
-| Message ID / queue name | `messageId="evt-1001"`. | `queue="orders.created.q"`. | Không thể dùng message ID thay tên queue hoặc ngược lại. |
-| Schema version / queue type | `schemaVersion=2` trong JSON/header. | `x-queue-type="quorum"`. | Nâng cấp hợp đồng event không biến đổi loại queue. |
-| Message retry count / DLX | ID, số thử theo quy ước ứng dụng; broker có metadata dead-letter như `x-death`. | `x-dead-letter-exchange`, binding của DLX, policy retry. | Chỉ đặt header “retry” không tự tạo đường retry. |
-| Reply address / queue declaration | Property `replyTo` chỉ địa chỉ phản hồi. | Queue phản hồi phải tồn tại hoặc sử dụng cơ chế direct reply-to được hỗ trợ. | Đặt `replyTo` không tạo một queue phản hồi bền vững. |
+| Routing key / binding key | `routingKey="orders.created"` on `basic.publish`. | `queueBind(..., "orders.*")` on a topic exchange. | Publish completes, yet no matching queue receives it; not a JSON body bug. |
+| Per-message TTL / queue TTL | Property `expiration="30000"`. | Queue argument `x-message-ttl=30000` or corresponding policy. | Placing it in the wrong layer expires all messages or just one unexpectedly. |
+| Persistent message / durable queue | `deliveryMode=2`. | `durable=true` when declaring the queue. | Enabling only one is insufficient for restart survival requirements. |
+| Headers / headers binding | `headers={"region":"vn"}` on the message. | Binding arguments: `x-match`, `region`. | Routing rule is never configured even though messages carry headers. |
+| Message ID / queue name | `messageId="evt-1001"`. | `queue="orders.created.q"`. | Cannot substitute a message ID for a queue name or vice versa. |
+| Schema version / queue type | `schemaVersion=2` in JSON/headers. | `x-queue-type="quorum"`. | Upgrading an event contract does not change the queue type. |
+| Message retry count / DLX | App-defined ID/attempt count; broker adds dead-letter metadata like `x-death`. | `x-dead-letter-exchange`, DLX binding, retry policy. | Simply setting a “retry” header does not create a retry path. |
+| Reply address / queue declaration | Property `replyTo` specifies the reply address. | Reply queue must exist or use supported direct reply-to. | Setting `replyTo` does not create a durable reply queue. |
 
-### Ví dụ sai và cách sửa
+### Incorrect Examples and Fixes
 
-**Tình huống A — đã gửi JSON nhưng không thấy message trong queue.**
+**Scenario A — JSON was sent, yet no message appears in the queue.**
 
-Publisher gửi đến exchange `orders.events` với routing key `orders.created.v2`. Queue lại chỉ bind với `orders.created` trên **direct** exchange. Vì không khớp, message không vào queue mong đợi. **Cách sửa:** cập nhật routing key của publisher cho khớp hợp đồng đã thiết kế, hoặc thêm binding mới khi cần nhận event version khác. Không sửa `eventType` trong JSON rồi kỳ vọng routing thay đổi.
+The publisher sends to `orders.events` with routing key `orders.created.v2`, while the queue is bound only with `orders.created` on a **direct** exchange. Because they do not match, the message never enters the expected queue. **Fix:** update the publisher's routing key to match the contract, or add a new binding if a different event version should be received. Do not change `eventType` inside JSON expecting routing to change.
 
-**Tình huống B — đổi queue sang quorum trong code nhưng startup lỗi.**
+**Scenario B — Switching a queue to quorum in code causes startup failure.**
 
-Queue `orders.created.q` đã tồn tại ở dạng classic; code được đổi thành `x-queue-type=quorum` rồi gọi `queueDeclare` trên cùng tên. RabbitMQ có thể báo `PRECONDITION_FAILED` do khai báo không tương đương. **Cách sửa:** lên kế hoạch di chuyển queue/topology, chuyển luồng publisher/consumer và xử lý message tồn đọng theo yêu cầu nghiệp vụ; không xem việc sửa source code như một lệnh chuyển đổi queue đã tạo.
+Queue `orders.created.q` already exists as classic; code is edited to `x-queue-type=quorum` and calls `queueDeclare` with the same name. RabbitMQ can return `PRECONDITION_FAILED` due to incompatible declaration. **Fix:** plan a queue/topology migration, cut over publisher/consumer traffic, and handle existing backlog per business needs; do not treat editing source code as an in-place conversion command for an existing queue.
 
-**Tình huống C — message persistent nhưng vẫn mất sau sự cố.**
+**Scenario C — Messages are persistent, yet lost after an outage.**
 
-Publisher đặt `deliveryMode=2`, nhưng queue không durable hoặc luồng publish không dùng publisher confirms. Cấu hình này chưa đáp ứng yêu cầu bảo đảm bền vững. **Cách sửa:** kết hợp topology bền vững, message persistence/phương án queue phù hợp và xác nhận publish; kiểm thử phục hồi theo loại lỗi cần chịu được.
+The publisher sets `deliveryMode=2`, but the queue is non-durable or the publish path omits publisher confirms. This setup fails durability requirements. **Fix:** combine durable topology, message persistence/appropriate queue type, and publish confirms; test recovery against the target failure modes.
 
-**Tình huống D — thông điệp poison không đi vào DLQ.**
+**Scenario D — Poison messages do not reach the DLQ.**
 
-Consumer `basic.nack(requeue=false)`, nhưng queue không được cấu hình DLX hợp lệ hoặc DLX thiếu binding tới DLQ. **Cách sửa:** kiểm tra **cấu hình queue, exchange và binding**; việc thêm `"deadLetterQueue":"..."` vào payload JSON không tạo đường dead-letter.
+The consumer calls `basic.nack(requeue=false)`, yet the queue lacks a valid DLX configuration or the DLX lacks a binding to the DLQ. **Fix:** check **queue, exchange, and binding configuration**; adding `"deadLetterQueue":"..."` inside the JSON payload does not create a dead-letter route.
 
-## 8. Vòng đời, versioning và quyền truy cập
+## 8. Lifecycle, Versioning, and Permissions
 
-### 8.1. Hai nhịp thay đổi khác nhau
+### 8.1. Two Different Cadences of Change
 
-**Khi thêm trường vào message**, ví dụ `schemaVersion=2` và `customerSegment`, nên xem xét backward/forward compatibility, cách consumer xử lý trường lạ hoặc thiếu, thời gian chuyển tiếp giữa publisher và consumer. Đây là vấn đề **hợp đồng dữ liệu**.
+**When adding fields to a message**, such as `schemaVersion=2` and `customerSegment`, evaluate backward/forward compatibility, how consumers handle unknown or missing fields, and rollout overlap between publishers and consumers. This is a **data contract** concern.
 
-**Khi đổi topology**, ví dụ thay direct exchange bằng topic exchange, thêm một binding hoặc chuyển queue từ classic sang quorum, cần xem tác động lên publisher, consumer, message tồn đọng, quyền truy cập, chính sách queue, thời điểm rollout và rollback. Đây là vấn đề **kiến trúc và triển khai**.
+**When changing topology**, such as replacing a direct exchange with a topic exchange, adding a binding, or migrating a queue from classic to quorum, evaluate impact on publishers, consumers, backlogged messages, permissions, queue policies, rollout order, and rollback. This is an **architecture and deployment** concern.
 
-Một lộ trình an toàn thường là tạo thêm tài nguyên/binding cần thiết trước, triển khai consumer tương thích, chuyển hướng publisher có kiểm soát, quan sát queue tồn đọng rồi mới gỡ cấu hình cũ. Thứ tự cụ thể phụ thuộc yêu cầu không mất/trùng message, tính tương thích của ứng dụng và đặc điểm queue.
+A safe rollout path typically creates new needed resources/bindings first, deploys compatible consumers, switches publishers in a controlled way, drains backlogs on old queues, and only then removes old configuration. Exact sequencing depends on zero-loss/zero-duplicate requirements, application compatibility, and queue behavior.
 
-### 8.2. Quyền cần thiết cũng khác nhau
+### 8.2. Required Permissions Also Differ
 
-RabbitMQ phân quyền trong phạm vi vhost, thường phân biệt:
+RabbitMQ enforces authorization per vhost, usually distinguishing:
 
-- **Configure**: khai báo hoặc xóa những tài nguyên phù hợp với mẫu quyền được cấp.
-- **Write**: publish vào exchange, và các thao tác liên quan theo mô hình phân quyền của RabbitMQ.
-- **Read**: consume từ queue phù hợp.
+- **Configure**: declare or delete resources matching granted permission regexes.
+- **Write**: publish to exchanges, plus related operations per RabbitMQ's permission model.
+- **Read**: consume from matching queues.
 
-Vì vậy, tài khoản publisher chỉ có quyền publish thường **không nên** tự đảm nhận mọi thao tác khai báo topology; quy trình quản lý topology có thể dùng tài khoản hoặc cơ chế riêng với quyền hạn phù hợp. Trong một số quy trình bootstrap, ứng dụng được chủ động khai báo tài nguyên và phải được cấp quyền tương ứng. Sử dụng TLS, tài khoản quyền tối thiểu và cấu hình bí mật qua cơ chế quản lý secret phù hợp.
+Consequently, a publisher account that only needs to publish **should not** normally hold broad topology-declaration permissions; topology management can use a separate account or mechanism with appropriate privileges. In some bootstrap workflows, applications proactively declare resources and must be granted matching permissions. Use TLS, least-privilege accounts, and proper secret management for credentials.
 
-### 8.3. Export definitions không có nghĩa export message
+### 8.3. Exporting Definitions Does Not Export Messages
 
-RabbitMQ Management API hoặc công cụ quản trị có thể export/import **definitions** như exchanges, queues, bindings, policies, users/permissions (phụ thuộc phạm vi và công cụ). Đây là bản cấu hình tài nguyên, **không phải bản sao các message đang chờ xử lý trong queue**. Export definitions không thay thế cơ chế sao lưu dữ liệu và chiến lược phục hồi message. Tệp definitions cũng có thể chứa thông tin cấu hình nhạy cảm, cần bảo vệ như một tài sản vận hành.
+The RabbitMQ Management API or admin tools can export/import **definitions** such as exchanges, queues, bindings, policies, and users/permissions (depending on scope and tool). This is a resource configuration snapshot, **not a backup of messages waiting in queues**. Exporting definitions does not replace data backups or message recovery strategies. Definition files can also contain sensitive configuration details and should be protected as operational assets.
 
-## 9. Quan sát và chẩn đoán theo đúng lớp dữ liệu
+## 9. Observing and Diagnosing by the Right Data Layer
 
-Khi kiểm tra RabbitMQ Management UI, nên đặt câu hỏi theo nhóm:
+When inspecting the RabbitMQ Management UI, organize questions by group:
 
-| Điều cần kiểm tra | Quan sát ở đâu | Câu hỏi phù hợp |
+| What to Check | Where to Look | Key Question |
 |---|---|---|
-| Exchange và loại exchange | Danh sách Exchanges, chi tiết exchange. | `orders.events` có tồn tại và đúng `topic` không? |
-| Queue và arguments | Danh sách Queues, thông tin queue. | Queue có thực sự là quorum, durable và có DLX mong muốn không? |
-| Binding | Chi tiết exchange/queue và danh sách bindings. | Binding key đã nhận được `orders.created` chưa? |
-| Message properties/body | Log ứng dụng, consumer hoặc công cụ kiểm tra có kiểm soát. | `messageId`, `contentType`, `schemaVersion` có đúng hợp đồng không? |
-| Số lượng message | `messages_ready`, `messages_unacknowledged`. | Queue đang chờ giao hay consumer nhận rồi nhưng chưa ack? |
-| Publish/route/return | Publish rate, returned/unroutable metrics và callback ứng dụng. | Publisher đã gửi nhưng không có đích route hay chưa? |
-| Quyền và policy | Vhost/users/permissions/policies. | Tài khoản có thể declare, publish hoặc consume đúng resource không? |
+| Exchange and type | Exchanges list, exchange details. | Does `orders.events` exist and have type `topic`? |
+| Queue and arguments | Queues list, queue details. | Is the queue truly quorum, durable, with the expected DLX? |
+| Bindings | Exchange/queue details and bindings list. | Is there a binding key that matches `orders.created`? |
+| Message properties/body | Application logs, consumer logs, or controlled inspection tools. | Do `messageId`, `contentType`, and `schemaVersion` match the contract? |
+| Message counts | `messages_ready`, `messages_unacknowledged`. | Is the queue waiting to deliver, or did consumers receive without acking? |
+| Publish/route/return | Publish rate, returned/unroutable metrics, and app callbacks. | Did the publisher send without any matching route? |
+| Permissions and policies | Vhosts/users/permissions/policies. | Can the account declare, publish, or consume the target resource? |
 
-Một quy trình tìm nguyên nhân khi publisher báo gửi thành công nhưng consumer không nhận:
+A diagnostic workflow when the publisher reports success yet the consumer receives nothing:
 
-1. **Kiểm tra namespace:** publisher và consumer có đang trỏ cùng vhost và broker/cluster mong đợi?
-2. **Kiểm tra topology:** exchange, queue, binding tồn tại và đúng loại/cấu hình?
-3. **Kiểm tra lần publish:** exchange name, routing key, mandatory return và confirm?
-4. **Kiểm tra queue runtime:** có message `ready`, `unacked`, bị TTL/limit hay dead-letter?
-5. **Kiểm tra consumer:** có kết nối, quyền read, prefetch, lỗi deserialize, ack/nack và idempotency?
+1. **Check namespace:** are publisher and consumer pointing to the expected vhost and broker/cluster?
+2. **Check topology:** do the exchange, queue, and binding exist with the right types and settings?
+3. **Check the publish:** exchange name, routing key, mandatory returns, and confirms?
+4. **Check queue runtime:** are messages `ready`, `unacked`, expired by TTL/limits, or dead-lettered?
+5. **Check the consumer:** is it connected, granted read permission, configured with reasonable prefetch, free of deserialization errors, and handling ack/nack and idempotency?
 
-Không lấy việc thấy queue rỗng làm bằng chứng rằng message chưa được publish: message có thể đã được consume/ack nhanh, bị route sang queue khác, dead-letter hoặc không route được. Cần ghép metadata message, topology và runtime metrics mới có thể kết luận.
+Never treat an empty queue as proof that a message was never published: the message might have been consumed and acked rapidly, routed to a different queue, dead-lettered, or dropped as unroutable. Correlate message metadata, topology, and runtime metrics before concluding.
 
-## 10. Checklist thiết kế trước khi đưa hệ thống vào vận hành
+## 10. Pre-Production Design Checklist
 
-| Nhóm | Cần chốt rõ |
+| Area | Must Be Explicitly Decided |
 |---|---|
-| Hợp đồng message | Event type, JSON schema/version, ID duy nhất, content type, ý nghĩa field và giới hạn payload. |
-| Publish contract | Tên exchange, routing key, mandatory return và publisher confirms; xử lý timeout/gửi trùng. |
-| Exchange topology | Loại exchange, durability, binding và routing conventions. |
-| Queue topology | Queue type (classic/quorum), durability, TTL/limits, DLX, auto-delete/exclusive khi cần. |
-| Consumer contract | Queue được đọc, ack mode, prefetch, retry, idempotency, xử lý poison message. |
-| Ownership | Ai khai báo tài nguyên, quản lý policy và thực hiện migration topology? |
-| Quan sát/bảo mật | Tracing theo event ID, metric ready/unacked, DLQ, vhost, permissions, TLS và quản lý secret. |
+| Message contract | Event types, JSON schema/versioning, unique ID, content type, field semantics, and payload size limits. |
+| Publish contract | Exchange name, routing key, mandatory returns, and publisher confirms; handling timeouts and retries. |
+| Exchange topology | Exchange type, durability, bindings, and routing conventions. |
+| Queue topology | Queue type (classic/quorum), durability, TTL/limits, DLX, and auto-delete/exclusive when needed. |
+| Consumer contract | Target queue, ack mode, prefetch, retries, idempotency, and poison-message handling. |
+| Ownership | Who declares resources, manages policies, and executes topology migrations? |
+| Observability/security | Event ID tracing, ready/unacked metrics, DLQ monitoring, vhosts, permissions, TLS, and secret management. |
 
-**Ghi nhớ:** body/properties/routing key mô tả và điều khiển **một lần gửi message**; exchange/queue/binding/arguments xác định **tài nguyên và quy tắc nhận**. Message được truyền *qua* topology đang tồn tại. Thiết kế cả hai lớp một cách độc lập nhưng tương thích sẽ giúp hệ thống RabbitMQ dùng Java hoặc Spring AMQP hoạt động đúng khi thay đổi schema, mở rộng consumer, chuyển đổi queue và xử lý sự cố.
+**Key takeaway:** body, properties, and routing key describe and control **a single message send**; exchanges, queues, bindings, and arguments define **the receiving resources and rules**. Messages flow *through* existing topology. Designing both layers independently yet compatibly keeps RabbitMQ systems in Java or Spring AMQP reliable across schema changes, consumer scaling, queue transitions, and incident recovery.

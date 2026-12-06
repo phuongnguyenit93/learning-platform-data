@@ -1,144 +1,144 @@
-# Khoanh vùng lỗi do driver, SQL, cấu hình hoặc mô hình Java
+# Isolating Errors Across Driver, SQL, Configuration, and Java Model
 
-Một lời gọi mapper có thể thất bại ở nhiều nơi: không tạo được kết nối, không tìm thấy statement, SQL sai, không bind được tham số hoặc không chuyển được một cột thành thuộc tính Java. Exception ngoài cùng thường chỉ cho biết MyBatis đang thực hiện công việc gì; nó chưa đủ để kết luận thành phần nào cần sửa.
+A mapper call can fail at many points: failing to open a connection, missing a statement, invalid SQL, failing to bind a parameter, or failing to convert a column into a Java property. The outermost exception usually states only what MyBatis was doing; it is rarely enough to conclude which component needs fixing.
 
-Cách chẩn đoán hiệu quả là xác định **ranh giới cuối cùng đã hoạt động** và **ranh giới đầu tiên thất bại**, rồi thực hiện một phép kiểm tra nhỏ chỉ thay đổi một yếu tố. Từ đó mới phân loại nguyên nhân liên quan đến JDBC driver, SQL, cấu hình MyBatis hay mô hình Java.
+Effective diagnosis identifies the **last boundary that succeeded** and the **first boundary that failed**, then runs a small test changing only one factor. Only from there do you classify whether the cause belongs to the JDBC driver, SQL, MyBatis configuration, or Java model.
 
-Bài học thuộc chương **Chẩn đoán lỗi** của **MYBATIS**, tổng hợp một quy trình dùng được khi làm việc với mapper, `SqlSession`, `resultMap`, SQL động, `TypeHandler` và tích hợp Spring Boot. Mục tiêu là tìm đúng nơi cần sửa bằng bằng chứng từ lần thực thi, thay vì thay nhiều cấu hình cho đến khi lỗi tạm biến mất.
+This lesson in the **Error Diagnostics** chapter of **MYBATIS** synthesizes a workflow applicable across mappers, `SqlSession`, `resultMap`, dynamic SQL, `TypeHandler`, and Spring Boot integration. The goal is to find the right thing to fix using execution evidence rather than tweaking settings until the error temporarily vanishes.
 
-## 1. Bốn nhóm nguyên nhân không phải bốn hộp độc lập
+## 1. Four cause groups are not four isolated boxes
 
-Trước hết, phân biệt phạm vi của từng nhóm:
+First, distinguish the scope of each group:
 
-| Nhóm | Nội dung thường thuộc nhóm | Ví dụ |
+| Group | Typical scope | Examples |
 |---|---|---|
-| Driver và JDBC | Nạp driver, giao tiếp JDBC, hỗ trợ kiểu, hành vi chuyển đổi và protocol | Driver không nhận URL hoặc không hỗ trợ cách bind một kiểu dữ liệu |
-| SQL và database | Cú pháp, schema, tên đối tượng, quyền, điều kiện truy vấn, dữ liệu và ràng buộc | Sai tên cột, thiếu quyền, vi phạm unique constraint |
-| Cấu hình | Tạo datasource, tạo factory, quét mapper, nạp XML, alias, handler, plugin và setting | Mapper XML không được đóng gói hoặc gắn nhầm factory |
-| Mô hình Java và hợp đồng ánh xạ | Tên tham số, thuộc tính, constructor, kiểu trả về và cấu trúc đối tượng | XML đọc thuộc tính không tồn tại hoặc mapper kỳ vọng một kết quả nhưng nhận nhiều |
+| Driver and JDBC | Driver loading, JDBC communication, type support, conversion behavior, protocol | Driver rejects URL or does not support binding a given type |
+| SQL and database | Syntax, schema, object names, privileges, query predicates, data, constraints | Wrong column name, missing privilege, unique constraint violation |
+| Configuration | Creating datasources, factories, scanning mappers, loading XML, aliases, handlers, plugins, settings | Mapper XML omitted from package or bound to wrong factory |
+| Java model and mapping contract | Parameter names, properties, constructors, return types, object shapes | XML reads nonexistent property or mapper expects one result yet gets many |
 
-Một lỗi có thể liên quan đến nhiều nhóm. Chẳng hạn:
+A single error can span multiple groups. For instance:
 
-- `jdbcTypeForNull=OTHER` là cấu hình; driver có thể không chấp nhận kiểu đó cho tham số cụ thể.
-- SQL trả `VARCHAR`, trong khi `resultMap` yêu cầu chuyển thành số; nguyên nhân là hợp đồng giữa SQL và mô hình Java.
-- Mapper dùng đúng SQL nhưng gắn vào datasource sai schema; cấu hình làm câu SQL không còn đúng với môi trường thực tế.
+- `jdbcTypeForNull=OTHER` is configuration; the driver may reject that type for a specific parameter.
+- SQL returns `VARCHAR` while `resultMap` requests numeric conversion; the cause is the contract between SQL and the Java model.
+- A mapper has valid SQL yet attaches to a datasource with the wrong schema; configuration causes valid SQL to fail in the actual environment.
 
-Do đó, phân loại phục vụ việc chọn phép kiểm tra tiếp theo, không phải để ép mọi exception vào một nhãn duy nhất.
+Classification therefore guides choosing the next test, not forcing every exception into a single rigid label.
 
-## 2. Vẽ lại đường đi của một lời gọi
+## 2. Tracing the path of a call
 
 ```mermaid
 flowchart TD
-    A[Khởi tạo cấu hình và nạp mapper] --> B[Chọn statement và phân giải tham số]
-    B --> C[Tạo SQL động và BoundSql]
-    C --> D[Lấy kết nối]
-    D --> E[Chuẩn bị JDBC statement]
-    E --> F[Bind tham số]
-    F --> G[Thực thi SQL]
-    G --> H[Đọc ResultSet]
-    H --> I[Ánh xạ vào mô hình Java]
-    I --> J[Kiểm tra và trả kết quả theo hợp đồng mapper]
+    A[Initialize config and load mappers] --> B[Select statement and resolve parameters]
+    B --> C[Build dynamic SQL and BoundSql]
+    C --> D[Acquire connection]
+    D --> E[Prepare JDBC statement]
+    E --> F[Bind parameters]
+    F --> G[Execute SQL]
+    G --> H[Read ResultSet]
+    H --> I[Map into Java model]
+    I --> J[Verify and return result per mapper contract]
 ```
 
-Đây là mô hình để chẩn đoán; thứ tự chi tiết có thể thay đổi tùy executor, cache, plugin và loại statement. Ví dụ cache hit có thể làm một truy vấn không đi xuống JDBC.
+This is a diagnostic model; exact ordering can vary with executors, caches, plugins, and statement types. For example, a cache hit can keep a query from reaching JDBC at all.
 
-Câu hỏi ở mỗi bước là: **có bằng chứng bước này đã xảy ra thành công chưa?**
+The question at every step is: **is there evidence this step succeeded?**
 
-- Nếu ứng dụng chưa tạo được `SqlSessionFactory`, chưa có cơ sở điều tra một lỗi cú pháp SQL khi chạy mapper.
-- Nếu SQL đã chạy và trả các cột nhưng Java nhận sai giá trị, cần tập trung vào metadata kết quả, handler và mapping.
-- Nếu lỗi xuất hiện khi bind, việc sửa setter của đối tượng kết quả thường không liên quan.
+- If the application failed to build `SqlSessionFactory`, there is no basis yet to investigate a runtime SQL syntax error.
+- If SQL ran and returned columns yet Java received wrong values, focus on result metadata, handlers, and mappings.
+- If the failure occurred during binding, editing setters on the result object is usually irrelevant.
 
-## 3. Đọc exception theo chuỗi nguyên nhân
+## 3. Reading exceptions along the cause chain
 
-Ứng dụng Spring có thể bọc lỗi MyBatis trong một exception tích hợp hoặc một `DataAccessException`. Lớp ngoài cùng hữu ích để biết ngữ cảnh, nhưng cần đọc xuống nguyên nhân cụ thể.
+Spring applications may wrap MyBatis errors in an integration exception or a `DataAccessException`. The outer layer supplies context, yet you must read down to the specific cause.
 
-Một cấu trúc minh họa:
+An illustrative chain:
 
 ```text
-Exception của tầng tích hợp Spring
-  -> PersistenceException hoặc exception MyBatis khác
+Spring integration layer exception
+  -> PersistenceException or another MyBatis exception
       -> TypeException: Error setting null for parameter #1
-          -> SQLException từ driver
+          -> SQLException from driver
 ```
 
-Ví dụ khác:
+Another example:
 
 ```text
-Exception của tầng tích hợp Spring
+Spring integration layer exception
   -> ReflectionException
-      -> Không tìm thấy getter cho thuộc tính được XML yêu cầu
+      -> No getter found for property requested by XML
 ```
 
-Hai lỗi đều xuất hiện lúc gọi mapper, nhưng phép sửa cần thực hiện khác nhau.
+Both failures occur when calling a mapper, yet the fixes required differ completely.
 
-### 3.1 Thông tin nên thu thập
+### 3.1 Information to collect
 
-| Dữ kiện | Dùng để làm gì? |
+| Fact | What it is used for |
 |---|---|
-| Statement ID | Xác định đúng namespace và câu lệnh mapper |
-| Giai đoạn được báo lỗi | Phân biệt tạo SQL, bind, execute và đọc kết quả |
-| Exception gốc và thông báo cụ thể | Xác định thao tác thất bại |
-| SQL thực tế sau xử lý động | Đối chiếu với đầu vào đã gây lỗi |
-| Kiểu, thứ tự và giá trị tham số cần thiết | Tái hiện đúng cách bind |
-| Datasource, database, schema và tài khoản thực tế | Tránh kiểm tra nhầm môi trường |
-| Phiên bản MyBatis, thư viện tích hợp, driver và Java đang chạy | Phát hiện khác biệt giữa môi trường |
+| Statement ID | Pinpoints the exact namespace and mapper statement |
+| Reported failing stage | Separates SQL generation, binding, execution, and result reading |
+| Root exception and specific message | Identifies the failed operation |
+| Actual SQL after dynamic processing | Compares against the input that caused the failure |
+| Parameter types, order, and needed values | Reproduces the exact binding behavior |
+| Actual datasource, database, schema, and account | Avoids testing against the wrong environment |
+| Running versions of MyBatis, integration libs, driver, and Java | Uncovers environment drift |
 
-Không ghi toàn bộ object graph hoặc dữ liệu nhạy cảm chỉ để có thêm log. Cần giữ đủ bằng chứng cho lỗi đang điều tra và tuân theo cách ghi log của ứng dụng.
+Do not log entire object graphs or sensitive data just to have more logs. Retain sufficient evidence for the error under investigation while following application logging practices.
 
-### 3.2 SQLException còn có chuỗi nextException
+### 3.2 SQLException also carries a nextException chain
 
-Ngoài `Throwable.getCause()`, `SQLException` có `getSQLState()`, `getErrorCode()` và `getNextException()`. Điều này hữu ích với lỗi batch, nơi một exception tổng quát có thể đi kèm chi tiết về một lệnh cụ thể.
+Besides `Throwable.getCause()`, `SQLException` exposes `getSQLState()`, `getErrorCode()`, and `getNextException()`. This matters especially for batch errors, where a general exception accompanies specifics about an individual command.
 
-Một số nhóm SQLState thường gặp:
+Common SQLState groups:
 
-| Tiền tố SQLState | Gợi ý phân loại ban đầu |
+| SQLState prefix | Initial classification hint |
 |---|---|
-| `08` | Lỗi liên quan kết nối |
-| `22` | Lỗi dữ liệu hoặc chuyển đổi dữ liệu |
-| `23` | Vi phạm ràng buộc toàn vẹn |
-| `28` | Lỗi xác thực |
-| `40` | Transaction bị rollback, có thể liên quan cạnh tranh |
-| `42` | Lỗi cú pháp hoặc quy tắc truy cập, có thể bao gồm quyền |
+| `08` | Connection-related error |
+| `22` | Data error or data conversion error |
+| `23` | Integrity constraint violation |
+| `28` | Authentication error |
+| `40` | Transaction rolled back, potentially contention-related |
+| `42` | Syntax error or access rule violation, possibly including privileges |
 
-Đây là gợi ý, không phải kết luận cuối cùng. Driver có thể không cung cấp SQLState hoặc dùng mã theo đặc thù. Mã lỗi vendor phải được đọc theo hệ quản trị đang sử dụng, không diễn giải bằng bảng mã của database khác.
+These are hints, not final conclusions. A driver may omit SQLState or use proprietary codes. Vendor error codes must be interpreted using the database engine in use, never another database's error table.
 
-## 4. Bước đầu: xác nhận đúng artifact và đúng môi trường
+## 4. First step: confirm exact artifact and environment
 
-Trước khi thay mã, xác nhận rằng lỗi đang đến từ phiên bản ứng dụng và cấu hình dự kiến:
+Before changing code, confirm the failure comes from the expected application build and configuration:
 
-- Mapper Java và XML trong artifact có cùng phiên bản không?
-- File XML có thực sự được đóng gói vào classpath không?
-- Profile đang hoạt động có chọn datasource khác không?
-- Mapper thuộc factory nào nếu có nhiều datasource?
-- Driver tại runtime có giống driver mà dự án khai báo hoặc môi trường kiểm thử sử dụng không?
-- Database, schema mặc định và quyền của tài khoản ứng dụng có đúng không?
+- Are the Java mapper and XML in the artifact from the same build?
+- Is the XML file actually packaged onto the classpath?
+- Does the active profile select a different datasource?
+- Which factory does the mapper belong to if multiple datasources exist?
+- Does the runtime driver match the driver declared by the project or used in tests?
+- Are the database, default schema, and application account privileges right?
 
-Một file XML đã sửa trong thư mục nguồn không chứng minh bản đang chạy đã nạp file đó. Tương tự, một lần chạy SQL thành công bằng tài khoản quản trị không chứng minh tài khoản ứng dụng có đủ quyền.
+An edited XML file in source directories does not prove the running build loaded it. Likewise, SQL succeeding under an admin account does not prove the application account has sufficient privileges.
 
-Nếu có nhiều `SqlSessionFactory`, mỗi factory có thể có `Configuration`, mapper, plugin và handler khác nhau. Cần kiểm tra factory thực tế của mapper lỗi trước khi bật một setting chung trong file cấu hình không được factory đó sử dụng.
+With multiple `SqlSessionFactory` instances, each factory can have distinct `Configuration`, mappers, plugins, and handlers. Verify the failing mapper's actual factory before toggling a global setting in a config file that factory does not even read.
 
-## 5. Khoanh vùng lỗi cấu hình trước khi điều tra SQL
+## 5. Isolating configuration errors before investigating SQL
 
-### 5.1 Không tìm thấy statement
+### 5.1 Statement not found
 
-Thông báo có thể giống:
+Messages may resemble:
 
 ```text
 Invalid bound statement (not found):
 example.persistence.UserMapper.findById
 ```
 
-Điểm kiểm tra:
+Checklist:
 
-1. XML có được nạp không?
-2. `namespace` có đúng tên đầy đủ của mapper interface không?
-3. `id` của statement có khớp phương thức được gọi không?
-4. Mapper có được quét và gắn vào đúng factory không?
-5. Đường dẫn tài nguyên có khớp cấu hình `mapper-locations` thực tế không?
+1. Was the XML loaded?
+2. Does `namespace` match the mapper interface's fully qualified name?
+3. Does statement `id` match the invoked method?
+4. Was the Mapper scanned and wired into the right factory?
+5. Do resource paths match the effective `mapper-locations` configuration?
 
-Ở giai đoạn này, database chưa nhất thiết nhận được SQL. Chạy câu SQL trong một công cụ quản trị không xác minh được việc MyBatis đã đăng ký statement.
+At this stage, the database may never have received SQL. Running the SQL in a database admin tool does not verify MyBatis registered the statement.
 
-Trong mã chẩn đoán hoặc kiểm thử, có thể kiểm tra cấu hình đang dùng:
+In diagnostic code or tests, inspect the active configuration:
 
 ```java
 String statementId = "example.persistence.UserMapper.findById";
@@ -148,34 +148,34 @@ boolean registered = sqlSessionFactory
         .hasStatement(statementId);
 ```
 
-`registered=true` chỉ xác nhận statement có trong factory đó. Nó chưa xác nhận SQL, tham số hoặc mapping là đúng.
+`registered=true` confirms only that the statement exists in that factory. It does not confirm SQL, parameters, or mappings are right.
 
-### 5.2 XML không phân tích được
+### 5.2 XML fails to parse
 
-Các lỗi XML, tên alias không tồn tại, tham chiếu `resultMap` sai hoặc cấu hình không hợp lệ thường xuất hiện trong lúc tạo factory hoặc nạp mapper.
+XML errors, missing type aliases, invalid `resultMap` references, or invalid configuration typically appear while building the factory or loading mappers.
 
-Cần đọc tên tài nguyên và vị trí được parser báo. Đừng chuyển hướng sang JDBC driver khi nguyên nhân cụ thể là một thẻ XML chưa đóng hoặc một kiểu Java không tìm thấy.
+Read the resource name and location reported by the parser. Do not pivot to the JDBC driver when the specific cause is an unclosed XML tag or a Java class not found.
 
-Nếu cấu hình handler hoặc plugin mới là thay đổi gần nhất, kiểm tra chính cấu hình đó trước. Việc driver vẫn có trong dependency không giải thích được một lỗi tạo class hoặc phân giải alias ở lúc khởi động.
+If a new handler or plugin configuration was the latest change, inspect that configuration first. Having the driver in dependencies does not explain a class-loading or alias-resolution failure at startup.
 
-## 6. Khoanh vùng driver và kết nối
+## 6. Isolating driver and connectivity
 
-### 6.1 Phân biệt nạp driver với kết nối thất bại
+### 6.1 Distinguishing driver loading from connection failures
 
-| Triệu chứng | Những nguyên nhân cần kiểm tra |
+| Symptom | Causes to inspect |
 |---|---|
-| `ClassNotFoundException` đối với lớp driver | Tên lớp sai hoặc driver không nằm trong runtime classpath |
-| `No suitable driver` | URL không phù hợp, driver không được nạp hoặc không nhận dạng URL |
-| Lỗi xác thực | Tài khoản, mật khẩu, cơ chế xác thực hoặc chính sách database |
-| Lỗi TLS hoặc chứng chỉ | Cấu hình kết nối và yêu cầu bảo mật của server |
-| Timeout khi mở kết nối | Mạng, host, port, server hoặc giới hạn tài nguyên |
-| Timeout chờ connection từ pool | Pool cạn, connection bị giữ lâu hoặc database không đáp ứng nhu cầu |
+| `ClassNotFoundException` for driver class | Misspelled class name or driver absent from runtime classpath |
+| `No suitable driver` | Malformed URL, driver not loaded, or driver does not recognize URL |
+| Authentication error | Username, password, auth mechanism, or database policy |
+| TLS or certificate error | Connection settings and server security requirements |
+| Timeout opening connection | Network, host, port, server, or resource limits |
+| Timeout waiting for pool connection | Pool exhausted, connections held too long, or database unable to keep up |
 
-Timeout của pool không tự chứng minh driver bị lỗi. Có thể toàn bộ connection đang được các transaction dài giữ lại. Ngược lại, việc pool đã được tạo không chứng minh mọi kết nối tới database sẽ thành công.
+A pool timeout does not by itself prove the driver is buggy. All connections may simply be held open by long transactions. Conversely, successful pool creation does not prove every database connection attempt will succeed.
 
-### 6.2 Kiểm tra metadata của kết nối thực tế
+### 6.2 Inspecting metadata on the actual connection
 
-Trong một môi trường kiểm thử hoặc phiên chẩn đoán phù hợp, metadata giúp xác nhận database và driver đang dùng:
+In a test environment or appropriate diagnostic session, metadata confirms the active database and driver:
 
 ```java
 DatabaseMetaData metadata = connection.getMetaData();
@@ -186,15 +186,15 @@ String driverName = metadata.getDriverName();
 String driverVersion = metadata.getDriverVersion();
 ```
 
-`DatabaseMetaData` thuộc `java.sql`. Không cần đưa URL chứa thông tin nhạy cảm vào log để xác nhận tên driver.
+`DatabaseMetaData` comes from `java.sql`. You do not need to log URLs containing sensitive values just to confirm the driver name.
 
-Nếu metadata khác dự kiến, sửa giả định về môi trường trước. Thay SQL cho một dialect không phải dialect đang chạy có thể làm vấn đề phức tạp hơn.
+If metadata differs from expectations, fix assumptions about the environment first. Adjusting SQL for a different dialect than the one actually running complicates the problem.
 
-## 7. Kiểm tra SQL và bind ở tầng JDBC
+## 7. Testing SQL and binding at the JDBC layer
 
-Một phép thử JDBC nhỏ giúp tách MyBatis khỏi đường thực thi đang điều tra. Tuy nhiên, phép thử chỉ có ý nghĩa khi dùng cùng database, cùng driver, cùng tài khoản và các tham số có kiểu tương ứng.
+A minimal JDBC probe separates MyBatis from the execution path under investigation. However, the probe is meaningful only when using the same database, driver, account, and matching parameter types.
 
-Ví dụ đọc một cột văn bản bằng một connection do bên gọi cung cấp:
+Example reading a text column using a caller-supplied connection:
 
 ```java
 import java.sql.Connection;
@@ -227,35 +227,35 @@ public final class JdbcProbe {
 }
 ```
 
-Phương thức đóng statement và result set do nó tạo, nhưng không đóng connection được truyền vào. Vòng đời connection vẫn thuộc bên gọi, đặc biệt khi connection đang do transaction hoặc session quản lý.
+The method closes the statement and result set it creates, without closing the passed-in connection. Connection lifecycle remains owned by the caller, especially when managed by a transaction or session.
 
-### Diễn giải kết quả phép thử
+### Interpreting probe results
 
-| Kết quả | Có thể kết luận | Chưa thể kết luận |
+| Outcome | What can be concluded | What cannot yet be concluded |
 |---|---|---|
-| Không mở được connection | Cần điều tra kết nối, datasource hoặc driver | Chưa có bằng chứng lỗi `resultMap` |
-| Prepare hoặc execute thất bại với cùng SQL | Lỗi nằm trong phần đã được tái hiện ở JDBC/database | Chưa chắc driver là nguyên nhân; SQL hoặc quyền có thể sai |
-| JDBC đọc đúng dữ liệu nhưng mapper lỗi | Tập trung vào cấu hình MyBatis, bind khác biệt, handler hoặc mapping | Không loại trừ mọi vấn đề driver với các cột chưa được phép thử đọc |
-| SQL rút gọn chạy được | Phần rút gọn hoạt động | Chưa chứng minh SQL đầy đủ hoạt động |
+| Cannot open connection | Investigate connectivity, datasource, or driver | No evidence of a `resultMap` bug |
+| Prepare or execute fails with same SQL | Error lies within what JDBC/database reproduced | Not certain driver is at fault; SQL or privileges may be wrong |
+| JDBC reads right data yet mapper fails | Focus on MyBatis config, binding differences, handlers, or mappings | Does not rule out driver issues on untested columns |
+| Simplified SQL runs cleanly | The simplified portion works | Does not prove the full SQL works |
 
-Nếu phép thử dùng literal thay cho placeholder, nó chưa tái hiện chính xác cách driver xử lý tham số. Nếu lỗi liên quan null hoặc kiểu thời gian, phải dùng cùng giá trị và cùng kiểu bind tương ứng.
+If the probe uses literals instead of placeholders, it does not accurately reproduce how the driver handles parameters. If the bug involves null or temporal types, use the exact same values and bind types.
 
-### Công cụ SQL chạy được nhưng ứng dụng vẫn lỗi
+### SQL tool works while application still fails
 
-Kiểm tra các khác biệt:
+Check these differences:
 
-- Công cụ dùng tài khoản khác hoặc schema mặc định khác.
-- SQL trong ứng dụng đã bị SQL động hoặc plugin biến đổi.
-- Công cụ chèn literal, còn ứng dụng dùng prepared statement.
-- Transaction nhìn thấy trạng thái dữ liệu khác nhau.
-- Thiết lập session, múi giờ hoặc cách phân giải đối tượng khác nhau.
-- Công cụ chỉ hiển thị giá trị, còn ứng dụng yêu cầu chuyển giá trị sang một kiểu Java cụ thể.
+- The tool uses a different account or default schema.
+- Application SQL was altered by dynamic SQL or plugins.
+- The tool embeds literals, whereas the application uses prepared statements.
+- Transactions see different data states.
+- Session settings, timezones, or object resolution rules differ.
+- The tool only displays values, whereas the application converts values into specific Java types.
 
-Thành công trong công cụ SQL là một bằng chứng hữu ích, nhưng cần biết nó đã kiểm tra đúng điều gì.
+Success in an SQL client is helpful evidence, provided you know precisely what it verified.
 
-## 8. Kiểm tra SQL thực tế thay vì chỉ đọc template XML
+## 8. Inspecting actual SQL rather than only reading XML templates
 
-XML sau là một template, không phải một câu SQL cố định:
+The XML below is a template, not a static SQL string:
 
 ```xml
 <select id="findUsers" resultType="example.domain.User">
@@ -272,21 +272,21 @@ XML sau là một template, không phải một câu SQL cố định:
 </select>
 ```
 
-Đầu vào khác nhau tạo điều kiện khác nhau. Khi chẩn đoán, cần nhìn SQL sau khi MyBatis đã áp dụng `if`, `choose`, `foreach` và các fragment `include`.
+Different inputs generate different predicates. When diagnosing, inspect the SQL after MyBatis applies `if`, `choose`, `foreach`, and `include` fragments.
 
-Những lỗi thường chỉ xuất hiện ở một nhánh:
+Bugs that often surface only on one branch:
 
-- Danh sách rỗng tạo câu `IN` không hợp lệ.
-- Tất cả trường cập nhật đều bị bỏ qua, làm `UPDATE` thiếu phần gán.
-- Một nhánh thêm tên cột không tồn tại ở schema hiện tại.
-- Điều kiện định danh bị bỏ qua khiến truy vấn trả nhiều kết quả.
-- Dấu ngoặc trong tổ hợp `AND` và `OR` không đúng ý định.
+- An empty list produces an invalid `IN` clause.
+- All update fields are skipped, leaving `UPDATE` without assignments.
+- One branch references a column absent from the current schema.
+- An identifying predicate is skipped, causing a query to return multiple results.
+- Parentheses in `AND`/`OR` combinations mismatch intent.
 
-`BoundSql` có thể giúp quan sát SQL và parameter mapping của statement trong kiểm thử. Tuy nhiên, nếu plugin tiếp tục biến đổi SQL sau thời điểm quan sát, cần kiểm tra cả tác động của plugin trước khi coi chuỗi đó là SQL cuối cùng được gửi xuống JDBC.
+`BoundSql` helps observe a statement's SQL and parameter mappings in tests. However, if plugins rewrite SQL after that observation point, inspect plugin effects as well before treating that string as the final SQL sent to JDBC.
 
-## 9. Khoanh vùng mô hình tham số Java
+## 9. Isolating the Java parameter model
 
-### 9.1 Tên tham số không phải tên cột
+### 9.1 Parameter names are not column names
 
 Mapper:
 
@@ -294,45 +294,45 @@ Mapper:
 User findById(@Param("userId") Long id);
 ```
 
-SQL cần dùng tên được công khai qua annotation:
+SQL must use the name exposed via the annotation:
 
 ```xml
 WHERE id = #{userId,jdbcType=BIGINT}
 ```
 
-`#{id}` không đúng chỉ vì cột tên `id` hoặc tên biến Java là `id`. Với nhiều đối số, metadata biên dịch và annotation còn quyết định hình dạng map tham số mà MyBatis tạo ra.
+`#{id}` is not valid merely because the column is `id` or the Java variable is `id`. With multiple arguments, compilation metadata and annotations also dictate the shape of the parameter map MyBatis builds.
 
-Thông báo `Parameter not found` thường là bằng chứng về hợp đồng tham số, không phải lỗi cú pháp SQL của database.
+`Parameter not found` is normally evidence of a parameter contract issue, not a database SQL syntax error.
 
-### 9.2 Thuộc tính phải tồn tại ở đúng cấp
+### 9.2 Properties must exist at the right nesting level
 
-Nếu phương thức nhận:
+If a method takes:
 
 ```java
 List<User> search(@Param("filter") UserFilter filter);
 ```
 
-thì đường dẫn có thể là `#{filter.status}`. Nếu phương thức nhận một POJO duy nhất không có annotation, các thuộc tính thường được truy cập ở gốc, như `#{status}`.
+paths can look like `#{filter.status}`. If a method takes a single POJO without annotations, properties are typically accessed at the root, like `#{status}`.
 
-Lỗi getter có thể xuất hiện vì đường dẫn sai, không nhất thiết vì phải tạo thêm getter mới. Trước khi sửa DTO, kiểm tra xem XML có đang thêm hoặc bỏ nhầm một lớp bọc tham số hay không.
+Getter errors can arise from wrong path nesting rather than needing a new getter. Before modifying a DTO, verify whether XML accidentally added or omitted a parameter wrapper level.
 
-### 9.3 Giá trị có đúng kiểu và đúng ý nghĩa không?
+### 9.3 Do values have the right types and semantics?
 
-Các câu hỏi cần đối chiếu:
+Questions to verify:
 
-- Một chuỗi có đang được truyền vào cột số không?
-- Một ID bắt buộc có bị truyền null không?
-- Cột nullable có được biểu diễn bằng kiểu wrapper thay vì primitive khi cần không?
-- Giá trị thời gian có đi qua handler phù hợp không?
-- Map đầu vào có thiếu khóa và vô tình tạo giá trị null không?
+- Is a string being passed to a numeric column?
+- Is a mandatory ID being passed as null?
+- Are nullable columns modeled with wrapper types instead of primitives where needed?
+- Do temporal values pass through matching handlers?
+- Is an input map missing a key, silently yielding null?
 
-Không dùng `String.valueOf` hoặc ép mọi giá trị thành chuỗi để làm lỗi kiểu biến mất. Điều đó có thể đẩy việc chuyển đổi sang database, làm thay đổi kết quả hoặc gây lỗi ở các dữ liệu khác.
+Do not use `String.valueOf` or stringify values just to silence type errors. That can push conversions onto the database, alter query semantics, or break on other inputs.
 
-## 10. Khoanh vùng mô hình kết quả và resultMap
+## 10. Isolating the result model and resultMap
 
-Nếu JDBC đã thực thi và đọc được dữ liệu, bước tiếp theo là đối chiếu tên cột, alias, kiểu Java và cơ chế khởi tạo đối tượng.
+Once JDBC executes and reads rows, compare column names, aliases, Java types, and object construction.
 
-Ví dụ SQL:
+Example SQL:
 
 ```sql
 SELECT id AS user_id, display_name
@@ -340,7 +340,7 @@ FROM app_user
 WHERE id = ?;
 ```
 
-Mô hình Java:
+Java model:
 
 ```java
 package example.domain;
@@ -367,7 +367,7 @@ public class UserView {
 }
 ```
 
-Một mapping tường minh:
+Explicit mapping:
 
 ```xml
 <resultMap id="userViewMap" type="example.domain.UserView">
@@ -382,137 +382,137 @@ Một mapping tường minh:
 </select>
 ```
 
-Ở đây `column` là nhãn cột trong kết quả SQL và `property` là thuộc tính Java. Không đảo ngược hai phía.
+Here `column` is the column label in the SQL result and `property` is the Java property. Do not reverse the two sides.
 
-### Những giả định cần kiểm tra
+### Assumptions to verify
 
-| Giả định | Cách xác minh |
+| Assumption | How to verify |
 |---|---|
-| Alias khớp thuộc tính | Đối chiếu nhãn cột và cấu hình auto-mapping hoặc resultMap |
-| Java nhận được kiểu dữ liệu đó | Đọc giá trị bằng JDBC và handler tương ứng |
-| Đối tượng có thể được khởi tạo | Kiểm tra constructor và cấu hình constructor mapping nếu cần |
-| Thuộc tính có thể được gán | Kiểm tra mô hình và cơ chế truy cập MyBatis sử dụng |
-| Quan hệ một nhiều được ánh xạ đúng | Kiểm tra khóa đối tượng gốc, collection và cột định danh con |
-| Kiểu trả về phù hợp số kết quả | Phân biệt đối tượng đơn với danh sách, map và cursor |
+| Aliases match properties | Compare column labels with auto-mapping settings or resultMap |
+| Java accepts that data type | Read value via JDBC and matching handler |
+| Object can be instantiated | Check constructors and constructor mapping setup if needed |
+| Properties can be assigned | Check the model and MyBatis access mechanism used |
+| One-to-many relations map properly | Check root keys, collections, and child identity columns |
+| Return type matches result cardinality | Distinguish single objects from lists, maps, and cursors |
 
-`mapUnderscoreToCamelCase` có thể hỗ trợ một quy tắc đặt tên, nhưng không giải quyết mọi khác biệt. Chẳng hạn `user_id` được chuyển theo quy tắc sang `userId`, không tự mang nghĩa thuộc tính `id` trong mọi mô hình.
+`mapUnderscoreToCamelCase` helps one naming convention, yet does not resolve every difference. For example, `user_id` maps under that rule to `userId`, not automatically to `id` in every model.
 
-### Không có exception chưa chắc mapping đã đúng
+### No exception does not prove mapping is right
 
-Một số sai lệch mapping có thể để lại thuộc tính null hoặc giá trị mặc định thay vì gây lỗi ngay. Kiểm thử cần xác nhận giá trị quan trọng và cấu trúc collection, không chỉ xác nhận phương thức không ném exception.
+Some mapping mismatches leave properties null or at defaults instead of failing immediately. Tests must assert important values and collection shapes, not merely that methods throw no exceptions.
 
-Có thể dùng một mapper chẩn đoán trả `List<Map<String, Object>>` trong kiểm thử để quan sát các cột trước khi ánh xạ vào domain. Nhưng phép thử này thay đổi đường chuyển đổi dữ liệu; nó không chứng minh một `TypeHandler` riêng hoặc constructor mapping của model ban đầu đã đúng.
+A diagnostic mapper returning `List<Map<String, Object>>` can be used in tests to inspect raw columns before domain mapping. Yet that test alters the data-conversion path; it does not prove a custom `TypeHandler` or the original model's constructor mapping works.
 
-## 11. Kiểm tra TypeHandler khi lỗi nằm giữa JDBC và Java
+## 11. Checking TypeHandlers when faults sit between JDBC and Java
 
-`TypeHandler` có thể tham gia cả bind đầu vào và đọc đầu ra. Vì vậy, cần xác định chiều đang thất bại.
+A `TypeHandler` can participate in both input binding and output reading. Therefore, identify which direction is failing.
 
-| Giai đoạn | Điều cần kiểm tra |
+| Stage | What to inspect |
 |---|---|
-| Bind khác null | Handler có được chọn đúng không, gọi setter JDBC nào, giá trị có hợp lệ không? |
-| Bind null | Placeholder có `jdbcType` không, fallback là gì, driver có chấp nhận không? |
-| Đọc cột | Nhãn cột và getter JDBC có đúng không, dữ liệu có chuyển được sang kiểu Java không? |
-| Đọc null | Handler có giữ đúng ý nghĩa null và mô hình có biểu diễn được không? |
+| Non-null bind | Was the right handler picked, which JDBC setter did it call, is the value valid? |
+| Null bind | Does the placeholder have `jdbcType`, what is the fallback, does the driver accept it? |
+| Column read | Are column label and JDBC getter right, can the value convert to the Java type? |
+| Null read | Does the handler preserve null semantics and can the model represent it? |
 
-Nếu thay một handler tùy chỉnh bằng kiểu chuẩn trong một kiểm thử tối thiểu làm lỗi biến mất, đó là dấu hiệu để điều tra handler và dữ liệu nó xử lý. Nó chưa tự chứng minh handler sai trong mọi trường hợp; có thể kiểu dữ liệu thực tế hoặc cách đăng ký không khớp dự kiến.
+If swapping a custom handler for a standard type in a minimal test makes the error vanish, that signals investigating the handler and the data it processes. It does not prove the handler is buggy in every case; actual data types or registration might not match expectations.
 
-Không đăng ký một handler quá rộng cho `Object` hoặc `String` chỉ để sửa một cột đặc thù nếu phạm vi đó làm thay đổi các cột khác. Hãy kiểm tra kiểu Java, kiểu JDBC và phạm vi mapping cần thiết.
+Do not register an overly broad handler for `Object` or `String` merely to fix one specialized column if that scope affects unrelated columns. Inspect the Java type, JDBC type, and required mapping scope.
 
-## 12. Dùng phép thử có kiểm soát để thu nhỏ nguyên nhân
+## 12. Using controlled experiments to narrow the cause
 
-Một chuỗi thu nhỏ hữu ích:
+A useful narrowing sequence:
 
 ```text
-1. Lời gọi mapper đang lỗi với đầu vào cụ thể
-2. Cùng SQL và kiểu bind ở JDBC với cùng driver/database
-3. Cùng SQL, ánh xạ sang cấu trúc kết quả đơn giản trong kiểm thử
-4. Thêm lại resultMap hoặc TypeHandler đang bị nghi ngờ
-5. Thêm lại các nhánh động hoặc plugin có liên quan
+1. Failing mapper call with specific input
+2. Same SQL and bind types in JDBC with same driver/database
+3. Same SQL mapped to a simple result structure in test
+4. Re-add suspected resultMap or TypeHandler
+5. Re-add relevant dynamic branches or plugins
 ```
 
-Không phải sự cố nào cũng cần đủ năm bước. Chọn bước có thể bác bỏ giả thuyết hiện tại với chi phí thấp nhất.
+Not every incident needs all five steps. Pick the step that refutes the current hypothesis at lowest cost.
 
-Mỗi lần chỉ thay một yếu tố và ghi lại:
+Change only one factor per step and record:
 
-- Điều kiện giữ nguyên.
-- Yếu tố được thay đổi.
-- Kết quả quan sát.
-- Kết luận được phép rút ra.
-- Những phần chưa được kiểm tra.
+- Conditions kept constant.
+- Factor changed.
+- Observed result.
+- Conclusion allowed.
+- Unchecked parts remaining.
 
-Ví dụ:
+Example:
 
 ```text
-Giữ nguyên: driver, datasource, SQL và userId.
-Thay đổi: bỏ custom TypeHandler trong một statement kiểm thử riêng.
-Quan sát: đọc được dữ liệu bằng kiểu JDBC chuẩn.
-Kết luận: tập trung vào chuyển đổi của handler hoặc hợp đồng kiểu của cột.
-Chưa kết luận: mapper đầy đủ và mọi nhánh SQL động đều đúng.
+Kept constant: driver, datasource, SQL, and userId.
+Changed: removed custom TypeHandler in a separate test statement.
+Observed: data read cleanly using standard JDBC types.
+Conclusion: focus on handler conversion or column type contract.
+Not concluded: full mapper and all dynamic SQL branches are valid.
 ```
 
-Cách ghi này tránh biến một lần “chạy được” thành kết luận quá rộng.
+This record prevents turning a single "it ran" experiment into an overbroad conclusion.
 
-## 13. Khi lỗi chỉ xuất hiện ở một môi trường hoặc một thời điểm
+## 13. When an error appears in only one environment or at one moment
 
-### 13.1 Khác môi trường
+### 13.1 Environment differences
 
-Lập bảng đối chiếu thay vì nâng cấp đồng loạt:
+Build a comparison table instead of upgrading everything at once:
 
-| Thành phần | Môi trường chạy được | Môi trường lỗi |
+| Component | Working environment | Failing environment |
 |---|---|---|
-| Artifact ứng dụng và mapper XML | Phiên bản thực tế | Phiên bản thực tế |
-| MyBatis và thư viện tích hợp | Phiên bản thực tế | Phiên bản thực tế |
-| JDBC driver | Tên và phiên bản runtime | Tên và phiên bản runtime |
-| Database và schema | Phiên bản, migration | Phiên bản, migration |
-| Cấu hình đang có hiệu lực | Factory, setting, plugin | Factory, setting, plugin |
-| Dữ liệu và quyền | Fixture, tài khoản | Dữ liệu, tài khoản |
+| App artifact and mapper XML | Actual version | Actual version |
+| MyBatis and integration libs | Actual version | Actual version |
+| JDBC driver | Runtime name and version | Runtime name and version |
+| Database and schema | Version, migrations | Version, migrations |
+| Effective configuration | Factory, settings, plugins | Factory, settings, plugins |
+| Data and privileges | Fixtures, account | Data, account |
 
-Chỉ khi tìm thấy khác biệt liên quan mới kiểm tra giả thuyết tương ứng. Việc thay cùng lúc driver, MyBatis và SQL làm mất khả năng biết yếu tố nào đã tác động.
+Test a hypothesis only when you find a relevant difference. Changing driver, MyBatis, and SQL simultaneously destroys your ability to tell which factor mattered.
 
-### 13.2 Lỗi theo dữ liệu
+### 13.2 Data-dependent failures
 
-Nếu chỉ một số dòng gây lỗi, tìm đặc điểm của các dòng đó: null, chuỗi không chuyển được thành số, giá trị enum không hợp lệ, số vượt miền Java hoặc cấu trúc JSON khác kỳ vọng.
+If only specific rows fail, examine what distinguishes those rows: nulls, non-numeric strings, invalid enum values, numeric overflows beyond Java ranges, or unexpected JSON structures.
 
-Một nghìn dòng đọc thành công không loại trừ lỗi chuyển đổi ở dòng thứ một nghìn lẻ một.
+Reading a thousand rows cleanly does not rule out a conversion error on row one thousand and one.
 
-### 13.3 Lỗi liên quan giao dịch, cache hoặc cạnh tranh
+### 13.3 Transaction, cache, or concurrency issues
 
-Dữ liệu không như dự kiến có thể đến từ transaction chưa commit, mức cô lập, replica chậm cập nhật hoặc cache. Đây là các giả thuyết cần kiểm tra bằng ngữ cảnh thực tế, không phải lý do mặc định để xóa cache.
+Unexpected data can stem from uncommitted transactions, isolation levels, replica lag, or caching. These are hypotheses to check with real runtime context, not an excuse to clear caches blindly.
 
-Nếu dùng một phiên đọc mới trong kiểm thử để so sánh, phải ghi rõ rằng phạm vi transaction và session đã thay đổi. `useCache=false` của statement không đồng nghĩa đã vô hiệu mọi tầng cache, vì local cache của session là một cơ chế riêng.
+If using a new read session in a test to compare, explicitly note that transaction and session scopes changed. `useCache=false` on a statement does not disable all cache tiers, since session-local cache is a separate mechanism.
 
-Deadlock, lock timeout hoặc lỗi rollback do cạnh tranh cũng không tự động là bug driver. Đối chiếu SQLState, mã vendor, transaction và thứ tự cập nhật trước khi chọn cách xử lý.
+Deadlocks, lock timeouts, or concurrency rollbacks are not automatically driver bugs either. Inspect SQLState, vendor codes, transactions, and update ordering before choosing a mitigation.
 
-## 14. Ma trận triệu chứng để chọn bước kiểm tra tiếp theo
+## 14. Symptom matrix for choosing the next check
 
-| Triệu chứng | Ranh giới ưu tiên điều tra | Phép kiểm tra đầu tiên |
+| Symptom | Priority boundary to investigate | First check |
 |---|---|---|
-| Không tạo được factory | Cấu hình và tài nguyên | Đọc lỗi XML, class, alias hoặc tham chiếu cụ thể |
-| Không tìm thấy bound statement | Đăng ký mapper | Kiểm tra statement trong đúng Configuration |
-| Không nạp được driver | Runtime classpath và cấu hình driver | Xác nhận lớp driver và artifact đang chạy |
-| Không lấy được connection | Datasource, mạng, pool, xác thực | Phân biệt mở kết nối với chờ pool |
-| SQL syntax hoặc thiếu bảng/cột | SQL và schema thực tế | Chạy đúng SQL với đúng tài khoản và schema |
-| Không tìm thấy tên tham số | Hợp đồng tham số Java/MyBatis | Đối chiếu @Param, đường dẫn và khóa map |
-| Lỗi khi setNull | Kiểu JDBC và driver | Xem jdbcType tại placeholder và fallback |
-| Lỗi getter hoặc setter | Đường dẫn và mô hình Java | Đối chiếu property, đối tượng gốc và mapping |
-| Lỗi chuyển dữ liệu cột | Kiểu cột, handler và kiểu Java | Đọc cột bằng JDBC và thu nhỏ chuyển đổi |
-| TooManyResultsException | Hợp đồng số lượng và SQL | Kiểm tra số kết quả, tính duy nhất và join |
-| Kết quả null hoặc thiếu thuộc tính | Mapping và dữ liệu | Xác nhận alias, giá trị cột và assertion kết quả |
-| Log SQL có nhưng dữ liệu không đổi | Transaction, số dòng tác động và phạm vi dữ liệu | Kiểm tra update count, commit/rollback và datasource |
+| Cannot create factory | Configuration and resources | Read specific XML, class, alias, or reference error |
+| Bound statement not found | Mapper registration | Verify statement in the right Configuration |
+| Cannot load driver | Runtime classpath and driver config | Confirm driver class and running artifact |
+| Cannot acquire connection | Datasource, network, pool, auth | Separate opening connections from waiting on pool |
+| SQL syntax or missing table/column | Actual SQL and schema | Run exact SQL with right account and schema |
+| Parameter name not found | Java/MyBatis parameter contract | Check `@Param`, paths, and map keys |
+| Error during setNull | JDBC type and driver | Check `jdbcType` on placeholder and fallback |
+| Getter or setter error | Property paths and Java model | Check properties, root objects, and mappings |
+| Column data conversion error | Column type, handler, and Java type | Read column via JDBC and isolate conversion |
+| TooManyResultsException | Cardinality contract and SQL | Check result count, uniqueness, and joins |
+| Null result or missing properties | Mapping and data | Check aliases, column values, and result assertions |
+| SQL logged yet data unchanged | Transactions, row count, data scope | Check update count, commit/rollback, and datasource |
 
-Bảng dùng để chọn hướng điều tra, không thay thế việc đọc nguyên nhân gốc. Ví dụ lỗi chuyển dữ liệu có thể do SQL trả sai cột, không phải model Java tự nhiên bị sai.
+Use this table to pick an investigation direction, not to replace reading the root cause. For example, a conversion error might be caused by SQL returning the wrong column rather than a broken Java model.
 
-## 15. Chốt cách sửa bằng kiểm thử đúng ranh giới
+## 15. Locking in the fix with boundary-appropriate tests
 
-Một bản sửa cần có bằng chứng tương ứng với nguyên nhân:
+Every fix needs evidence matching its root cause:
 
-- Sửa nạp mapper: kiểm thử context hoặc factory thực sự đăng ký statement cần dùng.
-- Sửa SQL: thực thi trên schema và dialect phù hợp với các nhánh đầu vào gây lỗi.
-- Sửa bind hoặc handler: kiểm tra cả null, khác null và kiểu dữ liệu biên có liên quan.
-- Sửa `resultMap`: xác nhận giá trị thuộc tính, khóa gốc và collection con.
-- Sửa cấu hình driver hoặc datasource: xác nhận runtime dùng đúng cấu hình và kết nối được với driver đích.
-- Sửa vấn đề duy nhất hoặc ràng buộc: kiểm tra cả dữ liệu hợp lệ và trường hợp vi phạm.
+- Fixed mapper loading: test that the context or factory actually registers the needed statement.
+- Fixed SQL: execute against a matching schema and dialect with the failing input branches.
+- Fixed binding or handler: test null, non-null, and boundary values.
+- Fixed `resultMap`: assert property values, root keys, and child collections.
+- Fixed driver or datasource config: confirm runtime loads the right configuration and connects to the target driver.
+- Fixed uniqueness or constraints: test both valid rows and violation cases.
 
-Mock mapper chỉ kiểm tra mã gọi mapper; nó không kiểm tra được SQL, bind JDBC hay mapping. Ngược lại, một phép thử JDBC không có MyBatis không kiểm tra được việc XML đã được đăng ký đúng hay mô hình Java đã được ánh xạ đúng. Chọn công cụ theo ranh giới cần chứng minh.
+Mocking a mapper only tests caller code; it tests neither SQL, JDBC binding, nor mappings. Conversely, a MyBatis-free JDBC probe does not verify XML registration or Java mapping. Pick tools matching the boundary you need to prove.
 
-Khi đã khoanh vùng, cách diễn đạt kết luận nên cụ thể: “placeholder thứ hai bind null bằng kiểu OTHER mà driver từ chối”, hoặc “statement chưa có trong factory của datasource này”. Một kết luận như vậy chỉ rõ cần sửa ở đâu và cần kiểm tra điều gì sau sửa, hữu ích hơn việc chỉ gọi chung là “lỗi MyBatis”.
+Once isolated, phrase conclusions specifically: "the second placeholder binds null as type OTHER which the driver rejects", or "the statement is missing from this datasource's factory". Such statements specify both where to fix and what to verify afterward—far more useful than calling it a generic "MyBatis error".

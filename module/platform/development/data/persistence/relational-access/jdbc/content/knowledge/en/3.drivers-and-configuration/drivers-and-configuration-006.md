@@ -1,17 +1,17 @@
-# Phân biệt lỗi không tìm thấy driver và lỗi không kết nối được máy chủ
+# Distinguishing Driver Not Found Errors from Server Unreachable Errors
 
-Trong **JDBC (Java Database Connectivity)**, hai sự cố thường xuất hiện ngay khi ứng dụng bắt đầu truy cập cơ sở dữ liệu quan hệ:
+In **JDBC (Java Database Connectivity)**, two failures commonly appear right when an application starts accessing a relational database:
 
-1. **Ứng dụng không tìm thấy hoặc không chọn được JDBC driver phù hợp** để xử lý URL kết nối.
-2. **Ứng dụng đã có driver nhưng chưa thể thiết lập kết nối đến máy chủ cơ sở dữ liệu**.
+1. **The application cannot find or select a suitable JDBC driver** to handle the connection URL.
+2. **The application has the driver, yet cannot establish a connection to the database server**.
 
-Cả hai có thể xảy ra khi gọi `DriverManager.getConnection(...)`, nhưng nguyên nhân và cách khắc phục khác nhau. Trường hợp thứ nhất thường liên quan đến **dependency, classpath/module path, class loader, cơ chế đăng ký driver hoặc cú pháp JDBC URL**. Trường hợp thứ hai thường liên quan đến **hostname, cổng, mạng, firewall, tiến trình DBMS, cấu hình listener hoặc việc thương lượng kết nối**. Sau khi đã liên lạc được với máy chủ, còn có thể phát sinh lỗi **xác thực, quyền truy cập, tên cơ sở dữ liệu hoặc TLS**; không nên tự động gộp tất cả vào nhóm “máy chủ không chạy”.
+Both can occur when calling `DriverManager.getConnection(...)`, yet their causes and fixes differ. The first usually involves **dependencies, classpath/module path, class loaders, driver registration, or JDBC URL syntax**. The second usually involves **hostname, port, network, firewall, DBMS process, listener configuration, or connection negotiation**. After reaching the server, errors involving **authentication, permissions, database name, or TLS** may also arise; do not automatically lump all of them into “the server is down”.
 
-Bài thuộc chương **Driver và cấu hình** này hướng dẫn nhận diện lỗi theo **giai đoạn phát sinh**, đọc ngoại lệ có ý nghĩa và kiểm tra từng lớp từ ứng dụng Java đến hệ quản trị dữ liệu.
+This lesson in the **Drivers and Configuration** chapter guides you in identifying errors by the **stage at which they occur**, reading meaningful exception details, and inspecting each layer from the Java application down to the database management system.
 
-## 1. Một kết nối JDBC đi qua những giai đoạn nào?
+## 1. What Stages Does a JDBC Connection Go Through?
 
-Một đoạn mã kết nối điển hình:
+A typical connection snippet:
 
 ~~~java
 import java.sql.Connection;
@@ -24,7 +24,7 @@ String password = System.getenv("DB_PASSWORD");
 
 try (Connection connection =
              DriverManager.getConnection(url, username, password)) {
-    System.out.println("Đã mở kết nối JDBC");
+    System.out.println("JDBC connection opened");
 } catch (SQLException ex) {
     System.err.println("SQLState: " + ex.getSQLState());
     System.err.println("Vendor code: " + ex.getErrorCode());
@@ -32,71 +32,71 @@ try (Connection connection =
 }
 ~~~
 
-URL trên chỉ minh họa cấu trúc PostgreSQL; để chạy cần có **PostgreSQL JDBC driver** tương thích và một máy chủ thật có thể truy cập. Khi đưa mã vào sản phẩm, không in password, URL có chứa credential, token hoặc thông tin nhạy cảm vào log. Đoạn ví dụ dành cho môi trường thực hành.
+The URL above only illustrates PostgreSQL syntax; running it requires a compatible **PostgreSQL JDBC driver** and a real reachable server. When deploying code to production, never print passwords, URLs containing credentials, tokens, or sensitive details to logs. This snippet is for practice environments.
 
-Trước khi trả về một `Connection`, hệ thống phải vượt qua một số bước:
+Before returning a `Connection`, the system passes through several steps:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng gọi getConnection(url)"] --> B{"Có driver được nạp và chấp nhận URL?"}
-    B -->|"Không"| C["Nhóm A: thiếu driver / URL sai"]
-    B -->|"Có"| D["Driver phân tích host, port, database, tùy chọn"]
-    D --> E{"Có thể mở kết nối mạng?"}
-    E -->|"Không"| F["Nhóm B: DNS / timeout / refused / network"]
-    E -->|"Có"| G{"Handshake, TLS, xác thực và cấu hình DB hợp lệ?"}
-    G -->|"Không"| H["Nhóm C: cấu hình, xác thực hoặc protocol"]
-    G -->|"Có"| I["Connection sẵn sàng chạy SQL"]
+    A["Application calls getConnection(url)"] --> B{"Is a driver loaded and accepting the URL?"}
+    B -->|"No"| C["Group A: missing driver / wrong URL"]
+    B -->|"Yes"| D["Driver parses host, port, database, options"]
+    D --> E{"Can a network connection open?"}
+    E -->|"No"| F["Group B: DNS / timeout / refused / network"]
+    E -->|"Yes"| G{"Handshake, TLS, auth, and DB config valid?"}
+    G -->|"No"| H["Group C: config, auth, or protocol"]
+    G -->|"Yes"| I["Connection ready to execute SQL"]
 ~~~
 
-Điểm cần nhớ: **driver phải được tìm thấy và chấp nhận JDBC URL trước khi có thể thực hiện giao tiếp bình thường với DBMS**. Tuy nhiên, từng driver có thể báo lỗi tại các thời điểm khác nhau; phải dựa trên thông tin ngoại lệ thực tế, không suy luận chỉ từ vị trí dòng mã.
+Remember: **a driver must be found and accept the JDBC URL before normal communication with the DBMS can occur**. However, individual drivers may report errors at different moments; rely on actual exception details rather than guessing solely from the line number.
 
-## 2. Nhóm A: Java không tìm thấy lớp JDBC driver
+## 2. Group A: Java Cannot Find the JDBC Driver Class
 
-Thông báo điển hình của cách nạp driver thủ công:
+A typical message when loading drivers manually:
 
 ~~~text
 java.lang.ClassNotFoundException: org.postgresql.Driver
 ~~~
 
-Giả sử chương trình có:
+Suppose the program contains:
 
 ~~~java
 Class.forName("org.postgresql.Driver");
 ~~~
 
-`ClassNotFoundException` nghĩa là class loader được sử dụng **không tìm thấy định nghĩa lớp với tên đó**. Một số nguyên nhân:
+`ClassNotFoundException` means the active class loader **cannot find a class definition with that name**. Common causes:
 
-- Chưa thêm thư viện JDBC driver vào dependency của ứng dụng.
-- Thư viện chỉ có ở thời điểm **biên dịch** hoặc **kiểm thử**, nhưng không có ở **runtime** nơi ứng dụng chạy.
-- Tên lớp truyền vào `Class.forName` sai hoặc thuộc driver của hệ quản trị khác.
-- Ứng dụng chạy trong môi trường có **class loader** riêng (application server, plugin, môi trường module) và driver không hiển thị với loader cần thiết.
-- Gói đóng ứng dụng không chứa JAR/metadata cần thiết của driver, hoặc cách đóng gói đã làm hỏng phần nạp tự động.
+- The JDBC driver library has not been added to the application's dependencies.
+- The library is only available at **compile time** or **test time**, missing from **runtime** where the application runs.
+- The class name passed to `Class.forName` is misspelled or belongs to another DBMS's driver.
+- The application runs in an environment with separate **class loaders** (application server, plugin, module system), and the driver is not visible to the required loader.
+- The application's distribution package omits the driver JAR/metadata, or packaging broke automatic loading.
 
-Đây **chưa phải bằng chứng máy chủ cơ sở dữ liệu lỗi**: Java có thể chưa chạy tới bước mở kết nối mạng.
+This is **not proof that the database server is broken**: Java may not have even reached the network connection step yet.
 
-### JDBC 4 trở lên: thường không cần `Class.forName`
+### JDBC 4 and Later: `Class.forName` Is Usually Unnecessary
 
-Với driver JDBC hiện đại được đóng gói đúng cách, `DriverManager` thường tự phát hiện driver qua cơ chế **service provider** khi driver có mặt trong runtime. Do đó, mã bình thường có thể viết:
+With modern, properly packaged JDBC drivers, `DriverManager` normally discovers drivers automatically via the **service provider** mechanism when the driver is present at runtime. Thus, normal code can simply write:
 
 ~~~java
 Connection connection =
         DriverManager.getConnection(url, username, password);
 ~~~
 
-Không nhất thiết phải gọi `Class.forName("org.postgresql.Driver")` trước. Việc thêm `Class.forName` đôi khi có ích như **phép kiểm tra chẩn đoán tách biệt** để xem JVM có nạp được lớp driver hay không; nó không thay thế việc cấu hình dependency đúng và không chứng minh mạng đã hoạt động.
+Calling `Class.forName("org.postgresql.Driver")` beforehand is usually unnecessary. Adding `Class.forName` can sometimes help as an **isolated diagnostic check** to test whether the JVM can load the driver class; it does not replace proper dependency configuration and does not prove the network works.
 
-### Kiểm tra dependency ở đúng môi trường chạy
+### Checking Dependencies in the Right Runtime Environment
 
-Ví dụ khai báo dependency trong Gradle:
+Example Gradle dependency declaration:
 
 ~~~kotlin
 dependencies {
-    // Thay <driver-version> bằng phiên bản tương thích đã chọn.
+    // Replace <driver-version> with a chosen compatible version.
     runtimeOnly("org.postgresql:postgresql:<driver-version>")
 }
 ~~~
 
-Ví dụ dùng Maven:
+Maven example:
 
 ~~~xml
 <dependency>
@@ -107,49 +107,49 @@ Ví dụ dùng Maven:
 </dependency>
 ~~~
 
-Với thư viện driver của DBMS khác, **group/artifact** cũng khác; không thể dùng PostgreSQL driver để kết nối tùy ý tới mọi DBMS. Các chuỗi phiên bản trong ví dụ chỉ là chỗ cần điền phiên bản thật phù hợp với môi trường của dự án.
+For drivers of other DBMSs, the **group/artifact** differs as well; you cannot use the PostgreSQL driver to connect arbitrarily to every DBMS. Version placeholders in examples must be filled with a real version compatible with your project's environment.
 
-Khi chẩn đoán, phải kiểm tra **dependency resolution và classpath của chính tiến trình đang chạy**. Một IDE có thể chạy được nhờ dependency riêng, nhưng lệnh đóng gói hoặc chạy ứng dụng ở máy chủ lại thiếu JAR. Cũng có thể bài kiểm thử tìm thấy driver, nhưng bản phát hành chạy ở môi trường khác thì không.
+When diagnosing, inspect **dependency resolution and the classpath of the exact running process**. An IDE may run successfully via its own classpath while a packaged command or server deployment lacks the JAR. Likewise, tests might find the driver while the release artifact running elsewhere does not.
 
-### `NoClassDefFoundError` có giống `ClassNotFoundException` không?
+### Is `NoClassDefFoundError` the Same as `ClassNotFoundException`?
 
-Không hoàn toàn. `ClassNotFoundException` thường xuất hiện khi yêu cầu tải một lớp theo tên nhưng không tìm thấy. `NoClassDefFoundError` có thể xuất hiện khi JVM cố sử dụng một lớp cần thiết lúc runtime nhưng không định nghĩa/khởi tạo được lớp đó; chẳng hạn driver bị thiếu một dependency liên quan hoặc có vấn đề khi khởi tạo.
+Not quite. `ClassNotFoundException` usually occurs when explicitly requesting to load a class by name and failing to find it. `NoClassDefFoundError` can occur when the JVM tries to use a required class at runtime but cannot define or initialize it; for instance, the driver is missing a companion dependency or encounters an initialization failure.
 
-Trong cả hai tình huống, hãy kiểm tra **đầy đủ các JAR và mối quan hệ class loader**. Đừng sửa hostname hoặc firewall trước khi giải quyết lỗi tải lớp.
+In both cases, check for **complete JARs and class loader relationships**. Do not modify hostnames or firewalls before resolving class-loading errors.
 
-## 3. Nhóm A khác: `No suitable driver found`
+## 3. Another Group A Error: `No suitable driver found`
 
-Một thông báo thường gặp khác:
+Another common message:
 
 ~~~text
 java.sql.SQLException: No suitable driver found for jdbc:postgresql://localhost:5432/shop
 ~~~
 
-Thông điệp này thường phát sinh từ `DriverManager` khi **không có driver hiện có nào chấp nhận JDBC URL được truyền vào**. Có ít nhất hai khả năng cần kiểm tra riêng:
+This message usually comes from `DriverManager` when **no currently available driver accepts the supplied JDBC URL**. At least two distinct possibilities must be checked:
 
-1. Driver tương ứng không được nạp/đăng ký hoặc không hiển thị với `DriverManager` ở runtime.
-2. Driver đã có nhưng **URL sai cú pháp hoặc sai tiền tố**, nên driver không nhận URL đó.
+1. The corresponding driver is not loaded/registered or is invisible to `DriverManager` at runtime.
+2. The driver is present, yet **the URL has invalid syntax or the wrong prefix**, so the driver rejects it.
 
-Đây là lý do không nên kết luận rằng “chắc chắn thiếu JAR” chỉ vì thấy `No suitable driver`.
+This is why you should never assume “the JAR is definitely missing” just upon seeing `No suitable driver`.
 
-Ví dụ:
+Example:
 
 ~~~text
-# Cấu trúc minh họa cho PostgreSQL
+# Illustrative syntax for PostgreSQL
 jdbc:postgresql://localhost:5432/shop
 
-# Cấu trúc minh họa cho MySQL
+# Illustrative syntax for MySQL
 jdbc:mysql://localhost:3306/shop
 
-# Có thể không được PostgreSQL driver chấp nhận vì sai tiền tố/cấu trúc
+# May be rejected by the PostgreSQL driver due to wrong prefix/format
 jdbc:postgre://localhost:5432/shop
 ~~~
 
-Một driver chỉ nhận các URL mà nó hỗ trợ. **Chuỗi bắt đầu bằng `jdbc:` không có nghĩa là mọi driver đều có thể xử lý chuỗi đó**.
+A driver accepts only URLs it supports. **A string starting with `jdbc:` does not mean every driver can handle that string**.
 
-### Kiểm tra `acceptsURL` để tách hai nguyên nhân
+### Checking `acceptsURL` to Separate the Two Causes
 
-Với driver PostgreSQL và code chẩn đoán riêng, có thể kiểm tra:
+With the PostgreSQL driver and dedicated diagnostic code, you can test:
 
 ~~~java
 import java.sql.Driver;
@@ -161,9 +161,9 @@ boolean accepted = driver.acceptsURL(
 System.out.println(accepted);
 ~~~
 
-Ví dụ này cần thư viện driver ở **compile classpath** vì code tham chiếu trực tiếp `org.postgresql.Driver`. Với ứng dụng bình thường chỉ dùng API `java.sql`, không nhất thiết phải phụ thuộc trực tiếp vào lớp driver. Khi `acceptsURL` trả `true`, điều đó chỉ nói URL *có thể* thuộc loại driver xử lý; **nó không chứng minh server đang chạy, credential đúng hay DB tồn tại**.
+This example requires the driver library on the **compile classpath** because the code references `org.postgresql.Driver` directly. Normal applications using only the `java.sql` API do not need a direct compile dependency on the driver class. When `acceptsURL` returns `true`, it only indicates the URL *can* belong to that driver type; **it does not prove the server is running, credentials are valid, or the DB exists**.
 
-Để chẩn đoán theo cách không phụ thuộc lớp riêng của driver, `DriverManager.getDrivers()` cho phép liệt kê những driver được đăng ký và hiển thị với mã gọi. Cơ chế class loader có thể ảnh hưởng danh sách:
+To diagnose without depending on a driver-specific class, `DriverManager.getDrivers()` lists drivers registered and visible to the calling code. Class loader mechanics can affect this list:
 
 ~~~java
 import java.sql.Driver;
@@ -177,11 +177,11 @@ while (drivers.hasMoreElements()) {
 }
 ~~~
 
-Nếu driver cần thiết không có trong danh sách, hãy kiểm tra dependency và quá trình nạp. Nếu có, kiểm tra lại JDBC URL, driver đang được dùng và các cấu hình liên quan.
+If the required driver is missing from the list, inspect dependencies and loading. If it is present, re-check the JDBC URL, active driver, and related configuration.
 
-## 4. Nhóm B: driver có mặt nhưng máy chủ không truy cập được
+## 4. Group B: The Driver Is Present, but the Server Is Unreachable
 
-Khi driver đã chấp nhận URL và cố thiết lập kết nối mạng, những thông báo sau có thể xuất hiện (văn bản tùy driver và hệ điều hành):
+Once the driver accepts the URL and attempts a network connection, the following messages can appear (wording varies by driver and OS):
 
 ~~~text
 Connection refused
@@ -191,45 +191,45 @@ UnknownHostException: db.example.internal
 Communications link failure
 ~~~
 
-Thông thường các lỗi này được gói trong `SQLException`, với một `cause` bên dưới như `java.net.ConnectException`, `java.net.SocketTimeoutException` hoặc `java.net.UnknownHostException`. Nhưng **tên lớp ngoại lệ hay thông điệp chính xác không giống nhau trên mọi driver**.
+Typically these errors are wrapped in a `SQLException` with an underlying `cause` such as `java.net.ConnectException`, `java.net.SocketTimeoutException`, or `java.net.UnknownHostException`. However, **exact exception class names and messages differ across drivers**.
 
-| Dấu hiệu | Giải thích có thể xảy ra | Nên kiểm tra trước |
+| Symptom | Likely Explanation | What to Check First |
 | --- | --- | --- |
-| **Connection refused** | Đã tới địa chỉ mạng nhưng kết nối tới cổng bị từ chối; không có listener phù hợp hoặc có thiết bị chủ động từ chối | DBMS có chạy và lắng nghe đúng interface/cổng không? Host/port đúng không? |
-| **Connection timed out** | Không hoàn tất được kết nối trong khoảng chờ; có thể bị chặn hoặc đường mạng không tới | Firewall, route, VPN, security group, network policy, timeout |
-| **Unknown host / DNS error** | Tên máy không phân giải được thành địa chỉ phù hợp | Hostname, DNS, VPN, cách đặt tên trong Docker/Kubernetes |
-| **Connection reset / broken pipe** | Kết nối bị đóng đột ngột trong hoặc sau khi trao đổi dữ liệu | DBMS restart, proxy, network, cấu hình TLS, timeout ở hai đầu |
-| **Communications link failure** | Thông điệp tổng quát của một số driver khi giao tiếp thất bại | Xem `cause` và giai đoạn thất bại; đừng suy ra một nguyên nhân duy nhất |
+| **Connection refused** | Reached the network address, but the port connection was refused; no matching listener or an active rejection | Is the DBMS running and listening on the right interface/port? Are host/port right? |
+| **Connection timed out** | Could not complete connection within wait window; traffic may be dropped or unreachable | Firewall, routing, VPN, security group, network policy, timeouts |
+| **Unknown host / DNS error** | Hostname could not be resolved to an address | Hostname, DNS, VPN, Docker/Kubernetes service naming |
+| **Connection reset / broken pipe** | Connection closed abruptly during or after data exchange | DBMS restart, proxy, network, TLS config, timeouts on either end |
+| **Communications link failure** | Generic message used by some drivers when communication fails | Inspect `cause` and failure stage; do not jump to one single conclusion |
 
-Trong các tình huống này, **thay phiên bản driver một cách ngẫu nhiên thường không phải bước chẩn đoán đầu tiên**. Hãy kiểm tra endpoint, mạng và tiến trình DBMS từ đúng môi trường mà ứng dụng đang chạy.
+In these situations, **randomly changing driver versions is rarely the first diagnostic step**. Check the endpoint, network, and DBMS process from the exact environment where the application runs.
 
-### `localhost` thường bị hiểu sai
+### `localhost` Is Often Misunderstood
 
-`localhost` nghĩa là **máy/môi trường mạng của chính tiến trình đang kết nối**:
+`localhost` means **the machine/network namespace of the connecting process itself**:
 
-- Ứng dụng Java chạy trên máy cá nhân, DBMS cũng chạy ở máy đó: `localhost` có thể đúng.
-- Ứng dụng Java nằm trong **container Docker**, DBMS nằm trên máy host: `localhost` bên trong container **trỏ về container**, không mặc nhiên là host.
-- Ứng dụng và DBMS ở **hai container khác nhau**: thường cần tên dịch vụ/địa chỉ trong mạng chung được cấu hình đúng, không dùng `localhost` như thể cả hai cùng một container.
-- Ứng dụng chạy trên máy chủ hoặc Kubernetes: `localhost` trỏ về môi trường/pod nơi ứng dụng chạy, tùy cách triển khai.
+- Java app runs on a personal machine and DBMS runs on that same machine: `localhost` may be right.
+- Java app runs inside a **Docker container**, DBMS runs on the host machine: `localhost` inside the container **points to the container**, not the host by default.
+- App and DBMS are in **two separate containers**: you generally need the service name/address on a properly configured shared network, not `localhost` as if both shared one container.
+- App runs on a server or Kubernetes: `localhost` points to the host/pod where the app runs, depending on deployment.
 
-Vì thế, một URL chạy được từ laptop không nhất thiết chạy được từ container hoặc server. Hãy xác minh hostname và route **ngay nơi JVM đang thực thi**.
+Thus, a URL working from a laptop will not necessarily work from a container or server. Verify the hostname and routing **from where the JVM actually executes**.
 
-### Phân biệt “máy chủ không chạy” và “không đến được máy chủ”
+### Distinguishing “Server Not Running” from “Server Unreachable”
 
-Khi nhận `Connection refused`, DBMS có thể chưa khởi động, đang lắng nghe cổng khác hoặc chỉ bind vào giao diện loopback. Khi nhận timeout, DBMS thậm chí có thể vẫn chạy tốt nhưng đường mạng bị chặn. Một cổng mở ở tầng TCP chỉ chứng minh có thể kết nối đến một điểm lắng nghe; nó **chưa chứng minh** JDBC handshake, TLS, credential hoặc tên database hợp lệ.
+When getting `Connection refused`, the DBMS may not be started, may be listening on another port, or may only bind to the loopback interface. When getting a timeout, the DBMS might even be running fine while network traffic is blocked. An open TCP port only proves you can reach a listener; it **does not prove** JDBC handshake, TLS, credentials, or database name are valid.
 
-## 5. Những lỗi xảy ra sau khi đã tới DBMS
+## 5. Errors That Occur After Reaching the DBMS
 
-Không phải mọi `SQLException` từ `getConnection` đều thuộc nhóm “không kết nối được server”. Nếu mạng đã thông, server vẫn có thể từ chối phiên JDBC vì:
+Not every `SQLException` from `getConnection` belongs to “cannot connect to server.” Once the network path is open, the server can still reject the JDBC session because of:
 
-- **Sai username/password** hoặc phương thức xác thực.
-- User không được phép truy cập database hoặc không nằm trong danh sách cho phép.
-- **Tên database sai/không tồn tại**, schema hoặc service name sai tùy DBMS.
-- **TLS/SSL** không khớp: CA không tin cậy, chứng chỉ không hợp lệ, tên host khác chứng chỉ, hoặc chính sách mã hóa giữa client và server không tương thích.
-- Driver và DBMS không tương thích về một số tính năng/giao thức, hoặc một proxy/connection gateway không cho phép kết nối.
-- DBMS đã đạt giới hạn kết nối, quá tải hoặc đang từ chối phiên mới.
+- **Wrong username/password** or authentication method.
+- The user is not permitted to access the database or is outside allowed host rules.
+- **Wrong/nonexistent database name**, schema, or service name depending on the DBMS.
+- **TLS/SSL** mismatch: untrusted CA, invalid certificate, hostname mismatch with certificate, or incompatible client/server encryption policies.
+- Driver/DBMS incompatibility on certain features/protocol options, or a proxy/connection gateway denying the session.
+- DBMS reached max connections, is overloaded, or is rejecting new sessions.
 
-Ví dụ thông điệp thường gặp:
+Common example messages:
 
 ~~~text
 password authentication failed for user ...
@@ -239,19 +239,19 @@ SSLHandshakeException
 too many connections
 ~~~
 
-Lỗi xác thực hay tên DB không phải lý do để sửa dependency trước tiên. Ngược lại, **đừng vô hiệu hóa kiểm tra TLS/chứng chỉ để “làm cho kết nối chạy”**: cần sửa chứng chỉ, trust store và cấu hình transport đúng với chính sách hệ thống.
+Authentication or database name errors are not reasons to change dependencies first. Conversely, **never disable TLS/certificate checks just to “make the connection work”**: fix the certificate, trust store, and transport configuration per system policy.
 
-## 6. Đọc `SQLException` thay vì chỉ đọc dòng báo lỗi
+## 6. Reading `SQLException` Instead of Only the First Message Line
 
-`SQLException` chứa nhiều tín hiệu giúp phân loại nguyên nhân:
+`SQLException` provides several signals to classify causes:
 
-- `getMessage()`: thông điệp do driver/DBMS cung cấp; hữu ích nhưng không được chuẩn hóa hoàn toàn.
-- `getSQLState()`: mã SQLState, có thể chỉ nhóm lỗi. Theo quy ước SQLState, **class `08`** liên quan đến connection exception; **class `28`** liên quan đến invalid authorization specification. Cách ánh xạ từng lỗi cụ thể tùy driver.
-- `getErrorCode()`: mã lỗi do nhà cung cấp DBMS/driver định nghĩa, không dùng chung giữa các DBMS.
-- `getCause()`: ngoại lệ gốc của Java, đôi khi chỉ rõ DNS, socket, TLS hoặc IO.
-- `getNextException()`: chuỗi các `SQLException` liên quan, đặc biệt hữu ích khi một thao tác có nhiều chẩn đoán từ JDBC/DBMS.
+- `getMessage()`: message provided by driver/DBMS; helpful though not fully standardized.
+- `getSQLState()`: SQLState code indicating error category. By SQLState convention, **class `08`** relates to connection exceptions; **class `28`** relates to invalid authorization specification. Exact mappings depend on the driver.
+- `getErrorCode()`: vendor-specific error code defined by the DBMS/driver, not shared across DBMSs.
+- `getCause()`: underlying Java exception, sometimes pinpointing DNS, socket, TLS, or I/O.
+- `getNextException()`: chain of linked `SQLException` objects, especially useful when one operation produces multiple diagnostics from JDBC/DBMS.
 
-Ví dụ thu thập thông tin lỗi khi kết nối:
+Example collecting connection error details:
 
 ~~~java
 import java.sql.Connection;
@@ -266,13 +266,13 @@ public class JdbcConnectionDiagnosis {
 
         if (url == null || url.isBlank() ||
                 user == null || password == null) {
-            System.err.println("Thiếu cấu hình môi trường JDBC");
+            System.err.println("Missing JDBC environment configuration");
             return;
         }
 
         try (Connection connection =
                      DriverManager.getConnection(url, user, password)) {
-            System.out.println("Kết nối thành công");
+            System.out.println("Connected successfully");
         } catch (SQLException ex) {
             SQLException current = ex;
             while (current != null) {
@@ -294,49 +294,49 @@ public class JdbcConnectionDiagnosis {
 }
 ~~~
 
-Đoạn này chạy với Java 11 trở lên vì sử dụng `String.isBlank()`. Đây là **công cụ minh họa cho môi trường phát triển có kiểm soát**: trong sản phẩm, thông điệp từ driver đôi khi chứa hostname, tên người dùng hoặc thông tin nhạy cảm; dùng cơ chế log đã được che/lọc và không gửi nguyên văn chi tiết kết nối tới client.
+This snippet runs on Java 11 or later due to `String.isBlank()`. It is a **diagnostic tool for controlled development environments**: in production, driver messages can contain hostnames, usernames, or sensitive details; use masked/filtered logging and never return raw connection details to clients.
 
-Một số driver gói ngoại lệ sâu hơn một tầng, nên khi cần chẩn đoán nâng cao hãy xem **chuỗi cause**, không chỉ cause đầu tiên. Với `DataSource` hoặc connection pool, lớp framework có thể thêm ngoại lệ như “failed to obtain connection” hoặc “pool timeout”; cần tìm `SQLException` hoặc `cause` bên trong để phân biệt lỗi DBMS và lỗi cạn pool.
+Some drivers nest exceptions deeper than one level, so during advanced diagnosis inspect the **entire cause chain**, not just the immediate cause. With `DataSource` or connection pools, the framework layer may wrap exceptions with messages like “failed to obtain connection” or “pool timeout”; look inside for the underlying `SQLException` or `cause` to distinguish DBMS failures from pool exhaustion.
 
-## 7. Quy trình chẩn đoán theo thứ tự
+## 7. Ordered Diagnostic Workflow
 
-Khi gặp lỗi, kiểm tra lần lượt. Quy trình này giúp tránh đổi cấu hình mạng khi vấn đề thực tế là dependency, hoặc sửa Java source khi DBMS không lắng nghe.
+When encountering errors, check step by step. This avoids changing network config when the actual problem is a dependency, or editing Java source when the DBMS is not listening.
 
-### Bước 1 — Xác định ngoại lệ đầu tiên thực sự phát sinh
+### Step 1 — Identify the First Exception Actually Thrown
 
-Đọc **loại ngoại lệ đầy đủ**, thông điệp, SQLState, vendor code và chuỗi `cause`/`nextException`. Xác định lỗi xảy ra khi nạp lớp, chọn driver, mở socket hay trong handshake/xác thực.
+Read the **full exception type**, message, SQLState, vendor code, and `cause`/`nextException` chain. Determine whether failure occurred during class loading, driver selection, socket opening, or handshake/authentication.
 
-| Ngoại lệ/dấu hiệu | Giả thuyết ưu tiên |
+| Exception / Symptom | Primary Hypothesis |
 | --- | --- |
-| `ClassNotFoundException: ...Driver` | Thiếu class driver hoặc class loader không thấy driver |
-| `NoClassDefFoundError` trong quá trình nạp driver | Thiếu class phụ thuộc/khởi tạo lỗi hoặc class loader |
-| `No suitable driver found for jdbc:...` | Không có driver phù hợp được đăng ký **hoặc** URL không được chấp nhận |
+| `ClassNotFoundException: ...Driver` | Missing driver class or invisible to class loader |
+| `NoClassDefFoundError` while loading driver | Missing companion class, initialization failure, or class loader |
+| `No suitable driver found for jdbc:...` | No matching driver registered **or** URL rejected |
 | `UnknownHostException` | DNS/hostname |
-| `ConnectException: Connection refused` | Cổng đích không có listener hoặc chủ động từ chối |
-| `SocketTimeoutException`, `connect timed out` | Đường kết nối/port không phản hồi đúng thời gian chờ |
-| SQLState bắt đầu `08` | Nhóm lỗi kết nối, cần xem lỗi chi tiết |
-| SQLState bắt đầu `28` | Nhóm lỗi ủy quyền/xác thực, tùy DBMS |
-| Thông báo lỗi certificate/SSL handshake | Cấu hình TLS, certificate, trust chain hoặc hostname |
+| `ConnectException: Connection refused` | Target port has no listener or actively refuses connections |
+| `SocketTimeoutException`, `connect timed out` | Network path/port unresponsive within timeout |
+| SQLState starting with `08` | Connection exception group; inspect details |
+| SQLState starting with `28` | Authorization/authentication failure group, DBMS-dependent |
+| Certificate/SSL handshake error message | TLS configuration, certificate, trust chain, or hostname |
 
-### Bước 2 — Xác minh driver trong runtime
+### Step 2 — Verify the Driver at Runtime
 
-Xác nhận ba yếu tố khớp nhau: **DBMS đang dùng**, **dependency driver phù hợp**, **tiền tố URL**. Kiểm tra gói ứng dụng phát hành có driver thật sự hay không. Nếu sử dụng Java module/class loader/container đặc thù, xác minh visibility và đăng ký driver ở đúng ngữ cảnh.
+Confirm three elements align: **DBMS in use**, **matching driver dependency**, and **URL prefix**. Inspect whether the deployed application package actually includes the driver. If using Java modules, custom class loaders, or containers, verify visibility and driver registration in the exact context.
 
-Ví dụ lệnh hỗ trợ trong dự án sử dụng công cụ xây dựng phổ biến:
+Example helper commands in projects using common build tools:
 
 ~~~bash
-# Dự án Gradle có Wrapper: xem runtime dependencies.
+# Gradle project with Wrapper: inspect runtime dependencies.
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Dự án Maven: xem cây dependency.
+# Maven project: inspect dependency tree.
 mvn dependency:tree
 ~~~
 
-Các lệnh chỉ là cách xem dependency; **kết luận cuối vẫn phải dựa trên môi trường chạy thật**. Một lỗi phổ biến là cấu hình test-runtime có driver nhưng production-runtime lại thiếu.
+These commands only inspect declared/resolved dependencies; **final conclusions must rely on the actual execution environment**. A frequent mistake is having the driver in test-runtime configuration while lacking it in production-runtime.
 
-### Bước 3 — Kiểm tra JDBC URL
+### Step 3 — Check the JDBC URL
 
-Kiểm tra từng thành phần:
+Verify each component:
 
 ~~~text
 jdbc:postgresql://db.example.internal:5432/shop
@@ -346,116 +346,116 @@ jdbc:postgresql://db.example.internal:5432/shop
 JDBC scheme
 ~~~
 
-URL của hệ quản trị khác có thể có cấu trúc khác. Không tự suy diễn rằng mọi driver chấp nhận chung một dạng `jdbc:vendor://host:port/database`; một số driver hỗ trợ service name, instance name, file path hoặc các thuộc tính đặc thù.
+URLs for other DBMSs may follow different structures. Do not assume all drivers accept a uniform `jdbc:vendor://host:port/database` format; some drivers use service names, instance names, file paths, or specialized properties.
 
-Không đính password hoặc token vào URL trong log hoặc báo lỗi. Nếu URL có query parameters cấu hình, kiểm tra encoding và chính sách bảo mật của driver theo tài liệu nhà cung cấp.
+Do not include passwords or tokens in URLs written to logs or error reports. If the URL includes configuration query parameters, check encoding and security rules in the vendor's driver docs.
 
-### Bước 4 — Kiểm tra host và cổng từ nơi JVM đang chạy
+### Step 4 — Test Host and Port Reachability from Where the JVM Runs
 
-Trên Windows PowerShell, có thể dùng:
+On Windows PowerShell, you can use:
 
 ~~~powershell
 Test-NetConnection db.example.internal -Port 5432
 ~~~
 
-Trên môi trường Unix có `nc`:
+On Unix environments with `nc`:
 
 ~~~bash
 nc -vz db.example.internal 5432
 ~~~
 
-Đây là kiểm tra **kết nối TCP cơ bản**; kết quả thành công không đồng nghĩa JDBC đã đăng nhập được. Khi DB nằm trong Docker, Kubernetes, mạng riêng hoặc cloud, phải chạy phép thử từ nơi có đường mạng tương đương JVM; kết quả từ laptop cá nhân có thể không phản ánh điều kiện của ứng dụng trên server.
+This is a **basic TCP connectivity check**; success does not mean JDBC can log in. When the DB runs in Docker, Kubernetes, a private network, or the cloud, run the test from a location with the same network path as the JVM; results from a personal laptop may not reflect server conditions.
 
-Nếu thất bại, đối chiếu:
+If it fails, check:
 
-1. DBMS có đang hoạt động?
-2. Cổng trong URL có đúng cổng mà DBMS đang nghe?
-3. DBMS có lắng nghe địa chỉ mạng phù hợp, hay chỉ `127.0.0.1`?
-4. DNS có phân giải đúng hostname từ môi trường ứng dụng?
-5. Firewall, cloud security group, network policy, VPN hoặc router có cho phép kết nối?
-6. Địa chỉ được dùng có trỏ vào đúng máy chủ/instance, đặc biệt khi có proxy hoặc load balancer?
+1. Is the DBMS running?
+2. Does the URL port match the port the DBMS listens on?
+3. Is the DBMS listening on the right network interface, or only `127.0.0.1`?
+4. Does DNS resolve the hostname properly from the application environment?
+5. Do firewalls, cloud security groups, network policies, VPNs, or routers allow the connection?
+6. Does the address point to the intended server/instance, especially behind proxies or load balancers?
 
-### Bước 5 — Nếu mạng thông, kiểm tra handshake và quyền truy cập
+### Step 5 — Once Network Is Open, Check Handshake and Permissions
 
-Xác minh tên database, tài khoản, quyền, phương thức xác thực, chính sách TLS và giới hạn kết nối của server. Nếu dùng pool, xem pool có đang hết kết nối hoặc các connection lâu không được trả về hay không.
+Verify database name, account, permissions, authentication method, TLS policy, and server connection limits. If using a pool, check whether the pool is exhausted or connections are being held too long without closing.
 
-Nên thử bằng **một chương trình JDBC tối giản** dùng cùng driver, URL và thông tin xác thực theo cơ chế an toàn. Công cụ CLI của DBMS cũng có thể giúp kiểm tra riêng phía máy chủ, nhưng phải đảm bảo công cụ ấy đi qua cùng đường mạng và không che khuất khác biệt của JDBC driver.
+Test with a **minimal JDBC program** using the exact same driver, URL, and credentials delivered securely. DBMS CLI tools can also check the server side independently, provided they traverse the same network path and do not mask JDBC driver differences.
 
-### Bước 6 — Thử lại sau một thay đổi duy nhất
+### Step 6 — Retest After Making a Single Change
 
-Khi sửa được một nguyên nhân, chạy lại và ghi nhận lỗi mới nếu có. Ví dụ:
+Once one root cause is fixed, rerun and record any new error. For example:
 
 ~~~text
-Trước: ClassNotFoundException
-Sau khi thêm driver đúng runtime: No suitable driver (URL sai)
-Sau khi sửa URL: Connection refused (DB chưa lắng nghe cổng)
-Sau khi mở đúng endpoint: Authentication failed (credential sai)
-Sau khi sửa credential hợp lệ: Connection thành công
+Before: ClassNotFoundException
+After adding driver to runtime: No suitable driver (wrong URL)
+After fixing URL: Connection refused (DB not listening on port)
+After opening right endpoint: Authentication failed (wrong credentials)
+After supplying valid credentials: Connection succeeds
 ~~~
 
-Chuỗi minh họa này cho thấy **nhiều lỗi có thể cùng tồn tại**; xử lý được lỗi đầu tiên có thể khiến chương trình tiến đến giai đoạn tiếp theo và lộ ra lỗi khác. Đừng hiểu đó là bản sửa trước khiến hệ thống hỏng thêm.
+This illustrative sequence shows **multiple errors can coexist**; resolving the first allows execution to reach the next stage and expose another issue. Do not misinterpret that as your earlier fix breaking the system further.
 
-## 8. Ba ví dụ phân tích sự cố
+## 8. Three Troubleshooting Walkthroughs
 
-### Tình huống A — Ứng dụng chạy trong IDE nhưng bản đóng gói báo thiếu driver
+### Case A — Runs in the IDE, Packaged Artifact Reports Missing Driver
 
-Trong IDE, ứng dụng tìm thấy PostgreSQL driver và chạy `SELECT` bình thường. Khi chạy bản phát hành độc lập, có lỗi `No suitable driver` hoặc `ClassNotFoundException`.
+In the IDE, the application finds the PostgreSQL driver and executes `SELECT` normally. When running the standalone release package, `No suitable driver` or `ClassNotFoundException` occurs.
 
-**Phân tích:** driver có thể chỉ xuất hiện trong classpath của IDE/test hoặc bị loại khỏi artifact. Cần kiểm tra dependency ở runtime và cách build/launch bản phát hành. Nếu ứng dụng tạo fat JAR, cần bảo đảm metadata service provider của các driver còn nguyên và không bị ghi đè bởi quá trình đóng gói.
+**Analysis:** the driver may exist only on the IDE/test classpath or be excluded from the packaged artifact. Inspect runtime dependencies and how the release artifact is built and launched. If building a fat JAR, ensure driver service provider metadata remains intact and is not overwritten during packaging.
 
-**Hướng xử lý:** cấu hình dependency đúng phạm vi, kiểm tra artifact đầu ra và chạy lại chính bản đóng gói trên môi trường phát hành. Không vội mở cổng firewall: ở giai đoạn này Java chưa chắc tìm thấy driver.
+**Resolution:** configure the dependency in the proper runtime scope, verify the output artifact, and retest the exact release package in the target runtime. Do not rush to open firewall ports: Java has likely not even found the driver yet.
 
-### Tình huống B — Kết nối từ máy host được nhưng từ Docker không được
+### Case B — Connects from Host Machine, Fails from Docker Container
 
-Ứng dụng chạy trực tiếp trên máy phát triển và dùng `jdbc:postgresql://localhost:5432/shop` thành công; chạy trong container lại báo `Connection refused`.
+Running directly on a development machine with `jdbc:postgresql://localhost:5432/shop` succeeds; running inside a container fails with `Connection refused`.
 
-**Phân tích:** bên trong container, `localhost` là container đó. DBMS chạy trên máy host hoặc container khác có thể không nằm tại địa chỉ này.
+**Analysis:** inside the container, `localhost` refers to the container itself. A DBMS running on the host machine or another container does not live at that address.
 
-**Hướng xử lý:** dùng hostname/dịch vụ/địa chỉ phù hợp với cấu hình mạng container; kiểm tra route, cổng công bố, firewall và listener. Xác nhận lại kết nối **từ container đang chạy JVM**. Không giải quyết bằng cách thêm `Class.forName` khi driver vốn đã mở socket.
+**Resolution:** use the hostname/service/address matching the container network setup; check routing, published ports, firewalls, and listener binding. Verify connectivity **from inside the container running the JVM**. Do not attempt to fix this by adding `Class.forName` when the driver already tried to open a socket.
 
-### Tình huống C — Lỗi “No suitable driver” với JAR đã có
+### Case C — “No suitable driver” Even with JAR Present
 
-Thư viện PostgreSQL driver hiện diện ở runtime nhưng URL bị viết nhầm thành `jdbc:postgre://...`.
+The PostgreSQL driver library is present at runtime, yet the URL was mistyped as `jdbc:postgre://...`.
 
-**Phân tích:** `DriverManager` có thể không tìm được driver chấp nhận tiền tố đó, dù class driver đã tồn tại.
+**Analysis:** `DriverManager` finds no driver accepting that prefix, even though the driver class exists.
 
-**Hướng xử lý:** đối chiếu URL với cú pháp driver chính thức, sửa thành `jdbc:postgresql://...`. Nếu lỗi chuyển sang `Connection refused` thì đó là dấu hiệu ứng dụng đã đi tới giai đoạn mạng; tiếp tục kiểm tra server và cổng.
+**Resolution:** compare the URL against official driver syntax and correct it to `jdbc:postgresql://...`. If the error changes to `Connection refused`, that signals the application progressed to the networking stage; proceed with checking the server and port.
 
-## 9. Những cách sửa sai cần tránh
+## 9. Anti-Patterns to Avoid
 
-| Cách làm vội | Vì sao có vấn đề | Cách đúng hơn |
+| Hasty Fix | Why It Causes Problems | Better Approach |
 | --- | --- | --- |
-| Thấy `No suitable driver` rồi chỉ thêm `Class.forName` | Có thể driver đã có nhưng URL sai, hoặc runtime thiếu thư viện thật | Kiểm tra cả dependency, đăng ký driver và URL |
-| Thấy `Connection refused` rồi đổi driver ngay | Phần lớn trường hợp phản ánh endpoint/listener/network | Kiểm tra host, port, DBMS và đường mạng |
-| Dùng `localhost` trong mọi môi trường | `localhost` thay đổi theo nơi JVM chạy | Cấu hình hostname theo môi trường triển khai |
-| Tăng timeout rất lớn khi connection refused | Không sửa được cổng bị từ chối hay DBMS ngừng chạy | Tìm nguyên nhân kết nối bị từ chối |
-| Vô hiệu hóa kiểm tra TLS để hết lỗi handshake | Làm yếu bảo mật và che giấu cấu hình sai | Sửa trust store/certificate và chính sách TLS |
-| Hardcode password vào source/JDBC URL rồi log đầy đủ | Có thể làm lộ credential | Lấy secret từ cơ chế cấu hình an toàn, che thông tin nhạy cảm |
-| Đọc duy nhất `getMessage()` | Bỏ lỡ SQLState, mã DB và nguyên nhân mạng bên trong | Xem `SQLState`, `errorCode`, `cause` và `nextException` |
-| Chỉ thử port bằng công cụ mạng và kết luận “DB hoàn toàn ổn” | TCP thông chưa chứng minh auth, database, TLS | Thử JDBC tối giản với đúng driver và cấu hình |
+| Seeing `No suitable driver` and merely adding `Class.forName` | The driver may already exist with a bad URL, or the library is truly missing at runtime | Check dependencies, driver registration, and URL together |
+| Seeing `Connection refused` and immediately swapping drivers | Mostly indicates endpoint/listener/network issues | Verify host, port, DBMS, and network path |
+| Using `localhost` across all environments | `localhost` changes depending on where the JVM runs | Configure hostnames per deployment environment |
+| Increasing timeouts massively on `Connection refused` | Cannot fix a refused port or stopped DBMS | Find why the connection was refused |
+| Disabling TLS checks to silence handshake errors | Weakens security and hides misconfiguration | Fix trust store/certificates and TLS policy |
+| Hard-coding passwords in source/JDBC URL and logging everything | Leaks credentials | Load secrets securely and mask sensitive fields |
+| Reading only `getMessage()` | Misses SQLState, DB error codes, and underlying network causes | Inspect `SQLState`, `errorCode`, `cause`, and `nextException` |
+| Testing only the TCP port and concluding “DB is completely fine” | Open TCP does not prove auth, database, or TLS work | Test minimal JDBC with the exact driver and config |
 
-## 10. Bài thực hành: tái hiện và phân loại hai lỗi
+## 10. Hands-On Lab: Reproducing and Classifying Both Errors
 
-Chuẩn bị một DBMS dùng cho học tập, driver JDBC tương ứng và một bảng đơn giản (nếu cần). Dùng một chương trình mở kết nối như ở phần đầu, rồi lần lượt thay đổi một yếu tố trong môi trường thử nghiệm.
+Prepare a learning DBMS, its corresponding JDBC driver, and a simple table (if needed). Use a connection-opening program like the one at the start, then vary one factor at a time in the test environment.
 
-| Lần thử | Thay đổi có chủ đích | Kết quả dự kiến | Giải thích |
+| Trial | Intentional Change | Expected Outcome | Explanation |
 | --- | --- | --- | --- |
-| 1 | Chạy mà không có driver trên runtime classpath | `No suitable driver` hoặc lỗi tải class nếu `Class.forName` được gọi | JVM không có driver phù hợp |
-| 2 | Có driver, nhưng sửa tiền tố `jdbc:postgresql:` thành tiền tố sai | Có thể xuất hiện `No suitable driver` | URL không được driver chấp nhận |
-| 3 | Driver và URL đúng loại, nhưng trỏ tới cổng không lắng nghe | Thường là `Connection refused` | Đã thử tạo kết nối mạng nhưng endpoint không nhận |
-| 4 | Dùng hostname không tồn tại/không phân giải được | Lỗi DNS, thường lộ `UnknownHostException` trong cause | Không tìm được địa chỉ máy chủ |
-| 5 | Server đúng, dùng mật khẩu sai | Lỗi xác thực từ server | Không phải lỗi thiếu driver |
-| 6 | Khôi phục endpoint và credential hợp lệ | `getConnection` trả `Connection` | Các giai đoạn chính đã thành công |
+| 1 | Run without driver on runtime classpath | `No suitable driver` or class-loading error if `Class.forName` is called | JVM lacks a suitable driver |
+| 2 | Driver present, change `jdbc:postgresql:` prefix to an invalid prefix | May produce `No suitable driver` | URL rejected by the driver |
+| 3 | Valid driver and URL type, point to a port with no listener | Typically `Connection refused` | Network connection attempted, but endpoint refused |
+| 4 | Use nonexistent/unresolvable hostname | DNS failure, often surfacing `UnknownHostException` in cause | Cannot resolve server address |
+| 5 | Valid server, wrong password | Server authentication failure | Not a missing-driver error |
+| 6 | Restore valid endpoint and credentials | `getConnection` returns `Connection` | All major stages succeeded |
 
-Các lỗi dự kiến **không phải hợp đồng chính xác giữa mọi DBMS và driver**. Khi làm bài, hãy ghi lại: ngoại lệ thực tế, SQLState, vendor code, cause và hành động đã sửa. Không cần cố tình thay đổi firewall hay tắt bảo mật của hệ thống dùng chung; có thể thực hành trên DB thử nghiệm cục bộ có quyền quản lý.
+Expected errors **are not an exact contract across every DBMS and driver**. During the exercise, record: actual exception type, SQLState, vendor code, cause, and corrective action. Avoid altering shared firewalls or disabling security on shared systems; practice on a local test DB you control.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `ClassNotFoundException` khi gọi `Class.forName("org.postgresql.Driver")` cho biết điều gì? Nó có chứng minh DBMS đang tắt hay không?
-2. Vì sao `No suitable driver` có thể xảy ra dù file JAR của driver đã có?
-3. Lỗi `Connection refused` khác gì lỗi `Connection timed out` và `UnknownHostException`?
-4. Vì sao địa chỉ `localhost` có thể đúng trên máy phát triển nhưng sai trong Docker?
-5. Sau khi kiểm tra cổng TCP thành công, còn những bước nào có thể khiến JDBC không mở được `Connection`?
-6. `SQLException.getSQLState()`, `getErrorCode()` và `getCause()` giúp khoanh vùng lỗi như thế nào?
+1. What does `ClassNotFoundException` on `Class.forName("org.postgresql.Driver")` tell you? Does it prove the DBMS is shut down?
+2. Why can `No suitable driver` happen even when the driver JAR file is present?
+3. How does `Connection refused` differ from `Connection timed out` and `UnknownHostException`?
+4. Why can `localhost` work on a developer machine yet fail inside Docker?
+5. After a TCP port check succeeds, what remaining steps can still prevent JDBC from opening a `Connection`?
+6. How do `SQLException.getSQLState()`, `getErrorCode()`, and `getCause()` help isolate errors?
 
-**Quy tắc chẩn đoán:** trước hết xác định **JVM có thấy driver và driver có nhận URL hay không**; tiếp theo xác định **mạng có tới được endpoint DBMS hay không**; cuối cùng kiểm tra **handshake, TLS, credential, database và quyền truy cập**. Phân biệt các giai đoạn này giúp sửa đúng nguyên nhân và tránh thay đổi cấu hình JDBC không liên quan.
+**Diagnostic rule:** first determine **whether the JVM sees the driver and the driver accepts the URL**; next determine **whether the network reaches the DBMS endpoint**; finally verify **handshake, TLS, credentials, database, and permissions**. Separating these stages ensures you fix the real root cause without making unrelated JDBC configuration changes.

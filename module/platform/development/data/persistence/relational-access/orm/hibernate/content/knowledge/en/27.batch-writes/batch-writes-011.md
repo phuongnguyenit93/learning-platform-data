@@ -1,47 +1,47 @@
-# Chọn ORM, HQL mutation hoặc JDBC theo bằng chứng hiệu năng
+# Choosing ORM, HQL Mutation, or JDBC Based on Performance Evidence
 
-## 1. Quyết định quan trọng nhất khi ghi hàng loạt
+## 1. The most important decision in batch writes
 
-Trong ứng dụng Java dùng Hibernate, một tác vụ ghi hàng loạt (*bulk writing*) có thể triển khai theo nhiều cách:
+In a Java application using Hibernate, a bulk writing task can be implemented in several ways:
 
-1. **ORM entity lifecycle:** tạo hoặc tải entity, thay đổi trạng thái Java, để Hibernate sinh INSERT/UPDATE/DELETE; có thể bật JDBC batching.
-2. **HQL bulk mutation:** dùng một câu `update`, `delete` hoặc `insert ... select` tác động lên cả tập entity theo điều kiện.
-3. **JDBC trực tiếp:** viết SQL, bind parameter và quản lý `PreparedStatement`/`executeBatch()` hoặc khai thác cơ chế nạp dữ liệu đặc thù DBMS.
+1. **ORM entity lifecycle:** create or load entities, mutate Java state, let Hibernate generate INSERT/UPDATE/DELETE; optionally enable JDBC batching.
+2. **HQL bulk mutation:** use an `update`, `delete`, or `insert ... select` statement affecting an entire set of entities matching a condition.
+3. **Direct JDBC:** write SQL, bind parameters, and manage `PreparedStatement`/`executeBatch()` or leverage DBMS-specific bulk loading facilities.
 
-Không có phương án luôn nhanh nhất cho mọi bài toán. Một câu HQL UPDATE có thể vượt xa vòng lặp sửa entity khi cần cập nhật cùng một trạng thái trên 500.000 hàng. Ngược lại, ORM có thể là lựa chọn đúng nếu mỗi entity cần callback, cascade, validation hoặc optimistic locking. JDBC có thể vượt trội trong ETL lớn, nhưng đòi hỏi ứng dụng tự chịu trách nhiệm về mapping, version, cache, lỗi và quy tắc nghiệp vụ.
+No single approach is always fastest for every problem. An HQL UPDATE can vastly outperform an entity-mutation loop when setting the same status across 500,000 rows. Conversely, ORM can be the right choice when each entity needs callbacks, cascades, validation, or optimistic locking. JDBC can excel in massive ETL, yet requires the application to handle mappings, versioning, caches, errors, and business rules manually.
 
-**Tiêu chí lựa chọn là kết hợp tính đúng đắn và bằng chứng đo đạc trên workload thực tế**, không phải cảm giác rằng “ORM chậm” hay “SQL thuần luôn nhanh”.
+**Selection criteria combine correctness and measured evidence on real workloads**, not gut feelings that "ORM is slow" or "raw SQL is always fast".
 
-## 2. Phân biệt ba loại workload trước khi chọn công cụ
+## 2. Distinguish workload types before picking a tool
 
-Một bài toán có 100.000 bản ghi chưa đủ thông tin để quyết định.
+Knowing a task has 100,000 records is not enough information to decide.
 
-| Workload | Ví dụ | Đặc điểm |
+| Workload | Example | Characteristics |
 |---|---|---|
-| Tạo nhiều entity mới | Nhập 100.000 khách hàng từ tệp | Nguồn dữ liệu ở Java, mỗi hàng có giá trị khác nhau |
-| Cập nhật/xóa theo một điều kiện chung | Khóa tài khoản không hoạt động trước ngày X | Database tự xác định tập bản ghi thỏa predicate |
-| Biến đổi dữ liệu từ bảng này sang bảng khác | Tạo bảng snapshot từ các order đã thanh toán | Nguồn và đích ở cùng database, có thể xử lý set-based |
-| Cập nhật theo lô với dữ liệu từ bên ngoài | Ghi 50.000 giá mới từ API đối tác | Mỗi hàng có key/value khác nhau |
-| Thay đổi aggregate có quy tắc domain | Hủy đơn và hoàn tồn kho theo từng đơn | Có invariant, lifecycle, event và nhiều association |
+| Creating many new entities | Importing 100,000 customers from a file | Data originates in Java, each row carries distinct values |
+| Updating/deleting by a shared condition | Locking accounts inactive before date X | Database identifies matching records via predicate |
+| Transforming data between tables | Building a snapshot table from paid orders | Source and target live in the same database; set-based processing possible |
+| Batch updating with external data | Writing 50,000 new prices from a partner API | Each row has a distinct key/value |
+| Mutating aggregates with domain rules | Canceling orders and restoring inventory per order | Has invariants, lifecycles, events, and multiple associations |
 
-Đối với workload thứ hai và thứ ba, database thường có thể làm việc theo tập hợp mà không gửi từng entity tới Java. Đối với workload thứ nhất và thứ tư, ORM batch hoặc JDBC batch là các ứng viên trực tiếp. Workload thứ năm trước hết cần xác định tính đúng đắn và ranh giới transaction; tối ưu SQL chỉ là bước tiếp theo.
+For the second and third workloads, the database can usually operate on sets without shipping each entity to Java. For the first and fourth, ORM batching or JDBC batching are direct candidates. For the fifth, first establish correctness and transaction boundaries; SQL optimization comes afterward.
 
-### 2.1. Các câu hỏi phải trả lời
+### 2.1. Questions you must answer
 
-- Dữ liệu đầu vào đã ở trong database hay đang nằm trong bộ nhớ/application?
-- Tất cả hàng dùng cùng một công thức cập nhật hay mỗi hàng có giá trị riêng?
-- Có cần gọi constructor, setter, domain method, callback, cascade, orphan removal không?
-- Có `@Version`, audit, tenant filtering, soft delete hoặc database trigger không?
-- Có cần toàn bộ tác vụ nguyên tử hay chấp nhận commit theo chunk?
-- Khối lượng và kích thước mỗi hàng là bao nhiêu?
-- Mục tiêu là throughput, latency, bộ nhớ, độ ổn định hay giảm lock contention?
+- Is the input data already in the database, or in memory/the application?
+- Do all rows share the same update formula, or does each row carry its own values?
+- Do you need constructors, setters, domain methods, callbacks, cascades, or orphan removal?
+- Are there `@Version`, auditing, tenant filtering, soft deletes, or database triggers?
+- Must the whole task be atomic, or are per-chunk commits acceptable?
+- What are the row volume and per-row size?
+- Is the goal throughput, latency, memory, stability, or reducing lock contention?
 
-Chỉ sau khi xác định các yếu tố này mới so sánh được hiệu năng một cách có ý nghĩa.
+Only after establishing these factors can performance comparisons be meaningful.
 
-## 3. Kiến trúc dữ liệu khác nhau của ba cách
+## 3. Different data architectures across the three approaches
 
 ```text
-                    YÊU CẦU GHI HÀNG LOẠT
+                    BATCH WRITE REQUIREMENT
                               |
               +---------------+---------------+
               |               |               |
@@ -51,15 +51,15 @@ Chỉ sau khi xác định các yếu tố này mới so sánh được hiệu n
        dirty checking       delete/         addBatch()
               |             insert-select      |
               v               |               v
-      Persistence Context    v           JDBC driver batch
-      + entity lifecycle  Hibernate query       |
-              |           translation           |
-              v               |                 |
-      ORM-generated SQL       v                 |
-              |          Set-based SQL          |
-              v               |                 |
-        JDBC batching         |                 |
-              +---------------+-----------------+
+      Persistence Context     v          JDBC driver batch
+      + entity lifecycle  Hibernate query      |
+              |           translation          |
+              v               |                |
+      ORM-generated SQL       v                |
+              |          Set-based SQL         |
+              v               |                |
+        JDBC batching         |                |
+              +---------------+----------------+
                               |
                               v
                        Database engine
@@ -68,13 +68,13 @@ Chỉ sau khi xác định các yếu tố này mới so sánh được hiệu n
                        lock / WAL / redo
 ```
 
-Lưu ý: ORM batching **cũng dùng JDBC** ở tầng dưới. So sánh “ORM hay JDBC” ở đây là so sánh **việc Hibernate quản lý entity lifecycle** với **việc ứng dụng tự điều khiển SQL/JDBC**, không phải nói ORM không chạy qua JDBC.
+Note: ORM batching **also uses JDBC** underneath. Comparing "ORM vs JDBC" here compares **having Hibernate manage the entity lifecycle** against **having the application control SQL/JDBC directly**, not implying ORM avoids JDBC.
 
-## 4. Trước khi đo tốc độ: xác định semantics phải giữ nguyên
+## 4. Before measuring speed: lock down the semantics that must hold
 
-Một benchmark chỉ có giá trị khi ba cách cùng giải quyết **một bài toán nghiệp vụ**.
+A benchmark is only valid when all three approaches solve the **exact same business problem**.
 
-Giả sử entity:
+Suppose entity:
 
 ```java
 @Entity
@@ -100,15 +100,15 @@ public class InventoryItem {
 }
 ```
 
-Với ORM:
+With ORM:
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, itemId);
 item.reserve(quantity);
-// Hibernate dirty checking; có @Version khi flush.
+// Hibernate dirty checking; checks @Version on flush.
 ```
 
-Với HQL:
+With HQL:
 
 ```hql
 update InventoryItem i
@@ -119,7 +119,7 @@ where i.id = :id
   and i.available >= :quantity
 ```
 
-Với JDBC:
+With JDBC:
 
 ```sql
 UPDATE inventory_items
@@ -130,18 +130,18 @@ WHERE id = ?
   AND available >= ?;
 ```
 
-Ba ví dụ không tự động tương đương:
+The three snippets are not automatically equivalent:
 
-- ORM gọi method `reserve()` để validate quantity; HQL/JDBC cần validate `quantity > 0` ở application hoặc constraint.
-- ORM quản lý version; HQL/JDBC phải thể hiện version trong query khi cần cùng optimistic-locking semantics.
-- ORM có thể gọi lifecycle callback; HQL/JDBC bulk không gọi từng callback.
-- Nếu có event/audit/cascade, phải bổ sung cơ chế tương đương cho HQL/JDBC.
+- ORM calls `reserve()` to validate quantity; HQL/JDBC must validate `quantity > 0` in application code or constraints.
+- ORM manages version; HQL/JDBC must include version explicitly in the query when identical optimistic-locking semantics are needed.
+- ORM can invoke lifecycle callbacks; HQL/JDBC bulk does not fire per-entity callbacks.
+- If events/auditing/cascades exist, equivalent mechanisms must be added for HQL/JDBC.
 
-**Nếu một phương án nhanh hơn vì bỏ qua nghiệp vụ bắt buộc, đó không phải một chiến thắng hiệu năng hợp lệ.**
+**If an approach is faster only because it drops mandatory business rules, that is not a valid performance win.**
 
-## 5. ORM batching là gì?
+## 5. What is ORM batching?
 
-Với ORM, ứng dụng thao tác các entity Java. Hibernate theo dõi persistence context và tạo SQL khi flush. JDBC batching giúp gom nhiều statement cùng dạng thành các batch gửi tới JDBC driver, giảm số round trips.
+With ORM, the application works with Java entities. Hibernate tracks the persistence context and generates SQL at flush time. JDBC batching groups multiple statements of the same shape into batches sent to the JDBC driver, reducing round trips.
 
 ```text
 persist(entity 1) ─┐
@@ -158,11 +158,11 @@ persist(entity N) ─┘          v
                             Database
 ```
 
-ORM batching không biến `N` entity thành một câu SQL `UPDATE ... WHERE ...` có tác động theo tập. Nó thường vẫn tạo INSERT/UPDATE cho từng entity, nhưng nhóm các lệnh JDBC tương tự để truyền/thi hành hiệu quả hơn.
+ORM batching does not turn `N` entities into a single set-based `UPDATE ... WHERE ...`. It still typically produces per-entity INSERT/UPDATE operations, yet groups similar JDBC commands for efficient transmission/execution.
 
-### 5.1. Các cấu hình Hibernate thường dùng
+### 5.1. Common Hibernate settings
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -171,28 +171,28 @@ spring.jpa.properties.hibernate.order_updates=true
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `hibernate.jdbc.batch_size` | Số JDBC statements mục tiêu trong một batch |
-| `hibernate.order_inserts` | Sắp xếp insert theo nhóm để tăng cơ hội batch |
-| `hibernate.order_updates` | Sắp xếp update để tăng cơ hội batch, có thể giảm deadlock trong vài workload |
-| `hibernate.generate_statistics` | Thu thập thống kê cho chẩn đoán, có overhead nên dùng có kiểm soát |
+| `hibernate.jdbc.batch_size` | Target number of JDBC statements per batch |
+| `hibernate.order_inserts` | Orders inserts into groups to increase batching opportunities |
+| `hibernate.order_updates` | Orders updates to increase batching opportunities, potentially reducing deadlocks in some workloads |
+| `hibernate.generate_statistics` | Collects diagnostic statistics; carries overhead so enable selectively |
 
-Giá trị 50 là **điểm khởi đầu để thử nghiệm**, không phải cấu hình tối ưu cho mọi hệ thống. Có thể benchmark các batch size như 10, 25, 50, 100 hoặc cao hơn tùy DBMS, driver, statement size, lock và memory.
+The value 50 is an **experimental starting point**, not the optimal setting for every system. Benchmark batch sizes such as 10, 25, 50, 100, or higher depending on DBMS, driver, statement size, locks, and memory.
 
-Không nhầm `hibernate.jdbc.batch_size` với `@BatchSize` dành cho **fetching**; `@BatchSize` giúp tải nhiều entity/collection lazy, không phải thiết lập số câu INSERT/UPDATE trong JDBC write batch.
+Do not confuse `hibernate.jdbc.batch_size` with `@BatchSize` used for **fetching**; `@BatchSize` loads lazy entities/collections in batches, rather than setting the number of INSERT/UPDATE statements in a JDBC write batch.
 
-### 5.2. Batch chỉ hình thành với SQL đủ tương đồng
+### 5.2. Batches only form with sufficiently similar SQL
 
-Nếu một vòng lặp xen kẽ INSERT vào nhiều bảng hoặc tạo statement có SQL shape khác nhau, việc gom batch có thể bị chia nhỏ. `order_inserts` và `order_updates` thường giúp Hibernate nhóm lệnh theo entity/statement.
+If a loop interleaves INSERTs across multiple tables or emits statements with differing SQL shapes, batch grouping fragments. `order_inserts` and `order_updates` usually help Hibernate group commands by entity/statement.
 
-Nhưng ordering cũng tạo chi phí sắp xếp và có thể đổi thứ tự DML thực thi. Nếu nghiệp vụ phụ thuộc vào thứ tự hoặc có FK phức tạp, phải kiểm chứng kết quả và lock behavior.
+However, ordering adds sorting cost and can alter DML execution order. If business logic relies on ordering or complex FKs exist, verify outcomes and lock behavior.
 
-## 6. Mẫu ORM insert với flush/clear theo chunk
+## 6. ORM insert pattern with chunked flush/clear
 
-Giả sử nhập các bản ghi Customer từ dữ liệu đã kiểm tra:
+Suppose importing Customer records from validated data:
 
 ```java
 @Transactional
@@ -216,16 +216,16 @@ public void importCustomers(List<CustomerInput> inputs) {
 }
 ```
 
-Đây là một transaction bao trùm toàn bộ method; `flush()` gửi SQL xuống database nhưng **không commit** transaction. `clear()` detach các managed instances, tránh persistence context tăng mãi.
+This is a single transaction wrapping the whole method; `flush()` sends SQL to the database yet **does not commit** the transaction. `clear()` detaches managed instances, preventing unbounded persistence context growth.
 
-Lưu ý:
+Notes:
 
-- Chỉ clear khi không cần tiếp tục thao tác managed instances trong chunk.
-- Nếu entity có cascade/association đến đối tượng đang được giữ ở nơi khác, clear có thể khiến chúng detached; cần thiết kế graph và batch boundary.
-- Nếu import rất lớn, không nên nhận toàn bộ danh sách vào RAM; có thể stream input theo chunk.
-- Nếu cần commit từng chunk, tách transaction boundary ở service khác. Không nhầm flush với commit.
+- Clear only when no further operations on managed instances in that chunk are needed.
+- If entities have cascades/associations to objects held elsewhere, clear can detach them; design graphs and batch boundaries carefully.
+- For very large imports, avoid holding the entire input list in RAM; stream inputs in chunks.
+- If per-chunk commits are required, separate transaction boundaries in another service. Never confuse flush with commit.
 
-### 6.1. Batching update qua managed entity
+### 6.1. Batching updates via managed entities
 
 ```java
 @Transactional
@@ -252,13 +252,13 @@ public void deactivateByIds(List<Long> ids) {
 }
 ```
 
-Mẫu này giữ domain method và lifecycle, nhưng có thể có một SELECT cho mỗi ID trước khi UPDATE. Với tập ID lớn, tìm entity theo từng ID có thể rất tốn thời gian; cần đo chi phí đọc, N+1 từ association và lock.
+This pattern preserves domain methods and lifecycle, yet may issue one SELECT per ID before UPDATE. For large ID sets, loading entities one by one can be slow; measure read costs, association N+1s, and locking.
 
-Nếu nghiệp vụ cho phép, có thể query entity theo chunk `WHERE id IN :ids` để giảm SELECT. Nhưng query có fetch graph phức tạp cũng có thể làm memory tăng hoặc sinh SQL lớn.
+When business logic allows, you can query entities per chunk with `WHERE id IN :ids` to reduce SELECTs. However, queries with deep fetch graphs can also grow memory or generate heavy SQL.
 
-## 7. Identifier generator ảnh hưởng mạnh đến ORM batching
+## 7. Identifier generators strongly affect ORM batching
 
-Một điểm dễ bỏ sót: cách sinh ID có thể quyết định JDBC insert batching có diễn ra hay không.
+An easily overlooked point: how IDs are generated can dictate whether JDBC insert batching happens at all.
 
 ### 7.1. IDENTITY
 
@@ -268,9 +268,9 @@ Một điểm dễ bỏ sót: cách sinh ID có thể quyết định JDBC inser
 private Long id;
 ```
 
-Với IDENTITY, Hibernate thường phải thực thi INSERT sớm để database trả generated ID. Điều này hạn chế hoặc làm Hibernate không batch được INSERT theo cơ chế ORM thông thường cho entity đó. Không giả định đặt `hibernate.jdbc.batch_size=50` sẽ tự khiến mọi IDENTITY INSERT thành batch.
+With IDENTITY, Hibernate usually must execute INSERT early so the database returns the generated ID. This limits or disables standard ORM insert batching for that entity. Never assume setting `hibernate.jdbc.batch_size=50` automatically batches all IDENTITY INSERTs.
 
-### 7.2. SEQUENCE có pooling
+### 7.2. Pooled SEQUENCE
 
 ```java
 @Id
@@ -284,17 +284,17 @@ Với IDENTITY, Hibernate thường phải thực thi INSERT sớm để databas
 private Long id;
 ```
 
-Generator sequence có pooled allocation phù hợp có thể giảm số lần lấy ID và cho phép Hibernate gom INSERT tốt hơn. Nhưng cần đồng bộ sequence configuration, allocation size, migration và chiến lược optimizer với DBMS.
+A sequence generator with suitable pooled allocation reduces ID-fetching trips and lets Hibernate group INSERTs better. However, sequence configuration, allocation size, migrations, and optimizer strategy must align with the DBMS.
 
 ### 7.3. Assigned ID
 
-Nếu key được tạo ở application theo quy tắc an toàn (ví dụ UUID), Hibernate không nhất thiết phải thực thi INSERT để lấy ID. Tuy nhiên, mapping/version/driver/dialect vẫn ảnh hưởng hiệu quả batching.
+If keys are generated safely in the application (e.g., UUID), Hibernate does not need to execute INSERT to learn the ID. Still, mappings/versions/drivers/dialects govern actual batching effectiveness.
 
-Đừng đổi ID strategy chỉ để benchmark nhanh hơn mà bỏ qua yêu cầu tương thích schema, dữ liệu hiện tại và uniqueness.
+Do not switch ID strategies solely to win a benchmark while violating schema compatibility, existing data, and uniqueness requirements.
 
-## 8. ORM và optimistic locking khi batch UPDATE
+## 8. ORM and optimistic locking during batch UPDATEs
 
-Hibernate thường dùng cột `@Version` để phát hiện optimistic conflict. Ví dụ SQL sinh ra có dạng:
+Hibernate typically uses a `@Version` column to detect optimistic conflicts. Generated SQL looks like:
 
 ```sql
 UPDATE inventory_items
@@ -303,15 +303,15 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Trong một JDBC batch, driver có thể trả update count cho từng statement hoặc giá trị tổng quát `SUCCESS_NO_INFO`. Hibernate có cơ chế kiểm tra số hàng bị ảnh hưởng để phát hiện stale update, nhưng behavior phụ thuộc driver, Hibernate version và configuration.
+In a JDBC batch, the driver may return per-statement update counts or the generic sentinel `SUCCESS_NO_INFO`. Hibernate inspects affected row counts to detect stale updates, though exact behavior depends on driver, Hibernate version, and configuration.
 
-Một số phiên bản Hibernate có setting liên quan batch versioned data. **Không copy setting từ tutorial cũ mà không kiểm tra phiên bản Hibernate đang chạy**: tên setting, mặc định và cách kiểm tra row count đã thay đổi theo lịch sử release.
+Some Hibernate versions have a setting related to batching versioned data. **Do not copy settings from old tutorials without checking your running Hibernate version**: setting names, defaults, and row-count checking behavior have evolved across releases.
 
-Nếu cần optimistic locking, benchmark phải giữ điều kiện version và kiểm tra race thực tế; không bỏ version predicate chỉ để JDBC batch thắng ORM.
+If optimistic locking is required, benchmarks must keep version predicates and test real races; never drop version checks just so JDBC batching beats ORM.
 
-## 9. HQL bulk mutation là gì?
+## 9. What is HQL bulk mutation?
 
-HQL bulk DML trực tiếp yêu cầu database tìm và sửa tập hàng theo predicate:
+HQL bulk DML asks the database directly to locate and mutate a set of rows matching a predicate:
 
 ```hql
 update Customer c
@@ -320,7 +320,7 @@ where c.lastLoginAt < :cutoff
   and c.active = true
 ```
 
-Thực thi trên Hibernate 6:
+Executing in Hibernate 6:
 
 ```java
 @Transactional
@@ -342,11 +342,11 @@ public int deactivateInactiveCustomers(Instant cutoff) {
 }
 ```
 
-Đây là một câu HQL được Hibernate dịch thành SQL phù hợp. Nếu entity dùng inheritance hoặc secondary tables, Hibernate có thể sinh nhiều câu SQL hoặc mutation strategy khác nhau; không mặc định một HQL tương đương một SQL statement trong mọi mapping.
+This HQL is translated by Hibernate into matching SQL. If the entity uses inheritance or secondary tables, Hibernate may emit multiple SQL statements or use different mutation strategies; never assume one HQL equals one SQL statement across all mappings.
 
-Với hàng trăm nghìn bản ghi thỏa cùng predicate, bulk HQL thường giảm mạnh số round trips và không cần hydrate từng entity. Tuy nhiên, nó cũng **bỏ qua vòng đời từng entity**.
+For hundreds of thousands of records matching a single predicate, bulk HQL drastically reduces round trips and avoids hydrating individual entities. However, it also **bypasses the per-entity lifecycle**.
 
-## 10. HQL DELETE và INSERT ... SELECT
+## 10. HQL DELETE and INSERT ... SELECT
 
 ### 10.1. Bulk delete
 
@@ -364,11 +364,11 @@ int deleted = session.createMutationQuery("""
     .executeUpdate();
 ```
 
-Không có lệnh gọi `remove()` cho từng token. Nếu deletion cần JPA cascade, `@PreRemove`, orphan removal hoặc domain event theo từng entity, cách làm này có thể không phù hợp.
+No `remove()` calls occur per token. If deletion requires JPA cascades, `@PreRemove`, orphan removal, or per-entity domain events, this approach may be unsuitable.
 
 ### 10.2. Insert-select
 
-Khi nguồn và đích ở cùng database:
+When source and target are in the same database:
 
 ```hql
 insert into OrderArchive (id, orderNumber, total)
@@ -377,31 +377,31 @@ from Order o
 where o.completedAt < :cutoff
 ```
 
-Insert-select có thể tránh truyền hàng trăm nghìn row từ DB sang Java rồi quay lại DB. Đây là HQL extension, không phải JPQL INSERT portable.
+Insert-select avoids pulling hundreds of thousands of rows from DB to Java and back again. This is an HQL extension, not portable JPQL INSERT.
 
-Identifier strategy, type compatibility, non-polymorphic insert và mapping các thuộc tính đích cần được kiểm tra. Query không tự thực hiện cascade persist của toàn bộ object graph.
+Identifier strategies, type compatibility, non-polymorphic inserts, and target property mappings must be checked. The query does not cascade persist across an object graph.
 
-## 11. HQL bulk không đồng nghĩa ORM lifecycle
+## 11. HQL bulk is not synonymous with the ORM lifecycle
 
-So sánh:
+Comparison:
 
-| Yêu cầu | ORM entity-by-entity | HQL bulk mutation |
+| Requirement | Entity-by-entity ORM | HQL bulk mutation |
 |---|---|---|
-| Dirty checking | Có | Không |
-| Domain methods | Có nếu code gọi | Không |
-| `@PreUpdate`/`@PreRemove` per entity | Theo lifecycle | Không gọi cho từng entity |
-| Bean Validation per entity | Theo cấu hình | Không chạy cho từng entity |
-| Cascade JPA, orphan removal | Theo mapping | Không thực hiện như object graph |
-| Optimistic locking qua `@Version` | Theo dirty checking | Không tự áp dụng mặc định như managed entity |
-| Hibernate persistence context | Managed state được theo dõi | Managed state có thể stale |
-| Database constraints/triggers | Vẫn chạy | Vẫn chạy |
-| Data volume qua JVM | Có thể lớn | Thường nhỏ khi predicate ở DB |
+| Dirty checking | Yes | No |
+| Domain methods | Yes if called by code | No |
+| Per-entity `@PreUpdate`/`@PreRemove` | Per lifecycle | Not invoked per entity |
+| Per-entity Bean Validation | Per config | Not run per entity |
+| JPA cascades, orphan removal | Per mapping | Not executed as object graph |
+| Optimistic locking via `@Version` | Per dirty checking | Not applied automatically by default like managed entities |
+| Hibernate persistence context | Managed state tracked | Managed state may become stale |
+| Database constraints/triggers | Still run | Still run |
+| Data volume through JVM | Can be large | Usually small when predicate runs in DB |
 
-**Bằng chứng hiệu năng phải luôn đi kèm danh sách chức năng nghiệp vụ được bảo toàn.**
+**Performance evidence must always come alongside a checklist of preserved business capabilities.**
 
-### 11.1. Versioning với HQL bulk
+### 11.1. Versioning with HQL bulk
 
-Ví dụ bulk update mặc định:
+Default bulk update example:
 
 ```hql
 update Product p
@@ -409,7 +409,7 @@ set p.price = p.price * :factor
 where p.category.id = :categoryId
 ```
 
-Không nên giả định cột `@Version` tự tăng như managed update. Hibernate có extension:
+Do not assume `@Version` increments automatically like a managed update. Hibernate has an extension:
 
 ```hql
 update versioned Product p
@@ -417,11 +417,11 @@ set p.price = p.price * :factor
 where p.category.id = :categoryId
 ```
 
-hoặc dùng version predicate/tăng version tường minh theo mapping nếu cần compare-and-set. `update versioned` là HQL-specific, có giới hạn đối với một số custom version types; phải kiểm thử trên phiên bản thực tế.
+or use explicit version predicates/increments per mapping if compare-and-set is needed. `update versioned` is HQL-specific and has restrictions with certain custom version types; test on your exact version.
 
-## 12. Persistence context và cache sau HQL/JDBC mutation
+## 12. Persistence context and caches after HQL/JDBC mutations
 
-Ví dụ:
+Example:
 
 ```java
 Product p = em.find(Product.class, 42L);
@@ -434,31 +434,31 @@ em.createQuery("""
     .setParameter("id", 42L)
     .executeUpdate();
 
-// p có thể vẫn chứa active=true.
+// p may still hold active=true.
 ```
 
-Bulk HQL và native JDBC mutate database, không sửa trực tiếp mọi managed object đang tồn tại. Nếu sau đó code dùng state cũ, có thể ra quyết định nghiệp vụ sai hoặc ghi đè state mới ở lần flush sau.
+Bulk HQL and native JDBC mutate the database without directly mutating existing managed objects. If subsequent code reads stale state, it can make wrong business decisions or overwrite fresh state on the next flush.
 
-Quy trình phổ biến:
+Common workflow:
 
-1. `flush()` các thay đổi pending trước bulk mutation khi cần.
-2. Chạy mutation trong transaction.
-3. `clear()` persistence context nếu ảnh hưởng rộng, hoặc `refresh()` những entity cần dùng tiếp.
-4. Kiểm tra second-level/query cache synchronization nếu dùng native JDBC hoặc truy vấn ngoài Hibernate.
+1. `flush()` pending changes before bulk mutations when needed.
+2. Execute the mutation inside the transaction.
+3. `clear()` the persistence context if impacts are broad, or `refresh()` specific entities needed afterward.
+4. Check second-level/query cache synchronization when using native JDBC or queries outside Hibernate.
 
-`clear()` detach **tất cả** managed entities, không riêng entity bị cập nhật. Nó có thể bỏ mất các thay đổi chưa flush; không dùng tùy tiện giữa một transaction chứa nhiều thao tác domain.
+`clear()` detaches **all** managed entities, not just updated ones. It can discard unflushed changes; never call it carelessly mid-transaction across mixed domain operations.
 
-Với native SQL thông qua Hibernate, có thể khai báo synchronized entity/query spaces phù hợp; với JDBC thuần qua connection của Hibernate, ứng dụng phải chủ động xem xét cache invalidation và persistence context state.
+With native SQL via Hibernate, you can declare synchronized entity/query spaces; with raw JDBC over Hibernate's connection, the application must explicitly handle cache invalidation and persistence context state.
 
-## 13. JDBC batching trực tiếp
+## 13. Direct JDBC batching
 
-Khi mỗi hàng có một giá trị khác nhau từ nguồn ngoài, JDBC batch là một lựa chọn mạnh. Ví dụ:
+When each row has distinct values from an external source, JDBC batching is a strong candidate. Example:
 
 ```java
 record PriceChange(long productId, BigDecimal newPrice) {}
 ```
 
-Với một Hibernate Session trong transaction được quản lý:
+Using a Hibernate Session inside a managed transaction:
 
 ```java
 @Transactional
@@ -499,11 +499,11 @@ public void updatePrices(List<PriceChange> changes) {
 }
 ```
 
-Ở đây Hibernate cung cấp JDBC connection qua `Session.doWork()`, nhưng SQL, binding và batching do ứng dụng tự kiểm soát. Transaction do Spring quản lý; **không tự gọi `connection.commit()` hoặc thay đổi `autoCommit` bên trong `doWork()`** vì sẽ phá transaction boundary của container.
+Here Hibernate supplies the JDBC connection via `Session.doWork()`, while SQL, binding, and batching are controlled by the application. Spring manages the transaction; **never call `connection.commit()` or change `autoCommit` inside `doWork()`** as it breaks the container's transaction boundaries.
 
-Ví dụ giả định dữ liệu đã được validate, có uniqueness của product ID và tác vụ không cần JPA lifecycle callback. Nếu cần version/audit, câu SQL này chưa đủ: phải bổ sung predicate/update tương ứng.
+The example assumes data is validated, product IDs are unique, and the task needs no JPA lifecycle callbacks. If versioning/auditing is required, this SQL is incomplete: add matching predicates/updates.
 
-### 13.1. JDBC batch khác set-based UPDATE
+### 13.1. JDBC batch differs from set-based UPDATE
 
 JDBC batch:
 
@@ -514,7 +514,7 @@ UPDATE products SET price = 30 WHERE id = 3
 ...
 ```
 
-Các statement cùng shape được gom vào batch. Hệ quản trị vẫn xử lý nhiều điều kiện/giá trị riêng, dù driver có thể tối ưu giao thức hoặc rewrite theo khả năng.
+Statements with the same shape are grouped into a batch. The DBMS still processes individual conditions/values, even if the driver optimizes protocol transmission or rewrites where supported.
 
 HQL set-based UPDATE:
 
@@ -524,49 +524,49 @@ set p.active = false
 where p.discontinued = true
 ```
 
-Một predicate chọn toàn bộ tập đích; không phải JDBC batch của N statement riêng. Vì vậy, việc so sánh hai cách phải kiểm tra liệu chúng có cùng input/semantics hay không.
+One predicate selects the entire target set; it is not a JDBC batch of N separate statements. Hence, comparing the two must verify whether they share the same inputs and semantics.
 
-## 14. JDBC batch và kết quả executeBatch()
+## 14. JDBC batching and `executeBatch()` results
 
-JDBC `executeBatch()` trả một mảng update counts:
+JDBC `executeBatch()` returns an array of update counts:
 
 ```java
 int[] counts = ps.executeBatch();
 ```
 
-Theo JDBC, phần tử có thể là:
+Per JDBC, elements can be:
 
-- Số không âm: row count cho command tương ứng.
-- `Statement.SUCCESS_NO_INFO` (−2): command thành công nhưng driver không cung cấp số row cụ thể.
-- `Statement.EXECUTE_FAILED` (−3): command thất bại nếu driver tiếp tục thực thi batch sau lỗi.
+- Non-negative integer: row count for that command.
+- `Statement.SUCCESS_NO_INFO` (−2): command succeeded, yet the driver provides no specific row count.
+- `Statement.EXECUTE_FAILED` (−3): command failed when the driver continues executing the batch after an error.
 
-Trong trường hợp lỗi, driver có thể ném `BatchUpdateException`; `getUpdateCounts()` cho biết phần kết quả đã thực thi theo behavior của driver. Không giả định batch luôn atomic nếu chạy ngoài transaction. Trong transaction, khi gặp lỗi cần rollback cả unit of work theo policy.
+On failure, the driver may throw `BatchUpdateException`; `getUpdateCounts()` reports partial execution results per driver behavior. Never assume a batch is atomic outside a transaction. Inside a transaction, errors should roll back the unit of work per policy.
 
-### 14.1. Không dựa trên affected count khi driver trả SUCCESS_NO_INFO
+### 14.1. Do not rely on affected counts when the driver returns SUCCESS_NO_INFO
 
-Với logic compare-and-set, ứng dụng có thể cần phân biệt “update đúng một row” và “không match vì version conflict”. Nếu driver báo `SUCCESS_NO_INFO` cho các statements, bạn không thể xác nhận kết quả từng row bằng mảng count.
+For compare-and-set logic, an application may need to distinguish "updated exactly one row" from "no match due to version conflict". If the driver reports `SUCCESS_NO_INFO`, you cannot confirm per-row outcomes from the count array.
 
-Khi business semantics yêu cầu kết quả từng item:
+When business semantics require per-item outcomes:
 
-- Xem driver có hỗ trợ per-statement accurate counts với batch không.
-- Dùng câu UPDATE riêng hoặc API trả kết quả rõ ràng cho những operation cần kiểm tra.
-- Dùng staging table + set-based UPDATE + bảng kết quả để đối chiếu các ID thành công/thất bại nếu workload lớn.
-- Không coi `SUCCESS_NO_INFO` là chính xác một row bị update.
+- Check whether the driver supports accurate per-statement counts under batching.
+- Use individual UPDATE statements or result-returning APIs for operations requiring checks.
+- Use a staging table + set-based UPDATE + result table to reconcile succeeded/failed IDs at scale.
+- Never treat `SUCCESS_NO_INFO` as strictly one updated row.
 
 ### 14.2. Partial failure
 
-Nếu batch có 100 câu SQL và câu thứ 37 lỗi:
+If a batch has 100 SQL statements and the 37th fails:
 
-- Driver có thể dừng batch hoặc tiếp tục tùy DBMS/driver.
-- Một số command có thể đã thực thi trước lỗi.
-- Transaction vẫn quyết định commit/rollback tổng thể.
-- Nếu tách commit theo chunk, các chunk trước có thể đã commit.
+- The driver may stop or continue depending on DBMS/driver.
+- Some commands may have executed prior to the error.
+- The transaction still determines overall commit/rollback.
+- If committing per chunk, earlier chunks may have committed.
 
-Đối với import có retry, cần xác định deduplication key, unique constraint và idempotency. Thử chạy lại toàn bộ batch mà không có chiến lược chống trùng có thể tạo dữ liệu lặp.
+For retryable imports, define deduplication keys, unique constraints, and idempotency. Rerunning an entire batch without duplicate protection can create duplicate data.
 
-## 15. JDBC trực tiếp và optimistic locking
+## 15. Direct JDBC and optimistic locking
 
-ORM update có `@Version` thường tạo câu SQL có version predicate. Nếu chuyển sang JDBC, ứng dụng phải thể hiện semantics ấy:
+ORM updates with `@Version` generate SQL containing a version predicate. Moving to JDBC requires the application to express those semantics explicitly:
 
 ```sql
 UPDATE products
@@ -585,23 +585,23 @@ record VersionedPriceChange(
     BigDecimal newPrice) {}
 ```
 
-Khi affected row count bằng 0, có thể là ID không tồn tại hoặc version không còn phù hợp. Nếu chỉ có một product change, câu update đơn giản dễ xử lý. Với hàng chục nghìn rows, một phương án phải cân đối giữa batching throughput và khả năng báo lỗi từng bản ghi.
+When affected row count is 0, either the ID does not exist or the version changed. For a single product update, handling is simple. For tens of thousands of rows, design around balancing batch throughput and per-record error reporting.
 
-**Không bỏ version check để JDBC batch trông nhanh hơn ORM batch** nếu optimistic locking là invariant bắt buộc của hệ thống.
+**Never drop version checks just to make JDBC batching look faster than ORM batching** if optimistic locking is a mandatory system invariant.
 
-## 16. JDBC không chỉ có executeBatch()
+## 16. JDBC is more than just `executeBatch()`
 
-Trong ETL hoặc import rất lớn, database có thể cung cấp:
+In ETL or massive imports, databases may offer:
 
-- Bulk load protocol/command như PostgreSQL `COPY`.
-- SQL Server bulk copy hoặc table-valued parameters.
+- Bulk load protocols/commands like PostgreSQL `COPY`.
+- SQL Server bulk copy or table-valued parameters.
 - Database-specific array binding.
-- Temporary/staging table, sau đó UPDATE/INSERT theo tập.
-- Upsert/MERGE khi DBMS và version hỗ trợ semantics phù hợp.
+- Temporary/staging tables followed by set-based UPDATE/INSERT.
+- Upsert/MERGE when the DBMS and version support suitable semantics.
 
-Những kỹ thuật này có thể vượt cả ORM batching lẫn `PreparedStatement.executeBatch()` truyền thống. Nhưng chúng giảm portability và có thể thay đổi transaction, error reporting, lock và constraint behavior.
+These techniques can outperform both ORM batching and traditional `PreparedStatement.executeBatch()`. In return, they reduce portability and alter transaction, error-reporting, locking, and constraint behaviors.
 
-Ví dụ luồng dữ liệu:
+Example data flow:
 
 ```text
 CSV / partner data
@@ -622,144 +622,144 @@ Set-based UPDATE / INSERT into target
 Publish audit summary + commit
 ```
 
-Với các tập dữ liệu rất lớn, staging strategy có thể tốt hơn gửi hàng nghìn individual updates qua JDBC. Cần benchmark trên DBMS thật thay vì coi một trong ba lựa chọn gốc là giới hạn cuối cùng.
+For massive datasets, a staging strategy can beat sending thousands of individual updates over JDBC. Benchmark on the real DBMS instead of treating the original three choices as the final ceiling.
 
-## 17. So sánh nhanh các công cụ
+## 17. Quick tool comparison
 
-| Tiêu chí | ORM + JDBC batching | HQL mutation | JDBC direct/batch |
+| Criterion | ORM + JDBC batching | HQL mutation | Direct/batch JDBC |
 |---|---|---|---|
-| Nguồn dữ liệu | Java entities | Thường ở DB qua predicate | Java/external, SQL rõ |
-| Đơn vị thao tác | Entity lifecycle | Tập entity theo query | Statement/row hoặc DB-specific bulk |
-| Callback và cascade | Có theo mapping | Không per entity | Không per entity |
-| Dirty checking | Có | Không | Không |
-| Optimistic locking | ORM quản lý | Cần thiết kế rõ | Cần viết SQL rõ |
-| Persistence context | Tích hợp tự nhiên | Có thể stale sau mutation | Có thể stale nếu trộn ORM |
-| Query portability | Thường tốt qua Dialect | HQL tương đối tốt, extension tùy version | Phụ thuộc SQL/DBMS |
-| Round trips | Giảm nhờ batching | Rất thấp cho set-based operation | Giảm nhờ batching/driver |
-| Memory | Phải kiểm soát PC | Thường thấp | Thường thấp nếu stream input |
-| Mapping nhiều bảng | Hibernate xử lý lifecycle | Có thể cần multi-table strategy | Ứng dụng tự xử lý |
-| Dễ kiểm soát SQL shape | Vừa phải | Khá rõ ở HQL | Cao nhất |
-| Bảo trì business rules | Thuận lợi | Cần thể hiện ở query/DB | Tự chịu trách nhiệm nhiều hơn |
+| Data source | Java entities | Usually already in DB via predicate | Java/external, explicit SQL |
+| Unit of operation | Entity lifecycle | Set of entities by query | Statement/row or DB-specific bulk |
+| Callbacks and cascades | Yes per mapping | Not per entity | Not per entity |
+| Dirty checking | Yes | No | No |
+| Optimistic locking | Managed by ORM | Must design explicitly | Must write explicit SQL |
+| Persistence context | Integrated naturally | Can go stale after mutation | Can go stale if mixed with ORM |
+| Query portability | Usually good via Dialect | Fairly good HQL, versioned extensions vary | Dependent on SQL/DBMS |
+| Round trips | Reduced by batching | Very low for set-based operations | Reduced by batching/driver |
+| Memory | Must control PC | Usually low | Usually low if streaming input |
+| Multi-table mappings | Hibernate handles lifecycle | May need multi-table strategy | Application handles manually |
+| SQL shape control | Moderate | Clear in HQL | Highest |
+| Business rule maintenance | Convenient | Must express in query/DB | Higher manual responsibility |
 
-Không có cột “nhanh nhất” cố định vì kết quả phụ thuộc workload.
+There is no fixed "fastest" column because results depend on the workload.
 
-## 18. Một mô hình chi phí để hình dung
+## 18. A cost model to visualize
 
-Giả sử cần xử lý `N` rows, có `B` statements trong một batch. Một mô hình rất thô:
+Suppose processing `N` rows with `B` statements per batch. A very rough model:
 
 ```text
 ORM entity loop:
-  tổng thời gian ≈ đọc entity
-                 + tạo/quản lý object
-                 + dirty checking/flush
-                 + gửi các JDBC batches
-                 + chi phí thực thi SQL/lock/index
+  total time ≈ reading entities
+             + object creation/management
+             + dirty checking/flush
+             + dispatching JDBC batches
+             + SQL execution/lock/index cost
 
 HQL set-based:
-  tổng thời gian ≈ chuẩn bị query
-                 + scan/seek tập rows theo predicate
-                 + chi phí cập nhật SQL/lock/index
+  total time ≈ query preparation
+             + scanning/seeking rows matching predicate
+             + SQL update/lock/index cost
 
 JDBC batch:
-  tổng thời gian ≈ chuẩn bị bind params
-                 + gửi ~ceil(N/B) batches
-                 + chi phí thực thi N DML operations
-                 + index/lock/log
+  total time ≈ parameter binding
+             + dispatching ~ceil(N/B) batches
+             + executing N DML operations
+             + index/lock/log
 ```
 
-Mô hình này **không phải công thức dự đoán latency chính xác**. Driver có thể rewrite batch, network khác nhau và DBMS optimizer có thể biến đổi SQL. Nó chỉ cho thấy những thành phần chi phí cần đo.
+This model is **not a precise latency prediction formula**. Drivers may rewrite batches, networks vary, and DBMS optimizers transform SQL. It simply highlights the cost components worth measuring.
 
-Điểm thường gặp:
+Common observations:
 
-- ORM bị chi phối bởi SELECT/managed memory khi phải tải entity trước khi update.
-- HQL set-based bị chi phối bởi scan, index update, row locks và transaction log khi thay đổi rất nhiều rows.
-- JDBC batch bị chi phối bởi bind, round trips và DBMS processing từng statement.
-- Với transaction dài, lock contention và log flush có thể lớn hơn toàn bộ thời gian Java.
+- ORM is dominated by SELECTs/managed memory when entities must be loaded before updating.
+- Set-based HQL is dominated by scans, index updates, row locks, and transaction logs when changing massive row sets.
+- JDBC batching is dominated by binding, round trips, and DBMS per-statement processing.
+- In long transactions, lock contention and log flushes can dwarf all Java execution time.
 
-## 19. Bằng chứng hiệu năng cần đo là gì?
+## 19. What performance evidence should you measure?
 
-Đừng chỉ dùng một con số “mất bao nhiêu giây”. Các chỉ số hữu ích:
+Never rely on a single "how many seconds did it take" number. Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Tổng thời gian hoàn thành | End-to-end duration của workload |
-| Throughput (rows/s) | Số hàng hoàn tất mỗi giây |
-| p50/p95/p99 latency | Độ trễ thao tác hoặc chunk, quan trọng trong hệ thống online |
-| Số JDBC round trips | Chi phí network/driver |
-| Số SQL statements/batches | Xác nhận batching thực sự xảy ra |
-| Heap peak/GC pause | Chi phí managed entities và mapping |
-| CPU application | Chi phí Java mapping/validation |
-| CPU database | Chi phí SQL execution/optimizer |
-| Lock wait/deadlock | Ảnh hưởng lên transaction khác |
+| Total completion time | End-to-end duration of the workload |
+| Throughput (rows/s) | Rows completed per second |
+| p50/p95/p99 latency | Operation or chunk latency, vital in online systems |
+| JDBC round trips | Network/driver cost |
+| SQL statements/batches | Confirms batching actually occurs |
+| Peak heap/GC pauses | Cost of managed entities and mapping |
+| Application CPU | Java mapping/validation cost |
+| Database CPU | SQL execution/optimizer cost |
+| Lock waits/deadlocks | Impact on concurrent transactions |
 | WAL/redo/binlog volume | Write amplification, replication |
-| Rows scanned/modified | Hiệu quả index/predicate |
-| Error/retry rate | Độ ổn định dưới tải |
-| Constraint/audit correctness | Có giữ đủ semantics nghiệp vụ không? |
+| Rows scanned/modified | Index/predicate efficiency |
+| Error/retry rate | Stability under load |
+| Constraint/audit correctness | Are all business semantics preserved? |
 
-Một lựa chọn throughput cao hơn nhưng giữ row lock quá lâu có thể gây p95 latency xấu cho các request khác. Khi tối ưu batch job, hãy xem cả **tác động tới hệ thống chung**.
+An option with higher throughput that holds row locks too long can degrade p95 latency for other requests. When optimizing batch jobs, consider **system-wide impact**.
 
-## 20. Điều kiện để benchmark công bằng
+## 20. Conditions for a fair benchmark
 
-Thử nghiệm cần giữ giống nhau:
+Experiments must keep identical:
 
-1. Cùng DBMS, major version, JDBC driver và Hibernate version.
-2. Cùng schema, indexes, constraints, triggers và data distribution.
-3. Cùng tập input và số hàng thực sự bị ảnh hưởng.
-4. Cùng transaction semantics: một transaction hay commit theo chunk.
-5. Cùng yêu cầu về version, validation, audit, tenant và cascade.
-6. Cùng pool/network topology (local vs remote có thể thay thứ tự chiến thắng).
-7. Cùng cách tính thời gian: từ trước khi đọc input tới sau commit, hoặc tách rõ giai đoạn.
-8. Cùng warm-up, database cache conditions và môi trường tải đồng thời.
+1. DBMS, major version, JDBC driver, and Hibernate version.
+2. Schema, indexes, constraints, triggers, and data distribution.
+3. Input dataset and exact number of affected rows.
+4. Transaction semantics: single transaction or per-chunk commits.
+5. Versioning, validation, auditing, tenancy, and cascade requirements.
+6. Pool/network topology (local vs remote can flip rankings).
+7. Timing boundaries: from before reading input to after commit, or split stages clearly.
+8. Warm-up, database cache state, and concurrent load environment.
 
-Nếu ORM chạy qua mạng đến DB nhưng JDBC chạy trên cùng máy DB, kết quả không chứng minh bản chất ORM kém hơn. Nếu HQL bỏ toàn bộ event/audit trong khi ORM ghi đầy đủ, kết quả cũng không thể so sánh trực tiếp.
+If ORM runs over the network to the DB while JDBC runs locally on the DB host, results do not prove ORM is inherently slower. If HQL drops all events/auditing that ORM writes completely, results are not directly comparable.
 
-### 20.1. Benchmark dữ liệu nhỏ thường đánh lừa
+### 20.1. Small-dataset benchmarks often mislead
 
-Một thử nghiệm 100 rows có thể bị chi phối bởi startup, class loading, JIT warm-up, connection acquisition hoặc logging. Với hàng triệu rows, index maintenance và transaction log lại có thể chiếm ưu thế.
+A 100-row run can be dominated by startup, class loading, JIT warm-up, connection acquisition, or logging. At millions of rows, index maintenance and transaction logs dominate instead.
 
-Do đó nên thử nhiều kích thước:
+Therefore test across multiple scales:
 
-- Tập nhỏ đại diện một API request.
-- Tập trung bình như một chunk import.
-- Tập lớn giống batch job production.
-- Tập có skew/duplicates/null/constraints như dữ liệu thật.
+- Small set representing an API request.
+- Medium set representing an import chunk.
+- Large set matching production batch jobs.
+- Datasets with realistic skew/duplicates/nulls/constraints.
 
-Đo lại sau khi đổi batch size, generator, index hoặc driver settings.
+Re-measure after changing batch size, generators, indexes, or driver settings.
 
-## 21. Thiết kế một thí nghiệm có thể lặp lại
+## 21. Designing a repeatable experiment
 
-Giả sử cần cập nhật trạng thái của một tập Product.
+Suppose needing to update the status of a set of Products.
 
-**Bước 1 — Định nghĩa cùng kết quả:** chỉ Product bị ngừng kinh doanh được đặt `active=false`; version/audit phải có policy thống nhất.
+**Step 1 — Define identical outcomes:** only discontinued Products get `active=false`; versioning/auditing follow one consistent policy.
 
-**Bước 2 — Chuẩn bị fixture:** tạo một bảng với hàng đủ lớn, các index/constraints thực tế, phân bố `discontinued` giống workload.
+**Step 2 — Prepare fixture:** create a sufficiently large table with realistic indexes/constraints and realistic `discontinued` distribution.
 
-**Bước 3 — Reset dữ liệu:** trước mỗi lần chạy, đưa database về trạng thái tương đương; tránh để lần chạy sau tác động ít rows hơn lần trước.
+**Step 3 — Reset data:** before each run, restore the database to an equivalent state; avoid later runs affecting fewer rows than earlier ones.
 
-**Bước 4 — Warm-up:** chạy thử đủ lần để JVM/JIT, connection pool và cache ổn định; không dùng kết quả warm-up làm số chính.
+**Step 4 — Warm-up:** run enough iterations so JVM/JIT, connection pool, and caches stabilize; exclude warm-up timings from primary results.
 
-**Bước 5 — Chạy nhiều lần:** thay đổi thứ tự các phương án để giảm thiên lệch do cache và load. Ghi phân bố kết quả, không chọn duy nhất lần nhanh nhất.
+**Step 5 — Run multiple iterations:** vary execution order of approaches to reduce cache and load bias. Record distributions rather than picking only the single fastest run.
 
-**Bước 6 — Thu metrics:** rows/s, total elapsed, SQL statement count, round trips, app CPU/heap, DB CPU/IO, lock waits, error count.
+**Step 6 — Collect metrics:** rows/s, total elapsed, SQL statement count, round trips, app CPU/heap, DB CPU/IO, lock waits, error counts.
 
-**Bước 7 — So sánh semantics:** validate sau mỗi lần rằng số hàng và dữ liệu đúng, version/callback/audit theo yêu cầu.
+**Step 7 — Compare semantics:** validate after every run that row counts and values are right, with version/callbacks/audits meeting requirements.
 
-**Bước 8 — Lưu môi trường:** DBMS, schema migration, Hibernate/JDBC version, batch size, dataset size, commit policy.
+**Step 8 — Document environment:** DBMS, schema migrations, Hibernate/JDBC versions, batch size, dataset size, commit policy.
 
-### 21.1. Bảng ghi nhận kết quả (mẫu, không có số giả)
+### 21.1. Results recording table (template, no fake numbers)
 
-| Phương án | Rows | Total elapsed | Rows/s | SQL/batches | Heap peak | Lock wait | Đúng semantics? |
+| Approach | Rows | Total elapsed | Rows/s | SQL/batches | Heap peak | Lock wait | Semantics intact? |
 |---|---:|---:|---:|---|---|---|---|
-| ORM + batch size 25 | Đo | Đo | Đo | Đo | Đo | Đo | Kiểm chứng |
-| ORM + batch size 50 | Đo | Đo | Đo | Đo | Đo | Đo | Kiểm chứng |
-| HQL update | Đo | Đo | Đo | Đo | Đo | Đo | Kiểm chứng |
-| JDBC batch size 100 | Đo | Đo | Đo | Đo | Đo | Đo | Kiểm chứng |
+| ORM + batch size 25 | Measure | Measure | Measure | Measure | Measure | Measure | Verify |
+| ORM + batch size 50 | Measure | Measure | Measure | Measure | Measure | Measure | Verify |
+| HQL update | Measure | Measure | Measure | Measure | Measure | Measure | Verify |
+| JDBC batch size 100 | Measure | Measure | Measure | Measure | Measure | Measure | Verify |
 
-Không điền các số “minh họa” rồi dùng chúng làm kết luận kỹ thuật. Quyết định phải dựa trên số đo của chính ứng dụng.
+Never fill in "illustrative" numbers and treat them as technical conclusions. Decisions must rest on measurements from your actual application.
 
-## 22. Đo đúng ranh giới thời gian
+## 22. Measuring the right time boundaries
 
-Ví dụ benchmark:
+Benchmark example:
 
 ```java
 long start = System.nanoTime();
@@ -771,72 +771,72 @@ double seconds = elapsedNanos / 1_000_000_000.0;
 double rowsPerSecond = affected / seconds;
 ```
 
-Đoạn này chỉ là một phép đo sơ bộ. Nếu `performBatchOperation()` trả trước commit, kết quả bỏ sót chi phí commit/log flush. Nếu input được tạo trước timer nhưng phương án khác phải đọc input trong timer, phép so sánh không công bằng.
+This snippet is only a rough measurement. If `performBatchOperation()` returns before commit, the measurement misses commit/log-flush cost. If one approach pre-builds input before the timer while another reads input inside the timer, the comparison is unfair.
 
-Cần quyết định rõ:
+Decide explicitly on:
 
-- Thời gian **end-to-end:** input acquisition đến commit.
-- Thời gian **database write:** bắt đầu gửi SQL đến commit.
-- Thời gian **per chunk:** giúp tìm outliers và p95.
+- **End-to-end time:** from input acquisition through commit.
+- **Database write time:** from starting SQL dispatch through commit.
+- **Per-chunk time:** helps spot outliers and p95.
 
-Với benchmark nghiêm túc, tách phần chuẩn bị dataset và đo nhiều lần bằng tooling/metrics nhất quán. JMH phù hợp microbenchmark Java, nhưng JDBC/database performance chịu ảnh hưởng I/O, concurrency, DB state và không thể suy ra chỉ từ một microbenchmark method.
+For rigorous benchmarks, separate dataset setup and measure repeatedly using consistent tooling/metrics. JMH suits Java microbenchmarks, yet JDBC/database performance depends on I/O, concurrency, and DB state and cannot be deduced from a microbenchmark method alone.
 
-## 23. Bật Hibernate statistics để xác nhận batching
+## 23. Enabling Hibernate statistics to confirm batching
 
-Hibernate statistics có thể hỗ trợ quan sát session/query/JDBC activity nếu bật:
+Hibernate statistics help observe session/query/JDBC activity when enabled:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Trong Java:
+In Java:
 
 ```java
 Statistics statistics = sessionFactory.getStatistics();
 statistics.clear();
 
-// Thực thi workload benchmark.
+// Execute benchmark workload.
 
 long entityInsertCount = statistics.getEntityInsertCount();
 long entityUpdateCount = statistics.getEntityUpdateCount();
 long entityDeleteCount = statistics.getEntityDeleteCount();
 ```
 
-Những chỉ số entity count hữu ích cho ORM lifecycle; bulk HQL/JDBC có thể không làm tăng các counter entity theo cùng semantics. Do đó không lấy `entityUpdateCount` làm số rows bị ảnh hưởng của HQL bulk.
+Entity-count metrics are useful for the ORM lifecycle; bulk HQL/JDBC may not increment entity counters with the same semantics. Thus, do not use `entityUpdateCount` as the affected row count of bulk HQL.
 
-Để xác nhận JDBC batch thực sự diễn ra, kết hợp SQL/driver logs, session metrics, JDBC instrumentation hoặc proxy datasource trên môi trường test. Một số metric của Hibernate thay đổi theo version; hãy kiểm tra API thống kê thực tế của phiên bản dự án.
+To confirm JDBC batching actually happens, combine SQL/driver logs, session metrics, JDBC instrumentation, or a datasource proxy in your test environment. Some Hibernate metrics vary by version; inspect your project's actual statistics API.
 
-### 23.1. Không dùng số dòng log làm số round trips
+### 23.1. Do not treat log line count as round-trip count
 
-Một logger có thể hiển thị SQL một lần cho mỗi bind hoặc một statement template, trong khi JDBC driver thực hiện batch. Vì vậy:
+A logger may print SQL once per bind or once per statement template while the JDBC driver batches executions. Therefore:
 
-- Phân biệt SQL statement count và JDBC executeBatch calls.
-- Kiểm tra driver rewrite behavior khi có.
-- Đo network round trips hoặc database metrics nếu mục tiêu là giảm round trips.
-- Tránh bật bind-parameter logs khối lượng lớn trong benchmark vì bản thân logging gây overhead đáng kể.
+- Distinguish SQL statement count from JDBC `executeBatch` calls.
+- Check driver rewrite behavior when enabled.
+- Measure network round trips or database metrics if round-trip reduction is the goal.
+- Avoid heavy bind-parameter logging during benchmarks because logging itself adds substantial overhead.
 
-## 24. DB metrics quyết định kết quả cuối cùng
+## 24. DB metrics determine the final outcome
 
-Khi insert/update nhiều rows, DBMS phải duy trì index, FK, triggers, WAL/redo/binlog và locks. Sau một ngưỡng, cải thiện Java/JDBC có thể không tăng throughput nhiều.
+When inserting/updating many rows, the DBMS must maintain indexes, FKs, triggers, WAL/redo/binlog, and locks. Past a threshold, Java/JDBC optimizations may yield little throughput gain.
 
-Ví dụ:
+Example:
 
 ```text
 Application CPU:  15%
 Database CPU:     90%
-Disk/WAL:         gần bão hòa
-Lock wait:        tăng
+Disk/WAL:         near saturation
+Lock wait:        climbing
 ```
 
-Trong tình huống này, tăng batch size từ 50 lên 500 chưa chắc cải thiện. Nó có thể giữ lock lâu hơn, tăng transaction log và làm các request online chậm.
+In this situation, raising batch size from 50 to 500 probably will not help. It can hold locks longer, swell transaction logs, and slow down online requests.
 
-Tương tự, nếu database rất nhàn nhưng app tạo hàng triệu managed objects và GC thường xuyên, việc chuyển sang HQL set-based/JDBC streaming có thể đem lại lợi ích lớn.
+Conversely, if the database is nearly idle while the app allocates millions of managed objects and GCs constantly, switching to set-based HQL/JDBC streaming can bring major gains.
 
-**Tối ưu đúng điểm nghẽn được đo**, không tối ưu theo định kiến về tầng công nghệ.
+**Optimize the measured bottleneck**, not based on bias against a technology layer.
 
-## 25. Transaction size và chunking
+## 25. Transaction size and chunking
 
-Một batch size 50 không đồng nghĩa mỗi batch là một transaction.
+A batch size of 50 does not mean each batch is a transaction.
 
 ```text
 Transaction
@@ -846,10 +846,10 @@ Transaction
    +-- batch 3 (50 statements)
    +-- ...
    |
- COMMIT một lần
+ COMMIT once
 ```
 
-Nếu yêu cầu toàn bộ import nguyên tử, một transaction lớn có thể cần thiết nhưng sẽ giữ tài nguyên và locks lâu. Nếu chấp nhận partial progress, có thể chia nhiều transaction:
+If the whole import must be atomic, one large transaction may be necessary, though it holds resources and locks longer. If partial progress is acceptable, split into multiple transactions:
 
 ```text
 Chunk 1 -> transaction -> commit
@@ -858,19 +858,19 @@ Chunk 3 -> transaction -> commit
 ...
 ```
 
-Chia chunk làm thay đổi semantics:
+Chunking changes semantics:
 
-- Nếu chunk 3 lỗi, chunk 1 và 2 đã commit.
-- Retry phải idempotent.
-- Có thể cần checkpoint/progress marker.
-- Dữ liệu nguồn có thể đổi giữa các chunk.
-- Nếu cập nhật dựa trên predicate, row mới có thể xuất hiện và row cũ có thể không còn khớp.
+- If chunk 3 fails, chunks 1 and 2 are already committed.
+- Retries must be idempotent.
+- Checkpoints/progress markers may be needed.
+- Source data may change between chunks.
+- For predicate-based updates, new matching rows may appear and old ones may stop matching.
 
-Do đó, quyết định transaction/chunking phải có trước khi so sánh thời gian; không benchmark một phương án atomic với phương án khác commit từng chunk rồi tuyên bố thứ hai nhanh hơn mà không đề cập sự khác biệt.
+Hence, transaction/chunking decisions must precede timing comparisons; never benchmark an atomic approach against a per-chunk commit approach and declare the second faster without noting the semantic difference.
 
-## 26. Ví dụ Spring: transaction riêng cho từng chunk
+## 26. Spring example: separate transaction per chunk
 
-Một mô hình rõ ràng là service điều phối gọi một service khác có transaction:
+A clean pattern is a coordinator service calling another transactional service:
 
 ```java
 @Service
@@ -906,15 +906,15 @@ public class ImportChunkService {
 }
 ```
 
-Ví dụ giả định có helper `nextChunk()`. Việc gọi service khác qua Spring proxy giúp transaction advice hoạt động; tự gọi một method `@Transactional` khác trong cùng object có thể không đi qua proxy, dẫn tới ranh giới transaction không như mong đợi.
+The example assumes a `nextChunk()` helper exists. Calling another service through the Spring proxy ensures transaction advice activates; self-invoking a `@Transactional` method in the same object can bypass the proxy, resulting in unexpected transaction boundaries.
 
-Nếu cần toàn tác vụ atomic, không dùng mô hình commit theo chunk này. Nếu chấp nhận partial progress, hãy có retry/idempotency và cách báo lỗi từng chunk.
+If the entire task must be atomic, do not use this per-chunk commit model. If partial progress is acceptable, ensure retries/idempotency and per-chunk failure reporting.
 
-## 27. Phát sinh deadlock và tranh chấp khóa
+## 27. Deadlocks and lock contention
 
-Một bulk UPDATE tác động nhiều rows có thể giữ lock lâu; một vòng JDBC batch cập nhật các ID khác thứ tự giữa hai transaction cũng có thể tạo deadlock.
+A bulk UPDATE touching many rows can hold locks for a long time; a JDBC batch loop updating IDs in conflicting orders across two transactions can also cause deadlocks.
 
-Ví dụ:
+Example:
 
 ```text
 Transaction A                Transaction B
@@ -925,28 +925,28 @@ UPDATE row 20 (wait)         UPDATE row 10 (wait)
             \--- deadlock ---/
 ```
 
-Các biện pháp:
+Mitigations:
 
-- Nếu có thể, cập nhật các ID theo thứ tự thống nhất.
-- Giữ transaction đủ ngắn phù hợp yêu cầu atomicity.
-- Dùng index tốt để giảm scan/lock ngoài ý muốn.
-- Thiết kế retry cho deadlock/serialization failures với giới hạn và backoff.
-- Không giữ transaction mở trong lúc gọi network/API ngoài.
+- Whenever possible, update IDs in a consistent order.
+- Keep transactions as short as atomicity requirements allow.
+- Use good indexes to prevent unintended table scans/locks.
+- Design bounded retries with backoff for deadlock/serialization failures.
+- Never keep transactions open during external network/API calls.
 
-`hibernate.order_updates` có thể giúp Hibernate sắp xếp update để tăng batch và đôi khi giảm deadlock, nhưng không bảo đảm không còn deadlock. Với HQL set-based, thứ tự khóa do DBMS execution plan quyết định; cần quan sát trên DB thật.
+`hibernate.order_updates` can help Hibernate order updates to improve batching and occasionally reduce deadlocks, yet does not guarantee zero deadlocks. With set-based HQL, locking order follows the DBMS execution plan; observe it on the real DB.
 
-## 28. Khi nào ORM batching là lựa chọn tốt?
+## 28. When is ORM batching a good choice?
 
-Chọn ORM khi:
+Choose ORM when:
 
-- Mỗi entity có invariant được biểu diễn bằng domain method.
-- Cần entity callbacks, validation, audit hoặc cascade ORM.
-- Có nhiều association phải duy trì trong object graph.
-- Dùng `@Version` và cần optimistic locking do ORM quản lý.
-- Khối lượng không quá lớn hoặc đã được chia chunk hợp lý.
-- Khác biệt tốc độ đo được không đáng để đánh đổi khả năng bảo trì.
+- Each entity enforces invariants via domain methods.
+- Entity callbacks, validation, auditing, or ORM cascades are needed.
+- Multiple associations must be maintained in the object graph.
+- `@Version` is used and ORM-managed optimistic locking is required.
+- Volume is moderate or cleanly split into chunks.
+- Measured speed differences are not worth sacrificing maintainability.
 
-Ví dụ import đơn hàng có lines, tính total và kiểm tra discount:
+Example: importing orders with lines, calculating totals, and checking promotions:
 
 ```java
 Order order = Order.create(customer, items);
@@ -954,19 +954,19 @@ order.applyPromotion(promotion);
 entityManager.persist(order);
 ```
 
-Nếu aggregate có quy tắc phức tạp, vòng đời entity có thể là lựa chọn đúng dù statement count lớn hơn. Cần tối ưu query fetch plan, JDBC batching, ID generator và chunk size trước khi bỏ ORM.
+When aggregates have complex rules, the entity lifecycle can be the right choice even with higher statement counts. Optimize query fetch plans, JDBC batching, ID generators, and chunk sizes before abandoning ORM.
 
-## 29. Khi nào HQL mutation là lựa chọn tốt?
+## 29. When is HQL mutation a good choice?
 
-Chọn HQL bulk khi:
+Choose bulk HQL when:
 
-- Mọi rows thỏa cùng predicate và dùng cùng công thức cập nhật.
-- Không cần callbacks/cascade/domain method từng entity.
-- Dữ liệu để chọn rows đã ở database.
-- Cần giữ mapping entity tốt hơn native SQL.
-- Có thể xử lý version/cache/PC staleness tường minh.
+- All rows satisfy the same predicate and use the same update formula.
+- Per-entity callbacks/cascades/domain methods are unnecessary.
+- Data selecting the target rows already resides in the database.
+- You want to stay aligned with entity mappings better than raw native SQL.
+- Version/cache/PC staleness can be handled explicitly.
 
-Ví dụ:
+Example:
 
 ```hql
 update versioned Subscription s
@@ -975,39 +975,39 @@ where s.status = :active
   and s.validUntil < :now
 ```
 
-Nếu `@Version` dùng kiểu được hỗ trợ, `update versioned` thể hiện yêu cầu tăng version. Nếu cần event cho mỗi Subscription, hệ thống phải thiết kế cơ chế khác; câu HQL không tự publish event.
+If `@Version` uses a supported type, `update versioned` expresses the version increment requirement. If events per Subscription are needed, design another mechanism; the HQL statement does not publish events itself.
 
-HQL mutation cũng hữu ích với `delete` bản ghi tạm hết hạn hoặc `insert ... select` để tạo snapshot cùng DB. Không dùng nó như cách “tự động thay thế mọi `entityManager.remove()`”.
+HQL mutations also work well for `delete` on expired temporary records or `insert ... select` for building snapshots within the same DB. Never treat it as an "automatic drop-in replacement for every `entityManager.remove()`".
 
-## 30. Khi nào JDBC batch là lựa chọn tốt?
+## 30. When is JDBC batching a good choice?
 
-Chọn JDBC khi:
+Choose JDBC when:
 
-- Nguồn dữ liệu từ bên ngoài chứa giá trị riêng cho từng row.
-- SQL shape ổn định, quy tắc domain đơn giản.
-- ORM đang tạo overhead đo được về heap, GC, SELECT hoặc JDBC batching không hiệu quả.
-- Cần API driver như `executeBatch()` hoặc bulk load.
-- Có khả năng chủ động quản lý transaction, version, audit, cache và error reporting.
+- External data sources supply distinct values for each row.
+- SQL shapes are stable and domain rules are simple.
+- ORM introduces measured overhead in heap, GC, SELECTs, or ineffective JDBC batching.
+- Driver APIs like `executeBatch()` or bulk loading are needed.
+- You are prepared to manage transactions, versioning, auditing, caching, and error reporting explicitly.
 
-Ví dụ nhập giá từ đối tác có thể dùng JDBC batch sau khi validate record. Nếu cần PostgreSQL COPY để nạp 10 triệu rows, đó là một phương án đặc thù DBMS cần benchmark cùng staging strategy.
+For example, importing partner prices can use JDBC batching after record validation. If needing PostgreSQL COPY to load 10 million rows, that is a DBMS-specific approach to benchmark alongside a staging strategy.
 
-Nếu yêu cầu transaction có side effects Java theo từng entity, việc dùng JDBC trực tiếp có thể tạo thêm nợ kỹ thuật nghiêm trọng dù throughput cao.
+If transactions require Java side effects per entity, dropping down to raw JDBC can create severe technical debt despite high throughput.
 
-## 31. Không nhầm Hibernate StatelessSession với Session thường
+## 31. Do not confuse Hibernate StatelessSession with regular Session
 
-Hibernate có `StatelessSession` dành cho một số workload xử lý nhiều bản ghi mà không cần persistence context/dirty checking giống Session thông thường. Nó có semantics khác entity lifecycle tiêu chuẩn và API có thể thay đổi theo Hibernate version.
+Hibernate provides `StatelessSession` for certain workloads processing many records without needing the persistence context/dirty checking of regular Session. It has different semantics from standard entity lifecycles, and APIs can vary across Hibernate versions.
 
-`StatelessSession` có thể là phương án trung gian đáng khảo sát khi:
+`StatelessSession` can be a middle-ground candidate to evaluate when:
 
-- Cần map dữ liệu qua Hibernate entity metadata.
-- Không muốn duy trì first-level cache lớn.
-- Chấp nhận semantics lifecycle khác Session.
+- Mapping data via Hibernate entity metadata is useful.
+- Maintaining a large first-level cache is undesirable.
+- Different lifecycle semantics from Session are acceptable.
 
-Tuy nhiên, nó **không tự động tương đương** ORM Session thường về cascades, dirty checking hoặc event. Nếu đưa vào benchmark, hãy coi đó là phương án thứ tư với semantics riêng và đọc hướng dẫn của Hibernate version cụ thể.
+However, it is **not automatically equivalent** to regular ORM Session for cascades, dirty checking, or events. If included in a benchmark, treat it as a fourth option with its own semantics and consult the guide for your specific Hibernate version.
 
-## 32. N+1, SELECT trước UPDATE và cấu hình fetch
+## 32. N+1, SELECT-before-UPDATE, and fetch configuration
 
-Một lỗi benchmark phổ biến là ORM cần tải từng entity:
+A common benchmark pitfall is ORM loading entities one by one:
 
 ```java
 for (Long id : ids) {
@@ -1016,22 +1016,22 @@ for (Long id : ids) {
 }
 ```
 
-Nếu cần dữ liệu đầy đủ để validate, SELECT là công việc có thật. Nhưng nếu chỉ cần update cùng một cờ, tải từng Product là overhead không cần thiết và HQL có lợi thế rõ.
+If full entity data is needed for validation, the SELECT is real required work. If only flipping a single flag, loading each Product is needless overhead where HQL has a clear edge.
 
-Nếu ORM còn truy cập lazy association trong domain method:
+If the ORM also touches lazy associations inside domain methods:
 
 ```java
 order.cancel();
-// cancel() có thể duyệt lines/payments để xử lý nghiệp vụ.
+// cancel() may iterate over lines/payments for business logic.
 ```
 
-N+1 queries có thể chiếm phần lớn thời gian. Cần dùng fetch plan, batch fetching hoặc query theo chunk để giảm chi phí đọc trước khi đánh giá write batching.
+N+1 queries can dominate total time. Fix fetch plans, batch fetching, or chunked queries to cut read overhead before evaluating write batching.
 
-Đừng đánh đồng `@BatchSize` của lazy fetching với JDBC write batch size; hai tối ưu phục vụ các giai đoạn khác nhau.
+Never equate `@BatchSize` for lazy fetching with JDBC write batch size; the two optimizations serve different stages.
 
-## 33. Xem lại schema và index trước khi đổi API
+## 33. Check schema and indexes before switching APIs
 
-Một câu HQL UPDATE chậm có thể do predicate không có index:
+A slow HQL UPDATE might simply lack an index for its predicate:
 
 ```hql
 update Customer c
@@ -1040,56 +1040,56 @@ where c.lastLoginAt < :cutoff
   and c.active = true
 ```
 
-SQL tương ứng có thể scan toàn bộ bảng. Nếu hàng trăm triệu Customer nhưng chỉ một phần nhỏ thỏa điều kiện, một index phù hợp có thể quan trọng hơn việc đổi HQL sang JDBC.
+The generated SQL might full-scan the table. With hundreds of millions of Customers where only a small fraction match, a proper index can matter far more than switching from HQL to JDBC.
 
-Ngược lại, nếu query cập nhật phần lớn bảng, index maintenance đôi khi làm workload nặng hơn; index không luôn là “càng nhiều càng tốt”.
+Conversely, if a query updates most of the table, index maintenance can actually weigh down the workload; more indexes are not always better.
 
-Khi phân tích DBMS:
+When analyzing the DBMS:
 
-- Dùng EXPLAIN/execution plan cho SELECT predicate tương đương và mutation khi có công cụ an toàn.
-- Quan sát rows scanned vs rows modified.
-- Xem lock waits, index page splits, WAL/redo volume.
-- Kiểm tra trigger/FK và cascading tại DB.
-- Theo dõi replication lag.
+- Run EXPLAIN/execution plans on equivalent SELECT predicates and mutations using safe tools.
+- Inspect rows scanned vs rows modified.
+- Check lock waits, index page splits, and WAL/redo volume.
+- Inspect DB triggers/FKs and cascading.
+- Monitor replication lag.
 
-Với `EXPLAIN ANALYZE` trên mutation, nhớ nhiều DBMS thực thi câu lệnh để đo; chỉ chạy trong môi trường/transaction có kiểm soát.
+With `EXPLAIN ANALYZE` on mutations, remember many DBMSs actually execute the statement to measure; run it only in controlled environments/transactions.
 
-## 34. Benchmark với dữ liệu thực tế, không chỉ rows cùng kích thước
+## 34. Benchmark with realistic data, not uniform dummy rows
 
-Workload production có thể có:
+Production workloads can exhibit:
 
-- Dữ liệu phân bố lệch: vài tenant rất lớn, nhiều tenant nhỏ.
-- Row có nhiều association/collection.
-- Cột text/JSON lớn hoặc LOB.
-- Constraint và trigger khác nhau theo bảng.
-- Nhiều duplicate/existing keys trong import.
-- Contention với giao dịch online.
+- Skewed distributions: a few huge tenants, many tiny ones.
+- Rows with many associations/collections.
+- Large text/JSON or LOB columns.
+- Varying table constraints and triggers.
+- Many duplicate/existing keys during imports.
+- Contention with live online transactions.
 
-Benchmark chỉ có 10.000 rows giống hệt nhau thường không phản ánh hotspot, lock và cache miss thật.
+A benchmark using 10,000 identical rows rarely reveals real hotspots, lock contention, or cache misses.
 
-Nên thu thập dữ liệu đại diện đã được ẩn danh/giả lập đúng phân bố. Không mang dữ liệu cá nhân production vào môi trường test không được phép.
+Collect representative data that has been anonymized/synthesized to match production distributions. Never move sensitive production personal data into unauthorized test environments.
 
-## 35. Tác động của batch size lên memory và driver
+## 35. Impact of batch size on memory and drivers
 
-Tăng batch size thường giảm số lần `executeBatch()`, nhưng có giới hạn:
+Increasing batch size usually reduces `executeBatch()` calls, with limits:
 
 ```text
-Batch size nhỏ:
-  + ít statement/parameters giữ trong bộ nhớ
-  - nhiều lần executeBatch và round trip
+Small batch size:
+  + fewer statements/parameters buffered in memory
+  - more executeBatch calls and round trips
 
-Batch size lớn:
-  + có thể giảm round trips
-  - driver buffer lớn hơn
+Large batch size:
+  + can reduce round trips
+  - larger driver buffers
   - statement/packet/parameter limits
-  - transaction và lock có thể giữ lâu
+  - longer-held transactions and locks
 ```
 
-Không nên chọn batch size tối đa theo cảm tính. Một DBMS/driver có thể rewrite multi-row INSERT nhưng không rewrite UPDATE cùng cách. Một driver có thể hỗ trợ pipeline tốt trong khi driver khác gặp giới hạn parameter hoặc packet size.
+Do not pick the maximum batch size by intuition. A DBMS/driver may rewrite multi-row INSERTs yet not rewrite UPDATEs the same way. One driver may pipeline well while another hits parameter or packet caps.
 
-Cần benchmark batch size trong điều kiện có latency network thật. Benchmark trên cùng máy có thể đánh giá thấp lợi ích giảm round trips.
+Benchmark batch size under realistic network latency. Localhost benchmarks can underestimate the value of reducing round trips.
 
-## 36. An toàn SQL và dữ liệu khi dùng JDBC/HQL
+## 36. SQL and data safety when using JDBC/HQL
 
 HQL mutation:
 
@@ -1112,127 +1112,126 @@ ps.setBigDecimal(1, price);
 ps.setLong(2, id);
 ```
 
-Cả hai đều bind giá trị an toàn. Không nối input raw thành SQL/HQL.
+Both bind values safely. Never concatenate raw inputs into SQL/HQL.
 
-Nếu cần dynamic table/column/ORDER BY trong JDBC, phải dùng whitelist identifier/fragment cố định ở phía server; placeholder không thể đại diện cho tên bảng hoặc tên cột. Với multi-tenancy, tenant condition phải xuất phát từ trusted context hoặc cơ chế database row-level security đã kiểm chứng.
+If dynamic table/column/ORDER BY clauses are needed in JDBC, use server-side whitelists of fixed identifiers/fragments; placeholders cannot represent table or column names. For multi-tenancy, tenant filters must originate from a trusted context or verified database row-level security.
 
-Bảo mật không phải một lựa chọn độc lập với hiệu năng; một benchmark bỏ tenant filter để nhanh hơn là không đo cùng nghiệp vụ.
+Security is not independent of performance; a benchmark that skips tenant filtering to run faster is not measuring the same business operation.
 
-## 37. Các kịch bản chọn công cụ
+## 37. Tool-selection scenarios
 
-### 37.1. Đánh dấu tất cả token hết hạn
+### 37.1. Clearing expired tokens
 
 ```hql
 delete from AccessToken t
 where t.expiresAt < :now
 ```
 
-Nếu token không cần `@PreRemove`, cascade và audit per row, HQL bulk delete là ứng viên tự nhiên. Database cần index phù hợp và transaction/lock policy; với bảng cực lớn có thể cần chia chunk theo key/time.
+If tokens do not need `@PreRemove`, cascades, or per-row auditing, HQL bulk delete is a natural fit. The database needs appropriate indexes and a transaction/lock policy; for huge tables, consider chunking by key/time.
 
-### 37.2. Import nhiều đơn hàng có aggregate logic
+### 37.2. Importing orders with aggregate logic
 
-Nếu mỗi Order có nhiều lines, discount, callback và business invariants, ORM batching thường giữ semantics tốt hơn. Tối ưu ID generator, `order_inserts`, batch size, flush/clear và prefetch associations cần thiết.
+If each Order has lines, discounts, callbacks, and business invariants, ORM batching usually preserves semantics better. Optimize ID generators, `order_inserts`, batch size, flush/clear, and prefetch required associations.
 
-### 37.3. Đồng bộ giá từ partner
+### 37.3. Syncing prices from a partner
 
-Nếu mỗi Product nhận một giá khác nhau và không cần entity lifecycle, JDBC batch là ứng viên mạnh. Nếu cần compare-and-set, SQL phải có version predicate; nếu cần report thất bại từng row, phải xem driver update counts hoặc dùng staging table.
+If each Product receives its own price without needing entity lifecycles, JDBC batching is a strong candidate. If compare-and-set is needed, SQL must include a version predicate; if per-row failure reporting is needed, check driver update counts or use a staging table.
 
-### 37.4. Chuyển dữ liệu từ bảng sang bảng snapshot
+### 37.4. Copying data into a snapshot table
 
-HQL `insert ... select` hoặc native `INSERT ... SELECT` có thể thực hiện gần toàn bộ công việc bên DB. Đọc tất cả rows vào Java rồi persist từng snapshot chỉ để copy cùng dữ liệu thường phát sinh network/memory thừa.
+HQL `insert ... select` or native `INSERT ... SELECT` can run almost entirely inside the DB. Pulling every row into Java just to persist identical snapshot records adds needless network/memory overhead.
 
-### 37.5. Bù tồn kho sau khi hủy đơn
+### 37.5. Restoring inventory on order cancellation
 
-Nếu logic liên quan Order, Payment, Reservation, Inventory và outbox event, không nên thay bằng một câu JDBC UPDATE chỉ vì nó nhanh. Cần thiết kế một transaction với invariant và idempotency. Sau khi chứng minh correctness, mới chọn ORM hoặc set-based DML cho từng bước thích hợp.
+If logic spans Order, Payment, Reservation, Inventory, and outbox events, never replace it with a single JDBC UPDATE just for speed. Design a transaction upholding invariants and idempotency. Only after proving correctness should you choose ORM or set-based DML for each appropriate step.
 
-## 38. Ma trận quyết định theo yêu cầu
+## 38. Decision matrix by requirement
 
-| Yêu cầu chính | Khuyến nghị ban đầu | Cần đo thêm |
+| Primary requirement | Initial recommendation | What else to measure |
 |---|---|---|
-| Cập nhật cùng giá trị theo predicate rộng | HQL bulk UPDATE | DB scan/lock, version, cache |
-| Xóa tập hàng không cần callbacks | HQL bulk DELETE | FK, triggers, lock, chunking |
-| Copy dữ liệu nội bộ DB | HQL/native INSERT SELECT | ID mapping, constraints |
-| Nhiều entity có callback/cascade | ORM batching | Batch formation, PC memory |
-| Nhiều rows từ nguồn ngoài, mỗi row giá trị riêng | JDBC batch hoặc ORM batch | Version/audit, throughput |
-| Nạp dữ liệu cực lớn qua staging | JDBC bulk load/vendor-specific | Portability, dedup, transaction |
-| SQL đặc thù DBMS | JDBC/native SQL | Query plan, migration, tests |
-| Cần tối đa portability theo entity model | ORM hoặc HQL | Dialect-specific limits |
-| Cần trả lỗi chính xác từng row | ORM hoặc JDBC có result strategy | Driver update counts |
-| Không được mất bất kỳ event/domain rule nào | ORM hoặc workflow riêng | End-to-end correctness |
+| Updating same value across broad predicate | HQL bulk UPDATE | DB scan/locks, version, cache |
+| Deleting row sets without callbacks | HQL bulk DELETE | FK, triggers, locks, chunking |
+| Copying data internally within DB | HQL/native INSERT SELECT | ID mapping, constraints |
+| Many entities with callbacks/cascades | ORM batching | Batch formation, PC memory |
+| Many external rows, distinct values per row | JDBC batch or ORM batch | Version/audit, throughput |
+| Massive loading via staging | JDBC bulk load/vendor-specific | Portability, dedup, transactions |
+| DBMS-specific SQL | JDBC/native SQL | Query plan, migration, tests |
+| Maximum portability via entity model | ORM or HQL | Dialect-specific limits |
+| Accurate per-row error reporting | ORM or JDBC with result strategy | Driver update counts |
+| Zero missed events/domain rules | ORM or dedicated workflow | End-to-end correctness |
 
-Ma trận là **giả thuyết ban đầu để thiết kế benchmark**, không phải quyết định cuối cùng.
+This matrix is an **initial hypothesis for designing benchmarks**, not a final verdict.
 
-## 39. Checklist thực nghiệm để ra quyết định
+## 39. Empirical checklist for making a decision
 
-**Tính đúng đắn**
+**Correctness**
 
-- Ba phương án có cập nhật đúng cùng rows và cùng field không?
-- Version, audit, callbacks, cascade, constraints và tenant isolation có được giữ không?
-- Transaction atomicity, retry và idempotency có tương đương không?
+- Do all three approaches update the exact same rows and fields?
+- Are versioning, auditing, callbacks, cascades, constraints, and tenant isolation preserved?
+- Are transaction atomicity, retries, and idempotency equivalent?
 
-**Cấu hình**
+**Configuration**
 
-- Hibernate batch size, insert/update ordering và ID generator đã phù hợp chưa?
-- Với JDBC, driver batching/rewrite settings có được bật và kiểm chứng chưa?
-- Với HQL, SQL sinh ra là một hay nhiều statements theo mapping?
+- Are Hibernate batch size, insert/update ordering, and ID generator properly aligned?
+- For JDBC, are driver batching/rewrite settings enabled and verified?
+- For HQL, does generated SQL emit one or multiple statements given the mapping?
 
-**Đo đạc**
+**Measurement**
 
-- Có đo end-to-end tới commit, rows/s, p95 và heap/GC không?
-- Có đo DB CPU/IO, locks, WAL/redo, index plan không?
-- Có lặp nhiều lần trên cùng dataset/DBMS/version không?
+- Have end-to-end duration through commit, rows/s, p95, and heap/GC been measured?
+- Have DB CPU/IO, locks, WAL/redo, and index plans been measured?
+- Were multiple runs repeated on the same dataset/DBMS/version?
 
-**Vận hành**
+**Operations**
 
-- Nếu chunk lỗi giữa chừng, có thể retry an toàn không?
-- Nếu cache có state cũ, có clear/refresh/invalidation đúng không?
-- Nếu DB contention tăng, có ngưỡng dừng/throttle không?
-- Có đủ observability để xác định bottleneck khi production khác benchmark không?
+- If a chunk fails mid-way, can it retry safely?
+- If caches hold stale state, are clear/refresh/invalidation handled properly?
+- If DB contention rises, are throttling/stop thresholds in place?
+- Is there enough observability to locate bottlenecks when production diverges from benchmarks?
 
-## 40. Sơ đồ chọn công cụ
+## 40. Tool-selection flowchart
 
 ```text
-             Cần ghi nhiều bản ghi
+             Need to write many records
                       |
                       v
-       Cần lifecycle/domain logic mỗi entity?
+       Need per-entity lifecycle/domain logic?
                /                 \
-              CÓ                 KHÔNG
+             YES                  NO
               |                   |
               v                   v
-         ORM batching      Dữ liệu cần ghi đã ở DB?
+         ORM batching      Is write data already in DB?
                                    /      \
-                                  CÓ      KHÔNG
+                                 YES       NO
                                   |        |
                                   v        v
-                         Cùng predicate?  Giá trị riêng
-                            /     \        mỗi row?
-                          CÓ      KHÔNG       |
+                         Same predicate?  Distinct values
+                            /     \        per row?
+                          YES      NO         |
                           |         |         v
-                          v         v    JDBC batch hoặc
+                          v         v    JDBC batch or
                       HQL bulk    HQL/native  ORM batch
-                      UPDATE/     set-based   (so benchmark)
+                      UPDATE/     set-based   (benchmark both)
                       DELETE      strategy
                           \         |         /
                            \        |        /
                             v       v       v
-                         Benchmark cùng semantics
-                           + DBMS đích + metrics
+                         Benchmark with identical semantics
+                           + target DBMS + metrics
                                      |
                                      v
-                         Chọn phương án đáp ứng
-                         correctness và SLO với
-                         chi phí vận hành thấp nhất
+                         Choose option meeting correctness
+                         and SLOs at lowest operational cost
 ```
 
-## 41. Tổng kết
+## 41. Summary
 
-ORM batching, HQL bulk mutation và JDBC batch giải quyết những loại ghi hàng loạt khác nhau:
+ORM batching, HQL bulk mutations, and JDBC batching solve different kinds of batch writing:
 
-- **ORM batching** phù hợp khi cần entity lifecycle, domain methods, cascade, validation và optimistic locking. Cần cấu hình batch size, ordering, generator và flush/clear để kiểm soát JDBC batching và memory.
-- **HQL mutation** phù hợp khi cùng một predicate/công thức có thể cập nhật hoặc xóa cả tập entity, hoặc khi dữ liệu nguồn/đích đều ở DB. Nó không chạy lifecycle cho từng entity và có thể khiến persistence context stale; phải xử lý version và cache.
-- **JDBC direct/batch** phù hợp khi mỗi row có input riêng từ nguồn ngoài, cần giảm ORM overhead hoặc tận dụng bulk load/staging. Ứng dụng tự chịu trách nhiệm về SQL, mapping, version, transaction, error counts, audit và portability.
+- **ORM batching** fits when entity lifecycles, domain methods, cascades, validation, and optimistic locking are required. Configure batch size, ordering, generators, and flush/clear to manage JDBC batching and memory.
+- **HQL mutations** fit when a single predicate/formula updates or deletes a set of entities, or when both source and target reside in the DB. They bypass per-entity lifecycles and can leave the persistence context stale; handle versioning and caching explicitly.
+- **JDBC direct/batch** fits when each row carries external per-row input, ORM overhead must be minimized, or bulk loading/staging is used. The application takes direct responsibility for SQL, mapping, versioning, transactions, error counts, auditing, and portability.
 
-Đừng chọn một phương án chỉ vì benchmark giả định hoặc một bài viết tuyên bố “nhanh hơn X lần”. Hãy dùng **cùng workload, cùng DBMS, cùng transaction và cùng semantics**, đo end-to-end time, throughput, heap/GC, JDBC round trips và tác động tới database. Kết hợp dữ liệu thực tế với khả năng bảo trì, rủi ro vận hành và yêu cầu nghiệp vụ.
+Never pick an approach based on hypothetical benchmarks or an article claiming "X times faster". Use the **same workload, same DBMS, same transactions, and same semantics**, measuring end-to-end duration, throughput, heap/GC, JDBC round trips, and database impact. Weigh empirical data alongside maintainability, operational risk, and business requirements.
 
-**Kết luận cốt lõi: phương án tốt nhất là phương án đáp ứng đầy đủ tính đúng đắn rồi chứng minh được lợi ích hiệu năng trong môi trường triển khai thực tế.**
+**Core conclusion: the best approach is the one that fully satisfies correctness first and then proves its performance advantage in the real deployment environment.**

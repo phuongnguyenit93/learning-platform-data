@@ -1,44 +1,44 @@
-# Giới hạn số execution bằng max-executions
+# Limiting Executions with `max-executions`
 
-## 1. Vì sao cần giới hạn số flow execution?
+## 1. Why Limit the Number of Flow Executions?
 
-Trong Spring Web Flow (SWF), một flow execution giữ trạng thái runtime của một hành trình web nhiều bước. Người dùng có thể mở trang đặt hàng, quay lại form, mở thêm luồng đăng ký, hoặc bắt đầu một hành trình khác trong cùng phiên làm việc. Các execution đang chờ request tiếp theo cần được lưu để engine có thể tiếp tục khi người dùng gửi event.
+In Spring Web Flow (SWF), a flow execution holds the runtime state of a multi-step web journey. A user might open a checkout page, navigate back in a form, open a registration flow, or start another workflow within the same session. Executions waiting for the next request must remain stored so the engine can resume them when the user fires an event.
 
-Nếu một phiên người dùng tạo nhiều execution rồi bỏ quên các tab cũ, repository có thể phải giữ nhiều conversation và snapshot không còn được sử dụng. Điều này làm tăng lượng trạng thái cần lưu trong session, bộ nhớ hoặc kho lưu trữ được cấu hình.
+If a user session spawns many executions and abandons old tabs, the repository may have to keep numerous unused conversations and snapshots. This increases the amount of state retained in the session, heap memory, or configured store.
 
-Thuộc tính **`max-executions`** đặt giới hạn số flow execution mà một user session được giữ. Khi số execution vượt giới hạn, Spring Web Flow loại bỏ execution cũ nhất. Nhờ vậy, số hành trình được quản lý trong một phiên có giới hạn rõ ràng.
+The **`max-executions`** attribute sets a cap on how many flow executions a single user session can retain. When the execution count exceeds the limit, Spring Web Flow evicts the oldest execution. This puts a clear upper bound on managed journeys per session.
 
-Ví dụ, đặt giới hạn là 3. Một người dùng đang có ba execution checkout, registration và search. Khi người dùng mở execution thứ tư, execution cũ nhất bị loại khỏi repository để dành chỗ cho execution mới.
+For example, set the limit to 3. A user currently has three executions: `checkout`, `registration`, and `search`. When the user opens a fourth execution, the oldest execution is evicted from the repository to make room for the new one.
 
-## 2. max-executions giới hạn điều gì?
+## 2. What Does `max-executions` Limit?
 
-Theo tài liệu Spring Web Flow 2.5.1, `max-executions` giới hạn số flow execution được tạo **trên mỗi user session**. Phạm vi giới hạn này dùng chung giữa các instance của mọi flow definition.
+According to the Spring Web Flow 2.5.1 documentation, `max-executions` limits the number of flow executions created **per user session**. This quota is shared across instances of all flow definitions.
 
-Điều đó có nghĩa:
+This means:
 
-- Giới hạn áp dụng cho các execution được khởi chạy trong cùng một session.
-- Các flow definition khác nhau vẫn dùng chung hạn mức của session đó.
-- Một người dùng có thể mở nhiều tab, mỗi tab khởi chạy một execution riêng; các execution đó cùng tiêu thụ hạn mức.
-- Hai HTTP session độc lập có hạn mức riêng.
-- Khi vượt ngưỡng, execution cũ nhất bị loại bỏ.
+- The limit applies to executions launched within the same session.
+- Different flow definitions share that session's quota.
+- A user can open multiple tabs, each launching its own execution; all of them consume the same quota.
+- Two independent HTTP sessions have separate quotas.
+- When the threshold is exceeded, the oldest execution is evicted.
 
-Trong ứng dụng Servlet thông thường, user session ở đây tương ứng với HTTP session. `SessionBindingConversationManager` lưu các conversation trong attribute map của session. Vì vậy, giới hạn không phải là số flow cho một tài khoản trên toàn bộ thiết bị hay trình duyệt; nó gắn với session đang lưu conversation.
+In standard Servlet applications, "user session" corresponds to the HTTP session. `SessionBindingConversationManager` stores conversations inside the session's attribute map. Thus, the limit is not per user account across all devices or browsers; it is tied to the session holding the conversations.
 
-## 3. Phân biệt FlowExecution, FlowSession và HTTP session
+## 3. Distinguishing `FlowExecution`, `FlowSession`, and HTTP Session
 
-Để hiểu đúng cách đếm, cần phân biệt ba khái niệm:
+To count accurately, distinguish these three concepts:
 
-| Khái niệm | Ý nghĩa | Vai trò đối với max-executions |
+| Concept | Meaning | Role Regarding `max-executions` |
 |---|---|---|
-| `FlowExecution` | Một lượt thực thi hoàn chỉnh của flow gốc | Đơn vị được giới hạn |
-| `FlowSession` | Một lần đi vào một flow definition trong execution; có thể là root hoặc subflow | Không phải một execution độc lập khi chỉ là session con |
-| HTTP session | Phiên làm việc do ứng dụng web quản lý | Phạm vi áp dụng hạn mức trong cấu hình mặc định |
+| `FlowExecution` | One complete runtime execution of a root flow | The unit being capped |
+| `FlowSession` | One entry into a flow definition inside an execution; may be root or subflow | Not a separate execution when it is only a child session |
+| HTTP session | Web session managed by the application | Scope of the quota in the default configuration |
 
-Một execution có thể chứa nhiều flow session. Ví dụ, flow `checkout` gọi subflow `payment`; subflow tạo thêm một `FlowSession` trong execution đang chạy. Đây vẫn là một flow execution gốc, không phải hai execution độc lập được tính riêng vào `max-executions`.
+One execution can contain multiple flow sessions. For instance, the `checkout` flow calls a `payment` subflow; the subflow creates an additional `FlowSession` inside the running execution. This is still a single root flow execution, not two independent executions counted separately toward `max-executions`.
 
 ```mermaid
 flowchart TD
-    H["HTTP session của người dùng"] --> E1["FlowExecution A"]
+    H["User's HTTP session"] --> E1["FlowExecution A"]
     H --> E2["FlowExecution B"]
     H --> E3["FlowExecution C"]
     E1 --> R1["Root FlowSession: checkout"]
@@ -50,55 +50,55 @@ flowchart TD
     N -.-> E3
 ```
 
-Khi checkout gọi payment, session con được quản lý trong cùng execution. Khi người dùng mở một checkout mới ở tab khác và launch flow lần nữa, engine tạo execution mới; execution mới đó tiêu thụ thêm một vị trí trong hạn mức.
+When `checkout` calls `payment`, the child session is managed inside the same execution. When the user opens a new checkout in another tab and launches the flow again, the engine creates a new execution; that new execution consumes another slot in the quota.
 
-## 4. Điều gì xảy ra khi vượt giới hạn?
+## 4. What Happens When the Limit Is Exceeded?
 
-Giả sử `max-executions = 3` và cùng một HTTP session đã tạo ba execution:
+Suppose `max-executions = 3` and the same HTTP session has created three executions:
 
-| Thứ tự tạo | Flow definition | Execution key | Trạng thái |
+| Creation Order | Flow Definition | Execution Key | Status |
 |---:|---|---|---|
-| 1 | `checkout` | `K-A` | Đang chờ ở review |
-| 2 | `registration` | `K-B` | Đang chờ xác nhận email |
-| 3 | `search` | `K-C` | Đang chờ kết quả |
-| 4 | `checkout` | `K-D` | Vừa được tạo |
+| 1 | `checkout` | `K-A` | Waiting at review |
+| 2 | `registration` | `K-B` | Waiting for email confirmation |
+| 3 | `search` | `K-C` | Waiting for results |
+| 4 | `checkout` | `K-D` | Just created |
 
-Khi execution thứ tư được tạo, execution cũ nhất `K-A` bị loại bỏ. Ba execution còn lại là `K-B`, `K-C` và `K-D`.
+When the fourth execution is created, the oldest execution `K-A` is evicted. The three remaining executions are `K-B`, `K-C`, and `K-D`.
 
 ```mermaid
 flowchart TD
-    A["Trước khi launch execution D"] --> B["K-A checkout"]
+    A["Before launching execution D"] --> B["K-A checkout"]
     A --> C["K-B registration"]
     A --> D["K-C search"]
-    E["Launch execution D"] --> F["Vượt giới hạn 3"]
-    F --> G["Loại bỏ execution cũ nhất K-A"]
+    E["Launch execution D"] --> F["Exceeds limit 3"]
+    F --> G["Evict oldest execution K-A"]
     G --> H["K-B registration"]
     G --> I["K-C search"]
-    G --> J["K-D checkout mới"]
+    G --> J["K-D new checkout"]
 ```
 
-Việc loại bỏ diễn ra ở mức execution/conversation được repository quản lý. Nó không có nghĩa flow tự đi tới một `end-state` nghiệp vụ như `cancelled` hoặc `completed`. Execution cũ không còn được repository giữ để tiếp tục bằng key cũ.
+Eviction happens at the repository-managed execution/conversation level. It does not mean the flow transitions to a business `end-state` like `cancelled` or `completed`. The old execution is simply no longer retained by the repository to resume with the old key.
 
-## 5. Tác động tới nhiều tab và execution key cũ
+## 5. Impact on Multiple Tabs and Old Execution Keys
 
-Một tab trình duyệt có thể vẫn hiển thị HTML của view đã render trước đó, ngay cả khi execution tương ứng đã bị loại bỏ khỏi repository. Khi người dùng submit form từ tab đó, request gửi execution key cũ. Repository không còn tìm thấy execution tương ứng nên request không thể tiếp tục flow như bình thường.
+A browser tab can still display HTML from a previously rendered view even after its corresponding execution has been evicted from the repository. When the user submits the form from that tab, the request carries the old execution key. The repository can no longer find the execution, so the request cannot resume the flow normally.
 
-Tình huống thường gặp:
+Common scenario:
 
-1. Người dùng mở tab A và bắt đầu checkout.
-2. Người dùng mở tab B, bắt đầu registration.
-3. Người dùng tiếp tục mở các flow khác cho tới khi vượt hạn mức.
-4. Execution checkout cũ nhất bị loại.
-5. Người dùng quay lại tab A và nhấn Continue.
-6. Request mang key cũ không thể resume execution đã bị loại.
+1. The user opens tab A and starts checkout.
+2. The user opens tab B and starts registration.
+3. The user continues opening other flows until the quota is exceeded.
+4. The oldest checkout execution is evicted.
+5. The user returns to tab A and clicks Continue.
+6. The request carrying the old key cannot resume the evicted execution.
 
-Ứng dụng nên xử lý trường hợp execution không còn tồn tại bằng thông báo rõ ràng, ví dụ: “Hành trình này đã hết hiệu lực. Vui lòng bắt đầu lại.” Có thể cung cấp liên kết khởi chạy flow mới. Không nên báo người dùng đã chủ động hủy đơn nếu họ chỉ bị mất execution do vượt hạn mức.
+The application should handle missing executions with a clear message, such as: "This journey is no longer valid. Please start again." You can offer a link to launch a fresh flow. Never tell the user they cancelled the order if they simply lost an execution due to the quota.
 
-**Execution key không phải bản sao lưu.** Việc giữ URL hoặc continuation key trong bookmark, email hay tab trình duyệt không bảo đảm execution còn tồn tại trong repository.
+**An execution key is not a backup.** Saving a URL or continuation key in bookmarks, emails, or open browser tabs does not guarantee the execution still exists in the repository.
 
-## 6. Cấu hình max-executions bằng XML
+## 6. Configuring `max-executions` in XML
 
-Giới hạn được cấu hình trong phần `flow-execution-repository` nằm bên trong `flow-executor`:
+The limit is configured inside `flow-execution-repository` within `flow-executor`:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -108,9 +108,9 @@ Giới hạn được cấu hình trong phần `flow-execution-repository` nằm
 </webflow:flow-executor>
 ```
 
-Ví dụ này cho phép tối đa năm flow execution trong một user session. Khi execution thứ sáu được tạo trong cùng session, execution cũ nhất bị loại.
+This example allows up to five flow executions per user session. When a sixth execution is created in the same session, the oldest one is evicted.
 
-Nếu cần cấu hình thêm giới hạn snapshot history, có thể khai báo riêng:
+If you also need to configure snapshot history limits, declare that separately:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -121,16 +121,16 @@ Nếu cần cấu hình thêm giới hạn snapshot history, có thể khai báo
 </webflow:flow-executor>
 ```
 
-Hai thuộc tính kiểm soát hai chiều khác nhau:
+The two attributes control two different dimensions:
 
-- `max-executions`: số execution trong một user session.
-- `max-execution-snapshots`: số snapshot lịch sử của mỗi execution.
+- `max-executions`: number of executions retained per user session.
+- `max-execution-snapshots`: number of historical snapshots per execution.
 
-Không đặt `max-execution-snapshots` để thay thế giới hạn số execution. Một session có thể có nhiều execution, và mỗi execution lại có lịch sử snapshot riêng.
+Do not set `max-execution-snapshots` as a substitute for limiting execution count. One session can hold multiple executions, and each execution has its own snapshot history.
 
-## 7. Cấu hình bằng Java
+## 7. Configuring in Java
 
-Khi dùng Java configuration, `FlowExecutorBuilder` cung cấp `setMaxFlowExecutions(int)`:
+When using Java configuration, `FlowExecutorBuilder` provides `setMaxFlowExecutions(int)`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -148,22 +148,22 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
                 .build();
     }
 
-    // flowRegistry() được khai báo trong cùng cấu hình
-    // hoặc được cung cấp từ cấu hình Spring khác.
+    // flowRegistry() is declared in the same configuration
+    // or provided from another Spring configuration.
 }
 ```
 
-`setMaxFlowExecutions(5)` có cùng mục đích với `max-executions="5"` trong XML. Hãy đặt cấu hình trên builder tạo `FlowExecutor` thực sự được Spring MVC hoặc tích hợp web khác sử dụng.
+`setMaxFlowExecutions(5)` serves the same purpose as `max-executions="5"` in XML. Apply this configuration to the builder creating the `FlowExecutor` actually wired into Spring MVC or your web integration.
 
-Một lỗi cấu hình thường gặp là khai báo một `FlowExecutor` riêng với giới hạn mới nhưng `FlowController` vẫn được inject executor cũ. Khi đó, thay đổi không có tác dụng trên các request thực tế.
+A common configuration mistake is declaring a second `FlowExecutor` bean with the new limit while `FlowController` still injects the old executor. In that case, the change has no effect on live requests.
 
-## 8. Giá trị mặc định và SessionBindingConversationManager
+## 8. Default Values and `SessionBindingConversationManager`
 
-Trong cấu hình mặc định của Web Flow 2.5.1, `SessionBindingConversationManager` lưu conversation trong session attribute map và giới hạn số conversation đang hoạt động bằng thuộc tính `maxConversations`. API của implementation này ghi nhận mặc định là 5; giá trị `-1` có nghĩa không giới hạn khi cấu hình trực tiếp manager.
+In the default Web Flow 2.5.1 configuration, `SessionBindingConversationManager` stores conversations in the session attribute map and caps active conversations via the `maxConversations` property. The implementation's API documents a default of 5; a value of `-1` means unlimited when configuring the manager directly.
 
-Vì vậy, với cấu hình thông dụng, ứng dụng thường bắt đầu với giới hạn năm conversation/execution trên mỗi session. Nếu đã cung cấp `ConversationManager` tùy chỉnh, hãy kiểm tra chính sách giới hạn mà manager đó thực thi; không suy luận rằng nó tự có cùng giá trị mặc định hoặc cách loại bỏ như manager chuẩn.
+Thus, in typical setups, applications start with a default limit of five conversations/executions per session. If you plug in a custom `ConversationManager`, check the limit policy enforced by that manager; never assume it shares the same default or eviction behavior as the standard manager.
 
-Ví dụ cấu hình manager trực tiếp bằng Java:
+Example configuring the manager directly in Java:
 
 ```java
 import org.springframework.webflow.conversation.impl.SessionBindingConversationManager;
@@ -178,7 +178,7 @@ public SessionBindingConversationManager conversationManager() {
 }
 ```
 
-Có thể đưa manager tùy chỉnh vào builder:
+You can pass the custom manager into the builder:
 
 ```java
 @Bean
@@ -189,170 +189,170 @@ public FlowExecutor flowExecutor() {
 }
 ```
 
-Khi dùng manager tùy chỉnh, chính manager quyết định cách lưu và quản lý conversation. Cần đọc contract của implementation, cấu hình hạn mức tương ứng và kiểm thử hành vi vượt ngưỡng. Không nên cấu hình hai cơ chế với kỳ vọng chúng luôn cộng dồn hoặc tự đồng bộ.
+When using a custom manager, the manager itself dictates how conversations are stored and governed. Read the implementation's contract, configure its corresponding limits, and test behavior when limits are exceeded. Never configure both mechanisms expecting them to stack or synchronize automatically.
 
-## 9. Chọn giới hạn phù hợp với hành vi người dùng
+## 9. Choosing a Limit Matched to User Behavior
 
-Giới hạn thấp giúp hạn chế trạng thái tồn đọng, nhưng có thể khiến người dùng mất một hành trình đang mở ở tab cũ. Giới hạn cao giữ được nhiều hành trình song song hơn, đổi lại repository phải quản lý nhiều conversation hơn.
+A low limit keeps leftover state down, yet can cause users to lose an active journey open in an older tab. A higher limit preserves more parallel journeys, in exchange for the repository managing more conversations.
 
-Hãy chọn con số dựa trên hành vi thật:
+Choose the number based on real usage patterns:
 
-| Loại ứng dụng | Hành vi thường gặp | Cách cân nhắc |
+| Application Type | Typical Behavior | How to Weigh It |
 |---|---|---|
-| Form đăng ký đơn giản | Thường chỉ một hành trình chính | Có thể dùng hạn mức thấp |
-| Cổng quản trị | Người dùng mở nhiều màn hình và tab | Cần hạn mức đủ cho các tác vụ song song |
-| Đặt vé/đặt phòng | Có thể so sánh nhiều lựa chọn và mở nhiều phiên đặt chỗ | Kiểm tra số hành trình đồng thời trước khi giảm hạn mức |
-| Thương mại điện tử | Có checkout, đăng nhập, tìm kiếm và khuyến mãi trong nhiều tab | Kiểm thử các flow definition cùng tiêu thụ một hạn mức |
-| Quy trình nội bộ nhiều bước | Người dùng có thể mở nhiều hồ sơ nghiệp vụ | Đo số execution thực tế theo session |
+| Simple registration form | Usually one primary journey | Can use a low limit |
+| Admin portal | Users open many screens and tabs | Needs enough headroom for parallel tasks |
+| Ticket/room booking | Users may compare options and open multiple bookings | Measure concurrent journeys before lowering the limit |
+| E-commerce | Checkout, login, search, and promotions across tabs | Test multiple flow definitions sharing one quota |
+| Multi-step internal workflows | Staff may open several case files simultaneously | Measure actual executions per session |
 
-Ví dụ, nếu người dùng hỗ trợ thường mở bốn hồ sơ và một flow tìm kiếm trong cùng session, đặt hạn mức 3 có thể loại bỏ một hồ sơ đang thao tác. Hãy quan sát số execution đồng thời trong tình huống thực tế rồi mới chọn giới hạn.
+For example, if support agents routinely open four case files plus a search flow in one session, setting a limit of 3 will evict an active case they are still editing. Observe real concurrent execution counts before choosing a limit.
 
-Không nên tăng hạn mức vô hạn chỉ để tránh mọi trường hợp tab cũ hết hiệu lực. Cần cân đối tài nguyên và trải nghiệm người dùng.
+Do not set an unlimited cap just to avoid every stale-tab case. Balance memory resources against user experience.
 
-## 10. max-executions không phải các giới hạn khác
+## 10. `max-executions` Is Not the Same as Other Limits
 
-Các giới hạn sau thường bị nhầm lẫn:
+The following limits are frequently confused:
 
-| Cơ chế | Phạm vi | Điều khiển |
+| Mechanism | Scope | What It Controls |
 |---|---|---|
-| `max-executions` | Mỗi user session | Số flow execution được giữ |
-| `max-execution-snapshots` | Mỗi flow execution | Số snapshot history để phục hồi mốc trước |
-| `maxConversations` | Mỗi session của `SessionBindingConversationManager` | Số conversation đồng thời do manager quản lý |
-| HTTP session timeout | HTTP session | Thời gian session web còn hiệu lực |
-| Conversation lock timeout | Một lần lấy lock conversation | Thời gian chờ khóa execution/conversation |
+| `max-executions` | Per user session | Number of retained flow executions |
+| `max-execution-snapshots` | Per flow execution | Number of history snapshots to restore earlier steps |
+| `maxConversations` | Per session in `SessionBindingConversationManager` | Number of concurrent conversations managed by the manager |
+| HTTP session timeout | HTTP session | How long the web session stays valid |
+| Conversation lock timeout | Single conversation lock acquisition | How long to wait for an execution/conversation lock |
 
-`max-execution-snapshots` có giá trị `0` để tắt snapshot history và `-1` để không giới hạn snapshot. Đây không phải quy tắc giá trị của `max-executions`. Với `SessionBindingConversationManager`, `maxConversations=-1` được API mô tả là không giới hạn; nếu dùng cấu hình executor chuẩn, hãy ưu tiên thuộc tính `max-executions` và không tự suy diễn ý nghĩa giá trị chưa được tài liệu hóa cho cấu hình khác.
+`max-execution-snapshots` uses `0` to disable snapshot history and `-1` for unlimited snapshots. Those are not the value rules for `max-executions`. With `SessionBindingConversationManager`, `maxConversations=-1` is documented by the API as unlimited; when using standard executor configuration, prefer `max-executions` and do not guess undocumented magic values across different settings.
 
-HTTP session timeout cũng khác: khi session hết hạn, conversation container gắn với session hết hạn theo. Điều này có thể làm mọi execution của session không còn khôi phục được, bất kể hạn mức `max-executions` là bao nhiêu.
+HTTP session timeout is also distinct: when a session expires, the conversation container attached to that session expires with it. This makes all executions in that session unrecoverable regardless of `max-executions`.
 
-## 11. Việc loại bỏ execution không tự dọn dữ liệu nghiệp vụ
+## 11. Evicting an Execution Does Not Clean Up Business Data
 
-`max-executions` quản lý trạng thái flow trong repository. Nó không tự động:
+`max-executions` manages flow state in the repository. It does **not** automatically:
 
-- Hủy reservation hoặc giải phóng vé đã giữ trong hệ thống nghiệp vụ.
-- Xóa đơn hàng đã ghi trong database.
-- Hoàn tiền hoặc rollback transaction đã commit.
-- Xóa file upload hoặc tài nguyên ngoài session.
-- Gửi thông báo hủy cho khách hàng.
-- Gọi transition tới end-state `cancelled` trong flow definition.
+- Cancel a reservation or release held tickets in business systems.
+- Delete an order already written to the database.
+- Refund payments or roll back committed transactions.
+- Delete uploaded files or resources outside the session.
+- Send cancellation notifications to the customer.
+- Trigger a transition to a `cancelled` end-state in the flow definition.
 
-Ví dụ, flow đặt phòng tạo một reservation tạm thời rồi người dùng mở nhiều flow khác khiến execution đặt phòng cũ nhất bị loại. Reservation vẫn có thể còn trong database. Ứng dụng phải có cơ chế hết hạn nghiệp vụ riêng, chẳng hạn thời gian giữ chỗ (TTL), scheduled cleanup hoặc service kiểm tra reservation chưa xác nhận.
+For example, a booking flow creates a temporary reservation, and then the user opens enough other flows to evict that oldest booking execution. The reservation may still remain in the database. The application must implement its own business expiration mechanism, such as reservation TTLs, scheduled cleanup jobs, or services auditing unconfirmed reservations.
 
-Nếu cần giải phóng tài nguyên ngay khi người dùng chủ động hủy, hãy gọi service nghiệp vụ trong nhánh cancel của flow. Không dựa vào `max-executions` để thực hiện cleanup vì việc loại bỏ do vượt hạn mức không tương đương một transition nghiệp vụ có kiểm soát.
+If resources must be released immediately when the user explicitly cancels, call the business service in the flow's cancel branch. Never rely on `max-executions` for cleanup because quota eviction is not a controlled business transition.
 
-## 12. Theo dõi và xử lý trải nghiệm khi execution hết hiệu lực
+## 12. Monitoring and Handling Expired Executions
 
-Để biết hạn mức có phù hợp không, nên theo dõi:
+To evaluate whether your limit fits real traffic, monitor:
 
-- Số lần người dùng khởi chạy flow execution theo session.
-- Tần suất người dùng quay lại tab có execution key không còn hợp lệ.
-- Tỷ lệ request resume thất bại do execution/conversation không còn tồn tại.
-- Các flow definition thường được mở song song.
-- Tần suất người dùng phải khởi chạy lại hành trình.
-- Lượng trạng thái trong session hoặc conversation store, nếu hạ tầng có cung cấp số liệu.
+- How often users launch flow executions per session.
+- How often users return to a tab with an invalidated execution key.
+- Rate of failed resume requests due to missing executions/conversations.
+- Which flow definitions are commonly opened in parallel.
+- How often users have to restart journeys.
+- State size in the session or conversation store, if infrastructure exposes metrics.
 
-Có thể dùng `FlowExecutionListener` để quan sát lifecycle như bắt đầu session, kết thúc session và kết thúc execution. Kết hợp log ứng dụng ở điểm launch/resume để phân biệt một execution kết thúc bình thường với một request dùng key cũ. Listener lifecycle không tự cung cấp đầy đủ lý do vì sao một execution bị loại do vượt hạn mức; nếu cần phân tích chính xác, bổ sung telemetry ở conversation manager hoặc lớp repository phù hợp.
+You can use `FlowExecutionListener` to observe lifecycle events such as session start, session end, and execution end. Combine this with application logging at launch/resume points to tell normal execution completion apart from requests carrying stale keys. Lifecycle listeners do not automatically reveal whether an execution was evicted due to quota; for exact attribution, add telemetry in the conversation manager or repository layer.
 
-Ở giao diện, khi resume thất bại vì execution không còn tồn tại:
+In the UI, when resumption fails because the execution no longer exists:
 
-1. Giải thích rằng hành trình đã hết hiệu lực.
-2. Giữ lại dữ liệu người dùng đã lưu bền vững ở hệ thống nghiệp vụ nếu có.
-3. Cung cấp thao tác bắt đầu lại hoặc mở bản ghi nghiệp vụ hiện tại.
-4. Không tự động gửi lại thao tác thanh toán, tạo đơn hoặc xác nhận chỉ vì người dùng mở lại trang cũ.
+1. Explain clearly that the journey has expired.
+2. Preserve any user data already saved durably in business systems, if applicable.
+3. Provide an action to restart or reopen the existing business record.
+4. Never automatically re-submit payment, order creation, or confirmation simply because the user reopened an old page.
 
-## 13. Kiểm thử giới hạn execution
+## 13. Testing Execution Limits
 
-Cần kiểm tra cả phạm vi theo session, phạm vi qua nhiều flow definition và hành vi của key cũ.
+Test per-session scope, sharing across multiple flow definitions, and stale-key behavior.
 
-| Ca kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test Case | How to Execute | Expected Result |
 |---|---|---|
-| Đúng giới hạn | Launch đúng N execution trong cùng session | Cả N execution tiếp tục được |
-| Vượt giới hạn | Launch execution thứ N+1 | Execution cũ nhất bị loại |
-| Nhiều flow definition | Launch checkout, registration, search trong cùng session | Tất cả cùng tiêu thụ một hạn mức |
-| Nhiều tab | Mỗi tab launch một execution trong cùng session | Các execution chia sẻ hạn mức |
-| Session độc lập | Launch flow trong hai HTTP session riêng | Mỗi session có hạn mức riêng |
-| Subflow | Root flow gọi một hoặc nhiều subflow | Subflow là FlowSession trong execution hiện tại, không cộng thành root execution mới |
-| Key cũ | Resume bằng key của execution đã bị loại | Repository không khôi phục được execution đó |
-| Execution kết thúc bình thường | Đi tới end-state của root flow | Execution được kết thúc và conversation được loại bỏ |
-| Session hết hạn | Hết HTTP session rồi resume key | Conversation container không còn tồn tại |
-| Manager tùy chỉnh | Thay SessionBindingConversationManager bằng manager khác | Hạn mức và eviction tuân theo manager mới |
+| At the limit | Launch exactly N executions in one session | All N executions can still resume |
+| Over the limit | Launch the (N+1)th execution | Oldest execution is evicted |
+| Multiple flow definitions | Launch `checkout`, `registration`, `search` in one session | All consume the same shared quota |
+| Multiple tabs | Each tab launches an execution in one session | Executions share the quota |
+| Independent sessions | Launch flows in two separate HTTP sessions | Each session has its own quota |
+| Subflow | Root flow calls one or more subflows | Subflows create `FlowSession`s inside the current execution, not extra root executions |
+| Old key | Resume with the key of an evicted execution | Repository cannot restore that execution |
+| Normal execution end | Reach the root flow's end-state | Execution finishes and conversation is removed |
+| Session expiration | Expire HTTP session then resume key | Conversation container no longer exists |
+| Custom manager | Swap `SessionBindingConversationManager` for a custom manager | Quota and eviction follow the new manager |
 
-### 13.1. Kịch bản kiểm thử tích hợp
+### 13.1. Integration Test Scenario
 
-Có thể kiểm thử bằng cùng một `FlowExecutor` và cùng một session context:
+You can test using a single `FlowExecutor` and shared session context:
 
-1. Cấu hình `max-executions=2`.
-2. Launch flow `checkout` và giữ lại execution key A.
-3. Launch flow `registration` trong cùng session, giữ key B.
-4. Launch flow `search`, giữ key C.
-5. Thử resume key A; xác nhận execution cũ nhất không còn trong repository.
-6. Resume key B và C; xác nhận chúng vẫn được quản lý nếu chưa bị loại bởi một execution mới hơn.
-7. Lặp lại với một HTTP session khác để xác nhận hạn mức độc lập.
+1. Configure `max-executions=2`.
+2. Launch `checkout` and keep execution key A.
+3. Launch `registration` in the same session and keep key B.
+4. Launch `search` and keep key C.
+5. Attempt to resume key A; verify the oldest execution is no longer in the repository.
+6. Resume keys B and C; verify they are still managed as long as no newer execution evicted them.
+7. Repeat in a second HTTP session to verify quotas are independent.
 
-Khi viết test, không tạo một `MockExternalContext` mới hoàn toàn cho mỗi lần launch nếu mục tiêu là mô phỏng cùng session. Hãy dùng chung session map hoặc cơ chế test context giữ cùng session attributes. Ngược lại, để kiểm tra hai session độc lập, tạo hai session map riêng.
+When writing tests, do not create a brand-new `MockExternalContext` per launch if your goal is simulating the same session. Share the same session map or use test context helpers that preserve session attributes. Conversely, to test two independent sessions, create two separate session maps.
 
-Không chỉ assert số lần gọi `launchExecution`. Cần kiểm tra kết quả resume bằng execution key và xác nhận key cũ đã mất hiệu lực.
+Do not assert only on `launchExecution` call counts. Verify resumption using execution keys and confirm the old key is invalidated.
 
-## 14. Những lỗi cấu hình thường gặp
+## 14. Common Configuration Mistakes
 
-**Lỗi 1 — Nghĩ hạn mức áp dụng riêng cho từng flow definition.** Tài liệu xác nhận hạn mức theo user session và dùng chung qua mọi flow definition. Kiểm thử nhiều flow khác nhau trong cùng session.
+**Mistake 1 — Assuming the quota applies separately per flow definition.** The documentation confirms the quota is per user session and shared across all flow definitions. Test launching different flows in the same session.
 
-**Lỗi 2 — Nghĩ mỗi subflow tiêu thụ thêm một execution.** Subflow tạo FlowSession trong FlowExecution hiện tại. Phân biệt session con với một lần launch execution gốc mới.
+**Mistake 2 — Assuming every subflow consumes another execution slot.** Subflows create a `FlowSession` inside the current `FlowExecution`. Distinguish child sessions from launching a new root execution.
 
-**Lỗi 3 — Đặt giới hạn snapshot thay cho execution.** `max-execution-snapshots` kiểm soát history của một execution, không phải số execution đồng thời.
+**Mistake 3 — Setting the snapshot limit instead of the execution limit.** `max-execution-snapshots` controls history depth per execution, not concurrent execution count.
 
-**Lỗi 4 — Cấu hình nhầm FlowExecutor.** Hãy kiểm tra executor được controller/adapter sử dụng có phải bean vừa cấu hình không.
+**Mistake 4 — Configuring the wrong `FlowExecutor`.** Verify that the executor used by your controller/adapter is actually the bean you configured.
 
-**Lỗi 5 — Giảm giới hạn mà không kiểm tra trải nghiệm nhiều tab.** Người dùng có thể đang nhập dữ liệu trong tab cũ; execution key của tab đó có thể mất hiệu lực khi tab khác launch flow mới.
+**Mistake 5 — Lowering the limit without testing multi-tab UX.** Users may be entering data in an older tab whose execution key gets invalidated when another tab launches new flows.
 
-**Lỗi 6 — Cho rằng eviction gọi end-state cancel.** Repository loại bỏ execution; không có bảo đảm transition nghiệp vụ hoặc cleanup được chạy. Quản lý reservation/tài nguyên ngoài bằng cơ chế riêng.
+**Mistake 6 — Assuming eviction triggers a `cancel` end-state.** The repository simply drops the execution; there is no guarantee any business transition or cleanup runs. Manage reservations/external resources separately.
 
-**Lỗi 7 — Dùng ConversationManager tùy chỉnh nhưng không đặt hạn mức tương ứng.** Manager mới có thể có semantics khác. Đọc API và kiểm thử chính sách lưu/xóa conversation.
+**Mistake 7 — Using a custom `ConversationManager` without setting its limit.** A new manager may have different semantics. Read its API and test conversation storage/eviction policies.
 
-**Lỗi 8 — Nhầm HTTP session timeout với max-executions.** Một cái giới hạn số execution, cái còn lại hết hạn toàn bộ session web.
+**Mistake 8 — Confusing HTTP session timeout with `max-executions`.** One caps execution count; the other expires the entire web session.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercise
 
-Xây một ứng dụng có ba flow definition:
+Build an application with three flow definitions:
 
-- `checkout`: nhập thông tin đơn hàng và chờ xác nhận.
-- `registration`: nhập thông tin tài khoản.
-- `search`: nhập tiêu chí tìm kiếm và chờ kết quả.
+- `checkout`: enters order info and waits for confirmation.
+- `registration`: enters account details.
+- `search`: enters search criteria and waits for results.
 
-Cấu hình `max-executions="2"`. Dùng cùng một HTTP session để lần lượt mở checkout, registration và search.
+Configure `max-executions="2"`. Use the same HTTP session to launch `checkout`, `registration`, and `search` sequentially.
 
-Yêu cầu:
+Requirements:
 
-1. Lưu lại execution key của từng lần launch.
-2. Sau khi launch search, thử resume key checkout.
-3. Xác nhận key checkout không còn khôi phục được.
-4. Xác nhận registration và search vẫn tiếp tục được.
-5. Tạo một HTTP session thứ hai và launch hai flow; xác nhận hạn mức không bị chia sẻ giữa hai session.
-6. Thay checkout bằng flow có subflow payment và kiểm tra subflow không làm tăng số root execution.
-7. Thử cấu hình manager tùy chỉnh và kiểm tra chính sách conversation của manager đó.
+1. Save the execution key from each launch.
+2. After launching `search`, attempt to resume the `checkout` key.
+3. Verify the `checkout` key can no longer be restored.
+4. Verify `registration` and `search` can still resume.
+5. Create a second HTTP session and launch two flows; verify quotas are not shared between sessions.
+6. Replace `checkout` with a flow that calls a `payment` subflow and verify the subflow does not increment root execution count.
+7. Try configuring a custom manager and verify that manager's conversation policy.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- `max-executions` được tính theo flow definition hay theo user session?
-- Khi vượt hạn mức, execution nào bị loại?
-- Một subflow có phải một FlowExecution độc lập không?
-- Người dùng quay lại tab có execution key đã bị loại thì chuyện gì xảy ra?
-- Eviction có tự hủy reservation trong database không?
-- `max-execution-snapshots` có thay thế được `max-executions` không?
+- Is `max-executions` counted per flow definition or per user session?
+- When the quota is exceeded, which execution is evicted?
+- Is a subflow an independent `FlowExecution`?
+- What happens when a user returns to a tab whose execution key was evicted?
+- Does eviction automatically cancel reservations in the database?
+- Can `max-execution-snapshots` replace `max-executions`?
 
-**Gợi ý:** hạn mức dùng chung theo session; execution cũ nhất bị loại; subflow là session con trong execution hiện tại; key cũ không thể resume; cleanup nghiệp vụ cần service riêng; snapshot cap điều khiển lịch sử của từng execution.
+**Hints:** the quota is shared per session; the oldest execution is evicted; a subflow is a child session within the current execution; old keys cannot resume; business cleanup requires dedicated services; the snapshot cap controls history per execution.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-`max-executions` giới hạn số flow execution được giữ trong một user session. Hạn mức được chia sẻ giữa các flow definition; khi vượt giới hạn, execution cũ nhất bị loại. Với cấu hình mặc định dùng `SessionBindingConversationManager`, conversation được lưu trong HTTP session và manager mặc định cho phép năm conversation đồng thời.
+`max-executions` limits how many flow executions are kept in a user session. The quota is shared across flow definitions; when exceeded, the oldest execution is evicted. In the default setup using `SessionBindingConversationManager`, conversations are stored in the HTTP session and the manager defaults to allowing five concurrent conversations.
 
-Hãy phân biệt execution gốc với FlowSession của subflow, và phân biệt giới hạn execution với giới hạn snapshot history. Chọn hạn mức dựa trên số tab và hành trình người dùng thực sự mở song song. Khi execution key cũ mất hiệu lực, giao diện cần hướng dẫn bắt đầu lại; dữ liệu nghiệp vụ như reservation hoặc đơn hàng phải được quản lý vòng đời riêng.
+Distinguish root executions from subflow `FlowSession`s, and distinguish the execution cap from the snapshot history cap. Pick a limit based on how many tabs and journeys users genuinely keep open concurrently. When an old execution key expires, the UI should guide the user to restart cleanly; business data such as reservations or orders must have its own lifecycle management.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 2.5.1 — System Setup: Tuning FlowExecution persistence](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html) — ý nghĩa và phạm vi của `max-executions`, eviction execution cũ nhất và cấu hình XML/Java.
-- [Spring Web Flow 2.5.1 — FlowExecutorBuilder API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/config/FlowExecutorBuilder.html) — `setMaxFlowExecutions(int)` và `setConversationManager(...)`.
-- [Spring Web Flow 2.5.1 — SessionBindingConversationManager API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html) — conversation được lưu trong session, `maxConversations`, mặc định 5 và `-1` không giới hạn.
-- [Spring Web Flow 2.5.1 — ConversationContainer API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/conversation/impl/ConversationContainer.html) — container của conversation được lưu trong session và hết hạn cùng session.
-- [Spring Web Flow 2.5.1 — FlowSession API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/execution/FlowSession.html) — một lần khởi tạo flow definition bên trong một flow execution.
-- [Spring Web Flow 2.5.1 — RequestControlContext API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/RequestControlContext.html) — cách subflow tạo session mới bên trong execution hiện tại.
+- [Spring Web Flow 2.5.1 — System Setup: Tuning FlowExecution persistence](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html) — meaning and scope of `max-executions`, oldest-execution eviction, and XML/Java configuration.
+- [Spring Web Flow 2.5.1 — FlowExecutorBuilder API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/config/FlowExecutorBuilder.html) — `setMaxFlowExecutions(int)` and `setConversationManager(...)`.
+- [Spring Web Flow 2.5.1 — SessionBindingConversationManager API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/conversation/impl/SessionBindingConversationManager.html) — session-backed conversations, `maxConversations`, default 5, and `-1` for unlimited.
+- [Spring Web Flow 2.5.1 — ConversationContainer API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/conversation/impl/ConversationContainer.html) — session-stored conversation container expiring with the session.
+- [Spring Web Flow 2.5.1 — FlowSession API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/execution/FlowSession.html) — single instantiation of a flow definition inside a flow execution.
+- [Spring Web Flow 2.5.1 — RequestControlContext API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/RequestControlContext.html) — how subflows start a new session inside the current execution.

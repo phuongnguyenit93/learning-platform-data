@@ -1,23 +1,23 @@
-# Thiết kế xác nhận ở tầng ứng dụng khi cần biết kết quả xử lý
+# Designing Application-Layer Confirmations When Processing Results Are Needed
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Fire-and-forget (FNF) cho phép một phía gửi một payload mà không chờ phản hồi nghiệp vụ trong cùng tương tác. Điều này giúp gửi tín hiệu nhanh và đơn giản, nhưng cũng tạo ra một câu hỏi quan trọng: nếu client cần biết server đã nhận lệnh, đã lưu lệnh hay đã thực hiện xong công việc, ta phải thiết kế cơ chế xác nhận ở đâu?
+Fire-and-forget (FNF) lets one side send a payload without waiting for a business reply in the same interaction. This makes signaling fast and simple, yet raises an important question: if the client needs to know whether the server received the command, persisted it, or finished executing the work, where should we design the confirmation mechanism?
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt hoàn tất thao tác gửi với xác nhận server đã xử lý nghiệp vụ.
-- Chọn giữa request-response, truy vấn trạng thái và luồng cập nhật trạng thái.
-- Thiết kế mã lệnh, mã tương quan và khóa idempotency để hỗ trợ retry an toàn.
-- Xác định thời điểm xác nhận phù hợp với ranh giới lưu trữ và xử lý.
-- Xử lý timeout, kết nối bị ngắt, gửi trùng và lỗi nghiệp vụ.
-- Triển khai một API xác nhận bằng Spring Boot và RSocket.
+- Distinguish between send operation completion and confirmation that the server processed the business logic.
+- Choose between request-response, status querying, and a status update stream.
+- Design command IDs, correlation IDs, and idempotency keys to support safe retries.
+- Determine confirmation timing aligned with storage and processing boundaries.
+- Handle timeouts, dropped connections, duplicate sends, and business errors.
+- Implement a confirmation API using Spring Boot and RSocket.
 
-## FNF xác nhận điều gì và không xác nhận điều gì?
+## What Does FNF Confirm and What Does It Not Confirm?
 
-Trong RSocket, request-fire-and-forget là một kiểu tương tác một chiều. Requester gửi một payload; responder xử lý theo hợp đồng của ứng dụng và không gửi payload phản hồi cho request đó.
+In RSocket, request-fire-and-forget is a one-way interaction model. The requester sends a payload; the responder processes it according to the application contract and sends no response payload for that request.
 
-Ví dụ client gửi tín hiệu làm mới cache:
+For example, a client sends a cache invalidation signal:
 
 ```java
 Mono<Void> sent = requester
@@ -26,47 +26,47 @@ Mono<Void> sent = requester
     .send();
 ```
 
-Publisher `Mono<Void>` của API client cho biết thao tác gửi theo vòng đời của client đã hoàn tất hoặc phát sinh lỗi. Nó không mang kết quả nghiệp vụ như “cache đã được làm mới”, “lệnh đã được lưu bền vững” hay “xử lý đã thành công”. Sau khi gửi xong, client không thể suy ra trạng thái xử lý ở server chỉ từ việc publisher hoàn tất.
+The `Mono<Void>` publisher from the client API indicates that the send operation completed or errored under the client's lifecycle. It carries no business result such as "cache was invalidated," "command was durably saved," or "processing succeeded." After sending finishes, the client cannot infer server-side processing status solely from publisher completion.
 
-Cần phân biệt các mốc sau:
+You must distinguish the following milestones:
 
-| Mốc | Ý nghĩa | Có thể suy ra từ FNF không? |
+| Milestone | Meaning | Can it be inferred from FNF? |
 |---|---|---|
-| Client tạo lệnh | Ứng dụng đã tạo payload và chuẩn bị gửi | Có, ở phía client |
-| Client hoàn tất thao tác gửi | API gửi phía client hoàn tất theo hợp đồng thư viện | Có thể quan sát ở phía client |
-| Server nhận và giải mã payload | Payload đã đến responder và được giải mã | Không có xác nhận nghiệp vụ trả về cho requester |
-| Server chấp nhận lệnh | Lệnh hợp lệ và đã được ghi nhận theo chính sách của ứng dụng | Không |
-| Công việc bắt đầu | Worker đã bắt đầu thực thi | Không |
-| Công việc hoàn tất | Kết quả nghiệp vụ đã được commit hoặc xác định thất bại | Không |
+| Client constructs command | Application created the payload and prepared to send | Yes, on the client side |
+| Client completes send operation | Client-side send API completed per library contract | Observable on the client side |
+| Server receives and decodes payload | Payload arrived at the responder and was decoded | No business confirmation returned to the requester |
+| Server accepts command | Command is valid and recorded according to application policy | No |
+| Work starts | Worker began execution | No |
+| Work completes | Business result was committed or confirmed failed | No |
 
-Khi một kết nối bị ngắt quanh thời điểm gửi, client có thể không biết server đã nhận payload hay chưa. Nếu tự động gửi lại, server có thể nhận lệnh trùng. Đây là trạng thái kết quả chưa xác định; nó không đồng nghĩa chắc chắn với thất bại.
+When a connection drops around the time of sending, the client may not know whether the server received the payload. If it resends automatically, the server may receive a duplicate command. This is an indeterminate outcome state; it does not necessarily mean failure.
 
-Vì vậy, FNF phù hợp khi bên gửi chấp nhận không nhận kết quả xử lý cho từng thông điệp, chẳng hạn tín hiệu best-effort, telemetry có thể mất một phần hoặc thông báo không quan trọng. Khi kết quả ảnh hưởng đến tiền, dữ liệu, quyền truy cập hoặc trạng thái nghiệp vụ, cần có xác nhận được thiết kế rõ ràng.
+Therefore, FNF fits when the sender accepts receiving no processing result per message, such as best-effort signals, loss-tolerant telemetry, or non-critical notifications. When outcomes affect money, data, access permissions, or business state, an explicitly designed confirmation is required.
 
-## Chọn đúng loại xác nhận
+## Choosing the Right Type of Confirmation
 
-Không phải mọi hệ thống đều cần chờ đến khi toàn bộ công việc hoàn tất. Hãy xác định điều mà bên gửi thực sự cần biết.
+Not every system needs to wait until all work completes. Identify what the sender actually needs to know.
 
-| Mức xác nhận | Câu hỏi được trả lời | Ví dụ trạng thái |
+| Confirmation level | Question answered | Example status |
 |---|---|---|
-| Đã tiếp nhận | Server đã xác thực, kiểm tra và ghi nhận lệnh chưa? | `ACCEPTED`, `REJECTED` |
-| Đã xếp hàng | Công việc đã được lưu vào hàng đợi bền vững chưa? | `QUEUED` |
-| Đang xử lý | Worker đã bắt đầu thực hiện chưa? | `PROCESSING` |
-| Kết quả cuối | Nghiệp vụ đã thành công hay thất bại? | `SUCCEEDED`, `FAILED` |
+| Accepted | Did the server authenticate, validate, and record the command? | `ACCEPTED`, `REJECTED` |
+| Queued | Was the job saved to a durable queue? | `QUEUED` |
+| Processing | Has a worker started executing it? | `PROCESSING` |
+| Final outcome | Did the business operation succeed or fail? | `SUCCEEDED`, `FAILED` |
 
-Một phản hồi `ACCEPTED` chỉ có nghĩa server đã chấp nhận lệnh theo hợp đồng đã công bố. Nó không được diễn giải thành `SUCCEEDED`. Nếu API chỉ xác nhận đã lưu vào hàng đợi, tài liệu và tên trạng thái phải nói đúng điều đó.
+An `ACCEPTED` reply only means the server accepted the command under the published contract. It must not be interpreted as `SUCCEEDED`. If the API only confirms enqueueing, documentation and status names must state exactly that.
 
-Có ba cách triển khai phổ biến:
+There are three common implementation approaches:
 
-1. **Dùng request-response ngay từ đầu:** client gửi lệnh và nhận xác nhận tiếp nhận hoặc từ chối. Cách này phù hợp khi server có thể quyết định nhanh.
-2. **Gửi lệnh rồi truy vấn trạng thái:** client nhận mã lệnh, sau đó gọi route trạng thái khi cần. Cách này đơn giản và phù hợp với công việc chạy lâu.
-3. **Gửi lệnh rồi theo dõi luồng cập nhật:** client đăng ký request-stream để nhận các thay đổi trạng thái. Cách này hữu ích khi cần cập nhật realtime cho nhiều bước xử lý.
+1. **Use request-response from the start:** the client sends the command and receives an acceptance or rejection confirmation. This fits when the server can decide quickly.
+2. **Submit the command then query status:** the client receives a command ID, then calls a status route when needed. This is simple and fits long-running jobs.
+3. **Submit the command then subscribe to an update stream:** the client opens a request-stream to receive state transitions. This is useful when realtime updates across multiple processing steps are needed.
 
-Nếu cần xác nhận, request-response thường là lựa chọn tự nhiên hơn FNF. Chỉ nên giữ FNF cho lệnh khi có một kênh xác nhận độc lập được thiết kế và vận hành đầy đủ.
+If confirmation is needed, request-response is usually a more natural choice than FNF. Only keep FNF for commands when an independent confirmation channel is thoroughly designed and operated.
 
-## Mô hình lệnh và xác nhận
+## Command and Confirmation Model
 
-Một hợp đồng lệnh nên mang định danh ổn định. Ví dụ:
+A command contract should carry stable identifiers. Example:
 
 ```java
 import java.time.Instant;
@@ -93,20 +93,20 @@ record JobStatus(
 ) {}
 ```
 
-Các trường có vai trò khác nhau:
+Each field serves a distinct role:
 
-- `commandId` định danh một lệnh trong hệ thống, được dùng để truy vấn trạng thái và liên kết log.
-- `idempotencyKey` nhận diện cùng một ý định nghiệp vụ khi client gửi lại do timeout hoặc mất kết nối.
-- `state` mô tả mốc xử lý đã đạt được.
-- `acceptedAt` và `updatedAt` giúp người dùng hiểu thời điểm trạng thái được ghi nhận.
+- `commandId` identifies a command in the system and is used for querying status and linking logs.
+- `idempotencyKey` identifies the same business intent when the client resends due to timeout or connection loss.
+- `state` describes the processing milestone reached.
+- `acceptedAt` and `updatedAt` help consumers understand when the state was recorded.
 
-Trong hệ thống nhiều tenant, khóa idempotency cần được giới hạn theo phạm vi thích hợp, chẳng hạn kết hợp tenant, loại lệnh và khóa do client cung cấp. Không dùng một giá trị dễ đoán làm quyền truy cập vào dữ liệu trạng thái.
+In multi-tenant systems, idempotency keys should be scoped appropriately, such as combining tenant, command type, and the client-provided key. Never use a guessable value as an access credential to status data.
 
-## Cách 1: xác nhận tiếp nhận bằng request-response
+## Approach 1: Confirming Acceptance via Request-Response
 
-Đây là lựa chọn tốt khi server có thể xác thực, kiểm tra và ghi nhận lệnh trong thời gian ngắn. Handler chỉ trả `ACCEPTED` sau khi lệnh đã được lưu theo chính sách bền vững của hệ thống.
+This is a good option when the server can authenticate, validate, and record the command in a short time. The handler returns `ACCEPTED` only after the command is persisted according to the system's durability policy.
 
-Ví dụ phía server:
+Server-side example:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -139,7 +139,7 @@ class JobController {
 }
 ```
 
-Phía client:
+Client side:
 
 ```java
 Mono<SubmissionAck> accepted = requester
@@ -155,13 +155,13 @@ Mono<JobStatus> currentStatus = accepted.flatMap(ack ->
 );
 ```
 
-Ở đây, `acceptOnce` cần bảo đảm lệnh được kiểm tra và ghi nhận một cách nhất quán. Nếu công việc được đưa vào hàng đợi, xác nhận chỉ nên được trả sau khi thao tác ghi hàng đợi hoặc outbox đã thành công theo cam kết của hệ thống.
+Here, `acceptOnce` must ensure the command is validated and recorded consistently. If the job is placed on a queue, confirmation should only be returned after the queue or outbox write succeeds per the system's guarantees.
 
-Không nên giữ request-response mở trong nhiều phút chỉ để chờ một tác vụ nền. Hãy xác nhận tiếp nhận nhanh, trả mã lệnh và cung cấp route trạng thái cho client.
+Do not keep a request-response open for minutes just waiting on a background task. Confirm acceptance quickly, return the command ID, and provide a status route for the client.
 
-## Cách 2: theo dõi kết quả bằng request-stream
+## Approach 2: Tracking Outcomes via Request-Stream
 
-Với tác vụ chạy lâu, server có thể cung cấp luồng trạng thái. Client gửi mã lệnh để đăng ký theo dõi:
+For long-running tasks, the server can expose a status stream. The client sends the command ID to subscribe to updates:
 
 ```java
 record WatchJob(String commandId) {}
@@ -172,7 +172,7 @@ Flux<JobStatus> watch(WatchJob request) {
 }
 ```
 
-Client nhận nhiều trạng thái:
+The client receives multiple status updates:
 
 ```java
 Flux<JobStatus> updates = requester
@@ -181,150 +181,149 @@ Flux<JobStatus> updates = requester
     .retrieveFlux(JobStatus.class);
 ```
 
-Một luồng có thể phát `QUEUED`, `PROCESSING`, rồi `SUCCEEDED` hoặc `FAILED`. Khi đạt trạng thái cuối, client có thể hủy subscription hoặc để server hoàn tất luồng.
+A stream may emit `QUEUED`, `PROCESSING`, then `SUCCEEDED` or `FAILED`. Upon reaching a terminal state, the client can cancel the subscription or let the server complete the stream.
 
-Cần tính đến việc client có thể ngắt kết nối trong lúc theo dõi. Nếu trạng thái chỉ được phát như sự kiện tạm thời, client có thể bỏ lỡ cập nhật cuối. Một thiết kế an toàn thường kết hợp:
+Account for the possibility that the client disconnects while watching. If statuses are only emitted as ephemeral events, the client might miss the final update. A safe design typically combines:
 
-- Lưu trạng thái hiện tại có thể truy vấn bằng `commandId`.
-- Cho phép stream phát trạng thái hiện tại trước, sau đó phát các thay đổi tiếp theo.
-- Nếu cần phát lại chính xác, lưu lịch sử sự kiện và hỗ trợ cursor hoặc sequence number.
-- Khi reconnect, client truy vấn trạng thái hiện tại hoặc tiếp tục từ cursor đã lưu.
+- Persisting current state queryable by `commandId`.
+- Allowing the stream to emit the current state first, followed by subsequent transitions.
+- If exact replay is required, storing event history and supporting a cursor or sequence number.
+- On reconnect, having the client query current state or resume from the saved cursor.
 
-Nếu client đăng ký stream sau khi lệnh đã hoàn tất, server vẫn cần trả trạng thái cuối từ kho trạng thái. Không nên phụ thuộc vào việc client phải luôn online để nhận đúng một sự kiện duy nhất.
+If the client subscribes to the stream after the command has already finished, the server must still return the terminal state from the state store. Never rely on the client always being online to catch a single ephemeral event.
 
-## Cách 3: giữ FNF và dùng kênh xác nhận độc lập
+## Approach 3: Keeping FNF and Using an Independent Confirmation Channel
 
-Một số kiến trúc cần gửi FNF vì requester không cần giữ request-response cho từng lệnh. Khi đó, có thể gửi lệnh qua FNF và nhận trạng thái qua một request-stream, request-channel hoặc hệ thống sự kiện riêng.
+Some architectures need to send via FNF because the requester must not hold a request-response per command. In that case, commands can be sent via FNF while statuses arrive over a separate request-stream, request-channel, or event system.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant R as RSocket Server
-    participant D as Kho lệnh bền vững
+    participant D as Durable Command Store
     participant W as Worker
 
-    C->>R: Đăng ký theo dõi commandId
-    R-->>C: Trạng thái hiện tại / luồng cập nhật
+    C->>R: Subscribe to watch commandId
+    R-->>C: Current status / update stream
     C->>R: FNF command(commandId)
-    R->>D: Kiểm tra và ghi nhận lệnh
-    D-->>R: Đã ghi nhận
-    R->>W: Phân phối công việc
-    W->>D: Cập nhật PROCESSING
-    D-->>R: Sự kiện trạng thái
+    R->>D: Validate and record command
+    D-->>R: Recorded
+    R->>W: Dispatch job
+    W->>D: Update PROCESSING
+    D-->>R: Status event
     R-->>C: PROCESSING
-    W->>D: Commit SUCCEEDED hoặc FAILED
-    D-->>R: Sự kiện kết quả
-    R-->>C: Trạng thái cuối
+    W->>D: Commit SUCCEEDED or FAILED
+    D-->>R: Outcome event
+    R-->>C: Terminal status
 ```
 
-Kênh xác nhận độc lập cần có cách liên kết phản hồi với lệnh ban đầu. Dùng `commandId` hoặc `correlationId` để client biết trạng thái nào thuộc lệnh nào. Nếu một client gửi nhiều lệnh đồng thời, không ghép phản hồi chỉ theo thứ tự đến.
+An independent confirmation channel needs a way to correlate replies with the original command. Use `commandId` or `correlationId` so the client knows which command each status belongs to. If a client sends multiple commands concurrently, never correlate replies merely by arrival order.
 
-Mô hình này có nhiều thành phần hơn request-response. Chỉ chọn khi có lý do kiến trúc rõ ràng, chẳng hạn client đã duy trì một stream realtime dùng chung cho nhiều lệnh.
+This pattern involves more moving parts than request-response. Choose it only when there is a clear architectural reason, such as when the client already maintains a shared realtime stream across many commands.
 
-## Thời điểm xác nhận và tính bền vững
+## Confirmation Timing and Durability
 
-Xác nhận phải gắn với một cam kết cụ thể. Nếu server trả `ACCEPTED` trước khi lưu lệnh, tiến trình có thể dừng ngay sau đó và làm mất công việc dù client đã nhận xác nhận.
+Confirmation must be tied to a concrete commitment. If the server returns `ACCEPTED` before persisting the command, the process could crash immediately afterward and lose the work even though the client received confirmation.
 
-Một quy trình tiếp nhận đáng tin cậy thường gồm:
+A reliable ingestion workflow typically includes:
 
-1. Xác thực người gửi và kiểm tra quyền thực hiện lệnh.
-2. Kiểm tra cấu trúc, giới hạn và điều kiện nghiệp vụ.
-3. Kiểm tra khóa idempotency để phát hiện yêu cầu đã xử lý.
-4. Ghi lệnh hoặc bản ghi outbox trong transaction phù hợp.
-5. Chỉ trả xác nhận tiếp nhận sau khi transaction commit.
-6. Worker lấy công việc, cập nhật trạng thái và lưu kết quả cuối.
+1. Authenticate the sender and verify permission to execute the command.
+2. Validate structure, limits, and business preconditions.
+3. Check the idempotency key to detect already-processed requests.
+4. Write the command or outbox record in an appropriate transaction.
+5. Return the acceptance confirmation only after the transaction commits.
+6. Have a worker pick up the job, update status, and store the final outcome.
 
-Nếu cần cập nhật cơ sở dữ liệu và phát thông điệp sang broker, hãy xem xét Transactional Outbox. Nó giúp tránh khoảng hở giữa việc commit dữ liệu nghiệp vụ và việc phát sự kiện. Chi tiết triển khai phụ thuộc vào cơ sở dữ liệu và broker của hệ thống.
+If you need to update a database and publish a message to a broker, consider the Transactional Outbox pattern. It avoids gaps between committing business data and emitting the event. Implementation details depend on the system's database and broker.
 
-Không có một xác nhận chung cho mọi giai đoạn. Ví dụ:
+There is no single universal confirmation for all stages. For example:
 
-- `ACCEPTED`: server đã ghi nhận lệnh.
-- `QUEUED`: công việc đã được lưu để worker xử lý.
-- `SUCCEEDED`: kết quả nghiệp vụ đã được commit.
-- `FAILED`: đã xác định lỗi cuối cùng theo chính sách retry.
+- `ACCEPTED`: the server recorded the command.
+- `QUEUED`: the job was persisted for worker execution.
+- `SUCCEEDED`: the business outcome was committed.
+- `FAILED`: a terminal error was determined according to the retry policy.
 
-Tên trạng thái cần có định nghĩa rõ ràng, tránh dùng các từ mơ hồ như `OK` hoặc `DONE` khi chúng không chỉ ra cam kết nào đã đạt được.
+Status names need clear definitions; avoid ambiguous words like `OK` or `DONE` when they do not specify which commitment was reached.
 
-## Retry, timeout và xử lý lệnh trùng
+## Retries, Timeouts, and Handling Duplicate Commands
 
-Timeout chỉ cho biết client không nhận được kết quả trong khoảng thời gian chờ. Nó không chứng minh server chưa xử lý lệnh. Có thể server đã commit, nhưng phản hồi bị mất; cũng có thể lệnh chưa đến server.
+A timeout only indicates that the client did not receive a result within the wait window. It does not prove the server did not process the command. The server may have committed while the response was lost, or the command may never have reached the server.
 
-Để xử lý tình huống này:
+To handle this situation:
 
-- Client tạo một `commandId` và `idempotencyKey` ổn định cho một ý định nghiệp vụ.
-- Khi retry cùng ý định, client gửi lại cùng khóa idempotency.
-- Server đặt ràng buộc duy nhất trên phạm vi khóa thích hợp để hai yêu cầu đồng thời không tạo hai công việc.
-- Nếu khóa đã tồn tại, server trả lại trạng thái hoặc kết quả của lệnh cũ.
-- Client dùng route trạng thái để phân biệt `PROCESSING`, `SUCCEEDED` và `FAILED`.
+- The client generates a stable `commandId` and `idempotencyKey` for one business intent.
+- When retrying the same intent, the client sends the same idempotency key.
+- The server places a unique constraint over the appropriate key scope so two concurrent requests cannot create two jobs.
+- If the key already exists, the server returns the status or result of the prior command.
+- The client uses the status route to distinguish `PROCESSING`, `SUCCEEDED`, and `FAILED`.
 
-Không tạo khóa idempotency mới cho mỗi lần retry. Làm như vậy khiến server xem mỗi lần gửi là một lệnh hoàn toàn khác.
+Never generate a new idempotency key for each retry. Doing so makes the server treat each send as an entirely different command.
 
-Phân loại lỗi trước khi retry:
+Classify errors before retrying:
 
-| Loại lỗi | Hướng xử lý |
+| Error type | Handling approach |
 |---|---|
-| Payload sai hoặc không đủ quyền | Từ chối; sửa dữ liệu hoặc quyền trước khi gửi lại |
-| Lỗi tạm thời như mất kết nối hoặc quá tải | Retry có giới hạn, exponential backoff và jitter |
-| Timeout với kết quả chưa xác định | Tra cứu theo commandId/idempotencyKey trước khi tạo lệnh mới |
-| Lỗi nghiệp vụ không thể khắc phục | Đánh dấu FAILED và trả lý do phù hợp |
-| Cùng một lệnh được gửi nhiều lần | Trả trạng thái/kết quả đã ghi nhận, không thực hiện tác dụng phụ lần nữa |
+| Malformed payload or insufficient permissions | Reject; fix data or permissions before resending |
+| Transient errors such as connection loss or overload | Bounded retry, exponential backoff, and jitter |
+| Timeout with indeterminate outcome | Look up by commandId/idempotencyKey before creating a new command |
+| Unrecoverable business error | Mark FAILED and return an appropriate reason |
+| Same command sent multiple times | Return recorded status/result; do not re-execute side effects |
 
-Idempotency không tự xuất hiện chỉ vì payload có một trường `idempotencyKey`. Server phải lưu khóa, trạng thái và kết quả liên quan, đồng thời xử lý an toàn các yêu cầu đồng thời. Thời gian lưu khóa cần dài hơn khoảng thời gian mà client hoặc hạ tầng có thể retry.
+Idempotency does not happen automatically just because a payload has an `idempotencyKey` field. The server must store the key, state, and associated outcome, while safely handling concurrent requests. Key retention must exceed the duration over which the client or infrastructure can retry.
 
-## Giới hạn tốc độ và bảo vệ server
+## Rate Limiting and Server Protection
 
-FNF không có luồng phản hồi để requester điều chỉnh tốc độ theo từng phần tử như request-stream hoặc request-channel. Nếu client gửi nhanh hơn khả năng xử lý, server có thể tích tụ hàng đợi, tăng độ trễ hoặc cạn tài nguyên.
+FNF has no response stream for the requester to adjust pace per item like request-stream or request-channel. If the client sends faster than processing capacity, the server can accumulate queues, increase latency, or exhaust resources.
 
-Các biện pháp thường cần có:
+Measures commonly needed include:
 
-- Giới hạn số lệnh theo client, tenant hoặc route.
-- Dùng hàng đợi có dung lượng hữu hạn và chính sách từ chối khi đầy.
-- Giới hạn kích thước payload và tốc độ gửi.
-- Batch các sự kiện nhỏ nếu nghiệp vụ cho phép.
-- Dùng lease nếu implementation và cấu hình RSocket hỗ trợ, đồng thời hiểu giới hạn của lease.
-- Theo dõi số lệnh nhận, bị từ chối, đang chờ và thời gian xử lý.
+- Limiting command counts per client, tenant, or route.
+- Using bounded-capacity queues with a rejection policy when full.
+- Limiting payload size and send rate.
+- Batching small events if business logic allows.
+- Using leases if the RSocket implementation and configuration support them, while understanding lease limitations.
+- Monitoring received, rejected, pending commands, and processing duration.
 
-Nếu bên gửi cần điều tiết theo demand hoặc cần biết khi server sẵn sàng nhận phần tử tiếp theo, hãy cân nhắc request-stream hoặc request-channel. Đừng dùng FNF cho một luồng dữ liệu lớn không giới hạn mà không có cơ chế quota và kiểm soát tải ở tầng ứng dụng.
+If the sender needs demand-based throttling or needs to know when the server is ready for the next item, consider request-stream or request-channel. Do not use FNF for an unbounded high-volume data stream without application-layer quotas and load control.
 
-## Bảo mật và khả năng quan sát
+## Security and Observability
 
-Một route xác nhận trạng thái có thể tiết lộ dữ liệu nghiệp vụ. Server cần kiểm tra người gọi có quyền xem lệnh tương ứng hay không; biết `commandId` không nên tự động đồng nghĩa với quyền truy cập.
+A status confirmation route can expose business data. The server must verify that the caller is authorized to view the corresponding command; knowing `commandId` should not automatically grant access.
 
-Không đưa token, dữ liệu nhạy cảm hoặc toàn bộ payload nghiệp vụ vào log. Hãy ghi các trường phục vụ điều tra như:
+Do not place tokens, sensitive data, or full business payloads in logs. Log fields that aid investigation, such as:
 
-- `commandId` và `correlationId`.
-- Loại lệnh và route.
-- Tenant hoặc danh tính đã được chuẩn hóa theo chính sách log.
-- Trạng thái trước/sau và thời điểm chuyển trạng thái.
-- Số lần retry, thời gian xử lý và mã lỗi đã phân loại.
+- `commandId` and `correlationId`.
+- Command type and route.
+- Tenant or normalized identity per logging policy.
+- Prior/new status and transition timestamp.
+- Retry count, processing duration, and classified error code.
 
-Các metric hữu ích gồm tỷ lệ lệnh được chấp nhận, bị từ chối, thất bại, số lệnh tồn đọng, độ trễ từ `ACCEPTED` đến trạng thái cuối và số yêu cầu trùng được loại bỏ.
+Useful metrics include accepted, rejected, and failed command rates, backlog depth, latency from `ACCEPTED` to terminal state, and duplicate requests deduplicated.
 
-## Checklist thiết kế
+## Design Checklist
 
-Trước khi chọn FNF hoặc triển khai xác nhận, hãy trả lời:
+Before choosing FNF or implementing confirmation, answer:
 
-1. Bên gửi cần biết đã gửi, đã tiếp nhận, đã xếp hàng hay đã hoàn tất?
-2. Nếu không nhận được xác nhận, kết quả có thể là chưa biết hay phải được xác định ngay?
-3. Có thể gửi lại cùng lệnh mà không tạo tác dụng phụ trùng lặp không?
-4. Trạng thái lệnh được lưu ở đâu và tồn tại trong bao lâu?
-5. Client lấy lại trạng thái sau reconnect bằng cách nào?
-6. Ai được phép gửi lệnh và ai được phép đọc trạng thái?
-7. Server giới hạn tốc độ và xử lý hàng đợi đầy như thế nào?
+1. Does the sender need to know sent, accepted, queued, or completed?
+2. If no confirmation arrives, can the outcome remain unknown or must it be determined immediately?
+3. Can the same command be resent without creating duplicate side effects?
+4. Where is command status stored and for how long is it retained?
+5. How does the client recover status after a reconnect?
+6. Who is authorized to submit commands and who is authorized to read statuses?
+7. How does the server rate-limit and handle full queues?
 
-Nếu chỉ cần gửi tín hiệu best-effort, FNF là lựa chọn gọn. Nếu cần xác nhận tiếp nhận, dùng request-response. Nếu cần theo dõi một tác vụ chạy lâu, kết hợp mã lệnh với truy vấn trạng thái hoặc request-stream. Nếu cần lưu giữ và phân phối công việc bền vững qua nhiều dịch vụ, hãy cân nhắc broker và mô hình outbox.
+If you only need to send best-effort signals, FNF is a compact choice. If acceptance confirmation is needed, use request-response. If tracking a long-running task is needed, combine a command ID with status queries or request-stream. If durable storage and work distribution across multiple services are needed, consider a broker and the outbox pattern.
 
-## Bài tập tự kiểm tra
+## Self-Check Exercise
 
-**Tình huống:** Một client gửi lệnh tạo báo cáo bằng FNF. Kết nối bị ngắt ngay sau khi gửi. Client không biết server đã lưu lệnh hay chưa.
+**Scenario:** A client sends a report-generation command using FNF. The connection drops immediately after sending. The client does not know whether the server saved the command.
 
-- Vì sao không thể kết luận lệnh đã thất bại chỉ từ lỗi kết nối?
-- Bạn sẽ dùng trường nào để nhận diện cùng một ý định nghiệp vụ khi retry?
-- Server cần ghi dữ liệu gì trước khi trả `ACCEPTED`?
-- Client sẽ truy vấn trạng thái nào để biết báo cáo đã hoàn tất?
-- Nếu client mất kết nối khi đang nhận stream trạng thái, làm thế nào để lấy lại trạng thái cuối?
+- Why can't you conclude the command failed solely from the connection error?
+- Which field will you use to identify the same business intent when retrying?
+- What data must the server persist before returning `ACCEPTED`?
+- Which status will the client query to know the report has finished?
+- If the client loses connection while receiving the status stream, how does it recover the final status?
 
-Một thiết kế tốt phải trả lời được các câu hỏi này mà không dựa vào giả định rằng mạng luôn ổn định hoặc client luôn trực tuyến.
-
+A sound design must answer these questions without assuming that the network is always stable or the client is always online.

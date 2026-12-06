@@ -1,70 +1,70 @@
-# Ký tự đại diện `*` và `#` trong topic binding
+# Wildcards `*` and `#` in Topic Bindings
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong RabbitMQ, publisher gửi message đến **exchange** kèm một **routing key**; exchange định tuyến message đến những queue được kết nối bằng **binding**. Với exchange loại **topic**, binding key có thể chứa hai ký tự đại diện: `*` và `#`. Chỉ một khác biệt nhỏ giữa hai ký tự này đã có thể làm queue nhận quá nhiều message hoặc bỏ lỡ những message cần xử lý.
+In RabbitMQ, a publisher sends a message to an **exchange** along with a **routing key**; the exchange routes the message to queues connected by **bindings**. With a **topic** exchange, a binding key can contain two wildcards: `*` and `#`. Even a small difference between these two characters can cause a queue to receive too many messages or miss messages it needs to process.
 
-Bài thuộc chương **Exchange** trong module xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ qua Java hoặc Spring AMQP. Quy tắc wildcard còn ảnh hưởng đến cách thiết kế publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải và vận hành broker.
+This lesson belongs to the **Exchange** chapter in the module on building asynchronous messaging systems with RabbitMQ using Java or Spring AMQP. Wildcard rules also affect how publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, and broker operations are designed.
 
-Sau khi học, bạn có thể:
+After studying, you will be able to:
 
-1. Phân biệt **routing key** publisher gửi và **binding pattern** của queue.
-2. Giải thích chính xác `*` khớp một đoạn, `#` khớp không hoặc nhiều đoạn.
-3. Dự đoán những queue nhận mỗi message qua bảng so khớp.
-4. Viết và kiểm tra topic binding bằng RabbitMQ Java Client hoặc Spring AMQP.
-5. Nhận diện trường hợp không có binding khớp, binding quá rộng và binding trùng nhau.
-6. Liên hệ topic routing với publisher returns, acknowledgement, retry và quan sát tải.
+1. Distinguish the **routing key** sent by a publisher from the **binding pattern** on a queue.
+2. Accurately explain that `*` matches one segment and `#` matches zero or more segments.
+3. Predict which queues receive each message using a matching table.
+4. Write and test topic bindings with RabbitMQ Java Client or Spring AMQP.
+5. Identify cases of no matching binding, overly broad bindings, and overlapping bindings.
+6. Connect topic routing with publisher returns, acknowledgements, retries, and load observability.
 
-## 2. Luồng gửi message qua topic exchange
+## 2. Message Flow Through a Topic Exchange
 
-Giả sử Order Service phát một event với routing key `order.payment.changed`:
+Suppose Order Service emits an event with routing key `order.payment.changed`:
 
 ~~~mermaid
 flowchart LR
     P["Order Service<br/>routing key: order.payment.changed"] --> X["Topic exchange<br/>domain.events"]
-    X -->|"order.#: khớp"| QA["Queue audit.orders"]
-    X -->|"order.*.changed: khớp"| QB["Queue status.orders"]
-    X -.->|"#.failed: không khớp"| QC["Queue monitor.failures"]
+    X -->|"order.#: matches"| QA["Queue audit.orders"]
+    X -->|"order.*.changed: matches"| QB["Queue status.orders"]
+    X -.->|"#.failed: no match"| QC["Queue monitor.failures"]
 ~~~
 
-Cả queue audit và queue status đều nhận được message; queue failures không nhận được. Điều này được quyết định bằng **binding key** của từng queue.
+Both the audit queue and the status queue receive the message; the failures queue does not. This is determined by each queue's **binding key**.
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| **Exchange** | `domain.events`, type=`topic` | Áp dụng quy tắc khớp pattern |
-| **Routing key** | `order.payment.changed` | Giá trị cụ thể đi cùng mỗi lần publish |
-| **Binding pattern** | `order.*.changed` | Mẫu quyết định queue nào nhận message |
-| **Queue** | `status.orders` | Giữ message để consumer đọc |
-| **Consumer** | Spring `@RabbitListener` | Xử lý message được giao từ queue |
+| **Exchange** | `domain.events`, type=`topic` | Applies pattern-matching rules |
+| **Routing key** | `order.payment.changed` | Concrete value accompanying each publish |
+| **Binding pattern** | `order.*.changed` | Pattern deciding which queues receive the message |
+| **Queue** | `status.orders` | Holds messages for consumers to read |
+| **Consumer** | Spring `@RabbitListener` | Processes messages delivered from the queue |
 
-Publisher không gửi trực tiếp đến consumer. Nó cũng không cần biết tên tất cả queue subscriber. Các queue có thể được gắn hoặc bỏ binding khi nhu cầu nhận dữ liệu thay đổi.
+The publisher does not send directly to consumers. It also does not need to know the names of all subscriber queues. Queues can be attached or detached via bindings as consumption needs change.
 
-**Lưu ý:** Wildcard dùng trong **binding của topic exchange**. Đặt routing key publisher là `order.*` không phải yêu cầu RabbitMQ phát tất cả các event bắt đầu bằng `order`. Publisher nên gửi một routing key **cụ thể** theo hợp đồng.
+**Note:** Wildcards are used in **topic exchange bindings**. Setting a publisher's routing key to `order.*` is not a request for RabbitMQ to broadcast all events starting with `order`. Publishers should send a **concrete** routing key per the contract.
 
-## 3. Routing key được chia thành các đoạn bằng dấu chấm
+## 3. Routing Keys Are Split into Segments by Dots
 
-Topic exchange coi routing key là các **đoạn (segment/word)** phân tách bởi dấu `.`:
+Topic exchanges treat a routing key as **segments (words)** separated by `.`:
 
 ~~~text
 order.payment.changed
   │      │      │
-  │      │      └── Đoạn 3: changed
-  │      └───────── Đoạn 2: payment
-  └──────────────── Đoạn 1: order
+  │      │      └── Segment 3: changed
+  │      └───────── Segment 2: payment
+  └──────────────── Segment 1: order
 ~~~
 
-Một đoạn có thể là `a` hoặc `very-long-name`; độ dài ký tự của một đoạn không làm thay đổi quy tắc `*`. Dấu chấm mới là dấu phân tách.
+A segment can be `a` or `very-long-name`; character length of a segment does not change the `*` rule. Dots are the separator.
 
-Ví dụ ba routing key với số đoạn khác nhau:
+Examples of routing keys with different segment counts:
 
-| Routing key | Số đoạn |
+| Routing Key | Segment Count |
 | --- | ---: |
 | `order` | 1 |
 | `order.created` | 2 |
 | `order.payment.changed` | 3 |
 | `order.shipping.address.changed` | 4 |
 
-Để dễ bảo trì, một hệ thống có thể quy định dạng:
+For maintainability, a system might standardize on:
 
 ~~~text
 <domain>.<subdomain>.<action>
@@ -75,13 +75,13 @@ order.shipping.created
 inventory.stock.changed
 ~~~
 
-Không bắt buộc tất cả event phải có ba đoạn; nhưng **publisher và subscriber phải cùng thống nhất** cấu trúc. Tránh viết routing key chứa đoạn rỗng như `order..created` và kiểm tra naming convention ở phía ứng dụng. RabbitMQ không tự biến dấu `/` hoặc `_` thành dấu chấm.
+Not every event is forced to have three segments, but **publishers and subscribers must agree on** the structure. Avoid routing keys containing empty segments like `order..created`, and validate naming conventions on the application side. RabbitMQ does not automatically convert `/` or `_` into dots.
 
-Theo tài liệu AMQP 0-9-1 và RabbitMQ, routing key có giới hạn **255 byte**; nó là metadata định tuyến, không phải nơi lưu JSON, ID phức tạp hoặc payload.
+According to AMQP 0-9-1 and RabbitMQ documentation, a routing key has a **255-byte** limit; it is routing metadata, not a place to store JSON, complex IDs, or payloads.
 
-## 4. Quy tắc `*`: khớp chính xác một đoạn
+## 4. The `*` Rule: Matches Exactly One Segment
 
-**`*` thay thế đúng một segment**, bất kể segment đó ngắn hay dài. Nó không thay thế 0 đoạn và cũng không thay thế từ 2 đoạn trở lên.
+**`*` substitutes for exactly one segment**, regardless of whether that segment is short or long. It does not match 0 segments and does not match 2 or more segments.
 
 Binding:
 
@@ -89,35 +89,35 @@ Binding:
 order.*
 ~~~
 
-| Routing key | Khớp? | Giải thích |
+| Routing Key | Matches? | Explanation |
 | --- | :---: | --- |
 | `order.created` | ✅ | `*` = `created` |
 | `order.cancelled` | ✅ | `*` = `cancelled` |
-| `order` | ❌ | Thiếu đoạn thứ hai |
-| `order.payment.failed` | ❌ | Dư một đoạn |
-| `payment.created` | ❌ | Đoạn đầu khác `order` |
+| `order` | ❌ | Missing second segment |
+| `order.payment.failed` | ❌ | One extra segment |
+| `payment.created` | ❌ | First segment differs from `order` |
 
-Binding ba đoạn:
+Three-segment binding:
 
 ~~~text
 order.*.changed
 ~~~
 
-| Routing key | Khớp? | Giải thích |
+| Routing Key | Matches? | Explanation |
 | --- | :---: | --- |
 | `order.payment.changed` | ✅ | `*` = `payment` |
 | `order.shipping.changed` | ✅ | `*` = `shipping` |
-| `order.changed` | ❌ | Thiếu đoạn giữa |
-| `order.shipping.address.changed` | ❌ | Có hai đoạn giữa `order` và `changed` |
-| `inventory.payment.changed` | ❌ | Đoạn đầu khác `order` |
+| `order.changed` | ❌ | Missing middle segment |
+| `order.shipping.address.changed` | ❌ | Two segments between `order` and `changed` |
+| `inventory.payment.changed` | ❌ | First segment differs from `order` |
 
-**Đừng nhầm với glob hay regex:** `*.java` là ví dụ glob file, còn RabbitMQ topic binding không dùng `*` để đại diện cho vài ký tự trong một đoạn. Pattern `order.creat*` không phải cách viết “mọi event bắt đầu bằng creat”. `*` có ý nghĩa wildcard khi nó là **toàn bộ một đoạn**.
+**Do not confuse with globs or regex:** `*.java` is a file glob example, whereas RabbitMQ topic bindings do not use `*` to represent characters within a segment. Pattern `order.creat*` is not syntax for "all events starting with creat." `*` acts as a wildcard only when it forms **an entire segment**.
 
-Một binding `*.*` khớp các routing key có **đúng hai đoạn**: `order.created` hoặc `payment.failed`, nhưng không khớp `order` và `order.payment.failed`.
+A binding `*.*` matches routing keys with **exactly two segments**: `order.created` or `payment.failed`, but not `order` or `order.payment.failed`.
 
-## 5. Quy tắc `#`: khớp 0, 1 hoặc nhiều đoạn
+## 5. The `#` Rule: Matches 0, 1, or Many Segments
 
-**`#` thay thế không, một hoặc nhiều segment**, kể cả khi có nhiều dấu chấm trong phần được thay thế.
+**`#` substitutes for zero, one, or multiple segments**, including when multiple dots lie within the matched portion.
 
 Binding:
 
@@ -125,24 +125,24 @@ Binding:
 order.#
 ~~~
 
-| Routing key | Khớp? | Giải thích |
+| Routing Key | Matches? | Explanation |
 | --- | :---: | --- |
-| `order` | ✅ | `#` khớp **0 đoạn** |
-| `order.created` | ✅ | `#` khớp 1 đoạn |
-| `order.payment.failed` | ✅ | `#` khớp 2 đoạn |
-| `order.shipping.address.changed` | ✅ | `#` khớp 3 đoạn |
-| `orders.created` | ❌ | `orders` khác `order` |
-| `payment.order.created` | ❌ | Không bắt đầu bằng `order` |
+| `order` | ✅ | `#` matches **0 segments** |
+| `order.created` | ✅ | `#` matches 1 segment |
+| `order.payment.failed` | ✅ | `#` matches 2 segments |
+| `order.shipping.address.changed` | ✅ | `#` matches 3 segments |
+| `orders.created` | ❌ | `orders` differs from `order` |
+| `payment.order.created` | ❌ | Does not start with `order` |
 
-Chi tiết dễ nhầm nhất: **`order.#` khớp chính `order`**, vì `#` không nhất thiết cần một đoạn nào. Nếu phải có **ít nhất một đoạn sau `order`**, có thể dùng:
+Most commonly missed detail: **`order.#` matches `order` itself**, because `#` does not require any segment. If you require **at least one segment after `order`**, you can use:
 
 ~~~text
 order.*.#
 ~~~
 
-Binding này buộc `*` khớp đoạn kế tiếp, rồi `#` có thể khớp thêm 0 hoặc nhiều đoạn.
+This binding forces `*` to match the next segment, and then `#` can match 0 or more additional segments.
 
-### 5.1. Dùng `#` ở đầu hoặc giữa pattern
+### 5.1. Using `#` at the Start or Middle of a Pattern
 
 Binding:
 
@@ -150,13 +150,13 @@ Binding:
 #.failed
 ~~~
 
-| Routing key | Khớp? | Lý do |
+| Routing Key | Matches? | Reason |
 | --- | :---: | --- |
-| `failed` | ✅ | `#` = 0 đoạn |
-| `payment.failed` | ✅ | `#` = 1 đoạn |
-| `order.payment.failed` | ✅ | `#` = 2 đoạn |
-| `order.gateway.retry.failed` | ✅ | `#` = 3 đoạn |
-| `payment.failure` | ❌ | Không kết thúc bằng đoạn `failed` |
+| `failed` | ✅ | `#` = 0 segments |
+| `payment.failed` | ✅ | `#` = 1 segment |
+| `order.payment.failed` | ✅ | `#` = 2 segments |
+| `order.gateway.retry.failed` | ✅ | `#` = 3 segments |
+| `payment.failure` | ❌ | Does not end with segment `failed` |
 
 Binding:
 
@@ -164,31 +164,31 @@ Binding:
 order.#.failed
 ~~~
 
-Khớp `order.failed`, `order.payment.failed` và `order.gateway.retry.failed`; **không** khớp `order.payment.completed`.
+Matches `order.failed`, `order.payment.failed`, and `order.gateway.retry.failed`; does **not** match `order.payment.completed`.
 
-Nếu cần ít nhất một đoạn giữa `order` và `failed`, có thể dùng `order.*.#.failed`. Khi đó `order.failed` không khớp, nhưng `order.payment.failed` khớp.
+If at least one segment is required between `order` and `failed`, you can use `order.*.#.failed`. Then `order.failed` does not match, while `order.payment.failed` does.
 
-### 5.2. Binding chỉ có `#`
+### 5.2. A Binding Consisting Solely of `#`
 
-Binding `#` trên **topic exchange** sẽ khớp mọi routing key. Một queue bind `#` có thể nhận tất cả message được publish vào exchange đó, tương tự một subscriber toàn phần trên fanout exchange.
+A `#` binding on a **topic exchange** matches every routing key. A queue bound with `#` can receive all messages published to that exchange, similar to a full subscriber on a fanout exchange.
 
-Cần thận trọng: `#` nhận cả event mới xuất hiện trong tương lai, dễ tạo backlog, tăng băng thông và khiến consumer phải xử lý những schema không biết trước. Bản thân nó không cấp quyền bảo mật; quyền publish/consume được kiểm soát bởi RabbitMQ permissions và logic ứng dụng.
+Be cautious: `#` receives future new events too, easily creating backlogs, increasing bandwidth, and forcing consumers to handle unknown schemas. It does not grant security permissions by itself; publish/consume access is controlled by RabbitMQ permissions and application logic.
 
-## 6. So sánh `*` và `#` bằng bảng tổng hợp
+## 6. Comparing `*` and `#` in a Summary Table
 
-| Đặc điểm | `*` | `#` |
+| Feature | `*` | `#` |
 | --- | --- | --- |
-| Số đoạn có thể khớp | Đúng **1** | **0 hoặc nhiều** |
-| Có thể khớp 0 đoạn? | Không | Có |
-| Binding điển hình | `order.*` | `order.#` |
-| Khớp `order` với mẫu trên? | Không | Có |
-| Khớp `order.created`? | Có | Có |
-| Khớp `order.payment.failed`? | Không | Có |
-| Công dụng | Lọc chặt theo độ sâu cố định | Lọc tiền tố/hậu tố với độ sâu biến đổi |
+| Number of segments matched | Exactly **1** | **0 or more** |
+| Can match 0 segments? | No | Yes |
+| Typical binding | `order.*` | `order.#` |
+| Matches `order` with above pattern? | No | Yes |
+| Matches `order.created`? | Yes | Yes |
+| Matches `order.payment.failed`? | No | Yes |
+| Use case | Strict filtering by fixed depth | Prefix/suffix filtering with variable depth |
 
-Bảng kiểm tra các pattern:
+Pattern check table:
 
-| Binding pattern | `order` | `order.created` | `order.payment.changed` | `payment.failed` |
+| Binding Pattern | `order` | `order.created` | `order.payment.changed` | `payment.failed` |
 | --- | :---: | :---: | :---: | :---: |
 | `order.*` | ❌ | ✅ | ❌ | ❌ |
 | `order.#` | ✅ | ✅ | ✅ | ❌ |
@@ -198,15 +198,15 @@ Bảng kiểm tra các pattern:
 | `*.*` | ❌ | ✅ | ❌ | ✅ |
 | `#` | ✅ | ✅ | ✅ | ✅ |
 
-Để tự kiểm tra, hãy tách routing key và pattern tại dấu chấm. Mỗi `*` tiêu thụ **một đoạn**; mỗi `#` có thể tiêu thụ **không đoạn hoặc nhiều đoạn**. Các đoạn cố định phải khớp chính xác.
+To check manually, split the routing key and pattern at dots. Each `*` consumes **one segment**; each `#` can consume **zero or more segments**. Fixed segments must match identically.
 
-## 7. Thiết kế routing cho ba service trong một hệ thống
+## 7. Designing Routing for Three Services in One System
 
-Giả sử Order Service và Payment Service phát các event đến topic exchange `domain.events`. Ba subscriber có yêu cầu:
+Suppose Order Service and Payment Service emit events to topic exchange `domain.events`. Three subscribers have requirements:
 
-- **Audit Service** muốn nhận mọi routing key dưới miền `order`: binding `order.#`.
-- **Order Status Service** chỉ muốn nhận những event có dạng ba đoạn `order.<tên-miền>.changed`: binding `order.*.changed`.
-- **Failure Monitor** muốn nhận mọi event kết thúc bằng đoạn `failed`: binding `#.failed`.
+- **Audit Service** wants all routing keys under the `order` domain: binding `order.#`.
+- **Order Status Service** only wants three-segment events of form `order.<domain-name>.changed`: binding `order.*.changed`.
+- **Failure Monitor** wants all events ending with segment `failed`: binding `#.failed`.
 
 ~~~mermaid
 flowchart LR
@@ -219,9 +219,9 @@ flowchart LR
     Q3 --> C3["Failure Monitor"]
 ~~~
 
-Với mỗi lần publish dưới đây, tập queue nhận được dự đoán như sau:
+For each publish below, the receiving queues are predicted as:
 
-| Routing key | `audit.orders` | `status.orders` | `monitor.failures` |
+| Routing Key | `audit.orders` | `status.orders` | `monitor.failures` |
 | --- | :---: | :---: | :---: |
 | `order` | ✅ | ❌ | ❌ |
 | `order.created` | ✅ | ❌ | ❌ |
@@ -231,65 +231,65 @@ Với mỗi lần publish dưới đây, tập queue nhận được dự đoán
 | `payment.failed` | ❌ | ❌ | ✅ |
 | `inventory.updated` | ❌ | ❌ | ❌ |
 
-Nếu các queue trống, không có consumer, không có TTL/limit hoặc binding bổ sung, sau bảy lần publish một message cho mỗi routing key:
+Assuming empty queues, no consumers, no TTL/limits, and no extra bindings, after seven publishes (one message per routing key):
 
-- `audit.orders` có **5 message**.
-- `status.orders` có **1 message**.
-- `monitor.failures` có **2 message**.
-- `inventory.updated` không được route đến queue nào.
+- `audit.orders` has **5 messages**.
+- `status.orders` has **1 message**.
+- `monitor.failures` has **2 messages**.
+- `inventory.updated` is not routed to any queue.
 
-**Dữ liệu trong queue không nhất thiết đúng số dự đoán nếu** queue đã có message cũ, consumer đã ack, có queue TTL/overflow, hoặc một message chưa được broker nhận. Đây là bảng **logic routing**, cần phân biệt với thống kê runtime.
+**Actual queue counts may differ from predictions if** queues already held old messages, consumers acked messages, queue TTL/overflow applied, or a message wasn't received by the broker. This is a **routing logic** table and should be distinguished from runtime metrics.
 
-## 8. Hai binding cùng khớp một queue thì sao?
+## 8. What If Two Bindings Both Match the Same Queue?
 
-Giả sử một queue `audit.orders` có cả:
+Suppose queue `audit.orders` has both:
 
 ~~~text
 order.#
 order.*.changed
 ~~~
 
-Message `order.payment.changed` khớp **cả hai binding**, nhưng RabbitMQ chỉ định tuyến **một bản logic** đến **cùng queue** cho một lần publish. Không nên nhầm nhiều binding với nhiều lần gửi.
+Message `order.payment.changed` matches **both bindings**, yet RabbitMQ routes **one logical copy** to **that same queue** for a single publish. Do not confuse multiple bindings with multiple deliveries.
 
-Ngược lại, nếu hai queue riêng biệt cùng khớp, **mỗi queue nhận một bản phân phối**, chẳng hạn Audit và Status Service đều nhận event. Nếu có hai consumer cùng đọc **một queue**, các consumer thường **chia** các lượt giao message (competing consumers); mỗi consumer không tự nhận một bản sao của mọi event.
+Conversely, if two separate queues both match, **each queue receives a delivery**, such as both Audit and Status Services receiving the event. If two consumers read **one queue**, the consumers normally **share** message deliveries (competing consumers); each consumer does not independently receive a copy of every event.
 
-### 8.1. Topic không chọn “binding phù hợp nhất”
+### 8.1. Topic Does Not Pick the "Most Specific Binding"
 
-Một message có thể khớp binding rộng `#`, binding trung bình `order.#` và binding cụ thể `order.payment.changed` cùng lúc. Topic exchange định tuyến tới **mọi queue có binding khớp**; binding cụ thể hơn không ghi đè binding rộng.
+A message can match a broad binding `#`, a medium binding `order.#`, and a specific binding `order.payment.changed` simultaneously. A topic exchange routes to **every queue with a matching binding**; a more specific binding does not override a broader binding.
 
-### 8.2. Topic không có wildcard tương tự exact match
+### 8.2. Topic Without Wildcards Acts Like Exact Match
 
-Binding `order.created` trên topic exchange chỉ khớp routing key `order.created`. Khi **không có `*` hoặc `#`**, topic routing giống direct exchange ở khía cạnh exact-match. Điều này cho phép cùng exchange có cả binding cố định và binding wildcard khi có lý do kiến trúc.
+Binding `order.created` on a topic exchange matches only routing key `order.created`. When **there is no `*` or `#`**, topic routing behaves like a direct exchange in terms of exact matching. This allows the same exchange to hold both fixed bindings and wildcard bindings when architecturally justified.
 
-## 9. Quy ước thiết kế binding dễ bảo trì
+## 9. Conventions for Designing Maintainable Bindings
 
-Một binding tốt phải thể hiện **chính xác phạm vi nghiệp vụ mà consumer chịu trách nhiệm**.
+A good binding should express **the exact business scope the consumer is responsible for**.
 
-| Yêu cầu | Binding đề xuất | Cảnh báo |
+| Requirement | Suggested Binding | Caveat |
 | --- | --- | --- |
-| Chỉ nhận tạo đơn | `order.created` | Chính xác một loại event |
-| Mọi key `order` có đúng hai đoạn | `order.*` | Bỏ qua event ba đoạn |
-| Mọi key bắt đầu bằng `order` | `order.#` | Bao gồm cả key chỉ có `order` |
-| Event `changed` đúng ba đoạn trong `order` | `order.*.changed` | Bỏ qua `order.shipping.address.changed` |
-| Mọi event cuối cùng là `failed` | `#.failed` | Có thể bao trùm rất nhiều miền |
-| Event thất bại thuộc `order` ở mọi cấp | `order.#.failed` | Bao gồm `order.failed` |
-| Nhận toàn bộ exchange | `#` | Cần đánh giá tải/bảo mật |
-| Mọi key đúng hai đoạn | `*.*` | Không phân biệt domain |
+| Receive order creation only | `order.created` | Exactly one event type |
+| Any `order` key with exactly two segments | `order.*` | Excludes three-segment events |
+| Any key starting with `order` | `order.#` | Also includes the bare key `order` |
+| `changed` events with exactly three segments in `order` | `order.*.changed` | Excludes `order.shipping.address.changed` |
+| Any event ending with `failed` | `#.failed` | Can span many domains |
+| Failure events under `order` at any depth | `order.#.failed` | Includes `order.failed` |
+| Receive everything on the exchange | `#` | Needs load/security review |
+| Any key with exactly two segments | `*.*` | Does not filter by domain |
 
-Những quy tắc khác:
+Other rules:
 
-1. **Kiểu chữ:** nên dùng chữ thường nhất quán; `order.created` và `Order.Created` là các key khác nhau.
-2. **Dấu phân cách:** `order/payment/failed` không phải ba đoạn của topic; phải dùng `order.payment.failed`.
-3. **Ký tự đại diện:** `*` và `#` được sử dụng như **toàn bộ segment**; pattern `order.creat*` không phải cú pháp “khớp mọi tên bắt đầu creat”.
-4. **Metadata:** topic exchange định tuyến bằng routing key, **không** dựa vào JSON body hoặc custom `headers`. Muốn match headers, cần loại exchange khác hoặc xử lý ở consumer.
-5. **Hợp đồng thay đổi:** thêm một đoạn vào routing key có thể làm binding `*` cũ không còn khớp. Cần versioning và thử nghiệm tương thích khi đổi tên key.
-6. **Tránh làm khóa phân quyền:** tenant identifier trong routing key không thay thế user/vhost permission và kiểm tra danh tính.
+1. **Casing:** use lowercase consistently; `order.created` and `Order.Created` are different keys.
+2. **Delimiter:** `order/payment/failed` is not three topic segments; you must use `order.payment.failed`.
+3. **Wildcards:** `*` and `#` are used as **whole segments**; pattern `order.creat*` is not syntax for "match all names starting with creat."
+4. **Metadata:** topic exchanges route by routing key, **not** by JSON body or custom `headers`. To match headers, use another exchange type or handle it in the consumer.
+5. **Contract evolution:** adding a segment to a routing key can break old `*` bindings. Use versioning and compatibility testing when renaming keys.
+6. **Avoid as authorization keys:** a tenant identifier in a routing key does not replace user/vhost permissions and identity checks.
 
-## 10. Java Client: khai báo topic exchange và kiểm tra routing
+## 10. Java Client: Declaring Topic Exchange and Testing Routing
 
-Ví dụ sử dụng RabbitMQ Java Client (dependency Maven `com.rabbitmq:amqp-client`). Broker lab chạy trên `localhost:5672`. Khai báo biến môi trường `RABBITMQ_USER` và `RABBITMQ_PASSWORD` phù hợp; chương trình dùng Java 11+.
+The example uses RabbitMQ Java Client (Maven dependency `com.rabbitmq:amqp-client`). Lab broker runs on `localhost:5672`. Set appropriate `RABBITMQ_USER` and `RABBITMQ_PASSWORD` environment variables; the program requires Java 11+.
 
-### 10.1. Mã Java chạy thử một lần
+### 10.1. One-Shot Java Test Code
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -321,7 +321,7 @@ public class TopicWildcardLab {
         String password = System.getenv("RABBITMQ_PASSWORD");
         if (user == null || password == null) {
             throw new IllegalStateException(
-                "Can khai bao RABBITMQ_USER va RABBITMQ_PASSWORD");
+                "Must set RABBITMQ_USER and RABBITMQ_PASSWORD");
         }
 
         ConnectionFactory factory = new ConnectionFactory();
@@ -374,7 +374,7 @@ public class TopicWildcardLab {
 }
 ~~~
 
-Với queue chưa có message và không có consumer khác, sau khi publish và drain:
+With initially empty queues and no other consumers, after publishing and draining:
 
 ~~~text
 lab.topic.audit.orders count=5
@@ -382,26 +382,26 @@ lab.topic.status.orders count=1
 lab.topic.monitor.failures count=2
 ~~~
 
-**Lưu ý:** `basicGet(queue, true)` dùng auto-ack để việc minh họa đơn giản; message bị lấy khỏi queue. Trong ứng dụng production, nên consume liên tục và acknowledgement sau khi nghiệp vụ xử lý thành công. `waitForConfirmsOrDie` là **publisher confirm** phía broker, không phải consumer acknowledgement.
+**Note:** `basicGet(queue, true)` uses auto-ack to keep the illustration simple; messages are removed from the queue. In production applications, consume continuously and acknowledge after business processing succeeds. `waitForConfirmsOrDie` is a broker-side **publisher confirm**, not a consumer acknowledgement.
 
-Ví dụ tự khai báo queue durable và exchange durable, nhưng cần đúng permissions và topology nhất quán. Khai báo lại exchange cùng tên khác loại hoặc queue cùng tên khác tham số có thể gây `PRECONDITION_FAILED` khiến channel bị đóng.
+The example declares durable queues and a durable exchange, which requires proper permissions and consistent topology. Redeclaring an exchange with the same name and different type, or a queue with the same name and different parameters, can cause `PRECONDITION_FAILED`, closing the channel.
 
-### 10.2. Vai trò của từng lời gọi
+### 10.2. Role of Each Call
 
-| Java Client | Ý nghĩa |
+| Java Client | Meaning |
 | --- | --- |
-| `exchangeDeclare(EX, TOPIC, true)` | Tạo topic exchange durable |
-| `queueDeclare(...)` | Tạo queue để consumer đọc |
-| `queueBind(queue, EX, pattern)` | Đăng ký wildcard pattern cho queue |
-| `basicPublish(EX, key, properties, body)` | Publish với một routing key **cụ thể** |
-| `confirmSelect()` | Bật publisher confirms trên channel |
-| `basicGet(queue, true)` | Đọc và auto-ack cho phép thử ngắn |
+| `exchangeDeclare(EX, TOPIC, true)` | Creates a durable topic exchange |
+| `queueDeclare(...)` | Creates queues for consumers to read |
+| `queueBind(queue, EX, pattern)` | Registers a wildcard pattern for the queue |
+| `basicPublish(EX, key, properties, body)` | Publishes with a **concrete** routing key |
+| `confirmSelect()` | Enables publisher confirms on the channel |
+| `basicGet(queue, true)` | Reads and auto-acks for a quick smoke test |
 
-Để kiểm chứng xử lý thành công sau routing, phải có consumer handler và chính sách ack/nack, retry, DLQ phù hợp; các lời gọi publish ở trên chỉ phục vụ routing smoke test.
+To verify successful processing after routing, you must have consumer handlers and appropriate ack/nack, retry, and DLQ policies; the publish calls above only serve as a routing smoke test.
 
-## 11. Spring AMQP: khai báo bindings và publish
+## 11. Spring AMQP: Declaring Bindings and Publishing
 
-Với Spring Boot có dependency `spring-boot-starter-amqp`, topology có thể được khai báo tập trung bằng `Declarables`.
+In Spring Boot with the `spring-boot-starter-amqp` dependency, topology can be declared centrally using `Declarables`.
 
 ~~~java
 import org.springframework.amqp.core.BindingBuilder;
@@ -432,7 +432,7 @@ class TopicTopology {
 }
 ~~~
 
-Spring AMQP có thể khai báo topology trên broker qua `RabbitAdmin` khi ứng dụng được cấu hình phù hợp (Spring Boot starter thường tạo cấu hình mặc định). Nếu không thấy queue/binding trong RabbitMQ, kiểm tra vhost, quyền `configure`, việc bật tự động khai báo và log của ứng dụng.
+Spring AMQP can declare topology on the broker via `RabbitAdmin` when the application is appropriately configured (Spring Boot starters typically provide default configuration). If queues/bindings do not appear in RabbitMQ, check the vhost, `configure` permissions, auto-declaration enablement, and application logs.
 
 Publisher:
 
@@ -479,56 +479,56 @@ class TopicListeners {
 }
 ~~~
 
-Nếu đang chạy những listener này, chúng có thể lấy message trước khi Java Client smoke test gọi `basicGet`. Khi muốn so sánh số message ready, hãy dừng các consumer cạnh tranh hoặc dùng vhost/queue lab tách biệt.
+If these listeners are running, they may consume messages before the Java Client smoke test calls `basicGet`. When comparing ready message counts, stop competing consumers or use an isolated lab vhost/queue.
 
-Spring listener container với `acknowledge-mode=AUTO` thường ack sau khi listener hoàn tất thành công; nó khác với `autoAck=true` của giao thức AMQP. Topic matching **không quyết định** khi nào consumer được ack.
+Spring listener containers with `acknowledge-mode=AUTO` usually ack after the listener finishes successfully; this differs from AMQP protocol `autoAck=true`. Topic matching **does not determine** when a consumer acks.
 
-## 12. Kiểm tra bằng RabbitMQ Management UI và CLI
+## 12. Inspecting with RabbitMQ Management UI and CLI
 
 ### 12.1. Management UI
 
-Nếu broker có Management Plugin tại `http://localhost:15672`:
+If the broker has the Management Plugin at `http://localhost:15672`:
 
-1. Vào **Exchanges**, tạo exchange `lab.topic.events` loại **topic**, durable.
-2. Tạo ba queue `lab.topic.audit.orders`, `lab.topic.status.orders`, `lab.topic.monitor.failures`.
-3. Tạo binding tương ứng: `order.#`, `order.*.changed` và `#.failed`.
-4. Mở exchange rồi publish các routing key trong bảng ở mục 7.
-5. Mở **Queues and Streams**, quan sát số message **Ready** và thử **Get messages** để đọc body.
+1. Go to **Exchanges** and create a durable **topic** exchange `lab.topic.events`.
+2. Create three queues `lab.topic.audit.orders`, `lab.topic.status.orders`, `lab.topic.monitor.failures`.
+3. Create the corresponding bindings: `order.#`, `order.*.changed`, and `#.failed`.
+4. Open the exchange and publish the routing keys from the table in Section 7.
+5. Open **Queues and Streams**, observe **Ready** message counts, and try **Get messages** to inspect bodies.
 
-Giao diện có thể khác giữa các phiên bản, nhưng nguyên tắc exchange–binding–queue giữ nguyên.
+The UI layout may vary across versions, but the exchange–binding–queue principles remain the same.
 
-### 12.2. Quan sát cấu hình từ CLI
+### 12.2. Inspecting Configuration from CLI
 
-Nếu broker chạy với service Compose tên `rabbitmq`:
+If the broker runs in a Compose service named `rabbitmq`:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_bindings source_name destination_name routing_key
 docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers
 ~~~
 
-Kiểm tra đúng **virtual host** và nhớ rằng queue có consumer hoạt động có thể không còn message Ready ngay sau publish.
+Check the right **virtual host**, and remember that queues with active consumers may have zero Ready messages immediately after publishing.
 
-### 12.3. Thử các trường hợp ranh giới
+### 12.3. Testing Boundary Cases
 
-Hãy thử ba cặp:
+Try these three pairs:
 
-- `order.#` với routing key `order`: **khớp**.
-- `order.*.changed` với `order.shipping.address.changed`: **không khớp**.
-- `#.failed` với `failed`: **khớp**.
+- `order.#` with routing key `order`: **matches**.
+- `order.*.changed` with `order.shipping.address.changed`: **does not match**.
+- `#.failed` with `failed`: **matches**.
 
-Các trường hợp có **0 đoạn** và **dư đoạn** thường phát hiện lỗi nhanh hơn chỉ kiểm thử happy path `order.payment.changed`.
+The **0-segment** and **extra-segment** cases usually uncover bugs faster than only testing the happy path `order.payment.changed`.
 
-## 13. Nếu không queue nào khớp thì message đi đâu?
+## 13. If No Queue Matches, Where Does the Message Go?
 
-Giả sử exchange `lab.topic.events` có ba binding của mục 7, publisher gửi routing key `inventory.updated`. Không có queue nào khớp.
+Suppose exchange `lab.topic.events` has the three bindings from Section 7, and the publisher sends routing key `inventory.updated`. No queue matches.
 
-Trong cấu hình thông thường **không có alternate exchange** và không yêu cầu trả về unroutable, broker có thể loại message khỏi luồng routing. Tuy nhiên publisher vẫn có thể nhận **publisher confirm ACK** vì broker đã xử lý publish. Confirm **không chứng minh** đã có queue nhận, càng không chứng minh consumer xử lý thành công.
+In a standard setup **without an alternate exchange** and without requesting unroutable returns, the broker may drop the message from the routing path. However, the publisher may still receive a **publisher confirm ACK** because the broker processed the publish. Confirms **do not prove** any queue received the message, let alone that a consumer processed it successfully.
 
-### 13.1. Phát hiện unroutable bằng `mandatory`
+### 13.1. Detecting Unroutable Messages with `mandatory`
 
-RabbitMQ cho phép publisher publish với cờ `mandatory=true` và đăng ký **publisher return callback** để nhận message không route được theo hành vi cấu hình của exchange.
+RabbitMQ allows publishers to publish with `mandatory=true` and register a **publisher return callback** to receive messages that cannot be routed to a queue per the exchange's configured behavior.
 
-Ví dụ overload Java Client:
+Java Client overload example:
 
 ~~~java
 channel.basicPublish(
@@ -538,21 +538,21 @@ channel.basicPublish(
 );
 ~~~
 
-Đoạn trên **chỉ** cho thấy cách bật mandatory trên lời gọi publish. Để thực sự xử lý return, phải đăng ký callback và quan sát các `basic.return`. Không coi `basicPublish` trả về hoặc publisher confirm ACK là bằng chứng business consumer đã xử lý.
+The snippet above **only** shows how to enable mandatory on the publish call. To actually handle returns, you must register a callback and observe `basic.return` events. Never treat `basicPublish` returning or a publisher confirm ACK as proof that a business consumer processed the message.
 
-Có thể cấu hình **alternate exchange** để route những message không khớp binding vào queue giám sát khi cần. Nhưng việc một event không có subscriber đôi khi là đúng thiết kế; lựa chọn trả về/cảnh báo phải xuất phát từ hợp đồng nghiệp vụ.
+An **alternate exchange** can be configured to route messages matching no binding into a monitoring queue when needed. However, an event having no subscribers is sometimes intentional by design; choosing to return or alert must come from the business contract.
 
-### 13.2. Đã vào queue nhưng consumer không xử lý?
+### 13.2. Entered the Queue, Yet Consumer Isn't Processing?
 
-Đây là vấn đề **sau bước routing**. Hãy kiểm tra consumer count, `messages_ready`, `messages_unacknowledged`, lỗi listener, quyền đọc queue, ack/nack và dead-letter. Wildcard chỉ quyết định **queue đích**, không điều khiển handler chạy thành công.
+That is a **post-routing** issue. Check consumer count, `messages_ready`, `messages_unacknowledged`, listener exceptions, queue read permissions, ack/nack, and dead-lettering. Wildcards only decide the **destination queue**; they do not make the handler run successfully.
 
-## 14. Liên hệ với retry, dead-letter và độ bền
+## 14. Relation to Retries, Dead-Lettering, and Durability
 
-### 14.1. Dead-letter cũng tuân theo routing
+### 14.1. Dead-Lettering Also Follows Routing
 
-Khi message bị reject/nack với requeue=false, hết TTL, hoặc bị dead-letter theo quy tắc khác, RabbitMQ có thể publish message đó đến **dead-letter exchange** (DLX) nếu queue được cấu hình.
+When a message is rejected/nacked with requeue=false, expires via TTL, or is dead-lettered by another rule, RabbitMQ can publish that message to a **dead-letter exchange** (DLX) if the queue is configured for it.
 
-DLX có thể là topic exchange. Ví dụ:
+A DLX can be a topic exchange. For example:
 
 ~~~text
 Work queue: orders.work
@@ -560,51 +560,51 @@ DLX: orders.dlx (type=topic)
 Dead-letter routing key: order.payment.failed
 
 Error queue: orders.errors
-Binding vào orders.dlx: order.#.failed
+Binding to orders.dlx: order.#.failed
 ~~~
 
-Trong ví dụ, `order.#.failed` nhận `order.payment.failed`. Nếu không đặt routing key mới cho dead-letter, RabbitMQ thường dùng routing key gốc theo cơ chế tương ứng; nếu khai báo `x-dead-letter-routing-key`, cần đối chiếu với pattern ở DLX.
+In this example, `order.#.failed` receives `order.payment.failed`. If no new routing key is set for dead-lettering, RabbitMQ normally reuses the original routing key per the corresponding mechanism; if `x-dead-letter-routing-key` is specified, verify it against patterns on the DLX.
 
-Không dùng một binding `#` cho toàn bộ DLQ nếu các miền lỗi cần retention, phân quyền và quy trình xử lý khác nhau.
+Do not use a single `#` binding for an entire DLQ if different failure domains need separate retention, permissions, and handling workflows.
 
-### 14.2. Quorum queue không thay quy tắc wildcard
+### 14.2. Quorum Queues Do Not Change Wildcard Rules
 
-Topic exchange định tuyến giống nhau cho queue đích là **classic queue** hay **quorum queue**. Quorum queue bổ sung cơ chế nhân bản/độ bền và chi phí tài nguyên tương ứng. Binding quá rộng có thể kéo nhiều message không cần thiết vào quorum queue, làm tăng storage/network và độ trễ.
+Topic exchanges route the same way whether destination queues are **classic queues** or **quorum queues**. Quorum queues add replication/durability mechanisms and corresponding resource costs. Overly broad bindings can pull many unnecessary messages into quorum queues, increasing storage/network usage and latency.
 
-Publisher confirm, consumer acknowledgement, idempotency và retry có giới hạn vẫn là các trách nhiệm riêng. Một binding chính xác không bảo đảm exactly-once business processing.
+Publisher confirms, consumer acknowledgements, idempotency, and bounded retries remain separate responsibilities. An accurate binding does not guarantee exactly-once business processing.
 
-### 14.3. Giới hạn tải và bảo mật
+### 14.3. Load Limiting and Security
 
-Binding `#` hoặc `order.#` quá rộng có thể làm queue tích lũy nhanh. Nên:
+Overly broad bindings like `#` or `order.#` can make queues accumulate quickly. You should:
 
-- Dùng pattern hẹp theo nhu cầu nghiệp vụ.
-- Giữ mỗi subscriber độc lập trên queue riêng khi cần phát sự kiện đến nhiều service.
-- Theo dõi ready/unacked, publish rate, ack rate, backlog bytes và DLQ.
-- Chỉnh prefetch và consumer concurrency để bảo vệ database/downstream.
-- Phân quyền user/vhost/exchange/queue, bảo vệ đường truyền bằng TLS khi cần.
-- Không dựa vào routing key chứa tenant ID để cấp quyền xem dữ liệu.
+- Use narrow patterns matching business needs.
+- Keep each subscriber independent on its own queue when broadcasting events to multiple services.
+- Monitor ready/unacked counts, publish rate, ack rate, backlog bytes, and DLQ depth.
+- Tune prefetch and consumer concurrency to protect databases/downstreams.
+- Separate user/vhost/exchange/queue permissions and protect transport with TLS where needed.
+- Do not rely on a routing key containing a tenant ID to authorize data access.
 
-## 15. Sai lầm thường gặp
+## 15. Common Pitfalls
 
-| Nhận định sai | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| `*` khớp bao nhiêu đoạn cũng được | `*` khớp **đúng một** đoạn |
-| `#` phải khớp ít nhất một đoạn | `#` khớp được **0 đoạn** |
-| `order.#` không khớp `order` | Nó **khớp** |
-| `order.*` khớp `order.payment.failed` | Không, key này có ba đoạn |
-| `*.failed` nhận tất cả key kết thúc failed | Chỉ đúng các key **hai đoạn** |
-| Topic chỉ gửi cho binding cụ thể nhất | Gửi đến **mọi queue** có binding phù hợp |
-| Hai binding khớp thì cùng queue nhận hai bản | Một lần publish chỉ tạo **một bản logic trên cùng queue** |
-| Đặt wildcard trong routing key là yêu cầu broadcast | Wildcard chỉ thực hiện so khớp ở **binding pattern** |
-| Header `eventType` thay thế routing key topic | Topic định tuyến bằng **routing key** |
-| Publisher confirm ACK = business success | Confirm chỉ xác nhận publish ở **broker** |
-| Topic binding có thể thay quyền truy cập tenant | Phải kiểm tra **authn/authz** độc lập |
+| `*` matches any number of segments | `*` matches **exactly one** segment |
+| `#` must match at least one segment | `#` can match **0 segments** |
+| `order.#` does not match `order` | It **does match** |
+| `order.*` matches `order.payment.failed` | No, this key has three segments |
+| `*.failed` receives all keys ending in failed | Only matches **two-segment** keys |
+| Topic only sends to the most specific binding | Sends to **every queue** with a matching binding |
+| Two matching bindings put two copies in one queue | One publish creates **one logical copy on the same queue** |
+| Putting wildcards in a routing key requests broadcast | Wildcards only evaluate in **binding patterns** |
+| Header `eventType` replaces topic routing key | Topic routes using the **routing key** |
+| Publisher confirm ACK = business success | Confirm only acknowledges publish at the **broker** |
+| Topic bindings can replace tenant access control | **Authn/authz** must be enforced independently |
 
-## 16. Bài tập và checklist tự kiểm tra
+## 16. Exercises and Self-Check Checklist
 
-### 16.1. Dự đoán trước khi thực hành
+### 16.1. Predict Before Practicing
 
-Cho bốn binding trên cùng một topic exchange:
+Given four bindings on the same topic exchange:
 
 ~~~text
 Q_A <- order.*
@@ -613,9 +613,9 @@ Q_C <- *.created
 Q_D <- #
 ~~~
 
-Điền các ô “khớp” rồi mở RabbitMQ Management UI để xác nhận:
+Fill in the "matches" cells, then open RabbitMQ Management UI to verify:
 
-| Routing key | Q_A | Q_B | Q_C | Q_D |
+| Routing Key | Q_A | Q_B | Q_C | Q_D |
 | --- | :---: | :---: | :---: | :---: |
 | `order.created` | ? | ? | ? | ? |
 | `order.failed` | ? | ? | ? | ? |
@@ -623,9 +623,9 @@ Q_D <- #
 | `inventory.created` | ? | ? | ? | ? |
 | `order.payment.created` | ? | ? | ? | ? |
 
-**Đáp án:**
+**Answers:**
 
-| Routing key | Q_A | Q_B | Q_C | Q_D |
+| Routing Key | Q_A | Q_B | Q_C | Q_D |
 | --- | :---: | :---: | :---: | :---: |
 | `order.created` | ✅ | ❌ | ✅ | ✅ |
 | `order.failed` | ✅ | ✅ | ❌ | ✅ |
@@ -633,43 +633,43 @@ Q_D <- #
 | `inventory.created` | ❌ | ❌ | ✅ | ✅ |
 | `order.payment.created` | ❌ | ❌ | ❌ | ✅ |
 
-### 16.2. Câu hỏi ôn tập
+### 16.2. Review Questions
 
-1. `*` và `#` khác nhau thế nào khi khớp số đoạn?
-2. Vì sao `order.#` nhận `order` nhưng `order.*` không nhận?
-3. `order.*.changed` có nhận `order.shipping.address.changed` không?
-4. Một queue có cả binding `order.#` và `order.payment.changed` sẽ nhận bao nhiêu bản từ một publish `order.payment.changed`?
-5. Vì sao hai service cần hai queue riêng nếu cả hai phải thấy mỗi event?
-6. Khi publisher confirm ACK nhưng queue không có message, bạn sẽ kiểm tra điều gì?
-7. Đổi routing key từ `order.payment.changed` sang `order.payment.status.changed` ảnh hưởng binding cũ ra sao?
-8. Khi nào nên dùng `order.#.failed` thay vì `#.failed`?
-9. Điều gì xảy ra với khả năng quan sát và tài nguyên khi mọi subscriber đều bind `#`?
-10. Routing key có phải một cơ chế phân quyền dữ liệu không?
+1. How do `*` and `#` differ in the number of segments they match?
+2. Why does `order.#` receive `order` while `order.*` does not?
+3. Does `order.*.changed` receive `order.shipping.address.changed`?
+4. A queue has both `order.#` and `order.payment.changed` bindings. How many copies does it receive from one publish of `order.payment.changed`?
+5. Why do two services need two separate queues if both must see every event?
+6. When publisher confirm ACKs but the queue has no messages, what should you check?
+7. How does changing a routing key from `order.payment.changed` to `order.payment.status.changed` affect old bindings?
+8. When should you use `order.#.failed` instead of `#.failed`?
+9. What happens to observability and resources if every subscriber binds `#`?
+10. Is a routing key a data authorization mechanism?
 
-### 16.3. Checklist khi thiết kế topology
+### 16.3. Topology Design Checklist
 
-- [ ] Hợp đồng routing key quy định rõ tên, số đoạn, dấu chấm và chữ hoa/thường.
-- [ ] Đã thử cả trường hợp `#` khớp 0 đoạn và `*` không khớp đoạn thiếu/dư.
-- [ ] Mỗi binding có bảng key dự kiến **khớp / không khớp**.
-- [ ] Mỗi subscriber độc lập có queue riêng nếu cần thấy mọi event.
-- [ ] Có xử lý unroutable khi nghiệp vụ yêu cầu, phân biệt confirm với return.
-- [ ] Đã đánh giá tác động `#` lên throughput, backlog và quorum queue.
-- [ ] Có consumer acknowledgement, retry, DLQ và idempotency phù hợp.
-- [ ] Có phân quyền phù hợp; không dùng routing key làm bảo mật.
+- [ ] Routing key contract clearly defines names, segment counts, dots, and letter casing.
+- [ ] Tested both `#` matching 0 segments and `*` not matching missing/extra segments.
+- [ ] Each binding has a table of expected **matching / non-matching** keys.
+- [ ] Each independent subscriber has its own queue if it needs to see every event.
+- [ ] Unroutable handling is implemented if required by business logic, distinguishing confirms from returns.
+- [ ] Evaluated the impact of `#` on throughput, backlog, and quorum queues.
+- [ ] Appropriate consumer acknowledgements, retries, DLQ, and idempotency are in place.
+- [ ] Proper permissions are configured; routing keys are not used for security.
 
-## 17. Tổng kết
+## 17. Summary
 
-Trong **topic binding** của RabbitMQ, các đoạn được phân cách bởi dấu chấm:
+In RabbitMQ **topic bindings**, segments are separated by dots:
 
-- `*` khớp **đúng một đoạn**.
-- `#` khớp **0, 1 hoặc nhiều đoạn**.
-- Exchange định tuyến mỗi lần publish đến **tất cả queue có binding khớp**.
-- Publisher cung cấp routing key cụ thể; binding mới chứa pattern.
-- Topic routing quyết định nơi message đi đến, còn publisher confirms, consumer acknowledgements, retry, dead-letter và độ bền queue giải quyết những vấn đề **khác**.
+- `*` matches **exactly one segment**.
+- `#` matches **0, 1, or more segments**.
+- The exchange routes each publish to **all queues with a matching binding**.
+- Publishers supply concrete routing keys; bindings contain patterns.
+- Topic routing decides where messages go, while publisher confirms, consumer acknowledgements, retries, dead-lettering, and queue durability solve **other** problems.
 
-Khi định nghĩa các key rõ ràng và thử những trường hợp ranh giới, ứng dụng Java hoặc Spring AMQP dễ mở rộng subscriber nhưng vẫn kiểm soát được sự thay đổi của schema, tải broker và tính chính xác của tuyến đường message.
+By defining clear keys and testing boundary cases, Java or Spring AMQP applications can easily scale subscribers while maintaining control over schema changes, broker load, and message path accuracy.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges)
 - [RabbitMQ — Tutorial 5: Topics (Java)](https://www.rabbitmq.com/tutorials/tutorial-five-java)

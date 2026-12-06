@@ -1,27 +1,27 @@
-# Kiểm tra log và thông báo lỗi không chứa giá trị nhạy cảm
+# Testing That Logs and Error Messages Contain No Sensitive Values
 
-Ứng dụng Java dùng **Spring Vault** truy cập **HashiCorp Vault** qua `VaultTemplate` để đọc KV, đăng nhập theo workload, gọi Transit, cấp PKI và quản lý token/lease. Dù Vault có TLS và ACL, bí mật vẫn có thể lộ qua **application log, stack trace, HTTP error response, APM trace, proxy hoặc báo cáo CI** nếu ứng dụng ghi toàn bộ request/response khi thành công hoặc thất bại.
+Java applications using **Spring Vault** access **HashiCorp Vault** via `VaultTemplate` to read KV secrets, authenticate as workloads, call Transit, issue PKI certificates, and manage tokens/leases. Even when Vault uses TLS and ACLs, secrets can still leak through **application logs, stack traces, HTTP error responses, APM traces, proxies, or CI reports** if the application records full requests/responses on success or failure.
 
-Bài thuộc chương **Kiểm thử** của module `SPRING_VAULT`. Mục tiêu là xây dựng quy tắc log an toàn và **kiểm thử tự động có canary** để chứng minh dữ liệu nhạy cảm không xuất hiện trong output, trong khi thông tin quan sát cần thiết vẫn được ghi.
+This lesson belongs to the **Testing** chapter of the `SPRING_VAULT` module. Its goal is to establish safe logging rules and **automated canary-based tests** proving sensitive data never appears in output while essential observability signals are still recorded.
 
-## 1. Phân loại các giá trị không được ghi vào log
+## 1. Classifying Values That Must Never Be Logged
 
-Không chỉ trường có tên `password` mới là secret. Trong hệ sinh thái Spring Vault, bí mật có thể ở request, header, response, DTO, metadata và exception.
+Fields named `password` are not the only secrets. In the Spring Vault ecosystem, secrets can appear in requests, headers, responses, DTOs, metadata, and exceptions.
 
-| Nguồn | Giá trị cần bảo vệ | Đường rò rỉ thường gặp |
+| Source | Values to Protect | Common Leak Paths |
 | --- | --- | --- |
-| Kubernetes/AppRole auth | JWT, `secret_id`, `X-Vault-Token`, `VAULT_TOKEN`, `auth.client_token` | Log payload login, header, session object. |
-| KV v1/v2 | Password, API key, signing key, connection string | `log.info("{}", response.getData())`. |
-| Database dynamic secrets | Tài khoản/mật khẩu được cấp, lease metadata | Serialize `VaultResponse` hoặc sự kiện lease. |
-| Transit | Plaintext Base64, context nhạy cảm, ciphertext nghiệp vụ | HTTP DEBUG/TRACE và APM spans. |
-| PKI | `private_key`, khóa PEM, CSR, certificate metadata | Log nguyên response `pki/issue`. |
-| Response wrapping | `wrap_info.token`, wrapping token truyền cho `unwrap` | Log token được bàn giao dùng một lần. |
-| API/namespace | Path chứa tenant ID, mount/role nội bộ, request body | Access log, URL và nhãn metrics có giá trị động. |
-| Exception | Raw body, headers, message và cause chain | `log.error("Vault error", ex)`; trả `ex.getMessage()` ra REST. |
+| Kubernetes/AppRole auth | JWT, `secret_id`, `X-Vault-Token`, `VAULT_TOKEN`, `auth.client_token` | Logging login payloads, headers, session objects. |
+| KV v1/v2 | Passwords, API keys, signing keys, connection strings | `log.info("{}", response.getData())`. |
+| Database dynamic secrets | Issued username/password, lease metadata | Serializing `VaultResponse` or lease events. |
+| Transit | Base64 plaintext, sensitive context, business ciphertext | HTTP DEBUG/TRACE and APM spans. |
+| PKI | `private_key`, PEM keys, CSRs, certificate metadata | Logging raw `pki/issue` responses. |
+| Response wrapping | `wrap_info.token`, wrapping token passed to `unwrap` | Logging single-use handoff tokens. |
+| API/namespaces | Paths containing tenant IDs, internal mounts/roles, request bodies | Access logs, URLs, and dynamic metric labels. |
+| Exceptions | Raw bodies, headers, messages, and cause chains | `log.error("Vault error", ex)`; returning `ex.getMessage()` in REST. |
 
-Ciphertext Transit hoặc một certificate công khai không giống private key về mức độ nhạy cảm. Tuy vậy, **quy tắc mặc định** là không log bất kỳ nội dung nào từ Vault payload nếu chưa được phân loại và cho phép rõ ràng. Đặc biệt không bao giờ ghi token thật vào fixture test, source code hoặc output CI.
+Transit ciphertext or a public certificate does not carry the same sensitivity as a private key. Still, the **default rule** is not to log any content from Vault payloads unless explicitly classified and approved. In particular, never put real tokens into test fixtures, source code, or CI output.
 
-Một event được phép quan sát có dạng:
+An allowed observability event looks like:
 
 ```json
 {
@@ -35,15 +35,15 @@ Một event được phép quan sát có dạng:
 }
 ```
 
-`scope_alias` là tên cố định do server quản lý; `request_id` không được lấy từ token, SecretID hoặc input chưa xác minh. Không đưa raw Vault path chứa thông tin khách hàng vào event.
+`scope_alias` is a fixed server-managed identifier; `request_id` must never come from tokens, SecretIDs, or unvalidated input. Never put raw Vault paths containing customer details into events.
 
-## 2. Mô hình rò rỉ: dữ liệu đi qua những đâu?
+## 2. Leak Model: Where Does Data Travel?
 
 ```mermaid
 flowchart LR
-    APP["Ứng dụng Java"] --> VT["VaultTemplate / HTTP client"]
+    APP["Java Application"] --> VT["VaultTemplate / HTTP client"]
     VT <--> V[("Vault")]
-    VT --> S["Service nghiệp vụ"]
+    VT --> S["Business Service"]
     S --> API["REST response"]
     S -.-> L["Application log"]
     VT -.-> L
@@ -52,39 +52,39 @@ flowchart LR
     L --> C["Collector / CI"]
 ```
 
-Mỗi tầng có log riêng. Một unit test của service không nhìn thấy mọi `RestTemplate` interceptor, Reactor Netty wiretap, Spring Cloud Vault startup logs, gateway access log, APM span hoặc Vault audit device.
+Each layer maintains its own logs. A service unit test does not observe every `RestTemplate` interceptor, Reactor Netty wiretap, Spring Cloud Vault startup log, gateway access log, APM span, or Vault audit device.
 
-Kiểm tra theo **hai hướng**: secret từ Vault được trả về bình thường; và lỗi phát sinh khi xác thực/đọc/decrypt/cấp credential. Đường thành công thường bị bỏ sót vì developer tạm log nguyên response để debug.
+Test **both directions**: secrets returned normally from Vault, and errors raised during authentication/reading/decryption/credential issuance. The success path is often overlooked because developers temporarily log whole responses while debugging.
 
-## 3. Thiết kế từ đầu: allowlist thay vì chỉ redaction
+## 3. Design Up Front: Allowlist Instead of Only Redaction
 
-**Allowlist logging** là tạo sự kiện chỉ với field đã duyệt. Đừng ghi cả `VaultResponse`/`Throwable` rồi trông chờ một regex xóa mọi bí mật.
+**Allowlist logging** constructs events solely from approved fields. Do not log entire `VaultResponse`/`Throwable` objects hoping a regex will strip every secret.
 
-| Làm đúng | Cần tránh |
+| Right Approach | What to Avoid |
 | --- | --- |
 | `log.warn("event=vault_read_failed scope=orders")` | `log.warn("vault: {}", response)` |
-| Log `error_family=permission` và status đã phân loại | `log.error("failed", exception)` nếu cause có thể chứa payload. |
-| Mã lỗi API cố định, message chung | Trả nguyên error body từ Vault. |
-| Metric theo operation và scope alias | Gắn token, raw path, tenant ID vào label. |
-| Dùng canary giả ở môi trường test | Dùng credential thật rồi mong test không lộ. |
+| Log `error_family=permission` and classified status | `log.error("failed", exception)` when cause may hold payloads. |
+| Fixed API error codes, generic messages | Returning raw error bodies from Vault. |
+| Metrics by operation and scope alias | Attaching tokens, raw paths, or tenant IDs as labels. |
+| Synthetic canaries in test environments | Using real credentials hoping tests will not leak them. |
 
-Ví dụ các thao tác **không an toàn**:
+Examples of **unsafe** code:
 
 ```java
-// Không áp dụng:
+// Do not use:
 log.debug("KV secrets: {}", vaultResponse.getData());
 log.error("Vault read failed", originalException);
 throw new ResponseStatusException(
         HttpStatus.SERVICE_UNAVAILABLE, originalException.getMessage());
 ```
 
-`Throwable` có message và cause chain; một ngoại lệ của HTTP client có thể chứa raw response hoặc URL. Chỉ che `"password"` không đủ vì token có thể nằm ở `client_token`, wrapping token, private key, JSON lồng nhau hay dạng Base64/URL-encoded.
+A `Throwable` carries messages and a cause chain; an HTTP client exception can hold raw responses or URLs. Redacting only `"password"` is insufficient because secrets can appear in `client_token`, wrapping tokens, private keys, nested JSON, or Base64/URL-encoded forms.
 
-Redaction bằng regex ở appender có thể giúp giảm sự cố, nhưng **không thay thế** việc không tạo log nhạy cảm từ đầu.
+Appender regex redaction can soften incidents, but **never replaces** avoiding sensitive log generation in the first place.
 
-## 4. Service Spring Vault: log trạng thái, không log secret
+## 4. Spring Vault Service: Log Status, Never Log Secrets
 
-Ví dụ một bean `VaultOperations` (thường là `VaultTemplate`) đã được cấu hình TLS, namespace, authentication workload và Vault ACL tối thiểu. Service đọc KV v2 tại mount `config`, key `app/runtime`, chỉ đưa hostname cho logic nội bộ.
+Suppose a `VaultOperations` bean (usually `VaultTemplate`) is configured with TLS, namespace, workload authentication, and minimal Vault ACLs. The service reads KV v2 at mount `config`, key `app/runtime`, exposing only the hostname to internal logic.
 
 ```java
 import java.util.Map;
@@ -126,9 +126,9 @@ public final class SafeVaultConfigReader {
             }
 
             log.info("event=vault_kv_read_ok scope=orders-config");
-            return host; // Nội bộ; controller không trả field này cho user.
+            return host; // Internal only; controller never returns this field to users.
         } catch (VaultException ex) {
-            // Không log ex, ex.getMessage(), raw HTTP body hoặc token.
+            // Never log ex, ex.getMessage(), raw HTTP body, or tokens.
             log.warn("event=vault_kv_failed scope=orders-config");
             throw new SecretBackendUnavailableException();
         }
@@ -142,13 +142,13 @@ final class SecretBackendUnavailableException extends RuntimeException {
 }
 ```
 
-Ví dụ **không giữ `VaultException` làm cause** của ngoại lệ truyền sang API, vì nhiều hệ thống logging sẽ tự in cause khi exception bị bắt ở tầng trên. Đổi lại, cần thu thập metadata chẩn đoán an toàn như event code, status đã phân loại, latency và correlation ID. Lỗi lập trình ngoài `VaultException` cần được xử lý bởi global error handler an toàn, không nên bị im lặng hoặc retry vô hạn.
+The example **does not preserve `VaultException` as the cause** of the exception propagated toward API boundaries, because many logging systems automatically print causes when exceptions are caught upstream. In exchange, collect safe diagnostic metadata such as event codes, classified status, latency, and correlation IDs. Programming errors outside `VaultException` must be handled by a safe global error handler rather than swallowed or retried endlessly.
 
-Đây là ví dụ về log hygiene, chưa quản lý TTL/lease của credential. Không xuất `VaultResponse` hoặc mật khẩu qua DTO API chỉ vì service đã không log nó.
+This example covers log hygiene and does not yet manage credential TTLs/leases. Never expose `VaultResponse` or passwords through API DTOs simply because the service avoided logging them.
 
-## 5. Trả lỗi REST bằng hợp đồng ổn định
+## 5. Returning REST Errors Under a Stable Contract
 
-Với Spring MVC, nên trả body có tập field cho phép (`code`, `message`, một `requestId` đã kiểm soát); không đưa exception, stack trace, raw Vault path, header hoặc response vào JSON.
+With Spring MVC, return a body restricted to allowlisted fields (`code`, `message`, a controlled `requestId`); never include exceptions, stack traces, raw Vault paths, headers, or responses in JSON.
 
 ```java
 import java.util.Map;
@@ -167,11 +167,11 @@ class SafeVaultApiErrors {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(Map.of(
                     "code", "DEPENDENCY_UNAVAILABLE",
-                    "message", "Không thể xử lý yêu cầu lúc này"));
+                    "message", "Unable to process request right now"));
     }
 }
 
-// Endpoint chỉ minh họa việc gọi reader và cách ánh xạ lỗi.
+// Endpoint illustrating calling the reader and mapping errors.
 @RestController
 class SafeDemoController {
     private final SafeVaultConfigReader reader;
@@ -188,21 +188,21 @@ class SafeDemoController {
 }
 ```
 
-Response lỗi mẫu:
+Sample error response:
 
 ```http
 HTTP/1.1 503 Service Unavailable
 Content-Type: application/json
 
 {"code":"DEPENDENCY_UNAVAILABLE",
- "message":"Không thể xử lý yêu cầu lúc này"}
+ "message":"Unable to process request right now"}
 ```
 
-Đây không phải thiết kế readiness nên sao chép ngay vào production: nếu probe gọi Vault quá thường xuyên, nó có thể tạo tải. Quyết định HTTP status cho API thật phải dựa trên hợp đồng nghiệp vụ; **không phải mọi lỗi Vault đều cần `503`**. Nếu ứng dụng còn exception khác, nên có error handler tổng quát trả mã lỗi không nhạy cảm thay vì trang stack trace.
+This is not a readiness design to copy blindly into production: if a probe hits Vault too frequently, it can add unnecessary load. Real API HTTP status choices must follow business contracts; **not every Vault failure warrants `503`**. If the application throws other exceptions, use a catch-all error handler returning non-sensitive codes instead of a stack trace page.
 
-## 6. Unit test: dùng canary và bắt log thật
+## 6. Unit Tests: Using Canaries and Capturing Real Logs
 
-`OutputCaptureExtension` của Spring Boot Test hỗ trợ bắt output của test. Kết hợp Mockito để giả lập `VaultOperations` và chèn **canary** giả vào response và exception. Phép thử phải chứng minh **event an toàn đã được ghi** đồng thời **canary không xuất hiện**.
+Spring Boot Test's `OutputCaptureExtension` captures test output. Combine it with Mockito to mock `VaultOperations` and inject fake **canaries** into responses and exceptions. The test must prove **the safe event was logged** while **the canary never appeared**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -268,11 +268,11 @@ class VaultSensitiveLogTest {
 }
 ```
 
-Hai test này xác nhận đoạn code được mock; **chưa** kiểm chứng logging của HTTP client thật, proxy, APM hoặc Spring Cloud Vault. Nếu test dùng backend không phát log qua output mà `CapturedOutput` quan sát được, hãy cấu hình test logging phù hợp. Khi cần kiểm tra exception throwable proxy/MDC/JSON encoder, dùng `Logback ListAppender` hoặc kiểm tra event đã serialize ở collector, không chỉ `getFormattedMessage()`.
+These two tests verify the mocked code path; they **do not yet** verify logging from real HTTP clients, proxies, APMs, or Spring Cloud Vault. If tests use a logging backend that writes elsewhere than `CapturedOutput` observes, configure test logging appropriately. When testing exception throwable proxies, MDC, or JSON encoders, use a `Logback ListAppender` or inspect serialized events at the collector, not merely `getFormattedMessage()`.
 
-## 7. Unit test HTTP response: `MockMvc` và log cùng lúc
+## 7. Unit Testing HTTP Responses: `MockMvc` and Logs Simultaneously
 
-Dùng cùng canary giả trong một exception, gọi controller và xác minh **cả HTTP body lẫn output**. Việc không tìm thấy secret trong response không đủ nếu log vẫn chứa nó.
+Inject the same dummy canary into an exception, invoke the controller, and verify **both the HTTP body and log output**. Omitting secrets from the response is not enough if logs still leak them.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -325,47 +325,47 @@ class VaultHttpErrorSafetyTest {
 }
 ```
 
-Có thể tăng độ chặt bằng cách parse JSON và **assert tập field chỉ gồm `code`, `message`** thay vì chỉ tìm substring. Đồng thời xem HTTP response headers có thông tin nhạy cảm hay không. Canary dùng trong test là chuỗi giả; không lấy token thật để “thử cho sát production”.
+You can tighten assertions by parsing the JSON and **asserting the key set contains only `code` and `message`** rather than merely substring matching. Also check whether HTTP response headers carry sensitive details. The test canary is a dummy string; never use a real token to "test closer to production".
 
-## 8. Các đường thành công cần kiểm thử riêng
+## 8. Success Paths That Require Dedicated Testing
 
-Nhiều hệ thống chỉ kiểm tra log khi gọi Vault thất bại mà bỏ sót các đường thành công:
+Many systems test logs only when Vault calls fail and miss the success paths:
 
-- **KV v2:** secret chứa password, API key, connection string; không log `getData()`, JSON hoặc object `VaultResponse`.
-- **AppRole/Kubernetes auth:** response thành công có `.auth.client_token`; login payload có SecretID/JWT; không in request/response.
-- **Transit:** `plaintext` trước khi Base64, `context`, ciphertext trả về và input decrypt; cấm payload trong HTTP trace.
-- **PKI:** `private_key` dạng PEM, CSR/certificate chain hoặc data cấp phát; không serializing response vào logger.
-- **Database dynamic credentials:** không log username/password, kể cả khi ghi event lease/rotation.
-- **Response wrapping:** không in `.wrap_info.token` hoặc token dùng cho `sys/wrapping/unwrap`; token một lần vẫn là bí mật.
+- **KV v2:** secrets containing passwords, API keys, connection strings; never log `getData()`, JSON, or `VaultResponse` objects.
+- **AppRole/Kubernetes auth:** successful responses contain `.auth.client_token`; login payloads carry SecretIDs/JWTs; never print requests/responses.
+- **Transit:** `plaintext` before Base64, sensitive `context`, returned ciphertext, and decrypt inputs; forbid payloads in HTTP traces.
+- **PKI:** PEM `private_key`, CSR/certificate chains, or issued data; never serialize responses to loggers.
+- **Database dynamic credentials:** never log username/password, even when recording lease/rotation events.
+- **Response wrapping:** never print `.wrap_info.token` or tokens passed to `sys/wrapping/unwrap`; single-use tokens are still secrets.
 
-Kiểm thử thành công phải đặt canary vào **đúng trường dữ liệu được trả về**, rồi kiểm tra output của logger/HTTP instrumentation; tránh chỉ mock một exception không chứa secret.
+Success-path tests must place canaries into the **exact returned data fields**, then inspect logger/HTTP instrumentation output rather than mocking only a secret-free exception.
 
-## 9. Ma trận kiểm thử bảo mật log
+## 9. Log Security Test Matrix
 
-| Mã | Kịch bản | Sink kiểm tra | PASS khi |
+| Code | Scenario | Sink Inspected | PASS When |
 | --- | --- | --- | --- |
-| S01 | KV thành công trả `password` giả | Application log | Không có canary; có event thành công. |
-| S02 | Vault exception có `X-Vault-Token` giả | App log và cause chain serialized | Không in token; log safe error code. |
-| S03 | `403` khi đọc KV | REST body/header | Không lộ path, token, raw Vault body. |
-| S04 | AppRole login có SecretID | Client/auth logs | Không in SecretID. |
-| S05 | Auth response chứa `client_token` | Startup log | Không log session token. |
-| S06 | Transit plaintext/ciphertext/context | Application/APM logs | Không chứa dữ liệu nghiệp vụ. |
-| S07 | PKI response có private-key marker | Log + CI artifacts | Không có PEM private key. |
-| S08 | Dynamic DB password | Lease/metrics | Chỉ thông tin trạng thái không nhạy cảm. |
-| S09 | Wrapping token được cấp và unwrap | Log + error response | Token không bị ghi. |
-| S10 | Namespace/path chứa tenant ID giả | Trace/metric labels | Không đưa ID nhạy cảm vào tag. |
-| S11 | Vault `429`, `503`, timeout | Retry/error logs | Không chứa raw response/headers. |
-| S12 | JSON encoder với MDC/throwable | Log collector | Field allowlist, không có payload. |
-| S13 | Actuator `/env`, `/configprops` | Endpoint quản trị | Không công khai token/config secret. |
-| S14 | Proxy hoặc HTTP wire logging | Ingress/APM backend test | Không log body/auth header. |
-| S15 | JUnit thất bại có chủ ý | CI report | Không đưa credential thật vào artifact. |
-| S16 | Nhiều tenant/namespace | Aggregated logs | Không trộn giá trị nhạy cảm giữa scope. |
+| S01 | Successful KV returns fake `password` | Application logs | No canary present; success event logged. |
+| S02 | Vault exception holds fake `X-Vault-Token` | App logs & serialized cause chain | Token not printed; safe error code logged. |
+| S03 | `403` reading KV | REST body/headers | No path, token, or raw Vault body exposed. |
+| S04 | AppRole login with SecretID | Client/auth logs | SecretID not printed. |
+| S05 | Auth response carries `client_token` | Startup logs | Session token not logged. |
+| S06 | Transit plaintext/ciphertext/context | Application/APM logs | Contains no business data. |
+| S07 | PKI response holds private-key marker | Logs + CI artifacts | No PEM private key present. |
+| S08 | Dynamic DB password | Leases/metrics | Non-sensitive state metadata only. |
+| S09 | Wrapping token issued and unwrapped | Logs + error responses | Token not recorded. |
+| S10 | Namespace/path holds fake tenant ID | Traces/metric labels | Sensitive IDs omitted from tags. |
+| S11 | Vault `429`, `503`, timeout | Retry/error logs | No raw responses/headers logged. |
+| S12 | JSON encoder with MDC/throwables | Log collector | Allowlisted fields only, no payloads. |
+| S13 | Actuator `/env`, `/configprops` | Admin endpoints | No tokens/config secrets exposed. |
+| S14 | Proxy or HTTP wire logging | Ingress/APM test backend | No bodies/auth headers logged. |
+| S15 | Intentional JUnit failure | CI reports | No real credentials dumped into artifacts. |
+| S16 | Multiple tenants/namespaces | Aggregated logs | No sensitive values mixed across scopes. |
 
-**Để tránh dương tính giả**, mỗi test cần: (1) canary thật sự đi qua code path; (2) có positive control event/status xác nhận nhánh đã chạy; (3) kiểm tra sink cuối cùng chứ không chỉ logger trung gian; (4) phân biệt thất bại do Vault trả lỗi với DNS/TLS/timeout của môi trường test.
+**To prevent false positives**, each test needs: (1) the canary actually flowing through the code path; (2) a positive control event/status proving the branch executed; (3) checks at the final sink rather than just intermediate loggers; (4) clear separation between Vault-returned errors and test-environment DNS/TLS/timeout failures.
 
-## 10. Cấu hình Spring Boot: giảm bề mặt logging
+## 10. Spring Boot Configuration: Shrinking the Logging Surface
 
-Cấu hình nền tảng nên giữ HTTP client/Vault ở mức logging phù hợp, tắt phản hồi lỗi có thông điệp/stack trace và hạn chế Actuator:
+Baseline configuration should keep HTTP client/Vault logging at appropriate levels, suppress error messages/stack traces in responses, and restrict Actuator:
 
 ```yaml
 logging:
@@ -391,57 +391,57 @@ management:
       show-values: never
 ```
 
-**Đây không phải một cơ chế che secret tuyệt đối.** `INFO` vẫn có thể chứa mật khẩu nếu service chủ động log nó. HTTP interceptors, `WebClient` filters, Reactor Netty wiretap, proxy, API gateway, agent và APM có cơ chế riêng. Actuator cần Spring Security/network ACL; `health`/`info` cũng phải được xem xét dữ liệu trả về.
+**This is not an absolute secret shield.** `INFO` can still print passwords if a service actively logs them. HTTP interceptors, `WebClient` filters, Reactor Netty wiretap, proxies, API gateways, agents, and APMs each have independent controls. Actuator requires Spring Security/network ACLs; `health`/`info` outputs must also be reviewed.
 
-Kiểm tra `logback-spring.xml`, JSON encoder, MDC, Spring Cloud Vault bootstrap và cơ chế error serialization thực tế. Nếu cần mở DEBUG để chẩn đoán, không bật raw body hoặc header chứa token ở môi trường có secret thật.
+Inspect `logback-spring.xml`, JSON encoders, MDC, Spring Cloud Vault bootstrap, and real error serialization behavior. If DEBUG must be enabled for diagnostics, never enable raw bodies or token-bearing headers in environments holding real secrets.
 
-## 11. Integration test với Vault thật
+## 11. Integration Testing with a Real Vault
 
-Mockito chứng minh logic của service; **integration test** chứng minh đường Spring Vault/HTTP logging thực tế. Dùng Vault dev/Testcontainers **trong môi trường cô lập**, token chỉ dành cho test và dữ liệu canary.
+Mockito proves service logic; **integration tests** verify real Spring Vault/HTTP logging paths. Use Vault dev/Testcontainers in an **isolated environment** with test-only tokens and canary data.
 
-1. Provision KV v2 test với password và API key giả. Cấp workload token có policy tối thiểu.
-2. Khởi tạo `VaultTemplate` bằng HTTP client thực; đọc KV thành công rồi xác nhận application logs không có canary.
-3. Tạo lỗi có kiểm soát: thiếu ACL, path 404, Transit ciphertext không hợp lệ, PKI role sai, token bị revoke, timeout.
-4. Thu stdout/stderr của ứng dụng, log đã đi qua encoder, HTTP error body và trace/proxy output nếu hệ thống có.
-5. Quét canary theo dạng gốc, Base64, URL-encoded và JSON escaping, kể cả trong stack trace và metadata.
-6. Kiểm tra event code an toàn, HTTP status đúng và không có credential trong CI artifacts.
+1. Provision test KV v2 with a dummy password and API key. Issue a least-privilege workload token.
+2. Initialize `VaultTemplate` with the real HTTP client; read KV successfully and verify application logs contain no canary.
+3. Trigger controlled failures: missing ACL, 404 path, invalid Transit ciphertext, wrong PKI role, revoked token, timeout.
+4. Capture app stdout/stderr, encoder-processed logs, HTTP error bodies, and trace/proxy output if present.
+5. Scan for the canary in raw, Base64, URL-encoded, and JSON-escaped forms, including inside stack traces and metadata.
+6. Verify safe event codes, accurate HTTP statuses, and zero credentials in CI artifacts.
 
-Ví dụ chỉ dùng giá trị giả:
+Dummy-value-only example:
 
 ```bash
-# Giả định đã bật mount KV v2 "config-test" ở Vault lab.
+# Assumes KV v2 mount "config-test" is enabled in lab Vault.
 vault kv put -mount=config-test log-check \
   password=CANARY-DB-PASSWORD-ONLY-FOR-TEST \
   api-key=CANARY-API-KEY-ONLY-FOR-TEST
 
-# Chỉ chạy với token test có quyền đọc.
+# Run only with a test token holding read permission.
 vault kv get -mount=config-test log-check
 ```
 
-Lệnh cuối **in canary ra terminal**, chỉ phù hợp cho fixture giả; tuyệt đối không thay canary bằng mật khẩu thật. Tránh `set -x` hoặc artifact chứa raw stdout của lệnh quản lý secret trong CI.
+The final command **prints the canary to the terminal**, suitable strictly for dummy fixtures; never substitute a real password for the canary. Avoid `set -x` or CI artifacts capturing raw stdout of secret-management commands.
 
-`CapturedOutput` không thấy log của gateway hay APM. Test end-to-end cần kiểm tra output từ sink thử nghiệm nhưng tránh sao chép request Vault production sang hệ thống log mới chỉ để kiểm thử. **Vault audit log** là một kênh riêng: Vault áp dụng HMAC cho nhiều trường tùy cấu hình audit device, nhưng cần kiểm tra field được miễn HMAC, quyền đọc sink và chính sách lưu trữ; không mặc nhiên coi mọi audit log là không nhạy cảm.
+`CapturedOutput` does not see gateway or APM logs. End-to-end tests must inspect test-sink outputs without copying production Vault requests into a new log system just for testing. **Vault audit logs** are a separate channel: Vault HMACs many fields depending on audit device configuration, yet you must check un-HMAC'd exempt fields, sink read permissions, and retention policies; never assume all audit logs are non-sensitive by default.
 
-## 12. Kiểm tra biến thể và dữ liệu đã biến đổi
+## 12. Checking Variants and Transformed Data
 
-Secret có thể được đưa qua nhiều cách encode/format khác nhau. Tìm chỉ chuỗi gốc đôi khi bỏ sót.
+Secrets can be transformed across multiple encodings/formats. Searching only for the literal raw string can miss leaks.
 
-| Biến thể | Cách kiểm tra |
+| Variant | How to Check |
 | --- | --- |
-| Raw value | Tìm đúng canary trong log/API/traces. |
-| Base64 | Tìm Base64 của canary khi plaintext Transit được encode. |
-| URL-encoded | Tìm giá trị encode trong URL/query nếu client mắc lỗi. |
-| JSON escaped | Parse structured log, kiểm tra mọi field sau decode. |
-| PEM multiline | Tìm marker `BEGIN PRIVATE KEY` và nội dung giả. |
-| Cause chain | Kiểm tra stack trace/throwable proxy đã serialize. |
-| MDC/APM baggage | Kiểm tra attributes/tags thay vì chỉ message. |
-| Truncated log | Kiểm tra cả đoạn/tiền tố nhận diện của canary. |
+| Raw value | Search logs/APIs/traces for exact canary. |
+| Base64 | Search for Base64-encoded canary when Transit plaintext is encoded. |
+| URL-encoded | Search URLs/queries for encoded values in case clients misbehave. |
+| JSON escaped | Parse structured logs and check all fields post-decoding. |
+| PEM multiline | Search for `BEGIN PRIVATE KEY` markers and dummy content. |
+| Cause chain | Inspect serialized stack traces/throwable proxies. |
+| MDC/APM baggage | Inspect attributes/tags, not just log messages. |
+| Truncated logs | Search for distinguishing substrings/prefixes of the canary. |
 
-Một filter chỉ che từ khóa `"password"` không phát hiện được token dưới `client_token` hoặc SecretID được đổi tên. Redaction bằng regex phải có test cho JSON lồng nhau, Base64, escaped content và PEM, nhưng vẫn chỉ là lớp dự phòng.
+A filter that masks only `"password"` misses tokens under `client_token` or renamed SecretIDs. Regex redaction must have tests for nested JSON, Base64, escaped content, and PEM, yet remains strictly a fallback defense.
 
-## 13. Phân loại lỗi để vẫn có khả năng quan sát
+## 13. Classifying Errors While Preserving Observability
 
-Có thể log **metadata đã được duyệt**, ví dụ:
+You can log **approved metadata**, for example:
 
 ```text
 event=vault_kv_failed
@@ -453,41 +453,41 @@ duration_ms=79
 correlation_id=req-server-generated-42
 ```
 
-`error_family` phải được phân loại từ status/exception type đã kiểm chứng, **không** lấy nguyên `ex.getMessage()`. `403` có thể do ACL, token, namespace hoặc auth; đừng ghi kết luận thiếu căn cứ. `429` trên `/sys/health` có thể là HA standby, khác quota `429` trên API nghiệp vụ.
+`error_family` must be classified from verified status/exception types, **not** by forwarding raw `ex.getMessage()`. `403` may stem from ACLs, tokens, namespaces, or auth; avoid unsupported assumptions. `429` on `/sys/health` can indicate HA standby, differing from business-API quota `429`s.
 
-Tránh lưu `VaultResponse`, `HttpHeaders` hay nguyên `Throwable` vào field JSON `data`. Nếu cần theo dõi lỗi hạ tầng, dùng latency, tỉ lệ thất bại, loại operation và request ID nội bộ. Không dùng raw Vault token, SecretID, plaintext hay path chứa người dùng làm correlation ID.
+Avoid storing `VaultResponse`, `HttpHeaders`, or raw `Throwable` inside a JSON `data` field. To monitor infrastructure failures, track latency, failure rates, operation types, and internal request IDs. Never use raw Vault tokens, SecretIDs, plaintext, or user-identifying paths as correlation IDs.
 
-## 14. Ứng phó khi phát hiện bí mật xuất hiện trong log
+## 14. Responding When Secrets Appear in Logs
 
-Nếu test phát hiện canary: **FAIL** và sửa đúng vị trí tạo log; không tắt log trong test để “qua bài”. Thêm regression test chạy qua cả đường thành công và thất bại.
+If tests detect a canary: **FAIL** and fix the exact emission site; never silence logs in tests just to "pass". Add a regression test exercising both success and failure paths.
 
-Nếu **secret thật** đã lộ qua log hoặc lỗi HTTP:
+If a **real secret** leaked into logs or HTTP errors:
 
-1. Giới hạn ngay quyền truy cập log store, CI artifacts, trace, proxy và hệ thống có thể đã sao chép dữ liệu.
-2. Thu hồi/rotate Vault token, SecretID, mật khẩu database hoặc private key liên quan theo runbook. Một số credential cần revoke ở hệ thống đích.
-3. Đối chiếu audit logs và thời điểm truy cập để đánh giá nguy cơ lạm dụng.
-4. Xóa/hạn chế bản sao dữ liệu bị lộ trong log store theo chính sách, nhưng không coi việc xóa một bản log là thay cho rotate.
-5. Sửa code/config, chạy lại unit/integration tests và cập nhật quy trình review; kiểm soát ai có thể bật DEBUG/TRACE.
-6. Rà soát Vault ACL, TTL token, Actuator, quyền đọc log và chu kỳ giữ artifact.
+1. Immediately restrict access to log stores, CI artifacts, traces, proxies, and systems that may have replicated the data.
+2. Revoke/rotate the affected Vault tokens, SecretIDs, database passwords, or private keys per runbook. Some credentials require revocation on target systems.
+3. Correlate audit logs and access timestamps to assess abuse risk.
+4. Purge/restrict exposed copies in log stores per policy, while never treating log deletion as a substitute for rotation.
+5. Fix code/config, re-run unit/integration tests, and update review gates; restrict who can enable DEBUG/TRACE.
+6. Audit Vault ACLs, token TTLs, Actuator exposure, log-read permissions, and artifact retention windows.
 
-Tính dùng một lần của response wrapping token không bảo vệ nếu kẻ khác đọc log rồi unwrap trước workload thật. Cần phân biệt token bị tiêu thụ với token hết hạn và xác minh qua audit trước khi kết luận.
+The single-use nature of a response wrapping token offers no protection if an attacker reads the log and unwraps it before the real workload. Distinguish consumed tokens from expired tokens and verify via audit logs before drawing conclusions.
 
-## 15. Checklist và tiêu chí hoàn thành
+## 15. Checklist and Completion Criteria
 
-- [ ] Không serialize `VaultResponse`, auth response, raw HTTP body/header hoặc exception có thể chứa secret.
-- [ ] API error schema chỉ có field đã cho phép; không xuất stack trace, exception message hoặc tenant/path nhạy cảm.
-- [ ] Unit test dùng canary giả ở **cả success và error**, có positive control chứng minh nhánh thực sự chạy.
-- [ ] Kiểm tra log formatter/MDC/throwable và HTTP response; không chỉ tìm trong một `log.info`.
-- [ ] Integration test dùng Spring Vault client thật, kiểm tra proxy/APM/collector và CI outputs khi áp dụng.
-- [ ] Kiểm tra các dạng raw, Base64, JSON, URL-encoded, PEM và cause chain.
-- [ ] Cấu hình DEBUG/TRACE, Actuator, gateway và quyền truy cập log được kiểm soát.
-- [ ] Có quy trình rotate/revoke, giới hạn phạm vi và điều tra nếu dữ liệu thật đã bị lộ.
+- [ ] Never serialize `VaultResponse`, auth responses, raw HTTP bodies/headers, or secret-bearing exceptions.
+- [ ] API error schemas contain allowlisted fields only; never emit stack traces, raw exception messages, or sensitive tenants/paths.
+- [ ] Unit tests use dummy canaries on **both success and error paths**, with positive controls proving branches actually execute.
+- [ ] Inspect log formatters/MDC/throwables and HTTP responses, not merely a single `log.info`.
+- [ ] Integration tests use a real Spring Vault client, inspecting proxies/APMs/collectors and CI outputs when applicable.
+- [ ] Check raw, Base64, JSON, URL-encoded, PEM, and cause-chain variants.
+- [ ] Control DEBUG/TRACE settings, Actuator, gateways, and log-read access.
+- [ ] Have rotation/revocation, containment, and investigation procedures ready if real data ever leaks.
 
-**Tiêu chí đạt:** có thể chứng minh bằng test rằng canary nhạy cảm đã được đưa vào request, response và ngoại lệ của Vault **không xuất hiện trong log hoặc thông báo lỗi thuộc phạm vi kiểm tra**, trong khi event an toàn và thông tin lỗi nghiệp vụ dự kiến vẫn có mặt.
+**Completion criterion:** tests demonstrate that sensitive canaries injected into Vault requests, responses, and exceptions **never appear in logs or error messages within the test scope**, while safe observability events and expected business error details remain present.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Vault — [VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html) và [Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
+- Spring Vault — [VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html) and [Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 - HashiCorp Vault — [Audit devices](https://developer.hashicorp.com/vault/docs/audit).
-- Spring Boot — [OutputCaptureExtension](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/system/OutputCaptureExtension.html), [Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) và [Logging](https://docs.spring.io/spring-boot/reference/features/logging.html).
-- Spring Framework — [MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html) và [Exception Handling](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html).
+- Spring Boot — [OutputCaptureExtension](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/test/system/OutputCaptureExtension.html), [Actuator](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html), and [Logging](https://docs.spring.io/spring-boot/reference/features/logging.html).
+- Spring Framework — [MockMvc](https://docs.spring.io/spring-framework/reference/testing/mockmvc.html) and [Exception Handling](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-exceptionhandler.html).

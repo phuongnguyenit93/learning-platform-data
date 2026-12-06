@@ -1,18 +1,18 @@
-# Thay đổi tập bản ghi phù hợp điều kiện (phantom read)
+# Changes to the Matching Record Set (Phantom Read)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện **phantom read** khi một giao dịch chạy lại cùng một điều kiện tìm kiếm nhưng nhận được tập bản ghi khác do giao dịch khác đã commit.
-- Phân biệt phantom read với **dirty read**, **non-repeatable read** và một thay đổi do chính giao dịch đang đọc tạo ra.
-- Tự dựng lịch thực thi hai phiên PostgreSQL để quan sát phantom read ở `READ COMMITTED` và đối chiếu với `REPEATABLE READ`.
-- Giải thích vai trò của snapshot, MVCC, predicate, chỉ mục và khóa đối với tính ổn định của tập kết quả.
-- Thiết kế ranh giới giao dịch trong Java để đọc nhất quán, đồng thời bảo vệ quy tắc nghiệp vụ khi nhiều giao dịch cùng kiểm tra rồi ghi.
+- Identify a **phantom read** when a transaction re-runs the same search condition and receives a different set of records because another transaction has committed.
+- Distinguish phantom reads from **dirty reads**, **non-repeatable reads**, and changes made by the reading transaction itself.
+- Construct a two-session PostgreSQL execution schedule to observe phantom reads at `READ COMMITTED` and contrast with `REPEATABLE READ`.
+- Explain the role of snapshots, MVCC, predicates, indexes, and locks in result-set stability.
+- Design transaction boundaries in Java for consistent reads while protecting business rules when multiple transactions concurrently check and write.
 
-## 1. Phantom read là gì và vì sao xuất hiện?
+## 1. What Is a Phantom Read and Why Does It Appear?
 
-Giả sử một dịch vụ đăng ký lớp học có bảng `registration`. Nhân viên mở báo cáo các đơn đang chờ duyệt cho một lớp:
+Suppose a class-registration service has a `registration` table. A staff member opens a report of pending requests for a class:
 
 ```sql
 SELECT id, student_id
@@ -21,68 +21,68 @@ WHERE class_id = 42 AND status = 'PENDING'
 ORDER BY id;
 ```
 
-Lần đầu, truy vấn trả về hai đơn có `id = 101` và `id = 102`. Trong lúc nhân viên vẫn đang thao tác trong cùng một giao dịch, một request khác thêm đơn `id = 103` thỏa cùng điều kiện rồi `COMMIT`. Nếu nhân viên chạy lại chính câu truy vấn trên và nhận ba hàng, tập kết quả đã có thêm một hàng như “xuất hiện từ hư không” trong góc nhìn ban đầu của người đọc. Hiện tượng đó gọi là **phantom read** (đọc bóng ma).
+The first time, the query returns two requests with `id = 101` and `id = 102`. While the staff member is still working within the same transaction, another request inserts request `id = 103` matching the same condition and executes `COMMIT`. If the staff member re-runs the exact same query and receives three rows, the result set has gained a row as if "appearing out of thin air" from the reader's initial perspective. That phenomenon is called a **phantom read**.
 
-Điểm cốt lõi không nằm ở giá trị của một hàng riêng lẻ mà ở **tập hàng thỏa một predicate**, tức điều kiện lọc của truy vấn. Trong khoảng giữa hai lần đọc, giao dịch khác có thể:
+The core issue does not lie in the value of an individual row, but in **the set of rows matching a predicate**—that is, the query's filter condition. Between the two reads, another transaction can:
 
-- `INSERT` một hàng mới phù hợp điều kiện, khiến tập kết quả tăng.
-- `DELETE` một hàng đang phù hợp điều kiện, khiến tập kết quả giảm.
-- `UPDATE` một hàng để nó **bắt đầu** hoặc **ngừng** thỏa điều kiện, khiến hàng đi vào hoặc ra khỏi tập kết quả.
+- `INSERT` a new row matching the condition, causing the result set to grow.
+- `DELETE` a row currently matching the condition, causing the result set to shrink.
+- `UPDATE` a row so that it **begins** or **stops** matching the condition, causing the row to enter or leave the result set.
 
-Một predicate có thể là `status = 'PENDING'`, `price BETWEEN 100 AND 200`, `created_at >= ...`, một tập điều kiện `AND/OR`, hoặc điều kiện qua truy vấn có `JOIN` và `EXISTS`. Phantom read không giới hạn ở các bảng có chỉ mục hoặc ở truy vấn `COUNT(*)`.
+A predicate can be `status = 'PENDING'`, `price BETWEEN 100 AND 200`, `created_at >= ...`, a combination of `AND/OR` conditions, or a condition in a query using `JOIN` and `EXISTS`. Phantom reads are not limited to indexed tables or `COUNT(*)` queries.
 
-Phantom read là một hiện tượng về **tính cô lập giao dịch**. Nó có thể xảy ra dù từng câu SQL hợp lệ, từng giao dịch commit nguyên tử và không có dữ liệu hỏng. Vấn đề là người đọc mong chờ tập kết quả ổn định trong phạm vi giao dịch nhưng cơ chế cô lập đang cho phép mỗi lần đọc thấy một thời điểm khác nhau.
+A phantom read is a phenomenon of **transaction isolation**. It can occur even when every SQL statement is valid, every transaction commits atomically, and no data is corrupted. The issue is that the reader expects a stable result set within the transaction scope while the isolation mechanism allows each read to see a different point in time.
 
-Trong module `DATA_PERSISTENCE_FUNDAMENTALS`, nhận diện phantom read giúp người học hiểu mối liên hệ giữa mô hình dữ liệu, truy vấn, cô lập, kiểm soát đồng thời và ranh giới persistence của Java. Nó cũng giúp phân biệt lựa chọn **đúng đắn về giao dịch** với lựa chọn **tối ưu hiệu năng bằng chỉ mục**.
+In the `DATA_PERSISTENCE_FUNDAMENTALS` module, identifying phantom reads helps learners understand the relationship between data models, queries, isolation, concurrency control, and Java persistence boundaries. It also helps distinguish **transaction correctness** choices from **index performance optimization** choices.
 
-## 2. Mô hình hai giao dịch: điều kiện giống nhau, tập hàng khác nhau
+## 2. Two-Transaction Model: Same Condition, Different Row Set
 
-Ký hiệu:
+Notation:
 
-- **T1**: giao dịch đọc báo cáo đăng ký lớp 42.
-- **T2**: giao dịch tạo thêm đăng ký lớp 42.
-- **P**: điều kiện `class_id = 42 AND status = 'PENDING'`.
-- **R(P, t)**: tập hàng mà một lần đọc theo P nhìn thấy tại thời điểm t, dưới quy tắc cô lập đang áp dụng.
+- **T1**: transaction reading the registration report for class 42.
+- **T2**: transaction creating an additional registration for class 42.
+- **P**: predicate `class_id = 42 AND status = 'PENDING'`.
+- **R(P, t)**: the set of rows seen by a read under P at time t, under the active isolation rules.
 
-Kịch bản:
+Scenario:
 
-| Bước | T1: giao dịch báo cáo | T2: giao dịch tạo đăng ký | Tập hàng P mà T1 thấy |
+| Step | T1: report transaction | T2: registration creation transaction | Row set for P seen by T1 |
 | --- | --- | --- | --- |
 | 1 | `BEGIN` | | |
 | 2 | `SELECT ... WHERE P` | | `{101, 102}` |
 | 3 | | `BEGIN; INSERT ... id = 103` | |
 | 4 | | `COMMIT` | |
-| 5 | `SELECT ... WHERE P` lần nữa | | `{101, 102, 103}` |
+| 5 | `SELECT ... WHERE P` again | | `{101, 102, 103}` |
 | 6 | `COMMIT` | | |
 
-Nếu mức cô lập cho phép T1 quan sát commit của T2 ở bước 5, ta có:
+If the isolation level allows T1 to observe T2's commit at step 5, we have:
 
 \[
 R(P, t_1) \neq R(P, t_2)
 \]
 
-Trong đó, **P không thay đổi** và cả hai lần đọc đều nằm trong **cùng giao dịch T1**. Phần tử mới trong tập là “phantom”. Để kết luận đúng, phải xác minh hàng 103 đến từ một giao dịch **khác**, đã commit giữa hai lần đọc; việc T1 tự thêm hàng và sau đó đọc thấy hàng mình vừa thêm là hành vi bình thường, không phải ví dụ phantom read do giao dịch khác gây ra.
+Here, **P did not change** and both reads occurred inside **the same transaction T1**. The new element in the set is the "phantom". To conclude accurately, verify that row 103 came from a **different** transaction that committed between the two reads; T1 inserting a row itself and then reading the row it just inserted is normal behavior, not a phantom read caused by another transaction.
 
 ```mermaid
 sequenceDiagram
-    participant T1 as T1 - Báo cáo
-    participant DB as Cơ sở dữ liệu
-    participant T2 as T2 - Đăng ký
-    T1->>DB: SELECT các đơn PENDING của lớp 42
+    participant T1 as T1 - Report
+    participant DB as Database
+    participant T2 as T2 - Registration
+    T1->>DB: SELECT PENDING orders for class 42
     DB-->>T1: 101, 102
-    T2->>DB: BEGIN; INSERT đơn 103
+    T2->>DB: BEGIN; INSERT order 103
     T2->>DB: COMMIT
-    T1->>DB: SELECT lại cùng điều kiện
+    T1->>DB: SELECT again with same condition
     DB-->>T1: 101, 102, 103 (READ COMMITTED)
 ```
 
-**Lưu ý:** sơ đồ mô tả kết quả ở `READ COMMITTED` của PostgreSQL; một mức cô lập mạnh hơn có thể giữ nguyên tập nhìn thấy trong T1. Thời điểm mỗi giao dịch bắt đầu và thời điểm snapshot được thiết lập đều quan trọng.
+**Note:** the diagram illustrates the result under PostgreSQL's `READ COMMITTED`; a stronger isolation level can keep the visible set unchanged in T1. Both when each transaction starts and when the snapshot is established matter.
 
-## 3. Thực hành có thể tái hiện trên PostgreSQL
+## 3. Reproducible Practice on PostgreSQL
 
-### 3.1. Tạo bảng và dữ liệu ban đầu
+### 3.1. Create the Table and Initial Data
 
-Chạy khối sau **một lần** trên cơ sở dữ liệu thử nghiệm. Không chạy các thao tác tạo bảng hoặc xóa dữ liệu trên production.
+Run the following block **once** on a test database. Do not run table-creation or data-deletion operations on production.
 
 ```sql
 CREATE TABLE registration (
@@ -102,35 +102,35 @@ VALUES
     (301, 99, 9004, 'PENDING');
 ```
 
-Có bốn hàng trong bảng, nhưng chỉ **101 và 102** thỏa predicate P. Hàng 201 khác `status`; hàng 301 khác `class_id`. Hai hàng này giúp minh họa rằng phantom read liên quan đến *điều kiện truy vấn*, chứ không phải cứ tổng số hàng của bảng thay đổi là có phantom trong kết quả đang xét.
+There are four rows in the table, but only **101 and 102** satisfy predicate P. Row 201 has a different `status`; row 301 has a different `class_id`. These two rows illustrate that phantom reads relate to the *query predicate*, not that any change in the table's total row count automatically creates a phantom in the result under examination.
 
-Mở **hai phiên/kết nối SQL độc lập**, gọi là phiên A và phiên B. Thực hiện các bước theo đúng thứ tự, đừng chạy toàn bộ hai khối liên tiếp trong cùng một kết nối.
+Open **two independent SQL sessions/connections**, called Session A and Session B. Execute the steps in exact order; do not run both blocks sequentially inside a single connection.
 
-### 3.2. Phiên A — giữ giao dịch đọc mở
+### 3.2. Session A — Keep the Read Transaction Open
 
 ```sql
--- Phiên A: bước A1
+-- Session A: step A1
 BEGIN ISOLATION LEVEL READ COMMITTED;
 
 SELECT id, student_id
 FROM registration
 WHERE class_id = 42 AND status = 'PENDING'
 ORDER BY id;
--- Kỳ vọng: 101, 102
+-- Expected: 101, 102
 
 SELECT COUNT(*) AS pending_count
 FROM registration
 WHERE class_id = 42 AND status = 'PENDING';
--- Kỳ vọng: 2
+-- Expected: 2
 
--- Tạm dừng tại đây. Chạy toàn bộ bước B1 ở phiên B,
--- rồi quay về phiên A thực hiện bước A2.
+-- Pause here. Run all of step B1 in Session B,
+-- then return to Session A to execute step A2.
 ```
 
-### 3.3. Phiên B — thêm hàng rồi commit
+### 3.3. Session B — Insert a Row and Commit
 
 ```sql
--- Phiên B: bước B1, chạy sau A1 và trước A2
+-- Session B: step B1, run after A1 and before A2
 BEGIN;
 
 INSERT INTO registration (id, class_id, student_id, status)
@@ -139,104 +139,104 @@ VALUES (103, 42, 9005, 'PENDING');
 COMMIT;
 ```
 
-### 3.4. Phiên A — đọc lại cùng điều kiện
+### 3.4. Session A — Re-read with the Same Condition
 
 ```sql
--- Phiên A: bước A2, vẫn trong giao dịch A1
+-- Session A: step A2, still inside transaction A1
 SELECT id, student_id
 FROM registration
 WHERE class_id = 42 AND status = 'PENDING'
 ORDER BY id;
--- Kỳ vọng: 101, 102, 103
+-- Expected: 101, 102, 103
 
 SELECT COUNT(*) AS pending_count
 FROM registration
 WHERE class_id = 42 AND status = 'PENDING';
--- Kỳ vọng: 3
+-- Expected: 3
 
 COMMIT;
 ```
 
-**Kết quả quan sát:** T1 đã chạy lại cùng `WHERE` và `ORDER BY` nhưng nhận thêm hàng 103. Đó là phantom read. Không có dirty read vì T2 đã commit trước khi T1 đọc thấy 103. Một lần chạy truy vấn trong từng bước vẫn là một thao tác hợp lệ; điều không ổn định là **kết quả giữa hai câu lệnh trong cùng transaction**.
+**Observed result:** T1 re-ran the same `WHERE` and `ORDER BY` but received an additional row, 103. That is a phantom read. There is no dirty read because T2 committed before T1 saw 103. Each query execution in each step remains a valid operation; what is unstable is **the result across two statements within the same transaction**.
 
-### 3.5. Nếu T2 rollback thì sao?
+### 3.5. What If T2 Rolls Back?
 
-Thử lại trên bộ dữ liệu đã reset, cho T2 `INSERT` hàng 103 rồi `ROLLBACK` thay vì `COMMIT`. Phiên A không đọc thấy 103 trong PostgreSQL `READ COMMITTED`. PostgreSQL không lộ dữ liệu chưa commit cho phiên đọc thông thường; điều này phân biệt phantom read với dirty read.
+Repeat on reset data, having T2 `INSERT` row 103 and then `ROLLBACK` instead of `COMMIT`. Session A does not see 103 in PostgreSQL `READ COMMITTED`. PostgreSQL does not expose uncommitted data to a normal reading session; this distinguishes phantom reads from dirty reads.
 
-### 3.6. Biến thể: hàng đi ra hoặc đi vào điều kiện
+### 3.6. Variants: Rows Entering or Leaving the Condition
 
-Với dữ liệu ban đầu, ngoài thao tác `INSERT`, T2 có thể dùng:
+With the initial data, besides `INSERT`, T2 could use:
 
 ```sql
--- Hàng 201 vốn không phù hợp P, nay đi vào tập kết quả.
+-- Row 201 originally did not match P, now enters the result set.
 UPDATE registration
 SET status = 'PENDING'
 WHERE id = 201;
 
--- Hoặc hàng 102 vốn phù hợp P, nay rời khỏi tập kết quả.
+-- Or row 102 originally matched P, now leaves the result set.
 UPDATE registration
 SET status = 'APPROVED'
 WHERE id = 102;
 
--- Hoặc xóa hẳn hàng 102 khỏi tập kết quả.
+-- Or delete row 102 completely from the result set.
 DELETE FROM registration WHERE id = 102;
 ```
 
-Đây là **các biến thể độc lập** để thử sau khi reset dữ liệu, không phải các lệnh cần chạy nối tiếp trên cùng một bộ dữ liệu. Trong mỗi biến thể, T2 phải commit giữa hai lần T1 chạy lại cùng điều kiện. Khi có `UPDATE` ảnh hưởng đến hàng đã tồn tại, hiện tượng quan sát có thể đồng thời liên quan đến non-repeatable read; cách gọi phụ thuộc việc ta đang theo dõi một hàng cụ thể hay **toàn bộ tập hàng thỏa predicate**.
+These are **independent variants** to test after resetting data, not statements to run sequentially on the same dataset. In each variant, T2 must commit between T1's two runs of the same predicate. When an `UPDATE` affects an existing row, the observed phenomenon can simultaneously relate to non-repeatable read; the naming depends on whether we are tracking one specific row or **the entire set of rows matching the predicate**.
 
-## 4. Phân biệt phantom read với những hiện tượng gần giống
+## 4. Distinguishing Phantom Reads from Similar Phenomena
 
-| Hiện tượng | Điều T1 quan sát | Tình huống cốt lõi | Khác biệt |
+| Phenomenon | What T1 observes | Core scenario | Difference |
 | --- | --- | --- | --- |
-| **Dirty read** | Thấy giá trị T2 chưa commit | T2 sửa một hàng, T1 thấy thay đổi rồi T2 rollback | Phụ thuộc vào dữ liệu **chưa commit**; PostgreSQL không cho phép dirty read |
-| **Non-repeatable read** | Đọc lại cùng hàng và thấy giá trị khác hoặc hàng biến mất | T1 đọc `registration.id = 101`; T2 cập nhật `status` và commit; T1 đọc lại | Theo dõi **một hàng xác định** |
-| **Phantom read** | Chạy lại cùng predicate, thấy tập hàng tăng hoặc giảm | T2 insert/delete/update một hàng vào/ra tập `class_id = 42 AND status = 'PENDING'` | Theo dõi **tập hàng thỏa điều kiện** |
-| **Read skew** | Ghép dữ liệu đọc từ các thời điểm khác nhau | T1 đọc số dư A, T2 chuyển tiền rồi commit, T1 đọc B | Tổ hợp dữ liệu từ các snapshot khác nhau có thể không đại diện trạng thái nhất quán |
+| **Dirty read** | Sees an uncommitted value from T2 | T2 modifies a row, T1 sees the change, then T2 rolls back | Depends on **uncommitted** data; PostgreSQL does not allow dirty reads |
+| **Non-repeatable read** | Re-reads the same row and sees a different value or row disappearance | T1 reads `registration.id = 101`; T2 updates `status` and commits; T1 re-reads | Tracks **a specific row** |
+| **Phantom read** | Re-runs the same predicate and sees the row set grow or shrink | T2 inserts/deletes/updates a row into/out of `class_id = 42 AND status = 'PENDING'` | Tracks **the set of rows matching a condition** |
+| **Read skew** | Combines reads from different points in time | T1 reads balance A, T2 transfers funds and commits, T1 reads B | Combining data from different snapshots may not represent a consistent state |
 
-Ba câu hỏi giúp nhận diện phantom read:
+Three questions help identify a phantom read:
 
-1. Hai lần đọc có diễn ra **trong cùng một giao dịch T1** không?
-2. T1 có đọc lại **cùng một điều kiện tìm kiếm**, trong khi T2 thay đổi dữ liệu có liên quan và commit ở giữa không?
-3. Sau commit của T2, **tập bản ghi T1 nhận được** có khác lần đầu không?
+1. Did both reads take place **within the same transaction T1**?
+2. Did T1 re-read **the same search condition**, while T2 modified relevant data and committed in between?
+3. After T2's commit, did **the set of records T1 received** differ from the first time?
 
-Nếu chỉ nhìn hai lần tải trang trong **hai HTTP request riêng biệt**, có thể đó chỉ là dữ liệu thay đổi bình thường giữa hai giao dịch. Không nên gọi mọi lần kết quả đổi là lỗi phantom read của một transaction. Phân loại hiện tượng phải gắn với **ranh giới giao dịch** và mức cô lập cụ thể.
+If you are merely looking at two page loads in **two separate HTTP requests**, that may simply be normal data change between two transactions. Do not call every result change a phantom read bug of a single transaction. Classifying a phenomenon must be tied to **transaction boundaries** and a specific isolation level.
 
-## 5. Snapshot, MVCC và các mức cô lập ảnh hưởng thế nào?
+## 5. How Do Snapshots, MVCC, and Isolation Levels Affect This?
 
-PostgreSQL sử dụng **MVCC (Multi-Version Concurrency Control)**: dữ liệu có thể có nhiều phiên bản logic trong một khoảng thời gian, và một **snapshot** quyết định phiên bản nào được phép nhìn thấy. Từ đó, các mức cô lập quyết định liệu hai lần đọc trong T1 có cùng góc nhìn về những commit của T2 hay không.
+PostgreSQL uses **MVCC (Multi-Version Concurrency Control)**: data can have multiple logical versions over a period of time, and a **snapshot** determines which versions are permitted to be seen. From there, isolation levels determine whether two reads in T1 share the same view of T2's commits.
 
-### 5.1. PostgreSQL `READ COMMITTED`: snapshot theo câu lệnh
+### 5.1. PostgreSQL `READ COMMITTED`: Statement-Level Snapshot
 
-Đây là mức mặc định của PostgreSQL. Mỗi câu `SELECT` thông thường bắt đầu với snapshot mới, nên câu lệnh thứ hai có thể thấy các thay đổi mà giao dịch khác đã commit sau câu đầu. Chính vì thế, kịch bản ở mục 3 tạo phantom.
+This is PostgreSQL's default level. Each regular `SELECT` starts with a new snapshot, so the second statement can see changes committed by other transactions after the first statement. That is why the scenario in section 3 produces a phantom.
 
-Điều quan trọng: **một câu `SELECT` duy nhất có snapshot nhất quán ở cấp câu lệnh**. Trong ví dụ, `SELECT COUNT(*)` tự nó không “đếm được nửa cũ nửa mới” chỉ vì có ai đó commit khi câu lệnh đang chạy. Bất thường nằm ở **hai câu lệnh đọc kế tiếp**, khi snapshot có thể thay đổi.
+Importantly: **a single `SELECT` statement has a consistent snapshot at the statement level**. In the example, `SELECT COUNT(*)` by itself does not "count half old and half new" just because someone commits while the statement is running. The anomaly lies across **two consecutive read statements**, when the snapshot can change.
 
-### 5.2. PostgreSQL `REPEATABLE READ`: snapshot ổn định trong giao dịch
+### 5.2. PostgreSQL `REPEATABLE READ`: Transaction-Stable Snapshot
 
-Ở mức `REPEATABLE READ` của PostgreSQL, snapshot được thiết lập tại câu lệnh đầu tiên cần snapshot của giao dịch và được tái sử dụng cho các lần đọc tiếp theo. T2 có thể insert và commit, nhưng T1 vẫn nhìn tập hàng theo snapshot cũ cho đến khi T1 kết thúc giao dịch. PostgreSQL **ngăn phantom read ở `REPEATABLE READ`** bằng cơ chế này.
+At PostgreSQL's `REPEATABLE READ` level, the snapshot is established at the transaction's first statement that requires a snapshot and is reused for subsequent reads. T2 can insert and commit, yet T1 still sees the row set according to the old snapshot until T1 ends the transaction. PostgreSQL **prevents phantom reads at `REPEATABLE READ`** through this mechanism.
 
-Để thử lại, dùng bộ dữ liệu hiện có sau ví dụ trước (đã có 103) và chọn một ID chưa dùng (104). Phiên A:
+To test again, use the existing dataset after the previous example (which already has 103) and choose an unused ID (104). Session A:
 
 ```sql
--- Phiên A, bước A1
+-- Session A, step A1
 BEGIN ISOLATION LEVEL REPEATABLE READ;
 
 SELECT id
 FROM registration
 WHERE class_id = 42 AND status = 'PENDING'
 ORDER BY id;
--- Giả sử hiện có: 101, 102, 103
+-- Suppose current rows are: 101, 102, 103
 
--- Sau khi B đã COMMIT, vẫn trong phiên A:
+-- After B has COMMITted, still in Session A:
 SELECT id
 FROM registration
 WHERE class_id = 42 AND status = 'PENDING'
 ORDER BY id;
--- Vẫn: 101, 102, 103
+-- Still: 101, 102, 103
 
 COMMIT;
 
--- Giao dịch mới mới thấy những thay đổi đã commit:
+-- Only a new transaction sees committed changes:
 SELECT id
 FROM registration
 WHERE class_id = 42 AND status = 'PENDING'
@@ -244,7 +244,7 @@ ORDER BY id;
 -- 101, 102, 103, 104
 ```
 
-Phiên B, chạy giữa hai lần `SELECT` của A:
+Session B, run between A's two `SELECT` statements:
 
 ```sql
 BEGIN;
@@ -253,83 +253,83 @@ VALUES (104, 42, 9006, 'PENDING');
 COMMIT;
 ```
 
-Trong phép thử này, T1 phải chạy lần đọc đầu **trước** khi T2 commit để snapshot của T1 phản ánh trạng thái cũ. Chỉ `BEGIN` nhưng chưa thực hiện lệnh thiết lập snapshot rồi mới để T2 commit có thể dẫn tới kết quả khác kỳ vọng.
+In this test, T1 must run its first read **before** T2 commits so that T1's snapshot reflects the older state. Running only `BEGIN` without executing a snapshot-establishing statement before letting T2 commit can lead to a different result than expected.
 
-### 5.3. PostgreSQL `SERIALIZABLE`: tính đúng đắn mạnh hơn snapshot ổn định
+### 5.3. PostgreSQL `SERIALIZABLE`: Correctness Stronger Than a Stable Snapshot
 
-`SERIALIZABLE` hướng tới việc các giao dịch commit tạo ra kết quả tương đương một thứ tự chạy tuần tự nào đó. PostgreSQL dùng **Serializable Snapshot Isolation (SSI)** để theo dõi những phụ thuộc có thể gây ra lịch không tuần tự hóa được và có thể hủy một giao dịch bằng lỗi `SQLSTATE 40001` (`serialization_failure`). Ứng dụng phải sẵn sàng chạy lại **toàn bộ giao dịch**.
+`SERIALIZABLE` aims for committed transactions to produce results equivalent to some serial execution order. PostgreSQL uses **Serializable Snapshot Isolation (SSI)** to track dependencies that could create non-serializable schedules and may abort a transaction with `SQLSTATE 40001` (`serialization_failure`). The application must be prepared to retry **the entire transaction**.
 
-Với giao dịch chỉ đọc lặp lại trong ví dụ, `REPEATABLE READ` đã đủ để giữ tập kết quả ổn định; không cần mặc định dùng `SERIALIZABLE` cho mọi báo cáo. Nhưng khi giao dịch còn **đọc điều kiện rồi ghi dựa trên kết quả**, mức cô lập đọc ổn định chưa chắc bảo vệ được bất biến nghiệp vụ (xem mục 7).
+For the repeatable read-only transaction in the example, `REPEATABLE READ` is sufficient to keep the result set stable; you do not need to default to `SERIALIZABLE` for every report. However, when a transaction also **reads a condition and then writes based on the result**, a stable read isolation level does not necessarily protect business invariants (see section 7).
 
-### 5.4. Bảng hành vi theo PostgreSQL
+### 5.4. PostgreSQL Behavior Table
 
-| Mức yêu cầu | Phantom read giữa hai câu `SELECT` thông thường | Cách nhìn dữ liệu | Ghi chú |
+| Requested level | Phantom read between two regular `SELECT`s | How data is viewed | Notes |
 | --- | --- | --- | --- |
-| `READ UNCOMMITTED` | Có thể | PostgreSQL thực thi như `READ COMMITTED` | PostgreSQL không hỗ trợ dirty read |
-| `READ COMMITTED` | **Có thể** | Snapshot theo câu lệnh | Một commit giữa hai lệnh có thể làm tập kết quả đổi |
-| `REPEATABLE READ` | **Không** | Snapshot ổn định trong transaction | Vẫn có thể gặp các bất thường ghi như write skew |
-| `SERIALIZABLE` | **Không trong các giao dịch commit thành công** | Snapshot và cơ chế kiểm tra phụ thuộc | Có thể phải retry giao dịch do `40001` |
+| `READ UNCOMMITTED` | Possible | PostgreSQL executes as `READ COMMITTED` | PostgreSQL does not support dirty reads |
+| `READ COMMITTED` | **Possible** | Statement-level snapshot | A commit between two statements can change the result set |
+| `REPEATABLE READ` | **No** | Transaction-stable snapshot | Write anomalies such as write skew can still occur |
+| `SERIALIZABLE` | **No among successfully committed transactions** | Snapshot and dependency checking | May need to retry transaction due to `40001` |
 
-Không áp dụng nguyên bảng này cho mọi DBMS. Tiêu chuẩn SQL mô tả những hiện tượng tối thiểu có thể cho phép theo mức cô lập; các hệ quản trị triển khai bằng cơ chế khác nhau, gồm MVCC, shared/exclusive locks, range hoặc key-range locks. Ví dụ PostgreSQL ngăn phantom ở `REPEATABLE READ` dù tiêu chuẩn vẫn cho phép phantom ở mức này trong một số cách diễn giải tối thiểu. Khi dùng MySQL/InnoDB, SQL Server hay Oracle, phải xem **mức cô lập và kiểu đọc cụ thể của chính hệ quản trị đó**.
+Do not apply this table verbatim to every DBMS. The SQL standard describes minimum phenomena allowed per isolation level; DBMSs implement them using different mechanisms, including MVCC, shared/exclusive locks, range locks, or key-range locks. For example, PostgreSQL prevents phantoms at `REPEATABLE READ` even though the standard allows phantoms at this level under certain minimal interpretations. When using MySQL/InnoDB, SQL Server, or Oracle, check **the specific isolation levels and read modes of that exact DBMS**.
 
-## 6. Chỉ mục và khóa có giải quyết được phantom read không?
+## 6. Do Indexes and Locks Solve Phantom Reads?
 
-### Chỉ mục giúp truy vấn nhanh hơn, không tự làm tập kết quả bất biến
+### Indexes Make Queries Faster, Not Immutable Result Sets
 
-Ta có thể thêm chỉ mục hỗ trợ predicate:
+We can add an index supporting the predicate:
 
 ```sql
 CREATE INDEX idx_registration_class_status
     ON registration (class_id, status);
 ```
 
-Index có thể giúp tìm nhanh những hàng thỏa `class_id = 42 AND status = 'PENDING'`, tùy độ chọn lọc và kế hoạch thực thi. Tuy nhiên, **index không đổi snapshot hoặc mức cô lập**. T2 vẫn có thể insert một hàng mới phù hợp predicate và commit; T1 ở `READ COMMITTED` vẫn có thể thấy hàng mới khi chạy lại truy vấn. Index là công cụ **hiệu năng**, không phải bảo đảm tránh phantom read.
+An index can help locate rows matching `class_id = 42 AND status = 'PENDING'` faster, depending on selectivity and execution plan. However, **an index does not change the snapshot or isolation level**. T2 can still insert a new row matching the predicate and commit; T1 at `READ COMMITTED` can still see the new row when re-running the query. An index is a **performance** tool, not a guarantee against phantom reads.
 
-### `SELECT ... FOR UPDATE` chỉ khóa những hàng phù hợp đã đọc
+### `SELECT ... FOR UPDATE` Only Locks Matching Rows Already Read
 
-Một hiểu nhầm phổ biến là thêm `FOR UPDATE` vào truy vấn đầu tiên thì T2 không thể chèn thêm hàng phù hợp điều kiện. Trong PostgreSQL, `SELECT ... FOR UPDATE` lấy khóa hàng trên những hàng được trả về, nhưng **không tự khóa mọi giá trị tương lai của predicate**. Nếu lần đầu không có hàng nào phù hợp, không có hàng kết quả để khóa; một giao dịch khác vẫn có thể insert hàng mới.
+A common misconception is that adding `FOR UPDATE` to the first query prevents T2 from inserting a new row matching the condition. In PostgreSQL, `SELECT ... FOR UPDATE` acquires row locks on the returned rows, but **does not automatically lock all future values of the predicate**. If no rows match the first time, there are no result rows to lock; another transaction can still insert a new row.
 
-Ví dụ:
+Example:
 
 ```sql
 BEGIN;
 SELECT id FROM registration
 WHERE class_id = 42 AND status = 'PENDING'
 FOR UPDATE;
--- Khóa những hàng đã trả về; không khóa một "khoảng trống" trừu tượng
--- chứa tất cả id có thể được thêm sau này.
+-- Locks returned rows; does not lock an abstract "gap"
+-- covering all ids that might be inserted later.
 COMMIT;
 ```
 
-**Không** dùng `SELECT COUNT(*) ... FOR UPDATE` như một công thức khóa predicate: PostgreSQL không cho dùng khóa hàng `FOR UPDATE` trực tiếp với kết quả tổng hợp theo cách đó. Ở các DBMS khác, khóa phạm vi hoặc gap locks có thể hoạt động khác, tùy mức cô lập, index và loại câu SQL.
+**Do not** use `SELECT COUNT(*) ... FOR UPDATE` as a formula to lock a predicate: PostgreSQL does not allow applying `FOR UPDATE` row locks directly with aggregates that way. In other DBMSs, range locks or gap locks may behave differently depending on isolation level, indexes, and SQL statement type.
 
-### Predicate locks trong SSI không giống việc chặn mọi lệnh INSERT
+### Predicate Locks in SSI Are Not Like Blocking Every INSERT
 
-PostgreSQL ở `SERIALIZABLE` sử dụng các khóa/đánh dấu phụ thuộc kiểu **predicate/SIREAD** để phát hiện lịch có nguy cơ không tuần tự hóa được. Những dấu này không hoạt động như khóa ghi làm T2 luôn chờ ngay khi insert vào phạm vi mà T1 đã đọc. Thay vào đó, bộ máy có thể cho các thao tác tiếp diễn rồi hủy một giao dịch khi phát hiện chuỗi phụ thuộc nguy hiểm. Vì thế, việc bắt lỗi và retry ở tầng ứng dụng là phần quan trọng của giải pháp.
+PostgreSQL at `SERIALIZABLE` uses **predicate/SIREAD** locks/dependency markers to detect schedules at risk of being non-serializable. These markers do not act like write locks that immediately make T2 wait whenever inserting into a range T1 read. Instead, the engine may let operations proceed and then abort one transaction when it detects a dangerous dependency cycle. Therefore, catching the error and retrying at the application layer is an essential part of the solution.
 
-## 7. Khi phantom read gây ra sai lệch nghiệp vụ
+## 7. When Phantom Reads Lead to Business Discrepancies
 
-### 7.1. Lỗi “kiểm tra trước, thêm sau” khi giới hạn số chỗ
+### 7.1. "Check First, Insert Later" Bug When Limiting Capacity
 
-Một lớp có tối đa **3** đăng ký được chấp nhận và hiện có **2**. Hai request T1 và T2 cùng xử lý đăng ký mới:
+A class has a maximum of **3** approved registrations and currently has **2**. Two requests T1 and T2 concurrently process new registrations:
 
-| Thời điểm | T1 | T2 |
+| Time | T1 | T2 |
 | --- | --- | --- |
 | 1 | `SELECT COUNT(*) WHERE class_id = 42 AND status = 'APPROVED'` → 2 | |
 | 2 | | `SELECT COUNT(*) ...` → 2 |
-| 3 | Kiểm tra `2 < 3`, thấy còn chỗ | |
-| 4 | | Kiểm tra `2 < 3`, cũng thấy còn chỗ |
-| 5 | `INSERT` một đăng ký `APPROVED` | |
-| 6 | | `INSERT` một đăng ký `APPROVED` |
+| 3 | Checks `2 < 3`, sees space available | |
+| 4 | | Checks `2 < 3`, also sees space available |
+| 5 | `INSERT` an `APPROVED` registration | |
+| 6 | | `INSERT` an `APPROVED` registration |
 | 7 | `COMMIT` | `COMMIT` |
 
-Nếu cả hai giao dịch đều commit được, lớp có **4/3** đăng ký. Đây là một **race condition do đọc rồi ghi**; nó có liên hệ chặt với tập kết quả của predicate, nhưng cần phân biệt: bản thân lỗi overbooking **không đòi hỏi** T1 hoặc T2 phải thực hiện hai lần `SELECT` để quan sát phantom read. Nó có thể tồn tại ngay cả khi mỗi giao dịch ở PostgreSQL `REPEATABLE READ` đọc một snapshot nhất quán, vì cả hai giao dịch có thể cùng đọc 2 rồi thêm **hai hàng khác nhau**. Lỗi đó thuộc nhóm bất thường ghi và kiểm tra bất biến, thường được phân tích dưới góc độ *write skew*.
+If both transactions manage to commit, the class has **4/3** registrations. This is a **read-then-write race condition**; it is closely related to a predicate's result set, but must be distinguished: the overbooking bug itself **does not require** T1 or T2 to perform two `SELECT` calls to observe a phantom read. It can exist even when each transaction in PostgreSQL `REPEATABLE READ` reads a consistent snapshot, because both transactions can read 2 and then insert **two different rows**. That bug belongs to write anomalies and invariant checking, typically analyzed as *write skew*.
 
-Do đó, **ngăn phantom read chưa đủ để bảo vệ mọi bất biến có nhiều writer**. Đối với giới hạn số chỗ, ta cần một cơ chế để hai giao dịch nhận chỗ cạnh tranh trên **cùng một tài nguyên được kiểm soát** hoặc một mức cô lập bảo đảm serializability với retry.
+Therefore, **preventing phantom reads is not enough to protect every invariant with multiple writers**. For capacity limits, we need a mechanism for both seat-claiming transactions to contend on **the same controlled resource**, or an isolation level guaranteeing serializability with retries.
 
-### 7.2. Cách 1: cập nhật có điều kiện trên một hàng đại diện cho sức chứa
+### 7.2. Approach 1: Conditional Update on a Row Representing Capacity
 
-Một cách thiết kế là lưu số chỗ tối đa và số chỗ đã đặt trên **một hàng của lớp học**:
+One design approach is to store the maximum capacity and reserved count on **a single row for the class**:
 
 ```sql
 CREATE TABLE class_capacity (
@@ -343,7 +343,7 @@ INSERT INTO class_capacity (class_id, capacity, reserved)
 VALUES (42, 3, 2);
 ```
 
-Khi duyệt một đăng ký, mọi luồng ghi phải thao tác qua cùng hàng đại diện cho sức chứa:
+When approving a registration, all write flows must operate through that same row representing capacity:
 
 ```sql
 BEGIN;
@@ -352,29 +352,29 @@ UPDATE class_capacity
 SET reserved = reserved + 1
 WHERE class_id = 42 AND reserved < capacity
 RETURNING reserved;
--- Có một hàng trả về: giữ được 1 chỗ; không có hàng: hết chỗ.
+-- One row returned: 1 seat reserved; no row: full.
 
--- Chỉ khi UPDATE đã giữ chỗ thành công mới thêm đăng ký APPROVED:
+-- Only insert the APPROVED registration when the UPDATE succeeded in reserving:
 -- INSERT INTO registration (...) VALUES (...);
 
 COMMIT;
 ```
 
-`UPDATE` khóa hàng cần sửa; các cập nhật tranh chấp sẽ được PostgreSQL điều phối, và điều kiện `reserved < capacity` được kiểm tra đúng với quy tắc thực thi của mức cô lập. Nếu câu `UPDATE` không trả về hàng nào, ứng dụng phải từ chối đặt chỗ và **không** thực hiện `INSERT`. Nếu insert thất bại, rollback **cả transaction** để hoàn lại số đếm. Các thao tác hủy/chuyển lớp cũng phải cập nhật bộ đếm theo một quy ước duy nhất để tránh lệch dữ liệu.
+`UPDATE` locks the row to be modified; competing updates are coordinated by PostgreSQL, and the condition `reserved < capacity` is checked according to the isolation level's execution rules. If the `UPDATE` returns no row, the application must reject the reservation and **not** execute `INSERT`. If the insert fails, roll back **the entire transaction** to restore the counter. Cancellations or class transfers must also update the counter under a single consistent convention to avoid data drift.
 
-Đây là một **mô hình dữ liệu và ranh giới ghi** bảo vệ bất biến, khác với việc chỉ cố gắng giữ snapshot báo cáo ổn định. Ngoài ra, vẫn nên dùng `UNIQUE` cho những quy tắc có thể diễn đạt thành duy nhất, như một học viên chỉ có một đăng ký cho một lớp nếu nghiệp vụ yêu cầu.
+This is a **data model and write boundary** that protects the invariant, unlike merely trying to keep a reporting snapshot stable. Additionally, you should still use `UNIQUE` for rules expressible as uniqueness—such as one student having at most one registration per class if required by the business.
 
-### 7.3. Cách 2: `SERIALIZABLE` với retry toàn giao dịch
+### 7.3. Approach 2: `SERIALIZABLE` with Whole-Transaction Retry
 
-Nếu nhiều giao dịch cùng kiểm tra một điều kiện tổng hợp rồi ghi, `SERIALIZABLE` của PostgreSQL có thể phát hiện lịch không tuần tự hóa được và từ chối một giao dịch bằng `40001`. Mã Java phải retry **toàn bộ transaction**, gồm cả lần đọc điều kiện và quyết định ghi; chỉ chạy lại mỗi `INSERT` là không đủ.
+If multiple transactions concurrently check an aggregate condition and then write, PostgreSQL's `SERIALIZABLE` can detect non-serializable schedules and reject one transaction with `40001`. Java code must retry **the entire transaction**, including re-reading the condition and the write decision; re-running only the `INSERT` is not sufficient.
 
-Khi retry, cân nhắc số lần tối đa, backoff và tính idempotent của yêu cầu. Không thực hiện gửi email, gọi API thu tiền hoặc phát sự kiện ra ngoài trong transaction mà có thể retry nếu chưa có cơ chế bảo vệ trùng lặp. Với nghiệp vụ có một quy tắc đơn giản có thể bảo vệ bằng một hàng cập nhật có điều kiện, cách 1 thường dễ quan sát và kiểm thử hơn; nhu cầu thực tế quyết định giải pháp.
+When retrying, consider max attempts, backoff, and request idempotency. Do not send emails, call payment APIs, or emit external events inside a retryable transaction unless deduplication protection is in place. For business logic with a simple rule protectable via a single conditionally updated row, approach 1 is often easier to observe and test; actual requirements dictate the solution.
 
-## 8. Ranh giới giao dịch trong ứng dụng Java
+## 8. Transaction Boundaries in Java Applications
 
-### 8.1. Đọc nhiều truy vấn với cùng snapshot qua JDBC
+### 8.1. Reading Multiple Queries with the Same Snapshot via JDBC
 
-Một báo cáo cần vừa đếm vừa liệt kê các đăng ký đang chờ duyệt. Ở `READ COMMITTED`, nếu hai lệnh chạy ở hai snapshot khác nhau, `COUNT(*)` có thể báo 2 trong khi danh sách có 3 phần tử. Nếu yêu cầu báo cáo phải nhất quán tại cùng một thời điểm, có thể đọc cả hai trong **một giao dịch `REPEATABLE READ`**, trên cùng một `Connection`.
+A report needs to both count and list pending registrations. At `READ COMMITTED`, if the two statements run on different snapshots, `COUNT(*)` may report 2 while the list has 3 elements. If the report must be consistent at a single point in time, both can be read within **one `REPEATABLE READ` transaction**, on the same `Connection`.
 
 ```java
 import java.sql.Connection;
@@ -446,16 +446,16 @@ public final class RegistrationReportRepository {
 }
 ```
 
-Các điểm cần quan sát:
+Points to observe:
 
-- Hai `SELECT` chạy trong **cùng một transaction**. Nếu mỗi lời gọi lấy một kết nối mới hoặc dùng auto-commit riêng, giả định snapshot nhất quán không còn đúng.
-- Thiết lập isolation trước khi bắt đầu transaction theo hướng dẫn driver/DBMS. `setReadOnly(true)` là gợi ý hoặc yêu cầu tùy driver và DB, **không** thay thế isolation.
-- Việc dùng parameter trong `PreparedStatement` giúp tránh ghép dữ liệu đầu vào vào SQL và hỗ trợ truy vấn an toàn. Nó **không** tự chặn phantom.
-- Đoạn mã nhằm minh họa kiểm soát transaction và snapshot; trong hệ thống thực tế, connection pool/transaction manager quản lý việc khôi phục thuộc tính connection, timeout và retry.
+- Both `SELECT` statements run in **the same transaction**. If each call obtains a new connection or uses separate auto-commit, the consistent-snapshot assumption no longer holds.
+- Set isolation before starting the transaction according to driver/DBMS guidance. `setReadOnly(true)` is a hint or requirement depending on driver and DB, **not** a replacement for isolation.
+- Using parameters in `PreparedStatement` avoids concatenating input into SQL and supports safe querying. It **does not** by itself block phantoms.
+- The snippet is meant to illustrate transaction and snapshot control; in production systems, the connection pool/transaction manager handles restoring connection properties, timeouts, and retries.
 
-### 8.2. Spring: đặt giao dịch ở tầng service
+### 8.2. Spring: Placing Transactions at the Service Layer
 
-Trong ứng dụng dùng Spring và một transaction manager phù hợp, ranh giới thường nằm ở phương thức service:
+In an application using Spring and an appropriate transaction manager, the boundary typically sits on a service method:
 
 ```java
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -466,59 +466,59 @@ public PendingSnapshot readPendingSnapshot(long classId) {
 }
 ```
 
-Các repository phải tham gia **cùng transaction**. Với Spring AOP mặc định, lời gọi phương thức `@Transactional` từ chính đối tượng đó (`this.method()`) có thể không đi qua proxy, khiến annotation không phát huy tác dụng. `readOnly = true` cũng không phải cam kết bảo vệ bất biến cho các thao tác ghi đồng thời.
+The repositories must participate in **the same transaction**. With default Spring AOP, calling a `@Transactional` method from the same object (`this.method()`) may bypass the proxy, causing the annotation not to take effect. `readOnly = true` is also not a guarantee protecting invariants for concurrent write operations.
 
-### 8.3. Một lần truy vấn, nhiều lần truy vấn và nhiều request
+### 8.3. Single Query, Multiple Queries, and Multiple Requests
 
-Nếu báo cáo có thể được tạo bằng **một câu SQL duy nhất**, PostgreSQL `READ COMMITTED` đã cung cấp snapshot nhất quán ở cấp câu lệnh. Điều này có thể đơn giản và nhẹ hơn mở giao dịch dài qua nhiều `SELECT`. Ngược lại, khi nhiều câu SQL cần cùng góc nhìn dữ liệu, một transaction ở mức cô lập phù hợp là lựa chọn rõ ràng.
+If a report can be produced with **a single SQL statement**, PostgreSQL `READ COMMITTED` already provides a consistent snapshot at the statement level. This can be simpler and lighter than keeping a long transaction open across multiple `SELECT` statements. Conversely, when multiple SQL statements need the same data view, a transaction at an appropriate isolation level is the clear choice.
 
-Không nên mở một transaction giữ snapshot qua nhiều thao tác UI hoặc qua nhiều HTTP request chỉ để người dùng thấy danh sách bất biến. Giao dịch dài có thể làm chậm việc thu gom phiên bản cũ và tăng áp lực tài nguyên. Đối với danh sách thay đổi liên tục, hãy định nghĩa rõ UI có chấp nhận cập nhật thời gian thực, dùng phân trang theo khóa ổn định, hoặc tạo một ảnh chụp báo cáo có định danh riêng khi yêu cầu nghiệp vụ cần như vậy. **Keyset pagination** có thể hạn chế trùng/mất hàng do thay đổi thứ tự so với offset pagination, nhưng không tự bảo đảm cùng snapshot qua nhiều request.
+Do not hold a transaction open with a snapshot across multiple UI interactions or multiple HTTP requests just so the user sees an unchanging list. Long-running transactions can delay garbage collection of old versions and increase resource pressure. For continuously changing lists, clearly define whether the UI accepts real-time updates, use stable-key pagination, or generate a dedicated identified report snapshot when business requirements demand it. **Keyset pagination** can mitigate duplicate/missing rows caused by order shifts compared to offset pagination, but does not by itself guarantee the same snapshot across multiple requests.
 
-## 9. Quan sát và kiểm thử phantom read đúng cách
+## 9. Observing and Testing Phantom Reads Properly
 
-Một bài kiểm thử đồng thời cần **điều khiển thứ tự** của hai giao dịch, không phụ thuộc hoàn toàn vào khả năng hai thread tình cờ chạy đúng thời điểm. Tạo một bộ dữ liệu xác định, dùng hai connection, chủ động dừng T1 giữa hai lần đọc, cho T2 ghi và commit, rồi đọc lại trong T1.
+A concurrency test needs to **control the ordering** of two transactions rather than relying purely on the chance of two threads running at the right moment. Create a deterministic dataset, use two connections, deliberately pause T1 between its two reads, let T2 write and commit, and then read again in T1.
 
-| Kiểm thử | Mức cô lập T1 | Thao tác T2 | Kết quả kỳ vọng |
+| Test | T1 isolation level | T2 operation | Expected result |
 | --- | --- | --- | --- |
-| A | PostgreSQL `READ COMMITTED` | Insert hàng mới thỏa P rồi commit giữa hai lần đọc | T1 nhìn thấy hàng mới ở lần đọc thứ hai |
-| B | PostgreSQL `REPEATABLE READ` | Insert hàng mới thỏa P rồi commit giữa hai lần đọc | Hai lần đọc T1 vẫn cùng tập hàng |
-| C | PostgreSQL `READ COMMITTED` | Insert nhưng `ROLLBACK` | T1 không nhìn thấy hàng chưa commit |
-| D | PostgreSQL `READ COMMITTED` | Insert hàng **không** thỏa P và commit | Tập hàng theo P của T1 không đổi vì thao tác này |
-| E | Hai transaction đọc–ghi ở `REPEATABLE READ` | Cùng kiểm tra sức chứa rồi insert hàng khác nhau | Có thể phá bất biến sức chứa dù không có phantom read trong từng transaction |
+| A | PostgreSQL `READ COMMITTED` | Insert new row matching P and commit between the two reads | T1 sees the new row on the second read |
+| B | PostgreSQL `REPEATABLE READ` | Insert new row matching P and commit between the two reads | Both reads of T1 return the same row set |
+| C | PostgreSQL `READ COMMITTED` | Insert then `ROLLBACK` | T1 does not see the uncommitted row |
+| D | PostgreSQL `READ COMMITTED` | Insert a row **not** matching P and commit | T1's row set for P does not change due to this operation |
+| E | Two read–write transactions at `REPEATABLE READ` | Both check capacity and insert different rows | Can break capacity invariant even without phantom reads inside each transaction |
 
-Khi viết kiểm thử Java, có thể dùng `CountDownLatch` hoặc cơ chế đồng bộ của test harness để giữ T1 sau lần `SELECT` đầu và chỉ cho đọc lần hai khi T2 đã commit. Mỗi luồng phải có **connection riêng**. Cần reset dữ liệu trước mỗi lần thử để kết quả không phụ thuộc lần chạy trước; tránh dùng `Thread.sleep` để giả định thời điểm commit.
+When writing Java tests, you can use `CountDownLatch` or a test harness synchronization mechanism to hold T1 after the first `SELECT` and only let it perform the second read after T2 has committed. Each thread must have its **own connection**. Reset data before each run so results do not depend on previous runs; avoid using `Thread.sleep` to assume commit timing.
 
-Tối ưu SQL bằng index và `EXPLAIN` nhằm đánh giá kế hoạch truy vấn, còn kiểm thử phantom read nhằm xác nhận **lịch thực thi và tính cô lập**. Đừng suy ra không có phantom chỉ vì truy vấn chạy nhanh, có index, hoặc bài test ngẫu nhiên không tái hiện được lỗi.
+Optimizing SQL with indexes and `EXPLAIN` is for evaluating query plans, whereas testing phantom reads is for verifying **execution schedules and isolation**. Do not infer the absence of phantoms simply because a query runs fast, has an index, or a randomized test failed to reproduce the bug.
 
-## 10. Bài tập tình huống
+## 10. Scenario Exercises
 
-**Tình huống 1 — Thay đổi tập kết quả.** T1 bắt đầu giao dịch ở PostgreSQL `READ COMMITTED`, đọc danh sách các vé `WHERE event_id = 7 AND paid = false`, nhận `{1, 2}`. T2 thêm vé số 3 với `paid = true`, commit. T1 chạy lại cùng truy vấn. Có phantom read trong lần này không?
+**Scenario 1 — Result set change.** T1 starts a transaction in PostgreSQL `READ COMMITTED`, reads the ticket list `WHERE event_id = 7 AND paid = false`, and receives `{1, 2}`. T2 inserts ticket 3 with `paid = true` and commits. T1 re-runs the same query. Is there a phantom read this time?
 
-**Tình huống 2 — Hàng đi vào predicate.** T1 đọc danh sách đơn `WHERE status = 'PENDING'` gồm `{10, 11}`. T2 sửa trạng thái đơn 12 từ `PAID` thành `PENDING`, commit. T1 đọc lại thành `{10, 11, 12}`. Hãy gọi tên hiện tượng và giải thích vì sao không cần `INSERT` để tạo ra nó.
+**Scenario 2 — Row entering the predicate.** T1 reads the order list `WHERE status = 'PENDING'` containing `{10, 11}`. T2 updates order 12's status from `PAID` to `PENDING` and commits. T1 re-reads and gets `{10, 11, 12}`. Name the phenomenon and explain why an `INSERT` is not required to produce it.
 
-**Tình huống 3 — Chọn mức cô lập.** Báo cáo cần thực hiện ba `SELECT` riêng trong cùng một request và dữ liệu đầu ra phải tương ứng với cùng một trạng thái đã commit. Với PostgreSQL, `READ COMMITTED` có đủ không? Mức nào thường phù hợp cho tình huống chỉ đọc này?
+**Scenario 3 — Choosing an isolation level.** A report needs to execute three separate `SELECT` statements within one request and the output must correspond to a single committed state. On PostgreSQL, is `READ COMMITTED` enough? Which level is generally suitable for this read-only scenario?
 
-**Tình huống 4 — Giới hạn một người một vé.** Hai giao dịch đồng thời kiểm tra không có vé của cùng một người cho cùng sự kiện rồi cùng insert. `REPEATABLE READ` có luôn bảo đảm không bị trùng không? Hãy đề xuất ít nhất một cơ chế thực thi quy tắc ngay trong database.
+**Scenario 4 — Limiting to one ticket per person.** Two concurrent transactions check that no ticket exists for the same person for the same event and both insert. Does `REPEATABLE READ` always guarantee no duplicates? Propose at least one mechanism to enforce the rule directly in the database.
 
-**Tình huống 5 — Khóa kết quả rỗng.** T1 dùng `SELECT id FROM registration WHERE class_id = 50 FOR UPDATE` và nhận **không hàng nào**. T2 có bị PostgreSQL chặn mọi thao tác insert đăng ký lớp 50 không? Vì sao?
+**Scenario 5 — Locking an empty result.** T1 runs `SELECT id FROM registration WHERE class_id = 50 FOR UPDATE` and receives **zero rows**. Does PostgreSQL block T2 from all inserts of registrations for class 50? Why?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **Không**, nếu T2 chỉ thêm vé `paid = true` thì vé đó không thỏa điều kiện `paid = false`, nên tập kết quả của T1 không đổi vì thao tác ấy. Một thay đổi của bảng không mặc nhiên là phantom theo mọi predicate.
-2. **Phantom read**, vì hàng 12 bắt đầu thỏa predicate và xuất hiện trong tập kết quả sau commit của T2. Phantom không bắt buộc phải do `INSERT`; `UPDATE` cũng có thể làm thay đổi tập hàng phù hợp.
-3. **Chưa đủ** nếu ba câu `SELECT` phải quan sát cùng snapshot, bởi `READ COMMITTED` lấy snapshot mới cho từng câu. Với PostgreSQL, `REPEATABLE READ` trong một giao dịch chỉ đọc trên một connection là lựa chọn thường phù hợp; có thể cân nhắc gom thành một SQL nếu nghiệp vụ cho phép.
-4. **Không**. Hai transaction có thể cùng thấy chưa có vé rồi insert hai hàng khác nhau. Ràng buộc `UNIQUE (event_id, student_id)` là biện pháp bảo vệ trực tiếp khi quy tắc yêu cầu một người chỉ được có một vé cho mỗi sự kiện; xử lý lỗi unique violation ở tầng ứng dụng.
-5. **Không**. `FOR UPDATE` trong PostgreSQL khóa những hàng thực sự được chọn, không tự khóa predicate hoặc khoảng trống đại diện cho mọi hàng có thể xuất hiện sau này.
+1. **No**, if T2 only inserted a ticket with `paid = true`, that ticket does not satisfy `paid = false`, so T1's result set does not change because of that operation. A change in the table is not automatically a phantom for every predicate.
+2. **Phantom read**, because row 12 began satisfying the predicate and appeared in the result set after T2's commit. Phantoms do not have to come from `INSERT`; an `UPDATE` can also change the set of matching rows.
+3. **Not sufficient** if the three `SELECT` statements must observe the same snapshot, because `READ COMMITTED` acquires a new snapshot for each statement. On PostgreSQL, `REPEATABLE READ` in a read-only transaction on one connection is usually suitable; you may also consider combining into one SQL statement if the business allows.
+4. **No**. Two transactions can both see no ticket yet and then insert two different rows. A `UNIQUE (event_id, student_id)` constraint is a direct safeguard when the rule requires at most one ticket per person per event; handle unique violation errors at the application layer.
+5. **No**. `FOR UPDATE` in PostgreSQL locks the rows actually selected; it does not automatically lock the predicate or an empty range representing all rows that could appear later.
 
-## 11. Checklist áp dụng vào hệ thống thực tế
+## 11. Checklist for Applying to Real Systems
 
-- [ ] Xác định chính xác **predicate** và lý do nghiệp vụ cần tập hàng ổn định.
-- [ ] Xác nhận các lần đọc thuộc **một transaction** hay thuộc nhiều request/transaction khác nhau.
-- [ ] Biết DBMS, mức cô lập thực tế và phạm vi snapshot của từng câu lệnh.
-- [ ] Kiểm chứng hành vi bằng **hai connection** và một lịch thực thi có kiểm soát.
-- [ ] Khi **chỉ đọc**, cân nhắc một SQL hoặc snapshot giao dịch ổn định theo mức nhất quán cần thiết.
-- [ ] Khi **đọc rồi ghi**, bảo vệ bất biến bằng constraint, cập nhật có điều kiện, khóa phù hợp hoặc `SERIALIZABLE` và retry.
-- [ ] Không coi index hoặc `SELECT ... FOR UPDATE` trên tập rỗng là giải pháp mặc định để chặn phantom.
-- [ ] Giới hạn thời gian giao dịch, theo dõi xung đột, retry và tác dụng phụ khi triển khai Java production.
+- [ ] Identify the exact **predicate** and business reason why a stable row set is needed.
+- [ ] Confirm whether the reads belong to **one transaction** or multiple different requests/transactions.
+- [ ] Know the DBMS, actual isolation level, and snapshot scope of each statement.
+- [ ] Verify behavior with **two connections** and a controlled execution schedule.
+- [ ] When **read-only**, consider a single SQL statement or a stable transaction snapshot according to the required consistency level.
+- [ ] When **reading then writing**, protect invariants with constraints, conditional updates, appropriate locks, or `SERIALIZABLE` with retry.
+- [ ] Do not treat indexes or `SELECT ... FOR UPDATE` on an empty set as a default solution to block phantoms.
+- [ ] Bound transaction duration and monitor conflicts, retries, and side effects in Java production deployments.
 
-**Ghi nhớ:** Phantom read là việc **tập hàng thỏa cùng một điều kiện thay đổi giữa các lần đọc trong một giao dịch** do thay đổi đã commit từ giao dịch khác. PostgreSQL `READ COMMITTED` có thể cho phép hiện tượng đó; `REPEATABLE READ` giữ tập kết quả theo snapshot ổn định. Nhưng bảo vệ **quy tắc ghi đồng thời** còn cần kiểm soát bất biến ở mức dữ liệu và giao dịch, kể cả khi người đọc không còn thấy phantom.
+**Takeaway:** A phantom read is when **the set of rows matching the same condition changes between reads within a transaction** due to committed changes from another transaction. PostgreSQL `READ COMMITTED` can allow that phenomenon; `REPEATABLE READ` keeps the result set on a stable snapshot. However, protecting **concurrent write rules** also requires invariant control at the data and transaction levels, even when the reader no longer sees phantoms.

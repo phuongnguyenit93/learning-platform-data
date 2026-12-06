@@ -1,44 +1,44 @@
-# Vòng đời dữ liệu khi dừng, xóa hoặc thay thế container
+# Data Lifecycle When Stopping, Removing, or Replacing Containers
 
-Trong chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs**, cần hiểu dữ liệu nằm ở đâu trước khi dừng, xóa hoặc tạo lại container. Một container có thể chứa dữ liệu trong writable layer của chính nó, trong named volume, anonymous volume, bind mount hoặc tmpfs. Mỗi loại lưu trữ có vòng đời khác nhau, vì vậy cùng một thao tác như `docker stop`, `docker rm` hay `docker compose down` có thể ảnh hưởng rất khác tới dữ liệu.
+In the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs**, you need to understand where data resides before stopping, removing, or recreating a container. A container can hold data in its own writable layer, in a named volume, an anonymous volume, a bind mount, or tmpfs. Each storage type has a different lifecycle, so the same operation—such as `docker stop`, `docker rm`, or `docker compose down`—can affect data very differently.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần biết cách đóng gói và vận hành ứng dụng cùng dữ liệu bền vững. Container có thể được thay thế thường xuyên trong quá trình triển khai, nhưng dữ liệu nghiệp vụ phải có vòng đời độc lập, được backup và phục hồi theo chính sách. Muốn tránh mất dữ liệu, hãy xác định rõ dữ liệu thuộc writable layer hay mount, thao tác nào đang được thực hiện và volume nào sẽ được gắn vào container mới.
+In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, learners need to know how to package and operate applications alongside persistent data. Containers may be replaced frequently during deployments, but business data must have an independent lifecycle and be backed up and restored according to policy. To avoid data loss, clearly identify whether data belongs to the writable layer or a mount, which operation is being performed, and which volume will be attached to the new container.
 
-## 1. Dữ liệu của container được lưu ở đâu?
+## 1. Where is container data stored?
 
-Một container thường có filesystem hợp nhất từ image và writable layer riêng. Ngoài ra, runtime có thể gắn thêm volume, bind mount hoặc tmpfs vào các đường dẫn trong container.
+A container typically has a unified filesystem composed of the image and its own writable layer. Additionally, the runtime can attach volumes, bind mounts, or tmpfs to paths inside the container.
 
-### 1.1. Image layers và writable layer
+### 1.1. Image layers and the writable layer
 
-Docker image được tạo từ các layer chỉ đọc. Khi tạo container, Docker bổ sung một writable layer cho container đó. Những thay đổi do tiến trình trong container tạo ra, chẳng hạn ghi file log, cập nhật cache hoặc sửa cấu hình, thường được lưu vào writable layer.
+Docker images are built from read-only layers. When creating a container, Docker adds a writable layer for that container. Changes made by processes inside the container—such as writing log files, updating caches, or modifying configuration—are typically saved in the writable layer.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 Container
 +-----------------------------------------+
-| Writable layer của container            |
-| - file mới                               |
-| - file bị sửa                            |
-| - thay đổi runtime                       |
+| Container writable layer                |
+| - new files                             |
+| - modified files                        |
+| - runtime changes                       |
 +-----------------------------------------+
-| Image layer 3 (read-only)                |
+| Image layer 3 (read-only)               |
 +-----------------------------------------+
-| Image layer 2 (read-only)                |
+| Image layer 2 (read-only)               |
 +-----------------------------------------+
-| Image layer 1 (read-only)                |
+| Image layer 1 (read-only)               |
 +-----------------------------------------+
 ~~~
 
-Writable layer tồn tại cùng vòng đời của container. Khi chỉ dừng rồi khởi động lại chính container đó, layer vẫn còn. Khi xóa container, writable layer của nó bị xóa và những thay đổi chỉ nằm ở layer này không còn được giữ lại.
+The writable layer exists for the lifecycle of the container. When you simply stop and restart that same container, the layer remains. When you remove the container, its writable layer is deleted and changes residing only in this layer are no longer retained.
 
-Vì vậy, writable layer phù hợp với dữ liệu tạm, file runtime hoặc dữ liệu có thể tạo lại. Không nên dùng nó làm nơi duy nhất lưu database, file upload hoặc dữ liệu nghiệp vụ cần tồn tại qua lần thay thế container.
+Therefore, the writable layer is suitable for temporary data, runtime files, or data that can be regenerated. Do not use it as the sole location for storing databases, uploaded files, or business data that must survive container replacement.
 
-### 1.2. Volume và bind mount nằm ngoài writable layer
+### 1.2. Volumes and bind mounts reside outside the writable layer
 
-Khi một volume hoặc bind mount được gắn vào một thư mục, dữ liệu tại đường dẫn đó được lưu ở nguồn mount. Nó có vòng đời độc lập với writable layer của container.
+When a volume or bind mount is attached to a directory, data at that path is stored in the mount source. It has a lifecycle independent of the container's writable layer.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -47,9 +47,9 @@ docker run -d \
   postgres:17
 ~~~
 
-PostgreSQL ghi dữ liệu vào volume tên `pgdata`. Nếu container database bị xóa và một container mới được tạo với cùng volume, dữ liệu vẫn có thể được sử dụng.
+PostgreSQL writes data into the volume named `pgdata`. If the database container is removed and a new container is created with the same volume, the data can still be used.
 
-Bind mount tương tự về mặt vòng đời nhưng nguồn dữ liệu là đường dẫn trên host:
+A bind mount is similar in lifecycle, except the data source is a path on the host:
 
 ~~~bash
 docker run -d \
@@ -58,13 +58,13 @@ docker run -d \
   example/catalog-api:1.0
 ~~~
 
-File trong `/srv/catalog/uploads` thuộc filesystem của host. Xóa container không xóa thư mục đó.
+Files in `/srv/catalog/uploads` belong to the host filesystem. Removing the container does not delete that directory.
 
-### 1.3. tmpfs là dữ liệu tạm trong bộ nhớ
+### 1.3. tmpfs is temporary data in memory
 
-tmpfs mount lưu dữ liệu trong bộ nhớ của host hoặc môi trường Linux chạy Docker. Dữ liệu không được giữ sau khi container dừng hoặc host khởi động lại.
+A tmpfs mount stores data in the memory of the host or the Linux environment running Docker. Data is not retained after the container stops or the host reboots.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -73,108 +73,108 @@ docker run --rm \
   sh -c 'echo temporary > /run/app-cache/state.txt'
 ~~~
 
-tmpfs phù hợp với file tạm, dữ liệu nhạy cảm cần tránh ghi xuống filesystem bền vững hoặc cache ngắn hạn. Nó không phù hợp với dữ liệu cần phục hồi sau khi container bị dừng.
+tmpfs is suitable for temporary files, sensitive data that should avoid being written to persistent storage, or short-lived caches. It is not suitable for data that needs to be recovered after the container is stopped.
 
-## 2. Điều gì xảy ra khi dừng container?
+## 2. What happens when stopping a container?
 
-Lệnh `docker stop` yêu cầu tiến trình chính của container kết thúc có kiểm soát. Docker thường gửi SIGTERM, chờ trong khoảng thời gian grace period rồi gửi SIGKILL nếu tiến trình chưa dừng.
+The `docker stop` command requests the container's main process to terminate gracefully. Docker typically sends SIGTERM, waits for a grace period, and then sends SIGKILL if the process has not stopped.
 
 ~~~bash
 docker stop database
 ~~~
 
-Sau khi dừng:
+After stopping:
 
-- Container chuyển sang trạng thái exited.
-- Writable layer vẫn được giữ vì container vẫn tồn tại.
-- Named volume vẫn tồn tại.
-- Anonymous volume vẫn gắn với container đã dừng.
-- Bind mount vẫn là thư mục hoặc file trên host.
-- tmpfs không còn là nơi lưu trữ bền vững; dữ liệu tmpfs mất khi container dừng.
+- The container transitions to the exited state.
+- The writable layer is preserved because the container object still exists.
+- Named volumes still exist.
+- Anonymous volumes remain attached to the stopped container.
+- Bind mounts remain directories or files on the host.
+- tmpfs is no longer persistent storage; tmpfs data is lost when the container stops.
 
-Có thể khởi động lại chính container đó:
+You can start the same container again:
 
 ~~~bash
 docker start database
 ~~~
 
-Khi khởi động lại, container dùng lại writable layer và các mount đã được cấu hình từ lúc tạo. Nếu volume vẫn còn và không bị thay thế, ứng dụng tiếp tục nhìn thấy dữ liệu cũ.
+Upon restarting, the container reuses its writable layer and the mounts configured when it was created. If the volume still exists and has not been replaced, the application continues to see the old data.
 
-### 2.1. Stop khác với remove
+### 2.1. Stop vs. remove
 
-Hai lệnh có mục đích khác nhau:
+The two commands serve different purposes:
 
 ~~~bash
 docker stop database
 docker rm database
 ~~~
 
-`stop` dừng tiến trình nhưng giữ đối tượng container. `rm` xóa đối tượng container, bao gồm writable layer và metadata của container. Nếu dữ liệu chỉ nằm trong writable layer, dữ liệu đó mất sau khi remove.
+`stop` halts the process while preserving the container object. `rm` deletes the container object, including its writable layer and container metadata. If data resided only in the writable layer, that data is lost after removal.
 
-Không nên dùng trạng thái exited để kết luận dữ liệu đã mất. Một container exited vẫn có thể giữ writable layer và các volume mount cho tới khi bị xóa.
+Do not use the exited state to conclude that data is lost. An exited container can still retain its writable layer and volume mounts until it is removed.
 
-### 2.2. Restart container
+### 2.2. Restarting a container
 
-Lệnh:
+The command:
 
 ~~~bash
 docker restart database
 ~~~
 
-thực hiện dừng rồi khởi động lại cùng một container. Nó không tạo container mới. Writable layer và các volume mount tiếp tục được giữ theo cấu hình của container.
+stops and then starts the same container again. It does not create a new container. The writable layer and volume mounts continue to be preserved according to the container's configuration.
 
-Restart có thể hữu ích khi cần khởi động lại tiến trình, nhưng không thay thế backup. Nếu ứng dụng đã ghi dữ liệu sai hoặc filesystem đã hỏng, restart không tự khôi phục dữ liệu về trạng thái trước đó.
+Restarting can be useful when you need to restart a process, but it does not replace backups. If the application has already written bad data or the filesystem is corrupted, restarting does not automatically restore data to a previous state.
 
-## 3. Điều gì xảy ra khi xóa container?
+## 3. What happens when removing a container?
 
-Lệnh xóa container loại bỏ container object và writable layer của nó:
+The command to remove a container deletes the container object and its writable layer:
 
 ~~~bash
 docker rm database
 ~~~
 
-Nếu container đang chạy, cần dừng trước hoặc dùng tùy chọn force:
+If the container is running, you must stop it first or use the force option:
 
 ~~~bash
 docker rm -f database
 ~~~
 
-Khi container bị xóa:
+When a container is removed:
 
-| Nơi lưu dữ liệu | Kết quả thông thường khi xóa container |
+| Storage Location | Typical Result on Container Removal |
 |---|---|
-| Writable layer | Bị xóa cùng container |
-| Image layers | Vẫn còn nếu image chưa bị xóa |
-| Named volume | Vẫn còn |
-| Anonymous volume | Vẫn còn nếu không yêu cầu xóa kèm; có thể bị xóa bằng tùy chọn phù hợp |
-| Bind mount | Dữ liệu trên host vẫn còn |
-| tmpfs | Dữ liệu tạm không được giữ |
+| Writable layer | Deleted along with the container |
+| Image layers | Retained if the image has not been removed |
+| Named volume | Retained |
+| Anonymous volume | Retained if removal is not requested alongside; can be deleted with the appropriate option |
+| Bind mount | Data on the host is retained |
+| tmpfs | Temporary data is not retained |
 
-Với `docker rm`, tùy chọn `-v` yêu cầu xóa anonymous volume gắn với container. Named volume không bị xóa bởi `docker rm -v`.
+With `docker rm`, the `-v` option requests removal of anonymous volumes attached to the container. Named volumes are not removed by `docker rm -v`.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker rm -v old-worker
 ~~~
 
-Lệnh này xóa container và anonymous volume liên quan theo quy tắc của Docker. Nếu container dùng named volume, volume đó vẫn tồn tại.
+This command removes the container and associated anonymous volumes according to Docker's rules. If the container used a named volume, that volume remains intact.
 
-Điểm quan trọng là lệnh xóa container không đồng nghĩa với lệnh xóa mọi nguồn dữ liệu mà container từng sử dụng. Cần xác định mount type trước khi thao tác.
+The key point is that a container removal command is not synonymous with deleting every data source that container ever used. Always verify the mount type before acting.
 
-## 4. Vòng đời của từng loại lưu trữ
+## 4. Lifecycle of each storage type
 
 ### 4.1. Named volume
 
-Named volume có tên do người dùng hoặc hệ thống khai báo. Docker quản lý vị trí lưu trữ và vòng đời volume.
+A named volume has a name declared by the user or deployment configuration. Docker manages the storage location and volume lifecycle.
 
-Tạo volume:
+Create a volume:
 
 ~~~bash
 docker volume create pgdata
 ~~~
 
-Gắn volume vào container:
+Attach the volume to a container:
 
 ~~~bash
 docker run -d \
@@ -183,14 +183,14 @@ docker run -d \
   postgres:17
 ~~~
 
-Dừng rồi xóa container:
+Stop and remove the container:
 
 ~~~bash
 docker stop postgres-one
 docker rm postgres-one
 ~~~
 
-Volume `pgdata` vẫn tồn tại. Tạo container khác và gắn lại:
+The `pgdata` volume still exists. Create another container and reattach it:
 
 ~~~bash
 docker run -d \
@@ -199,19 +199,19 @@ docker run -d \
   postgres:17
 ~~~
 
-Container mới nhìn thấy dữ liệu đã lưu trong volume. Đây là cách thường dùng cho database và dữ liệu ứng dụng cần tồn tại qua các lần triển khai.
+The new container sees the data stored in the volume. This is the standard approach for databases and application data that must survive deployments.
 
-Named volume chỉ mất khi bị xóa rõ ràng hoặc bị một thao tác quản lý volume có phạm vi phù hợp xóa đi. Ví dụ:
+A named volume is only lost when explicitly deleted or removed by a volume management operation with matching scope. Example:
 
 ~~~bash
 docker volume rm pgdata
 ~~~
 
-Không thể xóa volume đang được container sử dụng. Hãy kiểm tra container đang tham chiếu volume trước khi xóa.
+A volume currently in use by a container cannot be removed. Check which containers reference a volume before deleting it.
 
 ### 4.2. Anonymous volume
 
-Anonymous volume được Docker tạo mà không có tên do người dùng chọn. Có thể tạo qua cú pháp volume không chỉ định tên:
+An anonymous volume is created by Docker without a user-chosen name. It can be created via a volume syntax that omits the source name:
 
 ~~~bash
 docker run -d \
@@ -220,15 +220,15 @@ docker run -d \
   example/worker:1.0
 ~~~
 
-Docker tạo một volume với định danh ngẫu nhiên và gắn vào `/var/lib/worker`.
+Docker creates a volume with a random identifier and attaches it to `/var/lib/worker`.
 
-Anonymous volume có thể tồn tại sau khi container bị xóa nếu không dùng tùy chọn xóa volume đi kèm. Tuy nhiên, vì không có tên ổn định trong cấu hình, việc tìm và gắn lại đúng volume khi tạo container thay thế khó hơn. Các lệnh tạo lại container thường tạo một anonymous volume mới nếu không được cấu hình để tái sử dụng volume cũ.
+An anonymous volume can survive container removal if the option to delete associated volumes is not used. However, because it lacks a stable name in the configuration, finding and reattaching the exact volume when creating a replacement container is harder. Commands that recreate containers typically create a new anonymous volume unless configured to reuse the old one.
 
-Với dữ liệu cần giữ qua nhiều lần thay thế, named volume dễ quản lý và ít nhầm lẫn hơn.
+For data that needs to persist across multiple replacements, named volumes are easier to manage and less error-prone.
 
 ### 4.3. Bind mount
 
-Bind mount gắn một đường dẫn cụ thể trên host vào container:
+A bind mount attaches a specific path on the host to the container:
 
 ~~~bash
 docker run -d \
@@ -237,22 +237,22 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Dữ liệu được giữ theo vòng đời của đường dẫn trên host. Xóa hoặc thay thế container không xóa nội dung của thư mục nguồn.
+Data is retained according to the lifecycle of the path on the host. Removing or replacing the container does not delete the contents of the source directory.
 
-Bind mount phù hợp với:
+Bind mounts are suitable for:
 
-- Mã nguồn trong môi trường phát triển.
-- File cấu hình được quản lý trên host.
-- Thư mục upload hoặc dữ liệu cần công cụ host truy cập.
-- File cần chia sẻ với một tiến trình bên ngoài Docker.
+- Source code in development environments.
+- Configuration files managed on the host.
+- Upload directories or data that host tools need to access.
+- Files that need to be shared with a process outside Docker.
 
-Cần kiểm soát quyền đọc/ghi, chủ sở hữu file, đường dẫn tuyệt đối và quyền truy cập của tiến trình trong container. Bind mount cũng có thể làm container sửa dữ liệu trên host nếu không gắn ở chế độ chỉ đọc.
+You must control read/write permissions, file ownership, absolute paths, and access rights of the container process. A bind mount can also allow a container to modify host data if not mounted read-only.
 
 ### 4.4. tmpfs
 
-tmpfs chỉ lưu dữ liệu tạm trong bộ nhớ. Khi container dừng, dữ liệu tmpfs mất; khi container được tạo lại, mount mới bắt đầu rỗng.
+tmpfs only stores temporary data in memory. When the container stops, tmpfs data is lost; when the container is recreated, the new mount starts empty.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -261,13 +261,13 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Các tùy chọn và giới hạn tmpfs cần phù hợp với nền tảng. tmpfs giúp tránh ghi dữ liệu tạm xuống storage bền vững, nhưng nội dung vẫn chiếm bộ nhớ và có thể ảnh hưởng tới giới hạn memory của workload.
+tmpfs options and limits must match the platform. tmpfs avoids writing temporary data to persistent storage, but its contents still occupy memory and can affect the workload's memory limits.
 
-## 5. Khi thay thế container, dữ liệu được giữ hay mất?
+## 5. When replacing a container, is data kept or lost?
 
-Thay thế container thường có nghĩa là xóa container cũ rồi tạo một container mới từ image hoặc cấu hình mới. Container mới có writable layer mới, nhưng có thể gắn lại những nguồn lưu trữ bền vững từ container cũ.
+Replacing a container usually means removing the old container and creating a new container from a new image or configuration. The new container gets a new writable layer, but it can reattach persistent storage sources from the old container.
 
-Ví dụ triển khai database với named volume:
+Example deploying a database with a named volume:
 
 ~~~bash
 docker run -d \
@@ -276,14 +276,14 @@ docker run -d \
   postgres:17
 ~~~
 
-Sau khi dừng và xóa container cũ:
+After stopping and removing the old container:
 
 ~~~bash
 docker stop db-v1
 docker rm db-v1
 ~~~
 
-Tạo container thay thế:
+Create the replacement container:
 
 ~~~bash
 docker run -d \
@@ -292,29 +292,29 @@ docker run -d \
   postgres:17
 ~~~
 
-Dữ liệu trong volume `catalog-data` được giữ. Writable layer của db-v1 không được chuyển sang db-v2.
+Data in the `catalog-data` volume is preserved. The writable layer of `db-v1` is not transferred to `db-v2`.
 
-Nếu dữ liệu trước đó được ghi vào một đường dẫn không có mount, dữ liệu nằm trong writable layer sẽ không xuất hiện trong db-v2.
+If data was previously written to a path without a mount, data residing in the writable layer will not appear in `db-v2`.
 
-### 5.1. Bảng so sánh các thao tác
+### 5.1. Operation comparison table
 
-| Thao tác | Container object | Writable layer | Named volume | Bind mount | tmpfs |
+| Operation | Container Object | Writable Layer | Named Volume | Bind Mount | tmpfs |
 |---|---|---|---|---|---|
-| `docker stop` | Giữ lại | Giữ lại | Giữ lại | Giữ nguyên trên host | Mất khi container dừng |
-| `docker start` cùng container | Dùng lại | Dùng lại | Gắn lại | Gắn lại | Tạo vùng tmpfs mới |
-| `docker restart` | Dùng lại | Dùng lại | Giữ lại | Giữ nguyên | Dữ liệu tạm mất khi dừng |
-| `docker rm` | Xóa | Xóa | Giữ lại | Giữ nguyên | Mất |
-| Xóa với `docker rm -v` | Xóa | Xóa | Giữ lại | Giữ nguyên | Mất |
-| Tạo container mới | Tạo mới | Layer mới | Chỉ có nếu gắn lại volume | Chỉ có nếu gắn lại mount | Vùng mới, rỗng |
-| `docker volume rm` | Không xóa container | Không tác động layer | Xóa volume được chỉ định nếu không còn được dùng | Không tác động | Không tác động |
+| `docker stop` | Preserved | Preserved | Preserved | Unchanged on host | Lost when container stops |
+| `docker start` same container | Reused | Reused | Reattached | Reattached | New tmpfs area created |
+| `docker restart` | Reused | Reused | Preserved | Unchanged | Temporary data lost on stop |
+| `docker rm` | Deleted | Deleted | Preserved | Unchanged | Lost |
+| Remove with `docker rm -v` | Deleted | Deleted | Preserved | Unchanged | Lost |
+| Create new container | Newly created | New layer | Present only if volume is reattached | Present only if mount is reattached | New, empty area |
+| `docker volume rm` | Does not delete container | No effect on layer | Deletes specified volume if no longer in use | No effect | No effect |
 
-Bảng mô tả hành vi điển hình. Các lệnh Compose, tùy chọn tự xóa container và cấu hình mount có thể bổ sung hành vi khác; hãy đọc kỹ lệnh thực tế trước khi thao tác.
+The table describes typical behavior. Compose commands, automatic container removal options, and mount configurations may add other behaviors; always read the actual command carefully before running it.
 
-## 6. Dùng Docker Compose và vòng đời volume
+## 6. Using Docker Compose and volume lifecycle
 
-Compose giúp khai báo volume cùng service để có thể tái sử dụng qua các lần tạo lại container.
+Compose lets you declare volumes alongside services so they can be reused across container recreations.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -332,16 +332,16 @@ volumes:
   postgres-data:
 ~~~
 
-Compose tạo hoặc sử dụng named volume có tên gắn với project. Database ghi dữ liệu vào volume đó.
+Compose creates or uses a named volume associated with the project. The database writes data to that volume.
 
-### 6.1. docker compose stop và start
+### 6.1. docker compose stop and start
 
 ~~~bash
 docker compose stop
 docker compose start
 ~~~
 
-Các container được dừng rồi khởi động lại. Container object, writable layer và cấu hình mount được giữ. Named volume tiếp tục được gắn.
+Containers are stopped and restarted. Container objects, writable layers, and mount configurations are preserved. Named volumes remain attached.
 
 ### 6.2. docker compose down
 
@@ -349,59 +349,59 @@ Các container được dừng rồi khởi động lại. Container object, wri
 docker compose down
 ~~~
 
-Lệnh này dừng và xóa container cùng network do Compose quản lý. Named volume được khai báo trong file Compose được giữ lại mặc định. Bind mount vẫn giữ dữ liệu trên host.
+This command stops and removes containers and networks managed by Compose. Named volumes declared in the Compose file are preserved by default. Bind mounts retain their data on the host.
 
-Anonymous volume không bị xóa mặc định trong một số thao tác down, nhưng vì không có tên ổn định, lần `up` sau không tự động bảo đảm gắn lại đúng anonymous volume cũ. Với dữ liệu cần tái sử dụng, nên khai báo named volume rõ ràng.
+Anonymous volumes are not deleted by default in some down operations, but because they lack a stable name, a subsequent `up` does not automatically guarantee reattaching the exact old anonymous volume. For data that needs to be reused, explicitly declare a named volume.
 
-Khởi động lại stack:
+Restart the stack:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Compose tạo container mới nếu container cũ đã bị xóa. Named volume được gắn lại theo khai báo, do đó dữ liệu tiếp tục tồn tại.
+Compose creates new containers if the old ones were removed. Named volumes are reattached according to the declaration, so data continues to persist.
 
 ### 6.3. docker compose down -v
 
-Tùy chọn `-v` thay đổi đáng kể vòng đời dữ liệu:
+The `-v` option significantly alters the data lifecycle:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh này xóa các named volume được khai báo trong phần `volumes` của Compose project và anonymous volume gắn với container. External volume không bị xóa bởi thao tác này.
+This command deletes named volumes declared in the `volumes` section of the Compose project as well as anonymous volumes attached to containers. External volumes are not deleted by this operation.
 
-Nếu volume chứa database hoặc file người dùng, dữ liệu có thể mất. Chỉ dùng `down -v` khi chủ đích xóa dữ liệu của môi trường, chẳng hạn reset lab hoặc môi trường kiểm thử dùng một lần.
+If a volume contains a database or user files, data can be lost. Only use `down -v` when you intentionally want to wipe the environment's data, such as resetting a lab or a disposable test environment.
 
-Trước khi chạy, kiểm tra file Compose, project name, volume và môi trường hiện tại. Một lệnh đúng cú pháp nhưng chạy nhầm project có thể xóa dữ liệu ngoài dự kiến.
+Before running, verify the Compose file, project name, volumes, and current environment. A syntactically valid command run against the wrong project can delete data unexpectedly.
 
 ### 6.4. docker compose up --force-recreate
 
-Có thể yêu cầu Compose tạo lại container:
+You can ask Compose to recreate containers:
 
 ~~~bash
 docker compose up -d --force-recreate
 ~~~
 
-Container object và writable layer được thay mới. Named volume được khai báo trong Compose tiếp tục được gắn, vì vậy dữ liệu trong volume được giữ. Bind mount tiếp tục trỏ tới đường dẫn host đã khai báo.
+Container objects and writable layers are replaced. Named volumes declared in Compose continue to be attached, so data in those volumes is preserved. Bind mounts continue pointing to the declared host paths.
 
-Nếu ứng dụng lưu dữ liệu quan trọng trong writable layer, dữ liệu đó sẽ không tự chuyển sang container mới. Đây là lý do cần đưa dữ liệu cần giữ vào volume hoặc bind mount.
+If the application stores important data in the writable layer, that data will not automatically transfer to the new container. This is why data that must be kept needs to be placed in a volume or bind mount.
 
-## 7. Volume mount và dữ liệu có sẵn trong image
+## 7. Volume mounts and existing data in the image
 
-Khi gắn mount vào một thư mục trong container, mount che khuất nội dung vốn có tại đường dẫn đó trong image.
+When attaching a mount to a directory in a container, the mount obscures the contents originally present at that path in the image.
 
-Ví dụ image có sẵn file:
+For example, the image has a pre-existing file:
 
 ~~~text
 /app/config/default.yml
 ~~~
 
-Nếu gắn một bind mount rỗng vào `/app/config`, nội dung thư mục trong image bị che khuất khi container chạy. Container chỉ nhìn thấy nội dung của thư mục host được mount.
+If an empty bind mount is attached to `/app/config`, the directory contents in the image are obscured while the container runs. The container only sees the contents of the mounted host directory.
 
-Với named volume rỗng, Docker thường sao chép nội dung có sẵn tại điểm mount trong image vào volume lần đầu, trừ khi tắt hành vi copy bằng tùy chọn `volume-nocopy`. Điều này có thể khiến volume mới không rỗng như người dùng tưởng.
+With an empty named volume, Docker typically copies existing contents at the mount point in the image into the volume the first time, unless copying is disabled via the `volume-nocopy` option. This can cause a new volume to not be as empty as a user might expect.
 
-Ví dụ tắt copy:
+Example disabling copy:
 
 ~~~bash
 docker run -d \
@@ -409,23 +409,23 @@ docker run -d \
   example/app:1.0
 ~~~
 
-Cần hiểu hành vi khởi tạo volume khi thay đổi image. Nếu image mới chứa file mặc định khác, volume đã tồn tại vẫn giữ dữ liệu riêng và có thể che khuất file mới trong image. Việc nâng cấp cấu hình mặc định cần có quy trình migration hoặc đồng bộ rõ ràng.
+You need to understand volume initialization behavior when changing images. If a new image contains different default files, an existing volume still keeps its own data and can obscure the new files in the image. Upgrading default configurations requires an explicit migration or synchronization process.
 
-## 8. --rm và vòng đời container tự xóa
+## 8. --rm and self-removing container lifecycle
 
-Tùy chọn `--rm` yêu cầu Docker tự xóa container sau khi tiến trình chính kết thúc:
+The `--rm` option tells Docker to automatically remove the container after its main process exits:
 
 ~~~bash
 docker run --rm alpine:3.20 sh -c 'echo done'
 ~~~
 
-Đây là lựa chọn tiện cho lệnh một lần, công cụ tạm hoặc job không cần giữ container để kiểm tra sau khi chạy.
+This is a convenient option for one-off commands, temporary tools, or jobs that do not require keeping the container for post-run inspection.
 
-Khi container tự xóa, writable layer của nó cũng mất. Anonymous volume gắn với container được xóa cùng container theo hành vi của `--rm`; named volume vẫn được giữ. Bind mount không bị xóa vì dữ liệu nằm trên host.
+When the container removes itself, its writable layer is also lost. Anonymous volumes attached to the container are removed along with the container per `--rm` behavior; named volumes are preserved. Bind mounts are not deleted because the data resides on the host.
 
-Không dùng `--rm` cho một container cần được giữ lại để điều tra trạng thái hoặc cần quản lý vòng đời lâu dài. Với job cần ghi kết quả, hãy mount volume hoặc bind mount cho thư mục output trước khi chạy.
+Do not use `--rm` for a container that needs to be kept for state investigation or requires long-term lifecycle management. For jobs that need to write output, mount a volume or bind mount for the output directory before running.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -433,27 +433,27 @@ docker run --rm \
   example/report-job:1.0
 ~~~
 
-Sau khi job kết thúc, container được xóa nhưng volume `job-output` vẫn có thể được gắn vào container khác để lấy kết quả.
+After the job finishes, the container is removed, but the `job-output` volume can still be attached to another container to retrieve the results.
 
-## 9. Dữ liệu trong database cần quy trình riêng
+## 9. Database data requires dedicated procedures
 
-Named volume giúp dữ liệu database tồn tại qua vòng đời container, nhưng không tự bảo đảm backup nhất quán hoặc tương thích giữa các phiên bản database.
+Named volumes allow database data to survive across container lifecycles, but they do not automatically guarantee consistent backups or compatibility across database versions.
 
-Một số nguyên tắc:
+Some principles:
 
-- Dùng volume riêng cho data directory của database.
-- Dừng database có kiểm soát trước khi tạo bản sao filesystem nếu công cụ backup yêu cầu database ngừng ghi.
-- Ưu tiên công cụ backup logic hoặc cơ chế backup/snapshot được database hỗ trợ.
-- Kiểm tra tương thích phiên bản trước khi gắn volume vào image database mới.
-- Không cho hai instance database cùng ghi một data directory nếu hệ quản trị không hỗ trợ mô hình đó.
-- Kiểm tra quyền sở hữu file và user chạy database trong container.
-- Thực hiện thử nghiệm restore định kỳ, không chỉ xác nhận file backup tồn tại.
+- Use a dedicated volume for the database's data directory.
+- Stop the database gracefully before making a filesystem copy if the backup tool requires the database to stop writing.
+- Prefer logical backup tools or backup/snapshot mechanisms supported by the database.
+- Check version compatibility before attaching a volume to a new database image.
+- Do not let two database instances write to the same data directory simultaneously if the database management system does not support that model.
+- Verify file ownership and the user running the database inside the container.
+- Conduct periodic restore tests, rather than only verifying that backup files exist.
 
-Không nên coi việc gắn lại volume vào container mới là backup. Nếu dữ liệu bị xóa nhầm, mã hóa bởi ransomware, hỏng filesystem hoặc ứng dụng ghi sai dữ liệu, volume đang hoạt động có thể chứa chính trạng thái lỗi đó.
+Do not treat reattaching a volume to a new container as a backup. If data is accidentally deleted, encrypted by ransomware, corrupted at the filesystem level, or miswritten by the application, the active volume may contain that exact broken state.
 
-### 9.1. Backup volume
+### 9.1. Backing up a volume
 
-Với dữ liệu file thông thường, có thể dùng một container tạm để archive volume. Ví dụ:
+For regular file data, you can use a temporary container to archive a volume. Example:
 
 ~~~bash
 docker run --rm \
@@ -463,13 +463,13 @@ docker run --rm \
   tar -czf /backup/uploads-backup.tar.gz -C /data .
 ~~~
 
-Lệnh trên đọc nội dung volume `uploads` và ghi archive vào thư mục backup trên host. Cần bảo đảm thư mục backup tồn tại, có quyền ghi và dữ liệu không bị thay đổi theo cách làm snapshot không nhất quán trong lúc archive.
+The command above reads the contents of the `uploads` volume and writes an archive to the backup directory on the host. Ensure the backup directory exists, is writable, and data is not being modified in a way that makes the snapshot inconsistent while archiving.
 
-Đối với database đang chạy, không nên chỉ tar trực tiếp data directory rồi xem đó là backup hợp lệ. Hãy dùng công cụ backup của database hoặc snapshot có bảo đảm nhất quán phù hợp với hệ quản trị.
+For a running database, do not simply tar the data directory directly and consider it a valid backup. Use the database's backup tool or a snapshot method with consistency guarantees appropriate for the database engine.
 
-### 9.2. Restore volume
+### 9.2. Restoring a volume
 
-Có thể tạo volume mới và giải nén dữ liệu vào đó:
+You can create a new volume and extract data into it:
 
 ~~~bash
 docker volume create uploads-restore
@@ -481,92 +481,92 @@ docker run --rm \
   tar -xzf /backup/uploads-backup.tar.gz -C /data
 ~~~
 
-Sau khi phục hồi, kiểm tra quyền sở hữu, quyền truy cập, cấu trúc thư mục và nội dung trước khi gắn volume vào ứng dụng. Không ghi đè volume đang dùng bởi production nếu chưa có kế hoạch chuyển đổi và khả năng rollback.
+After restoring, check file ownership, permissions, directory structure, and contents before attaching the volume to the application. Do not overwrite a volume currently used by production without a cutover plan and rollback capability.
 
-## 10. Quy trình thay thế container an toàn
+## 10. Safe container replacement procedure
 
-Khi cập nhật image hoặc cấu hình, có thể thay container mà vẫn giữ dữ liệu bằng các bước:
+When updating an image or configuration, you can replace a container while preserving data using these steps:
 
-1. Xác định tất cả đường dẫn dữ liệu cần giữ.
-2. Kiểm tra chúng đã được mount vào named volume hoặc bind mount chưa.
-3. Xác nhận volume đúng tên và đúng project.
-4. Backup dữ liệu theo cơ chế phù hợp với ứng dụng.
-5. Dừng container cũ có kiểm soát.
-6. Tạo container mới từ image và cấu hình mới, gắn lại đúng volume.
-7. Kiểm tra quyền truy cập và trạng thái dữ liệu.
-8. Kiểm tra health check, log và chức năng đọc/ghi.
-9. Chỉ xóa tài nguyên cũ khi đã xác nhận triển khai mới hoạt động và chính sách rollback cho phép.
+1. Identify all data paths that need to be preserved.
+2. Verify whether they are mounted to a named volume or bind mount.
+3. Confirm the volume has the correct name and belongs to the right project.
+4. Back up the data using a mechanism appropriate for the application.
+5. Stop the old container gracefully.
+6. Create the new container from the new image and configuration, reattaching the exact volume.
+7. Check access permissions and data status.
+8. Check health checks, logs, and read/write functionality.
+9. Remove old resources only after confirming the new deployment works and the rollback policy permits it.
 
-Với database, có thể cần migration schema trước hoặc sau khi chuyển container. Migration phải tương thích với chiến lược rollback và phiên bản ứng dụng. Không để hai container cũ và mới cùng ghi một volume nếu ứng dụng hoặc database không hỗ trợ chạy đồng thời.
+For databases, schema migrations may be needed before or after switching containers. Migrations must be compatible with the rollback strategy and application version. Do not allow both old and new containers to write to the same volume simultaneously if the application or database does not support concurrent execution.
 
-### 10.1. Kiểm tra mount trước khi xóa
+### 10.1. Inspecting mounts before removal
 
-Dùng inspect:
+Use inspect:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' database
 ~~~
 
-Có thể xem volume:
+You can view volumes:
 
 ~~~bash
 docker volume ls
 docker volume inspect pgdata
 ~~~
 
-Kiểm tra container nào đang sử dụng volume và xác nhận nguồn mount. Đừng dựa vào tên container để suy luận dữ liệu được lưu ở đâu; container có thể có nhiều mount và một số mount có tên tự sinh.
+Check which containers are using the volume and confirm the mount source. Do not rely on container names to infer where data is stored; a container can have multiple mounts and some mounts may have auto-generated names.
 
-### 10.2. So sánh trước và sau khi thay thế
+### 10.2. Comparing before and after replacement
 
-Sau khi tạo container mới, xác nhận:
+After creating the new container, verify:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' database-new
 docker logs --tail 100 database-new
 ~~~
 
-Với ứng dụng, thực hiện truy vấn đọc dữ liệu mẫu hoặc kiểm tra file đã lưu. Kiểm tra dung lượng volume, owner và permission nếu ứng dụng không đọc/ghi được.
+For the application, run a query to read sample data or check stored files. Check volume capacity, owner, and permissions if the application cannot read/write.
 
-## 11. Các tình huống mất dữ liệu thường gặp
+## 11. Common data loss scenarios
 
-| Tình huống | Nguyên nhân | Cách phòng tránh |
+| Scenario | Cause | Prevention |
 |---|---|---|
-| Xóa container rồi tạo lại, file upload biến mất | File chỉ nằm trong writable layer | Dùng named volume hoặc bind mount |
-| Database khởi động với data directory rỗng | Container mới không gắn lại volume cũ | Khai báo named volume ổn định |
-| Chạy `docker compose down -v` làm mất database | Lệnh xóa volume của project | Kiểm tra và backup trước khi dùng -v |
-| Job kết thúc, output biến mất | Dùng `--rm` nhưng không mount thư mục output | Mount volume hoặc bind mount cho output |
-| Container mới không thấy file mặc định trong image | Mount che khuất nội dung tại target | Kiểm tra mount target và volume initialization |
-| Anonymous volume không được tái sử dụng | Container mới tạo volume anonymous khác | Dùng named volume |
-| tmpfs mất dữ liệu sau stop | tmpfs chỉ lưu dữ liệu tạm trong bộ nhớ | Chuyển dữ liệu cần giữ sang volume |
-| Volume tồn tại nhưng ứng dụng không đọc được | UID/GID hoặc permission không phù hợp | Kiểm tra user và quyền filesystem |
-| Restore làm hỏng dữ liệu hiện có | Giải nén sai volume hoặc thiếu kiểm tra | Restore vào volume mới và xác minh trước khi chuyển |
-| Backup có file nhưng không khôi phục được database | Backup filesystem không nhất quán hoặc thiếu metadata | Dùng phương thức backup được database hỗ trợ và thử restore |
+| Container removed and recreated; uploaded files disappear | Files resided only in the writable layer | Use a named volume or bind mount |
+| Database starts with an empty data directory | New container did not reattach the old volume | Declare a stable named volume |
+| Running `docker compose down -v` wipes the database | Command deletes project volumes | Check and back up before using `-v` |
+| Job finishes; output disappears | Used `--rm` without mounting an output directory | Mount a volume or bind mount for output |
+| New container cannot see default files from the image | Mount obscures contents at target | Check mount target and volume initialization |
+| Anonymous volume is not reused | New container creates a different anonymous volume | Use a named volume |
+| tmpfs loses data after stop | tmpfs only stores temporary data in memory | Move data that needs to persist to a volume |
+| Volume exists but application cannot read it | Mismatched UID/GID or permissions | Check container user and filesystem permissions |
+| Restore corrupts existing data | Extracted into wrong volume or lacked verification | Restore into a new volume and verify before switching |
+| Backup file exists but database cannot be restored | Inconsistent filesystem backup or missing metadata | Use a database-supported backup method and test restores |
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common misconceptions
 
-**Dừng container làm mất toàn bộ dữ liệu.** Dừng container không xóa writable layer hoặc volume. Dữ liệu tmpfs mất khi container dừng, còn các nguồn khác có vòng đời riêng.
+**Stopping a container loses all data.** Stopping a container does not delete the writable layer or volumes. tmpfs data is lost when the container stops, while other sources have their own lifecycles.
 
-**Xóa container luôn xóa volume.** Named volume vẫn tồn tại sau khi xóa container. Anonymous volume có thể được giữ lại hoặc xóa tùy tùy chọn và cách thao tác.
+**Removing a container always deletes its volumes.** Named volumes still exist after removing the container. Anonymous volumes may be retained or deleted depending on options and how removal is performed.
 
-**Tạo container mới tự động dùng lại anonymous volume cũ.** Anonymous volume không có tên ổn định trong cấu hình. Hãy dùng named volume nếu cần tái sử dụng rõ ràng.
+**Creating a new container automatically reuses the old anonymous volume.** Anonymous volumes do not have a stable name in configuration. Use named volumes if explicit reuse is needed.
 
-**docker compose down luôn xóa dữ liệu.** Mặc định, named volume của project được giữ. Tùy chọn `-v` yêu cầu xóa volume được Compose quản lý trong phạm vi lệnh.
+**docker compose down always deletes data.** By default, project named volumes are preserved. The `-v` option requests removal of Compose-managed volumes within the command's scope.
 
-**Volume là backup.** Volume chỉ là nơi lưu trữ bền vững hơn writable layer. Nó vẫn có thể bị xóa, hỏng hoặc chứa dữ liệu sai. Cần backup độc lập và thử restore.
+**A volume is a backup.** A volume is merely storage more persistent than the writable layer. It can still be deleted, corrupted, or hold bad data. Independent backups and restore testing are required.
 
-**Mount volume không ảnh hưởng file trong image.** Mount che khuất nội dung tại đường dẫn đích; named volume rỗng có thể được khởi tạo bằng cách copy nội dung từ image.
+**Mounting a volume does not affect files in the image.** Mounting obscures the contents at the target path; an empty named volume can be initialized by copying contents from the image.
 
-**docker restart tạo container mới.** Restart dừng và khởi động lại cùng container object. Writable layer vẫn được giữ.
+**docker restart creates a new container.** Restart stops and starts the exact same container object. The writable layer is preserved.
 
-**Image mới tự cập nhật dữ liệu trong volume.** Volume hiện có giữ dữ liệu riêng. Thay đổi file mặc định trong image không tự ghi đè dữ liệu đã lưu trong volume.
+**A new image automatically updates data in a volume.** Existing volumes retain their own data. Changing default files in the image does not automatically overwrite data already saved in the volume.
 
-**Có thể gắn một volume database vào nhiều container để tăng khả năng sẵn sàng.** Không được cho nhiều instance cùng ghi data directory nếu database không hỗ trợ. Cần kiến trúc replication hoặc storage phù hợp.
+**You can attach one database volume to multiple containers to increase availability.** Do not allow multiple instances to write to the same data directory simultaneously if the database does not support it. Use an appropriate replication architecture or storage solution.
 
-## 13. Bài thực hành: quan sát vòng đời dữ liệu
+## 13. Hands-on lab: observing data lifecycle
 
-Bài thực hành dùng Alpine và named volume để phân biệt writable layer với dữ liệu được mount.
+This lab uses Alpine and a named volume to distinguish the writable layer from mounted data.
 
-### 13.1. Tạo container và ghi hai loại dữ liệu
+### 13.1. Create a container and write two types of data
 
 ~~~bash
 docker volume create lifecycle-data
@@ -578,16 +578,16 @@ docker run -d \
   sh -c 'echo persistent > /data/persistent.txt; echo ephemeral > /tmp/ephemeral.txt; sleep 3600'
 ~~~
 
-Dữ liệu `persistent.txt` nằm trong volume. Dữ liệu `ephemeral.txt` nằm trong writable layer.
+`persistent.txt` resides in the volume. `ephemeral.txt` resides in the writable layer.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker exec lifecycle-one cat /data/persistent.txt
 docker exec lifecycle-one cat /tmp/ephemeral.txt
 ~~~
 
-### 13.2. Dừng và khởi động lại cùng container
+### 13.2. Stop and start the same container
 
 ~~~bash
 docker stop lifecycle-one
@@ -597,9 +597,9 @@ docker exec lifecycle-one cat /data/persistent.txt
 docker exec lifecycle-one cat /tmp/ephemeral.txt
 ~~~
 
-Cả hai file vẫn còn vì container object và writable layer được giữ khi chỉ stop/start.
+Both files are still present because the container object and writable layer are preserved across stop/start.
 
-### 13.3. Xóa container và tạo container mới
+### 13.3. Remove the container and create a new container
 
 ~~~bash
 docker rm -f lifecycle-one
@@ -610,35 +610,35 @@ docker run --name lifecycle-two \
   cat /data/persistent.txt
 ~~~
 
-File trong volume vẫn còn. File `/tmp/ephemeral.txt` không còn trong container mới vì writable layer của container cũ đã bị xóa.
+The file in the volume is still present. `/tmp/ephemeral.txt` is gone in the new container because the old container's writable layer was deleted.
 
-### 13.4. Xóa volume sau khi kiểm tra
+### 13.4. Remove the volume after testing
 
 ~~~bash
 docker rm lifecycle-two
 docker volume rm lifecycle-data
 ~~~
 
-Chỉ xóa volume sau khi đã xác nhận không còn cần dữ liệu. Trong môi trường thật, phải có backup và phê duyệt phù hợp trước khi xóa volume chứa dữ liệu nghiệp vụ.
+Only remove the volume after confirming the data is no longer needed. In real environments, ensure proper backups and approvals are in place before removing a volume containing business data.
 
-## 14. Checklist trước khi dừng, xóa hoặc thay thế container
+## 14. Checklist before stopping, removing, or replacing a container
 
-- [ ] Đã xác định dữ liệu nằm trong writable layer, named volume, anonymous volume, bind mount hay tmpfs.
-- [ ] Đã xác định thao tác là stop, restart, rm, compose down hay recreate.
-- [ ] Đã kiểm tra container có mount nào qua docker inspect.
-- [ ] Dữ liệu cần giữ được lưu trong nguồn có vòng đời độc lập với container.
-- [ ] Named volume có tên ổn định và được khai báo trong cấu hình triển khai.
-- [ ] Không nhầm host path, host port và container path.
-- [ ] Đã kiểm tra tác động của `docker rm -v`, `docker compose down -v` và `--rm`.
-- [ ] Đã backup dữ liệu theo cách phù hợp với ứng dụng.
-- [ ] Đã kiểm tra khả năng restore, quyền sở hữu và quyền truy cập.
-- [ ] Container mới được gắn đúng volume và mount target.
-- [ ] Đã kiểm tra ứng dụng đọc/ghi dữ liệu sau khi thay thế.
-- [ ] Không để nhiều instance cùng ghi một data directory khi hệ thống không hỗ trợ.
-- [ ] Có chính sách retention và dọn dẹp volume không còn sử dụng.
+- [ ] Identified whether data resides in the writable layer, named volume, anonymous volume, bind mount, or tmpfs.
+- [ ] Identified whether the operation is stop, restart, rm, compose down, or recreate.
+- [ ] Checked which mounts the container has via docker inspect.
+- [ ] Data that needs to be kept is stored in a source with a lifecycle independent of the container.
+- [ ] Named volumes have stable names and are declared in deployment configuration.
+- [ ] Did not confuse host path, host port, and container path.
+- [ ] Checked the impact of `docker rm -v`, `docker compose down -v`, and `--rm`.
+- [ ] Backed up data in a manner appropriate for the application.
+- [ ] Verified restore capability, ownership, and access permissions.
+- [ ] New container attaches the exact right volume and mount target.
+- [ ] Verified application read/write functionality after replacement.
+- [ ] Prevented multiple instances from writing to the same data directory when unsupported.
+- [ ] Retention policy and cleanup procedure exist for unused volumes.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Vòng đời dữ liệu phụ thuộc vào nơi dữ liệu được lưu. Writable layer thuộc container và mất khi container bị xóa; named volume và bind mount tồn tại độc lập với container; anonymous volume cần được quản lý cẩn thận vì không có tên ổn định; tmpfs chỉ giữ dữ liệu tạm trong bộ nhớ và mất khi container dừng.
+Data lifecycle depends on where data is stored. The writable layer belongs to the container and is lost when the container is removed; named volumes and bind mounts exist independently of the container; anonymous volumes require careful management because they lack stable names; tmpfs only holds temporary data in memory and is lost when the container stops.
 
-Dừng hoặc restart cùng container thường giữ writable layer và mount. Xóa rồi tạo container mới tạo writable layer mới, nhưng dữ liệu trong volume hoặc bind mount có thể tiếp tục được sử dụng nếu gắn lại đúng nguồn. Các lệnh như `docker rm -v`, `docker compose down -v` và `docker run --rm` có thể xóa tài nguyên theo phạm vi riêng. Trước khi thay thế container, hãy kiểm tra mount, backup, quyền truy cập và khả năng restore. Khi dữ liệu có vòng đời độc lập, container có thể được cập nhật và thay thế thường xuyên mà không làm mất trạng thái nghiệp vụ.
+Stopping or restarting the same container generally preserves the writable layer and mounts. Removing and creating a new container creates a new writable layer, but data in volumes or bind mounts can continue to be used if the exact source is reattached. Commands like `docker rm -v`, `docker compose down -v`, and `docker run --rm` can delete resources within their respective scopes. Before replacing a container, inspect mounts, back up data, verify permissions, and test restore capability. When data has an independent lifecycle, containers can be updated and replaced frequently without losing business state.

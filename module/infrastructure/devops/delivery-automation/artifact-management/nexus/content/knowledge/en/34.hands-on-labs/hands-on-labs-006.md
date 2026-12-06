@@ -1,22 +1,22 @@
-# Tích hợp pipeline xuất bản bằng danh tính máy build
+# Integrating a Publishing Pipeline Using a Build Machine Identity
 
-Trong chuỗi build và phát hành, Nexus Repository cần nhận biết được pipeline nào đang xuất bản artifact và giới hạn pipeline đó trong đúng repository, đúng định dạng và đúng thao tác. Cách làm phù hợp là cấp cho mỗi pipeline hoặc nhóm pipeline một danh tính máy (service account) riêng, lưu credential trong secret store của CI và cấu hình client dùng danh tính đó khi publish.
+In a build and release pipeline, Nexus Repository needs to identify which pipeline is publishing an artifact and restrict that pipeline to the proper repository, format, and operations. The recommended approach is to assign each pipeline or pipeline group a dedicated machine identity (service account), store credentials in the CI secret store, and configure the client to use that identity when publishing.
 
-Lab này xây dựng một luồng xuất bản có thể truy vết: tạo service account cho CI, gán quyền tối thiểu trên hosted repository, cấu hình credential an toàn, tích hợp Maven vào pipeline, kiểm chứng artifact sau khi upload và xem dấu vết hoạt động trong Nexus. Cuối bài có phần mở rộng cho npm và Docker để áp dụng cùng nguyên tắc cho các định dạng khác mà module sử dụng.
+This lab builds a traceable publishing workflow: creating a service account for CI, granting least-privilege permissions on a hosted repository, configuring credentials securely, integrating Maven into a pipeline, verifying the artifact after upload, and inspecting activity traces in Nexus. At the end, an extension section covers npm and Docker to apply the same principles across the other formats used in this module.
 
-## 1. Mục tiêu và sơ đồ luồng
+## 1. Objectives and Flow Diagram
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Phân biệt tài khoản người dùng với danh tính máy build.
-- Tạo role và service account chỉ có quyền cần thiết để publish.
-- Cấp credential cho pipeline mà không ghi bí mật vào source code.
-- Cấu hình Maven deploy vào hosted repository release hoặc snapshot.
-- Tải lại artifact qua endpoint consumer và kiểm tra tính toàn vẹn.
-- Xác minh request được ghi nhận dưới đúng danh tính máy trong log/audit.
-- Áp dụng cùng mô hình credential cho npm hoặc Docker.
+- Distinguish human user accounts from build machine identities.
+- Create a role and service account with only the permissions required to publish.
+- Supply credentials to a pipeline without writing secrets into source code.
+- Configure Maven deploy to a release or snapshot hosted repository.
+- Re-download artifacts through a consumer endpoint and verify integrity.
+- Verify that requests are recorded under the exact machine identity in logs/audit trails.
+- Apply the same credential model to npm or Docker.
 
-Luồng thực hành:
+Lab workflow:
 
 ```mermaid
 flowchart LR
@@ -25,67 +25,67 @@ flowchart LR
     C --> D[Maven / npm / Docker client]
     D --> E[Nexus hosted repository]
     E --> F[Group repository]
-    F --> G[Consumer tải artifact]
+    F --> G[Consumer downloads artifact]
     E --> H[Request / audit log]
 ```
 
-Pipeline sử dụng service account để ghi vào hosted repository. Các ứng dụng và job chỉ tải dependency sử dụng danh tính consumer có quyền đọc. Group repository là endpoint phân phối; pipeline publish phải trỏ đến hosted repository được chỉ định.
+Pipelines use a service account to write to a hosted repository. Applications and jobs that only download dependencies use a consumer identity with read permissions. The group repository is the distribution endpoint; publishing pipelines must target the designated hosted repository.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-Cần có:
+You will need:
 
-- Một Nexus Repository đang hoạt động và có HTTPS hợp lệ.
-- Quyền quản trị để tạo user, role và repository test.
-- Một CI runner có JDK, Maven và quyền truy cập mạng đến Nexus.
-- Một project Maven nhỏ có thể build thành JAR.
-- Secret store của CI để lưu username và password/token.
-- Một hosted Maven repository và một group repository dùng để kiểm tra.
+- An operational Nexus Repository instance with valid HTTPS.
+- Administrative permissions to create users, roles, and test repositories.
+- A CI runner with JDK, Maven, and network access to Nexus.
+- A small Maven project that builds into a JAR.
+- A CI secret store to hold the username and password/token.
+- A Maven hosted repository and a group repository for verification.
 
-Dùng các tên minh họa sau trong lab; thay bằng tên thực tế của môi trường:
+Use the following illustrative names in the lab; replace them with your environment's actual names:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example value | Role |
 |---|---|---|
-| Service account | `svc-ci-maven-publisher` | Danh tính pipeline publish |
-| Role | `role-ci-maven-publisher` | Tập quyền tối thiểu |
-| Hosted release | `maven-releases` | Nhận artifact release |
-| Hosted snapshot | `maven-snapshots` | Nhận artifact snapshot |
-| Group download | `maven-public` | Endpoint consumer tải dependency |
-| Secret username | `NEXUS_USERNAME` | Username trong CI secret store |
-| Secret password | `NEXUS_PASSWORD` | Password hoặc token trong CI secret store |
+| Service account | `svc-ci-maven-publisher` | Pipeline publishing identity |
+| Role | `role-ci-maven-publisher` | Least-privilege permission set |
+| Hosted release | `maven-releases` | Receives release artifacts |
+| Hosted snapshot | `maven-snapshots` | Receives snapshot artifacts |
+| Group download | `maven-public` | Consumer endpoint for downloading dependencies |
+| Secret username | `NEXUS_USERNAME` | Username in CI secret store |
+| Secret password | `NEXUS_PASSWORD` | Password or token in CI secret store |
 
-Không dùng tài khoản quản trị Nexus để chạy pipeline. Không dùng tài khoản cá nhân của developer làm danh tính publish tự động.
+Do not use a Nexus administrator account to run pipelines. Do not use a developer's personal account as an automated publishing identity.
 
-## 3. Tạo role với quyền tối thiểu
+## 3. Create a Least-Privilege Role
 
-Trong giao diện quản trị Nexus, mở phần Security và Roles (tên mục có thể thay đổi theo phiên bản). Tạo role `role-ci-maven-publisher` và chỉ thêm privilege cần để publish vào hosted repository đích.
+In the Nexus admin UI, open Security and Roles (section names may vary by version). Create role `role-ci-maven-publisher` and add only the privileges required to publish to the target hosted repository.
 
-Với Maven hosted repository, publisher thường cần quyền đọc/duyệt nếu pipeline có bước xác minh, cùng quyền thêm và cập nhật component trên repository tương ứng. Tên privilege cụ thể được Nexus tạo theo format và repository; chọn privilege gắn với đúng repository, không cấp quyền toàn hệ thống.
+For a Maven hosted repository, a publisher typically needs read/browse permissions if the pipeline includes a verification step, plus add and edit component permissions on the target repository. Exact privilege names are generated by Nexus per format and repository; choose privileges bound to the exact repository rather than granting system-wide permissions.
 
-| Thao tác | Quyền cần xem xét | Phạm vi |
+| Operation | Permissions to consider | Scope |
 |---|---|---|
-| Publish artifact | Add và edit component | Hosted release/snapshot được chỉ định |
-| Xác minh artifact vừa publish | Read và browse | Hosted hoặc group cần kiểm tra |
-| Tải dependency cho build | Read và browse | Group repository |
-| Xóa artifact | Không cấp cho publisher mặc định | Chỉ cấp riêng nếu có quy trình cleanup được kiểm soát |
-| Quản trị repository/user/role | Không cấp | Chỉ administrator |
+| Publish artifacts | Add and edit components | Designated hosted release/snapshot repository |
+| Verify newly published artifacts | Read and browse | Target hosted or group repository |
+| Download build dependencies | Read and browse | Group repository |
+| Delete artifacts | Do not grant to publishers by default | Grant separately only for controlled cleanup workflows |
+| Repository/user/role administration | Do not grant | Administrators only |
 
-Nếu pipeline chỉ xuất bản release, không cấp quyền ghi vào snapshot repository và ngược lại. Nếu một pipeline cần publish cả hai loại, chỉ gán cả hai repository privileges khi nhiệm vụ thực sự yêu cầu.
+If a pipeline only publishes releases, do not grant write access to the snapshot repository, and vice versa. If a pipeline must publish both, assign both repository privileges only when the job genuinely requires them.
 
-Tạo một user/service account có username `svc-ci-maven-publisher`, đặt mật khẩu/token mạnh theo cơ chế xác thực đang dùng và gán role vừa tạo. Ghi lại owner nghiệp vụ của account, pipeline được phép sử dụng và quy trình thu hồi khi pipeline ngừng hoạt động.
+Create a user/service account with username `svc-ci-maven-publisher`, set a strong password/token per your authentication mechanism, and assign the newly created role. Record the account's business owner, authorized pipelines, and revocation procedure when the pipeline is decommissioned.
 
-Không cấp quyền delete cho pipeline publish chỉ để dọn artifact thử nghiệm. Dùng version duy nhất và retention/cleanup policy để quản lý dữ liệu kiểm chứng.
+Do not grant delete permissions to a publishing pipeline just to clean up test artifacts. Use unique versions and retention/cleanup policies to manage verification data.
 
-## 4. Lưu credential trong CI secret store
+## 4. Store Credentials in the CI Secret Store
 
-Tạo hai secret trong CI:
+Create two secrets in CI:
 
-- `NEXUS_USERNAME` = username của service account.
-- `NEXUS_PASSWORD` = password hoặc token trong CI secret store.
+- `NEXUS_USERNAME` = service account username.
+- `NEXUS_PASSWORD` = password or token in the CI secret store.
 
-Giới hạn secret theo project/environment cần publish. Với môi trường production, dùng protected environment hoặc cơ chế phê duyệt release của CI. Không đưa secret vào file POM, biến được in ra log, tham số dòng lệnh có thể bị ghi lại hoặc artifact build.
+Scope secrets to the projects/environments that need to publish. For production environments, use protected environments or CI release approval gates. Never place secrets in POM files, variables printed to logs, command-line flags that may be logged, or build artifacts.
 
-Maven có thể đọc biến môi trường trong `settings.xml`. Tạo file settings cho job với cấu trúc sau:
+Maven can read environment variables in `settings.xml`. Create a settings file for the job with the following structure:
 
 ```xml
 <settings>
@@ -104,13 +104,13 @@ Maven có thể đọc biến môi trường trong `settings.xml`. Tạo file se
 </settings>
 ```
 
-Giá trị `id` trong mỗi `server` phải khớp với `id` của repository tương ứng trong `distributionManagement`. File settings có thể được commit dưới dạng template không chứa bí mật; credential thật chỉ được cung cấp trong môi trường pipeline. Nếu CI sinh file settings lúc chạy, giới hạn quyền đọc và xóa file sau job.
+The `id` in each `server` must match the `id` of the corresponding repository in `distributionManagement`. The settings file can be committed as a secret-free template; real credentials are supplied only inside the pipeline runtime environment. If CI generates the settings file at runtime, restrict read permissions and remove the file after the job finishes.
 
-Nếu Nexus dùng user token hoặc cơ chế token khác, tuân theo cách cấp và luân chuyển credential của phiên bản/cấu hình đang triển khai. Không giả định mọi phiên bản Nexus có cùng loại token hoặc cùng cách bật xác thực.
+If Nexus uses user tokens or another token mechanism, follow the issuance and rotation procedures for your deployed version and configuration. Do not assume all Nexus versions share the same token type or authentication setup.
 
-## 5. Cấu hình Maven project để publish
+## 5. Configure the Maven Project to Publish
 
-Trong POM, khai báo endpoint hosted release và snapshot. Đây là cấu hình đích publish, không phải URL group dùng để tải dependency.
+In the POM, declare the hosted release and snapshot endpoints. This is the publish target configuration, not the group URL used to download dependencies.
 
 ```xml
 <project>
@@ -133,33 +133,33 @@ Trong POM, khai báo endpoint hosted release và snapshot. Đây là cấu hình
 </project>
 ```
 
-Khi version kết thúc bằng `-SNAPSHOT`, Maven sử dụng `snapshotRepository`. Với version release như `1.2.0`, Maven dùng `repository`. Hosted repository phải có version/deployment policy phù hợp. Release nên dùng version bất biến và tạo version mới cho mỗi lần phát hành.
+When the version ends with `-SNAPSHOT`, Maven uses `snapshotRepository`. For release versions such as `1.2.0`, Maven uses `repository`. The hosted repository must have a matching version/deployment policy. Releases should use immutable versions and create a new version for every release.
 
-Không đặt username/password trong POM. POM chỉ chứa repository ID và URL; Maven ghép ID với server credential trong settings.
+Do not place username/password in the POM. The POM only contains repository IDs and URLs; Maven matches each ID to server credentials in settings.
 
-## 6. Tích hợp bước publish vào pipeline
+## 6. Integrate the Publish Step into the Pipeline
 
-### Lệnh build và deploy
+### Build and deploy command
 
-Trong job chạy trên runner đã được cấp hai biến secret, thực hiện:
+In the job running on a runner provided with both secret variables, execute:
 
 ```bash
 mvn --batch-mode --no-transfer-progress clean deploy
 ```
 
-Goal `deploy` chạy các phase trước đó của lifecycle, bao gồm build, test và package theo cấu hình project, rồi publish artifact theo `distributionManagement`. Một lệnh `clean deploy` đã bao gồm các bước verify trước deploy; không cần chạy `clean verify` rồi chạy deploy lần nữa. Không dùng `-DskipTests` trong pipeline phát hành chỉ để né lỗi test.
+The `deploy` goal runs earlier lifecycle phases—including build, test, and package per project configuration—and then publishes artifacts according to `distributionManagement`. A single `clean deploy` already covers the pre-deploy verification steps; there is no need to run `clean verify` and then `deploy` again. Do not pass `-DskipTests` in a release pipeline just to bypass test failures.
 
-Nếu job cần chọn file settings riêng, truyền đường dẫn bằng tùy chọn `-s`:
+If the job needs a dedicated settings file, pass its path using `-s`:
 
 ```bash
 mvn --batch-mode --settings "$CI_MAVEN_SETTINGS" clean deploy
 ```
 
-`CI_MAVEN_SETTINGS` là đường dẫn đến file settings tạm do CI tạo. Không in nội dung file settings ra log.
+`CI_MAVEN_SETTINGS` is the path to a temporary settings file generated by CI. Do not print the contents of the settings file to logs.
 
-### Ví dụ GitHub Actions
+### GitHub Actions example
 
-Ví dụ sau minh họa một job chỉ publish khi có push lên nhánh `main`. Tạo repository secrets `NEXUS_USERNAME` và `NEXUS_PASSWORD`; tạo Maven settings template trong repository ở `.mvn/settings-ci.xml`, chỉ chứa biến môi trường như ví dụ trên.
+The following example illustrates a job that publishes only on pushes to the `main` branch. Create repository secrets `NEXUS_USERNAME` and `NEXUS_PASSWORD`; create a Maven settings template in the repository at `.mvn/settings-ci.xml` containing only environment variable references as shown earlier.
 
 ```yaml
 name: Publish to Nexus
@@ -191,46 +191,46 @@ jobs:
         run: mvn --batch-mode --settings .mvn/settings-ci.xml clean deploy
 ```
 
-Trong file workflow thực tế, biểu thức lấy secret của GitHub Actions phải viết đúng cú pháp `${{ secrets.NEXUS_USERNAME }}` và `${{ secrets.NEXUS_PASSWORD }}`. Ví dụ đang publish version snapshot vào môi trường CI; với release, chuyển project version sang version không có hậu tố `-SNAPSHOT`, dùng hosted release repository và environment production có phê duyệt.
+In an actual workflow file, GitHub Actions secret expressions must use the exact syntax `${{ secrets.NEXUS_USERNAME }}` and `${{ secrets.NEXUS_PASSWORD }}`. The example publishes a snapshot version in the CI environment; for releases, switch the project version to one without `-SNAPSHOT`, target the hosted release repository, and use an approval-gated production environment.
 
-Không cấp secret publish cho job chạy code pull request không đáng tin cậy, đặc biệt pull request từ fork. Tách job kiểm tra build (không có secret publish) khỏi job phát hành (chỉ chạy trên nhánh/tag và environment được bảo vệ). Nếu dùng Jenkins, GitLab CI hoặc nền tảng khác, áp dụng cùng nguyên tắc: lấy credential từ credential store, bind vào đúng stage publish và không in secret.
+Do not expose publish secrets to jobs running untrusted pull request code, especially pull requests from forks. Separate build validation jobs (no publish secrets) from release jobs (running only on protected branches/tags and protected environments). When using Jenkins, GitLab CI, or other platforms, apply the same principle: retrieve credentials from the credential store, bind them only to the publish stage, and never print secrets.
 
-## 7. Xác minh artifact đã được xuất bản
+## 7. Verify the Published Artifact
 
-Sau khi job thành công, kiểm tra cả phía Nexus và phía consumer.
+After the job succeeds, verify from both the Nexus side and the consumer side.
 
-1. Mở hosted repository trong Nexus và xác nhận tọa độ artifact, version, POM và file JAR.
-2. Xem request log để xác nhận thao tác upload đến đúng repository.
-3. Kiểm tra danh tính request là service account của pipeline (nếu log/audit của cấu hình hiện tại ghi nhận principal).
-4. Dùng một local repository Maven mới để tải artifact qua endpoint group consumer.
-5. So sánh SHA-256 của file tải về với file được tạo trong pipeline.
+1. Open the hosted repository in Nexus and confirm the artifact coordinates, version, POM, and JAR file.
+2. Check the request log to confirm the upload targeted the right repository.
+3. Verify the request identity is the pipeline's service account (if logs/audits in your current configuration record the principal).
+4. Use a fresh Maven local repository to download the artifact via the consumer group endpoint.
+5. Compare the SHA-256 of the downloaded file against the file produced in the pipeline.
 
-Ví dụ tải artifact bằng local repository tạm:
+Example of downloading the artifact using a temporary local repository:
 
 ```bash
 mvn --batch-mode -Dmaven.repo.local="$RUNNER_TEMP/m2-consumer-check" org.apache.maven.plugins:maven-dependency-plugin:3.7.1:get -Dartifact=com.example.platform:sample-service:1.2.0-SNAPSHOT -Dtransitive=false
 ```
 
-Cấu hình Maven settings của consumer để tải qua group repository `maven-public`. Ví dụ trên dùng version snapshot đúng với POM ở phần trước. Với release, đổi tọa độ sang version không có hậu tố `-SNAPSHOT` và kiểm tra hosted release repository.
+Configure consumer Maven settings to download through the `maven-public` group repository. The example above uses the snapshot version matching the POM from the previous section. For releases, change the coordinates to a version without `-SNAPSHOT` and check the hosted release repository.
 
-Nếu cần kiểm tra hash, tính SHA-256 của JAR trong workspace build và file vừa tải về. Ví dụ trên runner Linux:
+To verify the hash, compute the SHA-256 of the JAR in the build workspace and the downloaded file. Example on a Linux runner:
 
 ```bash
 sha256sum target/sample-service-1.2.0-SNAPSHOT.jar
 sha256sum "$DOWNLOADED_JAR"
 ```
 
-Đặt `DOWNLOADED_JAR` thành đường dẫn file JAR vừa được Maven tải vào local repository tạm. Hai giá trị phải giống nhau. Với Windows có thể dùng `Get-FileHash -Algorithm SHA256`. Với môi trường có nhiều node hoặc proxy, xác minh request log cho thấy download đi qua endpoint group dự kiến.
+Set `DOWNLOADED_JAR` to the path of the JAR downloaded by Maven into the temporary local repository. Both values must match. On Windows, you can use `Get-FileHash -Algorithm SHA256`. In environments with multiple nodes or proxies, inspect request logs to verify the download went through the expected group endpoint.
 
-Build thành công nhưng không tìm thấy request upload trong Nexus có thể là dấu hiệu job đã dùng nhầm profile, nhầm POM hoặc không chạy phase deploy. Artifact có trong hosted nhưng không tải được qua group thường liên quan đến group membership, URL hoặc quyền đọc.
+A successful build with no upload requests in Nexus may indicate the job used the wrong profile, wrong POM, or did not run the `deploy` phase. Artifacts present in hosted but failing to download through the group usually indicate issues with group membership, URL, or read permissions.
 
-## 8. Mở rộng mô hình danh tính máy cho npm và Docker
+## 8. Extend the Machine Identity Model to npm and Docker
 
-Nguyên tắc không đổi: một publisher account riêng cho pipeline, secret nằm trong CI, quyền ghi chỉ trên hosted repository tương ứng và consumer account chỉ có quyền đọc.
+The principles remain unchanged: a dedicated publisher account for the pipeline, secrets stored in CI, write permissions limited to the corresponding hosted repository, and read-only consumer accounts.
 
 ### npm
 
-Tạo npm hosted repository và group/proxy endpoint cho consumer. Cấp token cho service account có quyền publish vào hosted npm repository. Trong job, tạo cấu hình npm tạm:
+Create an npm hosted repository and a group/proxy endpoint for consumers. Issue a token for a service account with publish permissions on the hosted npm repository. In the job, create a temporary npm configuration:
 
 ```ini
 registry=https://nexus.example.com/repository/npm-hosted/
@@ -238,15 +238,15 @@ registry=https://nexus.example.com/repository/npm-hosted/
 always-auth=true
 ```
 
-Đường dẫn token trong `.npmrc` phải khớp host và path của registry endpoint. Đặt biến token từ CI secret. Publish package thử nghiệm có tên/version duy nhất bằng `npm publish` với registry hosted; sau đó dùng consumer tải package qua group endpoint và xác minh integrity từ lockfile hoặc metadata.
+The token path in `.npmrc` must match the host and path of the registry endpoint. Supply the token variable from a CI secret. Publish a test package with a unique name/version using `npm publish` targeting the hosted registry; then have a consumer install the package through the group endpoint and verify integrity via the lockfile or metadata.
 
-Không dùng token publisher cho job chỉ chạy `npm ci`. Không lưu file `.npmrc` chứa token vào artifact hoặc cache CI.
+Do not use the publisher token for jobs that only run `npm ci`. Do not store `.npmrc` files containing tokens in CI artifacts or caches.
 
 ### Docker
 
-Xác định đúng Docker registry connector và port được cấu hình trong Nexus. Service account cần quyền push vào Docker hosted repository; consumer chỉ cần quyền pull từ endpoint group/proxy nếu triển khai mô hình đó.
+Identify the exact Docker registry connector and port configured in Nexus. The service account needs push permissions on the Docker hosted repository; consumers only need pull permissions on the group/proxy endpoint if using that model.
 
-Đăng nhập bằng password lấy từ secret store qua stdin:
+Authenticate by passing the password from the secret store via stdin:
 
 ```bash
 printf '%s' "$NEXUS_DOCKER_PASSWORD" | docker login nexus.example.com:18443 --username "$NEXUS_DOCKER_USER" --password-stdin
@@ -254,63 +254,62 @@ docker build -t nexus.example.com:18443/team/app:ci-12345 .
 docker push nexus.example.com:18443/team/app:ci-12345
 ```
 
-Sau khi push, pull image qua endpoint consumer và kiểm tra digest. Dùng tag duy nhất cho test; với phát hành, ghi nhận digest để đảm bảo triển khai đúng nội dung đã kiểm chứng.
+After pushing, pull the image through the consumer endpoint and verify the digest. Use unique tags for testing; for releases, record the digest to guarantee deployments pull the exact verified content.
 
-## 9. Kiểm tra quyền và vòng đời service account
+## 9. Verify Permissions and Service Account Lifecycle
 
-Chạy các phép thử sau trong repository test:
+Run the following tests in a test repository:
 
-| Kiểm tra | Danh tính | Kết quả mong đợi |
+| Check | Identity | Expected result |
 |---|---|---|
-| Upload vào hosted được chỉ định | Publisher | Thành công |
-| Upload vào hosted không được cấp quyền | Publisher | Bị từ chối |
-| Download từ group | Consumer | Thành công |
-| Upload vào hosted bằng consumer | Consumer | Bị từ chối |
-| Xóa artifact | Publisher | Bị từ chối nếu không được cấp delete |
-| Publish version đã tồn tại khi redeploy bị cấm | Publisher | Bị từ chối theo policy |
+| Upload to designated hosted repository | Publisher | Succeeds |
+| Upload to unauthorized hosted repository | Publisher | Denied |
+| Download from group | Consumer | Succeeds |
+| Upload to hosted using consumer | Consumer | Denied |
+| Delete artifact | Publisher | Denied if delete is not granted |
+| Publish existing version when redeploy is disabled | Publisher | Denied by policy |
 
-Mã HTTP cụ thể có thể phụ thuộc phiên bản, cấu hình quyền và lớp reverse proxy. Đánh giá response cùng request/audit log để xác nhận đúng principal và đúng nguyên nhân.
+Specific HTTP codes may depend on version, permission settings, and reverse proxy layers. Evaluate responses alongside request/audit logs to confirm the actual principal and cause.
 
-Service account phải có owner, mục đích, danh sách pipeline được phép dùng và chu kỳ rà soát. Khi thay đổi người phụ trách, pipeline hoặc môi trường, cập nhật quyền tương ứng. Khi nghi ngờ credential bị lộ hoặc pipeline ngừng sử dụng:
+Every service account must have an owner, purpose, list of authorized pipelines, and review cycle. When the owner, pipeline, or environment changes, update permissions accordingly. When credential exposure is suspected or a pipeline is retired:
 
-1. Thu hồi hoặc vô hiệu hóa credential cũ.
-2. Cấp credential mới qua secret store.
-3. Cập nhật pipeline và xác minh một lần publish/download.
-4. Xem log để phát hiện lần sử dụng bất thường.
-5. Xóa secret cũ khỏi CI sau khi chuyển đổi hoàn tất.
+1. Revoke or disable the old credential.
+2. Issue a new credential through the secret store.
+3. Update the pipeline and verify a publish/download run.
+4. Review logs for any anomalous usage.
+5. Remove the old secret from CI once cutover is complete.
 
-Tách account theo môi trường hoặc mức độ tin cậy nếu cần giới hạn phạm vi sự cố. Không dùng chung một credential có quyền publish production cho mọi nhánh, mọi project và mọi developer.
+Separate accounts by environment or trust level when blast radius isolation is needed. Never share a single credential with production publish rights across all branches, projects, and developers.
 
-## 10. Bài tập thực hành và tiêu chí hoàn thành
+## 10. Hands-On Tasks and Completion Criteria
 
-Thực hiện các nhiệm vụ sau trên môi trường test:
+Perform the following tasks in a test environment:
 
-- [ ] Tạo role publisher với quyền add/edit đúng hosted repository.
-- [ ] Tạo service account riêng và gán role.
-- [ ] Lưu username/password hoặc token vào secret store của CI.
-- [ ] Cấu hình Maven settings bằng biến môi trường và POM bằng distributionManagement.
-- [ ] Chạy pipeline build, test và deploy thành công.
-- [ ] Tải artifact qua group bằng consumer và local cache mới.
-- [ ] So sánh SHA-256 của artifact upload và download.
-- [ ] Thử upload bằng consumer và xác nhận bị từ chối.
-- [ ] Kiểm tra request/audit log ghi nhận đúng danh tính máy build.
-- [ ] Xác nhận log và artifact pipeline không chứa secret.
+- [ ] Create a publisher role with add/edit permissions on the target hosted repository.
+- [ ] Create a dedicated service account and assign the role.
+- [ ] Store username/password or token in the CI secret store.
+- [ ] Configure Maven settings with environment variables and POM with `distributionManagement`.
+- [ ] Run the build, test, and deploy pipeline successfully.
+- [ ] Download the artifact through the group using a consumer and fresh local cache.
+- [ ] Compare SHA-256 hashes of the uploaded and downloaded artifacts.
+- [ ] Attempt to upload using the consumer account and confirm denial.
+- [ ] Verify request/audit logs record the exact build machine identity.
+- [ ] Confirm pipeline logs and artifacts contain no secrets.
 
-Bài thực hành đạt khi pipeline publish được artifact vào đúng hosted repository bằng service account, consumer tải được đúng nội dung qua endpoint phân phối, phép thử quyền âm bị từ chối và log có đủ bằng chứng truy vết. Lưu lại POM/settings template đã loại bí mật, cấu hình pipeline, role/privilege được cấp, tọa độ artifact, checksum và kết quả kiểm thử.
+The lab passes when the pipeline publishes artifacts to the intended hosted repository using the service account, the consumer downloads the exact content through the distribution endpoint, negative permission tests are denied, and logs contain sufficient traceability evidence. Save the sanitized POM/settings templates, pipeline configuration, granted roles/privileges, artifact coordinates, checksums, and test results.
 
-## 11. Sự cố thường gặp
+## 11. Common Issues
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Maven trả 401 | Secret thiếu/sai, token hết hạn hoặc server ID không khớp | Kiểm tra secret binding và ID trong settings/POM |
-| Maven trả 403 | Service account thiếu quyền add/edit trên hosted | Kiểm tra role và privilege gắn đúng repository |
-| Build thành công nhưng không có artifact trong Nexus | Job không chạy deploy, dùng nhầm profile/POM hoặc deploy URL khác | Kiểm tra command, effective POM và log deploy |
-| Upload thành công nhưng consumer không tải được | Hosted chưa nằm trong group hoặc consumer thiếu quyền read | Kiểm tra group membership, URL và quyền |
-| Release bị từ chối khi publish lại | Repository không cho redeploy | Tạo version release mới, giữ tính bất biến |
-| Pipeline cá nhân chạy được nhưng CI thất bại | CI dùng user/settings/secret khác | Kiểm tra identity thực tế của job, settings path và biến môi trường |
-| Log CI chứa credential | Lệnh hoặc bước debug in secret | Dừng phát hành, rotate credential và sửa cách truyền secret |
+| Maven returns 401 | Missing/wrong secret, expired token, or mismatched server ID | Check secret binding and IDs in settings/POM |
+| Maven returns 403 | Service account lacks add/edit permissions on hosted repository | Check roles and privileges bound to the exact repository |
+| Build succeeds but no artifact in Nexus | Job did not run deploy, used wrong profile/POM, or targeted another deploy URL | Check command, effective POM, and deploy logs |
+| Upload succeeds but consumer cannot download | Hosted repo not in group or consumer lacks read permission | Check group membership, URL, and permissions |
+| Release rejected on republish | Repository disallows redeploy | Create a new release version to preserve immutability |
+| Local machine works but CI fails | CI uses different user/settings/secrets | Inspect the job's effective identity, settings path, and environment variables |
+| CI logs contain credentials | Command or debug step printed secret | Halt release, rotate credential, and fix secret handling |
 
-Khi có lỗi, giữ lại thời điểm, build ID, repository, tọa độ artifact, response đã loại bí mật và request ID. Đối chiếu request log/audit log để biết Nexus đã nhận request bằng danh tính nào. Không khắc phục lỗi bằng cách cấp quyền admin hoặc nhúng mật khẩu trực tiếp vào POM.
+When errors occur, preserve the timestamp, build ID, repository, artifact coordinates, sanitized response, and request ID. Correlate request/audit logs to determine which identity Nexus received on the request. Never fix errors by granting admin rights or embedding passwords directly in the POM.
 
-Một pipeline xuất bản đáng tin cậy phải có danh tính máy rõ ràng, quyền tối thiểu, credential được quản lý tập trung và bằng chứng cho cả upload lẫn download. Duy trì các kiểm tra này sau mỗi lần đổi credential, quyền repository hoặc cấu hình CI để bảo đảm chuỗi phát hành luôn truy vết được.
-
+A reliable publishing pipeline requires a clear machine identity, least-privilege permissions, centralized credential management, and verification for both upload and download. Re-run these checks after any change to credentials, repository permissions, or CI configuration to ensure the release chain remains traceable.

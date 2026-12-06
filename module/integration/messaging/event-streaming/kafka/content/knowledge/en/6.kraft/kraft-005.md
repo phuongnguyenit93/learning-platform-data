@@ -1,86 +1,86 @@
-# Tách vai trò broker và controller trong môi trường vận hành
+# Separating Broker and Controller Roles in Operational Environments
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka sử dụng KRaft để quản lý metadata cụm bằng một quorum controller. Trong môi trường nhỏ, một node có thể đồng thời đảm nhiệm vai trò broker và controller. Khi hệ thống cần mở rộng và vận hành ổn định hơn, có thể tách hai vai trò thành các node chuyên trách: controller quản lý metadata và trạng thái điều khiển của cụm, còn broker lưu trữ partition dữ liệu và phục vụ producer/consumer.
+Kafka uses KRaft to manage cluster metadata through a controller quorum. In small environments, a single node can serve both broker and controller roles simultaneously. When a system needs to scale and operate more reliably, those two roles can be separated into dedicated nodes: controllers manage metadata and cluster control state, while brokers store data partitions and serve producers/consumers.
 
-Bài học giải thích lý do tách vai trò, cách quorum controller phối hợp, cấu hình một cụm KRaft có controller chuyên trách, các ranh giới mạng cần bảo vệ và cách triển khai, giám sát, bảo trì khi có lỗi. Các ví dụ cấu hình dùng static controller quorum để thể hiện rõ danh sách voter; với Kafka được triển khai theo dynamic quorum, cần dùng cấu hình bootstrap và quy trình khởi tạo tương ứng với đúng phiên bản Kafka.
+This lesson explains why roles are separated, how the controller quorum coordinates, how to configure a KRaft cluster with dedicated controllers, which network boundaries need protection, and how to deploy, monitor, and maintain the cluster during failures. Configuration examples use static controller quorum to clearly illustrate the voter list; for Kafka deployed with dynamic quorum, use the bootstrap configuration and initialization workflow corresponding to your exact Kafka version.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt vai trò broker, controller và node kết hợp broker/controller.
-- Giải thích control plane, data plane và metadata log trong KRaft.
-- Hiểu quorum, controller leader, voter và khả năng chịu lỗi.
-- Cấu hình node controller chuyên trách và broker chuyên trách.
-- Thiết kế listener, hostname, cổng và ranh giới bảo mật giữa broker với controller.
-- Lập kế hoạch khởi động, rolling restart, mở rộng và phục hồi quorum.
-- Theo dõi trạng thái metadata quorum và phân biệt lỗi controller với lỗi broker.
+- Distinguish between broker, controller, and combined broker/controller nodes.
+- Explain the control plane, data plane, and metadata log in KRaft.
+- Understand quorum, controller leader, voters, and fault tolerance.
+- Configure dedicated controller and dedicated broker nodes.
+- Design listeners, hostnames, ports, and security boundaries between brokers and controllers.
+- Plan startup, rolling restarts, scaling, and quorum recovery.
+- Monitor metadata quorum status and distinguish controller failures from broker failures.
 
-## 1. Vì sao cần tách broker và controller?
+## 1. Why Separate Brokers and Controllers?
 
-Kafka có hai nhóm công việc lớn. Nhóm thứ nhất là xử lý dữ liệu sự kiện: producer ghi record, consumer đọc record, broker lưu partition và sao chép dữ liệu. Nhóm thứ hai là quản lý trạng thái cụm: đăng ký broker, quản lý topic và partition, cấu hình, ACL, trạng thái replica, bầu chọn leader và phân phối metadata.
+Kafka has two major categories of work. The first is processing event data: producers write records, consumers read records, and brokers store partitions and replicate data. The second is managing cluster state: broker registration, topic and partition management, configurations, ACLs, replica state, leader election, and metadata distribution.
 
-Trong KRaft, các công việc quản lý trạng thái cụm do controller đảm nhiệm thông qua một quorum controller. Broker nhận metadata từ controller và dùng metadata đó để phục vụ hoạt động dữ liệu.
+In KRaft, cluster state management tasks are handled by controllers through a controller quorum. Brokers receive metadata from controllers and use that metadata to serve data operations.
 
-Nếu node chạy cả hai vai trò (`broker,controller`), node vừa xử lý lưu lượng producer/consumer vừa tham gia quorum metadata. Mô hình này tiện cho môi trường phát triển, lab hoặc cụm nhỏ. Trong môi trường production có tải lớn, việc tách node có thể mang lại các lợi ích:
+If a node runs both roles (`broker,controller`), that node handles producer/consumer traffic while participating in the metadata quorum. This model is convenient for development, labs, or small clusters. In high-load production environments, separating nodes can provide several benefits:
 
-- **Cô lập tài nguyên:** tải ghi/đọc, page cache, I/O và lưu trữ của broker ít cạnh tranh với tiến trình quản lý metadata.
-- **Ổn định quorum:** controller có tài nguyên và mạng riêng để duy trì heartbeat, bầu chọn leader và ghi metadata log.
-- **Mở rộng độc lập:** có thể tăng số broker để tăng dung lượng và thông lượng mà không nhất thiết tăng số controller.
-- **Ranh giới bảo mật rõ ràng:** chỉ các node trong cụm được phép truy cập controller listener; client nghiệp vụ chỉ truy cập broker listener.
-- **Bảo trì có kiểm soát:** có thể lập kế hoạch nâng cấp broker và controller theo thứ tự riêng, miễn là giữ quorum hoạt động.
+- **Resource isolation:** broker read/write load, page cache, I/O, and storage compete less with metadata management processes.
+- **Quorum stability:** controllers have dedicated resources and networking to maintain heartbeats, elect leaders, and write the metadata log.
+- **Independent scaling:** you can add brokers to increase capacity and throughput without necessarily increasing controller count.
+- **Clear security boundaries:** only cluster nodes are allowed to access the controller listener; business clients only access broker listeners.
+- **Controlled maintenance:** broker and controller upgrades can be scheduled in separate sequences, provided the quorum remains operational.
 
-Tách vai trò cũng tạo thêm node, chi phí hạ tầng và yêu cầu vận hành. Controller không phải một broker dự phòng để nhận traffic producer/consumer. Cần dành tài nguyên, giám sát và quy trình phục hồi riêng cho controller quorum.
+Role separation also introduces additional nodes, infrastructure cost, and operational requirements. A controller is not a spare broker for absorbing producer/consumer traffic. Dedicated resources, monitoring, and recovery procedures must be allocated for the controller quorum.
 
-## 2. Vai trò của từng loại node trong KRaft
+## 2. Responsibilities of Each Node Type in KRaft
 
 ### 2.1. Broker
 
-Broker là node phục vụ data plane. Nó chịu trách nhiệm:
+A broker is a node serving the data plane. It is responsible for:
 
-- Lưu các partition log của topic trên đĩa.
-- Nhận request produce và fetch từ client.
-- Thực hiện replication giữa leader và follower của partition.
-- Phục vụ request đọc/ghi theo metadata và vai trò partition được controller quản lý.
-- Gửi thông tin đăng ký, heartbeat và trạng thái cần thiết tới controller.
+- Storing topic partition logs on disk.
+- Receiving produce and fetch requests from clients.
+- Performing replication between partition leaders and followers.
+- Serving read/write requests according to metadata and partition roles managed by the controller.
+- Sending registration, heartbeats, and required status updates to the controller.
 
-Broker có thể là leader của một số partition và follower của các partition khác. Vai trò leader/follower của partition không đồng nghĩa với vai trò controller leader.
+A broker can be the leader for some partitions and a follower for others. Partition leader/follower status is not the same as the controller leader role.
 
 ### 2.2. Controller
 
-Controller là node tham gia control plane của Kafka. Trong KRaft, các controller duy trì một metadata log được replicate qua quorum. Controller leader điều phối các thay đổi metadata và các hoạt động quản lý cụm.
+A controller is a node participating in Kafka's control plane. In KRaft, controllers maintain a metadata log replicated across the quorum. The controller leader coordinates metadata changes and cluster management activities.
 
-Metadata do KRaft quản lý gồm các thông tin như:
+Metadata managed by KRaft includes information such as:
 
-- Topic và cấu trúc partition.
-- Phân công replica, trạng thái leader và ISR.
-- Đăng ký và trạng thái broker.
-- Cấu hình topic, cấu hình broker và các thay đổi quản trị.
-- ACL và một số metadata/feature liên quan đến phiên bản cụm.
+- Topics and partition structures.
+- Replica assignments, leader state, and ISR.
+- Broker registrations and status.
+- Topic configurations, broker configurations, and administrative updates.
+- ACLs and cluster version-related metadata/features.
 
-Controller không lưu các topic data partition để phục vụ producer/consumer như broker. Controller chuyên trách cũng không cần công bố endpoint cho ứng dụng nghiệp vụ.
+Controllers do not store topic data partitions to serve producers/consumers like brokers do. Dedicated controllers also do not need to expose endpoints to business applications.
 
-### 2.3. Node kết hợp broker/controller
+### 2.3. Combined Broker/Controller Nodes
 
-KRaft cho phép một node chạy đồng thời hai vai trò:
+KRaft allows a single node to run both roles simultaneously:
 
 ```properties
 process.roles=broker,controller
 ```
 
-Mô hình kết hợp giảm số node và phù hợp cho môi trường nhỏ. Tuy nhiên, khi tải data plane tăng mạnh, controller phải cạnh tranh CPU, bộ nhớ, I/O và tài nguyên mạng với broker. Đây là một lý do để chuyển sang controller chuyên trách khi cụm lớn hơn.
+Combined mode reduces node count and fits small environments. However, as data plane load grows heavily, the controller must compete for CPU, memory, I/O, and network resources with the broker. This is a key reason to transition to dedicated controllers as clusters grow.
 
-### 2.4. So sánh ba cách triển khai
+### 2.4. Comparing the Three Deployment Approaches
 
-| Mô hình | Cấu hình vai trò | Phù hợp với | Điểm cần lưu ý |
+| Model | Role configuration | Suitable for | Key considerations |
 |---|---|---|---|
-| Kết hợp | `broker,controller` | Local, lab, cụm nhỏ | Tài nguyên control plane và data plane dùng chung |
-| Controller chuyên trách | Controller: `controller`; broker: `broker` | Production cần cô lập vai trò | Tốn thêm node và cần vận hành quorum riêng |
-| Mở rộng broker độc lập | Một quorum controller riêng, nhiều broker | Cụm có tải dữ liệu tăng | Có thể tăng broker mà không tăng controller theo tỷ lệ 1:1 |
+| Combined | `broker,controller` | Local, lab, small clusters | Control plane and data plane share resources |
+| Dedicated controller | Controller: `controller`; broker: `broker` | Production requiring role isolation | Requires extra nodes and separate quorum operations |
+| Independent broker scaling | One dedicated controller quorum, many brokers | Clusters with growing data load | Brokers can scale without 1:1 controller scaling |
 
-## 3. Control plane và data plane
+## 3. Control Plane and Data Plane
 
-Tách vai trò giúp nhìn rõ hai luồng hoạt động. Producer và consumer gửi request dữ liệu đến broker. Broker nhận metadata từ controller và trao đổi dữ liệu replica với các broker khác. Controller trao đổi metadata log với các voter trong quorum.
+Role separation makes the two operational flows clear. Producers and consumers send data requests to brokers. Brokers receive metadata from controllers and exchange replica data with other brokers. Controllers exchange the metadata log with voters in the quorum.
 
 ```mermaid
 flowchart TB
@@ -110,62 +110,62 @@ flowchart TB
     B3 <-->|Registration and metadata updates| K1
 ```
 
-Sơ đồ mô tả hai lớp độc lập về vai trò. Trong thực tế, broker kết nối đến controller qua controller listener; controller gửi metadata update đến broker. Các broker vẫn trao đổi dữ liệu partition qua inter-broker listener.
+The diagram illustrates two logically independent layers. In practice, brokers connect to controllers via the controller listener, and controllers send metadata updates to brokers. Brokers continue exchanging partition data over the inter-broker listener.
 
-Điều quan trọng là không trộn các endpoint này:
+Crucially, never mix these endpoints:
 
-- **Client listener:** producer và consumer kết nối đến broker.
-- **Inter-broker listener:** broker trao đổi dữ liệu replica với broker khác.
-- **Controller listener:** broker và controller giao tiếp trong control plane; các controller dùng endpoint này để duy trì quorum.
+- **Client listener:** producers and consumers connect to brokers.
+- **Inter-broker listener:** brokers exchange replica data with other brokers.
+- **Controller listener:** brokers and controllers communicate in the control plane; controllers use this endpoint to maintain the quorum.
 
-Controller listener không phải cổng bootstrap cho ứng dụng Spring Kafka. Ứng dụng nghiệp vụ phải kết nối broker listener.
+The controller listener is not a bootstrap port for Spring Kafka applications. Business applications must connect to a broker client listener.
 
-## 4. Quorum controller và khả năng chịu lỗi
+## 4. Controller Quorum and Fault Tolerance
 
-### 4.1. Quorum cần đa số voter
+### 4.1. Quorum Requires a Majority of Voters
 
-Controller quorum sử dụng cơ chế đồng thuận để các voter thống nhất metadata log. Một thay đổi metadata chỉ được xem là commit khi đạt điều kiện quorum. Với `N` voter, quorum cần đa số:
+The controller quorum uses consensus so voters agree on the metadata log. A metadata change is considered committed only when the quorum condition is met. With `N` voters, the quorum requires a majority:
 
 \[
 Q = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Số voter và số lỗi có thể chịu được:
+Voter counts and tolerable failures:
 
-| Số controller voter | Cần tối thiểu | Có thể mất voter |
+| Controller voters | Minimum required | Voters that can be lost |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Ba controller là lựa chọn phổ biến cho production quy mô vừa vì chịu được một controller lỗi mà quorum vẫn hoạt động. Năm controller có thể chịu được hai voter lỗi nhưng tăng số node, kết nối và chi phí điều phối. Bốn voter chỉ cần ba để đạt đa số nên không tăng số lỗi có thể chịu so với ba voter; vì vậy thường chọn số lẻ.
+Three controllers are a common choice for medium-scale production because they tolerate one controller failure while keeping the quorum operational. Five controllers tolerate two voter failures at the cost of more nodes, connections, and coordination overhead. Four voters still require three for a majority, offering no extra failure tolerance compared to three voters; hence an odd count is normally preferred.
 
-Các controller voter nên đặt trên các failure domain độc lập khi hạ tầng hỗ trợ, ví dụ khác host hoặc khác rack/zone. Nếu cả ba controller cùng phụ thuộc một máy vật lý, một nguồn điện hoặc một zone, khả năng chịu lỗi thực tế sẽ thấp hơn thiết kế logic.
+Controller voters should be placed across independent failure domains when infrastructure permits, such as different hosts or different racks/zones. If all three controllers depend on the same physical machine, power source, or zone, actual fault tolerance will be lower than the logical design.
 
-### 4.2. Controller leader và follower
+### 4.2. Controller Leader and Followers
 
-Trong quorum có một controller leader điều phối các thao tác metadata. Các controller còn lại theo kịp metadata log. Nếu leader lỗi, các voter còn lại có thể bầu leader mới khi vẫn đạt quorum.
+Within the quorum, one controller leader coordinates metadata operations. The remaining controllers keep up with the metadata log. If the leader fails, remaining voters can elect a new leader as long as quorum remains intact.
 
-Không nhầm hai cuộc bầu chọn:
+Do not confuse two distinct elections:
 
-- **Controller leader election:** chọn controller leader để điều phối metadata quorum.
-- **Partition leader election:** chọn broker làm leader cho một partition dữ liệu.
+- **Controller leader election:** selects the controller leader to coordinate the metadata quorum.
+- **Partition leader election:** selects a broker to serve as leader for a data partition.
 
-Controller quản lý quá trình thay đổi metadata về partition leader; broker được chọn mới là node phục vụ request dữ liệu cho partition đó.
+The controller manages metadata changes for partition leadership; the newly chosen broker serves data requests for that partition.
 
-### 4.3. Điều gì xảy ra khi mất quorum?
+### 4.3. What Happens When Quorum Is Lost?
 
-Nếu một trong ba controller dừng, hai voter còn lại vẫn có thể duy trì quorum. Nếu hai controller cùng dừng, chỉ còn một voter và quorum bị mất.
+If one out of three controllers stops, the remaining two voters can still maintain quorum. If two controllers stop together, only one voter remains and quorum is lost.
 
-Khi quorum mất, cụm không thể commit các thay đổi metadata mới hoặc thực hiện đầy đủ các hoạt động control plane cần quorum. Một số partition đang có leader trên broker có thể tiếp tục phục vụ traffic hiện tại trong một khoảng thời gian, tùy trạng thái cụm và phiên bản Kafka. Tuy nhiên, không nên xem đó là trạng thái khỏe mạnh: leader election mới, broker registration, thay đổi topic/config và các thao tác quản trị có thể bị ảnh hưởng. Hãy khôi phục quorum trước khi thực hiện thay đổi vận hành tiếp theo.
+When quorum is lost, the cluster cannot commit new metadata changes or fully carry out control plane operations requiring quorum. Some partitions that already have leaders on brokers may continue serving current traffic for some time, depending on cluster state and Kafka version. However, this must not be regarded as a healthy state: new leader elections, broker registrations, topic/config changes, and administrative actions can be impacted. Restore the quorum before making further operational changes.
 
-Mất quorum controller không đồng nghĩa dữ liệu partition trên broker bị xóa. Metadata log và dữ liệu partition được lưu riêng; khôi phục controller cần bảo toàn storage và cluster identity.
+Losing controller quorum does not mean partition data on brokers is deleted. The metadata log and partition data are stored separately; controller recovery must preserve storage and cluster identity.
 
-## 5. Thiết kế topology controller chuyên trách
+## 5. Designing a Dedicated Controller Topology
 
-Một topology ví dụ có ba controller và ba broker:
+An example topology with three controllers and three brokers:
 
-| Node | `node.id` | `process.roles` | Listener chính |
+| Node | `node.id` | `process.roles` | Primary listener |
 |---|---:|---|---|
 | controller-1 | 1 | `controller` | `CONTROLLER://controller-1:9093` |
 | controller-2 | 2 | `controller` | `CONTROLLER://controller-2:9093` |
@@ -174,11 +174,11 @@ Một topology ví dụ có ba controller và ba broker:
 | broker-2 | 102 | `broker` | `INTERNAL://broker-2:9092` |
 | broker-3 | 103 | `broker` | `INTERNAL://broker-3:9092` |
 
-`node.id` phải duy nhất trong toàn cụm, kể cả giữa controller và broker. Không dùng cùng ID cho controller-1 và broker-1 chỉ vì chúng thuộc hai vai trò khác nhau.
+`node.id` must be unique across the entire cluster, including between controllers and brokers. Do not reuse the same ID for `controller-1` and `broker-1` just because they have different roles.
 
 ```mermaid
 flowchart TB
-    subgraph CLIENTS[Ứng dụng]
+    subgraph CLIENTS[Applications]
         APP[Spring Boot / Kafka clients]
     end
     subgraph BROKERS[Broker pool]
@@ -202,26 +202,26 @@ flowchart TB
     C1 <--> C3
 ```
 
-Trong môi trường thật, broker cần có thể truy cập các controller voter, còn controller cần truy cập các voter còn lại và các broker theo yêu cầu giao thức. Client ứng dụng chỉ cần truy cập broker listener.
+In a real environment, brokers need access to controller voters, and controllers need access to other voters and brokers as required by protocol. Application clients only need access to broker listeners.
 
-### 5.1. Phân bổ tài nguyên
+### 5.1. Resource Allocation
 
-Controller và broker có đặc tính tải khác nhau, vì vậy nên theo dõi và cấp tài nguyên theo vai trò:
+Controllers and brokers have different workload profiles, so monitor and size resources by role:
 
-| Thành phần | Ưu tiên tài nguyên | Lưu ý triển khai |
+| Component | Resource priorities | Deployment notes |
 |---|---|---|
-| Controller | CPU ổn định, đủ RAM cho metadata và cache, đĩa bền vững có độ trễ thấp, mạng có latency thấp | Tránh đặt nhiều controller trên cùng failure domain; không để job batch hoặc workload không liên quan chiếm tài nguyên quorum |
-| Broker | Dung lượng và throughput đĩa, page cache/RAM, CPU cho request và compression, băng thông mạng | Phân bố partition/replica đều; giám sát disk utilization, request latency và replication traffic |
+| Controller | Stable CPU, sufficient RAM for metadata and caches, durable low-latency disk, low-latency network | Avoid placing multiple controllers on the same failure domain; do not let batch jobs or unrelated workloads starve quorum resources |
+| Broker | Disk capacity and throughput, page cache/RAM, CPU for requests and compression, network bandwidth | Distribute partitions/replicas evenly; monitor disk utilization, request latency, and replication traffic |
 
-Không nên sizing controller chỉ dựa trên dung lượng topic data vì controller lưu metadata log, còn partition data nằm trên broker. Số topic, partition, broker, cấu hình và tần suất thay đổi metadata mới là các yếu tố cần đưa vào đánh giá tải control plane.
+Do not size controllers solely based on topic data volume, because controllers store the metadata log while partition data lives on brokers. Topic count, partition count, broker count, configurations, and metadata change frequency are the factors to evaluate for control plane load.
 
-## 6. Cấu hình KRaft với controller chuyên trách
+## 6. Configuring KRaft with Dedicated Controllers
 
-Các ví dụ sau minh họa static quorum. Tên host và cổng là ví dụ; hãy thay bằng DNS/IP nội bộ có thể định tuyến trong môi trường triển khai. Dùng cùng một cluster ID cho các node thuộc cùng cluster và `node.id` riêng cho từng node.
+The following examples illustrate a static quorum. Hostnames and ports are examples; replace them with internal DNS/IPs routable in your deployment environment. Use the same cluster ID for all nodes belonging to the same cluster and a unique `node.id` for each node.
 
-### 6.1. Cấu hình controller node
+### 6.1. Controller Node Configuration
 
-Ví dụ `server.properties` của `controller-1`:
+Example `server.properties` for `controller-1`:
 
 ```properties
 process.roles=controller
@@ -231,31 +231,31 @@ listeners=CONTROLLER://0.0.0.0:9093
 controller.listener.names=CONTROLLER
 listener.security.protocol.map=CONTROLLER:PLAINTEXT
 
-# Static quorum: cùng danh sách voter trên tất cả node trong cụm.
+# Static quorum: same voter list across all nodes in the cluster.
 controller.quorum.voters=1@controller-1:9093,2@controller-2:9093,3@controller-3:9093
 
-# Metadata log lưu trên volume bền vững của controller.
+# Metadata log stored on a durable controller volume.
 metadata.log.dir=/var/lib/kafka/metadata
 ```
 
-Controller-2 và controller-3 dùng cùng cấu trúc, nhưng đổi `node.id` lần lượt thành `2` và `3`. Hostname và cổng trong danh sách voter phải trỏ đúng endpoint controller của từng node.
+`controller-2` and `controller-3` use the same structure, changing `node.id` to `2` and `3` respectively. Hostnames and ports in the voter list must point to each node's controller endpoint.
 
-Controller chuyên trách chỉ bind controller listener. Không cấu hình client listener hoặc quảng bá controller endpoint cho producer/consumer. Trong production, thay `PLAINTEXT` bằng cấu hình TLS/SASL phù hợp và quản lý chứng thư/secret an toàn.
+A dedicated controller binds only the controller listener. Do not configure client listeners or advertise controller endpoints to producers/consumers. In production, replace `PLAINTEXT` with appropriate TLS/SASL settings and manage certificates/secrets securely.
 
-### 6.2. Cấu hình broker node
+### 6.2. Broker Node Configuration
 
-Ví dụ `server.properties` của `broker-1`:
+Example `server.properties` for `broker-1`:
 
 ```properties
 process.roles=broker
 node.id=101
 
-# Client và inter-broker traffic.
+# Client and inter-broker traffic.
 listeners=INTERNAL://0.0.0.0:9092
 advertised.listeners=INTERNAL://broker-1:9092
 inter.broker.listener.name=INTERNAL
 
-# Broker kết nối tới controller quorum qua listener riêng.
+# Broker connects to the controller quorum via a dedicated listener.
 controller.listener.names=CONTROLLER
 listener.security.protocol.map=INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
 controller.quorum.voters=1@controller-1:9093,2@controller-2:9093,3@controller-3:9093
@@ -263,208 +263,208 @@ controller.quorum.voters=1@controller-1:9093,2@controller-2:9093,3@controller-3:
 log.dirs=/var/lib/kafka/data
 ```
 
-Broker-2 và broker-3 đổi `node.id`, `advertised.listeners` và storage path tương ứng. `controller.listener.names` chỉ ra listener mà broker dùng khi giao tiếp với controller. Broker không cần bind cổng `CONTROLLER` của controller quorum; nó chỉ cần biết giao thức và địa chỉ voter.
+`broker-2` and `broker-3` update `node.id`, `advertised.listeners`, and storage paths accordingly. `controller.listener.names` specifies the listener brokers use when communicating with controllers. A broker does not need to bind the controller quorum's `CONTROLLER` port; it only needs to know the protocol and voter addresses.
 
-### 6.3. Không trộn cấu hình static và dynamic quorum
+### 6.3. Do Not Mix Static and Dynamic Quorum Configurations
 
-Ví dụ trên dùng `controller.quorum.voters` để khai báo danh sách voter cố định. Một số phiên bản Kafka hỗ trợ dynamic quorum, trong đó các node dùng `controller.quorum.bootstrap.servers` để tìm quorum và membership được quản lý động. Hai chế độ có quy trình khởi tạo, thêm và loại controller khác nhau.
+The examples above use `controller.quorum.voters` to declare a fixed voter list. Some Kafka versions support dynamic quorum, where nodes use `controller.quorum.bootstrap.servers` to discover the quorum and membership is managed dynamically. The two modes have different initialization, controller addition, and controller removal procedures.
 
-Trước khi triển khai, hãy xác định chế độ quorum mà phiên bản Kafka đang dùng, sau đó làm theo tài liệu của đúng phiên bản cho `kafka-storage.sh format`, bootstrap và quản lý membership. Không đặt đồng thời các thuộc tính của hai chế độ hoặc sao chép cấu hình static sang một cụm dynamic mà không chuyển đổi theo quy trình được hỗ trợ.
+Before deploying, determine which quorum mode your Kafka version uses, then follow the exact version's documentation for `kafka-storage.sh format`, bootstrap, and membership management. Never set properties from both modes simultaneously or copy static configs onto a dynamic cluster without converting via a supported procedure.
 
-### 6.4. Cluster ID và format storage
+### 6.4. Cluster ID and Storage Formatting
 
-Các node trong cùng cluster phải được format với cùng cluster ID, trong khi mỗi node có `node.id` riêng. Với static quorum, cách khởi tạo và format storage phụ thuộc phiên bản Kafka và cách triển khai; thực hiện theo hướng dẫn chính thức của bản phân phối đang chạy.
+Nodes in the same cluster must be formatted with the same cluster ID, while each node has its own `node.id`. With static quorum, exact initialization and storage formatting depend on Kafka version and deployment method; follow the official instructions for your running distribution.
 
-Một số nguyên tắc cần giữ:
+Key principles to follow:
 
-- Lưu cluster ID trong quy trình provisioning để tất cả node dùng cùng một giá trị.
-- Không format lại volume đang chứa metadata hoặc partition data chỉ để khắc phục lỗi khởi động.
-- Dùng volume bền vững cho metadata log của controller và data log của broker.
-- Bảo đảm quyền truy cập thư mục, dung lượng đĩa và ownership phù hợp với user chạy Kafka.
-- Sao lưu và diễn tập phục hồi theo chính sách của tổ chức; không tự sao chép metadata directory khi cluster đang chạy nếu chưa có quy trình nhất quán.
+- Store the cluster ID in provisioning records so all nodes use the exact same value.
+- Never reformat a volume containing existing metadata or partition data just to fix a startup error.
+- Use durable volumes for the controller metadata log and broker data logs.
+- Ensure directory permissions, disk capacity, and ownership match the user running Kafka.
+- Back up and rehearse recovery according to organizational policy; do not manually copy metadata directories while the cluster is running without a consistent procedure.
 
-## 7. Listener và ranh giới mạng
+## 7. Listeners and Network Boundaries
 
-Tách vai trò chỉ có hiệu quả khi endpoint được thiết kế rõ ràng. Các listener đại diện cho các đường giao tiếp khác nhau:
+Role separation is only effective when endpoints are cleanly designed. Listeners represent distinct communication paths:
 
-| Listener | Thành phần sử dụng | Mục đích | Có nên mở cho ứng dụng nghiệp vụ? |
+| Listener | Used by | Purpose | Expose to business apps? |
 |---|---|---|---|
-| Client/INTERNAL | Producer, consumer, admin client | Gửi/đọc dữ liệu qua broker | Có, theo chính sách truy cập |
-| Inter-broker | Broker với broker | Replication và request nội bộ | Không |
-| Controller | Broker với controller, controller với controller | Metadata quorum và control plane | Không |
+| Client/INTERNAL | Producers, consumers, admin clients | Send/read data via brokers | Yes, per access policy |
+| Inter-broker | Broker to broker | Replication and internal requests | No |
+| Controller | Broker to controller, controller to controller | Metadata quorum and control plane | No |
 
-Các mục đích trên là các luồng giao tiếp logic. Một listener broker có thể đồng thời phục vụ client và inter-broker traffic nếu được chọn làm `inter.broker.listener.name`, như listener `INTERNAL` trong cấu hình mẫu bên dưới. Môi trường production cũng có thể tách riêng client listener và inter-broker listener để áp dụng chính sách mạng, xác thực và mã hóa khác nhau.
+These purposes represent logical communication flows. A single broker listener can serve both client and inter-broker traffic if designated as `inter.broker.listener.name`, such as the `INTERNAL` listener in the sample configuration above. Production environments can also separate client and inter-broker listeners to apply distinct network policies, authentication, and encryption.
 
-Không đưa địa chỉ controller vào `advertised.listeners`. Client Kafka nhận metadata broker để kết nối các broker phục vụ partition; controller endpoint không phải endpoint dữ liệu của client.
+Do not include controller addresses in `advertised.listeners`. Kafka clients fetch broker metadata to connect to brokers serving partitions; controller endpoints are not client data endpoints.
 
-Các biện pháp bảo vệ mạng:
+Network protection measures:
 
-- Chỉ cho phép broker và controller truy cập controller listener trên cổng đã định nghĩa.
-- Giới hạn inter-broker listener trong mạng nội bộ của cụm.
-- Chỉ publish client listener đến các subnet hoặc gateway được phép.
-- Dùng TLS để mã hóa đường truyền; dùng SASL hoặc cơ chế xác thực phù hợp cho broker, controller và client.
-- Quản lý ACL, chứng thư, secret và vòng đời credential.
-- Đặt controller trên subnet/private network phù hợp; không mở controller listener ra Internet.
-- Đồng bộ DNS, NTP/time và firewall rule để tránh lỗi kết nối hoặc lỗi chứng thư.
+- Allow only brokers and controllers to access the controller listener on its configured port.
+- Restrict the inter-broker listener to the cluster's internal network.
+- Publish the client listener only to authorized subnets or gateways.
+- Use TLS to encrypt traffic in transit; use SASL or appropriate authentication for brokers, controllers, and clients.
+- Manage ACLs, certificates, secrets, and credential lifecycles.
+- Place controllers on appropriate private subnets/networks; never expose the controller listener to the Internet.
+- Synchronize DNS, NTP/time, and firewall rules to prevent connection or certificate errors.
 
-Nếu dùng hostname, hostname phải phân giải đúng từ mọi node cần sử dụng endpoint đó. Không dùng `localhost` trong cấu hình cluster phân tán vì `localhost` của mỗi node trỏ về chính node đó.
+When using hostnames, they must resolve accurately from every node that uses those endpoints. Never use `localhost` in distributed cluster configs because `localhost` on each node resolves to itself.
 
-## 8. Quy trình triển khai cụm mới
+## 8. New Cluster Deployment Procedure
 
-Một trình tự triển khai có kiểm soát giúp broker không khởi động với quorum chưa sẵn sàng:
+A controlled deployment order prevents brokers from starting against an unready quorum:
 
-1. **Chọn topology:** xác định số controller voter, broker, failure domain, địa chỉ DNS, port, storage và chính sách bảo mật.
-2. **Chuẩn bị hạ tầng:** cấp máy/VM/container, volume bền vững, firewall, chứng thư và service account.
-3. **Chọn quorum mode:** static hay dynamic theo phiên bản Kafka; thống nhất cấu hình trên các node.
-4. **Tạo cluster ID và format storage:** dùng cùng cluster ID, node ID riêng, thực hiện đúng quy trình format của phiên bản.
-5. **Khởi động controller quorum:** xác nhận có leader và đủ voter theo quorum.
-6. **Khởi động broker:** broker kết nối đến controller, đăng ký và nhận metadata.
-7. **Tạo topic thử nghiệm:** kiểm tra partition assignment, replication factor, leader và ISR.
-8. **Kết nối client:** producer/consumer dùng client listener của broker; xác nhận metadata broker có endpoint truy cập được.
-9. **Kiểm tra lỗi:** diễn tập dừng một controller hoặc một broker trong môi trường staging để xác nhận cơ chế phục hồi.
+1. **Choose topology:** decide controller voter count, brokers, failure domains, DNS addresses, ports, storage, and security policies.
+2. **Prepare infrastructure:** provision hosts/VMs/containers, durable volumes, firewalls, certificates, and service accounts.
+3. **Choose quorum mode:** static or dynamic per Kafka version; align configuration across nodes.
+4. **Generate cluster ID and format storage:** use the same cluster ID, unique node IDs, and follow the version's format procedure.
+5. **Start the controller quorum:** confirm a leader is elected and enough voters meet quorum.
+6. **Start brokers:** brokers connect to controllers, register, and receive metadata.
+7. **Create a test topic:** inspect partition assignments, replication factor, leaders, and ISR.
+8. **Connect clients:** producers/consumers use broker client listeners; verify broker metadata returns reachable endpoints.
+9. **Test failures:** rehearse stopping one controller or one broker in staging to confirm recovery behavior.
 
-Không triển khai broker trước khi controller quorum có thể hoạt động ổn định. Broker cần controller để đăng ký và nhận metadata cần thiết cho hoạt động cụm.
+Do not deploy brokers before the controller quorum can operate reliably. Brokers rely on controllers to register and obtain metadata required for cluster operation.
 
-## 9. Giám sát controller và broker
+## 9. Monitoring Controllers and Brokers
 
-Tách vai trò cũng cần tách dashboard và cảnh báo. Chỉ số broker khỏe không đủ để kết luận metadata quorum khỏe, và controller khỏe không chứng minh data plane đang đáp ứng tải.
+Separating roles also requires separating dashboards and alerts. Healthy broker metrics alone do not prove the metadata quorum is healthy, and healthy controllers do not prove the data plane is keeping up with load.
 
-### 9.1. Theo dõi controller quorum
+### 9.1. Monitoring the Controller Quorum
 
-Các thông tin cần theo dõi:
+Key indicators to monitor:
 
-- Có controller leader được bầu hay không.
-- Số voter đang hoạt động và có thể tham gia quorum.
-- Metadata log end offset, high watermark và độ trễ replicate giữa các voter.
-- Thời gian bầu leader và số lần election bất thường.
-- Lỗi kết nối, timeout, disk latency, CPU và heap của controller.
-- Dung lượng metadata log/snapshot và tình trạng volume.
+- Whether a controller leader is elected.
+- Number of active voters able to participate in quorum.
+- Metadata log end offset, high watermark, and replication lag across voters.
+- Leader election duration and unusual election counts.
+- Connection errors, timeouts, disk latency, CPU, and controller heap.
+- Metadata log/snapshot disk usage and volume health.
 
-Có thể dùng công cụ Kafka metadata quorum để xem trạng thái qua broker bootstrap:
+You can use Kafka's metadata quorum tool to inspect status via broker bootstrap:
 
 ```bash
 kafka-metadata-quorum.sh --bootstrap-server broker-1:9092 describe --status
 ```
 
-Một số phiên bản/cấu hình cho phép bootstrap trực tiếp qua controller bằng tùy chọn tương ứng. Hãy dùng đúng cú pháp CLI đi kèm phiên bản Kafka của cụm.
+Some versions/configurations also allow bootstrapping directly against a controller via the corresponding option. Use the exact CLI syntax provided with your cluster's Kafka version.
 
-### 9.2. Theo dõi broker data plane
+### 9.2. Monitoring the Broker Data Plane
 
-Các thông tin nên giám sát:
+Key metrics to monitor:
 
-- Request rate, request latency và network throughput.
-- Disk throughput, disk latency và dung lượng `log.dirs`.
-- Partition leader/follower distribution và số partition offline.
-- ISR shrink/expand, under-replicated partition và replica lag.
-- Consumer lag theo group và topic-partition.
-- Số kết nối client, lỗi authentication và lỗi produce/fetch.
+- Request rate, request latency, and network throughput.
+- Disk throughput, disk latency, and `log.dirs` free space.
+- Partition leader/follower distribution and offline partition count.
+- ISR shrinks/expands, under-replicated partitions, and replica lag.
+- Consumer lag per group and topic-partition.
+- Client connection count, authentication errors, and produce/fetch errors.
 
-Kiểm tra partition:
+Inspect partitions:
 
 ```bash
 kafka-topics.sh --bootstrap-server broker-1:9092 --describe --topic orders
 ```
 
-Khi có cảnh báo, xác định trước lỗi nằm ở quorum metadata, broker process, network, storage hay client. Ví dụ controller quorum mất leader là sự cố control plane; partition leader unavailable hoặc broker disk đầy là vấn đề data plane/broker. Hai loại sự cố có thể liên quan nhưng cách xử lý khác nhau.
+When an alert fires, first identify whether the fault lies in the metadata quorum, broker process, network, storage, or client. For instance, the controller quorum losing its leader is a control plane incident; an unavailable partition leader or full broker disk is a data plane/broker issue. The two incident types can interact, yet their remediation steps differ.
 
-## 10. Bảo trì và mở rộng
+## 10. Maintenance and Scaling
 
-### 10.1. Rolling restart controller
+### 10.1. Controller Rolling Restarts
 
-Với ba voter, chỉ dừng từng controller một. Sau mỗi lần restart, chờ node quay lại, bắt kịp metadata log và quorum trở lại trạng thái khỏe trước khi tiếp tục node tiếp theo.
+With three voters, stop only one controller at a time. After each restart, wait for the node to return, catch up on the metadata log, and return the quorum to a healthy state before proceeding to the next node.
 
-Trình tự tổng quát:
+General sequence:
 
-1. Kiểm tra quorum có đủ ba voter khỏe trước khi bảo trì.
-2. Chọn một controller follower để restart nếu có thể; tránh chủ động dừng nhiều voter cùng lúc.
-3. Chờ node khởi động và đồng bộ metadata log.
-4. Kiểm tra leader, voter availability và replication lag.
-5. Tiếp tục controller tiếp theo sau khi quorum ổn định.
-6. Nếu cần restart controller leader, chuẩn bị thời điểm bầu leader mới và theo dõi election.
+1. Verify the quorum has all three voters healthy before maintenance.
+2. Choose a follower controller to restart first if possible; avoid intentionally stopping multiple voters at once.
+3. Wait for the node to start and synchronize its metadata log.
+4. Check leader, voter availability, and replication lag.
+5. Proceed to the next controller once the quorum is stable.
+6. When restarting the controller leader, plan for a new leader election and monitor the transition.
 
-Không restart đồng thời hai trong ba controller. Làm vậy sẽ khiến cụm mất đa số voter.
+Never restart two of three controllers simultaneously. Doing so drops the cluster below voter majority.
 
-### 10.2. Rolling restart broker
+### 10.2. Broker Rolling Restarts
 
-Broker có thể được bảo trì độc lập với controller nhưng vẫn cần duy trì replication của partition. Trước khi dừng broker:
+Brokers can be maintained independently of controllers, though partition replication must still be preserved. Before stopping a broker:
 
-- Kiểm tra under-replicated partition và ISR.
-- Xác nhận các partition quan trọng có replica khỏe trên broker khác.
-- Theo dõi leader election và replication lag sau khi dừng node.
-- Khởi động lại broker và chờ replica bắt kịp trước khi chuyển sang broker tiếp theo.
+- Check under-replicated partitions and ISR.
+- Confirm critical partitions have healthy replicas on other brokers.
+- Monitor leader elections and replication lag after stopping the node.
+- Restart the broker and wait for replicas to catch up before moving to the next broker.
 
-Không dừng nhiều broker hơn mức replication của topic có thể chịu được. Kế hoạch bảo trì phải xét cả `replication.factor`, `min.insync.replicas` và vị trí replica.
+Never stop more brokers than topic replication settings can tolerate. Maintenance plans must account for `replication.factor`, `min.insync.replicas`, and replica placement.
 
-### 10.3. Thêm broker
+### 10.3. Adding Brokers
 
-Khi cần tăng dung lượng hoặc throughput, thêm broker mới vào cụm bằng `node.id` riêng, cấu hình kết nối controller quorum và storage. Sau khi broker đăng ký thành công, cần thực hiện reassignment partition nếu muốn phân phối replica sang broker mới. Chỉ thêm broker không tự động cân bằng lại mọi partition cũ.
+When additional capacity or throughput is needed, add a new broker with a unique `node.id`, controller quorum connection config, and storage. After the broker registers successfully, run partition reassignment if you want to distribute existing replicas onto the new broker. Simply adding a broker does not automatically rebalance all existing partitions.
 
-### 10.4. Thêm hoặc loại controller
+### 10.4. Adding or Removing Controllers
 
-Quản lý controller membership phụ thuộc quorum mode:
+Managing controller membership depends on quorum mode:
 
-- Với static quorum, danh sách voter được cấu hình trên các node; thay đổi membership cần quy trình cập nhật cấu hình và restart đồng bộ theo hướng dẫn phiên bản.
-- Với dynamic quorum, membership được quản lý bằng quy trình và công cụ hỗ trợ của Kafka; thêm hoặc loại voter theo trạng thái quorum và điều kiện an toàn.
+- With static quorum, the voter list is configured across nodes; membership changes require synchronized configuration updates and restarts following version-specific guidance.
+- With dynamic quorum, membership is managed using Kafka's supported procedures and tools; add or remove voters according to quorum state and safety checks.
 
-Không xóa volume controller hoặc thay danh sách voter tùy tiện. Trước khi thay đổi, xác nhận quorum hiện tại khỏe, hiểu rõ node nào là voter và chuẩn bị kế hoạch rollback.
+Never delete controller volumes or arbitrarily alter voter lists. Before changing membership, verify the current quorum is healthy, identify every voter node, and prepare a rollback plan.
 
-## 11. Xử lý sự cố thường gặp
+## 11. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Broker không khởi động hoặc không đăng ký được | Không kết nối được controller listener, sai hostname/port, protocol map hoặc firewall | Kiểm tra DNS, route, port, TLS/SASL và `controller.quorum.voters`/bootstrap config |
-| Controller không bầu được leader | Không đạt quorum, node ID trùng, voter endpoint sai hoặc metadata storage lỗi | Kiểm tra từng voter, log controller, cluster ID, node ID và trạng thái volume |
-| Một controller dừng nhưng cụm vẫn hoạt động | Hai voter còn lại vẫn đạt quorum ba node | Khôi phục node lỗi và chờ bắt kịp metadata log |
-| Hai controller trong cụm ba node dừng | Mất đa số voter | Khôi phục ít nhất một voter từ storage/host hợp lệ; không format volume để thử khởi động lại |
-| Client producer/consumer không kết nối | Client đang dùng controller listener hoặc broker advertised listener sai | Dùng client listener của broker và kiểm tra metadata broker được quảng bá |
-| Controller khỏe nhưng topic partition offline | Broker lỗi, replica không đủ hoặc partition leader không khả dụng | Kiểm tra broker, replica, ISR và log của partition |
-| Metadata quorum lag tăng | Network, disk, CPU hoặc một voter không theo kịp | Kiểm tra tài nguyên controller và kết nối quorum; xác định voter chậm |
-| Restart controller gây gián đoạn kéo dài | Restart nhiều voter, node không bắt kịp hoặc election lặp | Dừng rollout, khôi phục quorum ổn định và kiểm tra metadata log trước khi tiếp tục |
+| Broker fails to start or register | Cannot reach controller listener, wrong hostname/port, protocol map error, or firewall | Check DNS, routing, ports, TLS/SASL, and `controller.quorum.voters`/bootstrap config |
+| Controllers fail to elect a leader | Quorum not met, duplicate node ID, wrong voter endpoint, or metadata storage error | Inspect each voter, controller logs, cluster ID, node ID, and volume status |
+| One controller stops but cluster keeps working | Remaining two voters still form 3-node quorum | Recover the failed node and wait for metadata log catch-up |
+| Two controllers in a 3-node cluster stop | Lost voter majority | Recover at least one voter from valid storage/host; do not format volumes to retry startup |
+| Producer/consumer clients fail to connect | Client using controller listener or wrong broker advertised listener | Use broker client listener and check advertised broker metadata |
+| Controllers healthy but topic partition offline | Broker down, insufficient replicas, or partition leader unavailable | Check brokers, replicas, ISR, and partition logs |
+| Metadata quorum lag rising | Network, disk, CPU, or one voter falling behind | Check controller resources and quorum connectivity; identify the slow voter |
+| Controller restart causes prolonged outage | Restarting multiple voters, node failing to catch up, or repeated elections | Halt rollout, restore stable quorum, and inspect metadata log before resuming |
 
-Nguyên tắc phục hồi quan trọng nhất là bảo toàn metadata storage và cluster identity. Không chạy lệnh format lên volume đang chứa metadata hiện hữu, không tạo cluster ID mới cho một node cần gia nhập cluster cũ và không xóa metadata directory để xử lý lỗi quorum.
+The most important recovery principle is preserving metadata storage and cluster identity. Never run a format command on a volume containing existing metadata, never generate a new cluster ID for a node rejoining an existing cluster, and never delete the metadata directory to troubleshoot quorum errors.
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Hands-on Exercises and Self-Check Questions
 
-### Bài tập 1: Thiết kế cụm tách vai trò
+### Exercise 1: Designing a Role-Separated Cluster
 
-1. Vẽ topology gồm ba controller voter và ba broker.
-2. Gán `node.id` duy nhất cho cả sáu node.
-3. Xác định controller listener, inter-broker listener và client listener.
-4. Viết cấu hình mẫu cho một controller và một broker.
-5. Liệt kê firewall rule cần thiết giữa client, broker và controller.
+1. Draw a topology with three controller voters and three brokers.
+2. Assign a unique `node.id` to all six nodes.
+3. Define the controller listener, inter-broker listener, and client listener.
+4. Write sample configurations for one controller and one broker.
+5. List required firewall rules between clients, brokers, and controllers.
 
-**Kết quả mong đợi:** client chỉ cần truy cập broker listener; broker có thể kết nối quorum controller; các controller giao tiếp qua controller listener và có thể đạt quorum khi một voter dừng.
+**Expected result:** clients only need access to broker listeners; brokers can connect to the controller quorum; controllers communicate via the controller listener and maintain quorum when one voter stops.
 
-### Bài tập 2: Diễn tập lỗi quorum
+### Exercise 2: Quorum Failure Drill
 
-1. Dùng môi trường staging có ba controller.
-2. Xác nhận trạng thái quorum khỏe và ghi lại leader, voter, metadata log offset.
-3. Dừng một controller và quan sát quorum.
-4. Khởi động lại controller, chờ bắt kịp.
-5. Chỉ sau khi cụm ổn định, mới diễn tập dừng hai controller để quan sát mất quorum.
-6. Khôi phục voter và xác nhận metadata quorum hoạt động trở lại.
+1. Use a staging environment with three controllers.
+2. Confirm healthy quorum status and record leader, voters, and metadata log offset.
+3. Stop one controller and observe the quorum.
+4. Restart the controller and wait for catch-up.
+5. Only after the cluster stabilizes, rehearse stopping two controllers to observe quorum loss.
+6. Restore the voters and verify the metadata quorum resumes normal operation.
 
-**Kết quả mong đợi:** người học giải thích được vì sao một voter lỗi vẫn chịu được nhưng hai voter lỗi trong cụm ba node làm mất quorum. Không thực hiện bài diễn tập này trên cluster production.
+**Expected result:** learners can explain why one voter failure is tolerated while two voter failures in a three-node cluster lose quorum. Never perform this drill on a production cluster.
 
-### Bài tập 3: Phân loại sự cố
+### Exercise 3: Classifying Incidents
 
-Với mỗi tình huống dưới đây, xác định sự cố thuộc control plane hay data plane và chỉ ra chỉ số cần kiểm tra:
+For each scenario below, determine whether the incident belongs to the control plane or data plane and identify which metrics to inspect:
 
-- Producer gửi record bị timeout nhưng metadata quorum khỏe.
-- Broker khởi động nhưng không đăng ký được với controller.
-- Controller quorum không có leader sau khi hai node dừng.
-- Một partition có ISR giảm và không có leader khả dụng.
-- Client kết nối được bootstrap nhưng metadata trả về hostname broker không phân giải được.
+- Producers time out sending records while the metadata quorum is healthy.
+- A broker starts up but fails to register with the controller.
+- The controller quorum has no leader after two nodes stop.
+- A partition experiences an ISR shrink and has no available leader.
+- A client reaches bootstrap, but metadata returns an unresolvable broker hostname.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Controller quản lý những loại metadata nào trong KRaft?
-2. Broker và controller khác nhau thế nào về nhiệm vụ và lưu trữ?
-3. Vì sao controller quorum ba voter có thể chịu một node lỗi nhưng không chịu được hai node lỗi?
-4. Controller leader election khác partition leader election ở đâu?
-5. Vì sao không đưa controller listener vào `advertised.listeners` cho client nghiệp vụ?
-6. Khi mất quorum, vì sao một số traffic dữ liệu hiện tại có thể vẫn chạy nhưng cụm không còn khỏe?
-7. Khi rolling restart ba controller, vì sao phải restart từng node và chờ quorum ổn định?
-8. Khi thêm broker mới, vì sao cần reassignment nếu muốn phân phối lại partition cũ?
+1. What types of metadata does the controller manage in KRaft?
+2. How do brokers and controllers differ in responsibilities and storage?
+3. Why can a three-voter controller quorum tolerate one node failure but not two?
+4. How does controller leader election differ from partition leader election?
+5. Why should the controller listener not be included in `advertised.listeners` for business clients?
+6. When quorum is lost, why might some existing data traffic continue running even though the cluster is no longer healthy?
+7. When rolling-restarting three controllers, why must you restart one node at a time and wait for quorum stability?
+8. After adding a new broker, why is reassignment needed to redistribute old partitions?
 
-Khi phân biệt được control plane và data plane, người vận hành có thể tách controller và broker hợp lý, bảo vệ quorum metadata và mở rộng Kafka mà không làm lẫn endpoint điều khiển với endpoint dữ liệu.
+By distinguishing the control plane and data plane, operators can separate controllers and brokers appropriately, protect the metadata quorum, and scale Kafka without mixing control endpoints with data endpoints.

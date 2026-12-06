@@ -1,71 +1,71 @@
-# Thực hành tổng hợp: Thiết kế XSD, WSDL cho dịch vụ tra cứu và tạo lịch hẹn
+# Integrated Practice: Designing XSD and WSDL for Slot Search and Appointment Creation Services
 
-Trong bài này, bạn thiết kế một **hợp đồng SOAP theo hướng contract-first** cho hệ thống đặt lịch khám: ứng dụng đối tác tra cứu các khung giờ còn trống rồi tạo lịch hẹn. Trọng tâm là định nghĩa dữ liệu bằng **XML Schema (XSD)**, công bố thao tác bằng **WSDL 1.1**, hiện thực bằng **Spring Web Services (Spring-WS)** và kiểm tra khả năng tích hợp giữa các hệ thống.
+In this lesson, you will design a **contract-first SOAP contract** for an appointment booking system: a partner application searches for available time slots and then creates an appointment. The focus is on defining data with **XML Schema (XSD)**, publishing operations with **WSDL 1.1**, implementing with **Spring Web Services (Spring-WS)**, and verifying interoperability between systems.
 
-Đây là bài thực hành tổng hợp trong module `SPRING_WEB_SERVICES`. Ngoài phần thiết kế XSD/WSDL, bài đi qua ánh xạ JAXB, endpoint, SOAP client, SOAP Fault, interceptor, bảo vệ thông điệp XML/WS-Security và kiểm thử tương thích. Mẫu hợp đồng sử dụng SOAP 1.1 với quy ước `document/literal`; các ví dụ Java giả định Spring Boot 3+, Spring-WS 4+ và hệ sinh thái `jakarta.xml.bind`. Khi áp dụng vào phiên bản khác, cần đối chiếu API và thư viện tương ứng.
+This is an integrated practice lesson in the `SPRING_WEB_SERVICES` module. Beyond XSD/WSDL design, the lesson walks through JAXB mapping, endpoints, a SOAP client, SOAP Faults, interceptors, XML/WS-Security message protection, and compatibility testing. The contract example uses SOAP 1.1 with the `document/literal` convention; the Java examples assume Spring Boot 3+, Spring-WS 4+, and the `jakarta.xml.bind` ecosystem. When applying to other versions, verify the corresponding APIs and libraries.
 
-## 1. Bài toán và tiêu chí hoàn thành
+## 1. Problem Statement and Completion Criteria
 
-Một hệ thống quản lý phòng khám cung cấp hai thao tác cho các hệ thống đối tác:
+A clinic management system exposes two operations to partner systems:
 
-1. **`SearchAvailableSlots`**: tìm các khung giờ còn nhận lịch theo dịch vụ, ngày và bác sĩ tùy chọn.
-2. **`CreateAppointment`**: đặt lịch cho bệnh nhân tại một khung giờ đã tìm được.
+1. **`SearchAvailableSlots`**: finds available time slots by service, date, and optional provider.
+2. **`CreateAppointment`**: books an appointment for a patient in a discovered time slot.
 
-Hệ thống đặt lịch phải xử lý trường hợp hai đối tác cùng chọn một khung giờ, yêu cầu bị gửi lại do mất kết nối và dữ liệu không hợp lệ. Hợp đồng cần đủ rõ để một đội khác có thể tạo SOAP client chỉ dựa trên WSDL/XSD, không cần đọc mã nguồn server.
+The booking system must handle cases where two partners select the same slot concurrently, requests are retried due to connection drops, and input data is invalid. The contract must be clear enough for another team to generate a SOAP client solely from the WSDL/XSD without reading the server source code.
 
-| Yêu cầu | Quy tắc thiết kế |
+| Requirement | Design Rule |
 |---|---|
-| Tìm kiếm | Trả về danh sách `slot`; danh sách rỗng nghĩa là không có khung giờ phù hợp. |
-| Đặt lịch | Bắt buộc `requestId`, `patientRef` và `slotId`. |
-| Chống đặt trùng | Một khung giờ chỉ có một lịch hẹn đang được xác nhận; hệ thống kiểm soát bằng giao dịch và ràng buộc dữ liệu. |
-| Gửi lại yêu cầu | Với cùng `requestId` và cùng nội dung, trả lại kết quả trước đó; cùng `requestId` nhưng khác nội dung là xung đột. |
-| Thời gian | Ngày tra cứu dùng `xs:date`; mốc bắt đầu/kết thúc dùng `xs:dateTime` kèm múi giờ (khuyến nghị UTC khi truyền đi). |
-| Phiên bản hợp đồng | Namespace `https://example.org/appointments/v1` cố định cho phiên bản v1. |
-| Lỗi nghiệp vụ | Dùng SOAP Fault với phần `detail` chứa mã lỗi có cấu trúc. |
-| Bảo mật | Bảo vệ đường truyền bằng TLS; xác thực, ký XML hoặc WS-Security khi chính sách tích hợp yêu cầu. |
+| Search | Return a list of `slot` elements; an empty list means no matching slots are available. |
+| Booking | Require `requestId`, `patientRef`, and `slotId`. |
+| Double-booking prevention | A slot can have at most one active confirmed appointment; the system enforces this using transactions and data constraints. |
+| Request retries | For the same `requestId` and identical payload, return the previous result; the same `requestId` with a different payload is a conflict. |
+| Time representation | Search date uses `xs:date`; start/end timestamps use `xs:dateTime` with a time zone (UTC is recommended on the wire). |
+| Contract versioning | The `https://example.org/appointments/v1` namespace is fixed for version v1. |
+| Business errors | Use SOAP Faults with a `detail` element containing a structured error code. |
+| Security | Protect transport with TLS; use authentication, XML signatures, or WS-Security when required by integration policy. |
 
-### Phân biệt tra cứu và giữ chỗ
+### Distinguishing Search from Reservation
 
-Kết quả tra cứu là **ảnh chụp trạng thái tại thời điểm tìm kiếm**. Khi gửi `CreateAppointment`, khung giờ có thể vừa bị bên khác đặt. Vì vậy, không thể dùng kết quả tìm kiếm làm bằng chứng đảm bảo còn chỗ. Thao tác tạo lịch luôn kiểm tra lại tình trạng khung giờ trong một giao dịch nguyên tử.
+Search results are a **snapshot of state at lookup time**. When `CreateAppointment` is sent, the slot may have just been booked by another party. Therefore, search results cannot be treated as a guarantee of availability. The appointment creation operation always re-verifies slot availability inside an atomic transaction.
 
 ```mermaid
 sequenceDiagram
-    participant Client as SOAP client đối tác
+    participant Client as Partner SOAP client
     participant WS as Spring-WS endpoint
     participant App as Appointment service
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
     Client->>WS: SearchAvailableSlotsRequest
-    WS->>App: Tìm khung giờ còn trống
-    App->>DB: Đọc slots
-    DB-->>App: Danh sách slots
+    WS->>App: Find available slots
+    App->>DB: Read slots
+    DB-->>App: Slot list
     WS-->>Client: SearchAvailableSlotsResponse
     Client->>WS: CreateAppointmentRequest(requestId, slotId)
-    WS->>App: Xác minh và đặt lịch
-    App->>DB: Giao dịch + kiểm tra unique slot
-    alt Đặt lịch thành công
+    WS->>App: Verify and book appointment
+    App->>DB: Transaction + unique slot check
+    alt Booking succeeds
         DB-->>App: appointmentId
         WS-->>Client: CreateAppointmentResponse
-    else Khung giờ đã bị đặt
-        DB-->>App: Xung đột
+    else Slot already taken
+        DB-->>App: Conflict
         WS-->>Client: SOAP Fault: SLOT_TAKEN
     end
 ```
 
-## 2. Thiết kế thông điệp trước khi viết Java
+## 2. Designing Messages Before Writing Java
 
-Áp dụng quy tắc **một phần tử XML toàn cục cho mỗi request, response và fault**. Tên phần tử là tên mà `@PayloadRoot` trong Spring-WS sẽ nhận diện.
+Apply the rule of **one global XML element per request, response, and fault**. The element name is what `@PayloadRoot` in Spring-WS matches on.
 
-| Phần tử toàn cục | Các trường chính | Ý nghĩa |
+| Global Element | Key Fields | Meaning |
 |---|---|---|
-| `SearchAvailableSlotsRequest` | `serviceCode`, `date`, `providerId?` | Tìm khung giờ theo dịch vụ, ngày và bác sĩ nếu có. |
-| `SearchAvailableSlotsResponse` | `slot*` | Danh sách `slot` có thể rỗng. |
-| `CreateAppointmentRequest` | `requestId`, `patientRef`, `slotId`, `note?` | Tạo lịch hẹn có khóa chống gửi trùng. |
-| `CreateAppointmentResponse` | `appointmentId`, `status`, `slotId`, `createdAt` | Kết quả đặt lịch đã xác nhận. |
-| `ServiceFault` | `code`, `message`, `correlationId?` | Chi tiết lỗi có cấu trúc dùng trong SOAP Fault. |
+| `SearchAvailableSlotsRequest` | `serviceCode`, `date`, `providerId?` | Search slots by service, date, and optional provider. |
+| `SearchAvailableSlotsResponse` | `slot*` | List of `slot` elements, which may be empty. |
+| `CreateAppointmentRequest` | `requestId`, `patientRef`, `slotId`, `note?` | Create an appointment with an idempotency key against duplicate submissions. |
+| `CreateAppointmentResponse` | `appointmentId`, `status`, `slotId`, `createdAt` | Confirmed appointment booking result. |
+| `ServiceFault` | `code`, `message`, `correlationId?` | Structured error details carried inside a SOAP Fault. |
 
-Dấu `?` nghĩa là phần tử tùy chọn (`minOccurs="0"`), dấu `*` nghĩa là xuất hiện từ 0 đến nhiều lần. Các mã `slotId` và `patientRef` là định danh tham chiếu trong hệ thống, không chứa bệnh án hay tên bệnh nhân.
+The `?` marker means an optional element (`minOccurs="0"`), and `*` means zero or more occurrences. Identifiers `slotId` and `patientRef` are system reference IDs and do not contain medical records or patient names.
 
-### 2.1. Tập tin `src/main/resources/xsd/appointments.xsd`
+### 2.1. File `src/main/resources/xsd/appointments.xsd`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -171,22 +171,22 @@ Dấu `?` nghĩa là phần tử tùy chọn (`minOccurs="0"`), dấu `*` nghĩa
 </xs:schema>
 ```
 
-**Tại sao dùng cấu trúc này?**
+**Why use this structure?**
 
-- `elementFormDefault="qualified"` buộc các phần tử con thuộc cùng namespace, tránh xung đột tên khi tích hợp.
-- `xs:sequence` khóa thứ tự các phần tử trong XML. Đổi thứ tự có thể làm payload không hợp lệ dù đầy đủ trường.
-- `minOccurs="0"` thể hiện tùy chọn; `maxOccurs="unbounded"` biểu diễn danh sách. Nếu không khai báo `minOccurs`, mặc định là 1.
-- `CodeType` giới hạn hình thức mã, nhưng **không** kiểm tra mã bác sĩ/bệnh nhân có tồn tại. Kiểm tra đó thuộc nghiệp vụ.
-- XSD 1.0 chưa tự kiểm tra được `startTime < endTime`, khung giờ còn chỗ, quan hệ giữa `slotId` và `serviceCode` hay quyền đặt lịch; những quy tắc này thuộc tầng ứng dụng.
-- `xs:dateTime` cho phép giá trị không chỉ rõ múi giờ; vì vậy quy ước giao tiếp phải bổ sung yêu cầu **luôn gửi kèm `Z` hoặc offset**, ví dụ `2027-01-15T02:00:00Z`.
+- `elementFormDefault="qualified"` forces child elements to belong to the same namespace, avoiding name collisions during integration.
+- `xs:sequence` locks the order of elements in XML. Changing the order can make a payload invalid even if all fields are present.
+- `minOccurs="0"` indicates an optional element; `maxOccurs="unbounded"` represents a list. When `minOccurs` is omitted, it defaults to 1.
+- `CodeType` constrains the format of an identifier, but **does not** verify whether a provider or patient ID actually exists. That check belongs to business logic.
+- XSD 1.0 cannot express cross-field checks such as `startTime < endTime`, whether a slot is still open, the relationship between `slotId` and `serviceCode`, or booking authorization; those rules belong to the application layer.
+- `xs:dateTime` permits values without an explicit time zone; therefore, the communication convention must additionally require **always sending `Z` or an offset**, such as `2027-01-15T02:00:00Z`.
 
-## 3. Thiết kế WSDL 1.1 theo chuẩn document/literal
+## 3. Designing WSDL 1.1 with Document/Literal Style
 
-XSD trả lời câu hỏi **dữ liệu XML hợp lệ trông ra sao**. WSDL trả lời **có thao tác nào, nhận/trả message nào, sử dụng giao thức nào và gọi tới đâu**.
+XSD answers **what valid XML data looks like**. WSDL answers **which operations exist, which messages they accept and return, which protocol they use, and where to send requests**.
 
-Dưới đây là WSDL hoàn chỉnh cho ví dụ. Các `wsdl:message` tham chiếu **element toàn cục** trong XSD (`element="tns:..."`), phù hợp phong cách document/literal wrapped. Hai thao tác cùng sử dụng kiểu lỗi `ServiceFault`.
+Below is the complete WSDL for the example. Each `wsdl:message` references a **global element** in the XSD (`element="tns:..."`), matching the document/literal wrapped style. Both operations share the `ServiceFault` error type.
 
-### 3.1. Tập tin `src/main/resources/wsdl/appointments.wsdl`
+### 3.1. File `src/main/resources/wsdl/appointments.wsdl`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -273,23 +273,23 @@ Dưới đây là WSDL hoàn chỉnh cho ví dụ. Các `wsdl:message` tham chi�
 </wsdl:definitions>
 ```
 
-| Thành phần WSDL | Vai trò | Điều cần kiểm tra |
+| WSDL Component | Role | What to Verify |
 |---|---|---|
-| `types` | Nạp schema của thông điệp | URL tương đối `appointmentsXsd.xsd` phải truy cập được từ vị trí WSDL. |
-| `message` | Bao gói request, response, fault | Mỗi phần `part` tham chiếu một `xs:element` có thật. |
-| `portType` | Định nghĩa hai thao tác độc lập giao thức | Tên thao tác và message nhất quán. |
-| `binding` | SOAP 1.1, HTTP, document/literal | Có `soap:body use="literal"` và `soap:fault` tương ứng. |
-| `service/port` | Điểm cuối mà client gửi yêu cầu | `soap:address` chính xác trong từng môi trường. |
+| `types` | Loads message schemas | The relative URL `appointmentsXsd.xsd` must be reachable from the WSDL location. |
+| `message` | Wraps request, response, and fault | Each `part` references an existing `xs:element`. |
+| `portType` | Defines the two protocol-independent operations | Operation and message names are consistent. |
+| `binding` | SOAP 1.1, HTTP, document/literal | Contains `soap:body use="literal"` and the matching `soap:fault`. |
+| `service/port` | Endpoint where clients send requests | `soap:address` is accurate for each environment. |
 
-**Lưu ý về SOAP Fault:** Khai báo `wsdl:fault` chỉ xác lập hợp đồng. Khi triển khai, server phải tự chuyển ngoại lệ thành SOAP Fault và ghi phần tử `ServiceFault` vào `detail` đúng XSD. Chỉ trả về `faultstring` là chưa đáp ứng hợp đồng lỗi có cấu trúc.
+**Note on SOAP Faults:** Declaring `wsdl:fault` only establishes the contract. At runtime, the server must explicitly translate exceptions into a SOAP Fault and write the `ServiceFault` element into `detail` according to the XSD. Returning only `faultstring` does not fulfill the structured error contract.
 
-### 3.2. Quy tắc phiên bản
+### 3.2. Versioning Rules
 
-Trong phiên bản v1, không tùy tiện đổi tên phần tử, namespace, thứ tự trong `xs:sequence`, kiểu dữ liệu hoặc ý nghĩa của trường. Những thay đổi phá vỡ client nên sử dụng namespace mới (`/v2`) và công bố WSDL v2 riêng. Trường tùy chọn thêm cuối `xs:sequence` có thể tương thích với một số client nhưng vẫn phải kiểm thử với client được sinh mã từ WSDL cũ.
+Within version v1, do not arbitrarily rename elements, change namespaces, reorder `xs:sequence`, alter data types, or change field semantics. Breaking changes should use a new namespace (`/v2`) and publish a separate WSDL v2. Appending an optional field at the end of `xs:sequence` may be compatible with some clients, but must still be tested against clients generated from the older WSDL.
 
-## 4. Công bố WSDL/XSD bằng Spring-WS
+## 4. Publishing WSDL/XSD with Spring-WS
 
-Cấu trúc dự án minh họa:
+Illustrative project structure:
 
 ```text
 src/main/java/com/example/appointments/
@@ -302,9 +302,9 @@ src/main/resources/
     wsdl/appointments.wsdl
 ```
 
-Ứng dụng cần `spring-boot-starter-web-services`, thư viện JAXB tương thích Jakarta và phần sinh mã từ XSD. Nếu dùng Maven, có thể cấu hình `org.codehaus.mojo:jaxb2-maven-plugin` (goal `xjc`) để tạo các lớp trong package `com.example.appointments.contract` từ `src/main/resources/xsd/appointments.xsd`. Cần khóa phiên bản plugin phù hợp Java/Jakarta JAXB trong dự án và chạy bước sinh mã trước khi biên dịch endpoint; không sửa thủ công các lớp sinh tự động.
+The application requires `spring-boot-starter-web-services`, a Jakarta-compatible JAXB library, and code generation from XSD. With Maven, you can configure `org.codehaus.mojo:jaxb2-maven-plugin` (goal `xjc`) to generate classes in package `com.example.appointments.contract` from `src/main/resources/xsd/appointments.xsd`. Pin the plugin version compatible with your project's Java/Jakarta JAXB stack and run code generation before compiling endpoints; never edit generated classes manually.
 
-Ví dụ cấu hình Maven cho bước sinh mã (đặt trong `build/plugins`):
+Example Maven configuration for code generation (placed under `build/plugins`):
 
 ```xml
 <plugin>
@@ -325,7 +325,7 @@ Ví dụ cấu hình Maven cho bước sinh mã (đặt trong `build/plugins`):
 </plugin>
 ```
 
-### 4.1. Đăng ký servlet, WSDL và schema
+### 4.1. Registering the Servlet, WSDL, and Schema
 
 ```java
 package com.example.appointments;
@@ -382,19 +382,19 @@ public class SoapWebServiceConfig implements WsConfigurer {
 }
 ```
 
-Với cách đặt tên bean trên, điểm kiểm tra khi ứng dụng chạy là:
+With the bean names above, the verification endpoints when the application is running are:
 
-- `GET http://localhost:8080/ws/appointments.wsdl` để tải WSDL.
-- `GET http://localhost:8080/ws/appointmentsXsd.xsd` để tải XSD qua servlet.
-- `POST http://localhost:8080/ws` để gửi thông điệp SOAP.
+- `GET http://localhost:8080/ws/appointments.wsdl` to fetch the WSDL.
+- `GET http://localhost:8080/ws/appointmentsXsd.xsd` to fetch the XSD via the servlet.
+- `POST http://localhost:8080/ws` to send SOAP messages.
 
-WSDL tham chiếu `appointmentsXsd.xsd` tương đối so với URL của WSDL nên không cần đường dẫn hệ thống tệp trong client. `setTransformWsdlLocations(true)` giúp cập nhật địa chỉ `soap:address` theo request khi WSDL được phục vụ; vẫn phải kiểm tra cấu hình reverse proxy, HTTPS và forwarded headers trong môi trường triển khai.
+The WSDL references `appointmentsXsd.xsd` relative to the WSDL URL so the client does not need filesystem paths. `setTransformWsdlLocations(true)` rewrites `soap:address` according to the incoming request when serving the WSDL; you still must verify reverse proxy, HTTPS, and forwarded header configurations in deployment environments.
 
-Một cách khác là sinh WSDL qua `DefaultWsdl11Definition` từ XSD. Cách đó thuận tiện cho hợp đồng đơn giản; bài này dùng **WSDL tĩnh** để kiểm soát rõ `soapAction`, `binding` và khai báo `wsdl:fault`. Không đăng ký đồng thời WSDL sinh tự động với cùng tên bean `appointments`.
+An alternative is generating the WSDL via `DefaultWsdl11Definition` from the XSD. That approach is convenient for simple contracts; this lesson uses a **static WSDL** for explicit control over `soapAction`, `binding`, and `wsdl:fault` declarations. Do not register an auto-generated WSDL bean with the same bean name `appointments`.
 
-### 4.2. Endpoint được định tuyến bằng phần tử gốc
+### 4.2. Endpoint Routed by Root Element
 
-Sau khi sinh JAXB, mã dưới đây sử dụng các lớp `SearchAvailableSlotsRequest`, `SearchAvailableSlotsResponse`, `CreateAppointmentRequest` và `CreateAppointmentResponse` từ package `contract`.
+After JAXB code generation, the code below uses `SearchAvailableSlotsRequest`, `SearchAvailableSlotsResponse`, `CreateAppointmentRequest`, and `CreateAppointmentResponse` from the `contract` package.
 
 ```java
 package com.example.appointments;
@@ -433,7 +433,7 @@ public class AppointmentsEndpoint {
 }
 ```
 
-Giao diện dịch vụ ứng dụng minh họa:
+Illustrative application service interface:
 
 ```java
 package com.example.appointments;
@@ -446,34 +446,34 @@ public interface AppointmentUseCase {
 }
 ```
 
-`AppointmentUseCase` cần một bean hiện thực (ví dụ `@Service`) để server khởi động. Endpoint chỉ xử lý ánh xạ SOAP; phần hiện thực phải chuyển các kiểu JAXB sang mô hình nghiệp vụ, truy vấn dữ liệu và tạo response. Với XSD này, `xs:date` và `xs:dateTime` thường được XJC ánh xạ sang `XMLGregorianCalendar`: dùng bộ chuyển đổi thống nhất sang `LocalDate`/`Instant`, và viết offset/UTC rõ ràng khi trả response. Tránh cho lớp repository phụ thuộc trực tiếp vào JAXB.
+`AppointmentUseCase` requires an implementing bean (for example `@Service`) for the server to start. The endpoint only handles SOAP mapping; the implementation must convert JAXB types into domain models, query data, and build the response. With this XSD, `xs:date` and `xs:dateTime` are typically mapped by XJC to `XMLGregorianCalendar`: use a consistent converter to `LocalDate`/`Instant`, and write an explicit offset/UTC when returning responses. Avoid coupling repository classes directly to JAXB.
 
-### 4.3. Logic tạo lịch an toàn khi chạy đồng thời
+### 4.3. Concurrency-Safe Appointment Creation Logic
 
-Đây là thuật toán yêu cầu đối với `AppointmentUseCase.create`, cần hiện thực bằng database và transaction thật:
+This is the required algorithm for `AppointmentUseCase.create`, which must be implemented using a real database and transaction:
 
 ```text
 BEGIN TRANSACTION
-  1. Kiểm tra requestId đã tồn tại?
-     - Có, payload tương đương: trả lại response đã lưu.
-     - Có, payload khác: SOAP Fault REQUEST_ID_CONFLICT.
-  2. Kiểm tra patientRef hợp lệ và quyền được đặt lịch.
-  3. Đọc slotId; thiếu: SOAP Fault SLOT_NOT_FOUND.
-  4. Đặt slot với cơ chế khóa hoặc INSERT có ràng buộc UNIQUE
-     trên slot_id của lịch hẹn còn hiệu lực.
-     - Bị chiếm: SOAP Fault SLOT_TAKEN.
-  5. Ghi appointment, requestId, dấu vân tay payload và response.
+  1. Check if requestId already exists?
+     - Yes, equivalent payload: return stored response.
+     - Yes, different payload: SOAP Fault REQUEST_ID_CONFLICT.
+  2. Validate patientRef and booking authorization.
+  3. Look up slotId; if missing: SOAP Fault SLOT_NOT_FOUND.
+  4. Claim the slot with locking or INSERT with a UNIQUE constraint
+     on slot_id for active appointments.
+     - Already taken: SOAP Fault SLOT_TAKEN.
+  5. Persist appointment, requestId, payload fingerprint, and response.
 COMMIT
-Trả CreateAppointmentResponse(status=CONFIRMED).
+Return CreateAppointmentResponse(status=CONFIRMED).
 ```
 
-Không dựa duy nhất vào kiểm tra `slot.available == true` ở tầng Java vì hai giao dịch có thể cùng đọc `true`. Cần **ràng buộc duy nhất ở cơ sở dữ liệu**, hoặc cập nhật có điều kiện nguyên tử; bắt lỗi vi phạm ràng buộc và ánh xạ thành `SLOT_TAKEN`. Đặt ràng buộc `UNIQUE(request_id)` cho khóa idempotency, kiểm tra cả tình huống hai yêu cầu trùng `requestId` đến đồng thời. Khi hủy lịch, cần quy định rõ thế nào là một slot đang chiếm chỗ để ràng buộc dữ liệu phù hợp.
+Do not rely solely on checking `slot.available == true` in Java because two transactions can read `true` concurrently. You need a **unique constraint in the database**, or an atomic conditional update; catch constraint violations and map them to `SLOT_TAKEN`. Place a `UNIQUE(request_id)` constraint on the idempotency key, accounting for two identical `requestId` requests arriving simultaneously. When cancellations are supported, clearly define what constitutes an active slot reservation so the data constraint models it accurately.
 
-## 5. Các thông điệp SOAP mẫu
+## 5. Sample SOAP Messages
 
-SOAP Envelope thuộc namespace SOAP 1.1; payload nghiệp vụ thuộc namespace `https://example.org/appointments/v1`. Namespace prefix (`a`) có thể đổi tên mà không đổi ý nghĩa.
+The SOAP Envelope belongs to the SOAP 1.1 namespace; the business payload belongs to the `https://example.org/appointments/v1` namespace. The namespace prefix (`a`) can be renamed without changing semantics.
 
-### 5.1. Tra cứu khung giờ
+### 5.1. Searching Available Slots
 
 Request:
 
@@ -511,9 +511,9 @@ Response:
 </soapenv:Envelope>
 ```
 
-Ví dụ trên tương ứng 09:00–09:30 ở múi giờ UTC+07. Khi không có slot, dùng `<a:SearchAvailableSlotsResponse/>`; không cần tự tạo SOAP Fault cho kết quả tìm kiếm rỗng.
+The example above corresponds to 09:00–09:30 in UTC+07. When no slots match, return `<a:SearchAvailableSlotsResponse/>`; do not synthesize a SOAP Fault for an empty search result.
 
-### 5.2. Tạo lịch hẹn
+### 5.2. Creating an Appointment
 
 Request:
 
@@ -527,7 +527,7 @@ Request:
             <a:requestId>f7f5c504-43b4-46c9-886c-66e79b44a1aa</a:requestId>
             <a:patientRef>patient-208</a:patientRef>
             <a:slotId>slot-20270115-0900-12</a:slotId>
-            <a:note>Khám định kỳ</a:note>
+            <a:note>Routine checkup</a:note>
         </a:CreateAppointmentRequest>
     </soapenv:Body>
 </soapenv:Envelope>
@@ -550,7 +550,7 @@ Response:
 </soapenv:Envelope>
 ```
 
-Trên máy phát triển, có thể lưu request tra cứu thành `search-request.xml` và gửi:
+On a development machine, you can save the search request as `search-request.xml` and send it:
 
 ```bash
 curl -i http://localhost:8080/ws \
@@ -559,11 +559,11 @@ curl -i http://localhost:8080/ws \
   --data-binary @search-request.xml
 ```
 
-Với `CreateAppointment`, thay `SOAPAction` và tệp XML tương ứng. Nếu môi trường yêu cầu xác thực hoặc chữ ký WS-Security, thông điệp HTTP cũng phải đáp ứng chính sách đó.
+For `CreateAppointment`, swap `SOAPAction` and the XML file accordingly. If the environment requires authentication or WS-Security signatures, the HTTP message must also satisfy that policy.
 
-## 6. SOAP client Java với WebServiceTemplate
+## 6. Java SOAP Client with WebServiceTemplate
 
-`WebServiceTemplate` gửi một phần tử JAXB làm payload SOAP. Trong Spring-WS, `Jaxb2Marshaller` đảm nhiệm việc chuyển đổi Java ⇄ XML.
+`WebServiceTemplate` sends a JAXB element as the SOAP payload. In Spring-WS, `Jaxb2Marshaller` handles Java ⇄ XML conversion.
 
 ```java
 package com.example.appointments;
@@ -595,7 +595,7 @@ public class SoapClientConfig {
 }
 ```
 
-Lời gọi minh họa:
+Example invocation:
 
 ```java
 var request = new CreateAppointmentRequest();
@@ -610,24 +610,24 @@ var response = (CreateAppointmentResponse) appointmentsTemplate
             "https://example.org/appointments/v1/CreateAppointment"));
 ```
 
-Đoạn gọi giả định `appointmentsTemplate` đã được tiêm vào lớp client và đã import `CreateAppointmentRequest`, `CreateAppointmentResponse`, `SoapActionCallback`. Nếu XJC sinh `JAXBElement` thay vì lớp có `@XmlRootElement`, hãy dùng `ObjectFactory` do XJC sinh ra để bọc phần tử gốc trước khi marshal.
+This snippet assumes `appointmentsTemplate` is injected into the client class and `CreateAppointmentRequest`, `CreateAppointmentResponse`, and `SoapActionCallback` are imported. If XJC generates `JAXBElement` instead of a class annotated with `@XmlRootElement`, use the XJC-generated `ObjectFactory` to wrap the root element before marshalling.
 
-Khi cấu hình retry ở tầng HTTP/client, **giữ nguyên `requestId` của cùng một lần đặt lịch**. Tạo requestId mới cho mỗi retry có thể đặt hai lịch khác nhau, làm mất ý nghĩa idempotency. Nên đặt connect/read timeout, ghi mã tương quan và xử lý `SoapFaultClientException` tách biệt với lỗi kết nối.
+When configuring retries at the HTTP/client layer, **keep the same `requestId` for the same booking attempt**. Generating a new `requestId` on each retry could create two separate appointments, defeating idempotency. Configure connect/read timeouts, log a correlation ID, and handle `SoapFaultClientException` separately from connection errors.
 
-## 7. SOAP Fault, kiểm tra dữ liệu và bảo mật
+## 7. SOAP Faults, Validation, and Security
 
-### 7.1. Thống nhất mã lỗi
+### 7.1. Standardizing Error Codes
 
-| Tình huống | Mã nghiệp vụ trong `ServiceFault` | Hành động client |
+| Scenario | Business Code in `ServiceFault` | Client Action |
 |---|---|---|
-| Thiếu trường, sai định dạng hoặc thứ tự XML | `INVALID_REQUEST` | Sửa payload trước khi gửi lại. |
-| Không có `slotId` | `SLOT_NOT_FOUND` | Tra cứu lại. |
-| Slot vừa bị đặt | `SLOT_TAKEN` | Tra cứu slot khác. |
-| Cùng `requestId` nhưng khác dữ liệu | `REQUEST_ID_CONFLICT` | Kiểm tra cách quản lý idempotency. |
-| Không đủ quyền truy cập | `UNAUTHORIZED` | Kiểm tra danh tính/chính sách. |
-| Lỗi server ngoài dự kiến | `INTERNAL_ERROR` | Ghi correlation ID; retry có kiểm soát. |
+| Missing field, invalid format, or wrong XML order | `INVALID_REQUEST` | Fix the payload before retrying. |
+| Unknown `slotId` | `SLOT_NOT_FOUND` | Search again. |
+| Slot was just booked | `SLOT_TAKEN` | Search for another slot. |
+| Same `requestId` with different data | `REQUEST_ID_CONFLICT` | Inspect idempotency key management. |
+| Insufficient permissions | `UNAUTHORIZED` | Check identity/policy. |
+| Unexpected server error | `INTERNAL_ERROR` | Record correlation ID; retry in a controlled manner. |
 
-Ví dụ SOAP 1.1 Fault khi hai bên chọn cùng khung giờ:
+Example SOAP 1.1 Fault when two parties select the same slot:
 
 ```xml
 <soapenv:Envelope
@@ -640,7 +640,7 @@ Ví dụ SOAP 1.1 Fault khi hai bên chọn cùng khung giờ:
             <detail>
                 <a:ServiceFault>
                     <a:code>SLOT_TAKEN</a:code>
-                    <a:message>Vui lòng tra cứu khung giờ khác</a:message>
+                    <a:message>Please search for another time slot</a:message>
                     <a:correlationId>corr-7d331b2a</a:correlationId>
                 </a:ServiceFault>
             </detail>
@@ -649,70 +649,70 @@ Ví dụ SOAP 1.1 Fault khi hai bên chọn cùng khung giờ:
 </soapenv:Envelope>
 ```
 
-Trong Spring-WS, có thể triển khai `AbstractSoapFaultDefinitionExceptionResolver` hoặc một resolver phù hợp để ánh xạ ngoại lệ nghiệp vụ thành SOAP Fault, rồi thêm phần tử `ServiceFault` vào `SoapFaultDetail` bằng QName đúng namespace. Kiểm thử **cả `faultcode`, `faultstring`, `detail` và mã HTTP thực tế**; chỉ gắn `@SoapFault` trên exception thường chưa đủ để sinh `detail` có cấu trúc như WSDL đã công bố. Với lỗi schema, `PayloadValidatingInterceptor` có thể trả lỗi kiểm tra dữ liệu theo cơ chế riêng; muốn mọi lỗi dùng cùng `ServiceFault` thì cần chuẩn hóa xử lý lỗi xác thực payload và thử trên SOAP stack đang sử dụng.
+In Spring-WS, you can implement `AbstractSoapFaultDefinitionExceptionResolver` or a suitable resolver to map business exceptions to SOAP Faults and add the `ServiceFault` element to `SoapFaultDetail` using the namespace-qualified QName. Test **the `faultcode`, `faultstring`, `detail`, and actual HTTP status code**; simply annotating exceptions with `@SoapFault` is usually insufficient to produce the structured `detail` declared in the WSDL. For schema errors, `PayloadValidatingInterceptor` may return validation errors using its own mechanism; if all errors must share `ServiceFault`, standardize payload validation error handling and test against your active SOAP stack.
 
-Không ghi stack trace, truy vấn SQL, khóa bí mật, nội dung bệnh án hoặc dữ liệu cá nhân chi tiết trong `faultstring` và log. Dùng `correlationId` để tra cứu log nội bộ.
+Never include stack traces, SQL queries, secret keys, medical record contents, or detailed personal data in `faultstring` or logs. Use `correlationId` to look up internal logs.
 
-### 7.2. Những lớp bảo vệ cần xét trong tích hợp doanh nghiệp
+### 7.2. Defense Layers to Consider in Enterprise Integration
 
-- **TLS/HTTPS**: bảo vệ kênh truyền; nếu đối tác yêu cầu xác thực hai chiều, cấu hình mTLS và chính sách tin cậy chứng chỉ.
-- **WS-Security**: sử dụng `Wss4jSecurityInterceptor` hoặc giải pháp tương thích để xác minh UsernameToken/chữ ký, timestamp và mã hóa thông điệp khi hợp đồng yêu cầu; công bố/chốt chính sách với đối tác trước khi kiểm thử liên thông.
-- **Chứng chỉ**: quản lý keystore/truststore, chuỗi chứng chỉ, hạn hiệu lực, xoay vòng khóa và thuật toán ký. Không đưa private key vào repository hay ví dụ.
-- **Chống phát lại**: kiểm tra timestamp/nonce theo chính sách WS-Security; khóa `requestId` chống tạo lịch trùng ở nghiệp vụ, nhưng không thay thế xác thực/chống phát lại ở tầng bảo mật.
-- **An toàn XML**: vô hiệu DTD/external entities (XXE), kiểm soát XInclude, giới hạn kích thước payload, độ sâu XML và thời gian xử lý; kiểm tra các tình huống XML Signature Wrapping khi dùng chữ ký.
-- **Validation**: xác thực XSD cho request/response, kiểm soát danh tính `patientRef` theo phân quyền và đảm bảo idempotency, transaction ở service/repository.
+- **TLS/HTTPS**: protects the transport channel; if the partner requires mutual authentication, configure mTLS and certificate trust policies.
+- **WS-Security**: use `Wss4jSecurityInterceptor` or a compatible solution to verify UsernameToken/signatures, timestamps, and message encryption when required by the contract; agree on and publish the policy with partners before interoperability testing.
+- **Certificates**: manage keystores/truststores, certificate chains, expiration dates, key rotation, and signing algorithms. Never commit private keys to the repository or examples.
+- **Replay protection**: validate timestamps/nonces per WS-Security policy; the `requestId` key prevents duplicate appointment creation at the business layer, but does not replace security-layer authentication or replay protection.
+- **XML safety**: disable DTDs/external entities (XXE), restrict XInclude, and bound payload size, XML depth, and processing time; verify XML Signature Wrapping defenses when signatures are used.
+- **Validation**: perform XSD validation on requests/responses, enforce authorization on `patientRef`, and guarantee idempotency and transactions in the service/repository layers.
 
-Các tùy chọn WS-Security và thuật toán cụ thể phụ thuộc chính sách khách hàng, phiên bản WSS4J và yêu cầu tương thích. Không tự giả định client SOAP cũ chấp nhận cùng một cấu hình chữ ký.
+Specific WS-Security options and algorithms depend on client policy, WSS4J version, and compatibility requirements. Do not assume legacy SOAP clients accept the exact same signature configuration.
 
-## 8. Kế hoạch kiểm thử hợp đồng và khả năng tương thích
+## 8. Contract and Interoperability Test Plan
 
-Thiết lập môi trường với dữ liệu tối thiểu: một dịch vụ `GENERAL_CHECKUP`, bác sĩ `doctor-12`, hai slot ngày `2027-01-15`, bệnh nhân `patient-208`. Chạy kiểm thử từ client thực tế hoặc công cụ SOAP độc lập, ngoài unit test ở server.
+Set up an environment with minimal seed data: one service `GENERAL_CHECKUP`, provider `doctor-12`, two slots on `2027-01-15`, and patient `patient-208`. Execute tests from a real client or standalone SOAP tool in addition to server-side unit tests.
 
-| Mã kiểm thử | Đầu vào / tình huống | Kỳ vọng |
+| Test ID | Input / Scenario | Expected Result |
 |---|---|---|
-| CT-01 | Tải `/ws/appointments.wsdl` và `/ws/appointmentsXsd.xsd` | HTTP thành công; WSDL tham chiếu schema hợp lệ và có đủ 2 operation. |
-| CT-02 | Tra cứu ngày có slot | XML khớp XSD, có slot và `startTime < endTime`. |
-| CT-03 | Tra cứu ngày không có slot | `SearchAvailableSlotsResponse` rỗng hợp lệ, không tạo Fault. |
-| CT-04 | Request thiếu `serviceCode` hoặc đảo thứ tự phần tử | Bị từ chối bởi schema validation. |
-| CT-05 | Tạo lịch hợp lệ | `CONFIRMED`, có `appointmentId` duy nhất và lưu vào DB. |
-| CT-06 | Gửi lại đúng request với cùng `requestId` | Cùng kết quả lịch hẹn; không phát sinh bản ghi thứ hai. |
-| CT-07 | Cùng `requestId` nhưng thay `slotId` | Fault `REQUEST_ID_CONFLICT`. |
-| CT-08 | Hai client đồng thời đặt cùng `slotId` | Đúng một lần thành công; lần còn lại nhận `SLOT_TAKEN`. |
-| CT-09 | Slot không tồn tại hoặc không đủ quyền | Fault tương ứng; không để lộ dữ liệu nhạy cảm. |
-| CT-10 | Chứng chỉ hết hạn, chữ ký bị sửa, timestamp cũ | Từ chối theo chính sách bảo mật đã công bố. |
-| CT-11 | Client tạo mã tự động từ WSDL trên công cụ thứ hai | Gọi được cả hai operation và giải mã được SOAP Fault `detail`. |
+| CT-01 | Fetch `/ws/appointments.wsdl` and `/ws/appointmentsXsd.xsd` | HTTP succeeds; WSDL references a valid schema and exposes both operations. |
+| CT-02 | Search a date with slots | XML matches XSD, returns slots, and `startTime < endTime`. |
+| CT-03 | Search a date without slots | Valid empty `SearchAvailableSlotsResponse`, no Fault produced. |
+| CT-04 | Request missing `serviceCode` or with reordered elements | Rejected by schema validation. |
+| CT-05 | Valid booking creation | `CONFIRMED`, unique `appointmentId`, persisted in DB. |
+| CT-06 | Resend identical request with the same `requestId` | Same appointment result; no second record created. |
+| CT-07 | Same `requestId` with a different `slotId` | `REQUEST_ID_CONFLICT` Fault. |
+| CT-08 | Two concurrent clients booking the same `slotId` | Exactly one succeeds; the other receives `SLOT_TAKEN`. |
+| CT-09 | Non-existent slot or insufficient permissions | Corresponding Fault; no sensitive data leaked. |
+| CT-10 | Expired certificate, tampered signature, stale timestamp | Rejected according to the published security policy. |
+| CT-11 | Client auto-generated from WSDL on a second tool | Invokes both operations and decodes SOAP Fault `detail`. |
 
-### 8.1. Thứ tự kiểm tra thực tế
+### 8.1. Practical Verification Order
 
-1. Dùng công cụ kiểm tra XML Schema để xác minh các payload **bên trong SOAP Body**. Không lấy toàn bộ SOAP Envelope xác thực trực tiếp bằng `appointments.xsd` vì Envelope thuộc namespace khác.
-2. Tải WSDL và theo URL `appointmentsXsd.xsd` để xác nhận `xs:include` được phân giải; kiểm tra tính hợp lệ của WSDL bằng công cụ SOAP/WSDL.
-3. Sinh client từ WSDL (`wsimport` hoặc công cụ tương thích Jakarta/JAX-WS; một số môi trường Java mới cần cài thêm công cụ) và thử gọi server.
-4. Chạy tích hợp endpoint bằng `MockWebServiceClient`/`spring-ws-test`, kiểm tra payload, lỗi validation và cấu trúc SOAP Fault.
-5. Chạy kiểm thử đồng thời ở database thực và kiểm tra ràng buộc slot/requestId trong transaction.
-6. Chạy kiểm thử HTTPS/mTLS/WS-Security với đúng đối tác hoặc bộ công cụ của họ; lưu lại thông điệp đã ẩn dữ liệu nhạy cảm và kết quả tương thích.
+1. Use an XML Schema validator to verify payloads **inside the SOAP Body**. Do not validate the entire SOAP Envelope directly against `appointments.xsd` because the Envelope belongs to a different namespace.
+2. Download the WSDL and follow the `appointmentsXsd.xsd` URL to confirm `xs:include` resolves; validate the WSDL with a SOAP/WSDL tool.
+3. Generate a client from the WSDL (`wsimport` or a compatible Jakarta/JAX-WS tool; newer Java environments may require extra tooling) and test calling the server.
+4. Run endpoint integration tests with `MockWebServiceClient`/`spring-ws-test` to check payloads, validation errors, and SOAP Fault structure.
+5. Run concurrency tests against a real database and verify slot/requestId constraints inside transactions.
+6. Run HTTPS/mTLS/WS-Security tests with the actual partner or their toolset; archive redacted sample messages and interoperability results.
 
-Một phản hồi XML đúng schema **chưa đủ** để coi hệ thống đúng: đặc biệt phải kiểm tra giao dịch đồng thời, tính nhất quán của idempotency, mapping lỗi và các chính sách bảo mật.
+A schema-valid XML response is **not enough** to declare the system correct: you must specifically test concurrent transactions, idempotency consistency, fault mapping, and security policies.
 
-## 9. Bài tập triển khai và tiêu chí nghiệm thu
+## 9. Implementation Exercise and Acceptance Criteria
 
-Thực hiện lần lượt các phần sau bằng một dự án Spring Boot riêng:
+Implement the following steps sequentially in a dedicated Spring Boot project:
 
-1. **Đóng băng hợp đồng v1**: lưu XSD/WSDL ở `src/main/resources`, kiểm tra tên namespace, phần tử, `wsdl:message` và các `soapAction`.
-2. **Sinh JAXB và tạo endpoint**: triển khai 2 phương thức `@PayloadRoot`, bật `PayloadValidatingInterceptor` cho request/response.
-3. **Lập dữ liệu giả lập, sau đó thay bằng database**: tạo slot có múi giờ rõ ràng, triển khai `SearchAvailableSlots` và cơ chế giao dịch/unique constraint cho `CreateAppointment`.
-4. **Chuẩn hóa lỗi**: thêm resolver trả SOAP Fault với `ServiceFault` đúng namespace và loại lỗi; bảo vệ thông tin trong message/log.
-5. **Viết SOAP client đối tác**: marshal/unmarshal qua `WebServiceTemplate`, đặt timeout, xử lý retry bằng `requestId` ổn định.
-6. **Kiểm thử hợp đồng và liên thông**: hoàn thành tối thiểu CT-01 đến CT-09; bổ sung CT-10/11 trong môi trường tích hợp có chính sách bảo mật và công cụ client tương ứng.
+1. **Freeze the v1 contract**: store the XSD/WSDL in `src/main/resources`, and verify namespaces, element names, `wsdl:message` definitions, and `soapAction` values.
+2. **Generate JAXB classes and build the endpoint**: implement the two `@PayloadRoot` methods and enable `PayloadValidatingInterceptor` for requests and responses.
+3. **Start with stub data, then switch to a database**: create slots with explicit time zones, and implement `SearchAvailableSlots` along with transactions and unique constraints for `CreateAppointment`.
+4. **Standardize errors**: add a resolver that returns SOAP Faults with `ServiceFault` using the proper namespace and fault type; sanitize error messages and logs.
+5. **Write a partner SOAP client**: marshal/unmarshal via `WebServiceTemplate`, set timeouts, and implement retries using a stable `requestId`.
+6. **Contract and interoperability testing**: complete at least CT-01 through CT-09; add CT-10/11 in an integration environment with matching security policies and client tools.
 
-**Sản phẩm cần nộp:** XSD, WSDL, cấu hình Spring-WS, endpoint/service, SOAP client mẫu, request/response/Fault minh họa và báo cáo kết quả test (đặc biệt trường hợp hai request đặt cùng slot). Một người đánh giá cần có thể đọc WSDL/XSD, sinh client và gọi hệ thống mà không xem mã nguồn server.
+**Deliverables:** XSD, WSDL, Spring-WS configuration, endpoint/service, sample SOAP client, sample request/response/Fault messages, and a test report (especially for concurrent requests targeting the same slot). An evaluator should be able to read the WSDL/XSD, generate a client, and invoke the service without inspecting server source code.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao tên local part trong `@PayloadRoot` phải trùng phần tử XML request, nhưng không nhất thiết trùng tên thao tác `wsdl:operation`?
-2. Vì sao `SearchAvailableSlotsResponse` cho phép 0 `slot`, trong khi `CreateAppointmentResponse` yêu cầu `appointmentId`?
-3. Tại sao cần cả `UNIQUE(slot_id)`/giao dịch lẫn `requestId`, và hai cơ chế ngăn hai dạng lỗi khác nhau như thế nào?
-4. Khi WSDL tải được nhưng client không sinh được mã, bạn sẽ kiểm tra namespace, `xs:include` và URL XSD theo trình tự nào?
-5. Nếu client chỉ đọc `faultstring` và bỏ qua `ServiceFault/code`, việc xử lý `SLOT_TAKEN` và `INVALID_REQUEST` sẽ gặp vấn đề gì?
-6. Vì sao đổi `xs:sequence` hoặc namespace có thể phá vỡ client đã phát hành dù dữ liệu nghiệp vụ không đổi?
+1. Why must the local part in `@PayloadRoot` match the XML request element, even though it does not necessarily have to match the `wsdl:operation` name?
+2. Why does `SearchAvailableSlotsResponse` allow zero `slot` elements, whereas `CreateAppointmentResponse` requires `appointmentId`?
+3. Why are both `UNIQUE(slot_id)`/transactions and `requestId` needed, and how do these two mechanisms prevent different classes of errors?
+4. When the WSDL loads but a client fails code generation, in what order would you inspect namespaces, `xs:include`, and the XSD URL?
+5. If a client only reads `faultstring` and ignores `ServiceFault/code`, what issues arise when handling `SLOT_TAKEN` and `INVALID_REQUEST`?
+6. Why can changing `xs:sequence` or the namespace break already-released clients even when business data remains unchanged?
 
-**Kết quả đạt yêu cầu:** hợp đồng SOAP có dữ liệu xác định rõ, WSDL/XSD phân giải được, hai nghiệp vụ hoạt động, Fault có cấu trúc, chống đặt lịch trùng ở mức dữ liệu và có bằng chứng kiểm thử tương thích. Đây là nền tảng để mở rộng tích hợp SOAP với interceptor, XML security, WS-Security và chứng chỉ trong hệ thống doanh nghiệp.
+**Acceptance outcome:** a SOAP contract with well-defined data, resolvable WSDL/XSD, two working operations, structured Faults, database-level double-booking prevention, and interoperability test evidence. This forms the foundation for extending SOAP integrations with interceptors, XML security, WS-Security, and certificates in enterprise systems.

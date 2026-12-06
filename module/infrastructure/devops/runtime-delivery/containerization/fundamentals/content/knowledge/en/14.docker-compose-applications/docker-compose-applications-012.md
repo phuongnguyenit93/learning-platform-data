@@ -1,35 +1,35 @@
-# Cấp configs hoặc secrets và nhận diện giới hạn của Compose cục bộ
+# Providing Configs or Secrets and Recognizing the Limits of Local Compose
 
-Trong chương **Chạy ứng dụng nhiều container bằng Docker Compose**, bài học này hướng dẫn khai báo `configs` và `secrets`, cấp chúng cho đúng service và đọc dữ liệu từ file được mount trong container. Bài học cũng phân biệt Compose chạy cục bộ trên một Docker Engine với cơ chế phân phối config/secret của Docker Swarm hoặc một nền tảng điều phối.
+In the **Running Multi-Container Applications with Docker Compose** chapter, this lesson walks through declaring `configs` and `secrets`, granting them to the right services, and reading data from mounted files inside containers. It also contrasts local Compose running on a single Docker Engine against config/secret distribution mechanisms in Docker Swarm or a full orchestration platform.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Quản lý cấu hình và thông tin nhạy cảm là một phần của vận hành container: dữ liệu cần được cấp đúng nơi, theo quyền tối thiểu và theo giới hạn bảo mật thực tế của nền tảng.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. Managing configuration and sensitive data is part of container operations: data must be delivered to the right place with least privilege and within the actual security limits of the platform.
 
-## 1. Phân biệt configuration và secret
+## 1. Distinguishing Configuration and Secrets
 
-Ứng dụng thường cần dữ liệu cấu hình khi chạy. Có thể chia thành hai nhóm:
+Applications routinely require configuration data at runtime. It falls into two categories:
 
-- **Config** là dữ liệu cấu hình không được xem là bí mật, ví dụ file cấu hình ứng dụng, danh sách feature flag, cấu hình reverse proxy hoặc certificate công khai.
-- **Secret** là dữ liệu có thể cấp quyền truy cập hoặc làm lộ thông tin nhạy cảm, ví dụ password database, API token, private key, signing key hoặc credential của dịch vụ bên ngoài.
+- **Config:** non-sensitive configuration data, such as application config files, feature-flag lists, reverse proxy configs, or public certificates.
+- **Secret:** data that can grant access or expose sensitive information, such as database passwords, API tokens, private keys, signing keys, or external service credentials.
 
-Phân loại theo tác động nếu dữ liệu bị lộ, không chỉ dựa vào tên file. Một file YAML có thể chứa secret nếu trong đó có password; một certificate public thường không phải secret, nhưng private key đi kèm là secret.
+Classify data by the impact of exposure, not solely by filename. A YAML file can be a secret if it embeds passwords; a public certificate is typically not a secret, whereas its accompanying private key is.
 
-Compose cung cấp hai khối top-level `configs` và `secrets`. Service phải khai báo rõ tài nguyên nào được cấp cho mình. Dữ liệu sau đó được cung cấp cho container dưới dạng file, giúp ứng dụng đọc cấu hình hoặc secret từ một đường dẫn xác định.
+Compose provides two top-level blocks: `configs` and `secrets`. Each service must explicitly declare which resources are granted to it. Data is then made available inside the container as a file, enabling the application to read configuration or secrets from a deterministic path.
 
-| Tiêu chí | `configs` | `secrets` |
+| Criterion | `configs` | `secrets` |
 |---|---|---|
-| Mục đích | Cấp dữ liệu cấu hình không bí mật | Cấp dữ liệu nhạy cảm |
-| Ví dụ | `application.yml`, cấu hình Nginx | Database password, API token, private key |
-| Cách ứng dụng nhận | File được mount vào container | File được mount vào container |
-| Quyền truy cập | Chỉ cấp cho service cần cấu hình | Chỉ cấp cho service cần secret; kiểm soát chặt hơn |
-| Yêu cầu bảo vệ | Tính toàn vẹn, phiên bản và quyền đọc | Bảo mật nguồn, phân phối, quyền truy cập, rotation và audit |
+| Purpose | Provide non-secret configuration data | Provide sensitive data |
+| Examples | `application.yml`, Nginx config | Database passwords, API tokens, private keys |
+| How apps consume them | File mounted inside container | File mounted inside container |
+| Access scope | Granted only to services needing the config | Granted only to services needing the secret; stricter controls |
+| Protection needs | Integrity, versioning, and read permissions | Source security, distribution, access control, rotation, and audit |
 
-Không dùng `configs` để né quy trình quản lý secret. Nếu file có dữ liệu xác thực hoặc khóa riêng, hãy xem toàn bộ file là secret.
+Do not use `configs` to bypass secret management procedures. If a file contains authentication credentials or private keys, treat the entire file as a secret.
 
-## 2. Cấu trúc khai báo configs và secrets
+## 2. Syntax for Declaring `configs` and `secrets`
 
-Hai khối được khai báo ở cấp cao nhất của Compose file, cùng cấp với `services`, `networks` và `volumes`.
+Both blocks are declared at the top level of the Compose file, alongside `services`, `networks`, and `volumes`.
 
-Ví dụ cấu trúc tối giản:
+Minimal example:
 
 ```yaml
 services:
@@ -49,19 +49,19 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Có ba bước chính:
+Three main steps:
 
-1. Khai báo nguồn dữ liệu ở top-level `configs` hoặc `secrets`.
-2. Cấp tên tài nguyên cho service trong phần cấu hình của service đó.
-3. Cấu hình ứng dụng đọc file tại đường dẫn mount bên trong container.
+1. Declare the data source under top-level `configs` or `secrets`.
+2. Grant the resource name inside the target service's configuration.
+3. Configure the application to read the file at the mounted path inside the container.
 
-Tên `app-config` và `db-password` là tên logic trong Compose model. Chúng không nhất thiết trùng với tên file nguồn. Nếu không chỉ định `target`, tên tài nguyên thường được dùng làm tên file đích dưới thư mục mount mặc định.
+The names `app-config` and `db-password` are logical names in the Compose model. They do not have to match the source filenames. When `target` is omitted, the resource name is typically used as the target filename under the default mount directory.
 
-## 3. Cấp config cho service
+## 3. Providing Configs to Services
 
-### 3.1. Config từ file trên host
+### 3.1. Config from a Host File
 
-Ví dụ file cấu hình `./config/application.yml`:
+Example config file `./config/application.yml`:
 
 ```yaml
 server:
@@ -72,7 +72,7 @@ logging:
     root: INFO
 ```
 
-Khai báo và cấp config:
+Declare and attach the config:
 
 ```yaml
 services:
@@ -88,11 +88,11 @@ configs:
     file: ./config/application.yml
 ```
 
-Compose lấy nội dung từ file nguồn và cung cấp cho service `api` tại `/etc/orders/application.yml`. Thuộc tính `target` xác định đường dẫn file trong container. `mode` mô tả quyền đọc dự kiến theo Compose Specification; khả năng áp dụng chính xác các thuộc tính ownership/mode còn phụ thuộc nguồn config và implementation.
+Compose takes the contents of the source file and supplies them to service `api` at `/etc/orders/application.yml`. `target` defines the path inside the container. `mode` expresses intended read permissions per the Compose Specification; exact enforcement of ownership/mode attributes depends on the config source and implementation.
 
-### 3.2. Cấp cùng một config cho nhiều service
+### 3.2. Granting the Same Config to Multiple Services
 
-Một config không nhạy cảm có thể được cấp cho nhiều service:
+A non-sensitive config can be granted to multiple services:
 
 ```yaml
 services:
@@ -113,11 +113,11 @@ configs:
     file: ./config/company-ca.pem
 ```
 
-Service chỉ nhận config khi được liệt kê trong phần `configs` của nó. Điều này giúp tránh đưa mọi file cấu hình vào mọi container.
+A service receives a config only when listed in its own `configs` section. This avoids exposing every configuration file to every container.
 
-### 3.3. Dùng long syntax
+### 3.3. Using Long Syntax
 
-Long syntax cho phép chỉ định rõ `source`, `target`, `uid`, `gid` và `mode`:
+Long syntax lets you specify `source`, `target`, `uid`, `gid`, and `mode`:
 
 ```yaml
 services:
@@ -130,15 +130,15 @@ services:
         mode: 0440
 ```
 
-Các thuộc tính này hữu ích khi nền tảng hỗ trợ quản lý ownership và permission của file config. Với file-backed config trong Compose cục bộ, implementation có thể dùng bind mount trực tiếp; khi đó `uid`, `gid` hoặc `mode` có thể không được áp dụng như mong đợi. Cần kiểm tra quyền của file nguồn trên host và xác minh hành vi của phiên bản Compose đang chạy.
+These attributes help when the platform supports managing config file ownership and permissions. For file-backed configs in local Compose, implementations may use direct bind mounts, in which case `uid`, `gid`, or `mode` might not be applied as expected. Verify source file permissions on the host and test your Compose version's behavior.
 
-## 4. Cấp secret cho service
+## 4. Providing Secrets to Services
 
-### 4.1. Secret từ file trên host
+### 4.1. Secret from a Host File
 
-Giả sử ứng dụng cần password database. Tạo file `./secrets/db-password.txt` chứa password được cấp từ secret manager hoặc quy trình bảo mật của nhóm. Không ghi giá trị thật vào Compose file hoặc tài liệu hướng dẫn.
+Suppose the application needs a database password. Create `./secrets/db-password.txt` populated via a secret manager or your team's secure workflow. Never write real values in Compose files or documentation.
 
-Khai báo secret:
+Declare the secret:
 
 ```yaml
 services:
@@ -155,13 +155,13 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Compose cấp secret `db-password` cho service `api` dưới dạng file. Với secret không chỉ định `target`, đường dẫn mặc định thường là `/run/secrets/<secret_name>`. Ứng dụng cần hỗ trợ đọc password từ file được chỉ định bởi `DB_PASSWORD_FILE` hoặc cần một lớp cấu hình chuyển file content vào thư viện kết nối.
+Compose supplies the `db-password` secret to service `api` as a file. For secrets without an explicit `target`, the default path is typically `/run/secrets/<secret_name>`. The application must support reading the password from the path specified by `DB_PASSWORD_FILE`, or use a configuration layer that loads file contents into the connection library.
 
-Ví dụ trên chỉ truyền đường dẫn file qua environment; giá trị password không được đặt trực tiếp trong environment variable.
+The example passes only the file path via environment variable; the password value itself is not placed directly in an environment variable.
 
-### 4.2. Cấp secret cho đúng service
+### 4.2. Granting Secrets Only to Services That Need Them
 
-Nếu chỉ database cần password khởi tạo, chỉ cấp secret cho service database. Nếu API cũng cần xác thực với database bằng cùng credential, cấp cho API theo nhu cầu thực tế:
+If only the database needs an initialization password, grant the secret only to the database service. If the API also authenticates to the database using that credential, grant it to the API per actual need:
 
 ```yaml
 services:
@@ -184,11 +184,11 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Image PostgreSQL chính thức hỗ trợ biến `POSTGRES_PASSWORD_FILE` trong các phiên bản phù hợp. Ứng dụng API cũng phải được lập trình để đọc file. Docker không tự động biến secret file thành biến `DB_PASSWORD`.
+Official PostgreSQL images support `POSTGRES_PASSWORD_FILE` in matching versions. Your API application must likewise be written to read the file. Docker does not automatically convert a secret file into a `DB_PASSWORD` variable.
 
-### 4.3. Đặt target và permission
+### 4.3. Setting `target` and Permissions
 
-Có thể đổi đường dẫn secret trong container:
+You can customize the secret path inside the container:
 
 ```yaml
 services:
@@ -205,13 +205,13 @@ secrets:
     file: ./secrets/signing-key.pem
 ```
 
-Trong Compose Specification, `target` xác định file đích; `uid`, `gid` và `mode` mô tả quyền mong muốn. Tuy nhiên, khi Compose cục bộ triển khai file-backed secret bằng bind mount, các thuộc tính này có thể không được áp dụng vì bind mount giữ ownership và permission từ file host. Không giả định `mode: 0400` luôn có hiệu lực; cần kiểm tra thực tế trong container và bảo vệ file nguồn trên host.
+In the Compose Specification, `target` defines the destination path, while `uid`, `gid`, and `mode` specify desired permissions. However, when local Compose implements file-backed secrets via bind mounts, those attributes may not take effect because bind mounts preserve ownership and permissions from the host file. Never assume `mode: 0400` is always enforced; verify inside the container and protect the host source file.
 
-## 5. Ứng dụng đọc config và secret từ file
+## 5. Reading Configs and Secrets from Files in Applications
 
-Ứng dụng cần được cấu hình để đọc đúng đường dẫn mount. Một số image chính thức hỗ trợ biến dạng `_FILE`, nhưng đây là quy ước của từng image chứ không phải hành vi tự động của Docker.
+Applications must be configured to read from the mounted paths. Some official images support `_FILE` variables, which is a convention of those images rather than automatic Docker behavior.
 
-Ví dụ ứng dụng Java có thể nhận đường dẫn:
+For instance, a Java application can read the path:
 
 ```yaml
 services:
@@ -223,7 +223,7 @@ services:
       DB_PASSWORD_FILE: /run/secrets/db-password
 ```
 
-Trong Java, có thể đọc nội dung file:
+In Java, reading the file content:
 
 ```java
 import java.nio.file.Files;
@@ -233,59 +233,59 @@ String passwordFile = System.getenv("DB_PASSWORD_FILE");
 String dbPassword = Files.readString(Path.of(passwordFile)).strip();
 ```
 
-Trong ứng dụng thực tế, cần xử lý trường hợp biến đường dẫn chưa được đặt, file không tồn tại, quyền đọc bị từ chối hoặc file rỗng. Không ghi nội dung secret ra log khi xử lý lỗi.
+In production code, handle unset path variables, missing files, permission errors, and empty files. Never log secret contents when handling errors.
 
-Với Spring Boot, có thể map đường dẫn secret vào một property rồi đọc nội dung file trong component cấu hình, hoặc dùng cơ chế hỗ trợ config tree của phiên bản Spring Boot phù hợp. Cần phân biệt property chứa đường dẫn file với property chứa giá trị bí mật.
+With Spring Boot, you can map the secret path to a property and read the file inside a configuration component, or use the config tree support available in matching Spring Boot versions. Keep properties holding file paths distinct from properties holding secret values.
 
-## 6. Giới hạn bảo mật của Compose cục bộ
+## 6. Security Limits of Local Compose
 
-Đây là điểm trọng tâm của bài học. Cú pháp `secrets` trong Compose file không tự động có nghĩa secret đã được lưu trữ và phân phối an toàn như Docker Swarm secrets.
+This is the central takeaway of the lesson. Using `secrets` syntax in a Compose file does not automatically mean secrets are stored and distributed securely the way Docker Swarm secrets are.
 
-Khi chạy `docker compose up` cục bộ trên một Docker Engine, file-backed configs và secrets thường được cung cấp cho container bằng cơ chế mount từ file nguồn trên host. Docker Compose không tạo một secret control plane có mã hóa và phân phối cluster-wide giống Swarm. File nguồn vẫn tồn tại trên host và được bảo vệ bởi quyền truy cập filesystem, ACL, quyền người dùng và chính sách backup của host.
+When running `docker compose up` locally against a single Docker Engine, file-backed configs and secrets are typically mounted into containers from source files on the host. Docker Compose does not establish an encrypted cluster-wide secret control plane like Swarm. Source files remain on disk on the host, governed by host filesystem permissions, ACLs, user accounts, and backup policies.
 
-Các giới hạn cần nhận diện:
+Limits to recognize:
 
-- Secret file nguồn không tự động được mã hóa chỉ vì được khai báo trong khối `secrets`.
-- Người hoặc tiến trình có quyền đọc file nguồn trên host vẫn có thể đọc secret.
-- Docker daemon và người có quyền quản trị host có thể kiểm soát container và mount.
-- Với file-backed source, `uid`, `gid` và `mode` có thể không được Compose cục bộ áp dụng như thuộc tính secret object thực sự.
-- Compose cục bộ không cung cấp mô hình phân phối secret qua nhiều node, task authorization và encrypted Raft store như Swarm.
-- Thay nội dung file nguồn không bảo đảm ứng dụng đang chạy tự nhận secret mới; thường cần recreate container hoặc cơ chế reload do ứng dụng hỗ trợ.
-- Backup, snapshot, đồng bộ file và log của pipeline có thể vô tình sao chép hoặc làm lộ secret.
+- Source secret files are not automatically encrypted merely because they are declared in `secrets`.
+- Users or processes with read permissions on the host source file can still read the secret.
+- The Docker daemon and host administrators can control containers and mounts.
+- For file-backed sources, `uid`, `gid`, and `mode` may not be enforced by local Compose the way true secret objects are.
+- Local Compose provides no multi-node secret distribution, task authorization, or encrypted Raft store like Swarm.
+- Editing the source file does not guarantee running applications automatically pick up the new secret; recreating containers or application reload support is typically required.
+- Backups, snapshots, file syncing, and pipeline logs can inadvertently copy or leak secrets.
 
-Vì vậy, Compose secrets trong môi trường local giúp chuẩn hóa cách khai báo và mount secret vào container, nhưng không thay thế secret manager hoặc cơ chế quản lý bí mật của nền tảng production.
+Accordingly, Compose secrets in local environments standardize how secrets are declared and mounted into containers, without replacing a secret manager or production platform's secret architecture.
 
-## 7. So sánh Compose cục bộ với Docker Swarm
+## 7. Comparing Local Compose with Docker Swarm
 
-Docker Swarm có mô hình quản lý service trên cluster. Secret và config được tạo thành đối tượng của Swarm, manager phân phối chúng đến task được cấp quyền và quản lý vòng đời theo service.
+Docker Swarm implements a cluster service model. Secrets and configs are created as Swarm objects, distributed by managers to authorized tasks, and lifecycle-managed alongside services.
 
-| Khía cạnh | Docker Compose cục bộ | Docker Swarm services |
+| Aspect | Local Docker Compose | Docker Swarm Services |
 |---|---|---|
-| Phạm vi | Một Docker Engine/host được điều khiển bởi Compose | Cluster gồm manager và worker nodes |
-| File-backed secret | Thường mount file nguồn từ host vào container | Secret object được tạo và phân phối bởi Swarm |
-| Bảo vệ khi lưu trữ | Phụ thuộc filesystem, ACL và bảo vệ host | Secret được mã hóa trong Raft log của Swarm và khi truyền giữa các node theo cơ chế Swarm |
-| Phạm vi cấp quyền | Service trong Compose project được khai báo mount | Chỉ service/task được cấp secret mới nhận secret |
-| Mount trong Linux task | Thường là file mount dựa trên host source | Secret được mount trong filesystem tạm trong memory của task container |
-| Quản lý nhiều node | Không cung cấp scheduler/secret distribution cluster-wide | Swarm quản lý placement và phân phối secret đến node chạy task được cấp quyền |
-| Cập nhật secret | Cập nhật file nguồn và triển khai/reload container theo quy trình | Secret object không sửa nội dung tại chỗ; tạo secret mới và cập nhật service |
+| Scope | Single Docker Engine/host controlled by Compose | Cluster of manager and worker nodes |
+| File-backed secrets | Typically bind-mounts host source files into containers | Secret objects created and distributed by Swarm |
+| Protection at rest | Depends on host filesystem, ACLs, and host security | Secrets encrypted in Swarm Raft logs and in transit between nodes per Swarm design |
+| Authorization scope | Services within the Compose project declaring the mount | Only services/tasks explicitly granted the secret receive it |
+| Mount on Linux tasks | Usually host-source file mounts | Mounted in an in-memory temporary filesystem inside task containers |
+| Multi-node management | No cluster scheduler or cross-node secret distribution | Swarm schedules tasks and delivers secrets to nodes running authorized tasks |
+| Updating secrets | Update source file and redeploy/reload per workflow | Secret objects are immutable; create a new secret and update the service |
 
-Swarm secrets không phải giải pháp duy nhất cho production. Kubernetes Secrets kết hợp RBAC, encryption at rest và external secret provider; các nền tảng cloud có secret manager riêng. Cần chọn cơ chế theo nền tảng thực tế và cấu hình bảo vệ tương ứng.
+Swarm secrets are not the only production option. Kubernetes Secrets pair with RBAC, encryption at rest, and external secret providers; cloud platforms offer dedicated secret managers. Choose mechanisms matching your real platform and configure protections accordingly.
 
-## 8. Ví dụ Swarm secret và config
+## 8. Swarm Secret and Config Example
 
-Trong Swarm, secret và config được tạo bằng các lệnh quản trị cluster. Ví dụ tạo secret từ file:
+In Swarm, secrets and configs are created via cluster admin commands. Example creating a secret from a file:
 
 ```bash
 docker secret create db_password ./secrets/db-password.txt
 ```
 
-Tạo config không nhạy cảm:
+Creating a non-sensitive config:
 
 ```bash
 docker config create orders_config ./config/application.yml
 ```
 
-Sau đó cấp chúng cho Swarm service:
+Then granting them to a Swarm service:
 
 ```bash
 docker service create \
@@ -296,13 +296,13 @@ docker service create \
   registry.example.com/platform/orders-api:1.0
 ```
 
-Service chỉ nhận secret/config được chỉ định. Secret được mount dưới `/run/secrets/` theo tên mặc định; config được mount tại target đã khai báo. Khi cập nhật secret, tạo object mới với tên/version mới rồi cập nhật service để chuyển sang secret mới. Sau khi xác nhận không còn task dùng secret cũ, có thể thu hồi object cũ theo quy trình.
+The service receives only the designated secrets/configs. Secrets mount under `/run/secrets/` by default name; configs mount at the declared target. When rotating a secret, create a new object with a new name/version and update the service to switch to it. Once no tasks reference the old secret, revoke the old object per procedure.
 
-Các lệnh `docker secret` và `docker config` quản lý object Swarm; chúng yêu cầu Docker Engine đang ở chế độ Swarm và quyền phù hợp trên manager. Chúng không phải lệnh để tạo secret object cho một Compose project cục bộ thông thường.
+`docker secret` and `docker config` manage Swarm objects; they require Docker Engine to be in Swarm mode and proper manager privileges. They do not create secret objects for an ordinary local Compose project.
 
-## 9. Compose file mẫu dùng configs và secrets
+## 9. Sample Compose File Using `configs` and `secrets`
 
-Ví dụ sau mô tả một API và database. File config chứa cài đặt không bí mật; file secret chứa password. Chỉ các service cần dữ liệu mới được cấp mount.
+The example below defines an API and database. The config file holds non-secret settings; the secret file holds the password. Only services needing each item are granted mounts.
 
 ```yaml
 services:
@@ -349,24 +349,24 @@ volumes:
   db-data:
 ```
 
-Trong ví dụ:
+In this example:
 
-- `orders-app-config` là config không bí mật được mount cho API tại `/etc/orders/application.yml`.
-- `db-password` là secret file được cấp cho API và database.
-- API nhận đường dẫn secret qua `DB_PASSWORD_FILE`; ứng dụng phải đọc file đó.
-- Image PostgreSQL sử dụng `POSTGRES_PASSWORD_FILE` theo cơ chế hỗ trợ của image.
-- `db-data` lưu dữ liệu database độc lập với container.
-- `backend` cung cấp mạng nội bộ cho hai service.
+- `orders-app-config` is a non-secret config mounted for the API at `/etc/orders/application.yml`.
+- `db-password` is a secret file granted to both API and database.
+- The API receives the secret path via `DB_PASSWORD_FILE`; the application must read that file.
+- The PostgreSQL image uses `POSTGRES_PASSWORD_FILE` per its built-in support.
+- `db-data` persists database data independently of containers.
+- `backend` provides an internal network for both services.
 
-Đây là ví dụ về cách Compose local biểu diễn và mount file-backed configs/secrets. Nó không có nghĩa file nguồn được mã hóa trong một secret store của Compose. Trong production, thay nguồn file local bằng secret manager hoặc nền tảng điều phối có kiểm soát phân phối phù hợp.
+This illustrates how local Compose declares and mounts file-backed configs and secrets. It does not imply that source files are encrypted inside a Compose secret store. In production, replace local files with a secret manager or an orchestration platform with controlled distribution.
 
-## 10. Bảo vệ file nguồn và repository
+## 10. Protecting Source Files and Repositories
 
-Khi dùng Compose cục bộ, bảo vệ file nguồn là trách nhiệm quan trọng vì file vẫn nằm trên host.
+With local Compose, securing host source files is critical because they remain on disk.
 
-### 10.1. Không commit secret
+### 10.1. Never Commit Secrets
 
-Thêm thư mục chứa secret local vào `.gitignore`:
+Add local secret directories to `.gitignore`:
 
 ```gitignore
 secrets/
@@ -375,71 +375,71 @@ secrets/
 .env.*
 ```
 
-Không đưa secret vào build context nếu Dockerfile không cần. Có thể thêm đường dẫn tương ứng vào `.dockerignore` để tránh vô tình gửi secret cho builder.
+Keep secrets out of build contexts unless specifically required by the Dockerfile. Add matching paths to `.dockerignore` to prevent accidentally sending secrets to the builder.
 
-`.gitignore` chỉ ngăn Git theo dõi file chưa được track; nó không xóa secret đã commit trước đó khỏi lịch sử repository. Nếu secret đã bị commit hoặc chia sẻ, cần rotate/revoke credential và xử lý lịch sử theo quy trình bảo mật.
+`.gitignore` only keeps Git from tracking untracked files; it does not scrub previously committed secrets from repository history. If a secret has ever been committed or shared, rotate/revoke the credential and remediate repository history per security procedures.
 
-### 10.2. Giới hạn quyền file trên Linux
+### 10.2. Restricting File Permissions on Linux
 
-Ví dụ tạo file secret với quyền chỉ chủ sở hữu đọc:
+Example creating a secret file readable only by its owner:
 
 ```bash
 install -d -m 0700 ./secrets
 install -m 0600 /secure/source/db-password.txt ./secrets/db-password.txt
 ```
 
-Lệnh trên minh họa tạo thư mục và file với permission hạn chế. Owner cần là tài khoản chạy Docker Compose hoặc tài khoản được phép cung cấp file. Không cấp quyền đọc cho mọi user nếu không cần.
+These commands illustrate creating the directory and file with restricted permissions. Ownership should belong to the account running Docker Compose or an authorized provisioning account. Do not grant read access to other users unnecessarily.
 
-Trên Windows và Docker Desktop, dùng ACL của NTFS để giới hạn người dùng được đọc file nguồn. Quyền trong Linux container và quyền truy cập file host có thể được ánh xạ qua lớp chia sẻ filesystem; hãy xác minh trên nền tảng đang chạy.
+On Windows and Docker Desktop, use NTFS ACLs to restrict which accounts can read the source file. Permissions inside Linux containers and host file access may pass through a filesystem sharing translation layer; verify actual behavior on your runtime platform.
 
-### 10.3. Bảo vệ backup và log
+### 10.3. Protecting Backups and Logs
 
-File secret có thể xuất hiện trong backup thư mục dự án, snapshot ổ đĩa, đồng bộ cloud hoặc artifact CI. Cần xác định rõ những vị trí này có được mã hóa và giới hạn quyền hay không. Không in nội dung secret, không bật shell tracing với lệnh có chứa giá trị nhạy cảm và không chia sẻ output `docker compose config` nếu output đã nội suy secret.
+Secret files can end up in project directory backups, disk snapshots, cloud sync folders, or CI artifacts. Verify whether those locations are encrypted and access-restricted. Never print secret contents, enable shell tracing on commands holding sensitive values, or share `docker compose config` output if it interpolated secrets.
 
-## 11. Giới hạn của Compose cục bộ và lựa chọn nền tảng
+## 11. Limits of Local Compose and Platform Selection
 
-Compose cục bộ rất hữu ích cho phát triển, kiểm thử tích hợp và chạy một ứng dụng nhiều container trên một Docker Engine. Tuy nhiên, không nên xem nó là một cluster orchestrator hoàn chỉnh.
+Local Compose is great for development, integration testing, and running multi-container apps on a single Docker Engine. However, do not mistake it for a full cluster orchestrator.
 
-| Nhu cầu | Compose cục bộ | Khi cần nền tảng khác |
+| Need | Local Compose | When Another Platform Is Needed |
 |---|---|---|
-| Chạy nhiều service trên một host | Phù hợp | Không nhất thiết cần nền tảng khác |
-| Mount file config/secret vào container | Có thể dùng file-backed configs/secrets | Cần secret manager khi yêu cầu quản lý tập trung hoặc audit |
-| Mã hóa secret trong control plane và phân phối qua nhiều node | Không cung cấp mô hình Swarm secret store | Dùng Swarm, Kubernetes hoặc nền tảng điều phối/secret manager phù hợp |
-| Tự động scheduling và rescheduling trên cluster | Không có scheduler cluster | Dùng orchestrator |
-| Rolling update và quản lý replica trên nhiều node | Không phải chức năng orchestration cluster của Compose local | Dùng Swarm/Kubernetes hoặc nền tảng tương đương |
-| Service discovery trong project local | Có DNS giữa service cùng network | Với cluster, dùng service discovery của orchestrator |
-| Quản lý secret rotation tập trung | Cần tự phối hợp file, triển khai và ứng dụng | Dùng secret manager/provider tích hợp với nền tảng |
+| Running multiple services on one host | Suitable | Not strictly necessary |
+| Mounting config/secret files into containers | Can use file-backed configs/secrets | Need a secret manager when centralized control or auditing is required |
+| Encrypting secrets in a control plane and distributing across nodes | Does not provide Swarm's secret store model | Use Swarm, Kubernetes, or a fitting orchestrator/secret manager |
+| Automated cluster scheduling and rescheduling | Lacks a cluster scheduler | Use an orchestrator |
+| Rolling updates and multi-node replica management | Not a cluster orchestration feature of local Compose | Use Swarm/Kubernetes or equivalent |
+| Service discovery in a local project | Has DNS across services on shared networks | For clusters, use orchestrator service discovery |
+| Centralized secret rotation | Requires coordinating files, deploys, and apps manually | Use a secret manager/provider integrated with the platform |
 
-Compose có thể là công cụ phát triển tốt ngay cả khi production dùng Kubernetes hoặc Swarm. Điều quan trọng là hiểu phần nào là Compose model và phần nào phụ thuộc vào tính năng của Docker Engine hoặc orchestrator đích.
+Compose can remain a strong local development tool even when production runs Kubernetes or Swarm. What matters is understanding which behaviors come from the Compose model versus features specific to the Docker Engine or target orchestrator.
 
-## 12. Cập nhật config và secret
+## 12. Updating Configs and Secrets
 
-Với file-backed config/secret trong Compose local, thay đổi file trên host không bảo đảm ứng dụng đang chạy tự tải lại nội dung. Cách mount, cache file và khả năng reload phụ thuộc implementation cùng ứng dụng.
+With file-backed configs/secrets in local Compose, changing the file on the host does not guarantee running applications reload the updated content. Mount behavior, file caching, and reload support depend on the implementation and application.
 
-Quy trình an toàn thường gồm:
+A safe update sequence generally involves:
 
-1. Tạo phiên bản config hoặc secret mới trong nguồn quản lý.
-2. Kiểm tra nội dung, định dạng, owner và permission.
-3. Triển khai lại hoặc recreate service để mount phiên bản mới nếu cần.
-4. Xác nhận ứng dụng đọc được file và hoạt động bình thường.
-5. Thu hồi hoặc xóa phiên bản cũ sau khi chắc chắn không còn consumer sử dụng.
+1. Creating a new config or secret version in the management source.
+2. Validating contents, formatting, owner, and permissions.
+3. Redeploying or recreating services to mount the new version if needed.
+4. Verifying the application reads the file and operates cleanly.
+5. Revoking or removing the old version once no consumers still use it.
 
-Với Swarm, secret object hiện có là bất biến; tạo secret mới với tên/version mới rồi cập nhật service để dùng secret mới. Với secret manager, dùng cơ chế versioning và rotation mà nhà cung cấp hỗ trợ.
+In Swarm, existing secret objects are immutable; create a new secret with a new name/version and update the service to adopt it. With a secret manager, use the versioning and rotation workflow supported by your provider.
 
-Không ghi đè password database mà chưa phối hợp cập nhật database và tất cả ứng dụng consumer. Một quy trình rotation cần có giai đoạn chuyển tiếp để tránh ứng dụng cũ và mới sử dụng credential không đồng bộ.
+Never overwrite a database password without coordinating the update across the database and all consuming applications. A rotation procedure needs a transition window so old and new apps do not end up with mismatched credentials.
 
-## 13. Kiểm tra cấu hình và chẩn đoán
+## 13. Validating Configuration and Diagnostics
 
-Kiểm tra Compose model trước khi triển khai:
+Validate the Compose model prior to deployment:
 
 ```bash
 docker compose config
 docker compose config --services
 ```
 
-Output của `docker compose config` có thể chứa giá trị sau nội suy, gồm cả dữ liệu nhạy cảm nếu cấu hình sai cách. Chỉ xem trong môi trường phù hợp và không lưu output vào log công khai.
+`docker compose config` output can contain interpolated values, including sensitive data if misconfigured. View it only in trusted environments and never save output to public logs.
 
-Sau khi chạy:
+After startup:
 
 ```bash
 docker compose up -d
@@ -447,33 +447,33 @@ docker compose ps
 docker compose logs --tail=100 api
 ```
 
-Kiểm tra mount trong container:
+Check mounts inside the container:
 
 ```bash
 docker compose exec api ls -l /run/secrets
 docker compose exec api ls -l /etc/orders
 ```
 
-Không dùng `cat` để in secret ra terminal hoặc log khi không cần. Có thể kiểm tra file tồn tại, owner, mode và kích thước mà không tiết lộ nội dung.
+Do not use `cat` to print secrets to terminals or logs unnecessarily. You can verify file existence, owner, mode, and size without exposing contents.
 
-Một số lỗi thường gặp:
+Common issues:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Service không tìm thấy secret | Chưa khai báo secret top-level hoặc chưa cấp cho service | Kiểm tra `secrets` ở cả hai cấp và tên `source` |
-| File secret không tồn tại | Sai đường dẫn `file` hoặc file nguồn không có trên host | Kiểm tra đường dẫn tương đối theo Compose project và quyền đọc |
-| Ứng dụng báo password rỗng | Ứng dụng đọc sai path hoặc không hỗ trợ biến `_FILE` | Kiểm tra target mount và logic đọc file của ứng dụng |
-| File secret có quyền rộng hơn dự kiến | Local Compose dùng bind mount và không áp dụng `mode` như secret object Swarm | Bảo vệ file nguồn bằng permission/ACL host và kiểm tra trong container |
-| Config không cập nhật sau khi sửa file | Ứng dụng cache nội dung hoặc container chưa được recreate | Dùng cơ chế reload được hỗ trợ hoặc triển khai lại service |
-| Secret xuất hiện trong Git | File đã bị track hoặc commit trước khi thêm `.gitignore` | Rotate secret, loại bỏ khỏi quy trình và xử lý lịch sử repository |
-| `docker secret create` báo lỗi | Docker Engine chưa ở Swarm mode hoặc lệnh chạy không trên manager | Kiểm tra Swarm state và quyền manager; phân biệt với Compose local |
-| `docker compose config` in ra secret | Giá trị nhạy cảm được nội suy trực tiếp vào model | Không chia sẻ output; chuyển secret sang file/provider và kiểm soát quyền |
+| Service cannot find secret | Secret missing from top level or not granted to service | Check `secrets` at both levels and the `source` name |
+| Secret file missing | Wrong `file` path or missing host source file | Verify path relative to Compose project and read permissions |
+| App reports empty password | App reads wrong path or lacks `_FILE` support | Verify target mount path and app file-reading logic |
+| Secret file has broader permissions than expected | Local Compose uses bind mount and ignores Swarm-style `mode` | Protect source file with host permissions/ACLs and inspect inside container |
+| Config does not update after editing file | App caches content or container was not recreated | Use supported reload mechanism or redeploy the service |
+| Secret appears in Git | File was tracked or committed before `.gitignore` was added | Rotate secret, remove from workflow, and scrub repo history |
+| `docker secret create` fails | Docker Engine is not in Swarm mode or not run on a manager | Check Swarm state and manager access; distinguish from local Compose |
+| `docker compose config` prints secret | Sensitive value was interpolated directly into the model | Do not share output; switch secret to a file/provider and tighten access |
 
-## 14. Thực hành: cấp config và secret cho API
+## 14. Hands-On: Granting a Config and Secret to an API
 
-### 14.1. Chuẩn bị file cấu hình
+### 14.1. Prepare Configuration Files
 
-Tạo `config/application.yml` với các giá trị không nhạy cảm:
+Create `config/application.yml` with non-sensitive settings:
 
 ```yaml
 server:
@@ -484,9 +484,9 @@ logging:
     root: INFO
 ```
 
-Tạo `secrets/db-password.txt` bằng một quy trình bảo mật trên máy lab. Không đưa password thật vào source control.
+Create `secrets/db-password.txt` via a secure workflow on your lab machine. Never commit real passwords to source control.
 
-### 14.2. Khai báo Compose file
+### 14.2. Declare the Compose File
 
 ```yaml
 services:
@@ -510,9 +510,9 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Ứng dụng cần hỗ trợ đọc cấu hình tại `APP_CONFIG_FILE` và secret tại `DB_PASSWORD_FILE`. Compose chỉ mount file; nó không tự thay đổi code để đọc file.
+The application must support reading configuration from `APP_CONFIG_FILE` and the secret from `DB_PASSWORD_FILE`. Compose only mounts the files; it does not alter application code to read them.
 
-### 14.3. Kiểm tra và chạy
+### 14.3. Validate and Run
 
 ```bash
 docker compose config
@@ -521,38 +521,38 @@ docker compose ps
 docker compose logs --tail=100 api
 ```
 
-Kiểm tra file tồn tại mà không in nội dung secret:
+Check file presence without printing secret contents:
 
 ```bash
 docker compose exec api test -r /run/secrets/db-password
 docker compose exec api test -r /etc/orders/application.yml
 ```
 
-Nếu lệnh `test` trả exit code 0, file tồn tại và process gọi lệnh có quyền đọc. Điều đó chưa chứng minh ứng dụng đã dùng đúng giá trị; cần kiểm tra log ứng dụng đã được lọc và kết quả kết nối thực tế.
+If `test` exits with `0`, the file exists and the invoked process can read it. That alone does not prove the application parsed the expected value; verify filtered application logs and actual connectivity.
 
-### 14.4. Dọn dẹp
+### 14.4. Clean Up
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng và xóa container/network do project tạo nhưng không mặc định xóa file nguồn config/secret trên host. Xóa file lab theo chính sách bảo mật sau khi chắc chắn không còn cần dùng. Nếu file từng chứa credential đã dùng, xóa file không thay thế việc rotate/revoke credential.
+This stops and removes containers and networks created by the project, while leaving host config/secret source files untouched by default. Delete lab files per security policy once no longer needed. If a file ever held active credentials, deleting the file does not replace rotating or revoking those credentials.
 
-## 15. Nguyên tắc vận hành an toàn
+## 15. Safe Operational Principles
 
-- Dùng `configs` cho dữ liệu không bí mật và `secrets` cho dữ liệu nhạy cảm.
-- Chỉ cấp config/secret cho service thực sự cần chúng.
-- Ưu tiên mount secret thành file và để ứng dụng đọc từ file path.
-- Không ghi secret vào Dockerfile `ENV`, `ARG`, Compose YAML được commit hoặc image layer.
-- Với Compose local, bảo vệ file nguồn bằng ACL/permission host; không giả định secret được mã hóa tự động.
-- Hiểu giới hạn của `uid`, `gid`, `mode` khi file-backed source được triển khai bằng bind mount.
-- Không chia sẻ output đã nội suy từ `docker compose config` nếu có secret.
-- Dùng secret manager hoặc secret distribution của orchestrator khi cần kiểm soát tập trung, audit, rotation và multi-node.
-- Version hóa config/secret và phối hợp cập nhật consumer khi rotate.
-- Xác minh ứng dụng thực sự đọc file và không ghi nội dung secret ra log.
+- Use `configs` for non-secret data and `secrets` for sensitive data.
+- Grant configs and secrets only to services that actually require them.
+- Prefer mounting secrets as files and reading from file paths in applications.
+- Never place secrets in Dockerfile `ENV`, `ARG`, committed Compose YAML, or image layers.
+- For local Compose, protect source files using host ACLs/permissions; never assume automatic encryption.
+- Understand limitations on `uid`, `gid`, and `mode` when file-backed sources use bind mounts.
+- Never share interpolated `docker compose config` output if it contains secrets.
+- Use a secret manager or orchestrator secret distribution when centralized control, auditing, rotation, and multi-node delivery are needed.
+- Version configs/secrets and coordinate consumer updates during rotation.
+- Verify that the application actually reads the file and never prints secret contents to logs.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Compose `configs` và `secrets` cung cấp cách khai báo dữ liệu ở cấp project rồi cấp file cho từng service. Config phù hợp với dữ liệu cấu hình không bí mật; secret dành cho password, token và khóa riêng. Ứng dụng phải đọc file tại target đã khai báo, còn Compose chịu trách nhiệm tạo mount theo implementation của nền tảng.
+Compose `configs` and `secrets` provide a way to declare data at the project level and supply files to individual services. Configs suit non-sensitive settings; secrets are for passwords, tokens, and private keys. Applications must read the files at the declared targets, while Compose creates mounts according to the platform's implementation.
 
-Với Compose cục bộ, file-backed config/secret thường dựa trên file và bind mount của host. Cú pháp `secrets` giúp chuẩn hóa cấu hình service nhưng không tạo secret store mã hóa và phân phối qua cluster như Docker Swarm. Hãy bảo vệ file nguồn, giới hạn quyền truy cập, kiểm tra hành vi mount và dùng secret manager hoặc orchestrator phù hợp khi yêu cầu production cần phân phối, audit, rotation và bảo vệ tập trung.
+With local Compose, file-backed configs and secrets typically rely on host files and bind mounts. The `secrets` syntax standardizes service configuration but does not create an encrypted, cluster-distributed secret store like Docker Swarm. Protect source files, restrict access permissions, verify mount behavior, and adopt a dedicated secret manager or orchestrator when production demands distribution, auditing, rotation, and centralized security.

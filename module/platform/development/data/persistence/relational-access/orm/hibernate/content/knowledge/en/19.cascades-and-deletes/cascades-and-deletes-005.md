@@ -1,42 +1,42 @@
-# Phân biệt bỏ liên kết, xóa phần tử con và xóa thực thể cha
+# Distinguishing Unlinking, Deleting a Child Entity, and Deleting a Parent Entity
 
-## 1. Ba thao tác nhìn giống nhau nhưng có ý nghĩa khác nhau
+## 1. Three Similar-Looking Operations with Different Meanings
 
-Trong Hibernate ORM/Jakarta Persistence (JPA), một association giữa hai entity có thể được lưu bằng khóa ngoại hoặc bảng nối. Khi người dùng bỏ một phần tử khỏi collection, xóa một entity hoặc xóa entity cha, database có thể nhận những câu SQL rất khác nhau.
+In Hibernate ORM/Jakarta Persistence (JPA), an association between two entities can be stored using a foreign key or a join table. When a user removes an element from a collection, deletes an entity, or deletes a parent entity, the database can receive very different SQL statements.
 
-Xét quan hệ phòng ban và nhân viên:
+Consider the department and employee relationship:
 
 ~~~text
-Department (phòng ban)
+Department
     |
     +--- Employee A
     +--- Employee B
     +--- Employee C
 ~~~
 
-Có ba yêu cầu nghiệp vụ thường bị nhầm:
+There are three commonly confused business requirements:
 
-1. **Bỏ liên kết (unlink/dissociate):** nhân viên vẫn tồn tại, phòng ban vẫn tồn tại, chỉ thay đổi quan hệ giữa chúng. Ví dụ Employee B chuyển sang trạng thái chưa phân công hoặc sang phòng ban khác.
-2. **Xóa phần tử con (delete child):** xóa hẳn bản ghi Employee B khỏi hệ thống. Employee không còn tồn tại sau khi transaction commit thành công.
-3. **Xóa thực thể cha (delete parent):** xóa Department. Những Employee đang tham chiếu đến phòng ban phải được xử lý theo quy tắc nghiệp vụ và ràng buộc database.
+1. **Unlinking (unlink/dissociate):** the employee still exists, the department still exists, only the relationship between them changes. For example, Employee B moves to an unassigned state or to another department.
+2. **Deleting a child entity (delete child):** permanently deletes the Employee B record from the system. The employee no longer exists after the transaction commits successfully.
+3. **Deleting a parent entity (delete parent):** deletes Department. Employees referencing the department must be handled according to business rules and database constraints.
 
-Ba thao tác không thể thay thế cho nhau. Nếu chỉ muốn bỏ một nhân viên khỏi danh sách đang hiển thị, không nên vô tình xóa nhân viên khỏi database. Nếu nghiệp vụ yêu cầu xóa phòng ban, không nên để lại những khóa ngoại mồ côi hoặc xóa luôn nhân viên dùng chung mà chưa có quyết định rõ ràng.
+The three operations are not interchangeable. If you only want to remove an employee from a displayed list, you should not accidentally delete the employee from the database. If business rules require deleting a department, you should not leave orphaned foreign keys or delete shared employees without a clear decision.
 
-Bài học tập trung vào các khái niệm:
+This lesson focuses on the concepts:
 
-- Owning side và inverse side của association.
+- Owning side and inverse side of an association.
 - `@ManyToOne`, `@OneToMany`, `@OneToOne`, `@ManyToMany`.
-- Bỏ liên kết bằng cách cập nhật foreign key hoặc xóa hàng trong join table.
-- `CascadeType.REMOVE` và `CascadeType.ALL`.
+- Unlinking by updating a foreign key or deleting a row in a join table.
+- `CascadeType.REMOVE` and `CascadeType.ALL`.
 - `orphanRemoval = true`.
-- FK `NULL`, `NOT NULL`, `RESTRICT`, `ON DELETE SET NULL`, `ON DELETE CASCADE`.
-- Khác biệt giữa cascade do JPA/Hibernate điều khiển và cascade do database thực hiện.
-- Cách giữ hai phía của quan hệ nhất quán trong Java.
-- Tác động của transaction, flush, bulk delete và soft delete.
+- `NULL`, `NOT NULL`, `RESTRICT`, `ON DELETE SET NULL`, `ON DELETE CASCADE` FKs.
+- Differences between JPA/Hibernate-driven cascade and database-executed cascade.
+- How to keep both sides of a relationship consistent in Java.
+- Impact of transactions, flush, bulk delete, and soft delete.
 
-## 2. Một ví dụ dữ liệu để phân biệt ba ý nghĩa
+## 2. A Data Example to Distinguish the Three Meanings
 
-Giả sử database có hai bảng:
+Suppose the database has two tables:
 
 ~~~sql
 CREATE TABLE departments (
@@ -54,7 +54,7 @@ CREATE TABLE employees (
 );
 ~~~
 
-Dữ liệu ban đầu:
+Initial data:
 
 | departments.id | departments.name |
 |---:|---|
@@ -67,11 +67,11 @@ Dữ liệu ban đầu:
 | 102 | Bình | 10 |
 | 103 | Chi | 20 |
 
-`employees.department_id` là foreign key. Với schema này, `department_id` cho phép `NULL`, nên một nhân viên có thể chưa được phân công phòng ban.
+`employees.department_id` is a foreign key. With this schema, `department_id` allows `NULL`, so an employee can be unassigned to any department.
 
-### 2.1. Bỏ liên kết
+### 2.1. Unlinking
 
-Muốn nhân viên Bình vẫn tồn tại nhưng không còn thuộc Engineering:
+To keep employee Bình existing while no longer belonging to Engineering:
 
 ~~~sql
 UPDATE employees
@@ -79,7 +79,7 @@ SET department_id = NULL
 WHERE id = 102;
 ~~~
 
-Kết quả:
+Result:
 
 | employees.id | full_name | department_id |
 |---:|---|---:|
@@ -87,9 +87,9 @@ Kết quả:
 | 102 | Bình | NULL |
 | 103 | Chi | 20 |
 
-Bản ghi `employees.id = 102` vẫn còn. Chỉ cột FK đổi giá trị.
+The `employees.id = 102` record still remains. Only the FK column changed value.
 
-Nếu Bình chuyển sang Operations, câu lệnh có thể là:
+If Bình transfers to Operations, the statement might be:
 
 ~~~sql
 UPDATE employees
@@ -97,40 +97,40 @@ SET department_id = 20
 WHERE id = 102;
 ~~~
 
-Đây cũng là thay đổi liên kết, nhưng liên kết mới được thiết lập ngay trong cùng thao tác.
+This is also changing a link, except the new link is established immediately within the same operation.
 
-### 2.2. Xóa phần tử con
+### 2.2. Deleting a child entity
 
-Muốn xóa hẳn nhân viên Bình:
+To permanently delete employee Bình:
 
 ~~~sql
 DELETE FROM employees
 WHERE id = 102;
 ~~~
 
-Kết quả không còn hàng Employee 102. Đây là xóa entity con, không phải chỉ xóa liên kết.
+As a result, the Employee 102 row no longer exists. This is deleting the child entity, not merely removing a link.
 
-### 2.3. Xóa thực thể cha
+### 2.3. Deleting a parent entity
 
-Muốn xóa Engineering:
+To delete Engineering:
 
 ~~~sql
 DELETE FROM departments
 WHERE id = 10;
 ~~~
 
-Với schema FK ở trên và không có hành động cascade/set-null, database thường từ chối câu lệnh vì Employee 101 vẫn tham chiếu Department 10. Phải chọn một chính sách:
+With the FK schema above and no cascade/set-null action, the database will normally reject the statement because Employee 101 still references Department 10. A policy must be chosen:
 
-- Chuyển các nhân viên sang phòng ban khác.
-- Cho phép `department_id = NULL` rồi bỏ liên kết.
-- Xóa các nhân viên theo nghiệp vụ.
-- Thiết lập hành động xóa phù hợp ở FK hoặc cấu hình cascade trong ORM.
+- Transfer employees to another department.
+- Allow `department_id = NULL` and unlink them.
+- Delete employees per business rules.
+- Configure an appropriate delete action on the FK or configure cascade in the ORM.
 
-**Xóa parent không tự nói lên điều gì phải xảy ra với child.** Đó là quyết định nghiệp vụ được biểu diễn bằng mapping, transaction và constraint.
+**Deleting a parent does not by itself state what should happen to its children.** That is a business decision expressed through mappings, transactions, and constraints.
 
-## 3. Owning side: phía nào điều khiển khóa ngoại?
+## 3. Owning Side: Which Side Controls the Foreign Key?
 
-Trong JPA, owning side là phía có mapping quản lý liên kết trong database. Với quan hệ nhiều-một/một-nhiều phổ biến, `@ManyToOne` thường là owning side vì nó chứa `@JoinColumn`.
+In JPA, the owning side is the side whose mapping manages the link in the database. In common many-to-one/one-to-many relationships, `@ManyToOne` is usually the owning side because it holds `@JoinColumn`.
 
 ~~~java
 @Entity
@@ -145,7 +145,7 @@ public class Employee {
 }
 ~~~
 
-Ở phía Department:
+On the Department side:
 
 ~~~java
 @Entity
@@ -159,49 +159,49 @@ public class Department {
 }
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Employee.department
     @ManyToOne
     @JoinColumn(name = "department_id")
           |
-          | owning side: điều khiển FK
+          | owning side: controls FK
           v
     employees.department_id
           ^
           |
 Department.employees
     @OneToMany(mappedBy = "department")
-    inverse side: đường điều hướng ngược
+    inverse side: reverse navigation path
 ~~~
 
-`mappedBy = "department"` là tên thuộc tính Java `Employee.department`, không phải tên cột SQL `department_id`.
+`mappedBy = "department"` is the Java property name `Employee.department`, not the SQL column name `department_id`.
 
-### 3.1. Chỉ sửa inverse collection có thể không cập nhật FK
+### 3.1. Modifying only the inverse collection may not update the FK
 
 ~~~java
 Department department = em.find(Department.class, 10L);
 Employee employee = em.find(Employee.class, 102L);
 
-// Chỉ thay đổi collection ở inverse side:
+// Only modifying the collection on the inverse side:
 department.getEmployees().remove(employee);
 ~~~
 
-Nếu `Employee.department` vẫn trỏ đến Department 10, owning side chưa thay đổi. Hibernate dựa vào owning side để đồng bộ khóa ngoại. Chỉ sửa collection inverse không phải cách đáng tin cậy để bỏ liên kết khỏi database.
+If `Employee.department` still points to Department 10, the owning side has not changed. Hibernate relies on the owning side to synchronize the foreign key. Modifying only the inverse collection is not a reliable way to unlink in the database.
 
-Cần cập nhật cả hai phía trong object graph:
+Both sides must be updated in the object graph:
 
 ~~~java
 employee.setDepartment(null);
 department.removeEmployeeInternal(employee);
 ~~~
 
-Ví dụ này chỉ hợp lệ khi nghiệp vụ cho phép nhân viên không có phòng ban và FK nullable. Nếu quan hệ bắt buộc, phải chuyển sang phòng ban khác hoặc xử lý child theo một quy tắc khác.
+This example is only valid when business rules allow an employee without a department and the FK is nullable. If the relationship is mandatory, you must transfer to another department or handle the child under a different rule.
 
-### 3.2. Helper method giữ hai phía nhất quán
+### 3.2. Helper methods keep both sides consistent
 
-Một mẫu entity có thể cung cấp helper:
+An entity pattern can provide helpers:
 
 ~~~java
 @Entity
@@ -242,7 +242,7 @@ public class Department {
 }
 ~~~
 
-Phía Employee:
+On the Employee side:
 
 ~~~java
 @Entity
@@ -278,13 +278,13 @@ public class Employee {
 }
 ~~~
 
-Helper này giả định FK có thể null. Nó cập nhật owning reference và collection trong bộ nhớ. Khi Employee là managed, Hibernate có thể phát UPDATE `employees.department_id` lúc flush.
+This helper assumes the FK can be null. It updates the owning reference and in-memory collections. When Employee is managed, Hibernate can emit an UPDATE on `employees.department_id` at flush.
 
-Nếu `department_id` là `NOT NULL`, method `changeDepartment(null)` phải bị cấm hoặc thay bằng thao tác chuyển sang một Department hợp lệ. Không nên để helper cho phép trạng thái Java mà database không thể lưu.
+If `department_id` is `NOT NULL`, `changeDepartment(null)` must be forbidden or replaced by transferring to a valid Department. Do not let helpers allow a Java state that the database cannot persist.
 
-### 3.3. Không cần có hai chiều mới bỏ được liên kết
+### 3.3. Bidirectionality is not required to unlink
 
-Với mapping một chiều:
+With a unidirectional mapping:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -292,34 +292,34 @@ Với mapping một chiều:
 private Department department;
 ~~~
 
-Chỉ cần cập nhật owning field:
+Simply update the owning field:
 
 ~~~java
 employee.changeDepartment(null);
 ~~~
 
-Không có `Department.employees` để đồng bộ. JPA vẫn có thể ghi `department_id = NULL` nếu cột nullable. Một chiều/hai chiều là lựa chọn điều hướng Java, còn unlink là thay đổi association ở owning side.
+There is no `Department.employees` to synchronize. JPA can still write `department_id = NULL` if the column is nullable. Unidirectional vs. bidirectional is a Java navigation choice, whereas unlinking is changing the association on the owning side.
 
-## 4. Bỏ liên kết trong @OneToMany / @ManyToOne
+## 4. Unlinking in `@OneToMany` / `@ManyToOne`
 
-Đây là tình huống thường gặp nhất khi một entity con thuộc một entity cha.
+This is the most common situation when a child entity belongs to a parent entity.
 
-### 4.1. FK nullable: child được phép tồn tại độc lập
+### 4.1. Nullable FK: child is allowed to exist independently
 
 Mapping:
 
 ~~~java
-// Employee là owning side.
+// Employee is the owning side.
 @ManyToOne(fetch = FetchType.LAZY, optional = true)
 @JoinColumn(name = "department_id", nullable = true)
 private Department department;
 
-// Department là inverse side.
+// Department is the inverse side.
 @OneToMany(mappedBy = "department")
 private List<Employee> employees = new ArrayList<>();
 ~~~
 
-Khi bỏ liên kết:
+When unlinking:
 
 ~~~java
 @Transactional
@@ -333,7 +333,7 @@ public void unassignEmployee(Long employeeId) {
 }
 ~~~
 
-Nếu helper đồng bộ collection như ví dụ trước, trạng thái hai phía trong bộ nhớ được giữ nhất quán. SQL khái niệm:
+If helpers synchronize collections as in the previous example, both sides in memory remain consistent. Conceptual SQL:
 
 ~~~sql
 UPDATE employees
@@ -341,11 +341,11 @@ SET department_id = NULL
 WHERE id = ?;
 ~~~
 
-Employee vẫn tồn tại, chỉ không thuộc Department nào.
+Employee still exists, just without belonging to any Department.
 
-### 4.2. FK NOT NULL: không thể unlink thành null
+### 4.2. NOT NULL FK: cannot unlink to null
 
-Nếu mapping/schema:
+If the mapping/schema is:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -353,24 +353,24 @@ Nếu mapping/schema:
 private Department department;
 ~~~
 
-và DB thực sự có `NOT NULL`, thao tác:
+and the DB actually has `NOT NULL`, then:
 
 ~~~java
 employee.changeDepartment(null);
 ~~~
 
-không thể được lưu thành công. Khi flush, DB có thể từ chối UPDATE vì `department_id` không được null. `optional = false`/`nullable = false` mô tả mapping và schema generation; constraint thực tế phải tồn tại trong DB.
+cannot be saved successfully. At flush, the DB may reject the UPDATE because `department_id` cannot be null. `optional = false`/`nullable = false` describe mapping and schema generation; the actual constraint must exist in the DB.
 
-Các lựa chọn nghiệp vụ:
+Business options:
 
-1. Chuyển Employee sang Department khác.
-2. Xóa Employee nếu đó là quyết định nghiệp vụ.
-3. Thay đổi schema và mapping để cho phép chưa phân công.
-4. Dùng một Department đặc biệt như “Unassigned” nếu đó là khái niệm thật trong domain và được quản lý rõ ràng.
+1. Transfer Employee to another Department.
+2. Delete Employee if that is the business decision.
+3. Change schema and mapping to allow unassigned employees.
+4. Use a special Department such as "Unassigned" if that is a real concept in the domain and explicitly managed.
 
-Không nên xử lý lỗi bằng cách tắt constraint tùy tiện; phải quyết định trạng thái dữ liệu hợp lệ.
+Do not resolve the error by arbitrarily disabling constraints; decide on the valid data state.
 
-### 4.3. Chuyển child sang parent khác
+### 4.3. Moving a child to another parent
 
 ~~~java
 @Transactional
@@ -386,7 +386,7 @@ public void transferEmployee(Long employeeId, Long targetDepartmentId) {
 }
 ~~~
 
-Khi owning side thay đổi, Hibernate có thể phát:
+When the owning side changes, Hibernate can emit:
 
 ~~~sql
 UPDATE employees
@@ -394,11 +394,11 @@ SET department_id = ?
 WHERE id = ?;
 ~~~
 
-Không cần xóa Employee khỏi database rồi tạo lại. ID, lịch sử và các quan hệ khác của Employee vẫn được giữ.
+There is no need to delete Employee from the database and recreate it. Employee's ID, history, and other relationships are preserved.
 
-## 5. Xóa child entity: DELETE bản ghi con
+## 5. Deleting a Child Entity: DELETE the Child Record
 
-Khi nghiệp vụ yêu cầu Employee không còn tồn tại, phải xóa entity. Trong JPA, `remove()` thông thường yêu cầu một managed entity:
+When business rules require that Employee no longer exist, the entity must be deleted. In JPA, standard `remove()` requires a managed entity:
 
 ~~~java
 @Transactional
@@ -412,24 +412,24 @@ public void deleteEmployee(Long employeeId) {
 }
 ~~~
 
-Hibernate đánh dấu Employee là removed; SQL DELETE được đồng bộ khi flush/commit theo transaction:
+Hibernate marks Employee as removed; SQL DELETE is synchronized on flush/commit per transaction:
 
 ~~~sql
 DELETE FROM employees
 WHERE id = ?;
 ~~~
 
-Không nhầm thao tác này với:
+Do not confuse this operation with:
 
 ~~~java
 employee.changeDepartment(null);
 ~~~
 
-Lệnh thứ hai chỉ unlink và có thể phát UPDATE, không xóa row.
+The second call only unlinks and can emit an UPDATE, without deleting the row.
 
-### 5.1. Xóa child khi có inverse collection đã được nạp
+### 5.1. Deleting a child when an inverse collection is already loaded
 
-Nếu Department đang giữ một collection Employee trong memory, xóa trực tiếp Employee có thể khiến collection trong bộ nhớ vẫn chứa reference tới entity đã bị đánh dấu removed. Để object graph không gây nhầm lẫn trong phần còn lại của transaction, có thể cập nhật collection:
+If Department holds an Employee collection in memory, directly removing Employee can leave the in-memory collection still holding a reference to an entity marked removed. To prevent the object graph from being confusing for the rest of the transaction, update the collection:
 
 ~~~java
 @Transactional
@@ -448,36 +448,36 @@ public void deleteEmployee(Long employeeId) {
 }
 ~~~
 
-Trong ví dụ này, ta chỉ bỏ reference khỏi collection inverse và remove chính entity con. Không cần gán FK null trước khi xóa nếu entity sẽ bị xóa trong cùng transaction; điều đó có thể tạo một UPDATE thừa hoặc xung đột với `NOT NULL`, tùy mapping/provider và flush ordering.
+In this example, we only remove the reference from the inverse collection and remove the child entity itself. There is no need to set the FK to null before deleting if the entity will be deleted in the same transaction; doing so can create an unnecessary UPDATE or conflict with `NOT NULL`, depending on mapping/provider and flush ordering.
 
-Nếu ứng dụng cần một helper domain duy nhất, hãy thiết kế rõ method theo ý nghĩa: `unassignEmployee()` để bỏ liên kết; `deleteEmployee()` để xóa entity. Không đặt một method `removeEmployee()` mơ hồ làm cả hai hành vi mà caller không biết.
+If the application needs a single domain helper, name methods clearly by intent: `unassignEmployee()` to unlink; `deleteEmployee()` to delete the entity. Do not create an ambiguous `removeEmployee()` method that does both without callers knowing.
 
-### 5.2. FK có thể ngăn xóa child không?
+### 5.2. Can FKs block deleting a child?
 
-Nếu child còn được entity khác tham chiếu bằng FK, DB có thể từ chối DELETE child. Ví dụ một bảng `timesheets` tham chiếu `employees`:
+If the child is still referenced by another entity via an FK, the DB can reject deleting the child. For example, a `timesheets` table referencing `employees`:
 
 ~~~sql
 FOREIGN KEY (employee_id) REFERENCES employees(id)
 ~~~
 
-Trước khi xóa Employee, cần quyết định xử lý Timesheet: giữ lịch sử bằng cách ngăn xóa, chuyển tham chiếu, xóa theo quy tắc, hoặc dùng soft delete. `CascadeType.REMOVE` không tự giải quyết mọi quan hệ phụ thuộc và không nên lan xóa sang dữ liệu lịch sử dùng chung.
+Before deleting Employee, decide how to handle Timesheet: preserve history by blocking deletion, reassign references, delete per rules, or use soft delete. `CascadeType.REMOVE` does not automatically resolve every dependent relationship and should not cascade deletes into shared historical data.
 
-## 6. Xóa parent entity: phải quyết định số phận của child
+## 6. Deleting a Parent Entity: Decide the Fate of Children
 
-Giả sử xóa Department 10 khi vẫn có Employee 101 và 102.
+Suppose deleting Department 10 while Employee 101 and 102 still exist.
 
-Nếu không có cascade và FK còn được tham chiếu, DB sẽ từ chối:
+Without cascade and while FKs are still referenced, the DB will reject:
 
 ~~~sql
 DELETE FROM departments WHERE id = 10;
--- Có thể lỗi FK: employees.department_id vẫn tham chiếu departments.id = 10.
+-- Possible FK error: employees.department_id still references departments.id = 10.
 ~~~
 
-Có bốn chính sách phổ biến.
+There are four common policies.
 
-### 6.1. RESTRICT/NO ACTION: không cho xóa parent còn child
+### 6.1. RESTRICT/NO ACTION: disallow deleting a parent with children
 
-Đây là lựa chọn an toàn khi Department không thể bị xóa nếu còn Employee:
+This is a safe choice when Department cannot be deleted while Employees remain:
 
 ~~~sql
 FOREIGN KEY (department_id)
@@ -485,9 +485,9 @@ REFERENCES departments(id)
 ON DELETE RESTRICT
 ~~~
 
-Tên và semantics cụ thể của `RESTRICT`/`NO ACTION` khác nhau giữa DB. Một số database dùng `NO ACTION` mặc định; có DB kiểm tra ngay, có DB cho phép deferred constraint nếu được khai báo phù hợp.
+Exact names and semantics of `RESTRICT`/`NO ACTION` vary across DBs. Some databases default to `NO ACTION`; some check immediately, while others allow deferred constraints if declared appropriately.
 
-Ứng dụng có thể kiểm tra trước để đưa thông báo thân thiện, nhưng FK vẫn là lớp bảo vệ cuối cùng vì một transaction khác có thể thêm Employee sau bước kiểm tra:
+The application can check beforehand to provide a friendly message, yet the FK remains the final line of defense because another transaction could insert an Employee after the check:
 
 ~~~java
 if (!department.getEmployees().isEmpty()) {
@@ -497,11 +497,11 @@ if (!department.getEmployees().isEmpty()) {
 }
 ~~~
 
-Kiểm tra collection có thể tải nhiều dữ liệu và không tự bảo vệ concurrency. Constraint DB mới đảm bảo thao tác xóa không vi phạm tham chiếu.
+Checking the collection can load a lot of data and does not protect against concurrency by itself. The DB constraint guarantees deletion does not violate references.
 
-### 6.2. ON DELETE SET NULL: giữ child, bỏ liên kết
+### 6.2. ON DELETE SET NULL: keep children, remove links
 
-Nếu Employee có thể không thuộc phòng ban, schema có thể dùng:
+If Employees are allowed not to belong to a department, the schema can use:
 
 ~~~sql
 FOREIGN KEY (department_id)
@@ -509,15 +509,15 @@ REFERENCES departments(id)
 ON DELETE SET NULL
 ~~~
 
-Khi Department bị xóa, database đặt `department_id = NULL` trên các hàng Employee tham chiếu nó. Employee vẫn tồn tại.
+When Department is deleted, the database sets `department_id = NULL` on Employee rows referencing it. Employees continue to exist.
 
-Đây là **unlink hàng loạt do database thực hiện**, không phải cascade remove child.
+This is **bulk unlinking performed by the database**, not child remove cascade.
 
-Điều kiện: cột phải cho phép null và DB phải hỗ trợ hành động đó. Nếu `department_id NOT NULL`, `SET NULL` không thể thực hiện thành công.
+Condition: the column must allow null and the DB must support that action. If `department_id NOT NULL`, `SET NULL` cannot succeed.
 
-### 6.3. Xóa child trước rồi xóa parent
+### 6.3. Delete children first, then delete parent
 
-Nếu nghiệp vụ quy định nhân viên của một phòng ban phải bị xóa cùng phòng ban, service có thể xóa tường minh:
+If business rules dictate that a department's employees must be deleted along with the department, a service can delete explicitly:
 
 ~~~java
 @Transactional
@@ -541,11 +541,11 @@ public void deleteDepartmentAndEmployees(Long departmentId) {
 }
 ~~~
 
-Mọi thao tác ở đây nằm trong một transaction. Nếu một DELETE thất bại, transaction có thể rollback các thay đổi chưa commit. Với collection rất lớn, tải tất cả Employee vào context có thể không phù hợp; cân nhắc batch/chunk hoặc database-level cascade theo đúng semantics.
+All operations here are inside one transaction. If a DELETE fails, the transaction can roll back uncommitted changes. For very large collections, loading all Employees into the context may be unsuitable; consider batching/chunking or database-level cascade matching the required semantics.
 
-Nếu có entity khác tham chiếu Employee, việc xóa child vẫn có thể bị FK chặn. Phải xử lý toàn bộ quan hệ phụ thuộc theo domain.
+If another entity references Employee, deleting children can still be blocked by FKs. All dependent relationships must be handled per the domain.
 
-### 6.4. Cascade REMOVE từ parent sang child
+### 6.4. REMOVE cascade from parent to child
 
 Mapping:
 
@@ -557,18 +557,18 @@ Mapping:
 private List<Employee> employees = new ArrayList<>();
 ~~~
 
-Khi gọi:
+When calling:
 
 ~~~java
 Department department = em.find(Department.class, departmentId);
 em.remove(department);
 ~~~
 
-JPA cascade REMOVE lan thao tác remove từ Department sang các Employee liên quan theo association mapping. Hibernate thực hiện các thao tác xóa phù hợp trong transaction.
+JPA REMOVE cascade propagates the remove operation from Department to related Employees per the association mapping. Hibernate executes appropriate deletes within the transaction.
 
-**Ý nghĩa:** xóa parent sẽ kéo theo xóa child. Đây không phải unlink. Không dùng cấu hình này nếu Employee có thể tồn tại độc lập hoặc được chia sẻ theo nghiệp vụ.
+**Meaning:** deleting the parent drags along deleting the children. This is not unlinking. Do not use this configuration if Employees can exist independently or are shared in the business domain.
 
-`CascadeType.ALL` cũng bao gồm REMOVE, nên cần cân nhắc tương tự:
+`CascadeType.ALL` also includes REMOVE, requiring the same consideration:
 
 ~~~java
 @OneToMany(
@@ -578,13 +578,13 @@ JPA cascade REMOVE lan thao tác remove từ Department sang các Employee liên
 private List<Employee> employees = new ArrayList<>();
 ~~~
 
-Không nên dùng `ALL` chỉ vì muốn persist child khi tạo parent: có thể chỉ cần `PERSIST`/`MERGE`, không cần `REMOVE`.
+Do not use `ALL` merely to persist children when creating the parent: you may only need `PERSIST`/`MERGE`, not `REMOVE`.
 
-## 7. CascadeType.REMOVE và orphanRemoval khác nhau
+## 7. CascadeType.REMOVE and orphanRemoval Differ
 
-Hai cơ chế thường bị nhầm vì đều có thể dẫn đến DELETE child, nhưng **thời điểm kích hoạt và ý nghĩa nghiệp vụ khác nhau**.
+The two mechanisms are often confused because both can result in deleting a child, yet **their triggers and business meanings differ**.
 
-### 7.1. CascadeType.REMOVE: xóa parent thì lan remove sang child
+### 7.1. CascadeType.REMOVE: deleting parent propagates remove to children
 
 ~~~java
 @OneToMany(
@@ -594,17 +594,17 @@ Hai cơ chế thường bị nhầm vì đều có thể dẫn đến DELETE chi
 private List<Employee> employees = new ArrayList<>();
 ~~~
 
-Khi gọi `em.remove(department)`, remove được lan tới Employee liên quan.
+When calling `em.remove(department)`, remove propagates to related Employees.
 
-Nếu chỉ gọi:
+If you only call:
 
 ~~~java
 department.removeEmployee(employee);
 ~~~
 
-và không xóa Department, `CascadeType.REMOVE` **không tự có nghĩa** Employee sẽ bị xóa chỉ vì phần tử rời collection. Nếu owning side được đặt null và FK nullable, đó là unlink; nếu FK NOT NULL, thao tác không hợp lệ cho đến khi có hành động phù hợp.
+without deleting Department, `CascadeType.REMOVE` **does not automatically mean** Employee will be deleted just because the element left the collection. If the owning side is set to null and the FK is nullable, that is unlinking; if the FK is NOT NULL, the operation is invalid until handled properly.
 
-### 7.2. orphanRemoval = true: bỏ child khỏi quan hệ riêng thì xóa child
+### 7.2. orphanRemoval = true: removing child from private relationship deletes child
 
 ~~~java
 @OneToMany(
@@ -614,49 +614,49 @@ và không xóa Department, `CascadeType.REMOVE` **không tự có nghĩa** Empl
 private List<Employee> employees = new ArrayList<>();
 ~~~
 
-Với association thể hiện child có vòng đời phụ thuộc/riêng tư thuộc parent, bỏ child khỏi quan hệ có thể khiến JPA áp dụng remove cho orphan khi flush:
+With an association expressing a child with a dependent/private lifecycle owned by the parent, removing the child from the relationship can cause JPA to apply remove to the orphan at flush:
 
 ~~~java
 department.removeEmployee(employee);
 ~~~
 
-Nếu helper cập nhật cả collection và owning reference, Hibernate có thể phát DELETE cho Employee khi flush thay vì chỉ UPDATE FK thành NULL. Mục tiêu của orphan removal là: **child không còn được parent sở hữu theo quan hệ đó thì child không nên tiếp tục tồn tại**.
+If the helper updates both the collection and the owning reference, Hibernate can issue a DELETE for Employee on flush instead of merely updating the FK to NULL. The purpose of orphan removal is: **when a child is no longer owned by the parent via that relationship, the child should no longer exist**.
 
-Orphan removal được thiết kế cho quan hệ `@OneToOne` và `@OneToMany` với child có vòng đời phụ thuộc. Không dùng nó cho đối tượng có thể được nhiều parent hoặc nhiều phần nghiệp vụ dùng chung.
+Orphan removal is designed for `@OneToOne` and `@OneToMany` relationships with children having dependent lifecycles. Do not use it for objects that can be shared by multiple parents or multiple parts of the business.
 
-### 7.3. So sánh trực tiếp
+### 7.3. Direct comparison
 
-| Thao tác | `cascade = REMOVE` | `orphanRemoval = true` |
+| Operation | `cascade = REMOVE` | `orphanRemoval = true` |
 |---|---|---|
-| Gọi `remove(parent)` | Lan remove tới child theo mapping | Khi parent bị remove, remove cũng được lan tới child theo semantics orphan removal |
-| Chỉ bỏ child khỏi collection, parent vẫn còn | Không tự xóa child chỉ vì rời collection | Child bị xem là orphan và được remove theo quy tắc JPA |
-| Mục đích | Lan thao tác xóa từ parent | Quản lý vòng đời child phụ thuộc association |
-| Dùng với child được chia sẻ | Thường nguy hiểm | Không phù hợp |
-| Association được hỗ trợ | Cascade REMOVE trên association thích hợp | `@OneToOne`, `@OneToMany` |
-| Có tương đương ON DELETE CASCADE của DB? | Không | Không |
+| Calling `remove(parent)` | Propagates remove to children per mapping | When parent is removed, remove also propagates to children per orphan removal semantics |
+| Only removing child from collection while parent remains | Does not auto-delete child solely for leaving collection | Child is treated as orphan and removed per JPA rules |
+| Purpose | Propagate delete operation from parent | Manage child lifecycle dependent on association |
+| Use with shared child | Usually dangerous | Inappropriate |
+| Supported associations | REMOVE cascade on appropriate associations | `@OneToOne`, `@OneToMany` |
+| Equivalent to DB ON DELETE CASCADE? | No | No |
 
-Khi `orphanRemoval = true`, JPA có semantics remove child khi source entity bị xóa; không nhất thiết phải khai báo thêm `cascade = REMOVE` chỉ để có hiệu ứng đó. Dù vậy, cascade PERSIST/MERGE là các lựa chọn độc lập, tùy cách ứng dụng tạo và cập nhật graph.
+When `orphanRemoval = true`, JPA has child removal semantics when the source entity is deleted; it is not strictly necessary to also declare `cascade = REMOVE` just for that effect. Even so, PERSIST/MERGE cascades are independent choices depending on how the application creates and updates the graph.
 
-### 7.4. Orphan removal không phải “xóa mọi thứ trong collection”
+### 7.4. Orphan removal does not mean "delete everything in a collection"
 
-Một collection có thể đại diện entity con được sở hữu riêng, hoặc chỉ là cách truy cập tới dữ liệu được chia sẻ. Ví dụ:
+A collection can represent privately owned child entities, or simply an access path to shared data. For example:
 
-- `Order` — `OrderLine`: OrderLine thường không tồn tại độc lập nếu không có Order; orphan removal có thể phù hợp.
-- `Department` — `Employee`: nhân viên có thể chuyển phòng ban và có hồ sơ độc lập; orphan removal thường không phù hợp nếu “bỏ khỏi phòng ban” chỉ là đổi nơi làm việc.
-- `User` — `Role`: Role được chia sẻ giữa nhiều User; orphan removal không phù hợp.
-- `Post` — `Tag`: Tag thường là dữ liệu dùng chung; xóa association không có nghĩa xóa Tag.
+- `Order` — `OrderLine`: OrderLine usually cannot exist independently without Order; orphan removal can fit.
+- `Department` — `Employee`: employees can transfer departments and have independent records; orphan removal is usually wrong if "removing from department" merely means changing workplace.
+- `User` — `Role`: Role is shared among many Users; orphan removal does not fit.
+- `Post` — `Tag`: Tag is usually shared data; deleting the association does not mean deleting the Tag.
 
-Quyết định dựa trên vòng đời domain, không dựa vào việc collection có tên `children`.
+Decide based on domain lifecycle, not because the collection is named `children`.
 
-### 7.5. Không thay parent của orphan một cách tùy tiện trong cùng lúc
+### 7.5. Do not arbitrarily change the parent of an orphan at the same time
 
-Khi chuyển một child từ parent A sang parent B, nếu mapping A có orphan removal, việc tách child khỏi A có thể mang semantics xóa child. JPA không thiết kế orphan removal để coi mọi lần chuyển owner là một thao tác move an toàn, portable trong mọi thứ tự flush.
+When moving a child from parent A to parent B, if A's mapping has orphan removal, detaching the child from A can carry child-deletion semantics. JPA does not design orphan removal to treat every owner transfer as a safe, portable move across all flush orders.
 
-Nếu child được phép chuyển giữa parent, thường không bật orphanRemoval hoặc thiết kế thao tác chuyển/transaction theo đúng semantics provider và schema. Không nên vừa remove khỏi collection A vừa add vào B rồi giả định mọi provider/version đều hiểu là “chuyển child, không xóa”.
+If a child is allowed to move between parents, usually disable orphanRemoval or design the transfer/transaction according to provider semantics and schema. Do not simultaneously remove from collection A and add to B assuming every provider/version will treat it as "move child, do not delete."
 
-## 8. ON DELETE CASCADE của database khác cascade REMOVE của JPA
+## 8. Database ON DELETE CASCADE Differs from JPA Cascade REMOVE
 
-Database có thể khai báo:
+A database can declare:
 
 ~~~sql
 FOREIGN KEY (department_id)
@@ -664,58 +664,58 @@ REFERENCES departments(id)
 ON DELETE CASCADE
 ~~~
 
-Khi chạy trực tiếp:
+When running directly:
 
 ~~~sql
 DELETE FROM departments WHERE id = 10;
 ~~~
 
-database tự xóa những Employee có `department_id = 10` theo FK action.
+the database automatically deletes Employees with `department_id = 10` per the FK action.
 
-Đây là **database-level referential action**. Nó không đồng nghĩa với JPA `CascadeType.REMOVE`.
+This is a **database-level referential action**. It is not synonymous with JPA `CascadeType.REMOVE`.
 
-| Tiêu chí | JPA `CascadeType.REMOVE` | DB `ON DELETE CASCADE` |
+| Criterion | JPA `CascadeType.REMOVE` | DB `ON DELETE CASCADE` |
 |---|---|---|
-| Ai điều khiển? | EntityManager/Hibernate theo mapping và entity lifecycle | Database theo FK DDL |
-| Kích hoạt khi nào? | Ứng dụng gọi remove trên parent managed | SQL DELETE parent được thực thi |
-| Có áp dụng khi SQL ngoài ORM xóa parent? | Không tự chạy vì SQL ngoài ORM bypass JPA cascade | Có, nếu FK có ON DELETE CASCADE |
-| Lifecycle callback entity con | Có thể chạy theo JPA/provider khi remove được áp dụng | Không gọi callback JPA cho từng row bị DB cascade |
-| Dirty checking/persistence context | Provider quản lý các entity tham gia cascade | Database không cập nhật Java objects đang managed |
-| Cache invalidation | Provider có thể quản lý state/cache theo thao tác ORM | External/native delete có thể làm context/cache stale |
-| Tính portable | Chuẩn JPA | DDL phụ thuộc database |
-| Có thể dùng cùng nhau? | Có, nếu thiết kế cẩn thận | Có, nhưng phải tránh hiểu nhầm và kiểm tra SQL/ordering |
+| Who controls it? | EntityManager/Hibernate per mapping and entity lifecycle | Database per FK DDL |
+| When triggered? | Application calls remove on managed parent | SQL DELETE on parent executes |
+| Applies when SQL outside ORM deletes parent? | Does not run automatically because external SQL bypasses JPA cascade | Yes, if FK has ON DELETE CASCADE |
+| Child entity lifecycle callbacks | Can run per JPA/provider when remove is applied | Does not invoke JPA callbacks per DB-cascaded row |
+| Dirty checking/persistence context | Provider manages entities participating in cascade | Database does not update managed Java objects |
+| Cache invalidation | Provider can manage state/cache per ORM operations | External/native deletes can leave context/cache stale |
+| Portability | Standard JPA | DDL depends on database |
+| Can be used together? | Yes, if designed carefully | Yes, but avoid misconceptions and check SQL/ordering |
 
-### 8.1. Vì sao DB cascade có thể làm Hibernate context stale?
+### 8.1. Why can DB cascade make the Hibernate context stale?
 
-Giả sử EntityManager đã nạp Department 10 và Employee 101:
+Suppose EntityManager has loaded Department 10 and Employee 101:
 
 ~~~java
 Department d = em.find(Department.class, 10L);
 Employee e = em.find(Employee.class, 101L);
 ~~~
 
-Một câu native SQL/JDBC khác xóa Department 10 và DB `ON DELETE CASCADE` xóa Employee 101. Các Java objects `d` và `e` trong persistence context hiện tại không tự biến mất hoặc tự cập nhật toàn bộ field. Context có thể vẫn giữ chúng như thể dữ liệu cũ còn tồn tại.
+Another native SQL/JDBC statement deletes Department 10 and DB `ON DELETE CASCADE` deletes Employee 101. The Java objects `d` and `e` in the current persistence context do not automatically vanish or update all fields. The context can still hold them as if old data existed.
 
-Nếu tiếp tục dùng context, có thể đọc state stale hoặc phát sinh lỗi khi flush. Cần có ranh giới context/transaction rõ ràng, hoặc refresh/clear theo cách phù hợp; không tiếp tục dùng graph cũ như thể database cascade đã đồng bộ RAM.
+If you continue using the context, you can read stale state or encounter errors on flush. Establish clear context/transaction boundaries, or refresh/clear appropriately; do not keep using the old graph as if database cascade synchronized RAM.
 
-### 8.2. Hibernate có @OnDelete không?
+### 8.2. Does Hibernate have @OnDelete?
 
-Hibernate cung cấp extension như `@OnDelete` ở một số mapping/version để mô tả hành vi `ON DELETE` ở database schema. Đây là API riêng của Hibernate, không phải annotation JPA portable. Cần xem đúng User Guide của Hibernate version đang dùng và kiểm tra DDL thật được tạo hoặc migration đã áp dụng.
+Hibernate provides extensions such as `@OnDelete` in some mappings/versions to describe `ON DELETE` behavior in the database schema. This is a Hibernate-specific API, not a portable JPA annotation. Check the User Guide for your exact Hibernate version and inspect the actual generated DDL or applied migrations.
 
-Không nên nhầm `@OnDelete` với `CascadeType.REMOVE`: một cái liên quan FK action ở database, một cái là lifecycle cascade của ORM.
+Do not confuse `@OnDelete` with `CascadeType.REMOVE`: one relates to a database FK action, while the other is ORM lifecycle cascade.
 
-### 8.3. Chọn một hay cả hai?
+### 8.3. Choose one or both?
 
-- Nếu mọi thao tác xóa đi qua JPA và cần lifecycle callback/cascade semantics, JPA cascade có thể phù hợp.
-- Nếu cần DB bảo vệ khi nhiều ứng dụng/script cùng xóa parent bằng SQL, FK action có thể phù hợp.
-- Nếu dùng cả hai, cần kiểm tra thứ tự SQL, việc provider có cố xóa child trước khi DB cascade hay không, và trạng thái first-level/second-level cache.
-- Với dữ liệu lịch sử, thường không nên cascade delete; có thể ngăn xóa, archive hoặc soft delete.
+- If all deletions go through JPA and require lifecycle callbacks/cascade semantics, JPA cascade can fit.
+- If DB protection is needed when multiple apps/scripts delete parents via SQL, FK actions can fit.
+- If using both, check SQL ordering, whether the provider attempts to delete children before DB cascade, and first-level/second-level cache state.
+- For historical data, usually do not cascade delete; block deletion, archive, or soft-delete instead.
 
-Không thêm `ON DELETE CASCADE` chỉ để “sửa lỗi FK” mà chưa hiểu tác động lên dữ liệu con.
+Do not add `ON DELETE CASCADE` merely to "fix an FK error" without understanding its impact on child data.
 
-## 9. @OneToOne: unlink, orphan và xóa parent
+## 9. `@OneToOne`: Unlinking, Orphans, and Deleting the Parent
 
-Ví dụ một Account có tối đa một Profile:
+For example, an Account has at most one Profile:
 
 ~~~java
 @Entity
@@ -756,7 +756,7 @@ public class Account {
 }
 ~~~
 
-Entity Profile là owning side:
+The Profile entity is the owning side:
 
 ~~~java
 @Entity
@@ -779,19 +779,19 @@ public class AccountProfile {
 }
 ~~~
 
-Mapping trên minh họa profile có vòng đời phụ thuộc account và không được tồn tại riêng khi bị tách. Khi `Account.detachProfile()` được gọi, orphan removal có thể xóa Profile khi flush. Vì FK `account_id` là NOT NULL, không nên diễn giải thao tác đó thành một trạng thái DB “profile còn sống nhưng account_id null”; mục đích là xóa orphan.
+This mapping illustrates a profile with a lifecycle dependent on the account that cannot exist separately when detached. When `Account.detachProfile()` is called, orphan removal can delete Profile on flush. Because the `account_id` FK is NOT NULL, do not interpret that operation as a DB state "profile still alive with null account_id"; the goal is deleting the orphan.
 
-Nếu nghiệp vụ chỉ muốn unlink và giữ Profile để tái gắn sau, hãy chọn schema/mapping cho phép FK nullable hoặc thiết kế association/lifecycle phù hợp, và **không bật orphanRemoval**. Nếu profile bắt buộc luôn có account, việc gỡ liên kết độc lập không phải trạng thái hợp lệ.
+If business logic only wants to unlink and retain Profile for later reattachment, choose a schema/mapping allowing a nullable FK or design the association/lifecycle appropriately, and **do not enable orphanRemoval**. If a profile must always have an account, independent unlinking is not a valid state.
 
-### 9.1. Xóa Account
+### 9.1. Deleting Account
 
-Nếu Account bị remove, orphan removal có semantics remove Profile thuộc association. Nếu không dùng orphanRemoval, có thể khai báo `cascade = REMOVE` khi Profile thực sự phụ thuộc vòng đời Account. Nếu Profile độc lập, phải xử lý FK trước khi xóa Account.
+If Account is removed, orphan removal carries semantics to remove the Profile belonging to the association. Without orphanRemoval, you can declare `cascade = REMOVE` when Profile genuinely depends on Account's lifecycle. If Profile is independent, handle the FK before deleting Account.
 
-Không cascade remove từ Profile sang Account một cách tùy tiện; một Account thường là đối tượng gốc có thể có nhiều dữ liệu khác và vòng đời riêng.
+Do not carelessly cascade remove from Profile to Account; an Account is usually a root object that may have other data and its own lifecycle.
 
-## 10. @ManyToMany: xóa liên kết không phải xóa entity được chia sẻ
+## 10. `@ManyToMany`: Deleting a Link Does Not Mean Deleting a Shared Entity
 
-Quan hệ nhiều-nhiều giữa Student và Course thường lưu bằng bảng nối:
+A many-to-many relationship between Student and Course is usually stored with a join table:
 
 ~~~sql
 CREATE TABLE students (
@@ -813,7 +813,7 @@ CREATE TABLE student_courses (
 );
 ~~~
 
-Một student đăng ký nhiều course; một course có nhiều student.
+One student enrolls in many courses; one course has many students.
 
 ~~~java
 @Entity
@@ -842,59 +842,59 @@ public class Course {
 }
 ~~~
 
-### 10.1. Bỏ một đăng ký
+### 10.1. Dropping an enrollment
 
-Muốn Student 1 không còn học Course 5:
+To make Student 1 no longer take Course 5:
 
 ~~~java
 student.removeCourse(course);
 ~~~
 
-Nếu helper cập nhật hai collection, Hibernate có thể xóa **hàng trong bảng nối**:
+If the helper updates both collections, Hibernate can delete the **row in the join table**:
 
 ~~~sql
 DELETE FROM student_courses
 WHERE student_id = 1 AND course_id = 5;
 ~~~
 
-Hai entity `Student` và `Course` vẫn tồn tại. Đây là unlink association.
+Both `Student` and `Course` entities remain. This is unlinking an association.
 
-### 10.2. Xóa Course
+### 10.2. Deleting a Course
 
-Muốn xóa Course 5 khỏi hệ thống, phải xử lý các hàng trong join table trước hoặc dùng FK action phù hợp, rồi xóa Course. Nhưng không có nghĩa xóa tất cả Student đăng ký Course đó.
+To delete Course 5 from the system, join table rows must be handled first or via an appropriate FK action, then Course is deleted. However, that does not mean deleting all Students enrolled in that Course.
 
-### 10.3. Vì sao cascade REMOVE nguy hiểm trong ManyToMany?
+### 10.3. Why is REMOVE cascade dangerous in ManyToMany?
 
-Một Course có thể được hàng trăm Student đăng ký. Nếu Student mapping:
+A Course can be taken by hundreds of Students. If the Student mapping is:
 
 ~~~java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Course> courses = new HashSet<>();
 ~~~
 
-thì xóa một Student có thể lan REMOVE tới Course dùng chung. Provider có thể cố xóa các Course được tham chiếu ở nơi khác, dẫn đến xóa dữ liệu không mong muốn hoặc lỗi FK.
+then deleting one Student can propagate REMOVE to shared Courses. The provider may attempt to delete Courses referenced elsewhere, leading to unintended data deletion or FK errors.
 
-Với `@ManyToMany`, thông thường cascade REMOVE không phù hợp cho entity đích được chia sẻ. Xóa association thường chỉ nên xóa row trong join table.
+With `@ManyToMany`, REMOVE cascade is normally inappropriate for shared target entities. Removing an association should usually only delete rows in the join table.
 
-### 10.4. Khi join table có thuộc tính nghiệp vụ, dùng association entity
+### 10.4. When the join table has business attributes, use an association entity
 
-Nếu `student_courses` cần `enrolled_at`, `grade`, `status`, `attempt_number`, bảng nối không còn chỉ là một liên kết thuần. Hãy mô hình hóa thành entity `Enrollment`:
+If `student_courses` needs `enrolled_at`, `grade`, `status`, `attempt_number`, the join table is no longer just a pure link. Model it as an `Enrollment` entity:
 
 ~~~text
 Student 1 ---- * Enrollment * ---- 1 Course
 ~~~
 
-Khi đó:
-- Xóa Enrollment là xóa một lần đăng ký.
-- Bỏ Enrollment khỏi Student có thể là orphan removal nếu Enrollment thuộc riêng Student.
-- Xóa Student có thể cascade remove Enrollment nếu vòng đời phụ thuộc.
-- Course vẫn là entity dùng chung, không nên bị cascade remove từ Student/Enrollment.
+Then:
+- Deleting an Enrollment deletes one registration.
+- Removing an Enrollment from a Student can be orphan removal if Enrollment belongs exclusively to Student.
+- Deleting a Student can cascade remove Enrollments if lifecycles depend on it.
+- Course remains a shared entity and should not be remove-cascaded from Student/Enrollment.
 
-Đây là cách biểu diễn rõ hơn để tránh nhầm “xóa liên kết” với “xóa Course”.
+This is a clearer representation to avoid confusing "deleting a link" with "deleting a Course."
 
-## 11. Association entity: phân biệt xóa bản ghi quan hệ với xóa hai đầu
+## 11. Association Entities: Distinguishing Deleting a Link Record from Deleting Either End
 
-Ví dụ Employee tham gia Project qua `ProjectAssignment`, có role và ngày bắt đầu:
+For example, Employee participates in Project via `ProjectAssignment`, with a role and start date:
 
 ~~~sql
 CREATE TABLE project_assignments (
@@ -909,7 +909,7 @@ CREATE TABLE project_assignments (
 );
 ~~~
 
-Entity trung gian:
+Intermediate entity:
 
 ~~~java
 @Entity
@@ -935,38 +935,38 @@ public class ProjectAssignment {
 }
 ~~~
 
-Bỏ Employee khỏi Project nghĩa là xóa `ProjectAssignment`, không xóa Employee hoặc Project. Xóa Employee hay Project là một nghiệp vụ khác và cần xử lý tất cả assignment liên quan.
+Removing an Employee from a Project means deleting `ProjectAssignment`, not deleting Employee or Project. Deleting Employee or Project is a different business operation requiring handling all related assignments.
 
-Association entity làm cho ba hành vi rõ ràng:
+An association entity makes the three behaviors clear:
 
-| Hành động | Dữ liệu bị xóa/cập nhật |
+| Action | Data deleted/updated |
 |---|---|
-| Bỏ assignment | Xóa `project_assignments` row |
-| Xóa Employee | Xóa hoặc xử lý các assignment theo chính sách; Project vẫn tồn tại |
-| Xóa Project | Xóa hoặc xử lý các assignment; Employee vẫn tồn tại |
+| Remove assignment | Deletes `project_assignments` row |
+| Delete Employee | Deletes or processes assignments per policy; Project remains |
+| Delete Project | Deletes or processes assignments; Employee remains |
 
-Nếu assignment chỉ có vòng đời phụ thuộc Employee, có thể dùng cascade/orphanRemoval từ Employee đến assignment. Không cascade REMOVE từ assignment đến Project hay Employee vì hai entity đó được tham chiếu và có vòng đời riêng.
+If an assignment's lifecycle depends solely on Employee, you can use cascade/orphanRemoval from Employee to assignment. Do not cascade REMOVE from assignment to Project or Employee because those two entities are referenced and have independent lifecycles.
 
-## 12. SQL và JPA mapping: nhìn vào thao tác thực tế
+## 12. SQL and JPA Mapping: Looking at Actual Operations
 
-Bảng sau giúp dự đoán hành vi:
+The following table helps predict behavior:
 
-| Ý định nghiệp vụ | Thao tác Java/JPA | SQL khái niệm | Row nào còn? |
+| Business intent | Java/JPA operation | Conceptual SQL | Which rows remain? |
 |---|---|---|---|
-| Bỏ liên kết nullable FK | Đặt owning reference thành null | `UPDATE child SET parent_id = NULL` | Parent và child |
-| Chuyển child sang parent khác | Đổi owning reference | `UPDATE child SET parent_id = ?` | Parent cũ, parent mới, child |
-| Xóa child | `em.remove(managedChild)` | `DELETE FROM child ...` | Parent |
-| Xóa parent, giữ child không liên kết | DB `ON DELETE SET NULL` hoặc unlink trước | `UPDATE child SET parent_id = NULL`, `DELETE parent` | Child |
-| Xóa parent và child qua JPA cascade | `em.remove(parent)` với cascade REMOVE | DELETE child rồi parent theo provider/constraints | Không còn parent/child |
-| Xóa parent bằng DB cascade | SQL DELETE parent với FK `ON DELETE CASCADE` | DB xóa row con liên quan | Không còn parent/child |
-| Bỏ quan hệ ManyToMany | Remove khỏi collection owning side | `DELETE FROM join_table ...` | Cả hai entity |
-| Xóa entity ManyToMany đích | `em.remove(managedTarget)` sau xử lý join rows | DELETE join rows, DELETE target | Entity đầu còn nếu hợp lệ |
+| Unlink nullable FK | Set owning reference to null | `UPDATE child SET parent_id = NULL` | Parent and child |
+| Move child to another parent | Change owning reference | `UPDATE child SET parent_id = ?` | Old parent, new parent, child |
+| Delete child | `em.remove(managedChild)` | `DELETE FROM child ...` | Parent |
+| Delete parent, keep unlinked child | DB `ON DELETE SET NULL` or unlink first | `UPDATE child SET parent_id = NULL`, `DELETE parent` | Child |
+| Delete parent and children via JPA cascade | `em.remove(parent)` with REMOVE cascade | DELETE children then parent per provider/constraints | Neither parent nor child |
+| Delete parent via DB cascade | SQL DELETE parent with `ON DELETE CASCADE` FK | DB deletes related child rows | Neither parent nor child |
+| Remove ManyToMany relationship | Remove from owning-side collection | `DELETE FROM join_table ...` | Both entities |
+| Delete ManyToMany target entity | `em.remove(managedTarget)` after handling join rows | DELETE join rows, DELETE target | First entity remains if valid |
 
-SQL cụ thể phụ thuộc Hibernate version, mapping, flush order, JDBC batching, dialect và ràng buộc thực tế. Bảng chỉ thể hiện ý nghĩa dữ liệu, không cam kết provider luôn phát đúng một câu SQL theo thứ tự minh họa.
+Specific SQL depends on Hibernate version, mapping, flush order, JDBC batching, dialect, and actual constraints. The table shows data semantics, not a guarantee that the provider always emits an exact SQL statement in the illustrative order.
 
-## 13. Cascade không phải một lệnh SQL và không thay thế FK
+## 13. Cascade Is Not a SQL Command and Does Not Replace FKs
 
-### 13.1. Cascade PERSIST/MERGE không đồng nghĩa REMOVE
+### 13.1. PERSIST/MERGE cascade does not mean REMOVE
 
 ~~~java
 @OneToMany(
@@ -976,50 +976,50 @@ SQL cụ thể phụ thuộc Hibernate version, mapping, flush order, JDBC batch
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Cấu hình này cho phép persist/merge lan tới OrderLine, nhưng không tự xóa child khi Order bị remove. Nếu muốn xóa child cùng parent, phải có quy tắc REMOVE hoặc DB FK action phù hợp.
+This configuration lets persist/merge propagate to OrderLine, yet does not automatically delete children when Order is removed. To delete children with the parent, an appropriate REMOVE rule or DB FK action is required.
 
-### 13.2. CascadeType.ALL bao gồm những gì?
+### 13.2. What does CascadeType.ALL include?
 
-`CascadeType.ALL` bao gồm các thao tác cascade chuẩn:
+`CascadeType.ALL` includes standard cascade operations:
 - `PERSIST`
 - `MERGE`
 - `REMOVE`
 - `REFRESH`
 - `DETACH`
 
-Vì có REMOVE, `ALL` là lựa chọn mạnh. Không dùng chỉ để “tiện” khi tạo graph nếu đối tượng liên quan được chia sẻ hoặc có vòng đời độc lập.
+Because it includes REMOVE, `ALL` is a strong choice. Do not use it merely for "convenience" when creating graphs if related objects are shared or have independent lifecycles.
 
-### 13.3. Cascade lan theo hướng association được khai báo
+### 13.3. Cascade propagates along the declared association direction
 
-Ví dụ:
+Example:
 
 ~~~java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private Department department;
 ~~~
 
-Cascade từ Employee sang Department. Khi remove Employee, thao tác remove có thể lan tới Department — thường là sai nếu nhiều Employee cùng dùng một Department.
+Cascades from Employee to Department. When removing Employee, remove can propagate to Department — usually wrong if multiple Employees share one Department.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 @OneToMany(mappedBy = "department", cascade = CascadeType.REMOVE)
 private List<Employee> employees;
 ~~~
 
-Cascade từ Department sang Employee. Đây là hướng thường được cân nhắc nếu Employee thực sự phụ thuộc vòng đời Department.
+Cascades from Department to Employee. This is the direction usually considered if Employees genuinely depend on Department's lifecycle.
 
-**Hướng FK và hướng cascade không bắt buộc phải giống nhau.** Hãy đọc cascade từ nơi khai báo association tới entity đích.
+**FK direction and cascade direction do not have to be the same.** Read cascade from where the association is declared toward the target entity.
 
-### 13.4. FK vẫn bảo vệ dữ liệu khi ORM không biết
+### 13.4. FKs still protect data when the ORM does not know
 
-Ngay cả khi entity mapping không khai báo cascade, FK DB vẫn ngăn xóa parent nếu còn child và không có hành động FK khác. Ngược lại, khai báo cascade REMOVE trong Java nhưng schema có constraint/trigger khác cũng có thể khiến delete thất bại.
+Even when entity mappings declare no cascade, DB FKs still block deleting a parent if children remain and no other FK action exists. Conversely, declaring REMOVE cascade in Java when the schema has another constraint/trigger can still cause deletion to fail.
 
-ORM mapping là một phần hợp đồng; database schema thực tế vẫn là nơi thực thi referential integrity cho mọi nguồn ghi.
+ORM mappings are part of the contract; the actual database schema remains the enforcer of referential integrity for all write sources.
 
-## 14. Thao tác xóa qua transaction và thời điểm flush
+## 14. Deletion Across Transactions and Flush Timing
 
-JPA `remove()` đánh dấu managed entity là removed. SQL DELETE có thể chưa chạy ngay tại dòng gọi.
+JPA `remove()` marks a managed entity as removed. SQL DELETE may not run immediately on that call line.
 
 ~~~java
 em.getTransaction().begin();
@@ -1027,43 +1027,43 @@ em.getTransaction().begin();
 Department department = em.find(Department.class, departmentId);
 em.remove(department);
 
-// Tại đây entity đã được đánh dấu removed.
-// SQL DELETE có thể chưa chạy.
+// Here the entity is marked removed.
+// SQL DELETE may not have executed yet.
 
 em.flush();
-// Provider gửi các SQL pending; FK constraint có thể được kiểm tra.
+// Provider sends pending SQL; FK constraints can be checked.
 
 em.getTransaction().commit();
-// Chỉ khi commit thành công thì việc xóa mới được xác nhận bền vững.
+// Only when commit succeeds is the deletion durably confirmed.
 ~~~
 
-### 14.1. Flush lỗi không thể bỏ qua rồi tiếp tục như bình thường
+### 14.1. Flush errors cannot be ignored to continue normally
 
-Nếu FK constraint từ chối xóa parent, `flush()` có thể ném `PersistenceException`/exception cụ thể của Hibernate. Transaction có thể bị đánh dấu rollback-only hoặc DB đặt transaction vào trạng thái lỗi. Không nên bắt exception, bỏ qua rồi tiếp tục dùng cùng EntityManager để xóa entity khác.
+If an FK constraint rejects deleting a parent, `flush()` may throw `PersistenceException`/a Hibernate-specific exception. The transaction may be marked rollback-only or the DB may put the transaction in an error state. Do not catch the exception, ignore it, and keep using the same EntityManager to delete other entities.
 
-Thông thường cần rollback và xử lý lại trong transaction/context mới sau khi giải quyết nguyên nhân.
+Typically you must roll back and reprocess in a new transaction/context after resolving the cause.
 
-### 14.2. Xóa parent với JPA cascade
+### 14.2. Deleting parent with JPA cascade
 
 ~~~java
 @OneToMany(mappedBy = "department", cascade = CascadeType.REMOVE)
 private List<Employee> employees;
 ~~~
 
-Khi `em.remove(department)` được gọi, Hibernate áp dụng cascade theo association. Thứ tự SQL thực tế phải đáp ứng FK constraints; provider có thể cần tải child, dùng batching hoặc tối ưu theo mapping. Không suy luận rằng một câu DELETE parent duy nhất sẽ luôn chạy khi dùng JPA cascade.
+When `em.remove(department)` is called, Hibernate applies cascade per the association. Actual SQL ordering must satisfy FK constraints; the provider may need to load children, use batching, or optimize per mapping. Do not infer that a single parent DELETE statement will always run when using JPA cascade.
 
-### 14.3. DB ON DELETE CASCADE có thể dùng một câu DELETE parent
+### 14.3. DB ON DELETE CASCADE may use a single parent DELETE
 
-Nếu FK đã được tạo với `ON DELETE CASCADE`, DB có thể xóa child khi xử lý DELETE parent. Nhưng context của Hibernate có thể không biết từng child row bị xóa bởi DB. Nếu các child đang managed, state trong memory/cache có thể stale.
+If the FK was created with `ON DELETE CASCADE`, the DB can delete children when processing the parent DELETE. However, Hibernate's context may not know every child row deleted by the DB. If children are managed, in-memory/cached state can become stale.
 
-Khi chọn DB cascade, hãy quyết định rõ:
-- Những entity con nào đang có thể được managed trong context?
-- Có second-level cache/collection cache không?
-- Xóa đi qua JPA hay native SQL?
-- Có callback/audit nào cần chạy cho từng child?
-- Có các bảng phụ thuộc khác cũng cần xóa hoặc archive không?
+When choosing DB cascade, decide clearly:
+- Which child entities might currently be managed in the context?
+- Are there second-level/collection caches?
+- Does deletion go through JPA or native SQL?
+- Are there callbacks/audits that must run for each child?
+- Are there other dependent tables that also need deleting or archiving?
 
-## 15. Bulk DELETE: không tương đương gọi remove trên từng entity
+## 15. Bulk DELETE: Not Equivalent to Calling remove on Each Entity
 
 JPQL bulk delete:
 
@@ -1075,215 +1075,215 @@ int deleted = em.createQuery(
 .executeUpdate();
 ~~~
 
-Bulk DML thao tác trực tiếp trên database, không tải từng Employee và không áp dụng đầy đủ lifecycle cascade/orphanRemoval/callback như khi gọi `em.remove(employee)` cho từng managed entity.
+Bulk DML operates directly on the database, does not load each Employee, and does not apply full lifecycle cascade/orphanRemoval/callbacks as calling `em.remove(employee)` on each managed entity.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Cascade REMOVE JPA không tự được chạy cho từng entity bị xóa bởi bulk JPQL DML.
-- Entity Employee đã managed trong context có thể vẫn còn trong memory sau khi row bị xóa.
-- Collection `Department.employees` đã được nạp có thể không phản ánh kết quả bulk delete.
-- `@PreRemove`/`@PostRemove` không được gọi cho từng entity như remove entity-by-entity.
-- Cần kiểm tra FK constraint, vì bulk delete có thể bị DB chặn.
-- Sau bulk operation, cân nhắc context mới hoặc `clear()`/refresh có chủ đích; đừng clear nếu còn pending changes cần giữ.
+- JPA REMOVE cascade does not automatically run for each entity deleted by bulk JPQL DML.
+- Already-managed Employee entities in the context may remain in memory after rows are deleted.
+- An already-loaded `Department.employees` collection may not reflect the bulk delete result.
+- `@PreRemove`/`@PostRemove` are not invoked per entity like entity-by-entity removal.
+- Check FK constraints, as bulk delete can be blocked by the DB.
+- After a bulk operation, consider a new context or intentional `clear()`/refresh; do not clear if pending changes must be kept.
 
-Nếu muốn áp dụng cascade/lifecycle semantics, hãy nạp hoặc truy vấn từng entity và gọi remove trong transaction phù hợp, hoặc thiết kế DB-level cascade có chủ đích. Bulk DML phù hợp khi chấp nhận semantics trực tiếp của câu SQL.
+If cascade/lifecycle semantics must apply, load or query each entity and call remove in an appropriate transaction, or design intentional DB-level cascades. Bulk DML fits when direct SQL semantics are acceptable.
 
-## 16. Xóa mềm (soft delete) và ý nghĩa “xóa”
+## 16. Soft Delete and the Meaning of "Delete"
 
-Trong nhiều domain, xóa một Employee hoặc Department không có nghĩa xóa vật lý row. Ứng dụng có thể đánh dấu:
+In many domains, deleting an Employee or Department does not mean physically deleting the row. The application might mark:
 
 ~~~java
 @Column(name = "deleted_at")
 private Instant deletedAt;
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 @Column(name = "active", nullable = false)
 private boolean active = true;
 ~~~
 
-Khi đó thao tác nghiệp vụ có thể là:
+Then the business operation might be:
 - Deactivate Employee.
 - Archive Department.
-- Ẩn association khỏi màn hình.
-- Đánh dấu một assignment đã kết thúc.
+- Hide an association from screens.
+- Mark an assignment as ended.
 
-Đây là **soft delete/archival**, khác với JPA `remove()` mặc định và khác với FK `ON DELETE CASCADE`. Nếu parent soft-delete, DB FK không tự xóa child vì row parent vẫn còn. Ứng dụng phải xác định child có bị ẩn theo parent, có được chuyển sang parent khác hay vẫn còn hiệu lực.
+This is **soft delete/archival**, distinct from default JPA `remove()` and distinct from FK `ON DELETE CASCADE`. If a parent is soft-deleted, DB FKs do not automatically delete children because the parent row remains. The application must determine whether children are hidden with the parent, transferred to another parent, or remain valid.
 
-Hibernate có extension soft-delete theo phiên bản; các cơ chế filter/where cũng có thể thay đổi cách truy vấn. Cần xác định rõ việc soft-deleted row có còn tham gia unique constraint/FK hay không, và cách khôi phục.
+Hibernate has version-specific soft-delete extensions; filter/where mechanisms can also alter query behavior. Clarify whether soft-deleted rows still participate in unique constraints/FKs and how restoration works.
 
-## 17. Những lỗi thường gặp và cách hiểu đúng
+## 17. Common Mistakes and How to Understand Them Correctly
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution direction |
 |---|---|---|
-| Bỏ child khỏi collection nhưng FK vẫn giữ parent | Chỉ sửa inverse side | Cập nhật owning side |
-| Gán FK null nhưng flush lỗi | Cột FK thực tế `NOT NULL` | Chuyển parent hoặc đổi nghiệp vụ/schema |
-| Xóa parent báo FK violation | Còn child tham chiếu, không có cascade/set-null | Chọn chính sách xử lý child |
-| Bỏ một OrderLine nhưng row vẫn còn | Không bật orphanRemoval và không gọi remove | Xóa child tường minh hoặc orphanRemoval nếu đúng domain |
-| Bỏ Employee khỏi Department làm Employee bị xóa | orphanRemoval bật dù Employee có vòng đời riêng | Bỏ orphanRemoval, dùng unlink/transfer |
-| Xóa Student làm mất Course | Cascade REMOVE/ALL sang entity dùng chung | Không cascade remove sang Course |
-| Xóa parent qua SQL nhưng Java child vẫn còn trong context | DB ON DELETE CASCADE không cập nhật object graph | Clear/refresh/context mới |
-| Bulk JPQL delete không chạy callbacks | Bulk DML bỏ qua entity lifecycle callbacks | Dùng remove từng entity nếu cần callback |
-| `CascadeType.ALL` gây xóa dữ liệu bất ngờ | ALL bao gồm REMOVE | Chỉ cấu hình cascade cần thiết |
-| Xóa child bị chặn bởi FK khác | Bảng khác còn tham chiếu child | Xử lý quan hệ phụ thuộc/lịch sử |
-| Xóa parent bằng JPA cascade nhưng vẫn lỗi | Child có quan hệ phụ thuộc khác hoặc schema khác mapping | Kiểm tra toàn bộ FK/trigger/DDL |
-| Chuyển child sang parent mới rồi child bị xóa | orphanRemoval trên quan hệ cũ | Thiết kế lại ownership/lifecycle và transaction |
-| Collection Java vẫn chứa child đã remove | Chỉ gọi em.remove(child) mà không đồng bộ graph | Cập nhật collection hoặc reload context |
-| DB row đã bị xóa nhưng second-level cache còn dữ liệu | Native/DB cascade bypass invalidation | Cache strategy/invalidation phù hợp |
+| Removed child from collection, yet FK still holds parent | Only modified inverse side | Update owning side |
+| Set FK null, yet flush fails | FK column is actually `NOT NULL` | Transfer parent or change business logic/schema |
+| Deleting parent reports FK violation | Referencing children remain, no cascade/set-null | Choose a child-handling policy |
+| Removed an OrderLine, yet row remains | orphanRemoval disabled and remove not called | Delete child explicitly or use orphanRemoval if domain fits |
+| Removing Employee from Department deletes Employee | orphanRemoval enabled despite Employee having own lifecycle | Remove orphanRemoval, use unlink/transfer |
+| Deleting Student deletes Course | REMOVE/ALL cascade to shared entity | Do not cascade remove to Course |
+| Deleted parent via SQL, yet Java child stays in context | DB ON DELETE CASCADE does not update object graph | Clear/refresh/new context |
+| Bulk JPQL delete does not run callbacks | Bulk DML bypasses entity lifecycle callbacks | Remove entities individually if callbacks are required |
+| `CascadeType.ALL` causes unexpected data loss | ALL includes REMOVE | Configure only required cascades |
+| Deleting child blocked by another FK | Another table still references child | Handle dependent/historical relationships |
+| Deleting parent via JPA cascade still fails | Child has other dependencies or schema differs from mapping | Inspect all FKs/triggers/DDL |
+| Moved child to new parent and child was deleted | orphanRemoval on old relationship | Redesign ownership/lifecycle and transactions |
+| Java collection still holds removed child | Only called `em.remove(child)` without syncing graph | Update collection or reload context |
+| DB row deleted, yet second-level cache still has data | Native/DB cascade bypasses invalidation | Appropriate cache strategy/invalidation |
 
-## 18. Cách chọn hành vi đúng theo câu hỏi nghiệp vụ
+## 18. Choosing the Right Behavior from the Business Question
 
-Trước khi viết code, hãy diễn đạt ý định bằng câu rõ ràng:
+Before writing code, express the intent in a clear sentence:
 
-| Câu hỏi nghiệp vụ | Hành động |
+| Business question | Action |
 |---|---|
-| “Nhân viên không còn thuộc phòng ban này, nhưng vẫn làm việc trong công ty.” | Unlink hoặc chuyển sang phòng ban khác |
-| “Nhân viên nghỉ việc và không còn là bản ghi hoạt động.” | Soft delete/deactivate hoặc delete theo chính sách lưu trữ |
-| “Xóa hẳn nhân viên khỏi hệ thống.” | Remove child, sau khi xử lý các FK phụ thuộc |
-| “Phòng ban không còn nhân viên và có thể bị xóa.” | Remove parent |
-| “Xóa phòng ban, giữ nhân viên ở trạng thái chưa phân công.” | Set FK null hoặc DB ON DELETE SET NULL |
-| “Xóa phòng ban thì xóa luôn nhân viên chỉ thuộc phòng ban đó.” | Cascade REMOVE/orphan lifecycle hoặc xóa tường minh |
-| “Người dùng bỏ đăng ký một khóa học.” | Xóa association row, giữ Student và Course |
-| “Xóa khóa học khỏi catalog.” | Xử lý join rows/registration history rồi xóa/archive Course |
-| “Xóa một assignment giữa nhân viên và dự án.” | Xóa association entity, giữ Employee và Project |
+| "Employee no longer belongs to this department, yet still works at the company." | Unlink or transfer to another department |
+| "Employee left and is no longer an active record." | Soft delete/deactivate or delete per retention policy |
+| "Permanently delete employee from the system." | Remove child after handling dependent FKs |
+| "Department has no employees left and can be deleted." | Remove parent |
+| "Delete department, keep employees unassigned." | Set FK null or DB ON DELETE SET NULL |
+| "Deleting a department also deletes employees belonging only to it." | REMOVE cascade/orphan lifecycle or explicit delete |
+| "User drops enrollment in a course." | Delete association row, keep Student and Course |
+| "Delete course from catalog." | Handle join rows/registration history then delete/archive Course |
+| "Delete an assignment between employee and project." | Delete association entity, keep Employee and Project |
 
-### 18.1. Khi child có thể sống độc lập
+### 18.1. When a child can live independently
 
-Ví dụ Employee có thể chuyển phòng ban, nghỉ việc hoặc được giữ hồ sơ lịch sử. Thường:
-- FK có thể nullable hoặc có quy tắc transfer.
-- Không bật orphanRemoval cho việc bỏ khỏi collection.
-- Không cascade REMOVE từ Department sang Employee nếu không có chính sách xóa đồng bộ.
-- Xóa Department phải được kiểm tra hoặc xử lý riêng.
+For instance, an Employee can transfer departments, leave, or retain historical records. Usually:
+- FK can be nullable or have transfer rules.
+- Do not enable orphanRemoval for removing from a collection.
+- Do not cascade REMOVE from Department to Employee without a synchronous deletion policy.
+- Deleting Department must be checked or handled separately.
 
-### 18.2. Khi child không có ý nghĩa nếu thiếu parent
+### 18.2. When a child has no meaning without the parent
 
-Ví dụ OrderLine chỉ tồn tại như một phần của Order. Thường:
-- `OrderLine.order` là owning `@ManyToOne`, FK `NOT NULL`.
-- `Order.lines` là inverse `@OneToMany(mappedBy = "order")`.
-- `orphanRemoval = true` có thể phù hợp.
-- Cascade PERSIST/MERGE có thể phù hợp để lưu graph.
-- Xóa Order có thể xóa lines qua orphan-removal semantics hoặc cascade REMOVE.
-- Không cascade remove sang Product được tham chiếu bởi OrderLine vì Product là entity dùng chung.
+For instance, OrderLine only exists as part of Order. Usually:
+- `OrderLine.order` is owning `@ManyToOne`, FK `NOT NULL`.
+- `Order.lines` is inverse `@OneToMany(mappedBy = "order")`.
+- `orphanRemoval = true` may fit.
+- PERSIST/MERGE cascade may fit for saving the graph.
+- Deleting Order can delete lines via orphan-removal semantics or REMOVE cascade.
+- Do not cascade remove to Product referenced by OrderLine because Product is a shared entity.
 
-### 18.3. Khi entity đích được chia sẻ
+### 18.3. When target entities are shared
 
-Ví dụ User và Role, Student và Course, Product và Category:
-- Bỏ liên kết chỉ xóa join row.
-- Không xóa entity đích chỉ vì một collection không còn tham chiếu.
-- Cascade REMOVE thường không phù hợp.
-- Nếu join có thuộc tính nghiệp vụ, dùng association entity để quản lý vòng đời liên kết.
+For instance, User and Role, Student and Course, Product and Category:
+- Unlinking only deletes the join row.
+- Do not delete target entities just because one collection stops referencing them.
+- REMOVE cascade is usually inappropriate.
+- If the link has business attributes, use an association entity to manage link lifecycle.
 
-## 19. Bài tập tự luyện
+## 19. Self-Practice Exercises
 
-### Bài 1 — Unlink hay delete?
+### Exercise 1 — Unlink or delete?
 
-`Employee.department_id` nullable. Người dùng bỏ Bình khỏi Engineering vì Bình chuyển sang trạng thái chưa phân công.
+`Employee.department_id` is nullable. User removes Bình from Engineering because Bình moves to unassigned status.
 
-**Câu hỏi:** nên dùng UPDATE hay DELETE?
+**Question:** should UPDATE or DELETE be used?
 
-**Định hướng:** UPDATE `department_id = NULL`; Employee vẫn tồn tại.
+**Guidance:** UPDATE `department_id = NULL`; Employee still exists.
 
-### Bài 2 — FK NOT NULL
+### Exercise 2 — NOT NULL FK
 
-`Employee.department_id` có constraint NOT NULL. Người dùng yêu cầu bỏ Employee khỏi phòng ban mà không chỉ định phòng ban mới.
+`Employee.department_id` has a NOT NULL constraint. User requests removing Employee from the department without specifying a new department.
 
-**Câu hỏi:** có thể gọi `employee.setDepartment(null)` rồi commit không?
+**Question:** can `employee.setDepartment(null)` be called and committed?
 
-**Đáp án:** Không thể lưu thành công với schema đó. Cần thay đổi nghiệp vụ/schema hoặc chuyển sang parent hợp lệ.
+**Answer:** Cannot be saved successfully with that schema. Must change business rules/schema or transfer to a valid parent.
 
-### Bài 3 — Chỉ sửa inverse side
+### Exercise 3 — Modifying only the inverse side
 
-`Department.employees` dùng `@OneToMany(mappedBy = "department")`; code chỉ gọi `department.getEmployees().remove(employee)`.
+`Department.employees` uses `@OneToMany(mappedBy = "department")`; code only calls `department.getEmployees().remove(employee)`.
 
-**Câu hỏi:** FK chắc chắn đổi không?
+**Question:** is the FK guaranteed to change?
 
-**Đáp án:** Không. `Employee.department` là owning side; phải cập nhật owning reference.
+**Answer:** No. `Employee.department` is the owning side; the owning reference must be updated.
 
-### Bài 4 — Cascade REMOVE
+### Exercise 4 — REMOVE cascade
 
-`Department.employees` có `cascade = REMOVE`. Gọi `em.remove(department)`.
+`Department.employees` has `cascade = REMOVE`. `em.remove(department)` is called.
 
-**Câu hỏi:** điều gì xảy ra với Employee liên quan?
+**Question:** what happens to related Employees?
 
-**Định hướng:** REMOVE được cascade tới child theo mapping. Chỉ dùng nếu nghiệp vụ thật sự muốn xóa các Employee đó.
+**Guidance:** REMOVE is cascaded to children per the mapping. Only use if business rules genuinely intend to delete those Employees.
 
-### Bài 5 — Orphan removal
+### Exercise 5 — Orphan removal
 
-`Order.lines` có `orphanRemoval = true`. Người dùng bỏ một OrderLine khỏi Order nhưng Order vẫn tồn tại.
+`Order.lines` has `orphanRemoval = true`. User removes an OrderLine from Order while Order remains.
 
-**Câu hỏi:** line có được xóa không?
+**Question:** is the line deleted?
 
-**Định hướng:** Có thể bị remove theo orphan-removal semantics khi flush. Đây là xóa child do bị tách khỏi association, khác với chỉ unlink FK thông thường.
+**Guidance:** It can be removed per orphan-removal semantics at flush. This is deleting a child due to detachment from the association, distinct from ordinary FK unlinking.
 
-### Bài 6 — Entity dùng chung
+### Exercise 6 — Shared entity
 
-Một Course được 100 Student đăng ký. Student A bỏ Course.
+A Course is taken by 100 Students. Student A drops the Course.
 
-**Câu hỏi:** có xóa Course không?
+**Question:** should Course be deleted?
 
-**Đáp án:** Không. Chỉ xóa association row `student_courses`; Student và Course vẫn tồn tại.
+**Answer:** No. Only delete the `student_courses` association row; Student and Course still exist.
 
-### Bài 7 — DB ON DELETE SET NULL
+### Exercise 7 — DB ON DELETE SET NULL
 
-FK `employees.department_id` dùng ON DELETE SET NULL. Xóa Department.
+FK `employees.department_id` uses ON DELETE SET NULL. Delete Department.
 
-**Câu hỏi:** Employee bị xóa không?
+**Question:** is Employee deleted?
 
-**Đáp án:** Không. Database cập nhật FK của Employee thành NULL và giữ các row Employee.
+**Answer:** No. The database updates Employee's FK to NULL and keeps the Employee rows.
 
-### Bài 8 — DB ON DELETE CASCADE
+### Exercise 8 — DB ON DELETE CASCADE
 
-FK dùng ON DELETE CASCADE. Một script SQL ngoài Hibernate xóa Department.
+FK uses ON DELETE CASCADE. A SQL script outside Hibernate deletes Department.
 
-**Câu hỏi:** callback `@PreRemove` của từng Employee có chạy không?
+**Question:** does `@PreRemove` run on each Employee?
 
-**Đáp án:** Không. DB tự xóa row con; không đi qua lifecycle remove của JPA.
+**Answer:** No. The DB deletes child rows directly; it does not go through JPA remove lifecycles.
 
-### Bài 9 — Bulk JPQL delete
+### Exercise 9 — Bulk JPQL delete
 
-Chạy `delete from Employee e where e.department.id = :id`.
+Run `delete from Employee e where e.department.id = :id`.
 
-**Câu hỏi:** có cascade và callback như gọi `em.remove()` từng Employee không?
+**Question:** are cascades and callbacks executed like calling `em.remove()` on each Employee?
 
-**Đáp án:** Không. Bulk DML trực tiếp tác động database và bỏ qua entity lifecycle semantics thông thường.
+**Answer:** No. Bulk DML directly affects the database and bypasses normal entity lifecycle semantics.
 
-### Bài 10 — Chuyển child giữa hai parent
+### Exercise 10 — Moving a child between two parents
 
-`OrderLine` có orphanRemoval trên `Order.lines`. Code remove line khỏi Order A rồi add vào Order B.
+`OrderLine` has orphanRemoval on `Order.lines`. Code removes line from Order A and adds it to Order B.
 
-**Câu hỏi:** có nên giả định line luôn được chuyển mà không bị xóa?
+**Question:** should you assume the line is always moved without being deleted?
 
-**Định hướng:** Không. Orphan removal biểu diễn vòng đời phụ thuộc và việc tách có thể dẫn đến remove. Thiết kế chuyển parent riêng, xem lại ownership/orphan policy và SQL flush order.
+**Guidance:** No. Orphan removal expresses dependent lifecycle and detachment can lead to removal. Design parent transfers separately, reviewing ownership/orphan policy and SQL flush ordering.
 
-## 20. Tổng kết
+## 20. Summary
 
-Ba hành động phải được phân biệt rõ:
+Three actions must be distinguished clearly:
 
-- **Bỏ liên kết:** thay đổi FK hoặc xóa row join table. Hai entity đầu/cuối vẫn tồn tại.
-- **Xóa child:** gọi remove trên child managed hoặc để orphan removal xử lý child bị tách khỏi association có vòng đời phụ thuộc.
-- **Xóa parent:** xóa parent và quyết định rõ child sẽ bị chặn, được unlink, được cascade remove hay được xử lý theo DB FK action.
+- **Unlinking:** changing an FK or deleting a join table row. Both endpoint entities remain.
+- **Deleting child:** calling remove on a managed child or letting orphan removal handle a child detached from an association with a dependent lifecycle.
+- **Deleting parent:** deleting the parent and explicitly deciding whether children are blocked, unlinked, remove-cascaded, or handled by DB FK actions.
 
-Các annotation không thể thay thế quyết định nghiệp vụ:
+Annotations cannot replace business decisions:
 
-- `mappedBy` xác định inverse side; owning side điều khiển FK.
-- `CascadeType.REMOVE` lan thao tác xóa từ source sang target.
-- `orphanRemoval = true` xóa child khi child bị tách khỏi quan hệ riêng theo semantics JPA.
-- `ON DELETE CASCADE`/`SET NULL` là hành động của database, có thể áp dụng cả khi SQL không đi qua ORM.
-- `CascadeType.ALL` bao gồm REMOVE và có thể xóa dữ liệu dùng chung nếu đặt sai hướng.
-- `@ManyToMany` thường chỉ cần xóa join row khi bỏ association; không xóa entity đầu kia.
-- Bulk JPQL/SQL không có cùng entity lifecycle callbacks, cascade và first-level state synchronization như thao tác từng managed entity.
+- `mappedBy` identifies the inverse side; the owning side controls the FK.
+- `CascadeType.REMOVE` propagates deletion from source to target.
+- `orphanRemoval = true` deletes children when detached from private relationships per JPA semantics.
+- `ON DELETE CASCADE`/`SET NULL` are database actions that can apply even when SQL bypasses the ORM.
+- `CascadeType.ALL` includes REMOVE and can delete shared data if placed in the wrong direction.
+- `@ManyToMany` usually only needs deleting join rows when removing associations; do not delete entities at the other end.
+- Bulk JPQL/SQL does not share the same entity lifecycle callbacks, cascades, and first-level state synchronization as per-managed-entity operations.
 
-Trước khi viết method xóa, hãy xác định: **entity nào phải còn tồn tại sau thao tác, association nào phải còn, và bản ghi nào thực sự phải biến mất khỏi database?** Khi trả lời được ba câu hỏi đó, việc chọn unlink, `remove`, `orphanRemoval`, cascade và FK action sẽ rõ ràng hơn.
+Before writing a delete method, determine: **which entities must remain after the operation, which associations must remain, and which records must actually disappear from the database?** Once those three questions are answered, choosing unlink, `remove`, `orphanRemoval`, cascade, and FK actions becomes clear.
 
-### Tài liệu chính thức
+### Official References
 
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — entity lifecycle, relationship mappings, cascade operations và orphan removal.
-- [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/) — `EntityManager.remove`, `CascadeType`, `OneToMany`, `OneToOne` và các annotation liên quan.
-- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — association mappings, cascading, orphan removal, flushing và bulk operations theo phiên bản.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — ví dụ cụ thể về entity associations và delete behavior.
-- [PostgreSQL Foreign Key Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html) — `ON DELETE RESTRICT`, `CASCADE`, `SET NULL` và các hành động tham chiếu.
-- [PostgreSQL DELETE](https://www.postgresql.org/docs/current/sql-delete.html) — semantics của câu lệnh DELETE.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — entity lifecycle, relationship mappings, cascade operations, and orphan removal.
+- [Jakarta Persistence API](https://jakarta.ee/specifications/persistence/) — `EntityManager.remove`, `CascadeType`, `OneToMany`, `OneToOne`, and related annotations.
+- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — association mappings, cascading, orphan removal, flushing, and bulk operations by version.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — specific examples of entity associations and delete behavior.
+- [PostgreSQL Foreign Key Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html) — `ON DELETE RESTRICT`, `CASCADE`, `SET NULL`, and referential actions.
+- [PostgreSQL DELETE](https://www.postgresql.org/docs/current/sql-delete.html) — semantics of the DELETE statement.
 
-> DDL và SQL minh họa dùng cú pháp quan hệ phổ biến; cú pháp FK action và hành vi constraint phụ thuộc hệ quản trị. Hibernate version, dialect và mapping thực tế quyết định SQL cụ thể. Trong production, xác nhận schema/migration và kiểm thử transaction trên database mục tiêu.
+> Illustrative DDL and SQL use common relational syntax; FK action syntax and constraint behavior depend on the DBMS. Hibernate version, dialect, and actual mappings determine exact SQL. In production, verify schemas/migrations and test transactions on the target database.

@@ -1,18 +1,18 @@
-# At-most-once và at-least-once trong cấu hình ứng dụng thực tế
+# At-Most-Once and At-Least-Once in Practical Application Configuration
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **at-most-once** (có thể mất, không chủ động phát lại) và **at-least-once** (thử giao/xử lý lại cho đến khi được xác nhận theo chính sách) theo **từng ranh giới** của hệ thống RabbitMQ.
-- Giải thích cách `autoAck`/`basicAck`, publisher confirms, `mandatory`/`basic.return`, queue durable, message persistent và quorum queue tác động đến khả năng mất hoặc nhận lặp thông điệp.
-- Phân tích **cửa sổ sự cố** khi publish, khi consumer xử lý và giữa **DB commit → consumer ACK**; tránh nhầm publisher confirm với consumer acknowledgement.
-- Cấu hình RabbitMQ Java Client và Spring AMQP cho hai chế độ thực hành; xây dựng **consumer idempotent**, retry có giới hạn và dead-letter có thể khôi phục.
-- Chọn mức bảo đảm phù hợp từng nghiệp vụ (telemetry, email, lập hóa đơn, thanh toán), hiểu giới hạn của các phát biểu **“exactly once”**, và lập kế hoạch kiểm thử/giám sát.
+- Distinguish **at-most-once** (may lose messages, does not actively redeliver) and **at-least-once** (retries delivery/processing until acknowledged per policy) across **each boundary** of a RabbitMQ system.
+- Explain how `autoAck`/`basicAck`, publisher confirms, `mandatory`/`basic.return`, durable queues, persistent messages, and quorum queues affect message loss and duplicate delivery.
+- Analyze **failure windows** during publishing, during consumer processing, and between **DB commit → consumer ACK**; avoid confusing publisher confirms with consumer acknowledgements.
+- Configure RabbitMQ Java Client and Spring AMQP for both practical modes; build an **idempotent consumer**, bounded retries, and a recoverable dead-letter setup.
+- Choose the appropriate guarantee level per business workload (telemetry, email, invoicing, payments), understand the limits of **"exactly once"** claims, and plan testing/monitoring.
 
-## 1. Bảo đảm giao nhận là một hợp đồng, không phải một cờ bật
+## 1. A Delivery Guarantee Is a Contract, Not a Toggle Flag
 
-Trong hệ thống tích hợp bất đồng bộ, Order Service phát sự kiện:
+In an asynchronous integration system, Order Service emits an event:
 
 ```json
 {
@@ -24,14 +24,14 @@ Trong hệ thống tích hợp bất đồng bộ, Order Service phát sự ki�
 }
 ```
 
-Exchange định tuyến thông điệp đến queue Billing; Billing lập hóa đơn trong PostgreSQL. Câu “message đã gửi thành công” có ít nhất **bốn** cách hiểu:
+The exchange routes the message to the Billing queue; Billing creates an invoice in PostgreSQL. The statement "the message was sent successfully" has at least **four** distinct interpretations:
 
-1. Producer đã gọi `basicPublish` thành công ở phía client.
-2. RabbitMQ đã xác nhận **publisher confirm** cho lần publish.
-3. Queue đã giao message và nhận được **consumer ACK**.
-4. Billing đã **commit hóa đơn** đúng một lần trong database.
+1. The producer called `basicPublish` successfully on the client side.
+2. RabbitMQ acknowledged **publisher confirm** for the publish attempt.
+3. The queue delivered the message and received a **consumer ACK**.
+4. Billing **committed the invoice** exactly once in the database.
 
-Đây là **các sự kiện khác nhau**. Không có một tham số RabbitMQ nào làm cho cả bốn ranh giới trở thành một transaction phân tán.
+These are **different events**. No single RabbitMQ parameter turns all four boundaries into one distributed transaction.
 
 ```mermaid
 flowchart LR
@@ -43,35 +43,35 @@ flowchart LR
     C -.->|"consumer ACK"| Q
 ```
 
-**Trong bài này**, “at-most-once” và “at-least-once” trước hết mô tả **chiến lược gửi/nhận và xác nhận delivery**. Muốn phát biểu về *kết quả nghiệp vụ*, cần bổ sung transaction, idempotency và những giả định về thời gian lưu/khả năng khôi phục.
+**In this lesson**, "at-most-once" and "at-least-once" primarily describe the **strategy for sending/receiving and acknowledging deliveries**. Making claims about *business outcomes* requires adding transactions, idempotency, and assumptions about retention and recoverability.
 
-### 1.1. Định nghĩa thực hành
+### 1.1. Practical Definitions
 
-| Tiêu chí | At-most-once | At-least-once |
+| Criterion | At-most-once | At-least-once |
 |---|---|---|
-| Ý nghĩa mục tiêu | Một message không được chủ động giao lại khi đã coi là hoàn tất; **có thể mất** | Message có thể được giao lại nếu chưa xác nhận; **có thể trùng** |
-| Khi consumer chết giữa xử lý | Message có thể đã bị bỏ khỏi queue | Delivery chưa ACK có thể được đưa lại queue |
-| Bảo vệ mặc định trước xử lý trùng | Ít redelivery ở consumer, **không chặn producer publish trùng** | **Phải** chống trùng khi có tác dụng phụ |
-| Độ phức tạp | Thấp | Cao hơn: ack, retry, DLQ, idempotency, giám sát |
-| Lựa chọn điển hình | Dữ liệu giá trị thấp, chấp nhận mất mẫu | Công việc quan trọng cần phục hồi qua sự cố |
-| Có bảo đảm xử lý thành công vô hạn không? | Không | **Không tự động**: cần đủ nguồn lực, retention/retry và chính sách lỗi |
+| Target semantics | A message is not actively redelivered once treated as done; **may be lost** | A message may be redelivered if unacknowledged; **may duplicate** |
+| When consumer dies mid-processing | Message may already have been removed from queue | UnACKed delivery may be returned to queue |
+| Default protection against duplicate processing | Fewer consumer redeliveries, **does not prevent duplicate producer publishes** | **Must** prevent duplicates when side effects exist |
+| Complexity | Low | Higher: ack, retry, DLQ, idempotency, monitoring |
+| Typical choice | Low-value data where sample loss is acceptable | Critical work requiring recovery across failures |
+| Guarantees infinite eventual success? | No | **Not automatically**: requires sufficient capacity, retention/retry, and error policies |
 
-**At-most-once không đồng nghĩa chắc chắn xử lý đúng một lần.** Nó cho phép **0 hoặc 1 lần** trong một phạm vi được xác định; message có thể bị mất. **At-least-once cũng không đồng nghĩa “không bao giờ mất dữ liệu”** khi queue bị xóa, TTL/overflow loại message, thiếu DLX hoặc message bị bỏ qua do lỗi ứng dụng.
+**At-most-once does not mean guaranteed processing exactly once.** It allows **0 or 1 times** within a defined scope; messages can be lost. **At-least-once also does not mean "never loses data"** if a queue is deleted, TTL/overflow drops messages, a DLX is missing, or messages are skipped due to application bugs.
 
-### 1.2. Phải nêu rõ phạm vi
+### 1.2. Scope Must Be Stated Explicitly
 
-Trong review kiến trúc, thay vì chỉ ghi “RabbitMQ at-least-once”, hãy chỉ rõ:
+In an architecture review, instead of simply writing "RabbitMQ at-least-once," specify:
 
-- **Producer → broker:** có publisher confirms, xử lý returns, retry khi chưa rõ kết quả và nguồn dữ liệu để phát lại không?
-- **Broker → queue:** queue có tồn tại/binding đúng, durable/persistent, quorum replication khi cần, không bị xóa bởi TTL/overflow không?
-- **Queue → consumer:** dùng manual ack, xử lý redelivery và prefetch đúng không?
-- **Consumer → kết quả nghiệp vụ:** transaction và idempotency có chặn hóa đơn/email/thanh toán trùng không?
+- **Producer → broker:** are there publisher confirms, return handling, retries on unknown outcomes, and a durable source to replay from?
+- **Broker → queue:** do the queue/bindings exist properly, with durable/persistent settings, quorum replication where needed, and no unwanted TTL/overflow deletion?
+- **Queue → consumer:** are manual acks, redelivery handling, and proper prefetch used?
+- **Consumer → business outcome:** do transactions and idempotency block duplicate invoices/emails/payments?
 
-Một kiến trúc có thể là “**at-least-once delivery** tới Billing” nhưng chỉ “**at-most-once side effect**” nếu Billing dùng unique constraint/idempotency để chặn tạo hóa đơn lặp. Hai mệnh đề này **không mâu thuẫn**.
+An architecture can provide "**at-least-once delivery** to Billing" while achieving "**at-most-once side effect**" if Billing uses a unique constraint/idempotency to prevent duplicate invoice creation. These two statements **do not contradict each other**.
 
-## 2. At-most-once ở consumer: nhận xong coi như hoàn tất
+## 2. At-Most-Once on the Consumer: Treat Receipt as Completion
 
-Trong AMQP 0-9-1, có thể đăng ký consumer với `autoAck=true` (còn gọi là **automatic acknowledgement/no-ack**):
+In AMQP 0-9-1, a consumer can register with `autoAck=true` (also known as **automatic acknowledgement / no-ack**):
 
 ```java
 channel.basicConsume(
@@ -81,7 +81,7 @@ channel.basicConsume(
         cancelCallback);
 ```
 
-Khi broker giao message theo chế độ này, nó **không chờ callback xử lý nghiệp vụ hoặc `basicAck` từ ứng dụng**. Vì vậy callback nhận body, bắt đầu xử lý, nhưng JVM có thể crash trước khi lưu kết quả. Broker **không có delivery outstanding** để phát lại vì delivery đã được xem là xác nhận.
+When the broker delivers a message in this mode, it **does not wait for the business callback or a `basicAck` from the application**. The callback receives the body and starts processing, yet the JVM may crash before saving the result. The broker **has no outstanding delivery** to resend because the delivery was already considered acknowledged.
 
 ```mermaid
 sequenceDiagram
@@ -89,34 +89,34 @@ sequenceDiagram
     participant C as Consumer autoAck=true
     participant DB as Database
     Q-->>C: basic.deliver (no-ack)
-    Note over Q: Không chờ manual ACK
-    C->>DB: Bắt đầu ghi
-    C--xDB: JVM crash trước COMMIT
-    Note over Q,DB: Không có redelivery dựa trên ACK đang chờ
+    Note over Q: Not waiting for manual ACK
+    C->>DB: Start writing
+    C--xDB: JVM crash before COMMIT
+    Note over Q,DB: No redelivery based on pending ACK
 ```
 
-### 2.1. Khi nào có thể chấp nhận?
+### 2.1. When Is This Acceptable?
 
-Ví dụ:
+Examples:
 
-- Một mẫu telemetry hoặc trạng thái UI được gửi liên tục; mất một vài mẫu không gây thiệt hại nghiệp vụ.
-- Thông tin cập nhật mà giá trị mới nhất sẽ thay thế giá trị cũ, **đã xác nhận rõ** có thể mất mẫu.
-- Một đường thu thập thử nghiệm chỉ đo lường xu hướng, không tính tiền hay lập chứng từ.
+- Telemetry samples or UI state updates sent continuously; losing a few samples causes no business harm.
+- Updates where the latest value supersedes older ones, with **explicit confirmation** that sample loss is acceptable.
+- Experimental collection pipelines measuring trends only, not billing or issuing records.
 
-Không nên chọn chỉ vì `autoAck=true` làm code ngắn hơn hoặc trông có vẻ nhanh hơn. No-ack có thể khiến broker đẩy nhiều delivery khi consumer xử lý chậm; cần **giới hạn tải ở ứng dụng**, bởi prefetch dựa trên outstanding ACK không còn là hàng rào giống chế độ manual.
+Do not choose `autoAck=true` merely because the code is shorter or appears faster. No-ack allows the broker to push many deliveries when a consumer slows down; **application-side load limiting** is needed, because prefetch based on outstanding ACKs no longer acts as the same barrier as in manual mode.
 
-### 2.2. Những điều at-most-once không bảo vệ
+### 2.2. What At-Most-Once Does Not Protect Against
 
-- Producer có thể tự publish **hai lần** cùng event do retry hoặc bug, nên hai message *khác nhau* vẫn có thể gây duplicate.
-- Một lần publish tới topic/fanout exchange có thể được route đến **nhiều queue** theo binding; at-most-once không có nghĩa chỉ tồn tại một bản sao trên toàn broker.
-- Queue vẫn có thể bị xóa, hết hạn hoặc vượt giới hạn, ngay cả khi consumer chưa đọc.
-- Nếu ứng dụng ACK sớm bằng **manual ack**, hiệu ứng mất công việc khi crash sau ACK **tương tự** no-ack dù về mặt giao thức nó gọi `basicAck` thủ công.
+- A producer may publish the same event **twice** due to retries or bugs, so two *distinct* messages can still cause duplicates.
+- A single publish to a topic/fanout exchange may route to **multiple queues** via bindings; at-most-once does not mean only one copy exists across the entire broker.
+- A queue can still be deleted, expire, or exceed limits even before a consumer reads from it.
+- If an application ACKs early using **manual ack**, the lost-work effect upon crashing after ACK is **similar** to no-ack even though it technically called `basicAck` manually.
 
-Vì vậy, hãy mô tả chính xác: *“Consumer chấp nhận mất delivery khi crash trong xử lý; không dùng redelivery làm cơ chế phục hồi.”*
+Therefore, describe it accurately: *"The consumer accepts losing an in-flight delivery on crash; redelivery is not used as a recovery mechanism."*
 
-## 3. At-least-once ở consumer: xác nhận **sau** xử lý
+## 3. At-Least-Once on the Consumer: Acknowledge **After** Processing
 
-Với `autoAck=false`, RabbitMQ ghi nhận những delivery **chưa ACK**. Nếu channel hoặc connection đóng trước khi broker nhận `basicAck`, các delivery đó có thể được giao lại, theo khả năng và trạng thái queue.
+With `autoAck=false`, RabbitMQ tracks deliveries that are **unACKed**. If the channel or connection closes before the broker receives `basicAck`, those deliveries can be redelivered depending on availability and queue state.
 
 ```java
 channel.basicQos(10);
@@ -126,41 +126,41 @@ channel.basicConsume(
         false,           // manual ack
         (consumerTag, delivery) -> {
             long tag = delivery.getEnvelope().getDeliveryTag();
-            processAndCommit(delivery);   // giả định commit thành công
-            channel.basicAck(tag, false); // ACK sau commit
+            processAndCommit(delivery);   // assumed to commit successfully
+            channel.basicAck(tag, false); // ACK after commit
         },
         consumerTag -> System.err.println("Cancelled: " + consumerTag));
 ```
 
-`processAndCommit` là hàm nghiệp vụ **minh họa**, cần được triển khai với transaction/idempotency. Nếu hàm đó throw exception, callback **không đến lệnh ACK**, nhưng cũng phải có chiến lược xử lý exception và retry thay vì bỏ mặc delivery unacked vĩnh viễn.
+`processAndCommit` is an **illustrative** business method and must be implemented with transactions/idempotency. If it throws an exception, the callback **never reaches the ACK call**, yet an exception-handling and retry strategy is still required rather than leaving deliveries unacked indefinitely.
 
-### 3.1. Hai timeline đối lập
+### 3.1. Two Opposing Timelines
 
-**Xử lý bình thường:**
+**Normal processing:**
 
 ```text
-Broker deliver tag=7
-  → consumer validate message
+Broker delivers tag=7
+  → consumer validates message
   → INSERT invoice + processed_event
-  → DB commit
+  → DB commits
   → consumer basicAck(7,false)
-  → broker hoàn tất delivery ở queue này
+  → broker completes delivery in this queue
 ```
 
-**Crash trước ACK:**
+**Crash before ACK:**
 
 ```text
-Broker deliver tag=7
-  → consumer ghi DB / hoặc đang xử lý
-  → JVM hoặc connection lỗi trước ACK
-  → broker vẫn xem delivery chưa xác nhận
-  → redelivery (có thể trên channel khác, delivery tag khác)
-  → consumer kiểm tra eventId; xử lý/ack an toàn
+Broker delivers tag=7
+  → consumer writes DB / or is mid-processing
+  → JVM or connection fails before ACK
+  → broker still considers delivery unacknowledged
+  → redelivery (possibly on a different channel, different delivery tag)
+  → consumer checks eventId; processes/acks safely
 ```
 
-### 3.2. ACK sau commit vẫn có thể tạo xử lý lặp
+### 3.2. ACKing After Commit Can Still Cause Repeated Processing
 
-Giả sử transaction đã commit nhưng gói `basicAck` bị mất trên mạng. Broker không biết ứng dụng đã hoàn tất, nên có thể phát lại message. **Đây không phải lỗi thiết kế RabbitMQ**: broker không nhìn được transaction trong database ứng dụng.
+Suppose the transaction committed, but the `basicAck` packet is lost on the network. The broker does not know the application finished, so it may redeliver the message. **This is not a RabbitMQ design flaw**: the broker cannot observe transactions inside the application's database.
 
 ```mermaid
 sequenceDiagram
@@ -170,32 +170,32 @@ sequenceDiagram
     Q-->>C: Delivery eventId=evt-1001, tag=7
     C->>DB: Commit invoice + processed-event
     DB-->>C: OK
-    C--xQ: basic.ack mất do connection lỗi
-    Q-->>C: Redelivery eventId=evt-1001, tag mới
-    C->>DB: Kiểm tra processed-event
-    DB-->>C: Đã xử lý
-    C->>Q: ACK delivery mới, không tạo invoice trùng
+    C--xQ: basic.ack lost due to connection error
+    Q-->>C: Redelivery eventId=evt-1001, new tag
+    C->>DB: Check processed-event
+    DB-->>C: Already processed
+    C->>Q: ACK new delivery, do not create duplicate invoice
 ```
 
-**At-least-once delivery dẫn tới yêu cầu idempotency.** Một ứng dụng lập hóa đơn không nên bỏ bảo vệ unique key vì “queue bền vững” hoặc “quorum đã replication”.
+**At-least-once delivery leads to the requirement for idempotency.** An invoicing application must never skip unique-key protection simply because "the queue is durable" or "quorum already replicates it."
 
-### 3.3. ACK, NACK và reject khác nhau
+### 3.3. Differences Between ACK, NACK, and Reject
 
-| Thao tác consumer | Ý nghĩa | Tác động với at-least-once |
+| Consumer action | Meaning | Impact on at-least-once |
 |---|---|---|
-| `basicAck(tag,false)` | Xử lý thành công/duplicate đã xác minh | Broker hoàn tất delivery |
-| `basicNack(tag,false,true)` | Yêu cầu requeue | Có thể giao lại, **không tự có backoff** |
-| `basicReject(tag,true)` | Từ chối và requeue một delivery | Có thể giao lại nhanh |
-| `basicReject(tag,false)` | Từ chối, không requeue | Có thể dead-letter nếu cấu hình phù hợp, hoặc bị loại |
-| Đóng channel/connection khi delivery chưa ACK | Delivery mất subscription đang sở hữu | Broker có thể requeue/redeliver |
+| `basicAck(tag,false)` | Processed successfully / verified duplicate | Broker finishes delivery |
+| `basicNack(tag,false,true)` | Request requeue | May redeliver, **no built-in backoff** |
+| `basicReject(tag,true)` | Reject and requeue a single delivery | May redeliver rapidly |
+| `basicReject(tag,false)` | Reject without requeue | May dead-letter if configured properly, or be dropped |
+| Closing channel/connection with unACKed deliveries | Deliveries lose owning subscription | Broker may requeue/redeliver |
 
-**Không dùng `basicNack(...,requeue=true)` vô hạn** với JSON luôn sai, vì sẽ tạo vòng lặp nóng và làm backlog không tiến. At-least-once có ý nghĩa khi **lỗi tạm thời được thử lại có giới hạn và lỗi vĩnh viễn được cô lập/điều tra**, không phải retry bằng mọi giá.
+**Do not use `basicNack(...,requeue=true)` indefinitely** on perpetually invalid JSON, as it creates a hot loop and stalls the backlog. At-least-once is meaningful when **transient errors are retried with limits and permanent errors are isolated/investigated**, not when retrying at all costs.
 
-## 4. Không chỉ ACK: publisher và queue cũng quyết định khả năng mất message
+## 4. Not Just ACK: Publisher and Queue Also Determine Message Loss
 
-Một consumer dùng manual ACK **không cứu được** message chưa từng tới queue. Để xây dựng at-least-once ở nhiều ranh giới, phải xét cả publisher và broker.
+A consumer using manual ACK **cannot rescue** a message that never reached the queue. To build at-least-once across multiple boundaries, both publisher and broker must be considered.
 
-### 4.1. Publisher confirms và trạng thái chưa rõ
+### 4.1. Publisher Confirms and Unknown State
 
 ```java
 channel.confirmSelect();
@@ -205,155 +205,155 @@ channel.basicPublish(
 channel.waitForConfirmsOrDie(5_000);
 ```
 
-Ở đây:
+Here:
 
-- `confirmSelect` bật **publisher confirms** trên channel.
-- `waitForConfirmsOrDie` chờ broker xác nhận các publish outstanding.
-- **ACK** từ broker không có nghĩa consumer đã ACK, cũng không chứng minh Billing đã ghi hóa đơn.
-- **Timeout hoặc connection loss** chỉ cho biết kết quả publish **chưa xác định**; broker có thể đã nhận message và ACK bị mất trên đường về.
+- `confirmSelect` enables **publisher confirms** on the channel.
+- `waitForConfirmsOrDie` waits for the broker to confirm outstanding publishes.
+- **ACK** from the broker does not mean the consumer ACKed, nor does it prove Billing recorded an invoice.
+- **Timeout or connection loss** only indicates the publish outcome is **unknown**; the broker may have received the message and the ACK was lost on the return path.
 
-Nếu producer retry sau timeout, message có thể xuất hiện **hai lần**. Muốn at-least-once ở producer, phải giữ **event ID ổn định**, có cơ chế retry sau sự cố và consumer idempotent.
+If the producer retries after a timeout, the message may appear **twice**. For at-least-once at the producer, a **stable event ID**, failure-recovery retries, and an idempotent consumer are required.
 
-### 4.2. `mandatory` và `basic.return`: ACK không bảo đảm đúng đích
+### 4.2. `mandatory` and `basic.return`: ACK Does Not Guarantee the Right Destination
 
-Exchange đã nhận publish nhưng **không có binding phù hợp** vẫn có thể tạo publisher confirm ACK. Với `mandatory=true`, broker gửi `basic.return` khi message không định tuyến được theo cơ chế áp dụng; publisher phải xử lý **cả confirms và returns**.
+An exchange that received a publish without a **matching binding** can still produce a publisher confirm ACK. With `mandatory=true`, the broker sends `basic.return` when the message cannot be routed under the applicable mechanism; the publisher must handle **both confirms and returns**.
 
-| Tình huống | Confirm | Return khi mandatory | Ý nghĩa |
+| Scenario | Confirm | Return when mandatory | Meaning |
 |---|---|---|---|
-| Có binding vào queue Billing và queue chấp nhận | Thường ACK | Không | Đã được broker chấp nhận theo semantics |
-| Không queue nào nhận | Vẫn có thể ACK | Có, nếu không có route thay thế | Không được đánh dấu đã tới Billing |
-| Exchange bị sai tên/không tồn tại | Channel có thể đóng `404 NOT_FOUND` | Không phải NO_ROUTE thông thường | Sửa topology trước khi retry |
-| Chỉ Notification nhận, Billing thiếu binding | Có thể ACK | Thường không | **Không** chứng minh Billing nhận |
+| Binding to Billing queue exists and queue accepts | Usually ACK | No | Accepted by broker per semantics |
+| No queue receives it | May still ACK | Yes, if no alternate route exists | Must not be marked as delivered to Billing |
+| Exchange name wrong / does not exist | Channel may close `404 NOT_FOUND` | Not a normal NO_ROUTE | Fix topology before retrying |
+| Only Notification receives, Billing lacks binding | May ACK | Usually no | **Does not** prove Billing received it |
 
-**Mandatory return chỉ phát hiện trường hợp không có queue đích theo cơ chế định tuyến áp dụng**, không xác minh đầy đủ danh sách consumer group. Nếu yêu cầu cả Billing và Notification đều nhận sự kiện, cần **hai queue riêng, binding đúng và kiểm thử topology**.
+**Mandatory return only detects that no destination queue matched under the active routing mechanism**, not that the full list of consumer groups is intact. If both Billing and Notification must receive an event, **two separate queues, proper bindings, and topology tests** are required.
 
-### 4.3. Queue durable, message persistent và quorum
+### 4.3. Durable Queue, Persistent Message, and Quorum
 
-Một queue `durable=true` giúp tài nguyên queue tồn tại qua broker restart theo điều kiện hỗ trợ; message `deliveryMode=2` yêu cầu chế độ **persistent** của AMQP. Với dữ liệu quan trọng, thường cần **cả queue durable và message persistent**, đồng thời bật publisher confirms.
+A `durable=true` queue keeps the queue resource across broker restarts under supported conditions; `deliveryMode=2` requests AMQP **persistent** mode. For critical data, **both durable queues and persistent messages** are normally required alongside publisher confirms.
 
-Với **quorum queue**, message được replication theo nhóm thành viên và confirm phản ánh điều kiện chấp nhận/quorum tương ứng, giúp chống lỗi node khi cluster đủ replica. Tuy nhiên:
+With a **quorum queue**, messages are replicated across member nodes and confirms reflect the corresponding acceptance/quorum rules, providing node-fault tolerance when enough replicas exist. However:
 
-- **Quorum queue một node không tạo khả năng chịu lỗi node**.
-- Quorum không sửa routing/binding sai hoặc message chưa publish.
-- Quorum không ngăn callback consumer tạo hóa đơn trùng sau redelivery.
-- TTL, max-length, overflow, DLX, deletion và chính sách vận hành vẫn có thể ảnh hưởng retention/loss.
+- **A single-node quorum queue provides no node-fault tolerance.**
+- Quorum does not fix bad routing/bindings or unemitted messages.
+- Quorum does not stop a consumer callback from creating duplicate invoices after redelivery.
+- TTL, max-length, overflow, DLX, deletion, and operational policies still affect retention/loss.
 
-Đừng suy luận từ cụm từ “persistent + durable” rằng **không thể mất message trong mọi hoàn cảnh**, nhất là nếu broker/đĩa gặp sự cố không thể phục hồi hoặc ứng dụng xóa queue.
+Do not infer from "persistent + durable" that **message loss is impossible under all circumstances**, especially if the broker/disk suffers unrecoverable failure or an application deletes the queue.
 
-### 4.4. Các điểm có thể làm mất bảo đảm at-least-once
+### 4.4. Points That Can Break the At-Least-Once Guarantee
 
-- Publisher **không xử lý returned-message** hoặc không lưu event để retry khi chưa nhận confirm.
-- Producer đã commit order vào DB nhưng process chết trước khi gọi `basicPublish`.
-- Queue/binding chưa tồn tại lúc publish; tạo queue sau **không tự replay** message cũ.
-- Consumer ACK **trước khi** xử lý/commit.
-- Consumer reject với `requeue=false` nhưng **chưa có DLX/parking queue**.
-- TTL/max-length/overflow loại message trước khi xử lý; tài nguyên queue bị xóa/purge.
-- Retry có giới hạn kết thúc ở DLQ nhưng **không có quy trình khôi phục**, trong khi nghiệp vụ yêu cầu cuối cùng phải xử lý thành công.
-- Vận hành không đủ dung lượng/quorum, consumer không chạy lại hoặc chính sách giữ dữ liệu không đáp ứng thời gian gián đoạn.
+- Publisher **ignores returned messages** or does not persist events to retry when confirm is missing.
+- Producer committed the order to the DB, then the process died before calling `basicPublish`.
+- Queue/binding did not exist at publish time; creating the queue later **does not replay** old messages.
+- Consumer ACKs **before** processing/committing.
+- Consumer rejects with `requeue=false` when **no DLX/parking queue** exists.
+- TTL/max-length/overflow removes messages before processing; queue resources are deleted/purged.
+- Bounded retries end in a DLQ with **no recovery workflow**, even though business requires eventual successful processing.
+- Operations lack sufficient capacity/quorum, consumers fail to restart, or retention policies cannot cover outages.
 
-**Kết luận phần này:** RabbitMQ cung cấp các cơ chế để xây dựng mức bảo đảm, **không tự bảo đảm toàn bộ vòng đời** chỉ vì một tham số được bật.
+**Section conclusion:** RabbitMQ provides building blocks for guarantees; it **does not automatically guarantee the entire lifecycle** just because a parameter is enabled.
 
-## 5. Ma trận sự cố: lúc nào mất, lúc nào trùng?
+## 5. Failure Matrix: When Is Data Lost, When Is It Duplicated?
 
-Hãy xem từng cửa sổ có thể xảy ra trong một workflow tạo hóa đơn. Giả sử publisher gửi một sự kiện qua exchange tới queue Billing và Billing ghi PostgreSQL.
+Examine every window in an invoice-creation workflow. Suppose a publisher sends an event through an exchange to the Billing queue, and Billing writes to PostgreSQL.
 
-| Điểm xảy ra sự cố | At-most-once (không chờ xác nhận xử lý) | At-least-once có manual ACK và phục hồi | Rủi ro còn lại |
+| Failure point | At-most-once (no wait for processing confirmation) | At-least-once with manual ACK and recovery | Remaining risk |
 |---|---|---|---|
-| Producer crash **trước publish**, sau DB commit order | Event có thể không hề được gửi | **Vẫn mất** nếu không có outbox/nguồn phát lại | Khoảng hở DB → publish |
-| Producer mất connection **sau publish**, trước confirm | Nếu không retry: có thể mất | Retry từ outbox theo cùng event ID | Có thể publish trùng |
-| Exchange không có binding | Message không đến Billing | Manual ACK ở Billing **không giúp được** | Cần mandatory/returns + kiểm thử topology |
-| Broker/queue mất dữ liệu trước khi giữ bền vững | Có thể mất | Durable/persistent/confirm/quorum giảm rủi ro | Giới hạn cấu hình, độ bền phần cứng và cluster |
-| Consumer crash **trước xử lý** | No-ack: có thể mất | Delivery chưa ACK có thể redeliver | Cần broker và queue còn hoạt động |
-| Consumer crash **giữa DB transaction** | No-ack: có thể mất | Transaction rollback; delivery chưa ACK được thử lại | Nếu gọi dịch vụ ngoài, trạng thái có thể chưa rõ |
-| DB commit **xong nhưng ACK chưa tới broker** | Phụ thuộc chiến lược ACK sớm hay muộn | Redelivery có thể xảy ra | Phải idempotent để không ghi trùng |
-| Consumer nhận payload luôn lỗi | Có thể bỏ qua/mất | Retry nóng không làm lỗi biến mất | DLQ/parking và cơ chế khôi phục |
-| Queue đầy, TTL hết hạn hoặc policy loại message | Có thể mất | **Vẫn có thể mất** dù manual ACK | Kiểm soát retention, overflow, DLX |
-| Consumer group thêm sau khi message đã publish | Không có backlog lịch sử | **Không tự nhận lại lịch sử** | Event store, stream hoặc backfill riêng |
+| Producer crashes **before publish**, after order DB commit | Event may never be sent | **Still lost** without an outbox/replay source | DB → publish gap |
+| Producer loses connection **after publish**, before confirm | Without retry: may be lost | Retry from outbox with same event ID | May publish duplicate |
+| Exchange has no binding | Message never reaches Billing | Manual ACK at Billing **cannot help** | Needs mandatory/returns + topology tests |
+| Broker/queue loses data before durable storage | May be lost | Durable/persistent/confirm/quorum reduce risk | Config limits, hardware/cluster durability |
+| Consumer crashes **before processing** | No-ack: may be lost | UnACKed delivery can redeliver | Requires healthy broker and queue |
+| Consumer crashes **mid-DB transaction** | No-ack: may be lost | Transaction rolls back; unACKed delivery retried | If external services were called, state may be unknown |
+| DB commits **but ACK fails to reach broker** | Depends on early vs late ACK strategy | Redelivery may occur | Must be idempotent to avoid double writes |
+| Consumer receives permanently invalid payload | May skip/lose | Hot retry does not make error disappear | DLQ/parking and recovery mechanism |
+| Queue full, TTL expires, or policy drops message | May be lost | **Can still be lost** despite manual ACK | Control retention, overflow, DLX |
+| Consumer group added after message published | No historical backlog | **Does not automatically receive history** | Event store, stream, or separate backfill |
 
-Như vậy **at-least-once không phải chỉ số “luôn thành công 100%”**. Nó mô tả chiến lược **không tự bỏ delivery chưa xác nhận**, với giả định nguồn dữ liệu, queue và khả năng thử lại còn tồn tại. Nếu nghiệp vụ yêu cầu mọi hóa đơn cuối cùng đều được lập, phải thêm **SLO, cảnh báo, DLQ/replay và đối soát**.
+Thus **at-least-once is not a "100% always succeeds" metric**. It describes a strategy of **not discarding unacknowledged deliveries on its own**, assuming the data source, queue, and retry capability remain intact. If the business requires every invoice to be created eventually, add **SLOs, alerting, DLQ/replay, and reconciliation**.
 
-### 5.1. Hai phản ví dụ quan trọng
+### 5.1. Two Important Counterexamples
 
-**Phản ví dụ 1 — manual ACK nhưng mất message trước queue:**
+**Counterexample 1 — manual ACK, yet message lost before queue:**
 
 ```text
 Order DB COMMIT
     ↓
-Producer gửi vào exchange với routing key sai
+Producer sends to exchange with wrong routing key
     ↓
-Broker confirm ACK (không có queue đích; mandatory=false)
+Broker confirms ACK (no target queue; mandatory=false)
     ↓
-Không có delivery để consumer manual ACK
+No delivery exists for consumer to manual ACK
 ```
 
-Sửa bằng quản lý topology, `mandatory=true`, xử lý `basic.return` và dùng outbox/nguồn retry.
+Fix via topology management, `mandatory=true`, `basic.return` handling, and an outbox/retry source.
 
-**Phản ví dụ 2 — queue bền vững nhưng hóa đơn trùng:**
+**Counterexample 2 — durable queue, yet duplicate invoice:**
 
 ```text
-Billing nhận evt-1001, transaction tạo invoice và COMMIT
+Billing receives evt-1001, transaction creates invoice and COMMITs
     ↓
-Connection mất trước basicAck
+Connection drops before basicAck
     ↓
-Quorum queue phát lại delivery
+Quorum queue redelivers message
     ↓
-Consumer khác tạo invoice lần nữa nếu không dedupe
+Another consumer creates invoice again if not deduplicated
 ```
 
-Sửa bằng **unique constraint trên khóa nghiệp vụ + processed event ID trong transaction**, không phải bằng cách bỏ manual ACK.
+Fix via **unique constraint on business key + processed event ID inside the transaction**, not by abandoning manual ACK.
 
-## 6. Chọn mức bảo đảm theo nghiệp vụ
+## 6. Choosing a Guarantee Level by Business Workload
 
-Không có cấu hình nào vừa đơn giản như no-ack, vừa đảm bảo phục hồi và không có duplicate tuyệt đối mà không phải trả chi phí thiết kế.
+No configuration is simultaneously as simple as no-ack, fully recoverable, and completely free of duplicates without paying a design cost.
 
-| Workload | Mất một phần thông điệp có chấp nhận? | Xử lý trùng có gây hại? | Hướng thiết kế |
+| Workload | Partial message loss acceptable? | Duplicate processing harmful? | Design direction |
 |---|---|---|---|
-| Telemetry hiển thị cập nhật liên tục | Có thể | Thường ít | At-most-once khi đã định nghĩa rõ chấp nhận mất mẫu; có thể dùng batching |
-| Email thông báo | Tùy loại email | Có, gửi lặp gây phiền | At-least-once + dedupe theo notification ID, retry backoff/DLQ |
-| Đồng bộ chỉ mục tìm kiếm | Thường có thể khôi phục từ nguồn chính | Trùng thường có thể xử lý idempotent | At-least-once + upsert theo version, có reindex/backfill |
-| Lập hóa đơn | **Không** theo hợp đồng nghiệp vụ | Rất nghiêm trọng | Publisher confirm/outbox, durable/quorum phù hợp, manual ACK, DB transaction + unique |
-| Thanh toán | **Không** | **Cực kỳ nghiêm trọng** | At-least-once delivery nhưng API idempotency key, đối soát trạng thái và giới hạn retry |
-| Phân tích sự kiện cần replay lâu dài | Tùy retention | Thường dedupe được | Stream/event log với retention/offset; không suy luận queue classic là kho lịch sử vô hạn |
+| Continuously updating UI telemetry | Possibly | Usually low impact | At-most-once when sample loss is explicitly accepted; batching possible |
+| Notification emails | Depends on email type | Yes, repeats are annoying | At-least-once + dedupe by notification ID, backoff retry/DLQ |
+| Search index sync | Often recoverable from primary source | Duplicates usually idempotent | At-least-once + versioned upsert, with reindex/backfill |
+| Invoicing | **No** per business contract | Very serious | Publisher confirm/outbox, appropriate durable/quorum, manual ACK, DB transaction + unique |
+| Payments | **No** | **Extremely serious** | At-least-once delivery plus API idempotency key, status reconciliation, and bounded retries |
+| Event analytics requiring long replay | Depends on retention | Usually deduplicable | Stream/event log with retention/offsets; do not treat classic queues as infinite history |
 
-**Cách chọn:** xác định sự kiện nào có thể bỏ mất, yêu cầu phục hồi sau bao lâu, chi phí duplicate, thời hạn xử lý và mức độ chịu lỗi node. Sau đó mới chọn auto/manual ACK, queue type, retry/DLQ và lượng replica.
+**How to choose:** determine which events can be dropped, required recovery time, duplicate cost, processing deadlines, and node-fault tolerance. Only then pick auto/manual ACK, queue type, retry/DLQ, and replica count.
 
-### 6.1. “Exactly-once” nên hiểu theo phạm vi nào?
+### 6.1. In What Scope Should "Exactly-Once" Be Understood?
 
-Ở mức tích hợp nhiều hệ thống, **exactly-once end-to-end** thường không thể đạt chỉ bằng một chế độ ACK. Có thể xây dựng **effectively-once business effect**:
+Across multi-system integration, **end-to-end exactly-once** generally cannot be achieved through an ACK mode alone. You can build an **effectively-once business effect**:
 
-1. Message có thể được giao **nhiều lần**.
-2. Consumer nhận diện cùng `eventId`/khóa nghiệp vụ.
-3. Transaction + unique constraint bảo đảm **không ghi hóa đơn hai lần**.
-4. Sau khi xác định thành công/đã xử lý, consumer ACK từng delivery.
+1. A message may be delivered **multiple times**.
+2. The consumer recognizes the same `eventId`/business key.
+3. Transactions + unique constraints ensure **no duplicate invoice is written**.
+4. Once confirmed succeeded/already processed, the consumer ACKs each delivery.
 
-Đây là “một tác dụng phụ nghiệp vụ” theo phạm vi ràng buộc đã triển khai, **không phải tuyên bố RabbitMQ chỉ giao message một lần**.
+This is "one business side effect" within the scope of implemented constraints, **not a claim that RabbitMQ only ever delivers a message once**.
 
-## 7. Lab: hai queue nhận cùng sự kiện, hai chế độ ACK khác nhau
+## 7. Lab: Two Queues Receiving the Same Event, Two Different ACK Modes
 
-Để nhìn thấy sự khác biệt mà không ảnh hưởng hệ thống thật, dùng **hai queue riêng**:
+To observe the difference without affecting real systems, use **two separate queues**:
 
 ```mermaid
 flowchart LR
-    P["Publisher<br/>một eventId"] --> E{"Topic exchange<br/>lab.guarantee.events"}
+    P["Publisher<br/>single eventId"] --> E{"Topic exchange<br/>lab.guarantee.events"}
     E -->|"commerce.order.created.v1"| A[("lab.guarantee.atmost")]
     E -->|"commerce.order.created.v1"| B[("lab.guarantee.atleast")]
     A --> C1["Consumer A<br/>autoAck=true"]
     B --> C2["Consumer B<br/>autoAck=false"]
 ```
 
-Mỗi lần publish `commerce.order.created.v1` đến **cả hai queue**. Điều này giúp quan sát **hai chiến lược nhận độc lập**; không nhầm với việc hai consumer cạnh tranh cùng một queue. Một message cùng `eventId` xuất hiện ở hai queue là **đúng thiết kế pub/sub**, không phải redelivery trùng.
+Each publish of `commerce.order.created.v1` arrives at **both queues**. This lets you observe **two independent consumption strategies**; do not confuse it with two competing consumers on the same queue. The same `eventId` appearing in two queues is **intentional pub/sub design**, not duplicate redelivery.
 
-### 7.1. Điều kiện thực hành
+### 7.1. Lab Prerequisites
 
-- RabbitMQ đang chạy ở `localhost:5672` và vhost `rabbitmq_lab` đã có.
-- Tài khoản `lab_student` có quyền `configure/write/read` phù hợp với tên `lab.*` trong vhost này.
-- Mật khẩu trong biến môi trường `RABBITMQ_PASSWORD`.
-- Java 17+, dependency `com.rabbitmq:amqp-client` và `com.fasterxml.jackson.core:jackson-databind` nếu chạy parser ở consumer.
-- Chỉ làm trên queue lab cô lập; **không purge, xóa hay cố ý crash** ứng dụng đang giữ dữ liệu quan trọng.
+- RabbitMQ running at `localhost:5672` with vhost `rabbitmq_lab` created.
+- Account `lab_student` with `configure/write/read` permissions matching `lab.*` in this vhost.
+- Password set in environment variable `RABBITMQ_PASSWORD`.
+- Java 17+, dependencies `com.rabbitmq:amqp-client` and `com.fasterxml.jackson.core:jackson-databind` if running the consumer parser.
+- Work only on isolated lab queues; **never purge, delete, or intentionally crash** applications holding critical data.
 
-Nếu Java chạy trong một container khác, `localhost` trỏ về chính container Java; đổi host thành địa chỉ RabbitMQ có thể truy cập từ mạng của ứng dụng.
+If Java runs inside another container, `localhost` points to the Java container itself; change the host to a RabbitMQ address reachable from the application's network.
 
-### 7.2. Publisher dùng confirms và return callback
+### 7.2. Publisher Using Confirms and Return Callback
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -439,14 +439,14 @@ public class DeliveryGuaranteePublisher {
 }
 ```
 
-**Đọc kết quả đúng:**
+**Reading the results correctly:**
 
-- Với hai queue/binding đúng, publisher nhận ACK theo confirm mode; sự kiện được định tuyến vào hai queue theo semantics RabbitMQ.
-- Nếu thay key thành một key không khớp và không có route thay thế, publisher có thể nhận **basic.return + publisher confirm ACK**. Không đánh dấu “đã được xử lý” chỉ vì có ACK.
-- Trong lab này message ID được tạo mới mỗi **lần gọi main** để dễ phân biệt. **Trong production, retry cùng một sự kiện phải giữ event ID gốc**, không tạo UUID mới khi confirm timeout.
-- Code dùng một publish mỗi channel, nên biến `returned` đơn giản vẫn phân biệt được trường hợp thiếu route. Với nhiều publish đồng thời, phải **tương quan return/confirm theo từng message**, ví dụ publisher seqNo, correlation ID và outbox.
+- With both queues/bindings intact, the publisher receives an ACK under confirm mode; the event is routed into both queues per RabbitMQ semantics.
+- If you change the key to a non-matching key with no alternate route, the publisher may receive **basic.return + publisher confirm ACK**. Do not mark it "processed" solely because of the ACK.
+- In this lab, a new message ID is generated on each **`main` invocation** for clarity. **In production, retries of the same event must keep the original event ID**, never creating a new UUID on confirm timeout.
+- The code uses one publish per channel, so a simple `returned` flag still distinguishes missing routes. With concurrent publishes, you must **correlate returns/confirms per message**, e.g., via publisher `seqNo`, correlation ID, and outbox.
 
-### 7.3. Consumer A: at-most-once với `autoAck=true`
+### 7.3. Consumer A: At-Most-Once with `autoAck=true`
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -476,13 +476,13 @@ public class AtMostOnceConsumer {
              Channel channel = conn.createChannel()) {
             String consumerTag = channel.basicConsume(
                     "lab.guarantee.atmost",
-                    true,  // broker không đợi basicAck
+                    true,  // broker does not wait for basicAck
                     (tag, delivery) -> {
                         System.out.println(
                                 new String(delivery.getBody(),
                                         StandardCharsets.UTF_8));
-                        // Thử xử lý hoặc mô phỏng lỗi tại đây.
-                        // Không gọi basicAck: subscription là no-ack.
+                        // Try processing or simulate an error here.
+                        // Do not call basicAck: subscription is no-ack.
                         observed.countDown();
                     },
                     tag -> observed.countDown());
@@ -496,9 +496,9 @@ public class AtMostOnceConsumer {
 }
 ```
 
-Với consumer này, RabbitMQ **không chờ kết quả của callback**. Nếu crash sau khi message được giao nhưng trước khi tác dụng phụ hoàn tất, queue không giữ trạng thái unacked để phát lại. **Không dùng chương trình này để xử lý hóa đơn hoặc thanh toán thật.**
+With this consumer, RabbitMQ **does not wait for the callback's outcome**. If it crashes after delivery but before side effects complete, the queue retains no unacked state to redeliver. **Never use this program to process real invoices or payments.**
 
-### 7.4. Consumer B: at-least-once với manual ACK
+### 7.4. Consumer B: At-Least-Once with Manual ACK
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -545,8 +545,8 @@ public class AtLeastOnceConsumer {
                                     delivery.getBody(),
                                     delivery.getProperties().getContentType());
 
-                            // DEMO: chỉ log. Production cần DB transaction,
-                            // dedupe bằng eventId và COMMIT trước ACK.
+                            // DEMO: log only. Production needs DB transaction,
+                            // dedupe by eventId, and COMMIT before ACK.
                             System.out.println(
                                     "Processed " + eventId
                                     + " redeliver="
@@ -555,8 +555,8 @@ public class AtLeastOnceConsumer {
                                  | IllegalArgumentException invalid) {
                             System.err.println(
                                     "Invalid message: " + invalid.getMessage());
-                            // Trong lab, reject không requeue.
-                            // Nếu chưa có DLX, message sẽ bị loại.
+                            // In lab, reject without requeue.
+                            // Without a DLX, message will be dropped.
                             try {
                                 channel.basicReject(deliveryTag, false);
                             } finally {
@@ -565,7 +565,7 @@ public class AtLeastOnceConsumer {
                             return;
                         }
 
-                        // ACK tách khỏi catch validate, tránh double ACK.
+                        // Keep ACK outside validation catch to avoid double ACK.
                         try {
                             channel.basicAck(deliveryTag, false);
                         } finally {
@@ -608,13 +608,13 @@ public class AtLeastOnceConsumer {
 }
 ```
 
-**Giới hạn quan trọng:** callback chỉ log message; đó **không phải DB commit**, và chương trình chưa triển khai idempotency bền vững. Đây là demo **cơ chế manual ACK**, không phải một consumer tài chính at-least-once hoàn chỉnh. Với dữ liệu lỗi, `basicReject(tag,false)` có thể loại message nếu queue chưa có DLX; phải cấu hình parking/DLQ trước khi dùng vào nghiệp vụ quan trọng.
+**Important limitation:** the callback only logs the message; that **is not a DB commit**, and the program does not yet implement durable idempotency. This is a demo of the **manual ACK mechanism**, not a complete financial at-least-once consumer. For invalid data, `basicReject(tag,false)` can drop the message if the queue has no DLX; configure parking/DLQ before using in critical workflows.
 
-**Lỗi của chính thao tác ACK** cần được theo dõi riêng. Không viết `catch(Exception) { basicReject(tag,false); }` bao quanh cả `basicAck`, vì khi ACK đã đến broker nhưng client bị mất kết nối, lệnh reject tiếp có thể dùng tag đã xử lý hoặc channel đã đóng.
+**Errors from the ACK operation itself** must be tracked separately. Never wrap `basicAck` inside `catch(Exception) { basicReject(tag,false); }`, because if the ACK reached the broker before the client lost its connection, the subsequent reject may act on an already-handled tag or closed channel.
 
-### 7.5. Quan sát hai queue
+### 7.5. Inspecting the Two Queues
 
-Với broker lab trong container `rabbitmq-lab`:
+With the lab broker in container `rabbitmq-lab`:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_exchanges -p rabbitmq_lab name type
@@ -622,31 +622,31 @@ docker exec rabbitmq-lab rabbitmqctl list_bindings -p rabbitmq_lab source_name d
 docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name type consumers messages_ready messages_unacknowledged
 ```
 
-**Thực hành theo thứ tự:**
+**Practice in order:**
 
-1. Chạy `DeliveryGuaranteePublisher` tạo topology và gửi một event.
-2. Chạy `AtMostOnceConsumer`, quan sát queue `lab.guarantee.atmost`.
-3. Chạy `AtLeastOnceConsumer`, quan sát queue `lab.guarantee.atleast`.
-4. Lặp lại với event ID mới; thêm một bước xử lý chậm trong lab để quan sát unacked ở consumer manual.
-5. Trong vhost cô lập, thử **kết thúc consumer khi đang xử lý nhưng trước ACK**: message manual-ack có thể được giao lại; message no-ack không có trạng thái unacked tương đương.
+1. Run `DeliveryGuaranteePublisher` to create the topology and send an event.
+2. Run `AtMostOnceConsumer`, observe queue `lab.guarantee.atmost`.
+3. Run `AtLeastOnceConsumer`, observe queue `lab.guarantee.atleast`.
+4. Repeat with a new event ID; add a slow processing step in the lab to observe unacked messages on the manual consumer.
+5. In the isolated vhost, try **terminating the consumer mid-processing before ACK**: the manual-ack message can be redelivered; the no-ack message has no equivalent unacked state.
 
-Nếu queue có message từ lần thử trước, consumer có thể đọc message cũ trước. **Không purge queue để đạt kết quả đẹp** nếu queue đang lưu dữ liệu có giá trị. Với ứng dụng thực, cần shutdown/recovery và quan sát toàn bộ quá trình thay vì một chương trình demo chờ tối đa 30 giây.
+If queues contain messages from prior runs, consumers may read older messages first. **Do not purge queues just for clean results** if a queue holds valuable data. Real applications require proper shutdown/recovery and full lifecycle observation rather than a demo waiting at most 30 seconds.
 
-## 8. Spring AMQP: `NONE`, `AUTO` và `MANUAL` không được đánh đồng
+## 8. Spring AMQP: `NONE`, `AUTO`, and `MANUAL` Must Not Be Conflated
 
-Spring Boot với `spring-boot-starter-amqp` cung cấp `@RabbitListener` và listener container. Cần phân biệt ba **acknowledgement mode** của Spring:
+Spring Boot with `spring-boot-starter-amqp` provides `@RabbitListener` and listener containers. Distinguish Spring's three **acknowledgement modes**:
 
-| Spring container mode | Nghĩa thực tế | Khi nào RabbitMQ coi delivery hoàn tất? |
+| Spring container mode | Practical meaning | When does RabbitMQ consider delivery complete? |
 |---|---|---|
-| `NONE` | Consumer dùng **AMQP no-ack** | Không chờ listener xử lý hoặc manual ACK; gần mô hình at-most-once |
-| `AUTO` | Spring container quyết định ACK/NACK sau khi listener trả về hoặc throw | Thường ACK khi listener chạy thành công, với retry/error policy của container |
-| `MANUAL` | Method listener hoặc logic ứng dụng gọi `basicAck`/`basicNack` | Tại thao tác ACK/NACK của code trên **channel nhận delivery** |
+| `NONE` | Consumer uses **AMQP no-ack** | Does not wait for listener processing or manual ACK; close to at-most-once |
+| `AUTO` | Spring container decides ACK/NACK after listener returns or throws | Usually ACKs when listener succeeds, per container retry/error policy |
+| `MANUAL` | Listener method or app logic calls `basicAck`/`basicNack` | At the code's ACK/NACK call on the **receiving channel** |
 
-**Spring `AUTO` không giống AMQP `autoAck=true`.** Đây là nhầm lẫn thường khiến người mới nghĩ Spring listener mặc định có thể mất job ngay sau khi broker đẩy. Trong Spring, `AUTO` thường dùng **manual acknowledgements ở tầng AMQP bên dưới**, nhưng framework chủ động gửi ACK sau method trả về thành công.
+**Spring `AUTO` is not the same as AMQP `autoAck=true`.** This is a common misconception leading beginners to think default Spring listeners lose jobs right after the broker pushes them. In Spring, `AUTO` normally uses **manual acknowledgements at the underlying AMQP layer**, while the framework sends the ACK after the method returns normally.
 
-### 8.1. Khai báo hai listener container trong Spring
+### 8.1. Declaring Two Listener Containers in Spring
 
-Nếu dùng Spring Boot/Spring AMQP theo cấu hình mẫu bên dưới:
+When using Spring Boot/Spring AMQP with the sample configuration below:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -683,9 +683,9 @@ class DeliveryGuaranteeListenerConfig {
 }
 ```
 
-**Thận trọng:** factory `NONE` không đợi consumer ACK; prefetch của manual ACK không tạo cùng giới hạn unacked khi dùng no-ack. Factory `MANUAL` với 2–4 consumer có thể xử lý nhiều delivery song song trên **cùng queue**; đó là cạnh tranh xử lý trong một consumer group, không tạo bản sao message cho từng instance.
+**Caution:** the `NONE` factory does not wait for consumer ACK; manual-ACK prefetch does not establish the same unacked limit under no-ack. The `MANUAL` factory with 2–4 consumers processes multiple deliveries concurrently from **the same queue**; that is competing consumption within one consumer group, not duplicating messages per instance.
 
-### 8.2. At-most-once Spring listener
+### 8.2. At-Most-Once Spring Listener
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -703,18 +703,18 @@ class BestEffortTelemetryListener {
                 message.getBody(), StandardCharsets.UTF_8);
         System.out.println("Best-effort event: " + text);
 
-        // KHÔNG gọi basicAck:
+        // DO NOT call basicAck:
         // AcknowledgeMode.NONE = AMQP no-ack.
-        // Nếu xử lý thất bại, không kỳ vọng RabbitMQ redeliver.
+        // If processing fails, do not expect RabbitMQ to redeliver.
     }
 }
 ```
 
-Ví dụ chỉ log telemetry, **không an toàn cho hóa đơn**. Việc listener ném exception sau khi broker giao message sẽ không làm delivery tự có cơ chế manual-ack redelivery, vì subscription đã chọn `NONE`.
+This example only logs telemetry and is **unsafe for invoicing**. Throwing an exception after the broker delivers the message will not trigger manual-ack redelivery because the subscription selected `NONE`.
 
-### 8.3. DDL cho idempotent Billing consumer
+### 8.3. DDL for an Idempotent Billing Consumer
 
-Để nhận at-least-once mà **không tạo hóa đơn trùng**, ví dụ PostgreSQL:
+To consume at-least-once **without creating duplicate invoices**, PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_messages (
@@ -731,15 +731,15 @@ CREATE TABLE invoices (
 );
 ```
 
-**Vai trò từng ràng buộc:**
+**Role of each constraint:**
 
-- `PRIMARY KEY(consumer_group,event_id)` ngăn cùng consumer group xử lý một event hai lần.
-- `UNIQUE(order_id)` bảo vệ nghiệp vụ **một đơn hàng chỉ có một hóa đơn**, kể cả khi hai event ID khác nhau yêu cầu tạo hóa đơn cho cùng `orderId`.
-- Hai thao tác lưu processed ID và hóa đơn phải ở **cùng DB transaction** để rollback cùng nhau khi lỗi.
+- `PRIMARY KEY(consumer_group,event_id)` prevents the same consumer group from processing an event twice.
+- `UNIQUE(order_id)` enforces the business invariant **one order has only one invoice**, even if two different event IDs request invoice creation for the same `orderId`.
+- Writing the processed ID and the invoice must occur in the **same DB transaction** so both roll back together on failure.
 
-Nếu Billing xử lý xong `evt-1001`, Notification **không được** lấy trạng thái đó để kết luận chính nó đã gửi thông báo: mỗi consumer group ghi nhận tiến độ riêng.
+If Billing finishes processing `evt-1001`, Notification **must not** use that status to conclude it already sent the notification: each consumer group records its own progress.
 
-### 8.4. Transaction service có dấu chống trùng
+### 8.4. Transaction Service with Duplicate Guard
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -768,8 +768,8 @@ class BillingTransactionService {
                 "billing", event.eventId());
 
         if (inserted == 0) {
-            // Trùng eventId trong cùng consumer group:
-            // không lập hóa đơn lần nữa.
+            // Duplicate eventId in the same consumer group:
+            // do not create the invoice again.
             return;
         }
 
@@ -777,15 +777,15 @@ class BillingTransactionService {
                 "INSERT INTO invoices (order_id, total_vnd) VALUES (?, ?)",
                 event.orderId(), event.totalVnd());
 
-        // Khi INSERT invoice lỗi, @Transactional rollback
-        // cả dấu processed_messages, không ACK oan.
+        // When INSERT invoice fails, @Transactional rolls back
+        // the processed_messages marker too, avoiding a false ACK.
     }
 }
 ```
 
-`@Transactional` trên bean service riêng có hiệu lực khi được gọi qua Spring proxy và transaction manager được cấu hình đúng. Trong production, phải có database migration, giới hạn kết nối, timeout, phân loại `DataAccessException` và kiểm thử cạnh tranh hai worker.
+`@Transactional` on a separate service bean takes effect when called through a Spring proxy with a properly configured transaction manager. Production requires database migrations, connection limits, timeouts, `DataAccessException` classification, and two-worker concurrency testing.
 
-### 8.5. At-least-once Spring listener: validate → commit → ACK
+### 8.5. At-Least-Once Spring Listener: Validate → Commit → ACK
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -824,25 +824,25 @@ class BillingAtLeastOnceListener {
         try {
             event = parse(message);
         } catch (InvalidMessageException invalid) {
-            // Chỉ dùng khi queue có DLX/parking phù hợp.
-            // Nếu chưa có DLX, message có thể bị loại.
+            // Only use when queue has an appropriate DLX/parking setup.
+            // Without a DLX, the message may be discarded.
             channel.basicReject(tag, false);
             return;
         }
 
         try {
-            // Gọi bean khác, để DB commit trước khi return.
+            // Call another bean so DB commits before returning.
             service.apply(event);
         } catch (TransientDataAccessException transientDbProblem) {
-            // Chỉ lab: nhóm lỗi DB tạm thời có thể retry.
-            // Production PHẢI có backoff/giới hạn retry để tránh loop.
+            // Lab only: transient DB errors can be retried.
+            // Production MUST have backoff/retry limits to prevent loops.
             channel.basicNack(tag, false, true);
             return;
         }
 
-        // Thành công hoặc duplicate đã được xác minh:
-        // ACK đúng delivery trên CHÍNH channel nhận.
-        // Không catch lỗi ACK rồi reject delivery lần nữa.
+        // Success or verified duplicate:
+        // ACK exact delivery on the SAME receiving channel.
+        // Do not catch ACK errors and reject the delivery again.
         channel.basicAck(tag, false);
     }
 
@@ -886,18 +886,18 @@ class BillingAtLeastOnceListener {
 }
 ```
 
-**Trình tự quyết định:**
+**Decision sequence:**
 
-1. Listener nhận delivery trên queue `lab.guarantee.atleast`.
-2. Đọc `deliveryTag` của **delivery hiện tại**, không lấy tag từ message trước.
-3. Parse JSON/schema; payload cố định lỗi sẽ reject không requeue **theo chính sách cần có DLX**.
-4. `service.apply` chèn dấu event và hóa đơn cùng transaction; nếu duplicate sẽ không tạo hóa đơn nữa.
-5. Sau commit, listener gọi `basicAck(tag,false)`.
-6. Với lỗi database thuộc nhánh được minh họa, code requeue. **Trong production không nên dùng requeue tức thì như chính sách retry duy nhất**; dùng delay/backoff, giới hạn số lần và nhánh DLQ.
+1. Listener receives a delivery on queue `lab.guarantee.atleast`.
+2. Read the `deliveryTag` of the **current delivery**, not a tag from a previous message.
+3. Parse JSON/schema; permanently invalid payloads reject without requeue **under a policy requiring a DLX**.
+4. `service.apply` inserts the event marker and invoice in the same transaction; duplicates do not create another invoice.
+5. After commit, the listener calls `basicAck(tag,false)`.
+6. For database errors matching the illustrated branch, the code requeues. **In production, do not use immediate requeue as the sole retry policy**; use delay/backoff, attempt limits, and a DLQ branch.
 
-**Giới hạn của code:** chỉ `TransientDataAccessException` được bắt để thử lại ngay trong lab. Các lỗi như vi phạm unique constraint, ngoại lệ nghiệp vụ, kết quả transaction DB chưa rõ, lỗi ACK/channel và graceful shutdown cần **error handler/parking/retry policy riêng**; không để delivery unacked vĩnh viễn hoặc retry nóng. Đây là bài lab minh họa ranh giới xử lý, không phải một hệ thống tài chính production hoàn chỉnh.
+**Code limitations:** only `TransientDataAccessException` is caught for immediate retry in the lab. Errors such as unique constraint violations, business exceptions, uncertain DB transaction outcomes, ACK/channel errors, and graceful shutdown require dedicated **error handler/parking/retry policies**; never leave deliveries unacked indefinitely or hot-retrying. This lab illustrates processing boundaries, not a complete production financial system.
 
-### 8.6. Cấu hình kết nối, acknowledgement và confirms
+### 8.6. Connection, Acknowledgement, and Confirms Configuration
 
 ```yaml
 spring:
@@ -913,11 +913,11 @@ spring:
       mandatory: true
 ```
 
-Các listener ở trên chọn **factory tường minh** qua `containerFactory`. Nếu thay bằng Spring Boot auto-configured `simple` container, có thể cấu hình `spring.rabbitmq.listener.simple.acknowledge-mode`, `prefetch`, `concurrency` v.v. Không để cấu hình YAML và factory riêng mâu thuẫn rồi không biết listener đang dùng mode nào.
+The listeners above select an **explicit factory** via `containerFactory`. If replaced with Spring Boot's auto-configured `simple` container, configure `spring.rabbitmq.listener.simple.acknowledge-mode`, `prefetch`, `concurrency`, etc. Avoid conflicting YAML settings and custom factories that make it unclear which mode a listener uses.
 
-### 8.7. Spring publisher: confirm và return là hai kết quả khác nhau
+### 8.7. Spring Publisher: Confirm and Return Are Two Distinct Outcomes
 
-Với `RabbitTemplate`, tạo `CorrelationData` để theo dõi từng publish:
+With `RabbitTemplate`, create `CorrelationData` to track each publish:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -928,7 +928,7 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
-// Đặt trong bean publisher có RabbitTemplate được inject.
+// Placed inside a publisher bean with RabbitTemplate injected.
 String eventId = "evt-1001";
 String json = """
         {"eventId":"evt-1001","orderId":"ord-9001",
@@ -957,40 +957,40 @@ if (!confirm.isAck()) {
 }
 if (correlation.getReturned() != null) {
     throw new IllegalStateException(
-            "Broker ACK nhưng message không route được");
+            "Broker ACKed but message could not be routed");
 }
-// Đã qua bước xác nhận broker/routing tối thiểu,
-// KHÔNG suy ra Billing đã ghi hóa đơn.
+// Passed minimum broker/routing confirmation step,
+// DO NOT infer Billing has recorded the invoice.
 ```
 
-Đây là **mảnh code trong một phương thức** có biến `template`; không phải class Java độc lập. Timeout của `get` phải được đưa vào trạng thái **UNKNOWN**, không kết luận message chắc chắn chưa được broker nhận. Khi publish nhiều message cùng lúc, mỗi lần publish cần correlation ID riêng để không nhầm confirm/return.
+This is a **code fragment inside a method** holding a `template` variable, not a standalone Java class. Timeouts from `get` must transition to **UNKNOWN** rather than concluding the message definitely did not reach the broker. When publishing multiple messages concurrently, each publish needs a distinct correlation ID so confirms/returns are not mixed up.
 
-Nếu dùng `MessageDeliveryMode.PERSISTENT` trong Spring, nên đặt nó tường minh khi hợp đồng yêu cầu; không phụ thuộc một giả định chưa được kiểm tra về message converter. Đồng thời cần consumer idempotency và transactional outbox khi cần độ tin cậy xuyên DB/publisher.
+When using `MessageDeliveryMode.PERSISTENT` in Spring, set it explicitly when the contract requires it; do not rely on unverified assumptions about a message converter. Also pair with consumer idempotency and transactional outbox when cross-DB/publisher reliability is needed.
 
-## 9. Retry và dead-letter: bảo đảm giao nhận không phải vòng lặp vô hạn
+## 9. Retry and Dead-Letter: Delivery Guarantees Are Not Infinite Loops
 
-Consumer xử lý message at-least-once có thể đối mặt với hai nhóm lỗi rất khác nhau:
+An at-least-once consumer may encounter two very different error categories:
 
-- **Lỗi cố định:** JSON sai định dạng, schema version không hỗ trợ, thiếu khóa nghiệp vụ bắt buộc.
-- **Lỗi tạm thời:** DB mất kết nối, cổng email bị giới hạn tốc độ, API timeout, hệ thống phụ thuộc tạm quá tải.
+- **Permanent errors:** malformed JSON, unsupported schema version, missing required business keys.
+- **Transient errors:** DB disconnected, email gateway rate-limited, API timeout, downstream temporarily overloaded.
 
-Nếu mọi exception đều dẫn đến `basicNack(tag,false,true)`, một payload lỗi cố định có thể được giao lại gần như ngay lập tức, chiếm CPU và gây **retry storm**.
+If every exception leads to `basicNack(tag,false,true)`, a permanently invalid payload can be redelivered almost immediately, consuming CPU and causing a **retry storm**.
 
-### 9.1. Ma trận quyết định trong consumer
+### 9.1. Consumer Decision Matrix
 
-| Trạng thái nghiệp vụ | Quyết định điển hình | Vì sao? |
+| Business outcome | Typical decision | Why? |
 |---|---|---|
-| Xử lý và DB commit thành công | `basicAck(tag,false)` | Trách nhiệm consumer đã hoàn tất |
-| Event đã xử lý bởi đúng consumer group | `basicAck(tag,false)` | Dedupe thành công, không tạo tác dụng phụ lần hai |
-| JSON/contract sai vĩnh viễn | `basicReject(tag,false)` **nếu DLX đã có** | Chuyển parking/DLQ để điều tra thay vì requeue nóng |
-| Phụ thuộc tạm lỗi, có retry scheduler | Đưa vào retry có backoff và lưu trạng thái/confirm | Tách thời gian chờ khỏi queue chính |
-| Phụ thuộc tạm lỗi, chưa có retry có độ trễ | Chọn giải pháp an toàn theo policy; không tự ACK mất message | Cần thiết kế trước khi chạy production |
-| Quá số lần thử hoặc quá deadline | Parking/DLQ + alert và replay theo hợp đồng | Không chiếm dụng vô hạn tài nguyên |
-| ACK/connection mất sau DB commit | Để broker redeliver nếu cần, dedupe lần sau | Không ACK lại tag cũ trên channel khác |
+| Processing and DB commit succeeded | `basicAck(tag,false)` | Consumer responsibility complete |
+| Event already processed by this consumer group | `basicAck(tag,false)` | Deduplication succeeded, no duplicate side effect |
+| Permanently invalid JSON/contract | `basicReject(tag,false)` **if DLX exists** | Move to parking/DLQ for investigation instead of hot requeue |
+| Transient dependency failure, retry scheduler available | Route to backoff retry and persist state/confirm | Separate waiting time from main queue |
+| Transient failure, no delayed retry configured | Pick safe policy; do not ACK and lose message | Must be designed before production |
+| Exceeded max attempts or deadline | Parking/DLQ + alert and replay per contract | Avoid consuming resources indefinitely |
+| ACK/connection lost after DB commit | Let broker redeliver if needed, dedupe next time | Never re-ACK old tag on another channel |
 
-### 9.2. Dead-letter queue phải có topology thực
+### 9.2. A Dead-Letter Queue Must Have Real Topology
 
-Một queue chỉ đưa message vào DLQ nếu được cấu hình **dead-letter exchange** với đích phù hợp; `basicReject(...,false)` không tự tạo DLX/queue.
+A queue only routes messages to a DLQ if configured with a **dead-letter exchange** and valid target; `basicReject(...,false)` does not auto-create a DLX/queue.
 
 ```mermaid
 flowchart LR
@@ -999,72 +999,72 @@ flowchart LR
     C -->|"success + ACK"| S["Business state committed"]
     C -->|"reject/no requeue"| DLX{"Dead-letter exchange"}
     DLX --> DLQ[("Parking / DLQ")]
-    DLQ --> R["Điều tra, sửa lỗi,<br/>replay có kiểm soát"]
+    DLQ --> R["Investigate, fix,<br/>controlled replay"]
 ```
 
-Những điều cần kiểm tra:
+Items to verify:
 
-1. DLX/queue DLQ/binding đã có và đúng routing key.
-2. Queue có DLX policy/arguments áp dụng như mong muốn.
-3. Quyền, retention, giới hạn tải và độ bền của DLQ phù hợp.
-4. Message bị dead-letter còn đủ `eventId`, schema/version, nguyên nhân để điều tra.
-5. Có **quy trình replay** sau khi sửa nguồn lỗi hoặc nâng consumer.
+1. DLX, DLQ, and binding exist with the right routing key.
+2. Queue has the intended DLX policy/arguments applied.
+3. Permissions, retention, load limits, and durability of the DLQ are appropriate.
+4. Dead-lettered messages retain `eventId`, schema/version, and reason for investigation.
+5. A **replay procedure** exists after fixing the root cause or upgrading the consumer.
 
-Với một số queue type/cấu hình, RabbitMQ có cơ chế **at-least-once dead-lettering** để tăng độ tin cậy đường dead-letter; cần đối chiếu loại queue, phiên bản và điều kiện bật. Không mặc định mọi lần dead-letter đều là transaction bền vững không thể mất.
+For certain queue types/configurations, RabbitMQ offers **at-least-once dead-lettering** to strengthen dead-letter transfer reliability; check the queue type, version, and enablement prerequisites. Do not assume every dead-letter transfer is an unbreakable durable transaction by default.
 
-### 9.3. Retry trì hoãn thay vì requeue ngay
+### 9.3. Delayed Retry Instead of Immediate Requeue
 
-Có thể thiết kế retry bằng queue có TTL + DLX, scheduler hoặc một outbox retry. Luồng ý tưởng:
+Retries can be built using TTL + DLX queues, a scheduler, or a retry outbox. Conceptual flow:
 
 ```text
-Work queue → consumer gặp lỗi transient
-     → ghi/truyền yêu cầu retry an toàn
-     → retry queue/scheduler giữ đến thời điểm tiếp theo
-     → route lại work queue
-     → consumer xử lý lần tiếp theo
+Work queue → consumer hits transient error
+     → safely record/forward retry request
+     → retry queue/scheduler holds until next attempt time
+     → route back to work queue
+     → consumer runs next attempt
 
-Nếu hết số lượt → parking/DLQ → cảnh báo/điều tra
+If attempts exhausted → parking/DLQ → alert/investigate
 ```
 
-**Cẩn thận khi consumer tự republish vào retry exchange:** nếu app ACK message gốc **trước khi** retry được broker xác nhận, có thể mất message. Nếu retry được broker xác nhận nhưng ACK message gốc bị mất, có thể có **hai bản sao**. Vì vậy cần publisher confirms, event ID ổn định, cơ chế lưu trạng thái và idempotency.
+**Be careful when a consumer republishes to a retry exchange itself:** if the app ACKs the original message **before** the retry publish is confirmed by the broker, messages can be lost. If the retry is confirmed by the broker but the original ACK is lost, **two copies** may exist. Therefore, publisher confirms, stable event IDs, state persistence, and idempotency are required.
 
-**Không có “exactly once republish + ack” tự động** chỉ bằng một cặp lệnh `basicPublish` và `basicAck` trên các channel.
+**There is no automatic "exactly-once republish + ack"** from a pair of `basicPublish` and `basicAck` calls across channels.
 
-### 9.4. Chính sách kết thúc retry
+### 9.4. Retry Termination Policy
 
-Với lỗi tạm thời, định nghĩa:
+For transient failures, define:
 
-- Số lần thử tối đa và thời gian tối đa cho một yêu cầu.
-- Backoff (có thể lũy tiến) và jitter.
-- Khóa idempotency không đổi trong mọi lần thử cùng event.
-- Những mã lỗi **không nên thử lại** (schema, quyền, yêu cầu nghiệp vụ sai).
-- Parking queue/DLQ và đội/thiết bị cảnh báo chịu trách nhiệm.
-- Quy trình đối soát trường hợp API ngoài timeout nhưng thực ra đã thành công.
+- Maximum attempt count and maximum total duration for a request.
+- Backoff (often exponential) and jitter.
+- Unchanging idempotency key across all attempts for the same event.
+- Error codes that **must not be retried** (schema, authorization, invalid business request).
+- Parking queue/DLQ and responsible alerting team/channel.
+- Reconciliation workflow when an external API timed out yet actually succeeded.
 
-Nếu retry dừng ở DLQ và không có người/worker sửa lỗi, **at-least-once delivery attempt không đồng nghĩa cuối cùng đã tạo hóa đơn**. Hợp đồng nghiệp vụ phải nêu rõ thời hạn và cơ chế hoàn tất.
+If retries stop in a DLQ and no person/worker resolves it, **at-least-once delivery attempts do not mean the invoice was eventually created**. Business contracts must specify deadlines and completion mechanisms.
 
-## 10. Bảo đảm từ Order DB đến Billing DB: outbox và inbox
+## 10. Guarantees from Order DB to Billing DB: Outbox and Inbox
 
-Chỉ có publisher confirms không giải quyết được trường hợp Order Service **commit đơn hàng thành công nhưng process crash trước khi bắt đầu publish**.
+Publisher confirms alone do not solve the case where Order Service **commits the order successfully, then the process crashes before starting the publish**.
 
 ```text
 Order DB: COMMIT order SUCCESS
           ↓
-   process crash
+    process crash
           ↓
-basicPublish chưa từng được gọi
+basicPublish was never called
 
-Publisher confirms không có lần publish nào để xác nhận.
+Publisher confirms have no publish attempt to confirm.
 ```
 
-### 10.1. Transactional outbox
+### 10.1. Transactional Outbox
 
-Một cách thiết kế:
+One design approach:
 
-1. Trong **một transaction Order DB**, ghi order và một record `outbox_events` chứa event.
-2. Outbox worker lấy record `PENDING`, publish đến RabbitMQ và theo dõi confirm/return.
-3. Chỉ đánh dấu `SENT` khi broker đã xác nhận theo điều kiện tối thiểu và không có return trái hợp đồng.
-4. Nếu timeout/mất connection, record được giữ để retry cùng `eventId`.
+1. Within **one Order DB transaction**, write the order and an `outbox_events` record containing the event.
+2. An outbox worker fetches `PENDING` records, publishes to RabbitMQ, and tracks confirms/returns.
+3. Mark `SENT` only when the broker confirms under minimum conditions with no contract-violating return.
+4. On timeout/disconnect, keep the record to retry with the same `eventId`.
 
 ```mermaid
 flowchart LR
@@ -1076,10 +1076,10 @@ flowchart LR
     BQ --> BC["Billing consumer"]
     BC --> BT["DB transaction:<br/>processed-event + invoice"]
     BT --> BD[("Billing DB")]
-    BC -.->|"ACK sau commit"| BQ
+    BC -.->|"ACK after commit"| BQ
 ```
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -1093,7 +1093,7 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Với bảng `orders` đã tồn tại theo hệ thống:
+With an existing `orders` table matching your system:
 
 ```sql
 BEGIN;
@@ -1113,101 +1113,101 @@ VALUES (
 COMMIT;
 ```
 
-*Lưu ý:* DDL `orders` và cách chọn record outbox không được trình bày trong snippet; hệ thống thực cần migration, worker lock/lease và giới hạn retry phù hợp.
+*Note:* `orders` DDL and outbox record polling/claiming logic are omitted from this snippet; real systems need migrations, worker locks/leases, and retry limits.
 
-### 10.2. Tại sao outbox vẫn phát trùng?
+### 10.2. Why Does an Outbox Still Emit Duplicates?
 
 ```text
 Outbox PENDING
-  → worker publish evt-1001
-  → broker ACK
-  → worker crash trước khi update SENT
-  → worker khác publish lại evt-1001
+  → worker publishes evt-1001
+  → broker ACKs
+  → worker crashes before updating SENT
+  → another worker republishes evt-1001
 ```
 
-Để không mất event, worker có thể phải retry; để không lập hai hóa đơn, Billing phải **idempotent**. Outbox không biến tổng thể thành exactly-once delivery. Nó thu hẹp nguy cơ mất event trước publish và hỗ trợ **at-least-once publication**, chấp nhận khả năng duplicate có kiểm soát.
+To avoid losing events, the worker may have to retry; to avoid creating two invoices, Billing must be **idempotent**. An outbox does not turn the overall flow into exactly-once delivery. It narrows the pre-publish loss risk and supports **at-least-once publication**, accepting controlled duplicates.
 
-### 10.3. Inbox/processed-event ở consumer
+### 10.3. Consumer Inbox / Processed-Event Table
 
-Trong Billing DB, dùng bảng `processed_messages` với khóa `(consumer_group,event_id)` như phần Spring AMQP. Khi cùng `evt-1001` đến lại:
+In the Billing DB, use `processed_messages` keyed by `(consumer_group,event_id)` as in the Spring AMQP section. When `evt-1001` arrives again:
 
-- Nếu chưa có dấu processed, transaction tạo invoice và dấu.
-- Nếu đã có dấu, consumer không tạo lại invoice; vẫn ACK delivery.
-- Nếu insert invoice thất bại, transaction rollback cả dấu, để lần thử sau không bỏ qua tác vụ chưa hoàn tất.
+- If no processed marker exists, the transaction creates the invoice and the marker.
+- If the marker exists, the consumer skips creating the invoice and still ACKs the delivery.
+- If inserting the invoice fails, the transaction rolls back the marker too so future attempts do not skip unfinished work.
 
-**Không chỉ dùng `SELECT EXISTS` trước khi insert như bảo vệ duy nhất**: hai consumer có thể cùng nhìn thấy chưa có. Dùng unique constraint và transaction xử lý cạnh tranh.
+**Do not rely solely on `SELECT EXISTS` before inserting**: two consumers can both see no record. Use a unique constraint and transaction to handle concurrency.
 
-### 10.4. Hệ thống ngoài DB thì sao?
+### 10.4. What About External Systems Beyond the DB?
 
-Nếu consumer cần thu tiền qua cổng thanh toán:
+If the consumer must charge money via a payment gateway:
 
-- Dùng **idempotency key** phía provider khi được hỗ trợ.
-- Khi HTTP timeout, **đối soát** kết quả trước khi quyết định thu lại.
-- Ghi trạng thái workflow và dùng outbox cho lệnh cần gửi sau commit.
-- Giới hạn retry, tránh tạo yêu cầu thanh toán mới với khóa khác cho cùng nghĩa vụ.
+- Use a provider-side **idempotency key** when supported.
+- On HTTP timeout, **reconcile** the outcome before deciding to charge again.
+- Persist workflow state and use an outbox for commands needed after commit.
+- Cap retries and avoid generating a new payment request with a different key for the same obligation.
 
-Không thể bao một HTTP call, RabbitMQ `basicAck` và PostgreSQL transaction thành một giao dịch toàn cục chỉ bằng chế độ ACK.
+An HTTP call, RabbitMQ `basicAck`, and a PostgreSQL transaction cannot be wrapped into one global transaction using ACK modes alone.
 
-## 11. Những điểm dễ nhầm giữa at-most-once và at-least-once
+## 11. Common Confusions Between At-Most-Once and At-Least-Once
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Claim | True or false? | Explanation |
 |---|---|---|
-| “`autoAck=true` giúp broker thử lại khi callback lỗi.” | **Sai** | Broker không đợi manual ACK để biết callback thành công |
-| “Spring `acknowledge-mode: auto` tương đương AMQP `autoAck=true`.” | **Sai** | Spring AUTO thường ACK sau listener thành công |
-| “Manual ACK sau commit thì không có duplicate.” | **Sai** | ACK có thể mất sau commit; redelivery cần dedupe |
-| “Quorum queue bảo đảm producer gửi một lần duy nhất.” | **Sai** | Producer retry sau UNKNOWN có thể publish trùng |
-| “Persistent message + durable queue + confirms là mọi thứ cần cho at-least-once end-to-end.” | **Sai** | Còn topology, outbox, ACK, consumer, retention, DLQ, idempotency |
-| “Publisher confirm ACK chứng minh Billing đã xử lý.” | **Sai** | Confirm chỉ ở broker boundary |
-| “Message bị return vẫn có thể nhận publisher confirm ACK.” | **Đúng** | Broker có thể ACK vì đã xử lý publish nhưng không route |
-| “Có thể gửi đến nhiều queue bằng một topic exchange.” | **Đúng** | Khi nhiều binding khớp, mỗi queue phù hợp nhận bản sao |
-| “Một queue có ba consumer làm cả ba nhận cùng message.” | **Sai** | Họ thường là competing consumers, chia delivery |
-| “Không có DLX thì reject với requeue=false có thể làm mất message.” | **Đúng** | Message có thể bị loại |
-| “At-least-once delivery và một hóa đơn được tạo đúng một lần có thể cùng tồn tại.” | **Đúng** | Nhờ idempotent business transaction |
-| “Thêm queue mới có thể đọc lại mọi event tuần trước.” | **Sai** | Queue thông thường không tự replay lịch sử |
+| "`autoAck=true` makes the broker retry when the callback fails." | **False** | The broker does not wait for manual ACK to know whether the callback succeeded |
+| "Spring `acknowledge-mode: auto` equals AMQP `autoAck=true`." | **False** | Spring `AUTO` normally ACKs after listener success |
+| "Manual ACK after commit eliminates duplicates." | **False** | ACK can be lost after commit; redelivery requires dedupe |
+| "Quorum queues guarantee the producer sends only once." | **False** | Producer retries after UNKNOWN can publish duplicates |
+| "Persistent message + durable queue + confirms are all you need for end-to-end at-least-once." | **False** | Also requires topology, outbox, ACK, consumer, retention, DLQ, idempotency |
+| "Publisher confirm ACK proves Billing processed the event." | **False** | Confirm only covers the broker boundary |
+| "A returned message can still receive a publisher confirm ACK." | **True** | Broker may ACK handling the publish even though it was unroutable |
+| "A single topic exchange can deliver to multiple queues." | **True** | When multiple bindings match, each matching queue receives a copy |
+| "Three consumers on one queue all receive the same message." | **False** | They are typically competing consumers sharing deliveries |
+| "Without a DLX, rejecting with `requeue=false` can lose the message." | **True** | The message may be discarded |
+| "At-least-once delivery and creating an invoice once can coexist." | **True** | Through idempotent business transactions |
+| "Adding a new queue lets it read all events from last week." | **False** | Standard queues do not replay historical events automatically |
 
-## 12. Vận hành và bảo mật khi dùng at-least-once
+## 12. Operations and Security Under At-Least-Once
 
-### 12.1. Theo dõi trạng thái queue/consumer
+### 12.1. Monitoring Queue and Consumer Health
 
-| Metric | Dấu hiệu | Câu hỏi cần điều tra |
+| Metric | Symptom | Questions to investigate |
 |---|---|---|
-| `messages_ready` tăng | Delivery còn chờ | Consumer có sống? Throughput xử lý có theo kịp? |
-| `messages_unacknowledged` tăng | Đã giao nhưng chưa ACK | DB/API chậm, worker kẹt, prefetch lớn hay quên ACK? |
-| Redelivery rate tăng | Message được phát lại nhiều | Lỗi mạng/consumer, nack/requeue loop, thời gian commit? |
-| DLQ depth/rate tăng | Nhiều message bị từ chối/hết retry | Schema version, lỗi dữ liệu, quyền, phụ thuộc? |
-| Publisher confirm timeout | Broker ACK chậm hoặc mất kết nối | Disk, quorum, network, outstanding, flow control? |
-| `basic.return`/NO_ROUTE tăng | Không có queue đích phù hợp | Binding sai, queue mới chưa tạo, route đổi version? |
-| Dedupe hit rate tăng | Sự kiện đã xử lý được gửi lại | Producer retry, loss of ACK, concurrency? |
-| DB unique violation/rollback tăng | Nghiệp vụ bị cạnh tranh hoặc dữ liệu mâu thuẫn | Sự kiện trùng, lỗi producer, đồng bộ liên dịch vụ? |
+| `messages_ready` rising | Deliveries waiting | Are consumers alive? Is processing throughput keeping up? |
+| `messages_unacknowledged` rising | Delivered but unACKed | Slow DB/API, stuck workers, oversized prefetch, or forgotten ACKs? |
+| Redelivery rate rising | Frequent message redeliveries | Network/consumer errors, nack/requeue loops, commit latency? |
+| DLQ depth/rate rising | Many rejected / retry-exhausted messages | Schema version, bad data, permissions, dependencies? |
+| Publisher confirm timeouts | Slow broker ACKs or disconnects | Disk, quorum, network, outstanding count, flow control? |
+| `basic.return` / `NO_ROUTE` rising | No matching destination queue | Wrong binding, uncreated new queue, versioned route change? |
+| Dedupe hit rate rising | Already-processed events arriving again | Producer retries, lost ACKs, concurrency? |
+| DB unique violations / rollbacks rising | Contention or conflicting data | Duplicate events, producer bugs, cross-service sync? |
 
-Đừng chỉ nhìn `messages_ready=0` và kết luận “chưa bao giờ có message”: consumer có thể nhận/ACK rất nhanh. Ngược lại `messages_unacknowledged` cao không tự có nghĩa mất dữ liệu nhưng có thể báo quá tải hoặc bị kẹt.
+Do not look solely at `messages_ready=0` and conclude "no messages ever arrived": consumers may receive and ACK very rapidly. Conversely, high `messages_unacknowledged` does not automatically mean data loss, though it may indicate overload or stalled consumers.
 
-### 12.2. Prefetch và số consumer
+### 12.2. Prefetch and Consumer Concurrency
 
-`basicQos(10)` với manual ACK thường giới hạn số delivery chưa xác nhận **theo consumer** trong RabbitMQ. Khi consumer đầy credit, broker tạm không push thêm cho consumer đó cho đến khi có ACK/NACK giải phóng chỗ.
+`basicQos(10)` with manual ACK normally limits unacknowledged deliveries **per consumer** in RabbitMQ. Once a consumer hits its credit limit, the broker pauses pushing more messages to that consumer until an ACK/NACK frees a slot.
 
-Thiết kế nên xét cùng:
+Design should jointly evaluate:
 
-- Số consumer và thread xử lý.
-- Số connection đến DB, latency transaction, rate limit của API ngoài.
-- Dung lượng queue, throughput publisher và confirm latency.
-- Memory/disk alarms, network, sức khỏe quorum cluster.
-- Thời gian phục hồi khi một consumer bị kill hoặc một node broker mất.
+- Consumer count and processing threads.
+- DB connection pool size, transaction latency, external API rate limits.
+- Queue capacity, publisher throughput, and confirm latency.
+- Memory/disk alarms, network stability, and quorum cluster health.
+- Recovery time when a consumer is killed or a broker node is lost.
 
-**At-least-once không đồng nghĩa phải tăng prefetch thật lớn.** Prefetch quá cao có thể khiến một instance giữ nhiều message chưa xử lý, tăng tài nguyên in-flight và tạo đợt redelivery lớn khi nó chết.
+**At-least-once does not mean setting prefetch huge.** Excessively high prefetch lets one instance hold many unprocessed messages, inflates in-flight memory, and causes a massive redelivery wave if it dies.
 
-### 12.3. Bảo mật và quyền truy cập
+### 12.3. Security and Access Control
 
-- Dùng **virtual host** để tách môi trường/nhóm ứng dụng.
-- Cấp `write` trên exchange cho publisher, `read` trên queue cho consumer; chỉ cấp `configure` cho thành phần thực sự sở hữu topology.
-- Không dùng `guest` để truy cập từ xa nếu broker đang áp dụng chính sách mặc định giới hạn localhost.
-- Dùng TLS/credential quản lý qua secrets, không hardcode mật khẩu trong code/repo.
-- Bảo vệ DLQ, logs và outbox vì chúng có thể chứa payload nhạy cảm.
-- Giới hạn dữ liệu log: ưu tiên `eventId`, queue, routing key, schemaVersion, trạng thái confirm/ACK, loại lỗi; không in toàn bộ thông tin khách hàng.
+- Use **virtual hosts** to isolate environments and application groups.
+- Grant `write` on exchanges to publishers, `read` on queues to consumers; grant `configure` only to components that truly own topology.
+- Do not use `guest` for remote access when the broker enforces default localhost-only restrictions.
+- Use TLS and manage credentials via secrets; never hardcode passwords in code or repositories.
+- Protect DLQs, logs, and outbox tables as they may hold sensitive payloads.
+- Limit logged fields: prefer `eventId`, queue, routing key, `schemaVersion`, confirm/ACK status, and error type; avoid printing full customer data.
 
-### 12.4. Các lệnh quan sát trong vhost lab
+### 12.4. Inspection Commands in the Lab Vhost
 
-Nếu RabbitMQ chạy trong container `rabbitmq-lab`:
+If RabbitMQ runs in container `rabbitmq-lab`:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_exchanges -p rabbitmq_lab name type durable
@@ -1216,194 +1216,194 @@ docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name type consu
 docker exec rabbitmq-lab rabbitmqctl list_consumers -p rabbitmq_lab
 ```
 
-Chỉ chạy trên broker bạn có quyền quản trị và vhost lab được phép. Trong production, dùng Management API/monitoring chuyên dụng theo quyền tối thiểu, tránh cấp quyền quản trị toàn hệ thống cho app consumer.
+Run only on brokers you are authorized to administer and allowed lab vhosts. In production, use dedicated Management API/monitoring with least-privilege credentials instead of granting cluster-wide admin rights to consumer apps.
 
-## 13. Ma trận kiểm thử mức bảo đảm
+## 13. Guarantee Verification Test Matrix
 
-Hãy ghi nhận **eventId, queue, delivery tag, cờ redeliver, confirm/return, trạng thái DB, số ACK và DLQ** ở từng kịch bản. Thực hành các tình huống lỗi trong **vhost và dữ liệu giả lập riêng**, không dùng broker/queue production.
+Record **eventId, queue, delivery tag, redeliver flag, confirm/return, DB state, ACK count, and DLQ** for every scenario. Practice failure scenarios in **isolated vhosts with synthetic data**, never against production brokers or queues.
 
-| ID | Kịch bản | Kết quả kỳ vọng và điều cần kiểm tra |
+| ID | Scenario | Expected outcome and what to verify |
 |---|---|---|
-| T1 | Message hợp lệ, consumer `autoAck=true` | Nhận callback, không gửi manual ACK; khi crash giữa xử lý có thể mất công việc |
-| T2 | Message hợp lệ, consumer `autoAck=false`, commit thành công | ACK sau commit; message hoàn tất ở queue |
-| T3 | Consumer manual crash **trước commit** và ACK | Transaction rollback; broker có thể redeliver delivery chưa ACK |
-| T4 | Consumer manual crash **sau commit, trước ACK** | Có thể redeliver; processed-event/unique key ngăn hóa đơn trùng |
-| T5 | Producer timeout nhưng broker thực tế đã nhận | Retry cùng `eventId` có thể tạo hai message; consumer dedupe |
-| T6 | Producer nhận confirm ACK nhưng không binding | Có thể không queue nào nhận; `mandatory=true` giúp báo return |
-| T7 | Chỉ Notification có binding, Billing thiếu | Không return chỉ vì thiếu Billing; test topology phải phát hiện |
-| T8 | Persistent message trên durable queue | Confirm và broker durability được kiểm tra riêng; không đồng nghĩa consumer success |
-| T9 | Quorum queue mất node trong cluster có đủ replica | Đo confirms, queue availability và redelivery theo tình trạng quorum |
-| T10 | Queue TTL/max-length làm message bị loại | Mức bảo đảm bị ảnh hưởng; xem policy/DLX và hợp đồng mất dữ liệu |
-| T11 | Consumer có prefetch=2, hai delivery chưa ACK | Broker hạn chế push thêm tới consumer đó theo QoS phù hợp |
-| T12 | Payload JSON cố định lỗi, requeue ngay | Có nguy cơ retry nóng; kiểm tra khả năng chuyển parking/DLQ |
-| T13 | Message reject không requeue, **không có DLX** | Message có thể bị loại, không thể tuyên bố khôi phục đầy đủ |
-| T14 | Message reject với DLX/binding đúng | Message có thể sang parking; xác minh trạng thái/độ bền và quy trình replay |
-| T15 | Outbox worker crash sau broker ACK, trước update `SENT` | Worker khác có thể publish lại; không làm hai hóa đơn |
-| T16 | Spring listener `NONE` | Không có manual ACK; phù hợp lab best-effort |
-| T17 | Spring listener `AUTO` | Container ACK khi method thành công theo cấu hình, không phải AMQP no-ack |
-| T18 | Spring listener `MANUAL` | Method ACK đúng channel/tag, sau transaction |
-| T19 | Hai instance Billing cùng xử lý event trùng | DB unique constraint giúp giữ một tác dụng phụ |
-| T20 | Thêm queue Consumer Group mới sau publish | Queue mới không tự nhận lịch sử; cần backfill/event log nếu cần |
+| T1 | Valid message, `autoAck=true` consumer | Callback fires, no manual ACK sent; crashing mid-processing can lose work |
+| T2 | Valid message, `autoAck=false` consumer, commit succeeds | ACK after commit; message completes in queue |
+| T3 | Manual consumer crashes **before commit** and ACK | Transaction rolls back; broker can redeliver unACKed delivery |
+| T4 | Manual consumer crashes **after commit, before ACK** | May redeliver; processed-event/unique key prevents duplicate invoice |
+| T5 | Producer times out, yet broker actually received it | Retrying same `eventId` may produce two messages; consumer dedupes |
+| T6 | Producer gets confirm ACK with no binding | No queue may receive it; `mandatory=true` surfaces return |
+| T7 | Only Notification has binding, Billing missing | No return solely for missing Billing; topology test must catch it |
+| T8 | Persistent message in durable queue | Confirm and broker durability verified separately; not consumer success |
+| T9 | Quorum queue loses a node with enough replicas remaining | Measure confirms, queue availability, and redelivery per quorum state |
+| T10 | Queue TTL/max-length drops message | Guarantee affected; verify policy/DLX and data-loss contract |
+| T11 | Consumer with prefetch=2, two deliveries unACKed | Broker throttles further pushes to that consumer per QoS |
+| T12 | Permanently invalid JSON payload, immediate requeue | Risk of hot retry loop; verify routing to parking/DLQ |
+| T13 | Message rejected without requeue, **no DLX** | Message may be dropped; cannot claim full recovery |
+| T14 | Message rejected with proper DLX/binding | Message moves to parking; verify state/durability and replay procedure |
+| T15 | Outbox worker crashes after broker ACK, before updating `SENT` | Another worker may republish; does not produce two invoices |
+| T16 | Spring listener `NONE` | No manual ACK; suitable for best-effort lab |
+| T17 | Spring listener `AUTO` | Container ACKs when method succeeds per config, not AMQP no-ack |
+| T18 | Spring listener `MANUAL` | Method ACKs exact channel/tag after transaction |
+| T19 | Two Billing instances process duplicate event concurrently | DB unique constraint preserves single side effect |
+| T20 | New Consumer Group queue added after publish | New queue does not automatically receive history; backfill/event log needed |
 
-### 13.1. Phân tích một failure injection có kiểm soát
+### 13.1. Walkthrough of a Controlled Failure Injection
 
-Ví dụ chỉ trên queue lab `lab.guarantee.atleast`:
+Example on lab queue `lab.guarantee.atleast` only:
 
-1. Publish một event có `eventId=evt-test-1`.
-2. Consumer manual nhận delivery và **mô phỏng dừng ngay trước ACK** (sau khi đánh dấu trạng thái xử lý thử nghiệm) trong môi trường cô lập.
-3. Đóng connection/channel của consumer thay vì ACK; không xóa queue.
-4. Khởi chạy lại consumer, quan sát event ID và delivery tag **có thể khác**.
-5. Xác minh việc xử lý lặp **không tạo tác dụng phụ thứ hai**, nhờ processed-event hoặc unique key.
+1. Publish an event with `eventId=evt-test-1`.
+2. Manual consumer receives delivery and **simulates stopping right before ACK** (after marking test processing state) in an isolated environment.
+3. Close the consumer's connection/channel instead of ACKing; do not delete the queue.
+4. Restart the consumer; observe the event ID and a **possibly different** delivery tag.
+5. Verify repeated processing **creates no second side effect** thanks to the processed-event or unique key.
 
-Nếu chưa có database/idempotency, chỉ thực hiện bước minh họa trên bản tin không gây side effect. Đừng cố ý làm mất confirm/kill node broker đang chứa dữ liệu có giá trị.
+If no database/idempotency exists yet, perform the demo step only on messages with no side effects. Never intentionally drop confirms or kill a broker node holding valuable data.
 
-### 13.2. Một test kiểm tra end-to-end
+### 13.2. End-to-End Verification Test
 
-Giả sử Order Service và Billing Service có database riêng, testcase cần khẳng định:
+Assuming Order Service and Billing Service have separate databases, a test case should assert:
 
 ```text
-Given:  Order DB chưa có ord-9001
-When:   Tạo ord-9001 và outbox evt-1001 trong cùng transaction
-And:    Outbox publisher gửi evt-1001 ít nhất một lần
-And:    Billing có thể nhận evt-1001 nhiều lần vì retry/redelivery
-Then:   Order DB có đúng một order ord-9001
-And:    Billing DB có đúng một invoice cho ord-9001
-And:    processed_messages có (billing, evt-1001)
-And:    Mọi delivery đã xử lý thành công cuối cùng được ACK
-And:    Không còn retry/DLQ chưa giải quyết cho event này
+Given:  Order DB does not have ord-9001
+When:   Create ord-9001 and outbox evt-1001 in the same transaction
+And:    Outbox publisher sends evt-1001 at least once
+And:    Billing may receive evt-1001 multiple times due to retry/redelivery
+Then:   Order DB has exactly one order ord-9001
+And:    Billing DB has exactly one invoice for ord-9001
+And:    processed_messages contains (billing, evt-1001)
+And:    All successfully processed deliveries are eventually ACKed
+And:    No unresolved retry/DLQ items remain for this event
 ```
 
-Điểm cuối **“cuối cùng”** cần đặt trong **thời hạn/SLO và giả định** đã thống nhất, ví dụ broker còn khả dụng, outbox worker tiếp tục chạy và lỗi thuộc nhóm có thể phục hồi. Đừng biến testcase có điều kiện thành tuyên bố không thể thất bại trong mọi hoàn cảnh.
+The endpoint **"eventually"** must be framed within agreed **deadlines/SLOs and assumptions**—such as broker availability, running outbox workers, and recoverable errors. Do not turn a conditional test case into a claim of infallibility under all conditions.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Chọn mức bảo đảm
+### Exercise 1 — Choosing a Guarantee Level
 
-Hệ thống có ba luồng:
+A system has three flows:
 
-1. Cập nhật vị trí con trỏ trên dashboard mỗi 100 ms.
-2. Gửi email xác nhận mua hàng.
-3. Gửi lệnh thu tiền qua cổng thanh toán.
+1. Updating cursor positions on a dashboard every 100 ms.
+2. Sending purchase confirmation emails.
+3. Sending payment capture commands through a payment gateway.
 
-**Yêu cầu:** đề xuất at-most-once hay at-least-once cho từng luồng, nêu xử lý mất message và duplicate.
+**Task:** recommend at-most-once or at-least-once for each flow, and describe how to handle message loss and duplicates.
 
-**Gợi ý:** (1) có thể dùng best-effort nếu chấp nhận mất mẫu, (2) nên có retry và dedupe theo notification ID, (3) cần at-least-once delivery có kiểm soát cộng idempotency key và đối soát của provider. Không áp dụng một chế độ cho cả ba chỉ vì dùng chung RabbitMQ.
+**Hint:** (1) can use best-effort if sample loss is acceptable; (2) should use retries and deduplication by notification ID; (3) requires controlled at-least-once delivery plus provider idempotency keys and reconciliation. Do not force one mode onto all three just because they share RabbitMQ.
 
-### Bài 2 — Dự đoán hậu quả ACK sớm
+### Exercise 2 — Predicting Early-ACK Consequences
 
-Consumer nhận `evt-1001` với `autoAck=false` nhưng gọi `basicAck(tag,false)` **trước khi** insert hóa đơn. Sau đó DB báo lỗi.
+A consumer receives `evt-1001` with `autoAck=false` but calls `basicAck(tag,false)` **before** inserting the invoice. The DB then throws an error.
 
-**Đáp án:** Broker có thể đã hoàn tất delivery; không còn cơ chế tự redeliver delivery đó để lập hóa đơn. Đây là thiết kế không đáp ứng mục tiêu at-least-once xử lý nghiệp vụ.
+**Answer:** The broker may already have finalized the delivery; there is no automatic mechanism to redeliver that delivery for invoicing. This design fails the business at-least-once goal.
 
-### Bài 3 — Dự đoán hậu quả ACK muộn
+### Exercise 3 — Predicting Late-ACK Consequences
 
-Consumer commit hóa đơn rồi mất kết nối trước ACK. Broker phát lại `evt-1001`.
+A consumer commits the invoice and loses its connection before ACKing. The broker redelivers `evt-1001`.
 
-**Đáp án:** Đây là hành vi phù hợp với manual ACK. Consumer phải nhận ra `(billing,evt-1001)` đã xử lý, **không ghi hóa đơn thứ hai**, rồi ACK delivery mới trên đúng channel.
+**Answer:** This is expected behavior under manual ACK. The consumer must recognize `(billing,evt-1001)` was already processed, **skip writing a second invoice**, and ACK the new delivery on the right channel.
 
-### Bài 4 — Publisher confirm nhưng không có queue đích
+### Exercise 4 — Publisher Confirm with No Target Queue
 
-Publisher publish tới topic exchange đúng tên nhưng binding chỉ khớp `commerce.order.cancelled.v1`. Publisher gửi `commerce.order.created.v1`, bật confirm mode và `mandatory=true`.
+A publisher sends to a correctly named topic exchange whose binding only matches `commerce.order.cancelled.v1`. The publisher sends `commerce.order.created.v1` with confirm mode and `mandatory=true`.
 
-**Đáp án:** Có thể nhận `basic.return(NO_ROUTE)` rồi **confirm ACK**. Trạng thái publish không được đánh dấu “đến Billing”. Kiểm tra routing/binding và lưu event cho retry có kiểm soát.
+**Answer:** It may receive `basic.return(NO_ROUTE)` followed by **confirm ACK**. The publish status must not be marked "delivered to Billing." Check routing/bindings and retain the event for controlled retry.
 
-### Bài 5 — Hai nhóm xử lý cùng một sự kiện
+### Exercise 5 — Two Groups Processing the Same Event
 
-Billing và Notification đều cần `order.created.v1`. Có nên để cả hai consumer đọc queue `orders.shared`?
+Both Billing and Notification need `order.created.v1`. Should both consumers read from a shared `orders.shared` queue?
 
-**Đáp án:** Không. Consumer cùng một queue thường **chia delivery**; mỗi consumer group cần queue và binding riêng để có bản sao/ACK độc lập. Trong mỗi nhóm có thể có nhiều instance để chia tải.
+**Answer:** No. Consumers on the same queue normally **split deliveries**; each consumer group needs its own queue and binding for independent copies and ACKs. Within each group, multiple instances can scale out to share load.
 
-### Bài 6 — Tìm đường mất message
+### Exercise 6 — Finding the Message Loss Path
 
-Một ứng dụng có queue durable, message persistent, publisher confirms và manual ACK. Nhưng consumer lỗi schema và gọi `basicReject(tag,false)` khi chưa có DLX.
+An application has durable queues, persistent messages, publisher confirms, and manual ACK. Yet the consumer encounters a schema error and calls `basicReject(tag,false)` without a DLX configured.
 
-**Đáp án:** Message có thể bị loại; hệ thống vẫn không đạt cam kết khôi phục mọi sự kiện. Phải thiết kế parking/DLQ và quy trình xử lý lỗi schema.
+**Answer:** The message can be dropped; the system still fails to guarantee recovery of all events. A parking/DLQ and schema-error handling workflow must be designed.
 
-### Bài 7 — Thiết kế retry không tạo bão
+### Exercise 7 — Designing a Storm-Free Retry
 
-DB Billing mất kết nối 20 phút. Hiện consumer nhận message, gọi `basicNack(tag,false,true)` liên tục; CPU, logs và redelivery rate tăng.
+Billing DB goes offline for 20 minutes. Currently the consumer receives messages and calls `basicNack(tag,false,true)` continuously; CPU, logs, and redelivery rates spike.
 
-**Gợi ý:** Retry có backoff/jitter và giới hạn, cảnh báo, DLQ khi hết thời gian, điều tiết prefetch/concurrency. Nếu tự gửi message sang retry queue, phối hợp publisher confirms và ack của message gốc, chấp nhận duplicate bằng idempotency.
+**Hint:** Use bounded retries with backoff/jitter, alerting, DLQ upon exhaustion, and prefetch/concurrency throttling. If republishing to a retry queue yourself, coordinate publisher confirms with original message ACKs and handle duplicates via idempotency.
 
-### Bài 8 — Kiểm thử outbox/inbox
+### Exercise 8 — Testing Outbox/Inbox
 
-Thiết kế test trong đó outbox publisher đã nhận broker ACK nhưng process chết trước khi cập nhật `SENT`. Worker mới publish lại cùng event ID, Billing nhận hai lần.
+Design a test where the outbox publisher received a broker ACK but the process crashed before updating `SENT`. A new worker republishes the same event ID, and Billing receives it twice.
 
-**Đáp án:** Outbox có thể phát hai message nhưng Billing có **một hóa đơn** nhờ unique constraint/transaction. Đó là at-least-once publication và effectively-once business effect trong phạm vi DB.
+**Answer:** The outbox may emit two messages, yet Billing stores **one invoice** thanks to unique constraints/transactions. That is at-least-once publication and effectively-once business effect within the DB scope.
 
-## 15. Câu hỏi ôn tập nhanh
+## 15. Quick Review Questions
 
-**Câu 1.** At-most-once có nghĩa một message chắc chắn được xử lý đúng một lần?
+**Q1.** Does at-most-once mean a message is guaranteed to be processed once?
 
-**Đáp án:** Không. Message có thể **không được xử lý lần nào** khi gặp lỗi; mục tiêu là không chủ động giao lại trong phạm vi đã định.
+**Answer:** No. A message may be processed **zero times** on failure; the goal is simply not actively redelivering within the defined scope.
 
-**Câu 2.** At-least-once có cho phép consumer nhìn thấy duplicate?
+**Q2.** Does at-least-once allow consumers to see duplicates?
 
-**Đáp án:** Có. Duplicate/redelivery là hệ quả cần dự kiến khi chưa rõ kết quả ACK/publish.
+**Answer:** Yes. Duplicates/redeliveries are expected whenever ACK or publish outcomes are uncertain.
 
-**Câu 3.** `basicConsume(queue,true,...)` có chờ callback xong mới ACK?
+**Q3.** Does `basicConsume(queue,true,...)` wait for the callback to finish before ACKing?
 
-**Đáp án:** Không. Đây là AMQP automatic acknowledgement/no-ack.
+**Answer:** No. That is AMQP automatic acknowledgement / no-ack.
 
-**Câu 4.** Spring `AcknowledgeMode.AUTO` có giống AMQP no-ack?
+**Q4.** Is Spring `AcknowledgeMode.AUTO` the same as AMQP no-ack?
 
-**Đáp án:** Không. Container thường ACK sau listener thành công theo cấu hình.
+**Answer:** No. The container normally ACKs after the listener succeeds per configuration.
 
-**Câu 5.** Tại sao manual ACK trước DB commit là sai cho job quan trọng?
+**Q5.** Why is manual ACK before DB commit wrong for critical jobs?
 
-**Đáp án:** Nếu DB lỗi sau ACK, broker có thể đã hoàn tất delivery và không biết cần thử lại.
+**Answer:** If the DB fails after ACK, the broker may already have finished the delivery and will not know to retry it.
 
-**Câu 6.** Vì sao manual ACK sau DB commit vẫn cần chống trùng?
+**Q6.** Why does manual ACK after DB commit still need deduplication?
 
-**Đáp án:** ACK có thể mất sau commit; broker có thể redeliver.
+**Answer:** The ACK can be lost after commit, causing the broker to redeliver.
 
-**Câu 7.** Publisher confirm ACK có chứng minh message được route tới Billing?
+**Q7.** Does a publisher confirm ACK prove a message routed to Billing?
 
-**Đáp án:** Không. Broker có thể ACK message không route được hoặc đã route tới một queue khác; cần returns/topology validation.
+**Answer:** No. The broker can ACK an unroutable message or one routed to a different queue; returns/topology validation are required.
 
-**Câu 8.** Durable queue và persistent message có làm producer khỏi cần retry/outbox?
+**Q8.** Do durable queues and persistent messages eliminate the need for producer retries/outbox?
 
-**Đáp án:** Không. Nếu producer chưa publish hoặc chưa rõ confirm, broker chưa thể giúp dữ liệu không hề đến nó.
+**Answer:** No. If the producer never published or lost confirm state, the broker cannot help with data that never reached it.
 
-**Câu 9.** `basicReject(tag,false)` có tự tạo DLQ?
+**Q9.** Does `basicReject(tag,false)` auto-create a DLQ?
 
-**Đáp án:** Không. Phải có DLX, binding và queue nhận được cấu hình phù hợp.
+**Answer:** No. A properly configured DLX, binding, and target queue must exist.
 
-**Câu 10.** Message redelivery có luôn mang cùng delivery tag?
+**Q10.** Does a redelivered message always carry the same delivery tag?
 
-**Đáp án:** Không. Delivery tag có phạm vi channel và có thể thay đổi khi giao lại.
+**Answer:** No. Delivery tags are channel-scoped and can change upon redelivery.
 
-**Câu 11.** Có thể dùng một cờ `processed(eventId)` chung cho mọi consumer group?
+**Q11.** Can a single shared `processed(eventId)` flag be used across all consumer groups?
 
-**Đáp án:** Không nếu nó khiến Billing xử lý xong rồi Notification bị coi là hoàn tất. Cần tách theo consumer group.
+**Answer:** No, if Billing completing would cause Notification to be treated as finished. Track separately per consumer group.
 
-**Câu 12.** Hệ thống có một hóa đơn cho mỗi order dù nhận event hai lần có phải RabbitMQ exactly-once delivery?
+**Q12.** If a system has one invoice per order despite receiving an event twice, is that RabbitMQ exactly-once delivery?
 
-**Đáp án:** Không. Đây là kết quả của **idempotent business processing** trên các delivery có thể trùng.
+**Answer:** No. That is **idempotent business processing** over potentially duplicate deliveries.
 
-**Câu 13.** Tại sao không đổi event ID mỗi lần producer retry?
+**Q13.** Why must we not change the event ID on every producer retry?
 
-**Đáp án:** Điều đó làm consumer khó nhận ra các bản sao của **cùng một sự kiện nghiệp vụ**.
+**Answer:** Doing so prevents consumers from recognizing copies of the **same business event**.
 
-**Câu 14.** Có at-least-once delivery thì chắc chắn consumer sẽ xử lý thành công trước deadline?
+**Q14.** With at-least-once delivery, is the consumer guaranteed to succeed before the deadline?
 
-**Đáp án:** Không. Còn phụ thuộc thời hạn retry, khả năng broker/consumer, DLQ, dữ liệu hợp lệ và quy trình phục hồi.
+**Answer:** No. It still depends on retry budgets, broker/consumer capacity, DLQ handling, valid data, and recovery procedures.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-Tham khảo tài liệu chính thức để xác minh hành vi theo phiên bản RabbitMQ, Java Client và Spring AMQP:
+Consult official documentation to verify behavior for your exact RabbitMQ, Java Client, and Spring AMQP versions:
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.ack`, auto/manual ACK, publisher confirms và ranh giới bảo đảm.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network failures, retransmission, acknowledgements và duplicate.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): giới hạn delivery chưa ACK theo consumer.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.ack`, auto/manual ACK, publisher confirms, and guarantee boundaries.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): network failures, retransmission, acknowledgements, and duplicates.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): limiting unACKed deliveries per consumer.
 - [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durability, optional arguments, queue lifecycle.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, dead-lettering và giới hạn delivery.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): `basic.reject/nack`, TTL và dead-letter routing.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicConsume`, recovery, publisher confirm và channel safety.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `@RabbitListener`, acknowledgement modes và publisher confirms/returns.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, dead-lettering, and delivery limits.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): `basic.reject/nack`, TTL, and dead-letter routing.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicConsume`, recovery, publisher confirms, and channel safety.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `@RabbitListener`, acknowledgement modes, and publisher confirms/returns.
 
-## 17. Tổng kết
+## 17. Summary
 
-**At-most-once** ưu tiên đơn giản và chấp nhận nguy cơ message không được xử lý khi gặp sự cố; **at-least-once** ưu tiên khả năng thử lại những delivery chưa xác nhận, nhưng phải chấp nhận **duplicate**. Với RabbitMQ, `autoAck=true`/Spring `NONE` minh họa at-most-once consumer; `autoAck=false` và ACK **sau khi nghiệp vụ commit** là nền tảng cho at-least-once consumer. **Spring AUTO không phải AMQP no-ack**.
+**At-most-once** prioritizes simplicity and accepts the risk of unprocessed messages on failure; **at-least-once** prioritizes retrying unacknowledged deliveries, but must accept **duplicates**. With RabbitMQ, `autoAck=true`/Spring `NONE` demonstrates an at-most-once consumer; `autoAck=false` and ACKing **after business commit** is the foundation for an at-least-once consumer. **Spring `AUTO` is not AMQP no-ack**.
 
-Muốn tin cậy xuyên **publisher → broker → queue → consumer → database**, cần thiết kế thêm **publisher confirms, xử lý mandatory returns, queue durable/message persistent, quorum queue khi cần, transactional outbox, idempotent consumer transaction, retry có giới hạn, dead-letter/parking queue và giám sát**. Không một cơ chế riêng nào tự tạo exactly-once end-to-end. Mục tiêu có thể kiểm chứng là **không bỏ sót âm thầm những sự kiện nghiệp vụ quan trọng và không tạo tác dụng phụ trùng khi thông điệp được gửi hoặc giao lại**.
+To achieve reliability across **publisher → broker → queue → consumer → database**, also design **publisher confirms, mandatory return handling, durable queues/persistent messages, quorum queues when needed, transactional outbox, idempotent consumer transactions, bounded retries, dead-letter/parking queues, and monitoring**. No single mechanism creates end-to-end exactly-once automatically. The verifiable goal is **never silently dropping critical business events and never producing duplicate side effects when messages are resent or redelivered**.

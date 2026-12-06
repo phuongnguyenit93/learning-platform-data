@@ -1,51 +1,51 @@
-# Lựa chọn token hoặc ứng dụng tích hợp với phạm vi quyền phù hợp
+# Selecting tokens or integration apps with appropriate permission scopes
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ cho lập trình viên. Để portal đọc repository, khám phá entity, hiển thị thông tin SCM hoặc tạo repository mới từ Software Templates, backend cần xác thực với hệ thống quản lý mã nguồn (SCM) như GitHub, GitLab hoặc Bitbucket.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service developer experience. For the portal to read repositories, discover entities, display SCM details, or create new repositories from Software Templates, the backend must authenticate with Source Code Management (SCM) systems such as GitHub, GitLab, or Bitbucket.
 
-Credential dùng cho SCM có thể là access token hoặc thông tin của một ứng dụng tích hợp. Chọn sai loại credential hoặc cấp quyền quá rộng có thể làm lộ mã nguồn, cho phép tạo/sửa repository ngoài phạm vi hoặc khiến portal ngừng hoạt động khi nhân viên sở hữu token rời tổ chức.
+Credentials used for SCM can be access tokens or credentials for an integration app. Choosing the wrong credential type or granting overly broad permissions can expose source code, enable out-of-scope repository creation/modification, or break the portal when the employee owning a token leaves the organization.
 
-Bài học tập trung vào câu hỏi: **Nên dùng token hay ứng dụng tích hợp, và cấp quyền tối thiểu nào cho từng tác vụ?**
+This lesson focuses on the question: **Should you use a token or an integration app, and what minimum permissions should be granted for each task?**
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt Personal Access Token (PAT), token dự án/nhóm và GitHub App.
-- Phân biệt SCM integration dùng cho backend với OAuth provider dùng để người dùng đăng nhập Backstage.
-- Chọn credential dựa trên tác vụ đọc Catalog, khám phá tổ chức, tạo repository và publish code.
-- Cấp quyền theo nguyên tắc least privilege, lưu secret an toàn và quản lý vòng đời credential.
-- Cấu hình SCM integration ở mức minh họa và kiểm tra credential hoạt động đúng phạm vi.
+- Distinguish Personal Access Tokens (PATs), project/group tokens, and GitHub Apps.
+- Distinguish SCM integrations used by the backend from OAuth providers used for Backstage user sign-in.
+- Select credentials based on Catalog reads, organization discovery, repository creation, and code publishing.
+- Grant permissions following least privilege, store secrets securely, and manage credential lifecycles.
+- Configure illustrative SCM integrations and verify that credentials operate within their intended scope.
 
-## 2. Trước tiên: Backstage cần truy cập SCM để làm gì?
+## 2. First: what does Backstage need SCM access for?
 
-Không phải mọi tính năng đều cần cùng một quyền. Hãy xác định use case trước khi tạo token hoặc ứng dụng:
+Not every feature requires the same permissions. Identify the use case before creating a token or app:
 
-| Use case | Hành động của Backstage | Quyền thường cần |
+| Use case | Backstage action | Typical permissions needed |
 | --- | --- | --- |
-| Đọc `catalog-info.yaml` | Đọc file trong repository | Read repository contents/metadata |
-| Catalog discovery | Liệt kê repository, đọc descriptor của nhiều dự án | Read contents và quyền đọc danh sách tổ chức/repository nếu provider yêu cầu |
-| Hiển thị thông tin SCM | Đọc metadata repository, commit, pull request hoặc branch | Read-only quyền tương ứng với endpoint được plugin gọi |
-| Software Templates | Tạo repository, ghi file và khởi tạo project | Repository creation, contents write và các quyền bổ sung theo template |
-| Tạo pull request | Tạo branch/commit và pull request | Contents write, pull requests write |
-| Tạo GitHub Actions workflow | Ghi file trong `.github/workflows/` | Workflows write ngoài quyền contents phù hợp |
-| Đồng bộ User/Group | Đọc danh sách thành viên và team | Quyền đọc organization members/team theo provider |
-| Người dùng đăng nhập bằng SCM | Xác thực người dùng và ánh xạ danh tính | OAuth/OIDC provider và cấu hình sign-in resolver |
+| Read `catalog-info.yaml` | Read files in repository | Read repository contents/metadata |
+| Catalog discovery | List repositories, read descriptors across multiple projects | Read contents and permission to list organization/repositories if required by provider |
+| Display SCM details | Read repository metadata, commits, pull requests, or branches | Read-only permissions matching the endpoints called by the plugin |
+| Software Templates | Create repository, write files, and initialize project | Repository creation, contents write, and extra permissions per template |
+| Create pull request | Create branch/commit and pull request | Contents write, pull requests write |
+| Create GitHub Actions workflow | Write files in `.github/workflows/` | Workflows write in addition to appropriate contents permission |
+| Sync Users/Groups | Read member and team lists | Permission to read organization members/teams per provider |
+| User login via SCM | Authenticate users and map identities | OAuth/OIDC provider and sign-in resolver configuration |
 
-Một token có quyền tạo repository không cần thiết cho tác vụ chỉ đọc Catalog. Ngược lại, token chỉ đọc không thể thực hiện bước publish của Software Templates. Tách use case giúp tránh cấp một credential quản trị cho mọi chức năng.
+A token capable of creating repositories is unnecessary for a Catalog read-only task. Conversely, a read-only token cannot execute the publish step of Software Templates. Separating use cases prevents granting one administrative credential to every feature.
 
-## 3. Phân biệt SCM integration và đăng nhập Backstage
+## 3. Distinguishing SCM integration and Backstage sign-in
 
-Đây là hai cấu hình thường bị nhầm lẫn:
+These two configurations are often confused:
 
-### SCM integration: backend truy cập hệ thống mã nguồn
+### SCM integration: backend accessing source control
 
-SCM integration được khai báo trong cấu hình `integrations` ở root `app-config.yaml`. Nó cung cấp thông tin host và credential để các backend plugin hoặc module truy cập GitHub/GitLab/Bitbucket.
+SCM integrations are declared under the `integrations` key at the root of `app-config.yaml`. They provide host details and credentials for backend plugins or modules to access GitHub/GitLab/Bitbucket.
 
-Ví dụ, Catalog backend đọc file descriptor trong repository; Scaffolder backend tạo repository và đẩy nội dung template lên SCM.
+For instance, the Catalog backend reads descriptor files in repositories; the Scaffolder backend creates repositories and pushes template contents to SCM.
 
-### Authentication provider: người dùng đăng nhập portal
+### Authentication provider: users signing into the portal
 
-Authentication provider nằm trong cấu hình `auth.providers`. Nó dùng OAuth/OIDC hoặc phương thức xác thực tương ứng để người dùng đăng nhập Backstage. Sau đăng nhập, sign-in resolver ánh xạ danh tính bên ngoài tới User entity trong Catalog.
+Authentication providers reside under `auth.providers`. They use OAuth/OIDC or an appropriate auth method so users can sign into Backstage. After login, sign-in resolvers map external identities to User entities in the Catalog.
 
 ~~~mermaid
 flowchart LR
@@ -54,155 +54,155 @@ flowchart LR
   Backend["Backstage Backend"] -->|"SCM integration credential"| SCM["GitHub / GitLab"]
   Catalog["Catalog Backend"] --> Backend
   Scaffolder["Scaffolder Backend"] --> Backend
-  Session -. "xác định người dùng" .-> Catalog
+  Session -. "identifies user" .-> Catalog
 ~~~
 
-PAT hoặc GitHub App credential dành cho backend không tự động là cơ chế đăng nhập người dùng. Tương tự, việc người dùng đăng nhập thành công bằng GitHub OAuth không có nghĩa backend đã có quyền đọc mọi repository của tổ chức.
+A PAT or GitHub App credential intended for the backend does not automatically function as a user login mechanism. Similarly, a user signing in successfully with GitHub OAuth does not mean the backend now has read access to every organizational repository.
 
-## 4. Các lựa chọn credential
+## 4. Credential options
 
 ### 4.1. Personal Access Token (PAT)
 
-PAT là token được tạo gắn với một tài khoản người dùng. Backstage sử dụng token đó để gọi API hoặc truy cập nội dung repository trong phạm vi quyền được cấp.
+A PAT is a token generated and tied to a user account. Backstage uses that token to call APIs or read repository contents within the granted permissions.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Dễ tạo và phù hợp cho thử nghiệm hoặc tích hợp nhỏ.
-- Dễ cấu hình trong Backstage qua biến môi trường.
-- Có thể giới hạn repository và quyền nếu nhà cung cấp hỗ trợ fine-grained token.
+- Easy to create and suitable for testing or small integrations.
+- Easy to configure in Backstage via environment variables.
+- Can be scoped to specific repositories and permissions if the provider supports fine-grained tokens.
 
-**Hạn chế:**
+**Limitations:**
 
-- Credential gắn với vòng đời tài khoản người dùng; khi tài khoản bị khóa, đổi quyền hoặc token bị thu hồi, tích hợp có thể ngừng hoạt động.
-- Token có thể mang quyền rộng hơn nhu cầu, đặc biệt với loại token cổ điển.
-- Khó quản trị khi nhiều plugin hoặc môi trường dùng chung một token.
-- Token có thời hạn hoặc chính sách rotation; hết hạn mà không được cập nhật sẽ làm ingestion/publishing lỗi.
+- Credential is tied to a user account lifecycle; when the account is locked, permissions change, or the token is revoked, the integration can break.
+- Tokens may carry broader permissions than needed, especially with classic token types.
+- Difficult to govern when multiple plugins or environments share one token.
+- Tokens have expiration dates or rotation policies; expiring without renewal breaks ingestion/publishing.
 
-PAT phù hợp cho development, thử nghiệm hoặc tác vụ giới hạn khi chưa cần một ứng dụng máy-máy riêng. Với môi trường production, cần cân nhắc token thuộc tài khoản dịch vụ được quản lý hoặc cơ chế ứng dụng tích hợp của SCM.
+PATs are suitable for development, testing, or limited tasks when a dedicated machine-to-machine app is not yet needed. For production environments, consider tokens tied to managed service accounts or the SCM's integration app mechanism.
 
 ### 4.2. Fine-grained PAT
 
-Một số SCM cung cấp token có thể giới hạn theo:
+Some SCMs provide tokens that can be scoped by:
 
-- Chủ sở hữu hoặc tổ chức.
-- Repository cụ thể được phép truy cập.
-- Nhóm quyền đọc/ghi cho từng tài nguyên.
-- Thời hạn hết hiệu lực.
+- Resource owner or organization.
+- Specific repositories allowed to be accessed.
+- Read/write permission groups per resource.
+- Expiration window.
 
-Với GitHub, fine-grained PAT có thể giới hạn resource owner, repository được chọn và repository permissions như Contents hoặc Metadata. Đây thường là lựa chọn hẹp hơn classic PAT khi endpoint và plugin Backstage hỗ trợ.
+With GitHub, fine-grained PATs can restrict resource owners, selected repositories, and repository permissions like Contents or Metadata. This is generally a narrower choice than classic PATs when supported by endpoints and Backstage plugins.
 
-Tuy vậy, không phải mọi API hoặc plugin đều hỗ trợ đầy đủ fine-grained PAT; một số thao tác organization hoặc endpoint đặc thù có thể yêu cầu quyền khác. Phải kiểm tra endpoint thực tế và tài liệu tích hợp của phiên bản đang dùng.
+However, not every API or plugin fully supports fine-grained PATs; certain organization operations or specific endpoints may require different permissions. Verify actual endpoints and integration documentation for your Backstage version.
 
 ### 4.3. Classic PAT
 
-Classic PAT thường cấp quyền thông qua các scope rộng như `repo`, `read:org`, `read:user`, `user:email` hoặc `workflow` trên GitHub. Scope `repo` có thể cho phép truy cập nhiều repository riêng tư mà tài khoản có quyền, nên cần thận trọng khi dùng cho một backend portal.
+Classic PATs typically grant permissions through broad scopes like `repo`, `read:org`, `read:user`, `user:email`, or `workflow` on GitHub. The `repo` scope can grant access to many private repositories accessible to the account, requiring caution when used for a portal backend.
 
-Chỉ dùng classic PAT khi cần tương thích với chức năng chưa hỗ trợ fine-grained token hoặc khi tài liệu nhà cung cấp yêu cầu. Ghi rõ lý do, chủ sở hữu, phạm vi repository, thời hạn và kế hoạch thay thế.
+Use classic PATs only when compatibility is needed for features not yet supporting fine-grained tokens or when required by vendor documentation. Document the reason, owner, repository scope, expiration, and replacement plan.
 
-### 4.4. Project/Group access token
+### 4.4. Project/Group access tokens
 
-GitLab cung cấp access token gắn với project hoặc group (tùy loại token và cấu hình instance). Đây có thể là lựa chọn phù hợp hơn token cá nhân cho automation:
+GitLab provides access tokens tied to projects or groups (depending on token type and instance configuration). These can be a better fit than personal tokens for automation:
 
-- **Project access token:** giới hạn vào project cụ thể và role/scope được cấp.
-- **Group access token:** dùng cho các project thuộc group; phạm vi rộng hơn project token.
-- **Personal access token:** gắn với người dùng; cần quản lý vòng đời tài khoản và quyền cá nhân.
+- **Project access token:** scoped to a specific project and granted role/scopes.
+- **Group access token:** applies to projects within a group; broader in scope than a project token.
+- **Personal access token:** tied to a user; requires managing the user account lifecycle and personal permissions.
 
-Chọn phạm vi nhỏ nhất đủ cho tác vụ. Token group không phải lúc nào cũng an toàn hơn project token; nếu portal chỉ cần đọc một repository, token ở phạm vi project thường dễ giới hạn hơn.
+Choose the smallest scope sufficient for the task. A group token is not always safer than a project token; if the portal only reads a single repository, a project-scoped token is easier to constrain.
 
-### 4.5. Ứng dụng tích hợp: GitHub App và ứng dụng tương đương
+### 4.5. Integration apps: GitHub App and equivalents
 
-GitHub App là ứng dụng có danh tính riêng, được cài đặt vào tổ chức hoặc repository. Backstage có thể dùng thông tin ứng dụng để tạo installation access token khi cần gọi GitHub API.
+A GitHub App has its own identity and is installed onto organizations or repositories. Backstage can use the app's credentials to generate installation access tokens when calling the GitHub API.
 
-Thông tin cấu hình thường gồm:
+Configuration details typically include:
 
 - App ID.
-- Client ID và client secret (nếu luồng tích hợp cần).
-- Private key để ký JWT/trao đổi token.
-- Webhook secret nếu xử lý webhook.
-- Installation và phạm vi repository/organization được cài đặt.
+- Client ID and client secret (if needed by integration flows).
+- Private key to sign JWTs / exchange for tokens.
+- Webhook secret if handling webhooks.
+- Installation and installed repository/organization scope.
 
-**Ưu điểm:**
+**Advantages:**
 
-- Có danh tính máy-máy, không phụ thuộc tài khoản của một nhân viên.
-- Có thể giới hạn quyền theo loại tài nguyên và repository được cài đặt.
-- Installation token có vòng đời ngắn và được cấp lại khi cần.
-- Có thể tách ứng dụng đọc Catalog và ứng dụng publish nếu tổ chức muốn cô lập quyền.
-- GitHub App thường có rate limit và mô hình quyền phù hợp cho tích hợp tổ chức hơn việc chia sẻ một PAT cá nhân.
+- Has a machine-to-machine identity, independent of any single employee's account.
+- Permissions can be scoped by resource type and installed repositories.
+- Installation tokens are short-lived and reissued on demand.
+- Allows separating a Catalog-reading app from a publishing app if the organization wants permission isolation.
+- GitHub Apps generally offer rate limits and permission models better suited to organizational integrations than sharing a personal PAT.
 
-**Hạn chế và lưu ý:**
+**Limitations and considerations:**
 
-- Cần tạo, cài đặt và quản trị ứng dụng trong tổ chức SCM.
-- Phải xin phê duyệt quyền khi thay đổi permission của app theo quy trình nhà cung cấp.
-- Cần bảo vệ private key và secret như credential cấp cao.
-- Cấu hình Backstage và plugin phải hỗ trợ phương thức GitHub App tương ứng.
-- Hướng dẫn GitHub App của Backstage tập trung vào repository thuộc tổ chức; cần kiểm tra caveat nếu làm việc với repository cá nhân hoặc GitHub Enterprise.
+- Requires creating, installing, and administering the app in the SCM organization.
+- Permission changes require approval per the provider's workflow.
+- Private keys and secrets must be protected as high-privilege credentials.
+- Backstage config and plugins must support the corresponding GitHub App mechanism.
+- Backstage's GitHub App guide focuses on organization-owned repositories; check caveats when working with personal repositories or GitHub Enterprise.
 
-Với GitLab, mô hình tương tự có thể dùng project/group access token hoặc ứng dụng OAuth/integration tùy chức năng. Không giả định các khái niệm quyền và cách cấp token giữa GitHub và GitLab là giống nhau.
+For GitLab, a similar model can use project/group access tokens or OAuth/integration apps depending on functionality. Do not assume permission concepts and token issuance work identically between GitHub and GitLab.
 
-## 5. So sánh để lựa chọn
+## 5. Comparing options to make a choice
 
-| Tiêu chí | PAT cá nhân | Fine-grained PAT / Project token | GitHub App / App integration |
+| Criterion | Personal PAT | Fine-grained PAT / Project token | GitHub App / App integration |
 | --- | --- | --- | --- |
-| Danh tính | Người dùng | Người dùng hoặc project/group tùy SCM | Ứng dụng |
-| Phạm vi | Có thể rộng tùy loại token | Có thể giới hạn repository/project và permission | Cài đặt theo organization/repository và permission |
-| Vòng đời | Theo thời hạn/thu hồi của token và tài khoản | Theo token policy | App tồn tại lâu dài; installation token được cấp theo phiên |
-| Quản trị | Đơn giản lúc đầu, khó mở rộng nếu dùng nhiều nơi | Dễ giới hạn hơn | Cần quy trình tạo/cài đặt/phê duyệt app |
-| Phù hợp | Thử nghiệm, tác vụ nhỏ, giới hạn | Automation có phạm vi rõ | Tích hợp production cấp tổ chức |
-| Rủi ro chính | Gắn với người dùng, scope rộng, token bị lộ | Scope hoặc phạm vi repository chọn quá rộng | Private key/app permissions/installation quản lý không chặt |
+| Identity | User | User or project/group depending on SCM | Application |
+| Scope | Can be broad depending on token type | Can restrict repository/project and permissions | Installed per organization/repository and permission set |
+| Lifecycle | Follows token and account expiration/revocation | Follows token policy | Long-lived app; installation tokens issued per session |
+| Governance | Simple initially, hard to scale across consumers | Easier to constrain | Requires app creation/installation/approval workflows |
+| Best suited for | Testing, small/limited tasks | Scoped automation | Organization-grade production integrations |
+| Key risks | Tied to user, broad scopes, leaked tokens | Overly broad repository or scope selection | Loose management of private key, app permissions, or installations |
 
-**Gợi ý lựa chọn:**
+**Selection guidelines:**
 
-- Development cá nhân: dùng token giới hạn, lưu cục bộ và không commit.
-- Catalog chỉ đọc trong một vài repository: ưu tiên GitHub App read-only hoặc fine-grained token được giới hạn repository nếu plugin hỗ trợ.
-- Discovery nhiều repository và đồng bộ organization: ưu tiên app/integration có quyền đọc organization phù hợp.
-- Software Templates tạo repository và pull request: dùng app/service identity có quyền ghi đúng các thao tác template thực sự cần.
-- Production với nhiều team: tách credential theo môi trường và mục đích; tránh một PAT quản trị dùng cho mọi plugin.
+- Local/personal development: use a scoped token, store locally, and never commit.
+- Read-only Catalog across a few repositories: prefer a read-only GitHub App or repository-scoped fine-grained token if supported by plugins.
+- Multi-repository discovery and org sync: prefer an app/integration with appropriate organization read permissions.
+- Software Templates creating repositories and pull requests: use an app/service identity with write permissions matching only what templates actually require.
+- Production with multiple teams: separate credentials by environment and purpose; avoid a single admin PAT shared across all plugins.
 
-## 6. Xác định quyền tối thiểu theo use case
+## 6. Determining minimum permissions by use case
 
-Quyền phải được suy ra từ hành động cụ thể mà Backstage thực hiện. Bảng dưới đây là định hướng; tên quyền, scope và yêu cầu chính xác phụ thuộc SCM, plugin, endpoint và phiên bản.
+Permissions must be derived from the specific actions Backstage performs. The table below is directional; exact permission names, scopes, and requirements depend on the SCM, plugin, endpoint, and version.
 
 ### 6.1. GitHub
 
-| Use case | GitHub App permissions thường cần | PAT scope/permission có thể cần |
+| Use case | Typical GitHub App permissions | Possible PAT scopes/permissions |
 | --- | --- | --- |
-| Đọc descriptor trong repository | Repository Contents: Read; Metadata: Read | Fine-grained: Contents Read, Metadata Read trên repo được chọn; classic: `repo` |
-| Khám phá repository của tổ chức | Contents: Read; Metadata: Read; thêm quyền organization phù hợp | Có thể cần `repo`, `read:org`, `read:user`, `user:email` tùy provider |
-| Đồng bộ team/member | Organization Members: Read | `read:org`, `read:user`, `user:email` tùy tính năng |
-| Tạo repository từ template | Repository creation permission hoặc quyền tương ứng được endpoint yêu cầu; Contents: Read/Write | Fine-grained quyền tạo repository/Contents; classic thường cần `repo` |
-| Ghi file và tạo pull request | Contents: Read/Write; Pull requests: Read/Write | Quyền repository write phù hợp; classic `repo` |
-| Ghi workflow vào `.github/workflows` | Workflows: Read/Write ngoài Contents | Classic PAT cần `workflow` cùng scope repository phù hợp |
-| Quản lý Issues/Secrets/Variables/Environments | Chỉ thêm quyền tương ứng nếu template thực sự thao tác | Chỉ thêm scope/permission cần thiết cho endpoint được gọi |
+| Read descriptors in repository | Repository Contents: Read; Metadata: Read | Fine-grained: Contents Read, Metadata Read on selected repos; classic: `repo` |
+| Discover org repositories | Contents: Read; Metadata: Read; plus appropriate org permissions | May need `repo`, `read:org`, `read:user`, `user:email` depending on provider |
+| Sync teams/members | Organization Members: Read | `read:org`, `read:user`, `user:email` depending on feature |
+| Create repository from template | Repository creation permission or equivalent required by endpoint; Contents: Read/Write | Fine-grained repo creation/Contents permissions; classic usually needs `repo` |
+| Write files and create pull request | Contents: Read/Write; Pull requests: Read/Write | Appropriate repository write permissions; classic `repo` |
+| Write workflows to `.github/workflows` | Workflows: Read/Write in addition to Contents | Classic PAT needs `workflow` plus appropriate repo scope |
+| Manage Issues/Secrets/Variables/Environments | Add corresponding permission only if template actually touches them | Add only scopes/permissions needed by called endpoints |
 
-Đối với GitHub App, quyền repository và organization được chọn ở phần cấu hình app. Nếu chỉ tạo repository, ưu tiên quyền **Repository creation** khi endpoint và flow hỗ trợ thay vì cấp Administration rộng hơn không cần thiết. Tài liệu Backstage về GitHub Apps mô tả một số quyền mặc định và quyền bổ sung theo use case; hãy đối chiếu plugin đang dùng.
+For a GitHub App, repository and organization permissions are configured in the app settings. If only creating repositories, prefer **Repository creation** permission when supported by the endpoint and flow rather than granting broader Administration unnecessarily. Backstage's GitHub Apps documentation outlines default and additional permissions by use case; cross-reference with the plugins you use.
 
 ### 6.2. GitLab
 
-GitLab có các scope như:
+GitLab provides scopes such as:
 
-- `read_api`: đọc API trong phạm vi token.
-- `read_repository`: đọc repository.
-- `write_repository`: đọc/ghi repository qua Git-over-HTTP.
-- `api`: quyền API rộng hơn, cần cân nhắc kỹ.
+- `read_api`: read API within token scope.
+- `read_repository`: read repositories.
+- `write_repository`: read/write repositories over Git-over-HTTP.
+- `api`: broader API access; evaluate carefully.
 
-Tài liệu Backstage GitLab Locations hiện mô tả token integration cần ít nhất `api`, `read_repository` và `write_repository` cho cấu hình/consumer được tài liệu đó hướng dẫn. Điều này có thể rộng hơn nhu cầu của một tác vụ đọc đơn thuần. Hãy xác định plugin/endpoint cụ thể, kiểm tra token type và scopes được hỗ trợ trên phiên bản Backstage/instance GitLab của bạn; không tự bỏ scope bắt buộc rồi giả định tích hợp vẫn hoạt động.
+Current Backstage GitLab Locations documentation notes that integration tokens require at least `api`, `read_repository`, and `write_repository` for the configurations/consumers covered in that guide. This may exceed what a read-only task requires. Identify specific plugins/endpoints and verify token types and supported scopes for your Backstage version and GitLab instance; do not drop mandatory scopes blindly assuming the integration will still work.
 
-### 6.3. Nguyên tắc không cấp quyền theo suy đoán
+### 6.3. Principle against speculative permissions
 
-Không cấp quyền chỉ vì “có thể cần sau này”. Hãy:
+Never grant permissions just because "they might be needed later." Instead:
 
-1. Liệt kê API/operation mà plugin hoặc template thực sự gọi.
-2. Đối chiếu quyền tối thiểu từ tài liệu endpoint và plugin.
-3. Tạo credential trong phạm vi nhỏ.
-4. Kiểm tra thao tác đọc/ghi cần thiết.
-5. Chỉ mở rộng quyền khi log/API response chứng minh thiếu permission.
-6. Ghi lại lý do, người phê duyệt và ngày đánh giá lại.
+1. List the APIs/operations that the plugin or template actually calls.
+2. Cross-reference minimum permissions from endpoint and plugin documentation.
+3. Create the credential with a narrow scope.
+4. Test the required read/write operations.
+5. Expand permissions only when logs/API responses prove a permission is missing.
+6. Document the reason, approver, and next review date.
 
-## 7. Ví dụ cấu hình Backstage
+## 7. Backstage configuration examples
 
-### 7.1. GitHub integration với token
+### 7.1. GitHub integration with token
 
-Ví dụ cấu hình root `app-config.yaml`:
+Root `app-config.yaml` example:
 
 ~~~yaml
 integrations:
@@ -215,11 +215,11 @@ integrations:
       token: ${GHE_READ_TOKEN}
 ~~~
 
-Backstage dùng cấu hình này để truy cập GitHub hoặc GitHub Enterprise. Với public GitHub, một số provider có thể đọc nội dung public mà không cần token; thêm token giúp có quota/quyền đọc theo cấu hình. Với GitHub Enterprise, cần đặt đúng API/raw base URL theo instance.
+Backstage uses this configuration to access GitHub or GitHub Enterprise. For public GitHub, some providers can read public content without a token; adding a token provides configured quotas/read permissions. For GitHub Enterprise, set the exact API/raw base URLs matching your instance.
 
-### 7.2. GitHub integration với GitHub App
+### 7.2. GitHub integration with GitHub App
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 integrations:
@@ -232,9 +232,9 @@ integrations:
           privateKey: ${GITHUB_APP_PRIVATE_KEY}
 ~~~
 
-Các biến môi trường phải được cấp từ secret manager hoặc cơ chế secret của runtime. Không lưu file credentials có private key trong Git. App cần được cài vào organization/repository và có permission tương ứng; chỉ tạo app chưa có nghĩa app đã được cài hoặc được cấp quyền trên repository.
+Environment variables must be provided from a secret manager or runtime secret mechanism. Do not store credential files containing private keys in Git. The app must be installed into the organization/repositories with matching permissions; creating the app alone does not install it or grant repository permissions.
 
-### 7.3. GitLab integration với token
+### 7.3. GitLab integration with token
 
 ~~~yaml
 integrations:
@@ -246,11 +246,11 @@ integrations:
       token: ${GITLAB_INTERNAL_TOKEN}
 ~~~
 
-Với GitLab self-managed, kiểm tra đúng hostname, API base URL và base URL của instance nếu plugin cần. Token phải có scope và role phù hợp với loại access token đã chọn.
+For self-managed GitLab, verify the exact hostname, API base URL, and instance base URL if needed by plugins. The token must hold scopes and roles appropriate for the selected access token type.
 
-### 7.4. Authentication provider là cấu hình riêng
+### 7.4. Authentication provider is a separate configuration
 
-Ví dụ cấu hình GitHub sign-in (chỉ minh họa cấu trúc, không phải SCM backend integration):
+GitHub sign-in configuration example (illustrating structure only, not backend SCM integration):
 
 ~~~yaml
 auth:
@@ -262,44 +262,44 @@ auth:
         clientSecret: ${AUTH_GITHUB_CLIENT_SECRET}
 ~~~
 
-OAuth app/GitHub App cho sign-in có callback URL và resolver riêng. Không copy PAT backend vào `auth.providers`; không dùng OAuth client secret thay thế token đọc repository của backend.
+The OAuth app/GitHub App for sign-in has its own callback URL and resolver. Do not copy backend PATs into `auth.providers`; do not use an OAuth client secret in place of a backend repository-reading token.
 
-## 8. Tách credential theo chức năng và môi trường
+## 8. Separating credentials by function and environment
 
-Một cấu trúc quản lý credential có thể như sau:
+A credential management structure might look like this:
 
-| Credential | Chủ đích | Quyền | Consumer |
+| Credential | Intent | Permissions | Consumer |
 | --- | --- | --- | --- |
-| `GITHUB_CATALOG_READ` | Đọc descriptor và metadata | Read-only | Catalog backend/provider |
-| `GITHUB_ORG_READ` | Đọc team/member | Organization read | GitHub Org provider |
-| `GITHUB_SCAFFOLDER_WRITE` | Tạo repository và publish source | Write đúng thao tác template | Scaffolder backend |
-| `AUTH_GITHUB_CLIENT_SECRET` | Đăng nhập người dùng | OAuth client credential | Auth backend |
-| `GITLAB_CATALOG_READ` | Đọc source GitLab | Read-only nếu integration hỗ trợ | Catalog backend |
+| `GITHUB_CATALOG_READ` | Read descriptors and metadata | Read-only | Catalog backend/providers |
+| `GITHUB_ORG_READ` | Read teams/members | Organization read | GitHub Org provider |
+| `GITHUB_SCAFFOLDER_WRITE` | Create repositories and publish source | Write scoped to template operations | Scaffolder backend |
+| `AUTH_GITHUB_CLIENT_SECRET` | User login | OAuth client credential | Auth backend |
+| `GITLAB_CATALOG_READ` | Read GitLab sources | Read-only where supported by integration | Catalog backend |
 
-Các tên trên chỉ là tên biến môi trường gợi ý. Trong production, có thể dùng GitHub App riêng cho từng nhóm tác vụ thay vì nhiều PAT. Nếu một app chứa cả quyền read và write, hãy giới hạn installation repository và review quyền từng plugin.
+The names above are suggested environment variable names. In production, you can use separate GitHub Apps per task group instead of multiple PATs. If one app holds both read and write permissions, restrict repository installations and review per-plugin permissions.
 
-Tách credential giúp:
+Separating credentials enables you to:
 
-- Thu hồi quyền publish mà không làm dừng Catalog read-only.
-- Rotation một token mà không phải thay đổi tất cả plugin.
-- Xác định credential nào gây lỗi khi integration bị từ chối.
-- Kiểm toán ai/ứng dụng nào đã truy cập hoặc thay đổi repository.
-- Giới hạn tác động khi secret bị lộ.
+- Revoke publish permissions without stopping read-only Catalog operations.
+- Rotate one token without updating every plugin.
+- Identify which credential failed when an integration request is denied.
+- Audit which user/app accessed or modified repositories.
+- Limit blast radius when a secret is leaked.
 
-Không nhất thiết phải tạo một token cho mỗi plugin nếu nhà cung cấp và kiến trúc hỗ trợ một app có quyền được giới hạn tốt. Mục tiêu là **tách theo ranh giới quyền và rủi ro**, không tạo quá nhiều secret khó quản trị.
+You do not necessarily need a separate token for every plugin if your provider and architecture support a tightly scoped app. The goal is **separating along permission and risk boundaries**, not creating an unmanageable proliferation of secrets.
 
-## 9. Lưu trữ, rotation và thu hồi secret
+## 9. Storing, rotating, and revoking secrets
 
-### 9.1. Lưu secret an toàn
+### 9.1. Secure secret storage
 
-- Dùng secret manager, Kubernetes Secret được mã hóa/quản lý đúng cách hoặc secret store của nền tảng triển khai.
-- Dùng biến môi trường để tham chiếu secret trong cấu hình Backstage.
-- Giới hạn ai có quyền đọc secret trong CI/CD và runtime.
-- Không commit token, private key, client secret hoặc file credential vào repository.
-- Không in secret vào log, error message, trace hoặc artifact build.
-- Tách secret development, staging và production.
+- Use a secret manager, properly encrypted/managed Kubernetes Secrets, or your deployment platform's secret store.
+- Use environment variables to reference secrets in Backstage configuration.
+- Restrict who can read secrets in CI/CD and runtime environments.
+- Never commit tokens, private keys, client secrets, or credential files to repositories.
+- Never print secrets into logs, error messages, traces, or build artifacts.
+- Separate development, staging, and production secrets.
 
-Ví dụ `.env.example` chỉ ghi tên biến, không ghi giá trị:
+Example `.env.example` containing variable names only, with no values:
 
 ~~~dotenv
 GITHUB_READ_TOKEN=
@@ -311,129 +311,129 @@ AUTH_GITHUB_CLIENT_ID=
 AUTH_GITHUB_CLIENT_SECRET=
 ~~~
 
-File `.env` thật phải được ignore và không đưa vào Git. Với môi trường production, ưu tiên cấp biến từ secret manager thay vì sao chép file thủ công.
+The real `.env` file must be ignored and kept out of Git. For production, supply variables from a secret manager rather than manually copying files.
 
 ### 9.2. Rotation
 
-Quy trình rotation nên có:
+A rotation process should include:
 
-1. Tạo credential mới với quyền tương đương hoặc hẹp hơn.
-2. Cập nhật secret trong secret manager.
-3. Triển khai/reload backend theo cách hệ thống hỗ trợ.
-4. Kiểm tra các tác vụ đọc, discovery và publish cần thiết.
-5. Thu hồi credential cũ sau khi xác nhận không còn consumer dùng nó.
-6. Cập nhật inventory, owner và thời điểm rotation tiếp theo.
+1. Create a new credential with equivalent or narrower permissions.
+2. Update the secret in the secret manager.
+3. Deploy/reload the backend in the manner supported by your system.
+4. Test the required read, discovery, and publish operations.
+5. Revoke the old credential after confirming no consumers still use it.
+6. Update the inventory, owner, and next rotation date.
 
-Không thu hồi credential cũ trước khi biết mọi instance đã dùng credential mới, trừ khi cần ứng phó sự cố bảo mật.
+Do not revoke the old credential before confirming all instances have switched to the new one, unless responding to a security incident.
 
-### 9.3. Thu hồi khi lộ secret
+### 9.3. Revoking upon secret exposure
 
-Nếu token/private key bị commit hoặc lộ qua log:
+If a token/private key is committed or exposed via logs:
 
-- Thu hồi token hoặc rotate key ngay theo quy trình sự cố.
-- Kiểm tra audit log của SCM để xác định hoạt động bất thường.
-- Cập nhật secret ở mọi môi trường/consumer.
-- Xử lý lịch sử Git và artifact theo chính sách tổ chức; xóa file ở commit mới không xóa secret khỏi lịch sử.
-- Đánh giá quyền đã cấp và thu hẹp lại.
+- Revoke the token or rotate the key immediately per incident response procedures.
+- Inspect SCM audit logs to identify abnormal activity.
+- Update the secret across all environments/consumers.
+- Clean Git history and artifacts per organizational policy; deleting a file in a new commit does not remove the secret from history.
+- Re-evaluate granted permissions and narrow them down.
 
-## 10. Kiểm tra credential và troubleshooting
+## 10. Verifying credentials and troubleshooting
 
-Trước khi bật integration production, kiểm tra từng thao tác cần thiết bằng credential tương ứng:
+Before enabling an integration in production, test every required operation with the corresponding credential:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected outcome |
 | --- | --- |
-| Đọc repository được chọn | Backend đọc được file descriptor |
-| Liệt kê organization/repository (nếu discovery dùng) | Chỉ thấy phạm vi được cấp |
-| Đọc Group/member (nếu dùng Org provider) | Provider lấy được dữ liệu tổ chức cần thiết |
-| Tạo repository (nếu template cần) | Chỉ tạo trong owner/organization đã cho phép |
-| Ghi source và workflow | Ghi được đúng file cần thiết, không thao tác repo ngoài phạm vi |
-| Tạo pull request | Chỉ tạo PR theo luồng template đã thiết kế |
-| Token hết hạn/thu hồi | Hệ thống báo lỗi rõ, không làm lộ credential |
+| Read selected repository | Backend successfully reads descriptor files |
+| List organizations/repositories (if discovery used) | Only sees granted scope |
+| Read Groups/members (if Org provider used) | Provider retrieves necessary organizational data |
+| Create repository (if template requires) | Creates only under permitted owners/organizations |
+| Write source and workflows | Writes only intended files without touching out-of-scope repos |
+| Create pull request | Creates PRs strictly per the designed template flow |
+| Token expired/revoked | System reports clear errors without leaking credentials |
 
-### Bảng lỗi thường gặp
+### Common error table
 
-| Lỗi | Nguyên nhân có thể | Hướng xử lý |
+| Error | Possible cause | Resolution |
 | --- | --- | --- |
-| HTTP 401 Unauthorized | Token sai, hết hạn, bị thu hồi hoặc secret không được inject | Kiểm tra secret manager, thời hạn và credential đang được backend dùng |
-| HTTP 403 Forbidden | Thiếu scope/permission, app chưa cài hoặc SSO chưa được authorize | Đối chiếu endpoint permissions và trạng thái installation/organization approval |
-| HTTP 404 với repository private | Credential không có quyền hoặc URL/host sai | Kiểm tra repo access, base URL và quyền đọc |
-| Rate limit | Token dùng chung quá nhiều hoặc provider quét quá rộng | Dùng app/credential phù hợp, cache, giảm tần suất discovery |
-| Catalog không đọc được descriptor | SCM integration không khớp host hoặc credential không được dùng cho host đó | Kiểm tra host, apiBaseUrl/rawBaseUrl và config integration |
-| Template tạo repo thất bại | Thiếu quyền tạo repository/contents/workflow/PR | Kiểm tra đúng action và permission tối thiểu cần thiết |
-| GitHub App không thấy repository | App chưa được install vào organization/repo hoặc installation scope thiếu repo | Cài app và chọn đúng repository access |
-| GitLab API trả lỗi scope | Token thiếu scope hoặc role không đủ | Kiểm tra token type, scope, membership và endpoint |
-| Login hoạt động nhưng Catalog integration lỗi | Chỉ cấu hình auth provider, chưa cấu hình SCM integration | Thiết lập riêng `integrations` cho backend |
+| HTTP 401 Unauthorized | Wrong, expired, revoked token, or secret not injected | Check secret manager, expiration, and active backend credential |
+| HTTP 403 Forbidden | Missing scope/permission, app not installed, or SSO not authorized | Compare endpoint permissions and installation/organization approval status |
+| HTTP 404 on private repository | Credential lacks permission or wrong URL/host | Check repo access, base URL, and read permissions |
+| Rate limit | Over-shared token or overly broad provider scanning | Use proper app/credentials, caching, reduce discovery frequency |
+| Catalog cannot read descriptor | SCM integration does not match host or credential not applied to host | Check host, `apiBaseUrl`/`rawBaseUrl`, and integration config |
+| Template repo creation fails | Missing create repository/contents/workflow/PR permissions | Check exact action and minimum required permissions |
+| GitHub App cannot see repository | App not installed on organization/repo or installation scope omits repo | Install app and select the proper repository access |
+| GitLab API returns scope error | Token lacks scope or insufficient role | Check token type, scope, membership, and endpoint |
+| Login works but Catalog integration fails | Auth provider configured without SCM integration | Separately configure `integrations` for the backend |
 
-Không giải quyết lỗi 403 bằng cách cấp quyền Admin toàn tổ chức ngay lập tức. Xác định endpoint, permission được yêu cầu và consumer trước; chỉ mở rộng đúng quyền thiếu.
+Do not resolve a 403 error by immediately granting organization-wide Admin permissions. Identify the endpoint, required permission, and consumer first; expand only the missing permission.
 
-## 11. Quy trình lựa chọn credential cho DEVOPS_BACKSTAGE
+## 11. Credential selection workflow for DEVOPS_BACKSTAGE
 
-Một quy trình triển khai có thể áp dụng:
+An applicable rollout workflow:
 
-1. **Liệt kê consumer:** Catalog, GitHub Org provider, Scaffolder, TechDocs publisher và các plugin SCM khác.
-2. **Liệt kê operation:** đọc file, đọc metadata, list repository, đọc team, tạo repo, ghi file, tạo PR hoặc workflow.
-3. **Chọn loại credential:** GitHub App cho tích hợp tổ chức dài hạn; fine-grained/project token cho tác vụ giới hạn nếu plugin hỗ trợ; PAT cá nhân chỉ dùng có kiểm soát.
-4. **Xác định phạm vi:** chọn organization/repository, permission và thời hạn tối thiểu.
-5. **Cấp và lưu secret:** secret manager/runtime injection; không commit.
-6. **Kiểm tra:** chạy từng use case cần thiết với credential đã chọn.
-7. **Theo dõi:** audit log, expiry, rate limit, lỗi 401/403 và quyền đã cấp.
-8. **Review định kỳ:** thu hồi quyền không còn cần, rotate secret và cập nhật inventory.
+1. **List consumers:** Catalog, GitHub Org provider, Scaffolder, TechDocs publisher, and other SCM plugins.
+2. **List operations:** read files, read metadata, list repositories, read teams, create repos, write files, create PRs or workflows.
+3. **Select credential type:** GitHub App for long-term organizational integrations; fine-grained/project tokens for scoped tasks if supported by plugins; personal PATs only under strict controls.
+4. **Define scope:** choose minimum organizations/repositories, permissions, and expiration.
+5. **Provision and store secrets:** secret manager/runtime injection; never commit.
+6. **Verify:** run every required use case with the chosen credential.
+7. **Monitor:** audit logs, expiration, rate limits, 401/403 errors, and granted permissions.
+8. **Review periodically:** revoke unneeded permissions, rotate secrets, and update inventory.
 
 ~~~mermaid
 flowchart TD
-  UseCase["Xác định use case SCM"]
-  Ops["Liệt kê API/operation"]
-  Choose["Chọn token hoặc app"]
-  Scope["Giới hạn repo, scope và permission"]
-  Secret["Lưu credential trong secret manager"]
-  Verify["Kiểm tra read/write theo tác vụ"]
-  Monitor["Audit, expiry, rate limit"]
-  Review["Review và rotation định kỳ"]
+  UseCase["Identify SCM use cases"]
+  Ops["List APIs/operations"]
+  Choose["Select token or app"]
+  Scope["Restrict repos, scopes, and permissions"]
+  Secret["Store credential in secret manager"]
+  Verify["Test read/write by task"]
+  Monitor["Audit, expiry, rate limits"]
+  Review["Periodic review and rotation"]
   UseCase --> Ops --> Choose --> Scope --> Secret --> Verify --> Monitor --> Review
   Review --> Scope
 ~~~
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercise
 
-**Tình huống:** Developer Platform có ba nhu cầu:
+**Scenario:** The Developer Platform has three requirements:
 
-- Catalog đọc `catalog-info.yaml` từ 200 repository trong GitHub organization.
-- GitHub Org provider đồng bộ User và Group từ tổ chức.
-- Software Templates tạo repository mới, ghi source code và file GitHub Actions workflow.
+- Catalog reads `catalog-info.yaml` from 200 repositories in a GitHub organization.
+- GitHub Org provider syncs Users and Groups from the organization.
+- Software Templates create new repositories, write source code, and create GitHub Actions workflow files.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Đề xuất credential cho từng use case: PAT, fine-grained PAT hay GitHub App.
-2. Liệt kê permission tối thiểu cần kiểm tra cho đọc repository, đọc organization members, tạo repository, ghi contents, tạo PR và workflow.
-3. Xác định phần quyền nào có thể dùng chung và phần nào nên tách riêng.
-4. Viết cấu hình minh họa cho GitHub integration bằng biến môi trường.
-5. Phân biệt cấu hình `integrations.github` với `auth.providers.github`.
-6. Thiết kế nơi lưu secret, lịch rotation và người chịu trách nhiệm.
-7. Mô tả cách xử lý khi GitHub App trả 403 do chưa được cài vào organization.
-8. Nêu cách giảm quyền sau khi template không còn cần tạo workflow hoặc repository.
+1. Recommend a credential for each use case: PAT, fine-grained PAT, or GitHub App.
+2. List the minimum permissions to check for reading repositories, reading organization members, creating repositories, writing contents, creating PRs, and creating workflows.
+3. Determine which permissions can be shared and which should be separated.
+4. Write an illustrative GitHub integration config using environment variables.
+5. Distinguish `integrations.github` from `auth.providers.github`.
+6. Design secret storage, rotation schedule, and ownership.
+7. Describe how to handle a 403 returned by a GitHub App because it has not been installed in the organization.
+8. Explain how to reduce permissions once a template no longer needs to create workflows or repositories.
 
-**Tiêu chí hoàn thành:** Mỗi credential có owner, use case, phạm vi repository/organization, permission, nơi lưu, thời hạn và quy trình thu hồi. Credential đọc Catalog không có quyền ghi; quyền publish chỉ được cấp cho tác vụ template cần thiết.
+**Completion criteria:** Each credential has an owner, use case, repository/organization scope, permissions, storage location, expiration, and revocation procedure. The Catalog-reading credential has no write permissions; publish permissions are granted strictly for required template tasks.
 
-## 13. Checklist trước khi đưa SCM integration vào production
+## 13. Pre-production checklist for SCM integration
 
-- [ ] Đã phân biệt SCM backend integration và authentication provider.
-- [ ] Đã liệt kê mọi plugin/consumer và operation thực tế.
-- [ ] Đã chọn token/app phù hợp với vòng đời và phạm vi tổ chức.
-- [ ] Đã giới hạn repository/organization và permission.
-- [ ] Đã kiểm tra endpoint cần thiết thay vì cấp quyền theo suy đoán.
-- [ ] Đã tách quyền đọc Catalog, đọc organization và publish khi cần.
-- [ ] GitHub App đã được cài vào đúng organization/repository.
-- [ ] GitLab token có scope/role tương thích với provider và instance.
-- [ ] Credential được lưu trong secret manager/runtime, không nằm trong Git.
-- [ ] Có owner, expiration, rotation và revocation plan.
-- [ ] Đã kiểm tra 401/403, rate limit, host/base URL và quyền truy cập.
-- [ ] Có audit log và lịch review quyền định kỳ.
+- [ ] Distinguished SCM backend integration from authentication providers.
+- [ ] Listed all actual plugins/consumers and operations.
+- [ ] Selected tokens/apps matching organizational lifecycle and scope.
+- [ ] Restricted repositories/organizations and permissions.
+- [ ] Verified required endpoints instead of granting speculative permissions.
+- [ ] Separated Catalog read, organization read, and publish permissions where appropriate.
+- [ ] Installed GitHub App on the target organizations/repositories.
+- [ ] Verified GitLab token scopes/roles are compatible with providers and instances.
+- [ ] Stored credentials in a secret manager/runtime, not in Git.
+- [ ] Defined owner, expiration, rotation, and revocation plans.
+- [ ] Verified 401/403 handling, rate limits, host/base URLs, and access permissions.
+- [ ] Set up audit logging and a periodic permission review schedule.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-Lựa chọn credential bắt đầu từ **tác vụ mà Backstage cần thực hiện**. Token có thể đơn giản nhưng thường gắn với người dùng hoặc mang scope rộng; fine-grained/project token giúp thu hẹp phạm vi nếu được hỗ trợ; ứng dụng tích hợp như GitHub App cung cấp danh tính máy-máy và permission theo repository/organization. Hãy tách SCM integration khỏi đăng nhập người dùng, cấp quyền tối thiểu, bảo vệ secret và quản lý rotation. Với DEVOPS_BACKSTAGE, cách làm này giúp Catalog đọc dữ liệu ổn định trong khi Software Templates chỉ có quyền ghi đúng những gì quy trình tự phục vụ yêu cầu.
+Credential selection starts with **the tasks Backstage needs to perform**. Tokens can be simple but are often tied to users or carry broad scopes; fine-grained/project tokens narrow scope where supported; integration apps like GitHub Apps provide machine-to-machine identities and per-repository/organization permissions. Separate SCM integrations from user login, apply least privilege, protect secrets, and manage rotation. For DEVOPS_BACKSTAGE, this keeps Catalog reads stable while ensuring Software Templates have write access only for what self-service workflows strictly require.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Integrations](https://backstage.io/docs/integrations/)
 - [Backstage — GitHub Locations](https://backstage.io/docs/integrations/github/locations/)

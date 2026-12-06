@@ -1,10 +1,10 @@
-# Nhóm dữ liệu nên lưu trong một khóa hoặc tách thành nhiều khóa
+# Grouping Data in One Key vs. Splitting Across Multiple Keys
 
-## 1. Vấn đề thiết kế: một đối tượng Java không nhất thiết tương ứng một khóa Redis
+## 1. Design Problem: A Java Object Does Not Necessarily Equal One Redis Key
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java làm việc với document store (MongoDB), key-value store (Redis), wide-column store (Cassandra) và graph store (Neo4j). Bài này thuộc chương **Redis lưu trữ**: chọn cách bố trí dữ liệu giữa **một key chứa nhiều trường/phần tử** và **nhiều key độc lập** sao cho đáp ứng truy cập, cập nhật, TTL, hiệu năng và khả năng mở rộng.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications work with document stores (MongoDB), key-value stores (Redis), wide-column stores (Cassandra), and graph stores (Neo4j). This lesson belongs to the **Redis Storage** chapter: choosing how to lay out data between **one key holding multiple fields/elements** and **multiple independent keys** to satisfy access patterns, updates, TTL, performance, and scalability.
 
-Giả sử hệ thống có hồ sơ người dùng:
+Suppose a system has a user profile:
 
 ```json
 {
@@ -17,22 +17,22 @@ Giả sử hệ thống có hồ sơ người dùng:
 }
 ```
 
-Có ít nhất ba cách lưu:
+There are at least three ways to store it:
 
-**Cách A — Một String key chứa JSON:**
+**Option A — One String key holding JSON:**
 
 ```text
 SET user:u-42 '{"displayName":"An","email":"an@example.test",...}'
 ```
 
-**Cách B — Một Hash key chứa nhiều field:**
+**Option B — One Hash key holding multiple fields:**
 
 ```text
 HSET user:u-42 displayName "An" email "an@example.test" locale "vi-VN"
 HSET user:u-42 avatarUrl "/avatars/u-42.png" lastSeenAt "2026-11-29T10:00:00Z"
 ```
 
-**Cách C — Nhiều key, mỗi thuộc tính hoặc nhóm thuộc tính một key:**
+**Option C — Multiple keys, one attribute or attribute group per key:**
 
 ```text
 SET user:u-42:displayName "An"
@@ -40,61 +40,61 @@ SET user:u-42:email "an@example.test"
 SET user:u-42:lastSeenAt "2026-11-29T10:00:00Z"
 ```
 
-Cả ba cách đều có thể đọc được dữ liệu, nhưng **ngữ nghĩa hoàn toàn khác**: số lần gọi Redis, TTL, thao tác nguyên tử, phân bố key trong Redis Cluster, chi phí bộ nhớ, khả năng cập nhật từng field và rủi ro đọc thấy trạng thái không đồng bộ.
+All three approaches can read the data, yet their **semantics differ completely**: Redis call counts, TTL, atomic operations, key distribution in Redis Cluster, memory overhead, per-field update capability, and risk of observing inconsistent state.
 
-### 1.1. Mục tiêu bài học
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định đơn vị dữ liệu nên gom thành một key bằng **access pattern** và bất biến nghiệp vụ.
-2. So sánh Redis String, Hash, Set, List, Sorted Set và JSON module theo cách tổ chức nhóm dữ liệu.
-3. Quyết định cách phân chia key theo **TTL, vòng đời, cập nhật đồng thời, bộ nhớ và cardinality**.
-4. Hiểu rằng **cùng key**, **cùng Redis hash slot** và **cùng transaction** là ba khái niệm khác nhau.
-5. Thiết kế key naming, secondary index, cache invalidation và cơ chế chống mất đồng bộ.
-6. Hiện thực với Redis CLI, Spring Data Redis trong Java, kiểm thử và tối ưu hóa.
+1. Determine the unit of data to group under one key using **access patterns** and business invariants.
+2. Compare Redis String, Hash, Set, List, Sorted Set, and JSON modules in how they organize grouped data.
+3. Decide how to partition keys based on **TTL, lifecycle, concurrent updates, memory, and cardinality**.
+4. Understand that **same key**, **same Redis hash slot**, and **same transaction** are three distinct concepts.
+5. Design key naming, secondary indexes, cache invalidation, and desynchronization protections.
+6. Implement with Redis CLI, Spring Data Redis in Java, test, and optimize.
 
-## 2. Đơn vị thiết kế thực sự của Redis
+## 2. Redis's Actual Unit of Design
 
-Redis lưu các **key** và một giá trị có kiểu dữ liệu Redis tương ứng. Giá trị có thể là String, Hash, List, Set, Sorted Set, Stream hoặc kiểu dữ liệu bổ sung do module hỗ trợ. Một Hash key có nhiều field; một Sorted Set key có nhiều member. Điều này khác với việc có nhiều key độc lập.
+Redis stores **keys** and one value of a corresponding Redis data type. The value can be a String, Hash, List, Set, Sorted Set, Stream, or an extended type supported by a module. One Hash key holds many fields; one Sorted Set key holds many members. That differs from having many independent keys.
 
-| Khái niệm | Ví dụ | Phạm vi |
+| Concept | Example | Scope |
 |---|---|---|
-| **Key Redis** | `user:u-42` | Tên để xác định một giá trị Redis |
-| **Field trong Hash** | `displayName` | Thành phần bên trong **một Hash key** |
-| **Member trong Set/ZSET** | `product:p-7` | Phần tử bên trong một Set/ZSET key |
-| **Nhiều key theo prefix** | `user:u-42:*` | Nhiều giá trị Redis độc lập; prefix không tạo transaction |
-| **Hash slot Redis Cluster** | Các key có cùng hash tag như `{u-42}` | Vị trí phân vùng logic của **nhiều key** trên cluster |
-| **Document trong MongoDB** | `{_id, name, ...}` | Đơn vị document của mô hình khác; không tự tương đương một Redis key |
+| **Redis key** | `user:u-42` | Name identifying a single Redis value |
+| **Field in a Hash** | `displayName` | Component inside **one Hash key** |
+| **Member in a Set/ZSET** | `product:p-7` | Element inside one Set/ZSET key |
+| **Multiple keys by prefix** | `user:u-42:*` | Multiple independent Redis values; prefixes do not create transactions |
+| **Redis Cluster hash slot** | Keys sharing a hash tag like `{u-42}` | Logical partitioning location of **multiple keys** on a cluster |
+| **Document in MongoDB** | `{_id, name, ...}` | Document unit of another model; does not automatically correspond to one Redis key |
 
-Ví dụ `user:u-42` là Hash chứa 5 field nhưng ở cấp Redis nó vẫn là **một key**. `user:u-42:email` và `user:u-42:locale` là **hai key**, mỗi key có TTL, metadata key, việc tạo/xóa và slot routing riêng.
+For example, `user:u-42` is a Hash containing 5 fields, yet at the Redis level it is still **one key**. `user:u-42:email` and `user:u-42:locale` are **two keys**, each with its own TTL, key metadata, creation/deletion, and slot routing.
 
-**Một key không đồng nghĩa một field**; “gom vào một key” không nhất thiết nghĩa là serialize toàn bộ object thành một String JSON. Redis Hash hoặc các cấu trúc collection có thể cho phép thao tác trên một phần nội dung mà vẫn giữ một key.
+**One key does not mean one field**; "grouping into one key" does not necessarily mean serializing the whole object into a JSON String. A Redis Hash or collection structure can allow partial operations while remaining a single key.
 
-## 3. Năm câu hỏi quyết định gom hay tách
+## 3. Five Questions That Decide Grouping vs. Splitting
 
-Trước khi viết `RedisTemplate` hoặc `StringRedisTemplate`, vẽ các thao tác thực tế:
+Before writing `RedisTemplate` or `StringRedisTemplate`, map out the actual operations:
 
-1. **Đọc cùng nhau?** API lấy toàn bộ hồ sơ hay hầu hết request chỉ cần `displayName`?
-2. **Ghi cùng nhau?** Các field cần thay đổi nguyên tử theo một quyết định, hay `lastSeenAt` được ghi hàng trăm lần mỗi phút còn email hiếm khi đổi?
-3. **Hết hạn cùng nhau?** Session và OTP có TTL rất khác nhau không? Có cần key còn tồn tại khi một field hết hạn?
-4. **Quy mô và cạnh tranh?** Key có vài field cố định hay hàng triệu thành viên, trở thành điểm nóng khi nhiều client ghi?
-5. **Phân phối và truy vấn?** Redis chạy standalone hay Cluster? Có cần atomic multi-key operation, hoặc truy vấn theo email/score/quan hệ?
+1. **Read together?** Does the API fetch the whole profile, or do most requests only need `displayName`?
+2. **Write together?** Must fields change atomically under one decision, or is `lastSeenAt` written hundreds of times per minute while email rarely changes?
+3. **Expire together?** Do sessions and OTPs have very different TTLs? Must the key remain when one field expires?
+4. **Scale and contention?** Does the key have a few fixed fields or millions of members, turning into a hotspot under concurrent client writes?
+5. **Distribution and querying?** Is Redis standalone or Cluster? Do you need atomic multi-key operations, or queries by email/score/relationships?
 
-| Dấu hiệu | Nghiêng về **một key** | Nghiêng về **nhiều key** |
+| Signal | Favors **One Key** | Favors **Multiple Keys** |
 |---|---|---|
-| Đọc cùng nhau | Phần lớn request cần nhiều field đồng thời | Mỗi request chỉ cần một nhóm riêng biệt |
-| Vòng đời | Cùng TTL và cùng đối tượng bị xóa | TTL, quyền truy cập hoặc thời điểm xóa khác nhau |
-| Cập nhật | Muốn thao tác gộp/điều kiện nguyên tử trên một Hash hoặc giá trị | Các nhóm cập nhật độc lập, không nhất thiết cùng transaction |
-| Cardinality | Số field/member có giới hạn hợp lý | Dữ liệu tăng không giới hạn, cần bucket/partitioning |
-| Cluster | Muốn thao tác một key dễ thực thi trên một slot | Muốn phân bố tải giữa nhiều slot/node |
-| Bảo mật | Mọi field có cùng phạm vi truy cập | Dữ liệu nhạy cảm cần tách quyền và TTL |
-| Chi phí | Có thể tận dụng representation gọn và bớt metadata key | Có thể tránh đọc/ghi payload rất lớn không cần thiết |
+| Read together | Most requests need multiple fields at once | Each request only needs a distinct subset |
+| Lifecycle | Same TTL and deleted as one object | Different TTLs, access permissions, or deletion times |
+| Updates | Want atomic combined/conditional ops on one Hash or value | Independent update groups not needing the same transaction |
+| Cardinality | Reasonably bounded field/member count | Unbounded data growth requiring bucketing/partitioning |
+| Cluster | Want single-key operations easily confined to one slot | Want to spread load across multiple slots/nodes |
+| Security | All fields share the same access scope | Sensitive data requires separate permissions and TTL |
+| Cost | Can leverage compact representations and less key metadata | Can avoid reading/writing unnecessarily huge payloads |
 
-Không biến bảng này thành luật cứng: Redis Hash một key có thể hỗ trợ đọc từng field bằng `HGET`, nên **nhu cầu đọc một trường không nhất thiết đòi hỏi mỗi trường một key**. Ngược lại, nhiều key trong cùng slot vẫn có thể được thao tác nguyên tử bằng script phù hợp, không nhất thiết phải nhét mọi thứ vào một Hash.
+Do not turn this table into a rigid law: a single-key Redis Hash supports reading individual fields via `HGET`, so **needing to read one field does not require one key per field**. Conversely, multiple keys in the same slot can still be operated on atomically via an appropriate script, without forcing everything into one Hash.
 
-## 4. Một key dạng String JSON, Hash hay các collection?
+## 4. One Key as JSON String, Hash, or Collections?
 
-### 4.1. String JSON: thích hợp với cache snapshot nhỏ và tương đối bất biến
+### 4.1. JSON String: Good for Small, Relatively Immutable Snapshot Caches
 
 ```text
 SET product:p-42:summary '{"id":"p-42","name":"Tai nghe","price":125000}'
@@ -102,21 +102,21 @@ GET product:p-42:summary
 EXPIRE product:p-42:summary 600
 ```
 
-Ưu điểm:
+Pros:
 
-- Một `GET` trả toàn bộ snapshot, thuận tiện khi API luôn cần cả object.
-- Có thể tái tạo payload từ hệ có thẩm quyền như MongoDB, giảm logic đồng bộ từng field.
-- Một lệnh `SET key value EX seconds` vừa đặt giá trị vừa quy định TTL của key.
+- One `GET` returns the full snapshot, convenient when the API always needs the whole object.
+- The payload can be rebuilt from an authoritative system like MongoDB, reducing per-field sync logic.
+- A single `SET key value EX seconds` sets both the value and the key's TTL.
 
-Đánh đổi:
+Trade-offs:
 
-- Redis String không tự hỗ trợ cập nhật một field JSON bằng `HSET`; ứng dụng thường phải đọc–parse–sửa–serialize–ghi lại toàn giá trị, có rủi ro **lost update** nếu nhiều writer cùng thao tác.
-- Nếu JSON rất lớn mà chỉ cần một thuộc tính, mỗi lần `GET` vẫn chuyển toàn payload qua network.
-- Query theo một trường bên trong JSON String không tự có secondary index.
+- Redis String does not natively support updating a single JSON field with `HSET`; applications usually read–parse–modify–serialize–rewrite the entire value, risking **lost updates** if multiple writers act concurrently.
+- If the JSON is very large and only one attribute is needed, every `GET` still transfers the whole payload over the network.
+- Querying by a field inside a JSON String has no automatic secondary index.
 
-RedisJSON/Redis Stack (nếu được cài đặt và hỗ trợ) cung cấp những lệnh thao tác theo path như `JSON.GET`/`JSON.SET`, nhưng **đó không phải tính năng tương đương trong mọi Redis deployment vanilla**. Không thiết kế dựa trên module chưa có.
+RedisJSON/Redis Stack (if installed and supported) provides path-based commands such as `JSON.GET`/`JSON.SET`, though **that is not an equivalent feature in every vanilla Redis deployment**. Never design around a module that is not present.
 
-### 4.2. Hash: một key, nhiều field cập nhật được
+### 4.2. Hash: One Key, Multiple Updatable Fields
 
 ```text
 HSET user:u-42 displayName "An" locale "vi-VN" avatarUrl "/avatars/u-42.png"
@@ -127,22 +127,22 @@ HDEL user:u-42 avatarUrl
 EXPIRE user:u-42 3600
 ```
 
-Ưu điểm:
+Pros:
 
-- Lấy một hay vài trường bằng `HGET`/`HMGET`, tránh gửi cả Hash khi không cần.
-- Một lệnh `HSET` có thể cập nhật nhiều field của cùng key mà không để lộ trạng thái nửa chừng giữa các lệnh khác.
-- Thích hợp cho aggregate có số field tương đối ổn định và cùng vòng đời.
-- Một Hash nhỏ có thể có biểu diễn bộ nhớ tối ưu tùy phiên bản và cấu hình Redis.
+- Fetch one or a few fields via `HGET`/`HMGET`, avoiding sending the entire Hash unnecessarily.
+- A single `HSET` can update multiple fields of the same key without exposing half-finished state to other commands.
+- Suits aggregates with a relatively stable field count and shared lifecycle.
+- Small Hashes can use memory-optimized encodings depending on Redis version and configuration.
 
-Giới hạn:
+Limitations:
 
-- `HGETALL` trả **toàn bộ field**; với Hash lớn nó tạo payload/CPU/network lớn, không nên gọi mặc định cho key không giới hạn cardinality.
-- TTL ở **cấp key** áp dụng cho toàn Hash. Các phiên bản Redis mới có khả năng expiration theo field Hash, nhưng **khả năng, command và semantics phụ thuộc phiên bản**; không suy rằng `EXPIRE hashKey` có thể hết hạn riêng một field. Nếu cần tương thích Redis không hỗ trợ field TTL, dùng cấu trúc key khác hoặc dọn field theo quy trình riêng.
-- Hash field không tự có secondary index, uniqueness hoặc schema validation; ứng dụng phải kiểm tra định dạng và quản lý chỉ mục phụ.
+- `HGETALL` returns **every field**; on large Hashes it causes high payload/CPU/network cost and should not be called by default on keys with unbounded cardinality.
+- **Key-level** TTL applies to the whole Hash. Newer Redis versions support Hash field-level expiration, yet **capabilities, commands, and semantics depend on version**; do not assume `EXPIRE hashKey` expires a single field. To stay compatible with Redis deployments lacking field TTL, use separate keys or custom field cleanup.
+- Hash fields have no built-in secondary indexes, uniqueness, or schema validation; the application must validate formats and manage secondary indexes.
 
-### 4.3. Set, Sorted Set và List: gom phần tử theo truy cập
+### 4.3. Set, Sorted Set, and List: Grouping Elements by Access Pattern
 
-Ví dụ một key Set cho tập vai trò được cấp cho người dùng:
+Example Set key for a user's granted roles:
 
 ```text
 SADD user:u-42:roles "READER" "EDITOR"
@@ -150,7 +150,7 @@ SISMEMBER user:u-42:roles "EDITOR"
 SMEMBERS user:u-42:roles
 ```
 
-Sorted Set cho leaderboard theo score:
+Sorted Set for a score leaderboard:
 
 ```text
 ZADD leaderboard:season-2026 1200 "u-42" 980 "u-51"
@@ -158,7 +158,7 @@ ZREVRANGE leaderboard:season-2026 0 9 WITHSCORES
 ZSCORE leaderboard:season-2026 "u-42"
 ```
 
-List cho một chuỗi phần tử trong mô hình phù hợp:
+List for a sequence of elements in a suitable model:
 
 ```text
 LPUSH user:u-42:recent-products "p-7" "p-9"
@@ -166,60 +166,60 @@ LRANGE user:u-42:recent-products 0 19
 LTRIM user:u-42:recent-products 0 99
 ```
 
-**Gom theo operation**: danh sách 100 sản phẩm gần đây phù hợp một List/ZSET có giới hạn, hơn là 100 key chỉ lưu từng vị trí. Nhưng một ZSET chứa **toàn bộ hoạt động của hàng triệu người** có thể tạo key nóng và độ trễ thao tác không ổn định. Phải xét mức tăng trưởng.
+**Group by operation**: a bounded list of 100 recent products fits a capped List/ZSET far better than 100 keys storing each slot. Yet a single ZSET holding **all activity of millions of users** can create a hot key and unstable operation latencies. Growth must be evaluated.
 
-### 4.4. Chọn cấu trúc theo tính chất dữ liệu
+### 4.4. Choosing a Structure by Data Characteristics
 
-| Yêu cầu | Cấu trúc thường cân nhắc |
+| Requirement | Commonly Considered Structure |
 |---|---|
-| Cache cả object nhỏ, invalidate toàn bộ | String chứa JSON hoặc biểu diễn nhị phân được chuẩn hóa |
-| Đọc/sửa field của một entity | Hash |
-| Kiểm tra thuộc tính thành viên, không cần thứ tự | Set |
-| Xếp hạng theo score hoặc thời gian | Sorted Set |
-| Danh sách có thứ tự push/pop và kích thước được quản lý | List |
-| Stream sự kiện có consumer group | Redis Stream, kèm chính sách retention và xử lý delivery |
-| Nhiều object cần truy vấn điều kiện phức tạp | Cân nhắc read model riêng hoặc MongoDB/Elasticsearch/... tùy bài toán |
+| Cache entire small object, invalidate as a whole | String containing JSON or standardized binary encoding |
+| Read/update individual fields of an entity | Hash |
+| Check member presence without ordering | Set |
+| Rank by score or timestamp | Sorted Set |
+| Ordered list with push/pop and managed size | List |
+| Event stream with consumer groups | Redis Stream, with retention policy and delivery handling |
+| Many objects requiring complex conditional queries | Consider a dedicated read model or MongoDB/Elasticsearch/... per problem |
 
-Redis không tự đóng vai trò document query engine khi dữ liệu nằm trong một String hoặc Hash thông thường. Đừng thêm hàng chục key/index phụ chỉ để tái tạo MongoDB query nếu hệ thống thực ra cần document store.
+Redis does not automatically act as a document query engine when data lives in plain Strings or Hashes. Do not add dozens of secondary keys/indexes solely to mimic MongoDB queries when the system actually needs a document store.
 
-## 5. Một Hash cho hồ sơ, tách key cho dữ liệu sống khác nhau
+## 5. One Hash for Profile, Separate Keys for Data with Different Lifetimes
 
-Một mô hình Redis thường hợp lý:
+A commonly reasonable Redis model:
 
 ```text
 user:{u-42}:profile       -> Hash(displayName, locale, avatarUrl)
-user:{u-42}:presence      -> String(online / lastSeen), TTL ngắn
-user:{u-42}:roles         -> Set(READER, EDITOR), TTL theo cache
-user:{u-42}:session:s-1   -> String(session state), TTL phiên
-user:{u-42}:session:s-2   -> String(session state), TTL phiên
+user:{u-42}:presence      -> String(online / lastSeen), short TTL
+user:{u-42}:roles         -> Set(READER, EDITOR), cache-driven TTL
+user:{u-42}:session:s-1   -> String(session state), session TTL
+user:{u-42}:session:s-2   -> String(session state), session TTL
 ```
 
-Tại sao?
+Why?
 
-- `profile` ít thay đổi và thường được đọc một nhóm trường.
-- `presence` được cập nhật thường xuyên, có thể hết hạn sau vài chục giây.
-- `roles` có chính sách cache/invalidation riêng; quyền thực tế phải được kiểm tra theo nguồn thẩm quyền và thiết kế bảo mật.
-- Mỗi `session` có **thời hạn và thao tác thu hồi riêng**; gom mọi session vào một key với TTL chung dễ làm một session giữ sống những session khác.
+- `profile` changes infrequently and is typically read as a group of fields.
+- `presence` updates frequently and can expire after a few dozen seconds.
+- `roles` have their own cache/invalidation policy; actual permissions must be verified against the authoritative source and security design.
+- Each `session` has **its own expiration and revocation actions**; packing all sessions into one key with a shared TTL easily lets one active session keep others alive.
 
-Hash tag `{u-42}` khiến các key cùng user nằm trên **cùng Redis Cluster hash slot**. Đây là một lựa chọn có chủ đích nếu cần script multi-key trong phạm vi user, **không phải quy tắc phải áp dụng cho mọi hệ thống**. Nếu user cực nóng, gom tất cả key của user vào cùng slot có thể làm tải tập trung tại một shard.
+The `{u-42}` hash tag puts a user's keys onto the **same Redis Cluster hash slot**. This is an intentional choice when multi-key scripts scoped to a user are needed, **not a rule to apply blindly to every system**. For an extremely hot user, putting all their keys on one slot concentrates load on a single shard.
 
-### 5.1. “Một người dùng” không đồng nghĩa “một TTL”
+### 5.1. "One User" Does Not Mean "One TTL"
 
-Nếu profile cache cần sống 12 giờ nhưng presence chỉ nên sống 30 giây, lưu cả hai trong một Hash và đặt `EXPIRE profile 30` sẽ xóa luôn profile. Đặt 12 giờ thì presence có thể bị coi là online quá lâu nếu code chỉ nhìn field còn tồn tại.
+If the profile cache should live 12 hours while presence should live only 30 seconds, storing both in one Hash and calling `EXPIRE profile 30` deletes the profile too. Setting 12 hours keeps presence appearing online far too long if code only checks whether the field exists.
 
-Các lựa chọn:
+Options:
 
-1. **Tách thành hai key** với TTL độc lập — đơn giản, rõ ràng và dễ quan sát.
-2. **Lưu timestamp và kiểm tra hết hạn logic** cho field trong cùng Hash — cần dọn field/giải quyết dữ liệu cũ, key TTL không tự xóa field.
-3. **Dùng hash-field expiration** khi deployment Redis hỗ trợ — xác minh command, phiên bản, hành vi khi backup/replication, và serializer/client Java tương thích.
+1. **Split into two keys** with independent TTLs—simple, explicit, and easy to observe.
+2. **Store timestamps and check logical expiration** per field in the same Hash—requires field cleanup/stale handling, since key TTL will not remove individual fields.
+3. **Use Hash-field expiration** when the Redis deployment supports it—verify commands, versions, backup/replication behavior, and Java client/serializer compatibility.
 
-Nếu yêu cầu là “presence mất thì profile vẫn có”, tách key thường dễ giải thích và vận hành hơn.
+If the requirement is "when presence expires, profile remains," splitting keys is usually easier to reason about and operate.
 
-## 6. Ví dụ giỏ hàng: một Hash hay nhiều key cho từng mặt hàng?
+## 6. Shopping Cart Example: One Hash or Many Keys per Item?
 
-Giả sử một giỏ hàng chứa `cartId = c-77`, mỗi sản phẩm có số lượng. Cần các thao tác: xem tổng giỏ, thêm/bớt số lượng của một SKU, xóa một SKU và tự hết hạn toàn bộ giỏ sau 30 phút không hoạt động.
+Suppose a cart holds `cartId = c-77`, with each product having a quantity. Required operations: view the full cart, increment/decrement quantity of one SKU, remove one SKU, and expire the entire cart after 30 minutes of inactivity.
 
-### 6.1. Phương án A: một Hash key cho số lượng các sản phẩm
+### 6.1. Option A: One Hash Key for Product Quantities
 
 ```text
 HSET cart:c-77:items p-101 2 p-102 1
@@ -230,16 +230,16 @@ HGETALL cart:c-77:items
 EXPIRE cart:c-77:items 1800
 ```
 
-Phù hợp vì:
+Suitable because:
 
-- Giỏ là một **đơn vị vòng đời**: có thể hết hạn cùng lúc.
-- Thao tác trên số lượng của một SKU có thể dùng `HINCRBY`, không cần ghi đè JSON toàn giỏ.
-- Đọc cả giỏ bằng một `HGETALL` thuận tiện khi số SKU **được giới hạn** (ví dụ không quá 100 loại sản phẩm).
-- Xóa giỏ chỉ cần `DEL cart:c-77:items`, không cần dò/xóa hàng trăm key.
+- The cart is a **lifecycle unit**: it can expire together.
+- Updating one SKU's quantity can use `HINCRBY`, without rewriting the entire cart's JSON.
+- Reading the whole cart via one `HGETALL` is convenient when SKU count is **bounded** (e.g., no more than 100 distinct items).
+- Deleting the cart only takes `DEL cart:c-77:items`, without hunting/deleting hundreds of keys.
 
-Nhưng `HINCRBY` **không tự từ chối số lượng âm hoặc vượt hạn mức mua**. Nếu cần giữ bất biến, phải dùng script/transaction phù hợp hoặc chuyển kiểm tra tồn kho đến nguồn có thẩm quyền. Hơn nữa, một giỏ bị chia sẻ cho hàng nghìn client ghi đồng thời có thể gây tranh chấp ở cùng một key.
+However, `HINCRBY` **does not automatically reject negative quantities or purchase-limit violations**. To enforce invariants, use an appropriate script/transaction or move inventory checks to an authoritative source. Moreover, a cart shared across thousands of concurrent writers can cause contention on the same key.
 
-### 6.2. Phương án B: một key cho mỗi SKU
+### 6.2. Option B: One Key per SKU
 
 ```text
 SET cart:c-77:item:p-101 2 EX 1800
@@ -247,61 +247,61 @@ SET cart:c-77:item:p-102 1 EX 1800
 INCR cart:c-77:item:p-101
 ```
 
-Ưu điểm: số lượng mỗi sản phẩm là một key độc lập, có thể TTL khác nhau và phân tán theo slot trong Redis Cluster. Nhưng các vấn đề phát sinh:
+Pros: each product quantity is an independent key, allowing distinct TTLs and slot distribution across Redis Cluster. Yet problems arise:
 
-- Không có cách mặc định để “lấy cả giỏ” chỉ bằng `GET cart:c-77`. Phải **có danh sách SKU** từ nguồn khác hoặc thiết kế một index.
-- TTL từng item có thể lệch; giỏ còn một số item dù người dùng không còn hoạt động.
-- Xóa toàn giỏ cần biết danh sách key hoặc scan theo prefix; dùng `KEYS cart:c-77:*` trên production có thể gây blocking và khó hoạt động đúng trên Cluster.
-- Nếu có thêm một Set index `cart:c-77:sku-index`, mọi thêm/xóa SKU sẽ phải **đồng bộ cả index và key item**, phát sinh cửa sổ inconsistency nếu ghi tách rời.
-- Metadata của nhiều key thường tốn thêm bộ nhớ so với một Hash nhỏ, dù kết quả phụ thuộc phiên bản/config.
+- There is no default way to "fetch the entire cart" with just `GET cart:c-77`. You must **obtain the SKU list** from elsewhere or maintain an index.
+- Per-item TTLs can drift; the cart retains some items even after the user goes inactive.
+- Deleting the entire cart requires knowing all keys or scanning by prefix; running `KEYS cart:c-77:*` in production can block and behave poorly on Cluster.
+- Adding a Set index `cart:c-77:sku-index` means every SKU addition/removal must **sync both the index and the item key**, opening an inconsistency window if written separately.
+- Multi-key metadata generally consumes more memory than a small Hash, though exact overhead depends on version/config.
 
-**Kết luận cho ví dụ:** nếu giỏ nhỏ, cùng TTL và thường đọc cả giỏ, **một Hash** là điểm khởi đầu tốt. Nếu từng item là một entity có vòng đời độc lập, payload lớn hoặc phân vùng ghi cần chủ động, tách key có thể phù hợp — nhưng phải thiết kế truy vấn lại toàn giỏ.
+**Conclusion for this example:** if carts are small, share one TTL, and are usually read as a whole, **one Hash** is a good starting point. If each item is an entity with an independent lifecycle, large payload, or needs explicit write partitioning, splitting keys may fit—provided full-cart querying is designed too.
 
-### 6.3. Metadata của giỏ có nên ở cùng key?
+### 6.3. Should Cart Metadata Live in the Same Key?
 
-Bạn có thể lưu `updatedAt` cùng các field SKU trong một Hash:
+You could store `updatedAt` alongside SKU fields in one Hash:
 
 ```text
 HSET cart:c-77:items p-101 2 _updatedAt 1764410400
 ```
 
-Điều này làm parser phải phân biệt “field SKU” và “field metadata”. Giải pháp rõ hơn:
+This forces parsers to distinguish "SKU fields" from "metadata fields." A cleaner separation:
 
 ```text
 cart:{c-77}:items    -> Hash(p-101=2, p-102=1)
 cart:{c-77}:meta     -> Hash(ownerId=u-42, updatedAt=...)
 ```
 
-Nếu tất cả dữ liệu luôn được thay đổi nguyên tử và có cùng TTL, gom chúng vào một Hash với schema rõ cũng hợp lý. Nếu metadata có lifecycle/quyền truy cập khác với item, **hai key** cho phép điều khiển độc lập. Tên key nên mô tả cấu trúc và ngữ nghĩa, không chỉ phản ánh tên class Java.
+If all data always changes atomically and shares the same TTL, grouping them into one Hash with a clear schema can make sense too. If metadata has a different lifecycle/access scope than items, **two keys** allow independent control. Key names should describe structure and semantics, not just mirror Java class names.
 
-## 7. Atomicity: một key không tự bảo vệ mọi bất biến
+## 7. Atomicity: One Key Does Not Protect Every Invariant
 
-Redis thực thi các command theo thứ tự trên server và một command thao tác trên một Hash có ngữ nghĩa nguyên tử của command đó. Nhưng một chuỗi **nhiều lệnh Redis** do ứng dụng Java gửi không mặc nhiên là transaction.
+Redis executes commands sequentially on the server, and a single command on one Hash carries that command's atomic semantics. However, a sequence of **multiple Redis commands** sent by a Java application is not automatically a transaction.
 
-Ví dụ:
+For example:
 
 ```text
 HGET cart:c-77:items p-101  -> 2
-Java tính quantity = 3
+Java computes quantity = 3
 HSET cart:c-77:items p-101 3
 ```
 
-Hai client cùng đọc 2 rồi cùng ghi 3 có thể gây **lost update**. Vì vậy, nếu chỉ tăng số lượng, dùng:
+Two clients both reading 2 and writing 3 can cause a **lost update**. Therefore, when simply incrementing quantity, use:
 
 ```text
 HINCRBY cart:c-77:items p-101 1
 ```
 
-Lệnh này là nguyên tử cho việc tăng một Hash field trên key, nhưng không phải phép kiểm tra nghiệp vụ “không vượt 5” hay “chỉ tăng nếu stock còn”.
+This command atomically increments a Hash field on the key, yet it is not a business check like "do not exceed 5" or "increment only if stock remains."
 
-### 7.1. Kiểm tra rồi cập nhật bằng Lua script
+### 7.1. Check-and-Update via Lua Script
 
-Ví dụ giỏ hàng chỉ cho phép mỗi SKU có tối đa 5 đơn vị. Một script chạy trên **một Hash key**:
+Suppose a cart allows at most 5 units per SKU. A script executing on **one Hash key**:
 
 ```lua
 -- KEYS[1] = cart:{c-77}:items
--- ARGV[1] = SKU, ARGV[2] = số lượng muốn thêm
--- ARGV[3] = giới hạn theo SKU, đã được validate
+-- ARGV[1] = SKU, ARGV[2] = quantity to add
+-- ARGV[3] = validated per-SKU limit
 local raw = redis.call('HGET', KEYS[1], ARGV[1])
 local current = tonumber(raw) or 0
 local delta = tonumber(ARGV[2])
@@ -319,47 +319,47 @@ end
 return redis.call('HINCRBY', KEYS[1], ARGV[1], delta)
 ```
 
-Script này minh họa thao tác **check-and-update** không bị lệnh client khác xen vào giữa. Để dùng production, cần validate kiểu field đã lưu, giới hạn giá trị số nguyên, độ chính xác số trong Lua, key type và lỗi runtime. Redis Lua script có tính nguyên tử khi thực thi trên server nhưng **không tự rollback mọi thay đổi trước một runtime error** như transaction SQL. Cần kiểm tra trước khi ghi và tránh script quá lâu.
+This script illustrates **check-and-update** without other client commands interleaving. For production, validate stored field types, integer bounds, numeric precision in Lua, key types, and runtime errors. Redis Lua scripts execute atomically on the server yet **do not automatically roll back prior changes before a runtime error** like SQL transactions. Validate before writing and avoid overly long scripts.
 
-### 7.2. Nhiều key không có atomicity mặc định
+### 7.2. Multiple Keys Have No Default Atomicity
 
-Giả sử thao tác đặt hàng cần:
+Suppose placing an order requires:
 
 ```text
 DECR stock:p-42
 SADD reservations:u-42 order-100
 ```
 
-Nếu lệnh đầu thành công còn lệnh sau thất bại, trạng thái không đồng bộ. Có thể dùng script hoặc transaction Redis trong những điều kiện hỗ trợ, nhưng **Redis Cluster yêu cầu các key liên quan nằm trên cùng hash slot** đối với nhiều multi-key operation và script.
+If the first command succeeds and the second fails, state becomes inconsistent. You can use Redis scripts or transactions under supported conditions, yet **Redis Cluster requires related keys to reside on the same hash slot** for many multi-key operations and scripts.
 
-Nếu kho có thẩm quyền về tồn kho thực sự là MongoDB, script Redis **không thể tạo transaction xuyên MongoDB và Redis**. Lúc đó nên cập nhật có điều kiện trong MongoDB rồi phát outbox event để cập nhật cache Redis; cache có thể trễ nhưng không được quyết định rằng đơn hàng hợp lệ chỉ dựa trên số cache.
+If the authoritative inventory store is actually MongoDB, a Redis script **cannot create a transaction spanning MongoDB and Redis**. Instead, perform the conditional update in MongoDB and emit an outbox event to update the Redis cache; the cache may lag, yet order validity must never be decided solely from cached numbers.
 
-### 7.3. WATCH/MULTI/EXEC khác một Hash update
+### 7.3. WATCH/MULTI/EXEC vs. a Single Hash Update
 
-Redis cho phép `WATCH` theo dõi key rồi `MULTI/EXEC` để thực hiện optimistic transaction. Nếu key bị thay đổi trước `EXEC`, transaction có thể bị hủy. Điều này hữu ích khi script không phù hợp hoặc thao tác cần xử lý trước ở client, nhưng:
+Redis allows `WATCH` on keys followed by `MULTI/EXEC` for optimistic transactions. If a watched key changes before `EXEC`, the transaction is aborted. This helps when scripts are unsuitable or client-side computation is needed first, though:
 
-- `WATCH` gắn với **cùng connection**, cần chú ý connection pool trong Java.
-- Phải kiểm tra kết quả `EXEC` và xử lý retry/backoff có giới hạn.
-- Không có rollback theo kiểu SQL khi một lệnh bên trong transaction Redis gặp lỗi runtime sau khi các lệnh khác đã thực hiện.
-- Gộp vào cùng một Hash có thể đơn giản hóa một số thao tác nhưng không thay quyền sở hữu bất biến nghiệp vụ.
+- `WATCH` is bound to the **same connection**, requiring care with Java connection pools.
+- You must inspect `EXEC` results and implement bounded retries/backoff.
+- There is no SQL-style rollback if an inner command raises a runtime error after prior commands executed.
+- Grouping into one Hash can simplify certain operations without transferring ownership of business invariants.
 
-## 8. TTL: ranh giới vòng đời quan trọng hơn ranh giới class
+## 8. TTL: Lifecycle Boundaries Matter More Than Class Boundaries
 
-Redis có TTL theo key; việc chọn nhóm dữ liệu quyết định **đơn vị có thể hết hạn**.
+Redis applies TTL per key; how you group data determines the **unit that can expire**.
 
-| Dữ liệu | TTL minh họa | Nên cân nhắc |
+| Data | Illustrative TTL | Considerations |
 |---|---:|---|
-| Profile cache | 12 giờ | Hash/String một key theo user |
-| Presence heartbeat | 30 giây | Key riêng, gia hạn bởi heartbeat |
-| OTP | 5 phút | Key riêng cho từng mục đích/thử thách, không chung với profile |
-| Session | 30 phút không hoạt động | Key theo session ID, có cơ chế revoke |
-| Giỏ hàng | 30 phút không hoạt động | Hash theo cart, refresh TTL theo chính sách |
-| Catalog price cache | 5 phút | Key theo sản phẩm/bản xem được |
-| Idempotency receipt | Theo cửa sổ retry nghiệp vụ | Key/ledger riêng, không gộp TTL với cache |
+| Profile cache | 12 hours | Single Hash/String key per user |
+| Presence heartbeat | 30 seconds | Separate key, refreshed by heartbeat |
+| OTP | 5 minutes | Separate key per purpose/challenge, not shared with profile |
+| Session | 30 minutes idle | Key per session ID, with revocation mechanism |
+| Shopping cart | 30 minutes idle | Hash per cart, refresh TTL per policy |
+| Catalog price cache | 5 minutes | Key per product/view |
+| Idempotency receipt | Per business retry window | Separate key/ledger, never share TTL with cache |
 
-Đây là các TTL **minh họa**, không phải giá trị mặc định của Redis hay khuyến nghị cố định. Những giá trị liên quan tới bảo mật (OTP, session, quyền) phải được chọn theo threat model, yêu cầu pháp lý và source of truth.
+These are **illustrative** TTLs, not Redis defaults or fixed recommendations. Security-sensitive values (OTPs, sessions, permissions) must be chosen according to threat models, compliance requirements, and sources of truth.
 
-### 8.1. Các lệnh TTL cơ bản
+### 8.1. Basic TTL Commands
 
 ```text
 SET user:u-42:presence online EX 30
@@ -369,43 +369,43 @@ PTTL cart:c-77:items
 PERSIST cart:c-77:items
 ```
 
-`TTL` trả thời gian hết hạn còn lại tính theo giây (hoặc giá trị đặc biệt khi key không tồn tại/không có TTL). `PTTL` tính bằng mili giây. `PERSIST` **xóa TTL**, khiến key không tự hết hạn; nên rất cẩn thận với dữ liệu nhạy cảm như session/OTP.
+`TTL` returns remaining expiration time in seconds (or special values when missing/no TTL). `PTTL` measures in milliseconds. `PERSIST` **removes the TTL**, keeping the key from auto-expiring; be very cautious with sensitive data like sessions/OTPs.
 
-Một chi tiết dễ gây lỗi: với String key, lệnh `SET` thông thường sẽ **ghi đè giá trị và bỏ TTL cũ**, trừ khi sử dụng tùy chọn TTL/`KEEPTTL` phù hợp. Trong khi đó, cập nhật field bằng `HSET` trên Hash đang có TTL thường **không tự gia hạn TTL** của key. Vì vậy:
+An easy mistake: on a String key, plain `SET` **overwrites the value and drops the old TTL** unless an appropriate TTL option/`KEEPTTL` is used. Meanwhile, updating a field with `HSET` on a Hash that already has a TTL normally **does not extend the key's TTL**. Thus:
 
 ```text
 SET presence:u-42 online EX 30
-SET presence:u-42 online      # Không giữ nguyên TTL trước đó.
+SET presence:u-42 online      # Does not preserve prior TTL.
 
 HSET cart:c-77:items p-101 2
 EXPIRE cart:c-77:items 1800
-HINCRBY cart:c-77:items p-101 1 # Không tự làm TTL = 1800 lại.
+HINCRBY cart:c-77:items p-101 1 # Does not reset TTL back to 1800.
 ```
 
-Muốn **sliding expiration** của giỏ hàng, phải có logic gia hạn TTL khi có hoạt động hợp lệ. Nếu yêu cầu “cập nhật giỏ và gia hạn TTL” là một quyết định nguyên tử, có thể gộp vào Lua/transaction trên cùng key theo chính sách đã định.
+To achieve **sliding expiration** on a cart, add logic to refresh the TTL upon valid activity. If "update cart and refresh TTL" must be one atomic decision, combine them in a Lua script/transaction on the same key per policy.
 
-### 8.2. Không dùng chung TTL khi một trường được gia hạn liên tục
+### 8.2. Do Not Share a TTL When One Field Refreshes Continuously
 
-Ví dụ `lastSeenAt` thay đổi mỗi 10 giây trong khi cache profile lẽ ra hết hạn sau 1 giờ. Nếu mọi update presence đều gọi `EXPIRE user:profile 3600`, một hồ sơ sẽ bị giữ sống mãi chỉ vì user online. Điều này có thể cản trở **invalidation** khi dữ liệu nguồn đã thay đổi.
+For example, `lastSeenAt` changes every 10 seconds while a profile cache should expire after 1 hour. If every presence update runs `EXPIRE user:profile 3600`, the profile is kept alive indefinitely just because the user is online. That can obstruct **invalidation** when source data changes.
 
-Tách key cho presence tránh ghép nhầm **độ mới** của trường volatile và **thời hạn cache** của dữ liệu tương đối ổn định.
+Splitting presence into its own key avoids conflating the **freshness** of a volatile field with the **cache lifetime** of relatively stable data.
 
-### 8.3. Field TTL trong Hash có thể giúp nhưng không thay thiết kế vòng đời
+### 8.3. Hash Field TTL Can Help but Does Not Replace Lifecycle Design
 
-Một số phiên bản Redis hiện đại hỗ trợ hết hạn theo từng field Hash với command chuyên biệt. Trước khi dùng, cần kiểm tra:
+Some modern Redis versions support per-field Hash expiration with dedicated commands. Before adopting it, verify:
 
-- Version Redis của toàn bộ cluster và môi trường managed service.
-- Driver/Lettuce/Jedis và Spring Data Redis đã hỗ trợ command đó chưa.
-- Các thao tác đọc, scan, persistence/replication và thay đổi field được xử lý thế nào.
-- Khi hết hạn field cuối, key có còn tồn tại hay không theo semantics thực tế.
+- Redis versions across the entire cluster and managed environment.
+- Whether your driver/Lettuce/Jedis and Spring Data Redis version support those commands.
+- How reads, scans, persistence/replication, and field mutations are handled.
+- Whether the key still exists once its last field expires under actual semantics.
 
-Nếu ứng dụng phải chạy trên nhiều Redis phiên bản, **tách key TTL độc lập vẫn là giải pháp tương thích đơn giản**. Field TTL không tạo được cross-key transaction hoặc giải quyết vấn đề key quá nóng.
+If the application must run across varied Redis versions, **splitting keys with independent TTLs remains the simplest portable solution**. Field TTL does not create cross-key transactions or solve overly hot keys.
 
-## 9. Redis Cluster: cùng slot không đồng nghĩa một key
+## 9. Redis Cluster: Same Slot Does Not Mean One Key
 
-Redis Cluster phân bố key vào **hash slot**. Những key khác nhau có thể nằm trên các slot khác nhau, nên một số multi-key command, Lua script hoặc transaction có thể bị từ chối với lỗi `CROSSSLOT` nếu key không nằm cùng slot.
+Redis Cluster distributes keys into **hash slots**. Different keys can reside in different slots, so certain multi-key commands, Lua scripts, or transactions may be rejected with `CROSSSLOT` if keys are not in the same slot.
 
-Ví dụ tên key:
+Example key names:
 
 ```text
 user:u-42:profile
@@ -413,7 +413,7 @@ user:u-42:roles
 user:u-42:presence
 ```
 
-Chúng có cùng prefix nhưng **không có bảo đảm cùng slot**. Muốn cố ý đưa vào cùng slot, dùng **hash tag**:
+They share a prefix yet **have no guarantee of sharing a slot**. To intentionally place them in the same slot, use a **hash tag**:
 
 ```text
 user:{u-42}:profile
@@ -421,22 +421,22 @@ user:{u-42}:roles
 user:{u-42}:presence
 ```
 
-Redis Cluster tính slot dựa trên phần trong cặp ngoặc nhọn hợp lệ (ở đây `u-42`), nên các key trên cùng slot. Tuy nhiên:
+Redis Cluster computes the slot from the substring inside valid curly braces (`u-42` here), placing these keys in the same slot. However:
 
-1. Chúng vẫn là **ba key**; TTL/memory/key metadata độc lập.
-2. Cùng slot không biến ba lệnh riêng thành transaction; vẫn cần script/`MULTI` khi tính nguyên tử cần thiết.
-3. Tất cả key của một user nóng có thể dồn tải vào một shard, gây **hot slot/hot key**.
-4. Dùng hash tag chung cho **toàn tenant** như `{tenant-7}` sẽ dồn tất cả key của tenant vào một slot, có thể phá mục tiêu phân tán tải.
+1. They are still **three keys**; TTL/memory/key metadata remain independent.
+2. Same slot does not turn three separate commands into a transaction; scripts/`MULTI` are still required when atomicity is needed.
+3. All keys of a hot user can concentrate load on one shard, causing a **hot slot/hot key**.
+4. Using a **tenant-wide** hash tag like `{tenant-7}` puts every key of that tenant into one slot, potentially defeating load distribution.
 
-### 9.1. Chọn hash tag theo ranh giới thao tác
+### 9.1. Choose Hash Tags by Operation Boundary
 
-Thường nên chọn hash tag theo **aggregate nhỏ nhất cần multi-key atomicity**, chẳng hạn `{cart-77}` thay vì `{tenant-7}`, nếu mỗi giỏ được thao tác độc lập. Với các key chẳng bao giờ cần thao tác chung, không nhất thiết phải đặt cùng slot chỉ vì cùng owner.
+Typically pick a hash tag at the **smallest aggregate requiring multi-key atomicity**, such as `{cart-77}` instead of `{tenant-7}`, if carts are operated on independently. Keys that never need joint operations do not need to share a slot just because they share an owner.
 
-Khi gặp lỗi `CROSSSLOT`, đừng sửa bừa bằng cách chuyển toàn bộ hệ thống sang một hash tag cố định; đó là cách đổi một lỗi correctness thành một lỗi scalability. Hãy phân tích có thực sự cần multi-key atomicity không và chọn lại ranh giới dữ liệu.
+When hitting `CROSSSLOT`, do not blindly fix it by moving the entire system under one fixed hash tag; that trades a correctness error for a scalability failure. Analyze whether multi-key atomicity is truly needed and revisit data boundaries.
 
-### 9.2. Một key lớn không thể “tự chia” thành nhiều shard
+### 9.2. One Large Key Cannot "Auto-Split" Across Multiple Shards
 
-Một Hash/ZSET/Stream rất lớn vẫn là **một key** thuộc một hash slot. Redis Cluster không tự chia các field/member của một key thành nhiều node. Nếu cần phân bố tải, có thể phải chủ động **bucket**:
+A huge Hash/ZSET/Stream is still **one key** belonging to one hash slot. Redis Cluster does not automatically split fields/members of a single key across multiple nodes. To spread load, you may need explicit **bucketing**:
 
 ```text
 feed:tenant-7:2026-11-29:bucket-0
@@ -444,42 +444,42 @@ feed:tenant-7:2026-11-29:bucket-1
 feed:tenant-7:2026-11-29:bucket-2
 ```
 
-Bucket theo ngày, user, hash của entity hoặc phân khúc nghiệp vụ cần được chọn dựa trên pattern truy vấn và độ đồng đều tải. Sau khi tách, query “lấy top 20 toàn tenant” có thể phải **merge dữ liệu từ nhiều bucket** và quản lý pagination cursor; tính phức tạp không biến mất mà chuyển sang tầng đọc.
+Bucketing by date, user, entity hash, or business segment should be chosen based on query patterns and load uniformity. Once split, a query like "top 20 across the whole tenant" may need to **merge data from multiple buckets** and manage pagination cursors; complexity does not vanish, it shifts to the read path.
 
-## 10. Memory và network: số key và kích thước value đều quan trọng
+## 10. Memory and Network: Both Key Count and Value Size Matter
 
-Hai phương án lưu 10.000 trường:
+Two layouts for storing 10,000 fields:
 
 ```text
-Phương án A:
-  1 Hash key, 10.000 field nhỏ
+Option A:
+  1 Hash key, 10,000 small fields
 
-Phương án B:
-  10.000 String key, mỗi key chứa một value nhỏ
+Option B:
+  10,000 String keys, each holding one small value
 ```
 
-Phương án B thường phát sinh nhiều **key metadata, tên key và TTL metadata** hơn. Phương án A có thể tận dụng encoding tối ưu cho Hash nhỏ, nhưng khi số field tăng quá ngưỡng, representation/chi phí nội bộ thay đổi; thao tác lấy toàn bộ Hash trở nên đắt. **Không có một công thức “1 Hash luôn ít RAM hơn 10.000 key đúng X%”** áp dụng mọi phiên bản/value distribution.
+Option B typically incurs more **key metadata, key names, and TTL metadata**. Option A can leverage compact encodings for small Hashes, though past certain field thresholds the internal representation/cost changes and fetching the whole Hash becomes expensive. **There is no universal formula "1 Hash always uses X% less RAM than 10,000 keys"** across all versions and value distributions.
 
-### 10.1. Thao tác có chi phí không giống nhau
+### 10.1. Operations Have Different Costs
 
-| Lệnh | Ý nghĩa | Lưu ý hiệu năng |
+| Command | Meaning | Performance Note |
 |---|---|---|
-| `GET key` | Đọc cả String value | Chi phí network theo kích thước payload |
-| `HGET key field` | Lấy một Hash field | Không phải gửi cả Hash |
-| `HMGET key f1 f2 ...` | Lấy một số field | Chi phí tăng theo số field được yêu cầu |
-| `HGETALL key` | Lấy mọi field/value | Chi phí theo kích thước Hash, tránh ở key unbounded |
-| `HSCAN key cursor ...` | Duyệt Hash theo cursor | Không phải snapshot; có thể lặp/thiếu theo thay đổi |
-| `SMEMBERS key` | Lấy mọi Set member | Không nên cho Set cực lớn trong request không giới hạn |
-| `SSCAN`/`ZSCAN` | Duyệt Set/ZSET dần | Phù hợp duyệt incremental, không tạo snapshot |
-| `ZREVRANGE key 0 19` | Lấy top theo rank | Cần đo khi ZSET nóng/lớn và thành viên cập nhật |
-| `DEL key` | Xóa key | Xóa value lớn có thể gây chi phí giải phóng bộ nhớ |
-| `UNLINK key` | Yêu cầu giải phóng bộ nhớ bất đồng bộ khi phù hợp | Có thể giảm blocking do giải phóng value lớn |
+| `GET key` | Read full String value | Network cost scales with payload size |
+| `HGET key field` | Fetch one Hash field | Avoids sending the whole Hash |
+| `HMGET key f1 f2 ...` | Fetch selected fields | Cost scales with requested field count |
+| `HGETALL key` | Fetch all fields/values | Cost scales with Hash size; avoid on unbounded keys |
+| `HSCAN key cursor ...` | Traverse Hash by cursor | Not a snapshot; can duplicate/miss during mutations |
+| `SMEMBERS key` | Fetch all Set members | Avoid on huge Sets in unbounded requests |
+| `SSCAN`/`ZSCAN` | Traverse Set/ZSET gradually | Suits incremental traversal, not snapshots |
+| `ZREVRANGE key 0 19` | Fetch top by rank | Measure when ZSET is hot/large and members update |
+| `DEL key` | Delete key | Deleting huge values can incur memory-freeing overhead |
+| `UNLINK key` | Request asynchronous memory reclamation when appropriate | Can reduce blocking when deleting large values |
 
-Lựa chọn lệnh phải dựa trên **trung bình và tail latency**, kích thước key, số trường trả về, network RTT và tải đồng thời. Một Hash nhỏ với `HMGET` thường tiện hơn một loạt `GET`, nhưng nếu cần dữ liệu phân tán qua nhiều node, tách key có thể giúp mở rộng hơn.
+Command choice must consider **average and tail latency**, key sizes, returned field counts, network RTT, and concurrent load. A small Hash with `HMGET` is often nicer than a series of `GET` calls, whereas if data must spread across nodes, splitting keys can help scale.
 
-### 10.2. Pipelining: giảm RTT nhưng không tạo transaction
+### 10.2. Pipelining: Reduces RTT Without Creating Transactions
 
-Với nhiều key:
+For multiple keys:
 
 ```text
 GET product:p-1
@@ -487,19 +487,19 @@ GET product:p-2
 GET product:p-3
 ```
 
-Java client có thể pipeline các lệnh hoặc dùng `MGET` khi key cùng phạm vi hỗ trợ. Điều này giảm số lượt đi-về mạng, **không tự tạo một snapshot nhất quán** của nhiều key trong một hệ thống có cập nhật đồng thời. Trong Redis Cluster, multi-key command còn chịu ràng buộc slot/routing, và library có thể tự tách các lệnh độc lập nhưng semantics cần được kiểm tra.
+A Java client can pipeline commands or use `MGET` where keys fall within supported scope. This reduces network round-trips, yet **does not create a consistent snapshot** across multiple keys under concurrent updates. In Redis Cluster, multi-key commands also face slot/routing constraints, and libraries may split independent commands with semantics you should verify.
 
-**Gom dữ liệu vào một key** có thể giảm RTT và key overhead; **tách thành nhiều key** có thể tăng khả năng phân bố tải, quản lý TTL và cập nhật độc lập. Phải đo cả CPU server, bytes transferred, memory, RTT và p95/p99.
+**Grouping data into one key** can reduce RTT and key overhead; **splitting into multiple keys** can improve load distribution, TTL management, and independent updates. Measure server CPU, bytes transferred, memory, RTT, and p95/p99.
 
-## 11. Key naming và ranh giới aggregate trong ứng dụng Java
+## 11. Key Naming and Aggregate Boundaries in Java Applications
 
-Redis key không chỉ là chi tiết đặt tên: cấu trúc key ảnh hưởng operation, TTL, phân vùng Cluster, khả năng scan/cleanup và quan sát. Nên đặt quy ước có phiên bản:
+A Redis key is not merely a naming detail: key structure affects operations, TTL, Cluster partitioning, scan/cleanup ability, and observability. Adopt a versioned convention:
 
 ```text
 <system>:<environment>:<domain>:<entity-id>:<purpose>:<schema-version>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 shop:prod:user:u-42:profile:v2
@@ -509,33 +509,33 @@ shop:prod:cart:{c-77}:meta:v1
 shop:prod:product:p-42:summary:v2
 ```
 
-**Chú ý:** một chuỗi tên key có dấu hai chấm không tự phân cấp, áp quota theo folder hay tạo namespace riêng trong Redis. Nó chỉ là chuỗi bytes mà client và server hiểu theo hợp đồng. Dấu ngoặc nhọn trong key Redis Cluster có **ý nghĩa hash tag**, nên phải chủ động sử dụng, không dùng ngẫu nhiên từ dữ liệu người dùng.
+**Note:** a key string with colons does not automatically create hierarchy, enforce folder quotas, or isolate namespaces inside Redis. It is just a byte string interpreted by client and server per contract. Curly braces in Redis Cluster keys carry **hash tag meaning**, so use them intentionally rather than letting them appear randomly from user data.
 
-### 11.1. Key naming tốt giúp tránh các loại xung đột
+### 11.1. Good Key Naming Avoids Several Classes of Conflict
 
-| Quy tắc | Lợi ích |
+| Rule | Benefit |
 |---|---|
-| Prefix theo hệ thống và môi trường | Tránh nhầm key giữa local, staging và production khi dùng chung hạ tầng |
-| Có domain và ID được chuẩn hóa | Dễ xác định chủ sở hữu và phạm vi dữ liệu |
-| Có `purpose` rõ | `profile`, `presence`, `roles` có lifecycle khác nhau |
-| Có schema version khi cần | Hỗ trợ migration/rollout có kiểm soát |
-| Không chứa email, token hoặc mật khẩu | Giảm lộ thông tin nhạy cảm qua key listing/log/metrics |
-| Dùng hash tag có chủ đích | Hỗ trợ co-location multi-key operation hoặc tránh hotspot |
-| Key không dài vô hạn | Hạn chế memory overhead và dữ liệu đầu vào lạm dụng |
+| Prefix by system and environment | Avoid mixing local, staging, and production keys on shared infrastructure |
+| Include domain and normalized ID | Easy to identify owner and data scope |
+| Include clear `purpose` | `profile`, `presence`, and `roles` have different lifecycles |
+| Include schema version when needed | Supports controlled migrations/rollouts |
+| Exclude emails, tokens, or passwords | Reduces sensitive data leaks via key listings/logs/metrics |
+| Use hash tags deliberately | Supports multi-key co-location or avoids hotspots |
+| Bound key length | Caps memory overhead and abusive inputs |
 
-Nếu key được xây từ ID do client cung cấp, phải validate/encode để ngăn va chạm. Ví dụ ghép `tenant:resourceId` mà ID có thể chứa dấu `:` dễ tạo cặp input khác nhau cùng tên key nếu không encode ranh giới. Có thể dùng một formatter tập trung, ID đã được chuẩn hóa hoặc hash ổn định của tuple có cấu trúc.
+If keys are built from client-supplied IDs, validate/encode them to prevent collisions. For instance, concatenating `tenant:resourceId` when an ID can contain `:` lets distinct input pairs produce the same key name unless boundaries are encoded. Use a centralized formatter, normalized IDs, or a stable hash of the structured tuple.
 
-### 11.2. Không dùng key Redis làm nguồn authorization
+### 11.2. Never Use Redis Keys as an Authorization Source
 
-Sự tồn tại của `user:u-42:profile` không chứng minh request hiện tại có quyền đọc hồ sơ u-42. Redis không tự kiểm tra quyền nghiệp vụ theo tenant/trường của dữ liệu trong Hash. Application service phải áp authorization trước khi chọn key, có ACL/network policy cho Redis và không để client HTTP gửi trực tiếp raw key tùy ý.
+The existence of `user:u-42:profile` does not prove the current request has permission to read u-42's profile. Redis does not automatically check tenant/field-level business permissions inside a Hash. Application services must enforce authorization before choosing keys, apply ACLs/network policies to Redis, and never let HTTP clients send arbitrary raw keys directly.
 
-Với dữ liệu như session/OTP, cân nhắc tránh chứa các bí mật ở dạng plaintext trong Redis hoặc log. Nếu cache quyền truy cập trong cùng Hash với profile, TTL và invalidation quyền có thể bị lệch với profile; tách mục đích có thể an toàn hơn.
+For data like sessions/OTPs, consider avoiding storing plaintext secrets in Redis or logs. If access permissions are cached inside the same Hash as the profile, permission TTL and invalidation can drift from the profile; separating purposes can be safer.
 
-## 12. Spring Data Redis: mô hình một Hash + các key có TTL riêng
+## 12. Spring Data Redis: One Hash + Separately TTL'd Keys Pattern
 
-Ứng dụng Spring Boot/Java có thể dùng `StringRedisTemplate` để minh họa rõ kiểu String và Hash. Các ví dụ bên dưới giả định kết nối Redis đã cấu hình và dùng **cùng một quy tắc serialization** cho tất cả thao tác trên những key đó.
+A Spring Boot/Java application can use `StringRedisTemplate` to demonstrate String and Hash clearly. The examples below assume Redis connections are configured and use **the exact same serialization rules** across all operations on those keys.
 
-### 12.1. Cách ghi/đọc profile Hash
+### 12.1. Writing/Reading a Profile Hash
 
 ```java
 import java.util.List;
@@ -572,17 +572,17 @@ final class UserProfileCache {
 }
 ```
 
-Ví dụ:
+Notes on the example:
 
-- `putAll` tương ứng một thao tác `HSET` nhiều field của **một key**.
-- `readDisplayName` tương ứng `HGET`; không cần tải avatar/email.
-- `multiGet` tương ứng `HMGET`, có thể trả `null` cho field không tồn tại.
-- Dùng `StringRedisTemplate` nghĩa là key và hash field/value ở dạng string theo serializer tương ứng; không được bất ngờ lưu binary Java serialization vào cùng key rồi mong đọc ra chuỗi.
-- Code minh họa **chưa validate userId/authorization** và không quyết định TTL. Trong production cần dịch vụ tạo tên key bảo đảm không chứa input gây va chạm.
+- `putAll` corresponds to a multi-field `HSET` on **one key**.
+- `readDisplayName` corresponds to `HGET`, avoiding loading avatar/email.
+- `multiGet` corresponds to `HMGET`, which can return `null` for missing fields.
+- Using `StringRedisTemplate` means keys and hash fields/values are strings under its serializer; never unexpectedly store binary Java serialization into the same key and expect string reads to work.
+- This illustrative code **does not yet validate userId/authorization** and does not set a TTL. Production code needs a key-naming service that prevents colliding inputs.
 
-Đừng tự đặt một Hash profile cạnh những key chỉ khác nhau bởi serializer của một repository khác. Khi Java app có nhiều `RedisTemplate`, phải biết serializer cho key, hash key, hash value và value; đọc sai serializer có thể trông như dữ liệu bị mất dù key vẫn tồn tại.
+Do not place a profile Hash alongside keys that differ only by another repository's serializer. When a Java app has multiple `RedisTemplate` beans, verify the serializer for keys, hash keys, hash values, and values; reading with the wrong serializer can make existing data look missing.
 
-### 12.2. Tách key có TTL khác nhau
+### 12.2. Separating Keys with Different TTLs
 
 ```java
 import java.time.Duration;
@@ -608,11 +608,11 @@ final class UserPresenceCache {
 }
 ```
 
-Đây là **presence cache tạm thời**, không phải cơ chế xác thực danh tính. Trường hợp Redis lỗi/network partition có thể khiến key không đọc được; API nên phân biệt trạng thái **unknown** với offline khi nghiệp vụ cần chính xác, thay vì mọi exception đều coi người dùng offline.
+This is an **ephemeral presence cache**, not an identity verification mechanism. Redis failures or network partitions can make the key unreadable; the API should distinguish **unknown** from offline when accuracy matters, rather than treating every exception as offline.
 
-Nếu heartbeat định kỳ làm key sống mãi khi user hoạt động, đó là hành vi TTL có chủ đích riêng, không kéo dài TTL profile.
+If periodic heartbeats keep the key alive while the user is active, that is intentional TTL behavior for presence without extending profile TTL.
 
-### 12.3. Giỏ hàng với Hash và TTL
+### 12.3. Shopping Cart with Hash and TTL
 
 ```java
 import java.time.Duration;
@@ -642,13 +642,13 @@ final class CartCache {
 }
 ```
 
-Hai lệnh `HSET` và `EXPIRE` trong `initialize` là **hai lệnh độc lập**. Nếu process crash giữa chúng, key có thể được tạo nhưng chưa có TTL. Với dữ liệu phải có TTL **ngay khi tạo**, nên dùng script/transaction phù hợp hoặc loại dữ liệu/command hỗ trợ thiết lập TTL trong cùng thao tác.
+The `HSET` and `EXPIRE` calls in `initialize` are **two independent commands**. If the process crashes between them, the key may be created without a TTL. For data that must receive a TTL **upon creation**, use an appropriate script/transaction or a data type/command supporting TTL within the same operation.
 
-Ngoài ra, `entries` đọc toàn Hash, chỉ nên dùng khi giới hạn số SKU. Nếu client cần update số lượng đồng thời, ưu tiên `HINCRBY` hoặc script có guard thay cho read–modify–write.
+Also, `entries` reads the entire Hash and should only be used when SKU count is bounded. If clients update quantities concurrently, prefer `HINCRBY` or a guarded script over read–modify–write.
 
-### 12.4. Lua script từ Spring Data Redis
+### 12.4. Lua Script from Spring Data Redis
 
-Ví dụ gọi script ở mục 7 theo cùng một Hash key:
+Example invoking the script from section 7 on a single Hash key:
 
 ```java
 import java.util.List;
@@ -697,50 +697,50 @@ final class CartQuantityWriter {
 }
 ```
 
-Đây là mẫu **minh họa** với mã lỗi nguyên `-1/-2`; production nên map chúng thành lỗi domain riêng. Phải kiểm tra raw field thực sự là số nguyên hợp lệ, chặn value quá lớn so với phạm vi Redis, kiểm soát userId/cartId, và **không retry mù nếu kết quả script không rõ**. Nếu request bị timeout sau khi tăng số lượng thành công, gọi lại script có thể tăng thêm lần nữa. Khi một thao tác bắt buộc idempotent, cần operation ID và cơ chế chống trùng trong cùng phạm vi atomic có thể kiểm chứng.
+This is an **illustrative pattern** using integer error codes `-1/-2`; production code should map them to distinct domain errors. Verify that raw fields are valid integers, cap values well within Redis integer limits, validate userId/cartId, and **never blindly retry when the script outcome is unknown**. If a request times out after incrementing successfully, re-running the script can increment a second time. When an operation must be idempotent, include an operation ID and deduplication inside the same verifiable atomic scope.
 
-Ngoài ra, tạo Hash key bằng cách đặt `HSET` trong script **không tự đặt TTL**; lựa chọn sliding TTL phải được bổ sung vào chính script nếu yêu cầu và kiểm thử.
+Also, creating a Hash key via `HSET` inside the script **does not automatically set a TTL**; any sliding TTL logic must be added to the script itself if required and tested.
 
-## 13. Secondary index: tách key thường làm tăng vấn đề đồng bộ
+## 13. Secondary Indexes: Splitting Keys Often Increases Synchronization Problems
 
-Redis key-value không tự hỗ trợ tìm mọi người dùng theo email như query có index của MongoDB. Nếu hồ sơ lưu:
+Key-value Redis does not natively support finding users by email like a MongoDB indexed query. If profiles are stored as:
 
 ```text
 user:u-42:profile -> Hash(email=an@example.test, ...)
 ```
 
-nhưng API cần “tìm user theo email”, ứng dụng có thể xây index phụ:
+and the API needs "find user by email," the application can maintain a secondary index:
 
 ```text
 SET lookup:email:an@example.test u-42
 HGET user:u-42:profile email
 ```
 
-Đây là **hai key**. Nếu đổi email, phải cập nhật cả profile và lookup, đồng thời xóa index của email cũ. Các lỗi có thể xảy ra:
+These are **two keys**. If the email changes, both the profile and the lookup must be updated, and the old email index deleted. Possible failures:
 
-- Profile ghi email mới nhưng lookup cũ vẫn trỏ đến user.
-- Lookup mới được tạo nhưng profile update thất bại.
-- Hai user đồng thời muốn dùng một email, `SET` thông thường ghi đè nhau.
-- Key lookup hết TTL trước profile; API tìm theo email bỏ sót user.
-- Dữ liệu nhạy cảm email bị lộ trong **tên key** hoặc logs/metrics.
+- Profile stores the new email while the old lookup still points to the user.
+- New lookup is created while the profile update fails.
+- Two users simultaneously claim the same email and plain `SET` overwrites one with the other.
+- Lookup key TTL expires before the profile; email lookup misses an existing user.
+- Sensitive email data is exposed in **key names** or logs/metrics.
 
-Nếu uniqueness của email là **bất biến quan trọng**, nên cân nhắc để datastore có uniqueness constraint phù hợp (ví dụ MongoDB unique index) làm **nguồn có thẩm quyền**, còn Redis lookup là cache/read model được tái tạo hoặc invalidated theo event.
+If email uniqueness is a **critical invariant**, consider letting a datastore with proper uniqueness constraints (such as a MongoDB unique index) be the **authoritative source**, while the Redis lookup is a cache/read model rebuilt or invalidated via events.
 
-### 13.1. Tách index không có nghĩa transaction nhiều key tự xuất hiện
+### 13.1. Splitting an Index Does Not Create Multi-Key Transactions Automatically
 
-Nếu Redis chính là nguồn có thẩm quyền, có thể xem xét `SET ... NX` cho một lookup, `WATCH`/Lua script và key cùng hash slot để kiểm tra và update nhiều key có điều kiện. Nhưng một index toàn tenant dùng email làm khóa có thể không cùng slot với key profile theo user, trong khi buộc tất cả index cùng một slot tạo **hotspot và bottleneck**.
+If Redis itself is the authoritative source, you can evaluate `SET ... NX` for a lookup, `WATCH`/Lua scripts, and co-located hash-slot keys to check and update multiple keys conditionally. However, a tenant-wide index keyed by email may not share a slot with a user-keyed profile, while forcing every index into one slot creates a **hotspot and bottleneck**.
 
-Đây là dấu hiệu mô hình **unique index/query phức tạp có thể hợp với MongoDB hoặc một hệ lưu trữ khác** hơn là cố duy trì nhiều Redis key cạnh tranh. Không tối ưu bằng cách bỏ kiểm tra uniqueness.
+This is a sign that **unique indexes/complex queries may belong in MongoDB or another datastore** rather than juggling competing Redis keys. Never optimize by dropping uniqueness checks.
 
-### 13.2. Index list và index lookup có thể có TTL khác nhau
+### 13.2. List Indexes and Lookup Indexes Can Have Different TTLs
 
-Một Set như `tenant:t-7:active-users` có thể lưu danh sách user ID. Nếu profile của từng user có TTL ngắn nhưng Set giữ vô hạn, nó có thể chứa ID **trỏ đến key đã hết hạn**. Query phải xử lý cache miss, đồng thời có cleanup hoặc rebuild Set.
+A Set like `tenant:t-7:active-users` may store user IDs. If each user's profile has a short TTL while the Set persists indefinitely, the Set can hold IDs **pointing to expired keys**. Queries must handle cache misses alongside Set cleanup or rebuilds.
 
-Một cách khác là dùng Sorted Set có score là thời điểm hoạt động và dọn member cũ theo một điều kiện, nhưng Score/time và TTL của key không phải hai thứ giống nhau. Redis không tự xóa một Sorted Set member chỉ vì score “đã cũ”.
+Another option is a Sorted Set scored by activity timestamp and pruned under a condition, yet score/time and key TTL are not the same thing. Redis does not automatically remove a Sorted Set member simply because its score is "old."
 
-## 14. Snapshot, độ mới và cache invalidation khi tách dữ liệu
+## 14. Snapshots, Freshness, and Cache Invalidation When Splitting Data
 
-Giả sử MongoDB là nguồn dữ liệu chuẩn:
+Suppose MongoDB is the canonical data source:
 
 ```text
 MongoDB Product p-42:
@@ -752,11 +752,11 @@ Redis:
   product:p-42:revision -> 7
 ```
 
-Các key có thể ở **những phiên bản khác nhau**, dù một key ghi `revision=7`. Nếu request đọc tuần tự name, price, revision, nhiều worker có thể sửa chúng giữa các lệnh; một response chứa trường giá cũ và phiên bản mới.
+Keys can sit at **different versions**, even while one key reads `revision=7`. If a request reads name, price, and revision sequentially, workers can modify them between commands—producing a response with an old price and a new revision.
 
-### 14.1. Một snapshot String có thể dễ giữ nhất quán hơn
+### 14.1. One String Snapshot Can Be Easier to Keep Consistent
 
-Nếu API thường trả cả tên, giá và đơn vị tiền, có thể dùng một String JSON:
+If the API routinely returns name, price, and currency together, a single JSON String can be used:
 
 ```json
 {
@@ -768,67 +768,67 @@ Nếu API thường trả cả tên, giá và đơn vị tiền, có thể dùng
 }
 ```
 
-Ghi snapshot đầy đủ bằng **một `SET`** khiến các reader của key này quan sát một value hoàn chỉnh cũ hoặc mới, không phải một tập ba key được update lần lượt. Nếu nhiều writer tạo snapshot từ những revision khác nhau, một writer cũ vẫn có thể ghi đè revision mới; cần CAS/version gate hoặc cơ chế cập nhật tại nguồn có thẩm quyền.
+Writing the full snapshot with **one `SET`** ensures readers of this key see a complete old or new value rather than three sequentially updated keys. If multiple writers build snapshots from different revisions, an older writer can still overwrite a newer revision; use CAS/version gating or update at the authoritative source.
 
-### 14.2. Một Hash cũng có thể cập nhật nhiều field nguyên tử
+### 14.2. A Hash Can Also Update Multiple Fields Atomically
 
-Với Hash, cập nhật nhiều field bằng một lệnh:
+With a Hash, update multiple fields in one command:
 
 ```text
 HSET product:p-42:summary name "Tai nghe" price 125000 currency VND revision 7
 ```
 
-Lệnh `HSET` trên một key không bị command Redis khác xen vào giữa những field được cập nhật trong cùng lệnh. Nhưng nếu writer đọc `HGETALL`, sửa giá rồi gửi lại một lệnh với version cũ, vẫn có khả năng **ghi đè phiên bản mới**. Một script kiểm tra `revision` trước khi cập nhật toàn nhóm là lựa chọn khi Redis phải kiểm soát version.
+An `HSET` command on one key is not interleaved by other Redis commands between fields updated in that same command. Still, if a writer reads `HGETALL`, edits price, and sends an update from a stale version, it can still **overwrite a newer version**. A script checking `revision` before updating the whole group is an option when Redis must enforce versions.
 
-### 14.3. Invalidation đơn giản thường đáng giá
+### 14.3. Simple Invalidation Often Pays Off
 
-Khi Redis chỉ là cache:
+When Redis is only a cache:
 
-1. MongoDB commit giá mới và tăng revision của Product.
-2. Outbox/event hoặc cache invalidation xóa `product:p-42:summary`.
-3. Request tiếp theo cache miss sẽ đọc nguồn chuẩn và dựng snapshot mới.
+1. MongoDB commits the new price and increments the Product revision.
+2. An outbox/event or cache invalidation deletes `product:p-42:summary`.
+3. The next cache-missing request reads the canonical source and builds the new snapshot.
 
-So với cập nhật 10 key con cho một Product, **xóa một key summary** có thể đơn giản hơn và giảm nguy cơ dữ liệu lệch nhau. Tuy nhiên, nếu cache refill và invalidation cạnh tranh, có thể xảy ra:
+Compared to updating 10 sub-keys for a Product, **deleting a single summary key** can be simpler and reduce drift risk. Still, if cache refill and invalidation race, the following can happen:
 
 ```text
-T1  Reader A cache miss, đọc giá cũ từ nguồn.
-T2  Writer commit giá mới, invalidate cache.
-T3  Reader A ghi giá cũ vào cache sau invalidation.
+T1  Reader A cache misses, reads old price from source.
+T2  Writer commits new price, invalidates cache.
+T3  Reader A writes old price into cache after invalidation.
 ```
 
-Do đó, TTL, version-aware refill, CAS hoặc chiến lược read-through có bảo vệ có thể cần thiết khi độ mới của giá quan trọng. Đừng tuyên bố rằng “xóa cache sau ghi” đã loại mọi race trong hệ thống phân tán.
+Thus, TTLs, version-aware refills, CAS, or guarded read-through strategies may be necessary when price freshness matters. Never claim "delete cache after write" eliminates every race in a distributed system.
 
-### 14.4. Không nhầm atomicity của Redis với độ bền
+### 14.4. Do Not Confuse Redis Atomicity with Durability
 
-Một lệnh `HSET`, Lua script hoặc `MULTI/EXEC` có thể nguyên tử đối với các lệnh xen kẽ trên một Redis server, nhưng **không tự đảm bảo** dữ liệu sống sót sau mọi crash/failover. Độ bền phụ thuộc RDB/AOF, chính sách fsync, replication, cluster topology và fault model. Nếu Redis làm cache, có thể chấp nhận mất dữ liệu và dựng lại. Nếu Redis giữ quota hoặc idempotency receipt có giá trị nghiệp vụ, cần thiết kế persistence/backup và recovery tương xứng.
+An `HSET`, Lua script, or `MULTI/EXEC` can be atomic with respect to interleaved commands on one Redis server, yet **does not automatically guarantee** data survives every crash/failover. Durability depends on RDB/AOF, fsync policies, replication, cluster topology, and the fault model. If Redis acts as a cache, data loss can be tolerated and rebuilt. If Redis holds quotas or idempotency receipts with business value, design matching persistence/backups and recovery.
 
-## 15. Khi một key quá lớn hoặc quá nóng, nên chia dữ liệu ra sao?
+## 15. When One Key Becomes Too Large or Too Hot, How Should Data Be Split?
 
-**Big key** là key có value lớn hoặc số lượng field/member rất cao. **Hot key** là key có số lượng request/throughput lớn, kể cả khi value nhỏ. Hai vấn đề liên quan nhưng không giống nhau.
+A **big key** is a key with a huge value or very high field/member count. A **hot key** is a key receiving high request/throughput volume, even with a small value. The two issues are related but distinct.
 
-Ví dụ:
+Examples:
 
-- Một String lưu JSON 30 MB là một big key dù ít người đọc.
-- Một Set chứa hàng triệu member là big key; `SMEMBERS` trong một request có thể rất tốn kém.
-- Một String chứa bộ đếm toàn cầu 8 byte nhưng nhận hàng trăm nghìn `INCR` mỗi giây có thể là hot key.
-- Một Sorted Set có hàng trăm nghìn member và liên tục cập nhật score/top-N có thể vừa lớn vừa nóng.
+- A String storing 30 MB of JSON is a big key even if rarely read.
+- A Set holding millions of members is a big key; `SMEMBERS` in a request can be prohibitively costly.
+- A String holding an 8-byte global counter receiving hundreds of thousands of `INCR` commands per second can be a hot key.
+- A Sorted Set with hundreds of thousands of members constantly updating scores/top-N can be both big and hot.
 
-### 15.1. Các phương án phân mảnh có chủ đích
+### 15.1. Deliberate Sharding Approaches
 
-| Bài toán | Thiết kế ban đầu | Phương án tách cần cân nhắc |
+| Problem | Initial Design | Splitting Approach to Consider |
 |---|---|---|
-| Bộ đếm lượt xem cực nóng | `views:global` | Nhiều counter shard `views:global:0..N` rồi tổng hợp |
-| Lịch sử hoạt động không giới hạn | Một List/Stream duy nhất | Bucket theo thời gian, retention, archive về nguồn khác |
-| ZSET top người dùng toàn hệ | Một leaderboard global | Bucket theo nhóm/season rồi merge, nếu chấp nhận chi phí query |
-| Một Hash có hàng triệu field | `tenant:t-7:all-users` | Một Hash per user hoặc per bounded bucket |
-| Một JSON snapshot rất lớn | `tenant:t-7:dashboard` | Chia theo widget/cấu phần có vòng đời và access pattern riêng |
-| Từng thuộc tính người dùng một key | 50 key/user | Gom các thuộc tính cùng vòng đời vào một Hash |
+| Extremely hot view counter | `views:global` | Multiple shard counters `views:global:0..N`, summed on read |
+| Unbounded activity history | Single List/Stream | Time buckets, retention, archiving to another store |
+| System-wide top-user ZSET | Single global leaderboard | Group/season buckets then merge, if query cost is acceptable |
+| One Hash with millions of fields | `tenant:t-7:all-users` | One Hash per user or per bounded bucket |
+| Huge JSON snapshot | `tenant:t-7:dashboard` | Split by widget/component with distinct lifecycles and access patterns |
+| One key per user attribute | 50 keys/user | Group attributes sharing a lifecycle into a Hash |
 
-Không tách chỉ để “đạt con số số key nhỏ/lớn”. Phân mảnh counter tạo độ phức tạp **đọc tổng**, khó cập nhật chính xác theo điều kiện và có thể cho kết quả trễ/không đồng thời. Với dữ liệu tài chính hoặc quota không cho vượt hạn mức, counter sharding không tự là lời giải đúng.
+Do not split merely to hit an arbitrary small/large key count. Sharding counters complicates **reading the total**, makes exact conditional updates hard, and can return lagged/non-simultaneous results. For financial amounts or strict non-exceedable quotas, counter sharding alone is not the right solution.
 
-### 15.2. Một ví dụ counter sharding
+### 15.2. A Counter Sharding Example
 
-Giả sử có 16 counter shard:
+Suppose there are 16 counter shards:
 
 ```text
 INCR views:article:42:shard:0
@@ -837,13 +837,13 @@ INCR views:article:42:shard:1
 INCR views:article:42:shard:15
 ```
 
-Mỗi lần ghi chọn một shard phù hợp theo phân bố tải. Khi đọc cần lấy 16 giá trị rồi cộng. Các giá trị có thể được đọc tại các thời điểm khác nhau, do đó **không tự tạo một snapshot tổng tức thời**. Nếu một thao tác ghi bị retry, bộ đếm có thể tăng hai lần trừ khi có dedup theo event ID.
+Each write picks an appropriate shard to balance load. Reads fetch all 16 values and sum them. Values may be read at slightly different instants, so this **does not provide an exact instantaneous global snapshot**. If a write retries, the counter can double-count unless deduplicated by event ID.
 
-Với Redis Cluster, các shard key không nên bị buộc vào **cùng hash tag** nếu mục tiêu là phân bố tải trên nhiều node. Nếu cố gắn mọi key vào `{article-42}`, chúng vẫn ở cùng slot và lợi ích phân tán theo cluster bị hạn chế.
+In Redis Cluster, shard keys should not be forced under **the same hash tag** if the goal is spreading load across multiple nodes. Binding all keys to `{article-42}` keeps them in one slot and limits cluster scaling benefits.
 
-### 15.3. Theo dõi chi phí thay vì đoán
+### 15.3. Measure Costs Instead of Guessing
 
-Những công cụ/quan sát nên dùng trong môi trường được cấp quyền:
+Diagnostic commands/observations to run in authorized environments:
 
 ```text
 TYPE cart:c-77:items
@@ -857,19 +857,19 @@ INFO stats
 SLOWLOG GET 20
 ```
 
-Không chạy tùy tiện command chẩn đoán tốn kém trên production. Sử dụng metrics, sampling và tài liệu version phù hợp; `SLOWLOG` không đo mọi thành phần latency từ client/network. Khi chạy Redis Cluster, cần tổng hợp dữ liệu từ các node liên quan, không đọc một node rồi coi là toàn cluster.
+Never run expensive diagnostic commands casually in production. Use metrics, sampling, and version-appropriate docs; `SLOWLOG` does not capture every client/network latency component. When running Redis Cluster, aggregate metrics across relevant nodes rather than reading one node as representative of the whole cluster.
 
-Một benchmark có ích đo: **bytes gửi/nhận**, memory per logical entity, throughput, p50/p95/p99, timeout/error rate, eviction, round trips, hot key distribution và chi phí tái dựng cache sau failover. Nên thử cả key nhỏ, key lớn và dữ liệu lệch (một tenant cực nóng).
+A useful benchmark measures: **bytes sent/received**, memory per logical entity, throughput, p50/p95/p99, timeout/error rates, evictions, round-trips, hot-key distribution, and cache rebuild cost after failover. Test small keys, large keys, and skewed workloads (one super-hot tenant).
 
-## 16. Đổi mô hình lưu trữ an toàn: từ một Hash sang nhiều key hoặc ngược lại
+## 16. Safely Changing Storage Models: From One Hash to Many Keys or Vice Versa
 
-Khi triển khai phiên bản đầu, có thể chọn một Hash profile. Sau một thời gian, nhận thấy `lastSeenAt` cần TTL 30 giây và ghi rất thường xuyên. Cần chuyển field này thành key riêng.
+An initial rollout may choose a single profile Hash. Later, you realize `lastSeenAt` needs a 30-second TTL and sees heavy write volume, so it must move to its own key.
 
-**Không nên chỉ deploy code mới rồi xóa field cũ ngay** khi còn các phiên bản Java cũ đọc cấu trúc cũ, hoặc khi dữ liệu được cập nhật đồng thời trong migration.
+**Never just deploy new code and delete the old field immediately** while older Java instances still read the old layout, or while data updates concurrently during migration.
 
-### 16.1. Kế hoạch migration minh họa
+### 16.1. Illustrative Migration Plan
 
-Giả sử:
+Suppose:
 
 ```text
 V1:
@@ -877,155 +877,155 @@ V1:
 
 V2:
   user:u-42:profile:v2 -> Hash(displayName, locale)
-  user:u-42:presence:v1 -> String(lastSeenAt), TTL ngắn
+  user:u-42:presence:v1 -> String(lastSeenAt), short TTL
 ```
 
-Một chuỗi rollout:
+A rollout sequence:
 
-1. **Inventory:** đo số key v1, HLEN, TTL và mọi đường đọc/ghi `lastSeenAt`.
-2. **Read compatibility:** phiên bản mới ưu tiên v2, khi chưa có thì đọc fallback v1 và kiểm tra chính sách độ mới.
-3. **Write transition:** chuyển writer sang v2; nếu còn reader v1, cân nhắc dual write có giới hạn thời gian và quy tắc giải quyết thứ tự ghi.
-4. **Backfill:** migrate các key v1 với checkpoint, rate limit và kiểm tra TTL/lastUpdatedAt; không ghi dữ liệu cũ đè lên dữ liệu mới.
-5. **Validation:** so sánh mẫu kết quả API, số key/TTL và tỷ lệ cache miss.
-6. **Cutover:** khi không còn reader v1, ngừng ghi v1.
-7. **Cleanup:** dùng quy trình scan/xóa an toàn có giới hạn, không dùng `KEYS *`/xóa hàng loạt không kiểm soát.
+1. **Inventory:** measure v1 key counts, HLEN, TTLs, and every read/write path touching `lastSeenAt`.
+2. **Read compatibility:** new version prefers v2, falls back to v1 when absent, and checks freshness policies.
+3. **Write transition:** switch writers to v2; while v1 readers exist, consider time-bounded dual writes with write-ordering rules.
+4. **Backfill:** migrate v1 keys with checkpoints, rate limits, and TTL/lastUpdatedAt checks; never overwrite newer data with older data.
+5. **Validation:** compare sampled API responses, key counts/TTLs, and cache miss rates.
+6. **Cutover:** once no v1 readers remain, stop writing v1.
+7. **Cleanup:** run bounded safe scan/delete procedures; never run `KEYS *` or uncontrolled mass deletions.
 
-Với **cache có thể tái tạo**, có thể tránh migration phức tạp bằng cách đổi prefix/version, chấp nhận cache miss rồi để key cũ tự hết hạn. Nhưng nếu dữ liệu Redis là nguồn có thẩm quyền hoặc TTL cũ không được đặt, cần kế hoạch di chuyển/cleanup cẩn thận.
+For **reconstructible caches**, you can avoid complex migrations by switching prefixes/versions, accepting temporary misses, and letting old keys expire. Yet if Redis is authoritative or old keys lacked TTLs, plan migration/cleanup carefully.
 
-### 16.2. Rủi ro dual write
+### 16.2. Dual-Write Risks
 
-Ví dụ hai writer:
+Example with two writers:
 
 ```text
-Writer mới ghi presence:v1 = 10:01.
-Writer cũ ghi profile.lastSeenAt = 10:00.
-Backfill đến muộn thấy field cũ 10:00 và ghi đè presence:v1.
+New writer sets presence:v1 = 10:01.
+Old writer sets profile.lastSeenAt = 10:00.
+Late backfill sees old field 10:00 and overwrites presence:v1.
 ```
 
-Hệ thống bị **ghi ngược dữ liệu cũ**. Cần version/timestamp có semantics rõ ràng và thao tác có điều kiện ở nơi đích khi backfill. Với Redis, có thể dùng script/CAS phù hợp để chỉ nhận bản mới hơn, nhưng cần xác định độ chính xác timestamp và xử lý clock skew. Nếu dữ liệu được sinh từ MongoDB, dùng **revision nguồn** có thể đáng tin cậy hơn wall-clock do nhiều Java instance tự tạo.
+The system suffers **stale-data regression**. You need version/timestamps with clear semantics and conditional destination writes during backfill. In Redis, a script/CAS can accept only newer versions, provided timestamp precision and clock skew are addressed. If data originates from MongoDB, using the **source revision** can be more reliable than wall clocks generated across Java instances.
 
-### 16.3. Chuyển một Hash thành nhiều key trong Cluster
+### 16.3. Splitting One Hash Into Multiple Keys in Cluster
 
-Nếu v1 và v2 có cùng hash tag, có thể co-location và dùng script/transaction cho một số bước migration. Nhưng sau khi quyết định tách để phân bố tải giữa shard, các key v2 có thể nằm trên **slot khác nhau**, khiến một script cross-slot không còn hợp lệ. Phải quyết định ranh giới atomicity ngay trong kế hoạch migration, không chỉ thay tên key.
+If v1 and v2 share a hash tag, they can co-locate and use scripts/transactions during migration steps. Once you split keys specifically to spread load across shards, v2 keys may land in **different slots**, invalidating cross-slot scripts. Decide atomicity boundaries right in the migration plan, not just by renaming keys.
 
-Hơn nữa, Redis không có tính năng “move một phần Hash field sang node khác” tự động. Để phân phối field/member, ứng dụng phải tạo **những key mới** và triển khai đường đọc/ghi tương ứng.
+Furthermore, Redis has no automatic "move some Hash fields to another node" feature. To distribute fields/members, the application must create **new keys** and implement corresponding read/write paths.
 
-### 16.4. Không scan như một truy vấn trực tuyến
+### 16.4. Do Not Scan as an Online Query
 
-`SCAN` giúp duyệt key từng phần nhưng:
+`SCAN` iterates keys incrementally, yet:
 
-- Một lần duyệt không cung cấp snapshot nhất quán nếu tập key thay đổi.
-- Có thể gặp phần tử lặp, nên job phải idempotent.
-- `COUNT` là gợi ý cho Redis, không đảm bảo chính xác số phần tử mỗi lượt.
-- Trong Redis Cluster, một client có thể cần scan trên từng node/primary phù hợp để tìm toàn bộ không gian key.
-- Dùng pattern prefix không thay thế một secondary index khi API cần tra cứu thời gian thực.
+- A pass does not provide a consistent snapshot while keys change.
+- Duplicates can occur, so jobs must be idempotent.
+- `COUNT` is a hint to Redis, not an exact per-batch guarantee.
+- In Redis Cluster, a client may need to scan each primary node to cover the whole keyspace.
+- Prefix patterns do not replace secondary indexes when APIs need real-time lookups.
 
-Nếu người dùng yêu cầu “xem tất cả giỏ hàng hiện tại”, việc quét `cart:*` theo request HTTP thường là dấu hiệu thiếu read model/index phù hợp.
+If users ask to "view all current carts," scanning `cart:*` inside an HTTP request usually signals a missing read model/index.
 
-## 17. Ma trận kiểm thử tính đúng và hiệu năng
+## 17. Correctness and Performance Testing Matrix
 
-### 17.1. Kiểm thử chức năng
+### 17.1. Functional Tests
 
-| Tình huống | Kỳ vọng |
+| Situation | Expectation |
 |---|---|
-| Profile Hash có đủ field | `HMGET` trả đúng thứ tự/giá trị cần lấy |
-| Profile thiếu field | Service phân biệt missing và chuỗi rỗng, không tự gán giá trị nguy hiểm |
-| Presence hết TTL nhưng profile còn | Profile không bị xóa theo presence |
-| Hai request tăng SKU cùng lúc | `HINCRBY`/script không mất một lần tăng |
-| Một request tăng vượt hạn mức SKU | Script từ chối và số lượng không vượt giới hạn |
-| Process crash giữa `HSET` và `EXPIRE` | Test phát hiện key không có TTL; thiết kế xử lý được |
-| Update nhiều String key tách rời | Test cho thấy có thể đọc giá/trạng thái thuộc phiên bản khác nhau |
-| Một lệnh `HSET` nhiều field cùng key | Người đọc không thấy trạng thái nửa lệnh đó |
-| Redis Cluster với các key khác slot | Multi-key operation không được coi là tự chạy atomic; phân loại `CROSSSLOT` |
-| Key có hash tag như `{c-77}` | Các key được route cùng slot theo quy tắc hash tag |
-| Key quá lớn | Không dùng `HGETALL` không giới hạn trên request; đo latency |
-| Redis failover/restart | TTL, receipt và cache có hành vi theo durability policy đã công bố |
-| Schema v1/v2 cùng tồn tại | Reader fallback và backfill không ghi ngược dữ liệu mới |
-| Outbox event duplicate | Redis projection không áp dụng delta hai lần khi hợp đồng yêu cầu idempotency |
+| Profile Hash has all fields | `HMGET` returns values in expected order |
+| Profile missing a field | Service distinguishes missing from empty string without dangerous defaults |
+| Presence TTL expires while profile remains | Profile is not deleted alongside presence |
+| Two requests increment SKU simultaneously | `HINCRBY`/script loses neither increment |
+| Request increments past SKU limit | Script rejects and quantity stays within limit |
+| Process crashes between `HSET` and `EXPIRE` | Test catches TTL-less key; design handles it |
+| Updating multiple separate String keys | Test demonstrates price/status from mixed versions can be read |
+| Single `HSET` updating multiple fields on one key | Readers do not observe half-applied state |
+| Redis Cluster with cross-slot keys | Multi-key operations are not assumed atomic; classify `CROSSSLOT` |
+| Keys sharing hash tag like `{c-77}` | Keys route to same slot per hash-tag rules |
+| Very large key | Avoid unbounded `HGETALL` on requests; measure latency |
+| Redis failover/restart | TTLs, receipts, and caches behave per documented durability policy |
+| Coexisting v1/v2 schemas | Fallback readers and backfills never regress newer data |
+| Duplicate outbox events | Redis projection does not apply deltas twice when idempotency is contracted |
 
-### 17.2. Test hiệu năng hai phương án
+### 17.2. Performance Comparison Between Two Layouts
 
-Cho hai thiết kế lưu 100.000 user, mỗi user có 6 thuộc tính nhỏ:
+Consider two layouts storing 100,000 users with 6 small attributes each:
 
 ```text
-Thiết kế A:
-  100.000 Hash key, mỗi Hash 6 field
+Layout A:
+  100,000 Hash keys, 6 fields per Hash
 
-Thiết kế B:
-  600.000 String key, mỗi thuộc tính một key
+Layout B:
+  600,000 String keys, one attribute per key
 ```
 
-Thực hiện cùng bộ tác vụ:
+Run the same workload:
 
-1. 80% request chỉ đọc `displayName` và `locale`.
-2. 10% request đọc đủ 6 field.
-3. 10% request cập nhật `lastSeenAt`.
-4. Một phần key có TTL ngắn, phần còn lại TTL dài.
-5. Lặp lại test trên standalone và trên Redis Cluster với phân phối user lệch (có hot users).
+1. 80% of requests read only `displayName` and `locale`.
+2. 10% of requests read all 6 fields.
+3. 10% of requests update `lastSeenAt`.
+4. Some keys carry short TTLs while others carry long TTLs.
+5. Repeat on standalone and on Redis Cluster with skewed user distributions (including hot users).
 
-Đo:
+Measure:
 
-- **Latency** theo p50/p95/p99 cho từng loại request và request có lỗi.
-- **Ops/s** ở cùng mức concurrency và client pool size.
-- **Memory** chứa dữ liệu và overhead key/serializer.
-- **Bytes transmitted** và số round-trip Redis.
-- **CPU, evictions, expired keys, hot slot** và cache miss.
-- **Tính đúng** khi concurrent update/failover/TTL chạm ranh giới.
+- **Latency** at p50/p95/p99 per request type and for failed requests.
+- **Ops/s** at equal concurrency and client pool sizes.
+- **Memory** holding data plus key/serializer overhead.
+- **Bytes transmitted** and Redis round-trip counts.
+- **CPU, evictions, expired keys, hot slots**, and cache misses.
+- **Correctness** under concurrent updates, failovers, and TTL boundaries.
 
-Không kết luận chỉ từ một phép đo local với 10 key. Thiết kế B có thể phân tán tải tốt hơn trong Cluster, nhưng sẽ tốn key metadata và có thể làm tăng số lệnh. Thiết kế A có thể hiệu quả cho đọc nhóm field nhưng không có TTL độc lập nếu dùng mô hình tương thích key-level expiration.
+Never conclude from a local benchmark of 10 keys. Layout B may distribute load better in Cluster, yet increases key metadata and command counts. Layout A may be efficient for reading grouped fields yet lacks independent TTLs under portable key-level expiration.
 
-### 17.3. Quan sát trên production
+### 17.3. Production Observability
 
-Metrics hữu ích gồm: số key theo domain/prefix ở mức sampling, memory per logical entity, keyspace hit/miss, expired/evicted keys, latency command, network bytes, các key có HLEN/ZCARD bất thường, error rate của `WRONGTYPE`/`CROSSSLOT` và quá trình script execution. Cần theo dõi cả **độ lệch revision giữa nguồn dữ liệu với cache** khi Redis là read model.
+Useful metrics include: sampled key counts by domain/prefix, memory per logical entity, keyspace hits/misses, expired/evicted keys, command latencies, network bytes, keys with abnormal HLEN/ZCARD, `WRONGTYPE`/`CROSSSLOT` error rates, and script execution stats. Also monitor **revision lag between the source datastore and cache** when Redis is a read model.
 
-Không dùng raw key chứa thông tin người dùng làm label metric vì dễ lộ dữ liệu và tạo cardinality vô hạn. Tránh bật debug logging in Redis payload chứa session/OTP/token.
+Never put raw keys containing user info into metric labels, as that risks leaking data and creating unbounded cardinality. Avoid debug logging of Redis payloads holding sessions/OTPs/tokens.
 
-## 18. Sai lầm thường gặp và hướng sửa
+## 18. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mỗi Java field thành một Redis key mà không xét access pattern | Nhiều round trip, tăng metadata và cleanup phức tạp | Gom các field cùng vòng đời vào Hash/JSON snapshot |
-| Tất cả dữ liệu tenant thành một Hash/ZSET key | Big/hot key, một slot không mở rộng trên nhiều node | Chia theo aggregate/bucket có giới hạn |
-| Chỉ dùng một String JSON nhưng cập nhật field thường xuyên | Phải ghi lại toàn giá trị, có nguy cơ lost update | Dùng Hash/JSON module hợp lệ hoặc CAS/version gate |
-| Cho rằng key prefix giống nhau nghĩa là cùng Cluster slot | Multi-key command có thể gặp `CROSSSLOT` | Hash tag có chủ đích hoặc thiết kế lại thao tác |
-| Gom mọi key tenant vào `{tenantId}` | Tập trung tải một slot/shard | Co-location theo aggregate nhỏ nhất thực sự cần |
-| Dùng `HGETALL` cho Hash unbounded | Tốn CPU/network/memory, tăng p99 | `HMGET`, scan với giới hạn hoặc thiết kế bucket |
-| Đặt TTL của OTP/session chung profile | Xóa nhầm profile hoặc giữ sống secret quá lâu | Tách key theo vòng đời/TTL |
-| Cho rằng `HSET` tự gia hạn TTL | Key giỏ hết hạn dù vừa có hoạt động | Quy định sliding TTL và dùng command/script phù hợp |
-| `SET` cập nhật String mà không để ý TTL | TTL cũ bị mất; key sống quá lâu | Gắn TTL trong SET hoặc dùng chính sách `KEEPTTL` có kiểm soát |
-| Script Redis chạy nguyên tử nên “không cần idempotency” | Timeout/retry có thể tăng/trừ hai lần | Operation ID và dedup theo phạm vi atomic có thể bảo vệ |
-| Redis secondary index cập nhật độc lập với profile | Key lookup mồ côi/ghi ngược | Nguồn thẩm quyền, version, outbox/reconciliation |
-| Quét `KEYS pattern` trên request production | Có thể gây blocking và không mở rộng tốt | Index/read model hoặc SCAN theo job có giới hạn |
-| Dùng Redis cache làm nguồn kiểm tra tồn kho thực | Stale cache dẫn đến xác nhận đặt hàng sai | Bất biến tại datastore có thẩm quyền |
-| Bỏ qua serialization giữa các RedisTemplate | `WRONGTYPE` hoặc đọc sai/không thấy dữ liệu | Quy chuẩn serializer theo từng key schema |
-| Chỉ đo memory mà không đo p99 và TTL | Phương án “gọn” có thể gây tail latency lớn | Benchmark đầy đủ chức năng, concurrency, failure |
+| One Redis key per Java field ignoring access patterns | Extra round-trips, more metadata, complex cleanup | Group co-lifecycle fields into a Hash/JSON snapshot |
+| All tenant data in a single Hash/ZSET key | Big/hot key, single slot cannot scale across nodes | Split by bounded aggregate/bucket |
+| Using a single JSON String despite frequent field updates | Full-value rewrites, lost-update risk | Use Hash, supported JSON module, or CAS/version gate |
+| Assuming matching key prefixes share a Cluster slot | Multi-key commands hit `CROSSSLOT` | Deliberate hash tags or redesigned operations |
+| Putting all tenant keys in `{tenantId}` | Concentrates load on one slot/shard | Co-locate at the smallest aggregate actually needed |
+| Calling `HGETALL` on unbounded Hashes | High CPU/network/memory, elevated p99 | `HMGET`, bounded scan, or bucketed design |
+| Sharing OTP/session TTL with profile | Deletes profile prematurely or keeps secrets alive too long | Separate keys by lifecycle/TTL |
+| Assuming `HSET` refreshes TTL | Cart expires despite recent activity | Specify sliding TTL and use matching commands/scripts |
+| Updating a String with `SET` forgetting TTL | Old TTL erased; key lives indefinitely | Attach TTL in `SET` or use controlled `KEEPTTL` policy |
+| Assuming Redis scripts "need no idempotency" because they are atomic | Timeout/retry can double increment/decrement | Operation IDs and dedup inside a protectable atomic scope |
+| Updating Redis secondary indexes independently of profile | Orphaned lookups / stale overwrites | Authoritative source, versions, outbox/reconciliation |
+| Running `KEYS pattern` on production requests | Can block server and fails to scale | Indexes/read models or bounded background `SCAN` jobs |
+| Using Redis cache as true inventory authority | Stale cache leads to invalid order confirmations | Enforce invariants at the authoritative datastore |
+| Ignoring serializer mismatches across `RedisTemplate`s | `WRONGTYPE` or corrupted/missing reads | Standardize serializers per key schema |
+| Measuring only memory without p99 and TTL | "Compact" layout can cause severe tail latency | Benchmark full functionality, concurrency, and failures |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập 1 — Thiết kế profile và session
+### Exercise 1 — Designing Profile and Session Storage
 
-Một người dùng có `displayName`, `locale`, `avatarUrl`, `lastSeenAt`, nhiều `sessionId` và danh sách `roles`. Các yêu cầu:
+A user has `displayName`, `locale`, `avatarUrl`, `lastSeenAt`, multiple `sessionId`s, and a `roles` list. Requirements:
 
-- API profile đọc tên/locale/avatar cùng nhau.
-- Presence hết hạn sau 30 giây nếu không có heartbeat.
-- Mỗi session có TTL/revoke riêng.
-- Roles có thể bị thu hồi sớm hơn profile.
+- Profile API reads displayName/locale/avatar together.
+- Presence expires after 30 seconds without a heartbeat.
+- Each session has its own TTL/revocation.
+- Roles can be revoked earlier than the profile expires.
 
-Hãy đề xuất các key, kiểu Redis, TTL, tên key và cách invalidation. Giải thích vì sao không nên gộp tất cả vào một String JSON hoặc một Hash duy nhất chỉ vì cùng user.
+Propose keys, Redis types, TTLs, key names, and invalidation approaches. Explain why everything should not be lumped into one JSON String or one Hash solely because it belongs to the same user.
 
-### Bài tập 2 — Giỏ hàng và race condition
+### Exercise 2 — Cart and Race Conditions
 
-Giỏ `c-77` có 2 đơn vị SKU `p-101`, tối đa 5 đơn vị mỗi SKU.
+Cart `c-77` holds 2 units of SKU `p-101`, with a maximum of 5 units per SKU.
 
-1. Viết `HSET`/`HGET`/`HINCRBY` để thao tác.
-2. Chứng minh read–modify–write bằng `HGET` và `HSET` có thể lost update khi hai client cùng tăng.
-3. Đề xuất Lua script kiểm tra và cập nhật nguyên tử, trả lỗi khi vượt 5.
-4. Thiết kế gia hạn TTL 30 phút cùng thao tác thêm hàng.
-5. Giả sử client timeout sau script thành công. Cần gì để retry không cộng hai lần?
+1. Write `HSET`/`HGET`/`HINCRBY` commands to manipulate it.
+2. Demonstrate how read–modify–write via `HGET` and `HSET` loses updates under two concurrent clients.
+3. Propose a Lua script that checks and updates atomically, returning an error if exceeding 5.
+4. Add a 30-minute TTL refresh alongside the add operation.
+5. Suppose the client times out after the script succeeds. What is needed so retrying does not add twice?
 
-### Bài tập 3 — Redis Cluster và hot key
+### Exercise 3 — Redis Cluster and Hot Keys
 
-Một service dùng:
+A service uses:
 
 ```text
 cart:cart-77:items
@@ -1033,43 +1033,43 @@ cart:cart-77:meta
 cart:cart-77:coupons
 ```
 
-1. Vì sao cùng prefix chưa chắc cùng slot?
-2. Đề xuất hash tag để script thao tác nhiều key trong một cart.
-3. Nếu có một merchant có hàng triệu cart, tại sao dùng hash tag `{merchant-42}` cho **mọi cart** dễ tạo hotspot?
-4. Nếu leaderboard toàn cầu đang là hot key, nêu một chiến lược bucket và chi phí merge top-N.
-5. Phân biệt big key với hot key bằng ví dụ.
+1. Why do matching prefixes not guarantee sharing a slot?
+2. Propose a hash tag so a script can operate across keys of one cart.
+3. If one merchant has millions of carts, why does using `{merchant-42}` for **every cart** risk creating a hotspot?
+4. If a global leaderboard becomes a hot key, describe a bucketing strategy and the cost of merging top-N.
+5. Contrast a big key with a hot key using examples.
 
-### Bài tập 4 — Cache Product và nguồn MongoDB
+### Exercise 4 — Product Cache and MongoDB Source
 
-MongoDB là nguồn Product; Redis cache `name`, `price`, `currency` và `revision`. Hãy thiết kế:
+MongoDB is the source of Product; Redis caches `name`, `price`, `currency`, and `revision`. Design:
 
-1. Một key JSON snapshot và một Hash alternative.
-2. Cách cập nhật/invalidate sau MongoDB commit.
-3. Một cuộc đua giữa cache refill cũ và invalidation mới; đề xuất version gate.
-4. Cách dùng outbox để consumer Redis có thể xử lý event trùng/sai thứ tự.
-5. Kiểm thử dữ liệu cache có đúng phiên bản nguồn sau failover và rebuild hay không.
+1. A JSON snapshot key and a Hash alternative.
+2. How to update/invalidate after a MongoDB commit.
+3. A race between a stale cache refill and a fresh invalidation; propose a version gate.
+4. How an outbox helps the Redis consumer handle duplicate/out-of-order events.
+5. How to test that cached data matches source versions after failover and rebuild.
 
-### Bài tập 5 — Benchmark một key so với nhiều key
+### Exercise 5 — Benchmarking One Key vs. Multiple Keys
 
-Với 100.000 user và 6 field/user, tạo hai bố cục Hash per user và String per field. Dựng workload 80% đọc 2 field, 10% đọc đủ và 10% update một field. So sánh memory usage, ops/s, RTT, p99, rate lỗi và hiệu ứng TTL. Giải thích vì sao số key ít nhất **không nhất thiết** là lựa chọn tốt nhất khi workload thay đổi.
+With 100,000 users and 6 fields/user, build two layouts: Hash per user and String per field. Create a workload of 80% reads of 2 fields, 10% full reads, and 10% single-field updates. Compare memory usage, ops/s, RTT, p99, error rates, and TTL behavior. Explain why the fewest keys is **not necessarily** the best choice as workloads evolve.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Redis Hash 10 field được tính là một key hay mười key?
-2. Vì sao cùng prefix không tự tạo một ranh giới transaction?
-3. Nếu chỉ cần hai field của Hash, lệnh nào phù hợp hơn `HGETALL`?
-4. Sự khác nhau giữa String JSON và Hash khi cập nhật một field là gì?
-5. Nếu profile TTL 12 giờ nhưng presence TTL 30 giây, nên nhóm ra sao?
-6. `HSET` có tự làm mới TTL của Hash key không?
-7. Vì sao một lệnh `HINCRBY` nguyên tử vẫn có thể tạo hiệu ứng lặp khi retry?
-8. Redis Cluster hash tag giúp được gì và không tự đảm bảo điều gì?
-9. Vì sao một key lớn không tự được chia field/member qua nhiều shard?
-10. Tại sao một Redis lookup index theo email cần reconciliation/unique authority?
-11. Pipelining giảm round trip nhưng có cung cấp snapshot nhất quán không?
-12. Tại sao cache có thể giữ một snapshot cũ dù writer vừa invalidate?
-13. Khi nào bucket theo thời gian hoặc hash hợp lý hơn một ZSET/List duy nhất?
-14. Trong migration key v1 → v2, tại sao backfill cần tránh ghi ngược dữ liệu mới?
-15. Nếu Redis chỉ là cache, có cần cố di chuyển toàn bộ key cũ không?
-16. Vì sao MongoDB, Cassandra, Neo4j có thể là lựa chọn hợp lý hơn Redis cho một số query hoặc bất biến xuyên nhiều entity?
+1. Does a 10-field Redis Hash count as one key or ten keys?
+2. Why does sharing a prefix not create a transaction boundary?
+3. If only two fields of a Hash are needed, which command fits better than `HGETALL`?
+4. What is the difference between a JSON String and a Hash when updating one field?
+5. If profile TTL is 12 hours while presence TTL is 30 seconds, how should they be grouped?
+6. Does `HSET` automatically refresh the TTL of a Hash key?
+7. Why can an atomic `HINCRBY` still produce duplicate effects on retry?
+8. What do Redis Cluster hash tags achieve, and what do they not guarantee?
+9. Why can a large key not have its fields/members automatically split across shards?
+10. Why does a Redis email lookup index need reconciliation or a uniqueness authority?
+11. Pipelining reduces round-trips, but does it provide a consistent snapshot?
+12. Why can a cache still hold a stale snapshot right after a writer invalidates it?
+13. When are time or hash buckets preferable to a single ZSET/List?
+14. During a v1 → v2 key migration, why must backfill avoid overwriting newer data?
+15. If Redis is strictly a cache, must you migrate every old key?
+16. Why can MongoDB, Cassandra, or Neo4j be a better fit than Redis for certain queries or cross-entity invariants?
 
-**Ghi nhớ:** Thiết kế Redis theo **đơn vị đọc/ghi, TTL, tính nguyên tử và phân phối tải**, không theo số field của Java class. **Một Hash key** cho phép lưu nhiều field và đọc/cập nhật từng phần; **nhiều key** cho phép quản lý TTL và phân tán tải độc lập nhưng làm tăng metadata, round trip và bài toán nhất quán. Redis Cluster chỉ phân phối **theo key/slot**, không chia một key quá lớn sang nhiều shard. Với Java/Spring Data Redis, hãy thống nhất serializer, đặt key naming rõ ràng, bảo vệ các phép cập nhật quan trọng bằng command/script/transaction phù hợp và có idempotency cho retry. Nếu Redis là cache của MongoDB hoặc một kho khác, ưu tiên nguồn có thẩm quyền, version-aware invalidation và khả năng tái dựng thay vì để nhiều key cache tự trở thành hệ thống quyết định nghiệp vụ.
+**Remember:** Design Redis around **read/write units, TTLs, atomicity, and load distribution**, not the field count of a Java class. **One Hash key** lets you store multiple fields and read/update parts of them; **multiple keys** allow independent TTLs and load distribution at the cost of extra metadata, round-trips, and consistency challenges. Redis Cluster only partitions **by key/slot**, never splitting an oversized key across shards. With Java/Spring Data Redis, standardize serializers, establish clear key naming, guard critical updates with proper commands/scripts/transactions, and implement idempotency for retries. When Redis caches MongoDB or another store, prioritize the authoritative source, version-aware invalidation, and rebuildability rather than letting cache keys silently become the business decision engine.

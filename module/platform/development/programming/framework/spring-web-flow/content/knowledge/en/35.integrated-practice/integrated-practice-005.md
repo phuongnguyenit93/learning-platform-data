@@ -1,90 +1,90 @@
-# Rẽ nhánh hành trình theo dữ liệu và quyền truy cập
+# Branching Journeys Based on Data and Access Permissions
 
-Một quy trình xử lý đơn hàng có thể bắt đầu giống nhau với mọi người: người dùng mở đơn hàng, xem thông tin và gửi yêu cầu xử lý. Nhưng đường đi tiếp theo phụ thuộc vào **dữ liệu nghiệp vụ** và **quyền của người đang đăng nhập**. Đơn hàng hợp lệ, giá trị nhỏ có thể đi thẳng tới bước thực hiện; đơn hàng giá trị cao cần quản lý phê duyệt; đơn hàng đã bị khóa phải dừng lại. Ngay cả khi dữ liệu yêu cầu phê duyệt, một người dùng không có quyền phê duyệt cũng không được vào màn hình đó.
+An order processing workflow may start the same way for everyone: a user opens an order, inspects its details, and submits it for processing. However, the subsequent path depends on **business data** and **the logged-in user's permissions**. A valid low-value order can proceed straight to automated fulfillment; a high-value order requires manager approval; a locked order must stop. Even when data calls for approval, a user lacking approval rights must not enter that screen.
 
-Spring Web Flow cung cấp các state và transition để mô hình hóa hành trình này. Ta dùng `<decision-state>` để rẽ nhánh theo dữ liệu, `<secured>` cùng `SecurityFlowExecutionListener` để bảo vệ flow/state/transition, và service để kiểm tra quyền trên tài nguyên thực tế. Bài thực hành tích hợp các thành phần đó thành một flow xử lý đơn hàng có thể kiểm thử.
+Spring Web Flow provides states and transitions to model this journey. We use `<decision-state>` to branch on data, `<secured>` alongside `SecurityFlowExecutionListener` to protect flows/states/transitions, and services to enforce authorization on the actual resource. This exercise integrates those building blocks into a testable order-processing flow.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Sau bài này, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Mô hình hóa một hành trình nhiều bước có các nhánh theo trạng thái và thuộc tính của dữ liệu.
-2. Dùng `<decision-state>` để chọn state tiếp theo theo điều kiện.
-3. Kết hợp dữ liệu đơn hàng với authority của người dùng để chọn nhánh phù hợp.
-4. Bảo vệ toàn flow, một state và một transition bằng `<secured>`.
-5. Đăng ký `SecurityFlowExecutionListener` với đúng `FlowExecutor`.
-6. Phân biệt quyết định điều hướng với quyết định authorization và kiểm tra ownership tại service.
-7. Xử lý nhánh chờ phê duyệt, bị từ chối, hoàn tất và hủy.
-8. Viết test bao phủ cả ma trận dữ liệu và quyền truy cập, thay vì chỉ test một đường thành công.
+1. Model a multi-step journey with branches driven by data state and properties.
+2. Use `<decision-state>` to select the next state conditionally.
+3. Combine order data with user authorities to choose the appropriate branch.
+4. Protect an entire flow, a single state, and a single transition with `<secured>`.
+5. Register `SecurityFlowExecutionListener` on the right `FlowExecutor`.
+6. Distinguish navigation decisions from authorization decisions and enforce ownership in the service.
+7. Handle awaiting-review, rejected, completed, and cancelled outcomes.
+8. Write tests covering the full matrix of data and permissions rather than just a single happy path.
 
-## 2. Bài toán: xử lý đơn hàng theo dữ liệu và vai trò
+## 2. Problem Statement: Processing Orders by Data and Role
 
-Hệ thống có một flow `order-processing`. Người dùng mở đơn hàng và chọn gửi xử lý. Quy trình cần xét các điều kiện:
+The system defines an `order-processing` flow. A user opens an order and initiates processing. The workflow must evaluate these conditions:
 
-- Đơn hàng có hợp lệ và còn được xử lý không?
-- Đơn hàng có bị khóa, đã hủy hoặc đã hoàn tất không?
-- Giá trị đơn hàng có vượt ngưỡng cần phê duyệt không?
-- Người đang đăng nhập có authority `ROLE_REVIEWER` không?
-- Người đó có authority `ROLE_APPROVER` để thực hiện thao tác phê duyệt không?
+- Is the order valid and still eligible for processing?
+- Is the order locked, cancelled, or already completed?
+- Does the order total exceed the threshold requiring approval?
+- Does the logged-in user hold the `ROLE_REVIEWER` authority?
+- Does that user hold the `ROLE_APPROVER` authority to perform the approval action?
 
-Ta xác định hành vi mong muốn:
+We define the expected behavior:
 
-| Dữ liệu đơn hàng | Quyền hiện tại | Hành trình |
+| Order Data | Current Permissions | Journey |
 | --- | --- | --- |
-| Đơn hàng bị khóa/không hợp lệ | Bất kỳ người đã vào flow | Kết thúc nhánh `blocked` |
-| Hợp lệ, không cần phê duyệt | `ROLE_USER` | Xử lý tự động |
-| Cần phê duyệt | Có `ROLE_REVIEWER` | Vào màn hình `manualReview` |
-| Cần phê duyệt | Không có `ROLE_REVIEWER` | Đưa vào hàng chờ, kết thúc `awaitingReview` |
-| Đang ở màn hình phê duyệt | Có `ROLE_REVIEWER` nhưng thiếu `ROLE_APPROVER` | Xem được màn hình, không được gửi event phê duyệt |
-| Đang ở màn hình phê duyệt | Có cả quyền phù hợp | Có thể thực hiện quyết định; service vẫn kiểm tra lại |
+| Order is locked/invalid | Anyone who entered the flow | Ends in `blocked` |
+| Valid, no approval needed | `ROLE_USER` | Processed automatically |
+| Needs approval | Has `ROLE_REVIEWER` | Enters `manualReview` screen |
+| Needs approval | Lacks `ROLE_REVIEWER` | Enqueued for review, ends in `awaitingReview` |
+| On review screen | Has `ROLE_REVIEWER` but lacks `ROLE_APPROVER` | Can view screen, cannot submit approval events |
+| On review screen | Has both appropriate authorities | Can submit decision; service still re-checks |
 
-Flow không lấy role từ request parameter hay hidden input. Quyền được xác định từ `Authentication` hiện tại của Spring Security. Dữ liệu đơn hàng được đọc từ service sau khi kiểm tra quyền truy cập tài nguyên.
+The flow never reads roles from a request parameter or hidden input. Authorities are resolved from Spring Security's current `Authentication`. Order data is loaded from the service after verifying resource access permissions.
 
-## 3. Thiết kế các nhánh trước khi viết XML
+## 3. Designing Branches Before Writing XML
 
-Ta chia hành trình thành các bước:
+We break the journey into steps:
 
-1. Nhận `orderId` khi bắt đầu flow.
-2. Tải đơn hàng thuộc phạm vi người dùng hiện tại.
-3. Đánh giá trạng thái và chính sách xử lý đơn hàng.
-4. Nếu đơn hàng không hợp lệ, kết thúc nhánh bị chặn.
-5. Nếu cần phê duyệt, kiểm tra người hiện tại có quyền vào màn hình review không.
-6. Nếu có quyền, cho vào màn hình review; nếu không, chuyển đơn vào hàng chờ phê duyệt.
-7. Nếu không cần phê duyệt, xử lý tự động.
-8. Tại màn hình review, chỉ người có quyền phê duyệt mới thực hiện được transition tương ứng.
+1. Accept `orderId` when starting the flow.
+2. Load the order within the current user's scope.
+3. Evaluate order status and processing policy.
+4. If the order is ineligible, end on the blocked branch.
+5. If approval is required, check whether the current user has permission to enter the review screen.
+6. If permitted, enter the review screen; otherwise, place the order in the approval queue.
+7. If approval is not required, process automatically.
+8. On the review screen, only users with approval authority can execute the corresponding transitions.
 
-Sơ đồ tổng quát:
+Overall diagram:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu order-processing<br/>orderId"] --> B["Tải và kiểm tra quyền sở hữu"]
-    B --> C["Đánh giá dữ liệu đơn hàng"]
-    C --> D{"Đơn hàng bị chặn?"}
-    D -->|Có| X["blocked"]
-    D -->|Không| E{"Cần phê duyệt?"}
-    E -->|Không| F["Xử lý tự động"]
-    F --> G{"Kết quả xử lý"}
-    G -->|Thành công| H["completed"]
-    G -->|Hết hàng / thay đổi| X
-    E -->|Có| I{"Người hiện tại có ROLE_REVIEWER?"}
-    I -->|Không| J["Đưa vào hàng chờ"]
+    A["Start order-processing<br/>orderId"] --> B["Load and verify ownership"]
+    B --> C["Assess order data"]
+    C --> D{"Order blocked?"}
+    D -->|Yes| X["blocked"]
+    D -->|No| E{"Needs approval?"}
+    E -->|No| F["Process automatically"]
+    F --> G{"Processing result"}
+    G -->|Success| H["completed"]
+    G -->|Out of stock / changed| X
+    E -->|Yes| I{"Current user has ROLE_REVIEWER?"}
+    I -->|No| J["Enqueue for review"]
     J --> K["awaitingReview"]
-    I -->|Có| L["manualReview"]
-    L --> M{"Hành động"}
-    M -->|"approve: ROLE_APPROVER"| N["Service phê duyệt"]
-    M -->|"reject: ROLE_APPROVER"| O["Service từ chối"]
+    I -->|Yes| L["manualReview"]
+    L --> M{"Action"}
+    M -->|"approve: ROLE_APPROVER"| N["Approve service"]
+    M -->|"reject: ROLE_APPROVER"| O["Reject service"]
     N --> H
     O --> P["rejected"]
     L -. "cancel" .-> Q["cancelled"]
 ```
 
-Quyết định dựa trên **dữ liệu** và quyết định dựa trên **quyền** được đặt thành hai bước riêng. Điều này giúp ta biết một đơn hàng cần phê duyệt vì lý do nghiệp vụ, còn người hiện tại có đủ quyền thực hiện phê duyệt hay không là câu hỏi khác.
+The **data-driven** decision and the **permission-driven** decision are separated into two distinct steps. This clarifies that an order requires approval for business reasons, whereas whether the current user has authority to perform that review is a separate question.
 
-## 4. Chuẩn bị model và kết quả đánh giá
+## 4. Preparing the Model and Assessment Result
 
-Flow chỉ cần một số dữ liệu đủ để điều hướng và hiển thị. Không nên lưu toàn bộ entity JPA hoặc các đối tượng hạ tầng vào flow scope.
+The flow needs only the data required for routing and display. Never store full JPA entities or infrastructure objects in flow scope.
 
-### 4.1. DTO đơn hàng
+### 4.1. Order DTO
 
 ```java
 package com.example.orders.flow;
@@ -107,9 +107,9 @@ public class OrderSummary implements Serializable {
 }
 ```
 
-Đây là DTO chỉ đọc dùng cho flow. Service chịu trách nhiệm tải dữ liệu và xác minh người dùng có thể xem đơn hàng đó. Trong ứng dụng thật, constructor/factory có thể được dùng để tạo DTO bất biến.
+This is a read-only DTO for the flow. The service is responsible for loading data and verifying that the user is allowed to view that order. In a real application, constructors or factory methods can produce immutable DTOs.
 
-### 4.2. Kết quả đánh giá route
+### 4.2. Routing Assessment Result
 
 ```java
 package com.example.orders.flow;
@@ -144,11 +144,11 @@ public class OrderRoutingDecision implements Serializable {
 }
 ```
 
-Trong ví dụ, service đã quyết định dựa trên quy tắc nghiệp vụ: trạng thái, tổng tiền, loại đơn hàng và các cờ kiểm soát. Flow đọc kết quả này để điều hướng. Flow không tự tính tổng tiền từ input của trình duyệt.
+In this example, the service decides based on business rules: status, total amount, order category, and control flags. The flow reads this result for routing. The flow never computes totals from browser input.
 
-## 5. Service thực hiện kiểm tra nghiệp vụ và quyền trên tài nguyên
+## 5. Service Performing Business Checks and Resource Authorization
 
-Một flow-level role không chứng minh người dùng có quyền trên mọi đơn hàng. Service phải kiểm tra ownership hoặc phạm vi quản lý trước khi trả dữ liệu:
+A flow-level role does not prove a user has access to every order. The service must verify ownership or management scope before returning data:
 
 ```java
 package com.example.orders;
@@ -162,15 +162,15 @@ public class OrderQueryService {
 
     @PreAuthorize("@orderAuthorization.canRead(authentication, #orderId)")
     public OrderSummary loadForCurrentUser(Long orderId) {
-        // Truy vấn theo orderId, xác minh tenant/owner và trạng thái.
+        // Query by orderId, verify tenant/owner and status.
         return loadSummary(orderId);
     }
 }
 ```
 
-`orderAuthorization.canRead` là bean do ứng dụng triển khai. Ví dụ minh họa dùng method security của Spring Security; cần bật `@EnableMethodSecurity` trong cấu hình phù hợp. Nếu người dùng có `ROLE_USER` nhưng đơn hàng thuộc người khác, service vẫn từ chối.
+`orderAuthorization.canRead` is an application-implemented bean. This snippet illustrates Spring Security method security; enable `@EnableMethodSecurity` in the appropriate configuration. If a user holds `ROLE_USER` but the order belongs to someone else, the service still denies access.
 
-### 5.1. Dịch vụ đánh giá dữ liệu
+### 5.1. Data Assessment Service
 
 ```java
 @org.springframework.stereotype.Service
@@ -197,11 +197,11 @@ public class OrderRoutingService {
 }
 ```
 
-Ngưỡng tiền trong ví dụ chỉ minh họa. Trong hệ thống thật, quy tắc cần đến từ cấu hình nghiệp vụ hoặc policy service. `OrderRoutingService` không quyết định người hiện tại có được phê duyệt hay không; nó chỉ trả lời **đơn hàng có cần bước review không**.
+The monetary threshold here is purely illustrative. In a real system, rules should come from business configuration or a policy service. `OrderRoutingService` does not decide whether the current user can approve; it only answers **whether the order requires a review step**.
 
-## 6. Kiểm tra authority của người hiện tại
+## 6. Checking the Current User's Authority
 
-Để chọn nhánh dành cho reviewer, flow cần biết người hiện tại có quyền vào màn hình review hay không. Có thể ủy quyền việc kiểm tra này cho một bean nhỏ đọc `SecurityContext`:
+To pick the reviewer branch, the flow needs to know whether the current user can enter the review screen. You can delegate this check to a small bean reading `SecurityContext`:
 
 ```java
 package com.example.orders.security;
@@ -228,15 +228,15 @@ public class OrderFlowAccess {
 }
 ```
 
-Đây là **điều kiện để chọn nhánh hiển thị**. Nó không phải lớp bảo vệ cuối cùng. Ngay cả khi phương thức trả về `true`, `<secured>` tại state vẫn phải kiểm tra quyền khi vào state; service phê duyệt cũng cần kiểm tra lại ở thời điểm thao tác.
+This is a **condition for selecting the display branch**. It is not the final line of defense. Even when this method returns `true`, `<secured>` on the state still enforces permissions upon entering the state, and the approval service must re-verify at action time.
 
-Trong dự án thực tế, có thể thay bean này bằng một policy service/`AuthorizationManager` dùng chung với Spring Security. Tránh sao chép nhiều cách diễn giải authority khác nhau trong flow và service.
+In a production project, you can replace this bean with a shared policy service or `AuthorizationManager` aligned with Spring Security. Avoid duplicating conflicting authority interpretations across flows and services.
 
-## 7. Cấu hình bảo vệ trong Spring Web Flow
+## 7. Security Configuration in Spring Web Flow
 
-### 7.1. Đăng ký SecurityFlowExecutionListener
+### 7.1. Registering SecurityFlowExecutionListener
 
-Trong Spring XML, listener phải được gắn vào executor mà Spring MVC thực sự sử dụng:
+In Spring XML, the listener must be attached to the executor that Spring MVC actually invokes:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -250,15 +250,15 @@ Trong Spring XML, listener phải được gắn vào executor mà Spring MVC th
       class="org.springframework.webflow.security.SecurityFlowExecutionListener" />
 ```
 
-Nếu ứng dụng có nhiều executor, phải gắn listener vào đúng executor. Chỉ khai báo `<secured>` trong flow XML mà không đăng ký listener sẽ không thực thi được chính sách flow security như mong muốn.
+If the application has multiple executors, attach the listener to the right one. Declaring `<secured>` in flow XML without registering the listener will not enforce flow security policies as expected.
 
-### 7.2. Cấu hình theo phiên bản
+### 7.2. Version-Specific Configuration
 
-Spring Web Flow 3.0.1 trở lên hỗ trợ `AuthorizationManager` thông qua `SecurityFlowExecutionListener.setAuthorizationManagerInitializer(...)`; các API `AccessDecisionManager` cũ đã deprecated for removal. Ứng dụng dùng Spring Security 6/7 cần chọn đúng bộ dependency tương thích và không sao chép cấu hình legacy từ Web Flow 2.x mà không kiểm tra Javadoc. Với manager tùy biến, phải bảo đảm cách xử lý authority và `match="any/all"` đúng như test mong đợi.
+Spring Web Flow 3.0.1 and later support `AuthorizationManager` via `SecurityFlowExecutionListener.setAuthorizationManagerInitializer(...)`; legacy `AccessDecisionManager` APIs are deprecated for removal. Applications on Spring Security 6/7 must choose compatible dependencies and avoid copying legacy Web Flow 2.x configs without checking Javadocs. With a custom manager, ensure authority evaluation and `match="any/all"` behave as your tests expect.
 
-### 7.3. Bảo vệ endpoint HTTP
+### 7.3. Protecting HTTP Endpoints
 
-Flow security không thay thế filter chain. Một cấu hình HTTP tối giản theo Spring Security 6:
+Flow security does not replace the HTTP filter chain. A minimal HTTP configuration in Spring Security 6:
 
 ```java
 @Bean
@@ -273,11 +273,11 @@ SecurityFilterChain applicationSecurity(HttpSecurity http)
 }
 ```
 
-Đường dẫn là ví dụ; hãy dùng mapping thật của `FlowHandlerMapping`. Giữ CSRF protection cho các request thay đổi dữ liệu và tích hợp token với form view theo cấu hình ứng dụng.
+The path is an example; use the actual mapping configured on `FlowHandlerMapping`. Keep CSRF protection enabled for state-changing requests and wire tokens into form views per your application setup.
 
-## 8. Flow XML hoàn chỉnh
+## 8. Complete Flow XML
 
-Flow sau phối hợp dữ liệu, authority và service. Các bean `orderQueryService`, `orderRoutingService`, `orderFlowAccess` và `orderCommandService` cần được đăng ký trong Spring context.
+The following flow coordinates data, authorities, and services. Beans `orderQueryService`, `orderRoutingService`, `orderFlowAccess`, and `orderCommandService` must be registered in the Spring context.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -285,13 +285,13 @@ Flow sau phối hợp dữ liệu, authority và service. Các bean `orderQueryS
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Chỉ người dùng đã có quyền cơ bản mới bắt đầu flow. -->
+    <!-- Only users with basic access can start the flow. -->
     <secured attributes="ROLE_USER" />
 
     <input name="orderId" type="long" required="true" />
 
     <on-start>
-        <!-- Service kiểm tra người dùng được phép đọc đúng đơn hàng. -->
+        <!-- Service verifies the user is allowed to read this specific order. -->
         <evaluate expression="orderQueryService.loadForCurrentUser(orderId)"
                   result="flowScope.order" />
         <evaluate expression="orderRoutingService.assess(order)"
@@ -385,43 +385,43 @@ Flow sau phối hợp dữ liệu, authority và service. Các bean `orderQueryS
 </flow>
 ```
 
-Đây là ví dụ tích hợp để học cách tổ chức flow; các view và bean phải được ứng dụng cung cấp. Trong triển khai thật, hãy thống nhất các outcome mà service có thể trả về, xử lý exception nghiệp vụ và bảo đảm các state/transition được bảo vệ đúng phiên bản Web Flow.
+This is an integrated learning example for organizing flows; views and beans must be supplied by the application. In a real implementation, align all service outcomes, handle business exceptions, and verify states/transitions are secured properly for your Web Flow version.
 
-### 8.1. Vì sao có ba decision-state?
+### 8.1. Why Are There Three Decision States?
 
-Mỗi decision-state trả lời một câu hỏi duy nhất:
+Each decision-state answers a single question:
 
-1. `checkBlocked`: dữ liệu có cho phép tiếp tục không?
-2. `checkManualReview`: đơn hàng có cần người phê duyệt không?
-3. `checkReviewerAccess`: người hiện tại có được vào nhánh review không?
+1. `checkBlocked`: does the data allow proceeding?
+2. `checkManualReview`: does the order require a human approver?
+3. `checkReviewerAccess`: is the current user allowed to enter the review branch?
 
-Tách như vậy làm cho thứ tự quyết định dễ đọc và dễ test. Nếu gộp mọi điều kiện thành một biểu thức dài, rất khó biết nhánh nào gây ra kết quả sai.
+Splitting them makes the decision order easy to read and test. Combining all conditions into one long expression makes it hard to tell which branch caused a wrong outcome.
 
-### 8.2. Vì sao kiểm tra role hai lần?
+### 8.2. Why Check Roles Twice?
 
-`checkReviewerAccess` chỉ giúp chọn nhánh phù hợp và hiển thị UX hợp lý. `<secured attributes="ROLE_REVIEWER"/>` tại state `manualReview` vẫn là kiểm tra bắt buộc khi vào state. `ROLE_APPROVER` tại transition lại bảo vệ hành động phê duyệt/từ chối. Service cuối cùng phải kiểm tra quyền trên đúng đơn hàng và trạng thái hiện tại.
+`checkReviewerAccess` merely chooses the right branch and presents an appropriate UX. `<secured attributes="ROLE_REVIEWER"/>` on `manualReview` remains the mandatory gate when entering the state. `ROLE_APPROVER` on the transitions protects the approve/reject actions. Finally, the service must re-verify permissions against the specific order and its current state.
 
-Ba lớp có nhiệm vụ khác nhau:
+The three layers have distinct responsibilities:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Decision-state | Nên điều hướng người dùng tới nhánh nào? |
-| `<secured>` | Người dùng có được vào state/thực hiện transition không? |
-| Service authorization | Người dùng có quyền thay đổi đúng tài nguyên này ngay lúc này không? |
+| Decision-state | Which branch should the user be routed to? |
+| `<secured>` | Is the user permitted to enter this state / execute this transition? |
+| Service authorization | Does the user have permission to mutate this exact resource right now? |
 
-## 9. Tách quyền xem và quyền thực hiện hành động
+## 9. Separating View Permissions from Action Permissions
 
-Trong ví dụ, người có `ROLE_REVIEWER` có thể xem màn hình review, nhưng cần thêm `ROLE_APPROVER` để gửi event `approve` hoặc `reject`. Điều này cho phép một nhóm kiểm tra hồ sơ và một nhóm khác có thẩm quyền ra quyết định cuối cùng.
+In the example, a user with `ROLE_REVIEWER` can view the review screen, yet also needs `ROLE_APPROVER` to submit `approve` or `reject` events. This lets one group inspect dossiers while another group holds final decision authority.
 
-Nếu một người cần cả hai authority, họ phải có cả `ROLE_REVIEWER` ở state và `ROLE_APPROVER` ở transition. Nếu policy muốn chỉ cần một trong hai role, hãy dùng `match="any"` hoặc một manager có logic rõ ràng và test tương ứng.
+If a single person needs both authorities, they must hold `ROLE_REVIEWER` for the state and `ROLE_APPROVER` for the transition. If policy requires only one of two roles, use `match="any"` or an explicit manager with clear logic and matching tests.
 
-Không nên ẩn nút Approve rồi xem đó là biện pháp bảo vệ. Người dùng có thể gửi request trực tiếp với `_eventId_approve`. Security listener phải kiểm tra transition và service phải kiểm tra lại.
+Never hide the Approve button and treat that as security. A user can send a direct HTTP request with `_eventId_approve`. The security listener must guard the transition and the service must re-check.
 
-## 10. Xử lý khi dữ liệu thay đổi trong lúc flow đang chạy
+## 10. Handling Data Changes While a Flow Is Active
 
-Flow có thể được mở trong vài phút. Trong thời gian đó, một quản lý khác có thể phê duyệt đơn hàng, đơn hàng có thể bị hủy hoặc tồn kho thay đổi. Kết quả `routing` đã tính ở `on-start` có thể không còn đúng khi người dùng nhấn Approve.
+A flow may remain open for several minutes. Meanwhile, another manager might approve the order, the order might be cancelled, or inventory might change. The `routing` decision computed at `on-start` can be stale by the time the user clicks Approve.
 
-Do đó, service command cần tải và kiểm tra trạng thái mới nhất trong transaction:
+Therefore, the command service must load and check the latest state inside a transaction:
 
 ```java
 @org.springframework.stereotype.Service
@@ -449,58 +449,58 @@ public class OrderCommandService {
 }
 ```
 
-Đoạn code là khung minh họa; cách lấy authentication, lock và mapping exception phụ thuộc ứng dụng. Ý chính là **không tin quyết định đã tính trước đó**. Dữ liệu và quyền phải được xác nhận lại tại thời điểm thực hiện lệnh.
+This code is an illustrative skeleton; how authentication, locking, and exception mapping work depends on your application. The core principle is **never trusting a precomputed decision**. Data and permissions must be re-verified at command execution time.
 
-Nếu action bị gửi lặp do người dùng refresh hoặc mạng timeout, service cần idempotency hoặc kiểm tra trạng thái để không phê duyệt hai lần. Flow điều hướng không tự bảo đảm transaction hay chống lặp.
+If an action is resubmitted due to a browser refresh or network timeout, the service needs idempotency or state checks so it does not approve twice. Navigation flows alone do not guarantee transactional safety or deduplication.
 
-## 11. Xử lý nhánh không đủ quyền
+## 11. Handling Insufficient-Permission Branches
 
-Trong flow mẫu, người có quyền cơ bản nhưng không có `ROLE_REVIEWER` được đưa vào `queueForReview`. Có hai lựa chọn thiết kế:
+In the sample flow, a user with basic permissions but lacking `ROLE_REVIEWER` is routed to `queueForReview`. There are two design options:
 
-**Lựa chọn A — Đưa vào hàng chờ:** service ghi yêu cầu review, flow kết thúc `awaitingReview`. Đây là lựa chọn phù hợp khi người dùng có quyền gửi yêu cầu nhưng không có quyền tự phê duyệt.
+**Option A — Enqueue for review:** the service records a review request and the flow ends in `awaitingReview`. This fits when the user is allowed to submit requests but not self-approve.
 
-**Lựa chọn B — Từ chối truy cập:** nếu chính việc xem hoặc khởi chạy hành trình review là không được phép, không điều hướng tới màn hình review. Để security listener từ chối state/transition theo rule. Không biến mọi từ chối thành một outcome nghiệp vụ “đã gửi yêu cầu”.
+**Option B — Deny access:** if viewing or initiating the review journey itself is forbidden, do not route toward review. Let the security listener reject the state/transition per rule. Never turn every access denial into a "request submitted" business outcome.
 
-Chọn theo policy thật. Thiếu role phê duyệt không nhất thiết đồng nghĩa người dùng không được tạo yêu cầu; nhưng thiếu quyền xem tài nguyên thì không được tiết lộ dữ liệu đơn hàng.
+Choose according to real policy. Lacking an approver role does not necessarily mean a user cannot submit a request; however, lacking read permission on a resource must never expose order details.
 
-## 12. Tổ chức message cho từng nhánh
+## 12. Organizing Messages per Branch
 
-Các nhánh có thể cần thông báo khác nhau:
+Different branches may require different messages:
 
-| Outcome/state | Message gợi ý |
+| Outcome/State | Suggested Message |
 | --- | --- |
-| `completed` | Đơn hàng đã được xử lý |
-| `awaitingReview` | Yêu cầu đang chờ người có thẩm quyền phê duyệt |
-| `rejected` | Đơn hàng bị từ chối theo chính sách |
-| `blocked` | Đơn hàng hiện không thể tiếp tục; liên hệ bộ phận hỗ trợ |
-| `cancelled` | Hành trình đã được hủy |
+| `completed` | The order has been processed |
+| `awaitingReview` | The request is awaiting review by an authorized approver |
+| `rejected` | The order was rejected per policy |
+| `blocked` | The order cannot proceed right now; please contact support |
+| `cancelled` | The workflow was cancelled |
 
-Message hiển thị nên dùng message code và MessageSource để hỗ trợ đa ngôn ngữ. Không hiển thị chi tiết nội bộ như role name, điều kiện fraud hoặc exception stack trace cho người dùng thông thường.
+Displayed messages should use message codes and `MessageSource` for localization. Never expose internal details such as role names, fraud criteria, or exception stack traces to ordinary users.
 
-Ví dụ, service có thể trả `reasonCode` đã chuẩn hóa; view dùng code đó để chọn message. Không đưa nguyên văn exception từ database hoặc hệ thống thanh toán ra giao diện.
+For example, the service can return a standardized `reasonCode`, and the view maps that code to a user-facing message. Never render raw database or payment-gateway exception messages in the UI.
 
-## 13. Kiểm thử tích hợp theo ma trận dữ liệu và quyền
+## 13. Integration Testing Against the Data and Permission Matrix
 
-Chỉ test một đơn hàng giá trị thấp với user role cơ bản sẽ bỏ sót hầu hết nhánh. Cần kiểm tra kết hợp **trạng thái dữ liệu**, **ngưỡng nghiệp vụ**, **authority** và **quyền sở hữu**.
+Testing only a low-value order with a basic user role misses nearly every branch. Test combinations of **data state**, **business thresholds**, **authorities**, and **ownership**.
 
-### 13.1. Ma trận đường đi
+### 13.1. Path Matrix
 
-| Dữ liệu | Authorities | Kết quả kỳ vọng |
+| Data | Authorities | Expected Result |
 | --- | --- | --- |
-| Pending, giá trị thấp, không khóa | `ROLE_USER` | `completed` qua xử lý tự động |
-| Pending, giá trị cao | `ROLE_USER` | `awaitingReview` |
-| Pending, giá trị cao | `ROLE_USER` + `ROLE_REVIEWER` | `manualReview` |
-| Pending, giá trị cao | `ROLE_USER` + `ROLE_REVIEWER` + `ROLE_APPROVER` | Có thể vào review và phê duyệt |
-| Pending, giá trị cao | `ROLE_USER` + `ROLE_REVIEWER` (thiếu approver) | Vào review; transition approve bị từ chối |
+| Pending, low value, unlocked | `ROLE_USER` | `completed` via automatic processing |
+| Pending, high value | `ROLE_USER` | `awaitingReview` |
+| Pending, high value | `ROLE_USER` + `ROLE_REVIEWER` | `manualReview` |
+| Pending, high value | `ROLE_USER` + `ROLE_REVIEWER` + `ROLE_APPROVER` | Can enter review and approve |
+| Pending, high value | `ROLE_USER` + `ROLE_REVIEWER` (no approver) | Enters review; approve transition denied |
 | Locked | `ROLE_USER` | `blocked` |
-| Đã hoàn tất | `ROLE_USER` | `blocked` hoặc nhánh trạng thái tương ứng |
-| Pending, giá trị thấp | `ROLE_REVIEWER` nhưng không có `ROLE_USER` | Bị chặn ở flow-level security |
-| Pending, giá trị cao, đơn hàng thuộc người khác | `ROLE_USER` + reviewer | Service từ chối tải tài nguyên |
-| Pending lúc mở flow, đã được xử lý trước khi approve | Reviewer + approver | Service từ chối stale action |
+| Already completed | `ROLE_USER` | `blocked` or corresponding status branch |
+| Pending, low value | `ROLE_REVIEWER` without `ROLE_USER` | Blocked by flow-level security |
+| Pending, high value, someone else's order | `ROLE_USER` + reviewer | Service refuses to load resource |
+| Pending at flow start, already processed before approve | Reviewer + approver | Service rejects stale action |
 
-### 13.2. Test flow bằng AbstractXmlFlowExecutionTests
+### 13.2. Testing Flows with AbstractXmlFlowExecutionTests
 
-Spring Web Flow có bộ hỗ trợ như `AbstractXmlFlowExecutionTests` và `MockExternalContext`. Có thể bắt đầu flow với input map, phát event và kiểm tra state/outcome. Ví dụ khung:
+Spring Web Flow provides test support such as `AbstractXmlFlowExecutionTests` and `MockExternalContext`. You can launch a flow with an input map, send events, and assert states/outcomes. Skeleton example:
 
 ```java
 public class OrderProcessingFlowTests
@@ -512,8 +512,8 @@ public class OrderProcessingFlowTests
     }
 
     public void testHighValueOrderWithoutReviewerIsQueued() {
-        // Fixture: orderRoutingService trả requiresManualReview=true.
-        // SecurityContext có ROLE_USER nhưng không có ROLE_REVIEWER.
+        // Fixture: orderRoutingService returns requiresManualReview=true.
+        // SecurityContext has ROLE_USER but not ROLE_REVIEWER.
         MutableAttributeMap input = new LocalAttributeMap();
         input.put("orderId", 42L);
 
@@ -525,85 +525,85 @@ public class OrderProcessingFlowTests
 }
 ```
 
-Đây là khung minh họa; test hoàn chỉnh cần mock service, cấu hình SecurityContext và gắn listener vào executor. Nếu test flow trực tiếp không dựng Spring Security filter chain, vẫn phải thiết lập đúng authentication cho `SecurityFlowExecutionListener` và bean access policy.
+This is an illustrative skeleton; a complete test needs mocked services, `SecurityContext` setup, and the listener registered on the executor. Even when testing a flow directly without booting the Spring Security filter chain, you must populate authentication properly for `SecurityFlowExecutionListener` and access-policy beans.
 
-### 13.3. Test HTTP và method security
+### 13.3. HTTP and Method Security Tests
 
-Ở lớp MVC/integration:
+At the MVC/integration layer:
 
-- Dùng Spring Security Test để tạo principal/authority khác nhau.
-- Gửi request tới flow URL với execution key hợp lệ.
-- Xác minh user không có quyền nhận phản hồi từ chối theo filter/flow security.
-- Gửi event `_eventId_approve` trực tiếp, không dựa vào nút đã ẩn.
-- Kiểm tra service không trả dữ liệu hoặc cập nhật đơn hàng ngoài phạm vi người dùng.
+- Use Spring Security Test to supply different principals/authorities.
+- Send requests to the flow URL with a valid execution key.
+- Verify unauthorized users receive denial responses per filter/flow security.
+- Submit `_eventId_approve` directly instead of relying on hidden buttons.
+- Verify services never return data or mutate orders outside the user's scope.
 
-Không nên chỉ assert status code; một flow có thể trả redirect hoặc trang lỗi tùy cấu hình. Kiểm tra cả state/outcome, dữ liệu service và side effect database.
+Do not assert only HTTP status codes; a flow may return redirects or error pages depending on configuration. Assert state/outcome, service responses, and database side effects.
 
-## 14. Các lỗi thường gặp khi kết hợp dữ liệu và quyền
+## 14. Common Pitfalls When Combining Data and Permissions
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Đơn hàng giá trị cao đi vào xử lý tự động | Decision condition sai hoặc service tính tổng tiền từ dữ liệu client | Đánh giá bằng dữ liệu server và test ngưỡng |
-| User không có reviewer vẫn thấy màn hình review | Thiếu check quyền ở decision hoặc listener không được đăng ký | Kiểm tra access policy và executor |
-| Nút Approve bị ẩn nhưng request vẫn phê duyệt | Chỉ bảo vệ UI, không bảo vệ transition/service | Thêm `<secured>` và method/domain authorization |
-| User có ROLE_REVIEWER nhưng không xem được flow | Thiếu ROLE_USER ở flow-level hoặc authority mismatch | Kiểm tra toàn bộ rule và authorities |
-| Quyền đúng nhưng thao tác vẫn bị từ chối | Order không thuộc user hoặc đã đổi trạng thái | Kiểm tra service authorization và dữ liệu mới |
-| Đơn hàng được phê duyệt hai lần | Không idempotent hoặc thiếu kiểm tra trạng thái trong transaction | Thêm idempotency/optimistic locking |
-| Nhánh manual review không có ai xử lý | Thiết kế hàng chờ chưa có quy trình vận hành | Định nghĩa owner, SLA và trạng thái queue |
-| Role branch khác với secured state | Access policy và security manager diễn giải quyền không đồng nhất | Dùng policy chung và test integration |
-| Security XML không có hiệu lực | Quên SecurityFlowExecutionListener | Kiểm tra đúng FlowExecutor |
-| Test flow pass nhưng HTTP truy cập được trái phép | Chỉ test execution, chưa test filter chain/HTTP | Bổ sung MVC integration tests |
+| High-value order processed automatically | Wrong decision condition or service reads total from client | Evaluate using server data and test thresholds |
+| Non-reviewer sees the review screen | Missing permission check in decision or unregistered listener | Check access policy and executor configuration |
+| Approve button hidden, yet request still approves | Protected only in UI, not on transition/service | Add `<secured>` and method/domain authorization |
+| User has `ROLE_REVIEWER` but cannot access flow | Missing `ROLE_USER` at flow level or authority mismatch | Check all rules and authority names |
+| Correct roles, yet action still denied | Order does not belong to user or state changed | Check service authorization and latest data |
+| Order approved twice | Not idempotent or missing state check in transaction | Add idempotency / optimistic locking |
+| Manual review queue has no processor | Queue designed without operational workflow | Define owners, SLAs, and queue states |
+| Role branch disagrees with `<secured>` state | Access policy and security manager interpret roles inconsistently | Share one policy and add integration tests |
+| XML `<secured>` has no effect | Forgot `SecurityFlowExecutionListener` | Verify attachment to the active `FlowExecutor` |
+| Flow tests pass, yet HTTP allows unauthorized access | Tested execution only, not filter chain/HTTP | Add MVC integration tests |
 
-## 15. Bài tập mở rộng
+## 15. Extended Practice
 
-Hãy mở rộng `order-processing` để hỗ trợ thêm hai loại đơn hàng:
+Extend `order-processing` to support two additional order types:
 
-1. Đơn hàng quốc tế cần kiểm tra tuân thủ.
-2. Đơn hàng có dấu hiệu rủi ro cần chuyển sang nhóm fraud review.
+1. International orders requiring compliance review.
+2. Flagged high-risk orders routed to the fraud review team.
 
-Yêu cầu:
+Requirements:
 
-- Thêm một kết quả đánh giá dữ liệu có `requiresComplianceReview` và `requiresFraudReview`.
-- Định nghĩa thứ tự ưu tiên giữa blocked, fraud, compliance và manual approval.
-- Chỉ `ROLE_COMPLIANCE_REVIEWER` được vào state tuân thủ.
-- Chỉ `ROLE_FRAUD_ANALYST` được vào state fraud.
-- Transition quyết định cuối cùng yêu cầu authority riêng `ROLE_FINAL_APPROVER`.
-- Nếu user không có role chuyên trách, yêu cầu được đưa vào đúng queue và flow kết thúc outcome tương ứng.
-- Service kiểm tra quyền tài nguyên và trạng thái mới nhất trước mỗi quyết định.
-- Viết test cho trường hợp một đơn hàng đồng thời có nhiều cờ review để bảo đảm thứ tự ưu tiên nhất quán.
+- Add an assessment result containing `requiresComplianceReview` and `requiresFraudReview`.
+- Define clear precedence among blocked, fraud, compliance, and manual approval.
+- Only `ROLE_COMPLIANCE_REVIEWER` may enter the compliance state.
+- Only `ROLE_FRAUD_ANALYST` may enter the fraud state.
+- Final decision transitions require a dedicated `ROLE_FINAL_APPROVER` authority.
+- If the user lacks the specialized role, route the request to the appropriate queue and end the flow with a matching outcome.
+- The service verifies resource permissions and latest status before every decision.
+- Write tests for orders carrying multiple review flags simultaneously to verify consistent precedence.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Nếu một đơn hàng vừa có cờ fraud vừa cần compliance review, nhánh nào phải chạy trước và ai quyết định?
-- Vì sao role reviewer không đủ để chứng minh người đó được xem mọi đơn hàng?
-- Nếu user mất ROLE_APPROVER trong lúc đang mở màn hình, điều gì bảo vệ transition approve?
-- Nếu service từ chối do order đã được xử lý, nên trả outcome nghiệp vụ nào thay vì chạy lại lệnh?
+- If an order has both a fraud flag and a compliance requirement, which branch runs first and who decides?
+- Why isn't having the reviewer role enough to prove a user can view every order?
+- If a user loses `ROLE_APPROVER` while the screen is open, what protects the `approve` transition?
+- If the service rejects because the order was already processed, which business outcome should be returned instead of retrying the command?
 
-## 16. Checklist hoàn thiện bài thực hành
+## 16. Practice Completion Checklist
 
-- [ ] Input flow chỉ nhận ID cần thiết; service tải tài nguyên theo quyền người dùng.
-- [ ] Decision-state chia nhỏ các câu hỏi nghiệp vụ, không chứa biểu thức điều kiện quá dài.
-- [ ] Thứ tự nhánh được xác định rõ: blocked trước, rồi manual review, sau đó tự động.
-- [ ] Quyền reviewer được đọc từ SecurityContext/policy server-side, không từ request.
-- [ ] SecurityFlowExecutionListener được gắn với đúng FlowExecutor.
-- [ ] Flow-level, state-level và transition-level security được đặt đúng phạm vi.
-- [ ] Service kiểm tra ownership, trạng thái và quyền lại khi thực hiện side effect.
-- [ ] Retry/approve/reject có transaction và chống xử lý trùng phù hợp.
-- [ ] Có nhánh chờ review cho người dùng không có quyền phê duyệt nhưng vẫn được phép gửi yêu cầu.
-- [ ] Test kết hợp dữ liệu, authority, ownership và trạng thái thay đổi.
+- [ ] Flow input takes only the required ID; the service loads the resource scoped by user permissions.
+- [ ] Decision-states break down business questions instead of packing overly long expressions.
+- [ ] Branch precedence is explicitly defined: blocked first, then manual review, then automatic.
+- [ ] Reviewer permissions are read from server-side `SecurityContext`/policy, never from request parameters.
+- [ ] `SecurityFlowExecutionListener` is registered on the active `FlowExecutor`.
+- [ ] Flow-level, state-level, and transition-level security are applied at the proper boundaries.
+- [ ] Services re-check ownership, status, and permissions when executing side effects.
+- [ ] Approve/reject/retry actions use transactions and duplicate-execution protection.
+- [ ] An awaiting-review branch exists for users permitted to submit requests without self-approval rights.
+- [ ] Tests cover combinations of data, authorities, ownership, and concurrent state changes.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Dữ liệu quyết định **quy trình nào cần chạy**; quyền quyết định **ai được đi vào hoặc thực hiện bước đó**.
-- `<decision-state>` thích hợp cho các điều kiện rẽ nhánh rõ ràng; tách nhiều quyết định thành nhiều state giúp dễ đọc và kiểm thử.
-- `<secured>` tại flow/state/transition cần `SecurityFlowExecutionListener` được đăng ký với đúng executor.
-- Quyền ở flow chỉ là một phần của bảo vệ. Service vẫn phải kiểm tra người dùng có quyền trên tài nguyên cụ thể và trạng thái hiện tại.
-- Nhánh hiển thị dựa trên role không thay thế authorization; transition nhạy cảm phải được bảo vệ cả khi người dùng tự gửi event.
-- Không tin giá trị từ client cho tổng tiền, trạng thái hoặc role. Tính toán và quyết định từ dữ liệu server.
-- Flow có thể kéo dài, nên đánh giá dữ liệu lúc bắt đầu không đủ cho thao tác cuối; kiểm tra lại trong service và transaction.
-- Kiểm thử toàn bộ ma trận dữ liệu/quyền, bao gồm người không có role, tài nguyên không thuộc user và dữ liệu đã thay đổi.
+- Data determines **which process should run**; permissions determine **who may enter or perform that step**.
+- `<decision-state>` fits clear branching conditions; splitting multiple checks across states improves readability and testability.
+- `<secured>` on flows, states, and transitions requires `SecurityFlowExecutionListener` registered on the right executor.
+- Flow-level security is only part of the defense. Services must still verify user access to the specific resource and its current state.
+- Role-based UI branching does not replace authorization; sensitive transitions must remain protected even against crafted direct events.
+- Never trust client-supplied totals, statuses, or roles. Compute and decide from server data.
+- Flows can span minutes, so checks at flow start are insufficient at commit time; re-verify inside services and transactions.
+- Test the full data/permission matrix, including users lacking roles, resources owned by others, and modified data.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 3.0.x Reference Guide — Decision States](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_decision_states)
 - [Spring Web Flow 3.0.x Reference Guide — Securing Flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_securing_flows)

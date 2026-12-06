@@ -1,17 +1,17 @@
-# Đóng gói image, cấu hình và dữ liệu broker độc lập
+# Packaging Image, Configuration, and Broker Data Independently
 
-> **Chương:** Vận hành  
-> **Phạm vi:** Đóng gói và triển khai Apache ActiveMQ Classic/Artemis trong container sao cho **image chứa runtime bất biến**, **cấu hình được quản lý riêng**, **dữ liệu broker được lưu bền độc lập** và **secret có vòng đời riêng**. Bài tập trung cấu trúc thư mục, đường dẫn storage, Docker Compose/Kubernetes, backup/restore, nâng cấp và rollback. Không dùng một volume dữ liệu chung cho nhiều broker active.
+> **Chapter:** Operations  
+> **Scope:** Packaging and deploying Apache ActiveMQ Classic/Artemis in containers so that the **image holds an immutable runtime**, **configuration is managed separately**, **broker data is persisted independently**, and **secrets have their own lifecycle**. This guide focuses on directory structure, storage paths, Docker Compose/Kubernetes, backup/restore, upgrades, and rollbacks. Do not use a shared data volume across multiple active brokers.
 
-## 1. Vì sao phải tách image, config và data?
+## 1. Why Separate Image, Config, and Data?
 
-Một broker có ba loại tài sản với vòng đời khác nhau:
+A broker has three types of assets with different lifecycles:
 
-1. **Image/runtime:** binary broker, JRE, thư viện, script khởi động, user/permission của hệ điều hành. Thành phần này cần version hóa, scan và promote qua các môi trường.
-2. **Configuration:** `broker.xml` hoặc `activemq.xml`, acceptor/connector, queue/address policy, persistence settings, security policy, log level và resource limit. Cấu hình cần review, version control và thay đổi có kiểm soát.
-3. **Data:** message persistent, journal, bindings, paging, large messages, KahaDB index/store, transaction recovery và metadata. Dữ liệu phải sống lâu hơn container và image.
+1. **Image/runtime:** broker binaries, JRE, libraries, startup scripts, and OS users/permissions. This component needs to be versioned, scanned, and promoted across environments.
+2. **Configuration:** `broker.xml` or `activemq.xml`, acceptors/connectors, queue/address policies, persistence settings, security policies, log levels, and resource limits. Configuration requires review, version control, and controlled changes.
+3. **Data:** persistent messages, journals, bindings, paging, large messages, KahaDB index/store, transaction recovery, and metadata. Data must outlive containers and images.
 
-**Secret** (password, keystore private key, certificate key password) là lớp thứ tư: cấp phát, phân quyền, audit và rotation riêng. Không bake chúng vào image hoặc repository.
+**Secrets** (passwords, keystore private keys, certificate key passwords) are the fourth layer: provisioned, permissioned, audited, and rotated separately. Do not bake them into the image or repository.
 
 ~~~mermaid
 flowchart TB
@@ -22,35 +22,35 @@ flowchart TB
     L["Logs / metrics / traces"] <-->|"stdout / collector"| R
 ~~~
 
-Khi triển khai image mới, container có thể được thay thế. **Data volume vẫn được giữ nguyên**; cấu hình được gắn theo version đã duyệt; secret được cấp từ secret manager. Khi thay cấu hình, không cần rebuild broker binary image. Khi nâng version broker, không nên đồng thời thay đổi không kiểm soát data layout và security.
+When deploying a new image, the container can be replaced. **The data volume remains preserved**; configuration is mounted by approved version; secrets are injected from a secret manager. When changing configuration, there is no need to rebuild the broker binary image. When upgrading the broker version, you should not simultaneously make uncontrolled changes to data layout and security.
 
-### 1.1. Điều gì xảy ra nếu gộp cả ba vào container filesystem?
+### 1.1. What Happens If All Three Are Combined in the Container Filesystem?
 
-| Cách làm | Hậu quả |
+| Practice | Consequence |
 |---|---|
-| Broker ghi journal vào writable layer của container | Xóa/thay container có thể làm mất message persistent |
-| Copy `broker.xml` vào image rồi sửa trực tiếp trong container | Thay container sẽ mất chỉnh sửa; không có nguồn cấu hình tái lập |
-| Bake password/private key vào image | Secret tồn tại trong image layers, registry, cache và lịch sử build |
-| Mount cùng data directory vào nhiều broker active | Hai tiến trình có thể ghi cùng store, gây corruption hoặc vi phạm lock |
-| Upgrade image và xóa volume cùng lúc | Không thể phân biệt lỗi runtime với mất dữ liệu |
-| Backup bằng cách copy file store đang được broker ghi | Snapshot có thể không nhất quán giữa journal/index/metadata |
+| Broker writes journal to the container's writable layer | Deleting/replacing the container can lose persistent messages |
+| Copying `broker.xml` into the image and editing it directly inside the container | Replacing the container loses edits; no reproducible config source |
+| Baking passwords/private keys into the image | Secrets persist in image layers, registry, cache, and build history |
+| Mounting the same data directory into multiple active brokers | Two processes can write to the same store, causing corruption or lock violations |
+| Upgrading the image and deleting the volume at the same time | Cannot distinguish a runtime error from data loss |
+| Backing up by copying store files while the broker is actively writing | Snapshot may be inconsistent across journal/index/metadata |
 
-**Mục tiêu vận hành:** có thể thay container, triển khai lại cấu hình và rotate secret mà không xóa nhầm dữ liệu broker.
+**Operational goal:** be able to replace containers, redeploy configuration, and rotate secrets without accidentally deleting broker data.
 
-## 2. Hợp đồng thư mục của một broker instance
+## 2. Directory Contract of a Broker Instance
 
-Một layout dễ hiểu cho một instance:
+An easy-to-understand layout for a single instance:
 
 ~~~text
-/opt/broker/                 # runtime thuộc image, không chứa message state
+/opt/broker/                 # runtime belonging to the image, contains no message state
   bin/
   lib/
   ...
 
-/etc/broker/                 # config được mount read-only
+/etc/broker/                 # config mounted read-only
   broker.xml                 # Artemis
   activemq.xml               # Classic
-  login.config               # nếu dùng JAAS
+  login.config               # if using JAAS
 
 /run/secrets/broker/         # secret mount, read-only
   jms-user
@@ -59,42 +59,42 @@ Một layout dễ hiểu cho một instance:
   keystore-password
   truststore.p12
 
-/var/lib/broker/             # persistent volume riêng của instance
+/var/lib/broker/             # instance-specific persistent volume
   journal/
   bindings/
   paging/
   large-messages/
   kahadb/
 
-/var/log/broker/             # log nếu không ghi stdout
+/var/log/broker/             # logs if not writing to stdout
 ~~~
 
-Đây là **layout triển khai do tổ chức quy ước**, không phải đường dẫn bắt buộc của cả hai broker. Phải ánh xạ đúng đường dẫn mà distribution/image và config thực tế sử dụng. Một số image đặt Artemis instance tại `/var/lib/artemis-instance`; Classic distribution thường dùng `$ACTIVEMQ_HOME/conf` và `$ACTIVEMQ_DATA`. Hãy kiểm tra image contract trước khi mount.
+This is an **organization-defined deployment layout**, not a mandatory path for both brokers. You must map to the exact paths that the actual distribution/image and config use. Some images place the Artemis instance at `/var/lib/artemis-instance`; Classic distributions typically use `$ACTIVEMQ_HOME/conf` and `$ACTIVEMQ_DATA`. Check the image contract before mounting.
 
-| Thành phần | Vòng đời | Cách lưu |
+| Component | Lifecycle | Storage Method |
 |---|---|---|
-| Broker binary/JRE | Theo release image | OCI image, tag + digest |
-| `broker.xml`/`activemq.xml` | Theo config release | ConfigMap, bind mount hoặc artifact config |
-| JAAS/user store/keystore | Theo secret/certificate version | Secret manager/secret volume |
-| Journal/KahaDB/paging | Theo broker data lifecycle | Persistent volume/disk |
-| Log | Theo retention/observability | stdout/stderr hoặc log volume riêng |
-| Metrics/traces | Theo monitoring platform | Exporter/collector, không nằm trong journal |
+| Broker binary/JRE | Follows image release | OCI image, tag + digest |
+| `broker.xml`/`activemq.xml` | Follows config release | ConfigMap, bind mount, or config artifact |
+| JAAS/user store/keystore | Follows secret/certificate version | Secret manager/secret volume |
+| Journal/KahaDB/paging | Follows broker data lifecycle | Persistent volume/disk |
+| Logs | Follows retention/observability | stdout/stderr or separate log volume |
+| Metrics/traces | Follows monitoring platform | Exporter/collector, not inside the journal |
 
-Không mount toàn bộ `/opt/broker` hoặc toàn bộ broker instance lên một PVC nếu mục tiêu là tách vòng đời. Mount cả thư mục có thể che khuất binary/config nằm trong image và làm upgrade khó dự đoán.
+Do not mount the entire `/opt/broker` or the entire broker instance onto a single PVC if the goal is to separate lifecycles. Mounting the whole directory can shadow binaries/configs inside the image and make upgrades unpredictable.
 
-## 3. Image: bất biến, định danh rõ ràng và có thể tái lập
+## 3. Image: Immutable, Clearly Identified, and Reproducible
 
-Một image broker nên chứa:
+A broker image should contain:
 
-- Một phiên bản broker và JRE tương thích đã được kiểm tra.
-- Runtime libraries và startup/health scripts cần thiết.
-- User/group hệ điều hành không có quyền root nếu image hỗ trợ.
-- Metadata release, SBOM, scan result và source provenance.
-- Không chứa message data, môi trường production-specific, password hoặc private key.
+- A verified, compatible broker version and JRE.
+- Necessary runtime libraries and startup/health scripts.
+- Non-root OS user/group if supported by the image.
+- Release metadata, SBOM, scan results, and source provenance.
+- No message data, production-specific environment settings, passwords, or private keys.
 
-### 3.1. Pin image theo version và digest
+### 3.1. Pin Images by Version and Digest
 
-Ví dụ Compose dùng biến image reference:
+Compose example using an image reference variable:
 
 ~~~yaml
 services:
@@ -102,19 +102,19 @@ services:
     image: ${BROKER_IMAGE:?set an immutable broker image reference}
 ~~~
 
-Giá trị production nên có version cụ thể và **digest**:
+The production value should include a specific version and **digest**:
 
 ~~~text
 BROKER_IMAGE=registry.example.internal/messaging/artemis:2.37.0@sha256:<approved-digest>
 ~~~
 
-Chuỗi digest là placeholder; thay bằng digest thật do registry/build pipeline cung cấp. Tag giúp con người đọc version, digest giúp cố định đúng artifact. Không dùng `latest` cho production vì cùng một manifest có thể kéo image khác ở lần deploy sau.
+The digest string is a placeholder; replace it with the actual digest provided by the registry/build pipeline. Tags help humans read versions; digests pin the exact artifact. Do not use `latest` for production because the same manifest may pull a different image on a subsequent deployment.
 
-Với Classic và Artemis, nên build/promote hai image artifact riêng. Không nhét cả hai broker vào một image rồi chọn provider bằng environment variable; binary, config schema, client compatibility và data format khác nhau.
+For Classic and Artemis, build/promote two separate image artifacts. Do not pack both brokers into one image and select the provider via an environment variable; their binaries, config schemas, client compatibility, and data formats differ.
 
-### 3.2. Dockerfile wrapper tối giản khi cần chuẩn hóa metadata
+### 3.2. Minimal Wrapper Dockerfile When Standardizing Metadata
 
-Nếu tổ chức cần một image promotion layer để gắn metadata hoặc policy, có thể tạo wrapper từ image broker đã được pin:
+If an organization needs an image promotion layer to attach metadata or policy, a wrapper can be created from a pinned broker image:
 
 ~~~dockerfile
 ARG BROKER_BASE_IMAGE
@@ -124,7 +124,7 @@ LABEL org.opencontainers.image.title="messaging-broker-runtime"
 LABEL org.opencontainers.image.description="Pinned broker runtime; config and data are external"
 ~~~
 
-Build với base image đã duyệt:
+Build with the approved base image:
 
 ~~~bash
 docker build \
@@ -132,21 +132,21 @@ docker build \
   -t registry.example.internal/platform/artemis-runtime:2.37.0 .
 ~~~
 
-Dockerfile này cố ý không COPY broker config, secret hay data vào image. Nếu cần custom entrypoint/health script, chỉ thêm script vận hành không chứa môi trường production; kiểm tra UID, quyền file, signal handling và health semantics của base image trước khi override entrypoint.
+This Dockerfile intentionally does not COPY broker config, secrets, or data into the image. If a custom entrypoint/health script is needed, only add operational scripts containing no production environment details; verify UID, file permissions, signal handling, and health semantics of the base image before overriding the entrypoint.
 
-**Không dùng** build argument cho password hoặc private key: build args có thể xuất hiện trong metadata/cache/history tùy builder. Bí mật phải được cấp lúc runtime qua secret integration.
+**Do not use** build arguments for passwords or private keys: build args can appear in metadata/cache/history depending on the builder. Secrets must be provided at runtime via secret integration.
 
-## 4. Artemis: tách broker.xml khỏi journal và paging data
+## 4. Artemis: Separating broker.xml from Journal and Paging Data
 
-Artemis lưu nhiều loại dữ liệu. Với một broker instance:
+Artemis stores multiple types of data. For a single broker instance:
 
-- **Bindings:** metadata về address/queue/binding.
-- **Journal:** message persistent và transaction records theo journal configuration.
-- **Paging:** dữ liệu khi address vượt giới hạn memory và đi vào paging.
-- **Large messages:** body lớn được lưu riêng theo cơ chế large-message.
-- **Configuration:** `broker.xml`, `bootstrap.xml`, `login.config` và logging config thuộc cấu hình instance.
+- **Bindings:** metadata about addresses/queues/bindings.
+- **Journal:** persistent messages and transaction records per journal configuration.
+- **Paging:** data when an address exceeds its memory limit and enters paging.
+- **Large messages:** large bodies stored separately via the large-message mechanism.
+- **Configuration:** `broker.xml`, `bootstrap.xml`, `login.config`, and logging config belong to instance configuration.
 
-Trong `broker.xml`, đặt các thư mục dữ liệu thành đường dẫn tuyệt đối trên volume riêng. Ví dụ fragment trong `<core>`:
+In `broker.xml`, set data directories to absolute paths on a separate volume. Example fragment inside `<core>`:
 
 ~~~xml
 <core xmlns="urn:activemq:core">
@@ -159,17 +159,17 @@ Trong `broker.xml`, đặt các thư mục dữ liệu thành đường dẫn tu
   <large-messages-directory>/var/lib/broker/artemis-a/large-messages</large-messages-directory>
 
   <journal-type>NIO</journal-type>
-  <!-- Các cấu hình acceptor, address, security, limits... -->
+  <!-- Acceptor, address, security, limits configurations... -->
 </core>
 ~~~
 
-Đây là **fragment**, không phải `broker.xml` hoàn chỉnh. Khi ghép vào file thật, giữ đúng namespace và thứ tự phần tử theo XSD của phiên bản Artemis. `NIO` là lựa chọn portable; nếu dùng `ASYNCIO`, image/host cần thư viện native và kernel/filesystem phù hợp.
+This is a **fragment**, not a complete `broker.xml`. When integrating into the real file, keep the proper namespace and element ordering according to the Artemis version's XSD. `NIO` is the portable choice; if using `ASYNCIO`, the image/host needs native libraries and a compatible kernel/filesystem.
 
-Các path ở trên phải cùng nằm trên volume data của broker A. Không để một số thư mục rơi về writable layer vì quên mount.
+All paths above must reside on broker A's data volume. Do not let any directory fall back to the writable layer because of a forgotten mount.
 
-### 4.1. Một broker instance, một volume data độc lập
+### 4.1. One Broker Instance, One Independent Data Volume
 
-Ví dụ mount volume:
+Volume mount example:
 
 ~~~yaml
 services:
@@ -185,19 +185,19 @@ volumes:
   artemis-a-data:
 ~~~
 
-Ví dụ giả định image đặt instance config tại `/var/lib/artemis-instance/etc`; thư mục data được cấu hình tuyệt đối như fragment trên. Nếu image dùng instance path khác, mount đúng path mà startup/bootstrap thực sự đọc.
+This example assumes the image places instance config at `/var/lib/artemis-instance/etc`; data directories are configured with absolute paths as in the fragment above. If the image uses a different instance path, mount the exact path that startup/bootstrap actually reads.
 
-Không mount `artemis-a-data` vào hai broker active. Broker A và B cần data directories, node identity và storage lifecycle riêng. Cluster forwarding không phải lý do để chia sẻ journal.
+Do not mount `artemis-a-data` into two active brokers. Broker A and B need separate data directories, node identities, and storage lifecycles. Cluster forwarding is not a reason to share a journal.
 
-### 4.2. Không phải mọi file trong instance đều là data
+### 4.2. Not Every File in the Instance Is Data
 
-Không cần đưa toàn bộ `etc/` vào PVC. Làm vậy sẽ khiến config cũ tồn tại qua các image upgrade và có thể che cấu hình mặc định mới của version mới. Chỉ mount **các file cấu hình được quản lý**, giữ data ở volume riêng và secrets ở mount riêng.
+There is no need to put the entire `etc/` directory onto a PVC. Doing so would cause old configs to persist across image upgrades and could shadow new default configurations of a newer version. Only mount **managed configuration files**, keep data on a separate volume, and keep secrets on a separate mount.
 
-Nếu image entrypoint tự sinh `broker.xml` khi khởi động lần đầu, hãy xác định cơ chế bootstrap: config mount read-only phải tồn tại đúng lúc entrypoint cần đọc; không để entrypoint cố ghi vào ConfigMap hoặc file read-only.
+If the image entrypoint auto-generates `broker.xml` on first startup, determine the bootstrap mechanism: the read-only config mount must exist when the entrypoint needs to read it; do not let the entrypoint attempt to write to a ConfigMap or read-only file.
 
-## 5. Classic: tách activemq.xml khỏi KahaDB
+## 5. Classic: Separating activemq.xml from KahaDB
 
-ActiveMQ Classic thường dùng KahaDB persistent store. Cấu hình KahaDB chỉ rõ directory nằm trên persistent volume:
+ActiveMQ Classic commonly uses the KahaDB persistent store. Configure KahaDB to explicitly point its directory to a persistent volume:
 
 ~~~xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -209,15 +209,15 @@ ActiveMQ Classic thường dùng KahaDB persistent store. Cấu hình KahaDB ch�
   </persistenceAdapter>
 
   <!-- transportConnectors, destinationPolicy, systemUsage,
-       plugins và các phần tử broker khác -->
+       plugins, and other broker elements -->
 </broker>
 ~~~
 
-Đây là fragment của `activemq.xml`; giữ nguyên phần tử/cấu hình khác và schema của đúng Classic release. `directory` phải là đường dẫn bền đã mount, không phải thư mục tạm trong container.
+This is an `activemq.xml` fragment; keep other elements/configurations and the schema of the exact Classic release. `directory` must be a mounted persistent path, not a temporary directory inside the container.
 
-Classic cũng có thể lưu scheduler/job metadata hoặc plugin state ở các thư mục khác tùy cấu hình. Kiểm kê **mọi store đang bật**, không chỉ KahaDB, trước khi quyết định volume nào cần backup.
+Classic may also store scheduler/job metadata or plugin state in other directories depending on configuration. Inventory **every enabled store**, not just KahaDB, before deciding which volumes require backup.
 
-### 5.1. Ví dụ mapping container Classic
+### 5.1. Classic Container Mapping Example
 
 ~~~yaml
 services:
@@ -233,14 +233,15 @@ volumes:
   classic-a-data:
 ~~~
 
-Ví dụ giả định image đặt cấu hình tại `/opt/activemq/conf`; đường dẫn này cần khớp image thực tế. `activemq.xml` phải trỏ KahaDB đến `/var/lib/broker/classic-a/kahadb` (hoặc path tương ứng bên trong data volume). Đừng chỉ mount `/var/lib/broker/classic-a` mà vẫn để KahaDB ghi vào `$ACTIVEMQ_HOME/data` trong writable layer.
+This example assumes the image places configuration at `/opt/activemq/conf`; this path must match the actual image. `activemq.xml` must point KahaDB to `/var/lib/broker/classic-a/kahadb` (or the corresponding path inside the data volume). Do not mount `/var/lib/broker/classic-a` while leaving KahaDB writing to `$ACTIVEMQ_HOME/data` in the writable layer.
 
-### 5.2. Không copy KahaDB đang chạy như file thông thường
+### 5.2. Do Not Copy a Running KahaDB Like Ordinary Files
 
-KahaDB có journal, index/lock và file lifecycle. Copy directory trong lúc broker đang ghi có thể tạo snapshot không nhất quán. Dùng quy trình backup/snapshot được hỗ trợ, dừng broker sạch hoặc storage snapshot nhất quán theo hướng dẫn của version. Backup phải chứa metadata/config cần thiết để khôi phục cùng phiên bản store.
-## 6. Cấu hình và secret: mount riêng, read-only
+KahaDB has a journal, index/lock, and file lifecycle. Copying the directory while the broker is actively writing can produce an inconsistent snapshot. Use a supported backup/snapshot procedure, perform a clean broker stop, or take a consistent storage snapshot per the version's guidance. Backups must include the metadata/config needed to restore with the same store version.
 
-Cấu hình thường không chứa private secret. Có thể quản lý `broker.xml`/`activemq.xml` như code, review và version hóa; mount read-only vào container. Secret được cấp riêng:
+## 6. Configuration and Secrets: Mounted Separately, Read-Only
+
+Configuration generally should not contain private secrets. You can manage `broker.xml`/`activemq.xml` as code, review and version it, and mount it read-only into the container. Secrets are provisioned separately:
 
 ~~~text
 config/
@@ -251,7 +252,7 @@ config/
     activemq.xml
     login.config
 
-secrets/                 # không commit vào Git
+secrets/                 # do not commit to Git
   artemis-a/
     jms-user
     jms-password
@@ -264,25 +265,25 @@ secrets/                 # không commit vào Git
     broker-keystore-password
 ~~~
 
-Các tên file là quy ước ví dụ. Broker chỉ đọc file secret nếu security/SSL configuration thực tế tham chiếu đến chúng. Không giả định broker tự hỗ trợ cú pháp `${ENV_VAR}` hoặc tự đọc mọi file trong `/run/secrets`.
+Filenames are example conventions. The broker only reads secret files if the security/SSL configuration actually references them. Do not assume the broker automatically supports `${ENV_VAR}` syntax or automatically reads every file in `/run/secrets`.
 
-### 6.1. Classic user store/JAAS và Artemis security
+### 6.1. Classic User Store/JAAS and Artemis Security
 
-Classic có thể dùng JAAS, properties login module, LDAP hoặc plugin. Artemis cũng có JAAS/security domain, properties login module hoặc LDAP. Cách cấu hình cụ thể phụ thuộc version và backend; **tách file user/role chứa password ra khỏi image**, cấp file qua secret mount hoặc tích hợp identity provider.
+Classic can use JAAS, properties login modules, LDAP, or plugins. Artemis also has JAAS/security domains, properties login modules, or LDAP. Exact configuration depends on version and backend; **separate user/role files containing passwords from the image**, providing files via secret mounts or integrating an identity provider.
 
-Quyền file secret chỉ cho UID/GID broker đọc. Không cấp read access cho mọi container trong cùng pod/task. Không log nội dung `users.properties`, `roles.properties`, keystore hay environment dump.
+Secret file permissions should allow read access only for the broker UID/GID. Do not grant read access to every container in the same pod/task. Do not log the contents of `users.properties`, `roles.properties`, keystores, or environment dumps.
 
-### 6.2. Cấu hình thay đổi cần rollout có kiểm soát
+### 6.2. Configuration Changes Require Controlled Rollout
 
-- Một số property có thể reload, một số cần restart broker hoặc listener.
-- ConfigMap mount read-only không có nghĩa broker tự reload file.
-- Nếu mount file bằng `subPath`, thay ConfigMap thường không cập nhật nội dung file trong container hiện hữu; cần rollout pod/container.
-- Mỗi lần thay config nên gắn version/hash, review diff, test staging, rồi rollout.
-- Không thay `broker.xml` và broker data format trong cùng một lần nâng cấp nếu chưa có migration/rollback plan.
+- Some properties can be reloaded; some require restarting the broker or listener.
+- Mounting a ConfigMap read-only does not mean the broker automatically reloads the file.
+- If mounting a file via `subPath`, updating the ConfigMap typically does not update the file contents inside an existing container; a pod/container rollout is required.
+- Tag each config change with a version/hash, review the diff, test in staging, and then roll out.
+- Do not change `broker.xml` and broker data format in the same upgrade without a migration/rollback plan.
 
-## 7. Docker Compose: ba loại mount độc lập
+## 7. Docker Compose: Three Independent Mount Types
 
-Ví dụ triển khai một Artemis node trong môi trường lab/staging:
+Example deployment of an Artemis node in a lab/staging environment:
 
 ~~~yaml
 services:
@@ -292,13 +293,13 @@ services:
     ports:
       - "61616:61616"
     volumes:
-      # Configuration: read-only, do pipeline quản lý.
+      # Configuration: read-only, managed by pipeline.
       - ./config/artemis/broker.xml:/var/lib/artemis-instance/etc/broker.xml:ro
 
-      # Data: persistent, vòng đời dài hơn container.
+      # Data: persistent, outlives the container.
       - artemis-data:/var/lib/broker/artemis-a
 
-      # Secrets: mount read-only, không nằm trong image/config repo.
+      # Secrets: mounted read-only, outside the image/config repo.
       - ./runtime-secrets/artemis-a:/run/secrets/broker:ro
 
     stop_grace_period: 60s
@@ -307,26 +308,26 @@ volumes:
   artemis-data:
 ~~~
 
-Compose chỉ tạo được mount; nó **không tự làm cho broker đọc secret** hoặc tạo đúng data paths. `broker.xml` phải đặt journal/bindings/paging/large-message directories đúng như volume mount. Cổng, acceptor và health check phải khớp config thực tế.
+Compose only creates the mounts; it **does not automatically make the broker read secrets** or create the right data paths. `broker.xml` must set journal/bindings/paging/large-message directories matching the volume mounts. Ports, acceptors, and health checks must match the actual config.
 
-File `.env` dùng để truyền `ARTEMIS_IMAGE` nên chứa image reference không bí mật; không dùng `.env` như kho password production. Với secret, ưu tiên Docker secrets/secret manager integration; bind mount ở ví dụ chỉ là lab/staging có quyền filesystem chặt.
+A `.env` file used to pass `ARTEMIS_IMAGE` should contain non-secret image references; do not use `.env` as a production password store. For secrets, prefer Docker secrets/secret manager integration; bind mounts in this example are only for lab/staging with strict filesystem permissions.
 
-### 7.1. Tách config release khỏi image release
+### 7.1. Separating Config Releases from Image Releases
 
-Một release có thể được biểu diễn:
+A release can be represented as:
 
 ~~~text
 broker-runtime:  artemis 2.37.0 @ sha256:...
 broker-config:   artemis-a-config v12
 broker-secrets:  secret versions user-v8 / tls-v4
-broker-data:     volume artemis-a-data (không thay khi deploy config)
+broker-data:     volume artemis-a-data (unchanged when deploying config)
 ~~~
 
-Khi đổi `broker.xml`, tăng version config và rollout. Khi đổi password/certificate, tăng secret version và thực hiện rotation. Khi nâng broker, promote image mới sau test tương thích data. **Không tạo image mới chỉ để thay queue policy**, và không xóa volume chỉ để “cài lại broker”.
+When changing `broker.xml`, bump the config version and roll out. When rotating passwords/certificates, bump the secret version and perform rotation. When upgrading the broker, promote the new image after data compatibility testing. **Do not build a new image just to change a queue policy**, and do not delete the volume just to "reinstall the broker."
 
-## 8. Kubernetes: ConfigMap, Secret và PVC có lifecycle khác nhau
+## 8. Kubernetes: ConfigMap, Secret, and PVC Have Different Lifecycles
 
-Một StatefulSet là lựa chọn phù hợp khi cần danh tính network ổn định và volume riêng theo ordinal. Ví dụ rút gọn cho **một Artemis replica**:
+A StatefulSet is the appropriate choice when stable network identity and per-ordinal dedicated volumes are needed. Condensed example for **a single Artemis replica**:
 
 ~~~yaml
 apiVersion: v1
@@ -335,7 +336,7 @@ metadata:
   name: artemis-a-config-v12
 data:
   broker.xml: |
-    <!-- Nội dung broker.xml đã được review và khớp image/version -->
+    <!-- Reviewed broker.xml content matching image/version -->
 ---
 apiVersion: v1
 kind: Service
@@ -398,17 +399,17 @@ spec:
             storage: 50Gi
 ~~~
 
-Đây là manifest minh họa; cần điền ConfigMap `broker.xml` thật, Secret, storage class, resource limits/requests, security context, probes và service ports theo môi trường. Đường dẫn config giả định instance path `/var/lib/artemis-instance`; phải khớp image. Đường dẫn data trong `broker.xml` phải nằm dưới `/var/lib/broker/artemis-a`.
+This is an illustrative manifest; you need to supply the real `broker.xml` ConfigMap, Secret, storage class, resource limits/requests, security context, probes, and service ports per your environment. The config path assumes instance path `/var/lib/artemis-instance`; it must match the image. Data paths in `broker.xml` must reside under `/var/lib/broker/artemis-a`.
 
-**Chú ý:** ví dụ dùng `subPath` nên ConfigMap update không tự thay file trong pod đang chạy. Đặt tên ConfigMap theo version (`v12`) và thay reference để tạo rollout có kiểm soát. PVC `ReadWriteOnce` chỉ là access mode của storage, không phải cơ chế HA hay fencing đầy đủ.
+**Note:** the example uses `subPath`, so ConfigMap updates do not automatically replace the file in running pods. Version-name the ConfigMap (`v12`) and update the reference to trigger a controlled rollout. PVC `ReadWriteOnce` is only a storage access mode, not a full HA or fencing mechanism.
 
-### 8.1. Vì sao StatefulSet thay vì Deployment cho broker có local store?
+### 8.1. Why StatefulSet Instead of Deployment for a Broker with Local Store?
 
-StatefulSet cung cấp identity/ordinal và PVC gắn với pod ổn định hơn. Nó **không tự tạo cluster, replication hoặc backup**. Nếu chạy nhiều replica, cần config mỗi node có node identity riêng, connector/acceptor đúng, data volume riêng và cluster/HA policy đã thiết kế. Không tăng `replicas: 3` cho một broker image rồi mount cùng một PVC vào cả ba.
+StatefulSet provides stable pod identity/ordinal and bound PVCs. It **does not automatically create a cluster, replication, or backups**. If running multiple replicas, each node must be configured with its own node identity, proper connectors/acceptors, separate data volume, and a designed cluster/HA policy. Do not scale a single broker image to `replicas: 3` and mount the same PVC across all three.
 
-## 9. Mỗi broker active phải có data directory riêng
+## 9. Every Active Broker Must Have Its Own Data Directory
 
-Ví dụ hai node Artemis A/B:
+Example of two Artemis nodes A/B:
 
 ~~~text
 artemis-a:
@@ -424,173 +425,174 @@ artemis-b:
   data: pvc-artemis-b
 ~~~
 
-Classic cũng theo nguyên tắc tương tự: mỗi active broker có store riêng. Các node trao đổi message qua cluster bridge/load balancing, hoặc tham gia một HA design rõ ràng. **Không dùng một KahaDB hoặc Artemis journal path cho nhiều broker process active** để tiết kiệm disk.
+Classic follows the same principle: each active broker has its own store. Nodes exchange messages via cluster bridge/load balancing, or participate in an explicit HA design. **Do not share a single KahaDB or Artemis journal path across multiple active broker processes** to save disk space.
 
-Các chế độ HA như shared store hoặc replication là kiến trúc chuyên biệt, cần tuân theo quy tắc lock/fencing/primary-backup của broker và storage. Không suy ra rằng hai StatefulSet replica có thể cùng mount volume và tự chọn một writer an toàn.
+HA modes such as shared store or replication are specialized architectures that must follow broker and storage lock/fencing/primary-backup rules. Do not assume that two StatefulSet replicas can mount the same volume and safely elect a single writer on their own.
 
-## 10. Health check: liveness khác readiness
+## 10. Health Checks: Liveness Is Different from Readiness
 
-Một TCP port mở không có nghĩa broker đã sẵn sàng nhận nghiệp vụ. Phân biệt:
+An open TCP port does not mean the broker is ready to serve business traffic. Distinguish:
 
-- **Liveness:** process/VM còn sống, không deadlock; nếu thất bại liên tục, orchestrator có thể restart.
-- **Readiness:** broker đã nạp config, mở acceptor, store sẵn sàng và có thể nhận traffic theo policy.
-- **Business probe:** client thử xác thực và thao tác queue test/management được cấp quyền; chạy có kiểm soát, tránh tạo message rác.
+- **Liveness:** process/VM is alive and not deadlocked; if it fails repeatedly, the orchestrator may restart it.
+- **Readiness:** the broker has loaded config, opened acceptors, its store is ready, and it can accept traffic according to policy.
+- **Business probe:** a client attempts to authenticate and operate on a permitted test/management queue; run in a controlled way to avoid generating junk messages.
 
-Không đặt health check phụ thuộc một hệ thống ngoài (ví dụ DB không liên quan) khiến broker restart liên tục. Probe cần timeout ngắn, tần suất hợp lý, credentials test riêng và không log secret.
+Do not make health checks depend on an unrelated external system (such as an unrelated DB) causing continuous broker restarts. Probes need short timeouts, reasonable intervals, dedicated test credentials, and must not log secrets.
 
-Với broker cluster, readiness có thể khác nhau giữa “node đã listen” và “cluster topology đã hình thành”. Nếu producer được route tới node khi cluster chưa ready, message có thể được lưu local rồi chuyển sau; test và SLO cần định nghĩa rõ.
+For a broker cluster, readiness may differ between "node is listening" and "cluster topology is formed." If producers are routed to a node before the cluster is ready, messages may be stored locally and forwarded later; tests and SLOs need to define this clearly.
 
-## 11. Logging và observability không nên nằm chung volume journal
+## 11. Logging and Observability Should Not Share the Journal Volume
 
-Ưu tiên log ra stdout/stderr để runtime thu thập, hoặc dùng log volume riêng có retention. Không ghi log vận hành vào cùng partition/directory của journal nếu có thể tránh; log tăng đột biến không được chiếm hết disk chứa message store.
+Prefer logging to stdout/stderr for runtime collection, or use a dedicated log volume with retention. Do not write operational logs to the same partition/directory as the journal if avoidable; sudden log growth must not fill the disk holding the message store.
 
-| Tín hiệu | Điều cần biết |
+| Signal | What You Need to Know |
 |---|---|
-| Queue/address pending count | Backlog tăng hay giảm? |
-| Delivering/in-flight count | Consumer giữ bao nhiêu message chưa ACK? |
-| Oldest message age | Job chờ lâu nhất bao nhiêu? |
-| Producer send errors/latency | Broker/cluster có từ chối hoặc chậm? |
-| Consumer count/reconnect | Worker pool có hoạt động? |
-| Redelivery/DLQ | Có poison message hoặc crash loop? |
-| Journal/KahaDB disk usage | Store sắp đầy? |
-| Paging/large-message usage | Address đang đẩy dữ liệu ra disk? |
-| Open files/file descriptors | Process có gần giới hạn OS? |
-| Certificate expiry/auth failures | Security rotation có vấn đề? |
+| Queue/address pending count | Is backlog growing or shrinking? |
+| Delivering/in-flight count | How many unacknowledged messages are consumers holding? |
+| Oldest message age | How old is the longest-waiting job? |
+| Producer send errors/latency | Is the broker/cluster rejecting or slowing down? |
+| Consumer count/reconnects | Is the worker pool active? |
+| Redelivery/DLQ | Are there poison messages or crash loops? |
+| Journal/KahaDB disk usage | Is the store nearing capacity? |
+| Paging/large-message usage | Is an address offloading data to disk? |
+| Open files/file descriptors | Is the process approaching OS limits? |
+| Certificate expiry/auth failures | Are there issues with security rotation? |
 
-Đặt cảnh báo theo capacity và tốc độ tăng, không chỉ một ngưỡng cố định. Volume còn 20% free có thể là quá muộn nếu producer đang tạo backlog rất nhanh.
+Set alerts based on capacity and growth rate, not just a fixed threshold. Having 20% free volume space may already be too late if producers are generating backlog rapidly.
 
-## 12. Backup/restore: dữ liệu broker không phải cache có thể tái tạo tùy ý
+## 12. Backup/Restore: Broker Data Is Not an Arbitrarily Reconstructible Cache
 
-Message persistent, transaction records, bindings và metadata cần consistency. Backup đúng cách phải xác định:
+Persistent messages, transaction records, bindings, and metadata require consistency. Proper backup must determine:
 
-1. Store nào đang active (Artemis journal/bindings/paging/large messages; Classic KahaDB và store khác).
-2. Broker có hỗ trợ backup/replication/snapshot method nào trong version hiện hành.
-3. Snapshot có nhất quán giữa nhiều thư mục/volume không.
-4. Config và secret version nào cần để mở store đã backup.
-5. Có thể restore vào cùng broker version hay cần migration.
-6. RPO/RTO, retention, encryption và quyền truy cập backup.
+1. Which stores are active (Artemis journal/bindings/paging/large messages; Classic KahaDB and any auxiliary stores).
+2. Which backup/replication/snapshot methods the broker supports in the current version.
+3. Whether snapshots are consistent across multiple directories/volumes.
+4. Which config and secret versions are needed to open the backed-up store.
+5. Whether it can restore into the same broker version or requires migration.
+6. RPO/RTO, retention, encryption, and backup access controls.
 
-**Không copy từng file journal/KahaDB khi broker đang ghi** rồi gọi đó là backup hợp lệ. Dùng broker dừng sạch, công cụ backup được hỗ trợ hoặc storage snapshot nhất quán theo hướng dẫn chính thức của version. Khi snapshot nhiều volume, cần một điểm nhất quán chung.
+**Do not copy individual journal/KahaDB files while the broker is actively writing** and call it a valid backup. Use a clean broker stop, supported backup tools, or consistent storage snapshots per official version guidelines. When snapshotting multiple volumes, a common consistency point is required.
 
-### 12.1. Bài kiểm tra restore phải chạy định kỳ
+### 12.1. Restore Tests Must Run Periodically
 
-- Tạo một batch message có business ID xác định.
-- Commit producer và ghi lại số message mong đợi.
-- Thực hiện backup theo runbook.
-- Khôi phục vào môi trường cô lập, không cho producer production kết nối.
-- Khởi động đúng broker version/config tương thích.
-- Consume/đối soát body, headers/properties và transaction state theo yêu cầu.
-- Đo thời gian khôi phục; ghi số message mất/trùng.
-- Chỉ khi test restore thành công mới xem backup là có thể sử dụng.
+- Produce a batch of messages with identifiable business IDs.
+- Commit the producer and record the expected message count.
+- Perform backup per the runbook.
+- Restore into an isolated environment, preventing production producers from connecting.
+- Start the compatible broker version/config.
+- Consume/reconcile bodies, headers/properties, and transaction state as required.
+- Measure restore duration; record any lost/duplicate message count.
+- Only when the restore test succeeds should the backup be considered usable.
 
-Backup có tồn tại trên object storage nhưng chưa từng restore **chưa phải bằng chứng khôi phục được**.
-## 13. Upgrade image và config mà giữ data an toàn
+A backup sitting on object storage that has never been restored **is not proof of recoverability**.
 
-Quy trình upgrade:
+## 13. Upgrading Image and Config While Keeping Data Safe
 
-1. Pin image mới bằng version + digest; đọc release notes và kiểm tra compatibility của store/protocol/client.
-2. Backup data nhất quán; thử restore trên bản sao.
-3. Review diff config và các thay đổi mặc định trong `broker.xml`/`activemq.xml`.
-4. Chạy broker mới với **bản sao data** trong staging, không dùng volume production để thử.
-5. Chạy smoke test: connect, send/consume persistent message, transaction, redelivery, DLQ, management/metrics.
-6. Chọn maintenance/rolling strategy phù hợp HA; không restart tất cả node đồng thời nếu thiết kế cần một node phục vụ.
-7. Sau khi node mới healthy, kiểm tra queue counts, journal, DLQ và client reconnect.
-8. Chỉ dọn image/config cũ sau khi hết rollback window.
+Upgrade procedure:
 
-### 13.1. Rollback image không luôn đơn giản
+1. Pin the new image by version + digest; read release notes and check store/protocol/client compatibility.
+2. Take a consistent data backup; test restoring on a copy.
+3. Review config diffs and default value changes in `broker.xml`/`activemq.xml`.
+4. Run the new broker against a **data copy** in staging—do not test on the production volume.
+5. Run smoke tests: connect, send/consume persistent messages, transactions, redelivery, DLQ, management/metrics.
+6. Choose a maintenance/rolling strategy suitable for HA; do not restart all nodes simultaneously if the design requires a node to stay serving.
+7. After the new node is healthy, verify queue counts, journal, DLQ, and client reconnects.
+8. Only clean up old images/configs after the rollback window expires.
 
-Broker có thể nâng cấp store hoặc metadata theo cách **không tương thích ngược**. Sau khi version mới đã ghi vào data volume, quay lại image cũ có thể không khởi động được hoặc đọc sai state.
+### 13.1. Image Rollback Is Not Always Simple
 
-Rollback an toàn thường là:
+A broker may upgrade its store or metadata in a **non-backward-compatible** way. Once the new version has written to the data volume, reverting to the old image may fail to start or misread state.
 
-- Dừng/cô lập broker mới.
-- Giữ nguyên volume đã lỗi để điều tra, không xóa.
-- Khôi phục **snapshot trước upgrade** vào volume mới/được kiểm soát.
-- Chạy lại image/config version cũ phù hợp snapshot.
-- Reconcile message đã được producer gửi/consumer xử lý trong cửa sổ cutover bằng business ID/outbox/inbox.
+A safe rollback typically involves:
 
-**Không** chỉ thay image tag cũ rồi mount volume đã bị version mới mutate mà không kiểm tra compatibility.
+- Stopping/isolating the new broker.
+- Preserving the failed volume for investigation—do not delete it.
+- Restoring the **pre-upgrade snapshot** onto a new/controlled volume.
+- Running the old image/config version matching the snapshot.
+- Reconciling messages sent by producers or processed by consumers during the cutover window using business IDs/outbox/inbox.
 
-## 14. Resource limits và disk: broker state cần được tính như dữ liệu
+**Do not** simply swap back the old image tag and mount a volume already mutated by the new version without checking compatibility.
 
-Broker sử dụng heap, direct/native memory, file descriptors và disk I/O. Khi đóng gói container:
+## 14. Resource Limits and Disk: Broker State Must Be Accounted for Like Data
 
-- Đặt memory limit đủ cho heap **và** native/direct buffers, thread stacks, OS page cache theo workload.
-- Không đặt heap bằng toàn bộ container memory limit.
-- Đặt CPU request/limit theo latency/throughput thực đo; throttling quá mức làm chậm journal/dispatch.
-- Đảm bảo volume có IOPS/throughput đủ cho persistence SLA.
-- Theo dõi disk space, inode, journal growth, paging và large-message usage.
-- Đặt `ulimit`/file descriptors theo số connections/queues/files thực tế.
-- Không dùng ephemeral container filesystem cho persistent store.
-- Không để log hoặc dump đầy volume data.
+Brokers use heap, direct/native memory, file descriptors, and disk I/O. When containerizing:
 
-Broker có thể bị block khi disk đầy hoặc journal chậm. Việc container vẫn `Running` không có nghĩa broker còn phục vụ producer/consumer bình thường.
+- Set memory limits large enough for heap **plus** native/direct buffers, thread stacks, and OS page cache per workload.
+- Do not set heap equal to the entire container memory limit.
+- Set CPU requests/limits based on measured latency/throughput; excessive throttling slows down journal/dispatch.
+- Ensure volumes provide sufficient IOPS/throughput for persistence SLAs.
+- Monitor disk space, inodes, journal growth, paging, and large-message usage.
+- Set `ulimit`/file descriptors according to actual connections/queues/files.
+- Do not use ephemeral container filesystems for persistent stores.
+- Do not let logs or dumps fill the data volume.
 
-## 15. Thực hành: xác minh ba vòng đời độc lập
+A broker can block when disk is full or the journal is slow. A container remaining `Running` does not mean the broker is still serving producers/consumers normally.
 
-### Bài A — Thay container, giữ data
+## 15. Hands-On Practice: Verifying Three Independent Lifecycles
 
-1. Dùng broker image đã pin, cấu hình queue durable và KahaDB/Artemis journal ở volume riêng.
-2. Gửi 10 message persistent, commit transaction.
-3. Ghi lại business IDs và queue count.
-4. Dừng container sạch; xóa/recreate **container**, không xóa volume.
-5. Start container mới cùng image/config/data volume.
-6. Consume đủ 10 message, đối chiếu ID.
+### Exercise A — Replace Container, Preserve Data
 
-**Kết luận:** data được lưu ngoài writable layer. Test này không chứng minh HA hoặc disk failure recovery.
+1. Use a pinned broker image, configure a durable queue and KahaDB/Artemis journal on a dedicated volume.
+2. Send 10 persistent messages and commit the transaction.
+3. Record business IDs and queue count.
+4. Cleanly stop the container; delete/recreate the **container**, without deleting the volume.
+5. Start the new container with the same image/config/data volume.
+6. Consume all 10 messages and reconcile IDs.
 
-### Bài B — Đổi config không rebuild image
+**Conclusion:** data is stored outside the writable layer. This test does not prove HA or disk failure recovery.
 
-1. Giữ nguyên image digest.
-2. Thay config version (ví dụ `redistribution-delay`, acceptor hoặc log level) trong config artifact.
-3. Deploy mount/config version mới và restart/reload theo semantics.
-4. Xác minh broker effective config.
-5. Kiểm tra image digest không đổi và volume data vẫn giữ nguyên.
+### Exercise B — Change Config Without Rebuilding Image
 
-**Kết luận:** config có vòng đời độc lập với binary image.
+1. Keep the same image digest.
+2. Change a config version (e.g., `redistribution-delay`, acceptor, or log level) in the config artifact.
+3. Deploy the new mount/config version and restart/reload per semantics.
+4. Verify the broker's effective config.
+5. Check that the image digest is unchanged and the data volume remains intact.
 
-### Bài C — Rotate secret không bake vào image
+**Conclusion:** config has a lifecycle independent of the binary image.
 
-1. Cấp secret version B qua secret manager/secret volume.
-2. Recreate broker/client connection theo cơ chế hỗ trợ.
-3. Thử fresh authentication bằng B; sau cutover, thử A phải thất bại.
-4. Kiểm tra image layers và config repo không chứa secret.
-5. Ghi audit secret version đã triển khai.
+### Exercise C — Rotate Secrets Without Baking Into Image
 
-**Kết luận:** secret có lifecycle và access control riêng.
+1. Provision secret version B via the secret manager/secret volume.
+2. Recreate broker/client connections using the supported mechanism.
+3. Test fresh authentication with B; after cutover, testing A must fail.
+4. Verify image layers and the config repo contain no secrets.
+5. Audit-log the deployed secret version.
 
-### Bài D — Phân biệt volume của hai broker
+**Conclusion:** secrets have their own lifecycle and access control.
 
-1. Chạy hai broker active A/B với PVC/data directory riêng.
-2. Gửi batch vào A, batch khác vào B.
-3. Kiểm tra mỗi store có owner/process riêng.
-4. Cluster-forward message theo config và đối soát business IDs.
-5. Xác minh không có hai process mở cùng journal/KahaDB directory.
+### Exercise D — Separate Volumes for Two Brokers
 
-**Kết luận:** cluster message flow không đồng nghĩa dùng chung persistent store.
+1. Run two active brokers A/B with separate PVCs/data directories.
+2. Send one batch to A and a different batch to B.
+3. Verify each store has its own owner/process.
+4. Cluster-forward messages per config and reconcile business IDs.
+5. Verify no two processes open the same journal/KahaDB directory.
 
-## 16. Checklist trước production
+**Conclusion:** cluster message flow does not mean sharing a persistent store.
 
-- [ ] Broker image pin version + digest, có scan/SBOM/provenance?
-- [ ] Image không chứa message data, password, private key hay config production?
-- [ ] `broker.xml`/`activemq.xml` được version hóa, review và mount read-only?
-- [ ] Mọi storage path thực tế đều nằm trên persistent volume đã mount?
-- [ ] Artemis đã tách bindings/journal/paging/large messages?
-- [ ] Classic KahaDB (và store phụ nếu có) dùng volume bền?
-- [ ] Secret mount tách riêng, read-only, có owner/rotation/audit?
-- [ ] Broker chạy non-root theo UID/GID và file permissions phù hợp?
-- [ ] Mỗi active broker có data directory/PVC riêng; không có shared writer tùy tiện?
-- [ ] Log, metrics và traces không chiếm journal volume?
-- [ ] Liveness/readiness probe phản ánh đúng trạng thái broker?
-- [ ] Resource limits, disk/IOPS, file descriptors và memory được kiểm thử?
-- [ ] Backup nhất quán, đã restore thử và có RPO/RTO?
-- [ ] Upgrade test trên bản sao data, có rollback snapshot và reconciliation?
-- [ ] Đã thử thay container giữ data, thay config không rebuild image và rotate secret độc lập?
+## 16. Pre-Production Checklist
 
-## 17. Kết luận
+- [ ] Broker image pinned by version + digest, with scan/SBOM/provenance?
+- [ ] Image contains no message data, passwords, private keys, or production configs?
+- [ ] `broker.xml`/`activemq.xml` versioned, reviewed, and mounted read-only?
+- [ ] All actual storage paths reside on mounted persistent volumes?
+- [ ] Artemis separates bindings/journal/paging/large messages?
+- [ ] Classic KahaDB (and auxiliary stores if any) uses durable storage?
+- [ ] Secret mounts separated, read-only, with ownership/rotation/audit?
+- [ ] Broker runs non-root with appropriate UID/GID and file permissions?
+- [ ] Each active broker has its own data directory/PVC; no arbitrary shared writers?
+- [ ] Logs, metrics, and traces do not consume the journal volume?
+- [ ] Liveness/readiness probes accurately reflect broker state?
+- [ ] Resource limits, disk/IOPS, file descriptors, and memory tested?
+- [ ] Consistent backups taken, restore-tested, with defined RPO/RTO?
+- [ ] Upgrade tested on a data copy, with rollback snapshot and reconciliation plan?
+- [ ] Verified container replacement preserving data, config updates without image rebuild, and independent secret rotation?
 
-Một broker được đóng gói tốt có **image bất biến**, **configuration được quản lý như code**, **secret được cấp theo vòng đời riêng** và **data store nằm trên persistent volume**. ActiveMQ Artemis cần tách bindings, journal, paging và large messages; ActiveMQ Classic cần đặt KahaDB vào storage bền. Đường dẫn phải được cấu hình tường minh và ánh xạ đúng vào container image thực tế.
+## 17. Conclusion
 
-Thay container không được làm mất message; thay config không cần rebuild binary image; rotate secret không được để private key/password tồn tại trong registry. Mỗi active broker có data store riêng, còn HA/replication/shared-store là thiết kế chuyên biệt với lock/fencing và failure model rõ ràng. Backup phải nhất quán và restore được; upgrade phải thử trên bản sao data trước khi chạm volume production.
+A well-packaged broker has an **immutable image**, **configuration managed as code**, **secrets provisioned with their own lifecycle**, and a **data store on a persistent volume**. ActiveMQ Artemis needs to separate bindings, journal, paging, and large messages; ActiveMQ Classic needs to place KahaDB on durable storage. Paths must be explicitly configured and mapped accurately to the actual container image.
 
-Khi ba vòng đời image/config/data được tách rõ, đội vận hành có thể phát hành broker có thể tái lập, thay đổi cấu hình có kiểm soát và phục hồi dữ liệu mà không phụ thuộc writable layer của container.
+Replacing a container must not lose messages; changing configuration must not require rebuilding the binary image; rotating secrets must not leave private keys/passwords in the registry. Each active broker has its own data store, while HA/replication/shared-store are specialized designs with explicit lock/fencing and failure models. Backups must be consistent and restorable; upgrades must be tested on a data copy before touching production volumes.
+
+When the three lifecycles—image, config, and data—are cleanly separated, operations teams can release reproducible brokers, make controlled configuration changes, and recover data without relying on the container's writable layer.

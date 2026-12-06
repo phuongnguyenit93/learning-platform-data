@@ -1,36 +1,36 @@
-# Kết hợp tài nguyên của flow với MessageSource chung
+# Combining Flow Resources with a Shared MessageSource
 
-## 1. Bài toán thông báo trong ứng dụng nhiều flow
+## 1. The Messaging Problem in Multi-Flow Applications
 
-Một ứng dụng Spring Web Flow (SWF) thường có nhiều hành trình như đăng ký, đặt hàng, quản lý hồ sơ và thanh toán. Mỗi flow có câu chữ riêng: tiêu đề, hướng dẫn, thông báo xác nhận và lỗi nghiệp vụ. Toàn ứng dụng lại có những câu chữ dùng chung như “Lưu”, “Quay lại”, “Trường bắt buộc” hoặc “Phiên làm việc đã hết hạn”.
+A Spring Web Flow (SWF) application typically has multiple journeys such as registration, ordering, profile management, and checkout. Each flow has its own wording: headings, instructions, confirmation notices, and business errors. Across the whole application, there is also shared wording like "Save", "Back", "Required field", or "Your session has expired".
 
-Nếu sao chép mọi thông báo vào từng flow, thay đổi một câu dùng chung sẽ phải sửa nhiều nơi. Nếu đưa tất cả vào một bundle toàn cục, các câu chữ chỉ có ý nghĩa trong một flow khó được tổ chức và dễ va chạm mã.
+If you copy every message into every flow, changing one shared sentence requires editing multiple places. If you put everything into one global bundle, messages meaningful only inside a single flow become hard to organize and prone to key collisions.
 
-Spring Web Flow hỗ trợ hai phạm vi tài nguyên:
+Spring Web Flow supports two resource scopes:
 
-- **Bundle riêng của flow:** các file `messages.properties` đặt cạnh định nghĩa flow.
-- **Spring MessageSource chung:** nguồn thông báo của ApplicationContext, dùng lại trong nhiều flow và trong service, controller hoặc validator.
+- **Flow-specific bundle:** `messages.properties` files placed alongside the flow definition.
+- **Shared Spring `MessageSource`:** the `ApplicationContext`'s message source, reused across multiple flows as well as services, controllers, or validators.
 
-Bài này trình bày cách kết hợp hai phạm vi, truy cập `resourceBundle`, ghi thông báo bằng `MessageContext`, xử lý locale và kiểm thử fallback.
+This lesson explains how to combine both scopes, access `resourceBundle`, record messages with `MessageContext`, handle locales, and test fallbacks.
 
-## 2. Phân biệt MessageSource, resourceBundle và MessageContext
+## 2. Distinguishing MessageSource, resourceBundle, and MessageContext
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| `MessageSource` | Phân giải mã thông báo theo locale và tham số | `common.button.save` |
-| Flow-specific bundle | Cung cấp mã chỉ dùng trong một flow | `checkout.payment.failed` |
-| `resourceBundle` | Biến EL truy cập MessageSource của flow đang hoạt động | `resourceBundle['checkout.title']` |
-| `MessageContext` | Lưu thông báo phát sinh trong lượt thực thi để view hiển thị | Lỗi `checkout.address.required` |
+| `MessageSource` | Resolves message codes by locale and arguments | `common.button.save` |
+| Flow-specific bundle | Provides codes used only within one flow | `checkout.payment.failed` |
+| `resourceBundle` | EL variable accessing the active flow's `MessageSource` | `resourceBundle['checkout.title']` |
+| `MessageContext` | Holds messages produced during execution for the view to render | Error `checkout.address.required` |
 
-`MessageSource` là abstraction của Spring. Các implementation thường gặp gồm `ResourceBundleMessageSource` và `ReloadableResourceBundleMessageSource`.
+`MessageSource` is Spring's abstraction. Common implementations include `ResourceBundleMessageSource` and `ReloadableResourceBundleMessageSource`.
 
-`MessageContext` là API của Spring Web Flow để thêm, truy xuất và phân giải thông báo trong quá trình thực thi. Message có thể là văn bản trực tiếp hoặc được tra cứu theo code trong `MessageSource`. Ba mức severity là `info`, `warning` và `error`.
+`MessageContext` is Spring Web Flow's API for adding, retrieving, and resolving messages during execution. A message can use direct text or be looked up by code in `MessageSource`. The three common severities are `info`, `warning`, and `error`.
 
-`resourceBundle` trỏ tới nguồn thông báo của flow đang hoạt động. Trong SpEL, `MessageSourcePropertyAccessor` đọc message từ nguồn này; với Unified EL, `FlowResourceELResolver` cung cấp chức năng tương ứng.
+`resourceBundle` points to the active flow's message source. In SpEL, `MessageSourcePropertyAccessor` reads messages from this source; with Unified EL, `FlowResourceELResolver` provides the corresponding capability.
 
-## 3. Mô hình kết hợp hai nguồn
+## 3. Model for Combining Both Sources
 
-Một cách tổ chức phổ biến là khai báo nguồn dùng chung trong Spring ApplicationContext chứa Web Flow, sau đó đặt bundle riêng bên cạnh từng flow.
+A common layout declares the shared source in the Spring `ApplicationContext` hosting Web Flow, then places a private bundle beside each flow.
 
 ```mermaid
 flowchart TD
@@ -49,18 +49,18 @@ flowchart TD
     B --> J
 ```
 
-Trong cấu hình chuẩn, ngữ cảnh của flow có thể truy cập ApplicationContext cha. Cơ chế phân giải theo hierarchy của Spring cho phép nguồn cục bộ xử lý các mã riêng của flow; mã không có ở nguồn cục bộ có thể được chuyển tiếp tới MessageSource chung ở context cha.
+In a standard setup, the flow's context can access the parent `ApplicationContext`. Spring's hierarchical resolution lets the local source handle flow-specific codes; codes absent locally can be delegated to the shared `MessageSource` in the parent context.
 
-Có hai quy tắc tổ chức quan trọng:
+Two important organizational rules apply:
 
-1. Đặt câu chữ đặc thù trong bundle của flow.
-2. Đặt câu chữ dùng chung trong bundle ứng dụng, với namespace rõ như `common.*`, `validation.*` hoặc `security.*`.
+1. Put flow-specific wording in the flow's bundle.
+2. Put shared wording in the application bundle, with clear namespaces such as `common.*`, `validation.*`, or `security.*`.
 
-Nếu cùng một key xuất hiện ở cả hai nguồn, nguồn cục bộ có thể che khuất bản dịch chung. Hãy tránh trùng key, trừ khi có chủ đích ghi đè và đã kiểm thử theo locale.
+If the same key appears in both sources, the local source can shadow the shared translation. Avoid duplicate keys unless you intentionally override and have tested across locales.
 
-## 4. Cấu trúc thư mục tài nguyên
+## 4. Resource Directory Structure
 
-Ví dụ ứng dụng có hai flow `checkout` và `registration`:
+Example application with two flows `checkout` and `registration`:
 
 ```text
 src/main/resources/
@@ -87,17 +87,17 @@ WEB-INF/flows/
     messages_en.properties
 ```
 
-Các file trong `i18n/` được khai báo qua MessageSource chung. Các file `messages*.properties` đặt trong thư mục flow là tài nguyên riêng của flow đó.
+Files in `i18n/` are declared via the shared `MessageSource`. The `messages*.properties` files placed inside a flow directory belong privately to that flow.
 
-Mỗi flow nên có một file mặc định `messages.properties` và các file cho locale cần hỗ trợ, ví dụ `messages_vi.properties` hoặc `messages_en.properties. Tên file tuân theo quy ước resource bundle của Java; có thể dùng `messages_vi_VN.properties` cho locale `vi-VN`.
+Each flow should have a default `messages.properties` and files for supported locales, such as `messages_vi.properties` or `messages_en.properties`. Filenames follow Java resource bundle conventions; `messages_vi_VN.properties` can be used for locale `vi-VN`.
 
-Không đặt mọi câu chữ của ứng dụng trong bundle của một flow rồi kỳ vọng các flow khác tự tìm thấy chúng. Mã dùng chung nên ở MessageSource của ApplicationContext.
+Do not place application-wide copy inside one flow's bundle and expect other flows to automatically find it. Shared codes belong in the `ApplicationContext`'s `MessageSource`.
 
-## 5. Khai báo MessageSource chung bằng XML
+## 5. Declaring a Shared MessageSource with XML
 
-Spring ApplicationContext tìm bean có tên chính xác là `messageSource` để xử lý yêu cầu phân giải thông báo. Nếu context hiện tại không có nguồn, Spring có thể tìm trong context cha.
+Spring `ApplicationContext` looks for a bean named `messageSource` to handle message resolution requests. If the current context lacks one, Spring can search in its parent context.
 
-Ví dụ dùng `ResourceBundleMessageSource`:
+Example using `ResourceBundleMessageSource`:
 
 ```xml
 <bean id="messageSource"
@@ -113,7 +113,7 @@ Ví dụ dùng `ResourceBundleMessageSource`:
 </bean>
 ```
 
-Các basename trên tương ứng với:
+These basenames correspond to:
 
 ```text
 src/main/resources/i18n/common.properties
@@ -125,9 +125,9 @@ src/main/resources/i18n/validation_vi.properties
 src/main/resources/i18n/validation_en.properties
 ```
 
-Basename được viết theo dạng tên package/resource bundle, dùng dấu chấm thay cho dấu gạch chéo. Nên đặt bean trong root web application context hoặc một context cha mà cấu hình Web Flow có thể truy cập.
+Basenames are written like package/resource bundle names, using dots instead of slashes. Place the bean in the root web application context or a parent context accessible to your Web Flow configuration.
 
-Nếu muốn đọc lại file properties khi ứng dụng đang chạy hoặc dùng tài nguyên ngoài classpath, có thể dùng `ReloadableResourceBundleMessageSource`:
+If you want to reload `.properties` files at runtime or use resources outside the classpath, you can use `ReloadableResourceBundleMessageSource`:
 
 ```xml
 <bean id="messageSource"
@@ -144,11 +144,11 @@ Nếu muốn đọc lại file properties khi ứng dụng đang chạy hoặc d
 </bean>
 ```
 
-`cacheSeconds` quy định khoảng thời gian cache trước khi kiểm tra lại resource. Chọn chính sách cache phù hợp với cách phát hành tài nguyên; không cần bật reload liên tục nếu bundle chỉ thay đổi khi triển khai phiên bản mới.
+`cacheSeconds` controls the caching interval before rechecking resources. Pick a cache policy matching how resources are deployed; there is no need for constant reloading if bundles only change with new releases.
 
-## 6. Khai báo MessageSource chung bằng Java
+## 6. Declaring a Shared MessageSource with Java
 
-Nếu ứng dụng dùng Java configuration, bean vẫn cần tên `messageSource`:
+When using Java configuration, the bean still needs the name `messageSource`:
 
 ```java
 import org.springframework.context.MessageSource;
@@ -176,7 +176,7 @@ public class I18nConfig {
 }
 ```
 
-Service có thể inject nguồn chung để lấy mã dùng toàn ứng dụng:
+Services can inject the shared source to retrieve application-wide codes:
 
 ```java
 import java.util.Locale;
@@ -196,26 +196,26 @@ public class NotificationTextService {
         return messageSource.getMessage(
                 "common.record.saved",
                 null,
-                "Đã lưu thay đổi",
+                "Changes saved",
                 locale
         );
     }
 }
 ```
 
-Overload `getMessage(code, args, defaultMessage, locale)` nhận mã, tham số, câu mặc định và locale. Nếu không tìm thấy mã trong nguồn hiện tại hoặc nguồn cha, Spring dùng câu mặc định. Overload không có câu mặc định có thể ném `NoSuchMessageException`.
+The `getMessage(code, args, defaultMessage, locale)` overload takes a code, arguments, default sentence, and locale. If the code is absent in both current and parent sources, Spring returns the default sentence. The overload without a default message can throw `NoSuchMessageException`.
 
-Nguồn được inject vào service là MessageSource chung của ứng dụng. Khi cần đọc thông báo của flow hiện tại, hãy dùng `resourceBundle` hoặc `MessageContext` trong flow context.
+The source injected into the service is the application's shared `MessageSource`. When you need messages belonging to the active flow, use `resourceBundle` or `MessageContext` within the flow context.
 
-## 7. Tạo bundle riêng cho một flow
+## 7. Creating a Flow-Specific Bundle
 
-Giả sử định nghĩa flow checkout nằm ở:
+Suppose the checkout flow definition is at:
 
 ```text
 /WEB-INF/flows/checkout/checkout.xml
 ```
 
-Đặt bundle cạnh file flow:
+Place the bundle beside the flow file:
 
 ```text
 /WEB-INF/flows/checkout/messages.properties
@@ -223,7 +223,7 @@ Giả sử định nghĩa flow checkout nằm ở:
 /WEB-INF/flows/checkout/messages_en.properties
 ```
 
-Ví dụ file mặc định `messages.properties`:
+Example default `messages.properties`:
 
 ```properties
 checkout.title=Review your order
@@ -232,7 +232,7 @@ checkout.payment.failed=The payment could not be completed.
 checkout.confirmation=Your order has been submitted.
 ```
 
-Ví dụ file `messages_vi.properties`:
+Example `messages_vi.properties`:
 
 ```properties
 checkout.title=Kiểm tra đơn hàng
@@ -241,50 +241,50 @@ checkout.payment.failed=Không thể hoàn tất thanh toán.
 checkout.confirmation=Đơn hàng của bạn đã được gửi.
 ```
 
-Các key `checkout.*` chỉ có ý nghĩa trong flow checkout. Flow registration có thể định nghĩa `registration.title` hoặc `registration.email.invalid` trong bundle riêng mà không làm phình bundle checkout.
+The `checkout.*` keys are meaningful only inside the checkout flow. The registration flow can define `registration.title` or `registration.email.invalid` in its own bundle without bloating the checkout bundle.
 
-Khi locale là `vi`, Web Flow có thể dùng file tiếng Việt. Nếu locale không có file riêng hoặc một key chưa được dịch, resource bundle có thể fallback về `messages.properties`. Nếu key không được tìm thấy trong nguồn cục bộ, MessageSource ở context cha có thể cung cấp nó theo hierarchy đã cấu hình.
+When the locale is `vi`, Web Flow can use the Vietnamese file. If a locale has no dedicated file or a key is untranslated, the resource bundle can fall back to `messages.properties`. If the key is absent from the local source, the parent context's `MessageSource` can supply it according to the configured hierarchy.
 
-## 8. Quy ước key để tránh ghi đè ngoài ý muốn
+## 8. Key Conventions to Prevent Accidental Overrides
 
-Nên chia key theo trách nhiệm:
+Organize keys by responsibility:
 
-| Namespace | Nơi đặt | Ví dụ |
+| Namespace | Where placed | Example |
 |---|---|---|
-| `common.*` | Bundle chung | `common.button.save` |
-| `validation.*` | Bundle chung | `validation.required` |
-| `security.*` | Bundle chung | `security.session.expired` |
-| `checkout.*` | Bundle checkout | `checkout.address.required` |
-| `registration.*` | Bundle registration | `registration.email.invalid` |
+| `common.*` | Shared bundle | `common.button.save` |
+| `validation.*` | Shared bundle | `validation.required` |
+| `security.*` | Shared bundle | `security.session.expired` |
+| `checkout.*` | Checkout bundle | `checkout.address.required` |
+| `registration.*` | Registration bundle | `registration.email.invalid` |
 
-Ví dụ bundle chung:
-
-```properties
-common.button.save=Lưu
-common.button.cancel=Hủy
-common.button.back=Quay lại
-common.record.saved=Đã lưu thay đổi thành công.
-validation.required=Vui lòng nhập {0}.
-security.session.expired=Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.
-```
-
-Và bundle checkout:
+Shared bundle example:
 
 ```properties
-checkout.title=Kiểm tra đơn hàng
-checkout.address.required=Vui lòng nhập địa chỉ giao hàng.
-checkout.payment.failed=Không thể hoàn tất thanh toán.
+common.button.save=Save
+common.button.cancel=Cancel
+common.button.back=Back
+common.record.saved=Changes saved successfully.
+validation.required=Please enter {0}.
+security.session.expired=Your session has expired. Please sign in again.
 ```
 
-Không định nghĩa lại `common.button.save` trong bundle checkout chỉ vì màn hình checkout cũng có nút Lưu. Đưa key này vào bundle chung. Ngược lại, không đưa `checkout.payment.failed` vào bundle chung nếu thông báo chỉ có nghĩa trong flow checkout.
+And checkout bundle:
 
-Trong cấu trúc context phân cấp chuẩn, nguồn cục bộ của flow được tra cứu trước nguồn chung. Vì vậy, key chung bị lặp ở bundle cục bộ có thể che khuất bản dịch chung. Dùng namespace riêng và viết test cho các trường hợp override có chủ ý.
+```properties
+checkout.title=Review your order
+checkout.address.required=Please enter a delivery address.
+checkout.payment.failed=The payment could not be completed.
+```
 
-## 9. Truy cập resourceBundle trong biểu thức của flow
+Do not redefine `common.button.save` in the checkout bundle just because the checkout screen also has a Save button. Keep that key in the shared bundle. Conversely, do not put `checkout.payment.failed` into the shared bundle if the message only has meaning in the checkout flow.
 
-Web Flow cung cấp biến EL `resourceBundle` để truy cập MessageSource của flow đang hoạt động. Với SpEL, `MessageSourcePropertyAccessor` hỗ trợ đọc message bằng tên thuộc tính hoặc cú pháp map.
+In a standard hierarchical context setup, the flow's local source is searched before the shared source. Therefore, a shared key repeated in a local bundle can shadow the shared translation. Use distinct namespaces and write tests for intentional overrides.
 
-Ví dụ trong flow:
+## 9. Accessing resourceBundle in Flow Expressions
+
+Web Flow provides the EL variable `resourceBundle` to access the active flow's `MessageSource`. With SpEL, `MessageSourcePropertyAccessor` supports reading messages via property access or map notation.
+
+Example in a flow:
 
 ```xml
 <on-start>
@@ -293,58 +293,58 @@ Ví dụ trong flow:
 </on-start>
 ```
 
-Hoặc:
+Or:
 
 ```xml
 <evaluate expression="resourceBundle['checkout.confirmation']"
           result="requestScope.confirmationText" />
 ```
 
-Cú pháp dấu chấm phù hợp với key đơn giản:
+Dot notation fits simple keys:
 
 ```xml
 <evaluate expression="resourceBundle.checkoutTitle"
           result="requestScope.title" />
 ```
 
-Với key chứa dấu chấm như `checkout.title`, cú pháp ngoặc vuông thể hiện rõ đó là một key nguyên vẹn. Với Unified EL, Web Flow cung cấp `FlowResourceELResolver` để phân giải message từ MessageSource của flow.
+For keys containing dots such as `checkout.title`, bracket notation makes it clear the entire string is one key. With Unified EL, Web Flow provides `FlowResourceELResolver` to resolve messages from the active flow's `MessageSource`.
 
-Trong subflow, `resourceBundle` trỏ tới nguồn của flow đang hoạt động. Vì vậy, bundle payment có thể chứa key riêng cho payment; các key dùng chung vẫn được đặt ở MessageSource ứng dụng.
+Inside a subflow, `resourceBundle` points to the active flow's source. Thus, a `payment` bundle can contain keys dedicated to `payment`, while shared keys remain in the application `MessageSource`.
 
-## 10. Dùng resourceBundle trong view
+## 10. Using resourceBundle in Views
 
-Tài liệu Web Flow minh họa việc truy cập tài nguyên từ view bằng biến `resourceBundle`. Ví dụ với JSF:
+Web Flow documentation illustrates accessing resources from a view using the `resourceBundle` variable. JSF example:
 
 ```xml
 <h:outputText value="#{resourceBundle.reservationConfirmation}" />
 ```
 
-Với key chứa dấu chấm, có thể dùng cú pháp truy cập theo key:
+For keys containing dots, you can use map-style key access:
 
 ```xml
 <h:outputText value="#{resourceBundle['checkout.title']}" />
 ```
 
-Trong view Spring MVC, tag `<spring:message>` thường phân giải mã qua MessageSource của Spring web context, phù hợp với các mã chung. Với thông báo riêng của flow, dùng biến `resourceBundle` mà Web Flow cung cấp trong view context hoặc cơ chế message tích hợp với view technology đang dùng.
+In Spring MVC views, `<spring:message>` typically resolves codes through the Spring web context's `MessageSource`, which suits shared codes. For flow-specific messages, use the `resourceBundle` variable provided by Web Flow in the view context or the message integration mechanism of your view technology.
 
-Ví dụ JSP dùng tag cho thông báo chung:
+JSP tag example for shared messages:
 
 ```jsp
 <spring:message code="common.button.save" />
 ```
 
-Các thông báo ghi vào `MessageContext` nên được render qua cơ chế message của view đang dùng để giữ severity và field source. Luôn escape nội dung khi hiển thị; không coi properties là HTML đáng tin cậy.
+Messages recorded in `MessageContext` should be rendered through your view's message mechanism to preserve severity and field source. Always escape output when rendering; never treat properties values as trusted HTML.
 
-## 11. Ghi thông báo quốc tế hóa bằng MessageContext
+## 11. Recording Internationalized Messages with MessageContext
 
-`MessageContext` là nơi ghi các thông báo phát sinh trong một lượt thực thi flow. Một thông báo có thể mang:
+`MessageContext` collects messages emitted during a flow execution. A message can carry:
 
-- `severity`: mức `info`, `warning` hoặc `error`.
-- `source`: field hoặc thành phần giao diện liên quan, ví dụ `email` hay `checkinDate`.
-- `code`: mã được phân giải qua MessageSource.
-- `args`: các tham số được chèn vào thông điệp.
+- `severity`: `info`, `warning`, or `error`.
+- `source`: related field or UI element, such as `email` or `checkinDate`.
+- `code`: key resolved via `MessageSource`.
+- `args`: arguments interpolated into the message.
 
-Ví dụ Java Action xử lý lỗi đặt chỗ:
+Java `Action` example handling a booking error:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -386,17 +386,17 @@ public class ReservationAction implements Action {
 }
 ```
 
-Trong bundle checkout:
+In the checkout bundle:
 
 ```properties
-checkout.room.unavailable=Phòng {0} hiện không còn trống.
+checkout.room.unavailable=Room {0} is currently unavailable.
 ```
 
-Action thêm message với severity `error`, liên kết lỗi với field `room` và truyền tên phòng làm tham số `{0}` qua `arg(...)`. Dùng `arg` cho giá trị thông thường; `resolvableArg` dành cho tham số bản thân nó là một `MessageSourceResolvable` cần được phân giải tiếp. Action trả Event `invalid` để flow chọn nhánh phù hợp.
+The action adds a message with severity `error`, associates the error with the `room` field, and passes the room name as argument `{0}` via `arg(...)`. Use `arg` for regular values; `resolvableArg` is for arguments that are themselves `MessageSourceResolvable` keys requiring further resolution. The action returns Event `invalid` so the flow picks the right branch.
 
-Ví dụ flow gọi action:
+Flow XML invoking the action:
 
-Giả sử component scan đã đăng ký bean reservationAction trong Spring context:
+Assuming component scan registered the `reservationAction` bean in the Spring context:
 
 ```xml
 <view-state id="review" model="booking">
@@ -412,43 +412,43 @@ Giả sử component scan đã đăng ký bean reservationAction trong Spring co
 <end-state id="completed" />
 ```
 
-Mã `checkout.room.unavailable` được phân giải theo locale hiện tại bằng nguồn message của flow. Nếu mã không có ở bundle cục bộ nhưng có trong nguồn chung, nguồn chung có thể đáp ứng theo hierarchy đã cấu hình.
+The code `checkout.room.unavailable` is resolved for the current locale using the flow's message source. If the code is missing from the local bundle but present in the shared source, the shared source can supply it via the configured hierarchy.
 
-Thông báo trong `MessageContext` được Web Flow giữ qua redirect của flow execution. Điều này giúp mô hình POST/REDIRECT/GET không làm mất thông báo vừa ghi.
+Messages in `MessageContext` are preserved by Web Flow across flow execution redirects. That prevents the POST/REDIRECT/GET pattern from losing newly recorded messages.
 
-## 12. Thông báo tự sinh từ binding và validation
+## 12. Auto-Generated Messages from Binding and Validation
 
-Web Flow cũng tạo thông báo khi binding từ view vào model thất bại, ví dụ người dùng nhập chữ vào field ngày tháng. Thông báo được tra cứu theo mã lỗi và tên thuộc tính.
+Web Flow also creates messages when binding from view to model fails, such as entering letters into a date field. Messages are looked up by error code and property name.
 
-Giả sử flow đang bind vào model `Booking`, field `checkinDate` gặp lỗi chuyển kiểu. Web Flow thử mã cụ thể:
+Suppose the flow binds into a `Booking` model and the `checkinDate` field hits a type conversion error. Web Flow tries the specific code:
 
 ```text
 booking.checkinDate.typeMismatch
 ```
 
-Ví dụ bundle:
+Bundle example:
 
 ```properties
-booking.checkinDate.typeMismatch=Ngày nhận phòng phải theo định dạng yyyy-MM-dd.
+booking.checkinDate.typeMismatch=Check-in date must follow the yyyy-MM-dd format.
 ```
 
-Nếu không tìm thấy mã cụ thể, Web Flow thử mã tổng quát:
+If the specific code is not found, Web Flow tries the generic code:
 
 ```properties
-typeMismatch=Trường {0} có kiểu dữ liệu không hợp lệ.
+typeMismatch=Field {0} has an invalid value type.
 ```
 
-Tên field được truyền như một message argument. Điều này cho phép ứng dụng khai báo một câu chung cho nhiều trường hợp chuyển kiểu, đồng thời ghi đè bằng thông báo riêng cho một model property khi cần.
+The field name is passed as a message argument. This lets an application declare one generic sentence for many conversion failures while overriding it with a tailored message for a specific model property when needed.
 
-Mã được sinh còn phụ thuộc `MessageCodesResolver` và cấu hình binding/validation. Nếu ứng dụng đã tùy chỉnh resolver, hãy kiểm tra danh sách mã thực tế thay vì giả định luôn có cùng một chuỗi.
+Generated codes also depend on `MessageCodesResolver` and binding/validation configuration. If your application customizes the resolver, inspect the actual code list rather than assuming the same sequence always applies.
 
-Với Bean Validation, thông báo constraint có thể lấy từ bundle mà validator sử dụng. Nếu đang cấu hình `LocalValidatorFactoryBean` với MessageSource chung, hãy bảo đảm message interpolator và nguồn `ValidationMessages.properties`/Spring MessageSource được kết nối đúng mục đích. Không mặc định bundle của flow và bundle Bean Validation là cùng một nguồn nếu chưa cấu hình hoặc kiểm thử.
+With Bean Validation, constraint messages can come from the bundle used by the validator. If you configure `LocalValidatorFactoryBean` with the shared `MessageSource`, ensure the message interpolator and `ValidationMessages.properties`/Spring `MessageSource` are wired as intended. Do not assume a flow bundle and Bean Validation's bundle share the same source without configuring and testing it.
 
-## 13. Locale được chọn như thế nào?
+## 13. How Is the Locale Selected?
 
-`MessageSource` cần một `Locale` để chọn bundle phù hợp. Trong ứng dụng Spring MVC, locale thường được xác định qua cơ chế như `AcceptHeaderLocaleResolver`, `SessionLocaleResolver` hoặc `CookieLocaleResolver`, tùy cấu hình.
+`MessageSource` requires a `Locale` to pick the right bundle. In a Spring MVC application, the locale is typically resolved via mechanisms such as `AcceptHeaderLocaleResolver`, `SessionLocaleResolver`, or `CookieLocaleResolver`, depending on configuration.
 
-Ví dụ người dùng chọn tiếng Việt:
+Example when the user selects Vietnamese:
 
 ```text
 Locale: vi_VN
@@ -461,29 +461,29 @@ Shared bundles:
   validation_vi.properties
 ```
 
-Với locale `vi-VN`, Java resource bundle có thể xét file cụ thể `messages_vi_VN.properties`, sau đó `messages_vi.properties`, rồi bundle mặc định `messages.properties`. Cơ chế tương tự áp dụng cho basename chung.
+For locale `vi-VN`, Java resource bundles can inspect the specific file `messages_vi_VN.properties`, then `messages_vi.properties`, and finally the default bundle `messages.properties`. The same mechanism applies to shared basenames.
 
-Nên thống nhất cách chọn locale cho MVC và Web Flow. Nếu giao diện đổi sang tiếng Việt nhưng `MessageContext` vẫn dùng locale tiếng Anh, thông báo validation sẽ không đồng nhất với view.
+Keep locale selection unified across MVC and Web Flow. If the UI switches to Vietnamese while `MessageContext` still uses an English locale, validation messages will mismatch the view.
 
-Một số lưu ý:
+Key notes:
 
-- Đừng dựa vào locale mặc định của máy chủ để chọn ngôn ngữ người dùng.
-- Nếu muốn tránh fallback theo system locale, đặt `fallbackToSystemLocale=false` trên MessageSource chung.
-- Luôn có bundle mặc định `messages.properties`.
-- Với file properties chứa tiếng Việt, thống nhất encoding giữa build, runtime và loader. Với runtime Java cũ hoặc loader cũ dùng ISO-8859-1, có thể cần Unicode escape; hãy kiểm tra bằng test đọc chuỗi tiếng Việt thực tế.
+- Do not rely on the server's default OS locale to choose user language.
+- To avoid falling back to the system locale, set `fallbackToSystemLocale=false` on the shared `MessageSource`.
+- Always provide a default `messages.properties` bundle.
+- For properties files containing Vietnamese text, align encoding across build, runtime, and loader. Older Java runtimes or legacy loaders reading ISO-8859-1 may require Unicode escapes; verify with tests reading actual Vietnamese strings.
 
-## 14. Khi nào nên inject MessageSource và khi nào dùng resourceBundle?
+## 14. When to Inject MessageSource vs. Use resourceBundle
 
-| Nhu cầu | Cách dùng phù hợp |
+| Need | Appropriate approach |
 |---|---|
-| Service hoặc controller cần câu chữ chung | Inject bean `MessageSource` |
-| Flow cần đọc message của chính nó trong EL | Dùng `resourceBundle` |
-| Java Action muốn thêm thông báo cho view | Dùng `MessageContext` và `MessageBuilder` |
-| Validator cần thêm lỗi gắn với field | Dùng `MessageContext` trong `ValidationContext` hoặc cơ chế `Errors` tương ứng |
-| View cần hiển thị thông báo chung | Dùng cơ chế message tag của view technology |
-| View cần hiển thị message theo flow đang hoạt động | Dùng `resourceBundle` hoặc cơ chế message tích hợp của Web Flow |
+| Service or controller needs shared wording | Inject the `MessageSource` bean |
+| Flow needs to read its own messages in EL | Use `resourceBundle` |
+| Java Action wants to add feedback for the view | Use `MessageContext` and `MessageBuilder` |
+| Validator needs to add a field-attached error | Use `MessageContext` in `ValidationContext` or the corresponding `Errors` API |
+| View needs to display shared messages | Use the view technology's message tag mechanism |
+| View needs to display messages from the active flow | Use `resourceBundle` or Web Flow's integrated message mechanism |
 
-Ví dụ lấy mã chung trong service:
+Example reading a shared key in a service:
 
 ```java
 String commonText = messageSource.getMessage(
@@ -493,43 +493,43 @@ String commonText = messageSource.getMessage(
 );
 ```
 
-Đoạn này đọc nguồn chung được inject. Nó không có nghĩa là đang đọc bundle riêng của flow. Nếu code cần message flow-specific, hãy để việc phân giải diễn ra trong flow context hoặc dùng `resourceBundle`/`MessageContext` của execution.
+This snippet reads the injected shared source. It does not mean it reads a flow's private bundle. If code needs flow-specific messages, let resolution occur within the flow context or use the execution's `resourceBundle`/`MessageContext`.
 
-## 15. Lỗi thường gặp và cách khắc phục
+## 15. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Fix |
 |---|---|---|
-| Flow không tìm thấy mã chung | Bean không tên `messageSource` hoặc nằm ở context không phải parent/ancestor của flow | Đặt bean trong context chứa Web Flow hoặc context cha có thể truy cập |
-| `resourceBundle` không có key | Sai tên key, sai locale hoặc bundle không nằm cạnh flow definition | Kiểm tra thư mục flow và file locale |
-| View hiện mã thay vì câu chữ | Message code chưa được tìm thấy hoặc default message được cấu hình là code | Kiểm tra key, basename và locale |
-| Một flow dùng câu chữ của flow khác | Dùng key trùng hoặc bundle đặt nhầm thư mục | Tạo namespace theo flow và kiểm tra vị trí file |
-| Bản dịch tiếng Việt không xuất hiện | Sai tên file locale, encoding hoặc locale hiện tại vẫn là English | Kiểm tra LocaleResolver, `messages_vi.properties` và encoding |
-| Message chung bị flow-local che khuất | Bundle flow định nghĩa trùng key chung | Xóa key trùng hoặc chủ ý kiểm thử override |
-| Lỗi binding chỉ hiện thông báo tổng quát | Thiếu mã cụ thể `model.property.errorCode` | Bổ sung key cụ thể hoặc chấp nhận fallback tổng quát |
-| Thông báo validation dùng ngôn ngữ khác view | Validator dùng locale/MessageSource khác | Đồng bộ locale và cấu hình validator |
-| Message bị mất sau redirect | Message được lưu ngoài MessageContext hoặc custom redirect xử lý sai | Ghi bằng MessageContext và kiểm tra luồng PRG |
-| Message chứa HTML không an toàn | Nội dung message hoặc tham số được đưa thẳng vào markup | Escape output; không coi properties là HTML đáng tin |
+| Flow cannot find shared code | Bean is not named `messageSource` or sits in a context that is not a parent/ancestor of the flow | Place the bean in the context hosting Web Flow or an accessible parent context |
+| `resourceBundle` lacks key | Key typo, wrong locale, or bundle not beside flow definition | Inspect the flow directory and locale files |
+| View shows raw code instead of text | Message code not found or `useCodeAsDefaultMessage` enabled | Check key, basename, and locale |
+| One flow shows another flow's wording | Colliding keys or bundle placed in wrong directory | Namespace keys per flow and check file paths |
+| Vietnamese translation does not appear | Wrong locale filename, encoding, or active locale is still English | Check `LocaleResolver`, `messages_vi.properties`, and encoding |
+| Shared message shadowed by flow-local bundle | Flow bundle redefines a shared key | Remove the duplicate key or explicitly test the override |
+| Binding errors show only generic text | Missing specific `model.property.errorCode` key | Add the specific key or accept the generic fallback |
+| Validation messages use a different language than the view | Validator uses a different locale/`MessageSource` | Align locale and validator configuration |
+| Messages lost after redirect | Messages stored outside `MessageContext` or custom redirect mishandled | Record via `MessageContext` and verify PRG flow |
+| Message contains unsafe HTML | Message content or arguments injected raw into markup | Escape output; never treat properties as trusted HTML |
 
-Không dùng mã message làm dữ liệu điều khiển nghiệp vụ. Message chỉ là nội dung hiển thị; logic flow nên dựa trên event, validation result hoặc outcome rõ ràng.
+Never use message codes as business control data. Messages are strictly display copy; flow logic should rely on explicit events, validation results, or typed outcomes.
 
-## 16. Kiểm thử kết hợp bundle cục bộ và MessageSource chung
+## 16. Testing Combined Local Bundles and Shared MessageSource
 
-Hãy tạo flow `checkout` với bundle cục bộ và cấu hình MessageSource chung. Bộ kiểm thử nên bao phủ các trường hợp sau:
+Create a `checkout` flow with a local bundle and a shared `MessageSource` configuration. Your test suite should cover these cases:
 
-| Ca kiểm thử | Dữ liệu | Kết quả mong đợi |
+| Test case | Input | Expected outcome |
 |---|---|---|
-| Mã riêng của flow | `checkout.title` | Lấy từ `checkout/messages*.properties` |
-| Mã chung | `common.button.save` | Lấy từ MessageSource ứng dụng |
-| Locale tiếng Việt | `vi_VN` | Chọn bản dịch tiếng Việt nếu có |
-| Locale không có file riêng | Một locale chưa được cung cấp | Fallback theo resource bundle mặc định |
-| Key không có trong flow | Mã chỉ có ở nguồn chung | Nguồn chung đáp ứng nếu nằm trong parent hierarchy |
-| Key trùng giữa flow và common | Cùng một code ở hai nguồn | Xác nhận thứ tự ưu tiên thực tế; tránh trùng nếu không có chủ đích |
-| MessageContext có tham số | `checkout.room.unavailable` + tên phòng | `{0}` được thay đúng |
-| Lỗi binding | `booking.checkinDate.typeMismatch` | Ưu tiên mã cụ thể, rồi fallback `typeMismatch` |
-| Subflow | Bundle riêng của payment | Khi payment active, đọc message theo flow đang hoạt động |
-| Encoding | Câu có dấu tiếng Việt | Không lỗi dấu hoặc ký tự thay thế |
+| Flow-specific code | `checkout.title` | Resolved from `checkout/messages*.properties` |
+| Shared code | `common.button.save` | Resolved from the application `MessageSource` |
+| Vietnamese locale | `vi_VN` | Picks Vietnamese translation when present |
+| Locale without dedicated file | Unprovided locale | Falls back to default resource bundle |
+| Key absent from flow | Code present only in shared source | Shared source answers if in parent hierarchy |
+| Duplicate key in flow and common | Same code in both sources | Verify actual precedence; avoid duplicates unless intentional |
+| Parameterized `MessageContext` | `checkout.room.unavailable` + room name | `{0}` substituted properly |
+| Binding error | `booking.checkinDate.typeMismatch` | Prefers specific code, falls back to `typeMismatch` |
+| Subflow | Payment's private bundle | When payment is active, reads messages from active flow |
+| Encoding | Vietnamese accented sentence | No corrupted diacritics or replacement characters |
 
-Một test tối thiểu cho nguồn chung:
+Minimal test for the shared source:
 
 ```java
 import static org.junit.Assert.assertEquals;
@@ -562,33 +562,33 @@ public class SharedMessagesTest {
 }
 ```
 
-Trong test thực tế, inject bean từ ApplicationContext của test thay vì tự tạo một nguồn rời rạc. Với bundle riêng, chạy flow bằng Web Flow test support hoặc FlowExecutor test configuration để kiểm tra `resourceBundle` trong context của flow. Test riêng `ResourceBundleMessageSource` chung không chứng minh được flow builder đã nhận đúng bundle nằm cạnh flow definition.
+In real tests, inject the bean from the test `ApplicationContext` instead of constructing an isolated source manually. For private bundles, execute the flow via Web Flow test support or a `FlowExecutor` test configuration to verify `resourceBundle` inside the flow's context. Testing the shared `ResourceBundleMessageSource` alone does not prove the flow builder picked up bundles placed alongside flow definitions.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-- [ ] Bean chung được đăng ký bằng tên `messageSource`.
-- [ ] Bean nằm trong ApplicationContext mà flow có thể truy cập.
-- [ ] Các basename chung được phân vùng theo namespace.
-- [ ] Mỗi flow có `messages.properties` mặc định và file locale cần hỗ trợ.
-- [ ] Bundle flow chỉ chứa key đặc thù của flow.
-- [ ] Không lặp key chung trong bundle cục bộ nếu không chủ ý override.
-- [ ] Các message code trong MessageContext có bản dịch ở locale cần thiết.
-- [ ] `resourceBundle` được kiểm thử trong cả flow gốc và subflow.
-- [ ] Mã lỗi binding cụ thể và mã lỗi tổng quát đã được khai báo.
-- [ ] LocaleResolver, encoding và fallback locale được cấu hình thống nhất.
-- [ ] View escape nội dung message khi render.
-- [ ] Có test cho mã cục bộ, mã chung, fallback và key trùng.
+- [ ] Shared bean is registered under the exact name `messageSource`.
+- [ ] Bean resides in an `ApplicationContext` accessible to flows.
+- [ ] Shared basenames are organized by namespace.
+- [ ] Every flow has a default `messages.properties` and files for supported locales.
+- [ ] Flow bundles contain only flow-specific keys.
+- [ ] Shared keys are not repeated in local bundles unless intentionally overriding.
+- [ ] Message codes used in `MessageContext` have translations for required locales.
+- [ ] `resourceBundle` is tested in both root flows and subflows.
+- [ ] Both specific and generic binding error codes are declared.
+- [ ] `LocaleResolver`, encoding, and locale fallbacks are configured consistently.
+- [ ] Views escape message content during rendering.
+- [ ] Tests cover local keys, shared keys, fallbacks, and duplicate-key precedence.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Spring Web Flow hỗ trợ bundle riêng bằng cách đặt `messages.properties` và các file locale cạnh flow definition. Biến `resourceBundle` truy cập MessageSource của flow đang hoạt động. Spring ApplicationContext cung cấp MessageSource chung thông qua bean tên `messageSource`, để service, controller, validator và các flow dùng lại thông báo toàn ứng dụng.
+Spring Web Flow supports per-flow bundles by placing `messages.properties` and locale files next to flow definitions. The `resourceBundle` variable accesses the active flow's `MessageSource`. Spring's `ApplicationContext` supplies a shared `MessageSource` via a bean named `messageSource`, allowing services, controllers, validators, and flows to reuse application-wide messages.
 
-`MessageContext` kết nối hai phần này với quá trình thực thi: action hoặc validator ghi message theo code, severity, source và arguments; view hiển thị nội dung đã được phân giải theo locale. Hãy giữ namespace riêng cho thông báo chung và thông báo flow, kiểm tra hierarchy khi có key trùng và kiểm thử locale/fallback trong execution thật.
+`MessageContext` connects both parts to execution: actions or validators record messages with code, severity, source, and arguments; views render locale-resolved text. Keep clear namespaces for shared vs. flow messages, verify hierarchy behavior when keys overlap, and test locales and fallbacks in real executions.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 2.5.1 — Working with messages](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html) — `MessageContext`, `MessageBuilder`, flow-specific bundles, `resourceBundle` và message sinh từ data binding.
-- [Spring Web Flow 2.5.1 — FlowResourceELResolver API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/expression/el/FlowResourceELResolver.html) — EL resolver đọc MessageSource của flow đang hoạt động.
-- [Spring Web Flow 2.5.1 — MessageSourcePropertyAccessor API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/expression/spel/MessageSourcePropertyAccessor.html) — truy cập message source qua SpEL và biến `resourceBundle`.
-- [Spring Web Flow 2.5.1 — DefaultMessageContext API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/binding/message/DefaultMessageContext.html) — thêm và phân giải thông báo qua `MessageSource`.
-- [Spring Framework — Additional Capabilities of the ApplicationContext](https://docs.spring.io/spring/reference/core/beans/context-introduction.html) — quy ước bean `messageSource`, resource bundles và MessageSource hierarchy.
+- [Spring Web Flow 2.5.1 — Working with messages](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html) — `MessageContext`, `MessageBuilder`, flow-specific bundles, `resourceBundle`, and messages produced by data binding.
+- [Spring Web Flow 2.5.1 — FlowResourceELResolver API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/expression/el/FlowResourceELResolver.html) — EL resolver reading the active flow's `MessageSource`.
+- [Spring Web Flow 2.5.1 — MessageSourcePropertyAccessor API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/expression/spel/MessageSourcePropertyAccessor.html) — accessing the message source via SpEL and the `resourceBundle` variable.
+- [Spring Web Flow 2.5.1 — DefaultMessageContext API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/binding/message/DefaultMessageContext.html) — adding and resolving messages via `MessageSource`.
+- [Spring Framework — Additional Capabilities of the ApplicationContext](https://docs.spring.io/spring/reference/core/beans/context-introduction.html) — `messageSource` bean convention, resource bundles, and `MessageSource` hierarchy.

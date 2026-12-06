@@ -1,23 +1,23 @@
-# Đặt giới hạn và chuẩn hóa tham số trước khi gọi Mapper
+# Setting Limits and Normalizing Parameters Before Calling the Mapper
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một câu SQL dùng `#{...}` đúng cách vẫn có thể nhận danh sách hàng trăm nghìn ID, kích thước trang quá lớn hoặc bộ lọc có ý nghĩa không rõ ràng. Bind tham số giúp giữ giá trị ở vai trò dữ liệu; nó không thay thế kiểm tra quyền, giới hạn tài nguyên hoặc quyết định nghiệp vụ.
+A SQL statement using `#{...}` properly can still receive a list of hundreds of thousands of IDs, an oversized page size, or filters with ambiguous meaning. Parameter binding keeps values in the role of data; it does not replace authorization checks, resource limits, or business decisions.
 
-Bài thuộc chương **Tham số** của module **MYBATIS**. Mục tiêu là chuẩn bị đầu vào có giới hạn và ý nghĩa nhất quán trước khi chuyển sang Mapper, để việc chủ động viết SQL, ánh xạ tham số/kết quả, giao dịch, cache, batch và tích hợp Spring Boot có nền tảng rõ ràng.
+This lesson belongs to the **Parameters** chapter of the **MYBATIS** module. Its goal is preparing bounded, semantically consistent inputs before passing them to a Mapper so deliberate SQL authoring, parameter/result mapping, transactions, caching, batching, and Spring Boot integration rest on a solid foundation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm tra hợp lệ, chuẩn hóa, cấp giá trị mặc định và phân quyền.
-- Đặt giới hạn cho phân trang, chuỗi, collection và khoảng giá trị.
-- Tạo một đối tượng tham số ổn định thay vì chuyển thẳng request vào Mapper.
-- Tránh dùng chuẩn hóa để âm thầm thay đổi dữ liệu hoặc phạm vi truy vấn.
-- Phối hợp kiểm tra phía Java với SQL động, binding và ràng buộc cơ sở dữ liệu.
-- Kiểm thử cả nhánh bị từ chối lẫn kết quả SQL và dữ liệu sau chuẩn hóa.
+- Distinguish validation, normalization, default values, and authorization.
+- Set bounds on pagination, strings, collections, and value ranges.
+- Build a stable parameter object instead of passing raw requests directly to Mappers.
+- Avoid using normalization to silently alter data or query scope.
+- Coordinate Java-side checks with dynamic SQL, binding, and database constraints.
+- Test both rejection paths and the resulting SQL and data after normalization.
 
-## 1. Mapper nên nhận một yêu cầu đã được giải nghĩa
+## 1. Mappers Should Receive an Already-Interpreted Request
 
-Một request thường chứa giá trị thô:
+A request often contains raw values:
 
 ```text
 keyword = "  An  "
@@ -27,144 +27,144 @@ ids = [19, 11, 19]
 sort = "newest"
 ```
 
-Ứng dụng cần quyết định trước:
+The application must decide upfront:
 
-- Khoảng trắng đầu/cuối của từ khóa có ý nghĩa không?
-- Thiếu page có nghĩa trang đầu hay lỗi?
-- ID trùng có cần giữ lại không?
-- Danh sách ID rỗng có nghĩa không chọn gì hay bỏ bộ lọc?
-- Sort là lựa chọn có tên hay một đoạn SQL tùy ý?
-- Tenant lấy từ request hay từ ngữ cảnh truy cập đã xác thực?
+- Is leading/trailing whitespace on the keyword meaningful?
+- Does a missing `page` mean page zero or an error?
+- Should duplicate IDs be preserved?
+- Does an empty ID list mean select nothing or skip the filter?
+- Is `sort` a named choice or arbitrary SQL text?
+- Does the tenant come from the request or from an authenticated access context?
 
-Nếu chuyển thẳng request vào XML, các thẻ `if`, `choose` và `foreach` dễ trở thành nơi chứa những quyết định rải rác, khó kiểm thử.
+Passing raw requests straight into XML makes `<if>`, `<choose>`, and `<foreach>` tags a dumping ground for scattered, hard-to-test decisions.
 
 ```mermaid
 flowchart TD
-    A[Request hoặc dữ liệu thô] --> B[Kiểm tra kích thước và hình dạng]
-    B --> C[Chuẩn hóa theo hợp đồng]
-    C --> D[Kiểm tra miền giá trị và giới hạn]
-    X[Ngữ cảnh quyền đã xác thực] --> E[Đối tượng tham số truy vấn]
+    A[Request or raw input] --> B[Validate size and shape]
+    B --> C[Normalize per contract]
+    C --> D[Validate value domain and bounds]
+    X[Authenticated permission context] --> E[Query parameter object]
     D --> E
-    E --> F[Mapper với tên tham số rõ ràng]
-    F --> G[SQL động và bind JDBC]
-    G --> H[Ràng buộc và thực thi tại cơ sở dữ liệu]
+    E --> F[Mapper with explicit parameter names]
+    F --> G[Dynamic SQL and JDBC binding]
+    G --> H[Database constraints and execution]
 ```
 
-Thứ tự cụ thể có thể thay đổi theo loại dữ liệu. Điểm quan trọng là không làm một bước xử lý tốn kém trên đầu vào không giới hạn rồi mới kiểm tra kích thước ở cuối.
+The exact order may vary by data type. What matters is not running expensive processing on unbounded inputs before checking sizes at the end.
 
-## 2. Bốn trách nhiệm cần tách rõ
+## 2. Four Responsibilities to Separate Clearly
 
-| Trách nhiệm | Ví dụ | Câu hỏi được trả lời |
+| Responsibility | Example | Question Answered |
 |---|---|---|
-| Kiểm tra hợp lệ | ID phải dương, pageSize trong phạm vi | Giá trị có được phép sử dụng không? |
-| Chuẩn hóa | Bỏ khoảng trắng đầu/cuối của từ khóa theo chính sách | Hai biểu diễn được xem là tương đương có được đưa về một dạng không? |
-| Giá trị mặc định | Thiếu page thì dùng 0 | Khi không cung cấp, ứng dụng chọn giá trị nào? |
-| Phân quyền/phạm vi | Tenant lấy từ ngữ cảnh đã xác thực | Người gọi được đọc hoặc sửa dữ liệu nào? |
+| Validation | ID must be positive, `pageSize` within bounds | Is the value permitted? |
+| Normalization | Trim leading/trailing keyword whitespace per policy | Are two equivalent representations brought to a single form? |
+| Default values | Missing `page` defaults to `0` | When omitted, which value does the application choose? |
+| Authorization / Scope | Tenant comes from authenticated context | Which data is the caller allowed to read or modify? |
 
-`@Param` không làm bất kỳ bước nào trong bảng một cách tự động. Nó đặt tên tham số cho MyBatis.
+`@Param` performs none of the steps in this table automatically. It names parameters for MyBatis.
 
-Tương tự, `parameterType`, `javaType`, `jdbcType` và `TypeHandler` giúp xác định cách truy cập hoặc chuyển đổi kiểu. Chúng không mặc nhiên kiểm tra giới hạn số phần tử, quyền tenant hay tính hợp lệ của chuyển trạng thái nghiệp vụ.
+Likewise, `parameterType`, `javaType`, `jdbcType`, and `TypeHandler` define how types are accessed or converted. They do not automatically enforce collection size limits, tenant authorization, or valid business state transitions.
 
-## 3. Viết hợp đồng giới hạn trước khi viết mã
+## 3. Write the Limit Contract Before Writing Code
 
-Ví dụ màn hình tìm khách hàng có các quy tắc sau:
+Suppose a customer search screen has the following rules:
 
-| Tham số | Hợp đồng minh họa |
+| Parameter | Illustrative Contract |
 |---|---|
-| Tenant | Bắt buộc, lấy từ ngữ cảnh đã được kiểm tra quyền |
-| Từ khóa | Null hoặc chỉ khoảng trắng thì không lọc; nếu có nội dung thì dài 2..80 code point |
-| Đầu vào từ khóa thô | Không quá 256 đơn vị UTF-16 trước khi chuẩn hóa |
-| Danh sách ID | Null là không dùng bộ lọc; rỗng là không chọn dòng nào |
-| Kích thước danh sách ID thô | Không quá 200 phần tử trước khi loại trùng |
-| Phần tử ID | Không null, phải dương; được loại trùng theo hợp đồng tìm kiếm |
-| Page | Bắt đầu từ 0; mặc định 0; tối đa 10.000 |
-| Page size | Mặc định 20; từ 1 đến 100 |
-| Offset | Tính bằng kiểu long, tối đa 100.000 |
-| Sort | Chỉ nhận `newest` hoặc `id`; mặc định `newest` |
+| Tenant | Required; obtained from an authorized context |
+| Keyword | `null` or whitespace-only means no filter; if present, length `2..80` code points |
+| Raw keyword input | At most `256` UTF-16 code units before normalization |
+| ID list | `null` skips the ID filter; empty selects zero rows |
+| Raw ID list size | At most `200` elements before deduplication |
+| ID element | Non-null, must be positive; deduplicated per search contract |
+| Page | Zero-based; defaults to `0`; max `10,000` |
+| Page size | Defaults to `20`; from `1` to `100` |
+| Offset | Computed as `long`, max `100,000` |
+| Sort | Only `newest` or `id` accepted; defaults to `newest` |
 
-Các con số này chỉ là ví dụ để minh họa một hợp đồng cụ thể. Giới hạn thực tế phải dựa trên chức năng, dữ liệu, driver, hệ quản trị và khả năng vận hành.
+These numbers are examples illustrating a concrete contract. Real limits must fit the feature, data volume, driver, database engine, and operational capacity.
 
-Không đặt một giới hạn lớn chỉ vì API Java dùng được kiểu số đó. `pageSize` có kiểu `int` không có nghĩa truy vấn được phép lấy hàng tỷ dòng.
+Do not pick a huge limit just because the Java API uses a large numeric type. `pageSize` being an `int` does not mean a query may fetch billions of rows.
 
-### Từ chối hay điều chỉnh về biên?
+### Reject or Clamp to Bounds?
 
-Với `pageSize = 500`, có thể thiết kế API giới hạn về 100 hoặc trả lỗi. Cần chọn một chính sách và thông báo rõ.
+For `pageSize = 500`, an API can either clamp it to `100` or return an error. Choose one policy and document it clearly.
 
-Trong bài, giá trị vượt giới hạn bị từ chối. Ứng dụng không âm thầm đổi 500 thành 100, tránh khiến bên gọi tưởng đã nhận đủ dữ liệu theo kích thước yêu cầu.
+In this lesson, out-of-bounds values are rejected. The application does not silently change `500` into `100`, avoiding leading the caller to believe they received a full page of their requested size.
 
-Nếu sản phẩm chủ động chọn điều chỉnh về biên, phản hồi nên cho biết kích thước thực tế và hợp đồng phân trang phải nhất quán.
+If a product intentionally chooses clamping, the response should report the effective size and keep pagination contracts consistent.
 
-## 4. Giới hạn phân trang trước khi tính offset
+## 4. Bound Pagination Before Computing Offset
 
-Mẫu có vấn đề:
+Problematic pattern:
 
 ```java
 int offset = page * pageSize;
 ```
 
-Phép nhân có thể tràn `int` trước khi bạn đưa kết quả vào biến kiểu lớn hơn:
+Multiplication can overflow `int` even before assigning to a wider variable:
 
 ```java
 long offset = page * pageSize;
 ```
 
-Dòng thứ hai vẫn nhân theo `int` nếu cả hai toán hạng là int.
+The second line still multiplies as `int` if both operands are `int`.
 
-Cách rõ ràng hơn:
+A clearer way:
 
 ```java
 long offset = Math.multiplyExact((long) page, (long) pageSize);
 ```
 
-Sau đó vẫn phải kiểm tra offset nằm trong phạm vi được phép. Không chỉ dựa vào việc phép nhân chưa tràn.
+You must still check that `offset` falls within the permitted bound. Do not stop merely at preventing arithmetic overflow.
 
-### Offset sâu vẫn có thể tốn chi phí
+### Deep Offsets Can Still Be Expensive
 
-Ngay cả khi chỉ trả 20 dòng, truy vấn ở offset lớn có thể phải xử lý nhiều dữ liệu trước đó. Giới hạn offset là một phần kiểm soát tài nguyên, không chỉ một biện pháp tránh tràn số.
+Even when returning only 20 rows, a query at a large offset may still have to scan through lots of preceding data. Limiting offset is a resource-control measure, not just overflow prevention.
 
-Với dữ liệu lớn, cân nhắc phân trang theo khóa tiếp nối có thứ tự ổn định. Token hoặc khóa tiếp nối cũng phải được kiểm tra, gắn với bộ lọc và phạm vi truy cập tương ứng.
+For large datasets, consider keyset pagination with a stable ordering. Continuation tokens or keys must likewise be validated and tied to the matching filters and access scope.
 
-`RowBounds` không mặc nhiên có nghĩa SQL đã được viết lại thành phân trang tối ưu tại cơ sở dữ liệu. Cần kiểm tra cơ chế phân trang thực tế của ứng dụng.
+`RowBounds` does not automatically mean SQL is rewritten into efficient database pagination. Always verify the application's actual pagination mechanism.
 
-## 5. Chuẩn hóa chuỗi có giới hạn và có chính sách
+## 5. Bounded, Policy-Driven String Normalization
 
-### 5.1. Giới hạn thô trước, giới hạn nội dung sau
+### 5.1. Raw Bound First, Content Bound Second
 
-Một quy trình phù hợp cho từ khóa:
+A sound flow for keywords:
 
 ```text
-Kiểm tra kích thước chuỗi thô
-    → bỏ khoảng trắng đầu/cuối theo chính sách
-    → xác định chuỗi rỗng có nghĩa gì
-    → kiểm tra độ dài nội dung
-    → tạo giá trị tìm kiếm
+Check raw string size
+    → trim leading/trailing whitespace per policy
+    → decide what an empty string means
+    → check content length
+    → construct search value
 ```
 
-Giới hạn thô ngăn ứng dụng xử lý một chuỗi rất lớn chỉ để sau cùng còn một ký tự. Tuy nhiên, kiểm tra trong service không thay thế giới hạn kích thước request ở lớp tiếp nhận; dữ liệu có thể đã được tải vào bộ nhớ trước khi service được gọi.
+The raw bound prevents processing a massive string only to end up with a single character. Still, service-layer checks do not replace request-size limits at the ingress layer; the data may already have been loaded into memory before the service is invoked.
 
-### 5.2. Phân biệt độ dài Java, ký tự và byte
+### 5.2. Distinguish Java Length, Characters, and Bytes
 
-`String.length()` đo đơn vị UTF-16. Một ký tự ngoài BMP có thể dùng hai đơn vị. `codePointCount` đếm code point, nhưng cũng không đồng nghĩa số cụm ký tự mà người dùng nhìn thấy.
+`String.length()` counts UTF-16 code units. A character outside the BMP can occupy two units. `codePointCount` counts Unicode code points, which still is not identical to user-perceived grapheme clusters.
 
-Giới hạn cột cơ sở dữ liệu có thể được diễn giải theo ký tự, byte hoặc quy tắc của kiểu dữ liệu cụ thể. Khi ghi vào một cột giới hạn độ dài, cần thống nhất quy tắc với hệ quản trị đích.
+Database column limits may be defined in characters, bytes, or type-specific rules. When writing into a length-bounded column, align rules with the target database engine.
 
-Ví dụ bài dùng giới hạn thô theo UTF-16 và giới hạn nội dung theo code point. Hai giới hạn được đặt tên riêng để tránh hiểu nhầm.
+This lesson uses a raw bound in UTF-16 units and a content bound in code points. Both bounds are named explicitly to avoid confusion.
 
-### 5.3. Không chuẩn hóa mọi chuỗi theo cùng một cách
+### 5.3. Do Not Normalize Every String the Same Way
 
-- Từ khóa tìm kiếm có thể bỏ khoảng trắng đầu/cuối.
-- Mã định danh có thể phân biệt chữ hoa/thường theo quy tắc nghiệp vụ.
-- Email cần chính sách thống nhất giữa tìm kiếm, ghi và ràng buộc duy nhất.
-- Mật khẩu, token hoặc chữ ký không nên tự bị trim hay đổi hoa/thường.
-- Unicode normalization phải là quyết định có chủ đích, không phải thao tác mặc định cho mọi trường.
+- Search keywords may have leading/trailing whitespace stripped.
+- Identifiers may be case-sensitive per business rules.
+- Emails need a consistent policy across search, writes, and uniqueness constraints.
+- Passwords, tokens, or signatures must not be trimmed or case-folded automatically.
+- Unicode normalization must be a deliberate decision, never a blind default for every field.
 
-Nếu chọn đổi hoa/thường cho một khóa kỹ thuật, cần kiểm soát locale và quy tắc so sánh của cơ sở dữ liệu. Đổi thành chữ thường không tự bảo đảm mọi dạng Unicode trở nên tương đương.
+If changing case on a technical key, account for locale and database collation rules. Lowercasing alone does not guarantee all Unicode forms become equivalent.
 
-## 6. LIKE: bind an toàn chưa đủ xác định nghĩa tìm kiếm
+## 6. LIKE: Safe Binding Alone Does Not Define Search Semantics
 
-Giả sử sản phẩm yêu cầu tìm chuỗi con theo nghĩa đen. Người dùng nhập `%` không có nghĩa họ yêu cầu một wildcard khớp mọi chuỗi.
+Suppose the product requires literal substring search. A user typing `%` does not mean they are asking for a wildcard matching every string.
 
-Có thể chọn ký tự escape `!`:
+You can choose an escape character `!`:
 
 ```java
 String pattern = "%" + keyword
@@ -173,61 +173,61 @@ String pattern = "%" + keyword
     .replace("_", "!_") + "%";
 ```
 
-SQL PostgreSQL tương ứng:
+Matching PostgreSQL SQL:
 
 ```sql
 email LIKE ? ESCAPE '!'
 ```
 
-Thứ tự escape quan trọng: escape chính ký tự `!` trước khi thêm nó trước `%` và `_`.
+Escaping order matters: escape `!` itself before prefixing `%` and `_` with it.
 
-Nếu đầu vào là `ab%cd`, pattern chứa wildcard do ứng dụng thêm ở hai đầu, còn dấu `%` bên trong được tìm như ký tự dữ liệu.
+If the input is `ab%cd`, the pattern has wildcards added by the application at both ends, while the inner `%` is matched as a literal character.
 
-Đây là chuẩn hóa ngữ nghĩa tìm kiếm, khác với chống SQL injection. Vẫn bind pattern bằng `#{keywordPattern}`; không ghép nó trực tiếp vào chuỗi SQL.
+This is search-semantics normalization, distinct from SQL injection prevention. Still bind the pattern via `#{keywordPattern}` rather than splicing it into SQL text.
 
-Cú pháp escape và quy tắc so sánh cần được kiểm thử với hệ quản trị mục tiêu. Tìm `%...%` có thể tốn chi phí; giới hạn độ dài không tự làm truy vấn đó dùng chỉ mục hiệu quả.
+Escape syntax and collation behavior must be tested against the target database. Searches like `%...%` can be expensive; length limits alone do not make leading-wildcard queries use standard indexes efficiently.
 
-## 7. Collection: giới hạn trước khi loại trùng hoặc chia nhóm
+## 7. Collections: Bound Before Deduplicating or Chunking
 
-Với danh sách ID, nên quyết định:
+For an ID list, decide:
 
-1. Có cho phép null collection không?
-2. Danh sách rỗng có nghĩa gì?
-3. Kích thước thô tối đa là bao nhiêu?
-4. Phần tử null, âm hoặc bằng 0 có hợp lệ không?
-5. Có giữ phần tử trùng và thứ tự đầu vào không?
+1. Is a `null` collection permitted?
+2. What does an empty list mean?
+3. What is the maximum raw size?
+4. Are `null`, zero, or negative elements valid?
+5. Are duplicate elements and input order preserved?
 
-### Kiểm tra kích thước thô trước khi loại trùng
+### Check Raw Size Before Deduplicating
 
-Một request gửi 500.000 lần cùng một ID không nên vượt qua giới hạn 200 chỉ vì cuối cùng Set còn một phần tử. Kích thước đầu vào thô vẫn tạo chi phí tiếp nhận và xử lý.
+A request sending the same ID 500,000 times must not bypass a limit of 200 just because a `Set` collapses it down to one element. Raw input size still imposes parsing and processing overhead.
 
-Sau giới hạn, có thể loại trùng bằng `LinkedHashSet` nếu nghiệp vụ chỉ cần tập ID và muốn duy trì thứ tự duyệt ổn định. Thứ tự đó không tự trở thành thứ tự kết quả SQL; cần `ORDER BY` hoặc bước xử lý riêng.
+After checking the bound, you can deduplicate with `LinkedHashSet` if business logic only needs a set of IDs and wants stable iteration order. That order does not automatically control SQL result order; an `ORDER BY` or explicit sorting step is still required.
 
-### Tạo một snapshot đầu vào
+### Create an Input Snapshot
 
-Một bản sao collection tránh việc bên gọi sửa danh sách sau bước kiểm tra nhưng trước hoặc trong lúc MyBatis dựng SQL. Với phần tử là đối tượng có thể thay đổi, bản sao nông chưa bảo đảm trạng thái của từng phần tử ổn định.
+Copying the collection prevents the caller from mutating the list after validation yet before or while MyBatis builds SQL. When elements are mutable objects, a shallow copy does not freeze element state.
 
-### Không dùng chia nhóm để bỏ qua mọi giới hạn
+### Do Not Use Chunking to Bypass All Limits
 
-Chia một triệu ID thành các nhóm nhỏ chỉ xử lý giới hạn câu lệnh, không loại bỏ tổng chi phí. Cần giới hạn tổng request, số nhóm, thời gian xử lý và thiết kế giao dịch/phản hồi nếu chỉ hoàn tất một phần.
+Splitting one million IDs into small batches only works around per-statement parameter limits, not total resource cost. Bound total request size, chunk count, and processing time, and design transaction/response semantics for partial completion.
 
-## 8. Sort và các phần cấu trúc SQL phải là lựa chọn được kiểm soát
+## 8. Sort and SQL Structural Parts Must Be Controlled Choices
 
-Giá trị dữ liệu và định danh SQL có cơ chế khác nhau:
+Data values and SQL identifiers use different mechanisms:
 
 ```xml
 WHERE tenant_id = #{tenantId}
 ```
 
-là bind giá trị. Trong khi:
+binds a value. Meanwhile:
 
 ```xml
 ORDER BY ${sort}
 ```
 
-chèn văn bản vào cú pháp SQL. Không chuyển trực tiếp chuỗi sort của request sang `${...}`.
+splices text into SQL syntax. Never pass a raw request `sort` string straight into `${...}`.
 
-Trong bài, Java chỉ tạo một trong hai khóa `NEWEST`, `ID_ASC`, rồi XML chọn các nhánh cố định:
+In this lesson, Java produces only one of the two keys `NEWEST` or `ID_ASC`, and XML picks fixed branches:
 
 ```xml
 <choose>
@@ -240,15 +240,15 @@ Trong bài, Java chỉ tạo một trong hai khóa `NEWEST`, `ID_ASC`, rồi XML
 </choose>
 ```
 
-Cách này giữ tên cột và hướng sắp xếp trong SQL do người phát triển kiểm soát. Cột ID tạo thứ tự phụ cho những bản ghi có cùng thời điểm; schema cần quy định ý nghĩa và khả năng null của `created_at`.
+This keeps column names and sort directions inside developer-controlled SQL. The `id` column provides a tie-breaker for records sharing the same timestamp; the schema should clarify semantics and nullability of `created_at`.
 
-Nếu bổ sung một lựa chọn sort, phải cập nhật hợp đồng đầu vào, phép chuẩn hóa, nhánh SQL và kiểm thử tương ứng.
+When adding a sort option, update the input contract, normalization, SQL branches, and matching tests together.
 
-## 9. Ví dụ xuyên suốt: từ request tới đối tượng query
+## 9. End-to-End Example: From Request to Query Object
 
-Ví dụ dùng Java 17 trở lên cho record đầu vào. Các lớp dưới đây thuộc package `example`; record chỉ giữ request thô, còn query đã chuẩn hóa là đối tượng riêng.
+This example uses Java 17+ for the input record. The classes below belong to package `example`; the record holds raw request data, while the normalized query is a separate object.
 
-### 9.1. Request thô
+### 9.1. Raw Request
 
 ```java
 package example;
@@ -264,9 +264,9 @@ public record CustomerSearchRequest(
 ) {}
 ```
 
-Record không làm List bên trong bất biến và không tự kiểm tra hợp đồng. Không truyền thẳng record này vào Mapper chỉ vì các trường record không thể gán lại.
+A record does not make the `List` inside it immutable and does not validate contracts on its own. Do not pass this record straight into the Mapper merely because record fields cannot be reassigned.
 
-### 9.2. Đối tượng query đã chuẩn hóa
+### 9.2. Normalized Query Object
 
 ```java
 package example;
@@ -300,9 +300,9 @@ public final class CustomerQuery {
 }
 ```
 
-Constructor có phạm vi package để tập trung việc tạo query vào lớp chuẩn hóa theo quy ước của ví dụ. Đây không phải cơ chế bảo mật tuyệt đối; các thành phần cùng package vẫn phải tôn trọng hợp đồng.
+Package-private constructor centralizes query creation inside the normalizer per the example's convention. This is not an absolute security boundary; components in the same package must still respect the contract.
 
-### 9.3. Bộ chuẩn hóa và kiểm tra
+### 9.3. Normalizer and Validator
 
 ```java
 package example;
@@ -323,25 +323,25 @@ public final class CustomerQueryNormalizer {
     private CustomerQueryNormalizer() {}
 
     public static CustomerQuery normalize(long authorizedTenantId,
-                                           CustomerSearchRequest request) {
+                                          CustomerSearchRequest request) {
         if (authorizedTenantId <= 0) {
-            throw new IllegalArgumentException("Tenant không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenant");
         }
         if (request == null) {
-            throw new IllegalArgumentException("Thiếu yêu cầu tìm kiếm");
+            throw new IllegalArgumentException("Missing search request");
         }
 
         int page = request.page() == null ? 0 : request.page();
         int pageSize = request.pageSize() == null ? 20 : request.pageSize();
         if (page < 0 || page > MAX_PAGE) {
-            throw new IllegalArgumentException("Page ngoài phạm vi");
+            throw new IllegalArgumentException("Page out of range");
         }
         if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
-            throw new IllegalArgumentException("Page size ngoài phạm vi");
+            throw new IllegalArgumentException("Page size out of range");
         }
         long offset = Math.multiplyExact((long) page, (long) pageSize);
         if (offset > MAX_OFFSET) {
-            throw new IllegalArgumentException("Offset vượt giới hạn tìm kiếm");
+            throw new IllegalArgumentException("Offset exceeds search limit");
         }
 
         String pattern = normalizeKeyword(request.keyword());
@@ -358,7 +358,7 @@ public final class CustomerQueryNormalizer {
             return null;
         }
         if (raw.length() > MAX_RAW_KEYWORD_UNITS) {
-            throw new IllegalArgumentException("Từ khóa thô quá dài");
+            throw new IllegalArgumentException("Raw keyword too long");
         }
         String keyword = raw.strip();
         if (keyword.isEmpty()) {
@@ -366,7 +366,7 @@ public final class CustomerQueryNormalizer {
         }
         int points = keyword.codePointCount(0, keyword.length());
         if (points < 2 || points > MAX_KEYWORD_POINTS) {
-            throw new IllegalArgumentException("Độ dài từ khóa không hợp lệ");
+            throw new IllegalArgumentException("Invalid keyword length");
         }
         return "%" + keyword.replace("!", "!!")
             .replace("%", "!%")
@@ -378,13 +378,13 @@ public final class CustomerQueryNormalizer {
             return null;
         }
         if (raw.size() > MAX_RAW_IDS) {
-            throw new IllegalArgumentException("Quá nhiều ID trong yêu cầu");
+            throw new IllegalArgumentException("Too many IDs in request");
         }
         List<Long> snapshot = new ArrayList<>(raw);
         LinkedHashSet<Long> unique = new LinkedHashSet<>();
         for (Long id : snapshot) {
             if (id == null || id <= 0) {
-                throw new IllegalArgumentException("ID phải là số dương");
+                throw new IllegalArgumentException("ID must be positive");
             }
             unique.add(id);
         }
@@ -396,22 +396,22 @@ public final class CustomerQueryNormalizer {
             return "NEWEST";
         }
         if (raw.length() > 32) {
-            throw new IllegalArgumentException("Sort không hợp lệ");
+            throw new IllegalArgumentException("Invalid sort");
         }
         return switch (raw.strip()) {
             case "newest" -> "NEWEST";
             case "id" -> "ID_ASC";
-            default -> throw new IllegalArgumentException("Sort không được hỗ trợ");
+            default -> throw new IllegalArgumentException("Unsupported sort");
         };
     }
 }
 ```
 
-Trong ví dụ, sort rỗng là lỗi, còn sort null nhận mặc định. Từ khóa chỉ khoảng trắng được xem là không có bộ lọc. Những lựa chọn này khác nhau vì hợp đồng đã quy định riêng, không vì một hàm trim chung quyết định thay.
+In this example, an empty `sort` is an error, whereas a `null` `sort` gets the default. A whitespace-only keyword is treated as no filter. These behaviors differ because the contract defines them separately, not because one generic `trim` helper decides for all fields.
 
-Lớp chuẩn hóa được gọi một lần trên request thô. Không đưa `keywordPattern` đã escape quay lại hàm chuẩn hóa từ khóa; làm như vậy sẽ escape lần nữa và thay đổi nghĩa tìm kiếm.
+The normalizer is called once on the raw request. Do not feed an already-escaped `keywordPattern` back into `normalizeKeyword`; doing so would double-escape it and change the search meaning.
 
-## 10. Mapper chỉ nhận query đã chuẩn hóa
+## 10. Mapper Only Accepts the Normalized Query
 
 ### 10.1. Interface
 
@@ -426,7 +426,7 @@ public interface CustomerMapper {
 }
 ```
 
-Giả sử `CustomerRow` là JavaBean có getter/setter phù hợp cho `id`, `email`, `createdAt`. Ví dụ dùng PostgreSQL, với bảng có các cột `id`, `tenant_id`, `email`, `created_at`; kiểu dữ liệu Java của thời gian cần được chọn tương ứng schema.
+Assume `CustomerRow` is a JavaBean with suitable getters/setters for `id`, `email`, and `createdAt`. The example uses PostgreSQL, with a table containing `id`, `tenant_id`, `email`, and `created_at`; choose the Java date/time type to match the schema.
 
 ### 10.2. XML
 
@@ -474,11 +474,11 @@ Giả sử `CustomerRow` là JavaBean có getter/setter phù hợp cho `id`, `em
 </mapper>
 ```
 
-SQL giữ điều kiện tenant ngoài các nhánh tùy chọn. Collection null bỏ bộ lọc ID theo hợp đồng; collection rỗng sinh điều kiện không khớp.
+The SQL keeps the tenant condition outside optional branches. A `null` collection omits the ID filter per contract; an empty collection emits a non-matching condition.
 
-Giới hạn và offset được bind như giá trị theo cú pháp PostgreSQL của ví dụ. Không suy rằng mọi hệ quản trị đều dùng cùng cú pháp phân trang hoặc cùng hỗ trợ vị trí tham số.
+Limit and offset are bound as values using this example's PostgreSQL syntax. Do not assume all database engines share the same pagination syntax or parameter-binding support.
 
-### 10.3. Gọi từ service
+### 10.3. Calling from the Service
 
 ```java
 CustomerQuery query = CustomerQueryNormalizer.normalize(
@@ -489,158 +489,158 @@ CustomerQuery query = CustomerQueryNormalizer.normalize(
 try (SqlSession session = factory.openSession()) {
     List<CustomerRow> rows = session.getMapper(CustomerMapper.class)
         .search(query);
-    // Chuyển rows thành kết quả ứng dụng theo hợp đồng của service.
+    // Map rows into the application result per service contract.
 }
 ```
 
-Đoạn mã giả định `factory` đã được cấu hình, Mapper đã đăng ký và quyền tenant đã được xác minh. Trong Spring Boot, sử dụng Mapper cùng vòng đời session/giao dịch do tích hợp quản lý thay cho việc tự mở session ở ví dụ MyBatis thuần.
+This snippet assumes `factory` is configured, the Mapper is registered, and tenant permission has been verified. In Spring Boot, use the Mapper with integration-managed session/transaction lifecycles instead of opening sessions manually as in the plain MyBatis example.
 
-## 11. Các miền dữ liệu khác cũng cần chuẩn hóa có giới hạn
+## 11. Other Data Domains Also Need Bounded Normalization
 
-### 11.1. Khoảng ngày và thời điểm
+### 11.1. Date and Time Ranges
 
-Một khoảng tìm kiếm cần xác định:
+A search range must specify:
 
-- Có cho phép thiếu đầu hoặc cuối không.
-- Dùng ngày lịch hay thời điểm tuyệt đối.
-- Múi giờ dùng để chuyển đổi từ ngày của người dùng.
-- Đầu khoảng có bao gồm và cuối khoảng có loại trừ không.
-- Độ dài khoảng tối đa.
+- Whether an open start or end is permitted.
+- Whether it uses calendar dates or absolute instants.
+- Which time zone converts user-supplied dates.
+- Whether the start is inclusive and the end is exclusive.
+- Maximum range span.
 
-Ví dụ với ngày lịch:
+Example with calendar dates:
 
 ```java
 if (from == null || until == null || !from.isBefore(until)) {
-    throw new IllegalArgumentException("Khoảng ngày không hợp lệ");
+    throw new IllegalArgumentException("Invalid date range");
 }
 long days = java.time.temporal.ChronoUnit.DAYS.between(from, until);
 if (days > 90) {
-    throw new IllegalArgumentException("Khoảng ngày quá dài");
+    throw new IllegalArgumentException("Date range too long");
 }
 ```
 
-Ở đây `from`, `until` là `LocalDate`, khoảng có dạng `[from, until)`. SQL tương ứng dùng `>=` cho đầu và `<` cho cuối. Khi viết trong XML, ký tự `<` phải được escape thành `&lt;` hoặc đặt trong CDATA phù hợp.
+Here `from` and `until` are `LocalDate`, forming a `[from, until)` interval. Corresponding SQL uses `>=` for the start and `<` for the end. In XML, `<` must be escaped as `&lt;` or wrapped in an appropriate `CDATA` block.
 
-Không coi việc cộng cố định 24 giờ luôn tương đương ngày lịch tiếp theo ở mọi múi giờ. Chọn kiểu và phép chuyển đổi theo ý nghĩa của trường.
+Do not assume adding a fixed 24 hours always equals the next calendar day across all time zones. Pick types and conversions matching the field's semantics.
 
-### 11.2. Số tiền và số thập phân
+### 11.2. Money and Decimals
 
-Với `BigDecimal`, xác định miền giá trị, precision, scale và chính sách làm tròn. Không âm thầm cắt phần thập phân nếu nghiệp vụ yêu cầu báo lỗi.
+For `BigDecimal`, define value bounds, precision, scale, and rounding policy. Do not silently truncate fractional digits if business rules require rejecting excess precision.
 
-Ví dụ, `setScale(2, RoundingMode.UNNECESSARY)` thể hiện yêu cầu không được mất phần lẻ vượt scale; trường hợp cần làm tròn phải chọn quy tắc nghiệp vụ cụ thể.
+For instance, `setScale(2, RoundingMode.UNNECESSARY)` enforces that no fractional digits beyond scale 2 are discarded; where rounding is intended, pick the concrete business rounding mode.
 
-Kiểu cột DECIMAL/NUMERIC và ràng buộc cơ sở dữ liệu vẫn cần phù hợp. `TypeHandler` không tự quyết định giới hạn tiền hoặc quy tắc làm tròn cho ứng dụng.
+`DECIMAL`/`NUMERIC` column types and database constraints must still align. `TypeHandler` does not decide monetary limits or rounding rules for the application.
 
-### 11.3. Trạng thái và mã lựa chọn
+### 11.3. Statuses and Choice Codes
 
-Dùng enum hoặc tập lựa chọn cho phép để biểu đạt trạng thái hợp lệ. Nhưng một giá trị thuộc enum chưa chắc được phép dùng làm trạng thái đích ở bước nghiệp vụ hiện tại.
+Use enums or allowlists to represent valid statuses. However, a type-valid enum value is not necessarily a permitted target state at the current workflow step.
 
-Ví dụ `CANCELLED` hợp lệ về kiểu không chứng minh đơn hàng đang giao được phép hủy. Cần kiểm tra chuyển trạng thái, thường kết hợp điều kiện UPDATE và số dòng ảnh hưởng để xử lý cạnh tranh.
+For example, `CANCELLED` being a valid enum does not prove an order in transit may be cancelled. Validate state transitions, typically combining conditional `UPDATE` predicates and affected row counts to handle concurrency.
 
-## 12. Kiểm tra Java phối hợp với SQL và schema
+## 12. Java Checks Coordinate with SQL and Schema
 
-| Lớp | Trách nhiệm trong ví dụ |
+| Layer | Responsibility in This Example |
 |---|---|
-| Lớp tiếp nhận request | Giới hạn kích thước yêu cầu, parse kiểu dữ liệu, định dạng cơ bản |
-| Service/bộ chuẩn hóa | Giới hạn trang, chuỗi, ID; chuẩn hóa; chọn mặc định; gắn phạm vi quyền |
-| Mapper | Truy cập đúng tên tham số, tạo SQL theo hợp đồng, bind giá trị |
-| Hệ quản trị/schema | Kiểu cột, NOT NULL, UNIQUE, khóa ngoại và các ràng buộc phù hợp |
-| Vận hành | Timeout, giới hạn pool, giám sát tài nguyên và truy vấn |
+| Request ingress layer | Request size limits, type parsing, basic formatting |
+| Service / normalizer | Page, string, ID bounds; normalization; defaults; attaching authorized scope |
+| Mapper | Accessing right parameter names, building contract SQL, binding values |
+| Database / schema | Column types, `NOT NULL`, `UNIQUE`, foreign keys, and constraints |
+| Operations | Timeouts, pool limits, resource and query monitoring |
 
-Không bỏ UNIQUE vì service đã kiểm tra trùng. Hai lần ghi đồng thời vẫn có thể cùng vượt qua bước đọc kiểm tra.
+Do not drop `UNIQUE` constraints just because the service checks for duplicates. Concurrent writes can still pass a read-check simultaneously.
 
-Không bỏ kiểm tra phạm vi SQL vì ID đã được xác nhận trước đó. Dữ liệu có thể thay đổi giữa hai thao tác, và quyền truy cập phải được bảo vệ trên đường thực thi cần thiết.
+Do not omit SQL scope checks just because an ID was validated earlier. Data can change between operations, and access scope must be enforced along the required execution path.
 
-Không dùng timeout làm giới hạn đầu vào duy nhất. Một truy vấn tốn tài nguyên trong thời gian trước timeout vẫn có thể ảnh hưởng các công việc khác.
+Do not rely on query timeouts as your only input bound. An expensive query running up until timeout can still degrade other work.
 
-Với thao tác ghi theo tập, nên từ chối tập rỗng hoặc tạo điều kiện không khớp rõ ràng. Đừng để một nhánh `if` bỏ điều kiện ID rồi biến thao tác thành cập nhật toàn bộ tenant.
+For set-based writes, reject empty sets or emit an explicit non-matching condition. Never let an `<if>` branch drop the ID predicate and turn the operation into a tenant-wide update.
 
-## 13. Chuẩn hóa và cache phải dùng cùng ý nghĩa truy vấn
+## 13. Normalization and Caching Must Share Query Semantics
 
-Hai request khác nhau về khoảng trắng có thể được đưa về cùng một query nếu hợp đồng coi chúng tương đương. Điều này làm điều kiện tìm kiếm nhất quán hơn, nhưng không tự bảo đảm cache hit.
+Two requests differing only in whitespace can be collapsed into the same query when the contract treats them as equivalent. This makes search conditions consistent, though it does not guarantee cache hits on its own.
 
-Nếu ứng dụng có cache riêng, tạo khóa từ tham số đã chuẩn hóa cùng phạm vi truy cập cần thiết. Không dùng một khóa cache chỉ có từ khóa mà bỏ tenant hoặc lựa chọn bộ lọc.
+If the application maintains its own cache, derive the cache key from the normalized parameters along with the required access scope. Never build a cache key from the keyword alone while omitting tenant or filter choices.
 
-Với MyBatis, SQL và giá trị bind tham gia vào cơ chế khóa cache theo cấu hình. Không sửa đối tượng query sau khi nó đã được dùng để dựng SQL hoặc các cấu trúc dẫn xuất rồi kỳ vọng mọi thứ tự đồng bộ lại.
+In MyBatis, SQL and bound values participate in cache keys as configured. Do not mutate a query object after it has been used to build SQL or derived structures expecting everything to re-sync automatically.
 
-Snapshot và collection không sửa được giúp ổn định trạng thái trong một lần gọi. Chúng không thay thế chính sách làm mới cache hoặc bảo đảm dữ liệu luôn mới nhất trước mọi nguồn ghi.
+Snapshots and unmodifiable collections stabilize state within a single call. They do not replace cache invalidation policies or guarantee fresh data across external writers.
 
-## 14. Lỗi đầu vào cần được báo rõ và có giới hạn log
+## 14. Input Errors Should Be Reported Clearly with Bounded Logging
 
-Ví dụ lỗi phù hợp:
+Appropriate error messages:
 
 ```text
-pageSize phải nằm trong khoảng cho phép
-Danh sách ID vượt số phần tử tối đa
-Sort không được hỗ trợ
-Khoảng ngày vượt giới hạn tìm kiếm
+pageSize must be within the allowed range
+ID list exceeds maximum element count
+Unsupported sort
+Date range exceeds search limit
 ```
 
-Không cần đưa nguyên một từ khóa hàng megabyte hoặc toàn bộ danh sách ID vào thông báo lỗi. Có thể ghi nhận tên trường, loại vi phạm, kích thước và mã theo dõi phù hợp.
+Do not embed a megabyte-long keyword or an entire ID list into error messages. Log the field name, violation type, size, and an appropriate correlation ID instead.
 
-Phân biệt lỗi đầu vào với lỗi thực thi:
+Distinguish input errors from execution failures:
 
 ```text
-pageSize = -1 → từ chối trước Mapper
+pageSize = -1 → reject before Mapper
 
-Database timeout → sự cố thực thi, không được đổi thành “không có kết quả”
+Database timeout → execution failure; must not be turned into "no results"
 ```
 
-Nếu chuẩn hóa thay đổi đầu vào theo chính sách sản phẩm, nên có cách phản ánh các giá trị hiệu lực cần thiết như kích thước trang. Không để người gọi phải suy đoán vì sao số kết quả khác yêu cầu.
+If normalization modifies an input per product policy, reflect the effective values (such as actual page size) in the response. Do not force callers to guess why the returned count differs from what they asked for.
 
-## 15. Kiểm thử giới hạn và chuẩn hóa
+## 15. Testing Limits and Normalization
 
-Các phép thử đơn vị phù hợp cho bộ chuẩn hóa:
+Useful unit tests for the normalizer:
 
-| Tình huống | Kết quả dự kiến theo ví dụ |
+| Scenario | Expected Outcome per Example |
 |---|---|
-| Thiếu request | Báo lỗi |
-| Page/pageSize null | Dùng 0 và 20 |
-| Page âm hoặc pageSize bằng 0 | Báo lỗi trước Mapper |
-| PageSize bằng 100 và 101 | Giá trị biên hợp lệ; vượt biên bị từ chối |
-| Offset vượt giới hạn dù page hợp lệ | Báo lỗi |
-| Keyword null hoặc chỉ khoảng trắng | Pattern null |
-| Keyword chỉ có một code point | Báo lỗi |
-| Keyword có `%`, `_`, `!` | Escape theo chính sách literal LIKE |
-| Keyword quá dài trước trim | Bị từ chối trước bước xử lý tiếp |
-| List null và List rỗng | Giữ hai ý nghĩa khác nhau |
-| List chứa null, 0 hoặc ID âm | Báo lỗi |
-| List có ID trùng | Loại trùng theo thứ tự duyệt |
-| List thô quá lớn nhưng cùng một ID | Vẫn báo lỗi theo giới hạn thô |
-| Bên gọi sửa List sau normalize | Query không đổi tập ID đã chụp |
-| Sort không nằm trong tập cho phép | Báo lỗi |
+| Missing request | Throws error |
+| `null` `page`/`pageSize` | Defaults to `0` and `20` |
+| Negative `page` or `pageSize` `0` | Throws error before Mapper |
+| `pageSize` `100` vs. `101` | Boundary passes; over-limit rejected |
+| `offset` exceeds limit even with valid `page` | Throws error |
+| `null` or whitespace-only keyword | `null` pattern |
+| Single code-point keyword | Throws error |
+| Keyword with `%`, `_`, `!` | Escaped per literal `LIKE` policy |
+| Keyword too long before trimming | Rejected before further processing |
+| `null` List vs. empty List | Preserves both distinct meanings |
+| List containing `null`, `0`, or negative ID | Throws error |
+| List with duplicate IDs | Deduplicated preserving iteration order |
+| Raw list too large even with one repeated ID | Still rejected by raw limit |
+| Caller mutates List after `normalize` | Query retains original snapshotted IDs |
+| `sort` outside allowed set | Throws error |
 
-Sau đó cần kiểm thử tích hợp Mapper:
+Follow with Mapper integration tests:
 
-- Query rỗng ID không lấy toàn bộ tenant.
-- Dữ liệu tenant khác không xuất hiện dù ID được đưa vào đầu vào.
-- Pattern đã escape tìm ký tự `%`/`_` theo nghĩa đen như hợp đồng.
-- Thứ tự và phân trang ổn định trên dữ liệu thử nghiệm, bao gồm thời điểm tạo trùng nhau.
-- SQL có đúng nhánh động và số lượng tham số tương ứng.
-- Giới hạn thực tế không vượt khả năng driver/hệ quản trị.
+- Query with empty IDs does not fetch the whole tenant.
+- Another tenant's data never appears even if its IDs are passed in input.
+- Escaped pattern matches literal `%`/`_` per contract.
+- Ordering and pagination remain stable on test data, including tied timestamps.
+- SQL emits the expected dynamic branches and parameter count.
+- Practical limits work within driver/database limits.
 
-Mock Mapper có thể chứng minh đầu vào sai bị từ chối trước lời gọi. Nó không chứng minh cú pháp `ESCAPE`, `LIMIT/OFFSET`, ánh xạ kết quả hoặc điều kiện tenant đúng khi chạy thật.
+Mocking the Mapper proves invalid input is rejected before the call. It does not prove `ESCAPE`, `LIMIT`/`OFFSET`, result mapping, or tenant conditions work properly at runtime.
 
-Khi các kiểm tra phù hợp đã đạt, không cần dùng mọi trường hợp biên làm lý do chạy truy vấn tải lớn trên môi trường dùng chung. Phép đo hiệu năng cần một kế hoạch và dữ liệu thử nghiệm riêng.
+Once functional checks pass, do not use every boundary case as an excuse to run heavy load queries in shared environments. Performance testing requires its own plan and dataset.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Vì sao `#{...}` không ngăn một pageSize quá lớn gây tốn tài nguyên?
-2. Vì sao kiểm tra kích thước List sau khi loại trùng có thể bỏ sót đầu vào quá lớn?
-3. `long offset = page * pageSize` có luôn tránh được tràn số không?
-4. Escape `%` và `_` trong LIKE có phải cùng việc với chống SQL injection không?
-5. Vì sao không nên trim mọi trường, bao gồm mật khẩu và token?
-6. Tenant có trong request có được coi là đã phân quyền chỉ vì giá trị là số dương không?
-7. Query bất biến có tự làm cache luôn đúng và dữ liệu luôn mới không?
+1. Why does `#{...}` not stop an oversized `pageSize` from consuming excessive resources?
+2. Why might checking `List` size only after deduplication let an oversized input slip through?
+3. Does `long offset = page * pageSize` always prevent arithmetic overflow?
+4. Is escaping `%` and `_` in `LIKE` the same thing as preventing SQL injection?
+5. Why should you not trim every field, including passwords and tokens?
+6. Should a `tenantId` from a request be considered authorized simply because it is positive?
+7. Does an immutable query automatically make caches always accurate and data always fresh?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Bind giữ giá trị ở vai trò dữ liệu, không quyết định giới hạn số dòng hoặc chi phí truy vấn.
-2. Đầu vào có thể rất lớn nhưng cùng một giá trị; chi phí tiếp nhận và xử lý vẫn tồn tại trước khi loại trùng.
-3. Không. Nếu hai toán hạng là int, phép nhân có thể tràn trước khi gán. Cần chuyển kiểu trước và kiểm tra giới hạn.
-4. Không. Escape LIKE xác định wildcard là dữ liệu hay mẫu; bind SQL giải quyết cách đưa giá trị vào câu lệnh. Cần cả hai theo đúng mục tiêu.
-5. Các trường có ngữ nghĩa khác nhau; trim hoặc đổi hoa/thường có thể làm mất giá trị gốc cần được giữ chính xác.
-6. Không. Kiểm tra miền giá trị không thay thế xác thực và phân quyền phạm vi dữ liệu.
-7. Không. Nó chỉ giúp đầu vào ổn định; khóa cache, cơ chế làm mới và nguồn dữ liệu còn cần thiết kế riêng.
+1. Binding keeps the value as data; it does not enforce row limits or query cost.
+2. Input can be huge while repeating one value; reception and processing costs still occur before deduplication.
+3. No. If both operands are `int`, multiplication can overflow before assignment. Cast first and enforce bounds.
+4. No. `LIKE` escaping controls whether wildcards act as data or pattern operators; SQL binding controls how values enter the statement. Both are needed for their own purposes.
+5. Fields have different semantics; trimming or case-folding can corrupt values that must be preserved verbatim.
+6. No. Range validation does not replace authentication and data-scope authorization.
+7. No. It only stabilizes inputs; cache keys, invalidation mechanisms, and data sources still require dedicated design.
 
-Một Mapper dễ sử dụng nên nhận tham số đã có giới hạn, kiểu và ý nghĩa rõ ràng. Chuẩn hóa theo hợp đồng, gắn phạm vi được phép và giữ SQL bind nhất quán sẽ giúp các thao tác đọc/ghi có thể dự đoán, chẩn đoán và kiểm thử trước khi mở rộng sang cache, batch hoặc tối ưu truy vấn.
+A well-designed Mapper should receive parameters with clear bounds, types, and semantics. Normalizing per contract, attaching authorized scope, and keeping SQL binding consistent make read/write operations predictable, diagnosable, and testable before expanding to caching, batching, or query tuning.

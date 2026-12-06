@@ -1,40 +1,40 @@
-# Đọc danh sách lớn theo từng phần mà không rò rỉ kết nối
+# Reading Large Lists in Chunks Without Leaking Connections
 
-## Mục tiêu thực hành
+## Practice objective
 
-Trong JDBC, `DataSource` cấp `Connection`, `PreparedStatement` thực thi SQL tham số hóa và `ResultSet` cho phép đọc các hàng truy vấn. Với vài chục bản ghi, việc ánh xạ toàn bộ kết quả thành một `List` thường đơn giản. Nhưng với **hàng trăm nghìn hoặc hàng triệu dòng**, cách làm thiếu kiểm soát dễ tạo hai vấn đề đối lập:
+In JDBC, `DataSource` provides `Connection`, `PreparedStatement` runs parameterized SQL, and `ResultSet` lets us read query rows. With a few dozen records, mapping the entire result into a `List` is straightforward. With **hundreds of thousands or millions of rows**, however, uncontrolled approaches easily cause two opposite problems:
 
-- **Giữ quá nhiều dữ liệu trong heap:** đọc toàn bộ `ResultSet` vào `List`/`Map`, dẫn đến áp lực bộ nhớ và GC, thậm chí `OutOfMemoryError`.
-- **Giữ kết nối quá lâu hoặc làm rò rỉ:** đưa `ResultSet`/stream JDBC ra khỏi repository, quên đóng `Connection` khi exception, hoặc giữ cursor/transaction trong lúc ghi tệp hay chờ HTTP client chậm.
+- **Holding too much data in the heap:** loading the entire `ResultSet` into a `List`/`Map`, causing memory pressure, heavy GC, or even `OutOfMemoryError`.
+- **Holding connections too long or leaking them:** exposing a `ResultSet`/JDBC stream outside the repository, forgetting to close `Connection` on exceptions, or keeping cursors/transactions open while writing files or waiting on slow HTTP clients.
 
-Trong bài thực hành tổng hợp này, chúng ta sẽ xây một quy trình **đọc đơn hàng theo từng trang, xuất CSV và trả lại connection cho pool ngay sau mỗi truy vấn**. Mã được chia theo trách nhiệm:
+In this integrated practice lab, we build a pipeline to **read orders page by page, export CSV, and return the connection to the pool immediately after each query**. Code is separated by responsibility:
 
-1. `OrderPageRepository` chỉ truy cập database và trả **DTO tách rời JDBC**.
-2. `OrderExportService` chỉ điều phối các trang và ghi dữ liệu ra một `Writer` do caller sở hữu.
-3. Tầng chạy job cấp `DataSource`, quản lý tệp đích, giới hạn số job đồng thời và theo dõi tiến độ.
+1. `OrderPageRepository` only accesses the database and returns **JDBC-detached DTOs**.
+2. `OrderExportService` only orchestrates pages and writes output to a caller-owned `Writer`.
+3. The job runner supplies `DataSource`, manages target files, limits concurrent jobs, and tracks progress.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Áp dụng **keyset pagination** bằng `WHERE order_id > ?` và `ORDER BY order_id`.
-- Giới hạn cả **số hàng trên mỗi trang** và số công việc đang thực thi.
-- Giải thích chính xác ai sở hữu `Connection`, `PreparedStatement`, `ResultSet` và `Writer`.
-- Dùng `try-with-resources` để trả connection trong cả đường thành công và khi lỗi.
-- Phân biệt **cursor/transaction sống lâu** với **đọc một trang rồi đóng connection**.
-- Kiểm thử các trường hợp không có dữ liệu, trang cuối ngắn, lỗi giữa quá trình xuất và connection pool nhỏ.
-- Nhận diện các giới hạn về tính nhất quán của dữ liệu khi nhiều trang được đọc ở những transaction khác nhau.
+- Apply **keyset pagination** using `WHERE order_id > ?` and `ORDER BY order_id`.
+- Bound both **rows per page** and concurrent running jobs.
+- Explain clearly who owns `Connection`, `PreparedStatement`, `ResultSet`, and `Writer`.
+- Use `try-with-resources` to return connections on both success and failure paths.
+- Contrast a **long-lived cursor/transaction** against **reading one page and closing the connection**.
+- Test empty datasets, short final pages, mid-export failures, and small connection pools.
+- Recognize data-consistency limits when multiple pages are read across separate transactions.
 
-## 1. Bài toán: xuất danh sách đơn hàng rất lớn
+## 1. Problem statement: exporting a very large order list
 
-Giả sử dịch vụ quản trị cần xuất các đơn hàng vào CSV. Tập dữ liệu có thể lên tới vài triệu dòng. Mỗi đơn hàng có:
+Suppose an admin service needs to export orders to CSV. The dataset can reach several million rows. Each order has:
 
-| Cột | Kiểu minh họa | Vai trò |
+| Column | Illustrative type | Role |
 | --- | --- | --- |
-| `order_id` | `BIGINT`, khóa chính | Cursor tiến trang |
-| `customer_ref` | `VARCHAR(80)` | Mã khách hàng |
-| `status` | `VARCHAR(30)` | Trạng thái đơn |
-| `total_amount` | `DECIMAL(18,2)` | Giá trị đơn hàng |
+| `order_id` | `BIGINT`, primary key | Pagination cursor |
+| `customer_ref` | `VARCHAR(80)` | Customer reference |
+| `status` | `VARCHAR(30)` | Order status |
+| `total_amount` | `DECIMAL(18,2)` | Order amount |
 
-Một schema minh họa cho **PostgreSQL 10+**:
+An illustrative schema for **PostgreSQL 10+**:
 
 ```sql
 CREATE TABLE export_orders (
@@ -44,7 +44,7 @@ CREATE TABLE export_orders (
     total_amount DECIMAL(18, 2) NOT NULL
 );
 
--- Dữ liệu thử nghiệm; ID dương, duy nhất, không sửa sau khi tạo.
+-- Test data; positive, unique IDs, immutable after creation.
 INSERT INTO export_orders
     (customer_ref, status, total_amount)
 VALUES
@@ -55,30 +55,30 @@ VALUES
     ('KH-005', 'PAID', 420000.00);
 ```
 
-Không chạy các câu DDL hoặc thao tác dọn dữ liệu thiếu điều kiện trong database sản xuất. Bảng và dữ liệu minh họa nên nằm trong một schema/database **chuyên dành cho thực hành**. Các DBMS khác dùng cú pháp identity khác nhau; phần Java bên dưới minh họa SQL phân trang có `LIMIT ?` của PostgreSQL/MySQL.
+Never run DDL or unguarded cleanup queries against a production database. Keep illustrative tables and data in a schema/database **dedicated to practice**. Different DBMSs use different identity syntax; the Java code below illustrates pagination SQL using PostgreSQL/MySQL `LIMIT ?`.
 
-### 1.1. Yêu cầu chức năng và phi chức năng
+### 1.1. Functional and non-functional requirements
 
-| Yêu cầu | Điều kiện đạt |
+| Requirement | Acceptance condition |
 | --- | --- |
-| Lấy đủ các hàng trong phạm vi đã chọn | Không bỏ sót/đọc trùng do thuật toán phân trang khi khóa ổn định và nguồn dữ liệu không thay đổi |
-| Không tải toàn bộ dữ liệu vào JVM | Mỗi truy vấn trả tối đa `pageSize` hàng |
-| Không rò rỉ connection | Mọi lần mượn connection đều có đường đóng, kể cả khi SQL hoặc consumer lỗi |
-| Không giữ connection khi consumer chậm | Repository đóng JDBC resources **trước** khi caller ghi trang ra CSV |
-| Chống SQL injection ở dữ liệu động | `PreparedStatement` gắn các tham số `afterId`, `upperId`, `pageSize` |
-| Thứ tự xác định | `ORDER BY order_id` trên khóa duy nhất |
-| Có thể dừng khi lỗi | Ngoại lệ được truyền, tệp chưa hoàn tất không bị xem là thành công |
-| Không chiếm hết pool | Giới hạn số job đồng thời, quan sát acquire/hold time |
-| Biết giới hạn snapshot | Phân trang nhiều connection không mặc nhiên có cùng snapshot nhất quán |
+| Retrieve all rows in selected range | No skipped or duplicated rows from pagination when keys are stable and source data does not change |
+| Never load entire dataset into JVM | Each query returns at most `pageSize` rows |
+| Zero connection leaks | Every borrowed connection has a guaranteed close path, even if SQL or consumer fails |
+| Never hold connection across slow consumer | Repository closes JDBC resources **before** caller writes the page to CSV |
+| Prevent SQL injection on dynamic inputs | `PreparedStatement` binds `afterId`, `upperId`, and `pageSize` |
+| Deterministic order | `ORDER BY order_id` on a unique key |
+| Fail cleanly on error | Exceptions propagate; incomplete files are never treated as valid output |
+| Avoid starving the pool | Limit concurrent jobs; observe acquire/hold durations |
+| Understand snapshot limits | Multi-connection pagination does not automatically share a consistent snapshot |
 
-**Phạm vi bài tập:** `order_id` là số dương, duy nhất, không được cập nhật; `customer_ref`/`status` không NULL; `total_amount` dùng `BigDecimal`. Đây là giả định cần ghi thành contract, không suy từ tên cột.
+**Lab assumptions:** `order_id` is positive, unique, and immutable; `customer_ref`/`status` are non-NULL; `total_amount` uses `BigDecimal`. Make these explicit parts of your contract rather than inferring them from column names.
 
-## 2. Phản ví dụ: cách làm tưởng đơn giản nhưng nguy hiểm
+## 2. Anti-patterns: deceptively simple yet dangerous code
 
-### 2.1. Đọc toàn bộ ResultSet vào bộ nhớ
+### 2.1. Loading the entire ResultSet into memory
 
 ```java
-// PHẢN VÍ DỤ: không phù hợp dữ liệu rất lớn.
+// ANTI-PATTERN: unsuitable for very large datasets.
 List<OrderRow> all = new ArrayList<>();
 
 try (Connection c = dataSource.getConnection();
@@ -92,15 +92,15 @@ try (Connection c = dataSource.getConnection();
     }
 }
 
-writeCsv(all); // Heap vẫn giữ tất cả OrderRow.
+writeCsv(all); // Heap still holds every OrderRow.
 ```
 
-`OrderRow`, `mapRow` và `writeCsv` ở đây là các hàm/kiểu giả định để minh họa. Dù code **đóng connection đúng**, nó vẫn có thể làm cạn heap nếu `all` chứa hàng triệu object, chuỗi và giá trị số.
+`OrderRow`, `mapRow`, and `writeCsv` are hypothetical helpers here for illustration. Even though the code **closes the connection properly**, it can still exhaust the heap if `all` holds millions of objects, strings, and numbers.
 
-### 2.2. Trả ResultSet ra ngoài khi Connection đã đóng
+### 2.2. Returning a ResultSet after closing the Connection
 
 ```java
-// PHẢN VÍ DỤ: ResultSet bị ràng buộc vào Statement/Connection.
+// ANTI-PATTERN: ResultSet is bound to Statement/Connection.
 public ResultSet findOrdersUnsafe() throws SQLException {
     try (Connection c = dataSource.getConnection();
          PreparedStatement ps = c.prepareStatement(
@@ -108,15 +108,15 @@ public ResultSet findOrdersUnsafe() throws SQLException {
         return ps.executeQuery();
     }
 }
-// Caller nhận ResultSet sau khi ps và c đã đóng.
+// Caller receives ResultSet after ps and c are already closed.
 ```
 
-Không nên sửa bằng cách **bỏ `close()`**: khi đó caller không có đủ reference hoặc hợp đồng rõ để trả statement/connection về pool. Một số driver có thể buffer kết quả và tình cờ cho phép đọc thêm trong tình huống cụ thể, nhưng **đó không phải lời hứa có thể dựa vào**.
+Do not “fix” this by **dropping `close()`**: then the caller lacks references or a clear contract to return statements and connections to the pool. A driver might buffer results and make reading appear to work in one test case, yet **you cannot rely on that behavior**.
 
-### 2.3. Ghi dữ liệu ra mạng trong lúc giữ ResultSet sống
+### 2.3. Writing over the network while keeping a ResultSet alive
 
 ```java
-// PHẢN VÍ DỤ: connection bị giữ theo tốc độ mạng.
+// ANTI-PATTERN: connection stays held at network speed.
 try (Connection c = dataSource.getConnection();
      PreparedStatement ps = c.prepareStatement(
          "SELECT order_id, customer_ref FROM export_orders");
@@ -128,11 +128,11 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-`sendToSlowHttpClient` là hàm giả định. Nếu một client nhận dữ liệu quá chậm, `Connection` vẫn được tính là **active** cho đến khi vòng lặp hoàn tất. Với 20 request xuất file và pool 10 connections, nhiều request khác có thể phải đợi hoặc gặp timeout, dù bản thân SQL khá nhanh.
+`sendToSlowHttpClient` is a hypothetical method. If a client reads slowly, the `Connection` remains **active** for the entire loop. With 20 export requests and a 10-connection pool, other requests block or time out even though the SQL itself was fast.
 
-## 3. Lựa chọn: phân trang theo khóa thay vì OFFSET sâu
+## 3. Choice: keyset pagination instead of deep OFFSET
 
-Một phương án phân trang phổ biến là:
+A common pagination approach is:
 
 ```sql
 SELECT order_id, customer_ref, status, total_amount
@@ -141,9 +141,9 @@ SELECT order_id, customer_ref, status, total_amount
  LIMIT ? OFFSET ?;
 ```
 
-Khi `OFFSET` tăng rất lớn, DBMS có thể phải duyệt/loại bỏ nhiều hàng để lấy trang phía sau; chi phí thực tế phụ thuộc index và execution plan. Ngoài ra, nếu một hàng được chèn/xóa trước ranh giới giữa hai lần gọi, vị trí OFFSET có thể dịch chuyển làm trùng hoặc bỏ sót.
+As `OFFSET` grows large, the DBMS may scan and discard many rows to reach later pages; actual cost depends on indexes and execution plans. Furthermore, if a row is inserted or deleted before the boundary between calls, OFFSET positions shift, causing duplicates or skipped rows.
 
-**Keyset pagination** dùng khóa cuối đã xử lý:
+**Keyset pagination** tracks the last processed key:
 
 ```sql
 SELECT order_id, customer_ref, status, total_amount
@@ -154,46 +154,46 @@ SELECT order_id, customer_ref, status, total_amount
  LIMIT ?;
 ```
 
-Ba tham số lần lượt là:
+The three parameters are:
 
-1. `afterId`: ID cuối đã xử lý xong.
-2. `upperId`: ID cao nhất được chọn làm ranh giới đầu job.
-3. `pageSize`: số hàng tối đa cần đọc trong trang.
+1. `afterId`: last processed ID.
+2. `upperId`: highest ID chosen as the boundary at job start.
+3. `pageSize`: maximum rows to fetch per page.
 
-Ví dụ với khóa `[10,20,30,40,50,60,70]` và `pageSize=3`:
+Example with keys `[10,20,30,40,50,60,70]` and `pageSize=3`:
 
-| Lượt | `afterId` đầu lượt | Các ID đọc được | `afterId` lượt sau |
+| Turn | Starting `afterId` | IDs read | Next `afterId` |
 | --- | ---: | --- | ---: |
 | 1 | 0 | 10, 20, 30 | 30 |
 | 2 | 30 | 40, 50, 60 | 60 |
 | 3 | 60 | 70 | 70 |
-| 4 | 70 | Rỗng | Kết thúc |
+| 4 | 70 | Empty | Done |
 
-Với cursor theo một ID bất biến, một lần chèn thêm hàng ID 15 sau khi đã xử lý 30 **không làm hàng 30 bị lặp** do dịch OFFSET. Tuy nhiên, hàng ID 15 mới commit muộn cũng **sẽ không được lấy ở các trang sau**. Thuật toán có thứ tự ổn định không đồng nghĩa snapshot đầy đủ tại một thời điểm.
+With a cursor on an immutable ID, inserting ID 15 after processing 30 **does not cause row 30 to repeat** from OFFSET drift. However, late-committed ID 15 **will not be picked up** in later pages either. Deterministic ordering does not equal a full point-in-time snapshot.
 
-### 3.1. Vì sao có upperId?
+### 3.1. Why use `upperId`?
 
-Một job export chạy lâu có thể gặp nhiều đơn hàng mới. Nếu không có điểm dừng, nó có thể tiếp tục đi theo các ID mới được thêm, khiến thời gian xử lý khó dự đoán. Ta lấy:
+A long-running export job may encounter newly arriving orders. Without an upper bound, it could keep chasing newly inserted IDs, making runtime unpredictable. At job start we query:
 
 ```sql
 SELECT MAX(order_id) FROM export_orders;
 ```
 
-lúc bắt đầu job, rồi chỉ đọc `order_id <= upperId`.
+and then read only `order_id <= upperId`.
 
-Đây là **high watermark theo khóa**, không phải snapshot transactional: một transaction khác có thể commit muộn hàng ID nhỏ hơn `upperId`; hàng cũ cũng có thể bị cập nhật/xóa. Muốn báo cáo tài chính nhất quán tại một thời điểm, cần cơ chế snapshot/isolation hoặc vật hóa một tập ID/dữ liệu bất biến phù hợp DBMS, chứ không chỉ `MAX(id)`.
+This is a **key high-watermark**, not a transactional snapshot: another transaction could still commit a late row with an ID below `upperId`, and older rows can be updated or deleted. For point-in-time consistent financial reports, use proper DBMS snapshots/isolation or materialize an immutable ID set/dataset rather than relying solely on `MAX(id)`.
 
-### 3.2. Thứ tự và kiểu khóa
+### 3.2. Ordering and key properties
 
-- `order_id` phải **duy nhất** để cursor không bỏ sót hàng có cùng giá trị sort.
-- Nếu sort theo `created_at` không duy nhất, cần cursor gồm `(created_at, order_id)` và điều kiện tiến trang tương ứng.
-- Nếu khóa bị thay đổi trong quá trình export, một hàng có thể xuất hiện lại hoặc biến mất khỏi phạm vi.
-- Nếu cột sort có `NULL`, phải xác định quy tắc sắp xếp và so sánh phù hợp từng DBMS.
-- Tạo index phù hợp với điều kiện `WHERE` và `ORDER BY`; khóa chính `order_id` thường có index hỗ trợ, nhưng vẫn nên xem execution plan.
+- `order_id` must be **unique** so the cursor never skips rows sharing a sort value.
+- When sorting by a non-unique `created_at`, use a composite cursor `(created_at, order_id)` with matching keyset predicates.
+- If the sort key mutates during export, rows can reappear or vanish from the range.
+- If a sort column allows `NULL`, explicitly define null ordering and comparison semantics for your DBMS.
+- Create indexes matching `WHERE` and `ORDER BY`; primary key `order_id` usually has one, yet still inspect the execution plan.
 
-## 4. Phân chia trách nhiệm và vòng đời tài nguyên
+## 4. Separation of responsibilities and resource lifecycles
 
-Ta dùng hai lớp với boundary rõ ràng.
+We split into two classes with clear boundaries.
 
 ```mermaid
 flowchart TD
@@ -201,29 +201,29 @@ flowchart TD
     B --> C["OrderPageRepository.nextPage()"]
     C --> D["DataSource.getConnection()"]
     D --> E["PreparedStatement + ResultSet"]
-    E --> F["Ánh xạ tối đa pageSize DTO"]
-    F --> G["Đóng ResultSet, Statement, Connection"]
-    G --> H["Trả List<OrderRow> tách rời JDBC"]
-    H --> I["Service ghi CSV vào Writer"]
-    I --> J{"Đã xử lý hết trang?"}
-    J -->|Rồi, còn dữ liệu| C
-    J -->|Hết| K["Caller flush/close và publish output"]
+    E --> F["Map up to pageSize DTOs"]
+    F --> G["Close ResultSet, Statement, Connection"]
+    G --> H["Return JDBC-detached List<OrderRow>"]
+    H --> I["Service writes CSV to Writer"]
+    I --> J{"All pages processed?"}
+    J -->|Not yet, more data| C
+    J -->|Done| K["Caller flushes/closes and publishes output"]
 ```
 
-| Thành phần | Sở hữu | Không sở hữu |
+| Component | Owns | Does not own |
 | --- | --- | --- |
-| `OrderPageRepository` | Connection, statement, result set **mỗi lần truy vấn trang** | Writer/output, tình trạng job đã publish |
-| `OrderExportService` | Cursor trang, thứ tự xuất, mapping từ DTO sang CSV | Connection sau khi repository trả về; việc đóng Writer |
-| Caller/job | DataSource lifecycle theo runtime, Writer/tệp đích, quota và cleanup | ResultSet, statement bên trong repository |
-| Connection pool | Connection vật lý, kiểm tra/reset session, giới hạn cấp kết nối | Quyết định nghiệp vụ đã xuất đủ dữ liệu |
+| `OrderPageRepository` | Connection, statement, result set **per page query** | Writer/output, job publication state |
+| `OrderExportService` | Page cursor, export order, DTO-to-CSV formatting | Connection after repository returns; closing Writer |
+| Caller / job | Runtime `DataSource` lifecycle, Writer/target file, quotas, cleanup | ResultSet or statement inside repository |
+| Connection pool | Physical connections, health/session reset, borrowing limits | Business completion of export |
 
-**Mấu chốt:** thời gian `nextPage()` bao gồm lấy và trả connection. Thời gian ghi trang ra một `Writer` chậm xảy ra **sau** thời điểm connection được trả.
+**Key point:** `nextPage()` duration covers acquiring and returning the connection. Writing the page to a slow `Writer` happens **after** the connection has already been returned.
 
-## 5. Xây OrderPageRepository bằng JDBC thuần
+## 5. Building `OrderPageRepository` with plain JDBC
 
-Ví dụ mã Java 17+ (sử dụng `record` và text block), tương thích với một `DataSource` JDBC mà ứng dụng cấp từ tầng bootstrap. Cú pháp SQL trong ví dụ dùng `LIMIT ?` như PostgreSQL/MySQL; với SQL Server hoặc Oracle, thay giới hạn bằng cú pháp của dialect và kiểm thử thứ tự bind.
+Java 17+ example (using `record` and text blocks), compatible with any JDBC `DataSource` supplied by application bootstrap. The SQL uses `LIMIT ?` as in PostgreSQL/MySQL; for SQL Server or Oracle, swap in dialect pagination syntax and test bind parameter order.
 
-### 5.1. Mã nguồn hoàn chỉnh
+### 5.1. Complete source code
 
 ```java
 import java.math.BigDecimal;
@@ -252,7 +252,7 @@ public final class OrderPageRepository {
         this.dataSource = Objects.requireNonNull(dataSource);
     }
 
-    /** High watermark lấy ở đầu job; không phải snapshot DBMS. */
+    /** High watermark captured at job start; not a DBMS snapshot. */
     public long highestId() throws SQLException {
         String sql = "SELECT MAX(order_id) FROM export_orders";
 
@@ -261,7 +261,7 @@ public final class OrderPageRepository {
              ResultSet rs = ps.executeQuery()) {
 
             if (!rs.next()) {
-                throw new SQLException("MAX() không trả hàng kết quả");
+                throw new SQLException("MAX() returned no result row");
             }
 
             long maxId = rs.getLong(1);
@@ -270,8 +270,8 @@ public final class OrderPageRepository {
     }
 
     /**
-     * Đọc tối đa pageSize hàng thuộc (afterId, upperId].
-     * Connection được đóng trước khi trả List DTO.
+     * Reads at most pageSize rows in (afterId, upperId].
+     * Connection is closed before returning the DTO List.
      */
     public List<OrderRow> nextPage(
             long afterId, long upperId, int pageSize)
@@ -279,12 +279,12 @@ public final class OrderPageRepository {
 
         if (afterId < 0 || upperId < 0 || afterId > upperId) {
             throw new IllegalArgumentException(
-                "Cursor phải thỏa 0 <= afterId <= upperId"
+                "Cursor must satisfy 0 <= afterId <= upperId"
             );
         }
         if (pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
             throw new IllegalArgumentException(
-                "pageSize phải nằm trong [1, "
+                "pageSize must be in [1, "
                     + MAX_PAGE_SIZE + "]"
             );
         }
@@ -319,13 +319,13 @@ public final class OrderPageRepository {
                     BigDecimal amount =
                         rs.getBigDecimal("total_amount");
 
-                    // Theo schema, các cột này NOT NULL.
-                    // Nếu dữ liệu/schema vi phạm contract,
-                    // báo lỗi thay vì âm thầm xuất CSV sai.
+                    // Per schema, these columns are NOT NULL.
+                    // If data/schema violates the contract,
+                    // fail instead of silently exporting corrupt CSV.
                     if (customer == null || status == null
                             || amount == null) {
                         throw new SQLException(
-                            "Thiếu dữ liệu ở order_id=" + id
+                            "Missing data at order_id=" + id
                         );
                     }
 
@@ -336,37 +336,37 @@ public final class OrderPageRepository {
             }
         }
 
-        // Không có ResultSet/Connection trong các OrderRow.
+        // No ResultSet/Connection inside OrderRow instances.
         return List.copyOf(page);
     }
 }
 ```
 
-### 5.2. Vì sao đoạn mã này tránh rò rỉ connection?
+### 5.2. Why does this code prevent connection leaks?
 
-Các lời gọi JDBC được đặt trong `try-with-resources`, nên:
+All JDBC calls sit inside `try-with-resources`, so:
 
-1. Khi `executeQuery()` trả về thành công, `ResultSet` được đóng sau khi đọc xong.
-2. Nếu `rs.next()` hoặc getter ném `SQLException`, Java vẫn cố đóng `ResultSet`.
-3. Khi thoát khối chứa `PreparedStatement` và `Connection`, chúng cũng được đóng theo **thứ tự ngược lúc khai báo**.
-4. Nếu `ResultSet.close()` hoặc `Connection.close()` lỗi trong lúc đang có lỗi chính, thông tin cleanup có thể nằm trong `Throwable.getSuppressed()`.
-5. Với DataSource dùng connection pool, `Connection.close()` **thường trả logical connection về pool** thay vì hủy socket vật lý.
+1. When `executeQuery()` succeeds, `ResultSet` closes once read.
+2. If `rs.next()` or a getter throws `SQLException`, Java still closes `ResultSet`.
+3. Exiting the block closes `PreparedStatement` and `Connection` in **reverse order of declaration**.
+4. If `ResultSet.close()` or `Connection.close()` fails while an exception is already active, cleanup exceptions are attached to `Throwable.getSuppressed()`.
+5. With a pooled DataSource, `Connection.close()` **typically returns the logical connection to the pool** rather than tearing down the physical socket.
 
-Không dùng `finally { c = null; }` để “giải phóng connection”: gán biến thành `null` không đóng tài nguyên. Cũng không trông chờ GC hoàn tất kịp để trả connection khi pool cạn.
+Never write `finally { c = null; }` thinking it “releases the connection”: setting a variable to `null` does not close resources. Nor should you rely on GC running in time to prevent pool exhaustion.
 
-### 5.3. Vì sao record trả về thật sự tách rời JDBC?
+### 5.3. Why are the returned records truly detached from JDBC?
 
-`OrderRow` ở đây chỉ chứa `long`, `String` và `BigDecimal`; nó **không** chứa `ResultSet`, `Blob`, `Clob`, `Array`, `InputStream` hoặc wrapper driver cần connection. Caller dùng DTO sau khi phương thức đã đóng tài nguyên là hợp lệ.
+`OrderRow` holds only `long`, `String`, and `BigDecimal`; it holds **no** `ResultSet`, `Blob`, `Clob`, `Array`, `InputStream`, or driver-backed wrapper. Callers can safely consume the DTOs after the method closes its resources.
 
-Tuy nhiên, một `record` chứa `byte[]` hoặc `List` mutable không tự động có tính bất biến sâu. Nếu schema thay `total_amount` bằng LOB cực lớn, hãy thiết kế một luồng sao chép/spool riêng, không nhét toàn bộ dữ liệu nhị phân vào mỗi trang và coi `pageSize` là giới hạn heap.
+Note that a `record` containing a `byte[]` or mutable `List` is not deeply immutable. If the schema replaces `total_amount` with huge LOBs, build a dedicated streaming/spooling pipeline instead of stuffing large binaries into each page and assuming `pageSize` bounds heap usage.
 
-### 5.4. Kiểm soát dữ liệu SQL NULL
+### 5.4. Handling SQL NULL values
 
-Schema minh họa yêu cầu `customer_ref`, `status` và `total_amount` không NULL. Code ném lỗi nếu nhận giá trị NULL cho một trong các cột này; đối với cột số dạng `long` có thể NULL, phải gọi `rs.wasNull()` ngay sau `getLong()`, hoặc dùng `getObject(..., Long.class)` khi driver hỗ trợ. Không để giá trị SQL `NULL` bị hiểu nhầm thành `0`.
+The sample schema marks `customer_ref`, `status`, and `total_amount` as non-NULL. The code throws if any of those columns returns null; for nullable numeric columns like `long`, call `rs.wasNull()` immediately after `getLong()`, or use `getObject(..., Long.class)` when supported by the driver. Never let SQL `NULL` silently turn into `0`.
 
-## 6. Điều phối trang và ghi CSV sau khi đã đóng connection
+## 6. Orchestrating pages and writing CSV after closing the connection
 
-Repository trả một `List<OrderRow>` độc lập. Tầng export chỉ tiến con trỏ **sau khi đã ghi thành công trang hiện tại**.
+The repository returns an independent `List<OrderRow>`. The export layer advances the cursor **only after writing the current page successfully**.
 
 ```java
 import java.io.IOException;
@@ -383,8 +383,8 @@ public final class OrderExportService {
     }
 
     /**
-     * Writer do caller sở hữu và phải close/flush.
-     * Nếu lỗi, output có thể đã chứa dữ liệu một phần.
+     * Writer is owned by the caller, who must flush/close it.
+     * On error, output may already contain partial data.
      */
     public long exportCsv(Writer output, int pageSize)
             throws SQLException, IOException {
@@ -406,8 +406,8 @@ public final class OrderExportService {
                 break;
             }
 
-            // nextPage() đã đóng Connection trước khi trả về.
-            // Ghi tệp chậm không chiếm connection JDBC.
+            // nextPage() already closed the Connection before returning.
+            // Slow file writes never occupy a JDBC connection.
             for (OrderPageRepository.OrderRow row : page) {
                 output.write(row.id() + ","
                     + csvField(row.customerRef()) + ","
@@ -417,8 +417,8 @@ public final class OrderExportService {
                 exportedRows++;
             }
 
-            // Chỉ tiến trang sau khi ghi xong tất cả hàng
-            // của trang vào Writer theo contract đồng bộ.
+            // Advance cursor only after writing all rows
+            // of this page to Writer per synchronous contract.
             afterId = page.get(page.size() - 1).id();
         }
 
@@ -427,34 +427,34 @@ public final class OrderExportService {
 
     private static String csvField(String text) {
         if (text == null) {
-            return ""; // Chỉ dùng nếu chính sách cho phép NULL.
+            return ""; // Only if policy allows NULL.
         }
         return "\"" + text.replace("\"", "\"\"") + "\"";
     }
 }
 ```
 
-Với dữ liệu CSV mở trong ứng dụng bảng tính, **CSV escaping không tự ngăn formula injection**: giá trị bắt đầu bằng các ký tự như `=`, `+`, `-`, `@` có thể cần chính sách bảo vệ riêng ở lớp xuất tệp, tùy định dạng và consumer. Ngoài ra, dùng dấu phẩy và ký tự xuống dòng như ví dụ cần được điều chỉnh nếu định dạng CSV của hệ thống có quy tắc khác.
+When CSV files are opened in spreadsheet software, **CSV quoting does not by itself prevent formula injection**: text starting with `=`, `+`, `-`, or `@` may require dedicated sanitization depending on format and consumer. Adjust comma/newline conventions as well if your system's CSV dialect differs.
 
-### 6.1. Vì sao không đóng Writer trong service?
+### 6.1. Why not close the Writer inside the service?
 
-`Writer` do caller tạo và có thể là tệp, HTTP response hoặc bộ đệm chung. `OrderExportService` **không sở hữu** việc đóng Writer. Nó chỉ thực hiện các lời gọi `write(...)`; caller phải `flush()/close()` và chỉ công bố kết quả sau khi mọi bước hoàn tất.
+The `Writer` is created by the caller and might wrap a file, HTTP response, or shared buffer. `OrderExportService` **does not own** closing the `Writer`. It only invokes `write(...)`; the caller must `flush()/close()` and publish the output only once everything completes.
 
-Điều này tương tự quy tắc với connection: **tài nguyên do ai sở hữu thì tầng đó chịu trách nhiệm đóng**, trừ khi hợp đồng API chuyển quyền sở hữu rõ ràng.
+This mirrors the connection rule: **whoever owns a resource closes it**, unless the API contract explicitly transfers ownership.
 
-### 6.2. Nếu consumer ném IOException?
+### 6.2. What if the consumer throws IOException?
 
-Giả sử `output.write(...)` lỗi ở trang thứ 100. Tầng export sẽ dừng và ném `IOException`. **Không có ResultSet/Connection nào của trang đó còn mở**, vì `repository.nextPage()` đã trả dữ liệu hoàn chỉnh và đóng JDBC resources trước khi `output.write(...)` được gọi.
+Suppose `output.write(...)` fails on page 100. The export stops and throws `IOException`. **No ResultSet or Connection from that page remains open**, because `repository.nextPage()` returned finished data and closed JDBC resources before `output.write(...)` was called.
 
-Tuy nhiên, 99 trang trước có thể **đã được ghi vào tệp hoặc gửi qua mạng**. JDBC `rollback()` không thể thu hồi byte đã gửi ra ngoài database. Cần đánh dấu job thất bại và không publish tệp dở dang như kết quả hợp lệ.
+However, the previous 99 pages may **already be written to disk or sent over the network**. JDBC `rollback()` cannot unsend bytes already written outside the database. Mark the job failed and do not publish a half-written file as complete.
 
-### 6.3. Không nhầm write() thành dữ liệu đã bền vững
+### 6.3. Do not mistake `write()` for durable persistence
 
-`Writer.write(...)` thành công chỉ xác nhận lời gọi Java chưa báo lỗi; với `BufferedWriter`, byte có thể còn trong buffer. Ngay cả sau `flush()/close()`, mức bền vững trên đĩa/object storage phụ thuộc giao thức và hệ thống. Vì vậy, nếu triển khai checkpoint/retry sau crash, chỉ ghi checkpoint theo mức **đã được sink xác nhận** mà workflow yêu cầu, không chỉ sau khi đưa dữ liệu vào một queue chưa có ack.
+A successful `Writer.write(...)` only confirms the Java call did not throw; with `BufferedWriter`, bytes may still sit in memory. Even after `flush()/close()`, disk/object-storage durability depends on the underlying protocol and OS. Therefore, if implementing checkpoints/retries after crashes, record checkpoints only up to the **sink's acknowledged durability**, not merely after enqueueing data into an unacknowledged buffer.
 
-## 7. Thực thi một job xuất file an toàn hơn
+## 7. Running an export job more safely
 
-Để tránh để lại một tệp CSV chưa đầy đủ ở vị trí người dùng có thể tải, hãy xuất vào **tệp tạm** và chỉ chuyển sang tên đích sau khi Writer được đóng thành công.
+To avoid leaving a half-written CSV at a user-accessible location, write to a **temporary file** and move it to the target path only after the `Writer` closes cleanly.
 
 ```java
 import java.io.IOException;
@@ -478,8 +478,8 @@ public final class OrderCsvPublisher {
         Objects.requireNonNull(directory);
         Objects.requireNonNull(target);
 
-        // Caller phải xác minh directory/target nằm trong vùng
-        // được cho phép; không dùng đường dẫn tùy ý từ user.
+        // Caller must verify directory/target lie inside an allowed
+        // location; never accept arbitrary user-supplied paths.
         Path temp = Files.createTempFile(
             directory, "orders-", ".part"
         );
@@ -494,9 +494,9 @@ public final class OrderCsvPublisher {
                 );
             }
 
-            // Chỉ chuyển tên sau khi writer đã close thành công.
-            // File move cùng filesystem có thể được thực hiện atomic
-            // nếu hệ điều hành hỗ trợ; ví dụ này không tự cam kết atomic.
+            // Rename only after writer has closed successfully.
+            // Same-filesystem moves can be atomic if the OS supports it;
+            // this example does not enforce atomic move guarantees.
             Files.move(temp, target);
             published = true;
             return rowCount;
@@ -509,17 +509,17 @@ public final class OrderCsvPublisher {
 }
 ```
 
-**Điều kiện sử dụng:** directory/target là những đường dẫn đã được code tin cậy xác thực, không lấy thẳng từ input chưa kiểm tra để tránh path traversal. Trong hệ thống production, nên thêm chính sách không ghi đè tên file, quota, quyền tệp, mã hóa nếu chứa dữ liệu nhạy cảm, dọn file tạm sau crash và cơ chế công bố atomic (nếu cần và được filesystem hỗ trợ).
+**Usage conditions:** `directory` and `target` must be validated by trusted code—never constructed directly from unchecked user input, to prevent path traversal. In production, add policies against accidental file overwrites, disk quotas, file permissions, encryption for sensitive data, orphan temp-file cleanup after crashes, and atomic publishing where required and supported by the filesystem.
 
-Ví dụ chỉ di chuyển tệp sau khi ghi xong. Nếu `Files.move()` báo lỗi, `finally` sẽ cố xóa file tạm. Nếu chính cleanup ném `IOException` thì lỗi đó có thể che nguyên nhân trước đó; hệ thống vận hành nên giữ lỗi chính và gắn cleanup error thành suppressed, cùng trạng thái job phù hợp.
+The example moves the file only after writing completes. If `Files.move()` fails, `finally` attempts to delete the temp file. If cleanup itself throws `IOException`, that error can mask the primary failure; production code should preserve the primary exception and attach cleanup errors as suppressed alongside the appropriate job status.
 
-**Tệp xuất hoàn chỉnh** không đồng nghĩa snapshot database nhất quán: trang đầu và trang cuối vẫn có thể đọc ở những thời điểm khác nhau. Nếu nghiệp vụ yêu cầu báo cáo “tại 10:00”, phải giải quyết consistency riêng.
+**A finished export file** still does not imply a consistent database snapshot: the first page and the last page may have been read at different points in time. If business rules require an “as-of 10:00” report, solve consistency explicitly.
 
-## 8. Cấu hình DataSource và connection pool
+## 8. Configuring `DataSource` and connection pooling
 
-Lớp repository chỉ nhận interface `DataSource`, không cần biết driver, URL hoặc password. Với ứng dụng server, nên cấp `DataSource` từ application container, dependency injection hoặc pool được cấu hình tại runtime.
+The repository only depends on the `DataSource` interface, staying unaware of driver classes, URLs, or passwords. In server applications, supply the `DataSource` from the application container, dependency injection, or a runtime-configured pool.
 
-Một ví dụ cấu hình tùy chọn dùng **HikariCP** (thư viện bên ngoài JDBC chuẩn):
+An optional configuration example using **HikariCP** (an external library beyond standard JDBC):
 
 ```java
 import com.zaxxer.hikari.HikariConfig;
@@ -535,8 +535,8 @@ public final class ExportRunner {
         config.setMaximumPoolSize(4);
         config.setConnectionTimeout(3_000);
 
-        // Chỉ là ví dụ; TLS và driver phải được cấu hình
-        // theo DBMS/driver cụ thể ở môi trường triển khai.
+        // Example only; configure TLS and driver properties
+        // according to your DBMS/driver in deployment.
         try (HikariDataSource dataSource =
                  new HikariDataSource(config)) {
             OrderPageRepository repository =
@@ -562,7 +562,7 @@ public final class ExportRunner {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                "Thiếu cấu hình: " + name
+                "Missing configuration: " + name
             );
         }
         return value;
@@ -570,34 +570,34 @@ public final class ExportRunner {
 }
 ```
 
-**Điều kiện chạy:**
+**Run prerequisites:**
 
-- Cài driver JDBC tương ứng DBMS và HikariCP vào classpath.
-- Tạo schema `export_orders` trong **database thử nghiệm**.
-- Đặt các biến môi trường cho JDBC URL, user, password và thư mục xuất, **không commit mật khẩu** vào source.
-- Bảo đảm thư mục xuất tồn tại, có quyền ghi và được kiểm soát.
-- Với PostgreSQL/MySQL, truy vấn `LIMIT ?` phù hợp; nếu dùng SQL Server/Oracle, thay bằng dialect đã kiểm thử.
-- Bảo đảm service account chỉ có quyền đọc những bảng cần cho export.
-- Kích thước pool `4` và `pageSize 200` chỉ là con số thực hành, **không phải cấu hình tối ưu mặc định**.
+- Add your DBMS JDBC driver and HikariCP to the classpath.
+- Create the `export_orders` table in a **test database**.
+- Provide environment variables for JDBC URL, user, password, and export directory—**never commit passwords** to source control.
+- Ensure the export directory exists, is writable, and is access-controlled.
+- `LIMIT ?` suits PostgreSQL/MySQL; for SQL Server/Oracle, switch to a tested dialect query.
+- Grant the service account read-only privileges restricted to the tables needed for export.
+- Pool size `4` and `pageSize 200` are practice numbers, **not universal optimal defaults**.
 
-Đây là đường chạy ví dụ dành cho job đơn. Trong web server hiện có, **không khởi tạo HikariDataSource mới cho mỗi request**; dùng một pool được quản lý trong vòng đời ứng dụng và để dependency injection cấp cho repository. Khi ứng dụng dừng mới đóng pool theo vòng đời của runtime.
+This runner illustrates a single standalone job. Inside a web server, **never create a new `HikariDataSource` per request**; manage one pool over the application lifecycle via dependency injection and close it on shutdown.
 
-## 9. Ước lượng bộ nhớ, I/O và áp lực ngược
+## 9. Estimating memory, I/O, and backpressure
 
-### 9.1. Giới hạn page size không phải giới hạn số byte cứng
+### 9.1. A page-size cap is not a hard byte cap
 
-Giả sử mỗi trang có 200 hàng. Nếu một DTO có dung lượng trung bình **0,8 KiB**, phần payload của một trang ước tính:
+Suppose each page has 200 rows. If one DTO averages **0.8 KiB**, the payload of one page is roughly:
 
 \[
 M_{\mathrm{page}} \approx 200 \times 0.8\ \mathrm{KiB}
 = 160\ \mathrm{KiB}
 \]
 
-Đây là ước tính; còn có overhead của `List`, `record`, `String`, `BigDecimal`, buffer của driver và output. Một trường văn bản có thể dài bất thường làm memory footprint tăng mạnh. Với BLOB/CLOB, phải có ngưỡng **theo byte** hoặc đường xử lý riêng, không chỉ `LIMIT 200`.
+This is an approximation; there is additional overhead from `List`, `record`, `String`, `BigDecimal`, driver buffers, and output buffers. An unusually long text column can spike memory usage dramatically. With BLOBs/CLOBs, enforce **byte-based** thresholds or dedicated streaming rather than relying solely on `LIMIT 200`.
 
-**Quan trọng:** ví dụ mỗi lúc chỉ giữ một page ở tầng export. Kích thước heap vì thế không tăng tuyến tính theo tổng số hàng, miễn là caller không tích lũy tất cả page vào một collection khác.
+**Crucially:** this example holds at most one page at a time in the export layer. Heap usage therefore does not grow linearly with total rows, provided callers do not accumulate all pages into another collection.
 
-### 9.2. Backpressure tự nhiên theo từng trang
+### 9.2. Natural per-page backpressure
 
 ```mermaid
 sequenceDiagram
@@ -606,23 +606,23 @@ sequenceDiagram
     participant DB as DBMS
     participant Sink as CSV Writer
     Job->>Repo: nextPage(cursor, upper, size)
-    Repo->>DB: Mượn Connection + SELECT
-    DB-->>Repo: Tối đa một trang
-    Repo->>Repo: Đóng ResultSet/Statement/Connection
+    Repo->>DB: Borrow Connection + SELECT
+    DB-->>Repo: At most one page
+    Repo->>Repo: Close ResultSet/Statement/Connection
     Repo-->>Job: List<OrderRow>
     Job->>Sink: write(page)
-    Note over Sink: Có thể chậm, không giữ Connection
-    Sink-->>Job: write hoàn tất
-    Job->>Repo: nextPage(cursor mới, upper, size)
+    Note over Sink: Can be slow; holds no Connection
+    Sink-->>Job: write complete
+    Job->>Repo: nextPage(new cursor, upper, size)
 ```
 
-Vì gọi `nextPage()` tiếp theo **sau** khi ghi xong trang, producer không được phép đọc trước vô hạn. Đây là một dạng **backpressure đồng bộ theo trang**.
+Because `nextPage()` is requested **only after** finishing the write of the current page, the producer cannot read ahead without limit. This provides **synchronous page-level backpressure**.
 
-Nếu cần nén song song với đọc DB, có thể dùng `ArrayBlockingQueue<List<OrderRow>>` với dung lượng nhỏ, nhưng producer phải **đóng connection trước khi gọi `queue.put(page)`**. Queue đầy khiến producer dừng, không giữ connection trong lúc chờ consumer. Cần giới hạn cả số pipeline/job đồng thời: mỗi job có queue nhỏ vẫn có thể tạo tổng memory lớn nếu có hàng trăm job.
+If you want to overlap compression/writing with DB reads, use a small bounded `ArrayBlockingQueue<List<OrderRow>>`, ensuring the producer **closes the connection before calling `queue.put(page)`**. When the queue fills, the producer pauses without holding a connection while waiting on the consumer. Also bound concurrent pipelines/jobs: even small queues add up if hundreds of jobs run at once.
 
-### 9.3. Giới hạn số job đồng thời
+### 9.3. Limiting concurrent jobs
 
-Một service có thể giữ một `Semaphore` chia sẻ để chặn hoặc từ chối job xuất mới. Ví dụ:
+A service can share a `Semaphore` to queue or reject excess export jobs. Example:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -634,7 +634,7 @@ final class ExportAdmission {
     void run(CheckedJob job) throws Exception {
         if (!slots.tryAcquire(2, TimeUnit.SECONDS)) {
             throw new IllegalStateException(
-                "Quá nhiều export đồng thời"
+                "Too many concurrent exports"
             );
         }
         try {
@@ -651,46 +651,46 @@ final class ExportAdmission {
 }
 ```
 
-Đây là giới hạn **trên một instance**. Nếu có nhiều replica, tổng job và số connection từ các pool có thể vượt ngân sách DBMS. Tầng job scheduler hoặc admission toàn cụm cần phối hợp khi yêu cầu vận hành đòi giới hạn toàn hệ thống.
+This limit applies **per instance**. Across multiple replicas, combined jobs and pool sizes can still exceed the DBMS budget. A job scheduler or cluster-wide admission control is needed when operations require global caps.
 
-## 10. So sánh ba chiến lược đọc dữ liệu lớn
+## 10. Comparing three strategies for reading large datasets
 
-| Chiến lược | Vòng đời connection | Ưu điểm | Nhược điểm |
+| Strategy | Connection lifecycle | Pros | Cons |
 | --- | --- | --- | --- |
-| Một `ResultSet` streaming dài | Giữ connection/cursor trong toàn bộ quá trình quét | Ít round trip, có thể thuận lợi cho snapshot/cursor | Consumer chậm làm giữ connection/transaction lâu |
-| **Keyset pages + DTO** | Đóng connection sau mỗi trang, trước khi consumer xử lý | Tránh giữ pool khi sink chậm; bộ nhớ kiểm soát theo trang | Snapshot có thể thay đổi giữa trang; nhiều round trip |
-| OFFSET pages | Cũng có thể đóng mỗi trang | Dễ cho UI muốn tới trang số N | OFFSET sâu có thể tốn chi phí; chèn/xóa làm dịch ranh giới |
+| Single long streaming `ResultSet` | Holds connection/cursor for entire scan | Fewer round trips; easier snapshot/cursor | Slow consumer holds connection/transaction open long |
+| **Keyset pages + DTO** | Closes connection after each page before consumer runs | Protects pool from slow sinks; memory bounded per page | Snapshot may shift across pages; more round trips |
+| OFFSET pages | Can also close per page | Simple for UI “jump to page N” | Deep OFFSET can be expensive; inserts/deletes shift boundaries |
 
-Không có chiến lược nào thắng mọi tình huống. **Bài thực hành này chọn keyset pages** vì mục tiêu là vừa giới hạn bộ nhớ vừa không giữ connection qua một consumer chậm.
+No single strategy beats the others in every scenario. **This lab chooses keyset pages** because the goal is both bounding memory and releasing connections before a slow consumer writes output.
 
-### 10.1. Khi nào một cursor dài vẫn hợp lý?
+### 10.1. When does a long cursor still make sense?
 
-Một số báo cáo cần snapshot nhất quán tại thời điểm transaction đọc. Khi đó, giữ một connection/transaction trong toàn bộ lần quét có thể là lựa chọn có chủ đích. Tuy nhiên phải:
+Some reports require a consistent point-in-time snapshot across the entire scan. Keeping one connection/transaction open for the scan can then be a deliberate trade-off. If chosen, you must:
 
-- Đo thời gian giữ connection và tác động lên pool.
-- Xác minh driver thật sự streaming; `setFetchSize(...)` chỉ là **hint**, không phải giới hạn heap cứng.
-- Kiểm tra DBMS có yêu cầu `autoCommit=false` để bật server-side cursor không.
-- Đóng `ResultSet`/statement và kết thúc transaction **trước khi** trả connection.
-- Giới hạn số cursor dài và đặt timeout.
+- Measure connection hold times and pool impact.
+- Verify the driver truly streams; `setFetchSize(...)` is only a **hint**, not a hard heap limit.
+- Check whether the DBMS requires `autoCommit=false` to enable server-side cursors.
+- Close `ResultSet`/statement and end the transaction **before** returning the connection.
+- Limit concurrent long cursors and enforce timeouts.
 
-**Giữ connection lâu vì yêu cầu nhất quán là quyết định thiết kế; quên `close()` là rò rỉ.** Hai vấn đề cần phân biệt khi đọc metrics.
+**Holding a connection long for consistency is an intentional design choice; forgetting `close()` is a leak.** Distinguish the two when reading metrics.
 
-### 10.2. Nếu cần nhất quán “snapshot tại một thời điểm”
+### 10.2. If you need a consistent “point-in-time snapshot”
 
-Phân trang qua nhiều connection thường có nhiều snapshot khác nhau. Các lựa chọn phụ thuộc DBMS:
+Paginating across multiple connections generally reads multiple snapshots. Options depend on your DBMS:
 
-1. Đọc một snapshot qua transaction/cursor sống đủ lâu, chấp nhận giữ connection.
-2. Chụp danh sách ID hoặc dữ liệu cần xuất sang bảng snapshot/job riêng, sau đó phân trang trên snapshot bất biến.
-3. Dùng tính năng snapshot/as-of query/export do DBMS cung cấp (nếu có), theo chính sách retention của database.
-4. Với event log bất biến, có thể định nghĩa high watermark và quy tắc chỉ xuất những sự kiện đã commit theo một biên ổn định.
+1. Read one snapshot through a sufficiently long-lived transaction/cursor, accepting the connection hold cost.
+2. Materialize the list of IDs or export rows into a job/snapshot table, then paginate over that immutable snapshot.
+3. Use DBMS-provided snapshot/as-of query/export features (if available), respecting database retention windows.
+4. For append-only event logs, define a high watermark and export only events committed up to a stable boundary.
 
-Không coi `upperId = MAX(id)` tự động bảo đảm nhất quán snapshot. Các transaction còn hoạt động, cập nhật hoặc xóa hàng cũ có thể làm kết quả khác nhau giữa các page.
+Do not treat `upperId = MAX(id)` as an automatic consistent snapshot. In-flight transactions, updates, or deletes of older rows can cause differences across pages.
 
-## 11. Transaction và quyền sở hữu Connection
+## 11. Transactions and Connection ownership
 
-Trong thiết kế hiện tại, mỗi `nextPage()` là một lần đọc ngắn và dùng connection riêng. Không có một transaction JDBC duy nhất cho toàn bộ export. Đó là lựa chọn để **trả connection sớm**, không phải lỗi tự thân.
+In the current design, each `nextPage()` is a short read on its own connection. There is no single JDBC transaction spanning the whole export. That is a deliberate choice to **return connections early**, not an accidental oversight.
 
-Nếu nghiệp vụ khác cần nhiều SQL nguyên tử, cần service sở hữu connection và truyền nó vào các DAO tham gia transaction:
+If another workflow requires multiple atomic SQL statements, the service must own the connection and pass it down to participating DAOs:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
@@ -710,102 +710,102 @@ try (Connection c = dataSource.getConnection()) {
 }
 ```
 
-`updateOrder` và `insertAudit` là phương thức ứng dụng giả định, phải dùng **cùng connection**. Với mô hình này DAO chỉ đóng statement/result set do mình tạo, **không đóng connection do service truyền xuống**.
+`updateOrder` and `insertAudit` are hypothetical application methods that must use the **same connection**. In this pattern, DAOs close only the statements/result sets they create—**never the service-supplied connection**.
 
-Tránh:
+Avoid:
 
-- Giữ connection trong field singleton repository cho nhiều HTTP request dùng chung.
-- Truyền cùng một `ResultSet` sang nhiều virtual threads hoặc sang consumer bất đồng bộ.
-- Lưu connection trong session người dùng nhiều phút.
-- Trả `Stream<T>` lười đọc từ JDBC nhưng không chuyển quyền ownership của connection/statement/result set rõ ràng.
-- Gọi `setAutoCommit(true)` vô điều kiện trên transaction chưa biết đã kết thúc; thao tác này có thể làm commit những thay đổi còn treo tùy trạng thái JDBC.
+- Storing a connection in a singleton repository field shared across HTTP requests.
+- Passing the same `ResultSet` across multiple virtual threads or to an asynchronous consumer.
+- Keeping a connection in a user session for minutes.
+- Returning a lazy JDBC `Stream<T>` without an explicit transfer of ownership for connection/statement/result set cleanup.
+- Calling `setAutoCommit(true)` unconditionally when a transaction's end state is unknown; doing so may commit pending changes depending on JDBC state.
 
-Đối với transaction ghi, `SQLException` ngay tại `commit()` có thể tạo kết quả **chưa xác định** nếu mất mạng sau khi server commit. Bài xuất CSV chỉ đọc, nhưng cần phân biệt lỗi ghi file và lỗi commit khi mở rộng thành bài tích hợp CRUD.
+For write transactions, a `SQLException` during `commit()` can leave the outcome **indeterminate** if the network drops after the server committed. CSV export here is read-only, yet when extending into CRUD integration you must distinguish file-write errors from commit errors.
 
-## 12. Timeout, hủy tác vụ và lỗi giữa chừng
+## 12. Timeouts, cancellation, and mid-export failures
 
-Một export lớn có thể dừng vì:
+A large export can fail because:
 
-- Không lấy được `Connection` từ pool trong timeout.
-- Query bị timeout hoặc server ngắt kết nối.
-- `rs.next()`/getter ném `SQLException` khi đang đọc page.
-- Kết quả chứa `NULL` hoặc kiểu không đúng contract.
-- `Writer.write()` ném `IOException` do đĩa đầy hoặc HTTP client đã ngắt.
-- Job hết deadline, bị cancel hoặc tiến trình dừng bất ngờ.
+- Acquiring a `Connection` from the pool timed out.
+- A query timed out or the server dropped the connection.
+- `rs.next()` or a getter threw `SQLException` mid-page.
+- Results contained `NULL` or mismatched contract types.
+- `Writer.write()` threw `IOException` due to a full disk or disconnected HTTP client.
+- The job hit its deadline, was cancelled, or the process crashed.
 
-### 12.1. Timeout ở các tầng khác nhau
+### 12.1. Timeouts across layers
 
-| Tầng | Ví dụ cơ chế | Giới hạn |
+| Layer | Example mechanism | Limitations |
 | --- | --- | --- |
-| Chờ cấp connection | Acquisition timeout do pool cấu hình | Không giống thời gian thực thi SQL |
-| Thực thi statement | `Statement.setQueryTimeout(seconds)` | Driver/DBMS hỗ trợ khác nhau; không phải deadline toàn job |
-| Socket/network | Timeout theo driver hoặc `Connection.setNetworkTimeout(...)` nơi được hỗ trợ | Không làm Writer/HTTP sink tự dừng |
-| Admission | `Semaphore.tryAcquire(timeout, unit)` | Không thay thế giới hạn số request ở tầng ingress |
-| Tệp hoặc output | Deadline/timeout của sink | Không chứng minh DBMS query đã bị hủy |
-| Job toàn cục | Deadline và cancel signal | Cần cleanup, checkpoint và chính sách retry |
+| Waiting for pool slot | Pool acquisition timeout | Distinct from SQL execution time |
+| Statement execution | `Statement.setQueryTimeout(seconds)` | Driver/DBMS support varies; not a full job deadline |
+| Socket / network | Driver timeout or `Connection.setNetworkTimeout(...)` where supported | Does not stop Writer/HTTP sinks by itself |
+| Admission | `Semaphore.tryAcquire(timeout, unit)` | Does not replace ingress rate limits |
+| File or output sink | Sink deadline/timeout | Does not prove the DBMS query stopped |
+| Overall job | Global deadline and cancel signal | Needs cleanup, checkpoints, and retry policy |
 
-Một `Thread.interrupt()` hoặc `Future.cancel(true)` không bảo đảm driver đang chặn trong JDBC dừng tức thời. Cần cấu hình query/network timeout và cơ chế cancellation phù hợp driver, bảo đảm resources vẫn được đóng khi tác vụ kết thúc.
+Calling `Thread.interrupt()` or `Future.cancel(true)` does not guarantee a JDBC driver blocked in I/O stops immediately. Configure query/network timeouts and driver-appropriate cancellation while ensuring resources still close when work finishes.
 
-### 12.2. Xử lý exception không được che lỗi gốc
+### 12.2. Handle exceptions without hiding root causes
 
-`try-with-resources` sẽ cố đóng JDBC resources kể cả khi có exception. Nếu cleanup cũng lỗi, Java thường gắn lỗi cleanup vào `getSuppressed()`. Không nên có đoạn:
+`try-with-resources` attempts to close JDBC resources even when exceptions occur. If cleanup also fails, Java attaches cleanup exceptions to `getSuppressed()`. Never write:
 
 ```java
 catch (SQLException error) {
-    return List.of(); // SAI: biến lỗi DB thành "không có dữ liệu".
+    return List.of(); // WRONG: turns DB failure into "no data".
 }
 ```
 
-Một trang rỗng là kết quả hợp lệ của truy vấn; mất connection, SQL sai hoặc timeout phải được truyền như lỗi có thể quan sát. Phân loại SQLState/vendor code khi xử lý vận hành, nhưng tránh log JDBC URL chứa password, dữ liệu riêng tư hoặc toàn bộ tham số truy vấn.
+An empty page is a valid query outcome; dropped connections, bad SQL, or timeouts must surface as observable errors. Classify SQLState/vendor codes for operations, while keeping JDBC URLs containing passwords, private data, or full query parameters out of logs.
 
-### 12.3. Tệp dở dang và checkpoint
+### 12.3. Partial files and checkpoints
 
-Giả sử đã ghi xong 50 trang rồi ứng dụng crash ở trang 51. Có thể chọn:
+Suppose 50 pages were written before the process crashed on page 51. You can:
 
-- Xóa file tạm và chạy lại toàn bộ (đơn giản, phù hợp job vừa phải).
-- Lưu trạng thái job + checkpoint theo `lastCommittedId`, chỉ sau khi phần output tương ứng được sink xác nhận bền vững.
-- Xuất thành nhiều đoạn/tệp có định danh trang ổn định và gộp sau; dùng cơ chế idempotent để tránh ghi hai lần.
+- Delete the temp file and rerun from the start (simple, suitable for moderate jobs).
+- Persist job state + checkpoints by `lastCommittedId`, advancing only after the sink confirms durable writes.
+- Export into numbered chunks/files with stable page IDs and merge afterward using idempotency to avoid duplicates.
 
-Nếu crash sau khi sink lưu trang nhưng **trước** khi checkpoint được cập nhật, trang có thể bị xuất lại khi retry. Do vậy, **keyset cursor không tự bảo đảm exactly-once**. Cần một giao thức checkpoint/commit nhất quán với sink hoặc khả năng loại bỏ trang trùng.
+If a crash occurs after the sink saves a page yet **before** the checkpoint updates, a retry can re-export that page. Thus, **a keyset cursor does not by itself guarantee exactly-once output**. Coordinate checkpoints/commits with the sink or deduplicate pages downstream.
 
-## 13. Kiểm thử tích hợp: không chỉ kiểm tra CSV có dữ liệu
+## 13. Integration testing: don't just check that CSV has rows
 
-Bài tập chỉ được xem là đạt khi dữ liệu đúng và không có connection bị bỏ quên. Việc thử trên database giả/mocked JDBC không đủ để kết luận driver thật hỗ trợ truy vấn, fetch/timeout và pooling như mong muốn.
+This lab passes only when both the data is right and zero connections leak. Testing against a mocked database or mocked JDBC is insufficient to confirm the real driver supports the query, fetch/timeout behavior, and pooling as expected.
 
-### 13.1. Chuẩn bị môi trường kiểm thử
+### 13.1. Preparing the test environment
 
-- Dùng **database/schema riêng**, không chạy test phá dữ liệu production.
-- Tạo bảng `export_orders` và seed ít nhất 7 hàng ID dương, sắp xếp không liên tiếp cũng được.
-- Cấu hình `DataSource` thử nghiệm bằng credential riêng, không hard-code secret.
-- Nếu có pool, giới hạn pool nhỏ (ví dụ `maximumPoolSize=1` hoặc 2) để lỗi quên trả connection dễ lộ.
-- Với test nhiều hàng, seed sao cho số hàng vượt `pageSize` để bắt lỗi chỉ đọc trang đầu.
-- Đo và ghi driver version, DBMS version, isolation và pool config.
-- Nếu test chạy song song, không sử dụng chung các hàng có thể bị sửa/xóa ngoài chủ đích.
+- Use a **dedicated database/schema**; never run destructive tests on production data.
+- Create `export_orders` and seed at least 7 rows with positive IDs (non-contiguous IDs are fine).
+- Configure test `DataSource` credentials separately without hardcoding secrets.
+- When testing with a pool, set a small pool limit (such as `maximumPoolSize=1` or 2) so unclosed connections surface quickly.
+- For multi-page tests, seed more rows than `pageSize` to catch bugs that only read page 1.
+- Measure and record driver version, DBMS version, isolation, and pool config.
+- If tests run in parallel, do not share rows that can be modified/deleted unexpectedly.
 
-### 13.2. Ma trận kiểm thử
+### 13.2. Test matrix
 
-| Kịch bản | Thao tác | Kỳ vọng |
+| Scenario | Action | Expected outcome |
 | --- | --- | --- |
-| Bảng rỗng | `highestId()` trên bảng không có hàng | Trả 0, export chỉ có header |
-| Một hàng | Page size 200 | Một trang 1 hàng, không exception |
-| Ít hơn một trang | 3 hàng, size 10 | Lấy đủ 3 hàng theo ID |
-| Đúng bội số page size | 6 hàng, size 3 | Không lặp trang/hàng |
-| Trang cuối ngắn | 7 hàng, size 3 | Các trang 3, 3, 1 |
-| ID không liên tiếp | IDs 2, 10, 18 | Keyset vẫn tiến đúng |
-| Unicode và dấu nháy | `customer_ref` chứa dấu tiếng Việt và ký tự CSV | Nội dung và escaping đúng |
-| SQL NULL trái contract | Bảng test cho phép NULL hoặc dữ liệu lỗi | Repository phát hiện theo contract |
-| Lỗi query giữa các trang | Mô phỏng DB/driver báo lỗi | Không trả danh sách rỗng giả |
-| Lỗi Writer | Writer ném IOException | Job thất bại, connection đã trả |
-| Client hủy export | Ngừng output khi job đang xử lý | Resources được đóng theo scope |
-| Pool tối đa 1 connection | Xuất nhiều trang rồi mượn lại connection | Không cạn pool do connection leak |
-| Writer rất chậm | Mỗi trang chờ nhiều giây | Không giữ active connection trong lúc chờ Writer |
-| Concurrent insert/delete | Writer khác sửa dữ liệu giữa các trang | Ghi nhận hạn chế snapshot; không tuyên bố xuất đúng một thời điểm |
-| Chạy nhiều job | Admission giới hạn và metrics | Không vượt ngân sách pool/DBMS |
-| LOB hoặc chuỗi rất dài | Trang ít hàng nhưng nhiều byte | Có ngưỡng byte/spool thay vì OOM |
+| Empty table | `highestId()` on empty table | Returns 0; export writes header only |
+| Single row | Page size 200 | One 1-row page, no exception |
+| Fewer than one page | 3 rows, size 10 | Reads all 3 rows by ID |
+| Exact multiple of page size | 6 rows, size 3 | No duplicated pages or rows |
+| Short final page | 7 rows, size 3 | Pages of 3, 3, 1 |
+| Non-contiguous IDs | IDs 2, 10, 18 | Keyset advances cleanly |
+| Unicode and quotes | `customer_ref` with Vietnamese diacritics and CSV quotes | Content and escaping accurate |
+| Contract-violating SQL NULL | Test table allowing NULL or bad row | Repository detects per contract |
+| Query error between pages | Simulate DB/driver failure | Never returns a fake empty list |
+| Writer failure | Writer throws IOException | Job fails; connection already returned |
+| Client cancels export | Abort output mid-job | Resources closed within scope |
+| Pool max 1 connection | Export multiple pages then borrow again | No pool exhaustion from leaks |
+| Very slow Writer | Multi-second delay per page | Connection not held active while waiting on Writer |
+| Concurrent insert/delete | Another writer modifies rows mid-export | Snapshot limitation observed; no false point-in-time claim |
+| Multiple jobs | Bounded admission and metrics | Pool/DBMS budget respected |
+| LOB or huge strings | Few rows per page, many bytes | Byte cap or spooling used instead of OOM |
 
-### 13.3. Ví dụ kiểm thử trang với JUnit 5
+### 13.3. Page test example with JUnit 5
 
-Giả sử database test **đã được reset riêng** và chứa chính xác các hàng theo `order_id`: 10, 20, 30, 40, 50, 60, 70; không có writer concurrent. Để truy vấn không phụ thuộc identity sequence, fixture có thể được tạo bởi migration/seed riêng đã kiểm tra trên DBMS thử nghiệm.
+Assume the test database **has been reset cleanly** and holds rows with exact `order_id`s 10, 20, 30, 40, 50, 60, 70, with no concurrent writers. To keep the query independent of identity sequences, fixtures can be seeded via tested migration/seed scripts on the test DBMS.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -814,7 +814,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 public final class OrderPageRepositoryIT {
-    // TestDataSources là helper dự án phải triển khai.
+    // TestDataSources is a helper provided by the project.
     private final OrderPageRepository repository =
         new OrderPageRepository(TestDataSources.integration());
 
@@ -842,11 +842,11 @@ public final class OrderPageRepositoryIT {
 }
 ```
 
-`TestDataSources.integration()` là **điểm nối hạ tầng thử nghiệm do dự án cung cấp**, không phải lớp JUnit/JDBC có sẵn. Test này cố ý dùng fixture **độc lập và không bị thay đổi** trong lúc chạy. Không dùng ID cứng trên database chia sẻ với nhiều test khác.
+`TestDataSources.integration()` is a **test-infrastructure hook provided by the project**, not a built-in JUnit/JDBC class. This test intentionally uses an **independent, uncontested** fixture during execution. Never hardcode IDs on a database shared across concurrent tests.
 
-### 13.4. Ví dụ JUnit: lỗi consumer không làm mất connection
+### 13.4. JUnit example: consumer failure does not leak connections
 
-Có thể thiết kế test integration với **pool có max=1**, có ít nhất một hàng, và `Writer` luôn ném `IOException` khi ghi. Sau khi service phát sinh lỗi, gọi `getConnection()` thêm lần nữa phải thành công trong acquisition timeout.
+Configure an integration test with a **pool of max=1**, at least one row, and a `Writer` that throws `IOException` when writing. After the service fails, calling `getConnection()` again must succeed within the acquisition timeout.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -873,10 +873,10 @@ final class OrderExportLeakIT {
             @Override
             public void write(char[] data, int offset, int length)
                     throws IOException {
-                // Lần đầu ghi header thành công; lỗi ở dòng dữ
-                // liệu đầu tiên, SAU khi nextPage() đã chạy.
+                // Header write succeeds; fail on first data line,
+                // AFTER nextPage() has already finished.
                 if (++writeCalls >= 2) {
-                    throw new IOException("Mô phỏng lỗi tệp");
+                    throw new IOException("Simulated file error");
                 }
             }
 
@@ -890,8 +890,8 @@ final class OrderExportLeakIT {
         assertThrows(IOException.class,
             () -> export.exportCsv(failed, 2));
 
-        // Với pool max=1, nếu một Connection bị rò rỉ,
-        // lần mượn tiếp theo thường sẽ timeout.
+        // With pool max=1, any leaked Connection will typically
+        // cause the next borrow to time out.
         try (Connection connection = testDb.getConnection()) {
             assertFalse(connection.isClosed());
         }
@@ -899,160 +899,160 @@ final class OrderExportLeakIT {
 }
 ```
 
-`TestDataSources.singleConnectionPool()` cần được dự án cấu hình bằng **pool thật** có maximum 1 và acquisition timeout hữu hạn; hạ tầng test chịu trách nhiệm đóng pool cuối vòng đời. Database test phải chứa **ít nhất một hàng** để lần ghi thứ hai diễn ra. Writer trong ví dụ cố ý **ghi header thành công rồi ném lỗi ở dòng dữ liệu đầu tiên**, nghĩa là repository đã thực hiện một lần đọc trang và trả connection trước khi lỗi được kích hoạt. Muốn có bằng chứng mạnh hơn, thêm pool metrics hoặc proxy đếm từng lần mượn–trả, đồng thời thử lỗi ngay trong `executeQuery()`/`ResultSet.next()`; một ca test thành công không chứng minh tất cả nhánh đều không leak.
+`TestDataSources.singleConnectionPool()` must be configured with a **real pool** of max size 1 and a finite acquisition timeout; test infrastructure closes the pool at teardown. The test DB must contain **at least one row** so the second write fires. The Writer intentionally **writes the header first and throws on the first data row**, meaning the repository ran a page query and returned the connection before the error occurred. For stronger proof, inspect pool metrics or a counting proxy around borrows/returns, and also test failures inside `executeQuery()`/`ResultSet.next()`; one passing test does not prove every branch is leak-free.
 
-### 13.5. Bổ sung test lỗi nằm bên trong repository
+### 13.5. Adding tests for failures inside the repository
 
-Một lỗi khác phát sinh ngay trong `rs.next()` hoặc ánh xạ hàng, không phải lỗi Writer. Để kiểm thử nhánh này:
+Another class of failures occurs inside `rs.next()` or row mapping rather than in the Writer. To test that branch:
 
-1. Dùng driver/test proxy có thể ném `SQLException` khi đọc hàng thứ hai.
-2. Theo dõi `ResultSet.close()`, `PreparedStatement.close()` và `Connection.close()`.
-3. Kỳ vọng repository **ném lỗi** và không trả một page thiếu bị giả thành page hợp lệ.
-4. Sau đó thử mượn connection từ cùng pool và xác nhận có thể thực hiện SELECT đơn giản.
-5. Kiểm tra suppressed exceptions nếu cleanup cũng bị lỗi.
+1. Use a test driver/proxy that throws `SQLException` when reading the second row.
+2. Track `ResultSet.close()`, `PreparedStatement.close()`, and `Connection.close()`.
+3. Expect the repository to **throw** rather than returning a truncated page disguised as valid.
+4. Borrow a connection from the same pool afterward and verify a simple SELECT succeeds.
+5. Check suppressed exceptions if cleanup also throws.
 
-Với pool production, quan sát `active connections` trở về baseline và `pending/acquisition timeout` không tích lũy. Metrics có độ trễ cập nhật; tránh assertion thời gian quá cứng gây flaky test.
+In production pools, observe `active connections` returning to baseline and `pending/acquisition timeouts` not accumulating. Metrics update with slight lag; avoid brittle tight timing assertions that cause flaky tests.
 
-## 14. Đo đạc trên tải lớn: phải đo toàn pipeline
+## 14. Measuring at scale: measure the whole pipeline
 
-Giả sử dữ liệu có 1 triệu hàng, `pageSize=200`. Số lượt truy vấn trang xấp xỉ:
+Suppose there are 1 million rows and `pageSize=200`. Approximate page queries:
 
 \[
 N_{\mathrm{pages}} = \left\lceil\frac{1\,000\,000}{200}\right\rceil
 = 5\,000
 \]
 
-Một truy vấn `MAX(order_id)` và khoảng 5.000 lần đọc trang có thể đủ cho job, tùy khoảng trống ID và dữ liệu biến động. Đo thực tế để chọn page size; page quá nhỏ tạo nhiều round-trip, page quá lớn tăng heap và thời gian giữ connection mỗi lần đọc.
+One `MAX(order_id)` query and roughly 5,000 page reads may cover the job, depending on ID gaps and churn. Benchmark to pick a page size: too small adds round trips, too large inflates heap and per-query connection hold time.
 
-### 14.1. Chỉ số nên thu thập
+### 14.1. Metrics to collect
 
-| Chỉ số | Dùng để đánh giá |
+| Metric | What it evaluates |
 | --- | --- |
-| Số hàng đã đọc và đã xuất | Có tiến độ thật, có chênh lệch không? |
-| Số trang đã hoàn tất | Có lặp hoặc kẹt ở một cursor? |
-| Thời gian `nextPage()` p50/p95/p99 | Query/truy cập database chậm ở trang nào? |
-| Số hàng và byte mỗi trang | Page size có thật sự bounded về bộ nhớ? |
-| `active/idle/pending` của pool | Job có gây thiếu kết nối cho request khác không? |
-| Thời gian chờ `getConnection()` | Pool contention hay DB không mở được connection? |
-| Connection hold time | Có giữ connection qua output/network không? |
-| Heap, GC pause | Có tích lũy DTO/queue không? |
-| DB CPU/I/O, slow query, index usage | SQL keyset có dùng index không? |
-| Writer/consumer throughput | Nút cổ chai nằm ở DB hay sink? |
-| Job lỗi, retry, checkpoint | Kết quả có thể phục hồi mà không xuất trùng không? |
+| Rows read and exported | Real progress and any discrepancies |
+| Completed pages | Whether cursor loops or stalls |
+| `nextPage()` p50/p95/p99 latency | Which pages suffer slow queries/DB access |
+| Rows and bytes per page | Whether page size stays memory-bounded |
+| Pool `active/idle/pending` | Whether the job starves other requests |
+| `getConnection()` wait time | Pool contention vs. DB connection creation stalls |
+| Connection hold time | Whether connections are held across output/network |
+| Heap, GC pauses | Whether DTOs/queues accumulate |
+| DB CPU/I/O, slow queries, index usage | Whether keyset SQL uses indexes |
+| Writer/consumer throughput | Whether bottleneck is DB or sink |
+| Failed jobs, retries, checkpoints | Whether jobs recover without duplicate output |
 
-### 14.2. Tình huống p95 tăng nhưng pool có nhiều connection idle
+### 14.2. Scenario: p95 rises while the pool has idle connections
 
-Nếu `nextPage()` chậm nhưng pool còn idle, có thể bottleneck nằm ở **SQL, network, DB I/O hoặc locking**, không phải thiếu pool. Kiểm tra query plan và thống kê DBMS, đừng tăng `maximumPoolSize` chỉ vì export lâu.
+If `nextPage()` slows down while idle connections remain in the pool, the bottleneck likely sits in **SQL, network, DB I/O, or locking**, not pool size. Inspect query plans and DBMS stats—do not raise `maximumPoolSize` just because exports are slow.
 
-Ngược lại, nếu query nhanh nhưng thời gian export rất lâu, consumer có thể là nút cổ chai. Phân trang bảo vệ connection pool, nhưng **không tự tăng băng thông đích**. Tăng số job xuất song song có thể chỉ làm sink quá tải hơn.
+Conversely, if queries are fast yet total export time is long, the consumer is the bottleneck. Pagination protects the connection pool, yet **cannot speed up the sink**. Adding more parallel export jobs may simply overload the sink further.
 
-### 14.3. Kịch bản so sánh giả định
+### 14.3. Qualitative comparison table
 
-| Phương án | Heap | Connection hold | Độ phức tạp |
+| Approach | Heap | Connection hold | Complexity |
 | --- | --- | --- | --- |
-| `List` toàn bộ hàng | Có thể tăng theo tổng số hàng | Ngắn hơn khi tải xong, nhưng OOM risk | Đơn giản nhưng không phù hợp lớn |
-| Cursor dài, ghi trực tiếp HTTP | Có thể thấp nếu driver streaming | Có thể bằng cả thời gian client tải | Khó kiểm soát pool khi consumer chậm |
-| Keyset page 200, ghi đồng bộ | Bounded theo trang, chưa tính overhead | Ngắn theo từng query | Cần vòng lặp và quản lý snapshot |
-| Keyset + queue hữu hạn | Bounded theo page × queue | Ngắn khi producer đóng trước enqueue | Thêm hủy task và phối hợp lỗi |
-| Spool vào tệp/kho riêng | Có thể thấp | Phụ thuộc thời gian tạo spool | Cần quota, cleanup và publish |
+| `List` of all rows | Scales with total rows | Shorter once loaded, high OOM risk | Simple, unsuitable at large scale |
+| Long cursor, direct HTTP write | Low if driver streams | Can equal entire client download duration | Hard to protect pool on slow consumers |
+| Keyset page 200, sync write | Bounded per page (plus overhead) | Short per query | Requires loop and snapshot awareness |
+| Keyset + bounded queue | Bounded by page × queue | Short if producer closes before enqueue | Adds cancellation and error coordination |
+| Spool to separate file/store | Can stay low | Tied to spool creation speed | Needs quotas, cleanup, and publishing |
 
-Không dùng các mô tả này như benchmark định lượng. Hiệu năng phụ thuộc DBMS, driver, hạ tầng mạng, độ rộng hàng, index và tốc độ consumer thật.
+Do not treat these descriptions as quantitative benchmarks. Performance depends on DBMS, driver, network, row width, indexes, and real consumer speed.
 
-## 15. Lỗi thường gặp và cách phòng tránh
+## 15. Common mistakes and how to avoid them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `SELECT *` và đưa hàng triệu object vào List | Heap tăng, GC/OOM | Chỉ chọn cột cần; đọc theo trang |
-| Không có `ORDER BY` ổn định | Trang lặp hoặc bỏ sót | Keyset trên khóa duy nhất |
-| Dùng `OFFSET` rất sâu cho mọi trang export | Nhiều row bị duyệt bỏ, latency tăng | Keyset/continuation cursor |
-| Dùng `SELECT MAX(id)` như snapshot tuyệt đối | Có thể lệch khi transaction khác commit/sửa | Chọn isolation/snapshot khi cần |
-| Đặt `Connection` làm field singleton của repository | Chia sẻ session/transaction giữa request | Mượn trong scope từng thao tác |
-| Không đóng `ResultSet`/statement/connection khi lỗi | Pool cạn và cursor leak | `try-with-resources` |
-| Trả `ResultSet` ra khỏi repository | Caller đọc resource đã đóng | Trả DTO tách rời |
-| Ghi HTTP/tệp chậm trong scope chứa ResultSet | Connection hold tăng | Đóng connection trước khi consumer xử lý |
-| Chỉ dùng `ps.setFetchSize(100)` | Driver vẫn có thể prefetch/buffer; không giới hạn tổng | Page SQL + memory/backpressure |
-| Page size theo hàng nhưng có BLOB lớn | Một trang vẫn có thể rất lớn | Byte budget, LOB streaming/spool |
-| Tăng pool vô hạn khi nhiều export | DBMS hết session/CPU/lock | Giới hạn job, đo ngân sách DB |
-| Không truyền `SQLException` khi query lỗi | Trang rỗng giả làm job thành công | Propagate lỗi và đánh dấu job FAILED |
-| Coi `Writer.write()` là đã publish bền vững | Tệp có thể dở dang/chưa flush | Temp file, close và publish an toàn |
-| Lưu checkpoint trước khi sink xác nhận | Crash có thể mất trang | Checkpoint theo mức ack của đích |
-| Retry export không kiểm tra output đã tạo | Có thể trùng file/trang | Job ID, idempotency và cleanup |
-| Dùng query page theo input SQL nối chuỗi | SQL injection qua filter/sort | Bind value, whitelist identifier |
-| Dùng cấu hình Postgres/MySQL cho mọi DBMS | Syntax `LIMIT ?` có thể lỗi | Dialect theo DBMS đã test |
-| Test chỉ với 1 hàng | Không bắt lỗi phân trang sau | Seed số hàng lớn hơn page size |
-| Kiểm tra chỉ happy path | Không phát hiện leak khi Writer/SQL lỗi | Inject lỗi và kiểm tra pool |
-| Bỏ qua isolation/transaction behavior | Kết quả khác khi writer đồng thời | Ghi contract nhất quán cụ thể |
+| Using `SELECT *` and putting millions of objects in a `List` | Heap spikes, GC/OOM | Select needed columns; paginate |
+| No deterministic `ORDER BY` | Duplicate or skipped pages | Keyset on unique key |
+| Deep `OFFSET` across full export | Scans/discards many rows, rising latency | Keyset / continuation cursor |
+| Treating `SELECT MAX(id)` as an absolute snapshot | Skew when other transactions commit/edit | Use isolation/snapshots when required |
+| Storing `Connection` in a singleton repository field | Shares sessions/transactions across requests | Borrow per operation scope |
+| Not closing `ResultSet`/statement/connection on error | Pool exhaustion and cursor leaks | `try-with-resources` |
+| Returning `ResultSet` from repository | Caller reads closed resources | Return detached DTOs |
+| Slow HTTP/file writes inside `ResultSet` scope | Inflates connection hold time | Close connection before consumer runs |
+| Relying solely on `ps.setFetchSize(100)` | Driver may still prefetch/buffer; no total bound | Page SQL + memory/backpressure |
+| Row-based `pageSize` with large BLOBs | Single page still consumes huge memory | Byte budget, LOB streaming/spooling |
+| Raising pool size endlessly for heavy exports | Exhausts DB sessions/CPU/locks | Limit jobs, measure DB budget |
+| Swallowing `SQLException` on query failure | Empty pages fake a successful job | Propagate error and mark job FAILED |
+| Treating `Writer.write()` as durable publish | Partial/unflushed files exposed | Temp file, close, safe publish |
+| Saving checkpoint before sink confirms | Crashes lose pages | Checkpoint after sink acknowledgment |
+| Retrying export without checking prior output | Duplicate files/pages | Job ID, idempotency, cleanup |
+| Building page SQL via string concatenation | SQL injection via filters/sorts | Bind values, allowlist identifiers |
+| Assuming Postgres/MySQL syntax everywhere | `LIMIT ?` breaks on other DBMSs | Tested DBMS-specific dialect |
+| Testing with only 1 row | Misses multi-page bugs | Seed more rows than page size |
+| Testing only the happy path | Misses leaks when Writer/SQL throws | Inject faults and verify pool recovery |
+| Ignoring isolation/transaction behavior | Unexpected results under concurrent writes | Document exact consistency contract |
 
-## 16. Bài luyện tập có đáp án
+## 16. Practice exercises with answers
 
-**Bài 1 — Trang cuối.** Bảng có 8 đơn, `pageSize=3`. Hãy liệt kê số hàng các trang phải trả nếu không có dữ liệu thay đổi.
+**Exercise 1 — Short final page.** A table has 8 orders and `pageSize=3`. List the row counts returned per page assuming no concurrent changes.
 
-*Đáp án:* 3, 3 và 2. Vòng lặp kết thúc sau khi `afterId` bằng ID lớn nhất trong phạm vi.
+*Answer:* 3, 3, and 2. The loop stops once `afterId` equals the highest ID in the range.
 
-**Bài 2 — Vì sao List không phải lúc nào cũng sai?** Repository trả `List<OrderRow>` sau khi đóng connection. Điều này có rò rỉ JDBC không? Còn rủi ro gì?
+**Exercise 2 — Why isn't `List` always wrong?** The repository returns `List<OrderRow>` after closing the connection. Does this leak JDBC resources? What risk remains?
 
-*Đáp án:* Không phải rò rỉ nếu connection/statement/result set đều được đóng. Nhưng trả một danh sách **chứa toàn bộ hàng triệu dòng** vẫn có nguy cơ OOM. Cần giới hạn mỗi page.
+*Answer:* No leak if connection, statement, and result set are closed. However, returning a list holding **all millions of rows** still risks OOM. Bound each page.
 
-**Bài 3 — Đóng Connection khi Writer chậm.** Trong thiết kế của bài, Writer mất 5 giây để ghi một trang. Connection của lần `nextPage()` có bị giữ thêm 5 giây không?
+**Exercise 3 — Closing Connection with a slow Writer.** In this design, the Writer takes 5 seconds to write one page. Does `nextPage()` keep the connection open for those 5 extra seconds?
 
-*Đáp án:* Không, vì repository đã đóng JDBC resources trước khi trả page. Đây là lợi ích chính khi tách trách nhiệm đọc DB và tiêu thụ DTO.
+*Answer:* No, because the repository closes JDBC resources before returning the page. Separating DB reads from DTO consumption is the primary benefit.
 
-**Bài 4 — Tạo file chưa đầy đủ.** Job xuất 1.000 trang, lỗi ở trang 700. Có nên đưa file tạm lên trang download rồi coi là “thành công một phần” mặc định không?
+**Exercise 4 — Incomplete output file.** An export of 1,000 pages fails on page 700. Should you publish the temp file to the download page as “partial success” by default?
 
-*Đáp án:* Không, trừ khi nghiệp vụ và định dạng file **chủ động** cho phép partial results. Thông thường cần đánh dấu thất bại, không publish và dọn tệp tạm.
+*Answer:* No, unless business rules and file format **explicitly** allow partial results. Normally, mark the job failed, withhold publication, and clean up the temp file.
 
-**Bài 5 — SQL NULL.** `getLong("order_id")` trả 0. Điều đó có đủ để khẳng định giá trị SQL là 0, không phải NULL không?
+**Exercise 5 — SQL NULL.** `getLong("order_id")` returns 0. Is that enough to confirm the SQL value was 0 rather than NULL?
 
-*Đáp án:* Chưa. Getter primitive có thể trả 0 cho SQL NULL; cần `wasNull()` ngay sau getter nếu schema cho phép NULL. Trong bài, khóa chính không NULL và dương theo contract.
+*Answer:* Not yet. Primitive getters can return 0 for SQL NULL; call `wasNull()` immediately afterward if the schema allows NULL. Here, the primary key is non-NULL and positive per contract.
 
-**Bài 6 — High watermark.** Job lấy `MAX(order_id)=1000` rồi có transaction khác commit muộn hàng ID 900. Có chắc export là snapshot đúng thời điểm lấy max không?
+**Exercise 6 — High watermark.** A job reads `MAX(order_id)=1000`, and another transaction late-commits a row with ID 900. Is the export guaranteed to match a snapshot at the moment `MAX` ran?
 
-*Đáp án:* Không. High watermark chỉ giới hạn ID cao nhất, không tạo snapshot nhất quán. Cần isolation/snapshot hoặc thiết kế log bất biến có biên commit nếu nghiệp vụ yêu cầu.
+*Answer:* No. A high watermark only caps the maximum ID; it does not create a consistent snapshot. Use isolation/snapshots or an append-only log with a commit boundary if business requires it.
 
-**Bài 7 — Rò rỉ trên đường lỗi.** `rs.getBigDecimal(...)` ném `SQLException` khi đọc trang thứ 25. Với `try-with-resources` của repository, điều gì xảy ra?
+**Exercise 7 — Leaks on error paths.** `rs.getBigDecimal(...)` throws `SQLException` on page 25. With the repository's `try-with-resources`, what happens?
 
-*Đáp án:* Exception được truyền lên; JVM cố đóng ResultSet, PreparedStatement và Connection. Không tự trả về page thiếu hoặc danh sách rỗng.
+*Answer:* The exception propagates; the JVM closes `ResultSet`, `PreparedStatement`, and `Connection`. It never returns a truncated page or fake empty list.
 
-**Bài 8 — Pool max=1.** Sau khi một export gặp IOException, một test ngay lập tức lấy được connection từ pool max=1. Điều đó có chứng minh toàn bộ đường JDBC luôn không rò rỉ không?
+**Exercise 8 — Pool max=1.** After an export throws `IOException`, a test immediately borrows a connection from a `max=1` pool. Does that prove every JDBC path never leaks?
 
-*Đáp án:* Chỉ là bằng chứng tốt cho **đường đã được thực thi**; cần test cả lỗi trong `executeQuery()`, `rs.next()`, mapping, cancellation và các nhánh transaction.
+*Answer:* It is good evidence for the **executed path**; also test failures inside `executeQuery()`, `rs.next()`, mapping, cancellation, and transaction branches.
 
-**Bài 9 — Backpressure.** Consumer chậm nhưng producer lấy tất cả trang và đưa vào `ConcurrentLinkedQueue` không giới hạn. Đã giải quyết vấn đề heap chưa?
+**Exercise 9 — Backpressure.** The consumer is slow, yet a producer fetches all pages into an unbounded `ConcurrentLinkedQueue`. Is the heap problem solved?
 
-*Đáp án:* Chưa. Queue không giới hạn vẫn tích lũy page. Cần queue hữu hạn, giới hạn số producer/job và cơ chế chờ/từ chối khi đầy.
+*Answer:* No. An unbounded queue still accumulates pages. Use a bounded queue, cap concurrent producers/jobs, and block or reject when full.
 
-**Bài 10 — OFFSET và keyset.** Sau khi đọc ID 10,20,30 ở trang 1, có bản ghi ID 15 được chèn. Với keyset `WHERE order_id > 30`, trang kế có đọc lại ID 30 không?
+**Exercise 10 — OFFSET vs. keyset.** After reading IDs 10, 20, 30 on page 1, ID 15 is inserted. With keyset `WHERE order_id > 30`, will page 2 re-read ID 30?
 
-*Đáp án:* Không, vì điều kiện `> 30` loại ID 30. Nhưng ID 15 mới thêm sẽ không xuất hiện ở trang kế, minh họa giới hạn snapshot.
+*Answer:* No, `> 30` excludes ID 30. However, newly inserted ID 15 will not appear on page 2 either, illustrating the snapshot limitation.
 
-**Bài 11 — JDBC driver khác.** Khi chuyển từ PostgreSQL sang SQL Server, có thể giữ nguyên câu `LIMIT ?` không?
+**Exercise 11 — Different JDBC driver.** Moving from PostgreSQL to SQL Server, can you keep `LIMIT ?` unchanged?
 
-*Đáp án:* Không. Cần dialect/cú pháp tương ứng, ví dụ `ORDER BY order_id OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY`, và kiểm thử trên SQL Server thật.
+*Answer:* No. Switch to appropriate dialect syntax, such as `ORDER BY order_id OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY`, and test on real SQL Server.
 
-**Bài 12 — Quản lý transaction.** Một transaction ghi đang được service sở hữu, DAO nhận `Connection` từ service. DAO có nên tự `commit()` và `close()` không?
+**Exercise 12 — Transaction management.** A service owns a write transaction and passes its `Connection` to a DAO. Should the DAO call `commit()` and `close()` itself?
 
-*Đáp án:* Không, trừ khi service đã chuyển quyền sở hữu rõ. DAO chỉ đóng statement/result set do nó tạo; service quản lý commit/rollback và trả connection về pool.
+*Answer:* No, unless the service explicitly transferred ownership. The DAO closes only the statements/result sets it creates; the service manages commit/rollback and returns the connection to the pool.
 
-## 17. Checklist hoàn thành bài thực hành
+## 17. Lab completion checklist
 
-Trước khi bàn giao một job đọc dữ liệu lớn, kiểm tra:
+Before handing off a large-data reading job, check:
 
-- [ ] SQL có `ORDER BY` trên khóa duy nhất, ổn định và có index phù hợp.
-- [ ] Các tham số động được bind bằng `PreparedStatement`, không nối chuỗi từ input.
-- [ ] `pageSize` có min/max rõ ràng và có phương án với hàng có payload lớn.
-- [ ] Từng `ResultSet`, `PreparedStatement` và `Connection` được đóng bằng `try-with-resources`.
-- [ ] Không trả `ResultSet` hoặc lazy JDBC stream ra khỏi scope tài nguyên.
-- [ ] DTO không chứa đối tượng JDBC/locator chưa được sao chép.
-- [ ] Connection đã được trả **trước** khi consumer ghi tệp, gọi mạng hoặc xử lý chậm.
-- [ ] Không có queue/job không giới hạn làm tích lũy bộ nhớ.
-- [ ] Ngoại lệ SQL/IO được truyền và job lỗi không được công bố là hoàn tất.
-- [ ] Có chính sách temp file, quyền truy cập, dọn dẹp và checkpoint sau xác nhận.
-- [ ] Đã ghi rõ high watermark khác snapshot; chọn isolation theo yêu cầu nghiệp vụ.
-- [ ] Có test nhiều trang, trang cuối ngắn, bảng rỗng, lỗi SQL, lỗi Writer và pool nhỏ.
-- [ ] Theo dõi connection active/pending, acquire/hold time, heap, throughput và lỗi.
-- [ ] Cấu hình DataSource, driver, TLS và credential được cung cấp ở runtime.
-- [ ] Không chạy bài thử tải hoặc xóa fixture lên production.
+- [ ] SQL uses `ORDER BY` on a unique, stable key with a supporting index.
+- [ ] Dynamic values are bound with `PreparedStatement`, never concatenated from inputs.
+- [ ] `pageSize` has explicit min/max bounds and a plan for large-payload rows.
+- [ ] Each `ResultSet`, `PreparedStatement`, and `Connection` is closed via `try-with-resources`.
+- [ ] Neither `ResultSet` nor lazy JDBC streams escape the resource scope.
+- [ ] DTOs hold no uncopied JDBC objects or locators.
+- [ ] Connections are returned **before** consumers write files, call networks, or do slow work.
+- [ ] No unbounded queues or uncapped jobs accumulate memory.
+- [ ] SQL/IO exceptions propagate, and failed jobs are never marked complete.
+- [ ] Temp-file handling, permissions, cleanup, and post-ack checkpoints are in place.
+- [ ] High watermark vs. snapshot differences are documented; isolation matches business needs.
+- [ ] Tests cover multi-page reads, short final pages, empty tables, SQL errors, Writer failures, and small pools.
+- [ ] Pool active/pending counts, acquire/hold times, heap, throughput, and errors are monitored.
+- [ ] `DataSource`, driver, TLS, and credentials are supplied at runtime.
+- [ ] Load tests or fixture cleanup are never run against production.
 
-## Kết luận
+## Conclusion
 
-**Đọc danh sách lớn theo từng phần mà không rò rỉ kết nối là bài thực hành kết hợp SQL, JDBC resource lifecycle, thiết kế API và kiểm soát áp lực ngược.** Giải pháp keyset pagination trong bài dùng `WHERE order_id > ?`, `ORDER BY order_id` và giới hạn trang; `OrderPageRepository` ánh xạ từng hàng từ `ResultSet` sang DTO rồi đóng `Connection` trong `try-with-resources`. `OrderExportService` xử lý một trang đã tách rời JDBC trước khi yêu cầu trang tiếp theo, nên Writer chậm không giữ pool. Kết hợp với giới hạn job đồng thời, timeout, tệp tạm, checkpoint đúng mức xác nhận và integration test trên driver/DBMS thật, hệ thống có thể xuất dữ liệu lớn mà không tích lũy toàn bộ hàng trong heap hoặc bỏ quên connection. Cuối cùng, phải phân biệt **đọc tuần tự an toàn** với **snapshot nhất quán tuyệt đối**: high watermark và keyset là cơ chế tiến trang, còn độ nhất quán nghiệp vụ cần được thiết kế và kiểm chứng riêng.
+**Reading large lists in chunks without leaking connections combines SQL, JDBC resource lifecycles, API design, and backpressure control.** The keyset pagination solution here uses `WHERE order_id > ?`, `ORDER BY order_id`, and a page limit; `OrderPageRepository` maps each `ResultSet` row to a DTO and closes `Connection` in `try-with-resources`. `OrderExportService` finishes processing each JDBC-detached page before requesting the next, so a slow Writer never ties up the pool. Paired with concurrent job limits, timeouts, temp files, ack-aligned checkpoints, and integration tests on a real driver/DBMS, a system can export large datasets without exhausting heap or leaking connections. Finally, distinguish **safe sequential reading** from **strict point-in-time snapshots**: high watermarks and keysets advance pages safely, while business-level consistency must be designed and verified separately.

@@ -1,73 +1,73 @@
-# Kết nối tới external network có sẵn trong Docker Compose
+# Connecting to an Existing External Network in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Mạng và phân giải tên  
-> **Bài học:** Kết nối tới external network có sẵn
+> **Chapter:** Networking and Name Resolution  
+> **Lesson:** Connecting to an Existing External Network
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **external network** là gì, ai tạo, ai quản lý và vì sao Compose cần kết nối vào mạng đã tồn tại.
-2. Viết đúng cú pháp `networks.<key>.external: true`, `name` và `services.<service>.networks`.
-3. Phân biệt **khóa mạng trong YAML**, **tên network thật trên Docker Engine**, **tên project**, **service name** và **network alias**.
-4. Dựng **hai Compose project độc lập** cùng nối vào một user-defined bridge network, kiểm tra khả năng phân giải tên và kết nối TCP/HTTP qua mạng nội bộ.
-5. Nhận diện sự khác nhau giữa việc truy cập service qua **Docker DNS và cổng container** với việc publish cổng ra host qua `ports`.
-6. Dự đoán đúng vòng đời external network khi chạy `up`, `down`; tránh xóa mạng vẫn được project khác sử dụng.
-7. Chẩn đoán lỗi `network not found`, sai Docker context, sai alias, mạng không cùng Engine và xung đột tên DNS trên mạng chia sẻ.
-8. Thiết kế kết nối mạng có kiểm soát cho stack phát triển hoặc kiểm thử tích hợp, không vô tình mở database và secret-bearing service cho các project không cần truy cập.
+1. Explain what an **external network** is, who creates and manages it, and why Compose connects to a pre-existing network.
+2. Write the correct syntax for `networks.<key>.external: true`, `name`, and `services.<service>.networks`.
+3. Distinguish the **YAML network key**, **actual network name on Docker Engine**, **project name**, **service name**, and **network alias**.
+4. Stand up **two independent Compose projects** attached to one user-defined bridge network and verify name resolution and TCP/HTTP connectivity over the internal network.
+5. Identify the difference between accessing a service via **Docker DNS and container port** versus publishing a port to the host via `ports`.
+6. Predict the lifecycle of an external network during `up` and `down`, avoiding removing a network still used by other projects.
+7. Diagnose `network not found`, wrong Docker context, wrong alias, networks on different Engines, and DNS name collisions on shared networks.
+8. Design controlled network connectivity for development or integration testing stacks without accidentally exposing databases and secret-bearing services to projects that do not need access.
 
-## 1. Vấn đề thực tế: Hai stack phải giao tiếp nhưng có vòng đời riêng
+## 1. Real-World Problem: Two Stacks Must Communicate with Separate Lifecycles
 
-Một nhóm phát triển có thể chạy:
+A development team may run:
 
-- **Project A — catalog:** service web/API cung cấp thông tin sản phẩm.
-- **Project B — integration-test:** một service kiểm thử cần gọi API của catalog.
-- **Project C — monitoring:** một service khác thỉnh thoảng kiểm tra sức khỏe API.
+- **Project A — catalog:** a web/API service providing product information.
+- **Project B — integration-test:** a test service that needs to call the `catalog` API.
+- **Project C — monitoring:** another service that periodically checks API health.
 
-Mỗi project có `compose.yaml` riêng, được khởi động và dọn độc lập. Nếu chỉ dùng **default network** của từng project, các service thuộc những project khác nhau thường không cùng một mạng để phân giải tên và kết nối trực tiếp.
+Each project has its own `compose.yaml` and is started and torn down independently. If each project uses only its own **default network**, services in different projects normally have no shared network for name resolution and direct connectivity.
 
-Ví dụ, project catalog có network mặc định tương tự `catalog_demo_default`, còn project test có `observer_demo_default`. Container trong network này không mặc nhiên tìm được service `catalog` ở network kia qua Docker DNS.
+For example, the `catalog` project has a default network like `catalog_demo_default`, while the test project has `observer_demo_default`. A container on one network does not automatically find service `catalog` on the other via Docker DNS.
 
-Có hai cách thiết kế thường gặp:
+Two design approaches are common:
 
-1. Publish một cổng của catalog lên host, để service kiểm thử gọi qua địa chỉ host. Cách này liên quan host port, firewall và có thể khó tái tạo giữa laptop với CI.
-2. Tạo một **user-defined network dùng chung**, cho service của cả hai project gắn vào; gọi nhau bằng **tên service hoặc network alias** và **cổng bên trong container**.
+1. Publish a `catalog` port to the host so the test service calls via a host address. This involves host ports, firewalls, and can be harder to keep reproducible between laptops and CI.
+2. Create a **shared user-defined network** and attach services from both projects to it; they call each other by **service name or network alias** and **internal container port**.
 
-Bài này tập trung vào cách thứ hai: một network **đã tồn tại bên ngoài quyền quản lý vòng đời của từng Compose project**, được khai báo bằng `external: true`.
+This lesson focuses on the second approach: a network **existing outside the lifecycle management of each individual Compose project**, declared with `external: true`.
 
-### “External” trong Compose có nghĩa là gì?
+### What Does "External" Mean in Compose?
 
-External network **không đồng nghĩa mạng Internet hoặc public network**. Từ *external* ở đây có nghĩa: **network không do Compose project hiện tại tạo và sở hữu**. Nó có thể là bridge network nội bộ trên cùng Docker Engine, một overlay network được quản trị riêng hoặc một loại network được platform hỗ trợ.
+An external network **does not mean the Internet or a public network**. Here, *external* means: **a network not created or owned by the current Compose project**. It can be an internal bridge network on the same Docker Engine, a separately managed overlay network, or another platform-supported network type.
 
-Một external network có thể chỉ phục vụ traffic cục bộ giữa containers trên một Engine; không nhất thiết có cổng public và không tự làm service truy cập được từ Internet.
+An external network can serve purely local container-to-container traffic on one Engine; it does not necessarily have public ports and does not automatically expose services to the Internet.
 
-## 2. So sánh network được Compose quản lý và external network
+## 2. Comparing Compose-Managed Networks and External Networks
 
-| Thuộc tính | Network do Compose tạo/quản lý | External network |
+| Property | Compose-created/managed network | External network |
 | --- | --- | --- |
-| Khai báo thường gặp | `networks: {backend: {}}` | `networks: {shared: {external: true, name: ...}}` |
-| Ai tạo? | Compose khi `up`, nếu cần | Quản trị viên, bootstrap script, công cụ hạ tầng hoặc thao tác thủ công trước đó |
-| Tên trên Engine | Thường có tiền tố tên project | Là tên có sẵn được lookup; không tự thêm tiền tố project |
-| Khi `up` | Compose có thể tạo network mới | Compose tra cứu network đã tồn tại và kết nối service |
-| Khi `down` | Compose thường xóa network do project quản lý nếu có thể | Compose **không xóa** external network |
-| Dùng chung project | Thường là mạng riêng theo project | Có thể được nhiều Compose project hoặc container độc lập cùng sử dụng |
-| Nhãn sở hữu | Network do Compose tạo thường có nhãn `com.docker.compose.project` | Không mặc định mang nhãn của từng project kết nối vào |
-| Trách nhiệm quản lý | Gắn với vòng đời Compose project | Tách khỏi vòng đời từng project; phải có quy trình provisioning, bảo mật và cleanup riêng |
+| Typical declaration | `networks: {backend: {}}` | `networks: {shared: {external: true, name: ...}}` |
+| Who creates it? | Compose on `up`, if needed | An administrator, bootstrap script, infra tool, or prior manual command |
+| Name on Engine | Usually prefixed with the project name | Pre-existing name looked up directly; no auto project prefix |
+| On `up` | Compose may create a new network | Compose looks up the existing network and connects services |
+| On `down` | Compose normally removes project-managed networks if possible | Compose **does not remove** the external network |
+| Cross-project sharing | Typically private per project | Can be shared by multiple Compose projects or standalone containers |
+| Ownership labels | Compose-created networks usually carry `com.docker.compose.project` | Not tagged with each connecting project's ownership label by default |
+| Management responsibility | Tied to the Compose project lifecycle | Decoupled from any single project; requires separate provisioning, security, and cleanup |
 
-**Điểm cốt lõi:** `external: true` là một **hợp đồng về quyền sở hữu**. Compose *sử dụng* network nhưng không tạo hoặc xóa nó thay cho bạn.
+**Core idea:** `external: true` is an **ownership contract**. Compose *uses* the network without creating or deleting it for you.
 
-### Vì sao cần hiểu vòng đời?
+### Why Does Lifecycle Matter?
 
-Nếu project A dừng và chạy `docker compose down`, project B có thể vẫn cần mạng dùng chung đó. Việc Compose không xóa external network là hành vi có chủ đích.
+If Project A stops and runs `docker compose down`, Project B may still rely on that shared network. Compose leaving external networks untouched is intentional behavior.
 
-Ngược lại, một lệnh quản trị như `docker network rm <network>` có thể làm mất kết nối hoặc thất bại nếu network còn container gắn vào. Không coi mạng chia sẻ là “rác” chỉ vì một project đã kết thúc.
+Conversely, an administrative command like `docker network rm <network>` can break connectivity or fail if containers are still attached. Never treat a shared network as "leftover trash" just because one project finished.
 
-## 3. Cú pháp khai báo external network
+## 3. Syntax for Declaring an External Network
 
-### 3.1. Một service kết nối vào network có sẵn
+### 3.1. One Service Connecting to an Existing Network
 
-Giả sử trên Docker Engine đã tồn tại network tên `team_shared_bridge`:
+Suppose a network named `team_shared_bridge` already exists on Docker Engine:
 
 ~~~yaml
 services:
@@ -82,29 +82,29 @@ networks:
     name: team_shared_bridge
 ~~~
 
-Giải thích từng phần:
+Explanation of each part:
 
-- `services.app.networks: [shared]`: gắn **service `app`** vào network có khóa `shared`.
-- `networks.shared` ở cấp gốc: định nghĩa tài nguyên mạng mà cấu hình Compose tham chiếu.
-- `external: true`: không tạo hoặc quản lý vòng đời network này; Compose yêu cầu network phải tồn tại sẵn.
-- `name: team_shared_bridge`: tên **thực tế trên Docker Engine** mà Compose tìm.
+- `services.app.networks: [shared]`: attaches **service `app`** to the network keyed `shared`.
+- Top-level `networks.shared`: defines the network resource referenced by the Compose config.
+- `external: true`: do not create or manage this network's lifecycle; Compose requires it to exist beforehand.
+- `name: team_shared_bridge`: the **actual name on Docker Engine** that Compose looks up.
 
-Cùng một project có thể kết nối nhiều service vào network này, nhưng **chỉ những service đã khai báo kết nối** mới tham gia network đó khi chúng không có cấu hình mạng khác.
+The same project can attach multiple services to this network, and **only services that declare the attachment** join it when they do not have other network configurations.
 
-### 3.2. Khóa YAML khác tên network thật
+### 3.2. YAML Key vs. Actual Network Name
 
-Trong ví dụ trên:
+In the example above:
 
-| Khái niệm | Giá trị |
+| Concept | Value |
 | --- | --- |
-| Khóa network ở Compose YAML | `shared` |
-| Tên thực tế trên Engine | `team_shared_bridge` |
-| Khóa service ở Compose YAML | `app` |
-| Tên project | Do `name:`, `-p`, `COMPOSE_PROJECT_NAME` hoặc quy tắc mặc định quyết định |
+| Network key in Compose YAML | `shared` |
+| Actual name on Engine | `team_shared_bridge` |
+| Service key in Compose YAML | `app` |
+| Project name | Determined by `name:`, `-p`, `COMPOSE_PROJECT_NAME`, or default rules |
 
-Bạn có thể đặt khóa YAML là `partner_net` thay vì `shared`, miễn tham chiếu trong service đúng khóa và `name` vẫn chỉ network thật.
+You can name the YAML key `partner_net` instead of `shared`, as long as the service references that same key and `name` still points to the actual network.
 
-Nếu bỏ `name`:
+If you omit `name`:
 
 ~~~yaml
 networks:
@@ -112,9 +112,9 @@ networks:
     external: true
 ~~~
 
-Compose sẽ dùng **chính khóa `team_shared_bridge`** làm tên mạng cần tìm. Cả hai cách đều hợp lệ nếu tên/khóa được sử dụng nhất quán.
+Compose uses **the key `team_shared_bridge` itself** as the network name to look up. Both styles are valid when keys and names are used consistently.
 
-### 3.3. Có thể nội suy tên network
+### 3.3. Interpolating the Network Name
 
 ~~~yaml
 services:
@@ -129,19 +129,19 @@ networks:
     name: "${SHARED_NETWORK_NAME:?Set SHARED_NETWORK_NAME}"
 ~~~
 
-Ví dụ tệp `.env`:
+Example `.env` file:
 
 ~~~dotenv
 SHARED_NETWORK_NAME=team_shared_bridge
 ~~~
 
-Compose sẽ nội suy tên network. Nếu biến thiếu hoặc rỗng, biểu thức `:?` báo lỗi sớm khi đọc cấu hình.
+Compose interpolates the network name. If the variable is missing or empty, `:?` fails fast when reading the config.
 
-**Lưu ý quan trọng:** `.env` chỉ giúp **cung cấp tên**, không tạo network. Nếu giá trị tồn tại nhưng trên Engine không có network đó, `docker compose up` vẫn thất bại.
+**Important note:** `.env` only **supplies the name**; it does not create the network. Even with a valid value, if that network does not exist on the Engine, `docker compose up` will still fail.
 
-### 3.4. Không kết hợp các thuộc tính tạo network với `external: true`
+### 3.4. Do Not Combine Creation Properties with `external: true`
 
-Đây là cấu hình **không nên sử dụng**:
+This configuration **should not be used**:
 
 ~~~yaml
 networks:
@@ -154,9 +154,9 @@ networks:
         - subnet: 172.30.0.0/24
 ~~~
 
-Khi `external: true`, các thông số như `driver` hoặc `ipam` là trách nhiệm của nơi **đã tạo network**. Compose Specification yêu cầu bỏ những thuộc tính khác ngoài `name` trong khai báo external network; Compose có thể từ chối tệp YAML ở trên là không hợp lệ.
+With `external: true`, settings like `driver` or `ipam` belong to whatever **created the network**. The Compose Specification forbids properties other than `name` in an external network declaration; Compose may reject the YAML above as invalid.
 
-Cách đúng là:
+The right way is:
 
 ~~~yaml
 networks:
@@ -165,9 +165,9 @@ networks:
     name: team_shared_bridge
 ~~~
 
-Sau đó kiểm tra network hiện hữu với `docker network inspect`. Nếu driver/subnet chưa đúng, cần thay đổi quy trình tạo/quản trị network, không cố ép thông số tạo mới vào khối external.
+Then inspect the existing network with `docker network inspect`. If the driver/subnet is wrong, update the network provisioning/management process rather than forcing creation fields into an `external` block.
 
-### 3.5. `name` mà không có `external` không tương đương
+### 3.5. `name` Without `external` Is Not Equivalent
 
 ~~~yaml
 networks:
@@ -175,63 +175,63 @@ networks:
     name: team_shared_bridge
 ~~~
 
-Cấu hình này đặt **tên cố định** cho network nhưng **vẫn để Compose quản lý** nó, khác với việc dùng `external: true`. Điều này có thể gây xung đột quyền sở hữu hoặc vòng đời giữa các project.
+This assigns a **fixed name** to the network while **still letting Compose manage it**, unlike `external: true`. That can cause ownership or lifecycle conflicts between projects.
 
-Nếu mục tiêu là **tham chiếu tài nguyên đã được quản trị riêng**, phải ghi rõ `external: true`.
+If the goal is to **reference a separately managed resource**, you must explicitly set `external: true`.
 
-## 4. Điều kiện tiên quyết: Network phải tồn tại trên đúng Docker Engine
+## 4. Prerequisite: The Network Must Exist on the Right Docker Engine
 
-Bài thực hành sau giả định bạn đang dùng **Linux containers trên một Docker Engine** hoặc Docker Desktop chạy Linux container VM. Trên Windows containers hoặc hạ tầng có network driver riêng, quy trình tạo network có thể khác.
+The following lab assumes you are using **Linux containers on a Docker Engine** or Docker Desktop running a Linux container VM. On Windows containers or infrastructure with custom network drivers, network creation steps may differ.
 
-### 4.1. Kiểm tra Docker context
+### 4.1. Check the Docker Context
 
 ~~~bash
 docker context show
 docker info
 ~~~
 
-Docker CLI có thể đang trỏ đến Engine ở máy khác. Network phải tồn tại **trên Engine mà lệnh Compose sẽ kết nối**, không chỉ tồn tại trên laptop nơi bạn đang chỉnh file.
+The Docker CLI might be pointing to an Engine on another machine. The network must exist **on the Engine that Compose connects to**, not merely on the laptop where you edit the file.
 
-Ví dụ, bạn tạo network ở context `default` nhưng sau đó chuyển sang remote Docker context, thì external network có cùng tên **không tự đi theo**. Hai Docker Engines có những tập network độc lập.
+For example, if you create a network in the `default` context and later switch to a remote Docker context, an external network of the same name **does not follow automatically**. Two Docker Engines maintain separate sets of networks.
 
-### 4.2. Kiểm tra network có tồn tại hay chưa
+### 4.2. Check Whether the Network Exists
 
 ~~~bash
 docker network ls
 docker network inspect team_shared_bridge
 ~~~
 
-Lệnh `docker network inspect` trả về metadata như tên, driver, scope và những container đang tham gia. Nếu network chưa tồn tại, lệnh trả lỗi; đừng tiếp tục `up` rồi cố sửa bằng cách thêm `driver` vào YAML external.
+`docker network inspect` returns metadata such as name, driver, scope, and attached containers. If the network does not exist, it returns an error; do not proceed to `up` or try to fix it by adding `driver` into external YAML.
 
-Đối với bài lab chạy trên Docker Engine Linux cục bộ, tạo network **một lần**:
+For this lab running on a local Linux Docker Engine, create the network **once**:
 
 ~~~bash
 docker network create --driver bridge team_shared_bridge
 ~~~
 
-Sau đó kiểm tra:
+Then verify:
 
 ~~~bash
 docker network inspect team_shared_bridge
 ~~~
 
-Không chạy lệnh tạo lại nếu network đã tồn tại. Tên network phải duy nhất trong phạm vi Engine; việc tạo trùng tên có thể thất bại hoặc gây nhầm lẫn khi lựa chọn tài nguyên. Với hệ thống chia sẻ, hãy xác định ai sở hữu network và không tạo/xóa tùy tiện.
+Do not re-run creation if the network already exists. Network names must be unique within an Engine; duplicate creation fails or causes confusion when selecting resources. In shared systems, verify who owns the network and do not create/delete arbitrarily.
 
-### 4.3. Tại sao dùng user-defined bridge?
+### 4.3. Why Use a User-Defined Bridge?
 
-Trên một Docker Engine chạy Linux, **user-defined bridge network** cho phép các container được gắn vào mạng phân giải tên các container/service và liên lạc qua mạng nội bộ. Nó phù hợp để thực hành giao tiếp giữa hai Compose project trên **cùng Engine**.
+On a Docker Engine running Linux, a **user-defined bridge network** enables attached containers to resolve each other's container/service names and communicate internally. It is well-suited for practicing communication between two Compose projects on **the same Engine**.
 
-Một bridge network cục bộ **không tự nối xuyên hai Docker Engines**. Nếu project A ở host X và project B ở host Y, chỉ đặt tên network giống nhau không làm chúng thuộc cùng một L2 network. Muốn giao tiếp đa host cần thiết kế hạ tầng, driver hoặc dịch vụ mạng phù hợp, không thể giải quyết bằng riêng `external: true`.
+A local bridge network **does not span across two Docker Engines**. If Project A is on Host X and Project B is on Host Y, giving networks the same name does not put them on the same L2 network. Multi-host communication requires appropriate infrastructure, drivers, or network services and cannot be solved by `external: true` alone.
 
-## 5. Thực hành: Hai Compose project cùng kết nối external network
+## 5. Hands-On: Two Compose Projects Connecting via an External Network
 
-Ví dụ có hai file Compose và một network dùng chung. **Bạn chỉ cần Docker Engine với Linux containers và Docker Compose plugin**; không cần source code hoặc Dockerfile riêng.
+This example uses two Compose files and one shared network. **You only need a Docker Engine with Linux containers and the Docker Compose plugin**; no source code or custom Dockerfile is required.
 
-- Project **catalog_demo** chạy Nginx làm HTTP service.
-- Project **observer_demo** chạy Alpine để kiểm tra phân giải tên và gọi HTTP.
-- Cả hai tham gia network thật tên **`training_shared_bridge`**, được tạo **trước** khi Compose `up`.
+- Project **catalog_demo** runs Nginx as an HTTP service.
+- Project **observer_demo** runs Alpine to verify name resolution and make HTTP calls.
+- Both attach to an actual network named **`training_shared_bridge`**, created **before** Compose `up`.
 
-### 5.1. Cấu trúc thư mục minh họa
+### 5.1. Illustrative Directory Structure
 
 ~~~text
 external-network-lab/
@@ -239,27 +239,27 @@ external-network-lab/
 └── observer.compose.yaml
 ~~~
 
-Tạo một thư mục làm việc mới và đặt terminal ở đó. Trong thực hành, tạo hai file với nội dung dưới đây; không cần tạo file `.env` nếu dùng tên network cố định.
+Create a new working directory and open a terminal there. In practice, create both files with the contents below; no `.env` file is needed when using a fixed network name.
 
-### 5.2. Tạo network dùng chung một lần
+### 5.2. Create the Shared Network Once
 
 ~~~bash
 docker network inspect training_shared_bridge
 ~~~
 
-Nếu network chưa có, tạo nó trên Engine Linux đang dùng:
+If the network does not exist yet, create it on the active Linux Engine:
 
 ~~~bash
 docker network create --driver bridge training_shared_bridge
 ~~~
 
-Xác minh:
+Verify:
 
 ~~~bash
 docker network inspect training_shared_bridge
 ~~~
 
-Bạn nên thấy `Name` đúng `training_shared_bridge` và `Driver` là `bridge` trong ví dụ này. Trong dự án thật, network có thể được tạo bằng công cụ hạ tầng trước khi pipeline chạy.
+You should see `Name` equal to `training_shared_bridge` and `Driver` equal to `bridge` in this example. In real projects, the network may be created by infrastructure tooling before the pipeline runs.
 
 ### 5.3. File A: `catalog.compose.yaml`
 
@@ -280,13 +280,13 @@ networks:
     name: training_shared_bridge
 ~~~
 
-Giải thích:
+Explanation:
 
-- Service `catalog` chạy Nginx lắng nghe cổng **80 bên trong container**.
-- Network key `shared` tham chiếu network thật `training_shared_bridge`.
-- Alias `catalog-entry` là tên bổ sung để các container **cùng network** có thể phân giải và kết nối đến service này.
-- Không có `ports` vì **observer gọi trực tiếp qua network nội bộ**, không qua cổng host.
-- Nginx không cần biết project `observer_demo`; việc tìm service bằng DNS dựa trên **network mà hai container chia sẻ**.
+- Service `catalog` runs Nginx listening on **port 80 inside the container**.
+- Network key `shared` references the real network `training_shared_bridge`.
+- Alias `catalog-entry` is an extra name that containers **on the same network** can resolve and connect to.
+- No `ports` are declared because **`observer` calls directly over the internal network**, not via host ports.
+- Nginx needs no knowledge of the `observer_demo` project; DNS service lookup relies on **the network shared by the two containers**.
 
 ### 5.4. File B: `observer.compose.yaml`
 
@@ -306,9 +306,9 @@ networks:
     name: training_shared_bridge
 ~~~
 
-Project B không khai báo service `catalog`, nhưng `probe` tham gia cùng network và có thể gọi HTTP qua hostname `catalog-entry`.
+Project B does not declare a `catalog` service, yet `probe` joins the same network and can make HTTP requests to hostname `catalog-entry`.
 
-### 5.5. Sơ đồ giao tiếp
+### 5.5. Communication Diagram
 
 ~~~mermaid
 flowchart TB
@@ -324,9 +324,9 @@ flowchart TB
     P -->|"http://catalog-entry:80/"| C
 ~~~
 
-Mũi tên HTTP biểu thị kết nối nội bộ trong network. Hai project vẫn có thể được `up` và `down` độc lập.
+The HTTP arrow represents internal connectivity within the network. Both projects can still be brought `up` and `down` independently.
 
-### 5.6. Kiểm tra cấu hình và khởi động từng project
+### 5.6. Validate Configs and Start Each Project
 
 ~~~bash
 docker compose -f catalog.compose.yaml config --quiet
@@ -339,54 +339,54 @@ docker compose -f catalog.compose.yaml ps
 docker compose -f observer.compose.yaml ps
 ~~~
 
-`config --quiet` kiểm tra cấu hình Compose có thể phân tích được. Nó **không bảo đảm** external network đã tồn tại; lỗi thiếu network thường xuất hiện khi `up` cố kết nối.
+`config --quiet` checks that Compose configs can be parsed. It **does not guarantee** the external network exists yet; missing-network errors typically appear when `up` tries to attach.
 
-Giữ đúng tên project như trong `name:`. Nếu bạn dùng `-p` để override project name, hãy dùng lại cùng `-p` khi `ps`, `logs` hoặc `down`.
+Keep the project names matching `name:`. If you use `-p` to override a project name, pass the same `-p` for `ps`, `logs`, or `down`.
 
-### 5.7. Kiểm tra DNS và HTTP bên trong network
+### 5.7. Test DNS and HTTP Inside the Network
 
-Từ container `probe`:
+From the `probe` container:
 
 ~~~bash
 docker compose -f observer.compose.yaml exec probe nslookup catalog-entry
 ~~~
 
-Alpine dùng BusyBox, có công cụ `nslookup` trong các image thông dụng; kết quả sẽ cho biết tên `catalog-entry` có thể được phân giải trong network. Một kết quả DNS thành công **chưa chứng minh** ứng dụng trên cổng 80 đã sẵn sàng.
+Alpine uses BusyBox, which includes `nslookup` in standard images; output shows that `catalog-entry` resolves on the network. Successful DNS **does not prove** the application on port 80 is ready.
 
-Gọi HTTP thực tế:
+Make a real HTTP request:
 
 ~~~bash
 docker compose -f observer.compose.yaml exec probe wget -qO- http://catalog-entry:80/
 ~~~
 
-Nếu Nginx đang chạy, lệnh sẽ in nội dung trang chào mặc định. Đây là bằng chứng **đã phân giải tên, kết nối TCP tới cổng container và nhận HTTP response**, không cần publish cổng 80 lên host.
+If Nginx is running, this prints the default welcome page. That proves **name resolution, TCP connection to the container port, and HTTP response**, without publishing port 80 to the host.
 
-Bạn cũng có thể thử hostname theo service key:
+You can also test the hostname matching the service key:
 
 ~~~bash
 docker compose -f observer.compose.yaml exec probe wget -qO- http://catalog:80/
 ~~~
 
-Trên user-defined network dùng chung, Compose thường đăng ký service name để các container cùng network dùng được. Trong hệ thống nhiều project, alias đặt rõ và duy nhất thường giúp tránh va chạm với các service cũng tên `catalog`.
+On a shared user-defined network, Compose normally registers the service name for containers on the same network. In multi-project systems, clear and unique aliases help avoid colliding with other services also named `catalog`.
 
-### 5.8. Inspect network và xác định container tham gia
+### 5.8. Inspect the Network and Identify Attached Containers
 
 ~~~bash
 docker network inspect training_shared_bridge
 ~~~
 
-Quan sát phần `Containers` trong kết quả JSON. Network thường có kết nối của cả container `catalog` và `probe`.
+Examine `Containers` in the JSON output. The network should list attachments for both `catalog` and `probe`.
 
-Muốn lấy tên/ID container từ Compose thay vì tự đoán:
+To get container names/IDs from Compose rather than guessing:
 
 ~~~bash
 docker compose -f catalog.compose.yaml ps -q catalog
 docker compose -f observer.compose.yaml ps -q probe
 ~~~
 
-Lưu ý: `docker network inspect` cho biết các container đang **gắn** vào network, không bảo đảm chúng healthy hoặc các cổng ứng dụng đang nhận request. Kết hợp inspect với `ps`, `logs` và bài kiểm tra HTTP.
+Note: `docker network inspect` shows which containers are **attached** to the network; it does not guarantee they are healthy or accepting requests on application ports. Combine inspect with `ps`, `logs`, and HTTP checks.
 
-### 5.9. Dọn từng project nhưng giữ external network
+### 5.9. Tear Down Each Project While Preserving the External Network
 
 ~~~bash
 docker compose -f observer.compose.yaml down
@@ -394,25 +394,25 @@ docker compose -f catalog.compose.yaml down
 docker network inspect training_shared_bridge
 ~~~
 
-Sau hai lệnh `down`, external network **vẫn tồn tại**. Đây là kết quả mong đợi.
+After both `down` commands, the external network **still exists**. This is the expected behavior.
 
-Nếu network này **do bạn tạo riêng cho bài lab**, không còn container/project nào sử dụng và bạn có quyền sở hữu rõ ràng, mới cân nhắc xóa bằng:
+Only if you **created this network specifically for the lab**, no containers/projects are using it, and you have clear ownership, consider deleting it with:
 
 ~~~bash
 docker network rm training_shared_bridge
 ~~~
 
-**Không chạy lệnh xóa trên network dùng chung của nhóm hoặc CI khi chưa xác nhận mọi bên đã ngừng sử dụng.** Khi network vẫn có container nối vào, Docker thường từ chối xóa; không cố tháo container của người khác chỉ để hoàn thành cleanup.
+**Never run delete commands on a team or CI shared network before confirming all parties have stopped using it.** When a network still has attached containers, Docker normally refuses deletion; never forcibly disconnect other people's containers just to finish cleanup.
 
-## 6. Phân giải tên trên external network hoạt động như thế nào?
+## 6. How Does Name Resolution Work on an External Network?
 
-Docker cung cấp DNS nội bộ trên user-defined network, thường qua resolver của container (trên Docker Engine Linux phổ biến là địa chỉ resolver được khai báo trong `/etc/resolv.conf`). Compose sử dụng tính năng này để service gọi nhau bằng tên.
+Docker provides internal DNS on user-defined networks, typically via a container resolver (on Linux Docker Engine, commonly the resolver address listed in `/etc/resolv.conf`). Compose leverages this so services can call each other by name.
 
-Với ví dụ ở trên, cả `catalog` và `probe` cùng nối vào `training_shared_bridge`. Khi container `probe` hỏi địa chỉ của `catalog-entry`, Docker DNS có thể trả về địa chỉ của endpoint service `catalog` trên network đó.
+In the example above, both `catalog` and `probe` attach to `training_shared_bridge`. When `probe` queries `catalog-entry`, Docker DNS returns the address of the `catalog` service endpoint on that network.
 
-### 6.1. Tên service và alias có phạm vi network
+### 6.1. Service Names and Aliases Are Network-Scoped
 
-Một alias khai báo như:
+An alias declared like:
 
 ~~~yaml
 services:
@@ -424,15 +424,15 @@ services:
           - catalog-entry
 ~~~
 
-có hiệu lực đối với container **chia sẻ network `shared`**. Nó không tự tạo tên DNS công cộng, không ghi vào DNS Internet và không được tự động phân giải trên mọi network khác.
+takes effect for containers **sharing the `shared` network**. It does not create a public DNS name, does not register in Internet DNS, and does not automatically resolve on arbitrary other networks.
 
-Nếu cùng service nối hai network, alias được khai báo ở network nào thì có phạm vi ở network đó.
+If the same service attaches to two networks, an alias declared on one network is scoped to that network.
 
-### 6.2. Tránh trùng tên giữa nhiều project
+### 6.2. Avoiding Name Collisions Across Multiple Projects
 
-Giả sử hai project độc lập cùng có service tên `api` và cùng nối vào `training_shared_bridge`. Các container có thể cùng quảng bá tên `api` trên mạng chia sẻ. Trường hợp tên/alias trùng, việc tên trỏ tới endpoint nào **không nên được coi là xác định** cho yêu cầu chọn đúng ứng dụng.
+Suppose two independent projects both have a service named `api` and attach to `training_shared_bridge`. Both containers can advertise the name `api` on the shared network. When names/aliases collide, which endpoint the name resolves to **should not be treated as deterministic** for reaching the intended application.
 
-Một cách tổ chức có chủ đích:
+An intentional organization pattern:
 
 ~~~yaml
 services:
@@ -444,31 +444,31 @@ services:
           - catalog-api-dev
 ~~~
 
-Project khác có thể dùng alias riêng như `billing-api-dev`. Chọn alias **ổn định và duy nhất trong phạm vi network chia sẻ**; khi chạy nhiều lượt CI song song, nên đưa mã job/run vào alias hoặc tách network theo job.
+The other project can use its own alias like `billing-api-dev`. Choose aliases that are **stable and unique within the shared network**; when running parallel CI jobs, include the job/run ID in aliases or separate networks per job.
 
-Không đặt `container_name` cố định để “giải quyết DNS”. Thuộc tính này làm giới hạn khả năng scale một service nhiều replicas và dễ va chạm tên trên cùng Engine. Service name/alias và network là cơ chế thích hợp cho Compose.
+Do not set a fixed `container_name` to "solve DNS." That property limits scaling a service to multiple replicas and causes name collisions on the same Engine. Service names/aliases and networks are the right mechanism in Compose.
 
-### 6.3. Địa chỉ IP container không phải định danh ổn định
+### 6.3. Container IP Addresses Are Not Stable Identifiers
 
-Khi `docker compose up --force-recreate` hoặc cập nhật image, container có thể bị thay và nhận **IP mới**. Tên service/alias thường được gắn với endpoint hiện có trên network, giúp ứng dụng không phải hard-code IP.
+During `docker compose up --force-recreate` or image updates, containers can be replaced and receive **new IPs**. Service names/aliases track the active endpoints on the network, keeping applications free from hardcoded IPs.
 
-Tuy nhiên, một kết nối TCP đang mở đến container cũ có thể bị ngắt. Ứng dụng cần retry có giới hạn, kiểm tra DNS lại khi cần và xử lý mất kết nối. DNS của Docker không thay thế healthcheck, service discovery có quản lý nâng cao hoặc cơ chế load balancing phù hợp trong hệ thống lớn.
+However, an open TCP connection to the old container can drop. Applications need bounded retries, DNS re-resolution when needed, and disconnect handling. Docker DNS does not replace healthchecks, advanced managed service discovery, or proper load balancing in larger systems.
 
-### 6.4. DNS phân giải được không có nghĩa HTTP sẵn sàng
+### 6.4. DNS Resolving Does Not Mean HTTP Is Ready
 
-Khi `nslookup` trả về IP, đó mới là bước tên được giải quyết. Để kiểm tra dịch vụ:
+When `nslookup` returns an IP, that is only the name-resolution step. To verify the service:
 
 ~~~bash
 docker compose -f observer.compose.yaml exec probe wget -qO- http://catalog-entry:80/
 ~~~
 
-Nếu `wget` thất bại dù DNS thành công, cần kiểm tra container `catalog`, cổng nó lắng nghe, firewall/chính sách mạng nếu có, và trạng thái ứng dụng.
+If `wget` fails despite DNS succeeding, inspect the `catalog` container, its listening port, firewalls/network policies if any, and application state.
 
-## 7. Gọi cổng container hay cổng host?
+## 7. Call the Container Port or the Host Port?
 
-Đây là lỗi thường gặp khi kết nối giữa Compose projects.
+This is a common mistake when connecting across Compose projects.
 
-Giả sử service web:
+Suppose a web service is configured:
 
 ~~~yaml
 services:
@@ -480,52 +480,52 @@ services:
       - shared
 ~~~
 
-- `8085` là cổng được publish trên **host**.
-- `80` là cổng **bên trong container**, nơi Nginx lắng nghe.
-- Hai container trên cùng user-defined network nên gọi `http://catalog:80` hoặc alias tương ứng.
-- Từ trình duyệt trên host có thể gọi `http://127.0.0.1:8085` nếu máy host và publish rule cho phép.
+- `8085` is the port published on the **host**.
+- `80` is the port **inside the container**, where Nginx listens.
+- Two containers on the same user-defined network should call `http://catalog:80` or the corresponding alias.
+- A browser on the host can call `http://127.0.0.1:8085` if the host and publish rule allow it.
 
-Không gọi `http://catalog:8085` chỉ vì `8085` xuất hiện bên trái port mapping. Trừ khi ứng dụng thực sự lắng nghe cổng 8085 bên trong container, cách gọi đó thường sai.
+Do not call `http://catalog:8085` just because `8085` appears on the left of the port mapping. Unless the application actually listens on port 8085 inside the container, that call is wrong.
 
-### Có cần `ports` để container khác truy cập không?
+### Is `ports` Needed for Another Container to Connect?
 
-**Không.** Nếu cả hai container thuộc cùng network và ứng dụng lắng nghe trên interface/cổng phù hợp, chúng có thể liên lạc qua cổng nội bộ mà không publish cổng đó ra host.
+**No.** If both containers are on the same network and the app listens on an appropriate interface/port, they communicate via the internal port without publishing that port to the host.
 
-`expose` có thể dùng để khai báo/document cổng dự kiến cho container, nhưng **không phải cơ chế firewall chặn các container khác cùng network**. Không dùng việc bỏ `ports` hoặc `expose` làm thay thế cho phân đoạn network và xác thực.
+`expose` can document expected container ports, but it is **not a firewall blocking other containers on the same network**. Never treat omitting `ports` or `expose` as a substitute for network segmentation and authentication.
 
-### Vì sao `localhost` gây lỗi?
+### Why Does `localhost` Fail?
 
-Trong container `probe`, `127.0.0.1` hoặc `localhost` là loopback **của chính container probe**, không phải container `catalog` và không mặc định là máy host.
+Inside `probe`, `127.0.0.1` or `localhost` is the loopback **of the `probe` container itself**, not `catalog` and not the host machine by default.
 
-Sai khi muốn gọi catalog:
+Wrong when trying to call `catalog`:
 
 ~~~text
 http://localhost:80
 ~~~
 
-Đúng trong mạng dùng chung của ví dụ:
+Right on the example's shared network:
 
 ~~~text
 http://catalog-entry:80
 ~~~
 
-Tương tự, một service API muốn kết nối PostgreSQL trong network Compose thường dùng `DB_HOST=db` và cổng container `5432`, không dùng cổng host publish của database.
+Similarly, an API service connecting to PostgreSQL on a Compose network uses `DB_HOST=db` and container port `5432`, not the database's host-published port.
 
-## 8. Kết nối external network không có nghĩa chia sẻ mọi tài nguyên
+## 8. Sharing an External Network Does Not Share All Resources
 
-External network giúp **container có tuyến kết nối và DNS chung**. Nó **không tự chia sẻ**:
+An external network gives containers **a shared connectivity route and DNS**. It **does not automatically share**:
 
-- Named volume hoặc bind mount.
-- Environment variables của service khác.
-- File secret hoặc mật khẩu database.
-- Host filesystem, process namespace hay container lifecycle.
-- Healthcheck và `depends_on` giữa hai project khác nhau.
+- Named volumes or bind mounts.
+- Environment variables of other services.
+- Secret files or database passwords.
+- Host filesystems, process namespaces, or container lifecycles.
+- Healthchecks and `depends_on` across two different projects.
 
-Ví dụ, project A khai báo secret tên `db_password`; project B cùng mạng **không tự được cấp file** `/run/secrets/db_password` của A. Nhưng nếu database của A đang lắng nghe cổng TCP trên mạng chia sẻ, B **có thể thử kết nối đến cổng đó**. Vì vậy network topology vẫn là phần quan trọng của bảo mật.
+For example, Project A declares a secret named `db_password`; Project B on the same network **is not granted Project A's `/run/secrets/db_password` file**. However, if Project A's database is listening on a TCP port on the shared network, Project B **can attempt to connect to that port**. Therefore, network topology remains an important part of security.
 
-### 8.1. Không dùng `depends_on` để chờ service ngoài project
+### 8.1. Do Not Use `depends_on` to Wait for Out-of-Project Services
 
-Trong project `observer_demo`, cách sau là không đúng nếu `catalog` không thuộc mô hình Compose của chính project:
+In `observer_demo`, the following is incorrect if `catalog` is not part of that project's own Compose model:
 
 ~~~yaml
 services:
@@ -535,36 +535,36 @@ services:
       - catalog
 ~~~
 
-`depends_on` giải quyết phụ thuộc giữa **service được khai báo trong cùng Compose application**, không phải cơ chế đăng ký/chờ service của một project khác chỉ vì chúng cùng external network.
+`depends_on` resolves dependencies among **services declared within the same Compose application**, not across separate projects merely because they share an external network.
 
-Khi kết nối giữa các project độc lập:
+When connecting independent projects:
 
-- Provision network trước.
-- Khởi động producer theo quy trình điều phối nếu có.
-- Đợi endpoint thực sự sẵn sàng với timeout/retry có kiểm soát.
-- Thiết kế client xử lý mất kết nối ngay cả sau khi producer từng healthy.
+- Provision the network first.
+- Start the producer via orchestration workflow if applicable.
+- Wait for the endpoint to become ready with bounded timeouts/retries.
+- Design clients to handle disconnects even after the producer was previously healthy.
 
-### 8.2. Healthcheck qua mạng và retry
+### 8.2. Network Healthchecks and Retries
 
-Một kiểm thử kết nối nội bộ có giới hạn, chạy từ `probe`:
+A bounded internal connectivity probe run from `probe`:
 
 ~~~bash
 docker compose -f observer.compose.yaml exec probe sh -c 'for i in 1 2 3 4 5; do if wget -qO- http://catalog-entry:80/ >/dev/null; then echo ready; exit 0; fi; sleep 2; done; echo unavailable >&2; exit 1'
 ~~~
 
-Lệnh thử tối đa năm lần, nghỉ hai giây giữa những lần lỗi. Đây là **phép kiểm tra HTTP** có giới hạn; thời gian đợi và URL phải được điều chỉnh theo ứng dụng thật. Nếu producer chưa khởi động thì kết quả thất bại là hợp lý.
+This command tries up to five times, sleeping two seconds between failures. It is a bounded **HTTP check**; wait times and URLs must be tuned to real applications. If the producer has not started yet, failure is expected.
 
-Không coi `docker compose up -d --wait` của một project là cơ chế bảo đảm service của **project khác** đã healthy. Tham số `--wait` (khi được phiên bản Compose hỗ trợ) quan sát những service thuộc project mà lệnh đang quản lý.
+Do not rely on `docker compose up -d --wait` in one project to ensure **another project's** services are healthy. `--wait` (when supported by your Compose version) watches services belonging to the project managed by that command.
 
-## 9. Bảo mật: Network chia sẻ là vùng tin cậy rộng hơn
+## 9. Security: A Shared Network Widens the Trust Zone
 
-Một external network giúp nhiều project nhìn thấy nhau, nhưng đó cũng là **mở rộng phạm vi kết nối mạng**. Nếu project kiểm thử, proxy và database đều nối vào cùng network, các container có thể truy cập các cổng đang mở của nhau mà không cần publish port lên host.
+An external network lets multiple projects see each other, which also **widens network reachability**. If a test project, proxy, and database all attach to the same network, containers can probe each other's open ports without any ports published to the host.
 
-Đây là lý do nên **chỉ gắn service cần giao tiếp** vào network dùng chung.
+This is why you should **attach only services that must communicate** to the shared network.
 
-### 9.1. Tách network dùng chung và backend nội bộ
+### 9.1. Separating Shared Networks from Internal Backends
 
-Ví dụ **minh họa kiến trúc** cho một ứng dụng API + PostgreSQL:
+An **architecture illustration** for an API + PostgreSQL app:
 
 ~~~yaml
 services:
@@ -604,45 +604,45 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Ở đây:
+Here:
 
-- `api` kết nối **cả** network dùng chung và network riêng `backend`.
-- `db` chỉ nối vào `backend`, không trực tiếp tham gia `training_shared_bridge`.
-- Container thuộc project ngoài, chỉ nối vào `shared`, không có đường kết nối trực tiếp qua shared network đến endpoint `db` trong thiết kế này.
-- `api` có thể truy cập `db:5432` qua `backend`.
-- Mật khẩu database được cấp bằng secret file, không viết trực tiếp trong YAML.
+- `api` connects to **both** the shared network and the private `backend` network.
+- `db` connects only to `backend`, not directly to `training_shared_bridge`.
+- Containers from external projects attached only to `shared` have no direct path over the shared network to the `db` endpoint in this design.
+- `api` reaches `db:5432` over `backend`.
+- The database password is supplied via a secret file, not written inline in YAML.
 
-**Lưu ý:** image `example/api:tested-tag` là chỗ giữ vị trí, không phải image được đảm bảo tồn tại; ví dụ này minh họa **network segmentation**, không phải stack runnable hoàn chỉnh. Một API thực tế phải có chương trình lắng nghe, xác thực và healthcheck phù hợp.
+**Note:** `example/api:tested-tag` is a placeholder, not a guaranteed existing image; this example illustrates **network segmentation**, not a complete runnable stack. A real API needs a listening server, authentication, and an appropriate healthcheck.
 
-### 9.2. Những điều external network không tự bảo vệ
+### 9.2. What External Networks Do Not Protect Against Automatically
 
-- Các service cùng network có thể tìm hoặc thử kết nối tới những cổng đang lắng nghe.
-- Network không thay thế authentication, authorization, TLS hoặc quyền truy cập database.
-- Chia sẻ network với container không tin cậy làm tăng rủi ro scan, lateral movement và giả mạo tên/alias.
-- Alias DNS là công cụ định tuyến tên, **không phải định danh bảo mật đã xác thực**.
-- `external: true` không tự biến network thành private hay chặn egress ra Internet.
+- Services on the same network can discover or attempt connections to listening ports.
+- Networks do not replace authentication, authorization, TLS, or database permissions.
+- Sharing a network with untrusted containers increases risks of scanning, lateral movement, and name/alias spoofing.
+- DNS aliases are name-routing tools, **not authenticated security identities**.
+- `external: true` does not make a network private or block Internet egress.
 
-Khi cần cách ly thực sự, hãy kiểm soát ai được phép gắn network, phân đoạn container, giới hạn cổng/đường truy cập và xác thực ở tầng ứng dụng. Network `internal: true` là một khái niệm khác của Docker; không dùng nó thay thế máy móc cho external network và đừng trộn các thuộc tính tạo network vào khai báo external.
+When true isolation is required, control who may attach to the network, segment containers, restrict ports/paths, and authenticate at the application layer. An `internal: true` network is a separate Docker concept; do not substitute it mechanically for an external network, and never mix network-creation options into an `external` declaration.
 
-## 10. Dùng external network trong CI và kiểm thử tích hợp
+## 10. Using External Networks in CI and Integration Testing
 
-Một pipeline có thể cần nhiều Compose projects tham gia cùng một network: stack ứng dụng, stack kiểm thử, hoặc mock service tách riêng. Điều quan trọng là network phải được **tạo/chuẩn bị trước** và cleanup không xóa mạng đang được job khác sử dụng.
+A pipeline may need multiple Compose projects to share one network: an app stack, a test stack, or separate mock services. Crucially, the network must be **created/prepared beforehand**, and cleanup must not delete a network still used by another job.
 
-### 10.1. Không hard-code một network dùng chung cho mọi job nếu cần cô lập
+### 10.1. Do Not Hardcode One Shared Network Across All Jobs When Isolation Is Needed
 
-Nếu hai job CI đồng thời cùng dùng `training_shared_bridge`, chúng có thể gặp:
+If two concurrent CI jobs both use `training_shared_bridge`, they can hit:
 
-- Hai service cùng tên `api` hoặc alias giống nhau, tạo kết quả DNS không mong muốn.
-- Job này gọi nhầm API của job kia.
-- Dữ liệu hoặc traffic kiểm thử đi lẫn.
-- Một job dọn nhầm tài nguyên của job khác.
-- Xung đột host port nếu cả hai cùng publish cổng host, dù tên project khác nhau.
+- Two services with the same name `api` or identical aliases, producing unintended DNS results.
+- One job accidentally calling the other job's API.
+- Test data or traffic bleeding across jobs.
+- One job cleaning up another job's resources by mistake.
+- Host port collisions if both publish host ports, even with different project names.
 
-Trong CI dùng chung Docker Engine, nên tạo **network riêng theo job/run** khi mỗi job cần môi trường độc lập, chẳng hạn `ci_shared_42`, rồi cả hai Compose projects thuộc cùng lượt test tham gia network đó.
+In CI sharing one Docker Engine, create a **per-job/per-run network** whenever each job needs an isolated environment—such as `ci_shared_42`—and have both Compose projects in that test run join it.
 
-### 10.2. Nội suy tên network theo job
+### 10.2. Interpolating the Network Name per Job
 
-Trong cả hai file Compose, thay khai báo network thành:
+In both Compose files, replace the network declaration with:
 
 ~~~yaml
 networks:
@@ -651,16 +651,16 @@ networks:
     name: "${SHARED_NETWORK_NAME:?SHARED_NETWORK_NAME is required}"
 ~~~
 
-Ở bước bootstrap của CI, cấp **cùng một giá trị** cho hai project. Ví dụ trên Bash/Zsh:
+In the CI bootstrap step, pass **the exact same value** to both projects. Example in Bash/Zsh:
 
 ~~~bash
 export SHARED_NETWORK_NAME=ci_shared_42
 docker network create --driver bridge "$SHARED_NETWORK_NAME"
 ~~~
 
-Thay `42` bằng ID job thực tế đã được chuẩn hóa làm tên network hợp lệ. Đây là ví dụ cho runner Linux, và giả định network đó chưa tồn tại. Trong hệ thống thật, cần quy trình đảm bảo tính duy nhất, xử lý retry và điều kiện chạy đồng thời.
+Replace `42` with the actual job ID normalized into a valid network name. This example targets a Linux runner and assumes that network does not already exist. In production pipelines, ensure uniqueness, retry handling, and concurrency safety.
 
-Cả lệnh producer và consumer phải nhận **cùng nguồn nội suy**:
+Both producer and consumer commands must receive **the same interpolation source**:
 
 ~~~bash
 docker compose -f catalog.compose.yaml -p catalog_ci_42 config --quiet
@@ -670,57 +670,57 @@ docker compose -f catalog.compose.yaml -p catalog_ci_42 up -d
 docker compose -f observer.compose.yaml -p observer_ci_42 up -d
 ~~~
 
-Sau khi kiểm thử, dọn **đúng hai project**:
+After testing, tear down **both exact projects**:
 
 ~~~bash
 docker compose -f observer.compose.yaml -p observer_ci_42 down
 docker compose -f catalog.compose.yaml -p catalog_ci_42 down
 ~~~
 
-Cuối cùng, network riêng của job có thể được xóa bởi bước cleanup **khi đã xác minh không còn container dùng nó**, đúng ownership và Docker context. Lệnh xóa network nên thuộc quy trình quản lý tài nguyên của CI, không rải rác trong từng Compose project.
+Finally, the job-specific network can be removed by the cleanup step **once verified that no containers remain attached**, with proper ownership and Docker context. Network removal should belong to CI resource management rather than being scattered inside individual Compose projects.
 
-### 10.3. Lưu ý về Docker context và host
+### 10.3. Notes on Docker Context and Hosts
 
-Một user-defined bridge trên Engine A không tự hiện ở Engine B. Nếu pipeline tạo network ở runner A nhưng Compose dùng remote context trỏ Engine B, `up` không tìm được network. Hãy xác minh:
+A user-defined bridge on Engine A does not automatically appear on Engine B. If a pipeline creates the network on runner A while Compose uses a remote context pointing to Engine B, `up` will not find the network. Verify:
 
 ~~~bash
 docker context show
 docker network inspect "$SHARED_NETWORK_NAME"
 ~~~
 
-trước khi chạy stack. Trên PowerShell, cú pháp biến môi trường khác với Bash; ví dụ ở trên dành cho shell Linux.
+before starting the stack. On PowerShell, environment variable syntax differs from Bash; the snippet above targets a Linux shell.
 
-Nếu pipeline chạy multi-host, hãy thiết kế kết nối qua các dịch vụ mạng/registry/service discovery phù hợp. Không giả định chỉ cùng tên external network là đủ.
+If a pipeline runs multi-host, design connectivity through appropriate network services, registries, or service discovery. Never assume merely sharing an external network name is enough.
 
-## 11. Các lỗi thường gặp khi gắn external network
+## 11. Common Errors When Attaching External Networks
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `network ... declared as external, but could not be found` | Network chưa được tạo trên Engine đang dùng, hoặc sai `name` | `docker context show`, `docker network ls`, `docker network inspect TÊN`; bootstrap network trước |
-| `network not found` dù laptop có network | CLI đang trỏ Docker context khác | Kiểm tra Engine hiện hành, không suy từ laptop |
-| `config` hợp lệ nhưng `up` lỗi | Cấu trúc YAML đúng nhưng external network thực tế chưa tồn tại | Inspect và tạo network trước; `config` không thay quy trình provisioning |
-| Có `name` nhưng project vẫn tạo network mới | Quên `external: true` | Thêm `external: true` khi thực sự dùng network do bên ngoài quản lý |
-| Compose báo không chấp nhận thuộc tính network | Đặt `driver`, `ipam` hoặc thuộc tính tạo mới cùng `external: true` | Để lại `external: true` và `name`; quản lý driver/IPAM lúc tạo network |
-| `probe` không phân giải được `catalog-entry` | Hai service không cùng network, alias sai hoặc producer chưa tạo | `docker network inspect`, kiểm tra `services.*.networks` và `aliases` |
-| `nslookup` thành công nhưng `wget` lỗi | Service chưa chạy, ứng dụng không lắng nghe đúng interface/cổng hoặc chưa sẵn sàng | `docker compose ps`, `logs`, healthcheck và cổng container |
-| Gọi `localhost` không tìm được service khác | `localhost` chỉ container hiện tại | Dùng service name/alias trong cùng network |
-| Gọi `catalog:8085` lỗi | Nhầm host published port với cổng container | Dùng `catalog:80` nếu ứng dụng lắng nghe cổng 80 |
-| Hai project gọi nhầm service | Trùng service name/alias trên shared network | Đặt alias duy nhất hoặc tách network theo project/job |
-| `depends_on` tới service ngoài project báo lỗi | Service không được khai báo trong cùng Compose application | Đợi/retry endpoint external thay vì khai báo dependency không tồn tại |
-| `down` xong network vẫn còn | Đó là external network, không thuộc vòng đời project | Đây là hành vi đúng; chỉ xóa qua quy trình quản trị riêng |
-| Network có nhưng container khác không kết nối được | Network khác Engine, driver/scope không phù hợp hoặc bị chính sách chặn | Kiểm tra `Driver`/`Scope`/`Containers` và hạ tầng runtime |
-| External network dùng chung gây lo ngại bảo mật | Đã gắn nhiều service không cần thiết vào cùng mạng | Phân đoạn shared/backend, hạn chế service tham gia, xác thực ở ứng dụng |
+| `network ... declared as external, but could not be found` | Network not yet created on active Engine, or wrong `name` | `docker context show`, `docker network ls`, `docker network inspect NAME`; bootstrap the network first |
+| `network not found` even though laptop has the network | CLI is pointing to a different Docker context | Check the active Engine; don't infer from laptop state |
+| `config` passes yet `up` fails | YAML syntax is valid, but external network doesn't actually exist | Inspect and create network first; `config` doesn't replace provisioning |
+| `name` is set, yet project still creates a new network | Forgot `external: true` | Add `external: true` when genuinely using an externally managed network |
+| Compose rejects network attributes | Placed `driver`, `ipam`, or creation fields alongside `external: true` | Keep only `external: true` and `name`; configure driver/IPAM when creating the network |
+| `probe` cannot resolve `catalog-entry` | Services don't share the network, wrong alias, or producer not created yet | `docker network inspect`, check `services.*.networks` and `aliases` |
+| `nslookup` succeeds yet `wget` fails | Service not running, app not listening on right interface/port, or unready | `docker compose ps`, `logs`, healthcheck, and container port |
+| Calling `localhost` cannot find another service | `localhost` refers to the current container | Use service name/alias on the shared network |
+| Calling `catalog:8085` fails | Confused host published port with container port | Use `catalog:80` if the app listens on port 80 |
+| Two projects call the wrong service | Duplicate service name/alias on shared network | Assign unique aliases or isolate networks per project/job |
+| `depends_on` referencing an out-of-project service errors | Service is not declared in the same Compose application | Wait/retry external endpoints instead of declaring non-existent dependencies |
+| Network still remains after `down` | It is an external network, outside the project lifecycle | Expected behavior; remove only via separate admin process |
+| Network exists yet other containers can't connect | Network on different Engine, unsuitable driver/scope, or blocked by policy | Check `Driver`/`Scope`/`Containers` and runtime infrastructure |
+| Shared external network raises security concerns | Attached unnecessary services to the same network | Segment shared/backend networks, limit participants, authenticate at app layer |
 
-### Quy trình chẩn đoán theo lớp
+### Layered Diagnostic Flow
 
 ~~~text
-Xác định đúng Docker context / Engine
+Confirm correct Docker context / Engine
                  │
                  ▼
-docker network inspect <tên network thật>
+docker network inspect <actual network name>
                  │
                  ▼
-Xác minh external: true và name trong từng Compose file
+Verify external: true and name in each Compose file
                  │
                  ▼
 docker compose config --quiet
@@ -729,43 +729,43 @@ docker compose config --quiet
 docker compose up -d + ps + logs
                  │
                  ▼
-docker network inspect (xem container đã gắn?)
+docker network inspect (are containers attached?)
                  │
                  ▼
-nslookup alias → wget/curl tới CỔNG CONTAINER
+nslookup alias → wget/curl to CONTAINER PORT
                  │
                  ▼
-Kiểm tra readiness, quyền truy cập và trùng alias
+Check readiness, access permissions, and duplicate aliases
 ~~~
 
-Đừng thay `ports`, `container_name` hoặc `privileged` khi chưa biết lỗi thuộc DNS, network ownership, cổng ứng dụng hay Docker context. Các lựa chọn đó giải quyết những vấn đề hoàn toàn khác nhau.
+Do not modify `ports`, `container_name`, or `privileged` before knowing whether the issue lies in DNS, network ownership, application ports, or Docker context. Those options solve completely different problems.
 
-## 12. Checklist review trước khi dùng external network
+## 12. Pre-Use Review Checklist for External Networks
 
-| Câu hỏi | Kỳ vọng |
+| Question | Expectation |
 | --- | --- |
-| Network do ai tạo và sở hữu? | Có quy trình bootstrap/Infrastructure rõ ràng |
-| Đã tồn tại ở đúng Engine chưa? | `docker network inspect` trả về network đúng tên |
-| Driver/scope phù hợp chưa? | Tương thích với container và host thực tế |
-| `external: true` và `name` đã khai báo đúng chưa? | Không lẫn thuộc tính `driver`/`ipam` tại khối external |
-| Những service nào cần tham gia? | Chỉ service có nhu cầu giao tiếp thật |
-| Tên/alias có trùng với project khác? | Alias duy nhất trong phạm vi shared network, nhất là trên CI |
-| Ứng dụng dùng cổng nào? | Dùng cổng **container** cho liên lạc qua network |
-| Có cần publish port ra host không? | Không publish chỉ để các container cùng network liên lạc |
-| Database/secret-bearing service có bị lộ trực tiếp? | Có network segmentation và xác thực phù hợp |
-| Dự kiến service khởi động theo thứ tự nào? | Có healthcheck/retry bên ngoài project khi cần |
-| Ai được quyền xóa network? | Cleanup tách riêng, không xóa nếu còn bên khác đang dùng |
-| Chạy CI song song có an toàn không? | Network/project/alias theo job hoặc cơ chế cô lập tương đương |
+| Who creates and owns the network? | Clear bootstrap/infrastructure process |
+| Does it already exist on the right Engine? | `docker network inspect` returns the correctly named network |
+| Are driver/scope appropriate? | Compatible with actual containers and host |
+| Are `external: true` and `name` declared properly? | No `driver`/`ipam` attributes mixed into the `external` block |
+| Which services need to join? | Only services with a genuine need to communicate |
+| Do names/aliases collide with other projects? | Aliases unique within the shared network, especially in CI |
+| Which port does the app use? | Use **container** ports for in-network communication |
+| Is a host-published port needed? | Do not publish ports just so same-network containers can communicate |
+| Are databases/secret-bearing services directly exposed? | Proper network segmentation and authentication are in place |
+| How are startup sequences handled? | Out-of-project healthchecks/retries used where needed |
+| Who has permission to delete the network? | Separate cleanup; never delete while another party still uses it |
+| Is parallel CI execution safe? | Per-job networks/projects/aliases or equivalent isolation |
 
-External network nên là **một lựa chọn kiến trúc có chủ đích**, không phải cách mặc định để kết nối mọi container trên một Docker Engine.
+An external network should be an **intentional architectural choice**, not the default way to connect every container on a Docker Engine.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1 — Phân biệt ownership.** Giải thích vì sao `docker compose down` không xóa network khai báo bằng `external: true`. Nếu network được quản trị bởi nhóm hạ tầng, ai nên quyết định thời điểm xóa?
+**Exercise 1 — Ownership distinction.** Explain why `docker compose down` does not delete a network declared with `external: true`. If the network is managed by an infrastructure team, who should decide when to delete it?
 
-**Bài 2 — Viết cấu hình đúng.** Trên Engine đã có network tên `corp_shared_bridge`. Viết YAML để service `web` tham gia network đó với khóa nội bộ `shared`. Nêu vì sao `driver: bridge` không nên nằm trong khai báo external.
+**Exercise 2 — Write valid configuration.** On the Engine, a network named `corp_shared_bridge` already exists. Write YAML so service `web` joins that network under the local key `shared`. Explain why `driver: bridge` should not appear in the `external` declaration.
 
-**Bài 3 — Dịch tên.** Với:
+**Exercise 3 — Translate names.** Given:
 
 ~~~yaml
 services:
@@ -779,24 +779,24 @@ networks:
     name: integration_hub
 ~~~
 
-Hãy xác định khóa network trong Compose, tên network thực trên Docker Engine, và điều kiện nào để `docker compose up` thành công.
+Identify the network key in Compose, the actual network name on Docker Engine, and the prerequisite for `docker compose up` to succeed.
 
-**Bài 4 — DNS và cổng.** Project A chạy Nginx trên cổng container 80, publish `127.0.0.1:8085:80`. Project B cùng external network cần gọi Nginx. URL nào đúng: `http://localhost:8085`, `http://catalog:8085` hay `http://catalog:80`? Giải thích.
+**Exercise 4 — DNS and ports.** Project A runs Nginx on container port 80, publishing `127.0.0.1:8085:80`. Project B on the same external network needs to call Nginx. Which URL is correct: `http://localhost:8085`, `http://catalog:8085`, or `http://catalog:80`? Explain.
 
-**Bài 5 — Hai project.** Tạo hai file Compose ở mục 5. Khởi động, gọi `nslookup catalog-entry` rồi `wget http://catalog-entry:80/` từ `probe`. Dừng riêng project observer. Network và project catalog có còn tồn tại/hoạt động không?
+**Exercise 5 — Two projects.** Create the two Compose files from Section 5. Start them, run `nslookup catalog-entry`, and then `wget http://catalog-entry:80/` from `probe`. Stop only the `observer` project. Do the network and `catalog` project still exist and function?
 
-**Bài 6 — Trùng alias.** Hai Compose projects cùng đưa alias `api` lên một external network. Vì sao kết quả DNS có thể không đúng ý định? Hãy đề xuất tên alias hoặc sơ đồ network để tránh va chạm.
+**Exercise 6 — Duplicate aliases.** Two Compose projects both advertise alias `api` on one external network. Why might DNS resolution behave unexpectedly? Propose alias names or a network topology to prevent collisions.
 
-**Bài 7 — External không có nghĩa public.** Một network `bridge` được tạo thủ công và chỉ dùng bởi container trên cùng Docker Engine. Vì sao nó vẫn có thể là `external: true`? External trong câu này mô tả điều gì?
+**Exercise 7 — External does not mean public.** A `bridge` network was created manually and is used solely by containers on the same Docker Engine. Why can it still be declared `external: true`? What does *external* describe here?
 
-**Bài 8 — Segmentation.** Thiết kế stack API + PostgreSQL: chỉ API nối vào `shared`, cả API và DB nối vào `backend` do Compose quản lý. Giải thích điều gì sẽ xảy ra nếu đưa DB vào `shared` nữa.
+**Exercise 8 — Segmentation.** Design an API + PostgreSQL stack: only the API connects to `shared`, while both API and DB connect to a Compose-managed `backend` network. Explain what changes if you also attach DB directly to `shared`.
 
-**Bài 9 — CI.** Hai job test chạy song song trên cùng Engine. Hãy đề xuất tên network theo job, cách truyền `SHARED_NETWORK_NAME` vào cả hai Compose projects, lệnh kiểm tra tồn tại và kế hoạch cleanup không ảnh hưởng job còn lại.
+**Exercise 9 — CI.** Two test jobs run in parallel on the same Engine. Propose per-job network naming, how to pass `SHARED_NETWORK_NAME` to both Compose projects, existence-check commands, and a cleanup plan that does not disrupt the other job.
 
-**Bài 10 — Chẩn đoán.** `docker compose config --quiet` thành công nhưng `up` báo external network không tồn tại. Hãy nêu ít nhất ba bước kiểm tra và lý do `config` pass vẫn không bảo đảm resource đã được tạo.
+**Exercise 10 — Diagnostics.** `docker compose config --quiet` succeeds, yet `up` reports the external network could not be found. List at least three check steps and why passing `config` does not guarantee the resource has been created.
 
-**Tiêu chí hoàn thành:** Bạn khai báo đúng external network, biết cách tạo và inspect network trước khi `up`, chứng minh hai project cùng network kết nối qua tên/alias và cổng container, đồng thời giải thích rõ ranh giới vòng đời, bảo mật và trách nhiệm cleanup.
+**Completion criteria:** You declare external networks accurately, know how to create and inspect networks before `up`, prove that two projects sharing a network connect via names/aliases and container ports, and clearly explain lifecycle boundaries, security, and cleanup responsibilities.
 
-## Kết luận
+## Conclusion
 
-`external: true` cho phép Docker Compose **tham gia một network đã tồn tại**, thay vì tạo, đặt tên theo project và xóa network đó trong vòng đời của stack. Tính năng này hữu ích khi nhiều Compose projects cần giao tiếp qua Docker DNS với tên service hoặc alias. Để vận hành an toàn, hãy xác minh network trên đúng Docker Engine, khai báo `name` rõ ràng, sử dụng **cổng container thay vì cổng publish của host**, tránh trùng alias và chỉ nối những service thực sự cần thiết. Kết hợp network dùng chung với network riêng cho database, secrets, healthcheck và cơ chế retry giúp dựng môi trường phát triển/kiểm thử tích hợp có thể tái tạo mà không làm mất kiểm soát quyền sở hữu hay bảo mật tài nguyên.
+`external: true` allows Docker Compose to **join a pre-existing network** rather than creating, project-prefixing, and deleting that network during the stack's lifecycle. This feature is valuable when multiple Compose projects need to communicate via Docker DNS using service names or aliases. To operate safely, verify the network on the right Docker Engine, declare `name` clearly, use **container ports instead of host-published ports**, avoid duplicate aliases, and attach only strictly necessary services. Combining shared networks with private networks for databases, secrets, healthchecks, and retry logic enables building reproducible development/integration testing environments without losing control over resource ownership or security.

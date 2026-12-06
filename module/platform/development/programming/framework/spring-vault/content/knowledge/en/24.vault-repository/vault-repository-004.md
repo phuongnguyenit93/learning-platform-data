@@ -1,12 +1,12 @@
-# `@Secret` và ánh xạ lớp dữ liệu trong Spring Vault Repository
+# `@Secret` and Domain Class Mapping in Spring Vault Repository
 
-## 1. `@Secret` giải quyết vấn đề gì?
+## 1. What Problem Does `@Secret` Solve?
 
-Trong module **SPRING_VAULT**, ứng dụng Java truy cập HashiCorp Vault qua `VaultTemplate` để lấy KV secrets, sử dụng token do workload authentication cấp, làm việc với Transit encryption, PKI và các secret có lease. Ngoài API thao tác trực tiếp theo path, **Spring Vault Repository** cung cấp cách tiếp cận giống Spring Data: khai báo **lớp dữ liệu (domain object)** và interface repository, rồi thực hiện `save`, `findById`, `deleteById` mà không phải tự dựng JSON/request cho mỗi lần.
+In the **SPRING_VAULT** module, Java applications access HashiCorp Vault via `VaultTemplate` to read KV secrets, use tokens issued by workload authentication, work with Transit encryption, PKI, and leased secrets. Alongside the path-based direct API, **Spring Vault Repository** offers a Spring Data-like approach: declare a **domain class (domain object)** and a repository interface, then execute `save`, `findById`, and `deleteById` without manually assembling JSON/requests every time.
 
-Trọng tâm của bài là annotation **`org.springframework.vault.repository.mapping.Secret`**, viết là `@Secret`. Annotation này đánh dấu một **aggregate root được lưu trong KV secrets engine** và quy định *keyspace* cùng mount lưu trữ. Kết hợp với `@Id` của Spring Data, framework tính đường dẫn vật lý của từng đối tượng trong Vault.
+The focus of this lesson is the **`org.springframework.vault.repository.mapping.Secret`** annotation, written as `@Secret`. This annotation marks an **aggregate root stored in the KV secrets engine** and defines its *keyspace* and storage mount. Combined with Spring Data's `@Id`, the framework computes the physical path of each object in Vault.
 
-Giả sử dịch vụ Orders cần lưu *cấu hình nội bộ* theo từng môi trường:
+Suppose the Orders service needs to store *internal configuration* per environment:
 
 ~~~text
 Vault mount: secret/                 (KV v2)
@@ -17,23 +17,23 @@ Logical key: secret/orders/checkout-dev
 KV v2 API:   secret/data/orders/checkout-dev
 ~~~
 
-Khi đọc bản ghi, repository chuyển JSON thành `OrdersSettings`. Khi ghi bản ghi, repository chuyển object thành JSON và đặt vào một key. **`@Secret` không đồng nghĩa với một loại credential động hay cơ chế xác thực:** nó là metadata mapping cho *dữ liệu KV*. Token và policy vẫn quyết định có được đọc, ghi, liệt kê hoặc xóa key hay không.
+When reading a record, the repository converts JSON into `OrdersSettings`. When writing a record, the repository serializes the object to JSON and stores it under a key. **`@Secret` does not imply a dynamic credential or authentication mechanism:** it is mapping metadata for *KV data*. Tokens and policies still determine whether keys can be read, written, listed, or deleted.
 
-### Khi nào nên dùng Repository?
+### When should you use a Repository?
 
-| Tình huống | Lựa chọn phù hợp |
+| Scenario | Suitable Choice |
 | --- | --- |
-| Một tập bản ghi KV theo `id`, cấu trúc Java rõ ràng, cần CRUD | `@Secret` + `CrudRepository`. |
-| Cần đọc một key hoặc quản lý version/metadata cụ thể | `VaultTemplate.opsForVersionedKeyValue(...)` có thể trực tiếp và rõ hơn. |
-| Secrets thay đổi cùng lifecycle database lease | `VaultTemplate` hoặc `SecretLeaseContainer`, **không** coi repository là lease manager. |
-| Transit encrypt/decrypt, PKI issue, cấp dynamic database users | Sử dụng API secrets engine tương ứng, **không** `@Secret` repository. |
-| Ứng dụng cần query phức tạp, joins, tìm theo nhiều field | Database/engine có chỉ mục thích hợp; Vault KV **không phải SQL database**. |
+| A set of KV records keyed by `id`, clear Java structure, needing CRUD | `@Secret` + `CrudRepository`. |
+| Reading a single key or managing specific versions/metadata | `VaultTemplate.opsForVersionedKeyValue(...)` can be more direct and explicit. |
+| Secrets changing with a database lease lifecycle | `VaultTemplate` or `SecretLeaseContainer`; **do not** treat a repository as a lease manager. |
+| Transit encrypt/decrypt, PKI issuance, dynamic database users | Use the corresponding secrets engine API, **not** a `@Secret` repository. |
+| Application needs complex queries, joins, multi-field search | An appropriately indexed database/engine; Vault KV **is not a SQL database**. |
 
-Mục tiêu: ánh xạ `@Secret`/`@Id`, cấu hình CRUD, versioning và kiểm thử Vault ACL.
+Goal: map `@Secret`/`@Id`, configure CRUD, versioning, and test Vault ACLs.
 
-## 2. Các annotation quyết định đường dẫn và định danh
+## 2. Annotations Determining Paths and Identifiers
 
-### 2.1. `@Secret` thuộc package nào?
+### 2.1. Which package does `@Secret` belong to?
 
 ~~~java
 import org.springframework.vault.repository.mapping.Secret;
@@ -47,31 +47,31 @@ public class OrdersSettings {
 }
 ~~~
 
-Đây là **minh họa metadata**; lớp đầy đủ với constructor/getters ở mục tiếp theo. Các thuộc tính chính:
+This is a **metadata illustration**; the complete class with constructor/getters follows in the next section. Key attributes:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `@Secret.value` | Keyspace: prefix phân biệt nhóm entity. Tên rỗng dùng quy ước mặc định theo loại entity. | `"orders"` |
-| `@Secret.backend` | **Secrets engine mount path**, không phải tên auth method. Mặc định `"secret"`. | `"secret"` |
-| `@Secret.engine` | Alias của `backend` trong **Spring Vault 4.1+**. | `"secret"` |
-| `@Id` | Định danh dùng làm phần key bên dưới keyspace; Vault Repository yêu cầu ID kiểu `String`. | `"checkout-dev"` |
-| `@Version` | Phiên bản số của KV v2 để cập nhật theo CAS/optimistic locking. | `Long version` |
+| `@Secret.value` | Keyspace: prefix distinguishing an entity group. Empty name uses a default derived from the entity type. | `"orders"` |
+| `@Secret.backend` | **Secrets engine mount path**, not an auth method name. Defaults to `"secret"`. | `"secret"` |
+| `@Secret.engine` | Alias for `backend` in **Spring Vault 4.1+**. | `"secret"` |
+| `@Id` | Identifier used as the key segment beneath the keyspace; Vault Repository requires a `String` ID. | `"checkout-dev"` |
+| `@Version` | Numeric KV v2 version for CAS/optimistic locking updates. | `Long version` |
 
-Ưu tiên `@Secret(value = "orders", backend = "secret")` khi viết bài có thể dùng trên nhiều phiên bản Spring Vault; không dùng `engine` khi dự án còn ở 3.x/4.0. `@Secret` không tự mount KV engine; mount do Vault admin cấu hình.
+Prefer `@Secret(value = "orders", backend = "secret")` when writing examples that target multiple Spring Vault versions; avoid `engine` if the project is still on 3.x/4.0. `@Secret` does not mount the KV engine automatically; mounts are configured by a Vault admin.
 
-Các thuộc tính trên hỗ trợ **SpEL**, nhưng không lấy tenant ID chưa xác thực để tính path hoặc mount tùy ý.
+These attributes support **SpEL**, though you should never use an unvalidated tenant ID to compute arbitrary paths or mounts.
 
-### 2.2. ID là thành phần của key chứ không phải auto-increment
+### 2.2. ID is part of the key, not an auto-increment sequence
 
-Repository dùng key theo quy ước **`keyspace/id`**. Với entity trên, lệnh `save` cho id `checkout-dev` đi vào key logic `orders/checkout-dev` dưới mount `secret/`. Spring Vault cũng có quy ước nhận diện field tên `id` khi không có annotation; nhưng **đặt `@Id` tường minh** giúp tránh thay đổi ý nghĩa khi refactor.
+Repositories use keys following the convention **`keyspace/id`**. For the entity above, `save` with ID `checkout-dev` writes to logical key `orders/checkout-dev` under mount `secret/`. Spring Vault also recognizes a field named `id` by convention without an annotation; however, **placing `@Id` explicitly** prevents accidental semantic shifts during refactoring.
 
-ID phải là `String` ổn định và hợp lệ; sinh/validate tại tầng nghiệp vụ, không trông chờ sequence tự động. Chặn `/`, `..`, ký tự điều khiển và PII để ngăn path injection, lộ dữ liệu qua audit logs. `@Id` không phải Vault login token hay lease ID.
+IDs must be stable, valid `String` values; generate/validate them in the business layer rather than expecting automatic sequences. Block `/`, `..`, control characters, and PII to prevent path injection and data exposure in audit logs. `@Id` is neither a Vault login token nor a lease ID.
 
-> Ví dụ trong bài dùng `secret/` như tên mount và `orders/` như keyspace. Trên Vault thật, mount có thể tên `kv/` hoặc `config/`; hãy kiểm tra bằng `vault secrets list` trước khi cấu hình.
+> Examples in this lesson use `secret/` as the mount name and `orders/` as the keyspace. In a real Vault instance, the mount might be named `kv/` or `config/`; check with `vault secrets list` before configuring.
 
-## 3. Thiết kế lớp Java có thể ánh xạ được
+## 3. Designing a Mappable Java Class
 
-Một đối tượng domain không cần kế thừa lớp Vault chuyên biệt. Spring Vault Repository dùng **`VaultConverter`** để biến POJO thành các cặp field JSON, kể cả cấu trúc lồng nhau. Ví dụ cho cấu hình không chứa mật khẩu thực:
+A domain object does not need to extend a Vault-specific base class. Spring Vault Repository uses **`VaultConverter`** to transform POJOs into JSON fields, including nested structures. Example for configuration containing no real passwords:
 
 ~~~java
 package example.orders;
@@ -98,7 +98,7 @@ public class OrdersSettings {
     private Map<String, String> labels = Map.of();
 
     protected OrdersSettings() {
-        // Constructor cho object mapper.
+        // Constructor for object mapper.
     }
 
     public OrdersSettings(String id, String endpoint, RetryPolicy retryPolicy) {
@@ -133,17 +133,17 @@ public class OrdersSettings {
 }
 ~~~
 
-Chỉ sửa các field nghiệp vụ được phép; Spring Vault xử lý version, không tự tăng version trước `save`.
+Modify only authorized business fields; Spring Vault manages the version, so do not increment `version` manually before `save`.
 
-### Một vài bẫy về thiết kế dữ liệu
+### Common data design pitfalls
 
-- **Constructor:** bảo đảm mapper có thể khởi tạo object; kiểm thử records, final fields và polymorphism thật.
-- **Logs:** không sinh `toString()` hoặc debug dump lộ secrets.
-- **Kiểu dữ liệu:** custom converters cho các kiểu phức tạp; Vault Repository không phải JPA.
+- **Constructors:** ensure the mapper can instantiate the object; test records, final fields, and polymorphism thoroughly.
+- **Logs:** never generate a `toString()` or debug dump that exposes secrets.
+- **Data types:** write custom converters for complex types; Vault Repository is not JPA.
 
-## 4. Từ domain object sang JSON của Vault
+## 4. From Domain Object to Vault JSON
 
-Giả sử ứng dụng lưu `OrdersSettings("checkout-dev", "https://orders.dev.example", new RetryPolicy(3, 250))`. Nội dung JSON logic của secret có thể giống:
+Suppose the application saves `OrdersSettings("checkout-dev", "https://orders.dev.example", new RetryPolicy(3, 250))`. The logical JSON body of the secret may resemble:
 
 ~~~json
 {
@@ -160,49 +160,49 @@ Giả sử ứng dụng lưu `OrdersSettings("checkout-dev", "https://orders.dev
 }
 ~~~
 
-Đây là JSON minh họa. Mapper có thể ghi `_class` ở root/kiểu nested trừu tượng; thứ tự field và metadata tùy converters. ID/version có vai trò riêng nên **không suy diễn JSON luôn có `id` hoặc `version`**.
+This is illustrative JSON. The mapper may write `_class` at the root or for abstract nested types; field order and metadata depend on converters. Because ID and version have dedicated roles, **do not assume JSON always contains `id` or `version`**.
 
-| Kiểu thuộc tính | Hình dạng JSON thông dụng | Điều cần kiểm tra |
+| Property Type | Typical JSON Shape | What to Check |
 | --- | --- | --- |
-| `String`, `int`, `boolean` | Scalar string/number/boolean | Định dạng và kiểu sau deserialize. |
-| POJO lồng `RetryPolicy` | Object JSON `retryPolicy` | Constructor và nested conversion. |
-| `List<String>` | JSON array | Element order và null values. |
-| `Map<String,String>` | JSON object | Key/value có đúng kiểu mong đợi. |
-| Kiểu phức tạp tùy chỉnh | Có thể cần `VaultCustomConversions` | Không serialize nhầm internal state hoặc secret. |
-| Interface/abstract type | Có thể có `_class` type hint | Kiểm soát polymorphic type và thay đổi package khi refactor. |
+| `String`, `int`, `boolean` | Scalar string/number/boolean | Formatting and deserialized types. |
+| Nested POJO `RetryPolicy` | JSON object `retryPolicy` | Constructor and nested conversion. |
+| `List<String>` | JSON array | Element ordering and null values. |
+| `Map<String,String>` | JSON object | Expected key/value types. |
+| Custom complex types | May require `VaultCustomConversions` | Avoid accidentally serializing internal state or secrets. |
+| Interface/abstract types | May include `_class` type hint | Control polymorphic types and package renames during refactoring. |
 
-### Không coi `save` là thao tác PATCH
+### Do not treat `save` as a PATCH operation
 
-Một đặc điểm quan trọng: **ghi entity vào Vault có thể thay nội dung toàn bộ key**, không phải cập nhật vài field rồi giữ nguyên dữ liệu cũ. Giả sử dữ liệu hiện tại có `endpoint`, `apiKey` và `region`, nhưng phiên bản Java chỉ map `endpoint`; gọi `save` có thể làm mất hai field chưa map.
+An important behavior: **saving an entity to Vault can replace the entire contents of the key**, rather than updating only a few fields while preserving old data. Suppose existing data contains `endpoint`, `apiKey`, and `region`, while the Java class only maps `endpoint`; calling `save` can erase the two unmapped fields.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ban đầu ở secret/orders/checkout-dev:
+Initially at secret/orders/checkout-dev:
   endpoint = https://...
   region   = asia
-  legacy   = "giá trị do hệ thống khác ghi"
+  legacy   = "value written by another system"
 
-Java chỉ ánh xạ endpoint rồi gọi repository.save(entity).
+Java maps only endpoint and calls repository.save(entity).
 
-Kết quả có thể:
+Possible result:
   endpoint = https://...
-  (region và legacy đã biến mất khỏi bản ghi mới)
+  (region and legacy have vanished from the new record)
 ~~~
 
-Chỉ định owner ghi dữ liệu, kiểm thử schema migration. `@Version` phát hiện xung đột nhưng không cứu field vắng mặt trong DTO.
+Assign a clear data writer owner and test schema migrations. `@Version` detects conflicts, but it cannot rescue fields absent from the DTO.
 
-### `VaultConverter` và `VaultCustomConversions`
+### `VaultConverter` and `VaultCustomConversions`
 
-`VaultConverter` chuyển giữa `SecretDocument` và POJO; `VaultCustomConversions` đăng ký converter property hoặc document. Kiểm thử read/write hai chiều.
+`VaultConverter` converts between `SecretDocument` and POJOs; `VaultCustomConversions` registers property-level or document-level converters. Test round-trip read/write conversion in both directions.
 
-Không hardcode khóa decrypt trong converter; Transit có policy riêng.
+Never hardcode decryption keys inside converters; Transit has its own policies.
 
-## 5. Bật Vault Repository và thực hành CRUD
+## 5. Enabling Vault Repository and Practicing CRUD
 
-### 5.1. Phụ thuộc và cấu hình
+### 5.1. Dependencies and configuration
 
-Vault repositories dùng **Spring Data Commons** và **Spring Data KeyValue** bên cạnh Spring Vault core. Với Maven, chọn bộ phiên bản Spring Vault/Spring Data tương thích (ưu tiên dependency management/BOM của ứng dụng) rồi khai báo phần cần thiết:
+Vault repositories use **Spring Data Commons** and **Spring Data KeyValue** alongside Spring Vault core. With Maven, select compatible Spring Vault/Spring Data versions (preferring the application's dependency management/BOM) and declare the required dependencies:
 
 ~~~xml
 <dependencies>
@@ -217,7 +217,7 @@ Vault repositories dùng **Spring Data Commons** và **Spring Data KeyValue** b�
 </dependencies>
 ~~~
 
-`spring-data-commons` thường đến theo dependencies của Spring Data KeyValue; không tự phối các major version thiếu tương thích. Đoạn pom trên giả định parent/BOM đã cung cấp version; nếu dự án Maven thuần không có BOM, phải khai báo version rõ ràng.
+`spring-data-commons` normally arrives via Spring Data KeyValue dependencies; avoid mixing incompatible major versions. The snippet above assumes a parent/BOM provides versions; in a plain Maven project without a BOM, declare versions explicitly.
 
 ~~~java
 package example.orders;
@@ -228,13 +228,13 @@ import org.springframework.vault.repository.configuration.EnableVaultRepositorie
 @Configuration
 @EnableVaultRepositories(basePackageClasses = OrdersSettingsRepository.class)
 public class OrdersRepositoryConfiguration {
-    // VaultTemplate được cấu hình dưới dạng bean ở cấu hình Vault chung.
+    // VaultTemplate is configured as a bean in shared Vault configuration.
 }
 ~~~
 
-`VaultTemplate` cần endpoint HTTPS, CA tin cậy, `SessionManager` hoặc `ClientAuthentication` đúng workload, và token chỉ có quyền cần thiết. **`@EnableVaultRepositories` kích hoạt repository factory**, không thay thế cấu hình xác thực. Nếu ứng dụng có nhiều `VaultTemplate`, phải cấu hình bean được repository sử dụng một cách có chủ đích và kiểm tra namespace/mount chính xác.
+`VaultTemplate` requires an HTTPS endpoint, trusted CA, `SessionManager` or workload-appropriate `ClientAuthentication`, and a token with only the necessary permissions. **`@EnableVaultRepositories` activates the repository factory**; it does not replace authentication configuration. If the application defines multiple `VaultTemplate` beans, intentionally select the bean used by repositories and verify its namespace/mount.
 
-### 5.2. Interface repository
+### 5.2. Repository interface
 
 ~~~java
 package example.orders;
@@ -249,9 +249,9 @@ public interface OrdersSettingsRepository
 }
 ~~~
 
-Phương thức `save`, `findById`, `existsById`, `findAll`, `count` và `deleteById` kế thừa từ `CrudRepository`. Phương thức `findByIdStartsWith` được dẫn xuất **theo trường ID**, không cần tự viết HTTP request; nhưng đừng suy ra repository hỗ trợ tìm kiếm bằng tất cả field của object.
+`save`, `findById`, `existsById`, `findAll`, `count`, and `deleteById` are inherited from `CrudRepository`. `findByIdStartsWith` is derived **on the ID field**, sparing manual HTTP requests; however, do not infer that repositories support searching across arbitrary object fields.
 
-### 5.3. Sử dụng từ service
+### 5.3. Usage from a service
 
 ~~~java
 package example.orders;
@@ -286,40 +286,40 @@ public class OrdersSettingsService {
 }
 ~~~
 
-Ví dụ chỉ để luyện tập ở Vault test. Không đặt đoạn tạo dữ liệu demo trong startup production, vì `save` có thể ghi đè key thực. Trước khi gọi `remove`, cần xác thực và phân quyền **người gọi nghiệp vụ**: Vault token của service có quyền delete không đồng nghĩa mọi user HTTP của service được phép xóa.
+This example is solely for practice on a test Vault. Never place demo data creation in production startup logic, because `save` can overwrite live keys. Before calling `remove`, authenticate and authorize the **business caller**: just because the service's Vault token has delete rights does not mean every HTTP user of the service should be allowed to delete.
 
-## 6. KV v1, KV v2 và optimistic locking
+## 6. KV v1, KV v2, and Optimistic Locking
 
-Spring Vault Repository sử dụng **KV secrets engine**. Từ Spring Vault 2.4, repository hỗ trợ thêm KV v2 và phát hiện phiên bản engine tại runtime; điều này có tác động đến ACL, version và delete semantics.
+Spring Vault Repository runs on the **KV secrets engine**. Starting from Spring Vault 2.4, repositories also support KV v2 and detect the engine version at runtime; this affects ACLs, versioning, and delete semantics.
 
-| Nội dung | KV v1 | KV v2 |
+| Aspect | KV v1 | KV v2 |
 | --- | --- | --- |
-| Đường dẫn API | `secret/orders/checkout-dev` | `secret/data/orders/checkout-dev` |
-| Phiên bản hóa | Không có history/CAS như KV v2 | Có version, metadata, CAS. |
-| `@Version` optimistic locking | Không dùng cơ chế CAS KV v2 | Dùng thuộc tính version số để kiểm soát concurrent writes. |
-| Xóa qua `CrudRepository.delete(...)` | Xóa key của KV v1 | Thông thường **soft-delete** version, không destroy mọi version. |
-| Phép list keyspace | List dưới path dữ liệu | List qua `secret/metadata/orders`. |
+| API path | `secret/orders/checkout-dev` | `secret/data/orders/checkout-dev` |
+| Versioning | No KV v2-style history/CAS | Has versions, metadata, CAS. |
+| `@Version` optimistic locking | Does not use KV v2 CAS | Uses numeric version field to guard concurrent writes. |
+| Deletion via `CrudRepository.delete(...)` | Deletes the KV v1 key | Typically **soft-deletes** the version rather than destroying all versions. |
+| Listing keyspace | Lists under the data path | Lists via `secret/metadata/orders`. |
 
-**Đừng thêm `data/` vào `@Secret.value`.** Repository phát hiện KV v2 và chuyển API path khi tương tác. Với `@Secret(value="orders", backend="secret")` và ID `checkout-dev`, keyspace vẫn là `orders`, không phải `data/orders`.
+**Do not add `data/` into `@Secret.value`.** The repository detects KV v2 and adjusts the API path during interaction. With `@Secret(value="orders", backend="secret")` and ID `checkout-dev`, the keyspace remains `orders`, not `data/orders`.
 
-### 6.1. Optimistic locking bằng `@Version`
+### 6.1. Optimistic locking with `@Version`
 
-`@Version` của `org.springframework.data.annotation.Version` trong class `OrdersSettings` cho Spring Vault biết version đã đọc. Trên KV v2, lúc `save`, repository đưa version tương ứng vào **CAS** (check-and-set). Vault chỉ chấp nhận write nếu version hiện tại khớp điều kiện.
+`@Version` from `org.springframework.data.annotation.Version` in `OrdersSettings` tells Spring Vault which version was read. On KV v2, during `save`, the repository sends that version in **CAS** (check-and-set). Vault accepts the write only if the current version matches.
 
 ~~~text
-Repo A đọc checkout-dev ở version N
-Repo B đọc checkout-dev ở version N
-Repo A đổi endpoint rồi save -> version N+1
-Repo B đổi retryPolicy rồi save với version N
+Repo A reads checkout-dev at version N
+Repo B reads checkout-dev at version N
+Repo A modifies endpoint and saves -> version N+1
+Repo B modifies retryPolicy and saves with version N
                                   |
                                   +--> OptimisticLockingFailureException
 ~~~
 
-Ứng dụng không nên bắt mọi `OptimisticLockingFailureException` rồi ghi đè bằng bản B ngay. Thay vào đó: đọc lại bản mới nhất, xác định business intent, merge các field hợp lệ và retry **có giới hạn**. `@Version` chỉ hữu ích khi dùng KV v2 và đủ quyền đọc/ghi; field version phải là kiểu số như `int` hoặc `long` và kiểu wrapper tương ứng khi API hỗ trợ.
+The application should not catch every `OptimisticLockingFailureException` and blindly overwrite with B's version. Instead: re-read the latest version, evaluate business intent, merge valid fields, and perform a **bounded** retry. `@Version` is only effective with KV v2 and sufficient read/write permissions; the version field must be a numeric type such as `int` or `long` (and matching wrapper types where supported by the API).
 
-### 6.2. Revision history không phải database transaction
+### 6.2. Revision history is not a database transaction
 
-Khi muốn đọc các phiên bản cũ của KV v2, Spring Vault cung cấp `RevisionRepository<T, String, Integer>`:
+When you need to read prior KV v2 versions, Spring Vault supports `RevisionRepository<T, String, Integer>`:
 
 ~~~java
 import org.springframework.data.repository.CrudRepository;
@@ -331,11 +331,11 @@ public interface OrdersRevisionRepository
 }
 ~~~
 
-Đọc revision bằng `findRevisions(id)` hoặc overload có phân trang. Đây là **lịch sử của một key**, không phải ACID transaction nhiều key. Các phiên bản đã **destroy** hoặc nằm ngoài policy có thể không còn đọc được. `CrudRepository.delete(...)` trên KV v2 không tương đương với `destroy` tất cả historical versions; nếu cần xóa vĩnh viễn phải tuân thủ API và policy riêng.
+Retrieve revisions with `findRevisions(id)` or its paged overloads. This represents **the history of a single key**, not a multi-key ACID transaction. Versions that were **destroyed** or fall outside policy may no longer be readable. `CrudRepository.delete(...)` on KV v2 is not equivalent to `destroy` for all historical versions; permanent removal requires separate APIs and policies.
 
-## 7. Truy vấn của Vault Repository có giới hạn
+## 7. Vault Repository Queries Are Limited
 
-KV engine không có bảng, chỉ mục SQL, full-text search hoặc join. Query derivation của Vault Repository chỉ hỗ trợ **predicate dựa trên thuộc tính ID**. Ví dụ:
+The KV engine has no tables, SQL indexes, full-text search, or joins. Vault Repository query derivation only supports **predicates based on the ID property**. Example:
 
 ~~~java
 public interface OrdersSettingsRepository
@@ -346,38 +346,38 @@ public interface OrdersSettingsRepository
 }
 ~~~
 
-Một phương thức `findByEndpoint(String endpoint)` **không** phải cách truy vấn nội dung `endpoint` được hỗ trợ như trong JPA. Nếu cần tìm theo endpoint, team hoặc trạng thái, hãy thiết kế key theo nhu cầu tra cứu (trong giới hạn an toàn), hoặc dùng storage/query engine chuyên dụng.
+A method like `findByEndpoint(String endpoint)` is **not** a supported way to query `endpoint` contents as in JPA. If you need lookups by endpoint, team, or status, design keys around lookup requirements (within safe bounds), or use a dedicated storage/query engine.
 
-### Cách query thực tế hoạt động
+### How queries actually execute
 
 ~~~mermaid
 flowchart TD
-    A["Repository.findByIdStartsWith('checkout-')"] --> B["LIST keyspace orders/"]
-    B --> C["Lọc ID theo predicate"]
-    C --> D["Áp dụng sorting/paging theo triển khai"]
-    D --> E["READ các secret cần thiết"]
+    A["Repository.findByIdStartsWith('checkout-')"] --> B["LIST orders/ keyspace"]
+    B --> C["Filter IDs by predicate"]
+    C --> D["Apply sorting/paging per implementation"]
+    D --> E["READ matching secrets"]
     E --> F["VaultConverter -> OrdersSettings"]
 ~~~
 
-Vault list key thường chỉ trả **tên**. Repository có thể lọc ID rồi fetch từng entry, đồng thời sorting/paging có thể yêu cầu liệt kê toàn bộ key và đọc thêm bản ghi để sắp xếp chính xác. Vì vậy:
+Vault key listing typically returns only **names**. Repositories may filter IDs and fetch each entry individually, while sorting/paging can require listing every key and reading extra entries to sort accurately. Consequently:
 
-- `findAll`, `count`, tìm prefix và phân trang không nên được coi là thao tác O(1) như truy vấn có index.
-- Token có quyền **read một key** không nhất thiết có quyền **list cả keyspace**; `findById` có thể thành công trong khi `findAll` bị 403.
-- Danh sách ID bản thân có thể tiết lộ thông tin. Không cấp `list` rộng chỉ để tiện debug.
-- Với nhiều nghìn/millions keys hoặc nhu cầu sort/filter nghiệp vụ, Vault KV repository không phải lựa chọn kho dữ liệu hiệu quả.
+- `findAll`, `count`, prefix searches, and pagination should not be treated as O(1) indexed queries.
+- A token allowed to **read one key** does not automatically have permission to **list the entire keyspace**; `findById` may succeed while `findAll` returns 403.
+- Key lists themselves can leak information. Do not grant broad `list` access merely for debugging convenience.
+- For thousands/millions of keys or rich business sorting/filtering, a Vault KV repository is not an efficient data store.
 
-Nếu chia nhiều tenant, prefix `tenant-x` trong ID **không phải ranh giới phân quyền**. Vault ACL cần ràng buộc path/mount của mỗi tenant hoặc workload, không trông chờ service lọc ID đúng trong mọi phương thức.
+In multi-tenant setups, a `tenant-x` prefix inside the ID **is not an authorization boundary**. Vault ACLs must isolate paths/mounts per tenant or workload rather than relying on services to filter IDs accurately everywhere.
 
-## 8. Vault ACL và đường dẫn thật phía server
+## 8. Vault ACLs and Actual Server-Side Paths
 
-`@Secret` chỉ tính đường dẫn lưu trữ; Vault policy quyết định token có thể làm gì trên đó. Với ví dụ KV v2 ở mount `secret/`, policy cho **lab CRUD trong keyspace orders** có thể viết:
+`@Secret` only computes the storage path; Vault policies govern what a token can do there. For the KV v2 example on mount `secret/`, a policy for **lab CRUD in the orders keyspace** can be written as:
 
 ~~~hcl
 path "secret/data/orders/*" {
   capabilities = ["create", "read", "update", "delete"]
 }
 
-# Chỉ để sử dụng các phép LIST/COUNT/FIND_ALL trong keyspace này:
+# Only to enable LIST/COUNT/FIND_ALL operations in this keyspace:
 path "secret/metadata/orders" {
   capabilities = ["list"]
 }
@@ -387,37 +387,37 @@ path "secret/metadata/orders/*" {
 }
 ~~~
 
-Áp dụng:
+Applying it:
 
 ~~~bash
-# Chỉ chạy với identity quản trị ở môi trường thử nghiệm.
+# Run only with an administrative identity in a test environment.
 vault policy write orders-repository orders-repository.hcl
 vault token capabilities secret/data/orders/checkout-dev
 ~~~
 
-Trong production, nên tách role **read-only** và **writer**. Một service chỉ cần đọc key cụ thể có thể dùng chính sách chặt hơn `secret/data/orders/checkout-dev` với `read`; không cấp `list` hay `delete` nếu không cần. Lưu ý `metadata` và `data` là **hai đường dẫn khác nhau của KV v2**, vì vậy policy cho `secret/data/orders/*` không tự cấp `list` ở `secret/metadata/orders`.
+In production, separate **read-only** and **writer** roles. A service needing only a specific key can use a tighter policy on `secret/data/orders/checkout-dev` with `read`, omitting `list` and `delete` unless required. Note that `metadata` and `data` are **two distinct KV v2 paths**, so a policy on `secret/data/orders/*` does not automatically grant `list` on `secret/metadata/orders`.
 
-**Khám phá mount:** Vault Repositories cần xác định engine mount/version thông qua endpoint `sys/internal/ui/mounts/...`. Nếu ứng dụng không nhận diện được mount, hãy xem audit log, response 403, chính sách/khả năng truy cập endpoint này và cấu hình Vault; đừng mặc định mọi 403 là quyền đọc key. Không cấp `sys/*` rộng chỉ để khắc phục lỗi phát hiện mount.
+**Mount discovery:** Vault Repositories need to determine the engine mount/version via `sys/internal/ui/mounts/...`. If the application fails to detect the mount, check audit logs, 403 responses, access policies on this endpoint, and Vault configuration; do not assume every 403 is a key-read failure. Never grant broad `sys/*` access just to silence mount-discovery errors.
 
-### Bảo vệ credential và thông tin nhạy cảm
+### Protecting credentials and sensitive data
 
-Ví dụ trong tài liệu không chứa mật khẩu thật. Nếu entity lưu password hoặc API key, cần đảm bảo: TLS/CA tin cậy; token workload được cấp policy tối thiểu; không log `VaultResponse`/entity; không đưa giá trị secret vào metrics, exception, snapshot test hoặc HTTP response; quản lý TTL/rotation theo loại secret.
+Examples in this guide contain no real passwords. If an entity stores passwords or API keys, ensure: trusted TLS/CA; least-privilege workload tokens; no logging of `VaultResponse`/entities; no secret values in metrics, exceptions, snapshot tests, or HTTP responses; and TTL/rotation management tailored to the secret type.
 
-**`_class` type hint** có thể làm lộ tên package/class và là chi tiết schema phải kiểm tra khi đổi package. Không lấy payload không đáng tin từ user để chỉ định arbitrary class trong converter; kiểm soát nguồn dữ liệu và cơ chế mapping cụ thể.
+The **`_class` type hint** can reveal package/class names and is a schema detail to watch when refactoring packages. Never accept untrusted user payloads to specify arbitrary classes in converters; strictly control data sources and mapping behavior.
 
-## 9. Phân biệt repository với `VaultTemplate` và các API khác
+## 9. Distinguishing Repositories from `VaultTemplate` and Other APIs
 
-Ba cách làm thường gặp trong Spring Vault:
+Three common approaches in Spring Vault:
 
-| API | Đơn vị thao tác | Khi nào ưu tiên |
+| API | Unit of Operation | When to Prefer |
 | --- | --- | --- |
-| `CrudRepository<OrdersSettings,String>` | Entity theo ID, KV keyspace | Lưu/đọc nhiều object cùng loại bằng CRUD. |
-| `VaultTemplate.opsForKeyValue(...)` | Path + map/object trong KV v1/v2 | Cần tương tác trực tiếp, chọn backend version hoặc trả data map. |
-| `VaultTemplate.opsForVersionedKeyValue(...)` | KV v2 path, version và metadata | Cần CAS, đọc version cụ thể, metadata và hành vi riêng KV v2. |
-| `SecretLeaseContainer` | Dynamic secret có lease | Cần renew/rotate database credential liên tục. |
-| Transit/PKI operations | Crypto request, certificate issue | Không phải lưu entity qua `@Secret`. |
+| `CrudRepository<OrdersSettings,String>` | Entity by ID, KV keyspace | Storing/reading many same-type objects with CRUD. |
+| `VaultTemplate.opsForKeyValue(...)` | Path + map/object in KV v1/v2 | Direct interaction, choosing backend version, or returning raw data maps. |
+| `VaultTemplate.opsForVersionedKeyValue(...)` | KV v2 path, version, and metadata | Needing CAS, specific version reads, metadata, and explicit KV v2 semantics. |
+| `SecretLeaseContainer` | Leased dynamic secrets | Continuous renewal/rotation of database credentials. |
+| Transit/PKI operations | Crypto requests, certificate issuance | Not entity storage via `@Secret`. |
 
-Ví dụ đọc cùng key bằng KV v2 operations:
+Example reading the same key using KV v2 operations:
 
 ~~~java
 import java.util.Map;
@@ -432,7 +432,7 @@ public class DirectKvReader {
     }
 
     public Versioned<Map<String, Object>> read(String id) {
-        // Validate id bằng allowlist trước khi ghép vào path.
+        // Validate id with an allowlist before concatenating into the path.
         if (!id.matches("[A-Za-z0-9_-]{1,64}")) {
             throw new IllegalArgumentException("Invalid id");
         }
@@ -442,32 +442,32 @@ public class DirectKvReader {
 }
 ~~~
 
-Repository và direct KV operations có thể cùng dùng một mount/keyspace, nhưng **không nên để hai bộ serializer/DTO khác nhau ghi cùng key**: ghi toàn bộ object có thể làm mất field chưa map. Chọn một owner ghi và mô tả hợp đồng JSON rõ ràng nếu có hệ thống khác đọc.
+Repositories and direct KV operations can share a mount/keyspace, yet **two different serializers/DTOs should never write to the same key**: whole-object saves can erase unmapped fields. Designate a single write owner and document a clear JSON contract if other systems read the key.
 
-Trong mô hình reactive, `ReactiveVaultTemplate` có API KV reactive và `ReactiveSessionManager`; interface `CrudRepository` ở đây theo **mô hình đồng bộ**, không tự biến thành `ReactiveCrudRepository`. Ứng dụng WebFlux không nên gọi repository blocking trực tiếp trong event loop. Khi cần reactive end-to-end, ưu tiên API `ReactiveVaultTemplate` tương ứng hoặc tách phần blocking ra worker scheduler có kiểm soát.
+In the reactive model, `ReactiveVaultTemplate` provides reactive KV APIs and `ReactiveSessionManager`; the `CrudRepository` interface here follows the **synchronous imperative model** and does not automatically become a `ReactiveCrudRepository`. WebFlux applications must not call blocking repositories directly on the event loop. When end-to-end reactivity is needed, prefer `ReactiveVaultTemplate` APIs or isolate blocking calls onto a bounded worker scheduler.
 
-## 10. Kiểm thử mapping, CRUD, version và bảo mật
+## 10. Testing Mapping, CRUD, Versioning, and Security
 
-### 10.1. Chuẩn bị Vault test
+### 10.1. Preparing a test Vault
 
-Trên môi trường lab riêng (Vault dev hoặc Testcontainers được cấu hình an toàn), mount KV v2:
+In an isolated lab environment (dev Vault or securely configured Testcontainers), mount KV v2:
 
 ~~~bash
-# Chỉ enable nếu secret/ chưa được mount.
+# Enable only if secret/ is not mounted yet.
 vault secrets enable -path=secret -version=2 kv
 
-# Kiểm tra trực tiếp key do repo.save sinh sau khi chạy ứng dụng.
+# Inspect the key written by repo.save after running the app.
 vault kv get -mount=secret orders/checkout-dev
 
-# Chỉ dùng môi trường test; delete version hiện hành:
+# Test environment only; soft-delete the current version:
 vault kv delete -mount=secret orders/checkout-dev
 ~~~
 
-Chạy `get`/`delete` **sau khi** ứng dụng ghi bản ghi test. Dùng token workload riêng, không dùng root để kiểm thử quyền.
+Run `get`/`delete` **after** the application writes the test record. Use a dedicated workload token, not root, when testing permissions.
 
-### 10.2. Bài kiểm thử CRUD cơ bản
+### 10.2. Basic CRUD integration test
 
-Ví dụ JUnit chạy với Spring test context có `OrdersSettingsRepository`, `VaultTemplate`, mount và policy được cấu hình:
+JUnit example running with a Spring test context that configures `OrdersSettingsRepository`, `VaultTemplate`, mount, and policies:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -501,73 +501,73 @@ class OrdersSettingsRepositoryIT {
 }
 ~~~
 
-Mẫu test này giả định test class đã được đặt đúng package và class entity/config có thể scan. Dùng ID duy nhất cho mỗi test chạy song song; không xóa key của môi trường dùng chung. Trường hợp test thất bại khi `save`, `deleteById` trong `finally` cũng có thể gặp lỗi quyền; cần cleanup bằng identity test-admin tách biệt.
+This test template assumes the test class is in the right package and entity/config classes are scanned. Use unique IDs for parallel test runs; never delete keys in shared environments. If a test fails during `save`, `deleteById` in `finally` may also hit permission or missing-key issues; perform cleanup via a separate test-admin identity.
 
-### 10.3. Ma trận xác minh
+### 10.3. Verification matrix
 
-| Mã | Bài thử | Kỳ vọng |
+| Code | Test Case | Expected Result |
 | --- | --- | --- |
-| MAP-01 | Lớp có `@Secret("orders")` và `@Id String` | ID `checkout-dev` ánh xạ key `orders/checkout-dev`. |
-| MAP-02 | Nested POJO, list và map | Readback khôi phục đúng dữ liệu sau `save`. |
-| MAP-03 | Đọc JSON bằng CLI sau `save` | Kiểm tra field, `_class`, thiếu/thừa field nhạy cảm. |
-| KV-01 | Repo với KV v2 | Tương tác API `data/` và `metadata/` đúng phiên bản engine. |
-| CAS-01 | Hai bản đọc cùng version, cả hai sửa rồi save | Save thứ hai bị `OptimisticLockingFailureException`. |
-| QUERY-01 | `findByIdStartsWith("checkout-")` | Chỉ trả ID matching và mapping tương ứng. |
-| QUERY-02 | `findAll()` với token thiếu `list` | Lỗi quyền rõ ràng; không tự nâng quyền. |
-| ACL-01 | Token chỉ có quyền `read` trên một key | Đọc key đó PASS; save/delete key khác DENY 403. |
-| DELETE-01 | Repo delete KV v2 | Version hiện hành bị soft-delete; không nhầm thành destroy mọi version. |
-| SCHEMA-01 | Java DTO thiếu một field cũ rồi save | Phát hiện mất field chưa map và chặn rollout schema không tương thích. |
-| ID-01 | ID chứa slash/`..`/ký tự lạ | Validation từ chối trước khi chạm Vault API. |
+| MAP-01 | Class with `@Secret("orders")` and `@Id String` | ID `checkout-dev` maps to key `orders/checkout-dev`. |
+| MAP-02 | Nested POJO, list, and map | Readback restores exact values after `save`. |
+| MAP-03 | Read JSON via CLI after `save` | Verify fields, `_class`, and absence of unintended sensitive fields. |
+| KV-01 | Repo with KV v2 | Interacts with `data/` and `metadata/` APIs matching engine version. |
+| CAS-01 | Two reads of same version, both modify and save | Second save throws `OptimisticLockingFailureException`. |
+| QUERY-01 | `findByIdStartsWith("checkout-")` | Returns only matching IDs and mapped entities. |
+| QUERY-02 | `findAll()` with token lacking `list` | Explicit permission error; no privilege escalation. |
+| ACL-01 | Token with `read` only on a single key | Reading that key PASSES; save/delete on other keys DENIED 403. |
+| DELETE-01 | Repo delete on KV v2 | Current version is soft-deleted; not confused with destroying all versions. |
+| SCHEMA-01 | Java DTO omits a legacy field and saves | Detects dropped unmapped field and blocks incompatible schema rollout. |
+| ID-01 | ID containing slash/`..`/unusual characters | Validation rejects it before touching the Vault API. |
 
-Ngoài test CRUD, cần đo số HTTP request khi `findAll`, phân trang và sorting để tránh biến một thao tác “tìm danh sách” thành hàng trăm hoặc hàng nghìn request Vault. Test mức tích hợp nên sử dụng secrets giả, thu hồi token sau test khi thích hợp, và không commit log chứa value thật.
+Beyond CRUD tests, measure HTTP request counts during `findAll`, pagination, and sorting so a simple "list lookup" does not turn into hundreds or thousands of Vault requests. Integration tests should use dummy secrets, revoke tokens afterward where appropriate, and never commit logs containing real values.
 
-## 11. Lỗi thường gặp, checklist và tự đánh giá
+## 11. Common Pitfalls, Checklist, and Self-Assessment
 
-### Lỗi thường gặp
+### Common pitfalls
 
-| Hiện tượng | Nguyên nhân phổ biến | Hướng điều tra |
+| Symptom | Common Cause | Investigation Step |
 | --- | --- | --- |
-| Repository bean không được tạo | Thiếu `@EnableVaultRepositories`, dependency Spring Data hoặc package scan. | Kiểm tra dependency/BOM, component scan và `VaultTemplate` bean. |
-| Đọc `findById` trả empty | Sai `backend`, keyspace, ID, deleted KV v2 version. | Xác nhận mount/key bằng Vault CLI và token đúng. |
-| `findById` PASS nhưng `findAll` 403 | Chưa có capability `list` trên KV v2 metadata path. | Kiểm tra `secret/metadata/orders`. |
-| `save` 403 | Token thiếu `create`/`update` trên KV v2 data path. | Kiểm tra auth role, policy và target path. |
-| Lỗi phát hiện mount/version | Truy cập `sys/internal/ui/mounts/...` không được phép hoặc mount sai. | Xem audit log và mount configuration. |
-| `OptimisticLockingFailureException` | Version cũ, CAS không khớp. | Đọc lại version mới, merge và retry có giới hạn. |
-| Mất field sau khi `save` | Mapper ghi nguyên bản JSON, DTO không mang field cũ. | Quản lý schema/version và converter; không patch ngầm. |
-| Query theo `endpoint` không chạy | Vault query derivation chỉ lọc predicate ID. | Đổi thiết kế key/index hoặc database khác. |
-| Xóa xong vẫn thấy version cũ | KV v2 delete không destroy lịch sử. | Phân biệt soft-delete với destroy theo API riêng. |
+| Repository bean not created | Missing `@EnableVaultRepositories`, Spring Data dependency, or package scan | Check dependencies/BOM, component scan, and `VaultTemplate` bean. |
+| `findById` returns empty | Wrong `backend`, keyspace, ID, or soft-deleted KV v2 version | Verify mount/key using Vault CLI and an authorized token. |
+| `findById` PASSES but `findAll` returns 403 | Missing `list` capability on KV v2 metadata path | Inspect `secret/metadata/orders`. |
+| `save` returns 403 | Token lacks `create`/`update` on KV v2 data path | Inspect auth role, policy, and target path. |
+| Mount/version discovery error | Unauthorized access to `sys/internal/ui/mounts/...` or invalid mount | Inspect audit logs and mount configuration. |
+| `OptimisticLockingFailureException` | Stale version, CAS mismatch | Re-read latest version, merge, and retry with a bound. |
+| Fields disappear after `save` | Mapper writes full JSON, DTO lacks legacy fields | Manage schema/versioning and converters; avoid implicit patching. |
+| Query by `endpoint` fails | Vault query derivation only filters ID predicates | Redesign keys/indexes or use another database. |
+| Old versions still visible after delete | KV v2 delete does not destroy history | Distinguish soft-delete from destroy via dedicated APIs. |
 
-### Checklist triển khai
+### Implementation checklist
 
-- [ ] Dùng `@Secret` đúng package, `value` là keyspace, `backend` là mount; không nhầm `data/` với tên keyspace.
-- [ ] `@Id` dùng `String`, không nhận path từ input chưa validate; ID không chứa PII.
-- [ ] Domain object ánh xạ đúng nested object/list/map; kiểm tra `_class` và converters khi refactor.
-- [ ] Có chiến lược schema evolution vì `save` có thể ghi đè toàn bộ JSON của key.
-- [ ] Dùng `@Version`/CAS khi nhiều writer cập nhật cùng key KV v2; xử lý xung đột rõ ràng.
-- [ ] Vault token workload có quyền đúng `data`, `metadata` và endpoint nhận diện mount; không dùng root token.
-- [ ] Phân biệt `delete` và `destroy` trong KV v2; bảo vệ history và retention theo chính sách.
-- [ ] Không dùng repository thay cho lease lifecycle, Transit, PKI hoặc query database.
-- [ ] Có test CRUD, mapping round-trip, query ID, 403, soft-delete và concurrency.
-- [ ] Không đưa secret value, token hoặc payload raw vào log/metrics/HTTP response.
+- [ ] `@Secret` imported from the right package; `value` is keyspace, `backend` is mount; never confuse `data/` with keyspace name.
+- [ ] `@Id` uses `String`, never accepts unvalidated user paths, and IDs contain no PII.
+- [ ] Domain object maps nested objects/lists/maps cleanly; check `_class` and converters during refactors.
+- [ ] Schema evolution strategy exists since `save` can overwrite the entire key's JSON.
+- [ ] `@Version`/CAS is used when multiple writers update the same KV v2 key; conflicts are handled explicitly.
+- [ ] Workload Vault token has scoped permissions on `data`, `metadata`, and mount-discovery endpoints; no root token.
+- [ ] Distinguish `delete` vs. `destroy` in KV v2; enforce history and retention per policy.
+- [ ] Never use repositories in place of lease lifecycles, Transit, PKI, or query databases.
+- [ ] Tests cover CRUD, mapping round-trips, ID queries, 403s, soft-delete, and concurrency.
+- [ ] Secret values, tokens, and raw payloads never appear in logs, metrics, or HTTP responses.
 
-### Câu hỏi tự kiểm tra
+### Self-assessment questions
 
-1. `@Secret(value = "orders", backend = "secret")` và `@Id String id` kết hợp tạo key nào nếu ID là `checkout-dev`?
-2. Sự khác nhau giữa key logic `secret/orders/checkout-dev` và API path `secret/data/orders/checkout-dev` là gì?
-3. Vì sao một class chỉ dùng `@Secret` vẫn cần cấu hình Vault token, policy và `VaultTemplate`?
-4. Tại sao repository `save` có thể làm mất field `legacy` được hệ thống khác ghi vào cùng key?
-5. `findByEndpoint(...)` có tương đương query trong JPA không? Vì sao?
-6. Khi hai phiên cùng sửa KV v2, `@Version` giúp phát hiện xung đột bằng cách nào?
-7. Vì sao `findById` có thể thành công nhưng `findAll` bị 403?
-8. KV v2 `delete` có làm mọi version biến mất vĩnh viễn không? Trường hợp nào cần API khác?
-9. Khi cần rotating database credentials hoặc PKI certificates, tại sao `@Secret` repository không phải công cụ đúng?
+1. What key do `@Secret(value = "orders", backend = "secret")` and `@Id String id` produce when the ID is `checkout-dev`?
+2. What is the difference between logical key `secret/orders/checkout-dev` and API path `secret/data/orders/checkout-dev`?
+3. Why does a class annotated solely with `@Secret` still require Vault token, policy, and `VaultTemplate` configuration?
+4. Why can repository `save` erase a `legacy` field written to the same key by another system?
+5. Is `findByEndpoint(...)` equivalent to a JPA query? Why or why not?
+6. When two sessions modify KV v2 concurrently, how does `@Version` help detect conflicts?
+7. Why can `findById` succeed while `findAll` fails with 403?
+8. Does KV v2 `delete` make all versions vanish permanently? When is a different API needed?
+9. When rotating database credentials or PKI certificates are needed, why is a `@Secret` repository the wrong tool?
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Spring Vault — Vault Repositories](https://docs.spring.io/spring-vault/reference/vault/vault-repositories.html)
 - [Spring Vault API — `@Secret`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/repository/mapping/Secret.html)
-- [Spring Vault — KV v1 và KV v2 operations](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
+- [Spring Vault — KV v1 and KV v2 operations](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)
 - [Spring Data Commons — Repository interfaces](https://docs.spring.io/spring-data/commons/reference/repositories.html)
 - [HashiCorp Vault — KV v2 secrets engine](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
 
-**Kết luận:** `@Secret` biến POJO thành một thực thể có keyspace/mount xác định; `@Id String` chọn key, còn `VaultConverter` phụ trách JSON. Repository thuận tiện cho CRUD trên Vault KV nhưng vẫn chịu giới hạn query theo ID, semantics KV v2 và Vault ACL. Kết hợp validation, versioning, schema discipline và kiểm thử tích hợp để tránh ghi đè hoặc lộ dữ liệu nhạy cảm.
+**Conclusion:** `@Secret` turns a POJO into an entity with a well-defined keyspace/mount; `@Id String` selects the key, and `VaultConverter` handles JSON serialization. Repositories streamline CRUD on Vault KV while remaining bound by ID-only queries, KV v2 semantics, and Vault ACLs. Combine validation, versioning, schema discipline, and integration tests to avoid overwrites or sensitive data leaks.

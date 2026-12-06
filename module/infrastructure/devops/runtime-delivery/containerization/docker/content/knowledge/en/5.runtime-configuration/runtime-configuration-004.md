@@ -1,45 +1,45 @@
-# Chọn thư mục làm việc và thư mục gốc chỉ đọc
+# Choosing Working Directory and Read-Only Root Filesystem
 
-Một container có thể khởi động đúng nhưng vẫn báo `No such file or directory`, ghi dữ liệu vào sai nơi hoặc thất bại với `Read-only file system`. Hai cấu hình thường liên quan đến những lỗi này là **thư mục làm việc (working directory)** và **hệ thống tệp gốc chỉ đọc (read-only root filesystem)**. Chúng giải quyết hai câu hỏi khác nhau: tiến trình bắt đầu làm việc ở đường dẫn nào và tiến trình được phép ghi vào những vị trí nào.
+A container can start properly yet still fail with `No such file or directory`, write data to the wrong location, or error with `Read-only file system`. Two settings commonly tied to these errors are **working directory** and **read-only root filesystem**. They answer two different questions: at which path does the process start working, and which locations is the process permitted to write to?
 
-Bài thuộc chương **Cấu hình chạy** trong mô-đun Docker. Người học sẽ dùng Dockerfile, Docker Engine và Docker Compose để thiết lập đường dẫn làm việc, khóa phần hệ thống tệp gốc của container, cấp vùng ghi đúng mục đích và chẩn đoán các lỗi thường gặp khi triển khai. Các ví dụ thực hành dùng **Linux container**; với Windows container, cần kiểm tra khả năng hỗ trợ từng tùy chọn theo nền tảng.
+This lesson belongs to the **Runtime Configuration** chapter in the Docker module. Learners will use Dockerfile, Docker Engine, and Docker Compose to configure the working path, lock down the container's root filesystem, provision targeted writable areas, and diagnose common deployment errors. Practical examples use **Linux containers**; for Windows containers, verify per-option platform support.
 
-## 1. Ba khái niệm cần phân biệt trước khi cấu hình
+## 1. Three Concepts to Distinguish Before Configuring
 
-| Khái niệm | Ý nghĩa | Cấu hình tiêu biểu | Có quyết định khả năng ghi file không? |
+| Concept | Meaning | Typical configuration | Controls file writeability? |
 | --- | --- | --- | --- |
-| **Working directory (CWD)** | Thư mục hiện hành của tiến trình; các đường dẫn tương đối được giải quyết từ đây | Dockerfile `WORKDIR`, `docker run -w`, Compose `working_dir` | **Không.** Chọn CWD không khóa quyền ghi |
-| **Root filesystem** | Hệ thống tệp mà container nhìn thấy từ `/`, được tạo từ image layer và các lớp/mount khi chạy | `docker run --read-only`, Compose `read_only: true` | **Có.** Chỉ cho phép đọc trên root filesystem của container |
-| **Mount (volume, bind, tmpfs)** | Một hệ thống tệp/vùng lưu trữ được gắn vào một đường dẫn trong container | `--mount`, `--tmpfs`, Compose `volumes`/`tmpfs` | **Có, theo quyền của mount.** Có thể cấu hình ghi hoặc chỉ đọc độc lập |
+| **Working directory (CWD)** | Current directory of the process; relative paths are resolved from here | Dockerfile `WORKDIR`, `docker run -w`, Compose `working_dir` | **No.** Choosing a CWD does not lock write permissions |
+| **Root filesystem** | Filesystem seen by the container starting at `/`, built from image layers and runtime layers/mounts | `docker run --read-only`, Compose `read_only: true` | **Yes.** Allows reads only on the container's root filesystem |
+| **Mount (volume, bind, tmpfs)** | A filesystem/storage area attached at a path inside the container | `--mount`, `--tmpfs`, Compose `volumes`/`tmpfs` | **Yes, per mount options.** Can be configured writable or read-only independently |
 
-Ví dụ, một dịch vụ có thể chạy với:
+For example, a service might run with:
 
 - Working directory: `/app`.
-- Root filesystem: chỉ đọc.
-- Volume `/data`: cho phép ghi kết quả cần giữ lại.
-- Tmpfs `/tmp`: cho phép ghi tệp tạm rồi bỏ khi container dừng.
+- Root filesystem: read-only.
+- Volume `/data`: writable for outputs that must persist.
+- Tmpfs `/tmp`: writable for temporary files discarded when the container stops.
 
-Mô hình này thường hữu ích với dịch vụ có mã nguồn và dependency được đóng gói sẵn trong image, nhưng vẫn cần ghi dữ liệu phát sinh ở những vị trí đã xác định.
+This model is commonly useful for services whose code and dependencies are packaged in the image, while generated data must still be written to clearly defined paths.
 
 ```mermaid
 flowchart TB
-    A["Image: /app và các thư viện"] --> R["Container root filesystem / (chỉ đọc)"]
-    R --> B["/app (working directory, chỉ đọc)"]
-    R --> C["/etc (cấu hình trong image, chỉ đọc)"]
-    V["Named volume: dữ liệu bền vững"] --> D["/data (mount cho phép ghi)"]
-    T["Tmpfs: dữ liệu tạm"] --> E["/tmp (mount cho phép ghi)"]
-    P["Tiến trình ứng dụng"] --> B
+    A["Image: /app and libraries"] --> R["Container root filesystem / (read-only)"]
+    R --> B["/app (working directory, read-only)"]
+    R --> C["/etc (config in image, read-only)"]
+    V["Named volume: persistent data"] --> D["/data (writable mount)"]
+    T["Tmpfs: temporary data"] --> E["/tmp (writable mount)"]
+    P["Application process"] --> B
     P --> D
     P --> E
 ```
 
-**Phạm vi của `--read-only`:** tùy chọn này làm root filesystem của container chỉ đọc, nhưng **không tự chuyển mọi mount thành chỉ đọc**. Một volume hoặc bind mount được gắn ở chế độ ghi vẫn có thể ghi. Ngược lại, thay working directory không tạo ra vùng ghi mới.
+**Scope of `--read-only`:** this option makes the container's root filesystem read-only, but **does not automatically turn every mount read-only**. A volume or bind mount attached in read-write mode remains writable. Conversely, changing the working directory does not create a new writable area.
 
-## 2. Thư mục làm việc là gì?
+## 2. What Is the Working Directory?
 
-Mỗi tiến trình có một **current working directory (CWD)**. Khi ứng dụng mở đường dẫn tương đối như `./config.yml` hoặc `logs/output.txt`, hệ điều hành giải quyết đường dẫn dựa trên CWD. Các đường dẫn tuyệt đối như `/data/result.json` được giải quyết từ root filesystem, không phụ thuộc CWD.
+Every process has a **current working directory (CWD)**. When an application opens a relative path such as `./config.yml` or `logs/output.txt`, the operating system resolves the path relative to the CWD. Absolute paths like `/data/result.json` resolve from the root filesystem, independent of CWD.
 
-Giả sử container có cấu trúc:
+Suppose a container has the structure:
 
 ```text
 /
@@ -50,19 +50,19 @@ Giả sử container có cấu trúc:
 └── tmp/
 ```
 
-Nếu CWD là `/app`, lệnh `cat config.yml` đọc `/app/config.yml`. Nếu CWD là `/`, cùng lệnh đó tìm `/config.yml` và có thể thất bại. Trong cả hai trường hợp, lệnh `cat /app/config.yml` vẫn chỉ đúng một file.
+If CWD is `/app`, `cat config.yml` reads `/app/config.yml`. If CWD is `/`, the same command looks for `/config.yml` and may fail. In both cases, `cat /app/config.yml` always points to the same file.
 
-Lệnh `pwd` in thư mục hiện hành:
+The `pwd` command prints the current working directory:
 
 ```bash
 docker run --rm -w /etc alpine:3.21 sh -c 'pwd; ls -ld .'
 ```
 
-Kết quả dòng `pwd` là `/etc`. Ví dụ này đặt CWD bằng lệnh chạy container; nó không yêu cầu thay đổi image hay Dockerfile.
+The `pwd` line prints `/etc`. This example sets CWD via the container run command; it does not require changing the image or Dockerfile.
 
-### 2.1. `WORKDIR` trong Dockerfile
+### 2.1. `WORKDIR` in Dockerfile
 
-Dockerfile có chỉ thị `WORKDIR` để đặt thư mục làm việc cho các chỉ thị tiếp theo, bao gồm `RUN`, `CMD`, `ENTRYPOINT`, `COPY` và `ADD` khi đường dẫn đích có liên quan. Giá trị `WORKDIR` cũng được ghi vào cấu hình image làm CWD mặc định khi tạo container.
+Dockerfile provides the `WORKDIR` instruction to set the working directory for subsequent instructions, including `RUN`, `CMD`, `ENTRYPOINT`, `COPY`, and `ADD` when destination paths apply. The `WORKDIR` value is also recorded in image metadata as the default CWD when creating containers.
 
 ```dockerfile
 FROM alpine:3.21
@@ -73,17 +73,17 @@ RUN pwd && ls -l ./config.yml
 CMD ["sh", "-c", "pwd; cat ./config.yml"]
 ```
 
-Khi build, `COPY` đặt file vào `/app/config.yml`, `RUN` chạy với CWD `/app`, và khi chạy container, lệnh trong `CMD` cũng có CWD mặc định là `/app`.
+During build, `COPY` places the file at `/app/config.yml`, `RUN` executes with CWD `/app`, and when running a container, the `CMD` command also defaults to CWD `/app`.
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- Nếu đường dẫn trong `WORKDIR` chưa tồn tại, Dockerfile builder sẽ tạo nó trong image.
-- `WORKDIR` có thể dùng đường dẫn tương đối; khi đó nó được giải quyết dựa trên `WORKDIR` trước đó. Ví dụ `WORKDIR /srv` rồi `WORKDIR api` tạo CWD cuối `/srv/api`.
-- Nên ưu tiên đường dẫn **tuyệt đối**, chẳng hạn `WORKDIR /app`, để tránh phụ thuộc vào base image.
-- `RUN cd /app` chỉ đổi thư mục trong quá trình thực thi lệnh shell đó; không thay thế được `WORKDIR` cho các chỉ thị Dockerfile hoặc container tiếp theo.
-- `WORKDIR` không phải `chroot` và không giới hạn tiến trình chỉ truy cập thư mục đã chọn. Ứng dụng vẫn có thể dùng đường dẫn tuyệt đối khác nếu filesystem và quyền cho phép.
+- If the path in `WORKDIR` does not yet exist, the Dockerfile builder creates it in the image.
+- `WORKDIR` can take a relative path; it is then resolved relative to the previous `WORKDIR`. For example, `WORKDIR /srv` followed by `WORKDIR api` produces a final CWD of `/srv/api`.
+- Prefer **absolute paths**, such as `WORKDIR /app`, to avoid depending on the base image.
+- `RUN cd /app` only changes the directory during that shell command execution; it does not replace `WORKDIR` for subsequent Dockerfile instructions or the resulting container.
+- `WORKDIR` is not `chroot` and does not restrict the process to accessing only the chosen directory. The application can still access other absolute paths if filesystem and permissions allow.
 
-Ví dụ dễ nhầm:
+Commonly confused example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -92,111 +92,111 @@ WORKDIR api
 CMD ["pwd"]
 ```
 
-Lệnh `pwd` lúc chạy in `/srv/api`. Nếu muốn chắc chắn từ đầu, viết luôn `WORKDIR /srv/api`.
+At runtime, `pwd` prints `/srv/api`. To be clear from the start, write `WORKDIR /srv/api` directly.
 
-### 2.2. Ghi đè lúc chạy bằng `-w` hoặc `--workdir`
+### 2.2. Overriding at runtime with `-w` or `--workdir`
 
-Không cần rebuild image nếu chỉ muốn đổi CWD tại thời điểm khởi tạo container:
+No image rebuild is required just to change CWD at container creation time:
 
 ```bash
 docker run --rm -w /tmp alpine:3.21 pwd
 docker run --rm --workdir /etc alpine:3.21 pwd
 ```
 
-Tùy chọn `-w` của `docker run` **ghi đè working directory mặc định trong image cho container được tạo**. Nếu chỉ định một thư mục chưa tồn tại, Docker có thể tạo thư mục đó khi tạo container; tuy nhiên khi dùng root filesystem chỉ đọc, tốt nhất **chuẩn bị sẵn đường dẫn trong image** hoặc gắn mount hợp lệ, tránh phụ thuộc vào khả năng tạo mới ở thời điểm chạy.
+The `-w` option of `docker run` **overrides the image's default working directory for the created container**. If you specify a directory that does not exist, Docker may create it when creating the container; however, when using a read-only root filesystem, it is best to **prepare the path in the image** or attach a valid mount rather than relying on runtime directory creation.
 
-Thứ tự cấu hình dễ nhớ:
+Easy-to-remember precedence:
 
-| Tình huống | CWD dùng cho tiến trình chính |
+| Situation | CWD used by the main process |
 | --- | --- |
-| Dockerfile có `WORKDIR /app`, không ghi đè | `/app` |
-| Dockerfile có `WORKDIR /app`, chạy với `-w /opt/run` | `/opt/run` |
-| Compose khai báo `working_dir: /workspace` | `/workspace`, ghi đè giá trị từ image |
-| `docker exec -w /data ...` | `/data` **chỉ với tiến trình được chạy bởi lệnh exec đó** |
+| Dockerfile has `WORKDIR /app`, no override | `/app` |
+| Dockerfile has `WORKDIR /app`, run with `-w /opt/run` | `/opt/run` |
+| Compose declares `working_dir: /workspace` | `/workspace`, overriding the image value |
+| `docker exec -w /data ...` | `/data` **only for the process launched by that `exec` command** |
 
-Khi chạy `docker exec`, việc chọn một CWD riêng cho lệnh kiểm tra **không sửa** CWD của tiến trình chính đã hoạt động bên trong container.
+When running `docker exec`, picking a separate CWD for an inspection command **does not modify** the CWD of the main process already running inside the container.
 
-### 2.3. CWD trong container khác thư mục trên host
+### 2.3. CWD inside the container differs from the host directory
 
-Nếu đứng tại `C:\projects\api` trên Windows hoặc `/home/user/api` trên Linux rồi chạy `docker run -w /app ...`, tiến trình trong container vẫn bắt đầu tại `/app`. Tùy chọn `-w` **không tự mount thư mục làm việc trên host** vào container.
+If you are in `C:\projects\api` on Windows or `/home/user/api` on Linux and run `docker run -w /app ...`, the process inside the container still starts in `/app`. The `-w` option **does not automatically mount your host working directory** into the container.
 
-Muốn truy cập mã nguồn trên host, cần mount được khai báo riêng:
+To access source code on the host, configure a mount explicitly:
 
 ```bash
-# Ví dụ trên Linux; thay /absolute/path/to/project bằng đường dẫn có thật.
+# Linux example; replace /absolute/path/to/project with an actual path.
 docker run --rm \
   --mount type=bind,src=/absolute/path/to/project,dst=/workspace,readonly \
   --workdir /workspace \
   alpine:3.21 sh -c 'pwd; ls -la'
 ```
 
-Ở đây mount đưa nội dung thư mục host vào `/workspace`, còn `--workdir` chỉ chọn `/workspace` làm CWD. `readonly` của mount giúp tránh việc container ghi ngược vào thư mục nguồn; nó **khác** với root filesystem chỉ đọc.
+Here the mount brings host directory contents into `/workspace`, while `--workdir` only selects `/workspace` as CWD. Setting `readonly` on the mount prevents the container from writing back to the source directory; it is **distinct** from a read-only root filesystem.
 
-## 3. Root filesystem của container hình thành như thế nào?
+## 3. How Is the Container Root Filesystem Formed?
 
-Docker image thường gồm các layer không bị sửa trực tiếp khi chạy. Theo mặc định, Docker Engine tạo thêm một **writable container layer** ở phía trên image layers, nhờ đó ứng dụng có thể tạo, sửa hoặc xóa file bên trong filesystem của container.
+A Docker image typically consists of layers that are not modified directly at runtime. By default, Docker Engine adds a **writable container layer** on top of the image layers, allowing the application to create, modify, or delete files inside the container's filesystem.
 
 ```mermaid
 flowchart TB
-    I["Image layers (read-only)"] --> U["Union filesystem trong container"]
-    W["Writable container layer (mặc định)"] --> U
-    U --> P["Tiến trình nhìn thấy cây thư mục /"]
+    I["Image layers (read-only)"] --> U["Union filesystem inside container"]
+    W["Writable container layer (default)"] --> U
+    U --> P["Process sees directory tree /"]
     M["Mounts: volume / bind / tmpfs"] --> P
 ```
 
-Ví dụ, nếu tiến trình ghi `/app/runtime.log` mà không có mount tại `/app`, dữ liệu thường được lưu trong writable layer của container. Khi container bị **xóa và tạo lại**, dữ liệu này không tự chuyển sang container mới. `docker stop` rồi `docker start` trên **cùng đối tượng container** lại là một vòng đời khác: writable layer vẫn còn nếu container chưa bị xóa.
+For instance, if a process writes `/app/runtime.log` without a mount at `/app`, the data is typically stored in the container's writable layer. When the container is **removed and recreated**, that data does not automatically carry over to the new container. `docker stop` followed by `docker start` on **the same container object** is a different lifecycle action: the writable layer remains as long as the container has not been deleted.
 
-Điều này tạo ra hai hệ quả:
+This yields two consequences:
 
-1. Image không bị sửa chỉ vì container ghi file vào writable layer.
-2. Writable layer không phải nơi phù hợp cho dữ liệu cần sống qua việc tạo lại container. Nên chuyển dữ liệu lâu dài sang volume hoặc hệ thống lưu trữ thích hợp.
+1. An image is not modified simply because a container writes files into its writable layer.
+2. The writable layer is unsuitable for data that must survive container recreation. Move durable data to volumes or an appropriate storage system.
 
-### 3.1. Bật root filesystem chỉ đọc
+### 3.1. Enabling a read-only root filesystem
 
-Docker CLI cung cấp tùy chọn:
+The Docker CLI provides the option:
 
 ```bash
 docker run --rm --read-only alpine:3.21 \
   sh -c 'cat /etc/os-release >/dev/null; echo "read ok"'
 ```
 
-Lệnh đọc file có sẵn trong image và in `read ok`. Nếu thử tạo file trong một thư mục thuộc root filesystem:
+This command reads an existing file from the image and prints `read ok`. If you try creating a file in a directory on the root filesystem:
 
 ```bash
 docker run --rm --read-only alpine:3.21 \
   sh -c 'echo hello > /etc/new-config.txt'
 ```
 
-Lệnh được dự kiến **thất bại** với thông báo tương tự `Read-only file system` và exit code khác `0`. Việc thất bại là mục đích của ví dụ, không phải lỗi cài Docker.
+The command is expected to **fail** with an error like `Read-only file system` and a non-zero exit code. Failing is the point of the example, not a broken Docker installation.
 
-Tùy chọn `--read-only` hạn chế ghi lên **root filesystem** của container; nó không khóa cổng mạng, không thay đổi CWD và không mặc nhiên cấm mọi system call hoặc mount riêng. Vì vậy đây là một biện pháp **giảm khả năng sửa file hệ thống khi chạy**, cần kết hợp với các kiểm soát khác.
+The `--read-only` option restricts writes to the container's **root filesystem**; it does not block network ports, alter CWD, or automatically disallow all system calls or separate mounts. Thus it serves as one measure to **reduce runtime filesystem tampering** and should be combined with other controls.
 
-### 3.2. Vì sao ứng dụng có thể lỗi dù chỉ phục vụ HTTP?
+### 3.2. Why can an application fail even when only serving HTTP?
 
-Nhiều ứng dụng hoặc thư viện ghi dữ liệu mà người phát triển không để ý:
+Many applications or libraries write data that developers overlook:
 
-| Đường dẫn thường gặp | Mục đích | Nếu root filesystem chỉ đọc |
+| Common path | Purpose | With a read-only root filesystem |
 | --- | --- | --- |
-| `/tmp` | File tạm, socket tạm, giải nén | Cần mount ghi riêng nếu ứng dụng tạo file |
-| `/run` hoặc `/var/run` | PID file, socket, thông tin runtime | Có thể cần tmpfs hoặc cấu hình đổi vị trí |
-| `/var/cache/...` | Cache, dữ liệu biên dịch tạm | Cần tách thành vùng ghi hoặc bỏ cơ chế cache |
-| `/var/log/...` | File log ứng dụng | Có thể chuyển sang stdout/stderr hoặc volume |
-| `/app/uploads` | File người dùng tải lên | Cần volume/object storage, quyền ghi và thiết kế dữ liệu |
-| `/home/...` | Thư mục home của tiến trình, cache thư viện | Cần chuẩn bị quyền và vùng ghi hoặc thay cấu hình |
+| `/tmp` | Temporary files, temp sockets, extraction | Needs a separate writable mount if the app creates files |
+| `/run` or `/var/run` | PID files, sockets, runtime info | May need `tmpfs` or reconfiguration to another path |
+| `/var/cache/...` | Caches, temporary compiled data | Needs a dedicated writable area or caching disabled |
+| `/var/log/...` | Application log files | Can switch to stdout/stderr or use a volume |
+| `/app/uploads` | User-uploaded files | Needs volume/object storage, write permissions, and data design |
+| `/home/...` | Process home directory, library caches | Needs prepared permissions and writable area, or reconfigured paths |
 
-Không nên khắc phục bằng cách tắt `--read-only` ngay khi thấy lỗi. Trước tiên xác định **đúng vị trí và mục đích ghi**: file tạm, file lưu bền, cache hay tệp cấu hình. Chọn loại mount phù hợp với vòng đời dữ liệu.
+Do not fix errors by immediately turning off `--read-only`. First identify **the exact write path and purpose**: temporary file, persistent data, cache, or configuration file. Choose a mount type matching the data lifecycle.
 
-## 4. Cho phép ghi ở vị trí được kiểm soát: tmpfs, volume, bind mount
+## 4. Permitting Writes at Controlled Locations: tmpfs, volume, bind mount
 
-| Cơ chế | Đặc tính dữ liệu | Ví dụ | Lưu ý |
+| Mechanism | Data characteristics | Examples | Notes |
 | --- | --- | --- | --- |
-| **Tmpfs** | Tạm thời, không tồn tại sau khi container dừng; trên Linux dùng bộ nhớ và có thể liên quan swap | `/tmp`, `/run` | Giới hạn dung lượng, tránh ghi dữ liệu cần giữ |
-| **Named volume** | Tồn tại độc lập với một phiên chạy container đến khi bị xóa | `/data` | Quản lý backup, phân quyền, vòng đời và dung lượng |
-| **Bind mount** | Dùng thư mục/file cụ thể từ host | `/config`, thư mục log | Phụ thuộc cấu trúc host; có thể vô tình cấp quyền sửa file host nếu RW |
+| **Tmpfs** | Ephemeral, gone after container stops; memory-backed on Linux and may involve swap | `/tmp`, `/run` | Enforce size limits; avoid storing data that must persist |
+| **Named volume** | Exists independently of a single container run until deleted | `/data` | Manage backups, permissions, lifecycle, and capacity |
+| **Bind mount** | Uses a specific directory/file from the host | `/config`, log dir | Depends on host layout; can accidentally permit modifying host files if RW |
 
-### 4.1. Tmpfs cho dữ liệu tạm
+### 4.1. Tmpfs for temporary data
 
-Trên Linux Docker Engine, dùng `--tmpfs`:
+On Linux Docker Engine, use `--tmpfs`:
 
 ```bash
 docker run --rm \
@@ -206,13 +206,13 @@ docker run --rm \
   sh -c 'echo temporary > /tmp/example.txt; cat /tmp/example.txt'
 ```
 
-Root filesystem vẫn chỉ đọc; riêng `/tmp` là tmpfs có thể ghi. Tùy chọn `noexec` hạn chế thực thi file trực tiếp từ mount, `nosuid` hạn chế hiệu lực setuid/setgid ở đó; chúng chỉ phù hợp khi ứng dụng **không cần** các hành vi bị chặn. `size=16m` đặt giới hạn dung lượng cho tmpfs ví dụ.
+The root filesystem stays read-only; only `/tmp` is a writable `tmpfs`. The `noexec` option restricts executing binaries directly from the mount, and `nosuid` restricts setuid/setgid effects there; use them only when the application **does not need** the blocked behaviors. `size=16m` caps the example tmpfs size.
 
-Tmpfs là **lưu trữ tạm**: dữ liệu không được dùng làm kho bền vững. Khi container kết thúc và tmpfs bị tháo, file tạm không còn. Với Docker Desktop, tmpfs ở Linux container thuộc môi trường Linux của Docker, không phải một thư mục độc lập trên filesystem Windows/macOS.
+Tmpfs is **ephemeral storage**: it must not be used as a durable store. When the container exits and tmpfs is unmounted, temporary files are gone. With Docker Desktop, tmpfs inside a Linux container belongs to Docker's Linux environment, not a standalone folder on the Windows/macOS filesystem.
 
-### 4.2. Named volume cho dữ liệu cần tồn tại
+### 4.2. Named volume for data that must persist
 
-Volume cho phép dữ liệu ở `/data` tồn tại qua việc **xóa container và tạo lại container mới** nếu gắn lại đúng volume.
+A volume lets data in `/data` persist across **deleting a container and creating a new one** as long as the same volume is reattached.
 
 ```bash
 docker volume create runtime-data-lab
@@ -227,9 +227,9 @@ docker run --rm \
   alpine:3.21 cat /data/result.txt
 ```
 
-Lệnh cuối in `persistent`. Dù container đầu đã bị xóa bởi `--rm`, volume vẫn tồn tại. **`--read-only` không biến volume ghi thành chỉ đọc**.
+The final command prints `persistent`. Even though the first container was deleted by `--rm`, the volume still exists. **`--read-only` does not convert a writable volume into read-only.**
 
-Volume cũng có thể được gắn ở chế độ chỉ đọc:
+A volume can also be mounted in read-only mode:
 
 ```bash
 docker run --rm \
@@ -237,29 +237,29 @@ docker run --rm \
   alpine:3.21 cat /data/result.txt
 ```
 
-Nếu container truy cập cùng volume với quyền ghi, cần thiết kế quyền truy cập, khóa và đồng bộ dữ liệu phù hợp; root filesystem chỉ đọc không ngăn xung đột ghi trên volume.
+If multiple containers access the same volume with write permissions, design proper access controls, locking, and data synchronization; a read-only root filesystem does not prevent concurrent write conflicts on a volume.
 
-### 4.3. Bind mount chỉ đọc để cấp cấu hình
+### 4.3. Read-only bind mount to provide configuration
 
-Khi ứng dụng cần đọc file cấu hình nằm trên host:
+When an application needs to read a configuration file located on the host:
 
 ```bash
-# Thay /absolute/path/to/config bằng thư mục có thật trên Linux host.
+# Replace /absolute/path/to/config with an actual directory on the Linux host.
 docker run --rm \
   --read-only \
   --mount type=bind,src=/absolute/path/to/config,dst=/config,readonly \
   alpine:3.21 ls -la /config
 ```
 
-Lúc này **cả root filesystem và bind mount `/config` đều chỉ đọc** theo cấu hình ví dụ. Tuy vậy, bind mount được khai báo **mặc định có thể ghi** nếu không chỉ định `readonly`/`ro`; cần kiểm tra từng mount khi dữ liệu nguồn quan trọng.
+Here **both the root filesystem and the `/config` bind mount are read-only** per the example configuration. Note, however, that a bind mount is **writable by default** if `readonly`/`ro` is omitted; check every mount when source data is important.
 
-Nếu yêu cầu giữ bí mật thông tin cấu hình, bind mount chỉ đọc chỉ giải quyết **quyền ghi**, không tự mã hóa, ẩn nội dung với tiến trình đã có quyền đọc hay thay thế secret management.
+If configuration data needs confidentiality, a read-only bind mount only addresses **write permission**; it does not encrypt data, hide contents from a process with read access, or replace secret management.
 
-## 5. Thực hành tích hợp: CWD cố định, root chỉ đọc, dữ liệu vẫn ghi được
+## 5. Integrated Lab: Fixed CWD, Read-Only Root, Writable Data
 
-Phòng lab này đi từ cấu hình mặc định đến cấu hình có vùng ghi riêng. Tạo một thư mục làm việc trên máy phát triển chứa hai file `Dockerfile` và `run.sh` dưới đây. Chạy các lệnh từ thư mục đó với Docker Engine có thể dùng Linux image Alpine.
+This lab moves from default configuration to a setup with dedicated writable areas. Create a working directory on your development machine containing the `Dockerfile` and `run.sh` below. Run commands from that directory with a Docker Engine capable of running the Alpine Linux image.
 
-### Bước 1. Tạo image có CWD `/app`
+### Step 1. Create an image with CWD `/app`
 
 File `Dockerfile`:
 
@@ -284,48 +284,48 @@ printf 'cache\n' > /tmp/cache.txt
 cat /data/result.txt
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t runtime-config-lab:1.0 .
 ```
 
-Dockerfile tạo sẵn `/app` và `/data`. Trong image, script dùng hai đường dẫn **tuyệt đối** để ghi dữ liệu: `/data/result.txt` (kết quả lâu dài) và `/tmp/cache.txt` (dữ liệu tạm).
+The Dockerfile pre-creates `/app` and `/data`. Inside the image, the script uses two **absolute** paths to write data: `/data/result.txt` (durable output) and `/tmp/cache.txt` (temporary data).
 
-### Bước 2. Chạy mặc định
+### Step 2. Run with defaults
 
 ```bash
 docker run --rm runtime-config-lab:1.0
 ```
 
-Kết quả mong đợi gồm `CWD=/app` và một dòng `created-at=...`. Lệnh thành công vì root filesystem mặc định có writable layer cho container.
+Expected output includes `CWD=/app` and a `created-at=...` line. The command succeeds because the default root filesystem provides a writable container layer.
 
-**Nhưng** sau khi container kết thúc, `--rm` xóa nó cùng writable layer của nó. Nếu chạy lại, file `/data/result.txt` được tạo trong **container mới**; không có dữ liệu liên tục giữa hai phiên.
+**However**, after the container exits, `--rm` deletes it along with its writable layer. If you run it again, `/data/result.txt` is created in a **new container**; there is no continuity of data between runs.
 
-### Bước 3. Bật `--read-only` và quan sát lỗi
+### Step 3. Enable `--read-only` and observe failure
 
 ```bash
 docker run --rm --read-only runtime-config-lab:1.0
 ```
 
-Ứng dụng sẽ in `CWD=/app`, rồi thất bại khi cố ghi `/data/result.txt` vào root filesystem chỉ đọc. Vì script sử dụng `set -e`, nó dừng trước bước ghi `/tmp/cache.txt`. Đây là hành vi **dự kiến** để chứng minh phạm vi của `--read-only`.
+The application prints `CWD=/app`, then fails when attempting to write `/data/result.txt` to the read-only root filesystem. Because the script uses `set -e`, it stops before writing `/tmp/cache.txt`. This behavior is **expected** to demonstrate the scope of `--read-only`.
 
-Nếu chỉ đổi working directory:
+If you only change the working directory:
 
 ```bash
 docker run --rm --read-only -w /tmp runtime-config-lab:1.0
 ```
 
-Lệnh này sẽ **thất bại trước bước ghi dữ liệu**, vì `CMD ["sh", "./run.sh"]` dùng đường dẫn tương đối, còn script chỉ có tại `/app/run.sh` chứ không có trong `/tmp`. Đây là một lỗi độc lập phát sinh do đổi CWD. Với image cố định như trong lab, **không nên** ghi đè CWD bừa bãi. Nếu muốn thay CWD để thử và vẫn thực thi script, có thể chạy với đường dẫn script tuyệt đối:
+This command will **fail before any data write**, because `CMD ["sh", "./run.sh"]` uses a relative path, and the script exists only at `/app/run.sh`, not in `/tmp`. This is an independent failure caused by changing CWD. With a fixed image like in this lab, **do not** override CWD arbitrarily. If you want to test changing CWD and still execute the script, pass the absolute path to the script:
 
 ```bash
 docker run --rm --read-only -w /tmp \
   runtime-config-lab:1.0 sh /app/run.sh
 ```
 
-Lệnh này sẽ tìm được script, nhưng thao tác ghi `/data` vẫn lỗi vì root filesystem chỉ đọc. CWD và quyền ghi là hai vấn đề riêng.
+This command finds the script, yet writing to `/data` still fails because the root filesystem is read-only. CWD and write permissions are two separate concerns.
 
-### Bước 4. Thêm volume và tmpfs để chạy thành công
+### Step 4. Add volume and tmpfs to succeed
 
 ```bash
 docker volume create runtime-config-lab-data
@@ -338,14 +338,14 @@ docker run --rm \
   runtime-config-lab:1.0
 ```
 
-Kết quả mong đợi là ứng dụng in `CWD=/app` và timestamp mà không còn lỗi ghi. Vì:
+Expected output: the application prints `CWD=/app` and a timestamp with no write errors. Because:
 
-- `/app` chứa mã nguồn/script sẵn trong image và chỉ cần đọc.
-- `/data` là mount volume **cho phép ghi**, dùng để giữ kết quả.
-- `/tmp` là tmpfs **cho phép ghi**, dành cho dữ liệu tạm.
-- Phần còn lại của root filesystem vẫn chỉ đọc.
+- `/app` holds code/scripts baked into the image and only needs to be read.
+- `/data` is a **writable** volume mount used to persist outputs.
+- `/tmp` is a **writable** tmpfs dedicated to temporary data.
+- The rest of the root filesystem remains read-only.
 
-Xem kết quả còn lưu trong volume sau khi container đầu đã xóa:
+Inspect the output persisted in the volume after the first container has been removed:
 
 ```bash
 docker run --rm \
@@ -353,9 +353,9 @@ docker run --rm \
   alpine:3.21 cat /data/result.txt
 ```
 
-### Bước 5. Xem cấu hình thực tế của container đang chạy
+### Step 5. Inspect the actual configuration of a running container
 
-Script trong lab kết thúc rất nhanh, nên tạo một container khác có tiến trình `sleep` để có thời gian `inspect`:
+The lab script exits very quickly, so start another container with a `sleep` process so you have time to `inspect`:
 
 ```bash
 docker run -d --name runtime-config-debug \
@@ -373,25 +373,25 @@ docker inspect --format '{{json .Mounts}}' runtime-config-debug
 docker exec -w /data runtime-config-debug pwd
 ```
 
-Kết quả mong đợi:
+Expected results:
 
 - `workdir=/app`.
 - `readOnlyRoot=true`.
-- `docker exec -w /data ... pwd` in `/data`, nhưng **chỉ đối với tiến trình exec**.
-- Trường `Mounts` mô tả mount được Docker inspect báo cáo; cấu hình tmpfs còn xem được trong `HostConfig` hoặc output inspect toàn bộ.
+- `docker exec -w /data ... pwd` prints `/data`, but **only for the `exec` process**.
+- The `Mounts` field describes mounts reported by `docker inspect`; tmpfs settings can also be viewed under `HostConfig` or full inspect output.
 
-Sau khi kiểm tra, dọn dẹp **đúng đối tượng tạo trong lab**:
+After checking, clean up **only the objects created in this lab**:
 
 ```bash
 docker rm -f runtime-config-debug
 docker volume rm runtime-config-lab-data
 ```
 
-Lệnh `docker volume rm` xóa dữ liệu trong volume phòng lab. Chỉ chạy khi không còn cần giữ kết quả và volume không còn được container nào sử dụng. Image `runtime-config-lab:1.0` có thể giữ lại để thực hành tiếp; nếu muốn dọn, kiểm tra container liên quan trước khi dùng `docker image rm runtime-config-lab:1.0`.
+`docker volume rm` deletes data inside the lab volume. Run it only when you no longer need the results and no container is using the volume. The `runtime-config-lab:1.0` image can be kept for further practice; if cleaning it up, check for related containers before running `docker image rm runtime-config-lab:1.0`.
 
-## 6. Cấu hình tương đương trong Docker Compose
+## 6. Equivalent Configuration in Docker Compose
 
-Khi cấu hình nhiều service, Compose giúp khai báo cùng ý tưởng dưới dạng YAML:
+When configuring multiple services, Compose expresses the same design in YAML:
 
 ```yaml
 services:
@@ -411,24 +411,24 @@ volumes:
   app-data:
 ```
 
-Lưu file thành `compose.yaml` cạnh `Dockerfile` và `run.sh` rồi chạy:
+Save as `compose.yaml` alongside `Dockerfile` and `run.sh`, then run:
 
 ```bash
 docker compose run --rm --build app
 docker compose ps --all
 ```
 
-`working_dir: /app` đặt CWD của tiến trình trong service, `read_only: true` đặt root filesystem chỉ đọc, `tmpfs` cung cấp vùng ghi tạm tại `/tmp`, còn volume `app-data` cung cấp vùng ghi bền tại `/data`. Do script kết thúc nhanh, `docker compose run --rm` phù hợp với bài lab một lần thực thi.
+`working_dir: /app` sets the service process CWD, `read_only: true` sets the root filesystem read-only, `tmpfs` provides temporary write space at `/tmp`, and volume `app-data` provides persistent write space at `/data`. Because the script finishes quickly, `docker compose run --rm` suits this one-shot lab.
 
-| Docker CLI | Docker Compose | Công dụng |
+| Docker CLI | Docker Compose | Purpose |
 | --- | --- | --- |
-| `docker run -w /app` | `working_dir: /app` | Chọn CWD khi chạy |
-| `docker run --read-only` | `read_only: true` | Root filesystem chỉ đọc |
-| `--tmpfs /tmp:...` | `tmpfs:` | Mount thư mục tạm |
-| `--mount type=volume,...` | `volumes:` | Mount vùng dữ liệu |
-| `--mount type=bind,...,readonly` | `volumes` long syntax `read_only: true` trên mount | Chỉ đọc **một mount**, không phải cả root |
+| `docker run -w /app` | `working_dir: /app` | Choose runtime CWD |
+| `docker run --read-only` | `read_only: true` | Read-only root filesystem |
+| `--tmpfs /tmp:...` | `tmpfs:` | Mount temporary directory |
+| `--mount type=volume,...` | `volumes:` | Mount data storage |
+| `--mount type=bind,...,readonly` | `volumes` long syntax `read_only: true` on mount | Make **a single mount** read-only, not the entire root |
 
-Trong Compose, cấu hình tương ứng với bind mount chỉ đọc có thể viết:
+In Compose, the configuration matching a read-only bind mount can be written as:
 
 ```yaml
 services:
@@ -444,30 +444,30 @@ services:
     command: ["sh", "-c", "pwd; ls -la"]
 ```
 
-Ví dụ bind mount yêu cầu đường dẫn `source` tồn tại và thích hợp với hệ điều hành host. Nếu sử dụng Windows/macOS qua Docker Desktop, quy tắc ánh xạ đường dẫn host có thể khác nhau. Không dùng nguyên đường dẫn Linux minh họa nếu host không có nó.
+The bind mount example requires the `source` path to exist and fit the host operating system. On Windows/macOS via Docker Desktop, host path mapping rules may differ. Do not copy the illustrative Linux path verbatim if the host does not have it.
 
-**Dọn dữ liệu Compose:** lệnh `docker compose down -v` có thể xóa **named volumes** do Compose quản lý và dữ liệu của chúng. Chỉ dùng khi chủ đích dọn phòng lab; trong môi trường có dữ liệu thật, phải có quy trình backup và quản lý volume riêng.
+**Compose cleanup note:** `docker compose down -v` can delete Compose-managed **named volumes** and their data. Use it only when intentionally tearing down a lab; in environments with real data, maintain dedicated backup and volume management procedures.
 
-## 7. Thứ tự ưu tiên và quan hệ giữa các cấu hình
+## 7. Precedence and Relationship Among Settings
 
-| Mức cấu hình | Đặt CWD | Đặt quyền ghi root filesystem | Ghi chú |
+| Configuration layer | Sets CWD | Sets root filesystem writeability | Notes |
 | --- | --- | --- | --- |
-| **Image** | `WORKDIR /app` | Không có cơ chế Dockerfile tương đương để bắt buộc root chỉ đọc khi chạy | `WORKDIR` tạo giá trị mặc định và ảnh hưởng quá trình build |
-| **Docker CLI khi tạo container** | `docker run -w /run` | `docker run --read-only` | Ghi đè CWD từ image và quyết định chế độ root filesystem cho container |
-| **Compose service** | `working_dir: /run` | `read_only: true` | Là cấu hình tạo container tương ứng cho service |
-| **Tiến trình exec bổ sung** | `docker exec -w /data` | Không thay đổi chế độ read-only root của container | CWD riêng cho lệnh exec, mount và quyền vẫn theo container |
+| **Image** | `WORKDIR /app` | No Dockerfile equivalent to enforce read-only root at runtime | `WORKDIR` supplies the default and affects the build |
+| **Docker CLI at container creation** | `docker run -w /run` | `docker run --read-only` | Overrides image CWD and sets container root filesystem mode |
+| **Compose service** | `working_dir: /run` | `read_only: true` | Container creation configuration for the service |
+| **Additional exec process** | `docker exec -w /data` | Does not alter container's read-only root mode | Separate CWD for the exec command; mounts and permissions follow the container |
 
-Có ba điểm cần ghi nhớ:
+Three points to remember:
 
-1. `WORKDIR` không đồng nghĩa với `VOLUME`. Nó chọn thư mục, không tự gắn vùng lưu trữ.
-2. `-w` và `working_dir` không phải tính năng kiểm soát quyền. Chúng chỉ ảnh hưởng CWD; quyền ghi phụ thuộc filesystem, mount và user.
-3. `--read-only` không làm dữ liệu trên volume biến mất hay được mã hóa. Volume/bind mount là tài nguyên riêng với quyền và vòng đời riêng.
+1. `WORKDIR` is not synonymous with `VOLUME`. It selects a directory, rather than attaching storage.
+2. `-w` and `working_dir` are not permission controls. They affect only CWD; writeability depends on filesystem, mounts, and user.
+3. `--read-only` does not erase or encrypt data on volumes. Volumes/bind mounts are distinct resources with their own permissions and lifecycles.
 
-### Vì sao Dockerfile không đủ để bắt buộc `--read-only`?
+### Why is Dockerfile not enough to enforce `--read-only`?
 
-Dockerfile mô tả cách tạo image và metadata như `WORKDIR`. Chế độ root filesystem chỉ đọc là **chính sách khởi tạo container do runtime/orchestrator áp dụng**. Một image có thể được chạy lần này với `--read-only`, lần sau không có cờ đó. Muốn thống nhất giữa các môi trường cần quy định chính sách trong Compose, hệ thống điều phối, pipeline triển khai hoặc chính sách kiểm soát nền tảng.
+Dockerfile describes how to build an image and metadata like `WORKDIR`. Read-only root filesystem mode is a **container startup policy applied by the runtime/orchestrator**. An image might be run once with `--read-only` and next time without that flag. To enforce consistency across environments, declare the policy in Compose, your orchestration system, deployment pipelines, or platform admission policies.
 
-Khi chạy Kubernetes, thuộc tính tương ứng thường được khai báo tại `securityContext.readOnlyRootFilesystem: true` cho container Linux, kết hợp volume hoặc `emptyDir` cho đường dẫn cần ghi:
+In Kubernetes, the corresponding setting is typically declared via `securityContext.readOnlyRootFilesystem: true` on Linux containers, paired with a volume or `emptyDir` for writable paths:
 
 ```yaml
 apiVersion: v1
@@ -492,27 +492,27 @@ spec:
         sizeLimit: 16Mi
 ```
 
-Manifest cho thấy CWD (`workingDir`), root filesystem chỉ đọc và vùng ghi tạm là **ba trường khác nhau**. `emptyDir` với `medium: Memory` cho phép sử dụng một vùng nhớ tạm có vòng đời gắn với Pod; không phải volume dữ liệu bền vững. Ví dụ là minh họa mối liên hệ cấu hình, không yêu cầu phải học Kubernetes để vận hành Docker Engine.
+The manifest illustrates that CWD (`workingDir`), read-only root filesystem, and temporary write space are **three distinct fields**. `emptyDir` with `medium: Memory` provides temporary memory-backed storage whose lifecycle is tied to the Pod; it is not a persistent data volume. This example is purely to show configuration relationships and does not require knowing Kubernetes to operate Docker Engine.
 
-## 8. Quyền người dùng và read-only root filesystem
+## 8. User Permissions and Read-Only Root Filesystem
 
-Chọn root filesystem chỉ đọc là một bước làm giảm khả năng tiến trình sửa file trong hệ thống. Nhưng nếu ứng dụng chạy bằng `root` và gắn bind mount host ở chế độ ghi, nó vẫn có thể sửa dữ liệu host mà mount cho phép. Ngược lại, một tiến trình **không phải root** có thể bị `Permission denied` khi ghi vào volume, ngay cả khi mount có quyền ghi.
+Choosing a read-only root filesystem reduces a process's ability to modify system files. Yet if the application runs as `root` with a writable host bind mount, it can still modify host data allowed by that mount. Conversely, a **non-root** process can get `Permission denied` writing to a volume even when the mount itself is read-write.
 
-Phân biệt ba kiểu lỗi:
+Distinguish three error types:
 
-| Thông báo | Giải thích thường gặp | Việc cần kiểm tra |
+| Message | Common explanation | What to check |
 | --- | --- | --- |
-| `Read-only file system` | Filesystem hoặc mount được gắn chế độ chỉ đọc | `--read-only`, `read_only`, quyền mount |
-| `Permission denied` | Quyền UID/GID, mode, ACL hoặc chính sách bảo mật không cho phép | User trong container, chủ sở hữu path, permissions/ACL và LSM |
-| `No such file or directory` | Đường dẫn tương đối được giải quyết sai, file bị mount che, hoặc file/loader không tồn tại | CWD, command, `WORKDIR`, nội dung image và mount |
+| `Read-only file system` | Filesystem or mount is attached read-only | `--read-only`, `read_only`, mount options |
+| `Permission denied` | UID/GID permissions, mode, ACL, or security policy forbid access | Container user, path owner, permissions/ACLs, and LSM |
+| `No such file or directory` | Relative path resolved wrongly, file masked by mount, or file/loader missing | CWD, command, `WORKDIR`, image contents, and mounts |
 
-Đối với môi trường sản xuất, thường nên chạy tiến trình bằng user không có đặc quyền, cấp quyền ghi **đúng** những volume cần thiết và giới hạn mount. Chẳng hạn, nếu image sử dụng `USER 10001:10001`, thư mục dữ liệu phải có quyền phù hợp cho UID/GID đó. Không nên sửa bằng cách cho quyền `777` tràn lan hoặc chạy container đặc quyền chỉ để vượt lỗi filesystem.
+For production environments, typically run the process as an unprivileged user, grant write permissions **only** to required volumes, and restrict mounts. For example, if an image uses `USER 10001:10001`, the data directory must have matching permissions for that UID/GID. Do not fix issues by applying `777` everywhere or running privileged containers just to bypass filesystem errors.
 
-Các kỹ thuật hỗ trợ bảo mật khác như giới hạn Linux capabilities, seccomp, AppArmor/SELinux, bỏ quyền leo thang, quản lý secrets và giới hạn tài nguyên là những **lớp kiểm soát bổ sung**; root filesystem chỉ đọc không thay thế chúng.
+Other security controls such as dropping Linux capabilities, seccomp, AppArmor/SELinux, preventing privilege escalation, secret management, and resource limits are **complementary control layers**; a read-only root filesystem does not replace them.
 
-## 9. Chẩn đoán vấn đề khi triển khai
+## 9. Diagnosing Issues During Deployment
 
-### Bước 1. Xác định container và working directory hiệu lực
+### Step 1. Identify the container and effective working directory
 
 ```bash
 docker ps -a
@@ -520,17 +520,17 @@ docker inspect --format '{{.Config.WorkingDir}}' CONTAINER
 docker image inspect --format '{{.Config.WorkingDir}}' IMAGE
 ```
 
-Thay `CONTAINER` và `IMAGE` bằng tên/ID thực tế. Nếu giá trị khác nhau, container có thể được tạo với override từ Docker CLI hoặc Compose. Đường dẫn mặc định của image không phải lúc nào cũng là đường dẫn mà container đang dùng.
+Replace `CONTAINER` and `IMAGE` with real names/IDs. If the values differ, the container may have been created with an override from the Docker CLI or Compose. The image default is not always what the container is running with.
 
-### Bước 2. Xem root filesystem có thực sự chỉ đọc không
+### Step 2. Verify whether the root filesystem is actually read-only
 
 ```bash
 docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' CONTAINER
 ```
 
-`true` cho thấy Docker HostConfig của container bật root filesystem chỉ đọc. Nếu bạn mong đợi `true` nhưng nhận `false`, kiểm tra tham số `docker run`, file Compose hiệu lực và quy trình đã tạo container (có thể container cũ chưa được tái tạo sau khi đổi cấu hình).
+`true` indicates Docker's `HostConfig` for the container enables a read-only root filesystem. If you expected `true` but see `false`, check `docker run` arguments, the effective Compose file, and the deployment step (an existing container may not have been recreated after changing configuration).
 
-### Bước 3. Xem các mount và vùng dữ liệu
+### Step 3. Inspect mounts and data areas
 
 ```bash
 docker inspect --format '{{json .Mounts}}' CONTAINER
@@ -538,108 +538,108 @@ docker volume ls
 docker volume inspect VOLUME
 ```
 
-Trường `Mounts` giúp đối chiếu `Destination`, `Type`, `Source` và `RW` cho các mount được báo cáo. Riêng tmpfs có thể xem trong cấu hình host container và kiểm tra bên trong container đang chạy khi cần. Một mount tại `/app` cũng có thể **che nội dung `/app` vốn có trong image**, dẫn đến lỗi thiếu file mặc dù Dockerfile đã `COPY` thành công.
+The `Mounts` field helps verify `Destination`, `Type`, `Source`, and `RW` for reported mounts. Tmpfs settings can be inspected in the container's `HostConfig` and inside a running container when needed. A mount at `/app` can also **mask existing `/app` contents inside the image**, causing missing-file errors even though Dockerfile `COPY` succeeded.
 
-### Bước 4. Xác định đường dẫn gây lỗi
+### Step 4. Identify the failing path
 
 ```bash
 docker logs CONTAINER
 
-# Nếu container đang chạy:
+# If the container is running:
 docker exec CONTAINER pwd
 docker exec CONTAINER sh -c 'id; ls -ld /app /tmp /data'
 ```
 
-Không phải mọi image đều có `sh` hoặc các lệnh `id`, `ls`; ví dụ image tối giản/distroless có thể không chứa shell. Khi đó cần dùng khả năng quan sát từ nền tảng, log, metadata image hoặc một môi trường debug được phép.
+Not every image includes `sh`, `id`, or `ls`; minimal/distroless images may contain no shell. In such cases, rely on platform observability, logs, image metadata, or an authorized debug workflow.
 
-Nếu ứng dụng ghi đường dẫn tương đối như `./logs/app.log`, hãy kiểm tra **CWD** trước. Nếu ghi `/tmp/file` mà lỗi `Read-only file system`, kiểm tra xem `/tmp` đã có tmpfs/mount ghi chưa. Nếu có volume nhưng lỗi `Permission denied`, kiểm tra user và quyền trên volume thay vì bỏ tùy chọn `--read-only`.
+If the application writes to a relative path such as `./logs/app.log`, check **CWD** first. If writing `/tmp/file` fails with `Read-only file system`, verify whether `/tmp` has a tmpfs or writable mount. If a volume is mounted yet fails with `Permission denied`, check the user and volume permissions instead of removing `--read-only`.
 
-### Bảng tình huống thường gặp
+### Common Scenario Reference Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely cause | Remedy |
 | --- | --- | --- |
-| Container báo không tìm được `./run.sh` sau khi đổi `-w` | `CMD` dùng đường dẫn tương đối phụ thuộc CWD | Đặt `WORKDIR` đúng, gọi script bằng đường dẫn tuyệt đối |
-| Ứng dụng báo `Read-only file system: /tmp/...` | Root chỉ đọc nhưng ứng dụng cần file tạm | Mount tmpfs vào `/tmp` với quyền/tùy chọn phù hợp |
-| Ghi `/data/result.txt` lỗi dù đã bật `--read-only` đúng chủ đích | Không có mount ghi tại `/data` | Gắn volume hoặc storage thích hợp, kiểm tra mount |
-| Ghi vào volume báo `Permission denied` | UID/GID hoặc ACL của mount không phù hợp | Kiểm tra/chỉnh quyền đúng user ứng dụng |
-| Tệp mới biến mất khi container được tạo lại | Ghi vào writable layer hoặc tmpfs | Chuyển dữ liệu cần giữ sang volume/storage bền vững |
-| `COPY` đã thêm file nhưng khi chạy không thấy | Bind/volume mount che thư mục có file | Kiểm tra đích mount, chuyển vị trí mount hoặc bố trí lại image |
-| Compose khai báo `read_only: true` nhưng inspect hiện `false` | Container đang chạy được tạo từ cấu hình cũ hoặc khác project | Xác minh context/project, `docker compose config`, tạo lại container có kiểm soát |
-| Ứng dụng cần ghi file log dưới `/var/log` | App ghi file trực tiếp vào root chỉ đọc | Cấu hình log stdout/stderr hoặc gắn vùng dữ liệu phù hợp |
-| Startup lỗi ở `/run` do cần socket/PID file | Chưa có vùng runtime ghi được | Cân nhắc tmpfs `/run` và xác định quyền đúng |
+| Container reports `./run.sh` not found after changing `-w` | `CMD` uses a relative path dependent on CWD | Set `WORKDIR` properly or invoke the script using an absolute path |
+| App reports `Read-only file system: /tmp/...` | Root is read-only and app needs temporary files | Mount tmpfs at `/tmp` with appropriate permissions/options |
+| Writing `/data/result.txt` fails despite intentional `--read-only` | No writable mount at `/data` | Attach a volume or appropriate storage; verify mounts |
+| Writing to volume fails with `Permission denied` | Mount UID/GID or ACL mismatch | Inspect/adjust permissions to match application user |
+| New files vanish when container is recreated | Written to writable layer or tmpfs | Move persistent data to a volume or durable storage |
+| `COPY` added files, yet they are missing at runtime | Bind/volume mount masks the directory containing those files | Check mount target, move mount path, or reorganize image layout |
+| Compose sets `read_only: true` yet inspect shows `false` | Running container was created from old config or another project | Verify context/project, `docker compose config`, recreate container safely |
+| App needs to write log files under `/var/log` | App writes directly to read-only root | Configure logging to stdout/stderr or mount an appropriate storage area |
+| Startup fails in `/run` needing socket/PID file | No writable runtime area available | Consider tmpfs on `/run` and verify permissions |
 
-### Lưu ý về thứ tự mount và dữ liệu trong image
+### Note on mount order and image contents
 
-Nếu image có file `/app/config.yml`, nhưng bạn bind mount một thư mục host **trống** vào `/app`, container nhìn thấy nội dung mount thay vì nội dung thư mục trong image ở vị trí đó. Kết quả có thể là `config.yml` biến mất khỏi góc nhìn container. Đây là hành vi mount che thư mục gốc, không phải Dockerfile đã xóa file.
+If an image contains `/app/config.yml`, and you bind-mount an **empty** host directory to `/app`, the container sees the mount contents instead of the image directory at that path. The result is that `config.yml` disappears from the container's view. This is standard mount shadowing, not the Dockerfile deleting files.
 
-Để tránh, nên tách rõ:
+To prevent this, separate paths cleanly:
 
-- `/app`: mã nguồn/runtime đã đóng gói, chủ yếu chỉ đọc.
-- `/config`: cấu hình được inject qua mount/secret.
-- `/data`: dữ liệu cần lưu bền.
-- `/tmp` hoặc `/run`: trạng thái tạm, có giới hạn.
+- `/app`: packaged code/runtime, largely read-only.
+- `/config`: configuration injected via mounts/secrets.
+- `/data`: data requiring persistence.
+- `/tmp` or `/run`: bounded temporary runtime state.
 
-Như vậy, việc đổi CWD, thay mount hoặc khởi tạo lại container ít có nguy cơ làm mất đường dẫn quan trọng.
+This way, changing CWD, swapping mounts, or recreating containers carries less risk of hiding critical files.
 
-## 10. Thiết kế cấu hình phù hợp với vòng đời ứng dụng
+## 10. Designing Configuration Around the Application Lifecycle
 
-Không có một bộ đường dẫn mặc định phù hợp với mọi ứng dụng. Khi thiết kế Dockerfile và runtime configuration, xác định:
+No single default path layout fits every application. When designing a Dockerfile and runtime configuration, determine:
 
-1. **Ứng dụng cần đọc từ đâu?** Đóng gói binary, thư viện, asset trong image hoặc cấp qua mount chỉ đọc; cố định `WORKDIR` bằng đường dẫn tuyệt đối.
-2. **Ứng dụng thực sự cần ghi ở đâu?** Liệt kê file tạm, cache, output, log và socket; hạn chế số vị trí cần ghi.
-3. **Dữ liệu phải sống bao lâu?** Tmpfs cho dữ liệu tạm; volume hoặc dịch vụ lưu trữ ngoài cho dữ liệu cần giữ lâu dài.
-4. **Ai có quyền ghi?** Chọn user không đặc quyền và thiết lập ownership/permission trên mount phù hợp.
-5. **Có thể áp dụng root filesystem chỉ đọc không?** Kiểm thử với `--read-only` và chỉ thêm mount ghi khi có nhu cầu xác thực.
-6. **Triển khai có được khai báo nhất quán không?** Đưa `working_dir`, `read_only`, `tmpfs` và `volumes` vào Compose hoặc hệ thống điều phối thay vì trông chờ thao tác thủ công.
+1. **Where does the app read from?** Package binaries, libraries, and assets in the image or provide them via read-only mounts; fix `WORKDIR` with an absolute path.
+2. **Where does the app actually need to write?** List temporary files, caches, outputs, logs, and sockets; minimize writable paths.
+3. **How long must data live?** Tmpfs for transient data; volumes or external storage services for durable data.
+4. **Who has write permission?** Choose an unprivileged user and align ownership/permissions on mounts.
+5. **Can a read-only root filesystem be enabled?** Test with `--read-only` and add writable mounts only for validated needs.
+6. **Is deployment declared consistently?** Put `working_dir`, `read_only`, `tmpfs`, and `volumes` into Compose or orchestration manifests rather than relying on manual commands.
 
-Ví dụ một HTTP API stateless thường có cấu hình:
+For instance, a stateless HTTP API typically uses:
 
-| Đường dẫn | Nhu cầu | Phương án điển hình |
+| Path | Need | Typical design |
 | --- | --- | --- |
-| `/app` | Đọc binary/code và asset | Nội dung image, root filesystem chỉ đọc |
-| `/config` | Đọc cấu hình khi chạy | Secret/config mount chỉ đọc |
-| `/tmp` | File tạm trong xử lý request | Tmpfs giới hạn dung lượng |
-| `/data` | Nếu có dữ liệu bền vững cục bộ | Volume với backup, quyền truy cập được kiểm soát |
-| stdout/stderr | Nhật ký ứng dụng | Ghi trực tiếp ra console để runtime thu log |
+| `/app` | Read binaries/code and assets | Baked into image, read-only root filesystem |
+| `/config` | Read runtime configuration | Read-only config/secret mount |
+| `/tmp` | Temporary files during request handling | Size-bounded tmpfs |
+| `/data` | If local durable data exists | Volume with backups and controlled permissions |
+| stdout/stderr | Application logs | Write directly to console for runtime log collection |
 
-Khi ứng dụng dựa vào local state quá nhiều, cần xem xét thiết kế lại hoặc chọn loại lưu trữ phù hợp; thêm nhiều vùng ghi chỉ để vượt qua `--read-only` có thể che mất vấn đề thiết kế vòng đời dữ liệu.
+When an application relies heavily on local state, review its architecture or choose suitable storage; adding many writable paths simply to get past `--read-only` can mask underlying data-lifecycle design issues.
 
-## 11. Câu hỏi và bài tập tự kiểm tra
+## 11. Self-Check Questions and Exercises
 
-**Câu 1.** Một image khai báo `WORKDIR /app`. Bạn chạy `docker run -w /srv image pwd`. Đường dẫn được in là gì? Lệnh đó có thay đổi Dockerfile không?
+**Q1.** An image declares `WORKDIR /app`. You run `docker run -w /srv image pwd`. What path is printed? Does this command modify the Dockerfile?
 
-**Câu 2.** Đặt `-w /tmp` có đồng nghĩa `/tmp` được phép ghi khi đã bật `--read-only` không? Vì sao?
+**Q2.** Does setting `-w /tmp` make `/tmp` writable when `--read-only` is enabled? Why?
 
-**Câu 3.** Container chạy với `--read-only` nhưng vẫn ghi được `/data/out.json`. Điều kiện nào khiến điều đó hợp lệ?
+**Q3.** A container runs with `--read-only` yet still succeeds writing `/data/out.json`. What condition makes this possible?
 
-**Câu 4.** Bạn dùng `--rm` và lưu kết quả vào `/app/result.json` nhưng không gắn mount. Kết quả còn tồn tại sau khi container bị xóa không? Nếu muốn giữ, cần làm gì?
+**Q4.** You use `--rm` and save output to `/app/result.json` with no mount attached. Does the output remain after the container is removed? If you need to keep it, what should you do?
 
-**Câu 5.** Một ứng dụng ghi `./cache/app.tmp` và báo file không tồn tại sau khi đổi `working_dir` trong Compose. Bạn kiểm tra gì trước?
+**Q5.** An application writes `./cache/app.tmp` and fails with file not found after `working_dir` changes in Compose. What do you inspect first?
 
-**Câu 6.** Sau khi gắn thư mục host vào `/app`, file `/app/start.sh` được `COPY` trong Dockerfile không còn nhìn thấy. Nguyên nhân nào khả dĩ?
+**Q6.** After mounting a host directory at `/app`, `/app/start.sh` copied by `COPY` in the Dockerfile is no longer visible. What is a likely cause?
 
-**Câu 7.** Hãy đề xuất cấu hình cho một service chỉ cần đọc `/app`, dùng file tạm `/tmp` và ghi dữ liệu cần giữ ở `/data`. Nêu ý nghĩa của `WORKDIR`, `--read-only`, tmpfs và volume.
+**Q7.** Propose a configuration for a service that only reads `/app`, uses `/tmp` for temporary files, and writes persistent data to `/data`. Explain the roles of `WORKDIR`, `--read-only`, tmpfs, and volume.
 
-**Câu 8.** Vì sao root filesystem chỉ đọc chưa đủ để bảo vệ dữ liệu quan trọng nếu container vẫn có bind mount tới thư mục host ở chế độ ghi?
+**Q8.** Why is a read-only root filesystem insufficient to protect critical data if the container still has a read-write bind mount to a host directory?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. `/srv`. Tùy chọn `-w` ghi đè CWD của **container được tạo**, không sửa Dockerfile/image gốc.
-2. Không. `-w` chỉ chọn CWD; muốn ghi vào `/tmp` khi root chỉ đọc cần tmpfs hoặc mount ghi phù hợp.
-3. `/data` có volume, bind mount hoặc loại mount khác đang cho phép ghi; `--read-only` không vô hiệu hóa mount ghi.
-4. Không, vì writable layer của container bị xóa theo container. Gắn một volume hoặc lưu vào hệ thống lưu trữ ngoài tùy yêu cầu.
-5. Kiểm tra CWD hiệu lực, đường dẫn tương đối, vị trí script và mount có che thư mục hoặc thiếu quyền không.
-6. Mount tại `/app` che nội dung ở cùng vị trí có sẵn trong image.
-7. Đặt `WORKDIR /app`; chạy `--read-only`; mount tmpfs ở `/tmp` và volume ở `/data`, cùng user/quyền tương ứng.
-8. Bind mount ghi cung cấp một đường ghi tới dữ liệu bên ngoài root filesystem; quyền sửa trên mount vẫn do cấu hình mount, user và chính sách host quyết định.
+1. `/srv`. The `-w` option overrides the CWD of **the created container** without modifying the Dockerfile or source image.
+2. No. `-w` only sets CWD; writing to `/tmp` with a read-only root requires tmpfs or an appropriate writable mount.
+3. `/data` has a volume, bind mount, or another writable mount attached; `--read-only` does not disable writable mounts.
+4. No, because the container's writable layer is deleted with the container. Attach a volume or write to external storage as appropriate.
+5. Check effective CWD, relative paths, script location, and whether any mount shadows the directory or lacks permissions.
+6. The mount at `/app` shadows the existing image contents at that same path.
+7. Set `WORKDIR /app`; run with `--read-only`; mount tmpfs at `/tmp` and a volume at `/data`, with matching user/permissions.
+8. A writable bind mount provides a write path outside the root filesystem; modification rights on that mount still depend on mount options, user identity, and host policies.
 
-## Tài liệu tham khảo
+## References
 
-- [Dockerfile reference — `WORKDIR`](https://docs.docker.com/reference/dockerfile/#workdir): hành vi chỉ thị `WORKDIR` và đường dẫn tương đối.
-- [Docker CLI — `docker run`](https://docs.docker.com/reference/cli/docker/container/run/): tùy chọn `--workdir` và `--read-only`.
-- [Docker — Tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): cơ chế tmpfs, giới hạn và các tùy chọn hỗ trợ.
-- [Docker — Volumes](https://docs.docker.com/engine/storage/volumes/): dữ liệu bền vững và vòng đời volume.
-- [Docker — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): mount đường dẫn host, chế độ chỉ đọc và giới hạn.
-- [Docker Compose file reference — Services](https://docs.docker.com/reference/compose-file/services/): các trường `working_dir`, `read_only`, `tmpfs` và `volumes`.
+- [Dockerfile reference — `WORKDIR`](https://docs.docker.com/reference/dockerfile/#workdir): behavior of `WORKDIR` and relative paths.
+- [Docker CLI — `docker run`](https://docs.docker.com/reference/cli/docker/container/run/): `--workdir` and `--read-only` options.
+- [Docker — Tmpfs mounts](https://docs.docker.com/engine/storage/tmpfs/): tmpfs mechanics, limits, and supported options.
+- [Docker — Volumes](https://docs.docker.com/engine/storage/volumes/): persistent data and volume lifecycle.
+- [Docker — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): mounting host paths, read-only mode, and limitations.
+- [Docker Compose file reference — Services](https://docs.docker.com/reference/compose-file/services/): `working_dir`, `read_only`, `tmpfs`, and `volumes` fields.
 
-Khi chọn cấu hình chạy, cần **tách quyết định về vị trí làm việc khỏi quyết định về quyền ghi**. `WORKDIR`/`-w`/`working_dir` xác định nơi giải quyết đường dẫn tương đối; `--read-only`/`read_only` khóa root filesystem; mount cấp quyền ghi hoặc chỉ đọc ở những đường dẫn có mục đích rõ ràng. Thiết kế đúng ba lớp này giúp container dễ tái tạo, giảm khả năng sửa file ngoài ý muốn và giúp tìm nguyên nhân lỗi triển khai nhanh hơn.
+When choosing runtime settings, **separate decisions about working location from decisions about write permissions**. `WORKDIR`/`-w`/`working_dir` determines where relative paths resolve; `--read-only`/`read_only` locks the root filesystem; mounts grant writable or read-only access at explicit paths. Designing these three layers cleanly makes containers reproducible, reduces unintended file modifications, and speeds up deployment troubleshooting.

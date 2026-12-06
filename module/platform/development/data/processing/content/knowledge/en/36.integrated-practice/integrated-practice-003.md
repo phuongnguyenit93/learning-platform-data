@@ -1,80 +1,80 @@
-# Khử trùng lặp theo khóa nghiệp vụ và phiên bản
+# Deduplicating by Business Key and Version
 
-## 1. Bài toán thực hành tổng hợp
+## 1. Integrated Practice Problem
 
-Một hệ thống bán hàng phát các bản cập nhật đơn hàng vào pipeline dữ liệu. Mỗi bản cập nhật chứa **khóa nghiệp vụ** của đơn hàng, **số phiên bản** và trạng thái tại phiên bản đó. Producer có thể gửi lại bản ghi sau lỗi mạng; message broker có thể giao lại khi consumer restart; một số phân vùng hoặc lô dữ liệu có thể đến không đúng thứ tự. Báo cáo phải phản ánh **phiên bản mới nhất của mỗi đơn hàng**, không đếm mỗi lần cập nhật như một đơn hàng mới.
+A sales system emits order updates into a data pipeline. Each update contains the order's **business key**, a **version number**, and the status at that version. Producers may resend records after network failures; message brokers may redeliver on consumer restarts; some partitions or batches may arrive out of order. Reports must reflect **the latest version of each order**, rather than counting every update as a new order.
 
-Bài thực hành thuộc chương **Thực hành tổng hợp** của module **DATA_PROCESSING**. Người học kết hợp chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; đồng thời xem xét batch, streaming, xử lý phân tán, trạng thái, cửa sổ thời gian, backpressure, lỗi và kiểm chứng kết quả. Mục tiêu là hoàn thành một pipeline nhỏ nhưng có thể mở rộng các nguyên tắc sang thực tế.
+This exercise belongs to the **Integrated Practice** chapter of the **DATA_PROCESSING** module. Learners combine normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API, while considering batch, streaming, distributed execution, state, time windows, backpressure, failures, and result verification. The goal is to complete a small pipeline whose principles scale to production.
 
-Sau bài này, người học cần:
+After this exercise, learners should be able to:
 
-- Phân biệt **trùng bản phát lại**, **bản cập nhật mới**, **bản cũ đến muộn** và **xung đột cùng khóa + phiên bản**.
-- Chọn đúng **khóa nghiệp vụ** và quy tắc so sánh phiên bản, tránh chọn nhầm theo thứ tự đến.
-- Cài đặt pipeline Java 17 để giữ phiên bản mới nhất, tính tổng hợp và phát hiện đầu vào mâu thuẫn.
-- Viết kiểm thử cho replay, hoán vị thứ tự, nhiều tenant, cập nhật trạng thái, xóa/hủy và xung đột.
-- Giải thích cách chuyển thuật toán batch trong bộ nhớ sang streaming/distributed với state, transaction, idempotent sink và theo dõi vận hành.
+- Distinguish **duplicate replays**, **newer updates**, **late-arriving older versions**, and **conflicts with the same key + version**.
+- Choose the right **business key** and version-comparison rule rather than picking by arrival order.
+- Implement a Java 17 pipeline that retains the latest version, computes aggregations, and detects conflicting inputs.
+- Write tests for replay, order permutation, multi-tenancy, status updates, cancellation/deletion, and conflicts.
+- Explain how to migrate an in-memory batch algorithm to streaming/distributed execution with durable state, transactions, idempotent sinks, and operational monitoring.
 
-## 2. Hợp đồng dữ liệu và ngữ nghĩa khử trùng lặp
+## 2. Data Contract and Deduplication Semantics
 
-Giả sử một đơn hàng được định danh duy nhất bởi cặp:
+Assume an order is uniquely identified by the pair:
 
 ~~~text
 businessKey = (tenantId, orderId)
 revisionKey = (tenantId, orderId, version)
 ~~~
 
-Dữ liệu cho mỗi phiên bản có các trường:
+Each version record has the following fields:
 
-| Trường | Kiểu | Ý nghĩa và điều kiện |
+| Field | Type | Meaning and constraints |
 | --- | --- | --- |
-| `tenantId` | Chuỗi | Mã tenant đã được chuẩn hóa; không rỗng |
-| `orderId` | Chuỗi | Mã đơn hàng duy nhất **trong một tenant**; không rỗng |
-| `version` | Số nguyên dương | Phiên bản tăng đơn điệu theo từng `businessKey` từ nguồn có thẩm quyền |
-| `status` | Enum | `PENDING`, `PAID` hoặc `CANCELLED` |
-| `amountVnd` | `long` | Số tiền VND không âm; dùng số nguyên để tránh sai số dấu phẩy động |
+| `tenantId` | String | Normalized tenant identifier; non-blank |
+| `orderId` | String | Order ID unique **within a tenant**; non-blank |
+| `version` | Positive integer | Monotonically increasing version per `businessKey` from an authoritative source |
+| `status` | Enum | `PENDING`, `PAID`, or `CANCELLED` |
+| `amountVnd` | `long` | Non-negative VND amount; integer to avoid floating-point errors |
 
-Trong bài, `version` là thứ tự phiên bản **do hệ thống nguồn cấp**, không phải timestamp nhận tại consumer. Quy tắc bắt buộc của nguồn là: một `revisionKey` đại diện cho **một payload nghiệp vụ bất biến**. Nếu cùng `revisionKey` mang hai payload khác nhau, pipeline phải phát hiện xung đột, thay vì ngầm chọn bản đến sau.
+In this exercise, `version` is the version sequence **assigned by the source system**, not the consumer's arrival timestamp. A mandatory source rule is: one `revisionKey` represents **one immutable business payload**. If the same `revisionKey` carries two different payloads, the pipeline must detect a conflict rather than silently picking whichever arrives later.
 
-Cần phân biệt ba cấp định danh:
+Distinguish three identifier levels:
 
-1. **Khóa nghiệp vụ** `(tenantId, orderId)` xác định thực thể cần giữ trạng thái cuối cùng.
-2. **Khóa phiên bản** `(tenantId, orderId, version)` xác định một revision của thực thể đó.
-3. **Message ID/attempt ID** của broker nếu có chỉ phục vụ vận chuyển; bản phát lại có thể có message ID khác nhưng vẫn là cùng revision.
+1. **Business key** `(tenantId, orderId)` identifies the entity whose latest state must be kept.
+2. **Revision key** `(tenantId, orderId, version)` identifies a specific revision of that entity.
+3. **Broker message ID / attempt ID**, if present, is only for transport; a replay may have a different message ID while still representing the same revision.
 
-Không dùng mỗi `orderId` làm khóa nếu nhiều tenant có thể trùng ID. Cũng không dùng `status`, `amountVnd` hoặc thời gian nhận làm khóa: hai đơn hàng độc lập có thể có cùng số tiền, còn thời gian nhận thay đổi khi replay.
+Do not use `orderId` alone as the key if multiple tenants can share IDs. Nor use `status`, `amountVnd`, or arrival time as keys: two independent orders can share an amount, and arrival time changes on replay.
 
-### Bảng quyết định cho một bản ghi đến
+### Decision Table for an Incoming Record
 
-| Bản ghi mới so với trạng thái đã biết của cùng khóa nghiệp vụ | Xử lý đề xuất | Tác động đến bản chụp hiện tại |
+| Incoming record vs. known state for the same business key | Recommended handling | Impact on current snapshot |
 | --- | --- | --- |
-| Chưa có khóa nghiệp vụ này | Chấp nhận revision | Thêm thực thể mới |
-| `version` lớn hơn phiên bản đã giữ | Chấp nhận revision, thay trạng thái mới nhất | Cập nhật thực thể, tính lại đóng góp tổng hợp |
-| `version` bằng, payload giống hệt | Bản phát lại; bỏ qua thay đổi nghiệp vụ | Không đổi |
-| `version` bằng, payload khác | **Xung đột dữ liệu**; báo lỗi/cách ly | Không âm thầm ghi đè |
-| `version` thấp hơn | Bản cũ đến muộn; không thay bản mới nhất | Không đổi |
-| Revision mới có `status=CANCELLED` | Cập nhật trạng thái như phiên bản mới nhất | Loại đơn hàng khỏi chỉ tiêu `PAID` nếu trước đó đã tính |
+| Business key not yet seen | Accept revision | Add new entity |
+| `version` greater than stored version | Accept revision, replace latest state | Update entity, recompute aggregate contribution |
+| `version` equal, identical payload | Replay; ignore business change | Unchanged |
+| `version` equal, different payload | **Data conflict**; raise error / quarantine | Do not silently overwrite |
+| `version` lower | Late older revision; do not replace latest | Unchanged |
+| Newer revision has `status=CANCELLED` | Update status as latest version | Remove order from `PAID` metrics if previously counted |
 
-Trong batch đầy đủ, có thể xác minh mọi revision riêng biệt trước khi chọn bản mới nhất. Trong streaming chỉ giữ trạng thái mới nhất, việc phát hiện xung đột **ở một phiên bản lịch sử đã bị bỏ khỏi bộ nhớ** cần có revision log hoặc kho fingerprint/retention bổ sung; không nên tuyên bố khả năng phát hiện đó nếu không lưu bằng chứng.
+In full batch processing, all distinct revisions can be verified before picking the latest. In streaming systems that retain only the latest state, detecting conflicts **on a historical version already evicted from memory** requires a revision log or additional fingerprint/retention store; do not claim that capability without retaining evidence.
 
-## 3. Dữ liệu mẫu và kết quả mong đợi
+## 3. Sample Data and Expected Results
 
-Xem lô đầu vào theo **thứ tự nhận**, cố ý có bản phát lại và bản cũ đến sau bản mới:
+Consider an input batch in **arrival order**, intentionally containing a replay and an older version arriving after a newer one:
 
-| Dòng | Tenant | Order | Version | Status | amountVnd | Vai trò |
+| Row | Tenant | Order | Version | Status | amountVnd | Role |
 | ---: | --- | --- | ---: | --- | ---: | --- |
-| 1 | T1 | O-101 | 1 | PENDING | 120000 | Trạng thái ban đầu |
-| 2 | T1 | O-101 | 2 | PAID | 120000 | Cập nhật mới |
-| 3 | T1 | O-101 | 2 | PAID | 120000 | Phát lại dòng 2 |
-| 4 | T1 | O-102 | 1 | PAID | 80000 | Trạng thái đã thanh toán |
-| 5 | T1 | O-103 | 2 | PAID | 50000 | Phiên bản 2 đến trước |
-| 6 | T1 | O-103 | 1 | PENDING | 50000 | Phiên bản cũ đến muộn |
-| 7 | T1 | O-102 | 2 | CANCELLED | 80000 | Đơn bị hủy |
-| 8 | T2 | O-101 | 1 | PAID | 30000 | Trùng orderId, khác tenant |
-| 9 | T1 | O-104 | 1 | PAID | 60000 | Đơn hàng mới |
+| 1 | T1 | O-101 | 1 | PENDING | 120000 | Initial state |
+| 2 | T1 | O-101 | 2 | PAID | 120000 | Newer update |
+| 3 | T1 | O-101 | 2 | PAID | 120000 | Replay of row 2 |
+| 4 | T1 | O-102 | 1 | PAID | 80000 | Paid state |
+| 5 | T1 | O-103 | 2 | PAID | 50000 | Version 2 arrives first |
+| 6 | T1 | O-103 | 1 | PENDING | 50000 | Old version arrives late |
+| 7 | T1 | O-102 | 2 | CANCELLED | 80000 | Order cancelled |
+| 8 | T2 | O-101 | 1 | PAID | 30000 | Same orderId, different tenant |
+| 9 | T1 | O-104 | 1 | PAID | 60000 | New order |
 
-Từ chín dòng đầu vào, có **tám revision duy nhất** theo `revisionKey` và **năm khóa nghiệp vụ**. Sau khi chọn phiên bản lớn nhất theo từng khóa, trạng thái cuối cùng là:
+Across the nine input rows, there are **eight unique revisions** by `revisionKey` and **five business keys**. After selecting the highest version per key, the final states are:
 
-| Business key | Version giữ lại | Status | Đóng góp vào doanh thu PAID |
+| Business key | Retained version | Status | Contribution to PAID revenue |
 | --- | ---: | --- | ---: |
 | T1/O-101 | 2 | PAID | 120000 |
 | T1/O-102 | 2 | CANCELLED | 0 |
@@ -82,47 +82,47 @@ Từ chín dòng đầu vào, có **tám revision duy nhất** theo `revisionKey
 | T1/O-104 | 1 | PAID | 60000 |
 | T2/O-101 | 1 | PAID | 30000 |
 
-Kết quả **tính theo trạng thái mới nhất**, không cộng từng revision:
+Results **computed from latest state**, without summing across revisions:
 
-| Tenant | Số đơn PAID | Tổng tiền PAID (VND) |
+| Tenant | PAID orders | Total PAID (VND) |
 | --- | ---: | ---: |
 | T1 | 3 | 230000 |
 | T2 | 1 | 30000 |
-| **Tổng** | **4** | **260000** |
+| **Total** | **4** | **260000** |
 
-Nếu cộng mọi dòng có `status=PAID`, đơn O-101 bị tính hai lần do replay, còn O-102 phiên bản 1 vẫn bị tính dù đã hủy ở phiên bản 2. Đây là lỗi rất thường gặp khi pipeline dùng `filter(PAID)` trước khi quyết định phiên bản cuối cùng.
+Summing every row with `status=PAID` would count O-101 twice due to replay, and O-102 version 1 would still be counted even though it was cancelled in version 2. This is a very common bug when pipelines run `filter(PAID)` before resolving the final version.
 
-## 4. Thứ tự các bước trong pipeline
+## 4. Pipeline Step Order
 
-Một luồng xử lý phù hợp với yêu cầu bài:
+A processing flow matching the exercise requirements:
 
 ~~~mermaid
 flowchart TD
-    A["Đọc bản cập nhật từ source"] --> B["Chuẩn hóa và kiểm tra hợp đồng"]
-    B --> C{"Revision key đã xuất hiện?"}
-    C -->|"Có, payload giống"| D["Bỏ bản replay"]
-    C -->|"Có, payload khác"| E["Báo conflict / quarantine"]
-    C -->|"Chưa"| F["Giữ revision duy nhất"]
-    F --> G["Nhóm theo business key"]
-    G --> H["Chọn version lớn nhất mỗi nhóm"]
-    H --> I["Lọc trạng thái PAID"]
-    I --> J["Tổng hợp theo tenant"]
-    J --> K["Ghi snapshot/upsert vào sink"]
+    A["Read updates from source"] --> B["Normalize and validate contract"]
+    B --> C{"Revision key already seen?"}
+    C -->|"Yes, same payload"| D["Drop replay"]
+    C -->|"Yes, different payload"| E["Report conflict / quarantine"]
+    C -->|"No"| F["Keep unique revision"]
+    F --> G["Group by business key"]
+    G --> H["Select highest version per group"]
+    H --> I["Filter status PAID"]
+    I --> J["Aggregate by tenant"]
+    J --> K["Write snapshot/upsert to sink"]
 ~~~
 
-Thứ tự quan trọng:
+Order matters:
 
-- **Chuẩn hóa trước khi so khóa**: nếu quy ước nguồn coi `"O-101"` và `" O-101 "` là một mã, phải chuẩn hóa thống nhất trước khi dedup. Không tự ý gộp chữ hoa/thường nếu nghiệp vụ phân biệt chúng.
-- **Phát hiện xung đột ở tầng revision**: cùng `tenantId + orderId + version`, khác payload là lỗi hợp đồng.
-- **Chọn latest trước khi lọc trạng thái**: nếu lọc `PAID` trước, bản `CANCELLED` mới hơn bị bỏ, gây giữ doanh thu đã hủy.
-- **Tổng hợp sau khi có một trạng thái cuối cùng mỗi khóa nghiệp vụ**: tránh cộng lại các phiên bản cũ và replay.
-- **Ghi sink theo snapshot hoặc thao tác idempotent**: chạy lại cùng đầu vào phải cho kết quả bằng nhau.
+- **Normalize before comparing keys:** if source conventions treat `"O-101"` and `" O-101 "` as the same ID, normalize consistently before deduplicating. Do not fold uppercase/lowercase automatically if the business distinguishes them.
+- **Detect conflicts at the revision layer:** same `tenantId + orderId + version` with different payloads is a contract violation.
+- **Select latest before filtering status:** filtering `PAID` first drops the newer `CANCELLED` record, retaining cancelled revenue.
+- **Aggregate after resolving one final state per business key:** avoids double-counting old versions and replays.
+- **Write to sink using snapshots or idempotent operations:** rerunning the same input must produce identical results.
 
-Đối với một lô đầu vào cần tính nhất quán, chính sách minh họa trong bài là **báo lỗi toàn lô nếu có revision conflict**, trước khi ghi sink. Hệ thống vận hành có thể chọn cách ly theo khóa và tiếp tục xử lý các khóa không bị ảnh hưởng, nhưng phải định nghĩa rõ tính nhất quán và cách công bố kết quả một phần.
+For an input batch requiring consistency, the illustrative policy here is to **fail the entire batch on a revision conflict** before writing to the sink. Operational systems may choose per-key quarantine and continue processing unaffected keys, provided consistency guarantees and partial publication semantics are clearly defined.
 
-## 5. Cài đặt Java 17 bằng Collections và Stream API
+## 5. Java 17 Implementation Using Collections and Stream API
 
-Đoạn code dưới đây có thể đặt tại `src/main/java/example/OrderRevisionDedup.java`. Nó minh họa cách dựng snapshot từ **một tập bản ghi đầu vào đầy đủ trong bộ nhớ**.
+The code below can be placed in `src/main/java/example/OrderRevisionDedup.java`. It demonstrates building a snapshot from **a complete in-memory set of input records**.
 
 ~~~java
 package example;
@@ -164,7 +164,7 @@ public final class OrderRevisionDedup {
                 throw new IllegalArgumentException("Amount must be >= 0");
             }
 
-            // Ví dụ chỉ chuẩn hóa khoảng trắng ở rìa mã định danh.
+            // Example trims only outer whitespace on identifiers.
             tenantId = tenantId.strip();
             orderId = orderId.strip();
         }
@@ -186,7 +186,7 @@ public final class OrderRevisionDedup {
         }
     }
 
-    // 1. Một revision key chỉ được ánh xạ đến một payload.
+    // 1. One revision key may map to only one payload.
     public static Map<RevisionKey, OrderRevision> uniqueRevisions(
             Collection<OrderRevision> input) {
 
@@ -203,11 +203,11 @@ public final class OrderRevisionDedup {
                                         "Conflicting payload for "
                                         + existing.revisionKey());
                             }
-                            return existing; // Replay y hệt: chỉ giữ một.
+                            return existing; // Identical replay: keep one.
                         }));
     }
 
-    // 2. Mỗi business key chỉ còn revision có version lớn nhất.
+    // 2. Each business key retains only the revision with the highest version.
     public static Map<BusinessKey, OrderRevision> latestByBusinessKey(
             Collection<OrderRevision> input) {
 
@@ -220,7 +220,7 @@ public final class OrderRevisionDedup {
                                         ? left : right));
     }
 
-    // 3. Chỉ những đơn PAID ở snapshot cuối được cộng doanh thu.
+    // 3. Only PAID orders in the final snapshot contribute to revenue.
     public static Map<String, Summary> paidByTenant(
             Map<BusinessKey, OrderRevision> latest) {
 
@@ -261,7 +261,7 @@ public final class OrderRevisionDedup {
 }
 ~~~
 
-Kết quả được kỳ vọng:
+Expected output:
 
 ~~~text
 Input rows: 9
@@ -270,20 +270,20 @@ Business keys: 5
 Paid by tenant: {T1=Summary[paidOrders=3, totalPaidVnd=230000], T2=Summary[paidOrders=1, totalPaidVnd=30000]}
 ~~~
 
-Thứ tự các phần tử trong `Map.toString()` **không được bảo đảm**, vì vậy dòng cuối có thể in tenant T2 trước T1. Khi kiểm thử, hãy so `Map` theo nội dung thay vì so nguyên chuỗi đã in.
+Element order in `Map.toString()` **is not guaranteed**, so the last line may print tenant T2 before T1. In tests, compare `Map` contents rather than comparing printed strings verbatim.
 
-Giải thích một số lựa chọn quan trọng:
+Key design choices explained:
 
-- `record` cung cấp cách so sánh payload dựa trên các thành phần dữ liệu. Vì vậy hai revision có cùng khóa phiên bản nhưng khác `status` hoặc `amountVnd` bị phát hiện.
-- `Collectors.toMap` với merge function cho phép hợp nhất các bản replay trùng hệt, đồng thời **ném lỗi** nếu cùng revision key chứa payload khác.
-- Bước lấy latest chạy **sau** khi đã loại trùng và kiểm tra xung đột, nên cùng `businessKey` không thể có hai giá trị khác nhau tại cùng `version`. Hàm merge chọn `version` lớn hơn, bất kể thứ tự đầu vào.
-- `Math.addExact` giúp báo lỗi nếu tổng số tiền vượt giới hạn `long`, thay vì âm thầm tràn số.
-- Dữ liệu `PENDING` và `CANCELLED` được giữ trong snapshot nhưng không cộng vào chỉ tiêu `PAID`; cách này ngăn phiên bản thanh toán cũ bị tính sau khi hủy.
-- Đây là mã batch chạy trong bộ nhớ; nó không giữ trạng thái qua restart và không trực tiếp chứng minh tính nguyên tử ở nhiều worker hay nơi lưu trữ.
+- `record` provides value-based payload comparison across fields. Thus, two revisions sharing the same revision key but differing in `status` or `amountVnd` are detected.
+- `Collectors.toMap` with a merge function combines identical replays while **throwing** if the same revision key carries different payloads.
+- Selecting the latest version runs **after** deduplication and conflict detection, so the same `businessKey` cannot have two different values at the same `version`. The merge function picks the higher `version` regardless of input order.
+- `Math.addExact` surfaces errors if the total exceeds `long` limits instead of silently overflowing.
+- `PENDING` and `CANCELLED` records stay in the snapshot without contributing to `PAID` metrics; this prevents an older paid revision from being counted after cancellation.
+- This is in-memory batch code; it does not persist state across restarts or directly prove atomicity across multiple workers or storage systems.
 
-### Thứ tự Stream API cần chú ý
+### Stream API Ordering Pitfall
 
-Cách sai về mặt nghiệp vụ là:
+This is business-logic incorrect:
 
 ~~~java
 input.stream()
@@ -294,13 +294,13 @@ input.stream()
                         OrderRevisionDedup.OrderRevision::amountVnd)));
 ~~~
 
-Đoạn này cộng tiền của **tất cả revision PAID**, gồm cả bản replay và các phiên bản cũ đã bị hủy. `distinct()` chỉ loại được các object mà `equals()` coi là giống nhau; nó không chọn version lớn nhất và không tự giải quyết revision conflict.
+This sums **all PAID revisions**, including replays and older cancelled revisions. `distinct()` only eliminates objects considered equal by `equals()`; it does not pick the highest version and does not resolve revision conflicts.
 
-Thứ tự hợp lý là **validate → dedup revision → chọn latest business key → filter PAID → aggregate → ghi kết quả**.
+The proper order is **validate → deduplicate revisions → select latest per business key → filter PAID → aggregate → write result**.
 
-## 6. Kiểm thử các bất biến của thuật toán
+## 6. Testing Algorithm Invariants
 
-Có thể đặt test JUnit 5 tại `src/test/java/example/OrderRevisionDedupTest.java` (project cần cấu hình JUnit Jupiter). Test nên dựa trên **bất biến nghiệp vụ**, thay vì kiểm tra máy in theo thứ tự nào.
+JUnit 5 tests can be placed at `src/test/java/example/OrderRevisionDedupTest.java` (with JUnit Jupiter configured in the project). Tests should assert **business invariants** rather than checking console output order.
 
 ~~~java
 package example;
@@ -354,7 +354,7 @@ class OrderRevisionDedupTest {
 
         List<OrderRevision> replay = new ArrayList<>(sampleInput());
         Collections.reverse(replay);
-        replay.addAll(sampleInput()); // Phát lại tất cả revision.
+        replay.addAll(sampleInput()); // Replay all revisions.
 
         Map<BusinessKey, OrderRevision> actual =
                 latestByBusinessKey(replay);
@@ -407,69 +407,69 @@ class OrderRevisionDedupTest {
 }
 ~~~
 
-Một bộ kiểm thử mở rộng nên sinh ngẫu nhiên tập revision hợp lệ, thêm các bản sao, xáo thứ tự và chia lô thành nhiều phần. Với **cùng tập revision không mâu thuẫn**, đầu ra phải giống nhau:
+An expanded test suite should randomly generate valid revision sets, add duplicates, shuffle order, and split batches into multiple chunks. For **the same conflict-free revision set**, outputs must match:
 
 ~~~text
 latest(S) == latest(shuffle(S + copiesOf(S)))
 aggregate(latest(S)) == aggregate(latest(shuffle(S + copiesOf(S))))
 ~~~
 
-Nếu có revision conflict, thuật toán phải báo xung đột theo chính sách, **không chọn một payload ngẫu nhiên**. Trường hợp này khác với replay bình thường và nên có cảnh báo chất lượng dữ liệu riêng.
+If a revision conflict occurs, the algorithm must report the conflict per policy rather than **picking a random payload**. This differs from normal replays and warrants a separate data-quality alert.
 
-Các kiểm thử trên kiểm chứng ngữ nghĩa của hàm thuần trên batch, không thay thế integration test về concurrent upsert, checkpoint/offset, transaction, cửa sổ, lỗi ghi sink hoặc khôi phục sau crash.
+These tests verify pure batch function semantics; they do not replace integration tests for concurrent upserts, checkpoints/offsets, transactions, windows, sink write failures, or crash recovery.
 
-## 7. Từ batch sang streaming: cần giữ trạng thái gì?
+## 7. From Batch to Streaming: What State Must Be Kept?
 
-Trong batch, ta có thể đọc đầy đủ tập revision rồi chọn latest. Với streaming, pipeline phải cập nhật từng khi message đến:
+In batch, we can read the full set of revisions and select the latest. In streaming, the pipeline updates incrementally as each message arrives:
 
 ~~~text
-Nhận revision R của businessKey K
+Receive revision R of businessKey K
     |
     v
-Xác thực + chuẩn hóa R
+Validate + normalize R
     |
     v
-Đọc trạng thái latest[K] đang được commit
+Read committed state latest[K]
     |
-    +-- Chưa có K --> thử commit R làm latest
+    +-- K absent --> attempt to commit R as latest
     |
-    +-- R.version > latest.version --> thử cập nhật latest bằng R
+    +-- R.version > latest.version --> attempt to update latest with R
     |
     +-- R.version = latest.version:
-    |       payload giống --> bỏ qua replay
-    |       payload khác --> báo conflict
+    |       identical payload --> drop replay
+    |       different payload --> report conflict
     |
-    +-- R.version < latest.version --> không làm giảm latest
+    +-- R.version < latest.version --> do not downgrade latest
 ~~~
 
-Mỗi lần cập nhật thành công cần gắn với một cơ chế **atomic** hoặc transaction: nếu worker nhận cùng khóa qua nhiều partition/instance, việc kiểm tra rồi ghi riêng rẽ có thể gây race. Nếu thứ tự nguồn không được bảo đảm theo khóa, vẫn phải dùng compare-and-set hoặc điều kiện `version` ở sink, không dựa vào “bản đến sau là mới nhất”.
+Every successful update must use an **atomic** mechanism or transaction: if workers receive the same key across partitions/instances, separate check-then-write operations cause races. When source order is not guaranteed per key, still enforce compare-and-set or a `version` condition at the sink rather than relying on "last arrival wins."
 
-### 7.1. State chỉ giữ latest khác với revision log
+### 7.1. Latest-Only State vs. Revision Log
 
-| Phương án lưu state | Lợi ích | Giới hạn |
+| State storage option | Benefits | Limitations |
 | --- | --- | --- |
-| Chỉ `latest[K] = (version, payload)` | Ít bộ nhớ, đủ để chặn revision thấp hơn và replay cùng version mới nhất | Không so được payload của revision cũ từng xử lý nhưng đã bỏ |
-| Lưu `revisionKey → fingerprint/payload` theo thời hạn | Phát hiện xung đột nhiều revision trong khoảng giữ state | Tốn bộ nhớ và cần TTL/hợp đồng replay rõ ràng |
-| Revision log bền vững + latest snapshot | Có thể kiểm toán, phát hiện conflict lịch sử và dựng lại snapshot | Tăng lưu trữ/chi phí truy vấn, cần nhất quán transaction |
-| Snapshot định kỳ của input đã chuẩn hóa | Dễ tính lại output cuối cùng và so đối chiếu | Độ trễ batch, phải kiểm soát mốc dữ liệu/vùng dữ liệu đầy đủ |
+| Only `latest[K] = (version, payload)` | Low memory; sufficient to block lower versions and replays of the latest version | Cannot compare payloads of older revisions already evicted |
+| Store `revisionKey → fingerprint/payload` with TTL | Detects multi-revision conflicts within retention window | Uses more memory and needs explicit TTL/replay contracts |
+| Durable revision log + latest snapshot | Auditable, detects historical conflicts, rebuilds snapshots | Higher storage/query cost, requires transactional consistency |
+| Periodic snapshots of normalized input | Easy to recompute final output and reconcile | Batch latency; must control cut-offs and partition completeness |
 
-Chọn cách lưu dựa trên yêu cầu: chỉ cần trạng thái mới nhất cho báo cáo, hay cần lịch sử thay đổi để kiểm toán và nhận diện sửa dữ liệu không hợp lệ.
+Choose storage based on requirements: whether only current state is needed for reporting, or change history is needed for auditing and detecting invalid mutations.
 
-### 7.2. TTL, watermark và dữ liệu đến muộn
+### 7.2. TTL, Watermarks, and Late Data
 
-Không thể tùy ý xóa trạng thái `latest[K]` sau 15 phút nếu producer có thể replay bản v1 của đơn hàng sau một ngày: khi state đã hết hạn, bản cũ có nguy cơ được hiểu thành một đơn hàng mới. Chỉ đặt TTL khi có **cam kết về độ muộn, khoảng replay/retention và vòng đời khóa nghiệp vụ**, hoặc có kho bền vững khác dùng để chặn revision cũ.
+You cannot arbitrarily expire `latest[K]` after 15 minutes if a producer might replay v1 of an order a day later: once state expires, the old record risks being treated as a brand-new order. Set TTLs only with **guarantees on lateness, replay/retention horizon, and business-key lifecycle**, or back it with another durable store that blocks old revisions.
 
-Watermark phục vụ tính hoàn tất theo **event time** của cửa sổ; nó **không tự làm cho phiên bản nghiệp vụ tăng đơn điệu**. Nếu báo cáo chỉ tính doanh thu theo ngày, cần định nghĩa rõ revision mới của đơn thuộc ngày cũ có được phép sửa lại cửa sổ đã đóng hay không. Khi cho phép correction, việc điều chỉnh tổng hợp phải dựa trên thay đổi trạng thái cũ → mới, không cộng toàn bộ giá trị lần nữa.
+Watermarks govern **event-time** completeness of windows; they **do not make business versions monotonically ordered**. If a report tracks daily revenue, clarify whether a new revision of an order from a prior day may amend a closed window. When corrections are allowed, aggregate adjustments must reflect the old-to-new state delta rather than re-adding the entire value.
 
-### 7.3. Backpressure và replay
+### 7.3. Backpressure and Replay
 
-Nếu sink chậm, hàng đợi tăng và consumer retry, có thể nhận trùng nhiều lần. Pipeline nên giới hạn concurrency, retry có backoff, ghi checkpoint/offset **sau ranh giới xử lý bền vững theo thiết kế**, và theo dõi lag + số bản trùng. Không coi việc “đọc được message” là “đã ghi thành công vào sink”.
+If a sink slows down, queues grow and consumers retry, potentially increasing duplicate deliveries. Pipelines should bound concurrency, retry with backoff, persist checkpoints/offsets **after the designed durable boundary**, and monitor lag + duplicate counts. Never equate "message read" with "successfully committed to sink."
 
-Một tiến trình restart có thể phát lại message chưa ACK. Để đảm bảo kết quả cuối ổn định, nguồn state và thao tác cập nhật sink phải phối hợp theo transaction hoặc idempotent upsert; chỉ dùng `HashMap` trong JVM sẽ mất trạng thái khi restart.
+A process restart may redeliver unacknowledged messages. To keep final outputs stable, state sources and sink updates must coordinate via transactions or idempotent upserts; an in-JVM `HashMap` loses all state on restart.
 
-## 8. Ghi sink an toàn với phiên bản
+## 8. Version-Safe Sink Writes
 
-Với PostgreSQL, bảng snapshot có thể bảo vệ **mỗi khóa nghiệp vụ chỉ có một trạng thái**:
+With PostgreSQL, a snapshot table can enforce **one state per business key**:
 
 ~~~sql
 CREATE TABLE latest_orders (
@@ -482,7 +482,7 @@ CREATE TABLE latest_orders (
 );
 ~~~
 
-Một thao tác upsert có điều kiện chỉ thay trạng thái khi phiên bản đến lớn hơn phiên bản hiện tại:
+A conditional upsert replaces state only when the incoming version exceeds the current version:
 
 ~~~sql
 INSERT INTO latest_orders (
@@ -498,19 +498,19 @@ DO UPDATE SET
 WHERE latest_orders.version < EXCLUDED.version;
 ~~~
 
-Dấu `:name` là **placeholder minh họa**; khi triển khai JDBC, dùng tham số của `PreparedStatement` (ví dụ `?`) hoặc cú pháp bind của framework, không ghép chuỗi từ input vào SQL.
+`:name` tokens are **illustrative placeholders**; in JDBC implementations, use `PreparedStatement` parameters (`?`) or framework bind syntax—never concatenate input into SQL strings.
 
-Hành vi của upsert:
+Upsert behavior:
 
-- Version mới hơn: cập nhật một lần, độc lập thứ tự nhận.
-- Version cũ hơn: không ghi đè trạng thái mới.
-- Cùng version: không ghi; giúp tránh cộng thêm khi retry.
+- Newer version: updates once, regardless of arrival order.
+- Older version: does not overwrite newer state.
+- Same version: no write; prevents double-counting on retries.
 
-**Giới hạn quan trọng:** câu SQL này **không phân biệt** replay payload giống với bản cùng version **khác payload**: cả hai đều không cập nhật. Muốn bảo đảm quy tắc conflict, cần kiểm tra so sánh với trạng thái đã lưu và/hoặc ghi một **revision log** có khóa duy nhất `(tenant_id, order_id, version)`, kiểm tra payload/fingerprint nhất quán trong transaction. Không dùng một câu `ON CONFLICT DO NOTHING` đơn độc rồi tuyên bố đã phát hiện sửa đổi bất hợp lệ.
+**Important limitation:** this SQL **does not distinguish** an identical-payload replay from a same-version **different-payload** record: neither triggers an update. To enforce conflict detection, compare against stored state and/or write a **revision log** keyed uniquely by `(tenant_id, order_id, version)` checking payload/fingerprint consistency inside the transaction. Never rely on a standalone `ON CONFLICT DO NOTHING` and claim invalid mutations are detected.
 
-### 8.1. Không cộng lại bảng tổng hợp khi upsert
+### 8.1. Do Not Increment Aggregate Tables Directly on Upsert
 
-Nếu sau mỗi message đều thực hiện:
+Running this after every message:
 
 ~~~sql
 UPDATE tenant_totals
@@ -518,85 +518,85 @@ SET total_paid_vnd = total_paid_vnd + :incoming_amount
 WHERE tenant_id = :tenant_id;
 ~~~
 
-thì replay cùng revision sẽ tăng tổng sai. Cũng không thể chỉ trừ/ cộng trên snapshot sau khi đã ghi đè vì có thể mất trạng thái cũ cần tính delta.
+causes replays of the same revision to inflate totals. Nor can you compute deltas from the snapshot after overwriting it, because the old state needed for the delta may be gone.
 
-Hai hướng đúng hơn:
+Two safer approaches:
 
-1. **Tính lại tổng hợp từ bảng `latest_orders`** khi xây dựng report, view/materialized view hoặc theo lô snapshot. Khi input ổn định, kết quả là hàm của trạng thái mới nhất.
-2. **Cập nhật tăng dần bằng delta trong transaction**: khóa bản ghi latest, so revision và payload, xác định đóng góp cũ vào tổng (ví dụ PAID 80.000) và đóng góp mới (CANCELLED → 0), chỉ khi cập nhật latest thực sự thành công thì áp dụng delta `newContribution - oldContribution` đúng một lần.
+1. **Recompute aggregates from `latest_orders`** when building reports, views/materialized views, or snapshot batches. For stable inputs, the output is a pure function of latest state.
+2. **Incremental delta updates inside a transaction:** lock the latest row, compare revision and payload, compute the old contribution (e.g., PAID 80.000) and new contribution (CANCELLED → 0), and apply `newContribution - oldContribution` exactly once only if updating `latest` actually succeeded.
 
-Nếu vừa ghi DB vừa phát event sang broker, dùng transactional outbox và khóa idempotency phù hợp; riêng outbox không bảo đảm đích nhận ngoài transaction không chạy tác dụng phụ hai lần. Những quyết định này cần kiểm thử sau crash ở ranh giới commit/ACK, đặc biệt với streaming nhiều worker.
+When writing to a DB and publishing events to a broker together, use a transactional outbox and appropriate idempotency keys; the outbox alone does not guarantee external consumers avoid duplicate side effects. Test these decisions under crashes at commit/ACK boundaries, especially in multi-worker streaming.
 
-### 8.2. Tình huống chạy đồng thời
+### 8.2. Concurrent Execution
 
-Hai worker có thể đồng thời nhận v7 và v8. Nếu cả hai đọc latest=v6 rồi lần lượt ghi không có điều kiện, v7 có thể ghi **sau** v8 và kéo phiên bản lùi. Với điều kiện `WHERE latest_orders.version < EXCLUDED.version`, DB quyết định cập nhật dựa trên trạng thái hiện tại khi lock/đụng hàng, nên không cho bản thấp hơn thay bản cao hơn. Cần kiểm tra thêm transaction isolation, constraint, retry sau deadlock/timeout và conflict detection để hoàn chỉnh hợp đồng.
+Two workers may concurrently receive v7 and v8. If both read `latest=v6` and execute unconditional writes, v7 could write **after** v8 and regress the version. With `WHERE latest_orders.version < EXCLUDED.version`, the database evaluates the update against the locked current row, preventing older versions from replacing newer ones. Also verify transaction isolation, constraints, deadlock/timeout retries, and conflict detection to complete the contract.
 
-## 9. Lỗi phổ biến và cách nhận biết
+## 9. Common Bugs and How to Spot Them
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `distinct()` rồi tính tổng tất cả bản ghi | Cộng các phiên bản khác nhau của cùng đơn | Chọn latest theo business key trước khi tổng hợp |
-| Dedup chỉ theo `orderId` | Gộp nhầm đơn của hai tenant | Dùng khóa tổng hợp `(tenantId, orderId)` |
-| Chọn bản có `receivedAt` mới nhất | Replay bản cũ có thể thắng bản mới | Dùng version có thứ tự ổn định theo hợp đồng nguồn |
-| Lọc `PAID` trước khi chọn latest | Giữ doanh thu đơn đã bị hủy | Chọn latest, sau đó áp dụng điều kiện PAID |
-| Cùng khóa + version khác payload thì “last write wins” | Kết quả thay đổi theo thứ tự đến, che lỗi nguồn | Reject/quarantine hoặc dùng hợp đồng resolution chính thức |
-| Xóa state tùy ý theo TTL | Bản cũ đến muộn trở thành bản mới | Gắn TTL với replay horizon và snapshot bền vững |
-| Ghi tổng bằng `total = total + amount` mỗi lần nhận | Tăng doanh thu do redelivery | Recompute hoặc transaction delta đúng một lần |
-| Chỉ lưu `HashMap` trong process | Restart làm mất dedup state | Durable state/DB, checkpoint và idempotent sink |
-| Dùng `double` cho tiền | Sai số khi tổng hợp | Dùng đơn vị nguyên nhỏ nhất hoặc `BigDecimal` |
-| Chỉ test batch thứ tự thuận | Bỏ sót lỗi khi replay, out-of-order | Thử hoán vị, replay, conflict và concurrency |
+| Using `distinct()` then summing all records | Sums multiple revisions of the same order | Pick latest per business key before aggregating |
+| Deduplicating only by `orderId` | Mixes orders across tenants | Use composite key `(tenantId, orderId)` |
+| Picking record with latest `receivedAt` | Replayed old revisions can beat new ones | Use source-contract monotonic version |
+| Filtering `PAID` before picking latest | Retains revenue for cancelled orders | Pick latest first, then filter `PAID` |
+| "Last write wins" on same key + version, different payload | Outcome depends on arrival order, hiding source bugs | Reject/quarantine or follow formal resolution contract |
+| Arbitrary TTL state eviction | Late older records look brand new | Tie TTL to replay horizon and durable snapshots |
+| Updating totals with `total = total + amount` per message | Redelivery inflates revenue | Recompute or transactional delta exactly once |
+| Keeping `HashMap` only in process memory | Restarts lose dedup state | Durable state/DB, checkpoint, and idempotent sink |
+| Using `double` for money | Rounding errors in aggregations | Use smallest integer unit or `BigDecimal` |
+| Testing only ordered batches | Misses replay, out-of-order bugs | Test permutations, replays, conflicts, and concurrency |
 
-Cũng cần xác định xem **version có phải tăng tuần tự** (v1, v2, v3) hay chỉ **tăng đơn điệu** (v1 → v4). Thuật toán chọn max chỉ cần tăng đơn điệu; nếu nghiệp vụ bắt buộc không thiếu phiên bản, cần thêm quy tắc kiểm tra khoảng trống. Nếu một order bị xóa rồi tạo lại cùng `orderId`, phải có quy tắc **generation/epoch** hoặc bảo đảm version tiếp tục tăng, nếu không khóa có thể tái sử dụng sai vòng đời.
+Also clarify whether **versions must be sequential** (v1, v2, v3) or merely **monotonically increasing** (v1 → v4). Selecting `max` requires only monotonic increase; if the business forbids missing versions, add gap detection. If an order can be deleted and recreated with the same `orderId`, enforce a **generation/epoch** rule or ensure versions continue increasing so keys are not improperly reused across lifecycles.
 
-## 10. Quan sát và đối soát khi vận hành
+## 10. Operational Observability and Reconciliation
 
-Bộ metric gợi ý:
+Suggested metrics:
 
-- `source_rows_total`: tổng số dòng đã nhận, kể cả bản lặp.
-- `unique_revisions_total`: số revision duy nhất được chấp nhận trong phạm vi đo.
-- `replay_dropped_total`: số bản trùng hoàn toàn bị bỏ.
-- `stale_revision_total`: số revision đến thấp hơn latest đang lưu.
-- `revision_conflict_total`: số lần phát hiện cùng revision key nhưng payload khác.
-- `latest_update_total`: số lần latest thực sự được thay bằng version cao hơn.
-- `sink_upsert_error_total`, `checkpoint_age_seconds`, `consumer_lag`: lỗi ghi, độ trễ checkpoint và tồn đọng.
+- `source_rows_total`: total rows received, including duplicates.
+- `unique_revisions_total`: unique revisions accepted within the measurement scope.
+- `replay_dropped_total`: exact duplicate rows dropped.
+- `stale_revision_total`: incoming revisions older than stored latest.
+- `revision_conflict_total`: detections of same revision key with differing payloads.
+- `latest_update_total`: times `latest` was replaced by a higher version.
+- `sink_upsert_error_total`, `checkpoint_age_seconds`, `consumer_lag`: write errors, checkpoint staleness, and backlog.
 
-Tên metric chỉ là đề xuất. Phân biệt **số lần nhận** với **số thực thể nghiệp vụ duy nhất**; metric tăng sau replay không nhất thiết là lỗi, nhưng tổng tiền/kết quả đích tăng trùng là lỗi. Không gắn orderId, tenantId có cardinality lớn hoặc dữ liệu nhạy cảm làm label không kiểm soát; giữ correlation ID ở log đã bảo vệ quyền đọc.
+Metric names are suggestions only. Distinguish **delivery attempts** from **unique business entities**; rising attempt metrics after replays are not necessarily errors, whereas rising target revenue/counts are. Never attach high-cardinality `orderId`, `tenantId`, or sensitive values as unbounded metric labels; keep correlation IDs in access-controlled logs.
 
-Khi xuất kết quả theo tenant hoặc ngày, cần đối soát số business key trong latest, số PAID, tổng tiền, số CANCELLED và số conflict với nguồn theo cùng cut-off. Nếu kết quả không khớp, kiểm tra quy tắc chuẩn hóa key, version, các revision đến muộn, trạng thái sink và tính đầy đủ của batch/stream.
+When exporting results by tenant or day, reconcile business-key count in `latest`, `PAID` count, total amount, `CANCELLED` count, and conflicts against the source at the same cut-off. On mismatches, check key normalization, versions, late revisions, sink state, and batch/stream completeness.
 
-## 11. Mở rộng thành bài thực hành có đánh giá
+## 11. Extending into an Assessed Practice Assignment
 
-### Yêu cầu triển khai
+### Implementation Requirements
 
-1. Tạo lớp `OrderRevision` và các khóa theo ví dụ; chặn khóa rỗng, version không hợp lệ, số tiền âm.
-2. Nhập dữ liệu chín dòng đã nêu, dùng Stream API để tạo tập revision duy nhất; phát hiện conflict.
-3. Chọn bản có version cao nhất cho từng `(tenantId, orderId)`, không phụ thuộc thứ tự input.
-4. Tổng hợp số đơn PAID và tiền PAID theo tenant. Đối chiếu chính xác T1=3 đơn/230.000 VND, T2=1 đơn/30.000 VND.
-5. Thêm một revision v3 cho O-101 hủy thanh toán, chứng minh tổng T1 giảm 120.000 VND sau khi tính lại latest; replay v3 không làm giảm lần thứ hai.
-6. Thử `shuffle`, duplicate và conflict; chứng minh mỗi tình huống có hành vi theo hợp đồng.
-7. Mô tả cách upsert có version guard ở DB, cách khôi phục state sau restart và cơ chế tránh cập nhật tổng hai lần khi retry.
+1. Create `OrderRevision` and keys as shown; reject blank keys, invalid versions, and negative amounts.
+2. Ingest the nine-row dataset and use the Stream API to build the unique revision set; detect conflicts.
+3. Select the highest-version record for each `(tenantId, orderId)` independent of input order.
+4. Aggregate PAID order counts and PAID totals per tenant. Reconcile exact figures: T1=3 orders/230.000 VND, T2=1 order/30.000 VND.
+5. Add a v3 revision cancelling O-101, proving T1's total drops by 120.000 VND after recomputing `latest`; replaying v3 must not subtract it a second time.
+6. Test `shuffle`, duplicates, and conflicts; verify each behaves per contract.
+7. Describe how to implement a version-guarded DB upsert, recover state after restarts, and avoid double-updating totals on retries.
 
-### Tình huống mở rộng
+### Extension Scenarios
 
-**Bài A – hai nguồn có version không cùng thứ tự.** Một nguồn CDC dùng số sequence nội bộ, một nguồn API gửi `updatedAt`. Không thể so trực tiếp hai trường để quyết định ai mới hơn. Đề xuất một *nguồn có thẩm quyền* hoặc định nghĩa version/sequence chung, nêu cách xử lý khi hai bản cập nhật đến đồng thời.
+**Scenario A – Two sources with incompatible ordering.** A CDC source uses an internal sequence number while an API source sends `updatedAt`. You cannot compare both fields directly to decide which is newer. Propose an *authoritative source* or unified version/sequence definition and explain how concurrent updates are handled.
 
-**Bài B – sự kiện đến muộn sau cửa sổ.** Một đơn được thanh toán ngày D nhưng hủy ngày D+2. Chỉ tiêu theo ngày D phải giữ nguyên theo snapshot lúc chốt hay được phép điều chỉnh? Viết rõ hợp đồng nghiệp vụ trước khi chọn watermark, thời gian giữ state và cách công bố correction.
+**Scenario B – Late events after window close.** An order is paid on day D and cancelled on day D+2. Should day D metrics stay frozen at the close snapshot or be amended? Document the business contract before choosing watermarks, state retention, and correction publication.
 
-**Bài C – tối ưu batch lớn.** Với hàng triệu bản cập nhật, `Collectors.toMap` giữ nhiều dữ liệu trong RAM. Đề xuất partition theo business key, sort/merge ngoài bộ nhớ, database staging với unique revision key hoặc processing phân tán theo key. Nêu cách xử lý conflict, memory/backpressure và đối soát kết quả.
+**Scenario C – Optimizing large batches.** With millions of updates, `Collectors.toMap` holds too much data in RAM. Propose partitioning by business key, external sort/merge, database staging with a unique revision key, or distributed keyed processing. Explain conflict handling, memory/backpressure, and reconciliation.
 
-**Bài D – kiểm thử race.** Tạo hai writer đồng thời cập nhật cùng order với version 7 và 8; xác nhận DB cuối cùng luôn giữ version 8. Sau đó gửi cùng version 8 với payload khác: yêu cầu phát hiện conflict, không coi là replay bình thường.
+**Scenario D – Race testing.** Create two concurrent writers updating the same order with versions 7 and 8; confirm the DB always retains version 8. Then send another version 8 with a different payload: require conflict detection rather than treating it as a normal replay.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-| Tiêu chí | Kết quả quan sát được |
+| Criterion | Observable outcome |
 | --- | --- |
-| Đúng khóa | Hai tenant có cùng orderId vẫn là hai đơn |
-| Đúng phiên bản | Mỗi business key giữ version cao nhất, kể cả khi input đảo thứ tự |
-| Đúng replay | Bản trùng không làm tăng số đơn hoặc doanh thu |
-| Đúng conflict | Cùng khóa + version, khác payload được báo lỗi/cách ly |
-| Đúng hủy | Latest=CANCELLED không còn đóng góp vào số PAID |
-| Đúng tổng hợp | Bộ dữ liệu mẫu cho 4 đơn PAID và tổng 260.000 VND |
-| Đúng khôi phục | Có phương án state bền vững, idempotent sink và test retry |
-| Đúng quan sát | Có metric/đối soát nhận diện trùng, stale, conflict và lỗi sink |
+| Right key | Two tenants sharing an `orderId` remain two distinct orders |
+| Right version | Each business key keeps the highest version even on reordered input |
+| Right replay | Duplicates do not increase order counts or revenue |
+| Right conflict | Same key + version with differing payload raises error / quarantines |
+| Right cancellation | Latest=CANCELLED no longer contributes to PAID counts |
+| Right aggregation | Sample dataset yields 4 PAID orders and 260.000 VND total |
+| Right recovery | Durable state plan, idempotent sink, and retry tests present |
+| Right observability | Metrics/reconciliation track duplicates, stale, conflicts, and sink errors |
 
-**Kết quả mong đợi:** Người học có thể triển khai và giải thích một pipeline khử trùng lặp dựa trên **khóa nghiệp vụ + phiên bản**, kiểm thử được tính bất biến trước replay và đảo thứ tự, và chỉ rõ các bảo đảm bổ sung cần có khi chuyển sang streaming hoặc xử lý phân tán.
+**Expected outcome:** Learners can implement and explain a deduplication pipeline based on **business key + version**, test invariance under replays and reordering, and specify the additional guarantees needed when moving to streaming or distributed processing.

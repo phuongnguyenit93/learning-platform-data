@@ -1,18 +1,18 @@
-# Ánh xạ `@ManyToOne` ở phía giữ khóa ngoại trong JPA
+# Mapping `@ManyToOne` on the Foreign-Key-Holding Side in JPA
 
-Trong mô hình quan hệ một-nhiều, câu hỏi quan trọng nhất khi viết entity JPA là **bên nào thật sự giữ khóa ngoại trong bảng database?** Ví dụ, một phòng ban có nhiều nhân viên, nhưng mỗi nhân viên thuộc một phòng ban. Database thường lưu cột `department_id` tại bảng `employees`, do đó entity `Employee` là **phía sở hữu quan hệ (owning side)** và thường khai báo `@ManyToOne` kèm `@JoinColumn`.
+In a one-to-many relationship model, the most important question when writing a JPA entity is: **which side actually holds the foreign key in the database table?** For example, a department has many employees, while each employee belongs to a department. The database typically stores the `department_id` column in the `employees` table, so the `Employee` entity is the **owning side** of the relationship and usually declares `@ManyToOne` together with `@JoinColumn`.
 
-Nếu chỉ nhớ một nguyên tắc, hãy nhớ:
+If you remember only one rule, remember this:
 
-> **Trong ánh xạ một-nhiều hai chiều thông dụng, field `@ManyToOne` trên entity con là phía quyết định giá trị khóa ngoại; `@OneToMany(mappedBy = "...")` ở entity cha là phía tham chiếu ngược.**
+> **In a typical bidirectional one-to-many mapping, the `@ManyToOne` field on the child entity is the side that determines the foreign key value; `@OneToMany(mappedBy = "...")` on the parent entity is the inverse reference side.**
 
-Điều này ảnh hưởng trực tiếp đến SQL `INSERT`/`UPDATE`, cách thêm hoặc chuyển một phần tử trong collection, cascade, tính bắt buộc của quan hệ và việc chẩn đoán các lỗi “đã thêm vào danh sách nhưng database không có liên kết”.
+This directly affects SQL `INSERT`/`UPDATE` statements, how elements are added to or moved within a collection, cascading, relationship requiredness, and diagnosing issues where "an item was added to the list, but the database has no link."
 
-Bài học sử dụng Jakarta Persistence (JPA), các ví dụ Java và SQL. Hibernate hoặc EclipseLink có thể khác nhau về thời điểm flush, cách fetch và tối ưu hóa SQL, nhưng nguyên tắc sở hữu quan hệ là nội dung cốt lõi của JPA.
+This lesson uses Jakarta Persistence (JPA), Java, and SQL examples. Hibernate or EclipseLink may differ in flush timing, fetching behavior, and SQL optimizations, but the relationship ownership principle is core to JPA.
 
-## 1. Từ quan hệ trong database đến quan hệ trong Java
+## 1. From Database Relationships to Java Relationships
 
-Xét hai bảng:
+Consider two tables:
 
 ```sql
 CREATE TABLE departments (
@@ -29,7 +29,7 @@ CREATE TABLE employees (
 );
 ```
 
-Một phòng ban có thể có nhiều nhân viên, còn một nhân viên ở ví dụ này phải thuộc đúng một phòng ban:
+A department can have many employees, while an employee in this example must belong to exactly one department:
 
 ```text
 departments                          employees
@@ -42,7 +42,7 @@ departments                          employees
 +----+----------------+              +----+-------------+---------------+
 ```
 
-`department_id` là foreign key ở bảng **nhân viên**, không nằm ở bảng phòng ban. JPA mô tả cùng ý nghĩa đó bằng một thuộc tính entity:
+`department_id` is a foreign key in the **employees** table, not in the departments table. JPA describes the same meaning using an entity attribute:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -50,18 +50,18 @@ departments                          employees
 private Department department;
 ```
 
-Đây là quan hệ **nhiều Employee → một Department**. Đọc `employee.getDepartment()` là đi từ bên nhiều sang bên một; từ đó có thể truy cập dữ liệu của phòng ban tương ứng.
+This is a **many Employee → one Department** relationship. Reading `employee.getDepartment()` navigates from the many side to the one side; from there, you can access the corresponding department's data.
 
-Nếu cần đi từ Department đến danh sách Employee, ta thêm thuộc tính ở phía cha:
+If you need to navigate from Department to its list of Employees, you add an attribute on the parent side:
 
 ```java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Phía `@OneToMany` dùng `mappedBy = "department"` để chỉ **đúng tên field quan hệ trong `Employee`**, không phải tên cột SQL.
+The `@OneToMany` side uses `mappedBy = "department"` to specify the **exact relationship field name in `Employee`**, not the SQL column name.
 
-### Cardinality trong hai chiều
+### Cardinality in Both Directions
 
 ```mermaid
 erDiagram
@@ -77,11 +77,11 @@ erDiagram
     }
 ```
 
-Sơ đồ có nghĩa **một Employee thuộc một Department, một Department có thể có 0 đến nhiều Employee**. Việc `employees.department_id NOT NULL` không yêu cầu một Department phải có ít nhất một Employee.
+The diagram means **one Employee belongs to one Department, and one Department can have 0 to many Employees**. Having `employees.department_id NOT NULL` does not require a Department to have at least one Employee.
 
-## 2. Ví dụ entity đầy đủ: phía giữ khóa ngoại
+## 2. Complete Entity Example: The Side Holding the Foreign Key
 
-Trước hết khai báo entity đích `Department`:
+First, declare the target entity `Department`:
 
 ```java
 // Department.java
@@ -116,7 +116,7 @@ public class Department {
 }
 ```
 
-Entity nguồn `Employee` khai báo `@ManyToOne`:
+The source entity `Employee` declares `@ManyToOne`:
 
 ```java
 // Employee.java
@@ -167,26 +167,26 @@ public class Employee {
 }
 ```
 
-Ví dụ dùng ID do ứng dụng cung cấp để tập trung vào quan hệ. Trong dự án dùng `@GeneratedValue`, cần chọn chiến lược cấp ID phù hợp với database.
+This example uses application-assigned IDs to focus on the relationship. In projects that use `@GeneratedValue`, you need to choose an ID generation strategy suited to your database.
 
-Từng thành phần có vai trò khác nhau:
+Each component plays a distinct role:
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| `@Entity` / `@Table(name = "employees")` | `Employee` là entity được lưu trong bảng `employees`. |
-| `@ManyToOne` | Nhiều Employee có thể tham chiếu cùng một Department. |
-| `fetch = FetchType.LAZY` | Yêu cầu trì hoãn tải entity đích khi có thể; không tạo hay xóa khóa ngoại. |
-| `optional = false` | Quan hệ bắt buộc trong mô hình JPA. |
-| `@JoinColumn(name = "department_id")` | Cột liên kết nằm ở phía Employee, thường là `employees.department_id`. |
-| `referencedColumnName = "id"` | Cột được tham chiếu trong bảng Department. Nếu trỏ tới PK mặc định có thể lược bỏ. |
-| `nullable = false` | Metadata ánh xạ cột khóa ngoại không cho phép SQL `NULL`. |
-| `@ForeignKey(name = "...")` | Gợi ý tên ràng buộc FK khi provider sinh DDL; schema hiện hữu vẫn cần được quản lý đúng. |
+| `@Entity` / `@Table(name = "employees")` | `Employee` is an entity stored in the `employees` table. |
+| `@ManyToOne` | Multiple Employees can reference the same Department. |
+| `fetch = FetchType.LAZY` | Requests deferring loading the target entity when possible; does not create or remove a foreign key. |
+| `optional = false` | A required relationship in the JPA model. |
+| `@JoinColumn(name = "department_id")` | The join column resides on the Employee side, typically `employees.department_id`. |
+| `referencedColumnName = "id"` | The referenced column in the Department table. Can be omitted if pointing to the default PK. |
+| `nullable = false` | Mapping metadata indicating the foreign key column does not allow SQL `NULL`. |
+| `@ForeignKey(name = "...")` | Hints the FK constraint name when the provider generates DDL; existing schemas still need to be managed properly. |
 
-**Một `Employee` chứa reference đến object `Department` trong Java, còn bảng `employees` chứa một giá trị khóa `department_id`.** JPA chuyển đổi giữa hai biểu diễn theo mapping.
+**An `Employee` holds a reference to a `Department` object in Java, while the `employees` table holds a key value `department_id`.** JPA translates between these two representations according to the mapping.
 
-## 3. Ai thực sự là owning side?
+## 3. Who Is Truly the Owning Side?
 
-Trong thuật ngữ JPA, **owning side** là phía có mapping quyết định cách cập nhật mối liên kết trong cơ sở dữ liệu. Với quan hệ `@ManyToOne` ở ví dụ trên:
+In JPA terminology, the **owning side** is the side whose mapping determines how the link is updated in the database. With the `@ManyToOne` relationship in the example above:
 
 ```text
 Java:      employee.department = department
@@ -195,53 +195,53 @@ Java:      employee.department = department
 Database:  employees.department_id = departments.id
 ```
 
-Khi employee là managed entity và field `department` đổi, JPA có thể sinh `UPDATE employees SET department_id = ? WHERE id = ?` khi flush.
+When `employee` is a managed entity and the `department` field changes, JPA can generate `UPDATE employees SET department_id = ? WHERE id = ?` upon flush.
 
-Để có quan hệ hai chiều, ta thêm collection ở Department:
+To make the relationship bidirectional, add a collection on Department:
 
 ```java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees = new ArrayList<>();
 ```
 
-`mappedBy = "department"` nói rằng **quan hệ đã được ánh xạ và sở hữu bởi field Employee.department**, vì vậy collection này không định nghĩa một FK khác.
+`mappedBy = "department"` states that **the relationship is already mapped and owned by the `Employee.department` field**, so this collection does not define another FK.
 
-Các sự khác nhau:
+Differences between the two sides:
 
-| Phía | Annotation | Cột FK được ghi từ phía nào? |
+| Side | Annotation | Which side writes the FK column? |
 |---|---|---|
-| Employee → Department | `@ManyToOne @JoinColumn(name = "department_id")` | Employee là owning side, quyết định FK. |
-| Department → Employees | `@OneToMany(mappedBy = "department")` | Inverse side, dùng để điều hướng collection; không tự sở hữu FK. |
+| Employee → Department | `@ManyToOne @JoinColumn(name = "department_id")` | Employee is the owning side and determines the FK. |
+| Department → Employees | `@OneToMany(mappedBy = "department")` | Inverse side, used to navigate the collection; does not own the FK itself. |
 
-JPA không có tham số `mappedBy` ở `@ManyToOne`. Trong thiết kế một-nhiều hai chiều chuẩn, `mappedBy` nằm trên `@OneToMany`, giá trị là **tên thuộc tính Java** ở entity bên nhiều.
+JPA has no `mappedBy` parameter on `@ManyToOne`. In a standard bidirectional one-to-many design, `mappedBy` sits on `@OneToMany`, and its value is the **Java property name** on the many-side entity.
 
-### Vì sao đây là điểm dễ sai nhất?
+### Why Is This the Most Common Point of Failure?
 
-Nếu chỉ gọi:
+If you only call:
 
 ```java
 department.getEmployees().add(employee);
 ```
 
-mà không làm:
+without doing:
 
 ```java
 employee.changeDepartment(department);
 ```
 
-thì collection Java đã đổi nhưng **owning side vẫn chưa thể hiện liên kết mới**. Với relationship hai chiều có `mappedBy`, kết quả lưu FK có thể không như mong đợi.
+the Java collection has changed, but **the owning side still does not reflect the new link**. In a bidirectional relationship with `mappedBy`, the persisted FK result may not be what you expect.
 
-Ngược lại, gọi:
+Conversely, calling:
 
 ```java
 employee.changeDepartment(department);
 ```
 
-thì JPA nhận được thay đổi ở phía sở hữu và có thể cập nhật FK, nhưng collection `department.employees` đang nằm trong bộ nhớ **không tự đảm bảo được cập nhật ngay**. Ứng dụng nên duy trì cả hai phía bằng helper methods.
+allows JPA to see the change on the owning side and update the FK, yet the `department.employees` collection currently in memory **is not guaranteed to be updated immediately**. The application should maintain both sides using helper methods.
 
-## 4. Quan hệ một chiều: chỉ có `@ManyToOne` cũng hoàn toàn hợp lệ
+## 4. Unidirectional Relationship: Having Only `@ManyToOne` Is Completely Valid
 
-Không bắt buộc khai `@OneToMany` ở Department. Nếu nghiệp vụ thường chỉ đọc employee rồi xem department, một chiều có thể là đủ:
+It is not mandatory to declare `@OneToMany` on Department. If business logic typically only reads an employee and looks up their department, one direction may be sufficient:
 
 ```java
 @Entity
@@ -256,9 +256,9 @@ public class Employee {
 }
 ```
 
-Không có collection `Department.employees` vẫn không làm mất tính một-nhiều trong database. Nhiều hàng employee vẫn có thể cùng một `department_id`.
+Not having the `Department.employees` collection does not remove the one-to-many nature in the database. Multiple employee rows can still share the same `department_id`.
 
-Muốn lấy toàn bộ nhân viên của phòng ban thì truy vấn:
+To retrieve all employees of a department, query directly:
 
 ```java
 List<Employee> staff = entityManager.createQuery(
@@ -269,16 +269,16 @@ List<Employee> staff = entityManager.createQuery(
 .getResultList();
 ```
 
-Cách này thường gọn và giảm công việc giữ hai phía của object graph đồng bộ. Chỉ thêm `@OneToMany` khi việc đi từ parent sang collection có lợi cho mô hình và truy cập dữ liệu.
+This approach is often cleaner and reduces the effort of keeping both sides of the object graph synchronized. Add `@OneToMany` only when navigating from parent to collection genuinely benefits the model and data access.
 
-**Một chiều hay hai chiều là lựa chọn API của object model; phía giữ FK trong schema không thay đổi chỉ vì ta bỏ collection inverse.**
+**Unidirectional or bidirectional is an API choice for the object model; the side holding the FK in the schema does not change just because you omit the inverse collection.**
 
-## 5. Biến thể hai chiều: khai báo cả Department và Employee
+## 5. Bidirectional Variant: Declaring Both Department and Employee
 
-Khi cần duyệt từ phòng ban tới danh sách nhân viên, ta khai thêm:
+When you need to traverse from a department to its list of employees, declare:
 
 ```java
-// Department.java — phiên bản hai chiều
+// Department.java — bidirectional version
 @Entity
 @Table(name = "departments")
 public class Department {
@@ -322,10 +322,10 @@ public class Department {
 }
 ```
 
-Để tương thích với việc chuyển một employee giữa các phòng ban, phía Employee có helper kiểm soát cả hai reference:
+To support transferring an employee between departments, the Employee side provides a helper that controls both references:
 
 ```java
-// Employee.java — phần quan hệ của phiên bản hai chiều
+// Employee.java — relationship part of the bidirectional version
 @ManyToOne(fetch = FetchType.LAZY)
 @JoinColumn(name = "department_id")
 private Department department;
@@ -353,21 +353,21 @@ public void moveTo(Department newDepartment) {
 }
 ```
 
-Hai đoạn là **một biến thể thiết kế khác** với class Employee bắt buộc department ở phần 2. Trong biến thể này, `moveTo(null)` được phép bởi mapping; khi nghiệp vụ bắt buộc mọi employee luôn có department, cần thiết kế phương thức gỡ nhân viên theo hướng **chuyển sang phòng ban khác hoặc xóa entity**, thay vì tách quan hệ về null.
+These two snippets represent **a different design variant** from the required-department Employee class in Section 2. In this variant, `moveTo(null)` is permitted by the mapping; when business rules require every employee to always have a department, the method for removing an employee must be designed around **transferring to another department or deleting the entity**, rather than detaching the relationship to null.
 
-Những điểm quan trọng của helper:
+Key points of the helper:
 
-1. Đầu tiên loại employee khỏi collection cũ nếu cần.
-2. Cập nhật field `this.department` ở **owning side**.
-3. Thêm employee vào collection mới để object graph trong cùng persistence context phản ánh đúng.
-4. Không gọi lẫn nhau vô hạn giữa `Department.addEmployee` và `Employee.moveTo`.
-5. Nếu collection dùng `Set`, cần thiết kế `equals`/`hashCode` của entity ổn định và phù hợp.
+1. First remove the employee from the old collection if necessary.
+2. Update the `this.department` field on the **owning side**.
+3. Add the employee to the new collection so the object graph within the same persistence context reflects the state accurately.
+4. Avoid infinite mutual recursion between `Department.addEmployee` and `Employee.moveTo`.
+5. If the collection uses a `Set`, design stable and appropriate `equals`/`hashCode` methods for the entity.
 
-`Collections.unmodifiableList(...)` giúp bên gọi không tùy tiện sửa collection mà bỏ qua helper. Đây là quy tắc thiết kế Java, không phải một yêu cầu bắt buộc của JPA. Trong dự án thực tế, cần xét việc provider sử dụng persistent collection và cách accessor hoạt động.
+`Collections.unmodifiableList(...)` prevents callers from arbitrarily mutating the collection and bypassing the helper. This is a Java design convention, not a mandatory JPA requirement. In real projects, consider how the provider uses persistent collections and how accessors behave.
 
-## 6. `@JoinColumn` định nghĩa điều gì?
+## 6. What Does `@JoinColumn` Define?
 
-Với một FK đơn tới primary key của Department:
+With a single FK pointing to Department's primary key:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -375,36 +375,36 @@ Với một FK đơn tới primary key của Department:
 private Department department;
 ```
 
-Nếu không ghi tên, JPA có quy tắc đặt tên join column mặc định dựa trên tên field relation và tên cột PK được tham chiếu, chẳng hạn `department_id`. Framework/provider có thể áp dụng naming strategy riêng. Trong schema có sẵn, khai tên rõ ràng sẽ dễ hiểu hơn.
+If no name is specified, JPA applies default join column naming rules based on the relation field name and the referenced PK column name, such as `department_id`. Frameworks/providers may apply their own naming strategy. In an existing schema, specifying the name explicitly is clearer.
 
-Các tham số của `@JoinColumn` thường gặp:
+Common `@JoinColumn` parameters:
 
-| Tham số | Vai trò | Lưu ý |
+| Parameter | Role | Notes |
 |---|---|---|
-| `name` | Tên cột FK ở bảng sở hữu. | Ví dụ `department_id`. |
-| `referencedColumnName` | Tên cột ở bảng đích được tham chiếu. | Thường có thể lược bỏ nếu tham chiếu PK. |
-| `nullable` | Metadata cho phép cột FK là SQL `NULL` hay không. | Cần đảm bảo schema thực tế khớp. |
-| `unique` | Metadata duy nhất trên join column. | **Thường để false cho many-to-one**; true có thể làm một FK chỉ xuất hiện một lần. |
-| `insertable` | FK có được JPA ghi khi `INSERT` không? | Mặc định true. |
-| `updatable` | FK có được JPA ghi khi `UPDATE` không? | Mặc định true. |
-| `foreignKey` | Cấu hình metadata của foreign key khi tạo DDL. | Không thay thế constraint trong schema đang tồn tại. |
-| `columnDefinition` | Mô tả DDL tường minh cho cột khi cần. | Phụ thuộc database/dialect. |
-| `table` | Bảng chứa join column khi mapping có nhiều bảng thích hợp. | Không nên dùng khi không có secondary table tương ứng. |
+| `name` | FK column name in the owning table. | For example `department_id`. |
+| `referencedColumnName` | Referenced column name in the target table. | Usually can be omitted if referencing the PK. |
+| `nullable` | Metadata indicating whether the FK column allows SQL `NULL`. | Must ensure the actual schema matches. |
+| `unique` | Uniqueness metadata on the join column. | **Usually false for many-to-one**; true would allow an FK value to appear only once. |
+| `insertable` | Whether JPA writes the FK on `INSERT`. | Defaults to true. |
+| `updatable` | Whether JPA writes the FK on `UPDATE`. | Defaults to true. |
+| `foreignKey` | Foreign key metadata configuration when generating DDL. | Does not replace constraints in an existing schema. |
+| `columnDefinition` | Explicit DDL fragment for the column when needed. | Database/dialect dependent. |
+| `table` | Table holding the join column when mapping involves multiple applicable tables. | Should not be used without a corresponding secondary table. |
 
-### Tại sao `unique = true` thường sai với many-to-one?
+### Why Is `unique = true` Usually Wrong for Many-to-One?
 
-Giả sử cột `employees.department_id` có `UNIQUE`. Khi đó không thể có hai employee cùng department 10, trái mô hình “một department có nhiều employees”.
+Suppose `employees.department_id` has `UNIQUE`. Then two employees cannot share department 10, contradicting the "one department has many employees" model.
 
 ```sql
--- Không phù hợp với nhiều nhân viên cùng một phòng ban:
+-- Inappropriate for multiple employees in the same department:
 UNIQUE (department_id)
 ```
 
-Với `@ManyToOne` thông thường, hãy để FK **không unique**. Chỉ khi nghiệp vụ thật sự là một-một mới cân nhắc mapping `@OneToOne` và uniqueness tương ứng.
+For a typical `@ManyToOne`, keep the FK **non-unique**. Only when the business relationship is truly one-to-one should you consider a `@OneToOne` mapping and corresponding uniqueness.
 
-## 7. Bắt buộc quan hệ: `optional = false` và `nullable = false`
+## 7. Requiring the Relationship: `optional = false` and `nullable = false`
 
-Hai khai báo thường đi cùng nhau:
+These two declarations often appear together:
 
 ```java
 @ManyToOne(optional = false)
@@ -412,25 +412,25 @@ Hai khai báo thường đi cùng nhau:
 private Department department;
 ```
 
-Nhưng chúng không đồng nghĩa:
+However, they are not synonymous:
 
-| Thành phần | Đối tượng áp dụng | Câu hỏi |
+| Element | Target | Question |
 |---|---|---|
-| `@ManyToOne(optional = false)` | Association JPA | Employee có bắt buộc được liên kết với Department không? |
-| `@JoinColumn(nullable = false)` | Cột join trong metadata ánh xạ | `department_id` có được SQL `NULL` không? |
-| `department_id BIGINT NOT NULL` | Schema database | Bất kỳ SQL nào có được ghi `NULL` vào cột không? |
-| `FOREIGN KEY (department_id) REFERENCES departments(id)` | Schema database | Giá trị FK khác NULL có trỏ tới Department hợp lệ không? |
-| `@NotNull` (Bean Validation) | Giá trị Java khi validation chạy | Tham chiếu `department` có khác null không? |
+| `@ManyToOne(optional = false)` | JPA association | Must an Employee be linked to a Department? |
+| `@JoinColumn(nullable = false)` | Join column in mapping metadata | Is `department_id` allowed to be SQL `NULL`? |
+| `department_id BIGINT NOT NULL` | Database schema | Can any SQL write `NULL` into the column? |
+| `FOREIGN KEY (department_id) REFERENCES departments(id)` | Database schema | Does a non-NULL FK value point to a valid Department? |
+| `@NotNull` (Bean Validation) | Java value when validation runs | Is the `department` reference non-null? |
 
-Nếu `employee.department == null` trong Java, setter vẫn có thể hoàn thành; lỗi có thể được phát hiện bởi constructor, validation, JPA provider, hoặc database khi flush. Thời điểm cụ thể phụ thuộc cấu hình và chiến lược cấp ID.
+If `employee.department == null` in Java, a setter may still succeed; the error may be caught by a constructor, validation, the JPA provider, or the database on flush. The exact timing depends on configuration and the ID generation strategy.
 
-Nếu `department_id = 9999` nhưng không có hàng department tương ứng, `NOT NULL` vẫn đạt; **FOREIGN KEY** mới từ chối dữ liệu tham chiếu không hợp lệ.
+If `department_id = 9999` has no matching department row, `NOT NULL` still passes; **FOREIGN KEY** is what rejects invalid reference data.
 
-Một `Department` vẫn có thể có **zero Employee** dù mỗi Employee bắt buộc có một Department. FK không-null ở bên nhiều không bảo đảm phía một phải có ít nhất một phần tử.
+A `Department` can still have **zero Employees** even though every Employee requires a Department. A non-null FK on the many side does not guarantee that the one side has at least one element.
 
-### Một quan hệ tùy chọn
+### An Optional Relationship
 
-Ví dụ nhân viên chưa được phân phòng ban trong giai đoạn onboarding:
+For example, an employee not yet assigned to a department during onboarding:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = true)
@@ -438,13 +438,13 @@ Ví dụ nhân viên chưa được phân phòng ban trong giai đoạn onboardi
 private Department department;
 ```
 
-Khi đó `department_id` có thể được để `NULL` trong schema, nhưng foreign key vẫn nên tồn tại để kiểm tra trường hợp được gán ID.
+In this case `department_id` may be `NULL` in the schema, while the foreign key should still exist to validate assigned IDs.
 
-Chọn bắt buộc hay tùy chọn theo quy tắc miền nghiệp vụ và vòng đời thực tế. Nếu chỉ bắt buộc sau một trạng thái (ví dụ sau khi `Employee.status = ACTIVE`), `nullable = false` áp dụng cho **mọi hàng** có thể quá chặt; có thể cần validation theo trạng thái hoặc ràng buộc `CHECK` phù hợp.
+Choose required or optional based on domain rules and actual lifecycle. If it is only required after a certain state (for instance, once `Employee.status = ACTIVE`), `nullable = false` across **all rows** may be too strict; state-dependent validation or an appropriate `CHECK` constraint may be needed.
 
-## 8. Thêm Employee mới: ai được `persist` trước?
+## 8. Adding a New Employee: Who Gets Persisted First?
 
-Giả sử Department 10 đã có trong database.
+Suppose Department 10 already exists in the database.
 
 ```java
 @Transactional
@@ -463,20 +463,20 @@ public void hireEmployee(Long employeeId, Long departmentId) {
 }
 ```
 
-Vì `department` đã là managed entity được tìm từ database, việc gọi `persist(employee)` có thể dẫn tới SQL:
+Because `department` is already a managed entity fetched from the database, calling `persist(employee)` can result in the SQL:
 
 ```sql
 INSERT INTO employees (id, full_name, department_id)
 VALUES (101, 'Lan', 10);
 ```
 
-Giá trị `department_id` được lấy từ định danh của `Department` tham chiếu. **Không cần gọi `persist(department)` lần nữa** cho một Department đã tồn tại và đang managed.
+The `department_id` value is taken from the identifier of the referenced `Department`. **There is no need to call `persist(department)` again** for an existing, already managed Department.
 
-Khi `persist(employee)` được gọi, provider có thể đưa thao tác vào hàng đợi. SQL `INSERT` thường được gửi khi flush hoặc tại thời điểm cần thiết (ví dụ sinh ID bằng `IDENTITY`). Ghi thành công trong transaction chưa đồng nghĩa commit thành công.
+When `persist(employee)` is called, the provider may queue the operation. The SQL `INSERT` is typically sent on flush or when needed (e.g., ID generation via `IDENTITY`). A successful write inside a transaction does not equate to a successful commit.
 
-### Khi Department cũng mới
+### When the Department Is Also New
 
-Nếu cả department và employee đều chưa được lưu:
+If neither the department nor the employee has been saved yet:
 
 ```java
 @Transactional
@@ -489,19 +489,19 @@ public void createDepartmentAndEmployee() {
 }
 ```
 
-Không bật cascade mặc định trên `@ManyToOne` vẫn hoạt động khi cả hai được persist rõ ràng trong cùng transaction và provider có thể thực hiện SQL theo ràng buộc FK hợp lệ. Với ID được database sinh, việc gán ID và thứ tự INSERT cần được JPA/provider xử lý phù hợp.
+Even without enabling default cascading on `@ManyToOne`, this works when both are explicitly persisted within the same transaction and the provider can execute SQL satisfying valid FK constraints. With database-generated IDs, ID assignment and INSERT ordering must be handled appropriately by JPA/the provider.
 
-Nếu chỉ gọi:
+If you only call:
 
 ```java
 entityManager.persist(employee);
 ```
 
-trong khi `employee.department` là một Department **transient** chưa được persist và không có cascade thích hợp, provider có thể báo lỗi về tham chiếu tới unsaved transient entity. Không nên kỳ vọng một object Java có ID chưa đủ điều kiện là một hàng database hợp lệ.
+while `employee.department` is a **transient** Department that has not been persisted and there is no suitable cascade, the provider may report an error about referencing an unsaved transient entity. Do not expect a Java object with an ID to automatically qualify as a valid database row.
 
-### Tham chiếu bằng ID mà chưa SELECT
+### Referencing by ID Without a SELECT
 
-Trong một số tình huống, ta đã biết Department ID và chỉ muốn gán FK:
+In some situations, you already know the Department ID and only want to assign the FK:
 
 ```java
 Department department =
@@ -510,11 +510,11 @@ Department department =
 employee.changeDepartment(department);
 ```
 
-`getReference` có thể tạo reference/proxy mà chưa truy vấn ngay database. Nó **không bảo đảm** Department ID tồn tại; nếu không tồn tại, lỗi có thể xuất hiện khi truy cập reference hoặc khi ràng buộc FK được database kiểm tra. Nếu cần báo lỗi nghiệp vụ rõ ràng trước khi ghi, `find` hoặc kiểm chứng phù hợp thường dễ kiểm soát hơn.
+`getReference` can create a reference/proxy without immediately querying the database. It **does not guarantee** that the Department ID exists; if it does not exist, an error may appear when the reference is accessed or when the database checks the FK constraint. If you need a clear business error before writing, `find` or explicit verification is usually easier to control.
 
-## 9. Đổi phòng ban: một `UPDATE` ở bảng giữ FK
+## 9. Changing Departments: An `UPDATE` on the FK-Holding Table
 
-Giả sử Employee 101 thuộc Department 10. Khi chuyển sang Department 20:
+Suppose Employee 101 belongs to Department 10. When transferring to Department 20:
 
 ```java
 @Transactional
@@ -532,7 +532,7 @@ public void transferEmployee(Long employeeId, Long newDepartmentId) {
 }
 ```
 
-Vì `Employee` đang được quản lý và `department` là field ở owning side, JPA có thể sinh:
+Because `Employee` is managed and `department` is a field on the owning side, JPA can generate:
 
 ```sql
 UPDATE employees
@@ -540,37 +540,37 @@ SET department_id = 20
 WHERE id = 101;
 ```
 
-Không cần xóa Employee rồi tạo lại. **Thay quan hệ nhiều-về-một** thông thường chính là **đổi giá trị FK** trên hàng phía nhiều.
+There is no need to delete and recreate the Employee. **Changing a many-to-one relationship** normally means **changing the FK value** on the many-side row.
 
-Nếu mapping hai chiều, helper cần đồng bộ danh sách của Department cũ và mới trong Java. Nhưng quyết định dữ liệu FK vẫn đến từ `employee.department`.
+If the mapping is bidirectional, a helper needs to synchronize the lists of the old and new Departments in Java. However, the FK data decision still comes from `employee.department`.
 
-### Reassignment khác việc sửa nội dung Department
+### Reassignment Differs from Modifying Department Contents
 
-Hai thao tác dưới đây có ý nghĩa khác:
+The two operations below have different meanings:
 
 ```java
 employee.changeDepartment(otherDepartment);
 ```
 
-→ Có thể update `employees.department_id`.
+→ May update `employees.department_id`.
 
 ```java
 department.rename("Data Platform");
 ```
 
-→ Có thể update `departments.department_name`, không phải thay FK của Employee.
+→ May update `departments.department_name`, not change the Employee's FK.
 
-Việc thay reference tới entity đích không tự động sửa trường dữ liệu của entity đích. Đây là khác biệt giữa **quan hệ** và **trạng thái của đối tượng được tham chiếu**.
+Changing the reference to a target entity does not automatically modify data fields of the target entity. This is the difference between **the relationship** and **the state of the referenced object**.
 
-## 10. Bỏ liên kết: chỉ hợp lệ khi FK được phép rỗng
+## 10. Removing the Link: Valid Only When the FK Is Nullable
 
-Nếu department không bắt buộc, có thể:
+If the department is optional, you can do:
 
 ```java
 employee.changeDepartment(null);
 ```
 
-và JPA có thể tạo:
+and JPA can generate:
 
 ```sql
 UPDATE employees
@@ -578,49 +578,49 @@ SET department_id = NULL
 WHERE id = ?;
 ```
 
-Nếu database đang có `department_id NOT NULL`, SQL trên sẽ bị từ chối. Khi nghiệp vụ yêu cầu mỗi Employee luôn có Department, muốn “gỡ” Employee khỏi Department cũ cần chọn một trong các hành động hợp lệ:
+If the database has `department_id NOT NULL`, that SQL will be rejected. When business rules require every Employee to always have a Department, "removing" an Employee from the old Department must choose one of the valid actions:
 
-- **Chuyển** Employee sang Department khác.
-- **Xóa** Employee theo quy tắc xóa đúng.
-- **Thay đổi workflow/schema** để cho phép Employee tồn tại chưa có Department, nếu đây là yêu cầu mới.
+- **Transfer** the Employee to another Department.
+- **Delete** the Employee according to the proper deletion rules.
+- **Change the workflow/schema** to allow an Employee to exist without a Department, if that is a new requirement.
 
-Với quan hệ bắt buộc, không nên gọi method `removeEmployee` tạo ra `employee.department = null` rồi trông chờ JPA “tự xóa child”; việc đó chỉ có thể xảy ra khi có cơ chế orphan removal phù hợp, và phải hiểu rõ tác động xóa dữ liệu.
+With a required relationship, you should not invoke a `removeEmployee` method that sets `employee.department = null` and expect JPA to "automatically delete the child"; that can only happen when an appropriate orphan removal mechanism is in place, and its deletion impact must be clearly understood.
 
-## 11. `@OneToMany(mappedBy = "department")` có nghĩa chính xác gì?
+## 11. What Does `@OneToMany(mappedBy = "department")` Exactly Mean?
 
-Trong entity Department:
+In the `Department` entity:
 
 ```java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees = new ArrayList<>();
 ```
 
-`mappedBy` luôn là **tên thuộc tính relation trong entity Employee**. Không viết:
+`mappedBy` is always the **relationship attribute name in the `Employee` entity**. Do not write:
 
 ```java
-@OneToMany(mappedBy = "department_id") // Sai nếu Employee không có field này
+@OneToMany(mappedBy = "department_id") // Wrong if Employee does not have this field
 private List<Employee> employees;
 ```
 
-vì `department_id` là tên cột database chứ không phải tên field `Employee.department`.
+because `department_id` is the database column name, not the `Employee.department` field name.
 
-Ngoài ra:
+In addition:
 
-`mappedBy` làm Department trở thành **inverse side** của quan hệ, có nghĩa collection không quyết định giá trị FK. Khi quan hệ này được đồng bộ, provider nhìn vào phía sở hữu `Employee.department` để biết employee đang thuộc Department nào.
+`mappedBy` makes Department the **inverse side** of the relationship, meaning the collection does not determine the FK value. When synchronizing this relationship, the provider looks at the owning side `Employee.department` to know which Department an employee belongs to.
 
-Đối với một quan hệ hai chiều, người viết code phải duy trì consistency của cả object graph:
+For a bidirectional relationship, the code author must maintain consistency across the entire object graph:
 
 ```java
 department.addEmployee(employee);
 ```
 
-Helper tốt sẽ thiết lập `employee.department = department`.
+A good helper sets `employee.department = department`.
 
-### Có thể dùng `@OneToMany` không có `mappedBy` không?
+### Can `@OneToMany` Be Used Without `mappedBy`?
 
-Có, nhưng đó là **một kiểu mapping khác**: collection có thể là owning side và provider có thể dùng join table, hoặc dùng `@JoinColumn` trong một quan hệ một chiều. Nó có hành vi cập nhật và SQL khác; không phải biến thể tương đương chỉ bỏ một chuỗi `mappedBy`.
+Yes, but that is **a different mapping style**: the collection can be the owning side and the provider may use a join table, or use `@JoinColumn` in a unidirectional relationship. It has different update behavior and SQL; it is not an equivalent variant obtained merely by dropping the `mappedBy` string.
 
-Trong bài này, mô hình chính là:
+In this lesson, the primary model is:
 
 ```text
 Department (inverse collection)  ←  Employee (owning @ManyToOne)
@@ -628,40 +628,40 @@ Department (inverse collection)  ←  Employee (owning @ManyToOne)
                                           +-- employees.department_id FK
 ```
 
-Nếu đã chọn `@ManyToOne` làm phía giữ FK, hãy tránh vô tình tạo **hai mapping độc lập cùng quản lý một quan hệ**.
+Once `@ManyToOne` is chosen as the side holding the FK, avoid accidentally creating **two independent mappings managing the same relationship**.
 
-## 12. Thêm vào collection không tự tạo entity con
+## 12. Adding to a Collection Does Not Automatically Create a Child Entity
 
-Cần phân biệt hai ý:
+Two concepts must be distinguished:
 
-1. **Tạo mối liên kết** giữa Employee và Department.
-2. **Đưa một Employee mới vào trạng thái persistent**.
+1. **Creating a link** between Employee and Department.
+2. **Transitioning a new Employee into the persistent state**.
 
-Nếu Employee chưa persistent, chỉ thêm object vào `department.employees` **không bảo đảm** có `INSERT`. Với mapping inverse collection và mặc định không cascade:
+If an Employee is not yet persistent, merely adding the object to `department.employees` **does not guarantee** an `INSERT`. With an inverse collection mapping and no default cascade:
 
 ```java
 Department department = entityManager.find(Department.class, 10L);
 Employee newEmployee = new Employee(200L, "Huy", department);
 
 department.getEmployees().add(newEmployee);
-// Không mặc nhiên persist newEmployee khi không có cascade.
+// Does not implicitly persist newEmployee without cascade.
 ```
 
-Trong thiết kế mặc định, phải:
+In the default design, you must:
 
 ```java
 entityManager.persist(newEmployee);
 ```
 
-hoặc cấu hình cascade thích hợp ở quan hệ được phép sở hữu vòng đời của child.
+or configure appropriate cascade on the relationship authorized to own the child's lifecycle.
 
-**Cascade điều khiển lan truyền thao tác vòng đời entity; owning side điều khiển giá trị khóa ngoại.** Chúng giải quyết hai vấn đề khác nhau.
+**Cascade controls propagation of entity lifecycle operations; the owning side controls the foreign key value.** They solve two different problems.
 
-## 13. Cascade ở quan hệ một-nhiều: đặt ở đâu là hợp lý?
+## 13. Cascade in One-to-Many Relationships: Where Does It Belong?
 
-Mặc định `@ManyToOne` không cascade. Điều này hợp lý vì một Department có thể được tham chiếu bởi nhiều Employee. Khi lưu một Employee, việc tự động `persist`, `merge` hoặc `remove` cả Department thường không phản ánh vòng đời đúng.
+By default, `@ManyToOne` does not cascade. This makes sense because one Department can be referenced by many Employees. When saving an Employee, automatically persisting, merging, or removing the entire Department usually does not reflect the true lifecycle.
 
-Ví dụ không nên viết máy móc:
+For example, do not mechanically write:
 
 ```java
 @ManyToOne(cascade = CascadeType.ALL)
@@ -669,11 +669,11 @@ Ví dụ không nên viết máy móc:
 private Department department;
 ```
 
-Khi xóa Employee, cascade REMOVE có thể cố xóa Department, trong khi Department vẫn được nhiều nhân viên khác sử dụng. Database FK có thể từ chối; nếu không, đây vẫn có thể là hành vi sai nghiệp vụ.
+When deleting an Employee, a `REMOVE` cascade may try to delete the Department while many other employees still reference it. The database FK may reject it; if not, it can still be wrong business behavior.
 
-### Nếu Department thật sự quản lý vòng đời các Employee
+### If Department Truly Manages the Lifecycle of Employees
 
-Trong một miền nghiệp vụ khác, owner có thể được phép tạo/xóa toàn bộ child; khi đó có thể cấu hình cascade ở collection cha:
+In another domain, the owner may be allowed to create/delete all children; in that case, you can configure cascade on the parent collection:
 
 ```java
 @OneToMany(
@@ -683,23 +683,23 @@ Trong một miền nghiệp vụ khác, owner có thể được phép tạo/xó
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Khi persist Department mới, cascade có thể persist Employee mới trong collection. **Nhưng field `employee.department` ở phía owning vẫn phải được gán** để FK đúng.
+When persisting a new Department, cascade can persist new Employees in the collection. **However, the `employee.department` field on the owning side must still be assigned** so the FK is correct.
 
-Có thể dùng `CascadeType.ALL` trong aggregate thực sự sở hữu vòng đời child, nhưng cần quyết định rất cẩn thận các hành vi REMOVE, DETACH, REFRESH. Đối với nhân viên có lịch sử nhân sự độc lập, cascade REMOVE từ Department thường không phải chính sách hợp lý.
+You can use `CascadeType.ALL` in an aggregate that truly owns the child lifecycle, but `REMOVE`, `DETACH`, and `REFRESH` behaviors must be decided very carefully. For employees with an independent HR history, cascading `REMOVE` from Department is usually not a sensible policy.
 
-### Bảng quyết định
+### Decision Table
 
-| Câu hỏi nghiệp vụ | Hướng cân nhắc |
+| Business Question | Direction to Consider |
 |---|---|
-| Department dùng chung, Employee được quản lý độc lập | `@ManyToOne` không cascade. |
-| Child mới được tạo và quản lý hoàn toàn cùng parent | `@OneToMany(cascade = PERSIST)` có thể phù hợp. |
-| Xóa parent phải xóa toàn bộ child theo nghiệp vụ | Xem xét `REMOVE` và/hoặc orphan removal ở phía parent, cùng ràng buộc DB. |
-| Xóa một child không được xóa parent | Tránh `CascadeType.REMOVE` từ child `@ManyToOne` tới parent. |
-| Chuyển child từ parent này sang parent khác | Đừng cấu hình orphan removal theo cách khiến việc chuyển bị hiểu thành xóa child. |
+| Department is shared; Employee is managed independently | `@ManyToOne` with no cascade. |
+| New children are created and managed entirely together with parent | `@OneToMany(cascade = PERSIST)` may be appropriate. |
+| Deleting parent must delete all children per business rules | Consider `REMOVE` and/or orphan removal on the parent side, along with DB constraints. |
+| Deleting one child must not delete parent | Avoid `CascadeType.REMOVE` from child `@ManyToOne` to parent. |
+| Moving a child from one parent to another | Do not configure orphan removal in a way that treats a move as deleting the child. |
 
-## 14. Orphan removal không giống với `@ManyToOne` owning side
+## 14. Orphan Removal Is Not the Same as the `@ManyToOne` Owning Side
 
-Giả sử một `PurchaseOrder` sở hữu hoàn toàn các `OrderLine`, mỗi line không có ý nghĩa khi tách khỏi order. Quan hệ có thể là:
+Suppose a `PurchaseOrder` completely owns its `OrderLine` items, where each line has no meaning outside the order. The relationship can be:
 
 ```java
 @OneToMany(
@@ -710,32 +710,32 @@ Giả sử một `PurchaseOrder` sở hữu hoàn toàn các `OrderLine`, mỗi 
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Ở đây `orphanRemoval = true` có nghĩa khi một line bị loại khỏi quan hệ sở hữu trong những trường hợp được định nghĩa, JPA có thể xóa hàng line khỏi database. Nó khác với việc đặt FK thành `NULL`.
+Here `orphanRemoval = true` means that when a line is removed from the owning relationship under the defined conditions, JPA can delete the line row from the database. It is different from setting the FK to `NULL`.
 
-Đừng áp dụng quy tắc này máy móc cho `Department.employees`, vì **nhân viên có thể được chuyển bộ phận nhưng vẫn là cùng một nhân viên**, không phải đối tượng cần xóa.
+Do not apply this rule mechanically to `Department.employees`, because **an employee can transfer departments while remaining the same employee**, not an object to be deleted.
 
-Với `orphanRemoval = true`, thao tác `department.getEmployees().remove(employee)` có thể đưa child vào luồng xóa; nếu ngay sau đó thêm vào Department khác, kết quả có thể gây lỗi hoặc hành vi không mong muốn. Khi child có thể được chuyển owner, cần thiết kế rõ vòng đời và cách chuyển quan hệ.
+With `orphanRemoval = true`, `department.getEmployees().remove(employee)` can schedule the child for deletion; if immediately added to another Department, the result may fail or cause unexpected behavior. When a child can switch owners, design the lifecycle and relationship transfer explicitly.
 
-## 15. Xóa Department khi còn Employee: database quyết định cuối cùng
+## 15. Deleting a Department While Employees Remain: The Database Has the Final Say
 
-Nếu `employees.department_id NOT NULL` cùng foreign key tới `departments.id` và Department còn nhân viên, câu SQL:
+If `employees.department_id NOT NULL` has a foreign key to `departments.id` and the Department still has employees, the SQL:
 
 ```sql
 DELETE FROM departments WHERE id = 10;
 ```
 
-thường bị database từ chối nếu chưa xử lý children. Các lựa chọn nghiệp vụ:
+is typically rejected by the database if children have not been handled. Business options:
 
-1. **Không cho xóa** Department còn Employee và hiển thị lỗi nghiệp vụ rõ ràng.
-2. **Chuyển Employee** sang Department khác rồi mới xóa.
-3. **Soft delete/deactivate** Department để giữ lịch sử và liên kết.
-4. **Xóa cả Employee** nếu đúng chính sách sở hữu, được phép mất dữ liệu và có cascade/transaction phù hợp.
+1. **Disallow deletion** of a Department that still has Employees and show a clear business error.
+2. **Transfer Employees** to another Department before deleting.
+3. **Soft delete/deactivate** the Department to preserve history and links.
+4. **Also delete Employees** if that matches ownership policy, data loss is acceptable, and cascade/transactions are properly configured.
 
-Một số database hỗ trợ `ON DELETE CASCADE` hoặc `ON DELETE SET NULL` ở FK. Đây là hành vi **database**, không đồng nhất với `CascadeType.REMOVE` của JPA. `ON DELETE SET NULL` không phù hợp với cột FK `NOT NULL`. Khi database tự cascade xóa, persistence context đang quản lý các entity liên quan có thể tạm thời không phản ánh ngay toàn bộ thay đổi, nên phải quản lý transaction/context đúng.
+Some databases support `ON DELETE CASCADE` or `ON DELETE SET NULL` on the FK. This is a **database** behavior, not identical to JPA's `CascadeType.REMOVE`. `ON DELETE SET NULL` is incompatible with a `NOT NULL` FK column. When the database cascades deletes itself, the persistence context managing related entities may temporarily not reflect all changes immediately, so transactions and contexts must be managed properly.
 
-## 16. `fetch = LAZY` và mặc định `EAGER` của `@ManyToOne`
+## 16. `fetch = LAZY` and the `EAGER` Default of `@ManyToOne`
 
-Theo JPA, `@ManyToOne` có mặc định `fetch = FetchType.EAGER`. Tức là provider phải đáp ứng yêu cầu tải eager theo quy tắc tương ứng; cách phát SQL cụ thể có thể là JOIN hoặc SELECT bổ sung.
+According to JPA, `@ManyToOne` defaults to `fetch = FetchType.EAGER`. That means the provider must satisfy eager loading according to the corresponding rules; the specific SQL emitted may be a JOIN or an additional SELECT.
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -743,11 +743,11 @@ Theo JPA, `@ManyToOne` có mặc định `fetch = FetchType.EAGER`. Tức là pr
 private Department department;
 ```
 
-Khai báo `LAZY` thường hữu ích khi muốn kiểm soát lúc truy cập Department. Tuy nhiên `LAZY` với một số kiểu relation là **gợi ý fetch theo JPA**, và provider/khả năng proxy, bytecode enhancement hoặc cấu hình có thể ảnh hưởng cách thực thi.
+Declaring `LAZY` is often useful when you want to control when the Department is accessed. However, `LAZY` on certain relationship types is a **fetch hint in JPA**, and the provider/proxy capability, bytecode enhancement, or configuration can affect execution.
 
-Lưu ý **fetch mode không quyết định owning side**: `LAZY` hoặc `EAGER` đều dùng cùng FK `employees.department_id`.
+Note that **fetch mode does not determine the owning side**: both `LAZY` and `EAGER` use the same `employees.department_id` FK.
 
-### Một ví dụ gây N+1 query
+### An Example Causing an N+1 Query
 
 ```java
 List<Employee> staff = entityManager.createQuery(
@@ -759,9 +759,9 @@ for (Employee employee : staff) {
 }
 ```
 
-Tùy fetch plan, query đầu có thể lấy N Employee, sau đó việc tải Department gây nhiều SELECT bổ sung. Khi các nhân viên chia sẻ cùng Department, first-level cache có thể giảm số truy vấn; tuy nhiên không nên mặc định truy vấn luôn tối ưu.
+Depending on the fetch plan, the first query may fetch N Employees, and then loading Departments triggers many additional SELECTs. When employees share the same Department, the first-level cache may reduce the number of queries; however, never assume a query is always optimal by default.
 
-### Giải pháp 1: JPQL `JOIN FETCH`
+### Solution 1: JPQL `JOIN FETCH`
 
 ```java
 List<Employee> staff = entityManager.createQuery(
@@ -775,9 +775,9 @@ List<Employee> staff = entityManager.createQuery(
 .getResultList();
 ```
 
-Đoạn này yêu cầu tải Department cùng Employee theo fetch join. Nếu quan hệ optional và muốn giữ cả employee chưa được phân phòng ban, dùng `left join fetch` thay vì inner join.
+This requests loading Department together with Employee via a fetch join. If the relationship is optional and you want to keep unassigned employees as well, use `left join fetch` instead of an inner join.
 
-### Giải pháp 2: Entity Graph
+### Solution 2: Entity Graph
 
 ```java
 EntityGraph<Employee> graph =
@@ -791,9 +791,9 @@ List<Employee> staff = entityManager.createQuery(
 .getResultList();
 ```
 
-Entity graph giúp diễn đạt nhu cầu fetch cho truy vấn mà không đổi mọi mapping thành eager. API hint sử dụng namespace Jakarta; dự án `javax.persistence` cũ có tên hint tương ứng.
+An entity graph lets you express fetch needs for a query without turning every mapping eager. The hint API uses the Jakarta namespace; legacy `javax.persistence` projects have the corresponding hint name.
 
-### Giải pháp 3: Projection khi chỉ cần vài cột
+### Solution 3: Projection When Only a Few Columns Are Needed
 
 ```java
 List<Object[]> rows = entityManager.createQuery(
@@ -803,13 +803,13 @@ List<Object[]> rows = entityManager.createQuery(
 ).getResultList();
 ```
 
-Nếu chỉ cần tên Department để hiển thị, projection tránh tải toàn bộ đồ thị entity và là lựa chọn đáng cân nhắc.
+If you only need the Department name for display, projection avoids loading the entire entity graph and is worth considering.
 
-**Không nên bật EAGER cho mọi relation để “chữa N+1”**: eager rộng có thể tăng số join hoặc truy vấn và tải dữ liệu không cần thiết. Nên đo query thật và chọn fetch plan theo từng use case.
+**Do not set every relation to EAGER to "fix N+1"**: widespread eager fetching can increase joins or queries and load unnecessary data. Measure actual queries and choose a fetch plan per use case.
 
-## 17. Lazy reference, persistence context và transaction
+## 17. Lazy References, Persistence Context, and Transactions
 
-Khi `Employee.department` được khai `LAZY`, provider có thể giữ proxy/reference tới Department. Trong transaction:
+When `Employee.department` is declared `LAZY`, the provider may hold a proxy/reference to Department. Inside a transaction:
 
 ```java
 @Transactional(readOnly = true)
@@ -822,32 +822,32 @@ public String lookupDepartmentName(Long employeeId) {
 }
 ```
 
-Truy cập Department bên trong một persistence context còn hoạt động giúp provider có cơ hội tải dữ liệu cần thiết. Nếu EntityManager đã đóng hoặc entity bị detach mà relation chưa được khởi tạo, truy cập field lazy có thể gây `LazyInitializationException` (trong Hibernate) hoặc lỗi tương tự.
+Accessing Department inside an active persistence context gives the provider the opportunity to load the needed data. If the EntityManager is closed or the entity is detached while the relation is uninitialized, accessing the lazy field can throw `LazyInitializationException` (in Hibernate) or a similar error.
 
-Ví dụ:
+Example:
 
 ```java
-Employee employee = loadAndReturnEmployee(); // giao dịch đã kết thúc
-String name = employee.getDepartment().getName(); // có thể lỗi lazy
+Employee employee = loadAndReturnEmployee(); // transaction has already ended
+String name = employee.getDepartment().getName(); // may fail with lazy error
 ```
 
-Giải pháp là quyết định dữ liệu cần đọc **trước** khi kết thúc transaction, dùng fetch join/entity graph hoặc DTO theo use case. Việc trả trực tiếp entity ra REST API và để JSON serializer tự duyệt mọi relation dễ gây lỗi lazy hoặc sinh truy vấn không kiểm soát.
+The solution is to decide what data must be read **before** the transaction ends, using fetch joins/entity graphs or DTOs per use case. Returning entities directly from a REST API and letting a JSON serializer traverse every relation often causes lazy errors or uncontrolled queries.
 
-### Object identity
+### Object Identity
 
-Trong cùng persistence context:
+Within the same persistence context:
 
 ```java
 Department a = entityManager.find(Department.class, 10L);
 Department b = entityManager.find(Department.class, 10L);
-System.out.println(a == b); // true trong cùng persistence context
+System.out.println(a == b); // true within the same persistence context
 ```
 
-Một managed Department có thể được chia sẻ bởi nhiều managed Employee. Điều đó không nghĩa các Employee bị đồng nhất; mỗi Employee có ID riêng và FK có thể cùng giá trị.
+A managed Department can be shared by multiple managed Employees. That does not mean the Employees are identical; each Employee has its own ID while their FKs may share the same value.
 
-## 18. JPQL truy vấn theo association, không theo tên cột SQL
+## 18. JPQL Queries by Association, Not by SQL Column Name
 
-Với mapping:
+With the mapping:
 
 ```java
 @ManyToOne
@@ -855,33 +855,33 @@ Với mapping:
 private Department department;
 ```
 
-JPQL dùng **tên thuộc tính Java**:
+JPQL uses the **Java attribute name**:
 
 ```java
 select e from Employee e where e.department.id = :id
 ```
 
-không viết:
+do not write:
 
 ```java
 select e from Employee e where e.department_id = :id
 ```
 
-vì `department_id` là tên cột database, không phải property của Employee.
+because `department_id` is a database column name, not an Employee property.
 
-Những truy vấn thường gặp:
+Common queries:
 
-| Nhu cầu | JPQL |
+| Need | JPQL |
 |---|---|
-| Tất cả Employee của một Department | `select e from Employee e where e.department.id = :id` |
-| Tìm theo tên Department | `select e from Employee e join e.department d where d.name = :name` |
-| Tải Employee và Department một lần | `select e from Employee e join fetch e.department` |
-| Employee chưa được phân phòng ban (nếu optional) | `select e from Employee e where e.department is null` |
-| Tổng Employee theo Department | `select e.department.id, count(e) from Employee e group by e.department.id` |
+| All Employees in a Department | `select e from Employee e where e.department.id = :id` |
+| Search by Department name | `select e from Employee e join e.department d where d.name = :name` |
+| Load Employee and Department in one query | `select e from Employee e join fetch e.department` |
+| Unassigned Employees (if optional) | `select e from Employee e where e.department is null` |
+| Employee count per Department | `select e.department.id, count(e) from Employee e group by e.department.id` |
 
-Provider có thể tối ưu điều kiện `e.department.id = :id` thành lọc trực tiếp FK mà không join, nhưng SQL chính xác phụ thuộc mapping/provider. Khi cần thuộc tính của Department như `d.name`, JOIN là cách biểu đạt tự nhiên.
+The provider may optimize `e.department.id = :id` to filter directly on the FK without a join, though the exact SQL depends on mapping/provider. When attributes of Department like `d.name` are needed, JOIN is the natural expression.
 
-### Với Spring Data JPA
+### With Spring Data JPA
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -896,11 +896,11 @@ public interface EmployeeRepository
 }
 ```
 
-Tên method phụ thuộc chính xác vào property của entity. Nếu property relation tên `department`, Spring Data có thể phân giải đường dẫn `department.id` hoặc `department.name` qua derived query. Khi tên trở nên nhập nhằng, có thể dùng dấu gạch dưới để chỉ ranh giới nested path, ví dụ `findByDepartment_Id`. Với truy vấn phức tạp, `@Query` rõ ràng thường dễ bảo trì hơn.
+Method names depend strictly on entity property names. If the relation property is named `department`, Spring Data can resolve `department.id` or `department.name` paths via derived queries. When names become ambiguous, an underscore can mark nested path boundaries, e.g., `findByDepartment_Id`. For complex queries, an explicit `@Query` is usually easier to maintain.
 
-## 19. Thêm child trong hai chiều: trình tự đúng
+## 19. Adding Children in a Bidirectional Setup: The Right Sequence
 
-Giả sử Department mới được tạo và ứng dụng muốn thêm Employee trong cùng transaction:
+Suppose a new Department is created and the application wants to add Employees in the same transaction:
 
 ```java
 @Transactional
@@ -910,8 +910,8 @@ public void createDepartmentWithEmployees() {
     Employee first = new Employee(301L, "An", department);
     Employee second = new Employee(302L, "Binh", department);
 
-    // Khi mapping phía Department có collection helper,
-    // cần đồng bộ collection theo API của phiên bản hai chiều.
+    // When the Department mapping has collection helpers,
+    // synchronize the collection per the bidirectional version's API.
 
     entityManager.persist(department);
     entityManager.persist(first);
@@ -919,9 +919,9 @@ public void createDepartmentWithEmployees() {
 }
 ```
 
-Nếu chỉ có mapping một chiều Employee → Department, ví dụ không cần cập nhật `department.employees`. Nếu có mapping hai chiều thì helper phải thiết lập cả hai phía.
+If you only have a unidirectional Employee → Department mapping, the example does not need to update `department.employees`. If there is a bidirectional mapping, a helper must set both sides.
 
-Các SQL về mặt ý nghĩa có thể như sau:
+Conceptually, the SQL may look like:
 
 ```sql
 INSERT INTO departments (id, department_name)
@@ -934,13 +934,13 @@ INSERT INTO employees (id, full_name, department_id)
 VALUES (302, 'Binh', 40);
 ```
 
-Provider được phép trì hoãn thao tác đến flush và có thể sắp thứ tự các statement theo mapping, batching và chiến lược sinh ID. Thứ tự lời gọi `persist()` trong source không phải hợp đồng cứng về mọi thứ tự SQL.
+The provider is allowed to defer operations until flush and can order statements based on mapping, batching, and ID generation strategies. The order of `persist()` calls in source code is not a strict contract for every SQL ordering.
 
-**Đơn vị transaction** nên bao phủ cả phòng ban và nhân viên nếu nghiệp vụ cần tất cả thao tác cùng thành công hoặc cùng rollback.
+**The transaction unit** should cover both the department and the employees if business rules require all operations to succeed or roll back together.
 
-## 20. Dirty checking khi chỉ đổi field owning side
+## 20. Dirty Checking When Changing Only the Owning-Side Field
 
-Trong transaction đang mở:
+Inside an open transaction:
 
 ```java
 Employee employee = entityManager.find(Employee.class, 301L);
@@ -949,35 +949,35 @@ Department target = entityManager.find(Department.class, 20L);
 employee.changeDepartment(target);
 ```
 
-Nếu Employee là managed entity, dirty checking khi flush có thể phát hiện reference Department thay đổi và tạo `UPDATE employees SET department_id = 20`. Không cần gọi `entityManager.merge(employee)` để ép lưu một entity đã managed.
+If Employee is a managed entity, dirty checking at flush can detect the changed Department reference and generate `UPDATE employees SET department_id = 20`. There is no need to call `entityManager.merge(employee)` to force saving an already managed entity.
 
-Các mốc khác nhau:
+Distinct milestones:
 
 ```mermaid
 sequenceDiagram
     participant S as Service
     participant PC as Persistence Context
     participant DB as Database
-    S->>PC: find Employee và Department
-    PC->>DB: SELECT nếu cần
+    S->>PC: find Employee and Department
+    PC->>DB: SELECT if needed
     S->>PC: employee.changeDepartment(target)
-    Note over PC: Reference trong Java đã đổi
-    S->>PC: flush hoặc transaction sắp commit
+    Note over PC: Reference in Java changed
+    S->>PC: flush or transaction about to commit
     PC->>DB: UPDATE employees SET department_id = ?
-    Note over DB: FK kiểm tra trong transaction
+    Note over DB: FK checked within transaction
     S->>DB: commit
 ```
 
-- Thay reference Java **chưa chắc** gửi SQL ngay.
-- Flush gửi thay đổi xuống database, **chưa phải** commit.
-- Commit xác nhận transaction, có thể thất bại dù flush trước đó đã thành công.
-- Rollback hủy thay đổi database chưa commit, nhưng Java objects không tự trở về trạng thái cũ.
+- Changing a Java reference **does not necessarily** send SQL immediately.
+- Flush sends changes to the database, **not yet** a commit.
+- Commit confirms the transaction and can fail even if the preceding flush succeeded.
+- Rollback discards uncommitted database changes, but Java objects are not automatically reverted to their previous state.
 
-Nếu Employee đã **detached**, thay `employee.department` không tự phát SQL. Cần lấy lại managed instance hoặc merge đúng cách; `merge` trả về managed entity, không biến chính detached instance thành managed.
+If Employee is **detached**, changing `employee.department` does not automatically emit SQL. You must re-fetch the managed instance or merge appropriately; `merge` returns a managed entity and does not turn the detached instance itself into a managed one.
 
-## 21. Khi dùng nhiều field ánh xạ cùng một FK
+## 21. When Multiple Fields Map the Same FK
 
-Đôi khi API cần truy cập trực tiếp `departmentId` mà vẫn muốn association:
+Sometimes an API needs direct access to `departmentId` while still keeping the association:
 
 ```java
 @Column(name = "department_id", insertable = false, updatable = false)
@@ -988,21 +988,21 @@ private Long departmentId;
 private Department department;
 ```
 
-Ở thiết kế trên:
+In this design:
 
-- `department` là **nguồn ghi giá trị FK**.
-- `departmentId` chỉ đọc từ cùng cột vì có `insertable = false, updatable = false`.
-- Nếu cả hai mapping đều cố ghi `department_id`, provider có thể báo lỗi repeated/duplicate column.
-- Sau khi đổi association trong bộ nhớ, property scalar `departmentId` **không được bảo đảm tự đồng bộ ngay** tới ID mới trước khi flush/refresh.
-- Cần chọn rõ đâu là nguồn sự thật thay vì vừa set `departmentId` vừa set `department` với hai giá trị khác nhau.
+- `department` is the **source that writes the FK value**.
+- `departmentId` only reads from the same column because it has `insertable = false, updatable = false`.
+- If both mappings attempt to write `department_id`, the provider may report a repeated/duplicate column error.
+- After changing the association in memory, the scalar property `departmentId` **is not guaranteed to synchronize immediately** to the new ID before flush/refresh.
+- You must clearly pick one source of truth rather than setting both `departmentId` and `department` to two different values.
 
-Đừng lạm dụng mapping kép chỉ để tránh `getDepartment().getId()`; đôi khi projection DTO hoặc query theo FK giải quyết nhu cầu gọn hơn.
+Do not overuse dual mappings just to avoid `getDepartment().getId()`; sometimes a DTO projection or an FK-based query solves the requirement more cleanly.
 
-## 22. Composite foreign key: khi Department có ID nhiều thành phần
+## 22. Composite Foreign Keys: When Department Has a Multi-Column ID
 
-Trong multi-tenant, một Department có thể được định danh bởi cặp `(tenant_id, department_code)`. Khi Employee tham chiếu, FK cũng gồm hai cột.
+In multi-tenant systems, a Department may be identified by the pair `(tenant_id, department_code)`. When Employee references it, the FK also consists of two columns.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 CREATE TABLE tenant_departments (
@@ -1022,7 +1022,7 @@ CREATE TABLE tenant_employees (
 );
 ```
 
-JPA có thể ánh xạ bằng `@JoinColumns`:
+JPA can map this using `@JoinColumns`:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1041,15 +1041,15 @@ JPA có thể ánh xạ bằng `@JoinColumns`:
 private TenantDepartment department;
 ```
 
-Ví dụ này giả định `TenantDepartment` dùng `@EmbeddedId` hoặc `@IdClass` tương ứng. Cột `tenant_id` và `department_code` ở phía Employee **cùng tham gia** FK; một cột riêng lẻ không xác định đủ Department.
+This example assumes `TenantDepartment` uses a corresponding `@EmbeddedId` or `@IdClass`. Both `tenant_id` and `department_code` on the Employee side **participate together** in the FK; a single column alone does not uniquely identify the Department.
 
-Nếu `tenant_id` vừa là scalar của Employee vừa thuộc FK quan hệ, cần tránh hai mapping ghi trùng cột. Có thể dùng ánh xạ scalar read-only, thiết kế khóa dẫn xuất bằng `@MapsId` khi FK là thành phần ID của Employee, hoặc tổ chức mapping khác phù hợp với JPA và schema.
+If `tenant_id` is both an Employee scalar and part of the relationship FK, avoid two mappings writing the same column. You can use a read-only scalar mapping, design a derived key with `@MapsId` when the FK is part of Employee's ID, or structure the mapping otherwise to fit JPA and the schema.
 
-**Ràng buộc tenant vẫn cần kiểm soát phân quyền**: có tenant ID trong composite FK giúp duy trì dữ liệu trong phạm vi khóa, nhưng không thay thế authorization và truy vấn giới hạn tenant.
+**Tenant constraints still require authorization checks**: having tenant ID in a composite FK helps keep data within key boundaries, but does not replace authorization and tenant-scoped queries.
 
-### Nếu FK là một phần khóa chính của child
+### If the FK Is Part of the Child's Primary Key
 
-Ví dụ dòng đơn hàng có PK `(order_id, line_no)`, field owning là `OrderLine.order`:
+For example, an order line with PK `(order_id, line_no)`, where the owning field is `OrderLine.order`:
 
 ```java
 @EmbeddedId
@@ -1061,11 +1061,11 @@ private OrderLineId id;
 private PurchaseOrder order;
 ```
 
-`@MapsId("orderId")` biểu diễn **danh tính dẫn xuất**: thành phần `orderId` của khóa ghép lấy từ quan hệ `order`. Cơ chế này hữu ích khi cùng cột `order_id` vừa là FK vừa là thành phần PK. Nó không cần thiết cho mọi `@ManyToOne` thông thường; chỉ dùng khi mapping danh tính của entity đòi hỏi.
+`@MapsId("orderId")` represents **derived identity**: the `orderId` component of the composite key is taken from the `order` relationship. This mechanism is useful when the same `order_id` column is both an FK and a PK component. It is unnecessary for ordinary `@ManyToOne` mappings; use it only when entity identity mapping requires it.
 
-## 23. Tạo index cho FK và hiểu hướng truy vấn
+## 23. Indexing FKs and Understanding Query Patterns
 
-Một FK bảo đảm toàn vẹn tham chiếu, nhưng **không thể mặc định** mọi database tự tạo index riêng trên cột FK. Với bảng Employees lớn và query thường lọc theo Department:
+An FK guarantees referential integrity, but **you cannot assume** every database automatically creates a separate index on the FK column. With a large Employees table and queries frequently filtering by Department:
 
 ```sql
 SELECT id, full_name
@@ -1073,32 +1073,32 @@ FROM employees
 WHERE department_id = 10;
 ```
 
-có thể cân nhắc:
+you can consider:
 
 ```sql
 CREATE INDEX idx_employees_department_id
 ON employees(department_id);
 ```
 
-Index giúp truy vấn theo department và có thể hỗ trợ kiểm tra/thao tác liên quan FK tùy database. Tuy vậy nó có chi phí ghi và lưu trữ, nên dựa trên workload thực tế.
+An index speeds up department-based queries and can assist FK-related checks/operations depending on the database. However, it carries write and storage overhead, so base the decision on actual workload.
 
-Nếu ứng dụng thường truy vấn employee của department theo tên và trạng thái, có thể cần composite index thích hợp, nhưng thứ tự cột, phân bố dữ liệu và kế hoạch thực thi phải được đánh giá theo database.
+If the application frequently queries a department's employees by name and status, an appropriate composite index may be needed, though column order, data distribution, and execution plans must be evaluated for your database.
 
-Trong JPA, `@Table(indexes = @Index(...))` có thể cung cấp metadata khi sinh schema; với môi trường sản xuất dùng migration, nên quản lý index trong migration.
+In JPA, `@Table(indexes = @Index(...))` can provide metadata during schema generation; for production environments using migrations, manage indexes in migration scripts.
 
-### FK không có nghĩa có `UNIQUE`
+### FK Does Not Imply `UNIQUE`
 
-Điều này rất quan trọng với quan hệ nhiều-về-một. Một FK như `employees.department_id` có thể lặp ở hàng nghìn nhân viên; điều đó là **đúng**. Constraint FK đảm bảo ID đích tồn tại, còn UNIQUE trên FK một cột sẽ làm hỏng cardinality nhiều-về-một nếu nhiều employee cùng Department được phép.
+This is critical for many-to-one relationships. An FK like `employees.department_id` can repeat across thousands of employees; that is **correct**. The FK constraint ensures the target ID exists, whereas placing UNIQUE on a single-column FK would break many-to-one cardinality when multiple employees are allowed in the same Department.
 
-## 24. Optimistic locking khi chuyển liên kết
+## 24. Optimistic Locking When Changing Links
 
-Giả sử hai request cùng đổi phòng ban của Employee 301:
+Suppose two requests simultaneously change Employee 301's department:
 
-- Transaction T1 chuyển Employee sang Department 10.
-- Transaction T2 chuyển Employee sang Department 20.
-- Cả hai đọc cùng trạng thái ban đầu.
+- Transaction T1 transfers the Employee to Department 10.
+- Transaction T2 transfers the Employee to Department 20.
+- Both read the same initial state.
 
-Nếu cần phát hiện lost update, có thể thêm `@Version` trên **Employee**:
+If you need to detect lost updates, you can add `@Version` on **Employee**:
 
 ```java
 @Version
@@ -1106,7 +1106,7 @@ Nếu cần phát hiện lost update, có thể thêm `@Version` trên **Employe
 private Long version;
 ```
 
-Provider có thể dùng SQL như:
+The provider can use SQL such as:
 
 ```sql
 UPDATE employees
@@ -1114,27 +1114,27 @@ SET department_id = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Khi version không khớp, optimistic locking có thể phát hiện xung đột và transaction cần xử lý/retry phù hợp.
+When the version does not match, optimistic locking can detect the conflict and the transaction must handle/retry it appropriately.
 
-**Đổi association Employee.department chủ yếu là cập nhật trạng thái của Employee**. Không nên mặc định version của Department tăng chỉ vì một Employee chuyển đến hay rời đi, đặc biệt nếu collection ở Department là inverse side. Nếu nghiệp vụ cần giới hạn số nhân viên của phòng ban, chỉ optimistic locking Employee thường không đủ; cần ràng buộc nghiệp vụ, locking/isolation hoặc cơ chế đếm đồng bộ thích hợp.
+**Changing the `Employee.department` association primarily updates Employee's state.** Do not assume Department's version increases merely because an Employee arrives or leaves, especially if Department's collection is the inverse side. If business rules limit the number of employees in a department, optimistic locking on Employee alone is usually insufficient; business constraints, locking/isolation, or a proper synchronized counting mechanism is required.
 
-## 25. Khi nào `@ManyToOne` có thể không dùng `@JoinColumn` trực tiếp?
+## 25. When Might `@ManyToOne` Not Use `@JoinColumn` Directly?
 
-Mặc dù trường hợp phổ biến là FK nằm ở bảng child, JPA cũng cho phép một số association dùng **join table**, ví dụ quan hệ nhiều-về-một được ánh xạ qua bảng liên kết trong schema đặc biệt. Khi đó cần `@JoinTable` và các join columns tương ứng.
+Although the common case places the FK on the child table, JPA also permits some associations to use a **join table**, such as a many-to-one mapped through a link table in special schemas. In that case, `@JoinTable` and corresponding join columns are needed.
 
-Điều này là ngoại lệ thiết kế; với một parent có nhiều child trong schema chuẩn, mô hình:
+This is a design exception; for one parent with many children in a standard schema, the model:
 
 ```text
 employees.department_id -> departments.id
 ```
 
-thường đơn giản hơn, dễ đọc và dễ truy vấn. Nếu schema đang là bảng liên kết, trước tiên cần xác định liệu bảng đó phục vụ quan hệ many-to-many, dữ liệu lịch sử hay một quy tắc nhiều-về-một đặc biệt; không tự đổi sang `@JoinColumn` khi chưa đánh giá dữ liệu và ràng buộc.
+is usually simpler, easier to read, and easier to query. If an existing schema uses a link table, first determine whether that table serves a many-to-many relationship, historical data, or a special many-to-one rule; do not switch to `@JoinColumn` without evaluating the data and constraints.
 
-Một trường hợp khác là **foreign key tham chiếu non-PK unique column** qua `referencedColumnName`. Database yêu cầu cột đích là khóa/unique phù hợp và mức hỗ trợ mapping có thể phụ thuộc provider; việc dùng PK của entity đích thường dễ dự đoán hơn. Nếu cần business code, có thể ánh xạ mã riêng có UNIQUE nhưng vẫn dùng PK kỹ thuật làm FK để giảm ràng buộc giữa schema và thuộc tính có thể thay đổi.
+Another case is a **foreign key referencing a non-PK unique column** via `referencedColumnName`. The database requires the target column to be an appropriate key/unique column, and mapping support may depend on the provider; using the target entity's PK is usually more predictable. If a business code is needed, you can map a separate UNIQUE code column while still using a technical PK as the FK to reduce coupling between the schema and mutable attributes.
 
-## 26. Dùng `@ManyToOne` trong API REST: tránh vòng JSON và query ngầm
+## 26. Using `@ManyToOne` in REST APIs: Avoiding JSON Cycles and Hidden Queries
 
-Nếu Department có `List<Employee>` và Employee có `Department`, khi serialize trực tiếp entity:
+If Department has `List<Employee>` and Employee has `Department`, directly serializing entities:
 
 ```text
 Department
@@ -1144,9 +1144,9 @@ Department
               -> ...
 ```
 
-một JSON serializer có thể đi theo vòng quan hệ, sinh JSON lặp hoặc kích hoạt lazy loading ngoài transaction.
+can cause a JSON serializer to follow the relationship cycle, produce infinite/nested JSON, or trigger lazy loading outside a transaction.
 
-Giải pháp thường là trả DTO chuyên cho API:
+The usual solution is to return API-specific DTOs:
 
 ```java
 public record EmployeeResponse(
@@ -1157,35 +1157,35 @@ public record EmployeeResponse(
 ) {}
 ```
 
-Trong service, chọn fetch theo nhu cầu và xây DTO khi dữ liệu còn sẵn. Không phải cứ có `@ManyToOne` là phải trả toàn bộ Department hoặc employees collection trong response.
+In the service, fetch according to requirements and build DTOs while data is available. Having `@ManyToOne` does not mean you must return the entire Department or employees collection in the response.
 
-Với update API, nhận `departmentId` thay vì nhận một object Department không rõ managed/detached state:
+For update APIs, accept `departmentId` instead of accepting a Department object with unclear managed/detached state:
 
 ```java
 public record TransferEmployeeRequest(Long departmentId) {}
 ```
 
-Sau đó service xác thực ID, lấy Department và gán relation. Điều này giúp phân biệt thao tác **đổi liên kết FK** với thao tác **sửa nội dung Department**.
+The service then validates the ID, loads the Department, and assigns the relation. This clearly separates **changing an FK link** from **modifying Department contents**.
 
-## 27. Ví dụ thực hành hoàn chỉnh với Spring Service
+## 27. Complete Practical Example with a Spring Service
 
-Giả sử hệ thống có Department 10 và 20. Nghiệp vụ:
+Suppose the system has Departments 10 and 20. Business rules:
 
-1. Tạo Employee mới thuộc một Department có thật.
-2. Chuyển Employee sang Department khác.
-3. Không cho Employee không có Department.
-4. Không tự xóa Department khi xóa Employee.
+1. Create a new Employee belonging to an existing Department.
+2. Transfer an Employee to another Department.
+3. Disallow Employees without a Department.
+4. Do not automatically delete the Department when deleting an Employee.
 
-Các entity có mapping:
+Entity mapping:
 
 ```java
-// Phía sở hữu trong Employee
+// Owning side in Employee
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "department_id", nullable = false)
 private Department department;
 ```
 
-Service minh họa:
+Illustrative service:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1223,7 +1223,7 @@ public class EmployeeService {
             return;
         }
         em.remove(employee);
-        // Không xóa Department do employee tham chiếu.
+        // Does not delete the Department referenced by employee.
     }
 
     private Department requireDepartment(Long departmentId) {
@@ -1239,58 +1239,58 @@ public class EmployeeService {
 }
 ```
 
-Đoạn này sử dụng **quan hệ một chiều Employee → Department** như phần 2. Nếu hệ thống có thêm collection hai chiều, service hoặc phương thức domain cần dùng helper để đồng bộ object graph trong bộ nhớ. Không nên đồng thời dùng cả `employee.changeDepartment(target)` đơn giản và collection inverse mà không xác định chính sách đồng bộ.
+This snippet uses the **unidirectional Employee → Department relationship** from Section 2. If the system adds a bidirectional collection, the service or domain methods must use helpers to keep the in-memory object graph synchronized. Do not mix simple `employee.changeDepartment(target)` calls with an inverse collection without defining a synchronization policy.
 
-Luồng SQL điển hình:
+Typical SQL flow:
 
-| Thao tác | SQL có thể xuất hiện tại flush |
+| Operation | SQL that may appear on flush |
 |---|---|
 | `hire(301, "An", 10)` | `INSERT INTO employees (..., department_id) VALUES (..., 10)` |
 | `transfer(301, 20)` | `UPDATE employees SET department_id = 20 WHERE id = 301` |
 | `removeEmployee(301)` | `DELETE FROM employees WHERE id = 301` |
-| `requireDepartment(20)` | `SELECT ... FROM departments WHERE id = 20`, trừ khi đã có trong persistence context |
+| `requireDepartment(20)` | `SELECT ... FROM departments WHERE id = 20`, unless already in the persistence context |
 
-Cần xử lý exception, transaction boundary, validation và concurrency theo ứng dụng thực tế. Đặc biệt, việc Department tồn tại khi `find` chạy không loại bỏ hoàn toàn khả năng bị xóa đồng thời trước khi insert Employee; FK database vẫn cần tồn tại để bảo vệ toàn vẹn tham chiếu.
+Exception handling, transaction boundaries, validation, and concurrency must be handled according to the real application. In particular, verifying a Department exists when `find` runs does not completely eliminate the possibility of concurrent deletion before Employee insertion; the database FK must still exist to enforce referential integrity.
 
-## 28. Những lỗi mapping thường gặp
+## 28. Common Mapping Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xem xét |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Thêm Employee vào `department.employees` nhưng FK không đổi | Chỉ sửa inverse collection, chưa sửa `employee.department` | Gán owning side và dùng helper đồng bộ hai phía. |
-| `mappedBy = "department_id"` báo lỗi | `mappedBy` nhận tên field Java, không phải cột SQL | Dùng `mappedBy = "department"`. |
-| Bị tạo thêm join table ngoài ý muốn | Mapping `@OneToMany` một chiều hoặc thiếu `mappedBy` so với thiết kế | Kiểm tra ownership và mapping cả hai phía. |
-| `department_id` không tồn tại | Sai `@JoinColumn(name)`, naming strategy hoặc schema | Xem SQL/DDL thực tế. |
-| Vi phạm `NOT NULL` khi insert | Field `department` null, hoặc SQL ghi null vào FK | Đồng bộ domain, `optional`, `nullable` và DDL. |
-| Vi phạm foreign key | Department không tồn tại hoặc chưa được persist hợp lệ | Kiểm tra target ID, transaction và thứ tự persist. |
-| Báo unsaved transient instance | Employee tham chiếu Department mới chưa lưu, không cascade | Persist parent phù hợp hoặc quản lý cascade theo miền. |
-| Xóa Employee kéo theo xóa Department | Cascade REMOVE/ALL cấu hình sai trên `@ManyToOne` | Bỏ cascade xóa từ child tới parent dùng chung. |
-| Không chuyển Employee giữa Department được | `orphanRemoval` hoặc helper xử lý tách child như xóa | Xem lại quyền sở hữu vòng đời child. |
-| Query tạo nhiều SELECT | EAGER/LAZY và fetch plan gây N+1 | Đo SQL; dùng join fetch, entity graph hoặc projection. |
-| Truy cập `getDepartment()` ngoài transaction bị lỗi lazy | Proxy chưa khởi tạo khi context đã đóng | Tải dữ liệu trong transaction/DTO. |
-| JSON lặp hoặc quá lớn | Serialize entity quan hệ hai chiều trực tiếp | DTO hoặc cấu hình serialization có chủ đích. |
-| `@JoinColumn(unique = true)` gây trùng khóa | Một Department chỉ được một Employee tham chiếu | Bỏ UNIQUE nếu nghiệp vụ là many-to-one. |
-| Có cả `departmentId` và `department` báo duplicated column | Hai mapping cùng ghi FK | Chỉ một mapping ghi; mapping còn lại read-only. |
-| Chỉ đổi collection inverse rồi mong Department version tăng | Inverse collection không phải nguồn cập nhật FK | Hiểu versioning của owner và chính sách concurrency. |
-| JPA mapping báo đúng nhưng DB còn cho FK null | Annotation chưa được migration thành `NOT NULL` | Kiểm tra schema và xử lý dữ liệu cũ. |
+| Adding Employee to `department.employees` leaves FK unchanged | Only modified the inverse collection, not `employee.department` | Assign the owning side and use bidirectional synchronization helpers. |
+| `mappedBy = "department_id"` fails | `mappedBy` takes a Java field name, not an SQL column | Use `mappedBy = "department"`. |
+| Unintended join table created | Unidirectional `@OneToMany` mapping or missing `mappedBy` compared to design | Check ownership and mappings on both sides. |
+| `department_id` does not exist | Wrong `@JoinColumn(name)`, naming strategy, or schema | Inspect actual SQL/DDL. |
+| `NOT NULL` violation on insert | `department` field is null, or SQL writes null to FK | Align domain logic, `optional`, `nullable`, and DDL. |
+| Foreign key violation | Department does not exist or has not been properly persisted | Check target ID, transaction, and persist order. |
+| Unsaved transient instance error | Employee references an unsaved new Department with no cascade | Persist the parent properly or manage cascade per domain rules. |
+| Deleting Employee also deletes Department | Improperly configured `REMOVE`/`ALL` cascade on `@ManyToOne` | Remove deletion cascade from child to shared parent. |
+| Cannot transfer Employee between Departments | `orphanRemoval` or helper treats detaching child as deletion | Re-examine child lifecycle ownership. |
+| Query emits many SELECTs | EAGER/LAZY and fetch plan cause N+1 | Measure SQL; use join fetch, entity graph, or projection. |
+| Accessing `getDepartment()` outside transaction fails with lazy error | Uninitialized proxy when context is closed | Load required data within transaction/DTO. |
+| Repeated or huge JSON | Directly serializing bidirectional entity relationships | Use DTOs or intentional serialization configuration. |
+| `@JoinColumn(unique = true)` causes duplicate key error | A Department can be referenced by only one Employee | Remove UNIQUE if the business relationship is many-to-one. |
+| Having both `departmentId` and `department` causes duplicated column error | Two mappings both write the FK | Keep only one writable mapping; make the other read-only. |
+| Changing inverse collection and expecting Department version to increment | Inverse collection is not the source of FK updates | Understand owner versioning and concurrency policy. |
+| JPA mapping looks right but DB still allows null FK | Annotations were not migrated to `NOT NULL` | Check schema and clean up legacy data. |
 
-## 29. Khi thêm `@ManyToOne` vào schema đã có
+## 29. When Adding `@ManyToOne` to an Existing Schema
 
-Giả sử ban đầu Employee không có Department. Muốn bổ sung quan hệ bắt buộc cần xử lý theo trình tự phù hợp:
+Suppose Employees originally had no Department. Adding a mandatory relationship requires an appropriate sequence:
 
-1. Thêm cột `department_id` với chiến lược tạm nullable khi dữ liệu cũ chưa được gán.
-2. Xác định Department hợp lệ cho các Employee cũ dựa trên nghiệp vụ.
-3. Backfill giá trị FK, kiểm tra orphan values.
-4. Thêm ràng buộc FOREIGN KEY và chuyển sang `NOT NULL` sau khi dữ liệu đã hợp lệ.
-5. Cập nhật entity `@ManyToOne(optional = false)` / `@JoinColumn(nullable = false)`, service và mọi luồng import dữ liệu.
-6. Kiểm soát thứ tự triển khai nếu nhiều phiên bản ứng dụng cùng truy cập một database.
+1. Add the `department_id` column initially nullable while legacy rows are unassigned.
+2. Determine valid Departments for existing Employees based on business rules.
+3. Backfill FK values and check for orphan values.
+4. Add the FOREIGN KEY constraint and alter to `NOT NULL` after data is valid.
+5. Update the entity with `@ManyToOne(optional = false)` / `@JoinColumn(nullable = false)`, services, and all import flows.
+6. Control deployment order if multiple application versions access the same database concurrently.
 
-Ví dụ SQL PostgreSQL:
+PostgreSQL SQL example:
 
 ```sql
 ALTER TABLE employees
 ADD COLUMN department_id BIGINT;
 
--- Backfill theo dữ liệu nghiệp vụ đã được kiểm chứng.
+-- Backfill based on verified business data.
 -- UPDATE employees SET department_id = ... WHERE ...;
 
 ALTER TABLE employees
@@ -1301,13 +1301,13 @@ ALTER TABLE employees
 ALTER COLUMN department_id SET NOT NULL;
 ```
 
-Nếu còn Employee có `department_id NULL`, bước cuối sẽ thất bại. Nếu `department_id` chứa ID không tồn tại, FK có thể thất bại. Thay đổi annotation Java không tự động sửa sạch dữ liệu lịch sử hoặc bảo đảm database hiện có đã tạo constraint.
+If any Employee still has `department_id NULL`, the final step will fail. If `department_id` contains a non-existent ID, the FK constraint will fail. Changing Java annotations does not automatically clean up historical data or guarantee existing databases have the constraint.
 
-Trong dự án sản xuất, migration bằng Flyway/Liquibase thường phù hợp hơn việc trông chờ chế độ schema update của provider cho mọi thay đổi.
+In production projects, migrations via Flyway/Liquibase are generally preferable to relying on the provider's schema-update mode for every change.
 
-## 30. Tư duy đọc một mapping `@ManyToOne`
+## 30. Mental Checklist When Reading a `@ManyToOne` Mapping
 
-Khi đọc code:
+When reading code:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1315,60 +1315,60 @@ Khi đọc code:
 private Team team;
 ```
 
-hãy tự trả lời theo thứ tự:
+answer in order:
 
-1. **Cái gì là bên nhiều?** Entity đang chứa field `team`: ví dụ `Member`.
-2. **Cái gì là bên một?** `Team` được tham chiếu.
-3. **Khóa ngoại nằm ở đâu?** Trong bảng của entity hiện tại, ví dụ `members.team_id`.
-4. **Ai là owning side?** Field `Member.team`.
-5. **Quan hệ bắt buộc hay tùy chọn?** Xem `optional` và schema `NOT NULL`; kiểm tra có khớp nghiệp vụ không.
-6. **Nếu có collection ở Team, mappedBy chỉ tới đâu?** `@OneToMany(mappedBy = "team")`.
-7. **Muốn đổi Team của Member thì sửa field nào?** Gán `member.team = targetTeam`; helper cập nhật collection nếu có hai chiều.
-8. **Ai quản lý vòng đời?** Xác định cascade, orphan removal và chính sách xóa độc lập với ownership.
-9. **Query có truy cập Team ở đâu?** Chọn fetch plan để tránh N+1 và lazy-access ngoài transaction.
-10. **Database có bảo vệ liên kết không?** Kiểm tra FK thực, nullability và index theo workload.
+1. **What is the many side?** The entity containing the `team` field: e.g., `Member`.
+2. **What is the one side?** The referenced `Team`.
+3. **Where does the foreign key live?** In the current entity's table, e.g., `members.team_id`.
+4. **Who is the owning side?** The `Member.team` field.
+5. **Is the relationship required or optional?** Check `optional` and schema `NOT NULL`; verify alignment with business rules.
+6. **If there is a collection on Team, what does `mappedBy` point to?** `@OneToMany(mappedBy = "team")`.
+7. **Which field changes a Member's Team?** Assign `member.team = targetTeam`; helpers update the collection if bidirectional.
+8. **Who manages the lifecycle?** Determine cascade, orphan removal, and deletion policies independently of ownership.
+9. **Where do queries access Team?** Choose a fetch plan to avoid N+1 and out-of-transaction lazy access.
+10. **Does the database protect the link?** Verify actual FK, nullability, and indexes according to workload.
 
-## 31. Các câu hỏi thường gặp
+## 31. Frequently Asked Questions
 
-### Có bắt buộc phải viết `@OneToMany` trong Team/Department không?
+### Is `@OneToMany` required in Team/Department?
 
-Không. `@ManyToOne` một chiều là mapping JPA hoàn chỉnh cho nhiều-về-một, sử dụng FK trong bảng bên nhiều. Collection inverse chỉ cần nếu muốn điều hướng từ bên một sang các child trong object model.
+No. Unidirectional `@ManyToOne` is a complete JPA mapping for many-to-one, using an FK in the many-side table. An inverse collection is only needed if you want to navigate from the one side to children in the object model.
 
-### `@OneToMany(mappedBy = "department")` có tự sinh cột FK không?
+### Does `@OneToMany(mappedBy = "department")` generate an FK column itself?
 
-Nó sử dụng mapping owning đã có ở `Employee.department`. Cột FK được xác định bởi `@JoinColumn` bên nhiều và schema database. Một `@OneToMany` một chiều không `mappedBy` có thể dẫn đến cấu trúc join table khác.
+It reuses the existing owning mapping at `Employee.department`. The FK column is defined by `@JoinColumn` on the many side and the database schema. A unidirectional `@OneToMany` without `mappedBy` can lead to a different join-table structure.
 
-### Nếu Employee đã managed, có cần gọi repository.save(employee) sau khi đổi Department?
+### If Employee is already managed, do I need to call `repository.save(employee)` after changing Department?
 
-Không bắt buộc chỉ để đồng bộ một thay đổi ở managed entity trong transaction. JPA có dirty checking và sẽ flush khi thích hợp. Với entity detached hoặc mới tạo, cần xử lý persist/merge/repository tương ứng.
+Not required merely to synchronize a change on a managed entity within a transaction. JPA performs dirty checking and flushes appropriately. For detached or newly created entities, handle persist/merge/repository calls accordingly.
 
-### Có nên dùng `CascadeType.ALL` ở `@ManyToOne`?
+### Should `CascadeType.ALL` be used on `@ManyToOne`?
 
-Thường không, đặc biệt khi bên một được nhiều child chia sẻ. Cascade REMOVE có thể cố xóa parent khi xóa child. Chỉ cấu hình cascade theo **quy tắc sở hữu vòng đời**, không theo sự thuận tiện khi gọi `persist`.
+Usually not, especially when the one side is shared by multiple children. Cascading REMOVE may try to delete the parent when deleting a child. Configure cascade strictly according to **lifecycle ownership rules**, not for convenience when calling `persist`.
 
-### `@ManyToOne` có phải luôn làm phát sinh JOIN khi đọc Employee?
+### Does `@ManyToOne` always trigger a JOIN when reading Employee?
 
-Không. JPA có thể chỉ cần FK để biểu diễn association và chỉ tải Department khi cần, hoặc eager-fetch tùy cấu hình. Dạng SQL phụ thuộc query, fetch mode và provider. Nếu cần Department trong một truy vấn cụ thể, fetch join/entity graph là công cụ phù hợp.
+No. JPA may only need the FK to represent the association and load Department only when needed, or eager-fetch depending on configuration. The SQL shape depends on the query, fetch mode, and provider. If Department is needed in a specific query, fetch join or entity graph is the right tool.
 
-### Có thể thay giá trị `department_id` bằng cách sửa trực tiếp `Department.id` không?
+### Can `department_id` be changed by directly modifying `Department.id`?
 
-Không nên. `Department.id` là danh tính của entity đích; thay ID của managed entity không phải cách chuyển Employee sang Department khác. Cách đúng là gán một **Department entity khác** vào `employee.department`.
+Do not do this. `Department.id` is the target entity's identity; changing the ID of a managed entity is not how an Employee is transferred to another Department. The right way is to assign a **different Department entity** to `employee.department`.
 
-### FK phải đánh index không?
+### Must FKs be indexed?
 
-Không phải mọi database tự tạo index trên FK. Nên đánh giá việc tạo index `employees.department_id` nếu ứng dụng thường lọc Employee theo Department hoặc cần hỗ trợ thao tác quan hệ ở quy mô lớn.
+Not every database automatically creates an index on an FK. Evaluate creating an index on `employees.department_id` if the application frequently filters Employees by Department or needs support for relationship operations at scale.
 
-### Nếu `department_id` nullable mà `optional = false` thì sao?
+### What if `department_id` is nullable while `optional = false`?
 
-Mapping đang biểu đạt ý đồ không thống nhất: JPA nói association bắt buộc, cột được mô tả là cho phép SQL NULL. Provider có thể xử lý metadata khác nhau, còn database có schema hiện hành riêng. Nên thống nhất cả hai với nghiệp vụ và constraint thực tế.
+The mapping expresses an inconsistent intent: JPA says the association is required, while the column is described as allowing SQL NULL. Providers may treat the metadata differently, and the database has its own live schema. Align both with business rules and actual constraints.
 
-### Nếu một Department bị xóa, Employee có tự động bị xóa?
+### If a Department is deleted, are Employees automatically deleted?
 
-Không phải mặc định. Việc đó phụ thuộc cascade JPA, `orphanRemoval`, hành vi `ON DELETE` của FK và logic service. Trong quan hệ Department–Employee thông thường, việc xóa cả nhân viên theo Department dễ là hành vi nghiệp vụ sai.
+Not by default. That depends on JPA cascade, `orphanRemoval`, the FK's `ON DELETE` behavior, and service logic. In a typical Department–Employee relationship, deleting all employees along with a Department is likely wrong business behavior.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-Ánh xạ `@ManyToOne` là cách tự nhiên để biểu diễn **phía nhiều đang giữ khóa ngoại** trong JPA:
+Mapping `@ManyToOne` is the natural way to represent **the many side holding the foreign key** in JPA:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -1376,19 +1376,19 @@ Không phải mặc định. Việc đó phụ thuộc cascade JPA, `orphanRemov
 private Department department;
 ```
 
-Một quan hệ hai chiều có thể bổ sung:
+A bidirectional relationship can add:
 
 ```java
 @OneToMany(mappedBy = "department")
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Từ hai khai báo này, hãy phân biệt rõ:
+From these two declarations, clearly distinguish:
 
-- **Owning side:** `Employee.department` quyết định giá trị FK của hàng Employee.
-- **Inverse side:** `Department.employees` giúp điều hướng và phải được giữ nhất quán trong bộ nhớ nếu ứng dụng dùng hai chiều.
-- **Persistence:** tạo/xóa entity là chuyện riêng; `persist`, cascade và `orphanRemoval` không đồng nghĩa với việc sở hữu khóa ngoại.
-- **Database:** `NOT NULL` bảo đảm FK không rỗng; `FOREIGN KEY` bảo đảm tham chiếu hợp lệ; index hỗ trợ truy vấn tùy workload.
-- **Query và transaction:** thay reference trong Java có thể dẫn tới `UPDATE` khi flush; fetch mode kiểm soát đọc; commit/rollback quyết định dữ liệu cuối cùng.
+- **Owning side:** `Employee.department` determines the Employee row's FK value.
+- **Inverse side:** `Department.employees` enables navigation and must be kept consistent in memory if the application uses both directions.
+- **Persistence:** creating/deleting entities is separate; `persist`, cascade, and `orphanRemoval` are not synonymous with owning the foreign key.
+- **Database:** `NOT NULL` ensures a non-empty FK; `FOREIGN KEY` ensures a valid reference; indexes support queries based on workload.
+- **Queries and transactions:** changing a reference in Java can lead to an `UPDATE` on flush; fetch mode controls reading; commit/rollback determines the final persisted data.
 
-Khi hiểu đúng **phía giữ FK**, bạn có thể giải thích vì sao gán `employee.department` sẽ cập nhật liên kết, vì sao chỉ sửa inverse collection có thể không ghi được FK, và vì sao cấu hình cascade hoặc fetch phải được quyết định độc lập với cách ánh xạ nhiều-về-một.
+When you properly understand **which side holds the FK**, you can explain why assigning `employee.department` updates the link, why modifying only the inverse collection may fail to write the FK, and why cascade or fetch configuration must be decided independently from the many-to-one mapping itself.

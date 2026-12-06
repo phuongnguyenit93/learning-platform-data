@@ -1,42 +1,42 @@
-# Stateful workload, persistent volume và phân bố pod theo miền sự cố
+# Stateful Workloads, Persistent Volumes, and Spreading Pods Across Failure Domains
 
-Một ứng dụng web stateless có thể tạo lại Pod ở bất kỳ node Kubernetes nào mà không cần mang dữ liệu cũ theo. RabbitMQ khác: broker có **node identity**, metadata của cluster, trạng thái queue/stream, dữ liệu message bền vững và các thành viên Raft cần tái sử dụng dữ liệu hợp lệ sau restart. Nếu Kubernetes thay Pod RabbitMQ bằng Pod mới có **volume rỗng**, đó không phải một “reschedule bình thường” đối với RabbitMQ node chứa dữ liệu. Nếu cả ba Pod của cluster được đặt trong **cùng một Availability Zone (AZ)**, mất AZ đó có thể khiến quorum queue ngừng hoạt động dù trên sơ đồ có ba RabbitMQ nodes.
+A stateless web application can recreate a Pod on any Kubernetes node without bringing old data along. RabbitMQ is different: the broker maintains **node identity**, cluster metadata, queue/stream state, durable message data, and Raft members that must reuse valid persisted data after restarts. If Kubernetes replaces a RabbitMQ Pod with a new Pod holding an **empty volume**, that is not a "normal reschedule" for a RabbitMQ node holding data. And if all three cluster Pods sit in the **same Availability Zone (AZ)**, losing that AZ halts quorum queues even though the diagram shows three RabbitMQ nodes.
 
-Bài thuộc chương **Triển khai** của module RabbitMQ, tập trung vào cách chọn **StatefulSet / RabbitMQ Cluster Operator**, **PersistentVolumeClaim (PVC) / PersistentVolume (PV) / StorageClass**, **pod anti-affinity / topology spread constraints**, và các quy trình vận hành nhằm phân bố RabbitMQ Pods qua miền sự cố (node, rack, AZ). Những quyết định này phải được hiểu cùng với exchange, queue, binding, routing, Java/Spring AMQP clients, publisher confirms, consumer ACK, retry/DLQ, quorum queue, giới hạn tải, bảo mật và cluster availability.
+This lesson belongs to the **Deployment** chapter of the RabbitMQ module and focuses on choosing **StatefulSet / RabbitMQ Cluster Operator**, **PersistentVolumeClaim (PVC) / PersistentVolume (PV) / StorageClass**, **pod anti-affinity / topology spread constraints**, and operational workflows to distribute RabbitMQ Pods across failure domains (nodes, racks, AZs). These decisions must align with exchanges, queues, bindings, routing, Java/Spring AMQP clients, publisher confirms, consumer ACKs, retry/DLQ, quorum queues, load limits, security, and cluster availability.
 
-> **Nguyên tắc:** Kubernetes có thể giữ danh tính Pod và gắn lại volume; RabbitMQ có thể replicate queue data khi dùng quorum queue/stream; scheduler có thể trải Pods qua nhiều AZ. **Không một tính năng đơn lẻ nào trong ba thứ đó đảm bảo không mất dữ liệu và luôn sẵn sàng.** Phải kết hợp **đúng queue type**, **đa số Raft**, **PV phù hợp topology**, **lịch bảo trì an toàn** và **khả năng phục hồi đã được kiểm thử**.
+> **Principle:** Kubernetes can preserve Pod identity and reattach volumes; RabbitMQ can replicate queue data via quorum queues/streams; the scheduler can spread Pods across AZs. **None of those three capabilities alone guarantees zero data loss and continuous availability.** You must combine **the right queue type**, **Raft majority**, **topology-matched PVs**, **safe maintenance schedules**, and **tested recovery**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao RabbitMQ cần **stateful workload** thay vì triển khai ba replicas bằng Deployment thông thường.
-2. Phân biệt **Pod restart**, **Pod recreation**, **Kubernetes node failure**, **storage failure**, **AZ outage** và **cluster-wide disaster**.
-3. Mô tả nhiệm vụ của **StatefulSet**, stable Pod identity, headless Service, Pod ordinal và PVC riêng của từng RabbitMQ node.
-4. Thiết kế StorageClass/PVC với `ReadWriteOnce`, `WaitForFirstConsumer`, volume topology, disk capacity/IOPS/latency và cơ chế restore.
-5. Viết manifest `RabbitmqCluster` ba nodes dùng RabbitMQ Cluster Operator, resource requests/limits, persistence, pod anti-affinity và topology spread.
-6. Tính **majority** của quorum queue, phân bố Pod/queue members qua ba AZ và phân tích trường hợp một AZ biến mất.
-7. Phân biệt **Pod placement** với **quorum queue replica placement**: ba pods trải ba AZ chưa bảo đảm mọi quorum queue có member ở đủ ba AZ.
-8. Cấu hình PodDisruptionBudget và bảo trì có nhận biết quorum; hiểu giới hạn của PDB trước sự cố bất ngờ.
-9. Tránh deadlock do ordered Pod startup/readiness khi cluster dùng Khepri/Raft; biết ý nghĩa `podManagementPolicy: Parallel`.
-10. Thực hiện kiểm tra/chaos drills có kiểm soát, phân biệt sự cố Pending PVC, Multi-Attach, disk full, OOM và thiếu quorum.
+1. Explain why RabbitMQ requires a **stateful workload** rather than a plain three-replica `Deployment`.
+2. Distinguish **Pod restart**, **Pod recreation**, **Kubernetes node failure**, **storage failure**, **AZ outage**, and **cluster-wide disaster**.
+3. Describe the roles of **StatefulSet**, stable Pod identity, headless Services, Pod ordinals, and dedicated PVCs per RabbitMQ node.
+4. Design StorageClasses/PVCs with `ReadWriteOnce`, `WaitForFirstConsumer`, volume topology, capacity/IOPS/latency, and restore mechanisms.
+5. Write a three-node `RabbitmqCluster` manifest using the RabbitMQ Cluster Operator with resource requests/limits, persistence, pod anti-affinity, and topology spread.
+6. Calculate quorum queue **majority**, spread Pods and queue members across three AZs, and analyze losing one AZ.
+7. Separate **Pod placement** from **quorum queue replica placement**: three Pods spread across three AZs do not guarantee every quorum queue has members in all three AZs.
+8. Configure PodDisruptionBudgets and quorum-aware maintenance, recognizing PDB limits during unexpected failures.
+9. Avoid ordered Pod startup/readiness deadlocks on Khepri/Raft clusters; understand `podManagementPolicy: Parallel`.
+10. Run controlled verification/chaos drills and distinguish `Pending` PVCs, `Multi-Attach`, full disks, OOMs, and lost quorum.
 
-## 2. Stateless Deployment và stateful RabbitMQ khác nhau thế nào?
+## 2. Stateless Deployments vs. Stateful RabbitMQ
 
-| Tiêu chí | HTTP service stateless | RabbitMQ broker node |
+| Criterion | Stateless HTTP Service | RabbitMQ Broker Node |
 |---|---|---|
-| Danh tính Pod | Thường có thể thay thế tự do | Node name/hostname và identity liên quan cluster membership |
-| Lưu trữ | Có thể dùng `emptyDir`/không volume | Cần **persistent data volume** khi lưu message/queue/metadata |
-| Khởi động từ data rỗng | Thường bình thường | Có thể bị xem là **node mới**, không tự nhận queue state cũ |
-| Scale số replicas | Thường tăng/giảm tương đối độc lập | Phải xét cluster membership, queue replicas, quorum |
-| Rolling restart | Dừng/start nhiều Pod có thể chịu được nếu app stateless | Mỗi lần dừng node phải kiểm tra **quorum-critical** |
-| Pod placement | Ưu tiên phân tải | Phân tải **và** phân tách failure domain/Raft members |
-| Mất một node | Request retry qua Pod khác | Clients reconnect; queue có hoạt động tùy replication/majority |
-| Dữ liệu bền vững | Thường nằm ở database bên ngoài | Nằm trong queue/stream data trên disks của RabbitMQ nodes |
+| Pod identity | Usually freely interchangeable | Node name/hostname and identity tied to cluster membership |
+| Storage | Can use `emptyDir`/no volume | Needs **persistent data volume** for messages/queues/metadata |
+| Booting with empty data | Usually normal | Treated as a **new node**, failing to adopt old queue state |
+| Scaling replicas | Generally independent up/down | Must account for cluster membership, queue replicas, quorum |
+| Rolling restarts | Multiple Pods can stop/start freely | Every node stop must check **quorum-critical** status |
+| Pod placement | Load spreading | Load spreading **plus** separating failure domains/Raft members |
+| Losing one node | Requests retry to another Pod | Clients reconnect; queue availability depends on replication/majority |
+| Durable state | Lives in external databases | Lives in queue/stream data on RabbitMQ nodes' disks |
 
-**Replica của StatefulSet không phải replica của từng message.** Ba Pod RabbitMQ không tự tạo ba bản message của **classic queue**. Muốn queue data replicated, cần **quorum queue** hoặc **stream/partitioned stream** với số member được cấu hình đúng.
+**StatefulSet replicas are not message replicas.** Three RabbitMQ Pods do not replicate messages for a **classic queue**. Replicated queue data requires **quorum queues** or **streams/partitioned streams** configured with the right member count.
 
-### Luồng kết hợp giữa Kubernetes và RabbitMQ
+### How Kubernetes and RabbitMQ Fit Together
 
 ```mermaid
 flowchart TB
@@ -56,47 +56,47 @@ flowchart TB
   Q --> P2
 ```
 
-Sơ đồ minh họa lý tưởng cho **một queue ba members**, không phải cam kết rằng operator luôn phân phối mọi queue đúng ba AZ. Điều này phải được **kiểm tra thực tế**.
+This diagram shows the ideal layout for **one three-member queue**, not a guarantee that the operator places every queue across all three AZs. That must be **verified directly**.
 
-## 3. Các miền sự cố: Pod, host, disk, AZ, region
+## 3. Failure Domains: Pod, Host, Disk, AZ, Region
 
-**Failure domain** là phạm vi các thành phần có thể cùng ngừng hoạt động vì một sự cố chung. Việc scheduler đặt ba pods lên ba host nhưng cùng một rack/nguồn điện/AZ vẫn để lại rủi ro chung.
+A **failure domain** is the blast radius of components that can fail together from a single shared fault. Putting three Pods on three hosts sharing one rack, power feed, or AZ still leaves a shared single point of failure.
 
-| Miền sự cố | Ví dụ | Cách giảm rủi ro |
+| Failure Domain | Examples | Mitigation |
 |---|---|---|
-| **Container/Pod** | Process crash, OOMKilled, liveness restart | StatefulSet, health checks hợp lý, memory sizing |
-| **Host/Kubernetes node** | Kernel panic, mất máy ảo, kubelet down | Pod anti-affinity theo hostname, volume có thể reattach |
-| **PV/disk** | Disk fault, full, CSI attach/mount error | Durable storage, disk metrics, backup, replica data |
-| **Rack/host group** | Switch/nguồn chung bị mất | Spreading theo nhãn rack/failure domain |
-| **Availability Zone** | Mất AZ/các node và zonal block disks | Phân bố pods **và quorum members** trên ≥3 AZ |
-| **Region** | Mất toàn vùng cloud | Multi-region DR bằng cluster riêng/Federation/Shovel/outbox/replay |
-| **Control plane/CSI** | Scheduler hoặc controller không sẵn | Pod đang chạy có thể tiếp tục, nhưng reschedule/attach bị trì hoãn |
+| **Container/Pod** | Process crash, `OOMKilled`, liveness restart | StatefulSet, sensible health checks, memory sizing |
+| **Host/Kubernetes node** | Kernel panic, VM loss, kubelet down | Hostname pod anti-affinity, reattachable volumes |
+| **PV/disk** | Disk fault, full disk, CSI attach/mount error | Durable storage, disk metrics, backups, replica data |
+| **Rack/host group** | Shared switch/power loss | Spread across rack/failure-domain labels |
+| **Availability Zone** | Loss of AZ, worker nodes, and zonal block disks | Spread Pods **and quorum members** across ≥3 AZs |
+| **Region** | Entire cloud region outage | Multi-region DR with separate clusters/Federation/Shovel/outbox/replay |
+| **Control plane/CSI** | Scheduler or controller unavailable | Running Pods continue, yet rescheduling/attaching stalls |
 
-**Tách Pods ra ba AZ không tự tạo “regional storage”.** Với nhiều CSI block volumes, mỗi PV là **zonal**: chỉ gắn được với nodes trong AZ của PV. Khi AZ-a chết, Pod ordinal 0 có thể **không** gắn lại chính PV-a sang AZ-b. Hệ thống tồn tại nhờ **hai RabbitMQ replicas còn ở AZ-b/c**, không phải vì kube-scheduler có thể mang mọi disk đi bất kỳ đâu.
+**Splitting Pods across three AZs does not create "regional storage."** With most CSI block volumes, each PV is **zonal**: it only attaches to nodes in that PV's AZ. When AZ-a goes down, Pod ordinal 0 **cannot** reattach PV-a inside AZ-b. The system survives thanks to the **two surviving RabbitMQ replicas in AZ-b/c**, not because kube-scheduler can drag disks across zones.
 
-### Vì sao hai AZ không đủ để chịu mất một AZ theo mọi phía?
+### Why Two AZs Cannot Survive Losing Any Single AZ
 
-Nếu cluster có ba RabbitMQ nodes mà đặt phân bố **2 pods ở AZ-a, 1 pod ở AZ-b**:
+If a three-node cluster places **2 Pods in AZ-a and 1 Pod in AZ-b**:
 
 ```text
 AZ-a: rabbit-0, rabbit-1 (2 votes)
 AZ-b: rabbit-2           (1 vote)
 
-Mất AZ-b -> còn 2/3: có thể còn majority.
-Mất AZ-a -> còn 1/3: mất majority.
+Lose AZ-b -> 2/3 left: majority survives.
+Lose AZ-a -> 1/3 left: majority lost.
 ```
 
-Hai AZ có cấu trúc bất đối xứng về quorum. Nếu yêu cầu **chịu mất bất kỳ một AZ**, thiết kế thực tế là **ba AZ**, đặt queue members độc lập trên ba AZ, giữ kết nối/latency phù hợp RabbitMQ cluster.
+Two AZs create asymmetric quorum risk. Surviving the loss of **any single AZ** requires **three AZs**, placing queue members across all three while keeping inter-AZ latency acceptable for RabbitMQ clustering.
 
-## 4. Quorum majority tính theo queue members, không theo Kubernetes replicas
+## 4. Quorum Majority Depends on Queue Members, Not Kubernetes Replicas
 
-Quorum queue (và những RabbitMQ replicated features dùng Raft) yêu cầu majority:
+Quorum queues (and Raft-based RabbitMQ features) require majority:
 
 \[
 \operatorname{majority}(N) = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-| Queue member count | Majority | Có thể mất bao nhiêu member mà vẫn giữ majority |
+| Queue Member Count | Majority | Failed Members Tolerated While Keeping Majority |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -105,7 +105,7 @@ Quorum queue (và những RabbitMQ replicated features dùng Raft) yêu cầu ma
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-Một **cluster 5 nodes** có thể có quorum queue với **chỉ ba members**. Mất hai nodes chứa members của queue đó khiến queue không có majority, dù ba node khác còn chạy. Luôn kiểm tra **member placement/leader** của từng queue:
+A **five-node cluster** can host a quorum queue with **only three members**. Losing the two nodes holding members of that queue strips its majority even though three other nodes remain up. Always verify **member placement/leaders** per queue:
 
 ```bash
 rabbitmq-diagnostics cluster_status
@@ -113,66 +113,66 @@ rabbitmq-queues quorum_status -p / orders.created.q
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-**Không giảm member count của quorum queue chỉ để giảm disk/network cost nếu SLO yêu cầu HA.** Mỗi quorum queue member có dữ liệu và nhật ký Raft riêng; không phải mọi queue có ba replicas chỉ vì `RabbitmqCluster.spec.replicas: 3`.
+**Never shrink a quorum queue's member count solely to cut disk/network cost when SLOs demand HA.** Each quorum queue member maintains its own data and Raft logs; not every queue automatically gets three replicas just because `RabbitmqCluster.spec.replicas: 3`.
 
-### Khi node leader chết
+### When a Leader Node Fails
 
-Nếu queue có ba members trên ba AZ và mất AZ chứa leader, hai followers còn lại có thể bầu leader mới; có khoảng gián đoạn ngắn cho publish/deliver. Publisher chưa nhận confirm lúc mất connection có outcome **UNKNOWN**; consumer chưa ACK có thể redeliver. Ứng dụng Java/Spring AMQP cần **connection recovery**, publisher confirms/returns, durable outbox và consumer idempotency, không coi Kubernetes “đã restart Pod” là bằng chứng message được xử lý exactly once.
+If a queue has three members across three AZs and the leader's AZ fails, the remaining two followers elect a new leader after a brief pause in publishes/deliveries. Publishers awaiting confirms at disconnect receive an **UNKNOWN** outcome; unacked consumers may receive redeliveries. Java/Spring AMQP apps need **connection recovery**, publisher confirms/returns, durable outboxes, and consumer idempotency—never treat Kubernetes "restarted the Pod" as proof of exactly-once processing.
 
-## 5. Vì sao StatefulSet phù hợp RabbitMQ?
+## 5. Why `StatefulSet` Fits RabbitMQ
 
-Kubernetes `StatefulSet` cung cấp:
+A Kubernetes `StatefulSet` provides:
 
-- **Stable ordinal identity**: ví dụ `rmq-server-0`, `rmq-server-1`, `rmq-server-2`.
-- **Stable network identity**: headless Service cho DNS ổn định của Pod/peer-discovery.
-- **Stable storage association**: một PVC trên mỗi ordinal, gắn lại khi Pod được tạo lại nếu volume còn hợp lệ.
-- **Deployment/rolling lifecycle** có quản lý thứ tự, nhưng với RabbitMQ/Khepri cần lưu ý cơ chế startup bên dưới.
+- **Stable ordinal identity:** e.g., `rmq-server-0`, `rmq-server-1`, `rmq-server-2`.
+- **Stable network identity:** headless Service supplying stable Pod/peer-discovery DNS.
+- **Stable storage association:** one PVC per ordinal, reattached when the Pod recreates if the volume remains intact.
+- **Managed lifecycle ordering**, though RabbitMQ/Khepri requires attention to startup ordering below.
 
-Pod `server-1` bị xóa và recreate vẫn là `server-1`, cố gắng gắn lại PVC của ordinal 1. Đây là **cơ chế Kubernetes**, không phải RabbitMQ tự phục hồi toàn bộ data nếu PV bị mất/format hoặc thiếu quorum.
+If Pod `server-1` is deleted and recreated, it keeps name `server-1` and reattaches ordinal 1's PVC. That is **Kubernetes orchestration**, not automatic RabbitMQ data healing if the PV was lost/formatted or quorum was broken.
 
-### Vì sao không dùng Deployment + shared RWX volume cho ba brokers?
+### Why Never Use `Deployment` + Shared RWX Volume for Three Brokers?
 
 ```text
-Không nên:
+Avoid:
   Deployment replicas=3
-  /var/lib/rabbitmq = cùng một NFS/RWX directory cho mọi Pod
+  /var/lib/rabbitmq = one shared NFS/RWX directory across all Pods
 
-Đúng hướng:
+Right approach:
   StatefulSet / Cluster Operator replicas=3
-  server-0 -> PVC-0 -> data của node 0
-  server-1 -> PVC-1 -> data của node 1
-  server-2 -> PVC-2 -> data của node 2
+  server-0 -> PVC-0 -> node 0 data
+  server-1 -> PVC-1 -> node 1 data
+  server-2 -> PVC-2 -> node 2 data
 ```
 
-**Không mount cùng một RabbitMQ data directory vào nhiều broker processes.** Mỗi node phải sở hữu **data path độc lập**; chia sẻ cùng file-system tree làm hỏng tính toàn vẹn dữ liệu. Nếu dùng storage có RWX capability, vẫn không dùng cùng directory làm shared message store giữa các nodes.
+**Never mount the same RabbitMQ data directory into multiple broker processes.** Each node must own an **independent data path**; sharing a filesystem tree corrupts data integrity. Even on RWX-capable storage, never share one message-store directory between nodes.
 
-## 6. RabbitMQ Cluster Operator: nên ưu tiên khi dùng Kubernetes
+## 6. RabbitMQ Cluster Operator: Preferred on Kubernetes
 
-**RabbitMQ Cluster Kubernetes Operator** quản lý `RabbitmqCluster` custom resource và tạo/cập nhật StatefulSet, Services, Secret/Config, peer discovery, lifecycle và một số guardrails. Các resource sinh bởi operator nên được **điều chỉnh thông qua custom resource**, tránh `kubectl edit statefulset` trực tiếp vì reconcile có thể ghi đè thay đổi.
+The **RabbitMQ Cluster Kubernetes Operator** reconciles the `RabbitmqCluster` CR to create/update StatefulSets, Services, Secrets/Configs, peer discovery, lifecycle hooks, and guardrails. Adjust operator-managed resources **through the custom resource**, avoiding direct `kubectl edit statefulset` calls that reconciliation will overwrite.
 
-| Hạng mục | Operator xử lý/hỗ trợ | Vẫn cần người vận hành |
+| Area | Operator Handles / Assists | Still Owned by Operators |
 |---|---|---|
-| Stable identity/StatefulSet | Sinh StatefulSet, headless Service | Kiểm tra DNS, version, node startup |
+| Stable identity/StatefulSet | Generates StatefulSet, headless Service | Verifying DNS, versions, node startup |
 | Persistence | `spec.persistence.storageClassName/storage` | StorageClass, IOPS, disk quotas, snapshots |
-| Replicas | `spec.replicas` | Chọn 3/5 nodes và quorum topology |
+| Replicas | `spec.replicas` | Choosing 3/5 nodes and quorum topology |
 | Resource limits | `spec.resources.requests/limits` | Workload sizing, memory high-watermark |
-| Pod placement | `spec.affinity`, advanced `spec.override` | Thiết kế AZ constraints, label selectors |
-| PreStop/rolling lifecycle | Có quorum-aware protections theo version | Kiểm tra status trước maintenance, tránh force-delete |
-| Monitoring | RabbitMQ Prometheus plugin thường được bật | Scrape từng Pod, alerts, runbooks |
-| Certificates/auth | Có TLS/Secret options | PKI rotation, least privilege, network policies |
+| Pod placement | `spec.affinity`, advanced `spec.override` | Designing AZ constraints, label selectors |
+| PreStop/rolling lifecycle | Version-dependent quorum-aware protections | Pre-maintenance status checks, avoiding force-deletes |
+| Monitoring | Typically enables RabbitMQ Prometheus plugin | Per-Pod scraping, alerts, runbooks |
+| Certificates/auth | TLS/Secret options | PKI rotation, least privilege, NetworkPolicies |
 
-**Phiên bản quan trọng:** RabbitMQ 4.3+ dùng **Khepri/Raft** cho metadata store, không còn Mnesia partition strategies như `pause_minority`/`autoheal`. Có trang operator/hướng dẫn cũ còn ví dụ `cluster_partition_handling=pause_minority`; **không copy cấu hình đó vào 4.3+**. Kiểm tra tương thích **RabbitMQ broker version + Operator version + Kubernetes version/CRD** trước khi triển khai.
+**Critical version note:** RabbitMQ 4.3+ uses **Khepri/Raft** for metadata, replacing Mnesia partition strategies like `pause_minority`/`autoheal`. Older operator pages still show `cluster_partition_handling=pause_minority`; **do not copy that setting into 4.3+**. Always verify **RabbitMQ broker version + Operator version + Kubernetes version/CRD** compatibility before deploying.
 
-## 7. Manifest tham khảo: RabbitmqCluster ba Pod, ba AZ
+## 7. Reference Manifest: Three-Pod, Three-AZ `RabbitmqCluster`
 
-Giả định **trước khi áp dụng**:
+Assumptions **before applying**:
 
-- Cluster Kubernetes đã cài **RabbitMQ Cluster Operator** và CRD `rabbitmq.com/v1beta1` tương thích.
-- Namespace `messaging` đã tồn tại.
-- Có **ba AZ khả dụng**, mỗi AZ có Kubernetes workers đủ CPU/RAM và node label `topology.kubernetes.io/zone` chính xác.
-- Có StorageClass `rabbitmq-zonal-ssd` dùng CSI block storage bền vững và có hỗ trợ `WaitForFirstConsumer` (xem mục 8).
-- Resource limits phù hợp sizing từ tải thật; ví dụ 4 GiB RAM là **demo capacity**, không phải khuyến nghị áp cho mọi broker.
-- Đã có chính sách TLS, image pinning, secret management, network policy, backup và monitoring riêng cho production.
+- Kubernetes cluster has the **RabbitMQ Cluster Operator** and matching `rabbitmq.com/v1beta1` CRD installed.
+- Namespace `messaging` exists.
+- **Three AZs** have worker nodes with enough CPU/RAM and accurate `topology.kubernetes.io/zone` node labels.
+- StorageClass `rabbitmq-zonal-ssd` uses durable CSI block storage supporting `WaitForFirstConsumer` (see section 8).
+- Resource limits fit real load sizing; 4 GiB RAM here is a **demo capacity**, not a universal recommendation.
+- Separate production policies cover TLS, image pinning, secret management, NetworkPolicies, backups, and monitoring.
 
 ```yaml
 apiVersion: rabbitmq.com/v1beta1
@@ -195,7 +195,7 @@ spec:
       cpu: "4000m"
       memory: 4Gi
 
-  # Không đặt hai RabbitMQ Pod cùng một Kubernetes host.
+  # Never schedule two RabbitMQ Pods on the same Kubernetes host.
   affinity:
     podAntiAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -204,8 +204,8 @@ spec:
               app.kubernetes.io/name: orders-rmq
           topologyKey: kubernetes.io/hostname
 
-  # Advanced override: cần kiểm tra CRD + Pod labels thực tế.
-  # Với ba AZ đủ điều kiện, phân bố Pod tối đa lệch 1.
+  # Advanced override: verify CRD + actual Pod labels.
+  # Across three eligible AZs, Pod spread skew stays at most 1.
   override:
     statefulSet:
       spec:
@@ -221,41 +221,41 @@ spec:
                     app.kubernetes.io/name: orders-rmq
 ```
 
-**Đây là mẫu kiến trúc/manifest để review, không phải một file áp dụng mù quáng.** `spec.override.statefulSet` là chức năng nâng cao của operator; override sai cấu trúc hoặc đè các field do operator quản lý có thể làm cluster không hoạt động. Hãy kiểm tra CRD/operator đang cài, các Pod labels thực tế và rendered StatefulSet. Không thêm lại `nodeName` cố định cho Pods vì làm mất lợi ích scheduler/volume binding.
+**This is an architectural sample for review, not a file to apply blindly.** `spec.override.statefulSet` is an advanced operator feature; mis-structuring it or overwriting operator-managed fields can break the cluster. Check your installed CRD/operator, actual Pod labels, and rendered StatefulSet. Never hardcode `nodeName` on Pods, as that defeats scheduler and volume-binding checks.
 
-### Vì sao vừa anti-affinity theo host, vừa spread theo zone?
+### Why Use Both Host Anti-Affinity and Zone Topology Spread?
 
-| Quy tắc | Mục tiêu | Khi thiếu capacity |
+| Rule | Goal | When Capacity Is Missing |
 |---|---|---|
-| Required pod anti-affinity theo `kubernetes.io/hostname` | Không đặt hai RabbitMQ Pods trên cùng host | Pod có thể Pending |
-| Topology spread `topology.kubernetes.io/zone`, `maxSkew: 1` | Trải gần đều trên các AZ | Scheduler có thể Pending với `DoNotSchedule` |
-| `minDomains: 3` | Yêu cầu đủ **ba miền đủ điều kiện** để giữ mức phân tán dự kiến | Khi chỉ còn hai AZ eligible, Pod mới có thể Pending |
-| Resource requests | Bảo đảm Kubernetes chỉ chọn node đủ tài nguyên xin cấp | Pod Pending nếu cluster thiếu CPU/RAM |
-| CSI PV topology | Data volume gắn theo AZ phù hợp | Pod Pending/PVC Pending hoặc attach fail khi zone không khớp |
+| Required pod anti-affinity on `kubernetes.io/hostname` | Never place two RabbitMQ Pods on one host | Pod stays `Pending` |
+| Topology spread on `topology.kubernetes.io/zone`, `maxSkew: 1` | Distribute evenly across AZs | Scheduler keeps Pod `Pending` with `DoNotSchedule` |
+| `minDomains: 3` | Require **three eligible domains** to maintain intended spread | If only two AZs are eligible, new Pod stays `Pending` |
+| Resource requests | Ensure Kubernetes picks nodes with enough reserved capacity | Pod stays `Pending` if cluster lacks CPU/RAM |
+| CSI PV topology | Bind data volumes inside matching AZs | Pod/PVC stays `Pending` or attach fails on zone mismatch |
 
-**Trade-off quan trọng:** Hard constraints có thể **giữ Pod ở trạng thái Pending** thay vì nhét tất cả replicas vào một AZ rồi tạo cảm giác HA giả. Với broker đang chạy khi một AZ mất, mục tiêu có thể là giữ 2/3 members hoạt động và **không cưỡng ép dựng node thứ ba trong vùng không có PV phù hợp**. Cần quyết định khi nào giữ safety vs khi nào thực hiện quy trình khôi phục thành viên bị mất.
+**Important trade-off:** Hard constraints intentionally **hold Pods in `Pending`** rather than cramming all replicas into one AZ and faking HA. During an AZ outage while running, keeping 2/3 members alive and **refusing to spin up the third node where no matching PV belongs** can be safer. Decide explicitly when safety wins versus when to run lost-member recovery.
 
-### Làm sao kiểm tra selector đúng?
+### How to Verify Selectors Match
 
 ```bash
 kubectl -n messaging get pods --show-labels
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
 kubectl -n messaging get statefulsets -o wide
 
-# Xem topology constraints và podManagementPolicy
-# trên StatefulSet thật do operator tạo:
+# Inspect topology constraints and podManagementPolicy
+# on the live operator-managed StatefulSet:
 kubectl -n messaging get statefulset orders-rmq-server -o yaml
 ```
 
-Tên StatefulSet theo naming convention thường là `orders-rmq-server`, nhưng **xác minh từ resource thực tế** thay vì giả định mọi operator version dùng đúng một tên. Label selector `app.kubernetes.io/name: orders-rmq` cũng phải **khớp labels của RabbitMQ Pods**: nếu sai, anti-affinity/spread coi như không áp dụng.
+StatefulSet names commonly follow `orders-rmq-server`, yet **check the live resource** rather than assuming every operator version names it identically. Label selector `app.kubernetes.io/name: orders-rmq` must **match the RabbitMQ Pod labels**: if wrong, anti-affinity/spread silently do nothing.
 
-## 8. StorageClass: chọn PV theo topology của Pod
+## 8. StorageClass: Matching PV Provisioning to Pod Topology
 
-Kubernetes có ba đối tượng khác nhau:
+Kubernetes separates three objects:
 
-- **StorageClass:** chính sách/provisioner, hiệu năng, encryption, topology binding, reclaim policy.
-- **PVC:** lời yêu cầu storage có capacity và access mode (thường riêng mỗi StatefulSet ordinal).
-- **PV:** volume thực tế được CSI/provisioner cấp và Kubernetes bind với PVC, có node affinity/topology.
+- **StorageClass:** provisioner/policy, performance tier, encryption, topology binding, reclaim policy.
+- **PVC:** storage claim with requested size and access mode (normally one per StatefulSet ordinal).
+- **PV:** real volume provisioned by CSI and bound to the PVC with node/zone affinity.
 
 ```mermaid
 flowchart LR
@@ -265,16 +265,16 @@ flowchart LR
     PV --> CSI["Cloud CSI / disk in AZ-b"]
 ```
 
-### WaitForFirstConsumer có ý nghĩa gì?
+### What Does `WaitForFirstConsumer` Do?
 
-Nếu `volumeBindingMode: Immediate`, provisioner có thể cấp một zonal disk **trước khi scheduler biết** Pod cần ở AZ nào; sau đó PVC/PV bị ràng buộc ở AZ-a nhưng Pod bị anti-affinity/spread đòi AZ-b → **không schedule được**.
+With `volumeBindingMode: Immediate`, the provisioner may create a zonal disk **before the scheduler picks** which AZ the Pod will run in; the PVC/PV ends up pinned to AZ-a while anti-affinity/spread demands AZ-b → **Pod cannot schedule**.
 
-Với `WaitForFirstConsumer`, Kubernetes trì hoãn binding/provisioning đến khi biết Pod đầu tiên sử dụng PVC và các yêu cầu scheduling tương ứng. CSI có thể cấp volume ở **AZ Pod sẽ chạy**. Điều này giảm tình huống **PVC và Pod topology mâu thuẫn ngay lần đầu khởi tạo**, không loại bỏ ràng buộc AZ của volume sau này.
+With `WaitForFirstConsumer`, Kubernetes delays volume binding/provisioning until the first Pod using that PVC is scheduled under all constraints. CSI then provisions the volume in the **exact AZ where the Pod runs**. This prevents **initial Pod vs. PV topology conflicts**, though volumes remain AZ-bound afterward.
 
-Ví dụ **riêng AWS EBS CSI**, chỉ khi môi trường đã cài đúng CSI driver và chính sách cloud account cho phép:
+Example **specifically for AWS EBS CSI**, valid only where that CSI driver and cloud IAM policies exist:
 
 ```yaml
-# Demo hạ tầng dành cho AWS EBS, không portable sang mọi cloud.
+# AWS EBS infrastructure demo, not portable across clouds.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -288,9 +288,9 @@ allowVolumeExpansion: true
 volumeBindingMode: WaitForFirstConsumer
 ```
 
-Ở GKE/Azure/on-premise, cần thay đúng provisioner và parameters tương ứng; **không copy `ebs.csi.aws.com` lên cluster không dùng AWS**. `reclaimPolicy: Retain` giúp PV không bị tự động xoá khi PVC được xóa, nhưng tạo **gánh nặng xử lý/thu hồi thủ công và chi phí cloud**; chọn Retain/Delete phải theo chính sách dữ liệu của tổ chức. Đây là chính sách của **PV sau khi claim được giải phóng**, không phải cơ chế backup.
+On GKE/Azure/on-prem, substitute your matching provisioner and parameters; **never copy `ebs.csi.aws.com` onto non-AWS clusters**. `reclaimPolicy: Retain` keeps PVs from auto-deleting when claims are deleted, yet creates **manual cleanup work and ongoing cloud bills**; choose Retain/Delete per organizational data policy. It governs **PV retention after claim release**, not backups.
 
-### Kiểm tra bằng CLI
+### CLI Inspection
 
 ```bash
 kubectl get storageclass
@@ -301,100 +301,100 @@ kubectl -n messaging describe pvc <pvc-name>
 kubectl get pv <pv-name> -o yaml
 ```
 
-Khi `PVC Pending`, xem **Events** và `StorageClass.volumeBindingMode` trước khi xử lý. Với `WaitForFirstConsumer`, PVC Pending trong thời gian scheduler chưa chọn được node **có thể là trạng thái chờ hợp lý**, không nhất thiết là CSI đã lỗi. Khi Pod không schedule do thiếu AZ/CPU/anti-affinity, PVC cũng có thể chờ theo.
+When a PVC is `Pending`, inspect **Events** and `StorageClass.volumeBindingMode` before intervening. Under `WaitForFirstConsumer`, a PVC staying `Pending` while the Pod awaits scheduling **is normal**, not necessarily a CSI failure. If the Pod cannot schedule due to missing AZs/CPU/anti-affinity, the PVC waits too.
 
-## 9. Access modes: RWO, RWOP, RWX và giới hạn Multi-Attach
+## 9. Access Modes: RWO, RWOP, RWX, and `Multi-Attach` Limits
 
-| Access mode | Ý nghĩa Kubernetes | Có phù hợp RabbitMQ data path không? |
+| Access Mode | Kubernetes Meaning | Suitable for RabbitMQ Data Path? |
 |---|---|---|
-| `ReadWriteOnce (RWO)` | Volume có thể được mount read-write bởi **một node tại một thời điểm** | Phổ biến cho một broker data disk/PVC |
-| `ReadWriteOncePod (RWOP)` | Với CSI hỗ trợ, chỉ một **Pod** sử dụng volume | Có thể tăng chặt chẽ ownership, phải kiểm tra driver |
-| `ReadWriteMany (RWX)` | Nhiều nodes có thể mount read-write | **Không** có nghĩa nhiều RabbitMQ nodes được dùng chung một data directory |
-| `ReadOnlyMany (ROX)` | Nhiều nodes mount read-only | Không phù hợp data path có write |
+| `ReadWriteOnce (RWO)` | Volume can be mounted read-write by **one node at a time** | Common for a single broker data disk/PVC |
+| `ReadWriteOncePod (RWOP)` | With CSI support, only **one Pod** can mount the volume | Stricter ownership; verify driver support |
+| `ReadWriteMany (RWX)` | Multiple nodes can mount read-write | **Never** share one data directory across multiple RabbitMQ nodes |
+| `ReadOnlyMany (ROX)` | Multiple nodes mount read-only | Unsuitable for writable broker data paths |
 
-**RWO không đồng nghĩa “một Pod”**: về định nghĩa, một volume RWO có thể được nhiều Pods cùng mount nếu các Pods ấy ở **cùng node**. Do đó vẫn cần mỗi RabbitMQ node một PVC/data directory. RWOP chặt hơn, nhưng chỉ dùng khi Kubernetes/CSI driver đáp ứng.
+**RWO does not mean "single Pod"**: by definition, multiple Pods scheduled on the **same node** can mount the same RWO volume. Every RabbitMQ node still needs its own PVC/data directory. RWOP is stricter when Kubernetes/CSI supports it.
 
-### Multi-Attach và volume fencing
+### `Multi-Attach` and Volume Fencing
 
-Tình huống:
+Scenario:
 
-1. Pod `server-0` chạy trên host A, PVC gắn cloud disk vào A.
-2. Host A mất liên lạc với control plane nhưng process RabbitMQ **có thể vẫn chạy**.
-3. Scheduler muốn tạo Pod `server-0` trên host B, nhưng disk đang attached ở A.
-4. CSI trả lỗi **Multi-Attach** hoặc chờ detach/fencing.
+1. Pod `server-0` runs on host A with a cloud disk attached to A.
+2. Host A loses contact with the control plane while the RabbitMQ process **may still be running**.
+3. The scheduler tries starting replacement Pod `server-0` on host B, yet the disk remains attached to A.
+4. CSI returns **`Multi-Attach`** or waits for detach/fencing.
 
-Đây là **cơ chế bảo vệ** tránh hai máy cùng ghi lên một volume, không phải lý do để force-detach bằng mọi giá. Nếu host A chưa thực sự bị fencing, cưỡng ép reattach disk sang B có thể gây **hai writers/data corruption**. Quy trình cần xác minh host cũ đã ngừng ghi, làm theo CSI/cloud fencing và runbook của platform team.
+This is a **safety mechanism** preventing split-brain dual writes to one volume, not a cue to force-detach recklessly. If host A is not fenced yet, forcing reattach to B risks **two writers corrupting data**. Verify the old host stopped writing and follow CSI/cloud fencing and platform runbooks.
 
-### Local PV khác zonal cloud block PV
+### Local PVs vs. Zonal Cloud Block PVs
 
-- **Zonal cloud block PV:** thường có thể chuyển giữa **hosts cùng AZ** nếu volume được detach/reattach an toàn, không chuyển tự do sang AZ khác.
-- **Local PV:** dữ liệu vật lý gắn với một host cụ thể; khi host mất, Pod có thể không tìm được node khác đủ điều kiện để mount chính PV ấy.
-- **Network/RWX filesystem:** có mô hình availability khác, nhưng latency/fsync/locking semantics cần kiểm thử kỹ; đừng dùng shared RWX directory để thay replicated quorum queue.
-- **ephemeral/emptyDir:** phù hợp CI/demo không yêu cầu giữ data, **không** là lựa chọn mặc định cho production persistent RabbitMQ.
+- **Zonal cloud block PVs:** can usually reattach across **hosts in the same AZ** after safe detach/fencing, never freely across AZs.
+- **Local PVs:** physically tied to one host; if that host dies, the Pod cannot mount that PV elsewhere.
+- **Network/RWX filesystems:** have distinct availability models, yet fsync/latency/locking must be tested thoroughly; never substitute a shared RWX folder for quorum queues.
+- **ephemeral/`emptyDir`:** fine for disposable CI/demos, **never** default for persistent production RabbitMQ.
 
-## 10. Dung lượng, IOPS và disk latency quan trọng hơn “100Gi” đơn thuần
+## 10. Capacity, IOPS, and Disk Latency Matter More Than Just "100Gi"
 
-PVC `100Gi` chỉ mô tả dung lượng được yêu cầu; không chứng minh disk đạt throughput, IOPS hoặc p99 fsync mà broker cần. Quorum queues/streams có write-ahead log và replication, nhạy với tail latency disk/network. Broker có thể có **disk free còn nhiều** nhưng vẫn đạt publisher confirm p99 rất cao vì disk I/O bị nghẽn.
+A `100Gi` PVC specifies capacity only; it guarantees zero throughput, IOPS, or p99 fsync latency. Quorum queues/streams rely heavily on write-ahead logs and replication, making them sensitive to disk/network tail latency. A broker can have **plenty of free disk** yet hit high p99 publisher confirm latency due to storage bottlenecks.
 
-| Chỉ số storage | Câu hỏi vận hành | Hệ quả |
+| Storage Metric | Operational Question | Consequence |
 |---|---|---|
-| PVC/PV capacity và filesystem free | Còn không gian cho backlog, WAL, log, snapshots? | Disk alarm, publishers blocked |
-| Disk IOPS và write throughput | Có đủ cho persistent publish + quorum writes? | Confirm latency/throughput |
-| Fsync/p99 write latency | Durable commit chậm khi peak không? | Tail latency và Raft catch-up |
-| Disk utilization % / iowait | Storage bị bão hòa không? | Node chậm dù CPU rảnh |
-| Queue bytes/Ready/Unacked, retention | Message tồn đọng bao lâu? | Data growth, memory/disk pressure |
-| Volume resize support | Có tăng capacity online an toàn được không? | Phải lập kế hoạch khi gần đầy |
-| Encryption/backup/snapshot | Dữ liệu được bảo vệ và khôi phục được không? | Data protection, DR compliance |
+| PVC/PV capacity & free space | Room for backlog, WAL, logs, snapshots? | Disk alarm, publishers blocked |
+| Disk IOPS & write throughput | Enough for persistent publishes + quorum writes? | Confirm latency/throughput |
+| Fsync/p99 write latency | Do durable commits stall at peak? | Tail latency and Raft catch-up |
+| Disk utilization % / iowait | Is storage saturated? | Slow node despite idle CPU |
+| Queue bytes/Ready/Unacked, retention | How long do messages sit? | Data growth, memory/disk pressure |
+| Online volume expansion | Can capacity grow safely online? | Must plan before nearing full |
+| Encryption/backups/snapshots | Is data protected and restorable? | Data protection, DR compliance |
 
-### Ước tính dung lượng sơ bộ
+### Rough Capacity Estimate
 
-Nếu queue có \(M\) messages, body trung bình \(B\) bytes, overhead/index factor \(K\) và queue có \(R\) replicas, **storage tổng cụm cho các member data copies** có thể ước lượng thô:
+For a queue holding \(M\) messages of average body \(B\) bytes, overhead/index factor \(K\), and \(R\) replicas, **cluster-wide raw storage across member data copies** is roughly:
 
 \[
 D_\text{cluster,raw} \approx M \times B \times K \times R
 \]
 
-Ví dụ backlog 10 triệu messages × 2 KiB × hệ số 1,5 × 3 replicas ≈ **85,8 GiB tổng dữ liệu thô/overhead**. Đây **không phải kích thước PVC cần đặt chính xác**: thêm WAL/segment management, Erlang DB, files, snapshots, retention/DLX, fragmentation, free-space watermark và burst headroom. Mỗi PVC phải được sizing theo **những queue replica members thực sự nằm trên node ấy**, không chia đều máy móc nếu data skew hoặc leaders không cân bằng.
+For example, a 10 million message backlog × 2 KiB × factor 1.5 × 3 replicas ≈ **85.8 GiB total raw/overhead data**. That is **not the exact PVC size to request**: also add WAL/segment management, Erlang DB, files, snapshots, retention/DLX, fragmentation, free-space watermark, and burst headroom. Size each PVC from the **actual queue replica members hosted on that node**, never blindly dividing cluster totals by three when data or leaders skew.
 
-**Không lấy `reclaimPolicy: Retain` làm cách “đảm bảo dữ liệu không mất”.** Nó giữ disk khi claim được giải phóng; không tạo backup point-in-time, không bảo vệ corruption, lỗi ứng dụng xóa queue, thảm họa AZ hoặc lỗi tài khoản cloud.
+**Never treat `reclaimPolicy: Retain` as "data cannot be lost."** It preserves the disk after claim release; it creates no point-in-time backups and does not stop corruption, app-deleted queues, AZ disasters, or cloud-account errors.
 
-## 11. Lifecycle của PVC: Pod xóa không đồng nghĩa dữ liệu xóa
+## 11. PVC Lifecycle: Deleting a Pod Does Not Delete Data
 
-Đối với StatefulSet:
+For StatefulSets:
 
-1. Kubernetes cấp **PVC riêng cho mỗi ordinal** thông qua volume claim templates hoặc operator-generated resources.
-2. Pod bị restart/recreate thường **giữ PVC cũ**; PVC được bind tới cùng PV, nếu volume còn hợp lệ.
-3. Khi **scale-down hoặc xóa StatefulSet**, PVC mặc định thường được giữ nhằm tránh vô tình mất dữ liệu; cơ chế retention policy có thể thay đổi hành vi nếu được cấu hình.
-4. Xóa **PVC** có thể khiến PV chuyển sang Released và bị xóa theo `reclaimPolicy`; nếu Delete, backend disk cũng có thể bị xóa.
-5. Tạo một PVC/PV rỗng có cùng tên **không khôi phục dữ liệu RabbitMQ cũ**.
+1. Kubernetes provisions **one PVC per ordinal** via volume claim templates or operator resources.
+2. Restarted/recreated Pods normally **reuse their old PVC**, rebinding to the existing PV if healthy.
+3. On **StatefulSet scale-down or deletion**, PVCs normally persist by default to avoid accidental data loss; `persistentVolumeClaimRetentionPolicy` can alter this if configured.
+4. Deleting a **PVC** marks the PV `Released` and may delete the underlying disk if `reclaimPolicy` is `Delete`.
+5. Creating a blank PVC/PV with the same name **does not restore old RabbitMQ data**.
 
-| Thao tác | Điều thường xảy ra | Rủi ro cần kiểm tra |
+| Operation | What Usually Happens | Risks to Check |
 |---|---|---|
-| Restart container trong cùng Pod | Node vẫn dùng filesystem mounted | Crash recovery, WAL replay |
-| Xóa Pod bằng API rồi StatefulSet recreate | Pod ordinal và PVC thường được dùng lại | Quorum, detach/attach, identity |
-| Kubernetes worker chết | Scheduler có thể tạo lại Pod ở host phù hợp | PV topology / Multi-Attach / node fencing |
-| Scale StatefulSet/RabbitmqCluster | Cluster membership và PVC lifecycle liên quan | Queue quorum, unsupported downscale |
-| Xóa StatefulSet | PVC **có thể vẫn tồn tại** | Không giả định PVC bị xóa hay vẫn an toàn |
-| Xóa PVC | PV phụ thuộc reclaim policy | **Có thể mất dữ liệu không thể phục hồi** |
-| Thay StorageClass của PVC đã bind | Không phải mọi field đều sửa trực tiếp được | Migration/volume clone/restore |
-| Restore từ backup/snapshot | Tạo data copy tại một thời điểm | Consistency, quorum membership, RPO/RTO |
+| Restart container in same Pod | Node keeps using mounted filesystem | Crash recovery, WAL replay |
+| Delete Pod via API, StatefulSet recreates | Same ordinal and PVC usually reused | Quorum, detach/attach, identity |
+| Kubernetes worker dies | Scheduler may place Pod on eligible host | PV topology / Multi-Attach / node fencing |
+| Scale StatefulSet/`RabbitmqCluster` | Alters cluster membership & PVC lifecycle | Queue quorum, unsupported downscales |
+| Delete StatefulSet | PVCs **may remain** | Never assume PVCs auto-delete or stay safe forever |
+| Delete PVC | PV follows reclaim policy | **Irrecoverable data loss possible** |
+| Change StorageClass on bound PVC | Cannot mutate directly in place | Requires migration/volume clone/restore |
+| Restore from backup/snapshot | Recreates data at one point in time | Consistency, quorum membership, RPO/RTO |
 
-**RabbitMQ Cluster Operator có các giới hạn scale-down riêng theo phiên bản.** Tài liệu operator hiện hành cảnh báo không thể tùy ý giảm `spec.replicas`; một số phiên bản hỗ trợ scale-to-zero với những điều kiện cụ thể. Không dùng `kubectl scale statefulset --replicas=1` để giảm chi phí một cluster production ba nodes: operator có thể reconcile trở lại, còn queue majority/metadata cluster có thể bị phá.
+**The RabbitMQ Cluster Operator imposes version-specific scale-down limits.** Current operator docs warn against arbitrarily shrinking `spec.replicas` (some versions support scaling to zero and back). Never run `kubectl scale statefulset --replicas=1` to save costs on a three-node production cluster: the operator reconciles it back while breaking queue majority/metadata.
 
-### Một PVC có thể “mồ côi” sau disaster
+### A PVC Can Become "Orphaned" After a Disaster
 
-Khi Pod/Node bị loại nhưng PV vẫn giữ data, volume có thể còn các dấu vết liên quan RabbitMQ node identity. Đừng tự attach PV cũ vào một Pod có **Erlang node name khác** hay chép data giữa nhiều pods. Những hành động này đụng đến **cluster member identity và Raft logs**, cần runbook restore/member replacement đúng RabbitMQ version.
+When a Pod/Node is lost while its PV remains intact, the volume retains RabbitMQ node-identity state. Never attach an old PV to a Pod with a **different Erlang node name** or copy data across Pods. That touches **cluster member identity and Raft logs**, requiring your RabbitMQ version's restore/member-replacement runbook.
 
-### Đừng cấu hình emptyDir cho persistent workload
+### Never Set `emptyDir` for Persistent Workloads
 
-RabbitMQ Operator cho phép dùng ephemeral storage khi `spec.persistence.storage: 0`, hữu ích cho CI/demo nơi mọi dữ liệu có thể xóa. Trong production cần giữ persistent queues, **không đặt 0 để “Pod schedule nhanh hơn”**. Khi pod bị recreate, `emptyDir` mới sẽ rỗng; durability của ứng dụng khác hẳn dù tên Service/Pod có thể không đổi.
+The RabbitMQ Operator supports ephemeral storage via `spec.persistence.storage: 0` for CI/demos where data is disposable. In production needing persistent queues, **never set `0` "to schedule Pods faster."** Recreating the Pod creates a blank `emptyDir`, erasing durability guarantees even though Service/Pod names stay unchanged.
 
-## 12. Phân bố Pod khác phân bố queue replicas
+## 12. Pod Placement Is Not Queue Replica Placement
 
-Có **hai lớp placement độc lập**:
+There are **two independent placement layers**:
 
-- **Kubernetes Pod placement:** AZ/host nào chạy RabbitMQ broker process.
-- **RabbitMQ queue member placement:** quorum queue/stream replica member cụ thể nằm trên broker node nào.
+- **Kubernetes Pod placement:** which AZ/host runs each RabbitMQ broker process.
+- **RabbitMQ queue member placement:** which broker nodes hold replicas of a specific quorum queue/stream.
 
 ```mermaid
 flowchart LR
@@ -410,18 +410,18 @@ flowchart LR
   Q1["quorum queue A\n3 members"] --> P0
   Q1 --> P1
   Q1 --> P2
-  Q2["quorum queue B\nchỉ 1 member"] --> P0
-  Q3["quorum queue C\n3 members ở cluster 6 nodes"] -.-> P0
+  Q2["quorum queue B\n1 member only"] --> P0
+  Q3["quorum queue C\n3 members in 6-node cluster"] -.-> P0
   Q3 -.-> P1
   Q3 -.-> P2
 ```
 
-Sơ đồ queue B chỉ có một member là cấu hình rủi ro, dùng để chỉ ra rằng **Pod spread không tự chuyển queue group size**. Queue C nhắc rằng ở cluster lớn hơn ba nodes, group size ba có thể chọn các nodes khác nhau; Pod spread tại cluster level không đủ chứng minh **từng queue** có member ở ba AZ. Với ba-node cluster và quorum queue **ba members được tạo đúng**, mỗi member sẽ ở một node khác nhau; nếu ba Pods nằm ba AZ thì queue đó có cơ sở chịu mất một AZ.
+Queue B having only one member illustrates a risky config proving **Pod spread does not change queue group size**. Queue C reminds us that in clusters larger than three nodes, a group size of 3 can land on varying nodes; cluster-level Pod spread alone does not prove **each queue** spans all three AZs. On a three-node cluster with a properly declared **three-member** quorum queue, one member lands on each node; if the three Pods sit in three AZs, that queue can tolerate losing one AZ.
 
-### Quan sát queue membership
+### Inspecting Queue Membership
 
 ```bash
-# Thực hiện trong RabbitMQ Pod đang hoạt động, dùng đúng namespace.
+# Run inside a healthy RabbitMQ Pod in the right namespace.
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics cluster_status
 
@@ -432,7 +432,7 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Đối chiếu RabbitMQ node names với Kubernetes Pod → host → AZ:
+Map RabbitMQ node names to Kubernetes Pod → host → AZ:
 
 ```bash
 kubectl -n messaging get pods -o wide
@@ -440,15 +440,15 @@ kubectl get nodes -L topology.kubernetes.io/zone
 kubectl -n messaging get pvc -o wide
 ```
 
-**Đừng dựa vào cùng một screenshot của Kubernetes mà khẳng định quorum đã phân tán.** Kiểm tra queue member list/leader location riêng. Trên RabbitMQ **4.4+**, tài liệu quorum queues có thêm khả năng **AZ-aware member placement** bằng node tags và policy `member-placement-tag`; khi dùng phải gắn đúng tags cho các RabbitMQ nodes, kiểm tra version và kết quả thực tế. Những phiên bản cũ hơn **không tự biết nhãn AZ của Kubernetes** khi chọn quorum queue members.
+**Never assert quorum spread from a Kubernetes screenshot alone.** Inspect queue member lists and leader locations directly. RabbitMQ **4.4+** adds **AZ-aware member placement** using node tags and `member-placement-tag` policies; when used, tag RabbitMQ nodes accurately and verify version behavior and live placement. Older versions **are unaware of Kubernetes AZ labels** when choosing quorum queue members.
 
-### Khi cluster nhiều hơn ba nodes
+### Clusters Larger Than Three Nodes
 
-Ví dụ cluster 6 pods: 2 pods/AZ, quorum queue 3 members. RabbitMQ có thể chọn members đều nằm ở **hai AZ**, khiến mất AZ chứa hai members làm queue mất majority. Để chịu mất một AZ, cần đặt mỗi member ở một AZ khác nhau hoặc có topology tương đương, **không chỉ “có 6 nodes across 3 AZ”**.
+Take a 6-Pod cluster: 2 Pods/AZ, with a 3-member quorum queue. RabbitMQ could place all 3 members across only **two AZs**, so losing the AZ hosting two members breaks majority. Surviving any single-AZ failure requires placing each member in a distinct AZ or equivalent topology—**not just "having 6 nodes across 3 AZs."**
 
-## 13. PodDisruptionBudget: giới hạn gián đoạn tự nguyện
+## 13. PodDisruptionBudget: Limiting Voluntary Disruptions
 
-**PodDisruptionBudget (PDB)** giúp giới hạn số Pods bị gián đoạn bởi những thao tác **voluntary eviction** như node drain. Với ba RabbitMQ Pods, mẫu `maxUnavailable: 1`:
+**PodDisruptionBudget (PDB)** caps how many Pods can be stopped simultaneously by **voluntary evictions** such as node drains. For three RabbitMQ Pods, `maxUnavailable: 1`:
 
 ```yaml
 apiVersion: policy/v1
@@ -463,7 +463,7 @@ spec:
       app.kubernetes.io/name: orders-rmq
 ```
 
-PDB trên chỉ áp dụng khi Pod label selector khớp thực tế. Kiểm tra:
+This PDB applies only if the Pod label selector matches. Verify:
 
 ```bash
 kubectl -n messaging get pdb
@@ -471,19 +471,19 @@ kubectl -n messaging describe pdb orders-rmq-pdb
 kubectl -n messaging get pods --show-labels
 ```
 
-| Kịch bản | PDB làm được gì? | Không làm được gì? |
+| Scenario | What PDB Does | What PDB Cannot Do |
 |---|---|---|
-| Admin drain một Kubernetes node | Có thể trì hoãn eviction làm gián đoạn quá một Pod | Không đảm bảo queue majority nếu member placement sai |
-| Rolling maintenance theo Eviction API | Giữ ngân sách unavailable | Không đảm bảo publisher confirm latency không đổi |
-| Host đột ngột crash | Không chặn được sự cố | **Không bảo vệ involuntary failures** |
-| Admin force-delete Pod | Không nhất thiết chặn được | Không thay thế preStop/quorum check |
-| Một Pod đã unavailable | Có thể chặn thêm eviction | Không tự khôi phục PVC/zone/queue |
+| Admin drains a Kubernetes node | Can delay evictions exceeding one Pod | Cannot ensure queue majority if member placement was wrong |
+| Eviction-API rolling maintenance | Preserves unavailable budget | Cannot prevent publisher confirm latency changes |
+| Host crashes unexpectedly | Cannot block the crash | **Does not protect against involuntary failures** |
+| Admin force-deletes a Pod | May not block direct/force delete | Does not replace `preStop`/quorum checks |
+| One Pod is already unavailable | Blocks additional voluntary evictions | Cannot heal broken PVCs/zones/queues |
 
-**Không nhầm PDB với RabbitMQ quorum gate.** PDB đếm Pods đủ điều kiện/ready theo selector; quorum là majority **theo queue members và Raft metadata store**. Nếu một queue có chỉ hai members và một member đã mất, PDB `maxUnavailable=1` không “cứu” được queue đó.
+**Never confuse PDB with a RabbitMQ quorum gate.** PDB counts healthy/ready Pods matching a selector; quorum is **per-queue member and Raft metadata** majority. If a queue only has two members and one died, `maxUnavailable=1` cannot "save" that queue.
 
-### Quorum-critical preStop
+### Quorum-Critical `preStop`
 
-RabbitMQ Cluster Operator có cơ chế preStop/quorum checks để giảm nguy cơ dừng một Pod khi queue/stream group sẽ mất majority. Operator cũng có trường status `quorumStatus` ở những phiên bản hỗ trợ:
+The RabbitMQ Cluster Operator provides `preStop`/quorum checks to help prevent stopping a Pod if a queue/stream would lose majority. Supporting Operator versions also expose `status.quorumStatus`:
 
 ```bash
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
@@ -492,20 +492,20 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Một số status:
+Common statuses:
 
-- `ok`: không có node được xác định quorum-critical trong snapshot hiện tại.
-- `quorum-critical: <pod-name>`: Pod được nêu **không nên dừng**.
-- `ok (N unavailable)`: có node không kiểm tra được; cần điều tra trước khi bảo trì.
-- `unavailable`: trạng thái quorum không xác định/tất cả nodes không reachable.
+- `ok`: no node detected as quorum-critical in the current snapshot.
+- `quorum-critical: <pod-name>`: named Pod **must not be stopped**.
+- `ok (N unavailable)`: some nodes were unreachable; investigate before maintenance.
+- `unavailable`: quorum state unknown/all nodes unreachable.
 
-**Những giá trị này không phải giấy phép “muốn restart bao nhiêu Pod cũng được”.** Quorum status là snapshot; chỉ dừng một Pod mỗi đợt, chờ node/replicas bắt kịp và đánh giá lại giữa các bước. Không cắt ngắn tùy tiện `terminationGracePeriodSeconds` vì preStop có thể cần thời gian chờ điều kiện an toàn; operator có mặc định khá dài nhằm bảo vệ các queue có quorum critical status.
+**These values are not a blank check to restart Pods freely.** `quorumStatus` is a snapshot; stop one Pod at a time, wait for nodes/replicas to catch up, and recheck between steps. Never slash `terminationGracePeriodSeconds` arbitrarily because `preStop` needs time to wait for safe conditions; the operator sets a long default to protect quorum-critical queues.
 
-## 14. RabbitMQ 4.3+ và deadlock khi khởi động Kubernetes Pods
+## 14. RabbitMQ 4.3+ and Kubernetes Pod Startup Deadlocks
 
-RabbitMQ **4.3+** dùng **Khepri** làm metadata store dựa trên Raft. Khi **cả cluster** vừa ngừng hoặc restart, metadata Raft group cần **đa số nodes online** để elect leader và hoàn tất startup.
+RabbitMQ **4.3+** uses **Khepri**, a Raft-based metadata store. When an **entire cluster** stops or restarts, the metadata Raft group needs a **majority of nodes online** to elect a leader and finish booting.
 
-Trong Kubernetes, StatefulSet mặc định có thể dùng `podManagementPolicy: OrderedReady`: controller tạo Pod 0, **đợi Pod 0 Ready**, rồi mới tạo Pod 1 và Pod 2. Nếu readiness probe của Pod 0 **đợi metadata Raft majority** (cần Pod 1 và 2), xảy ra vòng chờ:
+In Kubernetes, StatefulSets default to `podManagementPolicy: OrderedReady`: the controller creates Pod 0, **waits for Pod 0 `Ready`**, then creates Pod 1 and Pod 2. If Pod 0's readiness probe **waits on metadata Raft majority** (needing Pods 1 and 2), a deadlock occurs:
 
 ```mermaid
 sequenceDiagram
@@ -517,53 +517,53 @@ sequenceDiagram
     A->>K: Await majority
     K-->>A: Need more members
     S->>A: Wait for Ready=true
-    Note over BC: Không được tạo do OrderedReady gate
+    Note over BC: Not created due to OrderedReady gate
     Note over S,BC: Startup deadlock
 ```
 
-RabbitMQ docs **khuyến nghị `Parallel` pod management policy** khi vận hành RabbitMQ trên Kubernetes, để StatefulSet **không đợi Pod ordinal trước Ready** rồi mới khởi tạo các Pods khác. Quan trọng: `Parallel` **không loại bỏ quorum requirement**; nó chỉ cho phép các RabbitMQ Pods khởi động/được schedule độc lập để Khepri có cơ hội đạt majority.
+RabbitMQ docs **recommend `Parallel` pod management policy** on Kubernetes so StatefulSet **does not wait for earlier ordinals to become `Ready`** before creating peer Pods. Crucially, `Parallel` **does not remove the quorum requirement**; it simply lets RabbitMQ Pods start independently so Khepri can reach majority.
 
-### Kiểm tra policy từ StatefulSet đã render
+### Inspecting Policy on the Rendered StatefulSet
 
 ```bash
 kubectl -n messaging get statefulset orders-rmq-server \
   -o jsonpath='{.spec.podManagementPolicy}{"\n"}'
 ```
 
-Nếu policy đang là `OrderedReady` trong môi trường dùng Khepri, **không sửa trực tiếp StatefulSet được Operator quản lý**. Đánh giá Operator version, operator-generated manifests và cách override được hỗ trợ, sau đó thay qua `RabbitmqCluster` custom resource theo runbook. Những thay đổi `podManagementPolicy` của StatefulSet có thể là immutable/đòi recreate StatefulSet control object ở một số Kubernetes versions; **không tự xóa StatefulSet/PVC** để sửa chính sách khi chưa có phương án kiểm soát ownership và data.
+If it reads `OrderedReady` in a Khepri deployment, **never hand-edit the Operator-managed StatefulSet**. Check your Operator version, generated manifests, and supported overrides, then apply via the `RabbitmqCluster` CR per runbook. Note `podManagementPolicy` on a StatefulSet can be immutable/require recreating the StatefulSet controller object on some Kubernetes versions; **never delete the StatefulSet/PVCs** to change policies without an ownership and data-safety plan.
 
-### Readiness, liveness và startup probes là ba mục tiêu khác nhau
+### Startup, Readiness, and Liveness Have Three Different Goals
 
-| Probe | Câu hỏi | Cấu hình sai có thể gây gì? |
+| Probe | Question | What Misconfiguration Causes |
 |---|---|---|
-| **Startup** | RabbitMQ đã có đủ thời gian khởi động/recover WAL chưa? | Restart loop ngay khi queue catch-up lâu |
-| **Readiness** | Node có nên nhận client traffic lúc này không? | Chặn Pod Ready dù còn chờ peers/metadata |
-| **Liveness** | Process đã hỏng tới mức cần restart chưa? | Quorum unavailable tạm thời gây restart storm, làm mất thêm majority |
+| **Startup** | Has RabbitMQ had enough time to start/recover WAL? | Restart loops during slow queue catch-up |
+| **Readiness** | Should this node accept client traffic right now? | Blocking `Ready` while waiting on peers/metadata |
+| **Liveness** | Is the process broken enough to need restarting? | Temporary quorum loss triggers a restart storm, breaking more majority |
 
-Đừng biến liveness thành phép kiểm tra **mọi queue đều có leader và không có disk alarm**: một peer/AZ tạm mất có thể khiến probe fail và Kubernetes restart các node còn sống, làm outage lan rộng. Dùng startup probe có grace period đủ dài, readiness phù hợp client traffic, và quorum health metrics/alerts riêng để quyết định vận hành.
+Never make liveness verify **every queue has a leader and zero disk alarms**: a brief peer/AZ loss causes probes to fail and restarts surviving nodes, widening the outage. Use a generous startup probe, client-oriented readiness, and separate quorum health metrics/alerts for operational decisions.
 
-## 15. Rolling update và node drain an toàn
+## 15. Safe Rolling Updates and Node Drains
 
-Quy trình bảo trì cơ bản:
+Basic maintenance workflow:
 
-1. Xác nhận cluster có expected number of running nodes, không có resource alarm nghiêm trọng.
-2. Kiểm tra queue/stream quorum status và metadata health; không có **quorum-critical node** nằm trong kế hoạch dừng.
-3. Kiểm tra PDB; bảo đảm chỉ **một Pod** của cluster bị gián đoạn trong đợt.
-4. Xác nhận PVC/PV zone/CSI attach vẫn khả dụng cho Pod ordinal đó.
-5. Thực hiện upgrade/rolling restart **qua Operator** (hoặc cơ chế lifecycle đã được phê duyệt).
-6. Chờ Pod phục hồi, RabbitMQ node rejoin, quorum members catch-up và publisher confirms/consumer ACK rates trở lại bình thường.
-7. Chỉ tiếp tục sang Pod kế sau khi đã xác minh queue availability/majority của các queues quan trọng.
-8. Giữ rollback plan tương thích RabbitMQ/schema/feature flags; không mặc định “đổi image về bản cũ” luôn được hỗ trợ.
+1. Confirm cluster has the expected running node count and zero severe resource alarms.
+2. Check queue/stream quorum status and metadata health; confirm no **quorum-critical node** is slated to stop.
+3. Check PDB; ensure at most **one Pod** is disrupted at a time.
+4. Confirm PVC/PV zone/CSI attachability for that Pod ordinal.
+5. Perform upgrades/rolling restarts **via the Operator** (or approved lifecycle workflow).
+6. Wait for Pod recovery, RabbitMQ cluster rejoin, quorum member catch-up, and publisher confirm/consumer ACK recovery.
+7. Proceed to the next Pod only after confirming queue availability/majority for critical queues.
+8. Keep a version/schema/feature-flag-compatible rollback plan; never assume "reverting the image tag" always works.
 
-### Không ép restart cả ba Pods cùng lúc
+### Never Force-Restart All Three Pods Simultaneously
 
-Kubernetes rolling upgrade là thao tác **lên StatefulSet**, còn RabbitMQ data safety là thao tác **lên queue/stream Raft groups**. Mất leader trong lúc election có thể tạo khoảng trống ngắn; publishers cần confirms/outbox, consumers cần ACK sau DB commit, và clients cần reconnect endpoint khác.
+Kubernetes rolling upgrades operate on the **StatefulSet**, while RabbitMQ data safety operates on **queue/stream Raft groups**. Leader switches create brief pauses; publishers need confirms/outbox, consumers need ACK after DB commit, and clients need endpoint reconnection.
 
-**Không dùng lệnh `kubectl delete pods --all --force --grace-period=0` làm “fast reboot”**. Force deletion bỏ qua guardrails/graceful shutdown; với PersistentVolumes còn attached, việc node cũ chưa bị fencing có thể gây split access/corruption. Chỉ thao tác force theo procedure khẩn cấp có đánh giá mất dữ liệu và xác nhận hệ thống cũ đã dừng.
+**Never run `kubectl delete pods --all --force --grace-period=0` as a "fast reboot."** Force deletion bypasses guardrails and graceful shutdown; with attached PersistentVolumes, unfenced old processes risk split access and corruption. Reserve force deletion for approved emergency procedures after assessing data loss and confirming the old process stopped.
 
-### Pod drain và PDB
+### Pod Drain and PDB
 
-Ví dụ read-only trước:
+Read-only inspection first:
 
 ```bash
 kubectl -n messaging get pods -o wide
@@ -572,15 +572,15 @@ kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
 kubectl -n messaging get pvc -o wide
 ```
 
-Khi dự kiến `kubectl drain <kubernetes-node>`, cần biết **host ấy đang chứa RabbitMQ Pods nào**. Nếu host chứa 2/3 RabbitMQ nodes do affinity sai, một lần drain có thể lấy đi majority, và PDB có thể chặn eviction; đó là **tín hiệu bảo vệ**, không phải lỗi Kubernetes cần bypass.
+Before running `kubectl drain <kubernetes-node>`, know **which RabbitMQ Pods sit on that host**. If faulty affinity placed 2/3 RabbitMQ nodes on one host, draining it would destroy majority, and the PDB blocks eviction—that is a **protective signal**, not a Kubernetes bug to bypass.
 
-## 16. Tính sẵn sàng của ứng dụng: RabbitMQ Pods còn sống chưa đủ
+## 16. Application Availability: Live RabbitMQ Pods Are Not Enough
 
-RabbitMQ clients thường dùng DNS/Service/LB để mở AMQP connections. Một RabbitMQ Pod chuyển từ Node A sang Node B có thể thay IP, dù tên Pod và PVC giữ nguyên; **TCP connection cũ bị mất**. Producer/consumer Java/Spring AMQP phải nhận diện lỗi và kết nối tới node còn sống.
+RabbitMQ clients connect via DNS/Services/LBs. Moving a RabbitMQ Pod from Node A to Node B can change its IP even when Pod name and PVC stay the same; **existing TCP connections break**. Java/Spring AMQP producers and consumers must detect failures and reconnect to surviving nodes.
 
 ```mermaid
 flowchart LR
-    PUB["Order Service\nSpring RabbitTemplate"] --> SVC["RabbitMQ AMQP Service\nendpoints Ready"]
+    PUB["Order Service\nSpring RabbitTemplate"] --> SVC["RabbitMQ AMQP Service\nReady endpoints"]
     CON["Email Service\nSpring @RabbitListener"] --> SVC
     SVC --> P0["orders-rmq-server-0\nAZ-a"]
     SVC --> P1["orders-rmq-server-1\nAZ-b"]
@@ -590,24 +590,24 @@ flowchart LR
     P2 -.-> Q
 ```
 
-Một **Service** phân phối connections tới các RabbitMQ Pods có endpoint phù hợp. Nó **không** nhân bản message, không tự đảm bảo queue leader available và không replay publish chưa có confirm.
+A Kubernetes **Service** distributes connections across ready endpoints. It **does not** replicate messages, keep queue leaders online, or replay unconfirmed publishes.
 
-| Thành phần | Khi mất AZ-a | Cần làm gì? |
+| Component | When AZ-a Is Lost | What Must Happen |
 |---|---|---|
-| AMQP connection đang nối Pod 0 | Socket đứt | Reconnect qua Pod 1/2 có readiness phù hợp |
-| Publisher chưa nhận confirm | Outcome **UNKNOWN** | Retry theo outbox/eventId, dedup bên nhận |
-| Quorum queue 3 members ở 3 AZ | Còn 2/3 có thể elect leader | Quan sát election/ACK/confirm latency |
-| Consumer chưa ACK | Có thể redeliver | Handler idempotent, ACK sau business commit |
-| Retry/DLQ queues | Phụ thuộc queue type/members của **chính chúng** | Không chỉ bảo vệ queue chính |
-| Queue classic không replicate | Data nằm trên node bị mất | Có thể không sẵn sàng cho tới khi node/data phục hồi |
-| Prometheus targets | Một target down | Alert theo node và quorum, tránh scrape một VIP duy nhất |
+| AMQP connection to Pod 0 | Socket breaks | Reconnect via ready Pod 1/2 |
+| Unconfirmed publisher message | Outcome **`UNKNOWN`** | Retry via outbox/`eventId`, dedup downstream |
+| 3-member quorum queue across 3 AZs | 2/3 left can elect new leader | Watch election/ACK/confirm latency |
+| Unacked consumer delivery | May redeliver | Idempotent handler, ACK after business commit |
+| Retry/DLQ queues | Depend on **their own** queue types/members | Protect more than just the main queue |
+| Non-replicated classic queue | Data trapped on lost node | Unavailable until node/data returns |
+| Prometheus targets | One target down | Alert per node and quorum; never scrape one VIP |
 
-### Spring Boot/Java connection recovery
+### Spring Boot / Java Connection Recovery
 
-Với Java Client, sử dụng danh sách **địa chỉ thuộc cùng RabbitMQ cluster** hoặc RabbitMQ Service endpoint có health checks. Không trộn endpoint của hai cluster độc lập trong một connection list rồi coi chúng cùng chia sẻ queues.
+With Java Client, supply a list of **addresses belonging to the same RabbitMQ cluster** or a health-checked RabbitMQ Service endpoint. Never mix endpoints from two independent clusters in one connection list as though they shared queues.
 
 ```yaml
-# Spring Boot 3.5, minh họa AMQP Services nội bộ.
+# Spring Boot 3.5, illustrating internal AMQP Services.
 spring:
   rabbitmq:
     host: orders-rmq.messaging.svc.cluster.local
@@ -625,13 +625,13 @@ spring:
         prefetch: 20
 ```
 
-Đây là ví dụ dùng AMQP **không TLS** trên mạng lab nội bộ. Với production, bật AMQPS/certificate verification, dùng Kubernetes Secret/secret store và Service DNS tương ứng; không commit credentials. `publisher-returns=true` + `mandatory=true` giúp phát hiện unroutable publishes, **không** là bằng chứng consumer đã xử lý.
+This example uses **plaintext AMQP** on an internal lab network. Production requires AMQPS/certificate verification, Kubernetes Secrets/secret stores, and proper Service DNS; never commit credentials. `publisher-returns=true` + `mandatory=true` catch unroutable publishes, **not** proof of consumer processing.
 
-**Lưu ý:** Java Client automatic recovery không tự replay mọi publish đang “in flight” khi connection mất. Khi không nhận confirm, ứng dụng phải lưu durable outbox và retry có idempotency, thay vì dựa vào StatefulSet tự restart node.
+**Note:** Java Client automatic recovery does not replay every "in-flight" publish lost on disconnect. Without confirms, applications must keep a durable outbox and retry idempotently instead of expecting StatefulSet Pod restarts to save them.
 
-## 17. Kubernetes resource requests/limits và RabbitMQ memory alarm
+## 17. Kubernetes Resource Requests/Limits and RabbitMQ Memory Alarms
 
-Với operator manifest ở mục 7:
+From the section 7 operator manifest:
 
 ```yaml
 resources:
@@ -643,110 +643,110 @@ resources:
     memory: 4Gi
 ```
 
-**Memory request/limit** cần được xác lập theo workload, node capacity, buffer cho Erlang VM/RabbitMQ và khả năng OOM dưới burst. RabbitMQ có **memory high-watermark** để chặn publishing connections khi memory pressure vượt ngưỡng; Kubernetes có **cgroup/container OOM kill** nếu process vượt memory limit. Hai ngưỡng liên quan nhưng **không đồng nhất**.
+**Memory requests/limits** must match workload, node capacity, Erlang VM/RabbitMQ buffers, and burst OOM margins. RabbitMQ uses a **memory high-watermark** to block publishing connections on pressure; Kubernetes enforces **cgroup/container OOM kills** when memory exceeds the limit. They relate yet **are not identical**.
 
-### Vì sao đặt RAM quá nhỏ có thể gây outage?
+### Why Too-Small RAM Causes Outages
 
-1. Pod có memory limit 512 MiB, nhưng workload thực tế cần 1,5 GiB.
-2. Erlang VM/connection buffers/queue processes tăng trong giờ peak.
-3. Broker có thể phát memory alarm; publisher bị blocked.
-4. Nếu process vượt cgroup memory limit, kubelet/kernel có thể OOMKill.
-5. Pod restart, producer reconnect, queue leader có thể failover.
-6. Nếu các nodes đều thiếu memory hoặc nhiều Pods cùng restart, queue majority có thể bị mất.
+1. Pod has a 512 MiB limit, while real workload needs 1.5 GiB.
+2. Erlang VM/connection buffers/queue processes spike at peak.
+3. Broker raises a memory alarm; publishers get blocked.
+4. Process crosses the cgroup memory limit; kubelet/kernel `OOMKill`s it.
+5. Pod restarts, producers reconnect, queue leaders fail over.
+6. If multiple nodes starve or restart together, queue majority can be lost.
 
-Đừng xử lý bằng cách **giảm memory watermark thật thấp** hoặc **tăng giới hạn lên vô hạn** mà không có monitoring. Đo resident memory, memory breakdown, GC, connection/channel counts, queue bytes, pod OOM events và memory headroom.
+Never "fix" this by **setting a tiny memory watermark** or **infinite limits** without monitoring. Measure resident memory, memory breakdown, GC, connection/channel counts, queue bytes, Pod OOM events, and memory headroom.
 
-### CPU requests/limits
+### CPU Requests/Limits
 
-CPU requests ảnh hưởng scheduling; CPU limits có thể gây **throttling** trong peak. Một quorum queue leader nóng có thể bão hòa đường xử lý đơn queue dù tổng CPU trên node còn rảnh, vì vậy tuning CPU/RabbitMQ phải đi cùng **queue count/leader placement** và workload profile. Không chỉ tăng CPU limit khi nghẽn nằm ở disk fsync hoặc DB downstream.
+CPU requests drive scheduling; CPU limits can cause **throttling** under peak load. A single hot quorum queue leader can saturate one queue's execution path even while overall node CPU looks idle, so CPU/RabbitMQ tuning must pair with **queue counts/leader placement** and workload profiling. Never bump CPU limits alone when the bottleneck is disk fsync or downstream DBs.
 
-## 18. Backup/restore: PV persistence và queue replication chưa đủ
+## 18. Backup/Restore: PV Persistence and Queue Replication Are Not Enough
 
-Ba lớp bảo vệ phải tách riêng:
+Separate three layers of protection:
 
-| Cơ chế | Bảo vệ khỏi | Không bảo vệ khỏi |
+| Mechanism | Protects Against | Does Not Protect Against |
 |---|---|---|
-| **PersistentVolume** | Pod/container restart bình thường | Corruption/xóa nhầm/PV bị mất/AZ disaster |
-| **Quorum queue 3 members** | Mất một replica/node nếu còn majority | Mất toàn bộ cluster, xóa message hợp lệ, mất ≥2 members |
-| **Backup/DR** | Khôi phục từ điểm dữ liệu độc lập nếu được kiểm thử | Không đảm bảo RPO=0 nếu backup async và không có replay |
+| **PersistentVolume** | Normal Pod/container restarts | Corruption/accidental deletes/PV loss/AZ disasters |
+| **3-member quorum queue** | Losing one replica/node while majority holds | Losing whole cluster, valid message deletion, losing ≥2 members |
+| **Backup/DR** | Recovery from an independent point-in-time copy if tested | Zero RPO=0 if backups are async without replay |
 
-### Definitions backup khác message backup
+### Definitions Backup vs. Message Backup
 
-RabbitMQ **definitions** gồm vhosts, users/permissions, exchanges, queues, bindings, policies và runtime parameters. Có thể export/import JSON để tái tạo topology, nhưng **definitions không chứa message bodies hay consumer ACK state**.
+RabbitMQ **definitions** cover vhosts, users/permissions, exchanges, queues, bindings, policies, and runtime parameters. JSON export/import rebuilds topology, yet **definitions hold zero message bodies or consumer ACK state**.
 
 ```bash
-# Export definitions ra file tạm trong Pod đang chạy.
-# Nội dung có thể chứa password hashes: xử lý như secret.
+# Export definitions to a temporary file inside a running Pod.
+# May contain password hashes: treat as a secret.
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmqctl export_definitions /tmp/rabbitmq-definitions.json
 ```
 
-**Cảnh báo:** Lệnh trên tạo file **chỉ bên trong Pod**, chưa chuyển nó tới một kho backup bền vững. Export definitions có thể chứa password hashes và thông tin cấu hình nhạy cảm; phải chuyển file đến storage được mã hóa và kiểm soát quyền bằng quy trình backup của tổ chức, rồi dọn bản tạm đúng chính sách. Không commit nguyên bản vào Git hoặc in nội dung ra logs.
+**Warning:** that command writes **only inside the Pod**, not to durable off-cluster backup storage. Definitions exports can hold password hashes and sensitive configuration; ship the file to encrypted, access-controlled backup storage per policy and delete temporary copies cleanly. Never commit raw exports to Git or print them in logs.
 
-### Snapshot/copy message store
+### Snapshotting/Copying the Message Store
 
-RabbitMQ documentation **khuyến cáo không sao chép message store đang ghi liên tục** theo kiểu `cp -r /var/lib/rabbitmq` trong khi broker vẫn chạy. Snapshot của ba PVC được chụp **không cùng thời điểm** có thể lưu Raft logs/metadata ở các thời điểm không đồng bộ; không bảo đảm restore thành cluster consistent. Quy trình backup data đầy đủ cần:
+RabbitMQ documentation **advises against copying a live message store under active writes** via commands like `cp -r /var/lib/rabbitmq`. Snapshots of three PVCs taken at **different timestamps** capture skewed Raft logs/metadata, failing to guarantee consistent cluster restoration. A full data backup workflow must:
 
-1. Xác định **RPO/RTO**, queue type và message retention.
-2. Chọn cơ chế backup phù hợp RabbitMQ version/cluster topology, được vendor/operator hỗ trợ.
-3. Lập kế hoạch dừng/đóng băng ghi và **consistency point** phù hợp khi làm disk-level backup.
-4. Giữ **node identity** và data directories thuộc đúng members khi restore.
-5. Khôi phục trên **môi trường cách ly** và đo khả năng boot/queue data/confirm/consumer replay.
-6. Dùng ứng dụng outbox/event store để **replay** dữ liệu phát sinh sau điểm backup nếu cần.
+1. Define **RPO/RTO**, queue types, and message retention.
+2. Select a backup mechanism matching your RabbitMQ version/topology and supported by vendor/operator.
+3. Coordinate pausing/quiescing writes and establish a **consistency point** for disk-level backups.
+4. Preserve **node identities** and member data directories on restore.
+5. Restore into an **isolated environment** and verify boot, queue data, confirms, and consumer replay.
+6. Replay post-backup events from an application outbox/event store if needed.
 
-**Không gắn bản snapshot cũ của member A vào cluster A còn sống mà không có quy trình phục hồi được phê duyệt**: data/log state cũ có thể không tương thích với majority hiện hành. Không coi Kubernetes VolumeSnapshot của từng PVC là một backup RabbitMQ cluster-consistent theo mặc định.
+**Never attach an old snapshot of member A to a live cluster A without an approved recovery procedure**: stale log/data state may clash with the active majority. Never assume independent Kubernetes VolumeSnapshots of individual PVCs form a cluster-consistent RabbitMQ backup by default.
 
-### DR đa vùng
+### Multi-Region DR
 
-Một RabbitMQ cluster được phân tán qua **ba AZ trong cùng một vùng mạng LAN-like** để tăng availability nội vùng. Khi cần chịu **mất toàn region**, thường thiết kế **hai RabbitMQ clusters độc lập** tại hai regions, nối bằng **Federation/Shovel/application relay** theo semantics phù hợp. Việc truyền dữ liệu giữa clusters là bất đồng bộ trừ khi kiến trúc có cơ chế khác; đo **RPO, RTO, duplicate/replay** thay vì hứa “zero data loss vì có 6 Pods”.
+A RabbitMQ cluster spans **three AZs within one LAN-like region** for intra-region availability. Surviving a **full region outage** normally means running **two independent RabbitMQ clusters** in two regions linked via **Federation/Shovel/application relays** per explicit semantics. Cross-cluster replication is asynchronous unless engineered otherwise; measure **RPO, RTO, duplicates/replay** instead of promising "zero data loss because we have 6 Pods."
 
-## 19. Mất PV/PVC: phân biệt reschedule với thay replica
+## 19. Losing a PV/PVC: Reschedule vs. Replica Replacement
 
-Nếu mất một RabbitMQ PV trong cluster ba nodes, nhưng hai quorum members khác còn hoạt động:
+If one RabbitMQ PV is lost in a three-node cluster while two quorum members still run:
 
-- Đầu tiên bảo vệ **majority còn sống**: không restart hai Pods còn lại để “cho sạch”.
-- Kiểm tra RabbitMQ node identity/PV health/CSI issue: có thể chỉ là attach timeout chứ không mất dữ liệu thật.
-- Nếu PV thực sự không thể phục hồi, cần quy trình **member replacement**: loại node mất theo RabbitMQ/Operator runbook, tạo member mới, đồng bộ lại quorum queues/streams từ majority còn sống.
-- **Node mới có volume rỗng không tự có dữ liệu cũ**. Nó cần join cluster, nhận definitions và thành viên queue/stream phải được thêm/catch-up theo cơ chế đúng version (có thể có Continuous Membership Reconciliation/CMR).
-- Nếu queue chỉ có **một replica** trên PV đã mất, không có replica khác để resync; phải restore từ backup hoặc chấp nhận mất dữ liệu trong quy trình sự cố.
+- First protect the **surviving majority**: never restart the two healthy Pods "to clean things up."
+- Check RabbitMQ node identity/PV health/CSI errors: it may just be an attach timeout rather than lost data.
+- If the PV is truly unrecoverable, run **member replacement**: remove the lost node per RabbitMQ/Operator runbook, add a fresh member, and resync quorum queues/streams from the surviving majority.
+- **A new node with an empty volume does not automatically receive old data.** It must join the cluster, receive definitions, and have queue/stream membership added/caught up per version mechanisms (including Continuous Membership Reconciliation/CMR where applicable).
+- If a queue had only **one replica** on the lost PV, no peer exists to resync; restore from backup or handle accepted data loss per incident runbook.
 
-### Vì sao không tự xóa PVC để "Pod chạy được"?
+### Why Never Delete a PVC Just "to Get the Pod Running"?
 
 ```text
-Triệu chứng: Pod server-2 Pending do PVC attach lỗi.
+Symptom: Pod server-2 Pending due to PVC attach error.
 
-Sai:
+Wrong:
   kubectl delete pvc data-orders-rmq-server-2
-  # Rủi ro xóa PV/backend disk theo reclaimPolicy;
-  # tạo volume mới rỗng, mất node data identity/queue members.
+  # Risks wiping PV/backend disk per reclaimPolicy;
+  # creates a blank volume, breaking node data identity/queue membership.
 
-Đúng hướng:
+Right approach:
   1. Describe Pod/PVC/PV/StorageClass
-  2. Kiểm tra CSI attach/detach, zone mismatch, node fencing
-  3. Kiểm tra RabbitMQ quorumStatus/member placement
-  4. Phân loại attach delay, disk failure hay member replacement
-  5. Thực hiện runbook restore với rollback và audit
+  2. Check CSI attach/detach, zone mismatch, node fencing
+  3. Check RabbitMQ quorumStatus/member placement
+  4. Classify attach delay vs. disk failure vs. member replacement
+  5. Execute recovery runbook with rollback and audit
 ```
 
-### Khi quorum đã mất
+### When Quorum Is Already Lost
 
-Nếu hai trong ba members của một quorum queue không còn khả dụng, queue sẽ không có majority. Đừng “force quorum” hoặc reset data directories một cách tùy tiện để lấy availability bằng mọi giá; các thao tác recovery đặc biệt có thể **mất dữ liệu chưa replicate/commit đúng**, làm sai order processing hoặc tạo duplicate sau replay. Cần phân tích trạng thái từng member/backup và thực hiện quy trình disaster recovery có chấp thuận mức mất dữ liệu.
+If two of three members in a quorum queue become unavailable, the queue loses majority. Never "force quorum" or wipe data directories hastily to restore availability at all costs; aggressive recovery can **discard uncommitted/unreplicated data**, corrupt order processing, or cause post-replay duplicates. Analyze every member/backup first and follow disaster recovery with explicit data-loss sign-off.
 
-## 20. Observability theo cả Kubernetes và RabbitMQ
+## 20. Observability Across Both Kubernetes and RabbitMQ
 
-| Nguồn | Chỉ số/đầu mối | Nó giúp xác định điều gì? |
+| Source | Metrics / Clues | What It Reveals |
 |---|---|---|
-| Kubernetes Pod | Ready, restarts, OOMKilled, Pending, node placement | Pod lifecycle/resource pressure |
-| Kubernetes Node | Ready, CPU/memory/disk pressure, zone label | Host/AZ scheduling issues |
-| PVC/PV/CSI | Bound/Pending, events, mount/attach latency, volume errors | Storage ownership/topology problems |
-| StatefulSet | Ready replicas, pod management policy, update strategy | Rolling startup/ordered gate |
-| RabbitmqCluster CR | Conditions, quorumStatus (nếu operator hỗ trợ) | Cluster reconciliation/quorum-critical risks |
-| RabbitMQ node | Resource alarms, memory/disk, connections/channels | Producer blocked, cạn tài nguyên |
-| Quorum queue/stream | Leader, member count, majority, replication lag | Queue cụ thể còn available không? |
-| AMQP publisher | Confirm/NACK/return, reconnect, outbox age | Publish outcome unknown vs accepted |
-| AMQP consumer | Unacked, redelivery, ACK, DLQ, business duration | Business processing và duplicate retry |
+| Kubernetes Pod | Ready, restarts, `OOMKilled`, `Pending`, node placement | Pod lifecycle/resource pressure |
+| Kubernetes Node | Ready, CPU/memory/disk pressure, zone labels | Host/AZ scheduling issues |
+| PVC/PV/CSI | Bound/Pending, events, mount/attach latency, volume errors | Storage ownership/topology faults |
+| StatefulSet | Ready replicas, pod management policy, update strategy | Rolling startup/ordered gates |
+| `RabbitmqCluster` CR | Conditions, `quorumStatus` (if operator supports) | Cluster reconciliation/quorum-critical risks |
+| RabbitMQ node | Resource alarms, memory/disk, connections/channels | Blocked publishers, resource exhaustion |
+| Quorum queue/stream | Leader, member count, majority, replication lag | Whether a specific queue is available |
+| AMQP publisher | Confirms/NACKs/returns, reconnects, outbox age | Unknown vs. accepted publish outcomes |
+| AMQP consumer | Unacked, redeliveries, ACKs, DLQ, business duration | Business progress and duplicate retries |
 
-### Lệnh read-only hữu ích
+### Useful Read-Only Commands
 
 ```bash
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
@@ -756,7 +756,7 @@ kubectl get nodes -L topology.kubernetes.io/zone
 kubectl get sc
 kubectl get pv
 
-# Quan sát broker từ Pod đã chạy:
+# Inspect broker from a healthy running Pod:
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics cluster_status
 kubectl -n messaging exec orders-rmq-server-0 -- \
@@ -765,46 +765,46 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-queues quorum_status -p / orders.created.q
 ```
 
-Trong Kubernetes, nếu `orders-rmq-server-0` không chạy, chọn một **RabbitMQ Pod healthy khác** để xem cluster status; không cố `kubectl exec` vào Pod Pending rồi hiểu lỗi đó là RabbitMQ CLI lỗi.
+In Kubernetes, if `orders-rmq-server-0` is down, exec into **another healthy RabbitMQ Pod** to check cluster status—never `kubectl exec` into a `Pending` Pod and blame the RabbitMQ CLI.
 
-### Không dùng một Service VIP làm mục tiêu Prometheus duy nhất
+### Never Use a Single Service VIP as the Sole Prometheus Target
 
-RabbitMQ Prometheus plugin thường expose `/metrics` trên từng node. Nếu Prometheus scrape một Service load-balancing ngẫu nhiên, các lần scrape có thể đến nodes khác nhau, gây sai node-local metrics. Scrape **mỗi RabbitMQ Pod** bằng target/ServiceMonitor thích hợp, có nhãn cluster/node/AZ; đồng thời dùng exporter Kubernetes/CSI để theo dõi PV và zone health.
+RabbitMQ's Prometheus plugin exposes `/metrics` per node. Pointing Prometheus at a randomly load-balanced Service hits shifting nodes on each scrape, scrambling node-local metrics. Scrape **each RabbitMQ Pod** via target discovery/ServiceMonitor labeled by cluster/node/AZ, and pair with Kubernetes/CSI exporters for PV and zone health.
 
-### Cảnh báo nên có
+### Recommended Alerts
 
-- RabbitMQ Pods cùng cluster bị dồn vào một AZ hoặc pod topology skew tăng.
-- PVC không Bound, volume attach lỗi, disk free gần `disk_free_limit`.
-- Node OOM/restart loops, memory alarm hoặc publishing connections bị blocked.
-- Quorum queue mất majority/leader, `quorumStatus` có node critical.
-- Một AZ gặp sự cố và **remaining majority** có dấu hiệu yếu.
-- Prometheus target mất/metadata telemetry thiếu (không coi metrics missing = 0).
-- Client reconnect storm, publisher confirm timeout, unacked/redelivery/DLQ tăng.
-- Backlog oldest age vượt SLO sau failover hoặc node recovery.
+- RabbitMQ Pods in the same cluster bunch into one AZ or topology skew widens.
+- PVC unbound, volume attach errors, or free disk near `disk_free_limit`.
+- Node OOM/restart loops, memory alarms, or blocked publishing connections.
+- Quorum queue lost majority/leader, or `quorumStatus` flags a critical node.
+- An AZ fails and the **remaining majority** shows strain.
+- Missing Prometheus targets/telemetry gaps (never treat missing metrics as 0).
+- Client reconnect storms, publisher confirm timeouts, rising unacked/redelivery/DLQ.
+- Oldest backlog age exceeds SLO after failover or node recovery.
 
-## 21. Bảo mật Stateful RabbitMQ trên Kubernetes
+## 21. Security for Stateful RabbitMQ on Kubernetes
 
-Stateful deployment không chỉ là scheduler/PVC. Một Pod mới có thể được gắn disk đúng, nhưng nếu thiếu Secret, certificate, Erlang cookie hoặc quyền truy cập peer discovery thì **không join cluster**.
+Stateful deployments go beyond schedulers and PVCs. A recreated Pod with the right disk attached still **cannot join the cluster** without matching Secrets, certificates, Erlang cookie, and peer discovery permissions.
 
-| Phạm vi | Thiết kế an toàn | Dấu hiệu lỗi |
+| Area | Secure Design | Failure Symptoms |
 |---|---|---|
-| Erlang cookie | Cùng secret cho **các node trong một cluster**, RBAC nghiêm ngặt | Nodes không xác thực/rejoin |
-| RabbitMQ identity | Stable hostname/DNS theo Operator và PVC ordinal | Node name thay đổi, không nhận data cũ |
-| Kubernetes RBAC | ServiceAccount đúng quyền discovery/operator | 403 từ Kubernetes API |
-| AMQP user/vhost | Quyền `configure/write/read` vừa đủ | 403 ACCESS_REFUSED |
-| TLS | AMQPS, cert hostname/CA verification, rotation | TLS handshake fail |
-| NetworkPolicy | Cho đúng AMQP, DNS, inter-node, Prometheus/Operator | Pod Running nhưng cluster partition |
-| Secret/PV | Encrypt at rest, hạn đọc, rotation, backups | Lộ cookies/private keys/message data |
-| Security Context | UID/GID được phép đọc ghi PVC | Permission denied vào data directory |
+| Erlang cookie | Shared secret **across nodes in one cluster**, strict RBAC | Nodes fail auth/rejoin |
+| RabbitMQ identity | Stable hostname/DNS per Operator and PVC ordinal | Node name shifts, misses old data |
+| Kubernetes RBAC | ServiceAccount with proper discovery/operator rights | 403 from Kubernetes API |
+| AMQP user/vhost | Scoped `configure/write/read` permissions | 403 `ACCESS_REFUSED` |
+| TLS | AMQPS, cert hostname/CA validation, rotation | TLS handshake failure |
+| NetworkPolicy | Permits AMQP, DNS, inter-node, Prometheus/Operator | Pods `Running` yet cluster partitioned |
+| Secret/PV | Encrypted at rest, restricted reads, rotation, backups | Leaked cookies/private keys/message data |
+| Security Context | UID/GID authorized to read/write PVC | Permission denied on data directory |
 
-RabbitMQ thường dùng 5672 (AMQP), 5671 (AMQPS), 15672 (Management), 15692 (Prometheus), và các cổng Erlang distribution/peer discovery như 4369/25672 tùy cấu hình. **Không public inter-node/management/metrics ports ra Internet**. Đừng bật NetworkPolicy deny-all mà quên DNS/peer discovery; nó có thể làm các Pod Running nhưng RabbitMQ mất majority.
+RabbitMQ commonly uses 5672 (AMQP), 5671 (AMQPS), 15672 (Management), 15692 (Prometheus), and Erlang distribution/peer-discovery ports like 4369/25672 depending on config. **Never expose inter-node/management/metrics ports publicly.** Never apply a deny-all NetworkPolicy forgetting DNS/peer discovery—Pods look `Running` while RabbitMQ loses majority.
 
-## 22. Preflight checklist và xác minh sau triển khai
+## 22. Preflight Checklist and Post-Deployment Verification
 
-### 22.1. Trước khi apply
+### 22.1. Before Applying
 
 ```bash
-# Không thay đổi tài nguyên.
+# Non-mutating checks.
 kubectl config current-context
 kubectl get nodes -o wide
 kubectl get nodes -L topology.kubernetes.io/zone
@@ -814,31 +814,31 @@ kubectl get namespace messaging
 kubectl -n messaging get resourcequota,limitrange
 ```
 
-Xác minh:
+Verify:
 
-1. **Ba AZ thực sự có worker**, có zone labels và capacity cho resource requests.
-2. CSI StorageClass đúng, có `WaitForFirstConsumer` và encryption/performance/reclaimPolicy hợp lý.
-3. RabbitMQ Operator/CRD/broker versions hỗ trợ các field dùng trong manifest.
-4. Pod labels khớp selectors của affinity, topology spread và PDB.
-5. TLS/Secrets/ServiceAccount/NetworkPolicy/monitoring/backup đã sẵn.
-6. Pod restart/zone failure được thiết kế sao cho **queue member majority** còn tồn tại.
+1. **Three real AZs have workers**, accurate zone labels, and capacity for resource requests.
+2. Correct CSI StorageClass with `WaitForFirstConsumer` and sound encryption/performance/reclaimPolicy.
+3. RabbitMQ Operator/CRD/broker versions support all manifest fields.
+4. Pod labels match affinity, topology spread, and PDB selectors.
+5. TLS/Secrets/ServiceAccount/NetworkPolicy/monitoring/backups ready.
+6. Pod restarts/zone outages preserve **queue member majority**.
 
-### 22.2. Server-side dry-run
+### 22.2. Server-Side Dry-Run
 
-Sau khi lưu các manifest ví dụ thành file trong **môi trường deployment riêng**:
+After saving manifests in your **deployment environment**:
 
 ```bash
 kubectl apply --dry-run=server -f rabbitmqcluster.yaml
 kubectl apply --dry-run=server -f rabbitmq-pdb.yaml
 
-# Chỉ áp thật khi đã review/approve:
+# Apply only after peer review and approval:
 # kubectl apply -f rabbitmqcluster.yaml
 # kubectl apply -f rabbitmq-pdb.yaml
 ```
 
-Dry-run chỉ kiểm tra schema/admission, **không chứng minh** PV attach được, scheduler có đủ ba AZ, queues có majority hay broker đã hoạt động.
+Dry-run validates schemas/admission only; **it does not prove** PVs can attach, three AZs have capacity, queues have majority, or the broker runs.
 
-### 22.3. Readback thực tế sau reconciliation
+### 22.3. Live Readback After Reconciliation
 
 ```bash
 kubectl -n messaging get rabbitmqcluster orders-rmq -o yaml
@@ -848,38 +848,38 @@ kubectl get nodes -L topology.kubernetes.io/zone
 kubectl -n messaging get pods --show-labels -o wide
 kubectl -n messaging get statefulset orders-rmq-server -o yaml
 
-# Chỉ khi Pod đã chạy và RabbitMQ process sẵn sàng:
+# Only once Pods run and RabbitMQ is responsive:
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics cluster_status
 kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics alarms
 ```
 
-Tạo exchange/queue/bindings bằng Messaging Topology Operator/definitions/provisioning **riêng**; custom resource `RabbitmqCluster` không tự tạo queue nghiệp vụ. Chỉ kiểm tra `quorum_status` sau khi queue tồn tại.
+Provision exchanges/queues/bindings separately via Messaging Topology Operator/definitions/provisioning; `RabbitmqCluster` does not auto-create business queues. Run `quorum_status` only after the queue exists.
 
-### 22.4. Bảng chứng cứ nghiệm thu
+### 22.4. Acceptance Evidence Table
 
-| Bằng chứng | Mong đợi |
+| Evidence | Expected |
 |---|---|
-| StatefulSet replicas Ready | 3/3 và không restart loop |
-| Pod placement | Một RabbitMQ Pod/AZ, khác Kubernetes hosts |
-| PVC/PV | Ba claims Bound, volumes đúng zone/node affinity |
-| RabbitMQ cluster_status | Đủ ba running members, metadata healthy |
-| Queue quorum_status | Queue quan trọng 3 members ở ba AZ |
-| PDB | Selector khớp, disruptions budget phù hợp |
-| Pod management | `Parallel` khi cần tránh deadlock Khepri bootstrap |
-| Metrics/alarms | Không có memory/disk alarms, mỗi Pod được scrape |
-| Publish/consume | Confirms, returns, consumer ACK và idempotency đạt SLO |
-| Recovery | Đã test backup/restore và measured RPO/RTO |
+| StatefulSet replicas Ready | 3/3 with no restart loops |
+| Pod placement | One RabbitMQ Pod per AZ, distinct Kubernetes hosts |
+| PVC/PV | Three `Bound` claims, volumes in matching zones/node affinity |
+| RabbitMQ `cluster_status` | All three running members, healthy metadata |
+| Queue `quorum_status` | Critical queue has 3 members across three AZs |
+| PDB | Matching selector, proper disruption budget |
+| Pod management | `Parallel` where needed to avoid Khepri bootstrap deadlock |
+| Metrics/alarms | Zero memory/disk alarms; every Pod scraped |
+| Publish/consume | Confirms, returns, consumer ACKs, and idempotency meet SLO |
+| Recovery | Backup/restore tested with measured RPO/RTO |
 
-## 23. Thực hành an toàn: Pod/PV/zone placement và failover
+## 23. Safe Hands-On Practice: Pod/PV/Zone Placement and Failover
 
-**Chỉ dùng Kubernetes test cluster và dữ liệu giả.** Không tạo AZ outage hoặc cố tình phá PV trên môi trường production.
+**Use only Kubernetes test clusters and dummy data.** Never simulate AZ outages or break PVs in production.
 
-### Lab A — Stable Pod identity và PVC
+### Lab A — Stable Pod Identity and PVCs
 
-1. Deploy 3 RabbitMQ Pods với PVC riêng và kiểm tra Ready.
-2. Ghi mapping ordinal → PVC UID → PV UID → host → AZ, ví dụ:
+1. Deploy 3 RabbitMQ Pods with dedicated PVCs and verify Ready.
+2. Record mapping ordinal → PVC UID → PV UID → host → AZ, e.g.:
 
    ```text
    server-0 -> data-server-0 -> pv-a -> worker-a -> AZ-a
@@ -887,55 +887,55 @@ Tạo exchange/queue/bindings bằng Messaging Topology Operator/definitions/pro
    server-2 -> data-server-2 -> pv-c -> worker-c -> AZ-c
    ```
 
-3. Trên cluster disposable, chỉ khi không có quorum-critical member, recreate **một** Pod bằng quy trình Operator an toàn; không dùng force-delete.
-4. Xác nhận Pod mới giữ ordinal/PVC/PV, RabbitMQ node rejoin và queue members catch up.
-5. Kiểm tra publisher confirms và consumer redelivery; cần stable eventId để dedup.
+3. On a disposable cluster, only when no member is quorum-critical, recreate **one** Pod via Operator-safe steps without force-delete.
+4. Confirm the replacement Pod preserves ordinal/PVC/PV, rejoins the cluster, and catches up queue members.
+5. Check publisher confirms and consumer redelivery; verify `eventId`-based deduplication.
 
-### Lab B — Topology spread chặn sai placement
+### Lab B — Topology Spread Blocks Bad Placement
 
-1. Trên lab chỉ có hai AZ eligible, đặt `minDomains:3`, `maxSkew:1`, `DoNotSchedule`.
-2. Dùng `kubectl describe pod` xem Pending vì topology/resource; dùng `describe pvc` xem binding nếu WaitForFirstConsumer.
-3. Bổ sung capacity zone thứ ba rồi quan sát PVC provision trong đúng AZ.
-4. Không bỏ hard constraints production chỉ để số Ready tăng nhưng mất mục tiêu HA.
+1. In a lab with only two eligible AZs, set `minDomains:3`, `maxSkew:1`, `DoNotSchedule`.
+2. Inspect `kubectl describe pod` to observe `Pending` due to topology/resources, and `describe pvc` under `WaitForFirstConsumer`.
+3. Add capacity in the third zone and watch the PVC provision in that exact AZ.
+4. Never strip hard production constraints just to turn Pods `Ready` at the cost of HA.
 
-### Lab C — Failure drill một Pod
+### Lab C — Single-Pod Failure Drill
 
-1. Tạo quorum queue ba members trải ba nodes/AZ bằng payload **synthetic**.
-2. Kiểm tra `quorum_status`, PDB và operator `quorumStatus`, xác nhận cả ba members healthy.
-3. Dùng eviction/restart **có kiểm soát** theo runbook platform test; không force-delete.
-4. Đo thời gian leader election, publish confirm/unknown, redeliveries và queue backlog.
-5. Đợi Pod/volume reattach, node rejoin và replica catch-up trước thử nghiệm khác.
+1. Create a three-member quorum queue spread across three nodes/AZs with **synthetic** payloads.
+2. Check `quorum_status`, PDB, and operator `quorumStatus`, confirming all three members healthy.
+3. Run a **controlled** eviction/restart per platform test runbook without force-delete.
+4. Measure leader election pause, publish confirms/unknowns, redeliveries, and queue backlog.
+5. Wait for Pod/volume reattach, node rejoin, and replica catch-up before starting any next test.
 
-### Lab D — Một AZ gặp sự cố
+### Lab D — Single-AZ Outage Simulation
 
-1. Chỉ trên DR lab chuyên dụng, mô phỏng AZ-a unavailable.
-2. Xác minh AZ-b/c vẫn có **2/3 queue members và metadata majority**.
-3. Kiểm tra Service endpoints, application reconnect, producer outbox/consumer idempotency.
-4. Xác nhận Pod có PV zonal trong AZ-a **không nhất thiết reschedule** sang AZ-b.
-5. Khôi phục AZ-a, đo catch-up, RPO/RTO, age of oldest event và business correctness.
+1. On a dedicated DR lab only, simulate AZ-a becoming unavailable.
+2. Verify AZ-b/c retain **2/3 queue members and metadata majority**.
+3. Check Service endpoints, app reconnects, and producer outbox/consumer idempotency.
+4. Confirm the Pod with a zonal PV in AZ-a **does not necessarily reschedule** into AZ-b.
+5. Restore AZ-a; measure catch-up, RPO/RTO, oldest event age, and business correctness.
 
-Nếu queue members phân bố **2 tại AZ-a, 1 tại AZ-b**, dù có Kubernetes Pod ở AZ-c thì queue **mất majority** khi AZ-a down. Bắt buộc kiểm tra **replica placement**, không chỉ Pod count.
+If queue members were placed **2 in AZ-a, 1 in AZ-b**, the queue **loses majority** when AZ-a goes down even if a Kubernetes Pod sits in AZ-c. Always inspect **replica placement**, not just Pod count.
 
-### Lab E — Storage attach lỗi
+### Lab E — Storage Attach Faults
 
-Chỉ dùng fault injection được kiểm soát trên test cluster. Quan sát `Multi-Attach`, PVC events và CSI logs. Không cưỡng ép detach volume thật khi old process vẫn có thể ghi; xác minh fencing rồi để CSI xử lý theo runbook.
+Use only controlled fault injection on a test cluster. Observe `Multi-Attach`, PVC events, and CSI logs. Never force-detach a real volume while the old process could still write; verify fencing first and let CSI resolve per runbook.
 
-## 24. Troubleshooting: lỗi deployment/state/storage điển hình
+## 24. Troubleshooting: Typical Deployment/State/Storage Failures
 
-| Triệu chứng | Nghi ngờ trước | Nguồn kiểm chứng | Hướng xử lý |
+| Symptom | Check First | Verification Source | Resolution |
 |---|---|---|---|
-| Pod Pending | Thiếu CPU/RAM, anti-affinity, không đủ AZ | Pod Events, node zone labels | Cấp capacity đúng miền |
-| PVC Pending | StorageClass sai/CSI lỗi/WaitForFirstConsumer | `describe pvc`, SC | Sửa topology/provisioner, không xóa vội |
-| Multi-Attach | Disk còn gắn old host | CSI Events, node state | Fencing/detach đúng quy trình |
-| CrashLoopBackOff | OOM, data dir permissions, cookie/identity | Pod describe, logs | Chẩn đoán, giữ nguyên data |
-| 3 Pods Running, chỉ 2 RabbitMQ nodes | DNS, discovery, cookie, inter-node port | cluster_status, logs | Khôi phục cluster network/auth |
-| Startup mắc ở Pod 0 | OrderedReady chờ Readiness phụ thuộc Khepri majority | StatefulSet policy, probes | Review Parallel via Operator |
-| PDB chặn drain | Một Pod unavailable/critical | PDB, quorumStatus | Khôi phục quorum trước |
-| preStop chờ dài | Member đang quorum-critical | Operator logs, quorum_status | Tránh force-delete |
-| Pod không mount PV sau đổi AZ | PV nodeAffinity/binding cố định | PV/Pod Events | Đúng AZ hoặc recovery quy trình |
-| Publish timeout, Service Ready | Queue thiếu majority, disk/memory alarms | quorum_status, broker metrics | Sửa resource/majority + app outbox |
-| Messages biến mất sau recreate | EmptyDir, PV bị thay, TTL, overflow, purge | PVC/PV history, policies | Restore/replay, xác minh nguyên nhân |
-| AZ outage kéo cả cluster down | Pods/members cùng failure domain | Pod zones + queue membership | Sửa placement + DR |
+| Pod `Pending` | Lack of CPU/RAM, anti-affinity, too few AZs | Pod Events, node zone labels | Add capacity in required domain |
+| PVC `Pending` | Wrong StorageClass/CSI error/`WaitForFirstConsumer` | `describe pvc`, SC | Fix topology/provisioner; never rush delete |
+| `Multi-Attach` | Disk still attached to old host | CSI Events, node state | Fence/detach per runbook |
+| `CrashLoopBackOff` | OOM, data dir permissions, cookie/identity | Pod describe, logs | Diagnose while preserving data |
+| 3 Pods `Running`, only 2 RabbitMQ nodes | DNS, discovery, cookie, inter-node port | `cluster_status`, logs | Fix cluster networking/auth |
+| Startup stuck at Pod 0 | `OrderedReady` waiting on Khepri-dependent Readiness | StatefulSet policy, probes | Switch to `Parallel` via Operator |
+| PDB blocks drain | Another Pod unavailable/critical | PDB, `quorumStatus` | Restore quorum first |
+| `preStop` waits indefinitely | Member is quorum-critical | Operator logs, `quorum_status` | Avoid force-delete |
+| Pod cannot mount PV after AZ change | Fixed PV `nodeAffinity`/binding | PV/Pod Events | Match AZ or follow recovery runbook |
+| Publish timeout with Ready Service | Queue lacks majority, disk/memory alarms | `quorum_status`, broker metrics | Fix resources/majority + app outbox |
+| Messages vanished after recreate | `emptyDir`, swapped PV, TTL, overflow, purge | PVC/PV history, policies | Restore/replay, confirm cause |
+| AZ outage drops whole cluster | Pods/members share failure domain | Pod zones + queue membership | Fix placement + DR |
 
 ```bash
 kubectl -n messaging describe pod orders-rmq-server-1
@@ -948,13 +948,13 @@ kubectl -n messaging exec orders-rmq-server-0 -- \
   rabbitmq-diagnostics cluster_status
 ```
 
-**Không coi Pod Running là queue healthy**. Pod Running nghĩa container sống; PVC Bound là storage đã bind; RabbitMQ cluster_status mới xác định membership, còn quorum_status xác định majority của queue cụ thể.
+**Never equate `Pod Running` with queue health.** `Pod Running` means the container process is alive; `PVC Bound` means storage attached; RabbitMQ `cluster_status` confirms cluster membership; and `quorum_status` confirms majority for each specific queue.
 
-## 25. Case study: cùng ba RabbitMQ Pods, ba kết quả khác nhau
+## 25. Case Studies: Same Three RabbitMQ Pods, Different Outcomes
 
-### Case A — Ba Pod trên một host
+### Case A — Three Pods on One Host
 
-Giả sử team tạo `RabbitmqCluster.spec.replicas: 3` nhưng **không có pod anti-affinity**, Kubernetes đặt cả ba Pods lên host `worker-01`. Mỗi Pod có PVC riêng, quorum queue cũng có ba members trên ba RabbitMQ nodes.
+A team creates `RabbitmqCluster.spec.replicas: 3` **without pod anti-affinity**, so Kubernetes schedules all three Pods onto `worker-01`. Each Pod gets its own PVC and the quorum queue gets three members across the three RabbitMQ nodes.
 
 ```text
 worker-01, AZ-a
@@ -962,21 +962,21 @@ worker-01, AZ-a
   rabbitmq-server-1 -> PVC-1
   rabbitmq-server-2 -> PVC-2
 
-worker-02, AZ-b: trống
-worker-03, AZ-c: trống
+worker-02, AZ-b: empty
+worker-03, AZ-c: empty
 ```
 
-**Sự cố:** host `worker-01` mất điện. Mất cùng lúc **ba RabbitMQ members**, không còn majority. Việc có “3 replicas” trên Kubernetes không tạo ra availability cần thiết. **Sửa:** required pod anti-affinity theo hostname và spread theo AZ; quan sát placement sau mỗi scheduling/reconciliation; kiểm tra queue replicas sau khi Pod placement đã đúng.
+**Incident:** `worker-01` loses power. All **three RabbitMQ members** die together—zero majority remains. Having "3 replicas" in Kubernetes delivered zero HA. **Fix:** enforce hostname anti-affinity and AZ spread, verify placement after every rollout, and verify queue replicas afterward.
 
-### Case B — Ba Pod, ba AZ; chỉ một queue replica
+### Case B — Three Pods, Three AZs; Single-Replica Queue
 
-Pods trải đúng ba AZ, nhưng application dùng **nonreplicated classic queue** và message store của queue nằm trên node AZ-a.
+Pods span three AZs, yet the app uses a **non-replicated classic queue** whose message store sits on the AZ-a node.
 
-**Sự cố:** AZ-a mất; Pods ở AZ-b/c vẫn Running và cluster metadata có thể còn healthy, nhưng classic queue đó **không có bản dữ liệu trên AZ-b/c để trở thành leader thay thế**. **Sửa:** chọn quorum queue/stream theo yêu cầu durability/HA, member count đủ majority, và thực hành publisher confirms/recovery. Không suy data HA từ cluster metadata replication.
+**Incident:** AZ-a goes down; Pods in AZ-b/c stay `Running` and cluster metadata stays healthy, yet that classic queue **has zero data copies in AZ-b/c to elect a replacement leader**. **Fix:** pick quorum queues/streams per durability/HA needs, ensure adequate member counts, and implement publisher confirms/recovery. Never infer data HA from cluster metadata replication.
 
-### Case C — Ba Pod, ba AZ; quorum queue ba members
+### Case C — Three Pods, Three AZs; Three-Member Quorum Queue
 
-Pods ở AZ-a/b/c, queue `orders.created.q` có ba members trên đúng ba nodes:
+Pods sit in AZ-a/b/c, and queue `orders.created.q` places its three members across all three nodes:
 
 ```text
 AZ-a: RabbitMQ A — quorum leader
@@ -984,179 +984,179 @@ AZ-b: RabbitMQ B — follower
 AZ-c: RabbitMQ C — follower
 ```
 
-Khi AZ-a mất, B/C có thể tạo **2/3 majority** và elect leader mới. Tuy nhiên:
+When AZ-a goes down, B/C form a **2/3 majority** and elect a new leader. However:
 
-- Client connected tới A cần reconnect tới B/C.
-- Publisher chưa nhận confirm sẽ có kết quả **UNKNOWN** (dù message có thể đã lưu), cần retry idempotent.
-- Consumer processing trước ACK có thể redeliver; cần inbox/dedup.
-- PVC-A là zonal, có thể không reattach tới AZ-b/c. Hệ thống cần hoạt động nhờ **remaining members**.
-- Nếu đúng lúc này operator drain tiếp B, queue lại mất majority; PDB/quorum checks phải chặn voluntary disruption.
+- Clients connected to A must reconnect to B/C.
+- Unconfirmed publishes get **`UNKNOWN`** outcomes (even if stored) and need idempotent retries.
+- Unacked consumer work may redeliver and needs inbox/deduplication.
+- Zonal PVC-A cannot reattach into AZ-b/c; the system runs on **surviving members**.
+- If an operator simultaneously drains B right now, the queue loses majority; PDB/quorum checks must block voluntary disruption.
 
-**Bài học:** kiến trúc chịu mất một AZ không có nghĩa **không có thời gian gián đoạn, không có retry, không có duplicate**. HA là khả năng **phục hồi và tiếp tục với majority**, không phải exactly-once end-to-end.
+**Lesson:** surviving an AZ outage does not mean **zero interruption, zero retries, or zero duplicates**. HA means **recovering and continuing with majority**, not end-to-end exactly-once.
 
-### Case D — Ba Pods cùng AZ nhưng ba “regional” PersistentVolumes
+### Case D — Three Pods in One AZ with "Regional" PersistentVolumes
 
-Giả sử storage backend sao chép dữ liệu block storage qua AZ, nhưng cả ba RabbitMQ Pods vẫn chạy cùng một AZ. Dù volumes có sao lưu nhiều nơi, sự cố mất AZ đó khiến ba broker processes biến mất cùng lúc; **không còn Raft members online** để xử lý message. Storage durability có thể hỗ trợ khôi phục về sau, **không thay được live broker replica distribution**. Bảo vệ availability cần **cả compute placement lẫn data replica/member placement**.
+Suppose the storage backend replicates block data across AZs, yet all three RabbitMQ Pods run inside one AZ. Even with multi-AZ storage replication, losing that AZ kills all three broker processes simultaneously; **no live Raft members remain online** to serve messages. Durable storage helps eventual recovery, **never replacing live broker replica distribution**. Availability requires **both compute placement and data replica/member placement**.
 
-### Case E — Một Pod đang Pending, operator không tạo PVC mới
+### Case E — Pod `Pending` While Operator Has Not Created the PV Yet
 
-Với StorageClass `WaitForFirstConsumer`, PVC có thể chờ vì scheduler chưa tìm được eligible host/AZ do strict spread/resource requests. Nếu operator không cấp PV lập tức, đó **có thể đúng thiết kế**; không nên xóa claim hoặc đổi StorageClass sang `Immediate` chỉ để nó `Bound` sớm hơn. Trước hết kiểm tra `describe pod`, `describe pvc` và các điều kiện zone/resource; mục tiêu là **đạt placement an toàn**, không phải cải thiện số PVC Bound bằng mọi giá.
+With StorageClass `WaitForFirstConsumer`, a PVC waits while the scheduler cannot find an eligible host/AZ matching strict spread/resource requests. If the PV hasn't provisioned immediately, that **may be working as designed**; never delete the claim or switch StorageClass to `Immediate` just to force `Bound` faster. Inspect `describe pod`, `describe pvc`, and zone/resource constraints first; the goal is **safe placement**, not maximizing `Bound` PVCs at any cost.
 
-## 26. Runbook ngắn cho production: khi Pod/PV/AZ có vấn đề
+## 26. Short Production Runbook: When Pod/PV/AZ Has Issues
 
-### Phân loại trước khi hành động
+### Triage Before Acting
 
 ```mermaid
 flowchart TD
-    S["Một RabbitMQ Pod không Ready"] --> A{"Kubernetes Pod Pending?"}
-    A -->|Có| P["Đọc Pod Events, resources, affinity, zone"]
-    P --> V{"PVC Pending hoặc Multi-Attach?"}
-    V -->|Có| CSI["Đọc CSI/PV nodeAffinity, old host fencing\nKHÔNG xóa PVC tùy tiện"]
-    V -->|Không| SCHED["Sửa placement/capacity/DNS policy"]
-    A -->|Không| B["Container Running/CrashLoop?"]
-    B --> C["Kiểm tra OOM, data directory permission,\nsecrets, peer discovery, RabbitMQ logs"]
-    C --> Q{"Quorum majority còn không?"}
+    S["A RabbitMQ Pod is NotReady"] --> A{"Is Kubernetes Pod Pending?"}
+    A -->|Yes| P["Read Pod Events, resources, affinity, zone"]
+    P --> V{"PVC Pending or Multi-Attach?"}
+    V -->|Yes| CSI["Inspect CSI/PV nodeAffinity, old host fencing\nNEVER arbitrarily delete PVC"]
+    V -->|No| SCHED["Fix placement/capacity/DNS policy"]
+    A -->|No| B["Container Running/CrashLoop?"]
+    B --> C["Check OOM, data dir permissions,\nsecrets, peer discovery, RabbitMQ logs"]
+    C --> Q{"Does quorum majority remain?"}
     CSI --> Q
     SCHED --> Q
-    Q -->|Còn| SAFE["Giữ nodes còn sống, xử lý từng node\nđợi member catch-up"]
-    Q -->|Mất| DR["Chuyển DR/runbook phục hồi dữ liệu,\nkhông force-reset/force-delete"]
-    SAFE --> VERIFY["Xác minh confirms, ACK, backlog, eventId"]
+    Q -->|Yes| SAFE["Protect surviving nodes, handle one at a time\nwait for member catch-up"]
+    Q -->|Lost| DR["Switch to DR/data recovery runbook,\nnever force-reset/force-delete"]
+    SAFE --> VERIFY["Verify confirms, ACKs, backlog, eventId"]
     DR --> VERIFY
 ```
 
-### Bước 1 — Cố định ngữ cảnh
+### Step 1 — Capture Context
 
-Ghi rõ **timestamp UTC, Kubernetes context/namespace, Pod ordinal, node/zone, PV name/StorageClass, RabbitMQ broker/operator versions, queue type, member count, app release**. Giữ logs/events và health snapshots trước khi áp lệnh làm thay đổi tài nguyên.
+Record **UTC timestamp, Kubernetes context/namespace, Pod ordinal, node/zone, PV name/StorageClass, RabbitMQ broker/operator versions, queue types, member counts, and app release**. Preserve logs/events and health snapshots before running mutating commands.
 
-### Bước 2 — Xác định phạm vi mất quorum
+### Step 2 — Scope Quorum Loss
 
-Dùng RabbitMQ nodes còn hoạt động để kiểm tra `cluster_status`, `quorum_status` của queues quan trọng, `quorumStatus` nếu operator hỗ trợ. Nếu queue hoặc Khepri metadata không có majority, ưu tiên **giữ an toàn hai nodes còn sống** (nếu có), tạm dừng maintenance khác và chuyển escalation cho RabbitMQ/platform owners.
+From surviving RabbitMQ nodes, inspect `cluster_status`, `quorum_status` for critical queues, and `quorumStatus` if supported. If a queue or Khepri metadata lacks majority, prioritize **protecting surviving nodes** (if any), pause other maintenance, and escalate to RabbitMQ/platform owners.
 
-### Bước 3 — Chọn nhánh xử lý
+### Step 3 — Pick the Remediation Branch
 
-| Nhánh | Hành động |
+| Branch | Action |
 |---|---|
-| Pod Pending do affinity/zone | Bổ sung eligible capacity hoặc review constraint theo HA design |
-| PVC chờ WaitForFirstConsumer | Sửa scheduler blocking trước; không bypass topology binding |
-| Multi-Attach, old node vẫn có thể ghi | Fencing old node rồi CSI detach/reattach đúng runbook |
-| Broker crash do OOM/permission | Sửa memory/securityContext và giới hạn workload, không xóa data |
-| Một RabbitMQ member mất vĩnh viễn | Cluster Operator/RabbitMQ member replacement có kiểm soát |
-| Queue mất majority | Khôi phục members hợp lệ hoặc DR restore/replay có RPO chấp nhận |
-| Mất AZ nhưng còn majority | Giữ 2/3, theo dõi services/outbox/catch-up; không drain thêm |
-| Mất region | DR sang **cluster riêng** theo runbook có routing/replication/reconciliation |
+| Pod `Pending` due to affinity/zone | Add eligible capacity or review constraints against HA design |
+| PVC waiting on `WaitForFirstConsumer` | Fix scheduler blocker first; never bypass topology binding |
+| `Multi-Attach`, old node may still write | Fence old node then CSI detach/reattach per runbook |
+| Broker crash from OOM/permissions | Fix memory/`securityContext` and cap load; never delete data |
+| One RabbitMQ member permanently lost | Controlled Cluster Operator/RabbitMQ member replacement |
+| Queue lost majority | Recover valid members or DR restore/replay within accepted RPO |
+| AZ outage yet majority intact | Keep 2/3 up, monitor services/outbox/catch-up; do not drain further |
+| Region outage | Fail over to **separate cluster** via routing/replication/reconciliation runbook |
 
-### Bước 4 — Xác minh business correctness
+### Step 4 — Verify Business Correctness
 
-- Node/zone/PVC placement đúng và ổn định.
+- Node/zone/PVC placement stable and accurate.
 - Cluster membership/quorum queue leaders/replicas healthy.
-- Không memory/disk alarms; publisher confirms/returns bình thường.
-- Queue Ready/Unacked và oldest message age phục hồi về SLO.
-- Consumer business commits/ACK và duplicate suppression phù hợp.
-- Outbox pending, DLQ, retry backlog được xử lý theo chính sách.
-- RPO/RTO thực tế và thời gian ảnh hưởng được ghi nhận.
+- Zero memory/disk alarms; publisher confirms/returns healthy.
+- Queue Ready/Unacked and oldest message age back within SLO.
+- Consumer business commits/ACKs and duplicate suppression working.
+- Pending outbox, DLQ, and retry backlogs handled per policy.
+- Actual RPO/RTO and impact window documented.
 
-### Bước 5 — Postmortem
+### Step 5 — Postmortem
 
-Xác định lỗi nằm ở **storage, scheduler, node capacity, AZ design, RabbitMQ replica placement, operator lifecycle, app reconnect hay downstream processing**. Sửa bằng IaC và test định kỳ. Không kết luận “Kubernetes gây mất message” khi chưa đối chiếu confirm/ACK/outbox và queue topology.
+Pinpoint whether failure stemmed from **storage, scheduler, node capacity, AZ design, RabbitMQ replica placement, operator lifecycle, app reconnect, or downstream processing**. Fix in IaC and test periodically. Never blame "Kubernetes lost messages" without reconciling confirms/ACKs/outbox and queue topology.
 
-## 27. Các anti-pattern nguy hiểm
+## 27. Dangerous Anti-Patterns
 
-| Anti-pattern | Vì sao sai | Thay thế |
+| Anti-Pattern | Why Wrong | Replacement |
 |---|---|---|
-| Dùng Deployment 3 replicas với `emptyDir` cho production broker | Pod data mất khi recreate, identity không ổn định | StatefulSet/Cluster Operator và PVC riêng |
-| Ba RabbitMQ Pods cùng một data directory RWX | Race/corruption/identity conflicts | Một data dir/PVC riêng mỗi node |
-| Ba Pods ở cùng một host | Host failure lấy cả majority | Required host anti-affinity |
-| Ba Pods ở hai AZ (2+1) rồi khẳng định chịu mọi AZ loss | Mất AZ chứa 2 pods làm mất majority | Ba AZ và kiểm tra queue members |
-| Pods ở ba AZ nhưng queue chỉ một member | Queue data không replicated | Quorum queue/stream đúng member count |
-| Tin queue 3 members sẽ tự chọn mỗi AZ trong mọi version | Placement có thể không AZ-aware | Kiểm tra member placement; version-supported AZ policy |
-| Dùng `Immediate` storage trên zonal disk mà bỏ scheduler topology | PVC có thể bind sai AZ | `WaitForFirstConsumer` khi CSI hỗ trợ |
-| PVC Pending → xóa và tạo mới ngay | Có thể xóa PV/data | Describe Pod/PVC/CSI trước |
-| Multi-Attach → force detach ngay | Old writer có thể còn chạy | Fencing và CSI runbook |
-| RWO nghĩa không bao giờ có hai Pods cùng mount | RWO là **per node**, không phải per Pod | PVC riêng/RWOP nếu driver hỗ trợ |
-| `reclaimPolicy: Retain` được coi là backup | Disk giữ nguyên lỗi/corruption | Backup/restore đã kiểm thử |
-| Chụp snapshot các PVC bất kỳ lúc đang ghi | Các Raft members có thể không đồng bộ thời điểm | Coordinated RabbitMQ backup/DR |
-| `export_definitions` được coi là sao lưu messages | Definitions chỉ là topology | Message data backup/replay/outbox |
-| PDB `maxUnavailable=1` bảo vệ khỏi AZ outage | PDB chỉ voluntary disruptions | AZ-aware member placement |
-| Force-delete Pod quorum-critical | Bỏ preStop, mất majority/data safety | Chờ quorum/replica catch-up |
-| Dùng OrderedReady + readiness chờ Khepri majority | Có thể deadlock toàn cluster startup | `Parallel` qua Operator-supported approach |
-| Liveness fail khi một quorum queue thiếu leader | Restart thêm nodes còn sống, làm outage tệ hơn | Probe phù hợp + quorum alert riêng |
-| Edit trực tiếp StatefulSet do Operator tạo | Reconcile ghi đè, drift | Chỉnh RabbitmqCluster CR |
-| Scale 3→1 để tiết kiệm khi idle | Mất majority, Operator constraints | Capacity/scale policy đúng version |
-| Ba Pod healthy là publisher confirms được | Queue có thể không có leader/majority | Quorum/confirm/return metrics |
-| Mất PV thì gắn disk rỗng như node cũ | Mất data/node identity | Member replacement/restore theo runbook |
-| Một cluster qua WAN để DR | Consensus/network latency/partition risk | Cluster riêng, Federation/Shovel/outbox |
-| Gỡ TLS verification để Pod Ready | Mất xác thực peer, rủi ro MITM | Sửa CA/SAN/cert |
+| `Deployment` 3 replicas + `emptyDir` for production broker | Pod data lost on recreate, unstable identity | StatefulSet/Cluster Operator with dedicated PVCs |
+| Three RabbitMQ Pods sharing one RWX data directory | Races/corruption/identity collisions | Dedicated data dir/PVC per node |
+| Three Pods on one host | Single host outage wipes majority | Required host anti-affinity |
+| Three Pods across two AZs (2+1) claiming full AZ resilience | Losing the 2-Pod AZ breaks majority | Three AZs and verify queue members |
+| Pods across three AZs yet queue has one member | Queue data un-replicated | Quorum queue/stream with proper member count |
+| Assuming 3-member queues auto-pick every AZ in all versions | Placement may ignore AZs | Inspect member placement; use version-supported AZ policy |
+| `Immediate` storage on zonal disks ignoring scheduler topology | PVC can bind in the wrong AZ | `WaitForFirstConsumer` where CSI supports |
+| PVC `Pending` → delete and recreate immediately | Can delete PV/data | Describe Pod/PVC/CSI first |
+| `Multi-Attach` → force-detach immediately | Old writer may still be running | Fencing and CSI runbook |
+| Thinking RWO prevents two Pods from ever sharing a mount | RWO is **per node**, not per Pod | Dedicated PVC / RWOP if driver supports |
+| Treating `reclaimPolicy: Retain` as a backup | Disk preserves errors/corruption too | Tested backup/restore |
+| Snapshotting PVCs randomly while active writes occur | Raft members can skew across timestamps | Coordinated RabbitMQ backup/DR |
+| Treating `export_definitions` as a message backup | Definitions store topology only | Message backups/replays/outbox |
+| Relying on PDB `maxUnavailable=1` against AZ outages | PDB covers voluntary disruptions only | AZ-aware member placement |
+| Force-deleting a quorum-critical Pod | Bypasses `preStop`, risks losing majority/data | Wait for quorum/replica catch-up |
+| `OrderedReady` + readiness awaiting Khepri majority | Full-cluster startup deadlock | `Parallel` via Operator-supported approach |
+| Failing liveness when one quorum queue lacks leader | Restarts healthy nodes, widening outage | Lightweight probe + separate quorum alerts |
+| Hand-editing Operator-generated StatefulSet | Reconciliation overwrites drift | Edit `RabbitmqCluster` CR |
+| Scaling 3→1 to save money when idle | Breaks majority, hits Operator limits | Version-compatible capacity/scale policies |
+| Assuming three healthy Pods guarantee publisher confirms | Queues may lack leader/majority | Quorum/confirm/return metrics |
+| Lost PV → attach blank disk as old node | Loses data/node identity | Member replacement/restore per runbook |
+| Stretching one cluster across WAN for DR | Consensus/latency/partition risks | Separate clusters with Federation/Shovel/outbox |
+| Disabling TLS verification to make Pods Ready | Breaks peer auth, invites MITM | Fix CA/SAN/certs |
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Vì sao RabbitMQ không nên dùng Deployment + `emptyDir` cho workload lưu message bền vững?
-2. StatefulSet đảm bảo những loại danh tính nào cho Pod?
-3. Mỗi RabbitMQ node trong cluster cần dùng cùng PVC hay PVC riêng?
-4. Kubernetes Pod replicas có đồng nghĩa queue data replicas không?
-5. Quorum queue ba members cần bao nhiêu member còn hoạt động?
-6. Vì sao ba Pods ở hai AZ phân bố 2+1 không chịu được mất bất kỳ AZ nào?
-7. Vì sao ba Pods trải ba AZ chưa chắc mọi quorum queue đều AZ-aware?
-8. StorageClass `WaitForFirstConsumer` giúp tránh loại deadlock/scheduling conflict nào?
-9. PVC/PV ở AZ-a có tự mount lại trên Pod ở AZ-b không?
-10. `ReadWriteOnce` giới hạn theo Pod hay theo node? `ReadWriteOncePod` khác gì?
-11. Khi có Multi-Attach, điều gì phải kiểm tra trước khi detach disk?
-12. Vì sao không cho ba brokers dùng chung một RWX data directory?
-13. `reclaimPolicy: Retain` có thay backup không?
-14. Khi PVC Pending, nên xem thông tin gì trước khi xóa?
-15. Pod `Running` có chứng minh RabbitMQ node joined cluster không?
-16. Cần dùng lệnh nào kiểm tra RabbitMQ cluster membership và quorum queue members?
-17. PDB `maxUnavailable: 1` bảo vệ trước những loại disruption nào?
-18. PDB có chặn AZ outage hoặc force-delete Pod không?
-19. Tại sao một node có thể bị đánh dấu quorum-critical dù hai Pods khác Ready?
-20. Vì sao `OrderedReady` có thể gây deadlock lúc restart toàn cluster Khepri?
-21. `Parallel` pod management có làm mất yêu cầu Raft majority không?
-22. Liveness probe phụ thuộc mọi queue đều có quorum có thể gây nguy hiểm gì?
-23. Sự khác nhau giữa memory high watermark của RabbitMQ và Kubernetes OOM kill?
-24. Definitions export của RabbitMQ có chứa message data không?
-25. Vì sao copy/snapshot data directories khi broker còn ghi có rủi ro inconsistency?
-26. Nếu một RabbitMQ PV hỏng nhưng hai quorum members còn tốt, nên làm gì trước tiên?
-27. Điều gì xảy ra với AMQP connection khi Pod đang giữ TCP socket bị restart?
-28. Publisher chưa nhận confirm trước khi node failover là ACK, NACK hay UNKNOWN?
-29. Vì sao consumer cần idempotency sau node/zone failure?
-30. Vì sao ba node trong một cluster không giải quyết được DR nếu mất cả region?
-31. TopologySpreadConstraints `minDomains:3` có thể khiến Pod Pending khi thiếu một AZ vì sao?
-32. Khi rolling upgrade, vì sao phải đợi replica catch-up trước khi dừng Pod kế tiếp?
-33. Điều gì khác nhau giữa một PVC Bound và một quorum queue đã healthy?
-34. Vì sao nên scrape RabbitMQ Prometheus metrics trên từng Pod thay vì một Service VIP?
-35. Một triển khai stateful thành công phải có những bằng chứng gì ngoài 3/3 Pods Ready?
+1. Why shouldn't RabbitMQ use `Deployment` + `emptyDir` for workloads persisting durable messages?
+2. What forms of identity does a `StatefulSet` guarantee for Pods?
+3. Should clustered RabbitMQ nodes share one PVC or use dedicated PVCs?
+4. Do Kubernetes Pod replicas equal queue data replicas?
+5. How many active members does a three-member quorum queue need?
+6. Why can't three Pods placed 2+1 across two AZs survive losing any single AZ?
+7. Why do three Pods across three AZs not automatically guarantee every quorum queue is AZ-aware?
+8. What scheduling/provisioning deadlock does StorageClass `WaitForFirstConsumer` prevent?
+9. Can a zonal PVC/PV in AZ-a automatically remount onto a Pod in AZ-b?
+10. Is `ReadWriteOnce` scoped per Pod or per node? How does `ReadWriteOncePod` differ?
+11. On a `Multi-Attach` error, what must be verified before detaching the disk?
+12. Why must three brokers never share one RWX data directory?
+13. Does `reclaimPolicy: Retain` replace backups?
+14. When a PVC is `Pending`, what should you inspect before deleting anything?
+15. Does `Pod Running` prove a RabbitMQ node joined the cluster?
+16. Which commands inspect RabbitMQ cluster membership and quorum queue members?
+17. Which disruptions does PDB `maxUnavailable: 1` protect against?
+18. Does a PDB block an AZ outage or `kubectl delete pod --force`?
+19. Why can a node be marked quorum-critical even when the other two Pods are `Ready`?
+20. Why can `OrderedReady` deadlock a full Khepri cluster restart?
+21. Does `Parallel` pod management drop the Raft majority requirement?
+22. Why is a liveness probe requiring all queues to have quorum dangerous?
+23. What separates RabbitMQ's memory high watermark from a Kubernetes OOM kill?
+24. Does a RabbitMQ definitions export contain message data?
+25. Why is copying/snapshotting live data directories while the broker writes prone to inconsistency?
+26. If one RabbitMQ PV fails while two quorum members remain healthy, what should you do first?
+27. What happens to AMQP connections when the Pod holding their TCP sockets restarts?
+28. When a publisher misses its confirm during node failover, is the outcome ACK, NACK, or `UNKNOWN`?
+29. Why do consumers need idempotency after a node/zone failure?
+30. Why can't three nodes in one cluster solve DR if the entire region goes down?
+31. Why can `TopologySpreadConstraints` `minDomains:3` keep a Pod `Pending` when one AZ is missing?
+32. During a rolling upgrade, why must you wait for replica catch-up before stopping the next Pod?
+33. What is the difference between a `Bound` PVC and a healthy quorum queue?
+34. Why scrape RabbitMQ Prometheus metrics per Pod rather than through one Service VIP?
+35. What evidence beyond "3/3 Pods Ready" proves a stateful deployment succeeded?
 
-**Gợi ý đáp án:** (1) mất data/identity khi recreate; (2) stable ordinal/DNS/storage association; (3) PVC/data dir riêng; (4) không; (5) 2/3; (6) AZ chứa 2 members mất majority; (7) queue placement là một lớp khác; (8) provision disk ở AZ không khớp Pod placement; (9) thường không với zonal block disk; (10) RWO per node, RWOP per Pod khi CSI hỗ trợ; (11) old host fencing và CSI; (12) corruption/locking/identity; (13) không; (14) Pod Events, StorageClass, CSI/PV/zone; (15) không; (16) `rabbitmq-diagnostics cluster_status`, `rabbitmq-queues quorum_status`; (17) voluntary eviction; (18) không; (19) queue group có thể mất majority nếu node đó dừng; (20) Pod 0 chờ majority, controller chờ Pod 0 Ready trước khi tạo peers; (21) không; (22) restart storm dẫn tới mất thêm majority; (23) broker backpressure vs process vượt cgroup limit; (24) không; (25) các replicas/logs snapshot không đồng bộ; (26) giữ majority và dùng member replacement/restore đúng runbook; (27) socket đứt, client phải reconnect; (28) UNKNOWN; (29) redelivery/duplicate; (30) cùng failure domain region; (31) thiếu eligible zones theo hard spread; (32) không làm mất quorum khi bảo trì; (33) binding storage vs Raft leader/member state; (34) tránh bỏ sót node-local metrics; (35) Pod-to-AZ/PVC/PV mapping, queue members/majority, SLO/confirm/ACK, restore drill.
+**Answer hints:** (1) data/identity lost on recreate; (2) stable ordinal/DNS/storage binding; (3) dedicated PVC/data dir each; (4) no; (5) 2/3; (6) losing the 2-member AZ loses majority; (7) queue placement is a separate layer; (8) provisioning a disk in an AZ incompatible with Pod placement; (9) generally no for zonal block disks; (10) RWO per node, RWOP per Pod with CSI support; (11) old-host fencing and CSI state; (12) corruption/locking/identity collisions; (13) no; (14) Pod Events, StorageClass, CSI/PV/zone; (15) no; (16) `rabbitmq-diagnostics cluster_status`, `rabbitmq-queues quorum_status`; (17) voluntary evictions; (18) no; (19) stopping that node breaks a queue's majority; (20) Pod 0 awaits majority while controller waits for Pod 0 Ready before creating peers; (21) no; (22) restart storm destroys remaining majority; (23) broker backpressure vs. cgroup hard kill; (24) no; (25) replicas/logs captured at skewed timestamps; (26) protect majority and follow member replacement/restore runbook; (27) sockets break, clients must reconnect; (28) `UNKNOWN`; (29) redeliveries/duplicates; (30) shared regional failure domain; (31) insufficient eligible zones for hard spread; (32) avoid losing quorum during maintenance; (33) storage attachment vs. Raft leader/member state; (34) avoids hiding node-local metrics; (35) Pod-to-AZ/PVC/PV mapping, queue members/majority, SLO/confirm/ACK metrics, restore drill.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-- RabbitMQ là **stateful workload**: broker node có identity và dữ liệu. Ưu tiên **RabbitMQ Cluster Operator → StatefulSet → PVC riêng/Pod** thay vì Deployment chia sẻ một data directory.
-- **Ba RabbitMQ Pods không bằng ba message replicas**. Quorum queues/streams mới có group leader/followers; majority được tính theo **queue members**.
-- Để chịu mất một **AZ**, cần **cả Pods lẫn quorum members** trải trên ba AZ với mạng nội vùng ổn định; pod anti-affinity và topology spread giúp Kubernetes scheduling nhưng không tự biết queue member layout.
-- `WaitForFirstConsumer` liên kết **PV provisioning với Pod scheduling topology**; zonal PV không thể tự do di chuyển qua AZ, và Multi-Attach cần fencing.
-- `ReadWriteOnce` thường chỉ cho một node ghi volume; không dùng cùng PVC/data directory cho nhiều brokers. PVC Bound không phải data backup.
-- PDB giới hạn **voluntary disruptions**, còn RabbitMQ quorum-critical/preStop giúp bảo vệ replicated features khi bảo trì; không force-delete/force-reset khi chưa đánh giá data safety.
-- Với RabbitMQ **4.3+ Khepri**, tránh startup deadlock do `OrderedReady` và readiness chờ majority; kiểm tra `Parallel` trên StatefulSet được operator quản lý.
-- PersistentVolume và queue replication **không thay backup/DR**. Definitions không chứa messages; snapshot message store cần consistency plan và restore testing.
-- Java/Spring AMQP phải có publisher confirms, mandatory returns, durable outbox, consumer ACK sau commit và idempotency để chịu reconnect/redelivery.
-- Chỉ tuyên bố deployment đạt HA khi có **Pod-to-AZ, PVC/PV, queue member majority, client recovery, monitoring và disaster drill evidence**, không chỉ “3/3 Pods Running”.
+- RabbitMQ is a **stateful workload**: broker nodes hold identity and data. Prefer **RabbitMQ Cluster Operator → StatefulSet → dedicated PVC per Pod** instead of a `Deployment` sharing one data directory.
+- **Three RabbitMQ Pods do not equal three message replicas.** Quorum queues/streams have group leaders/followers; majority depends on **queue members**.
+- Surviving an **AZ outage** requires spreading **both Pods and quorum members** across three AZs with stable intra-region networking; pod anti-affinity and topology spread guide Kubernetes scheduling without automatically governing queue member layout.
+- `WaitForFirstConsumer` aligns **PV provisioning with Pod scheduling topology**; zonal PVs cannot freely cross AZs, and `Multi-Attach` requires fencing.
+- `ReadWriteOnce` limits mounts to one node at a time; never share one PVC/data dir across brokers. `PVC Bound` is not a data backup.
+- PDBs limit **voluntary disruptions**, while RabbitMQ quorum-critical/`preStop` checks protect replicated features during maintenance; never force-delete or force-reset without verifying data safety.
+- For RabbitMQ **4.3+ Khepri**, prevent startup deadlocks caused by `OrderedReady` plus majority-dependent readiness; verify `Parallel` on Operator-managed StatefulSets.
+- PersistentVolumes and queue replication **do not replace backup/DR**. Definitions hold no messages; message-store snapshots need consistency plans and restore tests.
+- Java/Spring AMQP must implement publisher confirms, mandatory returns, durable outboxes, consumer ACKs after commit, and idempotency to survive reconnects and redeliveries.
+- Only declare HA complete when backed by **Pod-to-AZ, PVC/PV, queue member majority, client recovery, monitoring, and disaster drill evidence**—never just "3/3 Pods Running."
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Using the Cluster Kubernetes Operator](https://www.rabbitmq.com/kubernetes/operator/using-operator): `RabbitmqCluster`, persistence, resources, affinity, TLS, PDB, overrides.
-- [RabbitMQ — Cluster Operator Quorum Status Monitoring](https://www.rabbitmq.com/kubernetes/operator/quorum-status): `quorumStatus`, safe maintenance và quorum-critical nodes.
-- [RabbitMQ — Troubleshooting the Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/troubleshooting-operator): Pending Pod/PVC, node replacement, preStop và force-delete warnings.
-- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): metadata, quorum, pod management `Parallel`, node restarts.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): majority, leader/member placement và AZ-aware placement trong phiên bản hỗ trợ.
-- [RabbitMQ — Cluster Partitions](https://www.rabbitmq.com/docs/partitions): Khepri từ 4.3 và Raft majority/leader elections.
+- [RabbitMQ — Cluster Operator Quorum Status Monitoring](https://www.rabbitmq.com/kubernetes/operator/quorum-status): `quorumStatus`, safe maintenance, and quorum-critical nodes.
+- [RabbitMQ — Troubleshooting the Cluster Operator](https://www.rabbitmq.com/kubernetes/operator/troubleshooting-operator): Pending Pods/PVCs, node replacement, preStop, and force-delete warnings.
+- [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering): metadata, quorum, `Parallel` pod management, node restarts.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): majority, leader/member placement, and AZ-aware placement in supporting releases.
+- [RabbitMQ — Cluster Partitions](https://www.rabbitmq.com/docs/partitions): Khepri since 4.3 and Raft majority/leader elections.
 - [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): node count, compute, memory, storage/network sizing.
-- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs messages và backup data consistency.
+- [RabbitMQ — Backup and Restore](https://www.rabbitmq.com/docs/backup): definitions vs. messages and backup data consistency.
 - [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher confirms, consumer ACK/recovery, replicated queues.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): node/queue state và metrics.
-- [Kubernetes — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/): Pod identity, volume claim templates, pod management policy và retention.
-- [Kubernetes — Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/): `WaitForFirstConsumer`, provisioners, reclaim policy.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): node/queue state and metrics.
+- [Kubernetes — StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/): Pod identity, volume claim templates, pod management policy, and retention.
+- [Kubernetes — Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/): `WaitForFirstConsumer`, provisioners, reclaim policies.
 - [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): PV/PVC lifecycle, node affinity, binding/retention.
 - [Kubernetes — Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/): `maxSkew`, `minDomains`, zone scheduling.
-- [Kubernetes — Pod Affinity and Anti-Affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/): hostname/zone affinity và placement controls.
-- [Kubernetes — Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary vs involuntary disruptions và PDB.
-- [Kubernetes — Storage Volumes / Access Modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes): RWO, RWOP và attach semantics.
-- [RabbitMQ — Spring/Java Client Reliability](https://www.rabbitmq.com/client-libraries/java-api-guide): recovery, confirms và client endpoint handling.
+- [Kubernetes — Pod Affinity and Anti-Affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/): hostname/zone affinity and placement controls.
+- [Kubernetes — Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): voluntary vs. involuntary disruptions and PDB.
+- [Kubernetes — Storage Volumes / Access Modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes): RWO, RWOP, and attach semantics.
+- [RabbitMQ — Spring/Java Client Reliability](https://www.rabbitmq.com/client-libraries/java-api-guide): recovery, confirms, and client endpoint handling.

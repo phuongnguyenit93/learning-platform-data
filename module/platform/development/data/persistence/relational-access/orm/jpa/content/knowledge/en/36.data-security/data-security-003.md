@@ -1,60 +1,60 @@
-# Giữ điều kiện phân quyền và phạm vi sở hữu trong mọi truy vấn JPA
+# Keeping Authorization and Ownership Scope in Every JPA Query
 
-Trong ứng dụng sử dụng Java Persistence API (JPA), việc xác thực người dùng chỉ trả lời câu hỏi **ai đang gửi yêu cầu**. Câu hỏi tiếp theo quan trọng hơn đối với dữ liệu: **người đó được phép đọc, cập nhật hoặc xóa chính xác những bản ghi nào?** Nếu một repository truy vấn theo ID nhưng quên kiểm tra tenant, chủ sở hữu hoặc quyền thành viên, ứng dụng có thể trả đúng entity về mặt kỹ thuật nhưng lại trả **sai dữ liệu về mặt bảo mật**.
+In an application using the Java Persistence API (JPA), user authentication only answers **who is sending the request**. The more important next question for data is: **which exact records is that person allowed to read, update, or delete?** If a repository queries by ID but forgets to check tenant, owner, or membership permissions, the application may return the technically right entity while returning **the wrong data from a security standpoint**.
 
-Ví dụ, người dùng A gọi:
+For example, user A calls:
 
 ```http
 GET /api/documents/9876
 Authorization: Bearer <access-token>
 ```
 
-Nếu service chỉ thực hiện:
+If the service simply executes:
 
 ```java
 Document document = em.find(Document.class, 9876L);
 ```
 
-thì JPA tìm theo primary key, **không tự biết** người gọi có quyền xem Document 9876 hay không. Việc đổi ID trong URL để xem tài liệu của người khác là một dạng **Broken Object Level Authorization (BOLA)**, còn gọi là **Insecure Direct Object Reference (IDOR)** trong nhiều tài liệu bảo mật.
+then JPA looks up by primary key, **without automatically knowing** whether the caller has permission to view Document 9876. Changing the ID in the URL to view someone else's document is a form of **Broken Object Level Authorization (BOLA)**, also known as **Insecure Direct Object Reference (IDOR)** in many security references.
 
-Bài học thuộc chương **Bảo mật dữ liệu** của chủ đề **Data Persistence Relational Access ORM JPA**, với mục tiêu xây một quy tắc xuyên suốt:
+This lesson belongs to the **Data Security** chapter of the **Data Persistence Relational Access ORM JPA** topic, aiming to establish one consistent rule:
 
-> Mỗi truy vấn và thao tác ghi phải được ràng buộc bởi **phạm vi dữ liệu đáng tin cậy**: tenant, chủ sở hữu, quyền chia sẻ, quyền trên project, trạng thái bản ghi và các chính sách nghiệp vụ liên quan. Không có truy vấn nào được phép bỏ qua điều kiện bắt buộc chỉ vì nó nằm trong một method mới, dùng một API khác hoặc chạy trong tác vụ nền.
+> Every query and write operation must be constrained by a **trusted data scope**: tenant, owner, share permissions, project permissions, record status, and related business policies. No query may bypass mandatory conditions just because it lives in a new method, uses a different API, or runs in a background task.
 
-Phạm vi bài học gồm JPQL, Criteria API, Spring Data JPA, `find`/`getReference`, entity relationships, aggregate và pagination, count/exists, bulk UPDATE/DELETE, native SQL, caches, authorization cho write operations, database Row-Level Security (RLS), cách kiểm thử và vận hành.
+The lesson covers JPQL, Criteria API, Spring Data JPA, `find`/`getReference`, entity relationships, aggregates and pagination, count/exists, bulk UPDATE/DELETE, native SQL, caches, authorization for write operations, database Row-Level Security (RLS), testing, and operations.
 
 ---
 
-## 1. Xác thực không đồng nghĩa phân quyền trên từng bản ghi
+## 1. Authentication does not mean per-record authorization
 
-Giả sử hệ thống quản lý tài liệu của nhiều doanh nghiệp (tenant). Mỗi tài liệu có:
+Suppose a multi-tenant document management system serves multiple organizations (tenants). Each document has:
 
-- `tenantId`: không gian dữ liệu của doanh nghiệp.
-- `ownerId`: người tạo/chủ sở hữu trực tiếp.
-- `projectId`: project chứa tài liệu.
-- `deletedAt`: thời điểm soft delete, nếu có.
-- `status`: trạng thái nghiệp vụ.
-- `version`: phục vụ optimistic locking.
+- `tenantId`: the organization's data space.
+- `ownerId`: the creator/direct owner.
+- `projectId`: the project containing the document.
+- `deletedAt`: soft-delete timestamp, if any.
+- `status`: business status.
+- `version`: for optimistic locking.
 
-Một người dùng đăng nhập hợp lệ vẫn không nhất thiết được đọc mọi tài liệu trong cùng tenant.
+A validly authenticated user is still not automatically permitted to read every document in the same tenant.
 
-### 1.1. Ba lớp điều kiện
+### 1.1. Three layers of conditions
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Authentication | Ai gửi request? | User 501 đã xác thực |
-| Tenant isolation | Request thuộc không gian dữ liệu nào? | Tenant 42 |
-| Object-level authorization | User có quyền với row này không? | Owner, project member hoặc tenant admin |
+| Authentication | Who sent the request? | Authenticated User 501 |
+| Tenant isolation | Which data space does the request belong to? | Tenant 42 |
+| Object-level authorization | Does the user have permission on this row? | Owner, project member, or tenant admin |
 
-Cả ba cùng cần đúng. Một `@PreAuthorize("isAuthenticated()")` không thay predicate giới hạn row.
+All three must be right. A `@PreAuthorize("isAuthenticated()")` does not replace row-limiting predicates.
 
-### 1.2. Chủ sở hữu và tenant là hai khái niệm khác nhau
+### 1.2. Owner and tenant are distinct concepts
 
-Một user có thể sở hữu nhiều documents trong tenant; cũng có thể xem documents thuộc user khác nếu được chia sẻ. Ngược lại, một admin tenant chỉ được xem dữ liệu thuộc tenant mà họ có quyền quản trị, không tự có quyền với tất cả tenants.
+A user may own many documents in a tenant, and may also view documents owned by other users if shared. Conversely, a tenant admin may only view data within the tenant they administer, and does not automatically gain access across all tenants.
 
-### 1.3. Một row thường có nhiều điều kiện bắt buộc
+### 1.3. A row often has multiple mandatory conditions
 
-Ví dụ:
+Example:
 
 ```sql
 WHERE d.tenant_id = :tenant_id
@@ -72,11 +72,11 @@ WHERE d.tenant_id = :tenant_id
   )
 ```
 
-Trong ví dụ này, `tenant_id` và `deleted_at` là **ràng buộc bắt buộc**; các lựa chọn owner/project member được nhóm trong ngoặc để không vô tình mở rộng sang tenant khác.
+In this example, `tenant_id` and `deleted_at` are **mandatory constraints**; the owner/project member alternatives are grouped in parentheses so they cannot accidentally expand into another tenant.
 
 ---
 
-## 2. Mô hình dữ liệu xuyên suốt bài học
+## 2. Running data model across the lesson
 
 Entity `Document`:
 
@@ -154,7 +154,7 @@ public class Document {
 }
 ```
 
-Entity membership:
+Membership entity:
 
 ```java
 @Entity
@@ -197,21 +197,21 @@ public enum ProjectRole {
 }
 ```
 
-Ví dụ sử dụng cột `projectId` dạng scalar để tập trung vào security predicates. Một ứng dụng khác có thể dùng `@ManyToOne Project project`; **việc ánh xạ association không tự bảo đảm tenant của hai entity trùng nhau**.
+The example uses a scalar `projectId` column to focus on security predicates. Another application might use `@ManyToOne Project project`; **mapping an association does not automatically guarantee both entities share the same tenant**.
 
-### 2.1. Không tạo entity mà thiếu tenant trong write path
+### 2.1. Never create an entity missing a tenant on the write path
 
-Tenant ID phải được service gán từ authenticated context. Không dùng một tenant ID bất kỳ do client cung cấp mà chưa xác minh.
+The tenant ID must be assigned by the service from the authenticated context. Never use an arbitrary client-supplied tenant ID without verification.
 
-### 2.2. Owner không nên tùy tiện đổi
+### 2.2. Ownership should not be changed arbitrarily
 
-Chuyển quyền sở hữu cần một command riêng, policy và audit. Không cho request DTO tự bind vào entity và tùy ý ghi `ownerId`.
+Transferring ownership requires a dedicated command, policy, and audit. Never let a request DTO auto-bind into the entity and overwrite `ownerId` arbitrarily.
 
 ---
 
-## 3. AccessScope là dữ liệu từ nguồn đáng tin
+## 3. AccessScope is data from a trusted source
 
-Một cấu trúc truyền xuống repository:
+A structure passed down to the repository:
 
 ```java
 public record AccessScope(
@@ -229,9 +229,9 @@ public record AccessScope(
 }
 ```
 
-`AccessScope` phải được tạo tại security boundary từ principal đã xác thực và authorization service đáng tin.
+`AccessScope` must be created at the security boundary from an authenticated principal and a trusted authorization service.
 
-### 3.1. Sai: Lấy phạm vi trực tiếp từ query string
+### 3.1. Wrong: taking scope directly from the query string
 
 ```java
 @GetMapping("/documents")
@@ -245,38 +245,38 @@ public List<Document> list(
 }
 ```
 
-Nếu không kiểm chứng, caller chỉ cần đổi parameters để xem dữ liệu của người khác.
+Without verification, callers only need to change parameters to view someone else's data.
 
-### 3.2. Hướng đúng
+### 3.2. Right direction
 
-Controller/service dựng scope từ authenticated principal:
+Controller/service builds scope from the authenticated principal:
 
 ```java
 AccessScope scope =
     accessScopeResolver.fromAuthenticatedPrincipal();
 ```
 
-Sau đó:
+Then:
 
 ```java
 documentService.listVisible(scope, filter);
 ```
 
-Resolver phải kiểm tra active tenant, membership, quyền quản trị và account status theo hệ thống thực tế. Bài viết không giả định mọi JWT claim có thể được tin vô điều kiện sau khi xác minh chữ ký; việc xử lý tenant switching, revocation và policy freshness cần được thiết kế.
+The resolver must verify active tenant, membership, admin privileges, and account status according to the real system. This article does not assume every JWT claim can be trusted unconditionally after signature verification; tenant switching, revocation, and policy freshness must be designed.
 
-### 3.3. Tenant-admin là vai trò có phạm vi
+### 3.3. Tenant-admin is a scoped role
 
-`tenantAdmin = true` phải nghĩa là **admin của `scope.tenantId`**, không phải một boolean “superuser xem mọi tenant”. Predicate `tenantId = :tenantId` vẫn luôn có mặt.
+`tenantAdmin = true` must mean **admin of `scope.tenantId`**, not a “superuser across all tenants” boolean. The `tenantId = :tenantId` predicate must always be present.
 
 ---
 
-## 4. Định nghĩa hợp đồng phân quyền của Document
+## 4. Defining Document's authorization contract
 
-Ví dụ một chính sách đọc:
+Example read policy:
 
-> Trong tenant T, user U xem được Document D khi D chưa bị xóa, và U là owner của D, hoặc U là active member của project chứa D, hoặc U là admin của tenant T.
+> In tenant T, user U can read Document D when D is not deleted, and U is the owner of D, or U is an active member of the project containing D, or U is an admin of tenant T.
 
-Viết bằng logic:
+Written logically:
 
 ```text
 canRead(D, S)
@@ -289,7 +289,7 @@ canRead(D, S)
     )
 ```
 
-Một chính sách ghi có thể chặt hơn:
+A write policy may be stricter:
 
 ```text
 canEdit(D, S)
@@ -302,23 +302,23 @@ canEdit(D, S)
     )
 ```
 
-### 4.1. Quyền đọc không tự suy ra quyền sửa
+### 4.1. Read permission does not imply edit permission
 
-Một project member với role `VIEWER` có thể xem nhưng không được `rename`/soft delete. Nếu repository chỉ dùng một predicate `visibleTo` cho tất cả operations, write path có thể mở quyền quá mức.
+A project member with role `VIEWER` can read, but must not `rename`/soft-delete. If a repository only uses one `visibleTo` predicate for all operations, the write path may over-grant permissions.
 
-### 4.2. Policy phải được đặt tên theo hành động
+### 4.2. Policies must be named by action
 
-Các phương thức như `findReadableById`, `findEditableById`, `countReadable`, `softDeleteEditable` dễ review hơn một generic `findByIdAndTenant` được caller tự hiểu là đã phân quyền.
+Methods such as `findReadableById`, `findEditableById`, `countReadable`, and `softDeleteEditable` are easier to review than a generic `findByIdAndTenant` assumed by callers to be authorized.
 
-### 4.3. Mặc định từ chối
+### 4.3. Deny by default
 
-Nếu thiếu scope, role chưa xác minh, membership không tồn tại hoặc status không được phép, kết quả phải là **không cấp quyền**. Tránh fallback sang query toàn bộ dữ liệu.
+If scope is missing, the role is unverified, membership does not exist, or status is disallowed, the result must be **access denied**. Avoid falling back to querying all data.
 
 ---
 
-## 5. Sai lầm: Chỉ kiểm tra tại controller
+## 5. Mistake: checking only at the controller
 
-Ví dụ:
+Example:
 
 ```java
 @PreAuthorize("isAuthenticated()")
@@ -328,31 +328,31 @@ public DocumentDto get(@PathVariable long id) {
 }
 ```
 
-Đây là authentication gate, không phải row-level authorization.
+This is an authentication gate, not row-level authorization.
 
-### 5.1. “Đã đăng nhập” chưa đủ
+### 5.1. “Logged in” is not enough
 
-Một user có thể đổi ID thành document của người khác và vẫn vượt qua `isAuthenticated()`.
+A user can swap the ID to someone else's document and still pass `isAuthenticated()`.
 
-### 5.2. Endpoint mới thường quên check cũ
+### 5.2. New endpoints often forget old checks
 
-Một `GET /documents/{id}/download`, export worker hoặc endpoint dùng `POST /search` có thể gọi repository trực tiếp. Nếu security chỉ nằm ở một controller method, đường mới dễ bypass.
+A `GET /documents/{id}/download`, export worker, or `POST /search` endpoint might call the repository directly. If security only sits in one controller method, new paths easily bypass it.
 
-### 5.3. Tầng bảo vệ bền vững
+### 5.3. Durable defense layers
 
-- Security layer xác minh principal và active tenant.
-- Application service định nghĩa action-specific policy.
-- Repository áp security predicates **trong query**.
-- Database constraints/RLS hỗ trợ defense in depth khi khả thi.
-- Tests xác nhận cả positive và negative access.
+- Security layer verifies principal and active tenant.
+- Application service defines action-specific policies.
+- Repository applies security predicates **inside the query**.
+- Database constraints/RLS support defense-in-depth where feasible.
+- Tests verify both positive and negative access.
 
-Không có một annotation tự động thay thế mọi lớp.
+No single annotation automatically replaces all layers.
 
 ---
 
-## 6. JPQL: Tra cứu một Document theo ID với điều kiện sở hữu
+## 6. JPQL: Looking up a Document by ID with ownership conditions
 
-Nếu policy chỉ cho owner đọc:
+If policy allows only the owner to read:
 
 ```java
 public Optional<Document> findOwnedDocument(
@@ -378,32 +378,32 @@ public Optional<Document> findOwnedDocument(
 }
 ```
 
-Không có result được diễn đạt là `Optional.empty()`, tránh làm lộ liệu ID đó có tồn tại trong tenant khác hay không.
+Missing results are expressed as `Optional.empty()`, avoiding leaking whether that ID exists in another tenant.
 
-### 6.1. Không tra ID không scope rồi mới kiểm tra
+### 6.1. Do not look up an unscoped ID and check afterwards
 
-Sai:
+Wrong:
 
 ```java
 Document document = em.find(Document.class, id);
 assertCanRead(document, scope);
 ```
 
-Việc tải row vượt scope có thể đưa dữ liệu trái quyền vào persistence context, metrics, logging, entity listeners hoặc mapping code trước khi check hoàn tất. Với simple read, predicate scoped ngay trong DB an toàn và tiết kiệm hơn.
+Loading an out-of-scope row can put unauthorized data into the persistence context, metrics, logging, entity listeners, or mapping code before the check finishes. For simple reads, scoping the predicate directly in the DB is safer and cheaper.
 
-### 6.2. Không bỏ `tenantId` vì đã check owner
+### 6.2. Do not omit `tenantId` just because owner is checked
 
-Một owner ID có thể chỉ unique trong một tenant, hoặc user có nhiều tenant. Điều kiện tenant vẫn là policy boundary độc lập.
+An owner ID may only be unique within one tenant, or a user may belong to multiple tenants. The tenant condition remains an independent policy boundary.
 
-### 6.3. Không bỏ `deletedAt IS NULL`
+### 6.3. Do not omit `deletedAt IS NULL`
 
-Soft-deleted document có thể không được phép truy cập qua API bình thường, kể cả người dùng còn là owner.
+Soft-deleted documents may not be accessible via normal APIs, even for the user who still owns them.
 
 ---
 
-## 7. JPQL: Đọc theo owner hoặc membership
+## 7. JPQL: Reading by owner or membership
 
-Khi project member cũng được đọc:
+When project members are also allowed to read:
 
 ```java
 public Optional<Document> findReadableById(
@@ -447,31 +447,31 @@ public Optional<Document> findReadableById(
 
 ### 7.1. Parenthesize OR predicates
 
-Trong JPQL, `AND` có độ ưu tiên khác `OR`. Các dấu ngoặc ở trên bảo đảm:
+In JPQL, `AND` has different precedence from `OR`. The parentheses above ensure:
 
 ```text
 tenant AND notDeleted AND (owner OR member OR admin)
 ```
 
-thay vì một biểu thức có nhánh membership/admin vượt ra khỏi tenant check.
+rather than an expression where a membership/admin branch escapes the tenant check.
 
-### 7.2. EXISTS tránh nhân kết quả
+### 7.2. `EXISTS` avoids multiplying results
 
-Một project có thể có nhiều memberships hoặc role records. `EXISTS` diễn đạt “có ít nhất một membership hợp lệ”, thường dễ kiểm soát cardinality hơn `JOIN` vào ACL table rồi lọc.
+A project can have multiple memberships or role records. `EXISTS` expresses “at least one valid membership exists”, usually giving better cardinality control than `JOIN`ing the ACL table and filtering.
 
-### 7.3. Correlate tenant của membership và document
+### 7.3. Correlate the tenant of membership and document
 
-Chỉ kiểm tra `m.projectId = d.projectId` có thể sai nếu project IDs không globally unique hoặc dữ liệu cross-tenant bất thường. Cùng tenant phải được bảo đảm ở cả query và database model.
+Checking only `m.projectId = d.projectId` can fail if project IDs are not globally unique or if anomalous cross-tenant data exists. Same-tenant alignment must be enforced in both queries and the database model.
 
-### 7.4. Admin vẫn có tenant scope
+### 7.4. Admins remain tenant-scoped
 
-Nhánh `OR :tenantAdmin = true` chỉ nằm trong nhóm action permission, bên ngoài vẫn bắt buộc `d.tenantId = :tenantId`.
+The branch `OR :tenantAdmin = true` stays inside the action permission group, while `d.tenantId = :tenantId` remains mandatory outside.
 
 ---
 
-## 8. Lỗi dấu ngoặc AND/OR tạo lỗ hổng dữ liệu
+## 8. AND/OR parenthesis bugs create data leaks
 
-Sai:
+Wrong:
 
 ```sql
 WHERE d.tenant_id = :tenantId
@@ -479,16 +479,16 @@ WHERE d.tenant_id = :tenantId
    OR d.visibility = 'PUBLIC'
 ```
 
-Logic thực tế:
+Actual logic:
 
 ```text
 (tenant match AND owner match)
-OR public document ở bất kỳ tenant nào
+OR public document in any tenant
 ```
 
-Nếu `PUBLIC` chỉ có nghĩa “công khai trong tenant”, query đã sai.
+If `PUBLIC` only means “public within the tenant”, the query is wrong.
 
-Đúng:
+Right:
 
 ```sql
 WHERE d.tenant_id = :tenantId
@@ -498,29 +498,29 @@ WHERE d.tenant_id = :tenantId
   )
 ```
 
-### 8.1. Đừng thêm một OR cuối câu mà quên security predicate
+### 8.1. Never append a trailing OR and forget the security predicate
 
-Một filter keyword như `(title LIKE ... OR body LIKE ...)` cần được bọc trong cùng một nhóm, rồi `AND` với mandatory scope.
+A keyword filter like `(title LIKE ... OR body LIKE ...)` must be wrapped in its own group, then `AND`ed with the mandatory scope.
 
-### 8.2. Test riêng từng nhánh OR
+### 8.2. Test each OR branch separately
 
-Một query có nhiều đường cấp quyền phải được test từng nhánh owner, member, admin, public, và cả cases cross-tenant với branch tương tự.
+A query with multiple grant paths must be tested for each branch—owner, member, admin, public—and cross-tenant cases with matching branches.
 
-### 8.3. Security invariant là phép AND bên ngoài
+### 8.3. Security invariants are outer ANDs
 
-Tư duy an toàn:
+Safe mental model:
 
 ```text
 mandatoryScope AND (allowedWaysToAccess) AND optionalFilters
 ```
 
-Không để một optional filter hoặc role branch vô tình OR với toàn bộ mandatoryScope.
+Never let an optional filter or role branch accidentally OR with the entire `mandatoryScope`.
 
 ---
 
-## 9. Tìm kiếm động: Không được để filter người dùng thay security scope
+## 9. Dynamic search: never let user filters replace security scope
 
-Ví dụ API nhận:
+Suppose the API receives:
 
 ```json
 {
@@ -530,20 +530,20 @@ Ví dụ API nhận:
 }
 ```
 
-`ownerId` nếu là filter nghiệp vụ **không được** thay `scope.actorId()` hoặc `scope.tenantId()`.
+If `ownerId` is a business filter, it **must not** replace `scope.actorId()` or `scope.tenantId()`.
 
-### 9.1. Hai loại predicate
+### 9.1. Two kinds of predicates
 
-| Loại | Nguồn | Có được bỏ qua? |
+| Kind | Source | Can be omitted? |
 |---|---|---|
-| Mandatory authorization predicate | Server-side authenticated scope + ACL | Không |
-| Optional business predicate | Request filter đã validate | Có, theo yêu cầu tìm kiếm |
-| Sorting/pagination | Request, đã allowlist/cap | Có, không thay scope |
-| Soft-delete/status policy | Business/security policy | Chỉ thay theo action được phép |
+| Mandatory authorization predicate | Server-side authenticated scope + ACL | No |
+| Optional business predicate | Validated request filter | Yes, per search request |
+| Sorting/pagination | Request, allowlisted/capped | Yes, does not alter scope |
+| Soft-delete/status policy | Business/security policy | Changes only per permitted action |
 
-### 9.2. Không sửa AccessScope từ request DTO
+### 9.2. Do not construct AccessScope from the request DTO
 
-Sai:
+Wrong:
 
 ```java
 AccessScope scope = new AccessScope(
@@ -553,17 +553,17 @@ AccessScope scope = new AccessScope(
 );
 ```
 
-Những fields đó có thể do client tự chọn. Dùng resolver từ trusted security context; những fields trong request chỉ là filters trong phạm vi đã được phép.
+Clients can pick those fields arbitrarily. Use a resolver from the trusted security context; request fields act solely as filters within the authorized scope.
 
-### 9.3. Optional owner filter phải nằm sau authorization
+### 9.3. Optional owner filters must sit behind authorization
 
-Ví dụ muốn xem documents của user 999, caller chỉ được thấy những documents mà chính caller có quyền đọc; việc filter theo 999 không cấp thêm quyền.
+For example, to view user 999's documents, the caller may only see documents that the caller themselves has read permission on; filtering by 999 grants no extra rights.
 
 ---
 
-## 10. Criteria API: Tách predicate bắt buộc thành một hàm
+## 10. Criteria API: extract mandatory predicates into a function
 
-Với JPA Criteria, có thể xây policy theo typed `Predicate`.
+With JPA Criteria, policies can be built as typed `Predicate`s.
 
 ```java
 public final class DocumentSecurityPredicates {
@@ -631,27 +631,27 @@ public final class DocumentSecurityPredicates {
 }
 ```
 
-### 10.1. Tại sao dùng `cb.and` bên ngoài?
+### 10.1. Why use an outer `cb.and`?
 
-Để điều kiện tenant và not-deleted luôn được giữ, bất kể policy phía trong cấp quyền theo owner/membership/admin.
+So that tenant and not-deleted conditions are always preserved regardless of whether the inner policy grants via owner, membership, or admin.
 
-### 10.2. `cb.conjunction()` là true predicate
+### 10.2. `cb.conjunction()` is a true predicate
 
-Trong nhánh verified tenant admin, action permission là true nhưng vẫn giữ tenant/soft-delete predicates. Không thay toàn bộ security predicate bằng `cb.conjunction()`.
+In the verified tenant-admin branch, the action permission is true while still keeping the tenant/soft-delete predicates. Never replace the entire security predicate with `cb.conjunction()`.
 
-### 10.3. `Subquery` dùng root của truy vấn hiện tại
+### 10.3. `Subquery` uses the current query's root
 
-Không tạo Predicate/Root một lần rồi cố dùng lại giữa hai CriteriaQueries khác nhau; chúng gắn với query tree tương ứng.
+Do not build a `Predicate`/`Root` once and try to reuse it across two different `CriteriaQuery` instances; they are bound to their respective query trees.
 
-### 10.4. Tên và mối liên hệ policy phải rõ
+### 10.4. Policy names and relationships must be explicit
 
-`readable()` không nên được dùng cho delete/update nếu edit permission khác read permission. Hãy có `editable()` riêng.
+`readable()` should not be used for delete/update if edit permission differs from read permission. Provide a dedicated `editable()`.
 
 ---
 
-## 11. Criteria API: Search với security và optional filters
+## 11. Criteria API: Searching with security and optional filters
 
-Ví dụ search title:
+Title search example:
 
 ```java
 public List<Document> searchReadable(
@@ -702,7 +702,7 @@ public List<Document> searchReadable(
 }
 ```
 
-Một helper minh họa để escape `%`, `_` và `\` của SQL LIKE:
+Illustrative helper to escape `%`, `_`, and `\` in SQL LIKE:
 
 ```java
 private static String escapeLike(String raw) {
@@ -713,38 +713,38 @@ private static String escapeLike(String raw) {
 }
 ```
 
-Cú pháp escape thực tế có thể cần kiểm tra với dialect/provider và collation. Đây chỉ là một filter keyword: quan trọng là **security luôn được thêm trước optional business predicates**, không phụ thuộc request có keyword hay không.
+Actual escape syntax may need verification against dialect/provider and collation. This is just one keyword filter: what matters is that **security is always added before optional business predicates**, regardless of whether the request provides a keyword.
 
-### 11.1. Không dùng `where()` hai lần để cộng dồn
+### 11.1. Do not call `where()` twice to accumulate
 
-Sai:
+Wrong:
 
 ```java
 cq.where(security);
-cq.where(keywordPredicate); // Ghi đè restriction cũ.
+cq.where(keywordPredicate); // Overwrites the previous restriction.
 ```
 
-`CriteriaQuery.where(...)` thiết lập restrictions cho query; lần gọi sau có thể thay restriction trước. Đúng là gom tất cả vào một `cb.and(...)`/một lần `where(...)`.
+`CriteriaQuery.where(...)` sets the restrictions for the query; a subsequent call replaces the prior restriction. The right way is to gather all predicates into one `cb.and(...)`/single `where(...)` call.
 
-### 11.2. Optional filter không được biến thành OR ngoài cùng
+### 11.2. Optional filters must not become an outer OR
 
-Sai:
+Wrong:
 
 ```java
 cq.where(cb.or(security, keywordPredicate));
 ```
 
-Query sẽ trả row khớp keyword **dù không được cấp quyền**, nếu keywordPredicate true.
+The query would return rows matching the keyword **even when unauthorized**, whenever `keywordPredicate` is true.
 
-### 11.3. Giới hạn paging
+### 11.3. Cap pagination
 
-Kể cả query đã an toàn, unbounded result set có thể gây DoS hoặc leak volumes quá lớn. Kiểm soát max page size và các trường được sort/filter.
+Even when a query is safe, unbounded result sets can cause DoS or leak excessive volumes. Control max page size and sortable/filterable fields.
 
 ---
 
-## 12. Spring Data JPA Specification: Chỉ mở rộng trong scope
+## 12. Spring Data JPA Specification: extend only within scope
 
-Với `JpaSpecificationExecutor<Document>`, có thể định nghĩa một Specification cho phạm vi mandatory.
+With `JpaSpecificationExecutor<Document>`, you can define a Specification for the mandatory scope.
 
 ```java
 public final class DocumentSpecs {
@@ -786,7 +786,7 @@ public final class DocumentSpecs {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Specification<Document> spec =
@@ -803,45 +803,45 @@ Page<Document> page =
     );
 ```
 
-**Lưu ý:** Các API cách tạo/combine `Specification` và khả năng nullable specifications có khác biệt theo Spring Data JPA version. Ví dụ diễn đạt mô hình kết hợp; cần dùng API có mặt trong project thực tế.
+**Note:** APIs for creating/combining `Specification` and nullable specifications vary across Spring Data JPA versions. The example illustrates the composition model; use the API available in your actual project.
 
-### 12.1. Specification không tự là một security boundary
+### 12.1. Specification is not automatically a security boundary
 
-Nếu repository vẫn public `findAll()`, `findById()` hoặc `findAll(otherSpec)`, một developer có thể bỏ quên scope. An toàn hơn khi service chỉ expose các methods có policy bắt buộc và không đưa raw repository trực tiếp cho controller.
+If the repository still exposes `findAll()`, `findById()`, or `findAll(otherSpec)`, a developer may omit the scope. It is safer for the service to expose only policy-enforcing methods and avoid handing the raw repository directly to controllers.
 
-### 12.2. Không cho caller truyền một Specification thay thế security
+### 12.2. Do not let callers pass a Specification that replaces security
 
-Thiết kế:
+Design:
 
 ```java
 findAll(userProvidedSpec)
 ```
 
-không an toàn nếu caller có thể tùy chọn bỏ mandatory spec. Security phải do server compose từ verified scope.
+is unsafe if callers can optionally drop the mandatory spec. Security must be composed by the server from the verified scope.
 
-### 12.3. `and` khác `or`
+### 12.3. `and` vs. `or`
 
-Dùng:
+Use:
 
 ```text
 securitySpec AND businessFilterSpec
 ```
 
-Không dùng:
+Do not use:
 
 ```text
 securitySpec OR businessFilterSpec
 ```
 
-### 12.4. Query count cũng phải scoped
+### 12.4. Count queries must also be scoped
 
-Spring Data có thể tạo count query phục vụ pagination. Cần kiểm tra mọi overload/custom count specification đều giữ mandatory tenant/owner conditions; không chỉ data query.
+Spring Data may generate a count query for pagination. Verify that every overload/custom count specification preserves mandatory tenant/owner conditions, not only the data query.
 
 ---
 
-## 13. Đóng gói repository để giảm nguy cơ quên scope
+## 13. Encapsulate the repository to reduce scope omission
 
-Một interface được thiết kế theo use case:
+An interface designed around use cases:
 
 ```java
 public interface DocumentAccessRepository {
@@ -869,51 +869,51 @@ public interface DocumentAccessRepository {
 }
 ```
 
-### 13.1. API bắt scope từ caller đáng tin
+### 13.1. API requires scope from a trusted caller
 
-Methods yêu cầu `AccessScope`, không có `findAllDocumentsForEveryone()` được expose rộng rãi.
+Methods require `AccessScope`; there is no `findAllDocumentsForEveryone()` broadly exposed.
 
-### 13.2. Không phải lúc nào cũng cần tự viết toàn bộ JPA repository
+### 13.2. You do not always need to hand-write the entire JPA repository
 
-Spring Data repository có thể là implementation detail phía trong adapter. Application service chỉ được gọi abstraction có policy; quyền truy cập raw `EntityManager`/`JpaRepository` nên bị giới hạn về kiến trúc và code review.
+A Spring Data repository can be an internal implementation detail inside an adapter. Application services should only call policy-enforcing abstractions; access to raw `EntityManager`/`JpaRepository` should be restricted by architecture and code review.
 
-### 13.3. Method name phải phản ánh action
+### 13.3. Method names must reflect the action
 
-`findReadableById` và `findEditableById` khác nhau dù cùng sử dụng `Document` entity.
+`findReadableById` and `findEditableById` differ even though both operate on the `Document` entity.
 
-### 13.4. Không tin method name nếu implementation thiếu predicate
+### 13.4. Do not trust method names if the implementation lacks predicates
 
-Tên có chữ `Secure` hoặc `Authorized` không tự bảo đảm SQL đúng. Integration tests và query inspection vẫn cần thiết.
+Names containing `Secure` or `Authorized` do not guarantee correct SQL. Integration tests and query inspection remain necessary.
 
 ---
 
-## 14. findById và EntityManager.find không tự lọc theo owner
+## 14. `findById` and `EntityManager.find` do not filter by owner automatically
 
 ```java
 Document document =
     em.find(Document.class, documentId);
 ```
 
-JPA `find` dựa trên entity primary key. Nếu business policy đòi `tenantId`/owner, method này **không tự thêm điều kiện** theo chuẩn JPA.
+JPA `find` operates on the entity primary key. If business policy requires `tenantId`/owner, this method **does not automatically add conditions** under the JPA specification.
 
-### 14.1. Không lấy authorization từ primary key
+### 14.1. Do not derive authorization from the primary key
 
-Một ID tăng dần hoặc UUID chỉ là identifier. ID càng khó đoán có thể giảm khả năng enumeration nhưng không thay kiểm tra quyền.
+A sequential ID or UUID is just an identifier. Harder-to-guess IDs reduce enumeration risk, but do not replace permission checks.
 
-### 14.2. Khi nào find vẫn có thể được dùng?
+### 14.2. When can `find` still be used?
 
-Nếu application đã có một security layer khác được chứng minh bảo đảm object authorization trước operation, hoặc database RLS ngăn row không được phép, `find` có thể phù hợp trong một số design. Nhưng phải hiểu cache, tenant scope và transaction boundaries; không mặc định `find` là secure.
+If the application already has a proven security layer guaranteeing object authorization before the operation, or database RLS blocks unauthorized rows, `find` may fit certain designs. However, you must understand caching, tenant scope, and transaction boundaries; never assume `find` is secure by default.
 
-### 14.3. `getReference` không cấp quyền
+### 14.3. `getReference` does not grant authorization
 
 ```java
 Document ref =
     em.getReference(Document.class, documentId);
 ```
 
-Reference/proxy có thể chưa query database ngay. Việc có một reference không xác nhận entity tồn tại hay caller được phép dùng nó.
+A reference/proxy might not query the database immediately. Obtaining a reference neither confirms the entity exists nor that the caller may use it.
 
-### 14.4. Tốt hơn: query scoped theo ID
+### 14.4. Better: query scoped by ID
 
 ```java
 SELECT d FROM Document d
@@ -923,29 +923,29 @@ WHERE d.id = :id
   AND d.deletedAt IS NULL
 ```
 
-Nếu không có row, trả kết quả không tìm thấy trong scope mà không tiết lộ có một document ở nơi khác hay không.
+If no row matches, return not-found within scope without revealing whether a document exists elsewhere.
 
 ---
 
-## 15. `exists` và `count` cũng là truy vấn dữ liệu nhạy cảm
+## 15. `exists` and `count` are also sensitive data queries
 
-Một API:
+An API:
 
 ```http
 GET /documents/9876/exists
 ```
 
-có thể làm lộ liệu document của người khác có tồn tại hay không.
+can leak whether someone else's document exists.
 
-Sai:
+Wrong:
 
 ```java
 boolean exists = repository.existsById(id);
 ```
 
-nếu API cần existence **trong phạm vi caller**.
+if the API means existence **within the caller's scope**.
 
-Đúng về nguyên tắc:
+Right in principle:
 
 ```java
 Long count = em.createQuery(
@@ -967,23 +967,23 @@ Long count = em.createQuery(
 boolean visible = count > 0;
 ```
 
-### 15.1. Count có thể leak thông tin tổng hợp
+### 15.1. Count can leak aggregate information
 
-Trả “tenant có 25.000 documents” cho member chỉ được xem 30 documents là một dạng information disclosure dù không trả raw rows.
+Returning “tenant has 25,000 documents” to a member only permitted to see 30 documents is a form of information disclosure even without returning raw rows.
 
-### 15.2. Data query và count query phải dùng cùng scope
+### 15.2. Data query and count query must share the same scope
 
-Nếu danh sách trả 20 documents nhưng `totalElements` đếm 1 triệu toàn hệ thống, API đã lộ dữ liệu. Chênh lệch cũng khiến pagination không chính xác.
+If the list returns 20 documents while `totalElements` counts 1 million across the entire system, the API has leaked data. The mismatch also breaks pagination accuracy.
 
-### 15.3. Không dùng unscoped exists để quyết định HTTP 403/404 tùy tiện
+### 15.3. Do not use unscoped `exists` to arbitrarily decide HTTP 403/404
 
-Tra existence ngoài quyền có thể tạo observable difference. Chính sách nên quyết định khi nào che resource existence; nhiều APIs trả 404 cho ID ngoài scope.
+Checking existence outside permissions can create an observable difference. Policy should dictate when to conceal resource existence; many APIs return 404 for out-of-scope IDs.
 
 ---
 
-## 16. Pagination: Phải lọc quyền trước khi phân trang
+## 16. Pagination: filter permissions before paginating
 
-Sai về thứ tự xử lý:
+Wrong processing order:
 
 ```java
 List<Document> all =
@@ -994,15 +994,15 @@ return all.stream()
     .toList();
 ```
 
-### 16.1. Vì sao lọc sau khi page sai?
+### 16.1. Why is filtering after pagination wrong?
 
-- Đã đọc dữ liệu không được phép vào memory.
-- Page có thể chỉ còn 2 items dù còn nhiều documents hợp lệ ở page sau.
-- Tổng số rows/count có thể tiết lộ tài liệu ngoài quyền.
-- Sorting/relevance có thể bị ảnh hưởng bởi documents bị loại.
-- Latency tăng và các entity listeners/lazy loads có thể nhìn thấy dữ liệu ngoài phạm vi.
+- Unauthorized data was already read into memory.
+- The page may end up with only 2 items even though valid documents exist on later pages.
+- Total row count can leak unauthorized documents.
+- Sorting/relevance can be skewed by excluded documents.
+- Latency increases and entity listeners/lazy loads may see out-of-scope data.
 
-### 16.2. Đúng: Scope trong WHERE rồi LIMIT/OFFSET
+### 16.2. Right: scope in WHERE before LIMIT/OFFSET
 
 ```sql
 SELECT d.*
@@ -1014,7 +1014,7 @@ ORDER BY d.id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-### 16.3. Keyset pagination cũng phải scoped
+### 16.3. Keyset pagination must also be scoped
 
 ```sql
 WHERE d.tenant_id = :tenant_id
@@ -1025,17 +1025,17 @@ ORDER BY d.id DESC
 LIMIT :limit;
 ```
 
-Cursor chứa ID không biến thành quyền; mọi page tiếp tục phải có mandatory scope.
+A cursor containing an ID does not turn into permission; every subsequent page must continue enforcing mandatory scope.
 
 ### 16.4. Sort allowlist
 
-Không cho user sort theo arbitrary entity path như `owner.passwordHash`, `internalRiskScore` hoặc unauthorized relationship. Sort field phải được cho phép theo API contract và quyền.
+Do not let users sort by arbitrary entity paths such as `owner.passwordHash`, `internalRiskScore`, or unauthorized relationships. Sort fields must be allowed by the API contract and permissions.
 
 ---
 
-## 17. Project memberships, sharing và quyền theo vai trò
+## 17. Project memberships, sharing, and role-based permissions
 
-Trong bài, quyền đọc là owner **hoặc** active project member. Quyền sửa có thể cần editor/admin:
+In this lesson, read permission is owner **or** active project member. Edit permission may require editor/admin:
 
 ```java
 String jpql = """
@@ -1068,29 +1068,29 @@ Parameter:
 )
 ```
 
-### 17.1. Read và write roles khác nhau
+### 17.1. Read and write roles differ
 
-`VIEWER` không nên được dùng để thay owner cho một UPDATE. Đừng tái sử dụng một method `findVisible` rồi mặc định mọi visible entity đều mutable.
+`VIEWER` must not be used as an owner substitute for an UPDATE. Do not reuse a `findVisible` method and assume every visible entity is mutable.
 
-### 17.2. Membership có thể hết hiệu lực
+### 17.2. Memberships can expire or be revoked
 
-Một active flag, expiry time hoặc revocation version phải nằm trong policy theo design. Query chỉ kiểm tra `m.active=true` nếu application đã định nghĩa trạng thái này có nghĩa là quyền còn hiệu lực.
+An active flag, expiry time, or revocation version must be part of the policy by design. The query checks `m.active=true` only if the application defines that flag as meaning the permission is currently valid.
 
-### 17.3. Project membership và tenant ID
+### 17.3. Project membership and tenant ID
 
-Membership của Project thuộc tenant khác không được phép cấp quyền cho Document hiện tại. Tương quan `m.tenantId = d.tenantId` là rào bảo vệ quan trọng.
+A membership in a Project belonging to another tenant must never grant access to the current Document. Correlating `m.tenantId = d.tenantId` is a critical safeguard.
 
-### 17.4. Tenant-admin đặc biệt
+### 17.4. Special handling for tenant-admin
 
-Admin role chỉ được chấp nhận sau verification ở server; không tin một boolean gửi từ client.
+An admin role is only accepted after server-side verification; never trust a boolean sent by the client.
 
 ---
 
-## 18. Group sharing và ACL nhiều nguồn
+## 18. Group sharing and multi-source ACLs
 
-Một hệ thống lớn có thể cho quyền qua:
+A large system may grant access via:
 
-- Trực tiếp owner.
+- Direct owner.
 - Project membership.
 - Team/group membership.
 - Direct user share grants.
@@ -1099,7 +1099,7 @@ Một hệ thống lớn có thể cho quyền qua:
 - Resource classification/visibility policy.
 - Time-limited access grants.
 
-Hợp đồng có thể là:
+The contract may look like:
 
 ```text
 sameTenant
@@ -1114,27 +1114,27 @@ AND (
 )
 ```
 
-### 18.1. Không ghép các nguồn grant bằng OR ngoài tenant scope
+### 18.1. Do not OR grant sources outside tenant scope
 
-Mỗi nhánh grant chỉ mở quyền **bên trong** tenant và trạng thái của resource phù hợp.
+Each grant branch only opens access **within** the appropriate tenant and resource state.
 
-### 18.2. Đừng chỉ kiểm tra role name
+### 18.2. Do not check only the role name
 
-Role như `ADMIN` phải đi kèm scope của role. User là ADMIN project X không tự được sửa document ở project Y.
+A role like `ADMIN` must include the scope of that role. Being an ADMIN of project X does not automatically permit editing documents in project Y.
 
-### 18.3. Deny rules có độ ưu tiên riêng
+### 18.3. Deny rules have their own precedence
 
-Nếu hệ thống có explicit deny, legal hold hoặc restricted classification, policy có thể cần `AND NOT denied`. Một OR grant chung không đủ để biểu diễn priority của deny.
+If the system has explicit denies, legal holds, or restricted classifications, the policy may need `AND NOT denied`. A simple OR of grants is not enough to express deny precedence.
 
-### 18.4. ACL động ảnh hưởng query complexity
+### 18.4. Dynamic ACLs affect query complexity
 
-Nhiều `EXISTS` clauses có thể tốn CPU/index work. Có thể tối ưu qua indexes, materialized permission views hoặc authorized resource sets, nhưng phải có cơ chế invalidation khi ACL đổi.
+Multiple `EXISTS` clauses can consume significant CPU/index work. You can optimize via indexes, materialized permission views, or authorized resource sets, provided there is invalidation when ACLs change.
 
 ---
 
-## 19. Search projection/DTO cũng phải scoped
+## 19. Search projections/DTOs must also be scoped
 
-Không phải chỉ entity query mới nhạy cảm. Một DTO projection vẫn có thể lộ titles, metadata hoặc owner identities:
+Not only entity queries are sensitive. A DTO projection can still leak titles, metadata, or owner identities:
 
 ```java
 public record DocumentSummary(
@@ -1166,30 +1166,30 @@ List<DocumentSummary> summaries =
     .getResultList();
 ```
 
-### 19.1. DTO không phải cơ chế cấp quyền
+### 19.1. DTOs are not an authorization mechanism
 
-Chỉ trả ít fields hơn có thể giảm lộ dữ liệu, nhưng không sửa lỗi truy vấn row ngoài quyền.
+Returning fewer fields can reduce data exposure, but does not fix a query returning unauthorized rows.
 
-### 19.2. Aggregate projections cũng phải scoped
+### 19.2. Aggregate projections must also be scoped
 
-`SELECT d.status, COUNT(d)` phải áp đúng tenant/ACL predicates trước GROUP BY, nếu không thống kê có thể tiết lộ dữ liệu người khác.
+`SELECT d.status, COUNT(d)` must apply the right tenant/ACL predicates before `GROUP BY`, otherwise statistics can leak others' data.
 
-### 19.3. Query streams cũng phải scoped
+### 19.3. Query streams must also be scoped
 
-`getResultStream()` không biến một query thiếu WHERE thành an toàn. Stream còn có vấn đề resource lifecycle trong transaction.
+`getResultStream()` does not make a query missing `WHERE` safe. Streams also have resource lifecycle considerations within transactions.
 
 ---
 
-## 20. JOIN associations có thể làm rò rỉ dữ liệu bên liên quan
+## 20. JOIN associations can leak related data
 
-Giả sử Document có association:
+Suppose Document has an association:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Project project;
 ```
 
-Một query:
+A query:
 
 ```java
 SELECT d FROM Document d
@@ -1197,25 +1197,25 @@ JOIN FETCH d.project
 WHERE d.tenantId = :tenantId
 ```
 
-chỉ scope Document tenant, nhưng project association có thể trỏ sai tenant nếu database không bảo vệ relationship integrity. Khi serialize DTO, thông tin Project khác tenant có thể bị lộ.
+scopes Document's tenant, yet the `project` association could point to the wrong tenant if the database does not enforce relationship integrity. When serializing the DTO, another tenant's Project information could leak.
 
-### 20.1. Cross-tenant relationship cần bảo vệ ở write path
+### 20.1. Cross-tenant relationships must be guarded on the write path
 
-Khi gán `Document.project`, service phải xác minh Project thuộc đúng tenant. Không dùng:
+When assigning `Document.project`, the service must verify that Project belongs to the right tenant. Never use:
 
 ```java
 em.getReference(Project.class, request.projectId());
 ```
 
-mà không xác thực tenant và quyền tương ứng.
+without verifying tenant and corresponding permissions.
 
-### 20.2. FK không mặc định ràng buộc tenant
+### 20.2. FK does not enforce tenant by default
 
-Foreign key `document.project_id REFERENCES project(id)` bảo vệ project ID tồn tại, **không tự yêu cầu** `document.tenant_id = project.tenant_id`.
+A foreign key `document.project_id REFERENCES project(id)` guarantees the project ID exists, **not** that `document.tenant_id = project.tenant_id`.
 
-### 20.3. Composite foreign key là defense in depth
+### 20.3. Composite foreign keys as defense in depth
 
-Ở DB hỗ trợ:
+On supporting DBs:
 
 ```sql
 ALTER TABLE project
@@ -1228,31 +1228,31 @@ FOREIGN KEY (tenant_id, project_id)
 REFERENCES project (tenant_id, id);
 ```
 
-Điều này chống Document tham chiếu Project của tenant khác khi các cột map đúng, bổ sung cho service authorization.
+This prevents a Document from referencing another tenant's Project when columns are mapped properly, complementing service authorization.
 
-### 20.4. FK chỉ xác nhận consistency, không xác nhận permission
+### 20.4. FK only confirms consistency, not permission
 
-Project cùng tenant chưa chắc user có quyền tạo Document trong Project đó. Cần kiểm tra membership/role riêng.
+A Project in the same tenant does not mean the user has permission to create a Document in that Project. Membership/role checks are still required separately.
 
 ---
 
-## 21. Lazy loading không tự chạy lại policy của endpoint
+## 21. Lazy loading does not automatically re-run endpoint policies
 
-Một entity đã được load có thể chứa lazy associations. Khi gọi:
+An already-loaded entity may hold lazy associations. Calling:
 
 ```java
 document.getComments().size();
 ```
 
-provider có thể thực hiện query bổ sung để load Comments. Đừng mặc định mỗi lazy load đều áp lại object-level authorization theo cùng policy ban đầu.
+causes the provider to issue an extra query to load Comments. Do not assume every lazy load automatically applies object-level authorization under the same initial policy.
 
-### 21.1. Parent visible không đồng nghĩa mọi children visible
+### 21.1. Visible parent does not mean all children are visible
 
-Một Comment có thể có visibility riêng, moderation status, private attachment hoặc author-only flag. Hợp đồng của `Document.comments` phải định nghĩa liệu tất cả comments có thuộc cùng scope hay cần filter riêng.
+A Comment might have its own visibility, moderation status, private attachments, or author-only flag. The contract of `Document.comments` must define whether all comments share the same scope or need separate filtering.
 
-### 21.2. DTO hoặc repository query cho children
+### 21.2. DTO or repository queries for children
 
-Thay vì serialize entity graph tùy ý, query:
+Instead of serializing an arbitrary entity graph, query:
 
 ```sql
 WHERE comment.document_id = :document_id
@@ -1260,19 +1260,19 @@ WHERE comment.document_id = :document_id
   AND ...child-specific access conditions...
 ```
 
-### 21.3. Open Session in View không là security control
+### 21.3. Open Session in View is not a security control
 
-Giữ persistence context mở trong view có thể cho phép lazy loading trong serialization, nhưng không bảo đảm authorization cho mọi association và có thể dẫn đến query ngoài dự kiến.
+Keeping the persistence context open in the view allows lazy loading during serialization, but does not ensure authorization for every association and can trigger unintended queries.
 
 ### 21.4. Avoid leaking through debug/toString
 
-Entity `toString()` hoặc log serialization tự truy cập lazy associations có thể đưa dữ liệu ngoài scope vào logs. Giới hạn logged fields, tránh tự động duyệt graphs.
+Entity `toString()` or log serialization traversing lazy associations automatically can dump out-of-scope data into logs. Limit logged fields and avoid automatic graph traversal.
 
 ---
 
-## 22. Cập nhật bản ghi: Kiểm tra quyền trong transaction ghi
+## 22. Updating records: check permissions inside the write transaction
 
-Một service:
+A service:
 
 ```java
 @Service
@@ -1302,69 +1302,69 @@ public class DocumentCommandService {
 }
 ```
 
-`findEditableById` phải áp **write authorization predicate**, không chỉ tenant.
+`findEditableById` must enforce the **write authorization predicate**, not just tenant.
 
-### 22.1. Đừng để caller tải Document bằng unscoped findById
+### 22.1. Never let callers load Document via an unscoped findById
 
-Một controller không nên được phép thay đổi managed entity tùy ý rồi trông chờ service sau đó chặn. Write path nên sở hữu toàn bộ transaction và permission checks.
+A controller should not be allowed to mutate a managed entity arbitrarily and hope the service blocks it later. The write path should own the entire transaction and permission checks.
 
-### 22.2. Chuyển owner là một command riêng
+### 22.2. Transferring ownership is a separate command
 
-Nếu business cho phép transfer ownership:
+If the business supports ownership transfer:
 
 ```text
 canTransferOwner = owner/admin policy + target user in tenant
 ```
 
-Không cho generic `PATCH /documents/{id}` tự bind `ownerId` từ payload.
+Do not let a generic `PATCH /documents/{id}` bind `ownerId` from the payload.
 
-### 22.3. Soft delete vẫn là write operation
+### 22.3. Soft delete is still a write operation
 
-Một user được đọc Document không mặc định có quyền soft-delete nó. Cần `findDeletableById`/`canDelete` với policy riêng.
+A user permitted to read a Document is not automatically permitted to soft-delete it. Require `findDeletableById`/`canDelete` with its own policy.
 
 ---
 
-## 23. Race condition khi quyền bị thu hồi
+## 23. Race conditions when permissions are revoked
 
 Timeline:
 
 ```text
 Tx A                              Tx B
 --------------------------------  ------------------------------
-A kiểm tra user còn EDITOR
-                                  Admin thu hồi membership
+A checks user is still EDITOR
+                                  Admin revokes membership
                                   COMMIT
-A sửa Document
+A modifies Document
 A COMMIT
 ```
 
-Tùy transaction isolation, locking và policy, A có thể commit sau khi quyền đã bị thu hồi.
+Depending on transaction isolation, locking, and policy, A may commit after the permission was already revoked.
 
-### 23.1. Cần định nghĩa semantics của revocation
+### 23.1. Define revocation semantics
 
-- Quyền chỉ cần hợp lệ **ở thời điểm command bắt đầu**?
-- Hay phải còn hiệu lực **tại thời điểm ghi/commit**?
-- Có yêu cầu thu hồi gần tức thì?
-- Có external systems nhận cached grants?
+- Does the permission only need to be valid **when the command starts**?
+- Or must it still be valid **at write/commit time**?
+- Is near-instant revocation required?
+- Do external systems hold cached grants?
 
-Không thể bảo đảm mọi semantics chỉ bằng một `SELECT` trước `UPDATE`.
+You cannot guarantee all semantics solely with a `SELECT` before `UPDATE`.
 
-### 23.2. Các biện pháp tùy yêu cầu
+### 23.2. Measures depending on requirements
 
-- Lock row membership và/or document trong transaction.
-- Conditional DML có authorization predicates trong cùng statement.
-- Optimistic policy version hoặc grant version.
-- Serializable isolation/DB RLS tùy workload.
-- Revocation events để invalidate permission caches.
-- Chấp nhận một bounded revocation propagation window nếu được policy cho phép.
+- Lock the membership row and/or document inside the transaction.
+- Conditional DML with authorization predicates in the same statement.
+- Optimistic policy version or grant version.
+- Serializable isolation/DB RLS depending on workload.
+- Revocation events to invalidate permission caches.
+- Accepting a bounded revocation propagation window if allowed by policy.
 
-### 23.3. @Version chỉ bảo vệ entity version
+### 23.3. `@Version` only protects the entity version
 
-`@Version` trên Document phát hiện concurrent writes lên Document, nhưng không tự phát hiện membership bị thu hồi ở bảng khác.
+`@Version` on Document detects concurrent writes on Document, but does not automatically detect a revoked membership in another table.
 
 ---
 
-## 24. Bulk UPDATE là điểm bỏ sót phân quyền phổ biến
+## 24. Bulk UPDATE is a common place where authorization is missed
 
 JPQL bulk DML:
 
@@ -1386,11 +1386,11 @@ int changed = em.createQuery(
     .executeUpdate();
 ```
 
-Đây là **owner-only soft delete** minh họa, không áp policy editor membership. Nếu command cho phép editor xóa, cần predicate tương ứng; không dùng owner-only query rồi giả định đã triển khai toàn bộ business policy.
+This illustrates **owner-only soft delete**, without applying an editor-membership policy. If the command allows editors to delete, include the corresponding predicate; never run an owner-only query and assume the full business policy is implemented.
 
-### 24.1. Mandatory predicates phải nằm trực tiếp trong bulk WHERE
+### 24.1. Mandatory predicates must sit directly inside the bulk WHERE
 
-Sai:
+Wrong:
 
 ```java
 UPDATE Document d
@@ -1398,25 +1398,25 @@ SET d.deletedAt = :now
 WHERE d.id IN :ids
 ```
 
-Caller có thể đưa IDs của tenant/owner khác. Một lần gọi có thể ảnh hưởng hàng loạt rows ngoài quyền.
+Callers can pass IDs from other tenants/owners. A single call can affect numerous unauthorized rows.
 
-### 24.2. Bulk DML bỏ qua per-entity lifecycle
+### 24.2. Bulk DML bypasses per-entity lifecycle
 
-JPQL bulk update/delete không đi qua các entity callbacks/dirty checking theo từng managed entity như mutation thông thường. Đừng dựa vào `@PreUpdate`, `@PreRemove` hoặc `@Version` mặc định để đảm bảo authorization/optimistic lock cho bulk DML.
+JPQL bulk update/delete does not go through entity callbacks/dirty checking per managed entity like normal mutations. Never rely on `@PreUpdate`, `@PreRemove`, or `@Version` by default to guarantee authorization/optimistic locking for bulk DML.
 
-### 24.3. Persistence context có thể stale
+### 24.3. Persistence context can become stale
 
-Bulk update không tự đồng bộ các managed entity instances đang nằm trong persistence context. Cần thiết kế flush/clear hoặc scope riêng, tránh đọc lại dữ liệu stale.
+Bulk updates do not automatically sync managed entity instances currently in the persistence context. Design `flush`/`clear` or separate scope to avoid reading stale data.
 
-### 24.4. Kiểm soát affected row count
+### 24.4. Check the affected row count
 
-`executeUpdate()` trả số rows/entities bị ảnh hưởng theo provider semantics. Nếu client yêu cầu xóa 5 documents nhưng chỉ 3 rows đủ quyền, phải định nghĩa contract: partial success, all-or-nothing hoặc `404/403`. Không silently báo đã xóa cả 5.
+`executeUpdate()` returns the count of affected rows/entities per provider semantics. If the client asks to delete 5 documents but only 3 rows are authorized, define the contract: partial success, all-or-nothing, or `404/403`. Never silently report all 5 deleted.
 
 ---
 
-## 25. Bulk DELETE có cùng rủi ro
+## 25. Bulk DELETE carries the same risks
 
-Sai:
+Wrong:
 
 ```java
 em.createQuery(
@@ -1425,7 +1425,7 @@ em.createQuery(
  .executeUpdate();
 ```
 
-Đúng hơn cho owner-only policy:
+More accurate for an owner-only policy:
 
 ```java
 em.createQuery(
@@ -1442,25 +1442,25 @@ em.createQuery(
 .executeUpdate();
 ```
 
-### 25.1. Không đổi hard delete/soft delete semantics tùy tiện
+### 25.1. Do not switch hard-delete/soft-delete semantics arbitrarily
 
-Nếu dữ liệu có retention/audit/soft-delete policy, hard DELETE có thể không được phép ngay cả owner. Hãy xem action policy trước khi chọn SQL.
+If data has retention/audit/soft-delete policies, hard DELETE may be forbidden even for the owner. Check the action policy before choosing SQL.
 
-### 25.2. Cascades khác per-entity remove
+### 25.2. Cascades differ from per-entity remove
 
-Bulk DELETE không mặc định thực hiện JPA per-entity cascades/lifecycle callbacks. Foreign key constraints và DB cascades có semantics khác, cần thiết kế riêng.
+Bulk DELETE does not automatically execute JPA per-entity cascades/lifecycle callbacks. Foreign key constraints and DB cascades have different semantics and require separate design.
 
-### 25.3. Dynamic native bulk SQL nguy hiểm hơn
+### 25.3. Dynamic native bulk SQL is even riskier
 
-Một native SQL được xây bằng cách nối chuỗi từ request có thể vừa thiếu authorization predicates vừa có SQL injection risk. Dùng bind parameters và kiểm soát identifiers/allowlists.
+Native SQL built by concatenating strings from the request can both lack authorization predicates and introduce SQL injection risk. Use bind parameters and control identifiers/allowlists.
 
 ---
 
-## 26. Native SQL phải áp phạm vi thủ công
+## 26. Native SQL must enforce scope manually
 
-JPQL/Criteria object mappings không tự đảm bảo native SQL hiểu Java-side `@Filter` hoặc application policy.
+JPQL/Criteria object mappings do not guarantee native SQL understands Java-side `@Filter` or application policies.
 
-Sai:
+Wrong:
 
 ```java
 em.createNativeQuery(
@@ -1468,7 +1468,7 @@ em.createNativeQuery(
 );
 ```
 
-Đúng về tenant/owner scope:
+Right for tenant/owner scope:
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -1487,23 +1487,23 @@ List<?> rows = em.createNativeQuery(
     .getResultList();
 ```
 
-### 26.1. Native query không thừa hưởng mọi provider filter
+### 26.1. Native queries do not inherit all provider filters
 
-Hibernate filters/soft-delete extensions có thể không áp vào arbitrary native SQL. Nếu bảo mật dựa vào chúng, native query là điểm cần review kỹ.
+Hibernate filters/soft-delete extensions may not apply to arbitrary native SQL. When security relies on them, native queries must be reviewed carefully.
 
-### 26.2. SQL injection khác authorization omission
+### 26.2. SQL injection differs from omitted authorization
 
-Bind parameters ngăn chèn SQL qua values, nhưng query vẫn có thể thiếu tenant predicate. Một câu SQL parametrized hoàn hảo vẫn có thể trả dữ liệu ngoài quyền.
+Bind parameters prevent SQL injection through values, yet the query can still miss the tenant predicate. A perfectly parameterized SQL query can still return unauthorized data.
 
 ### 26.3. Dynamic table/column names
 
-Identifier SQL thường không bind như values; nếu cần dynamic sort/field, dùng allowlist constants và không nối raw user text.
+SQL identifiers generally cannot be bound as values; if dynamic sort/fields are needed, use constant allowlists and never concatenate raw user text.
 
 ---
 
-## 27. SQL report, aggregate và export phải giữ scope
+## 27. SQL reports, aggregates, and exports must preserve scope
 
-Một endpoint báo cáo:
+A reporting endpoint:
 
 ```sql
 SELECT d.status, COUNT(*)
@@ -1514,29 +1514,29 @@ WHERE d.tenant_id = :tenantId
 GROUP BY d.status;
 ```
 
-Nếu bỏ owner/membership logic, ngay cả khi chỉ trả counts, dữ liệu của user khác có thể bị lộ.
+Omitting the owner/membership logic, even when returning only counts, can leak another user's data.
 
-### 27.1. Tổng doanh thu/số lượng cũng là dữ liệu
+### 27.1. Totals and counts are also data
 
-Một analyst không được xem private customers không có nghĩa được xem aggregation toàn tenant nếu policy không cho phép.
+An analyst barred from viewing private customers is not necessarily allowed to view tenant-wide aggregations if policy forbids it.
 
-### 27.2. Export thường nguy hiểm hơn màn hình list
+### 27.2. Exports are often riskier than list screens
 
-Một CSV export endpoint hoặc scheduled reporting job có thể đọc hàng triệu records. Không được bỏ scope vì chạy batch hoặc “nội bộ”.
+A CSV export endpoint or scheduled reporting job can read millions of records. Never drop scope because something runs in batch or is “internal”.
 
-### 27.3. Background workers phải có service identity rõ
+### 27.3. Background workers need explicit service identities
 
-Scheduled job không có end-user principal vẫn cần một `JobAccessScope` hoặc explicit service-account role, với mục đích và quyền được định nghĩa. Không fallback sang “không có user thì query tất cả”.
+Scheduled jobs without an end-user principal still need a `JobAccessScope` or explicit service-account role with defined purpose and permissions. Never fall back to “no user means query everything”.
 
-### 27.4. Admin reports khác user reports
+### 27.4. Admin reports differ from user reports
 
-Nếu business thật sự cho tenant admin xem thống kê toàn tenant, query cần tenant predicate và verified admin authority. Không reuse unscoped SQL toàn database.
+If business rules truly allow tenant admins to view tenant-wide statistics, the query needs the tenant predicate and verified admin authority. Never reuse an unscoped database-wide SQL query.
 
 ---
 
-## 28. Insert/create cũng cần kiểm tra quyền
+## 28. Insert/create also requires permission checks
 
-Security không chỉ là SELECT/UPDATE/DELETE. Khi tạo Document:
+Security is not only SELECT/UPDATE/DELETE. When creating a Document:
 
 ```java
 @Transactional
@@ -1565,23 +1565,23 @@ public Long create(
 }
 ```
 
-### 28.1. Chỉ lấy tenant/owner từ scope
+### 28.1. Take tenant/owner only from scope
 
-Không nhận `tenantId`/`ownerId` tùy ý từ user request làm nguồn authoritative. Với admin tạo thay user khác, cần command/action policy riêng.
+Never take arbitrary `tenantId`/`ownerId` from a user request as authoritative. For an admin creating on behalf of another user, require a dedicated command/action policy.
 
-### 28.2. Chỉ cho liên kết đến parent đủ quyền
+### 28.2. Link only to authorized parents
 
-Project tồn tại không có nghĩa caller được tạo tài liệu trong project đó. Query `findCreatableProjectById` phải kiểm tra tenant và quyền tạo.
+A Project existing does not mean the caller can create documents inside it. `findCreatableProjectById` must check both tenant and creation permission.
 
-### 28.3. DB FK và NOT NULL không xác minh quyền
+### 28.3. DB FKs and NOT NULL do not verify permission
 
-Một valid project ID vẫn có thể thuộc user/tenant khác. Schema constraints bảo vệ quan hệ dữ liệu, còn authorization predicate bảo vệ hành động.
+A valid project ID can still belong to another user/tenant. Schema constraints protect data relationships, while authorization predicates protect actions.
 
 ---
 
-## 29. Mass assignment: Đừng merge DTO thành entity tùy ý
+## 29. Mass assignment: do not merge DTOs into entities arbitrarily
 
-Sai:
+Wrong:
 
 ```java
 Document detached = objectMapper.convertValue(
@@ -1592,9 +1592,9 @@ Document detached = objectMapper.convertValue(
 em.merge(detached);
 ```
 
-Nếu DTO có thể chứa `ownerId`, `tenantId`, `deletedAt`, `version` hoặc `status`, caller có thể thử sửa những fields nhạy cảm. Ngoài ra, `merge` có semantics copy state vào managed entity, không phải một phép kiểm tra phân quyền.
+If the DTO can carry `ownerId`, `tenantId`, `deletedAt`, `version`, or `status`, callers can attempt to alter sensitive fields. Furthermore, `merge` copies state onto a managed entity—it is not an authorization check.
 
-### 29.1. Dùng command DTO với allowlisted fields
+### 29.1. Use command DTOs with allowlisted fields
 
 ```java
 public record RenameDocumentCommand(
@@ -1602,74 +1602,74 @@ public record RenameDocumentCommand(
 ) {}
 ```
 
-Service load **editable entity within scope**, rồi gọi:
+The service loads the **editable entity within scope**, then calls:
 
 ```java
 document.rename(command.title());
 ```
 
-### 29.2. Không để HTTP serialization quyết định persistence state
+### 29.2. Do not let HTTP serialization dictate persistence state
 
-Entity JPA không nên tự được expose như public PATCH schema. Domain method bảo vệ invariant và repository enforce authorization.
+JPA entities should not be exposed directly as public PATCH schemas. Domain methods protect invariants and the repository enforces authorization.
 
-### 29.3. Version phải được xử lý có chủ đích
+### 29.3. Versions must be handled intentionally
 
-Nếu API hỗ trợ optimistic concurrency bằng version hoặc ETag, server phải kiểm tra theo policy; không cho client tự set `@Version` rồi tin JPA sẽ bảo vệ đúng.
+If the API supports optimistic concurrency via version or ETag, the server must verify it per policy; never let clients set `@Version` directly and trust JPA to enforce it properly.
 
 ---
 
-## 30. Optimistic locking và điều kiện phân quyền là hai lớp khác
+## 30. Optimistic locking and authorization conditions are separate layers
 
 ```java
 @Version
 private long version;
 ```
 
-`@Version` giúp phát hiện concurrent updates trên Document. Nhưng nó không tự kiểm tra tenant/owner.
+`@Version` detects concurrent updates to Document. It does not check tenant/owner automatically.
 
-### 30.1. Một update có thể đúng version nhưng sai owner
+### 30.1. An update can have a valid version yet wrong owner
 
-Nếu application load Document ngoài scope, version hợp lệ không biến thao tác thành authorized.
+If the application loads an out-of-scope Document, a valid version does not make the operation authorized.
 
-### 30.2. Permission revocation cũng không tự đổi Document.version
+### 30.2. Permission revocation does not change `Document.version`
 
-Membership bị xóa có thể không thay Document row. Một optimistic update trên Document không mặc định phát hiện quyền đã bị thu hồi.
+Removing a membership may leave the Document row untouched. An optimistic update on Document does not automatically detect revoked permissions in another table.
 
-### 30.3. Nếu cần atomic authorization tại thời điểm ghi
+### 30.3. If atomic authorization at write time is needed
 
-Có thể cần:
-- Query/conditional UPDATE với đầy đủ security predicates.
-- DB RLS WITH CHECK.
-- Lock membership/Document phù hợp.
-- Version/grant revision.
-- Isolation level hoặc workflow policy được thiết kế.
+You may need:
+- Query/conditional UPDATE with complete security predicates.
+- DB RLS `WITH CHECK`.
+- Appropriate locks on membership/Document.
+- Version/grant revisions.
+- Designed isolation level or workflow policy.
 
-Không có một `@Version` annotation giải quyết tất cả.
+No single `@Version` annotation solves all of these.
 
 ---
 
-## 31. Soft delete và trạng thái nghiệp vụ
+## 31. Soft delete and business state
 
-Thông thường:
+Typically:
 
 ```sql
 AND d.deleted_at IS NULL
 ```
 
-là một phần của visibility scope.
+is part of the visibility scope.
 
-Nhưng một màn hình “Thùng rác” có thể cần đọc documents đã xóa mà owner vẫn có quyền.
+However, a “Trash” view may need to read deleted documents that the owner still has access to.
 
-### 31.1. Đặt action-specific policy
+### 31.1. Define action-specific policies
 
-- `findReadable`: chưa xóa.
-- `findTrashForOwner`: đã xóa, owner trong tenant.
-- `findRestorable`: đã xóa và user có quyền restore.
-- `findForAudit`: quyền audit đặc biệt, tenant scoped.
+- `findReadable`: not deleted.
+- `findTrashForOwner`: deleted, owned within tenant.
+- `findRestorable`: deleted and user has restore permission.
+- `findForAudit`: special audit permission, tenant scoped.
 
-### 31.2. Đừng truyền boolean bỏ filter từ client mà không kiểm tra
+### 31.2. Do not pass an unchecked filter-bypass boolean from the client
 
-Sai:
+Wrong:
 
 ```java
 if (!request.includeDeleted()) {
@@ -1677,19 +1677,19 @@ if (!request.includeDeleted()) {
 }
 ```
 
-nếu bất kỳ caller nào cũng được bật `includeDeleted=true` để xem records bị ẩn. Chỉ service action có quyền mới được thay policy.
+if any caller can turn on `includeDeleted=true` to view hidden records. Only authorized service actions may alter the policy.
 
-### 31.3. Các visibility flags khác
+### 31.3. Other visibility flags
 
-`DRAFT`, `PRIVATE`, `ARCHIVED`, `LEGAL_HOLD`, `CONFIDENTIAL` có thể thay quyền đọc/sửa/xóa. Một generic soft-delete predicate chưa đủ cho toàn bộ business policy.
+`DRAFT`, `PRIVATE`, `ARCHIVED`, `LEGAL_HOLD`, `CONFIDENTIAL` can alter read/edit/delete permissions. A generic soft-delete predicate is insufficient for full business policy.
 
 ---
 
-## 32. Hibernate filters, multi-tenancy và soft-delete extensions
+## 32. Hibernate filters, multi-tenancy, and soft-delete extensions
 
-Một số Hibernate versions hỗ trợ `@Filter`, session filters, multi-tenant discriminator hoặc SQL restrictions.
+Some Hibernate versions support `@Filter`, session filters, multi-tenant discriminators, or SQL restrictions.
 
-Ví dụ ý tưởng provider-specific:
+Provider-specific conceptual example:
 
 ```java
 @FilterDef(
@@ -1705,38 +1705,38 @@ Ví dụ ý tưởng provider-specific:
 )
 ```
 
-Cách dùng cụ thể, annotation imports và cấu hình `@ParamDef` phụ thuộc Hibernate version; đây không phải Jakarta Persistence standard annotation.
+Exact usage, annotation imports, and `@ParamDef` configuration depend on the Hibernate version; this is not a Jakarta Persistence standard annotation.
 
-### 32.1. Filter bị quên enable
+### 32.1. Filters forgotten to be enabled
 
-Nếu yêu cầu gọi:
+If calling:
 
 ```java
 session.enableFilter("tenantFilter")
     .setParameter("tenantId", scope.tenantId());
 ```
 
-mà một code path quên enable, dữ liệu có thể bị lộ. Đây là lý do session filter một mình không phải mặc định một security boundary đủ mạnh.
+is required and one code path forgets to enable it, data can leak. That is why a session filter alone is not a sufficiently strong default security boundary.
 
-### 32.2. Không mặc định filter áp cho mọi đường truy cập
+### 32.2. Do not assume filters apply to every access path
 
-EntityManager.find, direct ID load, associations, native SQL, bulk DML và cached entities có thể có behavior khác nhau tùy Hibernate/provider version và filter features. Phải kiểm thử cụ thể.
+`EntityManager.find`, direct ID loads, associations, native SQL, bulk DML, and cached entities may behave differently across Hibernate/provider versions and filter features. Test specifically.
 
-### 32.3. `@Where`/SQL restrictions không biểu diễn mọi ACL động
+### 32.3. `@Where`/SQL restrictions cannot express all dynamic ACLs
 
-Một static SQL restriction như `deleted=false` không biết actor đang xác thực, membership còn hiệu lực hoặc request action là read hay write.
+A static SQL restriction such as `deleted=false` knows nothing about the authenticated actor, active memberships, or whether the request is read or write.
 
 ### 32.4. Defense in depth
 
-Provider filters có thể giảm repeated conditions nhưng application phải có policy kiến trúc và tests. Với yêu cầu isolation cao, database RLS hoặc database/schema-per-tenant có thể tăng bảo vệ khi thiết kế đúng.
+Provider filters can reduce repeated conditions, yet the application still needs architectural policies and tests. For high isolation requirements, database RLS or database/schema-per-tenant can strengthen protection when properly designed.
 
 ---
 
 ## 33. Database Row-Level Security (RLS)
 
-Một số databases, ví dụ PostgreSQL, cho phép policy ở database hạn chế rows cho SELECT/INSERT/UPDATE/DELETE.
+Some databases, such as PostgreSQL, allow database policies to restrict rows for SELECT/INSERT/UPDATE/DELETE.
 
-Ví dụ **chỉ minh họa owner-only policy** trên bảng `document`:
+**Owner-only policy illustration only** on table `document`:
 
 ```sql
 ALTER TABLE document
@@ -1758,98 +1758,98 @@ WITH CHECK (
 );
 ```
 
-Policy này chỉ phù hợp với model **owner-only**. Nếu ứng dụng cho project members được xem/sửa, RLS cần bổ sung ACL logic tương ứng; không copy owner-only policy rồi coi đã hỗ trợ shared documents.
+This policy only fits an **owner-only** model. If the application allows project members to read/edit, RLS must incorporate the corresponding ACL logic; never copy an owner-only policy and assume shared documents are supported.
 
-### 33.1. `USING` và `WITH CHECK`
+### 33.1. `USING` and `WITH CHECK`
 
-Trong PostgreSQL RLS:
-- `USING` giới hạn rows có thể thấy/nhắm tới theo operation.
-- `WITH CHECK` giới hạn giá trị mới được ghi qua INSERT/UPDATE theo policy.
+In PostgreSQL RLS:
+- `USING` restricts which existing rows are visible/targeted per operation.
+- `WITH CHECK` restricts new values written via INSERT/UPDATE under the policy.
 
-Việc một user có thể thấy row không đồng nghĩa được đổi tenant/owner của row.
+Being allowed to see a row does not mean being allowed to change the row's tenant/owner.
 
-### 33.2. Thiết lập context theo transaction
+### 33.2. Set context per transaction
 
-Một thiết kế có thể dùng transaction-local settings:
+A design may use transaction-local settings:
 
 ```sql
 SELECT set_config('app.tenant_id', '42', true);
 SELECT set_config('app.actor_id', '501', true);
 ```
 
-Đặt trong transaction trên **chính DB session/connection** thực hiện query. Tham số `true` của `set_config` trong PostgreSQL biểu thị local to current transaction.
+Set inside the transaction on the **exact DB session/connection** executing the query. The `true` argument to `set_config` in PostgreSQL indicates local to the current transaction.
 
-### 33.3. Connection pool và session contamination
+### 33.3. Connection pools and session contamination
 
-Nếu dùng session-level variables mà không reset, connection reuse có thể khiến tenant context cũ rò sang request mới. Transaction-local context/connection lifecycle cần được kiểm chứng nghiêm ngặt.
+If session-level variables are used without resetting, connection reuse can leak an old tenant context into a new request. Transaction-local context/connection lifecycles must be rigorously verified.
 
-### 33.4. Quyền bypass RLS
+### 33.4. RLS bypass privileges
 
-PostgreSQL có các role/superuser/table-owner behaviors có thể bypass RLS tùy cấu hình. Runtime application role không nên là privileged role có thể bỏ qua policy; kiểm tra quyền DB và các tùy chọn như FORCE ROW LEVEL SECURITY khi cần.
+PostgreSQL has role/superuser/table-owner behaviors that can bypass RLS depending on configuration. The runtime application role must not be a privileged role able to skip policies; check DB privileges and options such as `FORCE ROW LEVEL SECURITY` when needed.
 
-### 33.5. RLS không tự giải quyết mọi authorization
+### 33.5. RLS does not solve all authorization by itself
 
-Policy với membership/subquery, cache, cross-tenant FK, service-account jobs, SECURITY DEFINER functions hoặc reporting queries vẫn cần thiết kế cẩn thận. RLS là một lớp bảo vệ mạnh nhưng không thay threat modeling và tests.
+Policies with membership subqueries, caches, cross-tenant FKs, service-account jobs, `SECURITY DEFINER` functions, or reporting queries still require careful design. RLS is a strong defense layer, not a substitute for threat modeling and tests.
 
 ---
 
 ## 34. Multi-tenancy strategies: Database/schema/row
 
-Các mô hình phổ biến:
+Common models:
 
-| Mô hình | Phân tách dữ liệu | Điều kiện bảo mật cần chú ý |
+| Model | Data separation | Security caveats |
 |---|---|---|
-| Database per tenant | DB riêng | Tenant routing credentials, cross-DB access |
-| Schema per tenant | Schema riêng | Search path/schema routing, pool isolation |
-| Shared table + tenant_id | Rows chung bảng | Bắt buộc tenant predicate/RLS/composite FKs |
+| Database per tenant | Separate DB | Tenant routing credentials, cross-DB access |
+| Schema per tenant | Separate schema | Search path/schema routing, pool isolation |
+| Shared table + `tenant_id` | Shared table rows | Mandatory tenant predicate/RLS/composite FKs |
 
-### 34.1. Row-level tenancy cần WHERE rõ
+### 34.1. Row-level tenancy needs explicit WHERE
 
-Với shared tables, tenant condition là ranh giới bắt buộc ở mọi query và write.
+With shared tables, the tenant condition is a mandatory boundary in every query and write.
 
-### 34.2. Schema-per-tenant vẫn cần owner ACL
+### 34.2. Schema-per-tenant still needs owner ACLs
 
-Tách schema không tự hạn chế user A đọc Document của user B trong cùng tenant.
+Separating schemas does not stop user A from reading user B's Document within the same tenant.
 
-### 34.3. Database-per-tenant vẫn có routing risk
+### 34.3. Database-per-tenant still has routing risk
 
-Một request routed nhầm database tenant khác có thể lộ dữ liệu lớn. Tenant resolution/auth cần bảo đảm cả lựa chọn datasource.
+A request routed to the wrong tenant's database can cause massive data leakage. Tenant resolution/auth must ensure accurate datasource selection.
 
-### 34.4. Không trộn tenant contexts trong cùng persistence context
+### 34.4. Do not mix tenant contexts in the same persistence context
 
-Một EntityManager/session sống quá lâu và chuyển tenant context giữa chừng có thể chứa managed/cached entities của scope trước. Thiết kế transaction/request scoping phù hợp, không đổi tenant session tùy tiện.
-
----
-
-## 35. Caches và phạm vi sở hữu
-
-JPA L1 cache trong EntityManager được khóa theo entity identity; L2/query cache tùy provider/config. Chúng không phải authorization engine.
-
-### 35.1. Query theo ID có thể trả managed entity đã load
-
-Nếu entity ngoài scope đã có trong persistence context, `em.find()` có thể trả từ L1 mà không phát SQL mới. Không thể dựa vào DB predicate nếu bạn không chạy scoped query.
-
-### 35.2. Shared L2 cache cần tenant-aware identity
-
-Trong hệ thống multi-tenancy, provider phải cấu hình cache keys/tenant discrimination đúng. Một cache tự viết kiểu `Map<Long,Document>` có thể bị collision nếu cùng ID xuất hiện ở nhiều tenants.
-
-### 35.3. Cache kết quả access decision cần invalidation
-
-Nếu quyền bị thu hồi, cached `canEdit=true` có thể không còn hợp lệ. Định nghĩa TTL, event invalidation, grant revision hoặc strong consistency theo SLA.
-
-### 35.4. HTTP/application cache cũng cần scope
-
-Cache key chỉ gồm `documentId` có thể trả dữ liệu của user khác. Thêm tenant/scope/policy version hoặc chỉ cache dữ liệu có phân quyền được kiểm tra lại.
-
-### 35.5. Không cache raw entity rồi dùng lại giữa users
-
-Managed entities không thread-safe và không phải DTO security-safe. Dữ liệu đưa ra bên ngoài nên được map theo field-level policy của caller.
+A long-lived EntityManager/session switching tenant contexts mid-flight can hold managed/cached entities from the prior scope. Design proper transaction/request scoping and never switch tenant sessions arbitrarily.
 
 ---
 
-## 36. Field-level authorization khác row-level authorization
+## 35. Caches and ownership scope
 
-Dù user có quyền đọc Document, họ chưa chắc có quyền xem:
+JPA L1 cache in `EntityManager` is keyed by entity identity; L2/query caches depend on provider/config. They are not authorization engines.
+
+### 35.1. Querying by ID may return an already-loaded managed entity
+
+If an out-of-scope entity is already in the persistence context, `em.find()` may return it from L1 without issuing new SQL. You cannot rely on a DB predicate if you do not run a scoped query.
+
+### 35.2. Shared L2 caches need tenant-aware identity
+
+In multi-tenancy, the provider must configure cache keys/tenant discrimination accurately. A custom `Map<Long,Document>` cache can collide when the same ID appears across tenants.
+
+### 35.3. Caching access decisions requires invalidation
+
+If permission is revoked, a cached `canEdit=true` becomes stale. Define TTL, event invalidation, grant revision, or strong consistency per SLA.
+
+### 35.4. HTTP/application caches also need scope
+
+A cache key with only `documentId` can serve another user's data. Include tenant/scope/policy version, or only cache data where authorization is re-evaluated.
+
+### 35.5. Never cache raw entities and share them across users
+
+Managed entities are not thread-safe and are not security-safe DTOs. Outbound data should be mapped under the caller's field-level policy.
+
+---
+
+## 36. Field-level authorization differs from row-level authorization
+
+Even when a user can read a Document, they may not be permitted to see:
 
 - Internal review notes.
 - Owner email.
@@ -1858,23 +1858,23 @@ Dù user có quyền đọc Document, họ chưa chắc có quyền xem:
 - Financial metadata.
 - Security classification.
 
-### 36.1. Query row scoped là điều kiện cần, chưa đủ
+### 36.1. A scoped row query is necessary, not sufficient
 
-Một DTO projection phải chỉ chọn fields caller được phép xem.
+A DTO projection must select only the fields the caller is permitted to view.
 
-### 36.2. Không `SELECT d` rồi serialize mọi getter
+### 36.2. Never `SELECT d` and serialize all getters
 
-JPA entity có thể chứa associations và basic fields nhạy cảm. Dùng DTOs/resolvers có allowlist; không serialize arbitrary entity graphs.
+JPA entities can hold sensitive basic fields and associations. Use allowlisted DTOs/resolvers; never serialize arbitrary entity graphs.
 
-### 36.3. Field-level policy có thể ảnh hưởng count/search
+### 36.3. Field-level policy can affect count/search
 
-Nếu caller không được xem `internalStatus`, có thể họ cũng không được filter/sort theo nó, vì response count/order có thể tiết lộ thông tin.
+If callers cannot view `internalStatus`, they likely must not filter or sort by it either, as response counts/order can disclose information.
 
 ---
 
-## 37. Sắp xếp, filter và SQL injection
+## 37. Sorting, filtering, and SQL injection
 
-Đầu vào:
+Input:
 
 ```json
 {
@@ -1883,23 +1883,23 @@ Nếu caller không được xem `internalStatus`, có thể họ cũng không �
 }
 ```
 
-Một allowlist:
+An allowlist:
 
 ```java
 private static final Set<String> ALLOWED_SORTS =
     Set.of("id", "title", "createdAt");
 ```
 
-### 37.1. Không nối thẳng identifier từ client
+### 37.1. Never concatenate client identifiers directly
 
-Sai:
+Wrong:
 
 ```java
 String jpql = "SELECT d FROM Document d ORDER BY d."
     + request.sortBy();
 ```
 
-Dù các giá trị field thường không bind như parameters, dynamic path phải được whitelist và kiểm tra theo metadata.
+Since field names cannot normally be bound as parameters, dynamic paths must be whitelisted and checked against metadata.
 
 ### 37.2. Parameterize values
 
@@ -1907,107 +1907,107 @@ Dù các giá trị field thường không bind như parameters, dynamic path ph
 query.setParameter("tenantId", scope.tenantId());
 ```
 
-Không nối tenantId hoặc keyword vào JPQL string tùy ý.
+Never concatenate `tenantId` or keywords arbitrarily into JPQL strings.
 
-### 37.3. Injection khác thiếu authorization
+### 37.3. Injection differs from missing authorization
 
-Một query dùng parameters đúng có thể vẫn thiếu tenant predicate. Và một query có tenant predicate đúng vẫn có thể bị injection nếu raw inputs được nối vào SQL.
+A properly parameterized query can still lack a tenant predicate. Conversely, a query with the right tenant predicate can still be vulnerable to injection if raw inputs are concatenated into SQL.
 
-### 37.4. Whitelist sort không thay row scope
+### 37.4. Whitelisting sort does not replace row scope
 
-Sort hợp lệ vẫn phải áp dụng sau khi đã lọc dữ liệu được phép đọc.
+Valid sorting must still apply after filtering down to authorized data.
 
 ---
 
-## 38. Test IDOR/BOLA theo cặp user/tenant
+## 38. Testing IDOR/BOLA across user/tenant pairs
 
-Một test fixture nên có tối thiểu:
+A test fixture should have at minimum:
 
 ```text
 Tenant T1:
     User A: owner Document D1
     User B: owner Document D2
-    User A: viewer Project P3 (Document D3 của B)
+    User A: viewer Project P3 (Document D3 owned by B)
 
 Tenant T2:
     User C: owner Document D4
 
 Soft deleted:
-    Document D5 thuộc A
+    Document D5 owned by A
 ```
 
-Cần kiểm tra:
+Verify:
 
-| Caller | Resource | Hành động | Kỳ vọng |
+| Caller | Resource | Action | Expected |
 |---|---|---|---|
-| A/T1 | D1 | READ | Cho phép |
-| A/T1 | D2 | READ | Từ chối nếu không shared |
-| A/T1 | D3 | READ | Cho phép nếu membership active |
-| A/T1 | D3 | EDIT | Từ chối nếu role VIEWER |
-| A/T1 | D4/T2 | READ | Từ chối |
-| A/T1 | D5 deleted | READ normal | Từ chối |
-| Admin T1 | D1/D2 | READ | Theo tenant-admin policy |
-| Admin T1 | D4/T2 | READ | Từ chối |
-| Anonymous | Bất kỳ | READ | Từ chối |
-| B/T1 | D1 | UPDATE | Từ chối nếu không editor/owner |
+| A/T1 | D1 | READ | Allowed |
+| A/T1 | D2 | READ | Denied if not shared |
+| A/T1 | D3 | READ | Allowed if membership active |
+| A/T1 | D3 | EDIT | Denied if role VIEWER |
+| A/T1 | D4/T2 | READ | Denied |
+| A/T1 | D5 deleted | Normal READ | Denied |
+| Admin T1 | D1/D2 | READ | Per tenant-admin policy |
+| Admin T1 | D4/T2 | READ | Denied |
+| Anonymous | Any | READ | Denied |
+| B/T1 | D1 | UPDATE | Denied unless editor/owner |
 
-### 38.1. Test với IDs hợp lệ của người khác
+### 38.1. Test with real IDs belonging to others
 
-Không chỉ test random ID không tồn tại. Phải test **ID thực sự tồn tại** nhưng ngoài quyền của caller.
+Do not test only nonexistent random IDs. Test **real existing IDs** outside the caller's permissions.
 
-### 38.2. Test cả count/exists
+### 38.2. Test count/exists as well
 
-Một endpoint trả `false`/`0` cho ngoài scope thường đúng hơn việc tiết lộ entity có tồn tại nhưng bị cấm, tùy API policy.
+Returning `false`/`0` for out-of-scope resources is usually better than revealing the entity exists but is forbidden, depending on API policy.
 
-### 38.3. Test read và write riêng
+### 38.3. Test read and write separately
 
-Cùng user có thể đọc được D3 nhưng không edit. Nếu chỉ test GET, lỗ hổng PATCH/DELETE vẫn tồn tại.
+The same user may be able to read D3 without editing it. Testing only GET leaves PATCH/DELETE vulnerabilities exposed.
 
 ---
 
-## 39. Test mọi query path, không chỉ một endpoint
+## 39. Test every query path, not just one endpoint
 
-Một bảng coverage:
+Coverage table:
 
-| Query path | Test phải có |
+| Query path | Required test |
 |---|---|
-| `findReadableById` | ID ngoài tenant/owner |
-| Search/list | Không lộ documents không được xem |
-| Count/exists | Không lộ số lượng ngoài quyền |
+| `findReadableById` | ID outside tenant/owner |
+| Search/list | Does not leak unreadable documents |
+| Count/exists | Does not leak unauthorized counts |
 | Pagination | total/page scoped |
-| DTO projection | Row và field đều scoped |
-| Export CSV | Không lộ dữ liệu cross-tenant |
-| Aggregate dashboard | Scope ở GROUP BY source rows |
+| DTO projection | Both rows and fields scoped |
+| Export CSV | No cross-tenant data leakage |
+| Aggregate dashboard | Scope on GROUP BY source rows |
 | Lazy association | Child-specific visibility |
-| Bulk update | Không sửa unauthorized rows |
-| Bulk delete | Không xóa unauthorized rows |
+| Bulk update | Does not modify unauthorized rows |
+| Bulk delete | Does not delete unauthorized rows |
 | Native SQL | Explicit tenant/owner filters |
 | Scheduled job | Service-account scope |
-| Cache hit | Không bypass permission check |
-| Permission revoke | Cached grants không vượt SLA |
-| Create with Project ID | Không liên kết Project ngoài scope |
+| Cache hit | Does not bypass permission check |
+| Permission revoke | Cached grants do not exceed SLA |
+| Create with Project ID | Does not link out-of-scope Project |
 | Transfer owner | Action-specific policy |
-| Soft delete/restore | Đúng lifecycle/action scope |
+| Soft delete/restore | Correct lifecycle/action scope |
 
-### 39.1. Query mới phải có negative test
+### 39.1. New queries must have negative tests
 
-Khi thêm repository method mới, hãy thêm test user A không thể xem/chỉnh row của B hoặc tenant T2, kể cả khi client đoán được ID.
+When adding a new repository method, add tests confirming user A cannot read/edit B's row or tenant T2's row, even if the client guesses the ID.
 
-### 39.2. Test SQL behavior trên provider thật
+### 39.2. Test SQL behavior on a real provider
 
-Mocks không chứng minh JPQL WHERE/EXISTS/Criteria thực sự lọc đúng. Integration tests với database cùng dialect giúp phát hiện lỗi predicate, query join và RLS.
+Mocks do not prove JPQL WHERE/EXISTS/Criteria actually filters correctly. Integration tests against a database of the target dialect catch predicate, join, and RLS bugs.
 
-### 39.3. Tests không thay review policy
+### 39.3. Tests do not replace policy review
 
-Một test fixture chưa bao quát grant/deny combinations có thể không phát hiện bug. Có thể dùng property-based tests/matrix tests cho nhiều tổ hợp role/tenant/owner.
+A fixture missing certain grant/deny combinations can miss bugs. Property-based tests/matrix tests can cover many role/tenant/owner combinations.
 
 ---
 
-## 40. Test case đặc biệt: OR predicate precedence
+## 40. Special test case: OR predicate precedence
 
-Giả sử user A/T1 là viewer của Project P1; user C/T2 cũng là member của Project P1 có trùng numeric project ID.
+Suppose user A/T1 is a viewer of Project P1; user C/T2 is also a member of Project P1 with the same numeric project ID.
 
-Một query sai:
+A flawed query:
 
 ```sql
 WHERE d.tenant_id = 1
@@ -2015,118 +2015,118 @@ WHERE d.tenant_id = 1
    OR EXISTS (SELECT 1 FROM memberships ...)
 ```
 
-có thể trả D4/T2.
+could return D4/T2.
 
-### 40.1. Kỳ vọng
+### 40.1. Expected
 
-Không bao giờ có cross-tenant result, **kể cả membership subquery trả true**.
+Never return cross-tenant results, **even when the membership subquery evaluates to true**.
 
-### 40.2. Test cho branch admin
+### 40.2. Test the admin branch
 
-Tenant admin T1 chỉ được xem T1. Đừng test admin bằng một database có duy nhất T1; cần seed T2.
+Tenant admin T1 may only view T1. Do not test admin using a database with only T1; seed T2 as well.
 
-### 40.3. Test combination với keyword
+### 40.3. Test combinations with keywords
 
-Một keyword matches D4/T2 không được làm D4 xuất hiện chỉ vì optional filter được OR sai.
-
----
-
-## 41. Test tác động của permission revocation
-
-Các scenarios:
-
-1. A có quyền EDITOR; update thành công.
-2. Membership bị đổi sang VIEWER; update mới bị chặn.
-3. Membership inactive; read mới bị chặn.
-4. Cache được làm mới theo policy.
-5. Một transaction đã bắt đầu trước revocation: hành vi theo consistency contract đã định.
-6. User đổi active tenant trong session: persistence context/cache không rò scope cũ.
-7. Admin T1 mất quyền admin: subsequent queries bị chặn.
-
-### 41.1. Không test chỉ bằng mock boolean role
-
-Cần validate membership store/query, transaction boundary và cache behavior thực tế.
-
-### 41.2. Cần xác định SLA revoke
-
-Nếu quy định “quyền bị thu hồi có hiệu lực ngay lập tức”, cached permissions với TTL dài có thể vi phạm; cần strategy phiên bản quyền/transaction consistency phù hợp.
+A keyword matching D4/T2 must never make D4 appear due to an improperly ORed optional filter.
 
 ---
 
-## 42. Review truy vấn tĩnh và dynamic
+## 41. Testing the impact of permission revocation
 
-Khi code review một query, hỏi:
+Scenarios:
 
-1. Đây là query của actor nào?
-2. Tenant ID đến từ nguồn đáng tin nào?
-3. Action là READ/EDIT/DELETE/EXPORT/ADMIN?
-4. Mandatory predicates có ở SQL/JPQL root không?
-5. Các nhánh OR có nằm **trong** tenant restriction không?
-6. Có EXISTS/ACL join và ràng buộc cùng tenant không?
-7. Có soft-delete/status/classification policy không?
-8. Count/query totals có scoped cùng data query không?
-9. Entity relationships có thể đưa dữ liệu khác tenant vào graph không?
-10. Có `find`/`getReference` direct ID load không?
-11. Có bulk DML hoặc native SQL bỏ provider filters không?
-12. Có cache làm policy stale hoặc cross-tenant không?
-13. Có code path background/job mà thiếu principal không?
-14. Có DTO field lộ thông tin ngoài quyền không?
-15. Có negative tests cho same tenant/different owner và cross tenant không?
+1. A has EDITOR permission; update succeeds.
+2. Membership changes to VIEWER; new update is blocked.
+3. Membership becomes inactive; new read is blocked.
+4. Cache refreshes according to policy.
+5. A transaction already started before revocation: behaves per defined consistency contract.
+6. User switches active tenant in session: persistence context/cache does not leak old scope.
+7. Admin T1 loses admin rights: subsequent queries are blocked.
 
-### 42.1. Không dựa vào tên method
+### 41.1. Do not test only with a mocked boolean role
 
-`findSecureDocuments` chỉ là tên. Predicate và proof tests mới có giá trị.
+Validate the real membership store/query, transaction boundaries, and cache behavior.
 
-### 42.2. Không “fix” thiếu permission bằng UI hiding
+### 41.2. Define the revocation SLA
 
-Ẩn nút Edit trên frontend là UX, không chặn HTTP request tự gửi. Backend phải bảo vệ query/mutation.
+If the rule is “revoked permissions take effect immediately”, long-TTL cached permissions violate it; use an appropriate permission-version/transaction-consistency strategy.
 
 ---
 
-## 43. Giám sát và audit truy cập
+## 42. Reviewing static and dynamic queries
 
-Các security events nên ghi nhận theo policy:
+When code-reviewing a query, ask:
+
+1. Whose query is this (which actor)?
+2. From which trusted source does the Tenant ID come?
+3. Is the action READ/EDIT/DELETE/EXPORT/ADMIN?
+4. Are mandatory predicates at the SQL/JPQL root?
+5. Are OR branches enclosed **inside** the tenant restriction?
+6. Is there an EXISTS/ACL join and does it enforce same-tenant alignment?
+7. Are soft-delete/status/classification policies applied?
+8. Are count/totals scoped identically to the data query?
+9. Could entity relationships pull cross-tenant data into the graph?
+10. Is there any direct ID load via `find`/`getReference`?
+11. Is there any bulk DML or native SQL bypassing provider filters?
+12. Could caching make policies stale or cross-tenant?
+13. Are there background/job paths lacking a principal?
+14. Do DTO fields expose unauthorized information?
+15. Are there negative tests for same-tenant/different-owner and cross-tenant?
+
+### 42.1. Do not rely on method names
+
+`findSecureDocuments` is just a name. Predicates and proof tests are what matter.
+
+### 42.2. Do not “fix” missing permissions by hiding UI elements
+
+Hiding an Edit button on the frontend is UX, not blocking direct HTTP requests. The backend must protect queries and mutations.
+
+---
+
+## 43. Monitoring and access auditing
+
+Security events to record per policy:
 
 - Actor/tenant/request correlation ID.
 - Action: document read, edit, delete, download.
-- Resource ID hoặc safe reference.
-- Allow/deny decision và lý do đã được phân loại.
-- Version/policy revision nếu phù hợp.
-- Command outcome và transaction status.
-- Không ghi raw secret/PII ngoài nhu cầu audit.
+- Resource ID or safe reference.
+- Allow/deny decision and categorized reason.
+- Policy version/revision if applicable.
+- Command outcome and transaction status.
+- Avoid logging raw secrets/PII beyond audit needs.
 
-### 43.1. Đừng log entity graph
+### 43.1. Do not log the entity graph
 
-Một denied access path không nên in toàn Document hoặc relations ra logs, vì đó cũng là data leak.
+A denied access path should not print the entire Document or relations to logs, as that is also a data leak.
 
-### 43.2. Dấu hiệu bất thường
+### 43.2. Anomaly signals
 
-- Nhiều request đổi liên tục sequential IDs.
-- Tăng đột biến 404/denied accesses.
-- Truy vấn/export quy mô bất thường.
-- Nhiều cross-tenant attempts.
-- RLS denials hoặc query count mismatch.
+- Many requests cycling sequential IDs.
+- Spikes in 404/denied accesses.
+- Unusual query/export volumes.
+- Frequent cross-tenant attempts.
+- RLS denials or query count mismatches.
 
-### 43.3. Audit không thay authorization
+### 43.3. Auditing does not replace authorization
 
-Log một truy cập sai sau khi dữ liệu đã trả không phải cơ chế chặn. Security condition phải được enforce trước/đồng thời với data access.
+Logging unauthorized access after returning the data is not prevention. Security conditions must be enforced before/alongside data access.
 
 ---
 
-## 44. Performance của predicates bắt buộc
+## 44. Performance of mandatory predicates
 
-Áp `tenantId`/owner/membership trong mọi query có chi phí nhất định, nhưng bỏ chúng vì hiệu năng là sai ưu tiên.
+Applying `tenantId`/owner/membership in every query has some cost, yet dropping them for performance is the wrong priority.
 
-### 44.1. Index theo query patterns
+### 44.1. Index for query patterns
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX ix_document_tenant_owner_live
 ON document (tenant_id, owner_id, id);
 ```
 
-Nếu DB hỗ trợ partial indexes:
+If the DB supports partial indexes:
 
 ```sql
 CREATE INDEX ix_document_live_tenant_owner
@@ -2134,9 +2134,9 @@ ON document (tenant_id, owner_id, id)
 WHERE deleted_at IS NULL;
 ```
 
-Cú pháp và hiệu năng tùy database; đây chỉ là ví dụ PostgreSQL-like.
+Syntax and performance depend on the database; this is a PostgreSQL-like example.
 
-### 44.2. Index membership lookup
+### 44.2. Index membership lookups
 
 ```sql
 CREATE INDEX ix_membership_read
@@ -2145,21 +2145,21 @@ ON project_membership (
 );
 ```
 
-Có thể tạo composite/partial indexes phù hợp với role/expiry policy; đo SQL EXPLAIN thay vì chỉ tăng indexes.
+Create composite/partial indexes matching role/expiry policies; measure SQL EXPLAIN rather than blindly adding indexes.
 
-### 44.3. EXISTS có thể hiệu quả hơn join trong một số use case
+### 44.3. EXISTS can beat joins in some use cases
 
-Nếu chỉ cần kiểm tra tồn tại grant, EXISTS tránh một số duplicate rows do joins. Nhưng planner, indexes và data distributions quyết định performance thực.
+When checking only whether a grant exists, `EXISTS` avoids duplicate rows caused by joins. Still, the planner, indexes, and data distribution determine real performance.
 
-### 44.4. Caching permission results có trade-off
+### 44.4. Caching permission results has trade-offs
 
-Cache có thể giảm query cost nhưng phải có revocation/invalidation contract. Không hy sinh quyền truy cập chỉ để giảm DB queries.
+Caching can reduce query cost, but requires a revocation/invalidation contract. Never sacrifice access control solely to cut DB queries.
 
 ---
 
-## 45. Kiến trúc repository: Bảo mật theo thiết kế
+## 45. Repository architecture: security by design
 
-Một flow nên được tổ chức như sau:
+A flow should be structured as:
 
 ```text
 HTTP/Job/Event
@@ -2182,259 +2182,259 @@ Scoped repository query
      +-- optional business filters (AND)
      |
      v
-Database (+ constraints/RLS khi có)
+Database (+ constraints/RLS when present)
      |
      v
 Allowed DTO / result
 ```
 
-### 45.1. Ít đường đi tắt hơn
+### 45.1. Fewer shortcuts
 
-Giới hạn việc controller gọi raw `EntityManager` trực tiếp hoặc dùng repository generic `findAll()` cho protected entities.
+Restrict controllers from calling raw `EntityManager` directly or using generic `findAll()` repository methods on protected entities.
 
 ### 45.2. Default-deny
 
-Nếu không có authenticated scope, không có role hoặc không xây được predicate bảo mật, fail closed. Không fallback sang unscoped query.
+If there is no authenticated scope, no role, or the security predicate cannot be built, fail closed. Never fall back to an unscoped query.
 
-### 45.3. Service-account exceptions phải có policy
+### 45.3. Service-account exceptions need a policy
 
-Một batch data migration có thể cần quyền vượt actor thông thường, nhưng đó phải là explicit privileged operation với audit và credential controls, không phải `if (user == null) skipFilter`.
+A batch data migration may need privileges beyond normal actors, but that must be an explicit privileged operation with auditing and credential controls, never `if (user == null) skipFilter`.
 
 ---
 
-## 46. Những anti-pattern điển hình
+## 46. Typical anti-patterns
 
-| Anti-pattern | Lỗ hổng | Hướng đúng |
+| Anti-pattern | Vulnerability | Right approach |
 |---|---|---|
-| `findById(id)` trong user endpoint | IDOR/BOLA | Scoped query theo tenant/ACL |
-| `@PreAuthorize("authenticated")` là đủ | Chưa kiểm object permission | Row-level authorization |
-| Tenant/owner lấy từ request | Caller tự chọn scope | Server-resolved AccessScope |
-| Query tenant-only cho private records | User cùng tenant đọc nhau | Owner/membership policy |
-| `tenant AND owner OR public` | OR vượt tenant | `tenant AND (owner OR public)` |
-| `where(security); where(filter)` | Criteria WHERE bị ghi đè | Một lần AND composition |
-| Filter sau pagination | Đọc/lộ rows ngoài quyền, pages sai | WHERE trước LIMIT |
-| Count toàn tenant cho user | Information leakage | Scoped count |
-| `existsById` không scope | Lộ resource existence | Scoped exists |
-| View permission dùng cho update | Viewer sửa tài liệu | Action-specific editable predicate |
-| Bulk UPDATE theo `id IN` | Sửa unauthorized rows | Mandatory predicates trong DML |
-| Native query không có tenant | Cross-tenant leak | Explicit scope/RLS |
-| Hibernate filter bị quên enable | Bypass isolation | Defense-in-depth + tests |
-| `getReference(Project,id)` khi create | Cross-tenant association | Validate project rights |
-| FK chỉ theo project ID | Không ngăn cross-tenant link | Composite FK + service auth |
-| Trả JPA entity trực tiếp | Field/lazy data leak | Authorized DTO |
-| Cache key chỉ có documentId | Cross-user/tenant leak | Scope-aware cache |
-| Role ADMIN không kiểm tenant | Privilege escalation | Scoped admin authority |
-| Background job thiếu principal → all | Privilege escalation | Explicit service scope |
-| Dùng UUID thay permission check | Guessability ≠ authorization | Verify object access |
-| Xóa membership nhưng cache không invalid | Access tồn tại sau revoke | TTL/version/invalidation |
-| Chỉ test random ID không tồn tại | Bỏ sót IDOR | Seed real unauthorized IDs |
-| Chỉ giới hạn UI button | Backend vẫn bị gọi trực tiếp | Enforce server-side |
+| `findById(id)` in user endpoint | IDOR/BOLA | Query scoped by tenant/ACL |
+| `@PreAuthorize("authenticated")` is enough | Missing object permission check | Row-level authorization |
+| Tenant/owner taken from request | Caller picks own scope | Server-resolved `AccessScope` |
+| Tenant-only query for private records | Same-tenant users read each other | Owner/membership policy |
+| `tenant AND owner OR public` | OR escapes tenant | `tenant AND (owner OR public)` |
+| `where(security); where(filter)` | Criteria WHERE overwritten | Single AND composition |
+| Filter after pagination | Reads/leaks unauthorized rows, broken pages | WHERE before LIMIT |
+| Tenant-wide count for user | Information leakage | Scoped count |
+| Unscoped `existsById` | Resource existence leak | Scoped exists |
+| View permission reused for update | Viewer edits documents | Action-specific editable predicate |
+| Bulk UPDATE by `id IN` | Modifies unauthorized rows | Mandatory predicates in DML |
+| Native query missing tenant | Cross-tenant leak | Explicit scope/RLS |
+| Hibernate filter forgotten to enable | Bypassed isolation | Defense-in-depth + tests |
+| `getReference(Project,id)` on create | Cross-tenant association | Validate project rights |
+| FK on project ID only | Allows cross-tenant link | Composite FK + service auth |
+| Returning JPA entity directly | Field/lazy data leak | Authorized DTO |
+| Cache key with only documentId | Cross-user/tenant leak | Scope-aware cache |
+| ADMIN role unchecked for tenant | Privilege escalation | Scoped admin authority |
+| Background job missing principal → all | Privilege escalation | Explicit service scope |
+| Using UUID instead of permission check | Unpredictability ≠ authorization | Verify object access |
+| Delete membership without cache invalidation | Access persists after revoke | TTL/version/invalidation |
+| Testing only nonexistent random IDs | Misses IDOR | Seed real unauthorized IDs |
+| Restricting only UI button | Backend still callable directly | Enforce server-side |
 
 ---
 
-## 47. Bài tập thực hành
+## 47. Practice exercises
 
-### Bài 1. `findById` có đủ không?
+### Exercise 1. Is `findById` enough?
 
-Controller nhận Document ID rồi gọi `em.find()`.
+A controller receives a Document ID and calls `em.find()`.
 
-**Đáp án:** Không. JPA tìm theo PK, không tự áp tenant/owner ACL.
+**Answer:** No. JPA fetches by PK and does not enforce tenant/owner ACLs automatically.
 
-### Bài 2. Đổi ownerId trong URL
+### Exercise 2. Changing `ownerId` in URL
 
-User A truyền `ownerId=B` vào list API.
+User A passes `ownerId=B` to a list API.
 
-**Đáp án:** Không dùng ownerId từ request làm scope. Nếu cho filter theo owner B, dữ liệu vẫn phải được AND với mandatory access policy của A.
+**Answer:** Never use `ownerId` from the request as the authorization scope. Even if filtering by owner B is allowed, the query must still be ANDed with A's mandatory access policy.
 
-### Bài 3. Tenant admin
+### Exercise 3. Tenant admin
 
-Admin T1 yêu cầu Document T2.
+Admin T1 requests a Document in T2.
 
-**Đáp án:** Từ chối. Tenant admin chỉ có quyền trong tenant đã được xác minh.
+**Answer:** Deny. A tenant admin only has privileges within their verified tenant.
 
-### Bài 4. OR membership
+### Exercise 4. OR membership
 
 Query `tenant=T1 AND owner=A OR activeMember`.
 
-**Đáp án:** Sai precedence, có thể mở dữ liệu T2. Dùng `tenant=T1 AND (owner=A OR activeMember)`.
+**Answer:** Wrong precedence; can expose T2 data. Use `tenant=T1 AND (owner=A OR activeMember)`.
 
-### Bài 5. Viewer muốn sửa
+### Exercise 5. Viewer wants to edit
 
-User có `VIEWER` role ở Project P.
+A user has the `VIEWER` role in Project P.
 
-**Đáp án:** Có thể đọc theo policy, không tự được edit. Dùng editable predicate với EDITOR/ADMIN.
+**Answer:** Allowed to read per policy, not automatically allowed to edit. Use an editable predicate requiring EDITOR/ADMIN.
 
-### Bài 6. getResultList rồi lọc Java
+### Exercise 6. `getResultList` then filter in Java
 
-**Đáp án:** Không nên. Row ngoài quyền đã được đọc và pagination/count sai. Scope trong SQL/JPQL.
+**Answer:** Bad practice. Unauthorized rows are already loaded and pagination/counts are wrong. Scope inside SQL/JPQL.
 
-### Bài 7. COUNT không scope
+### Exercise 7. Unscoped COUNT
 
-**Đáp án:** Có thể leak số lượng tài liệu của người khác. Count phải dùng cùng visibility predicate.
+**Answer:** Can leak others' document counts. Count must use the exact same visibility predicates.
 
-### Bài 8. EXISTS theo ID
+### Exercise 8. EXISTS by ID
 
-**Đáp án:** Scoped exists, không dùng `existsById` trực tiếp trên protected endpoint nếu nó bỏ tenant/owner.
+**Answer:** Use a scoped exists; never expose `existsById` directly on a protected endpoint if it omits tenant/owner.
 
-### Bài 9. DTO projection
+### Exercise 9. DTO projection
 
-**Đáp án:** Dù không trả entity, query phải có tenant/ACL predicates và field allowlist.
+**Answer:** Even without returning entities, the query must include tenant/ACL predicates and a field allowlist.
 
-### Bài 10. Native SQL
+### Exercise 10. Native SQL
 
-**Đáp án:** Không tự được bảo vệ bởi Hibernate filters. Thêm scope rõ và cân nhắc RLS.
+**Answer:** Not automatically protected by Hibernate filters. Add explicit scope and consider RLS.
 
-### Bài 11. Criteria.where hai lần
+### Exercise 11. Calling `Criteria.where` twice
 
-**Đáp án:** Lần sau có thể thay restrictions trước. Kết hợp `cb.and` trong một lần where.
+**Answer:** The second call can overwrite prior restrictions. Combine with `cb.and` in a single `where` call.
 
-### Bài 12. Spring Specification chỉ có keyword
+### Exercise 12. Spring Specification with only keyword
 
-**Đáp án:** Không đủ. Server phải AND mandatory scope spec với optional keyword spec.
+**Answer:** Insufficient. The server must AND the mandatory scope spec with the optional keyword spec.
 
-### Bài 13. Soft-deleted document
+### Exercise 13. Soft-deleted document
 
-**Đáp án:** API đọc bình thường phải loại bỏ nếu policy yêu cầu; restore/trash dùng action-specific policy.
+**Answer:** Normal read APIs must exclude it if policy requires; restore/trash use action-specific policies.
 
-### Bài 14. Project association cross tenant
+### Exercise 14. Cross-tenant Project association
 
-Document T1 tham chiếu Project T2 nhưng FK theo project ID vẫn hợp lệ.
+Document T1 references Project T2 while the project-ID FK still succeeds.
 
-**Đáp án:** Cần service validation và composite FK `(tenant_id, project_id)` khi schema hỗ trợ.
+**Answer:** Requires service validation and a composite FK `(tenant_id, project_id)` when supported by the schema.
 
-### Bài 15. Lazy comments
+### Exercise 15. Lazy comments
 
-User đọc Document hợp lệ, comments có private visibility.
+User validly reads Document; comments have private visibility.
 
-**Đáp án:** Phải có child-specific authorization query/DTO. Parent access không tự cấp quyền cho mọi child.
+**Answer:** Must have a child-specific authorization query/DTO. Parent access does not automatically grant access to every child.
 
-### Bài 16. Bulk update 100 IDs
+### Exercise 16. Bulk update of 100 IDs
 
-**Đáp án:** WHERE phải chứa tenant/owner/permission. Kiểm tra affected rows và bulk bypass lifecycle/version semantics.
+**Answer:** `WHERE` must include tenant/owner/permission. Check affected rows and remember bulk DML bypasses entity lifecycle/version semantics.
 
-### Bài 17. Dùng `@Version`
+### Exercise 17. Using `@Version`
 
-**Đáp án:** Chống concurrent updates theo entity, không thay tenant/owner authorization.
+**Answer:** Prevents concurrent entity updates; does not replace tenant/owner authorization.
 
-### Bài 18. Thu hồi membership
+### Exercise 18. Revoking membership
 
-**Đáp án:** Cần rõ revocation consistency window; caches/transactions/locks có thể khiến quyền cũ còn hiệu lực trong một khoảng.
+**Answer:** Define the revocation consistency window; caches/transactions/locks can allow old permissions to persist briefly.
 
-### Bài 19. Hibernate filter
+### Exercise 19. Hibernate filter
 
-**Đáp án:** Là vendor-specific, phải enable/cấu hình đúng và test từng query path; không mặc định native/bulk/find/caches đều được bảo vệ.
+**Answer:** Vendor-specific; must be enabled/configured properly and tested across every query path; do not assume native/bulk/find/caches are all covered.
 
-### Bài 20. RLS và connection pool
+### Exercise 20. RLS and connection pools
 
-**Đáp án:** Tránh tenant context còn sót ở reused connection; dùng transaction-local settings/cấu hình đáng tin và role không bypass policy.
+**Answer:** Prevent stale tenant context on reused connections; use reliable transaction-local settings/configuration and a non-bypassing DB role.
 
-### Bài 21. Search theo confidential field
+### Exercise 21. Searching by a confidential field
 
-**Đáp án:** Row visibility không đảm bảo quyền xem/filter field nhạy cảm. Cần field-level authorization.
+**Answer:** Row visibility does not grant permission to view/filter sensitive fields. Field-level authorization is required.
 
-### Bài 22. Export CSV từ background job
+### Exercise 22. Exporting CSV from a background job
 
-**Đáp án:** Job phải có explicit service-account scope. Không fallback unscoped nếu thiếu user principal.
+**Answer:** The job must have an explicit service-account scope. Never fall back to unscoped when a user principal is absent.
 
-### Bài 23. Client thay tenantId trong body
+### Exercise 23. Client alters `tenantId` in body
 
-**Đáp án:** Server dùng authenticated active tenant từ trusted source; body tenant ID chỉ được chấp nhận sau authorization.
+**Answer:** The server uses the authenticated active tenant from a trusted source; a body tenant ID is accepted only after authorization.
 
-### Bài 24. UUID không đoán được
+### Exercise 24. Unguessable UUID
 
-**Đáp án:** Không làm IDOR biến mất. Phải kiểm object-level authorization.
+**Answer:** Does not eliminate IDOR. Object-level authorization must still be checked.
 
-### Bài 25. `@ManyToOne Project`
+### Exercise 25. `@ManyToOne Project`
 
-**Đáp án:** Association mapping không bảo đảm user có quyền và không tự bảo vệ cross-tenant link.
+**Answer:** Association mapping neither guarantees user permissions nor prevents cross-tenant links automatically.
 
-### Bài 26. Admin report
+### Exercise 26. Admin report
 
-**Đáp án:** Admin có thể có quyền xem toàn tenant nếu policy cho phép, nhưng vẫn cần `tenantId` và field-level limits.
+**Answer:** Admins may view tenant-wide reports if policy permits, yet `tenantId` and field-level limits are still required.
 
-### Bài 27. Cache kết quả `canRead`
+### Exercise 27. Caching `canRead` results
 
-**Đáp án:** Cần TTL/invalidation/grant revision; revocation có thể làm cached result stale.
+**Answer:** Requires TTL/invalidation/grant revision; revocation can leave cached results stale.
 
-### Bài 28. Pagination trả page rỗng dù còn data
+### Exercise 28. Pagination returns an empty page despite data existing
 
-**Đáp án:** Có thể do lọc Java sau pagination. Đưa authorization vào database WHERE.
+**Answer:** Often caused by Java-side filtering after pagination. Push authorization into the database `WHERE` clause.
 
-### Bài 29. Permission cho transfer owner
+### Exercise 29. Permission to transfer ownership
 
-**Đáp án:** Cần explicit action, target tenant validation, audit; không mass-assign ownerId qua generic PATCH.
+**Answer:** Needs an explicit action, target tenant validation, and audit; never mass-assign `ownerId` via generic PATCH.
 
-### Bài 30. Test negative case
+### Exercise 30. Testing negative cases
 
-**Đáp án:** Seed row ngoài quyền nhưng tồn tại thật, test READ/EDIT/DELETE/COUNT/EXPORT và cross-tenant, không chỉ ID ngẫu nhiên.
-
----
-
-## 48. Checklist triển khai an toàn
-
-1. Có xác định authentication principal đáng tin?
-2. Có lấy active tenant từ server-side trusted resolver?
-3. Mọi user-facing query có tenant predicate?
-4. Mọi private data query có owner/ACL predicate?
-5. Admin role có bị giới hạn theo tenant?
-6. Read/write/delete/export có policy riêng?
-7. Có mặc định deny nếu không có scope?
-8. Các nhánh OR có được nhóm trong mandatory AND?
-9. Optional filters không thay authorization predicates?
-10. Criteria builder có tránh ghi đè `where()`?
-11. Spring Specification có bắt buộc scope ở service/adapter?
-12. `findById`/`find`/`getReference` có bị dùng trực tiếp cho protected data?
-13. Exists/count/aggregate có cùng scope?
-14. Pagination lọc trước OFFSET/LIMIT?
-15. Sort/filter fields có allowlist?
-16. DTO projection có giữ row và field-level permissions?
-17. JOIN FETCH/lazy associations có child-specific policy?
-18. Relationship create/update có kiểm tenant của target?
-19. Có DB composite FKs khi phù hợp?
-20. Soft-delete/archived/status conditions có được giữ đúng action?
-21. Bulk UPDATE/DELETE có tenant/owner/ACL trong WHERE?
-22. Bulk DML có xử lý persistence context stale và version implications?
-23. Native SQL có scope hoặc DB RLS đáng tin?
-24. Vendor filters có test đối với find, native, bulk, caches?
-25. RLS app role không bypass policies?
-26. Connection pool không rò tenant context?
-27. Cache keys có tenant/scope và revocation policy?
-28. Background jobs có explicit service identity?
-29. Có kiểm race khi permission bị thu hồi?
-30. `@Version` không bị coi là permission control?
-31. Có tránh mass assignment tenantId/ownerId?
-32. Có audit deny/grant decisions mà không log PII dư thừa?
-33. Có indexes hỗ trợ tenant/owner/membership predicates?
-34. Có negative tests same-tenant/different-owner?
-35. Có negative tests cross-tenant cho mọi action?
-36. Có test COUNT/page total không leak?
-37. Có test export/report và background flows?
-38. Có test policy sau membership revoke?
-39. Có review mọi repository method mới?
-40. Có xử lý incident khi phát hiện query không scoped?
+**Answer:** Seed real existing unauthorized rows and test READ/EDIT/DELETE/COUNT/EXPORT and cross-tenant access, not just random IDs.
 
 ---
 
-## 49. Sơ đồ quyết định cho mọi truy vấn
+## 48. Safe implementation checklist
+
+1. Is the authentication principal resolved from a trusted source?
+2. Is the active tenant retrieved from a server-side trusted resolver?
+3. Does every user-facing query include a tenant predicate?
+4. Does every private data query include an owner/ACL predicate?
+5. Are admin roles constrained by tenant?
+6. Do read/write/delete/export have separate policies?
+7. Does the system fail closed (deny by default) when scope is missing?
+8. Are OR branches grouped inside the mandatory AND?
+9. Are optional filters prevented from replacing authorization predicates?
+10. Does Criteria builder avoid overwriting `where()`?
+11. Does Spring Specification enforce scope at the service/adapter?
+12. Are direct `findById`/`find`/`getReference` loads avoided for protected data?
+13. Do exists/count/aggregate share the same scope?
+14. Does pagination filter before OFFSET/LIMIT?
+15. Are sort/filter fields allowlisted?
+16. Do DTO projections preserve both row and field-level permissions?
+17. Do JOIN FETCH/lazy associations enforce child-specific policies?
+18. Do relationship creates/updates check the target's tenant?
+19. Are DB composite FKs used where appropriate?
+20. Are soft-delete/archived/status conditions aligned with each action?
+21. Do bulk UPDATE/DELETE include tenant/owner/ACL in `WHERE`?
+22. Does bulk DML handle stale persistence context and version implications?
+23. Does native SQL have explicit scope or reliable DB RLS?
+24. Are vendor filters tested against `find`, native, bulk, and caches?
+25. Does the RLS app role lack policy-bypass privileges?
+26. Do connection pools avoid leaking tenant context?
+27. Do cache keys include tenant/scope and a revocation policy?
+28. Do background jobs have an explicit service identity?
+29. Are permission-revocation races addressed?
+30. Is `@Version` not mistaken for a permission control?
+31. Is mass assignment of `tenantId`/`ownerId` prevented?
+32. Are deny/grant decisions audited without logging excess PII?
+33. Do indexes support tenant/owner/membership predicates?
+34. Are there negative tests for same-tenant/different-owner?
+35. Are there negative tests for cross-tenant across every action?
+36. Are COUNT/page totals tested for leaks?
+37. Are export/report and background flows tested?
+38. Are policies tested after membership revocation?
+39. Is every new repository method reviewed?
+40. Is there an incident procedure if an unscoped query is discovered?
+
+---
+
+## 49. Decision diagram for every query
 
 ```text
              Request / scheduled task / event
                            |
                            v
-                  Có trusted identity?
+                  Trusted identity present?
                         /       \
-                      Không      Có
+                      No        Yes
                         |         |
                         v         v
-                    DENY      Có tenant scope?
+                    DENY      Tenant scope present?
                                    /      \
-                                 Không     Có
+                                 No       Yes
                                    |        |
                                    v        v
                                   DENY  Action READ/EDIT/DELETE?
                                             |
                                             v
-                                     Chọn policy theo action
+                                     Select action policy
                                             |
                                             v
                                      Mandatory predicates
@@ -2445,7 +2445,7 @@ User đọc Document hợp lệ, comments có private visibility.
                                      AND optional filters
                                             |
                                             v
-                                  Query/JPA/SQL dưới DB scope
+                                  Query/JPA/SQL under DB scope
                                             |
                                             v
                                    Authorized rows + fields
@@ -2454,27 +2454,27 @@ User đọc Document hợp lệ, comments có private visibility.
                                    DTO / result / state change
 ```
 
-Đối với create, cần thêm bước xác nhận parent/target association cùng tenant và caller có quyền tạo. Với bulk DML, security predicates phải nằm trong DML WHERE. Với reporting/count, cùng policy phải áp dụng trước aggregation.
+For creates, add a step verifying the parent/target association is in the same tenant and the caller has create permission. For bulk DML, security predicates must sit in the DML `WHERE`. For reporting/counts, the same policy must apply before aggregation.
 
 ---
 
-## 50. Tổng kết
+## 50. Summary
 
-1. **Authentication không đồng nghĩa row-level authorization.** JPA `find`, `getReference` và generic repository methods không tự biết quyền của caller.
-2. **Giữ tenant predicate là ranh giới bắt buộc** trong shared-table multi-tenancy, kể cả đối với tenant admin.
-3. **Giữ owner/ACL predicate theo từng action**: READ khác EDIT, DELETE, RESTORE, EXPORT và ADMIN.
-4. **Mandatory scope phải AND với optional business filters**; nhóm các nhánh OR trong ngoặc để không vượt tenant.
-5. **Chỉ dùng trusted AccessScope từ authenticated server context**, không để client tự gửi tenant/owner/admin làm quyền.
-6. **SELECT, COUNT, EXISTS, GROUP BY, DTO projections và pagination đều có thể leak thông tin** nếu scope không đồng nhất.
-7. **Lọc ở database trước pagination**, không lấy row rộng rồi filter trong Java.
-8. **Relationships và lazy loads có thể vượt phạm vi dữ liệu** nếu không kiểm tra quyền của target/children và tenant consistency.
-9. **Bulk UPDATE/DELETE phải có security predicates trực tiếp**, không dựa vào entity callbacks hoặc optimistic locking mặc định.
-10. **Native SQL và provider-specific filters cần review riêng**; không mặc định Hibernate filter áp mọi query path.
-11. **DB Row-Level Security và composite foreign keys là defense in depth**, cần cấu hình role, connection/session scope và ACL đúng.
-12. **Caches phải tenant-aware và permission-aware**, có policy invalidation khi quyền bị thu hồi.
-13. **@Version không phải permission control**; revocation race cần consistency contract riêng.
-14. **Tránh mass assignment**, chỉ expose command DTO allowlisted fields và mutate managed entity đã được load trong editable scope.
-15. **Có negative integration tests cho user khác, tenant khác, count, bulk, export, associations và caches**.
-16. **Bảo mật phải được thiết kế mặc định trong repository/service API** thay vì phụ thuộc mỗi developer nhớ thêm một WHERE.
+1. **Authentication is not row-level authorization.** JPA `find`, `getReference`, and generic repository methods do not know caller permissions automatically.
+2. **Keep the tenant predicate as a mandatory boundary** in shared-table multi-tenancy, even for tenant admins.
+3. **Keep owner/ACL predicates action-specific**: READ differs from EDIT, DELETE, RESTORE, EXPORT, and ADMIN.
+4. **Mandatory scope must AND with optional business filters**; wrap OR branches in parentheses so they never escape the tenant.
+5. **Use only a trusted `AccessScope` from the authenticated server context**; never let clients supply tenant/owner/admin as authority.
+6. **SELECT, COUNT, EXISTS, GROUP BY, DTO projections, and pagination can all leak data** if scope is inconsistent.
+7. **Filter in the database before pagination**, never fetch broad rows and filter in Java.
+8. **Relationships and lazy loads can cross data boundaries** if target/child permissions and tenant alignment are unchecked.
+9. **Bulk UPDATE/DELETE must carry security predicates directly**, without relying on entity callbacks or default optimistic locking.
+10. **Native SQL and provider-specific filters need separate review**; never assume Hibernate filters apply to all query paths.
+11. **DB Row-Level Security and composite foreign keys are defense in depth**, requiring proper roles, connection/session scoping, and ACLs.
+12. **Caches must be tenant-aware and permission-aware**, with invalidation policies when access is revoked.
+13. **`@Version` is not a permission control**; revocation races require their own consistency contract.
+14. **Prevent mass assignment**, exposing only allowlisted command DTO fields and mutating managed entities loaded within editable scope.
+15. **Write negative integration tests for different users, different tenants, counts, bulk ops, exports, associations, and caches.**
+16. **Design security by default into repository/service APIs** instead of relying on every developer remembering to add a `WHERE`.
 
-Nguyên tắc cuối cùng: **đừng coi “truy vấn đúng entity” là “truy vấn đúng dữ liệu người dùng được phép thấy”**. Mọi đường truy cập phải trả lời hai câu hỏi trước khi đi tới database: **dữ liệu thuộc tenant nào, và actor được phép thực hiện hành động gì trên các rows nào?** Khi cả hai điều kiện luôn được đưa vào truy vấn hoặc được một database policy đáng tin cậy enforce, hệ thống JPA mới giảm thiểu được các lỗ hổng IDOR/BOLA, rò rỉ thống kê và cập nhật nhầm dữ liệu trong ứng dụng nhiều người dùng, nhiều doanh nghiệp.
+Final principle: **never treat “querying the right entity” as “querying the data the user is allowed to see”**. Every access path must answer two questions before reaching the database: **which tenant owns the data, and which actions is the actor permitted to perform on which rows?** Only when both conditions are consistently embedded in queries or enforced by a trustworthy database policy does a JPA system minimize IDOR/BOLA flaws, statistical leaks, and unauthorized data updates in multi-user, multi-organization applications.

@@ -1,14 +1,14 @@
-# Giới hạn bảo đảm khi gọi HTTP hoặc ghi cơ sở dữ liệu ngoài Kafka
+# Guarantee Limits When Calling HTTP or Writing to Databases Outside Kafka
 
-Kafka hỗ trợ producer idempotence và transaction để kiểm soát việc ghi record, replication và offset trong phạm vi Kafka. Nhưng khi consumer gọi một HTTP API hoặc cập nhật database bên ngoài, side effect đó nằm ngoài transaction của Kafka. Một lần xử lý vì thế có thể thành công ở hệ thống ngoài nhưng thất bại trước khi offset được commit, hoặc offset đã được commit nhưng side effect chưa xảy ra.
+Kafka supports producer idempotence and transactions to govern record writes, replication, and offsets within Kafka's scope. However, when a consumer calls an HTTP API or updates an external database, that side effect sits outside Kafka's transaction. Consequently, a processing attempt can succeed in the external system yet fail before the offset commits, or the offset can commit while the side effect has not happened.
 
-Đây là ranh giới quan trọng của processing semantics: **Kafka không tự bảo đảm exactly-once cho HTTP request hoặc database write bên ngoài Kafka**. Để tránh mất nghiệp vụ và kiểm soát duplicate, ứng dụng thường kết hợp at-least-once delivery với idempotency, inbox/outbox, retry có giới hạn và đối soát.
+This is a critical boundary of processing semantics: **Kafka does not automatically guarantee exactly-once for HTTP requests or database writes outside Kafka**. To avoid losing business operations and to control duplicates, applications typically combine at-least-once delivery with idempotency, inbox/outbox, bounded retries, and reconciliation.
 
-## 1. Phân biệt delivery và side effect
+## 1. Distinguishing delivery from side effects
 
-Consumer đọc record từ một partition, thực hiện nghiệp vụ rồi commit offset. Offset commit lưu vị trí tiếp theo cần đọc. Kafka và hệ thống ngoài (database hoặc HTTP service) có hai cơ chế commit độc lập, nên không có một transaction mặc định bao trùm cả hai.
+A consumer reads a record from a partition, executes business logic, and then commits the offset. The offset commit records the next position to read. Kafka and external systems (databases or HTTP services) have two independent commit mechanisms, so there is no default transaction spanning both.
 
-Ví dụ một consumer đọc `OrderPaid`, cập nhật database và sau đó commit offset:
+For example, a consumer reads `OrderPaid`, updates a database, and then commits the offset:
 
 ```mermaid
 sequenceDiagram
@@ -23,95 +23,95 @@ sequenceDiagram
     K-->>C: Offset commit successful
 ```
 
-Có hai thao tác độc lập:
+There are two independent operations:
 
-- **Side effect:** cập nhật database, gọi API thanh toán, gửi email hoặc thực hiện hành động ở hệ thống khác.
-- **Offset commit:** ghi nhận consumer group đã xử lý tới vị trí nào trong Kafka.
+- **Side effect:** updating a database, calling a payment API, sending an email, or performing an action in another system.
+- **Offset commit:** recording how far the consumer group has processed in Kafka.
 
-Kafka transaction có thể phối hợp nhiều output Kafka và offset input của một consumer group. Nó không tự enlist một database thông thường hoặc HTTP server vào cùng transaction.
+A Kafka transaction can coordinate multiple Kafka outputs and input offsets for a consumer group. It does not automatically enlist a regular database or an HTTP server into the same transaction.
 
-## 2. Hai thứ tự commit và cửa sổ lỗi
+## 2. Two commit orders and failure windows
 
-Khi xử lý record rồi ghi database, có hai thứ tự cơ bản. Mỗi thứ tự có một loại rủi ro riêng.
+When processing a record and writing to a database, there are two basic orders. Each carries its own risk.
 
-### Side effect trước, commit offset sau
+### Side effect first, commit offset second
 
-Đây là cách thường dùng để đạt at-least-once:
+This is the common way to achieve at-least-once:
 
-1. Consumer nhận record.
-2. Database transaction cập nhật thành công.
-3. Consumer commit offset.
+1. Consumer receives the record.
+2. Database transaction updates successfully.
+3. Consumer commits the offset.
 
-Nếu process chết sau bước 2 nhưng trước bước 3, Kafka vẫn xem offset cũ là chưa commit và sẽ giao record lại. Database có thể nhận cùng nghiệp vụ lần thứ hai.
-
-```mermaid
-flowchart TD
-    A["Poll record"] --> B["Ghi database thành công"]
-    B --> C{"Process còn sống?"}
-    C -->|Có| D["Commit offset"]
-    C -->|Không, crash trước commit| E["Record được giao lại"]
-    E --> F["Side effect có thể lặp"]
-```
-
-Hành vi này tránh bỏ qua record chỉ vì offset đã được lưu quá sớm, nhưng yêu cầu side effect idempotent hoặc có cơ chế nhận diện duplicate.
-
-### Commit offset trước, side effect sau
-
-Nếu consumer commit offset trước khi gọi database hoặc HTTP API:
-
-1. Consumer nhận record.
-2. Consumer commit offset thành công.
-3. Process chết trước khi side effect hoàn tất.
-
-Khi khởi động lại, consumer tiếp tục sau offset đã commit. Record không được giao lại theo tiến độ group, nên nghiệp vụ có thể bị mất.
+If the process dies after step 2 but before step 3, Kafka still treats the old offset as uncommitted and redelivers the record. The database may receive the same business operation a second time.
 
 ```mermaid
 flowchart TD
-    A["Poll record"] --> B["Commit offset thành công"]
-    B --> C{"Side effect hoàn tất?"}
-    C -->|Có| D["Xử lý xong"]
-    C -->|Không, crash hoặc lỗi| E["Offset đã vượt qua record"]
-    E --> F["Nghiệp vụ có thể bị mất"]
+    A["Poll record"] --> B["Write database succeeded"]
+    B --> C{"Process still alive?"}
+    C -->|Yes| D["Commit offset"]
+    C -->|No, crash before commit| E["Record is redelivered"]
+    E --> F["Side effect may repeat"]
 ```
 
-Vì vậy, commit trước side effect tạo semantics gần at-most-once cho phần nghiệp vụ đó: tránh xử lý lại nhưng chấp nhận nguy cơ bỏ sót. Với đa số nghiệp vụ cần độ tin cậy, thường chọn side effect trước rồi commit offset, sau đó giải quyết duplicate bằng idempotency.
+This behavior avoids skipping records due to prematurely persisted offsets, but requires idempotent side effects or duplicate detection.
 
-| Thứ tự | Nếu process chết ở khoảng giữa | Hệ quả |
+### Commit offset first, side effect second
+
+If a consumer commits the offset before calling a database or HTTP API:
+
+1. Consumer receives the record.
+2. Consumer commits the offset successfully.
+3. Process dies before the side effect completes.
+
+Upon restart, the consumer resumes after the committed offset. The record is not redelivered per group progress, so the business operation may be lost.
+
+```mermaid
+flowchart TD
+    A["Poll record"] --> B["Commit offset succeeded"]
+    B --> C{"Side effect completed?"}
+    C -->|Yes| D["Processing finished"]
+    C -->|No, crash or error| E["Offset advanced past record"]
+    E --> F["Business operation may be lost"]
+```
+
+Therefore, committing before side effects yields near at-most-once semantics for that business step: avoiding reprocessing while accepting the risk of omission. For most workflows requiring reliability, choose side effect first followed by offset commit, then resolve duplicates via idempotency.
+
+| Order | If process dies in between | Consequence |
 |---|---|---|
-| Side effect → commit offset | Side effect đã thành công, offset chưa commit | Record có thể được giao lại; cần chống duplicate |
-| Commit offset → side effect | Offset đã commit, side effect chưa thành công | Record có thể bị bỏ qua; có nguy cơ mất nghiệp vụ |
+| Side effect → commit offset | Side effect succeeded, offset uncommitted | Record may be redelivered; duplicate prevention needed |
+| Commit offset → side effect | Offset committed, side effect failed/unfinished | Record may be skipped; risk of lost business work |
 
-## 3. Exactly-once trong Kafka có ranh giới rõ ràng
+## 3. Exactly-once in Kafka has clear boundaries
 
-Kafka cung cấp các cơ chế sau:
+Kafka provides these mechanisms:
 
-- **Idempotent producer:** dùng producer ID, epoch và sequence để broker nhận diện retry/duplicate của producer trong phạm vi protocol được hỗ trợ.
-- **Kafka transaction:** ghi atomically nhiều record vào các topic/partition Kafka và phối hợp offset consumer bằng `sendOffsetsToTransaction()`.
-- **Consumer isolation `read_committed`:** chỉ đọc các record thuộc transaction đã commit, đồng thời tuân theo transaction visibility và Last Stable Offset.
-- **Kafka Streams exactly-once processing:** phối hợp input offsets, output records và state changelog trong phạm vi Kafka Streams quản lý khi cấu hình processing guarantee tương ứng.
+- **Idempotent producer:** uses producer ID, epoch, and sequence so brokers recognize producer retries/duplicates within the supported protocol scope.
+- **Kafka transaction:** atomically writes multiple records across Kafka topics/partitions and coordinates consumer offsets via `sendOffsetsToTransaction()`.
+- **Consumer isolation `read_committed`:** reads only records from committed transactions while honoring transaction visibility and the Last Stable Offset.
+- **Kafka Streams exactly-once processing:** coordinates input offsets, output records, and state changelogs managed within Kafka Streams when the corresponding processing guarantee is configured.
 
-Các cơ chế đó không tự bao gồm:
+Those mechanisms do not automatically cover:
 
-- Ghi một row vào PostgreSQL, MySQL hoặc database khác.
-- Gọi REST/gRPC API của payment provider hoặc dịch vụ nội bộ.
-- Gửi email, SMS, push notification hoặc ghi file lên hệ thống ngoài.
-- Thực hiện một side effect vật lý hoặc nghiệp vụ không hỗ trợ transaction/idempotency.
+- Writing a row to PostgreSQL, MySQL, or another database.
+- Calling a REST/gRPC API of a payment provider or internal service.
+- Sending emails, SMS, push notifications, or writing files to external systems.
+- Executing physical or business side effects lacking transaction/idempotency support.
 
-Ví dụ, Kafka Streams có thể bảo đảm trạng thái xử lý và output Kafka theo exactly-once v2, nhưng nếu processor gọi HTTP trực tiếp để thu tiền, HTTP request đó không được rollback khi Kafka transaction abort. Nếu task được chạy lại, API có thể bị gọi lần nữa.
+For instance, Kafka Streams can guarantee processing state and Kafka outputs under exactly-once v2, yet if a processor makes a direct HTTP call to charge money, that HTTP request is not rolled back when a Kafka transaction aborts. If the task reruns, the API may be called again.
 
-**Exactly-once processing trong Kafka không đồng nghĩa exactly-once effect trên toàn bộ hệ thống phân tán.** Muốn bảo vệ side effect bên ngoài, phải dùng cơ chế mà hệ thống đích hỗ trợ hoặc thiết kế một workflow có thể retry và đối soát.
+**Exactly-once processing in Kafka does not mean exactly-once effect across the entire distributed system.** To protect external side effects, use mechanisms supported by the target system or design a retryable and reconcilable workflow.
 
-Về lý thuyết, một số database và middleware hỗ trợ XA/2-phase commit có thể tham gia distributed transaction nếu tất cả resource manager và transaction coordinator đều tích hợp đúng. Cách này có chi phí điều phối, tăng độ phức tạp và có thể giữ resource ở trạng thái prepared khi coordinator gặp sự cố. Một HTTP API thông thường không phải XA resource và không thể được enlist chỉ bằng cách gọi REST. Vì vậy, XA không phải bảo đảm mặc định của Kafka và không thay thế việc kiểm tra khả năng transaction thực tế của từng hệ thống.
+In theory, some databases and middleware supporting XA/2-phase commit can join distributed transactions if all resource managers and transaction coordinators integrate properly. That approach adds coordination overhead, increases complexity, and can hold resources in prepared states when coordinators fail. A regular HTTP API is not an XA resource and cannot be enlisted simply through a REST call. Thus, XA is not a default Kafka guarantee and does not replace checking each system's actual transactional capabilities.
 
-## 4. Ghi database bằng inbox/idempotent consumer
+## 4. Writing to a database via inbox/idempotent consumer
 
-Một cách phổ biến để xử lý Kafka → database là ghi dấu event đã xử lý và cập nhật dữ liệu nghiệp vụ trong **cùng một database transaction**. Mẫu này thường được gọi là inbox hoặc idempotent consumer.
+A common approach for Kafka → database is recording processed event markers and updating business data in the **same database transaction**. This pattern is commonly called inbox or idempotent consumer.
 
-### Bảng inbox và unique event ID
+### Inbox table and unique event ID
 
-Mỗi event nên có `eventId` ổn định, duy nhất trong phạm vi nguồn phát. Database lưu event ID đã áp dụng với unique constraint. Khi Kafka giao lại cùng event, thao tác insert inbox không tạo thêm row và ứng dụng bỏ qua side effect đã hoàn tất.
+Every event should have a stable `eventId`, unique within its emission scope. The database stores applied event IDs under a unique constraint. When Kafka redelivers the same event, inserting into the inbox adds no new row and the application skips the already-completed side effect.
 
-Ví dụ schema PostgreSQL:
+PostgreSQL schema example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -126,9 +126,9 @@ CREATE TABLE orders (
 );
 ```
 
-Trong một transaction database, insert inbox trước rồi mới cập nhật order. Nếu event đã tồn tại, bỏ qua update. Nếu update nghiệp vụ thất bại, transaction rollback cả inbox row, để lần giao lại có thể thử lại.
+Inside a database transaction, insert into the inbox first, then update the order. If the event already exists, skip the update. If the business update fails, the transaction rolls back the inbox row as well so a redelivery can retry.
 
-Ví dụ Java dùng Spring `JdbcTemplate` và PostgreSQL `ON CONFLICT DO NOTHING`:
+Java example using Spring `JdbcTemplate` and PostgreSQL `ON CONFLICT DO NOTHING`:
 
 ```java
 @Service
@@ -148,7 +148,7 @@ public class OrderEventHandler {
             """, event.eventId());
 
         if (inserted == 0) {
-            // Event đã được áp dụng trong một transaction trước đó.
+            // Event was already applied in a previous transaction.
             return;
         }
 
@@ -161,11 +161,11 @@ public class OrderEventHandler {
 }
 ```
 
-`ON CONFLICT DO NOTHING` là cú pháp PostgreSQL; database khác có cú pháp upsert/ignore riêng. Điều quan trọng là thao tác insert inbox và cập nhật nghiệp vụ phải nằm trong cùng transaction trên cùng database. Không chỉ dùng `SELECT` kiểm tra event ID rồi insert sau, vì hai consumer có thể đồng thời vượt qua bước kiểm tra; unique constraint mới là lớp bảo vệ cuối cùng.
+`ON CONFLICT DO NOTHING` is PostgreSQL syntax; other databases have their own upsert/ignore syntax. Crucially, the inbox insert and business update must share the same transaction on the same database. Never rely solely on a `SELECT` check for event ID followed by a later insert, as two consumers could pass the check concurrently; the unique constraint is the final safeguard.
 
-### Consumer commit sau khi database transaction hoàn tất
+### Consumer commits after database transaction completes
 
-Với Spring Kafka, listener gọi service transaction ở database. Khi phương thức service trả về thành công, transaction database đã commit; container sau đó commit offset theo acknowledgement mode đã cấu hình.
+With Spring Kafka, the listener calls a database-transactional service. When the service method returns successfully, the database transaction has committed; the container then commits the offset per the configured acknowledgment mode.
 
 ```java
 @Component
@@ -183,7 +183,7 @@ public class OrderListener {
 }
 ```
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 spring:
@@ -195,32 +195,32 @@ spring:
       ack-mode: record
 ```
 
-Hãy kiểm tra cấu hình container và transaction manager của phiên bản Spring Kafka đang dùng. Ví dụ giả định listener xử lý đồng bộ, database transaction commit trước khi listener trả về và container chỉ commit offset sau khi listener thành công.
+Verify the container configuration and transaction manager of your Spring Kafka version. This example assumes a synchronous listener where the database transaction commits before the listener returns and the container commits the offset only after the listener succeeds.
 
-Nếu process chết sau database commit nhưng trước offset commit, Kafka giao event lại. Inbox unique constraint nhận ra event đã được áp dụng và không chạy side effect lần hai; listener trả về thành công và offset có thể tiến lên. Nếu database transaction rollback, inbox marker cũng rollback và record được retry theo error handling policy.
+If the process dies after the database commit but before the offset commit, Kafka redelivers the event. The inbox unique constraint recognizes the event was already applied and avoids running the side effect twice; the listener returns successfully and the offset can advance. If the database transaction rolls back, the inbox marker also rolls back and the record is retried per the error-handling policy.
 
-### Những giới hạn cần quản lý
+### Limits that must be managed
 
-- Event ID phải ổn định qua retry và replay; không tạo UUID mới mỗi lần consumer xử lý.
-- Inbox table cần chính sách retention/cleanup phù hợp với thời gian replay tối đa. Xóa marker quá sớm có thể cho phép event cũ chạy lại.
-- Nếu nhiều nguồn có thể phát cùng ID, dùng khóa ghép như `(source, event_id)`.
-- Nếu aggregate cần thứ tự, lưu `aggregateVersion` và từ chối hoặc xử lý riêng event đến sai thứ tự.
-- Inbox bảo vệ transaction trong database đó; nó không tự bảo vệ side effect ở một HTTP service khác.
+- Event IDs must remain stable across retries and replays; never generate new UUIDs each time a consumer processes.
+- Inbox tables require a retention/cleanup policy matching the maximum replay window. Deleting markers too early allows old events to run again.
+- If multiple sources can emit the same ID, use a composite key such as `(source, event_id)`.
+- If aggregates need ordering, store `aggregateVersion` and reject or separately handle out-of-order arrivals.
+- An inbox protects transactions inside that database; it does not automatically protect side effects in another HTTP service.
 
-## 5. Gọi HTTP API: timeout không cho biết side effect đã xảy ra hay chưa
+## 5. Calling HTTP APIs: timeouts do not tell whether a side effect happened
 
-HTTP call tạo một tình huống đặc biệt. Consumer gửi request đến dịch vụ ngoài nhưng timeout trước khi nhận response. Có thể đã xảy ra một trong các trường hợp:
+HTTP calls introduce a specific ambiguity. A consumer sends a request to an external service and times out before receiving a response. Any of the following may have occurred:
 
-1. Request chưa tới server; side effect chưa xảy ra.
-2. Server nhận request nhưng chưa thực hiện nghiệp vụ.
-3. Server đã thực hiện side effect nhưng response bị mất trên mạng.
-4. Server đang xử lý và response đến sau timeout phía client.
+1. The request never reached the server; the side effect did not happen.
+2. The server received the request but has not executed the business logic.
+3. The server executed the side effect, but the response was lost on the network.
+4. The server is still processing and the response arrives after the client timeout.
 
-Trong trường hợp 3, retry bằng request mới có thể thu tiền hoặc tạo lệnh hai lần. Consumer không thể suy ra từ timeout rằng server chưa làm gì.
+In case 3, retrying with a new request can charge money or create an order twice. The consumer cannot infer from a timeout that the server did nothing.
 
-### Idempotency key cho HTTP request
+### Idempotency keys for HTTP requests
 
-Nếu API đích hỗ trợ idempotency key, hãy gửi một key ổn định gắn với event/command và dùng lại key đó qua mọi lần retry.
+If the target API supports idempotency keys, send a stable key tied to the event/command and reuse that same key across all retries.
 
 ```java
 public PaymentResult charge(OrderPaid event) {
@@ -235,76 +235,76 @@ public PaymentResult charge(OrderPaid event) {
 }
 ```
 
-Đây là ví dụ minh họa; header `Idempotency-Key` chỉ có tác dụng nếu API đích thực sự hỗ trợ và lưu kết quả theo key. Cần xác nhận với nhà cung cấp:
+This is an illustrative example; the `Idempotency-Key` header works only if the target API actually supports it and persists outcomes by key. Confirm with the provider:
 
-- Cùng key và cùng payload có trả lại kết quả cũ hay không.
-- Cùng key nhưng payload khác được xử lý thế nào.
-- Key được lưu trong bao lâu và có bao phủ toàn bộ retry/replay window không.
-- Request đang xử lý có thể được query bằng idempotency key hay operation ID không.
-- Những lỗi nào được retry và lỗi nào là kết quả nghiệp vụ cuối cùng.
+- Whether the same key and same payload return the previous result.
+- How the same key with a different payload is handled.
+- How long keys are stored and whether that covers the entire retry/replay window.
+- Whether in-flight requests can be queried by idempotency key or operation ID.
+- Which errors are retryable and which represent final business outcomes.
 
-Không tự giả định mọi HTTP `POST` đều hỗ trợ idempotency. HTTP method có semantics idempotent ở cấp giao thức không bảo đảm mọi implementation hoặc side effect phía sau đều thực sự idempotent.
+Never assume every HTTP `POST` supports idempotency. Protocol-level idempotent semantics of HTTP methods do not guarantee every implementation or backend side effect is genuinely idempotent.
 
-### Khi API không hỗ trợ idempotency
+### When an API does not support idempotency
 
-Nếu dịch vụ đích không có idempotency key hoặc khả năng tra cứu operation, không thể bảo đảm exactly-once side effect chỉ bằng Kafka consumer. Các lựa chọn thực tế gồm:
+If the target service lacks idempotency keys or operation lookup capabilities, exactly-once side effects cannot be guaranteed by Kafka consumers alone. Practical options include:
 
-- Tạo command ID ở hệ thống nguồn và yêu cầu API đích lưu command ID duy nhất.
-- Ghi trạng thái command vào database local rồi để worker thực hiện HTTP với retry có kiểm soát.
-- Nếu timeout, tra cứu trạng thái nghiệp vụ trước khi gửi lại thay vì mù quáng retry.
-- Định kỳ đối soát dữ liệu giữa hệ thống nguồn và đích để phát hiện command thiếu hoặc trùng.
-- Dùng workflow/Saga với bước bù trừ khi không thể rollback side effect đã xảy ra.
+- Generating a command ID at the source and requiring the target API to persist a unique command ID.
+- Recording command state in a local database and having a worker execute HTTP calls with controlled retries.
+- On timeout, querying business status before resending instead of blindly retrying.
+- Periodically reconciling data between source and target systems to spot missing or duplicate commands.
+- Using workflows/Sagas with compensating actions when already-executed side effects cannot be rolled back.
 
-Nếu không có idempotency, operation lookup hoặc reconciliation đáng tin cậy, phải chấp nhận rằng kết quả sau timeout có thể không xác định. Không có cấu hình Kafka nào tự loại bỏ sự mơ hồ đó.
+Without idempotency, operation lookups, or reliable reconciliation, you must accept that outcomes after a timeout can remain ambiguous. No Kafka setting removes that ambiguity by itself.
 
-## 6. Đưa HTTP command qua database để kiểm soát retry
+## 6. Routing HTTP commands through a database to control retries
 
-Một kiến trúc hữu ích là để Kafka listener chỉ ghi nhận command vào database trong transaction, sau đó commit offset. Một worker riêng đọc các command pending và gọi HTTP API.
+A useful architecture is having the Kafka listener merely record a command in the database inside a transaction, and then commit the offset. A separate worker reads pending commands and calls the HTTP API.
 
 ```mermaid
 flowchart LR
     K["Kafka event"] --> C["Consumer"]
     C --> TX["DB transaction"]
-    TX --> I["Inbox: event đã nhận"]
+    TX --> I["Inbox: event received"]
     TX --> O["HTTP command: PENDING"]
-    C -->|DB commit thành công| OC["Commit Kafka offset"]
+    C -->|DB commit succeeded| OC["Commit Kafka offset"]
     O --> W["HTTP worker"]
     W --> API["External HTTP API"]
     API -->|Success / known result| DONE["Command = SUCCEEDED"]
-    API -->|Transient / ambiguous| RETRY["Retry hoặc reconcile"]
+    API -->|Transient / ambiguous| RETRY["Retry or reconcile"]
     RETRY --> W
 ```
 
-Trong cùng database transaction:
+Within the same database transaction:
 
-1. Insert event ID vào inbox với unique constraint.
-2. Nếu event mới, insert một command row với trạng thái `PENDING` và idempotency key ổn định.
-3. Commit database transaction.
-4. Consumer commit offset Kafka sau khi listener hoàn tất.
+1. Insert the event ID into the inbox with a unique constraint.
+2. If the event is new, insert a command row with status `PENDING` and a stable idempotency key.
+3. Commit the database transaction.
+4. Consumer commits the Kafka offset after the listener finishes.
 
-Worker lấy command pending, gọi API và cập nhật trạng thái `SUCCEEDED`, `FAILED` hoặc `UNKNOWN/RECONCILE`. Có thể lưu attempt count, `next_attempt_at`, response code, operation ID và lỗi gần nhất.
+The worker picks up pending commands, calls the API, and updates status to `SUCCEEDED`, `FAILED`, or `UNKNOWN/RECONCILE`. It can store attempt count, `next_attempt_at`, response code, operation ID, and last error.
 
-Mẫu này tách tiến trình Kafka poll khỏi thời gian HTTP chậm, cho phép retry có backoff và quan sát command. Tuy nhiên, worker vẫn cần idempotency key ở API đích hoặc khả năng tra cứu để xử lý crash sau khi API đã thành công nhưng trước khi database cập nhật trạng thái command.
+This pattern decouples the Kafka poll loop from slow HTTP latency, allowing backoff retries and command visibility. Still, the worker needs target-API idempotency keys or lookup capabilities to handle crashes after the API succeeds but before the database updates command status.
 
-## 7. Transactional outbox cho chiều database → Kafka
+## 7. Transactional outbox for database → Kafka
 
-Một vấn đề liên quan xuất hiện khi service vừa cập nhật database vừa phát event Kafka. Nếu database commit trước rồi process chết trước `producer.send()`, database có thay đổi nhưng event không được phát. Nếu gửi Kafka trước rồi database rollback, Kafka có thể chứa event cho thay đổi chưa tồn tại.
+A related issue arises when a service both updates a database and emits a Kafka event. If the database commits first and the process dies before `producer.send()`, the database has changes without emitted events. If Kafka receives the event first and the database rolls back, Kafka contains an event for a nonexistent change.
 
-Transactional outbox giải quyết dual write bằng cách ghi thay đổi nghiệp vụ và outbox row trong cùng database transaction:
+Transactional outbox solves dual writes by storing business changes and an outbox row in the same database transaction:
 
 ```mermaid
 flowchart TD
     A["Business command"] --> B["DB transaction"]
     B --> C["Update business tables"]
     B --> D["Insert outbox event"]
-    C --> E["Commit cùng transaction"]
+    C --> E["Commit in same transaction"]
     D --> E
     E --> F["Outbox relay / CDC"]
     F --> G["Publish Kafka event"]
     G --> H["Mark/persist relay progress"]
 ```
 
-Ví dụ bảng outbox:
+Outbox table example:
 
 ```sql
 CREATE TABLE outbox_events (
@@ -317,96 +317,96 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Service cập nhật đơn hàng và insert outbox event trong cùng transaction. Một relay worker hoặc CDC connector đọc outbox rồi publish event. Nếu relay publish thành công nhưng crash trước khi ghi nhận đã publish, event có thể được phát lại; consumer downstream vẫn cần idempotency theo `event_id`.
+The service updates the order and inserts the outbox event in the same transaction. A relay worker or CDC connector reads the outbox and publishes the event. If the relay publishes successfully but crashes before recording publication, the event may be emitted again; downstream consumers still require idempotency by `event_id`.
 
-Outbox loại bỏ khoảng trống giữa database commit và việc ghi nhận ý định phát event. Nó không biến Kafka và database thành một transaction duy nhất, và không tự bảo đảm relay chỉ publish đúng một lần.
+Outbox eliminates the gap between a database commit and recording the intent to emit an event. It does not turn Kafka and the database into a single transaction, nor does it automatically guarantee the relay publishes only once.
 
-## 8. Retry, backoff và dead-letter topic
+## 8. Retries, backoff, and dead-letter topics
 
-Retry là cần thiết với lỗi tạm thời như timeout, HTTP 503 hoặc database connection reset. Nhưng retry vô hạn hoặc retry ngay lập tức có thể làm nghẽn partition và tạo retry storm.
+Retries are necessary for transient errors like timeouts, HTTP 503, or database connection resets. However, infinite or immediate retries can stall partitions and trigger retry storms.
 
-Một chính sách retry nên xác định:
+A retry policy should define:
 
-- **Retryable errors:** timeout, throttling, lỗi kết nối và lỗi server tạm thời.
-- **Non-retryable errors:** payload sai schema, dữ liệu thiếu bắt buộc hoặc lỗi nghiệp vụ không thể tự hết.
-- **Backoff:** tăng thời gian chờ theo exponential backoff và thêm jitter để tránh nhiều consumer retry cùng lúc.
-- **Retry budget:** giới hạn số lần hoặc tổng thời gian retry trước khi chuyển sang trạng thái cần can thiệp.
-- **DLT:** lưu record không xử lý được cùng metadata lỗi, attempt, timestamp và source topic/partition/offset.
-- **Replay policy:** chỉ phát lại sau khi nguyên nhân được xử lý; giữ event ID để side effect vẫn idempotent.
+- **Retryable errors:** timeouts, throttling, connection errors, and transient server errors.
+- **Non-retryable errors:** schema-invalid payloads, missing required fields, or unrecoverable business errors.
+- **Backoff:** exponential backoff with jitter to prevent multiple consumers from retrying simultaneously.
+- **Retry budget:** maximum retry count or total retry duration before escalating to intervention.
+- **DLT:** storing unprocessable records alongside error metadata, attempts, timestamps, and source topic/partition/offset.
+- **Replay policy:** replaying only after the root cause is fixed; preserving event IDs so side effects remain idempotent.
 
-Nếu retry tại chỗ bằng cách chờ lâu trong listener, consumer có thể không poll kịp và bị rebalance. Với retry chậm, có thể dùng retry topic theo cấp thời gian, pause/resume partition có kiểm soát hoặc lưu command pending trong database.
+If retrying in place by waiting long periods inside the listener, the consumer may miss poll deadlines and trigger rebalances. For slow retries, use tiered retry topics, controlled partition pause/resume, or pending command storage in a database.
 
-Khi chuyển record sang DLT Kafka rồi commit offset nguồn, cần tránh cửa sổ lỗi giữa hai thao tác. Nếu DLT publish thành công nhưng offset chưa commit, record có thể được gửi DLT lần nữa. Với consume-transform-produce chỉ nằm trong Kafka, Kafka transaction có thể phối hợp DLT output và offset input trong cùng transaction. Nếu DLT là database hoặc hệ thống ngoài Kafka, cần inbox/outbox/idempotency tương ứng.
+When moving a record to a Kafka DLT and committing the source offset, avoid a failure window between the two operations. If DLT publishing succeeds while the offset remains uncommitted, the record may be sent to the DLT again. For purely Kafka-to-Kafka flows, Kafka transactions can coordinate DLT outputs and input offsets together. If the DLT is a database or external system, corresponding inbox/outbox/idempotency is required.
 
-## 9. Saga và compensating action
+## 9. Sagas and compensating actions
 
-Một workflow có thể gồm nhiều side effect ở nhiều hệ thống, ví dụ tạo đơn hàng, giữ hàng trong kho và thu tiền. Không có transaction Kafka nào rollback được mọi hệ thống ngoài khi bước sau thất bại.
+A workflow may span side effects across multiple systems, such as creating an order, reserving inventory, and charging payment. No Kafka transaction can roll back all external systems when a later step fails.
 
-Saga chia workflow thành các bước cục bộ có trạng thái và định nghĩa hành động bù trừ:
+Sagas break workflows into stateful local steps with defined compensating actions:
 
-| Bước | Hành động | Bù trừ khi bước sau thất bại |
+| Step | Action | Compensation if a later step fails |
 |---|---|---|
-| 1 | Tạo order ở trạng thái `PENDING` | Hủy order hoặc chuyển `CANCELLED` |
+| 1 | Create order in `PENDING` state | Cancel order or transition to `CANCELLED` |
 | 2 | Reserve inventory | Release reservation |
-| 3 | Charge payment | Refund/void payment theo khả năng provider |
-| 4 | Confirm order | Giữ trạng thái cuối hoặc phát thông báo kết quả |
+| 3 | Charge payment | Refund/void payment per provider capabilities |
+| 4 | Confirm order | Keep final status or emit outcome notification |
 
-Compensating action không phải rollback database toàn cục. Nó là một nghiệp vụ mới để đưa hệ thống về trạng thái chấp nhận được. Hành động bù trừ cũng có thể thất bại, cần retry, idempotency và trạng thái theo dõi riêng.
+A compensating action is not a global database rollback. It is a new business action bringing systems back to an acceptable state. Compensating actions can also fail and need their own retries, idempotency, and state tracking.
 
-Kafka có thể vận chuyển command/event giữa các bước Saga, nhưng coordinator hoặc choreography logic phải quản lý correlation ID, timeout, retry, duplicate và trạng thái workflow.
+Kafka can transport commands/events between Saga steps, while an orchestrator or choreography logic must manage correlation IDs, timeouts, retries, duplicates, and workflow state.
 
-## 10. Ma trận sự cố khi kết hợp Kafka với hệ thống ngoài
+## 10. Failure matrix when combining Kafka with external systems
 
-| Điểm crash/lỗi | Trạng thái có thể xảy ra | Cách bảo vệ |
+| Crash/failure point | Possible state | Protection |
 |---|---|---|
-| Trước side effect | Chưa có thay đổi ngoài Kafka, offset chưa commit | Retry record |
-| Trong HTTP call, client timeout | Kết quả bên ngoài chưa rõ | Dùng idempotency key/operation lookup; đánh dấu ambiguous và reconcile |
-| Side effect thành công, trước offset commit | Kafka giao lại record | Inbox/unique event ID hoặc API idempotency |
-| Offset commit trước side effect | Record không được giao lại dù side effect chưa xảy ra | Tránh thứ tự này cho nghiệp vụ cần không mất dữ liệu |
-| DB transaction rollback | Không có business update và inbox marker nếu cùng transaction | Để record retry |
-| DB commit xong, process chết trước offset commit | Event được giao lại nhưng inbox marker còn | Duplicate trở thành no-op |
-| Outbox commit xong, relay chưa publish | Event còn pending trong outbox | Relay tiếp tục đọc và publish |
-| Relay publish xong, chưa đánh dấu published | Có thể publish trùng | Event ID ổn định và consumer idempotent |
-| DLT publish xong, offset nguồn chưa commit | Record có thể vào DLT lần nữa | Kafka transaction nếu cả hai ở Kafka; nếu không, dedupe |
+| Before side effect | No external change yet, offset uncommitted | Retry record |
+| During HTTP call, client times out | External outcome unknown | Use idempotency key/operation lookup; mark ambiguous and reconcile |
+| Side effect succeeded, before offset commit | Kafka redelivers record | Inbox/unique event ID or API idempotency |
+| Offset committed before side effect | Record not redelivered despite missing side effect | Avoid this ordering for loss-intolerant workflows |
+| DB transaction rolls back | No business update or inbox marker if sharing transaction | Allow record retry |
+| DB committed, process dies before offset commit | Event redelivered while inbox marker exists | Duplicate becomes a no-op |
+| Outbox committed, relay has not published | Event still pending in outbox | Relay continues reading and publishing |
+| Relay published, not yet marked published | May publish duplicate | Stable event ID and idempotent consumer |
+| DLT published, source offset uncommitted | Record may enter DLT again | Kafka transaction if both are in Kafka; otherwise deduplicate |
 
-## 11. Ví dụ chọn semantics theo loại nghiệp vụ
+## 11. Examples of choosing semantics by business type
 
-| Nghiệp vụ | Mục tiêu | Thiết kế phù hợp |
+| Business case | Goal | Suitable design |
 |---|---|---|
-| Cập nhật read model trong database | Không mất event, chấp nhận replay | DB transaction + inbox unique event ID; commit Kafka offset sau DB commit |
-| Tạo thanh toán qua provider | Tránh thu tiền trùng | Stable idempotency key, query operation status, retry có kiểm soát và reconciliation |
-| Phát event sau khi cập nhật database | Không để DB commit mà thiếu event | Transactional outbox + relay/CDC; downstream idempotent |
-| Consume rồi phát event Kafka khác | Atomic input offset và output Kafka | Kafka transaction + `sendOffsetsToTransaction()`; consumer downstream `read_committed` |
-| Gửi email/thông báo | Chấp nhận retry nhưng tránh gửi trùng | Notification command table, provider idempotency nếu có, dedupe và delivery status |
-| Workflow nhiều dịch vụ | Phục hồi khi một bước thất bại | Saga, state machine, timeout và compensating action |
+| Updating a read model in a database | No lost events, replays acceptable | DB transaction + inbox unique event ID; commit Kafka offset after DB commit |
+| Charging via a payment provider | Avoid duplicate charges | Stable idempotency key, operation status queries, controlled retries, and reconciliation |
+| Emitting events after updating a database | Never commit DB without event | Transactional outbox + relay/CDC; idempotent downstream |
+| Consuming then emitting another Kafka event | Atomic input offset and Kafka output | Kafka transaction + `sendOffsetsToTransaction()`; `read_committed` downstream |
+| Sending emails/notifications | Tolerate retries while avoiding duplicates | Notification command table, provider idempotency if available, dedup, and delivery status |
+| Multi-service workflow | Recover when one step fails | Saga, state machine, timeouts, and compensating actions |
 
-Chọn semantics dựa trên hậu quả nghiệp vụ của duplicate và mất dữ liệu. Với payment, duplicate có thể gây thiệt hại trực tiếp; với cache projection, upsert idempotent thường đủ; với email, cần quyết định có thể gửi trùng hay cần provider dedupe.
+Choose semantics based on the business consequences of duplicates and data loss. For payments, duplicates cause direct financial damage; for cache projections, idempotent upserts usually suffice; for emails, decide whether occasional duplicates are tolerable or provider deduplication is required.
 
-## 12. Quan sát và vận hành
+## 12. Observability and operations
 
-Để hiểu side effect ngoài Kafka, chỉ theo dõi consumer lag là chưa đủ. Cần theo dõi cả trạng thái workflow và hệ thống đích:
+To understand external side effects outside Kafka, tracking consumer lag alone is insufficient. Monitor workflow and target system state as well:
 
-- Kafka: consumer lag, poll/processing latency, commit failure, rebalance, retry rate và DLT rate.
-- Database: transaction latency, deadlock, unique constraint conflict, inbox/outbox backlog và connection pool.
-- HTTP: request latency, timeout, status code, retry count, idempotency conflict và operation status.
-- Workflow: số command `PENDING`, `UNKNOWN`, `FAILED`, thời gian ở mỗi trạng thái và số lần reconciliation.
-- Dữ liệu: event ID, correlation ID, aggregate ID/version và trạng thái trước/sau.
+- Kafka: consumer lag, poll/processing latency, commit failures, rebalances, retry rates, and DLT rates.
+- Database: transaction latency, deadlocks, unique constraint conflicts, inbox/outbox backlog, and connection pools.
+- HTTP: request latency, timeouts, status codes, retry counts, idempotency conflicts, and operation statuses.
+- Workflow: counts of `PENDING`, `UNKNOWN`, and `FAILED` commands, time spent per state, and reconciliation counts.
+- Data: event ID, correlation ID, aggregate ID/version, and before/after states.
 
-Log và trace nên mang cùng `eventId`/`correlationId` xuyên Kafka, consumer, database và HTTP request. Không ghi token, credential hoặc payload nhạy cảm đầy đủ vào log.
+Logs and traces should carry the same `eventId`/`correlationId` across Kafka, consumers, databases, and HTTP requests. Do not log tokens, credentials, or full sensitive payloads.
 
-## 13. Checklist thiết kế
+## 13. Design checklist
 
-- [ ] Xác định rõ side effect nào nằm trong Kafka và side effect nào ở hệ thống ngoài.
-- [ ] Chọn thứ tự side effect → offset commit nếu cần at-least-once; không commit offset trước khi side effect hoàn tất.
-- [ ] Gán event ID ổn định và dùng unique constraint/inbox để chống duplicate database write.
-- [ ] Ghi inbox marker và business update trong cùng database transaction.
-- [ ] Với HTTP, dùng idempotency key ổn định nếu API hỗ trợ; xác nhận TTL và hành vi khi payload khác.
-- [ ] Có cách tra cứu operation hoặc reconciliation khi HTTP timeout tạo kết quả không rõ.
-- [ ] Dùng outbox khi cần phát Kafka event cùng với database update.
-- [ ] Retry có giới hạn, backoff, jitter và phân loại lỗi; poison message có DLT/quarantine.
-- [ ] Không block poll loop quá lâu; dùng retry topic hoặc command worker cho công việc chậm.
-- [ ] Dùng Kafka transaction chỉ cho atomicity trong phạm vi Kafka; không quảng bá nó như transaction bao trùm HTTP/DB.
-- [ ] Dùng Saga/compensation cho workflow nhiều hệ thống không có distributed transaction.
-- [ ] Có metrics, correlation ID, runbook và kiểm thử crash ở mọi cửa sổ giữa side effect và offset commit.
+- [ ] Clearly identify which side effects stay inside Kafka and which sit in external systems.
+- [ ] Choose side effect → offset commit ordering when at-least-once is needed; never commit offsets before side effects complete.
+- [ ] Assign stable event IDs and use unique constraints/inbox to prevent duplicate database writes.
+- [ ] Write the inbox marker and business update in the same database transaction.
+- [ ] For HTTP, use stable idempotency keys if supported by the API; verify TTL and differing-payload behavior.
+- [ ] Provide operation lookup or reconciliation when HTTP timeouts produce ambiguous outcomes.
+- [ ] Use an outbox when Kafka events must be emitted alongside database updates.
+- [ ] Bound retries with backoff, jitter, and error classification; route poison messages to DLT/quarantine.
+- [ ] Avoid blocking the poll loop for long periods; use retry topics or command workers for slow work.
+- [ ] Use Kafka transactions strictly for atomicity within Kafka; never advertise them as spanning HTTP/DB.
+- [ ] Use Sagas/compensation for multi-system workflows lacking distributed transactions.
+- [ ] Maintain metrics, correlation IDs, runbooks, and crash tests across every window between side effects and offset commits.
 
-Kafka có thể bảo đảm các thao tác Kafka trong phạm vi producer/consumer transaction, nhưng HTTP và database bên ngoài có vòng đời commit riêng. Cách thiết kế thực tế là ưu tiên không mất nghiệp vụ bằng at-least-once, làm side effect idempotent bằng inbox hoặc idempotency key, dùng outbox cho chiều database → Kafka, và dùng retry/reconciliation/Saga khi kết quả bên ngoài không chắc chắn. Nhờ đó, hệ thống chịu được replay và crash mà không phải giả định rằng một transaction Kafka có thể điều khiển mọi hệ thống khác.
+Kafka can guarantee Kafka operations within producer/consumer transactions, yet external HTTP services and databases have separate commit lifecycles. A practical design prioritizes avoiding lost business operations with at-least-once, makes side effects idempotent via inbox or idempotency keys, uses outboxes for database → Kafka, and applies retries/reconciliation/Sagas when external outcomes are uncertain. As a result, systems withstand replays and crashes without assuming a Kafka transaction can control every external system.

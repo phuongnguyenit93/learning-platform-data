@@ -1,105 +1,105 @@
-# Timeout kết nối, đọc và giới hạn chờ của transport
+# Connection Timeout, Read Timeout, and Transport Wait Limits
 
-## 1. Vì sao Spring Vault cần timeout?
+## 1. Why Does Spring Vault Need Timeouts?
 
-Ứng dụng Java dùng **Spring Vault** gửi HTTP request đến **HashiCorp Vault** để đăng nhập, đọc KV secrets, tạo token, gia hạn lease, gọi Transit encryption hoặc yêu cầu chứng chỉ PKI. Những thao tác này có thể diễn ra khi khởi động ứng dụng lẫn khi đang xử lý request nghiệp vụ. Nếu kết nối đến Vault bị nghẽn hoặc phía máy chủ không phản hồi, một lời gọi đồng bộ của `VaultTemplate` có thể giữ thread lâu hơn mức ứng dụng chấp nhận.
+A Java application using **Spring Vault** sends HTTP requests to **HashiCorp Vault** to log in, read KV secrets, create tokens, renew leases, invoke Transit encryption, or request PKI certificates. These operations can happen both at application startup and while handling business requests. If the connection to Vault stalls or the server stops responding, a synchronous `VaultTemplate` call can block a thread longer than the application can tolerate.
 
-**Timeout** quy định một giới hạn chờ trong transport HTTP. Nó giúp:
+A **timeout** sets a wait limit in the HTTP transport. It helps:
 
-- Phát hiện nhanh kết nối không thiết lập được hoặc endpoint không trả dữ liệu.
-- Hạn chế thời gian thread bị giữ, nhất là khi nhiều lời gọi Vault cùng bị chậm.
-- Tạo tín hiệu để ứng dụng áp dụng chiến lược xử lý lỗi, retry và quan sát vận hành.
+- Quickly detect unreachable connections or endpoints that stop sending data.
+- Limit how long threads remain held, especially when multiple Vault calls slow down simultaneously.
+- Produce a clear signal for error-handling, retry, and operational observability strategies.
 
-Timeout **không** thay thế cho policy, xác thực workload, thời hạn token/lease hay cơ chế chịu lỗi của cụm Vault. Để cấu hình đúng, cần xác định rõ đang chờ ở **giai đoạn nào** của HTTP request.
+Timeouts do **not** replace policies, workload authentication, token/lease lifetimes, or Vault cluster fault tolerance. To configure them properly, you must identify **which stage** of the HTTP request is waiting.
 
-## 2. Các giai đoạn của một lời gọi HTTP
+## 2. Stages of an HTTP Call
 
-Một request từ `VaultTemplate` có thể đi qua các giai đoạn sau:
+A request from `VaultTemplate` may pass through the following stages:
 
 ```text
 Java / VaultTemplate
   |
-  +-- [1] Chờ lấy kết nối rảnh từ HTTP connection pool (nếu có pool)
+  +-- [1] Wait for an idle connection from the HTTP connection pool (if pooled)
   |
-  +-- [2] Phân giải DNS và thiết lập TCP tới host:port (nếu cần kết nối mới)
+  +-- [2] DNS resolution and TCP setup to host:port (if a new connection is needed)
   |
-  +-- [3] Bắt tay TLS và xác minh chứng chỉ (khi dùng HTTPS)
+  +-- [3] TLS handshake and certificate verification (when using HTTPS)
   |
-  +-- [4] Gửi HTTP request
+  +-- [4] Send the HTTP request
   |
-  +-- [5] Chờ response và đọc các byte của response body
+  +-- [5] Wait for the response and read the response body bytes
   |
   v
 Vault API / Load balancer / Reverse proxy
 ```
 
-Không phải request nào cũng trải qua đầy đủ các bước. Ví dụ, khi HTTP client tái sử dụng kết nối keep-alive, nó có thể bỏ qua việc tạo TCP/TLS mới. Tùy thư viện HTTP, phân giải DNS, bắt tay TLS và ghi request cũng có thể được quản lý bằng các cơ chế timeout riêng.
+Not every request goes through every step. For instance, when an HTTP client reuses a keep-alive connection, it can skip creating a new TCP/TLS connection. Depending on the HTTP library, DNS resolution, TLS handshake, and request writing may also have separate timeout controls.
 
-| Giới hạn | Bắt đầu có ý nghĩa ở đâu? | Điều nó **không** đảm bảo |
+| Limit | Where Does It Apply? | What It Does **Not** Guarantee |
 | --- | --- | --- |
-| **Connect timeout** | Khi thiết lập kết nối mạng tới endpoint. | Không giới hạn toàn bộ thời gian thực thi Vault API. |
-| **Read/socket timeout** | Khi đang đợi dữ liệu từ kết nối đã thiết lập. | Không nhất thiết là deadline cho **toàn bộ** HTTP response. |
-| **Connection-request / pool-acquire timeout** | Khi chờ một kết nối khả dụng từ connection pool. | Không phải thời gian bắt tay TCP với Vault. |
-| **Overall timeout / deadline** | Giới hạn thời gian cho toàn bộ thao tác, **nếu client hoặc lớp gọi hỗ trợ**. | Không tự phát sinh khi chỉ đặt connect và read timeout. |
+| **Connect timeout** | When establishing the network connection to the endpoint. | Does not cap the total execution time of a Vault API call. |
+| **Read/socket timeout** | When waiting for data on an established connection. | Not necessarily a deadline for the **entire** HTTP response. |
+| **Connection-request / pool-acquire timeout** | When waiting for an available connection from the connection pool. | Not the TCP handshake time with Vault. |
+| **Overall timeout / deadline** | Time limit for the entire operation, **if supported by the client or caller layer**. | Does not arise automatically from setting only connect and read timeouts. |
 
-Tên thuộc tính và chính xác từng mốc thời gian phụ thuộc HTTP client (JDK, Apache HttpClient, v.v.) và phiên bản thư viện. Không giả định mọi `ClientHttpRequestFactory` đều cung cấp cả bốn loại giới hạn.
+Property names and exact timing boundaries depend on the HTTP client (JDK, Apache HttpClient, etc.) and library version. Do not assume every `ClientHttpRequestFactory` exposes all four limits.
 
-## 3. Connect timeout: chờ thiết lập kết nối
+## 3. Connect Timeout: Waiting to Establish a Connection
 
-**Connect timeout** giới hạn giai đoạn kết nối tới Vault endpoint, chẳng hạn `vault.example.internal:8200`. Nó hữu ích khi đường mạng lỗi, địa chỉ đích không phản hồi hoặc proxy không thể kết nối đến backend.
+**Connect timeout** bounds the phase of connecting to the Vault endpoint, such as `vault.example.internal:8200`. It helps when the network path fails, the target address is unresponsive, or a proxy cannot reach the backend.
 
-Giả sử cấu hình connect timeout là 3 giây. Nếu kết nối TCP không hoàn tất trong ngưỡng do HTTP client áp dụng, lời gọi thường thất bại bằng lỗi I/O liên quan đến kết nối. Tuy nhiên:
+Suppose the connect timeout is configured to 3 seconds. If the TCP connection does not complete within the threshold enforced by the HTTP client, the call typically fails with a connection-related I/O error. However:
 
-- `Connection refused` có thể xuất hiện **ngay lập tức** khi không có listener ở port, không nhất thiết cần chờ hết 3 giây.
-- DNS lookup và TLS handshake có thể có giới hạn khác, nên `3 giây` không phải cam kết rằng cả thao tác sẽ kết thúc sau đúng 3 giây.
-- Khi tái sử dụng kết nối HTTP hiện có, connect timeout thường không được dùng cho request đó.
-- Khi truy cập qua load balancer, đích mà Java kết nối trực tiếp là địa chỉ của load balancer, không nhất thiết là một Vault node.
+- `Connection refused` can occur **immediately** when no listener is active on the port, without waiting the full 3 seconds.
+- DNS lookup and TLS handshake may have separate limits, so `3 seconds` is not a guarantee that the whole attempt finishes in exactly 3 seconds.
+- When reusing an existing HTTP connection, the connect timeout generally does not apply to that request.
+- When connecting through a load balancer, the target Java connects to directly is the load balancer's address, not necessarily an individual Vault node.
 
-Điều quan trọng là **connect timeout xử lý rủi ro không tạo được kết nối**, còn xử lý Vault chậm trả kết quả thuộc giai đoạn đọc dữ liệu.
+Crucially, **connect timeout addresses the risk of failing to establish a connection**, whereas a slow Vault response belongs to the data-reading phase.
 
-## 4. Read timeout: chờ dữ liệu phản hồi
+## 4. Read Timeout: Waiting for Response Data
 
-Sau khi đã thiết lập kết nối và gửi request, Vault có thể mất thời gian để xử lý thao tác như xác thực, đọc secrets hoặc cấp chứng chỉ. **Read timeout** giới hạn việc chờ dữ liệu từ HTTP connection theo ngữ nghĩa của transport.
+Once connected and the request is sent, Vault may take time to process operations such as authentication, reading secrets, or issuing certificates. **Read timeout** limits waiting for data from the HTTP connection according to transport semantics.
 
-Ví dụ, đặt read timeout là 10 giây giúp phát hiện trường hợp kết nối còn tồn tại nhưng Vault hoặc proxy không gửi dữ liệu trong khoảng chờ cho phép.
+For example, setting a read timeout of 10 seconds detects cases where the connection remains open but Vault or a proxy sends no data within the allowed wait window.
 
-Điểm dễ nhầm:
+A common misconception:
 
-> Read timeout thường là giới hạn cho **một khoảng đợi đọc dữ liệu** trên socket. Nếu phía máy chủ liên tục gửi từng phần dữ liệu trước khi khoảng đợi hết hạn, tổng thời gian nhận response có thể vượt quá giá trị read timeout.
+> Read timeout is usually a limit on **a single read wait interval** on the socket. If the server keeps sending chunks of data before each wait interval expires, the total time to receive the response can exceed the read timeout value.
 
-Vì thế, đặt `connectTimeout = 3000` và `readTimeout = 10000` **không đồng nghĩa** với một deadline cứng là 13 giây. DNS, TLS handshake, connection-pool wait, số lần đọc, retry và xử lý ở lớp ứng dụng có thể làm tổng thời gian lớn hơn.
+Thus, setting `connectTimeout = 3000` and `readTimeout = 10000` **does not mean** a hard 13-second deadline. DNS, TLS handshake, connection-pool wait, multiple reads, retries, and application-layer processing can all push the total time higher.
 
-Một read timeout quá thấp dễ tạo lỗi giả khi Vault đang chịu tải hoặc thao tác PKI cần xử lý thêm. Ngược lại, timeout quá dài có thể khiến thread ứng dụng tích tụ khi Vault gặp sự cố.
+A read timeout that is too low easily triggers false failures when Vault is under load or PKI operations need extra processing time. Conversely, an overly long timeout can cause application threads to pile up during a Vault outage.
 
-## 5. Giới hạn chờ ở connection pool và deadline tổng
+## 5. Connection Pool Wait Limits and Overall Deadlines
 
-### 5.1. Pool-acquire timeout khác connect timeout
+### 5.1. Pool-Acquire Timeout Differs from Connect Timeout
 
-Trong ứng dụng có nhiều request đồng thời, HTTP client có thể tái sử dụng một **connection pool**. Khi mọi kết nối đã được sử dụng và pool đạt giới hạn, request mới phải **chờ lấy connection**, ngay cả khi Vault vẫn hoạt động bình thường.
+In applications handling many concurrent requests, the HTTP client may reuse a **connection pool**. When all connections are busy and the pool hits its limit, new requests must **wait for a connection**, even when Vault itself is healthy.
 
-Ví dụ:
+For example:
 
 ```text
-10 kết nối tối đa tới Vault
-10 request đang giữ kết nối
-request thứ 11 -> đợi pool cấp kết nối -> mới được gửi HTTP request
+10 max connections to Vault
+10 requests holding connections
+11th request -> waits for pool to lease a connection -> then sends HTTP request
 ```
 
-Với client hỗ trợ pooling, hãy cấu hình giới hạn số kết nối và **thời gian chờ cấp kết nối** (thường gọi là `connectionRequestTimeout`, `poolAcquireTimeout` hoặc tên tương đương). Giá trị này khác với connect timeout: kết nối TCP mới có thể chưa hề được thử khi request đang đợi trong hàng chờ của pool.
+With a pooling client, configure both the connection limit and the **pool-acquire timeout** (often named `connectionRequestTimeout`, `poolAcquireTimeout`, or similar). This differs from connect timeout: no new TCP connection may have even been attempted while the request sits in the pool queue.
 
-Khi dùng `SimpleClientHttpRequestFactory` trong ví dụ phía dưới, bạn chỉ đặt trực tiếp connect/read timeout. Nếu cần kiểm soát pool-acquire timeout, hãy chọn một HTTP client có pool (ví dụ Apache HttpClient phù hợp phiên bản Spring Framework) và cấu hình cơ chế lấy connection **ngay trên client đó**. Không suy luận rằng thuộc tính `connection-timeout` của Spring Cloud Vault tự áp dụng cho mọi hàng chờ của mọi loại connection pool.
+When using `SimpleClientHttpRequestFactory` as in the example below, you only configure connect/read timeouts directly. If you need pool-acquire timeout control, choose a pooled HTTP client (for example, an Apache HttpClient version compatible with your Spring Framework version) and configure connection acquisition **directly on that client**. Do not assume Spring Cloud Vault's `connection-timeout` property automatically applies to every queue in every type of connection pool.
 
-### 5.2. Deadline cho một thao tác nghiệp vụ
+### 5.2. Deadline for a Business Operation
 
-Một ứng dụng có thể đặt mục tiêu: “mỗi lần xử lý request thanh toán chỉ dành tối đa 2 giây để tra cứu secret”. Mục tiêu đó là **ngân sách thời gian** của nghiệp vụ. Connect/read timeout là các cấu hình thấp hơn, không tự thay thế deadline này.
+An application might have a requirement such as: “each payment request may spend at most 2 seconds looking up secrets”. That goal is a business **time budget**. Connect and read timeouts are lower-level settings and do not automatically enforce that deadline.
 
-Nếu cần một giới hạn tổng thực sự, phải dùng tính năng deadline/overall request timeout mà HTTP client hỗ trợ, hoặc cơ chế kiểm soát thời gian ở tầng gọi phù hợp. Với lời gọi đồng bộ, chỉ đặt timeout bên ngoài qua `Future` rồi hủy task chưa chắc đã ngắt được I/O đang chặn: cần kiểm tra hành vi hủy request và dọn tài nguyên của client thực tế.
+If a true total cap is required, use an overall request deadline/timeout feature supported by the HTTP client, or an appropriate timing control at the calling layer. For synchronous calls, simply wrapping a `Future` with an external timeout and cancelling the task may not interrupt blocking I/O: verify the actual client's cancellation and resource-cleanup behavior.
 
-Khi có retry, ngân sách thời gian còn phải bao gồm **mọi lần thử và thời gian backoff**. Ví dụ, hai lần thử với 10 giây đợi đọc mỗi lần cộng thời gian nghỉ có thể vượt xa mục tiêu phản hồi 10 giây, dù connect timeout chỉ là 3 giây.
+When retries are enabled, the time budget must also account for **all attempts and backoff delays**. For instance, two attempts with a 10-second read timeout each plus backoff sleep can far exceed a 10-second response target, even if the connect timeout is only 3 seconds.
 
-## 6. Cấu hình timeout khi dùng Spring Vault trực tiếp
+## 6. Configuring Timeouts When Using Spring Vault Directly
 
-Với **Spring Vault** sử dụng `VaultTemplate`, timeout được thiết lập qua HTTP request factory được truyền cho template. Ví dụ dưới đây sử dụng `SimpleClientHttpRequestFactory` của Spring Web để thể hiện rõ hai giới hạn cơ bản:
+In **Spring Vault** with `VaultTemplate`, timeouts are set via the HTTP request factory passed to the template. The example below uses Spring Web's `SimpleClientHttpRequestFactory` to clearly show the two basic limits:
 
 ```java
 import java.util.Objects;
@@ -117,127 +117,127 @@ endpoint.setPort(8200);
 
 SimpleClientHttpRequestFactory httpFactory =
         new SimpleClientHttpRequestFactory();
-httpFactory.setConnectTimeout(3_000);  // 3 giây
-httpFactory.setReadTimeout(10_000);    // 10 giây
+httpFactory.setConnectTimeout(3_000);  // 3 seconds
+httpFactory.setReadTimeout(10_000);    // 10 seconds
 
-// Token từ môi trường chỉ để minh họa cách tạo ClientAuthentication.
+// Token from environment only to demonstrate creating ClientAuthentication.
 String token = Objects.requireNonNull(
-        System.getenv("VAULT_TOKEN"), "Thiếu VAULT_TOKEN");
+        System.getenv("VAULT_TOKEN"), "Missing VAULT_TOKEN");
 ClientAuthentication authentication = new TokenAuthentication(token);
 
 VaultTemplate vaultTemplate =
         new VaultTemplate(endpoint, authentication, httpFactory);
 ```
 
-Trong cách cấu hình này:
+In this configuration:
 
-1. `VaultEndpoint` xác định **scheme, host, port** của Vault.
-2. `SimpleClientHttpRequestFactory` áp dụng connect/read timeout bằng **mili giây** cho HTTP client được `VaultTemplate` sử dụng.
-3. `ClientAuthentication` cung cấp cơ chế xác thực. Token chỉ dùng để minh họa; triển khai thực tế nên chọn xác thực theo workload như Kubernetes authentication hoặc AppRole khi phù hợp.
+1. `VaultEndpoint` defines Vault's **scheme, host, and port**.
+2. `SimpleClientHttpRequestFactory` applies connect and read timeouts in **milliseconds** to the HTTP client used by `VaultTemplate`.
+3. `ClientAuthentication` supplies the authentication mechanism. A token is used here only for illustration; production deployments should prefer workload authentication such as Kubernetes authentication or AppRole where appropriate.
 
-**Lưu ý quan trọng về TLS:** HTTPS vẫn cần chứng chỉ máy chủ hợp lệ và CA được JVM/HTTP client tin cậy. Timeout không sửa lỗi `SSLHandshakeException`. Khi dùng CA nội bộ, cấu hình truststore hoặc SSL cho đúng client; không tắt xác minh chứng chỉ để “chữa timeout”.
+**Important note on TLS:** HTTPS still requires a valid server certificate and a CA trusted by the JVM/HTTP client. Timeouts do not fix `SSLHandshakeException`. When using an internal CA, configure the truststore or SSL settings on the proper client; never disable certificate verification to “fix timeouts”.
 
-Nếu ứng dụng có nhiều `VaultTemplate`, session manager hoặc HTTP client tự tạo, hãy xác định **đường gọi nào dùng HTTP client nào**. Đặt timeout cho một template không đảm bảo mọi tác vụ đăng nhập, gia hạn token và quản lý lease khác đều dùng cùng request factory.
+If the application has multiple `VaultTemplate` instances, session managers, or custom HTTP clients, verify **which call path uses which HTTP client**. Setting timeouts on one template does not guarantee that login, token renewal, and other lease-management tasks share the same request factory.
 
-### Khi nào chọn HTTP client có pool?
+### When to Choose a Pooled HTTP Client?
 
-Ví dụ trên phù hợp để thấy rõ cách đặt connect/read timeout. Với lưu lượng lớn, HTTP client có quản lý pool có thể giúp kiểm soát số kết nối, thời gian đợi lấy kết nối và tài nguyên. Khi chuyển sang Apache HttpClient hoặc thư viện khác, cần kiểm tra sự tương thích giữa **Spring Framework/Spring Vault** và **phiên bản HTTP client** trước khi cấu hình thuộc tính thời gian. Các lớp và đơn vị timeout có thể khác nhau giữa các phiên bản.
+The example above clearly demonstrates setting connect and read timeouts. Under high traffic, a pooled HTTP client helps control connection counts, pool-acquire wait times, and resource usage. When switching to Apache HttpClient or another library, check compatibility between **Spring Framework/Spring Vault** and the **HTTP client version** before configuring timing properties. Class names and timeout units can vary across versions.
 
-## 7. Cấu hình khi sử dụng Spring Cloud Vault
+## 7. Configuration When Using Spring Cloud Vault
 
-Nếu ứng dụng dùng **Spring Cloud Vault** với cơ chế cấu hình tự động tương ứng, có thể thiết lập các thuộc tính:
+If the application uses **Spring Cloud Vault** with its corresponding auto-configuration mechanism, you can configure these properties:
 
 ```yaml
 spring:
   cloud:
     vault:
       uri: "https://vault.example.internal:8200"
-      connection-timeout: 3000 # mili giây
-      read-timeout: 10000      # mili giây
+      connection-timeout: 3000 # milliseconds
+      read-timeout: 10000      # milliseconds
 ```
 
-`spring.cloud.vault.connection-timeout` kiểm soát thời gian chờ kết nối; `spring.cloud.vault.read-timeout` kiểm soát thời gian chờ đọc của HTTP client được **Spring Cloud Vault tự cấu hình**. Những ví dụ này là ngưỡng minh họa, cần điều chỉnh theo độ trễ, loại thao tác và yêu cầu của hệ thống.
+`spring.cloud.vault.connection-timeout` controls the connection wait time; `spring.cloud.vault.read-timeout` controls the read wait time of the HTTP client **auto-configured by Spring Cloud Vault**. These values are illustrative thresholds and should be tuned based on latency, operation type, and system requirements.
 
-Phân biệt:
+Keep these distinctions clear:
 
-- **Spring Vault** là thư viện dùng `VaultTemplate` và các operations; nếu tự khởi tạo template, bạn tự cung cấp transport với timeout mong muốn.
-- **Spring Cloud Vault** tích hợp cấu hình Vault với Spring Boot/Spring Cloud; các thuộc tính `spring.cloud.vault.*` chỉ có hiệu lực khi thành phần tích hợp đó thực sự được sử dụng.
-- **Spring Config Data `vault://`**, nếu được bật, là cú pháp import cấu hình. Nó không thay cho `https://` trong `spring.cloud.vault.uri`, cũng không phải một loại timeout.
+- **Spring Vault** is the library providing `VaultTemplate` and operations; if you instantiate the template manually, you supply a transport with your desired timeouts.
+- **Spring Cloud Vault** integrates Vault configuration with Spring Boot/Spring Cloud; `spring.cloud.vault.*` properties only take effect when that integration component is actually active.
+- **Spring Config Data `vault://`**, if enabled, is a configuration import syntax. It does not replace `https://` in `spring.cloud.vault.uri`, nor is it a timeout setting.
 
-Không dựa vào giá trị timeout mặc định khi chưa kiểm tra tài liệu của **phiên bản đang triển khai**; cách tạo HTTP client và giá trị mặc định có thể thay đổi theo dependency và cấu hình.
+Do not rely on default timeout values without checking the documentation for the **deployed version**; how the HTTP client is constructed and its defaults can vary with dependencies and configuration.
 
-## 8. Chọn ngưỡng timeout theo thao tác và mức chịu lỗi
+## 8. Choosing Timeout Thresholds by Operation and Fault Tolerance
 
-Không có một cặp connect/read timeout tối ưu cho mọi workload. Hãy bắt đầu từ **ngân sách phản hồi của ứng dụng** và số liệu đo thực tế:
+There is no single optimal connect/read timeout pair for every workload. Start from the **application's response time budget** and measured metrics:
 
-| Thao tác | Đặc điểm | Cách cân nhắc |
+| Operation | Characteristics | Considerations |
 | --- | --- | --- |
-| Đọc KV secrets lúc startup | Ảnh hưởng trực tiếp thời gian khởi động | Cần giới hạn chờ rõ ràng và quyết định startup có được tiếp tục khi Vault lỗi hay không. |
-| Đọc KV secrets trong request người dùng | Ảnh hưởng latency và số thread đang phục vụ | Giữ tổng thời gian trong ngân sách request; cân nhắc cache/kiến trúc giảm phụ thuộc Vault nếu phù hợp. |
-| Workload authentication | Quyết định ứng dụng lấy được token hay không | Cần theo dõi cả request login và thời gian chờ của transport. |
-| Token/lease renewal | Tác vụ diễn ra gần thời điểm hết hạn | Timeout, retry và lịch gia hạn cần đủ khoảng an toàn trước expiry; timeout không kéo dài TTL. |
-| Transit encryption/decryption | Có thể nằm trên đường xử lý nhạy độ trễ | Đo p95/p99, tải đồng thời và độ trễ khi Vault chịu tải. |
-| PKI issue/renew | Có thể xử lý lâu hơn KV read | Cân nhắc timeout phù hợp cho API phát hành chứng chỉ và quản lý hậu quả khi client bỏ cuộc. |
+| Reading KV secrets at startup | Directly affects startup duration | Set clear wait limits and decide whether startup may proceed if Vault fails. |
+| Reading KV secrets during user requests | Affects latency and active thread count | Keep total time within the request budget; consider caching/architecture to reduce Vault dependency if suitable. |
+| Workload authentication | Determines whether the app obtains a token | Monitor both the login request and transport wait times. |
+| Token/lease renewal | Runs near expiration time | Timeouts, retries, and renewal schedule need enough safety margin before expiry; timeouts do not extend TTL. |
+| Transit encryption/decryption | May sit on a latency-sensitive path | Measure p95/p99, concurrency, and latency when Vault is under load. |
+| PKI issue/renew | May take longer than a KV read | Consider suitable timeouts for certificate issuance APIs and handle consequences when a client gives up. |
 
-Quy trình chọn giá trị thực tế:
+A practical selection workflow:
 
-1. Đo thời gian kết nối và latency p95/p99 của từng nhóm lời gọi trong điều kiện bình thường và khi tải cao.
-2. Xác định ngân sách thời gian cho nghiệp vụ hoặc startup, bao gồm cả retry/backoff nếu có.
-3. Chọn connect timeout đủ nhanh để phát hiện endpoint khó truy cập, và read timeout phù hợp với thao tác chậm nhất được phép.
-4. Nếu dùng pool, giới hạn số kết nối và thời gian chờ cấp kết nối; không để hàng chờ tăng vô hạn.
-5. Chạy thử các kịch bản Vault chậm, mất mạng, standby/leader chuyển đổi, proxy đóng kết nối và CA/TLS cấu hình sai.
+1. Measure connection time and p95/p99 latency for each call group under normal and peak load.
+2. Define the business or startup time budget, including retries and backoff if used.
+3. Choose a connect timeout fast enough to detect unreachable endpoints, and a read timeout suited to the slowest permitted operation.
+4. If using a pool, cap the connection count and pool-acquire wait time; never let the queue grow unbounded.
+5. Test scenarios with a slow Vault, network loss, standby/leader failover, proxy connection drops, and misconfigured CA/TLS.
 
-Các giá trị 3 giây/10 giây ở trên **không phải khuyến nghị bắt buộc**. Một ứng dụng có SLA 500 ms, một batch job nền và một dịch vụ tự động cấp PKI có thể cần các cấu hình khác nhau.
+The 3-second/10-second figures above are **not mandatory recommendations**. An application with a 500 ms SLA, a background batch job, and an automated PKI issuance service may require very different settings.
 
-## 9. Timeout, retry và vòng đời token/lease
+## 9. Timeouts, Retries, and Token/Lease Lifecycles
 
-### 9.1. Không retry mọi lỗi giống nhau
+### 9.1. Do Not Retry Every Error the Same Way
 
-Timeout là một **lỗi transport**: ứng dụng không nhận được kết quả đúng thời hạn. Nó **không chứng minh** Vault chưa xử lý request.
+A timeout is a **transport error**: the application did not receive a result in time. It **does not prove** that Vault never processed the request.
 
-Ví dụ:
+For example:
 
-- `GET` để đọc một giá trị KV thường có thể thử lại khi gặp lỗi mạng ngắn hạn, miễn là có giới hạn số lần và backoff.
-- Request cấp token, tạo dynamic credentials hoặc phát hành chứng chỉ PKI có thể đã thành công trên Vault dù client gặp read timeout khi đợi response. Thử lại thiếu kiểm soát có thể tạo thêm tài nguyên.
-- Transit encrypt nếu được thực hiện lại có thể tạo ciphertext khác do cơ chế mã hóa; không giả định retry cho mọi POST sẽ cho cùng kết quả.
+- A `GET` to read a KV value can generally be retried on transient network errors, provided attempts and backoff are bounded.
+- Requests that issue tokens, generate dynamic credentials, or issue PKI certificates may have succeeded on Vault even though the client hit a read timeout waiting for the response. Uncontrolled retries can create duplicate resources.
+- Retrying Transit encrypt can produce a different ciphertext due to the encryption mechanism; do not assume retrying every POST yields the same result.
 
-Trước khi retry, cần đánh giá **tính lặp an toàn (idempotency)** của API cụ thể, giới hạn số lần thử, backoff có jitter và ngân sách thời gian tổng. Không biến một lỗi Vault thành hàng trăm request retry đồng thời.
+Before retrying, evaluate the **idempotency** of the specific API, cap retry attempts, use backoff with jitter, and enforce a total time budget. Never turn a Vault hiccup into hundreds of concurrent retry requests.
 
-### 9.2. TTL và thời gian chờ HTTP là hai khái niệm khác
+### 9.2. TTL and HTTP Wait Time Are Different Concepts
 
-Token TTL, lease duration và thời điểm renew/revoke là **vòng đời credential**. Connect/read timeout chỉ tác động đến lúc HTTP client thực hiện request liên quan.
+Token TTL, lease duration, and renew/revoke timing belong to the **credential lifecycle**. Connect and read timeouts only affect the HTTP client while executing the relevant request.
 
-Ví dụ, nếu token chỉ còn 5 giây trước khi hết hạn mà một lần renew có read timeout 15 giây, request có thể kết thúc sau khi token đã hết hạn. Cần cấu hình lịch renewal đủ sớm và theo dõi lỗi renewal, thay vì nghĩ rằng tăng timeout sẽ kéo dài tuổi thọ token.
+For example, if a token has only 5 seconds left before expiration and a renew call has a 15-second read timeout, the request can finish after the token has already expired. Configure the renewal schedule early enough and monitor renewal errors, rather than assuming a longer timeout extends token lifetime.
 
-**Không sử dụng read timeout để thay cho TTL**, và không suy luận `HTTP 403` là lỗi timeout: lỗi HTTP với status code đã được Vault hoặc proxy trả lời thì cần phân tích xác thực, policy, namespace và trạng thái token tương ứng.
+**Do not use read timeout as a substitute for TTL**, and do not interpret `HTTP 403` as a timeout error: an HTTP error with a status code returned by Vault or a proxy requires inspecting authentication, policy, namespace, and token status.
 
-## 10. Chẩn đoán và quan sát lỗi
+## 10. Diagnostics and Error Observability
 
-Một số biểu hiện thường gặp:
+Common symptoms include:
 
-| Biểu hiện | Giai đoạn cần kiểm tra | Hành động gợi ý |
+| Symptom | Stage to Check | Suggested Action |
 | --- | --- | --- |
-| `UnknownHostException` | DNS | Kiểm tra hostname từ runtime ứng dụng và DNS nội bộ. |
-| `ConnectException: Connection refused` | TCP/port | Kiểm tra listener, ingress/Service, port và firewall. |
-| `connect timed out` | Kết nối TCP hoặc tầng kết nối của client | Kiểm tra routing, mạng, đích và connect timeout. |
-| `Read timed out` | Chờ dữ liệu | Kiểm tra Vault latency, proxy/LB idle timeout, tác vụ chậm và read timeout. |
-| Timeout khi đợi connection từ pool | Hàng chờ trong HTTP client | Kiểm tra pool size, số kết nối bận, request chưa được giải phóng và pool-acquire timeout. |
-| `SSLHandshakeException` | TLS | Kiểm tra scheme, SAN hostname, CA chain và truststore. |
-| HTTP `403` hoặc `404` | Response HTTP đã tới client | Kiểm tra token/policy, mount, KV version, đường dẫn API; đây không phải lỗi connect/read timeout. |
-| HTTP `429`, `5xx` | Vault/proxy trả trạng thái lỗi | Xem rate limit/tải hệ thống và chính sách retry phù hợp từng API. |
+| `UnknownHostException` | DNS | Verify hostname resolution from the application runtime and internal DNS. |
+| `ConnectException: Connection refused` | TCP/port | Check listener, ingress/Service, port, and firewall. |
+| `connect timed out` | TCP connection or client connect layer | Check routing, network, target address, and connect timeout. |
+| `Read timed out` | Waiting for data | Check Vault latency, proxy/LB idle timeout, slow operations, and read timeout. |
+| Timeout waiting for a connection from pool | Queue inside HTTP client | Check pool size, busy connections, unreleased requests, and pool-acquire timeout. |
+| `SSLHandshakeException` | TLS | Check scheme, SAN hostname, CA chain, and truststore. |
+| HTTP `403` or `404` | HTTP response reached the client | Check token/policy, mount, KV version, and API path; this is not a connect/read timeout. |
+| HTTP `429`, `5xx` | Vault/proxy returned an error status | Check rate limits/system load and API-appropriate retry policies. |
 
-Trong ứng dụng Spring, lỗi mạng cấp thấp có thể được đóng gói trong ngoại lệ của HTTP client hoặc Spring (ví dụ `ResourceAccessException`). Khi ghi log, giữ **root cause**, tên tác vụ và loại timeout để điều tra, nhưng **không log Vault token, secret, private key, request body nhạy cảm hoặc nguyên vẹn header xác thực**.
+In Spring applications, low-level network errors may be wrapped in HTTP client or Spring exceptions (such as `ResourceAccessException`). When logging, preserve the **root cause**, operation name, and timeout type for investigation, while **never logging Vault tokens, secrets, private keys, sensitive request bodies, or full authentication headers**.
 
-Các chỉ số hữu ích gồm thời gian gọi Vault p50/p95/p99, tần suất connect/read/pool timeout, số request đang chờ, số kết nối bận và rảnh, tỷ lệ request thất bại theo thao tác, cùng số lần renewal gần expiry. Quan sát chung các chỉ số này giúp phân biệt Vault chậm thật, pool thiếu kết nối và đường mạng có vấn đề.
+Useful metrics include p50/p95/p99 Vault call duration, connect/read/pool timeout rates, queued request counts, busy and idle connection counts, per-operation failure rates, and renewals occurring near expiry. Observing these together distinguishes a genuinely slow Vault, an undersized connection pool, and network issues.
 
-## 11. Thử nghiệm và xác minh cấu hình
+## 11. Testing and Verifying Configuration
 
-### 11.1. Kiểm tra đường mạng bằng CLI
+### 11.1. Checking the Network Path with the CLI
 
-Có thể dùng `curl` để kiểm tra endpoint trước khi chạy ứng dụng Java:
+You can use `curl` to verify the endpoint before running the Java application:
 
 ```bash
-# Kiểm tra Vault HTTP API; dùng --cacert khi endpoint dùng CA nội bộ.
+# Check the Vault HTTP API; use --cacert when the endpoint uses an internal CA.
 curl --verbose \
   --connect-timeout 3 \
   --max-time 12 \
@@ -245,31 +245,31 @@ curl --verbose \
   "https://vault.example.internal:8200/v1/sys/health"
 ```
 
-`--connect-timeout` là giới hạn giai đoạn kết nối do **curl** áp dụng; `--max-time` là thời gian tối đa cho toàn bộ thao tác **curl**. Đây là ví dụ minh họa sự khác nhau giữa connect timeout và deadline tổng, **không** có nghĩa Spring Vault tự hiểu hai tham số curl đó.
+`--connect-timeout` is the connection phase limit enforced by **curl**; `--max-time` is the maximum time for the entire **curl** operation. This illustrates the difference between a connect timeout and an overall deadline; it does **not** mean Spring Vault understands those two curl flags.
 
-Endpoint `/v1/sys/health` có thể trả mã HTTP khác `200` tùy tình trạng initialized/sealed/standby; việc nhận được HTTP response chứng minh đã liên lạc được tới một HTTP endpoint, không tự chứng minh Vault đang sẵn sàng cho mọi thao tác.
+The `/v1/sys/health` endpoint may return an HTTP status other than `200` depending on initialized/sealed/standby state; receiving an HTTP response proves you reached an HTTP endpoint, not that Vault is ready for every operation.
 
-### 11.2. Kiểm thử ứng dụng theo từng loại sự cố
+### 11.2. Testing the Application Against Each Failure Mode
 
-| Tình huống mô phỏng | Kỳ vọng cần xác nhận |
+| Simulated Scenario | Expected Behavior to Verify |
 | --- | --- |
-| Địa chỉ/port không truy cập được | Lỗi được báo và thread không chờ vô hạn; phân biệt refused với timeout. |
-| Mock HTTP server cố tình chậm trả response | Read timeout được áp dụng trong client mà `VaultTemplate` thật sự sử dụng. |
-| Connection pool đầy | Request chờ cấp kết nối có giới hạn riêng (nếu client hỗ trợ). |
-| TLS hostname/CA sai | Lỗi xác minh TLS được giữ nguyên nguyên nhân; không tự động bỏ qua kiểm tra chứng chỉ. |
-| Vault trả `403`, `404` hoặc `5xx` | Ứng dụng xử lý theo HTTP status/API, không phân loại nhầm thành read timeout. |
-| Vault chậm trong quá trình login hoặc renew | Chính sách fail/retry và lịch token/lease hoạt động trong ngân sách thời gian. |
+| Unreachable address/port | An error is reported and the thread does not block indefinitely; distinguish refused from timeout. |
+| Mock HTTP server intentionally delays response | Read timeout is enforced in the client that `VaultTemplate` actually uses. |
+| Connection pool exhausted | Requests waiting for a connection have a bounded wait (if supported by the client). |
+| Wrong TLS hostname/CA | TLS verification error preserves its root cause; certificate checks are never silently bypassed. |
+| Vault returns `403`, `404`, or `5xx` | Application handles it according to HTTP status/API rather than misclassifying it as a read timeout. |
+| Vault slow during login or renew | Fail/retry policy and token/lease schedule operate within the time budget. |
 
-Khi mock response chậm, hãy dùng mock HTTP server có điều khiển delay cho một API Vault, sau đó thực hiện lời gọi qua **chính cấu hình client của ứng dụng** và kiểm tra loại ngoại lệ, thời gian quan sát, số lần retry và số kết nối được giải phóng. Kiểm tra tích hợp với Vault thật vẫn cần thiết cho các thao tác authentication, KV, Transit, PKI và renewal.
+When mocking slow responses, use a mock HTTP server with controlled delay on a Vault API endpoint, invoke it using the **application's actual client configuration**, and inspect the exception type, observed duration, retry count, and released connections. Integration testing against a real Vault remains necessary for authentication, KV, Transit, PKI, and renewal flows.
 
-## 12. Ba tình huống tự suy luận
+## 12. Three Reasoning Scenarios
 
-**Tình huống A — Vault từ chối TCP ngay:** Java gọi `https://vault.example.internal:8200`, port không lắng nghe và nhận `Connection refused` sau vài mili giây. Dù connect timeout là 3 giây, client không cần đợi đủ thời gian; timeout chỉ là **ngưỡng tối đa của giai đoạn tương ứng**, không phải độ trễ bắt buộc.
+**Scenario A — Vault immediately rejects TCP:** Java calls `https://vault.example.internal:8200`, the port has no listener, and `Connection refused` arrives after a few milliseconds. Even with a 3-second connect timeout, the client does not wait out the full duration; a timeout is only a **maximum threshold for that stage**, not a mandatory delay.
 
-**Tình huống B — Kết nối thành công nhưng PKI xử lý lâu:** TCP và TLS đều hoàn tất, Vault chưa gửi dữ liệu phản hồi trong 11 giây trong khi read timeout là 10 giây. Request có thể thất bại do timeout đọc. Tăng connect timeout từ 3 lên 30 giây không giải quyết nguyên nhân; cần đo latency, điều chỉnh read timeout và đánh giá tác vụ PKI có thể đã hoàn tất ở phía Vault hay chưa.
+**Scenario B — Connection succeeds, but PKI takes too long:** Both TCP and TLS complete, and Vault sends no response data for 11 seconds while the read timeout is 10 seconds. The request can fail with a read timeout. Raising the connect timeout from 3 to 30 seconds will not fix the cause; measure latency, tune the read timeout, and assess whether the PKI operation might already have completed on the Vault side.
 
-**Tình huống C — Vault ổn nhưng pool hết connection:** Mười request đang chiếm mười connection của pool; request tiếp theo phải chờ. Connect timeout 3 giây không giới hạn hàng chờ này nếu pool có cơ chế acquire riêng. Cần thiết lập pool-acquire timeout, quản lý tài nguyên và xem lại tải đồng thời.
+**Scenario C — Vault is healthy, but the pool is out of connections:** Ten requests hold all ten connections in the pool; the next request must wait. A 3-second connect timeout does not bound this queue if the pool has its own acquire mechanism. Configure a pool-acquire timeout, manage resources properly, and review concurrent load.
 
-### Ghi nhớ
+### Key Takeaway
 
-Khi cấu hình Spring Vault, hãy trả lời bốn câu hỏi: **đợi kết nối TCP tối đa bao lâu, đợi dữ liệu phản hồi tối đa bao lâu, đợi connection từ pool bao lâu và toàn bộ nghiệp vụ được phép mất bao lâu?** Dùng connect/read timeout của transport cho đúng hai giai đoạn đầu; bổ sung pool timeout hoặc deadline tổng khi kiến trúc cần. Cuối cùng, kiểm thử cả đường login, KV, Transit, PKI và token/lease để bảo đảm việc chờ và retry phù hợp với từng API.
+When configuring Spring Vault, answer four questions: **how long to wait for TCP connection setup, how long to wait for response data, how long to wait for a connection from the pool, and how long the entire business operation may take.** Use transport connect/read timeouts for the first two stages, and add pool timeouts or an overall deadline when the architecture requires them. Finally, test login, KV, Transit, PKI, and token/lease paths to verify that wait limits and retries fit each API.

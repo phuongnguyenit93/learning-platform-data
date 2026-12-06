@@ -1,40 +1,40 @@
-# Quản lý định nghĩa nhúng hoặc được đọc từ nguồn tham chiếu
+# Managing Inline Definitions or Definitions Read from Referenced Sources
 
-## 1. API definition trong Software Catalog
+## 1. API Definitions in the Software Catalog
 
-Trong module **DEVOPS_BACKSTAGE**, API Catalog giúp lập trình viên khám phá các hợp đồng giao tiếp mà service cung cấp hoặc sử dụng. Backstage mô hình hóa API thành một entity riêng có kind là API. Entity này chứa metadata để nhận diện và quản lý API, cùng trường spec.definition chứa nội dung hợp đồng ở định dạng máy có thể đọc.
+In the **DEVOPS_BACKSTAGE** module, the API Catalog helps developers discover the communication contracts that services provide or consume. Backstage models an API as a separate entity of kind `API`. This entity contains metadata to identify and govern the API, along with the `spec.definition` field holding the contract content in a machine-readable format.
 
-Một API definition có thể được lưu trực tiếp trong catalog-info.yaml, hoặc được đọc từ file/URL tham chiếu. Cả hai cách đều tạo ra một API entity trong Catalog; điểm khác nhau nằm ở nơi đội sở hữu duy trì nội dung và cách Catalog nạp nội dung đó.
+An API definition can be stored inline inside `catalog-info.yaml` or read from a referenced file/URL. Both approaches produce an API entity in the Catalog; the difference lies in where the owning team maintains the content and how the Catalog ingests it.
 
-Ví dụ, một service thanh toán có thể cung cấp OpenAPI contract. Đội Platform có thể:
+For example, a payment service might expose an OpenAPI contract. The Platform team can:
 
-- Nhúng toàn bộ OpenAPI document vào trường spec.definition.
-- Để catalog-info.yaml tham chiếu tới spec/openapi.yaml trong cùng repository.
-- Dùng placeholder $openapi để Catalog nạp document và giải quyết các $ref lồng nhau.
-- Đọc một contract từ URL bên ngoài nếu backend được phép truy cập nguồn đó.
+- Embed the entire OpenAPI document in `spec.definition`.
+- Have `catalog-info.yaml` reference `spec/openapi.yaml` in the same repository.
+- Use the `$openapi` placeholder so the Catalog ingests the document and resolves nested `$ref` references.
+- Read a contract from an external URL if the backend is permitted to access that source.
 
-Bài học này giải thích cấu trúc API entity, cách quản lý định nghĩa inline và external reference, các placeholder $text, $json, $yaml, $openapi, $asyncapi, cách cấu hình quyền đọc nguồn tham chiếu, kiểm tra contract và xử lý lỗi khi API definition không được nạp hoặc render đúng.
+This lesson explains the structure of an API entity, how to manage inline definitions versus external references, the `$text`, `$json`, `$yaml`, `$openapi`, and `$asyncapi` placeholders, how to configure read permissions for referenced sources, contract validation, and troubleshooting when an API definition fails to load or render properly.
 
-## 2. API entity và vai trò của spec.definition
+## 2. The API Entity and the Role of spec.definition
 
-API là một trong những entity cốt lõi của Backstage System Model. API mô tả ranh giới giao tiếp giữa các Component. Một Component có thể cung cấp API cho Component khác tiêu thụ.
+`API` is one of the core entities of the Backstage System Model. An API describes the communication boundary between Components. One Component can provide an API for another Component to consume.
 
-Các trường chính của API entity:
+Main fields of an API entity:
 
-| Trường | Bắt buộc | Ý nghĩa |
+| Field | Required | Meaning |
 | --- | --- | --- |
-| apiVersion | Có | Phiên bản định dạng entity, thường là backstage.io/v1alpha1 |
-| kind | Có | Phải là API |
-| metadata.name | Có | Tên định danh API trong namespace |
-| metadata.namespace | Không | Namespace, mặc định thường là default |
-| metadata.description | Không | Mô tả API |
-| spec.type | Có | Loại contract như openapi, asyncapi, graphql, grpc |
-| spec.lifecycle | Có | Giai đoạn như experimental, production, deprecated |
-| spec.owner | Có | EntityRef của nhóm/người chịu trách nhiệm |
-| spec.system | Không | System mà API thuộc về |
-| spec.definition | Có | Nội dung contract dưới dạng string |
+| apiVersion | Yes | Entity format version, usually backstage.io/v1alpha1 |
+| kind | Yes | Must be API |
+| metadata.name | Yes | Identifying name of the API within the namespace |
+| metadata.namespace | No | Namespace, typically defaults to default |
+| metadata.description | No | API description |
+| spec.type | Yes | Contract type such as openapi, asyncapi, graphql, grpc |
+| spec.lifecycle | Yes | Lifecycle stage such as experimental, production, deprecated |
+| spec.owner | Yes | EntityRef of the responsible group/person |
+| spec.system | No | System to which the API belongs |
+| spec.definition | Yes | Contract content as a string |
 
-Ví dụ API entity tối thiểu:
+Minimal API entity example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -42,7 +42,7 @@ kind: API
 metadata:
   name: payments-api
   namespace: default
-  description: API quản lý thanh toán
+  description: API for managing payments
 spec:
   type: openapi
   lifecycle: production
@@ -58,20 +58,20 @@ spec:
     paths: {}
 ~~~
 
-spec.definition là nội dung định nghĩa API theo định dạng được khai báo ở spec.type. Đây là một chuỗi chứa OpenAPI, AsyncAPI, GraphQL SDL, Protobuf hoặc định dạng khác theo convention của tổ chức.
+`spec.definition` holds the API definition content according to the format declared in `spec.type`. It is a string containing OpenAPI, AsyncAPI, GraphQL SDL, Protobuf, or another format per organizational convention.
 
-apiVersion của Catalog entity không phải version của API contract. Ví dụ:
+The Catalog entity's `apiVersion` is not the API contract version. For example:
 
-- apiVersion: backstage.io/v1alpha1 là phiên bản schema của API entity trong Backstage.
-- info.version: 1.4.0 trong OpenAPI document là version của API contract.
+- `apiVersion: backstage.io/v1alpha1` is the schema version of the API entity in Backstage.
+- `info.version: 1.4.0` inside the OpenAPI document is the version of the API contract.
 
-Không dùng hai loại version này thay thế cho nhau.
+Do not use these two versions interchangeably.
 
-### 2.1. API và quan hệ với Component
+### 2.1. APIs and Relationships with Components
 
-Component khai báo API mà nó cung cấp hoặc tiêu thụ thông qua spec.providesApis và spec.consumesApis.
+A Component declares the APIs it provides or consumes via `spec.providesApis` and `spec.consumesApis`.
 
-Ví dụ service thanh toán cung cấp Payments API:
+Example of a payment service providing Payments API:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -86,7 +86,7 @@ spec:
     - api:default/payments-api
 ~~~
 
-Một service khác có thể khai báo API mà nó sử dụng:
+Another service can declare the APIs it consumes:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -101,22 +101,22 @@ spec:
     - api:default/payments-api
 ~~~
 
-Các reference tạo quan hệ giữa Component và API trong Catalog graph. Nhờ vậy người dùng có thể tìm API, xem owner, xác định service cung cấp API và biết service nào đang tiêu thụ nó.
+These references create relationships between Components and APIs in the Catalog graph. As a result, users can find an API, see its owner, identify the providing service, and discover which services consume it.
 
-## 3. Chọn nơi lưu API definition
+## 3. Choosing Where to Store the API Definition
 
-Có hai cách quản lý phổ biến.
+There are two common management approaches.
 
-### 3.1. Nhúng trực tiếp trong catalog-info.yaml
+### 3.1. Embedding Directly in catalog-info.yaml
 
-Định nghĩa được đặt ngay trong trường spec.definition bằng YAML block scalar:
+The definition is placed directly inside `spec.definition` using a YAML block scalar:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: inventory-api
-  description: API tra cứu tồn kho
+  description: Inventory lookup API
 spec:
   type: openapi
   lifecycle: production
@@ -131,7 +131,7 @@ spec:
     paths:
       /items/{itemId}:
         get:
-          summary: Lấy thông tin tồn kho
+          summary: Get inventory details
           parameters:
             - name: itemId
               in: path
@@ -140,28 +140,28 @@ spec:
                 type: string
           responses:
             '200':
-              description: Thông tin tồn kho
+              description: Inventory details
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Một file chứa cả metadata Catalog và API contract.
-- Dễ đọc, review và thay đổi trong cùng một pull request.
-- Không cần xử lý file tham chiếu hoặc cấu hình quyền đọc host khác.
-- Phù hợp với API nhỏ, contract ngắn và ít tái sử dụng schema.
+- One file contains both Catalog metadata and the API contract.
+- Easy to read, review, and update within a single pull request.
+- No need to handle referenced files or configure read permissions for other hosts.
+- Well-suited for small APIs with short contracts and minimal schema reuse.
 
-Hạn chế:
+Limitations:
 
-- catalog-info.yaml có thể rất dài.
-- Khó chia sẻ schema hoặc component definition giữa nhiều API.
-- Thay đổi contract và metadata Catalog luôn nằm trong cùng file.
-- Khi contract lớn, việc review diff và quản lý nhiều phiên bản trở nên khó khăn.
+- `catalog-info.yaml` can become very long.
+- Difficult to share schemas or component definitions across multiple APIs.
+- Contract changes and Catalog metadata changes always reside in the same file.
+- For large contracts, diff reviews and managing multiple versions become cumbersome.
 
-### 3.2. Đọc definition từ file tham chiếu
+### 3.2. Reading the Definition from a Referenced File
 
-Đặt contract trong file riêng, ví dụ spec/openapi.yaml, rồi tham chiếu từ catalog-info.yaml.
+Place the contract in a separate file, such as `spec/openapi.yaml`, and reference it from `catalog-info.yaml`.
 
-Cấu trúc repository:
+Repository structure:
 
 ~~~text
 payment-service/
@@ -174,14 +174,14 @@ payment-service/
     └── ...
 ~~~
 
-catalog-info.yaml:
+`catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: payments-api
-  description: API quản lý thanh toán
+  description: API for managing payments
 spec:
   type: openapi
   lifecycle: production
@@ -190,50 +190,50 @@ spec:
     $text: ./spec/openapi.yaml
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Contract nằm ở file chuyên biệt, có thể dùng tooling OpenAPI/AsyncAPI trực tiếp.
-- Team API có thể quản lý schema, examples và fragments theo cấu trúc riêng.
-- catalog-info.yaml ngắn, tập trung vào metadata và quan hệ Catalog.
-- Dễ tái sử dụng file contract trong CI, code generation hoặc tài liệu ngoài Backstage.
+- The contract resides in a dedicated file, allowing OpenAPI/AsyncAPI tooling to operate on it directly.
+- The API team can organize schemas, examples, and fragments in their own structure.
+- `catalog-info.yaml` stays concise, focused on Catalog metadata and relationships.
+- Easy to reuse the contract file in CI, code generation, or external documentation outside Backstage.
 
-Hạn chế:
+Limitations:
 
-- Catalog phải đọc được file tham chiếu.
-- Đường dẫn tương đối phải đúng với vị trí của catalog-info.yaml.
-- Có thể cần resolver bổ sung nếu contract chứa $ref lồng nhau.
-- Cần kiểm soát quyền đọc khi nguồn nằm ngoài các integration đã cấu hình.
+- The Catalog must be able to read the referenced file.
+- Relative paths must match the location of `catalog-info.yaml`.
+- Additional resolvers may be needed if the contract contains nested `$ref` entries.
+- Read permissions must be controlled when the source lies outside configured integrations.
 
-### 3.3. So sánh hai cách
+### 3.3. Comparing the Two Approaches
 
-| Tiêu chí | Inline definition | External reference |
+| Criterion | Inline definition | External reference |
 | --- | --- | --- |
-| Số file | Một file Catalog | Catalog file và contract file |
-| Kích thước descriptor | Có thể lớn | Thường nhỏ |
-| Review thay đổi | Metadata và contract chung diff | Contract có diff riêng |
-| Tái sử dụng schema | Khó hơn | Dễ chia file và tái sử dụng |
-| CI lint contract | Có thể cần trích xuất nội dung | Có thể chạy trực tiếp trên file nguồn |
-| $ref lồng nhau | Có thể nhúng nội dung đã bundle | Có thể dùng resolver chuyên biệt |
-| Quyền đọc | Theo location chứa descriptor | Cần đọc thêm nguồn tham chiếu |
-| Phù hợp | API nhỏ, đơn giản | Contract lớn, nhiều schema hoặc cần tooling độc lập |
+| Number of files | Single Catalog file | Catalog file and contract file |
+| Descriptor size | Can be large | Usually small |
+| Change review | Metadata and contract share one diff | Contract has its own diff |
+| Schema reuse | Harder | Easy to split files and reuse |
+| CI contract linting | May require extracting content | Runs directly on the source file |
+| Nested `$ref` | Can embed a pre-bundled definition | Can use a specialized resolver |
+| Read permissions | Follows the descriptor's location | Needs access to referenced sources |
+| Best suited for | Small, simple APIs | Large contracts, multiple schemas, or standalone tooling |
 
-Với DEVOPS_BACKSTAGE, nên lưu API contract gần source code và dùng file tham chiếu cho những document lớn. Inline vẫn phù hợp khi định nghĩa ngắn, không có nhiều thành phần dùng chung.
+For DEVOPS_BACKSTAGE, store API contracts near source code and use file references for large documents. Inline remains appropriate when definitions are short and have few shared components.
 
-## 4. Cơ chế placeholder của Catalog descriptor
+## 4. Catalog Descriptor Placeholder Mechanism
 
-Catalog descriptor hỗ trợ các placeholder để nạp nội dung từ file khác:
+Catalog descriptors support placeholders to load content from other files:
 
-| Placeholder | Cách xử lý | Kiểu kết quả |
+| Placeholder | Handling | Result Type |
 | --- | --- | --- |
-| $text | Đọc toàn bộ file như plain text | String |
-| $json | Parse nội dung file theo JSON | Object/array JSON |
-| $yaml | Parse nội dung file theo YAML | Object/array YAML |
+| $text | Reads the entire file as plain text | String |
+| $json | Parses the file content as JSON | JSON object/array |
+| $yaml | Parses the file content as YAML | YAML object/array |
 
-Các placeholder này là cơ chế substitution của Catalog descriptor. Chúng không phải cú pháp YAML tiêu chuẩn và được Catalog xử lý trong quá trình ingest/process entity.
+These placeholders are a substitution mechanism of the Catalog descriptor format. They are not standard YAML syntax and are processed by the Catalog during entity ingestion/processing.
 
-### 4.1. $text: nhúng file dưới dạng string
+### 4.1. $text: Embedding a File as a String
 
-Đây là cách thông dụng để đọc OpenAPI, AsyncAPI, GraphQL SDL hoặc Protobuf vào spec.definition.
+This is the standard way to read OpenAPI, AsyncAPI, GraphQL SDL, or Protobuf into `spec.definition`.
 
 ~~~yaml
 spec:
@@ -244,13 +244,13 @@ spec:
     $text: ./spec/openapi.yaml
 ~~~
 
-$text đọc nội dung file rồi đưa nguyên văn vào trường spec.definition như một chuỗi. Nó không parse OpenAPI và không tự giải quyết các $ref trong nội dung.
+`$text` reads the file content and inserts it verbatim into `spec.definition` as a string. It does not parse OpenAPI and does not resolve `$ref` pointers inside the content.
 
-Nếu file là JSON, vẫn có thể dùng $text để đưa toàn bộ JSON vào spec.definition, vì OpenAPI cho phép định nghĩa bằng YAML hoặc JSON.
+If the file is JSON, you can still use `$text` to insert the full JSON into `spec.definition`, since OpenAPI supports both YAML and JSON definitions.
 
-### 4.2. $json: parse file JSON thành object
+### 4.2. $json: Parsing a JSON File into an Object
 
-Ví dụ descriptor có thể nạp dữ liệu JSON vào một trường cần object:
+For example, a descriptor can load JSON data into a field expecting an object:
 
 ~~~yaml
 metadata:
@@ -258,7 +258,7 @@ metadata:
     $json: ./metadata/links.json
 ~~~
 
-Ví dụ file metadata/links.json chứa một array các link:
+Suppose `metadata/links.json` contains an array of links:
 
 ~~~json
 [
@@ -269,13 +269,13 @@ Ví dụ file metadata/links.json chứa một array các link:
 ]
 ~~~
 
-Sau khi xử lý, nội dung JSON được thay bằng array tương ứng trong metadata.links.
+After processing, the JSON content is substituted as the corresponding array in `metadata.links`.
 
-spec.definition của API entity yêu cầu string. Vì vậy không dùng $json trực tiếp để đưa một OpenAPI JSON object vào spec.definition; hãy dùng $text để giữ nguyên document dưới dạng chuỗi.
+`spec.definition` on an API entity requires a string. Therefore, do not use `$json` directly to put an OpenAPI JSON object into `spec.definition`; use `$text` to preserve the document as a string.
 
-### 4.3. $yaml: parse file YAML thành object
+### 4.3. $yaml: Parsing a YAML File into an Object
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -283,7 +283,7 @@ metadata:
     $yaml: ./metadata/links.yaml
 ~~~
 
-$yaml parse file YAML thành cấu trúc dữ liệu rồi thay vào vị trí placeholder. Ví dụ file metadata/links.yaml có thể chứa danh sách link:
+`$yaml` parses the YAML file into a data structure and substitutes it at the placeholder location. For example, `metadata/links.yaml` might contain a list of links:
 
 ~~~yaml
 - url: https://admin.acme.example/payments
@@ -292,13 +292,13 @@ $yaml parse file YAML thành cấu trúc dữ liệu rồi thay vào vị trí p
   title: Payments status
 ~~~
 
-Tương tự $json, đây không phải lựa chọn cho spec.definition vốn yêu cầu một string.
+Like `$json`, this is not suitable for `spec.definition`, which expects a string.
 
-### 4.4. Quy tắc đường dẫn tương đối
+### 4.4. Relative Path Rules
 
-Đường dẫn tương đối được giải quyết dựa trên thư mục chứa catalog-info.yaml có placeholder.
+Relative paths are resolved relative to the directory containing the `catalog-info.yaml` file where the placeholder appears.
 
-Ví dụ:
+Example:
 
 ~~~text
 repo/
@@ -311,7 +311,7 @@ repo/
     └── common.yaml
 ~~~
 
-Trong services/payments/catalog-info.yaml:
+In `services/payments/catalog-info.yaml`:
 
 ~~~yaml
 spec:
@@ -319,44 +319,44 @@ spec:
     $text: ./spec/openapi.yaml
 ~~~
 
-Catalog tìm services/payments/spec/openapi.yaml, không tìm tương đối với thư mục hiện tại của tiến trình backend hoặc thư mục packages/backend.
+The Catalog looks for `services/payments/spec/openapi.yaml`, not relative to the backend process working directory or `packages/backend`.
 
-Nếu cần trỏ tới file shared/common.yaml, phải tính đường dẫn từ thư mục chứa catalog-info.yaml, ví dụ ../../shared/common.yaml. Với contract OpenAPI có $ref, đường dẫn của $ref lại thuộc ngữ cảnh phân giải của OpenAPI document; hãy giữ các file được tham chiếu theo cấu trúc mà OpenAPI resolver có thể truy cập và kiểm thử bằng Catalog.
+If you need to point to `shared/common.yaml`, calculate the path from the directory containing `catalog-info.yaml`, such as `../../shared/common.yaml`. For OpenAPI contracts with `$ref`, `$ref` paths belong to the OpenAPI document's resolution context; keep referenced files structured so the OpenAPI resolver can access them and test them through the Catalog.
 
-## 5. Khi nào dùng $openapi và $asyncapi?
+## 5. When to Use $openapi and $asyncapi?
 
-$text chỉ đọc nội dung file thành chuỗi. Với OpenAPI hoặc AsyncAPI sử dụng nhiều $ref, có thể dùng module chuyên biệt:
+`$text` only reads file contents into a string. For OpenAPI or AsyncAPI documents that rely on multiple `$ref` references, you can use a dedicated module:
 
-@backstage/plugin-catalog-backend-module-openapi
+`@backstage/plugin-catalog-backend-module-openapi`
 
-Module này đăng ký placeholder resolver cho $openapi và $asyncapi, cho phép Catalog giải quyết và bundle các $ref lồng nhau trong quá trình xử lý schema.
+This module registers placeholder resolvers for `$openapi` and `$asyncapi`, enabling the Catalog to resolve and bundle nested `$ref` pointers during schema processing.
 
-### 5.1. Cài module
+### 5.1. Installing the Module
 
-Từ thư mục gốc Backstage:
+From the Backstage root directory:
 
 ~~~bash
 yarn --cwd packages/backend add @backstage/plugin-catalog-backend-module-openapi
 ~~~
 
-Đăng ký module trong packages/backend/src/index.ts:
+Register the module in `packages/backend/src/index.ts`:
 
 ~~~ts
 backend.add(import('@backstage/plugin-catalog-backend-module-openapi'));
 ~~~
 
-Sau đó khởi động lại backend để module được nạp.
+Then restart the backend so the module is loaded.
 
-### 5.2. Dùng $openapi
+### 5.2. Using $openapi
 
-Trong catalog-info.yaml:
+In `catalog-info.yaml`:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: payments-api
-  description: API quản lý thanh toán
+  description: API for managing payments
 spec:
   type: openapi
   lifecycle: production
@@ -365,7 +365,7 @@ spec:
     $openapi: ./spec/openapi.yaml
 ~~~
 
-Ví dụ spec/openapi.yaml:
+Example `spec/openapi.yaml`:
 
 ~~~yaml
 openapi: 3.0.3
@@ -377,7 +377,7 @@ servers:
 paths:
   /payments:
     post:
-      summary: Tạo giao dịch thanh toán
+      summary: Create payment transaction
       requestBody:
         required: true
         content:
@@ -386,14 +386,14 @@ paths:
               $ref: ./components/schemas.yaml#/PaymentRequest
       responses:
         '201':
-          description: Giao dịch đã được tạo
+          description: Transaction created
           content:
             application/json:
               schema:
                 $ref: ./components/schemas.yaml#/Payment
 ~~~
 
-File spec/components/schemas.yaml:
+File `spec/components/schemas.yaml`:
 
 ~~~yaml
 PaymentRequest:
@@ -420,18 +420,18 @@ Payment:
           type: string
 ~~~
 
-Với resolver đã đăng ký, Catalog có thể giải quyết các $ref và bundle nội dung thành API definition đã được xử lý. Điều này hữu ích khi API Docs viewer hoặc công cụ downstream cần đọc một document hoàn chỉnh.
+With the resolver registered, the Catalog can resolve `$ref` pointers and bundle the contents into a processed API definition. This helps when the API Docs viewer or downstream tools need to read a complete, self-contained document.
 
-### 5.3. Dùng $asyncapi
+### 5.3. Using $asyncapi
 
-Với API event-driven, dùng spec.type là asyncapi và placeholder tương ứng:
+For event-driven APIs, set `spec.type` to `asyncapi` and use the corresponding placeholder:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: payment-events
-  description: Các sự kiện thanh toán
+  description: Payment events
 spec:
   type: asyncapi
   lifecycle: production
@@ -440,28 +440,28 @@ spec:
     $asyncapi: ./spec/asyncapi.yaml
 ~~~
 
-Chỉ dùng $openapi cho OpenAPI và $asyncapi cho AsyncAPI. Hai resolver thuộc module bổ sung; chúng không tự có sẵn chỉ vì Catalog hỗ trợ $text.
+Use `$openapi` only for OpenAPI and `$asyncapi` only for AsyncAPI. Both resolvers come from the extension module; they are not available automatically just because the Catalog supports `$text`.
 
-### 5.4. Chọn placeholder theo nhu cầu
+### 5.4. Choosing the Right Placeholder
 
-| Tình huống | Cách dùng |
+| Scenario | Approach |
 | --- | --- |
-| OpenAPI document đơn giản, không có $ref ngoài | $text hoặc $openapi |
-| OpenAPI chia nhiều schema file và cần bundle $ref | $openapi |
-| AsyncAPI chia nhiều file và cần bundle $ref | $asyncapi |
-| GraphQL SDL trong file .graphql | $text |
-| Protobuf .proto | $text |
-| Nạp object JSON vào metadata | $json |
-| Nạp object YAML vào metadata | $yaml |
-| Định nghĩa ngắn, không cần file riêng | Inline definition: |
+| Simple OpenAPI document without external `$ref` | `$text` or `$openapi` |
+| OpenAPI split across multiple schema files requiring `$ref` bundling | `$openapi` |
+| AsyncAPI split across multiple files requiring `$ref` bundling | `$asyncapi` |
+| GraphQL SDL in a `.graphql` file | `$text` |
+| Protobuf `.proto` | `$text` |
+| Loading a JSON object into metadata | `$json` |
+| Loading a YAML object into metadata | `$yaml` |
+| Short definition, no separate file needed | Inline `definition:` |
 
-Không chọn $json/$yaml chỉ vì file nguồn có đuôi .json/.yaml. Hãy chọn placeholder theo kiểu dữ liệu mà trường đích yêu cầu.
+Do not choose `$json`/`$yaml` simply because the source file ends in `.json`/`.yaml`. Choose the placeholder based on the data type required by the target field.
 
-## 6. Tham chiếu nguồn bên ngoài
+## 6. Referencing External Sources
 
-Placeholder có thể đọc file từ một integration đã cấu hình bằng URL tuyệt đối, hoặc từ URL ngoài các integration thông thường nếu backend cho phép rõ ràng.
+Placeholders can read files from a configured integration using an absolute URL, or from URLs outside standard integrations if explicitly permitted by the backend.
 
-Ví dụ tham chiếu contract từ một host riêng:
+Example referencing a contract from a separate host:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -476,86 +476,86 @@ spec:
     $text: https://contracts.acme.example/partner/openapi.yaml
 ~~~
 
-Backend cần đọc được host đó. Cấu hình allowlist trong app-config.yaml:
+The backend must be allowed to read that host. Configure the allowlist in `app-config.yaml`:
 
 ~~~yaml
 backend:
   reading:
     allow:
-      - host: contracts.acme.example
+      - host: contracts.example.com
         paths:
           - /partner/
 ~~~
 
-Có thể thêm nhiều host hoặc giới hạn path. Chỉ thêm domain và đường dẫn thực sự cần thiết; tránh mở rộng quyền đọc tới mọi host nếu không có yêu cầu rõ ràng.
+You can add multiple hosts or restrict paths. Only add the domains and paths actually needed; avoid opening read permissions to all hosts without a clear requirement.
 
-### 6.1. Integration và quyền đọc
+### 6.1. Integrations and Read Permissions
 
-Với GitHub, GitLab hoặc Bitbucket, Catalog dùng integration tương ứng để đọc file. Kiểm tra:
+For GitHub, GitLab, or Bitbucket, the Catalog uses the corresponding integration to read files. Check:
 
-- Integration đã được cấu hình trong backend chưa?
-- Backend credentials có quyền đọc repository không?
-- URL trỏ đúng file và branch/tag không?
-- File có tồn tại ở revision mà Catalog đang đọc không?
-- Host/path có bị backend.reading.allow từ chối không?
+- Is the integration configured in the backend?
+- Do the backend credentials have permission to read the repository?
+- Does the URL point to the right file and branch/tag?
+- Does the file exist at the revision the Catalog is reading?
+- Is the host/path blocked by `backend.reading.allow`?
 
-Nếu nguồn nằm trong private repository, URL có thể truy cập được trong trình duyệt của người dùng nhưng backend vẫn không đọc được nếu integration thiếu credential hoặc quyền.
+If the source lives in a private repository, a URL might be reachable in a user's browser while the backend still fails to read it due to missing integration credentials or permissions.
 
-### 6.2. Không dùng type: file để thử placeholder
+### 6.2. Do Not Use type: file to Test Placeholders
 
-Catalog configuration có location type: file cho local filesystem. Loại location này phù hợp cho local development, test hoặc sample data; không nên dùng làm nguồn dữ liệu production.
+Catalog configuration includes a `type: file` location for the local filesystem. This location type is intended for local development, testing, or sample data; it should not be used as a production data source.
 
-Đặc biệt, Catalog không hỗ trợ $text, $json hoặc $yaml placeholders trong type: file locations. Nếu cần kiểm tra placeholder behavior, hãy dùng URL location thông qua integration hoặc cấu hình phù hợp với nguồn thực tế.
+Specifically, the Catalog does not support `$text`, `$json`, or `$yaml` placeholders in `type: file` locations. If you need to test placeholder behavior, use a URL location through an integration or configure it to match a real source.
 
-## 7. Cách Catalog xử lý API definition
+## 7. How the Catalog Processes API Definitions
 
-Quá trình từ file nguồn đến API entity có thể hình dung như sau:
+The flow from source file to API entity can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
     SRC["catalog-info.yaml<br/>API entity"] --> ING["Catalog ingestion"]
-    ING --> READ["Đọc descriptor và referenced file"]
-    READ --> SUB["Resolve $text / $json / $yaml<br/>hoặc $openapi / $asyncapi"]
-    SUB --> VAL["Policy và processor validation"]
-    VAL --> ST["Entity processing và stitching"]
-    ST --> API["Final API entity trong Catalog"]
+    ING --> READ["Read descriptor and referenced file"]
+    READ --> SUB["Resolve $text / $json / $yaml<br/>or $openapi / $asyncapi"]
+    SUB --> VAL["Policy and processor validation"]
+    VAL --> ST["Entity processing and stitching"]
+    ST --> API["Final API entity in Catalog"]
     API --> UI["API Catalog / API Docs viewer"]
 ~~~
 
-Các bước chính:
+Key steps:
 
-1. Location/provider đưa descriptor thô vào Catalog.
-2. Catalog đọc file descriptor và nạp nội dung tham chiếu qua URL reader/integration.
-3. Placeholder resolver thay nội dung tham chiếu bằng string hoặc cấu trúc dữ liệu đã parse.
-4. Catalog áp dụng policy và processor để validate, xử lý metadata và quan hệ.
-5. Entity sau xử lý được stitching thành final entity và cung cấp qua Catalog API.
-6. API Docs plugin đọc spec.type và spec.definition để chọn viewer phù hợp.
+1. The location/provider feeds the raw descriptor into the Catalog.
+2. The Catalog reads the descriptor file and loads referenced content via the URL reader/integration.
+3. The placeholder resolver replaces the reference with a string or parsed data structure.
+4. The Catalog applies policies and processors to validate and process metadata and relations.
+5. The processed entity is stitched into the final entity and exposed via the Catalog API.
+6. The API Docs plugin reads `spec.type` and `spec.definition` to select the appropriate viewer.
 
-Vì vậy, external reference là cách tổ chức nguồn đầu vào. Final API entity mà Catalog trả về chứa nội dung spec.definition đã được xử lý, không chỉ là một đường dẫn chưa đọc.
+Thus, external references are a way to organize input sources. The final API entity returned by the Catalog contains the resolved `spec.definition` content, not merely an unread path.
 
-Nếu file tham chiếu bị xóa, không đọc được hoặc parse thất bại, Catalog có thể phát sinh processing error. API entity có thể tiếp tục giữ phiên bản xử lý thành công trước đó trong khi lỗi mới được hiển thị để owner điều tra; không nên giả định rằng mọi thay đổi file nguồn đều lập tức tạo ra một entity hợp lệ mới.
+If the referenced file is deleted, unreadable, or fails to parse, the Catalog may emit a processing error. The API entity may retain its previously successfully processed version while the new error is surfaced for the owner to investigate; never assume every source file change immediately produces a valid updated entity.
 
-## 8. API definition và API Docs viewer
+## 8. API Definitions and API Docs Viewers
 
-spec.type giúp Backstage và plugin biết cách diễn giải contract. Catalog chấp nhận type dạng string; tổ chức cần thống nhất taxonomy để các API không bị phân loại tùy tiện.
+`spec.type` tells Backstage and plugins how to interpret the contract. The Catalog accepts string types; the organization must standardize a taxonomy so APIs are not classified arbitrarily.
 
-Các giá trị thường gặp:
+Common values:
 
-| spec.type | Nội dung |
+| spec.type | Content |
 | --- | --- |
-| openapi | OpenAPI/Swagger 2 hoặc 3 |
-| asyncapi | AsyncAPI 2 hoặc 3 |
+| openapi | OpenAPI/Swagger 2 or 3 |
+| asyncapi | AsyncAPI 2 or 3 |
 | graphql | GraphQL schema |
 | grpc | Protocol Buffers/gRPC IDL |
-| Giá trị riêng | Định dạng nội bộ, cần quy ước và renderer nếu muốn hiển thị chuyên biệt |
+| Custom value | Internal format requiring conventions and a custom renderer for specialized UI |
 
-API Docs plugin mặc định hỗ trợ viewer cho OpenAPI 2/3, AsyncAPI 2/3 và GraphQL. Các định dạng khác có thể hiển thị dưới dạng plain text. Có thể mở rộng bằng custom API definition renderer thông qua apiDocsConfigRef và defaultDefinitionWidgets.
+By default, the API Docs plugin includes viewers for OpenAPI 2/3, AsyncAPI 2/3, and GraphQL. Other formats may appear as plain text. You can extend support with a custom API definition renderer through `apiDocsConfigRef` and `defaultDefinitionWidgets`.
 
-Ví dụ, tổ chức dùng spec.type là grpc để mô tả protobuf. Catalog vẫn lưu API entity, nhưng nếu muốn viewer hiển thị service, message và RPC methods theo cấu trúc Protobuf, cần xây renderer phù hợp hoặc tích hợp công cụ chuyên biệt.
+For instance, if an organization uses `spec.type: grpc` to describe protobuf, the Catalog still stores the API entity, but displaying services, messages, and RPC methods in a structured Protobuf UI requires building a custom renderer or integrating a dedicated tool.
 
-### 8.1. Bật API Docs trong frontend
+### 8.1. Enabling API Docs in the Frontend
 
-Trong các Backstage app dùng cấu hình extension, API Docs có thể cung cấp entity content và card:
+In Backstage apps using extension configuration, API Docs provides entity content and cards:
 
 ~~~yaml
 app:
@@ -572,11 +572,11 @@ app:
             kind: api
 ~~~
 
-Các extension cụ thể có thể khác theo frontend system và phiên bản plugin. Nếu app đã dùng cấu hình cũ, hãy kiểm tra README/API của package @backstage/plugin-api-docs đang cài trước khi thêm cấu hình.
+Exact extensions can vary depending on the frontend system and plugin version. If your app uses legacy configuration, inspect the README/API of the installed `@backstage/plugin-api-docs` package before adding configuration.
 
-### 8.2. Khai báo API base URL
+### 8.2. Declaring the API Base URL
 
-OpenAPI/AsyncAPI definition nên khai báo endpoint thật trong contract:
+OpenAPI/AsyncAPI definitions should declare the real endpoint in the contract:
 
 OpenAPI 3:
 
@@ -604,13 +604,13 @@ servers:
     protocol: kafka
 ~~~
 
-Nếu không khai báo base URL phù hợp, một số widget có thể fallback sang base URL của Backstage. Điều này khiến Try it out hoặc ví dụ request trỏ nhầm về portal thay vì API service.
+Without an appropriate base URL, some widgets may fall back to Backstage's base URL. This causes Try It Out or example requests to target the portal instead of the API service.
 
-## 9. Tổ chức repository và quản lý source of truth
+## 9. Repository Organization and Source of Truth Management
 
-Với external reference, cần xác định rõ file nào là nguồn chuẩn và ai chịu trách nhiệm duy trì.
+With external references, clearly establish which file is the canonical source and who is responsible for maintaining it.
 
-Một cấu trúc gợi ý:
+A suggested layout:
 
 ~~~text
 payment-service/
@@ -627,28 +627,28 @@ payment-service/
         └── validate-api-contract.yml
 ~~~
 
-Quy ước:
+Conventions:
 
-- catalog-info.yaml chứa API entity, owner, lifecycle, system và đường dẫn contract.
-- API definition được lưu trong thư mục api/ hoặc spec/.
-- Các schema dùng chung được đặt trong components/.
-- Mọi thay đổi contract đi qua pull request và code review của API owner.
-- CI validate file nguồn trước khi merge.
-- Catalog location theo dõi đúng branch/tag/revision mà tổ chức công bố.
+- `catalog-info.yaml` contains the API entity, owner, lifecycle, system, and contract path.
+- API definitions live in `api/` or `spec/`.
+- Shared schemas are placed in `components/`.
+- All contract changes go through pull requests and code reviews by the API owner.
+- CI validates source files before merging.
+- Catalog locations track the specific branch/tag/revision published by the organization.
 
-### 9.1. Cùng repository hay repository riêng?
+### 9.1. Same Repository or Separate Repository?
 
-| Mô hình | Khi phù hợp | Lưu ý |
+| Pattern | When Appropriate | Notes |
 | --- | --- | --- |
-| Contract cạnh catalog-info.yaml | Service sở hữu và phát hành API | Dễ đồng bộ code, descriptor và contract |
-| Contract trong thư mục api/ cùng repository | Nhiều file schema, examples và generated docs | Dùng relative reference để tránh phụ thuộc host ngoài |
-| Contract trong repository trung tâm | API được quản lý bởi nhóm architecture/API governance | Phải xác định owner và quyền đọc rõ ràng |
-| Contract tại artifact registry | Contract phát hành theo release độc lập | Nên tham chiếu version/tag bất biến |
-| Contract từ URL vendor/partner | API do bên ngoài quản lý | Cần kiểm soát allowlist, availability và thay đổi ngoài dự kiến |
+| Contract beside `catalog-info.yaml` | Service owns and releases the API | Easy to keep code, descriptor, and contract in sync |
+| Contract in `api/` within same repository | Multiple schema files, examples, and generated docs | Use relative references to avoid external host dependencies |
+| Contract in a central repository | API governed by an architecture/API governance team | Must clearly define owners and read permissions |
+| Contract in an artifact registry | Contract published on an independent release cadence | Should reference immutable versions/tags |
+| Contract from vendor/partner URL | Externally managed API | Must control allowlists, availability, and unexpected changes |
 
-### 9.2. Pin nguồn tham chiếu
+### 9.2. Pinning Referenced Sources
 
-Nếu dùng URL tuyệt đối tới Git raw content, tránh tham chiếu branch mutable như main khi cần tái lập release. Có thể tham chiếu tag hoặc commit:
+If using an absolute URL to raw Git content, avoid pointing to mutable branches like `main` when reproducible releases are required. You can reference a tag or commit:
 
 ~~~yaml
 spec:
@@ -656,81 +656,81 @@ spec:
     $text: https://raw.githubusercontent.com/acme/api-contracts/v1.4.0/payments/openapi.yaml
 ~~~
 
-Tag cần được bảo vệ theo quy trình release của repository. Khi contract thay đổi, phát hành version/tag mới thay vì thay nội dung của một release đã công bố.
+Tags should be protected by the repository's release workflow. When the contract changes, publish a new version/tag rather than mutating the contents of an already published release.
 
-Ví dụ raw.githubusercontent.com giả định backend đã có quyền đọc host này qua integration hoặc backend.reading.allow, cùng network access phù hợp.
+The `raw.githubusercontent.com` example assumes the backend already has permission to read that host via an integration or `backend.reading.allow`, along with appropriate network access.
 
-Với relative reference trong cùng repository, Catalog đọc file theo location revision đang được theo dõi. Hãy bảo đảm descriptor và contract được commit đồng bộ.
+With relative references in the same repository, the Catalog reads files at whichever location revision is being tracked. Ensure descriptors and contracts are committed in sync.
 
-## 10. Quản lý version và lifecycle của API
+## 10. Managing API Versions and Lifecycles
 
-API có nhiều lớp version cần phân biệt:
+APIs involve multiple version layers that need to be distinguished:
 
-| Version | Ví dụ | Ý nghĩa |
+| Version | Example | Meaning |
 | --- | --- | --- |
-| Catalog entity API version | backstage.io/v1alpha1 | Schema của API entity trong Catalog |
-| Contract version | info.version: 1.4.0 | Version được công bố trong OpenAPI/AsyncAPI |
-| Endpoint version | /payments/v1 | Version trong URL hoặc protocol path |
-| Source release | Git tag v1.4.0 | Revision chứa API definition |
+| Catalog entity API version | backstage.io/v1alpha1 | Schema of the API entity in the Catalog |
+| Contract version | info.version: 1.4.0 | Version published inside OpenAPI/AsyncAPI |
+| Endpoint version | /payments/v1 | Version in the URL or protocol path |
+| Source release | Git tag v1.4.0 | Revision containing the API definition |
 
-Các version này có thể liên quan nhưng không tự động đồng nhất. Ví dụ contract version 1.4.0 có thể được phục vụ ở endpoint /v1, và Catalog entity vẫn dùng backstage.io/v1alpha1.
+These versions may relate to one another, but they do not automatically match. For example, contract version `1.4.0` may be served at endpoint `/v1`, while the Catalog entity still uses `backstage.io/v1alpha1`.
 
-spec.lifecycle biểu thị vòng đời API trong Catalog:
+`spec.lifecycle` expresses the API lifecycle in the Catalog:
 
-- experimental: API đang thử nghiệm, có thể thay đổi nhiều.
-- production: API đã được duy trì và sẵn sàng sử dụng.
-- deprecated: API đang ở giai đoạn kết thúc vòng đời và có thể bị loại bỏ.
+- `experimental`: API under experimentation, subject to frequent changes.
+- `production`: API actively maintained and ready for use.
+- `deprecated`: API reaching end-of-life and subject to removal.
 
-Catalog chấp nhận các giá trị lifecycle do tổ chức quy định; nên thống nhất taxonomy và chính sách thay đổi giữa các team.
+The Catalog accepts lifecycle values defined by the organization; standardize the taxonomy and change policy across teams.
 
-Khi phát hành contract version mới:
+When releasing a new contract version:
 
-1. Cập nhật API definition trong source of truth.
-2. Chạy validation và compatibility check.
-3. Ghi changelog và breaking changes.
-4. Cập nhật contract version.
-5. Review API entity metadata và owner.
-6. Merge hoặc publish source revision.
-7. Đợi Catalog xử lý location mới và xác minh API Docs viewer.
-8. Cập nhật lifecycle/deprecation policy nếu phiên bản cũ sắp ngừng.
+1. Update the API definition in the source of truth.
+2. Run validation and compatibility checks.
+3. Document the changelog and breaking changes.
+4. Update the contract version.
+5. Review API entity metadata and owner.
+6. Merge or publish the source revision.
+7. Wait for the Catalog to process the new location and verify the API Docs viewer.
+8. Update lifecycle/deprecation policies if the older version is being retired.
 
-Nếu cần duy trì song song hai API contract có lifecycle độc lập, cân nhắc tạo API entity riêng cho từng contract/version thay vì ghi đè nội dung của một entity duy nhất.
+If two API contracts with independent lifecycles must be maintained in parallel, consider creating separate API entities for each contract/version rather than overwriting the content of a single entity.
 
-## 11. Kiểm tra chất lượng API definition
+## 11. Validating API Definition Quality
 
-API definition cần hợp lệ theo format được khai báo và có đủ thông tin để consumer hiểu cách sử dụng.
+An API definition must be valid under its declared format and contain enough information for consumers to understand how to use it.
 
-### 11.1. Kiểm tra cấu trúc API entity
+### 11.1. Validating API Entity Structure
 
-- [ ] apiVersion là schema version phù hợp.
-- [ ] kind bằng API.
-- [ ] metadata.name hợp lệ và duy nhất trong namespace.
-- [ ] spec.type nằm trong taxonomy của tổ chức.
-- [ ] spec.lifecycle được khai báo.
-- [ ] spec.owner trỏ tới Group/User có trong Catalog.
-- [ ] spec.definition là string sau khi placeholder được xử lý.
-- [ ] spec.system được khai báo nếu API thuộc một System.
+- [ ] `apiVersion` is the proper schema version.
+- [ ] `kind` equals `API`.
+- [ ] `metadata.name` is valid and unique within the namespace.
+- [ ] `spec.type` is in the organizational taxonomy.
+- [ ] `spec.lifecycle` is declared.
+- [ ] `spec.owner` points to an existing Group/User in the Catalog.
+- [ ] `spec.definition` resolves to a string after placeholder substitution.
+- [ ] `spec.system` is declared if the API belongs to a System.
 
-### 11.2. Kiểm tra OpenAPI
+### 11.2. Validating OpenAPI
 
-- [ ] Có openapi hoặc swagger version hợp lệ.
-- [ ] Có info.title và info.version.
-- [ ] Có servers (OpenAPI 3) hoặc host/basePath/schemes (Swagger 2).
-- [ ] Paths, methods, parameters và responses có schema hợp lệ.
-- [ ] $ref trỏ tới file tồn tại và có thể truy cập.
-- [ ] Security schemes và yêu cầu authentication được mô tả.
-- [ ] Không đưa credential thật vào examples hoặc default values.
+- [ ] Valid `openapi` or `swagger` version is present.
+- [ ] `info.title` and `info.version` are present.
+- [ ] `servers` (OpenAPI 3) or `host`/`basePath`/`schemes` (Swagger 2) are present.
+- [ ] Paths, methods, parameters, and responses have valid schemas.
+- [ ] `$ref` entries point to existing and accessible files.
+- [ ] Security schemes and authentication requirements are described.
+- [ ] No real credentials appear in examples or default values.
 
-### 11.3. Kiểm tra AsyncAPI/GraphQL/gRPC
+### 11.3. Validating AsyncAPI/GraphQL/gRPC
 
-- AsyncAPI cần khai báo version, info, servers và channels phù hợp với format.
-- GraphQL SDL cần parse được và định nghĩa các type/query/mutation cần thiết.
-- Protobuf cần kiểm tra package, message, service, import và phiên bản compiler/runtime phù hợp.
-- Với type không có viewer mặc định, kiểm tra nội dung plain text hoặc renderer riêng.
+- AsyncAPI must declare version, info, servers, and channels matching the specification.
+- GraphQL SDL must parse cleanly and define required types/queries/mutations.
+- Protobuf must validate packages, messages, services, imports, and compatible compiler/runtime versions.
+- For types without a built-in viewer, verify plain-text rendering or a custom renderer.
 
-### 11.4. Kiểm tra bằng CI
+### 11.4. Validating in CI
 
-Có thể chạy lint/validation trước khi merge:
+You can run linting/validation before merging:
 
 ~~~bash
 # OpenAPI
@@ -740,142 +740,142 @@ npx @redocly/cli lint api/openapi.yaml
 npx @asyncapi/cli validate api/asyncapi.yaml
 ~~~
 
-Các CLI cần được pin version trong project hoặc CI image để kết quả có thể tái lập. Với OpenAPI sử dụng nhiều $ref, CI cũng nên xác minh toàn bộ file tham chiếu có tồn tại và bundle được.
+CLI versions should be pinned in the project or CI image for reproducible results. For OpenAPI specs using multiple `$ref` entries, CI should also verify that all referenced files exist and can be bundled.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common Cause | How to Check and Fix |
 | --- | --- | --- |
-| API entity không xuất hiện | Descriptor chưa được ingest hoặc processing lỗi | Kiểm tra Catalog location, entity status và backend log |
-| spec.definition không phải string | Dùng $json hoặc $yaml trực tiếp trong trường definition | Dùng inline block scalar, $text, $openapi hoặc $asyncapi phù hợp |
-| File tham chiếu không tìm thấy | Relative path tính sai từ thư mục chứa catalog-info.yaml | Kiểm tra cấu trúc repository và sửa đường dẫn |
-| Backend không đọc được URL ngoài | Host/path chưa được allowlist | Bổ sung backend.reading.allow tối thiểu cần thiết |
-| Private Git URL không đọc được | Integration thiếu credential hoặc quyền repository | Kiểm tra Git integration và quyền đọc backend |
-| $text load file nhưng viewer lỗi $ref | $text không resolve nested OpenAPI references | Dùng $openapi và đăng ký module OpenAPI |
-| $openapi không hoạt động | Chưa cài/nạp catalog-backend-module-openapi | Kiểm tra package và backend.add(...) |
-| Placeholder không hoạt động với file location | Đang dùng Catalog type: file | Dùng URL location/integration cho placeholder |
-| API Docs hiển thị plain text | spec.type chưa có viewer mặc định | Kiểm tra type; xây custom renderer nếu cần |
-| Try it out gọi nhầm Backstage URL | Thiếu API base URL trong definition | Khai báo servers hoặc host/basePath/schemes |
-| Catalog hiển thị contract cũ | Location chưa refresh hoặc source revision chưa được đọc | Kiểm tra branch/tag, refresh location và processing status |
-| $ref vòng lặp hoặc không giải quyết được | Reference sai, thiếu file hoặc circular dependency | Kiểm tra từng $ref, cấu trúc file và kết quả bundle |
-| YAML parse lỗi | Sai indentation hoặc block scalar không đúng | Validate YAML và kiểm tra thụt lề |
-| API không liên kết với Component | providesApis/consumesApis sai EntityRef | Kiểm tra kind, namespace và name của API |
-| Owner không hiển thị | spec.owner không trỏ tới entity hợp lệ | Kiểm tra Group/User trong Catalog |
+| API entity does not appear | Descriptor not ingested or processing error | Check Catalog location, entity status, and backend logs |
+| spec.definition is not a string | Used `$json` or `$yaml` directly in the definition field | Use inline block scalar, `$text`, `$openapi`, or `$asyncapi` appropriately |
+| Referenced file not found | Relative path miscalculated from the directory of `catalog-info.yaml` | Check repository layout and fix the path |
+| Backend cannot read external URL | Host/path not in allowlist | Add minimal necessary `backend.reading.allow` entry |
+| Cannot read private Git URL | Integration missing credentials or repository permissions | Check Git integration and backend read permissions |
+| `$text` loads file but viewer errors on `$ref` | `$text` does not resolve nested OpenAPI references | Use `$openapi` and register the OpenAPI module |
+| `$openapi` does not work | `catalog-backend-module-openapi` not installed/loaded | Check package and `backend.add(...)` |
+| Placeholders do not work with `file` location | Using Catalog `type: file` | Use URL location/integration for placeholders |
+| API Docs displays plain text | `spec.type` lacks a built-in viewer | Check type; build a custom renderer if needed |
+| Try It Out calls wrong Backstage URL | Missing API base URL in definition | Declare `servers` or `host`/`basePath`/`schemes` |
+| Catalog shows stale contract | Location not refreshed or source revision not read | Check branch/tag, refresh location, and inspect processing status |
+| Circular or unresolvable `$ref` | Wrong reference, missing file, or circular dependency | Inspect each `$ref`, file structure, and bundle output |
+| YAML parse error | Incorrect indentation or invalid block scalar | Validate YAML and check indentation |
+| API not linked to Component | Wrong EntityRef in `providesApis`/`consumesApis` | Check API kind, namespace, and name |
+| Owner not displayed | `spec.owner` does not point to a valid entity | Check Group/User in the Catalog |
 
-### 12.1. Kiểm tra nguồn đọc được
+### 12.1. Checking Source Readability
 
-Khi Catalog báo không đọc được contract:
+When the Catalog reports it cannot read a contract:
 
-1. Sao chép URL hoặc đường dẫn đang dùng trong placeholder.
-2. Xác định descriptor được nạp từ URL location hay type: file.
-3. Nếu là relative path, tính lại từ thư mục chứa catalog-info.yaml.
-4. Nếu là URL tuyệt đối, kiểm tra integration và backend.reading.allow.
-5. Xác minh backend credentials có quyền đọc repository/host.
-6. Kiểm tra file tồn tại tại đúng branch/tag/commit.
-7. Đọc Catalog processing error để biết bước nào thất bại.
+1. Copy the URL or path used in the placeholder.
+2. Determine whether the descriptor is loaded from a URL location or `type: file`.
+3. If it is a relative path, recalculate it from the directory containing `catalog-info.yaml`.
+4. If it is an absolute URL, inspect integrations and `backend.reading.allow`.
+5. Verify backend credentials have read access to the repository/host.
+6. Confirm the file exists at the exact branch/tag/commit.
+7. Read the Catalog processing error to identify which step failed.
 
-Đừng chỉ thử URL bằng trình duyệt đăng nhập cá nhân; backend có thể sử dụng credential và network route khác.
+Do not test the URL only in a personally logged-in browser; the backend may use different credentials and network routes.
 
-### 12.2. Kiểm tra nội dung definition
+### 12.2. Checking Definition Content
 
-Nếu API entity đã xuất hiện nhưng viewer không render:
+If the API entity exists but the viewer does not render:
 
-1. Kiểm tra spec.type có khớp format thực tế không.
-2. Kiểm tra spec.definition có phải chuỗi OpenAPI/AsyncAPI/GraphQL hợp lệ không.
-3. Kiểm tra API base URL trong contract.
-4. Kiểm tra các $ref và thử bundle/lint độc lập.
-5. Kiểm tra plugin @backstage/plugin-api-docs và viewer extension.
-6. Nếu dùng định dạng riêng, kiểm tra custom renderer đã đăng ký chưa.
+1. Verify `spec.type` matches the actual format.
+2. Verify `spec.definition` is a valid OpenAPI/AsyncAPI/GraphQL string.
+3. Check the API base URL in the contract.
+4. Check `$ref` links and test bundling/linting standalone.
+5. Check the `@backstage/plugin-api-docs` plugin and viewer extensions.
+6. If using a custom format, verify the custom renderer is registered.
 
-## 13. Nguyên tắc bảo mật khi đọc definition từ nguồn tham chiếu
+## 13. Security Principles When Reading Definitions from Referenced Sources
 
-API contract thường không chứa secret, nhưng quá trình backend đọc file ngoài có thể tạo rủi ro network và supply-chain.
+API contracts typically do not contain secrets, yet having the backend read external files can introduce network and supply-chain risks.
 
-- Giới hạn host và path trong backend.reading.allow.
-- Ưu tiên file trong repository đã được tổ chức kiểm soát.
-- Không cho phép URL do người dùng tùy ý cung cấp làm nguồn definition.
-- Không mở quyền đọc tới localhost, private network hoặc metadata endpoint nếu không có nhu cầu và kiểm soát cụ thể.
-- Dùng Git integration credential có quyền read tối thiểu.
-- Pin nguồn ngoài vào tag/commit bất biến khi cần audit.
-- Review thay đổi contract bằng pull request và owner approval.
-- Không nhúng API key, password, bearer token hoặc private key vào OpenAPI examples.
-- Kiểm tra $ref không trỏ tới host ngoài allowlist ngoài dự kiến.
-- Theo dõi Catalog processing errors và thay đổi nguồn tham chiếu.
+- Restrict hosts and paths in `backend.reading.allow`.
+- Prefer files in organization-controlled repositories.
+- Do not allow user-supplied arbitrary URLs as definition sources.
+- Do not open read permissions to localhost, private networks, or metadata endpoints without specific need and controls.
+- Use Git integration credentials with minimum read privileges.
+- Pin external sources to immutable tags/commits when auditing is required.
+- Review contract changes via pull requests and owner approvals.
+- Never embed API keys, passwords, bearer tokens, or private keys in OpenAPI examples.
+- Verify `$ref` links do not unexpectedly point to hosts outside the allowlist.
+- Monitor Catalog processing errors and changes to referenced sources.
 
-Allowlist host/path và chặn truy cập các vùng mạng nhạy cảm giúp giảm rủi ro Server-Side Request Forgery (SSRF) khi Catalog nạp URL tham chiếu. backend.reading.allow là một phần của kiểm soát URL mà backend có thể đọc; không thay thế network egress policy, credential management hoặc quy trình review nguồn contract.
+Allowlisting hosts/paths and blocking access to sensitive network ranges helps mitigate Server-Side Request Forgery (SSRF) risks when the Catalog fetches referenced URLs. `backend.reading.allow` is one layer of control over which URLs the backend can read; it does not replace network egress policies, credential management, or contract source review workflows.
 
-## 14. Quy trình đề xuất cho DEVOPS_BACKSTAGE
+## 14. Recommended Workflow for DEVOPS_BACKSTAGE
 
-Một quy trình quản lý API definition có thể triển khai như sau:
+An API definition management workflow can be implemented as follows:
 
 ~~~mermaid
 flowchart TD
-    A["API owner cập nhật contract"] --> B["Chọn inline hoặc file reference"]
+    A["API owner updates contract"] --> B["Choose inline or file reference"]
     B --> C["Validate YAML / OpenAPI / AsyncAPI"]
-    C --> D{"Contract hợp lệ?"}
-    D -->|Không| E["Sửa lỗi và chạy lại CI"]
+    C --> D{"Contract valid?"}
+    D -->|No| E["Fix errors and re-run CI"]
     E --> C
-    D -->|Có| F["Pull request review"]
+    D -->|Yes| F["Pull request review"]
     F --> G["Merge source revision"]
-    G --> H["Catalog ingest và resolve placeholder"]
-    H --> I{"Processing thành công?"}
-    I -->|Không| J["Kiểm tra path, allowlist, integration và $ref"]
+    G --> H["Catalog ingests and resolves placeholders"]
+    H --> I{"Processing succeeded?"}
+    I -->|No| J["Check path, allowlist, integration, and $ref"]
     J --> H
-    I -->|Có| K["API entity được cập nhật"]
-    K --> L["API Docs viewer và Component relations"]
-    L --> M["Consumer kiểm tra contract"]
+    I -->|Yes| K["API entity updated"]
+    K --> L["API Docs viewer and Component relations"]
+    L --> M["Consumers inspect contract"]
 ~~~
 
-Các trách nhiệm:
+Responsibilities:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| API owner | Duy trì contract, version và changelog |
-| Component owner | Khai báo API được cung cấp/tiêu thụ |
-| Platform Engineering | Cấu hình Catalog, integration và placeholder modules |
-| API governance | Định nghĩa taxonomy, lint rules và compatibility policy |
-| Consumer team | Review contract và kiểm tra thay đổi ảnh hưởng tích hợp |
+| API owner | Maintain contract, version, and changelog |
+| Component owner | Declare provided/consumed APIs |
+| Platform Engineering | Configure Catalog, integrations, and placeholder modules |
+| API governance | Define taxonomy, lint rules, and compatibility policies |
+| Consumer team | Review contracts and inspect integration-impacting changes |
 
-### 14.1. Checklist phát hành
+### 14.1. Release Checklist
 
-- [ ] API entity có owner và lifecycle rõ ràng.
-- [ ] Chọn inline hoặc external reference theo kích thước và cấu trúc contract.
-- [ ] spec.type đúng với định dạng.
-- [ ] spec.definition được resolve thành string hợp lệ.
-- [ ] Relative path hoặc absolute URL đã được kiểm tra.
-- [ ] Host/path ngoài integration được allowlist tối thiểu.
-- [ ] $openapi/$asyncapi module đã được đăng ký nếu cần bundle $ref.
-- [ ] CI lint/validate contract đạt.
-- [ ] API base URL và server environment được khai báo.
-- [ ] Source revision/tag và contract version có thể truy nguyên.
-- [ ] Component relations dùng đúng API EntityRef.
-- [ ] API Docs viewer render đúng định dạng.
-- [ ] Processing errors được xử lý trước khi công bố release.
+- [ ] API entity has clear owner and lifecycle.
+- [ ] Inline or external reference selected based on contract size and structure.
+- [ ] `spec.type` matches the format.
+- [ ] `spec.definition` resolves to a valid string.
+- [ ] Relative path or absolute URL has been verified.
+- [ ] External hosts/paths outside integrations are minimally allowlisted.
+- [ ] `$openapi`/`$asyncapi` module is registered if `$ref` bundling is needed.
+- [ ] CI contract lint/validation passes.
+- [ ] API base URL and server environment are declared.
+- [ ] Source revision/tag and contract version are traceable.
+- [ ] Component relations use accurate API EntityRefs.
+- [ ] API Docs viewer renders the format accurately.
+- [ ] Processing errors are resolved before announcing the release.
 
-## 15. Bài thực hành định hướng
+## 15. Guided Practice Lab
 
-Giả sử DEVOPS_BACKSTAGE có payment-service cung cấp Payments API. Contract OpenAPI có nhiều schema dùng chung trong thư mục spec/components/.
+Suppose DEVOPS_BACKSTAGE has `payment-service` providing the Payments API. The OpenAPI contract contains shared schemas in `spec/components/`.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Tạo API entity payments-api với kind API, spec.type openapi, owner và lifecycle.
-2. Viết một phiên bản inline ngắn của spec.definition để hiểu YAML block scalar.
-3. Chuyển contract đầy đủ sang spec/openapi.yaml.
-4. Thay inline definition bằng $text: ./spec/openapi.yaml và kiểm tra Catalog đọc được.
-5. Thêm $ref tới schema trong spec/components/.
-6. Cài và đăng ký @backstage/plugin-catalog-backend-module-openapi.
-7. Đổi placeholder thành $openapi và xác minh nested $ref được resolve/bundle.
-8. Thử dùng $json với spec.definition, quan sát sai khác kiểu dữ liệu và giải thích vì sao phải dùng $text hoặc $openapi.
-9. Cấu hình backend.reading.allow cho một host contract thử nghiệm và kiểm tra trường hợp bị từ chối khi chưa allowlist.
-10. Khai báo servers với API base URL thật.
-11. Liên kết payment-service bằng providesApis và một Component khác bằng consumesApis.
-12. Chạy lint/validation trong CI và kiểm tra API Docs viewer.
-13. Cập nhật contract version, changelog và Catalog source revision.
-14. Cố ý làm sai một relative path hoặc $ref, sau đó đọc processing error và khắc phục.
+1. Create API entity `payments-api` with kind `API`, `spec.type: openapi`, owner, and lifecycle.
+2. Author a short inline version of `spec.definition` to understand YAML block scalars.
+3. Move the full contract to `spec/openapi.yaml`.
+4. Replace the inline definition with `$text: ./spec/openapi.yaml` and verify the Catalog reads it.
+5. Add a `$ref` to a schema inside `spec/components/`.
+6. Install and register `@backstage/plugin-catalog-backend-module-openapi`.
+7. Switch the placeholder to `$openapi` and verify nested `$ref` resolution/bundling.
+8. Test using `$json` with `spec.definition`, observe the data type mismatch, and explain why `$text` or `$openapi` must be used.
+9. Configure `backend.reading.allow` for a test contract host and verify the rejection case when not allowlisted.
+10. Declare `servers` with a real API base URL.
+11. Link `payment-service` using `providesApis` and another Component using `consumesApis`.
+12. Run lint/validation in CI and inspect the API Docs viewer.
+13. Update the contract version, changelog, and Catalog source revision.
+14. Intentionally break a relative path or `$ref`, then read the processing error and fix it.
 
-**Kết quả mong đợi:** người học có thể chọn cách lưu API definition phù hợp, quản lý nội dung inline hoặc từ file/URL tham chiếu, hiểu đúng $text so với $openapi/$asyncapi, cấu hình quyền đọc nguồn và duy trì API entity có thể khám phá, kiểm tra và truy nguyên trong DEVOPS_BACKSTAGE.
+**Expected Outcome:** learners can select an appropriate way to store API definitions, manage content inline or via referenced files/URLs, properly distinguish `$text` from `$openapi`/`$asyncapi`, configure source read permissions, and maintain discoverable, verifiable, and traceable API entities in DEVOPS_BACKSTAGE.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Backstage – Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/)

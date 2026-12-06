@@ -1,90 +1,90 @@
-# Giải phóng savepoint và kiểm tra hỗ trợ trong JDBC
+# Releasing Savepoints and Checking Support in JDBC
 
-Trong một giao dịch JDBC dài, ứng dụng đôi khi muốn thử một nhóm thao tác rồi **quay lại một mốc** nếu kết quả không đạt yêu cầu, trong khi vẫn giữ những thay đổi hợp lệ xảy ra trước mốc đó. JDBC cung cấp `Savepoint` để thực hiện kiểu rollback một phần này. Khi mốc không còn cần thiết, ứng dụng có thể gọi `Connection.releaseSavepoint(...)` để giải phóng nó.
+In a long JDBC transaction, an application sometimes wants to try a group of operations and **return to a checkpoint** if the result is unsatisfactory, while keeping valid changes that occurred before that checkpoint. JDBC provides `Savepoint` for this kind of partial rollback. When the checkpoint is no longer needed, the application can call `Connection.releaseSavepoint(...)` to release it.
 
-Tuy nhiên, không phải hệ quản trị cơ sở dữ liệu và JDBC driver nào cũng hỗ trợ savepoint hoặc thao tác giải phóng savepoint theo cùng cách. Vì thế, ngoài việc gọi đúng API, cần biết **kiểm tra khả năng hỗ trợ**, quản lý vòng đời savepoint và lựa chọn hành vi an toàn khi driver không hỗ trợ.
+However, not every DBMS and JDBC driver supports savepoints or releasing savepoints in the same way. Therefore, beyond calling the right APIs, you need to know how to **check support**, manage the savepoint lifecycle, and choose a safe behavior when the driver does not support it.
 
-Bài học thuộc chương **Giao dịch nâng cao** của **JDBC**. Kiến thức nền là `DataSource`, `Connection`, `PreparedStatement`, `SQLException`, `commit()` và `rollback()`; phần trọng tâm ở đây là **`releaseSavepoint` và `DatabaseMetaData.supportsSavepoints()`**. Ví dụ dùng các API JDBC chuẩn để thao tác với cơ sở dữ liệu quan hệ, không cần ORM.
+This lesson belongs to the **Advanced Transactions** chapter of **JDBC**. Prerequisite knowledge includes `DataSource`, `Connection`, `PreparedStatement`, `SQLException`, `commit()`, and `rollback()`; the focus here is **`releaseSavepoint` and `DatabaseMetaData.supportsSavepoints()`**. The examples use standard JDBC APIs against a relational database, without needing an ORM.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `rollback(savepoint)`, `releaseSavepoint(savepoint)` và `commit()`.
-- Xác định thời điểm có thể tạo, sử dụng và giải phóng một savepoint.
-- Kiểm tra khả năng hỗ trợ savepoint bằng `DatabaseMetaData` và xử lý ngoại lệ khi thực thi.
-- Viết transaction có phần thay đổi tùy chọn và giải phóng savepoint đúng thứ tự.
-- Chọn cách xử lý khi việc release không được hỗ trợ, mà vẫn bảo toàn tính nhất quán của transaction.
+- Distinguish `rollback(savepoint)`, `releaseSavepoint(savepoint)`, and `commit()`.
+- Determine when a savepoint can be created, used, and released.
+- Check savepoint support using `DatabaseMetaData` and handle exceptions at execution time.
+- Write a transaction with optional changes and release savepoints in the proper order.
+- Choose how to handle unsupported release operations while still preserving transaction consistency.
 
-## 1. Savepoint là mốc trong một giao dịch, không phải giao dịch độc lập
+## 1. A Savepoint Is a Marker Within a Transaction, Not an Independent Transaction
 
-Một `Savepoint` là điểm được ghi nhận **bên trong transaction hiện tại**. Nếu cần, `Connection.rollback(savepoint)` có thể hoàn tác những thay đổi thuộc transaction được thực hiện **sau** mốc đó, thay vì hoàn tác toàn bộ transaction.
+A `Savepoint` is a point recorded **inside the current transaction**. If needed, `Connection.rollback(savepoint)` can undo transactional changes performed **after** that marker, rather than undoing the entire transaction.
 
 ```text
 BEGIN TRANSACTION
-    INSERT đơn hàng                    (A)
+    INSERT order                       (A)
     SAVEPOINT before_note              (S)
-    INSERT ghi chú tạm                 (B)
-    Kiểm tra quy tắc nghiệp vụ
-    ROLLBACK TO SAVEPOINT before_note  (hoàn tác B, giữ A)
-    INSERT dòng hàng bắt buộc          (C)
-COMMIT                                  (lưu A và C)
+    INSERT temporary note              (B)
+    Check business rules
+    ROLLBACK TO SAVEPOINT before_note  (undo B, keep A)
+    INSERT mandatory order item        (C)
+COMMIT                                  (save A and C)
 ```
 
-Một savepoint không tạo transaction con độc lập. `rollback(savepoint)` chỉ lùi về mốc, còn **transaction bên ngoài vẫn hoạt động** và cần được `commit()` hoặc `rollback()` toàn phần. Ngay cả khi một phần đã được “chấp nhận”, lỗi ở bước sau vẫn có thể khiến toàn bộ transaction bị rollback.
+A savepoint does not create an independent sub-transaction. `rollback(savepoint)` only steps back to the marker, while **the outer transaction remains active** and must be `commit()`ted or fully `rollback()`ed. Even after part of the work has been "accepted," an error in a later step can still cause the entire transaction to roll back.
 
-Trong JDBC, các thao tác thường gặp là:
+In JDBC, common operations are:
 
 ```java
 connection.setAutoCommit(false);
 
 Savepoint checkpoint = connection.setSavepoint("before_optional_step");
-// ... các câu lệnh SQL dùng chính connection này ...
+// ... SQL statements using this same connection ...
 
-connection.rollback(checkpoint);       // Lùi về mốc, nếu cần.
-connection.releaseSavepoint(checkpoint); // Bỏ mốc khi không cần nữa.
+connection.rollback(checkpoint);         // Step back to marker, if needed.
+connection.releaseSavepoint(checkpoint); // Drop marker when no longer needed.
 
-connection.commit();                   // Kết thúc transaction thành công.
+connection.commit();                     // End transaction successfully.
 ```
 
-Đoạn mã này minh họa **thứ tự API**, chưa phải thao tác nghiệp vụ hoàn chỉnh. `rollback(checkpoint)` chỉ cần gọi khi thực sự muốn hủy thay đổi sau mốc; không bắt buộc phải rollback trước mỗi lần release.
+This snippet illustrates **API ordering**, not a complete business operation. `rollback(checkpoint)` only needs to be called when you actually want to discard changes after the marker; you do not have to roll back before every release.
 
-## 2. `releaseSavepoint` thực sự làm gì?
+## 2. What Does `releaseSavepoint` Actually Do?
 
-`Connection.releaseSavepoint(Savepoint savepoint)` yêu cầu cơ sở dữ liệu loại bỏ savepoint khỏi transaction hiện tại. Đó là thao tác **quản lý mốc giao dịch**, không phải thao tác xác nhận hay hoàn tác dữ liệu.
+`Connection.releaseSavepoint(Savepoint savepoint)` asks the database to remove the savepoint from the current transaction. It is a **transaction-marker management** operation, not an operation that confirms or undoes data.
 
-| Thao tác | Thay đổi dữ liệu sau savepoint | Trạng thái transaction | Khả năng dùng lại savepoint |
+| Operation | Data changes after savepoint | Transaction status | Savepoint reusability |
 | --- | --- | --- | --- |
-| `rollback(savepoint)` | Hoàn tác những thay đổi sau mốc theo ngữ nghĩa DB | Transaction vẫn mở | Thường còn dùng được; cần kiểm tra driver/DB khi xây dựng logic phức tạp |
-| `releaseSavepoint(savepoint)` | **Không** tự hoàn tác thay đổi | Transaction vẫn mở | Mốc đã bị giải phóng, không còn được dùng để rollback |
-| `commit()` | Xác nhận các thay đổi chưa rollback | Kết thúc transaction hiện tại | Savepoint của transaction cũ không còn hợp lệ |
-| `rollback()` | Hoàn tác toàn bộ thay đổi chưa commit | Kết thúc transaction hiện tại | Savepoint của transaction cũ không còn hợp lệ |
+| `rollback(savepoint)` | Undoes changes after the marker according to DB semantics | Transaction stays open | Usually still usable; check driver/DB when building complex logic |
+| `releaseSavepoint(savepoint)` | Does **not** automatically undo changes | Transaction stays open | Marker is released and can no longer be used for rollback |
+| `commit()` | Confirms changes not rolled back | Ends current transaction | Savepoints from the old transaction are no longer valid |
+| `rollback()` | Undoes all uncommitted changes | Ends current transaction | Savepoints from the old transaction are no longer valid |
 
-Ví dụ: nếu đã thêm một dòng ghi chú, sau đó gọi `releaseSavepoint(beforeNote)`, **dòng ghi chú vẫn nằm trong transaction**. Nếu câu lệnh thêm dòng hàng bắt buộc xảy ra lỗi và toàn bộ transaction `rollback()`, dòng ghi chú cũng bị hoàn tác. `releaseSavepoint` không làm phần dữ liệu trước hoặc sau mốc trở thành “đã commit”.
+For example, if you inserted a note row and then called `releaseSavepoint(beforeNote)`, **the note row remains in the transaction**. If a subsequent statement inserting a mandatory order item fails and the whole transaction calls `rollback()`, the note row is also undone. `releaseSavepoint` does not make data before or after the marker "committed."
 
-Hai luồng thao tác đúng về mặt ý nghĩa:
+Two semantically valid flows:
 
 ```text
-Luồng 1: giữ thay đổi tùy chọn
+Flow 1: keep optional changes
 BEGIN -> A -> SAVEPOINT S -> B -> RELEASE S -> C -> COMMIT
-Kết quả: A, B, C được lưu.
+Result: A, B, C are saved.
 
-Luồng 2: bỏ thay đổi tùy chọn
+Flow 2: discard optional changes
 BEGIN -> A -> SAVEPOINT S -> B -> ROLLBACK TO S -> RELEASE S -> C -> COMMIT
-Kết quả: A, C được lưu; B bị hoàn tác.
+Result: A, C are saved; B is undone.
 ```
 
-Trong cả hai luồng, nếu bước C thất bại và ứng dụng gọi `rollback()` toàn phần, **không có A/B/C nào của transaction được commit**, với giả định các bảng và câu lệnh đều tham gia giao dịch đúng cách.
+In both flows, if step C fails and the application calls a full `rollback()`, **none of A/B/C in the transaction are committed**, assuming all tables and statements participate properly in the transaction.
 
-### Khi nào nên giải phóng mốc?
+### When Should You Release a Marker?
 
-Giải phóng ngay sau khi đã quyết định **không còn cần quay lại mốc ấy**. Với một transaction dài có nhiều bước thử, việc giải phóng mốc không dùng nữa có thể giúp DB giảm phần trạng thái phải giữ cho savepoint. Lợi ích và cách hiện thực phụ thuộc cơ sở dữ liệu.
+Release it right after deciding you **no longer need to return to that marker**. In a long transaction with many trial steps, releasing unused markers can help the DB reduce the state it has to retain for savepoints. The benefit and implementation depend on the database.
 
-Không giải phóng savepoint nếu chương trình vẫn có thể cần `rollback(savepoint)` về chính mốc đó. Khi đã release thành công, gọi `rollback(savepoint)` hay release lại cùng đối tượng là **sử dụng mốc không còn hợp lệ** và có thể nhận `SQLException`.
+Do not release a savepoint if the program might still need to `rollback(savepoint)` to that exact marker. Once released successfully, calling `rollback(savepoint)` or releasing the same object again is **using an invalidated marker** and may throw `SQLException`.
 
-`Savepoint` không phải `AutoCloseable`; không thể quản lý bằng `try (Savepoint point = ...)`. Phải gọi `releaseSavepoint` tường minh khi muốn giải phóng sớm, hoặc để transaction kết thúc làm các mốc hết hiệu lực. `try-with-resources` vẫn dùng cho `Connection`, `PreparedStatement` và `ResultSet`.
+`Savepoint` is not `AutoCloseable`; it cannot be managed with `try (Savepoint point = ...)`. You must call `releaseSavepoint` explicitly when you want early release, or let the end of the transaction invalidate the markers. `try-with-resources` is still used for `Connection`, `PreparedStatement`, and `ResultSet`.
 
-## 3. Kiểm tra khả năng hỗ trợ bằng `DatabaseMetaData`
+## 3. Checking Support Using `DatabaseMetaData`
 
-JDBC cung cấp `DatabaseMetaData.supportsSavepoints()` để hỏi driver về khả năng sử dụng savepoint của cơ sở dữ liệu.
+JDBC provides `DatabaseMetaData.supportsSavepoints()` to ask the driver about the database's ability to use savepoints.
 
 ```java
 import java.sql.Connection;
@@ -101,9 +101,9 @@ public static boolean canUseSavepoints(DataSource dataSource)
 }
 ```
 
-`true` cho biết DB/driver **báo có hỗ trợ savepoint**; `false` nghĩa là không nên thiết kế luồng bắt buộc phải rollback một phần dựa vào savepoint trên môi trường đó. Truy vấn metadata có thể phát sinh `SQLException`, vì vậy phải xử lý cả lỗi đọc metadata.
+`true` indicates the DB/driver **reports savepoint support**; `false` means you should not design a flow that depends on partial rollback via savepoints in that environment. Querying metadata can throw `SQLException`, so metadata read errors must also be handled.
 
-Trong một thao tác transaction thực sự, nên kiểm tra trực tiếp trên **chính kết nối sẽ chạy các câu lệnh**:
+In a real transactional operation, you should check directly on **the connection that will run the statements**:
 
 ```java
 import java.sql.SQLFeatureNotSupportedException;
@@ -116,30 +116,30 @@ try (Connection connection = dataSource.getConnection()) {
 
     connection.setAutoCommit(false);
     Savepoint marker = connection.setSavepoint("my_marker");
-    // ... thực hiện thao tác trong transaction ...
+    // ... perform operations in transaction ...
     connection.releaseSavepoint(marker);
     connection.commit();
 }
 ```
 
-Đoạn này chỉ minh họa việc kiểm tra hỗ trợ và gọi API; với mã có nhiều thao tác ghi, vẫn cần khối `catch` để rollback khi thất bại (xem ví dụ hoàn chỉnh ở phần sau). Tránh chỉ kiểm tra hỗ trợ một lần trên DB phát triển rồi mặc định mọi môi trường chạy sẽ giống hệt nhau.
+This snippet only demonstrates checking support and calling the APIs; code with multiple write operations still needs a `catch` block to roll back on failure (see the complete example later). Avoid checking support once on a dev DB and assuming every runtime environment behaves identically.
 
-**Giới hạn quan trọng:** `supportsSavepoints()` không phải phép kiểm tra riêng cho **`releaseSavepoint()`**. JDBC không cung cấp một phương thức metadata chuẩn tên `supportsReleaseSavepoint()`. Một driver có thể hỗ trợ tạo và rollback về savepoint nhưng hạn chế thao tác release, hoặc báo ngoại lệ khi gọi. Vì thế, phải kiểm tra cả hành vi thật bằng integration test với đúng phiên bản DB/driver sử dụng.
+**Important limitation:** `supportsSavepoints()` is not a separate check for **`releaseSavepoint()`**. JDBC does not provide a standard metadata method named `supportsReleaseSavepoint()`. A driver may support creating and rolling back to savepoints while restricting the release operation or throwing an exception when called. Therefore, you must verify actual behavior with integration tests against the exact DB/driver version used.
 
-### Khi metadata báo không hỗ trợ
+### When Metadata Reports No Support
 
-Có hai chính sách thường gặp:
+There are two common policies:
 
-1. **Savepoint là yêu cầu bắt buộc:** dừng thao tác trước khi thực hiện DML và báo lỗi rõ ràng, như `SQLFeatureNotSupportedException`.
-2. **Savepoint chỉ là tối ưu hóa hoặc thao tác tùy chọn:** thiết kế luồng thay thế có thể chạy an toàn mà không có rollback một phần, ví dụ bỏ hẳn bước ghi thử hoặc rollback **toàn bộ** transaction nếu bước tùy chọn thất bại.
+1. **Savepoints are a mandatory requirement:** stop the operation before performing DML and report a clear error, such as `SQLFeatureNotSupportedException`.
+2. **Savepoints are only an optimization or optional operation:** design an alternative flow that can run safely without partial rollback, such as skipping the tentative write step entirely or rolling back the **entire** transaction if the optional step fails.
 
-Không được xử lý `supportsSavepoints() == false` bằng cách giả vờ `rollback(savepoint)` đã thành công. Nếu nghiệp vụ đòi khả năng hoàn tác riêng phần, việc thiếu savepoint có thể làm **thay đổi tính đúng đắn** của quy trình; cần một phương án nghiệp vụ khác hoặc một DB hỗ trợ.
+Do not handle `supportsSavepoints() == false` by pretending `rollback(savepoint)` succeeded. If business logic requires partial undo capability, lacking savepoints can **alter the correctness** of the workflow; an alternative business design or a supporting DB is needed.
 
-## 4. Ví dụ hoàn chỉnh: lưu đơn hàng, thử ghi chú và giải phóng savepoint
+## 4. Complete Example: Saving an Order, Trying a Note, and Releasing the Savepoint
 
-Giả sử ứng dụng tạo một đơn hàng và một dòng hàng bắt buộc. Ngoài ra, hệ thống thử thêm một ghi chú chưa được phê duyệt. Nếu người dùng chấp thuận, ghi chú được giữ; nếu không, ghi chú bị rollback về savepoint, còn đơn hàng và dòng hàng vẫn được ghi.
+Suppose an application creates an order and one mandatory order item. Additionally, the system attempts to add a proposed note. If accepted, the note is kept; if not, the note is rolled back to a savepoint, while the order and order item are still saved.
 
-Schema ví dụ (cú pháp thực tế có thể cần điều chỉnh theo DB):
+Example schema (actual syntax may need adjustment per DB):
 
 ```sql
 CREATE TABLE sales_order (
@@ -163,9 +163,9 @@ CREATE TABLE sales_order_item (
 );
 ```
 
-Ví dụ cố tình dùng `order_id` do tầng gọi cung cấp, để chỉ tập trung vào **savepoint** thay vì mở rộng sang vấn đề khóa tự sinh. Trong ứng dụng thực tế, `order_id` cũng có thể lấy từ `getGeneratedKeys()` trên chính kết nối đang dùng. Điều kiện tiên quyết là các bảng và engine đều hỗ trợ transaction.
+The example intentionally uses an `order_id` supplied by the caller to focus solely on **savepoints** without expanding into auto-generated key handling. In a real application, `order_id` could also come from `getGeneratedKeys()` on the same connection. A prerequisite is that the tables and storage engine support transactions.
 
-Tệp minh họa `OrderWithOptionalNoteWriter.java` (Java 17 trở lên):
+Example file `OrderWithOptionalNoteWriter.java` (Java 17+):
 
 ```java
 import java.sql.Connection;
@@ -207,20 +207,20 @@ public final class OrderWithOptionalNoteWriter {
                 if (proposedNote != null && !proposedNote.isBlank()) {
                     Savepoint beforeNote = connection.setSavepoint("before_note");
 
-                    // Thử ghi chú bên trong cùng transaction.
+                    // Try inserting the note inside the same transaction.
                     insertNote(connection, orderId, proposedNote);
 
                     if (!acceptNote) {
-                        // Chỉ bỏ ghi chú; giữ INSERT đơn hàng trước mốc.
+                        // Discard only the note; keep the order INSERT before the marker.
                         connection.rollback(beforeNote);
                     }
 
-                    // Mốc không còn cần dùng nữa; hành vi fail-fast nếu
-                    // driver không hỗ trợ release được phân tích bên dưới.
+                    // Marker no longer needed; fail-fast behavior if
+                    // the driver does not support release is analyzed below.
                     connection.releaseSavepoint(beforeNote);
                 }
 
-                // Bước bắt buộc sau release vẫn thuộc cùng transaction.
+                // Mandatory step after release still belongs to the same transaction.
                 insertRequiredItem(connection, orderId, productId);
                 connection.commit();
             } catch (SQLException | RuntimeException failure) {
@@ -283,146 +283,146 @@ public final class OrderWithOptionalNoteWriter {
 }
 ```
 
-Một lời gọi minh họa:
+Illustrative calls:
 
 ```java
 OrderWithOptionalNoteWriter writer =
         new OrderWithOptionalNoteWriter(dataSource);
 
-// Ghi chú được ghi tạm, sau đó hủy; đơn hàng và dòng hàng vẫn commit.
-writer.create(501L, 42L, 1001L, "Gói quà", false);
+// Note is tentatively written, then canceled; order and item still commit.
+writer.create(501L, 42L, 1001L, "Gift wrap", false);
 
-// Ghi chú được ghi và giữ, toàn bộ được commit cùng nhau.
-writer.create(502L, 42L, 1002L, "Giao sau 18 giờ", true);
+// Note is written and kept; everything commits together.
+writer.create(502L, 42L, 1002L, "Deliver after 6 PM", true);
 ```
 
-Tình huống dùng cờ `acceptNote` chỉ để minh họa rõ hai nhánh **giữ** và **hủy** một thay đổi đã thử trong cùng transaction. Trong nghiệp vụ thực tế, quyết định này có thể đến từ quy tắc kiểm tra sau một bước ghi thử hoặc kết quả xử lý trong transaction; không nhất thiết luôn cần ghi rồi rollback nếu đã biết từ đầu rằng sẽ bỏ ghi chú.
+Using the `acceptNote` flag is solely to clearly demonstrate the two branches of **keeping** and **discarding** a tentative change within the same transaction. In real business workflows, this decision might come from validation rules after a trial write or processing results inside the transaction; you do not always need to write and then roll back if you already know up front that the note will be omitted.
 
-### Đọc đường đi của dữ liệu
+### Reading the Data Path
 
-| Bước | `acceptNote = false` | `acceptNote = true` |
+| Step | `acceptNote = false` | `acceptNote = true` |
 | --- | --- | --- |
-| `insertOrder` | Thêm cha | Thêm cha |
-| `setSavepoint("before_note")` | Tạo mốc sau khi có cha | Tạo mốc sau khi có cha |
-| `insertNote` | Thêm ghi chú tạm | Thêm ghi chú |
-| `rollback(beforeNote)` | **Có**: bỏ ghi chú | Không gọi |
-| `releaseSavepoint(beforeNote)` | Giải phóng mốc đã dùng | Giải phóng mốc không còn cần |
-| `insertRequiredItem` | Thêm dòng hàng bắt buộc | Thêm dòng hàng bắt buộc |
-| `commit()` | Lưu cha + dòng hàng | Lưu cha + ghi chú + dòng hàng |
+| `insertOrder` | Insert parent | Insert parent |
+| `setSavepoint("before_note")` | Create marker after parent | Create marker after parent |
+| `insertNote` | Insert tentative note | Insert note |
+| `rollback(beforeNote)` | **Yes**: discard note | Not called |
+| `releaseSavepoint(beforeNote)` | Release used marker | Release unneeded marker |
+| `insertRequiredItem` | Insert mandatory item | Insert mandatory item |
+| `commit()` | Save parent + item | Save parent + note + item |
 
-Điểm mấu chốt: trong hai trường hợp, `releaseSavepoint` đều **không phải commit**. Nếu `insertRequiredItem` thất bại, khối `catch` vẫn gọi `rollback()` **toàn phần**, kể cả khi đã giải phóng mốc.
+Key point: in both cases, `releaseSavepoint` is **not a commit**. If `insertRequiredItem` fails, the `catch` block still calls a **full** `rollback()`, even though the marker was already released.
 
-Ví dụ chọn chính sách **fail-fast** khi lệnh `releaseSavepoint` không được hỗ trợ: một `SQLException` từ release sẽ dẫn tới rollback toàn bộ. Chính sách này có tính bảo thủ và phù hợp khi ứng dụng chưa kiểm chứng cách driver xử lý tình huống đó. Nếu cơ sở dữ liệu đã được xác minh là hỗ trợ savepoint nhưng không có thao tác release an toàn, có thể chọn phương án bỏ lời gọi release và để mốc hết hiệu lực khi transaction kết thúc (phần 6).
+The example chooses a **fail-fast** policy when `releaseSavepoint` is unsupported: an `SQLException` from release triggers a full rollback. This policy is conservative and appropriate when the application has not verified how the driver handles that situation. If the database is verified to support savepoints but lacks a safe release operation, you can choose to omit the release call and let the marker expire when the transaction ends (section 6).
 
-## 5. Vòng đời savepoint và các lỗi sử dụng phổ biến
+## 5. Savepoint Lifecycle and Common Usage Errors
 
-Một savepoint chỉ có ý nghĩa trên **`Connection` và transaction đã tạo ra nó**. `Savepoint` không phải một mã định danh có thể lấy từ kết nối A rồi sử dụng trên kết nối B.
+A savepoint is meaningful only on the **`Connection` and transaction that created it**. `Savepoint` is not an identifier you can obtain from connection A and use on connection B.
 
-| Tình huống | Hệ quả hoặc cách xử lý |
+| Situation | Consequence or how to handle |
 | --- | --- |
-| `setSavepoint()` khi `autoCommit = true` | Không phải ngữ cảnh hợp lệ cho savepoint theo JDBC; có thể nhận `SQLException` |
-| Gọi `rollback(point)` sau `releaseSavepoint(point)` | Mốc đã bị giải phóng; không được dựa vào nó để quay lại |
-| Gọi `releaseSavepoint(point)` hai lần | Lần thứ hai tham chiếu mốc không còn hợp lệ |
-| Gọi `rollback(point)` bằng `Savepoint` của kết nối khác | Sai quyền sở hữu mốc, có thể nhận `SQLException` |
-| Dùng mốc cũ sau `commit()` hoặc `rollback()` toàn phần | Giao dịch cũ đã kết thúc; mốc không còn hợp lệ |
-| Release mốc sớm nhưng sau đó vẫn cần quay lại nó | Mất khả năng rollback về mốc; cần chỉnh lại thời điểm release |
-| Gọi `releaseSavepoint` ở driver không hỗ trợ | Có thể phát sinh `SQLFeatureNotSupportedException` hoặc `SQLException` khác |
+| `setSavepoint()` when `autoCommit = true` | Not a valid context for a savepoint under JDBC; may receive `SQLException` |
+| Calling `rollback(point)` after `releaseSavepoint(point)` | Marker has been released; cannot rely on it to go back |
+| Calling `releaseSavepoint(point)` twice | Second call references an invalidated marker |
+| Calling `rollback(point)` with a `Savepoint` from another connection | Wrong marker ownership; may receive `SQLException` |
+| Reusing an old marker after `commit()` or full `rollback()` | Old transaction has ended; marker is no longer valid |
+| Releasing a marker early while still needing to return to it | Loses ability to roll back to the marker; adjust release timing |
+| Calling `releaseSavepoint` on an unsupported driver | May throw `SQLFeatureNotSupportedException` or another `SQLException` |
 
-### Savepoint có tên và không tên
+### Named vs. Unnamed Savepoints
 
-Hai cách tạo savepoint:
+Two ways to create a savepoint:
 
 ```java
 Savepoint anonymous = connection.setSavepoint();
 Savepoint named = connection.setSavepoint("before_note");
 ```
 
-Cả hai đều có thể truyền vào `rollback(savepoint)` và `releaseSavepoint(savepoint)`. Đối tượng có tên có thể trả tên qua `getSavepointName()`, còn đối tượng không tên có thể trả số định danh qua `getSavepointId()`. Gọi getter không tương ứng với loại savepoint có thể phát sinh `SQLException`; không dùng `getSavepointId()` với mốc có tên để tự tạo logic nghiệp vụ. Cách đặt tên và giới hạn độ dài tên phụ thuộc DB. Tên mốc nên là hằng số nội bộ dễ đọc, tránh dựng tên tùy tiện từ dữ liệu do người dùng nhập.
+Both can be passed to `rollback(savepoint)` and `releaseSavepoint(savepoint)`. A named object can return its name via `getSavepointName()`, while an unnamed object can return its numeric identifier via `getSavepointId()`. Calling the getter that does not correspond to the savepoint type may throw `SQLException`; do not use `getSavepointId()` on a named marker to invent business logic. Naming conventions and name length limits depend on the DB. Marker names should be readable internal constants; avoid dynamically constructing names from user input.
 
-### Nhiều savepoint lồng nhau
+### Multiple Nested Savepoints
 
 ```text
 BEGIN
-  thao tác A
+  operation A
   SAVEPOINT S1
-  thao tác B
+  operation B
   SAVEPOINT S2
-  thao tác C
-  ROLLBACK TO S2  -- bỏ C
+  operation C
+  ROLLBACK TO S2  -- discard C
   RELEASE S2
-  thao tác D
+  operation D
   RELEASE S1
-COMMIT             -- lưu A, B, D
+COMMIT             -- save A, B, D
 ```
 
-Đây vẫn là **một transaction**. Việc rollback về mốc trước có thể khiến các mốc tạo sau mốc đó không còn hợp lệ tùy ngữ nghĩa DB; việc release một mốc cũng có thể ảnh hưởng tới các mốc lồng bên trong theo sản phẩm. Với luồng nhiều mốc, nên thiết kế thứ tự sử dụng rõ ràng, tránh lưu giữ những đối tượng `Savepoint` đã lỗi thời và kiểm chứng trên DB đích.
+This is still **one transaction**. Rolling back to an earlier marker can invalidate markers created after it depending on DB semantics; releasing a marker can also affect inner nested markers depending on the product. For multi-marker flows, design a clear usage order, avoid holding onto stale `Savepoint` objects, and verify on the target DB.
 
-## 6. Xử lý khác biệt driver và fallback khi không release được
+## 6. Handling Driver Differences and Fallback When Release Is Unavailable
 
-Về thiết kế, việc **tạo mốc và rollback một phần** có thể là yêu cầu nghiệp vụ, còn **release sớm** chủ yếu là bước dọn trạng thái của mốc. Để hỗ trợ nhiều DB, phải tách hai yêu cầu này:
+By design, **creating markers and rolling back partially** may be a business requirement, whereas **early release** is mainly a cleanup step for marker state. To support multiple DBs, separate these two requirements:
 
-| Khả năng thực tế | Hướng xử lý |
+| Actual capability | Handling approach |
 | --- | --- |
-| Không hỗ trợ savepoint | Dừng trước DML nếu nghiệp vụ cần rollback một phần; hoặc thay đổi luồng nghiệp vụ |
-| Hỗ trợ tạo/rollback và release | Gọi `releaseSavepoint` khi mốc không còn cần |
-| Hỗ trợ tạo/rollback nhưng release không được hỗ trợ | Có thể **không gọi release** và kết thúc transaction bình thường, nếu đã xác minh hành vi an toàn trên DB/driver đó |
-| Gặp lỗi SQL không rõ nguyên nhân khi release | Xem là lỗi transaction, rollback toàn phần thay vì bỏ qua |
+| Savepoints unsupported | Stop before DML if business logic requires partial rollback; or change the business flow |
+| Both create/rollback and release supported | Call `releaseSavepoint` when the marker is no longer needed |
+| Create/rollback supported, but release unsupported | May **omit calling release** and end the transaction normally, if safe behavior is verified on that DB/driver |
+| Unknown SQL error during release | Treat as transaction error and perform full rollback rather than ignoring |
 
-Nếu việc release là tùy chọn và phiên bản driver đã được kiểm thử, ứng dụng có thể dùng cấu hình khả năng riêng để quyết định có gọi `releaseSavepoint` hay không:
+If releasing is optional and the driver version has been tested, the application can use a dedicated capability configuration to decide whether to call `releaseSavepoint`:
 
 ```java
-// Cấu hình này phải được xác minh bằng integration test cho driver/DB đích.
+// This configuration must be verified by integration tests for the target driver/DB.
 boolean releaseSupported = configuration.isReleaseSavepointSupported();
 
 Savepoint marker = connection.setSavepoint("after_required_step");
-// ... phần SQL tùy chọn và quyết định rollback về marker nếu cần ...
+// ... optional SQL part and decision to roll back to marker if needed ...
 
 if (releaseSupported) {
     connection.releaseSavepoint(marker);
 }
 
-// Dù không release, mốc vẫn hết hiệu lực khi transaction kết thúc.
+// Even without release, the marker expires when the transaction ends.
 ```
 
-`configuration` trong đoạn mã là đối tượng cấu hình minh họa do ứng dụng cung cấp, không phải API JDBC. Không có phương thức metadata JDBC tiêu chuẩn xác nhận riêng cho thao tác release, nên giá trị này phải dựa trên khả năng đã kiểm chứng của môi trường.
+`configuration` in the snippet is an illustrative application-provided configuration object, not a JDBC API. There is no standard JDBC metadata method that specifically confirms the release operation, so this value must rely on verified environment capabilities.
 
-Khi gọi API, một driver có thể ném `SQLFeatureNotSupportedException` nếu không hiện thực tính năng. Nhưng **không nên bắt mọi `SQLException` từ `releaseSavepoint` rồi tiếp tục commit**: lỗi có thể xuất phát từ transaction đã hỏng, mất kết nối hoặc đối tượng savepoint không hợp lệ. Ngay cả khi bắt riêng `SQLFeatureNotSupportedException`, chỉ nên tiếp tục nếu đã xác minh việc gọi API không làm trạng thái transaction trên server trở nên lỗi. Nếu không chắc chắn, rollback toàn phần và báo lỗi là lựa chọn an toàn.
+When calling the API, a driver might throw `SQLFeatureNotSupportedException` if it does not implement the feature. However, **do not catch every `SQLException` from `releaseSavepoint` and proceed to commit**: the error could come from a corrupted transaction, lost connection, or invalid savepoint object. Even when catching `SQLFeatureNotSupportedException` specifically, only continue if you have verified that calling the API did not put the server-side transaction into an error state. When unsure, full rollback and reporting the error is the safe choice.
 
-Ví dụ về chính sách **cần xác minh** trước khi dùng trong môi trường cụ thể:
+Example of a policy that **must be verified** before use in a specific environment:
 
 ```java
 try {
     connection.releaseSavepoint(marker);
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Chỉ tiếp tục nếu driver đã được kiểm thử:
-    // - API chưa làm transaction phía server bị lỗi;
-    // - transaction vẫn có thể commit an toàn;
-    // - để savepoint tồn tại đến cuối transaction là chấp nhận được.
+    // Only continue if the driver has been tested:
+    // - the API did not put the server-side transaction into an error state;
+    // - the transaction can still commit safely;
+    // - leaving the savepoint alive until transaction end is acceptable.
     if (!knownSafeToOmitRelease) {
         throw unsupported;
     }
 }
 ```
 
-Ở đây `knownSafeToOmitRelease` cũng là quyết định cấu hình, không phải biến JDBC cung cấp sẵn. Thường cách đơn giản và ít bất ngờ hơn là **không gọi** một thao tác đã biết driver không hỗ trợ, thay vì trông chờ ngoại lệ rồi giả định trạng thái transaction vẫn tốt.
+Here `knownSafeToOmitRelease` is also a configuration decision, not a built-in JDBC variable. Often the simpler and less surprising approach is to **not call** an operation known to be unsupported by the driver, rather than expecting an exception and assuming the transaction state remains healthy.
 
-### Khi một câu lệnh SQL tùy chọn thất bại
+### When an Optional SQL Statement Fails
 
-Điều kiện quan trọng khác: có DB (ví dụ PostgreSQL) có thể đặt transaction vào trạng thái lỗi sau một câu lệnh thất bại, cho đến khi rollback về savepoint hoặc rollback toàn phần. Nếu bước tùy chọn có thể lỗi mà nghiệp vụ muốn tiếp tục, phải chuẩn bị mốc **trước** câu lệnh và **chỉ bỏ qua những lỗi đã được xác định an toàn để phục hồi**.
+Another important condition: some DBs (for example PostgreSQL) put the transaction into an error state after a failed statement until you roll back to a savepoint or roll back the whole transaction. If an optional step can fail and the business logic wants to continue, you must prepare the marker **before** the statement and **only ignore errors known to be safe for recovery**.
 
 ```java
 Savepoint beforeOptional = connection.setSavepoint("before_optional");
 try {
-    performOptionalSql(connection);  // Có thể ném SQLException.
+    performOptionalSql(connection);  // May throw SQLException.
     connection.releaseSavepoint(beforeOptional);
 } catch (SQLException failure) {
-    // Với lỗi chưa được phân loại, xử lý fail-fast an toàn hơn:
-    // truyền lỗi ra tầng giao dịch để rollback toàn phần.
+    // For unclassified errors, fail-fast is safer:
+    // propagate the error to the transaction layer for full rollback.
     throw failure;
 }
 ```
 
-Đoạn trên minh họa **nhánh fail-fast**, không phải mẫu phục hồi lỗi: `performOptionalSql` là phương thức ứng dụng minh họa. Khi cần phục hồi một lỗi đã biết, ví dụ vi phạm một ràng buộc tùy chọn cụ thể, logic sẽ giống sau:
+The snippet above illustrates a **fail-fast branch**, not an error-recovery pattern: `performOptionalSql` is an illustrative application method. When recovering from a known error—such as violating a specific optional constraint—the logic looks like this:
 
 ```java
 Savepoint beforeOptional = connection.setSavepoint("before_optional");
@@ -430,56 +430,56 @@ try {
     insertOptionalRecord(connection);
 } catch (SQLException failure) {
     if (!isExpectedRecoverableFailure(failure)) {
-        throw failure; // Tầng ngoài rollback toàn phần.
+        throw failure; // Outer layer performs full rollback.
     }
-    connection.rollback(beforeOptional); // Khôi phục trạng thái trước bước tùy chọn.
-    // Ghi nhận nhánh bỏ qua tùy chọn ở mức nghiệp vụ.
+    connection.rollback(beforeOptional); // Restore state before the optional step.
+    // Record the skipped-optional branch at the business level.
 }
 
-connection.releaseSavepoint(beforeOptional); // Nếu driver hỗ trợ.
+connection.releaseSavepoint(beforeOptional); // If supported by driver.
 ```
 
-Hai phương thức `insertOptionalRecord` và `isExpectedRecoverableFailure` là ví dụ giao diện nội bộ của ứng dụng. `isExpectedRecoverableFailure` phải dựa trên **mã lỗi/ràng buộc cụ thể của DB và chính sách nghiệp vụ**, không được mặc định coi mọi `SQLException` là lỗi có thể bỏ qua. Nếu `rollback(beforeOptional)` thất bại, ngoại lệ cũng phải được đẩy ra để tầng ngoài thử rollback toàn phần. Nếu release thất bại, áp dụng chính sách ở trên; không im lặng bỏ qua lỗi SQL không xác định.
+Both `insertOptionalRecord` and `isExpectedRecoverableFailure` are illustrative internal application interfaces. `isExpectedRecoverableFailure` must rely on **specific DB error codes/constraints and business policy**, never treating every `SQLException` as ignorable by default. If `rollback(beforeOptional)` fails, the exception must also propagate so the outer layer attempts a full rollback. If release fails, apply the policy above; never silently ignore unknown SQL errors.
 
-## 7. Những lưu ý về giao dịch và tài nguyên
+## 7. Transaction and Resource Considerations
 
-### `releaseSavepoint` không giải phóng `Connection`
+### `releaseSavepoint` Does Not Release the `Connection`
 
-Savepoint là mốc của transaction, còn `Connection`, `PreparedStatement` và `ResultSet` là các tài nguyên JDBC riêng biệt. Release mốc **không** đóng các câu lệnh hay kết nối. Vẫn cần dùng `try-with-resources` và chỉ đóng kết nối sau khi đã kết thúc hoặc cố gắng kết thúc transaction.
+A savepoint is a transaction marker, while `Connection`, `PreparedStatement`, and `ResultSet` are separate JDBC resources. Releasing a marker **does not** close statements or connections. You still need `try-with-resources` and should only close the connection after ending or attempting to end the transaction.
 
-### Chỉ thao tác trên kết nối mình sở hữu
+### Only Operate on a Connection You Own
 
-Ví dụ `OrderWithOptionalNoteWriter.create()` tự mở kết nối, tự tắt auto-commit và chịu trách nhiệm commit/rollback. Nếu ứng dụng dùng transaction manager hoặc caller truyền kết nối đã tham gia giao dịch lớn hơn, repository **không tự ý `commit`, `rollback` toàn phần, `close` hoặc đổi `autoCommit`**. Thay vào đó, tầng sở hữu transaction quyết định ranh giới, còn hàm con có thể đặt savepoint và rollback về mốc theo hợp đồng rõ ràng.
+The `OrderWithOptionalNoteWriter.create()` example opens the connection itself, turns off auto-commit itself, and takes responsibility for commit/rollback. If the application uses a transaction manager or the caller passes a connection already participating in a larger transaction, the repository must **not arbitrarily `commit`, full `rollback`, `close`, or change `autoCommit`**. Instead, the transaction-owning layer decides the boundaries, while inner functions may create savepoints and roll back to markers under a clear contract.
 
-### Không bật `autoCommit` tùy tiện trong `finally`
+### Do Not Arbitrarily Enable `autoCommit` in `finally`
 
-Trong JDBC, đổi từ `autoCommit = false` sang `true` khi transaction đang hoạt động có thể khiến transaction bị commit. Đừng dùng `setAutoCommit(true)` vô điều kiện như một bước dọn tài nguyên nếu rollback vừa thất bại. Với connection pool, dựa vào hợp đồng quản lý và reset kết nối của pool; khi trạng thái transaction không rõ, cần coi kết nối là đáng ngờ và xử lý theo cơ chế loại bỏ kết nối hỏng của pool.
+In JDBC, switching from `autoCommit = false` to `true` while a transaction is active can cause the transaction to be committed. Do not unconditionally use `setAutoCommit(true)` as a cleanup step if rollback just failed. With a connection pool, rely on the pool's connection management and reset contract; when transaction state is unknown, treat the connection as suspect and handle it via the pool's broken-connection eviction mechanism.
 
-### Savepoint không thay đổi mức cô lập giao dịch
+### Savepoints Do Not Change the Transaction Isolation Level
 
-Savepoint không tự tăng isolation level và không thay thế khóa, điều kiện `UPDATE`, version check hoặc ràng buộc uniqueness khi có tranh chấp đồng thời. `rollback(savepoint)` có thể tác động đến khóa đã lấy sau mốc theo quy tắc từng DB, còn `releaseSavepoint` không hứa giải phóng mọi khóa hay đảm bảo tài nguyên transaction lập tức trở về mức trước đó. Nếu thao tác cần tính đúng đắn khi nhiều transaction cùng cập nhật, phải thiết kế concurrency riêng.
+A savepoint does not raise the isolation level and does not replace locks, conditional `UPDATE`s, version checks, or uniqueness constraints under concurrent contention. `rollback(savepoint)` may affect locks acquired after the marker according to each DB's rules, and `releaseSavepoint` does not promise to release all locks or immediately return transaction resources to their prior level. If an operation requires correctness while multiple transactions update concurrently, design concurrency control separately.
 
-### Không dùng savepoint để “rollback” tác động bên ngoài DB
+### Do Not Use Savepoints to "Roll Back" Effects Outside the DB
 
-Savepoint chỉ áp dụng cho thay đổi thuộc transaction của kết nối cơ sở dữ liệu hỗ trợ. Nó không thu hồi email đã gửi, file đã ghi, API bên ngoài đã gọi hoặc thông điệp đã phát tới hệ thống khác. Với thao tác xuyên nhiều hệ thống, có thể cần outbox, cơ chế bù trừ hoặc thiết kế luồng khác.
+Savepoints apply only to changes belonging to the transaction of a supporting database connection. They do not recall sent emails, written files, external API calls, or messages published to other systems. For operations spanning multiple systems, you may need an outbox, compensating actions, or another workflow design.
 
-## 8. Kiểm thử thực tế với JDBC driver
+## 8. Practical Testing with the JDBC Driver
 
-Do sự khác biệt giữa DB/driver, một bộ integration test nên xác nhận cả **hỗ trợ được báo cáo** và **hành vi thật**. Kiểm thử trên đúng loại DB, driver và kiểu bảng sẽ chạy trong môi trường triển khai.
+Because of differences across DBs/drivers, an integration test suite should verify both **reported support** and **actual behavior**. Test against the exact DB, driver, and table types that will run in deployment.
 
-| Trường hợp | Cách thử | Kết quả kỳ vọng |
+| Test case | How to test | Expected result |
 | --- | --- | --- |
-| Metadata hỗ trợ savepoint | Gọi `connection.getMetaData().supportsSavepoints()` | Trả giá trị phù hợp với môi trường kiểm thử |
-| Release khi vẫn muốn giữ thay đổi | `INSERT A` → savepoint → `INSERT B` → release → commit | Cả A và B đều tồn tại |
-| Rollback về mốc rồi release | `INSERT A` → savepoint → `INSERT B` → rollback về mốc → release → commit | A tồn tại; B không tồn tại |
-| Full rollback sau release | Thêm A/B → release → thêm C gây lỗi → full rollback | Không hàng nào thuộc transaction được commit |
-| Sử dụng savepoint đã release | Release rồi gọi `rollback(savepoint)` | Thao tác bị từ chối; không được dựa vào mốc đó nữa |
-| Không hỗ trợ savepoint | Môi trường/driver báo false hoặc không hỗ trợ API | Thao tác bắt buộc savepoint dừng an toàn trước DML |
-| Không hỗ trợ release | Cấu hình DB/driver không hiện thực release | Chọn fail-fast, hoặc bỏ release theo chính sách đã kiểm thử |
-| SQL lỗi sau mốc | Gây vi phạm ràng buộc **sau** khi đặt savepoint | Rollback đến mốc cho lỗi dự kiến; lỗi bất thường dẫn tới full rollback |
-| Commit lỗi hoặc mất kết nối | Mô phỏng lỗi tại thời điểm commit | Caller nhận lỗi; không tự khẳng định kết quả commit chắc chắn thất bại |
+| Savepoint metadata support | Call `connection.getMetaData().supportsSavepoints()` | Returns value matching the test environment |
+| Release while keeping changes | `INSERT A` → savepoint → `INSERT B` → release → commit | Both A and B exist |
+| Rollback to marker then release | `INSERT A` → savepoint → `INSERT B` → rollback to marker → release → commit | A exists; B does not exist |
+| Full rollback after release | Insert A/B → release → insert C causing error → full rollback | No rows from the transaction are committed |
+| Using a released savepoint | Release then call `rollback(savepoint)` | Operation is rejected; must not rely on that marker anymore |
+| Savepoints unsupported | Environment/driver reports false or rejects API | Operation requiring savepoints stops safely before DML |
+| Release unsupported | DB/driver config does not implement release | Choose fail-fast, or omit release per tested policy |
+| SQL error after marker | Trigger constraint violation **after** setting savepoint | Roll back to marker for expected error; unexpected error leads to full rollback |
+| Commit failure or lost connection | Simulate failure at commit time | Caller receives error; do not assert commit definitely failed |
 
-Ví dụ xác minh sau khi gọi `create(501L, 42L, 1001L, "Gói quà", false)` thành công:
+Example verification after calling `create(501L, 42L, 1001L, "Gift wrap", false)` successfully:
 
 ```sql
 SELECT * FROM sales_order WHERE order_id = 501;
@@ -487,52 +487,52 @@ SELECT * FROM sales_order_note WHERE order_id = 501;
 SELECT * FROM sales_order_item WHERE order_id = 501;
 ```
 
-Kỳ vọng có **một** hàng `sales_order`, **không có** hàng `sales_order_note` và có **một** hàng `sales_order_item`. Với `acceptNote = true`, có cả ghi chú. Nếu sau khi release mốc mà câu lệnh thêm dòng hàng gặp lỗi, kiểm tra lại qua kết nối khác để xác nhận **không** có dữ liệu nào của giao dịch vừa rollback.
+Expect **one** row in `sales_order`, **no** row in `sales_order_note`, and **one** row in `sales_order_item`. With `acceptNote = true`, the note is present as well. If the order-item insert fails after releasing the marker, query via another connection to confirm **none** of the rolled-back transaction's data exists.
 
-Trường hợp ngoại lệ tại `commit()` cần phân biệt với lỗi trong một câu lệnh thông thường. Nếu mạng mất đúng lúc commit, ứng dụng có thể không biết DB đã commit hay chưa; không tự động thử lại một thao tác tạo mới mà không có khóa nghiệp vụ hoặc cơ chế chống trùng (idempotency) phù hợp.
+Exceptions during `commit()` must be distinguished from errors in an ordinary statement. If the network drops right at commit time, the application may not know whether the DB committed; do not automatically retry a creation operation without a business key or appropriate duplicate-prevention (idempotency) mechanism.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng cần nhớ |
+| Misconception | What to remember |
 | --- | --- |
-| “Release savepoint là commit phần trước đó” | Release chỉ bỏ mốc; toàn bộ transaction vẫn có thể rollback |
-| “Release savepoint sẽ xóa các thay đổi sau mốc” | Muốn hoàn tác, gọi `rollback(savepoint)` **trước khi release** |
-| “Đã `supportsSavepoints() == true` thì release chắc chắn chạy được” | Metadata không kiểm tra riêng release; vẫn có thể lỗi theo driver/DB |
-| “Không release thì transaction tự sai” | Savepoint sẽ hết hiệu lực khi transaction kết thúc; release sớm có ích nhưng không luôn bắt buộc |
-| “Có thể lấy savepoint từ connection A và rollback trên B” | Savepoint thuộc transaction và kết nối tạo ra nó |
-| “`SQLException` nào sau savepoint cũng có thể bỏ qua” | Chỉ phục hồi những lỗi đã biết và phải rollback đúng mốc trước khi tiếp tục |
-| “Bỏ qua lỗi `releaseSavepoint` là an toàn vì đây chỉ là cleanup” | Lỗi có thể chỉ ra transaction đã hỏng; cần phân loại và xác minh |
-| “Savepoint bảo đảm mọi DB có cùng hành vi khóa và DDL” | Mỗi sản phẩm có khác biệt; chỉ dựa vào tính năng đã được thử nghiệm |
+| "Releasing a savepoint commits the preceding part" | Release only drops the marker; the entire transaction can still roll back |
+| "Releasing a savepoint deletes changes after the marker" | To undo, call `rollback(savepoint)` **before releasing** |
+| "If `supportsSavepoints() == true`, release will definitely work" | Metadata does not test release separately; it may still fail depending on driver/DB |
+| "Not releasing makes the transaction wrong" | Savepoints expire when the transaction ends; early release is useful but not always mandatory |
+| "You can take a savepoint from connection A and roll back on B" | A savepoint belongs to the transaction and connection that created it |
+| "Any `SQLException` after a savepoint can be ignored" | Only recover known errors and roll back to the proper marker before continuing |
+| "Ignoring `releaseSavepoint` errors is safe because it's just cleanup" | An error may indicate a corrupted transaction; classify and verify |
+| "Savepoints guarantee identical lock and DDL behavior on all DBs" | Products differ; rely only on tested behavior |
 
-## 10. Bài tập và câu hỏi tự kiểm tra
+## 10. Exercises and Self-Check Questions
 
-**Bài 1 — Giữ hay xóa dữ liệu.** Trong một transaction, ứng dụng thêm A, đặt savepoint S, thêm B, gọi `releaseSavepoint(S)` rồi `commit()`. B có được lưu không? Nếu bước cuối đổi thành `rollback()` toàn phần thì sao?
+**Exercise 1 — Keep or discard data.** In a transaction, the application inserts A, sets savepoint S, inserts B, calls `releaseSavepoint(S)`, and then `commit()`. Is B saved? What if the final step is changed to a full `rollback()`?
 
-**Đáp án:** Có, B được lưu nếu commit thành công. Nếu rollback toàn phần, cả A và B chưa commit đều bị hoàn tác; release không bảo vệ chúng khỏi rollback.
+**Answer:** Yes, B is saved if commit succeeds. On a full rollback, both uncommitted A and B are undone; releasing does not protect them from rollback.
 
-**Bài 2 — Thứ tự API.** Hãy sửa đoạn mã sai sau:
+**Exercise 2 — API ordering.** Fix the following incorrect snippet:
 
 ```java
 Savepoint s = connection.setSavepoint();
 insertOptionalRecord(connection);
 connection.releaseSavepoint(s);
-connection.rollback(s); // Sai: s đã được giải phóng.
+connection.rollback(s); // Wrong: s has already been released.
 ```
 
-**Gợi ý:** Nếu cần hủy phần tùy chọn, thực hiện `rollback(s)` **trước** `releaseSavepoint(s)`, hoặc không rollback nếu muốn giữ phần đó. Sau cùng vẫn cần commit hoặc rollback toàn phần.
+**Hint:** If you need to cancel the optional part, perform `rollback(s)` **before** `releaseSavepoint(s)`, or omit the rollback if you want to keep that part. Afterward, still commit or fully roll back.
 
-**Bài 3 — Hỗ trợ tính năng.** Vì sao không đủ để chỉ kiểm tra `supportsSavepoints()` nếu ứng dụng bắt buộc phải gọi `releaseSavepoint()` trên nhiều DB khác nhau?
+**Exercise 3 — Feature support.** Why is checking `supportsSavepoints()` alone insufficient if an application must call `releaseSavepoint()` across different DBs?
 
-**Đáp án:** JDBC không có cờ metadata riêng cho release; hỗ trợ tạo/rollback savepoint không tự bảo đảm release hoạt động đúng. Cần xác minh bằng integration test và có chính sách khi không hỗ trợ.
+**Answer:** JDBC has no separate metadata flag for release; supporting savepoint creation/rollback does not automatically guarantee release works properly. You must verify with integration tests and have a policy when unsupported.
 
-**Bài 4 — Nhận diện lỗi có thể phục hồi.** Một lệnh `INSERT` tùy chọn gây lỗi trùng mã theo một ràng buộc đã biết. Ứng dụng muốn giữ thao tác cha và tiếp tục. Cần thực hiện những bước nào để tiếp tục an toàn?
+**Exercise 4 — Identifying recoverable errors.** An optional `INSERT` causes a duplicate key error on a known constraint. The application wants to keep the parent operation and continue. What steps are required to proceed safely?
 
-**Gợi ý:** Đặt savepoint trước `INSERT`, phân loại đúng lỗi nghiệp vụ được phép bỏ qua, `rollback(savepoint)`, giải phóng mốc khi được hỗ trợ, rồi tiếp tục các lệnh bắt buộc. Nếu không rollback được về mốc, rollback toàn phần.
+**Hint:** Set a savepoint before the `INSERT`, accurately classify the allowed business error, `rollback(savepoint)`, release the marker if supported, then continue with mandatory statements. If rolling back to the marker fails, perform a full rollback.
 
-**Bài 5 — Không hỗ trợ savepoint.** DB báo `supportsSavepoints() == false`. Một tính năng yêu cầu hoàn tác riêng phần nhưng giữ dữ liệu trước mốc. Có nên thay bằng `rollback()` toàn phần rồi tiếp tục như thể thao tác thành công không?
+**Exercise 5 — No savepoint support.** A DB reports `supportsSavepoints() == false`. A feature requires partial undo while keeping data before the marker. Should you substitute a full `rollback()` and proceed as if the operation succeeded?
 
-**Đáp án:** Không. `rollback()` toàn phần làm mất cả phần trước mốc. Phải thay đổi luồng xử lý hoặc dùng DB/driver hỗ trợ yêu cầu, và báo lỗi khi không có phương án tương đương.
+**Answer:** No. A full `rollback()` loses the work before the marker as well. You must change the processing flow or use a DB/driver that supports the requirement, and report an error when no equivalent option exists.
 
-## Tổng kết
+## Summary
 
-Trong JDBC, `Savepoint` giúp quản lý điểm rollback một phần **bên trong** transaction. `releaseSavepoint` loại bỏ một mốc không còn cần thiết, nhưng **không commit cũng không rollback dữ liệu**. Hãy đặt savepoint sau khi đã tắt `autoCommit`, dùng `rollback(savepoint)` nếu cần hủy thay đổi sau mốc, chỉ release khi đã xong với mốc đó, và tiếp tục quản lý toàn bộ transaction bằng `commit()` hoặc `rollback()`. Dùng `DatabaseMetaData.supportsSavepoints()` để kiểm tra hỗ trợ tổng quát; vì không có phép kiểm tra chuẩn riêng cho release, cần dựa vào integration test và xử lý ngoại lệ một cách bảo thủ trên đúng DB/driver triển khai.
+In JDBC, `Savepoint` helps manage partial rollback points **inside** a transaction. `releaseSavepoint` removes a marker that is no longer needed, but **neither commits nor rolls back data**. Set savepoints after disabling `autoCommit`, use `rollback(savepoint)` when changes after the marker must be undone, release only when done with that marker, and continue managing the overall transaction with `commit()` or `rollback()`. Use `DatabaseMetaData.supportsSavepoints()` for general support checks; because there is no standard separate check for release, rely on integration tests and conservative exception handling on the exact deployment DB/driver.

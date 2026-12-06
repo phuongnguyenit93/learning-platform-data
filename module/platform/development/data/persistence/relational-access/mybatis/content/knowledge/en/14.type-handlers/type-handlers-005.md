@@ -1,14 +1,14 @@
-# EnumTypeHandler và ánh xạ enum theo tên
+# EnumTypeHandler and Mapping Enums by Name
 
-Một thuộc tính Java có kiểu enum giúp giới hạn tập giá trị hợp lệ trong mã, chẳng hạn trạng thái đơn hàng chỉ có CREATED, PAID hoặc CANCELLED. Khi lưu thuộc tính đó, ứng dụng còn phải xác định biểu diễn SQL: tên hằng enum, vị trí số thứ tự hay một mã nghiệp vụ riêng.
+A Java property of an enum type constrains the set of valid values in code, such as an order status having only `CREATED`, `PAID`, or `CANCELLED`. When storing that property, the application must also define the SQL representation: the enum constant name, the ordinal position, or a dedicated business code.
 
-Trong chương **TypeHandler** của MYBATIS, `EnumTypeHandler` thực hiện ánh xạ enum theo tên. MyBatis vẫn cho phép chủ động viết SQL và ánh xạ tham số, kết quả về đối tượng Java; handler chịu trách nhiệm chuyển giá trị ở ranh giới JDBC theo một quy tắc xác định.
+In the **TypeHandler** chapter of MYBATIS, `EnumTypeHandler` performs enum mapping by name. MyBatis still lets you proactively write SQL and map parameters and results back to Java objects; the handler is responsible for converting values at the JDBC boundary according to a defined rule.
 
-Bài học dùng enum trạng thái đơn hàng với cột `VARCHAR`. Ví dụ SQL phù hợp PostgreSQL. Đây là ánh xạ enum Java vào cột văn bản thông thường, không sử dụng kiểu enum native riêng của PostgreSQL.
+This lesson uses an order status enum with a `VARCHAR` column. The SQL examples fit PostgreSQL. This maps a Java enum to a standard text column rather than using PostgreSQL's native enum type.
 
-## 1. Hợp đồng của EnumTypeHandler
+## 1. Contract of EnumTypeHandler
 
-Với enum:
+With the enum:
 
 ```java
 public enum OrderStatus {
@@ -18,30 +18,30 @@ public enum OrderStatus {
 }
 ```
 
-quy tắc chính là:
+the main rule is:
 
 ```text
-Chiều ghi:
-OrderStatus.PAID → tên "PAID" → tham số JDBC → cột SQL
+Write direction:
+OrderStatus.PAID → name "PAID" → JDBC parameter → SQL column
 
-Chiều đọc:
-Chuỗi "PAID" từ JDBC → OrderStatus.PAID → thuộc tính Java
+Read direction:
+String "PAID" from JDBC → OrderStatus.PAID → Java property
 ```
 
-Ở chiều ghi, handler dùng `Enum.name()`. Ở chiều đọc giá trị khác NULL, nó chọn hằng tương ứng theo tên thông qua quy tắc của `Enum.valueOf`.
+In the write direction, the handler uses `Enum.name()`. In the read direction for non-NULL values, it picks the corresponding constant by name through `Enum.valueOf` semantics.
 
-| Giá trị Java | Dữ liệu văn bản tương ứng |
+| Java Value | Corresponding Text Data |
 |---|---|
 | `OrderStatus.CREATED` | `CREATED` |
 | `OrderStatus.PAID` | `PAID` |
 | `OrderStatus.CANCELLED` | `CANCELLED` |
-| NULL | SQL NULL khi binding và schema cho phép |
+| NULL | SQL NULL when binding and schema permit |
 
-Handler cần biết lớp enum cụ thể. Chuỗi PAID không tự xác định được nó thuộc OrderStatus hay một enum khác cũng có hằng PAID.
+The handler needs to know the concrete enum class. The string `PAID` does not by itself identify whether it belongs to `OrderStatus` or another enum that also has a `PAID` constant.
 
-## 2. name(), toString(), nhãn hiển thị và mã nghiệp vụ
+## 2. name(), toString(), Display Labels, and Business Codes
 
-Một enum có thể chứa nhãn hiển thị:
+An enum can carry a display label:
 
 ```java
 package example.orders;
@@ -68,7 +68,7 @@ public enum OrderStatus {
 }
 ```
 
-Với `OrderStatus.PAID`:
+With `OrderStatus.PAID`:
 
 ```java
 OrderStatus status = OrderStatus.PAID;
@@ -78,17 +78,17 @@ System.out.println(status.getLabel()); // Đã thanh toán
 System.out.println(status.toString()); // Đã thanh toán
 ```
 
-`EnumTypeHandler` vẫn lưu PAID. Việc override toString không đổi quy tắc của handler này.
+`EnumTypeHandler` still stores `PAID`. Overriding `toString` does not change this handler's rule.
 
-Tương tự, thêm một trường `code`, một annotation phục vụ JSON hoặc một nhãn đa ngôn ngữ không tự làm EnumTypeHandler dùng các giá trị đó. Handler đang ánh xạ tên hằng Java.
+Similarly, adding a `code` field, a JSON annotation, or a multilingual label does not automatically make `EnumTypeHandler` use those values. The handler maps the Java constant name.
 
-Điều này giúp đổi nhãn hiển thị mà không phải đổi chuỗi trạng thái đã lưu. Nhưng nếu chính tên hằng được đổi, đó lại là thay đổi hợp đồng lưu trữ.
+This allows changing display labels without changing stored status strings. However, if the constant name itself is changed, that alters the storage contract.
 
-## 3. Khi nào MyBatis chọn handler này?
+## 3. When Does MyBatis Select This Handler?
 
-`EnumTypeHandler` là handler mặc định thông thường cho enum trong MyBatis khi không có cấu hình khác thay thế quy tắc cho kiểu liên quan.
+`EnumTypeHandler` is the typical default handler for enums in MyBatis when no other configuration replaces the rule for the relevant type.
 
-Ví dụ có thể khai báo lựa chọn mặc định rõ ràng trong cấu hình:
+For example, the default choice can be explicitly declared in configuration:
 
 ```xml
 <settings>
@@ -97,19 +97,19 @@ Ví dụ có thể khai báo lựa chọn mặc định rõ ràng trong cấu h�
 </settings>
 ```
 
-Không cần đăng ký một instance thủ công cho từng lần gọi mapper. MyBatis có thể xác định enum cụ thể từ kiểu thuộc tính, kiểu kết quả hoặc cấu hình javaType để tạo và sử dụng handler phù hợp.
+You do not need to manually register an instance for every mapper call. MyBatis can determine the concrete enum from the property type, result type, or `javaType` configuration to instantiate and use the appropriate handler.
 
-Tuy nhiên, ứng dụng có thể:
+However, the application can:
 
-- Đổi defaultEnumTypeHandler.
-- Đăng ký handler cho một enum cụ thể.
-- Chỉ định typeHandler trên một parameter mapping hoặc result mapping.
+- Change `defaultEnumTypeHandler`.
+- Register a handler for a specific enum.
+- Specify `typeHandler` on a parameter mapping or result mapping.
 
-Vì vậy, chỉ nhìn tên thuộc tính là status chưa đủ để khẳng định nó đang được lưu theo name(). Cần kiểm tra kiểu Java và phạm vi cấu hình thực sự áp dụng.
+Therefore, merely seeing a property named `status` is not enough to assert it is stored by `name()`. You must check the Java type and the effective configuration scope.
 
-## 4. Chọn cột SQL phù hợp
+## 4. Choosing an Appropriate SQL Column
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE order_record (
@@ -127,13 +127,13 @@ VALUES
     (1002, 1, NULL, 120000.00);
 ```
 
-Cột status cố ý cho phép NULL để quan sát hành vi đọc/ghi của handler. Trong PostgreSQL, ràng buộc CHECK trên không thay thế NOT NULL. Nếu nghiệp vụ bắt buộc trạng thái, cần khai báo NOT NULL và validation tương ứng.
+The `status` column intentionally allows NULL so we can observe the handler's read/write behavior. In PostgreSQL, the `CHECK` constraint above does not replace `NOT NULL`. If business rules require a status, declare `NOT NULL` and apply corresponding validation.
 
-Độ dài cột cần chứa được các tên enum hợp lệ. Một hằng mới có tên dài hơn không tự mở rộng VARCHAR của bảng.
+The column length must accommodate all valid enum names. A new constant with a longer name does not automatically expand the table's `VARCHAR`.
 
-Ràng buộc CHECK bảo vệ tập chuỗi được lưu bởi các đường ghi dữ liệu, nhưng nó vẫn phải được cập nhật phối hợp nếu tập trạng thái thay đổi. Java enum và ràng buộc SQL là hai định nghĩa cần cùng phản ánh hợp đồng nghiệp vụ.
+The `CHECK` constraint protects the set of strings written across write paths, yet it still must be updated in coordination if the status set changes. The Java enum and the SQL constraint are two definitions that must reflect the same business contract.
 
-## 5. Đối tượng Java và mapper
+## 5. Java Objects and Mapper
 
 ### 5.1. OrderRecord
 
@@ -182,7 +182,7 @@ public class OrderRecord {
 }
 ```
 
-Kiểu status là `OrderStatus`, không phải String. Điều này cung cấp kiểu Java cụ thể để MyBatis chọn handler và để tầng gọi sử dụng enum sau khi đọc.
+The type of `status` is `OrderStatus`, not `String`. This gives MyBatis a concrete Java type to select the handler and lets the calling layer work with the enum after reading.
 
 ### 5.2. Interface
 
@@ -213,9 +213,9 @@ public interface OrderRecordMapper {
 }
 ```
 
-Ví dụ cho phép tìm những bản ghi status NULL bằng cách truyền NULL vào findByStatus. Đây là chính sách của statement được khai báo phía dưới, không phải một quy tắc tự có của enum handler.
+The example allows finding records with NULL status by passing NULL into `findByStatus`. This is a policy of the statement declared below, not an inherent rule of the enum handler.
 
-## 6. XML mapper khi dùng mặc định ánh xạ tên
+## 6. XML Mapper Using Default Name Mapping
 
 ```xml
 <mapper namespace="example.orders.OrderRecordMapper">
@@ -272,15 +272,15 @@ Ví dụ cho phép tìm những bản ghi status NULL bằng cách truyền NULL
 </mapper>
 ```
 
-Với cấu hình defaultEnumTypeHandler là EnumTypeHandler và không có handler khác ghi đè OrderStatus, các tham số enum và kết quả enum được chuyển theo tên.
+With `defaultEnumTypeHandler` configured as `EnumTypeHandler` and no other handler overriding `OrderStatus`, enum parameters and enum results are converted by name.
 
-ResultMap khai báo javaType để đích enum rõ ràng. Ở bean đơn giản, MyBatis thường có thể suy ra từ thuộc tính status; khai báo tường minh hữu ích cho việc đọc và đối chiếu hợp đồng.
+The `resultMap` declares `javaType` to make the target enum explicit. On simple beans, MyBatis can often infer it from the `status` property; explicit declaration helps when reading and verifying the contract.
 
-Trong các phương thức nhiều tham số, javaType trên placeholder thể hiện rõ kiểu enum của tham số có tên. Giá trị SQL vẫn được bind qua `#{...}`.
+In multi-parameter methods, `javaType` on the placeholder makes the named parameter's enum type clear. SQL values are still bound via `#{...}`.
 
-## 7. Ghi và đọc lại một enum
+## 7. Writing and Reading Back an Enum
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã cấu hình, đăng ký mapper và enum của ví dụ:
+The following snippet assumes `SqlSessionFactory sqlSessionFactory` is already configured with the lesson's mapper and enum registered:
 
 ```java
 OrderRecord input = new OrderRecord();
@@ -295,7 +295,7 @@ try (org.apache.ibatis.session.SqlSession session =
     int affectedRows = mapper.insert(input);
 
     if (affectedRows != 1) {
-        throw new IllegalStateException("Không thêm được đơn hàng");
+        throw new IllegalStateException("Could not insert order");
     }
     session.commit();
 }
@@ -306,7 +306,7 @@ try (org.apache.ibatis.session.SqlSession session =
     OrderRecord stored = mapper.findById(1L, 2001L);
 
     if (stored == null) {
-        throw new IllegalStateException("Không tìm thấy đơn đã lưu");
+        throw new IllegalStateException("Saved order not found");
     }
 
     System.out.println(stored.getStatus() == OrderStatus.PAID);
@@ -315,7 +315,7 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Kết quả mong muốn:
+Expected output:
 
 ```text
 true
@@ -323,7 +323,7 @@ PAID
 Đã thanh toán
 ```
 
-Một truy vấn SQL trực tiếp:
+A direct SQL query:
 
 ```sql
 SELECT status
@@ -331,71 +331,71 @@ FROM order_record
 WHERE order_id = 2001;
 ```
 
-sẽ thấy PAID. Nếu log Java in `stored.getStatus()` và nhận nhãn tiếng Việt do toString, điều đó không có nghĩa cơ sở dữ liệu đã lưu nhãn ấy.
+will show `PAID`. If Java logs `stored.getStatus()` and prints the Vietnamese label due to `toString`, that does not mean the database stored that label.
 
-Nếu dùng MyBatis-Spring trong Spring Boot, giao dịch thường do dịch vụ Spring quản lý thay cho SqlSession thủ công. Quy tắc chuyển enum không thay đổi chỉ vì ranh giới giao dịch được quản lý bằng cách khác.
+When using MyBatis-Spring in Spring Boot, transactions are usually managed by Spring services instead of manual `SqlSession` calls. The enum conversion rules do not change merely because transaction boundaries are managed differently.
 
-## 8. NULL là một trạng thái riêng
+## 8. NULL Is a Distinct State
 
-Với bản ghi 1002, JDBC đọc status là SQL NULL. EnumTypeHandler trả giá trị Java NULL thay vì gọi Enum.valueOf với một chuỗi tên.
+For record 1002, JDBC reads `status` as SQL NULL. `EnumTypeHandler` returns Java `null` instead of calling `Enum.valueOf` with a name string.
 
-Ở chiều ghi tham số NULL, cơ chế TypeHandler của MyBatis và JDBC xử lý binding NULL; `jdbcType=VARCHAR` làm rõ loại cột trong placeholder của ví dụ. Cột có cho phép NULL hay không vẫn do schema và nghiệp vụ quyết định.
+In the NULL parameter write direction, MyBatis's TypeHandler mechanism and JDBC handle NULL binding; `jdbcType=VARCHAR` clarifies the column type on the example's placeholder. Whether the column allows NULL is still decided by the schema and business logic.
 
-Handler không tự đổi NULL thành CREATED, UNKNOWN hay hằng đầu tiên của enum.
+The handler does not automatically turn NULL into `CREATED`, `UNKNOWN`, or the first enum constant.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-Không có bản ghi theo ID
-    → findById trả đối tượng kết quả NULL trong truy vấn thông thường này.
+No record matching the ID
+    → findById returns a null result object in this ordinary query.
 
-Có bản ghi, cột status NULL
-    → có OrderRecord, thuộc tính status NULL.
+Record exists, status column is NULL
+    → returns an OrderRecord with a null status property.
 ```
 
-Trong điều kiện tìm kiếm, bind NULL vào `status = ?` không tự biến thành `status IS NULL`. Vì vậy findByStatus của ví dụ đã chọn nhánh SQL IS NULL riêng.
+In search conditions, binding NULL into `status = ?` does not turn into `status IS NULL`. That is why `findByStatus` in the example chose a separate `IS NULL` SQL branch.
 
-Ở UPDATE, `SET status = ?` với tham số NULL có ý nghĩa gán NULL nếu cột cho phép. Ý nghĩa đó khác phép so sánh trong WHERE.
+In `UPDATE`, `SET status = ?` with a NULL parameter means assigning NULL if the column permits it. That meaning differs from equality comparisons in `WHERE`.
 
-## 9. Tên enum phải khớp chính xác
+## 9. Enum Names Must Match Exactly
 
-Quy tắc đọc theo tên có tính nghiêm ngặt:
+Reading by name is strict:
 
-| Chuỗi từ cột SQL | Với enum của bài |
+| String from SQL Column | With This Lesson's Enum |
 |---|---|
-| `PAID` | Đọc thành OrderStatus.PAID |
-| `paid` | Không phải tên hằng đã khai báo |
-| ` PAID ` | Có khoảng trắng, không khớp nguyên tên |
-| `Đã thanh toán` | Là nhãn, không phải name() |
-| Chuỗi rỗng | Không có hằng tên rỗng |
-| `REFUNDED` | Chưa có hằng tương ứng |
-| SQL NULL | Đọc thành Java NULL |
+| `PAID` | Read as `OrderStatus.PAID` |
+| `paid` | Not the declared constant name |
+| ` PAID ` | Contains whitespace, does not match exact name |
+| `Đã thanh toán` | Is the label, not `name()` |
+| Empty string | No constant has an empty name |
+| `REFUNDED` | No corresponding constant exists |
+| SQL NULL | Read as Java `null` |
 
-EnumTypeHandler không tự trim, đổi chữ hoa/thường hoặc dịch nhãn. Collation của phép so sánh SQL không tự thay đổi quy tắc Enum.valueOf trong Java.
+`EnumTypeHandler` does not automatically trim, change case, or translate labels. SQL comparison collation does not alter `Enum.valueOf` rules in Java.
 
-Nếu hệ thống cũ lưu các mã theo quy ước khác, cần một quá trình chuẩn hóa dữ liệu hoặc handler có hợp đồng chuyển đổi phù hợp. Không đổi tên cột hoặc alias để hy vọng sửa một mã enum không khớp.
+If a legacy system stores codes under a different convention, you need either data normalization or a handler with an explicit conversion contract. Do not rename columns or aliases hoping to fix a mismatched enum code.
 
-## 10. Giá trị không biết gây lỗi, không tự chọn mặc định
+## 10. Unknown Values Fail Rather Than Picking a Default
 
-Nếu một cột văn bản legacy chứa REFUNDED nhưng enum chỉ có ba hằng trong bài, quá trình đọc sẽ không tìm được hằng tương ứng. Tầng gọi có thể nhận một ngoại lệ đọc/chuyển đổi được MyBatis hoặc framework bao lại, với nguyên nhân liên quan tới tên enum không tồn tại.
+If a legacy text column contains `REFUNDED` while the enum only has the three constants in this lesson, reading cannot locate a matching constant. The calling layer may receive a read/conversion exception wrapped by MyBatis or the framework, with a root cause pointing to the missing enum constant.
 
-Một thông báo nguyên nhân có thể có dạng:
+A cause message may look like:
 
 ```text
 No enum constant example.orders.OrderStatus.REFUNDED
 ```
 
-Tên và lớp ngoại lệ bao ngoài phụ thuộc đường thực thi. Điều cần giữ là mapper không tự trả NULL hoặc chọn CREATED cho giá trị không biết.
+The exact outer exception class and name depend on the execution path. What matters is that the mapper does not silently return NULL or pick `CREATED` for an unknown value.
 
-Trong một truy vấn danh sách, một hàng có trạng thái không đọc được có thể làm cả lời gọi thất bại. Không coi những phần tử trước đó như một danh sách kết quả hoàn chỉnh đã được mapper chấp nhận.
+In a list query, a single row with an unreadable status can fail the entire call. Do not treat earlier elements as a complete, mapper-accepted result list.
 
-Schema chính của bài có CHECK nên không cho ghi REFUNDED trực tiếp khi chưa thay ràng buộc. Những ví dụ dữ liệu sai này áp dụng khi có dữ liệu legacy, cột chưa được ràng buộc hoặc cấu hình/ràng buộc đã thay đổi khác với enum của phiên bản ứng dụng đang đọc.
+The lesson's main schema has a `CHECK` constraint so `REFUNDED` cannot be inserted directly without altering the constraint. These invalid-data examples apply when dealing with legacy data, unconstrained columns, or constraints/configurations that changed relative to the application version reading them.
 
-Thêm hằng UNKNOWN cũng không làm mọi mã lạ tự chuyển thành UNKNOWN. EnumTypeHandler chỉ chọn UNKNOWN khi chuỗi đọc về đúng là UNKNOWN và hằng ấy thực sự tồn tại.
+Adding an `UNKNOWN` constant does not automatically map every unfamiliar code to `UNKNOWN`. `EnumTypeHandler` only selects `UNKNOWN` when the string read back is literally `UNKNOWN` and that constant actually exists.
 
-## 11. Chỉ định EnumTypeHandler cho một enum cụ thể
+## 11. Assigning EnumTypeHandler to a Specific Enum
 
-Có thể đăng ký theo kiểu Java trong cấu hình:
+You can register by Java type in configuration:
 
 ```xml
 <typeHandlers>
@@ -404,15 +404,15 @@ Có thể đăng ký theo kiểu Java trong cấu hình:
 </typeHandlers>
 ```
 
-MyBatis dùng lớp OrderStatus cụ thể để tạo handler thích hợp. Không cần tự viết một subclass chỉ để lặp lại quy tắc name()/valueOf cho enum này.
+MyBatis uses the concrete `OrderStatus` class to instantiate the appropriate handler. There is no need to write a subclass merely to repeat `name()`/`valueOf` for this enum.
 
-Cách đăng ký này có ý nghĩa khi ứng dụng có nhiều chiến lược enum và muốn chọn theo kiểu. Nó cần được đặt trong đúng Configuration/SqlSessionFactory phục vụ mapper.
+This registration makes sense when the application mixes multiple enum strategies and wants to choose per type. It must be placed in the right `Configuration`/`SqlSessionFactory` serving the mapper.
 
-Một handler đăng ký cho enum khác không tự áp dụng sang OrderStatus chỉ vì hai enum có cùng tên hằng. Lớp Java cụ thể vẫn là một phần của hợp đồng chuyển đổi.
+A handler registered for another enum does not automatically apply to `OrderStatus` just because the two enums share constant names. The concrete Java class remains part of the conversion contract.
 
-## 12. Chọn handler cục bộ trên kết quả và tham số
+## 12. Selecting a Handler Locally on Results and Parameters
 
-Trong một ứng dụng có mặc định enum khác, có thể chỉ định rõ trên mapping:
+In an application with a different enum default, you can specify it explicitly on the mapping:
 
 ```xml
 <result property="status"
@@ -422,126 +422,126 @@ Trong một ứng dụng có mặc định enum khác, có thể chỉ định r
         typeHandler="org.apache.ibatis.type.EnumTypeHandler"/>
 ```
 
-Phía tham số có thể viết:
+On the parameter side, you can write:
 
 ```xml
 #{status,javaType=example.orders.OrderStatus,jdbcType=VARCHAR,typeHandler=org.apache.ibatis.type.EnumTypeHandler}
 ```
 
-Đây là những phương án cấu hình thay thế hoặc bổ sung có chủ đích cho vị trí tương ứng. Không cần thêm mọi cách đăng ký vào cùng một ứng dụng chỉ để làm mapping trông đầy đủ hơn.
+These are intentional alternative or supplemental configuration options for the corresponding positions. There is no need to add every registration style to the same application just to make mappings look thorough.
 
-Điều quan trọng là giữ nhất quán cả hai chiều:
+The key is keeping both directions consistent:
 
 ```text
-Handler ghi chọn biểu diễn theo tên
+Write handler chooses name-based representation
     ↔
-Handler đọc hiểu cùng biểu diễn theo tên
+Read handler understands the same name-based representation
 ```
 
-Nếu chỉ ép resultMap đọc theo tên nhưng tham số ghi vẫn dùng một handler ordinal hoặc mã riêng, dữ liệu có thể được lưu bằng biểu diễn mà chiều đọc không hiểu.
+If you only force `resultMap` to read by name while write parameters still use an ordinal handler or custom code, data may be stored in a representation the read side cannot interpret.
 
-| Phạm vi lựa chọn | Điều cần kiểm tra |
+| Selection Scope | What to Check |
 |---|---|
-| Mặc định enum của cấu hình | Có đăng ký cụ thể hoặc lựa chọn cục bộ ghi đè không |
-| Handler cho OrderStatus | Tất cả mapper dùng enum này có cùng mong muốn không |
-| Handler trên result mapping | Những cột hoặc projection nào dùng cấu hình đó |
-| Handler trên parameter mapping | INSERT, UPDATE và điều kiện tìm đều ghi/bind theo cách nào |
+| Config enum default | Do specific registrations or local choices override it? |
+| Handler for `OrderStatus` | Do all mappers using this enum share the same expectation? |
+| Handler on result mapping | Which columns or projections use that configuration? |
+| Handler on parameter mapping | How do INSERT, UPDATE, and search criteria write/bind values? |
 
-## 13. EnumTypeHandler, ordinal và mã ổn định là các hợp đồng khác nhau
+## 13. EnumTypeHandler, Ordinal, and Stable Codes Are Different Contracts
 
-| Chiến lược | Biểu diễn ví dụ | Ảnh hưởng cần biết |
+| Strategy | Example Representation | Implications to Know |
 |---|---|---|
-| EnumTypeHandler | `PAID` | Tên hằng trở thành dữ liệu lưu trữ |
-| EnumOrdinalTypeHandler | Một số theo vị trí enum | Thay đổi thứ tự hoặc chèn hằng có thể làm thay đổi ý nghĩa số |
-| Handler dùng mã riêng | Ví dụ `P` hoặc `PAYMENT_DONE` | Cần quy tắc chuyển mã và xử lý giá trị không biết |
+| `EnumTypeHandler` | `PAID` | Constant name becomes the stored data |
+| `EnumOrdinalTypeHandler` | Number by enum position | Reordering or inserting constants can change numeric meaning |
+| Custom-code handler | E.g. `P` or `PAYMENT_DONE` | Requires code-conversion rules and unknown-value handling |
 
-Đổi vị trí PAID trong khai báo enum không làm chuỗi name() đổi. Đây là một đặc tính hữu ích của ánh xạ theo tên.
+Changing the position of `PAID` in the enum declaration does not change `name()`. This is a useful property of name-based mapping.
 
-Nhưng đổi tên PAID thành SETTLED làm chuỗi cần đọc/ghi đổi. Tính ổn định trước thay đổi thứ tự không có nghĩa ổn định trước mọi refactor.
+However, renaming `PAID` to `SETTLED` changes the string read and written. Stability against reordering does not mean stability against every refactor.
 
-Nếu hệ thống cần một mã lưu trữ độc lập tên hằng Java, cần mô hình mã riêng và handler phù hợp. Thêm getter `getCode()` vào enum không làm EnumTypeHandler tự chuyển sang dùng getter đó.
+If the system needs a storage code independent of Java constant names, it needs a dedicated code model and appropriate handler. Adding a `getCode()` getter to the enum does not make `EnumTypeHandler` switch to calling that getter.
 
-## 14. Thay đổi enum là thay đổi hợp đồng dữ liệu
+## 14. Changing an Enum Is a Data Contract Change
 
-### Thêm một hằng
+### Adding a constant
 
-Phiên bản mới có thể đọc các tên cũ và thêm tên mới. Nhưng phiên bản cũ chưa biết hằng mới có thể lỗi nếu đọc dữ liệu do phiên bản mới ghi.
+Newer versions can read old names and add the new name. However, older versions unaware of the new constant may fail if they read data written by the newer version.
 
-Khi có nhiều phiên bản ứng dụng chạy song song, cần phối hợp khả năng đọc trước khi cho phép ghi tên mới. Ràng buộc CHECK, quy tắc nghiệp vụ và các hệ thống đọc dữ liệu khác cũng cần được xem cùng thay đổi.
+When multiple application versions run concurrently, coordinate read readiness before allowing writes of the new name. `CHECK` constraints, business rules, and other data consumers must also be reviewed alongside the change.
 
-### Đổi tên một hằng
+### Renaming a constant
 
-Đổi CREATED thành NEW trong Java không tự cập nhật các hàng chứa CREATED. Một refactor được IDE xử lý trong source không phải migration dữ liệu.
+Renaming `CREATED` to `NEW` in Java does not update rows containing `CREATED`. An IDE refactor in source code is not a data migration.
 
-Một lộ trình có thể cần:
+A rollout path may require:
 
-1. Thiết kế giai đoạn đọc tương thích với biểu diễn cũ và mới nếu có yêu cầu triển khai liên tục.
-2. Cập nhật các ràng buộc và đường ghi theo kế hoạch.
-3. Chuyển đổi dữ liệu đã lưu.
-4. Kiểm tra các consumer còn đọc tên cũ trước khi kết thúc giai đoạn tương thích.
+1. Designing a read-compatibility phase handling both old and new representations if rolling deployment is required.
+2. Updating constraints and write paths as planned.
+3. Migrating stored data.
+4. Checking consumers still reading old names before ending the compatibility phase.
 
-Nếu cần chấp nhận đồng thời hai tên khác nhau như cùng một trạng thái, quy tắc name()/valueOf mặc định có thể chưa đủ; cần chiến lược chuyển đổi có chủ đích.
+If two different names must simultaneously map to the same status, default `name()`/`valueOf` rules may be insufficient; an intentional conversion strategy is needed.
 
-### Xóa một hằng
+### Removing a constant
 
-Xóa CANCELLED trong Java khi bảng vẫn có dữ liệu CANCELLED tạo ra giá trị không biết với phiên bản mới. Cần giải quyết dữ liệu và ý nghĩa lịch sử trước khi bỏ khả năng đọc.
+Removing `CANCELLED` in Java while the table still contains `CANCELLED` rows turns those into unknown values for the new version. Resolve historical data and semantics before dropping read support.
 
-### Đổi nhãn hiển thị
+### Changing display labels
 
-Đổi “Đã thanh toán” sang một nhãn khác không làm chuỗi PAID đổi nếu handler vẫn dùng name(). Không cần migration trạng thái chỉ vì nhãn giao diện được đổi.
+Changing `"Đã thanh toán"` to another label does not alter the string `PAID` as long as the handler still uses `name()`. No status data migration is needed merely because a UI label changes.
 
-## 15. Lưu ý khi tham số không còn là enum có kiểu
+## 15. Note When Parameters Are No Longer Typed Enums
 
-Với bean OrderRecord, getter status có kiểu OrderStatus. Nhưng một map thô có thể chứa:
+With the `OrderRecord` bean, the `status` getter has type `OrderStatus`. A raw map, however, might contain:
 
 ```java
 map.put("status", "PAID");
 ```
 
-Giá trị đó là String, không phải OrderStatus.PAID. Đừng mặc định MyBatis sẽ tự coi mọi chuỗi có tên giống enum là một instance enum trước khi binding.
+That value is a `String`, not `OrderStatus.PAID`. Do not assume MyBatis automatically treats every string matching an enum name as an enum instance before binding.
 
-Nên chuyển dữ liệu đầu vào sang kiểu Java phù hợp tại ranh giới dịch vụ và xử lý lỗi mã không hợp lệ ở đó. Nếu mapper dùng map vì một lý do cụ thể, kiểu giá trị, javaType và handler phải cùng tương thích.
+Convert input data to the proper Java type at the service boundary and handle invalid code errors there. If a mapper uses a map for a specific reason, the value type, `javaType`, and handler must all be compatible.
 
-Việc ép javaType thành enum trong XML không làm một String bất kỳ trở thành một enum nghiệp vụ hợp lệ trong mọi đường thực thi. Khai báo không đúng với giá trị thực tế còn có thể gây lỗi gán hoặc chuyển kiểu.
+Forcing `javaType` to an enum in XML does not turn an arbitrary `String` into a valid business enum across every execution path. Declaring a type that disagrees with the actual runtime value can even cause assignment or type-conversion errors.
 
-## 16. Cột enum native cần được đánh giá riêng
+## 16. Native Enum Columns Must Be Evaluated Separately
 
-Ví dụ trong bài dùng VARCHAR, nên biểu diễn chuỗi enum đi qua binding ký tự phù hợp.
+The lesson's example uses `VARCHAR`, so the enum string goes through standard character binding.
 
-Một kiểu enum native của cơ sở dữ liệu có thể có tên kiểu, quy tắc ép kiểu và cơ chế JDBC riêng. Chỉ vì nhãn native cũng là PAID không có nghĩa cùng một placeholder VARCHAR luôn được cơ sở dữ liệu chấp nhận ở mọi phép gán hoặc so sánh.
+A database's native enum type can have its own type name, casting rules, and JDBC mechanism. Just because a native enum label is also `PAID` does not mean the same `VARCHAR` placeholder is always accepted by the database in every assignment or comparison.
 
-Khi chọn kiểu native, cần đánh giá SQL, JDBC driver và handler hoặc phép cast phù hợp. Không sao chép ví dụ VARCHAR rồi kết luận mọi loại cột có chữ enum đều dùng cùng một cấu hình không cần thay đổi.
+When choosing a native type, evaluate SQL, the JDBC driver, and the appropriate handler or cast. Do not copy a `VARCHAR` example and conclude that every column with "enum" in its name uses the same configuration unchanged.
 
-Các annotation của một công nghệ persistence khác cũng không tự quyết định TypeHandler của MyBatis. Hợp đồng thực sự nằm ở mapper và cấu hình MyBatis đang được sử dụng.
+Annotations from another persistence technology do not determine MyBatis's `TypeHandler` either. The actual contract lies in the active MyBatis mappers and configuration.
 
-## 17. Những lỗi thường gặp
+## 17. Common Pitfalls
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Bảng lưu PAID nhưng log in nhãn tiếng Việt | Log đang gọi toString trong khi handler ghi name() |
-| Đọc chuỗi paid bị lỗi | Giá trị có khớp đúng tên và cách viết hoa/thường của enum không |
-| Đọc tên có khoảng trắng bị lỗi | Dữ liệu có cần được chuẩn hóa trước khi dùng handler nghiêm ngặt không |
-| Thêm UNKNOWN nhưng mã mới vẫn lỗi | Có đang mong một nhánh fallback mà EnumTypeHandler không cung cấp không |
-| Ghi được nhưng đọc lại lỗi | Hai chiều có dùng cùng biểu diễn tên/ordinal/mã riêng không |
-| Đổi nhãn giao diện nhưng tưởng phải đổi dữ liệu | Có đang nhầm label hoặc toString với name() không |
-| Đổi tên hằng rồi dữ liệu cũ không đọc được | Chưa có migration hoặc chiến lược tương thích |
-| Handler không được chọn như dự tính | Kiểu Java thực tế, defaultEnumTypeHandler và các đăng ký cục bộ |
-| NULL bị xem như trạng thái CREATED | Có giá trị khởi tạo hoặc quy tắc ứng dụng khác ngoài handler không |
-| Điều kiện status bằng NULL không tìm thấy hàng | SQL đang dùng phép bằng thay vì IS NULL cho nhánh đó |
+| Table stores `PAID` yet logs print Vietnamese label | Logging calls `toString` while the handler writes `name()` |
+| Reading string `paid` fails | Does the value match the exact enum name and casing? |
+| Reading name with whitespace fails | Does data need normalization before using a strict handler? |
+| Added `UNKNOWN` yet unfamiliar codes still fail | Are you expecting a fallback branch that `EnumTypeHandler` does not provide? |
+| Write succeeds yet read-back fails | Do both directions use the same name/ordinal/custom-code representation? |
+| Changed UI label and thought data had to migrate | Are you confusing `label` or `toString` with `name()`? |
+| Renamed constant and old data fails to read | Missing migration or compatibility strategy |
+| Handler not selected as expected | Actual Java type, `defaultEnumTypeHandler`, and local registrations |
+| NULL treated as `CREATED` | Is there a default initialization or app rule outside the handler? |
+| Condition `status` equals NULL finds no rows | Does SQL use equality instead of `IS NULL` for that branch? |
 
-Khi chẩn đoán, nên đối chiếu chuỗi thật trong cột, lớp enum của giá trị đích và handler thực sự áp dụng. Một thuộc tính tên status có thể có nhiều kiểu hoặc quy tắc trong những mapper khác nhau.
+When diagnosing, reconcile the actual string in the column, the target enum class, and the handler actually applied. A property named `status` may have different types or rules across different mappers.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-Với schema và mapper của bài:
+Using the lesson's schema and mapper:
 
-1. Insert một đơn PAID, đọc lại bằng session mới và đối chiếu name(), label, toString cùng chuỗi lưu trong bảng.
-2. Đọc bản ghi status NULL, phân biệt đối tượng có thuộc tính NULL với việc không có bản ghi theo ID.
-3. Tìm các đơn PAID và các đơn status NULL bằng findByStatus; chỉ ra vì sao nhánh SQL khác nhau.
-4. Override nhãn hoặc toString của enum và xác định phần hợp đồng lưu trữ vẫn giữ nguyên.
-5. Trong một tập dữ liệu thực hành riêng cho phép giá trị legacy, phân tích chuỗi sai tên hoặc khác chữ hoa/thường và đường lỗi khi đọc.
-6. So sánh đổi thứ tự hằng với đổi tên hằng khi dùng ánh xạ theo name().
-7. Thiết kế cấu hình chỉ một enum dùng EnumTypeHandler trong khi ứng dụng có mặc định khác, bảo đảm cả parameter và result mapping nhất quán.
-8. Lập một kế hoạch thêm trạng thái mới khi phiên bản cũ và mới có thể cùng đọc bảng trong giai đoạn triển khai.
+1. Insert a `PAID` order, read it back in a new session, and compare `name()`, `label`, `toString`, and the string stored in the table.
+2. Read the record with NULL `status`, distinguishing an object with a NULL property from having no record matching the ID.
+3. Query for `PAID` orders and NULL-status orders using `findByStatus`; explain why the SQL branches differ.
+4. Override the enum's label or `toString` and verify which part of the storage contract remains unchanged.
+5. In a separate practice dataset allowing legacy values, analyze a misspelled or differently cased string and the resulting read failure path.
+6. Compare reordering constants versus renaming constants when using `name()`-based mapping.
+7. Design a configuration where only one enum uses `EnumTypeHandler` while the application uses a different default, ensuring parameter and result mappings stay consistent.
+8. Draft a plan for adding a new status when old and new versions can concurrently read the table during rollout.
 
-EnumTypeHandler phù hợp khi tên hằng Java được chọn làm biểu diễn lưu trữ ổn định và dữ liệu tuân thủ đúng tên đó. Khi kiểu Java, cột ký tự, cấu hình handler và vòng đời thay đổi enum cùng giữ một hợp đồng, MyBatis có thể chuyển enum qua JDBC một cách rõ ràng và nhất quán.
+`EnumTypeHandler` fits when Java constant names are chosen as a stable storage representation and data strictly adheres to those names. When Java types, character columns, handler configuration, and enum evolution lifecycles follow a single contract, MyBatis converts enums across JDBC cleanly and consistently.

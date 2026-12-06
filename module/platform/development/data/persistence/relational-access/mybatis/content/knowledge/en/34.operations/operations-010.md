@@ -1,96 +1,96 @@
-# Bảo vệ dữ liệu thật khi tái hiện lỗi và đo tải
+# Protecting Real Data When Reproducing Bugs and Load Testing
 
-Một bản sao database thật có thể giúp tái hiện lỗi nhanh, nhưng cũng đưa tên, email, giao dịch, token hoặc nội dung người dùng sang môi trường có cách truy cập và lưu giữ khác. Log SQL, heap dump, trace và báo cáo tải còn có thể tạo thêm nhiều bản sao mà nhóm phát triển không nhận ra.
+A real database copy can reproduce a bug quickly, yet also moves names, emails, transactions, tokens, or user content into environments with different access controls and retention rules. SQL logs, heap dumps, traces, and load reports can create even more copies without the development team realizing it.
 
-Bài học thuộc chương **Vận hành** của module **MYBATIS**. Mục tiêu là giữ đủ đặc tính để tái hiện lỗi binding, SQL động, `resultMap`, TypeHandler, giao dịch và hiệu năng, đồng thời giảm dữ liệu thật được đưa vào phép thử. Một phép thử tốt cần đúng kỹ thuật và có vòng đời dữ liệu rõ ràng.
+This lesson belongs to the **Operations** chapter of the **MYBATIS** module. The goal is to preserve enough characteristics to reproduce binding bugs, dynamic SQL, `resultMap`s, TypeHandlers, transactions, and performance behavior while minimizing real data brought into tests. A sound test must be technically accurate and have a clear data lifecycle.
 
-## 1. Bắt đầu từ điều cần tái hiện, không từ bản sao toàn bộ
+## 1. Start from What Needs Reproducing, Not a Full Copy
 
-Trước khi lấy dữ liệu, mô tả giả thuyết:
+Before pulling data, state the hypothesis:
 
-| Vấn đề | Đặc tính thường cần giữ | Thường không cần |
+| Issue | Characteristics Usually Needed | Usually Not Needed |
 | --- | --- | --- |
-| Sai tên tham số/property | Chữ ký mapper, cấu trúc object, nhánh SQL | Danh tính thật của người dùng |
-| TypeHandler lỗi với một giá trị | Kiểu, định dạng và đặc tính gây lỗi | Toàn bộ hồ sơ chứa giá trị đó |
-| Vi phạm unique/khóa ngoại | Quan hệ và constraint liên quan | Toàn bộ bảng nghiệp vụ |
-| N+1 | Số đối tượng và cardinality quan hệ | Nội dung cá nhân thật |
-| Kế hoạch thực thi xấu | Quy mô, phân bố, độ chọn lọc, kiểu bind | Danh tính gốc nếu có thể thay đúng đặc tính |
-| Lỗi batch/giao dịch | Thứ tự thao tác, ranh giới flush/commit, điều kiện cạnh tranh | Payload ngoài phần tham gia lỗi |
+| Wrong parameter/property name | Mapper signature, object structure, SQL branches | Real user identities |
+| TypeHandler failure on a value | Type, format, and triggering characteristics | Entire profile containing that value |
+| Unique/foreign key violation | Relevant relationships and constraints | Entire business tables |
+| N+1 | Object counts and relationship cardinality | Real personal content |
+| Bad execution plan | Scale, distribution, selectivity, bind types | Original identities if replaceable with matching traits |
+| Batch/transaction bug | Operation order, flush/commit boundaries, race conditions | Payloads outside the failing slice |
 
-Nếu lỗi `#{userName}` trong khi Java chỉ có `name`, dữ liệu giả thường đã đủ. Nếu lỗi phụ thuộc một chuỗi Unicode hoặc JSON đặc biệt, có thể dựng một giá trị tương đương tối thiểu thay vì sao chép toàn bộ bản ghi.
+If `#{userName}` fails while Java only has `name`, dummy data usually suffices. If the bug depends on a particular Unicode string or JSON structure, construct a minimal equivalent value rather than copying the entire record.
 
-Chỉ tăng độ giống dữ liệu khi phép thử tối thiểu chưa tái hiện được hiện tượng và có bằng chứng đặc tính nào còn thiếu.
+Only increase data fidelity when minimal tests fail to reproduce the symptom and there is evidence of which missing trait matters.
 
-## 2. Thứ tự lựa chọn dữ liệu
+## 2. Order of Data Selection
 
-Một thứ tự thực hành hợp lý:
+A practical order:
 
-1. Fixture tổng hợp nhỏ cho tính đúng.
-2. Dữ liệu tổng hợp theo phân bố cho hiệu năng.
-3. Mẫu đã được biến đổi/giảm thiểu từ dữ liệu thật khi đặc tính khó mô phỏng.
-4. Dữ liệu thật trong môi trường được thiết kế phù hợp khi vẫn có nhu cầu cụ thể chưa giải quyết được.
+1. Small synthetic fixtures for correctness.
+2. Distribution-matched synthetic data for performance.
+3. Transformed/minimized samples from real data when traits are hard to simulate.
+4. Real data in an appropriately designed environment only when specific unresolved needs remain.
 
-Không phải mọi phép ẩn danh đều loại bỏ khả năng nhận diện. Thay tên nhưng giữ ngày sinh, vị trí, nội dung tự do và lịch sử giao dịch có thể vẫn làm một người dễ nhận ra.
+Not every anonymization removes identifiability. Replacing names while keeping dates of birth, locations, free-form text, and transaction histories can still make an individual recognizable.
 
-Cũng không coi read replica là môi trường test chỉ vì nó không phải primary. Nó vẫn có thể chứa toàn bộ dữ liệu thật, chịu tải nghiệp vụ và cung cấp truy cập nhạy cảm.
+Nor should a read replica be treated as a test environment merely because it is not the primary. It still holds full real data, serves business workloads, and exposes sensitive access.
 
-## 3. Phân loại dữ liệu và nơi nó có thể xuất hiện
+## 3. Classify Data and Where It Can Surface
 
-Dữ liệu cần xem xét không chỉ nằm ở các cột có tên rõ như `password` hoặc `email`.
+Data requiring attention does not live solely in obviously named columns like `password` or `email`.
 
-| Nơi | Ví dụ cần kiểm tra |
+| Location | Examples to Inspect |
 | --- | --- |
-| Bảng và cột có cấu trúc | Thông tin cá nhân, tài khoản, dữ liệu tài chính |
-| JSON/văn bản tự do | Token, địa chỉ, nội dung trao đổi, dữ liệu nhúng |
-| URL/header | Credential, session id, query parameter |
-| SQL log/exception | Giá trị bind, chi tiết hàng vi phạm constraint |
-| Trace/metric label | Id người dùng, SQL literal, payload |
-| Dump/snapshot | Heap, core dump, bản sao ổ đĩa, backup |
-| Artifact kiểm thử | Tệp CSV, ảnh chụp, báo cáo, kết quả xuất |
-| Cache/hàng đợi | Đối tượng đã serialize, message hoặc key có dữ liệu |
+| Structured tables and columns | Personal details, accounts, financial data |
+| JSON/free-form text | Tokens, addresses, message contents, embedded payloads |
+| URLs/headers | Credentials, session IDs, query parameters |
+| SQL logs/exceptions | Bind values, details of constraint-violating rows |
+| Trace/metric labels | User IDs, SQL literals, payloads |
+| Dumps/snapshots | Heap dumps, core dumps, disk copies, backups |
+| Test artifacts | CSV files, screenshots, reports, exports |
+| Caches/queues | Serialized objects, messages, or keys carrying data |
 
-Một lỗi JDBC có thể đưa giá trị dữ liệu vào thông báo dù SQL đang dùng placeholder. Vì vậy, tắt log tham số chưa chắc đã xử lý mọi đường phát tán.
+A JDBC error can embed data values into exception messages even when SQL uses placeholders. Thus, disabling parameter logging alone does not close all leakage paths.
 
-Cần lập danh mục các đầu ra của phép thử, không chỉ nơi nạp dữ liệu đầu vào.
+Inventory test outputs as well, not only input data loads.
 
-## 4. Biến đổi dữ liệu phải giữ hợp đồng kỹ thuật cần kiểm tra
+## 4. Data Transformation Must Preserve Technical Contracts Under Test
 
-Nếu thay mọi email bằng cùng một chuỗi, unique constraint có thể lỗi hàng loạt. Nếu đặt mọi tenant cùng số bản ghi, bài thử có thể mất dữ liệu lệch vốn gây kế hoạch xấu. Nếu xóa hết quan hệ con, bài thử N+1 sẽ không còn đại diện.
+Replacing every email with the same string can cause widespread unique constraint failures. Giving every tenant the same row count can lose the data skew causing bad execution plans. Dropping child relationships renders an N+1 test unrepresentative.
 
-Các đặc tính cần quyết định giữ hoặc thay:
+Characteristics to explicitly decide whether to preserve or replace:
 
-- Kiểu cột, giới hạn độ dài và miền giá trị.
-- Tính duy nhất và quan hệ khóa ngoại.
-- Tenant và ranh giới quyền truy cập.
-- Tỷ lệ null, chuỗi rỗng và giá trị biên.
-- Cardinality quan hệ và độ lệch dữ liệu.
-- Thứ tự, khoảng thời gian và tương quan giữa cột.
-- Độ rộng hàng, payload lớn và phân bố kích thước.
-- Unicode, collation và quy tắc so sánh liên quan lỗi.
+- Column types, length limits, and value domains.
+- Uniqueness and foreign key relationships.
+- Tenant and access-control boundaries.
+- Null rates, empty strings, and boundary values.
+- Relationship cardinality and data skew.
+- Ordering, time ranges, and cross-column correlations.
+- Row width, large payloads, and size distributions.
+- Unicode, collation, and comparison rules relevant to the bug.
 
-Biến đổi có chủ đích nghĩa là ghi rõ đặc tính nào được bảo toàn. Không gọi một bộ dữ liệu “giống production” chỉ vì có cùng số hàng.
+Intentional transformation means documenting which traits are preserved. Do not call a dataset "production-like" merely because it has the same row count.
 
-## 5. Giữ liên kết nhưng không dùng lại danh tính gốc
+## 5. Preserve Links Without Reusing Original Identities
 
-Khi thay id, cùng một thực thể được tham chiếu ở nhiều bảng cần được ánh xạ nhất quán.
+When replacing IDs, the same entity referenced across multiple tables must map consistently.
 
 ```text
-customer.id gốc
-  -> customer.id thay thế
-  -> purchase_order.customer_id thay thế tương ứng
+original customer.id
+  -> replacement customer.id
+  -> matching replacement purchase_order.customer_id
 ```
 
-Nếu id chỉ duy nhất trong tenant, khóa của phép ánh xạ phải xét tenant cùng id. Không trộn hai khách hàng khác tenant vì cùng số id.
+If IDs are unique only within a tenant, the mapping key must include tenant alongside ID. Do not merge two customers from different tenants just because they share the same numeric ID.
 
-Các cách có thể dùng gồm tạo id tổng hợp và bảng ánh xạ được quản lý, tokenization hoặc hàm có khóa phù hợp nhu cầu. Việc chọn cách nào phụ thuộc có cần đảo ngược, cần liên kết qua tập dữ liệu nào và ai được quyền giữ bí mật/ánh xạ.
+Approaches include generating synthetic IDs with a managed mapping table, tokenization, or keyed functions suited to the need. Which to choose depends on whether reversal is needed, which datasets require cross-linking, and who may hold secrets/mappings.
 
-Không mặc định hash không khóa của email hoặc số điện thoại là ẩn danh an toàn. Miền giá trị có thể đoán được, và các giá trị phổ biến có thể bị dò. Một cơ chế có khóa vẫn cần quản lý khóa, phạm vi sử dụng và rủi ro liên kết; nó không tự biến mọi thuộc tính còn lại thành không nhạy cảm.
+Do not assume an unkeyed hash of email or phone number is safe anonymization. Input domains can be guessable, and common values can be probed. Keyed mechanisms still require key management, usage scoping, and linkability controls; they do not automatically make all remaining attributes non-sensitive.
 
-Nếu dùng ánh xạ ổn định cho test, giới hạn phạm vi ổn định theo mục đích. Giữ cùng token trên quá nhiều bộ dữ liệu có thể làm tăng khả năng liên kết thông tin ngoài nhu cầu kiểm thử.
+If using deterministic mapping for tests, limit the scope of determinism to the specific purpose. Reusing the same tokens across too many datasets increases cross-dataset linkability beyond testing needs.
 
-## 6. Dữ liệu tổng hợp cần mô tả workload
+## 6. Synthetic Data Must Describe the Workload
 
-Một cấu hình fixture minh họa:
+An illustrative fixture configuration:
 
 ```yaml
 datasetId: order-search-synthetic-v1
@@ -105,184 +105,184 @@ shape:
   largePayloadCases: included
 ```
 
-Đây là mô tả cho công cụ tạo dữ liệu của ứng dụng, không phải cấu hình có sẵn của MyBatis. Cần định nghĩa cụ thể các giá trị như `skewed`, `varied` hoặc tỷ lệ theo bài thử; các từ này không tự tạo phân bố.
+This describes an application data generator, not a built-in MyBatis configuration. Define concrete values for terms like `skewed`, `varied`, or ratios per test; those words do not generate distributions on their own.
 
-Seed và phiên bản generator giúp tái tạo bộ dữ liệu. Manifest nên ghi thêm schema/migration, số hàng thực tế, các bất biến và phạm vi phép thử mà bộ dữ liệu hỗ trợ.
+Seeds and generator versions make datasets reproducible. A manifest should also record schema/migration version, actual row counts, invariants, and which test scopes the dataset supports.
 
-Ví dụ danh tính giả có thể dùng email ở tên miền dành cho ví dụ như `user-000001@example.invalid`. Không sinh địa chỉ email hoặc số điện thoại ngẫu nhiên rồi giả định chúng không thuộc người thật. Với tích hợp gửi tin/thanh toán, dùng giá trị và cơ chế sandbox mà hệ thống đó hỗ trợ.
+For synthetic identities, use example-reserved domains like `user-000001@example.invalid`. Do not generate random email addresses or phone numbers assuming they do not belong to real people. For messaging/payment integrations, use sandbox values and mechanisms supported by those systems.
 
-Thông tin cần thể hiện lỗi có thể được tổng hợp mà vẫn đủ phức tạp: tên Unicode, chuỗi dài, ký tự escape, JSON lồng nhau hoặc giá trị số sát giới hạn. Không cần gắn chúng với một hồ sơ thật.
+Data needed to expose bugs can be synthesized with full complexity: Unicode names, long strings, escape characters, nested JSON, or numeric edge values. They do not need to be attached to a real profile.
 
-## 7. Trích mẫu từ dữ liệu thật khi có nhu cầu cụ thể
+## 7. Extract Samples from Real Data Only for Specific Needs
 
-Nếu cần một mẫu có nguồn thật, hãy xác định trước:
+If a sample from real data is necessary, define upfront:
 
-- Những bảng/cột và khoảng thời gian thực sự cần.
-- Quan hệ nào phải giữ để mẫu hợp lệ.
-- Dữ liệu nào phải biến đổi hoặc loại bỏ.
-- Môi trường đích, người có quyền và thời gian giữ.
-- Manifest và cách xác nhận phép biến đổi đã hoàn tất.
+- Exact tables/columns and time range actually required.
+- Which relationships must stay intact for sample validity.
+- Which data must be transformed or dropped.
+- Target environment, authorized users, and retention window.
+- Manifest and verification checks confirming transformations completed.
 
-Không lấy toàn bộ rồi dự định “sẽ che sau” nếu dữ liệu thô đã đi qua máy cá nhân, thư mục chia sẻ hoặc log không được quản lý.
+Do not pull everything intending to "mask it later" if raw data passes through personal laptops, shared folders, or unmanaged logs.
 
-Mẫu cần bao phủ dữ liệu gây lỗi nhưng không làm rộng phạm vi tùy tiện. Với lỗi JOIN, lấy các thực thể và quan hệ liên quan có thể đủ; với vấn đề thống kê/kế hoạch, mẫu nhỏ có thể không giữ tính đại diện, khi đó nên cân nhắc tổng hợp thêm khối lượng và phân bố.
+Samples should cover triggering data without arbitrary scope creep. For a JOIN bug, extracting involved entities and relationships may suffice; for statistics/plan issues, small samples may lose representativeness, in which case synthesizing volume and distribution should be considered.
 
-Sau biến đổi, kiểm tra constraint, quan hệ và số lượng. Đồng thời kiểm tra các cột tự do, JSON và dữ liệu nhúng; không chỉ xác nhận các cột có tên dễ nhận diện đã đổi.
+After transformation, verify constraints, relationships, and counts. Inspect free-form columns, JSON, and embedded payloads too, rather than verifying only easily recognized columns changed.
 
-## 8. Tách môi trường và chặn tác dụng phụ thật
+## 8. Isolate Environments and Block Real Side Effects
 
-Một database test có dữ liệu đã biến đổi vẫn có thể kích hoạt hệ thống thật nếu cấu hình tích hợp bị giữ nguyên.
+A test database with transformed data can still trigger live external systems if integration configs stay intact.
 
-Cần xác minh các đường:
+Verify all paths:
 
 ```text
-ứng dụng test
-  -> datasource test
-  -> email/SMS sandbox hoặc sink
-  -> thanh toán sandbox
-  -> storage/queue test
-  -> webhook và tác vụ nền test
+test application
+  -> test datasource
+  -> email/SMS sandbox or sink
+  -> payment sandbox
+  -> test storage/queues
+  -> test webhooks and background jobs
 ```
 
-Các biện pháp phù hợp có thể gồm credential riêng, phân quyền tối thiểu, giới hạn mạng, endpoint giả và vô hiệu hóa scheduler ngoài phạm vi thử.
+Appropriate safeguards include dedicated credentials, least-privilege permissions, network restrictions, mock endpoints, and disabling schedulers outside test scope.
 
-Không chỉ nhìn tên profile `test`. Kiểm tra datasource/factory thực tế của MyBatis, đích connection và cấu hình routing. Với nhiều datasource, một mapper phụ có thể vẫn trỏ về đích khác.
+Do not look only at the profile name `test`. Inspect MyBatis's actual datasources/factories, connection targets, and routing configs. With multiple datasources, a secondary mapper might still point elsewhere.
 
-Dữ liệu thật được thay tên không làm cho credential thật trở thành credential thử. Token, cookie, khóa API và secret phải được xử lý riêng; thông thường chúng không cần xuất hiện trong fixture.
+Renaming real data does not make real credentials into test credentials. Tokens, cookies, API keys, and secrets must be handled separately; normally they do not belong in fixtures at all.
 
-## 9. Kiểm tra trước khi chạy một phép tải
+## 9. Checks Before Running a Load Test
 
-Một manifest an toàn và có thể tái hiện nên nêu:
+A safe, reproducible manifest should specify:
 
-| Nội dung | Ví dụ thông tin cần có |
+| Item | Example Information Needed |
 | --- | --- |
-| Mục tiêu | Endpoint/statement và giả thuyết cần kiểm tra |
-| Đích | Nhãn database/datasource và môi trường đã xác minh |
-| Dữ liệu | Dataset id, generator/version, số hàng và đặc tính |
-| Workload | Tỷ lệ đọc/ghi, mức đồng thời, tốc độ và thời lượng |
-| Giới hạn | Ngân sách tài nguyên, số tác vụ và điều kiện dừng |
-| Đầu ra | Metric, trace/log được thu, nơi lưu và thời hạn |
-| Dọn dẹp | Dữ liệu/tác vụ nào cần thu hồi sau thử |
+| Goal | Endpoint/statement and hypothesis to test |
+| Target | Verified database/datasource label and environment |
+| Data | Dataset ID, generator/version, row counts, and traits |
+| Workload | Read/write ratio, concurrency, rate, and duration |
+| Limits | Resource budgets, task counts, and stop conditions |
+| Outputs | Metrics, traces/logs collected, storage location, and retention |
+| Cleanup | Data/tasks requiring teardown after the test |
 
-Cấu hình đích cần được kiểm chứng bằng đường chạy thật. Một tên biến môi trường đúng nhưng không được bind vào datasource tự tạo không bảo đảm ứng dụng đi đúng nơi.
+Target configurations must be verified along the real execution path. A correctly named environment variable unbound to a custom datasource does not guarantee the application goes to the right destination.
 
-Đối với phép thử ghi, xác định tính nguyên tử và dữ liệu tạo mới/cập nhật. Với batch, tách rõ flush và commit; không dựa vào việc ứng dụng báo lỗi để kết luận không có thay đổi.
+For write tests, define atomicity and newly created/updated data. With batches, separate flush and commit; do not rely solely on an application error to conclude no changes occurred.
 
-## 10. Read-only và rollback không loại bỏ mọi rủi ro
+## 10. Read-Only and Rollback Do Not Eliminate All Risk
 
-Một phép đọc vẫn có thể:
+Even a read operation can:
 
-- Tạo tải CPU/I/O hoặc giữ connection lâu.
-- Chờ/ảnh hưởng tài nguyên chia sẻ theo cơ chế database.
-- Đọc và xuất dữ liệu nhạy cảm sang log/báo cáo.
-- Gọi biểu thức/hàm có hành vi cần xem xét.
+- Generate CPU/I/O load or hold connections for long periods.
+- Wait on or impact shared resources per database mechanics.
+- Read and emit sensitive data into logs/reports.
+- Invoke expressions/functions with notable side effects.
 
-`EXPLAIN ANALYZE` thực sự chạy câu lệnh theo semantics của database. Không dùng nó như một chế độ chỉ xem trước cho mọi SQL. Với DML, còn có tác dụng ghi.
+`EXPLAIN ANALYZE` actually executes the statement per database semantics. Do not treat it as a preview-only mode for arbitrary SQL. On DML, it performs writes as well.
 
-Rollback giao dịch không đồng nghĩa mọi hiệu ứng đều được đảo lại. Sequence, trigger hoặc tác dụng phụ ngoài database có thể có đặc tính khác. `@Transactional(readOnly = true)` cũng không phải một cơ chế ẩn danh hay một sandbox mạng.
+Transaction rollback does not mean all effects revert. Sequences, triggers, or external side effects can behave differently. `@Transactional(readOnly = true)` is neither an anonymization mechanism nor a network sandbox.
 
-Do đó, bảo vệ môi trường dựa trên nhiều lớp: dữ liệu tối thiểu, đích đúng, quyền phù hợp, workload có giới hạn và tác dụng phụ được kiểm soát.
+Hence environment protection relies on multiple layers: minimal data, right targets, proper privileges, bounded workloads, and controlled side effects.
 
-## 11. Thu log và trace đủ dùng cho MyBatis
+## 11. Collect Just-Enough Logs and Traces for MyBatis
 
-Để tái hiện lỗi SQL động, thường cần:
+Reproducing dynamic SQL bugs usually needs:
 
 ```text
 statementId
-SQL shape với placeholder
-nhánh có/không
-kích thước collection
-Java/JDBC type liên quan
-SQLState/vendor code nếu có
-trace id và giai đoạn thất bại
+SQL shape with placeholders
+branch presence/absence
+collection sizes
+relevant Java/JDBC types
+SQLState/vendor code if present
+trace ID and failure phase
 ```
 
-Không phải lúc nào cũng cần toàn bộ giá trị bind. Ví dụ “ids có 0 phần tử” đủ giúp giải thích `IN` thiếu danh sách; danh tính của các id không đóng góp gì cho lỗi đó.
+Full bind values are not always required. For example, "ids has 0 elements" suffices to explain an `IN` clause missing elements; the actual ID identities contribute nothing to that bug.
 
-MyBatis DEBUG có thể ghi tham số, TRACE có thể ghi từng hàng. Vì vậy, giới hạn namespace/statement và dùng dữ liệu kiểm thử phù hợp trước khi bật chi tiết.
+MyBatis DEBUG can log parameters and TRACE can log individual rows. Limit namespaces/statements and use suitable test data before enabling detail.
 
-Lỗi mapping có thể cần một giá trị đặc biệt. Ưu tiên dựng giá trị tối thiểu tương đương hoặc thu một trường đã được xử lý theo nhu cầu; tránh in cả object chứa nhiều dữ liệu khác.
+Mapping errors may need one special value. Prefer constructing a minimal equivalent value or capturing one sanitized field as needed; avoid printing whole objects containing unrelated data.
 
-Với metric, không dùng dữ liệu người dùng hoặc SQL có literal làm label. Nó vừa có thể lộ thông tin vừa tạo cardinality rất lớn.
+In metrics, do not use user data or SQL with literals as labels. Doing so both risks leaking information and creates massive cardinality.
 
-## 12. Dump và profiler cũng chứa dữ liệu
+## 12. Dumps and Profilers Also Contain Data
 
-Heap dump có thể chứa object tham số, kết quả truy vấn, token và cache. Một file chẩn đoán hiệu năng không tự là dữ liệu vô hại.
+Heap dumps can hold parameter objects, query results, tokens, and caches. A performance diagnostic file is not automatically harmless data.
 
-Khi cần thu:
+When collection is necessary:
 
-- Chọn loại bằng chứng ít dữ liệu hơn nếu vẫn trả lời được câu hỏi.
-- Giới hạn thời điểm và phạm vi.
-- Lưu ở nơi có quyền truy cập phù hợp.
-- Ghi nhận ai/cơ chế nào được phép sử dụng.
-- Kiểm tra trước khi chia sẻ ra ngoài môi trường dự kiến.
-- Có thời hạn và bước xóa/thu hồi theo quy trình.
+- Prefer lower-exposure evidence if it still answers the question.
+- Limit timing and scope.
+- Store in locations with appropriate access control.
+- Document who or which mechanisms may access it.
+- Inspect before sharing outside the intended environment.
+- Enforce retention limits and deletion/revocation steps per procedure.
 
-Báo cáo đã tổng hợp cần được kiểm tra riêng. Ảnh chụp dashboard, đoạn stack trace và ví dụ “hàng lỗi” có thể mang giá trị thật dù tệp dump gốc không được gửi đi.
+Aggregated reports must also be reviewed separately. Dashboard screenshots, stack trace snippets, and "failing row" examples can carry real values even when raw dump files are not shared.
 
-Không đưa dump hoặc bản xuất dữ liệu vào repository chỉ để tiện tái hiện. Fixture đã tối thiểu hóa và manifest thường phù hợp hơn cho việc chia sẻ lâu dài trong nhóm.
+Do not commit dumps or data exports into repositories merely for convenient reproduction. Minimized fixtures and manifests are usually better suited for long-term team sharing.
 
-## 13. Giữ tính đại diện khi đo hiệu năng
+## 13. Preserve Representativeness When Measuring Performance
 
-Bảo vệ dữ liệu và độ chính xác của phép đo cần được thiết kế cùng nhau.
+Data protection and measurement accuracy must be designed together.
 
-Các lỗi biến đổi thường gặp:
+Common transformation mistakes:
 
-| Biến đổi | Có thể làm phép đo lệch thế nào? |
+| Transformation | How It Can Skew Measurements |
 | --- | --- |
-| Mọi chuỗi đều rất ngắn | Giảm băng thông, bộ nhớ và chi phí chuyển đổi |
-| Mọi tenant có cùng lượng dữ liệu | Mất độ lệch gây kế hoạch/latency khác nhau |
-| Mọi trạng thái có tỷ lệ bằng nhau | Thay đổi độ chọn lọc của predicate |
-| Xóa phần lớn collection | Che N+1 hoặc JOIN nhân hàng |
-| Dồn thời gian về một mốc | Thay đổi phân trang, index range và thống kê |
-| Dùng cùng một giá trị thay thế | Gây duplicate hoặc tạo phân bố không giống |
+| Every string is very short | Shrinks bandwidth, memory, and conversion cost |
+| Every tenant has equal data volume | Loses skew driving plan/latency differences |
+| Equal ratios across all statuses | Alters predicate selectivity |
+| Removing most collections | Hides N+1 or JOIN row multiplication |
+| Collapsing timestamps to one value | Alters pagination, index range scans, and statistics |
+| Reusing a single replacement value | Causes duplicates or unrealistic distributions |
 
-Không nhất thiết giữ giá trị gốc để giữ các đặc tính này. Có thể tạo dữ liệu giả theo phân bố và tương quan đã được tổng hợp ở mức phù hợp.
+Original values do not need to be retained to preserve these traits. Synthetic data can be generated matching aggregated distributions and correlations at an appropriate level.
 
-Sau khi tạo dữ liệu, kiểm tra số hàng, phân bố, quan hệ, độ rộng và kế hoạch truy vấn. Chỉ khi các yếu tố cần thiết tương đương mới dùng kết quả để suy ra hành vi của workload thật trong giới hạn đã nêu.
+After generating data, check row counts, distributions, relationships, row widths, and query plans. Only when key factors match should results be used to infer production workload behavior within stated bounds.
 
-## 14. Nếu cần đo trên hệ thống đang phục vụ
+## 14. If Measurement Must Occur on a Serving System
 
-Một số vấn đề chỉ xuất hiện với tải và hạ tầng thật. Khi đo trong môi trường đang phục vụ, phải có phạm vi và giới hạn theo quy trình vận hành của hệ thống.
+Some issues surface only under real traffic and infrastructure. When measuring in a serving environment, enforce scope and bounds per the system's operational procedures.
 
-Các điểm cần xác định gồm:
+Items to define include:
 
-- Dữ liệu và tài khoản canary được thiết kế riêng.
-- Workload đọc/ghi cụ thể và tác dụng có thể xảy ra.
-- Ngân sách concurrency, connection, CPU/I/O và thời gian.
-- Điều kiện dừng theo độ trễ, lỗi hoặc ảnh hưởng người dùng.
-- Cách phân biệt traffic thử với traffic thật.
-- Cơ chế theo dõi và dọn dẹp/đối soát kết quả.
+- Dedicated canary data and accounts.
+- Specific read/write workloads and potential effects.
+- Budgets for concurrency, connections, CPU/I/O, and duration.
+- Stop conditions based on latency, errors, or user impact.
+- Ways to distinguish test traffic from live traffic.
+- Monitoring and cleanup/reconciliation mechanisms.
 
-Không giả định một tác vụ “chỉ vài query” là nhẹ nếu nó quét bảng lớn hoặc phát sinh N+1. Không để retry tự động của công cụ tải làm vượt mức traffic đã định khi server chậm.
+Do not assume a task with "only a few queries" is light if it scans large tables or triggers N+1. Do not let load-tool auto-retries push traffic above budgeted levels when the server slows down.
 
-Thử trên replica hoặc tài khoản read-only vẫn cần ngân sách vì cùng có thể ảnh hưởng tài nguyên và chứa dữ liệu thật.
+Testing against replicas or read-only accounts still needs budgets because they share resources and contain real data.
 
-## 15. Kết thúc phép thử cũng là một bước kỹ thuật
+## 15. Closing a Test Is Also an Engineering Step
 
-Sau khi có kết quả:
+After obtaining results:
 
-1. Dừng traffic, worker và scheduler thử.
-2. Khôi phục mức logging/tracing tạm thời.
-3. Thu hồi credential/quyền hoặc tài nguyên tạm theo phạm vi đã cấp.
-4. Xác nhận dữ liệu canary/ghi thử được dọn hoặc đối soát đúng.
-5. Xử lý bản xuất, dump, cache, log và báo cáo theo thời hạn đã định.
-6. Lưu fixture tổng hợp, manifest và kết luận có thể chia sẻ.
-7. Xác nhận không còn tiến trình tiếp tục đọc/ghi sau khi phép thử kết thúc.
+1. Stop test traffic, workers, and schedulers.
+2. Restore temporary logging/tracing levels.
+3. Revoke temporary credentials/permissions or resources per granted scope.
+4. Confirm canary/test-write data is cleaned up or reconciled properly.
+5. Handle exports, dumps, caches, logs, and reports according to retention schedules.
+6. Save shareable synthetic fixtures, manifests, and conclusions.
+7. Confirm no processes continue reading/writing after the test ends.
 
-Xóa một tệp CSV không chứng minh mọi bản sao đã biến mất. Cần xét nơi lưu tạm, artifact CI, backup, hệ thu thập log và các vị trí mà quy trình thực sự đã tạo dữ liệu.
+Deleting one CSV file does not prove all copies vanished. Account for temp storage, CI artifacts, backups, log collection systems, and every location the workflow actually touched.
 
-Không ghi “đã ẩn danh hoàn toàn” hoặc “đã xóa hết” nếu bằng chứng chỉ bao phủ một phần. Báo đúng phạm vi đã kiểm chứng và phần còn phụ thuộc chính sách lưu giữ.
+Do not record "fully anonymized" or "all deleted" when evidence covers only part of the chain. Report the exact verified scope and what remains governed by retention policies.
 
-## 16. Checklist thực hành
+## 16. Practical Checklist
 
-- Giả thuyết tái hiện rõ và dữ liệu tối thiểu đã được thử trước.
-- Fixture giữ đúng kiểu, constraint, quan hệ và phân bố cần thiết.
-- Danh tính, credential và nội dung nhạy cảm được xử lý theo mục đích.
-- Datasource/factory và các tích hợp thực tế trỏ đúng môi trường.
-- Log/trace/dump/báo cáo nằm trong phạm vi dữ liệu được phép.
-- Phép tải có ngân sách, điều kiện dừng và số đo đáng tin cậy.
-- Dữ liệu ghi và kết quả giao dịch có cách kiểm tra/đối soát.
-- Kết thúc phép thử gồm cả dọn tài nguyên và xử lý các bản sao dữ liệu.
+- Reproduction hypothesis is clear and minimal data was tested first.
+- Fixtures preserve required types, constraints, relationships, and distributions.
+- Identities, credentials, and sensitive contents are handled per purpose.
+- Datasources/factories and actual integrations point to the right environment.
+- Logs/traces/dumps/reports remain within permitted data scope.
+- Load tests have budgets, stop conditions, and reliable measurements.
+- Written data and transaction outcomes have verification/reconciliation paths.
+- Test closure covers resource cleanup and handling all data copies.
 
-Tái hiện tốt là giữ đúng đặc tính gây lỗi hoặc gây tải, không nhất thiết giữ danh tính và nội dung gốc. Với MyBatis, một bộ dữ liệu được thiết kế cùng SQL, mapping và ranh giới giao dịch sẽ cho phép điều tra có cơ sở mà giảm nhu cầu sao chép dữ liệu thật.
+Good reproduction preserves the exact traits triggering a bug or load without requiring original identities and contents. With MyBatis, datasets designed alongside SQL, mappings, and transaction boundaries enable evidence-based investigation while reducing the need to copy real data.

@@ -1,162 +1,162 @@
-# Đánh giá migration dữ liệu và cơ chế bù trừ khi hook thất bại
+# Assessing Data Migrations and Compensation When a Hook Fails
 
-## 1. Hook thất bại không cho biết dữ liệu đã quay về đâu
+## 1. A Failed Hook Does Not Tell You Where the Data Ended Up
 
-Một PreSync Job có thể cập nhật database thành công rồi lỗi ở bước kiểm tra cuối. Argo CD thấy Job thất bại và chặn rollout, nhưng database có thể đã chứa schema hoặc dữ liệu mới. Nếu chạy lại ngay trên giả định “chưa có gì thay đổi”, tác vụ có thể ghi trùng hoặc làm sai trạng thái đã hoàn thành.
+A PreSync Job can update a database successfully and then fail on a final check. Argo CD sees the Job fail and blocks the rollout, yet the database may already contain the new schema or data. Re-running immediately under the assumption that "nothing changed" can cause duplicate writes or corrupt completed state.
 
-Tương tự, một PostSync smoke test thất bại không làm database tự trở về schema trước. Rollback manifest Kubernetes cũng không đồng nghĩa rollback dữ liệu.
+Likewise, a failed PostSync smoke test does not automatically revert the database to the previous schema. Rolling back Kubernetes manifests does not mean rolling back data either.
 
-Vì vậy, đánh giá migration phải tách kết quả của Argo CD operation, trạng thái thực thi Job và trạng thái thật của database hoặc dịch vụ bên ngoài. Bài này trình bày cách chọn phase, thiết kế khả năng chạy lại và quyết định sửa tiến hay bù trừ.
+Therefore, migration assessment must separate the Argo CD operation result, the Job execution state, and the actual state of the database or external services. This lesson covers choosing phases, designing safe re-execution, and deciding between fixing forward or compensating.
 
-Lab dùng một database PostgreSQL riêng chỉ có dữ liệu giả để phân biệt lỗi trước COMMIT với lỗi sau COMMIT. Không thực hiện các ví dụ trên dữ liệu ứng dụng thật và không dùng một hook để tự động xóa dữ liệu khi chưa xác định trạng thái.
+The lab uses a dedicated PostgreSQL database containing only dummy data to distinguish errors before `COMMIT` from errors after `COMMIT`. Do not run these examples against real application data and do not use a hook to automatically wipe data without verifying state.
 
-## 2. Phân loại thay đổi trước khi gắn vào hook
+## 2. Classify Changes Before Attaching Them to a Hook
 
-| Loại migration | Ví dụ | Câu hỏi cần đánh giá |
+| Migration type | Example | Questions to evaluate |
 |---|---|---|
-| Mở rộng schema | Thêm cột tùy chọn hoặc bảng mới | Code cũ có tiếp tục chạy khi schema mở rộng không? |
-| Backfill dữ liệu | Tính giá trị cho các hàng hiện có | Có chia batch, checkpoint và kiểm tra tính đúng được không? |
-| Chuyển cách đọc/ghi | Code mới dùng field mới | Phiên bản cũ/mới cùng chạy có tương thích không? |
-| Thu hẹp schema | Xóa cột hoặc bỏ định dạng cũ | Mọi consumer đã thôi dùng chưa, khôi phục thế nào? |
-| Thao tác ngoài database | Gọi API, đổi object storage, phát sự kiện | Có transaction chung, idempotency key hoặc bù trừ phù hợp không? |
+| Schema expansion | Adding an optional column or new table | Can old code continue running with the expanded schema? |
+| Data backfill | Computing values for existing rows | Can it be batched, checkpointed, and verified for correctness? |
+| Read/write cutover | New code uses new fields | Are old and new versions compatible when running together? |
+| Schema contraction | Dropping a column or old format | Have all consumers stopped using it, and how do you recover? |
+| Off-database actions | Calling APIs, modifying object storage, emitting events | Is there a shared transaction, idempotency key, or suitable compensation? |
 
-Không coi mọi migration là một câu lệnh ngắn hoàn thành trong thời gian rollout. Backfill hàng triệu bản ghi có thể cần một tác vụ riêng, quan sát tiến độ và giới hạn tải, thay vì giữ một PreSync Job chờ lâu.
+Do not treat every migration as a short statement finishing within a rollout window. Backfilling millions of rows may require a dedicated task with progress monitoring and load throttling, rather than holding a PreSync Job open for a long time.
 
-Cũng không đánh giá khả năng quay lui chỉ bằng việc có viết được một file `down.sql`. Nếu bước forward đã gộp, xóa hoặc biến đổi thông tin không thể suy ngược, một script ngược hình thức không khôi phục được dữ liệu gốc.
+Do not judge reversibility simply by whether someone wrote a `down.sql` file. If a forward step merged, deleted, or irreversibly transformed information, a formal reverse script cannot restore the original data.
 
-Phải biết hệ quản trị, phiên bản, loại lệnh và tài nguyên bên ngoài thực sự tham gia. Tính chất transaction của một công cụ không thể suy rộng thành tính chất của toàn bộ quy trình triển khai.
+You must know the database engine, version, statement types, and external resources truly involved. Transactional properties of one tool cannot be extrapolated to the entire deployment pipeline.
 
-## 3. Transaction có một ranh giới cụ thể
+## 3. Transactions Have a Specific Boundary
 
-Một transaction database có thể gộp các thay đổi được hỗ trợ thành một đơn vị commit/rollback. Nhưng ranh giới đó chỉ bao phủ những thao tác nằm trong transaction và có ngữ nghĩa được database bảo đảm.
+A database transaction can group supported changes into one commit/rollback unit. However, that boundary only covers operations inside the transaction with semantics guaranteed by the database.
 
-| Tình huống | Điều có thể xảy ra khi Job báo lỗi |
+| Situation | What can happen when the Job reports failure |
 |---|---|
-| Lỗi trước COMMIT trong transaction chưa hoàn tất | Thay đổi của transaction có thể bị rollback theo cơ chế database |
-| COMMIT đã thành công, sau đó script lỗi | Dữ liệu đã commit vẫn tồn tại |
-| Mỗi batch commit riêng | Các batch trước có thể còn, batch sau chưa hoàn tất |
-| Gửi request ra dịch vụ ngoài rồi lỗi | Tác động ngoài database có thể đã xảy ra |
-| Mất phản hồi lúc COMMIT | Máy khách có thể chưa biết kết quả, cần đối soát trạng thái |
+| Error before `COMMIT` in an uncommitted transaction | Changes in that transaction may be rolled back per database rules |
+| `COMMIT` succeeded, then script failed afterward | Committed data remains |
+| Each batch commits separately | Earlier batches may persist while later ones remain incomplete |
+| Request sent to external service, then error | Off-database side effects may already have occurred |
+| Connection lost during `COMMIT` | Client may not know the outcome; state reconciliation is required |
 
-PostgreSQL mô tả tính nguyên tử của transaction trong [Transactions](https://www.postgresql.org/docs/17/tutorial-transactions.html). Không suy ra mọi lệnh DDL đều dùng được trong mọi transaction: chẳng hạn `CREATE INDEX CONCURRENTLY` có ràng buộc riêng và không được chạy trong transaction block theo [CREATE INDEX](https://www.postgresql.org/docs/17/sql-createindex.html).
+PostgreSQL describes transaction atomicity in [Transactions](https://www.postgresql.org/docs/17/tutorial-transactions.html). Do not assume every DDL statement works inside every transaction: for instance, `CREATE INDEX CONCURRENTLY` has specific restrictions and cannot run inside a transaction block per [CREATE INDEX](https://www.postgresql.org/docs/17/sql-createindex.html).
 
-Một lần rollback ở transaction chưa commit khác với một hành động bù trừ sau khi dữ liệu đã commit. Bù trừ là một tác vụ mới, có điều kiện và có thể thất bại riêng; không phải quay ngược thời gian.
+An uncommitted transaction rollback differs from a compensating action after data has committed. Compensation is a new task with preconditions and its own failure modes; it is not turning back time.
 
-## 4. Chọn phase theo tương thích ứng dụng và dữ liệu
+## 4. Choose Phases Based on Application and Data Compatibility
 
-PreSync có thể phù hợp với một bước mở rộng schema tương thích code cũ, cần hoàn thành trước rollout mới. Tuy nhiên, trong lúc PreSync chạy, những Pod cũ vẫn có thể phục vụ người dùng và ghi dữ liệu.
+PreSync can fit a schema expansion step compatible with old code that must finish before the new rollout. Remember, however, that while PreSync runs, old Pods may still be serving users and writing data.
 
-PostSync có thể kiểm chứng release mới đã đọc/ghi đúng theo schema mong muốn. Nó không nên là nơi duy nhất tạo schema bắt buộc mà code mới cần để khởi động, vì lúc đó workload có thể không đạt health để PostSync bắt đầu.
+PostSync can verify that the new release reads/writes properly under the desired schema. It should not be the sole place creating a mandatory schema required for new code to start, because the workload might fail health checks before PostSync can begin.
 
-Sync hook và waves có thể điều phối thêm bên trong giai đoạn triển khai, nhưng cần một contract rõ cho thứ tự và điều kiện. Phase/wave không tự tạo transaction chung giữa Kubernetes và database. Cơ chế hooks được mô tả trong [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Sync hooks and waves can further coordinate inside the deployment stage, provided ordering and conditions have a clear contract. Phases/waves do not create a distributed transaction across Kubernetes and the database. Hook mechanics are described in [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-| Thiết kế dự định | Nguy cơ nếu không kiểm tra tương thích |
+| Intended design | Risk if compatibility is unchecked |
 |---|---|
-| PreSync xóa cột mà code cũ đang dùng | Dịch vụ có thể lỗi trước khi rollout bắt đầu |
-| PostSync tạo field bắt buộc cho code mới | Workload có thể không khỏe để tới được PostSync |
-| SyncFail luôn chạy down migration | Có thể làm hỏng dữ liệu mà code mới hoặc request đã sử dụng |
-| Rollback image ngay khi smoke test lỗi | Code cũ có thể không đọc được schema/dữ liệu hiện tại |
+| PreSync drops a column old code still uses | Service can fail before rollout even starts |
+| PostSync creates a field required by new code | Workload may never become healthy enough to reach PostSync |
+| SyncFail always runs down-migration | Can corrupt data new code or requests already used |
+| Immediately roll back image when smoke test fails | Old code may not be able to read the current schema/data |
 
-Nếu có migration phá tương thích, cần một kế hoạch chuyển trạng thái được đánh giá riêng, có thể gồm dừng ghi, cửa sổ vận hành hoặc thay đổi nhiều release. Không giải quyết chỉ bằng đổi annotation hook.
+For breaking migrations, design a dedicated state-transition plan, which may include write freezes, maintenance windows, or multi-release changes. Do not try to solve it merely by changing hook annotations.
 
-## 5. Mở rộng rồi chuyển đổi, thu hẹp sau
+## 5. Expand, Cut Over, Contract Later
 
-Một cách tổ chức thường hữu ích là chia thay đổi thành nhiều giai đoạn tương thích:
+A commonly useful structure breaks changes into compatible stages:
 
-1. Thêm cấu trúc mới mà vẫn giữ đường cũ hoạt động.
-2. Triển khai code có thể làm việc với trạng thái chuyển tiếp theo hợp đồng đã chọn.
-3. Backfill dữ liệu có checkpoint và kiểm tra.
-4. Chuyển consumer sang cấu trúc mới, quan sát đủ các đường đọc/ghi.
-5. Chỉ bỏ cấu trúc cũ khi đã chứng minh không còn consumer cần nó.
+1. Add the new structure while keeping the old path functional.
+2. Deploy code capable of working with the transitional state per contract.
+3. Backfill data with checkpoints and verification.
+4. Switch consumers to the new structure and observe all read/write paths.
+5. Remove the old structure only after proving no consumers still need it.
 
-Ví dụ, thêm cột mới và giữ cột cũ có thể tạo cơ hội quay lui code mà không phải lập tức xóa dữ liệu mới. Nhưng dual write cũng có rủi ro riêng: hai lần ghi có thể không cùng thành công, cần quy tắc ưu tiên, đối soát và xử lý dữ liệu dở dang.
+For instance, adding a new column while retaining the old column can allow rolling back code without immediately deleting new data. Yet dual writes carry their own risks: two writes may not both succeed, requiring precedence rules, reconciliation, and handling partial state.
 
-Không coi thêm cột là luôn không gây ảnh hưởng. DDL, default, constraint và kích thước bảng có thể tạo khóa hoặc tải khác nhau theo hệ quản trị/phiên bản. Thử với dữ liệu và lưu lượng đại diện, kiểm tra lock timeout, thời lượng và đường ghi đồng thời.
+Do not assume adding a column is always non-disruptive. DDL, defaults, constraints, and table size can cause different locks or load depending on the database engine/version. Test with representative data and traffic, checking lock timeouts, duration, and concurrent writes.
 
-Giai đoạn thu hẹp nên có tiêu chí riêng thay vì tự chạy trong cùng hook vừa đưa code mới lên. Việc “rollout vừa Healthy” chưa chứng minh mọi batch worker, báo cáo hoặc ứng dụng khác đã thôi dùng cấu trúc cũ.
+The contraction stage should have its own criteria rather than running automatically in the same hook that just pushed new code. A rollout turning Healthy does not prove every batch worker, report job, or sibling application has stopped using the old structure.
 
-## 6. Chạy lại an toàn cần nhiều hơn IF NOT EXISTS
+## 6. Safe Re-Execution Needs More Than IF NOT EXISTS
 
-Một migration có thể bị chạy lại bởi người vận hành, Argo CD retry, Job controller hoặc một pipeline khác. Kubernetes cũng không cung cấp bảo đảm chung rằng chương trình Job chỉ được khởi chạy đúng một lần. Xem [Jobs: Handling failures](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
+A migration can be re-run by an operator, Argo CD retry, the Job controller, or another pipeline. Kubernetes likewise offers no universal guarantee that a Job program runs strictly once. See [Jobs: Handling failures](https://kubernetes.io/docs/concepts/workloads/controllers/job/).
 
-Các thành phần cần thiết thường gồm:
+Required components typically include:
 
-- Một định danh migration ổn định và nội dung/version được kiểm soát.
-- Ledger ghi bước nào đã hoàn thành và checksum của artifact tương ứng.
-- Kiểm tra precondition/postcondition trên schema và dữ liệu thực tế.
-- Khóa hoặc cơ chế điều phối để tránh nhiều runner cùng thực hiện ngoài ý định.
-- Cách nhận biết và tiếp tục phần dở dang, hoặc dừng để điều tra khi không thể suy luận an toàn.
+- A stable migration identifier with controlled content/version.
+- A ledger recording which steps completed and the checksum of each artifact.
+- Precondition and postcondition checks on actual schema and data.
+- Locking or coordination to avoid multiple runners executing concurrently by accident.
+- A way to detect and resume incomplete work, or halt for investigation when safe inference is impossible.
 
-`CREATE TABLE IF NOT EXISTS` không chứng minh bảng hiện có có đúng schema. `INSERT ... ON CONFLICT DO NOTHING` không chứng minh bản ghi trùng có đúng nội dung. Một thông báo “already applied” chỉ đáng tin khi đã đối chiếu trạng thái/phiên bản theo contract.
+`CREATE TABLE IF NOT EXISTS` does not prove an existing table has the right schema. `INSERT ... ON CONFLICT DO NOTHING` does not prove a conflicting row has the right content. An "already applied" message is trustworthy only when state/version was reconciled against a contract.
 
-Ledger và thay đổi dữ liệu nên được ghi cùng transaction khi điều kiện cho phép. Nếu ghi ledger thành công trước khi tác vụ chính hoàn thành, lần retry có thể bỏ qua một migration chưa thực sự xong.
+The ledger entry and data changes should be committed in the same transaction when possible. If the ledger records success before the main task finishes, a retry may skip an incomplete migration.
 
-Một checksum cố định giúp phát hiện ai đó sửa nội dung migration đã triển khai dưới cùng ID. Nó không tự kiểm chứng mọi dữ liệu nghiệp vụ; postcondition vẫn cần thiết.
+A fixed checksum detects when someone edits a deployed migration under the same ID. It does not validate all business data by itself; postconditions remain necessary.
 
-## 7. Khóa migration phải nằm ở phạm vi cùng tài nguyên dữ liệu
+## 7. Migration Locks Must Scope to the Data Resource Itself
 
-Một Application có một operation đang chạy không ngăn một Application khác, một cluster khác hoặc một công cụ ngoài Argo CD gọi cùng database. Tên Job không phải distributed lock.
+An Application having a running operation does not stop another Application, another cluster, or an external tool from calling the same database. A Job name is not a distributed lock.
 
-Có thể sử dụng khả năng khóa của hệ quản trị hoặc migration framework phù hợp. Với PostgreSQL, advisory locks có thể mang ý nghĩa do ứng dụng định nghĩa; mọi runner cần tuân theo cùng quy ước thì khóa mới điều phối được chúng. Phân biệt session-level và transaction-level để hiểu lúc nào khóa được giải phóng. Xem [Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html).
+Use locking capabilities of the database engine or a suitable migration framework. In PostgreSQL, advisory locks carry application-defined meaning; every runner must follow the same convention for locks to coordinate them. Distinguish session-level from transaction-level locks to know when a lock releases. See [Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html).
 
-Cần giới hạn thời gian chờ khóa và thời gian câu lệnh. Khóa không được giữ vô hạn chỉ vì một runner không có deadline. Đồng thời, timeout của Job không được diễn giải như xác nhận mọi request đã bị database hoàn tác.
+Bound lock wait times and statement durations. Locks must not be held indefinitely because a runner lacks a deadline. At the same time, a Job timeout must not be interpreted as confirmation that the database rolled back every request.
 
-Khi runner bị ngắt hoặc mất kết nối, điều tra transaction/session thực tế và ledger. Một request đã được database nhận có thể cần thời gian kết thúc; tránh gửi thêm migration đối nghịch trước khi biết trạng thái.
+When a runner is interrupted or disconnected, inspect live database transactions/sessions and the ledger. A request already received by the database may take time to finish; avoid submitting a conflicting migration before knowing its status.
 
-Không cho migration runner quyền superuser chỉ để tránh lỗi. Quyền cần đủ cho schema/tác vụ cụ thể và khác với quyền ứng dụng dùng ở runtime.
+Do not grant the migration runner superuser privileges just to avoid permission errors. Permissions should fit the specific schema/tasks and stay separate from application runtime permissions.
 
-## 8. SyncFail bù trừ phải có điều kiện, không mặc định chạy down
+## 8. SyncFail Compensation Must Be Conditional, Not Blindly Down-Migrating
 
-Một SyncFail hook có thể thu thập thông tin hoặc thực hiện một hành động bù trừ đã thiết kế. Nhưng nó không tự biết migration nào đã commit, request nào có tác động, dữ liệu nào đang được người dùng mới sử dụng.
+A SyncFail hook can collect diagnostics or execute a designed compensating action. However, it does not inherently know which migrations committed, which requests had effects, or which data new users are already consuming.
 
-Trước một hành động bù trừ, cần xác định:
+Before any compensating action, establish:
 
-| Điều kiện | Ví dụ câu hỏi |
+| Condition | Example question |
 |---|---|
-| Xác định đúng operation/tài nguyên | Bản ghi này có thực sự do lượt đang xử lý tạo không? |
-| Biết trạng thái hiện tại | Tác vụ còn reserved hay đã được consumed? |
-| Không xóa thay đổi hợp lệ sau đó | Có version/condition để tránh ghi đè người dùng khác không? |
-| Có khả năng chạy lại | Bù trừ lần hai có tạo tác động mới không? |
-| Có bằng chứng hoàn tất | Ledger/status nào xác nhận kết quả? |
-| Có xử lý khi bù trừ lỗi | Ai tiếp tục, dữ liệu nào còn ở trạng thái trung gian? |
+| Identify the exact operation/resource | Was this record actually created by the run being handled? |
+| Know current state | Is the item still `reserved` or already `consumed`? |
+| Avoid overwriting later valid changes | Is there a version/condition check to prevent clobbering another actor? |
+| Repeatable execution | Does a second compensation attempt create new side effects? |
+| Completion evidence | Which ledger/status confirms the outcome? |
+| Compensation failure handling | Who continues, and what data remains in an intermediate state? |
 
-Một ví dụ khái niệm là chỉ giải phóng reservation có cùng operation ID, trạng thái reserved và version mong đợi. Nếu nó đã consumed, không được tự đặt lại chỉ vì hook cũ thất bại.
+A conceptual example is releasing only a reservation matching the operation ID, `reserved` status, and expected version. If it is already `consumed`, do not reset it simply because an old hook failed.
 
-Điều kiện so sánh và số hàng ảnh hưởng phải được kiểm tra; một UPDATE tác động 0 hàng không luôn đồng nghĩa thành công. Nó có thể là dấu hiệu trạng thái đã thay đổi ngoài contract.
+Verify comparison conditions and affected row counts; an `UPDATE` affecting 0 rows does not always mean success. It may indicate state changed outside the contract.
 
-Không gắn một lệnh `DROP COLUMN`, reset bảng hoặc xóa namespace vào SyncFail để giả lập rollback tổng quát. Những hành động đó có thể phá dữ liệu hoặc hệ thống đang phục vụ bởi phần triển khai đã thành công trước đó.
+Do not put `DROP COLUMN`, table resets, or namespace deletions in SyncFail to simulate a generic rollback. Those actions can destroy data or systems already serving traffic from an earlier successful deployment stage.
 
-## 9. Bù trừ, sửa tiến và khôi phục backup có mục tiêu khác nhau
+## 9. Compensation, Fixing Forward, and Backup Restore Serve Different Goals
 
-| Hướng xử lý | Khi cần cân nhắc | Giới hạn |
+| Approach | When to consider | Limitations |
 |---|---|---|
-| Retry cùng bước | Lỗi tạm và bước có thể lặp sau khi kiểm tra | Không tự sửa script sai hoặc dữ liệu không rõ |
-| Sửa tiến | Giữ dữ liệu đã hợp lệ và hoàn tất trạng thái mới | Cần tương thích phần đang chạy và kiểm chứng phần còn thiếu |
-| Bù trừ | Có hành động nghiệp vụ bù phù hợp cho tác động đã commit | Là tác vụ mới, không tự khôi phục nguyên trạng |
-| Rollback code/manifest | Phiên bản cũ tương thích dữ liệu hiện tại | Không tự đảo ngược migration |
-| Restore backup/PITR | Cần phục hồi dữ liệu theo một mục tiêu thời điểm | Cần đánh giá dữ liệu ghi sau đó và quy trình khôi phục |
+| Retry same step | Transient failure and step verified repeatable | Does not fix buggy scripts or unclear data |
+| Fix forward | Keep valid data and complete the new state | Must stay compatible with running code and verify missing parts |
+| Compensate | Suitable business compensation exists for committed effects | Is a new action; does not magically restore prior state |
+| Code/manifest rollback | Old version is compatible with current data | Does not automatically reverse migrations |
+| Backup/PITR restore | Data must be recovered to a target point in time | Must assess subsequent writes and restore procedures |
 
-Không mặc định restore toàn database là cách bù trừ cho một migration trong hệ thống dùng chung. Việc đó có thể ảnh hưởng những thay đổi hợp lệ không liên quan. Cần người chịu trách nhiệm dữ liệu, phạm vi và mục tiêu khôi phục rõ ràng.
+Do not treat restoring an entire database as the default compensation for one migration in a shared system. Doing so can wipe unrelated valid changes. Clear data ownership, blast radius, and recovery objectives are required.
 
-Giữ thêm cấu trúc tương thích trong giai đoạn chuyển đổi có thể tạo nhiều lựa chọn sửa tiến hoặc quay lui code hơn việc xóa sớm. Tuy nhiên, phải quản lý trạng thái chuyển tiếp và thời điểm loại bỏ phần cũ, không giữ nợ chuyển đổi vô thời hạn.
+Keeping compatible structures during transitions often leaves more fix-forward or code-rollback options than dropping early. Still, you must manage transitional state and schedule removal of old structures rather than carrying migration debt forever.
 
-Nếu SyncFail chính nó lỗi, operation vẫn cần được đánh giá thất bại và có bước xử lý tiếp. Không ghi “đã rollback” chỉ vì Job bù trừ được tạo hoặc đã chạy một phần.
+If SyncFail itself fails, the operation must still be treated as failed with follow-up handling. Do not record "rolled back" merely because a compensation Job was created or partially executed.
 
-## 10. Lab: phân biệt lỗi trong transaction và lỗi sau COMMIT
+## 10. Lab: Distinguishing Errors Inside a Transaction from Errors After COMMIT
 
-### Điều kiện chuẩn bị
+### Prerequisites
 
-Dùng PostgreSQL lab tương thích với cú pháp ví dụ PostgreSQL 17, client `psql`, một database riêng tên `argo_migration_lab` và tài khoản chỉ dành cho lab. Không kết nối tới database ứng dụng thật hoặc bản sao chứa dữ liệu nhạy cảm.
+Use a lab PostgreSQL instance compatible with the PostgreSQL 17 syntax examples, the `psql` client, a dedicated database named `argo_migration_lab`, and a lab-only account. Do not connect to a real application database or a replica containing sensitive data.
 
-Database đã được chuẩn bị trước theo quy trình của môi trường. Bài không tự tạo cluster database, không cấp quyền superuser và không yêu cầu cấu hình credential trong Git. Dùng cơ chế kết nối lab đã có; các lệnh luôn chỉ rõ `-d argo_migration_lab` và không in mật khẩu.
+The database is assumed to be pre-provisioned per environment procedure. This lesson does not create a database cluster, grant superuser rights, or put credentials in Git. Use your existing lab connection mechanism; commands always specify `-d argo_migration_lab` and never print passwords.
 
-Schema `argocd_migration_demo` phải chưa tồn tại. Nếu đã có schema không rõ nguồn gốc, chọn một schema lab mới và sửa nhất quán các ví dụ thay vì xóa nó để chạy lại.
+Schema `argocd_migration_demo` must not exist yet. If an unknown schema already exists, choose a fresh lab schema name and update the examples consistently rather than dropping it to re-run.
 
-Các file SQL dưới đây được chạy riêng bằng psql trong database dữ liệu giả. Chúng mô phỏng những trạng thái mà hook có thể gặp; không phải một bộ migration dùng chung cho hệ thống sản xuất.
+The SQL files below are run standalone via `psql` against the dummy-data database. They simulate states a hook can encounter; they are not a shared production migration suite.
 
-### Bước 1: tạo dữ liệu nền
+### Step 1: Create Baseline Data
 
-Tạo file `00-baseline.sql`:
+Create `00-baseline.sql`:
 
 ```sql
 DO $$
@@ -184,19 +184,19 @@ VALUES (1, 'alpha'), (2, 'beta');
 COMMIT;
 ```
 
-Chạy từ môi trường client đã kết nối đúng host/user lab:
+Run from a client environment connected to the lab host/user:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -d argo_migration_lab -f 00-baseline.sql
 ```
 
-Không thêm `IF NOT EXISTS` để giấu một schema nền không như dự kiến. Nếu file báo lỗi do object đã tồn tại, kiểm tra trạng thái trước khi tiếp tục.
+Do not add `IF NOT EXISTS` to mask an unexpected baseline schema. If the file errors because objects already exist, inspect the state before proceeding.
 
-`-X` bỏ file cấu hình psql cá nhân/hệ thống; `ON_ERROR_STOP` giúp lỗi SQL không bị lướt qua như một kết quả thành công chung của script. Cách dùng và mã thoát được mô tả trong [psql](https://www.postgresql.org/docs/17/app-psql.html).
+`-X` ignores personal/system `psql` config files; `ON_ERROR_STOP` keeps SQL errors from being skipped over as an overall script success. Usage and exit codes are described in [psql](https://www.postgresql.org/docs/17/app-psql.html).
 
-### Bước 2: cố ý lỗi trước COMMIT
+### Step 2: Intentionally Fail Before COMMIT
 
-Tạo file `10-fail-before-commit.sql`:
+Create `10-fail-before-commit.sql`:
 
 ```sql
 BEGIN;
@@ -209,23 +209,23 @@ SELECT 1 / 0;
 COMMIT;
 ```
 
-Chạy:
+Run:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -d argo_migration_lab -f 10-fail-before-commit.sql
 ```
 
-Lệnh dự kiến thoát lỗi ở phép chia cho 0. Trong lượt script không tương tác này, transaction chưa commit không được giữ như một migration đã hoàn thành. Đọc bằng kết nối mới:
+The command is expected to exit with an error on division by zero. In this non-interactive script run, the uncommitted transaction is not retained as a completed migration. Read with a new connection:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -d argo_migration_lab -c "SELECT id, old_value, new_value FROM argocd_migration_demo.items ORDER BY id;"
 ```
 
-Kỳ vọng `new_value` của hai hàng vẫn NULL. Kết luận gắn với transaction và lệnh của ví dụ; không mở rộng thành mọi Job lỗi đều tự rollback mọi tác động.
+Expect `new_value` on both rows to remain `NULL`. This conclusion is tied to the transaction and statements in this example; do not generalize it to claim every failed Job automatically rolls back all effects.
 
-### Bước 3: cố ý lỗi sau COMMIT
+### Step 3: Intentionally Fail After COMMIT
 
-Tạo file `20-fail-after-commit.sql`:
+Create `20-fail-after-commit.sql`:
 
 ```sql
 BEGIN;
@@ -241,28 +241,28 @@ COMMIT;
 SELECT 1 / 0;
 ```
 
-Chạy bằng `-f` như một script riêng:
+Run via `-f` as a separate script:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -d argo_migration_lab -f 20-fail-after-commit.sql
 ```
 
-Không ghép toàn bộ nội dung thành một chuỗi `-c` và không thêm `--single-transaction` cho lượt này; bài cố ý dùng một COMMIT tường minh trước lỗi sau cùng.
+Do not combine the whole contents into a single `-c` string and do not pass `--single-transaction` for this step; the exercise intentionally places an explicit `COMMIT` before the final error.
 
-Lệnh vẫn dự kiến thoát lỗi, nhưng kết nối mới cần thấy `ALPHA`, `BETA` trong cột mới và bản ghi `expand-v1` đã tồn tại. Đọc:
+The command is still expected to fail, yet a new connection should observe `ALPHA` and `BETA` in the new column and the `expand-v1` record already present. Read:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -d argo_migration_lab -c "SELECT id, old_value, new_value FROM argocd_migration_demo.items ORDER BY id;"
 psql -X -v ON_ERROR_STOP=1 -d argo_migration_lab -c "SELECT version, checksum FROM argocd_migration_demo.applied_steps;"
 ```
 
-Đây là mô hình “hook lỗi nhưng phần migration đã commit”. Mã thoát của process không đủ để quyết định chạy lại một INSERT hoặc backfill từ đầu.
+This is the "hook failed, yet migration part committed" pattern. A process exit code is insufficient to decide whether to re-run an `INSERT` or backfill from scratch.
 
-Không chạy lại nguyên file 20 để sửa lỗi: bản ghi version đã có, và lỗi sau commit vẫn chưa được loại bỏ. Hãy xác định trạng thái rồi dùng bước có contract lặp phù hợp.
+Do not re-run file 20 verbatim to fix the error: the version record already exists, and the post-commit error is still there. Identify the state first, then use a step with a repeatable contract.
 
-## 11. Tiếp tục có kiểm tra thay vì ghi trùng
+## 11. Continue with Verification Instead of Duplicate Writes
 
-Tạo file `30-reconcile-step.sql`:
+Create `30-reconcile-step.sql`:
 
 ```sql
 BEGIN;
@@ -306,23 +306,23 @@ $$;
 COMMIT;
 ```
 
-Chạy hai lần riêng:
+Run it twice separately:
 
 ```sh
 psql -X -v ON_ERROR_STOP=1 -d argo_migration_lab -f 30-reconcile-step.sql
 ```
 
-Sau mỗi lần, đọc dữ liệu và ledger bằng các lệnh kiểm tra đã có. Kỳ vọng cùng một version vẫn chỉ có một bản ghi và dữ liệu giữ đúng postcondition.
+After each run, inspect the data and ledger using the existing verification queries. Expect the same version to still have only one record and the data to satisfy the postcondition.
 
-`lab-content-v1` là marker nội dung đơn giản để học cách đối chiếu, không phải checksum mật mã được tính từ file. Một quy trình thật cần artifact bất biến và checksum tương ứng với migration đã review; không dùng một chuỗi đặt tay như chứng cứ nội dung không đổi.
+`lab-content-v1` is a simple content marker for learning verification, not a cryptographic checksum computed from the file. A real workflow needs immutable artifacts and checksums matching reviewed migrations; do not use a handwritten string as proof of unchanged content.
 
-Khóa advisory trong ví dụ chỉ điều phối các runner dùng cùng quy ước trong database. Nó không ngăn một client khác bỏ qua khóa và sửa bảng. Lab có hai hàng giả, không có ghi đồng thời của ứng dụng; môi trường thật cần contract xử lý concurrent writes rõ hơn.
+The advisory lock in this example only coordinates runners sharing the same convention in the database. It does not block another client that ignores the lock from modifying the table. The lab has two dummy rows and no concurrent application writes; real environments need stronger contracts for concurrent writes.
 
-Postcondition cố ý không tự ghi đè một `new_value` khác đã có. Khi dữ liệu lệch, script dừng để điều tra. Đó là lựa chọn khác với việc UPDATE mọi hàng rồi tuyên bố trạng thái đã được sửa.
+The postcondition intentionally does not overwrite a different existing `new_value`. When data diverges, the script halts for investigation. That differs from blindly updating every row and declaring the state fixed.
 
-## 12. Đưa migration runner vào hook có chủ đích
+## 12. Putting the Migration Runner into a Hook Deliberately
 
-Sau khi script và quy trình đã được thử riêng, một Job hook có thể gọi runner được đóng gói theo phiên bản. Cấu trúc minh họa:
+Once scripts and procedures have been tested independently, a hook Job can invoke a versioned packaged runner. Illustrative structure:
 
 ```yaml
 apiVersion: batch/v1
@@ -366,37 +366,37 @@ spec:
               drop: ["ALL"]
 ```
 
-Đây là khung tích hợp, không phải image/runner đã được cung cấp để chạy ngay. `registry.example.com`, `/app/migrate` và contract biến môi trường cần được thay bằng artifact thật đã xây dựng/kiểm chứng. Runner phải hỗ trợ user không root, thư mục tạm nếu cần, timeout kết nối/câu lệnh và mã thoát chính xác.
+This is an integration skeleton, not a ready-to-run provided image/runner. `registry.example.com`, `/app/migrate`, and the environment variable contract must be replaced with real built and verified artifacts. The runner must support a non-root user, temporary directories if needed, connection/statement timeouts, and accurate exit codes.
 
-Namespace và Secret phải tồn tại trước PreSync theo thiết kế. Không đặt Secret bắt buộc chỉ ở phase Sync rồi mong migration dùng được ngay ở lần cài đầu. Credential không xuất hiện trong nguồn, args URL hoặc log; quyền database của runner phải đúng phạm vi migration.
+The Namespace and Secret must exist before PreSync by design. Do not put a mandatory Secret only in the Sync phase and expect the migration to work on initial install. Credentials must not appear in source, URL args, or logs; the runner's database permissions must be scoped to migration needs.
 
-Không sao chép trực tiếp một shell script kiểm chứng lab vào image rồi mặc định nó đủ cho dữ liệu lớn. Chuẩn bị migration framework, ledger, lock, observability và contract tương thích của ứng dụng trước khi đưa vào luồng phát hành.
+Do not copy a lab verification shell script straight into an image and assume it suffices for large datasets. Prepare your migration framework, ledger, locking, observability, and application compatibility contract before introducing it into the release flow.
 
-Với mutation dài, cân nhắc tách nó thành giai đoạn có checkpoint rồi dùng hook xác minh điều kiện trước rollout. Đừng để mỗi lần sync Application vô tình bắt đầu lại toàn bộ backfill.
+For long-running mutations, consider splitting them into a checkpointed stage and using a hook to verify the precondition before rollout. Do not let every Application sync accidentally restart an entire backfill.
 
-## 13. Đánh giá một cơ chế bù trừ bằng trạng thái cụ thể
+## 13. Evaluating a Compensation Mechanism Using Specific State
 
-Giả sử một tác vụ tạo reservation tạm rồi lỗi trước khi hoàn tất quy trình. Một ý tưởng bù trừ có thể là chuyển đúng reservation của operation đó từ reserved sang released.
+Suppose a task creates a temporary reservation and then fails before completing the workflow. A compensation idea might be transitioning that operation's exact reservation from `reserved` to `released`.
 
-Pseudocode cần thể hiện các điều kiện:
+Pseudocode should express the conditions:
 
 ```text
-đọc record bằng operation_id đã xác nhận
-nếu đã released và ledger phù hợp: xác minh rồi kết thúc lặp an toàn
-nếu đang reserved và version đúng: đổi sang released bằng điều kiện so sánh
-nếu đã consumed hoặc version khác: dừng để đánh giá trạng thái mới
-ghi kết quả bù trừ cùng thông tin cần truy vết
+read record by confirmed operation_id
+if already released and ledger matches: verify and finish safely idempotently
+if currently reserved and version matches: update to released via compare-and-set
+if already consumed or different version: stop to evaluate the new state
+record compensation outcome along with traceability details
 ```
 
-Không thay bằng “xóa tất cả reservation mang tiền tố deployment”. Những bản ghi đó có thể thuộc operation khác hoặc đã được nghiệp vụ sử dụng.
+Do not replace this with "delete all reservations starting with deployment." Those records might belong to other operations or already be used by business flows.
 
-Nếu bù trừ liên quan dịch vụ ngoài, cần idempotency key, timeout và cách đối soát khi mất phản hồi. Một request timeout không chứng minh bên ngoài chưa nhận hành động; gửi lại request đối nghịch có thể làm sai thứ tự nghiệp vụ.
+If compensation involves external services, you need idempotency keys, timeouts, and reconciliation on lost responses. A request timeout does not prove the remote party never received the action; sending a counter-request blindly can scramble business ordering.
 
-Không bắt buộc mọi hành động bù trừ phải tự động. Những trạng thái không thể xác định an toàn nên được giữ với bằng chứng và chuyển cho người có trách nhiệm dữ liệu. Quan trọng là quy trình biết nó đã làm gì và chưa biết gì, thay vì giả một kết quả thành công.
+Not every compensation action has to be automated. States that cannot be safely inferred should be preserved with evidence and escalated to data owners. What matters is that the workflow knows what it did and what remains unknown, rather than faking a successful outcome.
 
-## 14. Khi hook thất bại: thu thập bằng chứng trước thao tác tiếp theo
+## 14. When a Hook Fails: Gather Evidence Before Taking Action
 
-Với Application thật, bắt đầu bằng thông tin operation và Job của đúng lần chạy:
+For a real Application, start with the operation details and the Job for the specific run:
 
 ```sh
 argocd app get migration-lab --argocd-context lab-argocd --show-operation
@@ -404,49 +404,49 @@ argocd app get migration-lab --argocd-context lab-argocd -o yaml
 kubectl --context lab-cluster -n migration-lab get jobs,pods
 ```
 
-Context và tên là minh họa. Ghi revision, artifact migration, Job/Pod UID, phase lỗi, mã thoát và log đã lọc thông tin nhạy cảm. Sau đó đọc ledger, schema/data postcondition và trạng thái session/lock bằng quyền quan sát phù hợp.
+Context and names are illustrative. Record revision, migration artifact, Job/Pod UID, failing phase, exit code, and redacted logs. Then inspect the ledger, schema/data postconditions, and session/lock states using appropriate read-only privileges.
 
-| Bằng chứng | Quyết định nó hỗ trợ |
+| Evidence | Decision it supports |
 |---|---|
-| Migration chưa bắt đầu do image lỗi | Sửa môi trường runner trước khi đánh giá dữ liệu |
-| Transaction đã rollback và không có tác động ngoài | Có thể đánh giá retry sau khi sửa nguyên nhân |
-| Ledger/data xác nhận commit thành công | Không chạy lại tác vụ ghi mù; xử lý phần kiểm tra hoặc bước sau |
-| Một số batch đã commit | Tiếp tục từ checkpoint hoặc đánh giá bù trừ theo phạm vi |
-| Không biết kết quả request ngoài | Đối soát trước khi gửi thêm tác động |
-| Code/schema không tương thích | Chọn kế hoạch sửa tiến/quay lui dữ liệu có đánh giá riêng |
+| Migration never started due to image error | Fix runner environment before assessing data |
+| Transaction rolled back with no external side effects | Evaluate retry after fixing root cause |
+| Ledger/data confirm commit succeeded | Do not blindly re-run writes; address checks or subsequent steps |
+| Some batches committed | Resume from checkpoint or evaluate scoped compensation |
+| External request outcome unknown | Reconcile before sending more side effects |
+| Code/schema incompatible | Choose a separately evaluated fix-forward or data recovery plan |
 
-Tắt auto-sync không tự hủy operation/retry đang chạy. Retry còn có thể nhận revision mới nếu policy cho phép; kiểm tra strategy thực tế và nguồn quản lý Application. Xem [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Turning off auto-sync does not cancel an already-running operation/retry. Retries may also pick up new revisions if policy allows; check the actual strategy and the source managing the Application. See [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Nếu cần terminate operation đang chạy, thực hiện theo quy trình đã đánh giá rồi xác minh tác vụ/database sau đó. [Lệnh terminate-op](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/) không phải cơ chế rollback dữ liệu.
+If a running operation needs termination, follow an evaluated procedure and inspect tasks/databases afterward. [The terminate-op command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_terminate-op/) is not a data rollback mechanism.
 
-Selective sync bỏ qua hooks theo cơ chế của Argo CD. Không triển khai riêng workload để vượt một migration lỗi rồi ghi nhận release đã đi qua đủ điều kiện. Xem [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
+Selective sync skips hooks per Argo CD mechanics. Do not deploy the workload alone to bypass a failed migration and then report the release met all criteria. See [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
 
-## 15. Điều kiện hoàn tất và bài học từ lab
+## 15. Completion Conditions and Takeaways from the Lab
 
-Một lần xử lý migration hoàn tất cần nối được trạng thái database, code đang chạy và nguồn khai báo. Các điểm kiểm chứng nên gồm phiên bản schema, ledger/checksum, dữ liệu sau chuyển đổi, tính tương thích code cũ/mới và những tác động ngoài database.
+A completed migration workflow must tie together database state, running code, and declarative source. Verification checkpoints should include schema version, ledger/checksum, transformed data, old/new code compatibility, and off-database side effects.
 
-Trong lab, hai lần psql đều báo lỗi nhưng tạo hai kết quả khác nhau:
+In the lab, both `psql` runs exited with errors yet left two different outcomes:
 
-- Lỗi trước COMMIT không để lại phần UPDATE của transaction chưa hoàn tất.
-- Lỗi sau COMMIT để lại dữ liệu và ledger đã được ghi.
-- Bước tiếp tục có kiểm tra nhận biết trạng thái đã hoàn thành và xác minh postcondition thay vì tạo thêm bản ghi trùng.
+- Failing before `COMMIT` left none of the uncommitted transaction's `UPDATE` changes.
+- Failing after `COMMIT` left both the written data and the ledger record.
+- The verified continuation step recognized the completed state and checked postconditions instead of creating duplicate records.
 
-Bài không chứng minh PostgreSQL transaction giải quyết được mọi loại migration hoặc mọi hệ quản trị khác. Nó giúp thấy lý do không được dùng trạng thái Failed của hook làm nguồn sự thật duy nhất về dữ liệu.
+This exercise does not claim PostgreSQL transactions solve every migration type or every other database engine. It demonstrates why a hook's `Failed` status must never be treated as the sole source of truth about data state.
 
-Không có bước DROP schema/database trong bài. Nếu dọn lab, dùng quy trình dữ liệu giả đã xác định đúng phạm vi; không sao chép một lệnh xóa để dùng trên database chung.
+There is no `DROP` schema/database step in this lesson. When cleaning up the lab, use a properly scoped dummy-data cleanup procedure; never copy a drop command into a shared database.
 
-Biên bản cuối nên nói rõ migration nào đã commit, bước nào thất bại, hành động bù trừ/sửa tiến nào đã chạy và dữ liệu nào đã được kiểm chứng. Câu “hook retry thành công” thiếu thông tin để đánh giá an toàn dữ liệu của release.
+A final report should state clearly which migrations committed, which step failed, which compensating/fix-forward actions ran, and which data was verified. Saying "hook retry succeeded" lacks the information needed to evaluate release data safety.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. PreSync Job lỗi sau COMMIT có bảo đảm database vẫn ở trạng thái trước migration không?
-2. Vì sao đặt down migration vào SyncFail không tạo ra rollback tổng quát?
-3. Khi code cũ vẫn phục vụ traffic, cần đánh giá gì trước một migration PreSync?
-4. Ledger ghi version đã có nhưng checksum khác phải được xử lý như thế nào?
-5. Advisory lock ở database khác gì một Job chỉ có một Pod theo ý định?
-6. Nếu một request commit hoặc API ngoài bị mất phản hồi, vì sao không được giả định tác động chưa xảy ra?
-7. Khác biệt giữa bù trừ, sửa tiến và restore backup là gì?
-8. Vì sao giai đoạn thu hẹp schema cần tiêu chí độc lập với một rollout vừa Healthy?
-9. Những bằng chứng nào cần có trước khi chạy lại một migration đã báo lỗi?
+1. Does a PreSync Job failing after `COMMIT` guarantee the database remains in its pre-migration state?
+2. Why does putting a down-migration into SyncFail not create a general-purpose rollback?
+3. When old code is still serving traffic, what must be evaluated before a PreSync migration?
+4. How should a ledger showing an existing version with a different checksum be handled?
+5. How does a database advisory lock differ from a Job intended to have only one Pod?
+6. If a commit request or external API call loses its response, why can you not assume the side effect did not occur?
+7. What are the differences among compensation, fixing forward, and backup restore?
+8. Why does schema contraction require criteria independent of a rollout merely turning Healthy?
+9. What evidence is needed before re-running a migration that reported failure?
 
-Migration có thể được điều phối bởi hooks, nhưng an toàn dữ liệu đến từ contract tương thích, transaction đúng phạm vi, khả năng chạy lại và trạng thái có thể đối soát. Cơ chế bù trừ chỉ đáng tin khi nó biết chính xác tác động cần xử lý và những thay đổi hợp lệ phải được giữ.
+Migrations can be orchestrated by hooks, yet data safety comes from compatibility contracts, properly scoped transactions, safe re-execution, and reconcilable state. A compensation mechanism is trustworthy only when it knows exactly which side effects to address and which valid changes must be preserved.

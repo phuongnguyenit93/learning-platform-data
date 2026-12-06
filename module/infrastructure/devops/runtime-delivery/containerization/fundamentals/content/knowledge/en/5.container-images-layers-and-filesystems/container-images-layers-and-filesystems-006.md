@@ -1,18 +1,18 @@
-# Cấu trúc image, layers và filesystem của container
+# Container Image Structure, Layers, and Filesystems
 
-## Cơ chế hợp nhất filesystem và nguyên lý copy-on-write
+## Filesystem Merging Mechanisms and Copy-on-Write Principles
 
-Container image thường được lưu dưới dạng nhiều filesystem layer bất biến. Khi khởi chạy container, container engine cần trình bày các layer đó như một cây thư mục thống nhất để ứng dụng nhìn thấy một root filesystem quen thuộc. Trên Linux, một cách triển khai phổ biến là OverlayFS: filesystem hợp nhất nhiều thư mục thành một mount point duy nhất, trong đó các layer chỉ đọc nằm bên dưới và một lớp ghi riêng nằm phía trên.
+Container images are typically stored as multiple immutable filesystem layers. When launching a container, the container engine must present those layers as a unified directory tree so the application sees a familiar root filesystem. On Linux, a common implementation is OverlayFS: a filesystem that merges multiple directories into a single mount point, with read-only layers below and a dedicated writable layer on top.
 
-OverlayFS sử dụng nguyên lý **copy-on-write (CoW)**. Dữ liệu ở các layer nền được dùng chung và không bị sửa trực tiếp. Khi tiến trình ghi vào một file chỉ có ở layer nền, hệ thống sao chép file đó lên lớp ghi rồi áp dụng thay đổi trên bản sao. Khi tiến trình xóa một file nền, lớp ghi lưu dấu đánh dấu để file đó không còn xuất hiện trong cây hợp nhất. Nhờ vậy, image gốc vẫn bất biến, nhiều container có thể dùng chung layer nền, còn mỗi container có vùng thay đổi riêng.
+OverlayFS uses the **copy-on-write (CoW)** principle. Data in base layers is shared and never modified directly. When a process writes to a file that exists only in a base layer, the system copies that file to the writable layer and applies the changes to the copy. When a process deletes a base file, the writable layer records a deletion marker so the file no longer appears in the merged tree. As a result, the base image stays immutable, multiple containers can share base layers, and each container keeps its own isolated change area.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách image đóng gói ứng dụng, cách runtime tạo container và cách filesystem, lưu trữ, tài nguyên cùng bảo mật tham gia vòng đời triển khai. Hiểu cơ chế hợp nhất filesystem và CoW giúp giải thích vì sao container khởi chạy từ cùng image nhưng có thể có nội dung file khác nhau, vì sao thao tác ghi đầu tiên có thể tốn thời gian hơn, và vì sao dữ liệu quan trọng cần được đặt trên volume hoặc storage độc lập với writable layer của container.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how images package applications, how runtimes create containers, and how filesystems, storage, resources, and security participate in the deployment lifecycle. Understanding filesystem merging and CoW explains why containers launched from the same image can have different file contents, why a first write can take longer, and why important data must live on volumes or storage independent of the container's writable layer.
 
-### 1. Từ image layers tới một root filesystem
+### 1. From Image Layers to a Root Filesystem
 
-Một image được cấu thành từ các layer filesystem xếp chồng. Mỗi layer thường mô tả phần thay đổi so với trạng thái trước đó: thêm file, thay nội dung file hoặc xóa đường dẫn. Manifest của image tham chiếu tới các layer và image configuration chứa metadata như lệnh khởi chạy, biến môi trường mặc định, working directory và thông tin cấu hình khác.
+An image consists of stacked filesystem layers. Each layer typically describes a delta from the previous state: adding files, changing file contents, or deleting paths. The image manifest references the layers, while the image configuration holds metadata such as the launch command, default environment variables, working directory, and other settings.
 
-Ví dụ một image ứng dụng có thể được tạo qua các bước:
+For example, an application image might be built through these steps:
 
 ```dockerfile
 FROM alpine:3.20
@@ -23,38 +23,38 @@ COPY config/default.yml /app/config/default.yml
 ENTRYPOINT ["/app/service"]
 ```
 
-Quá trình build có thể tạo các layer tương ứng với filesystem nền, gói chứng thư, binary và file cấu hình. Lệnh `WORKDIR` hoặc `ENTRYPOINT` chủ yếu cập nhật metadata image; không phải mọi chỉ thị Dockerfile đều tạo một filesystem layer. Khi container chạy, runtime kết hợp các layer filesystem để tạo góc nhìn `/` thống nhất.
+The build process produces layers corresponding to the base filesystem, certificate packages, binary, and configuration file. Instructions like `WORKDIR` or `ENTRYPOINT` primarily update image metadata; not every Dockerfile instruction creates a filesystem layer. When the container runs, the runtime combines the filesystem layers to present a unified `/` view.
 
-Điều cần phân biệt:
+Key distinctions:
 
-- **Image layer:** phần filesystem bất biến được lưu trong image và có thể dùng chung giữa nhiều image/container.
-- **Image configuration:** metadata mô tả cách chạy image; không đồng nhất với một filesystem layer.
-- **Writable layer của container:** vùng ghi riêng được thêm khi tạo container, giữ các thay đổi của container đó.
-- **Merged filesystem:** góc nhìn hợp nhất mà tiến trình container truy cập thông qua root filesystem.
+- **Image layer:** immutable filesystem segment stored in the image and shareable across multiple images/containers.
+- **Image configuration:** metadata describing how to run the image; distinct from a filesystem layer.
+- **Container writable layer:** dedicated writable region added at container creation, holding changes for that container.
+- **Merged filesystem:** unified view accessed by the container process through its root filesystem.
 
 ```mermaid
 flowchart TB
-    P[Tiến trình container] --> M[merged: cây filesystem nhìn thấy]
+    P[Container process] --> M[merged: visible filesystem tree]
     M --> U[upperdir: writable layer]
-    M --> L1[lowerdir: image layer mới hơn]
-    L1 --> L2[lowerdir: image layer cũ hơn]
-    L2 --> L3[lowerdir: layer nền]
+    M --> L1[lowerdir: newer image layer]
+    L1 --> L2[lowerdir: older image layer]
+    L2 --> L3[lowerdir: base layer]
 ```
 
-Sơ đồ biểu diễn mô hình tổng quát của OverlayFS. Thứ tự ưu tiên của các layer được xác định khi mount; đường dẫn có bản ghi ở lớp trên sẽ che đường dẫn tương ứng ở lớp dưới. Tùy engine và storage backend, cách tổ chức vật lý có thể khác nhau, nhưng nguyên tắc hợp nhất vẫn là cung cấp một cây filesystem duy nhất từ nhiều nguồn.
+The diagram illustrates the general OverlayFS model. Layer priority is determined at mount time; a path recorded in an upper layer obscures the corresponding path in lower layers. Physical layout may vary depending on the engine and storage backend, but the merging principle remains delivering a single directory tree from multiple sources.
 
-### 2. OverlayFS: lowerdir, upperdir, workdir và merged
+### 2. OverlayFS: lowerdir, upperdir, workdir, and merged
 
-OverlayFS là một union filesystem trong Linux. Nó kết hợp một hoặc nhiều thư mục chỉ đọc gọi là *lower layers* với tối đa một thư mục ghi gọi là *upper layer*. Thư mục hợp nhất được gắn tại *merged mount point*.
+OverlayFS is a union filesystem in Linux. It combines one or more read-only directories called *lower layers* with at most one writable directory called the *upper layer*. The unified directory is mounted at the *merged mount point*.
 
-| Thành phần | Vai trò | Đặc điểm |
+| Component | Role | Characteristics |
 |---|---|---|
-| `lowerdir` | Chứa các lớp filesystem nền | Có thể có nhiều lower layer; thường chỉ đọc và được chia sẻ |
-| `upperdir` | Lưu file mới, file đã copy-up, metadata và dấu xóa | Là lớp ghi của container; thay đổi được lưu tại đây |
-| `workdir` | Không gian làm việc nội bộ OverlayFS | Phải nằm trên cùng filesystem với upperdir; không phải thư mục dữ liệu ứng dụng |
-| `merged` | Điểm mount hợp nhất các lớp | Tiến trình truy cập cây filesystem thông qua đây |
+| `lowerdir` | Holds base filesystem layers | Can have multiple lower layers; typically read-only and shared |
+| `upperdir` | Stores new files, copied-up files, metadata, and deletion markers | The container's writable layer; changes are stored here |
+| `workdir` | Internal OverlayFS workspace | Must be on the same filesystem as `upperdir`; not for application data |
+| `merged` | Mount point merging the layers | Processes access the filesystem tree through this directory |
 
-Một ví dụ minh họa cấu trúc thư mục:
+An illustrative directory layout:
 
 ```text
 /var/lib/container-storage/demo/
@@ -66,9 +66,9 @@ Một ví dụ minh họa cấu trúc thư mục:
 └── merged/
 ```
 
-Đây chỉ là sơ đồ khái niệm. Storage driver có thể quản lý layer bằng các thư mục, liên kết và metadata riêng; người vận hành không nên sửa trực tiếp nội dung trong thư mục dữ liệu nội bộ của engine.
+This is a conceptual layout only. Storage drivers manage layers using internal directories, links, and metadata; operators should never manually modify contents inside an engine's internal storage directories.
 
-Lệnh mount OverlayFS trên Linux có dạng minh họa:
+An illustrative Linux OverlayFS mount command looks like:
 
 ```bash
 mount -t overlay overlay \
@@ -78,15 +78,15 @@ workdir=/srv/overlay/work \
   /srv/overlay/merged
 ```
 
-Trong ví dụ, lower layer được liệt kê theo thứ tự ưu tiên mà OverlayFS sử dụng; khi một đường dẫn tồn tại ở nhiều lower layer, bản ở lớp được ưu tiên cao hơn sẽ được nhìn thấy. `upperdir` và `workdir` phải nằm trên cùng filesystem để OverlayFS thực hiện các thao tác copy-up và cập nhật metadata. `workdir` cần dành riêng cho mount này và đáp ứng yêu cầu của kernel.
+In this example, lower layers are listed in priority order used by OverlayFS; when a path exists in multiple lower layers, the version in the higher-priority layer is visible. `upperdir` and `workdir` must reside on the same filesystem so OverlayFS can perform copy-up operations and metadata updates. `workdir` must be dedicated to this mount and satisfy kernel requirements.
 
-Sau khi mount, người dùng đọc `/srv/overlay/merged` như một cây filesystem duy nhất. Một file có thể được cung cấp từ upperdir hoặc từ lowerdir mà người dùng không cần biết nguồn vật lý của nó.
+Once mounted, users read `/srv/overlay/merged` as a single filesystem tree. A file can be served from `upperdir` or `lowerdir` without the user needing to know its physical origin.
 
-### 3. Cách OverlayFS chọn file khi nhiều layer có cùng đường dẫn
+### 3. How OverlayFS Selects Files When Multiple Layers Share a Path
 
-OverlayFS tra cứu một đường dẫn theo thứ tự ưu tiên của các lớp. Nếu file tồn tại ở upperdir, bản ở upperdir được dùng. Nếu không, OverlayFS tìm trong các lower layer theo thứ tự. Một file hoặc thư mục ở lớp trên có thể che khuất nội dung cùng đường dẫn ở lớp dưới.
+OverlayFS resolves a path in layer priority order. If the file exists in `upperdir`, the `upperdir` version is used. Otherwise, OverlayFS searches the lower layers in order. A file or directory in an upper layer can obscure content at the same path in lower layers.
 
-Ví dụ:
+Example:
 
 ```text
 lowerdir:
@@ -101,45 +101,45 @@ merged:
   /etc/app/defaults.yml   -> mode: standard
 ```
 
-Ứng dụng đọc `/etc/app/settings.yml` sẽ nhận nội dung từ upperdir; `defaults.yml` vẫn được lấy từ lowerdir. Việc ghi đè một file không buộc toàn bộ cây filesystem nền phải được sao chép.
+An application reading `/etc/app/settings.yml` receives content from `upperdir`; `defaults.yml` is still read from `lowerdir`. Overriding a single file does not force copying the entire base filesystem tree.
 
-Đối với thư mục, OverlayFS có thể kết hợp nội dung từ nhiều lớp. Nếu một thư mục ở upperdir có cùng tên với thư mục lower, các mục con từ hai phía có thể cùng xuất hiện trong merged view, trừ khi có metadata đánh dấu thư mục opaque hoặc một quy tắc che khuất khác. Vì vậy, việc thêm một file vào `/etc/app` không nhất thiết che toàn bộ các file còn lại của thư mục nền.
+For directories, OverlayFS can merge entries from multiple layers. If a directory in `upperdir` shares a name with a lower directory, child entries from both sides can appear together in the merged view, unless metadata marks the directory as opaque or another masking rule applies. Adding a file to `/etc/app` therefore does not automatically hide the remaining files from the base directory.
 
-### 4. Copy-on-write: điều gì xảy ra khi container ghi file?
+### 4. Copy-on-Write: What Happens When a Container Writes a File?
 
-CoW trì hoãn việc sao chép cho đến khi có thao tác ghi. Khi file chỉ tồn tại ở lowerdir và tiến trình cần sửa file đó, OverlayFS thực hiện *copy-up*: tạo bản sao ở upperdir, giữ nội dung và metadata cần thiết theo ngữ nghĩa filesystem, sau đó thao tác ghi tiếp tục trên bản ở lớp trên.
+CoW defers copying until a write operation occurs. When a file exists only in `lowerdir` and a process needs to modify it, OverlayFS performs *copy-up*: creating a copy in `upperdir`, preserving necessary content and metadata per filesystem semantics, and then continuing write operations on the upper copy.
 
-Quy trình khái quát:
+General workflow:
 
-1. Ứng dụng mở file ở merged view để đọc. Nếu file chỉ có trong lowerdir, kernel đọc trực tiếp từ lower layer.
-2. Ứng dụng mở file để ghi hoặc thực hiện thao tác cần thay đổi nội dung.
-3. OverlayFS kiểm tra file đã có ở upperdir chưa.
-4. Nếu chưa, OverlayFS copy-up file từ lowerdir lên upperdir và xử lý metadata cần thiết.
-5. Thay đổi được ghi vào bản upperdir; lower layer vẫn giữ nguyên.
-6. Những lần đọc/ghi tiếp theo nhìn thấy bản ở upperdir theo quy tắc ưu tiên.
+1. The application opens a file in the merged view for reading. If it exists only in `lowerdir`, the kernel reads directly from the lower layer.
+2. The application opens the file for writing or performs an operation that modifies content.
+3. OverlayFS checks whether the file already exists in `upperdir`.
+4. If not, OverlayFS copies up the file from `lowerdir` to `upperdir` and handles required metadata.
+5. Modifications are written to the `upperdir` copy; the lower layer remains unchanged.
+6. Subsequent reads/writes see the `upperdir` version according to precedence rules.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng ghi file] --> B{File đã có ở upperdir?}
-    B -->|Có| C[Ghi trực tiếp vào upperdir]
-    B -->|Chưa| D[Copy-up từ lowerdir]
-    D --> E[Tạo bản file ở upperdir]
+    A[Application writes file] --> B{File already in upperdir?}
+    B -->|Yes| C[Write directly to upperdir]
+    B -->|No| D[Copy-up from lowerdir]
+    D --> E[Create file copy in upperdir]
     E --> C
-    C --> F[Merged view hiển thị bản mới]
-    F --> G[Lower layer không đổi]
+    C --> F[Merged view displays new version]
+    F --> G[Lower layer unchanged]
 ```
 
-Copy-up có thể sao chép toàn bộ nội dung file trước khi sửa, vì vậy một thay đổi nhỏ ở file lớn có thể gây I/O và dung lượng ghi đáng kể ở lần đầu. Sau khi file đã có trong upperdir, các lần cập nhật tiếp theo thường thao tác trên bản đó và không cần copy-up lại từ lowerdir.
+Copy-up may copy the entire file content before modifying it, so a small edit to a large file can cause significant I/O and write volume on the first write. Once the file resides in `upperdir`, subsequent updates operate on that copy without repeating copy-up from `lowerdir`.
 
-Không phải mọi thao tác ghi đều tạo ra bản sao file theo cùng một cách. OverlayFS có thể thực hiện copy-up metadata, copy-up directory hoặc các tối ưu phụ thuộc kernel, mount options và tính năng filesystem. Cần hiểu CoW là nguyên lý chung; chi tiết chi phí phụ thuộc loại thao tác và cấu hình thực tế.
+Not every write triggers a full file copy in the exact same way. OverlayFS may perform metadata copy-up, directory copy-up, or optimizations depending on the kernel, mount options, and filesystem features. Treat CoW as the general principle; exact costs depend on the operation and actual configuration.
 
-### 5. Xóa file và whiteout
+### 5. Deleting Files and Whiteouts
 
-Một lower layer là bất biến, nên OverlayFS không thể xóa trực tiếp file khỏi layer đó. Khi tiến trình xóa một file chỉ tồn tại ở lowerdir, OverlayFS tạo một đối tượng đặc biệt trong upperdir để che file đó khỏi merged view. Đối tượng này được gọi là *whiteout*.
+A lower layer is immutable, so OverlayFS cannot delete files directly from that layer. When a process deletes a file existing only in `lowerdir`, OverlayFS creates a special object in `upperdir` to hide that file from the merged view. This object is called a *whiteout*.
 
-Whiteout không phải file dữ liệu bình thường. Trên OverlayFS, nó có thể được biểu diễn bằng device node có major/minor bằng 0/0 hoặc một file rỗng với extended attribute phù hợp, tùy định dạng và cách lưu trữ. Khi hợp nhất, OverlayFS nhận diện whiteout và không hiển thị đường dẫn tương ứng từ lower layer.
+A whiteout is not an ordinary data file. In OverlayFS, it may be represented by a character device node with major/minor numbers `0/0` or an empty file with specific extended attributes, depending on format and storage setup. During merging, OverlayFS recognizes the whiteout and omits the corresponding path from the lower layer.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 lowerdir:
@@ -147,21 +147,21 @@ lowerdir:
   /usr/share/app/readme.txt
 
 upperdir:
-  /usr/share/app/.wh.banner.txt   # whiteout minh họa
+  /usr/share/app/.wh.banner.txt   # illustrative whiteout
 
 merged:
   /usr/share/app/readme.txt
 ```
 
-Tên `.wh.banner.txt` chỉ minh họa quy ước whiteout thường gặp trong định dạng layer của image; OverlayFS nội bộ có thể biểu diễn whiteout bằng metadata khác. Không tạo hoặc xóa thủ công các đối tượng whiteout trong thư mục storage của engine.
+The name `.wh.banner.txt` only illustrates the whiteout convention common in image layer formats; OverlayFS internally represents whiteouts with different metadata. Never manually create or delete whiteout objects inside an engine's storage directories.
 
-Khi một thư mục lower cần bị che toàn bộ nội dung, OverlayFS có thể sử dụng thuộc tính *opaque directory*. Thư mục opaque ở upperdir ngăn nội dung cùng đường dẫn từ lowerdir được hợp nhất vào thư mục đó. Cơ chế này quan trọng khi image layer biểu diễn việc thay thế hoặc xóa cây thư mục.
+When an entire lower directory's contents must be hidden, OverlayFS can use an *opaque directory* attribute. An opaque directory in `upperdir` prevents entries at the same path from `lowerdir` from merging into that directory. This mechanism is essential when image layers represent replacing or deleting a directory tree.
 
-### 6. Copy-on-write trong quá trình build image
+### 6. Copy-on-Write During Image Builds
 
-Dockerfile thường tạo image bằng cách thêm các filesystem layer. Mỗi layer lưu thay đổi so với trạng thái trước đó. Khi một lệnh ở layer sau xóa file đã được tạo trong layer trước, dung lượng của file ở layer cũ vẫn nằm trong image; layer mới chỉ lưu dấu xóa. Vì vậy, xóa file trong một lệnh `RUN` riêng sau khi file đã được thêm vào layer trước có thể không làm image nhỏ đi như mong đợi.
+Dockerfiles typically construct images by adding filesystem layers. Each layer stores changes relative to the prior state. When a command in a later layer deletes files created in an earlier layer, the size of the old layer's files remains inside the image; the new layer merely records deletion markers. Therefore, deleting files in a separate `RUN` instruction after adding them in an earlier layer may not shrink the image as expected.
 
-Ví dụ chưa tối ưu:
+Unoptimized example:
 
 ```dockerfile
 FROM alpine:3.20
@@ -171,9 +171,9 @@ RUN make -C /src
 RUN rm -rf /src /var/cache/apk/*
 ```
 
-Nếu `/src` và dữ liệu build được tạo trong layer trước, lệnh `rm` ở layer sau chỉ che/xóa chúng trong merged view của image cuối; byte trong layer cũ vẫn có thể còn trong các blob đã phân phối.
+If `/src` and build artifacts were created in earlier layers, the `rm` command in a later layer only hides/removes them in the final image's merged view; bytes in earlier layers can remain in the distributed blobs.
 
-Có thể gộp thao tác tạo và dọn dữ liệu tạm phát sinh trong cùng một `RUN`, chẳng hạn cache tải gói và file tạm được tạo trong lệnh đó. Việc xóa một thư mục đã được `COPY` ở layer trước vẫn chỉ tạo dấu che/xóa; dữ liệu nguồn vẫn nằm trong layer cũ.
+You can combine creation and cleanup of temporary data generated within the same `RUN` step, such as package download caches and intermediate files created in that command. Deleting a directory that was `COPY`'d in an earlier layer still creates only masking/deletion markers; the source data remains in the earlier layer.
 
 ```dockerfile
 FROM alpine:3.20
@@ -185,7 +185,7 @@ RUN apk add --no-cache --virtual .build-deps build-base \
     && rm -rf /tmp/* /var/cache/apk/*
 ```
 
-Trong dự án thực tế, build nhiều giai đoạn (multi-stage build) thường giúp tách toolchain và artifact trung gian khỏi image runtime:
+In real-world projects, multi-stage builds typically separate toolchains and intermediate artifacts from the runtime image:
 
 ```dockerfile
 FROM golang:1.23-alpine AS build
@@ -200,44 +200,44 @@ USER 10001
 ENTRYPOINT ["/usr/local/bin/service"]
 ```
 
-Ở đây, image cuối chỉ nhận binary cần chạy từ build stage. Toolchain, source và file trung gian không được đưa vào filesystem runtime trừ khi được sao chép rõ ràng. Điều này giảm kích thước image, bề mặt tấn công và lượng dữ liệu phải phân phối.
+Here, the final image receives only the runtime binary from the build stage. Toolchains, sources, and intermediate files are excluded from the runtime filesystem unless explicitly copied. This reduces image size, attack surface, and data transferred.
 
-### 7. Writable layer của container có vòng đời như thế nào?
+### 7. What Is the Lifecycle of a Container's Writable Layer?
 
-Khi tạo container từ image, engine thường tạo một writable layer riêng cho container. Các thay đổi đối với merged filesystem được ghi vào lớp này nếu đường dẫn không nằm trên một mount độc lập. Khi container dừng, writable layer vẫn tồn tại cùng container metadata để container có thể được khởi động lại. Khi container bị xóa, writable layer thường bị xóa theo.
+When creating a container from an image, the engine usually creates a dedicated writable layer for the container. Changes to the merged filesystem are written to this layer unless the path lies on an independent mount. When the container stops, the writable layer persists alongside container metadata so the container can be restarted. When the container is removed, the writable layer is typically deleted along with it.
 
-| Thao tác | Image layers | Writable layer |
+| Operation | Image layers | Writable layer |
 |---|---|---|
-| Tạo container | Được dùng làm các lớp nền chỉ đọc | Được tạo riêng cho container |
-| Ghi file trong rootfs | Không thay đổi | Copy-up hoặc tạo file mới tại đây |
-| Xóa file nền | Không thay đổi | Lưu whiteout/metadata che file nền |
-| Dừng container | Không thay đổi | Thường vẫn còn cùng container |
-| Khởi động lại cùng container | Được dùng lại | Thay đổi trước đó vẫn có thể còn |
-| Xóa container | Image vẫn tồn tại nếu còn được tham chiếu | Writable layer thường bị loại bỏ |
-| Tạo container mới từ cùng image | Dùng chung image layers | Tạo writable layer mới, độc lập |
+| Create container | Used as read-only base layers | Created specifically for the container |
+| Write file in rootfs | Unchanged | Copied-up or created here |
+| Delete base file | Unchanged | Stores whiteout/metadata hiding the base file |
+| Stop container | Unchanged | Usually remains with the container |
+| Restart same container | Reused | Previous changes typically remain |
+| Remove container | Image remains if still referenced | Writable layer is usually discarded |
+| Create new container from same image | Shares image layers | Fresh, independent writable layer created |
 
-Vì writable layer gắn với vòng đời container, nó không phải nơi lưu dữ liệu lâu dài. Nếu container bị xóa và tạo lại, dữ liệu chỉ có trong writable layer sẽ mất. Dữ liệu cần tồn tại qua lần triển khai nên được lưu trong volume, bind mount hoặc dịch vụ lưu trữ ngoài container.
+Because the writable layer is tied to the container's lifecycle, it is not a place for durable data. If a container is removed and recreated, data residing solely in the writable layer is lost. Data that must persist across deployments should be stored in volumes, bind mounts, or external storage services.
 
-### 8. Volume và bind mount nằm ngoài writable layer
+### 8. Volumes and Bind Mounts Sit Outside the Writable Layer
 
-Khi một volume hoặc bind mount được gắn vào một đường dẫn trong container, nội dung tại đường dẫn đó đến từ mount riêng thay vì writable layer của container. Các thao tác ghi vào mount được chuyển tới storage nguồn. Điều này cho phép dữ liệu tồn tại qua việc xóa và tạo lại container, tùy vòng đời của volume hoặc thư mục host.
+When a volume or bind mount is attached to a path inside a container, content at that path comes from the separate mount rather than the container's writable layer. Writes to the mount go directly to the underlying storage. This allows data to outlive container deletion and recreation, depending on the lifecycle of the volume or host directory.
 
-Ví dụ:
+Example:
 
 ```bash
-# Tạo volume do Docker quản lý
+# Create a Docker-managed volume
 docker volume create app-data
 
-# Gắn volume vào thư mục dữ liệu của ứng dụng
+# Mount the volume into the application's data directory
 docker run -d --name app \
   --mount type=volume,src=app-data,dst=/var/lib/app \
   my-app:1.0
 
-# Xem volume
+# Inspect the volume
 docker volume inspect app-data
 ```
 
-Bind mount có thể dùng khi cần chia sẻ một thư mục cụ thể từ host:
+Bind mounts work when sharing a specific host directory:
 
 ```bash
 docker run --rm \
@@ -245,106 +245,106 @@ docker run --rm \
   my-app:1.0
 ```
 
-Volume và bind mount không thực hiện copy-up theo cơ chế writable layer của rootfs tại đường dẫn mount. Chúng có cơ chế lưu trữ riêng. Tuy vậy, vẫn cần quản lý quyền sở hữu, quyền ghi, backup, consistency và bảo mật dữ liệu nguồn. Một mount ghi được có thể làm thay đổi dữ liệu trên host hoặc volume ngay lập tức.
+Volumes and bind mounts do not perform rootfs writable-layer copy-up at the mount path. They use their own storage mechanisms. Even so, you must manage ownership, write permissions, backups, consistency, and security of the source data. A writable mount can modify host or volume data immediately.
 
-### 9. Ảnh hưởng của CoW tới hiệu năng và dung lượng
+### 9. Impact of CoW on Performance and Disk Usage
 
-CoW giúp tiết kiệm dung lượng khi nhiều container dùng chung các layer bất biến. Một image layer được lưu một lần và có thể được nhiều container tham chiếu. Container chỉ cần writable layer nhỏ cho các thay đổi của riêng nó.
+CoW saves disk space when multiple containers share immutable layers. An image layer is stored once and can be referenced by many containers. Each container only needs a small writable layer for its own changes.
 
-Tuy nhiên, CoW cũng tạo chi phí:
+However, CoW also introduces costs:
 
-- **Copy-up lần đầu:** ghi vào file lớn nằm ở lower layer có thể cần sao chép file lên upper layer trước khi cập nhật.
-- **Metadata và tra cứu:** nhiều layer có thể làm tăng công việc tra cứu đường dẫn, metadata và quản lý whiteout.
-- **Dung lượng ghi:** dữ liệu thay đổi ở upperdir chiếm thêm dung lượng; xóa file lower không nhất thiết giải phóng blob của image.
-- **I/O và độ trễ:** workload ghi nhiều file nhỏ, sửa file lớn thường xuyên hoặc cần latency thấp có thể không phù hợp với writable layer union filesystem.
-- **Giới hạn filesystem:** hiệu năng và tính năng phụ thuộc kernel, filesystem nền, storage driver, cấu hình mount và workload.
+- **First-write copy-up:** writing to a large file in a lower layer may require copying the file to the upper layer before updating.
+- **Metadata and lookups:** many layers can increase path lookup overhead, metadata work, and whiteout handling.
+- **Write storage usage:** modified data in `upperdir` consumes extra disk space; deleting lower files does not necessarily free image blobs.
+- **I/O and latency:** workloads writing many small files, frequently updating large files, or needing low latency may not suit union filesystem writable layers.
+- **Filesystem limits:** performance and features depend on the kernel, underlying filesystem, storage driver, mount options, and workload.
 
-Các workload database hoặc xử lý file có trạng thái thường nên dùng volume hoặc storage được thiết kế cho ghi dữ liệu. Writable layer phù hợp hơn cho thay đổi tạm thời, file runtime nhỏ hoặc những trường hợp không cần giữ dữ liệu sau khi container bị xóa.
+Databases or stateful file-processing workloads should generally use volumes or storage designed for data writes. The writable layer is better suited for temporary changes, small runtime files, or cases where data does not need to survive container removal.
 
-### 10. Các cách triển khai CoW khác nhau
+### 10. Different CoW Implementations
 
-OverlayFS là một triển khai union filesystem phổ biến trên Linux, nhưng không phải cơ chế lưu trữ duy nhất. Container engine và runtime có thể dùng các storage backend khác nhau:
+OverlayFS is a common union filesystem implementation on Linux, but it is not the only storage mechanism. Container engines and runtimes can use various storage backends:
 
-| Công nghệ/backend | Cách tổ chức tổng quát | Đặc điểm cần hiểu |
+| Technology/backend | General organization | Characteristics to understand |
 |---|---|---|
-| OverlayFS | Hợp nhất lower directories với upper directory | Copy-up file/metadata, whiteout và merged mount |
-| Btrfs | Subvolume và snapshot dùng chung các extent theo CoW | Snapshot nhanh, chia sẻ block; cần quản lý dung lượng và fragmentation |
-| ZFS | Dataset, snapshot và block-level CoW | Có checksum và snapshot; cấu hình pool, record size và memory ảnh hưởng vận hành |
-| Device Mapper thin provisioning | Thin pool và snapshot block device | CoW ở mức block; cần giám sát dung lượng data/metadata của thin pool |
-| `fuse-overlayfs` | Triển khai OverlayFS tương thích qua FUSE | Hữu ích trong một số môi trường rootless hoặc kernel không hỗ trợ tính năng cần thiết; hiệu năng và khả năng tương thích khác kernel OverlayFS |
+| OverlayFS | Merges lower directories with an upper directory | File/metadata copy-up, whiteouts, and merged mounts |
+| Btrfs | Subvolumes and snapshots sharing extents via CoW | Fast snapshots, block sharing; requires managing space and fragmentation |
+| ZFS | Datasets, snapshots, and block-level CoW | Checksums and snapshots; pool layout, record size, and memory impact operations |
+| Device Mapper thin provisioning | Thin pools and snapshot block devices | Block-level CoW; requires monitoring thin pool data/metadata capacity |
+| `fuse-overlayfs` | FUSE-based OverlayFS-compatible implementation | Useful in rootless setups or kernels lacking needed features; performance and compatibility differ from kernel OverlayFS |
 
-Tên storage driver, khả năng hỗ trợ và trạng thái khuyến nghị thay đổi theo phiên bản engine, kernel và hệ điều hành. Không nên giả định mọi container đều dùng OverlayFS hoặc mọi CoW đều sao chép ở cấp file. Một số backend thực hiện CoW ở cấp block hoặc extent; cách đo dung lượng và chi phí ghi sẽ khác nhau.
+Storage driver names, support levels, and recommendation status change across engine versions, kernels, and operating systems. Do not assume all containers use OverlayFS or that all CoW happens at the file level. Some backends perform CoW at the block or extent level; capacity measurement and write costs will differ.
 
-### 11. Quan sát filesystem hợp nhất trong môi trường Docker
+### 11. Observing the Merged Filesystem in a Docker Environment
 
-Một số lệnh hữu ích để kiểm tra storage backend và thay đổi của container:
+Useful commands to inspect the storage backend and container changes:
 
 ```bash
-# Xem storage driver và thông tin filesystem của daemon
+# View daemon storage driver and filesystem information
 docker info
 
-# Xem thông tin cấu hình storage của container
+# View container storage configuration details
 docker inspect app
 
-# Xem các đường dẫn thay đổi so với image nền
+# View paths changed relative to the base image
 docker diff app
 
-# Xem dung lượng image, container và volume
+# View image, container, and volume disk usage
 docker system df -v
 ```
 
-`docker diff` thường hiển thị các mục được thêm (`A`), thay đổi (`C`) hoặc xóa (`D`) trong filesystem của container so với image nền. Lệnh này hữu ích để nhận diện file log, cache hoặc file tạm đang tích tụ trong writable layer. Nó không phải công cụ đo chính xác số byte đã copy-up và không hiển thị toàn bộ nội dung của volume/bind mount như thay đổi trong writable layer.
+`docker diff` typically displays added (`A`), changed (`C`), or deleted (`D`) entries in the container's filesystem compared to the base image. This command helps identify log files, caches, or temporary files accumulating in the writable layer. It is not a precise tool for measuring copied-up bytes and does not display contents of volumes or bind mounts as writable-layer changes.
 
-Trên host Linux, có thể xem mount liên quan tới OverlayFS:
+On a Linux host, you can inspect OverlayFS-related mounts:
 
 ```bash
-# Tìm các mount overlay
+# Find overlay mounts
 findmnt -t overlay
 
-# Xem mount table của tiến trình hiện tại
+# View the current process's mount table
 grep ' - overlay ' /proc/self/mountinfo
 ```
 
-Các đường dẫn nội bộ của storage driver có thể thay đổi theo phiên bản và cấu hình. Tránh sửa trực tiếp `upperdir`, `lowerdir`, `workdir` hoặc dữ liệu quản lý của daemon khi daemon đang hoạt động. Hãy dùng API và công cụ quản trị chính thức để thao tác image, container và volume.
+Internal storage driver paths vary by version and configuration. Avoid directly modifying `upperdir`, `lowerdir`, `workdir`, or daemon-managed data while the daemon is running. Use official APIs and management commands to work with images, containers, and volumes.
 
-### 12. Thực hành: quan sát writable layer và volume
+### 12. Hands-On Practice: Observing Writable Layers and Volumes
 
-Thí nghiệm sau minh họa sự khác nhau giữa dữ liệu ghi vào writable layer và dữ liệu ghi vào volume:
+The following experiment demonstrates the difference between data written to the writable layer and data written to a volume:
 
 ```bash
-# Tạo volume thử nghiệm
+# Create a test volume
 docker volume create cow-lab-data
 
-# Chạy container có một thư mục ghi thuộc writable layer và một volume
+# Run a container with one file written to the writable layer and one to the volume
 docker run -d --name cow-lab \
   --mount type=volume,src=cow-lab-data,dst=/data \
   alpine sh -c 'echo layer-file > /layer-file; echo volume-file > /data/volume-file; sleep 300'
 
-# Kiểm tra thay đổi trong writable layer
+# Inspect changes in the writable layer
 docker diff cow-lab
 
-# Xóa container
+# Remove the container
 docker rm -f cow-lab
 
-# Tạo container mới gắn lại volume
+# Create a new container attaching the same volume
 docker run --rm \
   --mount type=volume,src=cow-lab-data,dst=/data \
   alpine sh -c 'test ! -e /layer-file && cat /data/volume-file'
 
-# Dọn volume sau khi hoàn thành thí nghiệm
+# Clean up the volume after completing the experiment
 docker volume rm cow-lab-data
 ```
 
-Sau khi xóa container đầu tiên, `/layer-file` thuộc writable layer không còn vì layer đó đi cùng container đã xóa. File `/data/volume-file` vẫn còn trong volume và được đọc bởi container mới. Lệnh xóa volume cuối cùng chỉ dùng cho volume thử nghiệm không chứa dữ liệu cần giữ.
+After removing the first container, `/layer-file` in the writable layer is gone because that layer disappeared with the removed container. `/data/volume-file` remains in the volume and is read by the new container. The final volume removal command is only for test volumes containing no data to keep.
 
-### 13. Nguyên tắc thiết kế image và lưu trữ
+### 13. Principles for Image and Storage Design
 
-- Giữ image layers bất biến và tái sử dụng; chọn image nền phù hợp và tránh đưa dữ liệu runtime thay đổi thường xuyên vào image.
-- Gộp các thao tác tạo file tạm và dọn file trong cùng layer khi phù hợp; dùng multi-stage build để loại toolchain và artifact trung gian khỏi image cuối.
-- Không ghi dữ liệu cần tồn tại lâu dài vào writable layer của container.
-- Dùng volume hoặc bind mount cho dữ liệu cần giữ; chọn quyền đọc/ghi và chính sách backup phù hợp.
-- Theo dõi dung lượng writable layer, image cache, volume và storage backend; dọn tài nguyên bằng công cụ quản trị thay vì sửa thư mục nội bộ.
-- Kiểm thử workload ghi nhiều dữ liệu để đánh giá chi phí copy-up, I/O và độ trễ trên storage driver thực tế.
-- Phân biệt OverlayFS file-level copy-up với CoW ở cấp block/extent của các backend khác.
+- Keep image layers immutable and reusable; choose suitable base images and avoid baking frequently changing runtime data into images.
+- Combine temporary file creation and cleanup in the same layer where appropriate; use multi-stage builds to exclude toolchains and intermediate artifacts from the final image.
+- Never write long-lived data into a container's writable layer.
+- Use volumes or bind mounts for data that must persist; configure appropriate read/write permissions and backup policies.
+- Monitor writable layer, image cache, volume, and storage backend usage; clean up resources via management tools rather than modifying internal directories.
+- Test write-heavy workloads to measure copy-up, I/O, and latency costs on your actual storage driver.
+- Distinguish OverlayFS file-level copy-up from block/extent-level CoW in other backends.
 
-Cơ chế hợp nhất filesystem cho phép nhiều image layer được trình bày thành một cây thư mục duy nhất. Copy-on-write giữ các layer nền bất biến và lưu thay đổi trong lớp ghi riêng, nhờ đó giảm trùng lặp dữ liệu và hỗ trợ tạo container nhanh. Khi hiểu cách upper/lower layer, whiteout, copy-up và volume phối hợp, người vận hành có thể thiết kế image gọn hơn, dự đoán chi phí I/O và chọn đúng nơi lưu dữ liệu theo vòng đời của ứng dụng.
+Filesystem merging allows multiple image layers to be presented as one directory tree. Copy-on-write keeps base layers immutable and isolates writes in a dedicated writable layer, reducing data duplication and enabling rapid container startup. Understanding how upper/lower layers, whiteouts, copy-up, and volumes work together helps operators design leaner images, predict I/O costs, and choose the right storage location for an application's lifecycle.

@@ -1,148 +1,148 @@
-# Đánh giá chi phí, sai lệch cấu hình và giới hạn của Blue-Green
+# Evaluating Cost, Configuration Drift, and Limitations of Blue-Green
 
-> **Chương:** Triển khai Blue-Green  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Blue-Green Deployment  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary across downtime, resources, and risk; practicing traffic shifting, health checks, release observability, ensuring data compatibility, and rolling back on Kubernetes or cloud platforms.
 
-Blue-Green duy trì hai môi trường hoặc hai nhóm phiên bản: **blue** đang phục vụ và **green** chuẩn bị cho bản phát hành mới. Sau khi kiểm tra green, nhóm vận hành chuyển tuyến từ blue sang green. Nếu có lỗi và blue vẫn tương thích với trạng thái dữ liệu hiện tại, có thể chuyển tuyến trở lại.
+Blue-Green maintains two environments or two version groups: **blue** serving live traffic and **green** prepared for the new release. After verifying green, operations shifts routing from blue to green. If an error occurs and blue remains compatible with current data state, routing can switch back.
 
-Khả năng chuyển đổi nhanh này có chi phí. Trong một khoảng thời gian, hệ thống phải giữ đủ năng lực cho hai nhóm ứng dụng, đồng thời bảo đảm chúng có cấu hình, quyền truy cập, kết nối và phụ thuộc phù hợp. Hai môi trường trông giống nhau trong manifest vẫn có thể khác nhau ở secret, network policy, IAM, phiên bản database, cache, DNS hoặc giới hạn tài nguyên. Khi cutover, sai lệch nhỏ có thể biến thành lỗi production.
+This fast switching capability comes at a cost. For a period of time, the system must maintain enough capacity for two application groups while ensuring both have proper configurations, permissions, connectivity, and dependencies. Two environments that look identical in manifests can still differ in secrets, network policies, IAM, database versions, caches, DNS, or resource limits. At cutover, a minor discrepancy can turn into a production outage.
 
-Bài học này tập trung vào cách ước lượng chi phí tăng thêm, phát hiện và kiểm soát configuration drift, cùng những giới hạn khiến Blue-Green không phù hợp hoặc cần thêm cơ chế hỗ trợ.
+This lesson focuses on estimating incremental costs, detecting and controlling configuration drift, and understanding limitations that make Blue-Green unsuitable or require supporting mechanisms.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Tính chi phí tăng thêm theo thời gian giữ đồng thời blue và green.
-- Phân biệt chi phí compute với chi phí của database, storage, network, license và vận hành.
-- Xác định cấu hình nào phải giống nhau và cấu hình nào được phép khác theo môi trường.
-- Phát hiện drift bằng IaC, manifest diff, checksum và kiểm tra runtime.
-- Đánh giá giới hạn về dữ liệu, session, kết nối, side effect, traffic cutover và capacity.
-- Lập tiêu chí go/no-go, thời gian giữ blue và điều kiện kết thúc rollback window.
+- Calculate incremental costs over the duration blue and green are maintained concurrently.
+- Distinguish compute costs from database, storage, network, license, and operational costs.
+- Identify which configurations must match and which may differ per environment.
+- Detect drift via IaC, manifest diffs, checksums, and runtime checks.
+- Evaluate limitations regarding data, sessions, connections, side effects, traffic cutover, and capacity.
+- Establish go/no-go criteria, blue retention duration, and rollback-window closure conditions.
 
-## 1. Chi phí thực tế của hai môi trường
+## 1. True Cost of Two Environments
 
-### 1.1. Những thành phần có thể phát sinh chi phí
+### 1.1. Components That May Incur Cost
 
-Không nên coi chi phí Blue-Green chỉ là “nhân đôi server”. Cần lập danh sách tài nguyên được nhân đôi, tài nguyên dùng chung và tài nguyên tăng theo lưu lượng.
+Do not treat Blue-Green cost as simply "doubling the servers." List duplicated resources, shared resources, and traffic-scaled resources.
 
-| Thành phần | Chi phí trong thời gian Blue-Green | Cách ước lượng |
+| Component | Cost during Blue-Green | How to estimate |
 |---|---|---|
-| Compute ứng dụng | Blue và green cùng tồn tại; green có thể cần đủ năng lực xử lý peak load sau cutover | Số replica × request CPU/memory hoặc loại instance × thời gian chạy |
-| Node/cluster | Có thể cần node pool, cluster hoặc capacity riêng cho green | Node-hour, cluster fee, quota, IP và chi phí control plane nếu nhà cung cấp tính riêng |
-| Database | Có thể dùng chung, tạo replica riêng hoặc cần tăng connection/throughput khi smoke test | Instance/storage/IO, replica, connection, backup và migration load |
-| Cache và queue | Có thể dùng chung hoặc cần namespace/cluster riêng để cách ly | Memory, throughput, broker partition, retention và số consumer |
-| Storage | Artifact, volume, snapshot hoặc bản sao dữ liệu cho green | GB-month, IOPS, snapshot, replication và thời gian lưu |
-| Network | Load balancer, target group, IP, egress và traffic giữa hai môi trường | Số giờ tài nguyên, byte truyền, cross-zone/cross-region traffic |
-| Observability | Hai nhóm Pod/instance phát log, metric và trace trong thời gian song song | Ingest volume, retention, cardinality và license |
-| License và dịch vụ ngoài | Một số license hoặc quota tính theo instance, node, environment hoặc request | Điều khoản nhà cung cấp và số lượng tài nguyên thực tế |
-| Vận hành | Kiểm thử green, đồng bộ cấu hình, diễn tập cutover/rollback và giữ môi trường cũ | Giờ công, trực phát hành và công cụ tự động hóa |
+| Application compute | Blue and green coexist; green may need capacity for full peak load after cutover | Replica count × CPU/memory requests or instance type × runtime |
+| Nodes/clusters | May require dedicated node pools, clusters, or capacity for green | Node-hours, cluster fees, quotas, IPs, and control-plane fees if billed separately |
+| Database | Can be shared, given a separate replica, or need extra connections/throughput for smoke tests | Instance/storage/IO, replicas, connections, backups, and migration load |
+| Cache and queues | Can be shared or require separate namespaces/clusters for isolation | Memory, throughput, broker partitions, retention, and consumer count |
+| Storage | Artifacts, volumes, snapshots, or data copies for green | GB-months, IOPS, snapshots, replication, and retention time |
+| Network | Load balancers, target groups, IPs, egress, and inter-environment traffic | Resource hours, bytes transferred, cross-zone/cross-region traffic |
+| Observability | Two Pod/instance groups emit logs, metrics, and traces concurrently | Ingest volume, retention, cardinality, and licensing |
+| Licenses and external services | Some licenses or quotas bill per instance, node, environment, or request | Vendor terms and actual resource counts |
+| Operations | Testing green, syncing configs, rehearsing cutover/rollback, and maintaining old environment | Engineering hours, release on-call, and automation tooling |
 
-Nếu blue và green dùng chung database, không nhất thiết phải nhân đôi chi phí database. Tuy vậy, database có thể cần tăng capacity vì green chạy smoke test, migration hoặc tạo thêm connection. Nếu hai môi trường có database riêng, cần tính cả replication, đồng bộ dữ liệu, backup và chi phí lưu trữ.
+If blue and green share a database, database costs do not necessarily double. However, the database may need extra capacity while green runs smoke tests, migrations, or opens additional connections. If the two environments have separate databases, include replication, data sync, backups, and storage costs.
 
-### 1.2. Công thức ước lượng chi phí tăng thêm
+### 1.2. Formula for Estimating Incremental Cost
 
-Gọi:
+Let:
 
-- (C_g): chi phí chạy green trong một đơn vị thời gian.
-- (C_s): chi phí tăng thêm của các dịch vụ dùng chung do green tạo ra.
-- (C_n): chi phí network, load balancer, storage và observability tăng thêm trong một đơn vị thời gian.
-- (T): thời gian giữ đồng thời blue và green.
-- (C_o): chi phí một lần cho việc tạo môi trường, đồng bộ dữ liệu, kiểm thử và cutover.
+- \(C_g\): cost of running green per unit time.
+- \(C_s\): incremental cost on shared services caused by green.
+- \(C_n\): incremental network, load balancer, storage, and observability cost per unit time.
+- \(T\): duration blue and green are retained concurrently.
+- \(C_o\): one-time cost for provisioning the environment, syncing data, testing, and cutover.
 
-Ước lượng phần chi phí tăng thêm so với chỉ chạy blue:
+Estimated incremental cost compared to running blue alone:
 
 \[
 \Delta C \approx (C_g + C_s + C_n) \times T + C_o
 \]
 
-Đây là mô hình ngân sách đơn giản. Với tài nguyên tính theo giờ, tháng hoặc request, cần quy đổi về cùng đơn vị. Nếu green chỉ chạy trong vài giờ trước và sau cutover, chi phí tăng thêm có thể thấp hơn nhiều so với duy trì cả hai môi trường suốt tháng. Nếu blue được giữ làm phương án rollback trong nhiều ngày, chi phí duy trì blue cần tính vào cửa sổ đó.
+This is a simple budgeting model. For resources billed hourly, monthly, or per request, convert them to the same unit. If green runs only a few hours before and after cutover, incremental cost can be much lower than running two environments all month. If blue is retained as a rollback path for several days, include blue's maintenance cost across that window.
 
-### 1.3. Ví dụ tính toán
+### 1.3. Calculation Example
 
-Một dịch vụ chạy blue với chi phí compute 600 USD/ngày. Green cần cùng năng lực compute để có thể nhận toàn bộ peak load. Nhóm giữ hai môi trường đồng thời 8 giờ; các thành phần phụ trợ tăng thêm 30 USD/ngày khi green tồn tại; chi phí tạo môi trường và kiểm thử một lần là 20 USD.
+A service runs blue at a compute cost of 600 USD/day. Green needs the same compute capacity to take full peak load. The team runs both environments concurrently for 8 hours; supporting components add 30 USD/day while green exists; one-time provisioning and testing costs are 20 USD.
 
-| Thành phần | Cách tính | Chi phí tăng thêm |
+| Component | Calculation | Incremental cost |
 |---|---|---:|
-| Compute green | 600 × 8/24 | 200 USD |
-| Phụ trợ | 30 × 8/24 | 10 USD |
-| Tạo môi trường và kiểm thử | Chi phí một lần | 20 USD |
-| **Tổng tăng thêm ước tính** | 200 + 10 + 20 | **230 USD** |
+| Green compute | 600 × 8/24 | 200 USD |
+| Supporting services | 30 × 8/24 | 10 USD |
+| Provisioning and testing | One-time cost | 20 USD |
+| **Total estimated increment** | 200 + 10 + 20 | **230 USD** |
 
-Nếu giữ blue thêm 24 giờ sau cutover để bảo đảm rollback, cần tính thêm chi phí blue trong thời gian giữ đó. Ví dụ trên chưa tính database riêng, egress, license theo instance hoặc chi phí nhân sự; hãy bổ sung theo bảng thành phần thực tế của hệ thống.
+If blue is retained an extra 24 hours after cutover to ensure rollback, add blue's cost over that retention period. The example excludes separate databases, egress, per-instance licenses, or staffing costs; add them according to your system's actual component table.
 
-### 1.4. Capacity cần thiết không chỉ là tổng số Pod
+### 1.4. Required Capacity Is Not Just Total Pod Count
 
-Mỗi môi trường cần được định cỡ theo vai trò:
+Size each environment according to its role:
 
-- Blue cần tiếp tục phục vụ toàn bộ tải production cho đến khi cutover hoàn tất.
-- Green cần đạt capacity đã cam kết trước khi chuyển tuyến. Chạy một smoke test nhẹ không chứng minh green chịu được peak load.
-- Trong cutover, kết nối đang mở có thể tiếp tục đi vào blue trong khi request mới đi vào green; cả hai có thể cùng chịu tải trong một khoảng ngắn.
-- Sau cutover, blue vẫn tiêu thụ tài nguyên trong thời gian rollback window, dù không còn nhận phần lớn traffic.
-- Nếu smoke test hoặc migration trên green dùng chung database, hãy tính phần tải kiểm thử vào ngân sách dependency.
+- Blue must continue serving full production load until cutover finishes.
+- Green must reach committed capacity before route switching. Passing a light smoke test does not prove green handles peak load.
+- During cutover, open connections may continue hitting blue while new requests go to green; both may carry load briefly.
+- After cutover, blue still consumes resources during the rollback window even though it receives little or no traffic.
+- If green smoke tests or migrations share the database, include test load in the dependency budget.
 
-Không mặc định hai môi trường cần cấu hình giống nhau về số replica trong mọi thời điểm. Điều cần giữ là mỗi môi trường đáp ứng đúng mục tiêu capacity của giai đoạn đó và có thể scale lên mức tải cần thiết trong thời gian đã cam kết.
+Do not assume both environments need identical replica counts at all times. What must hold is that each environment meets its phase's capacity target and can scale to required load within committed times.
 
-## 2. Quản lý configuration drift giữa blue và green
+## 2. Managing Configuration Drift Between Blue and Green
 
-### 2.1. Drift là gì?
+### 2.1. What Is Drift?
 
-**Configuration drift** là trạng thái cấu hình thực tế của môi trường khác với cấu hình chuẩn đã được phê duyệt hoặc khác với môi trường còn lại ngoài những khác biệt được cho phép.
+**Configuration drift** is when an environment's actual configuration diverges from the approved standard configuration or from the other environment beyond permitted differences.
 
-Ví dụ blue và green có cùng image version theo dự kiến nhưng khác nhau ở:
+For example, blue and green run the expected image versions yet differ in:
 
-- Biến môi trường như timeout, feature flag, endpoint hoặc giới hạn concurrency.
-- ConfigMap, secret reference hoặc phiên bản secret đang được mount.
-- ServiceAccount, IAM role, quyền truy cập bucket, database hoặc queue.
-- NetworkPolicy, firewall, security group, DNS và route.
-- CPU/memory request, limit, autoscaling range, replica và topology spread.
-- Phiên bản sidecar, ingress/gateway, service mesh policy hoặc certificate.
-- Schema database, migration state, cache key hoặc cấu hình queue consumer.
+- Environment variables such as timeouts, feature flags, endpoints, or concurrency limits.
+- ConfigMaps, secret references, or mounted secret versions.
+- ServiceAccounts, IAM roles, bucket/database/queue permissions.
+- NetworkPolicies, firewalls, security groups, DNS, and routes.
+- CPU/memory requests, limits, autoscaling ranges, replicas, and topology spread.
+- Sidecar versions, ingress/gateway settings, service mesh policies, or certificates.
+- Database schemas, migration states, cache keys, or queue consumer configs.
 
-Drift có thể xuất hiện do chỉnh tay trong cluster, chart values khác nhau, pipeline dùng biến đầu vào khác, secret rotation không đồng bộ hoặc một môi trường không được cập nhật sau thay đổi hạ tầng.
+Drift arises from manual edits in clusters, differing chart values, pipelines passing different input variables, unsynchronized secret rotation, or one environment missing an infrastructure update.
 
-### 2.2. Phân biệt khác biệt hợp lệ và drift ngoài ý muốn
+### 2.2. Distinguishing Valid Differences from Unintended Drift
 
-Blue và green không nhất thiết phải có mọi giá trị giống hệt. Chúng có thể nằm ở hai region, account hoặc cluster với endpoint, subnet, hostname và secret riêng. Điều quan trọng là xác định **các bất biến cần giống nhau** và **các tham số được phép khác**.
+Blue and green do not need every value to be identical. They may live in different regions, accounts, or clusters with their own endpoints, subnets, hostnames, and secrets. What matters is defining **invariants that must match** and **parameters allowed to differ**.
 
-| Nhóm cấu hình | Kỳ vọng giữa blue và green | Ví dụ |
+| Config group | Expectation between blue and green | Example |
 |---|---|---|
-| Artifact | Cùng artifact đã được kiểm chứng cho release tương ứng; khác version chỉ khi đó là mục đích của release | Image digest v1 ở blue, digest v2 ở green |
-| Runtime contract | Tương thích về port, protocol, health endpoint và yêu cầu runtime | Cùng cổng 8080, cùng giao thức TLS |
-| Resource policy | Được định cỡ theo vai trò nhưng phải nằm trong ngân sách đã phê duyệt | Green có replica tạm thời thấp hơn khi test, phải scale đủ trước cutover |
-| Security/IAM | Quyền tối thiểu tương đương về chức năng; principal có thể khác theo môi trường | Role riêng nhưng cùng tập quyền cần thiết |
-| Network | Đường đi và chính sách bảo mật phải đáp ứng cùng yêu cầu ứng dụng | Subnet khác nhưng truy cập được cùng dependency được phép |
-| Application config | Giá trị chức năng quan trọng phải đồng nhất; endpoint môi trường được khai báo rõ | Timeout và feature flag giống nhau; hostname database khác nếu tách môi trường |
-| Secret | Không cần cùng secret value nếu credential tách biệt; phải đúng loại, đúng quyền và đúng version được phê duyệt | Secret reference theo môi trường, version pin rõ ràng |
-| Data/schema | Phải đáp ứng contract mà cả hai phiên bản cần dùng trong rollback window | Blue và green cùng đọc được schema mở rộng |
+| Artifact | Exact verified artifact for the respective release; versions differ only when intentional for the release | Image digest v1 in blue, digest v2 in green |
+| Runtime contract | Compatible ports, protocols, health endpoints, and runtime requirements | Same port 8080, same TLS protocol |
+| Resource policy | Sized per role and within approved budget | Green temporarily has fewer replicas during tests, must scale fully before cutover |
+| Security/IAM | Functionally equivalent least-privilege permissions; principals may differ by environment | Separate roles with the same required permission set |
+| Network | Paths and security policies must satisfy identical app requirements | Different subnets yet able to reach the same allowed dependencies |
+| Application config | Critical functional values identical; environment endpoints explicitly declared | Identical timeouts and feature flags; distinct DB hostnames if environments are separate |
+| Secrets | Do not need identical secret values if credentials are separate; must have right type, permissions, and approved version | Per-environment secret reference, explicitly version-pinned |
+| Data/schema | Must satisfy the contract both versions need during the rollback window | Blue and green both read the expanded schema |
 
-Một khác biệt có chủ đích cần được khai báo trong source of truth hoặc allowlist. Khác biệt không được giải thích phải được xem là drift và cần điều tra trước khi cutover.
+Intentional differences must be declared in the source of truth or an allowlist. Unexplained differences must be treated as drift and investigated prior to cutover.
 
-### 2.3. Chuẩn hóa cấu hình bằng IaC và artifact bất biến
+### 2.3. Standardizing Configuration via IaC and Immutable Artifacts
 
-Để giảm drift:
+To reduce drift:
 
-1. **Dùng một source of truth.** Quản lý hạ tầng bằng Terraform, CloudFormation hoặc công cụ IaC tương ứng; quản lý workload bằng Helm, Kustomize hoặc manifest được version hóa.
-2. **Build một artifact bất biến.** Dùng cùng image digest đã kiểm thử; tránh build lại một tag như `latest` riêng cho green.
-3. **Tách cấu hình khỏi image.** Tham số theo môi trường được truyền qua ConfigMap, secret manager hoặc cấu hình triển khai có version.
-4. **Pin version.** Ghi rõ chart version, image digest, secret version/reference, sidecar version và policy version.
-5. **Tự động hóa cả hai môi trường.** Tạo và cập nhật blue/green bằng cùng pipeline và module IaC, chỉ truyền biến môi trường được cho phép.
-6. **Phát hiện drift định kỳ.** Chạy plan/diff trước release và sau khi có thay đổi; cảnh báo khi tài nguyên thực tế khác source of truth.
-7. **Không chỉnh tay không ghi nhận.** Nếu cần thao tác khẩn cấp, đưa thay đổi trở lại IaC/manifests sau khi ổn định và kiểm tra lại cả hai môi trường.
+1. **Use a single source of truth.** Manage infrastructure with Terraform, CloudFormation, or equivalent IaC; manage workloads with versioned Helm, Kustomize, or manifests.
+2. **Build one immutable artifact.** Use the exact tested image digest; avoid rebuilding a mutable tag like `latest` separately for green.
+3. **Separate configuration from images.** Pass environment-specific parameters through versioned ConfigMaps, secret managers, or deployment configs.
+4. **Pin versions.** Explicitly specify chart versions, image digests, secret versions/references, sidecar versions, and policy versions.
+5. **Automate both environments.** Provision and update blue/green through the same pipeline and IaC modules, passing only permitted environment variables.
+6. **Detect drift periodically.** Run plans/diffs before releases and after changes; alert when live resources diverge from the source of truth.
+7. **No unrecorded manual edits.** If emergency intervention is needed, reconcile changes back into IaC/manifests once stabilized and re-verify both environments.
 
-Với secret, chỉ so sánh reference, version, quyền truy cập và trạng thái đồng bộ. Không đưa giá trị secret vào log, diff công khai hoặc báo cáo release.
+For secrets, compare only references, versions, permissions, and sync status. Never place secret values into logs, public diffs, or release reports.
 
-### 2.4. Kiểm tra drift trước cutover
+### 2.4. Checking for Drift Before Cutover
 
-Một quy trình kiểm tra có thể gồm:
+A verification workflow may include:
 
-- So sánh image digest, Pod template, labels, annotations và command/args.
-- So sánh ConfigMap hash, biến môi trường không nhạy cảm và secret reference/version.
-- So sánh ServiceAccount, RBAC, IAM, NetworkPolicy, security group và ingress/gateway policy.
-- So sánh requests/limits, HPA, PDB, node selector, affinity và topology spread.
-- So sánh endpoint phụ thuộc, DNS resolution, certificate chain và kết nối database/queue.
-- Chạy smoke test trên green bằng tuyến riêng, kiểm tra health và một số luồng nghiệp vụ đại diện.
-- Xác minh green không ghi dữ liệu hoặc phát side effect không mong muốn trong lúc test.
+- Comparing image digests, Pod templates, labels, annotations, and command/args.
+- Comparing ConfigMap hashes, non-sensitive environment variables, and secret references/versions.
+- Comparing ServiceAccounts, RBAC, IAM, NetworkPolicies, security groups, and ingress/gateway policies.
+- Comparing requests/limits, HPA, PDB, node selectors, affinity, and topology spread.
+- Comparing dependency endpoints, DNS resolution, certificate chains, and database/queue connections.
+- Running smoke tests on green via a dedicated path, checking health and representative business flows.
+- Confirming green does not write unplanned data or emit unintended side effects during testing.
 
-Ví dụ lệnh kiểm tra trong Kubernetes:
+Example Kubernetes inspection commands:
 
 ```bash
 kubectl -n prod get deployment api-blue -o yaml
@@ -152,89 +152,89 @@ kubectl -n prod get pods -l app=api -o wide
 kubectl -n prod get endpointslice -l kubernetes.io/service-name=api
 ```
 
-Các lệnh này hỗ trợ kiểm tra manifest và endpoint. Chúng không tự phát hiện mọi drift ở cloud IAM, firewall, secret manager hoặc hệ thống ngoài cluster; các phần đó cần plan/diff và kiểm tra tương ứng của nền tảng.
+These commands help inspect manifests and endpoints. They do not automatically detect drift in cloud IAM, firewalls, secret managers, or external systems; those require platform-specific plans/diffs and checks.
 
-## 3. Giới hạn kỹ thuật và vận hành của Blue-Green
+## 3. Technical and Operational Limitations of Blue-Green
 
-### 3.1. Database và trạng thái dùng chung
+### 3.1. Shared Databases and State
 
-Blue và green thường cùng truy cập database production. Điều này giúp green kiểm tra trên dữ liệu thật, nhưng cũng có nghĩa green có thể thay đổi trạng thái mà blue sẽ phải đọc sau rollback.
+Blue and green often access the same production database. This lets green test against real data, yet also means green can mutate state that blue would need to read after rollback.
 
-Ví dụ v2 ghi một enum hoặc định dạng JSON mới mà v1 không hiểu. Sau cutover, nếu lỗi ứng dụng buộc chuyển traffic về blue, blue có thể đọc dữ liệu mới sai hoặc từ chối xử lý. Chuyển route nhanh không làm schema quay lại trạng thái cũ.
+For instance, `v2` writes a new enum or JSON format that `v1` does not understand. After cutover, if an application error forces traffic back to blue, blue may misread the new data or reject processing. Fast route switching does not revert the schema back to the old state.
 
-Với thay đổi schema, nên dùng **expand–migrate–contract**:
+For schema changes, use **expand–migrate–contract**:
 
-1. **Expand:** thêm cột/bảng/index hoặc field theo cách tương thích ngược; không xóa trường cũ trong cùng bước.
-2. **Migrate:** triển khai code đọc được cả định dạng cũ và mới; backfill theo lô, đối soát và kiểm soát dual-write nếu thực sự cần.
-3. **Contract:** chỉ xóa cấu trúc cũ sau khi rollback window kết thúc và không còn consumer/phiên bản cần dùng.
+1. **Expand:** add columns/tables/indexes or fields in a backward-compatible way; do not drop old fields in the same step.
+2. **Migrate:** deploy code capable of reading both old and new formats; backfill in batches, reconcile, and control dual-write if truly required.
+3. **Contract:** drop old structures only after the rollback window closes and no consumers/versions still need them.
 
-Nếu green dùng database riêng, cần tính thời gian replication, độ trễ dữ liệu và cách xử lý các write phát sinh sau cutover. Không thể giả định chuyển route về blue sẽ tự đồng bộ dữ liệu ngược lại.
+If green uses a separate database, account for replication time, data lag, and handling post-cutover writes. Never assume switching routes back to blue automatically syncs data in reverse.
 
-### 3.2. Side effect bên ngoài không được hoàn tác bằng đổi tuyến
+### 3.2. External Side Effects Are Not Undone by Switching Routes
 
-Các hành động như gửi email, phát webhook, trừ tiền, tạo shipment, gửi message hoặc ghi dữ liệu vào hệ thống bên thứ ba có thể đã xảy ra trước khi phát hiện lỗi. Chuyển traffic về blue không thu hồi các hành động đó.
+Actions such as sending emails, firing webhooks, charging payments, creating shipments, publishing messages, or writing to third-party systems may already have occurred before a fault is spotted. Shifting traffic back to blue does not recall those actions.
 
-Giải pháp cần có tùy theo nghiệp vụ:
+Solutions depend on business logic:
 
-- Idempotency key và deduplication để retry không tạo tác vụ trùng.
-- Outbox/inbox pattern để đồng bộ transaction và message.
-- Đối soát giao dịch, bù trừ hoặc quy trình sửa dữ liệu.
-- Feature flag hoặc chế độ chỉ đọc khi kiểm thử green.
-- Kiểm soát quyền và endpoint để smoke test không gửi side effect thật.
+- Idempotency keys and deduplication so retries do not duplicate work.
+- Outbox/inbox patterns to coordinate transactions and messages.
+- Transaction reconciliation, compensation, or data-repair workflows.
+- Feature flags or read-only mode while testing green.
+- Permission and endpoint controls so smoke tests do not trigger real side effects.
 
-Không cho phép smoke test green tạo giao dịch thật nếu chưa có dữ liệu thử và cơ chế hoàn tác/bù trừ rõ ràng.
+Never allow green smoke tests to create real transactions without test data and clear reversal/compensation mechanisms.
 
-### 3.3. Session, cache và kết nối dài
+### 3.3. Sessions, Caches, and Long-Lived Connections
 
-Nếu session nằm trong memory của blue, request tiếp theo của người dùng sau cutover có thể đi vào green và không tìm thấy session. Tương tự, cache local của hai môi trường có thể khác nhau hoặc chứa dữ liệu cũ.
+If sessions reside in blue's memory, a user's next request after cutover may hit green and miss the session. Likewise, local caches in the two environments may differ or hold stale data.
 
-Các hướng xử lý gồm:
+Handling strategies:
 
-- Lưu session ở kho dùng chung hoặc dùng token stateless có thời hạn phù hợp.
-- Chia sẻ cache có schema/key tương thích hoặc chủ động warm cache green.
-- Dùng connection draining và timeout phù hợp cho HTTP keep-alive, gRPC, WebSocket và streaming.
-- Hỗ trợ reconnect/resume ở client cho kết nối dài.
-- Kiểm tra cơ chế sticky session nếu ứng dụng vẫn phụ thuộc session gắn với backend; không mặc định sticky session giải quyết được mọi cutover.
+- Store sessions in a shared store or use stateless tokens with appropriate lifetimes.
+- Share caches with compatible schemas/keys or actively warm green caches.
+- Use connection draining and appropriate timeouts for HTTP keep-alive, gRPC, WebSockets, and streaming.
+- Support client reconnect/resume for long-lived connections.
+- Inspect sticky sessions if the app still depends on backend-bound sessions; do not assume sticky sessions solve every cutover.
 
-### 3.4. Chuyển tuyến không phải thao tác tức thời tuyệt đối
+### 3.4. Route Switching Is Not Instantaneous Everywhere
 
-Khi đổi selector Service, listener hoặc target group, các lớp định tuyến cần thời gian cập nhật. DNS cache, connection pool, keep-alive, NAT và client retry có thể khiến một phần request tiếp tục đi vào blue sau thời điểm cutover.
+When changing a Service selector, listener, or target group, routing layers take time to update. DNS caches, connection pools, keep-alive, NAT, and client retries can keep sending some requests to blue after cutover.
 
-Do đó cần xác định:
+Therefore, specify:
 
-- Cơ chế chuyển tuyến: Service selector, load balancer listener, target group, ingress, gateway hay DNS.
-- Thời gian propagation và connection draining đã đo.
-- Cách xác nhận traffic mới đã vào green và traffic cũ đã giảm về mức dự kiến.
-- Cách xử lý request đang chạy và client reconnect.
-- Điều kiện xác nhận cutover hoàn tất.
+- Switching mechanism: Service selector, load balancer listener, target group, ingress, gateway, or DNS.
+- Measured propagation and connection draining durations.
+- How to confirm new traffic arrives at green and old traffic drops to expected levels.
+- How in-flight requests and client reconnects are handled.
+- Criteria confirming cutover completion.
 
-Không ghi “rollback trong vài giây” nếu chưa đo cả thời gian đổi tuyến, propagation, connection draining và thời gian ứng dụng ổn định sau chuyển đổi.
+Do not claim "rollback in seconds" without measuring route switching, propagation, connection draining, and post-switch application stabilization time.
 
-### 3.5. Blue-Green không tự cung cấp gradual traffic shift
+### 3.5. Blue-Green Does Not Provide Gradual Traffic Shifting Out of the Box
 
-Mô hình Blue-Green cơ bản thường chuyển phần lớn hoặc toàn bộ traffic từ blue sang green. Nó cho phép kiểm thử green trước cutover, nhưng không tự bảo đảm chỉ 1% hoặc 5% request production đi vào green.
+Basic Blue-Green typically moves most or all traffic from blue to green. It lets you test green before cutover, but does not by itself limit production exposure to 1% or 5% on green.
 
-Nếu yêu cầu là tăng traffic theo các bước 1% → 5% → 20% → 50%, cần bổ sung weighted routing, traffic splitting, service mesh hoặc rollout controller. Khi đó cách triển khai kết hợp có đặc tính của Canary; cần mô tả rõ cơ chế và trách nhiệm kiểm soát traffic trong release plan.
+If gradual traffic steps like 1% → 5% → 20% → 50% are required, add weighted routing, traffic splitting, a service mesh, or a rollout controller. That hybrid implementation shares Canary characteristics; clearly describe traffic-control mechanisms and responsibilities in the release plan.
 
-## 4. So sánh chi phí, drift và giới hạn theo phương án
+## 4. Comparing Cost, Drift, and Limitations Across Strategies
 
-| Tiêu chí | Recreate | Rolling Update | Blue-Green | Canary |
+| Criterion | Recreate | Rolling Update | Blue-Green | Canary |
 |---|---|---|---|---|
-| Tài nguyên ứng dụng tạm thời | Thường không cần hai bộ cùng chạy; đổi lại có downtime | Tăng theo `maxSurge` và replica hiện tại | Thường giữ hai nhóm đủ capacity trong rollback window | Tăng theo số Pod canary và capacity cần cho stable |
-| Chi phí phụ trợ | Có thể tăng do downtime, khởi động lại hoặc bảo trì | Có thêm tải trong lúc hai phiên bản cùng chạy | Có thể tăng đáng kể nếu nhân đôi cluster, database, storage hoặc license | Có thêm routing/telemetry và capacity canary; phụ thuộc hạ tầng |
-| Rủi ro drift | Thấp hơn nếu chỉ một môi trường hoạt động, nhưng cấu hình sau release vẫn cần kiểm soát | Hai ReplicaSet cùng Deployment thường dùng chung cấu hình; dependency vẫn có thể drift | Cao hơn khi blue/green là hai environment, cluster hoặc account riêng | Có nguy cơ drift giữa stable và canary; cần quản lý routing và config |
-| Phạm vi cutover | Toàn bộ sau khi bản mới khởi chạy | Từng Pod, tỷ lệ request không cố định | Thường toàn bộ hoặc phần lớn traffic | Có thể giới hạn theo request/cohort nếu có routing |
-| Giới hạn chính | Downtime và thời gian khởi động | Cần tương thích phiên bản và capacity surge | Chi phí, dữ liệu/session dùng chung, cutover và giữ hai môi trường | Độ phức tạp routing/metric, đủ mẫu và side effect |
+| Temporary application resources | Usually no dual sets running; incurs downtime instead | Increases by `maxSurge` and current replicas | Usually keeps two full-capacity groups during rollback window | Increases by canary Pods plus stable capacity |
+| Supporting costs | May rise due to downtime, restarts, or maintenance | Extra load while two versions coexist | Can rise significantly if duplicating clusters, databases, storage, or licenses | Extra routing/telemetry and canary capacity; infrastructure-dependent |
+| Drift risk | Lower with one active environment, though post-release config still needs control | Two ReplicaSets in one Deployment share config; dependencies can still drift | Higher when blue/green are separate environments, clusters, or accounts | Risk of drift between stable and canary; routing and config need management |
+| Cutover scope | Entire workload once new build starts | Pod by Pod, unfixed request ratio | Usually all or most traffic | Can be scoped by request/cohort if routing supports it |
+| Key limitations | Downtime and startup time | Requires version compatibility and surge capacity | Cost, shared data/sessions, cutover, and maintaining two environments | Routing/metric complexity, sample sizes, and side effects |
 
-Blue-Green có lợi thế khi môi trường mới cần được kiểm thử hoàn chỉnh và tổ chức có thể trả chi phí giữ đường quay về. Nó kém phù hợp khi quota chỉ đủ một môi trường, dữ liệu không tương thích ngược hoặc yêu cầu bắt buộc giới hạn phơi nhiễm theo từng phần mà chưa có weighted routing.
+Blue-Green excels when a new environment needs full verification and the organization can afford retaining a fallback path. It fits poorly when quotas only cover one environment, data is backward-incompatible, or strict partial exposure is mandatory without weighted routing.
 
-## 5. Triển khai và kiểm tra Blue-Green trên Kubernetes
+## 5. Implementing and Verifying Blue-Green on Kubernetes
 
-### 5.1. Tạo hai Deployment riêng
+### 5.1. Creating Two Separate Deployments
 
-Mỗi Deployment dùng selector riêng để tránh Pod của blue và green bị lẫn. Cùng nhãn `app` giúp Service nhận diện ứng dụng; nhãn `track` xác định nhóm phiên bản.
+Each Deployment uses a distinct selector so blue and green Pods never mix. A shared `app` label lets the Service recognize the application; a `track` label identifies the version group.
 
-Ví dụ rút gọn cho blue:
+Abbreviated example for blue:
 
 ```yaml
 apiVersion: apps/v1
@@ -266,9 +266,9 @@ spec:
               port: 8080
 ```
 
-Green có manifest tương ứng với `metadata.name: api-green`, selector `track: green`, label `version: v2` và image digest đã được kiểm thử. Hai Deployment phải có resource, security context, service account, probe, volume và policy phù hợp; khác biệt được phép phải được ghi trong release record.
+Green has a matching manifest with `metadata.name: api-green`, selector `track: green`, label `version: v2`, and the tested image digest. Both Deployments must have appropriate resources, security contexts, service accounts, probes, volumes, and policies; permitted differences must be recorded in the release record.
 
-### 5.2. Service chọn blue trước cutover
+### 5.2. Service Selecting Blue Before Cutover
 
 ```yaml
 apiVersion: v1
@@ -285,9 +285,9 @@ spec:
       targetPort: 8080
 ```
 
-Tạo một Service nội bộ riêng, ví dụ `api-green-test`, chọn `app: api` và `track: green` để smoke test green mà không chuyển traffic production. Route kiểm thử cần được giới hạn quyền truy cập và không tạo side effect thật.
+Create a separate internal Service, such as `api-green-test`, selecting `app: api` and `track: green` to smoke-test green without shifting production traffic. Restrict access to the test route and ensure it triggers no real side effects.
 
-### 5.3. Kiểm tra green trước cutover
+### 5.3. Checking Green Before Cutover
 
 ```bash
 kubectl -n prod rollout status deployment/api-green --timeout=10m
@@ -296,18 +296,18 @@ kubectl -n prod get endpointslice -l kubernetes.io/service-name=api-green-test
 kubectl -n prod diff -f blue-green-release.yaml
 ```
 
-Trước khi đổi tuyến, xác nhận:
+Before switching routes, confirm:
 
-- Tất cả Pod green cần thiết đã Ready/Available.
-- Image digest, ConfigMap hash, secret reference và runtime settings đúng release record.
-- Green truy cập được dependency cần thiết và có đủ capacity cho tải dự kiến.
-- Smoke test chức năng, latency, log và metric nghiệp vụ đạt ngưỡng.
-- Schema và dữ liệu hiện tại tương thích với cả green và đường rollback về blue.
-- Có người trực, lệnh cutover/rollback và dashboard đang theo dõi.
+- All required green Pods are Ready/Available.
+- Image digest, ConfigMap hash, secret references, and runtime settings match the release record.
+- Green reaches required dependencies and has enough capacity for expected load.
+- Functional smoke tests, latency, logs, and business metrics meet thresholds.
+- Current schema and data are compatible with both green and the rollback path to blue.
+- On-call operators, cutover/rollback commands, and monitoring dashboards are ready.
 
-### 5.4. Cutover và rollback
+### 5.4. Cutover and Rollback
 
-Đổi selector Service từ `track: blue` sang `track: green`, áp dụng manifest đã được kiểm tra. Sau đó xác nhận EndpointSlice và traffic thực tế.
+Update the Service selector from `track: blue` to `track: green` by applying the tested manifest. Then verify EndpointSlices and live traffic.
 
 ```bash
 kubectl -n prod apply -f service-green.yaml
@@ -315,117 +315,117 @@ kubectl -n prod get endpointslice -l kubernetes.io/service-name=api -w
 kubectl -n prod get pods -l app=api,track=green
 ```
 
-Nếu phát hiện lỗi và blue còn tương thích dữ liệu, áp dụng lại Service manifest chọn `track: blue`:
+If an error is detected and blue remains data-compatible, re-apply the Service manifest selecting `track: blue`:
 
 ```bash
 kubectl -n prod apply -f service-blue.yaml
 kubectl -n prod get endpointslice -l kubernetes.io/service-name=api -w
 ```
 
-Đổi selector chỉ thay tập endpoint được chọn cho request mới theo cập nhật của control plane và data plane. Kết nối đang mở, session, DNS cache hoặc request đã đến green có thể còn tồn tại. Sau rollback, xác minh traffic đã quay về blue, metric phục hồi và dữ liệu do green ghi đã được đối soát.
+Changing the selector only changes the selected endpoint set for new requests as control plane and data plane update. Open connections, sessions, DNS caches, or requests already hitting green may persist. After rollback, confirm traffic returned to blue, metrics recover, and data written by green has been reconciled.
 
-Giữ blue trong rollback window đã định nghĩa. Chỉ scale down hoặc xóa blue khi đã hết thời gian giữ, release được chấp nhận và không còn yêu cầu quay về phiên bản cũ.
+Retain blue for the defined rollback window. Scale down or delete blue only once the retention period expires, the release is accepted, and returning to the old version is no longer needed.
 
-## 6. Ánh xạ sang cloud
+## 6. Mapping to Cloud Platforms
 
-Trên cloud, Blue-Green thường được triển khai bằng hai environment, hai nhóm instance/container hoặc hai target group. Load balancer chuyển listener hoặc route từ blue sang green sau khi green vượt health check.
+In the cloud, Blue-Green is often implemented with two environments, two instance/container groups, or two target groups. The load balancer shifts listeners or routes from blue to green after green passes health checks.
 
-| Thành phần | Blue | Green | Cần kiểm tra |
+| Component | Blue | Green | What to check |
 |---|---|---|---|
-| Compute/cluster | Đang phục vụ production | Đã khởi chạy và sẵn sàng cutover | Capacity, quota, autoscaling và chi phí giữ song song |
-| Target group/backend pool | Nhận traffic hiện tại | Được kiểm tra qua route nội bộ | Health check, target registration và connection draining |
-| Network/IAM | Policy đang được dùng | Policy tương đương theo chức năng | Security group, route, role, secret access và certificate |
-| Config/secret | Version cấu hình hiện tại | Version cấu hình của release | Diff, allowlist khác biệt và secret reference |
-| Data/dependency | Đang dùng dữ liệu production | Dùng chung hoặc replication riêng | Schema compatibility, lag, connection và side effect |
-| Observability | Dashboard hiện tại | Dashboard có nhãn version/environment | Metric, log, trace và alert trước/sau cutover |
+| Compute/cluster | Serving production | Launched and ready for cutover | Capacity, quotas, autoscaling, and parallel retention cost |
+| Target group/backend pool | Receiving current traffic | Tested via internal route | Health checks, target registration, and connection draining |
+| Network/IAM | Active policies | Functionally equivalent policies | Security groups, routes, roles, secret access, and certificates |
+| Config/secrets | Current config version | Release config version | Diffs, permitted-difference allowlist, and secret references |
+| Data/dependencies | Using production data | Shared or separate replication | Schema compatibility, lag, connections, and side effects |
+| Observability | Current dashboards | Dashboards labeled by version/environment | Metrics, logs, traces, and alerts pre/post cutover |
 
-Tên dịch vụ và hành vi chuyển tuyến khác nhau theo nhà cung cấp. Hãy xác nhận thời gian cập nhật listener, health check interval, deregistration delay, DNS cache, quota và chi phí thực tế trên nền tảng đang sử dụng.
+Service names and routing behavior differ across providers. Verify listener update times, health check intervals, deregistration delays, DNS caches, quotas, and actual costs on your target platform.
 
-## 7. Khi nào nên chọn phương án khác?
+## 7. When to Choose Another Strategy?
 
-| Điều kiện thực tế | Đánh giá |
+| Real-world condition | Assessment |
 |---|---|
-| Chỉ đủ capacity cho một môi trường và chấp nhận cửa sổ bảo trì | Recreate có thể phù hợp hơn nếu thời gian dừng được đo và chấp thuận |
-| Cần cập nhật tuần tự với ít tài nguyên tăng thêm | Rolling Update có thể phù hợp nếu hai phiên bản tương thích và có surge capacity tối thiểu |
-| Cần giới hạn chính xác phần traffic tiếp xúc với bản mới | Canary hoặc Blue-Green kết hợp weighted routing phù hợp hơn cutover toàn bộ |
-| Blue không thể đọc dữ liệu green ghi và không có kế hoạch chuyển đổi dữ liệu | Chưa nên dùng Blue-Green với rollback nhanh cho thay đổi đó |
-| Hai môi trường có nhiều cấu hình riêng, khó đồng bộ và thiếu kiểm tra drift | Giảm khác biệt bằng IaC hoặc chọn mô hình triển khai ít môi trường hơn |
-| Cần giữ blue trong thời gian dài nhưng ngân sách không đủ | Đánh giá rollback window, snapshot/backup, khả năng tái tạo blue và chi phí phục hồi |
+| Capacity fits only one environment and maintenance windows are acceptable | Recreate may fit better if downtime is measured and approved |
+| Need sequential updates with minimal extra resources | Rolling Update may fit if versions are compatible and minimal surge capacity exists |
+| Need exact limits on how much traffic hits the new release | Canary or Blue-Green with weighted routing fits better than full cutover |
+| Blue cannot read data written by green and no data-conversion plan exists | Do not use Blue-Green expecting fast rollback for that change |
+| Two environments have many custom configs, hard to sync, and lack drift checks | Reduce differences via IaC or pick a single-environment deployment model |
+| Long blue retention required but budget is insufficient | Evaluate rollback windows, snapshots/backups, blue rebuild capability, and recovery cost |
 
-Blue-Green không phải cách giải quyết tự động cho migration phá hủy, stateful session, dữ liệu dùng chung hoặc side effect. Nếu các giới hạn này chưa được xử lý, cần thay đổi thứ tự release, thêm cơ chế tương thích hoặc chọn chiến lược phù hợp với ràng buộc.
+Blue-Green is not an automatic fix for destructive migrations, stateful sessions, shared data, or side effects. If these limitations are unresolved, adjust release ordering, add compatibility layers, or choose a strategy matching your constraints.
 
-## 8. Mẫu quyết định chi phí và drift
+## 8. Cost and Drift Decision Template
 
-Trước mỗi release, ghi lại các mục sau để người phê duyệt hiểu rõ chi phí và điều kiện rollback:
+Before each release, record the following so approvers understand cost and rollback conditions:
 
-| Trường | Nội dung cần ghi |
+| Field | What to record |
 |---|---|
-| Thời gian chạy song song | Từ lúc green được tạo đến lúc blue được phép gỡ |
-| Capacity blue/green | Replica/instance, CPU, memory, autoscaling max và peak load |
-| Chi phí compute tăng thêm | Node/instance/Pod-hour trong rollback window |
-| Chi phí phụ trợ | Database, cache, queue, storage, network, observability và license |
-| Tài nguyên dùng chung | Dependency nào dùng chung; tải tăng thêm dự kiến và giới hạn |
-| Artifact | Image digest, chart/package version và build identifier |
-| Cấu hình | IaC revision, manifest/chart values, ConfigMap hash và policy version |
-| Secret | Secret reference/version và xác nhận quyền truy cập; không ghi secret value |
-| Drift được phép | Danh sách khác biệt theo môi trường và lý do |
-| Drift chưa giải thích | Danh sách, chủ sở hữu, cách xử lý và quyết định go/no-go |
-| Data compatibility | Schema/API/event, replication lag, session và side effect |
-| Cutover/rollback | Cơ chế, propagation time, người thao tác và thời gian đã diễn tập |
-| Rollback window | Thời điểm bắt đầu/kết thúc và điều kiện được phép gỡ blue |
+| Concurrent runtime | From green creation until blue is cleared for removal |
+| Blue/green capacity | Replicas/instances, CPU, memory, autoscaling max, and peak load |
+| Incremental compute cost | Node/instance/Pod-hours during the rollback window |
+| Supporting costs | Databases, caches, queues, storage, networking, observability, and licenses |
+| Shared resources | Which dependencies are shared; expected extra load and limits |
+| Artifact | Image digest, chart/package version, and build identifier |
+| Configuration | IaC revision, manifest/chart values, ConfigMap hash, and policy version |
+| Secrets | Secret references/versions and access confirmation; never record secret values |
+| Permitted drift | List of environment-specific differences and rationale |
+| Unexplained drift | List, owners, remediation, and go/no-go decision |
+| Data compatibility | Schema/API/events, replication lag, sessions, and side effects |
+| Cutover/rollback | Mechanism, propagation time, operators, and rehearsed duration |
+| Rollback window | Start/end times and conditions permitting blue removal |
 
-Ví dụ quyết định: “Duy trì blue và green song song trong 8 giờ; green dùng cùng image digest đã ký và cùng module IaC, với subnet và IAM principal khác theo allowlist. Chỉ cutover khi green có đủ 6 Pod Ready, smoke test đạt, database connection còn dưới ngưỡng và không có drift chưa giải thích. Giữ blue trong 24 giờ sau cutover; sau thời hạn này chỉ gỡ khi metric nghiệp vụ ổn định và migration không còn phụ thuộc schema cũ.”
+Example decision: "Run blue and green concurrently for 8 hours; green uses the same signed image digest and same IaC module, with separate subnets and IAM principals per allowlist. Cut over only when green has 6 Ready Pods, smoke tests pass, database connections stay below threshold, and zero unexplained drift exists. Retain blue for 24 hours post-cutover; after that period, remove only when business metrics stabilize and migrations no longer depend on old schemas."
 
-## 9. Bài thực hành: đo chi phí, tìm drift và thử giới hạn
+## 9. Practice Lab: Measuring Cost, Finding Drift, and Testing Limitations
 
-Thực hiện trên staging hoặc cloud sandbox có ngân sách giới hạn. Dùng dữ liệu giả lập và tài khoản/role không có quyền thực hiện giao dịch thật.
+Execute in staging or a budget-capped cloud sandbox. Use mock data and accounts/roles unauthorized for real transactions.
 
-1. **Dựng blue.** Triển khai v1 với Service production giả lập, metric và dashboard. Ghi capacity, tài nguyên và chi phí nền.
-2. **Tạo green.** Dùng cùng pipeline và IaC, phát hành v2 với image digest cố định. Ghi chi phí compute, storage, network và dịch vụ phụ trợ.
-3. **Tạo khác biệt có chủ đích.** Thay một tham số được phép như hostname hoặc IAM principal; ghi allowlist. Sau đó tạo một drift ngoài ý muốn trong staging, ví dụ timeout hoặc resource request khác.
-4. **Phát hiện drift.** Chạy IaC plan và manifest diff; xác định khác biệt nào hợp lệ, khác biệt nào phải sửa trước cutover.
-5. **Kiểm tra green.** Xác nhận health, smoke test, quyền truy cập, schema và metric. Kiểm tra smoke test không tạo side effect production.
-6. **Đo capacity và chi phí.** Chạy green với tải giả lập; tính phần chi phí tăng thêm theo thời gian giữ song song và so sánh với ngân sách.
-7. **Cutover.** Chuyển Service selector hoặc load balancer route sang green; đo propagation, request còn ở blue và thời gian green ổn định.
-8. **Thử giới hạn.** Kiểm tra một tình huống session, kết nối dài hoặc dữ liệu mới mà blue không hiểu; xác định điều kiện khiến rollback không an toàn.
-9. **Rollback.** Chuyển tuyến về blue nếu dữ liệu tương thích; xác nhận metric, session, request và dữ liệu đã được đối soát.
-10. **Kết thúc rollback window.** Ghi thời điểm có thể gỡ blue, chi phí giữ blue và bằng chứng cho quyết định kết thúc.
+1. **Provision blue.** Deploy `v1` with a simulated production Service, metrics, and dashboards. Record capacity, resources, and baseline cost.
+2. **Create green.** Using the same pipeline and IaC, release `v2` with a pinned image digest. Record compute, storage, network, and supporting service costs.
+3. **Create an intentional difference.** Change an allowed parameter such as hostname or IAM principal; add it to the allowlist. Then introduce an unintended drift in staging, such as differing timeouts or resource requests.
+4. **Detect drift.** Run an IaC plan and manifest diff; determine which differences are valid and which must be fixed before cutover.
+5. **Verify green.** Confirm health, smoke tests, permissions, schemas, and metrics. Verify smoke tests create no production side effects.
+6. **Measure capacity and cost.** Run simulated load against green; calculate incremental cost over the concurrent retention window and compare against budget.
+7. **Cutover.** Switch the Service selector or load balancer route to green; measure propagation, requests still hitting blue, and time for green to stabilize.
+8. **Test limitations.** Test a session, long-lived connection, or new-data scenario that blue cannot understand; identify conditions making rollback unsafe.
+9. **Rollback.** Switch routing back to blue if data is compatible; confirm metrics, sessions, requests, and data are reconciled.
+10. **Close rollback window.** Record when blue can be removed, the cost of retaining blue, and evidence supporting closure.
 
-Bảng ghi nhận:
+Recording table:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 |---|---|
-| Chi phí blue trước release / ngày | … |
-| Chi phí green tăng thêm / ngày | … |
-| Chi phí database, network, storage và observability tăng thêm | … |
-| Thời gian chạy song song | … |
-| Tổng chi phí tăng thêm thực tế | … |
-| Drift hợp lệ đã khai báo | … |
-| Drift ngoài ý muốn đã phát hiện | … |
-| Thời gian phát hiện và sửa drift | … |
-| Thời gian green đạt đủ capacity/health | … |
-| Thời gian cutover và propagation | … |
-| Request/session còn ở blue sau cutover | … |
-| Tác động dữ liệu/side effect | … |
-| Thời gian rollback thực tế | … |
-| Thời điểm và lý do kết thúc rollback window | … |
+| Pre-release blue cost / day | … |
+| Incremental green cost / day | … |
+| Incremental DB, network, storage, and observability cost | … |
+| Concurrent runtime | … |
+| Actual total incremental cost | … |
+| Declared valid drift | … |
+| Unintended drift detected | … |
+| Time to detect and fix drift | … |
+| Time for green to reach full capacity/health | … |
+| Cutover and propagation time | … |
+| Requests/sessions remaining on blue after cutover | … |
+| Data / side-effect impact | … |
+| Actual rollback time | … |
+| Time and rationale for closing rollback window | … |
 
-**Tiêu chí hoàn thành:** người học ước lượng được chi phí tăng thêm bằng số liệu; phân biệt khác biệt cấu hình hợp lệ với drift; chứng minh green đáp ứng capacity và health trước cutover; giải thích được giới hạn về dữ liệu, session, side effect và traffic; và xác nhận được điều kiện giữ/gỡ blue sau release.
+**Completion criteria:** learners estimate incremental costs with data; distinguish valid config differences from drift; prove green meets capacity and health before cutover; explain limitations around data, sessions, side effects, and traffic; and confirm conditions for retaining/removing blue post-release.
 
-## 10. Checklist trước khi chọn và vận hành Blue-Green
+## 10. Checklist Before Choosing and Operating Blue-Green
 
-- [ ] Ngân sách đủ cho hai nhóm ứng dụng trong toàn bộ rollback window.
-- [ ] Đã tính compute, node/cluster, database, cache, queue, storage, network, log/metric và license.
-- [ ] Green có capacity đủ cho tải dự kiến, không chỉ đủ chạy smoke test.
-- [ ] Blue và green được tạo bằng cùng pipeline/IaC; artifact được pin bằng digest.
-- [ ] Khác biệt cấu hình hợp lệ đã được khai báo; không còn drift chưa giải thích.
-- [ ] ConfigMap, secret reference/version, IAM, network, certificate và policy đã được xác minh.
-- [ ] Database schema, event, cache key và dữ liệu mới tương thích với phiên bản cần rollback.
-- [ ] Session, WebSocket, gRPC và connection draining có phương án xử lý.
-- [ ] Smoke test green không tạo side effect thật ngoài dự kiến.
-- [ ] Cơ chế cutover và rollback đã được diễn tập; propagation time được đo.
-- [ ] Dashboard phân biệt blue/green và có metric kỹ thuật lẫn nghiệp vụ.
-- [ ] Đã xác định người quyết định go/no-go và thời gian giữ blue.
-- [ ] Chỉ gỡ blue khi hết rollback window và các điều kiện dữ liệu/vận hành được đáp ứng.
+- [ ] Budget covers two application groups across the full rollback window.
+- [ ] Accounted for compute, nodes/clusters, databases, caches, queues, storage, networking, logs/metrics, and licenses.
+- [ ] Green has capacity for expected load, not merely smoke tests.
+- [ ] Blue and green are built via the same pipeline/IaC; artifacts are digest-pinned.
+- [ ] Valid configuration differences are declared; zero unexplained drift remains.
+- [ ] ConfigMaps, secret references/versions, IAM, networking, certificates, and policies are verified.
+- [ ] Database schemas, events, cache keys, and new data remain compatible with the rollback version.
+- [ ] Sessions, WebSockets, gRPC, and connection draining have handling plans.
+- [ ] Green smoke tests cause no unintended real side effects.
+- [ ] Cutover and rollback mechanisms are rehearsed; propagation time is measured.
+- [ ] Dashboards distinguish blue/green and track both technical and business metrics.
+- [ ] Go/no-go decision-makers and blue retention duration are defined.
+- [ ] Blue is removed only once the rollback window closes and data/operational conditions are met.
 
-**Nguyên tắc quyết định:** Blue-Green đáng chọn khi lợi ích của môi trường mới được kiểm thử đầy đủ và khả năng quay về nhanh lớn hơn chi phí giữ hai môi trường. Quyết định chỉ đáng tin khi đã tính đủ tài nguyên, kiểm soát drift, kiểm tra dữ liệu và đo thời gian chuyển tuyến trong điều kiện gần production.
+**Decision principle:** Blue-Green is worth choosing when the benefits of a thoroughly tested new environment and fast fallback outweigh the cost of maintaining two environments. The decision is trustworthy only once resources are budgeted, drift is controlled, data is verified, and route-switching times are measured under near-production conditions.

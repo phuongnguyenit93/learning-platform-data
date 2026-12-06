@@ -1,30 +1,30 @@
-# Kiểm tra ma trận tương thích giữa phiên bản client, thư viện và máy chủ
+# Checking the Compatibility Matrix Across Client, Library, and Server Versions
 
-## 1. Vì sao kiểm thử tương thích là một phần của kiểm thử NoSQL?
+## 1. Why Is Compatibility Testing Part of NoSQL Testing?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập NoSQL theo bốn mô hình chính: document với MongoDB, key-value với Redis, wide-column với Cassandra và graph với Neo4j. Một lời gọi truy vấn thường đi qua nhiều tầng: mã nghiệp vụ, framework, Java driver, thư viện phụ thuộc, giao thức mạng, cơ chế xác thực và server hoặc cluster. Mỗi tầng có vòng đời nâng cấp riêng.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access NoSQL across four main models: document with MongoDB, key-value with Redis, wide-column with Cassandra, and graph with Neo4j. A single query traverses multiple layers: business code, frameworks, Java drivers, transitive libraries, network protocols, authentication mechanisms, and servers or clusters. Each layer follows its own upgrade lifecycle.
 
-Ứng dụng có thể biên dịch thành công nhưng vẫn lỗi trong các tình huống như:
+An application can compile cleanly yet fail in situations such as:
 
-- Driver mới không hỗ trợ phiên bản Java Runtime đang chạy, hoặc phát sinh lỗi **NoSuchMethodError** vì phiên bản thư viện phụ thuộc không đồng nhất.
-- Client mở được TCP connection nhưng thất bại trong bước thương lượng giao thức, xác thực hoặc TLS.
-- Các lệnh CRUD đơn giản chạy được, nhưng transaction, tính năng truy vấn hoặc tùy chọn read/write consistency đang dùng lại không khả dụng.
-- Một node mới trong cluster hoạt động bình thường, còn một node cũ chưa nâng cấp làm lỗi xảy ra không thường xuyên khi routing.
-- Thay đổi phiên bản không gây exception nhưng thay đổi cách serialize UUID, timestamp, decimal hoặc cách phân trang, dẫn tới sai dữ liệu.
-- Khi failover, driver tự retry một thao tác không idempotent hoặc không xử lý đúng kết quả commit chưa rõ.
+- A newer driver drops support for the running Java Runtime version, or triggers **`NoSuchMethodError`** due to mismatched transitive dependency versions.
+- A client opens a TCP connection yet fails during protocol negotiation, authentication, or TLS handshake.
+- Simple CRUD commands succeed, yet transactions, query features, or configured read/write consistency options are unavailable.
+- Upgraded nodes in a cluster work normally while an un-upgraded node causes intermittent routing errors.
+- A version bump raises no exceptions yet alters how UUIDs, timestamps, decimals, or pagination are serialized, corrupting data.
+- During failover, a driver automatically retries a non-idempotent operation or mishandles an unknown commit result.
 
-Chương **Kiểm thử** vì thế cần một **ma trận tương thích được xác định theo nhu cầu thực tế**, gắn từng tổ hợp phiên bản với các bài thử và bằng chứng, thay vì chỉ thử một lần trên môi trường phát triển.
+The **Testing** chapter therefore needs a **practical compatibility matrix** tying each version combination to explicit tests and evidence, rather than testing once in a development environment.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Liệt kê các chiều phiên bản và điều kiện triển khai ảnh hưởng tới ứng dụng Java truy cập MongoDB, Redis, Cassandra hoặc Neo4j.
-2. Phân biệt **hỗ trợ chính thức**, **đã kiểm chứng bằng test** và **chưa biết**, đồng thời không suy ra tương thích chỉ từ kết nối thành công.
-3. Chọn các tổ hợp cần kiểm tra theo rủi ro, tạo bài thử tự động từ handshake đến tính đúng của dữ liệu và hành vi khi sự cố.
-4. Tổ chức CI và quy trình nâng cấp từng bước, có bằng chứng chấp nhận và phương án rollback.
+1. List the version and deployment dimensions affecting Java applications accessing MongoDB, Redis, Cassandra, or Neo4j.
+2. Distinguish **official vendor support**, **verified by tests**, and **unknown**, without inferring compatibility from a mere successful connection.
+3. Select combinations by risk and automate tests from handshake through data correctness and fault behavior.
+4. Organize CI and phased upgrade workflows with acceptance evidence and rollback plans.
 
-## 2. Ma trận tương thích gồm những chiều nào?
+## 2. What Dimensions Make Up a Compatibility Matrix?
 
-Một tổ hợp chạy thực tế thường có dạng:
+A real runtime combination typically looks like:
 
 ~~~text
 Application source + compiled bytecode
@@ -42,185 +42,185 @@ Application source + compiled bytecode
    +-- Rolling-upgrade state and mixed-version nodes
 ~~~
 
-Không thể đánh giá bằng một cặp số phiên bản client/server mà bỏ qua runtime, cấu hình và tính năng. Các chiều quan trọng:
+You cannot evaluate compatibility with a single pair of client/server version numbers while ignoring runtime, configuration, and features. Key dimensions:
 
-| Chiều | Nội dung cần ghi | Loại lỗi có thể phát sinh |
+| Dimension | What to record | Failure modes that can arise |
 | --- | --- | --- |
-| Java runtime | JDK/JRE, bản phân phối, kiến trúc, TLS/security provider | Class file quá mới, TLS handshake lỗi, thread hoặc memory khác |
-| Framework và thư viện | Spring Boot/starter, BOM, dependency versions, driver API | Lỗi liên kết nhị phân, phiên bản Netty/reactive stack chồng chéo |
-| Client/driver | Tên, major/minor/patch, sync/async/reactive, codec | Thay API, default mới, serialization khác |
-| Database server | Sản phẩm, phiên bản thực tế, edition, feature flags | Lệnh không tồn tại, thông số bị bỏ, yêu cầu quyền khác |
-| Protocol | Giao thức và mức thương lượng thực tế | Handshake bị từ chối, một số feature bị chặn |
-| Security | TLS version, CA/truststore, hostname verification, auth mechanism | Không kết nối hoặc xác thực thất bại dù ping TCP thành công |
-| Topology | Single node, replica set, sharded cluster, multi-DC, read replicas | Routing sai, failover, tính nhất quán khác |
-| Data model | Codec, schema, indexes/constraints, TTL, timezone, số học | Đọc/ghi không tương thích hoặc dữ liệu bị biến dạng |
-| Environment | CPU/OS/container, DNS/SRV, proxy, NAT, timeout | Hoạt động ở local nhưng lỗi trên Kubernetes/CI |
+| Java runtime | JDK/JRE, distribution, architecture, TLS/security provider | Class file version too new, TLS handshake errors, thread/memory differences |
+| Frameworks & libraries | Spring Boot/starters, BOM, dependency versions, driver API | Binary linkage errors, overlapping Netty/reactive stack versions |
+| Client/driver | Name, major/minor/patch, sync/async/reactive, codecs | API changes, changed defaults, serialization differences |
+| Database server | Product, exact version, edition, feature flags | Missing commands, ignored options, altered permission requirements |
+| Protocol | Wire protocol and negotiated level | Rejected handshakes, blocked features |
+| Security | TLS version, CA/truststore, hostname verification, auth mechanism | Connection/auth failures even when TCP ping succeeds |
+| Topology | Single node, replica set, sharded cluster, multi-DC, read replicas | Broken routing, failover issues, altered consistency |
+| Data model | Codecs, schemas, indexes/constraints, TTL, timezones, numeric types | Incompatible reads/writes or silent data distortion |
+| Environment | CPU/OS/container, DNS/SRV, proxy, NAT, timeouts | Works locally yet fails on Kubernetes/CI |
 
-**Phiên bản chính xác** cần được ghi đến mức patch khi có thể; nhưng điều kiện quan trọng hơn là **tổ hợp thực tế đã triển khai** và **tập tính năng ứng dụng sử dụng**. Số phiên bản trong ví dụ ở bài chỉ là nhãn minh họa; tương thích thật phải đối chiếu tài liệu chính thức và thử trên môi trường phù hợp.
+Record **exact versions** down to patch level wherever possible; even more important are the **actual deployed combination** and the **set of features used by the application**. Version labels in this lesson are illustrative; real compatibility must be checked against official documentation and tested in representative environments.
 
-### Ba câu hỏi khác nhau
+### Three Distinct Questions
 
-- **Nhà cung cấp công bố hỗ trợ không?** Đọc compatibility matrix, release notes, yêu cầu Java tối thiểu, version policy, những tính năng giới hạn và thời hạn hỗ trợ.
-- **Dự án đã thử thành công không?** Có CI run, môi trường, testcase, dữ liệu và kết quả tái hiện được.
-- **Có được phê duyệt để chạy production không?** Cần cả chính sách bảo mật, chất lượng, hiệu năng, quy trình rollout/rollback và hỗ trợ vận hành.
+- **Does the vendor declare support?** Consult compatibility matrices, release notes, minimum Java requirements, version policies, feature limits, and support lifecycles.
+- **Has the project tested it successfully?** Backed by reproducible CI runs, environments, test cases, data, and results.
+- **Is it approved for production?** Requires security, quality, performance, rollout/rollback procedures, and operational readiness.
 
-Một tổ hợp có thể chạy qua smoke test nhưng **không nằm trong khoảng hỗ trợ của nhà cung cấp**. Ngược lại, tổ hợp được công bố hỗ trợ vẫn có thể gặp lỗi trong logic serialize hoặc cấu hình riêng của dự án.
+A combination may pass smoke tests yet lie **outside the vendor's support window**. Conversely, an officially supported combination can still fail in your project's serialization logic or custom configuration.
 
-## 3. Cách biểu diễn kết quả ma trận
+## 3. How to Represent Matrix Results
 
-Nên tách trạng thái **hỗ trợ** và **kết quả kiểm thử** thay vì dùng một nhãn PASS chung.
+Separate **support status** from **test outcomes** instead of collapsing both into one generic `PASS` label.
 
-| Trường | Ý nghĩa | Ví dụ giá trị |
+| Field | Meaning | Example value |
 | --- | --- | --- |
-| Combo ID | Mã tổ hợp ổn định | MONGO-C02 |
-| Client runtime | Phiên bản Java và framework | JDK-target, Spring-stack-candidate |
-| Driver | Tên, phiên bản chính xác, tùy chọn | MongoDB sync driver target |
-| Server | Phiên bản, edition, cấu hình | Server target, replica set |
-| Protocol/security | Phương thức xác thực, TLS, routing | TLS enabled, auth required |
-| Vendor support | Theo nguồn chính thức | SUPPORTED, UNSUPPORTED, UNKNOWN |
-| Test status | Theo evidence của dự án | PASS, FAIL, BLOCKED, NOT_RUN |
-| Required features | Các tính năng dự án phụ thuộc | CRUD, index, transaction, failover |
-| Evidence | CI run, report, hash cấu hình | Run ID / artifact path |
-| Decision | Quyết định sử dụng | APPROVED, CONDITIONAL, REJECTED |
+| Combo ID | Stable combination identifier | `MONGO-C02` |
+| Client runtime | Java and framework versions | `JDK-target`, `Spring-stack-candidate` |
+| Driver | Name, exact version, options | Target MongoDB sync driver |
+| Server | Version, edition, configuration | Target server, replica set |
+| Protocol/security | Auth mechanism, TLS, routing | TLS enabled, auth required |
+| Vendor support | Per official source | `SUPPORTED`, `UNSUPPORTED`, `UNKNOWN` |
+| Test status | Per project evidence | `PASS`, `FAIL`, `BLOCKED`, `NOT_RUN` |
+| Required features | Features the project depends on | CRUD, indexes, transactions, failover |
+| Evidence | CI run, report, config hash | Run ID / artifact path |
+| Decision | Usage decision | `APPROVED`, `CONDITIONAL`, `REJECTED` |
 
-Ví dụ ma trận kế hoạch có nhãn trừu tượng:
+Example planning matrix with abstract labels:
 
-| Combo | Database | Java | Driver | Server | Topology | Mục tiêu |
-| --- | --- | --- | --- | --- | --- | --- |
-| M-BASE | MongoDB | JDK đang chạy | Driver đang chạy | Server đang chạy | Replica set | Baseline |
-| M-UPG-D | MongoDB | JDK đang chạy | Driver đề xuất | Server đang chạy | Replica set | Nâng driver trước |
-| M-UPG-S | MongoDB | JDK đang chạy | Driver đề xuất | Server đích | Replica set hỗn hợp trong rollout | Nâng server |
-| R-BASE | Redis | JDK đang chạy | Lettuce/Jedis hiện tại | Server hiện tại | Sentinel/Cluster thực tế | Baseline |
-| R-UPG | Redis | JDK đích | Driver đích | Server đích | Topology thực tế | Protocol, failover |
-| C-UPG | Cassandra | JDK đích | CQL driver đích | Server đích | Multi-node/đúng DC | Protocol, LWT, paging |
-| N-UPG | Neo4j | JDK đích | Neo4j Java Driver đích | Server đích | Cluster/routing | Bolt, Cypher, transactions |
+| Combo | Database | Java | Driver | Server | Topology | Goal |
+|---|---|---|---|---|---|---|
+| M-BASE | MongoDB | Current JDK | Current driver | Current server | Replica set | Baseline |
+| M-UPG-D | MongoDB | Current JDK | Proposed driver | Current server | Replica set | Upgrade driver first |
+| M-UPG-S | MongoDB | Current JDK | Proposed driver | Target server | Mixed replica set during rollout | Upgrade server |
+| R-BASE | Redis | Current JDK | Current Lettuce/Jedis | Current server | Real Sentinel/Cluster | Baseline |
+| R-UPG | Redis | Target JDK | Target driver | Target server | Real topology | Protocol, failover |
+| C-UPG | Cassandra | Target JDK | Target CQL driver | Target server | Multi-node / right DC | Protocol, LWT, paging |
+| N-UPG | Neo4j | Target JDK | Target Neo4j Java Driver | Target server | Cluster/routing | Bolt, Cypher, transactions |
 
-Tên **hiện tại/đích** phải được thay bằng phiên bản thực tế trong báo cáo chạy test. Bảng trên **không tuyên bố mọi kết hợp đều tương thích**. Một tổ hợp chỉ được đánh dấu APPROVED sau khi có nguồn hỗ trợ, test và đánh giá thay đổi.
+Replace **current/target** placeholders with concrete versions in real test reports. This table **does not claim every combination is compatible**. A combination becomes `APPROVED` only after vendor verification, testing, and change review.
 
-### Những trạng thái cần tránh nhầm lẫn
+### Statuses That Must Not Be Confused
 
-- **UNKNOWN**: chưa tìm thấy nguồn xác nhận, không tự suy ra là UNSUPPORTED.
-- **NOT_RUN**: chưa chạy test; không tương đương PASS.
-- **BLOCKED**: môi trường chưa sẵn sàng, ví dụ không có cluster TLS để test.
-- **FAIL**: phải kèm test case, lỗi và bước tái hiện; không quy tất cả lỗi cho bất tương thích phiên bản.
-- **PASS**: chỉ khẳng định **tập phép thử đã chạy** với đúng cấu hình đó.
+- **`UNKNOWN`**: no confirmed source found yet; do not automatically assume `UNSUPPORTED`.
+- **`NOT_RUN`**: tests not executed; never equivalent to `PASS`.
+- **`BLOCKED`**: environment unavailable, e.g., no TLS cluster available to test.
+- **`FAIL`**: must include test case, error, and reproduction steps; do not blame every failure on version incompatibility.
+- **`PASS`**: confirms only **the executed test suite** under that exact configuration.
 
-## 4. Chọn tổ hợp theo rủi ro, tránh tích Descartes không cần thiết
+## 4. Select Combinations by Risk Instead of Unnecessary Cartesian Products
 
-Nếu có 3 phiên bản JDK, 4 driver, 5 server, 2 phương thức TLS và 3 topology, toàn bộ có **3 × 4 × 5 × 2 × 3 = 360** tổ hợp trước khi thêm chế độ sync/reactive hoặc authentication. Không nên chạy hàng trăm môi trường nặng trong mọi pull request.
+With 3 JDK versions, 4 drivers, 5 servers, 2 TLS modes, and 3 topologies, the full cross-product is **3 × 4 × 5 × 2 × 3 = 360** combinations before adding sync/reactive modes or authentication variants. You should not spin up hundreds of heavy environments on every pull request.
 
-Một cách chia độ sâu:
+A tiered selection strategy:
 
-1. **Baseline:** tổ hợp production hiện tại. Chạy regression thường xuyên để biết thay đổi mới gây lỗi thật hay môi trường có vấn đề.
-2. **Target:** tổ hợp dự định nâng cấp, gồm driver, JDK, server và cấu hình dự kiến.
-3. **Giao thoa khi rolling upgrade:** driver cũ gặp server mới; driver mới gặp server cũ; cluster có node khác phiên bản khi nhà cung cấp cho phép.
-4. **Biên hỗ trợ:** phiên bản thấp nhất/cao nhất được dự án tuyên bố hỗ trợ; các bản có thay đổi giao thức, mặc định TLS hoặc serialization.
-5. **Tổ hợp rủi ro cao:** nhiều datacenter, replica/shard, thay đổi auth/TLS, transaction, TTL, failover, data format.
+1. **Baseline:** current production combination. Run regression continuously to distinguish new defects from environmental problems.
+2. **Target:** planned upgrade combination covering driver, JDK, server, and target settings.
+3. **Rolling-upgrade intersections:** old driver against new server; new driver against old server; mixed-version cluster nodes where supported by the vendor.
+4. **Support boundaries:** lowest and highest project-supported versions; releases changing wire protocols, TLS defaults, or serialization.
+5. **High-risk combinations:** multi-DC, replicas/shards, auth/TLS changes, transactions, TTL, failover, data format shifts.
 
-**Pairwise testing** có thể dùng cho một phần cấu hình độc lập để giảm số tổ hợp. Nhưng những phụ thuộc có tương tác rõ ràng như **driver × server × giao thức × tính năng giao dịch** cần test trực tiếp, không thể chỉ dựa vào pairwise. Mọi kết hợp khác được bỏ qua phải ghi là NOT_RUN/ngoài phạm vi, không âm thầm coi là tương thích.
+**Pairwise testing** can reduce independent configuration combinations. However, tightly coupled interactions like **driver × server × protocol × transaction features** must be tested directly rather than relying on pairwise alone. Skipped combinations must be recorded as `NOT_RUN`/out-of-scope rather than silently assumed compatible.
 
-## 5. Nguồn kiểm chứng và dependency inventory
+## 5. Verification Sources and Dependency Inventory
 
-Trước khi viết test, xác định nguồn sự thật cho thông số:
+Before writing tests, establish authoritative references:
 
-- Tài liệu **compatibility/support matrix**, requirements và release notes từ nhà cung cấp của đúng driver/server.
-- Tài liệu mô tả tính năng cần dùng, thời điểm xuất hiện hoặc ngừng hỗ trợ và phạm vi cluster/edition.
-- Dependency graph của ứng dụng Java: Maven dependency tree, Gradle dependencies, BOM và lockfile nếu dự án có dùng.
-- Manifest container/server đang chạy, trạng thái từng node, các cờ tương thích, JDK thực tế.
-- Cấu hình driver: URI, protocol, auth mechanism, TLS, read/write concern hoặc consistency, retry, timeouts và serialization.
+- Official vendor **compatibility/support matrices**, requirements, and release notes for the exact driver/server.
+- Feature documentation detailing introduction, deprecation, and cluster/edition scope.
+- Java application dependency graph: Maven dependency tree, Gradle dependencies, BOM, and lockfiles if used.
+- Running container/server manifests, per-node status, compatibility flags, and actual JDK.
+- Driver configuration: URI, protocol, auth mechanism, TLS, read/write concern or consistency, retries, timeouts, and serialization.
 
-Ví dụ dự án Maven có thể chụp danh sách phụ thuộc để phân tích:
+Maven projects can inspect their resolved dependency graph via:
 
 ~~~text
 ./mvnw dependency:tree
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~text
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Các lệnh trên được chạy trong **dự án ứng dụng cần kiểm tra**, không phải trong bài học này. Khi lưu kết quả, không đưa username/password, URI chứa credential hoặc token cấu hình vào artifact CI. Kiểm tra cả dependency transitively kéo theo **Netty, Reactor, SLF4J, Jackson, codec hoặc native transport**; xung đột có thể chỉ xuất hiện lúc chạy, dù build đã qua.
+Run these commands inside **the application project under inspection**, not in this lesson. When archiving outputs, never include usernames/passwords, URIs with credentials, or config tokens in CI artifacts. Inspect transitive dependencies pulled in for **Netty, Reactor, SLF4J, Jackson, codecs, or native transports**; conflicts can surface only at runtime even after a clean compile.
 
-Nếu framework tự quản lý version của driver qua BOM, nâng dependency riêng lẻ phải được đánh giá vì có thể phá dải phiên bản mà framework đã kiểm tra. Trước khi pin hoặc override, xác nhận chính sách version alignment và kiểm thử toàn bộ đường truy cập.
+If a framework manages driver versions via a BOM, overriding a single dependency must be evaluated because it can break the framework's tested range. Before pinning or overriding, verify version-alignment policies and test the entire access path.
 
-## 6. Các tầng kiểm thử cho từng tổ hợp
+## 6. Test Layers for Each Combination
 
-### Tầng 0 — Build và runtime linkage
+### Layer 0 — Build and Runtime Linkage
 
-Build trên phiên bản JDK đích, chạy test suite với runtime JDK thực, kiểm tra class loading và mã sử dụng các API cũ/mới. Bằng chứng cần có: version Java thật, dependency tree, compile và startup logs đã lọc dữ liệu nhạy cảm.
+Build on the target JDK, run the test suite on the actual runtime JDK, and verify class loading and usage of old/new APIs. Evidence required: actual Java version, dependency tree, and redacted compile/startup logs.
 
-Các lỗi ví dụ:
+Example errors:
 
-- **UnsupportedClassVersionError**: bytecode hoặc thư viện yêu cầu JDK mới hơn runtime.
-- **NoClassDefFoundError**, **ClassNotFoundException**: class thiếu hoặc dependency bị loại.
-- **NoSuchMethodError**: các bản thư viện tại compile-time và runtime không đồng nhất.
+- **`UnsupportedClassVersionError`**: bytecode or library requires a newer JDK than the runtime.
+- **`NoClassDefFoundError`**, **`ClassNotFoundException`**: missing class or excluded dependency.
+- **`NoSuchMethodError`**: compile-time and runtime library versions disagree.
 
-Những lỗi này thường do môi trường/phụ thuộc, chưa chắc do server NoSQL.
+These usually point to environment/dependency issues rather than the NoSQL server.
 
-### Tầng 1 — Kết nối, auth, TLS và protocol negotiation
+### Layer 1 — Connectivity, Auth, TLS, and Protocol Negotiation
 
-Không dừng ở việc mở socket. Thử:
+Do not stop at opening a socket. Test:
 
-1. Tạo driver đúng URI, DNS/SRV, routing và TLS/truststore thực tế.
-2. Xác thực bằng cơ chế thực tế và kiểm tra phân quyền của tài khoản ứng dụng.
-3. Chạy một command nhỏ hợp lệ, xác nhận driver đã thương lượng giao thức.
-4. Tái kết nối sau đóng kết nối và thử từ chối certificate sai/hostname không khớp.
-5. Trên cluster, xác nhận client khám phá node, routing và thay đổi node đúng kỳ vọng.
+1. Construct the driver with real URI, DNS/SRV, routing, and TLS/truststore settings.
+2. Authenticate with the real mechanism and verify the application account's permissions.
+3. Execute a small valid command confirming protocol negotiation succeeded.
+4. Reconnect after connection closure and verify invalid certificates/mismatched hostnames are rejected.
+5. On clusters, verify node discovery, routing, and topology updates work as expected.
 
-Lưu ý **ping thành công chỉ chứng minh lát cắt rất hẹp**: có thể kết nối và thực thi một lệnh đơn giản. Ping không chứng minh hỗ trợ transaction, feature flags, durability hay failover.
+Note that **a successful ping proves only a very narrow slice**: connectivity and executing one simple command. A ping does not prove transactions, feature flags, durability, or failover work.
 
-### Tầng 2 — CRUD và tương thích dữ liệu
+### Layer 2 — CRUD and Data Compatibility
 
-Kiểm tra tối thiểu: insert, read, update, delete, lọc/sắp xếp/phân trang, kiểu dữ liệu biên, serialization/deserialization qua driver và qua phiên bản dịch vụ có thể tồn tại song song khi rollout.
+Verify at minimum: insert, read, update, delete, filter/sort/pagination, boundary data types, serialization/deserialization through the driver and across server versions that may coexist during rollout.
 
-Các dữ liệu thử cần có **null/missing, Unicode, chuỗi dài, số nguyên lớn, số thập phân, ngày giờ và timezone, UUID, byte arrays, danh sách lồng nhau**, cùng dữ liệu cũ đã tồn tại trước nâng cấp. Với Redis, đặc biệt kiểm tra codec cho key/value nếu đang dùng Spring Data Redis, Jackson hoặc custom serializer. Với Cassandra, xét kiểu CQL, prepared/bound statements, paging và mapping; Neo4j cần kiểm tra Cypher value types và graph entities; MongoDB cần kiểm tra BSON codec và UUID representation phù hợp.
+Test payloads must include **null/missing fields, Unicode, long strings, large integers, decimals, dates/times and timezones, UUIDs, byte arrays, and nested lists**, plus legacy data written prior to upgrade. For Redis, specifically check key/value codecs if using Spring Data Redis, Jackson, or custom serializers. For Cassandra, check CQL types, prepared/bound statements, paging, and mapping; Neo4j needs Cypher value types and graph entities; MongoDB needs BSON codecs and proper UUID representation.
 
-### Tầng 3 — Tính năng ứng dụng phụ thuộc
+### Layer 3 — Features the Application Relies On
 
-Chạy test cho **tính năng đang dùng thật**, chẳng hạn unique indexes, aggregation, JSON commands hoặc Lua, LWT, transaction, causal read, reactive stream, change stream, TTL, batch, CDC, bulk write. Nếu feature chỉ có ở một dải phiên bản hoặc topology, test phải **đánh dấu điều kiện tiên quyết rõ ràng**.
+Run tests for **actual features in use**, such as unique indexes, aggregations, JSON commands or Lua, LWT, transactions, causal reads, reactive streams, change streams, TTL, batches, CDC, and bulk writes. If a feature requires a specific version range or topology, tests must **declare explicit prerequisites**.
 
-Không coi kết quả lỗi “feature unavailable” là PASS của cùng test. Nếu hệ thống chủ động fallback, kiểm thử fallback phải xác nhận giữ nguyên bất biến dữ liệu và hành vi API.
+Never treat a `"feature unavailable"` error as `PASS` for that test. If the system intentionally falls back, fallback tests must confirm business invariants and API behavior remain intact.
 
-### Tầng 4 — Topology và phục hồi
+### Layer 4 — Topology and Recovery
 
-Kiểm tra reconnect, node restart, failover, thay đổi leader/primary, DNS update, pool cleanup, retry/backoff, kết quả commit chưa rõ và khả năng đọc lại dữ liệu. Các bài thử này cần topology thật phù hợp: một container standalone không đủ chứng minh hành vi replica set hoặc multi-datacenter.
+Test reconnects, node restarts, failover, leader/primary transitions, DNS updates, pool cleanup, retry/backoff, ambiguous commit outcomes, and data read-back. These tests require an appropriate real topology: a standalone container cannot prove replica-set or multi-DC behavior.
 
-### Tầng 5 — Hiệu năng và vận hành
+### Layer 5 — Performance and Operations
 
-So sánh throughput, p50/p95/p99, timeout, số connection và in-flight, CPU/bộ nhớ, tốc độ GC, truy vấn chậm và replication lag. Cần baseline với cùng workload/dataset. CI chức năng trên máy dùng chung không phải môi trường đáng tin để đặt ngưỡng hiệu năng tuyệt đối cho mọi phiên bản.
+Compare throughput, p50/p95/p99, timeouts, connection/in-flight counts, CPU/memory, GC rates, slow queries, and replication lag against a baseline using identical workloads and datasets. Functional CI on shared runners is not a reliable environment for setting absolute performance thresholds across versions.
 
-| Tầng | Kết quả PASS tối thiểu | Nếu lỗi thì điều tra |
-| --- | --- | --- |
-| Build/runtime | Build và chạy test class thật | JDK, classpath, dependency BOM |
-| Handshake | Kết nối TLS/auth và chạy command hợp lệ | Protocol, hostname, certificate, quyền |
-| CRUD/data | Dữ liệu ghi rồi đọc lại giống kỳ vọng | Codec, kiểu dữ liệu, API default |
-| Feature | Invariant nghiệp vụ vẫn đúng | Khả năng của server, feature config, topology |
-| Fault | Retry/timeout/failover đúng hợp đồng | Pool, routing, idempotency, consistency |
-| Performance | Không hồi quy vượt ngưỡng đã duyệt | Query plan, protocol, thread, server resources |
+| Layer | Minimum PASS criteria | Where to investigate on failure |
+|---|---|---|
+| Build/runtime | Compiles and runs real test classes | JDK, classpath, dependency BOM |
+| Handshake | Connects with TLS/auth and executes valid command | Protocol, hostname, certificate, permissions |
+| CRUD/data | Written data reads back as expected | Codecs, data types, API defaults |
+| Feature | Business invariants remain intact | Server capabilities, feature config, topology |
+| Fault | Retry/timeout/failover obey contract | Pool, routing, idempotency, consistency |
+| Performance | No regression beyond approved bounds | Query plan, protocol, threads, server resources |
 
-## 7. MongoDB: những điểm tương thích cần thử
+## 7. MongoDB: Compatibility Points to Verify
 
-Với MongoDB Java Driver, cần phân biệt các lựa chọn **synchronous, asynchronous hoặc reactive** đang dùng, phiên bản **BSON codec**, server version và topology standalone/replica set/sharded cluster.
+With the MongoDB Java Driver, distinguish **synchronous, asynchronous, or reactive** stacks in use, **BSON codec** versions, server version, and standalone/replica set/sharded cluster topology.
 
-Điểm kiểm thử ưu tiên:
+Priority checks:
 
-| Nhóm | Test cụ thể | Vì sao |
-| --- | --- | --- |
-| Kết nối | URI, DNS SRV, TLS, auth, server discovery | Đổi driver có thể làm lộ vấn đề ở handshake hoặc config |
-| BSON | UUID, Decimal128, Date, nested document, null/missing | Nguy cơ khác representation và mapping |
-| Index | Tạo/tìm index; unique index; explain query shape | Query vẫn đúng và không mất bảo đảm uniqueness |
-| Ghi | Write concern, retryable writes, duplicate key, timeout | Đúng kết quả và xử lý ghi chưa rõ |
-| Transaction | Session, transaction trên replica set/sharded topology phù hợp | Ping standalone không kiểm chứng transaction |
-| Read | Read preference, read concern, cursor, pagination | Có thể thay đổi mức dữ liệu được quan sát |
-| Cluster | Primary step-down, pool reconnect, read routing | Kiểm tra toàn tuyến sau chuyển vai trò node |
+| Area | Specific tests | Why |
+|---|---|---|
+| Connection | URI, DNS SRV, TLS, auth, server discovery | Driver upgrades can expose handshake or config issues |
+| BSON | UUID, Decimal128, Date, nested documents, null/missing | Risk of altered representations and mapping |
+| Indexes | Create/lookup indexes; unique indexes; explain query shape | Queries stay accurate and uniqueness guarantees hold |
+| Writes | Write concern, retryable writes, duplicate keys, timeouts | Accurate outcomes and unknown-write handling |
+| Transactions | Sessions and transactions on replica set/sharded topology | Standalone ping does not verify transactions |
+| Reads | Read preference, read concern, cursors, pagination | Can change what data is observed |
+| Cluster | Primary step-down, pool reconnect, read routing | Verify end-to-end paths across node role changes |
 
-Một số tính năng MongoDB phụ thuộc **phiên bản máy chủ, Feature Compatibility Version (FCV), cấu hình replication hoặc topology**, chứ không chỉ version driver. Khi nâng cấp server theo rolling upgrade, cần kiểm tra trạng thái FCV và hỗ trợ mixed-version cluster theo tài liệu của phiên bản mục tiêu. Không nâng FCV hay bật feature mới trước khi đánh giá tác động tới khả năng rollback.
+Several MongoDB features depend on **server version, Feature Compatibility Version (FCV), replication configuration, or topology**, not just the driver version. During a rolling server upgrade, check FCV status and mixed-version cluster support per the target release documentation. Never raise FCV or enable new features before assessing rollback impact.
 
-### Mẫu test Java/JUnit với server thật
+### Java/JUnit Sample Test with a Real Server
 
-Ví dụ sau minh họa một **smoke test có thao tác đọc/ghi và ràng buộc unique**, dùng URI tới môi trường tích hợp do CI cung cấp. Mã giả định đã thêm MongoDB synchronous Java Driver và JUnit Jupiter tương ứng trong dependency của dự án.
+The following example illustrates a **smoke test covering reads/writes and a unique constraint**, using a CI-provided URI to an integration environment. It assumes the project declares compatible MongoDB synchronous Java Driver and JUnit Jupiter dependencies.
 
 ~~~java
 import com.mongodb.MongoWriteException;
@@ -277,87 +277,87 @@ class MongoCompatibilityIT {
                 );
                 assertEquals(1, orders.countDocuments());
             } finally {
-                db.drop(); // Chỉ chạy trên database test do ca thử tạo.
+                db.drop(); // Run only on the test database created by this test.
             }
         }
     }
 }
 ~~~
 
-Test này cho bằng chứng về **kết nối, BSON document, CRUD cơ bản và unique index**. Nó **không kiểm chứng** transaction, failover, read/write concern, tính năng sharding hoặc bảo mật TLS: cần test bổ sung. URI chỉ được lấy từ biến môi trường trong CI và không được in ra log; cần dùng credential/test cluster riêng với phạm vi quyền rõ ràng.
+This test provides evidence for **connectivity, BSON documents, basic CRUD, and unique indexes**. It **does not verify** transactions, failover, read/write concerns, sharding, or TLS security: add dedicated tests for those. The URI must come only from CI environment variables and never be printed to logs; use isolated credentials/test clusters with explicit permission boundaries.
 
-Nếu test unique thất bại, kiểm tra **loại và mã lỗi thật**, trạng thái index đã được tạo và dữ liệu cuối. Không đánh đồng timeout/lỗi mạng với duplicate-key enforcement.
+If the uniqueness test fails, inspect the **actual exception type and error code**, created index state, and final data. Never confuse timeouts/network errors with duplicate-key enforcement.
 
-## 8. Redis: thư viện client, RESP, cluster và serialization
+## 8. Redis: Client Libraries, RESP, Cluster, and Serialization
 
-Ở Java, Redis thường được truy cập qua **Lettuce**, **Jedis**, Spring Data Redis hoặc một thư viện bao ngoài khác. **Redis server version** là một phần của khả năng tương thích; ngoài ra cần kiểm tra chế độ standalone, Sentinel, Cluster, module/add-on và RESP version được thương lượng.
+In Java, Redis is typically accessed via **Lettuce**, **Jedis**, Spring Data Redis, or another wrapper library. **Redis server version** is part of compatibility; also verify standalone, Sentinel, Cluster, modules/add-ons, and the negotiated RESP version.
 
-Những thay đổi dễ gây sự cố:
+Changes prone to breaking things:
 
-- Chuyển RESP2/RESP3 có thể làm thay đổi biểu diễn kiểu trả về ở client hoặc các command/module liên quan; cần thử cả codec và các trường hợp nil/array/map.
-- Serialization do ứng dụng tự chọn (String, JSON, binary, Java serialization) có thể không tương thích giữa hai phiên bản service cùng đọc một key.
-- Cluster yêu cầu key-slot routing, redirection và multi-key operation đúng phạm vi; test standalone không bao phủ tình huống này.
-- Lua scripting, pipelining, transaction và blocking command có đặc điểm connection/lỗi riêng; tăng pool không giải quyết mọi vấn đề.
-- Cache TTL, eviction và persistence ảnh hưởng đến việc đọc lại dữ liệu sau nâng cấp hoặc failover.
+- Switching RESP2/RESP3 can alter client return type representations or affected commands/modules; test both codecs and nil/array/map edge cases.
+- Application-chosen serialization (String, JSON, binary, Java serialization) can be incompatible between two service versions reading the same key.
+- Cluster requires key-slot routing, redirections, and properly scoped multi-key operations; standalone tests never cover these.
+- Lua scripting, pipelining, transactions, and blocking commands have distinct connection/error characteristics; enlarging pools does not solve everything.
+- Cache TTL, eviction, and persistence affect reading data back after upgrades or failovers.
 
-Một ma trận thử Redis có thể bao gồm:
+A Redis test matrix might cover:
 
-| Test | Tình huống tối thiểu | Kỳ vọng |
-| --- | --- | --- |
-| String/byte codec | Ghi bằng phiên bản ứng dụng cũ, đọc bằng phiên bản mới và ngược lại | Giá trị giải mã đúng; nếu schema đổi phải có migration |
-| Key expiry | SET với TTL, đọc trước/sau hết hạn | Hành vi TTL phù hợp policy |
-| Conditional set | SET với NX, hai writer tranh chấp | Chỉ một writer tạo key khi nó chưa tồn tại |
-| Pipelining | Gửi nhiều lệnh, xử lý thứ tự/kết quả | Không nhầm response hoặc tạo queue vô hạn |
-| RESP | Thử protocol được client/server hỗ trợ | Kiểu kết quả phù hợp cách ứng dụng xử lý |
-| Cluster/failover | Thay vai trò node, MOVED/ASK/routing | Client khôi phục và không làm lặp tác động |
-| Lua/multi-key | Key cùng hash slot nếu yêu cầu | Script/transaction chạy đúng phạm vi |
+| Test | Minimum scenario | Expectation |
+|---|---|---|
+| String/byte codec | Write with old app version, read with new, and vice versa | Values decode accurately; if schema changed, migration exists |
+| Key expiry | `SET` with TTL, read before/after expiration | TTL behavior matches policy |
+| Conditional set | `SET` with `NX`, two contending writers | Only one writer creates the key when absent |
+| Pipelining | Send multiple commands, process order/results | No mismatched responses or unbounded queues |
+| RESP | Test protocol supported by client/server | Return types match application handling |
+| Cluster/failover | Role switch, `MOVED`/`ASK`/routing | Client recovers without duplicating effects |
+| Lua/multi-key | Keys in same hash slot if required | Scripts/transactions execute within valid scope |
 
-Chú ý: **SET NX thành công không tương đương một uniqueness constraint bền vững xuyên mọi failover**. Nếu dùng Redis cho idempotency, thử cả TTL, persistence, restart và trạng thái duplicate khi client timeout sau khi server đã ghi.
+Note: **a successful `SET NX` is not equivalent to a durable uniqueness constraint across all failovers**. If Redis is used for idempotency, also test TTL, persistence, restarts, and duplicate behavior when a client times out after the server already wrote.
 
-Khi tích hợp Spring Data Redis, cần kiểm tra phiên bản framework và Redis client được framework hỗ trợ, cách cấu hình connection factory cùng serializers. Việc chỉ kiểm thử command trực tiếp qua Lettuce chưa chứng minh mapping của Spring Data Redis hoạt động đúng.
+With Spring Data Redis, verify framework version, framework-supported Redis client, connection factory configuration, and serializers. Testing raw Lettuce commands alone does not prove Spring Data Redis mappings work properly.
 
-## 9. Cassandra: native protocol, driver và schema compatibility
+## 9. Cassandra: Native Protocol, Drivers, and Schema Compatibility
 
-Với Cassandra Java Driver, các yếu tố quan trọng gồm phiên bản server, **native protocol/CQL**, phiên bản Java driver, datacenter, contact points, chính sách load balancing và replication.
+For the Cassandra Java Driver, critical factors include server version, **native protocol/CQL**, Java driver version, datacenter, contact points, load-balancing policy, and replication.
 
-Nên thử:
+Verify:
 
-1. **Khởi tạo CqlSession**: khám phá node, local datacenter chính xác, auth/TLS và khả năng kết nối toàn cụm.
-2. **Prepared statements**: prepare/bind/execute, invalidation hoặc reprepare sau thay đổi schema hay node restart.
-3. **Kiểu dữ liệu CQL**: timestamp, date, timeuuid/uuid, decimal, collections, UDT, null/unset; đặc biệt khi chuyển đổi dữ liệu cũ.
-4. **Paging và truy vấn theo partition**: paging state, thứ tự clustering, TTL/tombstone, consistency level.
-5. **Conditional write/LWT**: INSERT IF NOT EXISTS, UPDATE IF với serial consistency phù hợp.
-6. **Fault handling**: một replica bị chậm, node mất kết nối, timeout, retry/speculative execution và kết quả ghi có thể chưa rõ.
+1. **`CqlSession` initialization:** node discovery, exact local datacenter, auth/TLS, and cluster-wide connectivity.
+2. **Prepared statements:** prepare/bind/execute, invalidation or re-preparation after schema changes or node restarts.
+3. **CQL types:** timestamp, date, timeuuid/uuid, decimal, collections, UDTs, null/unset—especially when converting legacy data.
+4. **Paging and partition queries:** paging state, clustering order, TTL/tombstones, consistency levels.
+5. **Conditional writes/LWT:** `INSERT IF NOT EXISTS`, `UPDATE IF` with matching serial consistency.
+6. **Fault handling:** slow replica, disconnected node, timeouts, retries/speculative execution, and potentially ambiguous write outcomes.
 
-Không giả định vì hai phiên bản có cùng tên **CQL** nên tất cả command, protocol options, index hoặc tính năng mới đều hỗ trợ giống nhau. Một số tính năng còn phụ thuộc vào cấu hình cluster và distribution triển khai.
+Never assume that because two versions share the name **CQL**, every command, protocol option, index, or new feature behaves identically. Several features also depend on cluster settings and deployment distribution.
 
-Đặc biệt, ma trận nâng cấp **server ở các node của cùng cluster** phải dựa trên quy trình rolling upgrade mà nhà cung cấp hỗ trợ; thử nghiệm kết nối trên cụm mixed-version hợp lệ, tiếp tục đọc/ghi dữ liệu cũ và đánh giá khả năng rollback theo giai đoạn. Test Cassandra cần có **đúng datacenter/replication/consistency settings**, không chỉ một node container.
+In particular, a **server rolling-upgrade** matrix across nodes in the same cluster must follow the vendor's supported rolling-upgrade procedure; test connections against valid mixed-version clusters, continue reading/writing legacy data, and verify phased rollback ability. Cassandra tests require **accurate datacenter/replication/consistency settings**, not just a single-node container.
 
-Ví dụ bảng case:
+Example case table:
 
-| Case | Kết quả cần xác minh |
-| --- | --- |
-| CQL prepare ở node A, thực thi ở node B | Câu lệnh/codec vẫn hợp lệ |
-| Thay schema khi client đang chạy | Driver xử lý metadata/reprepare theo kỳ vọng |
-| Hai client INSERT IF NOT EXISTS cùng key | Chỉ một LWT applied, không tạo trùng |
-| Paging kết quả có thứ tự ổn định | Không bỏ/mất bản ghi do logic client |
-| Replica timeout với consistency đã chọn | Client trả kết quả/exception đúng hợp đồng |
-| Cluster đang nâng từng node | Các thao tác được phép vẫn chạy đúng |
+| Case | Outcome to verify |
+|---|---|
+| CQL prepared on node A, executed on node B | Statements/codecs remain valid |
+| Schema change while client is running | Driver handles metadata/re-preparation as expected |
+| Two clients run `INSERT IF NOT EXISTS` on same key | Only one LWT applies; zero duplicates |
+| Paging results maintain stable order | No skipped/dropped records due to client logic |
+| Replica timeout at chosen consistency | Client returns contract-compliant result or exception |
+| Cluster upgrading node by node | Permitted operations continue working accurately |
 
-## 10. Neo4j: Bolt, Cypher, driver API và cluster routing
+## 10. Neo4j: Bolt, Cypher, Driver APIs, and Cluster Routing
 
-Neo4j Java Driver giao tiếp qua **Bolt**; cần kiểm tra khả năng thương lượng giao thức giữa **driver version** và **server version**, cũng như các thay đổi của Cypher và transaction APIs. Ứng dụng dùng **Driver** dài hạn nhưng tạo **Session/transaction** theo đơn vị công việc; cần thử cả đường dẫn dùng URI trực tiếp và routing URI nếu production có cluster.
+The Neo4j Java Driver communicates over **Bolt**; verify protocol negotiation between **driver version** and **server version**, plus changes in Cypher and transaction APIs. Applications maintain a long-lived **`Driver`** while creating **`Session`/transactions** per unit of work; test both direct URIs and routing URIs if production runs a cluster.
 
-Các nội dung ưu tiên:
+Priorities:
 
-- **verifyConnectivity** và thực thi một Cypher đơn giản bằng cùng auth/TLS với production.
-- **Parameterized query** và mapping kiểu dữ liệu Cypher/Neo4j value qua Java.
-- **Session/transaction lifecycle**: mở/đóng đúng và retry callback của managed transaction không tạo tác động ngoài không idempotent.
-- **Indexes/constraints**: tạo, dùng và kiểm thử unique constraint; hành vi của câu Cypher hiện có sau nâng server.
-- **Bookmarks/causal consistency**: đường đọc sau ghi trong cluster thấy trạng thái được cam kết theo hợp đồng.
-- **Routing và failover**: node writer thay đổi, đọc từ reader, pool nhận kết nối mới và không phá dữ liệu.
+- **`verifyConnectivity`** and executing a simple Cypher query with production-matching auth/TLS.
+- **Parameterized queries** and mapping Cypher/Neo4j value types in Java.
+- **Session/transaction lifecycle:** proper open/close, and managed transaction callback retries not repeating non-idempotent external actions.
+- **Indexes/constraints:** creating, using, and verifying unique constraints; behavior of existing Cypher queries after server upgrades.
+- **Bookmarks/causal consistency:** read-after-write paths in a cluster observe committed state per contract.
+- **Routing and failover:** writer node changes, reads hit readers, pools acquire fresh connections without corrupting data.
 
-Ví dụ smoke test Java, giả định môi trường CI cung cấp URI cùng credential của **database test**:
+Java smoke test example, assuming CI provides URI and credentials for a **test database**:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -416,23 +416,23 @@ class Neo4jCompatibilityIT {
 }
 ~~~
 
-Đây là minh họa API cho một nhánh Neo4j Java Driver có **executeRead/executeWrite**. Trước khi sao chép vào project, phải xác nhận API và JDK tương thích với đúng phiên bản driver đang chọn. Test chạy trên database test riêng; nếu ứng dụng có quyền theo database, chỉ dùng tên database đã được cấp phát cho test. Đoạn này kiểm tra được connectivity, parameter binding, transaction và read/write cơ bản, **chưa đủ** để kết luận hỗ trợ cluster routing, unique constraint hoặc causal consistency.
+This illustrates the API for a Neo4j Java Driver line offering **`executeRead`/`executeWrite`**. Before copying into a project, confirm API and JDK compatibility with your exact driver version. Run against a dedicated test database; if the application holds per-database permissions, target only the database provisioned for testing. This snippet checks connectivity, parameter binding, transactions, and basic read/write; it is **insufficient** to conclude cluster routing, unique constraints, or causal consistency work.
 
-## 11. Quy trình triển khai ma trận trong CI
+## 11. Running the Matrix in CI
 
-### 11.1. Tách ba lịch kiểm thử
+### 11.1. Three Separate Test Cadences
 
-| Lịch | Khi nào | Phạm vi |
-| --- | --- | --- |
-| **PR / commit** | Mỗi thay đổi liên quan Java/data access | Build, dependency checks, 1 baseline + 1 candidate chủ đạo, CRUD/feature tests |
-| **Nightly / định kỳ** | Sau giờ phát triển hoặc theo lịch | Nhiều tổ hợp version, codec, auth/TLS, topology, concurrency |
-| **Release gate** | Trước nâng production | Full targeted matrix, mixed-version rolling upgrade, failover, performance regression, rollback rehearsal |
+| Cadence | When | Scope |
+|---|---|---|
+| **PR / commit** | Every Java/data-access change | Build, dependency checks, 1 baseline + 1 primary candidate, CRUD/feature tests |
+| **Nightly / scheduled** | After hours or on schedule | Multiple version combos, codecs, auth/TLS, topology, concurrency |
+| **Release gate** | Before production upgrade | Full targeted matrix, mixed-version rolling upgrades, failover, performance regressions, rollback rehearsal |
 
-Không cần mọi PR đều tạo cluster nhiều node cho cả bốn datastore, nhưng **mọi tổ hợp nằm trong phạm vi cam kết của release phải có evidence tương ứng**.
+Not every PR needs to spin up multi-node clusters for all four datastores, yet **every combination within the release commitment scope must have matching evidence**.
 
-### 11.2. Cấu hình thực nghiệm do CI truyền
+### 11.2. Experimental Config Supplied by CI
 
-Ví dụ một tập đầu vào cho test runner (pseudocode):
+Example input set for a test runner (pseudocode):
 
 ~~~yaml
 combos:
@@ -477,14 +477,14 @@ combos:
     test_groups: [connectivity, cypher, constraint, bookmark, routing]
 ~~~
 
-**current/target/candidate chỉ là placeholder**, cần thay bằng version và image digest cụ thể trong pipeline thực. CI phải từ chối chạy nếu bộ thông số bắt buộc bị thiếu; test không được âm thầm dùng localhost hoặc một server mặc định không được ghi nhận.
+**`current`/`target`/`candidate` are placeholders** that must be replaced by concrete versions and image digests in actual pipelines. CI must fail if required parameters are missing; tests must never silently fall back to `localhost` or an unrecorded default server.
 
-### 11.3. Testcontainers và giới hạn của môi trường container
+### 11.3. Testcontainers and Container Environment Limits
 
-Với Java, **Testcontainers** phù hợp để tạo MongoDB, Redis, Cassandra hoặc Neo4j ở phiên bản container được chọn cho phần lớn integration tests. Ví dụ nguyên tắc dùng Testcontainers:
+For Java, **Testcontainers** works well to launch MongoDB, Redis, Cassandra, or Neo4j at chosen container versions for most integration tests. Conceptual pattern:
 
 ~~~java
-// Pseudocode: mỗi test target dựng container image đúng version.
+// Pseudocode: each test target launches the exact versioned container image.
 String image = System.getenv("COMPAT_SERVER_IMAGE");
 assert image != null && !image.isBlank();
 
@@ -496,161 +496,161 @@ assert image != null && !image.isBlank();
 // mongo.stop();
 ~~~
 
-Đoạn trên mô tả **quy trình**, chưa phải class test hoàn chỉnh. Container khởi động được không chứng minh tính năng cần hỗ trợ; test phải thực thi operation. Khi cần kiểm thử TLS với CA thực tế, Redis Sentinel/Cluster, Cassandra nhiều DC hay Neo4j multi-node failover, cần môi trường phù hợp với topology thật. Không đánh dấu kiểm thử cluster là PASS chỉ vì test một container độc lập thành công.
+This describes the **workflow**, not a complete test class. A container starting up does not prove required features are supported; tests must exercise the operations. When testing TLS with real CAs, Redis Sentinel/Cluster, multi-DC Cassandra, or Neo4j multi-node failover, use an environment matching the real topology. Never mark cluster tests `PASS` simply because a single standalone container test succeeded.
 
-Nên có **test groups** theo feature và datastore; mỗi tổ hợp ghi lại những nhóm nào đã chạy và test nào bị skip. Những feature phụ thuộc edition, topology hoặc phiên bản phải có lý do bỏ qua rõ ràng; skip không được tính vào tỷ lệ PASS như một test đã hoàn tất.
+Maintain **test groups** per feature and datastore; each combination records which groups ran and which tests were skipped. Features gated by edition, topology, or version must record explicit skip reasons; skipped tests must never count toward `PASS` rates as if executed.
 
-### 11.4. Báo cáo evidence đủ để tái hiện
+### 11.4. Reproducible Evidence Reporting
 
-Mỗi lần chạy nên lưu:
+Every run should record:
 
 ~~~text
 combo_id: M-UPGRADE
-time_utc: <thoi-diem-test>
+time_utc: <test-timestamp>
 git_commit: <commit-id>
-java_runtime: <java-version-thuc-te>
-driver_version: <version-thuc-te>
-framework_version: <version-thuc-te>
-server_version: <version-tu-server>
-container_digest_or_build: <digest-neu-co>
-topology: <replica-set-hoac-cluster>
-tls_auth_mode: <loai-cau-hinh-khong-co-bi-mat>
-test_groups: <danh-sach>
-pass: <so-luong>
-fail: <so-luong>
-skipped: <so-luong>
+java_runtime: <actual-java-version>
+driver_version: <actual-version>
+framework_version: <actual-version>
+server_version: <version-from-server>
+container_digest_or_build: <digest-if-applicable>
+topology: <replica-set-or-cluster>
+tls_auth_mode: <config-type-without-secrets>
+test_groups: <list>
+pass: <count>
+fail: <count>
+skipped: <count>
 vendor_support: <SUPPORTED-UNSUPPORTED-UNKNOWN>
 decision: <APPROVED-CONDITIONAL-REJECTED>
 ~~~
 
-Không lưu credential, connection string chứa mật khẩu, token hoặc nội dung dữ liệu nhạy cảm vào report. Với lỗi compatibility, đính kèm exception type, mã lỗi, stack trace đã kiểm tra, node/driver version và bước tái hiện. Lưu lại phiên bản runtime thực vì dependency manager có thể resolve phiên bản khác với ý định ban đầu.
+Never save credentials, connection strings containing passwords, tokens, or sensitive payload contents into reports. For compatibility failures, attach exception type, error code, sanitized stack trace, node/driver versions, and reproduction steps. Record the actual resolved runtime version, because dependency managers may resolve a different version than intended.
 
-## 12. Kiểm thử rolling upgrade và đường đi nâng cấp
+## 12. Testing Rolling Upgrades and Upgrade Paths
 
-Khi nâng cả driver lẫn server, thứ tự thay đổi rất quan trọng. Giả sử:
+When upgrading both driver and server, change order matters. Suppose:
 
 ~~~text
-Trạng thái A: Driver cũ  -> Server cũ (đang chạy)
-Trạng thái B: Driver mới -> Server cũ (nếu được hỗ trợ)
-Trạng thái C: Driver mới -> Server mới (đích)
+State A: Old driver -> Old server (currently running)
+State B: New driver -> Old server (if supported)
+State C: New driver -> New server (target)
 ~~~
 
-Nếu quy trình thực tế nâng server trước, cần thử đường **Driver cũ -> Server mới** và giai đoạn **các node server khác phiên bản** khi được hỗ trợ. Không tự giả định B hoặc đường server-first hợp lệ; hãy kiểm tra tài liệu nhà cung cấp và giới hạn rollback.
+If operations upgrade the server first, test **Old driver -> New server** and the **mixed-version server cluster** phase where supported. Never assume State B or a server-first path is valid; check vendor docs and rollback constraints.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. **Chốt bản hiện tại:** ghi đúng Java, driver, server, feature flags, các cấu hình ảnh hưởng consistency/serialization và metrics baseline.
-2. **Tìm dải hỗ trợ chồng lấp:** chọn thứ tự nâng sao cho mọi trạng thái trung gian nằm trong dải tương thích đã kiểm tra.
-3. **Kiểm tra dữ liệu qua phiên bản:** ghi bằng client cũ, đọc bằng client mới và ngược lại trong phạm vi rollout hỗn hợp; kiểm tra codec, index và format.
-4. **Thử cluster hỗn hợp:** nơi nhà cung cấp cho phép, thay từng node, thử đọc/ghi/truy vấn quan trọng và failover. Quan sát driver reconnect, routing và latency.
-5. **Bật tính năng mới theo giai đoạn:** chỉ sau khi tất cả thành phần đã ở phiên bản tương thích và kế hoạch rollback được xác nhận.
-6. **Giám sát sau triển khai:** error rate, p95/p99, timeout, slow queries, server logs, replication lag, connection pool và tính đúng của dữ liệu.
+1. **Lock current baseline:** record exact Java, driver, server, feature flags, consistency/serialization settings, and baseline metrics.
+2. **Find overlapping support windows:** pick an upgrade order keeping every intermediate state within tested compatibility ranges.
+3. **Verify cross-version data:** write with old client, read with new client, and vice versa across supported mixed-rollout states; verify codecs, indexes, and formats.
+4. **Test mixed clusters:** where vendor-supported, swap nodes one by one, exercise critical reads/writes/queries and failover. Observe driver reconnects, routing, and latency.
+5. **Enable new features in phases:** only after all components sit on compatible versions and rollback plans are verified.
+6. **Monitor post-deployment:** error rates, p95/p99, timeouts, slow queries, server logs, replication lag, connection pools, and data correctness.
 
-**Rollback ứng dụng không đồng nghĩa rollback dữ liệu.** Nếu đã đổi schema, tạo dữ liệu theo format mới hoặc nâng một feature-compatibility setting không thể hạ ngay, driver cũ có thể không đọc được dữ liệu mới dù phiên bản được cài lại. Ma trận cần bao gồm **khả năng đọc dữ liệu cả hai chiều và giới hạn của rollback**.
+**Application rollback does not mean data rollback.** If schemas changed, new data formats were written, or an irreversible feature-compatibility flag was raised, the old driver may fail to read new data even after redeploying the old binary. The matrix must evaluate **bidirectional data readability and rollback limits**.
 
-## 13. Khi test lỗi: phân loại trước khi xử lý
+## 13. On Test Failure: Classify Before Fixing
 
-| Triệu chứng | Có thể do | Bằng chứng tiếp theo |
-| --- | --- | --- |
-| Build qua nhưng runtime NoSuchMethodError | Dependency hoặc BOM lệch | Dependency tree, bytecode/linkage, runtime classpath |
-| TCP mở nhưng handshake thất bại | Protocol/TLS/auth không phù hợp | Driver/server logs đã làm sạch, negotiated protocol |
-| CRUD chạy, transaction thất bại | Feature chưa hỗ trợ hoặc topology không đúng | Server capability, replica set/cluster, error code |
-| Chỉ node mới bị lỗi | Mixed-version routing hoặc feature settings | Node-by-node versions, routing table, request trace |
-| Đọc dữ liệu sai dù không exception | Codec/serializer/schema thay đổi | Golden fixtures, cross-version round trip |
-| LWT/conditional write hoạt động khác kỳ vọng | Mức consistency/transaction hoặc test logic | Kết quả applied, trạng thái cuối, conflict test |
-| p99 tăng sau nâng driver | Pool defaults, retry, network, codec, server plan | Metrics từng tầng, workload so sánh |
-| Lỗi chỉ khi failover | Driver discovery, retry/idempotency, topology | Fault timeline, transaction outcomes, replay |
+| Symptom | Possible cause | Next evidence to gather |
+|---|---|---|
+| Compiles yet runtime `NoSuchMethodError` | Dependency or BOM mismatch | Dependency tree, bytecode/linkage, runtime classpath |
+| TCP opens yet handshake fails | Protocol/TLS/auth mismatch | Sanitized driver/server logs, negotiated protocol |
+| CRUD runs, transactions fail | Unsupported feature or wrong topology | Server capabilities, replica set/cluster state, error code |
+| Only newer nodes fail | Mixed-version routing or feature flags | Per-node versions, routing table, request traces |
+| Wrong data read without exceptions | Codec/serializer/schema change | Golden fixtures, cross-version round-trips |
+| LWT/conditional writes behave unexpectedly | Consistency/transaction level or test logic | Applied outcomes, final state, conflict tests |
+| p99 spikes after driver upgrade | Pool defaults, retries, network, codecs, server plans | Per-layer metrics, comparative workloads |
+| Fails only on failover | Driver discovery, retry/idempotency, topology | Fault timeline, transaction outcomes, replays |
 
-Không tự động đánh dấu **UNSUPPORTED** chỉ vì một bài test bị lỗi do CI hết RAM hoặc không tải được container. Đồng thời không đổi test để bỏ qua lỗi nghiệp vụ khi driver mới trả exception khác; cần chuẩn hóa cách xử lý lỗi và xác minh bất biến thực tế.
+Never mark **`UNSUPPORTED`** automatically simply because a test failed from CI running out of RAM or failing to pull a container. Likewise, never alter a test to ignore a business defect when a new driver throws a different exception; normalize error handling and verify real invariants.
 
-### Đặt câu hỏi đúng khi driver mới hành xử khác
+### Asking the Right Questions When a New Driver Behaves Differently
 
-Khi gặp khác biệt, cần tìm hiểu:
+When encountering behavioral shifts, investigate:
 
-- Đó là thay đổi **API compile-time**, **runtime/ABI**, **protocol**, **default configuration**, hay **semantics của dữ liệu**?
-- Cấu hình cũ có đang dựa vào một tính năng đã deprecated hoặc hành vi không được bảo đảm?
-- Có thể áp dụng một compatibility setting được nhà cung cấp hỗ trợ, hay phải đổi logic ứng dụng?
-- Tác động chỉ trên một thao tác phụ hay trên invariant quan trọng như uniqueness, durability, thứ tự sự kiện, read-after-write?
-- Liệu có thể rollback mà vẫn đọc được dữ liệu đã ghi trong phiên bản mới?
+- Is it a **compile-time API**, **runtime/ABI**, **protocol**, **default configuration**, or **data semantics** change?
+- Did old configuration rely on a deprecated feature or unguaranteed behavior?
+- Can a vendor-supported compatibility setting be applied, or must application logic change?
+- Is impact limited to a minor path or core invariants like uniqueness, durability, event ordering, or read-after-write?
+- Can we roll back while still reading data written under the newer version?
 
-## 14. Bài thực hành: lập ma trận trước khi nâng cấp ứng dụng NoSQL
+## 14. Practice: Building a Pre-Upgrade Matrix for a NoSQL Application
 
-Giả sử ứng dụng Java đang dùng MongoDB cho đơn hàng, Redis cho cache sản phẩm, Cassandra cho lịch sử hoạt động và Neo4j cho quan hệ gợi ý. Nhóm muốn nâng **JDK**, cập nhật các **Java drivers** và nâng **database servers** trong hai đợt triển khai.
+Suppose a Java application uses MongoDB for orders, Redis for product caching, Cassandra for activity history, and Neo4j for recommendation relationships. The team plans to upgrade the **JDK**, **Java drivers**, and **database servers** across two deployment waves.
 
-### Nhiệm vụ 1 — Ghi inventory chính xác
+### Task 1 — Record Exact Inventory
 
-Lập bảng cho từng datastore: JDK hiện tại, framework/BOM, driver+patch, dependency transitives quan trọng, server+patch, protocol, TLS/auth, topology và nhóm tính năng đang dùng. Đối chiếu dải hỗ trợ chính thức. Không được điền SUPPORTED bằng suy đoán từ số phiên bản.
+Create a table for each datastore: current JDK, framework/BOM, driver+patch, key transitive dependencies, server+patch, protocol, TLS/auth, topology, and active feature set. Cross-check official support ranges. Never mark `SUPPORTED` by guessing from version numbers.
 
-### Nhiệm vụ 2 — Lập ma trận rủi ro
+### Task 2 — Build the Risk Matrix
 
-Tối thiểu chọn các tổ hợp **baseline**, **driver mới + server cũ**, **driver mới + server đích**, và **driver cũ + server mới** nếu trình tự rollout dự kiến có trạng thái đó. Với MongoDB thêm trường hợp replica set đang nâng từng node; với Redis cluster thêm routing và key-slot; Cassandra thêm LWT trong cụm nhiều node; Neo4j thêm bookmark và read/write routing.
+Include at minimum **baseline**, **new driver + old server**, **new driver + target server**, and **old driver + new server** if the planned rollout passes through that state. For MongoDB add rolling node-by-node replica set upgrades; for Redis Cluster add routing and key slots; for Cassandra add multi-node LWT; for Neo4j add bookmarks and read/write routing.
 
-### Nhiệm vụ 3 — Thiết kế phép thử theo feature
+### Task 3 — Design Feature-Level Tests
 
-Cho MongoDB: CRUD, unique index, conditional update, transaction trong topology phù hợp, BSON round trip. Cho Redis: string/binary codec, TTL, SET NX, pipeline, failover. Cho Cassandra: prepared statement, paging, CQL types, LWT, read/write consistency. Cho Neo4j: Cypher parameter, uniqueness constraint, transaction, traversal và causal read nếu dùng.
+For MongoDB: CRUD, unique indexes, conditional updates, transactions on a matching topology, BSON round-trips. For Redis: string/binary codecs, TTL, `SET NX`, pipelines, failover. For Cassandra: prepared statements, paging, CQL types, LWT, read/write consistency. For Neo4j: Cypher parameters, uniqueness constraints, transactions, traversals, and causal reads if used.
 
-### Nhiệm vụ 4 — Gây lỗi có kiểm soát
+### Task 4 — Controlled Fault Injection
 
-Thử từ chối TLS certificate không hợp lệ, user thiếu quyền, server node restart, timeout, mất phản hồi sau commit và failover. Mỗi test phải kiểm tra loại lỗi, thời gian phục hồi, trạng thái dữ liệu cuối và tính idempotency, không chỉ quan sát ứng dụng không crash.
+Test rejecting invalid TLS certificates, under-privileged users, server node restarts, timeouts, lost post-commit responses, and failover. Every test must assert error type, recovery duration, final data state, and idempotency—not merely that the app didn't crash.
 
-### Nhiệm vụ 5 — Đọc dữ liệu qua phiên bản
+### Task 5 — Cross-Version Data Reading
 
-Tạo golden fixtures đại diện: document BSON với UUID/decimal/date, JSON/binary Redis value, CQL UDT/collections và Neo4j properties. Ghi bằng phiên bản cũ và đọc bằng phiên bản mới, sau đó thử chiều ngược lại trong các trạng thái rollout cần hỗ trợ. Nếu định dạng thay đổi, lập kế hoạch migration và rollback có thể kiểm chứng.
+Build representative golden fixtures: BSON documents with UUID/decimal/date, JSON/binary Redis values, CQL UDT/collections, and Neo4j properties. Write with old versions and read with new versions, then test the reverse direction across supported rollout states. If formats shift, prepare verifiable migration and rollback plans.
 
-### Nhiệm vụ 6 — Chốt quyết định phát hành
+### Task 6 — Finalize the Release Decision
 
-Đưa cho mỗi combo một trạng thái **vendor support**, **test result**, **release decision** và link bằng chứng. Không phê duyệt release nếu invariant nghiệp vụ sai, tổ hợp trung gian bắt buộc chưa được hỗ trợ/kiểm chứng, hoặc đường rollback chưa giải quyết được tình trạng dữ liệu mới.
+Assign each combo a **vendor support**, **test result**, **release decision**, and evidence link. Never approve a release if business invariants break, required intermediate combinations are unsupported/untested, or rollback cannot handle newly written data.
 
-### Tiêu chí chấp nhận
+### Acceptance Criteria
 
-| Nhóm | Điều kiện đạt |
-| --- | --- |
-| Inventory | Version, dependency tree, topology và config quan trọng được ghi đủ |
-| Support | Nguồn chính thức được đối chiếu cho mọi combo trong phạm vi cam kết |
-| Test | Từng combo có bằng chứng kết nối, CRUD và các feature ứng dụng cần dùng |
-| Security | Auth/TLS thành công, certificate sai và quyền không đủ bị từ chối đúng |
-| Data | Cross-version serialization đúng hoặc có migration được thử |
-| Recovery | Retry/failover không làm mất hoặc nhân đôi hiệu ứng ngoài hợp đồng |
-| Rollout | Các trạng thái trung gian có trong ma trận, rollback được đánh giá |
-| Report | PASS/FAIL/BLOCKED/NOT_RUN phân biệt rõ và có bằng chứng truy vết |
+| Group | Pass condition |
+|---|---|
+| Inventory | Versions, dependency trees, topologies, and critical configs fully recorded |
+| Support | Official sources verified for every combo within committed scope |
+| Tests | Each combo has evidence for connectivity, CRUD, and required application features |
+| Security | Auth/TLS succeed; invalid certificates and insufficient permissions are properly rejected |
+| Data | Cross-version serialization holds or tested migrations exist |
+| Recovery | Retries/failover neither drop nor duplicate effects outside contract |
+| Rollout | Intermediate states covered in matrix; rollback evaluated |
+| Reporting | `PASS`/`FAIL`/`BLOCKED`/`NOT_RUN` distinguished cleanly with traceable evidence |
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-**Chỉ dùng ping để xác nhận tương thích:** ping không bao phủ transaction, CQL paging, Redis RESP3, Neo4j routing hoặc serialization của ứng dụng.
+**Using ping alone to claim compatibility:** ping does not cover transactions, CQL paging, Redis RESP3, Neo4j routing, or application serialization.
 
-**Chỉ nhìn số major version:** có thể bỏ qua các ràng buộc JDK, transitive dependencies, TLS, auth mechanism, feature flags, server edition và patch-specific behavior.
+**Looking only at major version numbers:** misses JDK constraints, transitive dependencies, TLS, auth mechanisms, feature flags, server editions, and patch-specific behavior.
 
-**Coi test pass là hỗ trợ chính thức:** test chỉ chứng minh phạm vi đã chạy. Cần giữ hai trường riêng cho tuyên bố hỗ trợ và kết quả thực nghiệm.
+**Treating passing tests as official vendor support:** tests prove only the executed scope. Keep separate fields for support statements and empirical test results.
 
-**Chỉ thử trạng thái cuối:** rolling upgrade còn có driver cũ/server mới, driver mới/server cũ, cluster hỗn hợp và dữ liệu được ghi trong thời gian chuyển tiếp.
+**Testing only the final target state:** rolling upgrades also traverse old-driver/new-server, new-driver/old-server, mixed clusters, and data written during transition.
 
-**Đưa mọi tổ hợp vào mỗi PR:** chạy quá nhiều test nặng làm thời gian phản hồi dài và flaky. Chọn phân tầng CI theo rủi ro nhưng ghi rõ những gì chưa chạy.
+**Running every combination on every PR:** running too many heavy tests slows feedback and breeds flakiness. Tier CI by risk while clearly documenting what has not yet run.
 
-**Dùng mock thay server thật:** mock không mô phỏng chính xác handshake, protocol negotiation, query planner, replication, transaction hay failover.
+**Using mocks instead of real servers:** mocks cannot faithfully simulate handshakes, protocol negotiation, query planners, replication, transactions, or failover.
 
-**Thử container một node rồi công bố đã thử HA:** yêu cầu phục hồi chỉ có ý nghĩa khi môi trường có topology và fault model tương ứng.
+**Testing a single-node container and claiming HA verified:** recovery claims matter only when the environment matches the topology and fault model.
 
-**Bỏ qua thay đổi serialization:** cùng mã API Java có thể đọc sai dữ liệu cũ khi đổi serializer, BSON codec, kiểu CQL hoặc mapping Cypher.
+**Overlooking serialization changes:** identical Java API code can misread legacy data after changing serializers, BSON codecs, CQL types, or Cypher mappings.
 
-**Đánh dấu skip là pass:** một feature không có trên server hoặc một test bị BLOCKED phải được thể hiện đúng trạng thái.
+**Marking skipped tests as passed:** an unavailable server feature or a `BLOCKED` test must be reported with its true status.
 
-**Không kiểm tra điều kiện rollback:** phiên bản ứng dụng cũ có thể không hiểu dữ liệu hoặc feature mới dù có thể cài lại binary cũ.
+**Ignoring rollback conditions:** an older application binary may be redeployable yet unable to interpret new data or features.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao cần ghi đồng thời **Java runtime, framework/BOM, driver và server version** thay vì chỉ một cặp client/server?
-2. Một tổ hợp **ping thành công nhưng INSERT transaction thất bại** có được đánh dấu tương thích hoàn toàn không? Cần kiểm chứng gì?
-3. Sự khác nhau giữa **SUPPORTED**, **PASS**, **APPROVED** và **NOT_RUN** trong bảng ma trận là gì?
-4. Trong lúc nâng server theo rolling upgrade, những trạng thái trung gian nào có thể xuất hiện và vì sao phải test?
-5. Vì sao thay thư viện Redis serializer có thể làm hỏng dữ liệu cache dù Redis server không thay đổi?
-6. Trường hợp Cassandra Java Driver chạy được query SELECT nhưng lỗi khi dùng LWT có thể liên quan đến những yếu tố nào?
-7. Test Neo4j **verifyConnectivity()** có chứng minh được bookmark/causal read và routing sau failover không?
-8. Khi MongoDB transaction hoạt động trên replica set nhưng không hoạt động trên một server standalone trong test, phải xem xét điều kiện môi trường nào?
-9. Làm thế nào phân biệt **NoSuchMethodError** do dependency mismatch với lỗi protocol negotiation ở server?
-10. Nếu combo đích đã PASS nhưng dữ liệu ghi bằng phiên bản mới không thể đọc bởi binary cũ, rủi ro vận hành nào còn tồn tại?
+1. Why must **Java runtime, framework/BOM, driver, and server versions** all be recorded rather than just a client/server pair?
+2. Should a combination where **ping succeeds yet `INSERT` transactions fail** be marked fully compatible? What must be investigated?
+3. What is the difference between **`SUPPORTED`**, **`PASS`**, **`APPROVED`**, and **`NOT_RUN`** in a compatibility matrix?
+4. During a rolling server upgrade, what intermediate states arise and why must they be tested?
+5. Why can swapping a Redis serializer library corrupt cached data even when the Redis server itself did not change?
+6. If the Cassandra Java Driver runs `SELECT` queries successfully yet fails on LWT, what factors might be involved?
+7. Does Neo4j **`verifyConnectivity()`** prove bookmarks/causal reads and post-failover routing work?
+8. When MongoDB transactions work on a replica set yet fail against a standalone server in tests, what environmental condition must be checked?
+9. How do you distinguish a **`NoSuchMethodError`** caused by dependency mismatch from a server protocol negotiation error?
+10. If the target combo `PASS`es yet data written by the new version cannot be read by the old binary, what operational risk remains?
 
-## 17. Kết luận áp dụng
+## 17. Applied Conclusion
 
-Ma trận tương thích hữu ích khi mỗi tổ hợp mô tả rõ **JDK, framework, thư viện phụ thuộc, driver, protocol, server, topology, tính năng và bằng chứng kiểm thử**. Kiểm thử cần đi từ khả năng kết nối đến kết quả nghiệp vụ và khả năng phục hồi, trong khi thông tin hỗ trợ chính thức và quyết định phát hành được giữ độc lập với kết quả chạy test.
+A compatibility matrix is useful when each combination specifies **JDK, frameworks, transitive libraries, driver, protocol, server, topology, features, and test evidence**. Testing must progress from connectivity through business outcomes and recovery, while keeping official vendor support and release decisions independent of raw test runs.
 
-Đối với ứng dụng Java sử dụng MongoDB, Redis, Cassandra và Neo4j, hãy bắt đầu từ cấu hình đang chạy, kiểm tra tổ hợp mục tiêu và mọi trạng thái trung gian của quá trình nâng cấp, rồi thử bằng dữ liệu và workload đại diện. Một bản nâng cấp chỉ thực sự có thể tin cậy khi **không làm sai dữ liệu, vẫn hoạt động trong topology thực tế và có đường phục hồi/rollback đã được kiểm chứng**.
+For Java applications using MongoDB, Redis, Cassandra, and Neo4j, start from what is running today, test the target combination and every intermediate upgrade state, and validate against representative data and workloads. An upgrade is truly trustworthy only when it **never corrupts data, continues operating under the real topology, and has a verified recovery/rollback path**.

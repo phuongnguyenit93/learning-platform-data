@@ -1,132 +1,132 @@
-# Đánh giá quyền tệp, UID, GID và chia sẻ thư mục host trong Docker Compose
+# Evaluating File Permissions, UID, GID, and Host Directory Sharing in Docker Compose
 
-Một stack Docker Compose có thể chạy tốt trên Linux nhưng báo `Permission denied` khi chuyển sang Docker Desktop trên macOS, Windows hoặc WSL2. Trên một máy, service tạo được file trong thư mục bind mount; trên máy khác, cùng image không thể ghi vào thư mục ấy. Đôi khi container ghi thành công nhưng file trở thành owner `root` khiến editor trên Linux host không sửa được. Những tình huống này phản ánh sự khác biệt giữa **danh tính tiến trình container**, **quyền filesystem tại mount**, **người dùng của host**, và **cơ chế chia sẻ tệp của Docker Engine/VM**.
+A Docker Compose stack may run fine on Linux yet fail with `Permission denied` when moved to Docker Desktop on macOS, Windows, or WSL2. On one machine, a service creates files inside a bind-mounted directory; on another, the same image cannot write to that directory. Sometimes the container writes successfully, yet the file ends up owned by `root`, preventing the editor on a Linux host from modifying it. These situations reflect the interplay between **container process identity**, **filesystem permissions at the mount**, **the host user**, and **the file-sharing mechanism of the Docker Engine/VM**.
 
-Ví dụ: nếu thư mục host `./workspace` thuộc UID `1000`, GID `1000`, mode `0755`, một process container chạy `10001:10001` thường không thể tạo file mới trong đó trên Linux Engine native. Nhưng chuyển sang Docker Desktop, kết quả còn phụ thuộc lớp chia sẻ giữa Linux VM và filesystem macOS/Windows; numeric UID/GID nhìn thấy trong container **không nhất thiết tương ứng trực tiếp với user của host**.
+For example, if the host directory `./workspace` is owned by UID `1000`, GID `1000`, mode `0755`, a container process running as `10001:10001` normally cannot create a new file in it on native Linux Engine. When moving to Docker Desktop, however, the outcome also depends on the sharing layer between the Linux VM and the macOS/Windows filesystem; the numeric UID/GID observed inside the container **does not necessarily correspond directly to the host user**.
 
-Bài học thuộc chương **Khác biệt nền tảng** trong module **DEVOPS_DOCKER_COMPOSE**, gắn trực tiếp với việc dùng Compose để quản lý service, network, bind mount, named volume, cấu hình và dữ liệu bền vững. Mục tiêu không phải tìm một lệnh `chmod` có thể “sửa mọi thứ”, mà là **xác định ai đang truy cập, nơi dữ liệu thật sự nằm và lớp nào kiểm soát quyền**. Ta sẽ thực hành cùng một Compose model trên các hệ điều hành, so sánh bind/named volume/tmpfs và sửa ownership của **một volume test** mà không tác động đến thư mục hệ thống.
+This lesson belongs to the **Platform Differences** chapter in the **DEVOPS_DOCKER_COMPOSE** module, directly tied to using Compose to manage services, networks, bind mounts, named volumes, configurations, and persistent data. The goal is not to find a single `chmod` command that "fixes everything," but to **identify who is accessing, where the data actually resides, and which layer enforces permissions**. We will practice the same Compose model across operating systems, compare bind/named volume/tmpfs mounts, and fix ownership on **a test volume** without touching system directories.
 
-> **Phạm vi:** các lệnh `id`, `stat`, `chmod`, `chown` trong bài chạy trong **Linux containers**. Windows containers dùng Windows security identities (SID)/ACL, có mô hình riêng. Không thử các lệnh sửa quyền trên dữ liệu production, repository công ty hay Docker data root. Lab dùng dữ liệu giả, không mount Docker socket, không đụng secrets thật.
+> **Scope:** The `id`, `stat`, `chmod`, and `chown` commands in this lesson run inside **Linux containers**. Windows containers use Windows security identities (SID)/ACLs, which follow a separate model. Do not test permission-changing commands on production data, company repositories, or the Docker data root. The lab uses dummy data, does not mount the Docker socket, and does not touch real secrets.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt UID, primary GID, supplementary groups, tên user và numeric owner của file trong Linux.
-2. Đọc permission bits của file và directory, đặc biệt quyền `w+x` khi tạo/xóa mục.
-3. Hiểu sự khác nhau giữa `Dockerfile USER`, Compose `user:`, `docker compose run --user` và user namespace của daemon.
-4. Dự đoán tác động của bind mount, named volume, anonymous volume và tmpfs tới dữ liệu/ownership.
-5. Đánh giá giới hạn của cách “chạy container với UID/GID giống host” trên Linux native, macOS Docker Desktop, Windows Docker Desktop và WSL2.
-6. Nhận biết trường hợp quyền bị chặn bởi filesystem mount RO, POSIX ACL, SELinux, rootless Docker hoặc userns-remap.
-7. Thiết kế tách **source code read-only** khỏi **runtime data writable** và quản lý quyền của volume đúng phạm vi.
-8. Dùng `id`, `ls -ln`, `stat` và Docker mount metadata để chẩn đoán lỗi thực tế.
-9. Chạy bài lab với UID 0 và 10001, quan sát ba mount khác nhau rồi provision named volume cho user non-root.
-10. Tránh các cách chữa có rủi ro cao như `chmod -R 777`, `privileged: true` và `chown -R` lên thư mục không thuộc quyền sở hữu công việc.
+1. Distinguish UID, primary GID, supplementary groups, usernames, and numeric file ownership in Linux.
+2. Read file and directory permission bits, especially `w+x` permissions when creating/deleting entries.
+3. Understand the difference between `Dockerfile USER`, Compose `user:`, `docker compose run --user`, and daemon user namespaces.
+4. Predict the impact of bind mounts, named volumes, anonymous volumes, and tmpfs on data and ownership.
+5. Evaluate the limits of "running the container with the same UID/GID as the host" on native Linux, macOS Docker Desktop, Windows Docker Desktop, and WSL2.
+6. Recognize cases where access is blocked by RO filesystem mounts, POSIX ACLs, SELinux, rootless Docker, or userns-remap.
+7. Design a separation between **read-only source code** and **writable runtime data**, managing volume permissions within proper scope.
+8. Use `id`, `ls -ln`, `stat`, and Docker mount metadata to diagnose real-world errors.
+9. Run the lab with UID 0 and 10001, observe three different mounts, and then provision a named volume for a non-root user.
+10. Avoid high-risk workarounds such as `chmod -R 777`, `privileged: true`, and `chown -R` on directories outside your working ownership.
 
-**Chuẩn bị:** Docker Engine/Docker Desktop với Docker Compose plugin v2, có thể kéo `alpine:3.20`. Lab không cần Dockerfile, database, kết nối host port hay package ngoài. Trên Windows hãy chạy phần lệnh host bằng PowerShell; trên Linux/macOS/WSL2 dùng shell POSIX/Bash. Chỉ tạo file trong thư mục lab và named volume do lab quản lý.
+**Prerequisites:** Docker Engine/Docker Desktop with Docker Compose plugin v2, able to pull `alpine:3.20`. The lab requires no Dockerfile, database, host port connections, or external packages. On Windows, run the host-side commands in PowerShell; on Linux/macOS/WSL2, use a POSIX/Bash shell. Create files only inside the lab directory and the lab-managed named volume.
 
-## 2. Mô hình quyền: ba lớp không nên trộn lẫn
+## 2. Permission Model: Three Layers Not to Mix
 
-Khi ứng dụng cố ghi `/workspace/report.txt`:
+When an application attempts to write `/workspace/report.txt`:
 
-1. **Process:** container đang chạy UID/GID nào, có supplementary groups nào?
-2. **Mount:** `/workspace` là bind mount, named volume, tmpfs hay read-only? Quyền parent directories, filesystem, ACL, SELinux có cho phép không?
-3. **Host/VM backend:** source nằm trên Linux filesystem, Linux VM của Docker Desktop, macOS host, Windows NTFS hay filesystem WSL2?
+1. **Process:** Which UID/GID is the container running as, and which supplementary groups does it hold?
+2. **Mount:** Is `/workspace` a bind mount, named volume, tmpfs, or read-only? Do parent directory permissions, filesystem, ACLs, and SELinux allow it?
+3. **Host/VM backend:** Does the source reside on a Linux filesystem, Docker Desktop's Linux VM, macOS host, Windows NTFS, or WSL2 filesystem?
 
 ```mermaid
 flowchart TD
-  P["Process trong Linux container<br/>UID / GID / groups"] --> M{"Mount nào?"}
-  M -->|Bind| H["Nguồn trên host hoặc VM file sharing"]
+  P["Process inside Linux container<br/>UID / GID / groups"] --> M{"Which mount?"}
+  M -->|Bind| H["Source on host or VM file sharing"]
   M -->|Named volume| V["Docker volume driver"]
-  M -->|Tmpfs| T["Filesystem tạm trong memory"]
+  M -->|Tmpfs| T["Temporary filesystem in memory"]
   H --> C["DAC, ACL, SELinux, namespace, host policy"]
   V --> C
   T --> C
-  C --> Q{"Được quyền read/write/traverse?"}
-  Q -->|Có| OK["I/O thành công"]
-  Q -->|Không| ERR["EACCES / EPERM / EROFS"]
+  C --> Q{"Read/write/traverse permitted?"}
+  Q -->|Yes| OK["I/O succeeds"]
+  Q -->|No| ERR["EACCES / EPERM / EROFS"]
 ```
 
-**Không phải lỗi nào cũng do chmod**. `EACCES` thường báo bị từ chối truy cập; `EPERM` có thể gặp khi `chown`/thao tác đặc quyền bị chặn; `EROFS` thường biểu thị read-only filesystem/mount; `No such file or directory` có thể là sai path hoặc Docker context. Muốn tìm đúng nguyên nhân phải kiểm tra cả ba lớp.
+**Not every error is caused by chmod.** `EACCES` typically indicates access denied; `EPERM` can occur when `chown`/privileged operations are blocked; `EROFS` usually indicates a read-only filesystem/mount; `No such file or directory` may mean a wrong path or Docker context. Finding the true cause requires checking all three layers.
 
-### 2.1. Bảng lệnh quan sát nhanh
+### 2.1. Quick Observation Commands Table
 
-| Cần biết | Lệnh trong Linux container | Ý nghĩa |
+| Need to know | Command inside Linux container | Meaning |
 | --- | --- | --- |
-| UID/GID process | `id`, `id -u`, `id -g` | User/primary group dạng số |
-| Các nhóm tham gia | `id -G` | Supplementary groups có thể cấp quyền |
-| Owner/mode thư mục | `ls -ldn /workspace` | Owner và group dưới dạng số |
-| Thông tin file | `stat -c '%u:%g %a %n' /workspace` | UID, GID và mode dạng octal |
-| Mount source/target | `docker inspect CONTAINER_ID`, xem `.Mounts` | Type, Source, Destination, RW |
-| Project/daemon nào | `docker context show`, `docker compose ps -a` | Tránh nhầm host hoặc project |
-| Compose có hợp lệ | `docker compose config --quiet` | Kiểm tra model mà không in environment nhạy cảm |
+| Process UID/GID | `id`, `id -u`, `id -g` | Numeric user/primary group |
+| Group memberships | `id -G` | Supplementary groups that may grant permissions |
+| Directory owner/mode | `ls -ldn /workspace` | Owner and group in numeric form |
+| File metadata | `stat -c '%u:%g %a %n' /workspace` | UID, GID, and octal mode |
+| Mount source/target | `docker inspect CONTAINER_ID`, inspect `.Mounts` | Type, Source, Destination, RW |
+| Which project/daemon | `docker context show`, `docker compose ps -a` | Avoid confusing hosts or projects |
+| Is Compose valid | `docker compose config --quiet` | Validate model without printing sensitive environment |
 
-Tên user có thể khác giữa host và container; vì vậy **ưu tiên numeric UID/GID** khi đối chiếu quyền. `id -un` có thể báo không tìm thấy tên user nếu image không khai một UID cụ thể trong `/etc/passwd`, nhưng process đó vẫn có thể chạy.
+Usernames can differ between host and container; therefore, **prefer numeric UID/GID** when comparing permissions. `id -un` may report that no username was found if the image does not declare a specific UID in `/etc/passwd`, yet that process can still run.
 
-## 3. UID, GID và permission bits trên Linux
+## 3. UID, GID, and Permission Bits on Linux
 
-### 3.1. Numeric identity quan trọng hơn tên
+### 3.1. Numeric Identity Matters More Than Names
 
-Ví dụ người dùng host:
+Host user example:
 
 ```text
 uid=1000(dev) gid=1000(dev) groups=1000(dev),...
 ```
 
-Process container:
+Container process:
 
 ```text
 uid=10001 gid=10001 groups=10001
 ```
 
-Linux kernel kiểm tra UID/GID số và các quyền tương ứng. Tên `dev` hay `appuser` chỉ là ánh xạ cục bộ; user có tên giống nhau trên host/container **không nhất thiết cùng ID số**.
+The Linux kernel checks numeric UID/GID and corresponding permissions. Names like `dev` or `appuser` are merely local mappings; users with the same name on host and container **do not necessarily share the same numeric ID**.
 
-### 3.2. Đọc mode file
+### 3.2. Reading File Modes
 
 ```text
 -rw-r-----  1 1000 2000 ... report.txt
 ```
 
-Mode `0640` nghĩa là:
+Mode `0640` means:
 
-- Owner UID `1000` có `rw-`.
-- Người thuộc group GID `2000` có `r--`.
-- Other không có quyền.
+- Owner UID `1000` has `rw-`.
+- Members of group GID `2000` have `r--`.
+- Others have no permissions.
 
-Process UID `10001` thuộc GID `2000` có thể **đọc** file nếu quyền traverse đường dẫn cho phép, nhưng **không ghi** vì group không có `w`.
+A process with UID `10001` belonging to GID `2000` can **read** the file if path traversal permissions allow, but **cannot write** because the group lacks `w`.
 
-### 3.3. Quyền directory khác quyền file
+### 3.3. Directory Permissions Differ from File Permissions
 
-| Bit trên directory | Ý nghĩa điển hình |
+| Bit on directory | Typical meaning |
 | --- | --- |
-| `r` | Liệt kê các tên mục |
-| `x` | Traverse/search: đi qua thư mục để truy cập tên đã biết |
-| `w+x` | Tạo, xóa, rename mục, có thêm điều kiện như sticky bit/ACL |
-| `r+x` | Liệt kê và truy cập mục theo permission liên quan |
+| `r` | List entry names |
+| `x` | Traverse/search: pass through directory to access a known name |
+| `w+x` | Create, delete, rename entries, subject to conditions such as sticky bit/ACL |
+| `r+x` | List and access entries per relevant permissions |
 
-Ví dụ `drwxr-xr-x 1000 1000 /workspace` (mode `0755`) cho phép owner tạo file; group/other thường **không có quyền tạo file mới**. Dù một file bên trong là world-writable, process vẫn có thể không xóa được **tên file** do thư mục cha không cho phép.
+For example, `drwxr-xr-x 1000 1000 /workspace` (mode `0755`) lets the owner create files; group/other usually **lack permission to create new files**. Even if a file inside is world-writable, a process may still fail to delete the **filename** because the parent directory disallows it.
 
-### 3.4. Umask tác động lên file mới
+### 3.4. Umask Affects New Files
 
-Ví dụ với chương trình tạo file mode cơ sở `0666`:
+For a program creating files with base mode `0666`:
 
-- Umask `022` → file thường `0644`.
-- Umask `027` → file thường `0640`.
-- Thư mục tạo từ mode cơ sở `0777` tương ứng thường `0755` hoặc `0750`.
+- Umask `022` → regular files typically `0644`.
+- Umask `027` → regular files typically `0640`.
+- Directories created from base mode `0777` typically become `0755` or `0750`.
 
-Umask không thể cấp quyền vào một directory mà process đã không được phép tạo file. Dùng umask `000` để “chữa lỗi” có thể làm dữ liệu đọc/ghi quá rộng.
+Umask cannot grant permission to a directory where the process already lacks permission to create files. Using umask `000` as a "fix" can make data overly readable/writable.
 
-## 4. Dockerfile USER, Compose user và --user
+## 4. Dockerfile USER, Compose `user`, and `--user`
 
-| Cơ chế | Ví dụ | Tác động |
+| Mechanism | Example | Effect |
 | --- | --- | --- |
-| Dockerfile `USER` | `USER 10001:10001` | Default identity khi image được chạy |
-| Compose `user:` | `user: "10001:10001"` | Override default của image cho service |
-| CLI one-off `--user` | `docker compose run --rm --user 10001:10001 app` | Override identity cho container chạy thử |
-| `group_add` | `group_add: ["2000"]` | Cấp supplementary group có chủ đích |
-| Rootless/user namespace | Daemon/runtime policy | Có thể ánh xạ container UID sang UID host khác |
+| Dockerfile `USER` | `USER 10001:10001` | Default identity when the image runs |
+| Compose `user:` | `user: "10001:10001"` | Overrides the image default for the service |
+| CLI one-off `--user` | `docker compose run --rm --user 10001:10001 app` | Overrides identity for the test container run |
+| `group_add` | `group_add: ["2000"]` | Intentionally grants a supplementary group |
+| Rootless/user namespace | Daemon/runtime policy | May map container UID to a different host UID |
 
-### 4.1. Dockerfile USER không tự sửa bind source
+### 4.1. Dockerfile USER Does Not Automatically Fix Bind Sources
 
 ```dockerfile
 FROM python:3.12-slim
@@ -138,7 +138,7 @@ USER 10001:10001
 CMD ["python", "app.py"]
 ```
 
-Khi không mount gì, file đã `COPY --chown` trong image có quyền như lúc build. Nhưng khi Compose khai:
+When nothing is mounted, files `COPY --chown`'d in the image have the build-time permissions. However, when Compose declares:
 
 ```yaml
 services:
@@ -148,9 +148,9 @@ services:
       - ./src:/app
 ```
 
-thư mục `/app` trong image bị **che** bởi file từ host. `COPY --chown` không thay owner của host `./src`; container vẫn phải tuân theo quyền của bind source.
+the `/app` directory in the image is **masked** by the host files. `COPY --chown` does not change the ownership of host `./src`; the container still must abide by the bind source's permissions.
 
-### 4.2. Compose user không tự chạy chown
+### 4.2. Compose `user` Does Not Automatically Run `chown`
 
 ```yaml
 services:
@@ -164,23 +164,23 @@ volumes:
   app-data:
 ```
 
-Service này chạy non-root nhưng **named volume không tự chuyển owner** thành `10001:10001`. Nếu `/data` là root-owned mode `0755`, app vẫn có thể không ghi được. Cần bước provision volume/entrypoint đúng tài liệu image, không ép quyền bừa bãi.
+This service runs non-root, yet **a named volume does not automatically change ownership** to `10001:10001`. If `/data` is root-owned mode `0755`, the app still may not be able to write. You need a volume-provisioning step/entrypoint per the image's documentation rather than forcing permissions blindly.
 
-**Không áp dụng `user: "1000:1000"` cho mọi image database.** Một số image cần entrypoint khởi tạo quyền riêng hoặc drop privileges có chủ đích. Override user tùy tiện có thể phá startup hoặc permissions của data directory.
+**Do not apply `user: "1000:1000"` to every database image.** Some images need an entrypoint to initialize specific permissions or intentionally drop privileges. Arbitrarily overriding the user can break startup or data directory permissions.
 
-### 4.3. Khi nào dùng host UID/GID?
+### 4.3. When to Use Host UID/GID?
 
-Trên Linux native Engine không remap, dev tool có thể chạy:
+On a native Linux Engine without remapping, a dev tool can run:
 
 ```bash
 docker compose run --rm --user "$(id -u):$(id -g)" tool
 ```
 
-Cách này thường giúp file mới trong bind-mounted workspace có numeric owner tương ứng host user, **nếu** host user sở hữu path và permission cho phép.
+This approach usually ensures new files in a bind-mounted workspace receive numeric ownership matching the host user, **provided** the host user owns the path and permissions allow it.
 
-Nhưng vẫn cần kiểm tra group bổ sung, ACL, userns/rootless và backend. Trên Windows PowerShell không có khái niệm Linux `id -u` tương đương Windows SID. Trên macOS, lệnh host `id -u` tồn tại nhưng Docker Desktop dùng Linux VM và file-sharing translation nên numeric equality chưa đủ bảo đảm.
+However, supplementary groups, ACLs, userns/rootless, and backend still need checking. On Windows PowerShell there is no Linux `id -u` equivalent to a Windows SID. On macOS, host `id -u` exists, yet Docker Desktop uses a Linux VM and file-sharing translation, so numeric equality alone is not a guarantee.
 
-### 4.4. Host environment nội suy trước khi container chạy
+### 4.4. Host Environment Interpolates Before the Container Starts
 
 ```yaml
 services:
@@ -189,17 +189,17 @@ services:
     user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
 ```
 
-Compose nội suy `LOCAL_UID` và `LOCAL_GID` từ môi trường/`.env` theo quy tắc Compose khi đọc model. Đây **không phải phép tự phát hiện UID/GID trong container**. Linux POSIX shell có thể truyền:
+Compose interpolates `LOCAL_UID` and `LOCAL_GID` from the environment/`.env` per Compose rules when reading the model. This is **not auto-detection of UID/GID inside the container**. A Linux POSIX shell can pass:
 
 ```bash
 LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose up -d app
 ```
 
-Không mặc định cả nhóm macOS, Windows, CI và Linux đều có UID/GID `1000`. Tên project và đường dẫn mount cũng có thể ảnh hưởng nơi dữ liệu được tạo.
+Do not assume everyone across macOS, Windows, CI, and Linux has UID/GID `1000`. Project names and mount paths can also affect where data is created.
 
-### 4.5. Supplementary group là một lớp riêng
+### 4.5. Supplementary Groups Are a Separate Layer
 
-Nếu thư mục thuộc GID `2000` với mode `0770`, process `10001:10001` không tự thuộc group `2000`. Trong phạm vi có kiểm soát:
+If a directory belongs to GID `2000` with mode `0770`, process `10001:10001` does not automatically belong to group `2000`. Under controlled scope:
 
 ```yaml
 services:
@@ -210,9 +210,9 @@ services:
       - "2000"
 ```
 
-Nhưng phải xác nhận GID 2000 đúng trên filesystem đang mount, không trùng nhóm đặc quyền, và security policy cho phép. Ưu tiên cấp quyền tối thiểu thay vì đưa user vào mọi group.
+However, verify GID 2000 is accurate on the mounted filesystem, does not collide with privileged groups, and is allowed by security policy. Prefer least privilege rather than adding the user to every group.
 
-## 5. Quyền của bind, named volume, anonymous volume và tmpfs
+## 5. Permissions of Bind Mounts, Named Volumes, Anonymous Volumes, and Tmpfs
 
 ```yaml
 services:
@@ -228,21 +228,21 @@ volumes:
   app-data:
 ```
 
-| Loại | Nguồn dữ liệu | Điều cần đánh giá | Mục đích thường gặp |
+| Type | Data source | What to evaluate | Common purpose |
 | --- | --- | --- | --- |
-| **Bind** `./src:/app/src` | Thư mục/file host được Docker daemon truy cập | Host owner/ACL, mount mode, Desktop sharing, userns | Hot reload source, config, artifact |
-| **Named volume** `app-data:/app/data` | Volume driver do Docker quản lý | Owner/mode khởi tạo, app UID, storage backend | Database/state bền vững |
-| **Anonymous volume** `/app/cache` trong `volumes` | Volume Docker không có source name ổn định | Ownership, recreate/down lifecycle, orphan cleanup | Dữ liệu riêng container cần disk-backed volume |
-| **Tmpfs** | Mount trong memory | Mode/owner, memory limit, lifecycle | Tệp tạm, cache, scratch |
-| **Compose secret** | Secret được mount từ nguồn được khai | Identity/mode thực tế, cách local Compose triển khai file-backed secret | Credential runtime ít lộ hơn environment |
+| **Bind** `./src:/app/src` | Host directory/file accessible by Docker daemon | Host owner/ACL, mount mode, Desktop sharing, userns | Source hot reload, config, artifacts |
+| **Named volume** `app-data:/app/data` | Docker-managed volume driver | Initial owner/mode, app UID, storage backend | Persistent databases/state |
+| **Anonymous volume** `/app/cache` in `volumes` | Docker volume without a stable source name | Ownership, recreate/down lifecycle, orphan cleanup | Container-specific data needing disk-backed volume |
+| **Tmpfs** | Memory-backed mount | Mode/owner, memory limit, lifecycle | Temp files, caches, scratch |
+| **Compose secret** | Secret mounted from declared source | Actual identity/mode, how local Compose implements file-backed secrets | Runtime credentials less exposed than env vars |
 
-**Named volume không tự writable cho mọi UID** và cũng **không phải backup**. `down` thường giữ named volume; `down -v` có thể xóa volume dữ liệu. Bind mount có vòng đời tách biệt: `down -v` không xóa source host.
+**Named volumes are not automatically writable by every UID** and are **not backups**. `down` normally keeps named volumes; `down -v` can delete data volumes. Bind mounts have a separate lifecycle: `down -v` does not delete the host source.
 
-### 5.1. Bind mount che file của image
+### 5.1. Bind Mounts Mask Image Files
 
-Nếu Dockerfile đã tạo `/app/config` thuộc UID10001, sau đó bạn mount `./config:/app/config`, những file gốc trong image bị che. Việc image có user non-root và `COPY --chown` không sửa owner/mode của thư mục host.
+If the Dockerfile created `/app/config` owned by UID 10001, and then you mount `./config:/app/config`, the original files in the image are masked. Having a non-root user and `COPY --chown` in the image does not modify the owner/mode of the host directory.
 
-### 5.2. Read-only mount là bảo vệ theo chiều truy cập
+### 5.2. Read-Only Mounts Protect by Access Direction
 
 ```yaml
 volumes:
@@ -254,94 +254,94 @@ volumes:
       create_host_path: false
 ```
 
-Container không thể sửa nội dung nguồn qua mount này **ngay cả khi chạy root**. Một process host hoặc container khác có mount RW vẫn có thể thay nguồn, nên RO không bảo đảm snapshot bất biến.
+The container cannot modify source contents through this mount **even when running as root**. Another host process or container with an RW mount can still alter the source, so RO does not guarantee an immutable snapshot.
 
-### 5.3. Named volume cần provision ownership
+### 5.3. Named Volumes Need Ownership Provisioning
 
-Một volume mới có thể root-owned và mode `0755`. Khi app chạy UID10001, cần chuẩn bị owner/group/mode của **đúng mount target** trong một init job hoặc cơ chế image hỗ trợ.
+A fresh volume can be root-owned with mode `0755`. When the app runs as UID 10001, you need to prepare the owner/group/mode of **the exact mount target** in an init job or image-supported mechanism.
 
-**Không** chạy `chown -R` trên `/var/lib/docker` hoặc toàn bộ source tree. Nếu rootless/userns-remap, cách thay owner trong volume có thể chịu giới hạn riêng; phải xét backend thực tế.
+**Do not** run `chown -R` on `/var/lib/docker` or the entire source tree. Under rootless/userns-remap, changing ownership inside a volume may face specific restrictions; evaluate the actual backend.
 
-## 6. Khác biệt Linux, macOS, Windows và WSL2
+## 6. Differences Across Linux, macOS, Windows, and WSL2
 
-| Môi trường | Linux container chạy trên | Quyền nguồn bind thường có đặc điểm |
+| Environment | Linux container runs on | Bind source permissions typically feature |
 | --- | --- | --- |
-| **Linux native Engine** | Kernel Linux của Docker host | UID/GID số phản ánh khá trực tiếp trên POSIX filesystem khi không userns-remap/rootless |
-| **macOS Docker Desktop** | Linux VM do Desktop quản lý | Host macOS file sharing dịch quyền và metadata; chmod/chown từ container có thể khác native Linux |
-| **Windows Docker Desktop + Linux containers** | Linux VM/WSL2 backend | NTFS ACL/SID và lớp file sharing; UID trong container không phải Windows account ID |
-| **WSL2 + Docker Desktop integration** | Linux VM/backend tương ứng | Source ở filesystem Linux `/home` khác source ở Windows filesystem `/mnt/c` |
-| **Remote Docker Engine** | Daemon host từ xa | Bind source phải tồn tại và truy cập được **trên daemon host** |
-| **Windows containers** | Windows container runtime | Windows SID/ACL, không áp dụng nguyên xi lệnh Linux UID/GID |
+| **Native Linux Engine** | Docker host Linux kernel | Numeric UID/GID reflect fairly directly on POSIX filesystems without userns-remap/rootless |
+| **macOS Docker Desktop** | Desktop-managed Linux VM | macOS host file sharing translates permissions and metadata; chmod/chown from container may differ from native Linux |
+| **Windows Docker Desktop + Linux containers** | Linux VM/WSL2 backend | NTFS ACL/SID and file sharing layer; container UID is not a Windows account ID |
+| **WSL2 + Docker Desktop integration** | Corresponding Linux VM/backend | Source on Linux filesystem `/home` differs from source on Windows filesystem `/mnt/c` |
+| **Remote Docker Engine** | Remote daemon host | Bind source must exist and be accessible **on the daemon host** |
+| **Windows containers** | Windows container runtime | Windows SID/ACL; Linux UID/GID commands do not apply directly |
 
-### 6.1. Linux native: kiểm tra quyền dạng số
+### 6.1. Native Linux: Check Numeric Permissions
 
-Trên host Linux thông thường không remap, container UID1000 tạo file trong bind mount có thể làm file host thuộc UID1000. Nhưng điều đó không nói gì về `:ro`, ACL, supplementary groups, SELinux hay rootless daemon.
+On a typical Linux host without remapping, a container running as UID 1000 creating a file in a bind mount may result in a host file owned by UID 1000. However, that says nothing about `:ro`, ACLs, supplementary groups, SELinux, or a rootless daemon.
 
-Nếu file mới thuộc UID0 và IDE của dev không sửa được, đừng làm workspace world-writable; hãy chạy tool bằng UID phù hợp hoặc đổi đường ra output, sửa owner **chỉ trên file cần thiết** khi có quyền.
+If new files become UID 0 and the developer's IDE cannot edit them, do not make the workspace world-writable; run the tool under an appropriate UID or change the output directory, adjusting ownership **only on the necessary files** when authorized.
 
-### 6.2. macOS Docker Desktop: Linux VM và file sharing
+### 6.2. macOS Docker Desktop: Linux VM and File Sharing
 
-macOS không chạy Linux container trực tiếp trên kernel của macOS. Docker Desktop dùng Linux VM và lớp chia sẻ file từ host; cơ chế có thể khác theo phiên bản/cấu hình.
+macOS does not run Linux containers directly on the macOS kernel. Docker Desktop uses a Linux VM and a host file-sharing layer; mechanisms can vary by version/configuration.
 
-- `stat` trong container có thể cho UID/GID khác cách Finder hoặc `ls -l` trên macOS diễn giải.
-- `chown` trong container có thể không thay owner của host-shared source như trên ext4 Linux.
-- Quyền của macOS user và quyền cho Docker Desktop truy cập thư mục vẫn quan trọng.
-- File change notifications, case sensitivity, symlink và I/O latency có thể ảnh hưởng hot reload và thư viện nhiều tệp.
+- `stat` inside the container may report a UID/GID different from how Finder or `ls -l` on macOS interprets it.
+- `chown` inside the container may not alter the owner of host-shared source as on Linux ext4.
+- macOS user permissions and Docker Desktop folder-access permissions still matter.
+- File change notifications, case sensitivity, symlinks, and I/O latency can affect hot reload and multi-file libraries.
 
-Với PostgreSQL hoặc dependencies cần nhiều I/O, named volume có thể phù hợp hơn bind data directory vào thư mục host. Không cấp quyền chia sẻ toàn bộ home chỉ để một thư mục lab hoạt động.
+For PostgreSQL or I/O-heavy dependencies, a named volume may be more suitable than binding a data directory to a host folder. Do not grant sharing access to your entire home directory just to make one lab folder work.
 
-### 6.3. Windows Docker Desktop: NTFS và SID/ACL
+### 6.3. Windows Docker Desktop: NTFS and SID/ACL
 
-Windows dùng SID/ACL, không phải một Unix UID/GID tương đương. Khi bind mount `C:\projects\app` vào Linux container, Docker Desktop chuyển đường dẫn và quyền giữa Windows filesystem và Linux VM.
+Windows uses SIDs/ACLs, not a one-to-one Unix UID/GID equivalent. When bind-mounting `C:\projects\app` into a Linux container, Docker Desktop translates paths and permissions between the Windows filesystem and the Linux VM.
 
-- `ls -ln`/`stat` bên trong container có thể hiển thị owner/mode được dịch hoặc biểu diễn theo backend.
-- `chmod` và `chown` không nhất thiết sửa Windows ACL.
-- NTFS và filesystem Linux có thể khác về case sensitivity và symlinks.
-- Script CRLF có thể lỗi `/bin/sh^M` hoặc `bad interpreter`; đó không phải lỗi ownership.
-- Đường dẫn container nên dùng cú pháp Linux như `/workspace`; đường dẫn PowerShell host có thể có ổ đĩa và dấu gạch ngược.
+- `ls -ln`/`stat` inside the container may show translated or backend-represented owners/modes.
+- `chmod` and `chown` do not necessarily modify Windows ACLs.
+- NTFS and Linux filesystems can differ in case sensitivity and symlinks.
+- CRLF scripts can fail with `/bin/sh^M` or `bad interpreter`; that is not an ownership error.
+- Container paths should use Linux syntax like `/workspace`; PowerShell host paths can contain drive letters and backslashes.
 
-**Windows containers** dùng security model khác, không nên chạy `id -u` Linux trong đó và kỳ vọng kết quả.
+**Windows containers** use a different security model; do not run Linux `id -u` inside them expecting Linux output.
 
-### 6.4. WSL2: /home khác /mnt/c
+### 6.4. WSL2: `/home` Differs from `/mnt/c`
 
-Trong WSL2, project ở `/home/user/project` thường nằm trong Linux filesystem của distro, có semantics quyền gần Linux hơn và thường tốt cho toolchain Linux nhiều I/O. Project trong `/mnt/c/Users/...` đi qua Windows filesystem/WSL mount; Windows ACL và metadata options ảnh hưởng hành vi.
+In WSL2, a project in `/home/user/project` typically resides in the distro's Linux filesystem, having permission semantics closer to Linux and generally better performance for I/O-heavy Linux toolchains. A project under `/mnt/c/Users/...` goes through the Windows filesystem/WSL mount; Windows ACLs and metadata options affect behavior.
 
-Trường hợp `chmod` trong WSL trên `/mnt/c` hiển thị khác mong đợi cần phân tích NTFS quyền, WSL metadata mount, Docker Desktop sharing. **Không chown/chmod cả `/mnt/c`** chỉ để chạy một service.
+If `chmod` in WSL on `/mnt/c` behaves unexpectedly, analyze NTFS permissions, WSL metadata mount options, and Docker Desktop sharing. **Do not chown/chmod all of `/mnt/c`** just to run a service.
 
-### 6.5. Docker context từ xa
+### 6.5. Remote Docker Context
 
 ```bash
 docker context show
 docker context ls
 ```
 
-Nếu CLI nói chuyện với remote Docker daemon, bind source phải tồn tại/được daemon truy cập trên **máy từ xa**. File nằm trên laptop không tự xuất hiện ở remote daemon chỉ vì Compose YAML có `./workspace`.
+If the CLI talks to a remote Docker daemon, the bind source must exist/be accessible by the daemon on the **remote machine**. Files on your laptop do not automatically appear on the remote daemon just because the Compose YAML says `./workspace`.
 
-## 7. Path, case sensitivity, symlink và line endings
+## 7. Paths, Case Sensitivity, Symlinks, and Line Endings
 
-Lỗi tưởng như quyền có thể là lỗi path hoặc định dạng.
+What looks like a permission error can actually be a path or formatting error.
 
-- **Relative path:** Compose resolve theo project/model path và môi trường daemon. Đứng sai thư mục hoặc dùng khác Compose file có thể mount nơi khác.
-- **File-vs-directory:** bind một file không tồn tại bằng một số short syntax có thể gây tạo thư mục host rồi lỗi `not a directory`; dùng long syntax với `create_host_path: false` khi muốn fail sớm.
-- **Case:** `App.py` khác `app.py` trên Linux case-sensitive, không nên dựa vào case-insensitive behavior của một host.
-- **CRLF:** script Windows có thể lỗi interpreter mặc dù mode đúng; kiểm tra shebang, line endings và executable bit.
-- **Symlink:** source link/target link có thể đi qua filesystem hoặc path không được share; xem đường dẫn thực trước khi sửa quyền.
-- **Executable bit:** `./script.sh` thường yêu cầu executable permission, trong khi `sh script.sh` đọc file bằng shell; cả hai vẫn cần file readable và nội dung hợp lệ.
+- **Relative path:** Compose resolves it per project/model path and daemon environment. Running from the wrong directory or using a different Compose file can mount somewhere else.
+- **File-vs-directory:** binding a nonexistent file with certain short syntaxes can auto-create a host directory and then fail with `not a directory`; use long syntax with `create_host_path: false` when you want to fail early.
+- **Case:** `App.py` differs from `app.py` on case-sensitive Linux; do not rely on a host's case-insensitive behavior.
+- **CRLF:** Windows scripts can fail the interpreter despite proper mode; inspect shebang, line endings, and executable bit.
+- **Symlink:** a source or target link may cross filesystems or unshared paths; inspect the real path before changing permissions.
+- **Executable bit:** `./script.sh` usually requires execute permission, whereas `sh script.sh` reads the file via the shell; both still require the file to be readable and have valid contents.
 
-**Không dùng `chmod 777` để sửa `bad interpreter` hoặc sai đường dẫn.**
+**Do not use `chmod 777` to fix `bad interpreter` or wrong paths.**
 
-## 8. Lab: một image Alpine, ba nơi ghi và nhiều UID
+## 8. Lab: One Alpine Image, Three Write Locations, and Multiple UIDs
 
-Bài thực hành chỉ tạo file thử trong `./workspace` và named volume của project. Không tạo database, không lộ host ports và không yêu cầu đặc quyền mở rộng. Ta sẽ đo quyền **thực tế**, không hứa kết quả giống nhau trên mọi hệ điều hành.
+This lab creates test files only inside `./workspace` and the project's named volume. It creates no database, exposes no host ports, and requires no elevated privileges. We will measure **actual** permissions without assuming identical results across all operating systems.
 
-Mục tiêu:
-1. Quan sát identity và mode/owner tại `/workspace` (bind), `/state` (named volume), `/scratch` (tmpfs).
-2. Thử ghi bằng Alpine default user và UID/GID 10001.
-3. Provision **riêng named volume lab** cho UID10001 rồi đối chiếu.
-4. Kiểm tra mount `read_only: true` từ chối ghi.
-5. So sánh kết quả trên Linux native, macOS/Windows Desktop và WSL2.
+Objectives:
+1. Observe identity and mode/owner at `/workspace` (bind), `/state` (named volume), and `/scratch` (tmpfs).
+2. Attempt writes with Alpine's default user and with UID/GID 10001.
+3. Provision **only the lab named volume** for UID 10001 and compare.
+4. Verify a `read_only: true` mount refuses writes.
+5. Compare results across native Linux, macOS/Windows Desktop, and WSL2.
 
-### 8.1. Tạo thư mục
+### 8.1. Create the Directory
 
 ```text
 uid-gid-hostshare-lab/
@@ -363,9 +363,9 @@ New-Item -ItemType Directory -Force uid-gid-hostshare-lab/workspace
 Set-Location uid-gid-hostshare-lab
 ```
 
-Tệp `compose.yaml` đặt trong thư mục này. Thư mục `workspace` phải tồn tại trước, để tránh bind source được tự tạo nhầm vị trí.
+Place `compose.yaml` in this directory. The `workspace` directory must exist beforehand to prevent the bind source from being auto-created in the wrong place.
 
-### 8.2. File compose.yaml đầy đủ
+### 8.2. Complete `compose.yaml` File
 
 ```yaml
 name: uid-gid-hostshare-lab
@@ -427,7 +427,7 @@ services:
       - sh
       - -ec
       - |
-        # Chỉ đổi ownership của named volume lab.
+        # Only change ownership of the lab named volume.
         chown 10001:10001 /state
         chmod 0770 /state
         stat -c 'state uid=%u gid=%g mode=%a' /state
@@ -456,18 +456,18 @@ volumes:
   state-data:
 ```
 
-**Đọc cấu trúc:**
+**Reading the structure:**
 
-| Service | Nhiệm vụ | Quyền mong muốn |
+| Service | Task | Expected permissions |
 | --- | --- | --- |
-| `inspect` | Xem `id`, owner/mode các đường dẫn | Không sửa file |
-| `write-test` | Thử tạo file ở cả ba mount và in kết quả | Thất bại ở mount nào sẽ báo cụ thể |
-| `state-init` | Chown/chmod **một named volume lab** | Không mount/chown host `./workspace` |
-| `readonly-check` | Kiểm tra write denial tại bind mount RO | Không tạo được file trên host source |
+| `inspect` | View `id`, path owners/modes | Does not modify files |
+| `write-test` | Attempt file creation in all three mounts and print results | Reports specifically which mounts fail |
+| `state-init` | Chown/chmod **one lab named volume** | Does not mount/chown host `./workspace` |
+| `readonly-check` | Verify write denial on RO bind mount | Cannot create file on host source |
 
-`state-init` và `readonly-check` nằm trong profile `tools`, không chạy mặc định với `up`. Lệnh `docker compose run --rm state-init` nhắm service trực tiếp, phù hợp cho one-off job. YAML anchor `&common`/`*common` chỉ giảm lặp cấu hình; nó không nhân bản volume.
+`state-init` and `readonly-check` are under profile `tools`, so they do not run by default with `up`. `docker compose run --rm state-init` targets the service directly, suitable for one-off jobs. YAML anchors `&common`/`*common` only reduce config repetition; they do not duplicate volumes.
 
-**Cơ chế escaping biến:** trong Compose YAML dùng `$$path`, `$$(id -u)`, `$$dest` để chuyển **một dấu `$`** sang shell của container. Nếu viết trực tiếp `$path` có thể bị Compose nội suy sai trên host trước khi shell chạy. Không tự nhân đôi dấu `$` trong script shell thông thường nằm ngoài Compose model.
+**Variable escaping mechanism:** Compose YAML uses `$$path`, `$$(id -u)`, `$$dest` to pass **a single `$`** to the container shell. Writing `$path` directly can be wrongly interpolated by Compose on the host before the shell runs. Do not double `$` signs in ordinary shell scripts outside the Compose model.
 
 ### 8.3. Preflight
 
@@ -478,15 +478,15 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Nếu Compose không truy cập Engine, sửa daemon/context trước; nếu `./workspace` thiếu, tạo đúng thư mục. Với Docker Desktop, đảm bảo đang chạy **Linux containers**, vì lab dùng Alpine/Linux shell.
+If Compose cannot reach Engine, fix daemon/context first; if `./workspace` is missing, create the right directory. With Docker Desktop, ensure it is running **Linux containers**, because the lab uses Alpine/Linux shell.
 
-### 8.4. Quan sát owner/mode mặc định
+### 8.4. Observe Default Owner/Mode
 
 ```bash
 docker compose run --rm inspect
 ```
 
-Một kết quả ví dụ trên Linux native, workspace do host UID1000 tạo:
+An example output on native Linux, workspace created by host UID 1000:
 
 ```text
 uid=0(root) gid=0(root) groups=0(root)
@@ -494,15 +494,15 @@ path=/workspace uid=1000 gid=1000 mode=755
 path=/state uid=0 gid=0 mode=755
 ```
 
-Đây **không phải output bắt buộc**: Docker Desktop có thể trình bày UID/GID khác; mode tmpfs có thể khác. Ghi lại số thực tế từ chính máy đang học.
+This is **not mandatory output**: Docker Desktop may show a different UID/GID; tmpfs mode may differ. Record the actual numbers from your own machine.
 
-### 8.5. Thử ghi bằng UID mặc định
+### 8.5. Test Writing with the Default UID
 
 ```bash
 docker compose run --rm write-test
 ```
 
-Lệnh tạo (nếu được phép) các file:
+The command creates (if allowed) the files:
 
 ```text
 /workspace/from-uid-0-gid-0.txt
@@ -510,24 +510,24 @@ Lệnh tạo (nếu được phép) các file:
 /scratch/from-uid-0-gid-0.txt
 ```
 
-Trên Linux native không remap với workspace thích hợp, Alpine default root thường ghi được. Nhưng trên Desktop/userns, root trong container **vẫn có thể** nhận `WRITE_FAILED` khi host-sharing/ACL không cho phép.
+On unremapped native Linux with an appropriate workspace, Alpine's default root can usually write. On Desktop/userns, however, root inside the container **can still** receive `WRITE_FAILED` if host sharing/ACLs disallow it.
 
-Trên Linux host:
+On a Linux host:
 
 ```bash
 ls -ln workspace/
 ```
 
-Nếu file mới root-owned, người dùng host có thể phải dùng quyền khác để xóa/sửa. Đây là lý do nên chạy dev tools dưới UID phù hợp hoặc tách generated output khỏi source.
+If the new file is root-owned, host users may need different privileges to delete or edit it. That is why dev tools should run under an appropriate UID or separate generated outputs from source.
 
-### 8.6. Thử với UID/GID 10001
+### 8.6. Test with UID/GID 10001
 
 ```bash
 docker compose run --rm --user 10001:10001 inspect
 docker compose run --rm --user 10001:10001 write-test
 ```
 
-Ví dụ kết quả khi workspace thuộc UID1000 mode 0755 và volume mới root-owned mode 0755:
+Example output when workspace belongs to UID 1000 mode 0755 and the new volume is root-owned mode 0755:
 
 ```text
 uid=10001 gid=10001 groups=10001
@@ -536,17 +536,17 @@ WRITE_FAILED /state/from-uid-10001-gid-10001.txt
 WRITE_OK /scratch/from-uid-10001-gid-10001.txt
 ```
 
-Lý do:
+Reason:
 
-- `/workspace` là bind mount của thư mục host UID khác, không cho non-owner tạo file.
-- `/state` là named volume mới chưa provision cho UID10001.
-- `/scratch` thường có tmpfs mode cho phép tạo file tạm, nhưng cần xem mode thực tế.
+- `/workspace` is a bind mount of a host directory with a different UID, preventing non-owners from creating files.
+- `/state` is a fresh named volume not yet provisioned for UID 10001.
+- `/scratch` typically has a tmpfs mode allowing temporary file creation, though check the actual mode.
 
-**Không buộc kết quả Desktop/WSL phải giống bảng này.** Hãy xem owner/mode và backend trước khi kết luận.
+**Do not expect Desktop/WSL results to match this table verbatim.** Inspect owner/mode and backend before drawing conclusions.
 
-### 8.7. Provision một named volume đúng quyền rồi thử lại
+### 8.7. Provision a Named Volume with Proper Permissions and Retry
 
-Chỉ trong **project lab**, chạy:
+Only within the **lab project**, run:
 
 ```bash
 docker compose run --rm state-init
@@ -554,17 +554,17 @@ docker compose run --rm --user 10001:10001 inspect
 docker compose run --rm --user 10001:10001 write-test
 ```
 
-Kỳ vọng `/state` báo owner `10001:10001` mode `770` và lệnh ghi trả:
+Expect `/state` to report owner `10001:10001` mode `770` and the write command to return:
 
 ```text
 WRITE_OK /state/from-uid-10001-gid-10001.txt
 ```
 
-Điều này **không thay quyền host `./workspace`**. Nếu `state-init` báo `Operation not permitted`, kiểm tra rootless/userns/volume driver; không chuyển sang chown Docker data root hoặc tắt security policy. Đừng chạy `state-init` với tên project khác rồi kỳ vọng nó sửa đúng volume.
+This **does not alter host `./workspace` permissions**. If `state-init` reports `Operation not permitted`, check rootless/userns/volume driver; do not switch to chowning Docker data root or disabling security policy. Do not run `state-init` under a different project name expecting it to modify the right volume.
 
-### 8.8. Thử bằng UID/GID của Linux host
+### 8.8. Test with Linux Host UID/GID
 
-Dành cho Linux/WSL shell (macOS có lệnh tương tự nhưng semantics Desktop có thể khác):
+For Linux/WSL shells (macOS has a similar command, though Desktop semantics may differ):
 
 ```bash
 id -u
@@ -575,29 +575,29 @@ docker compose run --rm \
   --user "$(id -u):$(id -g)" write-test
 ```
 
-Nếu bind source thuộc chính host user trên native Linux và owner có quyền `w+x`, việc ghi `/workspace` thường thành công. Nếu không, kiểm tra ACL, group, user namespaces và path chain.
+If the bind source belongs to that host user on native Linux and the owner has `w+x`, writing to `/workspace` usually succeeds. If not, check ACLs, groups, user namespaces, and the path chain.
 
-Trên Windows PowerShell, `id -u` không cho Linux UID của Windows user; dùng `--user 10001:10001` ở lab để đo Linux identity trong container, **không suy đây là SID Windows**.
+On Windows PowerShell, `id -u` does not yield a Linux UID for the Windows user; use `--user 10001:10001` in the lab to measure Linux identity inside the container, **and do not treat it as a Windows SID**.
 
-### 8.9. Kiểm tra read-only mount
+### 8.9. Check the Read-Only Mount
 
 ```bash
 docker compose run --rm readonly-check
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 PASS: readonly mount refused write
 ```
 
-Dù container thường chạy root, một read-only bind mount vẫn từ chối `touch`. Có thể thấy thêm `Read-only file system` trên stderr. Nếu thấy `FAIL: ... writable`, kiểm tra model/daemon/mount trước khi tiếp tục.
+Even though the container runs as root by default, a read-only bind mount still refuses `touch`. You may also see `Read-only file system` on stderr. If you see `FAIL: ... writable`, inspect model/daemon/mount before continuing.
 
-**Read-only không bảo đảm dữ liệu bất biến với mọi process:** một container khác có bind RW hoặc chính người dùng host vẫn có thể sửa nguồn.
+**Read-only does not guarantee immutable data across all processes:** another container with an RW bind or the host user themselves can still modify the source.
 
-### 8.10. Xem mount metadata khi cần
+### 8.10. Inspect Mount Metadata When Needed
 
-Service `inspect` chạy xong rồi container được xóa do `--rm`. Muốn inspect container còn đang chạy trong **lab riêng**, có thể tạo one-off tạm:
+The `inspect` service finishes and its container is removed by `--rm`. To inspect a running container in your **own lab**, you can create a temporary one-off container:
 
 ```bash
 docker compose run -d --name uidgid-mount-inspection \
@@ -609,86 +609,86 @@ docker inspect uidgid-mount-inspection \
 docker rm -f uidgid-mount-inspection
 ```
 
-Nếu tên `uidgid-mount-inspection` đã được dùng trên một daemon chia sẻ, **đừng xóa container lạ** để lấy tên; chọn tên khác thuộc quyền sở hữu của bạn. `docker inspect .Mounts` cho biết loại bind/volume, nguồn thật, đích và read-write. Với Desktop, source có thể đi qua đường dẫn VM khác chuỗi người dùng nhập.
+If the name `uidgid-mount-inspection` is already taken on a shared daemon, **do not delete an unfamiliar container** to claim the name; choose another name you own. `docker inspect .Mounts` reveals bind/volume type, actual source, destination, and read-write status. On Desktop, the source may go through a VM path different from the string the user typed.
 
-### 8.11. Dọn đúng phạm vi
+### 8.11. Scoped Cleanup
 
-Giữ named volume cho lần thử sau:
+Keep the named volume for further testing:
 
 ```bash
 docker compose down
 ```
 
-Chỉ khi chắc chắn `state-data` là dữ liệu disposable của project lab:
+Only when sure `state-data` is disposable lab project data:
 
 ```bash
-# CẢNH BÁO: xóa named volume của project lab.
+# WARNING: deletes the named volume of the lab project.
 docker compose down -v
 ```
 
-Lệnh `down -v` có thể xóa `state-data` nhưng **không xóa thư mục host `workspace`**. Kiểm tra owner/file trong workspace trước khi xóa thủ công. Không dùng `docker system prune`/`volume prune` để dọn một project riêng: các lệnh đó có phạm vi toàn daemon.
+`down -v` can delete `state-data` yet **does not delete the host `workspace` directory**. Check owners/files inside workspace before manual removal. Do not use `docker system prune`/`volume prune` to clean a single project: those commands have daemon-wide scope.
 
-## 9. Hướng sửa lỗi permission theo nguyên nhân
+## 9. Fixing Permission Errors by Root Cause
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng sửa có phạm vi |
+| Symptom | Common cause | Scoped fix |
 | --- | --- | --- |
-| File output host bị root-owned | Process container chạy root trên bind Linux | Chạy dev tool với UID/GID phù hợp, sửa owner đúng file |
-| Non-root không ghi được bind | Owner/group/ACL hoặc directory mode không cho ghi | Cấp quyền đúng thư mục, đúng user/group; dùng artifact dir riêng |
-| Non-root không ghi được named volume | Volume chưa provision cho UID service | Init đúng volume, tránh chown Docker data root |
-| Chown bind macOS không đổi owner như mong đợi | Desktop filesystem sharing/translation | Kiểm tra quyền host và dùng named volume cho state |
-| Windows file chia sẻ bị denied | NTFS ACL, Desktop sharing/policy | Kiểm tra quyền Windows và Desktop, không chmod 777 |
-| WSL2 `/mnt/c` có mode lạ | NTFS/WSL metadata translation | So sánh với source trong WSL Linux filesystem |
-| File mode cho phép nhưng container không ghi | SELinux, ACL, parent directory, RO mount | Kiểm tra labels/ACL/mount trước |
-| Chown báo EPERM | Rootless/userns hoặc volume driver policy | Provision phù hợp, không bật privileged |
-| Script báo `bad interpreter` | CRLF, shebang sai hoặc interpreter thiếu | Sửa line endings/shebang, không thay quyền bừa |
-| Bind source không tìm thấy | Nhầm path/Docker context | Kiểm tra source trên daemon host |
-| DB data permission fail | Owner/mode không phù hợp image, bind backend khác | Tham khảo hướng dẫn image DB, dùng named volume đúng driver |
-| Compose healthy nhưng ứng dụng lỗi ghi | Healthcheck chưa thử writable path | Bổ sung kiểm thử nghiệp vụ hoặc readiness phù hợp |
+| Host output file is root-owned | Container process ran as root on Linux bind | Run dev tool with appropriate UID/GID; fix owner only on right files |
+| Non-root cannot write bind | Owner/group/ACL or directory mode blocks writes | Grant proper permissions to directory, right user/group; use dedicated artifact dir |
+| Non-root cannot write named volume | Volume not provisioned for service UID | Init the right volume; avoid chowning Docker data root |
+| Chown on macOS bind does not change owner as expected | Desktop filesystem sharing/translation | Check host permissions and use named volume for state |
+| Windows shared file denied | NTFS ACL, Desktop sharing/policy | Check Windows and Desktop permissions; no chmod 777 |
+| WSL2 `/mnt/c` shows odd mode | NTFS/WSL metadata translation | Compare with source on WSL Linux filesystem |
+| File mode allows yet container cannot write | SELinux, ACL, parent directory, RO mount | Check labels/ACL/mount first |
+| Chown reports EPERM | Rootless/userns or volume driver policy | Provision properly; do not enable privileged |
+| Script reports `bad interpreter` | CRLF, wrong shebang, or missing interpreter | Fix line endings/shebang; do not randomly change permissions |
+| Bind source not found | Wrong path/Docker context | Check source on daemon host |
+| DB data permission failure | Owner/mode incompatible with image, different bind backend | Consult DB image docs, use named volume with right driver |
+| Compose healthy yet app fails to write | Healthcheck did not test writable path | Add business-level tests or appropriate readiness |
 
-### 9.1. Trình tự an toàn
+### 9.1. Safe Sequence
 
-1. Xác định project và Docker context đúng.
-2. Xem service user thực tế và Dockerfile/Compose overrides.
-3. Xem mount type, source, destination, read-only.
-4. Kiểm tra owner/mode dạng số ở target **và parent directories**.
-5. Kiểm tra ACL, SELinux và userns/rootless nếu phù hợp.
-6. Xác định host path thuộc native Linux hay Desktop/WSL/NTFS.
-7. Thử một tệp giả trong lab để cô lập nguyên nhân.
-8. Chỉ sửa **một nguồn cụ thể** (UID, group, volume init, ACL hoặc mount mode).
-9. Chạy lại test và kiểm tra file ở host.
-10. Dọn đúng project; không xóa dữ liệu production để chữa permission.
+1. Identify the right project and Docker context.
+2. Check the effective service user and Dockerfile/Compose overrides.
+3. Check mount type, source, destination, read-only status.
+4. Check numeric owner/mode on the target **and parent directories**.
+5. Check ACLs, SELinux, and userns/rootless if applicable.
+6. Determine whether the host path is native Linux or Desktop/WSL/NTFS.
+7. Test with a dummy file in the lab to isolate the cause.
+8. Fix **only one specific root cause** (UID, group, volume init, ACL, or mount mode).
+9. Re-run tests and inspect host files.
+10. Clean up the exact project; do not delete production data to work around permissions.
 
-### 9.2. Phản ví dụ cần tránh
+### 9.2. Anti-Patterns to Avoid
 
 ```bash
-# KHÔNG CHẠY:
+# DO NOT RUN:
 # sudo chmod -R 777 .
 # sudo chown -R 1000:1000 /var/lib/docker
 ```
 
-Những lệnh này có thể làm mất kiểm soát permission và ownership, lộ secrets, phá database volumes, và **không giải quyết** RO mount, Windows ACL, rootless mapping hoặc SELinux. Cách tốt hơn là xác định đúng UID/GID, thư mục và quyền tối thiểu.
+These commands can break permission and ownership controls, leak secrets, corrupt database volumes, and **do not solve** RO mounts, Windows ACLs, rootless mapping, or SELinux. The better way is identifying the right UID/GID, directories, and least privileges.
 
-## 10. Rootless Docker và userns-remap
+## 10. Rootless Docker and userns-remap
 
-### 10.1. Một UID container không nhất thiết là UID host cùng số
+### 10.1. A Container UID Is Not Necessarily the Same-Number Host UID
 
-Khi Docker dùng **user namespace remapping**, UID/GID trong container có thể được ánh xạ vào một dải khác trên host. Container UID0 có thể tương ứng một host UID **không đặc quyền**. Vì thế bind path owner UID1000 trên host có thể vẫn từ chối tiến trình trong container hiển thị UID1000.
+When Docker uses **user namespace remapping**, UID/GID inside the container can be mapped to a different range on the host. Container UID 0 can correspond to an **unprivileged** host UID. Thus, a bind path owned by UID 1000 on the host may still deny a process showing UID 1000 inside the container.
 
-Điều cần làm:
-- Xác nhận rootless/userns-remap đang bật hay không từ cấu hình daemon được quản lý.
-- Xác định file source, mapping và giới hạn của storage driver.
-- Dùng provision/ownership đúng cơ chế, không sửa toàn bộ host directories.
-- Không coi `docker compose run --user "$(id -u):$(id -g)"` là bằng chứng quyền sẽ luôn khớp khi có remap.
+What to do:
+- Verify whether rootless/userns-remap is enabled from the managed daemon configuration.
+- Identify file sources, mappings, and storage driver limits.
+- Use proper provisioning/ownership mechanisms; do not modify entire host directories.
+- Do not treat `docker compose run --user "$(id -u):$(id -g)"` as proof permissions will always match when remapping is active.
 
-### 10.2. Rootless không làm bind mount tự writable
+### 10.2. Rootless Does Not Make Bind Mounts Automatically Writable
 
-Rootless Docker giúp tránh nhiều thao tác daemon chạy quyền root trên host nhưng **không cấp quyền mới** trên tệp thuộc user khác. Mount, cgroup/network và ownership có thể có giới hạn riêng. Đừng tắt rootless hoặc mở quyền host để một test tùy tiện ghi được; trước hết điều chỉnh data layout và provisioning.
+Rootless Docker avoids running many daemon operations as host root, yet **grants no new permissions** on files owned by other users. Mounts, cgroups/networking, and ownership can carry their own restrictions. Do not disable rootless or open up host permissions just so an arbitrary test can write; adjust data layout and provisioning first.
 
-## 11. SELinux, ACL và quyền chia sẻ của Desktop
+## 11. SELinux, ACLs, and Desktop Sharing Permissions
 
-### 11.1. SELinux trên Linux host
+### 11.1. SELinux on Linux Hosts
 
-Host có SELinux có thể từ chối I/O dù POSIX mode/owner trông đúng. Docker có những tùy chọn relabel bind mount trên các môi trường hỗ trợ:
+A host with SELinux can deny I/O even when POSIX mode/owner look correct. Docker provides bind mount relabeling options on supported environments:
 
 ```yaml
 services:
@@ -698,24 +698,24 @@ services:
       - ./workspace:/workspace:z
 ```
 
-- `:z` được dùng trong một số trường hợp source cần chia sẻ giữa containers theo cơ chế SELinux label.
-- `:Z` được dùng cho nhãn riêng theo container theo cơ chế tương ứng.
+- `:z` is used in some cases where the source needs to be shared among containers under SELinux labeling rules.
+- `:Z` is used for a private per-container label under corresponding rules.
 
-**Không relabel thư mục hệ thống/home/data quan trọng**: thay context có thể ảnh hưởng process ngoài Docker và container khác. Chỉ cân nhắc trên directory dành riêng cho container, sau khi xem logs/audit và tài liệu host. Đây không phải giải pháp cho macOS/Windows Desktop.
+**Do not relabel critical system/home/data directories:** changing contexts can affect processes outside Docker and other containers. Consider this only on directories dedicated to containers, after inspecting logs/audit and host documentation. This is not a solution for macOS/Windows Desktop.
 
-### 11.2. POSIX ACL
+### 11.2. POSIX ACLs
 
-File/directory có thể có ACL cấp quyền riêng cho UID/GID khác ngoài owner/group/other. Trên Linux, xem ACL theo công cụ của host được cấp quyền, đồng thời kiểm tra default ACL cho file mới. Dùng ACL đúng phạm vi thường an toàn hơn mở `other+w` cho toàn thư mục.
+Files/directories can have ACLs granting specific permissions to other UIDs/GIDs beyond owner/group/other. On Linux, inspect ACLs using authorized host tools, and check default ACLs for new files. Scoped ACLs are usually safer than opening `other+w` on an entire directory.
 
-ACL không thể biến **read-only mount** thành writable và không tự khắc phục Windows host-sharing policy.
+ACLs cannot make a **read-only mount** writable and do not resolve Windows host-sharing policies.
 
-### 11.3. Docker Desktop file access
+### 11.3. Docker Desktop File Access
 
-Nếu macOS/Windows host không cho Docker Desktop truy cập thư mục, việc đổi UID từ 10001 sang 0 trong container có thể không vượt qua host policy. Kiểm tra quyền thư mục/share đúng nơi; không cấp quyền toàn ổ đĩa khi nhu cầu chỉ là một thư mục code.
+If the macOS/Windows host does not allow Docker Desktop to access a folder, switching the container UID from 10001 to 0 may still not bypass host policy. Check folder/share permissions in the right place; do not grant full-disk permissions when only a single code folder is needed.
 
-## 12. Thiết kế Compose portable và ít quyền
+## 12. Portable and Least-Privilege Compose Design
 
-### 12.1. Mẫu code RO, data volume RW, temp tmpfs
+### 12.1. Pattern: RO Code, RW Data Volume, Temp Tmpfs
 
 ```yaml
 services:
@@ -740,32 +740,32 @@ volumes:
   app-data:
 ```
 
-**Đây là kiến trúc minh họa, chưa runnable** vì `example/api:1.0` là placeholder và volume cần được provision quyền UID10001. Ý tưởng:
+**This is an illustrative architecture, not runnable** since `example/api:1.0` is a placeholder and the volume must be provisioned for UID 10001. Idea:
 
-- Code/config thường chỉ cần đọc → mount RO.
-- Runtime state → named volume với owner đúng.
-- Tệp tạm → tmpfs.
-- Root filesystem → read-only nếu image tương thích.
+- Code/config usually only needs read access → mount RO.
+- Runtime state → named volume with proper owner.
+- Temp files → tmpfs.
+- Root filesystem → read-only if image is compatible.
 
-Phân biệt `read_only: true` ở cấp service (root filesystem) với `volumes[*].read_only: true` ở mount. Một mount RW khai tường minh vẫn có thể writable dù root filesystem là RO, nếu process có quyền.
+Distinguish service-level `read_only: true` (root filesystem) from mount-level `volumes[*].read_only: true`. An explicitly declared RW mount can still be writable even when the root filesystem is RO, if the process has permissions.
 
-### 12.2. Quyết định theo môi trường
+### 12.2. Decisions by Environment
 
-| Môi trường | Source code | State/database | Artifact output | Identity |
+| Environment | Source code | State/database | Artifact output | Identity |
 | --- | --- | --- | --- | --- |
-| Linux dev native | Bind mount để hot reload | Named volume | Bind output path riêng | Có thể dùng UID/GID host phù hợp |
-| macOS Desktop | Bind các file cần sửa, xét file I/O | Named volume thường thuận tiện | Chỉ bind khi cần nhìn từ host | Thử quyền thực tế, không suy UID trực tiếp |
-| Windows + WSL2 | Ưu tiên source trong Linux filesystem khi dùng Linux toolchain | Named volume | Workspace của job/WSL có quản lý | Phân biệt Linux UID và Windows ACL |
-| CI | Image/workspace riêng per job | Named volume theo Compose project | Artifact store riêng | UID cố định với provisioning chuẩn |
-| Production | Immutable image/readonly config | Managed storage/volume có backup | Logs/stdout/artifact store | Non-root, quyền tối thiểu và monitoring |
+| Native Linux dev | Bind mount for hot reload | Named volume | Separate bind output path | Can use matching host UID/GID |
+| macOS Desktop | Bind editable files, consider file I/O | Named volume usually convenient | Bind only when needed on host | Test actual permissions, do not infer UID directly |
+| Windows + WSL2 | Prefer source on Linux filesystem for Linux toolchains | Named volume | Managed job/WSL workspace | Distinguish Linux UID and Windows ACL |
+| CI | Dedicated per-job image/workspace | Compose project-scoped named volume | Dedicated artifact store | Fixed UID with standard provisioning |
+| Production | Immutable image/read-only config | Managed storage/backed-up volume | Logs/stdout/artifact store | Non-root, least privilege, and monitoring |
 
-### 12.3. Host path và tính di động
+### 12.3. Host Paths and Portability
 
-Không hard-code `/Users/alice/...`, `C:\Users\Bob\...` hoặc một ổ đĩa đặc biệt trong Compose dùng chung nếu có thể dùng relative path. Nhưng relative path vẫn phải được phân giải đúng và tồn tại trên daemon host. Một file thiếu không được “chữa” bằng thay đổi ownership của volume khác.
+Do not hard-code `/Users/alice/...`, `C:\Users\Bob\...`, or a specific drive letter in shared Compose files if relative paths work. However, relative paths still must resolve properly and exist on the daemon host. A missing file cannot be "fixed" by changing ownership of a different volume.
 
-### 12.4. Config và secrets
+### 12.4. Configs and Secrets
 
-Config thường mount read-only:
+Configs are usually mounted read-only:
 
 ```yaml
 services:
@@ -775,14 +775,14 @@ services:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
 ```
 
-Với secrets, ưu tiên Compose `secrets` hoặc secret manager. Trong local Compose, file-backed secret có thể được triển khai qua bind mount; các thuộc tính `uid/gid/mode` không phải lúc nào cũng có hiệu lực như một Linux secret filesystem chuyên biệt. Cần kiểm tra **quyền thực tế** mà application non-root nhìn thấy và không mở quyền host secret cho mọi user.
+For secrets, prefer Compose `secrets` or a secret manager. In local Compose, file-backed secrets may be implemented via bind mounts; `uid/gid/mode` attributes do not always take effect as on a specialized Linux secret filesystem. Check the **actual permissions** seen by the non-root application and do not expose host secret permissions to all users.
 
-## 13. Database volume và sự khác nhau giữa các filesystem
+## 13. Database Volumes and Filesystem Differences
 
-Một cách dễ gặp lỗi là mount raw PostgreSQL data directory từ thư mục developer:
+An error-prone approach is mounting a raw PostgreSQL data directory from a developer folder:
 
 ```yaml
-# Cấu hình có rủi ro nếu chưa xác minh backend/permissions:
+# Risky config if backend/permissions are unverified:
 services:
   db:
     image: postgres:16-alpine
@@ -790,47 +790,47 @@ services:
       - ./pgdata:/var/lib/postgresql/data
 ```
 
-PostgreSQL cần ownership, fsync, locks, WAL, rename và latency phù hợp. Thư mục host Windows/macOS chia sẻ qua Linux VM có thể không có cùng đặc tính hoặc hiệu năng như native Linux filesystem. Không mặc định `chown` trong container thay đổi Windows ACL/mode theo ý muốn.
+PostgreSQL relies on proper ownership, fsync, locks, WAL, renames, and latency. Windows/macOS host directories shared via a Linux VM may not have the same characteristics or performance as a native Linux filesystem. Do not assume `chown` inside the container changes Windows ACLs/modes as desired.
 
-Với dev đa nền tảng, named volume của Docker thường thuận tiện cho dữ liệu PostgreSQL/Redis/RabbitMQ khi driver và image hỗ trợ. Nhưng:
+For cross-platform dev, Docker named volumes are usually convenient for PostgreSQL/Redis/RabbitMQ data when supported by driver and image. However:
 
-- Named volume vẫn cần permission phù hợp với user server.
-- Nó không tự backup/replicate giữa Docker Engines.
-- Không scale hai PostgreSQL server cùng một PGDATA để “làm HA”.
-- Backup database đang chạy nên dùng công cụ DB như `pg_dump`/`pg_basebackup` hoặc snapshot có phối hợp đúng tài liệu, **không** đơn giản tar raw data files.
+- Named volumes still need permissions matching the server user.
+- They do not automatically back up or replicate between Docker Engines.
+- Do not scale two PostgreSQL servers against the same PGDATA to "create HA."
+- Backing up a running database should use DB tools like `pg_dump`/`pg_basebackup` or properly coordinated snapshots per docs, **not** simply tarring raw data files.
 
-## 14. Quy trình troubleshoot có thứ tự
+## 14. Ordered Troubleshooting Process
 
-| Triệu chứng | Cách nghĩ đúng |
+| Symptom | Right way to think |
 | --- | --- |
-| `Permission denied` | Owner/group/mode, parent directory, ACL, SELinux hoặc host-sharing policy |
-| `Operation not permitted` | Chown/capability/user namespace/volume driver hạn chế thao tác |
-| `Read-only file system` | Mount/filesystem RO; chmod không thay trạng thái RO |
-| `No such file or directory` | Sai source, path, context hoặc file chưa tồn tại |
-| `Not a directory` / `Is a directory` | Bind source và target khác loại |
-| `Bad interpreter` | Shebang/CRLF hoặc interpreter thiếu |
-| Script không chạy với `./script.sh` | Executable bit/noexec/shebang; thử `sh script.sh` để cô lập |
-| App chạy được nhưng editor không sửa output | File root-owned hoặc host ACL |
-| Healthcheck PASS nhưng app không ghi được | Healthcheck chưa thử đúng writable path |
+| `Permission denied` | Owner/group/mode, parent directory, ACL, SELinux, or host-sharing policy |
+| `Operation not permitted` | Chown/capability/user namespace/volume driver restricts operation |
+| `Read-only file system` | Mount/filesystem is RO; chmod cannot change RO state |
+| `No such file or directory` | Wrong source, path, context, or file does not exist |
+| `Not a directory` / `Is a directory` | Bind source and target have mismatched types |
+| `Bad interpreter` | Shebang/CRLF or missing interpreter |
+| Script fails with `./script.sh` | Executable bit/noexec/shebang; try `sh script.sh` to isolate |
+| App runs yet editor cannot edit output | File is root-owned or host ACL |
+| Healthcheck PASSES yet app cannot write | Healthcheck has not tested the writable path |
 
-Checklist chẩn đoán:
+Diagnostic checklist:
 
-1. Đúng Docker context, project name và Compose file.
-2. Đúng mount source/target, loại bind/volume/tmpfs, RW/RO.
-3. Đúng process UID/GID/supplementary groups.
-4. Đúng owner/mode của target và toàn bộ parent path.
-5. Có ACL/SELinux/userns/rootless/host sharing không?
-6. Có source Windows NTFS/WSL2/macos VM translation không?
-7. Test bằng file giả trong một thư mục riêng.
-8. Sửa tối thiểu một chỗ rồi test lại.
-9. Kiểm tra dữ liệu của project khác không bị ảnh hưởng.
-10. Không dùng global prune hoặc xóa volume để chữa permission.
+1. Correct Docker context, project name, and Compose file.
+2. Correct mount source/target, type (bind/volume/tmpfs), RW/RO.
+3. Correct process UID/GID/supplementary groups.
+4. Correct owner/mode on target and the entire parent path.
+5. Are ACL/SELinux/userns/rootless/host sharing involved?
+6. Is the source using Windows NTFS/WSL2/macOS VM translation?
+7. Test with a dummy file in a separate directory.
+8. Fix minimally in one place and re-test.
+9. Verify no other project's data was impacted.
+10. Do not use global prune or delete volumes to fix permissions.
 
-## 15. Bài tập và lời giải
+## 15. Exercises and Solutions
 
-### 15.1. Mode file và directory
+### 15.1. File and Directory Modes
 
-Giả sử:
+Suppose:
 
 ```text
 drwxr-xr-x  1000 1000 /workspace
@@ -839,15 +839,15 @@ drwxr-xr-x  1000 1000 /workspace
 
 Process `uid=10001, gid=2000`:
 
-- **Tạo `new.txt`?** Thường không: directory 0755 không cho group/other `w`.
-- **Đọc `report.txt`?** Có thể, vì group 2000 có `r` và directory có `x`.
-- **Ghi `report.txt`?** Không, vì group thiếu `w`.
+- **Create `new.txt`?** Usually no: directory 0755 does not grant `w` to group/other.
+- **Read `report.txt`?** Yes, because group 2000 has `r` and the directory has `x`.
+- **Write `report.txt`?** No, because the group lacks `w`.
 
-Giả định không có policy/ACL/namespace khác.
+Assuming no other policy/ACL/namespace overrides.
 
-### 15.2. Dockerfile đã chown nhưng bind vẫn fail
+### 15.2. Dockerfile Chowned, Yet Bind Still Fails
 
-Dockerfile có:
+Dockerfile has:
 
 ```dockerfile
 RUN mkdir -p /app/data && chown 10001:10001 /app/data
@@ -861,124 +861,124 @@ volumes:
   - ./data:/app/data
 ```
 
-**Đáp án:** bind source host che directory đã chown trong image. Phải cấp quyền cho host source/đổi sang named volume được provision đúng.
+**Answer:** The host bind source masks the chowned directory inside the image. Permissions must be set on the host source or switched to a properly provisioned named volume.
 
-### 15.3. Root và RO
+### 15.3. Root and RO
 
-Process UID0 mount `./config:/config:ro`, cố `chmod 777 /config/file` và ghi.
+Process UID 0 mounts `./config:/config:ro`, attempts `chmod 777 /config/file` and writes.
 
-**Đáp án:** RO mount chặn ghi; quyền root không giải quyết. Sửa source theo quy trình rồi recreate/reload nếu cần.
+**Answer:** An RO mount blocks writes; root privileges do not bypass it. Edit the source through normal workflow and recreate/reload if needed.
 
-### 15.4. Nhiều group
+### 15.4. Multiple Groups
 
-Process `10001:10001`, thư mục group owner là GID2000 và mode `0770`.
+Process `10001:10001`, directory group owner is GID 2000 and mode `0770`.
 
-**Đáp án:** cần supplementary group GID2000 hoặc thay group/ACL có chủ đích; `user: "10001:10001"` không mặc nhiên đưa process vào group2000.
+**Answer:** Requires supplementary group GID 2000 or an intentional group/ACL change; `user: "10001:10001"` does not automatically place the process in group 2000.
 
-### 15.5. Volume root-owned
+### 15.5. Root-Owned Volume
 
-Volume mới có `0:0 0755`, app chạy `10001` không ghi.
+New volume has `0:0 0755`; app running as `10001` cannot write.
 
-**Đáp án:** provision đúng target volume với owner/group hoặc ACL theo image/backend. Không chạy `chmod -R 777` host.
+**Answer:** Provision the target volume with the owner/group or ACL appropriate for the image/backend. Do not run `chmod -R 777` on the host.
 
 ### 15.6. Windows WSL2
 
-Source trong `/mnt/c/Users/...` có mode lạ và non-root container fail.
+Source under `/mnt/c/Users/...` has odd modes and non-root container fails.
 
-**Đáp án:** kiểm tra NTFS ACL, WSL metadata, Docker Desktop sharing; thử project disposable ở Linux filesystem `/home/...`. Không chmod cả ổ C.
+**Answer:** Inspect NTFS ACLs, WSL metadata, Docker Desktop sharing; test a disposable project on the Linux filesystem `/home/...`. Do not chmod the whole C drive.
 
 ### 15.7. SELinux
 
-Mode 0664, owner/group trùng nhưng host logs có SELinux denial.
+Mode 0664, matching owner/group, yet host logs show SELinux denial.
 
-**Đáp án:** kiểm tra security labels và host audit. Nếu được phép, relabel một bind source riêng đúng mục đích; không disable SELinux hoặc relabel thư mục hệ thống.
+**Answer:** Check security labels and host audit logs. If permitted, relabel a dedicated bind source for that purpose; do not disable SELinux or relabel system directories.
 
 ### 15.8. Rootless/userns
 
-Host UID1000 bằng container `id -u` nhưng bind vẫn deny.
+Host UID 1000 equals container `id -u`, yet bind still denies.
 
-**Đáp án:** kiểm tra UID mapping/capability backend, không suy numeric equality đồng nghĩa host identity khi namespace remapping.
+**Answer:** Check UID mapping/backend capabilities; do not assume numeric equality means identical host identity when namespace remapping is active.
 
-### 15.9. File-backed secret
+### 15.9. File-Backed Secret
 
-App non-root không đọc được `/run/secrets/credential`, người khác đề nghị `chmod 777`.
+Non-root app cannot read `/run/secrets/credential`; someone suggests `chmod 777`.
 
-**Đáp án:** không làm vậy. Xem secret provisioning/mount mode, UID/GID thực tế, policy của Docker Desktop/Compose; cấp quyền đọc tối thiểu hoặc secret manager phù hợp, không in secret khi debug.
+**Answer:** Do not do that. Inspect secret provisioning/mount mode, actual UID/GID, Docker Desktop/Compose policy; grant minimal read permission or use a suitable secret manager, and never print secrets while debugging.
 
-### 15.10. CI và host path
+### 15.10. CI and Host Paths
 
-CI job A/B có project name khác nhau nhưng cùng bind `/shared/output:/output`.
+CI jobs A and B have different project names yet both bind `/shared/output:/output`.
 
-**Đáp án:** hai job vẫn ghi vào cùng host path và có thể xung đột permission/race. Tách workspace/output path theo job hoặc dùng named volume project-scoped.
+**Answer:** Both jobs still write to the same host path and can collide on permissions/races. Separate workspace/output paths per job or use project-scoped named volumes.
 
-## 16. 15 câu hỏi tự kiểm tra nhanh
+## 16. 15 Quick Self-Check Questions
 
-**1. UID và GID là gì?** UID định danh user, GID định danh group dùng trong kiểm tra quyền Linux.
+**1. What are UID and GID?** UID identifies a user and GID identifies a group used in Linux permission checks.
 
-**2. Tên user giống nhau trên host/container có đủ không?** Không, tên có phạm vi riêng; kiểm tra numeric IDs.
+**2. Is having the same username on host and container enough?** No, names are locally scoped; check numeric IDs.
 
-**3. Muốn tạo file mới trong directory thường cần gì?** Quyền `w+x` trên parent cùng các policy liên quan.
+**3. What is typically required to create a new file in a directory?** `w+x` permissions on the parent directory plus relevant policies.
 
-**4. Vì sao file writable nhưng không xóa được?** Xóa tên file phụ thuộc quyền parent directory, sticky bit/policy nếu có.
+**4. Why can a writable file fail to be deleted?** Deleting a filename depends on parent directory permissions, plus sticky bit/policies if set.
 
-**5. Dockerfile `COPY --chown` có sửa bind mount host không?** Không; bind mount che nội dung image.
+**5. Does Dockerfile `COPY --chown` fix a host bind mount?** No; bind mounts mask image contents.
 
-**6. Compose `user:` có tự chown named volume không?** Không.
+**6. Does Compose `user:` automatically chown a named volume?** No.
 
-**7. `group_add` dùng cho điều gì?** Bổ sung nhóm cho process khi cần truy cập tài nguyên được cấp group permission.
+**7. What is `group_add` used for?** Adding supplementary groups to a process when it needs access to group-permitted resources.
 
-**8. Host UID từ `id -u` có luôn khớp trong Desktop không?** Không, có lớp VM/file-sharing/namespace.
+**8. Does host UID from `id -u` always match inside Desktop?** No, there are VM/file-sharing/namespace layers.
 
-**9. Anonymous volume có giống tmpfs không?** Không; anonymous volume là storage volume, tmpfs không bền vững.
+**9. Are anonymous volumes the same as tmpfs?** No; anonymous volumes are disk-backed storage volumes, whereas tmpfs is non-persistent memory.
 
-**10. Root container có ghi vào RO mount được không?** Không.
+**10. Can a root container write to an RO mount?** No.
 
-**11. Windows ACL có giống Linux UID1000 không?** Không; Windows dùng SID/ACL.
+**11. Is a Windows ACL the same as Linux UID 1000?** No; Windows uses SID/ACL.
 
-**12. WSL2 `/home` và `/mnt/c` có luôn cùng permission semantics không?** Không.
+**12. Do WSL2 `/home` and `/mnt/c` always share the same permission semantics?** No.
 
-**13. SELinux `:z/:Z` dùng để sửa lỗi nào?** Relabel phù hợp trên host hỗ trợ SELinux, không phải giải pháp Desktop Windows.
+**13. What error are SELinux `:z/:Z` used to fix?** Appropriate relabeling on SELinux-enabled hosts, not a Windows Desktop solution.
 
-**14. `docker compose down -v` có xóa bind source host không?** Không theo hành vi bình thường; nó có thể xóa named/anonymous volumes liên quan.
+**14. Does `docker compose down -v` delete the host bind source?** Not under normal behavior; it can remove related named/anonymous volumes.
 
-**15. Project name riêng có tự cô lập hai job cùng bind host path không?** Không; cùng path host vẫn chia sẻ dữ liệu.
+**15. Does a separate project name isolate two jobs binding the same host path?** No; the same host path still shares data.
 
-## 17. Checklist trước khi chia sẻ Compose giữa các hệ điều hành
+## 17. Checklist Before Sharing Compose Across Operating Systems
 
-- [ ] Đã xác định image chạy Linux hay Windows containers.
-- [ ] Có lệnh kiểm tra UID/GID và groups của process thực tế.
-- [ ] Không nhầm tên user với numeric ID.
-- [ ] Đã kiểm tra mode và quyền parent directory, không chỉ file.
-- [ ] Đã phân biệt Dockerfile USER, Compose user, one-off --user.
-- [ ] Không khai mặc định UID1000 cho mọi nền tảng/CI.
-- [ ] Host bind source tồn tại đúng path và Docker daemon context.
-- [ ] Biết bind/named volume/tmpfs/anonymous volume đang dùng cho dữ liệu nào.
-- [ ] Code/config mount RO khi không cần sửa từ container.
-- [ ] State database nằm trên volume/driver có semantics phù hợp và được backup.
-- [ ] Named volume đã được provision owner/mode cho non-root app.
-- [ ] Với macOS/Windows, đã xét Desktop file sharing và host ACL.
-- [ ] Với WSL2, đã xét source nằm trên Linux filesystem hay `/mnt/c`.
-- [ ] Với Linux SELinux, đã kiểm tra labels mà không relabel host bừa bãi.
-- [ ] Với rootless/userns-remap, không giả định UID bằng số là quyền tương đương.
-- [ ] Đã kiểm tra CRLF, shebang, executable bit và filename case.
-- [ ] Không dùng `privileged`, Docker socket hoặc `chmod -R 777` để che lỗi.
-- [ ] CI jobs có workspace, project name và artifact path riêng.
-- [ ] Cleanup không xóa named volumes dữ liệu thật hoặc file host ngoài phạm vi.
-- [ ] Mọi điều chỉnh quyền đã được kiểm chứng bằng test đọc/ghi và kiểm tra owner.
+- [ ] Identified whether images run Linux or Windows containers.
+- [ ] Have commands to verify actual process UID/GID and groups.
+- [ ] Do not confuse usernames with numeric IDs.
+- [ ] Checked mode and permissions on parent directories, not just the file.
+- [ ] Distinguished Dockerfile `USER`, Compose `user`, and one-off `--user`.
+- [ ] Do not assume UID 1000 by default across all platforms/CI.
+- [ ] Host bind source exists at the exact path and Docker daemon context.
+- [ ] Know which data uses bind/named volume/tmpfs/anonymous volume.
+- [ ] Code/configs mounted RO when the container does not need to modify them.
+- [ ] Database state resides on a volume/driver with suitable semantics and backups.
+- [ ] Named volumes provisioned with owner/mode for non-root apps.
+- [ ] On macOS/Windows, accounted for Desktop file sharing and host ACLs.
+- [ ] On WSL2, accounted for whether source is on Linux filesystem or `/mnt/c`.
+- [ ] On Linux SELinux, checked labels without indiscriminately relabeling the host.
+- [ ] With rootless/userns-remap, did not assume numeric UID equals equivalent permissions.
+- [ ] Checked CRLF, shebang, executable bit, and filename case.
+- [ ] Did not use `privileged`, Docker socket, or `chmod -R 777` to mask errors.
+- [ ] CI jobs have separate workspaces, project names, and artifact paths.
+- [ ] Cleanup does not delete real data named volumes or out-of-scope host files.
+- [ ] All permission adjustments verified via read/write tests and owner checks.
 
-## 18. Tổng kết
+## 18. Summary
 
-- **UID/GID là danh tính dạng số của Linux process**; container username không tự liên hệ với host username.
-- **Quyền file và quyền directory khác nhau**. Tạo/xóa tên file thường cần write + execute trên parent directory.
-- **Dockerfile `USER`, Compose `user:`, `run --user`** chỉ định process identity nhưng không tự thay ownership của bind/named volume.
-- **Linux Engine native** thường phản ánh UID/GID trực tiếp trên POSIX bind filesystem khi không remap; **Docker Desktop macOS/Windows** có Linux VM và file-sharing policy khác.
-- **WSL2** có thể dùng Linux filesystem hoặc Windows filesystem qua `/mnt/c`; quyền và performance không nhất thiết giống nhau.
-- **Named volume** thích hợp cho state không cần sửa trực tiếp từ host, nhưng vẫn cần provision đúng và backup khi quan trọng.
-- **Read-only mounts, userns/rootless, ACL và SELinux** có thể giới hạn root container; `chmod` không giải quyết mọi lớp.
-- **Phân tách code/config RO, state volume RW và temp tmpfs** giúp Compose portable và giảm rủi ro.
-- **Chẩn đoán bằng id/stat/mounts trước khi sửa quyền**, dùng thao tác nhỏ đúng scope, không cấp world-write hoặc xóa volume để thử may rủi.
+- **UID/GID are numeric identities of a Linux process**; container usernames do not automatically correlate with host usernames.
+- **File permissions and directory permissions differ.** Creating/deleting filenames usually requires write + execute on the parent directory.
+- **Dockerfile `USER`, Compose `user:`, and `run --user`** set process identity yet do not automatically change ownership of bind mounts or named volumes.
+- **Native Linux Engine** typically reflects numeric UID/GID directly on POSIX bind filesystems when unremapped; **Docker Desktop macOS/Windows** has a Linux VM and different file-sharing policies.
+- **WSL2** can use the Linux filesystem or the Windows filesystem via `/mnt/c`; permissions and performance are not necessarily identical.
+- **Named volumes** suit state that does not need direct editing from the host, yet still require proper provisioning and backups when important.
+- **Read-only mounts, userns/rootless, ACLs, and SELinux** can restrict a root container; `chmod` does not fix every layer.
+- **Separating RO code/configs, RW state volumes, and tmpfs temp files** makes Compose portable and lowers risk.
+- **Diagnose with `id`/`stat`/mounts before changing permissions**, use small scoped operations, and never grant world-write or delete volumes on a hunch.
 
-### Tài liệu chính thức để tham khảo
+### Official References
 
 - [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/)
 - [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/)
@@ -995,4 +995,4 @@ CI job A/B có project name khác nhau nhưng cùng bind `/shared/output:/output
 - [Microsoft Learn — File permissions in WSL](https://learn.microsoft.com/en-us/windows/wsl/file-permissions)
 - [Microsoft Learn — WSL filesystem guidance](https://learn.microsoft.com/en-us/windows/wsl/filesystems)
 
-Khi một container báo `Permission denied`, đừng vội sửa tất cả file thành writable. Hãy trả lời **process là ai (UID/GID), source và mount là gì (bind/volume/tmpfs), filesystem/VM/host nào kiểm soát quyền, và hạn chế nào đang áp dụng**. Đó là cơ sở để một cấu hình Docker Compose chạy ổn định, ít quyền và có thể tái tạo trên Linux, macOS, Windows và WSL2.
+When a container reports `Permission denied`, do not rush to make every file writable. Answer **who the process is (UID/GID), what the source and mount are (bind/volume/tmpfs), which filesystem/VM/host controls access, and what restrictions apply**. That is the foundation for running a Docker Compose configuration reliably, with least privilege, and reproducibly across Linux, macOS, Windows, and WSL2.

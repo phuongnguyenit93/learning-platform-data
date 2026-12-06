@@ -1,126 +1,126 @@
-# Phân biệt metadata của biểu diễn với metadata của kết nối
+# Distinguishing Representation Metadata from Connection Metadata
 
-Một API trả đúng JSON vẫn có thể hoạt động sai nếu các HTTP field mô tả sai dữ liệu hoặc bị chuyển tiếp sai qua gateway. Chẳng hạn, giữ `Content-Encoding: gzip` sau khi đã giải nén có thể làm client giải nén lần nữa; chuyển nguyên `Connection: close` từ một chặng nội bộ sang HTTP/2 lại vi phạm quy tắc giao thức.
+An API returning valid JSON can still misbehave if HTTP fields describe the data inaccurately or are forwarded improperly across a gateway. For example, keeping `Content-Encoding: gzip` after decompression can make the client decompress a second time; copying `Connection: close` verbatim from an internal hop into HTTP/2 violates protocol rules.
 
-Trong chương **Nền tảng HTTP** của module **INTEGRATION_API_REST**, bài học này giúp bạn phân biệt thông tin mô tả biểu diễn với thông tin phục vụ truyền thông điệp và quản lý từng chặng kết nối. Việc phân biệt này hỗ trợ thiết kế hợp đồng REST, xử lý nén, proxy, cache và triển khai API bằng Java/Spring hoặc công nghệ tương đương.
+In the **HTTP Foundations** chapter of the **INTEGRATION_API_REST** module, this lesson helps you distinguish metadata describing a representation from information serving message transfer and per-hop connection management. This distinction supports REST contract design, compression handling, proxies, caching, and API implementation with Java/Spring or equivalent technologies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích tài nguyên, biểu diễn, nội dung thông điệp, framing và kết nối khác nhau thế nào.
-- Nhận diện vai trò của `Content-Type`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Transfer-Encoding` và `Connection`.
-- Phân biệt metadata đi cùng ý nghĩa nội dung với thông tin chỉ dành cho bên nhận trực tiếp của một chặng.
-- Giải thích vì sao proxy có thể đổi cách truyền mà không đổi dữ liệu ứng dụng.
-- Tránh những lỗi thường gặp khi nén, chuyển tiếp header và chuyển đổi giữa HTTP/1.1, HTTP/2, HTTP/3.
+- Explain how resource, representation, message content, framing, and connection differ.
+- Identify the roles of `Content-Type`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Transfer-Encoding`, and `Connection`.
+- Distinguish metadata tied to content meaning from information meant only for the direct recipient of a single hop.
+- Explain why a proxy can change transfer packaging without changing application data.
+- Avoid common mistakes when compressing, forwarding headers, and translating between HTTP/1.1, HTTP/2, and HTTP/3.
 
-## 2. Đặt thông tin vào đúng lớp
+## 2. Placing Information in the Right Layer
 
-### 2.1. Tài nguyên và biểu diễn
+### 2.1. Resource and Representation
 
-**Tài nguyên** là đối tượng được định danh, chẳng hạn đơn hàng `/orders/42`. **Biểu diễn** là dữ liệu mô tả trạng thái của tài nguyên trong một dạng cụ thể: JSON, XML, HTML, ảnh hoặc một định dạng khác.
+A **resource** is an identified target, such as order `/orders/42`. A **representation** is data describing the state of that resource in a particular form: JSON, XML, HTML, an image, or another format.
 
-Cùng một tài nguyên có thể có nhiều biểu diễn: JSON hoặc HTML, tiếng Việt hoặc tiếng Anh, có nén hoặc không nén. Không nên đồng nhất tài nguyên với một chuỗi JSON cố định.
+A single resource can have multiple representations: JSON or HTML, Vietnamese or English, compressed or uncompressed. Do not equate a resource with one fixed JSON string.
 
-Metadata của biểu diễn giúp bên nhận biết cách diễn giải dữ liệu. Ví dụ:
+Representation metadata tells the receiver how to interpret the data. Example:
 
 ~~~http
 Content-Type: application/json
 Content-Encoding: gzip
 ~~~
 
-Hai field này cho biết nội dung biểu diễn đã được mã hóa bằng gzip và sau khi giải mã content coding thì được diễn giải theo media type JSON. RFC 9110 tách representation data khỏi representation metadata và mô tả quan hệ giữa media type với content coding. [RFC 9110, mục 8.1–8.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-8).
+These two fields state that the representation content has been encoded with gzip and, once content coding is decoded, should be interpreted under the JSON media type. RFC 9110 separates representation data from representation metadata and describes the relationship between media type and content coding. [RFC 9110, Sections 8.1–8.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-8).
 
-### 2.2. Nội dung thông điệp và framing
+### 2.2. Message Content and Framing
 
-**Nội dung thông điệp**, gọi là content trong các đặc tả HTTP hiện đại, là luồng byte được thông điệp mang theo theo ngữ nghĩa của request hoặc response.
+**Message content**—called content in modern HTTP specifications—is the byte stream carried by a message according to the request or response semantics.
 
-**Framing** là cách giao thức xác định ranh giới thông điệp hoặc phần dữ liệu: đọc bao nhiêu byte, kết thúc ở đâu, frame nào thuộc stream nào. Nó giúp HTTP parser tách được các thông điệp, không giải thích ý nghĩa nghiệp vụ của JSON.
+**Framing** is how the protocol delimits messages or data chunks: how many bytes to read, where a message ends, or which frame belongs to which stream. It lets an HTTP parser separate messages; it does not explain the business meaning of JSON.
 
-Trong HTTP/1.1, `Content-Length` hoặc transfer coding như `chunked` có thể tham gia xác định ranh giới. Trong HTTP/2 và HTTP/3, cơ chế frame và stream đảm nhiệm việc truyền nội dung.
+In HTTP/1.1, `Content-Length` or transfer codings such as `chunked` can participate in marking boundaries. In HTTP/2 and HTTP/3, frame and stream mechanisms handle content delivery.
 
-Không phải content nào cũng là toàn bộ biểu diễn hiện tại của tài nguyên đích. Nó có thể là dữ liệu yêu cầu tạo mới, một phần nội dung, kết quả thao tác hoặc một biểu diễn lỗi. Cần đọc cả phương thức và mã trạng thái để hiểu.
+Not every content payload is the complete current representation of the target resource. It may be data to create a resource, partial content, an operation result, or an error representation. Always read both method and status code to understand it.
 
-### 2.3. Kết nối và từng chặng
+### 2.3. Connections and Individual Hops
 
-Một client có thể không kết nối trực tiếp tới ứng dụng:
+A client may not connect directly to the application:
 
 ~~~mermaid
 flowchart LR
-    C[Client] -->|Chặng 1: HTTP/2| G[Gateway]
-    G -->|Chặng 2: HTTP/1.1| S[Dịch vụ API]
+    C[Client] -->|Hop 1: HTTP/2| G[Gateway]
+    G -->|Hop 2: HTTP/1.1| S[API Service]
 ~~~
 
-Gateway là bên nhận của chặng 1 và bên gửi của chặng 2. Hai chặng có thể dùng phiên bản HTTP, vòng đời kết nối và framing khác nhau.
+The gateway is the receiver on hop 1 and the sender on hop 2. The two hops can use different HTTP versions, connection lifetimes, and framing.
 
-Thông tin “đóng kết nối sau response này” ở chặng dịch vụ–gateway không tự có nghĩa là phải đóng cả kết nối client–gateway. Đó là quyết định của một chặng, không phải thuộc tính của tài nguyên đơn hàng.
+An instruction to "close the connection after this response" on the service–gateway hop does not automatically require closing the client–gateway connection. That is a per-hop decision, not a property of the order resource.
 
-### 2.4. Không phải mọi field đều thuộc đúng một trong hai nhóm
+### 2.4. Not Every Field Falls Strictly into Just One of Those Two Groups
 
-Ngoài metadata biểu diễn và thông tin kết nối, HTTP còn có field phục vụ định tuyến, thương lượng, cache, xác thực và điều khiển request.
+Beyond representation metadata and connection controls, HTTP also has fields for routing, negotiation, caching, authentication, and request control.
 
-| Nhóm vai trò | Câu hỏi chính | Ví dụ |
+| Role Group | Key Question | Examples |
 |---|---|---|
-| Metadata biểu diễn | Dữ liệu này được diễn giải thế nào? | `Content-Type`, `Content-Encoding`, `Content-Language` |
-| Kích thước/framing | Nội dung dài bao nhiêu, thông điệp kết thúc ở đâu? | `Content-Length`, `Transfer-Encoding` trong ngữ cảnh thích hợp |
-| Điều khiển một chặng kết nối | Bên nhận trực tiếp phải xử lý gì với chặng hiện tại? | `Connection`, các connection option của HTTP/1.1 |
-| Thương lượng | Bên nhận mong muốn loại biểu diễn nào? | `Accept`, `Accept-Encoding`, `Accept-Language` |
-| Định tuyến và ngữ cảnh request | Request hướng tới đâu, được gửi bởi ai? | `Host`, `Authorization` |
-| Cache và điều kiện | Có được lưu, dùng lại hoặc cập nhật dựa trên phiên bản nào? | `Cache-Control`, `Vary`, `ETag`, `If-Match` |
+| Representation metadata | How should this data be interpreted? | `Content-Type`, `Content-Encoding`, `Content-Language` |
+| Size/framing | How long is the content, and where does the message end? | `Content-Length`, `Transfer-Encoding` in appropriate contexts |
+| Single-hop connection control | What must the direct recipient handle for the current hop? | `Connection`, HTTP/1.1 connection options |
+| Negotiation | What representation does the recipient prefer? | `Accept`, `Accept-Encoding`, `Accept-Language` |
+| Routing and request context | Where is the request going, and who sent it? | `Host`, `Authorization` |
+| Caching and preconditions | Can it be stored, reused, or updated based on a version? | `Cache-Control`, `Vary`, `ETag`, `If-Match` |
 
-Bảng phân loại theo mục đích học, không khẳng định mỗi field chỉ có một tác dụng. `Content-Length` là ví dụ quan trọng: mô tả kích thước dữ liệu liên quan tới biểu diễn và còn tham gia framing trong HTTP/1.1.
+This classification is a learning aid, not a claim that each field has only one effect. `Content-Length` is a notable example: it describes content size tied to the representation and also participates in HTTP/1.1 framing.
 
-## 3. Nhận diện các field mô tả biểu diễn
+## 3. Identifying Representation-Describing Fields
 
-### 3.1. Content-Type: loại dữ liệu đang được mô tả
+### 3.1. Content-Type: Type of Data Being Described
 
 ~~~http
 Content-Type: application/json
 ~~~
 
-Field này mô tả media type của biểu diễn liên quan đến thông điệp. Nó không mô tả TCP, TLS hay cách chia chunk.
+This field describes the media type of the representation associated with the message. It does not describe TCP, TLS, or chunking.
 
-Nếu body là một đối tượng JSON thì `application/json` phù hợp với cú pháp đó, nhưng API vẫn cần schema để client hiểu field, kiểu dữ liệu và ý nghĩa nghiệp vụ. Media type không tự kiểm chứng dữ liệu tuân thủ schema.
+If a body is a JSON object, `application/json` matches that syntax, yet the API still needs a schema so clients understand fields, types, and business semantics. Media type alone does not validate schema conformance.
 
-Tham số như `charset` chỉ có ý nghĩa theo định nghĩa của media type tương ứng. Không suy ra rằng mọi media type đều xử lý tham số giống nhau.
+Parameters such as `charset` have meaning only as defined by the corresponding media type. Do not assume all media types handle parameters identically.
 
-### 3.2. Content-Encoding: phép biến đổi áp dụng lên biểu diễn
+### 3.2. Content-Encoding: Transformation Applied to the Representation
 
 ~~~http
 Content-Encoding: gzip
 ~~~
 
-Đây là thông tin về content coding đã áp dụng. Nếu gửi byte gzip, bên nhận cần xử lý lớp đó trước khi đưa dữ liệu cho JSON parser.
+This indicates the content coding applied. If gzip bytes are sent, the receiver must decode that layer before passing data to a JSON parser.
 
-Ba điều dễ nhầm:
+Three common mistakes:
 
-- Gzip trong `Content-Encoding` không biến media type JSON thành `application/gzip`.
-- TLS mã hóa đường truyền không đồng nghĩa phải có `Content-Encoding`.
-- Không thể giữ field này nếu dữ liệu gửi tiếp đã được giải nén mà không còn coding tương ứng.
+- Using gzip in `Content-Encoding` does not turn the JSON media type into `application/gzip`.
+- TLS encrypting the transport channel does not imply `Content-Encoding` should be present.
+- You cannot retain this field if the forwarded data has already been decompressed and no longer has that coding.
 
-Nếu nhiều content coding được áp dụng, thứ tự có ý nghĩa. Đừng sắp xếp danh sách như một tập giá trị không thứ tự.
+If multiple content codings are applied, their order matters. Never sort the list as an unordered set.
 
-### 3.3. Content-Language: ngôn ngữ hướng tới người nhận
+### 3.3. Content-Language: Intended Audience Language
 
 ~~~http
 Content-Language: vi
 ~~~
 
-Field này biểu đạt ngôn ngữ hướng tới đối tượng tiếp nhận biểu diễn. Nó không phải bảng mã ký tự. Một tài liệu tiếng Việt có thể dùng UTF-8; “tiếng Việt” và “UTF-8” trả lời hai câu hỏi khác nhau.
+This field expresses the intended language for the representation's audience. It is not a character encoding. A Vietnamese document can use UTF-8; "Vietnamese" and "UTF-8" answer two separate questions.
 
-Với JSON chỉ chứa mã định danh và số, có thể không cần khai báo ngôn ngữ. Không gắn `Content-Language` chỉ vì server đang chạy tại Việt Nam.
+For JSON containing only identifiers and numbers, declaring a language may be unnecessary. Do not attach `Content-Language` solely because the server happens to run in Vietnam.
 
-### 3.4. Content-Location và các metadata liên quan
+### 3.4. Content-Location and Related Metadata
 
-`Content-Location` liên hệ biểu diễn với một URI theo ngữ nghĩa của field đó; không đồng nhất nó với `Location` dùng trong các ngữ cảnh như tạo tài nguyên hoặc chuyển hướng.
+`Content-Location` associates a representation with a URI according to that field's semantics; do not equate it with `Location` used for resource creation or redirects.
 
-`ETag` và `Last-Modified` là validator liên quan tới biểu diễn được chọn. Chúng hỗ trợ điều kiện và tái xác thực, không mô tả trạng thái socket.
+`ETag` and `Last-Modified` are validators associated with the selected representation. They support preconditions and revalidation, not socket state.
 
-Cần biết đủ vai trò để phân loại, nhưng khi triển khai phải đọc định nghĩa riêng của từng field. Tiền tố `Content-` hoặc việc field xuất hiện trong response không thay thế được định nghĩa ngữ nghĩa.
+You need enough understanding of roles to classify fields, yet during implementation you must read each field's specific definition. A `Content-` prefix or appearing in a response does not substitute for reading the semantic specification.
 
-## 4. Đọc một response hoàn chỉnh
+## 4. Reading a Complete Response
 
-Giả sử tài nguyên kiểm tra `/checks/chk-42` có response sau:
+Suppose diagnostic resource `/checks/chk-42` returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -132,36 +132,36 @@ Connection: close
 {"ok":true}
 ~~~
 
-Ở ví dụ này, body gồm đúng 11 byte ASCII của `{"ok":true}`, không tính một ký tự xuống dòng bổ sung sau dấu `}`.
+In this example, the body consists of the exact 11 ASCII bytes of `{"ok":true}`, without a trailing newline after `}`.
 
-| Thành phần | Ý nghĩa | Có mô tả nội dung JSON không? |
+| Component | Meaning | Does It Describe the JSON Content? |
 |---|---|---|
-| `200 OK` | Kết quả xử lý theo ngữ nghĩa HTTP | Không trực tiếp mô tả định dạng |
-| `Content-Type` | Body được diễn giải là JSON | Có |
-| `Content-Length: 11` | Kích thước content; ở đây cũng hỗ trợ framing HTTP/1.1 | Mô tả độ dài, không phải schema |
-| `Cache-Control: no-store` | Chính sách lưu trữ trong cache | Không phải điều khiển đóng/mở kết nối |
-| `Connection: close` | Không tiếp tục sử dụng kết nối HTTP/1.1 này sau response | Không |
-| `{"ok":true}` | Nội dung ứng dụng | Chính là dữ liệu |
+| `200 OK` | Processing outcome per HTTP semantics | Does not directly describe format |
+| `Content-Type` | Body is interpreted as JSON | Yes |
+| `Content-Length: 11` | Content size; here also supports HTTP/1.1 framing | Describes length, not schema |
+| `Cache-Control: no-store` | Cache storage policy | Does not control opening/closing connections |
+| `Connection: close` | Do not reuse this HTTP/1.1 connection after the response | No |
+| `{"ok":true}` | Application content | Is the data itself |
 
-Đóng kết nối không biến một response thành lỗi nghiệp vụ. Tương tự, body JSON hợp lệ không chứng minh thông điệp HTTP đã được framing đúng.
+Closing the connection does not turn a response into a business error. Likewise, a valid JSON body does not prove the HTTP message was framed correctly.
 
-## 5. Content-Encoding và Transfer-Encoding khác nhau thế nào?
+## 5. How Do Content-Encoding and Transfer-Encoding Differ?
 
-### 5.1. Một bên mô tả biểu diễn, một bên mô tả cách truyền thông điệp
+### 5.1. One Describes the Representation, the Other Describes Message Transfer
 
-| Tiêu chí | Content-Encoding | Transfer-Encoding |
+| Criterion | Content-Encoding | Transfer-Encoding |
 |---|---|---|
-| Câu hỏi | Những coding nào đã áp dụng lên biểu diễn? | Những transfer coding nào đang dùng cho thông điệp HTTP/1.1 này? |
-| Ví dụ quen thuộc | `gzip` | `chunked` |
-| Phạm vi cần quan tâm | Bên giải thích biểu diễn phải biết coding thực tế | Bên xử lý chặng truyền phải giải được coding của thông điệp |
-| Khi proxy chỉ đổi framing | Có thể giữ nếu byte biểu diễn không đổi | Được xử lý và tạo lại theo chặng gửi tiếp |
-| HTTP/2, HTTP/3 | Vẫn có thể dùng cho nội dung | Không chuyển tiếp `Transfer-Encoding: chunked` sang các phiên bản này |
+| Question | Which codings were applied to the representation? | Which transfer codings are used for this HTTP/1.1 message? |
+| Familiar example | `gzip` | `chunked` |
+| Scope that must know | Whoever interprets the representation must know the actual coding | Whoever handles the transfer hop must decode the message coding |
+| When a proxy only changes framing | Can be kept if representation bytes are unchanged | Processed and regenerated for the outgoing hop |
+| HTTP/2, HTTP/3 | Still usable for content | Must not forward `Transfer-Encoding: chunked` to these versions |
 
-Transfer coding thuộc thông điệp thay vì biểu diễn. Chunked chia nội dung thành các chunk kèm kích thước để truyền và nhận biết kết thúc. [RFC 9112 về transfer coding và chunked](https://www.rfc-editor.org/rfc/rfc9112.html#section-7).
+Transfer coding belongs to the message rather than the representation. Chunked splits content into sized chunks for transmission and end-of-message detection. [RFC 9112 on transfer coding and chunked](https://www.rfc-editor.org/rfc/rfc9112.html#section-7).
 
-Không suy ra vai trò chỉ từ tên thuật toán: việc một coding nén được sử dụng ở đâu phụ thuộc field và lớp giao thức đang mô tả nó.
+Do not infer a field's role solely from an algorithm name: where a compression coding applies depends on the field and protocol layer declaring it.
 
-### 5.2. Ví dụ chunked không nén JSON
+### 5.2. Example: Chunked Does Not Compress JSON
 
 ~~~http
 HTTP/1.1 200 OK
@@ -174,19 +174,19 @@ B
 
 ~~~
 
-Đây là cách trình bày văn bản để học; đường truyền HTTP/1.1 dùng CRLF tại các vị trí cú pháp tương ứng. `B` là số hex của 11, và chunk-data có 11 byte. Dòng kích thước cùng dấu kết thúc chunk không phải một phần của JSON.
+This is a textual presentation for learning; the HTTP/1.1 wire uses CRLF at the syntactic positions. `B` is hex for 11, and chunk-data has 11 bytes. The size lines and chunk terminator are not part of the JSON.
 
-Sau khi HTTP parser giải chunked, lớp ứng dụng nhận content:
+After the HTTP parser strips chunked framing, the application layer receives the content:
 
 ~~~json
 {"ok":true}
 ~~~
 
-Chunked không có nghĩa là gzip và không làm JSON tự được nén. Một JSON parser bình thường không nên nhận nguyên dòng `B` và `0` của framing.
+Chunked does not mean gzip and does not compress JSON. An ordinary JSON parser should never receive the raw `B` and `0` framing lines.
 
-### 5.3. Có thể vừa nén biểu diễn vừa dùng chunked
+### 5.3. Representation Compression and Chunked Can Be Combined
 
-Một response HTTP/1.1 có thể có:
+An HTTP/1.1 response can have:
 
 ~~~http
 Content-Type: application/json
@@ -194,41 +194,41 @@ Content-Encoding: gzip
 Transfer-Encoding: chunked
 ~~~
 
-Đoạn trên chỉ minh họa header, không phải message hoàn chỉnh. Luồng xử lý khái niệm:
+The snippet only illustrates headers, not a complete message. Conceptual processing flow:
 
 ~~~text
-Phía gửi:
-Dữ liệu ứng dụng
-    -> serialize thành JSON
-    -> mã hóa ký tự thành byte
-    -> nén gzip cho biểu diễn
-    -> đóng khung HTTP/1.1 bằng chunked
-    -> truyền trên kết nối
+Sender:
+Application data
+    -> serialize to JSON
+    -> encode characters into bytes
+    -> gzip-compress the representation
+    -> frame HTTP/1.1 with chunked
+    -> transmit over connection
 
-Phía nhận:
-Nhận byte
-    -> HTTP parser giải framing/chunked
-    -> thu được content đã nén
-    -> giải Content-Encoding
-    -> giải mã ký tự và parse JSON
-    -> xử lý dữ liệu nghiệp vụ
+Receiver:
+Receive bytes
+    -> HTTP parser strips framing/chunked
+    -> obtain compressed content
+    -> decode Content-Encoding
+    -> decode characters and parse JSON
+    -> process business data
 ~~~
 
-Nếu thư viện HTTP đã tự giải nén, lớp ứng dụng không nên giải lần thứ hai. Cần kiểm tra dữ liệu và header mà lớp thư viện thực sự đưa cho mình, vì chúng có thể là dạng đã được xử lý.
+If your HTTP library already decompresses automatically, the application layer must not decompress a second time. Inspect the actual data and headers your library hands you, as they may already be processed.
 
-### 5.4. Nén header không phải nén body
+### 5.4. Header Compression Is Not Body Compression
 
-HTTP/2 dùng HPACK cho field section; HTTP/3 dùng QPACK. Những cơ chế này khác với gzip của nội dung và không được quảng bá bằng `Content-Encoding: gzip`. [RFC 9113 về nén field](https://www.rfc-editor.org/rfc/rfc9113.html#section-4.3), [RFC 9114 về QPACK](https://www.rfc-editor.org/rfc/rfc9114.html#section-4.2.1).
+HTTP/2 uses HPACK for field sections; HTTP/3 uses QPACK. These differ from content gzip and are not advertised via `Content-Encoding: gzip`. [RFC 9113 on field compression](https://www.rfc-editor.org/rfc/rfc9113.html#section-4.3), [RFC 9114 on QPACK](https://www.rfc-editor.org/rfc/rfc9114.html#section-4.2.1).
 
-Có thể đồng thời có nén header, nén body và mã hóa đường truyền. Khi gỡ lỗi, phải biết mình đang quan sát lớp nào.
+Header compression, body compression, and transport encryption can all occur simultaneously. When debugging, know which layer you are inspecting.
 
-## 6. Content-Length là trường hợp cần đọc theo ngữ cảnh
+## 6. Content-Length Requires Contextual Reading
 
-### 6.1. Đếm byte, không đếm ký tự Java
+### 6.1. Count Bytes, Not Java Characters
 
-`Content-Length` dùng đơn vị octet, thường hiểu là byte 8 bit. Đếm số ký tự của chuỗi có thể sai khi có tiếng Việt hoặc ký tự ngoài ASCII.
+`Content-Length` is measured in octets, commonly understood as 8-bit bytes. Counting characters of a string fails when Vietnamese or other non-ASCII characters are present.
 
-Ví dụ Java minh họa:
+Illustrative Java example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -236,19 +236,19 @@ import java.nio.charset.StandardCharsets;
 String json = "{\"message\":\"Đã tạo\"}";
 byte[] utf8Content = json.getBytes(StandardCharsets.UTF_8);
 
-System.out.println(json.length());        // Đơn vị UTF-16 của String
-System.out.println(utf8Content.length);   // Số byte đã mã hóa UTF-8
+System.out.println(json.length());        // UTF-16 code units of String
+System.out.println(utf8Content.length);   // UTF-8 encoded byte count
 ~~~
 
-Đây là minh họa tính kích thước, không phải một HTTP handler hoàn chỉnh. Nếu serializer tạo ra byte khác, chẳng hạn thêm khoảng trắng hoặc escape Unicode, phải tính trên byte thật mà serializer xuất ra.
+This illustrates size calculation, not a complete HTTP handler. If your serializer produces different bytes—such as extra whitespace or Unicode escapes—count the exact bytes output by the serializer.
 
-Nếu còn nén gzip sau đó, độ dài JSON UTF-8 chưa nén cũng chưa phải kích thước content đã nén.
+If gzip compression happens afterward, the uncompressed UTF-8 JSON length is not the encoded content size either.
 
-### 6.2. Độ dài không bao gồm mọi byte trên mạng
+### 6.2. Length Excludes Other Network Bytes
 
-Khi truyền content đã nén, độ dài content liên quan tới byte ở dạng đã áp dụng content coding. Không cộng kích thước header HTTP, cú pháp chunked, frame, TLS record hay IP packet vào `Content-Length`.
+When transmitting compressed content, content length refers to the bytes after content coding is applied. Do not add HTTP header size, chunked syntax, frames, TLS records, or IP packets into `Content-Length`.
 
-Ví dụ tính byte gzip bằng Java:
+Example computing gzip bytes in Java:
 
 ~~~java
 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -258,15 +258,15 @@ try (GZIPOutputStream gzip = new GZIPOutputStream(buffer)) {
 byte[] gzipContent = buffer.toByteArray();
 ~~~
 
-Đoạn mã dùng các lớp trong `java.io` và `java.util.zip`. Nếu chọn gửi chính `gzipContent` làm content cùng `Content-Encoding: gzip`, kích thước liên quan là `gzipContent.length`, trước framing. Không sao chép độ dài đó sang một đường gửi mà framework tiếp tục biến đổi dữ liệu.
+This snippet uses classes in `java.io` and `java.util.zip`. If you choose to send `gzipContent` itself as content with `Content-Encoding: gzip`, the relevant size is `gzipContent.length`, prior to framing. Do not copy that length onto a send path where the framework transforms the data further.
 
-Trong triển khai thông thường, hãy để tầng HTTP tính framing và kích thước từ dữ liệu cuối cùng mà nó gửi.
+In normal implementations, let the HTTP layer compute framing and size from the final bytes it transmits.
 
-### 6.3. HEAD và 304 có thể có Content-Length nhưng không có body
+### 6.3. HEAD and 304 Can Carry Content-Length Without a Body
 
-Với `HEAD`, response không mang content như một lần `GET`; nếu có `Content-Length`, giá trị phải tương ứng với content của lần GET tương ứng. Với `304`, nếu gửi field này thì nó phải phản ánh độ dài của response `200` tương ứng, không phải số byte body đi kèm 304. `204` không được gửi `Content-Length`, kể cả giá trị 0. [RFC 9110, mục 8.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6).
+For `HEAD`, the response carries no content as a `GET` would; if `Content-Length` is present, its value must match the content of the corresponding GET. For `304`, if sent, it must reflect the length of the corresponding `200` response—not bytes attached to 304. `204` must not carry `Content-Length`, even with value 0. [RFC 9110, Section 8.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6).
 
-Ví dụ phản hồi HEAD cho cùng biểu diễn 11 byte:
+Example HEAD response for the same 11-byte representation:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -275,65 +275,65 @@ Content-Length: 11
 
 ~~~
 
-Không thêm 11 byte JSON sau phần header này. Nếu chỉ nhìn `Content-Length` mà bỏ qua phương thức, parser tự viết có thể chờ dữ liệu không bao giờ tới.
+Do not append 11 JSON bytes after these headers. If a custom parser looks only at `Content-Length` and ignores the method, it can wait forever for data that never arrives.
 
-### 6.4. Không tự kết hợp Content-Length với Transfer-Encoding
+### 6.4. Never Combine Content-Length with Transfer-Encoding
 
-Khi gửi message HTTP/1.1 có `Transfer-Encoding`, không gửi thêm `Content-Length`. Hai cách diễn giải ranh giới không thống nhất qua các thành phần trung gian có thể dẫn tới lỗi phân tách thông điệp. [RFC 9112, mục 6.2–6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.2).
+When sending an HTTP/1.1 message with `Transfer-Encoding`, do not also send `Content-Length`. Disagreement over message boundaries across intermediaries can lead to message-splitting vulnerabilities or framing errors. [RFC 9112, Sections 6.2–6.3](https://www.rfc-editor.org/rfc/rfc9112.html#section-6.2).
 
-Không sửa lỗi bằng cách “giữ cả hai cho chắc”. Hãy để HTTP server hoặc proxy xử lý theo quy tắc phiên bản giao thức, đồng thời chặn hoặc xử lý message không hợp lệ tại đúng tầng.
+Do not try to fix issues by "keeping both just in case." Let the HTTP server or proxy follow version framing rules, while rejecting or handling invalid messages at the proper layer.
 
-## 7. Metadata của kết nối và phạm vi hop-by-hop
+## 7. Connection Metadata and Hop-by-Hop Scope
 
-### 7.1. Connection nói về chặng hiện tại
+### 7.1. Connection Speaks About the Current Hop
 
-Trong HTTP/1.1:
+In HTTP/1.1:
 
 ~~~http
 Connection: close
 ~~~
 
-Thông tin này điều khiển việc sử dụng lại kết nối hiện tại. Nó không nói tài nguyên đã bị xóa, người dùng đã đăng xuất hay mọi kết nối trong hệ thống phải đóng.
+This controls reuse of the current connection. It does not mean the resource was deleted, the user logged out, or every connection in the system must close.
 
-HTTP/1.1 hỗ trợ kết nối bền vững theo mặc định theo các quy tắc của giao thức. Không bắt buộc gắn `Connection: keep-alive` vào mọi response để API hoạt động. Keep-alive của HTTP cũng khác cơ chế kiểm tra sống ở TCP và khác trạng thái phiên ứng dụng.
+HTTP/1.1 supports persistent connections by default per protocol rules. You do not need to add `Connection: keep-alive` to every response for an API to work. HTTP keep-alive also differs from TCP keep-alive probes and application session state.
 
-### 7.2. Connection có thể chỉ định field cần xử lý cục bộ
+### 7.2. Connection Can Name Fields Restricted to the Current Hop
 
-Ví dụ dành cho HTTP/1.1:
+HTTP/1.1 example:
 
 ~~~http
 Connection: close, X-Hop-Debug
 X-Hop-Debug: upstream-socket-17
 ~~~
 
-`X-Hop-Debug` là field tự đặt cho ví dụ. Tên field có trong danh sách connection option cho biết nó chỉ phục vụ chặng hiện tại. Không phải tiền tố `X-` làm field trở thành hop-by-hop.
+`X-Hop-Debug` is a custom field for this example. Naming a field in the connection-option list indicates it applies only to the current hop. An `X-` prefix does not by itself make a field hop-by-hop.
 
-Intermediary cần phân tích `Connection`, loại bỏ field được chỉ định cho chặng nhận và xử lý `Connection` trước khi gửi tiếp. Nó còn phải xử lý các field có ngữ nghĩa cục bộ đã biết, không chỉ dựa vào một danh sách tên cố định. [RFC 9110, mục 7.6.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1).
+Intermediaries must parse `Connection`, strip fields designated for the incoming hop, and handle `Connection` before forwarding. They must also handle fields with known hop-local semantics rather than relying solely on a hardcoded list. [RFC 9110, Section 7.6.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.1).
 
-Chỉ xóa dòng `Connection` nhưng giữ nguyên `X-Hop-Debug` là chưa giải quyết yêu cầu của ví dụ.
+Removing only the `Connection` line while forwarding `X-Hop-Debug` fails the requirement in this example.
 
-### 7.3. Những field thường gặp ở ranh giới chặng
+### 7.3. Fields Commonly Seen at Hop Boundaries
 
-| Field | Vai trò cần nhớ |
+| Field | Role to Remember |
 |---|---|
-| `Connection` | Connection option của HTTP/1.1 |
-| `Keep-Alive` | Thông tin liên quan giữ kết nối trong các cơ chế tương ứng, không phải thời hạn dữ liệu |
-| `Transfer-Encoding` | Transfer coding của message HTTP/1.1 |
-| `TE` | Khả năng tiếp nhận transfer coding/trailer theo phiên bản và quy tắc tương ứng |
-| `Upgrade` | Cơ chế chuyển giao thức trên kết nối trong ngữ cảnh được hỗ trợ |
-| `Proxy-Connection` | Field không chuẩn xuất hiện ở một số triển khai cũ; không dùng làm hợp đồng API |
+| `Connection` | HTTP/1.1 connection options |
+| `Keep-Alive` | Connection-retention parameters in applicable mechanisms, not data lifetime |
+| `Transfer-Encoding` | Transfer coding of an HTTP/1.1 message |
+| `TE` | Willingness to accept transfer codings/trailers per version and rules |
+| `Upgrade` | Protocol upgrade mechanism on a connection where supported |
+| `Proxy-Connection` | Non-standard field seen in legacy implementations; do not rely on it in API contracts |
 
-Đây không phải chỉ dẫn để controller tự sinh đủ các field trên. Đặc biệt, HTTP/2 và HTTP/3 không cho phép mang nguyên bộ field điều khiển kết nối của HTTP/1.1 sang.
+This is not guidance for controllers to emit all these fields manually. In particular, HTTP/2 and HTTP/3 forbid carrying over HTTP/1.1 connection-control fields.
 
-### 7.4. End-to-end không đồng nghĩa byte header bất biến
+### 7.4. End-to-End Does Not Mean Byte-for-Byte Immutable Headers
 
-Một field không phải hop-by-hop vẫn có thể được thêm, thay đổi hoặc bỏ theo ngữ nghĩa và vai trò hợp lệ của intermediary. Ví dụ, nếu gateway biến đổi nội dung thì các metadata mô tả nội dung phải được điều chỉnh tương ứng.
+A non-hop-by-hop field can still be added, modified, or removed according to field semantics and an intermediary's legitimate role. For instance, if a gateway transforms content, metadata describing that content must be updated to match.
 
-Không dùng hai quy tắc cực đoan “copy mọi header” hoặc “xóa mọi header server không hiểu”. Hạ tầng cần áp dụng định nghĩa field, phiên bản HTTP và chính sách tin cậy.
+Avoid both extremes: "copy every header" and "strip every unknown header." Infrastructure must apply field definitions, HTTP version rules, and trust policies.
 
-## 8. Theo dõi response qua gateway
+## 8. Tracing a Response Through a Gateway
 
-### 8.1. Dịch vụ gửi HTTP/1.1
+### 8.1. Service Sends HTTP/1.1
 
 ~~~http
 HTTP/1.1 200 OK
@@ -345,11 +345,11 @@ X-Hop-Debug: upstream-socket-17
 {"ok":true}
 ~~~
 
-Gateway nhận đủ content, kết thúc chặng upstream theo quy tắc kết nối. Giả sử nó không biến đổi nội dung và phía client đang dùng HTTP/2.
+The gateway reads the full content and closes the upstream hop per connection rules. Suppose it leaves content unchanged and the client uses HTTP/2.
 
-### 8.2. Gateway dựng response HTTP/2
+### 8.2. Gateway Constructs an HTTP/2 Response
 
-Dạng hiển thị đã giải mã field có thể là:
+The decoded field display can look like:
 
 ~~~text
 :status: 200
@@ -357,173 +357,173 @@ content-type: application/json
 content-length: 11
 ~~~
 
-Content `{"ok":true}` được mang trong DATA frame của stream tương ứng. Đây là bản hiển thị để học, không phải một response HTTP/2 có status line dạng văn bản.
+The content `{"ok":true}` travels in DATA frames on the corresponding stream. This is a study representation, not an HTTP/2 response with a textual status line.
 
-Gateway không mang `Connection`, `X-Hop-Debug` từ ví dụ sang chặng HTTP/2. Nó có thể giữ `Content-Type` và độ dài vì content không đổi. Đóng kết nối upstream không bắt buộc đóng kết nối HTTP/2 với client.
+The gateway omits `Connection` and `X-Hop-Debug` from the HTTP/2 hop. It can preserve `Content-Type` and length because content is unchanged. Closing the upstream connection does not force closing the client's HTTP/2 connection.
 
-### 8.3. Nếu gateway giải nén hoặc sửa nội dung
+### 8.3. If the Gateway Decompresses or Modifies Content
 
-Giả sử dịch vụ gửi gzip nhưng gateway quyết định giải nén trước khi trả client. Khi đó phải xem lại:
+Suppose the service sends gzip, yet the gateway decides to decompress before replying to the client. Then you must reconsider:
 
-- `Content-Encoding`: có còn coding nào thực sự áp dụng không?
-- `Content-Length`: giá trị cũ còn đúng với content mới không?
-- Validator: có còn đại diện đúng cho biểu diễn mới, đặc biệt nếu dùng strong ETag?
-- Các metadata phụ thuộc nội dung và chính sách biến đổi/cache: có còn phù hợp không?
+- `Content-Encoding`: does any coding still actually apply?
+- `Content-Length`: does the old value still match the new content?
+- Validators: do they still accurately represent the new representation, especially strong ETags?
+- Other content-dependent metadata and transformation/caching policies: are they still valid?
 
-Một gateway không được tự ý biến đổi mọi response. Cần tuân thủ chính sách của response và cấu hình xử lý. Nếu nó biến đổi hợp lệ, metadata phải nhất quán với dữ liệu thực gửi, thay vì sao chép cơ học từ upstream.
+A gateway must not arbitrarily alter every response. It must respect response policies and processing configuration. When it performs a valid transformation, metadata must stay consistent with the bytes actually sent instead of being copied blindly from upstream.
 
-## 9. HTTP/1.1, HTTP/2 và HTTP/3
+## 9. HTTP/1.1, HTTP/2, and HTTP/3
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Dạng truyền message | Cú pháp dòng và body theo framing của HTTP/1.1 | Frame trên stream | Frame trên stream QUIC |
-| Chunked transfer coding | Có cơ chế chunked | Không dùng | Không dùng |
-| Content-Encoding cho nội dung | Có thể dùng | Có thể dùng | Có thể dùng |
-| Connection và các field connection-specific kiểu HTTP/1.1 | Xử lý theo định nghĩa field | Không được mang vào message | Không được mang vào field section |
-| Content-Length | Có thể tham gia framing | Không thay thế framing bằng frame/stream | Không thay thế framing bằng frame/stream |
+| Message transport form | Line syntax and body per HTTP/1.1 framing | Frames on streams | Frames on QUIC streams |
+| Chunked transfer coding | Supports chunked | Not used | Not used |
+| Content-Encoding for content | Usable | Usable | Usable |
+| Connection and HTTP/1.1 connection-specific fields | Handled per field definition | Forbidden in messages | Forbidden in field sections |
+| Content-Length | Can participate in framing | Does not replace frame/stream framing | Does not replace frame/stream framing |
 
-HTTP/2 cấm các field connection-specific như `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding` và `Upgrade`. Ngoại lệ là `TE` trong request với giá trị chỉ là `trailers`. HTTP/3 cũng quy định loại bỏ thông tin connection-specific và có ngoại lệ tương ứng cho `TE: trailers`. [RFC 9113, mục 8.2.2](https://www.rfc-editor.org/rfc/rfc9113.html#section-8.2.2), [RFC 9114, mục 4.2](https://www.rfc-editor.org/rfc/rfc9114.html#section-4.2).
+HTTP/2 forbids connection-specific fields such as `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding`, and `Upgrade`; messages containing them are malformed. An exception exists for requests containing `TE` with the sole value `trailers`. HTTP/3 likewise requires stripping connection-specific fields with the matching `TE: trailers` exception. [RFC 9113, Section 8.2.2](https://www.rfc-editor.org/rfc/rfc9113.html#section-8.2.2), [RFC 9114, Section 4.2](https://www.rfc-editor.org/rfc/rfc9114.html#section-4.2).
 
-`Content-Length` vẫn có thể xuất hiện trong HTTP/2 và HTTP/3. Khi message có content, giá trị phải nhất quán với content thực được truyền; sự tồn tại của frame không biến một độ dài sai thành hợp lệ. Các response không có content phải tiếp tục được đọc theo ngữ nghĩa riêng, chẳng hạn HEAD.
+`Content-Length` can still appear in HTTP/2 and HTTP/3. When a message has content, the value must match the actual transmitted content; frames do not make an incorrect length valid. Responses without content must still be read per their own semantics, such as HEAD.
 
-Không nhầm `TE` với `Transfer-Encoding`. Cũng không kết luận mọi field liên quan trailer đều là thông tin kết nối: vị trí truyền một field và ngữ nghĩa của field là hai vấn đề cần kiểm tra riêng.
+Do not confuse `TE` with `Transfer-Encoding`. Nor should you conclude every trailer-related field is connection metadata: where a field is carried and what it means are two separate checks.
 
-## 10. Những field không nên bị phân loại nhầm
+## 10. Fields That Should Not Be Misclassified
 
-### 10.1. Accept khác Content-Type
+### 10.1. Accept Differs from Content-Type
 
 ~~~http
 Accept: application/json
 Content-Type: application/xml
 ~~~
 
-Hai field này có thể cùng xuất hiện trong một request có body: bên gửi muốn nhận JSON nhưng body đang gửi là XML, nếu hợp đồng endpoint cho phép.
+Both fields can appear together in a request with a body: the sender wants JSON back while sending an XML body, if the endpoint contract permits it.
 
-Tương tự, `Accept-Encoding: gzip` biểu đạt khả năng hoặc lựa chọn liên quan tới coding được chấp nhận; `Content-Encoding: gzip` mô tả coding đã áp dụng lên biểu diễn liên quan. Không dùng `Accept-Encoding` để khẳng định request body đang nén.
+Similarly, `Accept-Encoding: gzip` expresses client capability or preference for accepted codings; `Content-Encoding: gzip` describes the coding already applied to the associated representation. Do not use `Accept-Encoding` to claim the request body is compressed.
 
-### 10.2. Host và authority phục vụ định tuyến
+### 10.2. Host and Authority Serve Routing
 
-`Host` trong HTTP/1.1 và thông tin authority trong các phiên bản tương ứng giúp xác định đích request. Chúng không nói dữ liệu là JSON hay gzip.
+`Host` in HTTP/1.1 and authority in corresponding versions identify the request target. They do not state whether payload data is JSON or gzip.
 
-Khi gateway chuyển tiếp sang hệ thống khác, xử lý đích và authority thuộc trách nhiệm định tuyến có kiểm soát. Không giữ hoặc sửa cơ học chỉ vì field đó không phải metadata biểu diễn.
+When a gateway forwards to another system, handling target and authority is a controlled routing responsibility. Do not blindly keep or alter them merely because the field is not representation metadata.
 
-### 10.3. Authorization và Cookie không phải mô tả biểu diễn
+### 10.3. Authorization and Cookie Do Not Describe Representations
 
-Các field xác thực hoặc phiên mang ngữ cảnh người gọi. Không phân loại chúng là metadata kết nối chỉ vì chúng nằm trong header.
+Authentication or session fields carry caller context. Do not classify them as connection metadata simply because they reside in headers.
 
-Quyền đọc một tài nguyên phải được kiểm tra theo danh tính và chính sách. Việc được phép giữ lại hay chuyển tiếp thông tin xác thực còn phụ thuộc ranh giới tin cậy; “không phải hop-by-hop” không phải giấy phép chuyển credential tới mọi host.
+Permission to read a resource must be checked against identity and policy. Whether credentials may be retained or forwarded also depends on trust boundaries; "not hop-by-hop" is not permission to forward credentials to arbitrary hosts.
 
-### 10.4. Cache-Control, Vary và ETag không điều khiển socket
+### 10.4. Cache-Control, Vary, and ETag Do Not Control Sockets
 
-Chúng liên quan tới lưu trữ, lựa chọn biểu diễn và kiểm tra điều kiện. Nếu một URI có nhiều dạng nội dung hoặc coding, chiến lược cache và validator phải phù hợp với các biến thể đó.
+They govern storage, representation selection, and conditional validation. If a URI has multiple content formats or codings, cache and validator strategies must account for those variants.
 
-Không dùng thời gian sống của cache làm thời gian giữ kết nối. Một biểu diễn có thể còn tươi trong cache dù kết nối tạo ra response đã đóng từ lâu.
+Do not use cache lifetime as connection keep-alive duration. A representation can remain fresh in cache long after the connection that delivered it was closed.
 
-### 10.5. Thông tin TLS không tự có thẩm quyền chỉ vì được đưa vào header
+### 10.5. TLS Details Are Not Authoritative Simply Because They Appear in Headers
 
-TLS có các thuộc tính kết nối riêng. Header như `X-Forwarded-Proto` do một proxy thêm chỉ đáng tin theo cấu hình và ranh giới hạ tầng đã xác định.
+TLS has its own connection properties. A header like `X-Forwarded-Proto` added by a proxy is only trustworthy under defined infrastructure configuration and trust boundaries.
 
-Ứng dụng không nên xem mọi giá trị forwarded header do bên ngoài gửi là bằng chứng request gốc dùng HTTPS. Điều này khác với việc đọc `Content-Type` để biết cách parse content.
+Applications must not treat every externally supplied forwarded header as proof the original request used HTTPS. That differs from reading `Content-Type` to learn how to parse content.
 
-## 11. Phân chia trách nhiệm trong Java/Spring
+## 11. Separation of Responsibilities in Java/Spring
 
-Một cách tổ chức phù hợp:
+An appropriate breakdown:
 
 ~~~text
-Nghiệp vụ:
-    Tạo kết quả miền, kiểm tra quyền và quy tắc nghiệp vụ.
+Business logic:
+    Produce domain outcomes, enforce permissions and business rules.
 
 HTTP adapter/controller:
-    Chọn mã trạng thái, DTO, media type và các header có ý nghĩa API.
+    Select status codes, DTOs, media types, and API-meaningful headers.
 
 Serializer/content-coding layer:
-    Tạo byte, áp dụng coding được cấu hình và giữ metadata nhất quán.
+    Produce bytes, apply configured codings, and keep metadata consistent.
 
-HTTP server/connector và proxy:
-    Xử lý framing, phiên bản giao thức, stream và vòng đời kết nối.
+HTTP server/connector and proxy:
+    Handle framing, protocol version, streams, and connection lifecycles.
 ~~~
 
-Đây là phân chia trách nhiệm khái niệm; tên lớp thực tế phụ thuộc nền tảng. Nén có thể được thực hiện ở ứng dụng, server hoặc gateway, nên phải biết thành phần nào là nguồn có thẩm quyền.
+This is a conceptual division of responsibilities; actual class names depend on the platform. Compression may happen in the application, server, or gateway, so you must know which component is authoritative.
 
-Những quy tắc thực hành:
+Practical rules:
 
-- Không đặt `Content-Length` bằng `String.length()`.
-- Không thêm `Transfer-Encoding: chunked` vào controller rồi giả định connector nào cũng hỗ trợ cách đó.
-- Không ép `Connection: keep-alive` vào mọi response, đặc biệt khi gateway có thể phục vụ HTTP/2 hoặc HTTP/3.
-- Khi xử lý proxy, dùng thành phần HTTP có chức năng chuyển tiếp phù hợp; không biến một bản copy map header thành proxy hoàn chỉnh.
-- Khi client tự giải nén, xác định rõ byte và header mà API client trả ra cho lớp gọi.
-- Đặc tả hợp đồng dữ liệu bằng schema và quy tắc API; không bắt client phụ thuộc framing của một chặng nội bộ.
+- Never set `Content-Length` using `String.length()`.
+- Never manually add `Transfer-Encoding: chunked` in a controller assuming every connector supports it that way.
+- Never force `Connection: keep-alive` on every response, especially when a gateway may serve HTTP/2 or HTTP/3.
+- When implementing a proxy, use a proper HTTP forwarding component; do not turn a naive header-map copy into a proxy.
+- When a client handles decompression itself, clearly define which bytes and headers the client API exposes to callers.
+- Specify data contracts with schemas and API rules; do not couple clients to internal-hop framing.
 
-OpenAPI có thể mô tả media type, schema và response header có ý nghĩa với client. Chi tiết framing hoặc giữ kết nối của một tuyến hạ tầng không nên trở thành yêu cầu nghiệp vụ mà mọi client phải tự triển khai.
+OpenAPI can document media types, schemas, and API-meaningful response headers. Framing or connection-retention details of an infrastructure hop should never become business requirements every client must implement manually.
 
-## 12. Gỡ lỗi bằng câu hỏi theo lớp
+## 12. Debugging with Layered Questions
 
-Khi gặp lỗi, kiểm tra từ lớp truyền lên lớp dữ liệu:
+When errors occur, inspect from the transport layer upward to the data layer:
 
-1. Request/response dùng phiên bản HTTP nào ở từng chặng?
-2. Message được parser xác định kết thúc bằng cơ chế nào?
-3. Content đã nhận đủ chưa, có bị biến đổi hay giải mã ở thư viện không?
-4. Content coding được khai báo có khớp byte đang nhận không?
-5. Byte sau giải coding có đúng media type và cách mã hóa ký tự không?
-6. Dữ liệu đã parse có tuân thủ schema và nghiệp vụ không?
+1. Which HTTP version did the request/response use on each hop?
+2. Which mechanism did the parser use to determine message end?
+3. Was the full content received, and did any library transform or decode it?
+4. Does the declared content coding match the received bytes?
+5. Do the bytes after coding-decoding match the declared media type and character encoding?
+6. Does the parsed data conform to the schema and business rules?
 
-Ví dụ ánh xạ triệu chứng:
+Example symptom mapping:
 
-| Triệu chứng | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to Check |
 |---|---|
-| JSON parser thấy dòng kích thước chunk | Tầng ứng dụng đang nhận framing thô hoặc pipeline xử lý sai |
-| Gzip decoder báo dữ liệu không đúng định dạng | Body đã giải nén nhưng còn khai báo gzip, hoặc dữ liệu bị cắt/hỏng |
-| Client chờ mãi sau phản hồi HEAD | Đang suy body chỉ từ Content-Length, bỏ qua phương thức |
-| Response lỗi khi bật HTTP/2 | Có thể còn field connection-specific từ đường HTTP/1.1 |
-| Body bị cắt hoặc có byte dư ở message kế tiếp | Content-Length/framing hoặc biến đổi nội dung không nhất quán |
-| Chữ tiếng Việt lỗi nhưng framing đúng | Kiểm tra mã hóa ký tự, serializer và quy trình decode |
-| Cache trả nhầm biến thể | Kiểm tra thương lượng, Vary, khóa cache và metadata tương ứng |
+| JSON parser sees chunk-size lines | Application layer is receiving raw framing or pipeline is misconfigured |
+| Gzip decoder reports invalid format | Body was already decompressed yet still declares gzip, or data is truncated/corrupted |
+| Client hangs after HEAD response | Inferring body solely from Content-Length while ignoring method |
+| Response fails when enabling HTTP/2 | Connection-specific fields from an HTTP/1.1 path may still be present |
+| Truncated body or leftover bytes in next message | Inconsistent Content-Length/framing or content transformation |
+| Accented characters garbled despite valid framing | Check character encoding, serializer, and decoding steps |
+| Cache serves wrong variant | Check negotiation, Vary, cache keys, and corresponding metadata |
 
-Đây là giả thuyết để điều tra, không phải kết luận từ một triệu chứng. Nên đối chiếu log ở từng điểm và xác định log chứa byte trên đường truyền hay dữ liệu đã được thư viện xử lý. Tránh ghi credential hoặc nội dung nhạy cảm chỉ để xem header.
+These are hypotheses to investigate, not conclusions from a single symptom. Compare logs at each observation point and check whether logs capture wire bytes or library-processed data. Avoid logging credentials or sensitive payloads merely to inspect headers.
 
-## 13. Bài tập tình huống
+## 13. Case Studies
 
-### Tình huống A: gateway giải nén nhưng giữ nguyên header
+### Case A: Gateway Decompresses but Keeps the Original Header
 
-Dịch vụ trả `Content-Encoding: gzip`. Gateway giải nén thành JSON rõ rồi gửi tiếp cùng header và độ dài cũ.
+The service returns `Content-Encoding: gzip`. The gateway decompresses to plain JSON and forwards it with the old header and length.
 
-**Phân tích:** Metadata không còn khớp content. Bên nhận có thể giải nén sai hoặc xác định độ dài sai. Cần xác định chính sách biến đổi, cập nhật metadata liên quan và để tầng HTTP dựng framing phù hợp với byte thực gửi.
+**Analysis:** Metadata no longer matches content. Downstream receivers may attempt invalid decompression or misread length. Define the transformation policy, update related metadata, and let the HTTP layer generate framing matching actual outgoing bytes.
 
-### Tình huống B: copy response HTTP/1.1 sang HTTP/2
+### Case B: Copying an HTTP/1.1 Response into HTTP/2
 
-Một bộ chuyển tiếp sao chép `Connection: close`, `Transfer-Encoding: chunked` và các field khác vào response HTTP/2.
+A forwarder copies `Connection: close`, `Transfer-Encoding: chunked`, and other fields into an HTTP/2 response.
 
-**Phân tích:** Nó đã mang điều khiển của chặng cũ sang giao thức không cho phép chúng. Bộ chuyển tiếp cần xử lý framing phía nhận, giữ ngữ nghĩa nội dung phù hợp rồi dựng message mới theo HTTP/2.
+**Analysis:** It carried hop-specific controls from the old hop into a protocol that forbids them. The forwarder must process incoming framing, preserve relevant content semantics, and construct a new message per HTTP/2 rules.
 
-### Tình huống C: tính độ dài theo ký tự
+### Case C: Computing Length from Characters
 
-Một endpoint có dữ liệu tiếng Việt lấy `json.length()` đặt vào `Content-Length`, trong khi serializer gửi UTF-8.
+An endpoint with Vietnamese data sets `Content-Length` using `json.length()`, while the serializer sends UTF-8.
 
-**Phân tích:** Số đơn vị UTF-16 không bằng số byte UTF-8. Nếu còn nén hoặc sửa dữ liệu sau đó, sai lệch có thể thêm. Tính trên byte cuối cùng ở đúng tầng hoặc giao cho HTTP runtime xử lý.
+**Analysis:** UTF-16 code unit count does not equal UTF-8 byte count. If compression or modification occurs later, the mismatch grows. Measure the final bytes at the proper layer or let the HTTP runtime handle it.
 
-### Tình huống D: xóa Connection nhưng không xóa field được chỉ định
+### Case D: Stripping Connection Without Stripping Listed Fields
 
-Message HTTP/1.1 có `Connection: X-Hop-Debug`. Proxy xóa riêng `Connection` rồi gửi tiếp `X-Hop-Debug`.
+An HTTP/1.1 message contains `Connection: X-Hop-Debug`. The proxy strips `Connection` alone and forwards `X-Hop-Debug`.
 
-**Phân tích:** Proxy chưa xử lý đầy đủ connection option. Cần đọc danh sách trước khi xóa và xử lý field tương ứng. Không thể chỉ dựa vào một danh sách hop-by-hop cố định.
+**Analysis:** The proxy failed to handle connection options completely. It must read the option list before removing `Connection` and strip the listed fields too. A static hop-by-hop list alone is insufficient.
 
-### Tình huống E: GET có body, HEAD không có body
+### Case E: GET Has a Body, HEAD Has No Body
 
-GET trả JSON 11 byte. HEAD tương ứng trả `Content-Length: 11` và không gửi JSON.
+GET returns 11 bytes of JSON. The corresponding HEAD returns `Content-Length: 11` and sends no JSON.
 
-**Phân tích:** Đây có thể là hành vi đúng. Metadata của HEAD mô tả biểu diễn GET tương ứng; không được bắt server gửi body chỉ để khớp cách hiểu giản lược về độ dài.
+**Analysis:** This can be valid behavior. HEAD metadata describes the corresponding GET representation; do not force the server to send a body merely to match a naive interpretation of length.
 
-## 14. Checklist vận dụng
+## 14. Practical Checklist
 
-- [ ] Đã xác định field mô tả biểu diễn, điều khiển request hay phục vụ từng chặng.
-- [ ] Không coi tất cả HTTP header là metadata của kết nối.
-- [ ] Content-Type và Content-Encoding khớp dữ liệu thực tế.
-- [ ] Content-Length được hiểu theo byte và ngữ nghĩa phương thức/mã trạng thái.
-- [ ] Không gửi đồng thời Content-Length và Transfer-Encoding trong message HTTP/1.1.
-- [ ] Proxy xử lý cả Connection và field được connection option chỉ định.
-- [ ] Chuyển đổi phiên bản HTTP không mang theo field bị cấm.
-- [ ] Biến đổi nội dung đi kèm cập nhật metadata liên quan.
-- [ ] Nghiệp vụ và schema không phụ thuộc cách chia chunk hoặc vòng đời socket.
-- [ ] Log và công cụ kiểm thử phân biệt dữ liệu trên đường truyền với dữ liệu đã decode.
+- [ ] Identified whether a field describes representation, request control, or a single hop.
+- [ ] Avoided treating all HTTP headers as connection metadata.
+- [ ] Content-Type and Content-Encoding match actual payload bytes.
+- [ ] Content-Length is understood in bytes alongside method/status semantics.
+- [ ] Never sent both Content-Length and Transfer-Encoding in an HTTP/1.1 message.
+- [ ] Proxies process both Connection and fields named by connection options.
+- [ ] HTTP version translation drops forbidden connection-specific fields.
+- [ ] Content transformations update all related metadata.
+- [ ] Business logic and schemas do not depend on chunking or socket lifecycles.
+- [ ] Logs and test tools distinguish wire data from decoded data.
 
-Khi đọc một field, hãy hỏi nó mô tả điều gì và có phạm vi hiệu lực ở đâu. Cách đọc đó giúp giữ đúng ý nghĩa biểu diễn khi dữ liệu đi qua nhiều thành phần, đồng thời để mỗi chặng HTTP lựa chọn cơ chế truyền phù hợp.
+When reading a field, ask what it describes and where its scope applies. That mindset preserves representation semantics across multiple components while allowing each HTTP hop to select the right transport mechanism.

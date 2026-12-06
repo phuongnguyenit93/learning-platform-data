@@ -1,142 +1,142 @@
-# Bộ nhớ swap và các điều kiện hỗ trợ của môi trường chạy
+# Swap Memory and Runtime Environment Support Requirements
 
-Một container có thể chạy ổn định khi rảnh nhưng tăng đột biến mức sử dụng bộ nhớ lúc nhận nhiều request, xử lý ảnh hoặc đọc dữ liệu lớn. Để giảm rủi ro ảnh hưởng cả Docker host, Docker Engine có những giới hạn tài nguyên như `--memory` và `--memory-swap`. Tuy nhiên, **swap không phải RAM bổ sung có tốc độ tương đương**, và việc khai báo một giới hạn swap không có nghĩa kernel, VM hoặc môi trường chạy thực sự hỗ trợ và áp dụng nó.
+A container can run steadily while idle yet experience sharp memory spikes when handling heavy traffic, image processing, or large data reads. To reduce the risk of impacting the entire Docker host, Docker Engine provides resource constraints such as `--memory` and `--memory-swap`. However, **swap is not additional RAM of equivalent speed**, and declaring a swap limit does not guarantee that the kernel, VM, or runtime environment actually supports and enforces it.
 
-Điểm dễ nhầm nhất là tên tham số: **`--memory-swap` của Docker biểu diễn *tổng* giới hạn RAM và swap**, không phải chỉ dung lượng swap. Thực tế container sử dụng được bao nhiêu swap còn phụ thuộc Linux cgroups, swap/accounting được bật trên máy chạy Docker daemon, dung lượng swap khả dụng và giới hạn từ các cgroup cha.
+The most common pitfall is the parameter name itself: **Docker's `--memory-swap` represents the *combined* RAM and swap limit**, not swap size alone. How much swap a container can actually use also depends on Linux cgroups, whether swap/accounting is enabled on the machine running the Docker daemon, available swap capacity, and constraints from ancestor cgroups.
 
-Bài thuộc chương **Giới hạn tài nguyên** trong module Docker. Người học sẽ nắm mô hình RAM–swap, tính đúng các tổ hợp cấu hình, kiểm tra khả năng hỗ trợ trên Linux, Docker Desktop và WSL 2, theo dõi số liệu, dùng Compose và nhận biết tình huống OOM hoặc suy giảm độ trễ.
+This lesson belongs to the **Resource Limits** chapter of the Docker module. Learners will master the RAM–swap model, correctly compute configuration combinations, verify support across Linux, Docker Desktop, and WSL 2, monitor metrics, configure Compose, and recognize OOM or latency-degradation scenarios.
 
-> **Phạm vi thực hành:** Ví dụ sử dụng Linux container với Docker Engine/Docker Desktop và image `busybox:1.36`, không cố tình gây OOM hoặc sửa kernel/bootloader. Lệnh shell tại máy gọi Docker viết theo Bash; trên PowerShell cần điều chỉnh. Các container bài lab có tiền tố `swap-lab-`.
+> **Lab Scope:** Examples use Linux containers with Docker Engine/Docker Desktop and the `busybox:1.36` image, without intentionally triggering OOM or modifying the kernel/bootloader. Host shell commands are written for Bash; adjust as needed for PowerShell. Lab containers are prefixed with `swap-lab-`.
 
-## 1. Ba khái niệm phải phân biệt
+## 1. Three Concepts You Must Distinguish
 
-**RAM** là bộ nhớ vật lý (hoặc bộ nhớ được VM cấp) mà ứng dụng dùng trong thời gian chạy. Khi thiếu RAM, Linux có thể thu hồi page cache và trong điều kiện thích hợp chuyển một số trang bộ nhớ ẩn danh (*anonymous memory pages*) sang **swap**.
+**RAM** is physical memory (or memory allocated to a VM) used by an application at runtime. When RAM runs low, Linux can reclaim page cache and, under suitable conditions, move some anonymous memory pages (*anonymous memory pages*) to **swap**.
 
-**Swap** là cơ chế giúp kernel giải phóng một phần RAM bằng cách lưu trạng thái trang bộ nhớ ở nơi khác như swap partition/file hoặc cơ chế swap được host cung cấp. Dữ liệu phải được đưa trở lại RAM khi tiến trình cần truy cập, dẫn đến chi phí I/O và độ trễ. **Swap không mở rộng hiệu năng tính toán hoặc bảo đảm ứng dụng tránh OOM.**
+**Swap** is a mechanism allowing the kernel to free a portion of RAM by storing memory page state elsewhere, such as a swap partition/file or host-provided swap backing. Data must be paged back into RAM when a process accesses it, incurring I/O cost and latency. **Swap does not expand compute throughput or guarantee an application avoids OOM.**
 
-**Memory cgroup** là cơ chế kernel theo dõi và giới hạn mức sử dụng tài nguyên của một nhóm process, được Docker Engine/runtime áp dụng cho container. Các giới hạn của container không thể vượt qua những ràng buộc chặt hơn từ kernel, cgroup cha, VM hoặc lượng tài nguyên còn khả dụng của host.
+**Memory cgroup** is a kernel mechanism for tracking and limiting resource usage of a process group, applied to containers by Docker Engine/runtime. Container limits cannot override stricter constraints imposed by the kernel, parent cgroups, VM, or available host resources.
 
 ```mermaid
 flowchart TD
-    REQ["Application allocations<br/>trong container"] --> MEM["RAM của workload<br/>chịu giới hạn --memory"]
-    MEM -->|"Có áp lực bộ nhớ"| K["Linux memory reclaim"]
-    K -->|"Thu hồi page cache"| RECLAIM["Giải phóng RAM"]
-    K -->|"Được phép + có swap"| SWAP["Swap của host/VM<br/>chịu giới hạn swap"]
-    K -->|"Không reclaim đủ / không thể swap"| OOM["Allocation failure hoặc OOM killer"]
-    SWAP -->|"Trang được truy cập lại"| MEM
-    SWAP -.-> COST["Tăng latency, block I/O,<br/>nguy cơ thrashing"]
+    REQ["Application allocations<br/>inside container"] --> MEM["Workload RAM<br/>constrained by --memory"]
+    MEM -->|"Memory pressure"| K["Linux memory reclaim"]
+    K -->|"Reclaim page cache"| RECLAIM["Free RAM"]
+    K -->|"Allowed + swap available"| SWAP["Host/VM swap<br/>subject to swap limit"]
+    K -->|"Insufficient reclaim / cannot swap"| OOM["Allocation failure or OOM killer"]
+    SWAP -->|"Page accessed again"| MEM
+    SWAP -.-> COST["Higher latency, block I/O,<br/>risk of thrashing"]
 ```
 
-Một số tình huống cần nhớ:
+Key scenarios to keep in mind:
 
-- Container có thể dùng swap dù nó chỉ xuất hiện dưới dạng **một tiến trình** trong Docker; kernel quản lý các page của tiến trình đó theo cgroup.
-- File-backed cache, anonymous pages, tmpfs/shmem và các dạng memory accounting **không hoàn toàn tương đương** nhau. Đừng dựa vào một cột `MEM USAGE` để suy chính xác số byte swap.
-- Container có giới hạn RAM rõ ràng vẫn có thể bị OOM nếu không reclaim/swap đủ hoặc không có swap được kernel chấp nhận.
-- Nếu **host không có swap** hoặc kernel không hỗ trợ giới hạn swap, khai báo `--memory-swap` không tự tạo swap file và không bảo đảm tăng khả năng chịu tải.
+- A container can use swap even if it appears as **a single process** in Docker; the kernel manages that process's pages per cgroup.
+- File-backed cache, anonymous pages, tmpfs/shmem, and other memory accounting categories **are not all equivalent**. Do not rely on a single `MEM USAGE` column to deduce exact swap bytes.
+- A container with an explicit RAM limit can still hit OOM if reclaim/swap is insufficient or kernel-disallowed.
+- If the **host has no swap** or the kernel lacks swap limit support, specifying `--memory-swap` does not create a swap file and does not guarantee higher load tolerance.
 
-## 2. Ý nghĩa các tùy chọn Docker về bộ nhớ
+## 2. Meaning of Docker Memory Options
 
-| Tùy chọn | Ý nghĩa | Điều cần tránh |
-| --- | --- | --- |
-| `--memory` / `-m` | Giới hạn cứng đối với phần memory được kernel hạch toán cho container; nhận đơn vị `b`, `k`, `m`, `g` | Không coi là lượng RAM được đặt trước hoặc RAM luôn được bảo đảm |
-| `--memory-swap` | Khi có `--memory`, đặt giới hạn **tổng RAM + swap** trong giao diện Docker | Không hiểu `--memory-swap=512m` là “thêm 512m swap” |
-| `--memory-swappiness` | Điều chỉnh mức độ kernel có xu hướng swap anonymous pages trong phạm vi cgroup nếu môi trường hỗ trợ | Không nhầm với *dung lượng* swap được phép |
-| `--memory-reservation` | Ngưỡng mềm để tác động đến reclaim khi host bị áp lực bộ nhớ | Không thay thế hard limit `--memory` |
-| `--oom-kill-disable` | Điều chỉnh hành vi OOM killer trong một số trường hợp | Không dùng như “biện pháp chống OOM”; có thể làm host không ổn định |
-| `docker stats` | Theo dõi memory, CPU, network và I/O | Cột memory không phải biểu đồ swap usage trực tiếp |
+| Option | Meaning | What to Avoid |
+|---|---|---|
+| `--memory` / `-m` | Hard limit on memory accounted by the kernel for the container; accepts `b`, `k`, `m`, `g` | Do not treat as pre-reserved or guaranteed RAM |
+| `--memory-swap` | When paired with `--memory`, sets the **combined RAM + swap** limit in Docker's interface | Do not read `--memory-swap=512m` as "512m of extra swap" |
+| `--memory-swappiness` | Tunes kernel tendency to swap anonymous pages within the cgroup where supported | Do not confuse with the *amount* of allowed swap |
+| `--memory-reservation` | Soft threshold influencing reclaim when the host is under memory pressure | Does not replace the `--memory` hard limit |
+| `--oom-kill-disable` | Alters OOM killer behavior in certain cases | Do not use as an "anti-OOM measure"; can destabilize the host |
+| `docker stats` | Monitors memory, CPU, network, and I/O | Memory column is not a direct swap-usage chart |
 
-Docker yêu cầu giá trị `--memory` dương và không nhỏ hơn giới hạn tối thiểu mà Docker Engine chấp nhận (tài liệu Docker hiện nêu **6m**). Đơn vị viết `256m` và `512m` trong các ví dụ được chọn để dễ tính tỷ lệ.
+Docker requires `--memory` to be positive and no smaller than the minimum accepted by Docker Engine (current Docker docs state **6m**). Units like `256m` and `512m` are chosen in examples for easy arithmetic.
 
-**Phân biệt hard limit và soft limit:** `--memory-reservation=128m` không làm container chỉ được cấp 128 MiB; dưới điều kiện thích hợp, container vẫn có thể dùng cao hơn cho đến giới hạn cứng hoặc áp lực khác. Swap chỉ có ý nghĩa khi kernel quyết định có thể swap những trang phù hợp và nơi lưu swap tồn tại.
+**Distinguishing hard and soft limits:** `--memory-reservation=128m` does not cap the container at 128 MiB; under suitable conditions, the container can use more up to its hard limit or other pressures. Swap only applies when the kernel decides eligible pages can be swapped and backing storage exists.
 
-## 3. Công thức của --memory-swap và các trường hợp quan trọng
+## 3. The `--memory-swap` Formula and Key Cases
 
-Đặt:
+Let:
 
-- `M`: giá trị `--memory`.
-- `S`: giá trị dương của `--memory-swap` nếu đã khai báo.
+- `M`: the `--memory` value.
+- `S`: the positive `--memory-swap` value when declared.
 
-Khi `S` là số dương hợp lệ, **giới hạn swap lý thuyết theo Docker = S − M**, còn tổng RAM + swap giới hạn ở `S`. Đây là giới hạn cấu hình, **không phải lời hứa host có đủ swap để container sử dụng**.
+When `S` is a valid positive value, **Docker's theoretical swap allowance = S − M**, while combined RAM + swap is capped at `S`. This is a configured limit, **not a promise that the host has that much swap available for the container**.
 
 ```text
-Giới hạn RAM             : M
-Giới hạn RAM + swap      : S
-Phần swap tối đa cấu hình: S - M    (khi S là số dương >= M)
+RAM limit                : M
+RAM + swap limit         : S
+Max configured swap share: S - M    (when S is positive >= M)
 ```
 
-| `--memory` | `--memory-swap` | Hiểu theo Docker | Phần swap cấu hình |
-| --- | --- | --- | --- |
-| Không đặt | Không đặt | Không có giới hạn memory riêng theo cặp tùy chọn này | Theo host/cgroup cha |
-| `256m` | **Không đặt** | Mặc định tổng RAM + swap có thể tới `512m` nếu host hỗ trợ swap | Có thể tới `256m` |
-| `256m` | `256m` | Tổng bằng giới hạn RAM | **0**: chặn swap cho container |
-| `256m` | `512m` | Tổng RAM + swap tối đa `512m` | Tối đa `256m` |
-| `256m` | `768m` | Tổng RAM + swap tối đa `768m` | Tối đa `512m` |
-| `256m` | `-1` | Giới hạn RAM vẫn là `256m`, swap không bị Docker chặn bởi tổng hạn mức | Tới mức host/cgroup cha thực tế cho phép |
-| `256m` | `0` | Docker **bỏ qua giá trị 0**, coi như không đặt | Áp dụng mặc định khi có `--memory` |
-| Không đặt | Một số dương | Không phải cấu hình hợp lệ/được định nghĩa đầy đủ cho giới hạn tổng | **Phải đặt --memory trước** |
+| `--memory` | `--memory-swap` | Docker Interpretation | Configured Swap Portion |
+|---|---|---|---|
+| Unset | Unset | No container-specific memory limit via these flags | Follows host/parent cgroup |
+| `256m` | **Unset** | Default combined RAM + swap may reach `512m` if host supports swap | Up to `256m` |
+| `256m` | `256m` | Total equals RAM limit | **0**: blocks swap for the container |
+| `256m` | `512m` | Combined RAM + swap max `512m` | Up to `256m` |
+| `256m` | `768m` | Combined RAM + swap max `768m` | Up to `512m` |
+| `256m` | `-1` | RAM limit remains `256m`, swap is not capped by this combined limit | Up to what host/parent cgroup allows |
+| `256m` | `0` | Docker **ignores 0**, treating it as unset | Applies default when `--memory` is set |
+| Unset | Positive number | Not a valid/fully defined combined limit configuration | **Must set `--memory` first** |
 
-**Cảnh báo quan trọng:** `--memory-swap=0` **không có nghĩa vô hiệu hóa swap**. Để yêu cầu không sử dụng swap, hãy đặt **cùng một giới hạn dương** cho `--memory` và `--memory-swap` (với kernel/runtime hỗ trợ). Tương tự, `--memory-swap=-1` **không có nghĩa RAM không giới hạn**: RAM vẫn chịu `--memory`, chỉ swap được phép nhiều hơn trong giới hạn tài nguyên thực tế.
+**Critical warning:** `--memory-swap=0` **does not disable swap**. To request disabling swap, set the **same positive limit** for both `--memory` and `--memory-swap` (with kernel/runtime support). Similarly, `--memory-swap=-1` **does not mean unlimited RAM**: RAM remains constrained by `--memory`, only swap is permitted more broadly within real resource limits.
 
-### 3.1. Ba ví dụ ngắn
+### 3.1. Three Short Examples
 
 ```bash
-# A. Không sử dụng swap: RAM tối đa 256m, tổng RAM+swap cũng 256m.
+# A. No swap: max 256m RAM, combined RAM+swap also 256m.
 docker run --rm --memory=256m --memory-swap=256m \
   busybox:1.36 echo no-container-swap
 
-# B. Cho phép phần swap tối đa 256m nếu host có swap và hỗ trợ.
+# B. Allow up to 256m swap if host has swap and supports it.
 docker run --rm --memory=256m --memory-swap=512m \
   busybox:1.36 echo swap-allowed
 
-# C. Không tự quyết giới hạn swap từ host, chỉ ràng buộc RAM.
+# C. Let host policy govern swap, constrain only RAM.
 docker run --rm --memory=256m --memory-swap=-1 \
   busybox:1.36 echo host-swap-policy
 ```
 
-Các lệnh trên **không tạo áp lực bộ nhớ**, nên dòng output chỉ xác nhận container có thể được tạo/chạy với tùy chọn đã khai báo. Chúng **không chứng minh kernel thực sự swap trang**, cũng không tự chứng minh mọi giới hạn đã được thực thi nếu Docker cảnh báo về khả năng hỗ trợ.
+These commands **do not create memory pressure**, so the output only confirms the container could be created/run with those flags. They **do not prove the kernel actually swaps pages**, nor do they prove every limit is enforced if Docker emits support warnings.
 
-### 3.2. Vì sao 256m + 512m không phải 768m?
+### 3.2. Why Is `256m` + `512m` Not `768m`?
 
-Giả sử đặt `--memory=256m --memory-swap=512m`. Docker coi `512m` là **tổng**, nên phần swap thêm chỉ là `512m - 256m = 256m`. Một container có thể không dùng hết RAM, vẫn swap một số trang theo quyết định của kernel; giới hạn này là ràng buộc tổng/swap, không phải chỉ áp dụng “sau khi dùng hết đúng 256m RAM”.
+Suppose you specify `--memory=256m --memory-swap=512m`. Docker treats `512m` as the **total**, so the additional swap allowance is only `512m - 256m = 256m`. A container does not have to exhaust all of its RAM before the kernel may swap some pages; this limit constrains the combined/swap budget, not merely "what happens after consuming exactly 256m of RAM."
 
-## 4. Điều kiện hỗ trợ quyết định cấu hình có hiệu lực hay không
+## 4. Support Requirements Determine Whether Configuration Takes Effect
 
-Giới hạn swap của Docker là yêu cầu gửi xuống Linux container runtime và **memory controller của kernel**, không phải một bộ nhớ ảo do Docker tự cấp riêng. Trước khi thiết kế một chính sách cần swap, phải kiểm tra **đúng Docker daemon đang chạy container**.
+Docker swap limits are requests passed down to the Linux container runtime and the **kernel's memory controller**, not virtual memory created directly by Docker. Before designing a swap-dependent policy, verify **the exact Docker daemon running the containers**.
 
-| Điều kiện | Nếu thiếu hoặc khác kỳ vọng |
-| --- | --- |
-| Linux kernel có memory cgroup và swap control/accounting phù hợp | Docker có thể cảnh báo **No swap limit support**, không áp dụng đầy đủ giới hạn |
-| Host hoặc Linux VM có swap khả dụng | Dù cho phép swap bằng CLI, thực tế không có nơi để swap trang |
-| Cgroup hierarchy và parent limits không chặn swap | Container có thể bị giới hạn thấp hơn tham số bạn đặt |
-| Docker daemon, container runtime và kernel hỗ trợ option tương ứng | Có thể xảy ra cảnh báo, lỗi hoặc khác biệt khi dùng `--memory-swappiness` |
-| Host còn đủ disk/memory, I/O không bị nghẽn | Swap nặng có thể làm độ trễ tăng rất lớn, dù chưa OOM |
-| Quyền cấu hình Docker daemon/rootless/user namespace phù hợp | Một số cgroup controller không được ủy quyền hoặc không có tác dụng như mong đợi |
-| Môi trường chạy Linux container | Hướng dẫn cgroup Linux không tự áp dụng cho Windows containers |
+| Condition | If Missing or Different Than Expected |
+|---|---|
+| Linux kernel with memory cgroup and swap control/accounting | Docker may warn **No swap limit support** and not fully enforce limits |
+| Host or Linux VM has available swap | Even if CLI permits swap, there is nowhere to page out data |
+| Cgroup hierarchy and parent limits do not block swap | Container may face lower limits than your flags specify |
+| Docker daemon, container runtime, and kernel support the option | Warnings, errors, or behavioral differences may occur with `--memory-swappiness` |
+| Host has enough disk/memory and unblocked I/O | Heavy swap can spike latency severely, even without OOM |
+| Proper daemon/rootless/user namespace permissions | Some cgroup controllers may not be delegated or take effect as expected |
+| Linux container environment | Linux cgroup instructions do not automatically apply to Windows containers |
 
-### 4.1. Kiểm tra Docker daemon, cgroup và cảnh báo
+### 4.1. Checking Docker Daemon, Cgroups, and Warnings
 
 ```bash
 docker version
 docker context show
 docker info
 
-# Trên Linux/Bash, lọc thông tin đáng quan tâm nếu cần.
+# On Linux/Bash, filter relevant lines if needed.
 docker info 2>&1 | grep -Ei 'cgroup|swap|rootless|warning'
 ```
 
-Trong `docker info`, chú ý phiên bản cgroup, cgroup driver, security/rootless và cảnh báo dạng `WARNING: No swap limit support`. **Đừng kết luận chắc chắn có swap** chỉ vì không xuất hiện warning: cũng phải xác minh host có swap và kernel đang dùng các controller phù hợp.
+In `docker info`, inspect the cgroup version, cgroup driver, security/rootless status, and warnings such as `WARNING: No swap limit support`. **Do not assume swap definitely works** just because no warning appears: also verify the host actually has swap and the kernel has appropriate controllers active.
 
-Để lấy version cgroup qua Docker API:
+To fetch cgroup version via the Docker API:
 
 ```bash
 docker info --format 'CgroupVersion={{.CgroupVersion}} CgroupDriver={{.CgroupDriver}}'
 ```
 
-Nếu Docker CLI kết nối daemon từ xa, các thông tin trên mô tả **daemon từ xa**, không nhất thiết là kernel và swap trên laptop đang chạy CLI. Với Docker Desktop, daemon chạy bên trong Linux VM/WSL backend; phải xét tài nguyên của lớp VM đó.
+If the Docker CLI targets a remote daemon, the output describes the **remote daemon**, not necessarily the kernel and swap on the laptop running the CLI. With Docker Desktop, the daemon runs inside a Linux VM/WSL backend; evaluate that VM layer's resources.
 
-### 4.2. Kiểm tra swap của host/VM
+### 4.2. Checking Host/VM Swap
 
-Trên máy Linux chạy Docker daemon (không phải container bất kỳ):
+On the Linux machine running the Docker daemon (not an arbitrary container):
 
 ```bash
 free -h
@@ -144,30 +144,30 @@ cat /proc/swaps
 swapon --show
 ```
 
-Nếu container chạy trong Docker Desktop/WSL VM, lệnh `free` ở terminal của host macOS hoặc Windows **không phản ánh trực tiếp** giới hạn swap mà Linux kernel của Docker daemon thấy. Cần xem cấu hình VM/WSL và số liệu phía daemon.
+If containers run inside a Docker Desktop/WSL VM, running `free` on the macOS or Windows host terminal **does not directly reflect** the swap space seen by the Docker daemon's Linux kernel. Check VM/WSL configuration and daemon-side metrics.
 
-**Không thay đổi swapfile, cgroup kernel parameters hoặc bootloader ngay trong bài lab.** Nếu thấy cảnh báo hỗ trợ, ghi nhận hệ điều hành, kernel, Docker/cgroup version và chuyển cho người quản trị môi trường. Đổi tham số GRUB/WSL hoặc bật swap trên máy dùng chung cần đánh giá rủi ro và áp dụng quy trình vận hành riêng.
+**Do not alter swapfiles, cgroup kernel parameters, or the bootloader during this lab.** If you see support warnings, record the OS, kernel, and Docker/cgroup versions and escalate to the environment administrator. Changing GRUB/WSL parameters or enabling swap on a shared machine requires risk evaluation and standard operational procedures.
 
-### 4.3. Cgroup v1 và cgroup v2 không có cùng tên file hoặc ý nghĩa
+### 4.3. Cgroup v1 and Cgroup v2 Differ in File Names and Meaning
 
-| Quan sát | Cgroup v1 | Cgroup v2 |
-| --- | --- | --- |
+| Observation | Cgroup v1 | Cgroup v2 |
+|---|---|---|
 | Memory hard limit | `memory.limit_in_bytes` | `memory.max` |
-| Giới hạn liên quan swap | `memory.memsw.limit_in_bytes` có thể thể hiện **RAM+swap** khi hỗ trợ | `memory.swap.max` giới hạn **chỉ swap** |
-| Mức memory đang dùng | `memory.usage_in_bytes` | `memory.current` |
-| Mức swap đang dùng | Phải diễn giải qua thống kê cgroup v1 phù hợp; không lấy nhầm một trường làm tổng/riêng | `memory.swap.current` |
-| Sự kiện OOM | Các counter/notification cgroup v1 | `memory.events` (bao gồm `oom`, `oom_kill`) |
-| Mức độ hỗ trợ | Phụ thuộc swap accounting và kernel configuration | Phụ thuộc memory/swap controller cùng ủy quyền cgroup |
+| Swap-related limit | `memory.memsw.limit_in_bytes` can show **RAM+swap** when supported | `memory.swap.max` limits **swap only** |
+| Current memory usage | `memory.usage_in_bytes` | `memory.current` |
+| Current swap usage | Must be interpreted via appropriate v1 stats; do not misread a single field as total vs. swap-only | `memory.swap.current` |
+| OOM events | Cgroup v1 counters/notifications | `memory.events` (including `oom`, `oom_kill`) |
+| Support level | Depends on swap accounting and kernel configuration | Depends on memory/swap controllers and cgroup delegation |
 
-**Rất quan trọng:** Với Docker `--memory=256m --memory-swap=512m`, trên cgroup v2 thường quan sát `memory.max=268435456` và `memory.swap.max=268435456` (256 MiB cho **riêng swap**). **Đừng báo lỗi cấu hình chỉ vì cgroup v2 hiển thị `memory.swap.max` khác 512 MiB**. Docker CLI dùng giới hạn tổng, kernel cgroup v2 dùng giới hạn swap tách riêng.
+**Very important:** With Docker `--memory=256m --memory-swap=512m`, on cgroup v2 you typically observe `memory.max=268435456` and `memory.swap.max=268435456` (256 MiB for **swap alone**). **Do not report a configuration bug just because cgroup v2 shows `memory.swap.max` different from 512 MiB.** The Docker CLI uses a combined limit, whereas cgroup v2 uses a separate swap limit.
 
-Các file pseudo-filesystem này có thể nằm ở đường dẫn khác nhau tùy cgroup namespace, chế độ runtime và kernel; không hardcode đường dẫn sâu bên dưới `/sys/fs/cgroup/docker/CONTAINER_ID` như một quy tắc chung.
+These pseudo-filesystem paths can vary depending on cgroup namespaces, runtime mode, and kernel; do not hardcode deep paths under `/sys/fs/cgroup/docker/CONTAINER_ID` as a universal rule.
 
-## 5. Bài lab an toàn: so sánh cấu hình mà không cố tình OOM
+## 5. Safe Lab: Comparing Configurations Without Forcing OOM
 
-Tạo ba container `busybox` đang chạy `sleep` để xem Docker HostConfig và cgroup. Chúng chỉ chiếm lượng bộ nhớ rất nhỏ, không cấp phát hàng trăm MiB.
+Create three `busybox` containers running `sleep` to inspect Docker `HostConfig` and cgroups. They consume negligible memory and do not allocate hundreds of MiB.
 
-### 5.1. Tạo container với ba chính sách swap
+### 5.1. Create Containers With Three Swap Policies
 
 ```bash
 docker run -d --name swap-lab-block \
@@ -183,9 +183,9 @@ docker run -d --name swap-lab-default \
   busybox:1.36 sleep 3600
 ```
 
-Nếu Docker báo kernel không hỗ trợ swap limit hoặc không tạo được container, **dừng tại bước đó** và đọc thông báo; không ép chạy lệnh gây áp lực bộ nhớ để cố chứng minh tính năng. Tránh dùng cùng tên với container khác đang tồn tại.
+If Docker reports that the kernel lacks swap limit support or fails to create a container, **stop at that step** and read the message; do not force memory-pressure commands to prove the feature. Avoid colliding with names of existing containers.
 
-### 5.2. Đọc đúng giá trị cấu hình đã gửi cho Engine
+### 5.2. Read the Configuration Sent to the Engine
 
 ```bash
 docker inspect --format \
@@ -201,11 +201,11 @@ docker inspect --format \
   swap-lab-default
 ```
 
-`.HostConfig.Memory` và `.HostConfig.MemorySwap` là các giá trị bytes/đặc biệt trong **cấu hình Docker của container**. Với `256m` và `512m`, giá trị bytes thường tương ứng `268435456` và `536870912`. Nếu `MemorySwap=0` ở trường hợp không chỉ định, đó có thể là **giá trị cấu hình “unset”**; **không suy ra container không được dùng swap**.
+`.HostConfig.Memory` and `.HostConfig.MemorySwap` are byte/sentinel values in the **container's Docker configuration**. For `256m` and `512m`, byte values typically correspond to `268435456` and `536870912`. If `MemorySwap=0` when unspecified, that can represent an **"unset" configuration value**; **do not infer that the container is barred from using swap**.
 
-### 5.3. Đọc giới hạn kernel (Linux cgroup v2)
+### 5.3. Read Kernel Limits (Linux Cgroup v2)
 
-Trên hệ thống có **cgroup v2**, có thể kiểm tra read-only các file tương ứng từ trong container:
+On systems using **cgroup v2**, you can inspect the corresponding files read-only from inside the containers:
 
 ```bash
 docker exec swap-lab-block sh -c \
@@ -218,47 +218,47 @@ docker exec swap-lab-default sh -c \
   'for f in memory.max memory.swap.max memory.current memory.swap.current; do if [ -r "/sys/fs/cgroup/$f" ]; then printf "%s=" "$f"; cat "/sys/fs/cgroup/$f"; fi; done'
 ```
 
-Khi cgroup v2 được áp dụng đầy đủ, giá trị `memory.swap.max` mong đợi tương ứng:
+When cgroup v2 is fully enforced, expected `memory.swap.max` values correspond to:
 
 | Container | `memory.max` | `memory.swap.max` |
-| --- | --- | --- |
-| `swap-lab-block` | Khoảng 256 MiB theo bytes | `0` |
-| `swap-lab-limited` | Khoảng 256 MiB | Khoảng 256 MiB (phần swap riêng) |
-| `swap-lab-default` | Khoảng 256 MiB | Thường khoảng 256 MiB theo mặc định Docker; cần kiểm tra hỗ trợ thật |
+|---|---|---|
+| `swap-lab-block` | Approx. 256 MiB in bytes | `0` |
+| `swap-lab-limited` | Approx. 256 MiB | Approx. 256 MiB (swap-only portion) |
+| `swap-lab-default` | Approx. 256 MiB | Typically approx. 256 MiB by Docker default; verify actual support |
 
-Đây là **kỳ vọng cấu hình**, không phải output đã đo trên máy của bạn. `memory.swap.current` nhiều khả năng là `0` vì workload `sleep` hầu như không dùng bộ nhớ. **Không bắt buộc phải thấy swap > 0 để xác minh Docker đã thiết lập giới hạn**.
+These are **configuration expectations**, not output measured on your machine. `memory.swap.current` will likely be `0` because the `sleep` workload uses almost no memory. **You do not need to see swap > 0 to verify that Docker set the limit.**
 
-Nếu các file trên không tồn tại, bạn có thể đang ở cgroup v1, namespace khác hoặc một runtime không hỗ trợ file đó. Xem `docker info` rồi chọn đường dẫn/metric phù hợp; **không tự coi “không có file” là “không có memory limit”**.
+If those files do not exist, you may be on cgroup v1, a different namespace, or a runtime without those files. Check `docker info` and select the appropriate path/metrics; **do not equate "file missing" with "no memory limit."**
 
-### 5.4. Quan sát mức dùng mà không gây áp lực
+### 5.4. Observe Usage Without Applying Pressure
 
 ```bash
 docker stats --no-stream swap-lab-block swap-lab-limited swap-lab-default
 
-# Trên cgroup v2, theo dõi sự kiện OOM của container tương ứng nếu file tồn tại.
+# On cgroup v2, check the container's OOM events if the file exists.
 docker exec swap-lab-limited sh -c \
   'if [ -r /sys/fs/cgroup/memory.events ]; then cat /sys/fs/cgroup/memory.events; fi'
 ```
 
-Lệnh `docker stats` là cách nhanh để xem memory, CPU và I/O. Tuy nhiên Docker CLI trên Linux có thể điều chỉnh cột memory để loại trừ một phần cache; nó **không hiển thị đầy đủ các chỉ số swap-in/swap-out, page fault hay memory pressure**. Muốn đánh giá swap thật sự, phải kết hợp số liệu cgroup, kernel/host và application latency.
+`docker stats` is a quick way to inspect memory, CPU, and I/O. However, the Linux Docker CLI may adjust the memory column to exclude part of cache; it **does not show full swap-in/swap-out rates, page faults, or memory pressure**. To evaluate actual swap behavior, combine cgroup, kernel/host, and application latency metrics.
 
-### 5.5. Dọn lab đúng phạm vi
+### 5.5. Scoped Lab Cleanup
 
 ```bash
 docker rm -f swap-lab-block swap-lab-limited swap-lab-default
 ```
 
-Nếu một container không được tạo do lỗi hỗ trợ kernel, Docker có thể báo tên không tồn tại khi dọn; chỉ xóa đối tượng của lab. Không dùng `docker system prune` để dọn các container này.
+If one container failed creation due to lack of kernel support, Docker may report it does not exist during cleanup; remove only the lab's objects. Do not use `docker system prune` to clean up these containers.
 
-## 6. --memory-swappiness: xu hướng swap khác hạn mức swap
+## 6. `--memory-swappiness`: Swap Tendency vs. Swap Allowance
 
-`--memory-swappiness` nhận giá trị từ `0` đến `100` khi môi trường hỗ trợ. Đây là **tuning policy** đối với anonymous pages, không phải lượng swap bổ sung:
+`--memory-swappiness` accepts values from `0` to `100` where supported. This is a **tuning policy** for anonymous pages, not additional swap capacity:
 
-- `0`: Docker mô tả là tắt anonymous page swapping trong phạm vi cgroup được hỗ trợ.
-- `100`: cho kernel mức độ sẵn sàng swap anonymous pages cao hơn theo chính sách tương ứng.
-- Không đặt: hành vi mặc định thường được kế thừa từ host/parent policy.
+- `0`: Docker describes this as disabling anonymous page swapping within the supported cgroup scope.
+- `100`: gives the kernel a higher willingness to swap anonymous pages per that policy.
+- Unset: default behavior is typically inherited from the host/parent policy.
 
-Ví dụ cú pháp:
+Syntax example:
 
 ```bash
 docker run --rm \
@@ -267,24 +267,24 @@ docker run --rm \
   busybox:1.36 echo configured
 ```
 
-**Đừng hiểu `swappiness=0` và `--memory-swap=256m` là cùng một chính sách.** Giá trị swappiness cố điều chỉnh xu hướng thay thế trang; giới hạn tổng bằng RAM là cách yêu cầu **không có swap budget** cho container. Một số chế độ cgroup v2, rootless và runtime có thể không hỗ trợ áp dụng tham số swappiness theo cách của cgroup v1; phải **kiểm tra cảnh báo/tính năng thực tế**, không chỉ đọc `docker inspect`.
+**Do not treat `swappiness=0` and `--memory-swap=256m` as the same policy.** Swappiness attempts to tune page replacement tendency; setting the combined limit equal to RAM requests **zero swap budget** for the container. Certain cgroup v2 modes, rootless setups, and runtimes may not apply swappiness the same way cgroup v1 did; **verify actual warnings/support**, not just `docker inspect`.
 
-### 6.1. Nên chọn swappiness bao nhiêu?
+### 6.1. What Swappiness Should You Pick?
 
-Không có một con số đúng cho mọi workload. Cache/build tasks có thể chấp nhận swap tốt hơn API cần độ trễ thấp; database có tuning/buffer cache riêng, đôi khi cần kiểm soát swap chặt để tránh truy cập đĩa bất ngờ. Mọi thay đổi nên dựa trên workload profile, memory pressure và p95/p99 latency, được thử nghiệm trước khi triển khai.
+There is no single right number for every workload. Cache/build tasks may tolerate swap better than low-latency APIs; databases have their own buffer-cache tuning and often require strict swap control to avoid sudden disk hits. Every choice should be based on workload profile, memory pressure, and p95/p99 latency, tested before rollout.
 
-**Không tự chọn `100` chỉ để tránh OOM**: nhiều trang bị swap có thể làm hiệu năng sụp giảm (thrashing) dù container không bị kill. Tăng RAM hoặc tối ưu memory footprint thường là giải pháp tốt hơn khi workload liên tục vượt bộ nhớ được cấp.
+**Never blindly pick `100` just to avoid OOM**: heavy swapping can collapse performance (thrashing) even if the container is not killed. Increasing RAM or reducing the memory footprint is usually the better fix when a workload consistently exceeds allocated memory.
 
-## 7. OOM: khi swap không đủ hoặc không hoạt động
+## 7. OOM: When Swap Is Insufficient or Unavailable
 
-Nếu tiến trình phân bổ bộ nhớ vượt khả năng reclaim/swap trong giới hạn kernel, một hoặc nhiều tiến trình có thể bị kernel OOM-kill. Điều này có thể biểu hiện bằng:
+If processes allocate memory beyond available reclaim/swap within kernel limits, one or more processes may be OOM-killed by the kernel. Symptoms include:
 
-- Container dừng đột ngột; trong một số trường hợp exit code là `137` (SIGKILL). **Mã 137 không tự chứng minh OOM**, vì một thao tác kill cưỡng bức cũng có thể tạo cùng mã.
-- `.State.OOMKilled=true` khi Docker ghi nhận OOM kill cho container, nhưng trường hợp có nhiều process hoặc OOM ở tầng host/cgroup khác cần thêm log/sự kiện.
-- Trong cgroup v2, `memory.events` có thể tăng counter `oom`, `oom_kill`; `memory.swap.events` có thể báo chạm giới hạn swap hoặc thất bại cấp phát.
-- Host có thể thấy áp lực bộ nhớ và swap I/O tăng, latency tăng trước khi có OOM.
+- The container stops unexpectedly; in some cases with exit code `137` (`SIGKILL`). **Code 137 alone does not prove OOM**, because a forced kill also produces the same code.
+- `.State.OOMKilled=true` when Docker records a container OOM kill, though multi-process containers or host/other-cgroup OOMs require extra logs/events.
+- In cgroup v2, `memory.events` can increment `oom` and `oom_kill`; `memory.swap.events` can report hitting the swap limit or allocation failures.
+- The host may show elevated memory pressure, swap I/O, and rising latency prior to OOM.
 
-Các lệnh kiểm tra khi có sự cố:
+Inspection commands during an incident:
 
 ```bash
 docker ps -a
@@ -295,40 +295,40 @@ docker logs --tail 100 CONTAINER_NAME
 docker stats --no-stream CONTAINER_NAME
 ```
 
-Thay `CONTAINER_NAME` bằng tên container thật. Khi container đã dừng, `docker stats` có thể không trả số liệu; cần metrics lịch sử từ monitoring, kernel logs (nếu có quyền), OOM events, incident timeline và cgroup stats còn khả dụng.
+Replace `CONTAINER_NAME` with the real container name. Once stopped, `docker stats` may not return usage data; rely on historical monitoring metrics, kernel logs (if authorized), OOM events, an incident timeline, and any remaining cgroup stats.
 
-### 7.1. Vì sao không nên tắt OOM killer?
+### 7.1. Why Shouldn't You Disable the OOM Killer?
 
-Docker và kernel sử dụng OOM killer để giải phóng bộ nhớ khi hệ thống không thể tiếp tục cấp phát an toàn. Dùng `--oom-kill-disable` không phải cách khắc phục gốc rễ. Trong một số điều kiện, nó có thể khiến hệ thống/host mất khả năng phản ứng, tăng rủi ro lan lỗi sang workload khác. Chỉ cân nhắc dưới quy trình quản trị rõ ràng, kèm hard memory limit, giám sát và phân tích rủi ro.
+Docker and the kernel use the OOM killer to reclaim memory when the system can no longer allocate safely. Using `--oom-kill-disable` is not a root-cause fix. Under certain conditions, it can leave the system/host unresponsive and increase the risk of cascading failures to other workloads. Only consider it under explicit governance, paired with a hard memory limit, monitoring, and risk analysis.
 
-**Biện pháp ưu tiên:** đo peak memory/working set, xử lý memory leak, tối ưu batching/concurrency, đặt hard limit phù hợp, kiểm soát request size, dự phòng đủ RAM host và thiết kế restart/retry/throttling hợp lý. Swap là bộ đệm có điều kiện, **không phải phương án thay thế quản trị memory**.
+**Preferred measures:** measure peak memory/working set, fix memory leaks, optimize batching/concurrency, set appropriate hard limits, cap request sizes, reserve enough host RAM, and design sensible restarts/retries/throttling. Swap is a conditional buffer, **not a substitute for memory management**.
 
-## 8. Docker Desktop, WSL 2, VM và môi trường remote
+## 8. Docker Desktop, WSL 2, VMs, and Remote Environments
 
-Một laptop có Docker Desktop không giống hoàn toàn Linux host cài Docker Engine trực tiếp. Với Linux containers, Docker Engine thường nằm trong **Linux VM hoặc WSL 2 utility VM**; swap mà container có thể sử dụng do lớp Linux đó quyết định.
+A laptop running Docker Desktop is not identical to a native Linux host running Docker Engine directly. For Linux containers, Docker Engine usually runs inside a **Linux VM or WSL 2 utility VM**; the swap a container can use is governed by that Linux layer.
 
-| Môi trường | Swap và memory chịu chi phối bởi | Kiểm tra gì trước? |
-| --- | --- | --- |
-| Docker Engine trực tiếp trên Linux | Kernel Linux, swap device/file, cgroup, daemon | `docker info`, `/proc/swaps`, cgroup version/limits |
-| Docker Desktop macOS/Linux/Windows dùng backend VM riêng | Tài nguyên và swap của Docker Desktop VM | Docker Desktop Settings → Resources, cấu hình VM, `docker info` |
-| Docker Desktop dùng WSL 2 backend | Memory/swap của WSL 2 utility VM, thường qua cấu hình WSL ở Windows | WSL version, `.wslconfig` của Windows host, Docker info |
-| Docker daemon ở máy remote | Kernel, cgroup và swap của **remote Docker host** | `docker context show`, kiểm tra daemon đích |
-| Rootless Docker hoặc container trong môi trường CI lồng nhau | Mức ủy quyền cgroup, controller của parent và runner | CgroupVersion, cgroup driver, rootless, log/warnings |
-| Windows container mode | Cơ chế memory/container khác Linux | Không áp nguyên file cgroup Linux vào Windows container |
+| Environment | Swap and Memory Governed By | What to Check First? |
+|---|---|---|
+| Docker Engine directly on Linux | Linux kernel, swap device/file, cgroups, daemon | `docker info`, `/proc/swaps`, cgroup version/limits |
+| Docker Desktop macOS/Linux/Windows using its own VM backend | Resources and swap of the Docker Desktop VM | Docker Desktop Settings → Resources, VM config, `docker info` |
+| Docker Desktop using WSL 2 backend | Memory/swap of the WSL 2 utility VM, typically via Windows WSL config | WSL version, Windows host `.wslconfig`, `docker info` |
+| Docker daemon on a remote machine | Kernel, cgroups, and swap of the **remote Docker host** | `docker context show`, inspect target daemon |
+| Rootless Docker or nested CI containers | Cgroup delegation level, parent/runner controllers | `CgroupVersion`, cgroup driver, rootless, logs/warnings |
+| Windows container mode | Memory/container model different from Linux | Do not apply Linux cgroup file assumptions to Windows containers |
 
-Trong Docker Desktop dùng WSL 2, giới hạn `memory` và `swap` của VM có thể do cấu hình WSL quyết định thay vì thanh điều chỉnh trong Docker Desktop. Trên Docker Desktop dùng một VM khác, Settings → Resources có thể cung cấp giới hạn RAM/swap riêng. **Không suy từ UI của một nền tảng áp lên mọi nền tảng**; các phiên bản/driver có thể có giao diện và khả năng khác nhau.
+In Docker Desktop using WSL 2, the VM's `memory` and `swap` limits may be governed by WSL settings rather than sliders in Docker Desktop. On Docker Desktop using a separate VM, Settings → Resources may provide dedicated RAM/swap controls. **Do not extrapolate one platform's UI onto every platform**; versions and drivers differ in UI and capabilities.
 
-### 8.1. Điều chỉnh VM không thay thế giới hạn container
+### 8.1. Tuning the VM Does Not Replace Container Limits
 
-Nếu Docker Desktop VM có tối đa 4 GiB RAM, điều đó giới hạn tổng tài nguyên VM, **không tự gán 4 GiB cho mỗi container như một ngân sách riêng biệt**. Ngược lại, `--memory=256m` giới hạn container theo Docker nhưng không bổ sung bộ nhớ vượt trần VM. Nếu toàn bộ VM thiếu tài nguyên, nhiều container cùng chịu ảnh hưởng.
+If a Docker Desktop VM has a maximum of 4 GiB RAM, that caps total VM resources—it **does not grant 4 GiB to each container as an isolated budget**. Conversely, `--memory=256m` limits a container via Docker without adding memory beyond the VM ceiling. If the whole VM runs low on resources, multiple containers are affected together.
 
-Đừng sửa cấu hình swap của host/VM chỉ để “làm bài lab chạy được” trên máy chung. Tách **yêu cầu ứng dụng**, **ngân sách từng container**, **nguồn swap host** và **giới hạn VM** thành các hạng mục kiểm tra riêng.
+Do not modify host/VM swap settings just to "make a lab run" on a shared machine. Keep **application requirements**, **per-container budgets**, **host swap backing**, and **VM limits** as separate verification items.
 
-## 9. Cấu hình với Docker Compose
+## 9. Configuring With Docker Compose
 
-Docker Compose có các trường liên quan đến giới hạn bộ nhớ cho service, gồm `mem_limit`, `memswap_limit`, `mem_swappiness` trong phạm vi platform/Compose implementation hỗ trợ.
+Docker Compose offers service-level memory limit fields, including `mem_limit`, `memswap_limit`, and `mem_swappiness` where supported by the platform/Compose implementation.
 
-Ví dụ `compose.yaml` cho workload demo nhỏ, cố ý **không cần swap**:
+Example `compose.yaml` for a small demo workload intentionally **needing no swap**:
 
 ```yaml
 services:
@@ -337,10 +337,10 @@ services:
     command: ["sleep", "3600"]
     mem_limit: 256m
     memswap_limit: 256m
-    # Chỉ thêm mem_swappiness nếu runtime hiện hành hỗ trợ rõ ràng.
+    # Only add mem_swappiness if the current runtime explicitly supports it.
 ```
 
-Chạy trong thư mục chứa đúng file Compose lab:
+Run in the directory containing the lab Compose file:
 
 ```bash
 docker compose config
@@ -353,131 +353,131 @@ docker inspect --format \
 docker compose down
 ```
 
-**Cách đọc:** `mem_limit=256m` ứng với hard memory limit; `memswap_limit=256m` cùng giá trị với RAM nên yêu cầu không dùng swap, nếu backend có hỗ trợ. Khi muốn cho swap 256 MiB, cấu hình `memswap_limit: 512m` cùng `mem_limit: 256m`.
+**How to read it:** `mem_limit=256m` corresponds to the hard memory limit; `memswap_limit=256m` matches RAM to request no swap usage if the backend supports it. To allow 256 MiB of swap, configure `memswap_limit: 512m` alongside `mem_limit: 256m`.
 
-Đối với `deploy.resources.limits.memory` trong Compose Deploy Specification, nếu sử dụng đồng thời với `mem_limit` phải giữ **nhất quán**, tránh phát sinh xung đột cấu hình. Hỗ trợ thực thi và validation có thể khác nhau theo Compose, Swarm hoặc platform; luôn dùng `docker compose config` và `docker inspect` để xác minh sau khi service được tạo.
+Regarding `deploy.resources.limits.memory` in the Compose Deploy Specification, if used alongside `mem_limit`, they must stay **consistent** to avoid configuration conflicts. Enforcement and validation vary across Compose, Swarm, and platforms; always run `docker compose config` and `docker inspect` after service creation to verify.
 
-### 9.1. Compose không thể tự bật swap trên host
+### 9.1. Compose Cannot Enable Swap on the Host by Itself
 
-Thêm `memswap_limit` vào Compose không tạo swapfile hoặc bật swap accounting trong kernel. Khi chuyển project sang Docker host khác, cùng file `compose.yaml` có thể cho kết quả khác nếu host không có swap hoặc không hỗ trợ tính năng.
+Adding `memswap_limit` in Compose does not create a swapfile or enable swap accounting in the kernel. Moving a project to another Docker host with the exact same `compose.yaml` can yield different results if that host lacks swap or feature support.
 
-Do đó, kèm deployment manifest nên có **minimum environment requirements**: Linux kernel/cgroup tương thích, RAM/VM quota, swap capacity, memory monitoring và cơ chế rollback khi giới hạn thực tế không đúng kỳ vọng.
+Therefore, accompany deployment manifests with **minimum environment requirements**: compatible Linux kernel/cgroups, RAM/VM quota, swap capacity, memory monitoring, and a rollback plan if actual limits fall short of expectations.
 
-## 10. Quan sát và hiệu năng: không chỉ nhìn docker stats
+## 10. Observability and Performance: Look Beyond `docker stats`
 
-Để quyết định có nên cho phép swap, cần nhìn đồng thời:
+To decide whether swap should be permitted, inspect multiple signals together:
 
-| Tín hiệu | Nguồn/công cụ | Điều nó gợi ý |
-| --- | --- | --- |
-| Memory đang dùng và limit | `docker stats`, cgroup memory stats | Container gần hard limit hay không |
-| Swap đang dùng | `memory.swap.current` trên cgroup v2, metric host/cgroup khác | Workload thực sự chuyển trang sang swap hay chưa |
-| Swap limit và sự kiện vượt limit | `memory.swap.max`, `memory.swap.events` | Kernel cho phép tới đâu, có lần bị chặn swap |
-| OOM events | `memory.events`, Docker state và kernel logs | Có reclaim thất bại hoặc process bị kill |
-| Swap I/O, page-in/page-out | `vmstat` hoặc host observability | Áp lực swap/độ trễ do I/O |
-| Memory PSI (Linux hỗ trợ) | `memory.pressure` | Tỉ lệ thời gian workload bị stall do memory pressure |
-| Application latency/throughput | Metrics ứng dụng, APM, logs | Swap có làm p95/p99 tăng hoặc throughput giảm không |
-| Disk/swap backing storage | Host/VM metrics | Swap có cạnh tranh I/O với database, log, image layers không |
+| Signal | Source/Tool | What It Suggests |
+|---|---|---|
+| Current memory usage and limit | `docker stats`, cgroup memory stats | Whether the container is nearing its hard limit |
+| Current swap usage | `memory.swap.current` on cgroup v2, other host/cgroup metrics | Whether the workload is actually paging out to swap |
+| Swap limit and limit-hit events | `memory.swap.max`, `memory.swap.events` | How much the kernel allows, and whether swap attempts were blocked |
+| OOM events | `memory.events`, Docker state, and kernel logs | Whether reclaim failed or processes were killed |
+| Swap I/O, page-in/page-out | `vmstat` or host observability | Swap pressure / I/O latency |
+| Memory PSI (where Linux supports it) | `memory.pressure` | Fraction of time workload stalled due to memory pressure |
+| Application latency/throughput | App metrics, APM, logs | Whether swap is raising p95/p99 or reducing throughput |
+| Disk/swap backing storage | Host/VM metrics | Whether swap contends for I/O with databases, logs, or image layers |
 
-**Ví dụ:** Container A không có OOM và dùng swap khoảng 100 MiB, nhưng endpoint p99 tăng gấp nhiều lần do page fault liên tục. Đó không phải thành công chỉ vì “container chưa bị kill”. Ngược lại, một container dùng rất ít memory có thể có `memory.swap.current=0` mặc dù swap limit được cấu hình và host có swap.
+**Example:** Container A has zero OOMs and uses roughly 100 MiB of swap, yet endpoint p99 latency jumps severalfold due to continuous page faults. That is not a success just because "the container wasn't killed." Conversely, a container using very little memory may show `memory.swap.current=0` even with a swap limit configured and host swap available.
 
-Trên Linux, Docker CLI có thể trừ inactive file cache khỏi cột memory usage, vì vậy **chênh lệch số liệu giữa `docker stats` và `memory.current` không nhất thiết là bug**. Các chỉ số phải được hiểu theo phiên bản cgroup và cách hiển thị của công cụ.
+On Linux, the Docker CLI may subtract inactive file cache from its memory usage column, so **a difference between `docker stats` and `memory.current` is not necessarily a bug**. Interpret metrics according to cgroup version and tool display rules.
 
-## 11. Các sai lầm và lỗi thường gặp
+## 11. Common Mistakes and Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
-| --- | --- | --- |
-| `--memory=256m --memory-swap=512m` được diễn giải là “512m swap” | Nhầm tổng và phần swap | Tính `512m - 256m = 256m` swap |
-| Đặt `--memory-swap=0` để tắt swap | Docker coi giá trị 0 là unset | Đặt memory-swap **bằng** memory, sau đó kiểm tra cgroup |
-| Cấu hình `--memory-swap=-1` nhưng swap vẫn không dùng được | Host không có swap, parent cgroup hạn chế hoặc runtime thiếu hỗ trợ | Kiểm tra host/VM swap, cgroup, warning và quyền |
-| `WARNING: No swap limit support` | Kernel hoặc memory swap accounting chưa sẵn sàng | Xác minh Docker info/kernel, liên hệ quản trị host, không giả định limit có hiệu lực |
-| Docker info không có warning nhưng container không swap | Có thể không có pressure, không có host swap hoặc swappiness/policy không cần swap | Xem host swap, cgroup swap current, workload và metrics lịch sử |
-| Cgroup v2 hiển thị `memory.swap.max` nhỏ hơn `--memory-swap` | File cgroup v2 là **swap-only**; Docker CLI là **RAM+swap** | So sánh `S - M`, không đối chiếu nguyên số tổng |
-| `free -h` trong container báo swap rất lớn | Công cụ có thể hiển thị swap của host | Không dùng `free` trong container làm kết luận về container swap allowance |
-| `docker inspect MemorySwap=0` | Giá trị cấu hình unset, không phải no-swap | Xem cgroup thực, chính sách mặc định và `--memory` |
-| Container exit 137 | Có thể OOM kill **hoặc** SIGKILL vì lý do khác | Kiểm tra `.State.OOMKilled`, events, kernel/app logs |
-| Swap làm hệ thống rất chậm | Thrashing và disk I/O cao | Giảm áp lực memory, tối ưu workload, tăng RAM hoặc đặt swap limit phù hợp |
-| `--memory-swappiness` không hoạt động như mong đợi | Controller/cgroup v2/runtime không hỗ trợ đầy đủ | Xác minh môi trường; không dùng flag để thay thế hard swap limit |
-| Cấu hình trên Docker Desktop không giống Linux host | Kernel thực chạy trong VM/WSL backend | Kiểm tra tài nguyên Linux VM/WSL, Docker context và daemon |
-| Compose báo xung đột resource limits | `mem_limit` không nhất quán với `deploy.resources.limits.memory` | Giữ cấu hình nhất quán, dùng `docker compose config` |
-| Tmpfs tăng mà memory container bị áp lực | Tmpfs/shmem tiêu thụ memory và có thể tương tác với swap | Giới hạn tmpfs size, quan sát cgroup, tránh lưu dữ liệu quá lớn |
-| Container rootless bỏ qua limit | Cgroup controller không được ủy quyền hoặc cấu hình runtime giới hạn | Kiểm tra rootless, cgroup driver/version và giới hạn từ cgroup cha |
+| Symptom | Likely Cause | Remediation |
+|---|---|---|
+| `--memory=256m --memory-swap=512m` read as "512m swap" | Confusing total with swap-only share | Compute `512m - 256m = 256m` swap |
+| Setting `--memory-swap=0` to disable swap | Docker treats `0` as unset | Set `memory-swap` **equal** to memory, then verify cgroups |
+| Setting `--memory-swap=-1` yet swap remains unused | Host has no swap, parent cgroup restricts it, or runtime lacks support | Check host/VM swap, cgroups, warnings, and permissions |
+| `WARNING: No swap limit support` | Kernel or memory swap accounting not ready | Verify `docker info`/kernel, contact host admin, do not assume enforcement |
+| `docker info` has no warning yet container does not swap | No pressure, no host swap, or swappiness/policy does not trigger swap | Inspect host swap, cgroup swap current, workload, and historical metrics |
+| Cgroup v2 shows `memory.swap.max` smaller than `--memory-swap` | Cgroup v2 file is **swap-only**; Docker CLI is **RAM+swap** | Compare `S - M`, not raw combined numbers |
+| `free -h` in container reports huge swap | Tool may display host swap | Do not use `free` inside a container to judge container swap allowance |
+| `docker inspect` shows `MemorySwap=0` | Unset configuration value, not no-swap | Check actual cgroup, default policy, and `--memory` |
+| Container exits with 137 | Could be OOM kill **or** SIGKILL from another cause | Inspect `.State.OOMKilled`, events, kernel/app logs |
+| Swap makes the system very slow | Thrashing and high disk I/O | Reduce memory pressure, optimize workload, add RAM, or tighten swap limit |
+| `--memory-swappiness` does not behave as expected | Controller/cgroup v2/runtime lacks full support | Verify environment; do not use the flag as a substitute for hard swap limits |
+| Docker Desktop behaves differently from Linux host | Actual kernel runs inside VM/WSL backend | Check Linux VM/WSL resources, Docker context, and daemon |
+| Compose reports resource limit conflict | `mem_limit` inconsistent with `deploy.resources.limits.memory` | Keep settings consistent, validate with `docker compose config` |
+| Tmpfs grows and container faces memory pressure | Tmpfs/shmem consumes memory and can interact with swap | Cap tmpfs size, monitor cgroups, avoid storing large data there |
+| Rootless container ignores limits | Cgroup controller not delegated or runtime constraint | Check rootless mode, cgroup driver/version, and parent cgroup limits |
 
-### 11.1. Quy trình chẩn đoán có thứ tự
+### 11.1. Ordered Diagnostic Flowchart
 
 ```mermaid
 flowchart TD
-    A["Memory/swap không đúng kỳ vọng"] --> B["Đọc --memory, --memory-swap và HostConfig"]
-    B --> C{"Docker info có warning?"}
-    C -->|"Có"| D["Kiểm tra kernel/cgroup/daemon support"]
-    C -->|"Không"| E{"Host/VM có swap và controller phù hợp?"}
-    E -->|"Không"| F["Thiếu tài nguyên hoặc hỗ trợ môi trường"]
-    E -->|"Có"| G["Kiểm tra cgroup memory.max và memory.swap.max"]
-    G --> H{"Giới hạn có đúng không?"}
-    H -->|"Không"| I["Kiểm tra parent cgroup, rootless, VM và runtime"]
-    H -->|"Có"| J["Xem memory.current, swap.current, events, latency"]
-    J --> K["Đánh giá policy, memory footprint, capacity"]
+    A["Memory/swap not matching expectations"] --> B["Read --memory, --memory-swap, and HostConfig"]
+    B --> C{"Does docker info show warnings?"}
+    C -->|"Yes"| D["Check kernel/cgroup/daemon support"]
+    C -->|"No"| E{"Does host/VM have swap and right controllers?"}
+    E -->|"No"| F["Missing host resource or environment support"]
+    E -->|"Yes"| G["Inspect cgroup memory.max and memory.swap.max"]
+    G --> H{"Are the limits right?"}
+    H -->|"No"| I["Inspect parent cgroup, rootless, VM, and runtime"]
+    H -->|"Yes"| J["Inspect memory.current, swap.current, events, latency"]
+    J --> K["Evaluate policy, memory footprint, and capacity"]
 ```
 
-## 12. Lưu ý bảo mật và vận hành swap
+## 12. Security and Operational Notes for Swap
 
-**Dữ liệu nhạy cảm:** Các trang memory từng chứa bí mật có thể được ghi vào swap backing storage tùy cơ chế và chính sách kernel. Không coi swap là một nơi tự động được mã hóa và xóa an toàn. Với hệ thống nhạy cảm, cần đánh giá chính sách mã hóa lưu trữ, thời hạn tồn tại swap, khả năng tạo dump, memory locking và cơ chế bảo vệ secrets thích hợp.
+**Sensitive data:** Memory pages that once held secrets can be written to swap backing storage depending on kernel mechanisms and policies. Do not treat swap as automatically encrypted and securely wiped. For sensitive workloads, evaluate storage encryption policies, swap lifetime, dump exposure, memory locking, and proper secret protections.
 
-**Giới hạn tổng thể:** Nếu mỗi container được phép swap lớn, nhiều container đồng thời vượt RAM sẽ có thể gây áp lực lên toàn bộ host/VM, làm tăng latency và I/O. Swap quota của từng container **không đồng nghĩa swap dung lượng đó đã được bảo đảm**; lập kế hoạch tổng số container, mức peak và tài nguyên thực.
+**Aggregate limits:** If every container is allowed a large swap budget, multiple containers exceeding RAM simultaneously can pressure the entire host/VM, raising latency and I/O. Per-container swap quotas **do not guarantee that swap space is reserved**; plan for total container count, peaks, and physical resources.
 
-**Chọn theo yêu cầu SLO:** Với API/database cần đáp ứng nhanh, có thể muốn ngăn swap hoặc giới hạn rất chặt; với background jobs có thể cho phép swap có kiểm soát. Mọi lựa chọn phải được benchmark dưới tải thực tế, có metric và ngưỡng cảnh báo.
+**Choose based on SLOs:** For low-latency APIs/databases, you may want to disallow swap or cap it tightly; for background jobs, controlled swap may be acceptable. Every choice must be benchmarked under realistic load with metrics and alert thresholds.
 
-**Không thay đổi kernel khi chưa được phép:** Tài liệu Docker có hướng dẫn cho một số Linux host về swap accounting, nhưng đây là việc quản trị hệ điều hành và có thể đòi reboot. Với workstation, Docker Desktop, CI runners hoặc shared server, cần phối hợp người vận hành, không tự thay GRUB/WSL settings để hoàn thành một bài tập Docker.
+**Do not modify the kernel without authorization:** Docker docs describe enabling swap accounting on certain Linux hosts, which is an OS administration task that can require a reboot. On workstations, Docker Desktop, CI runners, or shared servers, coordinate with operators rather than editing GRUB/WSL settings on your own to finish a Docker exercise.
 
-**Kế hoạch ứng phó:** Khi cảnh báo memory pressure hoặc swap I/O kéo dài, ưu tiên giảm tải, hạ concurrency, rollback một bản phát hành gây leak hoặc tăng capacity đúng quy trình. Đừng chỉ tăng swap thêm cho đến khi hết disk.
+**Incident response plan:** When memory pressure or sustained swap I/O alerts fire, prioritize shedding load, lowering concurrency, rolling back a leaky release, or adding capacity properly. Never just keep adding swap until the disk fills up.
 
-## 13. Bài tập thực hành và câu hỏi tự kiểm tra
+## 13. Practice Exercises and Self-Check Questions
 
-### 13.1. Bài tập có thể làm mà không gây OOM
+### 13.1. Exercises You Can Run Without Triggering OOM
 
-1. Chạy `docker info`, ghi lại cgroup version, driver và có/không warning swap. Xác định daemon của bạn là Linux host, Docker Desktop VM/WSL hay remote host.
-2. Giả sử host hỗ trợ swap: điền phần swap cho các cặp `M=256m, S=256m`; `M=256m, S=512m`; `M=256m, S=768m`.
-3. Tạo ba container ở mục 5, dùng `docker inspect` ghi chính xác `Memory` và `MemorySwap`. Giải thích `MemorySwap=0` khi không cấu hình.
-4. Nếu cgroup v2 có file tương ứng, đọc `memory.max` và `memory.swap.max` của mỗi container. So sánh với công thức Docker `S − M`.
-5. Xem `docker stats --no-stream`, `memory.swap.current` và `memory.events`. Giải thích vì sao workload `sleep` không nhất thiết tạo ra swap usage.
-6. Tạo Compose service với `mem_limit: 256m` và `memswap_limit: 256m`, kiểm tra `docker compose config` và Docker inspect, rồi dọn service.
-7. Viết bảng yêu cầu môi trường cho một API nhạy latency: RAM, swap, Docker daemon, cgroup support, monitoring và ngưỡng cảnh báo.
-8. So sánh rủi ro nếu đặt `--memory-swap=-1` cho 20 containers trên host ít RAM với lựa chọn không cho swap. Không cần chạy stress test trên host thật.
+1. Run `docker info`, record the cgroup version, driver, and presence/absence of swap warnings. Determine whether your daemon is a native Linux host, Docker Desktop VM/WSL, or remote host.
+2. Assume a host supports swap: compute the swap portion for `M=256m, S=256m`; `M=256m, S=512m`; and `M=256m, S=768m`.
+3. Create the three containers from section 5, use `docker inspect` to record exact `Memory` and `MemorySwap` values. Explain why `MemorySwap=0` appears when unset.
+4. If cgroup v2 exposes the files, read `memory.max` and `memory.swap.max` for each container. Compare against Docker's `S − M` formula.
+5. Check `docker stats --no-stream`, `memory.swap.current`, and `memory.events`. Explain why a `sleep` workload does not necessarily generate swap usage.
+6. Create a Compose service with `mem_limit: 256m` and `memswap_limit: 256m`, check `docker compose config` and `docker inspect`, then tear down the service.
+7. Draft an environment requirements table for a latency-sensitive API: RAM, swap, Docker daemon, cgroup support, monitoring, and alert thresholds.
+8. Compare the risks of setting `--memory-swap=-1` across 20 containers on a low-RAM host versus disallowing swap. Do not run a stress test on a real host.
 
-### 13.2. Câu hỏi suy luận
+### 13.2. Reasoning Questions
 
-1. Vì sao `--memory-swap=512m` khi đi cùng `--memory=256m` chỉ cho phép tối đa 256m swap theo mô hình Docker?
-2. `--memory-swap=0`, `--memory-swap=256m` và `--memory-swap=-1` khác nhau thế nào khi `--memory=256m`?
-3. Chỉ đặt `--memory=256m` mà bỏ `--memory-swap` thì Docker áp dụng chính sách mặc định nào nếu host có swap?
-4. Vì sao `memory.swap.max` trên cgroup v2 khác tổng `MemorySwap` trong Docker inspect?
-5. `--memory-swappiness=0` và `--memory-swap=256m` có cùng ý nghĩa không?
-6. Docker Desktop dùng WSL 2 backend: swap thực sự được cấu hình ở lớp nào? Vì sao không suy từ dung lượng swap của Windows host?
-7. Vì sao container exit code `137` không tự chứng minh đã OOM?
-8. `docker stats` có đủ để kết luận một container đã swap nhiều trang không? Bạn cần theo dõi thêm gì?
-9. Vì sao một container có cấu hình swap cao vẫn có thể OOM hoặc chậm nghiêm trọng?
-10. Với workload xử lý dữ liệu nhạy cảm, những rủi ro nào cần xét trước khi cho phép các trang memory bị swap?
-11. Tại sao `memswap_limit` trong Compose không tự tạo swapfile trên Docker host?
-12. Bạn sẽ xử lý ra sao nếu `docker info` hiển thị `WARNING: No swap limit support` trên một server đang chạy production?
+1. Why does `--memory-swap=512m` combined with `--memory=256m` only allow up to 256m of swap under Docker's model?
+2. How do `--memory-swap=0`, `--memory-swap=256m`, and `--memory-swap=-1` differ when `--memory=256m`?
+3. If you only set `--memory=256m` and omit `--memory-swap`, what default policy does Docker apply when the host has swap?
+4. Why does `memory.swap.max` on cgroup v2 differ from `MemorySwap` in `docker inspect`?
+5. Do `--memory-swappiness=0` and `--memory-swap=256m` mean the same thing?
+6. Docker Desktop using WSL 2 backend: at which layer is swap actually configured? Why can't you infer it from Windows host swap size?
+7. Why does container exit code `137` not automatically prove OOM?
+8. Is `docker stats` sufficient to conclude a container has swapped heavily? What else must you monitor?
+9. Why can a container configured with high swap still OOM or become severely slow?
+10. For workloads handling sensitive data, what risks must be evaluated before allowing memory pages to swap?
+11. Why does `memswap_limit` in Compose not automatically create a swapfile on the Docker host?
+12. How would you respond if `docker info` shows `WARNING: No swap limit support` on a production server?
 
-## 14. Tóm tắt quyết định cấu hình
+## 14. Configuration Decision Summary
 
-| Nhu cầu | Cấu hình tham khảo khi môi trường hỗ trợ | Điều kiện quyết định |
-| --- | --- | --- |
-| Không dùng swap cho container | `--memory=256m --memory-swap=256m` | Kernel/cgroup thực thi swap limit; còn phải theo dõi OOM |
-| Cho phép một phần swap có kiểm soát | `--memory=256m --memory-swap=512m` | Host có swap, controller hỗ trợ, chấp nhận latency |
-| Để Docker áp dụng mặc định khi chỉ đặt RAM | `--memory=256m` | Thường cho tối đa 256m swap nếu host có swap; **đừng nhầm là no-swap** |
-| Không áp Docker swap budget hữu hạn | `--memory=256m --memory-swap=-1` | Host/VM/cgroup cha vẫn giới hạn; thận trọng với multi-tenant |
-| Không cần dữ liệu persistent ở tmpfs | `--tmpfs /run/cache:size=16m` | Tmpfs tiêu thụ memory và có thể chịu swap; không thay thế cấu hình swap |
+| Requirement | Reference Config (Where Supported) | Deciding Factors |
+|---|---|---|
+| Disallow swap for a container | `--memory=256m --memory-swap=256m` | Kernel/cgroup enforces swap limit; still monitor for OOM |
+| Allow controlled partial swap | `--memory=256m --memory-swap=512m` | Host has swap, controller supports it, latency trade-off is acceptable |
+| Let Docker apply default with RAM limit | `--memory=256m` | Often permits up to 256m swap if host has swap; **do not mistake for no-swap** |
+| No finite Docker swap budget | `--memory=256m --memory-swap=-1` | Host/VM/parent cgroup still constrain; use caution in multi-tenant hosts |
+| Non-persistent data in tmpfs | `--tmpfs /run/cache:size=16m` | Tmpfs consumes memory and can be swapped; does not replace swap config |
 
-**Kết luận:** Luôn hỏi **(1) Docker nhận cấu hình gì, (2) kernel thực thi được gì, (3) host/VM có tài nguyên thật không, (4) hiệu năng ứng dụng ra sao**. Một dòng `--memory-swap` chỉ trả lời câu hỏi đầu tiên; vận hành an toàn đòi kiểm chứng cả bốn.
+**Conclusion:** Always ask **(1) what config Docker received, (2) what the kernel can enforce, (3) whether the host/VM has real backing resources, and (4) how application performance behaves**. A single `--memory-swap` flag only answers the first question; safe operations require verifying all four.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): ý nghĩa `--memory`, `--memory-swap`, `--memory-swappiness`, cảnh báo swap support và OOM.
-- [Docker Docs — Running containers](https://docs.docker.com/engine/containers/run/): runtime flags và quy tắc các tổ hợp giới hạn RAM/swap.
-- [Docker Docs — Troubleshooting the Docker daemon](https://docs.docker.com/engine/daemon/troubleshoot/): kernel swap limit support và hướng dẫn quản trị hệ thống tùy Linux distribution.
-- [Docker Docs — Runtime metrics](https://docs.docker.com/engine/containers/runmetrics/): thống kê bộ nhớ và cgroups khi quan sát container.
-- [Docker CLI — docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/): cột memory, cách CLI trừ cache và các giới hạn quan sát.
-- [Docker Compose specification — memswap_limit](https://docs.docker.com/reference/compose-file/container-spec/#memswap_limit): `mem_limit`, `memswap_limit` và `mem_swappiness`.
-- [Docker Desktop — Settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): giới hạn memory/swap của Docker VM và khác biệt WSL 2 backend.
-- [Docker Desktop — WSL 2 backend](https://docs.docker.com/desktop/features/wsl/): cấu trúc WSL 2 và nơi Docker Engine chạy trên Windows.
-- [Linux kernel — Control Group v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html): ý nghĩa `memory.max`, `memory.swap.max`, `memory.swap.current` và `memory.events`.
+- [Docker Docs — Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): semantics of `--memory`, `--memory-swap`, `--memory-swappiness`, swap support warnings, and OOM.
+- [Docker Docs — Running containers](https://docs.docker.com/engine/containers/run/): runtime flags and rules for RAM/swap limit combinations.
+- [Docker Docs — Troubleshooting the Docker daemon](https://docs.docker.com/engine/daemon/troubleshoot/): kernel swap limit support and OS administration instructions by Linux distribution.
+- [Docker Docs — Runtime metrics](https://docs.docker.com/engine/containers/runmetrics/): memory and cgroup metrics when observing containers.
+- [Docker CLI — docker container stats](https://docs.docker.com/reference/cli/docker/container/stats/): memory column, cache subtraction in the CLI, and observation caveats.
+- [Docker Compose specification — memswap_limit](https://docs.docker.com/reference/compose-file/container-spec/#memswap_limit): `mem_limit`, `memswap_limit`, and `mem_swappiness`.
+- [Docker Desktop — Settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/): Docker VM memory/swap limits and WSL 2 backend differences.
+- [Docker Desktop — WSL 2 backend](https://docs.docker.com/desktop/features/wsl/): WSL 2 architecture and where Docker Engine runs on Windows.
+- [Linux kernel — Control Group v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html): meaning of `memory.max`, `memory.swap.max`, `memory.swap.current`, and `memory.events`.

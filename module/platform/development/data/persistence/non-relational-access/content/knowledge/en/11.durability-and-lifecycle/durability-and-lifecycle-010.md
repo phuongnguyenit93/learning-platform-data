@@ -1,31 +1,31 @@
-# Đối chiếu cấu hình độ bền với mức mất dữ liệu có thể chấp nhận
+# Aligning Durability Configurations with Acceptable Data Loss
 
-## 1. Bài toán: lệnh ghi thành công có nghĩa dữ liệu không thể mất?
+## 1. The Problem: Does a Successful Write Mean Data Cannot Be Lost?
 
-Một ứng dụng Java vừa xác nhận đơn hàng, trả HTTP 200 và hiển thị **“Đơn đã được ghi nhận”**. Một phút sau, máy chủ lưu trữ mất điện, một node bị thay, vùng triển khai mất kết nối hoặc người vận hành xóa nhầm dữ liệu. Câu hỏi không chỉ là *database đã trả ACK chưa*, mà là:
+A Java application just confirmed an order, returned HTTP 200, and displayed **"Order recorded."** One minute later, the storage server loses power, a node is replaced, a deployment zone loses connectivity, or an operator accidentally deletes data. The question is not merely *whether the database returned an ACK*, but:
 
-- Ghi đã đến bộ nhớ RAM, bộ đệm hệ điều hành, transaction/commit log hay thiết bị lưu trữ bền vững?
-- Có bao nhiêu bản sao **độc lập về miền lỗi** đã nhận và giữ dữ liệu?
-- Khi một node, cả vùng hoặc toàn cụm không còn sẵn sàng, bản ghi cuối cùng có thể khôi phục đến mốc nào?
-- Đơn hàng được coi là thành công ở **thời điểm nào**, và tổ chức chấp nhận mất tối đa bao nhiêu dữ liệu đã xác nhận?
-- Backup có thực sự phục hồi được không, cần bao lâu và có tạo lại được dữ liệu nhất quán giữa các kho?
+- Did the write reach RAM, OS page cache, a transaction/commit log, or durable storage hardware?
+- How many **fault-domain-independent** copies received and retained the data?
+- When a node, zone, or entire cluster becomes unavailable, up to which point can the latest records be recovered?
+- At **what moment** is an order considered confirmed, and how much acknowledged data loss can the organization tolerate?
+- Can backups actually restore, how long will it take, and can cross-store data be reconstructed consistently?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, hệ thống Java truy cập MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Chủ đề thuộc chương **Độ bền và vòng đời**, tập trung vào việc biến yêu cầu nghiệp vụ về mất dữ liệu thành **chính sách ghi, replication, persistence, backup, recovery và kiểm thử** phù hợp từng loại datastore.
+In module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java systems access MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). This topic belongs to the **Durability and Lifecycle** chapter, focusing on turning business data-loss requirements into matching **write policies, replication, persistence, backups, recovery, and testing** for each datastore.
 
-**Mục tiêu học tập:** người học có thể định nghĩa RPO/RTO theo từng nhóm dữ liệu, phân biệt ghi được xác nhận với dữ liệu bền vững, cấu hình Java driver đúng phạm vi trách nhiệm, nhận diện giới hạn của từng cơ chế và chứng minh khả năng phục hồi bằng các bài thử có bằng chứng.
+**Learning objective:** learners can define RPO/RTO per data category, separate acknowledged writes from durable data, configure Java drivers within their true scope of responsibility, recognize the limits of each mechanism, and prove recoverability through evidence-backed tests.
 
-## 2. Bốn câu hỏi khác nhau về dữ liệu “an toàn”
+## 2. Four Distinct Questions About Data "Safety"
 
-| Câu hỏi | Khái niệm chính | Ví dụ |
+| Question | Core concept | Example |
 |---|---|---|
-| Ghi đã được máy chủ **chấp nhận** chưa? | Write acknowledgment | Client nhận kết quả update thành công |
-| Sau lỗi tiến trình/OS/mất điện, dữ liệu có còn không? | Local durability | Log đã được đồng bộ xuống thiết bị lưu trữ bền vững theo cơ chế engine |
-| Sau mất một node/zone, còn bản sao dùng được không? | Replication và failure-domain placement | Có bản sao được xác nhận ở những failure domain độc lập |
-| Sau thao tác xóa nhầm/ransomware/lỗi phần mềm trên mọi replica, có phục hồi được không? | Backup, PITR, restore | Khôi phục đến thời điểm trước khi xóa |
+| Has the server **accepted** the write? | Write acknowledgment | Client receives update success result |
+| After process/OS crash or power loss, does data survive? | Local durability | Logs synced to durable storage per engine mechanics |
+| After losing a node/zone, does a usable copy remain? | Replication and failure-domain placement | Acknowledged copies exist in independent fault domains |
+| After accidental delete, ransomware, or software bug across all replicas, can data recover? | Backups, PITR, restore | Restoring to a point prior to deletion |
 
-Các câu trả lời **không thay thế cho nhau**. Ba replica đang giữ cùng một bản ghi không đồng nghĩa có ba bản sao backup. Một thao tác có thể được majority xác nhận nhưng vẫn không bảo vệ khỏi xóa nhầm được nhân bản sang mọi node. Ngược lại, backup đêm qua bảo vệ khỏi thảm họa mất toàn cụm nhưng không chứa những đơn được tạo sau thời điểm backup.
+These answers **do not substitute for one another**. Three replicas holding the same record do not equal three independent backups. A majority-acknowledged operation still does not protect against an accidental delete replicated to all nodes. Conversely, last night's backup protects against full cluster loss yet lacks orders created after the backup timestamp.
 
-### 2.1. Luồng ghi giản lược
+### 2.1. Simplified Write Flow
 
 ~~~mermaid
 flowchart LR
@@ -33,139 +33,139 @@ flowchart LR
     B --> C[Coordinator / primary]
     C --> D[Memory / write buffer]
     C --> E[Journal / commit log]
-    C --> F[Replica khác]
+    C --> F[Other replicas]
     E --> G[Durable storage]
     D --> H[Data files / checkpoint]
-    G --> I[Snapshot / backup / archive]
-    F --> J[Failure domain khác]
+    G --> I[Snapshots / backups / archives]
+    F --> J[Other failure domains]
 ~~~
 
-Sơ đồ minh họa các cơ chế thường gặp, **không** phải thứ tự chính xác cho cả bốn công nghệ. MongoDB, Redis, Cassandra và Neo4j dùng các giao thức khác nhau: có hệ ghi log trước khi xác nhận, có hệ replication bất đồng bộ, có hệ cung cấp quyền điều khiển write concern, có hệ do transaction commit quản lý. Phải dựa vào **ngữ nghĩa của phiên bản và cấu hình thực tế**, không suy từ tên tham số chung.
+This diagram illustrates common mechanisms, **not** the exact order across all four technologies. MongoDB, Redis, Cassandra, and Neo4j use distinct protocols: some log before acknowledging, some replicate asynchronously, some expose write-concern controls, and some manage durability via transaction commits. Rely on **semantics of your actual version and configuration**, not generic parameter names.
 
-### 2.2. “ACK” không phải một bảo đảm duy nhất
+### 2.2. "ACK" Is Not a Single Universal Guarantee
 
-Ba câu trả lời sau có thể hoàn toàn khác nhau:
+Three very different outcomes can look identical to callers:
 
-1. **ACK từ một node:** node nhận và áp dụng lệnh theo chính sách cục bộ.
-2. **ACK sau nhiều replica:** đủ các bản sao cần thiết đã xác nhận theo consistency/write concern.
-3. **ACK sau log bền vững:** log hoặc dữ liệu đã được đồng bộ theo chính sách lưu trữ.
+1. **Single-node ACK:** one node received and applied the command under local rules.
+2. **Multi-replica ACK:** sufficient copies acknowledged per consistency/write concern.
+3. **Durable-log ACK:** logs or data synced according to storage policy.
 
-Một engine có thể kết hợp các bước trên trước khi trả success, nhưng mức độ kết hợp phụ thuộc cấu hình. Cần đọc đúng hợp đồng: replica đã nhận vào bộ nhớ hay fsync? Write timeout xảy ra ở pha nào? Client nhận lỗi có chắc lệnh chưa được áp dụng không?
+An engine may combine these steps before returning success, depending on configuration. Read the contract closely: did replicas buffer in memory or fsync? At which phase did a write timeout happen? If the client receives an error, is it certain the command did not apply?
 
-## 3. RPO và RTO: biến “không muốn mất dữ liệu” thành chỉ tiêu đo được
+## 3. RPO and RTO: Turning "Don't Lose Data" into Measurable Targets
 
-**Recovery Point Objective (RPO)** là khoảng dữ liệu theo thời gian tối đa có thể chấp nhận mất khi phục hồi từ một sự cố **đã định nghĩa**. **Recovery Time Objective (RTO)** là khoảng thời gian mục tiêu để khôi phục dịch vụ tới trạng thái hoạt động chấp nhận được.
+**Recovery Point Objective (RPO)** is the maximum acceptable time span of data loss when recovering from a **defined incident**. **Recovery Time Objective (RTO)** is the target duration to restore service to acceptable operation.
 
-Ví dụ: nếu RPO là 5 phút và chỉ còn backup tại thời điểm 10:00 khi thảm họa xảy ra lúc 10:04, điểm phục hồi có thể thiếu các thay đổi từ sau 10:00. Nếu RTO là 30 phút, kế hoạch phải chứng minh khả năng phục hồi hệ thống phục vụ yêu cầu trong khoảng mục tiêu, không chỉ bắt đầu chạy restore trong 30 phút.
+For example: if RPO is 5 minutes and only a 10:00 backup survives when a disaster strikes at 10:04, the recovery point misses changes after 10:00. If RTO is 30 minutes, the plan must prove the system serves requests again within 30 minutes—not merely start running restore at minute 30.
 
-| Đặc tính | RPO | RTO |
+| Property | RPO | RTO |
 |---|---|---|
-| Câu hỏi | Có thể mất dữ liệu trong khoảng thời gian bao lâu? | Dịch vụ có thể gián đoạn bao lâu? |
-| Đơn vị thường dùng | Giây, phút, giờ; có thể chuyển thành số giao dịch có nguy cơ mất | Giây, phút, giờ |
-| Cần gì để đo? | Mốc ghi cuối được xác nhận so với mốc dữ liệu đã khôi phục | Từ khi phát hiện sự cố đến khi dịch vụ đạt điều kiện phục vụ |
-| Biện pháp | Replication, journaling/fsync, backup liên tục, PITR, giảm độ trễ nhân bản | Failover, automation, restore drill, hạ tầng dự phòng |
-| Câu hỏi về kinh doanh | Mất đơn hàng mới nhất có chấp nhận được không? | Khách có thể chờ hệ thống phục hồi bao lâu? |
+| Question | How much data (in time) can be lost? | How long can the service stay unavailable? |
+| Common units | Seconds, minutes, hours; convertible to transactions at risk | Seconds, minutes, hours |
+| Measurement anchor | Latest acknowledged write vs. latest recovered data point | Incident detection until service meets serving conditions |
+| Controls | Replication, journaling/fsync, continuous backups, PITR, reduced lag | Failover, automation, restore drills, standby infrastructure |
+| Business question | Is losing the latest orders acceptable? | How long can customers wait for service restoration? |
 
-### 3.1. RPO = 0 có điều kiện, không phải “bất khả mất dữ liệu”
+### 3.1. Conditional RPO = 0, Not "Invulnerable Data"
 
-Yêu cầu **RPO=0** thường có nghĩa không chấp nhận mất **những giao dịch đã được xác nhận thành công trong phạm vi sự cố được nêu**. Không nên suy rằng mọi hệ thống đều có thể chứng minh mất dữ liệu bằng 0 dưới mọi hoàn cảnh: lỗi đồng thời nhiều miền, lỗi firmware/storage, sai cấu hình, thao tác xóa nhầm hoặc thảm họa vượt khỏi miền bảo vệ đều cần phân tích riêng.
+An **RPO=0** target normally means zero loss of **successfully acknowledged transactions within the stated failure scope**. Never assume any system proves zero loss under every conceivable circumstance: simultaneous multi-domain failures, storage firmware bugs, misconfiguration, accidental deletions, or disasters beyond protected domains all need separate analysis.
 
-Muốn hứa RPO=0 cho một loại sự cố, cần chỉ rõ:
+To promise RPO=0 for a failure class, specify:
 
-- **Mốc xác nhận thành công** mà client nhìn thấy.
-- **Miền lỗi** được thiết kế để chịu đựng (mất tiến trình, node, availability zone, region…).
-- **Số bản sao / log bền vững** đã xác nhận trước mốc success.
-- **Cơ chế phục hồi** chọn replica nào, tránh rollback dữ liệu đã được xác nhận.
-- **Các ngoại lệ** như xóa dữ liệu hợp lệ nhưng sai nghiệp vụ, sự cố nhiều miền hoặc dữ liệu ngoài transaction.
+- **The success milestone** observed by the client.
+- **The fault domains** designed to survive (process, node, availability zone, region…).
+- **The copies / durable logs** acknowledged prior to returning success.
+- **Recovery mechanics** choosing surviving replicas without rolling back acknowledged data.
+- **Exceptions** such as syntactically valid yet business-wrong deletes, multi-domain failures, or external out-of-transaction data.
 
-### 3.2. Ước lượng ảnh hưởng của một RPO
+### 3.2. Estimating the Impact of an RPO
 
-Giả sử hệ thống trung bình có 200 sự kiện ghi/giây và các sự kiện phân bố tương đối đều. Với RPO 5 phút, **số sự kiện sinh trong khoảng đó** ước tính là:
+Suppose a system averages 200 write events/sec distributed fairly evenly. With a 5-minute RPO, **events generated in that window** are estimated at:
 
 \[
 200 \times 5 \times 60 = 60\,000
 \]
 
-Đây là **ước lượng số sự kiện có nguy cơ thiếu trong cửa sổ phục hồi**, không khẳng định đúng 60.000 sự kiện sẽ mất. Giá trị tiền tệ, mức ưu tiên và khả năng tạo lại mỗi sự kiện có thể khác nhau; không nên chỉ dùng tổng số dòng để đánh giá thiệt hại.
+This is **an estimate of events at risk within the recovery window**, not a claim that exactly 60,000 events will be lost. Financial value, priority, and reconstructibility vary per event; never evaluate impact solely by raw row count.
 
-### 3.3. RPO của từng nhóm dữ liệu có thể khác
+### 3.3. Different Data Categories Can Have Different RPOs
 
-| Loại dữ liệu | Ví dụ yêu cầu minh họa | Cách tư duy thiết kế |
+| Data type | Illustrative requirement | Design mindset |
 |---|---|---|
-| Ghi nhận đơn hàng đã xác nhận | Không chấp nhận mất đơn đã báo thành công trong lỗi node/zone đã tính | Xác nhận ghi đủ mạnh trong nguồn chính; dự phòng nhiều failure domain và restore/PITR |
-| Giao dịch thanh toán / sổ cái | RPO cực thấp, cần đối soát được với cổng thanh toán | Nguồn chính có bất biến, idempotency, audit và phương án reconciliation |
-| Redis cache trang sản phẩm | Có thể mất toàn bộ cache, rebuild từ nguồn chính | Không cần áp cùng chuẩn durability với đơn hàng |
-| Cassandra activity projection | Có thể chậm vài phút nếu có nguồn event bền vững để replay | Event ID, checkpoint, replay, đối soát |
-| Neo4j recommendation graph | Có thể rebuild theo batch, chấp nhận trễ phụ thuộc SLA | Snapshot + source event / job rebuild |
-| Cấu hình quyền truy cập | Có thể cần khả năng phục hồi mạnh và audit | Không coi là “cache thông thường” nếu ảnh hưởng an toàn hoặc quyền |
+| Confirmed order records | Zero loss of reported successes across modeled node/AZ failures | Strong write acknowledgment at primary source; multi-domain redundancy + restore/PITR |
+| Payment transactions / ledger | Ultra-low RPO, reconcilable with payment gateways | Authoritative source with invariants, idempotency, auditing, reconciliation |
+| Redis product-page cache | Entire cache may be lost, rebuild from primary | No need to apply order-grade durability |
+| Cassandra activity projection | May lag a few minutes if durable source events enable replay | Event IDs, checkpoints, replay, reconciliation |
+| Neo4j recommendation graph | Batch rebuildable; latency tolerance per SLA | Snapshots + source events / rebuild jobs |
+| Access-control settings | May need strong recoverability and audit | Never treat as "ordinary cache" when security/permissions depend on it |
 
-Các mức trên là **ví dụ thảo luận**; sản phẩm thực tế phải quyết định bằng đánh giá tác động kinh doanh, pháp lý và vận hành.
+These tiers are **discussion examples**; production systems must decide via business, legal, and operational impact analyses.
 
-## 4. Xác định failure model trước khi chọn tham số
+## 4. Define the Failure Model Before Picking Parameters
 
-Cấu hình có thể tốt cho một loại lỗi nhưng không bảo vệ khỏi loại lỗi khác.
+Settings ideal for one failure mode may leave another completely exposed.
 
-| Sự cố | Điều gì có thể mất? | Cơ chế nên kiểm chứng |
+| Incident | What can be lost? | What to verify |
 |---|---|---|
-| Process bị kill nhưng OS còn chạy | Dữ liệu chỉ nằm trong bộ nhớ process, thao tác chưa commit | Transaction/commit semantics, log, restart recovery |
-| OS crash, máy mất điện đột ngột | Dữ liệu chưa fsync hoặc lưu trữ không giữ đúng cam kết | Journal/commit log, fsync, storage barrier, UPS |
-| Hỏng đĩa hoặc mất VM/node | Bản sao chỉ có trên node đó | Replication ở các host/zone độc lập |
-| Mất cả availability zone | Toàn bộ bản sao trong zone đó | Placement đa AZ, failover, quorum còn lại |
-| Mất cả region | Các bản sao/backup cùng region có thể mất | Đa region hoặc backup offsite và kế hoạch khôi phục |
-| Network partition | Replica nhìn thấy các tập thay đổi khác nhau; timeout | Giao thức nhất quán, quorum, policy đọc/ghi/failover |
-| Lỗi triển khai schema/logic | Dữ liệu bị ghi sai hàng loạt và nhân bản tới mọi replica | Khả năng rollback/reprocess và PITR |
-| Xóa nhầm hoặc ransomware | Dữ liệu chính và replica đều có thể bị xóa/biến đổi | Backup độc lập, immutable/offline, kiểm thử restore |
-| Hết hạn TTL theo chính sách | Dữ liệu bị loại *đúng theo cấu hình* dù vẫn cần nghiệp vụ | Retention contract, TTL audit, backup policy |
-| Hỏng dữ liệu âm thầm | Dữ liệu còn file nhưng không đọc/khôi phục đúng | Checksum/integrity checks, scrub, restore verification |
+| Process killed while OS runs | Uncommitted ops or data only in process memory | Transaction/commit semantics, logs, restart recovery |
+| OS crash, abrupt power loss | Un-fsynced data or non-compliant storage hardware | Journals/commit logs, fsync, storage barriers, UPS |
+| Disk failure or lost VM/node | Copies stored solely on that node | Replication across independent hosts/zones |
+| Full availability zone loss | All copies inside that zone | Multi-AZ placement, failover, remaining quorum |
+| Full region loss | Copies and backups in the same region | Multi-region or offsite backups and recovery plan |
+| Network partition | Replicas observe divergent write sets; timeouts | Consistency protocols, quorums, read/write/failover policies |
+| Schema/logic deployment bug | Corrupted bulk writes replicated to every copy | Rollback/reprocessing capability and PITR |
+| Accidental deletion / ransomware | Both primary and replicas wiped or altered | Independent immutable/offline backups, restore testing |
+| Policy TTL expiry | Data dropped *per config* despite still being needed | Retention contracts, TTL audits, backup policies |
+| Silent data corruption | Files exist yet cannot be read/restored properly | Checksums/integrity checks, scrubs, restore verification |
 
-Nếu yêu cầu “không mất sau mất một node”, chỉ một replica trong RAM có thể chưa đủ. Nếu yêu cầu “khôi phục trước lệnh DELETE nhầm ngày hôm qua”, đồng bộ replication nhiều node lại không đủ; cần backup theo thời điểm.
+If the requirement is "survive single-node loss," a single in-memory copy is insufficient. If the requirement is "restore prior to yesterday's bad DELETE," synchronous multi-node replication is insufficient; you need point-in-time backups.
 
-### 4.1. Failure domain quan trọng hơn số replica thuần túy
+### 4.1. Failure Domains Matter More Than Raw Replica Counts
 
-Ba bản sao đặt trên ba VM cùng một ổ đĩa logic hoặc cùng một availability zone có thể gặp lỗi đồng thời. Khi đánh giá durability phải ghi rõ **node, host, rack, zone, region và hệ thống backup** tách nhau ra sao.
+Three copies on three VMs sharing one logical volume or one availability zone can fail simultaneously. Document explicitly how **nodes, hosts, racks, zones, regions, and backup infrastructure** are isolated.
 
-### 4.2. Phần mềm không thể tự bảo đảm phần cứng trung thực
+### 4.2. Software Cannot Guarantee Dishonest Hardware
 
-Một lời gọi <code>fsync</code> chỉ có ý nghĩa khi hệ điều hành, tầng filesystem và thiết bị lưu trữ tuân thủ cơ chế bền vững được công bố. Storage có bộ đệm volatile, lỗi controller hoặc mất điện hàng loạt cần được xét riêng. Bài thực hành trong container không chứng minh được mọi bảo đảm của phần cứng production.
+Calling <code>fsync</code> matters only when the OS, filesystem, and storage devices honor durability contracts. Volatile storage caches, controller bugs, or widespread power events need separate analysis. Container-based lab exercises do not prove every guarantee of production hardware.
 
-## 5. Độ bền của từng thao tác và vòng đời dữ liệu không phải một thứ
+## 5. Operation Durability and Data Lifecycle Are Not the Same
 
-**Durability của thao tác** hỏi: sau khi đã xác nhận ghi, thay đổi có sống sót qua một lỗi cụ thể không?
+**Operation durability** asks: once a write is acknowledged, does the change survive a specific fault?
 
-**Lifecycle/retention** hỏi: dữ liệu phải được giữ bao lâu; khi nào được xóa, chuyển sang lưu trữ lạnh, archive, backup và phục hồi?
+**Lifecycle/retention** asks: how long must data be kept, and when is it deleted, moved to cold storage, archived, backed up, or restored?
 
-Ví dụ một đơn đã được ghi bền vững có thể bị xóa sau 30 ngày vì TTL cấu hình sai. Đây không phải thất bại của journaling; đó là sai sót trong **chính sách vòng đời**.
+For example, a durably written order might vanish after 30 days due to a misconfigured TTL. That is not a journaling failure; it is a **lifecycle policy bug**.
 
-| Cơ chế | Mục đích | Không thể thay thế |
+| Mechanism | Purpose | Cannot replace |
 |---|---|---|
-| Commit/journal/commit log | Phục hồi ghi sau process/OS crash theo guarantee | Backup dài hạn, nhân bản ra nơi khác |
-| Replication | Sống sót trước lỗi node/zone và hỗ trợ đọc | Bản sao độc lập trước xóa nhầm |
-| Snapshot | Điểm dữ liệu nền để restore | Mọi thay đổi sau snapshot |
-| Incremental backup/log archive | Thu hẹp khoảng mất và phục hồi gần thời điểm mong muốn | Mọi vấn đề consistency giữa nhiều kho |
-| Point-in-time recovery (PITR) | Khôi phục tại một mốc trước lỗi logic, theo tính năng và cấu hình | Bảo đảm không mất dữ liệu phát sinh sau mốc khôi phục |
-| TTL / expiration | Tự động giảm dữ liệu theo thời gian | Cam kết backup/retention nghiệp vụ |
-| Compaction / cleanup | Tối ưu storage và xóa dữ liệu không còn hữu dụng | Bản sao backup độc lập |
+| Commit / journal / commit log | Recover writes after process/OS crashes per guarantee | Long-term backups, off-node replication |
+| Replication | Survive node/zone faults and serve reads | Independent copies against accidental deletes |
+| Snapshot | Baseline data point for restores | Changes arriving after the snapshot |
+| Incremental backup / log archive | Narrow loss windows and recover near target time | Cross-store consistency issues |
+| Point-in-time recovery (PITR) | Recover to a point before logic errors, per features/config | Preserving writes occurring after the restore target |
+| TTL / expiration | Automatically shrink data over time | Business backup/retention commitments |
+| Compaction / cleanup | Optimize storage and drop obsolete entries | Independent backup copies |
 
-Vì vậy, khi đối chiếu mức mất dữ liệu có thể chấp nhận, luôn kết hợp **chính sách ghi** với **khả năng phục hồi** và **chính sách retention**.
+When matching durability configurations to acceptable loss, always combine **write policies** with **recoverability** and **retention policies**.
 
-## 6. MongoDB: write concern, journaling và ranh giới an toàn
+## 6. MongoDB: Write Concern, Journaling, and Safety Boundaries
 
-### 6.1. Write concern trả lời câu hỏi nào?
+### 6.1. What Question Does Write Concern Answer?
 
-MongoDB cung cấp <code>writeConcern</code> để caller yêu cầu mức xác nhận ghi từ replica set. Các lựa chọn thường gặp:
+MongoDB provides <code>writeConcern</code> for callers to request replica-set acknowledgment levels. Common options:
 
-| Cấu hình khái niệm | Ý nghĩa chính | Giới hạn cần ghi nhận |
+| Conceptual setting | Primary meaning | Limits to note |
 |---|---|---|
-| <code>w: 1</code> | Đợi primary xác nhận theo ngữ nghĩa cấu hình | Ghi có thể bị rollback khi primary thay đổi trước khi được nhân bản đủ |
-| <code>w: "majority"</code> | Đợi ghi được xác nhận theo đa số thành viên phù hợp với replica-set config | Không chống được xóa nhầm, lỗi logic hoặc mất mát vượt miền đa số |
-| <code>j: true</code> | Yêu cầu chờ journaling theo cơ chế write concern | Không tự thêm replication sang zone khác |
-| <code>wtimeout</code> | Giới hạn thời gian đợi đủ write concern | Timeout không chứng minh server chưa ghi |
+| <code>w: 1</code> | Waits for primary acknowledgment per config semantics | Writes can roll back if primary changes before sufficient replication |
+| <code>w: "majority"</code> | Waits for majority acknowledgment per replica-set config | Does not stop accidental deletes, logic bugs, or majority-wide outages |
+| <code>j: true</code> | Requests waiting for journaling per write-concern semantics | Does not add cross-zone replication |
+| <code>wtimeout</code> | Wait limit for write concern | Timeout does not prove the server skipped the write |
 
-Với replica set ba data-bearing voting members, majority thường tương ứng hai thành viên, nhưng quy tắc tính đa số chịu ảnh hưởng cấu hình voting members, arbiters và trạng thái topology. Không lấy “cluster có 3 node” làm bằng chứng hai data copy đã xác nhận trong mọi topology.
+In a replica set with three data-bearing voting members, majority is normally two, yet voting config, arbiters, and topology affect majority calculation. Never assume "3-node cluster" guarantees two data copies acknowledged in every topology.
 
-Một lựa chọn thực tế cho dữ liệu quan trọng là yêu cầu **majority acknowledgment và journaling** theo cấu hình server, cùng quy hoạch vị trí bản sao và backup. Mức bảo đảm chính xác cần kiểm tra theo phiên bản MongoDB, write-concern defaults và deployment.
+A practical choice for critical data is requesting **majority acknowledgment and journaling** per server settings, paired with proper replica placement and backups. Verify exact guarantees against your MongoDB version, defaults, and deployment.
 
-### 6.2. Java Sync Driver: chọn mức xác nhận thay vì chỉ dùng default
+### 6.2. Java Sync Driver: Specifying Acknowledgment Explicitly Rather Than Relying on Defaults
 
 ~~~java
 import com.mongodb.WriteConcern;
@@ -175,7 +175,7 @@ import com.mongodb.client.model.Updates;
 import org.bson.Document;
 import java.util.concurrent.TimeUnit;
 
-// database là MongoDatabase được khởi tạo và quản lý trước đó.
+// database is a previously initialized and managed MongoDatabase.
 WriteConcern concern = WriteConcern.MAJORITY
         .withJournal(true)
         .withWTimeout(3, TimeUnit.SECONDS);
@@ -189,108 +189,108 @@ orders.updateOne(
         Updates.set("status", "CONFIRMED"));
 ~~~
 
-Cấu hình này áp dụng cho các thao tác qua collection đó, trong phạm vi mà driver và server hỗ trợ. Nếu nghiệp vụ dùng **transaction**, write concern cần được xác định phù hợp cho **transaction commit**, không chỉ ghi đè trên collection rồi giả định transaction tự kế thừa đúng mức mong muốn.
+This applies to operations through that collection within driver/server-supported bounds. For **transactions**, verify write concern at **transaction commit**, rather than overriding the collection and assuming transactions inherit the desired level automatically.
 
-Mã ví dụ không tự giải quyết concurrent update; cần conditional update/version guard nếu không được phép ghi đè trạng thái. Đồng thời, <code>writeConcern</code> của một MongoDB operation **không** cung cấp transaction chung với Redis, Cassandra hoặc Neo4j.
+This snippet does not prevent concurrent update races; use conditional updates/version guards where overwrites are forbidden. Also, a MongoDB operation's <code>writeConcern</code> **does not** span transactions across Redis, Cassandra, or Neo4j.
 
-### 6.3. Những tình huống vẫn có thể mất dữ liệu
+### 6.3. Scenarios Where Data Can Still Be Lost
 
-**Primary crash trước khi majority xác nhận.** Nếu Java dùng <code>w:1</code>, primary có thể đã báo thành công nhưng thay đổi chưa đủ an toàn trong replica set; failover có thể khiến thay đổi đó bị rollback. Cần test chính xác trên topology và write concern đang dùng.
+**Primary crash before majority acknowledgment.** With <code>w:1</code>, the primary may report success before the change is safely replicated; failover can roll the change back. Test against your exact topology and write concern.
 
-**Write concern timeout.** Nếu đợi majority quá lâu, client có thể nhận lỗi dù một hoặc nhiều node đã áp dụng ghi. Phải đối soát theo operation ID, không retry thao tác không idempotent chỉ vì timeout.
+**Write concern timeout.** When majority wait expires, the client may get an error even though one or more nodes applied the write. Reconcile by operation ID; never blindly retry non-idempotent writes on timeout.
 
-**Xóa nhầm được replicate.** Dùng <code>w:majority</code> không bảo vệ dữ liệu khỏi DELETE hợp lệ về mặt database nhưng sai về nghiệp vụ. Các replica có thể đồng bộ hóa cùng lỗi; cần backup và PITR.
+**Replicated accidental deletion.** <code>w:majority</code> does not guard against a database-valid yet business-erroneous `DELETE`. Replicas faithfully sync the same mistake; you need backups and PITR.
 
-**Mất toàn bộ failure domain.** Đa số node được đặt cùng một miền lỗi không đạt mục tiêu chống mất cả miền đó, dù phép đếm majority vẫn đúng.
+**Loss of an entire failure domain.** Placing a majority of nodes in one fault domain fails to survive losing that domain even though majority counts add up.
 
-### 6.4. Journal và backup khác nhau
+### 6.4. Journal and Backup Are Different
 
-Journal hỗ trợ crash recovery của engine; nó không thay thế bản sao lưu độc lập. Backup có thể là snapshot nhất quán theo cơ chế được hỗ trợ hoặc kết hợp dữ liệu nền và oplog/change history để phục hồi đến mốc thời gian nhất định, tùy bản triển khai và công cụ.
+The journal supports engine crash recovery; it does not replace independent backups. Backups may be consistent snapshots via supported tooling or combine base snapshots with oplog/change history to restore to specific points, depending on deployment and tools.
 
-Khi thiết kế backup MongoDB, phải chứng minh:
+When designing MongoDB backups, verify:
 
-1. Snapshot/backup có tính nhất quán đối với topology và thời điểm chụp.
-2. Có thể giải mã/restore đúng phiên bản server, index và dữ liệu.
-3. Nếu cần PITR, có đủ dải log và retention để khôi phục tới mốc mục tiêu.
-4. Key mã hóa, thông tin cấu hình, quyền và metadata cần thiết cũng được backup an toàn.
-5. Restore không phụ thuộc vào chính hệ thống backup đang gặp cùng sự cố.
+1. Snapshots/backups are consistent with topology and capture timing.
+2. Correct server version, indexes, and data can decrypt and restore.
+3. For PITR, continuous log windows and retention cover target recovery points.
+4. Encryption keys, config, permissions, and required metadata are safely backed up too.
+5. Restores do not depend on infrastructure sharing the same outage as the database.
 
-## 7. Redis: RDB, AOF, replication và cache có thể mất theo thiết kế
+## 7. Redis: RDB, AOF, Replication, and Intentional Cache Volatility
 
-Redis thường được dùng làm cache, nhưng cũng có ứng dụng dùng Redis làm hệ lưu trữ có trạng thái. **Hai trường hợp cần chính sách durability rất khác nhau.**
+Redis commonly acts as a cache yet also powers stateful stores in some apps. **Those two roles demand very different durability policies.**
 
-### 7.1. RDB snapshots
+### 7.1. RDB Snapshots
 
-RDB ghi snapshot dữ liệu ở các thời điểm do cấu hình/tác vụ quyết định. Nếu chỉ bật snapshot định kỳ và tiến trình gặp sự cố, các ghi sau snapshot cuối có thể không nằm trong bản RDB có thể phục hồi.
+RDB saves point-in-time snapshots per schedule or commands. If only periodic snapshots are enabled and the process crashes, writes after the last snapshot may be missing from the recoverable RDB file.
 
-Ví dụ nguyên tắc:
+Conceptual illustration:
 
 ~~~text
-10:00  Snapshot RDB hoàn tất
-10:04  Ứng dụng ghi thêm 1000 key
-10:05  Máy mất điện trước snapshot kế tiếp
-Restore từ RDB 10:00 -> có thể thiếu ghi sau 10:00
+10:00  RDB snapshot completes
+10:04  App writes 1,000 more keys
+10:05  Host loses power before next snapshot
+Restore from 10:00 RDB -> writes after 10:00 may be missing
 ~~~
 
-Mức mất mát phụ thuộc lịch snapshot thực tế, trạng thái file, lỗi và các hình thức persistence khác. Không suy rằng cứ cấu hình snapshot mỗi 5 phút thì RPO được **bảo đảm cứng** đúng 5 phút trong mọi tình huống.
+Actual loss depends on snapshot schedules, file state, errors, and other persistence modes. Never infer that configuring a 5-minute snapshot **hard-guarantees** an exact 5-minute RPO in every failure.
 
-### 7.2. AOF và chiến lược fsync
+### 7.2. AOF and fsync Strategies
 
-Append Only File (AOF) lưu chuỗi thao tác để tái tạo trạng thái khi restart. Tùy phiên bản Redis, có thể dùng AOF với cách tổ chức file/rewrite khác nhau. Những lựa chọn <code>appendfsync</code> phổ biến có mục tiêu:
+Append Only File (AOF) records operation sequences to rebuild state on restart. Depending on Redis version, AOF file layout and rewrite mechanics vary. Common <code>appendfsync</code> options target:
 
-| Chính sách | Trade-off điển hình | Cần lưu ý |
+| Policy | Typical trade-off | Watch out for |
 |---|---|---|
-| <code>always</code> | Đồng bộ dữ liệu AOF thường xuyên hơn, overhead ghi và latency cao hơn | Không thay thế kiểm thử storage/power failure hoặc backup |
-| <code>everysec</code> | Cân bằng throughput và nguy cơ mất phần ghi mới nhất khi power failure | Thường nói đến khoảng một giây ở điều kiện bình thường, **không** là hard upper bound dưới mọi lỗi |
-| <code>no</code> | Để hệ điều hành quyết định nhịp flush | Cửa sổ mất dữ liệu phụ thuộc OS/storage và tải |
+| <code>always</code> | Frequent AOF syncing, higher write overhead and latency | Does not replace storage/power failure tests or backups |
+| <code>everysec</code> | Balances throughput against losing recent writes on power failure | Usually refers to ~1s under normal conditions, **not** a hard upper bound under every fault |
+| <code>no</code> | Lets the OS decide flush cadence | Loss window depends on OS/storage and load |
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration:
 
 ~~~text
 appendonly yes
 appendfsync everysec
 ~~~
 
-Nếu Redis chỉ là cache có thể rebuild, có thể đánh giá cấu hình persistence nhẹ hơn hoặc thậm chí không cần lưu dữ liệu, **sau khi** xác minh rằng cache miss không làm mất một bất biến nghiệp vụ. Nếu Redis giữ session quan trọng, hàng đợi hoặc dữ liệu gốc duy nhất, không thể quyết định theo nhãn “Redis là cache” một cách máy móc.
+If Redis is strictly a rebuildable cache, lighter persistence or none may be evaluated **after** confirming cache misses violate no business invariants. If Redis holds critical sessions, queues, or unique source data, never treat it as "just a cache" mechanically.
 
-### 7.3. Replication acknowledgement không đồng nghĩa fsync
+### 7.3. Replication Acknowledgment Is Not fsync
 
-Ví dụ ở Redis CLI:
+Redis CLI example:
 
 ~~~text
 SET order:ord-17:status CONFIRMED
 WAIT 1 1000
 ~~~
 
-<code>WAIT 1 1000</code> yêu cầu chờ replica xác nhận lượng replication phù hợp cho những ghi trước đó trên **cùng connection**, và trả số replica đã xác nhận theo semantics của Redis. Điều này **không tự chứng minh**:
+<code>WAIT 1 1000</code> waits for replicas to acknowledge prior writes on **the same connection**, returning the count of acknowledging replicas per Redis semantics. It **does not prove**:
 
-- Replica đã đồng bộ AOF xuống đĩa.
-- Một failover chắc chắn chọn replica đã nhận ghi đó.
-- Việc đọc từ mọi replica ngay lập tức có cùng giá trị.
-- Đã có một quorum tuyến tính hay transaction xuyên Redis và MongoDB.
+- Replicas fsynced AOF to disk.
+- Failover will definitely pick a replica holding that write.
+- Reads across all replicas immediately see the same value.
+- A linearizable quorum or cross-store transaction with MongoDB exists.
 
-Ở những phiên bản triển khai có hỗ trợ, có thể đánh giá cơ chế như <code>WAITAOF</code> để chờ xác nhận persistence AOF theo phạm vi được hỗ trợ; vẫn phải kiểm tra kết quả, cấu hình persistence, khả năng failover và bảo đảm thực tế. Không coi WAIT/WAITAOF là thay thế tổng quát cho transactional data store.
+On supporting Redis versions, evaluate mechanisms like <code>WAITAOF</code> for AOF persistence waits; always inspect return values, persistence configs, failover mechanics, and real guarantees. Never treat WAIT/WAITAOF as a drop-in substitute for transactional databases.
 
-### 7.4. TTL và eviction là mất dữ liệu có chủ đích
+### 7.4. TTL and Eviction Are Intentional Data Loss
 
 ~~~java
-// Lettuce sync API, connection được quản lý ngoài ví dụ.
+// Lettuce sync API; connection managed outside this snippet.
 redis.setex("cache:product:p-101", 60, "serialized-view");
 ~~~
 
-Key có TTL và có thể bị loại do memory eviction tùy chính sách. Đây là **vòng đời của cache**, không phải “Redis bị mất durability”. Nếu dữ liệu đó là nguồn duy nhất cho một hành động không thể tạo lại, TTL hoặc eviction chính là rủi ro nghiệp vụ.
+Keys carry TTLs and may also be evicted under memory policies. That is **cache lifecycle**, not "Redis lost durability." If that data was the sole record of an unreconstructible action, TTL or eviction becomes a business risk.
 
-Đối với cache, mục tiêu thích hợp thường là **khả năng rebuild, tỷ lệ cache hit sau restart và thời gian phục hồi hiệu năng**, không phải RPO của dữ liệu gốc. Cần bảo vệ datastore nguồn khỏi cache stampede bằng rate limit, request coalescing và warm-up có kiểm soát.
+For caches, appropriate metrics are **rebuildability, post-restart hit rate, and performance recovery time**, not source-data RPO. Protect primary datastores from cache stampedes using rate limits, request coalescing, and controlled warmups.
 
-### 7.5. Redis backup có giống RDB đang dùng để restart không?
+### 7.5. Are Redis Backups the Same as RDB Files Used on Restart?
 
-RDB là một định dạng hữu ích cho snapshot/backup, nhưng bản snapshot chỉ nằm trên cùng node/volume không phải một chiến lược disaster recovery đầy đủ. Cần copy tới nơi độc lập, mã hóa/quản lý quyền, lưu nhiều phiên bản và thử restore. AOF rewrite hoặc replica sync không thay thế chính sách lưu trữ backup nhiều phiên bản để phục hồi trước lỗi logic.
+RDB is a handy format for snapshots/backups, yet a snapshot sitting on the same node/volume is not a complete DR strategy. Ship copies offsite/independently, encrypt and control access, retain multiple versions, and test restores. AOF rewrites or replica sync never substitute for multi-version backups against logic bugs.
 
-## 8. Cassandra: consistency level và commit log là hai trục khác nhau
+## 8. Cassandra: Consistency Level and Commit Log Are Two Orthogonal Axes
 
-### 8.1. Ghi Cassandra diễn ra theo những thành phần nào?
+### 8.1. Which Components Does a Cassandra Write Touch?
 
-Trong một mô hình write path đơn giản, coordinator đưa mutation tới các replica theo replication strategy; mỗi replica xử lý commit log và memtable theo semantics của engine. Các thành phần dữ liệu sau đó được flush thành SSTable và quản lý qua compaction.
+In a simplified write path, the coordinator sends mutations to replicas per replication strategy; each replica handles its commit log and memtable per engine semantics. Data later flushes to SSTables and undergoes compaction.
 
 ~~~mermaid
 flowchart TD
@@ -301,25 +301,25 @@ flowchart TD
     R1 --> L1[Commit log + memtable]
     R2 --> L2[Commit log + memtable]
     R3 --> L3[Commit log + memtable]
-    L1 --> S1[SSTables sau flush]
-    L2 --> S2[SSTables sau flush]
-    L3 --> S3[SSTables sau flush]
+    L1 --> S1[SSTables after flush]
+    L2 --> S2[SSTables after flush]
+    L3 --> S3[SSTables after flush]
 ~~~
 
-Commit log giúp phục hồi dữ liệu từ những thay đổi chưa flush thành SSTable. Nhưng **việc mutation được một replica chấp nhận** và **commit log đã được fsync xuống durable media** là hai mức khác nhau, phụ thuộc cấu hình.
+The commit log recovers unflushed changes. Yet **a replica accepting a mutation** and **the commit log fsyncing to durable media** are two distinct levels governed by separate configs.
 
-### 8.2. Consistency level xác định bao nhiêu replica cần xác nhận
+### 8.2. Consistency Level Controls How Many Replicas Acknowledge
 
-Với replication factor ba trong một datacenter, <code>LOCAL_QUORUM</code> thường yêu cầu hai replica phù hợp xác nhận trước khi báo success. Điều này tăng khả năng chịu lỗi node và lựa chọn consistency so với <code>ONE</code>, nhưng không trực tiếp điều khiển thời điểm fsync commit log.
+With replication factor three in a datacenter, <code>LOCAL_QUORUM</code> typically requires two qualifying replicas to acknowledge before returning success. This improves node-fault tolerance and consistency choices over <code>ONE</code>, without directly controlling when commit logs fsync.
 
-Ví dụ Apache Cassandra Java Driver 4.x:
+Apache Cassandra Java Driver 4.x example:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 
-// session được tạo một lần với đúng local datacenter và keyspace.
+// session created once with matching local datacenter and keyspace.
 PreparedStatement insert = session.prepare(
     "INSERT INTO order_activity " +
     "(order_id, event_id, kind) VALUES (?, ?, ?)");
@@ -333,37 +333,37 @@ session.execute(insert.bind(
         DefaultConsistencyLevel.LOCAL_QUORUM));
 ~~~
 
-Cấu hình của driver ở đây quyết định **consistency level yêu cầu**, không tự đặt <code>commitlog_sync</code> ở các node Cassandra. Phải xem cả server-side commit log configuration và môi trường lưu trữ.
+The driver setting controls **required consistency level**, not server-side <code>commitlog_sync</code> across Cassandra nodes. Inspect both server commit-log settings and storage hardware.
 
-### 8.3. Commit log sync và độ bền sau mất điện
+### 8.3. Commit Log Sync and Power-Loss Durability
 
-Cassandra có các chế độ đồng bộ commit log, thường gặp như <code>periodic</code>, <code>batch</code> và các lựa chọn tùy phiên bản (ví dụ group sync). Chi tiết tham số và default phụ thuộc major version, nên cần kiểm tra đúng tài liệu cho server đang dùng.
+Cassandra provides commit-log sync modes such as <code>periodic</code>, <code>batch</code>, and version-specific options (e.g., group sync). Exact parameter names and defaults vary by major version, so consult documentation for your deployed server.
 
-| Cơ chế khái niệm | Mục tiêu | Trade-off |
+| Conceptual mechanism | Goal | Trade-off |
 |---|---|---|
-| Đồng bộ commit log theo chu kỳ | Tối ưu throughput; không chờ fsync cho từng mutation | Các ghi gần thời điểm power failure có nguy cơ chưa durable trên media |
-| Chờ đồng bộ commit log trước xác nhận theo chế độ batch/group | Thu hẹp khoảng chưa được fsync theo semantics cấu hình | Tăng latency, I/O và độ nhạy với storage chậm |
-| Nhân bản thêm replica | Giảm rủi ro lỗi độc lập của một node | Không thay nghĩa của fsync cục bộ hay bảo vệ toàn AZ nếu placement sai |
+| Periodic commit-log sync | Maximize throughput; skip per-mutation fsync waits | Writes close to power failure risk not being durable on media |
+| Wait for commit-log sync before ACK (batch/group) | Shrink un-fsynced window per configured semantics | Higher latency, I/O, and sensitivity to slow storage |
+| Add more replicas | Reduce single-node correlated failure risk | Does not replace local fsync or protect whole AZ if placement is poor |
 
-**Không có một công thức RPO đơn giản bằng đúng commitlog_sync_period.** Power loss, lỗi storage, tắc I/O, khả năng đồng bộ ở các replica và logic phục hồi đều ảnh hưởng dữ liệu được giữ lại. Tham số chu kỳ không thay thế fault-injection test.
+**There is no simple RPO formula equal to `commitlog_sync_period`.** Power loss, storage faults, I/O stalls, replica sync state, and recovery logic all affect surviving data. Periodic parameters never substitute for fault-injection tests.
 
-### 8.4. Replication factor, topology và repair
+### 8.4. Replication Factor, Topology, and Repair
 
-Khi keyspace dùng <code>NetworkTopologyStrategy</code>, phải xác định replication factor **theo từng datacenter** và cách đặt replica trên rack/zone. <code>LOCAL_QUORUM</code> chỉ có ý nghĩa trong DC địa phương; không thể suy cùng một write đã có bản sao bền vững ở DC khác.
+When keyspaces use <code>NetworkTopologyStrategy</code>, specify replication factors **per datacenter** and place replicas across racks/zones. <code>LOCAL_QUORUM</code> applies only inside the local DC; never assume a write already has durable copies in another DC.
 
-Cassandra repair/anti-entropy, hinted handoff và lifecycle của tombstone cần vận hành riêng. Chúng giúp hội tụ dữ liệu sau lỗi hoặc thiếu replica, nhưng **không phải bản backup bất biến**. Nếu một mutation xóa sai được đồng bộ tới các replica, quorum và repair có thể khiến xóa sai được lan rộng.
+Cassandra repair/anti-entropy, hinted handoff, and tombstone lifecycles must be operated properly. They converge state after faults or missing replicas, yet **are not immutable backups**. If an erroneous delete syncs across replicas, quorum and repair propagate the mistake.
 
-### 8.5. Snapshot, incremental backup và PITR
+### 8.5. Snapshots, Incremental Backups, and PITR
 
-Cassandra có cơ chế snapshot dựa trên SSTable và công cụ incremental backup phù hợp; để khôi phục tới thời điểm chính xác hơn có thể cần thêm chiến lược lưu giữ commit log/archive và quy trình replay theo thiết kế hệ thống. Không mặc định chỉ bật incremental backup là có PITR tự động cho mọi phiên bản/cụm.
+Cassandra provides SSTable-based snapshots and incremental backup tools; finer-grained point-in-time recovery may require commit-log archiving and replay procedures designed into the system. Never assume enabling incremental backups alone provides out-of-the-box PITR across every version or cluster.
 
-Trước khi dùng backup Cassandra để đáp ứng RPO, cần kiểm thử: snapshot nhất quán theo phạm vi nào, dữ liệu flush tới đâu, cách khôi phục schema/keyspace, token range/placement, commit log archive, tombstone và đối soát sau restore. Khôi phục đủ file không tự bảo đảm dữ liệu từ một batch nghiệp vụ xuyên nhiều partition là một transaction SQL nhất quán.
+Before relying on Cassandra backups for RPO, test: snapshot consistency scope, flush completeness, schema/keyspace restoration, token ranges/placement, commit-log archives, tombstones, and post-restore reconciliation. Restoring valid files does not turn a multi-partition business batch into a consistent SQL transaction.
 
-## 9. Neo4j: transaction log, cluster commit và khả năng khôi phục graph
+## 9. Neo4j: Transaction Log, Cluster Commit, and Graph Recovery
 
-Neo4j quản lý transaction của graph; những thay đổi đã commit phải được phục hồi dựa trên cơ chế lưu trữ/transaction log của deployment. Trong cluster, commit và replication/leadership có thêm ngữ nghĩa quorum theo phiên bản và topology.
+Neo4j manages graph transactions; committed changes must recover via the deployment's storage/transaction log mechanisms. In clusters, commits and replication/leadership follow version- and topology-dependent quorum semantics.
 
-### 9.1. Java Driver: commit một giao dịch có ý nghĩa trong Neo4j
+### 9.1. Java Driver: Committing Meaningful Transactions in Neo4j
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -397,53 +397,53 @@ final class GraphOrderWriter {
 }
 ~~~
 
-Ví dụ minh họa managed transaction của Neo4j Java Driver dòng 5.x. Cần đặt uniqueness constraints cho business ID để tránh duplicate khi nhiều writer chạy đồng thời. Driver có thể retry callback với một số lỗi transient; vì vậy callback không nên gọi dịch vụ thanh toán hay cập nhật Redis/Cassandra không có biện pháp idempotency.
+This illustrates a managed transaction in Neo4j Java Driver 5.x. Enforce uniqueness constraints on business IDs to prevent duplicates under concurrent writes. The driver may retry callbacks on transient errors; therefore callbacks must not invoke payment services or update Redis/Cassandra without idempotency safeguards.
 
-Mã này chỉ đảm bảo theo phạm vi Neo4j; nó **không** commit đồng thời MongoDB, Redis và Cassandra. Cơ chế durability cụ thể của transaction log/cluster được cấu hình **trên server/deployment**, không suy từ việc <code>executeWrite</code> trả về.
+This code guarantees semantics only within Neo4j; it **does not** atomically commit MongoDB, Redis, and Cassandra together. Exact transaction-log/cluster durability is configured **on the server/deployment**, not inferred from <code>executeWrite</code> returning.
 
-### 9.2. Cluster replication không phải backup
+### 9.2. Cluster Replication Is Not Backup
 
-Nếu đa số thành viên cần thiết trong cluster còn hoạt động, Neo4j có thể tiếp tục phục vụ theo topology và chế độ deployment. Nhưng một script Cypher xóa sai toàn bộ mối quan hệ có thể được commit và replicate như một thay đổi hợp lệ. Cần backup snapshot, transaction-log retention/restore khả dụng, kiểm soát quyền vận hành và thử phục hồi graph, index/constraint.
+When the required majority of cluster members stays healthy, Neo4j continues serving per topology and deployment mode. Yet a bad Cypher script deleting every relationship commits and replicates as a valid change. You still need backup snapshots, transaction-log retention/restore tooling, operational access controls, and restore drills checking graphs, indexes, and constraints.
 
-Khả năng backup online, hỗ trợ PITR và các tiện ích phục hồi phụ thuộc edition/version và cấu hình. Không thiết kế RPO dựa trên một chức năng mà bản triển khai hiện tại chưa được xác minh là hỗ trợ.
+Online backups, PITR support, and recovery utilities vary by edition, version, and configuration. Never base RPO targets on features unverified on your active deployment.
 
-### 9.3. Chi phí khôi phục graph lớn
+### 9.3. Cost of Restoring Large Graphs
 
-Neo4j không chỉ chứa node và property; các mối quan hệ, index và constraint cũng quyết định việc ứng dụng có truy vấn đúng sau restore. RTO có thể bị chi phối bởi thời gian tải dữ liệu, xác minh store, khởi động cluster, rebuild index và chạy smoke test. Phải đo toàn bộ các bước đó, không chỉ thời gian giải nén backup.
+Neo4j contains not just nodes and properties; relationships, indexes, and constraints govern whether queries work properly after restore. RTO can be dominated by data load duration, store verification, cluster startup, index rebuilds, and smoke tests. Measure the entire sequence, not just archive extraction.
 
-## 10. Đối chiếu cấu hình theo lớp bảo vệ
+## 10. Comparing Configurations by Protection Layer
 
-| Lớp / câu hỏi | MongoDB | Redis | Cassandra | Neo4j |
+| Layer / question | MongoDB | Redis | Cassandra | Neo4j |
 |---|---|---|---|---|
-| **ACK ghi** | Write concern (w, journal, timeout) | ACK lệnh; WAIT/WAITAOF nếu phù hợp | Consistency level trên request | Transaction commit qua driver |
-| **Crash recovery cục bộ** | Journal, data files | RDB/AOF tùy config | Commit log + SSTables | Transaction log + store files |
-| **Chịu lỗi node** | Replica set và write concern/topology | Replication/failover, nhưng không mạnh như quorum tuyến tính mặc định | RF, replica placement và consistency level | Cluster replication/leadership |
-| **Chịu mất AZ/region** | Placement đa failure domain / DR | Thiết kế replica, persistence, backup/offsite | NetworkTopologyStrategy và DC/backup | Cluster placement và DR/backup |
-| **Khôi phục xóa nhầm** | Versioned backup/PITR khi được hỗ trợ | Snapshot/AOF archive/backup độc lập | Snapshot và archive/restore | Backup/restore graph + log khi hỗ trợ |
-| **Mất dữ liệu có chủ đích** | TTL index/cleanup | TTL/eviction | TTL/tombstone | Job/retention được triển khai |
-| **Driver Java trực tiếp quyết định tất cả?** | Không | Không | Không | Không |
+| **Write ACK** | Write concern (w, journal, timeout) | Command ACK; WAIT/WAITAOF if suitable | Request consistency level | Transaction commit via driver |
+| **Local crash recovery** | Journal, data files | RDB/AOF per config | Commit log + SSTables | Transaction log + store files |
+| **Node fault tolerance** | Replica set and write concern/topology | Replication/failover, weaker than default linearizable quorum | RF, replica placement, and consistency level | Cluster replication/leadership |
+| **AZ/region loss survival** | Multi-fault-domain placement / DR | Replica, persistence, offsite backup design | NetworkTopologyStrategy and DCs/backups | Cluster placement and DR/backups |
+| **Accidental-delete recovery** | Versioned backups/PITR if supported | Snapshots/AOF archives/independent backups | Snapshots and archives/restores | Graph + log backups/restores if supported |
+| **Intentional data removal** | TTL indexes / cleanup | TTL / eviction | TTL / tombstones | Implemented cleanup/retention jobs |
+| **Does Java driver directly control everything?** | No | No | No | No |
 
-Điểm dễ bỏ sót: driver có thể yêu cầu write concern/consistency, nhưng **không có nghĩa một cấu hình Java kiểm soát toàn bộ server filesystem, replica placement, snapshot, backup hoặc thao tác khôi phục**. Trách nhiệm được chia giữa application, DBA/platform, hạ tầng và quản trị rủi ro.
+Commonly missed point: drivers can request write concerns/consistency levels, yet **Java configuration never controls server filesystems, replica placement, snapshots, backups, or restore operations**. Responsibility is shared across application, DBA/platform, infrastructure, and risk governance.
 
-## 11. Một thang đánh giá độ bền có thể kiểm chứng
+## 11. A Verifiable Durability Rating Ladder
 
-Thay vì đánh giá “MongoDB chắc chắn bền hơn Redis” theo thương hiệu, hãy lập thang mức bảo vệ cho **đúng loại sự cố**:
+Rather than ranking brands ("MongoDB is always more durable than Redis"), rate protection against **specific failure classes**:
 
-| Cấp đánh giá minh họa | Bằng chứng tối thiểu | Chưa đủ để kết luận |
+| Illustrative rating level | Minimum evidence | Insufficient to conclude |
 |---|---|---|
-| Ghi được chấp nhận | Lệnh trả ACK theo cấu hình | Sống sót sau power failure |
-| Phục hồi process restart | Ghi rồi kill process, restart và đối chiếu | Sống sót sau mất điện/OS crash |
-| Phục hồi power loss của node | Test kiểm soát power/VM failure trên storage đại diện | Mất cả zone/region |
-| Chịu mất một node/zone | Replica ở failure domain độc lập, failover test và đối chiếu | Chống xóa nhầm hợp lệ được replicate |
-| Restore từ backup | Backup độc lập + restore drill + kiểm tra dữ liệu | RPO/RTO nếu chưa đo thời điểm/độ trễ |
-| Restore có mốc thời gian | PITR/log archive được kiểm chứng tới mốc hợp lệ | Mọi trạng thái của nhiều datastore tự nhất quán |
-| Vận hành liên tục | Alert, runbook, quyền, retention, tập dượt định kỳ | Không có rủi ro ngoài mô hình đã kiểm thử |
+| Write accepted | Command returns configured ACK | Survival across power failure |
+| Process-restart recovery | Write, kill process, restart, and reconcile | Survival across power loss / OS crash |
+| Node power-loss recovery | Controlled power/VM failure tests on representative storage | Full zone/region loss |
+| Single node/zone loss survival | Replicas in independent fault domains, failover test, reconcile | Protection against replicated valid deletes |
+| Backup restore | Independent backup + restore drill + data validation | RPO/RTO until timestamps and durations are measured |
+| Point-in-time restore | Verified PITR/log archives up to valid target timestamp | Automatic cross-datastore consistency |
+| Continuous operations | Alerts, runbooks, access controls, retention, regular drills | Immunity against unmodeled risks |
 
-Đây là **thang bằng chứng**, không phải chứng nhận do hệ quản trị nào phát hành. Mỗi mức phải kèm phiên bản, topology, cấu hình và kết quả thử.
+This is an **evidence ladder**, not a vendor certification. Every level must list versions, topologies, configs, and test results.
 
-## 12. Chọn chính sách durability cho một hệ thống nhiều kho
+## 12. Selecting Durability Policies for a Multi-Store System
 
-Xét kiến trúc ví dụ:
+Consider an example architecture:
 
 ~~~mermaid
 flowchart TB
@@ -457,50 +457,50 @@ flowchart TB
     B -.-> N
 ~~~
 
-Giả sử MongoDB là **nguồn sự thật**, outbox event được ghi trong cùng transaction với Order, Redis/Cassandra/Neo4j là projection có thể dựng lại.
+Assume MongoDB is the **source of truth**, outbox events share the transaction with Order, and Redis/Cassandra/Neo4j are rebuildable projections.
 
-### 12.1. Yêu cầu của đơn hàng khác của cache
+### 12.1. Order Requirements Differ from Cache Requirements
 
-- **MongoDB Order + Outbox:** trước khi API trả success, transaction phải đạt chính sách write concern/durability đủ mạnh theo failure model. Cần đảm bảo outbox không bị thiếu nếu Order đã commit.
-- **Redis:** nếu chỉ lưu cache, được phép mất dữ liệu vì có thể đọc lại từ MongoDB; ưu tiên cache rebuild và khả năng chịu stampede khi restart.
-- **Cassandra:** nếu activity projection có thể replay từ event stream/outbox còn giữ, có thể cho phép độ trễ hoặc rebuild; phải quyết định retention source event dài hơn mọi thời gian outage có thể xảy ra.
-- **Neo4j:** graph có thể rebuild từ source/event khi index, constraint và schema được bảo toàn; cần đánh giá thời gian rebuild so với RTO.
-- **Nếu một projection chứa dữ liệu độc nhất không thể tái tạo**, nó không còn là projection đơn thuần. RPO của riêng kho đó cần được định nghĩa và bảo vệ tương ứng.
+- **MongoDB Order + Outbox:** before the API returns success, the transaction must satisfy durability/write-concern policies strong enough for the failure model. Ensure outbox events cannot go missing when Orders commit.
+- **Redis:** if acting strictly as cache, full loss is permitted since MongoDB can rebuild it; prioritize cache rebuilds and stampede protection on restart.
+- **Cassandra:** if activity projections can replay from retained event streams/outbox, lag or rebuilds may be tolerated; set source-event retention longer than any plausible outage.
+- **Neo4j:** graphs can rebuild from source/events while preserving indexes, constraints, and schemas; benchmark rebuild time against RTO.
+- **If any projection holds unique non-reconstructible data**, it is no longer a mere projection. Define and protect that store's own RPO accordingly.
 
-### 12.2. “RPO=0 của source” không tự suy ra RPO=0 của mọi projection
+### 12.2. "Source RPO=0" Does Not Imply RPO=0 for Every Projection
 
-Nếu outbox nằm trong MongoDB và được bảo vệ đủ mạnh, **ý định phát sự kiện** có thể còn sau failover. Nhưng nếu Cassandra/Neo4j bị xóa và event log chỉ giữ 24 giờ, trong khi lỗi không được phát hiện suốt bảy ngày, ta không thể chắc chắn rebuild đầy đủ projection chỉ từ 24 giờ event.
+Even if the outbox sits in MongoDB strongly protected, **intent to emit events** survives failover. Yet if Cassandra/Neo4j are wiped and event logs retain only 24 hours while the loss goes unnoticed for seven days, you cannot guarantee complete projection rebuilds from 24 hours of events.
 
-Muốn tuyên bố projection “có thể tạo lại”, cần bảo toàn **dữ liệu gốc và lịch sử cần thiết** cho đủ thời gian, hoặc có snapshot projection và một dải event replay không đứt.
+To claim projections are "rebuildable," preserve **source data and required history** long enough, or keep projection snapshots paired with an unbroken replayable event range.
 
-### 12.3. Số liệu ví dụ theo từng kho
+### 12.3. Illustrative Metrics per Store
 
-| Kho / loại dữ liệu | RPO mục tiêu minh họa | RTO mục tiêu minh họa | Điều kiện chứng minh |
+| Store / data type | Illustrative RPO target | Illustrative RTO target | Evidence conditions |
 |---|---|---|---|
-| MongoDB Order + Outbox | Không mất giao dịch đã ACK dưới lỗi một node/AZ trong phạm vi thiết kế | 15 phút cho failover hoặc 2 giờ cho restore lớn | Write concern, journal, placement, failover/restore drill |
-| Redis cache | Có thể mất 100% cache | 10 phút để API ổn định sau warm-up | Fallback, rate limit, tránh cache stampede |
-| Cassandra activity | Được phép chậm 5 phút và rebuild trong 2 giờ | 2 giờ cho một sự cố projection | Source event đủ retention, replay/idempotency |
-| Neo4j graph | Được phép lùi 15 phút hoặc rebuild từ nguồn | 4 giờ phục hồi graph | Snapshot, log/replay, index/constraint và benchmark rebuild |
+| MongoDB Order + Outbox | Zero loss of ACKed transactions under modeled single-node/AZ failures | 15m for failover or 2h for full restore | Write concern, journal, placement, failover/restore drills |
+| Redis cache | 100% cache loss permitted | 10m for API stabilization after warmup | Fallback, rate limiting, stampede mitigation |
+| Cassandra activity | 5m lag allowed and 2h rebuild | 2h for projection outage | Sufficient source-event retention, replay/idempotency |
+| Neo4j graph | 15m lag allowed or rebuild from source | 4h to restore graph | Snapshots, log/replay, indexes/constraints, rebuild benchmarks |
 
-Các số chỉ là **đầu bài giả định**, không phải đặc tính mặc định của sản phẩm. Mỗi nhóm cần tách *RPO do mất dữ liệu* khỏi *độ trễ cập nhật projection khi hệ vẫn hoạt động*: một projection chậm 5 phút nhưng có thể replay đủ không nhất thiết có mất dữ liệu vĩnh viễn.
+Figures are **illustrative problem statements**, not product defaults. Teams must separate *RPO from permanent data loss* from *projection lag during healthy operation*: a projection lagging 5 minutes yet fully replayable has no permanent data loss.
 
-## 13. Độ bền phụ thuộc việc xác định thời điểm “success” ở API
+## 13. Durability Depends on Defining "Success" Timing at the API
 
-Giả sử một lệnh ghi MongoDB được ACK với mức write concern yếu rồi API trả success, sau đó failover rollback lệnh. Từ góc nhìn khách hàng, dữ liệu đã “mất” vì họ đã được hứa thành công.
+Suppose a MongoDB write is ACKed with weak write concern, the API returns success, and a subsequent failover rolls the write back. To customers, data was "lost" because they were promised success.
 
-Ngược lại, nếu API chỉ trả <code>202 Accepted</code> kèm operation ID và ghi vào một hàng đợi durable đã được xác nhận, hợp đồng có thể là “yêu cầu đã được tiếp nhận để xử lý”, **không** phải “đơn đã hoàn thành”. Cần đảm bảo bước tiếp nhận ấy cũng có durability tương ứng.
+Conversely, if the API returns <code>202 Accepted</code> with an operation ID after writing to a durably acknowledged queue, the contract is "request accepted for processing," **not** "order finalized." Ensure that ingestion step carries matching durability.
 
-### 13.1. Phân biệt ba trạng thái phản hồi
+### 13.1. Distinguishing Three Response States
 
-| Phản hồi | Khẳng định được phép đưa ra | Không nên ngầm hứa |
+| Response | Claim permitted | Must not implicitly promise |
 |---|---|---|
-| <code>200/201</code> sau transaction commit | Nghiệp vụ đã hoàn tất ở phạm vi nguồn dữ liệu theo mức bảo đảm chọn | Mọi cache/projection đã cập nhật nếu không có bằng chứng |
-| <code>202 Accepted</code> + operation ID | Yêu cầu đã được nhận theo hợp đồng hàng đợi/nguồn | Hiệu ứng nghiệp vụ đã xảy ra |
-| Timeout / connection lost | Client không nhận được kết quả chắc chắn | Database nhất định chưa ghi hoặc đã rollback |
+| <code>200/201</code> after transaction commit | Business action completed at source per chosen guarantees | All caches/projections updated without evidence |
+| <code>202 Accepted</code> + operation ID | Request accepted per queue/source contract | Downstream business effects already happened |
+| Timeout / connection lost | Client lacks certainty on outcome | That the database definitely skipped or rolled back the write |
 
-Nếu timeout ở thời điểm server đã commit nhưng phản hồi mất, retry không idempotent có thể sinh thao tác nghiệp vụ trùng. Cần idempotency key, version guard và truy vấn đối soát theo operation ID.
+When a timeout strikes after server commit yet before response delivery, non-idempotent retries trigger duplicate business operations. Require idempotency keys, version guards, and reconciliation queries by operation ID.
 
-### 13.2. Mã Java định nghĩa ranh giới thành công
+### 13.2. Java Code Defining the Success Boundary
 
 ~~~java
 record ConfirmResult(
@@ -509,54 +509,54 @@ record ConfirmResult(
         boolean committedInSource,
         boolean projectionsCaughtUp) {}
 
-// Chỉ là contract minh họa.
-// Nếu MongoDB đã commit nhưng projection chưa bắt kịp,
-// trả committedInSource=true, projectionsCaughtUp=false.
-// Không lấy Redis cache hit làm bằng chứng commit nguồn.
+// Illustrative contract only.
+// If MongoDB committed while projections lag,
+// return committedInSource=true, projectionsCaughtUp=false.
+// Never treat a Redis cache hit as proof of source commit.
 ~~~
 
-Trong API thực tế, có thể không cần expose hai boolean; nhưng **ý nghĩa của status code và field trả về** phải nhất quán với thời điểm và phạm vi durability đã cam kết.
+Production APIs need not expose two booleans verbatim; however, **HTTP status codes and response fields** must stay consistent with promised durability timing and scope.
 
-## 14. RPO với backup và PITR: tính từ điểm phục hồi thực
+## 14. RPO with Backups and PITR: Measured from Real Recovery Points
 
-Giả sử có full backup lúc 00:00 mỗi ngày và differential/incremental backup vào các mốc khác. Không thể chỉ lấy “backup chạy mỗi 24 giờ” để kết luận RPO production luôn 24 giờ vì backup có thể thất bại hoặc không restore được.
+Suppose full backups run daily at 00:00 alongside differential/incremental backups. "Backups run every 24 hours" never proves production RPO is always 24 hours—backups can fail or prove unrestorable.
 
-Một phép đo tại thời điểm drill:
+Measured drill example:
 
 ~~~text
 Disaster simulated at:       2026-11-29 10:00:00 UTC
 Latest recoverable point:    2026-11-29 09:56:30 UTC
-Data recovery gap observed:  3 phút 30 giây
+Data recovery gap observed:  3 minutes 30 seconds
 
 Service ready for requests:  2026-11-29 10:28:00 UTC
-Observed restoration time:   28 phút
+Observed restoration time:   28 minutes
 ~~~
 
-Nếu mục tiêu RPO=2 phút và RTO=30 phút, bài thử này **không đạt RPO**, dù đạt RTO. Mọi timestamp dùng để đo phải được lấy từ cùng một quy chiếu đáng tin; với clock skew, cần log/sequence hoặc watermark có thể xác minh.
+Against targets of RPO=2 minutes and RTO=30 minutes, this drill **fails RPO** despite meeting RTO. Take all timestamps from a reliable common reference; handle clock skew via logs, sequences, or verifiable watermarks.
 
-### 14.1. PITR cần cả điểm nền và chuỗi thay đổi
+### 14.1. PITR Requires Both Baselines and Change Chains
 
-Để phục hồi tới T, thường cần:
+Recovering to time T generally requires:
 
-1. Một **backup nền** nhất quán với yêu cầu công nghệ.
-2. Các **log/change records** từ điểm nền đến T, liên tục và không bị đứt retention.
-3. Công cụ có thể replay đúng thứ tự và giải quyết metadata/transaction phù hợp.
-4. Phiên bản server/driver, khóa giải mã, schema/constraint và cấu hình cần thiết.
-5. Thao tác **kiểm tra dữ liệu sau restore** và quy trình chuyển traffic.
+1. A **base backup** consistent with technology requirements.
+2. Continuous **logs/change records** from base to T without retention gaps.
+3. Tooling able to replay in order and resolve metadata/transactions properly.
+4. Matching server/driver versions, decryption keys, schemas/constraints, and configs.
+5. **Post-restore data validation** and controlled traffic cutover.
 
-Không mặc định mọi datastore hỗ trợ PITR với cùng mức độ tinh vi hay cùng công cụ. Khi không có PITR phù hợp, mục tiêu RPO phải dựa trên snapshot/backup hoặc source event có thể replay được.
+Never assume every datastore supports PITR with identical granularity or tooling. Where fitting PITR is unavailable, anchor RPO to snapshots/backups or replayable source events.
 
-### 14.2. Khôi phục nhiều datastore không có một snapshot nguyên tử tự nhiên
+### 14.2. Multi-Datastore Restores Have No Natural Atomic Snapshot
 
-Một restore tại “10:00” cho MongoDB, Cassandra và Neo4j không tự bảo đảm ba nơi ở **cùng một version nghiệp vụ**. Mỗi hệ có mốc backup và độ trễ projection khác nhau.
+Restoring MongoDB, Cassandra, and Neo4j each to "10:00" does not guarantee all three match **the same business version**. Each store has different backup points and projection lag.
 
-Nếu MongoDB chứa Order version 10 và Neo4j backup chỉ có version 8, nên replay các event 9–10 (nếu giữ được), hoặc rebuild projection từ nguồn. Nếu Cassandra có event mà MongoDB đã rollback về version thấp hơn, cần quy tắc đối soát rõ ràng. Điều này củng cố vai trò của **nguồn sự thật và event ID/version ổn định**.
+If MongoDB holds Order version 10 while Neo4j's backup has only version 8, replay events 9–10 (if retained) or rebuild the projection from source. If Cassandra holds an event for which MongoDB rolled back to an earlier version, follow explicit reconciliation rules. This reinforces the need for **authoritative sources and stable event IDs/versions**.
 
-## 15. Chính sách retention, TTL và trách nhiệm xóa dữ liệu
+## 15. Retention Policies, TTL, and Data Erasure Responsibilities
 
-Trong chương **Độ bền và vòng đời**, yêu cầu giữ dữ liệu phải đi cùng yêu cầu xóa dữ liệu hợp lệ. Một hệ có backup bất biến rất tốt vẫn có thể vi phạm chính sách retention hoặc quyền riêng tư nếu giữ dữ liệu không cần thiết quá lâu.
+Within **Durability and Lifecycle**, obligations to retain data must coexist with valid obligations to delete data. A system with airtight immutable backups can still violate retention or privacy rules by holding unnecessary data too long.
 
-### 15.1. Lifecycle của bản ghi nghiệp vụ
+### 15.1. Business Record Lifecycle
 
 ~~~mermaid
 flowchart LR
@@ -567,241 +567,241 @@ flowchart LR
     E --> F[Backup expiry / purge policy]
 ~~~
 
-Đây là sơ đồ khái niệm; quy tắc thực tế có thể yêu cầu legal hold, xóa mềm, khôi phục trước hạn hoặc xóa có xác minh.
+This is a conceptual diagram; real rules may require legal holds, soft deletes, pre-expiry restores, or verified erasure.
 
-| Khái niệm | Vai trò | Rủi ro nếu hiểu sai |
+| Concept | Role | Risk if misunderstood |
 |---|---|---|
-| <code>expiresAt</code> nghiệp vụ | Xác định từ khi nào dữ liệu không còn hiệu lực | Dữ liệu còn trong DB vẫn được dùng sai |
-| TTL database | Cơ chế dọn dữ liệu tự động | Dọn sớm hoặc dọn cả dữ liệu cần giữ |
-| Retention | Khoảng thời gian tổ chức phải/được giữ | Backup bị xóa trước khi cần khôi phục |
-| Backup retention | Thời gian giữ phiên bản để restore | Không thể phục hồi trước lỗi xóa nhầm |
-| Legal hold / compliance | Tạm dừng xóa theo yêu cầu hợp pháp | Xóa nhầm chứng cứ, hoặc giữ dữ liệu trái chính sách |
-| Secure deletion | Đảm bảo xóa khỏi hệ thống theo quy trình và giới hạn công nghệ | Dữ liệu còn trên replica/backup ngoài dự kiến |
+| Business <code>expiresAt</code> | Defines when data ceases to be valid | Records remaining in DB are still mistakenly served |
+| Database TTL | Automated data cleanup mechanism | Premature deletion or deleting records meant to be kept |
+| Retention | Duration the organization must/may keep data | Backups purged before recovery needs |
+| Backup retention | Duration recoverable copies are kept | Unable to recover prior to accidental deletes |
+| Legal hold / compliance | Suspends deletion on valid legal grounds | Deleting evidence accidentally or retaining unlawfully |
+| Secure deletion | Erasing across systems per process and tech limits | Data lingers unexpectedly in replicas/backups |
 
-### 15.2. TTL không phải công cụ bảo đảm đúng thời điểm hết hiệu lực
+### 15.2. TTL Is Not an Exact Validity-Cutoff Mechanism
 
-MongoDB TTL index, Redis key expiration và Cassandra TTL có những cơ chế xóa/ẩn dữ liệu khác nhau. Nhiều cơ chế cleanup chạy bất đồng bộ hoặc liên quan tombstone/compaction. Nếu token hết hạn lúc 10:00, ứng dụng phải kiểm tra <code>now >= expiresAt</code> theo nghiệp vụ; không đơn giản dựa vào “bản ghi đã bị xóa vật lý hay chưa”.
+MongoDB TTL indexes, Redis key expiration, and Cassandra TTLs remove/hide data differently. Many cleanup mechanisms run asynchronously or involve tombstones/compaction. If a token expires at 10:00, the app must check <code>now >= expiresAt</code> per business rules rather than checking whether the record was physically deleted.
 
-### 15.3. Backup có thể xung đột với yêu cầu xóa
+### 15.3. Backups Can Conflict with Erasure Requests
 
-Nếu ứng dụng xóa dữ liệu cá nhân ở nguồn nhưng backup bất biến giữ thêm 90 ngày, phải có chính sách xử lý phù hợp với nghĩa vụ lưu giữ/xóa, cơ chế kiểm soát truy cập và thời gian hết hạn backup. Không biến “durability cao nhất có thể” thành việc giữ mọi bản sao mãi mãi.
+If the app deletes personal data at the source while immutable backups hold it for 90 more days, adopt policies aligning with retention/erasure duties, access controls, and backup expiration. Never turn "maximum possible durability" into keeping every copy forever.
 
-## 16. Kế hoạch kiểm thử durability theo từng cấp độ sự cố
+## 16. Testing Plan by Failure Tier
 
-### 16.1. Unit test không chứng minh power-loss durability
+### 16.1. Unit Tests Do Not Prove Power-Loss Durability
 
-Mock <code>MongoCollection.updateOne()</code> trả success không chứng minh MongoDB đã journaled dữ liệu. Tương tự, test Redis <code>SET</code> rồi <code>GET</code> trên cùng process chỉ xác nhận đường đọc/ghi đang hoạt động.
+Mocking <code>MongoCollection.updateOne()</code> to return success does not prove MongoDB journaled anything. Likewise, testing Redis <code>SET</code> then <code>GET</code> in one process confirms only basic read/write plumbing.
 
-Nên tổ chức một test ladder:
+Organize a test ladder:
 
-1. **Contract/adapter tests:** driver dùng write concern/consistency đã chọn.
-2. **Restart tests:** process bị kill rồi restart; xác minh dữ liệu theo expected outcome.
-3. **Node failure tests:** mất node đang ghi, failover, đối chiếu tập operation đã ACK.
-4. **Power/storage tests:** mô phỏng sự cố ở mức tương ứng với mục tiêu (trên hạ tầng test an toàn, không dùng dữ liệu production).
-5. **AZ/region drills:** mất failure domain theo phương án DR, đo RPO/RTO.
-6. **Backup/restore drills:** thử dữ liệu thật đã làm sạch, phục hồi ra hệ cô lập và kiểm tra integrity.
-7. **Logic-corruption drills:** xóa hoặc cập nhật nhầm dữ liệu test, PITR về trước lỗi, xác minh không lẫn dữ liệu sau mốc.
-8. **Multi-store reconciliation:** rebuild cache/projection sau khi restore nguồn chính.
+1. **Contract/adapter tests:** drivers configure intended write concern/consistency.
+2. **Restart tests:** kill process, restart, verify expected state.
+3. **Node failure tests:** drop active writer node, fail over, reconcile ACKed operations.
+4. **Power/storage tests:** simulate failures matching targets (on safe test infrastructure, never production data).
+5. **AZ/region drills:** drop fault domains per DR plan, measure RPO/RTO.
+6. **Backup/restore drills:** test sanitized realistic datasets in isolated environments, verify integrity.
+7. **Logic-corruption drills:** delete or corrupt test data, PITR prior to the bug, confirm no post-point leaks.
+8. **Multi-store reconciliation:** rebuild caches/projections after restoring the primary source.
 
-### 16.2. Ma trận sự cố và kỳ vọng
+### 16.2. Failure and Expectation Matrix
 
-| Kịch bản | MongoDB | Redis | Cassandra | Neo4j | Bằng chứng |
+| Scenario | MongoDB | Redis | Cassandra | Neo4j | Evidence |
 |---|---|---|---|---|---|
-| Kill process sau ACK | Đọc lại Order với write concern đã chọn | RDB/AOF cho thấy kết quả theo config | Replay commit log/memtable | Restore transaction log | Event IDs tồn tại sau restart |
-| Mất điện node | Kiểm chứng journal + replica | So sánh AOF fsync policy | Kiểm chứng commitlog_sync + RF | Transaction log/cluster | Khoảng dữ liệu còn/mất |
-| Mất một node | Failover và kiểm tra rollback | Replica failover và potential lost writes | Quorum phù hợp và placement | Cluster failover | ACKed writes đối chiếu |
-| Mất AZ | Kiểm chứng replica/backup ngoài AZ | Khả năng rebuild hoặc restore | RF và node ở DC/zone khác | Cluster/DR placement | RPO và RTO thực tế |
-| Xóa nhầm được nhân bản | Restore PITR/snapshot | Restore backup độc lập | Snapshot/log/nguồn event | Restore backup/log | Có thể quay lại mốc trước DELETE |
-| Projection mất dữ liệu | Outbox còn đủ event | Rebuild cache | Replay activity | Rebuild graph | Version/watermark sau đối soát |
-| Backup hỏng/thiếu khóa | Restore sẽ thất bại | Restore sẽ thất bại | Restore sẽ thất bại | Restore sẽ thất bại | Alert, bản backup thay thế và runbook |
+| Kill process post-ACK | Read Order at chosen write concern | RDB/AOF shows config outcome | Replay commit log / memtable | Restore transaction log | Event IDs survive restart |
+| Node power loss | Verify journal + replicas | Compare AOF fsync policies | Verify `commitlog_sync` + RF | Transaction log / cluster | Data survival/loss range |
+| Single node loss | Failover and rollback checks | Replica failover and potential lost writes | Appropriate quorum and placement | Cluster failover | Reconciled ACKed writes |
+| AZ loss | Verify off-AZ replicas/backups | Rebuildability or restore | RF and nodes in other DC/zones | Cluster/DR placement | Observed RPO and RTO |
+| Replicated accidental delete | PITR / snapshot restore | Independent backup restore | Snapshots/logs/source events | Backup/log restore | Can revert prior to DELETE |
+| Projection data loss | Outbox retains events | Rebuild cache | Replay activity | Rebuild graph | Post-reconciliation versions/watermarks |
+| Corrupted backup / missing key | Restore fails | Restore fails | Restore fails | Restore fails | Alerts, fallback backup, runbook |
 
-Cần tách **test một tiến trình chết** khỏi **test máy mất điện**: kill process có thể để OS flush buffer bình thường; nó không tái hiện hoàn toàn mất điện hoặc storage controller lỗi.
+Separate **process-kill tests** from **machine power-loss tests**: killing a process still lets the OS flush buffers normally; it does not fully reproduce power loss or failing storage controllers.
 
-### 16.3. Thuật toán đối chiếu “ACK nhưng mất”
+### 16.3. Algorithm to Reconcile "ACKed Yet Lost"
 
-Trong môi trường thử nghiệm an toàn, tạo tập operation ID và ghi lại mốc ACK **ngoài** hệ đang được test, rồi sau sự cố so sánh:
+In a safe test harness, generate operation IDs and record ACKs **outside** the system under test, then compare post-failure:
 
 ~~~text
-ACKED_OPERATION_IDS = các ID đã được client nhận success
-RECOVERED_OPERATION_IDS = các ID tìm thấy sau restore
+ACKED_OPERATION_IDS = IDs where client received success
+RECOVERED_OPERATION_IDS = IDs found after restore
 
 POTENTIAL_LOSS = ACKED_OPERATION_IDS - RECOVERED_OPERATION_IDS
 UNEXPECTED_EXTRA = RECOVERED_OPERATION_IDS - ACKED_OPERATION_IDS
 ~~~
 
-<code>UNEXPECTED_EXTRA</code> chưa chắc là lỗi: thao tác có thể commit nhưng phản hồi bị mất; đây là **unknown outcome**. <code>POTENTIAL_LOSS</code> cần xác minh với replica, log, idempotency và thời điểm lỗi; không kết luận vội từ một lần đọc stale ở replica khác.
+<code>UNEXPECTED_EXTRA</code> is not necessarily a bug: operations may have committed while responses dropped—that is an **unknown outcome**. <code>POTENTIAL_LOSS</code> must be checked against replicas, logs, idempotency, and failure timing; never jump to conclusions from one stale replica read.
 
-Không ghi bộ ID đối chiếu chỉ vào cùng datastore bị phá hủy trong bài thử, nếu không sẽ mất cả bằng chứng cần kiểm tra. Dùng log/test controller độc lập hoặc kênh giám sát bền vững riêng.
+Never store the reconciliation ledger exclusively inside the datastore being destroyed in the test, or you lose the verification evidence too. Use an independent log/test controller or separate durable telemetry channel.
 
-### 16.4. Recovery drill phải có tiêu chí chấp nhận
+### 16.4. Recovery Drills Need Explicit Acceptance Criteria
 
-Ví dụ:
+Example:
 
 ~~~text
 Given:
-  MongoDB Order version 8 đã nhận ACK với majority+journaling
-  Outbox event E8 cùng transaction
-  Redis/Cassandra/Neo4j có thể chậm
+  MongoDB Order version 8 ACKed with majority+journaling
+  Outbox event E8 in same transaction
+  Redis/Cassandra/Neo4j may lag
 
 When:
-  mất một data-bearing node trong failure model đã thiết kế
+  one data-bearing node fails within the modeled failure domain
 
 Then:
-  Order và E8 được đọc lại từ nguồn phục hồi đúng version
-  không mất các operation ACKed thuộc phạm vi cam kết
-  cache có thể miss nhưng API không coi cache là source of truth
-  activity/graph có thể replay theo event ID
-  thời gian hoàn tất failover/restore đáp ứng RTO
+  Order and E8 are read back from recovered source at matching version
+  zero ACKed operations within promised scope are lost
+  caches may miss yet API never treats cache as source of truth
+  activity/graph replay cleanly by event ID
+  failover/restore duration meets RTO
 ~~~
 
-Kết quả phải dựa trên cấu hình thật, log, transaction IDs, consistency settings, health metrics và dữ liệu được đọc lại, không chỉ “cluster đã lên xanh”.
+Pass results must rely on real configs, logs, transaction IDs, consistency settings, health metrics, and read-back data—never merely "cluster status is green."
 
-## 17. Theo dõi hệ thống và cảnh báo suy giảm độ bền
+## 17. Monitoring and Alerting on Durability Degradation
 
-| Nhóm | Dấu hiệu nên quan sát | Quyết định vận hành |
+| Group | Signals to observe | Operational decision |
 |---|---|---|
-| MongoDB | Majority write latency, write concern timeout, journal/checkpoint, replication lag, node/primary changes | Có đang trả ACK theo mức yêu cầu? Replica ở đâu? |
-| Redis | Last successful RDB save, AOF errors/fsync latency, replication offsets, restart duration, eviction | Redis đang là cache tái tạo hay nguồn dữ liệu cần giữ? |
-| Cassandra | Commit log sync latency, write latency, dropped mutations/timeouts, replica availability, hints/repair, disk health | CL được đáp ứng? Có rủi ro commit log/replica hỏng? |
-| Neo4j | Transaction commit errors, tx log/storage, cluster membership, checkpoint/backup status | Có thể commit/restore đúng graph và index không? |
-| Backup system | Backup job failures, tuổi backup cuối **restore được**, log archive gap, kiểm tra integrity | RPO còn đạt được nếu sự cố xảy ra ngay lúc này không? |
-| Recovery operations | Restore duration, số dữ liệu khôi phục, validation errors, failover time | RTO/RPO quan sát được so với mục tiêu |
-| Application | ACKed operations, unknown outcomes, event backlog, projection lag, idempotency conflicts | Dữ liệu được hứa với người dùng có bảo toàn không? |
+| MongoDB | Majority write latency, write-concern timeouts, journal/checkpoints, replica lag, primary changes | Are ACKs meeting required level? Where are replicas? |
+| Redis | Last successful RDB save, AOF errors/fsync latency, replication offsets, restart time, evictions | Is Redis acting as rebuildable cache or durable state? |
+| Cassandra | Commit-log sync latency, write latency, dropped mutations/timeouts, replica availability, hints/repairs, disk health | Is CL satisfied? Any commit-log/replica corruption risk? |
+| Neo4j | Transaction commit errors, tx log/storage, cluster membership, checkpoint/backup status | Can graphs and indexes commit and restore cleanly? |
+| Backup system | Backup job failures, age of last **restorable** backup, log archive gaps, integrity checks | Is RPO still achievable if an incident hits right now? |
+| Recovery ops | Restore duration, restored volume, validation errors, failover time | Observed RTO/RPO vs. targets |
+| Application | ACKed operations, unknown outcomes, event backlogs, projection lag, idempotency conflicts | Is promised user data staying intact? |
 
-Một backup job trả status SUCCESS không đồng nghĩa backup đã được restore thành công. Chỉ số có ý nghĩa hơn là **last verified restorable recovery point**, kèm thời điểm drill gần nhất và khoảng dữ liệu có thể mất nếu phải phục hồi ngay lúc đó.
+A backup job reporting SUCCESS does not mean a restore succeeded. A better metric is **last verified restorable recovery point**, paired with last drill timestamp and current exposure gap.
 
-### 17.1. SLO về recoverability
+### 17.1. Recoverability SLOs
 
-Một số mục tiêu vận hành có thể biểu diễn như:
+Operational objectives can be framed as:
 
-- Không có backup nào vượt quá tuổi dữ liệu có thể chấp nhận mất trong failure model tương ứng.
-- Thời gian kể từ lần restore drill thành công không vượt giới hạn quản trị.
-- Không có outbox event cũ hơn giới hạn replay/retention mà vẫn chưa được xử lý.
-- Ít nhất một bản backup đủ khóa giải mã và schema/metadata để phục hồi được.
-- Các replica được bố trí ở failure domain phù hợp với kiến trúc DR.
+- No backup exceeds the maximum acceptable data-loss age under its failure model.
+- Elapsed time since the last passing restore drill stays within governance limits.
+- No outbox event sits unprocessed longer than replay/retention bounds.
+- At least one backup holds complete decryption keys and schemas/metadata to restore.
+- Replicas are placed across fault domains matching DR architecture.
 
-SLO cần định nghĩa cách đo cụ thể, không dùng câu mơ hồ “backup luôn hoạt động tốt”.
+SLOs must specify how they are measured, avoiding vague statements like "backups always work fine."
 
-## 18. Những lựa chọn sai nhưng rất phổ biến
+## 18. Common Yet Flawed Choices
 
-| Phát biểu dễ mắc | Vì sao sai hoặc thiếu | Cách thay thế |
+| Common claim | Why wrong or incomplete | Better alternative |
 |---|---|---|
-| “Có 3 replica nên không thể mất dữ liệu.” | Có thể cùng AZ, cùng bị xóa nhầm hoặc chưa fsync | Xác định failure domain, ACK, persistence, backup |
-| “MongoDB writeConcern majority = backup.” | Replication của cùng trạng thái, bao gồm lỗi logic | Có backup/PITR độc lập |
-| “Redis WAIT đã xác nhận một replica, vậy chắc chắn survive failover.” | Replication ack không đồng nhất durability/failover selection | Đo và kiểm chứng persistence/failover thực |
-| “Redis AOF everysec bảo đảm mất tối đa đúng một giây.” | Điều kiện lỗi và storage có thể khác giả định bình thường | Nêu cửa sổ dự kiến, đo failure cases, tránh hứa hard bound |
-| “Cassandra LOCAL_QUORUM đã fsync ở hai replica.” | Consistency level và commitlog_sync là hai trục | Kiểm tra cả cấu hình server và driver |
-| “Logged BATCH Cassandra tương đương ACID transaction SQL.” | Không có isolation nhiều partition như RDBMS | Chọn cơ chế đúng cho bất biến nghiệp vụ |
-| “Neo4j commit là tất cả hệ thống cùng commit.” | Transaction chỉ trong phạm vi Neo4j | Outbox/saga hoặc thiết kế lại ownership |
-| “Snapshot mỗi đêm là đủ vì service có replica.” | Replica không cứu khỏi xóa nhầm; backup đêm có thể mất gần một ngày | RPO theo dữ liệu và PITR/backup phù hợp |
-| “Restore thành công vì file đã copy xong.” | Chưa chắc database boot, index đúng, ứng dụng đọc được | End-to-end restore validation |
-| “Kill container test tương đương cắt điện server.” | OS/storage vẫn có thể flush bình thường | Phân cấp các loại fault injection |
-| “Cache mất là mất đơn hàng.” | Nếu MongoDB là nguồn thật, cache rebuild được | Công bố vai trò và chiến lược rebuild |
-| “TTL giúp xóa đúng lúc hết hiệu lực.” | Cleanup thường không đồng bộ/khác ngữ nghĩa | Kiểm tra expiresAt ở nghiệp vụ |
-| “RPO của mọi kho phải bằng nhau.” | Projection tái tạo được có thể chấp nhận độ trễ | Phân loại dữ liệu theo giá trị và khả năng replay |
-| “RPO=0 không cần nói về loại thảm họa.” | Không thể bảo đảm tuyệt đối dưới mọi lỗi | Nêu failure model và giới hạn bảo đảm |
+| "We have 3 replicas so data can't be lost." | May share an AZ, share accidental deletes, or skip fsync | Specify fault domains, ACKs, persistence, backups |
+| "MongoDB writeConcern majority = backup." | Replicates identical state, including logic errors | Maintain independent backups/PITR |
+| "Redis WAIT confirmed a replica, so failover is safe." | Replication ACK is not durability or failover-election proof | Measure and verify real persistence/failover |
+| "Redis AOF everysec guarantees max 1s loss." | Faults and storage behave differently from ideal assumptions | State expected window, test faults, avoid hard promises |
+| "Cassandra LOCAL_QUORUM fsynced two replicas." | Consistency level and `commitlog_sync` are orthogonal | Check both server and driver settings |
+| "Cassandra Logged BATCH equals SQL ACID transaction." | Lacks RDBMS multi-partition isolation | Pick proper mechanisms for business invariants |
+| "Neo4j commit means all systems committed." | Transactions bind only within Neo4j | Outbox/saga or redesigned ownership |
+| "Nightly snapshots suffice because we have replicas." | Replicas don't undo accidental deletes; nightly loses up to a day | Base RPO on data value and matching PITR/backups |
+| "Restore succeeded because files finished copying." | Database may not boot, indexes may break, apps may fail reads | End-to-end restore validation |
+| "Killing a container equals server power loss." | OS/storage can still flush buffers normally | Tier fault-injection tests properly |
+| "Losing cache loses orders." | If MongoDB is truth, cache rebuilds | Document roles and rebuild strategies |
+| "TTL deletes at the exact moment validity ends." | Cleanup is typically async with distinct semantics | Check `expiresAt` in business logic |
+| "All stores must share identical RPO." | Rebuildable projections can tolerate lag | Classify data by value and replayability |
+| "RPO=0 needs no disaster qualification." | Zero loss cannot hold across unmodeled catastrophes | State failure model and guarantee limits |
 
-## 19. Quy trình chọn cấu hình dựa trên mức mất dữ liệu chấp nhận
+## 19. Process for Selecting Configuration from Acceptable Loss
 
-Bắt đầu từ nghiệp vụ, không bắt đầu bằng tên tham số driver:
+Start from the business, not driver parameter names:
 
-1. **Phân loại dữ liệu:** bản ghi gốc, cache, projection, log/audit, dữ liệu có thể tái tạo hay không.
-2. **Định nghĩa sự kiện thành công:** HTTP success nghĩa là commit gì, theo write concern/transaction nào?
-3. **Đặt RPO và RTO:** riêng cho từng nhóm dữ liệu và từng failure scenario.
-4. **Liệt kê failure domain:** process, OS, disk, node, AZ, region, lỗi logic và xóa nhầm.
-5. **Chọn local persistence:** MongoDB journal; Redis RDB/AOF; Cassandra commit log; Neo4j transaction log.
-6. **Chọn replication/placement:** bảo vệ đúng miền lỗi và rõ điều kiện tiếp tục ghi khi node vắng mặt.
-7. **Thiết kế backup/PITR:** backup độc lập, retention, archive, encryption keys, immutable version và restore path.
-8. **Thiết kế recovery đa kho:** source-of-truth, outbox, replay projection, reconciliation và version watermark.
-9. **Kiểm thử sự cố:** giữ bằng chứng của các operation đã ACK, mô phỏng lỗi theo cấp, đo RPO/RTO.
-10. **Giám sát và điều chỉnh:** theo dõi backup age, fsync/replication lag, lỗi write concern, restore drill và chi phí.
+1. **Classify data:** authoritative records, caches, projections, logs/audits, reconstructible vs. unique.
+2. **Define success events:** what commit does HTTP success signify, under which write concern/transaction?
+3. **Set RPO and RTO:** individually per data class and failure scenario.
+4. **Enumerate failure domains:** process, OS, disk, node, AZ, region, logic bugs, accidental deletes.
+5. **Select local persistence:** MongoDB journal; Redis RDB/AOF; Cassandra commit log; Neo4j transaction log.
+6. **Select replication/placement:** protect right fault domains and specify degraded-write behavior.
+7. **Design backups/PITR:** independent copies, retention, archives, encryption keys, immutable versions, restore paths.
+8. **Design multi-store recovery:** source of truth, outbox, projection replay, reconciliation, version watermarks.
+9. **Test failures:** track ACKed operations externally, run tiered fault simulations, measure RPO/RTO.
+10. **Monitor and tune:** watch backup age, fsync/replica lag, write-concern errors, restore drills, and cost.
 
-### 19.1. Cân bằng latency, throughput và độ bền
+### 19.1. Balancing Latency, Throughput, and Durability
 
-Một write cần chờ thêm replica/journal/fsync thường có thể tăng latency hoặc giảm throughput so với ghi chỉ cần ít xác nhận hơn. Đặt cấu hình nghiêm ngặt nhất cho **mọi** thao tác có thể gây tải không cần thiết; đặt cấu hình quá yếu cho lệnh thanh toán lại gây rủi ro lớn.
+Waiting for extra replicas, journals, or fsyncs typically raises latency or lowers throughput compared to weaker acknowledgments. Applying maximum strictness to **every** operation wastes resources; setting it too weak on payments invites severe risk.
 
-Hãy xác định **mục tiêu độ bền theo loại dữ liệu**, đánh giá trade-off về latency, tính sẵn sàng và chi phí, rồi đo trên workload đại diện. Không kết luận chỉ dựa trên benchmark ghi đơn luồng trong môi trường local.
+Define **durability targets per data class**, weigh latency/availability/cost trade-offs, and benchmark on representative workloads—never conclude from single-threaded local benchmarks.
 
-### 19.2. Đừng trộn sự cố có thể chịu với sự cố cần backup
+### 19.2. Do Not Mix Failures Handled by Failover with Those Needing Backups
 
-Mất một node trong cluster khỏe có thể được giải quyết bằng failover, không phải restore từ backup. Xóa nhầm toàn bộ dữ liệu lại đòi PITR/snapshot độc lập. Nếu thiết kế chỉ có replication mà không có backup, nó chưa bảo vệ trước lỗi logic; nếu chỉ có backup đêm mà không có replication, nó có thể không đạt yêu cầu availability sau lỗi một node.
+Losing one node in a healthy cluster calls for failover, not a backup restore. Accidentally deleting all data demands PITR or independent snapshots. Replication without backups leaves logic errors exposed; nightly backups without replication fail availability targets on single-node outages.
 
-## 20. Bài tập thực hành: chứng minh RPO/RTO trên bốn kho
+## 20. Practical Exercise: Proving RPO/RTO Across Four Stores
 
-**Bối cảnh:** Java Order Service dùng MongoDB lưu Order + Outbox; Redis cache Order View; Cassandra lưu lịch sử hoạt động; Neo4j lưu quan hệ khách–sản phẩm. Bạn được giao thiết kế durability cho ba nhóm dữ liệu: (a) đơn đã xác nhận, (b) cache, (c) projections có thể replay.
+**Context:** Java Order Service uses MongoDB for Order + Outbox; Redis caches Order View; Cassandra stores activity history; Neo4j stores customer–product relationships. Design durability for three data classes: (a) confirmed orders, (b) caches, (c) replayable projections.
 
-### Phần A — Bảng yêu cầu
+### Part A — Requirements Table
 
-Lập bảng cho mỗi nhóm:
+Complete for each class:
 
-| Trường | Câu hỏi phải trả lời |
+| Field | Question to answer |
 |---|---|
-| Data owner | Kho nào là nguồn sự thật? |
-| Acknowledgment contract | Khi nào API báo success? |
-| Tolerable loss | Có thể mất dữ liệu đã ACK không, trong failure model nào? |
-| RPO / RTO | Mục tiêu bao nhiêu và đo bằng cách nào? |
+| Data owner | Which store is the source of truth? |
+| Acknowledgment contract | When does the API report success? |
+| Tolerable loss | Can ACKed data be lost, under which failure model? |
+| RPO / RTO | What are the targets and how are they measured? |
 | Failure domains | Process, node, AZ, region, logical delete? |
-| Server durability | Journal, AOF/RDB, commit log hoặc transaction log? |
-| Replication | Số và vị trí replica, ngữ nghĩa ACK |
+| Server durability | Journal, AOF/RDB, commit log, or transaction log? |
+| Replication | Replica count, placement, ACK semantics |
 | Backup strategy | Full/incremental/PITR, retention, offsite |
-| Recovery verification | Kiểm tra ID/version, checksum, consistency và restore duration |
+| Recovery verification | ID/version checks, checksums, consistency, restore duration |
 
-### Phần B — Java và cấu hình
+### Part B — Java and Configuration
 
-1. Tạo MongoDB writer sử dụng write concern phù hợp để ghi Order, khi dùng outbox phải commit cả Order + event trong cùng transaction MongoDB.
-2. Tạo Redis cache writer với TTL công bố; thử restart Redis với các chính sách persistence khác nhau trong môi trường kiểm thử độc lập.
-3. Tạo Cassandra writer với <code>LOCAL_QUORUM</code>, đồng thời ghi nhận server commitlog_sync và replica placement; nêu vì sao CL không tự đặt fsync.
-4. Tạo Neo4j writer bằng managed transaction; ghi rõ kiến trúc cluster, transaction log, backup và hạn chế phạm vi commit.
-5. Dùng stable operation IDs/event IDs để có thể so sánh những thao tác được client ACK với những thao tác còn lại sau sự cố.
+1. Build a MongoDB writer using appropriate write concern for Orders, committing Order + outbox event in one MongoDB transaction.
+2. Build a Redis cache writer with published TTL; test restarting Redis under different persistence configs in an isolated test environment.
+3. Build a Cassandra writer using <code>LOCAL_QUORUM</code> while documenting server `commitlog_sync` and replica placement; explain why CL does not set fsync.
+4. Build a Neo4j writer via managed transactions; document cluster architecture, transaction logs, backups, and commit boundaries.
+5. Use stable operation IDs / event IDs so client-ACKed operations can be reconciled post-failure.
 
-### Phần C — Fault injection
+### Part C — Fault Injection
 
-- **Process crash:** kill process/database instance trong môi trường test sau khi nhận một loạt ACK, restart và đối chiếu.
-- **Node loss:** làm mất node đang giữ dữ liệu, chờ failover, so kết quả và độ trễ.
-- **Persistence gap:** thay đổi cấu hình RDB/AOF hoặc commit log trong **môi trường test**, thử khác biệt theo tình huống lỗi; không phá production.
-- **Replica/zone isolation:** cô lập node/zone để kiểm tra write availability và sự an toàn của các write đã ACK.
-- **Logical delete:** xóa một tập dữ liệu thử, restore từ snapshot/PITR đã công bố rồi kiểm tra tính toàn vẹn.
-- **Projection rebuild:** xóa cache và projection thử nghiệm, replay từ MongoDB/outbox, so version/ID.
-- **Backup unusable:** giả lập backup thiếu file/khóa giải mã, quan sát hệ thống cảnh báo và khả năng dùng bản backup thay thế.
+- **Process crash:** kill process/database instance in test after receiving ACKs, restart, and reconcile.
+- **Node loss:** drop a data-holding node, wait for failover, compare results and latency.
+- **Persistence gap:** vary RDB/AOF or commit-log settings in a **test environment**, observe differences under failures; never touch production.
+- **Replica/zone isolation:** isolate nodes/zones to check write availability and survival of ACKed writes.
+- **Logical delete:** delete a test dataset, restore from published snapshot/PITR, verify integrity.
+- **Projection rebuild:** wipe test caches and projections, replay from MongoDB/outbox, compare versions/IDs.
+- **Backup unusable:** simulate missing backup file/decryption key, observe alerts and fallback backup usage.
 
-### Phần D — Báo cáo
+### Part D — Report
 
-| Tiêu chí | Bằng chứng cần nộp |
+| Criterion | Required evidence |
 |---|---|
-| RPO thực đo | ACKed operation IDs so với recovered IDs; last recoverable point |
-| RTO thực đo | Mốc phát hiện, phục hồi, smoke test và mở traffic |
-| Durability config | Driver + server config đã xác minh theo phiên bản |
-| Failure domains | Sơ đồ placement, điều kiện quorum/failover |
-| Backup | Backup manifest, archive gap, restore drill, khóa giải mã |
-| Multi-store consistency | Outbox, replay và kết quả đối soát projection |
-| Vòng đời | TTL, retention, policy xóa, thời gian giữ backup |
-| Giới hạn bảo đảm | Những lỗi đã kiểm thử, chưa kiểm thử và ngoại lệ |
+| Measured RPO | ACKed operation IDs vs. recovered IDs; last recoverable point |
+| Measured RTO | Detection, recovery, smoke tests, and traffic resume timestamps |
+| Durability config | Version-verified driver + server configs |
+| Failure domains | Placement diagram, quorum/failover rules |
+| Backups | Manifests, archive gaps, restore drills, decryption keys |
+| Multi-store consistency | Outbox, replay, and projection reconciliation results |
+| Lifecycle | TTL, retention, deletion policies, backup retention |
+| Guarantee boundaries | Tested vs. untested failures and exceptions |
 
-**Tiêu chí đạt:** chứng minh bằng test và số liệu rằng chính sách ghi/backup phù hợp RPO/RTO đã chọn trong failure model; phân biệt durability với replication và backup; biết khi nào Redis/graph/activity có thể rebuild; không quảng cáo tính bền vững vượt phạm vi thực tế của driver và hạ tầng.
+**Pass criteria:** prove via tests and metrics that write/backup policies align with chosen RPO/RTO in the modeled failures; distinguish durability from replication and backups; know when Redis/graphs/activity can rebuild; never advertise guarantees exceeding actual driver and infrastructure capabilities.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. Một lệnh ghi được ACK từ một node có bảo đảm sống sót sau mất điện node đó không? Cần biết thêm gì?
-2. RPO và RTO khác nhau ở câu hỏi nào?
-3. Vì sao RPO=0 phải kèm failure model, không nên hiểu là không thể mất dữ liệu trong bất kỳ tình huống nào?
-4. Majority write concern của MongoDB giúp giải quyết rủi ro nào và không thay thế được backup ở đâu?
-5. Cấu hình <code>j: true</code> có tự nhân bản ghi sang AZ khác không?
-6. <code>wtimeout</code> ở MongoDB có chứng minh bản ghi chưa được áp dụng không?
-7. Redis RDB snapshot, AOF và replication bảo vệ những loại lỗi nào khác nhau?
-8. Tại sao <code>appendfsync everysec</code> không phải bảo đảm cứng “mất tối đa một giây”?
-9. <code>WAIT</code> trong Redis khác chờ replica fsync như thế nào?
-10. Vì sao Cassandra <code>LOCAL_QUORUM</code> không đồng nghĩa commit log đã fsync ở hai replica?
-11. Logged batch, LWT và commitlog_sync của Cassandra phục vụ những yêu cầu khác nhau ra sao?
-12. Khi Neo4j transaction đã commit, vì sao vẫn cần backup và kiểm tra restore?
-13. Nếu có ba replica cùng một AZ, điều đó chứng minh chịu được mất AZ chưa?
-14. Một DELETE nhầm được replicate tới mọi node cần cơ chế nào để khôi phục?
-15. Nếu MongoDB là nguồn sự thật và Redis là cache, RPO của Redis cần giống RPO của MongoDB không?
-16. Vì sao Cassandra/Neo4j projection có thể phục hồi bằng replay **chỉ khi** nguồn event và checkpoint đủ retention?
-17. Một restore gồm nhiều datastore tại cùng giờ UTC có tạo snapshot nghiệp vụ nhất quán không?
-18. Vì sao kill một process không mô phỏng đầy đủ mất điện thiết bị lưu trữ?
-19. Làm sao kiểm chứng những operation đã được ACK nhưng không còn trong dữ liệu phục hồi?
-20. Tại sao backup retention và yêu cầu xóa dữ liệu cá nhân có thể xung đột?
-21. Metric “last backup job successful” có đủ chứng minh RPO thực tế không?
-22. Nếu RPO đã đạt nhưng mất ba giờ mới khôi phục được API trong khi RTO là 30 phút, hệ thống đạt SLA phục hồi chưa?
+1. Does a write ACKed by a single node guarantee surviving power loss on that node? What else must be checked?
+2. Which questions separate RPO from RTO?
+3. Why must RPO=0 always specify a failure model rather than implying zero loss under every situation?
+4. What risks does MongoDB majority write concern solve, and where does it fail to replace backups?
+5. Does setting <code>j: true</code> automatically replicate writes to another AZ?
+6. Does MongoDB <code>wtimeout</code> prove the record was not applied?
+7. Which distinct failure classes do Redis RDB snapshots, AOF, and replication protect against?
+8. Why is <code>appendfsync everysec</code> not a strict "at most one second lost" guarantee?
+9. How does Redis <code>WAIT</code> differ from waiting for replica fsync?
+10. Why does Cassandra <code>LOCAL_QUORUM</code> not mean two replicas fsynced their commit logs?
+11. What different needs do Cassandra logged batches, LWT, and `commitlog_sync` address?
+12. Once a Neo4j transaction commits, why are backups and restore checks still necessary?
+13. If three replicas sit in one AZ, does that prove AZ-loss survival?
+14. Which mechanism restores data after a mistaken DELETE replicates to every node?
+15. If MongoDB is truth and Redis is cache, must Redis RPO match MongoDB RPO?
+16. Why can Cassandra/Neo4j projections recover via replay **only if** source events and checkpoints retain enough history?
+17. Does restoring multiple datastores to the same UTC timestamp produce a business-consistent snapshot?
+18. Why does killing a process fail to fully simulate storage power loss?
+19. How do you verify operations that were ACKed yet missing from recovered data?
+20. Why can backup retention conflict with personal data erasure requests?
+21. Is a "last backup job successful" metric enough to prove actual RPO?
+22. If RPO passes yet restoring the API takes three hours against a 30-minute RTO, did the system meet its recovery SLA?
 
-**Kết luận:** đối chiếu cấu hình độ bền với mức mất dữ liệu có thể chấp nhận phải bắt đầu từ **dữ liệu nào không được mất, lỗi nào cần chịu, khi nào hệ thống tuyên bố ghi thành công và có thể phục hồi đến đâu**. MongoDB write concern/journal, Redis RDB/AOF, Cassandra consistency/commit log và Neo4j transaction log/cluster giải các phần khác nhau của bài toán. Replication và transaction không thay backup; backup không thay failover; TTL không thay chính sách hiệu lực nghiệp vụ. Một cam kết durability chỉ đáng tin khi có **cấu hình đúng, placement đúng, restore được, dữ liệu đã ACK được đối chiếu và RPO/RTO được đo trong failure model cụ thể**.
+**Conclusion:** aligning durability configurations with acceptable data loss starts with **which data must not be lost, which faults must be survived, when success is declared, and how far recovery reaches**. MongoDB write concern/journaling, Redis RDB/AOF, Cassandra consistency/commit logs, and Neo4j transaction logs/clusters solve distinct slices of the problem. Replication and transactions do not replace backups; backups do not replace failover; TTL does not replace business validity rules. A durability pledge is credible only with **proper settings, proper placement, verified restores, reconciled ACKed operations, and RPO/RTO measured against a concrete failure model**.

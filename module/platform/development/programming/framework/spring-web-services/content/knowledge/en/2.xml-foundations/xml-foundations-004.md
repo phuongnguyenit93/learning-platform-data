@@ -1,194 +1,194 @@
-# Khai báo XML, bảng mã và xử lý ký tự đặc biệt
+# XML Declarations, Character Encodings, and Special Character Handling
 
-Khi xây dựng dịch vụ SOAP theo hướng **contract-first** với Spring Web Services (Spring-WS), XML không chỉ xuất hiện trong thông điệp gửi nhận mà còn là định dạng của XSD và WSDL. Một ký tự `&` chưa được escape, một tài liệu khai báo UTF-8 nhưng thực tế lưu theo bảng mã khác, hoặc một ký tự điều khiển không hợp lệ đều có thể làm việc phân tích cú pháp thất bại **trước khi request đến endpoint**.
+When building **contract-first** SOAP services with Spring Web Services (Spring-WS), XML appears not only in exchanged messages but also as the format of XSD and WSDL files. An unescaped `&` character, a document declaring UTF-8 while actually saved in another encoding, or an illegal control character can cause parsing to fail **before the request ever reaches the endpoint**.
 
-Bài học này trình bày cách khai báo một tài liệu XML đúng chuẩn, chọn và kiểm soát bảng mã, xử lý ký tự đặc biệt và đưa các quy tắc đó vào quá trình thiết kế hợp đồng, ánh xạ JAXB, gửi nhận SOAP và chẩn đoán lỗi tích hợp.
+This lesson explains how to write a standard XML declaration, choose and control character encodings, handle special characters, and apply those rules across contract design, JAXB mapping, SOAP messaging, and integration troubleshooting.
 
-## 1. Cấu trúc XML và khai báo ở đầu tài liệu
+## 1. XML Structure and the Document Prolog Declaration
 
-Một tài liệu XML *well-formed* có đúng một phần tử gốc, các thẻ mở/đóng khớp nhau, tên thẻ phân biệt chữ hoa chữ thường, giá trị thuộc tính được đặt trong dấu nháy, và mọi ký tự đặc biệt được xử lý theo quy tắc XML.
+A *well-formed* XML document has exactly one root element, matching opening/closing tags, case-sensitive tag names, quoted attribute values, and properly handled special characters.
 
-Ví dụ tài liệu biểu diễn yêu cầu tạo đơn hàng:
+Example of a document representing an order creation request:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <ord:TaoDonHangRequest xmlns:ord="urn:example:orders:v1"
                        kenh="B2B">
     <ord:maDon>DH-2026-001</ord:maDon>
-    <ord:nguoiNhan>Nguyễn Thị Ánh</ord:nguoiNhan>
-    <ord:ghiChu>Giao trước 17:00 &amp; gọi khi đến.</ord:ghiChu>
+    <ord:nguoiNhan>Nguyen Thi Anh</ord:nguoiNhan>
+    <ord:ghiChu>Deliver before 17:00 &amp; call on arrival.</ord:ghiChu>
 </ord:TaoDonHangRequest>
 ~~~
 
-Dòng đầu là **XML declaration**, có dạng:
+The first line is the **XML declaration**, which has the form:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 ~~~
 
-| Thành phần | Ý nghĩa | Khuyến nghị |
+| Component | Meaning | Recommendation |
 | --- | --- | --- |
-| `version` | Phiên bản quy tắc XML mà bộ phân tích cú pháp phải áp dụng. | Dùng `1.0` cho tích hợp SOAP thông thường; tránh chọn `1.1` nếu chưa xác nhận toàn bộ hệ thống hỗ trợ. |
-| `encoding` | Tên bộ mã dùng để biến các byte của tài liệu thành ký tự. | Dùng `UTF-8` và bảo đảm byte thực tế cũng là UTF-8. |
-| `standalone` | Cho biết tài liệu có phụ thuộc vào các khai báo đánh dấu bên ngoài có thể ảnh hưởng đến nội dung hay không. | Thường bỏ qua; không tự thêm `yes` nếu chưa hiểu DTD và các khai báo bên ngoài. |
+| `version` | Version of XML rules the parser must apply. | Use `1.0` for standard SOAP integrations; avoid choosing `1.1` unless you have confirmed the entire system supports it. |
+| `encoding` | Character encoding name used to decode the document's bytes into characters. | Use `UTF-8` and ensure the actual bytes are also UTF-8. |
+| `standalone` | Indicates whether the document relies on external markup declarations that could affect its content. | Usually omitted; do not add `yes` unless you understand DTDs and external declarations. |
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- XML declaration **không bắt buộc trong mọi tài liệu**, nhưng ghi rõ phiên bản và encoding giúp người đọc, công cụ và hệ thống tích hợp dễ kiểm tra hơn.
-- Nếu có XML declaration, nó phải đứng ngay đầu tài liệu (sau BOM nếu có); không được có khoảng trắng, comment hay dữ liệu khác đứng trước nó. Thứ tự các thuộc tính giả trong declaration là `version`, `encoding`, rồi `standalone` nếu chúng xuất hiện.
-- Ký hiệu `<?xml ... ?>` chỉ được dùng cho **đầu một tài liệu XML hoàn chỉnh**. Không chèn thêm declaration vào bên trong `soap:Body` hoặc một đoạn XML được lồng trong tài liệu khác.
-- `xmlns:ord` khai báo namespace cho tên phần tử; namespace quyết định ý nghĩa tên XML trong hợp đồng, **không** quyết định bảng mã. Tiền tố `ord` có thể đổi, miễn URI namespace vẫn đúng.
-- Cả tài liệu XSD, WSDL và SOAP Envelope đều tuân theo các quy tắc XML cơ bản này.
+- An XML declaration is **not mandatory in every document**, but stating the version and encoding makes inspection easier for readers, tools, and integrating systems.
+- If an XML declaration is present, it must appear at the very start of the document (after a BOM, if present); no whitespace, comments, or other data may precede it. The order of pseudo-attributes in the declaration is `version`, `encoding`, then `standalone` when present.
+- The `<?xml ... ?>` construct may only be used at the **start of a complete XML document**. Do not insert another declaration inside `soap:Body` or an XML fragment embedded inside another document.
+- `xmlns:ord` declares the namespace for element names; namespaces determine XML name semantics in the contract, **not** the character encoding. The `ord` prefix can be changed as long as the namespace URI remains correct.
+- XSD, WSDL, and SOAP Envelope documents all follow these same fundamental XML rules.
 
-**Phân biệt well-formed và valid:** Tài liệu trên có thể well-formed vì thẻ/escape đúng, nhưng vẫn *không hợp lệ với XSD* nếu hợp đồng không cho phép thuộc tính `kenh`, thiếu phần tử bắt buộc, hoặc sai kiểu dữ liệu. Bộ phân tích cú pháp kiểm tra tính well-formed; bước kiểm tra XSD xác nhận hợp đồng.
+**Distinguishing well-formed from valid:** The document above can be well-formed because its tags and escaping are valid, yet still *invalid against the XSD* if the contract does not allow the `kenh` attribute, lacks a required element, or has a data type mismatch. The parser checks well-formedness; the XSD validation step verifies the contract.
 
-## 2. Encoding: từ byte trên đường truyền đến ký tự trong Java
+## 2. Encoding: From Bytes on the Wire to Characters in Java
 
-### 2.1. Encoding thực chất giải quyết vấn đề gì?
+### 2.1. What Problem Does Encoding Actually Solve?
 
-XML là chuỗi ký tự có cấu trúc, nhưng file và gói tin HTTP chứa **byte**. Encoding quy định cách diễn giải các byte ấy thành ký tự Unicode, cũng như cách chuyển ký tự trở lại thành byte khi xuất dữ liệu.
+XML is a structured sequence of characters, whereas files and HTTP payloads store **bytes**. Character encoding defines how those bytes are interpreted into Unicode characters, as well as how characters are serialized back into bytes on output.
 
-Ví dụ chữ `Á` trong `Ánh` được biểu diễn bởi mã điểm Unicode U+00C1. Trong UTF-8, ký tự này chiếm hai byte `C3 81`; còn ký tự `&` (U+0026) chiếm byte `26`. Escape XML `&amp;` lại là **năm ký tự ASCII** thể hiện một ký tự `&` sau khi parser đọc xong. Encoding và escaping giải quyết hai tầng khác nhau.
+For example, the character `Á` in `Ánh` is represented by Unicode code point U+00C1. In UTF-8, this character occupies two bytes `C3 81`; meanwhile `&` (U+0026) occupies the byte `26`. The XML escape `&amp;`, by contrast, consists of **five ASCII characters** representing a single `&` character after the parser finishes reading. Encoding and escaping operate at two different layers.
 
-| Tầng xử lý | Ví dụ | Việc cần bảo đảm |
+| Processing Layer | Example | What Must Be Guaranteed |
 | --- | --- | --- |
-| File XML/XSD/WSDL | File lưu dạng UTF-8 | Byte trên đĩa khớp với declaration. |
-| HTTP SOAP | `Content-Type: text/xml; charset=utf-8` | Charset công bố khớp byte của phần thân thông điệp. |
-| Parser XML | Byte → mã điểm Unicode → cây XML | Không có byte lỗi, ký tự XML không hợp lệ hay cấu trúc sai. |
-| Java/JAXB | `String` chứa `Nguyễn Thị Ánh` | Giá trị ký tự được giữ đúng; API Java thường thao tác theo đơn vị mã UTF-16. |
-| Serializer XML | Cây đối tượng → XML → byte | Escape cú pháp đúng và xuất bằng encoding đã chọn. |
+| XML/XSD/WSDL file | File saved as UTF-8 | Bytes on disk match the declaration. |
+| HTTP SOAP | `Content-Type: text/xml; charset=utf-8` | Declared charset matches the bytes of the message body. |
+| XML Parser | Bytes → Unicode code points → XML tree | No malformed byte sequences, illegal XML characters, or broken syntax. |
+| Java/JAXB | `String` containing `Nguyễn Thị Ánh` | Character values are preserved; Java APIs typically work with UTF-16 code units. |
+| XML Serializer | Object tree → XML → bytes | Proper syntax escaping and output in the chosen encoding. |
 
-UTF-8 là lựa chọn phổ biến nhất cho tích hợp doanh nghiệp: tương thích ASCII ở các ký tự cơ bản, hỗ trợ toàn bộ Unicode, thuận tiện cho tiếng Việt và dữ liệu đa ngôn ngữ. UTF-16 cũng là encoding XML hợp lệ nhưng cần thống nhất cách xác định thứ tự byte; việc trộn UTF-8, UTF-16 hoặc các bảng mã cũ giữa các thành phần gây lỗi khó chẩn đoán. Các bảng mã như ISO-8859-1 không biểu diễn đầy đủ tiếng Việt.
+UTF-8 is the most common choice for enterprise integration: ASCII-compatible for basic characters, supports all of Unicode, and works cleanly for Vietnamese and multilingual text. UTF-16 is also a valid XML encoding, though byte order must be agreed upon; mixing UTF-8, UTF-16, or legacy encodings across components creates hard-to-diagnose bugs. Encodings such as ISO-8859-1 cannot represent Vietnamese characters completely.
 
-### 2.2. XML declaration, BOM và HTTP Content-Type
+### 2.2. XML Declaration, BOM, and HTTP Content-Type
 
-Ba nguồn thông tin thường gặp khi đọc một thông điệp XML là:
+Three common metadata/byte sources when reading an XML message are:
 
-1. **Byte thực tế**: nguồn dữ liệu cuối cùng mà parser phải giải mã.
-2. **BOM** (*byte order mark*): có thể được dùng để nhận diện cách mã hóa, nhất là thứ tự byte của UTF-16. UTF-8 có thể có BOM, nhưng nhiều quy trình chọn UTF-8 **không BOM** để tránh rắc rối ở các công cụ xử lý văn bản.
-3. **XML declaration và metadata của transport**: ví dụ `encoding="UTF-8"` và tham số `charset` trong HTTP `Content-Type`.
+1. **Actual bytes**: the ultimate input stream the parser must decode.
+2. **BOM** (*byte order mark*): can be used to detect encoding, especially UTF-16 byte order. UTF-8 can have a BOM, though many pipelines choose **UTF-8 without BOM** to avoid issues in text-processing tools.
+3. **XML declaration and transport metadata**: e.g., `encoding="UTF-8"` and the `charset` parameter in HTTP `Content-Type`.
 
-Không có một cách xử lý duy nhất cho mọi bộ parser, transport và API đầu vào. Quy tắc tích hợp an toàn là **đồng bộ encoding thực tế, XML declaration và charset của HTTP**; đừng dựa vào việc hệ thống tự đoán hoặc tự sửa khi chúng mâu thuẫn.
+There is no single identical handling behavior across every parser, transport, and input API. The safe integration rule is to **keep the actual bytes, XML declaration, and HTTP charset synchronized**; never rely on the system guessing or silently recovering when they conflict.
 
-Ví dụ hai kiểu Content-Type thường gặp:
+Examples of two common Content-Type headers:
 
 ~~~http
 Content-Type: text/xml; charset=utf-8
 ~~~
 
-Dòng trên thường dùng cho SOAP 1.1. Với SOAP 1.2, kiểu media thường là:
+The header above is typically used for SOAP 1.1. For SOAP 1.2, the media type is usually:
 
 ~~~http
 Content-Type: application/soap+xml; charset=utf-8
 ~~~
 
-SOAP 1.1 và SOAP 1.2 còn khác namespace của Envelope và cách biểu diễn action; vì vậy không chỉ đổi Content-Type mà xem như đã chuyển phiên bản SOAP.
+SOAP 1.1 and SOAP 1.2 also differ in their Envelope namespace and how the action is represented; therefore, simply changing Content-Type does not switch SOAP versions.
 
-**Lưu ý về BOM:** BOM UTF-8 hợp lệ ở đầu tài liệu XML và parser tuân thủ chuẩn có thể nhận ra nó. Tuy nhiên, việc một số công cụ đơn giản xử lý sai BOM hoặc nối nhiều tài liệu XML vào một luồng vẫn có thể gây lỗi. Trong quy trình mới, xuất UTF-8 không BOM và kiểm tra byte đầu file giúp giảm điểm khác biệt giữa môi trường.
+**Note on BOM:** A UTF-8 BOM at the beginning of an XML document is valid, and compliant parsers recognize it. However, simple tools that mishandle a BOM or concatenate multiple XML documents into one stream can still fail. In modern pipelines, writing UTF-8 without a BOM and checking leading bytes helps reduce cross-environment discrepancies.
 
-### 2.3. Ký tự tiếng Việt, emoji và chuẩn hóa Unicode
+### 2.3. Vietnamese Characters, Emoji, and Unicode Normalization
 
-Với UTF-8, văn bản như `Đặng Thị Hòa – giao hàng 🚚` hoàn toàn có thể được biểu diễn trong XML 1.0 nếu ứng dụng và cơ sở dữ liệu hỗ trợ các ký tự này. Ký tự ngoài mặt phẳng Unicode cơ bản, chẳng hạn emoji, thường chiếm bốn byte UTF-8 và được Java biểu diễn bằng cặp surrogate UTF-16 khi truy cập qua `char`.
+With UTF-8, text like `Đặng Thị Hòa – delivery 🚚` can be represented cleanly in XML 1.0 provided the application and database support those characters. Characters outside the Basic Multilingual Plane, such as emoji, typically take four UTF-8 bytes and are represented in Java as UTF-16 surrogate pairs when accessed via `char`.
 
-Hai chuỗi nhìn giống nhau cũng chưa chắc bằng nhau theo mã điểm: `é` có thể là U+00E9 hoặc tổ hợp `e` + U+0301. XML không tự chuyển tất cả chuỗi sang NFC/NFD. Nếu nghiệp vụ cần chuẩn hóa để so sánh tên, tìm kiếm hoặc tạo chữ ký số, hãy quy định rõ tại tầng ứng dụng và bảo đảm bên gửi/bên nhận xử lý thống nhất.
+Two visually identical strings are not necessarily equal by code points: `é` can be U+00E9 or the combining sequence `e` + U+0301. XML does not automatically normalize all strings to NFC/NFD. If business logic requires normalization for name comparisons, search, or digital signatures, specify it clearly at the application layer and ensure sender and receiver apply the same normalization.
 
-## 3. Năm thực thể ký tự định sẵn trong XML
+## 3. The Five Predefined Character Entities in XML
 
-Trong nội dung XML, ký tự `&` bắt đầu một tham chiếu thực thể hoặc ký tự; dấu `<` bắt đầu thẻ. Muốn ghi chúng như dữ liệu thông thường phải escape.
+Inside XML content, `&` starts an entity or character reference and `<` starts a tag. To write them as literal data, they must be escaped.
 
-| Ký tự mong muốn | Cách ghi trong XML | Trong nội dung phần tử | Trong thuộc tính |
+| Desired Character | Written in XML | In Element Content | In Attributes |
 | --- | --- | --- | --- |
-| `&` | `&amp;` | Bắt buộc escape | Bắt buộc escape |
-| `<` | `&lt;` | Bắt buộc escape | Bắt buộc escape |
-| `>` | `&gt;` | Thường không bắt buộc; bắt buộc tránh chuỗi `]]>` trong dữ liệu ký tự | Có thể dùng trực tiếp, nhưng escape giúp nhất quán |
-| `"` | `&quot;` | Thường không cần | Phải escape nếu thuộc tính bao bởi `"` |
-| `'` | `&apos;` | Thường không cần | Phải escape nếu thuộc tính bao bởi `'` |
+| `&` | `&amp;` | Must escape | Must escape |
+| `<` | `&lt;` | Must escape | Must escape |
+| `>` | `&gt;` | Usually optional; required to avoid the `]]>` sequence in character data | Can be used directly, though escaping keeps things consistent |
+| `"` | `&quot;` | Usually unnecessary | Must escape if the attribute is delimited with `"` |
+| `'` | `&apos;` | Usually unnecessary | Must escape if the attribute is delimited with `'` |
 
-Đây là **năm tên thực thể có sẵn** trong XML. Các tên quen thuộc của HTML như `&nbsp;` không mặc nhiên tồn tại trong XML. Việc tự định nghĩa thực thể qua DTD không phải lựa chọn phù hợp cho SOAP vì tăng phụ thuộc và mở rộng bề mặt tấn công.
+These are the **five predefined entity names** in XML. Familiar HTML entities such as `&nbsp;` do not automatically exist in XML. Defining custom entities via a DTD is unsuitable for SOAP because it adds dependencies and widens the attack surface.
 
-Ví dụ đúng:
+Valid examples:
 
 ~~~xml
-<ord:ghiChu>R&amp;D: 3 &lt; 5, nhưng 5 &gt; 3.</ord:ghiChu>
-<ord:nguoiNhan tenHienThi="Dương &quot;An&quot; &amp; cộng sự"/>
+<ord:ghiChu>R&amp;D: 3 &lt; 5, but 5 &gt; 3.</ord:ghiChu>
+<ord:nguoiNhan tenHienThi="Duong &quot;An&quot; &amp; Associates"/>
 <ord:nguoiNhan tenHienThi='O&apos;Brien'/>
 ~~~
 
-Sau khi parser xử lý, giá trị văn bản của `ord:ghiChu` là `R&D: 3 < 5, nhưng 5 > 3.`. Ở thuộc tính `tenHienThi`, phần `&quot;` khôi phục dấu nháy kép và `&apos;` khôi phục dấu nháy đơn.
+After the parser processes this, the text value of `ord:ghiChu` is `R&D: 3 < 5, but 5 > 3.`. In the `tenHienThi` attribute, `&quot;` restores double quotes and `&apos;` restores the apostrophe.
 
-Ví dụ sai:
+Invalid examples:
 
 ~~~xml
-<!-- Sai: dấu & chưa được escape -->
+<!-- Invalid: unescaped & -->
 <ord:ghiChu>R&D & Sales</ord:ghiChu>
 
-<!-- Sai: dấu < bị hiểu là mở một thẻ -->
-<ord:ghiChu>Giá < 100000</ord:ghiChu>
+<!-- Invalid: < is parsed as opening a tag -->
+<ord:ghiChu>Price < 100000</ord:ghiChu>
 
-<!-- Sai: dấu " kết thúc thuộc tính sớm -->
-<ord:khach ten="Dương "An""/>
+<!-- Invalid: " terminates the attribute prematurely -->
+<ord:khach ten="Duong "An""/>
 ~~~
 
-Một sai lầm thường gặp là escape hai lần. Nếu dữ liệu gốc là `R&D`, XML serializer cần tạo `R&amp;D`. Nếu lập trình viên tự thay `&` thành `&amp;` trong `String` rồi lại chuyển `String` qua JAXB, serializer có thể tạo `R&amp;amp;D`; bên nhận đọc được `R&amp;D` thay vì `R&D`.
+A common mistake is double-escaping. If the original data is `R&D`, the XML serializer needs to emit `R&amp;D`. If a developer manually replaces `&` with `&amp;` in a `String` and then passes that `String` to JAXB, the serializer may output `R&amp;amp;D`, causing the receiver to read `R&amp;D` instead of `R&D`.
 
-**Nguyên tắc:** giữ dữ liệu ở dạng ký tự thuần trong mô hình Java; để thư viện JAXB/XML serializer thực hiện escaping đúng một lần khi xuất XML. Không ghép SOAP Envelope bằng cách nối chuỗi lấy trực tiếp từ input.
+**Rule of thumb:** Keep data as plain characters in your Java model; let JAXB or the XML serializer perform escaping exactly once when writing XML. Never assemble a SOAP Envelope by concatenating raw input strings.
 
-## 4. Tham chiếu ký tự số và CDATA
+## 4. Numeric Character References and CDATA
 
-### 4.1. Tham chiếu thập phân và thập lục phân
+### 4.1. Decimal and Hexadecimal Character References
 
-Ngoài năm thực thể có tên, XML cho phép tham chiếu ký tự theo mã điểm Unicode:
+In addition to the five named entities, XML allows referencing characters by Unicode code point:
 
 ~~~xml
-<ghiChu>Giá: 100&#160;000 VNĐ</ghiChu>
-<ghiChu>Giá: 100&#xA0;000 VNĐ</ghiChu>
-<ghiChu>Dòng 1&#10;Dòng 2</ghiChu>
+<ghiChu>Price: 100&#160;000 VND</ghiChu>
+<ghiChu>Price: 100&#xA0;000 VND</ghiChu>
+<ghiChu>Line 1&#10;Line 2</ghiChu>
 ~~~
 
-`&#160;` và `&#xA0;` đều biểu diễn U+00A0 (khoảng trắng không ngắt dòng). `&#10;` là U+000A (xuống dòng). Tham chiếu ký tự phù hợp khi cần biểu diễn một ký tự Unicode cụ thể trong XML, nhưng không nên lạm dụng cho tiếng Việt: UTF-8 có thể ghi trực tiếp `Đ`, `ộ`, `ữ` một cách rõ ràng.
+`&#160;` and `&#xA0;` both represent U+00A0 (non-breaking space). `&#10;` is U+000A (line feed). Character references are appropriate when you need to represent a specific Unicode character in XML, but do not overuse them for accented text: UTF-8 can write `Đ`, `ộ`, `ữ` directly and clearly.
 
-Một tham chiếu số **không thể hợp pháp hóa mã điểm bị XML cấm**. Ví dụ `&#0;`, `&#x0;` đều sai trong XML 1.0; parser phải báo lỗi ngay cả khi các byte của file được mã hóa UTF-8 đúng.
+A numeric reference **cannot legalize a code point forbidden by XML**. For example, `&#0;` and `&#x0;` are both invalid in XML 1.0; the parser must raise an error even if the file's bytes are valid UTF-8.
 
-### 4.2. CDATA: giữ nguyên ký hiệu cú pháp trong một đoạn văn bản
+### 4.2. CDATA: Preserving Syntax Characters Inside a Text Block
 
-CDATA có dạng `<![CDATA[...]]>`. Bên trong CDATA, `<` và `&` được xem như văn bản thường, không bắt đầu thẻ hay thực thể:
+CDATA has the form `<![CDATA[...]]>`. Inside CDATA, `<` and `&` are treated as ordinary text, not as starting tags or entities:
 
 ~~~xml
 <ord:ghiChu><![CDATA[
-  Bên nhận muốn hiển thị: A < B && C > D
+  Receiver wants to display: A < B && C > D
 ]]></ord:ghiChu>
 ~~~
 
-CDATA chỉ là cách viết khác của **text node**. Sau khi parse, ứng dụng nhận nội dung ký tự; không có bảo đảm rằng serializer sẽ giữ nguyên việc dùng CDATA khi xuất lại XML.
+CDATA is simply an alternative syntax for a **text node**. After parsing, the application receives character content; there is no guarantee that a serializer will preserve CDATA wrapping when outputting XML again.
 
-Giới hạn quan trọng:
+Important limitations:
 
-- Chuỗi `]]>` không thể nằm nguyên vẹn trong một đoạn CDATA vì nó là dấu kết thúc đoạn; phải tách đoạn hoặc biểu diễn bằng văn bản XML được escape.
-- CDATA không cho phép các mã điểm Unicode bị XML 1.0 cấm.
-- CDATA không thay thế validation theo XSD, quy định bảo mật hay escaping ở các tầng khác như SQL/HTML.
-- Với SOAP/JAXB, cách thông thường là giữ nội dung ở `String` và cho serializer tự escape; hiếm khi cần tự tạo CDATA.
+- The sequence `]]>` cannot appear intact inside a CDATA section because it marks the end of the section; you must split the section or use escaped XML text.
+- CDATA does not permit Unicode code points forbidden by XML 1.0.
+- CDATA does not replace XSD validation, security rules, or escaping in other layers such as SQL or HTML.
+- With SOAP/JAXB, the standard approach is keeping content in a `String` and letting the serializer escape automatically; manually creating CDATA is rarely needed.
 
-## 5. Ký tự nào được phép trong XML 1.0?
+## 5. Which Characters Are Allowed in XML 1.0?
 
-XML 1.0 cho phép các mã điểm sau trong nội dung tài liệu:
+XML 1.0 permits the following code points in document content:
 
-- U+0009 (TAB), U+000A (LF) và U+000D (CR).
-- U+0020 đến U+D7FF.
-- U+E000 đến U+FFFD.
-- U+10000 đến U+10FFFF.
+- U+0009 (TAB), U+000A (LF), and U+000D (CR).
+- U+0020 through U+D7FF.
+- U+E000 through U+FFFD.
+- U+10000 through U+10FFFF.
 
-Các khoảng này **không** bao gồm U+0000 (NUL), nhiều ký tự điều khiển như U+0001 và U+001F, hoặc các mã surrogate U+D800–U+DFFF xuất hiện đơn lẻ. Một số mã điểm ít dùng dù thuộc khoảng cho phép cũng được chuẩn XML khuyến cáo tránh sử dụng.
+These ranges **exclude** U+0000 (NUL), many control characters between U+0001 and U+001F, and lone UTF-16 surrogates U+D800–U+DFFF. Certain rarely used code points inside the allowed ranges are also discouraged by the XML specification.
 
-| Dữ liệu đầu vào | Hợp lệ trong XML 1.0? | Ghi chú |
+| Input Data | Valid in XML 1.0? | Notes |
 | --- | --- | --- |
-| `Xin chào, Hà Nội` | Có | Ghi trực tiếp với UTF-8. |
-| `A & B` | Có, nếu xuất thành `A &amp; B` | Dấu `&` thô làm hỏng cú pháp. |
-| Dấu xuống dòng LF (U+000A) | Có | Parser có quy tắc chuẩn hóa xuống dòng. |
-| Emoji 🚚 (U+1F69A) | Có | Cần đường truyền UTF-8 và hệ thống đích hỗ trợ. |
-| NUL (U+0000) | Không | Không sửa được bằng `&#0;` hoặc CDATA. |
-| Surrogate đơn lẻ (U+D800) | Không | Thường phát sinh từ chuỗi Java bị cắt sai vị trí. |
+| `Hello, Hanoi` | Yes | Written directly with UTF-8. |
+| `A & B` | Yes, if serialized as `A &amp; B` | Raw `&` breaks syntax. |
+| Line feed LF (U+000A) | Yes | Parsers apply line-ending normalization rules. |
+| Emoji 🚚 (U+1F69A) | Yes | Requires UTF-8 transport and destination system support. |
+| NUL (U+0000) | No | Cannot be fixed with `&#0;` or CDATA. |
+| Lone surrogate (U+D800) | No | Commonly arises from Java strings truncated mid-pair. |
 
-Ví dụ hàm kiểm tra mã điểm trước khi gửi dữ liệu tới hệ thống XML. Hàm dùng `codePoints()` thay vì duyệt từng `char` để không chặn nhầm cặp surrogate hợp lệ của emoji:
+Example utility checking code points before sending data to an XML system. It uses `codePoints()` rather than iterating `char` by `char` so valid emoji surrogate pairs are not wrongly rejected:
 
 ~~~java
 public final class Xml10Characters {
@@ -207,7 +207,7 @@ public final class Xml10Characters {
         value.codePoints().forEach(codePoint -> {
             if (!isAllowed(codePoint)) {
                 throw new IllegalArgumentException(
-                        "Ky tu khong hop le trong XML 1.0: U+"
+                        "Invalid character in XML 1.0: U+"
                         + Integer.toHexString(codePoint).toUpperCase()
                 );
             }
@@ -216,23 +216,23 @@ public final class Xml10Characters {
 }
 ~~~
 
-Khi gặp ký tự không hợp lệ từ file import, cơ sở dữ liệu cũ hoặc hệ thống đối tác, nên **tìm nguyên nhân và xác định chính sách xử lý rõ ràng** (từ chối dữ liệu, làm sạch theo quy tắc nghiệp vụ, hoặc thông báo cho bên gửi). Xóa ký tự âm thầm có thể khiến nội dung đơn hàng bị sai lệch, đặc biệt với trường mô tả có giá trị pháp lý.
+When encountering invalid characters from imported files, legacy databases, or partner systems, **find the root cause and establish an explicit handling policy** (reject the data, sanitize according to business rules, or notify the sender). Silently stripping characters can corrupt order contents, especially in description fields with legal significance.
 
-### 5.1. Khoảng trắng cũng có ngữ nghĩa
+### 5.1. Whitespace Also Has Semantics
 
-XML có quy tắc chuẩn hóa các dạng xuống dòng trong lúc parse; trong giá trị thuộc tính, các ký tự tab/xuống dòng được ghi trực tiếp còn chịu quy tắc chuẩn hóa thuộc tính. Lớp XSD có thể tiếp tục chuẩn hóa:
+XML applies line-ending normalization rules during parsing; in attribute values, literal tab/newline characters are also subject to attribute-value normalization. The XSD layer may normalize further:
 
-- `xs:string`: về cơ bản giữ khoảng trắng của giá trị sau khi XML parser đã xử lý.
-- `xs:normalizedString`: thay TAB/LF/CR bằng khoảng trắng theo facet `whiteSpace`.
-- `xs:token`: thay và gộp chuỗi khoảng trắng, đồng thời bỏ khoảng trắng ở hai đầu.
+- `xs:string`: essentially preserves whitespace in the value after the XML parser processes it.
+- `xs:normalizedString`: replaces TAB/LF/CR with spaces per the `whiteSpace` facet.
+- `xs:token`: replaces and collapses whitespace sequences, and trims leading/trailing whitespace.
 
-Vì thế, cùng dữ liệu “nhìn giống nhau” có thể khác về mặt nghiệp vụ giữa `xs:string` và `xs:token`. Hãy chọn kiểu XSD theo ý nghĩa trường: ghi chú tự do thường cần `xs:string`; mã định danh được chuẩn hóa có thể hợp với kiểu hạn chế hơn.
+Thus, data that "looks the same" can differ semantically between `xs:string` and `xs:token`. Choose the XSD type based on field meaning: free-form notes typically need `xs:string`; normalized identifiers may suit a more restricted type.
 
-## 6. Áp dụng vào SOAP contract-first với Spring Web Services
+## 6. Applying This to Contract-First SOAP with Spring Web Services
 
-### 6.1. XSD xác định cấu trúc và kiểu dữ liệu
+### 6.1. XSD Defines Structure and Data Types
 
-Giả sử dịch vụ tạo đơn hàng có phần tử yêu cầu `TaoDonHangRequest` trong namespace `urn:example:orders:v1`:
+Suppose the order creation service has request element `TaoDonHangRequest` in namespace `urn:example:orders:v1`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -252,11 +252,11 @@ Giả sử dịch vụ tạo đơn hàng có phần tử yêu cầu `TaoDonHangR
 </xs:schema>
 ~~~
 
-Đây là **tài liệu XSD độc lập**, nên có XML declaration riêng ở đầu file. WSDL tham chiếu hoặc nhúng schema này cũng là tài liệu XML và cần được lưu/gửi với encoding đúng. XSD mô tả phần tử `ghiChu` có kiểu `xs:string`, nhưng giá trị truyền trên dây vẫn phải tuân theo quy tắc cú pháp và mã điểm của XML.
+This is a **standalone XSD document**, so it has its own XML declaration at the top of the file. A WSDL referencing or embedding this schema is also an XML document and must be stored/served with the proper encoding. The XSD defines `ghiChu` as `xs:string`, yet the value sent over the wire must still follow XML syntax and code point rules.
 
-### 6.2. XML trên dây trong SOAP Envelope
+### 6.2. XML on the Wire Inside a SOAP Envelope
 
-Một request SOAP 1.1 hợp lệ đối với phần tử XSD nói trên có thể là:
+A valid SOAP 1.1 request for the XSD element above might look like:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -267,19 +267,19 @@ Một request SOAP 1.1 hợp lệ đối với phần tử XSD nói trên có th
     <soap:Body>
         <ord:TaoDonHangRequest>
             <ord:maDon>DH-2026-001</ord:maDon>
-            <ord:ghiChu>Giao cho A &amp; B; tránh &lt;cửa sau&gt;.</ord:ghiChu>
+            <ord:ghiChu>Deliver to A &amp; B; avoid &lt;back door&gt;.</ord:ghiChu>
         </ord:TaoDonHangRequest>
     </soap:Body>
 </soap:Envelope>
 ~~~
 
-Trong Java, nội dung của `ghiChu` sau unmarshalling là `Giao cho A & B; tránh <cửa sau>.`. Không có thẻ `<cửa sau>` nào xuất hiện trong cây XML vì dấu `<` đã được escape.
+In Java, the content of `ghiChu` after unmarshalling is `Deliver to A & B; avoid <back door>.`. No `<back door>` tag exists in the XML tree because `<` was escaped.
 
-Lưu ý rằng XML declaration ở đầu thuộc **toàn bộ SOAP Envelope**. Nếu tạo payload XML như một fragment để Spring-WS đưa vào `soap:Body`, không thêm declaration cho fragment đó. Spring-WS xác định payload theo tên phần tử và namespace, không theo tiền tố hiển thị như `ord` hay `soap`.
+Note that the XML declaration at the top belongs to the **entire SOAP Envelope**. If you construct a payload XML fragment for Spring-WS to place into `soap:Body`, do not add an XML declaration to that fragment. Spring-WS identifies the payload by element name and namespace, not by visible prefixes such as `ord` or `soap`.
 
-### 6.3. JAXB tự thực hiện XML escaping
+### 6.3. JAXB Handles XML Escaping Automatically
 
-Trong hệ thống sử dụng Spring-WS hiện đại với Jakarta JAXB, đối tượng request có thể được ánh xạ từ XSD sang class Java. Ví dụ dưới đây minh họa marshalling một đối tượng có `@XmlRootElement` thành tài liệu XML độc lập:
+In a system using modern Spring-WS with Jakarta JAXB, the request object can be mapped from XSD to a Java class. The example below demonstrates marshalling an object annotated with `@XmlRootElement` into a standalone XML document:
 
 ~~~java
 import jakarta.xml.bind.JAXBContext;
@@ -288,11 +288,11 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// TaoDonHangRequest la class JAXB da duoc tao/anh xa tu XSD,
-// co @XmlRootElement phu hop voi phan tu goc trong contract.
+// TaoDonHangRequest is a JAXB class generated/mapped from the XSD,
+// annotated with @XmlRootElement matching the contract's root element.
 TaoDonHangRequest request = new TaoDonHangRequest();
 request.setMaDon("DH-2026-001");
-request.setGhiChu("Giao cho A & B; tránh <cửa sau>.");
+request.setGhiChu("Deliver to A & B; avoid <back door>.");
 
 JAXBContext context = JAXBContext.newInstance(TaoDonHangRequest.class);
 Marshaller marshaller = context.createMarshaller();
@@ -304,67 +304,66 @@ try (OutputStream out = Files.newOutputStream(Path.of("request.xml"))) {
 }
 ~~~
 
-Trong file xuất ra, JAXB sẽ biểu diễn ký tự `&` và `<` theo cú pháp XML phù hợp. Không gọi `replace("&", "&amp;")` trên dữ liệu trước khi `setGhiChu`. Nếu class tạo từ XSD sử dụng `JAXBElement` thay vì `@XmlRootElement`, có thể cần đối tượng từ `ObjectFactory` tương ứng để marshal đúng root element.
+In the output file, JAXB encodes `&` and `<` using proper XML syntax. Do not call `replace("&", "&amp;")` on the data before `setGhiChu`. If the XSD-generated class uses `JAXBElement` rather than `@XmlRootElement`, you may need the corresponding `ObjectFactory` method to marshal the proper root element.
 
-Ở ứng dụng Spring-WS, `Jaxb2Marshaller` thường được dùng cùng `WebServiceTemplate` (client) hoặc cơ chế chuyển đổi payload ở endpoint. Nó đảm nhiệm ánh xạ object/XML; **SOAP Envelope, các header và charset HTTP** còn phụ thuộc cấu hình message factory và tầng gửi nhận. Thuộc tính `Marshaller.JAXB_ENCODING` trong ví dụ file độc lập không mặc nhiên thay thế cấu hình transport.
+In Spring-WS applications, `Jaxb2Marshaller` is commonly paired with `WebServiceTemplate` (client) or endpoint payload marshalling. It handles object/XML mapping; the **SOAP Envelope, headers, and HTTP charset** also depend on message factory and transport configuration. The `Marshaller.JAXB_ENCODING` property in the standalone file example does not automatically override transport configuration.
 
-Với Spring-WS phiên bản cũ sử dụng JAXB `javax.xml.bind`, cách quản lý encoding và escape vẫn tương tự; chỉ khác namespace Java API và các phụ thuộc thư viện.
+With older Spring-WS versions using `javax.xml.bind` JAXB, encoding and escaping behavior remains the same; only the Java API package namespace and library dependencies differ.
 
-### 6.4. Kiểm tra ở những tầng nào?
+### 6.4. At Which Layers Does Validation Happen?
 
-Một request có thể bị từ chối ở nhiều thời điểm khác nhau:
+A request can be rejected at several stages:
 
-1. **Giải mã byte / parse XML:** lỗi charset, thực thể không hợp lệ, ký tự bị cấm hoặc cấu trúc thẻ sai. Endpoint thường chưa được gọi.
-2. **Kiểm tra XSD:** XML đã well-formed nhưng thiếu `maDon`, sai namespace hoặc kiểu dữ liệu. Trong Spring-WS có thể dùng interceptor kiểm tra schema khi cấu hình phù hợp.
-3. **Unmarshal JAXB:** cấu trúc XML không ánh xạ được vào class/kiểu đã định nghĩa.
-4. **Xử lý nghiệp vụ tại endpoint:** giá trị đã parse được nhưng vi phạm quy tắc ứng dụng, ví dụ ghi chú vượt giới hạn cho phép.
+1. **Byte decoding / XML parsing:** charset errors, invalid entities, forbidden characters, or broken tag structure. The endpoint has usually not been invoked yet.
+2. **XSD validation:** XML is well-formed, but `maDon` is missing, or the namespace or data type is wrong. In Spring-WS, a schema-validating interceptor can be used when configured appropriately.
+3. **JAXB unmarshalling:** XML structure cannot be mapped to the defined class/type.
+4. **Business processing at the endpoint:** values parse cleanly, but violate application rules—for example, a note exceeding an allowed limit.
 
-Một lỗi ở các tầng này có thể dẫn đến SOAP Fault tùy cấu hình của server và cách ánh xạ ngoại lệ. Cần xem log ở tầng tương ứng thay vì mặc định rằng lỗi encoding là lỗi logic của endpoint.
+Errors at these layers can result in a SOAP Fault depending on server configuration and exception mapping. Check logs at the corresponding layer rather than assuming an encoding failure is endpoint business logic.
 
-## 7. XML security và WS-Security liên quan đến nội dung ký tự
+## 7. XML Security and WS-Security Related to Character Content
 
-**Entity và DTD:** ngoài năm thực thể định sẵn, XML có thể hỗ trợ khai báo DTD và thực thể tùy chỉnh. Đối với SOAP tích hợp hệ thống, nên cấu hình các parser xử lý XML không tin cậy theo hướng hạn chế DTD, external entity và tài nguyên ngoài để giảm rủi ro XXE và entity expansion. Với Java, các tùy chọn như `XMLConstants.FEATURE_SECURE_PROCESSING`, `XMLConstants.ACCESS_EXTERNAL_DTD`, `XMLConstants.ACCESS_EXTERNAL_SCHEMA` và các cờ riêng của SAX/DOM/StAX cần được cấu hình theo API/parser đang dùng; không giả định mặc định là an toàn.
+**Entities and DTDs:** Beyond the five predefined entities, XML supports DTD declarations and custom entities. For enterprise SOAP integrations, configure parsers handling untrusted XML to restrict DTDs, external entities, and external resources to mitigate XXE and entity expansion risks. In Java, options such as `XMLConstants.FEATURE_SECURE_PROCESSING`, `XMLConstants.ACCESS_EXTERNAL_DTD`, `XMLConstants.ACCESS_EXTERNAL_SCHEMA`, and parser-specific flags for SAX/DOM/StAX must be configured for the API/parser in use; do not assume defaults are safe.
 
-**XML Signature / WS-Security:** chữ ký số thường áp dụng các phép biến đổi và XML Canonicalization (C14N). Việc đổi cách xuống dòng, thêm/sửa namespace, serialize lại tài liệu đã ký hoặc chuẩn hóa Unicode không thống nhất có thể làm kiểm tra chữ ký thất bại, dù người đọc thấy thông điệp gần giống. Không chỉnh sửa thủ công XML đã ký; dùng các thư viện WS-Security tương thích, cấu hình thuật toán canonicalization đúng theo hợp đồng và xử lý nội dung trước khi ký.
+**XML Signature / WS-Security:** Digital signatures typically apply transforms and XML Canonicalization (C14N). Changing line endings, adding/altering namespaces, re-serializing a signed document, or inconsistent Unicode normalization can break signature verification even when the message looks nearly identical to a human reader. Do not manually edit signed XML; use compatible WS-Security libraries, configure the canonicalization algorithm per the contract, and finalize content before signing.
 
-**Chứng chỉ không giải quyết encoding:** TLS và chữ ký số xác thực/bảo vệ kênh hoặc thông điệp, nhưng không làm cho byte sai charset, `&` không escape hay U+0000 trở thành XML hợp lệ. An toàn truyền thông và well-formed XML là các yêu cầu độc lập đều phải đạt.
+**Certificates do not fix encoding:** TLS and digital signatures authenticate or protect the channel or message, but they do not turn misencoded bytes, unescaped `&`, or U+0000 into valid XML. Transport security and well-formed XML are independent requirements that must both be satisfied.
 
-## 8. Chẩn đoán lỗi thường gặp
+## 8. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Likely Cause to Check | How to Resolve |
 | --- | --- | --- |
-| `Content is not allowed in prolog` | Byte/ký tự lạ trước tài liệu, file bị ghép nội dung, hoặc dữ liệu không phải XML. | Kiểm tra byte đầu, BOM, nội dung HTTP thực tế và bảo đảm declaration ở vị trí đầu. |
-| `Invalid byte ... of ... UTF-8 sequence` | Dữ liệu được ghi theo encoding khác nhưng parser đang giải mã UTF-8, hoặc byte bị hỏng. | So sánh raw byte, declaration và HTTP charset; xuất UTF-8 nhất quán. |
-| `The entity name must immediately follow the '&'` | Dấu `&` xuất hiện thô trong text hoặc attribute. | Dùng `&amp;` hoặc để serializer XML escape tự động. |
-| `The element type ... must be terminated` | Dấu `<` thô bị hiểu là thẻ, hoặc thẻ mở/đóng không khớp. | Parse bằng XML parser, escape `<` trong dữ liệu và sửa cấu trúc thẻ. |
-| `An invalid XML character (Unicode: 0x0)` | Chuỗi chứa NUL hay mã điểm bị XML 1.0 cấm. | Kiểm tra nguồn dữ liệu và từ chối/làm sạch theo chính sách có kiểm soát. |
-| `Undeclared entity 'nbsp'` (hoặc tương tự) | Dùng entity HTML trong XML không có định nghĩa. | Dùng ký tự UTF-8 trực tiếp hoặc `&#160;` nếu cần U+00A0. |
-| JAXB nhận `R&amp;D` thay vì `R&D` | Escape hai lần trước khi marshal. | Đưa `String` nguyên bản vào JAXB; kiểm tra XML đầu ra. |
-| SOAP Fault về validation/namespace | Phần tử namespace sai hoặc nội dung không khớp XSD. | So lại QName (URI namespace + local name), XSD, WSDL và thông điệp thực tế. |
-| Lỗi verify WS-Security signature sau khi proxy sửa XML | Nội dung/phép biến đổi được ký không còn khớp. | Không sửa SOAP đã ký và kiểm tra chuỗi xử lý canonicalization. |
+| `Content is not allowed in prolog` | Stray bytes/characters before the document, concatenated files, or non-XML data. | Inspect leading bytes, BOM, actual HTTP body, and ensure the declaration is at position zero. |
+| `Invalid byte ... of ... UTF-8 sequence` | Data was written in another encoding while the parser decodes UTF-8, or bytes are corrupted. | Compare raw bytes, declaration, and HTTP charset; emit consistent UTF-8. |
+| `The entity name must immediately follow the '&'` | Raw `&` appears in text or an attribute. | Use `&amp;` or let the XML serializer escape automatically. |
+| `The element type ... must be terminated` | Raw `<` was parsed as a tag, or opening/closing tags do not match. | Parse with an XML parser, escape `<` in data, and fix tag structure. |
+| `An invalid XML character (Unicode: 0x0)` | String contains NUL or a code point forbidden by XML 1.0. | Check the data source and reject/sanitize under a controlled policy. |
+| `Undeclared entity 'nbsp'` (or similar) | Using an HTML entity in XML where it is undefined. | Write UTF-8 characters directly or `&#160;` if U+00A0 is required. |
+| JAXB reads `R&amp;D` instead of `R&D` | Double-escaped before marshalling. | Pass raw `String` values into JAXB; inspect serialized XML output. |
+| SOAP Fault on validation/namespace | Element has wrong namespace or content mismatches XSD. | Re-check QName (namespace URI + local name), XSD, WSDL, and actual message. |
+| WS-Security signature verification fails after proxy edits XML | Signed content/transforms no longer match. | Do not alter signed SOAP messages and verify the canonicalization pipeline. |
 
-Khi điều tra lỗi, lưu một bản thông điệp thử nghiệm đã loại bỏ dữ liệu nhạy cảm và **so sánh cả raw byte, HTTP Content-Type và kết quả parser**. Chỉ nhìn vào văn bản đã được log hoặc console tự giải mã có thể che khuất nguyên nhân encoding.
+When investigating an error, save a sanitized test copy of the message and **compare raw bytes, HTTP Content-Type, and parser results**. Looking only at text already decoded by logs or a console can hide encoding root causes.
 
-## 9. Quy trình thực hành và tự kiểm tra
+## 9. Hands-On Verification and Self-Test Workflow
 
-Hãy dùng cùng một XSD và request SOAP ở mục 6 để thử các tình huống sau:
+Use the same XSD and SOAP request from Section 6 to test the following scenarios:
 
-| Ca thử | Dữ liệu `ghiChu` ban đầu | Kỳ vọng |
+| Test Case | Initial `ghiChu` Data | Expectation |
 | --- | --- | --- |
-| 1 — Ký tự đặc biệt | `R&D < nhóm ưu tiên > 1` | JAXB xuất XML well-formed; unmarshalling khôi phục đúng chuỗi ban đầu. |
-| 2 — Tiếng Việt và Unicode | `Giao tới Đà Nẵng 🚚` | Gửi/nhận qua UTF-8 không mất dấu hoặc emoji. |
-| 3 — Ký tự cấm | Chuỗi có U+0000 | Bị phát hiện trước khi gửi hoặc parser từ chối; `&#0;` không giải quyết lỗi. |
-| 4 — Escape lặp | Đưa `R&amp;D` vào `String` thay vì `R&D` | Phát hiện giá trị bị đổi sau vòng marshal/unmarshal; sửa tại tầng tạo dữ liệu. |
-| 5 — Sai hợp đồng | Đổi namespace request sang URI khác | XML vẫn có thể well-formed nhưng không còn khớp contract/XSD/endpoint. |
-| 6 — Sai encoding | File lưu bảng mã khác trong khi khai báo `UTF-8` | Parser thất bại hoặc dữ liệu hiển thị sai; sửa đồng bộ byte và metadata. |
+| 1 — Special characters | `R&D < priority group > 1` | JAXB emits well-formed XML; unmarshalling restores the exact original string. |
+| 2 — Vietnamese and Unicode | `Deliver to Da Nang 🚚` | Sent/received over UTF-8 without losing accents or emoji. |
+| 3 — Forbidden character | String containing U+0000 | Caught before sending or rejected by parser; `&#0;` does not fix the error. |
+| 4 — Double escaping | Passing `R&amp;D` into `String` instead of `R&D` | Caught as altered value after marshal/unmarshal round-trip; fix at the data-creation layer. |
+| 5 — Contract mismatch | Changing request namespace to another URI | XML may still be well-formed but no longer matches contract/XSD/endpoint. |
+| 6 — Encoding mismatch | File saved in another encoding while declaring `UTF-8` | Parser fails or text corrupts; synchronize bytes and metadata. |
 
-Một luồng kiểm thử hữu ích là **tạo dữ liệu Java → marshal XML → parse XML → validate XSD → unmarshal → so sánh chuỗi**. Sau đó kiểm thử tích hợp với SOAP client/server thực tế để phát hiện vấn đề từ HTTP header, message factory, interceptor và WS-Security. Với trường hợp lỗi ký tự, xác minh cả kết quả round-trip lẫn nội dung byte thực tế.
+A practical test flow is **create Java data → marshal XML → parse XML → validate XSD → unmarshal → compare strings**. Afterward, run integration tests against a real SOAP client/server to uncover issues in HTTP headers, message factories, interceptors, and WS-Security. For character errors, verify both round-trip results and actual byte contents.
 
-### Ghi nhớ để triển khai
+### Implementation Takeaways
 
-- Với SOAP/XSD/WSDL, ưu tiên **XML 1.0 + UTF-8 thống nhất** từ file đến đường truyền.
-- **Encoding** chuyển giữa byte và ký tự; **escaping XML** biểu diễn ký tự có ý nghĩa cú pháp. Một cơ chế không thay cho cơ chế kia.
-- Năm thực thể định sẵn: `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`. Tham chiếu số và CDATA vẫn phải tuân thủ tập ký tự hợp lệ của XML.
-- Dùng **JAXB/Spring-WS** để tạo và đọc payload; giữ `String` là dữ liệu thuần, tránh nối chuỗi XML hoặc escape thủ công.
-- Kiểm tra **well-formed XML, XSD, namespace, transport charset và bảo mật parser** như các lớp riêng; theo dõi lỗi đúng tầng để tìm nguyên nhân nhanh.
-
+- For SOAP/XSD/WSDL, standardize on **XML 1.0 + consistent UTF-8** from files to the wire.
+- **Encoding** converts between bytes and characters; **XML escaping** represents syntax-significant characters. Neither replaces the other.
+- Five predefined entities: `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`. Numeric references and CDATA must still obey XML's legal character set.
+- Use **JAXB/Spring-WS** to produce and read payloads; keep `String` values as raw text and avoid manual XML string concatenation or escaping.
+- Treat **well-formed XML, XSD, namespaces, transport charset, and parser security** as separate layers; inspect errors at the right layer to pinpoint root causes quickly.

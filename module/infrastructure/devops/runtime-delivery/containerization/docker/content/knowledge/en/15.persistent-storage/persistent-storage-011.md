@@ -1,43 +1,43 @@
-# Giới hạn của volume cục bộ khi chuyển sang máy chủ khác
+# Limitations of Local Volumes When Moving to Another Host
 
-## 1. Một volume bền vững có đi theo container sang host khác không?
+## 1. Does a Persistent Volume Follow a Container to Another Host?
 
-**Không, nếu chỉ dùng Docker volume với driver `local` thông thường.** Named volume giúp dữ liệu tồn tại khi container bị dừng, xóa và tạo lại **trên Docker Engine đang quản lý volume đó**. Tính bền vững này không đồng nghĩa dữ liệu được sao chép, đồng bộ hay tự khôi phục khi chuyển workload sang một máy chủ khác.
+**No, if using only a standard Docker volume with the `local` driver.** Named volumes keep data when a container is stopped, deleted, and recreated **on the Docker Engine managing that volume**. This persistence does not mean data is copied, synchronized, or automatically recovered when moving a workload to another server.
 
-Ví dụ, server A chạy PostgreSQL và gắn volume tên `orders-data` vào `/var/lib/postgresql/data`. Khi triển khai cùng image và cùng cấu hình trên server B, Docker Engine ở B có thể tạo một volume mới cũng mang tên `orders-data`. Nhưng đó là **một đối tượng lưu trữ khác**, thường rỗng hoặc được khởi tạo từ image, không chứa dữ liệu giao dịch của A.
+For example, server A runs PostgreSQL with volume `orders-data` mounted at `/var/lib/postgresql/data`. When deploying the same image and configuration on server B, Docker Engine on B may create a new volume also named `orders-data`. However, that is a **separate storage object**—usually empty or initialized from the image—and does not contain A's transaction data.
 
 ```mermaid
 flowchart LR
     subgraph A["Host A — Docker Engine A"]
-      CA["Container app A"] --> VA["local volume: orders-data\nDữ liệu thật"]
+      CA["Container app A"] --> VA["local volume: orders-data\nActual data"]
     end
     subgraph B["Host B — Docker Engine B"]
-      CB["Container app B"] --> VB["local volume: orders-data\nVolume khác, chưa có dữ liệu A"]
+      CB["Container app B"] --> VB["local volume: orders-data\nDifferent volume, lacks A's data"]
     end
-    CA -. "Chuyển image/Compose" .-> CB
-    VA -. "Không tự đồng bộ" .-> VB
+    CA -. "Transfer image/Compose" .-> CB
+    VA -. "Does not auto-sync" .-> VB
 ```
 
-Đây là khác biệt giữa **bền vững theo vòng đời container** và **di động/khả dụng giữa các máy chủ**:
+This is the difference between **persistence across container lifecycles** and **portability/availability across hosts**:
 
-- *Persistent*: xóa container không làm mất named volume nếu volume còn được giữ trên backend.
-- *Portable*: dữ liệu có thể được chuyển sang hạ tầng khác thông qua cơ chế sao chép, backup/restore hoặc storage độc lập với host.
-- *Highly available*: dịch vụ và dữ liệu có thể tiếp tục phục vụ khi node hỏng, dựa trên thiết kế failover, replication và consistency; **chỉ tạo volume không đáp ứng điều này**.
+- *Persistent*: deleting a container does not lose the named volume as long as the volume remains on the backend.
+- *Portable*: data can move to different infrastructure through copying, backup/restore, or host-independent storage.
+- *Highly available*: service and data continue serving across node failures based on failover, replication, and consistency design; **creating a volume alone does not provide this**.
 
-Bài học tập trung vào cách nhận diện giới hạn của volume cục bộ, chọn cách di chuyển an toàn, kiểm chứng dữ liệu sau chuyển và tránh những nhầm lẫn thường gây mất dữ liệu khi đổi server, dùng Docker Compose hoặc mở rộng nhiều node.
+This lesson focuses on identifying local volume limits, choosing safe migration approaches, verifying data post-transfer, and avoiding data-loss mistakes when switching servers, using Docker Compose, or scaling across multiple nodes.
 
-## 2. Driver `local` lưu trữ ở đâu và tồn tại trong phạm vi nào?
+## 2. Where Does the `local` Driver Store Data and What Is Its Scope?
 
-Docker Engine quản lý các volume thông qua **volume driver**. Trên một Linux host thông thường, driver mặc định là `local`, lưu dữ liệu trên filesystem mà Docker daemon sử dụng.
+Docker Engine manages volumes via **volume drivers**. On a typical Linux host, the default driver is `local`, storing data on the filesystem used by the Docker daemon.
 
-Tạo và kiểm tra volume:
+Create and inspect a volume:
 
 ```bash
 docker volume create transfer-lab
 docker volume inspect transfer-lab
 ```
 
-Output minh họa:
+Illustrative output:
 
 ```json
 [
@@ -53,24 +53,24 @@ Output minh họa:
 ]
 ```
 
-Giá trị thời gian và `Mountpoint` chỉ để minh họa. Đường dẫn thực phụ thuộc Docker Engine, data root, rootless mode, hệ điều hành và backend. Với Docker Desktop, dữ liệu có thể nằm trong Linux VM, không phải một đường dẫn tương đương trên Windows/macOS. Với Docker context từ xa, `Mountpoint` thuộc **host của daemon từ xa**, không phải máy đang chạy terminal.
+Timestamp and `Mountpoint` are illustrative only. Actual paths depend on Docker Engine, data root, rootless mode, OS, and backend. On Docker Desktop, data may live inside a Linux VM rather than an equivalent path on Windows/macOS. With a remote Docker context, `Mountpoint` belongs to **the remote daemon host**, not the machine running the terminal.
 
-| Trường `docker volume inspect` | Ý nghĩa | Điều **không** nên suy ra |
+| `docker volume inspect` field | Meaning | What **not** to infer |
 |---|---|---|
-| `Name` | Tên volume trong phạm vi Docker Engine | Tên giống nhau trên hai host là cùng dữ liệu |
-| `Driver` | Driver quản lý volume, thường là `local` | Mọi volume có tên này đều dùng chung backend |
-| `Mountpoint` | Vị trí daemon/driver báo cho volume | Có thể truy cập trực tiếp và an toàn từ laptop |
-| `Scope` | Phạm vi do driver khai báo, thường `local` | Tự có backup, đồng bộ hoặc failover |
-| `Options` | Tùy chọn dành riêng cho driver | Không có options tức dữ liệu an toàn trước mất ổ đĩa |
-| `Labels` | Metadata quản lý | Metadata tạo phân quyền hoặc chính sách lưu trữ |
+| `Name` | Volume name within Docker Engine scope | Same name on two hosts equals same data |
+| `Driver` | Driver managing the volume, usually `local` | All volumes with this name share a backend |
+| `Mountpoint` | Location reported by daemon/driver for the volume | Directly and safely accessible from your laptop |
+| `Scope` | Scope declared by driver, usually `local` | Automatically includes backups, sync, or failover |
+| `Options` | Driver-specific options | No options means data is safe from disk failure |
+| `Labels` | Management metadata | Metadata enforces permissions or storage policies |
 
-### 2.1. Ba loại “độc lập” cần phân biệt
+### 2.1. Three Types of "Independence" to Distinguish
 
-1. **Độc lập với container:** volume không biến mất chỉ vì xóa container thông thường.
-2. **Không độc lập với backend:** nếu ổ đĩa/VM/host lưu volume bị mất hoặc bị xóa, dữ liệu volume có thể mất.
-3. **Không độc lập với Docker Engine:** volume được liệt kê và quản lý trong phạm vi daemon/driver; cùng một tên ở hai Engine không có nghĩa chúng tham chiếu cùng dataset.
+1. **Independent of containers:** volumes do not vanish solely due to standard container removal.
+2. **Not independent of backend:** if the disk/VM/host holding the volume is lost or wiped, volume data can be lost.
+3. **Not independent of Docker Engine:** volumes are listed and managed within a daemon/driver scope; the same name on two Engines does not mean they reference the same dataset.
 
-Lệnh đọc giúp xác định đúng Engine trước khi thao tác:
+Read-only commands to verify the right Engine before acting:
 
 ```bash
 docker context show
@@ -79,42 +79,42 @@ docker volume ls
 docker volume inspect transfer-lab --format 'Name={{.Name}} Driver={{.Driver}} Scope={{.Scope}}'
 ```
 
-Một trường hợp đặc biệt: driver `local` có thể được cấu hình mount một filesystem mạng thông qua các `--opt` thích hợp. Khi đó dữ liệu thực tế **có thể nằm trên backend dùng chung**. Tuy nhiên, việc dùng chữ `local` hoặc `Scope=local` không đủ để kết luận về vị trí dữ liệu: phải đọc options, cấu hình hạ tầng và khả năng mount lại từ node khác. Bài này mặc định là **local volume thông thường không cấu hình storage chia sẻ**.
+One special case: the `local` driver can be configured to mount a network filesystem using appropriate `--opt` flags. In that case, physical data **may sit on a shared backend**. However, seeing `local` or `Scope=local` alone is insufficient to conclude where data lives: inspect options, infrastructure config, and cross-node mount capability. This lesson assumes a **standard local volume without shared-storage configuration**.
 
-## 3. Điều gì được chuyển cùng image, và điều gì không?
+## 3. What Travels With an Image, and What Does Not?
 
-Giả sử trên A bạn build image rồi push lên registry:
+Suppose on A you build an image and push it to a registry:
 
 ```bash
 docker build -t registry.example.com/team/app:1 .
 docker push registry.example.com/team/app:1
 ```
 
-Trên B, bạn pull cùng tham chiếu rồi tạo container:
+On B, you pull that same reference and create a container:
 
 ```bash
 docker pull registry.example.com/team/app:1
 docker run --name app-b -v orders-data:/data registry.example.com/team/app:1
 ```
 
-Đây là **ví dụ cú pháp**, không có registry/ứng dụng thực được cung cấp. Kể cả nếu A và B dùng chính xác một image digest, Docker Engine trên B vẫn không lấy dữ liệu từ volume cục bộ của A.
+This is a **syntax example**; no real registry/application is provided. Even if A and B run the exact same image digest, Docker Engine on B still does not fetch data from A's local volume.
 
-| Thành phần | Khi chuyển image hoặc dùng lại Compose trên B | Cách bảo toàn đúng |
+| Component | When transferring image or reusing Compose on B | Proper way to preserve |
 |---|---|---|
-| Dockerfile, source được đưa vào image | Có thể được tái tạo/phân phối qua quy trình build và registry | Ghim source, base image và build artifact |
-| Filesystem layers của image | Được pull theo image manifest/digest | Registry, image archive, kiểm chứng digest |
-| Metadata `CMD`, `ENTRYPOINT`, `ENV` trong image | Đi cùng image config | Kiểm tra `docker image inspect` |
-| Lớp ghi của container đang chạy trên A | Không nằm trong image gốc | Chuyển state cần giữ vào volume/backup hoặc dịch vụ ngoài |
-| Named volume `orders-data` trên A | **Không tự chuyển** sang Engine B | Backup/restore, replication hoặc storage dùng chung |
-| Bind mount trên A như `/srv/orders` | Là đường dẫn host A, không tự xuất hiện trên B | Di chuyển thư mục và quyền, cấu hình lại đường dẫn |
-| Docker network cục bộ | Được tạo/quản lý riêng trên từng Engine | Tạo lại từ hạ tầng/Compose/automation |
-| Secrets, runtime env, quyền, port mappings | Không tự đầy đủ chỉ nhờ image | Provision riêng qua cấu hình và secret manager |
+| Dockerfile, source baked into image | Reproducible/distributable via build workflow and registry | Pin source, base image, and build artifacts |
+| Image filesystem layers | Pulled by image manifest/digest | Registry, image archive, verify digests |
+| `CMD`, `ENTRYPOINT`, `ENV` metadata in image | Travels with image config | Check `docker image inspect` |
+| Writable layer of running container on A | Not part of original image | Move state to preserve into volumes/backups or external services |
+| Named volume `orders-data` on A | **Does not auto-transfer** to Engine B | Backup/restore, replication, or shared storage |
+| Bind mount on A such as `/srv/orders` | Host A path, does not auto-appear on B | Migrate directory and permissions, reconfigure path |
+| Local Docker networks | Created/managed separately per Engine | Recreate from infrastructure/Compose/automation |
+| Secrets, runtime env, permissions, port mappings | Not complete from image alone | Provision separately via config and secret managers |
 
-**Đặc biệt:** `docker save`/`docker load` di chuyển **image**, không phải dữ liệu named volume đã mount cho container. `docker commit` cũng không biến nội dung của volume mount thành một phần của image mới. Không dùng hai thao tác này để thay thế backup dữ liệu ứng dụng.
+**Specifically:** `docker save`/`docker load` moves **images**, not mounted named volume data. `docker commit` also does not turn volume mount contents into part of a new image. Never use those two operations to replace application data backups.
 
-## 4. Cùng tên volume nhưng không phải cùng dữ liệu
+## 4. Same Volume Name Does Not Mean Same Data
 
-Trên host A:
+On host A:
 
 ```bash
 docker volume create app-data
@@ -123,7 +123,7 @@ docker run --rm \
   alpine:3.20 sh -c 'echo host-A > /data/identity.txt'
 ```
 
-Trên **host B độc lập**:
+On an **independent host B**:
 
 ```bash
 docker volume create app-data
@@ -132,74 +132,74 @@ docker run --rm \
   alpine:3.20 sh -c 'echo host-B > /data/identity.txt'
 ```
 
-Hai volume cùng tên `app-data` có thể mang nội dung khác nhau vì do hai Engine khác nhau quản lý. Khi quay lại A đọc `/data/identity.txt`, bạn sẽ thấy `host-A`; trên B là `host-B`, với giả định mỗi host dùng storage cục bộ riêng và không có quá trình sao chép nào.
+Two volumes both named `app-data` hold different contents because two separate Engines manage them. Returning to A and reading `/data/identity.txt` shows `host-A`; on B it shows `host-B`, assuming each host uses separate local storage with no copy step.
 
-**Không chạy hai nhóm lệnh trên cùng Docker Engine** nếu muốn chứng minh khác biệt liên host: làm vậy sẽ dùng chung volume. Hãy kiểm tra `docker context show` và `docker info` trên từng terminal trước khi kết luận.
+**Do not run both command groups against the same Docker Engine** when trying to demonstrate cross-host differences: doing so shares the same volume. Check `docker context show` and `docker info` in each terminal first before drawing conclusions.
 
 ```mermaid
 flowchart TB
     A["Engine A: volume app-data"] --> DA["identity.txt = host-A"]
     B["Engine B: volume app-data"] --> DB["identity.txt = host-B"]
-    A -. "Tên giống nhau ≠ storage dùng chung" .-> B
+    A -. "Identical name ≠ shared storage" .-> B
 ```
 
-Thậm chí `docker volume inspect` của A và B đều có thể cho `Driver=local` và `Scope=local`. **Tên, driver và scope giống nhau không phải bằng chứng đồng nhất dữ liệu**.
+Even `docker volume inspect` on both A and B returns `Driver=local` and `Scope=local`. **Identical name, driver, and scope are not proof of identical data.**
 
-## 5. Hậu quả khi di chuyển hoặc thay thế máy chủ
+## 5. Consequences When Migrating or Replacing Servers
 
-### 5.1. Nâng cấp dịch vụ sang host mới
+### 5.1. Upgrading a Service to a New Host
 
-Một ứng dụng đang ghi dữ liệu vào volume `customer-data` ở A. Người vận hành triển khai trên B bằng cùng Dockerfile/Compose nhưng không chuyển volume. Ứng dụng có thể khởi động thành công và thậm chí tự tạo schema rỗng, khiến người dùng tưởng dữ liệu đã biến mất. Dữ liệu có thể vẫn còn trên A, nhưng B không thấy.
+An application writes data to `customer-data` on A. Operators deploy on B using the same Dockerfile/Compose without transferring the volume. The app may boot cleanly and even initialize an empty schema, making users think data disappeared. The data may still sit on A, invisible to B.
 
-Trong trường hợp này, **đừng cho B nhận lưu lượng ghi** trước khi xác minh đã có dữ liệu đúng và quy trình chuyển đổi hoàn tất.
+In that situation, **do not let B accept write traffic** before confirming the right data is present and the cutover process is complete.
 
-### 5.2. Host hỏng hoặc ổ đĩa lỗi
+### 5.2. Host Failure or Disk Fault
 
-Nếu volume `local` nằm trên ổ đĩa bị hỏng và không có bản sao bên ngoài, việc chạy container mới ở B không khôi phục dữ liệu. Cần backup, snapshot có thể khôi phục, replication hoặc kiến trúc stateful được thiết kế độc lập host.
+If a `local` volume resides on a failed disk with no off-host copy, launching a new container on B does not recover data. You need backups, restorable snapshots, replication, or a host-independent stateful architecture.
 
-### 5.3. Chuyển Docker context
+### 5.3. Switching Docker Context
 
-`docker context use server-b` có thể khiến `docker volume ls` hiển thị danh sách khác; volume không bị “mất” do đổi context, mà bạn đang hỏi **daemon khác**. Khi đổi trở về A, volume cũ có thể vẫn tồn tại. Đọc kỹ context trước mọi lệnh `volume rm`/`prune`.
+`docker context use server-b` can make `docker volume ls` show a different list; volumes were not "lost" by switching context—you are querying a **different daemon**. Switching back to A shows the old volumes still intact. Verify the active context carefully before running any `volume rm`/`prune`.
 
-### 5.4. Deploy bằng Docker Compose trên server B
+### 5.4. Deploying With Docker Compose on Server B
 
-Compose có thể tạo named volume mới theo cấu hình, nhưng **không sao chép dataset từ Compose project trên server A**. Ngay cả khi dùng `volumes: ... name: app-data` để giữ tên ổn định, name chỉ giúp trỏ tới volume mang tên đó **trên Engine đang chạy Compose**.
+Compose can create new named volumes per configuration, yet **does not copy datasets from the Compose project on server A**. Even setting a fixed `volumes: ... name: app-data` only points to the volume of that name **on the Engine where Compose is running**.
 
-## 6. Chiến lược di chuyển dữ liệu: chọn theo loại workload
+## 6. Data Migration Strategies: Choosing by Workload Type
 
-Có ba nhóm phương án thường gặp:
+Three common strategy categories:
 
-| Phương án | Phù hợp với | Điểm cần kiểm soát |
+| Strategy | Suited for | What to control |
 |---|---|---|
-| **Backup và restore** | App đơn giản, file uploads, migration có cửa sổ dừng ghi | Thời điểm chốt dữ liệu, checksum, quyền file, thử restore |
-| **Replication / database-native migration** | Database, workload cần giảm downtime | Log sequence, trạng thái replica, cutover, tránh split-brain |
-| **Shared/remote storage** | Workload được thiết kế sử dụng backend chung, host có thể thay thế | Kết nối storage, access mode, locking, latency, consistency, network, backup |
+| **Backup and restore** | Simple apps, upload files, migrations with a write-freeze window | Freeze timestamp, checksums, file permissions, restore test |
+| **Replication / database-native migration** | Databases, workloads needing minimal downtime | Log sequences, replica state, cutover, avoiding split-brain |
+| **Shared/remote storage** | Workloads designed for a shared backend with replaceable hosts | Storage connectivity, access modes, locking, latency, consistency, network, backups |
 
-Với dữ liệu file bất biến hoặc có thể dừng ghi, backup/restore qua tar là cách dễ hiểu. Với **PostgreSQL, MySQL, Redis có persistence, message broker hoặc ứng dụng đang cập nhật nhiều file liên quan**, một bản sao tar trực tiếp trong khi dịch vụ đang hoạt động có thể **không nhất quán**. Khi đó ưu tiên cơ chế backup/replication/snapshot do ứng dụng và backend hỗ trợ.
+For immutable files or workloads where writes can pause, tar-based backup/restore is straightforward. For **PostgreSQL, MySQL, persistent Redis, message brokers, or apps updating multiple related files**, tarring directly while live can be **inconsistent**. Prefer application- and backend-supported backup/replication/snapshot mechanisms.
 
-Chọn phương án theo mục tiêu:
+Select based on goals:
 
-- **RPO (Recovery Point Objective):** có thể mất tối đa bao nhiêu dữ liệu khi chuyển hoặc khôi phục?
-- **RTO (Recovery Time Objective):** có thể gián đoạn dịch vụ trong bao lâu?
-- **Consistency:** bản sao có phản ánh một trạng thái giao dịch hợp lệ không?
-- **Ownership & security:** UID/GID, quyền, ACL/xattrs, SELinux labels, khóa mã hóa và secret runtime có đúng không?
-- **Validation & rollback:** kiểm chứng dữ liệu bằng gì, và quay về A bằng cách nào nếu B thất bại?
+- **RPO (Recovery Point Objective):** how much data loss can be tolerated during migration or recovery?
+- **RTO (Recovery Time Objective):** how long can service be interrupted?
+- **Consistency:** does the copy reflect a valid transactional state?
+- **Ownership & security:** are UID/GID, permissions, ACLs/xattrs, SELinux labels, encryption keys, and runtime secrets right?
+- **Validation & rollback:** how is data verified, and how do you return to A if B fails?
 
-## 7. Thực hành: chuyển named volume từ host A sang host B
+## 7. Practice: Moving a Named Volume From Host A to Host B
 
-Thực hành này minh họa **sao lưu và khôi phục dữ liệu file đơn giản**, không phải quy trình backup nóng cho database. Chỉ dùng volume mới tên `transfer-lab` để tránh tác động dữ liệu thật.
+This exercise demonstrates **backing up and restoring simple file data**, not a hot database backup workflow. Use only a fresh volume named `transfer-lab` to avoid touching real data.
 
-Điều kiện:
+Prerequisites:
 
-- Có hai Docker Engine khác nhau (A và B), hoặc hai máy lab riêng biệt.
-- Docker CLI truy cập đúng Engine; image `alpine:3.20` có thể pull nếu chưa có.
-- Có cách **sao chép tệp sao lưu một cách an toàn** từ A sang B, chẳng hạn SCP/kho artifact nội bộ có checksum.
-- Các lệnh minh họa dùng POSIX shell (Linux/macOS) với **Docker Engine cục bộ** và bind mount trỏ tới thư mục mà daemon truy cập được. Với Docker Desktop, Windows PowerShell hoặc daemon remote, phải điều chỉnh cách cung cấp đường dẫn.
-- Không thao tác trên volume production; không chạy đồng thời hai ứng dụng cùng ghi vào dữ liệu thật.
+- Two distinct Docker Engines (A and B), or two separate lab machines.
+- Docker CLI accessing the right Engine; `alpine:3.20` pullable if not cached.
+- A **secure method to copy backup files** from A to B, such as SCP or an internal artifact store with checksums.
+- Illustrative commands use POSIX shell (Linux/macOS) with a **local Docker Engine** and bind mounts pointing to daemon-accessible directories. For Docker Desktop, Windows PowerShell, or remote daemons, adjust path syntax accordingly.
+- Do not operate on production volumes; never run two applications writing concurrently to real data.
 
-### 7.1. Bước A1 — Tạo volume và dữ liệu mẫu trên host A
+### 7.1. Step A1 — Create Volume and Sample Data on Host A
 
-Tại terminal đang kết nối **Engine A**:
+In a terminal connected to **Engine A**:
 
 ```bash
 docker context show
@@ -213,14 +213,14 @@ docker run --rm \
   sh -c 'printf "record-001\nrecord-002\n" > /data/records.txt; cat /data/records.txt'
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 record-001
 record-002
 ```
 
-Xác nhận từ A:
+Confirm from A:
 
 ```bash
 docker volume inspect transfer-lab \
@@ -230,19 +230,19 @@ docker run --rm \
   alpine:3.20 cat /data/records.txt
 ```
 
-`--rm` xóa container helper sau khi kết thúc nhưng **không xóa named volume**.
+`--rm` deletes the helper container upon exit **without deleting the named volume**.
 
-### 7.2. Bước A2 — Chốt dữ liệu và tạo tệp backup
+### 7.2. Step A2 — Freeze Data and Create Backup File
 
-Với bài lab, bước ghi file đã kết thúc; không còn writer đang cập nhật volume. Trong production, cần chủ động **quiesce writes**, dùng backup ứng dụng hoặc tạo snapshot nhất quán trước khi sao lưu.
+In the lab, the write step already finished; no writer is updating the volume. In production, actively **quiesce writes**, use application backups, or take consistent snapshots first.
 
-Tại host A, tạo thư mục backup riêng:
+On host A, create a dedicated backup directory:
 
 ```bash
 mkdir -p backup-out
 ```
 
-Dùng container helper chỉ đọc nguồn volume và ghi archive vào bind mount:
+Use a helper container mounting the source volume read-only and writing the archive to the bind mount:
 
 ```bash
 docker run --rm \
@@ -252,38 +252,38 @@ docker run --rm \
   tar -cf /backup/transfer-lab.tar -C /from .
 ```
 
-Lệnh tạo `backup-out/transfer-lab.tar` trong thư mục host mà Docker daemon truy cập được. `tar -C /from .` ghi các tệp dưới volume; đây là **tar dữ liệu**, không phải Docker image archive. Đường dẫn bind source phải được kiểm tra trên hệ điều hành và Docker context thực tế.
+This writes `backup-out/transfer-lab.tar` in a host directory accessible to the Docker daemon. `tar -C /from .` archives files inside the volume; this is a **data tar**, not a Docker image archive. Bind source paths must be verified for the actual OS and Docker context.
 
-Kiểm tra danh sách file và checksum **ở host A**:
+Verify file listing and checksum **on host A**:
 
 ```bash
 tar -tf backup-out/transfer-lab.tar
 sha256sum backup-out/transfer-lab.tar
 ```
 
-Ghi lại SHA-256 bằng kênh đáng tin cậy. `sha256sum` phổ biến trên Linux; ở macOS có thể dùng `shasum -a 256`; PowerShell dùng `Get-FileHash`. Dữ liệu trong tar có thể nhạy cảm: áp dụng mã hóa, quyền đọc và chính sách retention tương ứng.
+Record the SHA-256 via a trusted channel. `sha256sum` is standard on Linux; on macOS use `shasum -a 256`; PowerShell uses `Get-FileHash`. Data inside the tar may be sensitive: apply encryption, read permissions, and retention policies.
 
-> Chỉ dùng tar với dữ liệu kiểm thử không có writer trong ví dụ. Một tar được tạo khi database đang ghi **không mặc nhiên có thể khôi phục nhất quán**.
+> Only use `tar` on test data with no active writers as in this example. A tar taken while a database is writing **is not guaranteed restorable in a consistent state**.
 
-### 7.3. Bước A3 → B1 — Chuyển bản sao, không chuyển tên volume
+### 7.3. Step A3 → B1 — Transfer the Copy, Not the Volume Name
 
-Chuyển **tệp** `transfer-lab.tar` từ A sang host B qua phương thức bảo mật đã được tổ chức cho phép, ví dụ SCP hoặc artifact store. Không chuyển một đường dẫn `/var/lib/docker/volumes/...` bằng thao tác copy thô trên daemon đang hoạt động.
+Transfer **the file** `transfer-lab.tar` from A to host B over an organization-approved secure channel such as SCP or an artifact store. Never transfer `/var/lib/docker/volumes/...` by raw-copying from a live daemon.
 
-Đặt bản sao ở `backup-out/transfer-lab.tar` trên B. Trước khi restore:
+Place the copy at `backup-out/transfer-lab.tar` on B. Before restoring:
 
 ```bash
-# Chạy trên host B sau khi đã nhận file.
+# Run on host B after receiving the file.
 tar -tf backup-out/transfer-lab.tar
 sha256sum backup-out/transfer-lab.tar
 docker context show
 docker volume ls --filter name=transfer-lab
 ```
 
-Hash trên B phải khớp hash đã ghi trên A. **Nếu B đã có volume cùng tên**, xác định owner và nội dung trước; không ghi đè hoặc xóa dữ liệu chỉ để hoàn thành bài lab. Chỉ tiếp tục khi đã chắc chắn volume chưa tồn tại và tên được phép dùng.
+The hash on B must match the hash recorded on A. **If B already has a volume with the same name**, verify its owner and contents first; never overwrite or delete data just to finish a lab. Proceed only once you are certain the volume does not exist yet and the name is safe to use.
 
-### 7.4. Bước B2 — Tạo volume mới trên B
+### 7.4. Step B2 — Create a New Volume on B
 
-Trên **Engine B**:
+On **Engine B**:
 
 ```bash
 docker volume create --label lab=volume-migration transfer-lab
@@ -291,11 +291,11 @@ docker volume inspect transfer-lab \
   --format 'Name={{.Name}} Driver={{.Driver}} Mountpoint={{.Mountpoint}}'
 ```
 
-Volume có tên giống A, nhưng hiện là **volume cục bộ mới của B**. Nó chưa có `records.txt`. Đây là thời điểm có thể chứng minh việc tên giống nhau **không có nghĩa đã chuyển dữ liệu**.
+The volume has the same name as on A, yet is currently **B's fresh local volume**. It does not yet have `records.txt`. This is the moment demonstrating that identical names **do not mean data was transferred**.
 
-### 7.5. Bước B3 — Khôi phục dữ liệu vào volume B
+### 7.5. Step B3 — Restore Data Into Volume B
 
-Trên host B, giả định archive đã kiểm tra và volume trống:
+On host B, assuming the archive was verified and the volume is empty:
 
 ```bash
 docker run --rm \
@@ -305,9 +305,9 @@ docker run --rm \
   tar -xf /backup/transfer-lab.tar -C /to
 ```
 
-Container helper đọc archive và giải nén **vào named volume của Engine B**. Không cần tự chọc vào Docker data root; chỉ tương tác qua mount chính thức. Lệnh này ghi dữ liệu nên **chỉ dùng archive do mình tạo/tin cậy**, trên volume đã xác nhận được phép khôi phục và không chứa dữ liệu cần giữ.
+The helper container reads the archive and extracts **into Engine B's named volume**. Never poke directly into Docker's data root; interact only via official mounts. Because this writes data, **use only archives you created/trusted**, on a volume confirmed safe to restore into without data to keep.
 
-Kiểm chứng:
+Verify:
 
 ```bash
 docker run --rm \
@@ -316,65 +316,65 @@ docker run --rm \
   sh -c 'cat /data/records.txt; test "$(wc -l < /data/records.txt)" -eq 2'
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 record-001
 record-002
 ```
 
-Phép kiểm tra số dòng xác nhận ví dụ lab. Với dữ liệu thực, phải kiểm tra **số lượng bản ghi, checksum, schema, trạng thái giao dịch, quyền và khả năng khởi động ứng dụng**, không chỉ xem file có tồn tại.
+The line count check validates the lab example. With real data, verify **record counts, checksums, schemas, transaction states, permissions, and app startup**, not merely file existence.
 
-### 7.6. Bước B4 — Khởi động ứng dụng và kiểm chứng trước cutover
+### 7.6. Step B4 — Boot Application and Verify Before Cutover
 
-Sau khi restore, cần kiểm tra ứng dụng trên B khi chưa nhận lưu lượng ghi thực:
+After restore, test the app on B before admitting live write traffic:
 
-1. Gắn đúng volume vào **đường dẫn ứng dụng thật sự đọc/ghi**.
-2. Chọn đúng image digest, phiên bản DB/schema, biến môi trường, secrets và chính sách mạng.
-3. Chạy smoke test; kiểm tra log/healthcheck và dữ liệu kiểm thử.
-4. Xác minh số lượng bản ghi/quyền tệp, backup có thể khôi phục và trạng thái đồng bộ cuối.
-5. Chỉ chuyển DNS/load balancer/traffic sau khi xác nhận không còn writer trên A hoặc có cơ chế replication/cutover hợp lệ.
+1. Attach the exact volume at **the path the application actually reads/writes**.
+2. Use the exact image digest, DB/schema version, environment variables, secrets, and network policies.
+3. Run smoke tests; inspect logs/healthchecks and test records.
+4. Confirm record counts/file permissions, restorable backups, and final sync state.
+5. Shift DNS/load balancer/traffic only after confirming no writer remains active on A or a valid replication/cutover mechanism is active.
 
-**Không bật cùng lúc hai bản ứng dụng cùng tiếp nhận ghi độc lập** lên hai bản copy dữ liệu nếu không có thiết kế đồng bộ/replication. Điều này có thể tạo *split-brain*: cả A và B đều có những bản ghi không có trong máy kia.
+**Never leave two app instances independently accepting writes** against two data copies without proper sync/replication design. Doing so causes *split-brain*: both A and B accumulate divergent records missing from the other machine.
 
-### 7.7. Dọn bài thực hành
+### 7.7. Clean Up the Lab
 
-Sau khi không còn cần lab và đã xác nhận nguồn/đích:
+Once the lab is no longer needed and source/target are verified:
 
 ```bash
-# Thực hiện RIÊNG trên từng Engine đã dùng cho lab.
+# Run SEPARATELY on each Engine used for the lab.
 docker volume inspect transfer-lab
 docker ps -a --filter volume=transfer-lab
 
-# Xóa CHỈ nếu chắc chắn dữ liệu lab không còn giá trị.
+# Delete ONLY when sure the lab data has no remaining value.
 docker volume rm transfer-lab
 ```
 
-Đừng xóa archive backup nếu còn cần dùng để kiểm chứng hoặc phục hồi. Lệnh `docker volume rm` **xóa dữ liệu** trong volume và không được đưa vào script dọn dẹp tự động trên môi trường có workload thực.
+Do not delete backup archives if still needed for verification or recovery. `docker volume rm` **deletes volume data** and must never be put into automated cleanup scripts in environments running real workloads.
 
-## 8. Rủi ro khi copy trực tiếp thư mục Mountpoint
+## 8. Risks of Copying the Mountpoint Directory Directly
 
-Nhiều người thấy kết quả:
+Many users see the output of:
 
 ```bash
 docker volume inspect transfer-lab --format '{{.Mountpoint}}'
 ```
 
-rồi muốn chạy `cp -a` hoặc `rsync` trực tiếp từ `/var/lib/docker/volumes/.../_data` sang máy B. Cách này có những giới hạn:
+and want to run `cp -a` or `rsync` directly from `/var/lib/docker/volumes/.../_data` to machine B. This approach has serious limitations:
 
-- Đường dẫn chỉ thuộc Docker Engine/driver đó; Docker Desktop hoặc remote daemon có thể không cho host terminal truy cập.
-- Thao tác trực tiếp vào vùng lưu trữ nội bộ Docker có thể xung đột với daemon, plugin hoặc container đang ghi.
-- Copy khi application/database vẫn ghi dữ liệu không đảm bảo snapshot nhất quán.
-- File ownership, ACL, xattrs, sparse files, symlinks, hard links, labels và filesystem semantics có thể khác nhau giữa hai host.
-- Một volume với driver backend ngoài host có thể không thực sự lưu dữ liệu tại đường dẫn mà bạn nghĩ.
+- That path belongs strictly to that Docker Engine/driver; Docker Desktop or remote daemons may not expose it to the host terminal.
+- Manipulating Docker's internal storage directly can conflict with the daemon, plugins, or running containers.
+- Copying while an application/database is writing never guarantees a consistent snapshot.
+- File ownership, ACLs, xattrs, sparse files, symlinks, hard links, labels, and filesystem semantics can differ between hosts.
+- A volume using an external backend driver may not actually store data at the path you expect.
 
-Nếu cần chuyển dữ liệu ở mức filesystem, ưu tiên **backup/restore thông qua mount chính thức**, snapshot backend có coordination hoặc công cụ hỗ trợ bởi storage provider. Với database, dùng cơ chế dump/backup/restore chuyên dụng hoặc replication được hỗ trợ.
+When transferring data at the filesystem level, prefer **backup/restore through official mounts**, coordinated backend snapshots, or storage-provider tools. For databases, use dedicated dump/backup/restore tools or supported replication.
 
-Trong migration thực tế, tar của ví dụ **không bảo đảm giữ mọi loại metadata đặc biệt**. Hãy xác định rõ dữ liệu yêu cầu ACL/xattr/SELinux/ownership và dùng công cụ backup phù hợp. Nếu cần khôi phục trên host có user namespace mapping khác, phải chuẩn hóa UID/GID bằng quy trình được kiểm duyệt.
+In real migrations, the example's `tar` **does not guarantee preserving every special metadata type**. Identify whether data requires ACLs/xattrs/SELinux/ownership and pick backup tools accordingly. When restoring on hosts with different user namespace mappings, standardize UID/GIDs through an audited procedure.
 
-## 9. Docker Compose và giới hạn khi đổi host
+## 9. Docker Compose and Limitations When Switching Hosts
 
-Ví dụ Compose:
+Compose example:
 
 ```yaml
 services:
@@ -389,17 +389,17 @@ volumes:
     driver: local
 ```
 
-Giả sử chạy `docker compose up -d` trên A và B với cùng một cấu hình. Compose thường tạo volume có tiền tố project name, chẳng hạn `tenproject_notes_data`, trong phạm vi **mỗi Engine**. Hai volume này không phải một dataset chung.
+Suppose you run `docker compose up -d` on A and B with identical configs. Compose normally creates a volume prefixed by project name, such as `myproject_notes_data`, scoped to **each Engine**. Those two volumes are not a shared dataset.
 
-| Thao tác Compose | Hành vi liên quan volume |
+| Compose operation | Volume behavior |
 |---|---|
-| `docker compose up -d` trên A | Tạo/sử dụng volume của project trên Engine A |
-| `docker compose down` trên A | Thông thường giữ named volume khai báo để dữ liệu tồn tại |
-| `docker compose up -d` trên B | Tạo/sử dụng volume tương ứng **trên Engine B**, không tự chuyển dữ liệu A |
-| `docker compose down --volumes` | Có thể xóa named volume do project quản lý; **nguy cơ mất dữ liệu** |
-| `external: true` | Chỉ dùng volume tồn tại bên ngoài phạm vi tạo của Compose trên **Engine đang kết nối** |
+| `docker compose up -d` on A | Creates/uses project volume on Engine A |
+| `docker compose down` on A | Normally preserves declared named volumes so data persists |
+| `docker compose up -d` on B | Creates/uses matching volume **on Engine B**, does not transfer A's data |
+| `docker compose down --volumes` | Can delete project-managed named volumes; **risk of data loss** |
+| `external: true` | Only uses a volume already existing outside Compose creation scope on the **connected Engine** |
 
-Thậm chí cấu hình tên cố định:
+Even configuring a fixed name:
 
 ```yaml
 volumes:
@@ -407,9 +407,9 @@ volumes:
     name: production-notes-data
 ```
 
-vẫn **không đồng bộ dữ liệu giữa host A và B**. `name:` chỉ đặt tên đối tượng volume cho Engine đích.
+still **does not sync data between hosts A and B**. `name:` only sets the volume object's name on the target Engine.
 
-Với volume ngoài Compose:
+With external volumes:
 
 ```yaml
 volumes:
@@ -418,72 +418,72 @@ volumes:
     name: production-notes-data
 ```
 
-Compose yêu cầu volume tên `production-notes-data` có sẵn trên Engine đang chọn; nó không tự kết nối tới volume mang tên tương tự trên server A. Muốn B thấy cùng dữ liệu, phải restore hoặc cấu hình một storage backend dùng chung thực sự.
+Compose requires `production-notes-data` to already exist on the selected Engine; it does not connect automatically to a similarly named volume on server A. For B to see the same data, you must restore it or configure a genuinely shared storage backend.
 
-## 10. Docker Swarm và hệ quả khi service được schedule lại
+## 10. Docker Swarm and Consequences When Services Are Rescheduled
 
-Trong môi trường nhiều Docker node, service có thể được chuyển/schedule sang node khác. Với driver `local` mặc định và không có storage backend chia sẻ, volume cùng tên ở node mới **không mang nội dung từ node cũ**.
+In multi-node Docker environments, services can be moved/rescheduled to another node. With the default `local` driver and no shared storage backend, a volume with the same name on the new node **does not carry content from the old node**.
 
 ```mermaid
 flowchart TD
-    S["Swarm service: app với volume orders-data"] --> N1["Task trên Node A"]
-    N1 --> V1["local volume orders-data của A"]
-    S -->|"Reschedule do node lỗi"| N2["Task trên Node B"]
-    N2 --> V2["local volume orders-data của B"]
-    V1 -. "Không tự replicate" .-> V2
+    S["Swarm service: app with volume orders-data"] --> N1["Task on Node A"]
+    N1 --> V1["A's local volume orders-data"]
+    S -->|"Rescheduled due to node fault"| N2["Task on Node B"]
+    N2 --> V2["B's local volume orders-data"]
+    V1 -. "Does not auto-replicate" .-> V2
 ```
 
-Vì vậy không thể thiết kế high availability cho database bằng cách gắn volume `local` rồi kỳ vọng scheduler sẽ chuyển dữ liệu theo task. Những lựa chọn thường cần cân nhắc là:
+Therefore, you cannot build database high availability by attaching a `local` volume and expecting the scheduler to move data with the task. Options to evaluate include:
 
-- **Placement constraints:** giữ workload stateful ở node phù hợp, nhưng không giải quyết node failure hoặc backup.
-- **Remote/shared volume driver:** cung cấp backend lưu trữ có thể mount lại trên node khác, kèm kiểm soát quyền và locking.
-- **Database replication:** dữ liệu được ứng dụng/database sao chép giữa các node, có chính sách leader, quorum, failover.
-- **Backup/restore:** đủ dùng với mục tiêu RPO/RTO cho phép có thời gian chuyển đổi.
+- **Placement constraints:** pin stateful workloads to an appropriate node, though this does not solve node failures or backups.
+- **Remote/shared volume drivers:** provide a storage backend reattachable on other nodes, with permission and locking controls.
+- **Database replication:** data is replicated across nodes by the app/database with leader, quorum, and failover policies.
+- **Backup/restore:** sufficient when RPO/RTO targets tolerate the failover window.
 
-Tính năng schedule container thuộc orchestrator; **tính nhất quán dữ liệu và khả năng chia sẻ storage thuộc tầng ứng dụng/storage**. Hai trách nhiệm này không được đánh đồng.
+Container scheduling belongs to the orchestrator; **data consistency and storage sharing belong to the application/storage tier**. Never conflate those two responsibilities.
 
-## 11. Khi nào cần volume driver hoặc storage dùng chung?
+## 11. When Do You Need a Volume Driver or Shared Storage?
 
-Một số bài toán cần tách dữ liệu khỏi host chạy container. Các hướng phổ biến:
+Some workloads require decoupling data from the container host. Common directions:
 
-| Giải pháp | Ví dụ nhu cầu | Điều phải xác minh |
+| Solution | Example need | What must be verified |
 |---|---|---|
-| Volume plugin với backend mạng | Di chuyển workload giữa node nhưng dùng cùng vùng lưu | Driver tương thích, authentication, mount/unmount, access mode |
-| NFS hoặc filesystem chia sẻ được cấu hình phù hợp | File phục vụ chung, dữ liệu ít writer hoặc có locking rõ ràng | Network, NFS locking, UID mapping, latency, lỗi khi mất kết nối |
-| Block storage attach/detach | Một service stateful gắn disk sang node thay thế | Chế độ attach một/nhiều node, fencing, thời gian detach, filesystem integrity |
-| Object storage (qua SDK/API) | File uploads, static assets, backup | Ứng dụng tương thích API/object semantics; không coi như POSIX volume |
-| Database/service được quản lý | Dữ liệu giao dịch cần backup, replication, failover | SLA, consistency, replication lag, chi phí, bảo mật |
+| Network-backed volume plugin | Move workloads across nodes using the same storage pool | Driver compatibility, authentication, mount/unmount, access modes |
+| Properly configured NFS or shared filesystem | Shared file serving, low-writer workloads or explicit locking | Network, NFS locking, UID mapping, latency, disconnect behavior |
+| Block storage attach/detach | Stateful service reattaching disk to replacement node | Single/multi-node attach modes, fencing, detach times, filesystem integrity |
+| Object storage (via SDK/API) | File uploads, static assets, backups | App compatible with API/object semantics; do not treat as POSIX volume |
+| Managed database/service | Transactional data needing backups, replication, failover | SLA, consistency, replication lag, cost, security |
 
-**Không có giải pháp nào được bảo đảm chỉ bằng việc đổi `--driver`.** Một số volume driver cần plugin, quyền truy cập mạng, cấu hình host và cơ chế quản trị riêng. Trong Docker, driver `local` cũng có thể được dùng cùng tùy chọn mount NFS; khi ấy việc chuyển node phụ thuộc cấu hình NFS của **mỗi node**, không phải phép đồng bộ tự động của Docker.
+**No solution is guaranteed simply by changing `--driver`.** Some volume drivers need plugins, network access, host configuration, and dedicated governance. In Docker, the `local` driver can also take NFS mount options; in that case node migration depends on **each node's** NFS setup, not automatic Docker synchronization.
 
-Hai host cùng mount một filesystem chia sẻ không đồng nghĩa **hai application instances được phép ghi đồng thời**. Hãy phân biệt:
+Two hosts mounting the same shared filesystem does not mean **two application instances may write concurrently**. Distinguish:
 
-- **Single-writer:** chỉ một node ứng dụng được ghi, có fencing/failover rõ ràng.
-- **Multi-writer:** backend và ứng dụng cùng hỗ trợ concurrency, locking và consistency.
-- **Read-only replicas:** nhiều container có thể đọc dữ liệu bất biến hoặc snapshot đã công bố.
+- **Single-writer:** only one app node writes, with clear fencing/failover.
+- **Multi-writer:** both backend and application support concurrency, locking, and consistency.
+- **Read-only replicas:** multiple containers read immutable data or published snapshots.
 
-Với database, việc dùng NFS chung cho hai instance ghi cùng một data directory thường không an toàn nếu database không hỗ trợ mô hình này. Nên sử dụng cơ chế replication của DB hoặc storage có semantics được vendor chứng nhận.
+For databases, sharing NFS across two instances writing the same data directory is normally unsafe unless the database explicitly supports that model. Prefer DB replication or vendor-certified shared storage semantics.
 
-## 12. Tính nhất quán của database khi chuyển host
+## 12. Database Consistency When Switching Hosts
 
-Di chuyển database không chỉ là “copy mọi file khi ứng dụng đang chạy”. Database có thể có dữ liệu trong memory, write-ahead log, checkpoint và nhiều file phải phản ánh **một thời điểm logic hợp lệ**.
+Migrating a database is not "copy all files while the app runs." Databases hold in-memory buffers, write-ahead logs, checkpoints, and multiple files that must represent **a valid logical point in time**.
 
-Ví dụ các lựa chọn (phụ thuộc hệ quản trị và vận hành):
+Options (depending on engine and operations):
 
-1. **Backup logic:** sử dụng công cụ dump/export có khả năng tạo bản sao nhất quán theo DB, restore vào B rồi kiểm chứng schema/record.
-2. **Physical backup được DB hỗ trợ:** cơ chế backup vật lý với xử lý WAL/binlog/redo và recovery hợp lệ.
-3. **Snapshot phối hợp:** quiesce/flush hoặc snapshot nhất quán theo tài liệu DB và storage backend.
-4. **Replication và cutover:** cho B đồng bộ từ A, kiểm tra replication lag, tạm dừng ghi, chuyển leader và traffic khi điều kiện đạt.
+1. **Logical backup:** use dump/export tools capable of DB-consistent snapshots, restore onto B, and verify schemas/records.
+2. **DB-supported physical backup:** physical backup handling WAL/binlog/redo and valid recovery.
+3. **Coordinated snapshots:** quiesce/flush or consistent snapshots per DB and storage backend docs.
+4. **Replication and cutover:** sync B from A, check replication lag, pause writes, promote leader, and shift traffic once ready.
 
-Không có một lệnh `tar` hoặc `docker cp` chung nào đảm bảo backup nóng an toàn cho mọi database. Trước khi chuyển, hãy định nghĩa thời gian downtime tối đa, RPO/RTO, kế hoạch DNS/service endpoint, bí mật kết nối và rollback. Khả năng **khôi phục** quan trọng hơn một file backup tồn tại nhưng chưa từng restore thử.
+No single `tar` or `docker cp` command guarantees a safe hot backup for all databases. Before migrating, define maximum downtime, RPO/RTO, DNS/endpoint plans, connection secrets, and rollback. **Recoverability** matters far more than an untested backup file sitting on disk.
 
-## 13. Bảo mật, quyền và tính toàn vẹn khi migration
+## 13. Security, Permissions, and Integrity During Migration
 
-### 13.1. UID/GID và quyền truy cập
+### 13.1. UID/GID and Access Permissions
 
-Dữ liệu có thể được tạo bởi UID/GID trên host A khác với user ứng dụng trên B. Ví dụ file trong volume thuộc UID 1001, còn container mới chạy với `USER 10001:10001`; ứng dụng có thể không ghi được dữ liệu.
+Data may have been created by a UID/GID on host A that differs from the app user on B. For example, volume files belong to UID 1001 while the new container runs `USER 10001:10001`; the app may fail to write.
 
-Các lệnh kiểm tra an toàn:
+Safe inspection commands:
 
 ```bash
 docker run --rm \
@@ -492,109 +492,109 @@ docker run --rm \
   sh -c 'id; ls -ldn /data; ls -lan /data'
 ```
 
-Đối chiếu `USER` trong image/Compose, user namespaces/rootless mode, permissions, SELinux labels và filesystem/backend. Khi cần điều chỉnh ownership, thực hiện với bản sao/backup và phạm vi chính xác; **không dùng `chmod -R 777`** hoặc thay quyền toàn volume một cách tùy tiện.
+Cross-check `USER` in image/Compose, user namespaces/rootless mode, permissions, SELinux labels, and filesystem/backend. When adjusting ownership is necessary, operate against a verified copy/backup with exact scope; **never run `chmod -R 777`** or blindly alter permissions across the entire volume.
 
-### 13.2. Bảo mật tệp sao lưu
+### 13.2. Backup File Security
 
-- Archive có thể chứa mật khẩu, token hoặc thông tin cá nhân; bảo vệ theo mức nhạy cảm của dữ liệu gốc.
-- Kiểm tra checksum để phát hiện lỗi truyền; nếu có nguy cơ attacker thay cả tệp và checksum, cần cơ chế **ký/xác thực nguồn** hoặc kho artifact đáng tin cậy.
-- Không giải nén archive không đáng tin cậy vào volume quan trọng. Một archive độc hại có thể chứa đường dẫn hoặc metadata nguy hiểm; việc restore phải được giới hạn vào vùng đích và công cụ đáng tin.
-- Hạn chế quyền người dùng, lưu vết thao tác, dùng truyền tải mã hóa và loại bỏ backup tạm theo retention policy.
-- Đừng đưa dữ liệu volume vào image layer để “phát hành cho tiện”: điều này có thể làm lộ bí mật và tạo image chứa state cũ.
+- Archives can contain passwords, tokens, or personal data; protect them to the sensitivity level of the source data.
+- Check checksums to detect transit errors; where an attacker could alter both file and checksum, use **signing/source authentication** or trusted artifact stores.
+- Never extract untrusted archives into critical volumes. Malicious archives can contain dangerous paths or metadata; confine restores to approved targets and trusted tools.
+- Restrict user access, audit actions, use encrypted transport, and expire temporary backups per retention policy.
+- Never bake volume data into image layers for "convenient distribution": this leaks secrets and freezes stale state into images.
 
-### 13.3. Hai hệ thống đồng thời và split-brain
+### 13.3. Two Concurrent Systems and Split-Brain
 
-Ngay sau khi restore B, A vẫn có thể nhận request mới. Nếu chuyển traffic không có cơ chế chốt ghi, hai tập dữ liệu sẽ lệch ngay. Quy trình thông thường cần một bước kiểm soát single-writer, drain traffic, chuyển kết nối hoặc database failover.
+Right after restoring B, A may still receive new requests. Switching traffic without gating writes causes the two datasets to diverge immediately. Procedures normally require single-writer enforcement, traffic draining, connection switching, or database failover.
 
-Nếu cutover thất bại sau khi B đã nhận các request ghi, **không đơn giản bật lại A** và giả định dữ liệu đầy đủ. Cần chiến lược đồng bộ ngược, xử lý giao dịch phát sinh và kiểm soát rollback theo ứng dụng.
+If cutover fails after B already accepted writes, **do not simply switch back to A** assuming A has complete data. You need a reverse-sync strategy, handling of intermediate transactions, and application-aware rollback controls.
 
-## 14. Runbook chuyển host có thể kiểm toán
+## 14. Auditable Host Migration Runbook
 
-Một mẫu runbook ngắn gọn:
+A concise sample runbook:
 
-| Pha | Hành động | Bằng chứng cần lưu |
+| Phase | Action | Evidence to record |
 |---|---|---|
-| **Khảo sát** | Xác định Docker Engine, volume names, driver/options, container mounts | `docker context show`, `docker volume inspect`, `docker inspect .Mounts` |
-| **Định nghĩa mục tiêu** | RPO/RTO, nguồn sự thật, nơi chuyển, owner của dữ liệu | Kế hoạch cutover/rollback được review |
-| **Chuẩn bị B** | Quyền storage, dung lượng, image digest, runtime config, network/secret | Kiểm tra capacity, IAM, readiness |
-| **Chốt bản sao** | Dừng ghi hoặc dùng backup/replication nhất quán | Backup timestamp, LSN/log sequence nếu có, checksum |
-| **Chuyển dữ liệu** | Truyền qua kênh an toàn, xác minh toàn vẹn | Hash, chữ ký/provenance nếu áp dụng |
-| **Restore** | Gắn đúng volume vào đúng đường dẫn, phục hồi ownership/metadata cần thiết | File count, schema, permissions, log restore |
-| **Kiểm thử B** | Test dữ liệu, health, đọc/ghi trong môi trường kiểm soát | Smoke test, integration test, số bản ghi và kiểm tra nghiệp vụ |
-| **Cutover** | Dừng writer A, đồng bộ lần cuối, chuyển endpoint/traffic | Thời gian chuyển, trạng thái active writer |
-| **Quan sát & rollback** | Theo dõi log, error rate, storage usage, backup và khả năng quay lại | Dashboard, sự kiện lỗi, kế hoạch phục hồi |
+| **Discovery** | Identify Docker Engine, volume names, driver/options, container mounts | `docker context show`, `docker volume inspect`, `docker inspect .Mounts` |
+| **Define targets** | RPO/RTO, source of truth, destination, data owner | Reviewed cutover/rollback plan |
+| **Prepare B** | Storage permissions, capacity, image digest, runtime config, network/secrets | Capacity, IAM, readiness checks |
+| **Freeze copy** | Stop writes or take consistent backup/replication | Backup timestamp, LSN/log sequence if any, checksum |
+| **Transfer data** | Ship over secure channel, verify integrity | Hash, signature/provenance if applicable |
+| **Restore** | Mount exact volume at exact path, restore needed ownership/metadata | File count, schema, permissions, restore logs |
+| **Test B** | Test data, health, read/write in controlled environment | Smoke test, integration test, record counts, and business checks |
+| **Cutover** | Stop writer A, final sync, switch endpoint/traffic | Switchover timestamp, active writer state |
+| **Observe & rollback** | Watch logs, error rates, storage usage, backups, and return path | Dashboards, error events, recovery plan |
 
-### 14.1. Một bộ lệnh đọc để lập bản kê trước migration
+### 14.1. Read-Only Inventory Command Set Before Migration
 
 ```bash
-# Chạy trên từng Engine, ghi rõ host/context.
+# Run on each Engine, noting host/context clearly.
 docker context show
 docker info --format 'Name={{.Name}} Root={{.DockerRootDir}}'
 docker volume ls
 docker volume inspect transfer-lab
 docker ps -a --filter volume=transfer-lab
 
-# Khi đã biết container nào sử dụng volume:
-docker inspect TEN_CONTAINER --format '{{json .Mounts}}'
-docker image inspect TEN_IMAGE --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
+# Once you know which container uses the volume:
+docker inspect CONTAINER_NAME --format '{{json .Mounts}}'
+docker image inspect IMAGE_NAME --format 'ID={{.Id}} OS={{.Os}} ARCH={{.Architecture}}'
 ```
 
-Hai tên `TEN_CONTAINER` và `TEN_IMAGE` là placeholder cần thay bằng đối tượng thật. Không dùng lệnh `docker system prune` hay `docker volume prune` làm bước chuẩn bị migration: thao tác dọn tự động có thể xóa volume quan trọng chưa được container nào tham chiếu.
+Replace `CONTAINER_NAME` and `IMAGE_NAME` with real objects. Never run `docker system prune` or `docker volume prune` to prepare for migration: automated cleanup can delete critical unreferenced volumes.
 
-### 14.2. Tiêu chí hoàn tất migration
+### 14.2. Migration Completion Criteria
 
-Chỉ coi việc chuyển host đã hoàn tất khi:
+Consider host migration complete only when:
 
-- Dữ liệu trên B tương ứng **mốc chốt cuối** đã thống nhất, không chỉ có một vài file mẫu.
-- Ứng dụng trên B chạy đúng image/config/platform và thực hiện thao tác nghiệp vụ quan trọng.
-- Quyền filesystem, secret, network, backup và lịch bảo trì đã được kiểm tra.
-- Có cơ chế xác nhận **chỉ một hệ thống nhận ghi** theo thiết kế.
-- Có điểm phục hồi và phương án xử lý khi lỗi phát sinh sau cutover.
-- Đã xác nhận thời điểm được phép tắt A và thời điểm được phép xóa volume cũ theo retention policy.
+- Data on B matches the **final agreed freeze point**, not just a few sample files.
+- The application on B runs the intended image/config/platform and executes critical business flows.
+- Filesystem permissions, secrets, networking, backups, and maintenance schedules are verified.
+- It is confirmed **only one system accepts writes** per design.
+- Recovery points and handling plans exist for post-cutover issues.
+- Decommissioning time for A and deletion time for old volumes per retention policy are formally approved.
 
-## 15. Các lỗi thường gặp và cách chẩn đoán
+## 15. Common Errors and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | Check and resolution |
 |---|---|---|
-| Cùng Compose trên B nhưng database trống | Compose tạo volume local mới | Kiểm tra Docker Engine và volume thực; restore dữ liệu hoặc cấu hình backend dùng chung |
-| `docker volume inspect` ở B không thấy volume A | Volume A thuộc Engine khác | Xem `docker context show`, `docker volume ls` của từng Engine |
-| Hai volume có cùng tên nhưng chứa dữ liệu khác | Local volume theo từng host | Kiểm tra backend/options/identity, không suy ra theo tên |
-| Đã `docker save`/`docker load` nhưng thiếu file dữ liệu | Save/load chỉ chuyển image, không chuyển mounted volume | Dùng backup/restore volume độc lập |
-| Dữ liệu restore có file nhưng ứng dụng lỗi | Sai target mount, quyền, schema, dependency hoặc file không nhất quán | Kiểm tra `.Mounts`, UID/GID, logs và restore DB đúng cách |
-| File biến mất sau khi tạo container mới | Ứng dụng ghi ngoài mount; dùng anonymous volume khác | Kiểm tra đường dẫn thực trong container và `docker inspect .Mounts` |
-| Không thấy `/var/lib/docker/volumes` trên laptop | Docker Desktop/remote daemon lưu dữ liệu ở nơi khác | Thao tác qua mount helper hoặc API/storage backend |
-| Backup tar vẫn tạo được nhưng DB không khởi động sau restore | Sao chép khi DB đang ghi, thiếu WAL/consistency | Sử dụng công cụ backup/recovery của DB; thử khôi phục định kỳ |
-| Restore thành công nhưng `Permission denied` | UID/GID, ACL/xattr, security context hoặc filesystem khác | Kiểm tra quyền và mapping, sửa bằng quy trình có backup |
-| Swarm reschedule service nhưng mất state | Task mới chạy trên node có volume local khác | Dùng storage/replication phù hợp, placement và failover có thiết kế |
-| Hai host cùng ghi rồi dữ liệu khác nhau | Split-brain, không có replication/leader | Dừng writer thừa, đối soát dữ liệu và khôi phục theo quy trình DB |
-| Volume `Scope=local` nhưng dữ liệu thực trên NFS | Driver local có tùy chọn mount backend mạng | Kiểm tra `Options` và cấu hình NFS của từng node |
-| Container B không thấy file mới từ image | Volume mount che thư mục trong image, copy-up không cập nhật data cũ | Kiểm tra target, volume contents, migration file và versioning |
-| Xóa volume trên A sau cutover, cần rollback | Xóa dữ liệu nguồn/backup quá sớm | Áp dụng retention, snapshot/backup và kiểm tra B trước khi giải phóng |
-| Truyền archive xong nhưng checksum khác | File bị thay đổi/hỏng trong quá trình truyền | Không restore; chuyển lại qua kênh tin cậy và xác minh |
+| Same Compose on B shows empty database | Compose created a fresh local volume | Check Docker Engine and actual volumes; restore data or configure shared backend |
+| `docker volume inspect` on B misses A's volume | Volume A belongs to another Engine | Check `docker context show`, `docker volume ls` per Engine |
+| Two volumes share a name yet hold different data | Local volumes are per-host | Inspect backend/options/identity; never infer by name |
+| Ran `docker save`/`docker load`, yet data files are missing | Save/load transfers images, not mounted volumes | Back up/restore volumes independently |
+| Restored files exist, yet app fails | Wrong mount target, permissions, schema, dependencies, or inconsistent files | Check `.Mounts`, UID/GID, logs, and restore DB properly |
+| Files disappear after creating a new container | App writes outside mount; used a different anonymous volume | Check actual container path and `docker inspect .Mounts` |
+| Cannot find `/var/lib/docker/volumes` on laptop | Docker Desktop/remote daemon stores data elsewhere | Operate via mount helper or storage API/backend |
+| Tar backup succeeded, yet DB fails to boot on restore | Copied during DB writes, missing WAL/consistency | Use DB backup/recovery tools; run regular restore tests |
+| Restore succeeded, yet hits `Permission denied` | UID/GID, ACL/xattr, security context, or filesystem difference | Check permissions and mapping; fix with backups in place |
+| Swarm reschedules service and state vanishes | Task moved to a node with a different local volume | Use suitable storage/replication, designed placement, and failover |
+| Both hosts accepted writes and diverged | Split-brain lacking replication/leader election | Stop extra writer, reconcile data, recover per DB procedure |
+| Volume shows `Scope=local` yet data sits on NFS | Local driver configured with network mount options | Inspect `Options` and each node's NFS config |
+| Container B misses new files from image | Volume mount obscures image directory; copy-up skips populated data | Check target, volume contents, file migrations, and versioning |
+| Deleted volume on A after cutover, now need rollback | Deleted source/backups too early | Enforce retention, snapshots/backups, and validate B before releasing |
+| Transferred archive, yet checksum differs | File altered/corrupted in transit | Do not restore; re-transfer over trusted channel and verify |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Vì sao named volume vẫn còn sau khi `docker rm` trên cùng host nhưng không tự xuất hiện trên host mới?
-2. Hai Docker Engine cùng có volume `orders-data` và `Driver=local`. Chúng có chắc chứa cùng dữ liệu không?
-3. `docker save` một image có giúp lưu nội dung database nằm trong mounted volume không?
-4. Với Docker Desktop hoặc Docker context từ xa, vì sao không nên tự đọc/sửa `Mountpoint` bằng đường dẫn trên laptop?
-5. `docker compose up -d` trên host B sẽ làm gì nếu project cần named volume chưa có ở B?
-6. Khác biệt giữa `name: orders-data` và cấu hình backend shared storage thực sự là gì?
-7. Khi nào dùng tar file backup là đủ, và khi nào cần backup/replication chuyên dụng của database?
-8. Tại sao checksum của tar trên A/B khớp vẫn chưa chứng minh ứng dụng khôi phục đúng nghiệp vụ?
-9. Nếu restore B xong nhưng A vẫn nhận request ghi, rủi ro quan trọng nhất là gì?
-10. Swarm chuyển task stateful từ node A sang node B có tự sao chép volume local không?
-11. Volume driver `local` có luôn lưu file trên ổ đĩa riêng của host không? Cần kiểm tra gì?
-12. Nếu volume sau restore gặp `Permission denied`, cần kiểm tra những tầng quyền nào?
-13. Vì sao không nên chạy `docker volume prune` trước khi migration dù volume được báo không dùng?
-14. Một kế hoạch migration tốt cần ghi RPO/RTO, checksum, test, rollback và thời điểm dừng writer như thế nào?
+1. Why does a named volume survive `docker rm` on the same host yet fail to appear automatically on a new host?
+2. Two Docker Engines both have a volume named `orders-data` with `Driver=local`. Do they necessarily hold the same data?
+3. Does `docker save` on an image preserve database contents stored inside a mounted volume?
+4. With Docker Desktop or a remote Docker context, why should you not read/edit `Mountpoint` via paths on your laptop?
+5. What will `docker compose up -d` on host B do if the project requires a named volume that does not yet exist on B?
+6. What is the difference between `name: orders-data` and actually configuring a shared storage backend?
+7. When is a tar file backup sufficient, and when is specialized database backup/replication needed?
+8. Why does a matching tar checksum between A and B still not prove the application recovers business logic properly?
+9. After restoring B, if A still receives write requests, what is the biggest risk?
+10. When Swarm moves a stateful task from node A to node B, does it automatically copy the local volume?
+11. Does the `local` volume driver always store files on a host's private local disk? What should you check?
+12. If a restored volume triggers `Permission denied`, which permission layers should you inspect?
+13. Why shouldn't you run `docker volume prune` before migrating even if volumes show up as unused?
+14. How should a strong migration plan document RPO/RTO, checksums, testing, rollback, and when to stop writers?
 
-### Gợi ý đối chiếu
+### Reference Points
 
-- **Câu 1–3:** Named volume tách vòng đời container nhưng thuộc backend/Engine; cùng tên không tự đồng bộ; save/load chỉ xử lý image.
-- **Câu 4–6:** Mountpoint thuộc daemon; Compose tạo volume cục bộ của B; name chỉ là tên, không tạo storage chia sẻ.
-- **Câu 7–8:** Tar đủ cho file ổn định/đã chốt ghi; database cần consistency-aware backup. Hash chỉ xác minh bytes archive, chưa xác minh logic ứng dụng.
-- **Câu 9–11:** Split-brain xảy ra khi hai writer độc lập; Swarm không replicate local volume; driver local có thể dùng backend mạng nếu cấu hình.
-- **Câu 12–14:** Kiểm tra UID/GID, filesystem và security policy; không prune dữ liệu chưa phân loại; runbook cần mục tiêu phục hồi và bằng chứng restore/cutover.
+- **Questions 1–3:** Named volumes decouple from containers yet belong to their Engine/backend; identical names do not auto-sync; save/load handles images only.
+- **Questions 4–6:** Mountpoint belongs to the daemon; Compose creates B's local volume; `name` sets an identifier, not shared storage.
+- **Questions 7–8:** Tar suffices for stable/quiesced files; databases require consistency-aware backups. Checksums verify archive bytes, not application logic.
+- **Questions 9–11:** Split-brain occurs with two independent writers; Swarm does not replicate local volumes; the local driver can use network backends if configured.
+- **Questions 12–14:** Inspect UID/GID, filesystems, and security policies; never prune uncategorized data; runbooks require recovery targets and restore/cutover evidence.
 
-**Kết luận:** Docker named volume với driver `local` là cơ chế **giữ dữ liệu qua vòng đời container trên một Docker Engine**, không phải một hệ thống lưu trữ phân tán. Khi chuyển sang host khác, phải chủ động sao lưu/khôi phục, dùng replication của ứng dụng hoặc kết nối tới backend lưu trữ phù hợp. Chỉ khi dữ liệu, quyền truy cập, tính nhất quán, phương án failover và rollback đều được kiểm chứng, việc chuyển container mới thực sự là một migration an toàn.
+**Conclusion:** Docker named volumes with the `local` driver are a mechanism to **preserve data across container lifecycles on one Docker Engine**, not a distributed storage system. When moving to another host, you must proactively back up and restore, use application replication, or connect to an appropriate shared storage backend. Only once data, permissions, consistency, failover, and rollback are all verified is moving the container truly a safe migration.

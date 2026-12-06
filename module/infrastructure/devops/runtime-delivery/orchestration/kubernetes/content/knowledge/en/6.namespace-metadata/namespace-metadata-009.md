@@ -1,44 +1,44 @@
-# Chuẩn hóa metadata để hỗ trợ truy vết, vận hành và phân bổ chi phí
+# Standardizing Metadata to Support Traceability, Operations, and Cost Allocation
 
-## 1. Vì sao metadata là một phần của vận hành Kubernetes?
+## 1. Why Is Metadata Part of Kubernetes Operations?
 
-Khi có hàng trăm Deployment, Pod, Service và namespace, câu hỏi vận hành không chỉ là “Pod nào đang lỗi?” mà còn là:
+With hundreds of Deployments, Pods, Services, and namespaces, operational questions are not just "Which Pod is failing?" but also:
 
-- Workload này thuộc **dịch vụ, đội và môi trường** nào?
-- Từ một cảnh báo trên Pod, có thể tìm được Deployment, runbook và người phụ trách hay không?
-- Bao nhiêu tài nguyên CPU/RAM đang được yêu cầu, sử dụng hoặc để nhàn rỗi theo từng nhóm?
-- Khi một nhóm đổi chủ sở hữu dịch vụ, dashboard, policy, bộ thu thập metrics và báo cáo chi phí có nhận ra thay đổi ấy nhất quán không?
+- Which **service, team, and environment** does this workload belong to?
+- From an alert on a Pod, can you trace back to the Deployment, runbook, and owner?
+- How much CPU/RAM is being requested, used, or sitting idle per team?
+- When a service changes owning teams, do dashboards, policies, metrics collectors, and cost reports reflect that change consistently?
 
-Kubernetes cung cấp `labels` và `annotations` trong `metadata` để gắn thông tin có cấu trúc. Tổ chức cần **quy ước chung, điểm kiểm tra và vòng đời cập nhật metadata** thì thông tin này mới đủ tin cậy để dùng trong truy vết, phân tích sự cố, phân quyền vận hành và phân bổ chi phí.
+Kubernetes provides `labels` and `annotations` under `metadata` to attach structured information. Organizations need **shared conventions, validation checkpoints, and metadata update lifecycles** so this data stays reliable enough for traceability, incident response, operational governance, and cost allocation.
 
-Bài học thuộc chương **Namespace và metadata** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Phạm vi thực hành gắn với việc triển khai, cập nhật, giám sát và khắc phục sự cố Pod, Deployment, Service; đồng thời làm nền cho scheduling, networking, storage, RBAC và autoscaling theo nguyên tắc **trạng thái mong muốn**.
+This lesson belongs to the **Namespace and Metadata** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. Hands-on practice ties into deploying, updating, monitoring, and troubleshooting Pods, Deployments, and Services; while establishing a foundation for scheduling, networking, storage, RBAC, and autoscaling under **desired state** principles.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `labels`, `annotations`, `namespace` và `ownerReferences`; hiểu đâu là nguồn thông tin, đâu là cơ chế điều khiển Kubernetes.
-2. Thiết kế bộ khóa và giá trị metadata có quy tắc đặt tên, mức bắt buộc, độ ổn định và người chịu trách nhiệm duy trì.
-3. Áp dụng metadata nhất quán trên Namespace, Deployment, **Pod template** và Service, đồng thời tránh làm hỏng selector.
-4. Dùng `kubectl` để lọc đối tượng, tìm workload thiếu thông tin, đối chiếu trạng thái và truy dấu dịch vụ.
-5. Giải thích cách metadata hỗ trợ **showback/chargeback** chi phí, cũng như giới hạn của việc quy đổi requests và usage thành chi phí.
-6. Đưa ra quy trình kiểm tra, thay đổi và dọn dẹp metadata an toàn trên cluster thực hành.
+1. Distinguish `labels`, `annotations`, `namespace`, and `ownerReferences`; understand what is informational vs. what drives Kubernetes control loops.
+2. Design a metadata key/value scheme with naming rules, requirement levels, stability expectations, and maintenance ownership.
+3. Apply consistent metadata across Namespaces, Deployments, **Pod templates**, and Services without breaking selectors.
+4. Use `kubectl` to filter objects, detect workloads missing metadata, reconcile state, and trace services.
+5. Explain how metadata supports cost **showback/chargeback**, as well as the limits of converting requests and usage into cost.
+6. Establish a safe workflow for auditing, updating, and cleaning up metadata on a practice cluster.
 
-> **Nguyên tắc chính:** Metadata có ích khi được định nghĩa như một **hợp đồng dữ liệu** giữa người phát triển, đội vận hành, nền tảng giám sát, bộ máy policy và hệ thống phân bổ chi phí. Một nhãn viết đúng cú pháp nhưng sai chủ sở hữu vẫn có thể dẫn đến xử lý sự cố hoặc báo cáo chi phí sai.
+> **Core principle:** Metadata is valuable when defined as a **data contract** across developers, operations teams, observability platforms, policy engines, and cost allocation systems. A syntactically valid label with the wrong owner can still cause misrouted incidents or inaccurate cost reports.
 
-## 2. Namespace, label, annotation và owner reference khác nhau thế nào?
+## 2. How Do Namespace, Label, Annotation, and Owner Reference Differ?
 
-| Thành phần | Vai trò | Ví dụ | Có tự tạo tác động điều phối không? |
+| Component | Role | Example | Automatically Triggers Orchestration Effects? |
 | --- | --- | --- | --- |
-| `Namespace` | Phạm vi tên cho đa số resource namespaced và điểm áp dụng nhiều chính sách | `orders-lab` | Namespace tự nó không cách ly mạng hoặc phân tách hóa đơn |
-| `metadata.labels` | Các cặp khóa–giá trị ngắn, có thể được **label selector** chọn | `org.example.com/team: platform` | **Có thể** ảnh hưởng Service, Deployment, NetworkPolicy, scheduling và công cụ chọn đối tượng nếu được tham chiếu |
-| `metadata.annotations` | Siêu dữ liệu dạng chuỗi, thường phục vụ mô tả, URL, công cụ hoặc quy trình | `org.example.com/runbook-url: https://…` | Không được chọn bằng Kubernetes label selector; một số controller có thể diễn giải annotation cụ thể |
-| `metadata.ownerReferences` | Khai báo quan hệ sở hữu do Kubernetes sử dụng cho garbage collection và một số controller | Pod → ReplicaSet, ReplicaSet → Deployment | Có ý nghĩa vòng đời/garbage collection, khác hẳn “người phụ trách” trong label |
-| `metadata.name` và `uid` | Nhận dạng tài nguyên; `uid` phân biệt các lần tạo cùng tên | `web-abc123`, UID | Không phải trường thích hợp để mã hóa team, cost center hoặc thông tin runbook |
+| `Namespace` | Naming scope for most namespaced resources and attachment point for many policies | `orders-lab` | A namespace by itself does not isolate networks or split billing |
+| `metadata.labels` | Short key–value pairs selectable by **label selectors** | `org.example.com/team: platform` | **Can** affect Services, Deployments, NetworkPolicies, scheduling, and selection tools if referenced |
+| `metadata.annotations` | String metadata typically for descriptions, URLs, tools, or workflows | `org.example.com/runbook-url: https://…` | Not matched by Kubernetes label selectors; some controllers interpret specific annotations |
+| `metadata.ownerReferences` | Declares ownership used by Kubernetes for garbage collection and some controllers | Pod → ReplicaSet, ReplicaSet → Deployment | Carries lifecycle/GC meaning, completely distinct from human "owner" labels |
+| `metadata.name` and `uid` | Identifies resources; `uid` distinguishes separate creations sharing a name | `web-abc123`, UID | Not appropriate fields for encoding teams, cost centers, or runbook URLs |
 
-**Không nhầm hai nghĩa “owner”:** `org.example.com/team=platform` là nhãn quản trị quy ước ai chịu trách nhiệm vận hành; `metadata.ownerReferences` là quan hệ chủ–con kỹ thuật giữa các Kubernetes object. Gắn một nhãn `owner` **không** khiến Kubernetes tự xóa workload khi một object khác bị xóa và **không** cấp quyền RBAC cho người được ghi tên.
+**Do not confuse the two meanings of "owner":** `org.example.com/team=platform` is a governance label stating who is operationally responsible; `metadata.ownerReferences` is a technical parent–child relationship between Kubernetes objects. Adding an `owner` label does **not** make Kubernetes garbage-collect a workload when another object is deleted and does **not** grant RBAC rights to the named team.
 
-### 2.1. Namespace không tự truyền labels xuống workload
+### 2.1. Namespaces Do Not Automatically Propagate Labels to Workloads
 
-Một namespace có thể có:
+A namespace may have:
 
 ```yaml
 metadata:
@@ -49,58 +49,58 @@ metadata:
     org.example.com/cost-center: cc-42
 ```
 
-Khi tạo Deployment trong namespace này, Kubernetes **không tự động sao chép** ba label ấy lên Deployment, ReplicaSet hay Pod. Muốn chúng xuất hiện trên workload, bạn phải khai báo ở đúng nơi, dùng manifest/template công cụ triển khai hoặc áp dụng mutation policy đã được thiết kế.
+When creating a Deployment inside this namespace, Kubernetes **does not automatically copy** those three labels onto the Deployment, ReplicaSet, or Pods. To have them appear on workloads, declare them in the right place, use deployment tool manifests/templates, or apply a deliberately designed mutation policy.
 
-Điều này quyết định độ chính xác báo cáo: bộ thu thập có thể lấy cost center từ label Pod, từ namespace, hoặc từ quy tắc ưu tiên giữa hai nguồn. Quy tắc đó **phải được công bố**, không thể giả định các nguồn tự đồng bộ.
+This directly impacts reporting accuracy: collectors might read cost center from Pod labels, from namespace labels, or via a precedence rule between the two. That rule **must be documented**, rather than assuming sources stay in sync automatically.
 
-### 2.2. Namespace cũng không phải ranh giới bảo mật tuyệt đối
+### 2.2. Namespaces Are Also Not an Absolute Security Boundary
 
-Namespace tạo phạm vi cho nhiều đối tượng và hỗ trợ RoleBinding, ResourceQuota, LimitRange, NetworkPolicy. Tuy nhiên:
+Namespaces create a scope for many objects and support RoleBinding, ResourceQuota, LimitRange, and NetworkPolicy. However:
 
-- Nhiều node, PersistentVolume và tài nguyên cluster-scoped được dùng chung giữa namespaces.
-- NetworkPolicy phải tồn tại, được CNI hỗ trợ và chọn đúng Pod/namespace để hạn chế lưu lượng.
-- RBAC, admission policy, cấu hình ServiceAccount và ranh giới cluster vẫn cần được thiết kế riêng.
-- Gắn label `environment: prod` hoặc `cost-center: cc-42` **không tự triển khai** hạn mức tài nguyên, NetworkPolicy hay chính sách phân quyền.
+- Nodes, PersistentVolumes, and cluster-scoped resources are shared across namespaces.
+- NetworkPolicies must exist, be supported by the CNI, and match the right Pods/namespaces to restrict traffic.
+- RBAC, admission policies, ServiceAccount configuration, and cluster boundaries must still be designed explicitly.
+- Adding `environment: prod` or `cost-center: cc-42` **does not automatically enforce** resource quotas, NetworkPolicies, or authorization rules.
 
-Tương tự, một bộ thu thập chi phí sẽ không tự hiểu giá tiền chỉ nhờ việc nhìn thấy label.
+Likewise, a cost collector will not automatically know billing rates just from seeing a label.
 
-## 3. Thiết kế taxonomy metadata dùng chung
+## 3. Designing a Shared Metadata Taxonomy
 
-Một chuẩn metadata nên trả lời đồng thời: **đối tượng là gì, thuộc ai, ở đâu, được quản lý bởi hệ thống nào và liên hệ tài liệu nào?**
+A metadata standard should answer simultaneously: **what is the object, who owns it, where does it run, what system manages it, and where is its documentation?**
 
-### 3.1. Tận dụng các nhãn khuyến nghị của Kubernetes
+### 3.1. Leveraging Kubernetes Recommended Labels
 
-Kubernetes khuyến nghị nhóm nhãn bắt đầu bằng `app.kubernetes.io/`:
+Kubernetes recommends labels starting with `app.kubernetes.io/`:
 
-| Khóa | Ý nghĩa | Ví dụ |
+| Key | Meaning | Example |
 | --- | --- | --- |
-| `app.kubernetes.io/name` | Tên ứng dụng mang tính ổn định | `web` |
-| `app.kubernetes.io/instance` | Định danh một lần triển khai/instance cụ thể | `orders-web-lab` |
-| `app.kubernetes.io/component` | Thành phần kiến trúc | `frontend` |
-| `app.kubernetes.io/part-of` | Hệ thống/ứng dụng lớn hơn | `orders` |
-| `app.kubernetes.io/version` | Phiên bản ứng dụng được đội phát hành quản lý | `demo-1` |
-| `app.kubernetes.io/managed-by` | Công cụ chịu trách nhiệm quản lý object | `kubectl`, `Helm` |
+| `app.kubernetes.io/name` | Stable application name | `web` |
+| `app.kubernetes.io/instance` | Unique identifier for a specific deployment/instance | `orders-web-lab` |
+| `app.kubernetes.io/component` | Architectural component | `frontend` |
+| `app.kubernetes.io/part-of` | Larger system/application | `orders` |
+| `app.kubernetes.io/version` | Application version managed by the delivery team | `demo-1` |
+| `app.kubernetes.io/managed-by` | Tool responsible for managing the object | `kubectl`, `Helm` |
 
-Những nhãn này chỉ có ích nếu giá trị phản ánh thực tế. Chẳng hạn, không đặt `managed-by: gitops` cho một object hoàn toàn không được GitOps quản lý. Không dùng phiên bản ứng dụng để thay thế tên instance ổn định trong Service selector.
+These labels are only useful if values reflect reality. For example, do not set `managed-by: gitops` on an object not managed by GitOps at all. Do not use application version in place of a stable instance name in Service selectors.
 
-### 3.2. Bổ sung nhãn thuộc quản trị tổ chức
+### 3.2. Adding Organizational Governance Labels
 
-Đội nền tảng nên thống nhất một prefix DNS thuộc **tên miền do tổ chức sở hữu**. Bài thực hành dùng `org.example.com/` làm prefix minh họa; phải thay bằng miền hợp lệ do tổ chức kiểm soát khi triển khai thực tế.
+Platform teams should standardize on a DNS prefix belonging to **an organization-owned domain**. This lab uses `org.example.com/` as an illustrative prefix; replace it with a valid domain controlled by your organization in real deployments.
 
-| Khóa mẫu | Mục đích | Ví dụ | Khuyến nghị |
+| Sample Key | Purpose | Example | Recommendation |
 | --- | --- | --- | --- |
-| `org.example.com/environment` | Phân biệt môi trường | `dev`, `staging`, `prod`, `lab` | Danh sách giá trị cố định |
-| `org.example.com/team` | Nhóm vận hành chịu trách nhiệm | `platform`, `payments` | Dùng mã nhóm được quản lý tập trung |
-| `org.example.com/cost-center` | Đầu mối phân bổ chi phí | `cc-42` | Dùng mã hợp lệ từ hệ thống tài chính |
-| `org.example.com/service` | Mã dịch vụ dùng trong inventory/monitoring | `orders-web` | Khớp service catalog |
-| `org.example.com/criticality` | Mức độ quan trọng phục vụ ưu tiên xử lý | `low`, `medium`, `high` | Không dùng giá trị tự do |
-| `org.example.com/data-class` | Phân loại dữ liệu ở mức nhóm chính sách | `public`, `internal`, `restricted` | Không chứa chi tiết dữ liệu nhạy cảm |
+| `org.example.com/environment` | Distinguish environments | `dev`, `staging`, `prod`, `lab` | Fixed list of allowed values |
+| `org.example.com/team` | Responsible operational team | `platform`, `payments` | Use centrally managed team codes |
+| `org.example.com/cost-center` | Cost allocation target | `cc-42` | Use valid codes from finance system |
+| `org.example.com/service` | Service ID for inventory/monitoring | `orders-web` | Match service catalog |
+| `org.example.com/criticality` | Criticality tier for triage priority | `low`, `medium`, `high` | Do not allow free-form values |
+| `org.example.com/data-class` | Policy-level data classification | `public`, `internal`, `restricted` | Never include sensitive data details |
 
-Chỉ nên chọn các trường thực sự có hệ thống sử dụng và có người chịu trách nhiệm cập nhật. Quá nhiều nhãn “bắt buộc” nhưng không được quản lý thường tạo dữ liệu trống hoặc giá trị giả để vượt kiểm tra.
+Only require fields that systems actually consume and that someone is responsible for maintaining. Too many "mandatory" labels without governance often yield blank or dummy placeholder values just to pass checks.
 
-### 3.3. Annotations dành cho thông tin mô tả không cần selector
+### 3.3. Annotations for Descriptive Data Not Needed in Selectors
 
-Các ví dụ hợp lý:
+Sensible examples:
 
 ```yaml
 metadata:
@@ -108,55 +108,55 @@ metadata:
     org.example.com/runbook-url: "https://docs.example.com/runbooks/orders-web"
     org.example.com/repository-url: "https://git.example.com/apps/orders-web"
     org.example.com/change-reference: "LAB-001"
-    org.example.com/description: "Frontend demo phục vụ bài lab namespace và metadata"
+    org.example.com/description: "Frontend demo for namespace and metadata lab"
 ```
 
-Dùng annotation cho URL và mô tả dài; dùng label cho trường ngắn có mục đích lọc, nhóm, hoặc selector.
+Use annotations for URLs and longer descriptions; use labels for short values intended for filtering, grouping, or selectors.
 
-**Không lưu** mật khẩu, API token, dữ liệu cá nhân hoặc nội dung Secret trong cả label lẫn annotation. Người có quyền đọc metadata có thể nhìn thấy các trường này; nhiều pipeline còn đẩy chúng sang logs, metrics, inventory và hệ thống tìm kiếm.
+**Never store** passwords, API tokens, personal data, or Secret contents in either labels or annotations. Anyone permitted to read metadata can view these fields; many pipelines also export them to logs, metrics, inventories, and search systems.
 
-### 3.4. Quy tắc cú pháp và độ ổn định
+### 3.4. Syntax and Stability Rules
 
-- Một khóa label có **phần tên** tối đa 63 ký tự và **prefix DNS tùy chọn** dài tối đa 253 ký tự, ngăn bởi `/`. Tên phải bắt đầu/kết thúc bằng ký tự chữ hoặc số; ở giữa có thể dùng `-`, `_`, `.`.
-- Giá trị label dài tối đa 63 ký tự, có thể rỗng; giá trị không rỗng phải bắt đầu/kết thúc bằng chữ hoặc số, có thể dùng `-`, `_`, `.` ở giữa.
-- Khóa annotation có cú pháp tên/prefix tương tự label; **giá trị annotation** là chuỗi linh hoạt hơn và không phù hợp dùng làm selector. Tổng kích thước annotations của một object có giới hạn (thông thường 256 KiB).
-- Các prefix hệ thống như `kubernetes.io/` và `k8s.io/` được dành cho các thành phần Kubernetes. Dùng prefix của tổ chức cho chính sách nội bộ.
-- Giá trị dành cho lọc, phân nhóm và tính chi phí nên **ít biến động và có cardinality thấp**. Không gắn request ID, timestamp, trace ID hoặc SHA độc nhất của từng lần gọi làm label chi phí/metrics cho mọi Pod.
+- A label key has a **name** segment of up to 63 characters and an **optional DNS prefix** of up to 253 characters, separated by `/`. The name must start/end with an alphanumeric character and may contain `-`, `_`, `.` in between.
+- Label values can be up to 63 characters and may be empty; non-empty values must start/end with alphanumeric characters and may contain `-`, `_`, `.` in between.
+- Annotation keys follow similar name/prefix syntax as labels; **annotation values** are more flexible strings and are not usable in selectors. Total annotation size per object is limited (typically 256 KiB).
+- System prefixes like `kubernetes.io/` and `k8s.io/` are reserved for Kubernetes components. Use an organizational prefix for internal policies.
+- Values used for filtering, grouping, and cost attribution should be **low-churn and low-cardinality**. Never attach per-call request IDs, timestamps, trace IDs, or unique SHAs as cost/metrics labels on every Pod.
 
-**Ổn định selector:** Chọn khóa `app.kubernetes.io/name` và `app.kubernetes.io/instance` để biểu diễn identity workload trong Service và Deployment selector. Tránh đặt `version`, `team` hoặc `cost-center` vào selector bắt buộc nếu những giá trị ấy có thể đổi theo thời gian: đổi tên đội hay cost center không nên khiến Service mất endpoint hoặc rollout không hợp lệ.
+**Selector stability:** Choose `app.kubernetes.io/name` and `app.kubernetes.io/instance` to represent workload identity in Service and Deployment selectors. Avoid putting `version`, `team`, or `cost-center` into required selectors if those values can change over time: renaming a team or cost center should not drop Service endpoints or invalidate rollouts.
 
-## 4. Xây dựng “hợp đồng metadata” để mọi đội áp dụng giống nhau
+## 4. Building a "Metadata Contract" So Every Team Applies It Consistently
 
-Một schema cần định nghĩa không chỉ tên khóa mà còn **mức bắt buộc, phạm vi, nguồn giá trị, người kiểm soát và quy tắc cập nhật**.
+A schema should define not only key names, but also **requirement levels, scope, authoritative sources, owners, and update rules**.
 
-| Trường | Namespace | Deployment | Pod template | Service | Nguồn chuẩn |
+| Field | Namespace | Deployment | Pod Template | Service | Authoritative Source |
 | --- | --- | --- | --- | --- | --- |
-| `org.example.com/environment` | Bắt buộc | Bắt buộc | Bắt buộc | Khuyến nghị | Registry môi trường/cluster |
-| `org.example.com/team` | Bắt buộc | Bắt buộc | Bắt buộc | Khuyến nghị | Service catalog |
-| `org.example.com/cost-center` | Bắt buộc | Bắt buộc | Bắt buộc | Khuyến nghị | Bảng mã tài chính |
-| `org.example.com/service` | Không luôn phù hợp | Bắt buộc | Bắt buộc | Khuyến nghị | Service catalog |
-| `app.kubernetes.io/name` | Không bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc | Tên ứng dụng |
-| `app.kubernetes.io/instance` | Không bắt buộc | Bắt buộc | Bắt buộc | Bắt buộc | Tên lần triển khai |
-| `app.kubernetes.io/version` | Không phù hợp cho namespace đa ứng dụng | Khuyến nghị | Khuyến nghị | Tùy nhu cầu | Pipeline phát hành |
-| `org.example.com/runbook-url` (annotation) | Tùy trường hợp | Khuyến nghị | Không mặc định | Tùy nhu cầu | Kho tài liệu vận hành |
+| `org.example.com/environment` | Required | Required | Required | Recommended | Environment/cluster registry |
+| `org.example.com/team` | Required | Required | Required | Recommended | Service catalog |
+| `org.example.com/cost-center` | Required | Required | Required | Recommended | Finance cost-center directory |
+| `org.example.com/service` | Not always suitable | Required | Required | Recommended | Service catalog |
+| `app.kubernetes.io/name` | Optional | Required | Required | Required | Application name |
+| `app.kubernetes.io/instance` | Optional | Required | Required | Required | Deployment instance name |
+| `app.kubernetes.io/version` | Unsuitable for multi-app namespaces | Recommended | Recommended | As needed | Release pipeline |
+| `org.example.com/runbook-url` (annotation) | Case-dependent | Recommended | Not by default | As needed | Operational docs repository |
 
-Đây là **schema minh họa**, không phải yêu cầu mặc định của Kubernetes. Các tổ chức có namespace dùng chung cho nhiều đội phải xác định rõ ý nghĩa nhãn `team` và `cost-center` ở cấp namespace, tránh quy toàn bộ chi phí về một nhóm khi có nhiều chủ sở hữu workload.
+This is an **illustrative schema**, not a built-in Kubernetes requirement. Organizations with shared multi-team namespaces must define clearly what namespace-level `team` and `cost-center` labels mean so costs are not falsely attributed to one team when multiple workload owners share a namespace.
 
-Quy tắc hữu ích:
+Helpful rules:
 
-1. Một khóa có **một nguồn sự thật** rõ ràng: team từ service catalog, cost center từ hệ thống tài chính, release version từ pipeline.
-2. Giá trị được chuẩn hóa chữ thường và dấu gạch nối; không trộn `Platform`, `platform-team` và `platform` nếu cùng một nhóm.
-3. Thay đổi chủ sở hữu/cost center phải có ngày hiệu lực để báo cáo lịch sử không bị diễn giải lại tùy tiện.
-4. Nếu thiếu hoặc không xác minh được metadata, gắn trạng thái **unallocated/unknown** trong báo cáo và tạo công việc sửa; không tự gán giá trị đoán.
-5. Metadata trên Pod template phải được quản lý cùng Deployment manifest, vì các Pod mới sinh ra lấy labels từ template.
+1. Each key has one clear **source of truth**: team from service catalog, cost center from finance system, release version from pipeline.
+2. Normalize values to lowercase with hyphens; do not mix `Platform`, `platform-team`, and `platform` for the same team.
+3. Ownership/cost-center changes must carry an effective date so historical reports are not arbitrarily rewritten.
+4. If metadata is missing or unverifiable, classify it as **unallocated/unknown** in reports and file a remediation task; never invent guessed values.
+5. Pod template metadata must be managed alongside the Deployment manifest, since newly created Pods pull labels from the template.
 
-## 5. Manifest mẫu: Namespace, Deployment và Service đồng bộ metadata
+## 5. Sample Manifest: Namespace, Deployment, and Service with Synchronized Metadata
 
-Bài lab dùng namespace `orders-lab` và một web server nginx thử nghiệm. Các giá trị `org.example.com`, mã cost center, runbook và tên team đều là ví dụ giả lập.
+This lab uses namespace `orders-lab` and a test nginx web server. `org.example.com`, cost center codes, runbooks, and team names are simulated placeholders.
 
-Trước khi tạo tệp, xác nhận cluster thực hành và context. Các câu lệnh bên dưới giả định đã có context `kind-lab-k8s`; thay bằng context **cluster lab/dev được cho phép**, tuyệt đối không mặc định đó là production.
+Before creating files, verify your practice cluster and context. Commands below assume context `kind-lab-k8s`; substitute your **authorized lab/dev cluster** context, never assuming production by default.
 
-Lưu manifest dưới tên `metadata-lab.yaml`:
+Save the manifest as `metadata-lab.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -168,7 +168,7 @@ metadata:
     org.example.com/team: platform
     org.example.com/cost-center: cc-42
   annotations:
-    org.example.com/description: "Namespace dành riêng cho bài thực hành metadata"
+    org.example.com/description: "Dedicated namespace for metadata practice lab"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -245,19 +245,19 @@ spec:
       protocol: TCP
 ```
 
-### 5.1. Ba vị trí metadata của Deployment
+### 5.1. Three Metadata Locations in a Deployment
 
-Đặc biệt cần phân biệt:
+Distinguish carefully:
 
-1. `Deployment.metadata.labels` mô tả **đối tượng Deployment**; hữu ích khi `kubectl get deployments -l ...` và khi inventory thu thập Deployment.
-2. `Deployment.spec.template.metadata.labels` mô tả **Pod sinh ra từ Deployment**; những label này mới xuất hiện khi gọi `kubectl get pods -l ...`, và Service/NetworkPolicy thường dùng chúng để chọn Pod.
-3. `Deployment.spec.selector.matchLabels` xác định **nhóm Pod thuộc Deployment**; selector phải khớp labels trên Pod template. Trong `apps/v1`, selector của Deployment là trường **bất biến sau khi tạo**. Vì vậy không thiết kế selector dựa trên trường tổ chức dễ đổi như cost center.
+1. `Deployment.metadata.labels` describes the **Deployment object**; useful for `kubectl get deployments -l ...` and Deployment inventories.
+2. `Deployment.spec.template.metadata.labels` describes **Pods generated by the Deployment**; only these appear when running `kubectl get pods -l ...`, and Services/NetworkPolicies typically select Pods using them.
+3. `Deployment.spec.selector.matchLabels` identifies the **set of Pods belonging to the Deployment**; the selector must match labels on the Pod template. In `apps/v1`, a Deployment's selector is **immutable after creation**. Therefore, never base selectors on mutable organizational fields like cost center.
 
-Sửa metadata trên Deployment ở cấp ngoài không bảo đảm sửa metadata trên Pod đang chạy. Ngược lại, sửa label trong Pod template có thể thay Pod template hash và kích hoạt rollout mới. Nếu thay label được Service chọn mà chưa điều chỉnh selector phù hợp, lưu lượng có thể không còn backend.
+Editing top-level metadata on a Deployment does not automatically update running Pods. Conversely, editing labels in the Pod template changes the Pod template hash and triggers a new rollout. Changing a label selected by a Service without updating the selector accordingly can leave traffic with no backends.
 
-### 5.2. Tạo tài nguyên có kiểm tra
+### 5.2. Validated Resource Creation
 
-Trước tiên xác minh context và API endpoint:
+First verify context and API endpoint:
 
 ```bash
 kubectl config current-context
@@ -265,9 +265,9 @@ kubectl --context=kind-lab-k8s cluster-info
 kubectl --context=kind-lab-k8s apply --dry-run=client -f metadata-lab.yaml
 ```
 
-Lệnh `--dry-run=client` kiểm tra bước đầu mà không tạo tài nguyên. **Lưu ý:** manifest gồm cả Namespace và các object thuộc namespace đó. Nếu chạy `--dry-run=server` cho toàn bộ file khi namespace còn chưa tồn tại, API server có thể từ chối Deployment/Service vì Namespace được dry-run **không được lưu lại**.
+`--dry-run=client` performs initial checks without creating resources. **Note:** the manifest includes both the Namespace and objects inside it. Running `--dry-run=server` on the whole file before the namespace exists may cause the API server to reject the Deployment/Service because a dry-run Namespace **is not persisted**.
 
-Khi đã xác nhận đúng cluster lab, tên namespace chưa được dùng cho mục đích khác và có quyền tạo tài nguyên, hãy tạo namespace trước, rồi mới chạy server-side dry-run trên toàn bộ manifest:
+Once you verify the right lab cluster, that the namespace name is unused, and that you have creation rights, create the namespace first, then run server-side dry-run across the manifest:
 
 ```bash
 kubectl --context=kind-lab-k8s create namespace orders-lab
@@ -277,9 +277,9 @@ kubectl --context=kind-lab-k8s -n orders-lab rollout status deployment/web --tim
 kubectl --context=kind-lab-k8s -n orders-lab get deployments,pods,services -o wide
 ```
 
-Nếu namespace đã tồn tại, dừng ở bước tạo và xác minh quyền sở hữu trước khi dùng lại; không coi lỗi `AlreadyExists` là lý do để ghi đè. Lệnh `--dry-run=server` yêu cầu API server kiểm tra manifest nhưng không lưu thay đổi từ lệnh đó; nó có thể thất bại vì quyền, admission policy hoặc giới hạn môi trường. Dry-run thành công cũng không chứng minh tổ chức đã cài đầy đủ policy về cost center. Nếu registry container không truy cập được hoặc thiếu tài nguyên, rollout vẫn có thể thất bại dù manifest hợp lệ; hãy xét riêng tình trạng Pod.
+If the namespace already exists, stop at creation and verify ownership before reusing it; do not treat `AlreadyExists` as a reason to overwrite. `--dry-run=server` validates manifests on the API server without persisting changes from that command; it can fail due to permissions, admission policies, or environment limits. Passing dry-run also does not prove the organization has installed cost-center enforcement policies. If container registries are unreachable or cluster capacity is low, rollout can still fail even with valid manifests; inspect Pod status separately.
 
-### 5.3. Xác minh Service chọn đúng Pod
+### 5.3. Verify the Service Selects the Right Pods
 
 ```bash
 kubectl --context=kind-lab-k8s -n orders-lab get pods \
@@ -289,13 +289,13 @@ kubectl --context=kind-lab-k8s -n orders-lab get endpointslices \
   -l kubernetes.io/service-name=web
 ```
 
-Các lệnh trên viết theo cú pháp nối dòng của Bash; trong PowerShell, đặt mỗi lệnh trên **một dòng** hoặc dùng cú pháp nối dòng riêng của PowerShell. Kỳ vọng hai Pod thử nghiệm có đúng các label identity; EndpointSlice của Service có endpoint sẵn sàng khi backend khỏe mạnh.
+The commands above use Bash line continuation; in PowerShell, put each command on **one line** or use PowerShell's line-continuation syntax. Expect the two test Pods to carry the identity labels, and the Service's EndpointSlice to have ready endpoints once backends are healthy.
 
-**Điểm cần chú ý:** Các label `org.example.com/team` và `org.example.com/cost-center` dùng để truy vết và phân bổ chi phí, **không thuộc `Service.spec.selector`** trong ví dụ. Nhờ vậy thay đổi cost center có thể được quản lý độc lập với điều kiện định tuyến Service.
+**Key takeaway:** `org.example.com/team` and `org.example.com/cost-center` serve traceability and cost allocation, and **are not inside `Service.spec.selector`** in this example. That allows cost-center changes to be managed independently of Service routing conditions.
 
-## 6. Dùng metadata để truy vết và điều tra sự cố
+## 6. Using Metadata for Traceability and Incident Investigation
 
-### 6.1. Chọn tài nguyên theo team, service và môi trường
+### 6.1. Filtering Resources by Team, Service, and Environment
 
 ```bash
 kubectl --context=kind-lab-k8s get namespaces \
@@ -308,20 +308,20 @@ kubectl --context=kind-lab-k8s -n orders-lab get pods \
   -L org.example.com/team,org.example.com/cost-center
 ```
 
-Dấu `-l` dùng **label selector**. Với selector dấu phẩy, các điều kiện được kết hợp theo logic **AND**. `-L` chỉ thêm các cột giá trị label vào bảng hiển thị.
+`-l` applies a **label selector**. With comma-separated selectors, conditions combine with **AND** logic. `-L` simply adds label value columns to the table output.
 
-Khi có quyền đọc nhiều namespace, có thể tra toàn cluster:
+When permitted to read across namespaces, query cluster-wide:
 
 ```bash
 kubectl --context=kind-lab-k8s get pods -A \
   -l org.example.com/team=platform,org.example.com/environment=lab
 ```
 
-Nếu Role chỉ cho phép đọc một namespace, lệnh `-A` có thể bị `Forbidden`. Metadata không cấp thêm quyền: truy vấn vẫn tuân theo RBAC và admission/authorization của cluster.
+If a Role only grants read access in one namespace, `-A` may return `Forbidden`. Metadata does not grant extra permissions: queries remain governed by cluster RBAC and authorization.
 
-### 6.2. Tìm đối tượng thiếu nhãn
+### 6.2. Finding Objects Missing Labels
 
-Kubernetes label selector hỗ trợ điều kiện **khóa không tồn tại**:
+Kubernetes label selectors support **key non-existence** conditions:
 
 ```bash
 kubectl --context=kind-lab-k8s -n orders-lab get pods \
@@ -330,27 +330,27 @@ kubectl --context=kind-lab-k8s -n orders-lab get deployments \
   -l '!org.example.com/team'
 ```
 
-Dấu nháy đơn bao quanh selector giúp shell không diễn giải ký tự `!` ngoài ý muốn; nếu shell/platform có quy tắc khác, điều chỉnh quote cho đúng. Kết quả không có object chỉ chứng minh **trong phạm vi truy vấn hiện tại** không tìm thấy object thiếu khóa, chưa chứng minh giá trị nhãn là hợp lệ hoặc nhất quán với nguồn dữ liệu chuẩn.
+Single quotes prevent the shell from interpreting `!` unexpectedly; adjust quoting if your shell/platform differs. Returning zero objects only proves that **within the current query scope** no objects lack that key; it does not prove label values are valid or aligned with authoritative records.
 
-Ngoài “có hay không”, một quy trình kiểm tra nên phát hiện:
+Beyond mere presence checks, an audit process should catch:
 
-- `team` đúng cú pháp nhưng không tồn tại trong service catalog.
-- `cost-center` sai mã, đã ngừng sử dụng hoặc không còn liên kết với team.
-- Label trên Deployment có nhưng không có trên Pod template.
-- Namespace bị đổi chủ sở hữu nhưng Pod cũ chưa được tạo lại/cập nhật.
-- Hai người quản lý cùng ghi đè nhãn khác nhau khiến báo cáo dao động.
+- `team` is syntactically valid but absent from the service catalog.
+- `cost-center` has an invalid code, is retired, or is no longer linked to the team.
+- Label exists on the Deployment but is missing from the Pod template.
+- Namespace changed owners, while old Pods were never recreated/updated.
+- Two managers overwrite conflicting labels, causing reports to oscillate.
 
-### 6.3. Từ cảnh báo Pod đến dịch vụ cần xử lý
+### 6.3. From a Pod Alert to the Owning Service
 
-Giả sử monitor báo Pod trong `orders-lab` tiêu thụ CPU cao hoặc restart nhiều. Trình tự điều tra:
+Suppose monitoring alerts that a Pod in `orders-lab` has high CPU or frequent restarts. Investigation sequence:
 
-1. Đọc `kubectl get pod -o yaml` để biết nhãn team, service, instance, namespace và `ownerReferences`.
-2. Đọc `kubectl describe pod`, sự kiện và log của container được phép truy cập.
-3. Theo quan hệ Pod → ReplicaSet → Deployment, kiểm tra cấu hình mong muốn, rollout và Pod template.
-4. Đọc annotation runbook trên Deployment hoặc tra service catalog bằng `org.example.com/service`.
-5. Dùng label service/team thống nhất để lọc metrics và log trong hệ thống giám sát, đồng thời kiểm tra xem dữ liệu telemetry có thực sự mang các thuộc tính đó hay không.
+1. Read `kubectl get pod -o yaml` to identify team, service, instance, namespace, and `ownerReferences`.
+2. Read `kubectl describe pod`, events, and accessible container logs.
+3. Follow Pod → ReplicaSet → Deployment ownership to inspect desired config, rollouts, and Pod template.
+4. Read the runbook annotation on the Deployment or look up the service catalog via `org.example.com/service`.
+5. Use consistent service/team labels to filter metrics and logs in your observability platform, verifying telemetry actually carries those attributes.
 
-Ví dụ đọc object:
+Example inspection commands:
 
 ```bash
 kubectl --context=kind-lab-k8s -n orders-lab get pods \
@@ -361,202 +361,202 @@ kubectl --context=kind-lab-k8s -n orders-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-**Giới hạn:** Nhãn Kubernetes không tự đưa team/service vào log line hoặc distributed trace. Muốn truy vết xuyên service, cần cấu hình exporter, logging agent, metrics pipeline và telemetry attributes (ví dụ OpenTelemetry) tương ứng. Ngay cả khi metadata nhất quán, bạn vẫn cần trace ID/correlation ID **trong hệ thống tracing**, không sử dụng trace ID từng request làm Kubernetes label.
+**Limitation:** Kubernetes labels do not automatically inject team/service into log lines or distributed traces. Cross-service tracing requires configuring exporters, logging agents, metrics pipelines, and telemetry attributes (e.g., OpenTelemetry) appropriately. Even with consistent metadata, you still need trace IDs/correlation IDs **inside the tracing system**, rather than turning per-request trace IDs into Kubernetes labels.
 
-## 7. Phân bổ chi phí: metadata là khóa ghép, không phải công thức tính tiền
+## 7. Cost Allocation: Metadata Is a Join Key, Not a Billing Formula
 
-### 7.1. Các thành phần của chi phí Kubernetes
+### 7.1. Components of Kubernetes Cost
 
-Một báo cáo chi phí có thể gồm:
+A cost report may include:
 
-| Nhóm chi phí | Nguồn đo/cước điển hình | Khó khăn khi quy về workload |
+| Cost Category | Typical Measurement / Billing Source | Challenges Attributing to Workloads |
 | --- | --- | --- |
-| Compute node: CPU/RAM | Cước VM/node, reserved/spot, hóa đơn cloud | Nhiều Pod cùng node; phần capacity chưa được yêu cầu cần quy tắc phân bổ |
-| Storage | PVC/PV, disk và snapshot, dung lượng/time sử dụng | PV/PVC có thể tách vòng đời khỏi Pod; chi phí snapshot/backup cần theo dõi riêng |
-| Networking | Load balancer, egress, NAT, ingress | Lưu lượng có thể phục vụ nhiều Service/team hoặc không đo được đến từng Pod |
-| Control plane và shared platform | Phí managed control plane, logging, monitoring, DNS | Shared overhead cần phân bổ theo quy tắc minh bạch |
-| Workload đặc thù | GPU, license, service thương mại | Không thể suy toàn bộ giá từ CPU/RAM request |
+| Compute nodes: CPU/RAM | VM/node pricing, reserved/spot rates, cloud invoice | Multiple Pods share a node; unrequested capacity needs an allocation rule |
+| Storage | PVC/PV, disks and snapshots, capacity/duration used | PV/PVC lifecycles can outlive Pods; snapshot/backup costs need separate tracking |
+| Networking | Load balancers, egress, NAT, ingress | Traffic may serve multiple Services/teams or lack per-Pod metering |
+| Control plane & shared platform | Managed control plane fees, logging, monitoring, DNS | Shared overhead must be split via transparent rules |
+| Specialized workloads | GPUs, licenses, commercial services | Full cost cannot be derived solely from CPU/RAM requests |
 
-Kubernetes **không có cơ chế mặc định** tính hóa đơn và phân bổ đầy đủ các mục trên cho từng label. Các công cụ phân bổ chi phí như OpenCost/Kubecost hoặc pipeline nội bộ kết hợp metadata, metrics, giá hạ tầng và các quy tắc kế toán.
+Kubernetes **has no built-in mechanism** to calculate bills and attribute all items above to each label. Cost allocation tools such as OpenCost/Kubecost or internal pipelines join metadata, metrics, infrastructure rates, and accounting rules.
 
-### 7.2. Chọn đơn vị tính và quy tắc ghép metadata
+### 7.2. Choosing Calculation Units and Metadata Join Rules
 
-Một pipeline phổ biến:
+A common pipeline:
 
 ```mermaid
 flowchart LR
-    inv["Kubernetes API: namespace, labels, ownerRefs"] --> join["Ghép workload và owner"]
-    met["Metrics: requests, usage, thời gian"] --> join
-    bill["Giá node, storage, network, shared costs"] --> calc["Cost model"]
+    inv["Kubernetes API: namespace, labels, ownerRefs"] --> join["Join workload and owner"]
+    met["Metrics: requests, usage, duration"] --> join
+    bill["Node, storage, network, shared rates"] --> calc["Cost model"]
     join --> calc
-    catalog["Service catalog: team, cost-center, ngày hiệu lực"] --> calc
+    catalog["Service catalog: team, cost-center, effective date"] --> calc
     calc --> alloc["Allocated: team/service/cost center"]
-    calc --> idle["Unallocated & shared: công bố riêng"]
-    alloc --> report["Báo cáo showback/chargeback"]
+    calc --> idle["Unallocated & shared: reported separately"]
+    alloc --> report["Showback/chargeback report"]
     idle --> report
 ```
 
-Cần xác định rõ:
+Clarify upfront:
 
-- **Granularity:** Pod theo phút/giờ, Deployment, namespace, cluster, team hay cost center?
-- **Cost basis:** phân bổ theo CPU/RAM **requests**, theo **usage** đo được, hay kết hợp? Requests thể hiện năng lực dành riêng, còn usage thể hiện mức tiêu thụ thực tế; chúng không thay thế hoàn toàn nhau.
-- **Nguồn owner:** lấy trực tiếp từ Pod template labels nếu hợp lệ; chỉ fallback sang namespace khi **quy tắc được duyệt**; thiếu cả hai thì xếp `unallocated`.
-- **Thời gian:** cost center thay đổi trong tháng phải được ghi nhận theo khoảng hiệu lực; nếu chỉ đọc nhãn hiện tại thì lịch sử có thể bị quy nhầm.
-- **Shared/idle:** phí cluster, node dư công suất, hệ thống quan sát dùng chung và networking được phân bổ hoặc báo cáo riêng bằng quy tắc rõ ràng.
-- **Kiểm toán:** báo cáo cần lưu nguồn cước, thời gian tính, phiên bản schema và tỷ lệ thiếu metadata.
+- **Granularity:** Pod per minute/hour, Deployment, namespace, cluster, team, or cost center?
+- **Cost basis:** allocate by CPU/RAM **requests**, measured **usage**, or a blend? Requests reflect reserved capacity, whereas usage reflects actual consumption; they are not completely interchangeable.
+- **Owner source:** take directly from Pod template labels when valid; fall back to namespace only under an **approved rule**; classify as `unallocated` if both are missing.
+- **Effective timing:** mid-month cost-center changes must be recorded with effective intervals; reading only current labels misattributes historical costs.
+- **Shared/idle:** cluster fees, idle node capacity, shared observability, and networking must be allocated or reported separately under explicit rules.
+- **Auditability:** reports should retain pricing sources, calculation timestamps, schema versions, and missing-metadata rates.
 
-### 7.3. Ví dụ tính cost allocation đơn giản
+### 7.3. Simple Cost Allocation Calculation Example
 
-Giả sử **một node chạy đủ 24 giờ** có chi phí compute **120 USD/ngày**, quy ước chia thành:
+Suppose **one node running for a full 24 hours** has a compute cost of **120 USD/day**, conventionally split into:
 
-- **80 USD/ngày** cho 8 vCPU (10 USD/vCPU/ngày).
-- **40 USD/ngày** cho 32 GiB RAM (1,25 USD/GiB/ngày).
+- **80 USD/day** for 8 vCPUs (10 USD/vCPU/day).
+- **40 USD/day** for 32 GiB RAM (1.25 USD/GiB/day).
 
-Giả định chỉ có hai team và không overcommit tài nguyên, yêu cầu cố định trong 24 giờ:
+Assume only two teams with no resource overcommit and constant requests over 24 hours:
 
-| Thành phần | Team A | Team B | Chưa được yêu cầu |
+| Component | Team A | Team B | Unrequested |
 | --- | ---: | ---: | ---: |
 | CPU requests | 2 vCPU | 4 vCPU | 2 vCPU |
 | Memory requests | 4 GiB | 12 GiB | 16 GiB |
-| Phần chi phí CPU | 20 USD | 40 USD | 20 USD |
-| Phần chi phí RAM | 5 USD | 15 USD | 20 USD |
-| **Tổng** | **25 USD** | **55 USD** | **40 USD** |
+| CPU cost share | 20 USD | 40 USD | 20 USD |
+| RAM cost share | 5 USD | 15 USD | 20 USD |
+| **Total** | **25 USD** | **55 USD** | **40 USD** |
 
-Công thức minh họa cho một team:
+Illustrative formula for one team:
 
 ```text
-Chi phí CPU = CPU requested (vCPU) × giá CPU/vCPU/ngày × tỷ lệ thời gian
-Chi phí RAM = RAM requested (GiB) × giá RAM/GiB/ngày × tỷ lệ thời gian
-Chi phí team = tổng CPU + RAM + các phí storage/network/shared được phân bổ thêm
+CPU cost = CPU requested (vCPU) × CPU rate/vCPU/day × time fraction
+RAM cost = RAM requested (GiB) × RAM rate/GiB/day × time fraction
+Team cost = CPU + RAM + allocated storage/network/shared costs
 ```
 
-Tổng `25 + 55 + 40 = 120 USD` khớp chi phí compute node trong giả định; 40 USD là phần capacity chưa được yêu cầu. Thực tế phải cân nhắc thời gian Pod hoạt động, cách định giá node, overcommit, giới hạn đo lường, DaemonSet và chi phí shared. Con số này là **bài toán giải thích cơ chế**, không phải giá dịch vụ cloud thực tế.
+The sum `25 + 55 + 40 = 120 USD` reconciles with the assumed node compute cost; 40 USD represents unrequested capacity. Real calculations must also account for Pod runtime duration, node pricing models, overcommit, measurement limits, DaemonSets, and shared costs. These numbers are a **mechanism walkthrough**, not real cloud service pricing.
 
-Nếu Team A có label `org.example.com/cost-center=cc-42`, báo cáo có thể quy phần 25 USD của Team A về `cc-42` theo schema đã duyệt. **Không thể tính ra 25 USD chỉ bằng cách đọc label**: cần thời gian chạy, dữ liệu requests/usage và đơn giá tương ứng.
+If Team A carries `org.example.com/cost-center=cc-42`, the report can attribute Team A's 25 USD to `cc-42` per the approved schema. **You cannot calculate 25 USD merely by reading a label**: you also need runtime duration, requests/usage data, and unit rates.
 
-### 7.4. Vì sao phải giữ nhóm “unallocated”?
+### 7.4. Why Must the "Unallocated" Bucket Be Preserved?
 
-Đừng làm báo cáo “đẹp” bằng cách tự gán Pod không có label vào một cost center ngẫu nhiên. Thực hiện:
+Do not make reports look "tidy" by arbitrarily assigning unlabeled Pods to a random cost center. Instead:
 
-- Hiển thị số lượng và tỷ lệ chi phí `unallocated` theo ngày/cluster/namespace.
-- Gửi danh sách workload chưa có metadata cho đội sở hữu cụm xử lý.
-- Đặt mục tiêu tăng độ bao phủ metadata và đo tỷ lệ sai mã theo service catalog.
-- Công bố quy tắc fallback namespace/workload và quy tắc phân bổ shared cost.
+- Surface the count and share of `unallocated` costs by day/cluster/namespace.
+- Send the list of workloads missing metadata to cluster owners for remediation.
+- Track targets for increasing metadata coverage and reducing invalid codes against the service catalog.
+- Publish fallback rules (namespace/workload) and shared-cost distribution rules.
 
-**Showback** giúp đội nhìn chi phí được ước tính/quy về họ để tối ưu; **chargeback** là quá trình hạch toán hay thu tiền nội bộ nên cần độ chính xác, kiểm toán và phê duyệt công thức cao hơn.
+**Showback** gives teams visibility into estimated/attributed costs for optimization; **chargeback** is internal accounting or billing, which requires higher accuracy, auditing, and formula sign-off.
 
-## 8. Kết nối metadata với scheduling, networking, storage và RBAC
+## 8. Connecting Metadata to Scheduling, Networking, Storage, and RBAC
 
-Metadata không chỉ phục vụ tìm kiếm. Khi được các đối tượng khác tham chiếu, labels có thể ảnh hưởng trực tiếp đến hành vi cụm.
+Metadata does more than power searches. When referenced by other objects, labels directly influence cluster behavior.
 
-| Thành phần | Label có thể tham gia thế nào? | Rủi ro nếu thay đổi tùy tiện |
+| Component | How Can Labels Participate? | Risk If Changed Arbitrarily |
 | --- | --- | --- |
-| Deployment | `spec.selector.matchLabels` xác định Pod thuộc Deployment | Selector `apps/v1` bất biến; Pod template không khớp selector làm manifest bị từ chối |
-| Service | `spec.selector` chọn Pod endpoint | Thay nhãn identity có thể khiến Service hết backend |
-| NetworkPolicy | `podSelector` và `namespaceSelector` chọn phạm vi policy | Đổi nhãn có thể mở/chặn lưu lượng ngoài ý muốn |
-| PodDisruptionBudget | `spec.selector` chọn Pod được bảo vệ | Đổi nhãn có thể làm số Pod được PDB bảo vệ sai lệch |
-| Scheduling | `nodeSelector`, node affinity và labels trên node xác định vị trí Pod | Sai label node dẫn đến `Pending` hoặc đặt workload sai zone |
-| Monitoring/alerting | Collector và dashboard gom nhóm theo nhãn | Đổi team/service làm mất cảnh báo hoặc thay owner nhận cảnh báo |
-| Cost allocation | Pipeline map namespace/Pod labels sang cost center | Metadata thiếu/sai làm chi phí bị quy nhầm |
-| RBAC | Truy cập được quyết định bởi API authorization trên resource/verb/scope | Nhãn team **không tự cấp quyền** cho team; phải cấu hình Role/Binding |
+| Deployment | `spec.selector.matchLabels` identifies Pods owned by the Deployment | `apps/v1` selectors are immutable; Pod template mismatches cause rejection |
+| Service | `spec.selector` selects backend Pod endpoints | Changing identity labels can leave the Service with zero backends |
+| NetworkPolicy | `podSelector` and `namespaceSelector` define policy scope | Editing labels can unintentionally open or block traffic |
+| PodDisruptionBudget | `spec.selector` selects protected Pods | Editing labels can cause PDBs to protect the wrong Pod count |
+| Scheduling | `nodeSelector`, node affinity, and node labels constrain placement | Wrong node labels lead to `Pending` Pods or wrong-zone placement |
+| Monitoring/alerting | Collectors and dashboards group by labels | Changing team/service breaks alerts or routes pages to the wrong owner |
+| Cost allocation | Pipelines map namespace/Pod labels to cost centers | Missing/wrong metadata misattributes spend |
+| RBAC | Access is decided by API authorization on resource/verb/scope | Team labels **do not grant permissions**; configure Roles/Bindings explicitly |
 
-Kubernetes label selector có ngữ nghĩa điều khiển ở những chỗ như Service, NetworkPolicy và scheduler. Vì vậy phân loại rõ hai nhóm:
+Kubernetes label selectors carry control-plane semantics in Services, NetworkPolicies, and scheduling. Therefore clearly separate two categories:
 
-- **Identity/control labels:** Dùng làm selector, thiết kế ổn định, đổi cần kiểm tra tác động.
-- **Governance/reporting labels:** Team, environment, cost center, service catalog; cần chính xác, được cập nhật có kiểm soát và có lịch sử.
+- **Identity/control labels:** used as selectors, designed to stay stable, and require impact analysis before changes.
+- **Governance/reporting labels:** team, environment, cost center, service catalog; must stay accurate, change under control, and maintain history.
 
-Một key có thể thuộc cả hai mục đích, nhưng chỉ nên chọn như vậy khi chủ sở hữu hiểu và quản lý được ảnh hưởng.
+A single key can serve both purposes, but only when owners understand and manage the impact.
 
-## 9. Bắt buộc, phát hiện sai và bảo trì metadata
+## 9. Enforcing, Detecting Mistakes, and Maintaining Metadata
 
-### 9.1. Ba lớp kiểm soát
+### 9.1. Three Control Layers
 
-1. **Template/manifest:** Helm chart, Kustomize, GitOps hoặc thư viện IaC có sẵn một bộ khóa thống nhất cho Namespace, workload và Pod template.
-2. **CI/lint:** kiểm tra cú pháp, key bắt buộc, danh sách giá trị, mã team/cost center hợp lệ, sự nhất quán giữa các cấp; chặn manifest thiếu thông tin trước khi phát hành.
-3. **Admission policy:** khi tổ chức có nhu cầu, cấu hình ValidatingAdmissionPolicy/validating webhook hoặc công cụ policy như Kyverno/Gatekeeper để kiểm tra ở API server. Nếu cần tự thêm nhãn, mutation policy phải có quy tắc source of truth rõ ràng.
+1. **Templates/manifests:** Helm charts, Kustomize, GitOps, or IaC libraries pre-populate a unified key set on Namespaces, workloads, and Pod templates.
+2. **CI/lint:** validates syntax, required keys, allowed value lists, valid team/cost-center codes, and consistency across levels; blocks incomplete manifests before release.
+3. **Admission policies:** where needed, configure `ValidatingAdmissionPolicy`/validating webhooks or policy engines like Kyverno/Gatekeeper at the API server. If auto-adding labels, mutation policies must have a clear source-of-truth rule.
 
-Chỉ dùng `kubectl apply --dry-run=server` **không tự đảm bảo** trường team hay cost center là bắt buộc nếu cluster chưa có policy thực thi. Cũng không nên mặc định một admission policy có thể giải quyết mọi cập nhật lịch sử; policy cần đi kèm kế hoạch chuyển đổi resource cũ.
+Running `kubectl apply --dry-run=server` alone **does not enforce** team or cost-center fields if the cluster has no active policy. Nor should you assume an admission policy fixes legacy objects automatically; roll out policies alongside a migration plan for existing resources.
 
-### 9.2. Một bộ kiểm tra trong CI nên bao gồm
+### 9.2. What a CI Check Suite Should Cover
 
-| Quy tắc | Ví dụ lỗi cần chặn | Lý do |
+| Rule | Example Violation to Block | Reason |
 | --- | --- | --- |
-| Có trường bắt buộc | Pod template thiếu `org.example.com/team` | Không thể truy về đội chịu trách nhiệm |
-| Giá trị thuộc danh mục | `team: PlatformTeam` khi chỉ cho phép `platform` | Tránh phân mảnh dashboard |
-| Đúng cost center | `cost-center: cc-unknown` | Tránh quy chi phí vào đơn vị không tồn tại |
-| Namespace/workload nhất quán theo hợp đồng | Namespace `lab` nhưng Pod `prod` không được cho phép | Dữ liệu môi trường mâu thuẫn |
-| Selector khớp Pod template | `instance` trong Deployment selector khác template | Không thể tạo/cập nhật Deployment hợp lệ |
-| Label không chứa dữ liệu biến động quá nhanh | Label chứa timestamp/request ID | Cardinality cao và query tốn kém |
-| Không chứa bí mật | Annotation chứa token hoặc private key | Metadata có thể bị đọc và xuất sang hệ thống ngoài |
-| Mã service có owner hợp lệ | `service: orders-web` không nằm trong catalog | Alerting/escalation thất bại |
+| Required fields present | Pod template missing `org.example.com/team` | Cannot trace back to responsible team |
+| Values from catalog | `team: PlatformTeam` when only `platform` is allowed | Prevents fragmented dashboards |
+| Valid cost center | `cost-center: cc-unknown` | Prevents attributing cost to non-existent units |
+| Namespace/workload contract consistency | `lab` namespace with `prod` Pod disallowed | Conflicting environment metadata |
+| Selector matches Pod template | `instance` in Deployment selector differs from template | Invalid Deployment creation/update |
+| Labels omit high-churn data | Label contains timestamp/request ID | High cardinality and expensive queries |
+| No secrets | Annotation contains token or private key | Metadata can be read and exported externally |
+| Service code has valid owner | `service: orders-web` missing from catalog | Alerting/escalation fails |
 
-### 9.3. Điều chỉnh label khi dịch vụ đổi team
+### 9.3. Updating Labels When a Service Changes Teams
 
-Giả sử `orders-web` chuyển từ team `platform` sang `commerce` và thay cost center. Thực hiện có kiểm soát:
+Suppose `orders-web` transfers from `platform` to `commerce` and changes cost centers. Execute under control:
 
-1. Cập nhật service catalog và ghi ngày hiệu lực phân bổ trách nhiệm/chi phí.
-2. Sửa cùng một PR nguồn manifest cho Deployment, Pod template và những Service/namespace **thực sự thuộc phạm vi thay đổi**.
-3. Kiểm tra các selector đang sử dụng labels, đặc biệt Service, NetworkPolicy và PDB.
-4. Chạy lint/policy, `kubectl diff` và dry-run trên môi trường cho phép.
-5. Áp dụng qua công cụ quản lý trạng thái mong muốn, quan sát rollout nếu Pod template đổi.
-6. Xác nhận Pod mới có nhãn chính xác; các Pod cũ đang kết thúc có thể vẫn mang nhãn cũ, vì vậy pipeline chi phí nên tính theo khoảng thời gian hiệu lực.
-7. Kiểm tra dashboard, route cảnh báo và báo cáo cost allocation sau thay đổi.
+1. Update the service catalog and record the effective date for ownership/cost allocation.
+2. Edit the source manifests in one PR for the Deployment, Pod template, and any Services/namespaces **actually within scope of the change**.
+3. Check all selectors using labels, especially Services, NetworkPolicies, and PDBs.
+4. Run lint/policy checks, `kubectl diff`, and dry-run in an authorized environment.
+5. Apply via your desired-state tool, observing rollouts when the Pod template changes.
+6. Confirm new Pods carry the updated labels; terminating old Pods may still carry old labels, so cost pipelines should compute by effective time intervals.
+7. Verify dashboards, alert routing, and cost allocation reports after the change.
 
-Đừng tự đổi nhãn live bằng `kubectl label --overwrite` nếu GitOps/Helm đang là nguồn sự thật; thay đổi thủ công dễ bị đồng bộ lại và tạo sai lệch giữa controller, Pod template và báo cáo.
+Never manually edit live labels with `kubectl label --overwrite` when GitOps/Helm is the source of truth; manual edits get reverted on sync and create drift between controllers, Pod templates, and reports.
 
-### 9.4. Không dùng patch nhãn như cách khôi phục tùy tiện
+### 9.4. Do Not Use Label Patching as an Arbitrary Fix
 
-Một bản ghi `metadata.labels` của Deployment có thể được cập nhật mà không làm Pod template đổi. Nếu pipeline tính cost theo **Pod label**, báo cáo vẫn thấy owner cũ. Khi cần sửa dữ liệu lịch sử, phải xử lý trong pipeline/reporting theo quyết định có kiểm toán; sửa labels trên Pod đang tồn tại không phải lúc nào cũng phản ánh chính xác chi phí **trước** thời điểm sửa.
+A Deployment's `metadata.labels` can be updated without changing its Pod template. If a cost pipeline reads **Pod labels**, reports will continue showing the old owner. Historical data corrections belong in the reporting pipeline under an auditable decision; patching labels on live Pods does not accurately rewrite costs **prior to** the edit.
 
-## 10. Xử lý sự cố thường gặp
+## 10. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm chứng |
+| Symptom | Likely Cause | How to Verify |
 | --- | --- | --- |
-| `kubectl get pods -l org.example.com/team=platform` không có Pod, nhưng Deployment có nhãn | Label chỉ ở `Deployment.metadata`, thiếu ở `spec.template.metadata.labels` | So sánh YAML Deployment và Pod thực tế |
-| Service không có EndpointSlice endpoint sẵn sàng | Selector không khớp Pod hoặc Pod chưa Ready | `get service -o yaml`, `get pods --show-labels`, `get endpointslices` |
-| Lỗi `Invalid value` khi apply | Key/value vượt giới hạn, ký tự sai cú pháp hoặc selector không khớp template | Đọc thông báo validation và quy tắc nhãn |
-| Không cập nhật được Deployment selector | `spec.selector` của Deployment `apps/v1` bất biến | Giữ selector ổn định; nếu cần thiết kế lại, lập kế hoạch thay thế resource |
-| Báo cáo chi phí chỉ thấy namespace, thiếu dịch vụ | Collector không dùng Pod template labels hoặc thiếu join với workload owner | Kiểm tra labels trên Pod và cấu hình cost pipeline |
-| Chi phí của một nhóm tăng bất thường sau thay đổi | Cost center sai, hiệu lực gắn nhãn thay đổi, quy tắc shared cost đổi | Đối chiếu catalog, timeline thay đổi, giá node, requests/usage |
-| Dashboard log không lọc theo `team` | Logging agent không xuất Kubernetes labels làm attributes | Kiểm tra cấu hình metadata enrichment của pipeline |
-| NetworkPolicy bắt đầu chặn lưu lượng sau đổi label | Selector của policy dựa vào key/value bị đổi | Đọc NetworkPolicy, namespace/Pod labels và đường đi cần cho phép |
-| Label hợp lệ nhưng thiếu trong `kubectl -L` | Label không có trên loại object đang được xem | Kiểm tra đúng resource và đúng cấp metadata |
-| `403 Forbidden` khi liệt kê nhiều namespace | RBAC không cho list/watch trên scope yêu cầu | Kiểm tra `kubectl auth can-i` với đúng verb và resource |
+| `kubectl get pods -l org.example.com/team=platform` returns none, though Deployment has the label | Label is only on `Deployment.metadata`, missing from `spec.template.metadata.labels` | Compare Deployment YAML and live Pods |
+| Service has no ready EndpointSlice endpoints | Selector mismatch or Pods not Ready | `get service -o yaml`, `get pods --show-labels`, `get endpointslices` |
+| `Invalid value` error on apply | Key/value exceeds limits, bad characters, or selector mismatches template | Read validation message and label syntax rules |
+| Cannot update Deployment selector | `apps/v1` Deployment `spec.selector` is immutable | Keep selectors stable; if redesigning, plan resource replacement |
+| Cost report shows namespace only, missing service | Collector ignores Pod template labels or lacks workload-owner join | Inspect Pod labels and cost pipeline config |
+| Team costs spike unexpectedly after a change | Wrong cost center, label effective timing shifted, shared-cost rules changed | Reconcile catalog, change timeline, node rates, requests/usage |
+| Log dashboard cannot filter by `team` | Logging agent does not export Kubernetes labels as attributes | Inspect pipeline metadata enrichment config |
+| NetworkPolicy starts blocking traffic after label edit | Policy selector depended on the modified key/value | Inspect NetworkPolicy, namespace/Pod labels, and intended traffic paths |
+| Valid label missing in `kubectl -L` | Label is absent on the queried object kind | Verify the right resource type and metadata level |
+| `403 Forbidden` when listing across namespaces | RBAC denies list/watch at requested scope | Check `kubectl auth can-i` with exact verb and resource |
 
-**Cách điều tra:** Xác định đúng loại object và cấp metadata → đọc selector đang dùng → đối chiếu template và object runtime → kiểm tra policy/thu thập dữ liệu → sửa ở nguồn manifest → quan sát và đo lại. Không vội đổi label cho mọi Pod trong cluster.
+**Investigation flow:** identify the exact object kind and metadata level → read active selectors → compare templates against runtime objects → check policies/collectors → fix in source manifests → observe and re-measure. Never bulk-edit labels across every Pod in a cluster hastily.
 
-## 11. Bài thực hành tổng hợp
+## 11. Comprehensive Practice Exercises
 
-### Bài 1 — Phân biệt nhãn ở các cấp
+### Exercise 1 — Distinguish Labels Across Levels
 
-Với `metadata-lab.yaml`, hãy trả lời:
+Using `metadata-lab.yaml`, answer:
 
-1. Nếu xóa `org.example.com/cost-center` khỏi `Deployment.metadata.labels` nhưng giữ tại `spec.template.metadata.labels`, `kubectl get deployments -l org.example.com/cost-center=cc-42` và `kubectl get pods -l org.example.com/cost-center=cc-42` khác nhau thế nào?
-2. Nếu chỉ thêm label `org.example.com/team` lên Namespace, những Pod đã có sẵn có tự nhận nhãn đó không?
-3. Vì sao không đưa `org.example.com/cost-center` vào `Service.spec.selector`?
+1. If you remove `org.example.com/cost-center` from `Deployment.metadata.labels` while keeping it in `spec.template.metadata.labels`, how do `kubectl get deployments -l org.example.com/cost-center=cc-42` and `kubectl get pods -l org.example.com/cost-center=cc-42` differ?
+2. If you only add `org.example.com/team` to the Namespace, do existing Pods automatically inherit that label?
+3. Why should `org.example.com/cost-center` not be placed in `Service.spec.selector`?
 
-### Bài 2 — Truy vấn phát hiện thiếu nhãn
+### Exercise 2 — Querying to Detect Missing Labels
 
-Trong namespace thực hành, viết các lệnh để:
+In the practice namespace, write commands to:
 
-- Liệt kê Pod theo `org.example.com/service=orders-web`.
-- Hiển thị cột team và cost center bên cạnh Pod.
-- Tìm Pod không có khóa `org.example.com/cost-center`.
-- So sánh thông tin trong Pod và Pod template của Deployment.
+- List Pods matching `org.example.com/service=orders-web`.
+- Display team and cost-center columns alongside Pods.
+- Find Pods missing the `org.example.com/cost-center` key.
+- Compare metadata on Pods against the Deployment's Pod template.
 
-Tự giải thích vì sao không có kết quả “thiếu nhãn” chưa đủ chứng minh **mọi giá trị** đều đúng.
+Explain in your own words why zero "missing label" results still do not prove **every value** is valid.
 
-### Bài 3 — Tính chi phí có nhóm chưa phân bổ
+### Exercise 3 — Cost Calculation with an Unallocated Bucket
 
-Dùng ví dụ node 120 USD/ngày ở mục 7.3. Nếu Team B đổi cost center giữa ngày, cần những dữ liệu nào để ghi nhận chi phí trước và sau thời điểm thay đổi? Hãy đề xuất báo cáo gồm phần **allocated**, **idle**, **shared** và **unallocated**, tránh giấu chi phí chưa rõ chủ.
+Using the 120 USD/day node example from Section 7.3: if Team B changes cost centers mid-day, what data is needed to attribute costs before and after the change? Propose a report breaking down **allocated**, **idle**, **shared**, and **unallocated** components without hiding unattributed spend.
 
-### Bài 4 — Phản biện một quy định metadata
+### Exercise 4 — Critiquing a Metadata Proposal
 
-Một đội đề xuất dùng label `org.example.com/request-id` có một giá trị duy nhất cho mọi HTTP request, rồi đưa vào Prometheus metrics labels. Phân tích rủi ro cardinality và đề xuất vị trí đúng cho request ID, trace ID, team, environment, version và runbook URL.
+A team proposes adding `org.example.com/request-id` with a unique value per HTTP request and exporting it into Prometheus metrics labels. Analyze the cardinality risk and recommend the right place for request ID, trace ID, team, environment, version, and runbook URL.
 
-### Dọn dẹp tài nguyên thực hành
+### Practice Resource Cleanup
 
-Chỉ khi đã xác nhận đang dùng đúng **cluster lab**, namespace `orders-lab` không có tài nguyên cần giữ và không phải production:
+Only after verifying you are targeting the right **lab cluster**, that namespace `orders-lab` holds no resources needing retention, and that it is not production:
 
 ```bash
 kubectl config current-context
@@ -564,18 +564,18 @@ kubectl --context=kind-lab-k8s get namespace orders-lab --show-labels
 kubectl --context=kind-lab-k8s delete namespace orders-lab
 ```
 
-Việc xóa namespace sẽ yêu cầu xóa **toàn bộ resource namespaced** bên trong, không chỉ Deployment/Service của bài học. Nếu namespace đã được dùng cho công việc khác, không xóa namespace; hãy xóa những object demo đã xác minh sở hữu theo quy trình của cluster.
+Deleting a namespace requests deletion of **all namespaced resources** inside it, not only the Deployment/Service from this lesson. If the namespace is already used for other work, do not delete the namespace; delete only the owned demo objects following cluster procedures.
 
-## 12. Ghi nhớ cốt lõi
+## 12. Core Takeaways
 
-- **Label dùng cho lựa chọn, tìm kiếm và phân nhóm; annotation dùng cho mô tả và thông tin không cần selector.** Một số label có thể trực tiếp điều khiển networking, scheduling hoặc vòng đời workload.
-- **Namespace labels không tự lan xuống Deployment hoặc Pod.** Cần đặt nhãn vào đúng object, đặc biệt `spec.template.metadata.labels` nếu muốn truy vết Pod và gắn dữ liệu chi phí.
-- **Hợp đồng metadata gồm khóa, giá trị, nguồn sự thật, phạm vi, trách nhiệm và thời gian hiệu lực.** Tính nhất quán quan trọng hơn số lượng nhãn.
-- **Metadata chỉ là khóa ghép cho chi phí.** Cost allocation cần thêm giá hạ tầng, requests/usage, thời gian và quy tắc xử lý shared/idle/unallocated.
-- **Đừng thay đổi selector như thay nhãn báo cáo.** Giữ workload identity ổn định, review Service/NetworkPolicy/PDB trước khi đổi label và thực thi qua nguồn manifest.
-- **Đo chất lượng metadata liên tục.** Theo dõi tỷ lệ thiếu, sai mã, sai lệch giữa cấp object và tác động thực tế tới dashboard, incident response, showback/chargeback.
+- **Labels serve selection, lookup, and grouping; annotations serve descriptions and non-selector metadata.** Some labels directly drive networking, scheduling, or workload lifecycles.
+- **Namespace labels do not automatically propagate down to Deployments or Pods.** Place labels on the right objects, especially `spec.template.metadata.labels` for Pod traceability and cost attribution.
+- **A metadata contract includes keys, values, source of truth, scope, ownership, and effective dates.** Consistency matters more than sheer label count.
+- **Metadata is only a join key for costs.** Cost allocation also requires infrastructure rates, requests/usage, runtime duration, and rules for shared/idle/unallocated spend.
+- **Do not treat selector edits like reporting-label edits.** Keep workload identity stable, review Services/NetworkPolicies/PDBs before changing labels, and apply changes through source manifests.
+- **Measure metadata quality continuously.** Track missing rates, invalid codes, cross-level drift, and real impact on dashboards, incident response, and showback/chargeback.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes: Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/)
 - [Kubernetes: Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/)

@@ -1,12 +1,12 @@
-# Điều khiển nhu cầu nhận và hủy trong kiểm thử backpressure
+# Controlling Request Demand and Cancellation in Backpressure Tests
 
-Backpressure giúp một subscriber kiểm soát tốc độ publisher phát dữ liệu. Trong RSocket, cơ chế này đặc biệt quan trọng với Request-Stream và Request-Channel, nơi một tương tác có thể phát nhiều payload trong thời gian dài. Kiểm thử chỉ xác nhận “có nhận được dữ liệu” chưa đủ: cần kiểm tra publisher chỉ phát theo demand, cancellation đi ngược về nguồn và các operator buffer/prefetch không làm thay đổi hành vi ngoài dự kiến.
+Backpressure lets a subscriber control the rate at which a publisher emits data. In RSocket, this mechanism is especially important for Request-Stream and Request-Channel, where a single interaction may emit many payloads over a long period. Tests that merely assert "data was received" are insufficient: you must verify that the publisher emits only according to demand, cancellation propagates upstream to the source, and buffering or prefetching operators do not cause unexpected behavior.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, Spring handler thường trả `Flux<T>` và client nhận bằng `RSocketRequester.retrieveFlux(...)`. Reactor Test cung cấp `StepVerifier` để điều khiển số phần tử được yêu cầu, cùng `TestPublisher` để chủ động phát dữ liệu và xác minh nguồn đã nhận request hoặc cancellation. Bài viết này hướng dẫn kiểm thử ở cả cấp publisher và qua RSocket transport, đồng thời chỉ ra các giới hạn cần lưu ý để test không phụ thuộc chi tiết triển khai nội bộ.
+In the `INTEGRATION_REALTIME_RSOCKET` module, Spring handlers typically return `Flux<T>` and clients consume via `RSocketRequester.retrieveFlux(...)`. Reactor Test provides `StepVerifier` to control the number of requested elements, along with `TestPublisher` to emit data on command and verify whether the source received requests or cancellation. This article covers testing both at the publisher level and across the RSocket transport, while pointing out limitations to keep in mind so tests do not depend on internal implementation details.
 
-## 1. Demand trong Reactive Streams
+## 1. Demand in Reactive Streams
 
-Reactive Streams dùng `Subscription.request(n)` để subscriber yêu cầu publisher phát tối đa `n` phần tử bổ sung. Demand là số lượng tích lũy chưa được đáp ứng; publisher không được phát `onNext` vượt quá demand hiện có.
+Reactive Streams uses `Subscription.request(n)` so a subscriber can ask a publisher to emit at most `n` additional elements. Demand is a cumulative unfulfilled count; a publisher must not emit `onNext` beyond the current demand.
 
 ```text
 Subscriber                         Publisher
@@ -25,33 +25,33 @@ Subscriber                         Publisher
     |                                  |
 ```
 
-Các quy tắc quan trọng:
+Key rules:
 
-- `request(n)` yêu cầu thêm `n` phần tử; `n` phải lớn hơn 0.
-- Demand chưa dùng được cộng dồn qua nhiều lần `request`.
-- Publisher có thể phát ít hơn demand nếu chưa có dữ liệu hoặc đã kết thúc.
-- Publisher không được phát nhiều hơn demand.
-- `cancel()` yêu cầu publisher dừng việc phát dữ liệu cho subscription đó.
-- Cancellation không phải `onComplete` hoặc `onError`; subscriber không nhận terminal signal chỉ vì đã cancel.
+- `request(n)` asks for `n` more elements; `n` must be greater than 0.
+- Unfulfilled demand accumulates across multiple `request` calls.
+- A publisher may emit fewer items than demanded if data is not yet available or it has already terminated.
+- A publisher must never emit more items than demanded.
+- `cancel()` asks the publisher to stop emitting data for that subscription.
+- Cancellation is neither `onComplete` nor `onError`; a subscriber does not receive a terminal signal solely because it cancelled.
 
-Ví dụ, subscriber gọi `request(2)` rồi nhận hai phần tử. Nếu gọi thêm `request(3)`, publisher có thể phát tối đa ba phần tử nữa. Không được diễn giải `request(3)` là tổng demand của subscription chỉ còn ba.
+For example, a subscriber calls `request(2)` and receives two items. If it then calls `request(3)`, the publisher can emit up to three more items. Do not interpret `request(3)` as meaning the subscription's remaining total demand is only three.
 
-## 2. Vì sao cần kiểm soát demand trong test?
+## 2. Why Control Demand in Tests?
 
-Nếu test dùng subscriber mặc định yêu cầu vô hạn, publisher có thể phát toàn bộ dữ liệu ngay lập tức. Test khi đó không phát hiện được các lỗi như:
+If a test uses a default subscriber that requests unbounded demand, the publisher may emit all data immediately. Such a test fails to catch bugs such as:
 
-- Publisher phát nhanh hơn demand.
-- Operator vô tình yêu cầu upstream vô hạn rồi giữ dữ liệu trong buffer.
-- Subscriber hủy nhưng nguồn database/listener vẫn tiếp tục chạy.
-- Stream có thể tích lũy quá nhiều phần tử khi consumer chậm.
-- Request-Channel không tôn trọng demand độc lập ở hai hướng.
-- Một operator `publishOn`, `flatMap` hoặc `onBackpressureBuffer` tạo prefetch vượt quá mức test dự kiến.
+- The publisher emits faster than demand.
+- An operator accidentally requests unbounded upstream and buffers items in memory.
+- The subscriber cancels, yet the database source or listener keeps running.
+- A stream accumulates too many elements when the consumer is slow.
+- Request-Channel fails to respect independent demand in both directions.
+- `publishOn`, `flatMap`, or `onBackpressureBuffer` introduces prefetching beyond what the test expects.
 
-Một test backpressure có ý nghĩa thường phải điều khiển demand ban đầu, yêu cầu một lượng nhỏ, kiểm tra phần tử nhận được, sau đó hủy subscription và xác minh nguồn đã được cleanup.
+A meaningful backpressure test typically controls initial demand, requests a small batch, verifies received items, cancels the subscription, and asserts that the source cleaned up.
 
-## 3. StepVerifier: subscriber do test điều khiển
+## 3. StepVerifier: Test-Controlled Subscriber
 
-`StepVerifier` cho phép viết kỳ vọng theo thứ tự tín hiệu Reactive Streams. Với `StepVerifier.create(publisher)`, demand ban đầu mặc định là không giới hạn. Muốn kiểm tra backpressure, hãy dùng overload có `initialRequest`, thường đặt bằng `0` để test tự cấp demand bằng `thenRequest(n)`.
+`StepVerifier` lets you write expectations aligned with the Reactive Streams signal sequence. With `StepVerifier.create(publisher)`, initial demand defaults to unbounded. To test backpressure, use the overload accepting `initialRequest`, usually set to `0` so the test supplies demand explicitly via `thenRequest(n)`.
 
 ```java
 Flux<Integer> numbers = Flux.range(1, 10);
@@ -66,11 +66,11 @@ StepVerifier.create(numbers, 0)
     .verify(Duration.ofSeconds(3));
 ```
 
-Test bắt đầu với demand bằng 0, yêu cầu hai phần tử, rồi yêu cầu thêm một phần tử. Cuối cùng, subscriber hủy stream. `verify(Duration)` đặt giới hạn thời gian để test không treo vô hạn nếu publisher không phát tín hiệu như dự kiến.
+The test starts with zero demand, requests two items, then requests one more item. Finally, the subscriber cancels the stream. `verify(Duration)` sets a time limit so the test does not hang indefinitely if the publisher fails to emit expected signals.
 
-### 3.1. Kiểm tra publisher không phát trước khi có demand
+### 3.1. Checking That the Publisher Does Not Emit Before Demand
 
-`expectNoEvent(Duration)` xác nhận không có tín hiệu trong khoảng thời gian chỉ định. Sau `expectSubscription()`, có thể dùng nó để kiểm tra publisher chưa phát `onNext` khi demand vẫn bằng 0:
+`expectNoEvent(Duration)` asserts that no signals occur during the specified duration. After `expectSubscription()`, you can use it to verify the publisher emits no `onNext` while demand is still 0:
 
 ```java
 StepVerifier.create(Flux.range(1, 5), 0)
@@ -82,9 +82,9 @@ StepVerifier.create(Flux.range(1, 5), 0)
     .verify(Duration.ofSeconds(3));
 ```
 
-`expectNoEvent` cũng xem các tín hiệu khác như `onComplete` là event. Dùng khoảng chờ vừa đủ để test ổn định; không dùng sleep dài để thay thế đồng bộ hóa. Với publisher bất đồng bộ, nên dùng tín hiệu readiness hoặc test fixture điều khiển được thay vì dựa vào thời gian ngẫu nhiên.
+`expectNoEvent` also treats signals like `onComplete` as events. Choose a wait duration just long enough for test stability; do not use long sleeps as a substitute for synchronization. With asynchronous publishers, prefer readiness signals or controllable test fixtures over arbitrary timing.
 
-### 3.2. Kiểm tra nhiều lần request được cộng dồn
+### 3.2. Checking Cumulative Requests
 
 ```java
 StepVerifier.create(Flux.range(1, 8), 0)
@@ -97,11 +97,11 @@ StepVerifier.create(Flux.range(1, 8), 0)
     .verify(Duration.ofSeconds(3));
 ```
 
-Sau hai lần request, subscriber đã cho phép nhận tổng cộng năm phần tử. Test kiểm tra publisher không phát các phần tử thứ sáu trở đi trước khi có demand mới.
+After two requests, the subscriber has permitted a total of five items. The test verifies the publisher does not emit the sixth item or beyond before new demand arrives.
 
-## 4. Đo demand được chuyển tới upstream
+## 4. Measuring Demand Propagated Upstream
 
-Không chỉ quan sát những gì subscriber nhận, có thể gắn `doOnRequest` vào nguồn để ghi lại demand mà nguồn nhìn thấy.
+Beyond observing what the subscriber receives, you can attach `doOnRequest` to the source to record the demand seen by the source.
 
 ```java
 AtomicLong upstreamDemand = new AtomicLong();
@@ -122,15 +122,15 @@ StepVerifier.create(source, 0)
 assertThat(cancelled).isTrue();
 ```
 
-Ở ví dụ này không có operator trung gian thay đổi demand, vì vậy nguồn nhận đúng request bằng 2. `doOnRequest` quan sát yêu cầu đi qua vị trí được đặt operator; nếu đặt nó ở vị trí khác trong pipeline, số liệu có thể khác.
+In this example there are no intermediate operators modifying demand, so the source sees an exact request of 2. `doOnRequest` observes requests passing through the exact point where the operator is placed; placing it elsewhere in the pipeline may produce different counts.
 
-Đây là cách kiểm tra demand ở ranh giới publisher. Khi có `publishOn`, `flatMap`, `limitRate` hoặc operator backpressure khác, không được mặc định demand upstream bằng đúng số mà subscriber cuối cùng yêu cầu.
+This is how you verify demand at a publisher boundary. When `publishOn`, `flatMap`, `limitRate`, or other backpressure operators are present, never assume upstream demand equals the exact number requested by the final subscriber.
 
-## 5. TestPublisher: nguồn dữ liệu do test điều khiển
+## 5. TestPublisher: A Test-Controlled Data Source
 
-`TestPublisher` thuộc `reactor-test`, cho phép test chủ động phát phần tử, hoàn tất, phát lỗi và kiểm tra subscription. Nó hữu ích khi nguồn thực tế là database, broker, sensor callback hoặc listener bất đồng bộ.
+`TestPublisher` from `reactor-test` lets a test emit items, complete, error, and inspect subscriptions. It is useful when the real source is a database, message broker, sensor callback, or asynchronous listener.
 
-Ví dụ test demand và cancellation:
+Example testing demand and cancellation:
 
 ```java
 TestPublisher<Integer> source = TestPublisher.create();
@@ -151,35 +151,35 @@ assertThat(requested.get()).isEqualTo(1);
 source.assertCancelled();
 ```
 
-Trình tự test:
+Test sequence:
 
-1. Tạo `TestPublisher` và lấy `Flux` từ nguồn.
-2. Subscribe với demand ban đầu bằng 0.
-3. Yêu cầu một phần tử.
-4. Phát giá trị `42` từ test fixture.
-5. Xác nhận subscriber nhận đúng giá trị.
-6. Hủy subscription.
-7. Xác nhận nguồn đã bị cancel.
+1. Create a `TestPublisher` and obtain its `Flux`.
+2. Subscribe with initial demand 0.
+3. Request one item.
+4. Emit `42` from the test fixture.
+5. Verify the subscriber receives the right value.
+6. Cancel the subscription.
+7. Verify the source was cancelled.
 
-`TestPublisher.create()` phù hợp để kiểm tra publisher tuân thủ demand. Chỉ dùng chế độ non-compliant của `TestPublisher` khi cố ý kiểm tra cách pipeline phản ứng với nguồn vi phạm Reactive Streams; không dùng nó làm nguồn mặc định cho test backpressure bình thường.
+`TestPublisher.create()` is suited for testing demand-compliant publishers. Use `TestPublisher`'s non-compliant mode only when intentionally testing how a pipeline handles a source violating Reactive Streams; do not use it as the default source for ordinary backpressure tests.
 
-### 5.1. Phân biệt request count và số phần tử đã phát
+### 5.1. Distinguishing Request Count from Emitted Item Count
 
-`requested` ghi tổng số demand đi qua `doOnRequest`; nó không phải số phần tử nguồn đã phát. Một publisher có thể được yêu cầu 10 phần tử nhưng chỉ phát 3 rồi chờ dữ liệu. Ngược lại, một operator có thể yêu cầu upstream vô hạn rồi buffer dữ liệu để phát dần theo demand downstream.
+`requested` records total demand passing through `doOnRequest`; it is not the number of items emitted by the source. A publisher may receive a request for 10 items yet emit only 3 while waiting for data. Conversely, an operator may request unbounded upstream and buffer items to emit gradually according to downstream demand.
 
-Trong test, hãy xác định rõ đang kiểm tra điều gì:
+In tests, be explicit about what you are verifying:
 
-- Subscriber cuối nhận bao nhiêu phần tử?
-- Nguồn upstream được yêu cầu bao nhiêu demand?
-- Nguồn đã phát bao nhiêu phần tử?
-- Nguồn có nhận cancellation không?
-- Pipeline có buffer hoặc drop phần tử theo policy không?
+- How many elements did the final subscriber receive?
+- How much demand was requested from the upstream source?
+- How many elements did the source emit?
+- Did the source receive cancellation?
+- Does the pipeline buffer or drop items according to policy?
 
-Không dùng một con số duy nhất để đại diện cho tất cả các khái niệm này.
+Never use a single number to stand in for all of these distinct concepts.
 
-## 6. Xác minh cancellation và cleanup
+## 6. Verifying Cancellation and Cleanup
 
-Khi subscriber hủy stream, cancellation cần truyền ngược qua pipeline tới nguồn có thể hủy. Điều này đặc biệt quan trọng khi nguồn đang giữ database cursor, broker consumer, file handle hoặc listener.
+When a subscriber cancels a stream, cancellation should propagate back through the pipeline to cancellable sources. This is critical when the source holds a database cursor, broker consumer, file handle, or listener.
 
 ```java
 TestPublisher<Event> source = TestPublisher.create();
@@ -199,37 +199,37 @@ assertThat(cleanupCalled).isTrue();
 source.assertCancelled();
 ```
 
-`doOnCancel` phù hợp để quan sát cancellation hoặc kích hoạt thao tác cleanup ngắn. Nếu việc giải phóng tài nguyên là bất đồng bộ, hãy dùng resource operator phù hợp như `usingWhen` để gắn cleanup vào lifecycle và xử lý cả complete, error lẫn cancel.
+`doOnCancel` is suitable for observing cancellation or triggering short cleanup actions. If releasing resources is asynchronous, use an appropriate resource operator such as `usingWhen` to tie cleanup to the lifecycle and handle complete, error, and cancel alike.
 
-Không dùng `doOnComplete` làm cleanup duy nhất: cancellation không phát `onComplete`. `doFinally` có thể quan sát cả `ON_COMPLETE`, `ON_ERROR` và `CANCEL`, nhưng callback vẫn nên ngắn và không blocking.
+Do not rely on `doOnComplete` as the sole cleanup hook: cancellation does not emit `onComplete`. `doFinally` can observe `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`, though the callback should still be short and non-blocking.
 
-### 6.1. Cancellation không phải rollback nghiệp vụ
+### 6.1. Cancellation Is Not Business Rollback
 
-Cancel dừng việc nhận thêm tín hiệu qua subscription và yêu cầu nguồn dừng công việc nếu có thể. Nó không tự hoàn tác side effect đã commit. Nếu handler đã ghi dữ liệu hoặc gửi lệnh tới thiết bị trước khi nhận cancel, ứng dụng cần idempotency, transaction hoặc quy trình bù trừ riêng.
+Cancelling stops receiving further signals on the subscription and asks the source to halt work where possible. It does not automatically undo committed side effects. If a handler has already persisted data or sent a device command before receiving cancel, the application needs idempotency, transactions, or explicit compensation workflows.
 
-Test cancellation nên kiểm tra:
+Cancellation tests should check:
 
-- Subscriber không nhận thêm `onNext` sau khi cancel.
-- Nguồn upstream nhận cancellation.
-- Database cursor/listener/broker subscription được đóng.
-- Tác vụ đang chạy có dừng hoặc kết thúc theo chính sách.
-- Side effect đã commit không bị giả định là rollback.
+- The subscriber receives no further `onNext` signals after cancelling.
+- The upstream source receives cancellation.
+- Database cursors/listeners/broker subscriptions are closed.
+- In-flight tasks stop or finish per policy.
+- Committed side effects are not assumed to roll back.
 
-## 7. Operator có thể thay đổi demand
+## 7. Operators That Alter Demand
 
-Demand mà nguồn nhìn thấy có thể khác demand của subscriber cuối do operator trung gian. Đây là nguyên nhân phổ biến khiến test backpressure bị viết sai.
+The demand observed by the source can differ from the final subscriber's demand because of intermediate operators. This is a common reason backpressure tests are written incorrectly.
 
-| Operator | Tác động cần kiểm tra |
+| Operator | Impact to Verify |
 |---|---|
-| `publishOn(scheduler, prefetch)` | Yêu cầu trước một lượng phần tử để đưa qua queue của scheduler. |
-| `flatMap(mapper, concurrency, prefetch)` | Có thể subscribe nhiều inner publisher và prefetch dữ liệu từ từng nhánh. |
-| `concatMap(mapper, prefetch)` | Xử lý tuần tự nhưng vẫn có thể prefetch phần tử đầu vào. |
-| `limitRate(highTide, lowTide)` | Chia demand thành các đợt request hữu hạn tới upstream. |
-| `onBackpressureBuffer(...)` | Thường yêu cầu upstream không giới hạn rồi buffer khi downstream chưa có demand. |
-| `onBackpressureDrop()` | Có thể yêu cầu upstream không giới hạn và loại phần tử khi downstream không theo kịp. |
-| `onBackpressureLatest()` | Giữ giá trị mới nhất thay vì giữ mọi phần tử đang chờ. |
+| `publishOn(scheduler, prefetch)` | Prefetches a batch of elements into the scheduler's queue. |
+| `flatMap(mapper, concurrency, prefetch)` | May subscribe to multiple inner publishers and prefetch from each branch. |
+| `concatMap(mapper, prefetch)` | Processes sequentially yet may still prefetch input elements. |
+| `limitRate(highTide, lowTide)` | Splits demand into bounded request batches upstream. |
+| `onBackpressureBuffer(...)` | Typically requests unbounded upstream and buffers when downstream lacks demand. |
+| `onBackpressureDrop()` | May request unbounded upstream and drop items when downstream falls behind. |
+| `onBackpressureLatest()` | Keeps only the latest value rather than retaining all pending items. |
 
-Ví dụ `publishOn` với prefetch:
+Example of `publishOn` with prefetch:
 
 ```java
 Flux<Integer> pipeline = Flux.range(1, 100)
@@ -244,11 +244,11 @@ StepVerifier.create(pipeline, 0)
     .verify(Duration.ofSeconds(3));
 ```
 
-Subscriber cuối chỉ yêu cầu một phần tử, nhưng `publishOn` có thể yêu cầu trước một batch từ nguồn để lấp queue. Test không nên khẳng định nguồn chỉ nhận `request(1)` nếu pipeline có prefetch.
+The final subscriber requests only one element, yet `publishOn` may prefetch a batch from the source to fill its queue. Tests must not assert the source receives only `request(1)` when prefetching operators are in the pipeline.
 
-### 7.1. Kiểm tra limitRate
+### 7.1. Testing limitRate
 
-`limitRate` chia demand upstream thành các batch có giới hạn. Nó hữu ích khi muốn hạn chế lượng prefetch của một nguồn nhanh:
+`limitRate` splits upstream demand into bounded batches. It is useful when capping prefetching on a fast source:
 
 ```java
 Flux<Integer> limited = Flux.range(1, 100)
@@ -263,11 +263,11 @@ StepVerifier.create(limited, 0)
     .verify(Duration.ofSeconds(3));
 ```
 
-Hãy kiểm tra hành vi giới hạn theo phiên bản Reactor và cấu hình high-tide/low-tide được dùng. `limitRate` không có nghĩa nguồn chỉ nhận đúng một request cho mỗi phần tử downstream; nó quản lý demand theo batch.
+Verify the limiting behavior against the Reactor version and high-tide/low-tide settings in use. `limitRate` does not mean the source receives exactly one request per downstream element; it manages demand in batches.
 
-### 7.2. Kiểm tra bounded buffer và overflow policy
+### 7.2. Testing Bounded Buffers and Overflow Policies
 
-Nếu dùng `onBackpressureBuffer(maxSize, ...)`, test cần xác nhận cả giới hạn buffer lẫn hành vi khi đầy. Ví dụ giữ tối đa 16 phần tử và đếm số phần tử bị loại theo overflow strategy:
+When using `onBackpressureBuffer(maxSize, ...)`, tests must verify both the buffer limit and behavior when full. For example, retaining at most 16 items and counting dropped elements under the overflow strategy:
 
 ```java
 AtomicInteger dropped = new AtomicInteger();
@@ -280,13 +280,13 @@ Flux<Event> buffered = source.flux()
     );
 ```
 
-`onBackpressureBuffer` có thể yêu cầu upstream không giới hạn rồi giữ phần tử trong buffer. Vì vậy, test demand ở subscriber cuối không chứng minh upstream bị giới hạn. Hãy test riêng kích thước buffer, overflow callback, phần tử bị drop và cleanup khi subscriber hủy.
+`onBackpressureBuffer` may request unbounded upstream and store items in its buffer. Therefore, testing demand at the final subscriber does not prove upstream is bounded. Test buffer capacity, overflow callbacks, dropped elements, and cleanup on subscriber cancellation separately.
 
-## 8. Kiểm thử Request-Stream qua RSocket
+## 8. Testing Request-Stream Over RSocket
 
-Test ở cấp publisher xác minh semantics Reactor, nhưng chưa kiểm tra route, serialization, RSocket frame hoặc cancellation qua transport. Nên có thêm integration test với server thật trong test context và `RSocketRequester` client.
+Publisher-level tests verify Reactor semantics, but do not check routing, serialization, RSocket frames, or cancellation across the transport. Add integration tests with a real server in the test context and an `RSocketRequester` client.
 
-Ví dụ handler:
+Example handler:
 
 ```java
 @Controller
@@ -323,11 +323,11 @@ StepVerifier.create(remote, 0)
     .verify(Duration.ofSeconds(5));
 ```
 
-Test này kiểm tra subscriber client không nhận payload trước khi test cấp demand, sau đó nhận hai phần tử rồi hủy tương tác. Nó không chứng minh server chỉ tạo đúng hai event hoặc transport không prefetch: RSocket client/server và operator trong handler có thể có buffer/prefetch riêng.
+This test checks that the client subscriber receives no payload before granting demand, then receives two elements and cancels the interaction. It does not prove the server produced only two events or that the transport did not prefetch: RSocket client/server and handler operators may maintain their own buffers or prefetching.
 
-### 8.1. Kiểm tra cancellation phía server
+### 8.1. Verifying Server-Side Cancellation
 
-Để xác minh cancellation đi qua RSocket transport, gắn tín hiệu test vào nguồn phía server:
+To verify cancellation traverses the RSocket transport, attach a test signal to the server-side source:
 
 ```java
 Sinks.One<Void> serverCancelled = Sinks.one();
@@ -336,7 +336,7 @@ Flux<Event> source = eventPublisher.flux()
     .doOnCancel(() -> serverCancelled.tryEmitEmpty());
 ```
 
-Sau khi client đã subscribe và nhận một phần tử, client gọi `cancel()`. Test chờ `serverCancelled.asMono()` hoàn tất để xác nhận server đã nhận cancellation:
+After the client subscribes and receives an element, the client calls `cancel()`. The test waits for `serverCancelled.asMono()` to complete to confirm the server received cancellation:
 
 ```java
 StepVerifier.create(remote, 1)
@@ -348,11 +348,11 @@ StepVerifier.create(serverCancelled.asMono())
     .verifyComplete();
 ```
 
-Đây là khung minh họa; test fixture cần bảo đảm `eventPublisher` đã có subscriber trước khi phát `event-1`, và route server đang dùng đúng nguồn này. Có thể thêm một tín hiệu `serverSubscribed` để đồng bộ trước khi phát dữ liệu, tránh race giữa handshake và test producer.
+This is an illustrative outline; the test fixture must ensure `eventPublisher` already has a subscriber before emitting `event-1`, and the server route uses that exact source. You can add a `serverSubscribed` signal to synchronize before emitting data, avoiding races between handshake and test producer.
 
-## 9. Request-Channel có hai hướng demand độc lập
+## 9. Request-Channel Has Two Independent Demand Directions
 
-Request-Channel vừa nhận luồng command từ client vừa phát luồng update về client. Cần test riêng demand ở hai hướng:
+Request-Channel both receives a command stream from the client and emits an update stream back to the client. Test demand separately in both directions:
 
 ```text
 Client command publisher  ----->  Server handler
@@ -362,7 +362,7 @@ Client update subscriber  <-----  Server response publisher
           demand B
 ```
 
-Ví dụ handler:
+Example handler:
 
 ```java
 @MessageMapping("device.control")
@@ -372,7 +372,7 @@ public Flux<DeviceUpdate> control(
 }
 ```
 
-Ví dụ client:
+Example client:
 
 ```java
 Flux<DeviceUpdate> updates = requester
@@ -388,31 +388,31 @@ StepVerifier.create(updates, 0)
     .verify(Duration.ofSeconds(5));
 ```
 
-`thenRequest(1)` ở đây điều khiển demand của luồng update đầu ra. Publisher `commands` có demand riêng từ phía server. Nếu cần kiểm tra đầu vào, dùng `TestPublisher<DeviceCommand>` và ghi nhận `doOnRequest`/cancellation ở nguồn command. Không suy ra demand đầu vào chỉ từ số update client yêu cầu.
+`thenRequest(1)` here controls demand on the outbound updates stream. The input `commands` publisher has separate demand from the server side. If you need to verify inbound demand, use `TestPublisher<DeviceCommand>` and record `doOnRequest`/cancellation on the command source. Never infer input demand solely from the number of updates requested by the client.
 
-Hoàn tất publisher command đầu vào là half-close theo hợp đồng channel: client ngừng gửi thêm command nhưng vẫn có thể tiếp tục nhận update. Hủy subscription nhận update là hủy toàn bộ tương tác từ phía client. Test cần phân biệt hai hành động này.
+Completing the input command publisher is a half-close under the channel contract: the client stops sending more commands yet can continue receiving updates. Cancelling the updates subscription cancels the entire interaction from the client side. Tests must distinguish between these two actions.
 
-## 10. Không kiểm tra chính xác số REQUEST_N frame ở mọi test
+## 10. Avoid Asserting Exact REQUEST_N Frame Counts in Every Test
 
-RSocket flow control dùng request-N để điều tiết số payload mà peer được phép gửi. Với Request-Stream, initial request amount được mang trong frame mở đầu; các demand bổ sung được truyền qua frame `REQUEST_N`. Request-Channel có demand riêng cho hướng server-to-client và client-to-server.
+RSocket flow control uses request-N to regulate how many payloads a peer may send. For Request-Stream, the initial request amount is carried in the opening frame; additional demand is transmitted via `REQUEST_N` frames. Request-Channel maintains separate demand for server-to-client and client-to-server directions.
 
-Tuy nhiên, con số quan sát ở source `doOnRequest` không nhất thiết bằng một frame `REQUEST_N` cụ thể:
+However, the numbers observed at a source's `doOnRequest` do not necessarily correspond one-to-one with specific `REQUEST_N` frames:
 
-- Operator có thể prefetch hoặc chia demand thành batch.
-- RSocket implementation có thể quản lý initial demand và buffer nội bộ.
-- Serialization, scheduling và transport có thể tạo ranh giới subscription khác nhau.
-- `limitRate`, `publishOn`, `flatMap` và buffer operator thay đổi số request upstream.
+- Operators may prefetch or split demand into batches.
+- The RSocket implementation may manage initial demand and internal buffers.
+- Serialization, scheduling, and transport can introduce distinct subscription boundaries.
+- `limitRate`, `publishOn`, `flatMap`, and buffer operators alter upstream request counts.
 
-Vì vậy:
+Therefore:
 
-- Unit test nên xác minh demand tại ranh giới publisher mà test sở hữu.
-- Integration test nên xác minh không phát vượt demand quan sát ở subscriber, cancellation tới được server và buffer được giới hạn.
-- Chỉ kiểm tra frame `REQUEST_N` chính xác khi đang viết protocol-level test cho một implementation/version cụ thể và kiểm soát được mọi operator trung gian.
-- Không hardcode một số prefetch nội bộ vào test nghiệp vụ; nâng phiên bản Reactor/RSocket có thể thay đổi batching mà không làm sai contract Reactive Streams.
+- Unit tests should verify demand at the publisher boundary owned by the test.
+- Integration tests should verify no emission exceeds subscriber-observed demand, cancellation reaches the server, and buffers are bounded.
+- Assert exact `REQUEST_N` frames only when writing protocol-level tests for a specific implementation/version where every intermediate operator is controlled.
+- Never hardcode internal prefetch counts into business tests; upgrading Reactor or RSocket versions can alter batching without breaking the Reactive Streams contract.
 
-## 11. Dùng Virtual Time khi nguồn phụ thuộc thời gian
+## 11. Using Virtual Time for Time-Dependent Sources
 
-Với publisher dùng timer, `StepVerifier.withVirtualTime(...)` giúp test không phải chờ thời gian thực:
+For publishers using timers, `StepVerifier.withVirtualTime(...)` avoids waiting in real time:
 
 ```java
 StepVerifier.withVirtualTime(
@@ -427,82 +427,82 @@ StepVerifier.withVirtualTime(
     .verify(Duration.ofSeconds(3));
 ```
 
-Virtual time chỉ hoạt động với scheduler được thay thế/điều khiển bởi Reactor Test. Không dùng virtual time để giả lập network socket, RSocket transport hoặc proxy thực. Với integration test qua TCP/WebSocket, dùng thời gian thực có giới hạn và đồng bộ bằng tín hiệu test.
+Virtual time works only with schedulers replaced or controlled by Reactor Test. Do not use virtual time to simulate network sockets, RSocket transports, or real proxies. For integration tests over TCP/WebSocket, use bounded real time and synchronize with test signals.
 
-`Flux.interval` có thể phát lỗi nếu tick xảy ra khi không có demand, vì nó không thể tự giữ vô hạn tick. Trong test backpressure, điều này có thể hữu ích để xác minh overflow, nhưng không phải nguồn mặc định tốt để minh họa mọi loại publisher. Dùng `TestPublisher` hoặc nguồn có thể điều tiết nếu muốn chủ động kiểm soát tốc độ phát.
+`Flux.interval` can emit an error if a tick fires when there is no demand, because it cannot buffer unlimited ticks on its own. In backpressure tests this can be useful to verify overflow, but it is not a good default source for illustrating every kind of publisher. Use `TestPublisher` or a demand-driven source when you want explicit control over emission rate.
 
-## 12. Kiểm thử overflow và subscriber chậm
+## 12. Testing Overflow and Slow Subscribers
 
-Backpressure có thể được giữ xuyên suốt hoặc thay bằng một policy buffer/drop. Hãy kiểm thử đúng policy mà ứng dụng chọn.
+Backpressure can be propagated end to end or replaced by a buffering/dropping policy. Test the exact policy your application selects.
 
-| Chính sách | Điều cần xác minh |
+| Policy | What to Verify |
 |---|---|
-| Propagate demand | Upstream chỉ nhận demand theo pipeline; cancellation truyền ngược. |
-| Bounded buffer | Buffer không vượt giới hạn; overflow phát lỗi hoặc gọi callback theo cấu hình. |
-| Drop | Phần tử bị drop được đếm; subscriber nhận phần tử theo quy tắc đã chọn. |
-| Latest | Khi chậm, subscriber nhận giá trị mới nhất theo semantics của operator. |
-| Sampling/throttling | Tần suất đầu ra đúng giới hạn; không giữ backlog không cần thiết. |
+| Propagate demand | Upstream receives only pipeline-driven demand; cancellation propagates upstream. |
+| Bounded buffer | Buffer stays within limit; overflow emits an error or invokes callback as configured. |
+| Drop | Dropped elements are counted; subscriber receives items according to the chosen rule. |
+| Latest | When slow, subscriber receives the latest value per operator semantics. |
+| Sampling/throttling | Output rate matches bounds; no unnecessary backlog accumulates. |
 
-Ví dụ test buffer overflow nên dùng một nguồn điều khiển được, không dùng `Flux.interval` với timing ngẫu nhiên. Phát nhiều phần tử hơn capacity trong lúc downstream chưa request, rồi xác nhận overflow callback hoặc error đúng theo policy. Khi kiểm tra `DROP_OLDEST`, xác nhận subscriber nhận các phần tử mới hơn theo thứ tự, đồng thời số phần tử drop đúng kỳ vọng.
+Buffer overflow tests should use a controllable source rather than `Flux.interval` with arbitrary timing. Emit more elements than capacity while downstream has not requested, then assert the overflow callback or error matches policy. When testing `DROP_OLDEST`, verify the subscriber receives newer elements in order and the dropped count matches expectations.
 
-Đối với command, giao dịch và event kiểm toán, không chọn drop/latest chỉ để test dễ pass. Chính sách phải phù hợp yêu cầu nghiệp vụ; nếu không được mất event, cần queue bền vững hoặc consumer riêng thay vì buffer trong memory.
+For commands, transactions, and audit events, do not choose drop/latest just to make tests pass easily. Policy must match business requirements; if events cannot be lost, use a durable queue or dedicated consumer instead of an in-memory buffer.
 
-## 13. Các lỗi thường gặp khi viết test backpressure
+## 13. Common Mistakes in Backpressure Tests
 
-- **Dùng `StepVerifier.create(publisher)` mặc định:** subscriber yêu cầu vô hạn, nên test không điều khiển demand.
-- **Gọi `thenCancel()` nhưng không kiểm tra nguồn:** test kết thúc nhưng không chứng minh upstream đã cleanup.
-- **Chỉ kiểm tra số phần tử nhận:** không phát hiện buffer hoặc prefetch quá lớn.
-- **Đòi upstream request đúng bằng downstream request:** operator trung gian có thể thay đổi demand.
-- **Dùng sleep để chờ source subscribe:** dễ race và làm test chậm; dùng readiness signal hoặc test publisher.
-- **Dùng nguồn phát nhanh không kiểm soát:** test phụ thuộc scheduler và thời gian chạy máy.
-- **Dùng `doOnComplete` để xác nhận cancel:** cancellation không phát `onComplete`.
-- **Giả định RSocket CANCEL rollback nghiệp vụ:** cancellation chỉ yêu cầu dừng stream/công việc còn có thể dừng.
-- **Kiểm tra frame count trong business test:** gắn test với chi tiết implementation thay vì contract observable.
-- **Bỏ qua hai hướng của Request-Channel:** demand đầu vào và đầu ra độc lập.
+- **Using default `StepVerifier.create(publisher)`:** the subscriber requests unbounded demand, so the test never controls demand.
+- **Calling `thenCancel()` without checking the source:** the test finishes without proving upstream cleaned up.
+- **Checking only the count of received items:** fails to detect oversized buffers or prefetching.
+- **Requiring upstream requests to equal downstream requests:** intermediate operators can alter demand.
+- **Using sleep to wait for source subscription:** introduces races and slows tests; use a readiness signal or test publisher.
+- **Using an uncontrolled fast-emitting source:** makes tests depend on schedulers and machine timing.
+- **Using `doOnComplete` to confirm cancel:** cancellation does not emit `onComplete`.
+- **Assuming RSocket CANCEL rolls back business work:** cancellation only asks to stop the stream and cancellable work.
+- **Asserting frame counts in business tests:** couples tests to internal implementation details instead of observable contracts.
+- **Ignoring the two directions of Request-Channel:** input and output demand are independent.
 
-## 14. Ma trận test khuyến nghị
+## 14. Recommended Test Matrix
 
-| Cấp test | Công cụ | Nội dung kiểm tra |
+| Test Level | Tools | What Is Verified |
 |---|---|---|
-| Publisher/unit | `StepVerifier` | Initial demand, `thenRequest`, thứ tự phần tử, no-signal, cancel. |
-| Nguồn upstream | `TestPublisher` | Request count, emission có kiểm soát, cancellation và overflow. |
-| Operator pipeline | `StepVerifier` + metrics/AtomicLong | Prefetch, `limitRate`, buffer/drop/latest và bounded queue. |
-| RSocket integration | Server test + `RSocketRequester` | Route, codec, demand quan sát được, response stream và cancellation qua transport. |
-| Request-Channel | TestPublisher ở input + StepVerifier ở output | Demand độc lập hai hướng, half-close và full cancel. |
-| Load/stress | Nhiều client/stream đồng thời | Subscriber chậm, buffer occupancy, drop, memory và cleanup. |
+| Publisher/unit | `StepVerifier` | Initial demand, `thenRequest`, item ordering, no-signal windows, cancel. |
+| Upstream source | `TestPublisher` | Request counts, controlled emission, cancellation, and overflow. |
+| Operator pipeline | `StepVerifier` + metrics/AtomicLong | Prefetch, `limitRate`, buffer/drop/latest, and bounded queues. |
+| RSocket integration | Test server + `RSocketRequester` | Routing, codecs, observable demand, response streams, and transport cancellation. |
+| Request-Channel | `TestPublisher` on input + `StepVerifier` on output | Independent bidirectional demand, half-close, and full cancel. |
+| Load/stress | Multiple concurrent clients/streams | Slow subscribers, buffer occupancy, drops, memory, and cleanup. |
 
-Một bộ test tối thiểu cho route realtime nên bao gồm: không phát trước demand ở publisher boundary, cấp demand từng phần, xác nhận đúng số phần tử, cancel sau một số phần tử, xác nhận upstream cleanup và kiểm tra overflow policy nếu pipeline có buffer.
+A minimal suite for a real-time route should cover: no emission before demand at the publisher boundary, incremental demand grants, exact item counts, cancellation after a few items, upstream cleanup verification, and overflow policy checks if the pipeline buffers.
 
-## 15. Quan sát khi test và production
+## 15. Observability in Testing and Production
 
-Nên thu thập các metric giúp phát hiện subscriber chậm và nguồn không được hủy:
+Collect metrics that help detect slow subscribers and uncancelled sources:
 
-- Số subscription đang hoạt động theo route.
-- Demand/request count tại những boundary quan trọng.
-- Số phần tử phát, nhận, buffer và drop.
-- Buffer occupancy và số lần overflow.
-- Số cancellation, thời gian từ client cancel tới source cleanup.
-- Số publisher còn hoạt động sau khi client disconnect.
-- Latency xử lý từng phần tử và thời gian sống của stream.
-- Số stream/channel lỗi do consumer không theo kịp.
+- Active subscriptions by route.
+- Demand/request counts at key boundaries.
+- Emitted, received, buffered, and dropped element counts.
+- Buffer occupancy and overflow counts.
+- Cancellation counts and time from client cancel to source cleanup.
+- Publishers still active after client disconnect.
+- Per-element processing latency and stream lifetime.
+- Streams/channels failing because consumers could not keep up.
 
-Không log từng payload hoặc từng request ở mức cao trong production chỉ để đo backpressure. Dùng counter, histogram và sampling; metric label nên có cardinality thấp như route template, interaction model và service.
+Do not log every payload or request at high volume in production just to measure backpressure. Use counters, histograms, and sampling; keep metric labels low-cardinality such as route template, interaction model, and service.
 
-## 16. Checklist hoàn thành test backpressure
+## 16. Backpressure Test Completion Checklist
 
-- Test dùng `StepVerifier` với initial demand hữu hạn hoặc bằng 0.
-- Có `thenRequest(n)` để cấp demand theo từng bước.
-- Xác nhận publisher không phát `onNext` vượt demand.
-- Kiểm tra demand tại đúng upstream boundary bằng `doOnRequest` hoặc `TestPublisher`.
-- Xác nhận cancellation truyền tới nguồn bằng `assertCancelled` hoặc cleanup signal.
-- Phân biệt cancel với complete/error.
-- Đánh giá prefetch của `publishOn`, `flatMap`, `concatMap` và `limitRate`.
-- Nếu có buffer/drop/latest, kiểm tra capacity và overflow policy.
-- Request-Channel được kiểm thử riêng cho hai hướng demand và half-close.
-- Integration test xác nhận cancellation qua RSocket transport.
-- Không hardcode chi tiết prefetch/REQUEST_N nội bộ vào test nghiệp vụ.
-- Mọi test bất đồng bộ có timeout và cơ chế đồng bộ rõ ràng.
+- Test uses `StepVerifier` with bounded or zero initial demand.
+- `thenRequest(n)` supplies demand incrementally.
+- Publisher is verified not to emit `onNext` beyond demand.
+- Demand is verified at the right upstream boundary via `doOnRequest` or `TestPublisher`.
+- Cancellation propagation to the source is verified via `assertCancelled` or a cleanup signal.
+- Cancel is distinguished from complete/error.
+- Prefetch behavior of `publishOn`, `flatMap`, `concatMap`, and `limitRate` is accounted for.
+- If buffering/dropping/latest is used, capacity and overflow policy are tested.
+- Request-Channel is tested separately for both demand directions and half-close.
+- Integration tests verify cancellation across the RSocket transport.
+- Internal prefetch/REQUEST_N counts are not hardcoded into business tests.
+- All asynchronous tests have timeouts and clear synchronization.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Muốn kiểm thử backpressure đúng, hãy kiểm soát demand từ subscriber bằng `StepVerifier.create(publisher, 0)` và `thenRequest(n)`, dùng `TestPublisher` để điều khiển nguồn, rồi xác minh cả request count lẫn cancellation ở upstream. Kiểm tra riêng hành vi của các operator vì prefetch, buffer và drop có thể thay đổi demand mà nguồn nhìn thấy. Với RSocket, bổ sung integration test qua `RSocketRequester` để xác nhận stream và cancellation qua transport, nhưng tránh phụ thuộc số frame `REQUEST_N` hoặc prefetch nội bộ. Request-Channel cần test demand độc lập ở hai hướng. Cuối cùng, xác nhận cleanup thực sự xảy ra; `cancel()` không phải `onComplete` và cũng không phải rollback side effect nghiệp vụ.
+To test backpressure properly, control demand from the subscriber with `StepVerifier.create(publisher, 0)` and `thenRequest(n)`, drive the source with `TestPublisher`, and verify both request counts and cancellation upstream. Test operator behavior separately because prefetching, buffering, and dropping alter the demand seen by the source. For RSocket, add integration tests through `RSocketRequester` to confirm streaming and cancellation across the transport while avoiding dependence on internal `REQUEST_N` frame counts or prefetch sizes. Request-Channel requires testing independent demand in both directions. Finally, verify that cleanup actually occurs; `cancel()` is neither `onComplete` nor a business side-effect rollback.

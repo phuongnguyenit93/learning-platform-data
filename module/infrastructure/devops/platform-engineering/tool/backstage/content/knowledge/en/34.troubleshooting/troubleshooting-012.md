@@ -1,27 +1,27 @@
-# Khoanh vùng lỗi portal, kết nối trung gian và hệ thống ngoài trước phục hồi
+# Isolating Portal, Intermediary Connectivity, and External System Errors Before Recovery
 
-Backstage là một portal gồm frontend, backend và nhiều plugin có thể phụ thuộc vào các hệ thống khác nhau: identity provider, Git provider, CI/CD, Kubernetes API, kho tài liệu, cơ sở dữ liệu và dịch vụ nội bộ. Khi người dùng báo “portal bị lỗi”, nguyên nhân có thể nằm ở bất kỳ chặng nào của request. Khởi động lại toàn bộ portal khi chưa xác định được chặng lỗi có thể làm mất bằng chứng, kéo dài sự cố hoặc khiến lỗi phụ thuộc bên ngoài xuất hiện trở lại.
+Backstage is a portal comprising a frontend, backend, and multiple plugins that can depend on diverse systems: identity providers, Git providers, CI/CD, Kubernetes APIs, documentation storage, databases, and internal services. When users report "the portal is broken," the fault can lie at any hop of the request. Restarting the entire portal before isolating the failing hop destroys evidence, prolongs outages, or lets external dependency failures recur immediately.
 
-Bài học này thuộc chương **Xử lý sự cố** của module **DEVOPS_BACKSTAGE**. Module hướng dẫn xây dựng cổng thông tin lập trình viên với Software Catalog, metadata sở hữu, Software Templates, TechDocs, plugin và tích hợp công cụ DevOps; đồng thời quản lý danh tính và triển khai portal an toàn. Trọng tâm ở đây là lần theo đường đi của request, tách lỗi frontend, ingress/proxy, Backstage backend, plugin, identity và hệ thống ngoài; thu thập bằng chứng trước khi thay đổi; sau đó phục hồi đúng thành phần và xác minh portal hoạt động trở lại.
+This lesson belongs to the **Troubleshooting** chapter of the **DEVOPS_BACKSTAGE** module. The module guides building a developer portal with the Software Catalog, ownership metadata, Software Templates, TechDocs, plugins, and DevOps tool integrations, alongside identity management and secure portal deployment. The focus here is tracing request paths, separating frontend, ingress/proxy, Backstage backend, plugin, identity, and external system errors; preserving evidence before mutating state; and then recovering the exact faulty component and verifying portal restoration.
 
-## 1. Mục tiêu và nguyên tắc khoanh vùng
+## 1. Objectives and Isolation Principles
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả các chặng chính của một request từ trình duyệt đến Backstage backend, plugin và hệ thống ngoài.
-2. Phân biệt lỗi trình duyệt/frontend, DNS/TLS, load balancer/Ingress, service routing, backend, plugin, identity và dependency.
-3. Dùng HTTP status, thời gian phản hồi, request ID, log, metric, trace và Kubernetes events để thu hẹp phạm vi.
-4. Kiểm tra riêng từng hop bằng request có kiểm soát và so sánh đường đi qua ingress với đường đi nội bộ.
-5. Chẩn đoán các nhóm chức năng Backstage như Software Catalog, TechDocs, Software Templates và proxy tích hợp.
-6. Lập thứ tự phục hồi có kiểm soát, xác minh sau phục hồi và lưu bằng chứng cho post-incident review.
+1. Describe the primary hops of a request from the browser to the Backstage backend, plugins, and external systems.
+2. Distinguish browser/frontend, DNS/TLS, load balancer/Ingress, service routing, backend, plugin, identity, and dependency failures.
+3. Use HTTP status codes, response latencies, request IDs, logs, metrics, traces, and Kubernetes events to narrow down scope.
+4. Test individual hops via controlled requests and compare ingress paths against internal paths.
+5. Diagnose core Backstage areas including Software Catalog, TechDocs, Software Templates, and integration proxies.
+6. Sequence controlled recovery, verify end-to-end restoration, and preserve evidence for post-incident review.
 
-**Nguyên tắc quan trọng:** trước khi phục hồi, cần xác định triệu chứng, phạm vi ảnh hưởng và chặng đầu tiên có bằng chứng bất thường. Một trang trắng có thể do bundle frontend hoặc CDN; một trang tải được nhưng plugin lỗi có thể do backend route hoặc dependency riêng; một entity không xuất hiện có thể do catalog ingestion chứ không phải do portal không kết nối được.
+**Key principle:** before recovering, establish symptoms, impact scope, and the first hop showing anomalous evidence. A blank page may stem from a frontend bundle or CDN; a loading page with a broken plugin may stem from a backend route or specific dependency; a missing entity may stem from catalog ingestion rather than portal unreachability.
 
-Không giả định mọi Backstage deployment có cùng plugin, route, tên Kubernetes Service hoặc cách lưu TechDocs. Dùng cấu hình, phiên bản Backstage và topology thực tế của môi trường đang xử lý để thay các tên minh họa trong bài.
+Do not assume every Backstage deployment shares identical plugins, routes, Kubernetes Service names, or TechDocs storage layouts. Substitute actual configuration, Backstage version, and environment topology for the illustrative names in this lesson.
 
-## 2. Nhìn request như một chuỗi phụ thuộc
+## 2. Viewing Requests as a Dependency Chain
 
-Một thao tác trên portal thường đi qua nhiều thành phần. Sơ đồ dưới đây là mô hình tham khảo; một số triển khai có thể dùng CDN, API gateway, service mesh hoặc backend tách riêng.
+A portal action typically traverses multiple components. The diagram below is a reference model; real deployments may insert CDNs, API gateways, service meshes, or split backends.
 
 ~~~mermaid
 flowchart TD
@@ -40,130 +40,130 @@ flowchart TD
     SCAF --> CI[CI pipeline]
 ~~~
 
-Hãy xác định chặng tương ứng với triệu chứng trước khi sửa:
+Map each symptom to its hop before editing anything:
 
-| Chặng | Thành phần cần kiểm tra | Dấu hiệu thường gặp |
+| Hop | Components to Inspect | Common Indicators |
 |---|---|---|
-| Trình duyệt | JavaScript bundle, cache, extension, browser console | Trang trắng, lỗi render, chỉ một browser hoặc một nhóm user gặp lỗi |
-| DNS/CDN/WAF | DNS record, certificate edge, cache, WAF rule | Không phân giải tên, certificate error, 403/429 ở edge, asset cũ |
-| Load balancer/Ingress | Listener, host/path rule, TLS termination, rewrite | 404/502/503, redirect sai host hoặc sai scheme |
-| Kubernetes Service/network | Service selector, EndpointSlice, NetworkPolicy, DNS nội bộ | Backend không có endpoint, connection refused, timeout |
-| Backstage backend | Process, config, database connection, auth middleware | Nhiều API cùng lỗi, startup failure, 5xx |
-| Plugin | Route, plugin initialization, permission, plugin database | Chỉ Catalog, TechDocs, Scaffolder hoặc một trang plugin lỗi |
-| Identity | OIDC/SAML provider, callback, token, sign-in resolver | Login loop, 401, 403, user/group không khớp |
-| Hệ thống ngoài | Git, CI, Kubernetes API, object storage, service nội bộ | Một thao tác tích hợp lỗi dù portal và backend vẫn khỏe |
+| Browser | JavaScript bundle, cache, extensions, console | Blank page, render errors, fails for one browser or user subset |
+| DNS/CDN/WAF | DNS records, edge certs, cache, WAF rules | Name resolution failure, cert errors, edge 403/429, stale assets |
+| Load balancer/Ingress | Listeners, host/path rules, TLS termination, rewrites | 404/502/503, redirects to wrong host or scheme |
+| Kubernetes Service/network | Service selectors, EndpointSlices, NetworkPolicies, internal DNS | Backend has no endpoints, connection refused, timeouts |
+| Backstage backend | Process, config, database connectivity, auth middleware | Multiple APIs fail together, startup failures, 5xx |
+| Plugin | Routes, plugin init, permissions, plugin database | Only Catalog, TechDocs, Scaffolder, or one plugin page fails |
+| Identity | OIDC/SAML provider, callbacks, tokens, sign-in resolvers | Login loops, 401, 403, user/group mismatches |
+| External system | Git, CI, Kubernetes API, object storage, internal services | One integration action fails while portal and backend stay healthy |
 
-Có thể dùng ma trận sau để phân biệt lỗi lan rộng và lỗi cục bộ:
+Use this matrix to separate widespread vs. localized faults:
 
-- **Tất cả người dùng, tất cả plugin:** ưu tiên kiểm tra DNS, TLS, Ingress, backend process, cấu hình chung và database dùng chung.
-- **Tất cả người dùng, một plugin:** kiểm tra route/plugin initialization, quyền, cấu hình plugin và dependency riêng của plugin.
-- **Một nhóm người dùng:** kiểm tra identity, group/role, permission policy, tenant hoặc network path của nhóm đó.
-- **Một thao tác cụ thể:** kiểm tra API endpoint, input, quyền và hệ thống ngoài mà thao tác gọi.
-- **Chỉ môi trường production:** so sánh config, secret reference, egress, certificate, identity app registration và phiên bản giữa các môi trường; không sao chép secret production sang staging để thử.
+- **All users, all plugins:** prioritize checking DNS, TLS, Ingress, backend process, shared config, and shared database.
+- **All users, one plugin:** check route/plugin initialization, permissions, plugin config, and plugin-specific dependencies.
+- **One group of users:** check identity, groups/roles, permission policy, tenant, or that group's network path.
+- **One specific action:** check the API endpoint, inputs, permissions, and external system invoked by that action.
+- **Production only:** diff config, secret references, egress, certificates, identity app registrations, and versions across environments; never copy production secrets into staging to test.
 
-## 3. Triage: xác định phạm vi trước khi thay đổi
+## 3. Triage: Establish Scope Before Making Changes
 
-Khi nhận cảnh báo hoặc ticket, ghi nhận tối thiểu:
+Upon receiving an alert or ticket, record at minimum:
 
-- Thời điểm bắt đầu, thời điểm phát hiện và múi giờ.
-- URL, trang/plugin, thao tác và HTTP method gây lỗi.
-- Người dùng hoặc nhóm bị ảnh hưởng; xác định đây là một user, một team hay toàn bộ portal.
-- Môi trường, cluster, namespace, region và phiên bản release nếu biết.
-- Status code, thông báo lỗi hiển thị, thời gian phản hồi và request/correlation ID.
-- Thao tác gần đây: deploy, đổi config, rotate credential, thay DNS/certificate, đổi policy hoặc nâng cấp dependency.
-- Tác động tới công việc: chỉ xem catalog, hay không thể tạo service mới, đọc tài liệu, đăng nhập hoặc truy cập công cụ DevOps.
+- Start time, detection time, and timezone.
+- Failing URL, page/plugin, action, and HTTP method.
+- Affected users or groups; determine whether it impacts one user, one team, or the whole portal.
+- Environment, cluster, namespace, region, and release version if known.
+- Status code, displayed error message, latency, and request/correlation ID.
+- Recent events: deploys, config changes, credential rotations, DNS/certificate updates, policy edits, or dependency upgrades.
+- Operational impact: Catalog viewing only, or blocked from creating services, reading docs, signing in, or accessing DevOps tools.
 
-### 3.1. Chọn mức độ sự cố
+### 3.1. Determine Incident Severity
 
-| Mức ảnh hưởng | Ví dụ | Hướng xử lý |
+| Impact Level | Example | Response Direction |
 |---|---|---|
-| Toàn portal không truy cập được | DNS/TLS/Ingress hoặc backend chung ngừng phục vụ | Điều phối incident, ưu tiên khôi phục đường truy cập và bảo toàn log |
-| Nhiều API cốt lõi lỗi | Login, Catalog và nhiều plugin cùng 5xx | Kiểm tra backend, database, identity và thay đổi chung gần nhất |
-| Một năng lực quan trọng lỗi | Scaffolder không tạo repository, Catalog không ingest entity | Khoanh plugin và dependency của thao tác |
-| Lỗi giới hạn người dùng | Một nhóm không thấy entity hoặc bị từ chối quyền | Kiểm tra identity, group membership, ownership và permission |
-| Lỗi không liên tục | Timeout theo thời điểm hoặc region | So sánh latency, connection pool, rate limit, DNS và dependency health |
+| Entire portal unreachable | DNS/TLS/Ingress or shared backend down | Coordinate incident, prioritize restoring access path and preserving logs |
+| Multiple core APIs failing | Sign-in, Catalog, and multiple plugins all 5xx | Check backend, database, identity, and recent shared changes |
+| Single critical capability broken | Scaffolder cannot create repos, Catalog fails to ingest entities | Isolate the specific plugin and operation dependencies |
+| User-scoped failure | One group cannot see entities or gets denied | Check identity, group membership, ownership, and permissions |
+| Intermittent failure | Timeouts varying by time or region | Compare latency, connection pools, rate limits, DNS, and dependency health |
 
-### 3.2. Giữ bằng chứng trước khi phục hồi
+### 3.2. Preserve Evidence Before Recovering
 
-Trước khi restart, scale, rollback hoặc sửa cấu hình, hãy lưu:
+Before restarting, scaling, rolling back, or changing config, save:
 
-1. Screenshot hoặc HAR đã loại bỏ cookie, token và dữ liệu nhạy cảm.
-2. Thời điểm, request ID, URL/method/status và thời gian phản hồi.
-3. Log backend/Ingress trong cùng cửa sổ thời gian.
-4. Trạng thái Pod, Deployment, Service, EndpointSlice và Kubernetes events.
-5. Phiên bản image digest, ConfigMap revision và lần thay đổi gần nhất.
-6. Trạng thái dependency: DNS, TLS, database, identity provider, SCM, object storage hoặc API ngoài.
+1. Screenshots or HAR files stripped of cookies, tokens, and sensitive data.
+2. Timestamps, request IDs, URL/method/status, and latencies.
+3. Backend/Ingress logs within the exact time window.
+4. Pod, Deployment, Service, EndpointSlice statuses, and Kubernetes events.
+5. Image digest, ConfigMap revision, and most recent change.
+6. Dependency health: DNS, TLS, database, identity provider, SCM, object storage, or external APIs.
 
-Không đính kèm bearer token, cookie, OAuth authorization code, private key, secret hoặc toàn bộ request body có dữ liệu cá nhân vào ticket. Nếu cần HAR hoặc trace, redaction trước khi chia sẻ.
+Never attach bearer tokens, cookies, OAuth authorization codes, private keys, secrets, or full request bodies with personal data to tickets. Redact HAR files or traces before sharing.
 
-## 4. Thu thập tín hiệu từ browser, ingress và backend
+## 4. Collecting Signals from Browser, Ingress, and Backend
 
 ### 4.1. Browser DevTools
 
-Trong tab Network, chọn request lỗi và ghi:
+In the Network tab, select the failing request and capture:
 
-- Request URL, method, status code và redirect chain.
-- Response headers có ích như content-type, server, via, x-request-id hoặc header trace do hệ thống đang dùng cung cấp.
-- Timing: DNS, connect, TLS, waiting/TTFB và download.
-- Request initiator để biết request phát sinh từ trang hoặc plugin nào.
-- Response body đã loại bỏ dữ liệu nhạy cảm.
+- Request URL, method, status code, and redirect chain.
+- Useful response headers such as `content-type`, `server`, `via`, `x-request-id`, or system-provided trace headers.
+- Timing breakdown: DNS, connect, TLS, waiting/TTFB, and download.
+- Request initiator to see which page or plugin triggered the call.
+- Sanitized response body.
 
-Trong Console, tìm lỗi JavaScript, lỗi tải chunk, CSP, CORS hoặc lỗi khởi tạo plugin. Nếu asset JavaScript trả về HTML trang đăng nhập hoặc trang lỗi của Ingress, kiểm tra rewrite/cache trước khi kết luận code frontend bị lỗi.
+In the Console, look for JavaScript errors, chunk load failures, CSP, CORS, or plugin initialization errors. If a JavaScript asset returns HTML for a login page or Ingress error page, inspect rewrites/caching before blaming frontend code.
 
-Thử cửa sổ riêng tư hoặc browser khác chỉ giúp phân biệt cache/extension/session ở client. Không dùng việc “browser khác chạy được” làm bằng chứng rằng backend hoàn toàn khỏe.
+Testing in a private window or another browser only separates client-side cache/extensions/sessions. Never treat "works in another browser" as proof the backend is healthy.
 
-### 4.2. Kubernetes: kiểm tra trạng thái trước
+### 4.2. Kubernetes: Read State First
 
-Các lệnh dưới đây là ví dụ đọc trạng thái. Thay namespace, tên Deployment và Service theo môi trường thực tế.
+The commands below are read-only inspection examples. Substitute namespace, Deployment, and Service names for your environment.
 
 ~~~bash
-# Trạng thái workload, Service, Ingress và EndpointSlice
+# Status of workloads, Services, Ingresses, and EndpointSlices
 kubectl -n backstage get pods,deployments,services,ingresses -o wide
 kubectl -n backstage get endpointslices
 kubectl -n backstage get events --sort-by=.lastTimestamp
 
-# Chi tiết một workload và các lần rollout
+# Details of a workload and rollout history
 kubectl -n backstage describe deployment backstage
 kubectl -n backstage rollout history deployment/backstage
 
-# Log gần thời điểm xảy ra lỗi
+# Logs near the error window
 kubectl -n backstage logs deployment/backstage --all-containers=true --since=15m --prefix
 ~~~
 
-Kiểm tra:
+Check:
 
-- Pod có Ready không; có CrashLoopBackOff, ImagePullBackOff, OOMKilled hoặc restart tăng bất thường không?
-- Deployment có đủ replica khả dụng và đúng image digest không?
-- Service selector có khớp label Pod không?
-- EndpointSlice có endpoint sẵn sàng không?
-- Ingress có đúng host, path, TLS secret và backend Service/port không?
-- Events có lỗi scheduling, mount secret, probe, image pull hoặc NetworkPolicy liên quan không?
+- Are Pods Ready? Any `CrashLoopBackOff`, `ImagePullBackOff`, `OOMKilled`, or abnormal restart spikes?
+- Does the Deployment have enough available replicas running the right image digest?
+- Do Service selectors match Pod labels?
+- Do EndpointSlices list ready endpoints?
+- Does Ingress specify the right host, path, TLS secret, and backend Service/port?
+- Do events show scheduling, secret mount, probe, image pull, or `NetworkPolicy` errors?
 
-Một Pod Running chưa chắc đã phục vụ request. Cần đối chiếu Ready, EndpointSlice và request thật. Ngược lại, một plugin lỗi không nhất thiết khiến toàn bộ Pod backend NotReady.
+A `Running` Pod is not necessarily serving requests. Cross-check `Ready`, `EndpointSlice`, and live requests. Conversely, one broken plugin does not automatically turn the entire backend Pod `NotReady`.
 
-### 4.3. Kiểm tra đường nội bộ để tách Ingress khỏi backend
+### 4.3. Test Internal Path to Isolate Ingress from Backend
 
-Nếu có quyền vận hành phù hợp, có thể port-forward Service hoặc Pod để kiểm tra backend trực tiếp. Ví dụ dưới đây giả định Service expose port 7007; hãy thay bằng port thực tế.
+With appropriate operational permissions, port-forward the Service or Pod to test the backend directly. The example below assumes port 7007; substitute your actual port.
 
 ~~~bash
 kubectl -n backstage port-forward service/backstage 7007:7007
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~bash
 curl -sS -D - -o /dev/null http://127.0.0.1:7007/api/catalog/entities?limit=1
 ~~~
 
-Endpoint có thể yêu cầu xác thực hoặc trả về lỗi quyền nếu không có token hợp lệ; điều đó vẫn khác với lỗi kết nối TCP. Nếu request trực tiếp tới backend hoạt động nhưng URL công khai lỗi, tập trung vào DNS, TLS, Ingress, path rewrite, forwarded headers và gateway. Nếu cả hai cùng lỗi, tiếp tục kiểm tra backend, plugin và dependency.
+The endpoint may require authentication or return permission errors without a valid token; that differs fundamentally from TCP connection failures. If direct backend calls succeed while the public URL fails, focus on DNS, TLS, Ingress, path rewrites, forwarded headers, and gateways. If both fail, continue inspecting backend, plugins, and dependencies.
 
-Chỉ dùng token lấy từ secret manager hoặc quy trình xác thực được phê duyệt. Không đưa token vào lệnh được lưu trong shell history hoặc dán vào ticket.
+Use only tokens fetched from secret managers or approved auth procedures. Never place tokens inside commands saved to shell history or pasted into tickets.
 
-### 4.4. Đối chiếu log bằng request ID
+### 4.4. Correlate Logs via Request ID
 
-Nếu ingress và backend cùng ghi request ID/correlation ID, dùng ID đó để ghép các sự kiện. Nếu chưa có ID chung, đối chiếu timestamp, method, path đã chuẩn hóa, status và upstream latency; không dùng dữ liệu cá nhân làm khóa tìm kiếm.
+If both ingress and backend log request IDs/correlation IDs, join events by ID. When shared IDs are absent, correlate timestamps, methods, normalized paths, statuses, and upstream latencies; never use personal data as search keys.
 
-Ví dụ truy vấn log dạng khái niệm:
+Conceptual log query example:
 
 ~~~text
 timestamp within incident window
@@ -171,73 +171,73 @@ AND request_id = "<request-id>"
 AND service in ("ingress", "backstage-backend")
 ~~~
 
-Một request có thể xuất hiện ở Ingress nhưng không có log backend nếu route không tới Service, kết nối bị từ chối trước khi ứng dụng nhận request hoặc log sampling loại bỏ sự kiện. Hãy kiểm tra thêm access log và metric của tầng trung gian.
+A request may appear in Ingress logs yet be absent from backend logs if routes miss the Service, connections are dropped before reaching the app, or log sampling drops events. Check intermediary access logs and metrics as well.
 
-## 5. Đọc HTTP status và thời gian phản hồi đúng ngữ cảnh
+## 5. Interpreting HTTP Status Codes and Latency in Context
 
-Status code là tín hiệu để định hướng, không tự nó chứng minh nguyên nhân. Ingress, WAF, backend hoặc plugin có thể cùng trả một mã.
+Status codes provide directional signals, not standalone proof. Ingress, WAF, backend, or plugins can return identical codes.
 
-| Tín hiệu | Nguyên nhân cần kiểm tra | Bằng chứng tiếp theo |
+| Signal | Causes to Check | Next Evidence |
 |---|---|---|
-| DNS NXDOMAIN / không phân giải | Record, resolver, split-horizon DNS, cache DNS | Tra cứu từ client và từ network của cluster |
-| TLS/certificate error | Certificate hết hạn, SAN/hostname, chain, SNI, clock | Certificate ở edge và đường TLS tới upstream |
-| 301/302 lặp hoặc redirect sai | Scheme/host không khớp, callback URL, forwarded headers | Redirect chain và cấu hình base URL |
-| 400 | Request sai định dạng, path rewrite, header hoặc body không hợp lệ | Request đã redacted và log parser |
-| 401 | Chưa xác thực, token hết hạn/sai audience, callback/session lỗi | Auth flow, token metadata không chứa token, backend auth log |
-| 403 | Đã xác thực nhưng thiếu quyền, permission policy hoặc group mapping | Principal, permission decision và group membership |
-| 404 | Sai route, plugin chưa mount, rewrite/path prefix, entity/document không tồn tại | Kiểm tra URL public và URL backend |
-| 408 / timeout | Client hoặc gateway chờ quá lâu, upstream treo | DNS/connect/TLS/TTFB và timeout từng hop |
-| 429 | Rate limit tại WAF, gateway, plugin hoặc API ngoài | Header retry, quota và rate-limit metric |
-| 500 | Exception trong backend/plugin hoặc lỗi xử lý | Stack trace theo request ID và plugin log |
-| 502 | Gateway không kết nối được upstream hoặc upstream đóng kết nối | Service endpoints, port, readiness, TLS upstream |
-| 503 | Không có upstream khả dụng, backend quá tải hoặc maintenance | EndpointSlice, replica, queue/pool, overload signal |
-| 504 | Gateway hết thời gian chờ upstream | Upstream latency, dependency timeout và deadline |
-| 200 nhưng nội dung sai | Cache cũ, response lỗi bị bọc trong HTML/JSON, sai identity hoặc dữ liệu | Content type, payload đã redacted và semantic check |
+| DNS NXDOMAIN / unresolvable | Records, resolvers, split-horizon DNS, DNS cache | Lookups from both client and cluster networks |
+| TLS/certificate error | Expired cert, SAN/hostname mismatch, chain, SNI, clock | Edge certificate and TLS path to upstream |
+| Repeated 301/302 or wrong redirect | Scheme/host mismatch, callback URL, forwarded headers | Redirect chain and base URL config |
+| 400 | Malformed request, path rewrite, bad headers or body | Redacted request and parser logs |
+| 401 | Unauthenticated, expired/wrong-audience token, callback/session error | Auth flow, token metadata (without raw token), backend auth logs |
+| 403 | Authenticated, lacking permissions, permission policy, or group mapping | Principal, permission decision, and group membership |
+| 404 | Wrong route, unmounted plugin, rewrite/path prefix, missing entity/document | Compare public URL vs. backend URL |
+| 408 / timeout | Client or gateway waited too long, hung upstream | DNS/connect/TLS/TTFB and per-hop timeouts |
+| 429 | Rate limits at WAF, gateway, plugin, or external API | Retry headers, quotas, and rate-limit metrics |
+| 500 | Unhandled exception in backend/plugin or processing failure | Stack trace by request ID and plugin logs |
+| 502 | Gateway cannot reach upstream or upstream closed connection | Service endpoints, ports, readiness, upstream TLS |
+| 503 | No available upstreams, overloaded backend, or maintenance | EndpointSlice, replicas, queues/pools, overload signals |
+| 504 | Gateway timed out waiting on upstream | Upstream latency, dependency timeouts, and deadlines |
+| 200 with wrong content | Stale cache, error wrapped in HTML/JSON, wrong identity or data | Content type, redacted payload, semantic checks |
 
-### 5.1. Phân biệt timeout ở từng chặng
+### 5.1. Distinguish Timeouts Across Hops
 
-Một thao tác có thể bị giới hạn bởi nhiều timeout: browser, CDN/WAF, Ingress, service mesh, backend HTTP client và API ngoài. Nếu tất cả đều đặt gần nhau, tầng ngoài có thể trả timeout trước khi tầng trong ghi log hoàn chỉnh.
+A single action can be bounded by multiple timeouts: browser, CDN/WAF, Ingress, service mesh, backend HTTP client, and external API. If all timeouts share similar durations, outer layers may time out before inner layers log completely.
 
-Hãy ghi rõ:
+Record explicitly:
 
-- Thời gian từ lúc browser gửi đến lúc nhận response.
-- Thời gian Ingress chờ upstream.
-- Thời gian backend xử lý request.
-- Thời gian backend chờ database hoặc hệ thống ngoài.
-- Timeout/retry của client plugin.
+- Total elapsed time from browser send to response.
+- Ingress wait time on upstream.
+- Backend processing time.
+- Backend wait time on database or external systems.
+- Plugin client timeouts/retries.
 
-Không tăng timeout đồng loạt để “chữa” lỗi. Nếu API ngoài bị treo, tăng timeout có thể giữ connection lâu hơn, làm cạn pool và khiến nhiều request khác thất bại.
+Do not raise timeouts across every layer simultaneously as a "fix." If an external API hangs, longer timeouts hold connections open longer, draining pools and breaking unrelated requests.
 
-## 6. Khoanh vùng cấu hình DNS, TLS, Ingress và reverse proxy
+## 6. Isolating DNS, TLS, Ingress, and Reverse Proxy Configuration
 
-### 6.1. DNS và TLS
+### 6.1. DNS and TLS
 
-Kiểm tra record mà người dùng thực sự phân giải, TTL, DNS resolver và khác biệt giữa mạng công ty/VPN/mạng công cộng. Nếu chỉ một mạng bị lỗi, có thể là split DNS, proxy doanh nghiệp hoặc resolver cục bộ.
+Check which records users actually resolve, TTLs, DNS resolvers, and differences across corporate/VPN/public networks. If only one network fails, suspect split DNS, corporate proxies, or local resolvers.
 
-Với TLS, kiểm tra:
+For TLS, check:
 
-- Certificate còn hạn, đúng hostname/SAN và chain đầy đủ.
-- Ingress đang tham chiếu đúng secret TLS.
-- TLS termination ở edge hay tiếp tục mã hóa tới backend.
-- SNI và hostname upstream có khớp khi dùng TLS nội bộ.
-- Đồng hồ node/container không lệch đáng kể.
+- Certificate is unexpired, matches hostname/SANs, and includes full chain.
+- Ingress references the right TLS Secret.
+- Whether TLS terminates at the edge or re-encrypts to the backend.
+- Whether SNI and upstream hostnames match when using internal TLS.
+- Node/container clocks have no significant drift.
 
-Không tắt xác minh TLS để khắc phục tạm thời. Nếu cần kiểm tra certificate, dùng công cụ hiển thị metadata certificate và không xuất private key.
+Never disable TLS verification as a temporary workaround. When inspecting certificates, use tools showing metadata without exporting private keys.
 
-### 6.2. Host, path và forwarded headers
+### 6.2. Hosts, Paths, and Forwarded Headers
 
-Portal có thể chạy ở root path hoặc sau một prefix. Ingress rewrite sai có thể biến /api/catalog/... thành path mà backend không mount; cấu hình host/scheme sai có thể tạo redirect hoặc callback URL không khớp.
+A portal may run at the root path or behind a prefix. Bad Ingress rewrites can turn `/api/catalog/...` into paths the backend does not mount; wrong host/scheme configs generate mismatched redirects or callback URLs.
 
-Đối chiếu:
+Cross-check:
 
-- Public URL mà người dùng truy cập.
-- app.baseUrl và backend.baseUrl của cấu hình Backstage.
-- Backend route prefix và path rewrite ở Ingress/gateway.
-- Host, X-Forwarded-Host, X-Forwarded-Proto và forwarded headers mà backend tin cậy.
-- CORS origin thực tế của frontend.
-- Redirect/callback URL đã đăng ký ở identity provider.
+- Public URL visited by users.
+- `app.baseUrl` and `backend.baseUrl` in Backstage config.
+- Backend route prefixes and Ingress/gateway path rewrites.
+- `Host`, `X-Forwarded-Host`, `X-Forwarded-Proto`, and forwarded headers trusted by the backend.
+- Actual frontend CORS origin.
+- Redirect/callback URLs registered at the identity provider.
 
-Ví dụ cấu hình minh họa khi frontend và backend dùng cùng origin:
+Illustrative config when frontend and backend share an origin:
 
 ~~~yaml
 app:
@@ -250,185 +250,185 @@ backend:
     credentials: true
 ~~~
 
-Đây không phải cấu hình đầy đủ cho mọi kiến trúc. Nếu backend có hostname riêng hoặc chạy sau prefix, cần đặt URL, CORS và proxy route theo đúng topology. Không mở CORS thành wildcard để né lỗi credentials; xác định origin hợp lệ và chỉ cho phép đúng phạm vi cần thiết.
+This is not a complete config for every architecture. If the backend uses a dedicated hostname or runs behind a prefix, set URLs, CORS, and proxy routes per exact topology. Never open CORS to a wildcard to bypass credential errors; identify valid origins and allowlist only what is required.
 
-### 6.3. Backend không có endpoint khả dụng
+### 6.3. Backend Has No Available Endpoints
 
-Nếu Ingress báo 502/503:
+If Ingress returns 502/503:
 
-1. Kiểm tra Ingress backend Service và port.
-2. Kiểm tra Service selector có khớp Pod label.
-3. Kiểm tra EndpointSlice có địa chỉ endpoint sẵn sàng.
-4. Kiểm tra targetPort có trỏ đúng cổng process đang lắng nghe.
-5. Kiểm tra NetworkPolicy/service mesh có chặn đường đi.
-6. Kiểm tra backend process có bind vào interface phù hợp trong container hay chỉ bind loopback.
+1. Check Ingress backend Service and port.
+2. Check whether Service selectors match Pod labels.
+3. Check whether `EndpointSlice` lists ready endpoint addresses.
+4. Check whether `targetPort` points to the exact port the process binds.
+5. Check whether `NetworkPolicy`/service mesh blocks traffic.
+6. Check whether the backend binds an appropriate interface inside the container rather than loopback only.
 
-Không sửa selector hoặc mở NetworkPolicy diện rộng trước khi xác định endpoint và nguồn lưu lượng hợp lệ. Một rule quá rộng có thể làm portal hoạt động nhưng mở thêm đường truy cập ngoài dự kiến.
+Do not loosen selectors or open broad `NetworkPolicy` rules before verifying legitimate endpoints and traffic sources. Overly broad rules can restore portal access while exposing unintended paths.
 
-## 7. Chẩn đoán Backstage backend và plugin
+## 7. Diagnosing Backstage Backend and Plugins
 
-Backstage frontend thường gọi các API backend theo namespace plugin, ví dụ /api/catalog, /api/techdocs hoặc /api/scaffolder. Tên và phiên bản route có thể thay đổi theo plugin và phiên bản đang triển khai; lấy request thực tế từ Network tab và đối chiếu với backend đang chạy.
+The Backstage frontend typically calls backend APIs by plugin namespace, such as `/api/catalog`, `/api/techdocs`, or `/api/scaffolder`. Exact route names and versions vary by plugin and deployment; inspect actual requests in the Network tab and cross-check against the running backend.
 
-### 7.1. Backend process và cấu hình chung
+### 7.1. Backend Process and Shared Configuration
 
-Nếu nhiều plugin cùng lỗi, kiểm tra những thành phần dùng chung:
+If multiple plugins fail together, inspect shared components:
 
-- Backend startup log và lỗi khởi tạo plugin.
-- Cấu hình được load theo đúng environment.
-- Secret reference và quyền đọc secret.
-- Database connectivity, migration và connection pool.
-- Authentication middleware và token handling.
-- CPU, memory, event loop, connection count và restart.
-- Phiên bản image và sự tương thích giữa frontend bundle với backend API.
+- Backend startup logs and plugin initialization failures.
+- Environment-appropriate configuration loaded.
+- Secret references and secret read permissions.
+- Database connectivity, migrations, and connection pools.
+- Authentication middleware and token handling.
+- CPU, memory, event loop, connection counts, and restarts.
+- Image versions and compatibility between frontend bundle and backend APIs.
 
-Một config key sai có thể khiến plugin không khởi tạo hoặc route không được đăng ký. So sánh cấu hình đã render trong môi trường deploy với cấu hình mong đợi; không in giá trị secret ra log. Chỉ thay đúng key đã xác định và lưu lại revision trước/sau.
+A single bad config key can stop plugins from initializing or registering routes. Compare rendered config in the deployed environment against expected config without printing secrets. Change only identified keys and record before/after revisions.
 
-### 7.2. Plugin lỗi riêng lẻ
+### 7.2. Isolated Plugin Failure
 
-Nếu các API chung hoạt động nhưng một plugin lỗi, hãy kiểm tra:
+If core APIs work while a single plugin fails, check:
 
-1. Plugin có được cài và đăng ký trong backend/frontend đúng phiên bản không?
-2. Backend log có lỗi khi plugin khởi tạo hoặc xử lý request không?
-3. Route có được mount đúng prefix không?
-4. Permission policy có chặn thao tác không?
-5. Plugin có phụ thuộc database, credential hoặc API ngoài riêng không?
-6. Thay đổi gần đây có làm lệch cấu hình hoặc contract của plugin không?
+1. Is the plugin installed and registered in compatible backend/frontend versions?
+2. Do backend logs show errors during plugin init or request handling?
+3. Are routes mounted at the expected prefix?
+4. Does the permission policy block the operation?
+5. Does the plugin rely on its own database, credentials, or external API?
+6. Did recent changes alter plugin configuration or contracts?
 
-Không restart toàn backend chỉ vì một tác vụ plugin thất bại. Nếu plugin có thể được cô lập hoặc tắt theo cơ chế hỗ trợ của phiên bản đang dùng, đánh giá ảnh hưởng tới các trang và API phụ thuộc trước khi thực hiện.
+Do not restart the entire backend merely because one plugin task failed. If the active version supports isolating or disabling the plugin, assess impact on dependent pages and APIs before doing so.
 
-## 8. Các nhóm chức năng Backstage thường gặp
+## 8. Common Backstage Functional Areas
 
-### 8.1. Software Catalog: entity không xuất hiện hoặc dữ liệu cũ
+### 8.1. Software Catalog: Missing Entities or Stale Data
 
-Catalog không chỉ là trang hiển thị. Entity được đưa vào catalog qua location, provider hoặc cơ chế ingest; sau đó được xử lý, validate và lưu trong catalog backend/database.
+The Catalog is more than a display page. Entities enter through locations, providers, or ingestion mechanisms; then they are processed, validated, and stored in the catalog backend/database.
 
-Khi entity không xuất hiện:
+When an entity is missing:
 
-- Kiểm tra URL/source của catalog-info.yaml hoặc location được đăng ký.
-- Kiểm tra repository có truy cập được bằng credential hiện tại không.
-- Kiểm tra catalog provider/refresh schedule và log của processor.
-- Kiểm tra entity YAML có hợp lệ, kind, metadata.name, namespace và spec cần thiết.
-- Kiểm tra trạng thái processing/error của entity và quan hệ owner/system/component.
-- Kiểm tra permission hoặc filter của giao diện nếu API trả entity nhưng UI không hiển thị.
-- Kiểm tra catalog database và thời điểm refresh gần nhất.
+- Check the URL/source of `catalog-info.yaml` or registered location.
+- Check whether the repository is reachable with current credentials.
+- Check catalog provider/refresh schedules and processor logs.
+- Check entity YAML validity, `kind`, `metadata.name`, `namespace`, and required `spec`.
+- Check entity processing/error status and owner/system/component relations.
+- Check UI permissions or filters if the API returns the entity while the UI hides it.
+- Check catalog database health and last refresh time.
 
-**Phân biệt hai trường hợp:** API catalog không trả lời thường là vấn đề backend/route/database; API trả lời bình thường nhưng một entity thiếu có thể là vấn đề location, provider, processor, validation hoặc quyền. Không đăng ký lặp cùng một location chỉ để ép refresh; điều đó có thể tạo bản ghi hoặc tác vụ trùng và làm khó truy vết.
+**Distinguish two cases:** an unresponsive Catalog API points to backend/route/database issues; a healthy API missing a single entity points to location, provider, processor, validation, or permission issues. Never re-register the same location repeatedly just to force a refresh; doing so creates duplicate records or jobs and obscures tracing.
 
-Khi nguồn Git không truy cập được, entity đã ingest có thể vẫn tồn tại trong database nhưng không được cập nhật. Ghi rõ dữ liệu đang hiển thị là snapshot cũ hay ingestion đã thất bại.
+When Git sources become unreachable, previously ingested entities may remain in the database without updating. Clearly distinguish stale snapshots from failed ingestion.
 
-### 8.2. TechDocs: trang tài liệu lỗi hoặc không tìm thấy
+### 8.2. TechDocs: Docs Page Fails or Not Found
 
-TechDocs có thể gồm bước tạo tài liệu, backend phục vụ metadata/URL và publisher lưu output vào storage. Lỗi có thể ở bất kỳ bước nào:
+TechDocs can span documentation generation, backend metadata/URL serving, and publisher storage writes. Errors can happen at any step:
 
-- Build docs thất bại do cấu trúc docs, generator hoặc dependency.
-- Backend không truy cập được publisher/storage.
-- Object path hoặc entity metadata không khớp.
-- Quyền đọc object storage hoặc credential hết hạn.
-- URL sau proxy/Ingress bị rewrite sai.
-- Cache/CDN còn giữ bản cũ hoặc asset không đồng bộ.
+- Docs build fails due to docs layout, generator, or dependencies.
+- Backend cannot reach publisher/storage.
+- Object paths or entity metadata mismatch.
+- Object storage read permissions or credentials expired.
+- Proxy/Ingress rewrites corrupt URLs.
+- Caches/CDNs serve stale content or mismatched assets.
 
-Cách tách lỗi:
+Isolation steps:
 
-1. Xác minh entity có annotation/cấu hình TechDocs đúng theo quy ước của portal.
-2. Kiểm tra build log để biết tài liệu có được tạo thành công không.
-3. Nếu build thành công, kiểm tra output đã publish và object tồn tại ở đúng path.
-4. Kiểm tra backend có thể đọc object và trả đúng content type không.
-5. So sánh URL trực tiếp và URL qua ingress để phát hiện path rewrite/cache.
-6. Nếu chỉ một tài liệu lỗi, kiểm tra source/docs build của entity đó trước khi can thiệp storage dùng chung.
+1. Verify the entity has TechDocs annotations/config matching portal conventions.
+2. Inspect build logs to confirm docs built cleanly.
+3. If build passed, verify output published and objects exist at the right path.
+4. Confirm the backend can read objects and return proper content types.
+5. Compare direct URLs vs. ingress URLs to spot path rewrites/caching.
+6. If only one doc fails, inspect that entity's source/docs build before touching shared storage.
 
-Không xóa bucket hoặc toàn bộ cache để xử lý một tài liệu lỗi. Nếu cần purge cache, xác định chính xác path và cách invalidate có thể hoàn tác.
+Never wipe a bucket or the entire cache to fix a single document error. When purging cache, target exact paths and reversible invalidation steps.
 
-### 8.3. Software Templates / Scaffolder: task không hoàn thành
+### 8.3. Software Templates / Scaffolder: Tasks Fail to Complete
 
-Scaffolder thường phối hợp template, input, action, credential SCM và hệ thống CI/CD. Khi task thất bại:
+Scaffolder coordinates templates, inputs, actions, SCM credentials, and CI/CD systems. When tasks fail:
 
-- Xác định task ID và trạng thái cuối cùng.
-- Đọc log từng step của task, không chỉ thông báo tổng.
-- Kiểm tra template đã resolve đúng input, parameter và action chưa.
-- Kiểm tra action có được cài/đăng ký trong backend đang chạy không.
-- Kiểm tra credential, OAuth scope, repository permission và rate limit của SCM.
-- Kiểm tra API/runner CI nhận được request và trả trạng thái không.
-- Kiểm tra network egress, DNS và TLS từ backend tới hệ thống ngoài.
+- Capture task ID and final state.
+- Read logs of every task step, not just the top-level summary.
+- Verify the template resolved inputs, parameters, and actions properly.
+- Verify actions are installed/registered in the running backend.
+- Verify SCM credentials, OAuth scopes, repository permissions, and rate limits.
+- Verify CI APIs/runners received requests and returned statuses.
+- Verify network egress, DNS, and TLS from backend to external systems.
 
-Không retry task có side effect nếu chưa biết step nào đã hoàn thành. Repository có thể đã được tạo, pipeline có thể đã chạy hoặc secret đã được ghi dù giao diện báo task thất bại ở bước cuối. Trước khi retry, xác minh trạng thái tài nguyên ngoài và dùng idempotency/deduplication nếu workflow hỗ trợ.
+Never retry a task with side effects until you know which steps already succeeded. A repository may already exist, a pipeline may already be running, or secrets may already be written even if the UI reports task failure on the final step. Reconcile external resource state before retrying, using idempotency/deduplication where supported.
 
-### 8.4. Proxy và plugin tích hợp công cụ DevOps
+### 8.4. Proxies and DevOps Tool Integration Plugins
 
-Backstage proxy hoặc plugin tích hợp có thể gọi API bên ngoài thay cho browser. Lỗi thường liên quan:
+Backstage proxies or integration plugins call external APIs on behalf of the browser. Common faults involve:
 
-- target hoặc base URL sai.
-- DNS/egress từ cluster không tới được host đích.
-- Certificate CA nội bộ chưa được trust.
-- Credential thiếu, hết hạn hoặc sai scope.
-- API ngoài rate limit hoặc đổi contract.
-- Header/path rewrite không đúng.
-- Proxy endpoint không được cấu hình hoặc không được mount trong backend.
+- Wrong target or base URLs.
+- Cluster DNS/egress failing to reach target hosts.
+- Untrusted internal CA certificates.
+- Missing, expired, or under-scoped credentials.
+- External API rate limits or contract changes.
+- Incorrect header/path rewrites.
+- Unconfigured or unmounted proxy endpoints in the backend.
 
-Thử nghiệm từ browser không giống thử nghiệm từ backend: browser có thể truy cập được host nhưng Pod không có egress; hoặc backend truy cập được nhưng browser bị CORS. Hãy thử đúng từ network namespace và identity của thành phần gọi API, theo quyền vận hành được cấp.
+Testing from a browser differs from testing from the backend: browsers may reach a host while Pods lack egress; or backends reach it while browsers hit CORS. Test from the exact network namespace and identity of the caller per granted operational permissions.
 
-## 9. Identity, sign-in và permission
+## 9. Identity, Sign-In, and Permissions
 
-Khi người dùng không đăng nhập được hoặc bị từ chối:
+When users cannot sign in or receive access denials:
 
-| Triệu chứng | Kiểm tra |
+| Symptom | Check |
 |---|---|
-| Login redirect loop | Callback URL, host/scheme, cookie domain, SameSite/Secure, forwarded headers |
-| Provider báo redirect URI mismatch | Redirect URI thực tế so với URI đăng ký trong IdP |
-| 401 sau khi login | Token hết hạn, audience/issuer, session, backend auth middleware |
-| 403 ở một plugin | Permission policy, role/group membership, resource permission |
-| User đăng nhập được nhưng không thấy owner/group | Identity resolver và ánh xạ user/group với Catalog |
-| Một số môi trường lỗi | Client ID, callback, allowed origin và secret reference theo environment |
+| Login redirect loop | Callback URL, host/scheme, cookie domain, `SameSite`/`Secure`, forwarded headers |
+| Provider reports redirect URI mismatch | Actual redirect URI vs. URI registered in IdP |
+| 401 after login | Expired token, audience/issuer, session, backend auth middleware |
+| 403 on one plugin | Permission policy, role/group membership, resource permissions |
+| User logs in, sees no owner/group | Identity resolver and user/group mapping with Catalog |
+| Failures restricted to specific environments | Per-environment Client ID, callbacks, allowed origins, and secret references |
 
-Phân biệt **authentication** (xác định danh tính) với **authorization** (quyết định được phép làm gì). Người dùng có thể đăng nhập thành công nhưng không có quyền tạo template, đọc entity hoặc gọi API plugin.
+Distinguish **authentication** (verifying who you are) from **authorization** (deciding what you may do). Users can sign in successfully yet lack permissions to run templates, read entities, or call plugin APIs.
 
-Không khắc phục 403 bằng cách cấp quyền admin cho mọi user hoặc tắt permission policy. Xác minh principal, policy decision, group membership và quyền trên đúng resource. Nếu thay mapping, kiểm thử với một tài khoản đại diện cho từng vai trò trước khi mở rộng.
+Never resolve 403s by granting admin permissions to everyone or disabling permission policies. Verify principal, policy decision, group membership, and permissions on the exact resource. When updating mappings, test with representative accounts per role before widening rollout.
 
-Không log raw access token, refresh token, authorization code, session cookie hoặc client secret. Khi cần xác minh token, chỉ ghi metadata không nhạy cảm như issuer, audience, expiry và scope sau khi đã redacted.
+Never log raw access tokens, refresh tokens, authorization codes, session cookies, or client secrets. When verifying tokens, record only non-sensitive redacted metadata such as issuer, audience, expiry, and scopes.
 
-## 10. Kiểm tra hệ thống ngoài từ đúng vị trí gọi
+## 10. Testing External Systems from the Exact Caller Location
 
-Một API ngoài có thể khỏe với laptop của người vận hành nhưng không truy cập được từ Backstage backend. Phải kiểm tra từ đúng network, DNS, service account và credential mà plugin sử dụng.
+An external API may appear healthy from an operator's laptop while remaining unreachable from the Backstage backend. Always test from the exact network, DNS, service account, and credentials used by the plugin.
 
-| Dependency | Tín hiệu lỗi | Kiểm tra |
+| Dependency | Failure Signal | Check |
 |---|---|---|
-| Git provider | Repository fetch/clone lỗi, webhook hoặc catalog refresh thất bại | DNS/TLS, token scope, repository permission, rate limit |
-| CI/CD | Scaffolder task tạo pipeline thất bại hoặc không nhận trạng thái | API endpoint, service account, project permission, quota |
-| Kubernetes API | Plugin không liệt kê cluster/resource | Cluster URL, CA, token, RBAC, network egress |
-| Object storage | TechDocs publish/read lỗi | Bucket/container, IAM, path, region, endpoint và TLS |
-| Database | Nhiều API chậm/lỗi, pool cạn, query timeout | DNS, connection, credentials, pool, locks và migration |
-| Identity provider | Login/token exchange lỗi | Discovery URL, issuer, client config, callback, clock và scope |
-| Internal API | Một integration plugin lỗi | Service discovery, mTLS/CA, egress policy, auth và API contract |
+| Git provider | Repo fetch/clone fails, webhook or catalog refresh fails | DNS/TLS, token scopes, repo permissions, rate limits |
+| CI/CD | Scaffolder pipeline creation fails or no status returned | API endpoint, service account, project permissions, quotas |
+| Kubernetes API | Plugin lists no clusters/resources | Cluster URL, CA, token, RBAC, network egress |
+| Object storage | TechDocs publish/read fails | Bucket/container, IAM, paths, region, endpoint, and TLS |
+| Database | Broad API slowness/errors, exhausted pools, query timeouts | DNS, connectivity, credentials, pools, locks, and migrations |
+| Identity provider | Login/token exchange fails | Discovery URL, issuer, client config, callbacks, clocks, and scopes |
+| Internal API | One integration plugin fails | Service discovery, mTLS/CA, egress policies, auth, and API contract |
 
-### 10.1. Kiểm tra DNS và TLS từ Pod
+### 10.1. Testing DNS and TLS from a Pod
 
-Nếu có công cụ chẩn đoán được phê duyệt trong image hoặc debug container, kiểm tra hostname và TLS từ môi trường gọi thực tế. Không cài thêm công cụ vào production container chỉ để tiện debug nếu chưa có quy trình.
+If approved diagnostic tools exist in the image or a debug container, test hostnames and TLS from the actual calling environment. Never install ad-hoc tools into production containers solely for convenience without proper procedures.
 
 ~~~bash
-# Ví dụ: kiểm tra phân giải DNS trong một pod đã được phê duyệt
+# Example: check DNS resolution inside an approved pod
 kubectl -n backstage exec deploy/backstage -- getent hosts git.example.internal
 
-# Kiểm tra kết nối HTTPS và thời gian phản hồi; không gửi token trong URL
+# Check HTTPS connectivity and response timing; never pass tokens in URLs
 kubectl -n backstage exec deploy/backstage -- \
   curl -sS -o /dev/null -w 'status=%{http_code} connect=%{time_connect} ttfb=%{time_starttransfer}\\n' \
   https://git.example.internal/api/status
 ~~~
 
-Tên lệnh getent hoặc curl có thể không có trong image. Khi đó dùng ephemeral debug container theo quy trình của cluster hoặc một pod chẩn đoán có cùng NetworkPolicy/DNS path. Đảm bảo pod debug không được cấp quyền rộng hơn workload cần kiểm tra.
+Tools like `getent` or `curl` may be absent from hardened images. In that case, use ephemeral debug containers per cluster procedures or diagnostic pods sharing the exact `NetworkPolicy`/DNS path. Ensure debug pods never receive broader privileges than the target workload.
 
-### 10.2. Phân biệt lỗi xác thực và lỗi mạng
+### 10.2. Separate Authentication Errors from Network Errors
 
-- DNS resolve thất bại: kiểm tra resolver, record, CoreDNS và DNS policy.
-- TCP connect timeout/refused: kiểm tra route, egress, firewall, NetworkPolicy và listener.
-- TLS handshake lỗi: kiểm tra CA, hostname, SNI, certificate chain và thời gian hệ thống.
-- HTTP 401/403: kết nối đã tới dịch vụ; kiểm tra credential, scope và quyền.
-- HTTP 429: kiểm tra quota/rate limit và retry policy.
-- HTTP 5xx: kiểm tra trạng thái dịch vụ ngoài và request ID phía họ nếu có.
+- DNS resolution failure: check resolvers, records, CoreDNS, and DNS policies.
+- TCP connect timeout/refused: check routing, egress, firewalls, `NetworkPolicy`, and listeners.
+- TLS handshake failure: check CA, hostname, SNI, certificate chains, and system clocks.
+- HTTP 401/403: connectivity succeeded; inspect credentials, scopes, and permissions.
+- HTTP 429: check quotas/rate limits and retry policies.
+- HTTP 5xx: check external service status and upstream request IDs if available.
 
-Không retry liên tục một API ngoài đang trả 429/5xx. Dùng exponential backoff có jitter, giới hạn retry và circuit breaker phù hợp để tránh khuếch đại sự cố.
+Never hammer a failing external API returning 429/5xx with tight retries. Apply exponential backoff with jitter, bounded retries, and circuit breakers to avoid amplifying incidents.
 
-## 11. Phân biệt lỗi một chặng với lỗi dây chuyền
+## 11. Separating Single-Hop Failures from Cascading Failures
 
-Lỗi dependency có thể lan thành lỗi portal:
+Dependency degradation can cascade into portal outages:
 
 ~~~mermaid
 flowchart TD
@@ -441,201 +441,201 @@ flowchart TD
     G --> B
 ~~~
 
-Dấu hiệu của lỗi dây chuyền:
+Indicators of cascading failures:
 
-- Latency tăng dần trước khi tỷ lệ lỗi tăng.
-- Số connection đang dùng tăng, pool chạm giới hạn.
-- Request tới nhiều plugin cùng chậm vì dùng chung backend/process.
-- Retry tăng dù tỷ lệ thành công không cải thiện.
-- CPU không cao nhưng request vẫn treo do I/O hoặc pool cạn.
-- Một dependency cụ thể có latency/error tăng trước các dịch vụ còn lại.
+- Latency climbs steadily before error rates spike.
+- Active connections grow until pools saturate.
+- Requests to unrelated plugins slow down due to shared backend/process resources.
+- Retries climb without improving success rates.
+- CPU remains low while requests stall on I/O or exhausted pools.
+- One specific dependency shows latency/error spikes prior to all other services.
 
-Cách xử lý:
+Response steps:
 
-1. Xác định dependency có tín hiệu bất thường đầu tiên.
-2. Ngăn retry không giới hạn và giới hạn concurrency tới dependency đó.
-3. Dùng timeout phù hợp với deadline tổng của request.
-4. Nếu có thể, tắt hoặc chuyển degraded mode cho chức năng phụ thuộc; không làm ảnh hưởng luồng độc lập.
-5. Theo dõi connection pool, queue depth và tỷ lệ request đang chờ.
-6. Chỉ mở lại traffic sau khi dependency ổn định và retry backlog đã giảm.
+1. Identify the first dependency exhibiting anomalies.
+2. Stop unbounded retries and cap concurrency toward that dependency.
+3. Align timeouts with overall request deadlines.
+4. If supported, disable or degrade the dependent feature without hurting independent flows.
+5. Monitor connection pools, queue depth, and waiting request counts.
+6. Restore traffic gradually only after the dependency stabilizes and retry backlogs drain.
 
-Một plugin có thể có circuit breaker hoặc timeout riêng; không giả định Backstage tự cung cấp chính sách này cho mọi plugin. Cần xác minh implementation cụ thể.
+Plugins may define their own circuit breakers or timeouts; never assume Backstage supplies them uniformly across every plugin. Verify specific implementations.
 
-## 12. Quy trình phục hồi có kiểm soát
+## 12. Controlled Recovery Workflow
 
-Phục hồi nên đi từ phạm vi hẹp đến rộng và giữ khả năng quay lại trạng thái trước:
+Recovery should progress from narrowest scope to broadest while preserving rollback options:
 
-### Bước 1 — Chặn tác động đang tăng
+### Step 1 — Contain Escalating Impact
 
-- Dừng promotion/release đang diễn ra nếu có liên quan.
-- Tạm ngưng thao tác scaffolder có side effect hoặc integration đang gây tải.
-- Giảm concurrency/retry tới dependency lỗi nếu có cơ chế cấu hình an toàn.
-- Giữ nguyên dữ liệu và log phục vụ điều tra.
+- Halt ongoing promotions/releases if implicated.
+- Pause side-effect-producing Scaffolder tasks or load-inducing integrations.
+- Reduce concurrency/retries toward failing dependencies via safe configuration mechanisms.
+- Preserve data and logs for investigation.
 
-### Bước 2 — Chọn đúng lớp cần phục hồi
+### Step 2 — Target the Right Recovery Layer
 
-- Lỗi DNS/TLS/Ingress: sửa record, certificate reference hoặc route đã xác định.
-- Lỗi config backend/plugin: khôi phục revision cấu hình đã biết là tốt.
-- Lỗi identity: sửa callback/issuer/scope hoặc mapping đã xác định.
-- Lỗi API ngoài: phối hợp owner dependency, dùng degraded mode nếu đã thiết kế.
-- Lỗi code/release: rollback đúng workload về artifact đã biết là tốt, sau khi kiểm tra migration và tương thích dữ liệu.
+- DNS/TLS/Ingress fault: fix identified records, certificate references, or routes.
+- Backend/plugin config fault: restore the last known-good config revision.
+- Identity fault: fix identified callbacks/issuers/scopes or mappings.
+- External API fault: coordinate with dependency owners, activate degraded mode if supported.
+- Code/release fault: roll back the exact workload to a known-good artifact after verifying migration and data compatibility.
 
-### Bước 3 — Thay đổi nhỏ, có thể quan sát
+### Step 3 — Small, Observable Changes
 
-Trước khi thay đổi, ghi lại giá trị cũ và revision. Thực hiện một thay đổi mỗi lần nếu có thể, ghi timestamp và kiểm tra tín hiệu sau thay đổi. Tránh thay đồng thời Ingress, auth, plugin config và backend image vì sẽ không biết yếu tố nào giải quyết hoặc làm nặng sự cố.
+Before modifying anything, record old values and revisions. Make one change at a time wherever possible, log timestamps, and verify signals afterward. Avoid changing Ingress, auth, plugin config, and backend images together, as doing so hides which edit helped or worsened the outage.
 
-### Bước 4 — Xác minh đường đi đầy đủ
+### Step 4 — Verify the Full Path
 
-- Request qua URL công khai có status và latency đúng.
-- Login và sign-in callback hoàn tất.
-- Catalog API trả dữ liệu hợp lệ và entity mong đợi được cập nhật.
-- TechDocs có thể đọc một tài liệu đại diện.
-- Scaffolder chạy một task kiểm thử không tạo tài nguyên ngoài ý muốn.
-- Plugin tích hợp gọi được dependency đã phục hồi.
-- Log không còn exception liên quan và metric trở về ngưỡng chấp nhận.
+- Public URL requests return right status codes and latencies.
+- Sign-in and callbacks complete.
+- Catalog API returns valid data and expected entities update.
+- TechDocs reads a representative document.
+- Scaffolder runs a test task without creating unintended resources.
+- Integration plugins call the recovered dependency cleanly.
+- Logs show no related exceptions and metrics return to acceptable thresholds.
 
-### Bước 5 — Mở lại hoạt động theo phạm vi
+### Step 5 — Scoped Reopening
 
-Nếu có thể, mở trước cho operator/nhóm kiểm thử, sau đó cho nhóm nhỏ rồi toàn bộ người dùng. Theo dõi error rate, latency, queue/pool, dependency quota và business outcome. Đừng xóa bản ghi lỗi hoặc cache có giá trị điều tra trước khi xác nhận phục hồi.
+Where possible, reopen first to operators/testers, then small user groups, then everyone. Monitor error rates, latency, queues/pools, dependency quotas, and business outcomes. Never delete error logs or useful diagnostic caches prior to confirming recovery.
 
-## 13. Khi nào nên restart, rollback hoặc chờ dependency?
+## 13. When to Restart, Roll Back, or Wait for Dependencies?
 
-| Hành động | Chỉ cân nhắc khi | Rủi ro cần đánh giá |
+| Action | Consider Only When | Risks to Assess |
 |---|---|---|
-| Restart Pod | Có bằng chứng process bị treo/leak hoặc config chỉ được nạp lúc startup và revision mới đã xác minh | Mất trạng thái tạm, restart storm, gián đoạn request đang chạy |
-| Scale backend | Đã xác định thiếu capacity và dependency phía sau còn đủ khả năng chịu tải | Tăng tải lên database/API ngoài, làm cạn pool hoặc quota nhanh hơn |
-| Rollback image | Lỗi gắn với release và artifact trước còn tương thích config/schema/data | Rollback code không tự rollback database, event hoặc side effect |
-| Rollback config | Revision mới gây lỗi và revision cũ còn hợp lệ với image hiện tại | Config cũ có thể không tương thích image mới |
-| Tắt plugin/feature | Có cơ chế disable/degraded mode được hỗ trợ và hiểu rõ phụ thuộc | Người dùng mất chức năng, route hoặc API liên quan có thể tiếp tục lỗi |
-| Chờ dependency phục hồi | Dịch vụ ngoài đang incident và không có fallback an toàn | Cần truyền thông tác động và ngăn retry gây quá tải |
-| Xóa cache | Đã xác định cache key/path cụ thể gây lỗi và có cách tái tạo | Cache miss storm, tăng tải hệ thống ngoài |
+| Restart Pod | Evidence shows hung/leaked processes, or config loads strictly at startup with a verified revision | Loses transient state, restart storms, drops in-flight requests |
+| Scale backend | Confirmed capacity shortage and downstream dependencies have headroom | Multiplies DB/API load, exhausts pools or quotas faster |
+| Roll back image | Fault ties to release and prior artifact remains config/schema/data-compatible | Code rollback does not undo database changes, events, or side effects |
+| Roll back config | New revision breaks behavior and old revision stays valid for running image | Old config may be incompatible with new image |
+| Disable plugin/feature | Supported disable/degraded mode exists and dependencies are understood | Users lose features; dependent routes/APIs may continue failing |
+| Wait on dependency | External service is in active outage with no safe fallback | Communicate impact and throttle retries to avoid overload |
+| Purge cache | Specific corrupted cache keys/paths identified with safe regeneration | Cache miss storms, external system load spikes |
 
-**Không dùng restart như một bước chẩn đoán mặc định.** Restart có thể làm mất dấu hiệu process, reset connection pool tạm thời rồi gây bùng tải trở lại. Nếu cần restart, lưu log/event trước, giới hạn theo từng Pod và quan sát từng bước.
+**Never use restarts as a default diagnostic step.** Restarts erase process clues, temporarily reset pools, and often trigger recurring spikes. If a restart is warranted, preserve logs/events first, roll one Pod at a time, and observe each step.
 
-Rollback cũng cần xem xét dữ liệu. Ví dụ, phiên bản plugin mới đã ghi entity annotation hoặc tạo tài nguyên qua Scaffolder; đưa image cũ trở lại không tự xóa những thay đổi đó. Với database migration, ưu tiên migration tương thích và kế hoạch roll-forward/restore riêng thay vì giả định đổi image là đủ.
+Rollbacks also require data scrutiny. For instance, if a new plugin version wrote entity annotations or Scaffolder created external resources, reverting the image does not undo those changes. For database migrations, favor backward-compatible schemas and explicit roll-forward/restore plans instead of assuming image swaps suffice.
 
-## 14. Các kịch bản thực hành khoanh vùng
+## 14. Practice Scenarios for Isolation
 
-### Kịch bản A — Portal mở được nhưng API plugin trả 502
+### Scenario A — Portal Opens, Plugin API Returns 502
 
-**Triệu chứng:** frontend tải bình thường, trang Catalog hiển thị lỗi; Network tab cho thấy request /api/catalog/... trả 502.
+**Symptom:** Frontend loads normally, Catalog page shows errors; Network tab shows `/api/catalog/...` returning 502.
 
-**Cách làm:**
+**Approach:**
 
-1. Ghi URL, method, request ID và thời gian lỗi.
-2. Kiểm tra access log Ingress: upstream Service/port nào được chọn?
-3. Kiểm tra Service, selector, EndpointSlice và Pod readiness.
-4. Port-forward Service để thử request nội bộ.
-5. Nếu nội bộ thành công, tập trung Ingress rewrite, upstream protocol và forwarded headers.
-6. Nếu nội bộ cũng thất bại, kiểm tra backend log, process và dependency catalog/database.
-7. Sau khi sửa, xác minh cả API và giao diện Catalog.
+1. Record URL, method, request ID, and error time.
+2. Check Ingress access logs: which upstream Service/port was selected?
+3. Check Service, selectors, EndpointSlice, and Pod readiness.
+4. Port-forward the Service to test internal requests.
+5. If internal calls pass, focus on Ingress rewrites, upstream protocols, and forwarded headers.
+6. If internal calls also fail, check backend logs, processes, and catalog/database dependencies.
+7. After fixing, verify both API and Catalog UI.
 
-**Kết quả cần có:** xác định được chặng đầu tiên gây 502 và bằng chứng request hoạt động trở lại.
+**Expected result:** identify the first failing hop causing 502 and prove requests recover.
 
-### Kịch bản B — Đăng nhập thành công nhưng user bị 403 khi tạo component
+### Scenario B — Login Succeeds, User Gets 403 Creating a Component
 
-**Triệu chứng:** user thấy portal và đọc một số trang được, nhưng thao tác tạo component bị từ chối.
+**Symptom:** User views portal and reads several pages, yet creating a component is denied.
 
-**Cách làm:**
+**Approach:**
 
-1. Xác nhận sign-in hoàn tất; ghi principal/identity đã redacted.
-2. Xác định API cụ thể trả 403 và plugin/action liên quan.
-3. Kiểm tra permission decision, role/group membership và mapping identity tới Catalog.
-4. Kiểm tra quyền của user trên action/resource, không chỉ quyền hiển thị trang.
-5. So sánh với tài khoản có vai trò hợp lệ trong môi trường tương đương.
-6. Sửa đúng group/policy sau khi xác minh nguồn dữ liệu và quy trình phê duyệt.
-7. Thử lại bằng user đại diện và xác nhận user không có quyền vẫn bị từ chối.
+1. Confirm sign-in completed; record redacted principal/identity.
+2. Pinpoint exact API returning 403 and involved plugin/action.
+3. Inspect permission decisions, role/group memberships, and identity-to-Catalog mapping.
+4. Check user permissions on the action/resource, not just page visibility.
+5. Compare against an authorized role account in an equivalent environment.
+6. Fix the exact group/policy after verifying data sources and approvals.
+7. Retest with a representative user and confirm unauthorized users stay denied.
 
-**Kết quả cần có:** phân biệt được lỗi authentication và authorization, chứng minh quyền được cấp đúng phạm vi.
+**Expected result:** separate authentication from authorization and prove least-privilege scoping.
 
-### Kịch bản C — Entity không được cập nhật sau khi đổi repository
+### Scenario C — Entity Fails to Update After Repository Change
 
-**Triệu chứng:** Catalog vẫn hiển thị metadata cũ sau khi repository đã cập nhật catalog-info.yaml.
+**Symptom:** Catalog displays stale metadata after `catalog-info.yaml` updated in the repository.
 
-**Cách làm:**
+**Approach:**
 
-1. Kiểm tra location/provider đang trỏ đúng repository, branch và path không.
-2. Kiểm tra backend có truy cập Git provider bằng credential hiện tại không.
-3. Kiểm tra refresh/processing log và lỗi parse/validation.
-4. Kiểm tra entity ref và metadata identity có thay đổi ngoài dự kiến không.
-5. Xác nhận refresh thành công và entity được xử lý lại.
-6. Nếu Git provider rate limit hoặc unavailable, giữ snapshot hiện tại và phối hợp owner dependency.
+1. Verify location/provider points to the right repository, branch, and path.
+2. Verify backend reaches the Git provider with current credentials.
+3. Inspect refresh/processing logs and parse/validation errors.
+4. Verify entity ref and identity metadata did not shift unexpectedly.
+5. Confirm refresh passes and entity reprocesses.
+6. If Git provider rate-limits or is down, preserve the current snapshot and coordinate with dependency owners.
 
-**Kết quả cần có:** chỉ ra được lỗi nguồn, quyền truy cập, refresh hay validation; xác nhận entity mới được ingest.
+**Expected result:** pinpoint source, access, refresh, or validation error; confirm updated entity ingests cleanly.
 
-### Kịch bản D — Scaffolder báo thất bại nhưng repository đã được tạo
+### Scenario D — Scaffolder Reports Failure, Yet Repository Exists
 
-**Triệu chứng:** task thất bại ở step cuối, nhưng repository đã xuất hiện trong SCM.
+**Symptom:** Task fails at the final step, yet the repository already appears in SCM.
 
-**Cách làm:**
+**Approach:**
 
-1. Ghi task ID và log từng step.
-2. Xác định step tạo repository đã hoàn tất hay chưa.
-3. Kiểm tra CI pipeline, webhook và tài nguyên ngoài đã được tạo.
-4. Không chạy lại toàn bộ task trước khi xác định step có idempotent không.
-5. Dùng task recovery hoặc thực hiện bước tiếp theo theo runbook đã phê duyệt.
-6. Xác minh repository, branch, permission và pipeline ở SCM/CI.
+1. Capture task ID and step-by-step logs.
+2. Verify whether the repository-creation step completed.
+3. Check CI pipelines, webhooks, and created external resources.
+4. Never rerun the entire task until confirming step idempotency.
+5. Use task recovery or run remaining steps per approved runbook.
+6. Verify repository, branches, permissions, and pipeline in SCM/CI.
 
-**Kết quả cần có:** không tạo repository/pipeline trùng; trạng thái task và tài nguyên ngoài được đối chiếu.
+**Expected result:** zero duplicate repositories/pipelines; task state reconciled with external resources.
 
-### Kịch bản E — TechDocs trả 404 sau khi build thành công
+### Scenario E — TechDocs Returns 404 After Successful Build
 
-**Triệu chứng:** build log báo thành công nhưng portal không hiển thị tài liệu.
+**Symptom:** Build logs report success, yet the portal fails to display docs.
 
-**Cách làm:**
+**Approach:**
 
-1. Xác minh entity và TechDocs metadata/annotation.
-2. Kiểm tra publisher đã ghi output vào đúng storage path chưa.
-3. Kiểm tra backend đọc được object bằng identity hiện tại không.
-4. Kiểm tra URL public, path prefix, proxy rewrite và cache.
-5. So sánh một tài liệu đã biết hoạt động với tài liệu lỗi.
-6. Chỉ invalidate đúng path/cache nếu có bằng chứng cache sai.
+1. Verify entity and TechDocs metadata/annotations.
+2. Check whether the publisher wrote outputs to the right storage path.
+3. Check whether the backend can read objects using its active identity.
+4. Check public URLs, path prefixes, proxy rewrites, and caches.
+5. Compare a known-working doc against the failing doc.
+6. Invalidate only specific paths/caches when cache staleness is proven.
 
-**Kết quả cần có:** xác định được lỗi ở publish, storage permission, backend read hay route/cache.
+**Expected result:** pinpoint fault in publish, storage permissions, backend read, or routing/caching.
 
-## 15. Thiết kế dashboard và cảnh báo để rút ngắn thời gian chẩn đoán
+## 15. Designing Dashboards and Alerts to Shorten Diagnosis
 
-Một dashboard hữu ích nên chia tín hiệu theo tầng thay vì chỉ hiển thị CPU/memory của backend.
+Useful dashboards break down signals by layer rather than plotting only backend CPU/memory.
 
-| Tầng | Tín hiệu nên theo dõi |
+| Layer | Signals to Monitor |
 |---|---|
-| Edge/Ingress | Request rate, status theo upstream, upstream latency, TLS expiry, 4xx/5xx |
-| Backend | Request rate, error rate, latency p50/p95/p99, restart, saturation |
-| Plugin | Error/latency theo route hoặc plugin, task failure, catalog processing errors |
-| Identity | Login success/failure, token exchange error, callback mismatch |
-| Catalog | Entity processing status, refresh age, provider error, entity count trend |
-| TechDocs | Build success/failure, publish success, storage read error, document fetch latency |
-| Scaffolder | Task queue age, step failure, task duration, external action error |
-| Dependency | DNS/TLS/connectivity, API latency, 429/5xx, quota, database pool/locks |
+| Edge/Ingress | Request rate, status by upstream, upstream latency, TLS expiry, 4xx/5xx |
+| Backend | Request rate, error rate, p50/p95/p99 latency, restarts, saturation |
+| Plugin | Errors/latency per route or plugin, task failures, catalog processing errors |
+| Identity | Sign-in success/failure, token exchange errors, callback mismatches |
+| Catalog | Entity processing statuses, refresh age, provider errors, entity count trends |
+| TechDocs | Build success/failure, publish success, storage read errors, document fetch latency |
+| Scaffolder | Task queue age, step failures, task duration, external action errors |
+| Dependency | DNS/TLS/connectivity, API latency, 429/5xx, quotas, database pools/locks |
 
-Nên dùng các chiều có cardinality phù hợp: environment, service, plugin, route template, status class, release và dependency. Không dùng user ID, token, repository secret hoặc URL chứa thông tin nhạy cảm làm metric label.
+Choose dimensions with controlled cardinality: environment, service, plugin, route template, status class, release, and dependency. Never put user IDs, tokens, repository secrets, or sensitive URLs into metric labels.
 
-### 15.1. Correlation và distributed tracing
+### 15.1. Correlation and Distributed Tracing
 
-Nếu hệ thống có OpenTelemetry hoặc tracing tương đương, truyền trace context qua Ingress, backend và client gọi dependency. Trace giúp trả lời:
+If OpenTelemetry or equivalent tracing is deployed, propagate trace context across Ingress, backend, and dependency clients. Traces answer:
 
-- Request dành bao lâu ở mỗi span?
-- Span nào gọi hệ thống ngoài?
-- Lỗi phát sinh trong Backstage hay được trả từ dependency?
-- Retry có làm một request thực hiện nhiều lần không?
+- How long did the request spend in each span?
+- Which spans called external systems?
+- Did errors originate inside Backstage or return from dependencies?
+- Did retries fire one request multiple times?
 
-Nếu dependency không truyền trace context, vẫn ghi request ID và thời gian gọi/nhận ở backend. Không giả định một trace đầy đủ nếu hệ thống ngoài không hỗ trợ instrumentation.
+Even if dependencies drop trace context, log request IDs and backend call/receive timestamps. Never assume external systems share end-to-end traces automatically.
 
-### 15.2. SLO và cảnh báo
+### 15.2. SLOs and Alerting
 
-Chọn SLI theo hành vi người dùng, ví dụ tỷ lệ API Catalog thành công, thời gian tải trang TechDocs hoặc tỷ lệ Scaffolder task hoàn thành. Đặt ngưỡng theo SLO của tổ chức và baseline thực tế; không sao chép một con số chung cho mọi plugin.
+Pick user-centric SLIs, such as Catalog API success rate, TechDocs page load latency, or Scaffolder task completion rate. Derive thresholds from organizational SLOs and measured baselines rather than copying one arbitrary threshold across every plugin.
 
-Cảnh báo nên phân biệt:
+Alerts should distinguish:
 
-- Portal không truy cập được.
-- Backend có thể truy cập nhưng một plugin suy giảm.
-- Dependency chậm nhưng backend còn phục vụ bằng degraded mode.
-- Lỗi chỉ ảnh hưởng một identity group hoặc một region.
-- Task đã tạo side effect nhưng chưa hoàn tất.
+- Portal completely unreachable.
+- Backend reachable while one plugin degrades.
+- Dependency slow while backend serves degraded mode.
+- Failure isolated to one identity group or region.
+- Tasks with committed side effects stuck incomplete.
 
-## 16. Mẫu ghi nhận incident
+## 16. Incident Handoff Record Template
 
-Dùng mẫu sau để bàn giao giữa người trực và nhóm phụ trách:
+Use this template for handoffs between on-call engineers and owning teams:
 
 ~~~text
 Incident ID:
@@ -662,90 +662,90 @@ Data / side effects to reconcile:
 Remaining risk / owner / next update:
 ~~~
 
-Phân biệt rõ **fact**, **hypothesis** và **action**. Ví dụ: “EndpointSlice không có endpoint Ready” là fact; “readiness probe sai path” là hypothesis cho tới khi log/probe xác nhận; “khôi phục revision cấu hình trước” là action đã thực hiện. Cách ghi này giúp nhóm khác tiếp tục điều tra mà không nhầm giả thuyết với kết luận.
+Separate **facts**, **hypotheses**, and **actions**. For example: "EndpointSlice has zero Ready endpoints" is a fact; "readiness probe path is wrong" remains a hypothesis until verified by logs/probes; "rolled back to prior config revision" is an executed action. Clear separation helps incoming responders continue without confusing guesses for proven conclusions.
 
-## 17. Lỗi thường gặp khi troubleshooting
+## 17. Common Troubleshooting Mistakes
 
-| Cách làm chưa tốt | Vì sao nguy hiểm | Cách làm tốt hơn |
+| Poor Practice | Why It Is Risky | Better Practice |
 |---|---|---|
-| Restart tất cả Pod ngay | Mất bằng chứng, có thể gây restart storm | Thu log/events, xác định process hoặc config lỗi rồi thao tác có phạm vi |
-| Chỉ kiểm tra trang chủ | Trang chủ khỏe không chứng minh plugin API khỏe | Kiểm tra API và workflow đại diện từng plugin |
-| Dùng laptop để kết luận API ngoài hoạt động | Network và identity khác với Pod backend | Kiểm tra từ đúng runtime/network/identity |
-| Mở CORS wildcard hoặc tắt TLS verification | Mở rộng bề mặt tấn công | Sửa origin, certificate chain và trust đúng |
-| Cấp quyền admin để xử lý 403 | Che lỗi mapping và vi phạm least privilege | Kiểm tra principal, group, policy và resource |
-| Retry Scaffolder task ngay | Có thể tạo repository hoặc pipeline trùng | Xác minh side effect và trạng thái từng step |
-| Xóa cache/bucket dùng chung | Có thể gây cache miss storm hoặc mất dữ liệu | Xác định path/entry cụ thể và cách khôi phục |
-| Tăng timeout ở mọi tầng | Giữ connection lâu hơn và làm cạn pool | Đo latency từng hop, đặt deadline và retry hợp lý |
-| Tắt permission/plugin không có kế hoạch | Có thể làm hỏng chức năng phụ thuộc hoặc mở quyền sai | Kiểm tra dependency và cơ chế degraded mode được hỗ trợ |
-| Đóng incident khi trang chủ tải được | Workflow quan trọng có thể vẫn hỏng | Chạy kiểm tra end-to-end cho các năng lực bị ảnh hưởng |
+| Restarting all Pods right away | Erases evidence, risks restart storms | Gather logs/events, isolate faulty process or config, then act narrowly |
+| Checking only the homepage | Healthy homepage does not prove plugin APIs work | Test APIs and representative workflows per plugin |
+| Testing external APIs from a laptop | Network and identity differ from backend Pods | Test from exact runtime/network/identity |
+| Opening CORS wildcards or disabling TLS checks | Expands attack surface | Fix origins, certificate chains, and trust properly |
+| Granting admin to fix 403 | Masks mapping bugs, breaks least privilege | Inspect principal, groups, policies, and resources |
+| Retrying Scaffolder tasks blindly | Creates duplicate repositories or pipelines | Verify side effects and step statuses first |
+| Wiping shared caches/buckets | Triggers cache-miss storms or data loss | Target specific paths/entries with recovery plans |
+| Raising timeouts at every layer | Holds connections longer and drains pools | Measure per-hop latency, set bounded deadlines and retries |
+| Disabling permissions/plugins ad hoc | Breaks dependent features or widens access | Assess dependencies and supported degraded modes |
+| Closing incidents once homepage loads | Critical workflows may still be broken | Run end-to-end checks on all affected capabilities |
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive Practice Exercise
 
-**Bối cảnh:** một Backstage portal chạy trên Kubernetes. Người dùng báo Catalog thỉnh thoảng trả 502; TechDocs tải chậm; một số Scaffolder task thất bại khi tạo repository. Portal frontend vẫn mở được và một số người dùng vẫn đăng nhập bình thường.
+**Context:** A Backstage portal runs on Kubernetes. Users report Catalog occasionally returns 502; TechDocs loads slowly; some Scaffolder tasks fail during repository creation. The portal frontend still loads and some users sign in normally.
 
-### Phần A — Lập bản đồ request
+### Part A — Map the Request Path
 
-1. Vẽ đường đi từ browser tới Ingress, backend Service, backend process, plugin và dependency.
-2. Liệt kê URL/API tương ứng với Catalog, TechDocs và Scaffolder trong môi trường lab.
-3. Ghi namespace, Deployment, Service, Ingress và EndpointSlice liên quan.
-4. Xác định identity provider, Git provider và storage mà các plugin sử dụng.
+1. Diagram paths from browser to Ingress, backend Service, backend process, plugins, and dependencies.
+2. List URLs/APIs for Catalog, TechDocs, and Scaffolder in the lab environment.
+3. Record involved namespaces, Deployments, Services, Ingresses, and EndpointSlices.
+4. Identify the identity provider, Git provider, and storage used by plugins.
 
-### Phần B — Thu thập bằng chứng
+### Part B — Collect Evidence
 
-1. Dùng Browser Network ghi status, timing và request ID của từng thao tác lỗi.
-2. Thu access/error log Ingress và backend trong cùng cửa sổ thời gian.
-3. Kiểm tra Pod readiness, restart, Service selector, EndpointSlice và events.
-4. Kiểm tra dependency latency, DNS/TLS, credential scope và rate limit.
-5. Tách fact khỏi hypothesis trong incident note.
+1. Use Browser Network to record statuses, timings, and request IDs for each failing operation.
+2. Gather Ingress and backend access/error logs within the same time window.
+3. Check Pod readiness, restarts, Service selectors, EndpointSlices, and events.
+4. Check dependency latencies, DNS/TLS, credential scopes, and rate limits.
+5. Separate facts from hypotheses in incident notes.
 
-### Phần C — Cô lập từng lỗi
+### Part C — Isolate Each Failure
 
-1. So sánh request Catalog qua URL công khai và backend nội bộ.
-2. Xác định 502 phát sinh trước backend hay trong backend/plugin.
-3. Với TechDocs, kiểm tra riêng build, publish, storage read và route.
-4. Với Scaffolder, xác định step cuối đã tạo side effect nào trước khi thất bại.
-5. Chỉ ra dependency chung nào có thể gây lỗi dây chuyền.
+1. Compare Catalog requests via public URL vs. internal backend.
+2. Determine whether 502s occur before the backend or inside backend/plugins.
+3. For TechDocs, inspect build, publish, storage reads, and routing separately.
+4. For Scaffolder, identify which side effects completed prior to task failure.
+5. Pinpoint any shared dependency triggering cascading failures.
 
-### Phần D — Phục hồi và xác minh
+### Part D — Recover and Verify
 
-1. Chọn một thay đổi nhỏ có bằng chứng hỗ trợ.
-2. Ghi revision trước/sau và timestamp.
-3. Kiểm tra lại API, trang và workflow đại diện.
-4. Xác minh không tạo repository/task trùng và không mất entity/docs.
-5. Theo dõi error rate, latency và dependency quota sau phục hồi.
-6. Ghi rủi ro còn lại, owner và việc cần theo dõi.
+1. Apply one small, evidence-backed fix.
+2. Record before/after revisions and timestamps.
+3. Re-test APIs, pages, and representative workflows.
+4. Verify zero duplicate repositories/tasks and zero lost entities/docs.
+5. Monitor error rates, latency, and dependency quotas post-recovery.
+6. Record residual risks, owners, and follow-up actions.
 
-### Phiếu kết quả
+### Deliverable Sheet
 
-| Hạng mục | Bằng chứng cần nộp |
+| Item | Evidence to Submit |
 |---|---|
-| Request path | Sơ đồ các hop và tên thành phần thực tế |
-| Phạm vi | User/team/plugin/region bị ảnh hưởng |
-| First failing hop | Chặng đầu tiên có bằng chứng bất thường |
+| Request path | Diagram of hops and actual component names |
+| Scope | Affected users/teams/plugins/regions |
+| First failing hop | First hop showing anomalous evidence |
 | HTTP/network | Status, timing, DNS/TLS/connectivity |
-| Kubernetes | Pod, Service, EndpointSlice, Ingress và events |
-| Backstage | Backend/plugin logs và request correlation |
-| External dependency | Git/CI/storage/identity/API status và credential scope |
-| Root cause | Fact hỗ trợ kết luận và loại trừ giả thuyết khác |
-| Recovery | Hành động, revision, người thực hiện và timestamp |
-| Verification | API + workflow đầu cuối sau phục hồi |
-| Residual risk | Side effect/dữ liệu cần đối soát, owner và thời hạn |
+| Kubernetes | Pod, Service, EndpointSlice, Ingress, and events |
+| Backstage | Backend/plugin logs and request correlation |
+| External dependency | Git/CI/storage/identity/API status and credential scope |
+| Root cause | Facts supporting conclusion and ruling out alternatives |
+| Recovery | Action, revision, operator, and timestamp |
+| Verification | End-to-end API + workflow checks post-recovery |
+| Residual risk | Side effects/data to reconcile, owner, and due date |
 
-## 19. Tiêu chí hoàn thành
+## 19. Completion Criteria
 
-Người học hoàn thành bài khi có thể chứng minh:
+Learners complete the lesson when they demonstrate:
 
-- Phân biệt được lỗi frontend, edge, Ingress, Service, backend, plugin, identity và hệ thống ngoài.
-- Dùng request ID, HTTP status, timing, log, metric và events để khoanh vùng một request.
-- Kiểm tra được đường công khai và đường nội bộ để xác định lỗi ở proxy hay backend.
-- Chẩn đoán được tối thiểu các tình huống Catalog ingestion, TechDocs storage/publish và Scaffolder side effect.
-- Phân biệt authentication với authorization và không khắc phục 403 bằng cách mở quyền quá rộng.
-- Kiểm tra dependency từ đúng network và identity của workload.
-- Chọn được hành động phục hồi có phạm vi, giữ bằng chứng và xác minh sau thay đổi.
-- Bàn giao incident note có fact, hypothesis, recovery revision và rủi ro còn lại.
+- Distinguishing frontend, edge, Ingress, Service, backend, plugin, identity, and external system failures.
+- Using request IDs, HTTP status codes, timings, logs, metrics, and events to isolate requests.
+- Comparing public vs. internal paths to isolate proxy vs. backend faults.
+- Diagnosing Catalog ingestion, TechDocs storage/publish, and Scaffolder side-effect scenarios.
+- Separating authentication from authorization without fixing 403s via overly broad privileges.
+- Testing dependencies from the workload's exact network and identity.
+- Executing scoped recovery actions, preserving evidence, and verifying post-change behavior.
+- Handing off incident notes with facts, hypotheses, recovery revisions, and residual risks.
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-Troubleshooting Backstage hiệu quả bắt đầu từ đường đi của request và bằng chứng tại từng chặng. Frontend tải được không có nghĩa backend/plugin khỏe; backend khỏe không có nghĩa Git, CI, Kubernetes API, identity provider hay object storage truy cập được. Hãy tách lỗi theo phạm vi người dùng và plugin, đối chiếu browser–Ingress–backend–dependency, rồi phục hồi đúng thành phần.
+Effective Backstage troubleshooting begins with the request path and per-hop evidence. A loading frontend does not mean backend/plugins are healthy; a healthy backend does not mean Git, CI, Kubernetes API, identity providers, or object storage are reachable. Isolate faults by user and plugin scope, reconcile browser–Ingress–backend–dependency signals, and recover the exact failing component.
 
-Đặc biệt, hãy giữ lại bằng chứng trước restart/rollback, kiểm tra side effect trước khi retry Scaffolder task, bảo vệ token và dữ liệu nhạy cảm, và xác minh workflow đầu cuối sau khi phục hồi. Portal chỉ thực sự trở lại bình thường khi các thao tác mà lập trình viên cần dùng hoạt động ổn định, quyền vẫn đúng và dữ liệu được bảo toàn.
+Above all, preserve evidence before restarting/rolling back, verify side effects before retrying Scaffolder tasks, protect tokens and sensitive data, and run end-to-end workflow checks after recovery. The portal is truly restored only when developer workflows function reliably, permissions hold accurately, and data remains intact.

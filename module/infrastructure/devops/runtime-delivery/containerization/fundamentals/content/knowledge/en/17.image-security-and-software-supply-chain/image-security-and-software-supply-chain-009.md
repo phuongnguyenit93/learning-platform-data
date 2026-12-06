@@ -1,29 +1,29 @@
-# Provenance và mối liên hệ giữa mã nguồn, quy trình build với artifact
+# Provenance and Linking Source Code, Build Processes, and Artifacts
 
-Trong chương **An toàn image và nền tảng chuỗi cung ứng phần mềm**, bài học này giải thích provenance: bằng chứng mô tả một artifact được tạo ra từ mã nguồn nào, bằng quy trình build nào, trên builder nào và với những dependency nào. Provenance giúp nhóm phát triển và vận hành lần theo mối liên hệ từ commit đến image được triển khai, kiểm tra nguồn gốc artifact và phát hiện những thay đổi không được phê duyệt trong chuỗi cung ứng.
+In the **Image Security and Software Supply Chain Fundamentals** chapter, this lesson explains provenance: verifiable evidence describing which source code produced an artifact, through which build process, on which builder, and with which dependencies. Provenance enables engineering and operations teams to trace from commit to deployed image, verify artifact origins, and detect unauthorized changes across the supply chain.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Trong quy trình container, image digest xác định artifact; provenance mô tả cách artifact được tạo; chữ ký và chính sách xác minh giúp quyết định artifact có đáng tin để triển khai hay không.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and distinguish containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. In container workflows, an image digest identifies the artifact; provenance describes how the artifact was created; signatures and verification policies determine whether the artifact is trustworthy enough to deploy.
 
-## 1. Provenance là gì?
+## 1. What Is Provenance?
 
-Provenance là thông tin có thể kiểm chứng về nguồn gốc và quá trình tạo ra một sản phẩm. Với software artifact, provenance thường mô tả:
+Provenance is verifiable information about the origin and creation process of a product. For software artifacts, provenance typically describes:
 
-- Mã nguồn hoặc repository đã cung cấp đầu vào.
-- Revision, commit hoặc source tree được dùng để build.
-- Build definition, chẳng hạn Dockerfile, build script và pipeline workflow.
-- Builder và danh tính của hệ thống thực hiện build.
-- Tham số build, nền tảng và môi trường liên quan.
-- Dependency hoặc vật liệu đầu vào đã được resolve.
-- Artifact đầu ra, thường được nhận diện bằng cryptographic digest.
-- Thời điểm và định danh lần chạy build.
+- The source code or repository supplying the inputs.
+- The revision, commit, or source tree used to build.
+- The build definition, such as Dockerfile, build scripts, and pipeline workflows.
+- The builder and identity of the system executing the build.
+- Build parameters, target platforms, and relevant environment details.
+- Resolved dependencies or input materials.
+- The output artifact, usually identified by cryptographic digest.
+- Timestamp and identifier of the build invocation.
 
-Với container image, provenance trả lời câu hỏi: **Image digest đang được triển khai được tạo ra từ source revision nào, bởi pipeline nào, với build definition và dependency nào?**
+For container images, provenance answers: **Which source revision, which pipeline, which build definition, and which dependencies produced the image digest being deployed?**
 
-Một tag như `orders-api:1.4.2` chỉ là tên tham chiếu có thể được di chuyển sang image khác. Digest như `sha256:...` nhận diện nội dung artifact. Provenance nên gắn với digest cụ thể để người xác minh biết bằng chứng đang nói về image nào.
+A tag like `orders-api:1.4.2` is merely a reference label that can be moved to another image. A digest like `sha256:...` identifies artifact content. Provenance should be bound to a specific digest so verifiers know exactly which image the evidence describes.
 
-## 2. Chuỗi liên kết từ source đến artifact
+## 2. The Chain Linking Source to Artifact
 
-Một chuỗi build có thể được biểu diễn như sau:
+A build chain can be represented as follows:
 
 ```mermaid
 flowchart LR
@@ -39,47 +39,47 @@ flowchart LR
     SIGN --> DEPLOY[Deploy exact digest]
 ```
 
-Để liên kết có ý nghĩa, mỗi thành phần cần được nhận diện đủ rõ:
+For the link to be meaningful, each component must be clearly identified:
 
-1. **Source:** repository URI và revision bất biến, ví dụ commit ID.
-2. **Build definition:** Dockerfile, workflow và các script quyết định cách tạo artifact.
-3. **Build invocation:** lệnh hoặc pipeline run cùng tham số đã dùng.
-4. **Builder:** hệ thống thực hiện build và danh tính mà verifier có thể tin cậy.
-5. **Materials/dependencies:** base image, package, source archive và các đầu vào đã resolve.
-6. **Artifact:** image manifest hoặc image index được xác định bằng digest.
-7. **Attestation:** bản ghi có cấu trúc liên kết artifact với các đầu vào và quy trình.
+1. **Source:** repository URI and immutable revision, e.g., commit ID.
+2. **Build definition:** Dockerfile, workflows, and scripts governing how the artifact is built.
+3. **Build invocation:** the specific command or pipeline run and its parameters.
+4. **Builder:** the system performing the build and an identity verifiable by consumers.
+5. **Materials/dependencies:** base images, packages, source archives, and resolved inputs.
+6. **Artifact:** image manifest or image index identified by digest.
+7. **Attestation:** structured record linking the artifact to those inputs and processes.
 
-Nếu thiếu một mắt xích, người vận hành có thể biết image đến từ registry nào nhưng không xác định được commit, workflow hoặc builder đã tạo nó.
+If any link is missing, operators may know which registry holds an image without knowing which commit, workflow, or builder produced it.
 
-## 3. Phân biệt tag, image ID và digest
+## 3. Distinguishing Tags, Image IDs, and Digests
 
-Provenance phải trỏ đến đúng artifact. Vì vậy cần phân biệt các định danh:
+Provenance must point to the exact artifact. Distinguish these identifiers:
 
-| Định danh | Ý nghĩa | Có phù hợp làm định danh triển khai bất biến? |
+| Identifier | Meaning | Suitable as Immutable Deployment ID? |
 |---|---|---|
-| Image tag | Tên dễ đọc như `1.4.2`, `stable`, `latest` | Không; tag có thể được cập nhật để trỏ sang image khác |
-| Docker image ID | Thường là digest của image configuration object trong local image store | Không nên dùng thay cho registry manifest digest trong policy phân phối |
-| OCI manifest digest | Digest của manifest mô tả config và layer descriptors cho một image/platform | Có |
-| OCI index/manifest-list digest | Digest của index trỏ đến nhiều manifest theo platform | Có; thường dùng cho multi-platform image |
-| Layer digest | Digest của blob layer riêng lẻ | Không đại diện cho toàn bộ image |
+| Image tag | Human-readable name such as `1.4.2`, `stable`, `latest` | No; tags can be updated to point to different images |
+| Docker image ID | Typically the digest of the image configuration object in the local store | Should not replace registry manifest digests in distribution policies |
+| OCI manifest digest | Digest of the manifest describing config and layer descriptors for one image/platform | Yes |
+| OCI index/manifest-list digest | Digest of an index pointing to multiple platform manifests | Yes; commonly used for multi-platform images |
+| Layer digest | Digest of an individual layer blob | Does not represent the full image |
 
-Một tag có thể trỏ đến một OCI index cho `linux/amd64`, `linux/arm64` và các platform khác. Khi client pull theo platform, registry/runtime chọn manifest tương ứng. Nếu policy xác minh provenance của multi-platform image, cần xác định attestation gắn với index digest hay từng platform manifest digest và bảo đảm digest được triển khai khớp với subject trong attestation.
+A tag can point to an OCI index covering `linux/amd64`, `linux/arm64`, and other platforms. When a client pulls for a platform, the registry/runtime picks the matching manifest. When policies verify provenance for multi-platform images, clarify whether attestations bind to the index digest or individual platform manifest digests and ensure the deployed digest matches the attestation subject.
 
-Ví dụ tham chiếu theo digest:
+Example digest reference:
 
 ```text
 registry.example.com/platform/orders-api@sha256:0123456789abcdef...
 ```
 
-Digest trong ví dụ là chuỗi minh họa. Trong quy trình thật, lấy digest từ kết quả push/build hoặc registry, không tự tạo hay suy ra digest từ tag.
+The digest above is illustrative. In real workflows, capture the digest from push/build output or the registry—never fabricate or guess digests from tags.
 
-## 4. Source identity: xác định chính xác mã nguồn
+## 4. Source Identity: Pinpointing Exact Source Code
 
-### 4.1. Repository và revision
+### 4.1. Repository and Revision
 
-Provenance nên ghi repository URI và revision bất biến. Với Git, commit ID là điểm bắt đầu phổ biến vì commit định danh nội dung cây source và metadata commit theo hash của Git object format.
+Provenance should record the repository URI and an immutable revision. With Git, the commit ID is a standard anchor because it identifies the source tree contents and commit metadata via Git's object hash format.
 
-Ví dụ thông tin nguồn:
+Example source metadata:
 
 ```text
 Repository: https://git.example.com/platform/orders-api
@@ -87,50 +87,50 @@ Revision:   8f3a...c91d
 Ref:        refs/heads/release/1.4
 ```
 
-Tên branch hoặc tag hữu ích cho con người nhưng có thể thay đổi. Policy nên xác minh revision cụ thể, không chỉ xác minh branch có tên `main` hoặc tag `release`.
+Branch or tag names help humans yet can change. Policies should verify specific revisions rather than checking only that a branch is named `main` or a tag is named `release`.
 
-### 4.2. Build context phải tương ứng với source
+### 4.2. Build Context Must Match Source
 
-Docker build dùng build context làm tập file đầu vào. Build context có thể chứa file chưa được commit, file được sinh ra trước build hoặc file bị loại trừ bởi `.dockerignore`. Vì vậy, commit ID một mình chưa chắc mô tả toàn bộ dữ liệu thực sự được gửi cho builder.
+Docker builds take a build context as input files. A build context might hold uncommitted files, pre-generated files, or files filtered out by `.dockerignore`. Therefore, a commit ID alone might not describe all data actually sent to the builder.
 
-Để giữ mối liên hệ source-build rõ ràng:
+To keep the source-to-build link clear:
 
-- Build từ checkout sạch của commit đã chọn.
-- Không chèn file không được kiểm soát vào build context.
-- Dùng `.dockerignore` để loại file tạm, credential và artifact không cần thiết.
-- Ghi nhận digest hoặc metadata của build context nếu builder cung cấp.
-- Ghi nhận submodule revision và nguồn phụ thuộc được tải trong build.
-- Tránh tải dependency không pin phiên bản hoặc thay đổi theo thời gian mà không lưu kết quả resolve.
+- Build from a clean checkout of the selected commit.
+- Never inject uncontrolled files into the build context.
+- Use `.dockerignore` to exclude temporary files, credentials, and unnecessary artifacts.
+- Record the build context digest or metadata if provided by the builder.
+- Record submodule revisions and dependencies fetched during the build.
+- Avoid downloading unpinned or time-varying dependencies without recording resolved versions.
 
-### 4.3. Source tag không thay thế source revision
+### 4.3. Source Tags Do Not Replace Source Revisions
 
-Build từ branch `main` vào hai thời điểm khác nhau có thể tạo hai source tree khác nhau. Provenance cần ghi revision thực tế đã checkout, không chỉ ghi tên branch. Khi build release, nên liên kết release tag với commit ID và xác nhận tag không bị di chuyển ngoài quy trình.
+Building from the `main` branch at two different times can yield two different source trees. Provenance must record the actual checked-out revision, not just a branch name. For release builds, bind release tags to commit IDs and verify tags were not moved outside process.
 
-## 5. Build definition và build invocation
+## 5. Build Definition and Build Invocation
 
-Build definition mô tả logic tạo artifact, ví dụ Dockerfile, build script, workflow CI và các bước đóng gói. Build invocation là lần chạy cụ thể của quy trình đó.
+The build definition describes artifact creation logic, such as Dockerfiles, build scripts, CI workflows, and packaging steps. A build invocation is a specific execution of that process.
 
-Hai lần build cùng một commit vẫn có thể tạo artifact khác nhau nếu:
+Two builds of the same commit can still produce different artifacts if:
 
-- Dockerfile hoặc workflow ở thời điểm build khác nhau.
-- Build argument hoặc biến môi trường khác nhau.
-- Base image tag đã được cập nhật.
-- Package repository trả về dependency mới.
-- Builder version hoặc build platform thay đổi.
-- Build context chứa file khác.
-- Lệnh build dùng network resource không được pin.
+- The Dockerfile or workflow differed at build time.
+- Build arguments or environment variables differed.
+- A base image tag was updated.
+- A package repository returned newer dependencies.
+- Builder versions or build platforms changed.
+- The build context contained different files.
+- Build commands pulled unpinned network resources.
 
-Provenance cần mô tả đủ các yếu tố quan trọng để verifier đánh giá sự khác biệt. Với SLSA provenance, thông tin được chia thành build definition, resolved dependencies và run details.
+Provenance must capture enough key factors so verifiers can explain differences. In SLSA provenance, fields split into build definition, resolved dependencies, and run details.
 
-### 5.1. Ghi nhận build parameters
+### 5.1. Recording Build Parameters
 
-Các tham số không nhạy cảm như target platform, build target, phiên bản compiler hoặc feature flags có thể cần được ghi nhận để giải thích artifact.
+Non-sensitive parameters such as target platform, build target, compiler version, or feature flags may need to be recorded to explain an artifact.
 
-Không truyền secret qua Dockerfile `ARG` hoặc `ENV` chỉ để pipeline ghi nhận được. Build argument có thể xuất hiện trong metadata, provenance, cache hoặc log tùy builder. Dùng BuildKit secret mount hoặc credential provider cho dữ liệu xác thực; provenance chỉ nên mô tả rằng một secret input được sử dụng nếu cần, không chứa giá trị bí mật.
+Never pass secrets via Dockerfile `ARG` or `ENV` merely so the pipeline can log them. Build arguments may surface in metadata, provenance, caches, or logs depending on the builder. Use BuildKit secret mounts or credential providers for authentication data; provenance should only note that a secret input was used if needed, never the secret value itself.
 
-### 5.2. Pin build dependencies
+### 5.2. Pinning Build Dependencies
 
-Dockerfile nên pin base image bằng digest khi cần đảm bảo build lấy đúng nội dung:
+Dockerfiles should pin base images by digest when ensuring exact build inputs:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre@sha256:0123456789abcdef... 
@@ -139,44 +139,44 @@ COPY app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Digest trong ví dụ chỉ minh họa cú pháp; cần thay bằng digest hợp lệ từ registry tin cậy. Với package manager, dùng lockfile và phiên bản đã resolve. Provenance nên ghi nhận digest của base image và dependency quan trọng, không chỉ tên tag có thể thay đổi.
+The digest above merely illustrates syntax; replace it with a valid digest from a trusted registry. For package managers, use lockfiles and resolved versions. Provenance should record digests of base images and critical dependencies rather than mutable tags alone.
 
-## 6. Builder identity và môi trường build
+## 6. Builder Identity and Build Environment
 
-Builder identity trả lời câu hỏi hệ thống nào đã thực hiện build. Đó có thể là:
+Builder identity answers which system performed the build. This can be:
 
-- CI workflow hoặc build service có danh tính được xác thực.
-- Build platform do tổ chức quản lý.
-- Một builder được khai báo trong provenance với URI/identifier cụ thể.
-- Hệ thống build chạy trong môi trường cô lập, có policy và log kiểm toán.
+- A CI workflow or build service with an authenticated identity.
+- An organization-managed build platform.
+- A builder declared in provenance with a specific URI/identifier.
+- A build system running in an isolated environment with policies and audit logs.
 
-Verifier không nên tin một chuỗi text tự khai báo như `builder=trusted-ci` nếu không có cách xác thực ai đã phát hành attestation đó. Danh tính builder phải gắn với chữ ký, certificate identity hoặc trust root được policy chấp nhận.
+Verifiers must never trust a self-asserted text string like `builder=trusted-ci` without verifying who issued the attestation. Builder identity must tie to a signature, certificate identity, or trust root accepted by policy.
 
-Các thuộc tính của môi trường build có thể ảnh hưởng đến độ tin cậy:
+Build environment attributes affecting trustworthiness include:
 
-- Builder được cập nhật và quản lý như thế nào.
-- Ai có quyền sửa workflow và build definition.
-- Build job có được cô lập giữa các repository/tenant không.
-- Credential nào được cấp cho job và trong thời gian bao lâu.
-- Artifact và attestation được phát hành qua kênh nào.
-- Log và metadata có được lưu để điều tra hay không.
+- How the builder is patched and managed.
+- Who holds permissions to edit workflows and build definitions.
+- Whether build jobs are isolated across repositories/tenants.
+- Which credentials are granted to jobs and for how long.
+- Through which channel artifacts and attestations are published.
+- Whether logs and metadata are retained for investigations.
 
-Một provenance có chữ ký vẫn có thể mô tả một build không an toàn nếu builder đã bị xâm nhập hoặc workflow được sửa độc hại. Chữ ký chứng minh nguồn phát hành attestation theo identity được xác minh; nó không tự chứng minh mọi bước build đều lành mạnh.
+A signed provenance can still describe an insecure build if the builder was compromised or the workflow was maliciously altered. Signatures prove attestation origin per verified identity; they do not automatically guarantee every build step was benign.
 
-## 7. Provenance attestation và các chuẩn liên quan
+## 7. Provenance Attestations and Related Standards
 
-Attestation là một tuyên bố có cấu trúc về một subject, kèm predicate mô tả một thuộc tính hoặc sự kiện. Với container image, subject thường chứa tên artifact và digest. Predicate có thể là build provenance, SBOM hoặc kết quả kiểm tra.
+An attestation is a structured statement about a subject accompanied by a predicate describing an attribute or event. For container images, the subject typically contains the artifact name and digest. The predicate may represent build provenance, an SBOM, or verification results.
 
 ### 7.1. in-toto Statement
 
-in-toto cung cấp mô hình statement có các trường chính:
+in-toto provides a statement model with primary fields:
 
-- `_type`: phiên bản định dạng statement.
-- `subject`: artifact mà statement nói đến, thường kèm digest.
-- `predicateType`: loại tuyên bố.
-- `predicate`: nội dung cụ thể của tuyên bố.
+- `_type`: statement format version.
+- `subject`: artifact described by the statement, usually with digests.
+- `predicateType`: type of claim.
+- `predicate`: specific contents of the claim.
 
-Ví dụ rút gọn minh họa cấu trúc:
+Abbreviated example illustrating structure:
 
 ```json
 {
@@ -214,57 +214,57 @@ Ví dụ rút gọn minh họa cấu trúc:
 }
 ```
 
-Đây là ví dụ khái niệm đã rút gọn để giải thích quan hệ giữa subject và predicate; không phải một provenance đầy đủ cho production. Một attestation thực tế cần tuân thủ schema và yêu cầu của predicate type đã chọn, ghi nhận đủ metadata và được ký/phát hành theo trust model của tổ chức.
+This is a condensed conceptual example showing the relationship between subject and predicate; it is not complete production provenance. Production attestations must conform to the chosen predicate schema and requirements, capture complete metadata, and be signed/issued under the organization's trust model.
 
-### 7.2. SLSA provenance
+### 7.2. SLSA Provenance
 
-SLSA (Supply-chain Levels for Software Artifacts) đưa ra một framework để đánh giá và cải thiện bảo đảm an toàn của chuỗi cung ứng phần mềm. SLSA provenance mô tả cách artifact được tạo ra và cung cấp dữ liệu để verifier kiểm tra nguồn, builder, build definition và dependencies.
+SLSA (Supply-chain Levels for Software Artifacts) provides a framework for assessing and improving software supply chain assurances. SLSA provenance describes how an artifact was built and equips verifiers to inspect source, builder, build definition, and dependencies.
 
-Trong SLSA provenance v1, các vùng dữ liệu quan trọng gồm:
+In SLSA provenance v1, key sections include:
 
-| Vùng | Nội dung điển hình |
+| Section | Typical Contents |
 |---|---|
-| `buildDefinition.buildType` | Loại build platform hoặc quy trình build |
-| `buildDefinition.externalParameters` | Tham số đầu vào do bên gọi build cung cấp |
-| `buildDefinition.internalParameters` | Tham số nội bộ của build platform nếu có |
-| `buildDefinition.resolvedDependencies` | Source, base image và dependency đã resolve |
-| `runDetails.builder.id` | Định danh builder |
-| `runDetails.metadata` | Invocation ID, thời điểm bắt đầu/kết thúc và metadata run |
-| `runDetails.byproducts` | Các sản phẩm phụ do build tạo ra nếu có |
+| `buildDefinition.buildType` | Type of build platform or build process |
+| `buildDefinition.externalParameters` | Input parameters supplied by the build caller |
+| `buildDefinition.internalParameters` | Internal build platform parameters if applicable |
+| `buildDefinition.resolvedDependencies` | Resolved source, base images, and dependencies |
+| `runDetails.builder.id` | Builder identifier |
+| `runDetails.metadata` | Invocation ID, start/finish timestamps, and run metadata |
+| `runDetails.byproducts` | Secondary build outputs if any |
 
-SLSA level mô tả mức bảo đảm theo các yêu cầu của framework và phiên bản áp dụng. Việc tạo ra một file provenance hoặc bật một cờ `--provenance` không tự động chứng minh build đạt một SLSA level cụ thể. Cần đánh giá cả nguồn, build platform, cách bảo vệ builder và quy trình xác minh theo yêu cầu của level đó.
+SLSA levels indicate assurance levels against the framework's requirements and applicable version. Generating a provenance file or passing a `--provenance` flag does not automatically mean a build achieves a specific SLSA level. You must evaluate source controls, build platform hardening, builder protections, and verification workflows against that level's requirements.
 
-### 7.3. DSSE và chữ ký attestation
+### 7.3. DSSE and Attestation Signatures
 
-DSSE (Dead Simple Signing Envelope) là định dạng envelope dùng để ký payload theo kiểu domain-separated. Một in-toto Statement có thể được đóng gói trong DSSE envelope rồi ký bằng key hoặc cơ chế identity-based signing.
+DSSE (Dead Simple Signing Envelope) is an envelope format for domain-separated payload signing. An in-toto Statement can be wrapped in a DSSE envelope and signed using keys or identity-based signing.
 
-Verifier cần kiểm tra:
+Verifiers must check:
 
-1. Chữ ký hợp lệ với trust root hoặc certificate được chấp nhận.
-2. Identity của người/builder phát hành đúng với policy.
-3. Payload đúng loại statement/predicate mong đợi.
-4. Subject digest khớp artifact đang xác minh.
-5. Nội dung predicate thỏa điều kiện nguồn và quy trình build.
+1. Signature validity against an accepted trust root or certificate.
+2. Issuer/builder identity matches policy.
+3. Payload matches the expected statement/predicate type.
+4. Subject digest matches the artifact under verification.
+5. Predicate contents satisfy source and build workflow rules.
 
-Chỉ parse JSON attestation không đủ để chứng minh authenticity. Chỉ kiểm tra chữ ký cũng chưa đủ nếu chưa kiểm tra subject, predicate và identity có được policy tin cậy hay không.
+Simply parsing attestation JSON does not prove authenticity. Simply checking the signature is likewise insufficient without verifying subject, predicate, and policy-trusted identity.
 
-## 8. Phân biệt provenance, signature, SBOM và scan result
+## 8. Distinguishing Provenance, Signatures, SBOMs, and Scan Results
 
-Các loại metadata chuỗi cung ứng thường được dùng cùng nhau nhưng trả lời các câu hỏi khác nhau:
+Supply chain metadata types are used together yet answer different questions:
 
-| Thành phần | Câu hỏi trả lời | Không tự chứng minh |
+| Component | Question Answered | Does Not Automatically Prove |
 |---|---|---|
-| Provenance | Artifact được tạo từ nguồn và quy trình nào? | Artifact không có lỗ hổng hoặc build logic an toàn |
-| Signature | Artifact/attestation có được ký bởi identity được tin cậy và nội dung có bị thay đổi không? | Nội dung artifact là lành mạnh hoặc builder không bị xâm nhập |
-| SBOM | Artifact chứa những package/component nào? | Package không có lỗ hổng hoặc artifact được build từ source đã duyệt |
-| Vulnerability scan | Công cụ đã phát hiện những vấn đề nào theo database/rule tại thời điểm scan? | Không có lỗ hổng chưa biết hoặc chưa được scanner nhận diện |
-| Reproducible build | Có thể tái tạo artifact giống hệt từ cùng đầu vào và môi trường được mô tả không? | Build ban đầu chắc chắn an toàn nếu đầu vào hoặc builder bị xâm nhập |
+| Provenance | From which source and process was the artifact built? | Artifact has zero vulnerabilities or safe build logic |
+| Signature | Was the artifact/attestation signed by a trusted identity and untouched? | Artifact content is benign or builder was uncompromised |
+| SBOM | Which packages/components are inside the artifact? | Packages have zero flaws or artifact came from approved source |
+| Vulnerability scan | Which issues were detected against DB/rules at scan time? | Zero unknown or scanner-missed vulnerabilities |
+| Reproducible build | Can an identical artifact be rebuilt from described inputs and environment? | Original build was safe if inputs or builder were compromised |
 
-Một quy trình đáng tin thường kết hợp provenance, chữ ký, SBOM, vulnerability scanning và policy deployment. Mỗi bằng chứng bổ sung một góc nhìn khác nhau.
+A reliable workflow combines provenance, signatures, SBOMs, vulnerability scanning, and deployment policies. Each piece of evidence contributes a distinct perspective.
 
-## 9. Tạo provenance cho container image với BuildKit/Buildx
+## 9. Generating Container Image Provenance with BuildKit/Buildx
 
-Docker Buildx tích hợp BuildKit có thể tạo provenance attestation và SBOM attestation trong quá trình build. Ví dụ:
+Docker Buildx with BuildKit can generate provenance and SBOM attestations during builds. Example:
 
 ```bash
 docker buildx build \
@@ -277,58 +277,58 @@ docker buildx build \
   .
 ```
 
-Ý nghĩa:
+Flags explained:
 
-- `--platform` chỉ định các platform được build.
-- `--tag` đặt tên tham chiếu cho image.
-- `--push` đẩy image lên registry.
-- `--provenance=mode=max` yêu cầu BuildKit tạo provenance với metadata chi tiết hơn chế độ tối thiểu.
-- `--sbom=true` yêu cầu tạo SBOM attestation nếu BuildKit và SBOM generator được cấu hình hỗ trợ.
-- `--metadata-file` lưu metadata kết quả build, có thể gồm digest của image.
-- `.` là build context.
+- `--platform` specifies target platforms to build.
+- `--tag` sets the reference name for the image.
+- `--push` pushes the image to the registry.
+- `--provenance=mode=max` instructs BuildKit to produce provenance with richer metadata than minimal mode.
+- `--sbom=true` requests SBOM attestation generation when BuildKit and an SBOM generator are configured.
+- `--metadata-file` writes build result metadata, including the image digest.
+- `.` specifies the build context.
 
-Các tùy chọn provenance/SBOM và định dạng metadata phụ thuộc phiên bản Docker Buildx/BuildKit. Pipeline nên pin và ghi nhận phiên bản builder, đồng thời kiểm tra output thực tế.
+Provenance/SBOM flags and metadata schemas depend on Docker Buildx/BuildKit versions. Pipelines should pin and log builder versions and inspect actual outputs.
 
-### 9.1. Lấy digest sau khi push
+### 9.1. Capturing the Digest After Push
 
-Có thể xem thông tin image trên registry:
+Inspect the image in the registry:
 
 ```bash
 docker buildx imagetools inspect registry.example.com/platform/orders-api:1.4.2
 ```
 
-Ghi lại digest của image index hoặc manifest mà registry trả về. Có thể đọc metadata file do build tạo ra để lấy trường digest tương ứng, thay vì dùng tag làm bằng chứng nhận diện artifact.
+Record the image index or manifest digest returned by the registry. You can read the build metadata file to extract the digest rather than relying on tags to identify artifacts.
 
-Khi deploy, dùng tham chiếu theo digest:
+At deployment, reference by digest:
 
 ```bash
 docker pull registry.example.com/platform/orders-api@sha256:0123456789abcdef...
 ```
 
-Digest phải được lấy từ kết quả build/push thực tế. Ví dụ trên không phải digest dùng được.
+Digests must come from actual build/push results. The example string above is not usable.
 
-### 9.2. Provenance không thay thế chữ ký
+### 9.2. Provenance Does Not Replace Signatures
 
-BuildKit có thể tạo provenance attestation và lưu cùng artifact theo cơ chế registry/OCI mà builder hỗ trợ. Để xác minh authenticity, tổ chức còn cần xác thực nguồn phát hành attestation và policy trust tương ứng. Tùy hệ thống, có thể dùng chữ ký key-based, keyless identity hoặc cơ chế ký do build platform quản lý.
+BuildKit can generate provenance attestations and store them with the artifact using registry/OCI mechanisms supported by the builder. To verify authenticity, organizations must also verify attestation origin and corresponding trust policies. Depending on setup, use key-based signing, keyless identity, or build-platform-managed signing.
 
-Không giả định rằng bật `--provenance` đồng nghĩa image đã có chữ ký được policy production chấp nhận. Hãy kiểm tra cách attestation được lưu, ký và verifier có hỗ trợ định dạng đó hay không.
+Never assume enabling `--provenance` automatically gives the image a signature accepted by production policies. Check how attestations are stored, signed, and whether your verifier supports that format.
 
-## 10. Ký và xác minh image/attestation
+## 10. Signing and Verifying Images and Attestations
 
-### 10.1. Ký image theo digest
+### 10.1. Signing an Image by Digest
 
-Với Sigstore Cosign trong pipeline có hỗ trợ identity OIDC, có thể ký image digest:
+With Sigstore Cosign in a pipeline supporting OIDC identities, sign an image digest:
 
 ```bash
 cosign sign --yes \
   registry.example.com/platform/orders-api@sha256:0123456789abcdef...
 ```
 
-Trong mô hình keyless, Cosign lấy identity từ môi trường OIDC được hỗ trợ và phát hành certificate ngắn hạn. Trong mô hình key-based, lệnh ký cần key phù hợp và quy trình quản lý/rotation key riêng.
+In keyless mode, Cosign retrieves identity from the supported OIDC environment and obtains a short-lived certificate. In key-based mode, signing requires the appropriate key and separate key lifecycle/rotation workflows.
 
-### 10.2. Xác minh chữ ký image
+### 10.2. Verifying an Image Signature
 
-Ví dụ xác minh theo certificate identity và OIDC issuer:
+Example verifying by certificate identity and OIDC issuer:
 
 ```bash
 cosign verify \
@@ -337,11 +337,11 @@ cosign verify \
   registry.example.com/platform/orders-api@sha256:0123456789abcdef...
 ```
 
-Identity và issuer trong ví dụ là giá trị minh họa. Khi triển khai, dùng đúng identity/issuer mà CI thực tế phát hành và policy của tổ chức cho phép. Không chấp nhận bất kỳ certificate hợp lệ nào chỉ vì chữ ký đúng; cần giới hạn identity theo repository, workflow, ref hoặc builder được tin cậy.
+The identity and issuer above are illustrative placeholders. In practice, specify the exact identity/issuer issued by your CI and authorized by policy. Never accept just any valid certificate simply because the signature checks out; constrain identity to trusted repositories, workflows, refs, or builders.
 
-### 10.3. Ký provenance attestation
+### 10.3. Signing a Provenance Attestation
 
-Nếu pipeline phát hành một SLSA provenance predicate theo định dạng tương thích in-toto, có thể ký và gắn attestation cho image digest bằng Cosign:
+If a pipeline emits an in-toto-compatible SLSA provenance predicate, sign and attach it to the image digest using Cosign:
 
 ```bash
 cosign attest --yes \
@@ -350,9 +350,9 @@ cosign attest --yes \
   registry.example.com/platform/orders-api@sha256:0123456789abcdef...
 ```
 
-`provenance.json` phải là predicate phù hợp với loại attestation đã chọn; không dùng một JSON tùy ý rồi xem nó là provenance hợp lệ. Trong pipeline thực tế, ưu tiên lấy provenance từ builder đáng tin cậy và giữ nguyên mối liên kết đến digest đầu ra.
+`provenance.json` must be a valid predicate matching the chosen attestation type; never treat arbitrary JSON as valid provenance. In production pipelines, prefer provenance generated directly by a trusted builder while keeping the link to the output digest intact.
 
-### 10.4. Xác minh attestation
+### 10.4. Verifying an Attestation
 
 ```bash
 cosign verify-attestation \
@@ -362,24 +362,24 @@ cosign verify-attestation \
   registry.example.com/platform/orders-api@sha256:0123456789abcdef...
 ```
 
-Lệnh này xác minh attestation theo loại, chữ ký và identity được chỉ định. Sau đó vẫn phải đọc predicate để kiểm tra source repository, commit, build type, builder identity, resolved dependencies và subject digest theo policy. Xác minh chữ ký thành công không tự động đồng nghĩa provenance đáp ứng mọi yêu cầu bảo mật.
+This verifies the attestation type, signature, and specified identity. Afterward, still inspect the predicate to verify source repository, commit, build type, builder identity, resolved dependencies, and subject digest against policy. Signature verification alone does not automatically guarantee provenance meets all security rules.
 
-## 11. Policy xác minh provenance trước khi triển khai
+## 11. Pre-Deployment Provenance Verification Policy
 
-Một policy có thể yêu cầu:
+A policy might require:
 
-- Artifact được tham chiếu bằng digest, không chỉ bằng mutable tag.
-- Digest của attestation subject khớp digest image sẽ deploy.
-- Signature/attestation hợp lệ theo trust root đã cấu hình.
-- Certificate identity thuộc repository và workflow release được cho phép.
-- Source revision nằm trong repository và ref được chấp thuận.
-- Build definition thuộc loại build platform được tin cậy.
-- Builder identity thuộc danh sách builder được phép.
-- Dependency/base image đáp ứng chính sách pinning và nguồn tin cậy.
-- Build parameters không chứa giá trị ngoài allowlist.
-- SBOM và scan result đáp ứng policy bổ sung nếu tổ chức yêu cầu.
+- Artifact referenced by digest, never solely by mutable tag.
+- Attestation subject digest matches the digest of the image being deployed.
+- Signature/attestation valid against configured trust roots.
+- Certificate identity belongs to an allowed repository and release workflow.
+- Source revision resides in an approved repository and ref.
+- Build definition matches a trusted build platform type.
+- Builder identity is on the list of permitted builders.
+- Dependencies/base images satisfy pinning and trusted-source rules.
+- Build parameters contain no values outside an allowlist.
+- SBOM and scan results satisfy additional policy gates if required by the organization.
 
-Ví dụ policy dạng diễn giải:
+Illustrative pseudo-policy:
 
 ```text
 ALLOW image IF
@@ -392,79 +392,79 @@ ALLOW image IF
   AND provenance.materials satisfy dependency_policy
 ```
 
-Đây là pseudo-policy để minh họa logic, không phải cú pháp của một policy engine cụ thể. Khi triển khai, chuyển điều kiện sang công cụ admission/policy đang dùng và kiểm thử cả trường hợp hợp lệ lẫn trường hợp phải từ chối.
+This is pseudo-policy illustrating logic, not syntax for a specific policy engine. When implementing, translate rules to your active admission/policy tool and test both compliant and non-compliant cases.
 
-## 12. Liên kết provenance với quy trình CI/CD
+## 12. Integrating Provenance into CI/CD Workflows
 
-Một pipeline có thể được tổ chức theo các bước:
+A pipeline can be structured in these steps:
 
-1. Checkout source revision đã được phê duyệt.
-2. Xác nhận working tree/build context sạch và ghi nhận commit.
-3. Resolve dependency từ lockfile hoặc nguồn đã pin.
-4. Chạy test, lint và kiểm tra source theo policy.
-5. Build image bằng builder đã được quản lý.
-6. Tạo provenance và SBOM attestation.
-7. Push image theo tag release và lấy digest.
-8. Ký image/attestation bằng identity của pipeline.
-9. Xác minh chữ ký, subject digest và predicate.
-10. Promote chính digest đó qua staging và production.
+1. Check out the approved source revision.
+2. Verify a clean working tree/build context and record the commit.
+3. Resolve dependencies from lockfiles or pinned sources.
+4. Run tests, linters, and source checks per policy.
+5. Build the image using a managed builder.
+6. Generate provenance and SBOM attestations.
+7. Push the image under a release tag and capture the digest.
+8. Sign the image/attestations using the pipeline's identity.
+9. Verify signatures, subject digest, and predicate fields.
+10. Promote that exact digest across staging and production.
 
-Không build lại image cho mỗi môi trường nếu mục tiêu là chứng minh cùng một artifact đã được kiểm thử được đưa vào production. Hãy promote digest và thay đổi runtime configuration riêng theo môi trường.
+Do not rebuild the image per environment if your goal is proving the exact tested artifact reaches production. Promote the digest and supply runtime configuration separately per environment.
 
-### 12.1. Bảo vệ pipeline identity
+### 12.1. Protecting Pipeline Identity
 
-Identity của workflow chỉ đáng tin khi quyền sửa workflow và quyền phát hành artifact được kiểm soát. Cần:
+A workflow identity is trustworthy only when permissions to edit workflows and publish artifacts are controlled. Ensure you:
 
-- Giới hạn ai có thể sửa workflow release và build scripts.
-- Yêu cầu review cho thay đổi Dockerfile, pipeline và dependency lockfile.
-- Dùng token ngắn hạn và quyền tối thiểu cho job.
-- Tách quyền build, sign và deploy khi threat model yêu cầu.
-- Cô lập job build từ pull request không tin cậy khỏi secret release.
-- Bảo vệ runner/agent, cache và artifact storage.
-- Ghi log invocation ID và giữ bằng chứng đủ lâu cho audit.
+- Restrict who can modify release workflows and build scripts.
+- Require reviews for changes to Dockerfiles, pipelines, and dependency lockfiles.
+- Use short-lived tokens and least privilege for jobs.
+- Separate build, signing, and deployment permissions when required by your threat model.
+- Isolate untrusted pull-request builds from release secrets.
+- Harden runners/agents, caches, and artifact storage.
+- Log invocation IDs and retain evidence long enough for audits.
 
-Nếu attacker có thể sửa workflow để build source độc hại rồi ký bằng identity release hợp lệ, chữ ký vẫn có thể xác minh thành công. Do đó policy phải kiểm tra nguồn, ref, workflow và điều kiện review, không chỉ kiểm tra certificate.
+If an attacker can edit a workflow to build malicious source code and sign it with a legitimate release identity, signatures will still verify cleanly. Thus policies must check source, ref, workflow, and review rules—not certificates alone.
 
-## 13. Reproducible build và provenance
+## 13. Reproducible Builds and Provenance
 
-Reproducible build là khả năng tái tạo cùng artifact từ cùng đầu vào và môi trường build được kiểm soát. Provenance ghi nhận nguồn và cách build; reproducibility cho phép một bên khác thử build lại và so sánh kết quả.
+A reproducible build is the ability to recreate the exact same artifact from the same inputs and controlled build environment. Provenance records origin and build steps; reproducibility lets an independent party rebuild and compare outputs.
 
-Hai khái niệm hỗ trợ nhau nhưng không đồng nghĩa:
+The two concepts complement each other yet are not identical:
 
-- Có provenance không bảo đảm build tái lập được.
-- Có thể tái lập artifact nhưng vẫn cần xác minh source và builder có đáng tin hay không.
-- Hai lần build từ cùng commit có thể khác digest nếu timestamp, file ordering, dependency hoặc metadata không deterministic.
-- Multi-platform image có nhiều manifest; cần so sánh đúng cấp digest.
+- Having provenance does not guarantee a build is reproducible.
+- Reproducing an artifact still requires checking whether inputs and builders are trustworthy.
+- Two builds from the same commit can yield different digests if timestamps, file ordering, dependencies, or metadata are non-deterministic.
+- Multi-platform images contain multiple manifests; compare digests at the right level.
 
-Muốn tăng khả năng reproducible build:
+To improve build reproducibility:
 
-- Pin base image và dependency bằng digest/version/lockfile.
-- Kiểm soát thời gian, locale, timezone và build environment khi chúng ảnh hưởng output.
-- Tránh tải dependency không pin trong lúc build.
-- Dùng build toolchain và compiler version được xác định.
-- Giảm dữ liệu không xác định trong image metadata.
-- Kiểm tra output bằng một build độc lập trong môi trường được kiểm soát.
+- Pin base images and dependencies by digest/version/lockfile.
+- Control timestamps, locale, timezone, and build environments where they affect outputs.
+- Avoid fetching unpinned dependencies during builds.
+- Use well-defined build toolchains and compiler versions.
+- Minimize non-deterministic data inside image metadata.
+- Verify output via an independent build in a controlled environment.
 
-## 14. Lỗi thường gặp khi xây dựng và xác minh provenance
+## 14. Common Issues in Generating and Verifying Provenance
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Provenance chỉ ghi branch, không có commit | Pipeline chỉ truyền ref động | Ghi revision/commit ID thực tế từ checkout |
-| Tag trỏ đến image mới nhưng attestation cũ | Tag mutable đã bị cập nhật | Xác minh và deploy theo digest; kiểm tra subject digest |
-| Subject digest không khớp image deploy | Attestation gắn với manifest/index khác hoặc artifact đã thay đổi | Xác định cấp digest và platform; từ chối nếu không khớp policy |
-| Provenance thiếu base image/dependency | Builder không ghi nhận materials hoặc build tải dependency không kiểm soát | Pin dependency và cấu hình builder tạo resolved dependency metadata |
-| Signature hợp lệ nhưng source không được phép | Chỉ kiểm tra chữ ký, không kiểm tra predicate | Thêm policy kiểm tra repository, revision, workflow và builder |
-| Buildx tạo provenance nhưng verifier không thấy | Attestation chưa được push/lưu đúng cách hoặc registry/tool không hỗ trợ cách lưu | Kiểm tra phiên bản Buildx/BuildKit, registry và cơ chế lưu attestation |
-| `cosign verify-attestation` thất bại | Identity/issuer sai, attestation chưa ký hoặc subject khác digest | Kiểm tra certificate identity, issuer, chữ ký và subject |
-| Provenance chứa thông tin nhạy cảm | Build args hoặc metadata đã ghi secret | Xoay vòng secret, dùng BuildKit secret mount và lọc dữ liệu provenance |
-| Hai lần build cho digest khác nhau | Dependency, timestamp, builder hoặc build context khác | So sánh materials, parameters, environment và build definition |
-| Builder identity được khai báo nhưng không xác thực | Chỉ tin trường text trong predicate | Xác minh chữ ký và trust identity từ build platform |
+| Provenance records only branch, no commit | Pipeline passed only dynamic ref | Record exact revision/commit ID from checkout |
+| Tag points to new image while attestation is old | Mutable tag was overwritten | Verify and deploy by digest; check subject digest |
+| Subject digest mismatches deployed image | Attestation attached to different manifest/index or artifact changed | Check digest level and platform; reject on policy mismatch |
+| Provenance lacks base image/dependencies | Builder omitted materials or build fetched untracked dependencies | Pin dependencies and configure builder to emit resolved dependency metadata |
+| Valid signature yet unauthorized source | Only signature verified, not predicate | Add policy checks for repository, revision, workflow, and builder |
+| Buildx creates provenance yet verifier misses it | Attestation not pushed/stored properly or registry/tool lacks storage support | Check Buildx/BuildKit version, registry, and attestation storage format |
+| `cosign verify-attestation` fails | Wrong identity/issuer, unsigned attestation, or subject digest mismatch | Verify certificate identity, issuer, signature, and subject |
+| Provenance contains sensitive info | Build args or metadata captured secrets | Rotate secrets, use BuildKit secret mounts, and sanitize provenance inputs |
+| Two builds produce different digests | Differing dependencies, timestamps, builders, or build contexts | Compare materials, parameters, environment, and build definitions |
+| Builder identity asserted without verification | Trusted plain text field in predicate | Verify signature and trust identity from the build platform |
 
-## 15. Thực hành: tạo và kiểm tra mối liên hệ source–build–image
+## 15. Lab: Creating and Checking Source–Build–Image Links
 
-Thực hiện trong repository và registry lab được phép. Thay các giá trị ví dụ bằng repository, image và identity của môi trường thực tế.
+Perform in an authorized lab repository and registry. Replace example values with real repository, image, and environment identities.
 
-### 15.1. Ghi nhận source revision
+### 15.1. Record Source Revision
 
 ```bash
 git status --short
@@ -472,9 +472,9 @@ git rev-parse HEAD
 git remote get-url origin
 ```
 
-Xác nhận working tree sạch hoặc ghi nhận rõ mọi thay đổi được đưa vào build context. Lưu commit ID và repository URI trong metadata của pipeline.
+Confirm a clean working tree or explicitly document any modifications entering the build context. Save the commit ID and repository URI in pipeline metadata.
 
-### 15.2. Build image và provenance
+### 15.2. Build Image and Provenance
 
 ```bash
 docker buildx build \
@@ -486,34 +486,34 @@ docker buildx build \
   .
 ```
 
-Kiểm tra output build và metadata file để lấy digest. Không dùng tag làm định danh cuối cùng.
+Inspect build output and the metadata file to extract the digest. Never use the tag as the final identifier.
 
-### 15.3. Kiểm tra digest trên registry
+### 15.3. Inspect Registry Digest
 
 ```bash
 docker buildx imagetools inspect registry.example.com/lab/orders-api:1.4.2
 ```
 
-Ghi lại digest của image index/manifest. Xác định platform mà môi trường triển khai sử dụng và đảm bảo provenance subject tương ứng với artifact đó.
+Record the image index/manifest digest. Identify the target deployment platform and ensure the provenance subject matches that exact artifact.
 
-### 15.4. Ký và xác minh
+### 15.4. Sign and Verify
 
-Trong CI có identity được cấu hình, ký digest bằng Cosign theo cơ chế keyless hoặc key-based của tổ chức. Sau đó xác minh chữ ký và attestation với identity/issuer được allowlist. Không sao chép các giá trị identity ví dụ trong bài vào policy production.
+In CI with a configured identity, sign the digest with Cosign using your organization's keyless or key-based mechanism. Then verify the signature and attestation against allowlisted identities/issuers. Never copy example identity values from this lesson into production policies.
 
-### 15.5. Kiểm tra predicate
+### 15.5. Inspect the Predicate
 
-Đối chiếu các trường:
+Verify these fields:
 
-- Subject digest có đúng digest vừa lấy từ registry không?
-- Source repository và commit có đúng repository/revision đã review không?
-- Build type và builder ID có thuộc danh sách được tin cậy không?
-- Base image và dependency có được pin/resolved như mong muốn không?
-- Invocation ID và thời gian build có khớp log CI không?
-- Có tham số ngoài dự kiến hoặc dữ liệu nhạy cảm trong provenance không?
+- Does the subject digest match the digest retrieved from the registry?
+- Do the source repository and commit match the reviewed repository/revision?
+- Are build type and builder ID on the trusted list?
+- Are base images and dependencies pinned/resolved as expected?
+- Do invocation ID and build timestamps align with CI logs?
+- Are unexpected parameters or sensitive data present in the provenance?
 
-### 15.6. Deploy theo digest
+### 15.6. Deploy by Digest
 
-Sau khi policy xác minh thành công, dùng digest đã xác minh trong manifest triển khai:
+Once policy verification passes, use the verified digest in the deployment manifest:
 
 ```yaml
 services:
@@ -521,25 +521,25 @@ services:
     image: registry.example.com/lab/orders-api@sha256:0123456789abcdef...
 ```
 
-Digest trong ví dụ là placeholder. Thay bằng digest thật được xác minh từ registry và attestation. Khi promote sang môi trường khác, giữ nguyên digest; thay cấu hình runtime theo môi trường.
+The digest above is a placeholder. Replace it with the real digest verified from the registry and attestation. When promoting across environments, keep the exact same digest and vary only environment-specific runtime configs.
 
-## 16. Nguyên tắc vận hành
+## 16. Operational Principles
 
-- Liên kết source revision, build definition, builder identity, dependencies và artifact digest trong provenance.
-- Dùng commit/revision bất biến thay cho branch name làm bằng chứng source.
-- Build từ context sạch và ghi nhận đầu vào thực tế.
-- Pin base image và dependency; hạn chế nguồn tải không xác định.
-- Không đưa secret vào `ARG`, `ENV`, build log hoặc provenance.
-- Gắn provenance với đúng OCI manifest/index digest.
-- Phân biệt provenance, signature, SBOM, scan result và reproducible build.
-- Xác minh chữ ký cùng certificate identity/issuer và kiểm tra nội dung predicate theo policy.
-- Bảo vệ workflow, builder, runner, credential và quyền phát hành attestation.
-- Promote cùng digest qua các môi trường thay vì build lại một artifact khác.
-- Từ chối triển khai nếu subject digest, source, builder hoặc build parameters không đáp ứng policy.
-- Lưu invocation metadata và bằng chứng để có thể điều tra sau này.
+- Link source revision, build definition, builder identity, dependencies, and artifact digest inside provenance.
+- Use immutable commits/revisions instead of branch names as source evidence.
+- Build from clean contexts and record actual inputs.
+- Pin base images and dependencies; restrict unverified download sources.
+- Never put secrets into `ARG`, `ENV`, build logs, or provenance.
+- Bind provenance to the exact OCI manifest/index digest.
+- Distinguish provenance, signatures, SBOMs, scan results, and reproducible builds.
+- Verify signatures alongside certificate identity/issuer and inspect predicate contents against policy.
+- Protect workflows, builders, runners, credentials, and attestation publishing permissions.
+- Promote the exact same digest across environments rather than rebuilding distinct artifacts.
+- Reject deployments if subject digest, source, builder, or build parameters violate policy.
+- Store invocation metadata and evidence for post-incident investigations.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Provenance tạo mối liên hệ có thể kiểm tra giữa mã nguồn, quy trình build, builder, dependency và container image được phát hành. Với image, subject digest là điểm nối quan trọng: nó xác định chính xác artifact mà provenance đang mô tả. Tag giúp đặt tên cho release, còn digest giúp xác định nội dung bất biến để xác minh và triển khai.
+Provenance establishes a verifiable chain connecting source code, build processes, builders, dependencies, and published container images. For images, the subject digest is the critical anchor: it identifies the exact artifact described by the provenance. Tags label releases for humans, while digests fix immutable content for verification and deployment.
 
-Kết hợp SLSA provenance, in-toto Statement, chữ ký DSSE/Cosign, SBOM và policy verification giúp tổ chức đánh giá artifact dựa trên nguồn gốc và quy trình tạo ra nó. Bằng chứng chỉ có giá trị khi builder identity được tin cậy, nội dung predicate được kiểm tra và digest được giữ nguyên từ build đến deployment. Đây là nền tảng để truy vết, kiểm toán và giảm nguy cơ artifact bị thay thế trong chuỗi cung ứng container.
+Combining SLSA provenance, in-toto Statements, DSSE/Cosign signatures, SBOMs, and policy verification allows organizations to evaluate artifacts based on origin and creation integrity. Evidence holds value only when builder identities are trusted, predicate contents are inspected, and digests remain unchanged from build to deployment. This forms the foundation for traceability, auditing, and mitigating artifact substitution across the container supply chain.

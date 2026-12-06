@@ -1,68 +1,68 @@
-# Trạng thái mong muốn, tính hội tụ và tính lặp lại không đổi (idempotence) trong Ansible
+# Desired State, Convergence, and Idempotence in Ansible
 
-Khi quản trị hạ tầng bằng tay, người vận hành thường ghi lại **việc cần làm**: cài một gói, sửa một dòng cấu hình, khởi động một dịch vụ. Với Ansible, cách tiếp cận hiệu quả hơn là mô tả **kết quả cần duy trì**: gói đã được cài, nội dung tệp đúng với mẫu chuẩn, dịch vụ đang chạy và được bật khi khởi động máy. Ansible kết nối đến các máy trong inventory, thực thi các module qua playbook và đưa trạng thái thực tế về gần trạng thái đã mô tả.
+When managing infrastructure manually, operators typically record **actions to take**: install a package, edit a configuration line, start a service. With Ansible, a more effective approach is to describe the **outcome to maintain**: the package is installed, the file content matches the standard template, and the service is running and enabled at boot. Ansible connects to machines in the inventory, executes modules via a playbook, and brings actual state in line with the described state.
 
-Ba khái niệm nền tảng cho cách vận hành này là **trạng thái mong muốn** (*desired state*), **tính hội tụ** (*convergence*) và **tính lặp lại không đổi** (*idempotence*). Hiểu rõ sự khác nhau giữa chúng giúp viết playbook an toàn khi chạy nhiều lần, xử lý cấu hình bị thay đổi ngoài ý muốn (*configuration drift*) và dự đoán tác động trước khi triển khai trên nhiều máy.
+Three foundational concepts behind this way of operating are **desired state**, **convergence**, and **idempotence**. Understanding how they differ helps you write playbooks that are safe to run repeatedly, handle unexpected **configuration drift**, and predict impact before deploying across many machines.
 
-## 1. Trạng thái mong muốn: mô tả đích đến
+## 1. Desired State: Describing the Target
 
-**Trạng thái thực tế** (*actual state*) là những gì đang tồn tại trên máy: phiên bản phần mềm, quyền của tệp, nội dung cấu hình, tiến trình đang chạy, tài khoản người dùng và các thiết lập khác. **Trạng thái mong muốn** là tập điều kiện mà người quản trị muốn hệ thống thỏa mãn sau khi Ansible chạy xong.
+**Actual state** is what currently exists on a machine: software versions, file permissions, configuration contents, running processes, user accounts, and other settings. **Desired state** is the set of conditions an administrator wants the system to satisfy after Ansible finishes running.
 
-Ví dụ, với một máy chủ web:
+For example, for a web server:
 
-| Đối tượng | Trạng thái thực tế ban đầu | Trạng thái mong muốn |
+| Target | Initial actual state | Desired state |
 | --- | --- | --- |
-| Gói `nginx` | Chưa được cài | Gói `nginx` có mặt |
-| Tệp `/etc/nginx/nginx.conf` | Sai nội dung hoặc sai quyền | Khớp template, thuộc `root`, quyền `0644` |
-| Dịch vụ `nginx` | Đang dừng | Đang chạy |
-| Tự khởi động cùng hệ thống | Đang tắt | Được bật |
+| Package `nginx` | Not installed | Package `nginx` is present |
+| File `/etc/nginx/nginx.conf` | Wrong content or wrong permissions | Matches template, owned by `root`, mode `0644` |
+| Service `nginx` | Stopped | Running |
+| Start at boot | Disabled | Enabled |
 
-Trong playbook, những trạng thái này thường được thể hiện bằng tham số của module:
+In a playbook, these states are typically expressed through module parameters:
 
 ```yaml
-- name: Đảm bảo gói nginx đã được cài
+- name: Ensure nginx package is installed
   ansible.builtin.apt:
     name: nginx
     state: present
 
-- name: Đảm bảo dịch vụ nginx chạy và được bật khi khởi động
+- name: Ensure nginx service is running and enabled at boot
   ansible.builtin.service:
     name: nginx
     state: started
     enabled: true
 ```
 
-Ở đây, `present` diễn tả sự có mặt của gói; `started` diễn tả trạng thái đang chạy; `enabled: true` diễn tả cấu hình tự khởi động. Nếu điều kiện đã đúng, module có thể hoàn tất mà không cần thực hiện thay đổi.
+Here, `present` expresses the presence of the package; `started` expresses the running state; `enabled: true` expresses the auto-start configuration. If the condition is already met, the module can complete without making any changes.
 
-Một số giá trị trạng thái có ý nghĩa khác nhau theo module. Chẳng hạn, `state: latest` của module quản lý gói yêu cầu phiên bản mới nhất có sẵn trong nguồn gói đang cấu hình, nên kết quả có thể thay đổi khi kho gói phát hành phiên bản mới. `state: restarted` của module dịch vụ chủ động yêu cầu khởi động lại, khác với `state: started` chỉ bảo đảm dịch vụ đang chạy. Vì vậy, không thể hiểu mọi giá trị `state` như nhau.
+Some state values have different meanings depending on the module. For example, `state: latest` on a package management module requests the latest version available in the configured package sources, so the result can change when a repository publishes a new version. `state: restarted` on a service module actively requests a restart, unlike `state: started`, which only ensures the service is running. Therefore, you cannot interpret every `state` value identically.
 
-### Đích cấu hình được hình thành từ đâu?
+### Where Does the Target Configuration Come From?
 
-Trong Ansible, trạng thái mong muốn được xác định bởi sự kết hợp của:
+In Ansible, desired state is determined by combining:
 
-- **Inventory**: chọn các máy thuộc phạm vi áp dụng, chẳng hạn nhóm `webservers`.
-- **Playbook và task**: gọi module để bảo đảm từng điều kiện cụ thể.
-- **Variables và biểu thức Jinja2**: quyết định giá trị cấu hình cho môi trường hoặc nhóm máy.
-- **Template, role và collection**: tái sử dụng cách tạo cấu hình, tổ chức các bước và các module cần thiết.
+- **Inventory**: selects the machines in scope, such as the `webservers` group.
+- **Playbooks and tasks**: invoke modules to ensure each specific condition.
+- **Variables and Jinja2 expressions**: determine configuration values for an environment or host group.
+- **Templates, roles, and collections**: reuse how configurations are generated, organize steps, and provide required modules.
 
-Ví dụ, cùng một template có thể đặt `worker_connections` của Nginx bằng `512` ở môi trường thử nghiệm và `2048` ở môi trường sản xuất thông qua biến. Mỗi máy có thể có **giá trị đích khác nhau** nhưng vẫn sử dụng cùng một cách quản lý. Cần quản lý các biến và nguồn dữ liệu nhất quán để đích không tự thay đổi giữa các lần chạy.
+For instance, the same template can set Nginx's `worker_connections` to `512` in a test environment and `2048` in production via variables. Each machine can have **different target values** while still using the same management approach. Variables and data sources must be managed consistently so the target does not shift unexpectedly between runs.
 
-Ansible thực hiện các task theo thứ tự trong playbook. Bản thân playbook vẫn chứa logic điều khiển như `when`, `loop`, handler và các lệnh có tác dụng phụ; không phải mọi task đều tự động mang tính khai báo hoặc idempotent chỉ vì chúng xuất hiện trong YAML.
+Ansible executes tasks in the order defined in the playbook. A playbook itself still contains control logic such as `when`, `loop`, handlers, and commands with side effects; not every task is automatically declarative or idempotent just because it appears in YAML.
 
-## 2. Tính lặp lại không đổi (idempotence): chạy lại không gây thêm thay đổi
+## 2. Idempotence: Re-Running Without Causing Additional Changes
 
-Một phép biến đổi trạng thái `T` được gọi là **idempotent** khi việc áp dụng hai lần có cùng tác động trạng thái như áp dụng một lần:
+A state transformation `T` is called **idempotent** when applying it twice has the same state effect as applying it once:
 
 \[
 T(T(S)) = T(S)
 \]
 
-Trong ngữ cảnh quản lý cấu hình: nếu môi trường và tham số đầu vào không đổi, sau khi task đã đưa đối tượng về trạng thái mong muốn thì chạy lại task đó **không cần thay đổi đối tượng thêm lần nữa**.
+In configuration management: if the environment and input parameters remain unchanged, once a task has brought a target to the desired state, running that task again **does not need to modify the target again**.
 
-Ví dụ, `ansible.builtin.file` bảo đảm thư mục tồn tại với quyền đã chỉ định:
+For example, `ansible.builtin.file` ensures a directory exists with the specified permissions:
 
 ```yaml
-- name: Đảm bảo thư mục ứng dụng có quyền phù hợp
+- name: Ensure application directory has appropriate permissions
   ansible.builtin.file:
     path: /opt/myapp
     state: directory
@@ -71,50 +71,50 @@ Ví dụ, `ansible.builtin.file` bảo đảm thư mục tồn tại với quy�
     mode: '0755'
 ```
 
-- **Lần đầu**: nếu thư mục chưa có hoặc metadata sai, Ansible tạo/sửa thư mục và thường báo `changed`.
-- **Lần tiếp theo**: nếu trạng thái vẫn đúng, task thường báo `ok`; không có thao tác sửa mới.
-- **Sau khi có drift**: nếu ai đó đổi quyền thư mục sang `0777`, lần chạy tiếp theo có thể báo `changed` vì Ansible sửa quyền về `0755`. Đây là hành vi đúng của một task idempotent.
+- **First run**: if the directory does not exist or its metadata is wrong, Ansible creates/fixes the directory and usually reports `changed`.
+- **Subsequent run**: if the state is still correct, the task usually reports `ok`; no new edits occur.
+- **After drift**: if someone changes the directory permissions to `0777`, the next run can report `changed` because Ansible restores the permissions to `0755`. This is the expected behavior of an idempotent task.
 
-Idempotence **không có nghĩa** là mỗi lần chạy luôn phải báo `changed=0`. Nó chỉ có nghĩa là việc chạy lại trong **cùng điều kiện đầu vào và cùng trạng thái đã đạt được** không tiếp tục gây thay đổi. Những tác động bên ngoài như người dùng sửa tệp, cập nhật kho gói hoặc biến cấu hình đổi có thể khiến một lần chạy về sau cần sửa chữa trạng thái.
+Idempotence **does not mean** every run must always report `changed=0`. It only means that re-running with the **same inputs and the same already-achieved state** does not continue producing changes. External factors such as a user editing a file, package repository updates, or changed configuration variables can cause a later run to repair the state.
 
-Trong kết quả thực thi, `ok` và `changed` là các trạng thái mà module báo về, không phải bằng chứng tuyệt đối về tính đúng đắn. Một lệnh có thể báo `ok` dù dữ liệu nghiệp vụ chưa đúng nếu điều kiện kiểm tra quá yếu; ngược lại, một task có thể luôn báo `changed` dù thao tác bên dưới không tạo khác biệt hữu ích nếu module hay `changed_when` được cấu hình không phù hợp.
+In execution results, `ok` and `changed` are statuses reported by modules, not absolute proof of correctness. A command might report `ok` even if business data is wrong when the check condition is too weak; conversely, a task might always report `changed` even though the underlying operation makes no useful difference if the module or `changed_when` is misconfigured.
 
-## 3. Tính hội tụ (convergence): các lần áp dụng đưa hệ thống về đích
+## 3. Convergence: Repeated Applications Bring the System to the Target
 
-**Hội tụ** là tính chất của quá trình áp dụng cấu hình: từ một trạng thái thực tế khác đích, việc thực thi các bước quản lý đưa hệ thống đến một trạng thái thỏa mãn các điều kiện mong muốn.
+**Convergence** is the property of the configuration application process: starting from an actual state different from the target, executing management steps brings the system to a state that satisfies the desired conditions.
 
-Với trạng thái ban đầu `S₀`, các lần áp dụng tạo thành chuỗi:
+Given an initial state `S₀`, successive runs form a sequence:
 
 ```text
-S₀: Nginx chưa cài, dịch vụ chưa chạy
-      │ Chạy playbook
+S₀: Nginx not installed, service not running
+      │ Run playbook
       ▼
-S₁: Nginx đã cài, cấu hình đã ghi; dịch vụ chưa chạy do lỗi tạm thời
-      │ Khắc phục nguyên nhân, chạy playbook lại
+S₁: Nginx installed, config written; service not running due to transient error
+      │ Fix root cause, re-run playbook
       ▼
-S*:  Nginx đã cài, cấu hình đúng, dịch vụ đang chạy và được bật
-      │ Chạy lại trong cùng điều kiện
+S*: Nginx installed, config valid, service running and enabled
+      │ Re-run under the same conditions
       ▼
-S*:  Không cần thay đổi thêm
+S*: No further changes needed
 ```
 
-Trong ví dụ này, các task idempotent giúp **chạy lại an toàn** những bước đã thành công; các bước chưa đạt đích vẫn có cơ hội hoàn tất. Khả năng hội tụ thực tế phụ thuộc vào các điều kiện như cấu hình đích khả thi, máy có thể kết nối, quyền đủ để sửa đổi, nguồn gói sẵn có, dịch vụ khởi động được và không có tác nhân liên tục thay đổi trạng thái theo hướng ngược lại.
+In this example, idempotent tasks make it **safe to re-run** steps that already succeeded, while steps that did not yet reach the target still get a chance to complete. Practical convergence depends on conditions such as a feasible target configuration, reachable hosts, sufficient privileges to modify state, available package sources, a service capable of starting, and no agent continuously modifying state in the opposite direction.
 
-Ansible **không tự chạy liên tục như một bộ điều khiển nền** theo mặc định. Hệ thống chỉ được kiểm tra và sửa chữa tại thời điểm bạn kích hoạt playbook, qua pipeline hoặc lịch chạy. Hội tụ cũng không được bảo đảm nếu một task luôn thất bại, hai task áp đặt các giá trị mâu thuẫn, hoặc có thay đổi bên ngoài diễn ra không ngừng.
+By default, Ansible **does not run continuously as a background controller**. The system is only checked and remediated at the moment you trigger the playbook, via a pipeline or a schedule. Convergence is also not guaranteed if a task consistently fails, two tasks enforce conflicting values, or external changes occur nonstop.
 
-### Phân biệt ba khái niệm
+### Distinguishing the Three Concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Minh họa |
+| Concept | Question to answer | Illustration |
 | --- | --- | --- |
-| Trạng thái mong muốn | Hệ thống **cần như thế nào**? | Nginx được cài và đang chạy. |
-| Hội tụ | Việc áp dụng cấu hình có **đưa hệ thống tới đích** không? | Từ máy chưa cài Nginx đến máy phục vụ được yêu cầu. |
-| Idempotence | **Chạy lại** có gây thay đổi thừa khi đích đã đạt không? | Task `state: started` không khởi động lại dịch vụ đang chạy. |
+| Desired state | **How should** the system look? | Nginx is installed and running. |
+| Convergence | Does applying configuration **bring the system to the target**? | From a machine without Nginx to a machine serving requests. |
+| Idempotence | Does **re-running** cause unnecessary changes once the target is reached? | A `state: started` task does not restart an already running service. |
 
-Một lệnh `systemctl restart nginx` được chạy ở mọi lượt có thể giữ dịch vụ ở trạng thái chạy sau mỗi lượt, nhưng mỗi lần chạy vẫn làm gián đoạn tiến trình. Nó có thể góp phần đạt điều kiện cuối cùng, song **không idempotent về tác động vận hành**. Trái lại, một task có điều kiện kiểm tra quá sơ sài có thể không làm gì trong mọi lần chạy (trông có vẻ idempotent), nhưng không thể đưa hệ thống đến trạng thái đúng (không hội tụ).
+A `systemctl restart nginx` command run on every pass may leave the service running afterward, yet every run interrupts the process. It may contribute to reaching the final condition, but it is **not idempotent in operational impact**. Conversely, a task with an overly weak check might do nothing on every run (looking idempotent), yet fail to bring the system to the right state (not convergent).
 
-## 4. Ví dụ đầy đủ: quản lý cấu hình Nginx bằng playbook
+## 4. Complete Example: Managing Nginx Configuration with a Playbook
 
-Ví dụ dưới đây giả định các máy trong nhóm `webservers` dùng Debian/Ubuntu, có thể SSH đến, tài khoản triển khai có quyền `become` và đã cài các thành phần cần thiết để Ansible quản lý máy đích.
+The example below assumes machines in the `webservers` group run Debian/Ubuntu, are reachable via SSH, the deploy account has `become` privileges, and the necessary components for Ansible to manage the targets are installed.
 
 **Inventory** (`inventory.ini`):
 
@@ -128,7 +128,7 @@ web02.example.com ansible_user=deploy
 
 ```yaml
 ---
-- name: Duy trì trạng thái máy chủ web
+- name: Maintain web server state
   hosts: webservers
   become: true
 
@@ -136,12 +136,12 @@ web02.example.com ansible_user=deploy
     nginx_worker_connections: 1024
 
   tasks:
-    - name: Đảm bảo gói nginx hiện diện
+    - name: Ensure nginx package is present
       ansible.builtin.apt:
         name: nginx
         state: present
 
-    - name: Đảm bảo tệp cấu hình nginx đúng chuẩn
+    - name: Ensure nginx configuration file matches standard
       ansible.builtin.template:
         src: templates/nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -149,16 +149,16 @@ web02.example.com ansible_user=deploy
         group: root
         mode: '0644'
         validate: 'nginx -t -c %s'
-      notify: Nạp lại cấu hình nginx
+      notify: Reload nginx configuration
 
-    - name: Đảm bảo nginx chạy và tự khởi động
+    - name: Ensure nginx is running and enabled at boot
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 
   handlers:
-    - name: Nạp lại cấu hình nginx
+    - name: Reload nginx configuration
       ansible.builtin.service:
         name: nginx
         state: reloaded
@@ -185,76 +185,76 @@ http {
 }
 ```
 
-Trong ví dụ này, `ansible.builtin.apt` kiểm tra sự có mặt của gói trước khi cần cài; `ansible.builtin.template` chỉ thay tệp khi nội dung hoặc metadata cần cập nhật; `ansible.builtin.service` bảo đảm hai điều kiện `started` và `enabled`. Tham số `validate` yêu cầu kiểm tra cú pháp cấu hình ứng viên bằng `nginx -t` trước khi thay tệp đích. Lệnh kiểm tra có thể phụ thuộc vào môi trường và các tệp được include, vì vậy cần thử với cấu trúc Nginx thực tế của hệ thống.
+In this example, `ansible.builtin.apt` checks whether the package is present before installing; `ansible.builtin.template` only replaces the file when content or metadata needs updating; `ansible.builtin.service` ensures both `started` and `enabled` conditions. The `validate` parameter requests syntax validation of the candidate configuration using `nginx -t` before replacing the target file. The validation command may depend on the environment and included files, so test it against your system's actual Nginx structure.
 
-Handler `Nạp lại cấu hình nginx` được thông báo qua `notify` khi task template báo có thay đổi. Nếu nhiều task thông báo cùng một handler, Ansible thường chỉ chạy handler đó một lần tại điểm xử lý handler tương ứng. Khi tệp không đổi, handler không được thông báo và không cần nạp lại cấu hình. Điều này giúp tránh việc reload/restart không cần thiết trong mỗi lượt chạy.
+The `Reload nginx configuration` handler is notified via `notify` when the template task reports a change. If multiple tasks notify the same handler, Ansible typically runs that handler only once at the corresponding handler flush point. When the file does not change, the handler is not notified and no reload occurs. This avoids unnecessary reloads or restarts on every run.
 
-Diễn biến thường gặp:
+Typical progression:
 
-| Lượt chạy | Trạng thái trước đó | Kỳ vọng |
+| Run | Prior state | Expectation |
 | --- | --- | --- |
-| Lần 1 | Gói chưa cài, tệp khác chuẩn, dịch vụ chưa chạy | Những task cần sửa báo `changed`; handler được gọi nếu template đổi. |
-| Lần 2 | Không ai sửa hệ thống hoặc biến cấu hình | Các task báo `ok`, không gọi handler; recap có thể có `changed=0`. |
-| Lần 3 | Người khác sửa `nginx.conf` | Template khôi phục nội dung và báo `changed`; handler nạp lại cấu hình. |
+| Run 1 | Package not installed, file differs from standard, service not running | Tasks needing changes report `changed`; handler runs if template changed. |
+| Run 2 | Nobody modified the system or configuration variables | Tasks report `ok`, handler is not called; recap may show `changed=0`. |
+| Run 3 | Someone edited `nginx.conf` | Template restores content and reports `changed`; handler reloads configuration. |
 
-Các kết quả trên là **kỳ vọng minh họa**, không phải bản ghi thực thi. Chúng chỉ đúng nếu module hoạt động bình thường, cấu hình hợp lệ, điều kiện môi trường ổn định và không có thay đổi ngoài playbook.
+These outcomes are **illustrative expectations**, not an execution transcript. They only hold if modules behave normally, the configuration is valid, environment conditions are stable, and no changes occur outside the playbook.
 
-## 5. Những task dễ phá vỡ idempotence
+## 5. Tasks That Easily Break Idempotence
 
-### 5.1. Chạy lệnh có tác dụng phụ mỗi lần
+### 5.1. Running Commands with Side Effects Every Time
 
 ```yaml
-- name: Ví dụ không idempotent - ghi thêm một dòng mỗi lần chạy
+- name: Non-idempotent example - append a line on every run
   ansible.builtin.shell: 'date >> /var/log/myapp-deploy.log'
 ```
 
-Mỗi lần chạy, dòng mới được nối vào log, bất kể máy đã đạt trạng thái mong muốn hay chưa. Lệnh `shell`, `command`, script tự viết hoặc API tùy biến **không mặc nhiên idempotent**. Nếu mục tiêu là bảo đảm một dòng cấu hình xuất hiện đúng một lần, nên dùng module chuyên dụng như `ansible.builtin.lineinfile`, `template` hoặc `copy`, thay vì nối chuỗi bằng `echo >>`.
+On each run, a new line is appended to the log, regardless of whether the machine has already reached the desired state. `shell`, `command`, custom scripts, and custom API calls are **not idempotent by default**. If the goal is to ensure a configuration line appears exactly once, use a dedicated module such as `ansible.builtin.lineinfile`, `template`, or `copy` instead of appending with `echo >>`.
 
-Nếu thực sự phải dùng lệnh khởi tạo một lần, có thể dùng điều kiện bảo vệ phù hợp:
+If you genuinely must run a one-time initialization command, use an appropriate guard condition:
 
 ```yaml
-- name: Khởi tạo ứng dụng khi chưa có dấu hoàn thành
+- name: Initialize application when completion marker is absent
   ansible.builtin.command:
     cmd: /usr/local/bin/myapp-init
     creates: /var/lib/myapp/.initialized
 ```
 
-`creates` khiến module bỏ qua lệnh nếu đường dẫn đã tồn tại. **Điều kiện bắt buộc** là chương trình `myapp-init` phải tự tạo tệp `/var/lib/myapp/.initialized` **sau khi** khởi tạo thành công; nếu không, guard không phản ánh đúng trạng thái. Dấu hoàn thành cũng không đủ nếu chương trình có thể hỏng một phần mà vẫn để lại dấu. Với cấu hình quan trọng, hãy kiểm tra điều kiện nghiệp vụ thực tế thay vì chỉ một tệp đánh dấu.
+`creates` causes the module to skip the command if the path already exists. A **mandatory requirement** is that `/usr/local/bin/myapp-init` must create `/var/lib/myapp/.initialized` itself **after** successful initialization; otherwise, the guard does not accurately reflect state. A completion marker is also insufficient if the program can fail partway while still leaving the marker behind. For critical configuration, check actual business/system conditions rather than relying solely on a marker file.
 
-### 5.2. Ép thực hiện hành động mỗi lần
+### 5.2. Forcing an Action on Every Run
 
 ```yaml
-- name: Luôn khởi động lại dịch vụ
+- name: Always restart service
   ansible.builtin.service:
     name: nginx
     state: restarted
 ```
 
-`restarted` yêu cầu một lần restart khi task chạy. Để duy trì trạng thái dịch vụ, dùng `state: started`; khi cấu hình đổi, dùng handler để reload hoặc restart **chỉ khi có lý do**. Tương tự, `state: reloaded` yêu cầu nạp lại dịch vụ khi task được gọi, nên thường hợp lý hơn trong handler gắn với thay đổi cấu hình.
+`restarted` requests a restart whenever the task runs. To maintain service availability, use `state: started`; when configuration changes, use a handler to reload or restart **only when there is a reason**. Similarly, `state: reloaded` requests a service reload when the task is invoked, so it generally belongs in a handler tied to configuration changes.
 
-### 5.3. Giá trị đích thay đổi giữa các lần chạy
+### 5.3. Target Values Changing Between Runs
 
-Những template có thời gian hiện tại, mã ngẫu nhiên không cố định hoặc kết quả truy vấn luôn biến động có thể sinh nội dung khác ở mỗi lượt, khiến task `template` liên tục báo `changed`. Các biến trong inventory, group vars, host vars và Jinja2 nên cho kết quả **ổn định khi đầu vào không đổi**. Nếu cần thay đổi phiên bản hoặc secret, hãy cập nhật nguồn giá trị có kiểm soát; với dữ liệu nhạy cảm có thể dùng Ansible Vault để mã hóa dữ liệu lưu trữ.
+Templates containing the current timestamp, unfixed random tokens, or constantly changing query results can generate different content on every pass, causing the `template` task to repeatedly report `changed`. Variables in inventory, group vars, host vars, and Jinja2 should yield **stable results when inputs are unchanged**. When versions or secrets must change, update the value source in a controlled way; for sensitive data, Ansible Vault can be used to encrypt data at rest.
 
-### 5.4. Cố che `changed` thay vì kiểm soát thay đổi
+### 5.4. Hiding `changed` Instead of Controlling Changes
 
 ```yaml
-- name: Ví dụ chỉ che kết quả changed, không làm lệnh idempotent
+- name: Example that only masks changed output, does not make command idempotent
   ansible.builtin.shell: 'echo x >> /tmp/example.txt'
   changed_when: false
 ```
 
-`changed_when: false` chỉ thay đổi **cách Ansible báo cáo**, không ngăn lệnh thực sự nối thêm dòng. Việc báo sai `changed` còn có thể làm mất tín hiệu cần thiết để `notify` handler hoặc để người vận hành phát hiện drift. Hãy ưu tiên module khai báo trạng thái và guard chính xác; chỉ dùng `changed_when` khi có thể giải thích rõ điều kiện thay đổi thật.
+`changed_when: false` only alters **how Ansible reports**; it does not stop the command from appending another line. Misreporting `changed` can also suppress signals needed to `notify` handlers or help operators detect drift. Prefer state-declaring modules and accurate guards; only use `changed_when` when you can clearly explain the actual condition representing a change.
 
-## 6. Kiểm tra playbook có đạt và giữ được trạng thái hay không
+## 6. Verifying Whether a Playbook Achieves and Maintains State
 
-Quy trình thử nghiệm phù hợp trên môi trường phát triển hoặc staging:
+An appropriate testing workflow in a development or staging environment:
 
-1. **Kiểm tra cú pháp** để bắt lỗi YAML và cấu trúc playbook.
-2. **Xem trước thay đổi** bằng check mode và diff mode, nếu các module liên quan hỗ trợ.
-3. **Chạy thật lần đầu**; xem các task đã sửa đúng đối tượng và dịch vụ hoạt động như yêu cầu chưa.
-4. **Chạy thật lần hai với cùng đầu vào**, khi không có tác động bên ngoài; rà soát các task còn báo `changed`.
-5. **Tạo drift có kiểm soát trong môi trường thử nghiệm**, ví dụ sửa quyền tệp, rồi chạy lại và xác minh Ansible phát hiện, khôi phục đích.
+1. **Syntax check** to catch YAML errors and playbook structure issues.
+2. **Preview changes** using check mode and diff mode, if the relevant modules support them.
+3. **First real run**; verify that tasks modified the intended objects and the service works as required.
+4. **Second real run with the same inputs**, with no external changes; review any tasks still reporting `changed`.
+5. **Introduce controlled drift in a test environment**, such as changing file permissions, then re-run and verify Ansible detects and restores the target state.
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
@@ -263,37 +263,37 @@ ansible-playbook -i inventory.ini site.yml
 ansible-playbook -i inventory.ini site.yml
 ```
 
-`--check` cố gắng dự đoán thay đổi mà không áp dụng chúng; kết quả có thể thiếu hoặc không chính xác với module không hỗ trợ check mode đầy đủ, các tác vụ phụ thuộc trạng thái vừa tạo và một số thao tác bên ngoài. `--diff` hiển thị khác biệt ở các task hỗ trợ diff, nên phải tránh làm lộ nội dung bí mật trong output hoặc log CI. Không được coi `--check` là bằng chứng chắc chắn rằng chạy thật sẽ thành công.
+`--check` attempts to predict changes without applying them; results can be incomplete or inaccurate for modules without full check-mode support, tasks depending on newly created state, and certain external operations. `--diff` shows differences on tasks that support diff, so avoid exposing secrets in output or CI logs. Never treat `--check` as proof that a real run will succeed.
 
-Trong phần recap, hãy phân biệt:
+In the recap, distinguish:
 
 ```text
 ok=...  changed=...  unreachable=...  failed=...
 ```
 
-`changed=0` trong lần chạy lại là một **tín hiệu tốt**, nhưng chưa đủ để kết luận chất lượng playbook. Cần kiểm tra kết quả thực tế: dịch vụ trả lời đúng, cấu hình hợp lệ, quyền truy cập phù hợp, không mất dữ liệu và các điều kiện đích đều được thỏa mãn. Nếu một task cứ báo `changed`, hãy xác định nguyên nhân cụ thể: giá trị đầu vào thay đổi, module không nhận biết trạng thái hiện tại, handler bị gọi vô cớ hay chính hệ thống có drift.
+`changed=0` on a re-run is a **good sign**, but not sufficient to conclude a playbook is high quality. You must verify actual outcomes: the service responds properly, the configuration is valid, permissions are appropriate, no data was lost, and all target conditions are met. If a task keeps reporting `changed`, identify the specific cause: changing input values, a module not recognizing current state, a handler triggered unnecessarily, or genuine drift on the system.
 
-## 7. Vận hành nhiều máy: điều kiện để hội tụ đáng tin cậy
+## 7. Operating Across Many Machines: Conditions for Reliable Convergence
 
-Với một nhóm máy trong inventory, Ansible áp dụng các task lên từng host. Mỗi host có thể có trạng thái ban đầu khác nhau: máy A đã cài Nginx, máy B chưa cài, máy C có cấu hình bị sửa thủ công. Cùng một playbook có thể khiến A báo `ok`, B và C báo `changed`, miễn là điều kiện đích của cả ba giống nhau hoặc được cá thể hóa có chủ đích bằng biến.
+For a group of machines in the inventory, Ansible applies tasks to each host. Each host may start in a different initial state: machine A already has Nginx installed, machine B does not, and machine C has a manually edited configuration. The same playbook may cause A to report `ok` while B and C report `changed`, provided the target conditions for all three are the same or intentionally customized via variables.
 
-Để quản lý ổn định ở quy mô lớn:
+For stable management at scale:
 
-- **Xác định nguồn cấu hình chuẩn**: đặt biến, template và role dưới quản lý phiên bản; hạn chế sửa tay ngoài quy trình.
-- **Giữ thứ tự phụ thuộc rõ ràng**: ví dụ cài gói trước khi đặt cấu hình, đặt cấu hình trước khi reload dịch vụ.
-- **Ưu tiên module chuyên dụng**: dùng `apt`, `package`, `file`, `template`, `service`, `user`... thay cho shell khi có module mô tả đúng trạng thái cần duy trì.
-- **Giới hạn phạm vi triển khai**: áp dụng dần theo nhóm host và xác minh kết quả trước khi mở rộng; đặt biến riêng cho từng môi trường.
-- **Xử lý lỗi thực tế**: đảm bảo playbook có thể chạy lại sau lỗi tạm thời; kiểm tra những bước không thể rollback đơn giản như migration dữ liệu hoặc thay đổi tài nguyên bên ngoài.
-- **Phân biệt phát hiện và sửa drift**: chạy ở chế độ kiểm tra để quan sát là một hoạt động khác với chạy playbook thật để khôi phục trạng thái; cần chủ động lên lịch hoặc kích hoạt từng hoạt động.
+- **Establish a canonical configuration source**: place variables, templates, and roles under version control; restrict out-of-band manual edits.
+- **Keep dependency ordering clear**: for example, install packages before placing configuration files, and place configuration files before reloading services.
+- **Prefer dedicated modules**: use `apt`, `package`, `file`, `template`, `service`, `user`, etc. instead of shell commands when a module accurately models the state to maintain.
+- **Limit deployment scope**: roll out gradually by host group and verify results before expanding; separate variables per environment.
+- **Handle realistic failures**: ensure playbooks can be re-run after transient errors; inspect steps that cannot be trivially rolled back, such as data migrations or external resource changes.
+- **Distinguish drift detection from remediation**: running in check mode to observe is a different activity from running a playbook for real to restore state; schedule or trigger each deliberately.
 
-Với các thay đổi mang tính phá hủy, chẳng hạn xóa dữ liệu hoặc thay đổi schema, một task có thể idempotent theo nghĩa kỹ thuật mà vẫn không an toàn về nghiệp vụ. Phải xem xét hậu quả, điều kiện tiên quyết và khả năng phục hồi, thay vì chỉ đánh giá bằng `changed=0` ở lượt thứ hai.
+For destructive changes, such as deleting data or altering schemas, a task can be technically idempotent yet still operationally unsafe. You must evaluate impact, preconditions, and recoverability rather than judging solely by `changed=0` on the second pass.
 
-## 8. Tự kiểm tra kiến thức
+## 8. Knowledge Self-Check
 
-1. Một task `service: state: started` chạy hai lần, lần hai không báo thay đổi. Điều đó minh họa tính chất nào? **Idempotence**, nếu đầu vào và trạng thái liên quan không đổi.
-2. Máy đang thiếu gói ứng dụng. Playbook cài gói, ghi cấu hình và khởi động dịch vụ thành công. Điều gì đã diễn ra? **Hội tụ** từ trạng thái thực tế về trạng thái mong muốn.
-3. Một template dùng timestamp mới ở mỗi lần chạy và luôn báo `changed`. Có thể sửa bằng cách nào? Chỉ sinh timestamp khi thực sự cần hoặc đưa giá trị ổn định vào biến được quản lý; không nên dùng `changed_when: false` để che sai lệch.
-4. Chạy lại playbook và thấy `changed=0` thì đã đủ kết luận hệ thống đúng chưa? **Chưa**. Cần kiểm tra các điều kiện thực tế, nhất là kết quả vận hành và các module có báo đúng trạng thái hay không.
-5. Sau khi ai đó sửa quyền tệp bằng tay, task `file` lại báo `changed` để sửa quyền. Task có mất idempotence không? **Không**. Đầu vào trạng thái thực tế đã thay đổi nên có công việc cần làm để quay lại đích.
+1. A `service: state: started` task runs twice, and the second run reports no change. Which property does this illustrate? **Idempotence**, provided inputs and relevant state did not change.
+2. A machine is missing an application package. A playbook successfully installs the package, writes the configuration, and starts the service. What happened? **Convergence** from the actual state to the desired state.
+3. A template inserts a fresh timestamp on every run and always reports `changed`. How can this be fixed? Generate a timestamp only when genuinely needed or put a stable value in a managed variable; do not use `changed_when: false` to hide the discrepancy.
+4. You re-run a playbook and see `changed=0`—is that enough to conclude the system is right? **No**. You must check actual conditions, especially operational outcomes and whether modules accurately report state.
+5. After someone manually alters file permissions, the `file` task reports `changed` again to fix them. Did the task lose idempotence? **No**. The actual state input changed, so work was needed to return to the target.
 
-Điểm cần ghi nhớ khi viết Ansible là: **trạng thái mong muốn xác định đích, hội tụ nói về khả năng đến đích, còn idempotence giúp lặp lại việc áp dụng mà không phát sinh thao tác thừa khi đích đã được duy trì**. Kết hợp ba yếu tố với inventory, biến, template, handler và kiểm tra trước/sau khi chạy sẽ giúp quản trị hạ tầng nhiều máy nhất quán và có thể dự đoán hơn.
+The key takeaway when writing Ansible is: **desired state defines the target, convergence is about reaching the target, and idempotence enables repeated application without redundant operations once the target is maintained**. Combining these three principles with inventory, variables, templates, handlers, and pre/post-run checks makes multi-machine infrastructure management consistent and predictable.

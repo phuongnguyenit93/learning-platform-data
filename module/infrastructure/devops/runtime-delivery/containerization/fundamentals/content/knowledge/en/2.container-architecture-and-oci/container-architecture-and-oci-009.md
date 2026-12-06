@@ -1,91 +1,91 @@
-# Tiến trình runtime trên máy chủ và tiến trình ứng dụng trong container
+# Runtime Processes on the Host and Application Processes in the Container
 
-> **Chương:** Kiến trúc hệ sinh thái container và các chuẩn OCI
+> **Chapter:** Container Ecosystem Architecture and OCI Standards
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Để hiểu một container thực sự chạy như thế nào, cần phân biệt hai nhóm tiến trình: **các tiến trình dịch vụ runtime hoạt động trên máy chủ** và **các tiến trình ứng dụng được tạo trong môi trường container**.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and deployment lifecycles. To understand how a container actually runs, it is essential to distinguish two groups of processes: **runtime service processes running on the host** and **application processes created inside the container environment**.
 
-Hai nhóm này có quan hệ điều khiển và quản lý vòng đời, nhưng đảm nhiệm vai trò khác nhau. Runtime trên host tiếp nhận yêu cầu, chuẩn bị môi trường cô lập và khởi chạy tiến trình. Ứng dụng sau đó chạy như một tiến trình Linux thông thường, chịu sự quản lý của cùng kernel, nhưng được đặt trong các namespace, cgroup, filesystem và chính sách bảo mật mà runtime cấu hình.
+These two groups have a control and lifecycle-management relationship, yet hold distinct responsibilities. The runtime on the host receives requests, prepares the isolated environment, and launches the process. The application then runs as a normal Linux process, managed by the same kernel, while placed inside the namespaces, cgroups, filesystem, and security policies configured by the runtime.
 
-## 1. Runtime là một hệ thống tiến trình trên host
+## 1. The Runtime Is a System of Processes on the Host
 
-Từ “runtime” có thể chỉ một thành phần cụ thể hoặc toàn bộ lớp phần mềm chịu trách nhiệm tạo và quản lý container. Khi vận hành Docker Engine hoặc Kubernetes, người quản trị thường gặp nhiều tiến trình khác nhau: CLI, daemon, container manager, shim và OCI runtime. Chúng phối hợp để biến yêu cầu tạo container thành tiến trình ứng dụng đang chạy.
+The term "runtime" can refer to a specific component or the entire software layer responsible for creating and managing containers. When operating Docker Engine or Kubernetes, administrators routinely encounter multiple distinct processes: CLI, daemon, container manager, shim, and OCI runtime. They collaborate to turn a container creation request into a running application process.
 
-Trong kiến trúc Docker Engine phổ biến trên Linux, các thành phần chính gồm:
+In the common Docker Engine architecture on Linux, the main components are:
 
-- **Docker CLI (docker):** chương trình người dùng gọi từ terminal. CLI gửi yêu cầu qua Docker Engine API đến daemon.
-- **Docker daemon (dockerd):** tiến trình dịch vụ trên host, cung cấp API và điều phối các thao tác như tạo container, quản lý image, network, volume và tích hợp với containerd.
-- **containerd:** daemon quản lý vòng đời container và các tác vụ liên quan như image, snapshot, task. Nó cung cấp giao diện cho các thành phần phía trên và sử dụng shim cùng OCI runtime ở tầng thực thi.
-- **containerd-shim:** tiến trình trung gian gắn với container hoặc nhóm tác vụ tùy triển khai. Shim giữ liên kết với tiến trình container, hỗ trợ quản lý I/O và trạng thái thoát, đồng thời giúp vòng đời container ít phụ thuộc trực tiếp vào tiến trình daemon containerd.
-- **OCI runtime, thường là runc:** công cụ thực thi theo Open Container Initiative Runtime Specification. Nó cấu hình môi trường thực thi, tạo tiến trình với namespace, cgroup, root filesystem và các thiết lập bảo mật đã được yêu cầu.
-- **Linux kernel:** thực hiện việc tạo và lập lịch tiến trình, quản lý bộ nhớ, filesystem, network, namespace, cgroup và các system call.
+- **Docker CLI (`docker`):** the program users invoke from the terminal. The CLI sends requests via the Docker Engine API to the daemon.
+- **Docker daemon (`dockerd`):** a service process on the host providing the API and orchestrating operations such as creating containers, managing images, networks, volumes, and integrating with `containerd`.
+- **containerd:** the daemon managing container lifecycles and related tasks such as images, snapshots, and tasks. It provides an interface for upper components and uses a shim and OCI runtime at the execution layer.
+- **containerd-shim:** an intermediary process attached to a container or task group depending on the implementation. The shim maintains the link to the container process, handles I/O and exit status, and keeps the container lifecycle less directly dependent on the `containerd` daemon process.
+- **OCI runtime, typically `runc`:** an execution tool conforming to the Open Container Initiative Runtime Specification. It configures the execution environment and creates the process with the requested namespaces, cgroups, root filesystem, and security settings.
+- **Linux kernel:** performs process creation and scheduling, and manages memory, filesystems, networking, namespaces, cgroups, and system calls.
 
-Sơ đồ dưới đây mô tả đường đi thường gặp khi chạy một container bằng Docker trên Linux:
+The diagram below depicts a typical path when running a container with Docker on Linux:
 
 ```mermaid
 flowchart TB
-    U["Người vận hành"]
+    U["Operator"]
     CLI["docker CLI"]
     D["dockerd"]
     C["containerd"]
     S["containerd-shim"]
     R["runc / OCI runtime"]
     K["Linux kernel"]
-    A["Tiến trình ứng dụng trong container"]
+    A["Application process in container"]
     U --> CLI
     CLI -->|"Docker Engine API"| D
     D --> C
     C --> S
-    S -->|"tạo / khởi chạy task"| R
-    R -->|"cấu hình namespace, cgroup, rootfs"| K
+    S -->|"create / start task"| R
+    R -->|"configure namespaces, cgroups, rootfs"| K
     K --> A
-    S -. "theo dõi task và I/O" .-> A
+    S -. "monitor task and I/O" .-> A
 ```
 
-Đây là mô hình kiến trúc phổ biến để giải thích trách nhiệm của các thành phần. Chi tiết tiến trình, giao thức và cách nhóm shim có thể khác theo phiên bản Docker, containerd, runtime và hệ điều hành.
+This is a common architectural model to explain component responsibilities. Exact process details, protocols, and shim grouping may vary by Docker, `containerd`, runtime version, and operating system.
 
-## 2. Luồng tạo và khởi chạy tiến trình ứng dụng
+## 2. Flow of Creating and Launching an Application Process
 
-Khi người dùng chạy lệnh:
+When a user runs the command:
 
 ```bash
 docker run --name web-demo -d -p 8080:80 nginx:stable
 ```
 
-CLI không trực tiếp tạo tiến trình Nginx bằng một system call. Nó gửi yêu cầu đến Docker daemon. Các thành phần runtime lần lượt chuẩn bị tài nguyên và yêu cầu kernel tạo tiến trình ứng dụng.
+The CLI does not directly create the Nginx process with a single system call. It sends a request to the Docker daemon. Runtime components sequentially prepare resources and instruct the kernel to create the application process.
 
-Luồng khái quát gồm các bước sau:
+The generalized flow consists of these steps:
 
-1. **CLI gửi yêu cầu.** Docker CLI phân tích tham số và gửi yêu cầu tạo/chạy container đến Docker Engine API.
-2. **Daemon xử lý yêu cầu.** dockerd xác thực yêu cầu, kiểm tra cấu hình và phối hợp với containerd để quản lý container.
-3. **Chuẩn bị image và filesystem.** Nếu image chưa có, hệ thống tải các layer cần thiết từ registry. Snapshotter chuẩn bị filesystem cho container, kết hợp các layer image và lớp ghi theo cách runtime hỗ trợ.
-4. **Chuẩn bị cấu hình thực thi.** Runtime nhận cấu hình về command, environment, user, mount, network, giới hạn tài nguyên, namespace và chính sách bảo mật.
-5. **Tạo shim và gọi OCI runtime.** containerd khởi chạy shim. Shim sử dụng OCI runtime như runc để tạo và khởi chạy task theo cấu hình.
-6. **Kernel tạo tiến trình.** Kernel áp dụng các thiết lập được yêu cầu, đưa tiến trình vào namespace và cgroup thích hợp, thiết lập root filesystem, quyền và các thuộc tính khác.
-7. **Ứng dụng bắt đầu chạy.** Tiến trình ứng dụng thực thi entrypoint hoặc command của image. Sau khi thao tác tạo và khởi chạy hoàn tất, tiến trình runc thông thường kết thúc; shim tiếp tục tồn tại để quản lý task.
-8. **Runtime theo dõi vòng đời.** Shim và containerd cung cấp trạng thái, I/O và kết quả thoát cho các lớp quản lý phía trên.
+1. **CLI sends request.** The Docker CLI parses flags and sends a container create/run request to the Docker Engine API.
+2. **Daemon processes request.** `dockerd` validates the request, checks configuration, and coordinates with `containerd` to manage the container.
+3. **Prepare image and filesystem.** If the image is not present, the system pulls the required layers from the registry. The snapshotter prepares the container filesystem by combining image layers and a writable layer as supported by the runtime.
+4. **Prepare execution configuration.** The runtime receives configuration for command, environment, user, mounts, networking, resource limits, namespaces, and security policies.
+5. **Create shim and invoke OCI runtime.** `containerd` launches the shim. The shim uses an OCI runtime like `runc` to create and start the task per the configuration.
+6. **Kernel creates process.** The kernel applies the requested settings, places the process in the appropriate namespaces and cgroups, and sets up the root filesystem, permissions, and other attributes.
+7. **Application begins running.** The application process executes the image's entrypoint or command. Once creation and startup complete, the `runc` process normally exits; the shim remains alive to manage the task.
+8. **Runtime tracks lifecycle.** The shim and `containerd` expose status, I/O, and exit results to upper management layers.
 
-Một điểm quan trọng là runc thường là tiến trình ngắn hạn trong thao tác tạo hoặc khởi chạy container. Nó không phải tiến trình ứng dụng và thường không đứng trong cây tiến trình như một tiến trình cha sống suốt thời gian Nginx chạy. Shim thường là tiến trình host tồn tại cùng task container để giữ các chức năng quản lý cần thiết.
+A key point is that `runc` is typically a short-lived process during container creation or startup. It is not the application process and normally does not remain in the process tree as a parent process throughout Nginx's lifetime. The shim is typically the host process that lives alongside the container task to provide necessary management functions.
 
-## 3. Tiến trình nào chạy trên host, tiến trình nào chạy trong container?
+## 3. Which Processes Run on the Host, Which Run in the Container?
 
-Container Linux không phải một máy ảo nhỏ khởi động một hệ điều hành khách hoàn chỉnh. Tiến trình ứng dụng trong container vẫn là tiến trình Linux do kernel host quản lý. Runtime tạo cho nó một góc nhìn và tập giới hạn riêng bằng các cơ chế của kernel.
+A Linux container is not a mini virtual machine booting a full guest operating system. The application process inside a container is still a Linux process managed by the host kernel. The runtime gives it an isolated view and set of limits using kernel mechanisms.
 
-Có thể phân biệt theo vị trí và nhiệm vụ:
+They can be distinguished by location and responsibility:
 
-| Thành phần / tiến trình | Nơi chạy | Nhiệm vụ chính |
+| Component / Process | Where It Runs | Primary Responsibility |
 |---|---|---|
-| docker CLI | Môi trường terminal của người dùng | Gửi yêu cầu quản lý container |
-| dockerd | Host chạy Docker Engine | Nhận API và điều phối thao tác |
-| containerd | Host | Quản lý image, snapshot và vòng đời task |
-| containerd-shim | Host | Kết nối runtime với task, quản lý I/O và trạng thái task |
-| runc | Host, thường chạy ngắn hạn | Tạo hoặc thực thi container theo OCI |
-| nginx, java, node hoặc ứng dụng khác | Host process table, trong container namespaces | Thực hiện công việc của ứng dụng |
-| Linux kernel | Kernel của host hoặc kernel backend VM | Quản lý tất cả tiến trình và tài nguyên |
+| `docker` CLI | User's terminal environment | Sends container management requests |
+| `dockerd` | Host running Docker Engine | Receives API calls and orchestrates operations |
+| `containerd` | Host | Manages images, snapshots, and task lifecycle |
+| `containerd-shim` | Host | Bridges runtime and task, manages I/O and task state |
+| `runc` | Host, typically short-lived | Creates or starts containers per OCI |
+| `nginx`, `java`, `node`, or other app | Host process table, inside container namespaces | Performs application work |
+| Linux kernel | Host kernel or backend VM kernel | Manages all processes and resources |
 
-Tiến trình ứng dụng có PID trong không gian PID của container và cũng có PID được host nhìn thấy. Hai PID này có thể khác nhau. Ví dụ, ứng dụng có thể nhìn thấy mình là PID 1 trong container, trong khi host nhìn thấy tiến trình đó là PID 24871.
+The application process has a PID in the container's PID namespace as well as a PID visible to the host. These two PIDs can differ. For instance, the application may see itself as PID 1 inside the container, while the host sees that exact process as PID 24871.
 
 ```text
-Góc nhìn từ host (PID namespace ban đầu)
+View from the host (initial PID namespace)
 ----------------------------------------
 PID 1       systemd
   ├─ 820    dockerd
@@ -94,54 +94,54 @@ PID 1       systemd
   │           └─ 24871  nginx
   └─ 900    sshd
 
-Góc nhìn bên trong container
+View inside the container
 ----------------------------
 PID 1       nginx
 ```
 
-Đây là ví dụ minh họa, không phải cây tiến trình cố định. Trên host thực tế, shim có thể có cách tổ chức khác; tiến trình ứng dụng có thể tạo thêm worker, child process hoặc dùng nhiều tiến trình. Cấu trúc còn tùy runtime và PID namespace được cấu hình.
+This is an illustrative example, not a fixed process tree. On a real host, shims may be organized differently; the application process may spawn workers, child processes, or use multiple processes. Exact structure also depends on the runtime and configured PID namespace.
 
-Trong Linux, PID namespace có quan hệ phân cấp. Một tiến trình có thể có nhiều giá trị PID được biểu diễn ở các cấp namespace khác nhau. Host ở namespace cha có thể nhìn thấy tiến trình container bằng PID của host; tiến trình bên trong chỉ nhìn thấy PID theo namespace của nó. Trên Linux, trường NSpid trong /proc/<host-pid>/status có thể hiển thị chuỗi PID tương ứng với các cấp namespace.
+In Linux, PID namespaces form a hierarchy. A single process can have multiple PID values represented at different namespace levels. The host in a parent namespace sees the container process by its host PID; processes inside see only PIDs within their namespace. On Linux, the `NSpid` field in `/proc/<host-pid>/status` can display the PID chain across namespace levels.
 
-## 4. Namespace và cgroup gắn với tiến trình ứng dụng như thế nào?
+## 4. How Are Namespaces and cgroups Attached to the Application Process?
 
-Runtime trên host tạo hoặc tham gia các namespace rồi đưa tiến trình ứng dụng vào đúng phạm vi. Namespace quy định góc nhìn của tiến trình; cgroup tổ chức và giới hạn tài nguyên mà tiến trình sử dụng.
+The runtime on the host creates or joins namespaces and places the application process into the right scopes. Namespaces govern what the process can see; cgroups organize and limit the resources the process uses.
 
-### 4.1. Namespace định hình góc nhìn của tiến trình
+### 4.1. Namespaces Shape the Process's View
 
-Khi container được tạo, runtime có thể cấu hình một số namespace như:
+When a container is created, the runtime can configure namespaces such as:
 
-- **PID namespace:** tiến trình có không gian PID riêng, thường thấy tiến trình chính là PID 1.
-- **Mount namespace:** tiến trình có cây mount riêng, trong đó root filesystem của image được trình bày như filesystem gốc.
-- **Network namespace:** tiến trình sử dụng giao diện, địa chỉ IP, route và port thuộc network namespace được cấu hình.
-- **UTS namespace:** tiến trình có thể nhìn thấy hostname riêng.
-- **IPC namespace:** giới hạn phạm vi một số cơ chế giao tiếp liên tiến trình.
-- **User namespace:** có thể ánh xạ UID/GID bên trong container sang UID/GID khác trên host.
-- **Cgroup namespace:** có thể cung cấp góc nhìn riêng về hệ thống phân cấp cgroup.
+- **PID namespace:** the process has its own PID space, typically seeing the main process as PID 1.
+- **Mount namespace:** the process has its own mount tree, where the image's root filesystem is presented as `/`.
+- **Network namespace:** the process uses interfaces, IP addresses, routes, and ports belonging to the configured network namespace.
+- **UTS namespace:** the process can see a dedicated hostname.
+- **IPC namespace:** scopes certain inter-process communication mechanisms.
+- **User namespace:** can map UIDs/GIDs inside the container to different UIDs/GIDs on the host.
+- **Cgroup namespace:** can provide a dedicated view of the cgroup hierarchy.
 
-Không phải container nào cũng tạo một namespace riêng cho mọi loại tài nguyên. Ví dụ, container có thể dùng chung network namespace với container khác hoặc với host khi cấu hình yêu cầu. Vì vậy, cần xem cấu hình thực tế thay vì suy ra toàn bộ mức cô lập chỉ từ nhãn “container”.
+Not every container creates a separate namespace for every resource type. For instance, a container can share a network namespace with another container or with the host when configuration requests it. Therefore, inspect actual configuration rather than inferring full isolation purely from the label "container."
 
-### 4.2. Cgroup giới hạn nhóm tiến trình
+### 4.2. Cgroups Constrain Process Groups
 
-Runtime đưa tiến trình ứng dụng vào cgroup đã cấu hình. Cgroup có thể áp dụng giới hạn CPU, memory, số lượng PID và I/O. Nếu ứng dụng tạo thêm child process, các tiến trình con thường kế thừa việc thuộc cùng nhóm cgroup, trừ khi có thao tác hoặc cấu hình chuyển nhóm khác.
+The runtime places the application process into a configured cgroup. A cgroup can enforce limits on CPU, memory, PID count, and I/O. If the application spawns child processes, child processes generally inherit membership in the same cgroup unless explicitly moved by configuration or another operation.
 
-Cần phân biệt vai trò: namespace điều chỉnh phạm vi nhìn thấy và định danh tài nguyên; cgroup theo dõi, phân nhóm và kiểm soát mức dùng tài nguyên. Cả hai đều được kernel thực thi. Chúng không phải các tiến trình độc lập chạy bên trong container.
+Distinguish their roles: namespaces adjust resource visibility and naming; cgroups track, group, and regulate resource usage. Both are enforced by the kernel. They are not standalone processes running inside the container.
 
-Ví dụ, giới hạn bộ nhớ của container áp dụng lên nhóm tiến trình trong cgroup. Nếu ứng dụng chính tạo nhiều worker, mức tiêu thụ của nhóm có thể được tính chung theo cấu hình cgroup. Khi vượt giới hạn, kernel có thể kích hoạt cơ chế xử lý memory pressure hoặc OOM trong phạm vi liên quan.
+For example, a container's memory limit applies to the process group in the cgroup. If the main application spawns multiple workers, group consumption can be accounted together per cgroup configuration. When the limit is exceeded, the kernel may trigger memory pressure handling or OOM termination within the relevant scope.
 
-## 5. Vai trò đặc biệt của tiến trình PID 1 trong container
+## 5. Special Role of PID 1 Inside a Container
 
-Trong PID namespace của container, tiến trình đầu tiên được tạo trong namespace thường nhận PID 1. Tiến trình này thường là ứng dụng chính, chẳng hạn Nginx, Java hoặc một chương trình khởi động khác. PID 1 trong container không phải PID 1 của host.
+Within the container's PID namespace, the first process created in that namespace typically receives PID 1. This process is usually the main application, such as Nginx, Java, or a launcher script. PID 1 inside a container is not PID 1 of the host.
 
-PID 1 có một số trách nhiệm đặc biệt:
+PID 1 carries special responsibilities:
 
-- **Nhận tín hiệu dừng:** khi runtime yêu cầu dừng container, tín hiệu thường được gửi đến tiến trình chính. Ứng dụng cần xử lý tín hiệu như SIGTERM để đóng kết nối, hoàn tất ghi dữ liệu và giải phóng tài nguyên.
-- **Thu gom tiến trình mồ côi:** tiến trình PID 1 có trách nhiệm nhận và thu gom trạng thái thoát của các tiến trình con mồ côi được chuyển giao cho nó. Nếu không xử lý đúng, các tiến trình zombie có thể tích tụ.
-- **Quyết định vòng đời container:** khi tiến trình chính kết thúc, task container thường chuyển sang trạng thái đã thoát. Runtime ghi nhận mã thoát để lớp quản lý quyết định có khởi động lại hay không.
+- **Receiving stop signals:** when the runtime requests stopping a container, signals are typically sent to the main process. The application must handle signals like `SIGTERM` to close connections, flush writes, and release resources.
+- **Reaping orphaned processes:** PID 1 is responsible for adopting and reaping the exit status of orphaned child processes reparented to it. Without proper handling, zombie processes can accumulate.
+- **Determining container lifecycle:** when the main process exits, the container task normally transitions to an exited state. The runtime records the exit code so the management layer can decide whether to restart it.
 
-Một ứng dụng được viết để chạy trực tiếp dưới PID 1 có thể không xử lý tín hiệu hoặc child process theo cách một init system đầy đủ thực hiện. Với workload tạo nhiều tiến trình con, có thể dùng init nhỏ như tini hoặc tùy chọn init của runtime để chuyển tiếp tín hiệu và thu gom tiến trình mồ côi.
+An application written to run directly as PID 1 might not handle signals or child processes the way a full init system does. For workloads spawning many child processes, a lightweight init such as `tini` or the runtime's init option can be used to forward signals and reap orphaned processes.
 
-Ví dụ Dockerfile sau chạy ứng dụng Java trực tiếp bằng dạng exec:
+The following Dockerfile example runs a Java application directly in exec form:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -151,41 +151,41 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Dạng exec giúp runtime khởi chạy tiến trình Java làm tiến trình chính thay vì để một shell trung gian làm cha. Khi container nhận tín hiệu dừng, tín hiệu có thể được gửi trực tiếp đến tiến trình Java theo cơ chế runtime sử dụng. Ứng dụng vẫn cần có logic xử lý shutdown phù hợp.
+Exec form lets the runtime start the Java process as the main process instead of placing an intermediate shell as parent. When the container receives a stop signal, the signal can be delivered directly to the Java process per the runtime's mechanism. The application still needs appropriate shutdown handling logic.
 
-Nếu viết entrypoint bằng shell, cần dùng exec để thay shell bằng ứng dụng:
+If writing an entrypoint as a shell script, use `exec` to replace the shell with the application:
 
 ```sh
 #!/bin/sh
 exec java -jar /app/app.jar
 ```
 
-Nếu shell chỉ gọi java -jar ... mà không exec, shell có thể vẫn tồn tại làm tiến trình cha. Tùy cách shell và ứng dụng xử lý tín hiệu, tiến trình chính có thể không nhận tín hiệu dừng như người vận hành mong đợi.
+If the shell simply invokes `java -jar ...` without `exec`, the shell may remain alive as the parent process. Depending on how the shell and application handle signals, the main process might not receive stop signals as operators expect.
 
-## 6. Runtime và ứng dụng có vòng đời khác nhau
+## 6. Runtime and Application Have Different Lifecycles
 
-Daemon runtime thường sống lâu để tiếp nhận nhiều yêu cầu quản lý. Tiến trình ứng dụng được tạo theo từng container và có thể kết thúc trong khi daemon vẫn tiếp tục hoạt động.
+Runtime daemons normally stay up long-term to accept many management requests. Application processes are created per container and can exit while the daemon continues running.
 
-Một số tình huống minh họa:
+Illustrative scenarios:
 
-| Sự kiện | Tiến trình runtime trên host | Tiến trình ứng dụng trong container |
+| Event | Runtime Processes on Host | Application Process in Container |
 |---|---|---|
-| Tạo container | Daemon, containerd và shim thực hiện thao tác tạo | Chưa chạy cho đến khi task được khởi chạy |
-| Container đang chạy | Dịch vụ runtime tiếp tục phục vụ các container | Ứng dụng và các tiến trình con đang chạy |
-| Ứng dụng kết thúc | Runtime ghi nhận trạng thái và mã thoát | Tiến trình chính đã thoát; container task chuyển sang trạng thái kết thúc |
-| Dừng container | Runtime yêu cầu dừng task và thu thập kết quả | Nhận tín hiệu dừng; có thể bị kết thúc cưỡng bức sau thời gian chờ |
-| Khởi động lại container | Runtime tạo hoặc khởi chạy task theo chính sách | Một tiến trình ứng dụng mới được tạo; PID có thể thay đổi |
-| Restart daemon quản lý | Tùy kiến trúc, shim có thể giữ task hoạt động và daemon có thể kết nối lại | Tiến trình ứng dụng có thể tiếp tục chạy |
+| Create container | Daemon, `containerd`, and shim perform create operations | Not running yet until task is started |
+| Container running | Runtime services continue serving containers | Application and child processes are running |
+| Application exits | Runtime records state and exit code | Main process exited; container task transitions to exited state |
+| Stop container | Runtime requests task stop and collects result | Receives stop signal; may be forcefully killed after timeout |
+| Restart container | Runtime creates or starts task per policy | A new application process is created; PID may change |
+| Management daemon restarts | Depending on architecture, shim may keep task running and daemon can reconnect | Application process may keep running |
 
-Khi chạy docker stop, Docker thường gửi SIGTERM đến tiến trình chính, chờ khoảng thời gian grace period được cấu hình, rồi gửi SIGKILL nếu tiến trình chưa kết thúc. Có thể thay đổi thời gian chờ bằng tùy chọn phù hợp của lệnh. Ứng dụng nên xử lý SIGTERM và hoàn tất shutdown trong khoảng thời gian đó.
+When running `docker stop`, Docker typically sends `SIGTERM` to the main process, waits for a configured grace period, and then sends `SIGKILL` if the process has not exited. The timeout can be adjusted with the appropriate command flag. Applications should handle `SIGTERM` and complete shutdown within that window.
 
-Container có chính sách restart có thể được khởi động lại sau khi tiến trình chính kết thúc. Khi đó, runtime tạo một lần chạy mới; không nên giả định PID hoặc trạng thái bộ nhớ của tiến trình cũ được giữ lại. Dữ liệu cần tồn tại qua lần chạy phải được đặt trong volume hoặc hệ thống lưu trữ phù hợp.
+A container with a restart policy can be restarted after the main process exits. When that happens, the runtime creates a new execution; do not assume the old process's PID or in-memory state is preserved. Data that must survive across runs should be placed in volumes or suitable storage systems.
 
-## 7. Khi chạy Kubernetes, tiến trình runtime được tổ chức ra sao?
+## 7. When Running Kubernetes, How Are Runtime Processes Organized?
 
-Kubernetes sử dụng Container Runtime Interface (CRI) để kubelet giao tiếp với runtime trên từng node. Hai lựa chọn phổ biến là containerd và CRI-O. Chúng có thể dùng OCI runtime như runc để thực thi container.
+Kubernetes uses the Container Runtime Interface (CRI) for `kubelet` to communicate with the runtime on each node. Two common choices are `containerd` and CRI-O. They can use an OCI runtime such as `runc` to execute containers.
 
-Luồng khái quát:
+Generalized flow:
 
 ```mermaid
 sequenceDiagram
@@ -194,93 +194,92 @@ sequenceDiagram
     participant S as containerd-shim / runtime shim
     participant O as OCI runtime
     participant L as Linux kernel
-    participant A as Ứng dụng container
-    K->>CRI: Yêu cầu tạo và khởi chạy container
-    CRI->>S: Chuẩn bị task và shim
-    S->>O: Tạo container theo OCI
-    O->>L: Thiết lập namespace, cgroup, rootfs
-    L->>A: Khởi chạy tiến trình ứng dụng
-    O-->>S: Hoàn tất thao tác khởi chạy
-    S-->>CRI: Trạng thái và kết quả task
-    CRI-->>K: Trả kết quả qua CRI
+    participant A as Container application
+    K->>CRI: Request container creation and startup
+    CRI->>S: Prepare task and shim
+    S->>O: Create container per OCI
+    O->>L: Set up namespaces, cgroups, rootfs
+    L->>A: Launch application process
+    O-->>S: Launch operation complete
+    S-->>CRI: Task status and result
+    CRI-->>K: Return result via CRI
 ```
 
-Trong cấu hình Kubernetes dùng containerd trực tiếp, Docker daemon không nằm trên đường thực thi bắt buộc của container. Kubelet gửi yêu cầu qua CRI đến runtime service. Runtime service và shim quản lý task, sau đó OCI runtime cấu hình môi trường và khởi chạy tiến trình ứng dụng.
+In a Kubernetes configuration using `containerd` directly, the Docker daemon is not on the mandatory container execution path. `kubelet` sends requests over CRI to the runtime service. The runtime service and shim manage the task, after which the OCI runtime configures the environment and launches the application process.
 
-Điều này giải thích vì sao một node Kubernetes có thể chạy container mà không cần dockerd. Docker CLI vẫn có thể hữu ích trong môi trường phát triển hoặc thao tác với Docker Engine, nhưng Kubernetes không cần Docker daemon để thực thi container khi node sử dụng CRI runtime khác.
+This explains why a Kubernetes node can run containers without needing `dockerd`. The Docker CLI can still be useful in development environments or when working with Docker Engine, yet Kubernetes does not need the Docker daemon to run containers when nodes use another CRI runtime.
 
-## 8. Quan sát tiến trình từ host và từ container
+## 8. Observing Processes from the Host and from Inside the Container
 
-Hai góc nhìn bổ sung cho nhau. Góc nhìn trong container giúp hiểu ứng dụng đang nhìn thấy tiến trình và tài nguyên ra sao. Góc nhìn từ host giúp người vận hành thấy tiến trình thực tế mà kernel lập lịch và các tiến trình runtime đang quản lý.
+Both perspectives complement one another. The in-container perspective shows what processes and resources the application sees. The host perspective lets operators see the actual kernel-scheduled processes and managing runtime processes.
 
-Một số lệnh thường dùng với Docker:
+Common commands with Docker:
 
 ```bash
-# Xem tiến trình thuộc container từ góc nhìn Docker
+# View processes belonging to the container from Docker's perspective
 docker top web-demo
 
-# Xem thông tin cấu hình và trạng thái container
+# View detailed container configuration and state
 docker inspect web-demo
 
-# Mở shell trong container để quan sát PID namespace
+# Open a shell inside the container to observe the PID namespace
 docker exec -it web-demo sh
 
-# Trong container: xem tiến trình mà namespace hiện tại nhìn thấy
+# Inside container: view processes visible to the current namespace
 ps -ef
 ```
 
-Trên host Linux, có thể dùng các công cụ hệ thống:
+On a Linux host, system tools can be used:
 
 ```bash
-# Xem cây tiến trình có quan hệ cha-con
+# View process tree with parent-child relationships
 ps -eo pid,ppid,stat,comm,args --forest
 
-# Xem các tiến trình runtime phổ biến
+# View common runtime processes
 pgrep -a 'dockerd|containerd|containerd-shim|runc'
 
-# Với một PID host cụ thể, xem PID theo các cấp namespace
+# For a specific host PID, inspect PIDs across namespace levels
 grep '^NSpid:' /proc/24871/status
 ```
 
-Các lệnh trên là ví dụ; tên tiến trình, quyền truy cập và công cụ sẵn có tùy môi trường. PID 24871 chỉ là giá trị minh họa, cần thay bằng PID thực tế. Một số hệ thống không cài pgrep, ps hoặc grep theo đúng phiên bản minh họa.
+The commands above are examples; exact process names, access permissions, and available tools vary by environment. PID `24871` is illustrative only—replace it with an actual PID. Some systems may not have `pgrep`, `ps`, or `grep` installed with the exact flags shown.
 
-Khi phân tích kết quả, hãy lưu ý:
+When analyzing output, note:
 
-- docker top hiển thị các tiến trình liên quan đến container theo thông tin runtime thu thập; nó không phải cây tiến trình đầy đủ của toàn host.
-- ps trong container thường chỉ hiển thị những tiến trình mà PID namespace cho phép nhìn thấy.
-- ps trên host có thể hiển thị tiến trình ứng dụng bằng PID host, kể cả khi tiến trình đó là PID 1 trong container.
-- docker inspect mô tả cấu hình và trạng thái của đối tượng container; không thay thế việc kiểm tra process table, namespace và cgroup trên host.
-- Việc không thấy runc trong danh sách tiến trình đang chạy không có nghĩa container không dùng OCI runtime. runc thường đã kết thúc sau khi hoàn tất thao tác khởi chạy.
+- `docker top` displays processes associated with the container according to runtime-collected data; it is not the full process tree of the entire host.
+- `ps` inside a container usually displays only processes visible within its PID namespace.
+- `ps` on the host can display the application process with its host PID, even when that process is PID 1 inside the container.
+- `docker inspect` describes the container object's configuration and state; it does not replace checking the process table, namespaces, and cgroups on the host.
+- Not seeing `runc` in the list of running processes does not mean the container is not using an OCI runtime. `runc` normally exits after finishing startup operations.
 
-## 9. Các tình huống vận hành thường gặp
+## 9. Common Operational Scenarios
 
-**Container chạy nhưng ứng dụng không phản hồi.** Kiểm tra trạng thái container, log, tiến trình chính, worker và tài nguyên. Runtime có thể vẫn hoạt động bình thường trong khi ứng dụng bị treo hoặc không lắng nghe cổng dự kiến.
+**Container is running but application is unresponsive.** Check container status, logs, main process, workers, and resources. The runtime may be operating normally while the application is hung or failing to listen on the expected port.
 
-**Container thoát ngay sau khi khởi chạy.** Xem exit code và log. Một container thường kết thúc khi tiến trình chính thoát; nếu command chạy xong ngay hoặc cấu hình entrypoint sai, container sẽ dừng dù image vẫn hợp lệ.
+**Container exits immediately after starting.** Check exit code and logs. A container normally ends when its main process exits; if the command finishes immediately or the entrypoint is misconfigured, the container stops even though the image is valid.
 
-**Ứng dụng không tắt khi nhận lệnh stop.** Kiểm tra ứng dụng có nhận và xử lý SIGTERM không, entrypoint có shell trung gian không, và thời gian shutdown có vượt grace period không. Có thể dùng init nhỏ nếu ứng dụng tạo child process mà không tự thu gom.
+**Application does not stop when given a stop command.** Check whether the application receives and handles `SIGTERM`, whether an intermediate shell is present in the entrypoint, and whether shutdown exceeds the grace period. A lightweight init can be used if the application spawns child processes without reaping them.
 
-**Host thấy nhiều tiến trình hơn container.** Điều này có thể bình thường vì host nhìn thấy tiến trình runtime, shim và ứng dụng ở namespace của host; container chỉ nhìn thấy phạm vi PID riêng của nó.
+**Host sees more processes than the container.** This can be normal because the host sees runtime processes, shims, and applications in the host namespace; the container only sees its own PID scope.
 
-**Daemon containerd hoặc Docker được khởi động lại.** Ảnh hưởng phụ thuộc phiên bản, cách triển khai và runtime shim. Shim được thiết kế để giảm sự phụ thuộc trực tiếp của task đang chạy vào daemon containerd; tuy nhiên, cần kiểm tra hành vi phục hồi và trạng thái thực tế của nền tảng trước khi kết luận mọi container sẽ luôn tiếp tục không gián đoạn.
+**The `containerd` or Docker daemon is restarted.** Impact depends on version, deployment setup, and runtime shim. Shims are designed to reduce running tasks' direct dependency on the `containerd` daemon; however, verify recovery behavior and actual platform state before assuming every container will always continue uninterrupted.
 
-## 10. Những hiểu nhầm cần tránh
+## 10. Misconceptions to Avoid
 
-**“Tiến trình ứng dụng chạy bên trong một máy ảo riêng.”** Container Linux native chạy tiến trình trên kernel host. Namespace và cgroup tạo môi trường cô lập cho tiến trình, không tạo guest kernel.
+**"The application process runs inside its own virtual machine."** Native Linux containers run processes on the host kernel. Namespaces and cgroups create an isolated environment for the process without creating a guest kernel.
 
-**“runc là tiến trình chạy suốt vòng đời ứng dụng.”** runc thường thực hiện thao tác tạo hoặc khởi chạy rồi kết thúc. Shim và các thành phần quản lý khác tiếp tục giữ liên kết với task.
+**"runc is a process that runs for the entire application lifetime."** `runc` normally performs create or start operations and then exits. The shim and other management components maintain the link to the task.
 
-**“Mọi tiến trình container đều có cùng PID ở host và trong container.”** PID được ánh xạ qua các cấp PID namespace. PID 1 trong container có thể mang một PID khác trên host.
+**"Every container process has the same PID on the host and inside the container."** PIDs are mapped across PID namespace levels. PID 1 inside the container can carry a different PID on the host.
 
-**“Docker daemon là tiến trình ứng dụng trong container.”** dockerd là dịch vụ quản lý trên host. Ứng dụng như Nginx hoặc Java là tiến trình riêng do runtime khởi chạy.
+**"Docker daemon is the application process inside the container."** `dockerd` is a management service on the host. Applications like Nginx or Java are separate processes launched by the runtime.
 
-**“Container dừng khi daemon runtime dừng.”** Vòng đời task có thể được duy trì qua shim tùy runtime và cấu hình. Cần phân biệt việc daemon quản lý gặp sự cố với việc tiến trình ứng dụng thực sự kết thúc.
+**"Containers stop when the runtime daemon stops."** Task lifecycles can be sustained via the shim depending on runtime and configuration. Distinguish a management daemon failure from the application process actually exiting.
 
-**“Chỉ cần ứng dụng chạy là container đã vận hành đúng.”** Cần theo dõi cả trạng thái ứng dụng, tiến trình con, tín hiệu shutdown, giới hạn tài nguyên và khả năng quan sát từ host.
+**"Just having the application running means the container is operating properly."** Monitor application health, child processes, shutdown signals, resource limits, and host-side observability as well.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Các tiến trình runtime trên host chịu trách nhiệm tiếp nhận yêu cầu, chuẩn bị image và filesystem, thiết lập namespace/cgroup, khởi chạy task và theo dõi vòng đời container. Tiến trình ứng dụng được tạo bởi kernel như một tiến trình Linux thực thụ; nó chạy trong môi trường namespace và cgroup đã cấu hình, đồng thời có PID riêng trong container và PID tương ứng trên host.
+Runtime processes on the host are responsible for accepting requests, preparing images and filesystems, configuring namespaces/cgroups, launching tasks, and tracking container lifecycles. Application processes are created by the kernel as genuine Linux processes; they run inside configured namespaces and cgroups while holding their own container PID and a corresponding host PID.
 
-Khi vận hành, hãy phân biệt daemon quản lý, shim, OCI runtime và tiến trình ứng dụng. Hiểu đúng quan hệ này giúp đọc cây tiến trình, xử lý lỗi khởi động, điều tra sự cố tài nguyên, thiết kế shutdown an toàn và giải thích vì sao container vẫn phụ thuộc vào kernel của host.
-
+When operating containers, distinguish the management daemon, shim, OCI runtime, and application process. Understanding these relationships properly helps read process trees, troubleshoot startup failures, investigate resource issues, design safe shutdowns, and explain why containers still depend on the host kernel.

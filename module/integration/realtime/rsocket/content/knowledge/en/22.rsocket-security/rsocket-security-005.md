@@ -1,21 +1,21 @@
-# Tích hợp `@EnableRSocketSecurity` và `PayloadSocketAcceptorInterceptor`
+# Integrating `@EnableRSocketSecurity` and `PayloadSocketAcceptorInterceptor`
 
-Spring Security cung cấp một lớp bảo vệ cho các tương tác RSocket. `@EnableRSocketSecurity` bật hạ tầng bảo mật RSocket; `RSocketSecurity` là DSL để cấu hình xác thực và phân quyền; `PayloadSocketAcceptorInterceptor` áp dụng các quy tắc đó vào luồng nhận kết nối và payload của server.
+Spring Security provides a security layer for RSocket interactions. `@EnableRSocketSecurity` enables the RSocket security infrastructure; `RSocketSecurity` is the DSL for configuring authentication and authorization; `PayloadSocketAcceptorInterceptor` applies those rules to the server's connection acceptance and payload flow.
 
-Điểm tích hợp quan trọng là interceptor phải được gắn vào `SocketAcceptor` của RSocket server. Chỉ khai báo một bean `PayloadSocketAcceptorInterceptor` chưa đủ nếu server không sử dụng interceptor đó. Khi được đăng ký đúng, server có thể xác thực thông tin trong authentication metadata và kiểm tra quyền truy cập theo route trước khi chuyển request đến handler Spring.
+A critical integration point is that the interceptor must be attached to the RSocket server's `SocketAcceptor`. Merely declaring a `PayloadSocketAcceptorInterceptor` bean is insufficient if the server does not use that interceptor. When registered properly, the server can authenticate credentials in authentication metadata and check route access permissions before dispatching requests to Spring handlers.
 
-## 1. Các thành phần bảo mật RSocket
+## 1. RSocket Security Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `@EnableRSocketSecurity` | Bật cấu hình Spring Security dành cho RSocket và cung cấp các thành phần cần thiết để xây dựng security interceptor. |
-| `RSocketSecurity` | DSL khai báo cách xác thực và quy tắc authorization cho SETUP, route và payload. |
-| `PayloadSocketAcceptorInterceptor` | Intercept quá trình accept socket/payload để thực thi authentication và authorization. |
-| `ReactiveAuthenticationManager` | Xác thực thông tin đăng nhập theo mô hình reactive và trả về `Authentication`. |
-| `RSocketRequester` | Phía client tạo request và gắn authentication metadata vào SETUP hoặc payload theo cấu hình. |
-| `@MessageMapping` | Handler nghiệp vụ được gọi sau khi request vượt qua các bước bảo mật. |
+| `@EnableRSocketSecurity` | Enables Spring Security configuration for RSocket and provides the components needed to build the security interceptor. |
+| `RSocketSecurity` | DSL for declaring authentication mechanisms and authorization rules for SETUP, routes, and payloads. |
+| `PayloadSocketAcceptorInterceptor` | Intercepts socket/payload acceptance to enforce authentication and authorization. |
+| `ReactiveAuthenticationManager` | Authenticates credentials reactively and returns an `Authentication`. |
+| `RSocketRequester` | Client-side builder that creates requests and attaches authentication metadata to SETUP or payloads per configuration. |
+| `@MessageMapping` | Business handler invoked after a request passes security checks. |
 
-Luồng xử lý ở phía server:
+Server-side processing flow:
 
 ```text
 RSocket client
@@ -27,9 +27,9 @@ RSocket server SocketAcceptor
      v
 PayloadSocketAcceptorInterceptor
      |
-     +--> Authentication: xác minh credentials/token
+     +--> Authentication: verify credentials/token
      |
-     +--> Authorization: kiểm tra setup, route và quyền
+     +--> Authorization: check setup, route, and permissions
      |
      v
 Spring RSocketMessageHandler
@@ -38,11 +38,11 @@ Spring RSocketMessageHandler
 @MessageMapping handler
 ```
 
-Authentication xác định caller là ai. Authorization quyết định caller đó được phép thực hiện tương tác nào. Hai bước này liên quan nhưng không thay thế cho nhau.
+Authentication determines who the caller is. Authorization decides which interactions that caller is permitted to perform. These two steps are related, but neither replaces the other.
 
-## 2. Thêm dependency
+## 2. Adding Dependencies
 
-Ứng dụng cần module Spring Security RSocket tương thích với phiên bản Spring Security đang dùng. Với Gradle và Spring Boot dependency management:
+The application needs the Spring Security RSocket module compatible with the Spring Security version in use. With Gradle and Spring Boot dependency management:
 
 ```kotlin
 dependencies {
@@ -51,7 +51,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependencies>
@@ -66,11 +66,11 @@ Với Maven:
 </dependencies>
 ```
 
-Nên để Spring Boot BOM quản lý phiên bản để các module Spring Framework và Spring Security tương thích. Không trộn một phiên bản `spring-security-rsocket` khác dòng với các module security còn lại.
+Let the Spring Boot BOM manage versions so Spring Framework and Spring Security modules remain compatible. Do not mix a `spring-security-rsocket` version from a different line than the rest of the security modules.
 
-## 3. Bật RSocket Security
+## 3. Enabling RSocket Security
 
-Đặt `@EnableRSocketSecurity` trên một lớp cấu hình Spring:
+Place `@EnableRSocketSecurity` on a Spring configuration class:
 
 ```java
 @Configuration
@@ -79,11 +79,11 @@ public class RSocketSecurityConfiguration {
 }
 ```
 
-Annotation này bật hạ tầng bảo mật cho RSocket. Bản thân annotation chưa xác định route nào được phép truy cập và cũng chưa gắn interceptor vào server. Ứng dụng cần khai báo `PayloadSocketAcceptorInterceptor` từ `RSocketSecurity` và đăng ký interceptor với RSocket server.
+This annotation activates the security infrastructure for RSocket. By itself, the annotation neither defines which routes are accessible nor attaches the interceptor to the server. The application must declare a `PayloadSocketAcceptorInterceptor` from `RSocketSecurity` and register the interceptor with the RSocket server.
 
-## 4. Tạo PayloadSocketAcceptorInterceptor bằng RSocketSecurity
+## 4. Creating PayloadSocketAcceptorInterceptor with RSocketSecurity
 
-Một cấu hình thường dùng là cho phép SETUP để client thiết lập kết nối, sau đó yêu cầu xác thực cho các route nghiệp vụ:
+A common configuration allows SETUP so clients can establish connections, then requires authentication for business routes:
 
 ```java
 @Configuration
@@ -108,34 +108,34 @@ public class RSocketSecurityConfiguration {
 }
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `setup().permitAll()` cho phép frame SETUP hoàn tất quá trình mở kết nối. Quy tắc này chỉ áp dụng cho SETUP, không làm cho mọi request nghiệp vụ trở thành public.
-- `route("orders.read").hasRole("USER")` yêu cầu caller có role `ROLE_USER` khi gọi route đọc đơn hàng.
-- `route("orders.write").hasRole("ADMIN")` yêu cầu role `ROLE_ADMIN` cho route ghi.
-- `anyRequest().authenticated()` yêu cầu xác thực đối với các payload/request còn lại.
-- `simpleAuthentication(...)` bật cơ chế giải mã username/password authentication metadata.
-- `rsocket.build()` tạo `PayloadSocketAcceptorInterceptor` mang các quy tắc vừa cấu hình.
+- `setup().permitAll()` allows the SETUP frame to complete connection establishment. This rule only applies to SETUP; it does not make business requests public.
+- `route("orders.read").hasRole("USER")` requires the caller to hold `ROLE_USER` when calling the order-read route.
+- `route("orders.write").hasRole("ADMIN")` requires `ROLE_ADMIN` for the write route.
+- `anyRequest().authenticated()` requires authentication for remaining payloads/requests.
+- `simpleAuthentication(...)` enables decoding username/password authentication metadata.
+- `rsocket.build()` constructs the `PayloadSocketAcceptorInterceptor` carrying the configured rules.
 
-Các matcher được đánh giá theo thứ tự khai báo. Đặt quy tắc cụ thể trước quy tắc tổng quát để tránh một matcher rộng che mất quy tắc riêng. Với hệ thống cần deny-by-default, có thể dùng `.anyRequest().denyAll()` rồi chỉ mở các route được phép.
+Matchers are evaluated in declaration order. Place specific rules before general rules so a broad matcher does not shadow a specific rule. For deny-by-default systems, use `.anyRequest().denyAll()` and explicitly open only permitted routes.
 
-## 5. Phân biệt SETUP authorization và request authorization
+## 5. Distinguishing SETUP Authorization and Request Authorization
 
-RSocket có một frame `SETUP` để khởi tạo connection, sau đó mới có các request như request-response, request-stream, fire-and-forget hoặc request-channel. Spring Security cho phép đặt quy tắc riêng cho hai giai đoạn:
+RSocket uses a `SETUP` frame to initialize a connection, followed by requests such as request-response, request-stream, fire-and-forget, or request-channel. Spring Security lets you define separate rules for both stages:
 
-| Matcher | Phạm vi | Ví dụ |
+| Matcher | Scope | Example |
 |---|---|---|
-| `setup()` | Frame thiết lập kết nối | Cho phép client mở connection, hoặc yêu cầu SETUP đã được xác thực. |
-| `route("...")` | Request có routing metadata khớp route | Chỉ role USER được gọi `orders.read`. |
-| `anyRequest()` | Request không khớp các matcher trước | Yêu cầu authenticated hoặc từ chối mặc định. |
+| `setup()` | Connection setup frame | Allow clients to open connections, or require SETUP to be authenticated. |
+| `route("...")` | Requests with routing metadata matching the route | Only role USER can invoke `orders.read`. |
+| `anyRequest()` | Requests not matching preceding matchers | Require authenticated or deny by default. |
 
-`setup().permitAll()` thường được dùng khi ứng dụng muốn cho phép transport connection được tạo trước, trong khi mọi route nghiệp vụ vẫn yêu cầu xác thực. Nếu policy yêu cầu danh tính phải có ngay khi thiết lập connection, hãy cân nhắc `.setup().authenticated()` và bảo đảm client gửi authentication metadata trong SETUP.
+`setup().permitAll()` is commonly used when an application wants transport connections to be created first while all business routes still require authentication. If policy mandates that an identity must be present immediately upon connection establishment, consider `.setup().authenticated()` and ensure clients send authentication metadata in SETUP.
 
-Không nhầm `setup().permitAll()` với việc tắt toàn bộ RSocket Security. Các request tiếp theo vẫn đi qua authorization matcher.
+Do not confuse `setup().permitAll()` with disabling all of RSocket Security. Subsequent requests still pass through authorization matchers.
 
-## 6. Cung cấp ReactiveAuthenticationManager
+## 6. Providing ReactiveAuthenticationManager
 
-Authentication metadata chỉ là dữ liệu credential được gửi qua giao thức. Server vẫn cần một cơ chế xác minh credential. Với username/password, có thể dùng `ReactiveUserDetailsService` và `UserDetailsRepositoryReactiveAuthenticationManager`:
+Authentication metadata is just credential data sent over the protocol. The server still needs a mechanism to verify credentials. For username/password, you can use `ReactiveUserDetailsService` and `UserDetailsRepositoryReactiveAuthenticationManager`:
 
 ```java
 @Configuration
@@ -174,11 +174,11 @@ public class AuthenticationConfiguration {
 }
 ```
 
-Đây là kho người dùng trong bộ nhớ để minh họa. Trong production, thay bằng user store phù hợp, lưu password dưới dạng hash bằng password encoder, quản lý rotation và không hard-code mật khẩu trong source code. `ReactiveAuthenticationManager` có thể được thay bằng cơ chế xác thực token hoặc identity provider của hệ thống.
+This is an in-memory user store for demonstration. In production, replace it with an appropriate user store, store passwords hashed via a password encoder, manage rotation, and never hardcode passwords in source code. `ReactiveAuthenticationManager` can be replaced by token authentication or the system's identity provider.
 
-## 7. Gửi username/password authentication metadata từ client
+## 7. Sending Username/Password Authentication Metadata from the Client
 
-Với simple authentication, client gửi `UsernamePasswordMetadata` trong SETUP metadata. MIME type chuẩn của RSocket authentication là `message/x.rsocket.authentication.v0`.
+With simple authentication, the client sends `UsernamePasswordMetadata` in SETUP metadata. The standard RSocket authentication MIME type is `message/x.rsocket.authentication.v0`.
 
 ```java
 MimeType authenticationMimeType = MimeTypeUtils.parseMimeType(
@@ -191,15 +191,15 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ```
 
-`setupMetadata(...)` gắn credential vào frame SETUP. Server giải mã metadata qua cơ chế simple authentication, sau đó security context có thể được dùng khi kiểm tra request theo policy đã cấu hình.
+`setupMetadata(...)` attaches credentials to the SETUP frame. The server decodes the metadata via the simple authentication mechanism, and the resulting security context can be used when checking requests per configured policy.
 
-MIME type và cấu trúc metadata phải tương thích với authentication decoder trên server. Không tự đóng gói username/password thành JSON tùy ý rồi kỳ vọng simple authentication tự hiểu; hãy dùng đúng metadata type và codec mà Spring Security hỗ trợ.
+The MIME type and metadata structure must match the authentication decoder on the server. Do not pack username/password into arbitrary JSON expecting simple authentication to parse it automatically; use the metadata types and codecs supported by Spring Security.
 
-Thông tin đăng nhập trong ví dụ chỉ dành cho môi trường local/test. Trên mạng không tin cậy, phải bảo vệ transport bằng TLS và quản lý credential như secret. Không log username/password metadata hoặc token.
+Credentials in the example are strictly for local/test environments. Over untrusted networks, protect the transport with TLS and manage credentials as secrets. Never log username/password metadata or tokens.
 
-## 8. Đăng ký interceptor với RSocket server
+## 8. Registering the Interceptor with the RSocket Server
 
-`PayloadSocketAcceptorInterceptor` cần được cài vào socket acceptor pipeline. Với Spring Boot RSocket server, có thể dùng `RSocketServerCustomizer`:
+`PayloadSocketAcceptorInterceptor` must be installed into the socket acceptor pipeline. For a Spring Boot RSocket server, `RSocketServerCustomizer` can be used:
 
 ```java
 @Configuration
@@ -215,9 +215,9 @@ public class RSocketServerSecurityIntegration {
 }
 ```
 
-`RSocketServerCustomizer` cho phép tùy chỉnh server do Spring Boot tạo. `forSocketAcceptor(interceptor)` đăng ký interceptor ở ranh giới acceptor, nơi các kết nối và request được tiếp nhận. Khi server bind transport, các connection đi qua interceptor này.
+`RSocketServerCustomizer` customizes the server created by Spring Boot. `forSocketAcceptor(interceptor)` registers the interceptor at the acceptor boundary where connections and requests are accepted. When the server binds its transport, connections flow through this interceptor.
 
-Nếu ứng dụng tự tạo RSocket server thay vì dùng Boot auto-configuration, hãy gắn interceptor vào builder trước khi bind:
+If the application builds an RSocket server manually instead of using Boot auto-configuration, attach the interceptor to the builder before binding:
 
 ```java
 RSocketServer server = RSocketServer.create(socketAcceptor)
@@ -226,13 +226,13 @@ RSocketServer server = RSocketServer.create(socketAcceptor)
 server.bind(TcpServerTransport.create("0.0.0.0", 7000));
 ```
 
-Tên package và overload builder có thể khác theo phiên bản RSocket Java/Spring Boot. Dùng `RSocketServerCustomizer` khi tích hợp với Boot-managed server; với server tự quản lý, kiểm tra API của dependency đang dùng và bảo đảm interceptor nằm trong SocketAcceptor chain.
+Package names and builder overloads may vary by RSocket Java/Spring Boot version. Use `RSocketServerCustomizer` when integrating with a Boot-managed server; for self-managed servers, check the API of the dependencies in use and ensure the interceptor is in the `SocketAcceptor` chain.
 
-Điểm cần xác minh khi cấu hình: bean `PayloadSocketAcceptorInterceptor` đã được tạo và chính server đang chạy đã nhận interceptor. Một bean tồn tại trong ApplicationContext nhưng không được đăng ký vào server sẽ không bảo vệ các request.
+A key configuration check: verify both that the `PayloadSocketAcceptorInterceptor` bean is created and that the running server actually receives it. A bean present in the `ApplicationContext` but not registered on the server will not protect incoming requests.
 
-## 9. Handler được bảo vệ bằng route authorization
+## 9. Handlers Protected by Route Authorization
 
-Sau khi interceptor được cài, các handler Spring vẫn khai báo bình thường:
+Once the interceptor is installed, Spring handlers are declared as usual:
 
 ```java
 @Controller
@@ -256,9 +256,9 @@ public class OrderController {
 }
 ```
 
-Security interceptor kiểm tra route và authentication trước khi request được xử lý bởi handler. Client không thể tự cấp role bằng cách thêm một header hoặc route segment; authorities phải đến từ `Authentication` do server xác minh.
+The security interceptor checks routes and authentication before requests reach the handler. Clients cannot self-grant roles by adding a header or route segment; authorities must come from the server-verified `Authentication`.
 
-Nếu handler cần biết caller để áp dụng quy tắc ở cấp tài nguyên, có thể nhận `Principal` hoặc `Authentication` qua các argument resolver Spring phù hợp:
+If a handler needs to know the caller to enforce resource-level rules, it can accept `Principal` or `Authentication` via the appropriate Spring argument resolvers:
 
 ```java
 @MessageMapping("orders.read")
@@ -270,11 +270,11 @@ public Mono<OrderSummary> read(
 }
 ```
 
-Authorization theo route trả lời câu hỏi caller có được gọi loại thao tác đó không. Kiểm tra quyền trên từng đơn hàng/tenant vẫn cần thực hiện trong service hoặc một authorization manager ở cấp tài nguyên.
+Route authorization answers whether the caller can invoke that category of operation. Per-order or per-tenant permission checks still belong in the service or a resource-level authorization manager.
 
-## 10. Cấp quyền theo route và mặc định từ chối
+## 10. Route-Based Permissions and Deny-by-Default
 
-Một policy rõ ràng nên khai báo các route cụ thể trước và xác định rõ hành vi với route chưa biết:
+A clear policy declares specific routes first and defines explicit behavior for unknown routes:
 
 ```java
 rsocket.authorizePayload(authorize -> authorize
@@ -286,51 +286,51 @@ rsocket.authorizePayload(authorize -> authorize
 );
 ```
 
-Trong ví dụ:
+In this example:
 
-- USER và ADMIN có thể đọc đơn hàng.
-- Chỉ ADMIN được tạo hoặc cập nhật đơn hàng.
-- Caller có authority `SCOPE_telemetry.read` mới được subscribe telemetry.
-- Route không được khai báo bị từ chối.
+- `USER` and `ADMIN` can read orders.
+- Only `ADMIN` can create or update orders.
+- Callers must have authority `SCOPE_telemetry.read` to subscribe to telemetry.
+- Undeclared routes are denied.
 
-`hasRole("ADMIN")` thường kiểm tra authority `ROLE_ADMIN`; `hasAuthority(...)` so khớp chính xác tên authority. Cần cấp authorities đúng định dạng từ authentication provider. Không nhầm role với tên route hoặc metadata tự khai báo bởi client.
+`hasRole("ADMIN")` typically checks authority `ROLE_ADMIN`; `hasAuthority(...)` matches the exact authority name. Ensure the authentication provider supplies authorities in the expected format. Do not confuse roles with route names or client-supplied metadata.
 
-## 11. Authentication metadata ở SETUP và ở từng request
+## 11. Authentication Metadata in SETUP vs. Per Request
 
-RSocket có thể mang metadata trong frame SETUP và trong payload của từng request. Hai vị trí này có vòng đời khác nhau:
+RSocket can carry metadata in the SETUP frame and in each request's payload. These two locations have different lifecycles:
 
-| Vị trí | Phạm vi | Ví dụ sử dụng |
+| Location | Scope | Example Usage |
 |---|---|---|
-| SETUP metadata | Khi thiết lập một connection | Xác thực danh tính kết nối bằng username/password hoặc token. |
-| Request metadata | Theo từng tương tác | Gửi credential/token hoặc ngữ cảnh cần kiểm tra theo request, nếu security configuration hỗ trợ. |
+| SETUP metadata | When establishing a connection | Authenticate the connection identity via username/password or token. |
+| Request metadata | Per interaction | Send credentials/tokens or context checked per request, if supported by the security configuration. |
 
-Khi dùng `setupMetadata(...)`, credential gắn với quá trình mở connection. Nếu ứng dụng cần xác thực lại theo từng request hoặc hỗ trợ token thay đổi trong khi connection còn mở, cần thiết kế rõ vị trí credential và cấu hình decoder/authorization tương ứng. Không giả định token gửi trong SETUP tự động được refresh khi token hết hạn.
+When using `setupMetadata(...)`, credentials bind to connection establishment. If the application needs per-request re-authentication or supports token changes while a connection stays open, explicitly design credential placement and configure decoders/authorization accordingly. Do not assume tokens sent in SETUP refresh automatically upon expiration.
 
-Với JWT, Spring Security có hỗ trợ cấu hình JWT authentication cho RSocket thông qua decoder phù hợp. Cần cấu hình `ReactiveJwtDecoder`, kiểm tra issuer/audience/expiry và dùng đúng bearer authentication metadata format. Không thay JWT decoder bằng simple username/password decoder hoặc tự parse token trong handler.
+For JWT, Spring Security supports configuring JWT authentication for RSocket via an appropriate decoder. Configure `ReactiveJwtDecoder`, validate issuer/audience/expiry, and use the proper bearer authentication metadata format. Do not swap a JWT decoder for a simple username/password decoder or parse tokens manually in handlers.
 
-## 12. Security context và reactive execution
+## 12. Security Context and Reactive Execution
 
-Spring Security reactive lưu `SecurityContext` trong Reactor Context thay vì dựa vào `ThreadLocal` như cách xử lý đồng bộ truyền thống. Vì vậy, không nên giả định một request RSocket luôn chạy trên cùng một thread.
+Reactive Spring Security stores `SecurityContext` in Reactor Context rather than relying on `ThreadLocal` as in traditional synchronous processing. Therefore, never assume an RSocket request always executes on the same thread.
 
-Trong pipeline reactive, hãy giữ nguyên context bằng các operator Reactor thông thường và tránh tự chuyển sang callback/thread tùy ý mà không truyền context cần thiết. Spring Security tích hợp với reactive chain để các bước authorization và truy cập principal hoạt động theo subscription.
+In reactive pipelines, preserve context using standard Reactor operators and avoid jumping onto arbitrary callbacks/threads without propagating the required context. Spring Security integrates with the reactive chain so authorization steps and principal lookups operate per subscription.
 
-Nếu tự tạo task ngoài pipeline, chẳng hạn gọi `subscribe()` thủ công hoặc gửi công việc sang executor riêng, cần xem xét cách truyền security context và không sao chép toàn bộ `Authentication` một cách thiếu kiểm soát. Ưu tiên compose `Mono`/`Flux` và trả publisher về framework.
+If spawning tasks outside the pipeline—such as calling `subscribe()` manually or offloading work to a separate executor—carefully consider how the security context is propagated and avoid copying the full `Authentication` uncontrollably. Prefer composing `Mono`/`Flux` and returning publishers to the framework.
 
-## 13. Kiểm thử authentication và authorization
+## 13. Testing Authentication and Authorization
 
-Kiểm thử cần xác minh cả trường hợp được phép lẫn bị từ chối:
+Tests must verify both permitted and denied scenarios:
 
-1. Client không có credential gọi route yêu cầu authenticated và bị từ chối.
-2. Credential sai không tạo được authenticated principal.
-3. User có role USER gọi `orders.read` thành công.
-4. User có role USER gọi `orders.write` bị từ chối.
-5. Admin gọi `orders.write` thành công.
-6. Route không khai báo bị từ chối khi policy dùng `anyRequest().denyAll()`.
-7. SETUP được phép nhưng request nghiệp vụ vẫn phải qua authorization matcher.
-8. Metadata thiếu, sai MIME type hoặc malformed được xử lý như lỗi authentication, không rơi về anonymous access ngoài ý muốn.
-9. Kiểm tra interceptor thực sự được gắn vào server đang chạy.
+1. A client without credentials calling a protected route is rejected.
+2. Invalid credentials fail to create an authenticated principal.
+3. A user with role `USER` calls `orders.read` successfully.
+4. A user with role `USER` calling `orders.write` is rejected.
+5. An `ADMIN` calls `orders.write` successfully.
+6. Undeclared routes are rejected when the policy uses `anyRequest().denyAll()`.
+7. SETUP is permitted, yet business requests still pass through authorization matchers.
+8. Missing, wrong-MIME-type, or malformed metadata is treated as an authentication error rather than unintentionally falling back to anonymous access.
+9. Verify the interceptor is genuinely attached to the running server.
 
-Ví dụ kiểm thử request-response từ client đã xác thực:
+Example testing request-response from an authenticated client:
 
 ```java
 StepVerifier.create(
@@ -341,64 +341,64 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Để kiểm thử user không có quyền, tạo requester với credentials của USER rồi gọi route `orders.write`; xác minh publisher kết thúc bằng lỗi authorization phù hợp. Không chỉ kiểm tra status ở handler vì request bị từ chối có thể chưa bao giờ đến handler.
+To test an unauthorized user, build a requester with `USER` credentials and call `orders.write`; verify the publisher terminates with the appropriate authorization error. Do not only check status inside the handler because a rejected request may never reach the handler.
 
-## 14. Quan sát và xử lý lỗi bảo mật
+## 14. Observing and Handling Security Errors
 
-Lỗi xác thực và phân quyền nên được quan sát ở server bằng log/metric có kiểm soát. Nên ghi nhận route, correlation ID, loại lỗi và danh tính đã được xác minh nếu policy cho phép; không ghi password, bearer token hoặc raw authentication metadata.
+Authentication and authorization errors should be observed on the server using controlled logs/metrics. Record the route, correlation ID, error category, and verified identity if policy allows; never log passwords, bearer tokens, or raw authentication metadata.
 
-Các nhóm lỗi thường gặp:
+Common failure categories:
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Tất cả request đều bị từ chối | Interceptor không được gắn đúng, authentication manager không hoạt động hoặc matcher quá rộng. | Kiểm tra server customizer, route thực tế, auth manager và security logs. |
-| SETUP thành công nhưng route bị từ chối | Setup được permit nhưng request chưa có principal/credential hợp lệ hoặc thiếu authority. | Kiểm tra vị trí authentication metadata và authorities. |
-| Client gửi credential nhưng server không xác thực | MIME type hoặc metadata encoding không khớp. | Kiểm tra `MESSAGE_RSOCKET_AUTHENTICATION` và metadata decoder. |
-| User xác thực được nhưng không gọi được route | Role/authority không khớp policy hoặc route matcher. | Kiểm tra `ROLE_` prefix, authority và route string. |
-| Handler vẫn chạy dù nghĩ đã bật security | Interceptor bean chưa được gắn vào SocketAcceptor thực tế. | Xác minh `RSocketServerCustomizer` hoặc builder interceptor chain. |
-| Request bị lỗi sau khi đổi token | Connection còn giữ authentication context cũ hoặc token hết hạn. | Thiết kế refresh/reconnect hoặc xác thực theo request rõ ràng. |
+| All requests are rejected | Interceptor improperly attached, auth manager failing, or overly broad matcher. | Check server customizer, actual route, auth manager, and security logs. |
+| SETUP succeeds but routes are rejected | Setup permitted, yet request lacks a valid principal/credentials or misses authority. | Check authentication metadata placement and authorities. |
+| Client sends credentials but server does not authenticate | Mismatched MIME type or metadata encoding. | Check `MESSAGE_RSOCKET_AUTHENTICATION` and metadata decoders. |
+| User authenticates but cannot call route | Role/authority mismatch against policy or route matcher. | Check `ROLE_` prefix, authorities, and route string. |
+| Handler still runs despite thinking security is enabled | Interceptor bean not attached to the live `SocketAcceptor`. | Verify `RSocketServerCustomizer` or builder interceptor chain. |
+| Requests fail after token rotation | Connection holds stale authentication context or token expired. | Design explicit refresh/reconnect or per-request authentication. |
 
-Không nên trả chi tiết nội bộ của authentication provider cho client. Client chỉ cần biết request không được xác thực hoặc không được phép; log server có thể giữ chi tiết đã được lọc để điều tra.
+Never return internal authentication provider details to the client. Clients only need to know a request is unauthenticated or unauthorized; server logs can retain filtered details for investigation.
 
-## 15. Những lỗi tích hợp thường gặp
+## 15. Common Integration Mistakes
 
-| Lỗi | Vì sao sai? | Cách xử lý |
+| Mistake | Why Is It Wrong? | Resolution |
 |---|---|---|
-| Chỉ thêm `@EnableRSocketSecurity` | Annotation bật hạ tầng nhưng không tự mô tả policy và chưa chắc đã cài interceptor. | Tạo `PayloadSocketAcceptorInterceptor` từ `RSocketSecurity` và gắn vào server. |
-| Tạo interceptor bean nhưng không đăng ký vào server | Request có thể không đi qua security chain. | Dùng `RSocketServerCustomizer` hoặc cấu hình interceptor trên server builder. |
-| Cho phép SETUP rồi nghĩ mọi request đều public | SETUP và request có matcher riêng. | Khai báo route authorization và fallback rõ ràng. |
-| Dùng `anyRequest().authenticated()` khi muốn deny-by-default | Mọi route chưa khai báo vẫn mở cho user đã xác thực. | Dùng `anyRequest().denyAll()` rồi mở từng route cần thiết. |
-| Gửi username/password với MIME type tùy ý | Decoder simple authentication không nhận diện được metadata. | Dùng authentication MIME type và metadata class tương ứng. |
-| Dùng metadata client gửi làm role/authority | Client có thể giả mạo giá trị. | Authorities phải được tạo bởi authentication provider đáng tin cậy. |
-| Chỉ kiểm tra quyền theo route | User có quyền route nhưng có thể truy cập tài nguyên của tenant khác. | Kiểm tra quyền tài nguyên ở service/domain layer. |
-| Log raw credentials hoặc token | Rò rỉ bí mật qua log/trace. | Redact metadata nhạy cảm và dùng TLS. |
-| Gọi `subscribe()` thủ công trong handler | Security context và cancellation có thể tách khỏi request reactive. | Compose và trả `Mono`/`Flux` cho framework. |
+| Adding only `@EnableRSocketSecurity` | The annotation enables infrastructure without defining a policy or guaranteeing interceptor registration. | Build `PayloadSocketAcceptorInterceptor` from `RSocketSecurity` and attach it to the server. |
+| Creating the interceptor bean without registering it on the server | Requests may bypass the security chain. | Use `RSocketServerCustomizer` or configure interceptors on the server builder. |
+| Permitting SETUP and assuming all requests are public | SETUP and requests have separate matchers. | Declare explicit route authorization and fallback rules. |
+| Using `anyRequest().authenticated()` when intending deny-by-default | Every undeclared route remains open to authenticated users. | Use `anyRequest().denyAll()` and explicitly permit required routes. |
+| Sending username/password with an arbitrary MIME type | Simple authentication decoder cannot recognize the metadata. | Use the standard authentication MIME type and matching metadata class. |
+| Treating client-sent metadata as roles/authorities | Clients can spoof values. | Authorities must come from a trusted authentication provider. |
+| Checking permissions only by route | Users with route permission may access another tenant's resources. | Check resource permissions in the service/domain layer. |
+| Logging raw credentials or tokens | Secrets leak into logs/traces. | Redact sensitive metadata and enforce TLS. |
+| Calling `subscribe()` manually inside handlers | Security context and cancellation can detach from the reactive request. | Compose and return `Mono`/`Flux` to the framework. |
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-Trước khi đưa RSocket Security vào môi trường thật, kiểm tra:
+Before deploying RSocket Security to production, verify:
 
-- Dependency `spring-security-rsocket` cùng dòng phiên bản Spring Security.
-- `@EnableRSocketSecurity` được đặt trong cấu hình Spring.
-- `ReactiveAuthenticationManager` và credential/token verifier đã được cấu hình.
-- `PayloadSocketAcceptorInterceptor` được tạo từ `RSocketSecurity`.
-- Interceptor được đăng ký vào SocketAcceptor pipeline của server đang chạy.
-- SETUP matcher và route matcher phản ánh đúng policy.
-- Có fallback rõ ràng, ưu tiên deny-by-default với route không khai báo.
-- Client gửi authentication metadata đúng MIME type và đúng vị trí.
-- TLS được bật khi credential/token đi qua mạng không tin cậy.
-- Có kiểm thử authenticated, unauthenticated, forbidden và unknown route.
-- Log/metric không chứa raw password, bearer token hoặc authentication payload.
-- Authorization ở tầng nghiệp vụ kiểm tra quyền truy cập tài nguyên cụ thể.
+- `spring-security-rsocket` dependency matches the Spring Security version line.
+- `@EnableRSocketSecurity` is placed on a Spring configuration class.
+- `ReactiveAuthenticationManager` and credential/token verifiers are configured.
+- `PayloadSocketAcceptorInterceptor` is created via `RSocketSecurity`.
+- The interceptor is registered in the running server's `SocketAcceptor` pipeline.
+- SETUP matchers and route matchers accurately reflect policy.
+- A clear fallback exists, preferring deny-by-default for undeclared routes.
+- Clients send authentication metadata using the right MIME type and placement.
+- TLS is enabled whenever credentials/tokens traverse untrusted networks.
+- Tests cover authenticated, unauthenticated, forbidden, and unknown-route cases.
+- Logs/metrics contain no raw passwords, bearer tokens, or authentication payloads.
+- Business-layer authorization checks permissions on specific target resources.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security Reference — RSocket](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html) — `@EnableRSocketSecurity`, authorization và authentication cho RSocket.
-- [Spring Security Javadoc — RSocketSecurity](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/config/annotation/rsocket/RSocketSecurity.html) — DSL cấu hình bảo mật RSocket.
-- [Spring Security Javadoc — PayloadSocketAcceptorInterceptor](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/rsocket/core/PayloadSocketAcceptorInterceptor.html) — interceptor bảo vệ SocketAcceptor.
-- [Spring Boot Reference — RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html) — cấu hình server RSocket trong Spring Boot.
-- [RSocket Protocol](https://rsocket.io/about/protocol/) — SETUP, authentication metadata và các kiểu tương tác.
+- [Spring Security Reference — RSocket](https://docs.spring.io/spring-security/reference/reactive/integrations/rsocket.html) — `@EnableRSocketSecurity`, authorization, and authentication for RSocket.
+- [Spring Security Javadoc — RSocketSecurity](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/config/annotation/rsocket/RSocketSecurity.html) — RSocket security configuration DSL.
+- [Spring Security Javadoc — PayloadSocketAcceptorInterceptor](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/rsocket/core/PayloadSocketAcceptorInterceptor.html) — interceptor protecting `SocketAcceptor`.
+- [Spring Boot Reference — RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html) — RSocket server configuration in Spring Boot.
+- [RSocket Protocol](https://rsocket.io/about/protocol/) — SETUP, authentication metadata, and interaction models.
 
-## Kết luận
+## Conclusion
 
-`@EnableRSocketSecurity` bật hạ tầng bảo mật RSocket; `RSocketSecurity` mô tả authentication và authorization; `PayloadSocketAcceptorInterceptor` thực thi các quy tắc trên đường tiếp nhận request. Ứng dụng cần tạo interceptor bằng `rsocket.build()` rồi gắn nó vào SocketAcceptor pipeline của server, ví dụ qua `RSocketServerCustomizer` trong Spring Boot. Hãy cấu hình authentication metadata và `ReactiveAuthenticationManager`, tách quyền SETUP khỏi quyền route, đặt fallback an toàn và kiểm thử cả authenticated lẫn forbidden request. Khi tích hợp đúng, các handler Spring chỉ nhận những tương tác đã vượt qua lớp xác thực và phân quyền.
+`@EnableRSocketSecurity` enables the RSocket security infrastructure; `RSocketSecurity` describes authentication and authorization; `PayloadSocketAcceptorInterceptor` enforces rules on the incoming request path. Applications must build the interceptor via `rsocket.build()` and attach it to the server's `SocketAcceptor` pipeline, such as via `RSocketServerCustomizer` in Spring Boot. Configure authentication metadata and `ReactiveAuthenticationManager`, separate SETUP permissions from route permissions, establish safe fallbacks, and test both authenticated and forbidden requests. When properly integrated, Spring handlers only receive interactions that have cleared both authentication and authorization.

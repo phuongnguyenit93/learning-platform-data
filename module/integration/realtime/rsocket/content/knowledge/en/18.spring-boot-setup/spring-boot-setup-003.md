@@ -1,24 +1,24 @@
-# Cấu trúc ứng dụng: cấu hình, bộ xử lý, dịch vụ và DTO
+# Application Structure: Configuration, Handlers, Services, and DTOs
 
-Một ứng dụng RSocket dùng Spring Boot nên được tổ chức sao cho mỗi thành phần có một trách nhiệm rõ ràng: cấu hình thiết lập transport và codec, bộ xử lý nhận route và ánh xạ thông điệp, service thực hiện nghiệp vụ, còn DTO định nghĩa dữ liệu trao đổi giữa client và server. Cách tổ chức này giúp ứng dụng dễ kiểm thử, mở rộng từ request-response sang streaming và thay đổi transport TCP/WebSocket mà không làm logic nghiệp vụ phụ thuộc vào chi tiết kết nối.
+An RSocket application using Spring Boot should be organized so that each component has a clear responsibility: configuration sets up transports and codecs, handlers receive routes and map messages, services execute business logic, and DTOs define the data exchanged between client and server. This structure makes the application easier to test, evolve from request-response to streaming, and switch between TCP and WebSocket transports without coupling business logic to connection details.
 
-RSocket hỗ trợ request-response, fire-and-forget, request-stream và request-channel. Các interaction model này khác nhau về số lượng payload và chiều truyền, nhưng có thể dùng chung cấu trúc controller-handler, service và DTO. Một handler nhận dữ liệu từ RSocket, gọi service trả về `Mono` hoặc `Flux`, rồi để Spring chuyển kết quả thành frame giao thức. Service tập trung vào quy tắc nghiệp vụ; DTO giữ contract ổn định giữa các phiên bản client và server.
+RSocket supports request-response, fire-and-forget, request-stream, and request-channel. These interaction models differ in payload cardinality and directionality, yet they can share the same controller-handler, service, and DTO structure. A handler receives data from RSocket, calls a service that returns a `Mono` or `Flux`, and lets Spring convert the result into protocol frames. Services focus on business rules; DTOs keep the contract stable across client and server versions.
 
-## 1. Phân chia trách nhiệm theo lớp
+## 1. Separating Responsibilities by Layer
 
-Một cấu trúc điển hình có thể chia thành các nhóm sau:
+A typical structure can be divided into the following groups:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| `config` | Cấu hình transport, codec, metadata, security và bean dùng chung | `RSocketConfiguration` |
-| `handler` hoặc `web` | Nhận route, đọc payload/metadata, gọi service và định nghĩa interaction model | `DeviceHandler` |
-| `service` | Thực hiện use case, phối hợp repository và dependency | `DeviceService` |
-| `domain` | Mô hình và quy tắc nghiệp vụ nội bộ | `Device`, `DeviceState` |
-| `dto` hoặc `contract` | Kiểu request/response trao đổi qua mạng | `DeviceQuery`, `DeviceStatusDto` |
-| `repository` | Truy cập dữ liệu bằng API phù hợp, ưu tiên reactive nếu chạy trong pipeline non-blocking | `DeviceRepository` |
-| `error` | Exception nghiệp vụ, mã lỗi và ánh xạ lỗi | `DeviceNotFoundException` |
+| `config` | Configures transport, codecs, metadata, security, and shared beans | `RSocketConfiguration` |
+| `handler` or `web` | Receives routes, reads payloads/metadata, invokes services, and defines interaction models | `DeviceHandler` |
+| `service` | Executes use cases and coordinates repositories and dependencies | `DeviceService` |
+| `domain` | Internal domain models and business rules | `Device`, `DeviceState` |
+| `dto` or `contract` | Request/response types exchanged over the network | `DeviceQuery`, `DeviceStatusDto` |
+| `repository` | Data access using an appropriate API, preferring reactive when inside a non-blocking pipeline | `DeviceRepository` |
+| `error` | Business exceptions, error codes, and error mapping | `DeviceNotFoundException` |
 
-Ví dụ cây thư mục:
+Example directory tree:
 
 ```text
 src/main/java/com/example/realtime/
@@ -45,25 +45,25 @@ src/main/java/com/example/realtime/
     └── ApiError.java
 ```
 
-Đây là một cách tổ chức tham khảo, không phải cấu trúc bắt buộc của Spring. Với ứng dụng nhỏ, có thể gom một số package; với hệ thống lớn, có thể chia theo feature như `device`, `telemetry`, `orders`, bên trong mỗi feature có handler, service, DTO riêng. Điều quan trọng là tránh để controller vừa giải mã giao thức, vừa chứa toàn bộ nghiệp vụ, truy cập database và định dạng response.
+This is a reference layout, not a mandatory Spring structure. For small applications, some packages can be combined; for larger systems, you can organize by feature such as `device`, `telemetry`, `orders`, with separate handlers, services, and DTOs inside each feature. The key is to avoid letting a controller simultaneously decode protocol frames, hold all business logic, query the database, and format responses.
 
-## 2. Cấu hình dự án và RSocket transport
+## 2. Project Configuration and RSocket Transport
 
-Một ứng dụng Spring Boot cần dependency hỗ trợ RSocket. Với Gradle, có thể dùng starter do Spring Boot quản lý phiên bản:
+A Spring Boot application needs RSocket support dependencies. With Gradle, you can use the starter managed by Spring Boot dependency management:
 
 ```groovy
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-rsocket'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
 
-    // Thêm starter dữ liệu phù hợp với hệ thống, ví dụ R2DBC,
-    // nếu service sử dụng database reactive.
+    // Add a data starter suited to your system, such as R2DBC,
+    // if services use a reactive database.
 }
 ```
 
-Không nên tự ghim các phiên bản Spring Messaging, Reactor hoặc RSocket riêng lẻ khi Spring Boot dependency management đã quản lý chúng. Hãy chọn một dòng Spring Boot tương thích với JDK và các thư viện còn lại của dự án.
+Do not manually pin individual Spring Messaging, Reactor, or RSocket versions when Spring Boot dependency management already manages them. Choose a Spring Boot release line compatible with your JDK and the rest of the project's libraries.
 
-Ví dụ cấu hình server TCP trong `application.yml`:
+Example TCP server configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -76,7 +76,7 @@ server:
   shutdown: graceful
 ```
 
-Với WebSocket, cấu hình transport và mapping path theo phiên bản Spring Boot đang dùng, ví dụ:
+For WebSocket, configure the transport and mapping path according to the Spring Boot version in use, for example:
 
 ```yaml
 spring:
@@ -87,9 +87,9 @@ spring:
       port: 8080
 ```
 
-TCP và WebSocket là lựa chọn transport; các route và service nghiệp vụ không nên phụ thuộc vào việc client đang kết nối qua transport nào. `server.shutdown: graceful` là cấu hình lifecycle của Spring Boot cho server web được framework hỗ trợ; không mặc định nó thay thế quy trình drain của mọi RSocket TCP transport. Hãy kiểm tra transport cụ thể và tự quản lý lifecycle nếu ứng dụng tự bind server ngoài auto-configuration.
+TCP and WebSocket are transport choices; business routes and services should not depend on which transport the client uses to connect. `server.shutdown: graceful` is Spring Boot's lifecycle setting for framework-supported web servers; do not assume it automatically replaces draining procedures for every RSocket TCP transport. Check the specific transport and manage lifecycle explicitly if the application binds a server outside auto-configuration.
 
-Lớp cấu hình Java chỉ nên khai báo các thành phần cần tùy chỉnh. Ví dụ, nếu ứng dụng cần codec hoặc metadata extractor riêng, có thể cung cấp `RSocketStrategies`:
+Java configuration classes should only declare components that require customization. For example, if the application needs custom codecs or metadata extractors, it can provide `RSocketStrategies`:
 
 ```java
 @Configuration
@@ -105,13 +105,13 @@ public class RSocketConfiguration {
 }
 ```
 
-Các import tương ứng thường gồm `RSocketStrategies`, `Jackson2JsonEncoder`, `Jackson2JsonDecoder` và `@Configuration`/`@Bean`. Ví dụ minh họa cách đăng ký codec JSON; trong ứng dụng thật cần kiểm tra codec mặc định do Spring Boot đã cấu hình để tránh thêm decoder trùng hoặc vô tình làm mất codec cần thiết cho các kiểu dữ liệu khác. Chỉ tùy chỉnh khi contract yêu cầu định dạng hoặc metadata cụ thể.
+Typical imports include `RSocketStrategies`, `Jackson2JsonEncoder`, `Jackson2JsonDecoder`, and `@Configuration`/`@Bean`. The example illustrates registering JSON codecs; in real applications, check the default codecs already configured by Spring Boot to avoid adding duplicate decoders or accidentally dropping codecs needed for other data types. Customize only when the contract requires specific formats or metadata.
 
-## 3. DTO là contract trao đổi qua mạng
+## 3. DTOs as the Network Exchange Contract
 
-DTO (Data Transfer Object) mô tả dữ liệu đi qua ranh giới client-server. DTO không nên là entity database hoặc object nội bộ của domain. Nếu gửi trực tiếp entity, thay đổi schema lưu trữ có thể vô tình làm thay đổi API; entity cũng có thể chứa trường nội bộ không nên công bố.
+A DTO (Data Transfer Object) describes the data crossing the client-server boundary. A DTO should not be a database entity or an internal domain object. Sending entities directly can cause storage schema changes to unintentionally alter the API; entities may also contain internal fields that should not be exposed.
 
-Ví dụ request và response cho route xem trạng thái thiết bị:
+Example request and response for a device status route:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -135,24 +135,24 @@ public record DeviceStatusDto(
 ) {}
 ```
 
-`DeviceQuery` định nghĩa đầu vào và ràng buộc dữ liệu. `DeviceStatusDto` chỉ chứa thông tin cần trả cho client. Các trường có thể được bổ sung theo quy tắc tương thích, nhưng không nên đổi ý nghĩa hoặc kiểu dữ liệu hiện có mà không có kế hoạch versioning.
+`DeviceQuery` defines the input and data constraints. `DeviceStatusDto` contains only the information needed by the client. Fields can be added following compatibility rules, but existing field meanings or data types should not be changed without a versioning plan.
 
-Với DTO, cần xác định:
+For DTOs, define:
 
-- Tên trường, kiểu dữ liệu, đơn vị đo và định dạng thời gian.
-- Trường bắt buộc, trường tùy chọn và giá trị mặc định.
-- Giới hạn độ dài chuỗi, số lượng phần tử và kích thước payload.
-- Quy tắc tương thích khi thêm/bỏ trường.
-- Thông tin nào được phép công khai và thông tin nào chỉ dùng nội bộ.
-- MIME type và codec dùng để serialize/deserialize.
+- Field names, data types, units of measurement, and timestamp formats.
+- Required fields, optional fields, and default values.
+- String length limits, element count limits, and payload size limits.
+- Compatibility rules when adding or removing fields.
+- Which information is safe to expose publicly and which is internal-only.
+- MIME types and codecs used for serialization/deserialization.
 
-Không nên dùng `Map<String, Object>` cho mọi request chỉ để tránh định nghĩa DTO. Kiểu dữ liệu động làm giảm khả năng kiểm tra contract, khó validate và dễ gây lỗi khi client/server khác phiên bản. Chỉ dùng cấu trúc linh hoạt khi schema thực sự do người dùng định nghĩa và có cơ chế kiểm tra rõ ràng.
+Avoid using `Map<String, Object>` for every request just to skip defining DTOs. Dynamic types weaken contract checking, complicate validation, and easily cause errors when client and server versions differ. Use flexible structures only when the schema is genuinely user-defined and backed by clear validation mechanisms.
 
-## 4. Handler tiếp nhận route và điều phối interaction
+## 4. Handlers Receive Routes and Coordinate Interactions
 
-Trong Spring Messaging, `@MessageMapping` đánh dấu phương thức xử lý route RSocket. Handler chịu trách nhiệm đọc payload và metadata, kiểm tra đầu vào ở ranh giới, gọi service và trả về kiểu kết quả phù hợp với interaction model.
+In Spring Messaging, `@MessageMapping` marks a method that handles an RSocket route. The handler is responsible for reading payloads and metadata, validating input at the boundary, invoking the service, and returning a result type matching the interaction model.
 
-Ví dụ handler request-response:
+Example request-response handler:
 
 ```java
 import jakarta.validation.Valid;
@@ -177,9 +177,9 @@ public class DeviceHandler {
 }
 ```
 
-Handler không cần biết service truy vấn database bằng cách nào. Nó chỉ nhận contract và chuyển lời gọi sang service. Spring chuyển `Mono<DeviceStatusDto>` thành response của request-response.
+The handler does not need to know how the service queries the database. It only receives the contract and delegates the call to the service. Spring turns `Mono<DeviceStatusDto>` into a request-response reply.
 
-Với route streaming, kiểu trả về là `Flux`:
+For streaming routes, the return type is `Flux`:
 
 ```java
 @MessageMapping("devices.telemetry")
@@ -188,7 +188,7 @@ public Flux<TelemetryDto> telemetry(@Payload TelemetryQuery query) {
 }
 ```
 
-Với request-channel, handler có thể nhận `Flux` đầu vào và trả `Flux` đầu ra:
+For request-channel, a handler can accept an input `Flux` and return an output `Flux`:
 
 ```java
 @MessageMapping("chat.channel")
@@ -197,13 +197,13 @@ public Flux<ChatReplyDto> chat(@Payload Flux<ChatMessageDto> incoming) {
 }
 ```
 
-`concatMap` xử lý từng message theo thứ tự và chờ publisher con hoàn tất trước khi chuyển sang message tiếp theo. Nếu nghiệp vụ cho phép xử lý song song, có thể dùng `flatMap` với concurrency giới hạn; cần xác định rõ phản hồi có thể hoàn tất không theo thứ tự hay không.
+`concatMap` processes each message in order and waits for the inner publisher to complete before moving to the next message. If business rules allow parallel processing, you can use `flatMap` with bounded concurrency; specify clearly whether replies are allowed to complete out of order.
 
-Fire-and-forget có thể được biểu diễn bằng handler không trả response payload hoặc trả `Mono<Void>` tùy contract framework và cách triển khai. Hãy phân biệt việc server đã nhận request với việc một công việc nền đã hoàn tất; nếu client cần xác nhận, request-response thường phù hợp hơn.
+Fire-and-forget can be represented by a handler returning no response payload or `Mono<Void>`, depending on the framework contract and implementation. Distinguish between the server having received a request and a background task having completed; if the client needs confirmation, request-response is usually more appropriate.
 
-## 5. Service chứa nghiệp vụ và giữ tính reactive
+## 5. Services Contain Business Logic and Stay Reactive
 
-Service nên thể hiện use case bằng kiểu dữ liệu domain hoặc DTO đã được chuyển đổi. Interface giúp handler không phụ thuộc implementation cụ thể:
+Services should express use cases in terms of domain types or mapped DTOs. Interfaces decouple handlers from concrete implementations:
 
 ```java
 public interface DeviceService {
@@ -211,7 +211,7 @@ public interface DeviceService {
 }
 ```
 
-Implementation có thể kết hợp repository reactive:
+An implementation can work with a reactive repository:
 
 ```java
 @Service
@@ -237,13 +237,13 @@ public class DefaultDeviceService implements DeviceService {
 }
 ```
 
-Service chịu trách nhiệm chuyển domain sang DTO và áp dụng quy tắc nghiệp vụ. Handler không nên tự tạo query SQL, quyết định quyền truy cập hoặc xử lý nhiều nhánh domain phức tạp.
+The service is responsible for mapping domain objects to DTOs and enforcing business rules. Handlers should not construct SQL queries, make authorization decisions, or handle complex domain branching.
 
-Giữ pipeline non-blocking xuyên suốt khi có thể. Nếu repository dùng JDBC/JPA đồng bộ, không gọi trực tiếp trên EventLoop. Ưu tiên R2DBC hoặc API reactive; nếu phải tích hợp thư viện blocking, cô lập lời gọi trên scheduler phù hợp và giới hạn concurrency. Không dùng `.block()` trong handler hoặc service được gọi từ pipeline reactive.
+Keep the pipeline non-blocking end to end whenever possible. If a repository uses synchronous JDBC/JPA, do not invoke it directly on the EventLoop. Prefer R2DBC or reactive APIs; if a blocking library must be integrated, isolate the call onto an appropriate scheduler and bound concurrency. Do not call `.block()` inside a handler or a service invoked from a reactive pipeline.
 
-## 6. DTO, domain và repository không nên phụ thuộc lẫn nhau
+## 6. DTOs, Domain, and Repositories Should Not Depend on Each Other
 
-Luồng dữ liệu thường đi theo hướng:
+Data typically flows in this direction:
 
 ```mermaid
 flowchart LR
@@ -258,29 +258,29 @@ flowchart LR
     I --> J[RSocket response frame]
 ```
 
-DTO là contract bên ngoài; domain là mô hình bên trong; repository là chi tiết lấy/lưu dữ liệu. Service đứng giữa để điều phối. Khi database đổi từ một hệ quản trị sang hệ khác, handler và DTO không nên phải thay đổi nếu contract nghiệp vụ giữ nguyên.
+DTOs are the external contract; domain objects are the internal model; repositories are the data retrieval/persistence detail. Services sit in the middle to coordinate. When switching from one database engine to another, handlers and DTOs should not have to change if the business contract remains the same.
 
-Không trả trực tiếp entity có lazy relation hoặc proxy ORM qua RSocket. Việc serialize có thể kích hoạt truy vấn ngoài ý muốn, gây lỗi session hoặc gửi dữ liệu vượt quyền. Hãy map sang DTO rõ ràng trước khi trả response.
+Do not return entities with lazy relations or ORM proxies directly over RSocket. Serialization can trigger unintended queries, cause session errors, or leak unauthorized data. Map explicitly to a DTO before returning a response.
 
-## 7. Cấu hình codec và metadata theo nhu cầu
+## 7. Configuring Codecs and Metadata as Needed
 
-RSocket payload có data và metadata. Codec chuyển DTO thành bytes và ngược lại; metadata extractor chuyển các entry metadata thành header hoặc giá trị có thể sử dụng trong handler.
+An RSocket payload has data and metadata. Codecs convert DTOs to bytes and back; metadata extractors turn metadata entries into headers or values usable in handlers.
 
-Với metadata tùy chỉnh, cần thống nhất MIME type giữa client và server và đăng ký cách giải mã. Ví dụ có thể định nghĩa `TenantMetadata` hoặc `TraceMetadata`, sau đó trích xuất thành header để handler nhận bằng `@Header`. Không nên nhét tenant, trace ID hoặc token vào DTO nghiệp vụ nếu chúng là thông tin điều khiển request.
+For custom metadata, client and server must agree on MIME types and register decoding rules. For instance, you can define `TenantMetadata` or `TraceMetadata`, then extract them into headers so handlers can read them via `@Header`. Do not stuff tenant IDs, trace IDs, or tokens into business DTOs when they represent request control information.
 
-Một số nguyên tắc:
+Guiding principles:
 
-- Dùng data cho nội dung nghiệp vụ; dùng metadata cho routing, tracing, tenant context hoặc thông tin xác thực theo contract.
-- Giới hạn kích thước data và metadata trước khi giải mã sâu.
-- Chỉ chấp nhận MIME type được hỗ trợ; từ chối hoặc bỏ qua entry tùy chọn theo chính sách tương thích.
-- Không log access token, session key hoặc payload nhạy cảm.
-- Không tin tenant ID hoặc role do client gửi nếu chưa được xác thực và ủy quyền ở server.
+- Use data for business content; use metadata for routing, tracing, tenant context, or authentication credentials as defined by the contract.
+- Limit data and metadata sizes before deep decoding.
+- Accept only supported MIME types; reject or ignore optional entries according to compatibility policies.
+- Do not log access tokens, session keys, or sensitive payloads.
+- Do not trust a tenant ID or role sent by a client unless it has been authenticated and authorized on the server.
 
-## 8. Xử lý lỗi ở ranh giới handler
+## 8. Handling Errors at the Handler Boundary
 
-Service nên phát exception có ý nghĩa domain, chẳng hạn `DeviceNotFoundException`, `DeviceOfflineException` hoặc `QuotaExceededException`. Handler hoặc lớp xử lý lỗi tập trung ánh xạ các lỗi đó thành response/error contract phù hợp.
+Services should emit domain-meaningful exceptions such as `DeviceNotFoundException`, `DeviceOfflineException`, or `QuotaExceededException`. Handlers or a centralized error-handling layer map those errors to an appropriate response or error contract.
 
-Ví dụ exception:
+Example exception:
 
 ```java
 public class DeviceNotFoundException extends RuntimeException {
@@ -290,13 +290,13 @@ public class DeviceNotFoundException extends RuntimeException {
 }
 ```
 
-Có thể dùng `@MessageExceptionHandler` trong controller hoặc một cơ chế xử lý lỗi tập trung để chuẩn hóa cách phản hồi. Hãy quyết định rõ lỗi nào là lỗi ứng dụng của một stream, lỗi nào cần kết thúc connection và lỗi nào nên được biểu diễn thành response DTO có trạng thái. Không trả stack trace, SQL hoặc thông tin bí mật cho client.
+You can use `@MessageExceptionHandler` in a controller or a centralized error-handling mechanism to standardize responses. Decide clearly which errors are application-level errors for a single stream, which should terminate the connection, and which should be represented as a status-bearing response DTO. Never return stack traces, SQL statements, or secret information to clients.
 
-Nếu `Mono` hoàn tất rỗng, client có thể nhận empty completion thay vì một DTO. Hãy xác định rõ empty completion có ý nghĩa gì cho từng route; nếu cần phân biệt `NOT_FOUND`, `FORBIDDEN` và `EMPTY_RESULT`, nên dùng mã kết quả hoặc lỗi có cấu trúc theo contract.
+If a `Mono` completes empty, the client may receive an empty completion instead of a DTO. Define what empty completion means for each route; if you need to distinguish `NOT_FOUND`, `FORBIDDEN`, and `EMPTY_RESULT`, use structured result codes or errors according to your contract.
 
-## 9. Tổ chức cấu hình theo môi trường
+## 9. Organizing Configuration by Environment
 
-Không hardcode host, port, credential hoặc giới hạn payload trong service. Dùng `application.yml`, profile và `@ConfigurationProperties` cho các giá trị thay đổi theo môi trường:
+Do not hardcode hosts, ports, credentials, or payload limits inside services. Use `application.yml`, profiles, and `@ConfigurationProperties` for values that vary across environments:
 
 ```yaml
 app:
@@ -309,7 +309,7 @@ app:
       max-concurrent-streams: 200
 ```
 
-Có thể bind vào properties class:
+Bind them into a properties class:
 
 ```java
 @ConfigurationProperties(prefix = "app.rsocket")
@@ -322,11 +322,11 @@ public record RSocketAppProperties(
 }
 ```
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` trên application hoặc `@EnableConfigurationProperties`. Validate giá trị cấu hình lúc khởi động để tránh port sai, giới hạn âm hoặc concurrency không hợp lệ. Credential nên lấy từ secret manager hoặc biến môi trường được quản lý, không commit vào source control.
+Register properties with `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties`. Validate configuration values at startup to catch bad ports, negative limits, or invalid concurrency early. Obtain credentials from a secret manager or managed environment variables rather than committing them to source control.
 
-## 10. Khởi tạo ứng dụng và dependency injection
+## 10. Application Startup and Dependency Injection
 
-Lớp main chỉ nên khởi tạo Spring Boot:
+The main class should only bootstrap Spring Boot:
 
 ```java
 @SpringBootApplication
@@ -338,24 +338,24 @@ public class RealtimeApplication {
 }
 ```
 
-Spring quản lý vòng đời bean và inject dependency qua constructor. Constructor injection giúp dependency rõ ràng, dễ thay thế bằng mock trong unit test và tránh object ở trạng thái chưa khởi tạo đầy đủ.
+Spring manages bean lifecycles and injects dependencies via constructors. Constructor injection makes dependencies explicit, simplifies mocking in unit tests, and prevents partially initialized objects.
 
-Tránh tạo service bằng `new` bên trong handler nếu service cần repository, transaction hoặc configuration do Spring quản lý. Tránh dùng static mutable state để lưu session, tenant hoặc connection; nhiều request và stream có thể chạy đồng thời trên cùng process.
+Avoid instantiating services with `new` inside handlers if the service needs repositories, transactions, or configuration managed by Spring. Avoid using static mutable state to store sessions, tenants, or connections; many requests and streams can execute concurrently within the same process.
 
-## 11. Kiểm thử theo từng lớp
+## 11. Testing by Layer
 
-Tách lớp giúp kiểm thử tập trung:
+Layering enables focused testing:
 
-| Loại test | Thành phần | Nội dung |
+| Test Type | Target | What to Verify |
 |---|---|---|
-| Unit test DTO | DTO/validator | Trường bắt buộc, độ dài, giá trị biên |
-| Unit test service | Service | Quy tắc nghiệp vụ, not-found, lỗi dependency, mapping domain |
-| Handler test | Handler | Route gọi đúng service và trả đúng kiểu `Mono`/`Flux` |
-| Codec test | `RSocketStrategies` | DTO serialize/deserialize và metadata được trích xuất đúng |
-| Integration test | RSocket client/server | Route, transport, interaction model, error và cancellation |
-| Context test | Spring Boot | Bean wiring, properties và lifecycle khởi động/dừng |
+| DTO unit test | DTO/validator | Required fields, lengths, boundary values |
+| Service unit test | Service | Business rules, not-found cases, dependency errors, domain mapping |
+| Handler test | Handler | Route invokes the right service and returns the expected `Mono`/`Flux` type |
+| Codec test | `RSocketStrategies` | DTO serialization/deserialization and accurate metadata extraction |
+| Integration test | RSocket client/server | Routes, transport, interaction models, errors, and cancellation |
+| Context test | Spring Boot | Bean wiring, properties, and startup/shutdown lifecycle |
 
-Ví dụ kiểm thử service với `StepVerifier`:
+Example service test using `StepVerifier`:
 
 ```java
 StepVerifier.create(deviceService.getStatus("device-42"))
@@ -364,32 +364,32 @@ StepVerifier.create(deviceService.getStatus("device-42"))
     .verifyComplete();
 ```
 
-Với request-stream hoặc request-channel, kiểm thử số phần tử, thứ tự, demand, lỗi và cancellation. Kiểm thử tích hợp nên chạy qua transport thực tế mà ứng dụng triển khai, vì unit test handler không xác minh được cấu hình TCP/WebSocket, serialization hoặc metadata trên wire.
+For request-stream or request-channel, test element counts, ordering, demand, errors, and cancellation. Integration tests should run over the actual transport deployed by the application, because handler unit tests do not verify TCP/WebSocket configuration, serialization, or wire-level metadata.
 
-## 12. Những lỗi tổ chức thường gặp
+## 12. Common Structural Mistakes
 
-- Đặt toàn bộ nghiệp vụ trong `@MessageMapping`, khiến handler khó kiểm thử và tái sử dụng.
-- Dùng entity database làm request/response DTO, làm lộ cấu trúc nội bộ và dữ liệu nhạy cảm.
-- Để service phụ thuộc trực tiếp vào `RSocketRequester` hoặc frame protocol dù use case không cần biết transport.
-- Gọi JDBC/JPA blocking trên EventLoop.
-- Dùng `block()` trong handler hoặc gọi `.subscribe()` tùy tiện trong service, làm mất khả năng theo dõi lỗi/cancellation của pipeline.
-- Dùng `Map<String, Object>` cho mọi payload, bỏ qua validation và versioning.
-- Không giới hạn kích thước payload, metadata, concurrency hoặc buffer.
-- Đưa host, port, token và timeout vào source code thay vì cấu hình môi trường.
-- Trả lỗi nội bộ hoặc stack trace trực tiếp cho client.
-- Dùng trạng thái mutable dùng chung giữa nhiều stream mà không có isolation phù hợp.
+- Putting all business logic inside `@MessageMapping`, making handlers hard to test and reuse.
+- Using database entities as request/response DTOs, exposing internal structure and sensitive data.
+- Letting services depend directly on `RSocketRequester` or protocol frames when the use case does not need transport awareness.
+- Calling blocking JDBC/JPA on the EventLoop.
+- Calling `block()` in handlers or arbitrarily calling `.subscribe()` in services, breaking pipeline error and cancellation tracking.
+- Using `Map<String, Object>` for every payload, bypassing validation and versioning.
+- Leaving payload, metadata, concurrency, or buffer sizes unbounded.
+- Hardcoding hosts, ports, tokens, and timeouts in source code instead of environment configuration.
+- Returning internal errors or stack traces directly to clients.
+- Sharing mutable state across multiple streams without proper isolation.
 
-## 13. Quy tắc thiết kế thực tế
+## 13. Practical Design Rules
 
-1. Đặt cấu hình transport, codec, metadata và security trong `config`.
-2. Dùng handler cho route và chuyển tiếp request đến service.
-3. Giữ logic nghiệp vụ trong service và truy cập dữ liệu qua repository.
-4. Dùng DTO riêng cho request/response; không serialize trực tiếp entity nội bộ.
-5. Trả `Mono` cho kết quả tối đa một phần tử và `Flux` cho stream nhiều phần tử.
-6. Giữ pipeline non-blocking; cô lập dependency blocking nếu chưa thể thay thế.
-7. Validate payload và metadata tại ranh giới, giới hạn kích thước và concurrency.
-8. Chuẩn hóa lỗi theo contract; phân biệt empty, not-found, validation và lỗi hạ tầng.
-9. Quản lý cấu hình bằng profile/properties, không hardcode thông tin môi trường.
-10. Kiểm thử DTO, service, handler, codec, transport và lifecycle theo từng lớp.
+1. Place transport, codec, metadata, and security configuration in `config`.
+2. Use handlers for routes and forwarding requests to services.
+3. Keep business logic in services and access data through repositories.
+4. Use dedicated DTOs for requests/responses; never serialize internal entities directly.
+5. Return `Mono` for results of at most one element and `Flux` for multi-element streams.
+6. Keep pipelines non-blocking; isolate blocking dependencies if they cannot yet be replaced.
+7. Validate payloads and metadata at boundaries, and enforce size and concurrency limits.
+8. Standardize errors by contract; distinguish empty results, not-found, validation, and infrastructure errors.
+9. Manage configuration via profiles/properties rather than hardcoding environment details.
+10. Test DTOs, services, handlers, codecs, transports, and lifecycle layer by layer.
 
-Một ứng dụng RSocket Spring Boot dễ phát triển khi cấu hình quản lý transport và codec, handler chịu trách nhiệm nhận route, service thực hiện nghiệp vụ reactive, còn DTO giữ contract dữ liệu rõ ràng. Sự phân tách này cho phép thay đổi TCP sang WebSocket, bổ sung metadata hoặc mở rộng từ request-response sang streaming mà không làm các lớp nghiệp vụ phụ thuộc vào chi tiết frame và kết nối.
+A Spring Boot RSocket application is easy to evolve when configuration manages transports and codecs, handlers receive routes, services execute reactive business logic, and DTOs maintain clear data contracts. This separation allows switching from TCP to WebSocket, adding metadata, or extending from request-response to streaming without tying business layers to frame and connection details.

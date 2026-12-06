@@ -1,24 +1,24 @@
-# Xác định cơ chế khôi phục tuyến đường khi hệ thống định tuyến gặp lỗi
+# Defining Route Recovery Mechanisms When the Routing System Fails
 
-## 1. Vì sao cần kế hoạch khôi phục routing?
+## 1. Why Do We Need a Routing Recovery Plan?
 
-Hệ thống định tuyến đưa request từ người dùng tới đúng dịch vụ và phiên bản đang phục vụ. Trong kiến trúc cloud-native, đường đi này có thể qua DNS, CDN/WAF, load balancer, API Gateway, Kubernetes Ingress/Gateway, service mesh, Service và Pod. Một thành phần trong chuỗi bị lỗi có thể khiến người dùng không truy cập được ứng dụng dù các Pod vẫn khỏe.
+The routing system delivers user requests to the right serving service and version. In cloud-native architectures, that path can traverse DNS, CDN/WAF, load balancers, API Gateways, Kubernetes Ingress/Gateway, service meshes, Services, and Pods. A failure in any link along the chain can render the application unreachable even while Pods remain healthy.
 
-**Khôi phục tuyến đường (routing recovery)** là khả năng đưa request trở lại một đường đi đã được xác minh khi route hiện tại, bộ điều khiển định tuyến hoặc dataplane gặp sự cố. Kế hoạch này phải trả lời:
+**Routing recovery** is the ability to restore requests to a verified path when the current route, routing controller, or dataplane fails. A recovery plan must answer:
 
-- Thành phần nào đang lỗi: DNS, control plane, proxy/data plane, load balancer, Gateway/Ingress, service mesh hay backend?
-- Traffic nào bị ảnh hưởng và còn đường đi dự phòng nào?
-- Có thể chuyển sang route ổn định gần nhất (last-known-good) hay cần failover sang region/cluster khác?
-- Ai có quyền thay route, cách xác minh cấu hình mới và tiêu chí dừng là gì?
-- Làm sao bảo đảm fallback vẫn giữ TLS, authentication, authorization, rate limit và các chính sách bảo mật?
+- Which component is failing: DNS, control plane, proxy/data plane, load balancer, Gateway/Ingress, service mesh, or backend?
+- Which traffic is impacted and what backup paths remain?
+- Can we revert to the last-known-good route, or must we fail over to another region/cluster?
+- Who holds authority to change routes, how is the new config verified, and what are the stop criteria?
+- How do we ensure fallbacks preserve TLS, authentication, authorization, rate limits, and security policies?
 
-Không phải mọi lỗi đều cần đổi route. Nếu backend không khỏe, chuyển traffic sang một backend khác có thể hữu ích; nếu DNS hoặc gateway control plane lỗi, thay image ứng dụng không giải quyết được nguyên nhân. Chẩn đoán đúng lớp giúp giảm thời gian khôi phục và tránh thay đổi dây chuyền.
+Not every outage calls for a route change. If a backend is unhealthy, shifting traffic to another backend can help; if DNS or the gateway control plane is broken, swapping application images will not fix the root cause. Diagnosing the exact failing layer cuts recovery time and avoids cascading changes.
 
-## 2. Hiểu các lớp trong đường đi của request
+## 2. Understanding the Layers in a Request Path
 
-Một đường đi phổ biến:
+A common path:
 
-~~~mermaid
+```mermaid
 flowchart LR
     U[Client] --> D[DNS]
     D --> E[CDN / WAF]
@@ -26,240 +26,240 @@ flowchart LR
     L --> G[Ingress / Gateway]
     G --> M[Service Mesh / Proxy]
     M --> S[Kubernetes Service]
-    S --> P[Pod Backend]
-    P --> X[Database / Queue / API phụ thuộc]
-~~~
+    S --> P[Backend Pod]
+    P --> X[Database / Queue / Downstream API]
+```
 
-Các lớp có vai trò khác nhau:
+Each layer plays a distinct role:
 
-| Lớp | Nhiệm vụ | Ví dụ lỗi |
+| Layer | Responsibility | Failure Examples |
 | --- | --- | --- |
-| DNS | Phân giải hostname thành địa chỉ/đích | NXDOMAIN, record sai, resolver không truy cập được |
-| CDN/WAF | Chấm dứt TLS, lọc request, cache và chuyển tiếp | Origin unreachable, policy sai, certificate lỗi |
-| Load balancer | Chọn backend, health check, phân phối kết nối | Listener/target lỗi, backend bị loại hết |
-| Gateway/Ingress | Áp dụng host/path/header rule, auth và routing | Route invalid, controller không reconcile |
-| Service mesh | Định tuyến east-west, retry, timeout, mTLS | Proxy lỗi, xDS/config không cập nhật, policy chặn |
-| Kubernetes Service/EndpointSlice | Chọn endpoint Pod phù hợp | Selector sai, endpoint rỗng hoặc Pod không Ready |
-| Backend | Xử lý request nghiệp vụ | Crash, saturation, lỗi database hoặc dependency |
+| DNS | Resolve hostname to address/target | `NXDOMAIN`, wrong record, unreachable resolver |
+| CDN/WAF | Terminate TLS, filter requests, cache, and forward | Origin unreachable, bad policy, broken certificate |
+| Load balancer | Pick backends, health check, distribute connections | Listener/target error, all backends marked down |
+| Gateway/Ingress | Enforce host/path/header rules, auth, and routing | Invalid route, controller stops reconciling |
+| Service mesh | East-west routing, retries, timeouts, mTLS | Proxy crash, stale xDS/config sync, blocking policy |
+| Kubernetes Service/EndpointSlice | Select matching Pod endpoints | Mismatched selector, empty endpoints, or NotReady Pods |
+| Backend | Execute business requests | Crash, saturation, database or dependency outage |
 
-### 2.1. Phân biệt control plane và data plane
+### 2.1. Distinguishing Control Plane and Data Plane
 
-**Control plane** tạo, kiểm tra, phân phối và đồng bộ cấu hình định tuyến. Ví dụ Kubernetes API server, Gateway controller, Ingress controller, service mesh control plane hoặc cloud management API.
+The **control plane** generates, validates, distributes, and syncs routing configurations—for example, Kubernetes API server, Gateway controller, Ingress controller, service mesh control plane, or cloud management APIs.
 
-**Data plane** trực tiếp nhận và chuyển tiếp request. Ví dụ Envoy proxy, ingress proxy, cloud load balancer hoặc network appliance.
+The **data plane** directly receives and forwards requests—for example, Envoy proxies, ingress proxies, cloud load balancers, or network appliances.
 
-Hai lớp có thể hỏng độc lập:
+The two planes can fail independently:
 
-- Control plane không truy cập được nhưng dataplane còn chạy cấu hình cuối cùng đã nhận. Một số implementation tiếp tục phục vụ theo last-known config; hành vi này phụ thuộc sản phẩm, thời hạn cache và tình trạng dataplane.
-- Control plane vẫn khỏe nhưng dataplane bị crash, mất kết nối mạng hoặc hết tài nguyên; cấu hình hợp lệ không giúp request đi qua proxy đã hỏng.
-- Control plane phân phối nhầm cấu hình; nhiều dataplane khỏe nhưng cùng áp dụng route sai.
+- The control plane becomes unreachable while the dataplane continues running the last received config. Some implementations keep serving last-known config; exact behavior depends on product, cache lifetimes, and dataplane health.
+- The control plane is healthy while the dataplane crashes, loses network connectivity, or exhausts resources; valid configs cannot help traffic pass through a broken proxy.
+- The control plane pushes a bad config; healthy dataplane proxies faithfully enforce a broken route.
 
-Vì vậy, kiểm tra cả khả năng điều khiển cấu hình và khả năng chuyển tiếp request thực tế. Một API trả về trạng thái healthy không chứng minh traffic path đang hoạt động.
+Therefore, inspect both configuration control and actual request forwarding. An API returning healthy status does not prove the live traffic path works.
 
-## 3. Phân loại lỗi trước khi chọn cơ chế khôi phục
+## 3. Classifying Failures Before Choosing a Recovery Mechanism
 
-### 3.1. Lỗi DNS
+### 3.1. DNS Failures
 
-Triệu chứng:
+Symptoms:
 
-- Hostname không phân giải hoặc phân giải ra địa chỉ cũ.
-- Một số client truy cập được, một số client không do cache khác nhau.
-- Health check của DNS provider chưa phản ánh đúng tình trạng origin.
+- Hostname fails to resolve or resolves to an old address.
+- Some clients connect while others fail due to differing caches.
+- DNS provider health checks do not reflect actual origin health.
 
-Hướng xử lý:
+Remediation path:
 
-- Kiểm tra authoritative record, resolver, TTL, health check và DNS provider.
-- Xác nhận endpoint thay thế có TLS certificate đúng hostname.
-- Nếu dùng DNS failover, xác định TTL và thời gian cache thực tế của resolver/client.
-- Không kỳ vọng đổi record sẽ chuyển mọi kết nối ngay lập tức; connection pool và DNS cache có thể giữ địa chỉ cũ.
+- Inspect authoritative records, resolvers, TTL, health checks, and DNS provider status.
+- Confirm the replacement endpoint has a valid TLS certificate for the hostname.
+- If using DNS failover, account for TTL and real resolver/client caching durations.
+- Never expect a record change to move all active connections instantly; connection pools and DNS caches can retain old addresses.
 
-### 3.2. Lỗi load balancer hoặc gateway
+### 3.2. Load Balancer or Gateway Failures
 
-Triệu chứng:
+Symptoms:
 
-- Listener không nhận request, target/backend bị đánh dấu unhealthy.
-- Route host/path không khớp hoặc gateway trả 404/503.
-- Controller không thể tạo/cập nhật listener, target hoặc route.
-- Chứng chỉ, TLS policy, WAF hoặc authentication policy không hợp lệ.
+- Listeners reject requests or targets/backends are marked unhealthy.
+- Host/path routes fail to match or gateways return 404/503.
+- Controllers cannot create or update listeners, targets, or routes.
+- Certificates, TLS policies, WAF rules, or authentication policies are invalid.
 
-Hướng xử lý:
+Remediation path:
 
-- Kiểm tra listener, certificate, backend health, target registration và route status.
-- Xác minh controller có reconcile được cấu hình hay không.
-- Nếu dataplane vẫn chạy, kiểm tra route cuối cùng đang được áp dụng.
-- Khôi phục route revision gần nhất đã được xác minh hoặc chuyển sang gateway dự phòng.
+- Inspect listeners, certificates, backend health, target registration, and route status.
+- Verify whether the controller can reconcile configurations.
+- If the dataplane is still running, inspect the currently active route configuration.
+- Restore the last-known-good route revision or switch to a backup gateway.
 
-### 3.3. Lỗi service mesh hoặc proxy
+### 3.3. Service Mesh or Proxy Failures
 
-Triệu chứng:
+Symptoms:
 
-- Sidecar/gateway proxy crash hoặc không nhận được cấu hình mới.
-- mTLS handshake, certificate hoặc authorization policy thất bại.
-- Retry/timeout làm tăng tải hoặc circuit breaker mở quá rộng.
-- Proxy có cấu hình khác nhau giữa các replica.
+- Sidecar/gateway proxies crash or fail to receive updated configs.
+- mTLS handshakes, certificates, or authorization policies fail.
+- Retries/timeouts amplify load or circuit breakers trip too broadly.
+- Replicas hold inconsistent proxy configurations.
 
-Hướng xử lý:
+Remediation path:
 
-- Kiểm tra trạng thái proxy, kết nối control plane, config sync và certificate.
-- Xác định lỗi ở một proxy, một zone hay toàn bộ mesh.
-- Giữ route cuối cùng còn hợp lệ nếu implementation hỗ trợ.
-- Chuyển qua gateway/route dự phòng chỉ khi đường thay thế vẫn thực thi được security policy tương đương.
+- Check proxy status, control-plane connectivity, config sync, and certificates.
+- Determine whether the failure is isolated to one proxy, one zone, or the whole mesh.
+- Retain the last valid route if the implementation supports it.
+- Fail over to a backup gateway/route only if the alternate path enforces equivalent security policies.
 
-### 3.4. Lỗi Kubernetes Service hoặc EndpointSlice
+### 3.4. Kubernetes Service or EndpointSlice Failures
 
-Triệu chứng:
+Symptoms:
 
-- Service tồn tại nhưng không có endpoint Ready.
-- Selector không khớp label Pod sau thay đổi manifest.
-- Readiness probe sai khiến mọi Pod bị loại khỏi Service.
-- EndpointSlice controller hoặc node networking có vấn đề.
+- Service exists but has zero Ready endpoints.
+- Selector mismatches Pod labels after a manifest edit.
+- Broken readiness probes remove all Pods from the Service.
+- EndpointSlice controller or node networking malfunctions.
 
-Hướng xử lý:
+Remediation path:
 
-- Kiểm tra selector, Pod labels, Ready condition và EndpointSlice.
-- Phân biệt backend không Ready với Service routing bị lỗi.
-- Nếu chỉ selector bị thay nhầm, khôi phục selector đã xác minh.
-- Không thêm Pod chưa khỏe vào endpoint chỉ để làm số endpoint tăng lên.
+- Check selectors, Pod labels, Ready conditions, and EndpointSlice.
+- Separate unready backends from broken Service routing.
+- If a selector was modified by mistake, restore the verified selector.
+- Never force unhealthy Pods into endpoints solely to raise endpoint counts.
 
-### 3.5. Lỗi backend hoặc dependency
+### 3.5. Backend or Dependency Failures
 
-Triệu chứng:
+Symptoms:
 
-- Gateway nhận request nhưng backend trả 5xx/timeout.
-- Database, queue, cache hoặc API ngoài quá tải.
-- Một phiên bản mới gây lỗi dữ liệu hoặc lỗi nghiệp vụ.
+- Gateway receives requests while backends return 5xx or timeouts.
+- Databases, queues, caches, or external APIs saturate.
+- A new version introduces data errors or business-logic bugs.
 
-Hướng xử lý:
+Remediation path:
 
-- Kiểm tra health và telemetry theo backend/version/region.
-- Chuyển traffic sang backend ổn định nếu backend đó còn capacity và tương thích dữ liệu.
-- Nếu dependency dùng chung đang lỗi, route sang một Pod khác có thể không giúp ích.
-- Không chuyển sang region khác nếu region đó vẫn phụ thuộc cùng database hoặc dependency đang lỗi.
+- Inspect health and telemetry by backend, version, and region.
+- Shift traffic to a stable backend if it has spare capacity and data compatibility.
+- If a shared dependency is down, routing to another Pod may not help.
+- Do not fail over to another region if that region still depends on the same failing database or dependency.
 
-## 4. Các kiểu phục hồi tuyến đường
+## 4. Types of Route Recovery
 
-### 4.1. Last-known-good route
+### 4.1. Last-Known-Good Route
 
-Last-known-good là cấu hình định tuyến cuối cùng đã được kiểm tra và biết là hoạt động. Khi một thay đổi route mới gây lỗi, đội vận hành khôi phục cấu hình này.
+Last-known-good is the most recent routing configuration that passed verification and is known to work. When a new route edit breaks traffic, operations restore this revision.
 
-Điều kiện:
+Requirements:
 
-- Route config có version/revision rõ ràng.
-- Có lịch sử thay đổi và người phê duyệt.
-- Có cách xác minh route đã được dataplane nhận.
-- Route cũ vẫn trỏ tới backend còn tồn tại, healthy và tương thích.
-- Security policy, certificate và dependency vẫn còn hiệu lực.
+- Route configurations have explicit versions/revisions.
+- Change history and approvers are recorded.
+- You can verify the dataplane actually received the restored route.
+- Old routes still point to existing, healthy, compatible backends.
+- Security policies, certificates, and dependencies remain valid.
 
-Last-known-good không nhất thiết là route cũ nhất; đó là route gần nhất đã vượt qua kiểm tra thực tế. Nếu backend cũ đã bị xóa hoặc credential đã bị thu hồi, quay lại cấu hình cũ có thể tạo thêm sự cố.
+Last-known-good is not necessarily the oldest route; it is the most recent revision verified in practice. If old backends were already deleted or credentials revoked, reverting to an old config can cause new failures.
 
-### 4.2. Failover sang backend hoặc zone dự phòng
+### 4.2. Failing Over to a Backup Backend or Zone
 
-Một route có thể có primary và secondary backend. Khi health check đủ điều kiện loại primary, traffic được chuyển sang secondary.
+A route can define primary and secondary backends. Once health checks legitimately disqualify primary, traffic shifts to secondary.
 
-Phải xác minh:
+Verify that:
 
-- Secondary thật sự độc lập với lỗi đang xảy ra.
-- Capacity đủ nhận tải chuyển sang.
-- Data replication và consistency phù hợp.
-- Session, cache và connection có thể được tái tạo hoặc tiếp tục.
-- Health check không quá nhạy khiến failover qua lại liên tục.
+- Secondary is genuinely isolated from the active failure.
+- Capacity is large enough to absorb the shifted load.
+- Data replication and consistency meet requirements.
+- Sessions, caches, and connections can rebuild or continue.
+- Health checks are not overly sensitive, causing flapping back and forth.
 
-Nếu cả hai backend dùng chung database đã hỏng, failover compute không khôi phục được nghiệp vụ.
+If both backends share a broken database, compute failover will not restore business functionality.
 
-### 4.3. Failover giữa region hoặc cluster
+### 4.3. Failing Over Across Regions or Clusters
 
-Multi-region failover có thể chuyển hostname hoặc load balancer target sang region khác. Đây là phương án có phạm vi ảnh hưởng lớn và cần diễn tập:
+Multi-region failover switches hostnames or load balancer targets to another region. This carries a wide blast radius and requires prior rehearsal:
 
-- Region dự phòng đã được triển khai và nhận được artifact/config đúng version.
-- DNS, certificate, WAF, route, secret và IAM đã sẵn sàng.
-- Database replication lag nằm trong RPO đã thống nhất.
-- Có quy tắc xác định region nào là writer để tránh split-brain.
-- Queue, scheduler, webhook và background worker không xử lý trùng ở hai region.
-- Có quy trình failback khi region chính phục hồi.
+- Standby region already has deployments and configs at the right version.
+- DNS, certificates, WAF, routes, secrets, and IAM are ready.
+- Database replication lag stays within agreed RPO.
+- Rules clearly designate the active writer region to prevent split-brain.
+- Queues, schedulers, webhooks, and background workers do not double-process across regions.
+- A failback plan exists for when the primary region recovers.
 
-Không thực hiện failover hai chiều tự động nếu chưa có cơ chế fencing/leader election và ownership rõ ràng. Hai region cùng nhận ghi có thể gây xung đột hoặc mất nhất quán dữ liệu.
+Never trigger automatic active-active bidirectional failover without clear fencing, leader election, and ownership. Two regions accepting writes simultaneously risk data conflicts or corruption.
 
-### 4.4. Fallback route và trang bảo trì
+### 4.4. Fallback Routes and Maintenance Pages
 
-Khi backend chính không thể phục vụ, có thể:
+When primary backends cannot serve, you can:
 
-- Trả trang bảo trì tĩnh qua CDN/object storage.
-- Chuyển một số thao tác đọc sang read-only backend nếu dữ liệu còn nhất quán.
-- Đưa request có thể xử lý sau vào durable queue.
-- Trả lỗi có cấu trúc kèm Retry-After để client retry có kiểm soát.
+- Serve a static maintenance page via CDN/object storage.
+- Route certain read operations to a read-only backend if data remains consistent.
+- Buffer deferrable requests in a durable queue.
+- Return structured errors with `Retry-After` so clients retry cleanly.
 
-Fallback cần giới hạn chức năng và nói rõ trạng thái. Không giả vờ request đã thành công nếu chưa ghi dữ liệu. Không chuyển sang một endpoint không có auth hoặc bỏ qua WAF/TLS chỉ để làm request đi qua.
+Fallbacks should degrade functionality explicitly and report status honestly. Never pretend a request succeeded if data was not persisted. Never route to an unauthenticated endpoint or bypass WAF/TLS just to push requests through.
 
-### 4.5. Fail-open và fail-closed
+### 4.5. Fail-Open vs. Fail-Closed
 
-Đây là quyết định bảo mật và nghiệp vụ, không phải lựa chọn hiệu năng đơn thuần:
+This is a security and business decision, not purely a performance trade-off:
 
-- **Fail-closed:** khi thành phần xác thực/ủy quyền hoặc policy quan trọng không sẵn sàng, từ chối request. Phù hợp với thao tác nhạy cảm như thanh toán, dữ liệu cá nhân hoặc quản trị.
-- **Fail-open:** cho phép một số request đi tiếp khi bộ phận phụ trợ lỗi. Chỉ cân nhắc cho chức năng có rủi ro thấp và đã được phê duyệt, ví dụ một số nội dung cache công khai.
+- **Fail-closed:** reject requests when authentication, authorization, or critical policies are unavailable. Appropriate for sensitive actions like payments, personal data, or administration.
+- **Fail-open:** permit certain requests when auxiliary checks fail. Consider only for low-risk, pre-approved paths such as public cached content.
 
-Không dùng fallback route để bỏ qua authentication, authorization, mTLS, kiểm tra tenant hoặc giới hạn rate. Nếu không thể áp dụng chính sách bảo mật tương đương ở route dự phòng, nên từ chối có kiểm soát.
+Never use fallback routes to bypass authentication, authorization, mTLS, tenant checks, or rate limits. If equivalent security policies cannot run on the backup path, deny requests cleanly instead.
 
-## 5. Thiết kế routing có khả năng phục hồi
+## 5. Designing Resilient Routing
 
-### 5.1. Loại bỏ điểm lỗi đơn
+### 5.1. Eliminating Single Points of Failure
 
-Tùy yêu cầu availability, cân nhắc:
+Depending on availability targets, consider:
 
-- Nhiều gateway/proxy replica và phân tán qua node/zone.
-- Load balancer hoặc ingress có health check độc lập.
-- Control plane có nhiều replica và quyền truy cập API ổn định.
-- DNS provider có cơ chế health-based failover hoặc authoritative redundancy.
-- Backend stable/secondary ở zone hoặc region khác.
-- Network path và certificate renewal không phụ thuộc một máy hoặc một người.
+- Multiple gateway/proxy replicas spread across nodes and zones.
+- Load balancers or ingresses with independent health checks.
+- Redundant control planes with reliable API access.
+- DNS providers offering health-based failover or authoritative redundancy.
+- Stable/secondary backends in separate zones or regions.
+- Network paths and certificate renewals free of single-machine or single-operator bottlenecks.
 
-Nhiều replica không tự động tạo HA nếu tất cả nằm trên cùng node, zone, subnet, control plane hoặc cùng một dependency. Kiểm tra failure domain thực tế.
+Running multiple replicas does not automatically provide HA if all replicas share the same node, zone, subnet, control plane, or dependency. Audit real failure domains.
 
-### 5.2. Health check phải phản ánh khả năng phục vụ
+### 5.2. Health Checks Must Reflect Serving Readiness
 
-Phân biệt:
+Distinguish:
 
-- **Liveness:** process có bị kẹt và cần restart không?
-- **Readiness:** backend có thể nhận request mới không?
-- **Startup:** ứng dụng đã hoàn tất khởi động chưa?
-- **Gateway/LB health check:** backend có đáp ứng được điều kiện phục vụ qua đường kiểm tra của router không?
-- **Synthetic check:** request mô phỏng đi qua toàn bộ traffic path có thành công không?
+- **Liveness:** is the process wedged and needing a restart?
+- **Readiness:** can the backend accept new requests?
+- **Startup:** has the app finished booting?
+- **Gateway/LB health check:** does the backend pass the router's serving checks?
+- **Synthetic check:** do simulated requests succeed end-to-end across the full traffic path?
 
-Health check quá đơn giản có thể đánh dấu backend healthy dù nó không kết nối được database. Health check quá rộng có thể loại toàn bộ backend khi một dependency không thiết yếu lỗi. Chọn dependency theo mức độ cần thiết cho request đang phục vụ.
+Overly simplistic checks mark backends healthy even when disconnected from databases. Overly broad checks take down every backend when a non-essential dependency blips. Select dependencies based on what serving requests actually require.
 
-Đặt ngưỡng failure threshold, interval và recovery threshold để tránh flapping. Khi backend vừa hồi phục, có thể cần warm-up và slow-start thay vì đưa toàn bộ traffic vào ngay lập tức.
+Tune failure thresholds, intervals, and recovery thresholds to avoid flapping. Newly recovered backends may need warm-up and slow-start rather than receiving 100% traffic immediately.
 
-### 5.3. Quản lý timeout, retry và circuit breaker
+### 5.3. Managing Timeouts, Retries, and Circuit Breakers
 
-Retry có thể giúp request đi qua một backend khác khi lỗi tạm thời, nhưng retry không giới hạn tạo tải nhân lên. Thiết kế:
+Retries help requests bypass transient backend failures, yet unbounded retries amplify load. Design:
 
-- Timeout từng hop và deadline tổng thể.
-- Retry chỉ với lỗi tạm thời và thao tác an toàn/idempotent.
-- Exponential backoff và jitter.
-- Giới hạn retry budget theo request hoặc dịch vụ.
-- Circuit breaker để ngừng gọi backend đang lỗi trong một khoảng thời gian.
-- Outlier detection/ejection nếu router hỗ trợ, kèm giới hạn tỷ lệ endpoint bị loại.
+- Per-hop timeouts and overall deadlines.
+- Retries restricted to transient failures and safe/idempotent operations.
+- Exponential backoff with jitter.
+- Retry budgets capped per request or per service.
+- Circuit breakers to stop calling failing backends temporarily.
+- Outlier detection/ejection where supported, capped by maximum ejection percentage.
 
-Không retry vô hạn thao tác thanh toán hoặc tạo đơn nếu chưa có idempotency key. Một request timeout có thể đã được backend xử lý thành công trước khi response bị mất.
+Never blindly retry payments or order creation without idempotency keys. A timed-out request may have succeeded on the backend before its response dropped.
 
-### 5.4. Version hóa route config và dùng last-known-good
+### 5.4. Versioning Route Configs and Using Last-Known-Good
 
-Mỗi thay đổi route nên có:
+Every route change should record:
 
-- Revision hoặc commit ID.
-- Diff giữa cấu hình trước/sau.
-- Lý do và người phê duyệt.
-- Kết quả syntax/schema validation.
-- Kết quả kiểm tra route status và dataplane sync.
-- Kết quả synthetic request sau khi áp dụng.
-- Lệnh hoặc thao tác khôi phục revision trước.
+- Revision or commit ID.
+- Diff between prior and new config.
+- Rationale and approver.
+- Syntax/schema validation results.
+- Route status and dataplane sync verification.
+- Synthetic test results post-apply.
+- Command or procedure to restore the previous revision.
 
-Ưu tiên GitOps hoặc cấu hình khai báo có version control. Khi cần rollback, khôi phục đúng commit/revision đã biết tốt và để controller reconcile. Nếu phải thao tác khẩn cấp trực tiếp trên cloud console, ghi lại thay đổi và đồng bộ trở lại nguồn khai báo sau khi ổn định để tránh controller ghi đè.
+Prefer GitOps or declarative version-controlled configs. When rolling back, revert to the verified commit/revision and let the controller reconcile. If an emergency manual edit in a cloud console is unavoidable, record it and sync back to declarative source once stable so controllers do not overwrite the fix.
 
-## 6. Khôi phục route trên Kubernetes
+## 6. Route Recovery on Kubernetes
 
-### 6.1. Kiểm tra trạng thái trước khi thay đổi
+### 6.1. Inspecting State Before Making Changes
 
-Các lệnh đọc sau giúp xác định lớp lỗi trong namespace prod:
+These read-only commands help isolate the failing layer in namespace `prod`:
 
 ~~~bash
 kubectl config current-context
@@ -273,9 +273,9 @@ kubectl -n prod describe gateway
 kubectl -n prod describe httproute
 ~~~
 
-Gateway API resource có thể thuộc namespace khác hoặc không được cài trong cluster; điều chỉnh lệnh theo API resource hiện có. Đọc status conditions như Accepted và Programmed nếu controller cung cấp, đồng thời kiểm tra log của controller và dataplane.
+Gateway API resources may reside in a different namespace or not be installed; adjust commands to available API resources. Inspect status conditions such as `Accepted` and `Programmed` when exposed by the controller, along with controller and dataplane logs.
 
-### 6.2. Kiểm tra Service và EndpointSlice
+### 6.2. Inspecting Services and EndpointSlice
 
 ~~~bash
 kubectl -n prod get service orders -o yaml
@@ -284,11 +284,11 @@ kubectl -n prod get pods -l app=orders --show-labels
 kubectl -n prod get pods -l app=orders
 ~~~
 
-Nếu Service selector là app=orders, nhưng Pod mới chỉ có label app=orders-v2, EndpointSlice có thể rỗng. Khôi phục selector hoặc label theo manifest đã xác minh. Không sửa nhãn tùy tiện khi có nhiều phiên bản cùng tồn tại; phải chắc chắn route trỏ đúng track.
+If the Service selector is `app=orders` while new Pods carry only `app=orders-v2`, EndpointSlice can end up empty. Restore selectors or labels from verified manifests. Never edit labels ad hoc when multiple versions coexist; verify routes point to the intended track.
 
-### 6.3. Ví dụ HTTPRoute trỏ về backend stable
+### 6.3. Example HTTPRoute Pointing Back to Stable
 
-Ví dụ rút gọn Gateway API route toàn bộ traffic orders tới Service stable:
+Simplified Gateway API example routing all `orders` traffic back to the stable Service:
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -312,45 +312,45 @@ spec:
           weight: 100
 ~~~
 
-Đây là trạng thái fallback minh họa; cần Gateway, Service, listener, namespace policy và controller tương ứng tồn tại. API Gateway/implementation có thể yêu cầu cấu hình bổ sung. HTTPRoute backend weight mô tả phân phối theo trọng số khi có nhiều backend; không tự bảo đảm health-aware failover cho mọi controller. Phải kiểm tra tính năng health/failover riêng của implementation.
+This illustrates a fallback state; the Gateway, Service, listener, namespace policies, and controller must exist. Specific Gateway implementations may require extra config. `HTTPRoute` backend weights express weighted splitting across backends and do not automatically provide health-aware failover in every controller. Check your implementation's health/failover features.
 
-### 6.4. Khôi phục route theo GitOps
+### 6.4. Recovering Routes via GitOps
 
-Quy trình:
+Procedure:
 
-1. Xác định commit/revision route cuối cùng đã vượt qua kiểm tra.
-2. Kiểm tra diff và xác nhận backend trong revision đó vẫn tồn tại.
-3. Khôi phục nguồn khai báo về revision đã biết tốt theo quy trình GitOps của tổ chức.
-4. Chờ controller reconcile và xác nhận status condition.
-5. Kiểm tra EndpointSlice/backend health và gửi synthetic request qua hostname production.
-6. Theo dõi error rate, latency và traffic distribution sau khi khôi phục.
+1. Identify the last route commit/revision that passed verification.
+2. Review the diff and confirm backends referenced in that revision still exist.
+3. Revert the declarative source to the last-known-good revision using your GitOps workflow.
+4. Wait for controller reconciliation and check status conditions.
+5. Check EndpointSlice/backend health and run synthetic requests against the production hostname.
+6. Monitor error rates, latency, and traffic distribution post-recovery.
 
-Không giả định lệnh rollback Deployment cũng khôi phục Gateway/Ingress. Route, workload, ConfigMap/Secret và database migration là các tài nguyên có lịch sử riêng.
+Never assume a Deployment rollback also rolls back Gateway/Ingress configs. Routes, workloads, ConfigMaps/Secrets, and database migrations each carry separate histories.
 
-### 6.5. Khi Gateway controller không hoạt động
+### 6.5. When the Gateway Controller Is Down
 
-Nếu controller lỗi nhưng dataplane vẫn phục vụ cấu hình cuối cùng, tránh thay đổi route liên tục vì controller có thể không áp dụng được. Xác minh:
+If the controller fails while the dataplane still serves the last valid config, avoid rapid route edits because the controller cannot apply them. Check:
 
-- Proxy/gateway data plane còn nhận request không?
-- Cấu hình đang chạy là revision nào?
-- Có thể khôi phục controller replica hoặc API access không?
-- Có gateway dự phòng đã được cấu hình và kiểm tra không?
+- Is the proxy/gateway data plane still accepting requests?
+- Which config revision is currently active?
+- Can controller replicas or API access be restored?
+- Is a backup gateway preconfigured and tested?
 
-Nếu dataplane cũng lỗi, chuyển sang phương án gateway/load balancer dự phòng hoặc fallback page đã được diễn tập. Không tạo route mới liên tục khi controller không reconcile được; điều đó chỉ làm tăng khoảng cách giữa desired state và actual state.
+If the dataplane also fails, switch to the rehearsed backup gateway/load balancer or fallback page. Never keep creating new route objects while the controller cannot reconcile; that only widens the gap between desired state and actual state.
 
-## 7. Khôi phục routing trên cloud
+## 7. Routing Recovery on Cloud Platforms
 
-Các nền tảng cloud có tên gọi và khả năng khác nhau, nhưng quy trình chung gồm:
+Cloud providers vary in naming and automation, yet the core workflow includes:
 
-1. Kiểm tra health của listener, target/backend pool và load balancer.
-2. Xác định route/rule/certificate revision cuối cùng hoạt động.
-3. Kiểm tra quota, IP, target registration, subnet và network policy.
-4. Chuyển sang target group/backend pool dự phòng nếu đã được cấu hình và health check đạt.
-5. Nếu lỗi DNS, kích hoạt failover record theo quy trình đã định và xác nhận TTL/cache.
-6. Gửi synthetic request từ các vùng mạng khác nhau.
-7. Theo dõi tỷ lệ lỗi, latency, backend distribution và kết nối tồn đọng.
+1. Check health of listeners, target/backend pools, and load balancers.
+2. Identify the last working route/rule/certificate revision.
+3. Check quotas, IPs, target registrations, subnets, and network policies.
+4. Switch to a preconfigured backup target group/backend pool once health checks pass.
+5. For DNS failures, trigger prepared failover records and verify TTL/caching.
+6. Send synthetic requests from multiple network regions.
+7. Watch error rates, latency, backend distribution, and lingering connections.
 
-Ví dụ với mô hình primary/secondary target group:
+Example with primary/secondary target groups:
 
 ~~~text
 Public Listener
@@ -359,221 +359,221 @@ Public Listener
     |
     +-- Secondary target group (orders-green)
 
-Khi primary không đạt health gate:
-    1. Xác minh secondary healthy và đủ capacity
-    2. Cập nhật listener rule hoặc failover policy
-    3. Xác minh request thực tế đi tới secondary
-    4. Theo dõi lỗi, latency và dữ liệu
+When primary fails health gates:
+    1. Confirm secondary is healthy and has capacity
+    2. Update listener rule or failover policy
+    3. Verify live requests reach secondary
+    4. Monitor errors, latency, and data
 ~~~
 
-Tên thao tác và khả năng tự động failover tùy nhà cung cấp. Không áp dụng lệnh của một cloud vào nền tảng khác nếu chưa xác minh semantics.
+Command syntax and automatic failover capabilities vary by provider. Never apply one cloud's commands or assumptions to another platform without verifying semantics.
 
-### 7.1. DNS failover và giới hạn thực tế
+### 7.1. DNS Failover and Practical Limits
 
-DNS failover có thể thay đổi record để trỏ tới region hoặc endpoint dự phòng. Tuy nhiên:
+DNS failover updates records to point to a backup region or endpoint. However:
 
-- Resolver và client có thể cache record lâu hơn TTL khai báo.
-- Một số client giữ connection pool và không tra DNS lại ngay.
-- DNS health check có thể kiểm tra endpoint nhưng không kiểm tra được toàn bộ giao dịch nghiệp vụ.
-- Record dự phòng phải có certificate đúng hostname và route/security policy đầy đủ.
-- Failback cần tránh đổi qua lại liên tục khi region chính chập chờn.
+- Resolvers and clients may cache records longer than declared TTLs.
+- Clients with open connection pools do not re-query DNS immediately.
+- DNS health checks may verify endpoint reachability without validating full business transactions.
+- Backup targets must carry valid host certificates and complete routing/security policies.
+- Failback must avoid flapping when the primary region is intermittent.
 
-Với dịch vụ cần chuyển nhanh, có thể cần global load balancer hoặc traffic manager có health-aware routing thay vì chỉ dựa vào DNS. Dù dùng công cụ nào, vẫn phải diễn tập thời gian chuyển thực tế từ client.
+For services needing rapid cutover, use a global load balancer or traffic manager with health-aware routing rather than DNS alone. Regardless of tool, rehearse actual client-observed cutover times.
 
-## 8. Bảo đảm dữ liệu và phiên người dùng trong lúc route recovery
+## 8. Protecting Data and User Sessions During Route Recovery
 
-### 8.1. Route switch không đồng nghĩa data rollback
+### 8.1. A Route Switch Is Not a Data Rollback
 
-Chuyển request từ backend A sang B chỉ thay đường đi. Nó không tự:
+Shifting requests from backend A to B changes only the path. It does not automatically:
 
-- Hoàn tác transaction đã commit.
-- Thu hồi message đã phát vào queue.
-- Đảo email, SMS, payment hoặc webhook đã gửi.
-- Đồng bộ session hoặc cache giữa hai region.
-- Khôi phục dữ liệu bị ghi sai.
+- Undo committed transactions.
+- Recall messages already published to queues.
+- Reverse sent emails, SMS, payments, or webhooks.
+- Sync sessions or caches across regions.
+- Repair corrupted writes.
 
-Trước khi chuyển route, xác định backend dự phòng dùng chung hay database riêng, writer ở đâu và replication lag bao nhiêu. Nếu backend mới ghi dữ liệu mà backend cũ không hiểu, route rollback có thể khiến lỗi nghiệp vụ tiếp tục.
+Before switching routes, verify whether the backup backend shares the database or uses its own, where the writer lives, and current replication lag. If the new backend wrote data the old backend cannot parse, rolling back routes can perpetuate business errors.
 
-### 8.2. Session và kết nối dài
+### 8.2. Sessions and Long-Lived Connections
 
-Các request có thể giữ trạng thái qua nhiều lần gọi:
+Requests can hold state across calls:
 
-- Cookie/session lưu ở memory của một backend.
-- WebSocket hoặc gRPC stream tồn tại lâu.
-- HTTP keep-alive giữ connection tới target cũ.
-- Upload/download dài chưa hoàn tất.
-- Client giữ DNS cache hoặc IP cũ.
+- In-memory cookies/sessions on a single backend.
+- Long-lived WebSockets or gRPC streams.
+- HTTP keep-alive connections pinned to old targets.
+- Unfinished long uploads/downloads.
+- Clients holding stale DNS caches or old IPs.
 
-Khi route switch:
+During a route switch:
 
-- Dùng shared session store hoặc token stateless nếu kiến trúc cho phép.
-- Thiết kế connection draining và graceful shutdown.
-- Có thời gian overlap đủ để request đang mở kết thúc.
-- Chọn thời gian stickiness phù hợp; tránh giữ user ở backend lỗi quá lâu.
-- Kiểm tra WebSocket reconnect và retry behavior.
+- Use shared session stores or stateless tokens where architecture allows.
+- Implement connection draining and graceful shutdown.
+- Leave sufficient overlap for active requests to complete.
+- Size stickiness carefully; avoid trapping users on broken backends too long.
+- Verify WebSocket reconnect and retry behaviors.
 
-Không cắt kết nối đang xử lý giao dịch không idempotent nếu chưa có cách xác định kết quả. Client có thể retry sau timeout và tạo giao dịch trùng.
+Never sever connections mid-flight during non-idempotent transactions unless outcomes can be reconciled. Clients may retry after timeouts and trigger duplicate transactions.
 
-### 8.3. Tương thích schema và dữ liệu
+### 8.3. Schema and Data Compatibility
 
-Nếu route recovery chuyển từ v2 về v1, cần bảo đảm v1 hiểu schema và giá trị dữ liệu hiện tại. Mô hình Expand–Migrate–Contract giúp giữ khả năng tương thích:
+When route recovery moves from `v2` back to `v1`, ensure `v1` understands current schemas and data values. The Expand–Migrate–Contract pattern maintains compatibility:
 
-- Expand schema trước khi triển khai phiên bản mới.
-- Migrate dữ liệu có kiểm soát và kiểm tra invariant.
-- Chỉ Contract sau khi không còn backend/consumer cũ và hết cửa sổ rollback.
+- Expand schema before deploying the new version.
+- Migrate data under control while verifying invariants.
+- Contract only after old backends/consumers are gone and the rollback window closes.
 
-Nếu dữ liệu đã thay đổi không tương thích, cân nhắc roll forward, chuyển đổi dữ liệu hoặc phục hồi có đánh giá RPO. Đừng thực hiện route rollback chỉ vì một dashboard báo lỗi mà chưa xem xét trạng thái dữ liệu.
+If incompatible data changes already occurred, consider rolling forward, transforming data, or restoring with RPO assessment. Never execute a route rollback purely from a dashboard alert without evaluating data state.
 
-## 9. Observability và tiêu chí xác nhận khôi phục
+## 9. Observability and Recovery Verification Criteria
 
-### 9.1. Tín hiệu cần theo dõi
+### 9.1. Signals to Monitor
 
-| Nhóm | Metric/log/event | Mục đích |
+| Category | Metrics / Logs / Events | Purpose |
 | --- | --- | --- |
-| Availability | Request success, 5xx, timeout, synthetic check | Xác nhận người dùng truy cập lại được |
-| Routing | Route revision, backend distribution, target health, controller sync | Xác nhận cấu hình được áp dụng đúng |
-| Latency | p50/p95/p99, connect time, TLS handshake | Phát hiện đường đi mới chậm hơn |
-| Capacity | RPS, concurrency, CPU/memory, connection pool | Xác nhận backend dự phòng chịu được tải |
-| Dependency | DB, queue, cache, API ngoài, DNS | Phân biệt lỗi routing với lỗi phụ thuộc |
-| Security | TLS errors, auth failures, denied policy, WAF events | Bảo đảm fallback không làm suy yếu bảo mật |
-| Data/business | Duplicate, failed transaction, invalid state, reconciliation | Xác nhận route recovery không gây sai dữ liệu |
+| Availability | Request success, 5xx, timeouts, synthetic checks | Confirm user access is restored |
+| Routing | Route revision, backend distribution, target health, controller sync | Confirm configs applied accurately |
+| Latency | p50/p95/p99, connect time, TLS handshake | Detect slower alternate paths |
+| Capacity | RPS, concurrency, CPU/memory, connection pools | Confirm backup backends handle load |
+| Dependency | DB, queues, caches, external APIs, DNS | Separate routing failures from dependency outages |
+| Security | TLS errors, auth failures, denied policies, WAF events | Ensure fallbacks do not weaken security |
+| Data/business | Duplicates, failed transactions, invalid states, reconciliation | Confirm recovery introduced no data corruption |
 
-### 9.2. Synthetic test phải đi qua đường thực
+### 9.2. Synthetic Tests Must Traverse the Real Path
 
-Health endpoint nội bộ chỉ kiểm tra backend. Để xác minh routing, synthetic test cần đi qua đúng hostname/listener/gateway mà client sử dụng, từ các vùng mạng phù hợp.
+Internal health endpoints check only backends. To verify routing, synthetic checks must hit the exact public hostname, listener, and gateway clients use, from appropriate network locations.
 
-Nên kiểm tra:
+Verify:
 
-- DNS phân giải đúng endpoint dự kiến.
-- TLS certificate và hostname hợp lệ.
-- Authentication/authorization vẫn hoạt động.
-- Request tới đúng backend/release ID.
-- Một thao tác đọc an toàn thành công.
-- Một thao tác ghi synthetic được kiểm soát nếu cần xác minh write path.
-- Không có redirect loop, 404/503 hoặc retry storm.
+- DNS resolves to the intended endpoint.
+- TLS certificate and hostname validate cleanly.
+- Authentication/authorization still function.
+- Requests reach the expected backend/release ID.
+- A safe read operation succeeds.
+- A controlled synthetic write succeeds if the write path needs verification.
+- Zero redirect loops, 404/503 spikes, or retry storms occur.
 
-### 9.3. Điều kiện kết thúc incident
+### 9.3. Incident Closure Criteria
 
-Chỉ tuyên bố routing đã khôi phục khi:
+Declare routing recovered only when:
 
-- Route revision đúng đã được dataplane áp dụng.
-- Synthetic request qua public path thành công từ các vùng cần thiết.
-- Error rate và latency trở về trong SLO trong một cửa sổ ổn định.
-- Backend distribution đúng mục tiêu và không còn endpoint unhealthy bất thường.
-- Authentication, TLS, WAF và policy không bị bỏ qua.
-- Database, queue và business KPI không cho thấy side effect hoặc dữ liệu sai.
-- Có kế hoạch xử lý cấu hình tạm và đồng bộ lại GitOps/cloud desired state.
+- The right route revision is applied across the dataplane.
+- Synthetic requests over the public path pass from required regions.
+- Error rates and latencies return within SLO over a sustained stability window.
+- Backend distribution matches targets with no abnormal unhealthy endpoints.
+- Authentication, TLS, WAF, and policies remain fully enforced.
+- Databases, queues, and business KPIs show no side effects or data corruption.
+- A follow-up plan exists to reconcile temporary overrides back into GitOps/cloud desired state.
 
-## 10. Runbook xử lý sự cố routing
+## 10. Routing Incident Response Runbook
 
-### Bước 1 – Xác nhận phạm vi ảnh hưởng
+### Step 1 – Confirm Impact Scope
 
-1. Ghi thời điểm bắt đầu, hostname, route, region, client và loại request bị lỗi.
-2. Kiểm tra synthetic monitoring và dashboard theo từng lớp.
-3. Xác định lỗi toàn hệ thống hay chỉ một zone/backend/route.
-4. Đóng băng các thay đổi route không liên quan trong lúc điều tra.
+1. Record start time, affected hostnames, routes, regions, clients, and failing request types.
+2. Check synthetic monitors and per-layer dashboards.
+3. Determine whether the outage is global or isolated to one zone, backend, or route.
+4. Freeze unrelated route changes during investigation.
 
-### Bước 2 – Khoanh vùng lớp lỗi
+### Step 2 – Isolate the Failing Layer
 
-1. DNS có phân giải đúng không?
-2. CDN/WAF/LB có nhận request và chọn target không?
-3. Gateway/Ingress/mesh controller có reconcile và dataplane có sync không?
-4. Service có endpoint Ready không?
-5. Backend và dependency có hoạt động không?
+1. Does DNS resolve properly?
+2. Do CDN/WAF/LBs receive requests and pick targets?
+3. Are Gateway/Ingress/mesh controllers reconciling and dataplanes synced?
+4. Does the Service have Ready endpoints?
+5. Are backends and dependencies healthy?
 
-Không chuyển route trước khi xác định backend đích có thể phục vụ và có đủ capacity.
+Never shift routes before verifying the destination backend can serve and holds enough capacity.
 
-### Bước 3 – Chọn phương án phục hồi
+### Step 3 – Choose Recovery Action
 
-| Nguyên nhân | Hành động ưu tiên |
+| Root Cause | Primary Action |
 | --- | --- |
-| Route config mới sai | Khôi phục last-known-good revision |
-| Gateway controller lỗi, dataplane còn chạy | Giữ config đang hoạt động, phục hồi controller và kiểm tra sync |
-| Gateway/data plane lỗi | Chuyển sang gateway/LB dự phòng đã diễn tập |
-| Backend chính lỗi | Failover sang backend stable/secondary đã xác minh |
-| DNS lỗi | Khôi phục record hoặc kích hoạt DNS failover đã chuẩn bị |
-| Dependency dùng chung lỗi | Giảm tải, fallback chức năng hoặc trả lỗi có kiểm soát; không đổi backend mù quáng |
-| Region lỗi | Failover theo runbook multi-region, kiểm tra writer/fencing và replication lag |
+| Bad new route config | Restore last-known-good revision |
+| Gateway controller down, dataplane running | Preserve active config, restore controller, verify sync |
+| Gateway/data plane failing | Switch to rehearsed backup gateway/LB |
+| Primary backend failing | Fail over to verified stable/secondary backend |
+| DNS broken | Restore record or trigger prepared DNS failover |
+| Shared dependency down | Shed load, degrade gracefully, or return controlled errors; do not blindly swap backends |
+| Region outage | Run multi-region failover runbook; check writer/fencing and replication lag |
 
-### Bước 4 – Áp dụng và xác minh
+### Step 4 – Apply and Verify
 
-1. Ghi lại route revision hiện tại và bằng chứng trước khi thay đổi.
-2. Dùng identity được phép và thao tác đã phê duyệt.
-3. Chờ controller/dataplane nhận cấu hình.
-4. Kiểm tra target health, EndpointSlice, route status và certificate.
-5. Gửi synthetic request qua public path.
-6. Theo dõi metric, log, trace và business KPI sau thay đổi.
+1. Record the current route revision and pre-change evidence.
+2. Use an authorized identity and approved procedure.
+3. Wait for controller/dataplane convergence.
+4. Check target health, EndpointSlice, route status, and certificates.
+5. Run synthetic requests over the public path.
+6. Watch metrics, logs, traces, and business KPIs post-change.
 
-### Bước 5 – Ổn định và kết thúc
+### Step 5 – Stabilize and Close
 
-1. Xác nhận SLO ổn định đủ lâu.
-2. Kiểm tra dữ liệu, queue, transaction và session.
-3. Đồng bộ route tạm vào desired state hoặc hoàn nguyên thay đổi khẩn cấp theo kế hoạch.
-4. Ghi timeline, nguyên nhân gốc, thời gian phát hiện/khôi phục và tác động.
-5. Bổ sung kiểm thử failover, alert hoặc guardrail còn thiếu.
+1. Confirm SLOs hold steady long enough.
+2. Audit data, queues, transactions, and sessions.
+3. Sync temporary overrides into desired state or cleanly revert emergency changes.
+4. Document timeline, root cause, detection/recovery times, and impact.
+5. Add missing failover tests, alerts, or guardrails.
 
-## 11. Bài thực hành: khôi phục route cho dịch vụ orders
+## 11. Practice Scenario: Route Recovery for the Orders Service
 
-**Bối cảnh:** dịch vụ orders chạy trên Kubernetes, public traffic đi qua Gateway API và Service orders-stable. Nhóm vừa thay route để trỏ tới orders-canary nhưng Gateway controller không cập nhật được cấu hình; một số request nhận 503. Stable backend vẫn Ready.
+**Context:** the `orders` service runs on Kubernetes with public traffic flowing through Gateway API and `orders-stable`. The team just updated the route to point to `orders-canary`, but the Gateway controller failed to apply the update; some requests return 503. The stable backend remains Ready.
 
-### Phần A – Chẩn đoán
+### Part A – Diagnosis
 
-1. Kiểm tra DNS và TLS của hostname production.
-2. Đọc Gateway/HTTPRoute status conditions và log controller.
-3. Kiểm tra Service và EndpointSlice của stable/canary.
-4. Xác minh dataplane đang áp dụng route revision nào.
-5. Xác nhận stable backend healthy, đủ capacity và có thể truy cập.
+1. Verify DNS and TLS for the production hostname.
+2. Inspect Gateway/`HTTPRoute` status conditions and controller logs.
+3. Inspect Services and EndpointSlice for stable and canary.
+4. Verify which route revision the dataplane is actively running.
+5. Confirm the stable backend is healthy, sufficiently provisioned, and reachable.
 
-### Phần B – Khôi phục
+### Part B – Recovery
 
-1. Đối chiếu route hiện tại với last-known-good revision.
-2. Khôi phục HTTPRoute về backend stable theo nguồn khai báo được quản lý.
-3. Chờ controller reconcile hoặc xác nhận dataplane nhận cấu hình.
-4. Kiểm tra route status, EndpointSlice và backend health.
-5. Gửi synthetic request qua hostname production từ ít nhất hai vùng mạng.
+1. Diff the current route against the last-known-good revision.
+2. Revert `HTTPRoute` to the stable backend via the managed declarative source.
+3. Wait for controller reconciliation or confirm the dataplane receives the config.
+4. Inspect route status, EndpointSlice, and backend health.
+5. Send synthetic requests to the production hostname from at least two network locations.
 
-### Phần C – Kiểm tra tác động
+### Part C – Impact Verification
 
-1. So sánh 5xx, timeout và p95/p99 trước/sau route recovery.
-2. Kiểm tra request đã vào canary có ghi dữ liệu hay phát message không.
-3. Đối soát duplicate order/payment và queue backlog.
-4. Xác nhận auth, TLS, WAF và rate limit vẫn được thực thi.
+1. Compare 5xx rates, timeouts, and p95/p99 before and after recovery.
+2. Check whether any requests that reached canary wrote data or published messages.
+3. Reconcile duplicate orders/payments and queue backlogs.
+4. Confirm auth, TLS, WAF, and rate limits remained active throughout.
 
-### Phần D – Diễn tập tình huống khác
+### Part D – Additional Failure Drills
 
-1. Giả lập stable backend unhealthy nhưng Gateway vẫn khỏe.
-2. Giả lập DNS record trỏ sai hoặc resolver cache giữ IP cũ.
-3. Giả lập Gateway controller mất kết nối API nhưng dataplane vẫn phục vụ.
-4. Giả lập mất một zone và đánh giá capacity của zone dự phòng.
-5. Ghi thời gian phát hiện, thời gian route switch, thời gian client phục hồi và giới hạn dữ liệu.
+1. Simulate an unhealthy stable backend while the Gateway stays healthy.
+2. Simulate a misconfigured DNS record or resolver cache retaining an old IP.
+3. Simulate the Gateway controller losing API connectivity while the dataplane keeps serving.
+4. Simulate losing one zone and evaluate backup zone capacity.
+5. Measure time to detect, route switch time, client recovery time, and data exposure bounds.
 
-**Tiêu chí hoàn thành:** người học phân biệt được lỗi control plane/data plane/backend/DNS; chọn đúng fallback hoặc failover; khôi phục route có version; chứng minh request thực qua đường production hoạt động; và xác nhận bảo mật, dữ liệu, session vẫn an toàn.
+**Completion criteria:** learners distinguish control-plane, data-plane, backend, and DNS failures; choose appropriate fallbacks or failovers; restore versioned routes; prove live requests work over the production path; and confirm security, data, and sessions remain intact.
 
-## 12. Checklist thiết kế và kiểm thử routing recovery
+## 12. Routing Recovery Design and Testing Checklist
 
-### Thiết kế
+### Design
 
-- [ ] Sơ đồ traffic path và failure domain đã được ghi nhận.
-- [ ] Control plane và data plane có health check/alert riêng.
-- [ ] Có route revision và last-known-good đã xác minh.
-- [ ] Backend/zone/region dự phòng có capacity và dependency phù hợp.
-- [ ] DNS TTL, cache, connection draining và session behavior đã được đánh giá.
-- [ ] Fallback không bỏ qua TLS, authentication, authorization, WAF hoặc rate limit.
+- [ ] Traffic path diagram and failure domains are documented.
+- [ ] Control plane and data plane have independent health checks and alerts.
+- [ ] Versioned route revisions and verified last-known-good configs exist.
+- [ ] Backup backends/zones/regions have adequate capacity and compatible dependencies.
+- [ ] DNS TTLs, caches, connection draining, and session behaviors are accounted for.
+- [ ] Fallbacks never skip TLS, authentication, authorization, WAF, or rate limits.
 
-### Vận hành
+### Operations
 
-- [ ] Runbook xác định người quyết định, quyền thực thi và điều kiện rollback.
-- [ ] Có synthetic test qua public traffic path.
-- [ ] Retry, timeout, circuit breaker và health threshold có giới hạn hợp lý.
-- [ ] Multi-region có writer ownership, fencing, RPO/RTO và failback plan.
-- [ ] Route change được version hóa và đồng bộ với GitOps/cloud desired state.
+- [ ] Runbooks define decision owners, execution permissions, and rollback triggers.
+- [ ] Synthetic tests run over the public traffic path.
+- [ ] Retries, timeouts, circuit breakers, and health thresholds have safe bounds.
+- [ ] Multi-region setups define writer ownership, fencing, RPO/RTO, and failback plans.
+- [ ] Route changes are versioned and synced with GitOps/cloud desired state.
 
-### Diễn tập
+### Drills
 
-- [ ] Đã thử route config sai và khôi phục last-known-good.
-- [ ] Đã thử control plane unavailable và data plane unavailable.
-- [ ] Đã thử backend failover, DNS failover và zone/region failover phù hợp.
-- [ ] Đã kiểm tra dữ liệu, queue, session và side effect sau route switch.
-- [ ] Đã đo thời gian phát hiện, chuyển route và phục hồi từ client.
+- [ ] Tested bad route configs and restoring last-known-good.
+- [ ] Tested control-plane unavailability and data-plane unavailability.
+- [ ] Tested backend failover, DNS failover, and zone/region failover as applicable.
+- [ ] Verified data, queues, sessions, and side effects after route switches.
+- [ ] Measured detection time, route switch time, and client-observed recovery time.
 
-**Ghi nhớ:** khôi phục routing không chỉ là đổi một backend URL. Cần xác định đúng lớp lỗi, chọn đường dự phòng độc lập với sự cố, khôi phục cấu hình đã biết tốt và xác minh request thực tế qua toàn bộ traffic path. Fallback phải giữ nguyên bảo mật, tương thích dữ liệu và khả năng quan sát; nếu không có đường đi an toàn, trả lỗi có kiểm soát tốt hơn chuyển traffic sang một đích chưa được xác minh.
+**Key takeaways:** routing recovery is more than swapping a backend URL. Isolate the right failing layer, select a backup path independent of the outage, restore a last-known-good configuration, and verify real requests end-to-end across the traffic path. Fallbacks must preserve security, data compatibility, and observability; when no safe path exists, returning controlled errors is better than sending traffic to an unverified destination.

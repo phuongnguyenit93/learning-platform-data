@@ -1,8 +1,8 @@
-# Nhận diện rủi ro tạo nhầm thư mục host hoặc ghi dữ liệu ngoài ý muốn
+# Identifying Risks of Auto-Creating Wrong Host Directories or Unintended Data Writes
 
-## 1. Một lỗi đường dẫn có thể thay đổi filesystem của máy chủ
+## 1. A path typo can alter the host machine's filesystem
 
-Giả sử ứng dụng cần đọc file cấu hình `./config/app.conf` từ máy host. Bạn khai báo Docker Compose như sau:
+Suppose an application needs to read configuration file `./config/app.conf` from the host machine. You declare Docker Compose as follows:
 
 ```yaml
 services:
@@ -12,47 +12,47 @@ services:
       - ./config/app.confg:/etc/app/app.conf
 ```
 
-Ở đây `app.confg` là lỗi gõ nhầm của `app.conf`. Với **bind mount dạng ngắn**, Docker Compose giữ hành vi tương thích cũ: nếu đường dẫn nguồn trên host chưa tồn tại, công cụ có thể **tự tạo một thư mục** tại chính đường dẫn đó. Kết quả là host xuất hiện một **directory tên `app.confg`**, dù người vận hành muốn mount một file. Khi Docker cố gắng gắn directory ấy lên đường dẫn file trong container, nó có thể báo lỗi *not a directory / are you trying to mount a directory onto a file?*.
+Here `app.confg` is a typo for `app.conf`. With **short-syntax bind mounts**, Docker Compose keeps legacy compatibility: if the source path on the host does not exist yet, the tool may **automatically create a directory** at that exact path. As a result, a **directory named `app.confg`** appears on the host even though the operator meant to mount a file. When Docker tries to mount that directory onto a file path inside the container, it can fail with *not a directory / are you trying to mount a directory onto a file?*.
 
-Thậm chí nếu container vẫn khởi động ở một trường hợp khác, bind mount mặc định thường cho phép **ghi hai chiều**. Tiến trình trong container có thể tạo, sửa hoặc xóa file trong phần thư mục host đã được chia sẻ. Một câu lệnh nhầm, quyền tiến trình quá rộng hoặc path sai có thể khiến dữ liệu ngoài ý muốn được ghi **trên máy chủ thật**.
+Even when the container does start in other scenarios, bind mounts by default allow **two-way read-write access**. Processes inside the container can create, edit, or delete files anywhere inside the shared host directory. One mistyped command, overly broad process privileges, or wrong path can cause unintended data writes **on the real host machine**.
 
-Bài **“Nhận diện rủi ro tạo nhầm thư mục host hoặc ghi dữ liệu ngoài ý muốn”** thuộc chương **Bind mount và tmpfs** của module **DEVOPS_DOCKER_COMPOSE**. Bài tập trung vào cách nhận diện và phòng tránh hai nhóm sự cố:
+The lesson **"Identifying Risks of Auto-Creating Wrong Host Directories or Unintended Data Writes"** belongs to the **Bind mounts and tmpfs** chapter of the **DEVOPS_DOCKER_COMPOSE** module. It focuses on identifying and preventing two categories of incidents:
 
-1. **Sai nguồn mount:** gõ sai path, file chưa tồn tại, relative path trỏ nhầm thư mục, tự tạo thư mục host, mount file như directory hoặc che file đã có trong image.
-2. **Sai phạm vi ghi:** mount đọc-ghi khi chỉ cần đọc, chia sẻ quá nhiều thư mục host, tiến trình container ghi nhầm file, nhầm vùng lưu tạm với dữ liệu bền vững.
+1. **Wrong mount source:** path typos, missing files, relative paths pointing to the wrong folder, auto-creating host directories, mounting a file as a directory, or obscuring existing image files.
+2. **Wrong write scope:** read-write mounts when read-only suffices, sharing too many host directories, container processes writing unintended files, or confusing temporary storage with persistent data.
 
-Sau bài này, bạn sẽ biết chọn bind mount hay tmpfs, khai báo `bind.create_host_path: false` khi thích hợp, dùng `read_only: true`, kiểm tra đường dẫn nguồn thật và giới hạn dữ liệu ghi ra host. Kiến thức áp dụng cho stack phát triển, kiểm thử tích hợp có thể tái tạo và triển khai một máy chủ có service, network, volume, healthcheck và secrets.
+After this lesson, you will know when to choose bind mounts vs. tmpfs, declare `bind.create_host_path: false` when appropriate, use `read_only: true`, verify actual source paths, and restrict host writes. This applies to reproducible dev stacks, integration testing, and single-host deployments with services, networks, volumes, healthchecks, and secrets.
 
-> **Phạm vi an toàn:** Mọi ví dụ ghi/xóa file chỉ thực hiện trong **thư mục lab mới, có thể bỏ**. Không thử với `/etc`, `/var/lib`, thư mục người dùng thật, Docker socket hay dữ liệu production.
+> **Safety scope:** Execute all file write/delete examples strictly inside a **fresh, disposable lab directory**. Never test against `/etc`, `/var/lib`, real user directories, the Docker socket, or production data.
 
-## 2. Phân biệt bind mount, named volume và tmpfs
+## 2. Distinguishing bind mounts, named volumes, and tmpfs
 
-Ba loại mount cùng đưa một filesystem vào đường dẫn của container, nhưng nguồn và vòng đời khác nhau.
+All three mount types attach a filesystem at a container path, yet their sources and lifecycles differ.
 
-| Tiêu chí | Bind mount | Named volume | Tmpfs mount |
+| Criterion | Bind mount | Named volume | Tmpfs mount |
 | --- | --- | --- | --- |
-| Nguồn | File/thư mục cụ thể của **Docker host** | Vùng lưu trữ do Docker Engine/volume driver quản lý | Filesystem tạm, thường dựa trên bộ nhớ ở host |
-| Cú pháp ví dụ | `./host-config:/app/config` | `app_data:/var/lib/app` | `type: tmpfs`, `target: /run/app` |
-| Ghi từ container có thể xuất hiện trên host path đã chọn? | **Có**, nếu mount RW và quyền filesystem cho phép | Ghi vào Docker volume, không phải thư mục project thông thường | Không tạo dữ liệu bền vững ở source path host |
-| Sống qua việc tạo lại container? | Có nếu file host vẫn còn | Có nếu volume không bị xóa | **Không**; mount mới bắt đầu với nội dung tạm mới |
-| Có nguy cơ host path typo tự tạo directory? | **Có** ở cú pháp ngắn và một số cấu hình cho phép tạo | Không theo cách bind path của project | Không có source path host để tự tạo |
-| Mount che file cùng đường dẫn trong image? | Có | Có; volume rỗng có thể được populate tùy cấu hình | Có |
-| Dùng khi nào? | Chia sẻ source dev, file cấu hình host, folder trao đổi có chủ đích | Database/state/upload bền vững | Cache, scratch, dữ liệu trung gian không cần lưu |
-| Bảo vệ dữ liệu | Xác nhận path, `read_only`, quyền host, giới hạn mount | Backup, permission, migration, vòng đời volume | Giới hạn kích thước, chấp nhận mất dữ liệu, bảo vệ nội dung nhạy cảm |
+| Source | Specific file/directory on the **Docker host** | Storage area managed by Docker Engine/volume driver | Temporary filesystem, typically memory-backed on the host |
+| Example syntax | `./host-config:/app/config` | `app_data:/var/lib/app` | `type: tmpfs`, `target: /run/app` |
+| Can container writes appear on the chosen host path? | **Yes**, if mounted RW and filesystem permissions allow | Writes to Docker volume, not a normal project directory | Creates no persistent data at a host source path |
+| Survives container recreation? | Yes if host files remain | Yes if volume is not deleted | **No**; new mount starts with fresh temporary contents |
+| Risk of host path typo auto-creating a directory? | **Yes** in short syntax and configs allowing creation | No via project bind path mechanics | No host source path to auto-create |
+| Obscures files at the same path in the image? | Yes | Yes; empty volumes may populate depending on config | Yes |
+| When to use? | Sharing dev source, host config files, intentional exchange folders | Persistent databases/state/uploads | Caches, scratch space, intermediate data not needing retention |
+| Data protection | Verify paths, `read_only`, host permissions, mount scope | Backups, permissions, migrations, volume lifecycle | Size limits, accept data loss, protect sensitive contents |
 
-**Không nên chọn mount chỉ dựa vào cú pháp ngắn nhất.** Hãy hỏi:
+**Never choose a mount solely for the shortest syntax.** Ask:
 
-- Dữ liệu này **có cần tồn tại** sau khi container dừng hoặc được tạo lại không?
-- Container chỉ **đọc** hay phải **ghi**?
-- Nguồn file/thư mục có thật trên **Docker host đang chạy Engine** không?
-- Nếu gõ nhầm nguồn, tôi muốn Compose **thất bại rõ ràng** hay tự tạo directory?
-- Nếu application chạy với quyền cao, những file nào trên host có thể bị ảnh hưởng?
+- Must this data **persist** after the container stops or is recreated?
+- Should the container only **read**, or must it **write**?
+- Does the source file/directory actually exist on the **Docker host running the Engine**?
+- If I mistype the source, do I want Compose to **fail explicitly** or auto-create a directory?
+- If the app runs with elevated privileges, which host files could be affected?
 
-Trong bài này, **named volume** là lựa chọn đối chiếu về dữ liệu bền vững; trọng tâm thực hành là bind mount và tmpfs.
+In this lesson, **named volumes** serve as the reference point for persistent data; hands-on practice centers on bind mounts and tmpfs.
 
-## 3. Vì sao bind mount có thể tự tạo thư mục host?
+## 3. Why can bind mounts auto-create host directories?
 
-### 3.1. Dạng ngắn `HOST_PATH:CONTAINER_PATH[:MODE]`
+### 3.1. Short syntax `HOST_PATH:CONTAINER_PATH[:MODE]`
 
 ```yaml
 services:
@@ -62,18 +62,18 @@ services:
       - ./config/app.conf:/app/config/app.conf:ro
 ```
 
-Với dạng ngắn, Compose duy trì hành vi tương thích: nếu `./config/app.conf` chưa tồn tại ở phía Docker host, Compose/Docker có thể **tạo đường dẫn nguồn thành một thư mục**. Hậu quả:
+With short syntax, Compose maintains legacy compatibility: if `./config/app.conf` does not exist on the Docker host yet, Compose/Docker may **create that source path as a directory**. Consequences:
 
-- Host xuất hiện thư mục `config/app.conf/` ngoài dự kiến.
-- Docker có thể không mount được directory ấy vào **file** `/app/config/app.conf` trong image.
-- Nếu target trong container không có sẵn dưới dạng file, container có thể nhận một directory thay cho file cấu hình ứng dụng cần đọc.
-- Đổi tên trong YAML về đúng `app.conf` **không tự xóa** directory nhầm đã tạo trên host.
+- An unexpected `config/app.conf/` directory appears on the host.
+- Docker may fail to mount that directory onto the **file** `/app/config/app.conf` inside the image.
+- If the container target does not already exist as a file, the container may receive a directory where the app expects to read a config file.
+- Fixing the YAML typo back to `app.conf` **does not delete** the mistaken directory already created on the host.
 
-Phần `:ro` chỉ làm mount **read-only từ phía container**; nó **không ngăn hành vi tạo source directory trước khi mount**. Đây là hai quyết định hoàn toàn khác nhau.
+The `:ro` flag only makes the mount **read-only from the container side**; it **does not stop source directory auto-creation before mounting**. Those are two completely separate behaviors.
 
-### 3.2. Dạng dài và `bind.create_host_path: false`
+### 3.2. Long syntax and `bind.create_host_path: false`
 
-Khi muốn **thiếu file host thì phải báo lỗi**, dùng cú pháp dài:
+When a **missing host file must trigger an error**, use long syntax:
 
 ```yaml
 services:
@@ -88,28 +88,28 @@ services:
           create_host_path: false
 ```
 
-Các trường cần hiểu:
+Fields to understand:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `type: bind` | Dùng file/thư mục của host làm nguồn |
-| `source: ./config/app.conf` | Đường dẫn host cần tồn tại và đúng loại |
-| `target: /app/config/app.conf` | Đường dẫn mount trong container |
-| `read_only: true` | Không cho container ghi thông qua mount theo cách thông thường |
-| `bind.create_host_path: false` | **Không tự tạo** host source nếu source chưa có |
+| `type: bind` | Uses a host file/directory as source |
+| `source: ./config/app.conf` | Host path that must exist and match type |
+| `target: /app/config/app.conf` | Mount path inside the container |
+| `read_only: true` | Blocks normal container writes through the mount |
+| `bind.create_host_path: false` | **Do not auto-create** the host source if missing |
 
-Nếu source thiếu, thao tác tạo container sẽ thất bại thay vì ngầm sinh thư mục sai. Đây là kiểu **fail fast** phù hợp với file cấu hình bắt buộc, khóa/certificate, hoặc các mount cần bảo vệ cấu trúc host.
+If the source is missing, container creation fails instead of silently generating a wrong directory. This **fail-fast** pattern fits mandatory config files, keys/certificates, or mounts where host structure must be protected.
 
-**Không nhầm hai tùy chọn:** `create_host_path: false` ngăn **tạo source host**, còn `read_only: true` ngăn **ghi vào source qua mount**. Một cấu hình cần cả hai khi ứng dụng chỉ đọc file có sẵn.
+**Do not confuse the two options:** `create_host_path: false` prevents **creating the host source**, while `read_only: true` prevents **writing to the source through the mount**. Configurations need both when an app only reads pre-existing files.
 
-### 3.3. Khi nào cần tạo thư mục host có chủ đích?
+### 3.3. When should a host directory be created intentionally?
 
-Có những bài toán cần thư mục host để trao đổi kết quả, ví dụ export báo cáo kiểm thử sang `./artifacts`. Khi đó hãy **tạo thư mục trước bằng thao tác có kiểm soát**, kiểm tra đúng vị trí, rồi dùng bind mount dạng dài:
+Some workflows need a host directory to exchange outputs, such as exporting test reports to `./artifacts`. Create the directory **beforehand via a controlled operation**, verify its location, and then use long-syntax bind mount:
 
 ```yaml
 services:
   reporter:
-    image: example/reporter:1.0   # image minh họa
+    image: example/reporter:1.0   # illustrative image
     volumes:
       - type: bind
         source: ./artifacts
@@ -118,42 +118,42 @@ services:
           create_host_path: false
 ```
 
-Cấu hình này vẫn cho phép container ghi vào `./artifacts` theo mặc định. Sự khác biệt là người vận hành đã **chủ động tạo và kiểm tra** nguồn, thay vì dựa vào hành vi tự tạo directory khi tên bị sai.
+This still allows the container to write to `./artifacts` by default. The difference is that the operator **explicitly created and verified** the source instead of relying on directory auto-creation that masks typos.
 
-## 4. Đường dẫn tương đối: đúng trên laptop nhưng sai trong CI
+## 4. Relative paths: working on a laptop yet failing in CI
 
-### 4.1. Nguồn mount là đường dẫn trên máy chạy Docker Engine
+### 4.1. Mount sources are paths on the machine running Docker Engine
 
-Với Compose chạy trên máy cục bộ:
+When running Compose locally:
 
 ```yaml
 volumes:
   - ./config:/app/config
 ```
 
-`./config` được hiểu là host path tương đối theo quy tắc đường dẫn của Compose project/file, **không phải** `./config` bên trong image. Cú pháp mount không tự chuyển thư mục nguồn Git thành filesystem riêng được quản lý an toàn bởi Docker.
+`./config` is resolved as a relative host path per Compose project/file rules, **not** `./config` inside the image. Mount syntax does not automatically turn a Git source directory into an isolated Docker-managed filesystem.
 
-Ở môi trường Docker Desktop, Engine thường chạy trong Linux VM và Docker Desktop chuyển tiếp các đường dẫn host được hỗ trợ. Ở môi trường **remote Docker daemon**, nguồn bind mount phải có ý nghĩa trên **host của daemon**, không phải tùy ý trên laptop chạy CLI. Cấu hình relative host path cũng có thể không được hỗ trợ theo quy tắc Compose đối với triển khai phi local.
+On Docker Desktop, the Engine typically runs inside a Linux VM and Docker Desktop forwards supported host paths. On a **remote Docker daemon**, bind mount sources must make sense on the **daemon's host**, not arbitrarily on the laptop running the CLI. Relative host paths may also be rejected under Compose rules for non-local deployments.
 
-### 4.2. File Compose nhiều lớp và `--project-directory`
+### 4.2. Multi-file Compose layers and `--project-directory`
 
-Khi kết hợp nhiều file:
+When combining multiple files:
 
 ```bash
 docker compose -f compose.yaml -f compose.override.yaml config
 ```
 
-Quy tắc đường dẫn tương đối thường dựa trên vị trí **file Compose đầu tiên** (base file) trong lệnh, trừ khi chọn project directory theo cách phù hợp. Không nên giả định mọi source path trong file override tự lấy thư mục chứa **file override đó** làm gốc.
+Relative path rules normally resolve from the location of the **first Compose file** (the base file) in the command, unless project directory is explicitly set. Do not assume source paths inside an override file resolve relative to **that override file's** directory.
 
-Vì vậy, thay đổi working directory, đổi thứ tự `-f`, dùng `--project-directory` hoặc chạy trong CI workspace khác có thể thay đổi ý nghĩa đường dẫn. Cần xem **cấu hình hiệu lực**:
+Thus, changing working directory, reordering `-f`, setting `--project-directory`, or running in a different CI workspace layout can change what paths mean. Inspect the **effective configuration**:
 
 ```bash
 docker compose -p mount-demo -f compose.yaml config
 ```
 
-Đầu ra `config` giúp kiểm tra mount source và target sau khi hợp nhất file/nội suy. Lệnh này **không chứng minh** mọi source file đã tồn tại hoặc có đúng quyền; trước khi `up` phải kiểm tra filesystem host.
+`config` output lets you check mount sources and targets after file merging and variable interpolation. It **does not prove** source files exist or have right permissions; verify the host filesystem before `up`.
 
-### 4.3. Cẩn thận với biến nội suy trong đường dẫn
+### 4.3. Be careful with interpolated variables in paths
 
 ```yaml
 services:
@@ -161,20 +161,20 @@ services:
     image: alpine:3.20
     volumes:
       - type: bind
-        source: "${CONFIG_DIR:?Phai_cung_cap_CONFIG_DIR}"
+        source: "${CONFIG_DIR:?Must_provide_CONFIG_DIR}"
         target: /app/config
         read_only: true
         bind:
           create_host_path: false
 ```
 
-Toán tử `:?` làm Compose báo lỗi khi `CONFIG_DIR` chưa được đặt hoặc rỗng. Nhưng nó **không xác minh** giá trị đó có nằm trong thư mục an toàn hay không. Ví dụ một đường dẫn tuyệt đối ngoài workspace vẫn có thể được cung cấp. Khi chạy CI, cần giới hạn đường dẫn đầu vào về vùng cho phép và kiểm tra canonical path theo chính sách của hệ thống.
+The `:?` operator makes Compose error if `CONFIG_DIR` is unset or empty. However, it **does not validate** that the value lies inside a safe directory. For instance, an absolute path outside the workspace could still be supplied. In CI, constrain input paths to allowed directories and validate canonical paths per system policy.
 
-Đừng in giá trị secrets qua `docker compose config`; các biến đã nội suy có thể xuất hiện trong output. Đường dẫn tên file secret cũng có thể tiết lộ cấu trúc host nội bộ dù không in nội dung file.
+Never print secret values via `docker compose config`; interpolated variables appear in output. Secret filenames/paths can also leak internal host layout even without printing file contents.
 
-## 5. Rủi ro ghi dữ liệu ngoài ý muốn: bind mount mặc định là đọc-ghi
+## 5. Unintended data write risks: bind mounts are read-write by default
 
-Ví dụ này cho phép container ghi vào thư mục làm việc trên host:
+This example lets the container write into the host working directory:
 
 ```yaml
 services:
@@ -188,28 +188,28 @@ services:
           create_host_path: false
 ```
 
-Với mount RW, nếu tiến trình trong container chạy:
+With an RW mount, if a container process runs:
 
 ```sh
 printf 'generated\n' > /work/report.txt
 ```
 
-thì file được ghi vào **`./workspace/report.txt` trên host**. Nếu file đó đã tồn tại và quyền cho phép, dấu `>` **ghi đè** nội dung cũ. Nếu script gọi `rm` hoặc chạy công cụ format/clean trên đường dẫn này, dữ liệu host trong phạm vi mount cũng có thể bị sửa/xóa.
+the file is written to **`./workspace/report.txt` on the host**. If that file already existed and permissions allow, `>` **overwrites** old contents. If a script runs `rm` or a formatter/cleaner on this path, host data within the mount scope can also be modified or deleted.
 
-Rủi ro tăng lên khi:
+Risk grows when:
 
-- Mount cả repository bằng `.:/app` và tiến trình có quyền ghi mã nguồn, lockfile, cache, generated files.
-- Mount thư mục host rộng hơn cần thiết, chẳng hạn thư mục chứa cả cấu hình production hoặc artifact nhạy cảm.
-- Container chạy với user có quyền ghi mạnh; UID/GID hoặc mapping trên Docker Desktop khiến file host được tạo với owner bất ngờ.
-- Một công việc CI chạy trên workspace dùng chung; container này ghi đè output của công việc khác.
-- Ứng dụng nhận file/path từ người dùng nhưng thiếu kiểm tra đường dẫn hoặc không ngăn path traversal.
-- Nhầm thư mục host với volume nội bộ rồi chạy lệnh xóa dữ liệu.
+- Mounting the entire repo with `.:/app` and processes have write access to source code, lockfiles, caches, and generated files.
+- Mounting a host directory broader than needed, such as one also holding production configs or sensitive artifacts.
+- Running containers with strong write privileges; UID/GID or Docker Desktop mapping leaves host files with unexpected ownership.
+- A CI job runs on a shared workspace; one container overwrites outputs of another job.
+- The app accepts user-supplied files/paths without path validation or path-traversal protection.
+- Confusing a host directory with an internal volume and running data-deletion commands.
 
-### 5.1. `read_only: true` ở mount khác với `read_only: true` ở service
+### 5.1. Mount-level `read_only: true` vs. service-level `read_only: true`
 
-Hai ví dụ sau không giống nhau.
+These two configurations are not the same.
 
-**Chỉ làm bind mount đọc-only:**
+**Making only the bind mount read-only:**
 
 ```yaml
 services:
@@ -224,9 +224,9 @@ services:
           create_host_path: false
 ```
 
-Container không thể ghi trực tiếp qua mount `/app/config` theo cách thông thường, **nhưng filesystem root của container vẫn có thể ghi ở đường dẫn khác** nếu không bị giới hạn.
+The container cannot normally write directly through `/app/config`, **yet the container's root filesystem remains writable at other paths** unless restricted.
 
-**Làm root filesystem container read-only:**
+**Making the container's root filesystem read-only:**
 
 ```yaml
 services:
@@ -240,25 +240,25 @@ services:
           size: 16777216
 ```
 
-Root filesystem được yêu cầu chỉ đọc, nhưng ứng dụng vẫn có thể ghi vào `/run/app` vì đó là **tmpfs mount riêng** với chính sách ghi riêng. Đây là mô hình hữu ích cho scratch file khi ứng dụng không cần lưu trạng thái.
+The root filesystem is read-only, yet the app can still write to `/run/app` because it is a **separate tmpfs mount** with its own write rules. This pattern works well for scratch files when the app needs no persistent state.
 
-**Giới hạn bảo vệ:** `read_only` không phải một sandbox tuyệt đối chống container/daemon bị chiếm quyền. Quản trị viên host, daemon có đặc quyền hoặc cấu hình mount/namespace đặc biệt có thể làm thay đổi mô hình rủi ro. Vẫn phải kiểm soát user, capabilities, mạng, secrets, image và quyền đối với nguồn trên host.
+**Protection limits:** `read_only` is not an absolute sandbox against a compromised container or daemon. Host admins, privileged daemons, or special mount/namespace configs change the risk model. Still enforce users, capabilities, networks, secrets, images, and host source permissions.
 
-### 5.2. Khi nào dùng bind mount ghi được?
+### 5.2. When are writable bind mounts appropriate?
 
-Bind mount RW có thể hợp lý với:
+RW bind mounts can make sense for:
 
-- Thư mục build output của CI được chủ động tạo, đặt tên riêng và cho phép xóa.
-- Thư mục upload/export được quản lý rõ ràng trên host.
-- Workspace dev cần hot reload hay code generation.
+- CI build output folders explicitly created, uniquely named, and disposable.
+- Host upload/export directories managed with clear boundaries.
+- Dev workspaces needing hot reload or code generation.
 
-Khi dùng, hãy giới hạn source **nhỏ nhất có thể**, đặt đường dẫn rõ ràng, phân biệt dữ liệu có thể bỏ và dữ liệu cần backup, xem xét quyền của user tiến trình và kiểm tra file host được tạo sau mỗi lượt.
+When using them, keep `source` **as narrow as possible**, use explicit paths, distinguish disposable data from data needing backups, verify process user permissions, and inspect host files created after each run.
 
-## 6. Tmpfs: nơi ghi tạm không tạo đường dẫn nguồn host
+## 6. Tmpfs: temporary write space without creating host source paths
 
-Tmpfs là một filesystem tạm được gắn vào container mà **không có host source path kiểu bind mount**. Dữ liệu thường nằm trong bộ nhớ và có vòng đời gắn với container/mount. Khi container bị dừng hoặc tạo lại, dữ liệu trong tmpfs **không được bảo toàn** như named volume hay bind mount.
+Tmpfs is a temporary filesystem attached to a container **without a bind-mount-style host source path**. Data normally lives in memory and follows the container/mount lifecycle. When the container stops or is recreated, tmpfs data **is not preserved** like a named volume or bind mount.
 
-Ví dụ dạng dài:
+Long-syntax example:
 
 ```yaml
 services:
@@ -271,57 +271,57 @@ services:
           size: 16777216   # 16 MiB
 ```
 
-- `type: tmpfs`: mount tạm, không phải bind hoặc Docker volume.
-- `target: /run/app`: đường dẫn container có thể ghi nếu quyền cho phép.
-- `tmpfs.size`: giới hạn dung lượng mount tính bằng byte trong ví dụ.
-- **Không có `source: ./...`** vì tmpfs không lấy dữ liệu từ thư mục host.
+- `type: tmpfs`: temporary mount, not a bind mount or Docker volume.
+- `target: /run/app`: container path writable if permissions allow.
+- `tmpfs.size`: mount capacity cap in bytes in this example.
+- **No `source: ./...`** because tmpfs does not pull data from a host folder.
 
-Tmpfs phù hợp với cache có thể tái tạo, file tạm, scratch data và một số tình huống giảm dữ liệu vô tình ghi bền vững. Nhưng:
+Tmpfs fits regenerable caches, temp files, scratch data, and reducing accidental persistent writes. However:
 
-1. **Dữ liệu mất sau khi container bị dừng/tạo lại.** Không lưu database, báo cáo cuối cùng hoặc dữ liệu người dùng cần giữ vào tmpfs.
-2. **Dung lượng có giới hạn.** Ghi vượt mức có thể thất bại; sử dụng tmpfs cũng có thể gây áp lực lên bộ nhớ của host/container.
-3. **Tmpfs không mặc nhiên là kho secrets an toàn tuyệt đối.** Dữ liệu tạm có thể chịu ảnh hưởng bởi cơ chế swap, crash dump, memory inspection hoặc chính sách của host. Không thay thế secret manager hay quy trình quản lý credentials.
-4. **Hỗ trợ phụ thuộc nền tảng.** Tmpfs theo kiểu Linux containers; Windows containers hoặc một số backend/runtime có thể không hỗ trợ tương đương. Kiểm tra Docker Engine và Compose thực tế.
-5. **Tmpfs cũng che nội dung sẵn có tại target trong image.** Nếu mount `/app/config` lên thư mục có file bắt buộc trong image, ứng dụng có thể mất quyền truy cập các file đó ở đường dẫn mount.
+1. **Data is lost when the container stops/is recreated.** Never put databases, final reports, or user data to keep into tmpfs.
+2. **Capacity is bounded.** Exceeding limits fails writes; tmpfs usage also pressures host/container memory.
+3. **Tmpfs is not by default an unconditionally secure secrets vault.** Temp data may be affected by swap, crash dumps, memory inspection, or host policies. Never replace secret managers or credential workflows.
+4. **Support depends on platform.** Tmpfs follows Linux container semantics; Windows containers or certain backends/runtimes may not support it identically. Test against your actual Docker Engine and Compose.
+5. **Tmpfs also obscures existing target contents in the image.** Mounting onto `/app/config` over required image files blocks access to those files at the mount path.
 
-### 6.1. So sánh “không để lại dữ liệu” với “không lộ dữ liệu”
+### 6.1. "Leaving no files behind" vs. "never exposing data"
 
-Tmpfs giúp **không lưu file vào named volume hoặc bind path có thể tồn tại lâu dài**. Nó **không** có nghĩa không ai có thể xem dữ liệu lúc container đang chạy. Một process cùng quyền hoặc một tác nhân có quyền quản trị thích hợp vẫn có thể đọc dữ liệu. Vì thế chỉ dùng tmpfs cho secrets nếu threat model và cơ chế cấp secret cho phép; ưu tiên `secrets` hoặc secret manager phù hợp.
+Tmpfs avoids **persisting files in named volumes or long-lived host bind paths**. It **does not** mean nobody can read the data while the container runs. A process with matching privileges or an admin with sufficient access can still inspect it. Thus use tmpfs for secrets only if your threat model and secret delivery allow; prefer `secrets` or an appropriate secret manager.
 
-### 6.2. Tmpfs và healthcheck
+### 6.2. Tmpfs and healthchecks
 
-Healthcheck không cần kiểm tra tmpfs còn dữ liệu của lượt trước. Ngược lại, một ứng dụng dựa vào temp state sẽ phải tự tạo lại file sau restart. Nếu readiness phụ thuộc một file tạm được tạo khi khởi động, healthcheck nên phản ánh điều kiện ứng dụng sẵn sàng **trong lượt container hiện tại**, không coi file ấy là bền vững.
+Healthchecks should not expect tmpfs to retain data from prior runs. Instead, apps relying on temporary state must recreate files after restarts. If readiness depends on a startup temp file, the healthcheck should reflect readiness **for the current container instance**, without treating that file as persistent.
 
-## 7. Lab thực nghiệm: mount an toàn, ghi host có chủ đích và path typo
+## 7. Experimental lab: safe mounts, intentional host writes, and path typos
 
-Lab dùng Alpine và một file cấu hình giả. Bạn sẽ quan sát **bốn hành vi**:
+This lab uses Alpine and a dummy config file. You will observe **four behaviors**:
 
-1. Bind một **file host có thật** vào container dưới dạng read-only, và yêu cầu nguồn bắt buộc tồn tại.
-2. Tmpfs nhận file tạm; sau khi **recreate** container, dữ liệu tạm biến mất.
-3. Một bind directory **read-write** cho phép container tạo file thật trên host.
-4. Một bind mount ngắn bị **gõ sai đường dẫn file** có thể tạo directory host sai và làm container không dựng được.
+1. Bind an **existing host file** into the container read-only, requiring the source to exist.
+2. Tmpfs accepts temporary files; after **recreating** the container, temporary data disappears.
+3. A **read-write** directory bind lets the container create real files on the host.
+4. A short-syntax bind mount with a **mistyped file path** can create a wrong host directory and prevent the container from starting.
 
-Phép thử thứ năm đối chiếu **bind cả directory** với **bind một file** để thấy phạm vi dữ liệu image bị che.
+A fifth test contrasts **directory bind** vs. **single-file bind** to show the scope of obscured image files.
 
-### 7.1. Chuẩn bị thư mục lab riêng
+### 7.1. Prepare a dedicated lab directory
 
-Yêu cầu Docker Engine đang hoạt động, Compose V2 và có thể tải `alpine:3.20` khi build. Tạo một thư mục **mới, chỉ dành cho lab**, ví dụ `compose-mount-safety-lab/`. Không tái sử dụng thư mục chứa cấu hình thật hoặc dữ liệu production.
+Requires a running Docker Engine, Compose V2, and ability to pull `alpine:3.20` during build. Create a **new, lab-only** directory, e.g., `compose-mount-safety-lab/`. Do not reuse folders holding real configs or production data.
 
-Trong thư mục đó, tạo hai thư mục `host-input` và `host-output`. Với **bash/zsh**:
+Inside it, create `host-input` and `host-output`. In **bash/zsh**:
 
 ```bash
 mkdir -p host-input host-output
 printf 'origin=host\n' > host-input/app.conf
 ```
 
-Với **PowerShell**:
+In **PowerShell**:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path .\host-input, .\host-output | Out-Null
 Set-Content -LiteralPath .\host-input\app.conf -Value 'origin=host' -Encoding Ascii
 ```
 
-Chỉ chạy các lệnh tạo file ở **thư mục lab vừa kiểm tra**, vì `printf >` và `Set-Content` có thể **ghi đè** file `app.conf` nếu file cùng tên đã có. Trong thư mục lab:
+Run file-creation commands only inside the **verified lab directory**, since `printf >` and `Set-Content` can **overwrite** any existing `app.conf`. Inside the lab directory:
 
 ```text
 compose-mount-safety-lab/
@@ -329,12 +329,12 @@ compose-mount-safety-lab/
 ├── compose.yaml
 ├── host-input/
 │   └── app.conf          # origin=host
-└── host-output/          # thư mục rỗng
+└── host-output/          # empty directory
 ```
 
-### 7.2. Dockerfile có file mẫu để phân biệt image và bind mount
+### 7.2. Dockerfile with sample files to distinguish image vs. bind mount
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.20
@@ -346,9 +346,9 @@ RUN mkdir -p /app/config /app/output /run/app \
 CMD ["sh", "-c", "while :; do sleep 3600; done"]
 ```
 
-Khi image được build, `/app/config/app.conf` có nội dung `origin=image` và `image-only.txt` có nội dung `image-only=yes`. Hai file này sẽ giúp bạn biết mount che **một file** hay **cả directory**.
+Once built, `/app/config/app.conf` contains `origin=image` and `image-only.txt` contains `image-only=yes`. These two files let you see whether a mount obscures **one file** or **an entire directory**.
 
-### 7.3. File `compose.yaml` với các service theo profile
+### 7.3. `compose.yaml` with profile-gated services
 
 ```yaml
 services:
@@ -403,17 +403,17 @@ services:
       - ./host-input/typo.conf:/app/config/app.conf:ro
 ```
 
-Giải thích:
+Explanation:
 
-- `safe` có root filesystem **read-only**, file cấu hình host **read-only**, nguồn file **bắt buộc tồn tại** và vùng ghi tạm **tmpfs** ở `/run/app`.
-- `writer-rw` chỉ được bật qua profile `rw-demo`. Nó chia sẻ `./host-output` kiểu **read-write mặc định**, để chứng minh file ghi từ container xuất hiện trên host.
-- `dir-bind` dùng profile `dir-demo` để mount **cả `./host-input`** lên `/app/config`. Nó giúp quan sát khác biệt giữa bind một file và bind nguyên thư mục.
-- `typo-short` dùng profile `typo-demo`. Đường dẫn `./host-input/typo.conf` **cố ý không tồn tại** ở đầu lab; cú pháp ngắn cho phép hành vi tự tạo directory sai. Chỉ chạy bước này khi bạn đã kiểm tra chắc chắn không có dữ liệu ở path đó.
-- Không dùng `ports` vì lab chỉ kiểm tra filesystem; không cần publish service ra host. Healthcheck của `safe` chỉ kiểm tra các mount có mặt, **không** khẳng định dữ liệu runtime bền vững hoặc ứng dụng nghiệp vụ đã sẵn sàng.
+- `safe` has a **read-only** root filesystem, **read-only** host config file, **mandatory** source existence, and a **tmpfs** temp area at `/run/app`.
+- `writer-rw` activates only under profile `rw-demo`. It shares `./host-output` with **default read-write** access to demonstrate container-written files appearing on the host.
+- `dir-bind` uses profile `dir-demo` to mount **all of `./host-input`** onto `/app/config`, contrasting single-file vs. directory binds.
+- `typo-short` uses profile `typo-demo`. `./host-input/typo.conf` **intentionally does not exist** at the start of the lab; short syntax allows auto-creating a wrong directory. Run this step only after confirming nothing important exists at that path.
+- No `ports` are declared because the lab inspects filesystems only. `safe`'s healthcheck only checks mount presence—it **does not** certify persistent runtime data or business readiness.
 
-### 7.4. Bước A — build và chạy cấu hình an toàn
+### 7.4. Step A — build and run the safe configuration
 
-Trong thư mục lab:
+Inside the lab directory:
 
 ```bash
 docker compose -p mount-safety-lab -f compose.yaml config --quiet
@@ -422,37 +422,37 @@ docker compose -p mount-safety-lab -f compose.yaml up -d --no-build --wait safe
 docker compose -p mount-safety-lab -f compose.yaml ps
 ```
 
-Nếu bản Compose cũ không hỗ trợ `--wait`, dùng `up -d --no-build safe` rồi kiểm tra `ps` và `logs`. Image đã được build từ Dockerfile ở bước trước; ba service có profile có thể sử dụng cùng tag local khi bạn kích hoạt chúng.
+If an older Compose version lacks `--wait`, use `up -d --no-build safe` and inspect `ps` and `logs`. The image was built from the Dockerfile above; the three profiled services reuse that local tag when activated.
 
-Đọc file từ host và file còn lại trong image:
+Read the host file and the remaining image file:
 
 ```bash
 docker compose -p mount-safety-lab exec -T safe cat /app/config/app.conf
 docker compose -p mount-safety-lab exec -T safe cat /app/config/image-only.txt
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 origin=host
 image-only=yes
 ```
 
-**Vì sao vẫn thấy `image-only.txt`?** Ở `safe`, bạn chỉ bind **một file** `/app/config/app.conf`; file `/app/config/image-only.txt` nằm ngoài đúng target file ấy nên vẫn được đọc từ filesystem của image.
+**Why is `image-only.txt` still visible?** In `safe`, you bound **only a single file** `/app/config/app.conf`; `/app/config/image-only.txt` sits outside that exact target file, so it is still read from the image filesystem.
 
-Thử ghi vào file cấu hình read-only:
+Try writing to the read-only config file:
 
 ```bash
-# DỰ KIẾN THẤT BẠI: không nên được phép sửa file host từ container
+# EXPECTED TO FAIL: container must not be allowed to modify the host file
 docker compose -p mount-safety-lab exec -T safe \
   sh -c 'printf "changed-by-container\n" >> /app/config/app.conf'
 ```
 
-Lệnh dự kiến trả lỗi **Read-only file system** hoặc tương đương. Đây là kết quả bảo vệ mong muốn, không phải lỗi của lab. Xác nhận file host vẫn là `origin=host` bằng cách mở lại chính file `host-input/app.conf` trên máy host.
+Expected error: **Read-only file system** or equivalent. This is the desired protective result, not a lab bug. Confirm the host file still reads `origin=host` by opening `host-input/app.conf` on the host.
 
-### 7.5. Bước B — tmpfs ghi được nhưng không bền vững
+### 7.5. Step B — tmpfs is writable yet non-persistent
 
-Trong `safe`:
+Inside `safe`:
 
 ```bash
 docker compose -p mount-safety-lab exec -T safe \
@@ -462,9 +462,9 @@ docker compose -p mount-safety-lab exec -T safe \
   cat /run/app/session.txt
 ```
 
-Kết quả mong đợi: `temporary-state`. Mặc dù `safe` có `read_only: true` cho root filesystem, **tmpfs là mount riêng cho phép ghi** trong giới hạn đã khai báo.
+Expected output: `temporary-state`. Even though `safe` sets `read_only: true` on the root filesystem, **tmpfs is a separate writable mount** within its declared size limit.
 
-Tạo lại container để chứng minh dữ liệu tmpfs không bền vững:
+Recreate the container to prove tmpfs data does not persist:
 
 ```bash
 docker compose -p mount-safety-lab -f compose.yaml \
@@ -474,13 +474,13 @@ docker compose -p mount-safety-lab exec -T safe \
   sh -c 'if test -e /run/app/session.txt; then echo STILL_PRESENT; else echo TEMP_GONE; fi'
 ```
 
-Kết quả mong đợi: **`TEMP_GONE`**. Sau recreate, container mới có một tmpfs mới. Không dùng tmpfs để lưu kết quả kiểm thử cần nộp, database hoặc file upload của người dùng.
+Expected output: **`TEMP_GONE`**. After recreate, the new container starts with a fresh tmpfs. Never store deliverable test outputs, databases, or user uploads in tmpfs.
 
-Ở một số môi trường, chỉ `restart` container có thể làm dữ liệu tmpfs mất theo lifecycle stop/start, nhưng **`--force-recreate` là phép thử dứt khoát** về việc thay container; vì vậy lab dùng recreate thay vì dựa vào chi tiết implementation restart.
+In some environments, a plain container `restart` can clear tmpfs via stop/start lifecycle, yet **`--force-recreate` is a definitive test** of container replacement; therefore the lab uses recreate instead of relying on restart implementation details.
 
-### 7.6. Bước C — RW bind khiến container ghi file lên host
+### 7.6. Step C — RW bind lets the container write files onto the host
 
-Service `writer-rw` chưa hoạt động vì profile chưa được bật. Trước khi chạy, kiểm tra `host-output` **đúng là thư mục lab được phép ghi** và không chứa dữ liệu cần giữ.
+`writer-rw` is inactive until its profile is enabled. Before running, verify `host-output` **is indeed the disposable lab folder** and holds nothing worth keeping.
 
 ```bash
 docker compose -p mount-safety-lab --profile rw-demo \
@@ -491,31 +491,31 @@ docker compose -p mount-safety-lab --profile rw-demo \
   'printf "created-by-container\n" > /app/output/result.txt'
 ```
 
-Trên host, xem file **`host-output/result.txt`**. Với bash/zsh:
+On the host, inspect **`host-output/result.txt`**. In bash/zsh:
 
 ```bash
 cat host-output/result.txt
 ```
 
-Với PowerShell:
+In PowerShell:
 
 ```powershell
 Get-Content -LiteralPath .\host-output\result.txt
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 created-by-container
 ```
 
-File này được **tạo trên host thông qua bind mount RW**, không phải trong named volume hay tmpfs. Nếu bạn mount nhầm một thư mục host khác vào `/app/output`, file sẽ được tạo ở thư mục khác ấy nếu quyền cho phép. Đây là lý do việc xác định `source` thực sự quan trọng hơn tên service.
+This file was **created on the host through the RW bind mount**, not inside a named volume or tmpfs. Had you accidentally mounted a different host folder onto `/app/output`, the file would appear there if permissions allowed. That is why checking actual `source` matters more than the service name.
 
-Nếu cần chia sẻ output với host, giữ mount giới hạn ở đúng `./host-output` và dùng project/workspace riêng cho từng job CI. Nếu chỉ cần **đọc** cấu hình, không dùng một mount RW như ví dụ này.
+When sharing output with the host, restrict the mount strictly to `./host-output` and isolate workspaces per CI job. When only **reading** configuration, never use an RW mount like this example.
 
-### 7.7. Bước D — mount directory che file trong image
+### 7.7. Step D — directory mount obscures image files
 
-Kích hoạt profile `dir-demo`:
+Enable profile `dir-demo`:
 
 ```bash
 docker compose -p mount-safety-lab --profile dir-demo \
@@ -529,249 +529,249 @@ docker compose -p mount-safety-lab --profile dir-demo \
   'if test -e /app/config/image-only.txt; then echo IMAGE_FILE_VISIBLE; else echo IMAGE_FILE_HIDDEN; fi'
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 origin=host
 IMAGE_FILE_HIDDEN
 ```
 
-Vì `dir-bind` mount **cả thư mục `/app/config`**, file `image-only.txt` trong image bị che. Không có bước tự sao chép file image sang bind directory. So với `safe` chỉ mount một file, đây là khác biệt đáng kể khi ứng dụng có nhiều default config được đóng trong image.
+Because `dir-bind` mounts **the whole `/app/config` directory**, `image-only.txt` from the image is obscured. No automatic copying of image files into a bind directory occurs. Compared to `safe` mounting a single file, this matters significantly when images bundle multiple default configs.
 
-### 7.8. Bước E — minh họa lỗi typo tự tạo directory
+### 7.8. Step E — demonstrating the typo auto-created directory error
 
-**Chỉ thực hiện trên thư mục lab:** trước hết bảo đảm `./host-input/typo.conf` **chưa tồn tại**. Nếu đường dẫn đã tồn tại từ lượt lab trước, **không xóa bừa** và không dùng kết quả đó để suy ra điều gì xảy ra khi source thiếu.
+**Perform only in the lab folder:** first ensure `./host-input/typo.conf` **does not exist yet**. If that path already exists from an earlier run, **do not delete it blindly** and do not use it to infer missing-source behavior.
 
-Chạy service có bind dạng ngắn:
+Start the short-syntax bind service:
 
 ```bash
-# DỰ KIẾN CÓ THỂ THẤT BẠI DO MOUNT DIRECTORY LÊN FILE
+# EXPECTED TO LIKELY FAIL DUE TO MOUNTING DIRECTORY ONTO FILE
 docker compose -p mount-safety-lab --profile typo-demo \
   -f compose.yaml up -d --no-build typo-short
 ```
 
-Khi Compose/Docker tự tạo source path theo cú pháp ngắn, `host-input/typo.conf` có thể trở thành **một directory trên host**. Vì target `/app/config/app.conf` là file đã được build trong image, Docker thường từ chối gắn directory lên file, với lỗi kiểu `not a directory` hoặc `are you trying to mount a directory onto a file?`. Mã lỗi cụ thể phụ thuộc Engine/backend; điều cần kiểm tra là **filesystem host đã thay đổi ra sao**, kể cả khi `up` thất bại.
+When Compose/Docker auto-creates the short-syntax source path, `host-input/typo.conf` can become **a directory on the host**. Because target `/app/config/app.conf` is a file built into the image, Docker usually refuses to mount a directory onto a file, failing with `not a directory` or `are you trying to mount a directory onto a file?`. Exact error text depends on Engine/backend; what you must check is **how the host filesystem changed**, even when `up` failed.
 
-Với bash/zsh:
+In bash/zsh:
 
 ```bash
 test -d host-input/typo.conf && echo "HOST_DIRECTORY_CREATED"
 test -f host-input/typo.conf && echo "HOST_FILE_EXISTS"
 ```
 
-Với PowerShell:
+In PowerShell:
 
 ```powershell
 Test-Path -LiteralPath .\host-input\typo.conf -PathType Container
 Test-Path -LiteralPath .\host-input\typo.conf -PathType Leaf
 ```
 
-Nếu kết quả là **directory** dù ban đầu bạn định mount file, đó chính là rủi ro cần nhận diện. **Lệnh `up` thất bại không bảo đảm mọi thay đổi host trước đó đều được rollback.**
+If it came out as a **directory** when you intended a file, that is the exact risk to recognize. **A failed `up` command does not guarantee prior host filesystem changes are rolled back.**
 
-Phương án sửa đúng:
+Proper remediation:
 
-1. Ngừng dùng `typo-short` trong cấu hình thật.
-2. Xác định file host đúng `./host-input/app.conf` đang tồn tại và là **file**.
-3. Dùng `type: bind`, `bind.create_host_path: false` và `read_only: true` như `safe`.
-4. Chỉ sau khi kiểm tra đúng path trong **thư mục lab**, xem xét loại bỏ thư mục sai `typo.conf` nếu nó thật sự rỗng và không còn được dùng. Không đưa vào script xóa một đường dẫn tính toán mà chưa xác minh.
+1. Stop using `typo-short` in real configurations.
+2. Verify the real host file `./host-input/app.conf` exists and is a **file**.
+3. Use `type: bind`, `bind.create_host_path: false`, and `read_only: true` like `safe`.
+4. Only after verifying the exact path inside the **lab folder**, consider removing the mistaken `typo.conf` directory if it is genuinely empty and unused. Never put unverified computed path deletions in scripts.
 
-Thử đổi `typo.conf` thành `app.conf` mà không xem lại host là chưa đủ: thư mục typo có thể vẫn nằm trên host, làm rác workspace hoặc khiến một script khác diễn giải sai.
+Merely renaming `typo.conf` to `app.conf` without checking the host is insufficient: the stray typo directory can remain on the host, cluttering the workspace or misleading other scripts.
 
-### 7.9. Bảng kết quả lab
+### 7.9. Lab results summary
 
-| Service / bước | Nguồn mount | Quyền | Hiện tượng chính |
+| Service / step | Mount source | Permissions | Key observation |
 | --- | --- | --- | --- |
-| `safe`, bind file | `./host-input/app.conf` | Read-only, không auto-create | Đọc `origin=host`; không sửa được host file từ container |
-| `safe`, tmpfs | Không có host source | Ghi tạm | Viết `session.txt` được; recreate làm mất |
-| `writer-rw` | `./host-output` | Read-write | Container tạo `result.txt`, host nhìn thấy file |
-| `dir-bind` | `./host-input` | Read-only | Che cả `/app/config`, không thấy `image-only.txt` của image |
-| `typo-short` | `./host-input/typo.conf` không tồn tại | Có `:ro` nhưng cho phép tự tạo source | Có thể tạo directory host sai; mount vào file target thường lỗi |
+| `safe`, file bind | `./host-input/app.conf` | Read-only, no auto-create | Reads `origin=host`; container cannot edit host file |
+| `safe`, tmpfs | No host source | Temp writable | Writes `session.txt`; lost on recreate |
+| `writer-rw` | `./host-output` | Read-write | Container creates `result.txt`; host sees the file |
+| `dir-bind` | `./host-input` | Read-only | Obscures all of `/app/config`; image's `image-only.txt` hidden |
+| `typo-short` | Nonexistent `./host-input/typo.conf` | Has `:ro` yet allows source auto-creation | Can create wrong host directory; mounting onto file target usually errors |
 
-**Kết luận:** Những thuộc tính bảo vệ giải quyết **các rủi ro khác nhau**. `read_only` hạn chế ghi qua mount, `create_host_path: false` ngăn tự sinh đường dẫn source, còn `tmpfs` phục vụ dữ liệu tạm không cần bền vững. Không có một thuộc tính đơn lẻ thay cho việc kiểm tra đúng đường dẫn.
+**Conclusion:** Protection attributes address **different risks**. `read_only` limits writes through the mount, `create_host_path: false` prevents auto-generating source paths, and `tmpfs` handles non-persistent temporary data. No single attribute replaces verifying actual paths.
 
-## 8. Chứng minh mount thực tế bằng `inspect`
+## 8. Proving actual mounts with `inspect`
 
-### 8.1. Xem cấu hình hiệu lực trước khi tạo container
+### 8.1. Inspect effective configuration before creating containers
 
 ```bash
 docker compose -p mount-safety-lab -f compose.yaml config
 docker compose -p mount-safety-lab -f compose.yaml config --quiet
 ```
 
-Hãy tìm `services.safe.volumes` để kiểm tra `source`, `target`, `read_only`, `bind.create_host_path` và `type: tmpfs`. Nếu dùng nhiều file `-f` hoặc biến nội suy, luôn dùng đúng bộ tham số như khi `up`.
+Locate `services.safe.volumes` to check `source`, `target`, `read_only`, `bind.create_host_path`, and `type: tmpfs`. When using multiple `-f` files or interpolated variables, always pass the exact same flags as `up`.
 
-`docker compose config` xác nhận **cấu hình sau nội suy**, nhưng chưa xác minh file thực sự có trên host, owner, quyền đọc hay type file/directory.
+`docker compose config` verifies the **post-interpolation configuration**, yet does not check whether host files exist, their ownership, read permissions, or file/directory type.
 
-### 8.2. Inspect container đang chạy
+### 8.2. Inspect a running container
 
-Trên bash/zsh:
+In bash/zsh:
 
 ```bash
 cid="$(docker compose -p mount-safety-lab -f compose.yaml ps -q safe)"
 docker inspect --format '{{json .Mounts}}' "$cid"
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $cid = docker compose -p mount-safety-lab -f compose.yaml ps -q safe
 docker inspect --format '{{json .Mounts}}' $cid
 ```
 
-Trong kết quả, đối chiếu:
+In the output, verify:
 
-- `Type`: `bind` hay `tmpfs`.
-- `Source`: đường dẫn thật ở phía daemon host đối với bind.
-- `Destination`: target trong container.
-- `RW`: mount có quyền ghi từ container hay không.
-- Các trường mount tùy phiên bản/runtime có thể phản ánh cấu hình mount bổ sung.
+- `Type`: `bind` or `tmpfs`.
+- `Source`: actual path on the daemon host for bind mounts.
+- `Destination`: target inside the container.
+- `RW`: whether the container can write through the mount.
+- Additional mount fields depending on version/runtime reflecting extra mount config.
 
-Đừng kết luận chỉ từ `docker compose ps` rằng file là mount RO; `ps` chủ yếu hiển thị container và cổng, không phải tất cả chi tiết filesystem. `inspect .Mounts` và phép thử đọc/ghi có kiểm soát đáng tin cậy hơn.
+Never infer from `docker compose ps` alone that a file is mounted RO; `ps` mainly shows containers and ports, not all filesystem details. `inspect .Mounts` and controlled read/write probes are far more reliable.
 
-### 8.3. Container rootfs read-only không có nghĩa mọi mount đều read-only
+### 8.3. A read-only container rootfs does not make every mount read-only
 
-Trong `safe`, `read_only: true` áp dụng cho rootfs container, nhưng tmpfs có thể ghi. Trong `writer-rw`, rootfs không bị đánh dấu read-only và bind mount vào host-output cũng có thể ghi. Khi debug một lỗi “Read-only file system”, phải phân biệt:
+In `safe`, `read_only: true` applies to the container rootfs, yet tmpfs is writable. In `writer-rw`, rootfs is not marked read-only and the bind mount into `host-output` is also writable. When debugging a "Read-only file system" error, distinguish:
 
-- Rootfs có bị đặt read-only không?
-- Mount cụ thể có `read_only: true` không?
-- Filesystem host có quyền/owner phù hợp không?
-- Ứng dụng đang ghi đúng target nào, hay dùng path khác do biến môi trường?
+- Is rootfs set to read-only?
+- Does that specific mount have `read_only: true`?
+- Does the host filesystem have matching permissions/ownership?
+- Is the app writing to the expected target, or a different path via environment variables?
 
-## 9. Các bẫy vận hành thường bị bỏ qua
+## 9. Commonly overlooked operational pitfalls
 
-### 9.1. Một path kết thúc bằng `.conf` chưa chắc là file
+### 9.1. A path ending in `.conf` is not guaranteed to be a file
 
-Tên `app.conf` chỉ là chuỗi ký tự; nó có thể là tên **directory** nếu bị tạo sai bởi mount hoặc thao tác script. Trước khi chạy Compose, kiểm tra **loại filesystem object**, không chỉ kiểm tra “path có tồn tại”.
+`app.conf` is just a string; it can be a **directory** if mistakenly created by a mount or script. Before running Compose, verify the **filesystem object type**, not merely "does the path exist."
 
-Trên bash/zsh:
+In bash/zsh:
 
 ```bash
 test -f host-input/app.conf && echo FILE_OK
 test -d host-input/app.conf && echo WRONG_DIRECTORY
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Test-Path -LiteralPath .\host-input\app.conf -PathType Leaf
 Test-Path -LiteralPath .\host-input\app.conf -PathType Container
 ```
 
-### 9.2. Mount sai cấp thư mục che file trong image
+### 9.2. Mounting at the wrong directory level obscures image files
 
-Bind mount `./config:/app/config` che **toàn bộ** `/app/config`. Bind mount `./config/app.conf:/app/config/app.conf` chỉ che file đích. Nếu Dockerfile đã tạo file mặc định hoặc binary trong `/app/config`, mount cả thư mục có thể khiến ứng dụng không khởi động.
+Bind-mounting `./config:/app/config` obscures **all** of `/app/config`. Bind-mounting `./config/app.conf:/app/config/app.conf` obscures only the target file. If the Dockerfile created default files or binaries inside `/app/config`, mounting the whole directory can stop the app from starting.
 
-Khắc phục bằng cách xem cây file của image **không mount** và của container **có mount**, sau đó giảm phạm vi mount. Với dữ liệu mẫu cần giữ, named volume trống có quy tắc populate riêng; bind mount trống **không** tự copy dữ liệu từ image.
+Fix by comparing the **unmounted** image file tree against the **mounted** container tree, then narrowing the mount scope. For sample data needing retention, empty named volumes have separate population rules; empty bind mounts **never** copy data from the image.
 
-### 9.3. Container chạy root tạo file “khó xóa” ở host
+### 9.3. Root-running containers create "hard-to-delete" host files
 
-Trên Linux, UID/GID của process và cách user namespace hoạt động có thể khiến file trong bind source xuất hiện với owner mà user thông thường khó sửa hoặc xóa. Trên Docker Desktop, ánh xạ quyền có thể khác do VM và sharing layer.
+On Linux, process UID/GID and user namespace behavior can leave files in a bind source owned by an ID that normal host users struggle to edit or remove. On Docker Desktop, permission mapping can differ due to the VM and sharing layer.
 
-Không khắc phục bằng việc mặc định cấp `chmod 777` cho thư mục host. Hãy chọn UID/GID phù hợp, dùng ownership/permission tối thiểu, kiểm tra driver/backend và thiết kế nơi ghi dữ liệu.
+Do not fix this by running `chmod 777` on host folders by default. Pick matching UID/GIDs, enforce minimal ownership/permissions, check drivers/backends, and design clear write targets.
 
-### 9.4. Mount RW không phải cách truyền secret mặc định
+### 9.4. RW mounts are not a default secret-delivery method
 
-Mount cả thư mục chứa credentials như `~/.ssh` hay thư mục cloud tokens vào container có thể để lộ nhiều dữ liệu hơn cần thiết, thậm chí cho phép sửa file host nếu RW. Cũng không nên mount `/var/run/docker.sock` chỉ để “dễ thao tác Docker”: quyền truy cập socket có thể tương đương quyền điều khiển Docker daemon và tạo rủi ro đặc quyền lớn.
+Mounting entire credential directories like `~/.ssh` or cloud token folders into a container can expose far more data than needed, and even permit modifying host files if RW. Likewise, never mount `/var/run/docker.sock` merely to "make Docker commands convenient": socket access is effectively equivalent to full control over the Docker daemon and introduces major privilege risks.
 
-Với ứng dụng cần secret, cân nhắc runtime `secrets` hoặc secret manager, giới hạn quyền file và tránh in nội dung trong log. **Bind mount read-only không làm file host tự động được mã hóa.**
+For apps needing secrets, prefer runtime `secrets` or a secret manager, restrict file permissions, and keep secret contents out of logs. **Read-only bind mounts do not automatically encrypt host files.**
 
-### 9.5. File được ghi ở đường dẫn khác với bạn nghĩ
+### 9.5. Files written to a different path than you think
 
-Ứng dụng có biến `OUTPUT_DIR`, nhưng Compose mount `./artifacts:/out`. Nếu `OUTPUT_DIR=/tmp/report` thì output có thể nằm trong writable layer hoặc tmpfs khác, **không** nằm trên host path `./artifacts`. Ngược lại, nếu `OUTPUT_DIR=/out`, ứng dụng sẽ ghi vào bind source host.
+An app uses variable `OUTPUT_DIR`, while Compose mounts `./artifacts:/out`. If `OUTPUT_DIR=/tmp/report`, outputs may land in the container's writable layer or another tmpfs—**not** at host path `./artifacts`. Conversely, if `OUTPUT_DIR=/out`, the app writes into the host bind source.
 
-Hãy đối chiếu **đường dẫn runtime thực sự của ứng dụng** với `Destination` của mount. Việc chỉ nhìn `volumes` mà không đọc command, environment và log dễ dẫn đến nhầm “dữ liệu đã được lưu” hoặc “dữ liệu chỉ là tạm”.
+Match the **application's actual runtime path** against `.Mounts.Destination`. Reading `volumes` without checking `command`, `environment`, and logs easily causes false confidence about whether data was saved or remained temporary.
 
-### 9.6. Symlink, canonical path và phạm vi được phép
+### 9.6. Symlinks, canonical paths, and permitted scopes
 
-Một đường dẫn trông như `./safe-data` có thể chứa thành phần là symlink trỏ đến nơi khác trên host. Với script CI nhận path từ đầu vào, hãy kiểm tra canonical path theo chính sách môi trường, xử lý symlink có chủ đích và không tin rằng chuỗi bắt đầu bằng `./` luôn nằm bên trong workspace.
+A path looking like `./safe-data` can contain a symlink pointing elsewhere on the host. For CI scripts accepting input paths, validate canonical paths against environment policy, handle symlinks intentionally, and never trust that strings starting with `./` stay within the workspace.
 
-Đối với đường dẫn mount nhạy cảm, thiết kế chính sách allowlist cho thư mục nguồn, dùng tài khoản/container có quyền tối thiểu và kiểm tra kết quả từ daemon host. `bind.create_host_path: false` **không** ngăn các rủi ro khác như chọn nhầm một path **đang tồn tại** nhưng không được phép.
+For sensitive mount paths, enforce an allowlist policy for source directories, run accounts/containers with least privilege, and verify resolved results on the daemon host. `bind.create_host_path: false` **does not** stop other risks like picking an **existing** unauthorized path.
 
-## 10. Lựa chọn theo dev, CI và triển khai một máy chủ
+## 10. Choices across dev, CI, and single-host deployments
 
-| Môi trường | Ví dụ dữ liệu | Mount phù hợp | Kiểm soát chính |
+| Environment | Data example | Suitable mount | Key controls |
 | --- | --- | --- | --- |
-| Dev | Source code để hot reload | Bind một thư mục repo có chủ đích | Giới hạn đường dẫn, tách dependency/output, ghi có kiểm soát |
-| Dev | File cấu hình đọc-only | Bind **file** với `read_only` và `create_host_path: false` | File phải tồn tại, đúng type, không lộ secret |
-| Dev | Cache có thể mất khi tạo lại container | Tmpfs hoặc cache theo thiết kế ứng dụng | Giới hạn size, không cần backup |
-| CI | Báo cáo test cần thu thập | Bind một thư mục artifact **riêng cho mỗi job** | Tạo path trước, RW có chủ đích, quyền và cleanup |
-| CI | Dữ liệu test tạm | Named volume riêng project hoặc tmpfs nếu phù hợp | Phân biệt dữ liệu cần giữ để debug |
-| Một máy chủ | Database hoặc file upload | Named volume / storage bền vững phù hợp | Backup, restore, migration, quyền truy cập |
-| Một máy chủ | Temp state không cần bền vững | Tmpfs nếu nền tảng hỗ trợ | Memory limit, lifecycle, chấp nhận mất dữ liệu |
-| Một máy chủ | Chứng chỉ và cấu hình cấp từ host | Bind file RO hoặc secret facility | Đúng path, permissions, rotation, audit |
+| Dev | Source code for hot reload | Intentional bind of a repo folder | Scope paths, separate dependencies/outputs, controlled writes |
+| Dev | Read-only config file | **File** bind with `read_only` and `create_host_path: false` | File must exist, right type, no exposed secrets |
+| Dev | Cache disposable on recreate | Tmpfs or app-designed cache | Size limit, no backup needed |
+| CI | Test reports to collect | Bind a **per-job** artifact folder | Pre-create path, intentional RW, permissions and cleanup |
+| CI | Temporary test data | Per-project named volume or tmpfs if suitable | Distinguish data needed for debugging |
+| Single host | Database or user uploads | Named volume / durable storage | Backups, restores, migrations, access control |
+| Single host | Non-persistent temp state | Tmpfs if platform supports | Memory limit, lifecycle, accept data loss |
+| Single host | Host-supplied certs and configs | RO file bind or secret facility | Exact path, permissions, rotation, audit |
 
-### 10.1. Dev: bind source không đồng nghĩa nên cho phép mọi ghi
+### 10.1. Dev: binding source does not mean allowing arbitrary writes
 
-Ví dụ `.:/app` có thể giúp ứng dụng nhìn source thay đổi tức thời, nhưng cũng làm package manager hoặc compiler ghi vào project. Có thể:
+`.:/app` lets the app see source edits instantly, yet also lets package managers or compilers write into the project. You can:
 
-- Mount một số thư mục con thay vì toàn repo.
-- Dùng mount RO với code chỉ cần đọc và một mount khác cho output có chủ đích.
-- Giữ dependency/cache ở named volume hoặc trong image nếu workflow cho phép.
-- Kiểm tra file Git bị đổi sau khi chạy container; không lẫn với file sinh ra do công cụ host.
+- Mount specific subdirectories rather than the entire repo.
+- Use RO mounts for code that only needs reading and a separate mount for intentional outputs.
+- Keep dependencies/caches in named volumes or the image where workflow permits.
+- Check Git status after container runs; do not mix container-generated files with host tool outputs.
 
-### 10.2. CI: tạo path artifact có chủ đích
+### 10.2. CI: create artifact paths intentionally
 
-Với job CI, đừng để mỗi service tự tạo thư mục nguồn trong một workspace mơ hồ. Nên:
+In CI jobs, do not let services auto-create source folders inside an ambiguous workspace. Instead:
 
-1. Chọn project name riêng, ví dụ `-p ci-4821`, đồng thời workspace/artifact directory riêng.
-2. Tạo trước artifact directory và xác minh nó nằm trong vùng cho phép.
-3. Mount đúng thư mục đó vào container RW; cấu hình `create_host_path: false` để fail fast nếu chưa chuẩn bị.
-4. Chạy test, lưu exit code và thu artifact trước khi cleanup.
-5. Dọn đúng project và **không** xóa output cần giữ bằng script quá rộng.
+1. Pick a unique project name, e.g., `-p ci-4821`, plus isolated workspace/artifact directories.
+2. Pre-create the artifact directory and confirm it resides in an allowed area.
+3. Mount that exact folder into the container RW; set `create_host_path: false` to fail fast if unprepared.
+4. Run tests, save exit codes, and collect artifacts before cleanup.
+5. Clean up only that project and **avoid** broad scripts deleting retained outputs.
 
-Project name tách container/network/volume Compose, nhưng **không tự tách bind source host**. Hai job khác `-p` vẫn có thể cùng ghi một thư mục host nếu cấu hình `source` giống nhau.
+Project names isolate Compose containers/networks/volumes, yet **do not isolate host bind sources**. Two jobs with different `-p` flags will still write to the same host directory if `source` matches.
 
-### 10.3. Triển khai một máy chủ: chọn tính bền vững có chủ đích
+### 10.3. Single-host deployment: choose durability intentionally
 
-Tmpfs và writable bind không phải lựa chọn thay thế mặc định cho named volume chứa database. Nếu ứng dụng mất điện hoặc host restart:
+Tmpfs and writable binds are not drop-in substitutes for named volumes storing databases. On power loss or host restarts:
 
-- Tmpfs không phải chỗ giữ dữ liệu quan trọng.
-- Bind mount có thể giữ dữ liệu host nhưng phụ thuộc chính sách backup/permissions và cấu trúc filesystem.
-- Named volume thường tồn tại qua `docker compose down` nếu không dùng `--volumes`, nhưng **sự tồn tại trên host không phải bản backup**.
+- Tmpfs is not for retaining critical data.
+- Bind mounts can keep host data yet depend on host backup/permission policies and filesystem structure.
+- Named volumes normally survive `docker compose down` without `--volumes`, yet **existing on the host is not a backup**.
 
-Với service database/cache, cần phân tích đường dẫn lưu thực tế, backup nhất quán, khôi phục thử nghiệm và migration. Healthcheck kiểm tra readiness, không bảo đảm dữ liệu đã được backup.
+For database/cache services, analyze actual storage paths, perform consistent backups, test restores, and plan migrations. Healthchecks test readiness, not whether data is backed up.
 
-## 11. Chẩn đoán các lỗi phổ biến
+## 11. Diagnosing common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh / xử lý |
+| Symptom | Possible cause | Verification / fix |
 | --- | --- | --- |
-| `up` lỗi *not a directory* khi mount file | Source host thiếu và bị tự tạo thành directory; hoặc source/target khác loại | Kiểm tra type file/dir ở host, sửa `source` và dùng `create_host_path: false` |
-| Trên host xuất hiện directory tên `app.conf` | Bind dạng ngắn với source file chưa tồn tại | Xác minh path trong lab, không xóa nếu chưa biết ai sử dụng; sửa mount |
-| Thêm `:ro` nhưng vẫn xuất hiện directory sai | `:ro` chỉ hạn chế ghi từ container, không ngăn tạo host source | Dùng dạng dài `bind.create_host_path: false` |
-| Container vô tình sửa file repository | Bind RW quá rộng, script ghi vào target được chia sẻ | Xem `.Mounts`, command/env; chuyển RO hoặc thu hẹp source |
-| Container rootfs read-only nhưng vẫn ghi được file | Có tmpfs/volume/bind RW ở đường dẫn đó | Phân biệt rootfs và quyền của từng mount |
-| File mặc định image biến mất trong container | Bind thư mục host che nội dung image | Kiểm tra đường dẫn target; mount file con thay vì cả thư mục |
-| Viết file rồi recreate, file biến mất | File nằm trong tmpfs hoặc writable layer container | Dùng named volume/bind có chủ đích nếu cần bền vững |
-| File ghi trong container xuất hiện trên host | Đường dẫn runtime nằm trong bind mount RW | Kiểm tra source host và quyền; đây là hành vi dự kiến của bind |
-| `Permission denied` dù file host có tồn tại | UID/GID, mode, quyền host, SELinux hoặc nền tảng sharing | Kiểm tra ownership, mount RW/RO, policy; không dùng `chmod 777` bừa bãi |
-| Tmpfs hết dung lượng | Đã chạm `tmpfs.size` hoặc bộ nhớ bị giới hạn | Kiểm tra usage, giảm scratch data, điều chỉnh giới hạn có kiểm soát |
-| CI job B ghi đè report của job A | Hai job dùng chung bind source host | Tách artifact directory theo job/commit |
-| Chạy `config` đúng nhưng `up` vẫn không thấy file | `config` chỉ xác thực model; host path không tồn tại hoặc sai type | Kiểm tra file host trước `up`; bật fail-fast |
-| Đường dẫn host khác mong đợi | Base directory, `-f`, `--project-directory`, Docker context hoặc symlink | Xem `config`, canonical path và inspect mount source |
-| Data nằm trong container nhưng host không có report | App ghi ra path khác bind target hoặc vào tmpfs | Kiểm tra biến đường dẫn output, `.Mounts.Destination` và log |
+| `up` errors *not a directory* mounting a file | Host source missing and auto-created as directory; or source/target type mismatch | Check host file/dir type, fix `source`, use `create_host_path: false` |
+| Directory named `app.conf` appears on host | Short-syntax bind with nonexistent source file | Verify path in lab; do not delete without knowing ownership; fix mount |
+| Added `:ro` yet wrong directory still appears | `:ro` blocks container writes, not host source creation | Use long syntax `bind.create_host_path: false` |
+| Container accidentally alters repo files | Overly broad RW bind; script writes to shared target | Check `.Mounts`, command/env; switch to RO or narrow source |
+| Read-only container rootfs still writes files | RW tmpfs/volume/bind exists at that path | Separate rootfs from individual mount permissions |
+| Default image files vanish inside container | Host directory bind obscures image contents | Check target path; mount specific child file instead of folder |
+| File written, then vanishes after recreate | File lived in tmpfs or container writable layer | Use intentional named volume/bind if persistence is needed |
+| Container-written file shows up on host | Runtime path falls under an RW bind mount | Verify host source and permissions; expected bind behavior |
+| `Permission denied` despite host file existing | UID/GID, mode, host permissions, SELinux, or sharing layer | Inspect ownership, mount RW/RO, policy; avoid careless `chmod 777` |
+| Tmpfs out of space | Hit `tmpfs.size` or memory limits | Inspect usage, trim scratch data, tune limits carefully |
+| CI job B overwrites job A's report | Both jobs share the same host bind source | Isolate artifact directories per job/commit |
+| `config` passes yet `up` still cannot find file | `config` validates model only; host path missing or wrong type | Verify host files before `up`; enable fail-fast |
+| Host path differs from expectations | Base directory, `-f`, `--project-directory`, Docker context, or symlinks | Inspect `config`, canonical paths, and mount sources |
+| Data exists in container yet host lacks report | App writes outside bind target or into tmpfs | Check output path variables, `.Mounts.Destination`, and logs |
 
-### Chuỗi kiểm tra không phá hủy
+### Non-destructive verification sequence
 
 ```bash
-# Xem Compose model, source/target và kiểu mount
+# Inspect Compose model, source/target, and mount types
 docker compose -p mount-safety-lab -f compose.yaml config
 
-# Kiểm tra trạng thái và service log
+# Check container status and service logs
 docker compose -p mount-safety-lab -f compose.yaml ps -a
 docker compose -p mount-safety-lab -f compose.yaml logs --tail=50 safe
 
-# Xem Docker context hiện tại
+# Check active Docker context
 docker context show
 
-# Xác định ID container cần inspect
+# Identify container ID to inspect
 docker compose -p mount-safety-lab -f compose.yaml ps -q safe
 ```
 
-Trước khi dùng câu lệnh xóa, cần phân loại chính xác **đâu là bind source của host**, **đâu là tmpfs** và **đâu là named volume**. Lệnh `docker compose config` có thể in đường dẫn hoặc giá trị môi trường nhạy cảm; không đưa output đầy đủ lên log công khai.
+Before running any deletion command, accurately classify **what is a host bind source**, **what is tmpfs**, and **what is a named volume**. `docker compose config` can print sensitive paths or interpolated environment values; never post full outputs to public logs.
 
-## 12. Dọn lab mà không xóa nhầm dữ liệu host
+## 12. Cleaning up the lab without deleting host data by mistake
 
-Sau khi đã thu đủ kết quả, dừng các container thuộc project với các profile dùng trong lab:
+After gathering all observations, stop the lab project's containers across the profiles used:
 
 ```bash
 docker compose -p mount-safety-lab \
@@ -779,54 +779,54 @@ docker compose -p mount-safety-lab \
   -f compose.yaml down
 ```
 
-`down` của project **không tự xóa nội dung bind source host** như `host-input/app.conf` hoặc `host-output/result.txt`. Tmpfs của container đã bị gỡ không giữ `session.txt`. Image local đã build có thể còn trong image store; không cần xóa image để hoàn thành bài.
+Project `down` **does not delete host bind source contents** like `host-input/app.conf` or `host-output/result.txt`. Unmounted container tmpfs does not keep `session.txt`. Locally built images may remain in the image store; you do not need to remove images to complete this lesson.
 
-Sau đó kiểm tra **bằng mắt và filesystem host**:
+Next, inspect **visually and on the host filesystem**:
 
-- `host-input/app.conf` phải là file cấu hình bạn tạo, chứa `origin=host`.
-- `host-output/result.txt` là file được tạo có chủ đích ở bước RW demo.
-- `host-input/typo.conf` có thể là **directory bị tạo nhầm** ở bước typo demo; chỉ xử lý nó nếu bạn xác nhận nằm trong **thư mục lab**, không chứa dữ liệu cần giữ, không có service sử dụng.
+- `host-input/app.conf` should be the config file you created, containing `origin=host`.
+- `host-output/result.txt` is the file intentionally created in the RW demo step.
+- `host-input/typo.conf` may be the **mistakenly created directory** from the typo demo step; touch it only after confirming it sits inside the **lab folder**, holds no needed data, and is unused by any service.
 
-Không có lệnh `rm -rf`, `Remove-Item -Recurse` hay `down --volumes` tự động trong hướng dẫn dọn vì mục đích chính là **nhận diện và tránh xóa nhầm**. Nếu bạn muốn xóa file lab, hãy làm sau khi xác định đường dẫn tuyệt đối và xác nhận từng đối tượng. Nếu một directory typo rỗng đã được xác minh, có thể dùng `rmdir` trên **đường dẫn cụ thể trong lab**; lệnh này từ chối xóa directory không rỗng trong điều kiện thông thường.
+There are no automated `rm -rf`, `Remove-Item -Recurse`, or `down --volumes` commands in this cleanup guide because the whole goal is **recognizing and avoiding accidental deletion**. If you choose to remove lab files, do so only after confirming absolute paths and verifying each item individually. If an empty typo directory has been verified, `rmdir` on **that specific lab path** refuses to delete non-empty directories under normal conditions.
 
-**Không nhầm cleanup Compose với cleanup host:** xóa container/network không hoàn tác các thay đổi mà container đã ghi qua bind mount.
+**Do not confuse Compose cleanup with host cleanup:** removing containers/networks never rolls back changes written by containers through bind mounts.
 
-## 13. Bài tập đánh giá rủi ro
+## 13. Risk-assessment exercises
 
-### Bài 1. Sai một ký tự trong đường dẫn file
+### Exercise 1. Single-character typo in a file path
 
-File đúng ở host là `./config/api.yaml`. Compose dùng:
+The real host file is `./config/api.yaml`. Compose uses:
 
 ```yaml
 volumes:
   - ./config/api.yam:/etc/api/api.yaml:ro
 ```
 
-**Câu hỏi:** Với `./config/api.yam` chưa tồn tại, điều gì có thể xuất hiện trên host? `:ro` có ngăn hiện tượng này không?
+**Question:** With `./config/api.yam` nonexistent, what can appear on the host? Does `:ro` prevent this?
 
-**Đáp án gợi ý:** Một directory `api.yam` có thể được tạo tự động do cú pháp bind ngắn. `:ro` chỉ ngăn container ghi vào mount sau khi tạo; nó không ngăn tạo directory nguồn. Sửa path, kiểm tra file tồn tại, dùng dạng dài `create_host_path: false` và `read_only: true`.
+**Suggested answer:** A directory named `api.yam` can be auto-created by short-syntax bind behavior. `:ro` only blocks container writes to the mount afterward; it does not prevent auto-creating the source directory. Fix the path, verify the file exists, and use long syntax `create_host_path: false` and `read_only: true`.
 
-### Bài 2. Đọc được nhưng vẫn có thể bị ghi nhầm
+### Exercise 2. Readable yet vulnerable to accidental writes
 
-Một container chỉ cần đọc certificate, nhưng Compose mount toàn bộ thư mục cấu hình với quyền RW. Nêu ít nhất ba nguy cơ và cách giảm.
+A container only needs to read a certificate, yet Compose mounts the entire config folder RW. List at least three risks and ways to reduce them.
 
-**Đáp án gợi ý:** Container có thể ghi đè certificate, sửa file cấu hình khác và làm lộ dữ liệu không cần thiết. Thu hẹp nguồn thành **file** cần đọc, đặt `read_only: true`, `create_host_path: false`, giới hạn user/permissions và quản lý rotation có chủ đích.
+**Suggested answer:** The container could overwrite the certificate, alter other config files, and gain read access to unneeded data. Narrow the source to the **specific file** needed, set `read_only: true` and `create_host_path: false`, restrict user/permissions, and manage rotation deliberately.
 
-### Bài 3. File output có thật ở host
+### Exercise 3. Output files genuinely live on the host
 
-Service `reporter` gắn `./artifacts:/out` RW. Lệnh trong container ghi `/out/report.json`. File ở đâu sau khi container bị xóa bằng `down`?
+Service `reporter` mounts `./artifacts:/out` RW. A command inside the container writes `/out/report.json`. Where is the file after removing containers with `down`?
 
-**Đáp án gợi ý:** File vẫn tồn tại ở `./artifacts/report.json` trên host nếu ghi thành công và không bị quy trình khác xóa. `down` không tự rollback dữ liệu đã ghi qua bind mount.
+**Suggested answer:** The file remains at `./artifacts/report.json` on the host if the write succeeded and no other process removed it. `down` does not roll back data written through bind mounts.
 
-### Bài 4. Tmpfs có thay named volume không?
+### Exercise 4. Can tmpfs replace a named volume?
 
-Database lưu file ở `/var/lib/app` và cần giữ dữ liệu sau khi container được tạo lại. Có nên mount `type: tmpfs` vào đó chỉ vì nhanh không?
+A database stores files in `/var/lib/app` and must retain data across container recreates. Should you mount `type: tmpfs` there just because it is fast?
 
-**Đáp án gợi ý:** Không nếu dữ liệu phải bền vững. Tmpfs bị mất theo vòng đời mount/container. Chọn storage bền vững và có backup/restore; tmpfs chỉ phù hợp dữ liệu tạm có thể tái tạo.
+**Suggested answer:** No, if data must persist. Tmpfs is lost across the mount/container lifecycle. Choose persistent storage with backup/restore; tmpfs suits only disposable, regenerable temp data.
 
-### Bài 5. Root filesystem read-only nhưng ghi file vẫn thành công
+### Exercise 5. Read-only root filesystem yet file write still succeeds
 
-Service có:
+A service has:
 
 ```yaml
 read_only: true
@@ -835,44 +835,44 @@ volumes:
     target: /run/app
 ```
 
-Ứng dụng ghi được `/run/app/cache.txt`. Có phải `read_only: true` bị Docker bỏ qua?
+The app writes `/run/app/cache.txt`. Is Docker ignoring `read_only: true`?
 
-**Đáp án gợi ý:** Không. Root filesystem read-only là một phạm vi; tmpfs là mount riêng và có thể ghi. Kiểm tra từng mount thay vì suy luận toàn container bất biến.
+**Suggested answer:** No. A read-only root filesystem is one scope; tmpfs is a separate mount that can be writable. Inspect each mount individually instead of assuming the whole container is immutable.
 
-### Bài 6. Hai job CI khác project nhưng vẫn xung đột dữ liệu
+### Exercise 6. Two CI jobs with different project names still collide on data
 
-Job A dùng `-p ci-a` và job B dùng `-p ci-b`, nhưng cả hai mount `./artifacts:/out` từ cùng một workspace. Vì sao hai job vẫn có thể ghi đè lẫn nhau?
+Job A uses `-p ci-a` and Job B uses `-p ci-b`, yet both mount `./artifacts:/out` from the same workspace. Why can they overwrite each other?
 
-**Đáp án gợi ý:** Project name phân biệt tài nguyên Compose, **không namespace đường dẫn bind host**. Cả hai có thể chia sẻ một directory thật trên host. Tạo artifact directory riêng cho mỗi job và kiểm soát quyền.
+**Suggested answer:** Project names scope Compose resources, **not host bind paths**. Both share a single physical directory on the host. Create isolated artifact directories per job and manage permissions.
 
-### Bài 7. Thiếu file cấu hình trên một server mới
+### Exercise 7. Missing config file on a new server
 
-Compose dùng dạng dài với `create_host_path: false` và `read_only: true` cho `/srv/app/config.yml`. Máy chủ mới chưa có file này nên `up` thất bại. Có nên bỏ `create_host_path: false` để service chạy không?
+Compose uses long syntax with `create_host_path: false` and `read_only: true` for `/srv/app/config.yml`. A new server lacks this file, so `up` fails. Should you remove `create_host_path: false` so the service starts?
 
-**Đáp án gợi ý:** Không. Lỗi có giá trị: file cấu hình bắt buộc chưa được cấp. Hãy chuẩn bị file đúng tại host với nội dung, owner và quyền phù hợp, rồi chạy lại; đừng tự tạo directory thay file và che lỗi.
+**Suggested answer:** No. The failure is valuable: a mandatory config file has not been provisioned. Provision the real file on the host with valid content, owner, and permissions, then retry; never auto-create a directory in place of a file and hide the mistake.
 
-### Bài 8. Tmpfs cho dữ liệu nhạy cảm
+### Exercise 8. Tmpfs for sensitive data
 
-Nhóm định lưu token ngắn hạn trong tmpfs và nói: “Vì nằm trên RAM nên tuyệt đối không thể bị đọc hoặc ghi vào swap.” Nhận định này đúng không?
+A team plans to store short-lived tokens in tmpfs, claiming: "Because it's in RAM, it can never be read or written to swap." Is that accurate?
 
-**Đáp án gợi ý:** Không. Tmpfs không tự là secret store an toàn tuyệt đối; threat model còn phụ thuộc process permissions, quyền quản trị host, swap, memory dump và backend. Dùng cơ chế cấp secrets phù hợp, hạn chế quyền, rotation và tránh log nhạy cảm.
+**Suggested answer:** No. Tmpfs is not an unconditionally secure secret store; the threat model still involves process permissions, host admin privileges, swap, memory dumps, and backend behavior. Use proper secrets delivery, restrict permissions, rotate credentials, and avoid logging secrets.
 
-## 14. Checklist trước khi cho container chạm filesystem host
+## 14. Checklist before letting containers touch the host filesystem
 
-- [ ] Tôi biết mount là **bind**, **named volume** hay **tmpfs**, và hiểu vòng đời dữ liệu.
-- [ ] Tôi xác nhận **host source path thực tế**, kể cả base path, `-f`, project directory và Docker context.
-- [ ] Tôi kiểm tra file nguồn là **file**, directory nguồn là **directory**, không chỉ dựa vào phần mở rộng tên.
-- [ ] Nếu source host bắt buộc tồn tại, tôi dùng `type: bind` và `bind.create_host_path: false`.
-- [ ] Nếu container chỉ đọc cấu hình, tôi đặt `read_only: true` ở đúng bind mount.
-- [ ] Tôi không hiểu `:ro` là cơ chế ngăn Docker tạo nhầm source directory.
-- [ ] Tôi tránh mount toàn bộ filesystem host hoặc repository khi chỉ cần một file/thư mục con.
-- [ ] Tôi biết bind mount RW có thể khiến container **ghi/xóa dữ liệu host thật**.
-- [ ] Tôi có đường dẫn output riêng và được phép bỏ cho từng job kiểm thử tích hợp.
-- [ ] Tôi biết `read_only: true` ở rootfs không nhất thiết cấm ghi vào tmpfs hoặc mount riêng.
-- [ ] Tôi dùng tmpfs chỉ cho dữ liệu **có thể mất** và đã giới hạn dung lượng phù hợp.
-- [ ] Tôi không xem tmpfs hay bind mount RO là cơ chế bảo mật secrets hoàn chỉnh.
-- [ ] Tôi kiểm tra `docker compose config` và `docker inspect .Mounts` trước khi kết luận nguyên nhân lỗi.
-- [ ] Tôi không để container chạy quyền quá rộng hoặc ghi vào thư mục host nhạy cảm.
-- [ ] Tôi không xóa thư mục host hay volume khi chưa xác minh đường dẫn, nguồn dữ liệu và backup.
+- [ ] I know whether the mount is **bind**, **named volume**, or **tmpfs**, and understand its data lifecycle.
+- [ ] I verified the **actual host source path**, accounting for base path, `-f`, project directory, and Docker context.
+- [ ] I verified a file source is a **file** and a directory source is a **directory**, not relying solely on filename extensions.
+- [ ] When a host source must exist, I use `type: bind` and `bind.create_host_path: false`.
+- [ ] When a container only reads configs, I set `read_only: true` on that exact bind mount.
+- [ ] I do not mistake `:ro` for a guard against Docker auto-creating a mistaken source directory.
+- [ ] I avoid mounting the entire host filesystem or repo when only one file or subdirectory is needed.
+- [ ] I understand RW bind mounts let containers **modify/delete real host data**.
+- [ ] I use isolated, disposable output paths for each integration test job.
+- [ ] I know `read_only: true` on rootfs does not block writes to tmpfs or separate mounts.
+- [ ] I use tmpfs only for data **that can be lost** and cap its size appropriately.
+- [ ] I do not treat tmpfs or RO bind mounts as a complete secrets security solution.
+- [ ] I inspect `docker compose config` and `docker inspect .Mounts` before concluding root causes.
+- [ ] I do not run containers with overly broad privileges or write to sensitive host folders.
+- [ ] I never delete host directories or volumes before verifying paths, data sources, and backups.
 
-**Ghi nhớ:** Bind mount là **liên kết trực tiếp đến đường dẫn host**, không phải bản sao vô hại. Cú pháp ngắn có thể **tự tạo directory source sai** khi file không tồn tại; mount RW có thể **ghi đè hoặc xóa dữ liệu thật trên host**. Với file bắt buộc chỉ để đọc, ưu tiên dạng dài với **`create_host_path: false` + `read_only: true`**, xác minh đúng loại/path trước khi `up`. Với dữ liệu tạm có thể mất, dùng **tmpfs** phù hợp và chấp nhận rằng recreate container sẽ xóa nội dung. Sự cẩn trọng ở ranh giới filesystem này là nền tảng để Docker Compose tái tạo được, an toàn và dễ khắc phục sự cố.
+**Remember:** A bind mount is a **direct link to a host path**, not a harmless copy. Short syntax can **auto-create a wrong directory source** when a file is missing; RW mounts can **overwrite or delete real host data**. For mandatory read-only files, prefer long syntax with **`create_host_path: false` + `read_only: true`**, verifying file types and paths before `up`. For disposable temporary data, use **tmpfs** properly and accept that container recreate clears its contents. Discipline at this filesystem boundary is the foundation for reproducible, safe, and maintainable Docker Compose stacks.

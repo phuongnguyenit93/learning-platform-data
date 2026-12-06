@@ -1,69 +1,69 @@
-# Cấu hình command và entrypoint rồi đối chiếu với mặc định của image
+# Configuring `command` and `entrypoint` and Comparing Against Image Defaults
 
-> **Chương:** Khai báo service  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo, vận hành và kiểm thử ứng dụng nhiều container.
+> **Chapter:** Service Definitions  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare, operate, and test multi-container applications.
 
-Trong Docker Compose, một service có thể chọn image, cấu hình biến môi trường, network, volume, healthcheck và cách khởi động tiến trình chính. Hai trường `command` và `entrypoint` quyết định **chương trình nào được chạy** và **các đối số nào được truyền vào chương trình đó**. Đây là phần dễ nhầm khi một image đã có `ENTRYPOINT` và `CMD` trong Dockerfile nhưng file `compose.yaml` lại ghi đè một hoặc cả hai.
+In Docker Compose, a service can select an image and configure environment variables, networks, volumes, healthchecks, and how the main process starts. The two fields `command` and `entrypoint` determine **which program runs** and **which arguments are passed to that program**. This is easy to get wrong when an image already defines `ENTRYPOINT` and `CMD` in its Dockerfile, yet `compose.yaml` overrides one or both.
 
-Ví dụ, cùng một image có thể được dùng cho **API server**, **worker**, **job migration** hoặc **kiểm thử tích hợp** bằng cách thay đổi lệnh khởi động. Tuy nhiên, nếu thay nhầm entrypoint, service có thể bỏ qua script chuẩn bị môi trường hoặc không xử lý tín hiệu dừng đúng cách. Bài này hướng dẫn đọc mặc định từ image, dự đoán kết quả của từng cấu hình Compose, kiểm chứng trên container thật và xử lý các sự cố thường gặp.
+For instance, the same image might be reused for an **API server**, **worker**, **migration job**, or **integration tests** simply by changing the startup command. However, overriding the wrong entrypoint can skip environment-preparation scripts or break proper stop-signal handling. This lesson walks through inspecting image defaults, predicting the outcome of each Compose configuration, verifying on real containers, and troubleshooting common issues.
 
-## 1. Mục tiêu học tập và điều kiện trước khi bắt đầu
+## 1. Learning Objectives and Prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `ENTRYPOINT` và `CMD` trong image và mối quan hệ của chúng với `entrypoint`/`command` trong Compose.
-2. Xác định cách Compose xử lý trường bị bỏ qua, `null`, một giá trị cụ thể, list rỗng `[]` hoặc chuỗi rỗng `''`.
-3. Dùng `docker image inspect` để đọc mặc định image, `docker compose config` để xem mô hình Compose và `docker inspect` để xác minh cấu hình container đã tạo.
-4. Phân biệt cú pháp command dạng chuỗi và dạng list, cách gọi shell, nội suy `$VAR` của Compose, biến môi trường trong container và các ký tự đặc biệt.
-5. Điều chỉnh lệnh cho API, worker và job một lần mà vẫn giữ khả năng khởi động, healthcheck, nhận tín hiệu dừng và dọn dẹp an toàn.
+1. Explain the roles of `ENTRYPOINT` and `CMD` in an image and how they relate to `entrypoint`/`command` in Compose.
+2. Determine how Compose handles an omitted field, `null`, a concrete value, an empty list `[]`, or an empty string `''`.
+3. Use `docker image inspect` to read image defaults, `docker compose config` to view the Compose model, and `docker inspect` to verify the created container's configuration.
+4. Distinguish string vs. list command syntax, shell invocation, Compose `$VAR` interpolation, container environment variables, and special characters.
+5. Adjust commands for APIs, workers, and one-off jobs while preserving startup behavior, healthchecks, stop signals, and clean shutdown.
 
-**Yêu cầu:** Có Docker Engine hoặc Docker Desktop đang hoạt động và Docker Compose V2. Kiểm tra:
+**Requirements:** Docker Engine or Docker Desktop running with Docker Compose V2. Check with:
 
 ```bash
 docker compose version
 docker version
 ```
 
-`docker version` phải hiển thị cả **Client** và **Server**. Các lệnh `docker image inspect`, `docker compose create` và `docker compose run` trong bài cần Docker daemon; lần đầu thử nghiệm có thể cần Internet để tải image.
+`docker version` must show both **Client** and **Server**. Commands like `docker image inspect`, `docker compose create`, and `docker compose run` in this lesson require the Docker daemon; the first run may need Internet access to pull images.
 
-## 2. Phân biệt mặc định trong Dockerfile và ghi đè trong Compose
+## 2. Distinguishing Dockerfile Defaults from Compose Overrides
 
-### 2.1. `CMD` là lệnh hoặc tham số mặc định
+### 2.1. `CMD` Is the Default Command or Arguments
 
-Trong Dockerfile, `CMD` cung cấp hành động mặc định khi một container được khởi động mà không có chỉ định thay thế. Ví dụ:
+In a Dockerfile, `CMD` provides the default action when a container starts without an overriding specification. Example:
 
 ```dockerfile
 FROM alpine:3.20
-CMD ["/bin/echo", "Xin chao tu image"]
+CMD ["/bin/echo", "Hello from image"]
 ```
 
-Với image được build từ Dockerfile này, nếu không có `ENTRYPOINT`, Docker chạy `/bin/echo` với đối số `Xin chao tu image`. Nếu Compose chỉ định `command`, giá trị đó thay thế **CMD** của image, thay vì tự động nối thêm vào CMD mặc định.
+With an image built from this Dockerfile, if there is no `ENTRYPOINT`, Docker runs `/bin/echo` with the argument `Hello from image`. If Compose specifies `command`, that value replaces the image's **CMD** rather than appending to the default CMD.
 
-`CMD` có thể dùng để chứa **các tham số mặc định cho ENTRYPOINT**. Ví dụ thiết kế một image như sau:
+`CMD` can also hold **default arguments for ENTRYPOINT**. Consider an image designed as follows:
 
 ```dockerfile
 FROM alpine:3.20
 ENTRYPOINT ["/bin/echo", "PREFIX:"]
-CMD ["mac-dinh"]
+CMD ["default"]
 ```
 
-Khi không ghi đè, tiến trình được chạy tương đương:
+With no overrides, the resulting process execution is equivalent to:
 
 ```text
-/bin/echo PREFIX: mac-dinh
+/bin/echo PREFIX: default
 ```
 
-Nếu service Compose của image này khai báo `command: ["moi"]` mà không thay `entrypoint`, lệnh tương đương:
+If a Compose service using this image declares `command: ["new"]` without changing `entrypoint`, the equivalent command is:
 
 ```text
-/bin/echo PREFIX: moi
+/bin/echo PREFIX: new
 ```
 
-Hai Dockerfile trên chỉ để giải thích cơ chế; bài thực hành cuối sử dụng image `alpine:3.20` có sẵn nên không cần tạo Dockerfile riêng.
+The two Dockerfiles above are only to explain the mechanism; the final lab uses the prebuilt `alpine:3.20` image, so no custom Dockerfile is needed.
 
-### 2.2. `ENTRYPOINT` chọn chương trình khởi chạy
+### 2.2. `ENTRYPOINT` Selects the Startup Program
 
-`ENTRYPOINT` của image thường chọn executable chính hoặc script chuẩn bị môi trường. Một số image dùng script này để chờ phụ thuộc, tạo thư mục, phân quyền, nạp cấu hình rồi gọi chương trình cuối cùng. Khi image có **exec-form ENTRYPOINT**, các phần tử từ `CMD` thường trở thành đối số đặt sau ENTRYPOINT:
+An image's `ENTRYPOINT` typically selects the main executable or an environment-setup script. Some images use this script to wait for dependencies, create directories, set permissions, load configs, and then invoke the final program. When an image has an **exec-form ENTRYPOINT**, elements from `CMD` usually become arguments placed after ENTRYPOINT:
 
 ```text
 ENTRYPOINT ["/usr/local/bin/start"]
@@ -72,38 +72,38 @@ CMD        ["serve", "--port", "8080"]
 => /usr/local/bin/start serve --port 8080
 ```
 
-Nếu `/usr/local/bin/start` là script, nó cần chủ động xử lý các tham số. Không thể mặc định rằng mọi entrypoint đều tự chuyển tiếp mọi đối số hoặc tự chạy lệnh từ CMD.
+If `/usr/local/bin/start` is a script, it must explicitly handle those arguments. Never assume every entrypoint automatically forwards all arguments or runs commands from CMD.
 
-Dockerfile cũng có **shell-form** (`ENTRYPOINT some command` hoặc `CMD some command`). Shell form chịu ảnh hưởng của shell cấu hình trong image và có hành vi truyền đối số, tín hiệu khác exec form. Vì vậy khi kiểm tra một image cụ thể, hãy đọc `Config.Entrypoint` và `Config.Cmd` thực tế, thay vì chỉ suy từ tên image.
+Dockerfiles also support **shell-form** (`ENTRYPOINT some command` or `CMD some command`). Shell form is affected by the shell configured in the image and behaves differently from exec form regarding argument passing and signals. Therefore, when inspecting a specific image, read its actual `Config.Entrypoint` and `Config.Cmd` instead of guessing from the image name.
 
-### 2.3. Phân công trách nhiệm
+### 2.3. Separation of Responsibilities
 
-| Nơi khai báo | Trường | Vai trò khi khởi động |
+| Where declared | Field | Role at startup |
 |---|---|---|
-| Dockerfile của image | `ENTRYPOINT` | Chương trình hoặc script được chạy mặc định |
-| Dockerfile của image | `CMD` | Lệnh mặc định, hoặc nhóm đối số mặc định cho ENTRYPOINT |
-| `compose.yaml` của service | `entrypoint` | Ghi đè ENTRYPOINT của image |
-| `compose.yaml` của service | `command` | Ghi đè CMD của image |
+| Image Dockerfile | `ENTRYPOINT` | Default program or script executed |
+| Image Dockerfile | `CMD` | Default command, or default argument group for ENTRYPOINT |
+| Service `compose.yaml` | `entrypoint` | Overrides the image's ENTRYPOINT |
+| Service `compose.yaml` | `command` | Overrides the image's CMD |
 
-Compose không sửa nội dung image gốc. Nó tạo container mới với cấu hình khởi động được tổng hợp từ image và các trường của service. Vì thế có thể có nhiều container dùng **cùng image** nhưng `Entrypoint`/`Cmd` khác nhau.
+Compose does not modify the underlying image. It creates a new container whose startup configuration is merged from the image and the service fields. Thus, multiple containers can use the **same image** with different `Entrypoint`/`Cmd` values.
 
-## 3. Ma trận ưu tiên: Docker image so với Compose service
+## 3. Precedence Matrix: Docker Image vs. Compose Service
 
-Khi đọc `compose.yaml`, kiểm tra hai trường **độc lập** nhưng có quan hệ:
+When reading `compose.yaml`, examine the two fields **independently** yet in relation to each other:
 
-| `entrypoint` trong Compose | `command` trong Compose | Hành vi cần hiểu |
+| `entrypoint` in Compose | `command` in Compose | Behavior to understand |
 |---|---|---|
-| Bỏ qua hoặc `null` | Bỏ qua hoặc `null` | Dùng ENTRYPOINT và CMD mặc định của image |
-| Bỏ qua hoặc `null` | Chuỗi/list có giá trị | Dùng ENTRYPOINT mặc định của image, thay CMD bằng Compose command |
-| Chuỗi/list có giá trị | Bỏ qua hoặc `null` | Dùng Compose entrypoint; **CMD mặc định image bị bỏ qua** |
-| Chuỗi/list có giá trị | Chuỗi/list có giá trị | Dùng Compose entrypoint kết hợp Compose command |
-| `[]` hoặc `''` | Bỏ qua hoặc `null` | Xóa entrypoint mặc định; CMD mặc định image cũng không được dùng khi entrypoint Compose khác `null`, nên có thể thiếu executable |
-| `[]` hoặc `''` | Chuỗi/list có giá trị | Xóa ENTRYPOINT image; dùng Compose command làm lệnh thực thi chính |
-| Bỏ qua/`null` hoặc có entrypoint | `[]` hoặc `''` | Bỏ CMD mặc định và không thêm đối số/lệnh từ `command`; có chạy được hay không phụ thuộc entrypoint còn lại |
+| Omitted or `null` | Omitted or `null` | Uses image default ENTRYPOINT and CMD |
+| Omitted or `null` | Non-empty string/list | Uses image default ENTRYPOINT, replaces CMD with Compose `command` |
+| Non-empty string/list | Omitted or `null` | Uses Compose `entrypoint`; **image default CMD is ignored** |
+| Non-empty string/list | Non-empty string/list | Uses Compose `entrypoint` combined with Compose `command` |
+| `[]` or `''` | Omitted or `null` | Clears default entrypoint; image default CMD is also ignored when Compose `entrypoint` is non-null, so there may be no executable |
+| `[]` or `''` | Non-empty string/list | Clears image ENTRYPOINT; uses Compose `command` as the main executable command |
+| Omitted/`null` or set | `[]` or `''` | Clears default CMD and adds no arguments/command from `command`; whether it runs depends on the remaining entrypoint |
 
-**Điểm quan trọng:** Theo Compose Specification, khi `entrypoint` được cấu hình thành giá trị **khác null**, Compose không dùng CMD mặc định của image. Quy tắc này bao gồm trường hợp ghi đè entrypoint thành chuỗi/list cụ thể và trường hợp xóa bằng `[]`/`''`. Viết `command: null` không khôi phục CMD image nếu `entrypoint` Compose đã được đặt khác null.
+**Key point:** Per the Compose Specification, whenever `entrypoint` is configured to a **non-null** value, Compose ignores the image's default CMD. This rule applies both when overriding `entrypoint` with a specific string/list and when clearing it with `[]`/`''`. Writing `command: null` does not restore the image CMD if Compose `entrypoint` is set to a non-null value.
 
-### 3.1. Bỏ trường và đặt `null`
+### 3.1. Omitting Fields vs. Setting `null`
 
 ```yaml
 services:
@@ -116,20 +116,20 @@ services:
     command: null
 ```
 
-Cả hai service giữ mặc định tương ứng từ image. Cách viết đầu gọn hơn; cách thứ hai có thể hữu ích khi dùng Compose merge/override và muốn biểu đạt rõ việc quay về default. Khi xem file Compose kết hợp nhiều `-f`, luôn kiểm tra kết quả cuối bằng `docker compose config`.
+Both services retain their respective defaults from the image. The first form is shorter; the second can be useful with Compose merge/override files to explicitly express reverting to defaults. When combining multiple files with `-f`, always check the final result using `docker compose config`.
 
-### 3.2. Ghi đè CMD nhưng giữ ENTRYPOINT
+### 3.2. Overriding CMD While Keeping ENTRYPOINT
 
 ```yaml
 services:
   report:
     image: alpine:3.20
-    command: ["/bin/echo", "Bao cao duoc chay"]
+    command: ["/bin/echo", "Report executed"]
 ```
 
-Ở image Alpine này, kết quả có thể quan sát trực tiếp vì image không cấu hình một entrypoint bắt buộc. Với image khác có entrypoint script, command mới sẽ được truyền sau entrypoint đó. Ví dụ image cung cấp entrypoint chuẩn bị database có thể yêu cầu các tham số cụ thể: không thể cho rằng truyền một lệnh tùy ý luôn hoạt động.
+On this Alpine image, the result is directly visible because the image does not define a mandatory entrypoint. On another image with an entrypoint script, the new command is passed after that entrypoint. For example, an image with a database-initialization entrypoint may require specific parameters: do not assume passing an arbitrary command will always work.
 
-### 3.3. Ghi đè ENTRYPOINT nhưng không ghi command
+### 3.3. Overriding ENTRYPOINT Without Specifying `command`
 
 ```yaml
 services:
@@ -138,27 +138,27 @@ services:
     entrypoint: ["/bin/echo", "ENTRYPOINT"]
 ```
 
-Compose dùng `/bin/echo` làm entrypoint và **không tự nối CMD mặc định của Alpine** (mặc định thường là `/bin/sh`). Kết quả dự kiến là in một dòng `ENTRYPOINT` rồi thoát. Trường hợp này rất hữu ích để kiểm chứng rằng entrypoint override bỏ CMD image.
+Compose uses `/bin/echo` as the entrypoint and **does not automatically append Alpine's default CMD** (normally `/bin/sh`). The expected result is printing one line `ENTRYPOINT` and exiting. This case is great for verifying that an entrypoint override discards the image CMD.
 
-### 3.4. Ghi đè cả hai
+### 3.4. Overriding Both
 
 ```yaml
 services:
   probe:
     image: alpine:3.20
     entrypoint: ["/bin/echo", "PREFIX"]
-    command: ["tham-so-1", "tham-so-2"]
+    command: ["arg-1", "arg-2"]
 ```
 
-Với **exec-form list**, cách gọi hiệu dụng là:
+With **exec-form lists**, the effective invocation is:
 
 ```text
-/bin/echo PREFIX tham-so-1 tham-so-2
+/bin/echo PREFIX arg-1 arg-2
 ```
 
-Lúc này Compose đã quyết định đầy đủ executable và đối số của service; mặc định CMD/ENTRYPOINT của image không còn tham gia.
+Here Compose completely decides the service's executable and arguments; the image's default CMD/ENTRYPOINT no longer participate.
 
-### 3.5. `null`, `[]` và `''` không giống nhau
+### 3.5. `null`, `[]`, and `''` Are Not the Same
 
 ```yaml
 services:
@@ -175,57 +175,57 @@ services:
     entrypoint: []
 ```
 
-- `command: null` = không ghi đè CMD image (trừ khi có cấu hình entrypoint non-null làm image CMD bị bỏ qua).
-- `command: []` hoặc `command: ''` = ghi đè CMD thành **rỗng**.
-- `entrypoint: null` = giữ entrypoint image.
-- `entrypoint: []` hoặc `entrypoint: ''` = ghi đè entrypoint thành **rỗng**.
+- `command: null` = do not override image CMD (unless a non-null `entrypoint` config causes image CMD to be discarded).
+- `command: []` or `command: ''` = override CMD to **empty**.
+- `entrypoint: null` = keep image entrypoint.
+- `entrypoint: []` or `entrypoint: ''` = override entrypoint to **empty**.
 
-Không nên dùng `[]` và `''` để “quay lại default”: chúng mang ý nghĩa **xóa**. Nếu kết quả cuối cùng không có executable hợp lệ, quá trình tạo/chạy container có thể báo lỗi thiếu lệnh.
+Do not use `[]` or `''` to "revert to default": they mean **clear**. If the final result has no valid executable, container creation/startup may fail with a missing-command error.
 
-## 4. Đối chiếu image thật bằng `docker image inspect`
+## 4. Checking the Real Image with `docker image inspect`
 
-Không phải image nào cũng dùng ENTRYPOINT. Trước khi sửa một service, hãy đọc metadata từ đúng image/tag dự kiến chạy:
+Not every image uses an ENTRYPOINT. Before modifying a service, read the metadata from the exact image/tag you intend to run:
 
 ```bash
 docker pull alpine:3.20
 docker image inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' alpine:3.20
 ```
 
-`docker pull` dùng để lấy image nếu máy chưa có, đồng thời cập nhật tag từ registry. Phần `Entrypoint` và `Cmd` của `docker image inspect` cho biết **mặc định lưu trong image**, không phản ánh ghi đè trong Compose.
+`docker pull` fetches the image if missing locally and updates the tag from the registry. `Entrypoint` and `Cmd` from `docker image inspect` show **the defaults stored in the image**, not Compose overrides.
 
-Với image Alpine thông thường, bạn có thể thấy dạng:
+For a typical Alpine image, you might see something like:
 
 ```text
 Entrypoint=null Cmd=["/bin/sh"]
 ```
 
-Đây là kết quả **minh họa** cho image/tag nêu trên; hãy coi kết quả `inspect` trên máy của bạn là nguồn xác nhận. Không mặc định rằng một tag có thể cập nhật như `latest` sẽ luôn có cấu hình không đổi.
+This is **illustrative** output for the image/tag mentioned; treat the `inspect` output on your own machine as the source of truth. Never assume a mutable tag like `latest` will always keep the same configuration.
 
-Thử thêm một image thường có entrypoint:
+Try inspecting another image that commonly defines an entrypoint:
 
 ```bash
 docker pull nginx:alpine
 docker image inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' nginx:alpine
 ```
 
-Ở nhiều bản image Nginx chính thức, bạn sẽ thấy entrypoint kiểu `/docker-entrypoint.sh` và CMD chạy `nginx` với tham số giữ tiến trình ở foreground. Script entrypoint này xử lý các bước chuẩn bị trước khi chạy Nginx. Vì image có thể cập nhật, **không sao chép một cách mù quáng các giá trị đoán từ tài liệu**; luôn inspect đúng image/tag/digest đang dùng.
+In many official Nginx images, you will see an entrypoint like `/docker-entrypoint.sh` and a CMD running `nginx` with flags keeping it in the foreground. That entrypoint script handles preparation steps before starting Nginx. Because images can be updated, **do not blindly copy guessed values from docs**; always inspect the exact image/tag/digest you are using.
 
-### 4.1. Câu hỏi trước khi override
+### 4.1. Questions Before Overriding
 
-Khi định thêm `entrypoint` hoặc `command` vào service, hãy trả lời:
+Before adding `entrypoint` or `command` to a service, answer:
 
-1. Image đã có ENTRYPOINT chưa, là executable hay script?
-2. CMD image đang là chương trình chính hay chỉ là tham số cho entrypoint?
-3. Nếu thay `command`, entrypoint hiện tại có chấp nhận các đối số mới không?
-4. Nếu thay `entrypoint`, cần giữ lại bước khởi tạo nào mà entrypoint image đang thực hiện?
-5. Câu lệnh có cần shell để xử lý `&&`, `|`, `$VAR`, redirection hoặc wildcard không?
-6. Tiến trình mới có chạy liên tục để service giữ trạng thái `running`, hay được thiết kế thoát sau một job?
+1. Does the image already have an ENTRYPOINT, and is it an executable or a script?
+2. Is the image's CMD the main program or just arguments to the entrypoint?
+3. If replacing `command`, will the existing entrypoint accept the new arguments?
+4. If replacing `entrypoint`, what initialization steps from the image entrypoint must be preserved?
+5. Does the command need a shell to handle `&&`, `|`, `$VAR`, redirection, or wildcards?
+6. Should the new process stay running continuously so the service remains `running`, or is it designed to exit after a one-off job?
 
-Đối với image tự build, đọc Dockerfile là nguồn bổ sung để hiểu **ý định**. Dù vậy, metadata của image đang chạy vẫn là dữ liệu cần xác minh, vì image có thể được build từ commit/tag khác với Dockerfile bạn đang xem.
+For self-built images, reading the Dockerfile adds context about **intent**. Still, metadata on the running image remains what you need to verify, because the image might have been built from a different commit/tag than the Dockerfile you are viewing.
 
-## 5. Cách viết `command` và `entrypoint` trong Compose
+## 5. Writing `command` and `entrypoint` in Compose
 
-### 5.1. Dạng list: rõ executable và ranh giới đối số
+### 5.1. List Form: Explicit Executable and Argument Boundaries
 
 ```yaml
 services:
@@ -237,9 +237,9 @@ services:
       - "--mode=development"
 ```
 
-List có ba phần tử: executable và hai đối số. Chuỗi `"Hello from Compose"` vẫn là **một đối số**, không bị tách làm nhiều phần tại khoảng trắng. Đây là lựa chọn dễ đọc, dễ kiểm tra khi bạn không cần tính năng của shell.
+The list has three elements: the executable and two arguments. `"Hello from Compose"` stays **a single argument**, not split on whitespace. This is the cleanest, easiest-to-verify option when shell features are unnecessary.
 
-Dạng rút gọn tương đương:
+Equivalent inline form:
 
 ```yaml
 services:
@@ -248,9 +248,9 @@ services:
     command: ["/bin/echo", "Hello from Compose", "--mode=development"]
 ```
 
-### 5.2. Dạng chuỗi không ngầm gọi shell
+### 5.2. String Form Does Not Implicitly Invoke a Shell
 
-Compose cũng hỗ trợ chuỗi:
+Compose also supports strings:
 
 ```yaml
 services:
@@ -259,9 +259,9 @@ services:
     command: /bin/echo Hello
 ```
 
-**Không được suy rằng** cách viết chuỗi tương đương tự động chạy lệnh qua `/bin/sh -c`. Theo Compose Specification, shell-form của `command` **không mặc nhiên sử dụng SHELL mà image cấu hình** như lệnh `CMD` trong Dockerfile. Cú pháp như `&&`, `|`, `>`, glob và mở rộng biến môi trường cần được đưa vào shell một cách tường minh nếu muốn shell xử lý.
+**Do not assume** the string form automatically runs the command through `/bin/sh -c`. Per the Compose Specification, the shell-form of `command` **does not implicitly use the `SHELL` configured in the image** the way Dockerfile `CMD` does. Syntax such as `&&`, `|`, `>`, globs, and environment variable expansion must be explicitly passed to a shell if you want a shell to evaluate them.
 
-Ví dụ đúng cho một chuỗi cần shell:
+Proper example for a sequence needing a shell:
 
 ```yaml
 services:
@@ -270,14 +270,14 @@ services:
     command:
       - /bin/sh
       - -c
-      - 'echo "Bat dau"; sleep 1; echo "Hoan tat"'
+      - 'echo "Starting"; sleep 1; echo "Done"'
 ```
 
-Ở đây `/bin/sh` nhận `-c` và thực thi chuỗi lệnh. Dấu `;` được **shell** phân tích, không do YAML hay Compose thực thi. Dùng `&&` khi cần chỉ chạy lệnh tiếp theo nếu lệnh trước thành công; dùng `;` khi muốn tuần tự bất kể exit code.
+Here `/bin/sh` receives `-c` and executes the command string. The `;` is parsed by the **shell**, not executed by YAML or Compose. Use `&&` when the next command should run only if the previous one succeeds; use `;` to run sequentially regardless of exit code.
 
-Nếu image là bản tối giản không có `/bin/sh` (ví dụ một số image distroless), lệnh shell sẽ thất bại vì executable không tồn tại. Khi đó hãy chạy trực tiếp binary có sẵn trong image hoặc dùng image dành riêng cho tác vụ.
+If an image is minimal and lacks `/bin/sh` (e.g., certain distroless images), shell commands will fail because the executable does not exist. In that case, invoke an existing binary directly or use an image suited for the task.
 
-### 5.3. Dùng `entrypoint` khi thực sự cần thay chương trình khởi tạo
+### 5.3. Using `entrypoint` When You Truly Need to Replace the Init Program
 
 ```yaml
 services:
@@ -285,43 +285,43 @@ services:
     image: alpine:3.20
     entrypoint: ["/bin/sh", "-c"]
     command:
-      - 'echo "Test da khoi dong"; exit 0'
+      - 'echo "Test started"; exit 0'
 ```
 
-Ví dụ này hợp lệ vì `sh -c` nhận **một chuỗi script** ngay sau `-c`. Với `entrypoint: ["/bin/sh", "-c"]`, các phần tử trong `command` không còn là những đối số thông thường của ứng dụng: phần tử đầu là script, các phần tử tiếp theo (nếu có) được shell gán thành `$0`, `$1`… theo quy tắc riêng của `sh -c`. Vì vậy tránh tự nối nhiều phần tử `command` rồi tưởng rằng shell sẽ ghép chúng thành một script.
+This example works because `sh -c` takes **a single script string** right after `-c`. With `entrypoint: ["/bin/sh", "-c"]`, elements in `command` are no longer regular application arguments: the first element is the script, and subsequent elements (if any) are assigned by the shell to `$0`, `$1`, ... according to `sh -c` rules. So avoid splitting a command across multiple `command` items expecting the shell to join them into one script.
 
-Đối với ứng dụng bình thường, nếu chỉ muốn đổi tham số chạy, **ưu tiên sửa `command`** và giữ entrypoint image. Thay entrypoint khi biết rõ bạn muốn thay executable/script khởi tạo.
+For standard applications, if you only want to change runtime flags, **prefer modifying `command`** and keeping the image entrypoint. Replace `entrypoint` when you explicitly intend to replace the startup executable/script.
 
-## 6. Biến môi trường và dấu `$`: Compose khác shell bên trong container
+## 6. Environment Variables and `$`: Compose vs. In-Container Shell
 
-Đây là một nguồn lỗi khó nhận ra: Compose có thể thay thế `$VAR`/**`${VAR}`** ngay lúc đọc YAML, trước khi shell trong container chạy. Còn `environment` cung cấp biến cho tiến trình container.
+This is a subtle source of bugs: Compose can substitute `$VAR`/`${VAR}` while reading the YAML, before the container's shell ever runs. Meanwhile, `environment` supplies variables to the container process.
 
-Ví dụ muốn shell **trong container** in giá trị `GREETING`:
+Suppose you want the **in-container shell** to print the value of `GREETING`:
 
 ```yaml
 services:
   print-message:
     image: alpine:3.20
     environment:
-      GREETING: "Xin chao tu container"
+      GREETING: "Hello from container"
     command:
       - /bin/sh
       - -c
       - 'printf "%s\n" "$$GREETING"'
 ```
 
-Luồng diễn giải:
+Evaluation flow:
 
 ```text
-YAML nhận chuỗi:       printf "%s\n" "$$GREETING"
-Compose xử lý $$:      printf "%s\n" "$GREETING"
-Shell trong container: lấy GREETING từ environment
-Output:                Xin chao tu container
+YAML receives string:  printf "%s\n" "$$GREETING"
+Compose processes $$:  printf "%s\n" "$GREETING"
+Shell in container:    reads GREETING from environment
+Output:                Hello from container
 ```
 
-**Vì sao `$$GREETING`?** Cặp `$$` báo Compose giữ lại một ký tự `$` trong lệnh truyền xuống container. Sau đó shell ở runtime mới mở rộng `$GREETING`. Dùng nháy đơn **trong YAML** không đủ để yêu cầu Compose bỏ qua interpolation.
+**Why `$$GREETING`?** The double `$$` tells Compose to preserve a literal `$` in the command passed to the container. The runtime shell then expands `$GREETING`. Single quotes **in YAML** are not enough to stop Compose interpolation.
 
-Ngược lại, nếu muốn **Compose tự nội suy ngay khi đọc file**, dùng:
+Conversely, if you want **Compose itself to interpolate while reading the file**, use:
 
 ```yaml
 services:
@@ -329,30 +329,30 @@ services:
     image: alpine:3.20
     command:
       - /bin/echo
-      - "${MESSAGE:-Xin chao mac dinh}"
+      - "${MESSAGE:-Hello default}"
 ```
 
-`${MESSAGE:-...}` dùng mặc định khi biến không được đặt hoặc rỗng. Nguồn có thể là biến môi trường của process gọi Compose, file `.env` của project hoặc `--env-file` theo cách gọi. Biến chỉ dùng cho interpolation **không tự động** xuất hiện trong container nếu bạn không truyền bằng `environment`/`env_file` hay cơ chế khác.
+`${MESSAGE:-...}` uses the default when the variable is unset or empty. The source can be the environment of the process invoking Compose, the project's `.env` file, or `--env-file` depending on invocation. A variable used solely for interpolation **does not automatically** appear inside the container unless passed via `environment`/`env_file` or another mechanism.
 
-### 6.1. Không trộn lẫn ba tầng quoting
+### 6.1. Do Not Mix Up Three Layers of Quoting
 
-Khi nhìn:
+When looking at:
 
 ```yaml
 command: ["/bin/sh", "-c", 'echo "Value: $$VALUE"']
 ```
 
-hãy phân biệt:
+distinguish:
 
-- Nháy đơn bên ngoài `'...'` là **YAML quoting**, giúp chuỗi trong phần tử list giữ nguyên các dấu nháy kép và backslash bên trong.
-- `$$VALUE` được **Compose** chuyển thành `$VALUE`.
-- Nháy kép bên trong `"Value: $VALUE"` được **shell** xử lý sau khi container chạy và giúp kết quả mở rộng biến không bị tách từ ngoài ý muốn.
+- Outer single quotes `'...'` are **YAML quoting**, keeping internal double quotes and backslashes intact in the list item.
+- `$$VALUE` is turned into `$VALUE` by **Compose**.
+- Inner double quotes `"Value: $VALUE"` are processed by the **shell** after the container starts and prevent unwanted word splitting during variable expansion.
 
-Nếu command chứa các dấu `:` theo sau khoảng trắng, `#`, dấu `$`, `\` hoặc đoạn script nhiều dòng, kiểm tra cả cú pháp YAML lẫn giai đoạn interpolation. `docker compose config` cho biết mô hình đã xử lý; nhưng không bảo đảm shell runtime sẽ chạy đúng.
+If a command contains `:` followed by whitespace, `#`, `$`, `\`, or multiline scripts, check both YAML syntax and the interpolation stage. `docker compose config` shows the resolved model, though it does not guarantee the runtime shell will succeed.
 
-## 7. Kiểm chứng thực tế với một stack Compose
+## 7. Practical Verification with a Compose Stack
 
-Thực hành này dùng image `alpine:3.20` có sẵn trên registry, không tạo image riêng và không dùng dữ liệu bền vững. Tạo một thư mục riêng, chẳng hạn `compose-command-entrypoint-lab`, và tệp `compose.yaml`:
+This exercise uses the prebuilt `alpine:3.20` image, builds no custom image, and uses no persistent data. Create a dedicated directory, such as `compose-command-entrypoint-lab`, and a `compose.yaml` file:
 
 ```yaml
 name: command-entrypoint-lab
@@ -360,33 +360,33 @@ name: command-entrypoint-lab
 services:
   image-default:
     image: alpine:3.20
-    # Không override: giữ ENTRYPOINT và CMD của Alpine.
+    # No override: keeps Alpine's ENTRYPOINT and CMD.
 
   override-command:
     image: alpine:3.20
-    command: ["/bin/echo", "CMD tu Compose"]
+    command: ["/bin/echo", "CMD from Compose"]
 
   override-entrypoint:
     image: alpine:3.20
-    entrypoint: ["/bin/echo", "ENTRYPOINT tu Compose"]
-    # Không có command: CMD mặc định image bị bỏ qua.
+    entrypoint: ["/bin/echo", "ENTRYPOINT from Compose"]
+    # No command: image default CMD is ignored.
 
   override-both:
     image: alpine:3.20
     entrypoint: ["/bin/echo", "PREFIX:"]
-    command: ["tham-so-Compose"]
+    command: ["compose-arg"]
 
   shell-variable:
     image: alpine:3.20
     environment:
-      GREETING: "Xin chao tu shell trong container"
+      GREETING: "Hello from shell inside container"
     command:
       - /bin/sh
       - -c
       - 'printf "%s\n" "$$GREETING"'
 ```
 
-### Bước 1 — Kiểm tra mô hình Compose
+### Step 1 — Inspect the Compose Model
 
 ```bash
 docker compose config --quiet
@@ -394,22 +394,22 @@ docker compose config
 docker compose config --services
 ```
 
-- `docker compose config --quiet` kiểm tra cấu trúc YAML và mô hình Compose.
-- `docker compose config` hiển thị mô hình sau khi Compose xử lý, hữu ích để đối chiếu `entrypoint`/`command` ở từng service và phần `$$GREETING` đã thoát interpolation.
-- `docker compose config --services` phải liệt kê năm service trong ví dụ.
+- `docker compose config --quiet` validates YAML syntax and the Compose model.
+- `docker compose config` prints the resolved model after Compose processing, useful for comparing `entrypoint`/`command` per service and verifying `$$GREETING` escaped interpolation.
+- `docker compose config --services` should list the five services in the example.
 
-`docker compose config` chưa tạo container và **không thể tự xác nhận** image có chương trình tương ứng hay shell có chạy đúng. Nếu dự án thật chứa secret đã nội suy, không gửi output toàn bộ lệnh này vào ticket hoặc log công khai.
+`docker compose config` has not created containers yet and **cannot verify by itself** that the image contains the referenced executable or that the shell will succeed. If a real project contains interpolated secrets, do not post the full output of this command into tickets or public logs.
 
-### Bước 2 — So sánh mặc định image
+### Step 2 — Compare Image Defaults
 
 ```bash
 docker compose pull
 docker image inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}' alpine:3.20
 ```
 
-Đối chiếu giá trị trả về với các quy tắc ở mục 3. Lưu ý `docker image inspect` chỉ đọc image; Compose service `override-both` sẽ có cấu hình khác sau khi tạo container.
+Cross-check the returned values against the rules in section 3. Note that `docker image inspect` only reads the image; the Compose service `override-both` will have a different configuration once its container is created.
 
-### Bước 3 — Chạy lần lượt các service kiểu one-off
+### Step 3 — Run Each Service as a One-Off Task
 
 ```bash
 docker compose run --rm override-command
@@ -418,22 +418,22 @@ docker compose run --rm override-both
 docker compose run --rm shell-variable
 ```
 
-Kỳ vọng (bỏ qua thông báo kéo image/tạo network nếu có):
+Expected output (ignoring image pull / network creation notices if any):
 
-| Service | Dòng output dự kiến | Điều chứng minh |
+| Service | Expected output line | What it proves |
 |---|---|---|
-| `override-command` | `CMD tu Compose` | Compose command thay CMD của image |
-| `override-entrypoint` | `ENTRYPOINT tu Compose` | Compose entrypoint thay image entrypoint và làm image CMD bị bỏ qua |
-| `override-both` | `PREFIX: tham-so-Compose` | Compose command đi sau Compose entrypoint |
-| `shell-variable` | `Xin chao tu shell trong container` | `$$GREETING` được giữ để shell mở rộng khi chạy |
+| `override-command` | `CMD from Compose` | Compose `command` replaces the image's CMD |
+| `override-entrypoint` | `ENTRYPOINT from Compose` | Compose `entrypoint` replaces the image entrypoint and drops the image CMD |
+| `override-both` | `PREFIX: compose-arg` | Compose `command` follows Compose `entrypoint` |
+| `shell-variable` | `Hello from shell inside container` | `$$GREETING` was preserved for the shell to expand at runtime |
 
-`docker compose run --rm` phù hợp cho lệnh **chạy rồi kết thúc**, vì nó tạo container one-off và tự xóa container sau khi thoát. Đây không phải cách dùng cho API server/worker cần chạy lâu dài; với chúng thường dùng `docker compose up -d` cùng healthcheck và log.
+`docker compose run --rm` fits **run-and-exit** commands because it creates a one-off container and removes it upon exit. This is not how long-running API servers/workers should be run; those typically use `docker compose up -d` with healthchecks and logs.
 
-Service `image-default` không được đưa vào bốn lệnh trên vì CMD image Alpine mặc định thường mở shell `/bin/sh`, có thể tương tác với terminal tùy cấu hình TTY/STDIN. Thay vào đó, inspect metadata image như bước 2.
+The `image-default` service is omitted from those four commands because Alpine's default CMD normally opens `/bin/sh`, which can interact with the terminal depending on TTY/STDIN settings. Instead, inspect its image metadata as in Step 2.
 
-### Bước 4 — Soi cấu hình container sau khi tạo
+### Step 4 — Inspect the Created Container Configuration
 
-Để kiểm tra **cấu hình container thực tế**, tạo nhưng chưa chạy một container của service `override-both`:
+To check the **actual container configuration**, create—without starting—a container for `override-both`:
 
 ```bash
 docker compose create override-both
@@ -441,25 +441,25 @@ docker compose ps -a
 docker compose ps -a -q override-both
 ```
 
-Lấy ID trả về từ `docker compose ps -a -q override-both` và thay vào lệnh:
+Take the ID returned by `docker compose ps -a -q override-both` and substitute it into:
 
 ```bash
 docker inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}} Path={{json .Path}} Args={{json .Args}}' CONTAINER_ID
 ```
 
-`Config.Entrypoint` và `Config.Cmd` phản ánh cấu hình **container** sau override; `Path` và `Args` cho thấy executable và đối số Docker đã tổng hợp. Các trường hiển thị hoặc cách chuẩn hóa có thể khác giữa phiên bản Docker; trọng tâm là giá trị hiệu dụng phù hợp với `entrypoint`/`command` dự kiến.
+`Config.Entrypoint` and `Config.Cmd` reflect the **container** configuration after overrides; `Path` and `Args` show the executable and arguments synthesized by Docker. Displayed fields or normalization may vary across Docker versions; focus on whether the effective values match the expected `entrypoint`/`command`.
 
-### Bước 5 — Dọn tài nguyên thực hành
+### Step 5 — Clean Up Lab Resources
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng/xóa container thuộc project cùng network do Compose quản lý. Image đã pull có thể vẫn ở cache. Đừng dùng `--volumes` một cách máy móc khi áp dụng cùng thói quen dọn dẹp cho stack có PostgreSQL hoặc dữ liệu bền vững.
+This stops/removes project containers and Compose-managed networks. Pulled images may remain cached. Do not habitually pass `--volumes` when applying the same cleanup habit to stacks with PostgreSQL or persistent data.
 
-## 8. Tình huống thực tế: API, worker, migration và test
+## 8. Real-World Scenarios: API, Worker, Migration, and Tests
 
-Một image ứng dụng có thể chứa cùng code và dependency để chạy nhiều vai trò. Ví dụ minh họa cho image **do nhóm tự build**, đã cung cấp executable `node` và những file ứng dụng tương ứng:
+One application image can bundle the same code and dependencies to run multiple roles. Illustrative example for an image **built by your team** that provides the `node` executable and corresponding application files:
 
 ```yaml
 services:
@@ -479,107 +479,107 @@ services:
     profiles: ["tools"]
 ```
 
-Image `example/app:1.0` chỉ là **tên minh họa**. Ví dụ này giả định image không có ENTRYPOINT chặn các lệnh Node hoặc entrypoint hiện có được thiết kế để chuyển tiếp chính xác các đối số. **Trước khi áp dụng**, inspect image và thử từng lệnh; không thể mặc định mọi image Node chấp nhận cách gọi này.
+The image `example/app:1.0` is only an **illustrative name**. This example assumes the image either has no ENTRYPOINT blocking Node commands or has an entrypoint designed to forward arguments properly. **Before applying**, inspect the image and test each command; never assume every Node image accepts this invocation.
 
-Ở đây:
+Here:
 
-- `api` chạy liên tục để nhận HTTP request; sau đó nên bổ sung healthcheck và kết nối dependency phù hợp.
-- `worker` chạy một tiến trình nền, thường cần nhận tín hiệu dừng để hoàn tất job an toàn.
-- `migrate` là tác vụ kết thúc khi hoàn thành; có thể gọi tường minh bằng `docker compose run --rm migrate`. Profile `tools` giúp service này không khởi động cùng stack mặc định khi không được chọn.
+- `api` runs continuously to serve HTTP requests; healthchecks and proper dependency wiring should be added alongside it.
+- `worker` runs a background process and usually needs stop signals to finish in-flight jobs safely.
+- `migrate` is a task that exits when complete; it can be invoked explicitly via `docker compose run --rm migrate`. The `tools` profile prevents it from starting with the default stack unless selected.
 
-Nếu image có entrypoint như `/app/docker-entrypoint.sh` để cấu hình biến môi trường, quyền truy cập file hoặc secret, thay `command` thường giữ được chuỗi chuẩn bị đó; thay `entrypoint` có thể bỏ qua nó. Cần đọc thiết kế script và kiểm tra xem script có `exec "$@"` để chuyển tiếp lệnh hay không.
+If an image has an entrypoint like `/app/docker-entrypoint.sh` to set environment variables, file permissions, or secrets, overriding `command` usually preserves that preparation sequence, whereas overriding `entrypoint` may skip it. Read the script design and check whether it uses `exec "$@"` to forward the command.
 
-**Quan hệ với phụ thuộc và healthcheck:** `depends_on` có thể giúp sắp xếp hoặc đợi một dependency thỏa điều kiện như `service_healthy`, nhưng nó **không biến một command sai thành đúng**. Nếu ghi đè lệnh API thành một lệnh ngắn rồi thoát, container có thể chuyển sang `exited`, khiến healthcheck và các service phụ thuộc không hoạt động như kỳ vọng.
+**Relationship to dependencies and healthchecks:** `depends_on` can order startup or wait for a dependency to satisfy a condition like `service_healthy`, but it **does not turn a broken command into a working one**. Overriding an API command with a short-lived command that exits immediately will put the container into `exited`, preventing healthchecks and dependent services from working as expected.
 
-## 9. Entrypoint script, PID 1 và tín hiệu dừng
+## 9. Entrypoint Scripts, PID 1, and Stop Signals
 
-### 9.1. Script entrypoint cần chuyển tiếp tiến trình chính
+### 9.1. Entrypoint Scripts Need to Forward to the Main Process
 
-Một image do nhóm tự xây có thể dùng script:
+An image built by your team might use a script like:
 
 ```sh
 #!/bin/sh
 set -eu
 
-echo "Dang chuan bi moi truong..."
-# Thuc hien cac buoc khoi tao can thiet o day.
+echo "Preparing environment..."
+# Perform required initialization steps here.
 
 exec "$@"
 ```
 
-`$@` biểu diễn các đối số mà entrypoint nhận được (thường từ CMD image hoặc `command` Compose). `exec` thay thế shell hiện tại bằng tiến trình ứng dụng, giúp tiến trình chính nhận tín hiệu của Docker trực tiếp hơn. Trên Linux, Docker gửi tín hiệu dừng đến tiến trình PID 1 trong container; nếu script không chuyển tiếp tín hiệu, ứng dụng có thể không dừng sạch.
+`$@` represents the arguments received by the entrypoint (usually from image CMD or Compose `command`). `exec` replaces the current shell with the application process so the main process receives Docker signals more directly. On Linux, Docker sends stop signals to PID 1 in the container; if a script does not forward signals, the application may fail to shut down cleanly.
 
-Để dùng script như entrypoint, file cần có trong image hoặc được mount đúng đường dẫn, có shebang hợp lệ và quyền thực thi khi được gọi trực tiếp. Những script được sửa trên Windows còn có thể lỗi định dạng CRLF, khiến Linux báo `no such file or directory` dù file nhìn vẫn tồn tại.
+To use a script as an entrypoint, the file must exist in the image or be mounted at the right path, have a valid shebang, and have executable permissions when invoked directly. Scripts edited on Windows may also suffer from CRLF line endings, causing Linux to report `no such file or directory` even though the file visibly exists.
 
-### 9.2. Khi nào nên dùng shell và khi nào gọi executable trực tiếp?
+### 9.2. When to Use a Shell vs. Calling an Executable Directly
 
-| Nhu cầu | Cách thường phù hợp | Lý do |
+| Need | Usually suitable approach | Reason |
 |---|---|---|
-| Chạy ứng dụng chính với tham số rõ ràng | `command: ["node", "server.js"]` hoặc tương tự | Rõ executable/argv, dễ hiểu, không thêm shell |
-| Chạy nhiều câu lệnh có điều kiện | `command: ["/bin/sh", "-c", "prepare && exec server"]` | Shell thực thi `&&`; `exec` chuyển quyền điều khiển sang chương trình chính |
-| Image có entrypoint script chuẩn | Chỉ override `command` nếu script hỗ trợ | Giữ bước khởi tạo và logic mặc định |
-| Chạy migration/test một lần | Service/job riêng và `docker compose run --rm` | Vòng đời một lần, dễ thu exit code |
-| Cần môi trường không có shell | Gọi thẳng binary với list | Tránh phụ thuộc `/bin/sh` không tồn tại |
+| Run main app with clear flags | `command: ["node", "server.js"]` or similar | Explicit executable/argv, easy to read, no extra shell |
+| Run multiple conditional commands | `command: ["/bin/sh", "-c", "prepare && exec server"]` | Shell evaluates `&&`; `exec` hands control to main program |
+| Image has a standard entrypoint script | Override only `command` if the script supports it | Preserves initialization steps and default logic |
+| Run one-off migration/test | Separate service/job and `docker compose run --rm` | One-shot lifecycle, easy to capture exit code |
+| Environment has no shell | Call binary directly with a list | Avoids depending on nonexistent `/bin/sh` |
 
-Nếu một image đã sử dụng init process như `tini` hoặc `dumb-init` làm entrypoint, ghi đè `entrypoint` cũng có thể vô tình loại bỏ cơ chế thu gom zombie và xử lý tín hiệu. Docker Compose có thêm trường `init: true` cho trường hợp cần một init process, nhưng cách cấu hình cụ thể vẫn cần xác minh trên môi trường triển khai.
+If an image already uses an init process like `tini` or `dumb-init` as its entrypoint, overriding `entrypoint` can also accidentally remove zombie reaping and signal handling. Docker Compose provides `init: true` when an init process is needed, though exact behavior should still be verified in your target environment.
 
-### 9.3. Dấu hiệu command đã kết thúc
+### 9.3. Signs That a Command Has Exited
 
-Không phải container thoát luôn là lỗi. Với lệnh `echo`, `npm test`, `migrate` hoặc script backup, thoát mã `0` có thể là **thành công**. Với API hoặc queue worker, container tự thoát sớm thường là dấu hiệu cần kiểm tra.
+A container exiting is not always an error. For `echo`, `npm test`, `migrate`, or backup scripts, exiting with code `0` may mean **success**. For an API or queue worker, exiting prematurely usually warrants investigation.
 
 ```bash
 docker compose ps -a
 docker compose logs --tail=100 api
 ```
 
-Sử dụng thêm `docker inspect` trên container để xem `State.ExitCode`, `State.OOMKilled` và cấu hình khởi động. Chỉ bật `restart` cho service dài hạn khi đã hiểu nguyên nhân lỗi; nếu command cố tình thoát ngay, restart policy không phù hợp có thể tạo vòng lặp khởi động.
+Also run `docker inspect` on the container to inspect `State.ExitCode`, `State.OOMKilled`, and the startup configuration. Only enable `restart` on long-running services once you understand the failure cause; if a command intentionally exits immediately, an unsuitable restart policy can create a restart loop.
 
-## 10. Ba lệnh Compose dễ nhầm khi kiểm thử command
+## 10. Three Easily Confused Compose Commands When Testing Commands
 
-| Lệnh | Mục đích | Ảnh hưởng đến cấu hình khởi động |
+| Command | Purpose | Effect on startup configuration |
 |---|---|---|
-| `docker compose up [SERVICE]` | Tạo/khởi động service trong stack | Dùng `entrypoint` + `command` của mô hình Compose đã kết hợp |
-| `docker compose run --rm SERVICE [COMMAND] [ARGS...]` | Chạy container one-off cho một service | Nếu cung cấp `COMMAND` sau tên service, ghi đè command chỉ cho **lần chạy đó**; vẫn dùng entrypoint service trừ khi thêm `--entrypoint` |
-| `docker compose exec SERVICE COMMAND [ARGS...]` | Thực thi chương trình **bên trong container đang chạy** | Không thay entrypoint/command khởi động của container đã có |
+| `docker compose up [SERVICE]` | Create/start service in the stack | Uses combined `entrypoint` + `command` from the Compose model |
+| `docker compose run --rm SERVICE [COMMAND] [ARGS...]` | Run a one-off container for a service | If `COMMAND` is given after the service name, overrides `command` for **that run only**; still uses service entrypoint unless `--entrypoint` is passed |
+| `docker compose exec SERVICE COMMAND [ARGS...]` | Execute a program **inside a running container** | Does not alter the existing container's startup entrypoint/command |
 
-Ví dụ chạy tạm thời để soi image, không cần sửa file Compose:
+Example of temporarily probing an image without editing the Compose file:
 
 ```bash
-docker compose run --rm --entrypoint /bin/echo override-both "Lenh tam thoi"
+docker compose run --rm --entrypoint /bin/echo override-both "Temporary command"
 ```
 
-Trong lần chạy này, tùy chọn `--entrypoint` thay entrypoint cho container one-off, còn đối số sau tên service là command của lần gọi. Các lần `docker compose run` khác và cấu hình trong `compose.yaml` không bị sửa.
+In this run, `--entrypoint` replaces the entrypoint for the one-off container, while the arguments after the service name become the command for that invocation. Other `docker compose run` calls and `compose.yaml` remain unchanged.
 
-**Lưu ý với script shell trong terminal:** Dấu nháy của PowerShell, Bash và shell khác có quy tắc riêng. Đặt chuỗi command phức tạp dưới dạng list rõ ràng trong `compose.yaml` sẽ giảm lỗi escape khi lệnh được chạy trên các hệ điều hành khác nhau.
+**Note on shell quoting in the terminal:** PowerShell, Bash, and other shells each have their own quoting rules. Putting complex command strings into an explicit list in `compose.yaml` reduces escaping mistakes across operating systems.
 
-## 11. Xử lý sự cố theo triệu chứng
+## 11. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh/sửa |
+| Symptom | Possible cause | How to verify/fix |
 |---|---|---|
-| `exec: "foo": executable file not found in $PATH` | `command`/`entrypoint` gọi chương trình không có trong image hoặc sai `PATH` | Inspect image, thử đường dẫn tuyệt đối và kiểm tra executable thực sự tồn tại |
-| `/bin/sh: not found` | Image tối giản không chứa shell | Dùng exec-form gọi binary có sẵn; hoặc dùng image phù hợp tác vụ |
-| `permission denied` khi khởi động script | Script thiếu quyền thực thi, mount sai quyền hoặc user của container không được phép | Kiểm tra `USER`, quyền file trong image và shebang |
-| `no such file or directory` dù script có trong image | Sai đường dẫn, script bị mount che, interpreter trong shebang không tồn tại hoặc file CRLF | Kiểm tra file, line endings, shebang và filesystem container |
-| Container thoát ngay sau khi `up -d` | Command là job ngắn, sai tham số hoặc ứng dụng lỗi | `docker compose ps -a`, `docker compose logs`, `State.ExitCode` |
-| Đã đổi `command` nhưng image vẫn chạy script cũ | Image có ENTRYPOINT; Compose command chỉ là đối số cho nó | `docker image inspect` và `docker inspect`, đọc logic của entrypoint |
-| Đã đổi `entrypoint`, ứng dụng không còn tự tạo cấu hình/migrate | Đã bỏ qua entrypoint init mặc định và CMD image | Xác định bước init cần giữ; cân nhắc chỉ thay `command` |
-| `&&` xuất hiện như text hoặc không tạo hai lệnh | Chưa gọi shell rõ ràng | Dùng `["/bin/sh", "-c", "lenh1 && lenh2"]` nếu image có shell |
-| `$VAR` rỗng hoặc bị thay trước khi container chạy | Compose nội suy trước runtime, nguồn biến khác dự kiến | Dùng `$$VAR` cho shell runtime; kiểm tra `docker compose config` và `environment` |
-| Healthcheck luôn `unhealthy` sau đổi lệnh | Lệnh mới không mở cổng hoặc chưa khởi tạo dịch vụ cần kiểm tra | Xem command thực, port/container logs và định nghĩa healthcheck |
-| API không dừng sạch khi `compose down` | Shell wrapper không `exec`/chuyển tiếp tín hiệu; tiến trình chính không xử lý SIGTERM | Dùng exec-form hoặc script có `exec "$@"`, kiểm tra cơ chế shutdown của ứng dụng |
+| `exec: "foo": executable file not found in $PATH` | `command`/`entrypoint` calls a program missing from the image or wrong `PATH` | Inspect image, try absolute path, and confirm the executable actually exists |
+| `/bin/sh: not found` | Minimal image contains no shell | Use exec-form calling an available binary, or use an image suited to the task |
+| `permission denied` on script startup | Script lacks execute permission, wrong mount permissions, or container user lacks access | Check `USER`, file permissions in image, and shebang |
+| `no such file or directory` even though script is in image | Wrong path, script shadowed by mount, missing shebang interpreter, or CRLF line endings | Check file, line endings, shebang, and container filesystem |
+| Container exits immediately after `up -d` | Command is a short job, wrong args, or app error | `docker compose ps -a`, `docker compose logs`, `State.ExitCode` |
+| Changed `command` but image still runs old script | Image has an ENTRYPOINT; Compose `command` is only arguments to it | `docker image inspect` and `docker inspect`, read entrypoint logic |
+| Changed `entrypoint` and app no longer initializes config/migrations | Bypassed default init entrypoint and image CMD | Identify required init steps to keep; consider changing only `command` |
+| `&&` prints as literal text or fails to chain two commands | Shell was not invoked explicitly | Use `["/bin/sh", "-c", "cmd1 && cmd2"]` if the image has a shell |
+| `$VAR` is empty or replaced before container starts | Compose interpolated before runtime, or variable source differs from expectation | Use `$$VAR` for runtime shell; inspect `docker compose config` and `environment` |
+| Healthcheck stays `unhealthy` after command change | New command does not open the port or initialize the checked service | Inspect effective command, port/container logs, and healthcheck definition |
+| API does not stop cleanly on `compose down` | Shell wrapper fails to `exec`/forward signals; main process does not handle SIGTERM | Use exec-form or script with `exec "$@"`, check app shutdown handling |
 
-### Quy trình chẩn đoán có thể lặp lại
+### Repeatable Diagnostic Workflow
 
 ```text
 1. docker compose config --quiet
          |
-         +-- Lỗi? --> Sửa YAML, schema hoặc interpolation.
+         +-- Error? --> Fix YAML, schema, or interpolation.
          |
          v
 2. docker image inspect <image> (Config.Entrypoint / Config.Cmd)
          |
          v
-3. docker compose config (entrypoint / command sau Compose)
+3. docker compose config (entrypoint / command after Compose)
          |
          v
 4. docker compose create <service>
@@ -588,34 +588,34 @@ Trong lần chạy này, tùy chọn `--entrypoint` thay entrypoint cho containe
 5. docker inspect <container> (Config.Entrypoint / Config.Cmd / Path / Args)
          |
          v
-6. docker compose up / run, xem ps -a, logs và exit code
+6. docker compose up / run, check ps -a, logs, and exit code
 ```
 
-Nếu bước 5 đúng nhưng bước 6 sai, nguyên nhân thường đã chuyển sang **runtime**: executable không tồn tại, quyền file, shell/script, phụ thuộc chưa sẵn sàng, biến môi trường, dữ liệu hoặc lỗi ứng dụng. Đừng sửa tiếp YAML một cách ngẫu nhiên trước khi đọc thông báo lỗi.
+If step 5 is correct but step 6 fails, the cause has usually shifted to **runtime**: missing executable, file permissions, shell/script issues, unready dependencies, environment variables, data, or application bugs. Do not randomly tweak YAML before reading the error output.
 
-## 12. Checklist trước khi đưa cấu hình vào stack thực tế
+## 12. Pre-Deployment Checklist
 
-- [ ] Đã inspect đúng image/tag/digest để biết ENTRYPOINT và CMD mặc định.
-- [ ] Đã xác định cần **thay CMD** hay **thay executable/entrypoint**; hiểu hệ quả của `null`, `[]` và `''`.
-- [ ] Đã chọn list-form rõ ràng cho executable và đối số; chỉ dùng shell khi thật sự cần.
-- [ ] Đã phân biệt interpolation ở thời điểm Compose chạy với biến môi trường của shell trong container.
-- [ ] Nếu image có init script, đã kiểm tra việc truyền đối số, shebang, quyền thực thi và `exec "$@"`/signal forwarding.
-- [ ] `docker compose config --quiet` thành công; `docker compose config` cho mô hình đúng dự kiến.
-- [ ] Với thay đổi quan trọng, đã inspect cấu hình container đã tạo và chạy thử để kiểm tra output/exit code.
-- [ ] Với service dài hạn, đã xem healthcheck, restart policy, phụ thuộc và cách dừng sạch.
-- [ ] Khi thử nghiệm, đã dọn đúng container/network và không xóa nhầm dữ liệu volume.
+- [ ] Inspected the exact image/tag/digest to know its default ENTRYPOINT and CMD.
+- [ ] Determined whether to **replace CMD** or **replace the executable/entrypoint**; understand the effects of `null`, `[]`, and `''`.
+- [ ] Chosen explicit list-form for executables and arguments; used a shell only when truly needed.
+- [ ] Distinguished Compose-time interpolation from in-container shell environment variables.
+- [ ] If the image has an init script, checked argument passing, shebang, execute permission, and `exec "$@"`/signal forwarding.
+- [ ] `docker compose config --quiet` succeeds; `docker compose config` shows the expected model.
+- [ ] For important changes, inspected the created container config and tested output/exit code.
+- [ ] For long-running services, reviewed healthchecks, restart policy, dependencies, and clean shutdown.
+- [ ] After testing, cleaned up containers/networks properly without accidentally deleting data volumes.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Image có `ENTRYPOINT ["/bin/echo"]` và `CMD ["old"]`. Nếu Compose chỉ ghi `command: ["new"]`, chuỗi nào sẽ được in?
-2. Nếu Compose khai báo `entrypoint: ["/bin/echo"]` nhưng `command: null`, CMD mặc định từ image có còn được nối vào không?
-3. Vì sao `entrypoint: []` khác với `entrypoint: null`?
-4. Tại sao `command: "echo one && echo two"` không bảo đảm chạy hai lệnh qua shell?
-5. Làm thế nào để shell trong container nhận `$GREETING` thay vì Compose nội suy biến đó quá sớm?
-6. Khác biệt về vòng đời của `docker compose run --rm migrate` và `docker compose up -d api` là gì?
-7. Vì sao sau khi thay entrypoint cho image PostgreSQL/Nginx hoặc image tự xây, các bước khởi tạo có thể không còn chạy?
+1. An image has `ENTRYPOINT ["/bin/echo"]` and `CMD ["old"]`. If Compose only sets `command: ["new"]`, what string is printed?
+2. If Compose declares `entrypoint: ["/bin/echo"]` and `command: null`, is the image's default CMD still appended?
+3. Why is `entrypoint: []` different from `entrypoint: null`?
+4. Why does `command: "echo one && echo two"` not guarantee running two commands through a shell?
+5. How can the shell inside a container receive `$GREETING` instead of Compose interpolating it prematurely?
+6. What is the lifecycle difference between `docker compose run --rm migrate` and `docker compose up -d api`?
+7. Why might initialization steps stop running after overriding `entrypoint` on a PostgreSQL/Nginx or custom-built image?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Compose Specification — Services: command](https://docs.docker.com/reference/compose-file/services/#command)
 - [Compose Specification — Services: entrypoint](https://docs.docker.com/reference/compose-file/services/#entrypoint)
@@ -627,4 +627,4 @@ Nếu bước 5 đúng nhưng bước 6 sai, nguyên nhân thường đã chuy�
 - [Docker Compose CLI — run](https://docs.docker.com/reference/cli/docker/compose/run/)
 - [Docker Compose CLI — exec](https://docs.docker.com/reference/cli/docker/compose/exec/)
 
-**Ghi nhớ:** Đọc **mặc định image** bằng `docker image inspect`, đọc **giá trị Compose sau xử lý** bằng `docker compose config` và đọc **cấu hình container đã tạo** bằng `docker inspect`. Ba góc nhìn này giúp xác định chính xác command và entrypoint mà Docker sẽ dùng trước khi phân tích log, healthcheck hoặc phụ thuộc giữa các service.
+**Key takeaway:** Read **image defaults** with `docker image inspect`, read **resolved Compose values** with `docker compose config`, and read the **created container configuration** with `docker inspect`. These three viewpoints pinpoint the exact command and entrypoint Docker will use before you investigate logs, healthchecks, or inter-service dependencies.

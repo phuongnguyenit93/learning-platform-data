@@ -1,38 +1,38 @@
-# Phản hồi 406 khi không có biểu diễn phù hợp theo chính sách máy chủ
+# 406 Response When No Representation Matches Server Policy
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác **`406 Not Acceptable`** có nghĩa gì trong quá trình HTTP **content negotiation**.
-2. Phân biệt trường hợp **server không có biểu diễn đáp ứng sở thích client** với trường hợp **server có thể chọn biểu diễn mặc định theo chính sách**.
-3. Phân tích `Accept`, `Accept-Language`, `Accept-Encoding`, các giá trị `q`, wildcard và quy tắc khớp để tìm nguyên nhân của `406`.
-4. Đọc đầy đủ request–response `406`, bao gồm `Content-Type` của **body lỗi**, `Vary` và thông tin về các biểu diễn thay thế.
-5. Phân biệt `406` với `415 Unsupported Media Type`, `400 Bad Request`, `404 Not Found` và các lỗi HTTP khác.
-6. Xây dựng bảng kiểm thử và cách xử lý lỗi để client–server giao tiếp đúng ngữ nghĩa.
+1. Explain accurately what **`406 Not Acceptable`** means during HTTP **content negotiation**.
+2. Distinguish between **a server having no representation satisfying client preferences** and **a server being able to pick a default representation per policy**.
+3. Analyze `Accept`, `Accept-Language`, `Accept-Encoding`, `q` values, wildcards, and matching rules to find the cause of a `406`.
+4. Read a complete `406` request–response, including the `Content-Type` of the **error body**, `Vary`, and information about alternative representations.
+5. Distinguish `406` from `415 Unsupported Media Type`, `400 Bad Request`, `404 Not Found`, and other HTTP errors.
+6. Build a test matrix and error-handling strategy so client and server communicate with accurate semantics.
 
-Bài viết thuộc chương **Thương lượng nội dung** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Module bao quát hành trình HTTP request–response qua URI, method, status, header, body, phiên bản giao thức và kết nối; ở bài này ta tập trung vào thời điểm **server phải quyết định có thể gửi một biểu diễn phù hợp hay cần báo không chấp nhận được**.
+This article belongs to the **Content Negotiation** chapter of module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. The module covers the HTTP request–response journey across URI, method, status, headers, body, protocol version, and connections; here we focus on the moment **the server must decide whether it can send a suitable representation or needs to report not acceptable**.
 
-> **Ý chính:** `406` xảy ra khi tài nguyên đích không có **biểu diễn hiện có** được coi là phù hợp với thông tin thương lượng chủ động trong request **và server không muốn cấp một biểu diễn mặc định**. Vì vậy, `406` còn phụ thuộc **chính sách server**, không chỉ phụ thuộc một header lạ trong request.
+> **Main point:** `406` occurs when the target resource has no **available representation** considered acceptable against the proactive negotiation information in the request **and the server is unwilling to serve a default representation**. Therefore, `406` also depends on **server policy**, not solely on an unusual header in the request.
 
 ---
 
-## 1. Bối cảnh: tài nguyên tồn tại nhưng không có dạng nội dung phù hợp
+## 1. Context: Resource Exists, but No Suitable Content Format Exists
 
-Giả sử server cung cấp tài nguyên:
+Suppose the server provides the resource:
 
 ```text
 https://learn.example.test/lessons/42
 ```
 
-Nội dung bài học số 42 có sẵn dưới hai **biểu diễn**:
+Lesson 42's content is available in two **representations**:
 
-| Biểu diễn | Media type | Ngôn ngữ | Ví dụ sử dụng |
+| Representation | Media type | Language | Usage Example |
 | --- | --- | --- | --- |
-| A | `application/json` | `vi` | Client API đọc cấu trúc dữ liệu bài học |
-| B | `text/html` | `vi` | Trình duyệt hiển thị trang bài học |
+| A | `application/json` | `vi` | API client reads lesson data structure |
+| B | `text/html` | `vi` | Browser renders lesson page |
 
-Client gửi:
+Client sends:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -40,7 +40,7 @@ Host: learn.example.test
 Accept: application/xml
 ```
 
-Client chỉ khai báo chấp nhận XML trong `Accept`. Server có JSON và HTML nhưng **không có XML**. Nếu chính sách server là **tôn trọng yêu cầu `Accept` một cách nghiêm ngặt**, server có thể trả:
+The client only declares accepting XML in `Accept`. The server has JSON and HTML, but **does not have XML**. If the server's policy is to **strictly honor the `Accept` requirement**, the server can return:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -57,61 +57,61 @@ Vary: Accept
 }
 ```
 
-Giải nghĩa:
+Interpretation:
 
-- `GET` và URI xác định tài nguyên; **không phải** lỗi tài nguyên không tồn tại.
-- `Accept: application/xml` mô tả **định dạng client muốn nhận**.
-- Server chỉ có JSON/HTML; không có biểu diễn phù hợp với yêu cầu đó.
-- Chính sách server quyết định **không trả bản mặc định** khác định dạng được yêu cầu, nên dùng `406`.
-- `Content-Type: application/problem+json` mô tả **body thông báo lỗi**, không đồng nghĩa server đã tạo được bản XML của bài học.
-- `availableMediaTypes` là **trường mở rộng do API ví dụ tự định nghĩa**; không phải trường HTTP hoặc trường bắt buộc của mọi response `406`.
+- `GET` and the URI identify the resource; this is **not** a resource-not-found error.
+- `Accept: application/xml` describes the **format the client wants to receive**.
+- The server only has JSON/HTML; no representation matches that requirement.
+- Server policy decides **not to return a default version** in another format than requested, hence using `406`.
+- `Content-Type: application/problem+json` describes the **error message body**; it does not mean the server generated an XML version of the lesson.
+- `availableMediaTypes` is a **custom extension field defined by the example API**; it is not an HTTP header or a mandatory field in every `406` response.
 
-HTTP không quy định máy chủ phải tự tạo XML hoặc chuyển đổi nội dung chỉ vì client yêu cầu XML. Server cũng **không bắt buộc luôn trả `406`** khi `Accept` không khớp: nếu ứng dụng cho phép bỏ qua sở thích và trả biểu diễn mặc định, hành vi có thể khác.
+HTTP does not require a server to auto-generate XML or convert content just because the client asked for XML. The server is also **not required to always return `406`** when `Accept` does not match: if the application permits ignoring preferences and returning a default representation, behavior can differ.
 
-## 2. Khi nào `406 Not Acceptable` có ý nghĩa?
+## 2. When Does `406 Not Acceptable` Make Sense?
 
-Trong thương lượng **chủ động** (*proactive negotiation*), client gửi thông tin sở thích từ trước. Server có thể chọn biểu diễn dựa trên các trường như:
+In *proactive negotiation*, the client sends preference info upfront. The server can choose a representation based on fields such as:
 
-- `Accept`: media type, ví dụ JSON, HTML, XML.
-- `Accept-Language`: ngôn ngữ hướng tới người đọc, ví dụ `vi`, `en`.
-- `Accept-Encoding`: content coding, ví dụ `gzip`, `br`, hoặc biểu diễn không nén (`identity`).
+- `Accept`: media type, e.g., JSON, HTML, XML.
+- `Accept-Language`: intended reader language, e.g., `vi`, `en`.
+- `Accept-Encoding`: content coding, e.g., `gzip`, `br`, or uncompressed representation (`identity`).
 
-Một response `406` thể hiện rằng **các biểu diễn của tài nguyên đích hiện không đáp ứng được điều kiện server coi là chấp nhận được**, và server **không cấp một bản mặc định** để tiếp tục xử lý request đó.
+A `406` response indicates that **the target resource's representations do not meet the conditions the server considers acceptable**, and the server **will not supply a default version** to continue processing that request.
 
-Cần phân biệt ba câu hỏi:
+Distinguish three questions:
 
-| Câu hỏi | Ý nghĩa | Ví dụ |
+| Question | Meaning | Example |
 | --- | --- | --- |
-| **Tài nguyên có tồn tại không?** | Xét URI và trạng thái tài nguyên | Bài học số 42 có tồn tại |
-| **Server có những biểu diễn nào?** | Xét nội dung/định dạng/ngôn ngữ/coding thực sự có thể cung cấp | JSON và HTML, không có XML |
-| **Có cấp biểu diễn nào cho client không?** | Xét sở thích client **và chính sách server** | Trả `406` thay vì tự chuyển sang HTML |
+| **Does the resource exist?** | Examines URI and resource state | Lesson 42 exists |
+| **Which representations does the server have?** | Examines content/formats/languages/codings actually servable | JSON and HTML, no XML |
+| **Will any representation be served to the client?** | Examines client preferences **and server policy** | Return `406` instead of switching to HTML automatically |
 
-Không nên biến `406` thành thông báo chung cho mọi lỗi “không hỗ trợ”. Nó có **ngữ nghĩa cụ thể về lựa chọn biểu diễn response**.
+Do not turn `406` into a generic message for every "unsupported" error. It has **specific semantics regarding response representation selection**.
 
-### Hai yếu tố đồng thời dẫn đến `406`
+### Two Simultaneous Factors Leading to `406`
 
-Đối với request ở phần 1:
+For the request in section 1:
 
-1. Server **không có biểu diễn nào phù hợp** với sở thích đã khai báo.
-2. Server **không muốn cung cấp biểu diễn mặc định** thay thế.
+1. The server **has no representation matching** the declared preferences.
+2. The server **does not want to provide an alternative default representation**.
 
-Nếu chỉ nhìn yếu tố (1) mà bỏ qua yếu tố (2), ta có thể dự đoán sai mã trạng thái. Ví dụ, một trang web hướng tới người đọc phổ thông có thể dùng bản ngôn ngữ mặc định ngay cả khi `Accept-Language` không khớp, trong khi một API machine-to-machine có thể yêu cầu đúng media type và chọn `406`.
+If you look only at factor (1) and overlook factor (2), you might predict the wrong status code. For instance, a web page aimed at general readers may serve a default language version even when `Accept-Language` does not match, whereas a machine-to-machine API may demand an exact media type and choose `406`.
 
-## 3. Chính sách server: nghiêm ngặt hay fallback?
+## 3. Server Policy: Strict or Fallback?
 
-HTTP mô tả ý nghĩa `406`, nhưng **không buộc mọi origin server có cùng chính sách lựa chọn biểu diễn**. Hai kiểu chính sách thường gặp:
+HTTP defines the meaning of `406`, yet **does not force every origin server to share the same representation selection policy**. Two common policies:
 
-| Tiêu chí | Chính sách **nghiêm ngặt** | Chính sách **fallback/mặc định** |
+| Criterion | **Strict** Policy | **Fallback/Default** Policy |
 | --- | --- | --- |
-| Điều kiện thông thường | Chỉ trả một biểu diễn phù hợp với các tiêu chí đã công bố | Ưu tiên biểu diễn phù hợp; nếu không có, có thể trả mặc định |
-| Khi client chỉ nhận XML nhưng server chỉ có JSON | Thường `406` | Có thể `200` và `Content-Type: application/json` |
-| Ưu điểm | Hợp đồng API rõ, tránh client nhận body không parse được | Giao diện người dùng có cơ hội hiển thị nội dung |
-| Đánh đổi | Có thể từ chối request dù tài nguyên vẫn có bản khác | Client phải xử lý khả năng response khác sở thích |
-| Nên áp dụng khi | Client máy/SDK phụ thuộc chặt vào định dạng | Nội dung hướng người dùng, có ngôn ngữ hoặc định dạng dự phòng |
+| Typical condition | Only returns a representation matching published criteria | Prefers matching representation; if none exists, can return default |
+| When client only accepts XML but server only has JSON | Usually `406` | Can be `200` and `Content-Type: application/json` |
+| Advantage | Clear API contract, avoids client receiving unparseable body | User interface gets a chance to display content |
+| Trade-off | May reject requests even when another version exists | Client must handle responses differing from preferences |
+| Best used when | Machine clients/SDKs depend tightly on format | User-facing content with fallback language or format |
 
-Đây là **các lựa chọn thiết kế minh họa**, không phải hai chế độ chính thức bắt buộc của HTTP.
+These are **illustrative design choices**, not two official mandatory HTTP modes.
 
-Ví dụ cùng request:
+Example with the same request:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -119,7 +119,7 @@ Host: learn.example.test
 Accept: application/xml
 ```
 
-Server có **chính sách nghiêm ngặt**:
+Server with a **strict policy**:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -128,7 +128,7 @@ Content-Type: text/plain; charset=utf-8
 Không có biểu diễn XML khả dụng.
 ```
 
-Server có **chính sách fallback**:
+Server with a **fallback policy**:
 
 ```http
 HTTP/1.1 200 OK
@@ -138,85 +138,85 @@ Vary: Accept
 {"id":42,"title":"Hành trình HTTP"}
 ```
 
-Trong trường hợp fallback, client **không được suy ra** JSON chỉ vì request đã thành công hoặc XML vì mình đã yêu cầu XML; luôn kiểm tra `Content-Type` và parse theo định dạng thực tế.
+In the fallback case, the client **must not infer** JSON merely because the request succeeded or XML because it requested XML; always check `Content-Type` and parse according to the actual format.
 
-### Những yếu tố chính sách cần công bố
+### Policy Elements to Publish
 
-Khi phát triển API, cần thống nhất:
+When developing an API, agree on:
 
-- **Danh sách media type/ngôn ngữ/coding hỗ trợ** cho từng endpoint.
-- Có **fallback** không, fallback theo chiều nào và khi nào được phép?
-- Có tôn trọng `q=0` như tín hiệu từ chối một biểu diễn không?
-- Khi không đáp ứng được, trả **`406` hay một lỗi khác** theo hợp đồng?
-- Response lỗi dùng media type nào; có danh sách lựa chọn hoặc đường dẫn tới biểu diễn có sẵn không?
-- Chọn biểu diễn theo request header thì khai báo **`Vary` và cấu hình cache** thế nào?
+- **List of supported media types/languages/codings** per endpoint.
+- Whether **fallback** exists, along which dimension, and when it is permitted.
+- Whether `q=0` is honored as a signal rejecting a representation.
+- When preferences cannot be satisfied, whether **`406` or another error** is returned per contract.
+- Which media type error responses use; whether a list of options or links to available representations is included.
+- If representations are chosen by request headers, how **`Vary` and cache configuration** are declared.
 
-Một quyết định đúng về `406` cần được mô tả trong hợp đồng API và kiểm thử qua cả request lẫn response.
+A sound decision about `406` needs to be documented in the API contract and tested across both request and response.
 
-## 4. Phân tích `Accept`: lý do phổ biến nhất của `406`
+## 4. Analyzing `Accept`: The Most Common Cause of `406`
 
-`Accept` chứa các **media range** mà client có thể nhận. Ví dụ:
+`Accept` contains **media ranges** the client can receive. Example:
 
 ```http
 Accept: application/json;q=1, text/html;q=0.5, */*;q=0.1
 ```
 
-Nội dung:
+Meaning:
 
-- `application/json;q=1`: ưu tiên JSON.
-- `text/html;q=0.5`: chấp nhận HTML với ưu tiên thấp hơn.
-- `*/*;q=0.1`: chấp nhận media type khác với ưu tiên thấp.
+- `application/json;q=1`: prefers JSON.
+- `text/html;q=0.5`: accepts HTML with lower priority.
+- `*/*;q=0.1`: accepts other media types with low priority.
 
-Nếu server có JSON và HTML, cả hai đều chấp nhận được; JSON là lựa chọn tự nhiên nếu không có yếu tố khác. **Không có lý do trả `406` chỉ vì server có thêm những biểu diễn mà client không ưu tiên.**
+If the server has JSON and HTML, both are acceptable; JSON is the natural choice unless other factors apply. **There is no reason to return `406` merely because the server also has additional representations the client did not prioritize.**
 
-### Trọng số `q=0` là tín hiệu loại trừ
+### Weight `q=0` Is an Exclusion Signal
 
-Giả sử server **chỉ** có JSON, client gửi:
+Suppose the server **only** has JSON, and the client sends:
 
 ```http
 Accept: application/json;q=0, */*;q=1
 ```
 
-Dù có `*/*;q=1`, JSON vẫn bị loại. Trong `Accept`, **media range cụ thể hơn** quyết định trọng số hiệu lực cho biểu diễn: `application/json;q=0` cụ thể hơn `*/*;q=1`.
+Even with `*/*;q=1`, JSON is still excluded. In `Accept`, the **more specific media range** determines the effective weight for a representation: `application/json;q=0` is more specific than `*/*;q=1`.
 
-| Biểu diễn server có | Mục khớp cụ thể nhất | `q` áp dụng | Có chấp nhận theo `Accept` không? |
+| Variant Server Has | Most Specific Matching Item | Applicable `q` | Acceptable Under `Accept`? |
 | --- | --- | --- | --- |
-| `application/json` | `application/json;q=0` | `0` | Không |
-| `application/xml` | `*/*;q=1` | `1` | Có, nếu server thực sự có XML |
-| `text/html` | `*/*;q=1` | `1` | Có, nếu server thực sự có HTML |
+| `application/json` | `application/json;q=0` | `0` | No |
+| `application/xml` | `*/*;q=1` | `1` | Yes, if server actually has XML |
+| `text/html` | `*/*;q=1` | `1` | Yes, if server actually has HTML |
 
-Nếu server chỉ có JSON, **không có biểu diễn phù hợp**. Với chính sách nghiêm ngặt, `406` là kết quả hợp lý. Không được suy rằng wildcard `*/*` luôn xóa bỏ ngoại lệ `q=0`.
+If the server only has JSON, **there is no suitable representation**. Under a strict policy, `406` is a reasonable outcome. Do not assume wildcard `*/*` always erases a `q=0` exception.
 
-### Ba request tưởng giống nhưng có thể khác kết quả
+### Three Requests That Look Similar Yet Can Produce Different Results
 
-Giả sử server chỉ có `application/json`:
+Suppose the server only has `application/json`:
 
-| Request | Phân tích theo `Accept` | Kết quả hợp lý nếu server nghiêm ngặt |
+| Request | Analysis per `Accept` | Reasonable Result if Server Is Strict |
 | --- | --- | --- |
-| Không có `Accept` | Không khai báo giới hạn media type qua trường này | Trả JSON |
-| `Accept: */*` | Chấp nhận các media type | Trả JSON |
-| `Accept: application/json` | JSON được chấp nhận | Trả JSON |
-| `Accept: application/xml` | Chỉ XML được khai báo chấp nhận | Có thể `406` |
-| `Accept: application/json;q=0` | JSON bị loại | Có thể `406` |
-| `Accept: application/xml, application/json;q=0.1` | JSON vẫn được chấp nhận với `q=0.1` | Có thể trả JSON |
+| No `Accept` | Declares no media type restriction via this field | Return JSON |
+| `Accept: */*` | Accepts all media types | Return JSON |
+| `Accept: application/json` | JSON is accepted | Return JSON |
+| `Accept: application/xml` | Only XML declared acceptable | Possibly `406` |
+| `Accept: application/json;q=0` | JSON is excluded | Possibly `406` |
+| `Accept: application/xml, application/json;q=0.1` | JSON is still accepted with `q=0.1` | Can return JSON |
 
-**`q` không phải xác suất.** `q=0.1` vẫn là giá trị dương, nghĩa là lựa chọn còn chấp nhận được. Khi `q` bị bỏ qua trong một mục, trọng số mặc định của mục là `1`.
+**`q` is not a probability.** `q=0.1` is still positive, meaning the option remains acceptable. When `q` is omitted from an item, its default weight is `1`.
 
-### Không suy `406` từ một `Accept` lạ
+### Do Not Assume `406` from an Unfamiliar `Accept`
 
-Ví dụ:
+Example:
 
 ```http
 Accept: application/vnd.example.lesson+json
 ```
 
-Đây là một media type riêng; server phải có hỗ trợ nếu muốn trả đúng kiểu đó. Nó **không tự động** tương đương `application/json` chỉ vì có hậu tố `+json`. Có thể trả `406` nếu không có biểu diễn thích hợp và server không fallback.
+This is a custom media type; the server must support it if it wants to return that exact type. It is **not automatically** equivalent to `application/json` just because of the `+json` suffix. `406` can be returned if no suitable representation exists and the server does not fall back.
 
-Cũng đừng sửa `Content-Type` của body JSON thông thường thành một media type khác chỉ để “khớp `Accept`”. Metadata phải phản ánh định dạng/semantic của biểu diễn thực tế.
+Also do not alter the `Content-Type` of an ordinary JSON body into another media type just to "match `Accept`." Metadata must reflect the format/semantics of the actual representation.
 
-## 5. `Accept-Language`: vì sao `406` thường không phải lựa chọn đầu tiên?
+## 5. `Accept-Language`: Why `406` Is Usually Not the First Choice
 
-Client có thể gửi:
+A client might send:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -224,15 +224,15 @@ Host: learn.example.test
 Accept-Language: ja, en;q=0.8
 ```
 
-Server chỉ có bài viết tiếng Việt. Theo danh sách client đã công bố, không có bản tiếng Nhật hoặc tiếng Anh. Các cách xử lý hợp lý tùy sản phẩm:
+The server only has the Vietnamese article. According to the client's declared list, neither Japanese nor English is available. Reasonable ways to handle this depending on the product:
 
-- **Fallback**: trả bản tiếng Việt với `200 OK` và `Content-Language: vi`.
-- **Thương lượng nghiêm ngặt**: trả `406` vì server quyết định không cung cấp bản ngoài danh sách mong muốn.
-- **Đề xuất lựa chọn tường minh**: trả trang hoặc thông tin các phiên bản đã có để người dùng tự chọn, tùy hợp đồng.
+- **Fallback**: return the Vietnamese version with `200 OK` and `Content-Language: vi`.
+- **Strict negotiation**: return `406` because the server decides not to serve versions outside the desired list.
+- **Offer explicit choice**: return a page or information listing available versions for the user to choose, depending on the contract.
 
-Với nội dung hướng đến người đọc, HTTP **khuyến nghị không dễ dàng từ chối truy cập chỉ vì `Accept-Language` không khớp**, bởi người dùng có thể hiểu một ngôn ngữ mà cấu hình trình duyệt chưa khai báo. Do đó, cần cân nhắc fallback thay vì mặc định `406` cho mọi trường hợp thiếu bản dịch.
+For human-readable content, HTTP **recommends against readily denying access just because `Accept-Language` does not match**, as a user may understand a language not declared in their browser settings. Therefore, consider fallback rather than defaulting to `406` for every missing translation.
 
-Ví dụ response fallback:
+Fallback response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -246,27 +246,27 @@ Vary: Accept-Language
 </html>
 ```
 
-**`Content-Language: vi` mô tả ngôn ngữ nội dung thực tế hướng tới người đọc**; nó không tự tạo bản dịch. `Accept-Language` chỉ nêu sở thích, không phải một yêu cầu dịch tự động.
+**`Content-Language: vi` describes the actual intended reader language**; it does not create a translation by itself. `Accept-Language` only states preference, not an automatic translation command.
 
-Lưu ý đối sánh tag ngôn ngữ có quy tắc và chính sách fallback riêng. `Accept-Language: vi-VN` không nhất thiết buộc server có một bản `vi-VN` tách biệt; ứng dụng có thể đối sánh hoặc fallback `vi` theo quy tắc đã chọn.
+Note that language tag matching has its own rules and fallback policies. `Accept-Language: vi-VN` does not necessarily force the server to have a separate `vi-VN` version; the application can match or fall back to `vi` per configured rules.
 
-## 6. `Accept-Encoding`: `identity` giúp tránh `406` không cần thiết
+## 6. `Accept-Encoding`: `identity` Helps Avoid Unnecessary `406`
 
-Đối với nén response, cần phân biệt những trường hợp sau:
+For response compression, distinguish these cases:
 
-| Request | Ý nghĩa chính |
+| Request | Core Meaning |
 | --- | --- |
-| Không có `Accept-Encoding` | Client không khai báo giới hạn content coding qua trường này |
-| `Accept-Encoding: gzip` | Chấp nhận gzip; **không nén** (`identity`) thường vẫn chấp nhận |
-| `Accept-Encoding: gzip;q=0` | Gzip bị từ chối; không mặc nhiên từ chối `identity` |
-| `Accept-Encoding: identity` | Chấp nhận biểu diễn không nén |
-| `Accept-Encoding: gzip;q=1, identity;q=0, *;q=0` | Chỉ gzip được chấp nhận trong các coding được nêu |
-| `Accept-Encoding: br;q=1, identity;q=0, *;q=0` | Chỉ Brotli (`br`) được chấp nhận; không nén bị loại |
-| `Accept-Encoding:` rỗng | Client không muốn response có content coding |
+| No `Accept-Encoding` | Client declares no content coding restriction via this field |
+| `Accept-Encoding: gzip` | Accepts gzip; **uncompressed** (`identity`) is usually still accepted |
+| `Accept-Encoding: gzip;q=0` | Gzip rejected; does not implicitly reject `identity` |
+| `Accept-Encoding: identity` | Accepts uncompressed representation |
+| `Accept-Encoding: gzip;q=1, identity;q=0, *;q=0` | Only gzip accepted among listed codings |
+| `Accept-Encoding: br;q=1, identity;q=0, *;q=0` | Only Brotli (`br`) accepted; uncompressed excluded |
+| Empty `Accept-Encoding:` | Client does not want a response with content coding |
 
-**Quy tắc quan trọng:** Khi `identity` còn chấp nhận được, server **không được trả `406` chỉ vì không thể chọn một content coding nén phù hợp**. Nó có thể gửi biểu diễn không nén. Điều này không cản server trả `406` vì **một chiều thương lượng khác** như media type không đáp ứng và chính sách không cho fallback.
+**Important rule:** When `identity` remains acceptable, the server **must not return `406` just because it cannot pick a suitable compressed content coding**. It can send an uncompressed representation. This does not prevent the server from returning `406` due to **another negotiation dimension** such as an unsatisfiable media type under a no-fallback policy.
 
-Ví dụ:
+Example:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -274,9 +274,9 @@ Host: learn.example.test
 Accept-Encoding: br
 ```
 
-Nếu server không hỗ trợ Brotli, nó vẫn có thể gửi JSON hoặc HTML **không nén** nếu không có ràng buộc khác. `Accept-Encoding: br` **không có nghĩa “bắt buộc Brotli”**.
+If the server does not support Brotli, it can still send **uncompressed** JSON or HTML if no other constraint applies. `Accept-Encoding: br` **does not mean "Brotli mandatory."**
 
-Ngược lại:
+Conversely:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -284,7 +284,7 @@ Host: learn.example.test
 Accept-Encoding: br;q=1, identity;q=0, *;q=0
 ```
 
-Nếu server không hỗ trợ `br` thì không có cách mã hóa response chấp nhận được theo request. Một response `406` lúc này có thể phù hợp:
+If the server does not support `br`, no response encoding is acceptable under the request. A `406` response can be appropriate here:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -293,29 +293,29 @@ Content-Type: text/plain; charset=utf-8
 Không có content coding đáp ứng yêu cầu.
 ```
 
-Khi thực hiện chính sách nghiêm ngặt cho nén, đừng nhầm `406` với `415`: `406` liên quan đến **coding của response** mà client chấp nhận; `415` có thể dùng khi server **không xử lý được coding của request body** mà client gửi lên.
+When enforcing a strict compression policy, do not confuse `406` with `415`: `406` relates to the **response coding** accepted by the client; `415` can be used when the server **cannot handle the coding of the request body** sent up by the client.
 
-## 7. Máy chủ có thể quyết định `406` theo trình tự nào?
+## 7. In What Sequence Might a Server Decide `406`?
 
-Một quy trình tổng quát cho endpoint trả tài nguyên có nhiều biểu diễn:
+A general workflow for an endpoint returning a resource with multiple representations:
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B{Resource tồn tại và method hợp lệ?}
-    B -- Không --> C[Xử lý lỗi URI hoặc method]
-    B -- Có --> D[Liệt kê các biểu diễn khả dụng]
-    D --> E[Đọc Accept và các header thương lượng]
-    E --> F{Có biến thể được chấp nhận?}
-    F -- Có --> G[Chọn biến thể phù hợp]
-    G --> H[Trả thành công với metadata đúng]
-    F -- Không --> I{Chính sách cho phép biểu diễn mặc định?}
-    I -- Có --> J[Trả mặc định, nêu Content-Type thực tế]
-    I -- Không --> K[Trả 406 và mô tả lựa chọn khả dụng]
+    A[Receive request] --> B{Resource exists and method valid?}
+    B -- No --> C[Handle URI or method error]
+    B -- Yes --> D[List available representations]
+    D --> E[Read Accept and negotiation headers]
+    E --> F{Acceptable variant exists?}
+    F -- Yes --> G[Select suitable variant]
+    G --> H[Return success with accurate metadata]
+    F -- No --> I{Policy allows default representation?}
+    I -- Yes --> J[Return default, state actual Content-Type]
+    I -- No --> K[Return 406 and describe available options]
 ```
 
-Sơ đồ là **mô hình ra quyết định**, không phải thuật toán chuẩn bắt buộc và không mô tả toàn bộ thứ tự kiểm tra xác thực, phân quyền, input validation, conditional request hoặc caching của mọi server.
+The diagram is a **decision model**, not a mandatory standard algorithm and does not depict the full ordering of authentication, authorization, input validation, conditional requests, or caching checks for every server.
 
-### Giả mã chính sách server
+### Server Policy Pseudocode
 
 ```text
 resource = lookup(request.method, request.uri)
@@ -353,19 +353,19 @@ return response(
 )
 ```
 
-Các hàm `applyNegotiationRules`, `selectPreferred`, `chooseDefault` là **hàm khái niệm**, không phải API có sẵn của HTTP hoặc Java. Nếu ứng dụng thực sự có thể fallback, cần xét riêng **ràng buộc bắt buộc** và khả năng client giải mã content coding; ví dụ không được cố gửi gzip cho client đã từ chối gzip và không có bộ giải mã thay thế.
+`applyNegotiationRules`, `selectPreferred`, and `chooseDefault` are **conceptual functions**, not built-in HTTP or Java APIs. If an application genuinely falls back, it must separately verify **mandatory constraints** and the client's ability to decode content coding; for example, it must not try to send gzip to a client that rejected gzip and has no alternative decoder.
 
-### Khi có nhiều chiều thương lượng
+### When Multiple Negotiation Dimensions Exist
 
-Giả sử server có:
+Suppose the server has:
 
-| Biến thể | Media type | Ngôn ngữ | Cách mã hóa có thể dùng |
+| Variant | Media type | Language | Available Encodings |
 | --- | --- | --- | --- |
 | A | JSON | `vi` | `identity`, `gzip` |
 | B | HTML | `en` | `identity` |
 | C | HTML | `vi` | `identity`, `br` |
 
-Client gửi:
+Client sends:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -375,27 +375,27 @@ Accept-Language: ja
 Accept-Encoding: gzip
 ```
 
-Server phải xét:
+The server must examine:
 
-- **Media type:** không có XML.
-- **Ngôn ngữ:** không có tiếng Nhật.
-- **Nén:** gzip được chấp nhận; `identity` cũng được chấp nhận vì không bị loại.
+- **Media type:** no XML.
+- **Language:** no Japanese.
+- **Compression:** gzip is accepted; `identity` is also accepted since not excluded.
 
-Nếu server có chính sách nghiêm ngặt cho media type, `406` có thể xảy ra **dù phần nén vẫn có lựa chọn hợp lệ**. Nếu server cho fallback HTML/JSON, server có thể trả bản mặc định tương ứng và khai báo `Content-Type`, `Content-Language`, `Content-Encoding` chính xác.
+If the server has a strict policy on media type, `406` can happen **even though compression still has valid options**. If the server allows HTML/JSON fallback, it can return the corresponding default version and declare accurate `Content-Type`, `Content-Language`, and `Content-Encoding`.
 
-**Không có công thức chuẩn “nhân các trọng số `q` của mọi header rồi lấy điểm cao nhất” áp dụng bắt buộc cho toàn HTTP.** Server cần chính sách lựa chọn nhất quán, công bố rõ và có kiểm thử.
+**There is no mandatory HTTP standard formula "multiply `q` weights of all headers and pick the highest score."** Servers need a consistent, clearly published, and tested selection policy.
 
-## 8. Response `406` nên giúp client chọn được hướng xử lý
+## 8. A `406` Response Should Help the Client Pick a Path Forward
 
-Một response `406` có ích cần trả lời được:
+A helpful `406` response should answer:
 
-1. Vì sao không thể cung cấp biểu diễn được chấp nhận?
-2. Server đang có những biểu diễn/định dạng/ngôn ngữ nào?
-3. Client có thể **đổi request** hay **chọn URI khác** để tiếp tục không?
+1. Why could an acceptable representation not be provided?
+2. Which representations/formats/languages does the server currently have?
+3. Can the client **adjust the request** or **choose another URI** to proceed?
 
-Ngữ nghĩa HTTP khuyến nghị server trả phần nội dung mô tả các **đặc điểm của biểu diễn hiện có** và **định danh tài nguyên tương ứng** (nếu có) để người dùng hoặc user agent có thể chọn một cách thay thế. Không có một cấu trúc JSON bắt buộc dùng chung cho mọi API.
+HTTP semantics recommend that the server return content describing **characteristics of available representations** and **corresponding resource identifiers** (if any) so the user or user agent can select an alternative. There is no single mandatory JSON structure across all APIs.
 
-Ví dụ minh họa cho API chỉ có JSON và HTML:
+Illustrative example for an API that only has JSON and HTML:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -421,83 +421,83 @@ Vary: Accept
 }
 ```
 
-Trong **hệ thống giả định** này, các URI có query parameter `format` được định nghĩa để chọn định dạng tường minh. Trong ứng dụng thực, **chỉ trả URI nào thực sự tồn tại và được hỗ trợ**; nếu hệ thống chỉ hỗ trợ thương lượng qua `Accept`, API có thể mô tả media type để client thử lại mà không invent URL chuyển đổi.
+In this **hypothetical system**, URIs with the `format` query parameter are defined to explicitly select a format. In a real application, **only return URIs that actually exist and are supported**; if the system only supports negotiation via `Accept`, the API can describe media types so the client can retry without inventing conversion URLs.
 
-### Vì sao response lỗi có thể dùng media type ngoài `Accept`?
+### Why Can an Error Response Use a Media Type Outside `Accept`?
 
-Client yêu cầu:
+Client requested:
 
 ```http
 Accept: application/xml
 ```
 
-Nhưng response `406` ở trên dùng:
+Yet the `406` response above uses:
 
 ```http
 Content-Type: application/problem+json
 ```
 
-Đây là **biểu diễn thông tin lỗi** để giải thích rằng server không thể đáp ứng yêu cầu với tài nguyên đích, không phải biểu diễn XML của bài học. Trong thiết kế API, có thể dùng định dạng lỗi thống nhất, dù `Accept` của request chỉ mong muốn XML.
+This is an **error information representation** explaining that the server could not fulfill the request for the target resource, not an XML representation of the lesson. In API design, a uniform error format can be used even when the request's `Accept` only wanted XML.
 
-Điều này có hệ quả thực tế: client **không được cố parse mọi response theo `Accept` mình đã gửi**, đặc biệt với response lỗi. Cần xem status trước, rồi đọc `Content-Type` thực tế; có thể cần xử lý body lỗi dưới dạng text, JSON hoặc body rỗng.
+This has a practical consequence: the client **must not attempt to parse every response according to the `Accept` it sent**, especially for error responses. Check the status first, then read the actual `Content-Type`; it may be necessary to handle the error body as text, JSON, or an empty body.
 
-### Header khi lỗi
+### Headers on Errors
 
-Một vài header hữu ích:
+Some helpful headers:
 
-| Header | Vai trò trong response `406` |
+| Header | Role in a `406` Response |
 | --- | --- |
-| `Content-Type` | Mô tả **định dạng của body lỗi**, nếu có |
-| `Vary` | Cho cache biết các request header ảnh hưởng đến việc chọn response/biến thể, nếu có dùng lại cache |
-| `Cache-Control` | Quy định chính sách lưu trữ; ví dụ `no-store` khi nội dung lỗi không nên được lưu |
-| `Content-Language` | Mô tả ngôn ngữ của body lỗi, nếu có |
-| `Link` | Có thể chỉ tới tài liệu hoặc biểu diễn thay thế khi có URI thật và quan hệ liên kết phù hợp |
+| `Content-Type` | Describes the **format of the error body**, if present |
+| `Vary` | Tells caches which request headers influenced response/variant selection, if cached for reuse |
+| `Cache-Control` | Specifies storage policy; e.g., `no-store` when error content should not be stored |
+| `Content-Language` | Describes the language of the error body, if any |
+| `Link` | Can point to documentation or alternative representations when real URIs and proper link relations exist |
 
-`406` **không thuộc nhóm status mặc nhiên được cache theo heuristic** giống một số status khác; nếu cần cache, phải tuân theo các quy tắc và metadata caching áp dụng. `Vary` không tự cho phép cache lưu response. Trong ví dụ, `Cache-Control: no-store` là lựa chọn minh họa để tránh lưu phản hồi lỗi, **không phải header bắt buộc cho mọi `406`**.
+`406` is **not among status codes heuristically cacheable by default** like certain others; if caching is needed, applicable caching rules and metadata must be followed. `Vary` does not by itself allow a cache to store a response. In the example, `Cache-Control: no-store` is an illustrative choice to avoid storing error responses, **not a mandatory header for every `406`**.
 
-## 9. Cẩn thận với `Vary` và cache khi lựa chọn biểu diễn thất bại
+## 9. Be Careful with `Vary` and Caching When Representation Selection Fails
 
-Tình huống:
+Scenario:
 
-1. Client A gọi `GET /lessons/42` với `Accept: application/xml`.
-2. Server có chính sách nghiêm ngặt, trả `406`.
-3. Client B gọi **cùng URI** với `Accept: application/json`.
-4. Server có JSON nên phải có khả năng trả `200 OK` với JSON.
+1. Client A calls `GET /lessons/42` with `Accept: application/xml`.
+2. Server has a strict policy and returns `406`.
+3. Client B calls the **same URI** with `Accept: application/json`.
+4. Server has JSON so it must be able to return `200 OK` with JSON.
 
-Nếu cache dùng lại response `406` của A cho B mà không xét `Accept`, B sẽ nhận sai lỗi. Với response có thể được cache và sự lựa chọn phụ thuộc `Accept`, server cần cân nhắc:
+If a cache reuses A's `406` response for B without checking `Accept`, B will erroneously receive an error. For responses that can be cached and whose selection depends on `Accept`, the server should consider:
 
 ```http
 Vary: Accept
 ```
 
-Nếu còn dùng ngôn ngữ và nén để chọn biểu diễn, `Vary` có thể bao gồm:
+If language and compression are also used to choose representations, `Vary` can include:
 
 ```http
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Chỉ liệt kê các request header **thực sự ảnh hưởng đến lựa chọn**. Nếu response lỗi không được lưu nhờ `Cache-Control: no-store`, cache sẽ không tái sử dụng nó; dù vậy việc chọn `Vary` nhất quán cho các response phục vụ nhiều biến thể vẫn giúp rõ hành vi thiết kế.
+Only list request headers that **actually affect selection**. If the error response is not stored thanks to `Cache-Control: no-store`, caches will not reuse it; even so, setting `Vary` consistently across responses serving multiple variants clarifies design behavior.
 
-**Không dùng `Content-Type` thay `Vary`:** `Content-Type` mô tả body server đã gửi, còn `Vary` mô tả những **request header** mà cache phải xét trước khi dùng lại một response.
+**Do not use `Content-Type` instead of `Vary`:** `Content-Type` describes the body the server sent, whereas `Vary` describes which **request headers** a cache must inspect before reusing a response.
 
-## 10. Phân biệt `406` với các status dễ nhầm
+## 10. Distinguishing `406` from Easily Confused Statuses
 
-| Status | Xảy ra khi nào? | Ví dụ |
+| Status | When Does It Occur? | Example |
 | --- | --- | --- |
-| **`406 Not Acceptable`** | Không có biểu diễn response phù hợp với thương lượng chủ động và server không cấp mặc định | Client đòi XML, server chỉ có JSON, strict policy |
-| **`415 Unsupported Media Type`** | Request content có media type hoặc content coding mà server không hỗ trợ | `POST` gửi XML nhưng endpoint chỉ xử lý JSON |
-| **`400 Bad Request`** | Request không hợp lệ ở cấp cú pháp/nội dung theo cách server xử lý | Khai báo JSON nhưng body JSON sai cú pháp |
-| **`404 Not Found`** | Không tìm thấy tài nguyên đích theo URI | `GET /lessons/999999` không có bài học |
-| **`405 Method Not Allowed`** | Method không được phép trên tài nguyên đích | `DELETE` tới endpoint chỉ hỗ trợ `GET` |
-| **`300 Multiple Choices`** | Có nhiều khả năng biểu diễn/đích để bên nhận chọn theo thiết kế response | Server giới thiệu các đường dẫn lựa chọn thay thế |
-| **`401 Unauthorized` / `403 Forbidden`** | Vấn đề xác thực/quyền truy cập | Client thiếu thông tin xác thực hoặc không được phép xem tài nguyên |
-| **`503 Service Unavailable`** | Server tạm thời không thể phục vụ | Backend ngừng cung cấp dịch vụ do quá tải/bảo trì |
+| **`406 Not Acceptable`** | No response representation matches proactive negotiation and server serves no default | Client demands XML, server only has JSON, strict policy |
+| **`415 Unsupported Media Type`** | Request content has a media type or content coding unsupported by the server | `POST` sends XML but endpoint only processes JSON |
+| **`400 Bad Request`** | Request is invalid at syntax/content level as checked by server | Declares JSON but JSON body has syntax error |
+| **`404 Not Found`** | Target resource not found at URI | `GET /lessons/999999` has no lesson |
+| **`405 Method Not Allowed`** | Method not permitted on target resource | `DELETE` to an endpoint only supporting `GET` |
+| **`300 Multiple Choices`** | Multiple representation/target options exist for receiver to pick per response design | Server presents alternative choice paths |
+| **`401 Unauthorized` / `403 Forbidden`** | Authentication/authorization issue | Client lacks credentials or permission to view resource |
+| **`503 Service Unavailable`** | Server temporarily unable to serve | Backend unavailable due to overload/maintenance |
 
-### Phân biệt quan trọng nhất: `406` và `415`
+### Most Important Distinction: `406` and `415`
 
-**`406` = phía nhận không được đáp ứng về **response**; `415` = phía server không chấp nhận media type hoặc content coding của **request body**.**
+**`406` = receiver's **response** preference cannot be satisfied; `415` = server does not accept the **request body**'s media type or content coding.**
 
-Ví dụ `406`:
+`406` example:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -505,7 +505,7 @@ Host: learn.example.test
 Accept: application/xml
 ```
 
-Ví dụ `415`:
+`415` example:
 
 ```http
 POST /lessons HTTP/1.1
@@ -516,22 +516,22 @@ Accept: application/json
 <lesson><title>HTTP</title></lesson>
 ```
 
-Nếu endpoint `POST` chỉ hỗ trợ JSON request body, `Content-Type: application/xml` là nguyên nhân `415`, **dù client yêu cầu JSON cho response**.
+If the `POST` endpoint only supports JSON request bodies, `Content-Type: application/xml` causes `415`, **even though the client requested JSON for the response**.
 
-Ngoài ra, nếu request vừa có lỗi định dạng input, vừa có `Accept` không khớp, **thứ tự trả lỗi phụ thuộc pipeline và hợp đồng server**. Không nên suy status chỉ bằng cách kiểm tra duy nhất một header khi nhiều điều kiện đồng thời sai.
+Furthermore, if a request has both an input format error and an unsatisfiable `Accept`, **error return order depends on server pipeline and contract**. Do not infer status by checking only a single header when multiple conditions are simultaneously wrong.
 
-## 11. Client nên xử lý `406` như thế nào?
+## 11. How Should Clients Handle `406`?
 
-Một client triển khai vững nên:
+A robust client implementation should:
 
-1. **Kiểm tra status trước khi parse thành công.** Chỉ xử lý body thành công theo schema mong đợi khi status và media type phù hợp.
-2. **Đọc `Content-Type` của response lỗi**, vì body `406` có thể là text, HTML, Problem Details JSON hoặc không có body.
-3. **Đọc thông tin về các biến thể sẵn có**, nếu server công bố.
-4. **Chỉ thử lại với `Accept` khác khi ứng dụng thực sự xử lý được định dạng đó.** Không chọn một kiểu dữ liệu không có parser chỉ để tránh lỗi.
-5. **Không tự động lặp vô hạn** cùng một request `Accept` đã dẫn đến `406`; thay đổi nội dung yêu cầu hoặc báo người dùng cách lựa chọn khác.
-6. **Ghi log đủ ngữ cảnh** (URI, method, `Accept`, status, `Content-Type`) để hỗ trợ chẩn đoán; tránh ghi dữ liệu nhạy cảm không cần thiết.
+1. **Check status before parsing as success.** Only process a success body per expected schema when status and media type fit.
+2. **Read the error response's `Content-Type`**, since a `406` body can be text, HTML, Problem Details JSON, or empty.
+3. **Read information about available variants**, if advertised by the server.
+4. **Only retry with another `Accept` if the application can actually handle that format.** Do not pick a data type without a parser just to avoid the error.
+5. **Do not auto-retry infinitely** with the exact same `Accept` request that produced `406`; change the request or inform the user of alternative options.
+6. **Log sufficient context** (URI, method, `Accept`, status, `Content-Type`) to aid diagnostics; avoid logging unnecessary sensitive data.
 
-Ví dụ Java `HttpClient` đọc status và loại body phản hồi:
+Java `HttpClient` example reading status and response body type:
 
 ```java
 import java.net.URI;
@@ -573,13 +573,13 @@ public class ReadLesson {
 }
 ```
 
-Mã minh họa dùng endpoint **tự triển khai** tại `localhost`, không khẳng định endpoint đó đang hoạt động. `BodyHandlers.ofString()` chỉ lấy body dưới dạng chuỗi; mã thực tế cần parser tương ứng với `Content-Type`, xử lý charset, body nhị phân, nén và schema lỗi nếu có.
+Illustrative code uses a **self-deployed** endpoint at `localhost`, and does not assert that endpoint is running. `BodyHandlers.ofString()` only retrieves the body as a string; real code needs parsers matching `Content-Type`, handling charset, binary bodies, compression, and error schemas if any.
 
-## 12. Thực hành với `curl`: tạo tình huống `406`
+## 12. Practice with `curl`: Reproducing a `406` Scenario
 
-Các lệnh dưới đây áp dụng cho server thử nghiệm mà bạn tự triển khai ở `http://localhost:8080/lessons/42`. Để kiểm thử `406` có ý nghĩa, giả sử endpoint **có JSON/HTML nhưng không có XML**, đồng thời server được cấu hình **nghiêm ngặt về `Accept`**.
+The commands below apply to a test server you deploy yourself at `http://localhost:8080/lessons/42`. For testing `406` meaningfully, assume the endpoint **has JSON/HTML but no XML**, and the server is configured **strictly on `Accept`**.
 
-### Trường hợp 1: client yêu cầu XML không có sẵn
+### Case 1: Client Requests Unavailable XML
 
 ```bash
 curl -i \
@@ -587,9 +587,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-**Kỳ vọng theo chính sách giả định:** `406 Not Acceptable`. Kiểm tra body lỗi có giải thích media type hỗ trợ hay không.
+**Expected per hypothetical policy:** `406 Not Acceptable`. Check whether the error body explains supported media types.
 
-### Trường hợp 2: client yêu cầu JSON có sẵn
+### Case 2: Client Requests Available JSON
 
 ```bash
 curl -i \
@@ -597,9 +597,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-**Kỳ vọng:** nếu endpoint hoạt động bình thường, thường là `200 OK` với `Content-Type: application/json`. Cùng URI nhưng `Accept` khác dẫn tới kết quả khác.
+**Expected:** if the endpoint works normally, usually `200 OK` with `Content-Type: application/json`. Same URI, different `Accept` leads to a different result.
 
-### Trường hợp 3: loại JSON bằng `q=0`
+### Case 3: Exclude JSON Using `q=0`
 
 ```bash
 curl -i \
@@ -607,9 +607,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Nếu endpoint có **HTML** như giả định, HTML vẫn được chấp nhận bởi wildcard nên server có thể trả HTML; **không nên tự động đoán `406` chỉ vì JSON bị loại**. Nếu endpoint chỉ có JSON và không fallback, kết quả `406` là hợp lý.
+If the endpoint has **HTML** as assumed, HTML is still accepted by the wildcard so the server can return HTML; **do not automatically guess `406` just because JSON is excluded**. If the endpoint only has JSON and does not fall back, `406` is a reasonable outcome.
 
-### Trường hợp 4: không gửi `Accept` hoặc chấp nhận mọi media type
+### Case 4: Omit `Accept` or Accept Any Media Type
 
 ```bash
 curl -i \
@@ -617,9 +617,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Đây là request chấp nhận mọi media type. Dùng thêm `curl -v` nếu cần xác nhận các header client thực sự đã gửi. Nhiều phiên bản curl có thể tự gửi `Accept: */*` khi không được cấu hình khác.
+This request accepts all media types. Add `curl -v` if you need to confirm which headers the client actually sent. Many versions of curl may send `Accept: */*` automatically when not configured otherwise.
 
-### Trường hợp 5: thiếu bản dịch
+### Case 5: Missing Translation
 
 ```bash
 curl -i \
@@ -627,9 +627,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-**Quan sát:** nếu server dùng fallback tiếng Việt, có thể nhận `200` và `Content-Language: vi`; nếu server nghiêm ngặt về ngôn ngữ, có thể nhận `406`. Kết quả đúng phụ thuộc **chính sách được công bố**, không có status bắt buộc cho mọi ứng dụng.
+**Observation:** if the server uses Vietnamese fallback, you may receive `200` and `Content-Language: vi`; if the server is strict on language, you may receive `406`. The right outcome depends on the **published policy**, with no single mandatory status across all applications.
 
-### Trường hợp 6: `identity` được chấp nhận
+### Case 6: `identity` Is Accepted
 
 ```bash
 curl -i \
@@ -637,83 +637,83 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Nếu server không hỗ trợ gzip nhưng có thể gửi không nén, request không cần thất bại vì `identity` vẫn được chấp nhận mặc định. Không nên dự đoán `406` chỉ từ header này.
+If the server does not support gzip yet can send uncompressed, the request does not need to fail because `identity` remains accepted by default. Do not predict `406` from this header alone.
 
-### Bảng kiểm thử đề xuất
+### Suggested Test Matrix
 
-| Test | Điều kiện server | Request đáng chú ý | Kỳ vọng |
+| Test | Server Condition | Notable Request | Expectation |
 | --- | --- | --- | --- |
-| T1 | Chỉ JSON, chính sách strict | `Accept: application/xml` | `406` |
-| T2 | Chỉ JSON, chính sách strict | `Accept: application/json` | Thành công với JSON |
-| T3 | Chỉ JSON, chính sách strict | `Accept: application/json;q=0, */*;q=1` | `406` vì JSON bị loại |
-| T4 | JSON và HTML | `Accept: text/html` | Có thể thành công với HTML |
-| T5 | Chỉ JSON, có fallback | `Accept: application/xml` | Có thể thành công với JSON mặc định |
-| T6 | Chỉ nội dung `vi`, fallback ngôn ngữ | `Accept-Language: ja` | Có thể `200`, `Content-Language: vi` |
-| T7 | Không hỗ trợ Brotli, cho phép `identity` | `Accept-Encoding: br` | Có thể trả không nén; không `406` chỉ vì coding |
-| T8 | Chỉ có identity, client loại identity | `Accept-Encoding: br;q=1, identity;q=0, *;q=0` | Có thể `406` nếu không có coding chấp nhận được |
-| T9 | Endpoint chỉ nhận JSON input | `POST` có `Content-Type: application/xml` | `415`, không phải `406` vì request body |
+| T1 | JSON only, strict policy | `Accept: application/xml` | `406` |
+| T2 | JSON only, strict policy | `Accept: application/json` | Success with JSON |
+| T3 | JSON only, strict policy | `Accept: application/json;q=0, */*;q=1` | `406` because JSON is excluded |
+| T4 | JSON and HTML | `Accept: text/html` | Can succeed with HTML |
+| T5 | JSON only, has fallback | `Accept: application/xml` | Can succeed with default JSON |
+| T6 | `vi` content only, language fallback | `Accept-Language: ja` | Can be `200`, `Content-Language: vi` |
+| T7 | No Brotli support, allows `identity` | `Accept-Encoding: br` | Can return uncompressed; no `406` due to coding alone |
+| T8 | Identity only, client excludes identity | `Accept-Encoding: br;q=1, identity;q=0, *;q=0` | Possibly `406` if no acceptable coding exists |
+| T9 | Endpoint only accepts JSON input | `POST` with `Content-Type: application/xml` | `415`, not `406` due to request body |
 
-Khi thử nghiệm, cần ghi lại **status, request `Accept*`, response `Content-Type`, `Content-Language`, `Content-Encoding`, `Vary` và body**. Nếu API nằm sau gateway/CDN, hãy kiểm tra chúng có thay đổi header hoặc biến thể trước khi đến client hay không.
+When testing, record **status, request `Accept*`, response `Content-Type`, `Content-Language`, `Content-Encoding`, `Vary`, and body**. If the API sits behind a gateway/CDN, check whether it alters headers or variants before reaching the client.
 
-## 13. Những hiểu nhầm phổ biến về `406`
+## 13. Common Misconceptions About `406`
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “`406` nghĩa là URI không tồn tại.” | URI có thể tồn tại; vấn đề là biểu diễn response không phù hợp và server không cấp mặc định |
-| “Cứ gửi `Accept` lạ là bắt buộc `406`.” | Server có thể dùng biểu diễn mặc định theo chính sách |
-| “`Accept: application/json` thì response lỗi cũng phải JSON.” | Phải đọc `Content-Type` thực tế; body lỗi có thể thuộc media type riêng |
-| “`q=0` chỉ là ưu tiên thấp.” | `q=0` loại trừ mục khớp theo quy tắc thương lượng |
-| “`*/*;q=1` ghi đè mọi `q=0` cụ thể.” | Media range cụ thể hơn quyết định trọng số áp dụng khi khớp `Accept` |
-| “Không có `Accept-Language` nghĩa là chỉ nhận tiếng Anh.” | Header vắng mặt không khai báo hạn chế ngôn ngữ |
-| “Không hỗ trợ gzip là phải trả `406`.” | Nếu `identity` còn chấp nhận, server có thể gửi không nén và không được `406` chỉ vì thiếu coding nén |
-| “`415` và `406` đều là lỗi dữ liệu gửi lên.” | `415` thường nói về định dạng/coding của **request body**, `406` nói về **response representation** |
-| “`406` không cần body.” | HTTP khuyến nghị thông tin các biểu diễn có sẵn/định danh liên quan khi phù hợp, giúp client chọn lại |
-| “`Vary` chỉ dành cho response `200`.” | Response được chọn theo request header có thể cần `Vary` khi được cache, tùy khả năng lưu và dùng lại |
-| “Một lần nhận `406` thì cứ retry y nguyên sẽ hết.” | Nếu điều kiện và chính sách không đổi, nên thay đổi sở thích hoặc xử lý lỗi thay vì retry vô hạn |
+| "`406` means the URI does not exist." | The URI may exist; the issue is no matching response representation and server provides no default |
+| "Sending an unfamiliar `Accept` always forces `406`." | Server may use a default representation per policy |
+| "`Accept: application/json` means error responses must also be JSON." | Read actual `Content-Type`; error body may use a separate media type |
+| "`q=0` is just low priority." | `q=0` excludes the matching item under negotiation rules |
+| "`*/*;q=1` overrides all specific `q=0`." | More specific media ranges determine applicable weight when matching `Accept` |
+| "No `Accept-Language` means only English is accepted." | An absent header declares no language restriction |
+| "Not supporting gzip must return `406`." | If `identity` remains acceptable, the server can send uncompressed and must not `406` solely for lacking compressed coding |
+| "`415` and `406` are both upload data errors." | `415` usually speaks about **request body** format/coding; `406` speaks about **response representation** |
+| "`406` needs no body." | HTTP recommends information on available representations/related identifiers where appropriate, helping the client pick again |
+| "`Vary` is only for `200` responses." | Responses chosen by request headers may need `Vary` when cached, depending on storability and reuse |
+| "Once you get `406`, retrying identically will fix it." | If conditions and policy do not change, alter preferences or handle the error instead of retrying endlessly |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Tài nguyên tồn tại và server chỉ có JSON. Client gửi `Accept: application/xml`. Hai điều kiện nào khiến `406` là phản hồi phù hợp?
+**Question 1.** The resource exists and the server only has JSON. The client sends `Accept: application/xml`. What two conditions make `406` an appropriate response?
 
-**Câu 2.** Vì sao một web server có thể trả `200` với HTML trong cùng tình huống, còn API nghiêm ngặt trả `406`?
+**Question 2.** Why might a web server return `200` with HTML in the same situation, while a strict API returns `406`?
 
-**Câu 3.** Với `Accept: application/json;q=0, */*;q=1`, server chỉ có JSON. JSON có được coi là chấp nhận không? Vì sao?
+**Question 3.** With `Accept: application/json;q=0, */*;q=1`, the server only has JSON. Is JSON considered acceptable? Why?
 
-**Câu 4.** Server chỉ có bản tiếng Việt, client gửi `Accept-Language: ja`. Có bắt buộc trả `406` không?
+**Question 4.** Server only has Vietnamese version, client sends `Accept-Language: ja`. Is returning `406` mandatory?
 
-**Câu 5.** Client gửi `Accept-Encoding: gzip` nhưng server không nén được. Khi nào server **không được** trả `406` chỉ vì lý do nén?
+**Question 5.** Client sends `Accept-Encoding: gzip` but server cannot compress. When **must** the server **not** return `406` solely for compression reasons?
 
-**Câu 6.** Nếu server gửi `406` với `Content-Type: application/problem+json` nhưng request là `Accept: application/xml`, client nên phân tích body thế nào?
+**Question 6.** If the server sends `406` with `Content-Type: application/problem+json` while the request had `Accept: application/xml`, how should the client parse the body?
 
-**Câu 7.** Endpoint chỉ nhận JSON request body, client gửi XML nhưng `Accept: application/json`. Status nào mô tả vấn đề đầu vào? Vì sao đó không phải `406`?
+**Question 7.** Endpoint only accepts JSON request bodies; client sends XML with `Accept: application/json`. Which status describes the input issue? Why is it not `406`?
 
-**Câu 8.** `Vary: Accept` giúp tránh lỗi nào khi cùng URI có thể trả JSON hoặc HTML, hoặc trả `406` theo media type mong muốn?
+**Question 8.** What bug does `Vary: Accept` prevent when the same URI can return JSON or HTML, or return `406` depending on desired media type?
 
-**Câu 9.** Server có JSON và HTML. Client gửi `Accept: application/json;q=0, */*;q=1`. Có thể trả HTML không? Có cần `406` không?
+**Question 9.** Server has JSON and HTML. Client sends `Accept: application/json;q=0, */*;q=1`. Can it return HTML? Is `406` needed?
 
-**Câu 10.** Khi server trả `406`, body lỗi hữu ích có thể cung cấp thông tin gì để client chọn một request khác?
+**Question 10.** When the server returns `406`, what information can a helpful error body provide so the client can pick a different request?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Không có biểu diễn nào được chấp nhận **và** chính sách server không cho bản mặc định.
-2. Hợp đồng khác nhau: server fallback chấp nhận gửi mặc định; server strict yêu cầu khớp sở thích.
-3. JSON bị loại do media range cụ thể `application/json;q=0`, không được wildcard ghi đè.
-4. Không. Server có thể fallback tiếng Việt hoặc dùng `406` theo chính sách; với nội dung người dùng, fallback thường thân thiện hơn.
-5. Khi `identity` còn chấp nhận, server có thể gửi không nén; không `406` chỉ vì không có gzip.
-6. Đọc status rồi đọc `Content-Type` thực tế; nếu hiểu Problem Details JSON thì parse theo định dạng đó, không giả định body XML.
-7. `415` vì media type của **request body** không được endpoint hỗ trợ.
-8. Tránh cache trả nhầm biến thể hoặc lỗi `406` được tạo cho request có `Accept` khác.
-9. Có thể trả HTML vì wildcard chấp nhận HTML; không có lý do `406` nếu chính sách và các chiều khác đều cho phép.
-10. Lý do không đáp ứng được, các media type/ngôn ngữ/coding sẵn có và URI thay thế **thực sự tồn tại** nếu server hỗ trợ.
+1. No representation is acceptable **and** server policy does not provide a default version.
+2. Different contracts: fallback server accepts sending a default; strict server requires matching preferences.
+3. JSON is excluded by the specific media range `application/json;q=0`, not overridden by the wildcard.
+4. No. The server can fall back to Vietnamese or use `406` per policy; for human-facing content, fallback is usually friendlier.
+5. When `identity` remains acceptable, the server can send uncompressed; no `406` solely for lacking gzip.
+6. Read status first, then actual `Content-Type`; if Problem Details JSON is understood, parse as that format rather than assuming an XML body.
+7. `415` because the **request body**'s media type is unsupported by the endpoint.
+8. Prevents caches from returning the wrong variant or a `406` error created for a request with a different `Accept`.
+9. It can return HTML since the wildcard accepts HTML; no reason for `406` if policy and other dimensions allow.
+10. Reason it could not be satisfied, available media types/languages/codings, and alternative URIs that **actually exist** if supported by the server.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`406 Not Acceptable` = không có biểu diễn response phù hợp theo thương lượng chủ động và server không cung cấp bản mặc định.**
-- **Chính sách server là một phần của quyết định**: cùng request có thể nhận `406` ở API nghiêm ngặt hoặc bản mặc định ở một ứng dụng có fallback.
-- Phải đọc `Accept` với `q`, wildcard và **độ cụ thể**; một `q=0` cụ thể có thể loại trừ media type dù wildcard chấp nhận.
-- `Accept-Language` là **sở thích**, không đảm bảo có bản dịch; `Accept-Encoding` có ngoại lệ `identity` cần xử lý đúng.
-- **`406` liên quan response**, trong khi `415` thường là media type hoặc content coding của request không được hỗ trợ.
-- Response `406` nên giúp client **hiểu lý do và biết cách chọn lại**; client đọc **status và `Content-Type` thực tế**, không parse theo giả định chỉ từ `Accept`.
-- Khi có nhiều biến thể hoặc lỗi theo sở thích request, kiểm tra `Vary` và cache để không trả nhầm response.
+- **`406 Not Acceptable` = no response representation matches proactive negotiation and the server does not provide a default.**
+- **Server policy is part of the decision**: the same request can get `406` from a strict API or a default version from a fallback-enabled app.
+- Must read `Accept` with `q`, wildcards, and **specificity**; a specific `q=0` can exclude a media type even when a wildcard accepts it.
+- `Accept-Language` is a **preference**, not guaranteeing translations exist; `Accept-Encoding` has the `identity` exception that must be handled properly.
+- **`406` relates to responses**, whereas `415` is usually an unsupported request media type or content coding.
+- A `406` response should help the client **understand why and know how to re-select**; clients read **actual status and `Content-Type`**, not parsing on assumptions from `Accept` alone.
+- When multiple variants or preference-based errors exist, check `Vary` and caching so wrong responses are not served.
 
-Trong hành trình HTTP, hãy luôn nối **URI/method → request header thương lượng → biểu diễn server có → chính sách chọn/fallback → status + response metadata → body → cache**. Chỉ khi nhìn cả chuỗi đó, bạn mới xác định được vì sao server trả `406` và cách sửa yêu cầu cho đúng.
+In the HTTP journey, always connect **URI/method → negotiation request headers → server-available representations → selection/fallback policy → status + response metadata → body → cache**. Only by viewing that entire chain can you determine why the server returned `406` and how to fix the request properly.

@@ -1,53 +1,53 @@
-# Phân biệt độ sẵn sàng portal với tình trạng của hệ thống được hiển thị
+# Distinguishing Portal Availability from Displayed System Health
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Backstage là developer portal tập hợp Software Catalog, Software Templates, TechDocs và các tích hợp DevOps trong một trải nghiệm thống nhất. Khi portal mở được, người dùng có thể đăng nhập, tìm Component và xem trang tài liệu. Tuy nhiên, điều đó không chứng minh service được hiển thị đang khỏe mạnh, pipeline còn hoạt động hay deployment platform có thể nhận yêu cầu.
+Backstage is a developer portal bringing together the Software Catalog, Software Templates, TechDocs, and DevOps integrations into a unified experience. When the portal loads, users can sign in, search for Components, and read documentation pages. However, that does not prove the displayed services are healthy, pipelines are working, or deployment platforms can accept requests.
 
-Ngược lại, một service có thể vẫn phục vụ người dùng bình thường trong khi Backstage hoặc một integration plugin đang lỗi. Nếu dashboard gộp mọi trạng thái thành một đèn xanh duy nhất, đội vận hành có thể hiểu sai tình hình và đưa ra quyết định không phù hợp.
+Conversely, a service may continue serving users normally while Backstage or an integration plugin is failing. If dashboards collapse every status into a single green light, operations teams can misread the situation and make poor decisions.
 
-Bài học này xây dựng cách quan sát riêng cho:
+This lesson establishes separate observability for:
 
-- Độ sẵn sàng của chính Backstage portal.
-- Tình trạng của các integration mà portal gọi tới.
-- Tình trạng runtime của service/API/resource được hiển thị trong Catalog.
-- Độ mới và tính toàn vẹn của metadata Catalog.
-- Trạng thái tác vụ Scaffolder và quá trình build/publish TechDocs.
+- Availability of the Backstage portal itself.
+- Health of the integrations called by the portal.
+- Runtime health of services/APIs/resources displayed in the Catalog.
+- Freshness and integrity of Catalog metadata.
+- Scaffolder task status and TechDocs build/publish pipelines.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt portal availability với target-system health.
-- Xác định SLI/SLO riêng cho portal và từng hệ thống tích hợp.
-- Thiết kế status contract có source, timestamp, freshness và trạng thái unknown.
-- Kết hợp synthetic monitoring, real-user telemetry và tín hiệu từ hệ thống nguồn.
-- Hiển thị trạng thái từng lớp mà không đánh đồng Catalog metadata với runtime telemetry.
-- Thiết kế graceful degradation khi một integration không phản hồi.
-- Thiết lập alert, dashboard và quy trình triage theo phạm vi ảnh hưởng.
-- Thực hành tình huống portal xanh nhưng service đỏ, và service xanh nhưng portal không truy cập được.
+- Distinguish portal availability from target-system health.
+- Define separate SLIs/SLOs for the portal and each integrated system.
+- Design a status contract carrying source, timestamp, freshness, and `unknown` state.
+- Combine synthetic monitoring, real-user telemetry, and signals from authoritative source systems.
+- Display layered statuses without conflating Catalog metadata with runtime telemetry.
+- Design graceful degradation when an integration fails to respond.
+- Configure alerts, dashboards, and triage workflows aligned with blast radius.
+- Practice scenarios where the portal is green while a service is red, and where a service is green while the portal is unreachable.
 
-## 2. Bốn câu hỏi khác nhau khi nhìn vào một developer portal
+## 2. Four Different Questions When Viewing a Developer Portal
 
-Khi người dùng mở trang payments-api trong Backstage, cần trả lời riêng:
+When a user opens the `payments-api` page in Backstage, four distinct questions must be answered separately:
 
-1. **Portal có phục vụ được người dùng không?** Frontend, backend, authentication và API nội bộ có hoạt động không?
-2. **Portal có lấy được dữ liệu tích hợp không?** Monitoring, CI/CD, SCM, cloud hoặc deployment API có phản hồi không?
-3. **Hệ thống đích có khỏe không?** Payments API có phục vụ request, đáp ứng SLO và xử lý nghiệp vụ không?
-4. **Thông tin hiển thị có còn mới không?** Catalog entity, ownership, TechDocs và trạng thái đồng bộ có được cập nhật gần đây không?
+1. **Can the portal serve users?** Are the frontend, backend, authentication, and internal APIs working?
+2. **Can the portal fetch integration data?** Are monitoring, CI/CD, SCM, cloud, or deployment APIs responding?
+3. **Is the target system healthy?** Is `payments-api` serving requests, meeting SLOs, and processing business traffic?
+4. **Is the displayed information still fresh?** Were Catalog entities, ownership, TechDocs, and sync statuses updated recently?
 
-Đây là các mặt phẳng quan sát độc lập. Chúng có thể cùng xanh, cùng đỏ hoặc có trạng thái khác nhau.
+These are independent observation planes. They can all be green, all red, or show mixed states.
 
-| Mặt phẳng | Đối tượng đo | Ví dụ tín hiệu | Không thể suy ra |
+| Plane | Measurement subject | Example signals | Cannot be inferred |
 | --- | --- | --- | --- |
-| Portal availability | Backstage frontend/backend | Page load, API success, login, task API | Service đích khỏe |
-| Integration health | Kết nối từ portal tới hệ thống ngoài | SCM API, CI API, monitoring query | Runtime service chắc chắn khỏe |
-| Target-system health | Service/API/resource thực tế | SLI, error rate, latency, saturation | Backstage portal đang truy cập được |
-| Data freshness | Metadata và trạng thái được đồng bộ | Catalog refresh age, last successful poll | Dữ liệu cũ vẫn đúng hiện tại |
+| Portal availability | Backstage frontend/backend | Page loads, API success, login, task API | Target service is healthy |
+| Integration health | Connectivity from portal to external systems | SCM API, CI API, monitoring queries | Runtime service is definitely healthy |
+| Target-system health | Actual service/API/resource | SLIs, error rate, latency, saturation | Backstage portal is reachable |
+| Data freshness | Synchronized metadata and status | Catalog refresh age, last successful poll | Stale data is still accurate right now |
 
-Không lấy một phép kiểm tra duy nhất để đại diện cho cả bốn mặt phẳng.
+Never use a single check to represent all four planes.
 
-## 3. Kiến trúc tín hiệu và nơi phát sinh trạng thái
+## 3. Signal Architecture and Where Status Originates
 
-Backstage chủ yếu là lớp trình bày và điều phối trải nghiệm. Nhiều trạng thái cần được lấy từ hệ thống sở hữu dữ liệu:
+Backstage is primarily a presentation and orchestration layer. Many statuses must come from the systems that own the data:
 
 ~~~mermaid
 flowchart TD
@@ -75,216 +75,216 @@ flowchart TD
     V --> UI[Portal status cards]
 ~~~
 
-Một số tín hiệu là dữ liệu trực tiếp từ nguồn, một số là kết quả tính toán ở backend và một số là metadata do Catalog lưu. Khi hiển thị, phải nêu rõ nguồn và thời điểm đo để người dùng biết họ đang nhìn vào điều gì.
+Some signals come directly from sources, some are computed in the backend, and some are metadata stored by the Catalog. When displaying them, explicitly show the source and measurement timestamp so users know what they are looking at.
 
-### 3.1. Portal không phải hệ thống nguồn của mọi trạng thái
+### 3.1. The Portal Is Not the System of Record for All Statuses
 
-Ví dụ:
+For example:
 
-- Git provider là nguồn cho repository availability và trạng thái branch.
-- CI/CD platform là nguồn cho pipeline/job status.
-- Monitoring/APM là nguồn cho error rate, latency và alert của service.
-- Kubernetes/cloud control plane là nguồn cho workload/infrastructure conditions.
-- Backstage Catalog là nguồn cho entity metadata và ownership relation.
-- Scaffolder task API là nguồn cho trạng thái task tạo tài nguyên.
-- TechDocs build pipeline/storage là nguồn cho trạng thái build và publish tài liệu.
+- Git providers are the source of truth for repository availability and branch status.
+- CI/CD platforms are the source of truth for pipeline/job status.
+- Monitoring/APM systems are the source of truth for service error rates, latency, and alerts.
+- Kubernetes/cloud control planes are the source of truth for workload/infrastructure conditions.
+- Backstage Catalog is the source of truth for entity metadata and ownership relations.
+- Scaffolder task APIs are the source of truth for resource-provisioning task status.
+- TechDocs build pipelines/storage are the source of truth for documentation build and publish status.
 
-Không ghi đè trạng thái runtime vào Catalog entity chỉ để tiện hiển thị. Catalog metadata thường thay đổi theo chu kỳ ingest; nó không phải kho time-series cho health telemetry.
+Do not overwrite runtime status into Catalog entities just for display convenience. Catalog metadata updates on ingestion intervals; it is not a time-series store for health telemetry.
 
-## 4. Định nghĩa Portal Availability
+## 4. Defining Portal Availability
 
-Portal availability đo khả năng người dùng hoàn thành các hành trình cốt lõi qua Backstage.
+Portal availability measures users' ability to complete core journeys through Backstage.
 
-### 4.1. Các hành trình cần theo dõi
+### 4.1. Journeys to Track
 
-| Journey | Điều kiện tối thiểu |
+| Journey | Minimum conditions |
 | --- | --- |
-| Mở portal | Frontend tải được và route chính render |
-| Đăng nhập | Identity provider và Backstage auth hoàn tất |
-| Tìm service | Catalog API trả entity và UI hiển thị kết quả |
-| Xem entity | Entity page và các phần thiết yếu tải được |
-| Mở TechDocs | Tài liệu cần thiết được tải từ nơi publish |
-| Khởi chạy template | Scaffolder nhận request và tạo task |
-| Theo dõi task | Task detail và log truy cập được |
+| Open portal | Frontend loads and primary routes render |
+| Sign in | Identity provider and Backstage auth complete |
+| Search service | Catalog API returns entities and UI displays results |
+| View entity | Entity page and essential sections load |
+| Open TechDocs | Required docs load from published storage |
+| Launch template | Scaffolder accepts request and creates task |
+| Track task | Task details and logs are accessible |
 
-Không phải mọi journey đều có cùng mức quan trọng. Ví dụ, một card GitHub bị lỗi có thể không làm portal mất khả năng tìm service; nhưng login hoặc Catalog API hỏng có thể ảnh hưởng phần lớn người dùng.
+Not all journeys share the same criticality. For example, a failing GitHub card may not stop users from finding a service; however, broken login or Catalog APIs can affect nearly all users.
 
-### 4.2. SLI cho portal
+### 4.2. Portal SLIs
 
-Các SLI có thể gồm:
+SLIs may include:
 
 - Frontend successful page load ratio.
 - Login success ratio.
-- Catalog API success ratio và latency.
+- Catalog API success ratio and latency.
 - Scaffolder task creation success ratio.
 - Task detail/log retrieval success ratio.
 - TechDocs page availability.
 - Portal synthetic journey success.
 
-Định nghĩa denominator rõ ràng. Loại trừ request chủ động bị hủy bởi người dùng, health probe nội bộ hoặc traffic test theo quy tắc đã công bố; không loại lỗi thật chỉ để làm đẹp SLI.
+Define denominators explicitly. Exclude user-cancelled requests, internal health probes, or test traffic per published rules; never exclude real failures just to make SLIs look better.
 
-### 4.3. Ví dụ SLO
+### 4.3. SLO Examples
 
-| SLI | SLO mẫu | Cửa sổ |
+| SLI | Sample SLO | Window |
 | --- | ---: | --- |
-| Portal home availability | 99.9% | 30 ngày |
-| Login success | 99.9% | 30 ngày |
-| Catalog read API | 99.9% | 30 ngày |
-| Scaffolder task create | 99.5% | 30 ngày |
-| p95 entity page API latency | dưới 500 ms | 30 ngày |
+| Portal home availability | 99.9% | 30 days |
+| Login success | 99.9% | 30 days |
+| Catalog read API | 99.9% | 30 days |
+| Scaffolder task create | 99.5% | 30 days |
+| p95 entity page API latency | under 500 ms | 30 days |
 
-Đây là mục tiêu giả lập cho bài học, không phải cam kết mặc định của Backstage. Hãy đặt SLO theo mức độ quan trọng và năng lực vận hành thực tế.
+These are illustrative targets for this lesson, not default Backstage guarantees. Set SLOs based on business criticality and actual operational capacity.
 
-## 5. Định nghĩa Target-system Health
+## 5. Defining Target-System Health
 
-Target-system health mô tả tình trạng của service/API/resource mà portal đang hiển thị. Tín hiệu nên đến từ monitoring hoặc health endpoint của chính hệ thống đó.
+Target-system health describes the condition of the service/API/resource displayed by the portal. Signals should come from that system's own monitoring or health endpoints.
 
-### 5.1. Các lớp tín hiệu
+### 5.1. Signal Layers
 
-| Lớp | Tín hiệu | Câu hỏi |
+| Layer | Signals | Question |
 | --- | --- | --- |
-| Availability | Successful request ratio, probe success | Người dùng có sử dụng được không? |
-| Latency | p50/p95/p99 | Request có chậm hơn bình thường không? |
-| Errors | 4xx/5xx, exception, timeout | Có lỗi vượt ngưỡng không? |
-| Saturation | CPU, memory, connection pool, queue | Hệ thống có gần hết capacity không? |
-| Dependency | Database, cache, downstream API | Dependency có ảnh hưởng tới nghiệp vụ không? |
-| Business | Order success, payment completion, event lag | Nghiệp vụ có hoàn thành đúng không? |
+| Availability | Successful request ratio, probe success | Can users use it? |
+| Latency | p50/p95/p99 | Are requests slower than normal? |
+| Errors | 4xx/5xx, exceptions, timeouts | Are errors exceeding thresholds? |
+| Saturation | CPU, memory, connection pools, queues | Is the system nearing capacity? |
+| Dependency | Databases, caches, downstream APIs | Are dependencies affecting business logic? |
+| Business | Order success, payment completion, event lag | Are business flows completing properly? |
 
-Pod Running hoặc process alive không đủ chứng minh một service khỏe. Một ứng dụng có thể trả health endpoint 200 nhưng business endpoint lỗi, database chậm hoặc queue backlog tăng.
+Pod Running or process alive does not prove a service is healthy. An application can return 200 on its health endpoint while business endpoints fail, databases lag, or queue backlogs grow.
 
-### 5.2. Trạng thái workload và trạng thái nghiệp vụ
+### 5.2. Workload Health vs. Business Health
 
-Nên hiển thị riêng:
+Display separately:
 
-- Kubernetes workload condition.
-- Service-level SLI/SLO.
+- Kubernetes workload conditions.
+- Service-level SLIs/SLOs.
 - Business transaction health.
 
-Ví dụ: Deployment có 5/5 replicas Available nhưng tỷ lệ payment success giảm mạnh. Portal nên hiển thị workload healthy và business degraded, kèm nguồn monitoring, thay vì gộp thành một nhãn xanh.
+For example: a Deployment has 5/5 replicas Available, yet payment success rate drops sharply. The portal should display workload healthy and business degraded, citing the monitoring source, rather than collapsing them into a single green badge.
 
-### 5.3. Ownership và health
+### 5.3. Ownership and Health
 
-Catalog owner giúp người dùng biết đội chịu trách nhiệm khi service có vấn đề. Owner không phải nguồn đo sức khỏe. Hãy nối status card với entity reference và owner relation, nhưng lấy trạng thái từ monitoring/health source đã xác định.
+Catalog ownership tells users which team is responsible when a service has issues. Ownership is not a health signal. Link status cards to the entity reference and owner relation, while pulling status from the designated monitoring/health source.
 
-## 6. Integration Health: portal có lấy được dữ liệu không?
+## 6. Integration Health: Can the Portal Fetch Data?
 
-Integration health đo đường kết nối giữa Backstage và một hệ thống ngoài. Ví dụ:
+Integration health measures the path between Backstage and an external system. For example:
 
-- SCM API có thể truy cập và credential còn hiệu lực.
-- CI/CD API có thể trả build status.
-- Monitoring API có thể trả service metrics.
-- Kubernetes/cloud API có thể trả workload status.
-- Identity provider có thể xác thực người dùng.
+- SCM API is reachable and credentials remain valid.
+- CI/CD API can return build status.
+- Monitoring API can return service metrics.
+- Kubernetes/cloud API can return workload status.
+- Identity provider can authenticate users.
 
-Một integration có thể lỗi trong khi target system vẫn khỏe. Ví dụ Monitoring API bị timeout nhưng Payments API vẫn phục vụ bình thường.
+An integration can fail while the target system remains healthy. For example, the Monitoring API times out while `payments-api` continues serving normally.
 
-### 6.1. Tách lỗi kết nối khỏi trạng thái hệ thống đích
+### 6.1. Separating Connectivity Failures from Target-System Status
 
-| Integration query | Target-system signal | Cách hiển thị |
+| Integration query | Target-system signal | How to display |
 | --- | --- | --- |
-| Thành công, target healthy | Healthy | Có dữ liệu mới, service healthy |
-| Thành công, target unhealthy | Unhealthy | Service có vấn đề |
-| Thất bại, lần đo trước còn mới | Unknown/last known | Không thể xác nhận hiện tại; hiển thị lần đo gần nhất |
-| Thất bại, dữ liệu quá hạn | Stale/Unknown | Tín hiệu cũ, cần kiểm tra nguồn |
-| Target không có monitor | Not configured | Chưa tích hợp health source |
+| Succeeded, target healthy | Healthy | Fresh data, service healthy |
+| Succeeded, target unhealthy | Unhealthy | Service has an issue |
+| Failed, prior reading still fresh | Unknown/last known | Cannot confirm currently; show most recent reading |
+| Failed, cached data expired | Stale/Unknown | Outdated signal, check source |
+| Target has no monitor | Not configured | No health source integrated yet |
 
-Không chuyển lỗi query thành màu đỏ của service nếu không có bằng chứng target thực sự lỗi. Cũng không giữ màu xanh vô thời hạn từ lần đo thành công trước.
+Never turn a query error into a red badge on the service without evidence that the target itself is failing. Nor should a green badge persist indefinitely from an old successful reading.
 
-### 6.2. Credential và permission của integration
+### 6.2. Integration Credentials and Permissions
 
-Backend plugin có thể sử dụng service credential để truy vấn hệ thống ngoài. Cần:
+Backend plugins can use service credentials to query external systems. Ensure:
 
-- Credential quyền read-only nếu chỉ đọc status.
-- Secret lưu ở backend secret provider/configuration phù hợp.
-- Không gửi token qua frontend hoặc lưu trong Catalog annotation.
-- Phân biệt 401/403 của integration với 5xx của target.
-- Ghi request ID và source status, nhưng không log token.
-- Có timeout, retry giới hạn và circuit breaker.
+- Credentials have read-only scope when only reading status.
+- Secrets are stored in appropriate backend secret providers/configs.
+- Tokens are never sent to the frontend or stored in Catalog annotations.
+- 401/403 integration errors are distinguished from 5xx target errors.
+- Request IDs and source statuses are logged without logging tokens.
+- Timeouts, bounded retries, and circuit breakers are configured.
 
-## 7. Freshness của Catalog và trạng thái đồng bộ
+## 7. Catalog Freshness and Sync Status
 
-Catalog lưu entity metadata như name, owner, lifecycle, relations, annotations và source location. Những dữ liệu này có thể được provider refresh hoặc ingest theo chu kỳ.
+The Catalog stores entity metadata such as name, owner, lifecycle, relations, annotations, and source location. This data is refreshed or ingested periodically by providers.
 
-Một entity tồn tại trong Catalog nhưng metadata có thể đã cũ:
+An entity may exist in the Catalog while its metadata is outdated:
 
-- Repository đổi owner nhưng Catalog chưa refresh.
-- Component đã decommission nhưng entity vẫn còn.
-- API contract đã đổi nhưng descriptor chưa cập nhật.
-- Source location không còn truy cập được.
-- Group membership thay đổi nhưng identity provider chưa đồng bộ.
+- Repository changed owners, yet Catalog has not refreshed.
+- Component was decommissioned, yet its entity remains.
+- API contract changed, yet the descriptor is un-updated.
+- Source location became unreachable.
+- Group membership changed, yet the identity provider has not synced.
 
-### 7.1. Các chỉ số freshness
+### 7.1. Freshness Indicators
 
 - Last successful refresh time.
 - Age of last successful ingestion.
 - Processing error count.
-- Source revision hoặc commit SHA nếu provider cung cấp.
+- Source revision or commit SHA if provided by the provider.
 - Owner reference resolution status.
 - Time since entity metadata changed.
 
-Catalog refresh thành công chỉ xác nhận metadata đã được xử lý, không chứng minh runtime service khỏe.
+A successful Catalog refresh only confirms metadata was processed; it does not prove the runtime service is healthy.
 
-### 7.2. Không dùng Catalog làm time-series database
+### 7.2. Do Not Use Catalog as a Time-Series Database
 
-Tránh ghi error rate, CPU, latency hoặc heartbeat vài giây một lần vào Catalog annotation. Điều này tạo write churn, làm nhiễu lịch sử entity và không phù hợp với truy vấn theo thời gian.
+Avoid writing error rates, CPU, latency, or heartbeats every few seconds into Catalog annotations. Doing so creates write churn, pollutes entity history, and is unsuited for time-series queries.
 
-Giữ Catalog cho metadata bền vững và relation. Giữ health metrics trong monitoring system. Status card lấy dữ liệu từ monitoring qua backend integration và cache ngắn hạn.
+Reserve Catalog for durable metadata and relations. Keep health metrics in monitoring systems. Status cards should fetch monitoring data via backend integrations with short-lived caching.
 
-## 8. Mô hình trạng thái thống nhất
+## 8. Unified Status Model
 
-Để tránh đèn xanh/đỏ gây hiểu nhầm, định nghĩa status enum và ý nghĩa nhất quán:
+To avoid misleading green/red indicators, standardize a status enum with consistent meanings:
 
-| Status | Ý nghĩa | Hiển thị gợi ý |
+| Status | Meaning | Suggested display |
 | --- | --- | --- |
-| Healthy | Có tín hiệu mới và nằm trong guardrail | Xanh |
-| Degraded | Có lỗi hoặc SLI suy giảm nhưng chưa mất hoàn toàn chức năng | Vàng |
-| Unhealthy | Có bằng chứng hệ thống không đáp ứng chức năng quan trọng | Đỏ |
-| Unknown | Không có đủ dữ liệu đáng tin cậy để kết luận | Xám |
-| Stale | Dữ liệu đã quá TTL, không đại diện trạng thái hiện tại | Xám/vàng |
-| Maintenance | Có maintenance window được xác nhận | Xanh dương |
-| Not configured | Chưa có health integration cho đối tượng | Xám |
+| Healthy | Fresh signal within guardrails | Green |
+| Degraded | Errors or SLI degradation without total outage | Yellow |
+| Unhealthy | Evidence the system fails critical functions | Red |
+| Unknown | Insufficient reliable data to conclude | Gray |
+| Stale | Data exceeded TTL and does not reflect current state | Gray/yellow |
+| Maintenance | Confirmed maintenance window active | Blue |
+| Not configured | No health integration configured for this subject | Gray |
 
-Unknown không đồng nghĩa healthy. Stale cũng không đồng nghĩa unhealthy. Maintenance cần source/owner và khoảng thời gian hợp lệ; không tự gán maintenance chỉ vì service không phản hồi.
+`Unknown` does not mean `healthy`. Nor does `stale` mean `unhealthy`. `Maintenance` requires a valid source/owner and time window; never auto-mark `maintenance` merely because a service stops responding.
 
-### 8.1. Status contract
+### 8.1. Status Contract
 
-Một status record nên có tối thiểu:
+A status record should contain at minimum:
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| entityRef | Entity Backstage được liên kết |
-| system | Tên nguồn: Prometheus, Datadog, Git provider... |
-| subject | Service/cluster/pipeline được đo |
-| status | Enum trạng thái đã chuẩn hóa |
-| observedAt | Thời điểm nguồn tạo quan sát |
-| fetchedAt | Thời điểm portal lấy dữ liệu |
-| expiresAt | Thời điểm status hết hạn |
-| summary | Mô tả ngắn, không chứa secret |
-| detailsUrl | Link tới nguồn chi tiết |
-| signalType | workload, SLO, integration, catalog hoặc docs |
+| entityRef | Linked Backstage entity |
+| system | Source name: Prometheus, Datadog, Git provider... |
+| subject | Measured service/cluster/pipeline |
+| status | Standardized status enum |
+| observedAt | Timestamp when source produced the observation |
+| fetchedAt | Timestamp when portal retrieved the data |
+| expiresAt | Timestamp when status expires |
+| summary | Brief description containing no secrets |
+| detailsUrl | Link to detailed source |
+| signalType | workload, SLO, integration, catalog, or docs |
 
-Luôn phân biệt observedAt và fetchedAt. Portal vừa lấy được một cache cũ không có nghĩa tín hiệu gốc vừa được cập nhật.
+Always separate `observedAt` from `fetchedAt`. The portal having just fetched a stale cache does not mean the underlying signal was just updated.
 
-### 8.2. Không gộp nhiều mặt phẳng thành một điểm tổng
+### 8.2. Do Not Merge Multiple Planes into One Score
 
-Nếu portal healthy, CI integration degraded và service healthy, hiển thị ba kết quả đó. Một điểm tổng có thể che mất vấn đề quan trọng hoặc làm người dùng hiểu nhầm service đã lỗi.
+If the portal is healthy, CI integration is degraded, and the service is healthy, show those three results. A single rollup score can hide critical issues or mislead users into thinking a service is down.
 
-Nếu bắt buộc cần summary, hãy dùng quy tắc rõ ràng và hiển thị trạng thái chi tiết ngay cạnh summary. Không dùng trung bình số học giữa các trạng thái.
+If a summary is strictly required, use explicit rules and display detailed statuses right beside the summary. Never compute an arithmetic average across statuses.
 
-## 9. Thiết kế status aggregation
+## 9. Designing Status Aggregation
 
-Một status aggregator nhận dữ liệu từ nhiều nguồn, chuẩn hóa và trả kết quả cho frontend. Nó cần:
+A status aggregator collects data from multiple sources, normalizes it, and returns results to the frontend. It must:
 
-- Map entity reference tới service identifier của monitoring.
-- Xác thực quyền truy vấn.
-- Gọi API nguồn qua backend.
-- Chuẩn hóa trạng thái và timestamp.
-- Áp dụng timeout/TTL.
-- Cache kết quả để tránh gọi API mỗi lần render.
-- Giữ trạng thái unknown khi không đủ bằng chứng.
-- Trả source link để người dùng điều tra sâu.
+- Map entity references to monitoring service identifiers.
+- Authorize query permissions.
+- Call source APIs through the backend.
+- Normalize statuses and timestamps.
+- Enforce timeouts and TTLs.
+- Cache results to avoid hitting APIs on every render.
+- Preserve `unknown` state when evidence is insufficient.
+- Return source links for deeper investigation.
 
-### 9.1. Ví dụ TypeScript status model
+### 9.1. TypeScript Status Model Example
 
 ~~~typescript
 type HealthStatus =
@@ -310,7 +310,7 @@ type HealthSignal = {
 };
 ~~~
 
-### 9.2. Quy tắc freshness
+### 9.2. Freshness Rules
 
 ~~~typescript
 function applyFreshness(
@@ -321,7 +321,7 @@ function applyFreshness(
     return {
       ...signal,
       status: 'unknown',
-      summary: 'Nguồn không cung cấp timestamp/expiry đáng tin cậy',
+      summary: 'Source did not provide reliable timestamp/expiry',
     };
   }
 
@@ -330,7 +330,7 @@ function applyFreshness(
     return {
       ...signal,
       status: 'stale',
-      summary: 'Dữ liệu đã quá thời hạn hiệu lực',
+      summary: 'Data has exceeded its validity window',
     };
   }
 
@@ -338,31 +338,31 @@ function applyFreshness(
 }
 ~~~
 
-TTL phải được chọn theo tần suất cập nhật của nguồn. Một pipeline status có thể cập nhật theo event; workload metrics có thể lấy theo cửa sổ vài phút; Catalog ingestion có thể theo chu kỳ dài hơn. Không dùng cùng một TTL cho mọi loại tín hiệu.
+TTLs must match each source's update cadence. Pipeline status may update on events; workload metrics may sample over a few minutes; Catalog ingestion may run on a longer cycle. Do not apply a single TTL across all signal types.
 
-### 9.3. Timeout và circuit breaker
+### 9.3. Timeouts and Circuit Breakers
 
-Không để một API ngoài chậm làm treo entity page:
+Never let a slow external API hang the entity page:
 
-1. Đặt deadline cho từng integration call.
-2. Cache last known result cùng timestamp.
-3. Khi nguồn lỗi, trả unknown/stale và source error riêng.
-4. Dùng circuit breaker để giảm request tới dependency đang lỗi.
-5. Retry có giới hạn và jitter; tránh retry đồng loạt từ mọi browser session.
-6. Không chuyển cache cũ thành healthy vô thời hạn.
+1. Enforce deadlines on each integration call.
+2. Cache the last known result with its timestamp.
+3. When a source fails, return `unknown`/`stale` alongside the distinct source error.
+4. Use circuit breakers to throttle calls to failing dependencies.
+5. Apply bounded retries with jitter; avoid synchronized retries across browser sessions.
+6. Never promote expired cache entries as indefinitely healthy.
 
-## 10. Health endpoint, readiness và liveness không thay thế SLO
+## 10. Health Endpoints, Readiness, and Liveness Do Not Replace SLOs
 
-Một service có thể có các endpoint:
+A service may expose endpoints such as:
 
-- Liveness: process còn chạy và không bị deadlock.
-- Readiness: instance có thể nhận traffic theo điều kiện phục vụ.
-- Startup: quá trình khởi tạo đã hoàn tất.
-- Business health: các luồng nghiệp vụ đại diện hoạt động.
+- Liveness: the process is running and not deadlocked.
+- Readiness: the instance can accept traffic given serving prerequisites.
+- Startup: initialization has completed.
+- Business health: representative business flows operate properly.
 
-Readiness thường được dùng để quyết định instance có nhận traffic hay không. Nó không nhất thiết đo toàn bộ dependency hoặc business SLO. Liveness nên tránh phụ thuộc vào hệ thống ngoài không thiết yếu; nếu database chập chờn làm liveness fail đồng loạt, Kubernetes có thể restart hàng loạt instance và làm sự cố nặng hơn.
+Readiness decides whether an instance receives traffic. It does not necessarily evaluate every dependency or business SLO. Liveness should avoid depending on non-essential external systems; if transient database hiccups fail liveness everywhere, Kubernetes may restart all instances simultaneously and worsen the outage.
 
-### 10.1. Ví dụ Deployment probes
+### 10.1. Deployment Probes Example
 
 ~~~yaml
 apiVersion: apps/v1
@@ -405,101 +405,101 @@ spec:
             failureThreshold: 3
 ~~~
 
-Đây là cấu hình minh họa. Hãy định nghĩa semantics cho từng endpoint theo cách ứng dụng thực sự hoạt động. Portal nên hiển thị workload condition từ Kubernetes và business SLI từ monitoring thành hai tín hiệu riêng.
+This is an illustrative configuration. Define each endpoint's semantics around how the application actually operates. The portal should show Kubernetes workload conditions and monitoring business SLIs as two distinct signals.
 
-## 11. Synthetic monitoring và real-user monitoring
+## 11. Synthetic Monitoring and Real-User Monitoring
 
-### 11.1. Synthetic journey cho portal
+### 11.1. Portal Synthetic Journeys
 
-Synthetic probe mô phỏng hành trình người dùng theo lịch:
+Synthetic probes emulate user journeys on a schedule:
 
-1. Mở portal home.
-2. Hoàn tất đăng nhập bằng test identity được cấp riêng.
-3. Tìm một Component test.
-4. Mở entity page.
-5. Mở TechDocs.
-6. Tạo một Scaffolder task an toàn hoặc dry-run.
-7. Đọc task status.
+1. Open portal home.
+2. Complete login using a dedicated test identity.
+3. Search for a test Component.
+4. Open the entity page.
+5. Open TechDocs.
+6. Create a safe Scaffolder task or dry-run.
+7. Read task status.
 
-Không để synthetic test tạo repository, deployment hoặc tài nguyên production thật. Dùng tenant, namespace, test account và cleanup policy riêng.
+Never allow synthetic tests to create production repositories, deployments, or real resources. Use dedicated tenants, namespaces, test accounts, and cleanup policies.
 
-### 11.2. Synthetic check cho target service
+### 11.2. Target Service Synthetic Checks
 
-Gọi business endpoint test hoặc transaction canary có kiểm soát để xác minh luồng quan trọng. Kết quả này thuộc target-system health, không phải portal availability.
+Call controlled test business endpoints or canary transactions to verify critical flows. These results belong to target-system health, not portal availability.
 
-### 11.3. Real-user monitoring
+### 11.3. Real-User Monitoring
 
-Thu thập:
+Collect:
 
-- Page load và route transition.
-- API latency và error.
-- Browser JS error.
-- Login failure.
+- Page loads and route transitions.
+- API latency and errors.
+- Browser JS errors.
+- Login failures.
 - Scaffolder task journey completion.
 
-Redact token, form input nhạy cảm và dữ liệu cá nhân không cần thiết. RUM phản ánh trải nghiệm thực nhưng có thể bị ảnh hưởng bởi thiết bị/mạng người dùng; kết hợp với synthetic và server-side telemetry.
+Redact tokens, sensitive form inputs, and unnecessary personal data. RUM captures real user experience but varies with user devices/networks; pair it with synthetic and server-side telemetry.
 
-## 12. Theo dõi các capability trong Backstage
+## 12. Monitoring Capabilities in Backstage
 
 | Capability | Portal/integration signal | Target/source signal |
 | --- | --- | --- |
-| Software Catalog | Catalog API success/latency | Provider refresh, entity processing errors |
-| Software Templates | Template list/form load, task create API | Task execution success, action dependency |
+| Software Catalog | Catalog API success/latency | Provider refreshes, entity processing errors |
+| Software Templates | Template list/form load, task create API | Task execution success, action dependencies |
 | SCM plugin | Backend integration request success | SCM provider availability/repository status |
-| CI/CD plugin | CI API latency/error | Pipeline/job status từ CI provider |
-| Kubernetes plugin | Cluster API connection/status query | Cluster/node/workload conditions |
+| CI/CD plugin | CI API latency/errors | Pipeline/job status from CI provider |
+| Kubernetes plugin | Cluster API connection/status queries | Cluster/node/workload conditions |
 | TechDocs | Docs route/page availability | Build/publish status, source revision, freshness |
 | Authentication | Login/session success | Identity provider availability |
 
-Ví dụ, trang TechDocs tải được nội dung đã publish nhưng build pipeline hiện tại đang lỗi. Portal content availability có thể healthy trong khi documentation freshness degraded. Hiển thị hai tín hiệu riêng.
+For example, a TechDocs page may serve published content cleanly while the current build pipeline is failing. Portal content availability can be `healthy` while documentation freshness is `degraded`. Display both signals separately.
 
-## 13. Graceful degradation khi integration lỗi
+## 13. Graceful Degradation When Integrations Fail
 
-Một integration lỗi không nên làm toàn bộ Backstage portal ngừng hoạt động nếu capability đó không thiết yếu cho trang đang xem.
+A failing integration should not bring down the entire Backstage portal if that capability is non-essential for the page being viewed.
 
-### 13.1. Hành vi nên có
+### 13.1. Expected Behavior
 
-- Hiển thị Catalog metadata đã cache nếu còn phù hợp và ghi rõ thời điểm.
-- Giữ entity page và tài liệu đã publish hoạt động khi CI API không phản hồi.
-- Hiển thị “không lấy được trạng thái CI” thay vì “pipeline thất bại” nếu query lỗi.
-- Giữ link tới nguồn ngoài để người dùng có đường kiểm tra trực tiếp.
-- Không chặn các hành trình độc lập chỉ vì một card phụ bị lỗi.
-- Có timeout và giới hạn số lần gọi để tránh cascade.
+- Serve cached Catalog metadata when still appropriate, clearly stating its timestamp.
+- Keep entity pages and published docs operational when the CI API is unresponsive.
+- Display "unable to retrieve CI status" rather than "pipeline failed" on query errors.
+- Keep direct links to external sources so users can inspect systems directly.
+- Never block independent journeys just because an auxiliary card failed.
+- Enforce timeouts and call limits to prevent cascading failures.
 
-### 13.2. Khi nào phải fail closed?
+### 13.2. When Must Systems Fail Closed?
 
-Nếu hành động tạo side effect hoặc truy cập tài nguyên nhạy cảm cần kiểm tra quyền/approval mà hệ thống policy không sẵn sàng, không được giả định người dùng có quyền. Có thể vẫn cho xem metadata công khai, nhưng phải chặn hành động nhạy cảm cho tới khi authorization được xác minh.
+If an action produces side effects or accesses sensitive resources requiring authorization/approval checks and the policy engine is unavailable, never assume the user is authorized. You may still allow viewing public metadata, while blocking sensitive actions until authorization is verified.
 
-Graceful degradation không có nghĩa bỏ qua security gate.
+Graceful degradation never means bypassing security gates.
 
-## 14. Thiết kế dashboard nhiều mặt phẳng
+## 14. Multi-Plane Dashboard Design
 
-Dashboard vận hành nên có các khu vực riêng:
+Operational dashboards should separate sections clearly:
 
-### 14.1. Portal health
+### 14.1. Portal Health
 
 - Home/login synthetic success.
-- Catalog/Scaffolder API success và latency.
+- Catalog/Scaffolder API success and latency.
 - Frontend error rate.
-- Backend availability, restarts và saturation.
-- Error budget burn cho portal SLO.
+- Backend availability, restarts, and saturation.
+- Error budget burn for portal SLOs.
 
-### 14.2. Integration health
+### 14.2. Integration Health
 
 - SCM/CI/monitoring/cloud API availability.
 - Request latency, 401/403/429/5xx.
-- Credential expiry hoặc permission failure.
-- Cache age và last successful fetch.
+- Credential expiry or permission failures.
+- Cache age and last successful fetch.
 
-### 14.3. Target-system health
+### 14.3. Target-System Health
 
-- Service SLI/SLO.
-- Error rate, latency, saturation.
+- Service SLIs/SLOs.
+- Error rates, latency, saturation.
 - Workload conditions.
-- Dependency health và business KPI.
+- Dependency health and business KPIs.
 - Active alerts/maintenance windows.
 
-### 14.4. Data freshness
+### 14.4. Data Freshness
 
 - Catalog refresh age.
 - Entity processing errors.
@@ -507,63 +507,63 @@ Dashboard vận hành nên có các khu vực riêng:
 - TechDocs last successful build/source revision.
 - CI status last fetched timestamp.
 
-Không cộng tất cả thành một availability percentage. Portal có SLO riêng; mỗi target service có SLO riêng; integration có operational objective riêng.
+Never average everything into a single availability percentage. The portal has its own SLOs; each target service has its own SLOs; integrations have their own operational objectives.
 
-## 15. Alerting và ngưỡng cảnh báo
+## 15. Alerting and Thresholds
 
-Alert nên phản ánh tác động và người chịu trách nhiệm:
+Alerts should reflect impact and clear ownership:
 
-| Alert | Điều kiện mẫu | Owner nhận |
+| Alert | Sample condition | Receiving owner |
 | --- | --- | --- |
-| Portal journey failure | Synthetic journey thất bại liên tiếp | Portal platform team |
-| Catalog API degraded | Error ratio/latency vượt SLO | Backstage backend owner |
-| Integration stale | Không có successful fetch quá TTL | Integration owner |
-| Target service unhealthy | Service SLO burn hoặc business failure | Component owner |
-| Catalog ingestion errors | Processing errors tăng hoặc refresh quá hạn | Catalog/platform owner |
-| TechDocs stale | Build/publish lỗi hoặc source revision quá cũ | Documentation/entity owner |
+| Portal journey failure | Consecutive synthetic journey failures | Portal platform team |
+| Catalog API degraded | Error ratio/latency exceeds SLO | Backstage backend owner |
+| Integration stale | No successful fetch past TTL | Integration owner |
+| Target service unhealthy | Service SLO burn or business failure | Component owner |
+| Catalog ingestion errors | Rising processing errors or overdue refreshes | Catalog/platform owner |
+| TechDocs stale | Build/publish failures or overly old source revision | Documentation/entity owner |
 
-Ngưỡng cần dựa trên baseline và SLO. Tránh alert mỗi lần một API ngoài trả 500 đơn lẻ; dùng rate, duration, impact và deduplication.
+Thresholds should be grounded in baselines and SLOs. Avoid firing on single transient 500s from external APIs; use rates, durations, impact, and deduplication.
 
-Alert của integration phải chỉ rõ query thất bại. Alert của target phải chỉ rõ service đang không đạt guardrail. Hai loại alert có runbook khác nhau.
+Integration alerts must indicate that queries are failing. Target alerts must indicate that the service is breaching guardrails. The two alert classes require distinct runbooks.
 
-## 16. Quy trình triage khi các trạng thái không đồng nhất
+## 16. Triage Workflows When Statuses Diverge
 
-### Tình huống A — Portal xanh, service đỏ
+### Scenario A — Portal Green, Service Red
 
-1. Kiểm tra portal journey SLI.
-2. Mở status card của target và xem source, observedAt, fetchedAt.
-3. Đối chiếu monitoring/APM và business SLI.
-4. Kiểm tra workload, dependency và active alerts.
-5. Liên hệ Component owner qua Catalog ownership.
-6. Không kết luận portal có lỗi nếu portal đang phục vụ đúng thông tin unhealthy.
+1. Check portal journey SLIs.
+2. Open the target's status card and inspect `source`, `observedAt`, and `fetchedAt`.
+3. Cross-check monitoring/APM and business SLIs.
+4. Inspect workloads, dependencies, and active alerts.
+5. Contact the Component owner via Catalog ownership.
+6. Do not blame the portal if it is accurately reporting an unhealthy target.
 
-### Tình huống B — Portal đỏ, service xanh
+### Scenario B — Portal Red, Service Green
 
-1. Xác minh synthetic portal journey và backend API.
-2. Kiểm tra auth, Catalog, frontend/backend deployment.
-3. Kiểm tra status của service từ monitoring độc lập.
-4. Nếu target vẫn healthy, ghi nhận đây là portal incident.
-5. Dùng monitoring trực tiếp/runbook của service trong thời gian portal phục hồi.
+1. Check synthetic portal journeys and backend APIs.
+2. Check auth, Catalog, and frontend/backend deployments.
+3. Check the service's status in independent monitoring.
+4. If the target remains healthy, classify as a portal incident.
+5. Use direct monitoring/service runbooks while the portal recovers.
 
-### Tình huống C — Integration đỏ, target unknown
+### Scenario C — Integration Red, Target Unknown
 
-1. Xác định API tích hợp nào lỗi và status code.
-2. Kiểm tra credential, quota, DNS, TLS và network từ backend.
-3. Xem last successful observation và TTL.
-4. Hiển thị target là unknown/stale nếu không có tín hiệu mới.
-5. Kiểm tra target qua nguồn monitoring độc lập nếu cần.
+1. Identify which integration API is failing and its status code.
+2. Check credentials, quotas, DNS, TLS, and network from the backend.
+3. Check the last successful observation and TTL.
+4. Display target as `unknown`/`stale` when no fresh signal exists.
+5. Check the target via independent monitoring if needed.
 
-### Tình huống D — Catalog xanh nhưng owner hoặc metadata đã cũ
+### Scenario D — Catalog Green, Owner or Metadata Stale
 
-1. Kiểm tra source location và last successful refresh.
-2. Xem provider/processor errors.
-3. Đối chiếu source descriptor và identity provider.
-4. Xác minh owner Group và relations.
-5. Refresh theo quy trình Catalog và kiểm tra entity sau ingest.
+1. Check source location and last successful refresh.
+2. Inspect provider/processor errors.
+3. Compare source descriptor against identity provider.
+4. Verify owner Group and relations.
+5. Refresh per Catalog procedure and verify the entity post-ingestion.
 
-## 17. Ví dụ status card cho entity page
+## 17. Entity Page Status Card Example
 
-Một card tốt trình bày status theo lớp:
+A well-designed card presents layered status:
 
 ~~~text
 Payments API
@@ -590,236 +590,236 @@ Owner
   On-call: payments-primary
 ~~~
 
-Trong ví dụ, portal hoạt động và lấy được monitoring data, nhưng service runtime đang degraded và TechDocs có thể chưa theo kịp source. Người dùng không phải suy luận từ một màu duy nhất.
+In this example, the portal is working and fetching monitoring data, while the service runtime is degraded and TechDocs may be lagging behind source. Users do not have to guess from a single color badge.
 
-### 17.1. Yêu cầu UX
+### 17.1. UX Requirements
 
-- Hiển thị tên nguồn và timestamp.
-- Phân biệt “không có dữ liệu” với “hệ thống lỗi”.
-- Cho phép mở dashboard/alert gốc.
-- Hiển thị owner và escalation route.
-- Dùng cùng màu/label cho cùng status semantics.
-- Không để stale data trông giống dữ liệu hiện tại.
-- Hỗ trợ trạng thái loading, partial failure và permission denied.
+- Display source name and timestamps.
+- Distinguish "no data" from "system unhealthy".
+- Provide links to original dashboards/alerts.
+- Display owner and escalation routes.
+- Use consistent colors/labels for identical status semantics.
+- Never let stale data appear identical to live data.
+- Support loading, partial failure, and permission-denied states.
 
-## 18. Bảo mật và quyền truy cập health data
+## 18. Security and Access Control for Health Data
 
-Health data có thể tiết lộ tên dependency, topology, cluster, alert, release hoặc lỗ hổng. Cần phân loại và bảo vệ:
+Health data can reveal dependency names, topology, clusters, alerts, releases, or vulnerabilities. Classify and protect it:
 
-- Frontend chỉ nhận dữ liệu mà người dùng được phép xem.
-- Backend plugin giữ credential và thực hiện query.
-- API integration dùng read-only scope nếu chỉ đọc.
-- Không đưa secret hoặc raw error payload vào Catalog annotation.
-- Details URL phải tôn trọng permission của hệ thống nguồn.
-- Không để status endpoint công khai lộ topology nhạy cảm.
-- Log phải redacted và có retention phù hợp.
+- The frontend receives only data the user is authorized to view.
+- Backend plugins hold credentials and execute queries.
+- Integration APIs use read-only scopes when only reading.
+- Never put secrets or raw error payloads into Catalog annotations.
+- `detailsUrl` must respect source system permissions.
+- Never let public status endpoints leak sensitive topology.
+- Logs must be redacted with appropriate retention.
 
-Nếu người dùng không có quyền xem dashboard nguồn, portal có thể hiển thị summary được phép và ẩn link/details nhạy cảm. Không dùng lỗi 403 để kết luận target unhealthy.
+If a user lacks permission to view a source dashboard, the portal may display an authorized summary while hiding sensitive links/details. Never use a 403 error to conclude a target is unhealthy.
 
-## 19. Kiểm thử trạng thái và các tình huống lỗi
+## 19. Testing Status Models and Failure Scenarios
 
-Kiểm thử cần xác minh không chỉ trạng thái bình thường mà cả trạng thái dữ liệu cũ và lỗi nguồn:
+Tests should verify not only healthy states, but also stale data and source errors:
 
-| Scenario | Portal | Integration | Target | Kết quả mong đợi |
+| Scenario | Portal | Integration | Target | Expected outcome |
 | --- | --- | --- | --- | --- |
-| Normal | Healthy | Healthy | Healthy | Hiển thị tín hiệu mới |
-| Target degradation | Healthy | Healthy | Degraded | Portal vẫn dùng được, service cảnh báo |
-| Monitoring API down | Healthy | Unhealthy | Unknown | Không giả định target unhealthy |
-| Cached data expired | Healthy | Unhealthy | Stale/Unknown | Hiển thị timestamp cũ và nguồn lỗi |
-| Portal backend down | Unhealthy | Unknown | Healthy | Service vẫn có thể hoạt động ngoài portal |
-| Catalog refresh failed | Healthy | Catalog stale | Runtime healthy | Metadata freshness cảnh báo riêng |
-| TechDocs build failed | Healthy | Docs pipeline failed | Runtime healthy | Nội dung đã publish có thể còn truy cập |
-| Permission denied | Healthy | Forbidden | Unknown | Hiển thị thiếu quyền, không hiển thị đỏ giả |
-| Maintenance declared | Healthy | Available | Maintenance | Hiển thị thời gian và nguồn xác nhận |
+| Normal | Healthy | Healthy | Healthy | Fresh signals displayed |
+| Target degradation | Healthy | Healthy | Degraded | Portal stays usable, service warns |
+| Monitoring API down | Healthy | Unhealthy | Unknown | Target not assumed unhealthy |
+| Cached data expired | Healthy | Unhealthy | Stale/Unknown | Old timestamp and source error shown |
+| Portal backend down | Unhealthy | Unknown | Healthy | Service may still operate outside portal |
+| Catalog refresh failed | Healthy | Catalog stale | Runtime healthy | Metadata freshness warns separately |
+| TechDocs build failed | Healthy | Docs pipeline failed | Runtime healthy | Published docs may still be readable |
+| Permission denied | Healthy | Forbidden | Unknown | Missing permission shown, no false red |
+| Maintenance declared | Healthy | Available | Maintenance | Window and confirming source shown |
 
-### 19.1. Test freshness
+### 19.1. Testing Freshness
 
-1. Gửi status với observedAt hiện tại và expiresAt trong tương lai.
-2. Xác minh status được hiển thị.
-3. Làm cho expiresAt đã qua.
-4. Xác minh status chuyển stale.
-5. Làm cho source timeout.
-6. Xác minh portal vẫn render và nêu last known time.
+1. Send a status with current `observedAt` and future `expiresAt`.
+2. Verify the status renders.
+3. Advance past `expiresAt`.
+4. Verify the status transitions to `stale`.
+5. Trigger a source timeout.
+6. Verify the portal still renders and reports last known time.
 
-### 19.2. Test partial failure
+### 19.2. Testing Partial Failures
 
-Tắt một integration sandbox. Xác minh Catalog entity page và TechDocs vẫn tải được nếu chúng không phụ thuộc integration đó. Kiểm tra các card khác không bị treo theo.
+Disable one sandbox integration. Verify Catalog entity pages and TechDocs still load if independent of that integration. Verify other cards do not hang alongside it.
 
-### 19.3. Test target health độc lập
+### 19.3. Testing Independent Target Health
 
-Giữ Backstage và integration query hoạt động, mô phỏng target trả lỗi business. Xác minh status card phản ánh target degraded dù portal healthy.
+Keep Backstage and integration queries working while simulating business errors on the target. Verify the status card reflects target `degraded` even while the portal is `healthy`.
 
-## 20. Bài thực hành: xây dashboard phân biệt portal và target health
+## 20. Lab: Building a Dashboard Separating Portal and Target Health
 
-### Bối cảnh
+### Context
 
-Developer portal quản lý 20 service và hiển thị:
+The developer portal manages 20 services and displays:
 
-- Catalog ownership và lifecycle.
+- Catalog ownership and lifecycle.
 - CI pipeline status.
-- Kubernetes workload.
-- Monitoring SLO.
+- Kubernetes workloads.
+- Monitoring SLOs.
 - TechDocs.
 
-Một sự cố xảy ra: Backstage home vẫn tải được nhưng Monitoring API timeout. Một service thanh toán thực tế đang tăng error rate, trong khi status card vẫn hiển thị healthy từ cache cũ.
+An incident occurs: Backstage home still loads, yet the Monitoring API is timing out. A live payment service is experiencing rising error rates, while its status card continues showing `healthy` from an expired cache.
 
-### Phần A — Thiết kế health contract
+### Part A — Design the Health Contract
 
-1. Định nghĩa status enum: healthy, degraded, unhealthy, unknown, stale, maintenance và not-configured.
-2. Xác định signalType cho portal, integration, workload, SLO, Catalog và docs.
-3. Định nghĩa observedAt, fetchedAt và expiresAt.
-4. Xác định source of truth và details URL cho từng signal.
-5. Chọn TTL theo tần suất cập nhật.
+1. Define the status enum: `healthy`, `degraded`, `unhealthy`, `unknown`, `stale`, `maintenance`, and `not-configured`.
+2. Define `signalType` values for portal, integration, workload, SLO, Catalog, and docs.
+3. Define `observedAt`, `fetchedAt`, and `expiresAt`.
+4. Identify the source of truth and `detailsUrl` for each signal.
+5. Select TTLs matching update frequencies.
 
-**Deliverable:** health contract và status dictionary.
+**Deliverable:** health contract and status dictionary.
 
-### Phần B — Xác định SLI/SLO
+### Part B — Define SLIs/SLOs
 
-1. Chọn 3 portal journeys quan trọng.
-2. Xác định SLI cho Catalog API, login và Scaffolder task create.
-3. Chọn một service làm target health.
-4. Xác định business SLI, error rate và latency guardrail.
-5. Viết SLO riêng cho portal và service.
+1. Select 3 critical portal journeys.
+2. Define SLIs for Catalog API, login, and Scaffolder task creation.
+3. Pick one service as target health.
+4. Define business SLIs, error rate, and latency guardrails.
+5. Write separate SLOs for the portal and the service.
 
 **Deliverable:** SLI/SLO specification.
 
-### Phần C — Tạo status aggregator
+### Part C — Build the Status Aggregator
 
-1. Viết adapter lấy status từ fake Monitoring API.
-2. Chuẩn hóa response thành HealthSignal.
-3. Thêm cache và timeout.
-4. Áp dụng TTL và unknown/stale behavior.
-5. Không để một dependency chậm làm treo toàn entity page.
+1. Write an adapter fetching status from a mock Monitoring API.
+2. Normalize responses into `HealthSignal`.
+3. Add caching and timeouts.
+4. Apply TTL and `unknown`/`stale` behavior.
+5. Ensure one slow dependency never hangs the entire entity page.
 
-**Deliverable:** adapter/aggregator và test cases.
+**Deliverable:** adapter/aggregator and test cases.
 
-### Phần D — Hiển thị trên Backstage
+### Part D — Display in Backstage
 
-1. Tạo entity card hoặc plugin component.
-2. Hiển thị portal, integration, runtime, Catalog và TechDocs riêng.
-3. Hiển thị source và timestamp.
-4. Liên kết status tới entity owner và monitoring dashboard.
-5. Kiểm tra permission và graceful degradation.
+1. Create an entity card or plugin component.
+2. Display portal, integration, runtime, Catalog, and TechDocs separately.
+3. Show source and timestamps.
+4. Link statuses to entity owners and monitoring dashboards.
+5. Verify permissions and graceful degradation.
 
-**Deliverable:** UI mock hoặc implementation lab.
+**Deliverable:** UI mock or implementation lab.
 
-### Phần E — Diễn tập incident
+### Part E — Incident Drill
 
-1. Giữ portal healthy.
-2. Cho monitoring adapter timeout.
-3. Cho target service error rate vượt threshold.
-4. Kiểm tra card chuyển unknown/stale và target status không bị giả định.
-5. Khôi phục integration.
-6. Xác minh status mới được cập nhật và timestamp thay đổi.
+1. Keep the portal healthy.
+2. Force the monitoring adapter to time out.
+3. Raise the target service's error rate past threshold.
+4. Verify the card switches to `unknown`/`stale` and target status is not assumed.
+5. Restore the integration.
+6. Verify fresh status updates and timestamps advance.
 
-**Deliverable:** incident timeline, dashboard screenshot và recovery notes.
+**Deliverable:** incident timeline, dashboard screenshots, and recovery notes.
 
-## 21. Mẫu runbook
+## 21. Runbook Templates
 
-### Portal availability degraded
+### Portal Availability Degraded
 
-1. Kiểm tra frontend synthetic, auth và Catalog/Scaffolder API.
-2. Kiểm tra Backstage backend replicas, restart, CPU/memory và database/task storage.
-3. Kiểm tra deployment revision và recent config/plugin changes.
-4. Xác định phạm vi: toàn portal hay một route/plugin.
-5. Khôi phục portal theo runbook backend/frontend.
-6. Xác minh journey end-to-end.
+1. Check frontend synthetics, auth, and Catalog/Scaffolder APIs.
+2. Check Backstage backend replicas, restarts, CPU/memory, and database/task storage.
+3. Check deployment revisions and recent config/plugin changes.
+4. Determine scope: portal-wide or single route/plugin.
+5. Recover the portal per backend/frontend runbooks.
+6. Verify end-to-end journeys.
 
-### Integration health degraded
+### Integration Health Degraded
 
-1. Xác định integration, endpoint và status code.
-2. Kiểm tra credential, permission, DNS, TLS, proxy và quota.
-3. Kiểm tra latency/error của API nguồn.
-4. Giữ portal ở chế độ degraded/unknown phù hợp.
-5. Dùng cache trong TTL cho read-only status và ghi rõ timestamp.
-6. Không mở quyền hoặc bỏ qua auth để làm card xanh.
+1. Identify the integration, endpoint, and status code.
+2. Check credentials, permissions, DNS, TLS, proxies, and quotas.
+3. Check source API latency/errors.
+4. Keep the portal in the appropriate degraded/unknown mode.
+5. Use cached read-only status within TTL with explicit timestamps.
+6. Never loosen permissions or bypass auth just to make a card green.
 
-### Target-system health degraded
+### Target-System Health Degraded
 
-1. Mở monitoring source độc lập.
-2. Kiểm tra SLI/SLO, workload và dependency.
-3. Tra owner/on-call từ Catalog.
-4. Thực hiện incident response của target service.
-5. Xác minh business flow và SLO sau recovery.
-6. Đối chiếu status card với source sau khi dữ liệu mới tới.
+1. Open the independent monitoring source.
+2. Check SLIs/SLOs, workloads, and dependencies.
+3. Look up owner/on-call from the Catalog.
+4. Execute the target service's incident response.
+5. Verify business flows and SLOs post-recovery.
+6. Reconcile status cards against the source once fresh data arrives.
 
-### Catalog/TechDocs freshness degraded
+### Catalog/TechDocs Freshness Degraded
 
-1. Kiểm tra source location và provider refresh.
-2. Xem processing errors và source revision.
-3. Kiểm tra TechDocs build/publish pipeline.
-4. Xác minh entity owner và docs owner.
-5. Refresh/build theo quy trình.
-6. Xác nhận revision hiển thị khớp source.
+1. Check source locations and provider refreshes.
+2. Inspect processing errors and source revisions.
+3. Check the TechDocs build/publish pipeline.
+4. Verify entity owner and docs owner.
+5. Refresh/build per procedure.
+6. Confirm displayed revisions match source.
 
-## 22. Chỉ số đánh giá hiệu quả quan sát
+## 22. Observability Effectiveness Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Portal journey success | Người dùng hoàn thành hành trình cốt lõi |
-| Target status freshness | Tín hiệu runtime còn trong TTL |
-| Unknown status ratio | Tỷ lệ đối tượng không có dữ liệu đáng tin cậy |
-| Integration error rate | Độ ổn định của API tích hợp |
-| Stale cache duration | Thời gian portal phải dùng dữ liệu cũ |
-| Detection delay | Khoảng từ target degradation tới khi card/alert phản ánh |
-| Misclassification rate | Tỷ lệ integration failure bị gán nhầm thành target failure hoặc ngược lại |
-| Ownership resolution | Tỷ lệ alert/entity có owner liên hệ được |
+| Portal journey success | Users complete core journeys |
+| Target status freshness | Runtime signals stay within TTL |
+| Unknown status ratio | Share of subjects lacking reliable data |
+| Integration error rate | Stability of integration APIs |
+| Stale cache duration | How long the portal relies on expired data |
+| Detection delay | Lag from target degradation until cards/alerts reflect it |
+| Misclassification rate | Ratio of integration failures mislabeled as target failures or vice versa |
+| Ownership resolution | Ratio of alerts/entities with reachable owners |
 
-Mục tiêu là giảm thời gian phát hiện và chẩn đoán, đồng thời giảm trạng thái sai. Không tối ưu bằng cách biến unknown thành healthy.
+The goal is to shorten detection and diagnosis times while reducing false statuses. Never optimize by turning `unknown` into `healthy`.
 
-## 23. Tiêu chí đánh giá
+## 23. Evaluation Rubric
 
-| Tiêu chí | Điểm | Bằng chứng |
+| Criterion | Points | Evidence |
 | --- | ---: | --- |
-| Phân biệt portal, integration, target và freshness | 15 | Mô hình và sơ đồ |
-| SLI/SLO riêng cho portal và target | 10 | SLO specification |
-| Health contract có source và timestamp | 15 | Schema/status dictionary |
-| Status aggregator có TTL/timeout/cache | 15 | Code hoặc pseudocode và tests |
-| UI hiển thị partial failure đúng | 10 | Card/mock hoặc screenshot |
-| Graceful degradation và security | 10 | Test permission/timeout |
-| Alert/runbook và ownership | 10 | Runbook/alert mapping |
-| Lab và incident verification | 15 | Timeline, evidence, recovery |
-| **Tổng** | **100** | |
+| Distinguish portal, integration, target, and freshness | 15 | Model and diagram |
+| Separate SLIs/SLOs for portal and target | 10 | SLO specification |
+| Health contract with source and timestamps | 15 | Schema/status dictionary |
+| Status aggregator with TTL/timeout/cache | 15 | Code or pseudocode and tests |
+| UI handles partial failure accurately | 10 | Card/mock or screenshots |
+| Graceful degradation and security | 10 | Permission/timeout tests |
+| Alerts/runbooks and ownership | 10 | Runbook/alert mapping |
+| Lab and incident verification | 15 | Timeline, evidence, recovery |
+| **Total** | **100** | |
 
-**Điều kiện không đạt:** dùng portal home 200 để kết luận mọi service healthy; dùng lỗi monitoring API để kết luận target service unhealthy; giữ status xanh sau khi TTL hết hạn; hoặc đưa secret của integration ra frontend.
+**Failure conditions:** concluding all services are healthy from a portal home 200; concluding a target service is unhealthy from a monitoring API failure; keeping a green badge after TTL expiry; or leaking integration secrets to the frontend.
 
-## 24. Checklist vận hành
+## 24. Operational Checklist
 
 ### Portal
 
-- [ ] Có synthetic journey cho login, Catalog và Scaffolder.
-- [ ] Có SLI/SLO riêng cho frontend và backend API.
-- [ ] Có alert theo user impact và error budget.
-- [ ] Có dashboard deployment revision, restart và saturation.
+- [ ] Synthetic journeys cover login, Catalog, and Scaffolder.
+- [ ] Separate SLIs/SLOs exist for frontend and backend APIs.
+- [ ] Alerts follow user impact and error budgets.
+- [ ] Dashboards track deployment revisions, restarts, and saturation.
 
-### Integration
+### Integrations
 
-- [ ] Mỗi integration có owner, source và credential scope rõ.
-- [ ] API call có timeout, cache và retry giới hạn.
-- [ ] Có phân biệt 401/403/429/5xx.
-- [ ] Khi query lỗi, status target chuyển unknown/stale phù hợp.
-- [ ] Secret không đi qua frontend hoặc log.
+- [ ] Every integration has a clear owner, source, and credential scope.
+- [ ] API calls enforce timeouts, caching, and bounded retries.
+- [ ] 401/403/429/5xx are properly distinguished.
+- [ ] On query errors, target status transitions appropriately to `unknown`/`stale`.
+- [ ] Secrets never traverse the frontend or logs.
 
-### Target system
+### Target Systems
 
-- [ ] Runtime status lấy từ monitoring/health source đáng tin cậy.
-- [ ] Workload, SLO và business health được phân biệt.
-- [ ] Có observedAt, fetchedAt và expiresAt.
-- [ ] Status card liên kết tới owner và dashboard gốc.
-- [ ] Có trạng thái maintenance và not-configured.
+- [ ] Runtime status comes from trustworthy monitoring/health sources.
+- [ ] Workload, SLO, and business health are separated.
+- [ ] `observedAt`, `fetchedAt`, and `expiresAt` are recorded.
+- [ ] Status cards link to owners and source dashboards.
+- [ ] `maintenance` and `not-configured` states are supported.
 
-### Catalog và tài liệu
+### Catalog and Documentation
 
-- [ ] Catalog freshness được theo dõi riêng runtime health.
-- [ ] Processing errors và owner resolution có dashboard.
-- [ ] TechDocs availability khác TechDocs build freshness.
-- [ ] Không lưu time-series telemetry vào Catalog annotations.
+- [ ] Catalog freshness is monitored separately from runtime health.
+- [ ] Processing errors and owner resolution have dashboards.
+- [ ] TechDocs availability is distinct from TechDocs build freshness.
+- [ ] Time-series telemetry is never stored in Catalog annotations.
 
 ### Recovery
 
-- [ ] Có runbook riêng cho portal, integration, target và Catalog/Docs.
-- [ ] Có test partial failure và stale data.
-- [ ] Có quy trình đối chiếu status sau recovery.
-- [ ] Không đóng incident khi business SLI chưa phục hồi.
+- [ ] Separate runbooks exist for portal, integration, target, and Catalog/Docs.
+- [ ] Partial failures and stale data are tested.
+- [ ] Post-recovery status reconciliation procedures exist.
+- [ ] Incidents are not closed until business SLIs recover.
 
-**Ghi nhớ:** Backstage có thể đang hoạt động trong khi service hiển thị bị lỗi; service có thể khỏe trong khi portal hoặc integration không truy cập được. Hãy đo từng mặt phẳng bằng nguồn phù hợp, gắn timestamp và TTL cho dữ liệu, hiển thị unknown khi thiếu bằng chứng, và giữ SLO của portal tách biệt với SLO của hệ thống đích.
+**Key takeaway:** Backstage can be operating normally while a displayed service is failing; a service can be healthy while the portal or an integration is unreachable. Measure each plane using the right source, attach timestamps and TTLs to data, display `unknown` when evidence is lacking, and keep portal SLOs separate from target-system SLOs.

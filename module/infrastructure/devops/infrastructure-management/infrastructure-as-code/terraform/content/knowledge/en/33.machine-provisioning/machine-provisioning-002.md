@@ -1,59 +1,59 @@
-# Sử dụng user data hoặc cloud-init cho khởi tạo phù hợp
+# Using User Data or cloud-init for Appropriate Initialization
 
-## 1. Vai trò của user data và cloud-init
+## 1. Role of User Data and cloud-init
 
-Khi tạo máy ảo, Terraform có thể khai báo CPU, memory, image, network interface và disk. Nhưng một instance vừa khởi động thường vẫn cần các bước cấu hình hệ điều hành và ứng dụng: cài package, tạo thư mục, ghi file cấu hình, bật service, đăng ký agent giám sát hoặc lấy cấu hình runtime.
+When creating a virtual machine, Terraform can declare CPU, memory, image, network interfaces, and disks. However, a newly launched instance usually still needs operating system and application configuration steps: installing packages, creating directories, writing configuration files, enabling services, registering monitoring agents, or fetching runtime configuration.
 
-Trên Amazon EC2, **user data** là cơ chế truyền dữ liệu hoặc script vào instance khi khởi chạy. Trên nhiều Linux image, **cloud-init** đọc user data và thực hiện các tác vụ khởi tạo theo các giai đoạn boot. User data là đầu vào; cloud-init là một trong những thành phần có thể diễn giải và thực thi đầu vào đó.
+On Amazon EC2, **user data** is the mechanism for passing data or scripts into an instance at launch. On many Linux images, **cloud-init** reads user data and performs initialization tasks across boot stages. User data is the input; cloud-init is one of the components capable of interpreting and executing that input.
 
-Các cơ chế này phù hợp với bootstrap ban đầu và cấu hình nhỏ, có thể lặp lại. Chúng không thay thế hoàn toàn image baking, configuration management hoặc hệ thống orchestration khi máy cần thay đổi cấu hình liên tục trong suốt vòng đời.
+These mechanisms are suited for initial bootstrapping and small, repeatable configurations. They do not completely replace image baking, configuration management, or orchestration systems when machines require continuous configuration changes throughout their lifecycle.
 
-## 2. Chọn đúng công cụ cho từng lớp cấu hình
+## 2. Choosing the Right Tool for Each Configuration Layer
 
-| Cơ chế | Phù hợp với | Ví dụ |
+| Mechanism | Best Suited For | Example |
 | --- | --- | --- |
-| Machine image | Phần mềm nền tảng và cấu hình ổn định, dùng chung | OS đã vá, runtime, agent tiêu chuẩn |
-| EC2 user data | Bootstrap theo instance hoặc lần khởi chạy | Ghi cấu hình môi trường, gọi script khởi tạo |
-| cloud-init | Cấu hình Linux theo module và giai đoạn boot | Cài package, ghi file, tạo user, chạy lệnh |
-| Configuration management | Cấu hình dài hạn, nhiều lần và có kiểm soát trạng thái | Ansible, Puppet, Chef hoặc công cụ nội bộ |
-| Application deployment system | Phát hành và cập nhật ứng dụng | CI/CD, container platform, deployment agent |
+| Machine image | Base software and stable, shared configuration | Patched OS, runtime, standard agents |
+| EC2 user data | Per-instance or per-launch bootstrapping | Writing environment configuration, invoking init scripts |
+| cloud-init | Modular, boot-stage Linux configuration | Installing packages, writing files, creating users, running commands |
+| Configuration management | Long-term, repeated, state-controlled configuration | Ansible, Puppet, Chef, or internal tools |
+| Application deployment system | Releasing and updating applications | CI/CD, container platforms, deployment agents |
 
-Một mẫu kiến trúc thường dùng là bake phần mềm nền vào image, dùng cloud-init để cấu hình các giá trị theo môi trường và đăng ký máy vào hệ thống quản lý, sau đó để deployment system quản lý vòng đời ứng dụng.
+A common architectural pattern is to bake base software into the image, use cloud-init to configure environment-specific values and register the machine into management systems, and let the deployment system manage the application lifecycle.
 
-Không nên đưa toàn bộ quá trình cài đặt lớn, tải nhiều gigabyte hoặc migration dữ liệu vào user data. Bootstrapping quá dài làm tăng thời gian instance sẵn sàng và khiến lỗi khởi động khó điều tra.
+Avoid putting entire heavy installation workflows, multi-gigabyte downloads, or data migrations into user data. Overly long bootstrapping increases instance readiness time and makes startup failures harder to investigate.
 
-## 3. Vòng đời user data trên EC2
+## 3. User Data Lifecycle on EC2
 
-Trên Linux image có cloud-init, user data thường được xử lý trong các giai đoạn khởi động. Các module cloud-init có thể chạy ở các giai đoạn khác nhau, ví dụ nhận diện nguồn dữ liệu, cấu hình mạng, cấu hình hệ thống và giai đoạn cuối.
+On Linux images with cloud-init, user data is typically processed during boot stages. Cloud-init modules can execute at different stages, such as detecting the datasource, configuring networking, configuring the system, and running final-stage tasks.
 
-Với shell script user data thông thường, cloud-init thường thực thi script một lần cho mỗi instance. Việc reboot máy không đồng nghĩa script sẽ tự chạy lại. cloud-init có các cơ chế khác như per-boot hoặc boothook, nhưng chúng có semantics riêng và chỉ nên dùng khi thật sự cần.
+With standard shell script user data, cloud-init usually executes the script once per instance. Rebooting the machine does not mean the script will automatically re-run. Cloud-init offers other mechanisms such as per-boot or boothook, but they have distinct semantics and should only be used when genuinely needed.
 
-Trên Windows EC2, cơ chế xử lý user data phụ thuộc image và agent như EC2Launch/EC2Launch v2. Không giả định cú pháp cloud-config của Linux sẽ chạy trực tiếp trên Windows. Hãy kiểm tra tài liệu image và agent đang dùng.
+On Windows EC2, user data processing depends on the image and agents such as EC2Launch/EC2Launch v2. Do not assume Linux cloud-config syntax will run directly on Windows. Check the documentation for the image and agent in use.
 
-Điều cần nhớ:
+Key points to remember:
 
-- User data không phải một daemon giám sát cấu hình liên tục.
-- Script chạy lần đầu có thể không chạy lại sau reboot.
-- Thay đổi user data trong Terraform không có nghĩa cấu hình đã được áp dụng theo cách mong muốn trên instance đang chạy.
-- Muốn thay đổi lặp lại và có thể hội tụ trạng thái, cần script idempotent hoặc công cụ cấu hình phù hợp.
+- User data is not a continuous configuration monitoring daemon.
+- A first-boot script may not re-run after a reboot.
+- Changing user data in Terraform does not guarantee the configuration is applied as intended on a running instance.
+- To achieve repeatable changes and state convergence, you need idempotent scripts or an appropriate configuration tool.
 
-## 4. Các định dạng user data phổ biến
+## 4. Common User Data Formats
 
-cloud-init nhận diện định dạng nội dung dựa trên phần mở đầu và metadata của user data. Những định dạng thường gặp:
+cloud-init detects content format based on the header and user data metadata. Common formats include:
 
-| Định dạng | Dấu hiệu | Công dụng |
+| Format | Indicator | Purpose |
 | --- | --- | --- |
-| Shell script | Bắt đầu bằng `#!` như `#!/bin/bash` | Chạy lệnh bootstrap tuần tự |
-| cloud-config | Bắt đầu bằng `#cloud-config` | Khai báo package, file, user, service và lệnh |
-| MIME multipart | Header MIME với nhiều part | Kết hợp cloud-config, shell script và nội dung khác |
-| boothook | `#cloud-boothook` | Tác vụ rất sớm trong quá trình boot; cần hiểu rõ tần suất chạy |
-| Include | `#include` | Lấy thêm nội dung từ nguồn được chỉ định; cần kiểm soát nguồn và tính sẵn sàng |
+| Shell script | Starts with `#!` such as `#!/bin/bash` | Run sequential bootstrap commands |
+| cloud-config | Starts with `#cloud-config` | Declare packages, files, users, services, and commands |
+| MIME multipart | MIME header with multiple parts | Combine cloud-config, shell scripts, and other content |
+| boothook | `#cloud-boothook` | Very early boot tasks; requires clear understanding of run frequency |
+| Include | `#include` | Fetch additional content from specified sources; requires source and availability control |
 
-Chọn định dạng đơn giản nhất đáp ứng nhu cầu. Với nhiều file cấu hình và package, cloud-config thường dễ đọc và có cấu trúc hơn một shell script dài.
+Choose the simplest format that meets the need. When managing multiple configuration files and packages, cloud-config is often easier to read and more structured than a long shell script.
 
-## 5. Shell script user data
+## 5. Shell Script User Data
 
-Ví dụ script bootstrap một máy Linux cài Nginx:
+Example script to bootstrap a Linux machine and install Nginx:
 
 ```bash
 #!/bin/bash
@@ -77,13 +77,13 @@ systemctl enable nginx
 systemctl start nginx
 ```
 
-Script kiểm tra package trước khi cài để giảm thao tác lặp lại. Ví dụ vẫn cần được điều chỉnh theo Linux distribution, repository và cách quản lý package của tổ chức. `set -euo pipefail` giúp một số lỗi làm script dừng sớm, nhưng không thay thế kiểm tra kết quả từng bước.
+The script checks whether the package exists before installing to reduce redundant work. This example still needs to be tailored to the Linux distribution, repositories, and your organization's package management practices. `set -euo pipefail` helps certain errors fail the script early, but it does not replace checking the result of each step.
 
-Tránh giả định mọi image đều dùng cùng package manager hoặc tên service. Nếu dùng Amazon Linux, Ubuntu hoặc image tùy chỉnh, hãy kiểm tra package/service name trong image tương ứng.
+Avoid assuming every image uses the same package manager or service name. When using Amazon Linux, Ubuntu, or custom images, verify package and service names in the corresponding image.
 
-## 6. cloud-config để khai báo package, file và service
+## 6. cloud-config for Declaring Packages, Files, and Services
 
-cloud-config cho phép khai báo các bước cấu hình theo cấu trúc YAML:
+cloud-config allows declaring configuration steps in structured YAML:
 
 ```yaml
 #cloud-config
@@ -108,13 +108,13 @@ runcmd:
   - [systemctl, restart, nginx]
 ```
 
-`packages` yêu cầu package repository có thể truy cập. `write_files` tạo file với owner và permission đã khai báo. `runcmd` chạy lệnh ở giai đoạn cuối của cloud-init; lệnh được thực thi trong ngữ cảnh root trên Linux image thông thường.
+`packages` requires reachable package repositories. `write_files` creates files with the declared owner and permissions. `runcmd` executes commands in the final stage of cloud-init; commands run in the root context on typical Linux images.
 
-Ví dụ giả định Nginx và systemd có mặt trên image. Hãy kiểm tra cú pháp cloud-config bằng công cụ của phiên bản cloud-init trên image và xác minh file cấu hình hợp lệ trước khi restart service.
+This example assumes Nginx and systemd are present on the image. Validate cloud-config syntax with the tooling of the image's cloud-init version and verify configuration file validity before restarting services.
 
-## 7. Tạo user và file cấu hình có kiểm soát
+## 7. Creating Users and Configuration Files with Control
 
-cloud-config có thể tạo user, thêm SSH key công khai và thiết lập quyền thư mục. Ví dụ:
+cloud-config can create users, add public SSH keys, and set directory permissions. Example:
 
 ```yaml
 #cloud-config
@@ -137,18 +137,18 @@ write_files:
       LOG_LEVEL=info
 ```
 
-SSH key trong ví dụ là placeholder công khai. Không đặt private key hoặc password vào user data. Cấu hình sudo nên giới hạn command cụ thể; không cấp `NOPASSWD:ALL` chỉ để đơn giản hóa bootstrap.
+The SSH key in the example is a public placeholder. Never put private keys or passwords into user data. Sudo configuration should be scoped to specific commands; do not grant `NOPASSWD:ALL` merely to simplify bootstrapping.
 
-Nếu user hoặc file đã tồn tại trong image, hãy xác định rõ cloud-init sẽ cập nhật hay giữ nguyên theo module và cấu hình. Không dùng user data để thay thế quy trình quản lý danh tính tập trung.
+If the user or file already exists in the image, explicitly determine whether cloud-init will update or preserve it based on the module and configuration. Do not use user data to replace centralized identity management.
 
-## 8. Truyền user data vào aws_instance
+## 8. Passing User Data into `aws_instance`
 
-Với AWS provider, `aws_instance.user_data` nhận nội dung user data dạng văn bản; provider xử lý encoding cần thiết khi gửi lên API. Ví dụ dùng `templatefile`:
+With the AWS provider, `aws_instance.user_data` accepts text user data content; the provider handles the necessary encoding when sending it to the API. Example using `templatefile`:
 
 ```hcl
 variable "app_environment" {
   type        = string
-  description = "Môi trường của ứng dụng"
+  description = "Application environment"
 }
 
 locals {
@@ -166,11 +166,11 @@ resource "aws_instance" "app" {
 }
 ```
 
-Tách template ra file giúp HCL dễ đọc và cho phép review script độc lập. `templatefile` chỉ thay thế biến trong template; nó không kiểm tra shell syntax hoặc bảo đảm script an toàn.
+Separating templates into files keeps HCL readable and allows independent script review. `templatefile` only substitutes variables in the template; it does not check shell syntax or guarantee script safety.
 
-## 9. Truyền user data vào launch template
+## 9. Passing User Data into a Launch Template
 
-Với `aws_launch_template`, thuộc tính `user_data` cần nội dung đã Base64 encode:
+With `aws_launch_template`, the `user_data` attribute expects Base64-encoded content:
 
 ```hcl
 resource "aws_launch_template" "app" {
@@ -184,16 +184,16 @@ resource "aws_launch_template" "app" {
 }
 ```
 
-Phân biệt hai trường hợp để tránh double encoding:
+Distinguish between the two cases to avoid double encoding:
 
-- `aws_instance.user_data`: truyền nội dung dạng text theo schema provider.
-- `aws_launch_template.user_data`: truyền chuỗi Base64 theo API launch template.
+- `aws_instance.user_data`: pass text content per the provider schema.
+- `aws_launch_template.user_data`: pass a Base64 string per the launch template API.
 
-Base64 chỉ là encoding, không phải encryption. Bất kỳ ai có quyền đọc user data từ metadata/API hoặc đọc Terraform state/plan liên quan đều có thể giải mã nội dung nếu có quyền phù hợp. Không dùng Base64 để bảo vệ secret.
+Base64 is encoding, not encryption. Anyone with permission to read user data from metadata/API or read the relevant Terraform state/plan can decode the content. Do not use Base64 to protect secrets.
 
-## 10. Dùng templatefile an toàn
+## 10. Using `templatefile` Safely
 
-Template giúp truyền giá trị theo môi trường mà không nhân bản nhiều file gần giống nhau:
+Templates help inject environment-specific values without duplicating nearly identical files:
 
 ```bash
 #!/bin/bash
@@ -204,7 +204,7 @@ install -d -m 0755 /opt/example-app
 printf 'APP_ENV=%s\n' "$APP_ENV" > /etc/example-app.env
 ```
 
-Trong Terraform:
+In Terraform:
 
 ```hcl
 locals {
@@ -214,39 +214,39 @@ locals {
 }
 ```
 
-Chỉ truyền các giá trị đã được kiểm soát. Nếu biến có thể chứa ký tự shell đặc biệt, không nội suy trực tiếp vào lệnh shell mà không escape/validate đúng ngữ cảnh. Với cấu hình phức tạp, ưu tiên file cấu hình có định dạng và parser phù hợp thay vì ghép chuỗi shell tùy tiện.
+Pass only validated, controlled values. If a variable could contain shell metacharacters, do not interpolate it directly into shell commands without proper context-aware escaping/validation. For complex configurations, prefer a structured configuration format and appropriate parser rather than arbitrary shell string concatenation.
 
-Không đưa password, token hoặc private key vào biến template. Các giá trị nội suy có thể đi vào user data, Terraform state, saved plan, instance metadata hoặc log bootstrap.
+Do not pass passwords, tokens, or private keys into template variables. Interpolated values can end up in user data, Terraform state, saved plans, instance metadata, or bootstrap logs.
 
-## 11. Giới hạn kích thước và độ phức tạp
+## 11. Size and Complexity Limits
 
-EC2 giới hạn user data ở mức 16 KiB trước khi Base64 encoding đối với user data thông thường. Khi nội dung vượt giới hạn, API có thể từ chối request hoặc cấu hình không được truyền như mong đợi. Cần kiểm tra giới hạn hiện hành của dịch vụ và provider trước khi phát hành.
+EC2 limits standard user data to 16 KiB prior to Base64 encoding. When content exceeds the limit, the API may reject the request or the configuration may not be delivered as expected. Verify current service and provider limits before releasing.
 
-Nếu bootstrap dài:
+If bootstrapping grows long:
 
-- Bake package và script ổn định vào AMI.
-- Lưu script không nhạy cảm trong artifact/repository có version và integrity.
-- Tải script từ endpoint nội bộ có xác thực bằng instance role.
-- Chia quá trình thành bootstrap nhỏ và deployment step có thể retry.
-- Tránh tải script từ URL công cộng không xác minh checksum/chữ ký.
+- Bake stable packages and scripts into the AMI.
+- Store non-sensitive scripts in a versioned artifact/repository with integrity checks.
+- Download scripts from an internal endpoint authenticated via the instance role.
+- Split the process into a small bootstrap phase and retryable deployment steps.
+- Avoid downloading scripts from public URLs without checksum or signature verification.
 
-Không dùng user data làm kho lưu trữ file lớn hoặc truyền binary. Điều đó làm boot chậm, khó audit và có thể vượt giới hạn API.
+Do not use user data as storage for large files or binary payloads. That slows down booting, complicates auditing, and can hit API size limits.
 
-## 12. Thiết kế script idempotent
+## 12. Designing Idempotent Scripts
 
-Idempotent nghĩa là chạy lại cùng một bước không làm hệ thống rơi vào trạng thái sai hoặc tạo thêm tác dụng phụ không cần thiết. Dù user data thông thường chỉ chạy một lần, script vẫn nên an toàn khi được gọi lại bởi người vận hành hoặc một cơ chế retry.
+Idempotent means that running the same step multiple times does not leave the system in an invalid state or produce unnecessary side effects. Even though standard user data only runs once, scripts should still be safe if re-invoked by an operator or a retry mechanism.
 
-Một số kỹ thuật:
+Some techniques:
 
-- Kiểm tra package/service/file trước khi tạo hoặc cài.
-- Dùng `install -d` thay vì giả định thư mục chưa tồn tại.
-- Ghi file theo nội dung xác định và permission rõ ràng.
-- Không tạo user hoặc rule trùng lặp mỗi lần chạy.
-- Kiểm tra exit code của lệnh và dừng khi có lỗi thực sự.
-- Dùng lock hoặc cơ chế chống chạy đồng thời nếu có nhiều tác nhân.
-- Tách bước có thể retry khỏi bước không thể đảo ngược như migration dữ liệu.
+- Check packages/services/files before creating or installing them.
+- Use `install -d` rather than assuming a directory does not yet exist.
+- Write files with deterministic content and explicit permissions.
+- Avoid creating duplicate users or rules on every run.
+- Check command exit codes and stop on genuine failures.
+- Use locks or concurrency guards if multiple actors can run.
+- Separate retryable steps from irreversible ones such as data migrations.
 
-Ví dụ ghi file theo trạng thái mong muốn:
+Example of writing a file declaratively to a desired state:
 
 ```bash
 install -d -m 0755 /etc/example-app
@@ -258,44 +258,44 @@ chmod 0640 /etc/example-app/app.conf
 chown root:root /etc/example-app/app.conf
 ```
 
-Lệnh ghi file có thể chạy nhiều lần với cùng kết quả. Tuy nhiên, trước khi restart ứng dụng, nên kiểm tra cấu hình và cân nhắc chỉ restart khi nội dung thay đổi.
+The file-writing commands can run multiple times with the same outcome. However, before restarting the application, validate the configuration and consider restarting only when the content changes.
 
-## 13. Tách bootstrap khỏi cấu hình dài hạn
+## 13. Separating Bootstrap from Long-Term Configuration
 
-Bootstrap nên hoàn thành những bước tối thiểu để máy tham gia hệ thống:
+Bootstrap should complete only the minimal steps required for the machine to join the system:
 
-1. Xác minh hệ điều hành và metadata môi trường.
-2. Cài hoặc kích hoạt agent nền tảng cần thiết.
-3. Tạo thư mục và file cấu hình không nhạy cảm.
-4. Thiết lập quyền và service account.
-5. Đăng ký instance vào hệ thống quản lý/giám sát.
-6. Báo trạng thái sẵn sàng cho hệ thống deployment.
+1. Verify the operating system and environment metadata.
+2. Install or enable required foundational agents.
+3. Create directories and non-sensitive configuration files.
+4. Set up permissions and service accounts.
+5. Register the instance with management/monitoring systems.
+6. Report readiness status to the deployment system.
 
-Các thay đổi ứng dụng tiếp theo nên được triển khai bởi CI/CD hoặc configuration management. Nếu mọi release đều yêu cầu thay đổi user data và thay instance, thời gian triển khai và rủi ro vận hành sẽ tăng.
+Subsequent application changes should be deployed by CI/CD or configuration management. If every release requires editing user data and replacing instances, deployment times and operational risk increase.
 
-Với workload cần khả năng tái tạo nhanh, cân nhắc xây AMI bất biến chứa runtime và package đã kiểm tra. User data chỉ nhận cấu hình theo môi trường, không cài đặt lại toàn bộ stack ở mỗi lần khởi chạy.
+For workloads requiring fast recreation, consider building an immutable AMI containing tested runtimes and packages. User data then only receives environment configuration instead of reinstalling the entire stack on every launch.
 
-## 14. Không đặt secret trong user data
+## 14. Do Not Put Secrets in User Data
 
-User data không phải secret store. Trên EC2, user data có thể được đọc qua instance metadata/API bởi principal có quyền phù hợp; nội dung cũng có thể xuất hiện trong Terraform state/plan hoặc log cloud-init.
+User data is not a secret store. On EC2, user data can be read via instance metadata/API by principals with appropriate permissions; content can also appear in Terraform state/plans or cloud-init logs.
 
-Không truyền trực tiếp:
+Do not pass directly:
 
-- Database password.
-- API token hoặc cloud access key dài hạn.
-- Private SSH key hoặc TLS private key.
-- Credential của registry hoặc artifact repository.
-- Secret manager token có thời hạn dài.
+- Database passwords.
+- Long-lived API tokens or cloud access keys.
+- Private SSH keys or TLS private keys.
+- Registry or artifact repository credentials.
+- Long-lived secret manager tokens.
 
-Thay vào đó, gắn IAM instance profile/role có quyền tối thiểu để máy tự lấy secret lúc runtime từ AWS Secrets Manager, Systems Manager Parameter Store hoặc dịch vụ tương đương. Nếu dùng workload identity, giới hạn role theo resource và hành động cần thiết, bật audit và rotation.
+Instead, attach an IAM instance profile/role with least privilege so the machine fetches secrets at runtime from AWS Secrets Manager, Systems Manager Parameter Store, or an equivalent service. When using workload identity, scope the role to specific resources and actions, and enable auditing and rotation.
 
-Không cho rằng `sensitive = true` hoặc `base64encode()` bảo vệ user data. Sensitive chủ yếu che một số hiển thị Terraform; Base64 chỉ chuyển đổi biểu diễn dữ liệu. Secret vẫn có thể được lưu hoặc đọc ở những nơi khác.
+Do not assume `sensitive = true` or `base64encode()` protects user data. `sensitive` primarily masks certain Terraform display outputs; Base64 only changes data representation. Secrets can still be stored or read elsewhere.
 
-## 15. IAM và quyền truy cập runtime
+## 15. IAM and Runtime Access Permissions
 
-Nếu bootstrap cần tải artifact hoặc lấy cấu hình, nên dùng instance role thay vì nhúng access key vào script.
+If bootstrap needs to download artifacts or fetch configuration, use an instance role rather than embedding access keys in the script.
 
-Ví dụ gắn instance profile:
+Example attaching an instance profile:
 
 ```hcl
 resource "aws_iam_instance_profile" "app" {
@@ -312,31 +312,31 @@ resource "aws_instance" "app" {
 }
 ```
 
-IAM role cần policy chỉ cho phép đọc đúng secret/artifact và ghi đúng log/metric cần thiết. Không cấp `AdministratorAccess` chỉ để script bootstrap chạy được.
+The IAM role needs a policy allowing access only to the exact secrets/artifacts and logs/metrics required. Do not grant `AdministratorAccess` just to make a bootstrap script work.
 
-Nếu instance dùng IMDS, bật IMDSv2 theo yêu cầu bảo mật và cấu hình hop limit phù hợp với môi trường. Ứng dụng trong container hoặc network namespace có thể cần đánh giá riêng khả năng truy cập metadata endpoint.
+If the instance uses IMDS, enforce IMDSv2 per security requirements and configure a hop limit appropriate to the environment. Applications inside containers or separate network namespaces may require separate evaluation of metadata endpoint access.
 
-## 16. Phụ thuộc mạng trong quá trình bootstrap
+## 16. Network Dependencies During Bootstrapping
 
-cloud-init có thể cần truy cập package repository, artifact registry, secret manager, DNS hoặc endpoint quản trị. Một instance ở private subnet không tự nhiên có kết nối tới các dịch vụ đó.
+cloud-init may need access to package repositories, artifact registries, secret managers, DNS, or management endpoints. An instance in a private subnet does not automatically have connectivity to those services.
 
-Trước khi dùng user data để tải package/script, kiểm tra:
+Before using user data to fetch packages or scripts, check:
 
-- Route table và NAT/proxy hoặc VPC endpoint cần thiết.
-- DNS resolver và hostname của endpoint.
-- Security group, NACL và firewall egress.
-- IAM permission và endpoint policy.
-- TLS certificate trust và thời gian hệ thống.
-- Package repository có sẵn trong region/network không.
-- Dịch vụ đích đã sẵn sàng trước khi bootstrap gọi tới chưa.
+- Required route tables and NAT/proxy or VPC endpoints.
+- DNS resolvers and endpoint hostnames.
+- Security groups, NACLs, and egress firewall rules.
+- IAM permissions and endpoint policies.
+- TLS certificate trust and system time.
+- Whether package repositories are available in the region/network.
+- Whether target services are ready before bootstrap calls them.
 
-Nếu bootstrap phụ thuộc Internet công cộng, hãy cân nhắc mirror nội bộ hoặc private endpoint để giảm biến động và bề mặt tấn công. Retry có backoff cho lỗi tạm thời; không retry vô hạn khi credential hoặc policy sai.
+If bootstrap relies on the public Internet, consider an internal mirror or private endpoints to reduce variability and attack surface. Use backoff retries for transient errors; do not retry indefinitely when credentials or policies are wrong.
 
-## 17. Thay đổi user data và vòng đời instance
+## 17. User Data Changes and Instance Lifecycle
 
-Thay đổi user data trong Terraform không có cùng một hành vi cho mọi resource/provider. Với AWS `aws_instance`, provider có tùy chọn `user_data_replace_on_change` để điều khiển việc thay đổi user data có yêu cầu replacement instance hay không. Khi không bật replacement, thay đổi có thể dẫn đến stop/start theo semantics provider; hãy kiểm tra tài liệu đúng phiên bản AWS provider và plan trước khi apply.
+Changing user data in Terraform does not behave identically across all resources and providers. With AWS `aws_instance`, the provider offers the `user_data_replace_on_change` option to control whether changing user data requires replacing the instance. When replacement is not enabled, changes may cause a stop/start depending on provider semantics; check the documentation for your exact AWS provider version and review the plan before applying.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -347,15 +347,15 @@ resource "aws_instance" "app" {
 }
 ```
 
-Khi bật `user_data_replace_on_change`, thay đổi user data có thể tạo instance mới và hủy instance cũ theo kế hoạch Terraform. Cần có health check, load balancer/drain và chiến lược lưu dữ liệu phù hợp trước khi áp dụng.
+When `user_data_replace_on_change` is enabled, user data changes can create a new instance and destroy the old one according to the Terraform plan. Ensure appropriate health checks, load balancer draining, and data persistence strategies are in place before applying.
 
-Không nên bật replacement cho máy có stateful data gắn cứng mà chưa thiết kế migration. Với máy thuộc ASG, nên quản lý rollout qua launch template version và instance refresh thay vì thao tác thủ công từng instance.
+Do not enable replacement for machines with tightly coupled stateful data without designing migration first. For machines in an ASG, manage rollouts via launch template versions and instance refresh rather than manipulating individual instances manually.
 
-## 18. User data trong Launch Template và Auto Scaling Group
+## 18. User Data in Launch Templates and Auto Scaling Groups
 
-Khi user data nằm trong launch template, thay đổi nội dung sẽ tạo version mới của launch template. ASG có thể tham chiếu `$Latest`, `$Default` hoặc một version cụ thể. Tuy nhiên, việc ASG tham chiếu version mới không tự đảm bảo tất cả instance đang chạy đã được thay thế ngay.
+When user data resides in a launch template, changing its content creates a new launch template version. The ASG can reference `$Latest`, `$Default`, or a specific version. However, having the ASG reference a new version does not automatically guarantee that all running instances are replaced immediately.
 
-Có thể cấu hình instance refresh để rollout instance theo chính sách:
+You can configure instance refresh to roll out instances according to policy:
 
 ```hcl
 resource "aws_autoscaling_group" "app" {
@@ -381,13 +381,13 @@ resource "aws_autoscaling_group" "app" {
 }
 ```
 
-Ví dụ chỉ minh họa cấu trúc; chọn min healthy percentage, warmup, checkpoints và skip matching theo SLO, health check và capacity thực tế. Kiểm tra hành vi provider/ASG version để tránh tạo refresh ngoài ý muốn ở mỗi lần plan.
+This example illustrates the structure only; select `min_healthy_percentage`, warmup, checkpoints, and `skip_matching` based on actual SLOs, health checks, and capacity. Verify provider/ASG version behavior to avoid triggering unintended refreshes on every plan.
 
-Trước rollout, xác minh instance mới có thể hoàn tất bootstrap, đăng ký target group và đạt health check. Giữ đủ capacity trong quá trình thay thế và có phương án dừng/rollback khi instance mới không healthy.
+Before rolling out, verify that new instances can complete bootstrap, register with the target group, and pass health checks. Maintain sufficient capacity during replacement and have a plan to halt or roll back if new instances are unhealthy.
 
-## 19. Windows user data
+## 19. Windows User Data
 
-Windows EC2 thường dùng EC2Launch hoặc agent tương ứng của image để xử lý user data. Một số image hỗ trợ định dạng PowerShell như:
+Windows EC2 typically uses EC2Launch or the image's corresponding agent to process user data. Some images support PowerShell syntax such as:
 
 ```powershell
 <powershell>
@@ -403,30 +403,30 @@ if (Get-Service -Name "ExampleService" -ErrorAction SilentlyContinue) {
 </powershell>
 ```
 
-Cú pháp và tần suất thực thi phụ thuộc EC2Launch version, cấu hình agent và metadata của image. Kiểm tra tài liệu Windows image để biết user data chạy ở lần launch, lần boot hay theo cấu hình task; không áp dụng mặc định Linux cloud-init.
+Syntax and execution frequency depend on the EC2Launch version, agent configuration, and image metadata. Check Windows image documentation to know whether user data runs on initial launch, every boot, or per task configuration; do not assume Linux cloud-init behavior applies.
 
-Script PowerShell cũng cần idempotent, kiểm tra exit status và không ghi secret vào transcript hoặc log. Dùng execution policy và quyền hệ thống theo tiêu chuẩn của tổ chức.
+PowerShell scripts also need to be idempotent, check exit statuses, and avoid writing secrets to transcripts or logs. Follow your organization's standards for execution policy and system permissions.
 
-## 20. Kiểm tra cú pháp và thử nghiệm trước triển khai
+## 20. Syntax Checking and Pre-Deployment Testing
 
-Trước khi đưa user data vào production:
+Before putting user data into production:
 
-1. Kiểm tra HCL bằng `terraform fmt` và `terraform validate`.
-2. Render template với giá trị mẫu và review nội dung cuối cùng.
-3. Với cloud-config, dùng `cloud-init schema` nếu phiên bản cloud-init trên image hỗ trợ.
-4. Kiểm tra shell script bằng shellcheck hoặc công cụ lint phù hợp nếu có trong quy trình.
-5. Tạo instance thử nghiệm trong sandbox hoặc account test.
-6. Xác minh package, file, permission, user và service sau boot.
-7. Thử reboot để xác nhận tác vụ không chạy lặp ngoài ý muốn.
-8. Thử lỗi mạng/package repository và xác nhận retry/failure behavior.
-9. Kiểm tra log, metadata và state để bảo đảm không lộ secret.
-10. Kiểm tra thay đổi user data có gây stop/start hoặc replacement đúng như dự kiến.
+1. Check HCL with `terraform fmt` and `terraform validate`.
+2. Render the template with sample values and review the final output.
+3. For cloud-config, use `cloud-init schema` if the image's cloud-init version supports it.
+4. Check shell scripts with `shellcheck` or an appropriate linter if available in your workflow.
+5. Launch a test instance in a sandbox or test account.
+6. Verify packages, files, permissions, users, and services after boot.
+7. Test rebooting to verify tasks do not re-run unexpectedly.
+8. Simulate network/package repository failures and verify retry/failure behavior.
+9. Inspect logs, metadata, and state to ensure no secrets are exposed.
+10. Verify whether user data changes trigger stop/start or replacement as expected.
 
-Không chạy thử script bootstrap trực tiếp trên production chỉ để xem cú pháp có đúng không. Dùng image và dữ liệu giả trong môi trường có thể hủy bỏ.
+Do not test bootstrap scripts directly in production just to see if syntax is valid. Use disposable images and dummy data in an isolated environment.
 
-## 21. Theo dõi và chẩn đoán cloud-init
+## 21. Monitoring and Diagnosing cloud-init
 
-Trên Linux có cloud-init, các lệnh và file sau thường hữu ích:
+On Linux systems with cloud-init, the following commands and files are commonly useful:
 
 ```bash
 cloud-init status --long
@@ -436,56 +436,56 @@ sudo tail -n 200 /var/log/cloud-init-output.log
 sudo journalctl -u cloud-final --no-pager
 ```
 
-Đường dẫn và command có thể khác theo image/cloud-init version. `cloud-init.log` chứa log chi tiết của các module; `cloud-init-output.log` thường chứa stdout/stderr của tác vụ. Kiểm tra cả system journal và log của package manager/service khi cần.
+Paths and commands may vary by image and cloud-init version. `cloud-init.log` holds detailed module logs; `cloud-init-output.log` typically contains task stdout/stderr. Check the system journal and package manager/service logs as well when needed.
 
-Khi bootstrap thất bại, kiểm tra theo thứ tự:
+When bootstrap fails, check in order:
 
-- User data có được truyền đúng và đúng định dạng không?
-- cloud-init có nhận diện và parse được nội dung không?
-- Module chạy ở giai đoạn nào và đã chạy chưa?
-- Package repository/DNS/network có truy cập được không?
-- IAM role có quyền cần thiết không?
-- Lệnh có đúng với distribution và service manager không?
-- File permission, disk space và filesystem có đáp ứng không?
-- Script có dừng sớm do `set -e` hoặc command trả exit code khác 0 không?
+- Was user data passed properly and in the right format?
+- Did cloud-init recognize and parse the content?
+- Which stage did the module run in, and did it execute?
+- Are package repositories, DNS, and network paths reachable?
+- Does the IAM role have the required permissions?
+- Do the commands match the distribution and service manager?
+- Are file permissions, disk space, and filesystems adequate?
+- Did the script exit early due to `set -e` or a non-zero command exit code?
 
-Trên Windows, xem log của EC2Launch/agent trong thư mục log do phiên bản image quy định và kiểm tra Windows Event Log. Không áp dụng đường dẫn log Linux cho Windows.
+On Windows, inspect the EC2Launch/agent logs in the directory defined by the image version and check the Windows Event Log. Do not apply Linux log paths to Windows.
 
-## 22. Các lỗi thường gặp
+## 22. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 | --- | --- | --- |
-| Script không chạy | Sai định dạng, thiếu shebang hoặc cloud-init không hoạt động | Kiểm tra user data và cloud-init status/log |
-| Script chạy lại sau mỗi reboot ngoài dự kiến | Dùng per-boot/boothook hoặc cấu hình agent khác mặc định | Kiểm tra module và frequency semantics |
-| Script chỉ chạy một lần dù muốn cập nhật | User data mặc định không phải configuration management liên tục | Dùng công cụ cấu hình hoặc deployment agent |
-| `terraform init/plan` không thấy thay đổi như mong đợi | Resource/provider có semantics riêng với user data | Kiểm tra diff, provider version và thuộc tính replace-on-change |
-| Launch template mới nhưng máy cũ vẫn chạy | Chưa có instance refresh/rollout | Cấu hình refresh và health checks |
-| Package install timeout | Không có route, DNS, NAT/endpoint hoặc repository lỗi | Kiểm tra network/IAM và dùng mirror phù hợp |
-| cloud-config YAML parse lỗi | Indentation, kiểu dữ liệu hoặc schema sai | Validate bằng cloud-init version của image |
-| User data vượt giới hạn | Script/template quá lớn | Bake vào AMI hoặc tải artifact đã xác minh |
-| Secret xuất hiện trong metadata/log/state | Nội suy secret vào user data hoặc command | Rotate secret và chuyển sang runtime retrieval |
-| Script thành công trên một distro nhưng lỗi distro khác | Package manager/service name khác nhau | Pin image family và test từng image |
+| Script does not run | Invalid format, missing shebang, or cloud-init inactive | Inspect user data and cloud-init status/logs |
+| Script re-runs unexpectedly on every reboot | Using per-boot/boothook or non-default agent configuration | Check module and frequency semantics |
+| Script runs only once despite wanting updates | User data is not continuous configuration management by default | Use a configuration tool or deployment agent |
+| `terraform init/plan` does not show expected changes | Resource/provider has specific user data semantics | Check diff, provider version, and replace-on-change attributes |
+| New launch template created but old machines keep running | No instance refresh/rollout configured | Configure instance refresh and health checks |
+| Package install timeout | Missing route, DNS, NAT/endpoint, or repository failure | Verify network/IAM and use an appropriate mirror |
+| cloud-config YAML parse error | Incorrect indentation, data types, or schema | Validate against the image's cloud-init version |
+| User data exceeds size limit | Script/template too large | Bake into AMI or download verified artifacts |
+| Secret appears in metadata/logs/state | Secret interpolated into user data or commands | Rotate secret and switch to runtime retrieval |
+| Script succeeds on one distro but fails on another | Package manager/service names differ | Pin image family and test each image |
 
-## 23. Checklist thiết kế user data/cloud-init
+## 23. User Data / cloud-init Design Checklist
 
-- [ ] User data chỉ thực hiện bootstrap cần thiết, không thay toàn bộ hệ thống quản lý cấu hình.
-- [ ] Đã chọn đúng định dạng shell, cloud-config, MIME hoặc Windows user data.
-- [ ] Đã hiểu tần suất chạy và hành vi sau reboot của image/agent.
-- [ ] Script có kiểm tra lỗi và idempotent ở mức cần thiết.
-- [ ] Package, repository, DNS và network dependencies được xác minh.
-- [ ] Template chỉ nhận input đã kiểm soát và không nội suy secret.
-- [ ] Không đặt password/token/private key trong user data.
-- [ ] Instance role dùng least privilege để lấy secret hoặc artifact runtime.
-- [ ] Phân biệt `aws_instance.user_data` với Base64 user data của launch template.
-- [ ] Không nhầm Base64 với encryption.
-- [ ] Nội dung nằm trong giới hạn user data và không chứa payload lớn.
-- [ ] Đã review hành vi stop/start/replacement khi user data thay đổi.
-- [ ] ASG có chiến lược instance refresh và health check phù hợp.
-- [ ] Đã test trên image/account sandbox và kiểm tra log sau boot.
-- [ ] Có cách quan sát bootstrap failure và retry/rollback.
+- [ ] User data only handles necessary bootstrapping, not the entire configuration management system.
+- [ ] Appropriate format selected: shell, cloud-config, MIME, or Windows user data.
+- [ ] Execution frequency and post-reboot behavior of the image/agent are understood.
+- [ ] Scripts include error checking and are idempotent to the degree needed.
+- [ ] Package, repository, DNS, and network dependencies are verified.
+- [ ] Templates only accept controlled inputs and do not interpolate secrets.
+- [ ] No passwords, tokens, or private keys placed in user data.
+- [ ] Instance role uses least privilege to fetch runtime secrets or artifacts.
+- [ ] Distinguished `aws_instance.user_data` from Base64 user data on launch templates.
+- [ ] Base64 is not mistaken for encryption.
+- [ ] Content stays within user data size limits and contains no large payloads.
+- [ ] Reviewed stop/start/replacement behavior when user data changes.
+- [ ] ASG has appropriate instance refresh and health check strategies.
+- [ ] Tested in a sandbox image/account and checked logs after boot.
+- [ ] Observability exists for bootstrap failures, retries, and rollbacks.
 
-## 24. Kết luận
+## 24. Conclusion
 
-User data là đầu vào bootstrap cho instance; cloud-init trên Linux có thể diễn giải nội dung đó theo các định dạng shell, cloud-config hoặc MIME và chạy theo các giai đoạn boot. Terraform có thể truyền nội dung qua `aws_instance.user_data` hoặc qua `aws_launch_template.user_data`, nhưng hai resource có yêu cầu encoding khác nhau. Thay đổi user data cũng có thể dẫn tới stop/start, replacement hoặc launch template version mới tùy resource và cấu hình rollout.
+User data is the bootstrap input for an instance; cloud-init on Linux can interpret that content in shell, cloud-config, or MIME formats and run it across boot stages. Terraform can pass content through `aws_instance.user_data` or `aws_launch_template.user_data`, though the two resources have different encoding requirements. Changing user data can also cause stop/start, replacement, or a new launch template version depending on the resource and rollout configuration.
 
-Hãy giữ bootstrap nhỏ, có kiểm soát lỗi và idempotent; bake phần mềm nền vào image khi phù hợp; dùng instance role để lấy secret lúc runtime thay vì nhúng credential vào user data. Với nhóm máy, kết hợp launch template version, instance refresh và health check để rollout an toàn. Kiểm thử trên sandbox, đọc cloud-init/agent log và xác minh kết quả sau boot giúp biến quá trình khởi tạo thành một phần có thể tái lập và quan sát được của hạ tầng Terraform.
+Keep bootstrap small, error-checked, and idempotent; bake base software into images where appropriate; and use an instance role to fetch secrets at runtime rather than embedding credentials in user data. For machine groups, combine launch template versions, instance refreshes, and health checks for safe rollouts. Testing in a sandbox, reading cloud-init/agent logs, and verifying post-boot results turn initialization into a reproducible and observable part of your Terraform infrastructure.

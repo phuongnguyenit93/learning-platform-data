@@ -1,100 +1,100 @@
-# Completions, parallelism và các tác vụ theo chỉ số trong Kubernetes Job
+# Completions, Parallelism, and Indexed Workloads in Kubernetes Jobs
 
-## 1. Bài toán: một công việc có nhiều phần độc lập
+## 1. The Problem: A Workload with Multiple Independent Parts
 
-Một hệ thống cần xử lý 24 tệp dữ liệu trước khi xuất báo cáo. Chạy tuần tự trong một Pod đơn giản nhưng chậm; tạo 24 Pod cùng lúc có thể làm cạn CPU, bộ nhớ hoặc số kết nối tới cơ sở dữ liệu. Nếu một Pod bị lỗi ở tệp thứ 17, hệ thống cần biết nên chạy lại phần nào, và không được ghi trùng kết quả đã hoàn tất.
+A system needs to process 24 data files before generating a report. Running them sequentially in a single Pod is simple but slow; launching 24 Pods simultaneously can exhaust CPU, memory, or database connections. If a Pod fails on the 17th file, the system needs to know which part to rerun, without writing duplicate records for parts that already finished.
 
-Kubernetes cung cấp **Job** để quản lý một công việc có điểm kết thúc: chạy các Pod cho tới khi đạt tiêu chí thành công hoặc thất bại. Ba cấu hình quan trọng:
+Kubernetes provides **Job** to manage finite workloads: running Pods until success or failure criteria are met. Three key settings:
 
-- `spec.completions` — cần bao nhiêu **lần hoàn thành thành công**, hoặc với Indexed Job, có bao nhiêu **chỉ số công việc** cần hoàn tất.
-- `spec.parallelism` — bộ điều khiển Job cố gắng duy trì tối đa bao nhiêu Pod hoạt động đồng thời, trong giới hạn điều kiện thực tế.
-- `spec.completionMode` — các lần hoàn thành có thể thay thế cho nhau (`NonIndexed`) hay mỗi chỉ số `0..N-1` là một phần công việc riêng (`Indexed`).
+- `spec.completions` — how many **successful completions** are needed, or for an Indexed Job, how many **work indexes** must finish.
+- `spec.parallelism` — the maximum number of active Pods the Job controller tries to maintain concurrently, subject to real-world constraints.
+- `spec.completionMode` — whether completions are interchangeable (`NonIndexed`) or each index `0..N-1` represents a distinct unit of work (`Indexed`).
 
-**CronJob** bổ sung lớp **lịch chạy**: theo thời điểm quy định, CronJob tạo các Job. CronJob không trực tiếp xử lý dữ liệu và không thay thế cách xác định completions/parallelism của từng Job.
+**CronJob** adds a **scheduling** layer: at designated times, the CronJob creates Jobs. CronJob does not process data directly and does not replace defining `completions`/`parallelism` on each Job.
 
-Bài thuộc chương **Job và CronJob** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Kiến thức này liên hệ việc vận hành Pod, scheduling, networking, lưu trữ, RBAC, giới hạn tài nguyên, giám sát và trạng thái mong muốn của workload.
+This lesson belongs to the **Jobs and CronJobs** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects Pod operations, scheduling, networking, storage, RBAC, resource limits, monitoring, and workload desired state.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa số lần thành công cần đạt và giới hạn đồng thời.
-2. So sánh Job `NonIndexed`, `Indexed` và mô hình hàng đợi công việc.
-3. Dùng `JOB_COMPLETION_INDEX` để phân chia dữ liệu thành các shard xác định.
-4. Thiết kế xử lý **idempotent** trước retry, Pod replacement và khả năng chạy trùng chỉ số.
-5. Theo dõi `active`, `succeeded`, `failed`, `completedIndexes`, Job conditions và các sự kiện.
-6. Cấu hình retry/backoff, hạn thời gian, TTL và giới hạn tài nguyên cho batch an toàn.
-7. Thực hành Job thường, Indexed Job và Job được tạo từ CronJob trong cluster lab.
+1. Explain the difference between the required number of successes and the concurrency limit.
+2. Compare `NonIndexed` Jobs, `Indexed` Jobs, and the work-queue model.
+3. Use `JOB_COMPLETION_INDEX` to partition data into deterministic shards.
+4. Design **idempotent** processing resilient to retries, Pod replacement, and duplicate index runs.
+5. Monitor `active`, `succeeded`, `failed`, `completedIndexes`, Job conditions, and Events.
+6. Configure retries/backoff, deadlines, TTL, and resource limits for safe batch execution.
+7. Practice standard Jobs, Indexed Jobs, and Jobs spawned by CronJobs in a lab cluster.
 
-> **Phạm vi:** Các lệnh tạo, sửa và xóa Job chỉ áp dụng cho namespace thử nghiệm trên cluster đã xác minh context. Không chạy lại các batch tạo side effect trên dữ liệu production nếu chưa có cơ chế idempotency và quyền vận hành phù hợp.
+> **Scope:** Commands that create, modify, or delete Jobs apply only to a test namespace on a verified cluster context. Do not rerun side-effecting batch jobs on production data without proper idempotency and operational authorization.
 
-## 2. Job controller và ý nghĩa của trạng thái mong muốn
+## 2. The Job Controller and the Meaning of Desired State
 
-Khác với Deployment phục vụ ứng dụng dài hạn, Job hướng đến **hoàn tất công việc**. Job controller quan sát Job và các Pod mà nó sở hữu, tạo thêm Pod khi cần để đạt số lần hoàn thành, và ghi kết quả vào Job status.
+Unlike a Deployment serving long-running applications, a Job aims for **task completion**. The Job controller watches the Job and the Pods it owns, creates additional Pods as needed to meet the completion count, and records results in Job status.
 
 ```mermaid
 flowchart TB
-    User["Người dùng / CronJob"] --> API["Job spec: completions, parallelism, completionMode"]
+    User["User / CronJob"] --> API["Job spec: completions, parallelism, completionMode"]
     API --> C["Job controller reconcile"]
-    C --> P1["Pod thực thi #1"]
-    C --> P2["Pod thực thi #2"]
-    C --> P3["Pod tiếp theo khi có slot"]
+    C --> P1["Execution Pod #1"]
+    C --> P2["Execution Pod #2"]
+    C --> P3["Next Pod when a slot opens"]
     P1 --> S["Pod Succeeded/Failed"]
     P2 --> S
     P3 --> S
     S --> C
     C --> Result["Job status: active, succeeded, failed, indexes, conditions"]
-    Result --> Done{"Đã đạt tiêu chí?"}
-    Done -->|Chưa| C
-    Done -->|Rồi| Stop["Complete hoặc Failed"]
+    Result --> Done{"Criteria met?"}
+    Done -->|No| C
+    Done -->|Yes| Stop["Complete or Failed"]
 ```
 
-Khi một Pod thất bại, Job có thể tạo Pod khác hoặc kubelet có thể khởi động lại container tùy `restartPolicy`, cấu hình retry và loại công việc. **Số Pod từng được tạo** không nhất thiết bằng `completions`.
+When a Pod fails, the Job may create another Pod or kubelet may restart the container depending on `restartPolicy`, retry configuration, and workload type. **The number of Pods ever created** does not necessarily equal `completions`.
 
-### 2.1. Phân biệt các trường trên Job
+### 2.1. Distinguishing Fields on a Job
 
-| Trường | Nội dung | Điều không nên suy diễn |
+| Field | Content | What Not to Assume |
 | --- | --- | --- |
-| `spec.completions` | Số lần thành công cần đạt, hoặc số index của Indexed Job | Không phải số Pod chạy đồng thời |
-| `spec.parallelism` | Mức đồng thời mong muốn của controller | Không đảm bảo luôn có đúng bấy nhiêu Pod `Running/Ready` |
-| `spec.completionMode` | `NonIndexed` (mặc định) hay `Indexed` | Không biến một script thành an toàn khi chạy lại |
-| `status.active` | Số Pod còn được coi là active theo trạng thái controller | Không tương đương số tiến trình đang xử lý dữ liệu hữu ích |
-| `status.succeeded` | Số Pod thành công được ghi nhận | Không phải tổng số record đã commit ở hệ thống ngoài |
-| `status.failed` | Số Pod thất bại được ghi nhận | Không phải số shard thất bại duy nhất |
-| `status.completedIndexes` | Tập chỉ số đã hoàn thành đối với Indexed Job | Không phải danh sách tên Pod |
-| `status.failedIndexes` | Tập chỉ số thất bại cuối cùng khi bật retry theo index và được hỗ trợ | Không đồng nghĩa mọi Pod đang Failed đều là index thất bại vĩnh viễn |
-| `status.conditions` | Tín hiệu hoàn thành/thất bại hoặc điều kiện trung gian | Phải đọc type, status, reason và message thực tế |
+| `spec.completions` | Required number of successes, or number of indexes in an Indexed Job | Not the number of Pods running concurrently |
+| `spec.parallelism` | Desired concurrency level of the controller | Does not guarantee that exact number of `Running/Ready` Pods at all times |
+| `spec.completionMode` | `NonIndexed` (default) or `Indexed` | Does not automatically make a script safe to rerun |
+| `status.active` | Number of Pods still considered active by controller status | Not equivalent to processes doing useful data work |
+| `status.succeeded` | Number of recorded successful Pods | Not the total records committed in an external system |
+| `status.failed` | Number of recorded failed Pods | Not the number of unique failed shards |
+| `status.completedIndexes` | Set of completed indexes for an Indexed Job | Not a list of Pod names |
+| `status.failedIndexes` | Set of permanently failed indexes when per-index retry is enabled and supported | Does not mean every Failed Pod represents a permanently failed index |
+| `status.conditions` | Completion/failure signals or intermediate conditions | Must inspect actual type, status, reason, and message |
 
-Những trường `status` được controller cập nhật **bất đồng bộ**. Khi một Pod vừa chuyển `Succeeded`, giá trị `status.succeeded` trên Job có thể cập nhật trễ một khoảng ngắn.
+These `status` fields are updated **asynchronously** by the controller. Right after a Pod transitions to `Succeeded`, `status.succeeded` on the Job may lag slightly.
 
-### 2.2. Completions và parallelism qua ví dụ
+### 2.2. Completions and Parallelism by Example
 
-Giả sử có **6 đơn vị công việc**, mỗi đơn vị chạy khoảng 20 giây, không lỗi và không bị giới hạn tài nguyên:
+Assume **6 units of work**, each taking roughly 20 seconds, with no errors and no resource constraints:
 
-| `completions` | `parallelism` | Cách chạy dự kiến | Thời gian lý tưởng xấp xỉ |
+| `completions` | `parallelism` | Expected Execution | Approximate Ideal Time |
 | ---: | ---: | --- | ---: |
-| 6 | 1 | Sáu lần thành công tuần tự | 120 giây |
-| 6 | 2 | Tối đa hai Pod cùng lúc; ba đợt | 60 giây |
-| 6 | 3 | Tối đa ba Pod cùng lúc; hai đợt | 40 giây |
-| 6 | 6 | Tối đa sáu Pod cùng lúc; một đợt | 20 giây |
-| 6 | 10 | Không có nhu cầu chạy hơn sáu index/lần thành công | Gần 20 giây |
+| 6 | 1 | Six sequential completions | 120 seconds |
+| 6 | 2 | Up to two Pods at once; three waves | 60 seconds |
+| 6 | 3 | Up to three Pods at once; two waves | 40 seconds |
+| 6 | 6 | Up to six Pods at once; one wave | 20 seconds |
+| 6 | 10 | No need to run more than six indexes/completions | ~20 seconds |
 
-Các thời gian trên chỉ để **minh họa lý tưởng**: chưa tính scheduling, pull image, khởi tạo container, quota, I/O, retry, preemption hoặc dữ liệu không cân bằng giữa shards.
+These times are for **ideal illustration only**: they exclude scheduling, image pulls, container startup, quotas, I/O, retries, preemption, or skewed shard data.
 
-Trong trường hợp `NonIndexed` với `completions=6`, sáu lần thành công có thể do sáu Pod khác nhau thực hiện, không bắt buộc có sáu “phần dữ liệu” tách biệt nếu ứng dụng chưa được thiết kế để phân chia công việc. Với `Indexed`, số 6 có nghĩa rõ ràng là các index `0, 1, 2, 3, 4, 5` đều phải hoàn thành.
+In the `NonIndexed` case with `completions=6`, six successes may be performed by six different Pods without necessarily processing six distinct "data slices" unless the application is designed to split the work. With `Indexed`, 6 explicitly means indexes `0, 1, 2, 3, 4, 5` must all finish.
 
-**Công thức ước lượng capacity tối thiểu:**
+**Minimum capacity estimation formula:**
 
 ```text
-CPU requests đỉnh xấp xỉ = số Pod thực thi đồng thời × CPU request mỗi Pod
-RAM requests đỉnh xấp xỉ = số Pod thực thi đồng thời × RAM request mỗi Pod
+Approx. peak CPU requests = concurrent executing Pods × CPU request per Pod
+Approx. peak RAM requests = concurrent executing Pods × RAM request per Pod
 ```
 
-Nếu `parallelism=3` và mỗi Pod request `200m CPU`, `128Mi RAM`, riêng batch có thể yêu cầu khoảng `600m CPU` và `384Mi RAM`, chưa tính init container, sidecar, rollout công việc khác và overhead của cluster. `parallelism` lớn không tự thêm node.
+If `parallelism=3` and each Pod requests `200m CPU`, `128Mi RAM`, the batch alone may require around `600m CPU` and `384Mi RAM`, excluding init containers, sidecars, other rolling workloads, and cluster overhead. A high `parallelism` does not add nodes automatically.
 
-## 3. Các mô hình hoàn thành Job cần phân biệt
+## 3. Job Completion Models to Distinguish
 
-### 3.1. Job đơn: một lần thành công
+### 3.1. Single Job: One Completion
 
-Job không khai báo `completions`/`parallelism` thường tương đương một lần thực thi thành công không song song cho mục tiêu bài học.
+A Job without explicit `completions`/`parallelism` generally corresponds to one non-parallel successful execution for this lesson's purposes.
 
 ```yaml
 apiVersion: batch/v1
@@ -115,11 +115,11 @@ spec:
             - 'echo "one-time-report"; sleep 2; exit 0'
 ```
 
-Sau khi Pod hoàn thành thành công, Job đạt điều kiện `Complete`. Kubelet không giữ Pod đó chạy mãi để phục vụ HTTP như Deployment. Job/Pod đã hoàn thành có thể vẫn còn trong API để điều tra cho tới khi bị xóa hoặc TTL cleanup hoạt động.
+After the Pod finishes successfully, the Job reaches the `Complete` condition. Kubelet does not keep that Pod running indefinitely to serve HTTP like a Deployment. Completed Jobs/Pods may remain in the API for inspection until deleted or cleaned up by TTL.
 
-### 3.2. NonIndexed với số completions cố định
+### 3.2. NonIndexed with Fixed Completions
 
-`NonIndexed` là chế độ mặc định. Khai báo `completions: 6` và `parallelism: 2` để yêu cầu sáu Pod **thành công**, với concurrency khoảng hai Pod.
+`NonIndexed` is the default mode. Declare `completions: 6` and `parallelism: 2` to request six **successful** Pods with a concurrency of roughly two Pods.
 
 ```yaml
 spec:
@@ -128,19 +128,19 @@ spec:
   completionMode: NonIndexed
 ```
 
-**Giới hạn quan trọng:** Kubernetes **không tự cấp index duy nhất** trong chế độ này. Nếu chương trình của cả sáu Pod đều đọc và ghi cùng một file mà không phối hợp, dữ liệu có thể trùng hoặc bị ghi đè. NonIndexed phù hợp với tác vụ giống nhau, hoặc chương trình tự lấy một đơn vị từ hàng đợi được quản lý an toàn.
+**Important limitation:** Kubernetes **does not assign unique indexes** in this mode. If all six Pods run a program that reads and writes the same file without coordination, data can be duplicated or overwritten. `NonIndexed` fits identical tasks, or programs that safely pull units of work from a managed queue.
 
-### 3.3. Indexed: mỗi Pod chịu trách nhiệm một chỉ số xác định
+### 3.3. Indexed: Each Pod Handles a Specific Index
 
-`completionMode: Indexed` yêu cầu `completions` là số nguyên dương, xác định các index trong khoảng **từ 0 đến `completions - 1`**.
+`completionMode: Indexed` requires `completions` to be a positive integer, defining indexes **from 0 to `completions - 1`**.
 
-Ví dụ `completions: 6` và `parallelism: 2`:
+For example, `completions: 6` and `parallelism: 2`:
 
-- Đầu vào cần có các shard `0, 1, 2, 3, 4, 5`.
-- Controller duy trì tối đa khoảng hai Pod active (tùy tình trạng lỗi và vòng đời thực tế).
-- Mỗi Pod được cấp index để script biết phần công việc.
-- Khi index 0 hoàn thành, index đó được ghi nhận hoàn tất. Controller có thể tạo Pod cho index chưa hoàn tất.
-- Job chỉ đạt điều kiện hoàn thành khi **tất cả index cần thiết** hoàn thành thành công, trừ khi có chính sách thành công/thất bại riêng được cluster hỗ trợ và chủ đích cấu hình.
+- Input should have shards `0, 1, 2, 3, 4, 5`.
+- The controller maintains at most roughly two active Pods (subject to failures and actual lifecycle).
+- Each Pod is given an index so the script knows its slice of work.
+- Once index 0 finishes, that index is recorded as completed. The controller can create a Pod for a remaining index.
+- The Job reaches completion only when **all required indexes** succeed, unless a cluster-supported custom success/failure policy is intentionally configured.
 
 ```yaml
 spec:
@@ -149,46 +149,46 @@ spec:
   completionMode: Indexed
 ```
 
-**Indexed không bảo đảm exactly-once execution:** Trong một số tình huống như node mất liên lạc, xóa Pod hay race khi reconcile, **có thể tồn tại hơn một Pod mang cùng index** trong thời gian ngắn. Controller cố gắng chỉ ghi nhận một lần thành công cho mỗi index và kết thúc những Pod dư, nhưng một tác vụ đã ghi dữ liệu ra hệ ngoài vẫn có thể được chạy lại. Phải bảo vệ side effect ở lớp ứng dụng.
+**Indexed does not guarantee exactly-once execution:** In scenarios like node communication loss, Pod deletion, or reconciliation races, **more than one Pod may briefly hold the same index**. The controller attempts to record only one success per index and terminate redundant Pods, yet a task that already wrote to an external system can still be executed again. Side effects must be protected at the application layer.
 
-### 3.4. Mô hình work queue không có completions cố định
+### 3.4. Work-Queue Model Without Fixed Completions
 
-Một kiểu khác là các Pod **tự lấy công việc từ hàng đợi** và kết thúc khi hàng đợi đã được xử lý:
+Another pattern has Pods **pull tasks from a queue** and exit once the queue is drained:
 
 ```yaml
 spec:
   parallelism: 3
-  # Không khai báo completions trong mô hình work queue
+  # Omit completions in the work-queue model
 ```
 
-Với mẫu work queue được thiết kế đúng, khi có một Pod kết thúc thành công, controller không cần tiếp tục tạo thêm Pod mới; Job được coi hoàn tất khi các Pod active còn lại cũng kết thúc. Vì thế **ứng dụng phải bảo đảm thành công của Pod đó mang đúng ý nghĩa “hàng đợi đã được xử lý xong”** và các worker khác có thể kết thúc an toàn.
+In a properly designed work-queue pattern, once one Pod exits successfully, the controller stops creating new Pods; the Job is considered complete once the remaining active Pods also exit. Therefore **the application must ensure that a Pod's success genuinely means "the queue has been fully processed"** and that other workers can exit safely.
 
-Không nhầm work queue với Indexed: work queue quyết định phần việc khi lấy dữ liệu từ queue; Indexed dùng tập index cố định mà controller gán.
+Do not confuse work queues with Indexed: a work queue decides work items dynamically when pulling from the queue; Indexed uses a fixed set of controller-assigned indexes.
 
-## 4. Indexed Job: lấy index và thiết kế dữ liệu theo shard
+## 4. Indexed Job: Reading the Index and Designing Sharded Data
 
-### 4.1. Index xuất hiện ở đâu?
+### 4.1. Where Does the Index Appear?
 
-Với Indexed Job, Kubernetes cung cấp giá trị index cho container qua biến môi trường `JOB_COMPLETION_INDEX`. Pod có annotation `batch.kubernetes.io/job-completion-index`; các bản Kubernetes hiện đại còn có thể công bố index như Pod label cùng tên. Khi cần tính tương thích, dùng biến môi trường chuẩn trong worker và xác nhận metadata của Pod thực tế.
+For an Indexed Job, Kubernetes exposes the index to the container via the `JOB_COMPLETION_INDEX` environment variable. Pods carry the `batch.kubernetes.io/job-completion-index` annotation; modern Kubernetes versions may also expose the index as a Pod label of the same name. For portability, rely on the standard environment variable inside the worker and verify actual Pod metadata.
 
-Ví dụ trong container:
+Example inside the container:
 
 ```sh
 set -eu
 echo "My completion index: $JOB_COMPLETION_INDEX"
 ```
 
-Khi Job có `completions: 6`, index hợp lệ là `0` đến `5`. Script phải xác thực dữ liệu đầu vào và không tin rằng index là ID giao dịch duy nhất toàn hệ thống. Hai **lần tạo Job khác nhau** có thể đều có Pod với `JOB_COMPLETION_INDEX=0`.
+When a Job has `completions: 6`, valid indexes are `0` through `5`. The script should validate its input and never assume the index is a globally unique transaction ID. Two **separate Job creations** will both have Pods with `JOB_COMPLETION_INDEX=0`.
 
-### 4.2. Partitioning tĩnh bằng phép chia lấy dư
+### 4.2. Static Partitioning via Modulo Arithmetic
 
-Cho 24 record có ID từ 0 tới 23 và sáu shard. Mỗi index `i` xử lý các record thỏa:
+Given 24 records with IDs 0 through 23 and six shards, each index `i` processes records satisfying:
 
 \[
 \operatorname{recordId} \bmod 6 = i
 \]
 
-| Index | Các record được phân công |
+| Index | Assigned Records |
 | ---: | --- |
 | 0 | 0, 6, 12, 18 |
 | 1 | 1, 7, 13, 19 |
@@ -197,57 +197,57 @@ Cho 24 record có ID từ 0 tới 23 và sáu shard. Mỗi index `i` xử lý c�
 | 4 | 4, 10, 16, 22 |
 | 5 | 5, 11, 17, 23 |
 
-Trong mô hình đơn giản, các tập này **không chồng lấn** và bao phủ toàn bộ 24 record. Điều đó bảo đảm **partition mapping**, chứ chưa bảo đảm một record chỉ được ghi đúng một lần nếu Pod của cùng index chạy lại.
+In this simple model, these sets are **disjoint** and cover all 24 records. That guarantees **partition mapping**, not that a record is written strictly once if a Pod for the same index reruns.
 
-Ưu điểm: đơn giản, xác định, không cần queue. Hạn chế: mỗi shard có thể có lượng việc khác nhau; tăng số shard từ 6 lên 8 giữa một lần batch sẽ **đổi cách gán record**. Vì vậy hãy chốt shard count và phiên bản dữ liệu cho một lần Job, đừng tự thay `completions` giữa lúc đang xử lý mà không có thiết kế hỗ trợ.
+Pros: simple, deterministic, no queue required. Cons: shards can have uneven workloads; changing the shard count from 6 to 8 mid-batch **alters record assignment**. Therefore, lock the shard count and data version for a Job run, and never change `completions` mid-run without a supporting design.
 
-### 4.3. Những cách phân chia công việc khác
+### 4.3. Other Ways to Partition Work
 
-| Kiểu phân chia | Phù hợp khi | Điểm cần chú ý |
+| Partitioning Approach | Suitable When | Caveats |
 | --- | --- | --- |
-| Modulo của ID | ID phân bố đều, có thể tính deterministic | Dễ lệch khi ID/data không đồng đều |
-| Dải ID | Dữ liệu có thứ tự và dễ chia khoảng | Shard cuối hoặc dải dữ liệu nóng có thể nặng hơn |
-| Danh sách shard lưu trong object storage | Có một manifest index → input files | Phải version manifest; kiểm soát quyền đọc/ghi |
-| Hash partition | Khóa phân bố tương đối đều | Phải dùng thuật toán hash ổn định, tránh thay giữa các lần retry |
-| Work queue có lease/ack | Đơn vị công việc không biết trước hoặc lệch tải mạnh | Cần queue, retry, visibility timeout và idempotency ở consumer |
+| ID modulo | IDs are evenly distributed and deterministically computed | Prone to skew when IDs/data are uneven |
+| ID ranges | Data is ordered and easy to split into intervals | Trailing shard or hot ranges may be heavier |
+| Shard list stored in object storage | An index → input files manifest exists | Must version the manifest; control read/write permissions |
+| Hash partitioning | Keys are fairly uniform | Must use a stable hash algorithm that does not change across retries |
+| Work queue with lease/ack | Work units are unknown ahead of time or heavily skewed | Requires queue, retries, visibility timeouts, and consumer idempotency |
 
-Một Indexed Job phù hợp nhất khi ta biết trước **tập index cần hoàn thành** và có mapping rõ ràng từ index sang công việc. Nếu số task thay đổi liên tục theo thời gian, work queue có thể phù hợp hơn.
+An Indexed Job fits best when you know the **set of indexes to complete** up front and have a clear mapping from index to work. If task counts vary continuously over time, a work queue may be a better fit.
 
-## 5. Tại sao phải idempotent dù dùng Indexed Job?
+## 5. Why Idempotency Is Necessary Even with Indexed Jobs
 
-Kubernetes Job có tính chất vận hành **at-least-once-like** trong nhiều kịch bản thực tế: kubelet/controller có thể thử chạy lại sau lỗi, mất kết nối hoặc hết thời gian chờ. Indexed giúp nhận diện shard, **không tạo giao dịch exactly-once** với database hoặc object storage.
+Kubernetes Jobs exhibit **at-least-once-like** operational behavior in many real-world scenarios: kubelet/controllers can retry after errors, connection drops, or timeouts. Indexing identifies the shard; it **does not create exactly-once transactions** with databases or object storage.
 
-Giả sử index 2:
+Suppose index 2:
 
-1. Xử lý các record `2, 8, 14, 20`.
-2. Ghi kết quả vào database thành công.
-3. Pod mất kết nối với API server trước khi trạng thái `Succeeded` được ghi nhận.
-4. Một Pod thay thế có thể chạy **lại index 2**.
-5. Nếu thao tác `INSERT` không có điều kiện, các record có thể bị ghi trùng.
+1. Processes records `2, 8, 14, 20`.
+2. Writes results to the database successfully.
+3. The Pod loses connection to the API server before `Succeeded` status is recorded.
+4. A replacement Pod may run **index 2 again**.
+5. If `INSERT` operations are unconditional, records may be duplicated.
 
-Các biện pháp nên kết hợp:
+Recommended measures to combine:
 
-- **Idempotency key:** chẳng hạn `run-id + index + record-id`. Chọn `run-id` gắn với dữ liệu đầu vào và một lần batch nghiệp vụ, không chỉ dựa vào index của Pod.
-- **Upsert/unique constraint:** ghi vào bảng có unique key và dùng giao dịch phù hợp để lần chạy lại không nhân đôi kết quả.
-- **Atomic publish:** ghi kết quả tạm vào đường dẫn riêng theo attempt; chỉ công bố kết quả cuối qua bước commit/rename/manifest có điều kiện và bảo đảm storage hỗ trợ thao tác atomic cần thiết.
-- **Checkpoint:** lưu tiến độ bền vững khi shard lớn; lần chạy lại có thể tiếp tục từ record chưa commit.
-- **Lease/fencing token:** nếu có khả năng hai attempt của cùng index đồng thời ghi, dùng cơ chế loại trừ hoặc fencing thích hợp ở hệ thống đích.
-- **Dữ liệu đầu vào bất biến:** gắn run-id với snapshot/version; tránh lần retry cùng index đọc một tập dữ liệu đã bị đổi.
+- **Idempotency key:** such as `run-id + index + record-id`. Tie `run-id` to the input dataset and business batch run, not just the Pod index.
+- **Upsert/unique constraint:** write to tables with unique keys and proper transactions so reruns do not duplicate results.
+- **Atomic publish:** write staging results to an attempt-specific path; publish final results only via conditional commit/rename/manifest steps, ensuring storage supports the required atomic operation.
+- **Checkpointing:** persist progress durably for large shards so reruns can resume from uncommitted records.
+- **Lease/fencing token:** if two attempts of the same index could write concurrently, enforce exclusion or fencing at the target system.
+- **Immutable input data:** bind `run-id` to a snapshot/version; avoid retries of the same index reading mutated input data.
 
-**Tránh lạm dụng “skip nếu file output đã có”.** Tệp có thể chỉ được ghi một nửa trước khi tiến trình crash. Chỉ coi shard hoàn thành khi có dấu **commit đã xác minh** (ví dụ manifest hoàn tất hoặc giao dịch database), không chỉ vì tìm thấy file.
+**Avoid abusing "skip if output file already exists."** A file could be half-written before a process crashed. Only consider a shard complete when there is a **verified commit marker** (such as a completion manifest or database transaction), not merely the presence of a file.
 
-## 6. Retry, thất bại theo index và các giới hạn vận hành
+## 6. Retries, Per-Index Failures, and Operational Limits
 
-### 6.1. `restartPolicy` và `backoffLimit`
+### 6.1. `restartPolicy` and `backoffLimit`
 
-Pod template của Job thường dùng:
+Job Pod templates commonly use:
 
-- `restartPolicy: Never` — container lỗi không tự chạy lại trong cùng Pod; Job controller có thể tạo Pod khác nếu còn đủ điều kiện retry.
-- `restartPolicy: OnFailure` — kubelet có thể khởi động lại container lỗi trong Pod, và Job controller theo dõi backoff của Job.
+- `restartPolicy: Never` — a failing container is not restarted in the same Pod; the Job controller may create another Pod if retries remain.
+- `restartPolicy: OnFailure` — kubelet may restart a failing container inside the Pod, and the Job controller tracks Job backoff.
 
-Job template **không dùng** `restartPolicy: Always` cho app container như Deployment. Với Indexed Job cần theo dõi rõ từng lần thử, `Never` thường dễ chẩn đoán hơn.
+Job templates **do not use** `restartPolicy: Always` for app containers like a Deployment. For Indexed Jobs requiring clear tracking of each attempt, `Never` is usually easier to diagnose.
 
-`spec.backoffLimit` giới hạn số lần thử thất bại trước khi Job được xem thất bại theo logic controller. Đừng đọc nó như “mỗi index được phép retry bấy nhiêu lần”: mặc định nó là logic giới hạn retry **ở cấp Job**, nên lỗi tập trung ở một shard có thể tác động cả Job.
+`spec.backoffLimit` caps failed attempts before the Job is marked failed per controller logic. Do not read it as "each index gets that many retries": by default, it is a **Job-level** retry limit, so concentrated errors on one shard can fail the entire Job.
 
 ```yaml
 spec:
@@ -264,11 +264,11 @@ spec:
           command: ["/bin/sh", "-c", "echo index=$JOB_COMPLETION_INDEX"]
 ```
 
-Đoạn này minh họa cấu hình retry; khi dùng thực tế phải bảo đảm container có logic công việc, input và resource constraints phù hợp.
+This snippet illustrates retry configuration; real use requires proper job logic, inputs, and resource constraints.
 
-### 6.2. `backoffLimitPerIndex`: kiểm soát lỗi theo shard
+### 6.2. `backoffLimitPerIndex`: Controlling Failures Per Shard
 
-Những phiên bản Kubernetes hỗ trợ **backoff limit per index** cho phép giới hạn retry của từng index độc lập. Khi cấu hình thành công, Job có thể tiếp tục xử lý các index khác dù một index lỗi.
+Kubernetes versions supporting **backoff limit per index** allow bounding retries independently for each index. When configured properly, a Job can continue processing other indexes even if one index fails.
 
 ```yaml
 spec:
@@ -286,55 +286,55 @@ spec:
           command: ["/bin/sh", "-c", "echo shard=$JOB_COMPLETION_INDEX"]
 ```
 
-Đây là **minh họa cú pháp**, không phải một lab gây lỗi; hãy kiểm tra phiên bản và tính năng API của cluster trước khi áp dụng. `backoffLimitPerIndex` yêu cầu `restartPolicy: Never`. `maxFailedIndexes` đặt ngưỡng index thất bại mà sau đó controller có thể kết thúc các Pod còn hoạt động và kết luận Job thất bại thay vì tiếp tục xử lý các index khác.
+This is a **syntax illustration**, not a failure-inducing lab; check your cluster version and API features before applying. `backoffLimitPerIndex` requires `restartPolicy: Never`. `maxFailedIndexes` sets a threshold of failed indexes beyond which the controller may terminate remaining active Pods and fail the Job instead of continuing with other indexes.
 
-Các điểm cần phân biệt:
+Key distinctions:
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Một Pod cho index 3 thất bại lần đầu | Có thể tạo attempt khác cho index 3 nếu còn retry |
-| Index 3 đã dùng hết retry | Index 3 có thể được ghi nhận trong `failedIndexes` |
-| Các index 0, 1, 2 đã hoàn tất | Tiến độ thành công đó vẫn có thể được ghi nhận trong `completedIndexes` |
-| Một hay nhiều index thất bại vĩnh viễn | Job không đạt kết quả “mọi index thành công” trong cấu hình mặc định |
-| `maxFailedIndexes` bị vượt ngưỡng | Controller có thể dừng sớm những Pod còn lại để tiết kiệm tài nguyên |
+| A Pod for index 3 fails its first run | Another attempt may be created for index 3 if retries remain |
+| Index 3 exhausts its retries | Index 3 may be recorded in `failedIndexes` |
+| Indexes 0, 1, 2 already finished | Their successful progress can remain recorded in `completedIndexes` |
+| One or more indexes permanently fail | The Job does not achieve "all indexes succeeded" under default settings |
+| `maxFailedIndexes` threshold exceeded | Controller may stop remaining Pods early to save resources |
 
-Không dùng `backoffLimitPerIndex` nếu môi trường chưa hỗ trợ hoặc bạn chưa xác định được cách xử lý các shard thất bại. Với pipeline dữ liệu, cần có **manifest các index hoàn tất/thất bại và thủ tục chạy lại**.
+Do not use `backoffLimitPerIndex` if your environment does not support it or you have not defined how to handle failed shards. Data pipelines require a **manifest of completed/failed indexes and a rerun procedure**.
 
-### 6.3. `podFailurePolicy`, timeout và retry có chủ đích
+### 6.3. `podFailurePolicy`, Timeouts, and Intentional Retries
 
-Một số failure không nên retry như nhau:
+Not all failures should be retried equally:
 
-- Lỗi mạng tạm thời có thể hợp lý để retry với backoff.
-- Input không hợp lệ thường nên báo lỗi sớm và dừng shard.
-- OOM có thể cần tăng memory limit hoặc sửa thuật toán trước khi thử lại.
-- Lỗi thiếu quyền RBAC/IAM không được sửa bằng retry liên tục.
+- Transient network errors may be reasonable to retry with backoff.
+- Invalid input should typically fail fast and stop the shard.
+- OOMs may require raising memory limits or fixing algorithms before retrying.
+- Missing RBAC/IAM permissions are not fixed by repeated retries.
 
-Tùy phiên bản API, `podFailurePolicy` có thể cho phép hành động theo exit code/Pod condition, bao gồm bỏ qua một số failure, thất bại toàn Job hoặc thất bại index khi cơ chế per-index được hỗ trợ. Cần đọc schema và tính tương thích trước khi bật, nhất là quy tắc ưu tiên giữa các policy.
+Depending on API version, `podFailurePolicy` can trigger actions by exit code/Pod condition, including ignoring certain failures, failing the whole Job, or failing an index when per-index mechanics are supported. Review schema and compatibility—especially rule precedence—before enabling.
 
-Giới hạn thời gian:
+Time limits:
 
-| Trường | Mục đích | Điểm cần nhớ |
+| Field | Purpose | Key Points |
 | --- | --- | --- |
-| `activeDeadlineSeconds` | Giới hạn thời gian hoạt động ở cấp Job | Có thể kết thúc Job dù còn retry; không phải timeout riêng cho từng shard |
-| `backoffLimit` | Giới hạn retry thất bại ở cấp Job | Không bảo đảm đủ retry cho mọi index |
-| `backoffLimitPerIndex` | Giới hạn retry theo index | Phụ thuộc API và yêu cầu cấu hình phù hợp |
-| `ttlSecondsAfterFinished` | Yêu cầu TTL controller dọn Job đã hoàn thành/thất bại | Xóa Job có thể kéo theo dọn Pod do Job sở hữu; không phải lưu trữ logs lâu dài |
+| `activeDeadlineSeconds` | Job-level active runtime limit | Can terminate the Job even with retries left; not a per-shard timeout |
+| `backoffLimit` | Job-level failure retry limit | Does not guarantee enough retries for every index |
+| `backoffLimitPerIndex` | Per-index retry limit | API-dependent and requires compatible configuration |
+| `ttlSecondsAfterFinished` | Requests the TTL controller to clean up finished/failed Jobs | Deleting the Job may cascade to owned Pods; not long-term log storage |
 
-Nếu xử lý dữ liệu quan trọng, thiết kế **nơi lưu output/log/audit ngoài vòng đời Pod**, bởi Job bị dọn dẹp sẽ không giữ mãi thông tin để điều tra.
+For critical data processing, design **output/log/audit storage outside the Pod lifecycle**, because cleaned-up Jobs will not retain investigation details forever.
 
-### 6.4. Không giả định số Pod chính xác bằng completions
+### 6.4. Do Not Assume Exact Pod Count Equals `completions`
 
-Ngoài các Pod đã thành công, bạn có thể thấy Pod thất bại, bị evict, đang chấm dứt hoặc được tạo lại do controller reconciliation. Tại một thời điểm có thể còn các Pod `Terminating` trong khi Pod thay thế bắt đầu. Vì vậy số Pod nhìn thấy trong bảng **có thể vượt `parallelism` trong giai đoạn chuyển tiếp** và tổng số Pod được tạo qua đời Job có thể vượt `completions`.
+Alongside succeeded Pods, you may see Pods that failed, were evicted, are terminating, or were recreated due to controller reconciliation. At a given moment, `Terminating` Pods may overlap with newly started replacement Pods. Thus, the visible Pod count in tables **can exceed `parallelism` during transitions**, and total Pods created over the Job's lifetime can exceed `completions`.
 
-Đó không đồng nghĩa Job controller không tôn trọng cấu hình. Để đánh giá, đọc các trường `active`, `succeeded`, `failed`, Pod status, Events và các policy điều khiển mà cluster hỗ trợ.
+This does not mean the Job controller is ignoring configuration. To evaluate, inspect `active`, `succeeded`, `failed`, Pod status, Events, and the active control policies supported by the cluster.
 
-## 7. Lab A: NonIndexed Job với nhiều lần hoàn thành
+## 7. Lab A: NonIndexed Job with Multiple Completions
 
-Thí nghiệm đầu tiên chứng minh `completions` khác `parallelism` ngay cả khi không có index.
+The first experiment demonstrates that `completions` differs from `parallelism` even without indexing.
 
-**Tiền điều kiện:** Có `kubectl` truy cập cluster thực hành với quyền tạo namespace/Job, container image `busybox:1.36` có thể tải, đủ capacity cho vài Pod nhỏ. Ví dụ dùng context `kind-lab-k8s`; hãy thay bằng **context lab thực tế** và xác minh API endpoint. Không làm thí nghiệm này trên cluster production.
+**Prerequisites:** `kubectl` access to a practice cluster with permissions to create namespaces/Jobs, ability to pull `busybox:1.36`, and enough capacity for a few small Pods. Examples use context `kind-lab-k8s`; replace with your **actual lab context** and verify the API endpoint. Do not run this experiment on a production cluster.
 
-### 7.1. Xác nhận context và tạo namespace
+### 7.1. Verify Context and Create Namespace
 
 ```bash
 kubectl config current-context
@@ -343,11 +343,11 @@ kubectl --context=kind-lab-k8s cluster-info
 kubectl --context=kind-lab-k8s create namespace job-index-lab
 ```
 
-Nếu namespace `job-index-lab` đã tồn tại, dừng ở bước tạo và xác minh chủ sở hữu/tài nguyên trước khi sử dụng. Không xóa dữ liệu trong namespace dùng chung chỉ vì trùng tên lab.
+If namespace `job-index-lab` already exists, stop at the creation step and verify ownership/resources before using it. Never delete data in a shared namespace just because a lab name collided.
 
-### 7.2. Tạo NonIndexed Job
+### 7.2. Create the NonIndexed Job
 
-Lưu nội dung sau vào `nonindexed-demo.yaml`:
+Save the following to `nonindexed-demo.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -383,9 +383,9 @@ spec:
               memory: "64Mi"
 ```
 
-Không có `JOB_COMPLETION_INDEX` trong chương trình này; mỗi Pod chỉ thực hiện tác vụ giả lập giống nhau.
+There is no `JOB_COMPLETION_INDEX` in this program; each Pod simply runs an identical simulated task.
 
-Kiểm tra rồi áp dụng trong cluster lab:
+Validate and apply in the lab cluster:
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f nonindexed-demo.yaml
@@ -397,9 +397,9 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
   wait --for=condition=complete job/nonindexed-demo --timeout=180s
 ```
 
-Kỳ vọng Job đạt `Complete` sau **bốn lần Pod thành công**; thường có tối đa hai Pod active cùng lúc. Nếu không tải được image hoặc container lỗi, kết quả có thể khác và cần chẩn đoán trước khi kết luận.
+Expect the Job to reach `Complete` after **four successful Pods**; normally at most two Pods are active at once. If images fail to pull or containers error out, the outcome may differ and requires diagnosis before drawing conclusions.
 
-### 7.3. Quan sát status và hiểu giới hạn
+### 7.3. Observe Status and Understand Limits
 
 ```bash
 kubectl --context=kind-lab-k8s -n job-index-lab get job nonindexed-demo -o yaml
@@ -409,15 +409,15 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
   logs -l batch.kubernetes.io/job-name=nonindexed-demo --prefix=true --tail=-1
 ```
 
-Pod sẽ có tên khác nhau, nhưng **không được cấp index deterministic** như Indexed Job. Đừng suy ra “Pod thứ ba xử lý chunk 3” từ thứ tự tên Pod, thứ tự logs hoặc thời điểm tạo.
+Pods will have different names, but **are not assigned deterministic indexes** like an Indexed Job. Never infer "the third Pod processed chunk 3" from Pod name order, log order, or creation time.
 
-## 8. Lab B: Indexed Job xử lý 24 record theo sáu shard
+## 8. Lab B: Indexed Job Processing 24 Records Across Six Shards
 
-Đây là phần thực hành chính. Chúng ta tạo **6 index**, mỗi index tính và in các record có `recordId % 6 == index`. Workload không ghi ra database/object storage, nên việc chạy lại **không gây side effect**. Khi áp dụng ý tưởng cho dữ liệu thật, phải thêm idempotency như mục 5.
+This is the main hands-on lab. We create **6 indexes**, where each index computes and prints records matching `recordId % 6 == index`. The workload writes nothing to a database or object storage, so reruns **produce no side effects**. When applying this pattern to real data, add idempotency as covered in Section 5.
 
-### 8.1. Manifest Indexed Job
+### 8.1. Indexed Job Manifest
 
-Lưu vào `indexed-demo.yaml`:
+Save to `indexed-demo.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -470,15 +470,15 @@ spec:
               memory: "64Mi"
 ```
 
-**Tại sao lệnh này là Indexed Job thật?**
+**Why is this a genuine Indexed Job?**
 
-- `completionMode: Indexed` khiến controller cấp chỉ số 0–5 cho các Pod.
-- `parallelism: 2` đặt mức đồng thời mong muốn; khi một index hoàn tất, controller có thể tạo Pod cho index còn lại.
-- Script dùng `JOB_COMPLETION_INDEX` **thực sự để chọn record**, không chỉ in ra thông tin.
-- `restartPolicy: Never` giữ mỗi lần chạy thử trong Pod riêng, dễ tìm log và phân tích retry.
-- `sleep 12` chỉ để dễ quan sát trong lab; nó **không** phải cách điều phối dữ liệu thực tế.
+- `completionMode: Indexed` causes the controller to assign indexes 0–5 to the Pods.
+- `parallelism: 2` sets the desired concurrency; as one index completes, the controller can create a Pod for a remaining index.
+- The script uses `JOB_COMPLETION_INDEX` **to actually select records**, not just print it.
+- `restartPolicy: Never` keeps each attempt in a separate Pod, making logs and retries easy to trace.
+- `sleep 12` is purely to make observation easier in the lab; it is **not** a real data-coordination mechanism.
 
-### 8.2. Áp dụng và quan sát tiến độ
+### 8.2. Apply and Watch Progress
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f indexed-demo.yaml
@@ -489,16 +489,16 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
   -L batch.kubernetes.io/job-completion-index
 ```
 
-Trên phiên bản hỗ trợ label index, cột thêm bởi `-L` cho biết Pod đang xử lý index nào. Nếu cột không xuất hiện hoặc rỗng, kiểm tra `metadata.annotations` của Pod và giá trị `JOB_COMPLETION_INDEX` trong logs; tránh tự thêm label hệ thống.
+On versions supporting the index label, the extra column added by `-L` shows which index each Pod is handling. If the column is missing or empty, check the Pod's `metadata.annotations` and the `JOB_COMPLETION_INDEX` value in logs; avoid manually adding system labels.
 
-Theo dõi:
+Watch progress:
 
 ```bash
 kubectl --context=kind-lab-k8s -n job-index-lab \
   get pods -l batch.kubernetes.io/job-name=indexed-demo --watch
 ```
 
-Dừng watch bằng Ctrl+C sau khi đủ dữ liệu. Từ terminal khác hoặc sau khi quan sát, đợi Job:
+Stop the watch with Ctrl+C once you have seen enough. From another terminal or after watching, wait for the Job:
 
 ```bash
 kubectl --context=kind-lab-k8s -n job-index-lab \
@@ -508,9 +508,9 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
   get pods -l batch.kubernetes.io/job-name=indexed-demo -o wide
 ```
 
-Lưu ý `kubectl get pods --watch` thường tiếp tục theo dõi cho đến khi người dùng dừng; đừng chạy nó như bước bắt buộc trước `kubectl wait` trong **cùng một phiên terminal không thể nhập thêm lệnh**.
+Note that `kubectl get pods --watch` keeps watching until stopped by the user; do not place it directly before `kubectl wait` in **the same non-interactive terminal session**.
 
-### 8.3. Đọc kết quả của mọi shard
+### 8.3. Read Results Across All Shards
 
 ```bash
 kubectl --context=kind-lab-k8s -n job-index-lab \
@@ -518,9 +518,9 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
   --prefix=true --tail=-1 --max-log-requests=10
 ```
 
-`--prefix` giúp nhận diện Pod/container của từng dòng log; `--max-log-requests` cho phép lấy logs từ nhiều Pod. Thứ tự các dòng giữa các Pod **không được bảo đảm** là thứ tự index hoặc thời gian hoàn thành, vì các luồng chạy song song.
+`--prefix` identifies the Pod/container for each log line; `--max-log-requests` permits fetching logs from multiple Pods. Line ordering across Pods is **not guaranteed** to match index order or completion time because streams run concurrently.
 
-Kỳ vọng nhìn thấy sáu nhóm index, mỗi nhóm có bốn record đúng từ bảng ở mục 4.2. Kiểm tra trạng thái Job:
+Expect to see six index groups, each containing four records matching the table in Section 4.2. Check Job status:
 
 ```bash
 kubectl --context=kind-lab-k8s -n job-index-lab \
@@ -528,13 +528,13 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
   -o jsonpath='{.spec.completions}{"\n"}{.spec.parallelism}{"\n"}{.status.succeeded}{"\n"}{.status.completedIndexes}{"\n"}'
 ```
 
-Trong điều kiện không lỗi, `succeeded` thường đạt 6 và `completedIndexes` biểu diễn tập `0..5` dưới dạng chuỗi rút gọn, ví dụ `0-5`. Cách mã hóa tập index là chi tiết status; không viết parser giả định phải có sáu phần tử tách bằng dấu phẩy.
+Under error-free conditions, `succeeded` typically reaches 6 and `completedIndexes` represents `0..5` in compact notation, such as `0-5`. How the index set is encoded is a status implementation detail; do not write parsers assuming six comma-separated elements.
 
-Nếu muốn xem mỗi Pod riêng, liệt kê tên Pod bằng `get pods` rồi dùng `kubectl logs pod/POD_NAME -c worker`. Không dùng `kubectl logs job/indexed-demo` rồi nghĩ đó là log **toàn bộ** sáu Pod; lệnh theo Job có thể chọn một Pod phù hợp.
+To inspect each Pod individually, list Pod names with `get pods` and run `kubectl logs pod/POD_NAME -c worker`. Do not run `kubectl logs job/indexed-demo` thinking it dumps logs from **all** six Pods; the Job-targeted command picks one matching Pod.
 
-### 8.4. Thay parallelism khi Job đang chạy
+### 8.4. Changing Parallelism While the Job Is Running
 
-Thời lượng `sleep 12` giúp có một khoảng quan sát. Nếu Job **chưa Complete** và có đủ capacity, bạn có thể thử thay **parallelism** từ 2 lên 3:
+The `sleep 12` gives an observation window. If the Job is **not yet Complete** and capacity allows, you can try raising **parallelism** from 2 to 3:
 
 ```bash
 kubectl --context=kind-lab-k8s -n job-index-lab \
@@ -543,56 +543,56 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
   get job indexed-demo -o yaml
 ```
 
-Lệnh có thể làm tăng số Pod active gần thời điểm đó, nhưng không đảm bảo thấy đúng ba Pod nếu Job đã gần hoàn tất hoặc cluster thiếu tài nguyên. Đây là thao tác ghi trong **lab**, không dùng trên hệ thống đang chạy batch dữ liệu thật mà không có kế hoạch capacity.
+This may increase active Pods around that moment, though seeing three Pods is not guaranteed if the Job is nearly done or the cluster lacks capacity. This is a **lab write operation**—do not do this on live production data batches without capacity planning.
 
-Không tự sửa `completionMode` của Job đang chạy; đây là cách xác định ngữ nghĩa công việc, không phải nút chuyển đổi an toàn giữa NonIndexed và Indexed.
+Do not attempt to mutate `completionMode` on a running Job; it defines the job's execution semantics, not a safe toggle between NonIndexed and Indexed.
 
-### 8.5. Kiểm tra coverage và các kết quả thiếu
+### 8.5. Verifying Coverage and Missing Results
 
-Đánh dấu hoàn thành ở cấp nghiệp vụ nên bao gồm:
+Business-level completion verification should include:
 
-1. Tập index mong đợi: `{0,1,2,3,4,5}` cho `completions=6`.
-2. Mỗi index có kết quả **đã commit** cho tập record của nó.
-3. Không có record bị xử lý/ghi trùng ngoài thiết kế idempotent.
-4. Không còn index đang chờ retry hoặc bị thất bại cuối cùng.
-5. Tổng record hợp lệ là 24 và nội dung dữ liệu khớp kiểm tra checksum/giới hạn nghiệp vụ.
+1. Expected index set: `{0,1,2,3,4,5}` for `completions=6`.
+2. Each index has **committed** results for its record set.
+3. No records were processed/written in duplicate outside the idempotent design.
+4. No indexes are still pending retry or permanently failed.
+5. Total valid records equal 24 and contents pass checksum/business boundary checks.
 
-Kubernetes chỉ biết Pod đã `Succeeded` theo exit code và trạng thái controller. Nếu script ghi sai dữ liệu rồi vẫn `exit 0`, Job **có thể báo Complete**. Luôn xác thực kết quả thực tế bên ngoài Kubernetes.
+Kubernetes only knows that Pods `Succeeded` based on exit codes and controller state. If a script writes corrupted data and still exits `0`, the Job **can still report Complete**. Always verify actual results outside Kubernetes.
 
-## 9. CronJob: lập lịch Indexed Job mà không nhầm với parallelism
+## 9. CronJob: Scheduling Indexed Jobs Without Confusing Concurrency with Parallelism
 
-Một **CronJob** lưu lịch và `jobTemplate`; tới thời điểm phù hợp, CronJob controller tạo một **Job mới**. Mỗi lần chạy là một Job riêng với tập index riêng.
+A **CronJob** stores a schedule and a `jobTemplate`; at scheduled times, the CronJob controller creates a **new Job**. Each run is an independent Job with its own set of indexes.
 
 ```mermaid
 flowchart LR
-    CR["CronJob: schedule, concurrencyPolicy, jobTemplate"] -->|"Đến lịch"| J1["Job lần chạy A"]
-    CR -->|"Đến lịch sau"| J2["Job lần chạy B"]
-    J1 --> I1["Index 0..N-1 của A"]
-    J2 --> I2["Index 0..N-1 của B"]
-    I1 --> O["Kết quả được phân biệt bởi run-id"]
+    CR["CronJob: schedule, concurrencyPolicy, jobTemplate"] -->|"Schedule due"| J1["Job run A"]
+    CR -->|"Next schedule"| J2["Job run B"]
+    J1 --> I1["Indexes 0..N-1 of A"]
+    J2 --> I2["Indexes 0..N-1 of B"]
+    I1 --> O["Outputs distinguished by run-id"]
     I2 --> O
 ```
 
-**Hai tầng song song hoàn toàn khác nhau:**
+**Two completely distinct concurrency layers:**
 
-- `CronJob.spec.concurrencyPolicy` điều khiển **các Job cùng CronJob có được chạy chồng lịch** hay không.
-- `CronJob.spec.jobTemplate.spec.parallelism` điều khiển **số Pod hoạt động đồng thời trong từng Job**.
+- `CronJob.spec.concurrencyPolicy` controls whether **Jobs from the same CronJob can overlap across schedules**.
+- `CronJob.spec.jobTemplate.spec.parallelism` controls **how many Pods run concurrently inside each individual Job**.
 
-`concurrencyPolicy: Forbid` **không** tự đặt `parallelism: 1`; một Job vẫn có thể tạo nhiều Pod song song. Nó chỉ ngăn CronJob tạo phiên Job lịch tiếp theo trong khi Job cũ của **chính CronJob đó** vẫn đang hoạt động.
+`concurrencyPolicy: Forbid` does **not** set `parallelism: 1`; a single Job can still run multiple Pods in parallel. It only prevents the CronJob from creating the next scheduled Job while an earlier Job from **that same CronJob** is still active.
 
-### 9.1. Các lựa chọn concurrencyPolicy
+### 9.1. `concurrencyPolicy` Options
 
-| Chính sách | Hành vi đối với các Job do cùng CronJob tạo | Lưu ý |
+| Policy | Behavior for Jobs Created by the Same CronJob | Notes |
 | --- | --- | --- |
-| `Allow` (mặc định) | Có thể có nhiều Job chồng thời gian | Hai lần lịch có thể cùng xử lý một vùng dữ liệu nếu run-id không tách |
-| `Forbid` | Bỏ qua lịch tới khi Job trước còn đang hoạt động | Không phải “xếp hàng chạy bù” vô điều kiện; cần biết missed schedules/deadline |
-| `Replace` | Thay Job đang chạy bằng Job mới khi đến lịch | Có thể chấm dứt batch chưa xong; bắt buộc có checkpoint/idempotency |
+| `Allow` (default) | Multiple Jobs may overlap in time | Two schedules could process the same data region if `run-id` is not separated |
+| `Forbid` | Skips the next schedule while the previous Job is still active | Not an unconditional "catch-up queue"; watch missed schedules/deadlines |
+| `Replace` | Replaces the currently running Job with a new Job at schedule time | May terminate an unfinished batch; requires checkpoints/idempotency |
 
-Các chính sách này chỉ áp dụng trong phạm vi Job do **một CronJob** quản lý, không ngăn Job thủ công hoặc CronJob khác chạy trên cùng dữ liệu. Đó là lý do idempotency key và coordination tại hệ dữ liệu vẫn cần thiết.
+These policies only apply within the scope of Jobs managed by **one CronJob**; they do not block manual Jobs or other CronJobs from operating on the same data. That is why idempotency keys and coordination at the data layer remain essential.
 
-### 9.2. Ví dụ CronJob tạo Indexed Job
+### 9.2. Example CronJob Creating an Indexed Job
 
-Để tránh tạo batch tự động ngoài ý muốn trong lúc học, cấu hình mặc định **suspended**. Lưu `indexed-cronjob-demo.yaml`:
+To avoid unintended automatic batch runs while learning, the configuration defaults to **suspended**. Save `indexed-cronjob-demo.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -636,7 +636,7 @@ spec:
                   memory: "64Mi"
 ```
 
-`timeZone` yêu cầu Kubernetes hỗ trợ trường này; trên cluster cũ không hỗ trợ, hãy kiểm tra version và tài liệu API trước khi dùng. `suspend: true` khiến CronJob không tự tạo Job theo lịch. Nó **không** có nghĩa một Job đã tồn tại sẽ bị dừng.
+`timeZone` requires Kubernetes support for this field; on older clusters that do not support it, check the version and API docs before use. `suspend: true` prevents the CronJob from creating Jobs automatically on schedule. It does **not** mean an already-existing Job will be stopped.
 
 ```bash
 kubectl --context=kind-lab-k8s apply --dry-run=server -f indexed-cronjob-demo.yaml
@@ -644,7 +644,7 @@ kubectl --context=kind-lab-k8s apply -f indexed-cronjob-demo.yaml
 kubectl --context=kind-lab-k8s -n job-index-lab get cronjob indexed-schedule
 ```
 
-Thực hành an toàn hơn việc chờ lịch thật: **tạo một Job thủ công từ jobTemplate** dù CronJob đang suspend:
+Safer than waiting for a real clock tick: **create a manual Job from `jobTemplate`** even while the CronJob is suspended:
 
 ```bash
 kubectl --context=kind-lab-k8s -n job-index-lab \
@@ -655,28 +655,28 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
   get cronjob,jobs,pods
 ```
 
-Job `manual-from-schedule` có `completions=3` và `parallelism=2` như template. Nó **không phải một lần lịch tự động** và không nằm dưới quy tắc `concurrencyPolicy` của CronJob theo cách Job do CronJob controller tạo. Không chạy lại lệnh `create job` với cùng tên khi Job vẫn tồn tại.
+Job `manual-from-schedule` gets `completions=3` and `parallelism=2` from the template. It is **not a scheduled automatic run** and is not governed by the CronJob's `concurrencyPolicy` the way CronJob-created Jobs are. Do not rerun `create job` with the same name while that Job still exists.
 
-### 9.3. Lịch chạy không bảo đảm exactly-once
+### 9.3. Schedules Do Not Guarantee Exactly-Once
 
-CronJob controller có thể tạo trễ hoặc bỏ lỡ một thời điểm chạy, và trong một số tình huống có thể tạo nhiều Job cho một thời điểm lịch. Do đó tác vụ phải **idempotent** và phân biệt run-id/lịch xử lý.
+The CronJob controller can create Jobs late or miss a schedule, and in certain circumstances may create multiple Jobs for a single scheduled time. Therefore, tasks must be **idempotent** and distinguish each `run-id`/processing window.
 
-Đối với báo cáo theo ngày, đừng chỉ dùng “ngày hiện tại lúc Pod khởi động” làm khóa dữ liệu nếu Job có thể chạy bù sau midnight. Hãy truyền **khoảng dữ liệu hoặc thời điểm lịch đã xác nhận** vào Job và log/commit theo khóa đó. Kiểm tra hành vi missed schedule, `startingDeadlineSeconds`, `suspend` và múi giờ cho từng phiên bản cluster.
+For daily reports, do not rely solely on "current date when the Pod starts" as the data key if a Job might run late past midnight. Pass the **confirmed data window or scheduled timestamp** into the Job and log/commit under that key. Check missed-schedule behavior, `startingDeadlineSeconds`, `suspend`, and timezone support for each cluster version.
 
-Một cách thiết kế:
+A design pattern:
 
 ```text
-batch-key = business-date / window-id cố định
+batch-key = fixed business-date / window-id
 shard-key = batch-key + completion-index
 record-key = batch-key + record-id
 
-Mỗi kết quả chỉ được commit khi shard-key và record-key chưa có
-hoặc phiên bản kết quả cho phép cập nhật có điều kiện.
+Each result is committed only when shard-key and record-key do not yet exist,
+or when the result version permits a conditional update.
 ```
 
-## 10. Các trường hợp lỗi và cách chẩn đoán
+## 10. Failure Scenarios and Diagnosis
 
-Bắt đầu bằng các lệnh chỉ đọc:
+Start with read-only commands:
 
 ```bash
 kubectl --context=kind-lab-k8s -n job-index-lab get jobs -o wide
@@ -687,77 +687,77 @@ kubectl --context=kind-lab-k8s -n job-index-lab get events \
 kubectl --context=kind-lab-k8s -n job-index-lab get cronjobs
 ```
 
-| Triệu chứng | Khả năng | Cách xác minh và xử lý |
+| Symptom | Likely Cause | How to Verify and Handle |
 | --- | --- | --- |
-| Job không đạt `Complete` | Có index chưa hoàn thành, Pod lỗi, đang đợi retry | `describe job`, `status.completedIndexes`, Pod logs/Events |
-| Job báo `Failed` dù vài index đã xong | Hết `backoffLimit` hoặc có index thất bại theo policy | Xem conditions, `failedIndexes` nếu có và exit code từng Pod |
-| Pod `Pending` nhiều | Scheduler thiếu CPU/RAM, quota, taints hoặc volume | `describe pod`, node allocatable, ResourceQuota |
-| Pod `ImagePullBackOff` | Sai image, lỗi registry/credential | Events, imagePullSecrets, registry/network |
-| Pod liên tục `Error` / `CrashLoopBackOff` | Script lỗi, dependency thiếu, OOM hoặc retry theo Pod policy | `logs --previous` khi phù hợp, `lastState`, exit code |
-| `completions=6` nhưng có hơn sáu Pod từng xuất hiện | Pod thất bại/thay thế hoặc chạy trùng tạm thời | Phân loại theo index, Pod UID, status và events |
-| Hai Pod có cùng completion index | Controller tái tạo trong race/node failure | Kiểm tra commit/idempotency, đừng giả định exactly-once |
-| Một shard chạy lâu hơn tất cả | Dữ liệu lệch, I/O hoặc nút xử lý chậm | Log theo index, thời gian thực thi, phân phối dữ liệu |
-| Logs từ `job/name` chỉ có một Pod | Lệnh chọn một Pod thay vì tập tất cả | Dùng `logs -l ... --prefix --tail=-1` hoặc truy từng Pod |
-| `parallelism` tăng nhưng số Pod không tăng | Job gần Complete, quota/capacity thiếu, controller trễ | Job/Pod status, Events, node resource |
-| CronJob không tạo Job | `suspend: true`, lịch chưa tới, deadline, timeZone, controller lỗi | `describe cronjob`, schedule và Events |
-| CronJob tạo các Job chồng nhau | `concurrencyPolicy: Allow` hoặc Job tạo ngoài CronJob | Kiểm tra ownerReferences, lịch, business run-id |
-| Job bị xóa trước khi lấy log | TTL cleanup hoặc CronJob history retention | Lưu log/metrics bên ngoài; cấu hình retention phù hợp |
-| Job `Complete` nhưng dữ liệu thiếu | Script exit 0 khi còn lỗi; mapping shard/commit sai | Kiểm tra dữ liệu, checksum và idempotency key, không chỉ Job status |
+| Job does not reach `Complete` | Incomplete indexes, failing Pods, waiting for retry | `describe job`, `status.completedIndexes`, Pod logs/Events |
+| Job reports `Failed` even though some indexes succeeded | `backoffLimit` exhausted or index failed by policy | Check conditions, `failedIndexes` if available, and each Pod's exit code |
+| Many `Pending` Pods | Scheduler lacks CPU/RAM, quota, taints, or volumes | `describe pod`, node allocatable, ResourceQuota |
+| Pod `ImagePullBackOff` | Wrong image, registry/credential error | Events, imagePullSecrets, registry/network |
+| Pod repeatedly `Error` / `CrashLoopBackOff` | Script error, missing dependency, OOM, or Pod retry policy | `logs --previous` where applicable, `lastState`, exit code |
+| `completions=6` but more than six Pods appeared | Pod failures/replacements or transient duplicate runs | Group by index, Pod UID, status, and Events |
+| Two Pods share the same completion index | Controller recreation during race/node failure | Check commits/idempotency; do not assume exactly-once |
+| One shard runs much longer than all others | Data skew, I/O, or slow processing node | Logs per index, execution duration, data distribution |
+| Logs from `job/name` show only one Pod | Command selects a single Pod rather than all | Use `logs -l ... --prefix --tail=-1` or query each Pod |
+| `parallelism` raised but Pod count does not grow | Job nearly Complete, quota/capacity shortfall, controller lag | Job/Pod status, Events, node resources |
+| CronJob creates no Jobs | `suspend: true`, schedule not due, deadline, timeZone, controller issue | `describe cronjob`, schedule, and Events |
+| CronJob creates overlapping Jobs | `concurrencyPolicy: Allow` or Jobs created outside CronJob | Check ownerReferences, schedule, business `run-id` |
+| Job deleted before logs were read | TTL cleanup or CronJob history retention | Store logs/metrics externally; configure appropriate retention |
+| Job `Complete` but data is missing | Script exited 0 despite errors; wrong shard/commit mapping | Check data, checksums, and idempotency keys, not just Job status |
 
-### 10.1. Quy trình điều tra nhanh
+### 10.1. Quick Investigation Workflow
 
-1. **Đúng đích?** Xác minh context, namespace, tên Job/CronJob và quyền RBAC.
-2. **Job có được tạo không?** Với CronJob, đọc schedule, `suspend`, `startingDeadlineSeconds` và lịch sử.
-3. **Pod có được tạo và schedule không?** Xem Events, quotas, requests/limits, node.
-4. **Mỗi index đang ở đâu?** Đối chiếu `completedIndexes`, `failedIndexes` (nếu có), Pod index và logs.
-5. **Vì sao chưa hoàn thành?** Xem exit code, `backoffLimit`, timeout, lỗi storage/DB/network.
-6. **Đầu ra có chính xác không?** So sánh tập record, checksum/transaction count, retry trùng.
-7. **Sửa ở nguồn khai báo:** Thay manifest/pipeline/logic worker, không chỉ xóa Pod hoặc chạy lại toàn bộ Job một cách mù quáng.
+1. **Right target?** Verify context, namespace, Job/CronJob name, and RBAC permissions.
+2. **Was the Job created?** For CronJobs, inspect schedule, `suspend`, `startingDeadlineSeconds`, and history.
+3. **Were Pods created and scheduled?** Check Events, quotas, requests/limits, and nodes.
+4. **Where is each index?** Inspect `completedIndexes`, `failedIndexes` (if present), Pod indexes, and logs.
+5. **Why hasn't it finished?** Check exit codes, `backoffLimit`, timeouts, storage/DB/network errors.
+6. **Is the output accurate?** Check record counts, checksums/transaction counts, duplicate retries.
+7. **Fix at the declarative source:** Update manifests/pipeline/worker logic rather than merely deleting Pods or blindly rerunning the entire Job.
 
-Khi cần chạy lại một batch có tác dụng thực sự, phải xác định **shard nào đã commit**, có thể tái xử lý shard nào và khóa idempotency nào đang áp dụng. Job mới không tự biết thành quả của Job trước nếu hệ thống không lưu lại.
+When rerunning a batch that produces real effects, determine **which shards already committed**, which shards can be reprocessed, and which idempotency keys apply. A new Job does not automatically know what an earlier Job accomplished unless the system persisted that state.
 
-## 11. Vận hành production: capacity, bảo mật và vòng đời dữ liệu
+## 11. Production Operations: Capacity, Security, and Data Lifecycle
 
-### 11.1. Chọn parallelism dựa trên bottleneck
+### 11.1. Choosing Parallelism Based on Bottlenecks
 
-`parallelism` nên dựa trên tải và khả năng của **hệ thống đích**, không chỉ số CPU node. Ví dụ mỗi worker mở năm kết nối DB, `parallelism=20` có thể mở khoảng 100 kết nối song song, chưa kể các ứng dụng khác. Nếu DB chỉ chịu nổi 40 kết nối cho batch, tăng parallelism có thể **làm chậm** tổng thời gian thay vì nhanh hơn.
+`parallelism` should reflect the load and capacity of **downstream systems**, not just node CPU. For example, if each worker opens five DB connections, `parallelism=20` can open roughly 100 concurrent connections, on top of other apps. If the DB only supports 40 batch connections, raising `parallelism` may **slow down** total runtime instead of speeding it up.
 
-Cần theo dõi:
+Monitor:
 
-- CPU/RAM requests và limits của mỗi worker.
-- Scheduler Pending, node autoscaling, quota và số Pod active.
-- IOPS, throughput storage, network egress và tần suất retry.
-- DB connection pool, lock contention, rate limit của API bên ngoài.
-- Độ lệch thời gian giữa các shard và tổng completion latency.
-- Số index thất bại, số attempt/index và tỷ lệ record trùng khi chạy lại.
+- CPU/RAM requests and limits of each worker.
+- Scheduler Pending states, node autoscaling, quota, and active Pods.
+- IOPS, storage throughput, network egress, and retry frequency.
+- DB connection pools, lock contention, and external API rate limits.
+- Runtime skew across shards and overall completion latency.
+- Failed index counts, attempts per index, and duplicate rate on reruns.
 
-### 11.2. Quyền RBAC và Secret
+### 11.2. RBAC and Secrets
 
-Đội chạy Job thường cần `create/get/list/watch` đối với Job/Pod trong namespace phù hợp, không phải toàn quyền cluster-admin. Worker chỉ cần truy cập Kubernetes API nếu công việc thực sự yêu cầu. Khi cần Secret hoặc object storage credentials:
+Teams running Jobs typically need `create/get/list/watch` on Jobs/Pods in the relevant namespace, not full cluster-admin. Workers need Kubernetes API access only if the task actually requires it. When Secrets or object storage credentials are needed:
 
-- Ưu tiên Workload Identity hoặc ServiceAccount có quyền tối thiểu; không nhúng token trực tiếp trong YAML/command/log.
-- Chỉ mount hoặc cung cấp credential đúng mục đích; kiểm tra RBAC lẫn quyền của dịch vụ ngoài cluster.
-- Đặt `securityContext`, resource constraints và network policy theo yêu cầu bảo mật.
-- Cẩn thận với log dữ liệu nhạy cảm; các shard có thể in input hoặc kết quả chứa thông tin cá nhân.
-- Chọn TTL và log retention hợp lý với quy định audit; dọn Job không đồng nghĩa xóa hết dữ liệu bên ngoài.
+- Prefer Workload Identity or a least-privilege ServiceAccount; never embed tokens directly in YAML/commands/logs.
+- Mount or supply credentials strictly for their intended purpose; audit both RBAC and external service permissions.
+- Set `securityContext`, resource constraints, and network policies per security requirements.
+- Beware logging sensitive data; shards might log inputs or outputs containing PII.
+- Choose TTL and log retention compatible with audit regulations; cleaning up a Job does not erase external data.
 
-### 11.3. Tách kết thúc của Pod và tính đúng đắn của batch
+### 11.3. Separating Pod Termination from Batch Correctness
 
-Một Job `Complete` chỉ chứng minh controller quan sát được kết quả thành công theo cơ chế Job. Với dữ liệu quan trọng, cần một bước **reconciliation nghiệp vụ** sau Job:
+A `Complete` Job only proves the controller observed successful Pod results under Job mechanics. For critical data, add a **business reconciliation** step after the Job:
 
 ```text
-1. Xác nhận Job Complete và tập index mong đợi.
-2. Đọc manifest kết quả đã commit cho từng index.
-3. Xác minh số record, checksum và số lỗi nghiệp vụ.
-4. Công bố bản kết quả hoàn chỉnh bằng thao tác atomic/transaction.
-5. Ghi run-id, phiên bản input, trạng thái, thời gian và người phụ trách.
+1. Confirm Job Complete and expected index set.
+2. Read the committed result manifest for each index.
+3. Verify record counts, checksums, and business error counts.
+4. Publish the complete result set via an atomic/transactional operation.
+5. Record run-id, input version, status, timestamp, and owner.
 ```
 
-Nếu bước 3 thất bại, báo **batch nghiệp vụ thất bại** dù Job đã `Complete`. Ngược lại, Pod lỗi sau khi đã commit cũng không cho phép chạy lại mà không kiểm tra idempotency.
+If step 3 fails, raise a **business batch failure** even though the Job reported `Complete`. Conversely, a Pod failing after committing must not be rerun without idempotency checks.
 
-### 11.4. Dọn dẹp lab an toàn
+### 11.4. Safe Lab Cleanup
 
-Chỉ khi đã xác nhận `job-index-lab` thuộc riêng bài thực hành, không có Job đang phục vụ mục đích khác và không cần giữ log:
+Only once you confirm `job-index-lab` belongs solely to this lab, holds no Jobs serving other purposes, and needs no logs preserved:
 
 ```bash
 kubectl config current-context
@@ -766,50 +766,50 @@ kubectl --context=kind-lab-k8s -n job-index-lab \
 kubectl --context=kind-lab-k8s delete namespace job-index-lab
 ```
 
-Xóa namespace yêu cầu xóa **toàn bộ tài nguyên namespaced** bên trong. Nếu namespace được dùng chung, không xóa toàn namespace; chỉ xóa những Job/CronJob demo đã được xác minh quyền sở hữu. Kết quả được ghi ra database hoặc object storage bên ngoài cluster **không tự bị xóa** khi xóa Kubernetes Job.
+Deleting the namespace deletes **all namespaced resources** inside it. In a shared namespace, never delete the entire namespace; delete only the demo Jobs/CronJobs whose ownership you verified. Data written to external databases or object storage **is not deleted** when Kubernetes Jobs are deleted.
 
-## 12. Bài tập và tình huống đánh giá
+## 12. Exercises and Assessment Scenarios
 
-### Bài 1 — Dự đoán số Pod
+### Exercise 1 — Predicting Pod Counts
 
-Một Job `NonIndexed` có `completions=8`, `parallelism=3`. Nếu mỗi lần chạy 10 giây và không lỗi, hãy ước tính thời gian lý tưởng; giải thích tại sao số Pod từng được tạo có thể lớn hơn 8 trong thực tế.
+A `NonIndexed` Job has `completions=8`, `parallelism=3`. If each run takes 10 seconds with no failures, estimate the ideal runtime; explain why total Pods created in practice can exceed 8.
 
-### Bài 2 — Gán record cho index
+### Exercise 2 — Mapping Records to Indexes
 
-Một Indexed Job có `completions=4` và 20 record `0..19`. Nếu dùng `recordId % 4` để chia, hãy liệt kê record của mỗi index. Khi `parallelism` đổi từ 2 lên 4 mà `completions` không đổi, mapping dữ liệu có thay đổi không?
+An Indexed Job has `completions=4` and 20 records `0..19`. Using `recordId % 4` to split, list the records for each index. If `parallelism` changes from 2 to 4 while `completions` stays the same, does the data mapping change?
 
-### Bài 3 — Retry và đúng một lần
+### Exercise 3 — Retries and Single Execution
 
-Index 1 ghi xong bốn bản ghi vào database rồi Pod bị mất trước khi controller ghi `Succeeded`. Job tạo Pod thử lại index 1. Hãy đề xuất idempotency key, database constraint và cơ chế commit sao cho chạy lại không tạo dữ liệu trùng.
+Index 1 finishes writing four records to the database, then the Pod is lost before the controller records `Succeeded`. The Job creates a retry Pod for index 1. Propose an idempotency key, database constraint, and commit mechanism so rerunning does not create duplicate data.
 
-### Bài 4 — Khi một index lỗi liên tục
+### Exercise 4 — When One Index Fails Repeatedly
 
-Job có `completions=6`, `parallelism=3`, index 4 thất bại vì input không hợp lệ, các index khác đều thành công. So sánh tác động của `backoffLimit` ở cấp Job và `backoffLimitPerIndex`. Khi nào nên đánh dấu batch nghiệp vụ thất bại và khi nào có thể chạy bù chỉ shard 4?
+A Job has `completions=6`, `parallelism=3`; index 4 fails due to invalid input while all other indexes succeed. Compare the effects of Job-level `backoffLimit` versus `backoffLimitPerIndex`. When should the business batch be marked failed, and when can only shard 4 be backfilled?
 
-### Bài 5 — Hai tầng concurrency
+### Exercise 5 — Two Concurrency Layers
 
-CronJob chạy mỗi 5 phút, mỗi Job mất 8 phút, mỗi Job có `parallelism=4`. So sánh `Allow`, `Forbid` và `Replace`; giải thích tại sao `Forbid` không có nghĩa “chỉ một Pod đang chạy” và tại sao Job chạy từ `kubectl create job --from=cronjob/...` không phải lịch tạo tự động.
+A CronJob runs every 5 minutes, each Job takes 8 minutes, and each Job has `parallelism=4`. Compare `Allow`, `Forbid`, and `Replace`; explain why `Forbid` does not mean "only one Pod running" and why a Job started via `kubectl create job --from=cronjob/...` is not an automatic scheduled run.
 
-### Bài 6 — Phân tích Job báo Complete nhưng kết quả không đúng
+### Exercise 6 — Analyzing a Job That Reports Complete with Wrong Results
 
-Sau lab Indexed, Job `Complete` với đủ `completedIndexes` nhưng object storage chỉ có 20/24 record. Đề xuất các nguyên nhân: script exit 0 dù ghi lỗi, dữ liệu input thay đổi, partition mapping sai, ghi không atomic hoặc kết quả bị ghi đè. Những phép kiểm tra nào nên chạy trước khi công bố kết quả?
+After the Indexed lab, the Job reports `Complete` with all `completedIndexes`, yet object storage only contains 20/24 records. Propose causes: script exited 0 on write failure, input data changed, wrong partition mapping, non-atomic write, or overwritten output. What checks should run before publishing results?
 
-### Bài 7 — Thiết kế production batch
+### Exercise 7 — Production Batch Design
 
-Thiết kế một Indexed Job để xử lý 1.200 tệp với 24 shard. Giả sử mỗi worker request `250m CPU`, `256Mi RAM` và mở hai kết nối DB. Tính nhu cầu resources và số kết nối ở mức `parallelism=6` và `parallelism=12`. Chọn giá trị dựa trên capacity của cluster và DB, đồng thời nêu kế hoạch retry/monitoring/TTL.
+Design an Indexed Job to process 1,200 files across 24 shards. Suppose each worker requests `250m CPU`, `256Mi RAM` and opens two DB connections. Compute resource demand and connection counts at `parallelism=6` and `parallelism=12`. Choose a value based on cluster and DB capacity, and outline a retry/monitoring/TTL plan.
 
-## 13. Ghi nhớ trọng tâm
+## 13. Key Takeaways
 
-- **`completions` là mục tiêu hoàn thành; `parallelism` là mức đồng thời mong muốn.** Không suy số Pod Ready hay tốc độ thực từ hai số này.
-- **NonIndexed** đếm các lần thành công có thể thay thế; **Indexed** yêu cầu hoàn thành các chỉ số xác định từ `0` tới `completions-1`.
-- **`JOB_COMPLETION_INDEX`** giúp script chọn phần dữ liệu, nhưng **không bảo đảm chỉ một Pod/attempt từng chạy index đó**.
-- **Idempotency là bắt buộc khi có side effect.** Kết hợp run-id, index, record-id, giao dịch/unique constraint và commit có thể kiểm chứng.
-- **Retry được điều khiển ở nhiều cấp:** `restartPolicy` của Pod, `backoffLimit` của Job, và `backoffLimitPerIndex` khi cluster hỗ trợ.
-- **CronJob lập lịch Job**; `concurrencyPolicy` áp dụng cho các Job cùng CronJob, khác với `parallelism` của Pod bên trong từng Job.
-- **Job Complete không tự bảo đảm dữ liệu đúng.** Phải kiểm tra độ bao phủ index, đầu ra và điều kiện nghiệp vụ.
-- **Vận hành an toàn** cần quota, resource requests, RBAC/Secret, metrics, TTL/log retention và quy trình chạy lại có kiểm soát.
+- **`completions` is the completion target; `parallelism` is the desired concurrency.** Do not infer Ready Pod count or real-world throughput directly from these two numbers alone.
+- **NonIndexed** counts interchangeable successes; **Indexed** requires completing specific indexes from `0` to `completions-1`.
+- **`JOB_COMPLETION_INDEX`** helps scripts select their data slice, but **does not guarantee only one Pod/attempt ever ran that index**.
+- **Idempotency is mandatory whenever side effects exist.** Combine `run-id`, index, `record-id`, transactions/unique constraints, and verifiable commits.
+- **Retries are controlled at multiple layers:** Pod `restartPolicy`, Job `backoffLimit`, and `backoffLimitPerIndex` when supported by the cluster.
+- **CronJob schedules Jobs**; `concurrencyPolicy` applies across Jobs of the same CronJob, distinct from Pod `parallelism` inside each Job.
+- **Job Complete does not automatically guarantee correct data.** Always verify index coverage, outputs, and business conditions.
+- **Safe operations** require quotas, resource requests, RBAC/Secrets, metrics, TTL/log retention, and controlled rerun procedures.
 
-### Tài liệu tham khảo
+### References
 
 - [Kubernetes — Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/)
 - [Kubernetes — Indexed Job for Parallel Processing](https://kubernetes.io/docs/tasks/job/indexed-parallel-processing-static/)

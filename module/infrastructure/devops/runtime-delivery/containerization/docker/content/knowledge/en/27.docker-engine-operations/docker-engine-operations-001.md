@@ -1,69 +1,69 @@
-# Quản lý dịch vụ daemon và đọc nhật ký phía máy chủ
+# Managing the Daemon Service and Reading Host-Side Logs
 
-Một ứng dụng đang phục vụ bình thường thì lệnh `docker ps` bất ngờ trả lỗi `Cannot connect to the Docker daemon`. Người vận hành mở `docker logs api` để tìm nguyên nhân nhưng lệnh cũng thất bại vì client không kết nối được Engine. Ở trường hợp khác, `docker ps` vẫn hoạt động, nhưng `docker run` báo lỗi tạo container, và nhật ký của tiến trình ứng dụng không hề có thông tin về lỗi của `containerd` hoặc runtime OCI.
+An application is serving traffic normally when `docker ps` suddenly returns `Cannot connect to the Docker daemon`. The operator opens `docker logs api` to find the cause, but that command also fails because the client cannot reach the Engine. In another case, `docker ps` still works, but `docker run` reports an error creating the container, and the application process logs contain no information about the `containerd` or OCI runtime error.
 
-Các tình huống đó cho thấy cần phân biệt **Docker CLI**, **Docker daemon (`dockerd`)**, **dịch vụ quản lý daemon trên host**, **container runtime**, **nhật ký phía máy chủ** và **nhật ký ứng dụng**. Khi một tầng bị lỗi, công cụ quan sát ở tầng khác có thể không hoạt động hoặc không chứa bằng chứng cần tìm.
+Those scenarios show why it is necessary to distinguish between the **Docker CLI**, the **Docker daemon (`dockerd`)**, the **host daemon management service**, the **container runtime**, **host-side logs**, and **application logs**. When one layer fails, observability tools at another layer may not work or may not contain the evidence you are looking for.
 
-Bài học thuộc chương **Vận hành Docker Engine** của module Docker, tập trung vào việc kiểm tra trạng thái dịch vụ daemon, hiểu cách systemd và socket activation quản lý Engine, đọc nhật ký `journalctl`/runtime đúng phạm vi, chẩn đoán nguyên nhân startup failure, quản lý thay đổi an toàn và giữ tính sẵn sàng, bảo mật, dữ liệu của hệ thống container hóa.
+This lesson belongs to the **Docker Engine Operations** chapter of the Docker module, focusing on checking the daemon service status, understanding how systemd and socket activation manage the Engine, reading `journalctl`/runtime logs within the right scope, diagnosing startup failures, managing changes safely, and maintaining the availability, security, and data integrity of a containerized system.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vai trò **Docker CLI**, **`dockerd`**, **`containerd`**, **`runc`**, **systemd unit** và **Docker socket**.
-2. Dùng các lệnh **đọc-only** để kiểm tra daemon đang hoạt động, service được enable hay không, đang kết nối đúng host/context và có socket activation không.
-3. Giải thích khác nhau giữa `systemctl start/stop/restart/reload`, `systemctl daemon-reload` và các tùy chọn enable/disable, cùng tác động tới containers.
-4. Đọc nhật ký host bằng `journalctl -u docker.service`, `journalctl -u containerd.service`, time filter, boot filter, severity, follow và định dạng thời gian.
-5. Phân biệt **daemon logs**, **container logs**, **Docker events** và **kernel/host logs**; chọn đúng nguồn bằng chứng theo triệu chứng.
-6. Điều tra daemon không khởi động, lỗi `daemon.json`, xung đột command-line flags, socket/permissions, storage, network và resource pressure.
-7. Hiểu khác biệt khi Docker chạy **rootless**, dùng **Docker Desktop**, một Docker daemon từ xa hoặc hệ thống không sử dụng systemd.
-8. Thực hành một lab chỉ tạo **một container demo ngắn hạn**, quan sát ứng dụng, events và daemon journal mà **không restart Docker Engine thật**.
-9. Thiết kế quy trình bảo trì/khôi phục có backup, maintenance window, log evidence và kiểm chứng sau thay đổi.
+1. Distinguish the roles of **Docker CLI**, **`dockerd`**, **`containerd`**, **`runc`**, the **systemd unit**, and the **Docker socket**.
+2. Use **read-only** commands to verify whether the daemon is running, whether the service is enabled, whether you are connected to the right host/context, and whether socket activation is active.
+3. Explain the differences between `systemctl start/stop/restart/reload`, `systemctl daemon-reload`, and enable/disable options, along with their impact on containers.
+4. Read host logs using `journalctl -u docker.service`, `journalctl -u containerd.service`, time filters, boot filters, severity, follow mode, and timestamp formats.
+5. Distinguish **daemon logs**, **container logs**, **Docker events**, and **kernel/host logs**; select the right source of evidence based on symptoms.
+6. Investigate a daemon that fails to start, `daemon.json` errors, command-line flag conflicts, socket/permission issues, storage, network, and resource pressure.
+7. Understand the differences when Docker runs **rootless**, uses **Docker Desktop**, runs on a remote Docker daemon, or runs on a system without systemd.
+8. Practice a lab that creates only **a single short-lived demo container**, observing the application, events, and daemon journal **without restarting a real Docker Engine**.
+9. Design a maintenance/recovery procedure with backups, a maintenance window, log evidence, and post-change verification.
 
-## 1. Docker Engine là dịch vụ máy chủ, Docker CLI chỉ là client
+## 1. Docker Engine Is a Host Service; Docker CLI Is Only a Client
 
-Khi bạn gõ:
+When you type:
 
 ```bash
 docker ps
 ```
 
-CLI gửi yêu cầu Docker Engine API đến **daemon endpoint** được chọn. CLI không tự đọc kernel namespaces hay tự liệt kê container bằng cách xem file ở host.
+The CLI sends a Docker Engine API request to the selected **daemon endpoint**. The CLI does not read kernel namespaces directly or list containers by inspecting files on the host.
 
-Trên một Linux host điển hình:
+On a typical Linux host:
 
 ```mermaid
 flowchart TD
-    A["docker CLI / docker compose"] -->|"Engine API qua Unix socket / TLS / SSH"| B["dockerd"]
-    M["systemd: docker.service / docker.socket"] -->|"Quản lý process/socket"| B
+    A["docker CLI / docker compose"] -->|"Engine API via Unix socket / TLS / SSH"| B["dockerd"]
+    M["systemd: docker.service / docker.socket"] -->|"Manages process/socket"| B
     B --> C["containerd"]
     C --> D["OCI runtime: runc"]
     D --> E["Container processes"]
     B --> F["Networks, images, volumes, API"]
-    J["systemd-journald hoặc host logging backend"] -. "Ghi log" .-> M
-    J -. "Ghi log" .-> B
-    J -. "Ghi log" .-> C
-    E --> L["Container stdout/stderr qua logging driver"]
+    J["systemd-journald or host logging backend"] -. "Writes logs" .-> M
+    J -. "Writes logs" .-> B
+    J -. "Writes logs" .-> C
+    E --> L["Container stdout/stderr via logging driver"]
 ```
 
-Sơ đồ minh họa quan hệ vận hành; các tiến trình shim, plugins, network components và builder có thể được bố trí khác nhau theo phiên bản/cách cài Docker.
+The diagram illustrates operational relationships; shim processes, plugins, network components, and builders may be arranged differently depending on the Docker version and installation method.
 
-| Thành phần | Vai trò | Khi thành phần lỗi bạn thường thấy gì? |
+| Component | Role | What do you usually see when it fails? |
 | --- | --- | --- |
-| **Docker CLI** | Chuyển lệnh thành API request | Sai context, sai `DOCKER_HOST`, client version hoặc credential |
-| **`dockerd`** | Docker Engine API, quản lý images, containers, volumes, networks | `Cannot connect`, daemon error, thao tác Docker API thất bại |
-| **systemd `docker.service`** | Quản lý vòng đời tiến trình daemon trên Linux/systemd | Unit `failed`, `inactive`, restart loop, startup timeout |
-| **`docker.socket`** | Socket activation theo package/unit hỗ trợ | Daemon có thể được kích hoạt lại khi client kết nối |
-| **`containerd`** | Quản lý vòng đời container, image/runtime theo tích hợp Engine | Fail tạo/start task, shim hoặc runtime-related errors |
-| **`runc` / OCI runtime** | Tạo container process theo OCI spec | Lỗi namespace, mount, capabilities, permission, seccomp |
-| **Kernel/host** | Cgroup, namespace, filesystem, network, resources | OOM, permission, driver, disk/inode, module/kernel errors |
-| **Container process** | Ứng dụng thực thi trong container | Exit code, readiness/HTTP lỗi, stdout/stderr ứng dụng |
+| **Docker CLI** | Translates commands into API requests | Wrong context, wrong `DOCKER_HOST`, client version or credential issue |
+| **`dockerd`** | Docker Engine API, manages images, containers, volumes, networks | `Cannot connect`, daemon error, Docker API operations failing |
+| **systemd `docker.service`** | Manages the daemon process lifecycle on Linux/systemd | Unit `failed`, `inactive`, restart loop, startup timeout |
+| **`docker.socket`** | Socket activation depending on supporting package/unit | Daemon may be re-activated when a client connects |
+| **`containerd`** | Manages container lifecycle, image/runtime per Engine integration | Failures creating/starting tasks, shim or runtime-related errors |
+| **`runc` / OCI runtime** | Creates container processes according to OCI spec | Namespace, mount, capabilities, permission, seccomp errors |
+| **Kernel/host** | Cgroups, namespaces, filesystem, network, resources | OOM, permission, driver, disk/inode, module/kernel errors |
+| **Container process** | Application executing inside the container | Exit code, readiness/HTTP errors, application stdout/stderr |
 
-**Không đánh đồng `docker ps` thất bại với tất cả container đã dừng.** Có thể daemon/đường API đang lỗi trong khi một số process container vẫn chạy, tùy điều kiện và cấu hình Engine/runtime. Nhưng cũng **không giả định** các container vẫn chạy an toàn khi daemon bị gián đoạn; cần quan sát thực tế trên đúng host.
+**Do not equate `docker ps` failing with all containers having stopped.** The daemon or API path may be failing while some container processes are still running, depending on Engine/runtime conditions and configuration. However, also **do not assume** containers continue running safely when the daemon is disrupted; you must observe the actual state on the right host.
 
-## 2. Xác định đúng Docker daemon trước khi chẩn đoán
+## 2. Identify the Right Docker Daemon Before Diagnosing
 
-Trước khi thao tác systemd hoặc thay đổi config, phải trả lời: **Docker CLI đang điều khiển daemon nào?**
+Before touching systemd or changing configs, you must answer: **Which daemon is the Docker CLI controlling?**
 
 ```bash
 docker context show
@@ -72,36 +72,36 @@ docker version
 docker info --format 'daemon={{.Name}} os={{.OperatingSystem}} root={{.DockerRootDir}}'
 ```
 
-Trong kết quả `docker version`, phân biệt:
+In the `docker version` output, distinguish:
 
-- `Client`: phiên bản CLI trên máy đang chạy lệnh.
-- `Server`: phiên bản daemon được truy cập qua context/endpoint.
-- Nếu không liên lạc được daemon, phần `Server` có thể không hiện và CLI báo lỗi.
+- `Client`: the CLI version on the machine running the command.
+- `Server`: the daemon version accessed via the context/endpoint.
+- If the daemon cannot be reached, the `Server` section may not appear and the CLI reports an error.
 
-Các lệnh `docker context ...` có thể giúp xác định tên context mà **không cần** daemon đang hoạt động; `docker ps`/`docker info` lại đòi hỏi API hoạt động.
+`docker context ...` commands can help identify the context name **without** requiring a running daemon; `docker ps`/`docker info` require a working API.
 
-### Context và `DOCKER_HOST` có thể làm kết quả khác mong đợi
+### Context and `DOCKER_HOST` Can Produce Unexpected Results
 
-CLI Docker có thể được cấu hình qua context, biến môi trường, CLI flags hoặc công cụ wrapper. Khi người vận hành đứng trên host A nhưng context trỏ tới B, `docker ps` thể hiện trạng thái **B**, không phải A.
+The Docker CLI can be configured via contexts, environment variables, CLI flags, or wrapper tools. When an operator is on host A but the context points to B, `docker ps` shows the state of **B**, not A.
 
-Trước khi kết luận daemon A đã chết:
+Before concluding that daemon A is dead:
 
-1. Kiểm tra `docker context show` và endpoint được lựa chọn.
-2. Xem có `DOCKER_HOST`, `DOCKER_CONTEXT` hoặc CLI `--context`/`-H` ảnh hưởng đến lệnh không.
-3. Xác nhận bạn đang đọc nhật ký **trên chính daemon host** của endpoint đó.
-4. Nếu daemon ở xa, dùng phương thức quản trị host được cấp quyền để đọc service logs từ **máy đó**; `journalctl` trên laptop không tự lấy nhật ký của server.
+1. Check `docker context show` and the selected endpoint.
+2. See whether `DOCKER_HOST`, `DOCKER_CONTEXT`, or CLI `--context`/`-H` affects the command.
+3. Confirm you are reading logs **on the actual daemon host** for that endpoint.
+4. If the daemon is remote, use an authorized host administration method to read service logs from **that machine**; `journalctl` on your laptop does not automatically fetch logs from the server.
 
-**Cảnh báo:** Docker API endpoint, environment hoặc context metadata có thể chứa thông tin hệ thống hoặc tham chiếu credential. Không in/trích xuất nguyên cấu hình nhạy cảm vào ticket công khai.
+**Warning:** Docker API endpoints, environment settings, or context metadata may contain system information or credential references. Do not print or paste raw sensitive configurations into public tickets.
 
-## 3. Docker trên Linux systemd: hai unit quan trọng
+## 3. Docker on Linux systemd: Two Key Units
 
-Nhiều bản Linux dùng `systemd` quản lý Docker qua:
+Many Linux distributions use `systemd` to manage Docker via:
 
-- `docker.service`: unit quản lý `dockerd`.
-- `docker.socket`: unit socket activation, nếu được package cung cấp/kích hoạt.
-- `containerd.service`: unit containerd tách riêng ở các bản cài phổ biến.
+- `docker.service`: the unit managing `dockerd`.
+- `docker.socket`: the socket activation unit, if provided/enabled by the package.
+- `containerd.service`: a separate containerd unit in common installations.
 
-Kiểm tra **đọc-only**:
+**Read-only** checks:
 
 ```bash
 systemctl status docker.service --no-pager -l
@@ -113,83 +113,83 @@ systemctl is-enabled docker.service
 systemctl list-unit-files 'docker*'
 ```
 
-Một số unit có thể không tồn tại trên máy; không vì vậy kết luận mọi cài đặt Docker đều sai. Rootless, Desktop, cài binary thủ công và hệ thống không dùng systemd có cách vận hành khác.
+Some units may not exist on the machine; do not conclude from that alone that every Docker installation is broken. Rootless, Desktop, manual binary installations, and non-systemd systems operate differently.
 
-### Phân biệt ba trạng thái thường gặp
+### Distinguishing Three Common States
 
-| Trường | Ý nghĩa | Điều nó không chứng minh |
+| Field | Meaning | What it does NOT prove |
 | --- | --- | --- |
-| `active (running)` | systemd ghi nhận tiến trình service đang chạy | Docker API, container runtime và mọi ứng dụng đều khỏe |
-| `inactive (dead)` | Service hiện không chạy | Docker bị gỡ hoặc container data đã mất |
-| `failed` | Unit có lỗi start/run theo systemd | Nguyên nhân cụ thể; cần đọc journal |
-| `enabled` | Unit được cấu hình để tự start theo điều kiện ở boot | Unit đang running **ngay lúc này** |
-| `disabled` | Unit không được enable tự động theo cách đó | Không thể start thủ công hoặc do socket activation |
-| `active (listening)` cho socket | Socket unit đang nhận kết nối | `dockerd` đã chạy từ trước hoặc sẽ luôn start thành công |
+| `active (running)` | systemd records that the service process is running | That the Docker API, container runtime, and all applications are healthy |
+| `inactive (dead)` | The service is not currently running | That Docker was uninstalled or container data was lost |
+| `failed` | The unit encountered a start/run error according to systemd | The specific root cause; you must read the journal |
+| `enabled` | The unit is configured to auto-start under boot conditions | That the unit is running **right now** |
+| `disabled` | The unit is not auto-enabled that way | That it cannot be started manually or via socket activation |
+| `active (listening)` for socket | The socket unit is accepting connections | That `dockerd` was already running or will always start successfully |
 
-Lệnh `systemctl is-active` có thể trả non-zero khi service inactive; đây là kết quả kiểm tra trạng thái, không phải một “lỗi lệnh shell” cần bỏ qua khi làm automation.
+`systemctl is-active` can return non-zero when a service is inactive; this is a status check result, not a "shell command error" to ignore when automating.
 
-### Trạng thái systemd chỉ là một lớp bằng chứng
+### Systemd Status Is Only One Layer of Evidence
 
-Một quy trình xác minh cơ bản:
+A basic verification workflow:
 
 ```text
 systemctl active?
     |
     +-- No  --> journalctl -u docker.service / containerd.service
     |
-    +-- Yes --> docker version / docker info qua đúng context
+    +-- Yes --> docker version / docker info via the right context
                  |
-                 +-- API lỗi --> socket, permissions, endpoint, daemon logs
-                 +-- API OK  --> kiểm tra container lifecycle / network / storage
+                 +-- API error --> socket, permissions, endpoint, daemon logs
+                 +-- API OK    --> check container lifecycle / network / storage
 ```
 
-Không dùng riêng `systemctl status docker` để kết luận tất cả services đã sẵn sàng nhận traffic.
+Do not rely solely on `systemctl status docker` to conclude that all services are ready to receive traffic.
 
-## 4. Những thao tác systemd: start, stop, restart, reload và enable
+## 4. Systemd Operations: start, stop, restart, reload, and enable
 
-Các lệnh thay đổi dịch vụ cần quyền quản trị, kế hoạch bảo trì và **đúng host**. Bảng sau là tài liệu tham khảo, **không phải danh sách lệnh phải chạy trong lab**:
+Commands that alter services require administrative privileges, a maintenance plan, and the **right host**. The following table is a reference, **not a list of commands to run in the lab**:
 
-| Lệnh trên Linux systemd | Mục tiêu | Rủi ro/tác động |
+| Command on Linux systemd | Purpose | Risk/impact |
 | --- | --- | --- |
-| `sudo systemctl start docker.service` | Yêu cầu start Docker daemon unit | Có thể khởi động daemon và xử lý lại state đã lưu |
-| `sudo systemctl stop docker.service` | Dừng daemon service | Có thể ảnh hưởng quản lý/running containers; socket vẫn có thể kích hoạt lại |
-| `sudo systemctl restart docker.service` | Stop rồi start daemon service | Có nguy cơ downtime; không mặc định giữ container đang chạy |
-| `sudo systemctl reload docker.service` | Yêu cầu reload qua unit nếu hỗ trợ | Chỉ cập nhật những setting daemon reload được; không phải restart |
-| `sudo systemctl enable docker.service` | Thiết lập tự start theo unit dependencies/boot policy | Không nhất thiết start daemon ngay |
-| `sudo systemctl disable docker.service` | Bỏ enable qua service unit | Không nhất thiết stop daemon ngay; socket có thể vẫn active |
-| `sudo systemctl enable --now docker.service` | Enable và start ngay | Thay đổi boot policy và trạng thái runtime |
-| `sudo systemctl daemon-reload` | Buộc **systemd** đọc lại unit/drop-in definitions | **Không** phải lệnh reload Docker daemon config |
-| `sudo systemctl mask docker.service` | Ngăn start unit qua systemd cho đến khi unmask | Có thể gây gián đoạn nghiêm trọng; chỉ dùng với kế hoạch cụ thể |
+| `sudo systemctl start docker.service` | Request starting the Docker daemon unit | May start the daemon and reprocess saved state |
+| `sudo systemctl stop docker.service` | Stop the daemon service | May affect container management/running containers; socket may still re-activate it |
+| `sudo systemctl restart docker.service` | Stop then start the daemon service | Risk of downtime; does not keep running containers by default |
+| `sudo systemctl reload docker.service` | Request a reload via the unit if supported | Only updates daemon settings that are reloadable; not a restart |
+| `sudo systemctl enable docker.service` | Configure auto-start per unit dependencies/boot policy | Does not necessarily start the daemon immediately |
+| `sudo systemctl disable docker.service` | Remove enablement via the service unit | Does not necessarily stop the daemon immediately; socket may remain active |
+| `sudo systemctl enable --now docker.service` | Enable and start immediately | Changes both boot policy and runtime state |
+| `sudo systemctl daemon-reload` | Force **systemd** to re-read unit/drop-in definitions | **Not** a command to reload Docker daemon config |
+| `sudo systemctl mask docker.service` | Prevent starting the unit via systemd until unmasked | Can cause severe disruption; use only with a specific plan |
 
-**Hai thứ khác nhau:** “Enable tại boot” và “Running bây giờ”. Chỉ chạy `enable` không bảo đảm service đã start; chỉ chạy `start` không bảo đảm service sẽ tự start sau reboot.
+**Two different things:** "Enabled at boot" and "Running now." Running `enable` alone does not guarantee the service is started; running `start` alone does not guarantee the service will auto-start after a reboot.
 
-### Đừng restart daemon để “thử xem hết lỗi không”
+### Do Not Restart the Daemon to "See If the Error Goes Away"
 
-Trên host production, `restart` daemon có thể làm gián đoạn container management, socket/API access, logging và thậm chí workload đang chạy, tùy Engine/platform và cấu hình. Với host chỉ chạy một bộ API/DB bằng Compose, đây có thể là sự cố toàn hệ thống.
+On a production host, a daemon `restart` can disrupt container management, socket/API access, logging, and even running workloads, depending on the Engine/platform and configuration. On a host running an API/DB stack with Compose, this can cause a system-wide outage.
 
-Trước một thay đổi chủ động:
+Before a planned change:
 
-1. Chốt maintenance window và người chịu trách nhiệm.
-2. Kiểm tra traffic/draining và HA/failure domains.
-3. Sao lưu dữ liệu quan trọng, xác minh restore plan.
-4. Ghi baseline `docker version`, container inventory, daemon config.
-5. Kiểm tra unit/config thay đổi trên staging.
-6. Xác định đường truy cập khẩn khi Docker API không lên sau restart.
-7. Thực hiện thay đổi có phê duyệt rồi kiểm tra runtime và ứng dụng.
+1. Lock in a maintenance window and an owner.
+2. Check traffic/draining and HA/failure domains.
+3. Back up critical data and verify the restore plan.
+4. Record a baseline of `docker version`, container inventory, and daemon config.
+5. Test unit/config changes in staging.
+6. Identify an emergency access path in case the Docker API fails to come up after restart.
+7. Execute the approved change, then verify runtime and applications.
 
-## 5. Socket activation: vì sao stop service rồi docker vẫn làm daemon chạy lại?
+## 5. Socket Activation: Why Does Running `docker` After Stopping the Service Bring the Daemon Back Up?
 
-Một số package systemd dùng socket activation: `docker.socket` mở Unix socket và kích hoạt `docker.service` khi có kết nối từ client.
+Some systemd packages use socket activation: `docker.socket` opens the Unix socket and activates `docker.service` when a client connects.
 
-Ví dụ, trên một host hỗ trợ mô hình này, người quản trị có thể:
+For example, on a host supporting this model, an administrator might:
 
-1. Stop `docker.service` nhưng để `docker.socket` active.
-2. Chạy `docker version`.
-3. Kết nối vào socket làm systemd kích hoạt lại `docker.service`.
+1. Stop `docker.service` while leaving `docker.socket` active.
+2. Run `docker version`.
+3. Connecting to the socket causes systemd to re-activate `docker.service`.
 
-Hành vi này **phụ thuộc unit/package thực tế**, không phải mọi nền tảng.
+This behavior **depends on the actual unit/package**, not every platform.
 
-### Quan sát socket unit
+### Observing the Socket Unit
 
 ```bash
 systemctl status docker.socket --no-pager
@@ -198,69 +198,69 @@ systemctl cat docker.socket
 systemctl show docker.service -p TriggeredBy -p Triggers
 ```
 
-Với unit có socket activation, khi muốn **dừng hoàn toàn** trong maintenance, người quản trị phải xét cả socket và service theo hướng dẫn của bản cài. Không đơn thuần kết luận daemon “tự khởi động vì restart policy bị lỗi”.
+With units that use socket activation, when you want to **stop it completely** during maintenance, the administrator must address both the socket and the service according to the installation's documentation. Do not simply conclude the daemon "restarted itself because of a broken restart policy."
 
-### Lệnh ví dụ thay đổi trạng thái — không chạy trong lab
+### State-Changing Example Commands — Do Not Run in the Lab
 
 ```bash
-# CHỈ MINH HỌA trong maintenance window đã được phê duyệt.
+# ILLUSTRATION ONLY inside an approved maintenance window.
 sudo systemctl stop docker.service docker.socket
 
-# Khi kế hoạch cho phép phục hồi:
+# When the plan allows recovery:
 sudo systemctl start docker.socket
 sudo systemctl start docker.service
 ```
 
-**Không chạy những lệnh này trên máy dùng chung hoặc production mà không có quyền và kế hoạch phục hồi.** Nếu Docker Engine do Desktop/another manager quản lý, systemd unit trên host CLI có thể không phải đối tượng cần tác động.
+**Do not run these commands on a shared or production machine without authorization and a recovery plan.** If Docker Engine is managed by Desktop/another manager, the systemd unit on the CLI host may not be the target to act on.
 
-## 6. `reload` của Docker và `daemon-reload` của systemd hoàn toàn khác nhau
+## 6. Docker `reload` and systemd `daemon-reload` Are Completely Different
 
-Đây là nhầm lẫn vận hành đặc biệt phổ biến:
+This is a particularly common operational confusion:
 
 ```bash
 sudo systemctl daemon-reload
 ```
 
-Lệnh này yêu cầu **systemd reload unit files và drop-ins**. Nó không tự bảo Docker daemon đọc lại tất cả tùy chọn trong `/etc/docker/daemon.json` và không làm ứng dụng/container nhận environment mới.
+This command tells **systemd to reload unit files and drop-ins**. It does not automatically tell the Docker daemon to re-read all options in `/etc/docker/daemon.json`, nor does it cause applications/containers to pick up new environment variables.
 
-Còn:
+Meanwhile:
 
 ```bash
 sudo systemctl reload docker.service
 ```
 
-yêu cầu **reload service** thông qua hành vi được unit định nghĩa. Docker daemon có thể hỗ trợ reload **một tập setting nhất định** (thường qua SIGHUP), nhưng không phải mọi option đều reloadable và không phải mọi package/unit đều cung cấp `ExecReload`.
+requests a **service reload** via the behavior defined by the unit. The Docker daemon can support reloading **a specific subset of settings** (typically via SIGHUP), but not every option is reloadable and not every package/unit provides `ExecReload`.
 
-### Kiểm tra trước khi dựa vào reload
+### Check Before Relying on Reload
 
 ```bash
 systemctl show docker.service -p CanReload -p ExecReload
 systemctl cat docker.service
 ```
 
-Nếu `CanReload=no` hoặc unit không có cơ chế reload thích hợp, `systemctl reload` không phải phương án áp dụng cấu hình. Đọc tài liệu version và lựa chọn maintenance restart có kiểm soát khi cần.
+If `CanReload=no` or the unit has no suitable reload mechanism, `systemctl reload` is not a way to apply configuration. Read the version documentation and choose a controlled maintenance restart when needed.
 
-### Ví dụ khác nhau về đối tượng reload
+### Different Examples of Reload Targets
 
-| Thay đổi | Thao tác nào đọc thay đổi? |
+| Change | Which action reads the change? |
 | --- | --- |
-| Sửa `docker.service` drop-in `ExecStart` hoặc `Environment` | systemd `daemon-reload` cập nhật định nghĩa unit; thường cần service restart để process nhận giá trị mới |
-| Sửa tùy chọn Docker daemon hỗ trợ reload | Docker service reload qua unit/daemon được hỗ trợ sau khi validate |
-| Sửa tùy chọn Docker daemon **không** hỗ trợ reload | Có thể cần restart daemon trong maintenance window |
-| Sửa `environment` của container trong Compose | Cần recreate service container, `systemctl reload docker` không áp dụng |
-| Sửa Dockerfile/base image | Cần rebuild image và rollout/recreate container, không dùng reload daemon |
+| Edit `docker.service` drop-in `ExecStart` or `Environment` | systemd `daemon-reload` updates the unit definition; usually requires a service restart for the process to pick up new values |
+| Edit a Docker daemon option that supports reload | Supported Docker service reload via unit/daemon after validation |
+| Edit a Docker daemon option that does **not** support reload | May require restarting the daemon during a maintenance window |
+| Edit container `environment` in Compose | Requires recreating the service container; `systemctl reload docker` does not apply |
+| Edit Dockerfile/base image | Requires rebuilding the image and rolling out/recreating the container, not reloading the daemon |
 
-**Không dùng `reload`/`restart` như một phép sửa lỗi mù.** Phải xác định file nào đổi, tiến trình nào sẽ đọc lại file đó và có cần recreate container không.
+**Do not use `reload`/`restart` as a blind fix.** You must identify which file changed, which process will re-read it, and whether containers need to be recreated.
 
-## 7. Tệp cấu hình daemon và cách kiểm tra không phá dịch vụ
+## 7. The Daemon Configuration File and How to Check It Without Breaking Services
 
-Trên Linux Engine cài theo cách thông thường, Docker daemon có thể dùng:
+On a standard Linux Engine installation, the Docker daemon can use:
 
 ```text
 /etc/docker/daemon.json
 ```
 
-Một ví dụ **chỉ minh họa**, không ghi đè file thực:
+An **illustrative example only**—do not overwrite the real file:
 
 ```json
 {
@@ -269,9 +269,9 @@ Một ví dụ **chỉ minh họa**, không ghi đè file thực:
 }
 ```
 
-Các option trong file này phải phù hợp version Docker và cách daemon khởi động. Docker daemon cũng có thể nhận flags từ unit `ExecStart` hoặc cấu hình khác.
+Options in this file must match the Docker version and how the daemon starts. The Docker daemon can also receive flags from the unit's `ExecStart` or other configurations.
 
-### Xem unit và nguồn command-line flags
+### Viewing the Unit and Sources of Command-Line Flags
 
 ```bash
 systemctl cat docker.service
@@ -279,115 +279,115 @@ systemctl show docker.service -p FragmentPath -p DropInPaths
 systemctl show docker.service -p ExecStart
 ```
 
-`systemctl cat` hiển thị unit gốc và các drop-ins theo systemd. Hãy kiểm tra `-H`, `--host`, `--containerd`, `--config-file`, proxy variables hoặc overrides đã được cấu hình ở service.
+`systemctl cat` displays the original unit and systemd drop-ins. Check `-H`, `--host`, `--containerd`, `--config-file`, proxy variables, or overrides configured on the service.
 
-### Xung đột giữa flags và `daemon.json`
+### Conflicts Between Flags and `daemon.json`
 
-Ví dụ nguy cơ điển hình:
+A classic risk example:
 
-- systemd `ExecStart` đã đặt Docker socket qua `-H fd://`.
-- Người quản trị bổ sung `"hosts": ["unix:///var/run/docker.sock"]` vào `daemon.json`.
-- Docker có thể từ chối start vì cùng một directive được khai báo cả ở flags và JSON, tùy bản cài.
+- systemd `ExecStart` already sets the Docker socket via `-H fd://`.
+- The administrator adds `"hosts": ["unix:///var/run/docker.sock"]` to `daemon.json`.
+- Docker may refuse to start because the same directive is declared in both flags and JSON, depending on the installation.
 
-Không sửa bằng cách xóa bừa `ExecStart`/`docker.socket`. Cần hiểu socket activation, unit dependencies và cấu hình mà package đang hỗ trợ.
+Do not fix this by blindly deleting `ExecStart`/`docker.socket`. You need to understand socket activation, unit dependencies, and the configuration supported by the package.
 
-### Validate config trước khi áp dụng
+### Validate Config Before Applying
 
-Ở Docker Engine phiên bản hỗ trợ, có thể dùng:
+On supported Docker Engine versions, you can use:
 
 ```bash
-# Chỉ validate, không chạy daemon thứ hai:
+# Validate only; does not start a second daemon:
 sudo dockerd --validate --config-file=/etc/docker/daemon.json
 ```
 
-Xác minh cú pháp hỗ trợ của phiên bản cài đặt:
+Verify the syntax supported by your installed version:
 
 ```bash
 dockerd --help
 ```
 
-**Lưu ý:** validate cấu hình giúp phát hiện một số lỗi JSON/setting/flag, nhưng **không chứng minh** daemon start thành công, plugin hoạt động, network có đủ quyền hay ứng dụng sẵn sàng. Nó cũng không thay thử nghiệm staging. Nếu công cụ báo lỗi do một option chỉ tồn tại trong unit flags, phải đối chiếu cấu hình khởi động thực tế.
+**Note:** Config validation helps catch some JSON/setting/flag errors, but it **does not prove** the daemon will start successfully, plugins will work, networks have sufficient permissions, or applications will be ready. Nor does it replace staging testing. If the tool reports an error due to an option that only exists in unit flags, cross-check against the actual startup configuration.
 
-### Không mở Docker API ra Internet để “dễ giám sát”
+### Do Not Expose the Docker API to the Internet for "Easy Monitoring"
 
-Docker socket/API có đặc quyền cao. Tránh cấu hình `tcp://0.0.0.0:2375` không bảo vệ TLS/xác thực. Nếu cần quản trị daemon ở xa, dùng giải pháp SSH/TLS có xác thực, network restriction, audit và quyền tối thiểu theo môi trường.
+The Docker socket/API carries high privileges. Avoid configuring `tcp://0.0.0.0:2375` without TLS/authentication protection. If remote daemon administration is needed, use authenticated SSH/TLS solutions, network restrictions, auditing, and least privilege appropriate for the environment.
 
-## 8. Daemon logs là gì và vì sao khác `docker logs`?
+## 8. What Are Daemon Logs and Why Do They Differ from `docker logs`?
 
-Ba nguồn dữ liệu dễ bị nhầm:
+Three data sources are easily confused:
 
-| Nguồn | Ai phát sinh? | Dùng khi nào? |
+| Source | Who generates it? | When to use it? |
 | --- | --- | --- |
-| **Docker daemon logs** | `dockerd`, unit systemd, backend logging của host | Daemon start/stop, lỗi image/network/storage/API, plugin/bridge |
-| **Container logs** | Stdout/stderr của ứng dụng qua logging driver Docker | Stack trace ứng dụng, request log, business error |
-| **Docker events** | Docker Engine event stream (create/start/die/oom/health_status...) | Trình tự thay đổi vòng đời và một số sự kiện Engine |
-| **Containerd/runtime logs** | `containerd`, runtime/shim/system service | Tạo container/task, OCI runtime failure, shim/namespace |
-| **Kernel/host logs** | Kernel/system services trên host | OOM, filesystem error, device/driver, firewall hoặc network |
-| **Gateway/database logs** | Dịch vụ phụ thuộc bên ngoài | TLS/auth, HTTP routing, DB/queue latency hoặc lỗi backend |
+| **Docker daemon logs** | `dockerd`, systemd unit, host logging backend | Daemon start/stop, image/network/storage/API errors, plugin/bridge |
+| **Container logs** | Application stdout/stderr via Docker logging driver | Application stack traces, request logs, business errors |
+| **Docker events** | Docker Engine event stream (create/start/die/oom/health_status...) | Lifecycle transition sequence and certain Engine events |
+| **Containerd/runtime logs** | `containerd`, runtime/shim/system service | Container/task creation, OCI runtime failure, shim/namespace |
+| **Kernel/host logs** | Kernel/system services on the host | OOM, filesystem errors, device/driver, firewall or network |
+| **Gateway/database logs** | External dependent services | TLS/auth, HTTP routing, DB/queue latency or backend errors |
 
-### Một ví dụ phân biệt
+### An Example of Distinguishing Them
 
-`docker run` thất bại trước khi process ứng dụng được tạo:
+`docker run` fails before the application process is created:
 
 ```text
 Error response from daemon:
 failed to create task for container: ...
 ```
 
-Khi đó **không thể mong `docker logs APP` chứa stack trace của app**, vì app có thể chưa bắt đầu. Cần xem output API/CLI, daemon journal, containerd service logs và host/kernel evidence.
+In that case, **you cannot expect `docker logs APP` to contain an app stack trace**, because the app may not have started yet. You need to inspect the API/CLI output, the daemon journal, containerd service logs, and host/kernel evidence.
 
-Ngược lại, container đã start thành công nhưng API trả HTTP 500 vì bug logic trong ứng dụng thì `docker logs`/APM thường hữu ích hơn daemon journal.
+Conversely, if the container started successfully but the API returns HTTP 500 due to an application logic bug, `docker logs`/APM is usually more useful than the daemon journal.
 
-## 9. `journalctl`: cách đọc Docker daemon logs trên Linux systemd
+## 9. `journalctl`: How to Read Docker Daemon Logs on Linux systemd
 
-Nếu Engine được quản lý bởi systemd và stdout/stderr của daemon đi tới journald theo unit, cách phổ biến:
+If the Engine is managed by systemd and daemon stdout/stderr goes to journald per unit, the common approach is:
 
 ```bash
 sudo journalctl -u docker.service --no-pager -n 100
 ```
 
-Các cờ quan trọng:
+Important flags:
 
-| Tùy chọn | Ý nghĩa | Ví dụ |
+| Option | Meaning | Example |
 | --- | --- | --- |
-| `-u docker.service` | Chỉ journal của unit Docker | `journalctl -u docker.service` |
-| `-u containerd.service` | Thêm/đọc unit containerd khi chạy riêng | `journalctl -u containerd.service` |
-| `-b` | Giới hạn vào **boot hiện tại** | `journalctl -u docker.service -b` |
-| `-b -1` | Xem boot trước **nếu journal còn dữ liệu boot đó** | `journalctl -u docker.service -b -1` |
-| `-n 100` | Xem 100 dòng gần nhất | `journalctl -u docker.service -n 100` |
-| `--since` | Lọc từ thời điểm | `--since "30 minutes ago"` |
-| `--until` | Lọc tới thời điểm | `--until "2026-11-30 12:00:00"` |
-| `-f` | Theo dõi liên tục đến khi Ctrl+C | `journalctl -fu docker.service` |
-| `-p warning` | Lọc theo mức ưu tiên journald | Có thể che thông tin context ở mức info |
-| `-o short-iso` | Hiển thị timestamp dạng ISO dễ so sánh | `journalctl -o short-iso ...` |
-| `--utc` | Hiển thị thời gian theo UTC | Hữu ích khi đối chiếu log đa host |
-| `--no-pager` | In ra trực tiếp, không qua pager | Dễ dùng trong triage/script |
+| `-u docker.service` | Only the Docker unit's journal | `journalctl -u docker.service` |
+| `-u containerd.service` | Add/read the containerd unit when run separately | `journalctl -u containerd.service` |
+| `-b` | Limit to the **current boot** | `journalctl -u docker.service -b` |
+| `-b -1` | View the previous boot **if the journal still retains that boot's data** | `journalctl -u docker.service -b -1` |
+| `-n 100` | View the most recent 100 lines | `journalctl -u docker.service -n 100` |
+| `--since` | Filter from a point in time | `--since "30 minutes ago"` |
+| `--until` | Filter up to a point in time | `--until "2026-11-30 12:00:00"` |
+| `-f` | Follow continuously until Ctrl+C | `journalctl -fu docker.service` |
+| `-p warning` | Filter by journald priority level | May hide informational context lines at `info` level |
+| `-o short-iso` | Display ISO timestamps for easier comparison | `journalctl -o short-iso ...` |
+| `--utc` | Display times in UTC | Useful when correlating logs across multiple hosts |
+| `--no-pager` | Print directly without a pager | Convenient in triage/scripts |
 
-### Ba lệnh thường đủ cho điều tra ban đầu
+### Three Commands Usually Sufficient for Initial Investigation
 
 ```bash
-# Nhật ký Docker daemon trong lần boot hiện tại:
+# Docker daemon logs in the current boot:
 sudo journalctl -u docker.service -b -n 150 --no-pager
 
-# Theo khoảng thời gian gần sự cố:
+# By time window near the incident:
 sudo journalctl -u docker.service \
   --since "30 minutes ago" --no-pager -o short-iso
 
-# Đọc cả containerd service nếu hệ thống cài theo mô hình này:
+# Also read containerd service if the system is installed in this model:
 sudo journalctl -u containerd.service -b -n 100 --no-pager
 ```
 
-Nếu không có quyền journal, `sudo`/membership nhóm `systemd-journal` và policy truy cập phụ thuộc tổ chức. Không tự thay permissions của system logs chỉ để đọc tiện hơn.
+If you lack journal permissions, `sudo`/`systemd-journal` group membership and access policies depend on your organization. Do not change system log permissions yourself just to make reading easier.
 
-### Nhật ký hệ thống có thể không còn sau reboot
+### System Logs May Not Survive a Reboot
 
-Một số Linux distributions cấu hình journald **volatile** thay vì persistent; log boot trước có thể không còn sau restart. Log retention còn phụ thuộc disk quotas, log rotation/vacuum, forwarder và chính sách tổ chức.
+Some Linux distributions configure journald as **volatile** rather than persistent; logs from a previous boot may be gone after a restart. Log retention also depends on disk quotas, log rotation/vacuuming, forwarders, and organizational policy.
 
-Nếu cần bằng chứng điều tra production, cần chuyển/thu thập nhật ký vào hệ thống logging được bảo vệ trước khi mất host. Không tự xóa/vacuum journal khi đang điều tra sự cố chỉ vì đĩa gần đầy.
+If forensic/production investigation evidence is needed, forward/collect logs into a protected logging system before losing the host. Do not delete/vacuum the journal during an incident investigation just because the disk is nearly full.
 
-## 10. Đọc timeline của một lần Docker daemon khởi động
+## 10. Reading the Timeline of a Docker Daemon Startup
 
-Giả sử output `journalctl` (minh họa, **không phải log thực**) như sau:
+Suppose `journalctl` outputs (illustrative, **not real logs**):
 
 ```text
 10:11:02 systemd[1]: Starting Docker Application Container Engine...
@@ -399,34 +399,34 @@ Giả sử output `journalctl` (minh họa, **không phải log thực**) như s
 10:11:04 systemd[1]: Started Docker Application Container Engine.
 ```
 
-**Cách đọc theo tầng:**
+**Reading layer by layer:**
 
-1. `systemd[1]` nhận yêu cầu start unit.
-2. `dockerd` bắt đầu khởi tạo subsystem, metadata và containers.
-3. Daemon thông báo hoàn tất init và mở API endpoint.
-4. systemd đánh dấu service started.
-5. **Chưa có gì trong timeline này chứng minh ứng dụng HTTP/DB bên trong containers đã ready.** Cần healthcheck và smoke test riêng.
+1. `systemd[1]` receives the request to start the unit.
+2. `dockerd` begins initializing subsystems, metadata, and containers.
+3. The daemon reports initialization complete and opens the API endpoint.
+4. systemd marks the service as started.
+5. **Nothing in this timeline proves that HTTP/DB applications inside containers are ready.** Separate healthchecks and smoke tests are required.
 
-Nếu timeline dừng giữa `Loading containers` hoặc xuất hiện lỗi storage/network, hãy tìm dòng log **sớm nhất mô tả nguyên nhân**, không chỉ dòng `Start request repeated too quickly` ở cuối.
+If the timeline stalls during `Loading containers` or shows storage/network errors, look for the **earliest log line describing the cause**, not just `Start request repeated too quickly` at the end.
 
-### Đừng suy ra “Docker đã dùng hết CPU vì log có nhiều dòng”
+### Do Not Infer "Docker Exhausted CPU Because the Logs Have Many Lines"
 
-Tần suất log cao có thể là dấu hiệu retry, nhưng cần metrics/resource/host evidence để kết luận bottleneck. Log level `debug` sẽ tạo nhiều output hơn `info` ngay cả khi không có sự cố.
+High log frequency may indicate retries, but you need metrics/resource/host evidence to conclude a bottleneck. The `debug` log level produces much more output than `info` even when there is no incident.
 
-## 11. Tìm đúng thông điệp lỗi đầu tiên khi daemon không start
+## 11. Finding the First Error Message When the Daemon Fails to Start
 
-Một failure sequence thường có hai phần:
+A failure sequence typically has two parts:
 
 ```text
-dockerd: failed to start daemon: <nguyên nhân cụ thể>
+dockerd: failed to start daemon: <specific cause>
 systemd: docker.service: Main process exited, code=exited, status=1/FAILURE
 systemd: docker.service: Failed with result 'exit-code'.
 systemd: docker.service: Start request repeated too quickly.
 ```
 
-Các dòng systemd phía sau mô tả **hậu quả của start failure**. Nguyên nhân thực nằm ở dòng `dockerd` hoặc `containerd` trước đó, có thể xuất hiện nhiều dòng trước.
+The trailing systemd lines describe **the consequence of the start failure**. The real cause lies in the earlier `dockerd` or `containerd` line, which may appear many lines above.
 
-### Quy trình đọc có thứ tự
+### Ordered Reading Procedure
 
 ```bash
 systemctl status docker.service --no-pager -l
@@ -434,92 +434,92 @@ sudo journalctl -u docker.service -b --no-pager -n 200
 sudo journalctl -u containerd.service -b --no-pager -n 200
 ```
 
-Nếu cần nới khoảng thời gian:
+If you need to widen the time range:
 
 ```bash
 sudo journalctl -u docker.service \
   --since "2 hours ago" --no-pager -o short-iso
 ```
 
-**Đừng nhấn restart liên tục** khi lỗi có tính quyết định như JSON sai, storage driver không mount được hoặc disk đầy. Restart loop làm khó xác định nguyên nhân, tăng log/disk usage và có thể khiến phụ thuộc mất ổn định.
+**Do not repeatedly press restart** when the failure is deterministic, such as invalid JSON, an unmountable storage driver, or a full disk. A restart loop obscures the root cause, increases log/disk usage, and can destabilize dependencies.
 
-## 12. Một bảng nhóm nguyên nhân khiến daemon không khởi động
+## 12. Reference Table of Causes That Prevent the Daemon from Starting
 
-| Dấu hiệu trong log | Giả thuyết cần kiểm tra | Bước tiếp theo |
+| Log symptom | Hypothesis to check | Next step |
 | --- | --- | --- |
-| `invalid character`, parse JSON error | `daemon.json` không hợp lệ | Validate JSON/config, review change diff |
-| `the following directives are specified both as a flag and in the configuration file` | Option bị khai báo đồng thời ở unit flags và JSON | Xem `systemctl cat docker.service` và config, sửa một nguồn có chủ đích |
-| `failed to start daemon` liên quan network/bridge | Bridge/VPN/firewall/iptables/nftables conflict | Kiểm tra logs và chính sách network, không tự flush firewall |
-| `failed to create NAT chain` | Quyền/driver/backend firewall hoặc chain policy | Đối chiếu OS kernel modules và cấu hình iptables/nftables |
-| `overlay2`/mount operation not permitted | Backing filesystem, storage driver, userns/rootless compatibility | `docker info` khi API còn lên, host kernel/fs logs |
-| `no space left on device` | Disk bytes hoặc inode đã hết | `df -h`, `df -i` ở daemon host |
-| `permission denied` với socket/data path | Unix permission, security module, rootless context | UID/GID/ACL/SELinux/AppArmor, socket unit |
+| `invalid character`, JSON parse error | Invalid `daemon.json` | Validate JSON/config, review change diff |
+| `the following directives are specified both as a flag and in the configuration file` | Option declared in both unit flags and JSON | Inspect `systemctl cat docker.service` and config, intentionally fix one source |
+| `failed to start daemon` related to network/bridge | Bridge/VPN/firewall/iptables/nftables conflict | Inspect logs and network policy; do not flush the firewall yourself |
+| `failed to create NAT chain` | Firewall backend/driver/permissions or chain policy | Check OS kernel modules and iptables/nftables configuration |
+| `overlay2`/mount operation not permitted | Backing filesystem, storage driver, userns/rootless compatibility | `docker info` when API is up, host kernel/fs logs |
+| `no space left on device` | Disk bytes or inodes exhausted | `df -h`, `df -i` on the daemon host |
+| `permission denied` on socket/data path | Unix permissions, security module, rootless context | UID/GID/ACL/SELinux/AppArmor, socket unit |
 | `failed to start containerd` | containerd service/socket/runtime incompatibility | `journalctl -u containerd.service`, package versions |
-| TLS/certificate invalid hoặc client auth error | Remote endpoint cert/time/CA không khớp | Kiểm tra cert chain, quyền truy cập và clock |
-| `start-limit-hit` / repeated too quickly | Systemd chặn restart loop sau lỗi ban đầu | Tìm **lỗi gốc** trước khi can thiệp restart rate limit |
-| Docker daemon PID/socket bị chiếm | Một daemon khác hoặc unit/socket config trùng | Quan sát process/listener, không kill mù |
-| Driver/namespace permission errors | Kernel/runtime/cgroup/LSM bị thay sau update | Kiểm tra version, distro support, host journal |
+| TLS/certificate invalid or client auth error | Remote endpoint cert/time/CA mismatch | Check cert chain, access permissions, and clock |
+| `start-limit-hit` / repeated too quickly | Systemd blocked restart loop after initial failure | Find the **root error** before intervening on restart rate limit |
+| Docker daemon PID/socket occupied | Another daemon or duplicate unit/socket config | Observe processes/listeners; do not kill blindly |
+| Driver/namespace permission errors | Kernel/runtime/cgroup/LSM changed after update | Check versions, distro support, host journal |
 
-Một số cụm log thay đổi theo Docker version/platform; bảng là **gợi ý nhận diện**, không phải chuỗi cần tìm chính xác từng ký tự.
+Exact log phrases vary by Docker version and platform; this table provides **recognition hints**, not exact character-by-character search strings.
 
-## 13. Khi Docker CLI báo không thể kết nối daemon
+## 13. When Docker CLI Reports It Cannot Connect to the Daemon
 
-Ví dụ:
+For example:
 
 ```text
 Cannot connect to the Docker daemon at unix:///var/run/docker.sock.
 Is the docker daemon running?
 ```
 
-Đừng kết luận nguyên nhân chắc chắn là `dockerd` đã stop. Các khả năng gồm:
+Do not assume for certain that `dockerd` has stopped. Possibilities include:
 
-1. Daemon thật sự không chạy hoặc không khởi động thành công.
-2. Unix socket chưa tồn tại, unit/socket config lỗi hoặc sai path.
-3. Client đang dùng context/`DOCKER_HOST` khác mong đợi.
-4. Người dùng không có quyền truy cập socket.
-5. Rootless daemon đang chạy ở socket thuộc user khác.
-6. Docker Desktop backend chưa khởi chạy.
-7. Remote SSH/TLS/proxy/network không kết nối được tới daemon.
-8. Version/API compatibility hoặc credential error trong client.
+1. The daemon genuinely is not running or failed to start.
+2. The Unix socket does not exist yet, unit/socket config is broken, or the path is wrong.
+3. The client is using a different context/`DOCKER_HOST` than expected.
+4. The user lacks permission to access the socket.
+5. A rootless daemon is running on a socket owned by another user.
+6. The Docker Desktop backend has not started.
+7. Remote SSH/TLS/proxy/network cannot reach the daemon.
+8. Version/API compatibility or credential error in the client.
 
-### Cây quyết định
+### Decision Tree
 
 ```mermaid
 flowchart TD
     A["docker ps: Cannot connect"] --> B["docker context show / docker version"]
-    B --> C{"Endpoint local Linux systemd?"}
-    C -->|"Không"| D["Kiểm tra remote context, Desktop hoặc rootless"]
-    C -->|"Có"| E["systemctl status docker.service/docker.socket"]
+    B --> C{"Local Linux systemd endpoint?"}
+    C -->|"No"| D["Check remote context, Desktop, or rootless"]
+    C -->|"Yes"| E["systemctl status docker.service/docker.socket"]
     E --> F{"Service active?"}
-    F -->|"Không"| G["journalctl docker/containerd tìm lỗi start"]
-    F -->|"Có"| H["Socket/path/permission/client env"]
-    H --> I["docker version / docker info đúng endpoint"]
-    G --> J["Sửa nguyên nhân có kế hoạch, rồi verify"]
+    F -->|"No"| G["journalctl docker/containerd to find start error"]
+    F -->|"Yes"| H["Socket/path/permission/client env"]
+    H --> I["docker version / docker info on right endpoint"]
+    G --> J["Fix cause with a plan, then verify"]
     D --> J
-    I --> K["Kiểm tra container lifecycle và app readiness"]
+    I --> K["Check container lifecycle and app readiness"]
 ```
 
-### Kiểm tra socket không thay đổi cấu hình
+### Checking the Socket Without Changing Configuration
 
 ```bash
-# Trên daemon host Linux:
+# On the Linux daemon host:
 ls -l /var/run/docker.sock
 systemctl status docker.socket --no-pager
 
-# Kiểm tra thông tin endpoint ở client:
+# Check endpoint info on the client:
 docker context show
 docker version
 ```
 
-`/var/run` trên nhiều Linux systems là đường tương đương/symlink tới `/run`. Quyền socket thường được quản lý bởi root và nhóm phù hợp; không dùng `chmod 666` để “sửa nhanh”.
+`/var/run` on many Linux systems is an equivalent path/symlink to `/run`. Socket permissions are typically managed by root and the appropriate group; do not use `chmod 666` as a "quick fix."
 
-**Quyền truy cập Docker socket gần tương đương quyền quản trị cao trên host** trong cấu hình Docker rootful phổ biến. Bổ sung user vào nhóm `docker` không phải một thao tác cấp quyền thấp rủi ro; phải theo policy.
+**Access to the Docker socket is nearly equivalent to high administrative privileges on the host** in common rootful Docker setups. Adding a user to the `docker` group is not a low-risk permission grant; it must follow policy.
 
-## 14. Daemon `active` nhưng tạo container mới thất bại
+## 14. Daemon Is `active`, Yet Creating New Containers Fails
 
-Nếu `docker ps` chạy được nhưng `docker run` báo lỗi runtime, đường điều tra khác với daemon API mất hoàn toàn.
+If `docker ps` works but `docker run` reports a runtime error, the investigation path differs from a complete loss of the daemon API.
 
-### Chọn đúng tầng quan sát
+### Choosing the Right Observation Layer
 
 ```bash
 docker version
@@ -529,51 +529,51 @@ docker ps -a
 sudo journalctl -u docker.service -b -n 150 --no-pager
 sudo journalctl -u containerd.service -b -n 150 --no-pager
 
-# Trên chính daemon host:
+# On the daemon host itself:
 df -h
 df -i
 ```
 
-Nếu container mới có object nhưng process chưa start, `docker inspect CONTAINER` có thể chứa `State.Error`, `ExitCode`, `OOMKilled` hoặc mount/restart metadata giúp khoanh vùng.
+If the new container has an object but the process did not start, `docker inspect CONTAINER` may contain `State.Error`, `ExitCode`, `OOMKilled`, or mount/restart metadata to help isolate the issue.
 
 ```bash
 docker inspect CONTAINER \
   --format 'status={{.State.Status}} error={{.State.Error}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}'
 ```
 
-Không phải mọi lỗi runtime đều đến từ daemon. Ví dụ:
+Not every runtime error comes from the daemon. For example:
 
-- App entrypoint không tồn tại hoặc file không executable.
-- Architecture không phù hợp, `exec format error`.
-- Bind mount source path sai, volume backend không có quyền.
-- Container không đủ resource theo cgroup limits.
-- SELinux/AppArmor/seccomp policy từ chối syscall.
-- Network bridge hoặc port binding conflict.
+- App entrypoint does not exist or file is not executable.
+- Architecture mismatch, `exec format error`.
+- Wrong bind mount source path, or volume backend lacks permissions.
+- Container lacks sufficient resources under cgroup limits.
+- SELinux/AppArmor/seccomp policy denies a syscall.
+- Network bridge or port binding conflict.
 
-**Đừng tắt toàn bộ seccomp/SELinux/AppArmor hoặc chạy `--privileged` như giải pháp mặc định** để làm container start được. Phải tìm policy cụ thể và điều chỉnh hẹp.
+**Do not disable all seccomp/SELinux/AppArmor or run `--privileged` as a default solution** just to get a container to start. Find the specific policy and make a narrow adjustment.
 
-## 15. Kernel/host logs: dấu hiệu không nằm trong log ứng dụng
+## 15. Kernel/Host Logs: Signs Not Found in Application Logs
 
-Docker dùng chức năng kernel: cgroups, namespaces, overlay filesystem, veth/bridge, netfilter. Nhiều sự cố để lại bằng chứng ở kernel journal.
+Docker uses kernel features: cgroups, namespaces, overlay filesystem, veth/bridge, netfilter. Many incidents leave evidence in the kernel journal.
 
-Trên Linux systemd host:
+On a Linux systemd host:
 
 ```bash
 sudo journalctl -k -b --no-pager -n 150
 sudo journalctl -k --since "30 minutes ago" --no-pager
 ```
 
-Những sự kiện có thể gặp:
+Events you may encounter:
 
-- OOM killer tiêu diệt process/container.
-- I/O errors, filesystem readonly, ext4/xfs/overlay warnings.
+- OOM killer terminating a process/container.
+- I/O errors, read-only filesystem, ext4/xfs/overlay warnings.
 - Network link state, firewall/kernel module errors.
-- Cgroup/resource controller errors hoặc kernel denials.
-- Audit/LSM denial nếu hệ thống ghi theo chính sách tương ứng.
+- Cgroup/resource controller errors or kernel denials.
+- Audit/LSM denials if the system logs them per policy.
 
-### Phân biệt OOM với lỗi daemon
+### Distinguishing OOM from a Daemon Error
 
-Một container OOM có thể chết trong khi `dockerd` vẫn active. Hãy kiểm tra:
+A container can die from OOM while `dockerd` stays active. Check:
 
 ```bash
 docker inspect CONTAINER \
@@ -581,49 +581,49 @@ docker inspect CONTAINER \
 docker stats --no-stream
 ```
 
-`docker stats` yêu cầu daemon hoạt động và thể hiện mức sử dụng tại thời điểm đo, không phải lịch sử. Kernel log/metrics ở thời điểm OOM là bằng chứng bổ sung. Tránh tăng memory limit vô hạn chỉ để che memory leak.
+`docker stats` requires a running daemon and shows point-in-time usage, not history. Kernel logs/metrics at the time of the OOM are additional evidence. Avoid raising memory limits indefinitely just to mask a memory leak.
 
-## 16. `docker events`: dòng sự kiện vòng đời khác nhật ký daemon
+## 16. `docker events`: Lifecycle Event Stream Differs from Daemon Logs
 
-`docker events` trả event stream từ Docker Engine, ví dụ:
+`docker events` returns the event stream from Docker Engine, for example:
 
 ```bash
 docker events
 ```
 
-Các sự kiện có thể liên quan `create`, `start`, `die`, `stop`, `destroy`, `health_status`, `oom` hoặc cập nhật network/volume tùy loại và phiên bản.
+Events can relate to `create`, `start`, `die`, `stop`, `destroy`, `health_status`, `oom`, or network/volume updates depending on type and version.
 
-### Lọc events cho một container cụ thể
+### Filtering Events for a Specific Container
 
 ```bash
-# Chạy ở terminal riêng; Ctrl+C để dừng theo dõi.
+# Run in a separate terminal; press Ctrl+C to stop watching.
 docker events --filter 'container=engine-ops-logs-lab'
 ```
 
-Sau đó từ terminal khác, start/stop **đúng container demo của bài lab** để phát sinh events.
+Then from another terminal, start/stop **only the lab demo container** to generate events.
 
-**Ba giới hạn cần nhớ:**
+**Three limitations to remember:**
 
-1. Events yêu cầu Docker API hoạt động; nếu daemon chết, `docker events` không thay được `journalctl`.
-2. Engine event stream và khả năng xem lại lịch sử có giới hạn; nó **không phải audit log lưu vĩnh viễn**.
-3. Event `start` chứng minh container được start theo API, **không chứng minh ứng dụng bên trong đã ready**.
+1. Events require a working Docker API; if the daemon is dead, `docker events` cannot replace `journalctl`.
+2. The Engine event stream and its history lookback are limited; it is **not a permanent audit log**.
+3. A `start` event proves the container was started via the API; it **does not prove the application inside is ready**.
 
-Trong môi trường production, cần hệ thống thu thập events/logs/metrics dài hạn có retention và quyền truy cập phù hợp.
+In production environments, you need a long-term events/logs/metrics collection system with appropriate retention and access control.
 
-## 17. `docker logs`: chỉ phản ánh output của container theo logging driver
+## 17. `docker logs`: Reflects Only Container Output per the Logging Driver
 
-Ví dụ:
+Example:
 
 ```bash
 docker logs --timestamps --tail 100 api
 docker logs -f --since "10m" api
 ```
 
-Đây là log **stdout/stderr của process container** qua driver Docker được cấu hình. Nó không phải file nhật ký của daemon `dockerd`.
+This is the **container process stdout/stderr** captured through the configured Docker logging driver. It is not the log file of the `dockerd` daemon.
 
-### Logging driver ảnh hưởng đến khả năng truy xuất
+### The Logging Driver Affects Retrievability
 
-Một Docker daemon có default logging driver; service/container có thể override. Có driver ghi local, `json-file`, `journald` hoặc gửi dữ liệu tới backend ngoài tùy môi trường.
+A Docker daemon has a default logging driver; a service/container can override it. Drivers may write locally, use `json-file`, `journald`, or send data to an external backend depending on the environment.
 
 ```bash
 docker info --format 'default_logging_driver={{.LoggingDriver}}'
@@ -631,49 +631,49 @@ docker inspect CONTAINER \
   --format '{{json .HostConfig.LogConfig}}'
 ```
 
-Một số driver/backends không cho phép `docker logs` đọc đầy đủ dữ liệu theo cách thường thấy, hoặc dùng cơ chế dual logging/local cache tùy cấu hình và phiên bản. Nếu log không xuất hiện, kiểm tra logging driver và hệ thống thu thập log, **không kết luận ứng dụng không ghi log**.
+Some drivers/backends do not allow `docker logs` to read full data in the usual way, or use dual logging/local caching depending on configuration and version. If logs do not appear, check the logging driver and log collection system—**do not conclude the application is not logging**.
 
-### Container dùng `journald` vẫn không làm daemon log và app log thành một
+### Containers Using `journald` Still Do Not Merge Daemon Logs and App Logs
 
-Nếu container logging driver là `journald`, container stdout/stderr có thể xuất hiện trong journal với metadata phân biệt. Nhưng:
+If the container logging driver is `journald`, container stdout/stderr can appear in the journal with distinguishing metadata. However:
 
-- `journalctl -u docker.service` thường xem log của **unit daemon**, không phải tất cả container logs.
-- App logs có thể có fields như container name/ID theo cách driver gắn metadata.
-- Sự kiện Engine, log unit và log container vẫn là những nguồn khác nhau.
+- `journalctl -u docker.service` typically reads logs of the **daemon unit**, not all container logs.
+- App logs may carry fields like container name/ID depending on how the driver attaches metadata.
+- Engine events, unit logs, and container logs remain distinct sources.
 
-**Không đổi logging driver trên host production chỉ để “lệnh docker logs dễ chạy”** mà chưa đánh giá retention, performance và pipeline observability.
+**Do not change the logging driver on a production host just to make "`docker logs` easier to run"** without evaluating retention, performance, and the observability pipeline.
 
-## 18. So sánh ba timeline trong một sự cố
+## 18. Comparing Three Timelines in an Incident
 
-Giả sử một API trả HTTP 503 rồi container bị restart:
+Suppose an API returns HTTP 503 and then the container restarts:
 
-| Thời điểm | Nguồn | Ví dụ thông tin | Câu hỏi được giải đáp |
+| Timestamp | Source | Example information | Question answered |
 | --- | --- | --- | --- |
-| 10:00:01 | Docker events | `container start` | Container được start khi nào? |
-| 10:00:03 | Container logs | `Application booting` | Process ứng dụng làm gì? |
-| 10:00:10 | Container health | `health_status: unhealthy` | Probe đã fail đủ điều kiện chưa? |
-| 10:00:10 | Daemon journal | Có thể không có log tương ứng | Daemon có lỗi quản lý không? |
-| 10:00:12 | Gateway logs | `upstream returned 503` | User thực sự nhận lỗi gì? |
-| 10:01:00 | Container logs | `DB connection timeout` | Nguyên nhân nghiệp vụ/dependency |
-| 10:02:00 | Events | `die` hoặc `restart` nếu process lifecycle đổi | Có xảy ra container process transition? |
+| 10:00:01 | Docker events | `container start` | When was the container started? |
+| 10:00:03 | Container logs | `Application booting` | What is the application process doing? |
+| 10:00:10 | Container health | `health_status: unhealthy` | Did the probe fail enough times? |
+| 10:00:10 | Daemon journal | May have no corresponding log | Did the daemon have a management error? |
+| 10:00:12 | Gateway logs | `upstream returned 503` | What error did the user actually receive? |
+| 10:01:00 | Container logs | `DB connection timeout` | Business/dependency root cause |
+| 10:02:00 | Events | `die` or `restart` if process lifecycle changes | Did a container process transition occur? |
 
-**Không gán một event Docker với một bản ghi journal duy nhất**; các nguồn có phạm vi khác nhau và timestamp có thể bị lệch khi các host không đồng bộ clock.
+**Do not map one Docker event to a single journal entry**; the sources have different scopes, and timestamps can drift when hosts lack clock synchronization.
 
-### Đồng bộ thời gian
+### Time Synchronization
 
-Khi ghép log qua host:
+When correlating logs across hosts:
 
-- Xem timezone local và UTC của journal/log collector.
-- Kiểm tra NTP/time synchronization giữa các hosts.
-- Ghi rõ timestamp của deployment/change.
-- Dùng correlation ID/request ID nếu ứng dụng/gateway có hỗ trợ.
-- Không suy ra quan hệ nhân quả chỉ từ hai dòng log có giây gần nhau.
+- Check the local timezone and UTC setting of the journal/log collector.
+- Verify NTP/time synchronization between hosts.
+- Record explicit deployment/change timestamps.
+- Use a correlation ID/request ID if supported by the application/gateway.
+- Do not infer causality solely from two log lines having timestamps within a few seconds of each other.
 
-## 19. Rootless Docker: daemon của user, không phải service rootful
+## 19. Rootless Docker: A User Daemon, Not a Rootful Service
 
-Với Docker Engine rootless được cài theo cách hỗ trợ, daemon có thể chạy dưới **systemd user service**, không phải `docker.service` system-wide.
+With rootless Docker Engine installed in a supported way, the daemon may run under a **systemd user service**, not the system-wide `docker.service`.
 
-Lệnh quan sát thường phù hợp:
+Typical observation commands:
 
 ```bash
 systemctl --user status docker.service --no-pager -l
@@ -681,96 +681,96 @@ systemctl --user is-active docker.service
 journalctl --user -u docker.service -n 100 --no-pager
 ```
 
-Socket có thể nằm ở đường dẫn kiểu:
+The socket may reside at a path like:
 
 ```text
 /run/user/<UID>/docker.sock
 ```
 
-và CLI thường dùng context/rootless endpoint phù hợp. Đừng mặc định `/var/run/docker.sock` luôn là socket được dùng.
+and the CLI typically uses the appropriate rootless context/endpoint. Do not assume `/var/run/docker.sock` is always the socket in use.
 
-### Khác biệt điều hành
+### Operational Differences
 
-| Cấu hình | Rootful Engine phổ biến | Rootless Engine theo user |
+| Configuration | Common Rootful Engine | Per-User Rootless Engine |
 | --- | --- | --- |
 | Service management | `sudo systemctl ... docker.service` | `systemctl --user ... docker.service` |
 | Journal | `sudo journalctl -u docker.service` | `journalctl --user -u docker.service` |
-| Socket | `/run/docker.sock` hoặc đường tương ứng | `/run/user/<UID>/docker.sock` khi cấu hình |
-| Process privilege | Daemon thường chạy root | Daemon chạy dưới user, namespace mapping theo cấu hình |
-| Enable at boot | Unit/system boot policy | User session/linger policy khi được cấu hình |
-| Network/storage limits | Theo host/daemon | Có thể có giới hạn khác do rootless |
+| Socket | `/run/docker.sock` or equivalent path | `/run/user/<UID>/docker.sock` when configured |
+| Process privilege | Daemon typically runs as root | Daemon runs as user, namespace mapping per config |
+| Enable at boot | Unit/system boot policy | User session/linger policy when configured |
+| Network/storage limits | Per host/daemon | May have different limits due to rootless mode |
 
-Rootless không có nghĩa “không cần vá kernel/daemon” và không làm biến mất nhu cầu quản lý log/backup. Nó giảm một số đặc quyền nhưng vẫn phải kiểm soát user, namespaces và kết nối tới host.
+Rootless does not mean "no need to patch the kernel/daemon" and does not eliminate the need for log/backup management. It reduces certain privileges, but you still must control users, namespaces, and host connections.
 
-### Đừng dùng `sudo systemctl restart docker` để điều khiển daemon rootless của user
+### Do Not Use `sudo systemctl restart docker` to Control a User's Rootless Daemon
 
-Lệnh đó có thể tác động **một daemon rootful khác**, hoặc không có unit nào. Hãy kiểm tra context/socket và chạy `systemctl --user` dưới đúng tài khoản sở hữu daemon.
+That command may affect **a different rootful daemon**, or find no unit at all. Check the context/socket and run `systemctl --user` under the exact account owning the daemon.
 
-Nếu cần rootless service chạy khi user không đăng nhập, systemd **linger** có thể liên quan; đây là policy của hệ thống và cần quyền/phê duyệt phù hợp, không tự bật cho mọi user.
+If a rootless service needs to run when the user is not logged in, systemd **linger** may be involved; this is a system policy requiring proper authorization/approval, not something to enable automatically for every user.
 
-## 20. Docker Desktop: không mặc định có systemd service trên máy CLI
+## 20. Docker Desktop: No Default systemd Service on the CLI Host
 
-Docker Desktop trên Windows/macOS thường vận hành Docker Engine trong backend/VM với cơ chế quản lý riêng. Không thể giả định:
+Docker Desktop on Windows/macOS typically runs Docker Engine inside a backend/VM with its own management mechanism. You cannot assume:
 
 ```bash
 sudo systemctl restart docker
 ```
 
-trên host Windows/macOS sẽ điều khiển đúng Docker Desktop Linux Engine.
+on a Windows/macOS host will control the Docker Desktop Linux Engine.
 
-Khi gặp lỗi:
+When troubleshooting:
 
-1. Xác định Docker Desktop đang chạy hay backend bị stop.
-2. Kiểm tra Docker Desktop version, Docker context và Engine client/server.
-3. Dùng giao diện **Troubleshoot / diagnostics / log collection** của phiên bản Desktop tương ứng.
-4. Đọc release notes/các thành phần WSL/VM/file sharing/proxy/VPN liên quan.
-5. Xác minh images, containers và volumes trước khi chọn bất kỳ thao tác reset nào.
+1. Determine whether Docker Desktop is running or the backend is stopped.
+2. Check Docker Desktop version, Docker context, and Engine client/server.
+3. Use the **Troubleshoot / diagnostics / log collection** UI for your Desktop version.
+4. Read release notes and check related WSL/VM/file sharing/proxy/VPN components.
+5. Verify images, containers, and volumes before choosing any reset operation.
 
-**Reset to factory defaults** hay các thao tác dọn dữ liệu Desktop có thể làm mất resources. Không dùng nó như bước đầu tiên khi `docker ps` mất kết nối.
+**Reset to factory defaults** or Desktop data-wipe actions can destroy resources. Do not use them as a first step when `docker ps` loses connection.
 
-### Docker Engine trên Windows Server là trường hợp khác
+### Docker Engine on Windows Server Is a Different Case
 
-Windows Server có thể vận hành Docker Engine/Windows container runtime theo dịch vụ Windows và logging backend phù hợp. Quy trình khác với `systemctl` trên Linux; cần dùng công cụ quản lý service và Event Viewer/Windows Event Log theo bản cài. Không lấy hướng dẫn systemd của bài làm recipe áp dụng nguyên xi cho Windows Server.
+Windows Server can run Docker Engine/Windows container runtime as a Windows service with its corresponding logging backend. The workflow differs from `systemctl` on Linux; use Windows service management tools and Event Viewer/Windows Event Log per installation. Do not apply this lesson's systemd instructions verbatim as a recipe for Windows Server.
 
-## 21. Docker daemon không dùng systemd: tra đúng trình quản lý dịch vụ
+## 21. Docker Daemon Without systemd: Check the Right Service Manager
 
-Một số môi trường dùng OpenRC, SysV init, supervisord hoặc process manager riêng, ví dụ trên một số Linux distributions.
+Some environments use OpenRC, SysV init, supervisord, or a custom process manager, such as on certain Linux distributions.
 
-Khi đó:
+In those cases:
 
-- `systemctl` có thể không có hoặc không quản lý Docker daemon.
-- Nhật ký có thể ở syslog, host log files, tập trung logging hoặc output của process manager.
-- Cấu hình daemon có thể dùng flags/tệp khác với Linux package Docker CE trên systemd.
-- Không khởi động một **`dockerd` thứ hai** bằng shell trên host đang có daemon chỉ vì không thấy `docker.service`.
+- `systemctl` may not exist or may not manage the Docker daemon.
+- Logs may live in syslog, host log files, centralized logging, or process manager output.
+- Daemon configuration may use different flags/files than the Linux Docker CE systemd package.
+- Do not start a **second `dockerd`** via shell on a host that already has a daemon just because `docker.service` is missing.
 
-### Vì sao `dockerd -D` không phải lệnh xem log an toàn?
+### Why Is `dockerd -D` Not a Safe Log-Viewing Command?
 
-`dockerd -D` là cách chạy Docker daemon trong chế độ debug/foreground ở một số tình huống phát triển/chẩn đoán; nếu chạy trực tiếp trên host đang có daemon, nó có thể tranh socket, network, storage directory hoặc tài nguyên quản lý.
+`dockerd -D` runs the Docker daemon in debug/foreground mode in certain development/diagnostic scenarios; if run directly on a host with an active daemon, it can contend over the socket, network, storage directory, or managed resources.
 
-Để **xem log của daemon hiện tại**, hãy đọc output từ **process manager đang quản lý nó**. Chỉ dùng debug daemon riêng trong môi trường cô lập với sockets/data dirs khác khi có kế hoạch rõ ràng.
+To **view logs of the current daemon**, read output from the **process manager managing it**. Only run a separate debug daemon in an isolated environment with distinct sockets/data dirs when you have a clear plan.
 
-## 22. Nhật ký nhiều hay ít phụ thuộc log level và retention
+## 22. Log Volume Depends on Log Level and Retention
 
-Daemon hỗ trợ các mức logging theo cấu hình/version. Mức `debug` thường sinh nhiều dòng hơn `info`, hữu ích khi chẩn đoán sâu nhưng cũng có rủi ro:
+The daemon supports logging levels depending on configuration/version. The `debug` level generally produces many more lines than `info`, which is useful for deep diagnosis but carries risks:
 
-- Log volume lớn, chiếm disk hoặc journal quota.
-- Chứa metadata về registry, network, request/paths hoặc thông tin nhạy cảm.
-- Tăng noise khiến tìm lỗi gốc khó hơn.
-- Chi phí thu thập/logging pipeline tăng.
-- Nếu chưa có retention, có thể đẩy host đến disk-pressure.
+- Large log volume consuming disk or journal quota.
+- Containing metadata about registries, networks, requests/paths, or sensitive details.
+- Increasing noise, making the root error harder to spot.
+- Increasing collection/logging pipeline costs.
+- Without retention limits, pushing the host into disk pressure.
 
-### Cách xử lý khi cần debug trong thời gian ngắn
+### How to Handle Short-Term Debugging Needs
 
-1. Xác nhận lỗi khó tái hiện và vì sao `info`/`warning` không đủ.
-2. Chọn staging hoặc một node ít rủi ro trước.
-3. Biết Docker daemon/version có hỗ trợ reload log level không; kiểm tra trước.
-4. Đặt thời gian bật debug, giới hạn người đọc log, bảo vệ secrets.
-5. Thu thập dữ liệu, khôi phục level chuẩn và ghi nhận kết quả.
-6. Kiểm tra disk/journal usage và retention.
+1. Confirm the error is hard to reproduce and why `info`/`warning` is insufficient.
+2. Choose staging or a lower-risk node first.
+3. Know whether your Docker daemon/version supports reloading the log level; verify beforehand.
+4. Timebox enabling debug, restrict who can read logs, and protect secrets.
+5. Collect data, restore the standard level, and document findings.
+6. Check disk/journal usage and retention.
 
-Không sửa `daemon.json` bật debug vĩnh viễn rồi restart production không kiểm soát.
+Do not edit `daemon.json` to enable debug permanently and restart production uncontrollably.
 
-### Xem journal usage một cách read-only
+### Viewing Journal Usage Read-Only
 
 ```bash
 journalctl --disk-usage
@@ -779,41 +779,41 @@ df -i
 docker system df -v
 ```
 
-`journalctl --disk-usage` chỉ tính lượng journal mà journald quản lý, không đại diện tổng Docker image layers, volumes, container logs và bind mounts. `docker system df -v` cũng không bao quát mọi byte từ host-side journald, bind mounts hay external storage. Phải nhìn cả hai bên.
+`journalctl --disk-usage` only accounts for journals managed by journald, not total Docker image layers, volumes, container logs, and bind mounts. Likewise, `docker system df -v` does not cover every byte from host-side journald, bind mounts, or external storage. You must look at both sides.
 
-## 23. Bảo mật nhật ký: log là bằng chứng và cũng là dữ liệu nhạy cảm
+## 23. Log Security: Logs Are Both Evidence and Sensitive Data
 
-Daemon/kernel/container logs có thể chứa:
+Daemon/kernel/container logs can contain:
 
-- Tên host, path, image repository, network topology, service labels.
-- Dấu vết registry endpoints, image tags/digests và request metadata.
-- Lỗi TLS, credential/auth, thông tin trong command hoặc environment nếu phần mềm log sai.
-- Dữ liệu nghiệp vụ trong stdout/stderr ứng dụng.
-- Thông tin user/session hoặc PII trong request logs.
+- Hostnames, paths, image repositories, network topology, service labels.
+- Traces of registry endpoints, image tags/digests, and request metadata.
+- TLS/credential/auth errors, command or environment details if software logs improperly.
+- Business data in application stdout/stderr.
+- User/session details or PII in request logs.
 
-**Nguyên tắc:**
+**Principles:**
 
-- Chỉ cấp quyền đọc host journal và Docker socket cho người thực sự cần.
-- Không đưa toàn bộ `docker info`, `journalctl` hoặc `docker inspect` chưa lọc lên issue công khai.
-- Redact secrets nhưng giữ timestamp, error code, version và correlation IDs cần thiết.
-- Thiết lập retention/rotation và log forwarding theo quy định dữ liệu.
-- Bảo vệ tính toàn vẹn nhật ký khi phục vụ audit/incident response.
-- Không xóa journal hoặc reset Docker data store khi chưa thu thập bằng chứng quan trọng.
-- Khi chia sẻ stack trace, loại token, session cookie, private key, database URL chứa mật khẩu.
+- Grant read access to host journals and the Docker socket only to those who truly need it.
+- Do not post unfiltered `docker info`, `journalctl`, or `docker inspect` output to public issues.
+- Redact secrets while preserving necessary timestamps, error codes, versions, and correlation IDs.
+- Configure retention/rotation and log forwarding per data policies.
+- Protect log integrity when used for audit/incident response.
+- Do not delete journals or reset the Docker data store before collecting critical evidence.
+- When sharing stack traces, strip tokens, session cookies, private keys, and database URLs containing passwords.
 
-### Docker group không phải quyền quan sát log vô hại
+### The `docker` Group Is Not a Harmless Log-Viewing Permission
 
-Một user được quyền gọi Docker API rootful trên host thường có khả năng tạo container với mounts/privileges rất mạnh. Đừng mở rộng nhóm `docker` cho mọi người chỉ để đọc daemon logs; có thể cấp quyền journal **riêng** theo chính sách và dùng hệ thống observability thay cho quyền quản trị host.
+A user authorized to call the rootful Docker API on a host can typically create containers with very powerful mounts/privileges. Do not expand the `docker` group to everyone just to read daemon logs; grant **separate** journal read access per policy and use an observability system instead of host administrative privileges.
 
-## 24. Lab an toàn: đối chiếu container log, Docker events và daemon journal
+## 24. Safe Lab: Correlating Container Logs, Docker Events, and Daemon Journal
 
-Lab này **không yêu cầu sửa unit**, không bật debug, không thay `daemon.json` và không restart daemon thật. Nó chỉ tạo **một container Alpine thử nghiệm** rồi quan sát ba nguồn log.
+This lab **does not require modifying units**, enabling debug, changing `daemon.json`, or restarting a real daemon. It creates only **a single test Alpine container** and observes three log sources.
 
-Yêu cầu: Docker Engine hoặc Docker Desktop hoạt động, quyền pull `alpine:3.21` nếu image chưa có, quyền tạo container demo trong daemon đúng context. Đối với phần `journalctl`, chỉ thực hiện nếu bạn thực sự ở **Linux host dùng systemd** và có quyền đọc journal; nếu không, xem hướng dẫn tương ứng cho Desktop/rootless phía trên.
+Requirements: a working Docker Engine or Docker Desktop, permission to pull `alpine:3.21` if not already present, and permission to create a demo container in the right daemon context. For the `journalctl` part, run it only if you are actually on a **Linux host using systemd** and have journal read access; otherwise refer to the Desktop/rootless guidance above.
 
-**An toàn:** tên `engine-ops-logs-lab` phải chưa thuộc container khác. Nếu đã có, không xóa hay thay thế; chọn tên demo mới và thay đồng nhất trong các lệnh.
+**Safety:** The name `engine-ops-logs-lab` must not belong to another container. If it already exists, do not delete or replace it; pick a new demo name and substitute it consistently across commands.
 
-### 24.1. Xác định endpoint và trạng thái (đọc-only)
+### 24.1. Identify Endpoint and Status (Read-Only)
 
 ```bash
 docker context show
@@ -822,9 +822,9 @@ docker info --format 'daemon={{.Name}} os={{.OperatingSystem}}'
 docker ps --filter name=engine-ops-logs-lab
 ```
 
-Nếu `docker version` không kết nối được daemon, **không chạy lab**; hãy chẩn đoán theo mục 13.
+If `docker version` cannot connect to the daemon, **do not run the lab**; diagnose per Section 13.
 
-### 24.2. Chạy một container chỉ in log
+### 24.2. Run a Container That Only Prints Logs
 
 ```bash
 docker run -d \
@@ -835,9 +835,9 @@ docker run -d \
   sh -c 'echo "APP_STDOUT: demo started"; echo "APP_STDERR: demo sample" >&2; sleep 900'
 ```
 
-Container chỉ in hai dòng rồi ngủ tạm thời. Nó không publish port, không mount host, không có volume và không cần thêm capabilities. `--network none` giúp tránh phát sinh kết nối ngoài không cần thiết; lần pull image ban đầu do daemon thực hiện và có thể cần network.
+The container simply prints two lines and sleeps temporarily. It publishes no ports, mounts no host paths, has no volumes, and needs no extra capabilities. `--network none` avoids unnecessary outbound connections; the initial image pull is performed by the daemon and may require network access.
 
-### 24.3. Xem container stdout/stderr
+### 24.3. View Container stdout/stderr
 
 ```bash
 docker logs --timestamps --tail 50 engine-ops-logs-lab
@@ -846,16 +846,16 @@ docker inspect engine-ops-logs-lab \
   --format 'id={{.Id}} image={{.Image}} status={{.State.Status}}'
 ```
 
-Kết quả log mang tính minh họa:
+Illustrative log output:
 
 ```text
 2026-11-30T09:00:00.000000000Z APP_STDOUT: demo started
 2026-11-30T09:00:00.000000000Z APP_STDERR: demo sample
 ```
 
-Thời điểm thực tế thay đổi. Đây là output của lệnh `sh` **trong container**, không phải lời báo của `dockerd` về trạng thái socket.
+Actual timestamps will vary. This is the output of the `sh` command **inside the container**, not `dockerd` reporting socket status.
 
-### 24.4. Xem daemon journal nếu là Linux systemd host
+### 24.4. View Daemon Journal If on a Linux systemd Host
 
 ```bash
 systemctl status docker.service --no-pager -l
@@ -863,23 +863,23 @@ sudo journalctl -u docker.service -b -n 80 --no-pager
 sudo journalctl -u containerd.service -b -n 60 --no-pager
 ```
 
-Bạn có thể thấy sự kiện daemon/service khác với hai dòng `APP_STDOUT` và `APP_STDERR`.
+You may see daemon/service events distinct from the two `APP_STDOUT` and `APP_STDERR` lines.
 
-**Không bảo đảm** thao tác khởi tạo container bình thường sẽ tạo một dòng daemon journal riêng: mức log và cách Engine ghi dữ liệu có thể khác. Mục đích là **biết đọc đúng nguồn**, không ép phải tìm thấy một chuỗi cố định.
+**There is no guarantee** that normal container creation will emit a separate daemon journal line: log levels and how the Engine records data can differ. The goal is **knowing how to read the right source**, not forcing a fixed string match.
 
-Nếu chạy Docker Desktop hoặc remote daemon, `journalctl` trên laptop CLI không phải nguồn journal phù hợp; bỏ qua phần này hoặc truy cập nhật ký phía server bằng kênh được phép.
+If running Docker Desktop or a remote daemon, `journalctl` on the CLI laptop is not the right journal source; skip this part or access server-side logs through an authorized channel.
 
-### 24.5. Theo dõi events khi dừng và start đúng container demo
+### 24.5. Watch Events While Stopping and Starting Only the Demo Container
 
-Trong terminal thứ nhất:
+In the first terminal:
 
 ```bash
 docker events --filter 'container=engine-ops-logs-lab'
 ```
 
-Giữ terminal này mở trong thời gian thử, nhấn **Ctrl+C** khi kết thúc.
+Keep this terminal open during the test, and press **Ctrl+C** when finished.
 
-Trong terminal thứ hai, sau khi xác nhận `engine-ops-logs-lab` đúng là container demo:
+In the second terminal, after confirming `engine-ops-logs-lab` is indeed the demo container:
 
 ```bash
 docker stop engine-ops-logs-lab
@@ -889,29 +889,29 @@ docker ps --filter name=engine-ops-logs-lab
 docker logs --tail 10 engine-ops-logs-lab
 ```
 
-Terminal sự kiện thường hiển thị những event kiểu `stop`, `start` và các bước liên quan theo phiên bản. Container có thể in lại dòng `APP_STDOUT` khi process khởi động lại. Số lượng/thứ tự event và output phụ thuộc Engine/platform.
+The events terminal typically shows `stop`, `start`, and related events depending on version. The container may reprint the `APP_STDOUT` line when the process restarts. Event counts/order and output depend on Engine/platform.
 
-**Điều chứng minh được:** `docker events` biểu diễn vòng đời container; `docker logs` biểu diễn stdout/stderr app; journal biểu diễn hoạt động của unit/daemon. Ba nguồn **không thay thế nhau**.
+**What this demonstrates:** `docker events` reflects the container lifecycle; `docker logs` reflects app stdout/stderr; the journal reflects unit/daemon activity. The three sources **do not replace one another**.
 
-### 24.6. Dọn đúng đối tượng lab
+### 24.6. Clean Up Only the Lab Object
 
-Sau khi đã xác nhận ID/label thuộc đúng lab và không còn cần dữ liệu log:
+After confirming the ID/label belongs to the lab and the log data is no longer needed:
 
 ```bash
 docker inspect engine-ops-logs-lab \
   --format '{{index .Config.Labels "training.scope"}}'
 
-# Chỉ xóa đúng container demo sau khi nhãn là engine-log-lab:
+# Remove only the demo container once the label is confirmed as engine-log-lab:
 docker rm -f engine-ops-logs-lab
 ```
 
-Không chạy `docker system prune` hoặc `docker volume prune`. Vì demo không có named volumes, việc xóa container không ảnh hưởng data volumes của project khác.
+Do not run `docker system prune` or `docker volume prune`. Since the demo has no named volumes, removing the container does not affect other projects' data volumes.
 
-## 25. Sự cố mẫu A: daemon fail sau khi sửa cấu hình
+## 25. Sample Incident A: Daemon Fails After Editing Configuration
 
-Giả sử một kỹ sư sửa `/etc/docker/daemon.json`, sau đó Docker API mất kết nối. Mục tiêu là **chẩn đoán nguyên nhân trước khi thử lại**.
+Suppose an engineer edits `/etc/docker/daemon.json`, and then the Docker API loses connection. The goal is to **diagnose the cause before retrying**.
 
-### Dấu hiệu
+### Symptoms
 
 ```text
 docker ps
@@ -921,7 +921,7 @@ systemctl status docker.service
 → failed / exit-code
 ```
 
-### Thu thập bằng chứng
+### Collecting Evidence
 
 ```bash
 systemctl status docker.service --no-pager -l
@@ -929,55 +929,55 @@ sudo journalctl -u docker.service -b -n 200 --no-pager
 systemctl cat docker.service
 ```
 
-Nếu journal cho thấy JSON invalid hoặc duplicate directive, hãy:
+If the journal shows invalid JSON or duplicate directives:
 
-1. So sánh thay đổi gần nhất của `daemon.json` và các unit drop-ins.
-2. Kiểm tra config bằng validator của phiên bản đã cài.
-3. Đánh giá systemd `ExecStart` có đang cung cấp cùng option không.
-4. Phục hồi **config đã kiểm chứng**, không xóa bỏ toàn bộ daemon configuration.
-5. Chỉ khởi động lại/reload theo kế hoạch và kiểm tra API sau thay đổi.
+1. Compare the most recent changes to `daemon.json` and unit drop-ins.
+2. Check the config using the installed version's validator.
+3. Evaluate whether systemd `ExecStart` is supplying the same option.
+4. Restore a **verified config**, rather than deleting the entire daemon configuration.
+5. Restart/reload only per plan and verify the API after the change.
 
-**Không khắc phục bằng cách xóa `/var/lib/docker`.** Image store, containers metadata và volumes là tài sản dữ liệu; lỗi JSON không yêu cầu reset toàn bộ Docker data root.
+**Do not fix this by deleting `/var/lib/docker`.** The image store, container metadata, and volumes are data assets; a JSON syntax error does not require wiping the entire Docker data root.
 
-## 26. Sự cố mẫu B: nâng kernel, daemon active nhưng containers không start
+## 26. Sample Incident B: Kernel Upgrade, Daemon Active but Containers Fail to Start
 
-Sau khi cập nhật OS/kernel, `systemctl is-active docker` báo `active`, nhưng container start thất bại với lỗi overlay/cgroup hoặc OCI runtime.
+After an OS/kernel update, `systemctl is-active docker` reports `active`, yet container starts fail with overlay/cgroup or OCI runtime errors.
 
-### Quy trình khoanh vùng
+### Isolation Procedure
 
 ```bash
-# Trên Linux daemon host:
+# On the Linux daemon host:
 uname -r
 cat /etc/os-release
 systemctl status docker.service --no-pager
 
-# Qua đúng Docker context:
+# Via the right Docker context:
 docker version
 docker info
 docker ps -a
 
-# Trên daemon host:
+# On the daemon host:
 sudo journalctl -u docker.service -b -n 150 --no-pager
 sudo journalctl -u containerd.service -b -n 150 --no-pager
 sudo journalctl -k -b -n 150 --no-pager
 ```
 
-Đối chiếu:
+Cross-check:
 
-- Kernel đang boot với kernel/package dự kiến sau maintenance.
-- Docker Engine/containerd/runc version và compatibility.
+- Whether the booted kernel matches the expected kernel/package after maintenance.
+- Docker Engine/containerd/runc versions and compatibility.
 - Storage driver/backing filesystem.
-- Cgroup version/controller.
-- Security module denials hoặc mount permission.
-- Khả năng khôi phục từ host snapshot/previous kernel theo runbook.
+- Cgroup version/controllers.
+- Security module denials or mount permissions.
+- Ability to roll back from a host snapshot/previous kernel per runbook.
 
-**Không đổi sang `--privileged` cho mọi container** chỉ để vượt lỗi cgroup/namespace chưa hiểu. Điều đó làm tăng quyền rất mạnh mà không bảo đảm giải quyết nguyên nhân gốc.
+**Do not switch all containers to `--privileged`** just to bypass an uninvestigated cgroup/namespace error. That grants broad privileges without guaranteeing the root cause is resolved.
 
-## 27. Sự cố mẫu C: Docker daemon chạy, nhưng đĩa hoặc journal đầy
+## 27. Sample Incident C: Docker Daemon Running, but Disk or Journal Is Full
 
-Khi host disk gần đầy, Docker có thể không ghi metadata/container writable layer/logs hoặc pull image mới. Journal nhiều dữ liệu cũng có thể chiếm một phần dung lượng host.
+When the host disk is nearly full, Docker may fail to write metadata/container writable layers/logs or pull new images. Large journals can also consume significant host space.
 
-### Quan sát trước khi dọn
+### Observe Before Cleaning
 
 ```bash
 df -h
@@ -987,17 +987,17 @@ docker system df -v
 docker ps --size
 ```
 
-So sánh:
+Compare:
 
-- `df -h`: dung lượng filesystem.
-- `df -i`: inode usage, giúp phát hiện trường hợp **còn byte nhưng hết inode**.
-- `journalctl --disk-usage`: dung lượng journal ở phía host.
-- `docker system df -v`: image/container/volume/build cache theo Engine.
-- `docker ps --size`: writable layer/container size theo Engine, **không cộng toàn bộ volume hoặc logging backend**.
+- `df -h`: filesystem capacity.
+- `df -i`: inode usage, helping detect **free bytes remaining but inodes exhausted**.
+- `journalctl --disk-usage`: host-side journal usage.
+- `docker system df -v`: images/containers/volumes/build cache per the Engine.
+- `docker ps --size`: writable layer/container size per the Engine, **excluding all volumes or logging backends**.
 
-### Bảo vệ bằng chứng và dữ liệu
+### Protect Evidence and Data
 
-Không tự thực hiện:
+Do not impulsively run:
 
 ```text
 rm -rf /var/lib/docker
@@ -1006,70 +1006,70 @@ journalctl --vacuum-time=1s
 truncate -s 0 /var/log/...
 ```
 
-trên hệ thống đang điều tra. Những thao tác đó có thể xóa dữ liệu, backup/log evidence hoặc phá image rollback. Hãy xác định phần tiêu thụ dung lượng, retention policy, owner và tác động trước khi dọn một đối tượng cụ thể.
+on a system under investigation. Those actions can destroy data, backup/log evidence, or break image rollback. Identify the consumer, retention policy, owner, and impact before cleaning up any specific object.
 
-Khi cần log rotation cho ứng dụng, ưu tiên cấu hình logging driver và retention từ lúc tạo container; thay default logging config của daemon **không tự áp dụng cho mọi container đã được tạo trước đó**. Kiểm tra policy của driver và rollout container hợp lệ.
+When log rotation is needed for applications, prefer configuring the logging driver and retention at container creation; changing the daemon's default logging config **does not retroactively apply to all previously created containers**. Check the driver policy and roll out containers properly.
 
-## 28. Chuẩn bị bảo trì daemon có kiểm soát
+## 28. Preparing Controlled Daemon Maintenance
 
-Một thay đổi chủ động như nâng Docker Engine, cập nhật daemon config hoặc reboot host cần kiểm chứng nhiều tầng.
+A proactive change such as upgrading Docker Engine, updating daemon config, or rebooting the host requires multi-layer verification.
 
 ```mermaid
 flowchart TD
-    A["Change request được phê duyệt"] --> B["Inventory daemon/container/volumes"]
+    A["Approved change request"] --> B["Inventory daemon/containers/volumes"]
     B --> C["Backup + restore plan + maintenance window"]
     C --> D["Staging validation / compatibility"]
-    D --> E["Drain traffic nếu có khả năng"]
-    E --> F["Stop/reload/restart/update theo plan"]
+    D --> E["Drain traffic if possible"]
+    E --> F["Stop/reload/restart/update per plan"]
     F --> G["Docker service + API + runtime checks"]
     G --> H["Health, logs, network, storage, smoke tests"]
-    H --> I{"Tiêu chí đạt?"}
-    I -->|"Có"| J["Đưa traffic trở lại + giám sát"]
-    I -->|"Không"| K["Thu evidence + recovery/rollback"]
+    H --> I{"Criteria met?"}
+    I -->|"Yes"| J["Restore traffic + monitor"]
+    I -->|"No"| K["Collect evidence + recovery/rollback"]
 ```
 
-### Trước khi thay đổi
+### Before the Change
 
-- Xác nhận **đúng Docker context và daemon host**.
-- Kiểm tra Engine, OS/kernel, containerd/runc, Compose/Buildx versions.
-- Ghi danh sách critical containers, restart policies, healthcheck, volumes và networks.
-- Xác nhận backup dữ liệu quan trọng/khả năng restore.
-- Đọc Docker/OS release notes và config compatibility.
-- Kiểm tra disk/inode headroom cho image, logs và temp files.
-- Chốt maintenance window, thông báo service owners và theo dõi SLO.
-- Nếu có nhiều nodes, rút traffic và cập nhật từng failure domain.
-- Ghi quyết định có dùng live-restore hay không dựa trên **đúng tình huống được hỗ trợ**.
+- Confirm the **exact Docker context and daemon host**.
+- Check Engine, OS/kernel, containerd/runc, Compose/Buildx versions.
+- List critical containers, restart policies, healthchecks, volumes, and networks.
+- Verify backups of critical data and restore capability.
+- Read Docker/OS release notes and config compatibility.
+- Check disk/inode headroom for images, logs, and temporary files.
+- Lock in the maintenance window, notify service owners, and monitor SLOs.
+- With multiple nodes, drain traffic and update one failure domain at a time.
+- Document whether to use live-restore based on **actual supported conditions**.
 
-### Sau khi thay đổi
+### After the Change
 
 ```bash
-# Trên daemon host Linux systemd:
+# On the Linux systemd daemon host:
 systemctl status docker.service --no-pager -l
 sudo journalctl -u docker.service -b -n 100 --no-pager
 
-# Qua đúng context của daemon:
+# Via the daemon's right context:
 docker version
 docker info
 docker ps -a
 ```
 
-Sau đó kiểm tra:
+Then verify:
 
-1. Khởi tạo container test được trên runtime mới.
-2. App services có state đúng, mounts/volumes/ports/DNS bình thường.
-3. Health/readiness và business smoke tests pass.
-4. Image/digest, config và secrets đúng với release target.
-5. Không có lỗi mới ở kernel/containerd/daemon journal.
-6. Logging/metrics/alerts và disk utilization bình thường.
-7. Có đường rollback/recovery nếu phát sinh regression sau khi đưa traffic trở lại.
+1. A test container can be started on the new runtime.
+2. App services are in the right state with normal mounts/volumes/ports/DNS.
+3. Health/readiness and business smoke tests pass.
+4. Images/digests, configs, and secrets match the release target.
+5. No new errors appear in kernel/containerd/daemon journals.
+6. Logging/metrics/alerts and disk utilization are normal.
+7. A rollback/recovery path exists if regression occurs after restoring traffic.
 
-**Đừng gọi bảo trì thành công chỉ vì `docker version` in ra số phiên bản mới.** Cần xác minh ứng dụng thực sự có khả năng phục vụ và dữ liệu không bị hỏng.
+**Do not declare maintenance successful just because `docker version` prints the new version number.** You must verify that the application can actually serve traffic and that data is intact.
 
-## 29. `live-restore` không bảo đảm daemon restart không gián đoạn
+## 29. `live-restore` Does Not Guarantee Disruption-Free Daemon Restarts
 
-Docker có tùy chọn **live restore** để giữ một số standalone container processes chạy khi daemon trở nên không khả dụng, theo phiên bản và điều kiện hỗ trợ.
+Docker provides the **live restore** option to keep certain standalone container processes running while the daemon becomes unavailable, subject to supported versions and conditions.
 
-Ví dụ tham khảo:
+Reference example:
 
 ```json
 {
@@ -1077,22 +1077,22 @@ Ví dụ tham khảo:
 }
 ```
 
-Nhưng:
+However:
 
-- Không bảo vệ được **host reboot hoặc kernel reboot**.
-- Không được bảo đảm hoạt động qua mọi nâng cấp daemon không tương thích.
-- Không thay thế load balancing, readiness hoặc multi-host failover.
-- Các thao tác tạo/quản lý container mới không hoạt động bình thường khi daemon chưa trở lại.
-- Nếu daemon ngừng đọc stdout/stderr quá lâu, buffer log có thể đầy và ảnh hưởng tiến trình ghi log.
-- Có khác biệt giữa standalone containers và Swarm-managed services.
+- It does not protect against a **host reboot or kernel reboot**.
+- It is not guaranteed to work across all incompatible daemon upgrades.
+- It does not replace load balancing, readiness probes, or multi-host failover.
+- Creating or managing new containers will not work normally until the daemon returns.
+- If the daemon stops reading stdout/stderr for too long, log buffers can fill up and affect processes writing logs.
+- Differences exist between standalone containers and Swarm-managed services.
 
-Do vậy hãy **thử trên staging** theo đúng bản Docker đang dùng; không dùng `live-restore` làm lời hứa zero downtime để bỏ qua maintenance window/backup.
+Therefore, **test in staging** with your exact Docker version; do not treat `live-restore` as a zero-downtime promise to skip maintenance windows/backups.
 
-## 30. CI/CD và tự động hóa: đọc trạng thái an toàn, thay đổi có điều kiện
+## 30. CI/CD and Automation: Safe Status Reads, Conditional Changes
 
-Một số job automation cần biết daemon nào chạy và tình trạng của nó. Đừng dùng những vòng lặp tự động `systemctl restart docker` khi API chậm; chúng có thể tạo outage lan rộng.
+Some automation jobs need to know which daemon is running and its health. Do not use automated `systemctl restart docker` loops when the API is slow; they can trigger cascading outages.
 
-### Checks an toàn hơn khi điều tra
+### Safer Checks During Investigation
 
 ```bash
 docker context show
@@ -1101,126 +1101,126 @@ docker info --format 'daemon={{.Name}} driver={{.Driver}}'
 docker ps --format '{{.Names}} {{.Status}}'
 ```
 
-Nếu kết quả cho thấy daemon không hoạt động, pipeline nên:
+If results show the daemon is down, the pipeline should:
 
-1. Phân loại lỗi endpoint/context/auth/network với daemon failure.
-2. Thu thập event/status hoặc gửi cảnh báo phù hợp; nếu API down, dùng host journal agent/monitor.
-3. Không tự reset `daemon.json` hoặc xóa volumes.
-4. Tách check service health với check ứng dụng nghiệp vụ.
-5. Chỉ thực hiện remediation/restart khi có runbook, owner, giới hạn lần thử và điều kiện an toàn.
+1. Separate endpoint/context/auth/network errors from daemon failures.
+2. Collect events/status or send appropriate alerts; if the API is down, use a host journal agent/monitor.
+3. Never auto-reset `daemon.json` or delete volumes.
+4. Separate service health checks from business application checks.
+5. Perform remediation/restart only when backed by a runbook, owner, retry limit, and safety conditions.
 
-### Không đặt Docker socket trong mọi CI container
+### Do Not Place the Docker Socket Inside Every CI Container
 
-Mount `/var/run/docker.sock` vào một build/test container cho quyền mạnh với host daemon. Nếu pipeline cần build, cân nhắc builder được cô lập, runner chuyên biệt, rootless/remote build service hoặc phương án có kiểm soát quyền.
+Mounting `/var/run/docker.sock` into a build/test container grants high privileges over the host daemon. If a pipeline needs to build images, consider isolated builders, dedicated runners, rootless/remote build services, or privilege-controlled alternatives.
 
-**Audit sự thay đổi daemon** cần ghi ai đã áp dụng config/update, phiên bản trước/sau, log evidence và kết quả sau rollout.
+**Auditing daemon changes** should record who applied the config/update, before/after versions, log evidence, and post-rollout results.
 
-## 31. Ma trận chẩn đoán theo triệu chứng
+## 31. Symptom-Based Diagnostic Matrix
 
-| Triệu chứng | Nguồn xem trước | Nhóm giả thuyết | Hướng xử lý |
+| Symptom | Check first | Hypothesis group | Action direction |
 | --- | --- | --- | --- |
-| `docker ps` báo Cannot connect | Context/client + `systemctl`/journal phía host | Daemon stop, socket, permission, remote endpoint | Kiểm tra đúng daemon, đọc lỗi start |
-| `systemctl active` nhưng CLI không vào được | Socket/context/TLS/client metadata | Context khác, socket access, API endpoint | Kiểm tra `docker version`/endpoint |
-| Docker daemon vừa crash lúc start | `journalctl -u docker.service` | Config JSON, duplicate flags, disk, runtime | Đọc lỗi gốc, validate config |
-| `Start request repeated too quickly` | Journal các dòng trước | Startup fail lặp, systemd rate limiting | Sửa nguyên nhân gốc trước khi start lại |
-| `docker run` tạo container lỗi | CLI output + daemon/containerd journal | OCI runtime, mount, network, cgroup | Inspect container state, host kernel |
-| API container HTTP 500 | `docker logs`, APM, gateway logs | App logic, dependency | Debug ứng dụng, không restart daemon mù |
-| Container unhealthy nhưng running | `docker inspect .State.Health` | Probe, startup, dependency | Kiểm tra readiness/liveness hợp đồng |
-| Container OOMKilled | `docker inspect` + kernel journal | Memory limit/host pressure | Resource profiling và tuning |
-| Container `docker logs` rỗng | `HostConfig.LogConfig`/logging backend | Driver, collector, app không ghi stdout | Kiểm tra đúng pipeline log |
-| `journalctl -u docker` không có dòng APP_LOG | Daemon/unit journal không phải app stdout | Đang xem nhầm nguồn | Dùng `docker logs`/container logging backend |
-| Container start xong rồi die | `docker events` + `docker logs` | Entrypoint exit/crash | Inspect exit code và app error |
-| `docker stop` xong daemon tự lên lại | `docker.socket`/unit triggers | Socket activation | Kiểm tra socket/service scope |
-| Sửa `daemon.json` nhưng không áp dụng | Reload support/daemon restart | Thay đổi chưa được daemon đọc | Kiểm tra `CanReload` và maintenance plan |
-| `systemctl daemon-reload` xong vẫn config cũ | Unit reload khác daemon reload | Nhầm đối tượng | Xác định config và áp dụng đúng tầng |
-| Không có `docker.service` trên laptop | Desktop/rootless/remote/non-systemd | Sai platform/host | Dùng backend/service manager đúng |
-| Kernel reboot xong container không lên | Host/kernel/daemon journal | Service enable/restart policy/mounts | Xác nhận boot + storage/network |
-| Docker pull/build lỗi TLS/DNS | Daemon logs + network/proxy/cert | Host proxy, CA, registry auth | Test từ đúng daemon endpoint |
-| Disk đầy dù `docker system df` nhỏ | Host journal, bind mount, filesystem, inodes | Logger/disk backend ngoài Docker accounting | `df`/`journalctl --disk-usage` |
-| Cổng publish lỗi | Daemon journal + host listener/firewall | Host port conflict, rootless network policy | Chọn đúng port/network, không flush firewall |
-| Rootless Docker không có log ở system journal | `journalctl --user` | Per-user service | Đọc đúng user unit |
-| Docker context mới nhưng volume cũ “mất” | Context + volume inventory | Đang dùng daemon/backend khác | Không tạo volume mới rồi kết luận dữ liệu mất |
-| Bật debug xong journal tăng mạnh | Daemon log level/journal usage | Log verbosity cao | Hạn chế thời gian debug, rotation policy |
+| `docker ps` reports Cannot connect | Context/client + host `systemctl`/journal | Daemon stopped, socket, permissions, remote endpoint | Verify right daemon, read startup errors |
+| `systemctl active` but CLI cannot connect | Socket/context/TLS/client metadata | Different context, socket access, API endpoint | Check `docker version`/endpoint |
+| Docker daemon crashes at start | `journalctl -u docker.service` | JSON config, duplicate flags, disk, runtime | Read root error, validate config |
+| `Start request repeated too quickly` | Preceding journal lines | Repeated startup failures, systemd rate limiting | Fix root cause before restarting |
+| `docker run` fails to create container | CLI output + daemon/containerd journal | OCI runtime, mount, network, cgroup | Inspect container state, host kernel |
+| API container HTTP 500 | `docker logs`, APM, gateway logs | App logic, dependency | Debug application; do not restart daemon blindly |
+| Container unhealthy yet running | `docker inspect .State.Health` | Probe, startup, dependency | Check readiness/liveness contract |
+| Container OOMKilled | `docker inspect` + kernel journal | Memory limit/host pressure | Resource profiling and tuning |
+| Container `docker logs` empty | `HostConfig.LogConfig`/logging backend | Driver, collector, app not writing stdout | Check the right log pipeline |
+| `journalctl -u docker` lacks `APP_LOG` lines | Daemon/unit journal is not app stdout | Looking at the wrong source | Use `docker logs`/container logging backend |
+| Container starts then dies | `docker events` + `docker logs` | Entrypoint exit/crash | Inspect exit code and app errors |
+| Daemon restarts after `docker stop` | `docker.socket`/unit triggers | Socket activation | Check socket/service scope |
+| Edited `daemon.json` not applied | Reload support/daemon restart | Change not yet read by daemon | Check `CanReload` and maintenance plan |
+| Still old config after `systemctl daemon-reload` | Unit reload vs daemon reload | Wrong target | Identify config and apply at the right layer |
+| No `docker.service` on laptop | Desktop/rootless/remote/non-systemd | Wrong platform/host | Use the right backend/service manager |
+| Container does not come up after kernel reboot | Host/kernel/daemon journal | Service enablement/restart policy/mounts | Verify boot + storage/network |
+| Docker pull/build TLS/DNS errors | Daemon logs + network/proxy/cert | Host proxy, CA, registry auth | Test from the right daemon endpoint |
+| Disk full despite small `docker system df` | Host journal, bind mounts, filesystem, inodes | Logger/disk consumers outside Docker accounting | `df`/`journalctl --disk-usage` |
+| Port publishing failure | Daemon journal + host listener/firewall | Host port conflict, rootless network policy | Choose right port/network; do not flush firewall |
+| Rootless Docker has no logs in system journal | `journalctl --user` | Per-user service | Read the right user unit |
+| New Docker context shows old volumes "missing" | Context + volume inventory | Using a different daemon/backend | Do not create a new volume and assume data loss |
+| Journal grows rapidly after enabling debug | Daemon log level/journal usage | High log verbosity | Timebox debug, enforce rotation policy |
 
-## 32. Bài tập và câu hỏi tự kiểm tra
+## 32. Exercises and Self-Check Questions
 
-**Bài 1 – Client và server.** `docker version` hiển thị phần `Client` nhưng không có `Server` và báo `Cannot connect`. Có thể khẳng định toàn bộ containers đã dừng không? Ba bước kiểm tra tiếp theo là gì?
+**Exercise 1 – Client and server.** `docker version` displays the `Client` section but no `Server` and reports `Cannot connect`. Can you conclude all containers have stopped? What are the next three checks?
 
-**Bài 2 – Systemd state.** `systemctl is-enabled docker.service` trả `enabled` nhưng `is-active` trả `inactive`. Ý nghĩa của hai kết quả này khác nhau ở đâu?
+**Exercise 2 – Systemd state.** `systemctl is-enabled docker.service` returns `enabled` while `is-active` returns `inactive`. How do the meanings of these two results differ?
 
-**Bài 3 – Socket activation.** Bạn stop `docker.service`, nhưng một lệnh `docker version` sau đó khiến daemon chạy lại. Cơ chế nào có thể gây ra hiện tượng và cần xem unit nào?
+**Exercise 3 – Socket activation.** You stop `docker.service`, but running `docker version` afterward brings the daemon back up. What mechanism could cause this, and which unit should you inspect?
 
-**Bài 4 – Reload.** Người vận hành sửa `ExecStart` bằng drop-in, chạy `systemctl daemon-reload` rồi kết luận daemon đã dùng flags mới. Nhận định này sai ở đâu? Đâu là bước kiểm chứng?
+**Exercise 4 – Reload.** An operator edits `ExecStart` via a drop-in, runs `systemctl daemon-reload`, and concludes the daemon is now using the new flags. Where is this reasoning wrong? What are the verification steps?
 
-**Bài 5 – Container log vs daemon journal.** Process API in stack trace do database timeout. `journalctl -u docker.service` không có stack trace. Nên đọc ở đâu và vì sao?
+**Exercise 5 – Container logs vs. daemon journal.** The API process prints a stack trace from a database timeout. `journalctl -u docker.service` has no stack trace. Where should you look and why?
 
-**Bài 6 – Daemon failed.** Log cuối có `Start request repeated too quickly`. Có nên chỉ chạy `systemctl reset-failed docker` rồi restart lặp lại không? Phải tìm dòng nào trước?
+**Exercise 6 – Daemon failed.** The last log line says `Start request repeated too quickly`. Should you just run `systemctl reset-failed docker` and keep restarting? Which line must you find first?
 
-**Bài 7 – JSON config.** Docker service không start sau khi thêm `hosts` vào `daemon.json`. `systemctl cat docker.service` cho thấy `-H fd://`. Vì sao có thể xung đột?
+**Exercise 7 – JSON config.** The Docker service fails to start after adding `hosts` to `daemon.json`. `systemctl cat docker.service` shows `-H fd://`. Why might this conflict?
 
-**Bài 8 – Rootless.** User A chạy rootless Docker nhưng admin gõ `sudo journalctl -u docker.service` và không thấy lỗi. Bạn chọn cách kiểm tra nào theo đúng user service?
+**Exercise 8 – Rootless.** User A runs rootless Docker, yet an admin runs `sudo journalctl -u docker.service` and sees no errors. What checks would you use for the right user service?
 
-**Bài 9 – Docker Desktop.** Trên laptop Windows dùng Docker Desktop, `systemctl status docker` không hoạt động. Nên xác định những thành phần nào trước khi reset backend?
+**Exercise 9 – Docker Desktop.** On a Windows laptop running Docker Desktop, `systemctl status docker` does not work. Which components should you identify before resetting the backend?
 
-**Bài 10 – Event stream.** Một container `start` rồi `die` sau hai giây. `docker events` và `docker logs` lần lượt trả lời hai câu hỏi gì?
+**Exercise 10 – Event stream.** A container `start`s and then `die`s after two seconds. What respective questions do `docker events` and `docker logs` answer?
 
-**Bài 11 – Daemon API khỏe nhưng run lỗi.** `docker ps` chạy được, `docker run` trả `OCI runtime create failed`. Nên thu các log và metadata nào trước khi thử tắt seccomp?
+**Exercise 11 – Daemon API healthy but `run` fails.** `docker ps` works, while `docker run` returns `OCI runtime create failed`. Which logs and metadata should you collect before trying to disable seccomp?
 
-**Bài 12 – Kernel OOM.** Container exit code 137. Có thể kết luận chắc chắn OOM không? Cần dùng `docker inspect` và nguồn nào để xác minh?
+**Exercise 12 – Kernel OOM.** A container exits with code 137. Can you conclude for certain it was an OOM? Which `docker inspect` field and log source should you use to verify?
 
-**Bài 13 – Remote context.** CLI trên máy A dùng context trỏ tới host B. `journalctl -u docker.service` trên A không có lỗi B. Vì sao và làm sao thu đúng logs?
+**Exercise 13 – Remote context.** The CLI on machine A uses a context pointing to host B. `journalctl -u docker.service` on A shows none of B's errors. Why, and how do you collect the right logs?
 
-**Bài 14 – Disk full.** `docker system df -v` cho thấy image store nhỏ nhưng `df -h` báo filesystem gần đầy. Kể ít nhất bốn nguồn dữ liệu có thể nằm ngoài thống kê đó.
+**Exercise 14 – Disk full.** `docker system df -v` shows a small image store, yet `df -h` reports the filesystem is nearly full. Name at least four data sources that may fall outside that report.
 
-**Bài 15 – Maintenance.** Bạn cần nâng Docker Engine trên một host chạy API và DB. Vì sao restart daemon chưa được phê duyệt là rủi ro? Liệt kê tối thiểu sáu điều kiện trước/sau cần xác minh.
+**Exercise 15 – Maintenance.** You need to upgrade Docker Engine on a host running an API and DB. Why is an unapproved daemon restart risky? List at least six pre/post conditions to verify.
 
-**Bài 16 – Live restore.** `live-restore=true` có làm container tiếp tục chạy sau host reboot và qua mọi major Engine upgrade không? Những giới hạn nào phải kiểm tra?
+**Exercise 16 – Live restore.** Does `live-restore=true` keep containers running across a host reboot and across every major Engine upgrade? What limits must be checked?
 
-**Bài 17 – Security.** Một nhân viên đề xuất `chmod 666 /var/run/docker.sock` để mọi người đọc daemon logs. Vì sao nguy hiểm và giải pháp nào giảm quyền hơn?
+**Exercise 17 – Security.** A staff member proposes `chmod 666 /var/run/docker.sock` so everyone can read daemon logs. Why is this dangerous, and what lower-privilege alternative exists?
 
-**Bài 18 – Lab.** Trong lab, `docker logs engine-ops-logs-lab` hiển thị `APP_STDOUT` nhưng `journalctl -u docker` không có dòng đó. Đây có phải lỗi Docker không? Giải thích.
+**Exercise 18 – Lab.** In the lab, `docker logs engine-ops-logs-lab` shows `APP_STDOUT`, while `journalctl -u docker` does not have that line. Is this a Docker bug? Explain.
 
-### Đáp án định hướng
+### Answer Key
 
-1. Không. Có thể lỗi daemon API/context/permissions trong khi process container vẫn tồn tại. Kiểm tra context/endpoint, unit/socket nếu đúng Linux host, journal daemon/containerd.
-2. `enabled` nói về chính sách tự start theo unit; `inactive` nói về trạng thái chạy hiện tại.
-3. `docker.socket` với socket activation; xem `systemctl status/cat docker.socket` và các thuộc tính `TriggeredBy`/`Triggers` phù hợp.
-4. `daemon-reload` chỉ cho systemd đọc lại unit definitions; process đang chạy chưa chắc đổi flags. Xem `systemctl show ExecStart` và daemon runtime, áp dụng restart theo maintenance plan nếu cần.
-5. `docker logs API` hoặc backend logging container/APM; daemon journal phản ánh `dockerd`, không mặc nhiên chứa app stdout/stderr.
-6. Không. Tìm lỗi `dockerd`/`containerd` ban đầu (JSON, flags, storage, network...) và sửa trước. Rate limit là hậu quả của start failures.
-7. Có thể khai báo cùng tùy chọn host listening ở flags và JSON; Docker từ chối conflict. Phải xử lý theo socket activation/unit configuration thực tế.
-8. `systemctl --user status docker.service` và `journalctl --user -u docker.service` dưới đúng user; xác nhận socket/context.
-9. Desktop/backend VM/WSL, Docker context, Client/Server, diagnostics/logs và volume state trước reset.
-10. Events cho biết timeline create/start/die; container logs cho biết app đã in gì và lỗi gì.
-11. Daemon/containerd service journals, `docker inspect .State.Error`, host/kernel journal, mounts/cgroup/LSM versions; không tắt security controls khi chưa rõ.
-12. Không. 137 có thể do SIGKILL nhiều nguyên nhân; xem `.State.OOMKilled`, kernel OOM logs và metrics/history.
-13. `journalctl` chạy trên A, trong khi daemon là B; cần truy cập host B qua kênh quản trị được cấp phép/central logging.
-14. Host journald, bind mounts, external storage, container logs trên backend không tính đầy đủ, file host khác, inode exhaustion.
-15. Cần backup/restore, inventory, readiness, maintenance window, người trực, compatibility, capacity và rollback; sau đổi xác minh Engine API, runtime, network, mounts, app health và data consistency.
-16. Không. Reboot dừng tiến trình; version/config/logging constraints giới hạn live-restore, không tạo HA multi-host.
-17. Docker socket có đặc quyền cao; thay vì mở socket cho mọi user, dùng quyền đọc journal hạn chế, observability và phân quyền theo policy.
-18. Không. Hai dòng thuộc container stdout/stderr, nên đọc `docker logs`/container backend; daemon journal không phải container log stream.
+1. No. The daemon API/context/permissions may be failing while container processes still exist. Check context/endpoint, unit/socket if on the right Linux host, and daemon/containerd journals.
+2. `enabled` describes the unit's auto-start policy; `inactive` describes the current running state.
+3. `docker.socket` with socket activation; inspect `systemctl status/cat docker.socket` and the relevant `TriggeredBy`/`Triggers` properties.
+4. `daemon-reload` only tells systemd to re-read unit definitions; the running process does not automatically change flags. Check `systemctl show ExecStart` and the daemon runtime, then apply a restart per the maintenance plan if needed.
+5. `docker logs API` or the container logging backend/APM; the daemon journal reflects `dockerd`, not application stdout/stderr by default.
+6. No. Find the initial `dockerd`/`containerd` error (JSON, flags, storage, network...) and fix it first. Rate limiting is a consequence of startup failures.
+7. The same host listening option may be declared in both flags and JSON; Docker rejects the conflict. Resolve it according to the actual socket activation/unit configuration.
+8. `systemctl --user status docker.service` and `journalctl --user -u docker.service` under the right user; confirm socket/context.
+9. Desktop/backend VM/WSL, Docker context, Client/Server, diagnostics/logs, and volume state before any reset.
+10. Events show the create/start/die timeline; container logs show what the app printed and what errors occurred.
+11. Daemon/containerd service journals, `docker inspect .State.Error`, host/kernel journal, mounts/cgroup/LSM versions; do not disable security controls while unclear.
+12. No. 137 can result from SIGKILL for many reasons; check `.State.OOMKilled`, kernel OOM logs, and metrics/history.
+13. `journalctl` runs locally on A while the daemon is on B; access host B via an authorized administrative channel or centralized logging.
+14. Host journald, bind mounts, external storage, container logs on backends not fully accounted for, other host files, inode exhaustion.
+15. Requires backup/restore, inventory, readiness, maintenance window, on-call owner, compatibility, capacity, and rollback; afterward verify Engine API, runtime, network, mounts, app health, and data consistency.
+16. No. A reboot stops processes; version/config/logging constraints limit live-restore, and it does not provide multi-host HA.
+17. The Docker socket carries high privileges; instead of opening the socket to everyone, use restricted journal read access, observability tooling, and policy-based access control.
+18. No. Those two lines belong to container stdout/stderr and are read via `docker logs`/the container backend; the daemon journal is not the container log stream.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Docker daemon overview](https://docs.docker.com/engine/daemon/): `dockerd`, cấu hình và vận hành Docker Engine.
-- [Docker Docs – Daemon configuration file](https://docs.docker.com/engine/daemon/): tệp config, flags và validation theo phiên bản.
-- [Docker Docs – Docker daemon logs](https://docs.docker.com/engine/daemon/logs/): nguồn log của daemon trên từng nền tảng.
-- [Docker Docs – Configure the daemon to use a proxy](https://docs.docker.com/engine/daemon/proxy/): cấu hình proxy của Docker daemon và ví dụ systemd drop-ins.
-- [Docker Docs – Start the Docker daemon](https://docs.docker.com/engine/daemon/start/): khởi chạy Docker Engine qua service manager theo hệ điều hành.
-- [Docker Docs – Docker rootless mode](https://docs.docker.com/engine/security/rootless/): user service, socket và giới hạn của rootless Engine.
-- [Docker Docs – Docker logging drivers](https://docs.docker.com/engine/logging/configure/): container stdout/stderr và logging drivers.
-- [Docker CLI – docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): `docker logs`, timestamps và follow.
-- [Docker CLI – docker system events](https://docs.docker.com/reference/cli/docker/system/events/): Engine event stream và các filters.
-- [Docker Docs – Live restore](https://docs.docker.com/engine/daemon/live-restore/): khả năng giữ container chạy khi daemon unavailable và những giới hạn.
-- [Docker Docs – Docker context](https://docs.docker.com/engine/manage-resources/contexts/): chọn daemon endpoint khi chạy Docker CLI.
-- [systemd manual – systemctl](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html): unit status, enable, start/stop, reload và daemon-reload.
-- [systemd manual – journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html): lọc và đọc logs theo unit, boot, time và priority.
+- [Docker Docs – Docker daemon overview](https://docs.docker.com/engine/daemon/): `dockerd`, configuration, and operating Docker Engine.
+- [Docker Docs – Daemon configuration file](https://docs.docker.com/engine/daemon/): config file, flags, and validation by version.
+- [Docker Docs – Docker daemon logs](https://docs.docker.com/engine/daemon/logs/): daemon log sources by platform.
+- [Docker Docs – Configure the daemon to use a proxy](https://docs.docker.com/engine/daemon/proxy/): Docker daemon proxy configuration and systemd drop-in examples.
+- [Docker Docs – Start the Docker daemon](https://docs.docker.com/engine/daemon/start/): starting Docker Engine via the OS service manager.
+- [Docker Docs – Docker rootless mode](https://docs.docker.com/engine/security/rootless/): user service, socket, and rootless Engine limitations.
+- [Docker Docs – Docker logging drivers](https://docs.docker.com/engine/logging/configure/): container stdout/stderr and logging drivers.
+- [Docker CLI – docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): `docker logs`, timestamps, and follow mode.
+- [Docker CLI – docker system events](https://docs.docker.com/reference/cli/docker/system/events/): Engine event stream and filters.
+- [Docker Docs – Live restore](https://docs.docker.com/engine/daemon/live-restore/): keeping containers running when the daemon is unavailable and its limitations.
+- [Docker Docs – Docker context](https://docs.docker.com/engine/manage-resources/contexts/): selecting the daemon endpoint when running Docker CLI.
+- [systemd manual – systemctl](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html): unit status, enable, start/stop, reload, and daemon-reload.
+- [systemd manual – journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html): filtering and reading logs by unit, boot, time, and priority.
 
-## Kết luận
+## Conclusion
 
-**Quản lý Docker daemon là quản lý dịch vụ máy chủ, không phải chỉ chạy lại container.** Trên Linux systemd, `docker.service` và đôi khi `docker.socket`/`containerd.service` quyết định trạng thái của Engine; `systemctl start/stop/restart/reload` có tác động khác `systemctl daemon-reload`. Trên rootless, Desktop và remote daemon, service manager/socket/log backend có thể khác, nên bước đầu luôn là **xác định đúng context và host**.
+**Managing the Docker daemon means managing a host service, not merely restarting containers.** On Linux systemd, `docker.service` and sometimes `docker.socket`/`containerd.service` determine the Engine's state; `systemctl start/stop/restart/reload` has different effects from `systemctl daemon-reload`. On rootless, Desktop, and remote daemons, the service manager/socket/log backend may differ, so the first step is always **identifying the right context and host**.
 
-Khi sự cố xảy ra, hãy tìm đúng nguồn bằng chứng: **`journalctl -u docker.service` cho daemon**, **`journalctl -u containerd.service` cho runtime service**, **`docker logs` cho stdout/stderr ứng dụng**, **`docker events` cho vòng đời**, và **kernel/host journal** cho OOM/filesystem/network. Tìm lỗi gốc trước khi restart, không mở rộng quyền Docker socket hoặc xóa Docker data root để khắc phục theo cảm tính.
+When an incident occurs, look at the right source of evidence: **`journalctl -u docker.service` for the daemon**, **`journalctl -u containerd.service` for the runtime service**, **`docker logs` for application stdout/stderr**, **`docker events` for lifecycle**, and the **kernel/host journal** for OOM/filesystem/network issues. Find the root error before restarting, and never loosen Docker socket permissions or wipe the Docker data root as an instinctive fix.
 
-Với mọi thay đổi daemon/config, áp dụng maintenance window, backup/restore plan, kiểm tra compatibility, health/readiness, log retention và xác minh service sau thay đổi. Khả năng đọc đúng nhật ký phía máy chủ cùng quy trình quản trị có kiểm soát là nền tảng để vận hành Docker Engine an toàn, giảm downtime và chẩn đoán các lỗi mà chỉ nhìn log container không thể giải thích.
+For every daemon/config change, apply a maintenance window, a backup/restore plan, compatibility checks, health/readiness verification, log retention, and post-change service verification. Knowing how to read host-side logs alongside controlled administrative procedures is the foundation for operating Docker Engine safely, minimizing downtime, and diagnosing failures that container logs alone cannot explain.

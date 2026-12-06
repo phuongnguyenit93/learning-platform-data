@@ -1,52 +1,52 @@
-# Phối hợp phê duyệt thủ công với thao tác tự động có giới hạn quyền
+# Coordinating Manual Approvals with Scoped Automated Actions
 
-> **Chương: CI/CD và GitOps.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này giải thích cách kết hợp quyết định phê duyệt của con người với pipeline và GitOps controller, đồng thời giới hạn chính xác những hành động tự động được phép thực hiện.
+> **Chapter: CI/CD and GitOps.** In the module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level; they practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud. This lesson explains how to combine human approval decisions with pipelines and GitOps controllers while strictly scoping which actions automation is permitted to execute.
 
-## 1. Vì sao cần cả phê duyệt thủ công và tự động hóa?
+## 1. Why Are Both Manual Approvals and Automation Needed?
 
-CI/CD giúp build, kiểm thử, đóng gói, phát hành và quan sát phần mềm theo quy trình lặp lại. GitOps giúp mô tả trạng thái mong muốn bằng Git và để controller đồng bộ trạng thái đó vào môi trường. Tuy nhiên, tự động hóa toàn bộ mọi quyết định có thể tạo ra rủi ro nếu hệ thống tự triển khai thay đổi có tác động lớn mà không có người chịu trách nhiệm xem xét.
+CI/CD helps build, test, package, release, and observe software in repeatable workflows. GitOps lets you declare desired state in Git and have controllers synchronize that state into environments. However, automating every single decision can create risk if a system deploys high-impact changes without an accountable person reviewing them.
 
-Ngược lại, nếu mọi thao tác đều phải có người đăng nhập, chạy lệnh và sửa tài nguyên trực tiếp, quy trình dễ chậm, thiếu nhất quán và khó kiểm toán.
+Conversely, if every operation requires a human to log in, run commands, and edit resources directly, workflows become slow, inconsistent, and hard to audit.
 
-Một mô hình phù hợp kết hợp hai phần:
+An effective model combines both parts:
 
-- **Con người phê duyệt quyết định có ý nghĩa:** xác nhận đúng artifact, đúng môi trường, đúng phạm vi, bằng chứng kiểm thử và kế hoạch phục hồi.
-- **Máy thực hiện thao tác đã được giới hạn:** triển khai đúng artifact đã duyệt, đúng namespace/cluster, đúng chiến lược, đúng tỷ lệ traffic và đúng thời hạn quyền.
+- **Humans approve meaningful decisions:** confirming the right artifact, environment, scope, test evidence, and recovery plan.
+- **Machines execute tightly scoped actions:** deploying the exact approved artifact, to the right namespace/cluster, with the right strategy, traffic percentage, and time-bounded permissions.
 
-Phê duyệt không nên là một nút “đồng ý mọi thứ”. Nó phải gắn với một release cụ thể và một tập hành động cụ thể. Sau khi phê duyệt, pipeline chỉ được làm những gì đã được xác định trước.
+Approval should not be a blanket "approve everything" button. It must bind to a specific release and a specific set of actions. Once approved, the pipeline is permitted to do only what was predefined.
 
-## 2. Phân biệt phê duyệt, thực thi và xác minh
+## 2. Distinguishing Review, Approval, Execution, and Verification
 
-Ba hoạt động này có mục tiêu và quyền hạn khác nhau:
+These activities have distinct goals and permissions:
 
-| Hoạt động | Câu hỏi | Người/máy thực hiện | Bằng chứng |
+| Activity | Question | Executing Person/Machine | Evidence |
 | --- | --- | --- | --- |
-| Review | Thay đổi này có đúng, an toàn và phù hợp không? | Reviewer, owner, security/release approver | Pull request, policy result, test report |
-| Approval | Có cho phép release cụ thể tiến tới bước tiếp theo không? | Người có thẩm quyền theo môi trường/phạm vi | Approval record, actor, timestamp, release digest |
-| Execution | Thực hiện deploy/traffic change/rollback đã được cho phép | CI/CD runner hoặc GitOps controller | Deployment event, controller reconciliation, command/action log |
-| Verification | Kết quả sau thao tác có đạt điều kiện không? | Automated checks và người vận hành khi cần | Health, SLI, business metric, data checks |
+| Review | Is this change correct, safe, and appropriate? | Reviewer, owner, security/release approver | Pull request, policy results, test reports |
+| Approval | Is this specific release permitted to proceed to the next step? | Authorized approver per environment/scope | Approval record, actor, timestamp, release digest |
+| Execution | Carry out the permitted deploy/traffic change/rollback | CI/CD runner or GitOps controller | Deployment event, controller reconciliation, command/action logs |
+| Verification | Do post-action results satisfy requirements? | Automated checks and operators when needed | Health, SLIs, business metrics, data checks |
 
-Một người có thể review thay đổi nhưng không nhất thiết có quyền deploy production. Người phê duyệt không nên có quyền sửa artifact sau khi duyệt. Runner có thể có quyền cập nhật đúng một workload nhưng không có quyền cấp thêm quyền cho chính nó.
+A person may review changes without necessarily having permission to deploy to production. An approver should not have permission to alter the artifact after approval. A runner may have permission to update one specific workload without having permission to grant itself additional permissions.
 
-Tách các vai trò này giúp giảm nguy cơ một credential hoặc một tài khoản có thể vừa tạo thay đổi, tự phê duyệt, tự mở rộng quyền và xóa dấu vết.
+Separating these roles reduces the risk that a single credential or account can author a change, self-approve, escalate its own privileges, and erase traces.
 
-## 3. Phê duyệt phải gắn với release bất biến
+## 3. Approvals Must Bind to an Immutable Release
 
-Một approval chỉ có ý nghĩa nếu đối tượng được duyệt không thay đổi sau đó. Nếu người duyệt xác nhận image tag latest, nhưng tag bị đẩy sang image khác trước khi deploy, pipeline có thể triển khai artifact chưa được xem xét.
+An approval is meaningful only if the approved object cannot change afterward. If an approver signs off on an image tag `latest`, and the tag is pushed to a different image before deployment, the pipeline may deploy an unreviewed artifact.
 
-Release cần được nhận dạng bằng một manifest hoặc release record có ít nhất:
+A release must be identified by a manifest or release record containing at least:
 
-- Source commit và repository.
-- Artifact/image digest bất biến.
-- Build ID và kết quả kiểm thử.
-- SBOM/attestation hoặc chữ ký nếu quy trình yêu cầu.
-- Config revision và secret references (không chứa secret value).
+- Source commit and repository.
+- Immutable artifact/image digest.
+- Build ID and test results.
+- SBOM/attestation or signature if required by process.
+- Config revision and secret references (without secret values).
 - Database/schema compatibility.
-- Môi trường và phạm vi triển khai.
-- Chiến lược rollout, tỷ lệ traffic/wave.
-- Health gate, business gate và rollback target.
+- Target environment and deployment scope.
+- Rollout strategy, traffic weights/waves.
+- Health gates, business gates, and rollback target.
 
-Ví dụ release record:
+Example release record:
 
 ~~~yaml
 release:
@@ -74,98 +74,98 @@ release:
     compatibility: passed
 ~~~
 
-Đây là ví dụ metadata, không phải schema chuẩn của một CI/CD vendor. Không ghi password, token, private key hoặc secret value vào release record.
+This is an example of metadata, not a standard schema for any CI/CD vendor. Do not put passwords, tokens, private keys, or secret values into the release record.
 
-Approval phải tham chiếu đúng release ID và digest. Nếu artifact, config revision, target environment hoặc rollout plan thay đổi sau approval, approval cũ phải hết hiệu lực hoặc cần được đánh giá lại theo policy.
+Approval must reference the exact release ID and digest. If the artifact, config revision, target environment, or rollout plan changes after approval, the prior approval must expire or require re-evaluation per policy.
 
-## 4. Separation of duties và quyền phê duyệt
+## 4. Separation of Duties and Approval Authority
 
-Separation of duties (SoD) là nguyên tắc chia trách nhiệm để một cá nhân hoặc một credential không thể tự thực hiện toàn bộ chuỗi thay đổi có rủi ro cao.
+Separation of duties (SoD) is the principle of dividing responsibilities so no single individual or credential can execute an entire high-risk change chain alone.
 
-Ví dụ vai trò:
+Example roles:
 
-| Vai trò | Trách nhiệm | Quyền phù hợp |
+| Role | Responsibility | Appropriate Permissions |
 | --- | --- | --- |
-| Developer | Tạo code và đề xuất thay đổi | Push branch, mở pull request |
-| Reviewer | Kiểm tra code, test, compatibility | Review/approve code theo policy |
-| Release approver | Cho phép phát hành tới môi trường được quản lý | Approve release manifest cụ thể |
-| Security approver | Xem xét thay đổi nhạy cảm, quyền và supply chain | Approve security gate hoặc exception |
-| CI runner | Build/test/đưa artifact tới registry | Quyền build và publish artifact trong phạm vi |
-| Deploy controller | Đồng bộ workload đã được duyệt | Quyền triển khai giới hạn theo cluster/namespace/resource |
-| Operator/on-call | Xử lý incident và recovery | Quyền vận hành có audit, có thể tách break-glass |
+| Developer | Author code and propose changes | Push branches, open pull requests |
+| Reviewer | Inspect code, tests, compatibility | Review/approve code per policy |
+| Release approver | Authorize release to managed environments | Approve specific release manifests |
+| Security approver | Review sensitive changes, permissions, and supply chain | Approve security gates or exceptions |
+| CI runner | Build/test/push artifacts to registry | Build and publish artifacts within scope |
+| Deploy controller | Synchronize approved workloads | Limited deploy rights by cluster/namespace/resource |
+| Operator/on-call | Handle incidents and recovery | Audited operational permissions, possibly separated break-glass |
 
-Không phải release nào cũng cần nhiều approver. Mức phê duyệt nên tương xứng với rủi ro:
+Not every release requires multiple approvers. Approval rigor should be proportional to risk:
 
-- Development: thường tự động sau khi test đạt.
-- Staging: có thể yêu cầu owner hoặc test gate tùy dữ liệu.
-- Production thông thường: approval của release owner hoặc nhóm trực theo policy.
-- Production thay đổi quyền, network, schema phá hủy hoặc payment: có thể cần reviewer/approver độc lập bổ sung.
+- Development: usually automatic after tests pass.
+- Staging: may require owners or test gates depending on data.
+- Standard production: approval by release owner or on-call team per policy.
+- Production changing permissions, networking, destructive schemas, or payments: may require additional independent reviewers/approvers.
 
-### 4.1. Không dùng approval để thay thế review
+### 4.1. Do Not Use Approval to Replace Review
 
-Approval là quyết định cho phép phát hành; review là đánh giá nội dung thay đổi. Một người nhấn Approve mà không có diff, test report, artifact digest, risk summary và rollback plan thì approval không có đủ thông tin.
+Approval is the decision to authorize release; review is evaluating the content of the change. Clicking Approve without diffs, test reports, artifact digests, risk summaries, and a rollback plan means the approval lacks sufficient context.
 
-### 4.2. Không tự phê duyệt thay đổi của chính mình
+### 4.2. Do Not Self-Approve Your Own Changes
 
-Với môi trường production có SoD, policy có thể yêu cầu:
+For production environments with SoD, policies may require:
 
-- Người tạo pull request không phải người phê duyệt cuối.
-- Người thay đổi policy/permission không tự phê duyệt quyền vừa cấp.
-- Người phát hành không thể sửa audit record của chính lần phát hành đó.
-- Thay đổi emergency vẫn phải được ghi nhận và review sau sự kiện.
+- Pull request authors cannot be the final approver.
+- Anyone modifying policies/permissions cannot approve the permissions they just granted.
+- Releasers cannot edit the audit record of that release.
+- Emergency changes must still be recorded and reviewed post-incident.
 
-Một hệ thống có thể cho phép ngoại lệ break-glass trong sự cố, nhưng ngoại lệ phải có lý do, thời hạn, phạm vi và hậu kiểm.
+A system may permit break-glass exceptions during incidents, but exceptions must have a reason, expiration, scope, and post-incident review.
 
-## 5. Giới hạn quyền tự động theo nguyên tắc least privilege
+## 5. Scoping Automated Permissions via Least Privilege
 
-Pipeline runner và GitOps controller là workload identity có quyền thực thi. Chúng cần quyền đủ để hoàn thành một mục tiêu cụ thể, không cần quyền quản trị toàn bộ cloud/cluster.
+Pipeline runners and GitOps controllers are workload identities with execution authority. They need enough permission to complete a specific task, not administrative rights over the whole cloud/cluster.
 
-Các chiều cần giới hạn:
+Dimensions to restrict:
 
-- **Resource scope:** cluster, namespace, repository, environment, service hoặc một nhóm tài nguyên cụ thể.
-- **Verb/action:** get/list/watch/apply/patch/scale/rollback; chỉ cấp những thao tác thực sự cần.
-- **Target:** workload label, resource name, image repository hoặc deployment environment.
-- **Time:** credential ngắn hạn, quyền chỉ tồn tại trong job/deployment window.
-- **Identity:** service account/workload identity riêng cho từng pipeline hoặc controller.
-- **Approval state:** chỉ được thực thi khi release record có approval hợp lệ.
-- **Input:** chỉ nhận digest/config/target đã được xác thực, không nhận shell command tùy ý từ PR.
+- **Resource scope:** cluster, namespace, repository, environment, service, or a specific group of resources.
+- **Verb/action:** get/list/watch/apply/patch/scale/rollback; grant only truly needed operations.
+- **Target:** workload labels, resource names, image repositories, or deployment environments.
+- **Time:** short-lived credentials, permissions valid only for the job/deployment window.
+- **Identity:** dedicated service accounts/workload identities per pipeline or controller.
+- **Approval state:** allowed to execute only when the release record carries a valid approval.
+- **Input:** accept only validated digests/configs/targets, never arbitrary shell commands from PRs.
 
-Ví dụ, một deployer chỉ cần cập nhật Deployment và ConfigMap của service trong namespace orders. Nó không nên có quyền tạo ClusterRoleBinding, đọc mọi Secret trong cluster hoặc sửa policy của chính nó.
+For example, a deployer only needs to update the Deployment and ConfigMap of a service in the `orders` namespace. It should not be able to create `ClusterRoleBinding`s, read every Secret in the cluster, or edit its own policies.
 
-## 6. Tách quyền build và quyền deploy
+## 6. Separating Build Permissions from Deploy Permissions
 
-Build pipeline và deploy pipeline có thể dùng hai identity khác nhau:
+Build pipelines and deploy pipelines can use two distinct identities:
 
-| Identity | Nhiệm vụ | Quyền nên có |
+| Identity | Task | Recommended Permissions |
 | --- | --- | --- |
-| Build runner | Checkout source, build, test, scan và publish artifact | Đọc source, ghi registry/project artifact |
-| Attestation signer | Ký provenance hoặc phát hành attestation | Ký đúng loại statement theo policy |
-| Release orchestrator | Tạo release record, kiểm tra approval và gate | Đọc artifact metadata, approval, policy |
-| Deploy controller | Áp dụng desired state tới workload | Quyền tối thiểu trên tài nguyên đích |
-| Runtime service account | Cho ứng dụng truy cập dependency | Chỉ đọc secret và gọi API cần thiết |
+| Build runner | Checkout source, build, test, scan, and publish artifacts | Read source, write to project artifact registry |
+| Attestation signer | Sign provenance or issue attestations | Sign specific statement types per policy |
+| Release orchestrator | Create release records, check approvals and gates | Read artifact metadata, approvals, policies |
+| Deploy controller | Apply desired state to workloads | Minimal permissions on target resources |
+| Runtime service account | Allow application to access dependencies | Read only needed secrets and call required APIs |
 
-Build runner từ branch không tin cậy không được giữ production deploy credential. Nếu một pull request chạy script tùy ý, script đó có thể đọc biến môi trường hoặc đánh cắp token mà job được cấp.
+Build runners executing from untrusted branches must never hold production deploy credentials. If a pull request runs arbitrary scripts, those scripts could read environment variables or steal tokens granted to the job.
 
-### 6.1. Không chuyển tiếp credential production qua artifact
+### 6.1. Do Not Forward Production Credentials Through Artifacts
 
-Không nhúng token deploy vào image, build output, cache, log hoặc artifact. Artifact chỉ chứa ứng dụng và metadata không nhạy cảm. Deploy identity lấy credential ngắn hạn từ workload identity/OIDC hoặc secret manager tại thời điểm cần.
+Do not embed deploy tokens into images, build outputs, caches, logs, or artifacts. Artifacts contain only the application and non-sensitive metadata. Deploy identities obtain short-lived credentials from workload identity/OIDC or secret managers at the time needed.
 
-### 6.2. Xác minh artifact trước khi deploy
+### 6.2. Verify Artifacts Before Deploying
 
-Trước khi cấp quyền deploy, kiểm tra:
+Before exercising deploy permissions, check:
 
-- Digest đúng với release record đã duyệt.
-- Artifact đến từ repository/branch/workflow được tin cậy.
-- Build provenance và test/scan result đạt policy.
-- Chữ ký/attestation hợp lệ nếu yêu cầu.
-- Artifact không bị thay thế sau khi approval.
-- Image registry và source repository nằm trong allowlist.
+- Digest matches the approved release record.
+- Artifact comes from a trusted repository/branch/workflow.
+- Build provenance and test/scan results meet policy.
+- Signatures/attestations are valid if required.
+- Artifact was not replaced after approval.
+- Image registry and source repository are on the allowlist.
 
-Không chỉ kiểm tra tag hoặc tên file.
+Do not check only tags or filenames.
 
-## 7. Approval gate trong CI/CD
+## 7. Approval Gates in CI/CD
 
-Một pipeline có thể chia thành các giai đoạn:
+A pipeline can be divided into stages:
 
 ~~~text
 Commit / Pull Request
@@ -201,82 +201,82 @@ Automated Health + Business Gates
         +---- abort ---> Stop promotion / approved recovery action
 ~~~
 
-Manual approval nằm giữa bằng chứng đã thu thập và hành động production. Pipeline phải hiển thị những thông tin cần để quyết định:
+Manual approval sits between collected evidence and production actions. The pipeline must display the information needed to decide:
 
-Release gate là tập điều kiện bắt buộc trước khi chuyển sang bước tiếp theo; approval của con người là một điều kiện trong gate đó, không thay thế các kiểm tra tự động về artifact, security, compatibility, health và business outcome.
+A release gate is the set of mandatory conditions before moving to the next step; human approval is one condition within that gate, not a replacement for automated checks on artifacts, security, compatibility, health, and business outcomes.
 
 - Release/version/digest.
-- Diff giữa trạng thái hiện tại và trạng thái đề xuất.
-- Test, scan, policy và compatibility results.
-- Môi trường, region, namespace và resource scope.
-- Rollout strategy, traffic weight và capacity.
-- Business impact và known risks.
-- Rollback target và data compatibility.
-- Approval expiry và ai đã phê duyệt.
+- Diff between current and proposed state.
+- Test, scan, policy, and compatibility results.
+- Environment, region, namespace, and resource scope.
+- Rollout strategy, traffic weights, and capacity.
+- Business impact and known risks.
+- Rollback target and data compatibility.
+- Approval expiry and who approved.
 
-### 7.1. Approval có thời hạn
+### 7.1. Time-Bounded Approvals
 
-Approval có thể hết hạn sau một khoảng thời gian. Nếu chờ quá lâu:
+Approvals should expire after a defined period. If waiting too long:
 
-- Artifact có thể bị thu hồi hoặc thay đổi trạng thái security.
-- Config/secret reference có thể đã rotate.
-- Schema hoặc trạng thái production có thể đã thay đổi.
-- Capacity và incident context có thể khác lúc phê duyệt.
+- The artifact may have been revoked or changed security status.
+- Config/secret references may have rotated.
+- Schemas or production state may have changed.
+- Capacity and incident context may differ from when approval was given.
 
-Khi approval hết hạn, pipeline cần đánh giá lại gate và yêu cầu phê duyệt mới khi cần. Không dùng approval cũ vô thời hạn.
+When an approval expires, the pipeline must re-evaluate gates and request fresh approval when needed. Never reuse old approvals indefinitely.
 
-### 7.2. Approval một lần, thực thi một phạm vi
+### 7.2. Approve Once, Execute Within One Scope
 
-Approval cho 5% Canary ở region A không tự động cho phép:
+Approving a 5% Canary in region A does not automatically authorize:
 
-- Tăng lên 100%.
-- Mở region B.
-- Chạy migration phá hủy.
-- Thay đổi IAM/RBAC.
-- Deploy service khác.
-- Chạy lệnh shell tùy ý.
+- Increasing to 100%.
+- Opening region B.
+- Running destructive migrations.
+- Modifying IAM/RBAC.
+- Deploying a different service.
+- Running arbitrary shell commands.
 
-Promotion sang wave tiếp theo cần gate và quyền tương ứng. Có thể phê duyệt trước một kế hoạch nhiều wave, nhưng mỗi wave vẫn phải đạt automated gate và nằm trong giới hạn được duyệt.
+Promoting to the next wave requires the corresponding gate and permissions. A multi-wave plan can be pre-approved, yet each wave must still pass automated gates and remain within approved bounds.
 
-## 8. GitOps: con người phê duyệt desired state, controller thực hiện
+## 8. GitOps: Humans Approve Desired State, Controllers Execute
 
-Trong GitOps, Git là nơi lưu desired state; controller quan sát repository và reconcile cluster về trạng thái đã khai báo.
+In GitOps, Git stores desired state; the controller watches the repository and reconciles the cluster to the declared state.
 
-Một quy trình:
+A workflow:
 
-1. CI build artifact và publish digest.
-2. Pipeline tạo pull request cập nhật manifest/Helm values/Kustomize image digest.
-3. Reviewer xem diff và bằng chứng.
-4. Release approver duyệt pull request hoặc promotion request theo policy.
-5. Merge vào protected branch.
-6. GitOps controller phát hiện revision mới và reconcile.
-7. Health/business gate đánh giá kết quả.
-8. Nếu fail, pipeline tạo đề xuất revert hoặc controller giữ trạng thái paused theo thiết kế.
+1. CI builds the artifact and publishes the digest.
+2. The pipeline creates a pull request updating manifests/Helm values/Kustomize image digest.
+3. Reviewers inspect the diff and evidence.
+4. Release approvers approve the pull request or promotion request per policy.
+5. Merge into the protected branch.
+6. The GitOps controller detects the new revision and reconciles.
+7. Health/business gates evaluate results.
+8. If it fails, the pipeline opens a revert proposal or the controller holds paused state per design.
 
-Điểm quan trọng: merge vào Git là một thay đổi có thể kích hoạt deploy. Quyền merge protected branch vì vậy phải được kiểm soát tương đương quyền phát hành.
+Key point: merging into Git is a change that can trigger deployment. Protected branch merge rights must therefore be governed equivalently to release permissions.
 
-### 8.1. Không để controller tự cấp thêm quyền
+### 8.1. Do Not Let Controllers Grant Themselves Additional Permissions
 
-GitOps controller thường cần quyền đọc repository và ghi tài nguyên cluster. Nó không nên có quyền tự sửa ClusterRole/RBAC để mở rộng phạm vi, trừ khi quản lý nền tảng đã thiết kế riêng và có approval policy.
+GitOps controllers typically need repository read access and cluster resource write access. They should not have permission to edit `ClusterRole`/RBAC to expand their own scope unless explicitly designed by platform governance with approval policies.
 
-Tách repository hoặc folder theo trust boundary:
+Separate repositories or folders by trust boundary:
 
 - Application workload manifests.
 - Platform/cluster administration.
 - Security policies/RBAC.
 - Secret references/ExternalSecret definitions.
 
-Không để một pull request ứng dụng bình thường có thể thay đổi quyền cluster-wide.
+Do not allow an ordinary application pull request to alter cluster-wide permissions.
 
-### 8.2. Reconcile và manual approval
+### 8.2. Reconciliation and Manual Approvals
 
-Manual approval có thể diễn ra trước khi merge desired state production. Sau khi merge, controller tự reconcile theo trạng thái đã được duyệt. Nếu cần pause trước khi controller apply, có thể dùng environment gate, promotion branch hoặc cơ chế approval trong deployment controller.
+Manual approval can take place before merging production desired state. After merging, the controller automatically reconciles to the approved state. If a pause is needed before the controller applies, use environment gates, promotion branches, or approval mechanisms inside the deployment controller.
 
-Tránh thay đổi trực tiếp cluster để “vượt qua” GitOps. Drift do sửa tay có thể bị controller ghi đè, và trạng thái thực tế không còn khớp lịch sử phê duyệt.
+Avoid editing the cluster directly to "bypass" GitOps. Drift from manual edits may be overwritten by the controller, and actual state will no longer match approval history.
 
-## 9. Quyền tự động có giới hạn trong Kubernetes
+## 9. Scoped Automated Permissions in Kubernetes
 
-Ví dụ Role giới hạn deployer vào một namespace:
+Example Role restricting a deployer to a single namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -296,7 +296,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-RoleBinding gắn Role với một service account:
+RoleBinding binding the Role to a service account:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -314,72 +314,72 @@ roleRef:
   name: orders-deployer
 ~~~
 
-Đây là ví dụ tối giản. Controller thực tế có thể cần đọc ReplicaSets, Events, Services hoặc patch resource khác; hãy cấp đúng quyền cần thiết sau khi quan sát workflow. Không cấp wildcard * chỉ để làm pipeline chạy được. Nếu pipeline cần scale, rollout undo hoặc sửa Ingress/HTTPRoute, cấp quyền riêng cho đúng resource và namespace.
+This is a minimal example. Real controllers may need to read ReplicaSets, Events, Services, or patch other resources; grant exact required permissions after observing the workflow. Never grant `*` wildcards just to make a pipeline work. If a pipeline needs to scale, `rollout undo`, or edit Ingress/HTTPRoute, grant specific permissions for those exact resources and namespaces.
 
-### 9.1. Không cấp quyền đọc mọi Secret
+### 9.1. Do Not Grant Read Access to All Secrets
 
-Một deployer thường chỉ cần tham chiếu Secret name trong Pod template; nó không cần đọc secret value. Tránh cấp get/list/watch secrets cho pipeline nếu không cần. Workload runtime service account mới là identity đọc credential cần thiết từ secret manager.
+A deployer usually only needs to reference Secret names in the Pod template; it does not need to read secret values. Avoid granting `get/list/watch` on `secrets` to pipelines unless required. Workload runtime service accounts are the identities that read needed credentials from the secret manager.
 
-### 9.2. RBAC không thay thế policy admission
+### 9.2. RBAC Does Not Replace Admission Policies
 
-RBAC kiểm soát ai được gọi API verb trên resource. Admission policy có thể kiểm tra nội dung resource:
+RBAC controls who can invoke API verbs on resources. Admission policies can inspect resource contents:
 
-- Image phải dùng digest hoặc registry allowlist.
-- Không cho privileged container ngoài policy.
-- Không cho hostPath/hostNetwork tùy tiện.
-- Không cho workload tự gắn service account có quyền cao.
-- Không cho sửa namespace/cluster scope vượt quyền.
-- Yêu cầu labels/annotations chứa release identity.
+- Images must use digests or allowlisted registries.
+- Privileged containers outside policy are forbidden.
+- Arbitrary `hostPath`/`hostNetwork` is forbidden.
+- Workloads cannot bind themselves to high-privilege service accounts.
+- Namespace/cluster scopes cannot be modified beyond authority.
+- Labels/annotations must include release identity.
 
-Kết hợp RBAC, admission policy và supply-chain verification tạo nhiều lớp kiểm soát.
+Combining RBAC, admission policies, and supply-chain verification creates layered controls.
 
-## 10. Dùng OIDC và credential ngắn hạn
+## 10. Using OIDC and Short-Lived Credentials
 
-CI runner có thể dùng OIDC federation để đổi identity token ngắn hạn lấy credential cloud thay vì lưu access key dài hạn trong repository secret.
+CI runners can use OIDC federation to exchange a short-lived identity token for cloud credentials instead of storing long-lived access keys in repository secrets.
 
-Quy trình tổng quát:
+General flow:
 
-1. Runner nhận OIDC token từ nền tảng CI.
-2. Cloud IAM kiểm tra issuer, audience, subject và claims.
-3. Policy chỉ tin workflow/repository/branch/environment đã cho phép.
-4. IAM cấp credential tạm thời với role giới hạn.
-5. Job dùng credential trong thời hạn cần thiết.
-6. Credential hết hạn; job không giữ quyền vô thời hạn.
+1. The runner receives an OIDC token from the CI platform.
+2. Cloud IAM validates issuer, audience, subject, and claims.
+3. Policy trusts only permitted workflows/repositories/branches/environments.
+4. IAM issues temporary credentials with a scoped role.
+5. The job uses credentials for the needed duration.
+6. Credentials expire; the job does not retain indefinite access.
 
-Claims cần giới hạn chặt:
+Claims must be tightly scoped:
 
-- Repository/project cụ thể.
-- Protected branch hoặc protected environment.
-- Workflow/job cụ thể nếu nền tảng hỗ trợ.
-- Audience đúng với cloud provider.
-- Environment/tenant/account cụ thể.
+- Specific repository/project.
+- Protected branch or protected environment.
+- Specific workflow/job if supported by the platform.
+- Exact audience matching the cloud provider.
+- Specific environment/tenant/account.
 
-Không chỉ tin repository nếu mọi branch và pull request đều có thể nhận cùng role production. Một workflow từ fork hoặc branch không tin cậy không được đổi token thành production credential.
+Do not trust an entire repository if any branch and pull request can receive the same production role. Workflows from forks or untrusted branches must never exchange tokens for production credentials.
 
-### 10.1. Phân biệt identity của runner và identity của ứng dụng
+### 10.1. Separating Runner Identity from Application Identity
 
-Runner cần quyền deploy trong thời gian job; ứng dụng cần quyền runtime truy cập database/broker/storage. Hai identity này không nên dùng chung.
+Runners need deploy permissions during job execution; applications need runtime permissions to access databases/brokers/storage. These two identities should never be shared.
 
-Nếu application Pod có quyền deploy cluster, một lỗ hổng runtime có thể leo thang thành quyền kiểm soát cluster. Nếu CI runner dùng credential database của ứng dụng, việc lộ runner có thể dẫn tới truy cập dữ liệu không cần thiết.
+If an application Pod has cluster-deploy permissions, a runtime vulnerability could escalate to cluster control. If a CI runner uses the application's database credentials, runner compromise could lead to unnecessary data access.
 
-## 11. Giới hạn thao tác tự động bằng allowlist
+## 11. Constraining Automated Actions with Allowlists
 
-Thay vì cho pipeline chạy shell command bất kỳ, hãy mô tả các action được phép:
+Instead of letting a pipeline run arbitrary shell commands, define allowed actions:
 
-| Action | Input được phép | Ràng buộc |
+| Action | Allowed Inputs | Constraints |
 | --- | --- | --- |
-| Deploy image | Digest đã được ký/duyệt | Chỉ service và namespace cụ thể |
-| Change config | Config revision đã validate | Không nhận secret value từ PR |
-| Set Canary weight | Giá trị trong range được duyệt | Không vượt maximum weight |
-| Promote wave | Target region/ring trong release plan | Gate trước phải pass |
-| Pause rollout | Release ID cụ thể | Không pause service khác |
-| Route back | Stable target đã kiểm tra | Kiểm tra data/schema compatibility |
-| Rollback artifact | Digest target trong release record | Không thay đổi secret lifecycle |
-| Scale workload | Min/max replicas trong policy | Không vượt capacity/quota |
+| Deploy image | Signed/approved digest | Only specific service and namespace |
+| Change config | Validated config revision | No secret values from PRs |
+| Set Canary weight | Value within approved range | Must not exceed maximum weight |
+| Promote wave | Target region/ring in release plan | Prior gates must pass |
+| Pause rollout | Specific release ID | Cannot pause other services |
+| Route back | Verified stable target | Check data/schema compatibility |
+| Rollback artifact | Target digest in release record | Do not alter secret lifecycles |
+| Scale workload | Min/max replicas in policy | Must not exceed capacity/quotas |
 
-Input nên được kiểm tra schema, type, enum và range. Không nối input người dùng vào shell command hoặc template chưa escape. Một release approver phê duyệt action cụ thể; không cấp một token có quyền chạy mọi lệnh trên cluster.
+Inputs must be validated for schema, type, enum, and range. Do not interpolate user input into shell commands or unescaped templates. A release approver approves specific actions; never issue a token able to execute arbitrary cluster commands.
 
-### 11.1. Ví dụ policy giới hạn Canary
+### 11.1. Example Policy Scoping a Canary
 
 ~~~yaml
 automationPolicy:
@@ -405,224 +405,224 @@ automationPolicy:
     businessGatePassedBeforePromotion: true
 ~~~
 
-Đây là policy minh họa. Hệ thống thực tế cần enforce ở controller/admission/pipeline, không chỉ lưu YAML mà không có enforcement. Nếu muốn tăng Canary lên 50% hoặc thêm region khác, phải cập nhật policy qua quy trình phê duyệt riêng.
+This is an illustrative policy. Real systems must enforce it in controllers/admission/pipelines, not merely store YAML without enforcement. To increase Canary to 50% or add another region, the policy must be updated through a separate approval process.
 
-## 12. Manual approval cho từng deployment strategy
+## 12. Manual Approval for Each Deployment Strategy
 
 ### 12.1. Recreate
 
-Approval cần hiển thị:
+Approval must display:
 
-- Downtime dự kiến và maintenance window.
-- Số replica và capacity dự phòng.
-- Startup/health gate.
+- Expected downtime and maintenance window.
+- Replica counts and spare capacity.
+- Startup/health gates.
 - Database/schema compatibility.
-- Phương án phục hồi nếu bản mới không Ready.
+- Recovery plan if the new version fails to become Ready.
 
-Sau approval, automation chỉ dừng và khởi chạy đúng workload đã duyệt. Không tự chạy migration phá hủy nếu migration đó chưa nằm trong release plan và chưa có quyền/phê duyệt tương ứng.
+After approval, automation stops and starts only the approved workload. Do not automatically run destructive migrations if those migrations are not in the release plan and lack corresponding permissions/approvals.
 
 ### 12.2. Rolling Update
 
-Approval gắn với:
+Approval binds to:
 
-- Image digest và config revision.
-- maxSurge/maxUnavailable.
-- Số replica và capacity.
-- Readiness/startup probe.
-- PodDisruptionBudget và giới hạn cluster.
-- Rollback target và mixed-version compatibility.
+- Image digest and config revision.
+- `maxSurge`/`maxUnavailable`.
+- Replica counts and capacity.
+- Readiness/startup probes.
+- PodDisruptionBudget and cluster limits.
+- Rollback target and mixed-version compatibility.
 
-Controller có thể thay Pod từng bước và tự dừng khi rollout không tiến triển. Quyền patch Deployment không nên đồng nghĩa quyền sửa mọi resource trong namespace.
+The controller can replace Pods incrementally and halt automatically if the rollout fails to progress. Permission to patch a Deployment must not mean permission to edit every resource in the namespace.
 
 ### 12.3. Blue-Green
 
-Approval phải xác định:
+Approval must specify:
 
-- Blue/Green target và image digest.
-- Green test/synthetic result.
+- Blue/Green targets and image digest.
+- Green test/synthetic results.
 - Traffic switch scope.
 - State/database compatibility.
-- Thời gian giữ Blue.
-- Điều kiện route-back.
+- Duration to retain Blue.
+- Route-back conditions.
 
-Automation được phép chuyển traffic theo route đã định. Nó không nên tự xóa Blue ngay sau cutover nếu rollback window chưa kết thúc hoặc data compatibility chưa được xác minh.
+Automation is permitted to shift traffic along the defined route. It should not automatically delete Blue right after cutover before the rollback window closes or data compatibility is verified.
 
 ### 12.4. Canary
 
-Approval cần xác định:
+Approval must specify:
 
 - Cohort/region/user segment.
-- Initial và maximum traffic weight.
-- Observation window và minimum sample.
+- Initial and maximum traffic weights.
+- Observation window and minimum samples.
 - Business/technical guardrails.
 - Pause/abort behavior.
-- Promotion step và quyền tăng traffic.
+- Promotion steps and authority to increase traffic.
 
-Automation có thể tăng weight theo các mức đã duyệt khi gate đạt. Nếu metric thiếu hoặc bất thường, pause; nếu hard guardrail vi phạm, abort theo policy. Không tự nâng lên 100% chỉ vì một cửa sổ ngắn không có alert.
+Automation may increase weight through approved levels as gates pass. If metrics are missing or anomalous, pause; if hard guardrails fail, abort per policy. Do not automatically jump to 100% just because a short window had no alerts.
 
-## 13. Approval gắn với điều kiện và thời điểm
+## 13. Binding Approvals to Conditions and Time
 
-Approval không nên tồn tại vô hạn. Nó có thể ràng buộc:
+Approvals should not exist indefinitely. They can be bound to:
 
 - Release digest.
 - Config revision.
-- Secret reference generation (không phải secret value).
+- Secret reference generation (not secret values).
 - Environment/cluster/region.
-- Rollout strategy và maximum exposure.
+- Rollout strategy and maximum exposure.
 - Database schema compatibility.
-- Thời điểm hết hạn.
-- Người phê duyệt và lý do.
+- Expiration timestamp.
+- Approver and reason.
 
-Nếu một trong các điều kiện thay đổi, pipeline phải yêu cầu đánh giá lại. Ví dụ approver đã duyệt digest A, nhưng runner chuẩn bị deploy digest B; approval cho A không được dùng cho B.
+If any condition changes, the pipeline must require re-evaluation. For instance, if an approver signed off on digest A while the runner prepares to deploy digest B, the approval for A must not be used for B.
 
-### 13.1. Chống time-of-check/time-of-use
+### 13.1. Preventing Time-of-Check to Time-of-Use (TOCTOU)
 
-TOCTOU xảy ra khi đối tượng được kiểm tra khác với đối tượng thực sự được dùng. Để giảm rủi ro:
+TOCTOU occurs when the checked object differs from the object actually used. To reduce risk:
 
-1. Tạo release manifest bất biến.
-2. Kiểm tra digest và policy.
-3. Lưu approval gắn với manifest digest.
-4. Ngay trước execution, kiểm tra lại digest, target và approval expiry.
-5. Deploy đúng digest đã duyệt, không resolve lại mutable tag.
-6. Ghi kết quả thực tế và controller revision.
+1. Create an immutable release manifest.
+2. Verify digest and policies.
+3. Store approval bound to the manifest digest.
+4. Immediately before execution, re-verify digest, target, and approval expiry.
+5. Deploy the exact approved digest without re-resolving mutable tags.
+6. Record actual results and controller revision.
 
-Nếu target cluster hoặc config đã đổi kể từ lúc duyệt, revalidate trước khi thực thi.
+If the target cluster or config changed since approval, revalidate before executing.
 
-## 14. Break-glass: xử lý khẩn cấp có kiểm soát
+## 14. Break-Glass: Controlled Emergency Handling
 
-Break-glass là cơ chế truy cập khẩn cấp khi quy trình bình thường không đáp ứng thời gian xử lý incident. Nó không phải đường tắt thường ngày.
+Break-glass is an emergency access mechanism when normal workflows cannot meet incident response times. It is not an everyday shortcut.
 
-Một cơ chế break-glass nên có:
+A break-glass mechanism should have:
 
-- Lý do incident và ticket/incident ID.
-- Identity cá nhân hoặc nhóm có thể xác định.
+- Incident reason and ticket/incident ID.
+- Identifiable individual or group identity.
 - MFA/strong authentication.
-- Quyền tối thiểu và phạm vi hẹp.
-- Thời hạn ngắn, tự hết hạn.
-- Ghi log mọi thao tác và giữ audit ngoài hệ thống bị tác động.
-- Thông báo cho incident commander/security owner.
-- Hậu kiểm độc lập sau khi sự cố kết thúc.
-- Thu hồi quyền và credential ngay sau khi đóng incident.
+- Minimal permissions and narrow scope.
+- Short duration with automatic expiration.
+- Logging of all actions with audit trails stored outside the affected system.
+- Notification to incident commander/security owner.
+- Independent post-incident review after resolution.
+- Immediate revocation of permissions and credentials once the incident closes.
 
-Không dùng một shared admin password lưu trong CI variable làm break-glass. Không cho break-glass tự tắt audit, xóa log hoặc sửa policy để che hành động.
+Do not use a shared admin password stored in a CI variable as break-glass. Do not allow break-glass to disable auditing, delete logs, or edit policies to hide actions.
 
-### 14.1. Emergency change không bỏ qua bằng chứng
+### 14.1. Emergency Changes Do Not Skip Evidence
 
-Trong sự cố nghiêm trọng, có thể rút gọn approval path theo emergency policy, nhưng vẫn cần:
+During severe incidents, approval paths may be shortened per emergency policy, yet you still must:
 
-- Ghi người yêu cầu và người cho phép.
-- Xác định action và target cụ thể.
-- Lưu artifact/config revision.
-- Ghi lý do không thể chờ quy trình chuẩn.
-- Theo dõi kết quả và hậu kiểm.
+- Record requester and authorizer.
+- Identify the specific action and target.
+- Store artifact/config revisions.
+- Record why normal workflow waiting was infeasible.
+- Monitor outcomes and perform post-incident review.
 
-## 15. Audit trail và khả năng truy vết
+## 15. Audit Trail and Traceability
 
-Mỗi lần approval/execution nên ghi:
+Each approval/execution should record:
 
-- Release ID, source commit và artifact digest.
-- Config revision và secret references/version metadata.
-- Environment, cluster, namespace và resource.
-- Người tạo, reviewer, approver và workload identity thực thi.
-- Thời điểm yêu cầu, phê duyệt, bắt đầu và kết thúc.
-- Nội dung diff và policy version.
-- Automated test/scan/health/business gate result.
-- Action đã chạy và kết quả.
-- Pause/abort/rollback reason.
-- Link tới incident, change request hoặc pull request.
+- Release ID, source commit, and artifact digest.
+- Config revision and secret reference/version metadata.
+- Environment, cluster, namespace, and resource.
+- Creator, reviewer, approver, and executing workload identity.
+- Request, approval, start, and completion timestamps.
+- Diff content and policy version.
+- Automated test/scan/health/business gate results.
+- Actions executed and outcomes.
+- Pause/abort/rollback reasons.
+- Links to incidents, change requests, or pull requests.
 
-Audit log nên append-only hoặc được bảo vệ khỏi identity triển khai. Runner không được có quyền xóa log của chính nó. Không ghi secret value, token, raw credential hoặc dữ liệu người dùng không cần thiết.
+Audit logs should be append-only or protected from the deploying identity. Runners must not have permission to delete their own logs. Do not log secret values, tokens, raw credentials, or unnecessary user data.
 
-## 16. Kiểm soát drift giữa Git và cluster
+## 16. Controlling Drift Between Git and Cluster
 
-Trong GitOps, desired state ở Git và actual state trong cluster có thể lệch nhau:
+In GitOps, desired state in Git and actual state in the cluster can diverge:
 
-- Operator sửa trực tiếp Deployment.
-- Controller bị tắt hoặc mất quyền.
-- Một resource bị xóa ngoài quy trình.
-- Emergency change chưa được ghi lại trong Git.
-- Một pipeline khác deploy cùng workload.
+- Operators edit Deployments directly.
+- Controllers are disabled or lose permissions.
+- Resources are deleted out-of-band.
+- Emergency changes have not yet been committed back to Git.
+- Another pipeline deploys the same workload.
 
-Policy nên xác định:
+Policies should specify:
 
-- Có cho phép manual mutation không?
-- Khi nào controller được reconcile lại?
-- Emergency change phải được đưa ngược vào Git khi nào?
-- Ai được approve thay đổi drift?
-- Làm sao phát hiện resource không có owner/release ID?
+- Are manual mutations permitted?
+- When may the controller reconcile back?
+- By when must emergency changes be committed back to Git?
+- Who is authorized to approve drift changes?
+- How are unowned resources or resources lacking a release ID detected?
 
-Không để hai controller cùng quản lý một resource mà không có ownership rõ. Khi có drift, xác minh nguồn thay đổi trước khi tự động ghi đè, nhất là với resource stateful hoặc security-sensitive.
+Do not let two controllers manage the same resource without clear ownership. When drift occurs, verify the source of change before automatically overwriting, especially for stateful or security-sensitive resources.
 
-## 17. Bài thực hành: duyệt Canary nhưng chỉ cấp quyền deploy giới hạn
+## 17. Hands-On Exercise: Approving Canary While Granting Scoped Deploy Permissions
 
-### Bối cảnh
+### Context
 
-Nhóm phát hành orders-api v3.2.0 tới production:
+The team is releasing `orders-api v3.2.0` to production:
 
-- Artifact đã build và scan; digest cố định.
-- Pull request GitOps cập nhật image digest và config revision.
-- Canary bắt đầu ở 5%, tối đa 25%.
-- Release approver phải xác nhận business/technical gate.
-- Deploy controller chỉ được phép thao tác trong namespace orders.
-- Một workflow PR từ fork có thể chạy unit test nhưng không được đọc production secret hoặc deploy.
+- Artifact has been built and scanned; digest is fixed.
+- GitOps pull request updates image digest and config revision.
+- Canary starts at 5%, maximum 25%.
+- Release approver must verify business/technical gates.
+- Deploy controller is permitted to act only inside the `orders` namespace.
+- A PR workflow from a fork can run unit tests, yet cannot read production secrets or deploy.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định ai review code, ai approve release và identity nào deploy.
-2. Chỉ ra thông tin approver cần xem trước khi duyệt.
-3. Thiết kế điều kiện để approval hết hạn khi digest thay đổi.
-4. Giới hạn action của deploy controller và maximum Canary weight.
-5. Giải thích tại sao runner từ fork không được nhận production credential.
-6. Định nghĩa hành vi khi business metric thiếu dữ liệu hoặc hard guardrail fail.
-7. Xây dựng audit record cho một lần promotion.
+1. Identify who reviews code, who approves the release, and which identity deploys.
+2. Specify what information the approver must see before signing off.
+3. Design conditions so approval expires if the digest changes.
+4. Constrain deploy controller actions and maximum Canary weight.
+5. Explain why runners from forks cannot receive production credentials.
+6. Define behavior when business metrics lack data or hard guardrails fail.
+7. Construct an audit record for a promotion.
 
-### Gợi ý lời giải
+### Suggested Solution
 
-Developer tạo pull request; reviewer độc lập đánh giá code và test; release approver xác nhận release manifest production; GitOps controller thực thi sau khi manifest đã được merge vào protected branch. Build runner từ fork chỉ có quyền đọc source và chạy test, không có OIDC trust condition cho production role.
+Developers open pull requests; independent reviewers evaluate code and tests; the release approver confirms the production release manifest; the GitOps controller executes after the manifest merges into the protected branch. Build runners from forks only have permissions to read source and run tests, with no OIDC trust condition for production roles.
 
-Approval gắn với release ID, image digest, config revision, namespace, strategy và maximum weight 25%. Trước deploy, controller xác minh digest và approval còn hiệu lực. Controller chỉ patch workload/route đã allowlist trong namespace orders; không có quyền đọc mọi Secret hoặc sửa ClusterRole. Nếu business metric thiếu dữ liệu, freeze promotion; nếu data integrity hard guardrail fail, abort và thực hiện recovery action đã kiểm thử. Mọi action ghi actor, identity, digest, target, gate result và timestamp.
+Approval binds to release ID, image digest, config revision, namespace, strategy, and maximum weight 25%. Before deploying, the controller verifies digest and approval validity. The controller only patches allowlisted workloads/routes in the `orders` namespace; it has no permissions to read all Secrets or modify ClusterRoles. If business metrics lack data, freeze promotion; if data integrity hard guardrails fail, abort and run tested recovery actions. All actions log actor, identity, digest, target, gate results, and timestamp.
 
-## 18. Checklist phối hợp phê duyệt và tự động hóa
+## 18. Checklist for Coordinating Approvals and Automation
 
-### Approval
+### Approvals
 
-- [ ] Approval gắn với release manifest/digest bất biến.
-- [ ] Reviewer, approver và executor có trách nhiệm rõ.
-- [ ] Protected branch/environment và SoD được cấu hình.
-- [ ] Approver thấy diff, test, scan, compatibility, impact và rollback plan.
-- [ ] Approval có scope, expiry và điều kiện invalidation.
-- [ ] Thay đổi digest/target/config quan trọng yêu cầu revalidation.
+- [ ] Approvals bind to immutable release manifests/digests.
+- [ ] Reviewers, approvers, and executors have distinct responsibilities.
+- [ ] Protected branches/environments and SoD are configured.
+- [ ] Approvers see diffs, tests, scans, compatibility, impact, and rollback plans.
+- [ ] Approvals have scopes, expiries, and invalidation conditions.
+- [ ] Significant digest/target/config changes require revalidation.
 
-### Automation permission
+### Automation Permissions
 
-- [ ] Build runner tách khỏi deploy identity.
-- [ ] CI dùng OIDC/workload identity và credential ngắn hạn khi hỗ trợ.
-- [ ] Quyền giới hạn theo resource, action, target, time và environment.
-- [ ] Không cấp wildcard/admin quyền chỉ để pipeline tiện hơn.
-- [ ] Deployer không đọc Secret value nếu chỉ cần tham chiếu.
-- [ ] Action/input có schema, allowlist và range.
-- [ ] Automation không tự cấp thêm quyền cho chính nó.
+- [ ] Build runners are separated from deploy identities.
+- [ ] CI uses OIDC/workload identities and short-lived credentials where supported.
+- [ ] Permissions are scoped by resource, action, target, time, and environment.
+- [ ] Wildcard/admin permissions are not granted just for pipeline convenience.
+- [ ] Deployers do not read Secret values when references suffice.
+- [ ] Actions/inputs have schemas, allowlists, and ranges.
+- [ ] Automation cannot grant itself additional permissions.
 
-### GitOps và rollout
+### GitOps and Rollouts
 
-- [ ] Git là nguồn desired state được bảo vệ.
-- [ ] Controller có ownership rõ và quyền tối thiểu.
-- [ ] Drift và emergency mutation có quy trình reconcile.
-- [ ] Recreate/Rolling/Blue-Green/Canary có approval scope phù hợp.
-- [ ] Canary maximum weight và promotion gate được enforce.
-- [ ] Rollback target tương thích với schema/state hiện tại.
+- [ ] Git is a protected desired-state source.
+- [ ] Controllers have clear ownership and minimal permissions.
+- [ ] Drift and emergency mutations have reconciliation workflows.
+- [ ] Recreate/Rolling/Blue-Green/Canary have appropriate approval scopes.
+- [ ] Canary maximum weights and promotion gates are enforced.
+- [ ] Rollback targets are compatible with current schemas/state.
 
-### Audit và recovery
+### Auditing and Recovery
 
-- [ ] Ghi release ID, digest, config/secret references và actor.
-- [ ] Audit log được bảo vệ khỏi deploy identity.
-- [ ] Pause/abort/rollback có lý do và bằng chứng.
-- [ ] Break-glass có MFA, expiry, scope và hậu kiểm.
-- [ ] Secret value không xuất hiện trong log/release record.
-- [ ] Đã diễn tập approval hết hạn, digest thay đổi, permission denied và rollback.
+- [ ] Record release ID, digest, config/secret references, and actors.
+- [ ] Audit logs are protected from deploy identities.
+- [ ] Pauses/aborts/rollbacks have reasons and evidence.
+- [ ] Break-glass uses MFA, expiry, scope, and post-incident review.
+- [ ] Secret values do not appear in logs/release records.
+- [ ] Expired approvals, digest mismatches, permission denials, and rollbacks have been rehearsed.
 
-## Ghi nhớ
+## Key Takeaways
 
-Phê duyệt thủ công xác nhận một quyết định phát hành cụ thể; tự động hóa thực hiện đúng hành động nằm trong phạm vi đã được duyệt. Approval cần gắn với artifact digest, config revision, môi trường, chiến lược rollout và thời hạn. Build, review, approval, deploy và verification nên có trách nhiệm và identity tách bạch.
+Manual approval authorizes a specific release decision; automation executes the exact actions within the approved scope. Approvals must bind to artifact digests, config revisions, environments, rollout strategies, and expirations. Build, review, approval, deployment, and verification should have separate responsibilities and identities.
 
-GitOps controller và CI runner cần quyền tối thiểu theo resource, action, target và thời gian. Dùng artifact bất biến, workload identity/credential ngắn hạn, policy-as-code và allowlist; không cấp quyền cluster-admin hoặc shell tùy ý chỉ để giảm thao tác. Khi thay đổi vượt phạm vi approval, dữ liệu thiếu hoặc điều kiện không còn đúng, phải pause và đánh giá lại. Break-glass chỉ dùng cho incident, có audit và hậu kiểm. Mục tiêu là để con người kiểm soát quyết định rủi ro, còn máy thực hiện các bước lặp lại một cách giới hạn, có thể truy vết.
+GitOps controllers and CI runners require least-privilege permissions scoped by resource, action, target, and duration. Use immutable artifacts, workload identities/short-lived credentials, policy-as-code, and allowlists; never grant `cluster-admin` or arbitrary shells merely to reduce clicks. When changes exceed approval scope, data is missing, or conditions no longer hold, pause and re-evaluate. Break-glass is strictly for incidents, with auditing and post-incident review. The goal is for humans to control risky decisions while machines execute repeatable steps in a bounded, traceable manner.

@@ -1,47 +1,47 @@
-# Sắp xếp, thứ tự lưu và chi phí cập nhật vị trí
+# Sorting, Persisted Order, and Position Update Costs
 
-## 1. Câu hỏi quan trọng: muốn hiển thị theo quy tắc hay lưu thứ tự do người dùng chọn?
+## 1. The key question: display by rule or persist user-chosen order?
 
-Trong Hibernate ORM, quan hệ đa trị (*to-many association*) có thể xuất hiện dưới dạng `List`, `Set`, `Collection` hoặc `Map`. Ví dụ, một dự án có nhiều công việc, một album có nhiều bài hát, một đơn hàng có nhiều dòng hàng. Khi hiển thị tập hợp, ứng dụng thường cần một thứ tự nhất định.
+In Hibernate ORM, multi-valued associations (*to-many associations*) can appear as `List`, `Set`, `Collection`, or `Map`. For instance, a project has many tasks, an album has many tracks, an order has many line items. When displaying a collection, the application usually needs a deterministic order.
 
-Tuy nhiên, hai yêu cầu dưới đây khác nhau:
+However, the following two requirements are different:
 
-1. **Sắp xếp theo thuộc tính:** luôn hiển thị công việc theo `priority DESC` rồi `createdAt ASC`. Khi một công việc đổi độ ưu tiên, vị trí hiển thị tự thay đổi.
-2. **Lưu thứ tự thủ công:** người dùng kéo công việc từ vị trí 8 lên vị trí 2. Lần sau mở lại bảng công việc, thứ tự mới vẫn được giữ dù tiêu đề, ngày tạo và độ ưu tiên không thay đổi.
+1. **Sorting by attribute:** always display tasks by `priority DESC` then `createdAt ASC`. When a task changes priority, its display position changes automatically.
+2. **Persisting manual order:** a user drags a task from position 8 up to position 2. Next time the task board opens, the new order is preserved even though title, creation date, and priority did not change.
 
-Trường hợp thứ nhất thường dùng **`@OrderBy` hoặc câu truy vấn có `ORDER BY`**. Trường hợp thứ hai thường dùng **`@OrderColumn`**, hoặc một **thuộc tính vị trí/sort key** được quản lý có chủ đích.
+The first case typically uses **`@OrderBy` or a query with `ORDER BY`**. The second case typically uses **`@OrderColumn`**, or an explicitly managed **position/sort-key attribute**.
 
-Điểm mấu chốt là **sắp xếp kết quả khi đọc** và **lưu vị trí trong cơ sở dữ liệu** không phải một thao tác. Trộn lẫn hai mục tiêu sẽ khiến ứng dụng hiển thị sai thứ tự, phát nhiều câu lệnh SQL khi kéo thả hoặc gặp lỗi constraint khi đổi vị trí.
+The crux is that **sorting results on read** and **persisting positions in the database** are not the same operation. Mixing up the two goals will cause the application to display the wrong order, emit many SQL statements during drag-and-drop, or hit constraint errors when swapping positions.
 
-## 2. Ba nơi có thể mang thông tin thứ tự
+## 2. Three places where order information can live
 
 ```mermaid
 flowchart TD
     A["Java collection<br/>List / Set / SortedSet"] --> B["Hibernate mapping<br/>@OrderBy / @OrderColumn / @SortNatural"]
-    B --> C["SQL SELECT<br/>ORDER BY thuộc tính"]
-    B --> D["Bảng quan hệ<br/>cột vị trí / sort_key"]
-    C --> E["Tập kết quả<br/>được sắp xếp khi đọc"]
-    D --> F["Thứ tự người dùng chọn<br/>được lưu qua transaction"]
+    B --> C["SQL SELECT<br/>ORDER BY attribute"]
+    B --> D["Relational table<br/>position / sort_key column"]
+    C --> E["Result set<br/>sorted when read"]
+    D --> F["User-chosen order<br/>persisted across transactions"]
     F --> C
 ```
 
-| Cơ chế | Thứ tự nằm ở đâu? | Thao tác điển hình | Có lưu vị trí riêng? |
+| Mechanism | Where does order live? | Typical operation | Persists dedicated position? |
 |---|---|---|---|
-| `@OrderBy` | Quy tắc sắp xếp của truy vấn khi tải association | `ORDER BY name ASC`, `ORDER BY createdAt DESC` | **Không** |
-| `@OrderColumn` | Cột chỉ số trong bảng collection hoặc bảng quan hệ | `position = 0, 1, 2, ...` | **Có** |
-| `@SortNatural` / `@SortComparator` | Bộ so sánh của sorted collection trong Java/Hibernate | `TreeSet` hoặc `TreeMap` theo comparator | **Không tự lưu vị trí** |
-| JPQL/HQL `ORDER BY` | Từng câu truy vấn cụ thể | `select t ... order by t.priority desc` | **Không** |
-| Thuộc tính nghiệp vụ `sortKey` | Cột của entity do ứng dụng quản lý | `sortKey = 1000, 2000, 3000` | **Có, dưới dạng dữ liệu nghiệp vụ** |
+| `@OrderBy` | Query sorting rule when loading association | `ORDER BY name ASC`, `ORDER BY createdAt DESC` | **No** |
+| `@OrderColumn` | Integer index column in collection or relation table | `position = 0, 1, 2, ...` | **Yes** |
+| `@SortNatural` / `@SortComparator` | Comparator of sorted collection in Java/Hibernate | `TreeSet` or `TreeMap` by comparator | **Does not auto-persist position** |
+| JPQL/HQL `ORDER BY` | Specific per-query clause | `select t ... order by t.priority desc` | **No** |
+| Business property `sortKey` | Entity column managed by application | `sortKey = 1000, 2000, 3000` | **Yes, as business data** |
 
-Một **`List` trong Java có thứ tự**, nhưng không có nghĩa các phần tử sẽ tự được lưu cùng thứ tự đó trong database. Ngược lại, một bảng SQL có thể chứa cột `position`, nhưng kết quả `SELECT` vẫn **không có thứ tự xác định** nếu truy vấn không yêu cầu `ORDER BY` hoặc không được Hibernate tải qua mapping có quy tắc sắp xếp.
+A **`List` in Java is ordered**, yet that does not mean elements are automatically saved in that order in the database. Conversely, an SQL table can contain a `position` column, yet a `SELECT` result still has **no guaranteed order** if the query does not specify `ORDER BY` or is not loaded by Hibernate through an ordering mapping.
 
-> **Nguyên tắc SQL:** bảng quan hệ là tập/bag các hàng. Không thể dựa vào thứ tự INSERT, khóa chính, thứ tự vật lý trong index hay lần truy vấn trước để khẳng định thứ tự các hàng của một `SELECT` không có `ORDER BY`.
+> **SQL principle:** a relational table is a set/bag of rows. Never rely on INSERT order, primary key, physical index order, or a previous query run to assert the row order of a `SELECT` without `ORDER BY`.
 
-## 3. @OrderBy: sắp xếp theo giá trị thuộc tính khi tải collection
+## 3. `@OrderBy`: sorting by attribute values when loading a collection
 
-`@OrderBy` là annotation chuẩn Jakarta Persistence. Nó khai báo thứ tự dùng khi Hibernate tải một association hoặc collection giá trị từ database. Cú pháp thường là danh sách tên **thuộc tính của entity đích** cùng hướng sắp xếp.
+`@OrderBy` is a standard Jakarta Persistence annotation. It declares the sort order Hibernate uses when loading an association or value collection from the database. Its syntax is typically a list of **target entity property names** with sort directions.
 
-Giả sử một `Project` có nhiều `Task`; mỗi task có `priority` và `createdAt`:
+Suppose a `Project` has many `Task`s; each task has `priority` and `createdAt`:
 
 ```java
 package com.example.kanban;
@@ -73,7 +73,7 @@ public class Project {
 }
 ```
 
-Entity đích:
+Target entity:
 
 ```java
 package com.example.kanban;
@@ -101,9 +101,9 @@ public class Task {
 }
 ```
 
-Trong ví dụ, `Task.project` là phía sở hữu khóa ngoại của quan hệ hai chiều; `Project.tasks` dùng `mappedBy`. `@OrderBy` ở collection yêu cầu sắp xếp theo giá trị `priority` giảm dần, rồi `createdAt` tăng dần.
+In this example, `Task.project` owns the foreign key of the bidirectional relationship; `Project.tasks` uses `mappedBy`. `@OrderBy` on the collection requests sorting by `priority` descending, then `createdAt` ascending.
 
-Một câu SQL tải collection có thể mang ý nghĩa tương đương:
+An SQL query loading the collection may have the equivalent intent:
 
 ```sql
 SELECT t.id, t.priority, t.created_at, t.project_id
@@ -112,37 +112,37 @@ WHERE t.project_id = ?
 ORDER BY t.priority DESC, t.created_at ASC;
 ```
 
-Tên bảng/cột và hình thức truy vấn thật phụ thuộc naming strategy, dialect và fetch plan. `@OrderBy` dùng **tên thuộc tính persistent của entity trong biểu thức mapping**, không mặc định dùng trực tiếp tên cột SQL `created_at`.
+Actual table/column names and query shape depend on naming strategy, dialect, and fetch plan. `@OrderBy` uses **entity persistent property names in the mapping expression**, not raw SQL column names like `created_at` by default.
 
-### @OrderBy thay đổi điều gì?
+### What does `@OrderBy` change?
 
-- Khi tải collection từ database, Hibernate yêu cầu kết quả được sắp theo tiêu chí đã khai báo.
-- Khi `priority` thay đổi rồi transaction commit, lần nạp lại collection ở persistence context mới có thể cho thứ tự mới theo quy tắc.
-- Hibernate **không cần tạo cột `position`** chỉ vì có `@OrderBy`.
-- Lời gọi `project.getTasks().add(index, task)` hay `Collections.swap(...)` trên `List` không tạo ra một quy tắc thứ tự thủ công được lưu nhờ `@OrderBy`. Khi tải lại, thứ tự sẽ được quyết định bởi các thuộc tính sắp xếp.
+- When loading the collection from the database, Hibernate requests results sorted by the declared criteria.
+- When `priority` changes and the transaction commits, reloading the collection in a new persistence context can reflect the new order per the rule.
+- Hibernate **does not need to create a `position` column** just because `@OrderBy` is present.
+- Calling `project.getTasks().add(index, task)` or `Collections.swap(...)` on the `List` does not create a persisted manual ordering rule via `@OrderBy`. Upon reload, order will again be governed by the sort properties.
 
-### Chú ý về dữ liệu đang có trong Session
+### Caveat about data already in Session
 
-`@OrderBy` điều khiển **việc tải từ database**, không phải một thuật toán tự động sắp xếp lại `ArrayList` sau mọi lần thay đổi trong Java. Nếu entity đã được tải cùng collection và code gọi `task.setPriority(...)`, không được giả định `project.getTasks()` tự chuyển task sang vị trí mới ngay lập tức.
+`@OrderBy` governs **loading from the database**, not an algorithm that automatically re-sorts an `ArrayList` after every mutation in Java. If the entity and collection are already loaded and code calls `task.setPriority(...)`, do not assume `project.getTasks()` instantly moves the task to its new slot.
 
-Nếu cần hiển thị tức thời trong cùng transaction, ứng dụng có thể sắp xếp bản sao, tải lại dữ liệu theo truy vấn hoặc dùng một collection có ngữ nghĩa sorted phù hợp.
+If immediate in-transaction display order is needed, the application can sort a copy, reload via a query, or use an appropriate sorted collection semantic.
 
-### Thứ tự khi các khóa sắp xếp bằng nhau
+### Ordering when sort keys tie
 
-`@OrderBy("priority DESC, createdAt ASC")` chưa định nghĩa thứ tự giữa hai task có cùng `priority` và `createdAt`. Nếu hệ thống cần thứ tự hoàn toàn ổn định, thêm khóa tie-breaker như ID:
+`@OrderBy("priority DESC, createdAt ASC")` leaves the relative order undefined between two tasks sharing the same `priority` and `createdAt`. If the system requires fully deterministic ordering, add a tie-breaker key such as ID:
 
 ```java
 @OrderBy("priority DESC, createdAt ASC, id ASC")
 private List<Task> tasks = new ArrayList<>();
 ```
 
-Hãy chọn tie-breaker theo ngữ nghĩa thực tế. Thứ tự không xác định giữa các hàng đồng hạng có thể làm pagination, snapshot hoặc giao diện “nhảy vị trí” sau mỗi lần tải.
+Choose a tie-breaker matching actual semantics. Non-deterministic order among tied rows can make pagination, snapshots, or UIs “jump around” on reload.
 
-## 4. @OrderColumn: lưu vị trí từng phần tử trong database
+## 4. `@OrderColumn`: persisting each element's position in the database
 
-`@OrderColumn` là annotation Jakarta Persistence dùng để duy trì **thứ tự bền vững của một `List`** trong bảng quan hệ. Hibernate quản lý giá trị vị trí khi collection thay đổi.
+`@OrderColumn` is a Jakarta Persistence annotation used to maintain **the durable order of a `List`** in a relational table. Hibernate manages the position values as the collection changes.
 
-Ví dụ danh sách nhãn hiển thị trong một dự án:
+Example of a display label list on a project:
 
 ```java
 package com.example.kanban;
@@ -181,7 +181,7 @@ public class Project {
 }
 ```
 
-**Sơ đồ bảng tập hợp:**
+**Collection table diagram:**
 
 ```text
 project
@@ -200,7 +200,7 @@ project_labels
 └────────────┴──────────────────┴────────────────┘
 ```
 
-Một DDL có thể dùng với PostgreSQL:
+A DDL usable with PostgreSQL:
 
 ```sql
 CREATE TABLE project_labels (
@@ -212,19 +212,19 @@ CREATE TABLE project_labels (
 );
 ```
 
-Schema minh họa giả định bảng `project(id BIGINT PRIMARY KEY)` đã tồn tại. Việc đặt thêm unique constraint trên `(project_id, display_position)` cần cân nhắc riêng vì Hibernate có thể thực hiện nhiều lệnh cập nhật trung gian khi reorder.
+The illustrative schema assumes `project(id BIGINT PRIMARY KEY)` already exists. Adding a unique constraint on `(project_id, display_position)` requires separate consideration because Hibernate may execute multiple intermediate updates when reordering.
 
-### Đặc điểm của @OrderColumn
+### Characteristics of `@OrderColumn`
 
-- `List` lưu thứ tự bằng một cột số nguyên trong collection table, join table hoặc bảng chứa quan hệ, tùy mapping.
-- Giá trị vị trí thông thường là **0, 1, 2, ...** theo thứ tự liên tiếp khi collection ở trạng thái ổn định.
-- Vị trí là **thông tin do ORM quản lý**; không phải một thuộc tính nghiệp vụ của phần tử được truy cập trực tiếp trong mô hình Java cơ bản.
-- Khi gọi `add(index, element)`, `remove(index)`, `set(index, element)` hoặc reorder, Hibernate phải điều chỉnh trạng thái vị trí của collection khi flush.
-- `@OrderColumn` có thể đặt trên một `@OneToMany`, `@ManyToMany` hoặc `@ElementCollection` được ánh xạ thích hợp. Vị trí cột khác nhau tùy kiểu association và phía sở hữu.
+- `List` persists order via an integer column in the collection table, join table, or relationship-holding table, depending on mapping.
+- Position values are normally **0, 1, 2, ...** contiguously when the collection is in a steady state.
+- Position is **ORM-managed metadata**; it is not a business property on the element accessed directly in the basic Java model.
+- When calling `add(index, element)`, `remove(index)`, `set(index, element)`, or reordering, Hibernate must adjust collection position state at flush.
+- `@OrderColumn` can be placed on a properly mapped `@OneToMany`, `@ManyToMany`, or `@ElementCollection`. Column placement varies by association type and owning side.
 
-### Hibernate @ListIndexBase
+### Hibernate `@ListIndexBase`
 
-Hibernate có annotation riêng `@ListIndexBase` để thay đổi chỉ số cột lưu thay vì giá trị mặc định bắt đầu từ 0, nếu phiên bản đang sử dụng hỗ trợ:
+Hibernate provides its own annotation `@ListIndexBase` to shift the stored column base index away from the default 0, if supported by the version in use:
 
 ```java
 import org.hibernate.annotations.ListIndexBase;
@@ -240,14 +240,14 @@ import org.hibernate.annotations.ListIndexBase;
 private List<String> labels = new ArrayList<>();
 ```
 
-Trong trường hợp này, thứ tự Java vẫn bắt đầu từ chỉ số `0` nhưng giá trị cột trong database có thể là `1, 2, 3, ...`. Đây là tùy chỉnh Hibernate-specific, không phải thuộc tính tiêu chuẩn của `@OrderColumn`. Nếu không có yêu cầu tương thích schema cũ, sử dụng mặc định giúp mô hình dễ hiểu hơn.
+In this case, Java indices still start at `0`, while database column values can be `1, 2, 3, ...`. This is a Hibernate-specific customization, not a standard `@OrderColumn` attribute. Without legacy schema compatibility needs, sticking to the default makes the model easier to follow.
 
-## 5. Ví dụ thao tác với List và chi phí cập nhật vị trí
+## 5. List operation examples and position update costs
 
-Giả sử dự án số 42 đang có:
+Suppose project 42 currently has:
 
 ```text
-Index Java    DB display_position    Label
+Java Index    DB display_position    Label
 0             0                      Backend
 1             1                      Urgent
 2             2                      Customer
@@ -255,15 +255,15 @@ Index Java    DB display_position    Label
 4             4                      Research
 ```
 
-Các ví dụ sau giả định entity đã được tải trong `Session` đang mở và transaction đang chạy. Trong Hibernate, thao tác thay đổi collection sẽ được đồng bộ ở flush/commit, với SQL thực tế tùy mapping, phiên bản và trạng thái collection.
+The following examples assume the entity is loaded in an open `Session` with an active transaction. In Hibernate, collection mutations are synchronized at flush/commit, with actual SQL depending on mapping, version, and collection state.
 
-### 5.1. Thêm phần tử vào cuối
+### 5.1. Appending an element to the end
 
 ```java
 project.getLabels().add("Testing");
 ```
 
-Thứ tự mong muốn:
+Desired order:
 
 ```text
 0 Backend
@@ -271,46 +271,46 @@ Thứ tự mong muốn:
 2 Customer
 3 Documentation
 4 Research
-5 Testing        <-- mới
+5 Testing        <-- new
 ```
 
-Nếu Hibernate có thể xác định hàng mới ở cuối, thao tác này thường chỉ cần **thêm phần tử và giá trị vị trí mới**, ít phải dịch chuyển phần tử cũ. Đây thường là trường hợp rẻ nhất khi làm việc với `@OrderColumn`.
+If Hibernate can identify the new row as being at the end, this operation usually only needs to **insert the element and new position value**, with minimal shifting of existing elements. This is typically the cheapest operation with `@OrderColumn`.
 
-### 5.2. Chèn ở giữa
+### 5.2. Inserting in the middle
 
 ```java
 project.getLabels().add(1, "Testing");
 ```
 
-Thứ tự sau cùng:
+Final order:
 
 ```text
 0 Backend
-1 Testing        <-- chèn
-2 Urgent         <-- từ 1 lên 2
-3 Customer       <-- từ 2 lên 3
-4 Documentation  <-- từ 3 lên 4
-5 Research       <-- từ 4 lên 5
+1 Testing        <-- inserted
+2 Urgent         <-- shifted from 1 to 2
+3 Customer       <-- shifted from 2 to 3
+4 Documentation  <-- shifted from 3 to 4
+5 Research       <-- shifted from 4 to 5
 ```
 
-Về mặt dữ liệu, những vị trí từ chỉ số 1 trở đi phải được diễn giải lại. Hibernate có thể phát nhiều câu `UPDATE`, `DELETE` hoặc `INSERT` tùy loại collection và cách nhận dạng hàng. Tổng chi phí thường **tăng theo số phần tử bị ảnh hưởng**, chứ không chỉ theo một phần tử mới.
+Data-wise, positions from index 1 onward must be re-indexed. Hibernate may emit multiple `UPDATE`, `DELETE`, or `INSERT` statements depending on collection type and row identification. Total cost usually **grows with the number of affected elements**, not just the single new element.
 
-### 5.3. Xóa một phần tử ở giữa
+### 5.3. Removing an element from the middle
 
 ```java
 project.getLabels().remove(1);
 ```
 
-Sau khi xóa phần tử tại index 1, các phần tử phía sau cần được đánh chỉ số lại để danh sách vẫn liên tiếp:
+After deleting the element at index 1, subsequent elements must be re-indexed so the list stays contiguous:
 
 ```text
-Trước: 0 Backend | 1 Urgent | 2 Customer | 3 Documentation | 4 Research
-Sau:   0 Backend | 1 Customer | 2 Documentation | 3 Research
+Before: 0 Backend | 1 Urgent | 2 Customer | 3 Documentation | 4 Research
+After:  0 Backend | 1 Customer | 2 Documentation | 3 Research
 ```
 
-Trong trường hợp này, số phần tử bị dồn lên phụ thuộc vị trí xóa. Một thao tác xóa đầu danh sách dài có thể đắt hơn xóa cuối danh sách.
+Here, how many elements shift upward depends on the deletion index. Deleting from the front of a long list can be more expensive than deleting from the end.
 
-### 5.4. Kéo thả, hoán đổi và di chuyển phần tử
+### 5.4. Drag-and-drop, swapping, and moving elements
 
 ```java
 List<String> labels = project.getLabels();
@@ -318,39 +318,39 @@ String moved = labels.remove(4);
 labels.add(1, moved);
 ```
 
-Để di chuyển phần tử từ 4 về 1, các phần tử ở dải 1–4 đổi vị trí tương đối. Trong ORM, việc này có thể kéo theo cập nhật nhiều hàng.
+To move an element from 4 to 1, elements in the range 1–4 change relative positions. In the ORM, this can trigger updates on multiple rows.
 
 ```text
-Ban đầu:    A  B  C  D  E
-Di chuyển:  A  E  B  C  D
-Index:      0  1  2  3  4
-              ^^^^^^^^^^^
-              4 phần tử có vị trí bị ảnh hưởng
+Initial:  A  B  C  D  E
+Moved:    A  E  B  C  D
+Index:    0  1  2  3  4
+            ^^^^^^^^^^^
+            4 elements have affected positions
 ```
 
-**Không mặc định một lần kéo thả tương đương một câu `UPDATE ... SET position = ?`.** Khi dùng `@OrderColumn`, Hibernate phải duy trì tính liên tiếp và nhất quán của chỉ số; với một số mapping, đặc biệt bag/collection table không có khóa ổn định cho từng hàng, nó còn có thể xóa rồi chèn lại nhiều hàng.
+**Do not assume a single drag-and-drop equals one `UPDATE ... SET position = ?`.** With `@OrderColumn`, Hibernate must preserve index contiguity and consistency; for some mappings—especially bags/collection tables without stable per-row keys—it may even delete and re-insert multiple rows.
 
-### 5.5. Bảng so sánh chi phí tương đối
+### 5.5. Relative cost comparison table
 
-Với danh sách có `n` phần tử và cơ chế chỉ số liên tiếp:
+For a list of `n` elements with contiguous indexing:
 
-| Thao tác | Phần tử có thể bị ảnh hưởng về vị trí | Xu hướng chi phí |
+| Operation | Elements potentially affected by position | Cost trend |
 |---|---|---|
-| Append cuối | 1 phần tử mới | Thường thấp |
-| Xóa cuối | 1 phần tử | Thường thấp |
-| Chèn tại index `i` | Khoảng `n - i` phần tử cũ + phần tử mới | Tăng khi chèn gần đầu |
-| Xóa tại index `i` | Phần tử bị xóa và các phần tử từ `i + 1` trở đi | Tăng khi xóa gần đầu |
-| Di chuyển từ `a` đến `b` | Khoảng `|a - b| + 1` phần tử trong đoạn di chuyển | Phụ thuộc khoảng cách |
-| Đảo toàn bộ danh sách | Phần lớn phần tử | Có thể cao |
-| Đổi giá trị `name` của một phần tử không ảnh hưởng thứ tự | Không cần đổi cột vị trí | Thường thấp nếu không thay mapping |
+| Append at end | 1 new element | Usually low |
+| Remove at end | 1 element | Usually low |
+| Insert at index `i` | Roughly `n - i` old elements + new element | Increases closer to the head |
+| Remove at index `i` | Removed element and elements from `i + 1` onward | Increases closer to the head |
+| Move from `a` to `b` | Roughly `|a - b| + 1` elements in the moved span | Depends on distance |
+| Reverse entire list | Most elements | Can be high |
+| Edit `name` of an element without changing order | No position column changes needed | Usually low if mapping unchanged |
 
-Đây là **ước lượng về tác động logic**, không phải số statement cố định. Hibernate có thể chọn chiến lược SQL khác nhau; JDBC batching có thể giảm round-trip nhưng không xóa bỏ lượng công việc cập nhật các hàng.
+These are **logical impact estimates**, not fixed statement counts. Hibernate may pick different SQL strategies; JDBC batching can reduce round-trips, yet does not eliminate the work of updating those rows.
 
-## 6. @OrderColumn trên quan hệ entity: bảng trung gian nằm ở đâu?
+## 6. `@OrderColumn` on entity relationships: where does the position live?
 
-`@OrderColumn` không chỉ dành cho `@ElementCollection`. Với quan hệ nhiều entity, vị trí có thể nằm ở **join table**.
+`@OrderColumn` is not limited to `@ElementCollection`. For entity associations, the position can reside in the **join table**.
 
-Ví dụ một `Playlist` chứa danh sách `Track` có thứ tự do người dùng quyết định. `Track` có identity riêng, có thể xuất hiện trong nhiều playlist:
+For example, a `Playlist` contains an ordered list of `Track`s chosen by the user. `Track` has its own identity and can appear in multiple playlists:
 
 ```java
 import jakarta.persistence.Entity;
@@ -386,9 +386,9 @@ public class Playlist {
 }
 ```
 
-`Track` là một `@Entity` riêng có `@Id` được khai báo đầy đủ trong dự án.
+`Track` is a separate `@Entity` with a properly declared `@Id` in the project.
 
-Schema có thể trông như:
+The schema may look like:
 
 ```sql
 CREATE TABLE playlist_tracks (
@@ -398,19 +398,19 @@ CREATE TABLE playlist_tracks (
 );
 ```
 
-Trong thiết kế này:
+In this design:
 
-- `playlist_id` xác định owner của danh sách.
-- `track_id` xác định entity bài hát được tham chiếu.
-- `play_position` xác định vị trí bài hát **trong từng playlist**, không phải vị trí toàn cục của entity `Track`.
+- `playlist_id` identifies the list owner.
+- `track_id` identifies the referenced song entity.
+- `play_position` identifies the track's position **within each playlist**, not a global position on the `Track` entity.
 
-Một bài hát có thể ở vị trí 0 trong playlist A và vị trí 9 trong playlist B. **Không nên đặt `play_position` lên bảng `track`** khi thứ tự là đặc tính riêng của quan hệ với playlist.
+A track can be at position 0 in playlist A and position 9 in playlist B. **Do not put `play_position` on the `track` table** when order is specific to the playlist relationship.
 
-Với `@ManyToMany`, không dùng `CascadeType.REMOVE` một cách tùy tiện: xóa một bài hát khỏi danh sách phát thường có nghĩa xóa **hàng liên kết**, không xóa entity `Track` khỏi toàn bộ hệ thống.
+With `@ManyToMany`, do not use `CascadeType.REMOVE` arbitrarily: removing a track from a playlist usually means deleting **the link row**, not deleting the `Track` entity system-wide.
 
-### Nếu thứ tự thuộc về entity con thì sao?
+### What if order belongs to the child entity?
 
-Trong mô hình `@OneToMany`, nếu mỗi task chỉ thuộc một board, có thể lưu một thuộc tính `sortKey` ngay trên entity con:
+In a `@OneToMany` model where each task belongs to only one board, you can store a `sortKey` property directly on the child entity:
 
 ```text
 task
@@ -420,22 +420,22 @@ task
   sort_key
 ```
 
-Khi đó thứ tự được quản lý như **dữ liệu nghiệp vụ** của `Task`, khác với cột chỉ số được Hibernate duy trì bằng `@OrderColumn`. Cách này đặc biệt hữu ích nếu cần kéo thả nhiều và muốn điều khiển chính xác số hàng được cập nhật.
+Then order is managed as **business data** of `Task`, different from an index column maintained by Hibernate via `@OrderColumn`. This is especially useful when drag-and-drop is frequent and you want tight control over how many rows are updated.
 
-## 7. @OrderBy và @OrderColumn: không nên dùng lẫn mục đích
+## 7. `@OrderBy` and `@OrderColumn`: do not mix up their purposes
 
-| Tiêu chí | `@OrderBy` | `@OrderColumn` |
+| Criterion | `@OrderBy` | `@OrderColumn` |
 |---|---|---|
-| Sắp xếp theo thuộc tính entity? | Có, theo biểu thức order | Không phải mục đích chính |
-| Lưu vị trí do người dùng chọn? | Không | Có |
-| Tạo cột vị trí riêng? | Không | Có |
-| Thay đổi `priority` có đổi thứ tự khi tải lại? | Có thể, nếu đang order theo priority | Không tự đổi vị trí |
-| Kéo thả trực tiếp trong `List` được lưu bền vững? | Không, nếu không cập nhật thuộc tính order | Có, theo khả năng mapping và flush |
-| Thêm ở giữa làm nhiều vị trí bị cập nhật? | Không do cơ chế order metadata | Có thể |
-| Dễ dùng cho danh sách lớn, chỉ đọc? | Thường phù hợp khi có index/truy vấn hiệu quả | Cần tính chi phí reordering |
-| Dễ dùng cho danh sách do người dùng sắp tay? | Chỉ khi có `sortKey` nghiệp vụ | Phù hợp với list nhỏ/vừa |
+| Sorts by entity property? | Yes, per order expression | Not its primary purpose |
+| Persists user-chosen position? | No | Yes |
+| Creates a dedicated position column? | No | Yes |
+| Changing `priority` changes order on reload? | Yes, if ordering by priority | Does not auto-change position |
+| Drag-and-drop directly in `List` persisted? | No, unless the sorted property is updated | Yes, per mapping and flush |
+| Inserting in middle updates many positions? | Not due to order metadata | Possibly |
+| Easy for large, read-only lists? | Usually fits when indexes/queries are efficient | Must account for reordering cost |
+| Easy for user-arranged lists? | Only if backed by a business `sortKey` | Fits small/medium lists |
 
-Một nhầm lẫn là sử dụng:
+A common mistake is using:
 
 ```java
 @OneToMany(mappedBy = "project")
@@ -443,15 +443,15 @@ Một nhầm lẫn là sử dụng:
 private List<Task> tasks;
 ```
 
-rồi gọi:
+then calling:
 
 ```java
 Collections.swap(project.getTasks(), 0, 1);
 ```
 
-và kỳ vọng sau khi tải lại task vẫn được hoán đổi. `@OrderBy` luôn dựa vào `priority`, nên nếu không đổi `priority` hoặc một sort key tương ứng, thứ tự tự chọn không được lưu.
+and expecting the tasks to remain swapped after reload. `@OrderBy` always relies on `priority`, so without modifying `priority` or an equivalent sort key, custom order is not persisted.
 
-Ngược lại, với:
+Conversely, with:
 
 ```java
 @ElementCollection
@@ -459,36 +459,36 @@ Ngược lại, với:
 private List<String> labels;
 ```
 
-đổi tên một label không nhất thiết đổi vị trí của nó. **`@OrderColumn` định nghĩa vị trí, không định nghĩa thứ tự từ điển theo label.**
+renaming a label does not change its position. **`@OrderColumn` defines position, not lexicographical order by label.**
 
-### Có nên đặt cả hai lên cùng collection?
+### Should both be placed on the same collection?
 
-Nên chọn một mô hình thứ tự làm **nguồn sự thật chính**. Nếu vừa muốn sắp theo thuộc tính vừa muốn lưu thứ tự thủ công, yêu cầu có thể mâu thuẫn: khi thuộc tính sắp xếp thay đổi, thứ tự nào cần thắng? Tốt hơn là thiết kế rõ chế độ xem (sort theo thuộc tính) và thứ tự người dùng lưu (sort key/position), rồi truy vấn theo chế độ phù hợp. Cũng cần kiểm tra giới hạn và quy tắc sử dụng annotation của Jakarta Persistence và phiên bản Hibernate cụ thể, thay vì trông chờ việc ghép hai annotation cho một kết quả trực quan.
+Pick one ordering model as the **primary source of truth**. Wanting both attribute sorting and manual ordering creates conflicting requirements: when a sorted attribute changes, which order should win? It is better to separate view sorting (by attribute) from user-saved order (sort key/position), and query according to the active mode. Also check Jakarta Persistence and your exact Hibernate version's rules and limits rather than expecting combining both annotations to yield an intuitive result.
 
-## 8. Danh sách không có @OrderColumn có đảm bảo thứ tự không?
+## 8. Does a List without `@OrderColumn` guarantee order?
 
-**Không thể kết luận từ kiểu `List` ở Java rằng database sẽ nhớ vị trí.** Một collection Hibernate có thể được xem là *bag* (cho phép phần tử trùng, không có cột vị trí), *list có index*, *set* hoặc loại collection khác, tùy mapping và phiên bản.
+**You cannot conclude from the Java `List` type that the database will remember positions.** A Hibernate collection may be treated as a *bag* (allowing duplicates, no position column), an *indexed list*, a *set*, or another collection type, depending on mapping and version.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "project")
 private List<Task> tasks = new ArrayList<>();
 ```
 
-Nếu không có `@OrderColumn`, `@OrderBy` hay cơ chế sort khác, đừng viết code nghiệp vụ dựa trên thứ tự tự nhiên của những hàng Hibernate tải từ database. Một số phiên bản/cấu hình Hibernate có quy tắc mặc định về semantics của `List`, nhưng **không nên xem đó là hợp đồng lưu vị trí được áp dụng giống nhau trong mọi mapping**.
+Without `@OrderColumn`, `@OrderBy`, or another sorting mechanism, do not write business code relying on the natural order of rows Hibernate loads from the database. Some Hibernate versions/settings have default rules for `List` semantics, but **do not treat that as a uniform position-persistence contract across all mappings**.
 
-Trong Hibernate ORM 6.x tồn tại setting chuyên biệt liên quan cách diễn giải `List` mặc định, chẳng hạn `hibernate.mapping.default_list_semantics` ở các phiên bản hỗ trợ. Giá trị và điều kiện áp dụng, đặc biệt với collection có `mappedBy`, phải được tra theo phiên bản thực tế. Hãy khai báo rõ yêu cầu bằng `@OrderColumn` hoặc `@OrderBy` khi thứ tự là một phần quan trọng của hệ thống.
+In Hibernate ORM 6.x there is a specialized setting regarding default `List` interpretation, such as `hibernate.mapping.default_list_semantics` on supported versions. Its values and applicability—especially with `mappedBy` collections—must be checked against your actual version. Declare requirements explicitly with `@OrderColumn` or `@OrderBy` whenever ordering matters to the system.
 
-Tương tự, dùng `LinkedHashSet` có thể giữ thứ tự chèn trong **đối tượng Java đang tồn tại**, nhưng không có nghĩa Hibernate sẽ lưu bền vững thứ tự đó dưới database nếu không có mapping tương ứng.
+Similarly, using `LinkedHashSet` preserves insertion order in **an existing in-memory Java object**, yet does not mean Hibernate persists that order in the database without a corresponding mapping.
 
-## 9. @SortNatural và @SortComparator: sắp xếp trong bộ nhớ
+## 9. `@SortNatural` and `@SortComparator`: sorting in memory
 
-Hibernate có các annotation chuyên biệt phục vụ **sorted collections**, khác với `@OrderBy` và `@OrderColumn`.
+Hibernate provides specialized annotations for **sorted collections**, distinct from `@OrderBy` and `@OrderColumn`.
 
-### 9.1. @SortNatural
+### 9.1. `@SortNatural`
 
-Nếu phần tử có trật tự tự nhiên (ví dụ `String` triển khai `Comparable`), có thể yêu cầu một `SortedSet`:
+If elements have a natural ordering (e.g., `String` implements `Comparable`), you can request a `SortedSet`:
 
 ```java
 import jakarta.persistence.CollectionTable;
@@ -508,11 +508,11 @@ import java.util.TreeSet;
 private SortedSet<String> keywords = new TreeSet<>();
 ```
 
-Khi sử dụng `SortedSet`, phần tử được sắp theo `compareTo(...)` hoặc comparator được cấu hình. Thứ tự sắp xếp là **ngữ nghĩa của collection ở Java/Hibernate**, không tự đồng nghĩa với có cột `position`.
+With `SortedSet`, elements are sorted via `compareTo(...)` or the configured comparator. Sort order is a **Java/Hibernate collection semantic**, not synonymous with having a `position` column.
 
-### 9.2. @SortComparator
+### 9.2. `@SortComparator`
 
-Khi muốn quy tắc khác, khai báo comparator:
+When a custom rule is needed, declare a comparator:
 
 ```java
 import java.io.Serializable;
@@ -527,7 +527,7 @@ public class CaseInsensitiveKeywordComparator
 }
 ```
 
-Và mapping:
+And the mapping:
 
 ```java
 import org.hibernate.annotations.SortComparator;
@@ -543,27 +543,27 @@ private SortedSet<String> keywords = new TreeSet<>(
 );
 ```
 
-**Lưu ý:** comparator không phân biệt chữ hoa/thường sẽ xem `"Java"` và `"java"` bằng nhau trong `SortedSet`, dù `String.equals(...)` cho kết quả khác. Các bộ so sánh dùng với sorted set/map phải ổn định và nhất quán với ngữ nghĩa định danh/trùng lặp mà nghiệp vụ mong muốn; nếu không có thể mất phần tử một cách khó hiểu.
+**Note:** a case-insensitive comparator considers `"Java"` and `"java"` equal inside a `SortedSet`, even though `String.equals(...)` returns false. Comparators used with sorted sets/maps must be stable and consistent with desired business identity/uniqueness semantics; otherwise elements can mysteriously disappear.
 
-### 9.3. Khác với ORDER BY trong SQL
+### 9.3. Difference from SQL ORDER BY
 
-| Khía cạnh | `@OrderBy` | `@SortNatural` / `@SortComparator` |
+| Aspect | `@OrderBy` | `@SortNatural` / `@SortComparator` |
 |---|---|---|
-| Cách sắp | SQL/database khi tải collection | Comparator của sorted collection ở phía Java |
-| Kiểu collection điển hình | `List` hoặc collection được hỗ trợ | `SortedSet`, `SortedMap` |
-| Lưu chỉ số vị trí? | Không | Không |
-| Chi phí với nhiều phần tử | Có thể dùng index và sort của database | Phải quản lý/so sánh các phần tử đã được nạp vào collection |
-| Có giữ cả hai phần tử mà comparator so sánh bằng nhau? | Phụ thuộc loại collection | `SortedSet` không giữ cả hai |
+| How sorting happens | SQL/database when loading collection | Java-side comparator of sorted collection |
+| Typical collection type | `List` or supported collection | `SortedSet`, `SortedMap` |
+| Persists position index? | No | No |
+| Cost with many elements | Can leverage database indexes and sorting | Must manage/compare loaded elements in memory |
+| Keeps two elements that comparator treats as equal? | Depends on collection type | `SortedSet` does not keep both |
 
-Nếu muốn sort/pagination một danh sách hàng chục nghìn phần tử, thường nên đưa điều kiện sort và giới hạn số lượng vào **query ở database** thay vì nạp toàn bộ rồi sắp trong bộ nhớ.
+If sorting/paginating lists of tens of thousands of elements, push sorting and limits into **database queries** instead of loading everything and sorting in memory.
 
-## 10. OrderBy với ElementCollection và embeddable
+## 10. OrderBy with ElementCollection and embeddables
 
-`@OrderBy` không chỉ dùng với entity target. Nó cũng có thể dùng cho element collection theo quy tắc Jakarta Persistence.
+`@OrderBy` is not limited to entity targets. It also works with element collections per Jakarta Persistence rules.
 
-### Collection giá trị cơ bản
+### Basic value collections
 
-Với collection các chuỗi:
+With a collection of strings:
 
 ```java
 @ElementCollection
@@ -575,11 +575,11 @@ Với collection các chuỗi:
 private List<String> keywords = new ArrayList<>();
 ```
 
-Ở đây, Hibernate sắp xếp **giá trị phần tử** tăng dần khi tải. Nó không thêm cột vị trí và không lưu thứ tự kéo thả tùy ý.
+Here Hibernate sorts **element values** ascending upon load. It adds no position column and does not save arbitrary drag-and-drop ordering.
 
-### Collection của @Embeddable
+### Collections of `@Embeddable`
 
-Giả sử một value object chứa nhãn và điểm ưu tiên:
+Suppose a value object holds a label and a priority weight:
 
 ```java
 @Embeddable
@@ -603,13 +603,13 @@ Collection:
 private List<LabelValue> labels = new ArrayList<>();
 ```
 
-Hibernate sử dụng thuộc tính `weight` và `caption` của embeddable để sắp xếp. Ở đây thứ tự do **dữ liệu bản thân từng phần tử** quyết định. Nếu người dùng kéo thả phần tử mà không đổi `weight`, không có lý do để thứ tự thủ công được khôi phục sau lần tải khác.
+Hibernate uses the `weight` and `caption` properties of the embeddable to sort. Here order is determined by **the element's own data**. If a user drags and drops an element without changing `weight`, there is no reason for manual order to persist across reloads.
 
-## 11. Truy vấn có ORDER BY: giải pháp cho từng màn hình
+## 11. Queries with ORDER BY: per-screen flexibility
 
-Nếu cùng một collection cần nhiều cách sắp xếp, không nhất thiết đóng đinh tất cả vào `@OrderBy` trên entity.
+If the same collection needs multiple sort orders, do not hardcode everything into `@OrderBy` on the entity.
 
-Ví dụ:
+Example:
 
 ```java
 List<Task> tasks = session.createQuery(
@@ -622,18 +622,18 @@ List<Task> tasks = session.createQuery(
  .getResultList();
 ```
 
-Ưu điểm:
+Advantages:
 
-- Mỗi use case có thể chọn tiêu chí sắp xếp phù hợp.
-- Database có thể dùng index và cơ chế phân trang; không cần nạp toàn bộ association.
-- Dễ bổ sung các filter như `status`, khoảng ngày, người phụ trách.
-- Có thể thêm ID làm tie-breaker để kết quả ổn định.
+- Each use case can choose its appropriate sort criteria.
+- The database can use indexes and pagination; no need to load the entire association.
+- Easy to add filters such as `status`, date range, or assignee.
+- Can add ID as a tie-breaker for deterministic results.
 
-Nếu người dùng được chọn trường sort từ HTTP request, **không nối trực tiếp tên trường SQL/HQL từ chuỗi tùy ý**. Tạo danh sách cho phép như `priority`, `createdAt`, `title` rồi ánh xạ đầu vào sang các biểu thức query hợp lệ. Giá trị filter nên được bind qua parameter.
+If users can select sort fields from an HTTP request, **never concatenate arbitrary strings directly into SQL/HQL field names**. Maintain an allowlist such as `priority`, `createdAt`, `title` and map inputs to valid query expressions. Filter values should be bound via parameters.
 
-### Phân trang cần thứ tự ổn định
+### Pagination requires stable ordering
 
-Truy vấn:
+The query:
 
 ```sql
 SELECT *
@@ -643,17 +643,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-ổn định hơn `ORDER BY created_at DESC` nếu nhiều task cùng timestamp. Dù vậy, dữ liệu được chèn/xóa giữa hai lần lấy trang vẫn có thể khiến offset pagination thấy lặp hoặc thiếu bản ghi. Với bảng rất lớn và sắp xếp ổn định, có thể cân nhắc **keyset pagination** dùng bộ khóa sort như `(created_at, id)`.
+is more stable than `ORDER BY created_at DESC` when multiple tasks share the same timestamp. Even so, rows inserted or deleted between page fetches can cause offset pagination to see duplicates or skipped records. For very large tables with deterministic sorting, consider **keyset pagination** using the sort key tuple such as `(created_at, id)`.
 
-### @OrderBy và sorting ở cấp query cùng tồn tại thế nào?
+### How do `@OrderBy` and query-level sorting coexist?
 
-`@OrderBy` là quy tắc áp dụng khi **Hibernate tải collection qua association mapping**. Một truy vấn `select t from Task t order by ...` là một query độc lập, có `ORDER BY` riêng. Không nên cho rằng `@OrderBy` trên `Project.tasks` tự thêm sort vào mọi truy vấn độc lập lấy `Task`.
+`@OrderBy` is a rule applied when **Hibernate loads a collection through an association mapping**. A query like `select t from Task t order by ...` is an independent query with its own `ORDER BY`. Do not assume `@OrderBy` on `Project.tasks` automatically adds sorting to standalone queries fetching `Task`.
 
-## 12. Chi phí SQL và index khi dùng thứ tự
+## 12. SQL costs and indexes when using ordering
 
-### 12.1. @OrderBy có thể phát sinh sort ở database
+### 12.1. `@OrderBy` can incur database sorting
 
-Với:
+With:
 
 ```sql
 SELECT *
@@ -662,40 +662,40 @@ WHERE project_id = ?
 ORDER BY priority DESC, created_at ASC, id ASC;
 ```
 
-database có thể cần sort nhiều hàng nếu không có index phù hợp. Một index hỗn hợp có thể hữu ích tùy query planner:
+the database may have to sort many rows without a matching index. A composite index may help depending on the query planner:
 
 ```sql
 CREATE INDEX idx_task_project_order
     ON task(project_id, priority DESC, created_at ASC, id ASC);
 ```
 
-Index không phải lúc nào cũng loại bỏ hoàn toàn sort. Khả năng sử dụng index còn phụ thuộc filter, thứ tự cột, chiều sắp xếp, số dòng, phân bố giá trị và cơ chế của hệ quản trị.
+An index does not always eliminate sorting completely. Index usage also depends on filters, column order, sort direction, row count, value distribution, and DBMS internals.
 
-### 12.2. @OrderColumn làm tăng chi phí ghi
+### 12.2. `@OrderColumn` increases write cost
 
-`@OrderColumn` có thể khiến thao tác chèn/xóa giữa danh sách hoặc reorder phải:
+`@OrderColumn` can cause mid-list inserts/deletes or reorders to:
 
-- Update vị trí cho nhiều hàng đã có.
-- Delete/insert các hàng khi mapping không nhận dạng được phần tử ở mức hàng riêng lẻ.
-- Duy trì index/unique constraint trên cột vị trí.
-- Giữ khóa lâu hơn trên các hàng bị ảnh hưởng khi transaction có cạnh tranh.
+- Update positions for many existing rows.
+- Delete/insert rows when the mapping cannot identify elements at the individual row level.
+- Maintain indexes/unique constraints on the position column.
+- Hold locks longer on affected rows under transaction contention.
 
-Với playlist chỉ vài chục bài, chi phí có thể nhỏ. Với danh sách hàng chục nghìn phần tử thường xuyên kéo thả, thiết kế cột vị trí liên tiếp có thể trở thành điểm nghẽn.
+For a playlist of a few dozen songs, the cost may be minor. For a list of tens of thousands of elements with frequent drag-and-drop, a contiguous position column design can become a bottleneck.
 
-### 12.3. JDBC batching giảm round-trip, không đổi độ phức tạp
+### 12.3. JDBC batching reduces round-trips, not complexity
 
-Hibernate có thể gom một số `UPDATE` hoặc `INSERT` qua JDBC batching:
+Hibernate can group some `UPDATE` or `INSERT` statements via JDBC batching:
 
 ```properties
 hibernate.jdbc.batch_size=50
 hibernate.order_updates=true
 ```
 
-Khi driver và mapping cho phép, batching giảm số lượt giao tiếp tới database. Nhưng nếu reorder cần cập nhật 4.000 vị trí, batching **không biến 4.000 thay đổi logic thành một thay đổi duy nhất**. Database vẫn phải thực hiện công việc trên các hàng và index tương ứng.
+When the driver and mapping allow it, batching reduces round-trips to the database. However, if a reorder updates 4,000 positions, batching **does not turn 4,000 logical changes into a single change**. The database still has to perform the work on those rows and corresponding indexes.
 
-## 13. Unique constraint cho vị trí: đúng invariant nhưng phải coi chừng trạng thái trung gian
+## 13. Unique constraints on position: right invariant, watch intermediate states
 
-Ứng dụng thường muốn mỗi vị trí chỉ có một phần tử trong cùng owner:
+Applications often want each position to hold at most one element within the same owner:
 
 ```sql
 ALTER TABLE project_labels
@@ -703,56 +703,56 @@ ADD CONSTRAINT uq_project_label_position
 UNIQUE (project_id, display_position);
 ```
 
-Về dữ liệu cuối cùng, constraint này hợp lý. Tuy nhiên, một lần hoán đổi vị trí:
+For the final data state, this constraint makes sense. However, a position swap:
 
 ```text
-Trước: A=0, B=1
-Sau:   A=1, B=0
+Before: A=0, B=1
+After:  A=1, B=0
 ```
 
-có thể thất bại nếu Hibernate/SQL thực hiện:
+can fail if Hibernate/SQL executes:
 
 ```sql
 UPDATE project_labels SET display_position = 1
 WHERE project_id = 42 AND display_position = 0;
 ```
 
-khi B vẫn đang giữ vị trí 1. **Unique constraint có thể được kiểm tra tại từng statement**, và Hibernate không nhất thiết phát SQL theo thứ tự an toàn cho constraint trong mọi mapping.
+while B still occupies position 1. **Unique constraints can be checked per statement**, and Hibernate does not necessarily emit SQL in a constraint-safe order across all mappings.
 
-Một số hệ quản trị hỗ trợ **deferrable unique constraint** có thể trì hoãn kiểm tra đến cuối transaction khi được cấu hình. Một số ứng dụng dùng **vị trí tạm** hoặc **renumber trong nhiều bước**. Tuy nhiên, đây đều là quyết định schema và thuật toán cụ thể, cần kiểm tra khả năng của DB, Hibernate version và concurrency.
+Some DBMSs support **deferrable unique constraints** that can defer checking until transaction end when configured. Some applications use **temporary positions** or **multi-step renumbering**. However, those are concrete schema and algorithm choices that require testing DB capabilities, Hibernate version, and concurrency.
 
-Vì vậy, **đừng tự thêm unique constraint vị trí rồi mặc định mọi phương thức `Collections.swap(...)` sẽ hoạt động**. Hãy xác định strategy bảo toàn invariant, và thử reorder trên database đích trong bước kiểm thử tích hợp của dự án.
+Therefore, **do not simply add a position unique constraint and assume every `Collections.swap(...)` call will work**. Define your invariant-preservation strategy and test reordering against the target database in integration tests.
 
-## 14. Đồng thời thay đổi thứ tự: tránh ghi đè lẫn nhau
+## 14. Concurrent order changes: avoiding mutual overwrites
 
-Một trường hợp phổ biến:
+A common scenario:
 
 ```text
-Ban đầu: A B C D
+Initial: A B C D
 
-User 1 đọc: A B C D
-User 2 đọc: A B C D
+User 1 reads: A B C D
+User 2 reads: A B C D
 
-User 1 đổi: B A C D
-User 2 đổi: A C B D
+User 1 changes: B A C D
+User 2 changes: A C B D
 
-Cả hai cùng lưu.
+Both save.
 ```
 
-Nếu hệ thống không kiểm soát đồng thời, lần ghi sau có thể ghi đè một phần hoặc toàn bộ quyết định thứ tự của lần ghi trước. Khó khăn nằm ở **collection ordering** chứ không chỉ ở việc có `@OrderColumn`.
+Without concurrency control, the later write can partially or completely overwrite the earlier ordering decision. The difficulty lies in **collection ordering**, not solely in using `@OrderColumn`.
 
-Các lựa chọn:
+Options:
 
-1. **Optimistic locking** qua một trường version của owner hoặc một aggregate quản lý thứ tự. Trước khi lưu reorder, kiểm tra phiên bản danh sách đã đọc; nếu thay đổi thì báo conflict hoặc yêu cầu tải lại.
-2. **Pessimistic locking/serialize reorder** đối với owner hoặc tài nguyên dùng để điều phối cập nhật, khi yêu cầu nhất quán rất chặt và lưu lượng cho phép.
-3. **API reorder nhận expectedVersion và danh sách ID có thứ tự**, sau đó transaction kiểm tra các ID đều thuộc owner và không trùng.
-4. **Sort key và chiến lược giải quyết xung đột**, phù hợp hơn khi giao diện có nhiều người cùng chỉnh sửa thường xuyên.
+1. **Optimistic locking** via a version field on the owner or an order-managing aggregate. Before saving a reorder, verify the list version that was read; on mismatch, report conflict or require reload.
+2. **Pessimistic locking / serialized reorders** on the owner or coordinating resource, when strict consistency is required and throughput allows.
+3. **A reorder API accepting `expectedVersion` and the ordered list of IDs**, where the transaction verifies all IDs belong to the owner with no duplicates.
+4. **Sort keys and conflict resolution strategies**, better suited to UIs with frequent multi-user concurrent edits.
 
-`@Version` trên owner có thể tham gia optimistic locking cho những thay đổi collection thuộc owner trong nhiều mapping, nhưng **không được giả định mọi thay đổi quan hệ inverse, bulk SQL hoặc native query đều tự tăng version owner**. Khi thứ tự là invariant cần bảo vệ, hãy xác minh cơ chế locking của đúng mapping và thao tác ghi, hoặc chủ động kiểm tra version tại service/database.
+`@Version` on the owner can participate in optimistic locking for owner-owned collection changes in many mappings, yet **do not assume every inverse relationship mutation, bulk SQL, or native query automatically increments the owner version**. When order is a protected invariant, verify locking behavior for your exact mapping and write path, or explicitly check versions in the service/database.
 
-### Một API reorder rõ ràng
+### A clean reorder API
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -762,19 +762,19 @@ Ví dụ payload:
 }
 ```
 
-Service nên:
+The service should:
 
-- Kiểm tra người dùng có quyền chỉnh dự án.
-- Kiểm tra danh sách không trùng ID và các ID thực sự thuộc dự án.
-- Kiểm tra `expectedVersion` trước khi áp thứ tự mới.
-- Cập nhật thứ tự trong transaction và tăng version quản lý order.
-- Trả conflict nếu có phiên bản mới hơn thay vì âm thầm ghi đè.
+- Verify the user is authorized to modify the project.
+- Verify the list has no duplicate IDs and all IDs actually belong to the project.
+- Verify `expectedVersion` before applying the new order.
+- Update order inside a transaction and increment the order-managing version.
+- Return a conflict error if a newer version exists instead of silently overwriting.
 
-Phương án này giảm rủi ro từ việc nhận các vị trí rời rạc hoặc cập nhật từng hàng ngoài transaction.
+This approach reduces risks from receiving fragmented positions or updating rows individually outside a transaction.
 
-## 15. Giải pháp thay thế: lưu sort key thưa để giảm cập nhật hàng loạt
+## 15. Alternative: storing sparse sort keys to reduce mass updates
 
-Nếu danh sách có hàng nghìn phần tử và người dùng kéo thả thường xuyên, có thể tự quản lý một cột **`sort_key`** (hoặc `rank`) ở entity con:
+If a list has thousands of elements and users drag and drop frequently, you can explicitly manage a **`sort_key`** (or `rank`) column on the child entity:
 
 ```java
 @Entity
@@ -794,7 +794,7 @@ public class Task {
 }
 ```
 
-Trong `Project`:
+In `Project`:
 
 ```java
 @OneToMany(mappedBy = "project")
@@ -802,7 +802,7 @@ Trong `Project`:
 private List<Task> tasks = new ArrayList<>();
 ```
 
-Giả sử sort key ban đầu là:
+Suppose initial sort keys are:
 
 ```text
 Task A   sort_key=1000
@@ -811,7 +811,7 @@ Task C   sort_key=3000
 Task D   sort_key=4000
 ```
 
-Để đưa D vào giữa A và B, có thể cấp `sort_key=1500` cho D:
+To place D between A and B, assign `sort_key=1500` to D:
 
 ```text
 Task A   sort_key=1000
@@ -820,25 +820,25 @@ Task B   sort_key=2000
 Task C   sort_key=3000
 ```
 
-Như vậy có thể chỉ cần **cập nhật sort key của D** thay vì dịch chuyển mọi phần tử. Đây là một lựa chọn đáng cân nhắc khi tần suất reorder cao.
+Thus you may only need to **update D's sort key** instead of shifting every element. This is worth considering when reorder frequency is high.
 
-### Chi phí và giới hạn của sort key thưa
+### Costs and limits of sparse sort keys
 
-Không có phương án nào hoàn toàn miễn phí:
+No approach comes for free:
 
-- Khoảng trống giữa hai key có thể cạn sau nhiều lần chèn; khi đó phải **renumber/rebalance** một vùng hoặc toàn bộ danh sách.
-- Hai người chỉnh sửa đồng thời có thể chọn cùng một key. Cần versioning, khóa hoặc cơ chế tạo key an toàn với concurrency.
-- Nếu dùng số thập phân/fractional indexing, cần định nghĩa độ chính xác, giới hạn tràn và quy tắc chuẩn hóa.
-- Cần index trên `(project_id, sort_key, id)` nếu truy vấn theo thứ tự này thường xuyên.
-- `sortKey` trở thành dữ liệu nghiệp vụ mà ứng dụng phải giữ nhất quán; Hibernate không tự cập nhật giá trị đó khi gọi `list.add(index, ...)`.
+- Gaps between keys can run out after repeated insertions; then you must **renumber/rebalance** a range or the entire list.
+- Two concurrent editors could pick the same key. Versioning, locking, or concurrency-safe key generation is needed.
+- If using decimals/fractional indexing, define precision, overflow bounds, and normalization rules.
+- Add an index on `(project_id, sort_key, id)` if querying in this order frequently.
+- `sortKey` becomes business data that the application must keep consistent; Hibernate does not auto-update it when calling `list.add(index, ...)`.
 
-Với hệ thống cộng tác nhiều người, có thể sử dụng chiến lược **fractional indexing** hoặc mã vị trí có khả năng chèn giữa hai khóa, nhưng thuật toán phải xử lý xung đột và tái cân bằng. Bắt đầu bằng một số nguyên tăng cách đều và renumber có kiểm soát thường đủ cho nhiều ứng dụng CRUD.
+For multi-user collaborative systems, **fractional indexing** or position codes supporting insertion between two keys can be used, provided the algorithm handles collisions and rebalancing. Starting with evenly spaced integers and controlled renumbering is often sufficient for many CRUD applications.
 
-## 16. Thứ tự lưu và pagination: ưu tiên query thay vì tải toàn collection
+## 16. Persisted order and pagination: prefer queries over loading whole collections
 
-Giả sử danh sách task của một project có 50.000 phần tử. Trả `project.getTasks()` rồi tự lấy 20 phần tử đầu sẽ buộc ứng dụng tải nhiều dữ liệu không cần thiết nếu collection được khởi tạo toàn bộ.
+Suppose a project's task list has 50,000 elements. Returning `project.getTasks()` and taking the first 20 elements forces the application to load massive unnecessary data if the collection initializes completely.
 
-Khi dùng sort key nghiệp vụ:
+When using a business sort key:
 
 ```java
 List<Task> firstPage = session.createQuery(
@@ -851,40 +851,40 @@ List<Task> firstPage = session.createQuery(
  .getResultList();
 ```
 
-Đối với `@OrderColumn` thuần túy, nếu ứng dụng cần query trực tiếp theo vị trí, cần xác định cách truy cập vị trí index trong JPQL/HQL theo mapping và phiên bản. Không mặc định một field `position` hiện diện trên entity con chỉ vì collection có `@OrderColumn`; có những mapping đặt cột vị trí ở join table.
+With pure `@OrderColumn`, if the application needs to query directly by position, verify how index access works in JPQL/HQL for your mapping and version. Do not assume a `position` field exists on the child entity just because the collection has `@OrderColumn`; some mappings place the position column in a join table.
 
-Nếu thứ tự quan trọng cho nhiều endpoint và phải hỗ trợ filter/pagination lớn, lưu một `sortKey` rõ nghĩa trên entity con đôi khi giúp query API đơn giản hơn. Đổi lại, ứng dụng nhận trách nhiệm cập nhật khóa sắp xếp.
+If order matters across many endpoints and large filters/pagination must be supported, storing an explicit `sortKey` on the child entity sometimes keeps query APIs simpler. In exchange, the application takes responsibility for updating the sort key.
 
-## 17. Chọn chiến lược theo tình huống
+## 17. Choosing a strategy by scenario
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable choice | Reason |
 |---|---|---|
-| Hiển thị đơn hàng theo ngày tạo giảm dần | Query `ORDER BY createdAt DESC, id DESC` | Không cần lưu vị trí tùy ý |
-| Project có vài nhãn do người dùng kéo thả | `@ElementCollection` + `@OrderColumn` | Lưu thứ tự trực tiếp, model đơn giản |
-| Playlist có các Track dùng chung, thứ tự riêng từng playlist | `@ManyToMany` + `@OrderColumn` trên join table, nếu phù hợp phiên bản/mapping | Vị trí thuộc quan hệ, Track vẫn độc lập |
-| Danh sách task lớn, kéo thả nhiều lần mỗi phút | Entity `sortKey` + query `@OrderBy`/`ORDER BY` | Có thể giảm số hàng cần UPDATE |
-| Tập hợp keyword luôn muốn sắp alphabet trong Java | `SortedSet` + `@SortNatural` | Không cần vị trí thủ công |
-| Cần sắp theo nhiều trường do UI lựa chọn | JPQL/HQL Criteria `ORDER BY` | Cho phép query theo từng màn hình |
-| Danh sách có filter và phân trang lớn | Query phân trang với sort ổn định và index phù hợp | Tránh tải toàn bộ collection |
-| Có nhiều người cùng reorder | Versioning và transaction/locking cho thứ tự | Tránh ghi đè thứ tự lẫn nhau |
+| Display orders by creation date descending | Query `ORDER BY createdAt DESC, id DESC` | No need to store manual positions |
+| Project with a few labels dragged and dropped by user | `@ElementCollection` + `@OrderColumn` | Stores order directly, simple model |
+| Playlist with shared Tracks, order per playlist | `@ManyToMany` + `@OrderColumn` on join table, if suited to version/mapping | Position belongs to the relationship, Track stays independent |
+| Large task list, dragged and dropped many times per minute | Entity `sortKey` + `@OrderBy`/`ORDER BY` query | Can reduce rows needing UPDATEs |
+| Set of keywords always sorted alphabetically in Java | `SortedSet` + `@SortNatural` | No manual positions needed |
+| Need sorting by multiple UI-selected fields | JPQL/HQL Criteria `ORDER BY` | Allows per-screen queries |
+| List with filtering and large pagination | Paginated query with deterministic sort and matching index | Avoids loading entire collection |
+| Multiple users reordering concurrently | Versioning and transactions/locking for order | Prevents mutual order overwrites |
 
-### Câu hỏi giúp chọn nhanh
+### Quick selection questions
 
-1. **Thứ tự là hàm của dữ liệu phần tử hay là quyết định độc lập của người dùng?** Nếu là hàm, dùng `ORDER BY`. Nếu là quyết định độc lập, cần lưu vị trí hoặc sort key.
-2. **Thứ tự thuộc về entity hay quan hệ?** Một task có thể có vị trí riêng trong board, còn một track có thể ở nhiều vị trí trên những playlist khác nhau.
-3. **Danh sách dài bao nhiêu và reorder diễn ra thường xuyên đến mức nào?** Cột index liên tiếp thường dễ dùng với list nhỏ; dữ liệu lớn có thể cần sort key thưa.
-4. **Có nhiều người chỉnh sửa đồng thời không?** Nếu có, phải xác định chính sách xung đột và version.
-5. **Màn hình cần nạp toàn bộ collection hay chỉ một trang?** Query phân trang có thể tốt hơn.
+1. **Is order a function of element data or an independent user decision?** If a function of data, use `ORDER BY`. If an independent decision, persist a position or sort key.
+2. **Does order belong to the entity or to the relationship?** A task may have its own position within a board, while a track can be at different positions across different playlists.
+3. **How long is the list and how frequent are reorders?** Contiguous index columns are easy for small lists; large datasets may need sparse sort keys.
+4. **Are there concurrent editors?** If yes, define a conflict policy and versioning.
+5. **Does the screen need the whole collection or just one page?** Paginated queries may be better.
 
-## 18. Một bài thực hành tổng hợp
+## 18. Comprehensive practice exercise
 
-Giả sử xây dựng ứng dụng quản lý lịch học với ba yêu cầu:
+Suppose you are building a course scheduling application with three requirements:
 
-- **Tài liệu tham khảo:** luôn hiển thị theo tên tăng dần.
-- **Danh sách mục tiêu học tập:** người học kéo thả ít hơn 20 mục và cần lưu thứ tự thủ công.
-- **Danh sách bài học của khóa:** có thể lên tới 100.000 bài, biên tập viên đổi vị trí thường xuyên, giao diện chỉ đọc một trang mỗi lần.
+- **Reference materials:** always displayed in ascending alphabetical order by title.
+- **Learning objectives list:** learners drag and drop fewer than 20 items and manual order must be saved.
+- **Course lesson list:** can grow up to 100,000 lessons, editors change positions frequently, and the UI reads one page at a time.
 
-### Phần A — Sắp tài liệu theo tên
+### Part A — Sort references by title
 
 ```java
 @OneToMany(mappedBy = "course")
@@ -892,9 +892,9 @@ Giả sử xây dựng ứng dụng quản lý lịch học với ba yêu cầu:
 private List<ReferenceDocument> references = new ArrayList<>();
 ```
 
-Không cần `position` vì thứ tự được tính từ `title` và `id`.
+No `position` needed because order is derived from `title` and `id`.
 
-### Phần B — Lưu mục tiêu học tập theo List position
+### Part B — Persist learning objectives by List position
 
 ```java
 @ElementCollection
@@ -907,18 +907,18 @@ Không cần `position` vì thứ tự được tính từ `title` và `id`.
 private List<String> objectives = new ArrayList<>();
 ```
 
-Ví dụ học viên hoặc biên tập viên đổi mục tiêu từ index 6 lên index 1:
+For example, a student or editor moves an objective from index 6 to index 1:
 
 ```java
 String moved = course.getObjectives().remove(6);
 course.getObjectives().add(1, moved);
 ```
 
-Thao tác được thực hiện trong Session/transaction quản lý `Course`. Khi flush/commit, Hibernate đồng bộ danh sách theo mapping vị trí. Chi phí cập nhật có thể ảnh hưởng nhiều hàng, nhưng với danh sách nhỏ thường dễ chấp nhận.
+This runs inside a Session/transaction managing `Course`. At flush/commit, Hibernate synchronizes the list per the position mapping. Update cost may affect multiple rows, but for small lists it is usually quite acceptable.
 
-### Phần C — Bài học quy mô lớn
+### Part C — Large-scale lessons
 
-Giả định `Lesson` là entity có `courseId`/association, `sortKey` và ID riêng. Truy vấn:
+Assume `Lesson` is an entity with `courseId`/association, `sortKey`, and its own ID. Query:
 
 ```java
 List<Lesson> page = session.createQuery(
@@ -931,33 +931,33 @@ List<Lesson> page = session.createQuery(
  .getResultList();
 ```
 
-Khi chèn một bài giữa hai bài đã có key 1000 và 2000, ứng dụng có thể chọn key 1500 nếu chưa bị chiếm và hệ thống điều phối concurrency phù hợp. Khi không còn khoảng trống, service renumber một vùng trong transaction.
+When inserting a lesson between two existing ones at keys 1000 and 2000, the application can pick key 1500 if unclaimed and concurrency is properly coordinated. When no gap remains, the service renumbers a range inside a transaction.
 
-### Tự kiểm tra
+### Self-check
 
-1. Vì sao `@OrderBy("title ASC")` không lưu một lần kéo thả tự do?
-2. Với danh sách 10.000 phần tử, chèn vào vị trí 0 trên mapping `@OrderColumn` có thể tốn kém ở đâu?
-3. Khi `Playlist` và `Album` cùng chứa một `Track`, vì sao thứ tự thường thuộc join table chứ không phải `Track.position`?
-4. Unique `(owner_id, position)` có thể gây lỗi nào khi hoán đổi hai vị trí?
-5. Vì sao hai người cùng thay đổi thứ tự cần kiểm tra version hoặc một cơ chế khóa?
+1. Why does `@OrderBy("title ASC")` not persist an arbitrary drag-and-drop?
+2. On a list of 10,000 elements, where can inserting at index 0 on an `@OrderColumn` mapping become expensive?
+3. When `Playlist` and `Album` share a `Track`, why does order usually belong on the join table rather than `Track.position`?
+4. What error can `UNIQUE(owner_id, position)` cause when swapping two positions?
+5. Why do two users editing order concurrently require version checks or a locking mechanism?
 
-Gợi ý: (1) vì `@OrderBy` dựa trên thuộc tính, không lưu index; (2) vì nhiều hàng phải thay đổi vị trí và index; (3) vì vị trí phụ thuộc collection sở hữu; (4) xung đột unique tại một statement trung gian; (5) vì một bản cập nhật có thể ghi đè quyết định của người khác.
+Hints: (1) `@OrderBy` relies on attributes, not persisted indices; (2) many rows must update their positions and indexes; (3) position depends on the owning collection; (4) unique conflict on an intermediate statement; (5) one update could overwrite another user's decision.
 
-## 19. Các nguyên tắc kỹ thuật cần ghi nhớ
+## 19. Engineering principles to remember
 
-1. **Không có `ORDER BY`, SQL không cam kết thứ tự kết quả.** Đừng suy ra thứ tự từ khóa chính hoặc thứ tự chèn.
-2. **`@OrderBy` sắp theo thuộc tính khi tải dữ liệu; không lưu vị trí thủ công.** Thay đổi thuộc tính sort có thể làm thay đổi thứ tự ở lần tải sau.
-3. **`@OrderColumn` lưu vị trí cho `List` trong cơ sở dữ liệu.** Đổi vị trí trong List có thể kéo theo nhiều lệnh cập nhật, nhất là khi thay đổi gần đầu.
-4. **`@SortNatural` và `@SortComparator` sắp theo comparator của collection Java/Hibernate.** Chúng không thay thế một cột vị trí do người dùng chọn.
-5. **Thứ tự thuộc đúng phạm vi:** nếu một phần tử có thể ở nhiều collection, vị trí thường là dữ liệu của quan hệ; nếu luôn thuộc một owner, có thể là thuộc tính của entity con.
-6. **Chi phí đọc và chi phí ghi khác nhau:** sắp khi query cần index/sort ở DB, còn lưu index liên tiếp phát sinh cập nhật khi reorder.
-7. **Đừng bỏ qua constraint và concurrency:** unique vị trí cần strategy cập nhật an toàn; nhiều người cùng reorder cần version/locking.
-8. **Với tập hợp lớn, cân nhắc sort key thưa và query phân trang.** Không nên nạp hàng chục nghìn entity chỉ để sắp trong Java rồi lấy vài phần tử.
-9. **Đo SQL và query plan trên database thực tế.** Số lệnh Hibernate phát, vị trí lưu ở join table hay bảng entity và hiệu năng thay đổi theo mapping, dialect, phiên bản, index và workload.
+1. **Without `ORDER BY`, SQL makes no result order guarantees.** Never infer order from primary keys or insertion order.
+2. **`@OrderBy` sorts by attributes when loading data; it does not store manual positions.** Changing sort attributes can change order on the next load.
+3. **`@OrderColumn` persists `List` positions in the database.** Reordering a List can trigger many update statements, especially near the head.
+4. **`@SortNatural` and `@SortComparator` sort via Java/Hibernate collection comparators.** They do not replace a user-chosen position column.
+5. **Order belongs to the right scope:** if an element can appear in multiple collections, position is usually relationship data; if always owned by one owner, it can be a child entity attribute.
+6. **Read cost and write cost differ:** sorting on query needs DB indexes/sorts, while storing contiguous indices generates updates on reorder.
+7. **Do not overlook constraints and concurrency:** unique positions need a safe update strategy; concurrent reorders need versioning/locking.
+8. **For large sets, consider sparse sort keys and paginated queries.** Do not load tens of thousands of entities just to sort in Java and take a few items.
+9. **Measure SQL and query plans on a real database.** Hibernate statement counts, whether positions live in a join table or entity table, and performance vary by mapping, dialect, version, indexes, and workload.
 
-Khi thiết kế quan hệ đa trị, hãy xác định **thứ tự được tính từ thuộc tính hay được người dùng đặt ra**, sau đó quyết định **có cần lưu vị trí không** và **cách cập nhật vị trí có chấp nhận được ở quy mô dữ liệu dự kiến không**. Đây là ranh giới quan trọng nhất giữa `@OrderBy`, `@OrderColumn` và các chiến lược sort key.
+When designing multi-valued associations, determine **whether order is computed from attributes or chosen by users**, then decide **whether positions must be persisted** and **whether position update costs are acceptable at expected data scale**. That is the most important boundary between `@OrderBy`, `@OrderColumn`, and sort-key strategies.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Hibernate ORM User Guide — Collections](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#collections)
 - [Hibernate ORM User Guide — Ordered collections](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html#collections-ordered)

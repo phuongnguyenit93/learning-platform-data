@@ -1,22 +1,22 @@
-# Accept và các trường biểu thị khả năng tiếp nhận
+# Accept and Fields Expressing Reception Capabilities
 
-Trong một hành trình HTTP request–response, client thường **không cần nhận mọi định dạng hoặc mọi cách mã hóa** mà server có thể tạo. Một ứng dụng gọi API có thể muốn JSON, trình duyệt có thể ưu tiên HTML, client có thể giải nén gzip nhưng không hỗ trợ một content coding khác, hoặc người dùng ưu tiên nội dung tiếng Việt. **Content negotiation (thương lượng nội dung)** cho phép bên nhận biểu đạt khả năng và ưu tiên đó bằng các trường HTTP, nổi bật là `Accept`, `Accept-Encoding` và `Accept-Language`.
+During an HTTP request–response exchange, the client often **does not want to receive every format or every encoding** that the server can produce. An API consumer may want JSON, a browser may prefer HTML, a client may be able to decompress gzip but not support another content coding, or a user may prefer Vietnamese content. **Content negotiation** allows the recipient to express those capabilities and preferences using HTTP fields, most notably `Accept`, `Accept-Encoding`, and `Accept-Language`.
 
-Bài này thuộc chương **Trường HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**, phục vụ mục tiêu hiểu URL, method, status code, header, body, phiên bản giao thức, kết nối và các tình huống cache, redirect, negotiation, lỗi truyền tải. Câu hỏi trọng tâm là: **client nói có thể tiếp nhận điều gì, server thực tế gửi điều gì, và làm sao để cả hai phía không hiểu sai?**
+This lesson belongs to the **HTTP Headers** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module, serving the goal of understanding URLs, methods, status codes, headers, bodies, protocol versions, connections, and scenarios involving caching, redirects, negotiation, and transport errors. The central question is: **what does the client say it can accept, what does the server actually send, and how do both sides avoid misunderstandings?**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **khả năng/ưu tiên nhận response** với **metadata của content đã gửi**.
-- Đọc media range, wildcard, tham số và trọng số `q` trong `Accept`.
-- Phân tích `Accept-Encoding`, kể cả `identity`, `*` và trường hợp không có header.
-- Hiểu `Accept-Language`, language range và các giới hạn của việc chọn ngôn ngữ.
-- Nhận diện `Accept-Charset` và lý do không nên gửi danh sách charset chi tiết theo thói quen cũ.
-- Phân biệt các trường có tên “Accept” khác với thương lượng content, ví dụ `Accept-Ranges` và `TE`.
-- Liên hệ negotiation với `Content-Type`, `Content-Encoding`, `Content-Language`, `Vary`, `406`, `415`, cache và proxy.
+- Distinguish **response reception capabilities/preferences** from **metadata of the content actually sent**.
+- Read media ranges, wildcards, parameters, and `q` weights in `Accept`.
+- Analyze `Accept-Encoding`, including `identity`, `*`, and cases where the header is absent.
+- Understand `Accept-Language`, language ranges, and the limitations of language selection.
+- Recognize `Accept-Charset` and why clients should not send detailed charset lists out of legacy habit.
+- Distinguish other fields with “Accept” in their names from content negotiation, such as `Accept-Ranges` and `TE`.
+- Connect negotiation to `Content-Type`, `Content-Encoding`, `Content-Language`, `Vary`, `406`, `415`, caching, and proxies.
 
-## 1. Sơ đồ tư duy: đề nghị từ client và lựa chọn của server
+## 1. Mental Map: Client Proposal and Server Selection
 
-Ví dụ một request:
+Example request:
 
 ~~~http
 GET /guides/42 HTTP/1.1
@@ -27,13 +27,13 @@ Accept-Language: vi, en;q=0.5
 
 ~~~
 
-Client đang nói:
+The client is saying:
 
-1. “Tôi ưu tiên **HTML**, nhưng cũng nhận **JSON** với mức ưu tiên thấp hơn.”
-2. “Tôi có thể nhận content mã hóa **Brotli** hoặc **gzip** với trọng số tương ứng.”
-3. “Tôi ưu tiên bản **tiếng Việt**, có thể nhận **tiếng Anh** với trọng số thấp hơn.”
+1. “I prefer **HTML**, yet I also accept **JSON** with lower priority.”
+2. “I can accept content encoded with **Brotli** or **gzip** with the respective weights.”
+3. “I prefer the **Vietnamese** version, and can accept **English** with lower priority.”
 
-Server có thể chọn một response:
+The server might select a response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -44,22 +44,22 @@ Vary: Accept, Accept-Encoding, Accept-Language
 Cache-Control: public, max-age=120
 ~~~
 
-Đây là **phần status và header** của response, chưa có body Brotli hoặc cách xác định ranh giới dữ liệu. `Content-Type`, `Content-Encoding` và `Content-Language` mô tả **biểu diễn server đã chọn**; `Accept*` mô tả **khả năng hoặc ưu tiên mà client khai báo**. `Vary` cho cache biết những request field nào đã ảnh hưởng đến lựa chọn response.
+This is the **status and header section** of the response, omitting the Brotli body and data boundary mechanism. `Content-Type`, `Content-Encoding`, and `Content-Language` describe the **representation the server selected**; `Accept*` describes the **capabilities or preferences declared by the client**. `Vary` informs caches which request fields influenced response selection.
 
-| Client đề nghị bằng request field | Server mô tả kết quả bằng response field | Ý nghĩa |
+| Client Proposes via Request Field | Server Describes Outcome via Response Field | Meaning |
 |---|---|---|
-| `Accept` | `Content-Type` | Media type muốn nhận ↔ media type đã gửi |
-| `Accept-Encoding` | `Content-Encoding` | Content coding chấp nhận ↔ coding đã áp dụng |
-| `Accept-Language` | `Content-Language` | Language range ưu tiên ↔ ngôn ngữ của biểu diễn |
-| `Accept-Charset` (ít dùng) | Charset theo định nghĩa media type/`Content-Type` | Charset client có thể xử lý ↔ quy tắc mã ký tự của content |
+| `Accept` | `Content-Type` | Desired media types ↔ media type sent |
+| `Accept-Encoding` | `Content-Encoding` | Accepted content codings ↔ coding applied |
+| `Accept-Language` | `Content-Language` | Preferred language ranges ↔ language of representation |
+| `Accept-Charset` (rarely used) | Charset per media type/`Content-Type` definition | Charsets client can handle ↔ character encoding rules of content |
 
-Các cặp này **không phải phép ánh xạ 1–1 bắt buộc**. Server có thể không hỗ trợ tất cả lựa chọn; có thể chọn một phương án ít ưu tiên hơn hoặc ứng xử theo chính sách của ứng dụng và ngữ nghĩa HTTP. `Accept-Language` không làm một server không có bản tiếng Việt tự sinh ra bản dịch.
+These pairs are **not a mandatory 1-to-1 mapping**. A server may not support every choice; it may select a lower-priority option or act according to application policy and HTTP semantics. `Accept-Language` does not cause a server lacking a Vietnamese version to automatically generate a translation.
 
-## 2. `Accept`: client có thể nhận media type nào?
+## 2. `Accept`: Which Media Types Can the Client Receive?
 
-`Accept` là request field cho biết **các media type của response mà client chấp nhận hoặc ưu tiên**, thường dùng trong **proactive content negotiation**: server lựa chọn trước một biểu diễn dựa trên thông tin từ request.
+`Accept` is a request field indicating **the media types of the response that the client accepts or prefers**, typically used in **proactive content negotiation**: the server selects a representation upfront based on information from the request.
 
-Ví dụ:
+Examples:
 
 ~~~http
 Accept: application/json
@@ -67,71 +67,71 @@ Accept: text/html, application/json;q=0.6
 Accept: image/avif, image/webp, image/*;q=0.8, */*;q=0.5
 ~~~
 
-Những dòng trên minh họa **ba trường hợp giá trị độc lập**, không phải khuyến nghị client gửi cả ba dòng cùng lúc. Khi một request thật có nhiều dòng `Accept`, trường đó cho phép danh sách và phải được kết hợp/xử lý theo định nghĩa của nó, giữ thứ tự giá trị.
+These lines illustrate **three independent value cases**, not a recommendation for a client to send all three lines simultaneously. When a real request contains multiple `Accept` lines, the field permits lists and must be combined/processed per its definition while preserving value order.
 
-### 2.1. Media range và wildcard
+### 2.1. Media Ranges and Wildcards
 
-| Giá trị trong `Accept` | Nghĩa |
+| Value in `Accept` | Meaning |
 |---|---|
-| `application/json` | Chấp nhận media type JSON |
-| `text/html` | Chấp nhận HTML |
-| `text/*` | Chấp nhận mọi subtype của type `text` theo quy tắc media range |
-| `image/*` | Chấp nhận các media type thuộc nhóm `image` |
-| `*/*` | Chấp nhận mọi media type, trừ những loại bị điều chỉnh bởi điều kiện/ưu tiên cụ thể |
-| `application/problem+json` | Chấp nhận media type Problem Details JSON; không đồng nghĩa mọi schema JSON |
+| `application/json` | Accepts the JSON media type |
+| `text/html` | Accepts HTML |
+| `text/*` | Accepts any subtype of type `text` per media-range rules |
+| `image/*` | Accepts media types in the `image` group |
+| `*/*` | Accepts any media type, except those adjusted by more specific conditions/preferences |
+| `application/problem+json` | Accepts the Problem Details JSON media type; does not imply all JSON schemas |
 
-**Wildcard là cú pháp media range**, không phải dấu sao được đặt tùy ý vào giữa tên. Ví dụ `application/*` là một media range wildcard, còn một chuỗi chế tác như `application/j*son` không phải cú pháp wildcard hợp lệ của `Accept`.
+**Wildcard is a media-range syntax**, not an asterisk placed arbitrarily mid-name. For instance, `application/*` is a valid wildcard media range, whereas a fabricated string like `application/j*son` is not valid `Accept` wildcard syntax.
 
-Nếu `Accept` **không xuất hiện**, ngữ nghĩa HTTP giả định client có thể chấp nhận mọi media type. Nhưng một thư viện hoặc ứng dụng cụ thể vẫn có thể chỉ biết parse vài định dạng — vì vậy client nên khai báo rõ khi cần một hợp đồng response nhất định. Nếu `Accept` xuất hiện nhưng không có biểu diễn nào phù hợp, server có các lựa chọn theo chuẩn, trong đó có trả `406 Not Acceptable`.
+If `Accept` **is absent**, HTTP semantics assume the client accepts any media type. However, a specific library or application might still only know how to parse a few formats — so clients should declare explicitly when a specific response contract is required. If `Accept` is present yet no matching representation exists, the server has standard options, including returning `406 Not Acceptable`.
 
-### 2.2. `q`: trọng số chất lượng, không phải xác suất
+### 2.2. `q`: Quality Weight, Not Probability
 
 ~~~http
 Accept: application/json;q=1.0, text/html;q=0.5, application/xml;q=0
 ~~~
 
-`q` (*quality value*) là giá trị từ **0 đến 1**, tối đa **ba chữ số thập phân** theo cú pháp HTTP. Khi không có `q`, mặc định trọng số là **1**. Trong ví dụ:
+`q` (*quality value*) ranges from **0 to 1**, with at most **three decimal places** per HTTP syntax. When `q` is omitted, the default weight is **1**. In the example:
 
-- `application/json;q=1.0`: JSON được chấp nhận với mức chất lượng cao nhất.
-- `text/html;q=0.5`: HTML được chấp nhận nhưng ít ưu tiên hơn.
-- `application/xml;q=0`: XML bị đánh dấu không chấp nhận trong phạm vi quy tắc `Accept`.
+- `application/json;q=1.0`: JSON is accepted at the highest quality level.
+- `text/html;q=0.5`: HTML is accepted with lower priority.
+- `application/xml;q=0`: XML is marked unacceptable within `Accept` rules.
 
-Không diễn giải `q=0.5` là “50% request sẽ nhận HTML”. Nó biểu diễn **mức ưu tiên tương đối**, không phải xác suất bốc thăm. Cũng không phải cứ có `q=1` là server bắt buộc phải có biểu diễn đó.
+Do not interpret `q=0.5` as “50% of requests will receive HTML”. It expresses **relative preference**, not a random draw probability. Nor does `q=1` force the server to possess that representation.
 
-Cú pháp hợp lệ thường gặp: `q=0`, `q=0.2`, `q=0.875`, `q=1`, `q=1.000`. Các giá trị như `q=1.2` hay `q=0.1234` không hợp lệ theo giới hạn chuẩn. Việc làm tròn hoặc từ chối là trách nhiệm parser theo cách nó tuân thủ ngữ pháp; ứng dụng không nên tự bỏ qua lỗi.
+Common valid syntax: `q=0`, `q=0.2`, `q=0.875`, `q=1`, `q=1.000`. Values such as `q=1.2` or `q=0.1234` are invalid per standard limits. Rounding or rejecting is the parser's responsibility per grammar compliance; applications should not silently ignore syntax errors.
 
-### 2.3. Độ cụ thể của media range và ưu tiên
+### 2.3. Media Range Specificity and Precedence
 
-Xét:
+Consider:
 
 ~~~http
 Accept: text/*;q=0.3, text/html;q=0.7, text/html;level=1, */*;q=0.5
 ~~~
 
-Các media range cụ thể hơn có thể quyết định trọng số hiệu lực của một biểu diễn:
+More specific media ranges can determine the effective weight of a representation:
 
-| Biểu diễn dự kiến | Media range phù hợp cụ thể nhất trong ví dụ | Trọng số minh họa |
+| Candidate Representation | Most Specific Matching Media Range in Example | Illustrative Weight |
 |---|---|---|
-| `text/html;level=1` | `text/html;level=1` | 1 (mặc định) |
+| `text/html;level=1` | `text/html;level=1` | 1 (default) |
 | `text/html` | `text/html;q=0.7` | 0.7 |
 | `text/plain` | `text/*;q=0.3` | 0.3 |
 | `image/jpeg` | `*/*;q=0.5` | 0.5 |
 
-Bảng thể hiện **cách gán quality theo media range phù hợp nhất** theo ví dụ trong HTTP Semantics; nó không phải thuật toán duy nhất quyết định response. Server có thể cân nhắc khả năng tạo nội dung, chính sách ứng dụng, độ ưu tiên của tài nguyên và các yếu tố khác. Độ cụ thể của media range, trọng số và tham số đều có ý nghĩa: **không chọn chỉ bằng cách tìm q lớn nhất ở bất kỳ mục nào trong chuỗi**.
+The table demonstrates **assigning quality by most specific matching media range** following the HTTP Semantics example; it is not the sole algorithm determining the response. Servers may consider content generation capabilities, application policies, resource priorities, and other factors. Media range specificity, weights, and parameters all matter: **do not select simply by finding the largest q anywhere in the string**.
 
-### 2.4. Tham số của media type không phải lúc nào cũng là `q`
+### 2.4. Media Type Parameters Are Not Always `q`
 
 ~~~http
 Accept: text/html;level=1;q=0.8, application/json
 ~~~
 
-Ở đây `level=1` thuộc **tham số media type** (trong ngữ cảnh media type/định nghĩa tương ứng), còn `q=0.8` thể hiện trọng số của lựa chọn đó. Parser cần hiểu dấu chấm phẩy, dấu ngoặc kép và cú pháp tham số để tách được thành phần đúng; không thể dùng quy tắc `split(";")` tùy tiện cho mọi giá trị.
+Here `level=1` is a **media type parameter** (in that media type/definition context), while `q=0.8` expresses that option's weight. Parsers must understand semicolons, quotes, and parameter syntax to split components accurately; you cannot apply naive `split(";")` rules to every value.
 
-Việc ghi media type `APPLICATION/JSON` so với `application/json` không làm thay đổi danh tính media type; tên media type không phân biệt chữ hoa–thường. Nhưng các giá trị tham số có thể có ngữ nghĩa riêng và không được hạ lowercase vô điều kiện.
+Writing media type `APPLICATION/JSON` versus `application/json` does not alter media type identity; media type names are case-insensitive. However, parameter values may have their own semantics and must not be lowercased unconditionally.
 
-### 2.5. `Accept` không mô tả request body
+### 2.5. `Accept` Does Not Describe the Request Body
 
-Đây là một trong những lỗi quan trọng nhất:
+This is one of the most important mistakes to avoid:
 
 ~~~http
 POST /convert HTTP/1.1
@@ -143,73 +143,73 @@ Content-Length: 7
 id,name
 ~~~
 
-Ví dụ giả định body là chính xác **7 byte ASCII** `id,name`, không bao gồm một ký tự xuống dòng ở cuối; nếu body thực có CRLF hoặc LF thì phải tính thêm byte tương ứng.
+The example assumes the body is exactly **7 ASCII bytes** `id,name`, excluding any trailing newline; if the real body has CRLF or LF, those bytes must be counted as well.
 
-- `Content-Type: text/csv`: client **đang gửi CSV**.
-- `Accept: application/json`: client **muốn nhận JSON response**.
+- `Content-Type: text/csv`: client **is sending CSV**.
+- `Accept: application/json`: client **wants to receive a JSON response**.
 
-Hai media type khác nhau hoàn toàn hợp lệ. Nếu server từ chối CSV trong request, đó là vấn đề **kiểu request content** (có thể trả `415`), không phải vấn đề client mong nhận JSON (`406` liên quan lựa chọn response).
+Two different media types are completely valid. If the server rejects CSV in the request, that is a **request content type** issue (potentially returning `415`), not an issue of the client wanting JSON (`406` relates to response selection).
 
-## 3. `Accept-Encoding`: client giải mã được content coding nào?
+## 3. `Accept-Encoding`: Which Content Codings Can the Client Decode?
 
-`Accept-Encoding` là request field nói client có thể chấp nhận **content coding** nào khi nhận response:
+`Accept-Encoding` is a request field indicating which **content codings** the client accepts when receiving a response:
 
 ~~~http
 Accept-Encoding: gzip, br;q=0.8
 ~~~
 
-Các content coding tiêu biểu:
+Typical content codings:
 
-| Coding | Ý nghĩa | Liên hệ với response |
+| Coding | Meaning | Relationship to Response |
 |---|---|---|
-| `gzip` | Định dạng gzip | Server có thể gửi `Content-Encoding: gzip` |
-| `br` | Brotli | Server có thể gửi `Content-Encoding: br` |
-| `deflate` | Content coding DEFLATE theo HTTP | Không đồng nhất với gzip |
-| `zstd` | Zstandard | Server chỉ dùng khi có khả năng/điều kiện phù hợp |
-| `identity` | Không áp dụng content coding | Response thường **không gửi** `Content-Encoding` |
-| `*` | Các content coding không được liệt kê trực tiếp | Trọng số wildcard theo quy tắc trường |
+| `gzip` | gzip format | Server may send `Content-Encoding: gzip` |
+| `br` | Brotli | Server may send `Content-Encoding: br` |
+| `deflate` | HTTP DEFLATE content coding | Not identical to gzip |
+| `zstd` | Zstandard | Server uses only when capabilities/conditions match |
+| `identity` | No content coding applied | Response usually **omits** `Content-Encoding` |
+| `*` | Content codings not explicitly listed | Wildcard weight per field rules |
 
-Các tên coding được nhận diện theo quy tắc case-insensitive của token; tuy nhiên, dữ liệu gzip/Brotli thực tế là byte nhị phân, không được biến đổi chữ hoa–chữ thường.
+Coding names are recognized under case-insensitive token rules; however, actual gzip/Brotli data consists of binary bytes whose casing must never be modified.
 
-### 3.1. Không có, có nhưng rỗng, và có danh sách
+### 3.1. Absent, Present-but-Empty, and Listed
 
-Đây là ba trường hợp cần phân biệt:
+These three cases must be distinguished:
 
-| Trường hợp | Ý nghĩa cơ bản |
+| Case | Basic Meaning |
 |---|---|
-| Không gửi `Accept-Encoding` | Theo HTTP, **mọi content coding được coi là chấp nhận được** ở cấp negotiation; server vẫn cần cân nhắc tương thích thực tế |
-| `Accept-Encoding:` với giá trị rỗng | Client không muốn content coding nào; biểu diễn không mã hóa là lựa chọn phù hợp |
-| `Accept-Encoding: gzip, br` | Client nêu gzip và Brotli; `identity` vẫn có thể được chấp nhận theo quy tắc mặc định |
+| `Accept-Encoding` omitted | Under HTTP, **any content coding is considered acceptable** at the negotiation level; servers still consider practical compatibility |
+| `Accept-Encoding:` with empty value | Client wants no content coding; an unencoded representation is the matching option |
+| `Accept-Encoding: gzip, br` | Client lists gzip and Brotli; `identity` may still be accepted under default rules |
 
-Trường hợp **không có header** không đồng nghĩa với “server bắt buộc nén” hay “client chắc chắn có codec mọi định dạng”: đó là quy tắc giao thức để xử lý sự vắng mặt của ràng buộc. Khi client thực tế chỉ hỗ trợ gzip, nó nên khai báo đúng khả năng của mình.
+An **absent header** does not mean “the server must compress” or “the client definitely has codecs for every format”: it is simply the protocol rule for handling an absence of constraints. When a real client only supports gzip, it should declare its capabilities explicitly.
 
-### 3.2. `identity` và các cách từ chối nén
+### 3.2. `identity` and Ways to Refuse Compression
 
-Theo quy tắc `Accept-Encoding`, biểu diễn **không áp dụng content coding** được chấp nhận theo mặc định, trừ khi bị loại trừ một cách rõ ràng:
+Under `Accept-Encoding` rules, representations **without content coding applied** are accepted by default unless explicitly excluded:
 
 ~~~http
 Accept-Encoding: gzip
 ~~~
 
-Trong ví dụ, client có thể nhận gzip; điều đó **không có nghĩa** response nhất thiết phải gzip. Một response không có `Content-Encoding` vẫn có thể phù hợp nhờ `identity`.
+In the example, the client can receive gzip; that **does not mean** the response must be gzipped. A response without `Content-Encoding` can still satisfy the request via `identity`.
 
-Ngược lại:
+By contrast:
 
 ~~~http
 Accept-Encoding: gzip;q=0, identity;q=0, *;q=0
 ~~~
 
-Client đánh dấu gzip, dạng không nén và các coding khác là không chấp nhận, nên server rất khó chọn biểu diễn phù hợp (trong hoàn cảnh thông thường, `406` có thể là kết quả).
+The client marks gzip, unencoded form, and other codings as unacceptable, making it very hard for the server to pick a suitable representation (under normal circumstances, `406` may result).
 
-Một ví dụ khác:
+Another example:
 
 ~~~http
 Accept-Encoding: gzip;q=1, identity;q=0, *;q=0
 ~~~
 
-Client chỉ chấp nhận gzip theo các giới hạn được khai báo. Đừng suy “không thấy `identity` thì identity bị cấm” nếu không có ràng buộc `q=0` phù hợp.
+The client accepts only gzip under the declared constraints. Do not infer “omitting `identity` forbids identity” when no `q=0` constraint excludes it.
 
-### 3.3. `Accept-Encoding` khác `Content-Encoding`
+### 3.3. `Accept-Encoding` Differs from `Content-Encoding`
 
 ~~~http
 GET /data HTTP/1.1
@@ -218,7 +218,7 @@ Accept-Encoding: gzip, br
 
 ~~~
 
-Server chọn:
+The server selects:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -227,55 +227,55 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 ~~~
 
-`Accept-Encoding` là **khả năng của client**, `Content-Encoding` là **coding đã áp dụng lên biểu diễn response**. Nếu server chọn gzip, byte body thực phải là dữ liệu gzip hợp lệ. Client giải nén gzip trước khi parse JSON.
+`Accept-Encoding` is **client capability**, while `Content-Encoding` is the **coding applied to the response representation**. If the server chooses gzip, actual body bytes must be valid gzip data. The client decompresses gzip before parsing JSON.
 
-Ngoài ra, `Content-Encoding` **cũng có thể xuất hiện trong request** khi client gửi body đã mã hóa. `Accept-Encoding: gzip` không chứng minh server cũng chấp nhận **gzip request body**. Server có thể từ chối content coding không hỗ trợ bằng `415 Unsupported Media Type`.
+Additionally, `Content-Encoding` **can also appear in requests** when the client sends an encoded body. `Accept-Encoding: gzip` does not prove the server also accepts a **gzip request body**. The server may reject an unsupported request content coding with `415 Unsupported Media Type`.
 
-### 3.4. Nhiều coding trong Content-Encoding
+### 3.4. Multiple Codings in Content-Encoding
 
-Nếu response thực sự mang:
+If a response actually carries:
 
 ~~~http
 Content-Type: application/json
 Content-Encoding: gzip, br
 ~~~
 
-thì content coding được **áp dụng theo thứ tự** gzip rồi br; bên nhận phải giải mã **br trước, gzip sau**. Danh sách trong `Accept-Encoding` không có nghĩa là server phải áp dụng tất cả coding được chấp nhận; nó chỉ cung cấp **những lựa chọn được chấp nhận** cho thương lượng.
+then content codings were **applied in order** gzip then br; the recipient must decode **br first, gzip second**. A list in `Accept-Encoding` does not mean the server must apply every accepted coding; it merely supplies **acceptable options** for negotiation.
 
-### 3.5. Nén không làm `Content-Length` bằng số byte sau giải nén
+### 3.5. Compression Does Not Make `Content-Length` Equal Uncompressed Bytes
 
-Nếu JSON gốc dài 1.000 byte, gzip tạo ra 370 byte (số giả định), và response HTTP/1.1 có `Content-Length` hợp lệ cho content đã gửi, giá trị phải tương ứng **370 byte** thực truyền dưới dạng content, không phải 1.000.
+If the original JSON is 1,000 bytes, gzip produces 370 bytes (hypothetical), and the HTTP/1.1 response has a valid `Content-Length` for the sent content, the value must match the **370 bytes** actually transmitted as content, not 1,000.
 
-`Content-Length` đếm byte của content trong ngữ cảnh message framing. Nó không trực tiếp trả lời câu hỏi client hỗ trợ codec nào; cũng không chứa tên mã hóa hoặc ngôn ngữ.
+`Content-Length` counts content bytes in message framing. It does not directly answer which codecs the client supports; nor does it contain encoding or language names.
 
-## 4. `Accept-Language`: client ưu tiên ngôn ngữ gì?
+## 4. `Accept-Language`: Which Languages Does the Client Prefer?
 
-`Accept-Language` cho biết **language ranges** mà client ưu tiên khi nhận representation:
+`Accept-Language` indicates the **language ranges** the client prefers when receiving a representation:
 
 ~~~http
 Accept-Language: vi-VN, vi;q=0.9, en;q=0.7
 ~~~
 
-Trong ví dụ, client ưu tiên tiếng Việt theo nhãn `vi-VN`, sau đó các biến thể tiếng Việt theo `vi`, và cuối cùng tiếng Anh. Các nhãn sử dụng quy tắc **language tags** BCP 47 và matching tương ứng với language ranges của HTTP.
+In this example, the client prefers Vietnamese tagged `vi-VN`, then Vietnamese variants matching `vi`, and finally English. Tags follow BCP 47 **language tag** rules and HTTP language-range matching.
 
-| Language range | Cách hiểu cơ bản |
+| Language Range | Basic Reading |
 |---|---|
-| `vi` | Tiếng Việt |
-| `vi-VN` | Tiếng Việt với nhãn vùng Việt Nam |
-| `en` | Tiếng Anh |
-| `en-GB` | Tiếng Anh vùng Vương quốc Anh |
-| `fr-CA` | Tiếng Pháp vùng Canada |
-| `*` | Các ngôn ngữ không được chỉ ra cụ thể, theo thuật toán matching |
+| `vi` | Vietnamese |
+| `vi-VN` | Vietnamese with Vietnam region tag |
+| `en` | English |
+| `en-GB` | English with United Kingdom region |
+| `fr-CA` | French with Canada region |
+| `*` | Languages not specifically named, per matching algorithm |
 
-`q` có ý nghĩa trọng số tương tự `Accept`, nhưng phần tử của danh sách là **language range**, không phải media range.
+`q` carries the same weight semantics as in `Accept`, yet list elements are **language ranges**, not media ranges.
 
-### 4.1. Không đồng nhất ngôn ngữ với quốc tịch hoặc vị trí
+### 4.1. Do Not Equate Language with Nationality or Location
 
-`Accept-Language: vi` không chứng minh người gọi là công dân Việt Nam, đang ở Việt Nam hoặc muốn giao diện vĩnh viễn ở tiếng Việt. Giá trị này có thể đến từ cài đặt trình duyệt, hệ điều hành, cấu hình app, người dùng hoặc request tự tạo.
+`Accept-Language: vi` does not prove the caller is a Vietnamese citizen, physically in Vietnam, or permanently wants a Vietnamese UI. This value can come from browser settings, OS settings, app configuration, user preferences, or crafted requests.
 
-Server nên cân nhắc cài đặt tài khoản, lựa chọn ngôn ngữ rõ ràng của người dùng và các bản dịch có sẵn. Không dùng `Accept-Language` như authentication/authorization hoặc bằng chứng một thực thể thuộc quốc gia cụ thể.
+Servers should factor in account settings, explicit user language choices, and available translations. Never use `Accept-Language` for authentication/authorization or as proof an entity belongs to a particular country.
 
-### 4.2. Language range khác Content-Language
+### 4.2. Language Range Differs from Content-Language
 
 Request:
 
@@ -295,78 +295,78 @@ Content-Language: vi
 Vary: Accept-Language
 ~~~
 
-`Accept-Language` nêu **ưu tiên client**, còn `Content-Language` mô tả **ngôn ngữ của biểu diễn server chọn**. Việc server trả nội dung tiếng Anh dù client ưu tiên tiếng Việt có thể hợp lệ khi không có bản tiếng Việt hoặc chính sách chọn biến thể khác; nó không tự chứng minh lỗi giao thức/truyền tải.
+`Accept-Language` expresses **client preference**, whereas `Content-Language` describes the **language of the representation chosen by the server**. A server returning English content despite a client preferring Vietnamese can be valid when no Vietnamese version exists or another selection policy applies; it does not automatically indicate a protocol/transport error.
 
-### 4.3. Matching ngôn ngữ không đơn giản là so sánh chuỗi
+### 4.3. Language Matching Is Not Simple String Comparison
 
-Server có thể hỗ trợ `vi`, `vi-VN`, `en` và `en-US`, còn client gửi `vi-VN`. Việc server chọn đúng tag hay fallback sang `vi` phụ thuộc thuật toán **language matching** và nguồn biểu diễn thực tế, không chỉ `String.equals()`.
+A server may support `vi`, `vi-VN`, `en`, and `en-US`, while a client sends `vi-VN`. Whether the server picks the exact tag or falls back to `vi` depends on the **language matching** algorithm and actual representation inventory, not merely `String.equals()`.
 
-BCP 47 xác định cú pháp tag; RFC 4647 định nghĩa các cơ chế matching, ví dụ **Basic Filtering** hoặc **Lookup**. Các thuật toán không hoàn toàn giống nhau; không mặc định `vi-VN` là một “ngôn ngữ mới” tách biệt tiếng Việt, cũng không tự bỏ mọi subtags để so sánh sơ sài.
+BCP 47 defines tag syntax; RFC 4647 defines matching schemes such as **Basic Filtering** or **Lookup**. These algorithms are not identical; do not treat `vi-VN` as a completely separate “new language” unrelated to Vietnamese, nor blindly strip all subtags for naive comparison.
 
-### 4.4. Quyền riêng tư
+### 4.4. Privacy
 
-Danh sách rất chi tiết các language ranges và trọng số có thể góp phần vào việc **fingerprinting** trình duyệt khi kết hợp các tín hiệu khác. Browser có thể rút gọn hoặc không gửi danh sách chi tiết; người dùng cũng có thể không muốn tiết lộ ngôn ngữ ưu tiên trên mỗi request.
+Highly detailed lists of language ranges and weights can contribute to browser **fingerprinting** when combined with other signals. Browsers may shorten or omit detailed lists; users may also prefer not to leak preferred languages on every request.
 
-Vì vậy, không ép khách hàng gửi thông tin cá nhân không cần thiết. Nếu server có lựa chọn ngôn ngữ trong tài khoản hoặc URL, hãy thiết kế cơ chế đó minh bạch, cân nhắc cache key và chính sách bảo vệ dữ liệu.
+Therefore, avoid forcing clients to send unnecessary personal details. If a server offers language selection in user accounts or URLs, design that mechanism transparently while considering cache keys and data protection policies.
 
-## 5. `Accept-Charset`: khả năng charset và vì sao ngày nay ít dùng
+## 5. `Accept-Charset`: Charset Capabilities and Why It Is Rarely Used Today
 
-`Accept-Charset` từng được dùng để nêu **character encodings** client chấp nhận:
+`Accept-Charset` was historically used to state **character encodings** the client accepts:
 
 ~~~http
 Accept-Charset: utf-8
 ~~~
 
-Nó khác với:
+It differs from:
 
-- `Accept`: media type như `text/html`, `application/json`.
-- `Accept-Encoding`: content coding như gzip/Brotli.
-- `Accept-Language`: ngôn ngữ như tiếng Việt hoặc tiếng Anh.
-- Tham số `charset` của `Content-Type`: mô tả character encoding của content đã chọn khi media type định nghĩa tham số đó.
+- `Accept`: media types such as `text/html`, `application/json`.
+- `Accept-Encoding`: content codings such as gzip/Brotli.
+- `Accept-Language`: natural languages such as Vietnamese or English.
+- The `charset` parameter of `Content-Type`: describes the character encoding of the selected content when the media type defines that parameter.
 
-Tuy nhiên, trong HTTP hiện đại, `Accept-Charset` **không phải trường mà client web nên tự thêm theo thói quen**. RFC 9110 khuyến nghị user agent **SHOULD NOT gửi `Accept-Charset`** vì danh sách charset hỗ trợ chi tiết góp phần nhận diện client (fingerprinting), và phần lớn trao đổi web hiện đại dùng UTF-8.
+However, in modern HTTP, `Accept-Charset` is **not a field web clients should add routinely**. RFC 9110 recommends that user agents **SHOULD NOT send `Accept-Charset`** because detailed supported-charset lists aid client fingerprinting, and most modern web exchanges use UTF-8.
 
-Nếu không có `Accept-Charset`, không được suy rằng client “không chấp nhận UTF-8”. Với JSON truyền giữa các hệ thống, RFC 8259 quy định UTF-8; `application/json` không định nghĩa tham số charset làm thay đổi quy tắc mã hóa JSON. Hãy tuân thủ đặc tả từng media type thay vì tự sinh danh sách charset cho mọi request.
+If `Accept-Charset` is absent, do not assume the client “does not accept UTF-8”. For interchanged JSON, RFC 8259 mandates UTF-8; `application/json` defines no charset parameter that alters JSON encoding rules. Follow each media type's specification instead of generating charset lists for every request.
 
-### 5.1. Charset và language không cùng tầng
+### 5.1. Charset and Language Are Not on the Same Layer
 
-Một response có:
+A response containing:
 
 ~~~http
 Content-Type: text/plain; charset=utf-8
 Content-Language: vi
 ~~~
 
-`utf-8` là quy tắc biến byte thành ký tự, còn `vi` là ngôn ngữ của biểu diễn. Dù đều xuất hiện trong nội dung có chữ viết, chúng xử lý **hai vấn đề độc lập**. Không có cơ chế “dịch tiếng Việt” chỉ bằng cách đổi `charset`.
+`utf-8` is the rule mapping bytes to characters, whereas `vi` is the representation's language. Though both appear with written text, they address **two independent problems**. There is no “translate to Vietnamese” mechanism merely by changing `charset`.
 
-## 6. Những trường khác dễ nhầm với Accept
+## 6. Other Fields Easily Confused with Accept
 
-Không phải header nào có chữ `Accept` hoặc `Allow` cũng là request field thương lượng media type.
+Not every header containing `Accept` or `Allow` is a media-type negotiation request field.
 
-| Field | Bên thường gửi | Điều nó nói | Khác gì `Accept`? |
+| Field | Usually Sent By | What It Says | How It Differs from `Accept` |
 |---|---|---|---|
-| `Accept` | Client request | Media type response chấp nhận | Trường trọng tâm về media type |
-| `Accept-Encoding` | Client request | Content coding response chấp nhận | Nói về nén/coding, không phải media type |
-| `Accept-Language` | Client request | Language ranges được ưu tiên | Nói về ngôn ngữ, không phải encoding byte |
-| `Accept-Charset` | Client request (ít dùng) | Character encodings chấp nhận | Không nên gửi thường quy trong user agent hiện đại |
-| `TE` | Client request trong bối cảnh kết nối | Transfer coding/trailer được chấp nhận theo quy tắc giao thức | **Không phải** content coding của representation |
-| `Accept-Ranges` | Server response | Server hỗ trợ loại range request nào, ví dụ `bytes` | Là tín hiệu **khả năng của server** đối với request phạm vi |
-| `Allow` | Server response | Các HTTP method được hỗ trợ cho resource trong ngữ cảnh tương ứng | Không liên quan danh sách media type |
-| `Accept-Patch` | Server response khi được hỗ trợ | Các media type của patch document mà resource có thể xử lý | Khả năng nhận **request PATCH**, không phải kiểu response ưu tiên |
-| `Access-Control-Allow-Headers` | Server response trong ngữ cảnh CORS | Những request header được phép dùng trong CORS theo quy tắc | Cơ chế chính sách CORS, không phải content negotiation |
+| `Accept` | Client request | Accepted response media types | Core field for media types |
+| `Accept-Encoding` | Client request | Accepted response content codings | Concerns compression/coding, not media type |
+| `Accept-Language` | Client request | Preferred language ranges | Concerns natural language, not byte encoding |
+| `Accept-Charset` | Client request (rarely used) | Accepted character encodings | Should not be sent routinely by modern user agents |
+| `TE` | Client request in connection context | Accepted transfer codings/trailers per protocol rules | **Not** representation content coding |
+| `Accept-Ranges` | Server response | Types of range requests the server supports, e.g., `bytes` | Signal of **server capability** for range requests |
+| `Allow` | Server response | HTTP methods supported by the resource in context | Unrelated to media type lists |
+| `Accept-Patch` | Server response when supported | Media types of patch documents the resource can process | Capability to accept **PATCH requests**, not preferred response type |
+| `Access-Control-Allow-Headers` | Server response in CORS context | Request headers permitted in CORS per rules | CORS policy mechanism, not content negotiation |
 
-### 6.1. `TE` không phải `Accept-Encoding`
+### 6.1. `TE` Is Not `Accept-Encoding`
 
 ~~~http
 TE: trailers
 Accept-Encoding: gzip
 ~~~
 
-`TE: trailers` nói client chấp nhận sử dụng trailer theo ngữ nghĩa `TE`; `Accept-Encoding: gzip` nói client có thể nhận content mã hóa gzip. Chúng **không thay thế nhau**.
+`TE: trailers` states the client accepts trailers under `TE` semantics; `Accept-Encoding: gzip` states the client can receive gzip-encoded content. They **do not substitute for each other**.
 
-Trong HTTP/1.1, `TE` có phạm vi theo kết nối và phải được xử lý cùng `Connection` theo yêu cầu của giao thức. HTTP/2 và HTTP/3 cấm các field connection-specific của HTTP/1.1; ngoại lệ giới hạn cho `TE` là request chỉ mang giá trị `trailers`. Không copy `TE` tùy tiện qua proxy đổi phiên bản.
+In HTTP/1.1, `TE` is connection-scoped and must be handled alongside `Connection` per protocol requirements. HTTP/2 and HTTP/3 forbid HTTP/1.1 connection-specific fields; a narrow exception for `TE` allows requests carrying only the value `trailers`. Do not copy `TE` arbitrarily across version-translating proxies.
 
-### 6.2. `Accept-Ranges` và `Range`
+### 6.2. `Accept-Ranges` and `Range`
 
 Response:
 
@@ -376,7 +376,7 @@ Accept-Ranges: bytes
 Content-Type: application/pdf
 ~~~
 
-`Accept-Ranges: bytes` gợi ý server hỗ trợ range requests theo đơn vị byte. Client sau đó có thể gửi:
+`Accept-Ranges: bytes` hints that the server supports byte-unit range requests. A client can subsequently send:
 
 ~~~http
 GET /book.pdf HTTP/1.1
@@ -385,25 +385,25 @@ Range: bytes=0-99
 
 ~~~
 
-Nếu server chấp nhận và trả phần được yêu cầu, response có thể là `206 Partial Content` và `Content-Range`. **`Accept-Ranges` là khả năng server hỗ trợ**, không phải khai báo client chấp nhận `application/pdf`. Một client vẫn có thể gửi `Range` dù chưa nhìn thấy `Accept-Ranges`, và server có quyền xử lý theo quy tắc range requests.
+If the server accepts and returns the requested portion, the response can be `206 Partial Content` with `Content-Range`. **`Accept-Ranges` is a capability supported by the server**, not a declaration that the client accepts `application/pdf`. A client may still send `Range` even without seeing `Accept-Ranges`, and the server handles it according to range-request rules.
 
-### 6.3. `Accept-Patch` nói về input của PATCH
+### 6.3. `Accept-Patch` Describes PATCH Input
 
-Với một resource có hỗ trợ `PATCH`, server có thể công bố:
+For a resource supporting `PATCH`, the server can advertise:
 
 ~~~http
 Accept-Patch: application/json-patch+json, application/merge-patch+json
 ~~~
 
-Đây là thông tin về **loại patch document server nhận** khi client dùng PATCH, không phải ngôn ngữ hay media type của response. Nó bổ sung cho `Allow` và hợp đồng API; không coi nó như `Accept` ở request.
+This describes **patch document types the server accepts** when clients use PATCH, not language or response media type. It complements `Allow` and the API contract; do not treat it like `Accept` in requests.
 
-## 7. Mã lỗi 406 và 415: không tìm được response hay không đọc được request?
+## 7. Status Codes 406 and 415: Can't Find Response vs. Can't Read Request?
 
-Hai status liên quan đàm phán kiểu dữ liệu nhưng ở hai phía khác nhau.
+Both statuses involve data-format negotiation, yet on opposite sides.
 
-### 7.1. `406 Not Acceptable`: vấn đề chọn response
+### 7.1. `406 Not Acceptable`: Response Selection Issue
 
-Client yêu cầu:
+Client requests:
 
 ~~~http
 GET /reports/7 HTTP/1.1
@@ -412,20 +412,20 @@ Accept: application/xml
 
 ~~~
 
-Nếu server chỉ có JSON, không cung cấp XML và quyết định tôn trọng ràng buộc trong `Accept`, nó có thể trả:
+If the server only has JSON, does not supply XML, and chooses to honor the `Accept` constraint, it may return:
 
 ~~~http
 HTTP/1.1 406 Not Acceptable
 Content-Type: application/problem+json
 ~~~
 
-Đây là đoạn status/headers minh họa, chưa có body. `406` nói server **không có biểu diễn được chọn đáp ứng điều kiện negotiation** theo quyết định của nó. HTTP cũng cho phép origin trong một số ngữ cảnh **không dùng 406**, mà phản hồi theo cách không bị ràng buộc bởi negotiation; không coi “không match → luôn bắt buộc 406” là quy tắc cứng tuyệt đối.
+This is an illustrative status/headers snippet without body. `406` means the server **has no selected representation meeting negotiation conditions** under its decision. HTTP also allows origins in certain contexts **not to return 406**, responding instead without strictly adhering to negotiation; do not assume “mismatch → always 406” as an absolute rigid rule.
 
-Đối với API, nên thiết kế tài liệu hợp đồng để client hiểu rõ media type được hỗ trợ thay vì thử nghiệm mù.
+For APIs, document the contract clearly so clients know supported media types rather than probing blindly.
 
-### 7.2. `415 Unsupported Media Type`: vấn đề request content
+### 7.2. `415 Unsupported Media Type`: Request Content Issue
 
-Client gửi một kiểu body server không hỗ trợ:
+Client sends a body format the server does not support:
 
 ~~~http
 POST /reports HTTP/1.1
@@ -436,7 +436,7 @@ Content-Length: 3
 abc
 ~~~
 
-Server có thể từ chối bằng:
+The server may reject with:
 
 ~~~http
 HTTP/1.1 415 Unsupported Media Type
@@ -444,29 +444,29 @@ Content-Length: 0
 
 ~~~
 
-`415` liên quan **request content** (media type hoặc content coding không hỗ trợ). Nó khác `406`, vốn xuất hiện khi không chọn được **response representation** phù hợp với sở thích/khả năng client. `415` cũng không tự chứng minh body có cú pháp sai: media type có thể hợp lệ nhưng server không hỗ trợ.
+`415` concerns **request content** (unsupported media type or content coding). It differs from `406`, which occurs when no **response representation** matches the client's preferences/capabilities. `415` also does not automatically prove the body has syntax errors: the media type may be well-formed yet unsupported by the server.
 
-### 7.3. Khi status không giống bạn dự đoán
+### 7.3. When Status Does Not Match Expectations
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First Check |
 |---|---|
-| `406` khi gọi GET | Request `Accept`/`Accept-Encoding`/`Accept-Language` và các biến thể server thực có |
-| `415` khi gọi POST/PATCH | Request `Content-Type` và `Content-Encoding`, khả năng parser/coding của endpoint |
-| `400` với request JSON | Body có đúng cú pháp JSON/schema không? Media type có thể được hỗ trợ nhưng payload sai |
-| `200` nhưng Content-Type không như mong muốn | Server có lựa chọn khác theo negotiation? Có đang bỏ qua `Accept`? Client có nên kiểm tra contract? |
-| `200` với `Content-Encoding: gzip` nhưng body lỗi | Có nhận đủ byte, giải nén đúng, trung gian có thay body/header không? |
-| `304` khi gửi `If-None-Match` | Response không mang content; cache/validator đang được xác nhận |
+| `406` on GET | Request `Accept`/`Accept-Encoding`/`Accept-Language` and variants actually available on server |
+| `415` on POST/PATCH | Request `Content-Type` and `Content-Encoding`, endpoint parser/coding capabilities |
+| `400` on JSON request | Is the body syntactically/schema-valid JSON? Media type may be supported while payload is invalid |
+| `200` with unexpected Content-Type | Did server pick another option per negotiation? Is it ignoring `Accept`? Should client check contract? |
+| `200` with `Content-Encoding: gzip` yet corrupted body | Were all bytes received, decoded properly, or did an intermediary alter body/headers? |
+| `304` when sending `If-None-Match` | Response carries no content; cache/validator is being confirmed |
 
-**Content negotiation không phải authorization**. `Accept: application/json` không cấp quyền đọc API; server vẫn kiểm tra `Authorization`, cookie và chính sách truy cập riêng.
+**Content negotiation is not authorization.** `Accept: application/json` grants no permission to read an API; the server still enforces `Authorization`, cookies, and separate access policies.
 
-## 8. `Vary`: làm sao để cache giữ đúng các biến thể?
+## 8. `Vary`: How Caches Keep Variants Straight
 
-Giả sử cùng URL `/manual` có:
+Suppose the same URL `/manual` has:
 
-- HTML tiếng Việt nén gzip.
-- HTML tiếng Việt không nén.
-- HTML tiếng Anh nén gzip.
-- HTML tiếng Anh không nén.
+- Gzip-compressed Vietnamese HTML.
+- Uncompressed Vietnamese HTML.
+- Gzip-compressed English HTML.
+- Uncompressed English HTML.
 
 Client A:
 
@@ -488,7 +488,7 @@ Accept-Encoding: identity
 
 ~~~
 
-Nếu server thực sự chọn biến thể dựa vào hai field request, response nên chỉ ra:
+If the server actually chose the variant based on those two request fields, the response should indicate:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -499,47 +499,47 @@ Vary: Accept-Language, Accept-Encoding
 Cache-Control: public, max-age=300
 ~~~
 
-Đây là phần header minh họa. Cache đọc `Vary` để xét **giá trị request field** liên quan trước khi tái sử dụng response. Cache không nên lấy bản tiếng Việt gzip và trả nguyên cho client B không nhận gzip hoặc cần bản tiếng Anh.
+These are illustrative headers. Caches read `Vary` to inspect relevant **request field values** before reusing a stored response. A cache must not take the gzip Vietnamese copy and serve it unchanged to client B, who rejects gzip or wants English.
 
-### 8.1. Phân biệt `Vary` và `Content-Language`
+### 8.1. Distinguishing `Vary` and `Content-Language`
 
-`Content-Language: vi` mô tả **biểu diễn đã được gửi**; `Vary: Accept-Language` nói rằng **request field này ảnh hưởng cách chọn biểu diễn**. Cả hai không tương đương.
+`Content-Language: vi` describes the **representation that was sent**; `Vary: Accept-Language` states that **this request field affected representation selection**. They are not equivalent.
 
-Nếu origin luôn gửi một bản tiếng Việt độc lập với giá trị `Accept-Language`, chỉ riêng việc có `Content-Language: vi` **không buộc** nó phải đặt `Vary: Accept-Language`. Ngược lại, nếu media type thay đổi do `Accept`, nên đưa `Accept` vào `Vary` khi cần để cache lựa chọn đúng.
+If an origin always serves a Vietnamese copy regardless of `Accept-Language`, merely having `Content-Language: vi` does **not force** it to emit `Vary: Accept-Language`. Conversely, if media type changes based on `Accept`, include `Accept` in `Vary` when needed so caches select properly.
 
-### 8.2. Trọng số q và hiệu quả cache
+### 8.2. Quality Weights and Cache Efficiency
 
-Hai request:
+Two requests:
 
 ~~~http
 Accept-Language: vi, en;q=0.8
 Accept-Language: vi, en;q=0.7
 ~~~
 
-có giá trị request header khác nhau, dù server có thể trả cùng một bản tiếng Việt. Một cache phải tuân thủ quy tắc so khớp `Vary` và các cơ chế chuẩn hóa được phép; không được tự biến mọi danh sách thành chuỗi viết thường/bỏ q để tăng hit rate mà chưa xét ngữ nghĩa field.
+have different request header values, even though the server might return the same Vietnamese copy. A cache must follow `Vary` matching rules and permitted normalization mechanisms; it must not blindly lowercase every list or strip `q` to boost hit rate without accounting for field semantics.
 
-Khi một website đưa quá nhiều thông tin chi tiết vào các `Accept*`, khả năng cache reuse cũng có thể giảm do số biến thể. Thiết kế negotiation nên cân bằng khả năng tương thích, hiệu quả cache và quyền riêng tư.
+When a website includes excessive detail in `Accept*` headers, cache reuse can also drop due to variant explosion. Negotiation design should balance compatibility, cache efficiency, and privacy.
 
-### 8.3. Entity tag của các biến thể mã hóa
+### 8.3. Entity Tags of Encoded Variants
 
-`Content-Encoding: gzip` làm **representation data** khác byte của bản không nén. Nếu dùng strong `ETag`, origin phải đảm bảo hai biểu diễn có byte khác nhau không bị coi là cùng một strong validator. Có thể dùng strong ETag riêng cho từng dạng nén hoặc validator yếu khi phù hợp với định nghĩa của nó.
+`Content-Encoding: gzip` makes **representation data** bytes differ from the uncompressed version. When using strong `ETag`s, the origin must ensure two representations with different bytes do not share the same strong validator. Distinct strong ETags can be used per compressed form, or weak validators when appropriate to their definition.
 
-Client có thể gửi `If-None-Match` để kiểm tra lại bản đã lưu; nếu điều kiện đúng với `GET`, server có thể trả `304 Not Modified` **không mang response body**. Đọc metadata của cache và validator cùng request `Accept*` để tránh dùng nhầm biến thể.
+Clients can send `If-None-Match` to revalidate stored copies; if the condition holds for `GET`, the server may return `304 Not Modified` **with no response body**. Read cache metadata and validators alongside request `Accept*` to avoid serving the wrong variant.
 
-## 9. Quy trình negotiation ở server: không chỉ so chuỗi
+## 9. Server-Side Negotiation Workflow: Beyond String Matching
 
-Khi ứng dụng có nhiều biểu diễn, một quy trình hợp lý:
+When an application has multiple representations, a sound workflow is:
 
-1. **Xác định tài nguyên và quyền truy cập** từ method, URL, authentication và business rules. Không nhầm `Accept` với quyền sử dụng tài nguyên.
-2. **Liệt kê các biến thể thực tế có thể cung cấp**, ví dụ JSON/HTML, tiếng Việt/Anh, nén/không nén.
-3. **Phân tích request `Accept*` đúng ngữ pháp**: media range, language range, content coding, `q`, wildcard, giá trị mặc định.
-4. **Loại hoặc hạ mức các lựa chọn không chấp nhận được** theo từng trường; giữ ngữ nghĩa đặc biệt của `identity` và trường hợp header không có.
-5. **Chọn biểu diễn** theo các giới hạn của giao thức cùng chính sách nghiệp vụ, chi phí tạo response và khả năng server.
-6. **Tạo content thực tế** và các metadata chính xác: `Content-Type`, `Content-Language`, `Content-Encoding` nếu áp dụng.
-7. **Thiết lập `Vary` khi phù hợp** để cache biết những request field nào ảnh hưởng lựa chọn; bổ sung cache policy/validator theo thực tế.
-8. **Đóng khung body đúng phiên bản HTTP**, kiểm tra độ dài content sau coding và không kết hợp sai `Content-Length` với framing HTTP/1.1.
+1. **Identify resource and access rights** from method, URL, authentication, and business rules. Do not confuse `Accept` with permission to access the resource.
+2. **Enumerate actual available variants**, e.g., JSON/HTML, Vietnamese/English, compressed/uncompressed.
+3. **Parse request `Accept*` grammatically**: media ranges, language ranges, content codings, `q`, wildcards, default values.
+4. **Exclude or deprioritize unacceptable options** per field; preserve special semantics of `identity` and absent headers.
+5. **Select a representation** subject to protocol constraints, business policy, response generation cost, and server capabilities.
+6. **Generate actual content** and accurate metadata: `Content-Type`, `Content-Language`, and `Content-Encoding` if applicable.
+7. **Set `Vary` when appropriate** so caches know which request fields influenced selection; add cache policy/validators as appropriate.
+8. **Frame the body according to the HTTP version**, verify content length after coding, and avoid invalidly combining `Content-Length` with HTTP/1.1 framing.
 
-### 9.1. Ví dụ thuật toán mức khái niệm
+### 9.1. Conceptual Algorithm Example
 
 ~~~text
 Input:
@@ -553,23 +553,23 @@ Input:
   Accept-Encoding: gzip, identity;q=0.6
 
 Evaluate:
-  - Parse từng field; xác định quality áp dụng cho mỗi biến thể.
-  - Loại biến thể có quality = 0 theo ràng buộc tương ứng.
-  - So sánh các biến thể còn lại theo chính sách lựa chọn.
-  - Chọn HTML tiếng Việt + gzip nếu chính sách ưu tiên đúng ví dụ.
+  - Parse each field; determine applicable quality for each variant.
+  - Exclude variants with quality = 0 under the corresponding constraint.
+  - Compare remaining variants using selection policy.
+  - Choose Vietnamese HTML + gzip if policy aligns with the example.
 
-Output fields (minh họa):
+Output fields (illustrative):
   Content-Type: text/html; charset=utf-8
   Content-Language: vi
   Content-Encoding: gzip
   Vary: Accept, Accept-Language, Accept-Encoding
 ~~~
 
-Đây **không** phải thuật toán chấm điểm bắt buộc của HTTP. Tiêu chuẩn quy định cú pháp và ngữ nghĩa, còn server có không gian chọn phương án trong phạm vi đó. Vì vậy, không nên xây một hàm chỉ nhân `q` của các field rồi coi đó là thuật toán negotiation duy nhất áp dụng cho mọi hệ thống.
+This is **not** a mandatory scoring algorithm in HTTP. The standard specifies syntax and semantics, leaving servers room to choose an option within those bounds. Therefore, do not write a function that simply multiplies `q` values across fields and treat it as the universal negotiation algorithm for every system.
 
-## 10. Java: tạo request nêu rõ khả năng tiếp nhận
+## 10. Java: Building Requests That Explicitly State Reception Capabilities
 
-Ví dụ Java 11+ dùng `HttpRequest` để tạo request với các `Accept*` và `HttpHeaders` mô phỏng response. **Không thực hiện cuộc gọi mạng**; mục đích là phân biệt yêu cầu của client với kết quả mô tả bởi server.
+The Java 11+ example uses `HttpRequest` to construct a request with `Accept*` headers and `HttpHeaders` to simulate a response. **No network call is made**; the goal is to separate client requests from server-described outcomes.
 
 ~~~java
 import java.net.URI;
@@ -588,7 +588,7 @@ public class AcceptNegotiationDemo {
             .GET()
             .build();
 
-        // Header của request: khả năng/ưu tiên client khai báo.
+        // Request headers: client-declared capabilities/preferences.
         System.out.println(request.headers()
             .firstValue("accept").orElse("(not set)"));
         System.out.println(request.headers()
@@ -596,7 +596,7 @@ public class AcceptNegotiationDemo {
         System.out.println(request.headers()
             .firstValue("Accept-Language").orElse("(not set)"));
 
-        // Header giả lập của response: biểu diễn server đã chọn.
+        // Simulated response headers: representation chosen by server.
         HttpHeaders response = HttpHeaders.of(
             Map.of(
                 "Content-Type", List.of("text/html; charset=utf-8"),
@@ -620,64 +620,64 @@ public class AcceptNegotiationDemo {
 }
 ~~~
 
-Điểm quan trọng:
+Key takeaways:
 
-- Phương thức tra cứu tên field của `HttpHeaders` không phân biệt chữ hoa–chữ thường.
-- `Accept: text/html, application/json;q=0.7` **không** mô tả request body; request `GET` này không gửi content.
-- Một response chọn HTML/gzip/tiếng Việt là **giả định để minh họa**, không phải kết quả được chương trình tự thương lượng với server.
-- Khi dùng `HttpClient.send` thật, cần biết thư viện có tự giải nén response hay không, kiểm tra status và content bytes; đừng giải nén hai lần hoặc tin `Content-Type` mà bỏ qua byte thực.
-- Đoạn code không có parser `Accept` tổng quát. Nếu cần chọn biến thể tại server, dùng parser tuân thủ RFC (bao gồm dấu ngoặc kép, danh sách, trọng số, wildcard) thay vì tách chuỗi thủ công theo dấu phẩy.
+- `HttpHeaders` field-name lookup is case-insensitive.
+- `Accept: text/html, application/json;q=0.7` does **not** describe a request body; this `GET` request sends no content.
+- Selecting HTML/gzip/Vietnamese in the response is **hypothetical for illustration**, not the result of actual server negotiation.
+- When calling `HttpClient.send` in production, verify whether the library auto-decompresses responses, inspect status and content bytes; do not decompress twice or trust `Content-Type` while ignoring actual bytes.
+- The code includes no general `Accept` parser. When selecting variants server-side, use an RFC-compliant parser (supporting quotes, lists, weights, wildcards) rather than splitting manually on commas.
 
-### 10.1. Vì sao không dùng `String.split(",")` để parse mọi Accept?
+### 10.1. Why Not Use `String.split(",")` to Parse Every Accept Header?
 
-Trong HTTP, một dấu phẩy có thể là dấu phân cách danh sách, nhưng cũng có thể xuất hiện **bên trong một tham số được đặt trong dấu ngoặc kép**. Với các field khác, dấu phẩy thuộc cú pháp ngày HTTP hoặc dữ liệu opaque. Tách mọi field value bằng dấu phẩy rồi trim là một cách viết parser dễ sai.
+In HTTP, a comma can be a list delimiter, yet can also appear **inside a quoted parameter**. In other fields, commas belong to HTTP-date syntax or opaque data. Splitting any field value on commas and trimming is an error-prone parser approach.
 
-Tương tự, tên media type hoặc content coding có các quy tắc case-insensitive riêng; không hạ lowercase **toàn bộ giá trị**, vì tham số và dữ liệu opaque ở vài ngữ cảnh có thể phân biệt chữ hoa–chữ thường.
+Similarly, media type or content coding names have their own case-insensitivity rules; do not lowercase **the entire value**, as parameters and opaque data in some contexts can be case-sensitive.
 
-## 11. Các lỗi thực tế khi client–server bất đồng về khả năng nhận
+## 11. Real-World Bugs When Client and Server Disagree on Reception Capabilities
 
-| Triệu chứng | Khả năng xảy ra | Hướng chẩn đoán và xử lý |
+| Symptom | Likely Cause | Diagnosis and Fix |
 |---|---|---|
-| Client JSON nhận HTML rồi parse lỗi | Server không tôn trọng hoặc không hỗ trợ `Accept: application/json`; response là trang lỗi HTML | Đọc status, `Content-Type` và body, kiểm tra hợp đồng endpoint |
-| `406 Not Acceptable` khi yêu cầu XML | Server không có biến thể XML hoặc chính sách không chấp nhận lựa chọn | Kiểm tra `Accept`, biểu diễn có sẵn và negotiation |
-| `415 Unsupported Media Type` khi POST | Request `Content-Type`/`Content-Encoding` không được server hỗ trợ | Đổi định dạng request content hoặc cập nhật server |
-| Byte body trông như rác thay vì JSON | Response `Content-Encoding: gzip` nhưng client chưa giải nén | Phân biệt content coding với media type, xử lý giải mã |
-| Browser nhận lỗi `ERR_CONTENT_DECODING_FAILED` | Proxy bỏ/sửa `Content-Encoding` hoặc byte nén sai | So sánh header/body ở mỗi hop, tránh nén/giải nén hai lần |
-| Gửi `Accept-Encoding: gzip` nhưng response không nén | `identity` vẫn có thể chấp nhận; server chọn không nén | Không mặc định gzip là bắt buộc; đọc response metadata |
-| Bản tiếng Anh xuất hiện dù client ưu tiên `vi` | Server thiếu bản dịch, matching hoặc chính sách khác | Kiểm tra `Accept-Language`, `Content-Language`, nguồn biến thể |
-| Cache trả HTML gzip cho client không hỗ trợ gzip | `Vary: Accept-Encoding` thiếu hoặc cache xử lý sai | Kiểm tra cache key và request field được dùng chọn biến thể |
-| Cache trả sai ngôn ngữ | `Vary: Accept-Language` thiếu hoặc proxy chuẩn hóa sai | Xác định cơ chế chọn language và cấu hình `Vary` |
-| Client bị nhận diện/fingerprint quá chi tiết | Gửi `Accept-Charset` và nhiều language ranges không cần thiết | Giảm header không cần thiết, chỉ khai báo khả năng cần thiết |
-| Chọn biểu diễn chỉ dựa trên `User-Agent` | Giá trị tự khai báo, không phản ánh chính xác codec/media types | Ưu tiên `Accept*` hoặc cơ chế khai báo capability rõ ràng |
+| JSON client receives HTML and fails to parse | Server ignores or lacks support for `Accept: application/json`; response is an HTML error page | Read status, `Content-Type`, and body; check endpoint contract |
+| `406 Not Acceptable` when requesting XML | Server lacks XML variant or policy rejects selection | Inspect `Accept`, available representations, and negotiation |
+| `415 Unsupported Media Type` on POST | Request `Content-Type`/`Content-Encoding` unsupported by server | Change request content format or update server |
+| Body bytes look like garbage instead of JSON | Response has `Content-Encoding: gzip` yet client has not decompressed | Distinguish content coding from media type; decode properly |
+| Browser reports `ERR_CONTENT_DECODING_FAILED` | Proxy stripped/altered `Content-Encoding` or compressed bytes are invalid | Compare headers/body at each hop; avoid double-compression/decompression |
+| Sent `Accept-Encoding: gzip` yet response is uncompressed | `identity` remains acceptable; server chose not to compress | Do not assume gzip is mandatory; read response metadata |
+| English version appears despite client preferring `vi` | Server lacks translation, matching differs, or another policy applies | Check `Accept-Language`, `Content-Language`, and variant inventory |
+| Cache returns gzip HTML to client not supporting gzip | `Vary: Accept-Encoding` missing or cache misbehaving | Inspect cache key and request fields used to choose variants |
+| Cache returns wrong language | `Vary: Accept-Language` missing or proxy normalized incorrectly | Identify language selection mechanism and configure `Vary` |
+| Client is fingerprinted too granularly | Sends `Accept-Charset` and overly detailed language ranges | Drop unnecessary headers; declare only needed capabilities |
+| Representation chosen solely from `User-Agent` | Self-declared string does not accurately reflect codecs/media types | Prefer `Accept*` or explicit capability negotiation |
 
-Một quy trình debug:
+Debugging workflow:
 
-1. **Xác định URL, method và status** trước khi kết luận body có tồn tại hay không (`HEAD`, `204`, `304` có quy tắc riêng).
-2. **Ghi nhận request `Accept*`** nguyên vẹn, nhưng tránh log credentials (`Authorization`, `Cookie`).
-3. **Đọc response `Content-*`**, `Vary` và cache metadata; ghi chú response đi qua CDN/proxy nào.
-4. **Kiểm tra byte content theo phiên bản HTTP**, giải mã `Content-Encoding` rồi mới parse theo `Content-Type`.
-5. **Đánh giá lựa chọn ngôn ngữ**, thuật toán matching và chính sách fallback, không chỉ so sánh hai chuỗi tag.
-6. **Thử lại với yêu cầu tối giản** (`Accept: application/json` và một codec được hỗ trợ), rồi bổ sung từng điều kiện để phân lập nguồn lỗi.
+1. **Identify URL, method, and status** before concluding whether a body exists (`HEAD`, `204`, `304` have special rules).
+2. **Capture request `Accept*`** intact, while avoiding logging credentials (`Authorization`, `Cookie`).
+3. **Inspect response `Content-*`**, `Vary`, and cache metadata; note which CDN/proxy handled the response.
+4. **Inspect content bytes per HTTP version**, decode `Content-Encoding`, then parse per `Content-Type`.
+5. **Evaluate language selection**, matching algorithm, and fallback policy rather than simply comparing two tag strings.
+6. **Retry with a minimal request** (`Accept: application/json` and one supported codec), then add conditions incrementally to isolate the failure.
 
-## 12. Những hiểu nhầm cần loại bỏ
+## 12. Misconceptions to Eliminate
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “`Accept` là kiểu dữ liệu tôi đang gửi lên server” | `Accept` nói response client mong nhận; `Content-Type` mô tả content đang gửi |
-| “Client gửi `Accept-Encoding: gzip` thì server bắt buộc gzip” | `identity` vẫn có thể hợp lệ; server lựa chọn coding phù hợp |
-| “Không có `Accept-Encoding` nghĩa là chỉ nhận identity” | Theo quy tắc HTTP, vắng header có ý nghĩa khác với một header rỗng |
-| “`q=0.5` nghĩa là server trả kiểu này 50% số lần” | Đây là trọng số preference, không phải xác suất |
-| “Mọi mục `Accept` đều có trọng số hiệu lực bằng q ngay cạnh media type gần nhất trong chuỗi” | Cần xét **media range phù hợp cụ thể nhất**, tham số và ngữ pháp |
-| “`Accept-Language: vi` chứng minh người dùng ở Việt Nam” | Đó là thông tin ưu tiên tự khai báo, không xác thực quốc tịch/vị trí |
-| “`Accept-Charset` là header luôn cần cho UTF-8” | RFC 9110 khuyến nghị user agent không thường xuyên gửi do privacy |
-| “`TE: trailers` tương đương `Accept-Encoding: gzip`” | `TE` nói về transfer/trailer; `Accept-Encoding` nói về content coding |
-| “`Accept-Ranges` là client yêu cầu JSON/HTML” | Đó là server công bố hỗ trợ range requests |
-| “`Content-Language` tự động tạo cache key theo `Accept-Language`” | Phải xét `Vary` và các trường request ảnh hưởng lựa chọn |
-| “`406` và `415` cùng có nghĩa body response sai định dạng” | `406`: không chọn được response phù hợp; `415`: request content không được hỗ trợ |
+| “`Accept` is the data type I am sending to the server” | `Accept` states the response the client wants; `Content-Type` describes content being sent |
+| “Client sending `Accept-Encoding: gzip` forces server to gzip” | `identity` may still be valid; the server chooses a suitable coding |
+| “Omitting `Accept-Encoding` means accept only identity” | Under HTTP rules, an absent header means something different from an empty header |
+| “`q=0.5` means server returns this type 50% of the time” | It is a preference weight, not a probability |
+| “Every `Accept` item gets its effective weight from the nearest q in the string” | Must inspect the **most specific matching media range**, parameters, and grammar |
+| “`Accept-Language: vi` proves the user is in Vietnam” | It is a self-declared preference, not verified nationality/location |
+| “`Accept-Charset` is always needed for UTF-8” | RFC 9110 advises user agents against sending it routinely for privacy |
+| “`TE: trailers` equals `Accept-Encoding: gzip`” | `TE` concerns transfer/trailers; `Accept-Encoding` concerns content coding |
+| “`Accept-Ranges` means client requests JSON/HTML” | It is the server advertising support for range requests |
+| “`Content-Language` automatically builds cache keys on `Accept-Language`” | Must consider `Vary` and request fields influencing selection |
+| “`406` and `415` both mean the response body has a bad format” | `406`: no suitable response selectable; `415`: request content unsupported |
 
-## 13. Bài tập có lời giải
+## 13. Practice Exercises with Solutions
 
-### Bài A — `Accept` so với `Content-Type`
+### Exercise A — `Accept` vs. `Content-Type`
 
 ~~~http
 POST /imports HTTP/1.1
@@ -689,39 +689,39 @@ Content-Length: 3
 a,b
 ~~~
 
-**Hỏi:** Client gửi kiểu nào và muốn nhận kiểu nào?
+**Question:** Which type is the client sending, and which type does it want to receive?
 
-**Lời giải:** Client gửi **CSV** (3 byte ASCII `a,b`, không tính newline) và muốn server trả **JSON**. Hai field ở hai hướng ngữ nghĩa khác nhau; không có xung đột.
+**Solution:** The client is sending **CSV** (3 ASCII bytes `a,b`, excluding newline) and wants the server to return **JSON**. The two fields act in opposite semantic directions; there is no conflict.
 
-### Bài B — q và wildcard
+### Exercise B — q and Wildcards
 
 ~~~http
 Accept: application/json;q=0.9, text/*;q=0.5, text/html;q=0
 ~~~
 
-**Hỏi:** HTML có được chấp nhận nhờ `text/*;q=0.5` không?
+**Question:** Is HTML accepted via `text/*;q=0.5`?
 
-**Lời giải:** **Không** theo ví dụ này: `text/html;q=0` cụ thể hơn `text/*` và có quality bằng 0, nên HTML bị loại. `text/plain` có thể được chấp nhận ở mức 0.5; JSON ở mức 0.9. Không lấy trọng số cao của wildcard để ghi đè lựa chọn cụ thể bị cấm.
+**Solution:** **No** in this example: `text/html;q=0` is more specific than `text/*` and has quality 0, so HTML is excluded. `text/plain` may be accepted at 0.5; JSON at 0.9. Do not let a wildcard's higher weight override an explicitly excluded specific type.
 
-### Bài C — gzip có bắt buộc không?
+### Exercise C — Is Gzip Mandatory?
 
 ~~~http
 Accept-Encoding: gzip
 ~~~
 
-**Hỏi:** Response không có `Content-Encoding` có thể phù hợp không?
+**Question:** Can a response without `Content-Encoding` still match?
 
-**Lời giải:** Có. Theo quy tắc `identity`, content không mã hóa vẫn có thể chấp nhận nếu không bị loại trừ rõ ràng. Header trên chỉ nói client có thể chấp nhận gzip, không ép server phải nén.
+**Solution:** Yes. Under `identity` rules, unencoded content remains acceptable unless explicitly excluded. The header only says the client can accept gzip, not that the server must compress.
 
-### Bài D — Thiếu Accept-Encoding
+### Exercise D — Absent Accept-Encoding
 
-Client không gửi `Accept-Encoding` và server trả `Content-Encoding: br`.
+The client omits `Accept-Encoding` and the server returns `Content-Encoding: br`.
 
-**Hỏi:** Có thể kết luận server vi phạm HTTP chỉ vì thiếu header yêu cầu không?
+**Question:** Can we conclude the server violated HTTP simply because the request omitted the header?
 
-**Lời giải:** Không. Ngữ nghĩa HTTP khi `Accept-Encoding` vắng mặt không cấm mọi content coding. Dù vậy, khả năng giải mã thực tế của client và tính tương thích vẫn cần được cân nhắc. Client có thể gửi ràng buộc cụ thể nếu chỉ hỗ trợ một số codec.
+**Solution:** No. HTTP semantics when `Accept-Encoding` is absent do not forbid any content coding. Still, practical client decoding capabilities and compatibility must be considered. Clients can send explicit constraints if they only support specific codecs.
 
-### Bài E — Trả sai ngôn ngữ hay lỗi truyền tải?
+### Exercise E — Wrong Language Returned or Transport Error?
 
 Request:
 
@@ -736,13 +736,13 @@ Content-Language: en
 Content-Type: text/html; charset=utf-8
 ~~~
 
-**Hỏi:** Có thể kết luận lỗi network hoặc HTTP framing không?
+**Question:** Can we conclude a network or HTTP framing error?
 
-**Lời giải:** Không. Đây là lựa chọn **ngôn ngữ biểu diễn**; server có thể thiếu bản tiếng Việt hoặc dùng chính sách khác. Kiểm tra quy tắc negotiation và nguồn nội dung, không đồng nhất với lỗi truyền byte.
+**Solution:** No. This is a **representation language selection** outcome; the server may lack a Vietnamese copy or follow a different policy. Inspect negotiation rules and content inventory rather than equating it with a byte-transport failure.
 
-### Bài F — Cache và Vary
+### Exercise F — Caching and Vary
 
-Server chọn HTML tiếng Việt hoặc tiếng Anh tùy `Accept-Language`, nhưng chỉ trả:
+A server picks Vietnamese or English HTML depending on `Accept-Language`, yet returns only:
 
 ~~~http
 Content-Type: text/html
@@ -750,19 +750,19 @@ Content-Language: vi
 Cache-Control: public, max-age=300
 ~~~
 
-**Hỏi:** Thiếu thông tin quan trọng nào cho shared cache?
+**Question:** What critical information is missing for shared caches?
 
-**Lời giải:** Nên có `Vary: Accept-Language` nếu việc chọn response thực sự phụ thuộc request field đó; nếu không cache có thể tái sử dụng bản tiếng Việt cho request tiếng Anh.
+**Solution:** `Vary: Accept-Language` should be included if response selection actually depended on that request field; otherwise a cache could reuse the Vietnamese copy for an English request.
 
-### Bài G — `406` khác `415`
+### Exercise G — `406` vs. `415`
 
-**Tình huống 1:** Client GET gửi `Accept: application/xml`; server không có biểu diễn XML.
+**Scenario 1:** A GET client sends `Accept: application/xml`; the server has no XML representation.
 
-**Tình huống 2:** Client POST gửi `Content-Type: application/x-custom`; server không biết xử lý loại body này.
+**Scenario 2:** A POST client sends `Content-Type: application/x-custom`; the server does not know how to handle this body type.
 
-**Lời giải:** Tình huống 1 có thể dẫn tới **406 Not Acceptable** do negotiation cho **response**. Tình huống 2 có thể dẫn tới **415 Unsupported Media Type** do **request content**.
+**Solution:** Scenario 1 can produce **406 Not Acceptable** due to **response** negotiation. Scenario 2 can produce **415 Unsupported Media Type** due to **request content**.
 
-### Bài H — Ba field Accept* cùng xuất hiện
+### Exercise H — All Three Accept* Fields Together
 
 ~~~http
 GET /manual HTTP/1.1
@@ -773,7 +773,7 @@ Accept-Language: vi
 
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -783,22 +783,22 @@ Content-Language: vi
 Vary: Accept-Encoding, Accept-Language
 ~~~
 
-**Hỏi:** Response có phù hợp không? Có nhất thiết phải thêm `Accept` vào `Vary`?
+**Question:** Does the response match? Must `Accept` necessarily be added to `Vary`?
 
-**Lời giải:** Các trường cho thấy server đã chọn HTML, gzip và tiếng Việt, phù hợp với các ưu tiên được gửi. Cần thêm `Accept` vào `Vary` **nếu việc chọn media type thực tế phụ thuộc `Accept`** và response có thể được tái sử dụng từ cache; không máy móc liệt kê mọi field chỉ vì chúng xuất hiện trong request.
+**Solution:** The fields show the server chose HTML, gzip, and Vietnamese, matching the sent preferences. Add `Accept` to `Vary` **if media-type selection actually depended on `Accept`** and the response may be reused from cache; do not mechanically list every field merely because it appeared in the request.
 
-### Bài I — TE so với Accept-Encoding
+### Exercise I — TE vs. Accept-Encoding
 
 ~~~http
 TE: trailers
 Accept-Encoding: gzip
 ~~~
 
-**Hỏi:** Field nào nói client có thể giải nén gzip?
+**Question:** Which field states the client can decompress gzip?
 
-**Lời giải:** `Accept-Encoding`. `TE: trailers` liên quan trailer/transfer theo quy tắc giao thức, không phải content coding gzip. Khi dùng HTTP/2/3, cần tuân thủ hạn chế `TE` chỉ được mang `trailers` trong request.
+**Solution:** `Accept-Encoding`. `TE: trailers` concerns trailers/transfer per protocol rules, not gzip content coding. When using HTTP/2/3, obey the restriction that `TE` may only carry `trailers` in requests.
 
-### Bài J — Request nén, response không nén
+### Exercise J — Compressed Request, Uncompressed Response
 
 ~~~http
 POST /events HTTP/1.1
@@ -808,46 +808,46 @@ Content-Encoding: gzip
 Accept-Encoding: identity
 ~~~
 
-**Hỏi:** Có mâu thuẫn không?
+**Question:** Is there a contradiction?
 
-**Lời giải:** Không. Client gửi **request content đã gzip**, nhưng khai báo muốn nhận **response không mã hóa**. Server vẫn phải hỗ trợ đọc gzip request để xử lý; việc client không muốn response nén là một vấn đề độc lập. Đây chỉ là header minh họa, chưa có body/framing của POST.
+**Solution:** No. The client sends **gzipped request content**, while declaring it wants an **unencoded response**. The server must still support reading gzip requests to process it; the client not wanting a compressed response is an independent matter. These are only illustrative headers, omitting the POST body/framing.
 
-## 14. Ghi nhớ và tài liệu tham chiếu
+## 14. Takeaways and Reference Materials
 
-Hãy đọc bộ trường theo hai phía:
+Read the field set across both sides:
 
 ~~~text
 CLIENT REQUEST                            SERVER RESPONSE
 Accept                  ---------------> Content-Type
-Accept-Encoding         ---------------> Content-Encoding (nếu áp dụng)
-Accept-Language         ---------------> Content-Language (nếu được công bố)
-                                      +-> Vary (khi lựa chọn phụ thuộc request fields)
-                                      +-> Cache-Control / ETag (khi phù hợp)
+Accept-Encoding         ---------------> Content-Encoding (if applied)
+Accept-Language         ---------------> Content-Language (if announced)
+                                      +-> Vary (when selection depends on request fields)
+                                      +-> Cache-Control / ETag (when applicable)
 ~~~
 
-Các mũi tên biểu diễn **mối liên hệ negotiation**, không phải cam kết một field response bắt buộc phải có cho mỗi field request. Server có thể có nhiều biến thể, một biến thể hoặc không có biến thể phù hợp; các điều kiện HTTP và chính sách ứng dụng quyết định cách phản hồi.
+The arrows depict **negotiation relationships**, not a guarantee that every request field forces a corresponding response field. A server may have multiple variants, one variant, or no matching variant; HTTP rules and application policies decide how to respond.
 
-Quy trình ngắn khi debug:
+Short debugging workflow:
 
-1. Đọc **method, URL, status** và xác định chiều dữ liệu.
-2. Đọc `Accept`, `Accept-Encoding`, `Accept-Language` cùng `q`, wildcard, giá trị mặc định.
-3. Đọc `Content-Type`, `Content-Encoding`, `Content-Language` của response thực nhận.
-4. Kiểm tra body bytes, thứ tự giải nén và parser media type.
-5. Nếu có cache/proxy, kiểm tra `Vary` và validator; nếu lỗi lựa chọn, phân biệt `406` với `415`.
+1. Read **method, URL, and status** and determine data direction.
+2. Read `Accept`, `Accept-Encoding`, and `Accept-Language` along with `q`, wildcards, and defaults.
+3. Read `Content-Type`, `Content-Encoding`, and `Content-Language` of the actual received response.
+4. Inspect body bytes, decompression order, and media type parser.
+5. If caching/proxies are involved, inspect `Vary` and validators; on selection errors, distinguish `406` from `415`.
 
-**Ý chính:** `Accept*` mô tả **khả năng hoặc sở thích của bên nhận**, còn `Content-*` mô tả **biểu diễn thực tế của bên gửi**. Chúng phải được hiểu cùng request/response, body, status, cache và phiên bản giao thức — không phải một bộ nhãn độc lập.
+**Core takeaway:** `Accept*` describes **recipient capabilities or preferences**, whereas `Content-*` describes the **sender's actual representation**. They must be read alongside request/response, body, status, cache, and protocol version — not as an isolated set of labels.
 
-### Tham chiếu quy phạm
+### Normative References
 
-- [RFC 9110 — HTTP Semantics, mục 12: Content Negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12): proactive/reactive negotiation và vai trò của các field.
-- [RFC 9110 — Accept, mục 12.5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1): media ranges, wildcard, q-values và độ cụ thể.
-- [RFC 9110 — Accept-Charset, mục 12.5.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.2): khả năng charset và khuyến nghị về quyền riêng tư.
-- [RFC 9110 — Accept-Encoding, mục 12.5.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.3): content codings, `identity` và trường hợp thiếu/rỗng.
-- [RFC 9110 — Accept-Language, mục 12.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.4): language ranges và `q`.
-- [RFC 9110 — Vary, mục 12.5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.5), [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): lựa chọn biến thể, cache reuse và validators.
-- [RFC 9110 — Content-Type, Content-Encoding, Content-Language](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3): representation metadata (xem tiếp mục 8.4 và 8.5).
-- [RFC 9110 — 406 Not Acceptable, mục 15.5.7](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.7) và [415 Unsupported Media Type, mục 15.5.16](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.16): phân biệt thương lượng response với request content không được hỗ trợ.
-- [RFC 9110 — Accept-Ranges, mục 14.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.3) và [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html): khả năng range/PATCH của server.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html), [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): `TE` và khác biệt về kết nối/framing.
-- [RFC 4647 — Matching of Language Tags](https://www.rfc-editor.org/rfc/rfc4647.html), [RFC 5646 — Language Tags](https://www.rfc-editor.org/rfc/rfc5646.html): language ranges và BCP 47.
-- [RFC 8259 — JSON](https://www.rfc-editor.org/rfc/rfc8259.html): UTF-8 cho JSON trao đổi giữa các hệ thống.
+- [RFC 9110 — HTTP Semantics, Section 12: Content Negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12): proactive/reactive negotiation and field roles.
+- [RFC 9110 — Accept, Section 12.5.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1): media ranges, wildcards, q-values, and specificity.
+- [RFC 9110 — Accept-Charset, Section 12.5.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.2): charset capabilities and privacy recommendation.
+- [RFC 9110 — Accept-Encoding, Section 12.5.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.3): content codings, `identity`, and absent/empty cases.
+- [RFC 9110 — Accept-Language, Section 12.5.4](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.4): language ranges and `q`.
+- [RFC 9110 — Vary, Section 12.5.5](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.5), [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): variant selection, cache reuse, and validators.
+- [RFC 9110 — Content-Type, Content-Encoding, Content-Language](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3): representation metadata (see also Sections 8.4 and 8.5).
+- [RFC 9110 — 406 Not Acceptable, Section 15.5.7](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.7) and [415 Unsupported Media Type, Section 15.5.16](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.16): distinguishing response negotiation from unsupported request content.
+- [RFC 9110 — Accept-Ranges, Section 14.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.3) and [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789.html): server range/PATCH capabilities.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html), [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): `TE` and connection/framing differences.
+- [RFC 4647 — Matching of Language Tags](https://www.rfc-editor.org/rfc/rfc4647.html), [RFC 5646 — Language Tags](https://www.rfc-editor.org/rfc/rfc5646.html): language ranges and BCP 47.
+- [RFC 8259 — JSON](https://www.rfc-editor.org/rfc/rfc8259.html): UTF-8 for interchanged JSON.

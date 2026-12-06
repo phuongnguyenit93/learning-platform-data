@@ -1,46 +1,46 @@
-# Biểu diễn null trong cấu trúc có nhiều thuộc tính
+# Representing Null in Multi-Attribute Structures
 
-Trong mô hình đối tượng Java, một **kiểu giá trị** (*value object*) thường gom nhiều thuộc tính có ý nghĩa chung. Ví dụ, địa chỉ giao hàng có `street` (đường), `city` (thành phố) và `postalCode` (mã bưu chính). Java cho phép tham chiếu đến cả đối tượng địa chỉ bằng `null`, đồng thời cũng cho phép một đối tượng địa chỉ tồn tại nhưng một hoặc nhiều trường bên trong có giá trị `null`.
+In a Java object model, a **value type** (*value object*) typically groups multiple attributes with a shared meaning. For example, a shipping address has `street`, `city`, and `postalCode`. Java allows the reference to the entire address object to be `null`, while also allowing an address object to exist with one or more internal fields set to `null`.
 
-Khi lưu kiểu giá trị đó bằng **JPA (Jakarta Persistence)**, sự khác biệt trở nên quan trọng: một đối tượng được khai báo `@Embeddable` thường được ánh xạ thành **nhiều cột trên cùng bảng của entity sở hữu**. Cơ sở dữ liệu quan hệ có `NULL` cho từng cột, nhưng không mặc nhiên có một cột riêng cho biết “đối tượng địa chỉ này có tồn tại hay không”.
+When persisting that value type with **JPA (Jakarta Persistence)**, this difference becomes important: a class annotated `@Embeddable` is typically mapped into **multiple columns on the owning entity's table**. A relational database has `NULL` per individual column, but does not by default have a separate flag column indicating "whether this address object exists."
 
-Bài học này giải thích **cách biểu diễn `null` trong cấu trúc có nhiều thuộc tính**, đặc biệt đối với `@Embeddable` và `@Embedded`, khi nào có thể mất sự phân biệt giữa đối tượng `null` và đối tượng có mọi thuộc tính `null`, và cách thiết kế ánh xạ cùng ràng buộc để phản ánh đúng nghiệp vụ.
+This lesson explains **how `null` is represented in multi-attribute structures**, particularly for `@Embeddable` and `@Embedded`, when the distinction between a `null` object and an object with all `null` attributes can be lost, and how to design mappings and constraints to accurately reflect domain rules.
 
-## 1. Phân biệt ba mức độ null
+## 1. Distinguishing Three Levels of Null
 
-Trước tiên cần phân biệt ba câu hỏi độc lập:
+First, separate three independent questions:
 
-1. **Tham chiếu đến cả value object có `null` không?** Ví dụ `order.getShippingAddress() == null`.
-2. **Value object có tồn tại nhưng thuộc tính bên trong có `null` không?** Ví dụ `address != null` và `address.getCity() == null`.
-3. **Cột trong cơ sở dữ liệu có chứa SQL `NULL` không?** Ví dụ `ship_city IS NULL`.
+1. **Is the reference to the entire value object `null`?** For example, `order.getShippingAddress() == null`.
+2. **Does the value object exist while an inner attribute is `null`?** For example, `address != null` and `address.getCity() == null`.
+3. **Does a database column contain SQL `NULL`?** For example, `ship_city IS NULL`.
 
-Ba câu hỏi tương ứng với những tầng khác nhau:
+These three questions correspond to different layers:
 
 ```text
-Tầng Java
----------
+Java Layer
+----------
 shippingAddress = null
-      hoặc
+      or
 shippingAddress = Address(
     street = null,
     city = null,
     postalCode = null
 )
-      hoặc
+      or
 shippingAddress = Address(
     street = "12 Nguyễn Trãi",
     city = "Hà Nội",
     postalCode = null
 )
 
-Tầng database (các cột của cùng một hàng)
-------------------------------------------
+Database Layer (columns in the same row)
+----------------------------------------
 ship_street       ship_city      ship_postal_code
 NULL              NULL           NULL
 "12 Nguyễn Trãi"  "Hà Nội"       NULL
 ```
 
-Trong Java, hai biểu thức sau **không tương đương**:
+In Java, these two expressions are **not equivalent**:
 
 ```java
 Address absent = null;
@@ -50,22 +50,22 @@ System.out.println(absent == null); // true
 System.out.println(empty == null);  // false
 ```
 
-Ở trường hợp thứ hai, một instance `Address` thực sự tồn tại. Các phương thức trên instance có thể được gọi, object có định danh tham chiếu riêng và domain code có thể phân biệt nó với `null`.
+In the second case, an `Address` instance actually exists. Methods on the instance can be invoked, the object has its own reference identity, and domain code can distinguish it from `null`.
 
-Tuy nhiên, nếu cả hai giá trị trên cùng được ánh xạ vào **ba cột** và không có cột đánh dấu sự tồn tại của cả cấu trúc, chúng có thể tạo ra **cùng một trạng thái dữ liệu quan hệ**: ba cột đều là SQL `NULL`.
+However, if both values above are mapped into **three columns** without a presence-indicator column, they can produce **the exact same relational state**: all three columns are SQL `NULL`.
 
-Đây là nguyên nhân quan trọng nhất khiến việc biểu diễn `null` cho kiểu giá trị nhiều thuộc tính cần được thiết kế cẩn thận.
+This is the primary reason why representing `null` for multi-attribute value types requires deliberate design.
 
-## 2. @Embeddable biểu diễn nhiều thuộc tính bằng nhiều cột như thế nào?
+## 2. How Does @Embeddable Represent Multiple Attributes with Multiple Columns?
 
-JPA hỗ trợ nhúng một kiểu giá trị vào entity bằng hai annotation:
+JPA supports embedding a value type into an entity using two annotations:
 
-- `@Embeddable`: khai báo lớp có thể được nhúng và có các thuộc tính được ánh xạ.
-- `@Embedded`: khai báo thuộc tính bên trong entity sử dụng một kiểu nhúng.
+- `@Embeddable`: declares a class that can be embedded and has mapped attributes.
+- `@Embedded`: declares an attribute inside an entity using an embeddable type.
 
-Đối với cách ánh xạ thông thường, các trường của embedded object không tạo thành một bảng độc lập. Thay vào đó, **các cột tương ứng nằm trên bảng của entity sở hữu**.
+For standard mapping, fields of an embedded object do not form an independent table. Instead, **the corresponding columns reside on the owning entity's table**.
 
-### 2.1. Khai báo value object Address
+### 2.1. Declaring the Value Object Address
 
 ```java
 package com.example.domain;
@@ -79,7 +79,7 @@ public class Address {
     private String postalCode;
 
     protected Address() {
-        // Constructor không tham số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Address(String street, String city, String postalCode) {
@@ -102,9 +102,9 @@ public class Address {
 }
 ```
 
-`Address` là một **kiểu giá trị**, không có `@Entity` và `@Id` riêng. Các thuộc tính `street`, `city`, `postalCode` được ánh xạ như một phần trạng thái của entity chứa nó.
+`Address` is a **value type**, with no `@Entity` or `@Id` of its own. Its attributes `street`, `city`, and `postalCode` are mapped as part of the containing entity's state.
 
-Ví dụ một đơn hàng có thể được giao tận nơi hoặc khách tự đến nhận. Đối với hình thức tự đến nhận, địa chỉ giao hàng có thể không tồn tại:
+For example, an order may be delivered to an address or picked up in person. For pickup orders, a shipping address may not exist:
 
 ```java
 package com.example.domain;
@@ -172,9 +172,9 @@ public class PurchaseOrder {
 }
 ```
 
-`@AttributeOverrides` đổi tên các cột từ thuộc tính của `Address` sang `ship_street`, `ship_city` và `ship_postal_code`. Các `@Column` ở đây không khai báo `nullable = false`, vì ví dụ cho phép không có địa chỉ giao hàng. Điều này chỉ thiết lập một phần metadata mapping; schema database thực tế cần được quản lý đồng bộ bằng migration hoặc cơ chế tạo schema phù hợp.
+`@AttributeOverrides` maps the columns from `Address`'s attributes to `ship_street`, `ship_city`, and `ship_postal_code`. The `@Column` declarations here do not specify `nullable = false`, because the example allows the shipping address to be absent. This only configures part of the mapping metadata; the actual database schema must be kept in sync through migrations or an appropriate schema-creation mechanism.
 
-Một schema PostgreSQL minh họa:
+An illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -186,30 +186,30 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Khi dùng mapping này, không có một cột tên `shipping_address` nhận toàn bộ object. Giá trị của object được **trải ra** thành ba cột.
+With this mapping, there is no single `shipping_address` column holding the entire object. The object's values are **flattened** across three columns.
 
-### 2.2. Các trường hợp dữ liệu thực tế
+### 2.2. Real-World Data Cases
 
-| Giá trị Java | ship_street | ship_city | ship_postal_code | Ý nghĩa nghiệp vụ có thể có |
+| Java Value | ship_street | ship_city | ship_postal_code | Possible Domain Meaning |
 | --- | --- | --- | --- | --- |
-| `shippingAddress = null` | `NULL` | `NULL` | `NULL` | Không có địa chỉ giao hàng, ví dụ nhận tại cửa hàng. |
-| `new Address(null, null, null)` | `NULL` | `NULL` | `NULL` | Có object nhưng không có thông tin trong bất kỳ trường nào. |
-| `new Address("12 Nguyễn Trãi", "Hà Nội", null)` | `"12 Nguyễn Trãi"` | `"Hà Nội"` | `NULL` | Địa chỉ có một thuộc tính chưa cung cấp. |
-| `new Address("12 Nguyễn Trãi", "Hà Nội", "100000")` | `"12 Nguyễn Trãi"` | `"Hà Nội"` | `"100000"` | Địa chỉ có đủ ba thuộc tính của mô hình ví dụ. |
+| `shippingAddress = null` | `NULL` | `NULL` | `NULL` | No shipping address, e.g., store pickup. |
+| `new Address(null, null, null)` | `NULL` | `NULL` | `NULL` | Object exists, yet no field contains information. |
+| `new Address("12 Nguyễn Trãi", "Hà Nội", null)` | `"12 Nguyễn Trãi"` | `"Hà Nội"` | `NULL` | Address with one attribute unprovided. |
+| `new Address("12 Nguyễn Trãi", "Hà Nội", "100000")` | `"12 Nguyễn Trãi"` | `"Hà Nội"` | `"100000"` | Address containing all three attributes of the sample model. |
 
-Hai hàng đầu **không phân biệt được chỉ bằng ba cột này**. Khi ứng dụng đọc lại dữ liệu, nó không có đủ thông tin trong các cột để biết trước đây object là `null` hay là một `Address` có toàn bộ trường `null`.
+The first two rows **cannot be distinguished using these three columns alone**. When the application reads the data back, those columns do not carry enough information to tell whether the object was originally `null` or an `Address` with all fields `null`.
 
-## 3. Null của cả embedded object và null của từng thành phần
+## 3. Null of the Whole Embedded Object vs. Null of Individual Components
 
-Với một giá trị đa thuộc tính, cần xác định rõ ngữ nghĩa ở mức tổng thể.
+For a multi-attribute value, clarify the semantics at the aggregate level.
 
-### 3.1. Trường hợp toàn bộ object là null
+### 3.1. When the Whole Object Is Null
 
 ```java
 PurchaseOrder pickup = new PurchaseOrder("PICKUP", null);
 ```
 
-Từ góc nhìn JPA, không có giá trị địa chỉ để lưu. Khi được ghi xuống database, các cột tương ứng với địa chỉ sẽ mang `NULL`, giả sử schema cho phép:
+From JPA's perspective, there is no address value to store. When written to the database, the address columns will hold `NULL`, assuming the schema permits it:
 
 ```sql
 INSERT INTO purchase_orders (
@@ -225,9 +225,9 @@ INSERT INTO purchase_orders (
 );
 ```
 
-SQL này minh họa ý nghĩa lưu trữ, không phải lời bảo đảm provider sẽ phát đúng câu lệnh theo cú pháp hoặc thứ tự cột như trên. SQL thực tế thường dùng các tham số và có thể cần thao tác lấy khóa tự sinh.
+This SQL illustrates storage semantics, not a guarantee that a provider will emit this exact statement syntax or column order. Actual SQL typically uses bound parameters and may involve fetching generated keys.
 
-### 3.2. Trường hợp object khác null nhưng tất cả thành phần đều null
+### 3.2. When the Object Is Non-Null Yet All Components Are Null
 
 ```java
 PurchaseOrder draft = new PurchaseOrder(
@@ -236,7 +236,7 @@ PurchaseOrder draft = new PurchaseOrder(
 );
 ```
 
-Nếu không có trường đánh dấu riêng, các cột địa chỉ vẫn có thể được lưu thành:
+Without a separate indicator field, the address columns can still be persisted as:
 
 ```text
 ship_street = NULL
@@ -244,19 +244,19 @@ ship_city = NULL
 ship_postal_code = NULL
 ```
 
-Do đó, hai trạng thái Java khác nhau có thể **hội tụ về một trạng thái quan hệ**. Đây là vấn đề không thể giải quyết chỉ bằng việc đặt tên annotation khác nhau, vì thông tin về sự hiện diện của object không được mã hóa trong dữ liệu đã lưu.
+Thus, two distinct Java states **converge onto one relational state**. This cannot be solved merely by renaming annotations, because object-presence information is not encoded in the stored data.
 
-### 3.3. Khi đọc lại: có nhận được null hay Address rỗng?
+### 3.3. On Reload: Do You Get Null or an Empty Address?
 
-Cách provider JPA dựng lại embedded object từ một nhóm cột đều `NULL` có thể phụ thuộc vào nhà cung cấp ORM, phiên bản và cách ánh xạ. Một số provider, trong đó có những cấu hình Hibernate, xem một nhóm cột nhúng đều `NULL` là dấu hiệu cho giá trị nhúng `null`; các cơ chế hoặc cấu hình khác có thể khởi tạo object rỗng trong một số tình huống.
+How a JPA provider reconstructs an embedded object from a group of all-`NULL` columns can depend on the ORM vendor, version, and mapping. Some providers—including certain Hibernate configurations—treat an all-`NULL` group of embedded columns as signaling a `null` embedded value; other mechanisms or configurations may instantiate an empty object in some situations.
 
-Vì vậy, **không nên viết nghiệp vụ bắt buộc phải giữ nguyên phân biệt** giữa:
+Therefore, **do not write domain logic that depends on preserving the distinction** between:
 
 ```java
 order.getShippingAddress() == null
 ```
 
-và:
+and:
 
 ```java
 order.getShippingAddress() != null
@@ -265,13 +265,13 @@ order.getShippingAddress() != null
     && order.getShippingAddress().getPostalCode() == null
 ```
 
-sau một chu trình lưu rồi tải, khi schema chỉ có các cột chứa giá trị thành phần. Nếu ứng dụng cần phân biệt hai trạng thái, phải **mã hóa sự khác biệt một cách rõ ràng** trong mô hình dữ liệu.
+across a save-and-reload cycle when the schema holds only component columns. If the application needs to distinguish both states, it must **encode the difference explicitly** in the data model.
 
-Quy tắc này không chỉ áp dụng cho `Address`. Nó cũng xuất hiện với `Money` gồm số tiền và đơn vị tiền, `GeoCoordinate` gồm vĩ độ và kinh độ, `DateRange` gồm ngày bắt đầu và ngày kết thúc, hoặc những giá trị tổng hợp nhiều trường khác.
+This rule applies not just to `Address`. It also arises with `Money` (amount and currency), `GeoCoordinate` (latitude and longitude), `DateRange` (start and end dates), and other multi-field composite values.
 
-## 4. Một số giá trị null, một số giá trị khác null
+## 4. Some Values Null, Some Values Non-Null
 
-Một tình huống khác với “toàn bộ cột đều `NULL`” là **chỉ một số thành phần bị thiếu**:
+Another situation, distinct from "all columns `NULL`," is when **only some components are missing**:
 
 ```java
 Address partial = new Address(
@@ -281,7 +281,7 @@ Address partial = new Address(
 );
 ```
 
-Cách biểu diễn ở database:
+Database representation:
 
 ```text
 ship_street      = "12 Nguyễn Trãi"
@@ -289,17 +289,17 @@ ship_city        = "Hà Nội"
 ship_postal_code = NULL
 ```
 
-Khi còn ít nhất một trường có giá trị, có thể phân biệt trạng thái này với nhóm cột đều `NULL`. Nhưng dữ liệu **có hợp lệ hay không** phụ thuộc yêu cầu nghiệp vụ:
+Whenever at least one field has a value, this state can be distinguished from the all-`NULL` column group. Whether the data **is valid**, however, depends on business requirements:
 
-- Nếu mã bưu chính là tùy chọn tại thị trường đang phục vụ, địa chỉ trên có thể hợp lệ.
-- Nếu cả ba trường đều bắt buộc khi giao tận nơi, đây là địa chỉ chưa đầy đủ.
-- Nếu địa chỉ không được phép tồn tại một nửa, việc ghi một tập cột chỉ có một phần giá trị phải được chặn.
+- If postal code is optional in the market being served, the address above may be valid.
+- If all three fields are mandatory for home delivery, this address is incomplete.
+- If an address must never exist half-populated, writing a partial set of columns must be blocked.
 
-JPA cho phép biểu diễn dữ liệu; nó **không tự quyết định** nghiệp vụ có chấp nhận “địa chỉ một phần” hay không. Quy tắc này thuộc domain model, validation và các ràng buộc dữ liệu.
+JPA allows representing the data; it **does not decide on its own** whether the domain accepts a "partial address." That rule belongs to the domain model, validation, and data constraints.
 
-### 4.1. Không nhầm null với chuỗi rỗng
+### 4.1. Do Not Confuse Null with Empty Strings
 
-`null`, `""` và `"   "` là những giá trị khác nhau ở phía Java:
+`null`, `""`, and `"   "` are different values in Java:
 
 ```java
 String missing = null;
@@ -307,9 +307,9 @@ String empty = "";
 String spaces = "   ";
 ```
 
-Nhiều cơ sở dữ liệu cũng phân biệt SQL `NULL` với chuỗi rỗng, nhưng quy tắc cụ thể có thể khác giữa các hệ quản trị. Ví dụ, Oracle Database có hành vi đặc thù khi xử lý chuỗi ký tự độ dài bằng không. Do đó, nếu nghiệp vụ muốn xem chuỗi rỗng hoặc toàn khoảng trắng là “chưa nhập”, hãy chuẩn hóa hoặc validate tại ranh giới nhập dữ liệu một cách có chủ đích.
+Many databases also distinguish SQL `NULL` from empty strings, though exact rules can vary across DBMSs. For example, Oracle Database has specific behavior when handling zero-length character strings. Therefore, if the business treats empty or whitespace-only strings as "not entered," intentionally normalize or validate at the input boundary.
 
-Ví dụ chính sách ứng dụng:
+Example application policy:
 
 ```java
 public static String blankToNull(String value) {
@@ -320,20 +320,20 @@ public static String blankToNull(String value) {
 }
 ```
 
-Đây là một chính sách minh họa, không phải yêu cầu bắt buộc của JPA. Việc cắt khoảng trắng, chấp nhận `null` hay giữ nguyên chuỗi nhập phải phù hợp từng loại dữ liệu.
+This is an illustrative policy, not a mandatory JPA requirement. Trimming whitespace, accepting `null`, or keeping input strings verbatim must fit each data type.
 
-## 5. Ánh xạ nullable ở mức cột khác với optional ở mức value object
+## 5. Column-Level Nullable Mapping vs. Value-Object-Level Optionality
 
-Với `@Embedded`, nullability có thể được nhìn ở hai tầng:
+With `@Embedded`, nullability can be viewed at two layers:
 
-1. **Mức cột:** mỗi `ship_street`, `ship_city`, `ship_postal_code` có cho phép SQL `NULL` hay không.
-2. **Mức aggregate:** một địa chỉ giao hàng có thể vắng mặt hoàn toàn hay không, và nếu có thì cần đủ những trường nào.
+1. **Column level:** whether each of `ship_street`, `ship_city`, and `ship_postal_code` permits SQL `NULL`.
+2. **Aggregate level:** whether a shipping address can be absent altogether, and if present, which fields are required.
 
-`@Embedded` không cung cấp một tham số `optional` có tác dụng như `@ManyToOne(optional = ...)` để tự định nghĩa đầy đủ quy tắc cho cả cụm nhiều cột. Nếu muốn một địa chỉ bắt buộc, chỉ dựa vào annotation `@Embedded` là chưa đủ để diễn đạt ràng buộc đó trong mọi tầng.
+`@Embedded` does not provide an `optional` parameter working like `@ManyToOne(optional = ...)` to automatically define rules for the entire multi-column group. If an address must be required, relying solely on the `@Embedded` annotation is insufficient across all layers.
 
-### 5.1. @Column(nullable = false) áp dụng cho cột
+### 5.1. @Column(nullable = false) Applies to Columns
 
-Ví dụ:
+For example:
 
 ```java
 @Embedded
@@ -354,13 +354,13 @@ Ví dụ:
 private Address shippingAddress;
 ```
 
-Cấu hình này mô tả ba cột **không nhận SQL `NULL`**. Nếu schema thực sự có ràng buộc `NOT NULL` tương ứng thì một đơn hàng không có địa chỉ sẽ không được phép ghi thành công. Cách này phù hợp khi **mọi đơn hàng luôn phải có địa chỉ**, nhưng không phù hợp với ví dụ đơn hàng `PICKUP` không cần địa chỉ.
+This configuration specifies that the three columns **do not accept SQL `NULL`**. If the actual schema has matching `NOT NULL` constraints, an order without an address cannot be written successfully. This works when **every order must always have an address**, but does not fit the `PICKUP` order example where no address is needed.
 
-Bản thân `nullable = false` chủ yếu là metadata ánh xạ/schema. Việc tạo và cập nhật bảng tự động tùy cách triển khai. **Ràng buộc của database thực tế** mới là lớp bảo vệ cuối cùng trước dữ liệu không hợp lệ do những nguồn ghi khác tạo ra.
+`nullable = false` itself is primarily mapping/schema metadata. Automatic table creation or updates depend on deployment setup. **Actual database constraints** are the final safeguard against invalid data from other write paths.
 
-### 5.2. Validation ở mức object và các thành phần
+### 5.2. Object-Level and Component-Level Validation
 
-Nếu địa chỉ là **tùy chọn**, nhưng *một khi đã cung cấp thì các trường phải đầy đủ*, có thể sử dụng Bean Validation:
+If an address is **optional**, yet *once supplied its fields must be complete*, Bean Validation can be used:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -388,7 +388,7 @@ public class Address {
 }
 ```
 
-Trong entity:
+In the entity:
 
 ```java
 import jakarta.persistence.Embedded;
@@ -399,20 +399,20 @@ import jakarta.validation.Valid;
 private Address shippingAddress;
 ```
 
-Với Jakarta Bean Validation, `@Valid` yêu cầu kiểm tra sâu các trường của `Address` khi validation được thực hiện. Theo cơ chế cascade validation thông thường, **giá trị `shippingAddress == null` sẽ được bỏ qua**, còn instance `Address` có các trường `null` hoặc toàn khoảng trắng sẽ vi phạm `@NotBlank`.
+With Jakarta Bean Validation, `@Valid` requests deep validation of `Address`'s fields when validation runs. Under standard cascaded validation, **`shippingAddress == null` is skipped**, whereas an `Address` instance with `null` or whitespace-only fields violates `@NotBlank`.
 
-Một điểm cần phân biệt:
+Key distinctions:
 
-- `@NotBlank` kiểm tra **giá trị String** trong quá trình validation.
-- `@Valid` cho phép validation đi vào object lồng nhau; nó không tự yêu cầu object phải khác `null`.
-- `@NotNull` đặt trên `shippingAddress` nếu **toàn bộ địa chỉ bắt buộc phải tồn tại**.
-- `@Column(nullable = false)` thể hiện yêu cầu về **SQL NULL của cột**; nó không tương đương `@NotBlank` đối với chuỗi rỗng và khoảng trắng.
+- `@NotBlank` validates **String values** during validation.
+- `@Valid` cascades validation into nested objects; it does not itself require the object to be non-`null`.
+- Place `@NotNull` on `shippingAddress` if **the entire address must exist**.
+- `@Column(nullable = false)` expresses a requirement on **column SQL NULL**; it is not equivalent to `@NotBlank` regarding empty strings and whitespace.
 
-Ứng dụng cần cấu hình Bean Validation phù hợp. Khi có tích hợp với JPA, các constraint có thể được kiểm tra ở lifecycle event; đối với request API, cũng thường cần validation trước khi đưa dữ liệu vào entity. Ràng buộc ở tầng database vẫn hữu ích để bảo vệ dữ liệu từ mọi đường ghi.
+The application must configure Bean Validation appropriately. When integrated with JPA, constraints can be checked at lifecycle events; for API requests, validation is also commonly run before passing data into entities. Database constraints remain valuable to guard data across all write paths.
 
-### 5.3. Ràng buộc “hoặc tất cả null, hoặc tất cả đầy đủ”
+### 5.3. The "Either All Null or All Complete" Constraint
 
-Nếu database phải chấp nhận không có địa chỉ, nhưng không chấp nhận một địa chỉ thiếu từng phần, có thể đặt ràng buộc `CHECK`. Ví dụ PostgreSQL:
+If the database must allow omitting an address while rejecting a partially populated address, add a `CHECK` constraint. PostgreSQL example:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -432,30 +432,30 @@ CHECK (
 );
 ```
 
-Bảng trạng thái hợp lệ theo ràng buộc này:
+Valid state table under this constraint:
 
-| ship_street | ship_city | ship_postal_code | Được chấp nhận? |
+| ship_street | ship_city | ship_postal_code | Accepted? |
 | --- | --- | --- | --- |
-| `NULL` | `NULL` | `NULL` | Có: không có địa chỉ. |
-| Có giá trị | Có giá trị | Có giá trị | Có: địa chỉ đầy đủ theo định nghĩa ba trường. |
-| Có giá trị | `NULL` | Có giá trị | Không: địa chỉ một phần. |
-| `NULL` | Có giá trị | `NULL` | Không: địa chỉ một phần. |
+| `NULL` | `NULL` | `NULL` | Yes: no address. |
+| Non-null | Non-null | Non-null | Yes: complete address under three-field definition. |
+| Non-null | `NULL` | Non-null | No: partial address. |
+| `NULL` | Non-null | `NULL` | No: partial address. |
 
-Ràng buộc trên chỉ kiểm tra `NULL`, không ngăn chuỗi `""` hoặc khoảng trắng. Nếu cần chặn cả dữ liệu rỗng, kết hợp validation ứng dụng và ràng buộc database thích hợp.
+The constraint above checks only `NULL`, not empty `""` or whitespace strings. If blank values must also be rejected, combine application validation with appropriate database constraints.
 
-Nếu `postalCode` là tùy chọn, quy tắc có thể đổi thành: **cả địa chỉ không có** hoặc **street và city đều có**, còn postal code được phép `NULL`. Ràng buộc phải phản ánh chính xác mô hình nghiệp vụ.
+If `postalCode` is optional, the rule can change to: **either the entire address is absent** or **both street and city are present**, while postal code may be `NULL`. Constraints must accurately reflect the domain model.
 
-## 6. Thiết kế trạng thái vắng mặt rõ ràng trong domain model
+## 6. Designing Explicit Absent States in the Domain Model
 
-Khi một value object là tùy chọn, ứng dụng nên xác định **một quy ước nhất quán**. Ví dụ:
+When a value object is optional, the application should establish **one consistent convention**. For example:
 
-- `null` có nghĩa **không có địa chỉ** (khách chọn nhận tại cửa hàng).
-- `Address` khác `null` có nghĩa **có địa chỉ hợp lệ**.
-- `Address(null, null, null)` và địa chỉ một phần **không được phép** đi vào trạng thái đã xác nhận của đơn hàng.
+- `null` means **no address** (customer chose store pickup).
+- Non-`null` `Address` means **a valid address exists**.
+- `Address(null, null, null)` and partial addresses are **disallowed** from entering a confirmed order's state.
 
-Quy ước này giải quyết vấn đề từ phía domain: không cần bảo toàn sự khác biệt giữa “đối tượng rỗng” và “không có đối tượng”, bởi ứng dụng chủ động loại bỏ trạng thái rỗng không mang ý nghĩa.
+This convention resolves the ambiguity at the domain side: there is no need to preserve a difference between "empty object" and "no object," because the application actively forbids meaningless empty states.
 
-Có thể dùng factory method để xác thực khi tạo giá trị:
+A factory method can enforce validation when constructing the value:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -497,9 +497,9 @@ public class Address {
 }
 ```
 
-Đây là **một phiên bản thiết kế khác** của lớp `Address` trong ví dụ đầu tiên. Các ví dụ Java độc lập minh họa những chính sách khác nhau, không phải tất cả được ghép vào một file đồng thời.
+This is **a different design variant** of the `Address` class in the first example. Standalone Java examples illustrate different policies, not code meant to be combined into one file simultaneously.
 
-Khi dùng value object như trên:
+Using the value object as above:
 
 ```java
 PurchaseOrder pickup = new PurchaseOrder("PICKUP", null);
@@ -510,9 +510,9 @@ PurchaseOrder delivery = new PurchaseOrder(
 );
 ```
 
-Các thao tác nghiệp vụ phải thực sự đi qua API tạo object hợp lệ. JPA vẫn có thể khởi tạo entity/embeddable bằng cơ chế riêng khi tải dữ liệu, và những nguồn ghi ngoài JPA có thể đi vòng qua factory. Vì vậy, cần kết hợp domain invariant với validation và database constraint.
+Domain operations must consistently go through the valid creation API. JPA can still instantiate entities/embeddables via its own mechanism on load, and non-JPA write paths can bypass factories. Therefore, combine domain invariants with validation and database constraints.
 
-**Không nên dùng `Optional<Address>` trực tiếp làm một trường `@Embedded` với giả định mọi provider JPA sẽ tự ánh xạ portable.** Có thể dùng `Optional<Address>` ở phương thức đọc hoặc tầng service:
+**Do not use `Optional<Address>` directly as an `@Embedded` field assuming every JPA provider will map it portably.** You can return `Optional<Address>` from a reader method or service layer:
 
 ```java
 public java.util.Optional<Address> shippingAddress() {
@@ -520,21 +520,21 @@ public java.util.Optional<Address> shippingAddress() {
 }
 ```
 
-Còn trường persistent bên dưới vẫn là `Address` có thể `null`, theo cách ánh xạ được JPA hỗ trợ.
+while keeping the underlying persistent field as a nullable `Address`, as supported by JPA mapping.
 
-## 7. Nếu phải phân biệt “không tồn tại” và “tồn tại nhưng rỗng” thì sao?
+## 7. What If You Must Distinguish "Absent" and "Present but Empty"?
 
-Đôi khi **cả hai trạng thái đều có ý nghĩa nghiệp vụ**. Ví dụ một quy trình nhập liệu có ba trạng thái:
+Sometimes **both states carry business meaning**. For example, a multi-step intake flow has three states:
 
-1. **Chưa bắt đầu nhập địa chỉ**.
-2. **Đã mở phần địa chỉ nhưng chưa nhập trường nào**.
-3. **Đã nhập thông tin địa chỉ**.
+1. **Address entry has not started**.
+2. **The address section was opened, yet no field has been filled in**.
+3. **Address details have been entered**.
 
-Nếu chỉ lưu ba cột `ship_street`, `ship_city` và `ship_postal_code`, trạng thái (1) và (2) đều có thể được ghi thành ba `NULL`. Để khôi phục chính xác, cần **lưu thêm thông tin**.
+If only the three columns `ship_street`, `ship_city`, and `ship_postal_code` are saved, states (1) and (2) can both be stored as three `NULL`s. To reconstruct accurately, you must **store additional information**.
 
-### 7.1. Thêm cột trạng thái cho cả cấu trúc
+### 7.1. Adding a Status Column for the Entire Structure
 
-Có thể dùng enum hoặc mã trạng thái:
+An enum or status code can be used:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -545,15 +545,15 @@ ADD CONSTRAINT ck_address_state
 CHECK (address_state IN ('ABSENT', 'EMPTY', 'PROVIDED'));
 ```
 
-Dữ liệu giờ có thể là:
+The data can now be:
 
-| address_state | ship_street | ship_city | ship_postal_code | Ý nghĩa |
+| address_state | ship_street | ship_city | ship_postal_code | Meaning |
 | --- | --- | --- | --- | --- |
-| `ABSENT` | `NULL` | `NULL` | `NULL` | Chưa bắt đầu nhập. |
-| `EMPTY` | `NULL` | `NULL` | `NULL` | Đã khởi tạo phần địa chỉ, chưa có giá trị. |
-| `PROVIDED` | Có giá trị | Có giá trị | Có giá trị | Địa chỉ đã được cung cấp. |
+| `ABSENT` | `NULL` | `NULL` | `NULL` | Not yet started. |
+| `EMPTY` | `NULL` | `NULL` | `NULL` | Address section initialized, no values yet. |
+| `PROVIDED` | Non-null | Non-null | Non-null | Address has been supplied. |
 
-Có thể ánh xạ trường trạng thái của entity như một enum:
+The entity's status field can be mapped as an enum:
 
 ```java
 public enum AddressState {
@@ -563,7 +563,7 @@ public enum AddressState {
 }
 ```
 
-Trong entity, phần bổ sung có thể là:
+In the entity, the added field can be:
 
 ```java
 @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
@@ -575,27 +575,27 @@ Trong entity, phần bổ sung có thể là:
 private AddressState addressState;
 ```
 
-Khi đọc dữ liệu, nghiệp vụ dùng `addressState` làm nguồn thông tin về **sự hiện diện logic của địa chỉ**. Ngay cả nếu provider trả về `shippingAddress == null` khi mọi cột nhúng đều `NULL`, ứng dụng vẫn phân biệt được `ABSENT` với `EMPTY` dựa trên cột trạng thái. Khi xây dựng DTO, có thể biểu diễn `EMPTY` bằng một cấu trúc rỗng theo hợp đồng API mà không cần bắt JPA phải khôi phục một instance `Address` rỗng.
+When reading data, domain logic uses `addressState` as the source of truth for **logical address presence**. Even if the provider returns `shippingAddress == null` when all embedded columns are `NULL`, the application still distinguishes `ABSENT` from `EMPTY` using the status column. When building a DTO, `EMPTY` can be serialized as an empty structure per the API contract without forcing JPA to reconstruct an empty `Address` instance.
 
-Nếu muốn bảo đảm các trạng thái và cột không mâu thuẫn, cần thêm validation hoặc `CHECK` phù hợp. Cột trạng thái không tự bảo vệ khỏi dữ liệu `address_state = 'PROVIDED'` nhưng các cột địa chỉ lại `NULL`.
+To prevent the status and columns from contradicting each other, add appropriate validation or `CHECK` constraints. A status column by itself does not prevent a row with `address_state = 'PROVIDED'` yet `NULL` address columns.
 
-### 7.2. Dùng quan hệ sang bảng riêng khi cần định danh cho sự tồn tại
+### 7.2. Using an Association to a Separate Table When Presence Needs Identity
 
-Một giải pháp khác là lưu địa chỉ trong **bảng riêng** và dùng quan hệ tùy chọn, ví dụ `@OneToOne`. Khi một dòng địa chỉ tồn tại, bản thân sự tồn tại của dòng/khóa ngoại có thể biểu diễn việc “có địa chỉ”, kể cả khi một số cột của dòng đó `NULL`.
+Another option is storing the address in a **separate table** with an optional association, such as `@OneToOne`. When an address row exists, the existence of that row/foreign key represents "has an address," even if some columns of that row are `NULL`.
 
-Điều này **thay đổi mô hình**: địa chỉ không còn là kiểu nhúng đơn giản trải trên cùng bảng, mà là dữ liệu trong một entity/bảng riêng có vòng đời và ràng buộc quan hệ. Cách này chỉ phù hợp khi nghiệp vụ và thiết kế dữ liệu cần tính độc lập đó; không nên tạo bảng riêng chỉ vì chưa thống nhất ý nghĩa của `null`.
+This **changes the model**: the address is no longer a simple embeddable flattened onto the same table, but data in a separate entity/table with its own lifecycle and relationship constraints. This is appropriate only when business and data design require that independence; do not create a separate table solely because `null` semantics were left undecided.
 
-### 7.3. Không tự giả định JSON có thể giải quyết ánh xạ nhiều cột
+### 7.3. Do Not Assume JSON Solves Multi-Column Mapping
 
-Một số hệ quản trị hỗ trợ cột `JSON` hoặc kiểu dữ liệu cấu trúc. Trong một biểu diễn JSON, có thể phân biệt giá trị không tồn tại, giá trị `null` và object có các field `null` theo quy tắc riêng của JSON và API.
+Some database systems support a `JSON` column or structured data type. In a JSON representation, an absent key, a `null` value, and an object with `null` fields can be distinguished per JSON and API rules.
 
-Tuy nhiên, đây là **chiến lược lưu trữ khác** với `@Embedded` trải ra nhiều cột. Việc ánh xạ value object vào một cột JSON phụ thuộc provider, dialect hoặc custom converter. Không nên suy luận rằng mọi cấu trúc `@Embeddable` tự động được lưu thành JSON hay tự bảo toàn đầy đủ các trạng thái `null`.
+However, this is a **different storage strategy** from `@Embedded` flattened across multiple columns. Mapping a value object into a JSON column depends on the provider, dialect, or custom converter. Do not infer that `@Embeddable` automatically saves as JSON or preserves every `null` distinction.
 
-## 8. Cách truy vấn các cột NULL của cấu trúc nhiều thuộc tính
+## 8. Querying NULL Columns in Multi-Attribute Structures
 
-SQL sử dụng `IS NULL` để kiểm tra giá trị `NULL`; `= NULL` không phải cách kiểm tra đúng do logic ba giá trị của SQL.
+SQL uses `IS NULL` to test for `NULL` values; `= NULL` is incorrect due to SQL's three-valued logic.
 
-Để tìm các đơn hàng mà **cả ba cột địa chỉ đều `NULL`**, có thể viết:
+To find orders where **all three address columns are `NULL`**, write:
 
 ```sql
 SELECT id, delivery_mode
@@ -605,7 +605,7 @@ WHERE ship_street IS NULL
   AND ship_postal_code IS NULL;
 ```
 
-Để tìm những dòng có **ít nhất một phần thông tin địa chỉ nhưng chưa đầy đủ**, có thể kiểm tra có ít nhất một cột khác `NULL` và ít nhất một cột bằng `NULL`:
+To find rows having **at least some address information yet incomplete**, check that at least one column is non-`NULL` and at least one column is `NULL`:
 
 ```sql
 SELECT id
@@ -622,7 +622,7 @@ AND (
 );
 ```
 
-Một truy vấn phân loại trực tiếp:
+A direct classification query:
 
 ```sql
 SELECT
@@ -641,24 +641,24 @@ SELECT
 FROM purchase_orders;
 ```
 
-Tên `ABSENT_OR_EMPTY` được chọn có chủ đích: **chỉ nhìn các cột thành phần thì không biết object Java trước đó `null` hay rỗng**.
+The label `ABSENT_OR_EMPTY` is deliberate: **looking only at component columns cannot tell whether the original Java object was `null` or empty**.
 
-### 8.1. Cẩn trọng với truy vấn null của embedded object trong JPQL
+### 8.1. Caution with Null Queries on Embedded Objects in JPQL
 
-Trong JPQL hoặc Criteria API, một biểu thức biểu diễn cả `Address` gồm nhiều cột có thể không được xử lý như một cột SQL scalar duy nhất. Hỗ trợ cho điều kiện kiểm tra trực tiếp cả đối tượng nhúng, chẳng hạn dạng:
+In JPQL or the Criteria API, an expression denoting an entire multi-column `Address` may not behave like a single scalar SQL column. Support for directly testing the whole embedded object, such as:
 
 ```sql
--- Ví dụ ý tưởng, KHÔNG coi là JPQL di động giữa mọi provider:
+-- Conceptual example, NOT portable JPQL across all providers:
 -- WHERE o.shippingAddress IS NULL
 ```
 
-có thể phụ thuộc cách provider dịch một path đa cột. Nếu cần định nghĩa chính xác “mọi cột đều `NULL`”, truy vấn SQL với điều kiện từng cột là cách biểu diễn rõ ràng; hoặc kiểm tra hỗ trợ của JPQL/Criteria và SQL được sinh ra trong môi trường ORM đã chọn.
+can depend on how the provider translates a multi-column path. If you need an exact definition of "all columns are `NULL`," SQL queries checking each column explicitly are unambiguous; alternatively, verify JPQL/Criteria support and the generated SQL in your chosen ORM environment.
 
-Nếu yêu cầu chính là **trạng thái nghiệp vụ** như `ABSENT` và `EMPTY`, hãy truy vấn cột trạng thái được lưu riêng thay vì suy luận từ các trường nhúng.
+If the primary need is a **business state** like `ABSENT` vs. `EMPTY`, query the dedicated status column instead of inferring from embedded fields.
 
-## 9. Hai hoặc nhiều embedded object trong cùng entity
+## 9. Two or More Embedded Objects in the Same Entity
 
-Một entity có thể nhúng nhiều giá trị cùng một kiểu, như **địa chỉ thanh toán** và **địa chỉ giao hàng**:
+An entity can embed multiple values of the same type, such as **billing address** and **shipping address**:
 
 ```text
 PurchaseOrder
@@ -666,14 +666,14 @@ PurchaseOrder
   shippingAddress : Address(street, city, postalCode)
 ```
 
-Khi trải ra bảng, phải có các nhóm cột phân biệt:
+When flattened onto the table, distinct column groups are required:
 
 ```text
 bill_street   bill_city   bill_postal_code
 ship_street   ship_city   ship_postal_code
 ```
 
-JPA sử dụng `@AttributeOverride` để ánh xạ chính xác từng thuộc tính:
+JPA uses `@AttributeOverride` to map each attribute accurately:
 
 ```java
 @Embedded
@@ -694,44 +694,44 @@ JPA sử dụng `@AttributeOverride` để ánh xạ chính xác từng thuộc 
 private Address billingAddress;
 ```
 
-Với `shippingAddress` có thể dùng bộ override `ship_*` như ví dụ đầu bài. Khi cả hai nhúng cùng kiểu, mỗi nhóm cột **có nullability và quy tắc đầy đủ riêng**.
+For `shippingAddress`, you can use the `ship_*` overrides from the earlier example. When both embed the same type, each column group **has its own nullability and completeness rules**.
 
-Ví dụ, địa chỉ thanh toán có thể luôn bắt buộc, còn địa chỉ giao hàng được phép vắng mặt nếu khách nhận tại cửa hàng. Khi đó, không nên dùng một quy tắc `nullable = false` duy nhất cho mọi chỗ nhúng `Address`; cần đặt quy tắc đúng theo từng ngữ cảnh sử dụng.
+For example, the billing address might always be mandatory, while the shipping address may be omitted for store pickup. In that case, do not enforce a single `nullable = false` rule on every `Address` embedding; set rules per usage context.
 
-Nếu có **embedded object lồng bên trong embedded object khác**, JPA có thể ánh xạ tiếp các thành phần lồng nhau vào bảng của entity sở hữu. Vấn đề các cột đều `NULL` tiếp tục xuất hiện tại những mức cấu trúc đó. Càng có nhiều thuộc tính con và nhiều mức lồng, ứng dụng càng cần quy định cụ thể ý nghĩa “vắng mặt”, “rỗng” và “đã điền đủ”.
+If an **embedded object is nested inside another embedded object**, JPA can further map the nested components into the owning entity's table. The all-`NULL` column issue continues to apply at those structural levels. The more sub-attributes and nesting levels exist, the more explicit the application must be about what "absent," "empty," and "complete" mean.
 
-## 10. Phân biệt null của kiểu giá trị với null của các mapping khác
+## 10. Distinguishing Value-Type Nulls from Nulls in Other Mappings
 
-Không phải mọi thuộc tính của entity đều có cùng cách biểu diễn `null`.
+Not every entity attribute represents `null` in the same way.
 
-| Thuộc tính | Ánh xạ thường gặp | Biểu diễn null điển hình |
+| Attribute | Common Mapping | Typical Null Representation |
 | --- | --- | --- |
-| Giá trị đơn, như `String note` | `@Basic` / `@Column` | Một cột nhận SQL `NULL`. |
-| Kiểu nhúng `Address` gồm ba trường | `@Embedded` | Nhiều cột thành phần có thể `NULL`. |
-| Quan hệ nhiều về một, như `Customer customer` | `@ManyToOne` / `@JoinColumn` | Khóa ngoại có thể `NULL` nếu quan hệ tùy chọn. |
-| Tập hợp kiểu nhúng | `@ElementCollection` | Thường là các hàng trong collection table; “tập hợp rỗng” khác với một giá trị nhúng `null`. |
-| Khóa chính tổng hợp | `@EmbeddedId` | Các thành phần khóa chính phải xác định được danh tính; **không dùng embedded ID `null` như một value object tùy chọn**. |
-| Kiểu giá trị lưu trong một cột nhờ converter | `@Convert`, provider-specific mapping | Nullability của cột đơn và cách converter xử lý dữ liệu. |
+| Single value, e.g., `String note` | `@Basic` / `@Column` | One column holds SQL `NULL`. |
+| Embedded `Address` with three fields | `@Embedded` | Multiple component columns may be `NULL`. |
+| Many-to-one association, e.g., `Customer customer` | `@ManyToOne` / `@JoinColumn` | Foreign key may be `NULL` if optional. |
+| Collection of embeddables | `@ElementCollection` | Typically rows in a collection table; an "empty collection" differs from a `null` embedded value. |
+| Composite primary key | `@EmbeddedId` | Primary key components must establish identity; **never treat a `null` embedded ID as an optional value object**. |
+| Value type stored in one column via converter | `@Convert`, provider-specific mapping | Nullability of the single column and how the converter handles null data. |
 
-Lưu ý `@EmbeddedId` có thể sử dụng một class `@Embeddable`, nhưng **vai trò hoàn toàn khác**: nó biểu diễn khóa chính của entity. SQL primary key không chấp nhận `NULL` ở các thành phần khóa, và JPA cần định danh hợp lệ cho entity. Không áp dụng mô hình “địa chỉ tùy chọn” cho khóa chính tổng hợp.
+Note that `@EmbeddedId` can use an `@Embeddable` class, yet **its role is completely different**: it represents the entity's primary key. SQL primary keys reject `NULL` in key components, and JPA needs a valid identifier for the entity. Never apply an "optional address" pattern to a composite primary key.
 
-Đối với `@ManyToOne`, một khóa ngoại `NULL` thường diễn đạt không có liên kết. Với `@Embedded`, không có một khóa ngoại riêng để dùng làm dấu hiệu “có/không có object”; vì thế sự mơ hồ của nhóm cột đều `NULL` xuất hiện rõ hơn.
+With `@ManyToOne`, a `NULL` foreign key normally expresses no link. With `@Embedded`, there is no single foreign key acting as an "object present/absent" marker; hence the ambiguity of all-`NULL` column groups stands out more clearly.
 
-## 11. Null trong DTO, API cập nhật và dữ liệu nhập chưa hoàn chỉnh
+## 11. Null in DTOs, Update APIs, and Incomplete Input Data
 
-Vòng đời của một value object JPA khác với trạng thái yêu cầu HTTP. Ví dụ trong một yêu cầu cập nhật từng phần (PATCH), ứng dụng có thể cần phân biệt:
+The lifecycle of a JPA value object differs from HTTP request state. For example, in a partial update (PATCH) request, an application may need to distinguish:
 
 ```json
 {}
 ```
 
-với:
+from:
 
 ```json
 {"shippingAddress": null}
 ```
 
-và:
+and:
 
 ```json
 {
@@ -743,30 +743,30 @@ và:
 }
 ```
 
-Chúng có thể mang ba ý nghĩa khác nhau:
+These can carry three distinct meanings:
 
-- **Không có trường `shippingAddress` trong request:** giữ nguyên địa chỉ cũ.
-- **Có trường với `null`:** xóa địa chỉ hiện tại.
-- **Có object nhưng mọi field `null`:** người dùng đã gửi một cấu trúc rỗng; có thể cần báo lỗi validation hoặc lưu trạng thái bản nháp riêng.
+- **`shippingAddress` omitted from the request:** keep the existing address unchanged.
+- **Field present with `null`:** clear the current address.
+- **Object present with all fields `null`:** user submitted an empty structure; may require a validation error or saving a separate draft state.
 
-Nếu cả ba trường hợp được đưa thẳng vào một thuộc tính `@Embedded` mà không có quy tắc chuyển đổi, nghiệp vụ có thể vô tình mất thông tin về **trường không xuất hiện** so với **trường đã được cung cấp với null**.
+If all three cases pass straight into an `@Embedded` attribute without conversion rules, the business logic can accidentally lose the distinction between **omitted field** and **explicitly provided null**.
 
-Một thiết kế thích hợp là dùng **request DTO/command** ở tầng API để ghi nhận ý định cập nhật và validation, sau đó mới chuyển thành entity/value object đã chuẩn hóa. Không nên kỳ vọng `@Embedded` hoặc database tự giải quyết ngữ nghĩa PATCH.
+An effective design uses a **request DTO/command** at the API layer to capture update intent and validation, and only then translates it into a normalized entity/value object. Do not expect `@Embedded` or the database to resolve PATCH semantics on their own.
 
-Đặc biệt, khi người dùng đang nhập form theo nhiều bước, dữ liệu chưa đầy đủ không nhất thiết nên được biểu diễn như một `Address` hoàn chỉnh trong entity đã xác nhận. Có thể tách mô hình **draft input** cho phép các trường rỗng khỏi mô hình **confirmed Address** yêu cầu những trường cần thiết.
+In particular, when users fill out multi-step forms, incomplete data does not necessarily belong in a confirmed entity's `Address`. You can separate a **draft input** model allowing empty fields from a **confirmed Address** model requiring essential fields.
 
-## 12. Ví dụ ứng dụng: đơn hàng tự nhận và giao tận nơi
+## 12. Application Example: Pickup and Delivery Orders
 
-Giả sử hệ thống quy định:
+Suppose the system mandates:
 
-- Với `deliveryMode = "PICKUP"`: không có địa chỉ giao hàng.
-- Với `deliveryMode = "DELIVERY"`: phải cung cấp đầy đủ `street`, `city` và `postalCode`.
-- Không chấp nhận một địa chỉ chỉ có một hoặc hai trường.
+- When `deliveryMode = "PICKUP"`: no shipping address.
+- When `deliveryMode = "DELIVERY"`: `street`, `city`, and `postalCode` must all be provided.
+- An address with only one or two fields is rejected.
 
-Mô hình Java minh họa:
+Illustrative Java model:
 
 ```java
-// Address.of(...) là factory method bảo đảm ba trường hợp lệ.
+// Address.of(...) is a factory method ensuring all three fields are valid.
 PurchaseOrder pickup = new PurchaseOrder("PICKUP", null);
 
 PurchaseOrder delivery = new PurchaseOrder(
@@ -775,7 +775,7 @@ PurchaseOrder delivery = new PurchaseOrder(
 );
 ```
 
-Ở tầng service, có thể kiểm tra quy tắc trước khi persist:
+At the service layer, rules can be validated before persisting:
 
 ```java
 public static void validateDelivery(PurchaseOrder order) {
@@ -795,9 +795,9 @@ public static void validateDelivery(PurchaseOrder order) {
 }
 ```
 
-Đoạn này giả định `Address.of(...)` bảo đảm object được tạo qua API nghiệp vụ đã có giá trị đầy đủ. Trong ứng dụng thật, phải đảm bảo các luồng nạp dữ liệu khác cũng được validate trước khi lưu.
+This snippet assumes `Address.of(...)` guarantees objects created through the domain API have complete values. In a real application, ensure all other ingestion flows are also validated before saving.
 
-Để database thực thi một phần quy tắc, PostgreSQL có thể dùng `CHECK` gắn với `delivery_mode`:
+To let the database enforce part of this rule, PostgreSQL can use a `CHECK` tied to `delivery_mode`:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -819,86 +819,86 @@ CHECK (
 );
 ```
 
-Ràng buộc này giả định ứng dụng chỉ sử dụng hai giá trị `PICKUP` và `DELIVERY`. Nếu có các hình thức khác, quy tắc cần được mở rộng tương ứng. Khi thêm ràng buộc vào hệ thống đã có dữ liệu, các dòng cũ phải thỏa mãn điều kiện trước khi migration thành công.
+This constraint assumes the application uses only `PICKUP` and `DELIVERY`. If additional modes exist, expand the rule accordingly. When adding the constraint to a system with existing data, legacy rows must satisfy the condition before the migration can succeed.
 
-Những trường hợp được kiểm soát:
+Controlled cases:
 
-| delivery_mode | Trạng thái cột địa chỉ | Kết quả |
+| delivery_mode | Address Column State | Result |
 | --- | --- | --- |
-| `PICKUP` | Tất cả `NULL` | Hợp lệ. |
-| `PICKUP` | Có ít nhất một giá trị | Không hợp lệ. |
-| `DELIVERY` | Tất cả có giá trị | Hợp lệ theo kiểm tra `NULL`. |
-| `DELIVERY` | Tất cả `NULL` | Không hợp lệ. |
-| `DELIVERY` | Chỉ một phần có giá trị | Không hợp lệ. |
+| `PICKUP` | All `NULL` | Valid. |
+| `PICKUP` | At least one non-null value | Invalid. |
+| `DELIVERY` | All non-null | Valid per `NULL` check. |
+| `DELIVERY` | All `NULL` | Invalid. |
+| `DELIVERY` | Only partially populated | Invalid. |
 
-Ở đây, thiết kế cố ý **không coi một địa chỉ rỗng khác null là trạng thái hợp lệ**. Nhờ đó, việc không lưu riêng dấu hiệu tồn tại của embedded object không còn gây mơ hồ trong nghiệp vụ.
+Here, the design intentionally **rejects a non-null empty address as an invalid state**. As a result, not storing a separate presence flag for the embedded object no longer causes domain ambiguity.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-### 13.1. Cho rằng null của object có một cột SQL riêng
+### 13.1. Assuming Object Null Has Its Own SQL Column
 
-`@Embedded` thông thường trải nhiều trường lên bảng chủ. Nếu không thiết kế cột trạng thái, giá trị `null` của cả object không có nơi lưu riêng ngoài những cột thành phần.
+Standard `@Embedded` flattens multiple fields onto the owning table. Without designing a status column, `null` for the entire object has no dedicated storage beyond the component columns.
 
-### 13.2. Cho rằng new Address(null, null, null) luôn được tải lại thành object khác null
+### 13.2. Assuming new Address(null, null, null) Always Reloads as Non-Null
 
-Các cột đều `NULL` không chứa thông tin về việc object Java từng được khởi tạo. Cách provider khôi phục embedded object có thể khác nhau; không xây dựng hợp đồng nghiệp vụ dựa vào giả định này.
+All-`NULL` columns hold no record of whether a Java object was previously instantiated. How providers reconstruct the embedded object can vary; never build a business contract on that assumption.
 
-### 13.3. Cho rằng một cột null đồng nghĩa cả Address null
+### 13.3. Assuming One Null Column Means the Whole Address Is Null
 
-`ship_postal_code IS NULL` chỉ nói **mã bưu chính** chưa có. `ship_street` và `ship_city` vẫn có thể khác `NULL`. Muốn xác định một nhóm cột hoàn toàn vắng mặt phải xét cả nhóm theo quy ước đang dùng.
+`ship_postal_code IS NULL` only says **the postal code** is absent. `ship_street` and `ship_city` may still be non-`NULL`. To confirm a column group is completely absent, check the entire group according to your convention.
 
-### 13.4. Dùng @Column(nullable = false) trong mọi trường hợp để “giải quyết null”
+### 13.4. Putting @Column(nullable = false) Everywhere to "Solve Null"
 
-Nếu value object có thể vắng mặt hợp lệ (như địa chỉ của đơn nhận tại cửa hàng), gắn `nullable = false` cho toàn bộ cột khiến trạng thái vắng mặt không lưu được. Nên diễn đạt chính xác quy tắc “vắng mặt hoặc đầy đủ” bằng validation và `CHECK`.
+If a value object can validly be absent (such as the address on a pickup order), putting `nullable = false` on every column prevents saving the absent state. Express "absent or complete" accurately using validation and `CHECK` constraints.
 
-### 13.5. Dùng @NotNull trên Embedded mà không kiểm tra thuộc tính con
+### 13.5. Using @NotNull on Embedded Without Validating Child Attributes
 
-`@NotNull` trên object chỉ kiểm tra object tồn tại. Nó không đảm bảo các field con hợp lệ. Khi có Bean Validation, dùng thêm `@Valid` cho object và constraint phù hợp ở các field con, kết hợp ràng buộc database nếu cần.
+`@NotNull` on the object only verifies the object reference exists. It does not ensure child fields are valid. When using Bean Validation, add `@Valid` on the object and appropriate constraints on child fields, combined with database constraints where needed.
 
-### 13.6. Dùng getter tính toán để che dữ liệu null không hợp lệ
+### 13.6. Using Computed Getters to Hide Invalid Null Data
 
-Một getter như `getCityLabel()` trả về `"Chưa có"` khi `city == null` chỉ đổi cách hiển thị, không biến dữ liệu thiếu thành hợp lệ. Nên tách logic hiển thị và quy tắc xác thực dữ liệu.
+A getter such as `getCityLabel()` returning `"Not provided"` when `city == null` only changes display formatting; it does not make missing data valid. Separate display logic from data validation rules.
 
-### 13.7. Giữ trạng thái nhập liệu nhiều bước bằng embedded object duy nhất
+### 13.7. Holding Multi-Step Form Draft States in a Single Embedded Object
 
-Những trạng thái bản nháp như “chưa mở phần địa chỉ”, “đã mở nhưng bỏ trống” và “đã điền đủ” có thể cần một trạng thái hoặc DTO riêng. Chỉ dùng các cột địa chỉ nullable sẽ không bảo toàn đủ khác biệt nếu tất cả cùng tạo ra bộ cột `NULL`.
+Draft states like "address section not opened," "opened but left blank," and "filled out" may require a separate status field or DTO. Relying solely on nullable address columns cannot preserve the difference if both map to an all-`NULL` column set.
 
-### 13.8. Áp dụng quy tắc nullable của Embedded cho EmbeddedId
+### 13.8. Applying Embedded Nullability Rules to EmbeddedId
 
-`@EmbeddedId` đại diện khóa chính tổng hợp, không phải cấu trúc giá trị tùy chọn. Các thành phần định danh phải hợp lệ và không được SQL primary key cho phép `NULL`.
+`@EmbeddedId` represents a composite primary key, not an optional value structure. Identifier components must be valid and SQL primary keys disallow `NULL`.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. `shippingAddress = null` và `new Address(null, null, null)` khác gì trong Java?**
+**1. How do `shippingAddress = null` and `new Address(null, null, null)` differ in Java?**
 
-Trường hợp đầu không có object. Trường hợp sau có object `Address`, nhưng tất cả thuộc tính của nó là `null`.
+The first has no object. The second has an `Address` object, yet all of its attributes are `null`.
 
-**2. Nếu `Address` ánh xạ vào ba cột và cả ba cột đều `NULL`, có biết ban đầu object là `null` hay object rỗng không?**
+**2. If `Address` maps to three columns and all three are `NULL`, can you tell whether the object was originally `null` or an empty object?**
 
-Không thể biết chỉ dựa trên ba cột. Muốn phân biệt cần thêm dữ liệu, chẳng hạn cột trạng thái, hoặc thiết kế mô hình khác.
+Not from the three columns alone. Distinguishing them requires extra stored data, such as a status column, or a different model design.
 
-**3. Nếu chỉ `ship_postal_code` là `NULL` thì có chắc `shippingAddress == null` không?**
+**3. If only `ship_postal_code` is `NULL`, does that guarantee `shippingAddress == null`?**
 
-Không. Các cột còn lại có thể có giá trị, biểu diễn một địa chỉ chưa đủ thông tin hoặc một địa chỉ hợp lệ có mã bưu chính tùy chọn.
+No. The other columns may hold values, representing an incomplete address or a valid address with an optional postal code.
 
-**4. Vì sao `@Valid` và `@NotBlank` có thể cần đi cùng nhau?**
+**4. Why might `@Valid` and `@NotBlank` need to be used together?**
 
-`@Valid` yêu cầu validation đi vào object nhúng; `@NotBlank` kiểm tra các thành phần chuỗi. Khi object là `null`, việc cascade validation thông thường bỏ qua object đó; nếu object bắt buộc phải tồn tại, cần thêm `@NotNull` ở trường nhúng.
+`@Valid` tells validation to descend into the embedded object; `@NotBlank` validates string components. When the object itself is `null`, standard cascaded validation skips it; if the object must be present, also place `@NotNull` on the embedded field.
 
-**5. Có thể dùng `@Column(nullable = false)` cho địa chỉ tùy chọn không?**
+**5. Can `@Column(nullable = false)` be used for an optional address?**
 
-Nếu cả object được phép `null`, đặt `NOT NULL` trên từng cột địa chỉ sẽ mâu thuẫn với việc không có địa chỉ. Cần mô hình ràng buộc cho phép **toàn bộ `NULL` hoặc tổ hợp hợp lệ**, thay vì bắt mọi cột luôn khác `NULL`.
+If the whole object is allowed to be `null`, setting `NOT NULL` on individual address columns conflicts with having no address. Use constraints that allow **either all `NULL` or a valid combination**, rather than forcing every column to always be non-`NULL`.
 
-**6. Làm sao tìm các hàng không có bất kỳ giá trị địa chỉ nào?**
+**6. How do you find rows that have no address values at all?**
 
-Dùng SQL `IS NULL` cho **tất cả** cột thành phần. Không dùng phép so sánh `= NULL` và không chỉ kiểm tra một cột.
+Use SQL `IS NULL` on **all** component columns. Never compare with `= NULL` and never check only a single column.
 
-**7. Khi một form phân biệt “không gửi trường” và “gửi địa chỉ null”, nên xử lý ở đâu?**
+**7. When a form distinguishes "field not sent" from "sent null address," where should that be handled?**
 
-Ở tầng API/DTO hoặc command xử lý thay đổi, trước khi chuyển sang entity `@Embedded`. Database không thể suy ra sự khác biệt này nếu chỉ nhận cùng một bộ giá trị cột `NULL`.
+In the API/DTO or command-handling layer before mapping onto the `@Embedded` entity. The database cannot infer that distinction if both produce the same set of `NULL` column values.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core Takeaways
 
-**Null của value object nhiều thuộc tính là bài toán của cả mô hình Java lẫn mô hình quan hệ.** Java có thể phân biệt một tham chiếu `null` với một object tồn tại nhưng mọi field `null`. Khi `@Embedded` trải object thành nhiều cột, hai trạng thái đó có thể được lưu giống hệt nhau bằng một nhóm SQL `NULL`; thông tin về sự tồn tại của object có thể không còn sau khi tải lại.
+**Null in multi-attribute value objects is a problem spanning both the Java model and the relational model.** Java distinguishes a `null` reference from an existing object whose fields are all `null`. When `@Embedded` flattens an object into multiple columns, those two states can be stored identically as a group of SQL `NULL`s; information about object presence may not survive reloading.
 
-Cách thiết kế vững chắc là xác định ngay từ đầu: **cả giá trị có được phép vắng mặt không, những thành phần nào bắt buộc khi giá trị tồn tại, và “object rỗng” có mang ý nghĩa riêng không**. Dùng factory/validation để bảo vệ quy tắc domain, ràng buộc database để giữ dữ liệu nhất quán, và lưu dấu hiệu trạng thái riêng khi cần phân biệt những tình huống không thể biểu diễn chỉ bằng các cột thành phần.
+A solid design decides up front: **whether the entire value may be absent, which components are mandatory when present, and whether an "empty object" carries distinct meaning**. Use factories/validation to enforce domain rules, database constraints to keep data consistent, and an explicit status indicator whenever you must distinguish situations that component columns alone cannot express.

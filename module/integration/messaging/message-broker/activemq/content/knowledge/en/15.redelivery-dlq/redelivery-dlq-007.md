@@ -1,77 +1,77 @@
-# Dead-letter address, expiry address và các queue tương ứng của Artemis
+# Artemis Dead-Letter Address, Expiry Address, and Corresponding Queues
 
-> **Chương:** Gửi lại và DLQ  
-> **Phạm vi:** Apache ActiveMQ **Artemis**; cấu hình `broker.xml`, mô hình address–queue, redelivery, TTL/expiry và cách quan sát bằng Java/Jakarta Messaging. Không dùng các thẻ dưới đây để cấu hình ActiveMQ **Classic**, vì Classic có dead-letter strategy và mô hình đích khác.
+> **Chapter:** Redelivery and DLQ  
+> **Scope:** Apache ActiveMQ **Artemis**; `broker.xml` configuration, the address–queue model, redelivery, TTL/expiry, and observation via Java/Jakarta Messaging. Do not use the XML tags below to configure ActiveMQ **Classic**, as Classic uses different dead-letter strategies and destination models.
 
-Trong Artemis, khi một message không thể được consumer xử lý sau nhiều lần thử, broker có thể **chuyển message đến một dead-letter address**. Khi message hết thời gian sống (**TTL/expiration**) trước khi được xử lý, broker có thể **chuyển nó đến một expiry address**. Hai loại address đó **không phải queue**: muốn giữ message để quản trị viên hoặc consumer khác đọc, address đích phải có **queue binding** nhận message.
+In Artemis, when a message cannot be processed by consumers after multiple attempts, the broker can **route the message to a dead-letter address**. When a message exceeds its time-to-live (**TTL/expiration**) before being processed, the broker can **route it to an expiry address**. Neither of those addresses **is a queue**: to retain messages so administrators or another consumer can read them, the target address must have a **queue binding** to receive them.
 
-Một sự cố điển hình: người vận hành thấy cấu hình `<dead-letter-address>DLA</dead-letter-address>` và tưởng đã có queue `DLA`. Trong thực tế, `DLA` là tên **address**; nếu địa chỉ này không có queue nhận hoặc chính sách tạo resource không đúng, không thể kỳ vọng message xuất hiện trong một queue để kiểm tra. Với expiry cũng vậy.
+A classic incident: an operator sees `<dead-letter-address>DLA</dead-letter-address>` and assumes a `DLA` queue already exists. In reality, `DLA` is an **address** name; if that address has no receiving queue or resource-creation policy, you cannot expect messages to show up in a queue for inspection. The same applies to expiry.
 
-## 1. Mục tiêu và ranh giới
+## 1. Objectives and Boundaries
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt rõ **source address**, **source queue**, **dead-letter address**, **expiry address** và **queue binding tương ứng**.
-2. Hiểu điều kiện chuyển message đến DLQ vì **vượt số lần delivery** so với chuyển đến expiry queue vì **hết hạn**.
-3. Cấu hình một lab Artemis bằng `<address-settings>` và `<addresses>`, không nhầm lẫn address với queue.
-4. Biết khi nào nên khai báo queue tĩnh và khi nào cân nhắc **auto-create dead-letter/expiry resources**.
-5. Dùng Java/Jakarta JMS tạo poison message, message có TTL, thử rollback và browse hai queue đích bằng **fully qualified queue name (FQQN)**.
-6. Xác định metadata, metric, quyền và quy trình khắc phục/replay an toàn.
+1. Clearly distinguish **source address**, **source queue**, **dead-letter address**, **expiry address**, and their **corresponding queue bindings**.
+2. Understand the condition moving a message to the DLQ due to **exceeding delivery attempts** versus moving to an expiry queue due to **expiration**.
+3. Configure an Artemis lab using `<address-settings>` and `<addresses>` without confusing addresses and queues.
+4. Know when to declare static queues versus when to consider **auto-creating dead-letter/expiry resources**.
+5. Use Java/Jakarta JMS to produce poison messages and TTL messages, test rollback, and browse both target queues using **fully qualified queue names (FQQN)**.
+6. Identify metadata, metrics, permissions, and safe remediation/replay workflows.
 
-Các khái niệm queue/topic, acknowledge và persistence chỉ được đề cập khi quyết định **message chuyển đi đâu**; bài không lặp lại lý thuyết JMS nền tảng.
+Queue/topic fundamentals, acknowledgment, and persistence are mentioned only where they determine **where a message goes**; this lesson does not repeat foundational JMS theory.
 
-## 2. Hình dung đường đi của một message
+## 2. Visualizing a Message's Path
 
-Giả sử ứng dụng gửi đơn hàng đến address `orders.work`, trong đó có queue cùng tên:
+Suppose an application sends orders to address `orders.work`, which has a same-named queue:
 
 ```mermaid
 flowchart TD
-    P["Producer"] --> A["Address: orders.work<br/>routing ANYCAST"]
+    P["Producer"] --> A["Address: orders.work<br/>ANYCAST routing"]
     A --> Q["Source queue: orders.work"]
-    Q --> C["Consumer xử lý"]
-    C -->|"Thành công: commit/ack"| DONE["Hoàn tất; bỏ reference từ source queue"]
-    C -->|"Thất bại: rollback"| R{"Còn quyền thử lại?<br/>message còn hạn?"}
-    R -->|"Còn lượt và chưa hết hạn"| Q
-    R -->|"Vượt max-delivery-attempts"| DA["Dead-letter address: DLA"]
-    Q -->|"Message hết hạn"| EA["Expiry address: Expiry"]
+    Q --> C["Consumer processes"]
+    C -->|"Success: commit/ack"| DONE["Done; remove reference from source queue"]
+    C -->|"Failure: rollback"| R{"Retries remaining?<br/>message unexpired?"}
+    R -->|"Attempts left and unexpired"| Q
+    R -->|"Exceeds max-delivery-attempts"| DA["Dead-letter address: DLA"]
+    Q -->|"Message expires"| EA["Expiry address: Expiry"]
     DA --> DQ["Queue binding: DLQ"]
     EA --> EQ["Queue binding: ExpiryQueue"]
-    DQ --> OPS["Triage / sửa lỗi / replay có kiểm soát"]
-    EQ --> RET["Retention / phân tích TTL / làm sạch"]
+    DQ --> OPS["Triage / fix error / controlled replay"]
+    EQ --> RET["Retention / TTL analysis / cleanup"]
 ```
 
-**Luồng trong sơ đồ là hai nguyên nhân khác nhau:**
+**The flows in the diagram represent two distinct causes:**
 
-- **Dead-letter (DLQ):** Một message vẫn có thể còn hợp lệ về thời gian nhưng **không xử lý thành công sau số lần giao tối đa**. Artemis route sang `dead-letter-address` theo `address-setting` phù hợp; từ đó queue nhận DLQ giữ message để xử lý ngoài luồng.
-- **Expiry:** Message **đã hết thời gian tồn tại** khi ở queue/broker. Artemis route sang `expiry-address` theo policy; queue nhận expiry giữ message quá hạn để quan sát hoặc xử lý đặc thù.
+- **Dead-letter (DLQ):** A message may still be valid in time, yet **failed processing after the maximum delivery attempts**. Artemis routes it to `dead-letter-address` per matching `address-setting`; the DLQ receiving queue holds it for out-of-band handling.
+- **Expiry:** The message **expired** while sitting in the queue/broker. Artemis routes it to `expiry-address` per policy; the expiry receiving queue retains expired messages for inspection or special handling.
 
-Nếu một message vừa liên tục bị rollback vừa có TTL ngắn, **đường nào kích hoạt trước** phụ thuộc thời điểm, delay và trạng thái của message. Không mặc định mọi message lỗi đều đi DLQ hay mọi message cũ đều đi expiry queue.
+If a message both rolls back repeatedly and carries a short TTL, **which path triggers first** depends on timing, delays, and message state. Do not assume every failed message goes to the DLQ or every old message goes to the expiry queue.
 
-### 2.1. Năm tên khác nhau có thể cùng tham gia
+### 2.1. Five Different Names That May Participate Together
 
-| Thành phần | Ví dụ trong lab | Vai trò |
+| Component | Lab example | Role |
 |---|---|---|
-| **Original/source address** | `orders.work` | Producer gửi message tới đây; address phân phối theo routing type. |
-| **Original/source queue** | `orders.work` | Consumer nhận từ đây; lưu trạng thái message chưa hoàn tất. |
-| **Dead-letter address** | `DLA` | Đích broker **re-route** message vượt giới hạn delivery. |
-| **Dead-letter queue** | `DLQ` (binding vào `DLA`) | Queue thực sự giữ dead-letter messages. |
-| **Expiry address / expiry queue** | `Expiry` / `ExpiryQueue` | Address nhận message quá hạn / queue lưu message quá hạn. |
+| **Original/source address** | `orders.work` | Producer sends messages here; address distributes per routing type. |
+| **Original/source queue** | `orders.work` | Consumer receives from here; stores unfinished message state. |
+| **Dead-letter address** | `DLA` | Target where the broker **re-routes** messages exceeding delivery limits. |
+| **Dead-letter queue** | `DLQ` (bound to `DLA`) | Queue actually holding dead-lettered messages. |
+| **Expiry address / expiry queue** | `Expiry` / `ExpiryQueue` | Address receiving expired messages / queue storing expired messages. |
 
-Tên `DLA`, `DLQ`, `Expiry` và `ExpiryQueue` là **lựa chọn cấu hình**, không phải hằng số cố định của giao thức JMS. Một số bản phân phối sử dụng giá trị mặc định khác hoặc hỗ trợ tự tạo resource. Luôn xem cấu hình **runtime của instance** thay vì đoán từ tên.
+The names `DLA`, `DLQ`, `Expiry`, and `ExpiryQueue` are **configuration choices**, not fixed JMS protocol constants. Some distributions use different defaults or support auto-creating resources. Always inspect the **instance's runtime configuration** instead of guessing from names.
 
-### 2.2. Một address có thể có nhiều queue
+### 2.2. One Address Can Have Multiple Queues
 
-Artemis là broker **address–queue**: address là nơi route, queue là nơi giữ các reference và cung cấp message cho consumer. Một `dead-letter-address` có thể gắn **một hoặc nhiều queue**, và message được route theo binding/routing type thích hợp. Trong bài lab dùng mỗi address đích có **một queue ANYCAST duy nhất** để loại bỏ sự mơ hồ.
+Artemis is an **address–queue** broker: addresses handle routing, while queues store references and deliver messages to consumers. A `dead-letter-address` can be bound to **one or more queues**, and messages are routed according to binding/routing types. This lab places **one single ANYCAST queue** on each target address to eliminate ambiguity.
 
-Không nhầm với JMS `Session.createQueue("DLQ")`: method này tạo một **đối tượng `Queue` tại client**, không đảm bảo broker đã có binding đúng đến `DLA`.
+Do not confuse this with JMS `Session.createQueue("DLQ")`: that method constructs a **client-side `Queue` object** and does not guarantee the broker has a proper binding under `DLA`.
 
-## 3. Dead-letter address: đường đi của message vượt delivery attempts
+## 3. Dead-Letter Address: Path for Messages Exceeding Delivery Attempts
 
-### 3.1. Trigger là *delivery failure*, không phải cứ gọi `send()` là DLQ
+### 3.1. The Trigger Is *Delivery Failure*, Not Simply Calling `send()`
 
-Một consumer ở transacted JMS session có thể gọi `rollback()` khi xử lý thất bại. Broker ghi nhận những lượt delivery và áp `max-delivery-attempts`. Khi vượt chính sách, message có thể được chuyển đến **dead-letter address** được khai báo cho source address.
+A consumer in a transacted JMS session can call `rollback()` when processing fails. The broker tracks delivery attempts and enforces `max-delivery-attempts`. Once exceeded, the message can be routed to the **dead-letter address** declared for the source address.
 
-Ví dụ:
+Example:
 
 ```xml
 <address-setting match="orders.work">
@@ -81,43 +81,43 @@ Ví dụ:
 </address-setting>
 ```
 
-Giải thích chính xác:
+Exact explanation:
 
-- `max-delivery-attempts=3` giới hạn tổng lượt delivery được phép theo chính sách Artemis; **đừng đồng nhất với “3 lần redelivery sau lượt đầu”** của một provider khác.
-- `redelivery-delay=1000` đặt khoảng trì hoãn cơ bản tính bằng millisecond giữa các lượt giao lại khi áp dụng.
-- `dead-letter-address=DLA` là **tên address mà broker sẽ route đến**, **không phải tên queue `DLQ`**.
-- Cần có queue binding thích hợp trên `DLA`, hoặc dùng cơ chế auto-create resources đã cấu hình đúng.
+- `max-delivery-attempts=3` limits total permitted delivery attempts under Artemis semantics; **do not equate it with "3 redeliveries after the first delivery"** from another provider.
+- `redelivery-delay=1000` sets a 1,000-millisecond base delay between redeliveries when applied.
+- `dead-letter-address=DLA` is **the address name the broker routes to**, **not the queue name `DLQ`**.
+- An appropriate queue binding on `DLA`, or properly configured resource auto-creation, is required.
 
-Các lần delivery không đồng nghĩa với số lần nghiệp vụ đã tạo side effect. Consumer có thể thực hiện thành công một phần rồi chết trước ack; broker chỉ nhìn thấy message chưa được xác nhận.
+Delivery counts do not equal the number of business side effects executed. A consumer may complete partial work and crash before ACKing; the broker only sees an unacknowledged message.
 
-### 3.2. Điều kiện khiến không thấy message trong DLQ
+### 3.2. Reasons Messages Are Missing from the DLQ
 
-| Quan sát | Kiểm tra trước |
+| Observation | Check first |
 |---|---|
-| Consumer liên tục lỗi nhưng source queue vẫn còn message | `max-delivery-attempts` có áp dụng cho đúng address? Consumer có thật sự rollback/chưa ack? Redelivery delay đã hết chưa? |
-| Message biến mất khỏi source queue mà `DLQ` rỗng | `DLA` có queue binding? Message có **hết hạn** nên sang expiry? Có chính sách khác loại/purge message không? |
-| DLQ có message nhưng ứng dụng không browse được | Có đang truy vấn **tên address** thay vì **FQQN của queue**? Có quyền browse/consume đúng queue không? |
-| Tạo source queue mới nhưng policy không áp dụng | `match` có đúng address thực tế không? Cấu hình wildcard/độ ưu tiên có ảnh hưởng không? |
+| Consumer keeps failing yet message stays in source queue | Does `max-delivery-attempts` match the exact address? Is the consumer actually rolling back/unacknowledged? Has redelivery delay elapsed? |
+| Message vanishes from source queue while `DLQ` is empty | Does `DLA` have a queue binding? Did the message **expire** and go to expiry? Did another policy discard/purge it? |
+| DLQ has messages yet application cannot browse them | Are you querying the **address name** instead of the **queue's FQQN**? Do you have browse/consume permissions on that exact queue? |
+| Created a new source queue yet policy does not apply | Does `match` match the actual address? Do wildcards/precedence rules override it? |
 
-Không nên “sửa” hiện tượng này bằng cách tăng `max-delivery-attempts` vô hạn. Message có payload vĩnh viễn sai sẽ gây vòng lặp redelivery, chiếm tài nguyên và chặn throughput. DLQ là điểm để **kết thúc tự động retry và chuyển sang xử lý có kiểm soát**.
+Do not "fix" this by setting `max-delivery-attempts` to infinite. Permanently invalid payloads will loop endlessly, wasting resources and throttling throughput. The DLQ is where **automatic retries end and controlled handling begins**.
 
-### 3.3. Dead-letter không đồng nghĩa message đã được xử lý thành công
+### 3.3. Dead-Letter Does Not Mean Processing Succeeded
 
-Một message ở DLQ thường phản ánh **thất bại của việc xử lý trên queue nguồn**, không phải một xác nhận của nghiệp vụ. Đội vận hành cần định nghĩa ai sở hữu DLQ, thời hạn triage, cơ chế báo động và điều kiện replay.
+A message in the DLQ reflects **processing failure on the source queue**, not business confirmation. Operations must define DLQ ownership, triage SLAs, alerting, and replay conditions.
 
-Trong luồng thanh toán, một dead-letter message có thể đã gọi cổng thanh toán thành công nhưng consumer crash trước khi ack. Do đó **không replay mù quáng**: dùng `paymentRequestId` để đối soát trạng thái và tránh tác dụng phụ trùng.
+In payment flows, a dead-lettered message might have succeeded at the payment gateway before the consumer crashed prior to ACK. Hence **never replay blindly**: reconcile state via `paymentRequestId` to prevent duplicate side effects.
 
-## 4. Expiry address: đường đi của message hết TTL
+## 4. Expiry Address: Path for Messages Exceeding TTL
 
-### 4.1. Expiration là một điều kiện thời gian, không phải lỗi xử lý
+### 4.1. Expiration Is a Time Condition, Not a Processing Error
 
-Producer có thể đặt TTL cho lần gửi:
+A producer can set TTL per send:
 
 ```java
 producer.send(message, DeliveryMode.PERSISTENT, 4, 2500L);
 ```
 
-Ở đây `2500L` là **timeToLive tính bằng millisecond**; priority `4` là giá trị bình thường. Nếu message không được xử lý trước khi hết hạn, Artemis có thể route nó sang `expiry-address` của source address:
+Here `2500L` is **timeToLive in milliseconds**; priority `4` is normal priority. If the message is not consumed before expiring, Artemis can route it to the source address's `expiry-address`:
 
 ```xml
 <address-setting match="orders.work">
@@ -125,64 +125,64 @@ producer.send(message, DeliveryMode.PERSISTENT, 4, 2500L);
 </address-setting>
 ```
 
-**Khác với DLQ**, message không cần trải qua bất kỳ lượt rollback nào để hết hạn. Một queue không có consumer vẫn có thể chứa message đến khi TTL trôi qua, sau đó broker phát hiện expiration và chuyển tới queue nhận expiry theo cấu hình.
+**Unlike DLQ**, a message needs zero rollbacks to expire. A queue with no consumers can still hold messages until TTL passes, after which the broker detects expiration and moves them to the expiry receiving queue per configuration.
 
-Đừng kỳ vọng TTL vừa hết ở millisecond thứ 2500 thì console lập tức hiển thị message ở `ExpiryQueue`. Broker có cơ chế kiểm tra expiry theo lịch/sự kiện; thời điểm **phát hiện** và thời điểm **hết hạn logic** không nhất thiết trùng nhau.
+Do not expect `ExpiryQueue` to show the message in the console at millisecond 2500 sharp. The broker scans/checks expiry periodically or on events; **detection time** and **logical expiration time** do not necessarily coincide.
 
-### 4.2. Nếu không có expiry address hoặc queue nhận thì sao?
+### 4.2. What If There Is No Expiry Address or Receiving Queue?
 
-Message hết hạn **không thể tiếp tục được coi là message còn hợp lệ để xử lý trên source queue**. Nếu không có destination expiry phù hợp, message có thể bị loại khỏi source mà không tồn tại một queue quan sát riêng. Nếu `expiry-address` trỏ tới một address không có queue binding, việc khai báo tên address **không đủ** để giữ các message hết hạn.
+An expired message **can no longer be treated as valid work on the source queue**. Without a suitable expiry destination, it may be dropped from the source without landing in an observable queue. If `expiry-address` points to an address with no queue binding, declaring the address name alone **is insufficient** to retain expired messages.
 
-Vì vậy hãy kiểm chứng **cả hai**:
+Verify **both**:
 
-1. `<expiry-address>Expiry</expiry-address>` thực sự áp dụng cho source address.
-2. Address `Expiry` có queue `ExpiryQueue` (hoặc queue tự tạo phù hợp) được broker route vào.
+1. `<expiry-address>Expiry</expiry-address>` actually applies to the source address.
+2. Address `Expiry` has queue `ExpiryQueue` (or an appropriately auto-created queue) bound for routing.
 
-### 4.3. TTL không phải retention của expiry queue
+### 4.3. TTL Is Not the Expiry Queue's Retention Policy
 
-TTL điều khiển **khi nào message không còn hợp lệ ở queue nguồn**. Khi message được route đến expiry queue, chính sách giữ ở queue đích lại là một vấn đề riêng: dung lượng, expiry/cleanup, giới hạn tuổi dữ liệu, quyền truy cập và thao tác quản trị.
+TTL controls **when a message ceases to be valid on the source queue**. Once routed to the expiry queue, retention there is a separate concern: capacity, expiry/cleanup, max data age, access control, and administration.
 
-Expiry queue không nên được sử dụng như “kho lưu lịch sử vô hạn”. Nếu giữ payload chứa dữ liệu cá nhân hoặc nhạy cảm, cần có retention và quyền truy cập tương ứng.
+The expiry queue should not serve as an "infinite history archive." If payloads contain personal or sensitive data, enforce appropriate retention and access controls.
 
-### 4.4. Cách phân biệt DLQ và expiry khi cùng một message gặp hai nguy cơ
+### 4.4. Distinguishing DLQ and Expiry When One Message Faces Both Risks
 
-| Điều kiện | Dấu hiệu chính | Đích dự kiến khi cấu hình đúng |
+| Condition | Primary indicator | Expected destination when properly configured |
 |---|---|---|
-| Consumer rollback nhiều lần, message vẫn còn hạn | Đạt/vượt giới hạn delivery attempts. | Dead-letter address → DLQ. |
-| Producer gửi TTL ngắn, consumer không đọc | `JMSExpiration` đến hạn; không cần có lỗi handler. | Expiry address → expiry queue. |
-| Rollback liên tục nhưng TTL hết trước khi đạt max attempts | Expiration được phát hiện trước khi retry hoàn tất. | Có thể sang expiry thay vì DLQ. |
-| Payload sai nhưng handler **ack/commit** thành công | Broker xem message đã tiêu thụ. | Thường **không** vào DLQ chỉ vì log nghiệp vụ báo lỗi. |
+| Consumer rolls back repeatedly while message is still unexpired | Reaches/exceeds delivery attempt limit. | Dead-letter address → DLQ. |
+| Producer sends short TTL with no consumer reading | `JMSExpiration` elapses; no handler error needed. | Expiry address → expiry queue. |
+| Repeated rollbacks yet TTL expires before hitting max attempts | Expiration is detected before retries finish. | May go to expiry instead of DLQ. |
+| Invalid payload yet handler **acks/commits** successfully | Broker considers message consumed. | Will **not** enter DLQ merely because business logs report an error. |
 
-**Quy tắc suy luận:** Hãy tìm *trigger thật* và trạng thái message tại thời điểm broker chuyển queue; không kết luận từ nội dung exception của ứng dụng khi chưa kiểm tra ack/rollback/TTL.
+**Reasoning rule:** Find the *actual trigger* and message state when the broker moved it; never conclude solely from application exception logs without checking ack/rollback/TTL.
 
-## 5. Cấu hình `broker.xml`: address-setting và các queue tĩnh
+## 5. `broker.xml` Configuration: Address-Setting and Static Queues
 
-Lab sử dụng **một Artemis broker instance riêng**. Trong bản phân phối Artemis thông thường, cấu hình runtime ở `<instance>/etc/broker.xml`. Hãy xác định đúng instance đang chạy, sao lưu file trước khi thử và kiểm tra log khi restart. Các đoạn dưới đây là **phần tử con để chèn vào những khối hiện hữu**; không phải một file `broker.xml` hoàn chỉnh.
+The lab uses **a dedicated Artemis broker instance**. In standard Artemis distributions, runtime configuration lives at `<instance>/etc/broker.xml`. Identify the running instance, back up the file before editing, and check logs on restart. The snippets below are **child elements to insert into existing blocks**, not a full `broker.xml` file.
 
-### 5.1. `<address-settings>`: các quyết định định tuyến lỗi/hết hạn
+### 5.1. `<address-settings>`: Failure/Expiry Routing Decisions
 
-Trong khối `<address-settings>` của `broker.xml`, khai báo:
+Inside the `<address-settings>` block of `broker.xml`, declare:
 
 ```xml
 <address-setting match="orders.work">
-    <!-- Tính trên các delivery attempts theo ngữ nghĩa Artemis -->
+    <!-- Counted by delivery attempts per Artemis semantics -->
     <max-delivery-attempts>3</max-delivery-attempts>
     <redelivery-delay>1000</redelivery-delay>
 
-    <!-- Tên ADDRESS, không phải tên queue nhận -->
+    <!-- ADDRESS names, not receiving queue names -->
     <dead-letter-address>DLA</dead-letter-address>
     <expiry-address>Expiry</expiry-address>
 </address-setting>
 ```
 
-Ví dụ dùng **match chính xác** `orders.work`. Nếu dùng wildcard như `orders.#`, policy có thể tác động lên nhiều address; chọn pattern có chủ đích và quan sát cấu hình hiệu lực. Các `address-setting` khác của broker có thể cung cấp thêm giá trị mặc định cho các trường không ghi đè; không nên sao chép một cấu hình mẫu rồi giả định đã thấy toàn bộ policy.
+The example uses an **exact match** `orders.work`. Using wildcards like `orders.#` can affect multiple addresses; pick patterns deliberately and verify the effective configuration. Other `address-setting` entries on the broker may supply defaults for un-overridden fields; never copy a sample snippet assuming you see the entire effective policy.
 
-### 5.2. `<addresses>`: nơi message thật sự được giữ
+### 5.2. `<addresses>`: Where Messages Are Actually Stored
 
-Trong khối `<addresses>` hiện hữu, khai báo ba address cùng những queue tương ứng:
+Inside the existing `<addresses>` block, declare all three addresses and their queues:
 
 ```xml
-<!-- Đặt bên TRONG <addresses>, không khai báo <addresses> mới -->
+<!-- Place INSIDE <addresses>; do not declare a new <addresses> block -->
 <address name="orders.work">
     <anycast>
         <queue name="orders.work" durable="true"/>
@@ -202,26 +202,26 @@ Trong khối `<addresses>` hiện hữu, khai báo ba address cùng những queu
 </address>
 ```
 
-Kết quả topology cần nhìn thấy trên Artemis console/management:
+Resulting topology visible in the Artemis console/management:
 
-| Address | Routing | Queue binding | Chức năng |
+| Address | Routing | Queue binding | Purpose |
 |---|---|---|---|
-| `orders.work` | `ANYCAST` | `orders.work` | Hàng đợi công việc gốc. |
-| `DLA` | `ANYCAST` | `DLQ` | Giữ message được broker dead-letter từ queue nguồn. |
-| `Expiry` | `ANYCAST` | `ExpiryQueue` | Giữ message được broker chuyển đi khi hết hạn. |
+| `orders.work` | `ANYCAST` | `orders.work` | Original work queue. |
+| `DLA` | `ANYCAST` | `DLQ` | Holds messages dead-lettered from the source queue. |
+| `Expiry` | `ANYCAST` | `ExpiryQueue` | Holds messages moved on expiration. |
 
-Một queue khai báo `durable="true"` có binding bền vững; điều này **không biến message `NON_PERSISTENT` thành persistent**. Trong lab, producer sẽ gửi message `PERSISTENT` để phép thử tập trung vào **điều kiện chuyển queue**.
+A queue declared `durable="true"` has a durable binding; that **does not convert `NON_PERSISTENT` messages into persistent ones**. In this lab, the producer sends `PERSISTENT` messages so tests stay focused on **queue-routing conditions**.
 
-Để tránh kết quả mơ hồ:
+To avoid ambiguous results:
 
-- Không khai báo trùng address/queue tên `orders.work`, `DLA`, `DLQ` hoặc `Expiry` trong cùng instance mà chưa kiểm tra topology hiện có.
-- Nếu queue đã được auto-create trước khi bạn chỉnh `broker.xml`, hãy kiểm tra **binding thực tế sau restart**; XML mới không nhất thiết tự thay đổi mọi thuộc tính của queue cũ.
-- Giữ **một queue ANYCAST** trên mỗi address đích trong lab. Với nhiều binding hoặc routing type khác, cần kiểm tra kỹ cách broker route message sang từng queue.
-- Bảo đảm client/role có quyền gửi đến source, tiêu thụ source và quyền browse/consume queue DLQ/expiry nếu cần; quyền quản trị đích lỗi thường nên hạn chế hơn quyền xử lý thường.
+- Do not declare duplicate `orders.work`, `DLA`, `DLQ`, or `Expiry` addresses/queues in the same instance without checking existing topology.
+- If a queue was auto-created before you edited `broker.xml`, inspect **the actual bindings after restart**; updated XML does not always rewrite every attribute of pre-existing queues.
+- Keep **one ANYCAST queue** per target address in the lab. With multiple bindings or other routing types, carefully verify how the broker routes messages to each queue.
+- Ensure client/roles have permission to send to and consume from source, plus browse/consume on DLQ/expiry queues if needed; error-queue admin access should generally be stricter than regular processing access.
 
-### 5.3. Vì sao tên queue `DLQ` không phải tên address `DLA`?
+### 5.3. Why Is Queue `DLQ` Named Differently from Address `DLA`?
 
-JMS ứng dụng có thể dùng **fully qualified queue name (FQQN)** theo dạng Artemis:
+JMS applications can use an Artemis **fully qualified queue name (FQQN)**:
 
 ```text
 orders.work::orders.work
@@ -229,22 +229,22 @@ DLA::DLQ
 Expiry::ExpiryQueue
 ```
 
-FQQN chỉ định rõ **address::queue**. Với địa chỉ gốc và queue cùng tên, code thường dùng `createQueue("orders.work")`. Nhưng với address lỗi tên `DLA` và queue tên `DLQ`, gọi `createQueue("DLQ")` có thể dẫn đến việc client cố thao tác trên **address `DLQ`**, chứ không phải queue `DLQ` gắn với `DLA`. Trong lab, luôn dùng:
+An FQQN explicitly specifies **address::queue**. When address and queue share a name, code typically calls `createQueue("orders.work")`. However, with error address `DLA` and queue `DLQ`, calling `createQueue("DLQ")` may attempt to access **address `DLQ`** rather than queue `DLQ` bound to `DLA`. In this lab, always use:
 
 ```java
 Queue deadLetters = session.createQueue("DLA::DLQ");
 Queue expired = session.createQueue("Expiry::ExpiryQueue");
 ```
 
-Không được hiểu FQQN là thao tác tạo queue binding bền vững: **server-side topology phải tồn tại/được tạo đúng từ trước** và consumer phải có quyền tương ứng.
+Do not think of FQQN as creating a durable queue binding: **server-side topology must already exist/be created properly** and the consumer must hold matching permissions.
 
-### 5.4. Các resource có thể được tự tạo — nhưng đừng mặc định
+### 5.4. Resources Can Be Auto-Created — But Do Not Assume
 
-Artemis hỗ trợ cơ chế tự tạo dead-letter và expiry resources ở những phiên bản/cấu hình thích hợp, với nhóm tùy chọn address-setting như:
+Artemis supports auto-creating dead-letter and expiry resources in compatible versions/configs via address-setting options such as:
 
 ```xml
-<!-- Ví dụ CƠ CHẾ KHÁC cho source address,
-     KHÔNG chèn đè lên static lab mà không chọn rõ một phương án. -->
+<!-- ALTERNATIVE MECHANISM example for source address;
+     DO NOT overwrite the static lab without choosing one approach clearly. -->
 <address-setting match="orders.work">
     <dead-letter-address>DLA</dead-letter-address>
     <expiry-address>Expiry</expiry-address>
@@ -253,39 +253,39 @@ Artemis hỗ trợ cơ chế tự tạo dead-letter và expiry resources ở nh�
 </address-setting>
 ```
 
-Khi bật auto-create resources, **tên queue được tạo có thể được ghép theo prefix/suffix và tên address nguồn**, không nhất thiết chính xác là `DLQ` hoặc `ExpiryQueue` như lab tĩnh. Artemis cũng cung cấp các tùy chọn liên quan đến prefix/suffix của queue tạo tự động; hãy kiểm tra tính năng và tên queue thực tế trên phiên bản broker đang dùng.
+With auto-create resources enabled, **generated queue names may combine prefixes/suffixes with the source address name**, rather than literally `DLQ` or `ExpiryQueue` as in the static lab. Artemis also offers options controlling auto-created queue prefixes/suffixes; verify exact features and generated names on your broker version.
 
-**Lựa chọn cho bài này:** Dùng **queue tĩnh ở mục 5.2** và **không cần bật auto-create dead-letter/expiry resources**. Như vậy các FQQN `DLA::DLQ` và `Expiry::ExpiryQueue` sẽ khớp chính xác mô hình. Khi chuyển sang auto-create, phải cập nhật cách browse, giám sát và reprocess theo các queue thực tế; không trộn hai phương án rồi cho rằng chỉ có một queue nhận.
+**Choice for this lesson:** Use the **static queues from Section 5.2** and **leave auto-create dead-letter/expiry resources off**. That way `DLA::DLQ` and `Expiry::ExpiryQueue` match the model exactly. When switching to auto-create, update browsing, monitoring, and reprocessing to match the actual queues; do not mix both approaches while assuming only one receiving queue exists.
 
-### 5.5. Khi nào cấu hình có hiệu lực?
+### 5.5. When Does Configuration Take Effect?
 
-Quy trình kiểm tra:
+Verification procedure:
 
-1. Dừng broker lab theo phương thức được hỗ trợ; sao lưu file `broker.xml`.
-2. Sửa đúng các khối `<address-settings>` và `<addresses>` hiện hữu.
-3. Khởi động lại broker; đọc log để xác nhận XML được nạp, không có lỗi schema/binding.
-4. Mở Artemis console/management, xác nhận **ba address và ba queue** như bảng.
-5. Xem policy **hiệu lực cho address `orders.work`**, đặc biệt `max-delivery-attempts`, `dead-letter-address` và `expiry-address`.
-6. Chỉ sau khi topology khớp mới chạy Java/JMS.
+1. Stop the lab broker via its supported method; back up `broker.xml`.
+2. Edit the existing `<address-settings>` and `<addresses>` blocks properly.
+3. Restart the broker; read logs to confirm XML loaded cleanly with no schema/binding errors.
+4. Open Artemis console/management and confirm **three addresses and three queues** as tabulated.
+5. Check the **effective policy for address `orders.work`**, especially `max-delivery-attempts`, `dead-letter-address`, and `expiry-address`.
+6. Only run Java/JMS once topology matches.
 
-Đây là hướng dẫn cho instance lab; không xóa và tạo lại một queue production đang có backlog để “sửa cho giống XML”.
+These steps are for a lab instance; never delete and recreate a production queue carrying a backlog just to "make it match the XML."
 
-## 6. Hai thí nghiệm tách biệt để tránh nhầm trigger
+## 6. Two Separate Experiments to Avoid Confusing Triggers
 
-| Bài test | Message được gửi | Tác động của consumer | Điều quan sát |
+| Test | Message sent | Consumer action | Observation |
 |---|---|---|---|
-| **Poison → DLQ** | `PERSISTENT`, **TTL=0** (không đặt hạn bởi producer). | Consumer rollback liên tiếp để đạt policy `max-delivery-attempts=3`. | Source queue giảm, queue `DLA::DLQ` nhận message. |
-| **TTL → expiry queue** | `PERSISTENT`, **TTL=2500ms**. | **Không mở consumer** ở source trong thời gian đợi. | Khi broker phát hiện hết hạn, queue `Expiry::ExpiryQueue` nhận message. |
+| **Poison → DLQ** | `PERSISTENT`, **TTL=0** (no producer expiration). | Consumer rolls back repeatedly to hit `max-delivery-attempts=3`. | Source queue drops; `DLA::DLQ` receives message. |
+| **TTL → expiry queue** | `PERSISTENT`, **TTL=2500ms**. | **No consumer** running on source during wait window. | Once broker detects expiration, `Expiry::ExpiryQueue` receives message. |
 
-Phải chạy trên **queue nguồn sạch** hoặc hoàn thành riêng từng tình huống. Nếu gửi message TTL rồi lại chạy poison consumer, consumer có thể nhận message chưa hết hạn và làm kết quả khó diễn giải.
+Run each on a **clean source queue** or finish one scenario before starting the next. If you send a TTL message and then run the poison consumer, the consumer may grab the message before expiration and obscure the result.
 
-Đối với poison message, khi đã dead-letter, không nên kỳ vọng message còn nằm ở source queue. Đối với expiry, message có thể nằm ở source một lúc sau thời điểm expiration vì cơ chế scan/dispatch của broker chưa xử lý; không coi đây là thiếu cấu hình ngay lập tức.
+For a poison message, once dead-lettered, do not expect it to remain in the source queue. For expiry, a message may linger on the source queue briefly past its expiration timestamp until the broker's expiry scanner runs; do not immediately assume missing configuration.
 
-## 7. Java/Jakarta JMS: tạo poison, TTL và browse đúng queue
+## 7. Java/Jakarta JMS: Creating Poison, TTL, and Browsing the Right Queue
 
-Ví dụ này dùng **Artemis 2.38.x/Jakarta Messaging**, minh họa với `artemis-jakarta-client:2.38.0` và **JDK 17**. Đó là phiên bản cụ thể để mô tả API, **không phải tuyên bố bản mới nhất**; trên hệ thống thật cần chọn client tương thích phiên bản broker/JDK và kiểm tra cấu hình acceptor. Với ActiveMQ Classic 5.x dùng `javax.jms`, tên class factory và dependency **không giống** ví dụ này.
+This example uses **Artemis 2.38.x/Jakarta Messaging**, illustrated with `artemis-jakarta-client:2.38.0` and **JDK 17**. That specific version illustrates the API, **not a claim of being the latest release**; in real systems choose a client matching your broker/JDK and verify acceptor config. ActiveMQ Classic 5.x using `javax.jms` has **different** factory classes and dependencies.
 
-Tạo dự án Maven:
+Create the Maven project:
 
 ```text
 artemis-dead-letter-expiry-lab/
@@ -293,7 +293,7 @@ artemis-dead-letter-expiry-lab/
 └── src/main/java/lab/DeadLetterExpiryLab.java
 ```
 
-### 7.1. Maven dependency
+### 7.1. Maven Dependency
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -336,7 +336,7 @@ artemis-dead-letter-expiry-lab/
 </project>
 ```
 
-### 7.2. Code đầy đủ
+### 7.2. Complete Code
 
 ```java
 package lab;
@@ -366,7 +366,7 @@ public final class DeadLetterExpiryLab {
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                "Dùng: send-poison | consume-poison | send-expiring "
+                "Usage: send-poison | consume-poison | send-expiring "
                 + "| browse-source | browse-dlq | browse-expiry");
         }
 
@@ -375,7 +375,7 @@ public final class DeadLetterExpiryLab {
             url = "tcp://127.0.0.1:61616";
         }
 
-        // Không hardcode credential của broker trong source.
+        // Never hardcode broker credentials in source.
         String username = System.getenv("ARTEMIS_USER");
         String password = System.getenv("ARTEMIS_PASSWORD");
         ActiveMQConnectionFactory factory =
@@ -385,7 +385,7 @@ public final class DeadLetterExpiryLab {
                 : factory.createConnection(username, password);
 
         try {
-            // Session transacted: gửi có commit, lỗi xử lý có rollback.
+            // Transacted session: send commits, processing errors roll back.
             Session session = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
             try {
@@ -411,7 +411,7 @@ public final class DeadLetterExpiryLab {
                         break;
                     default:
                         throw new IllegalArgumentException(
-                                "Mode không hợp lệ: " + args[0]);
+                                "Invalid mode: " + args[0]);
                 }
             } finally {
                 session.close();
@@ -437,7 +437,7 @@ public final class DeadLetterExpiryLab {
                     message,
                     DeliveryMode.PERSISTENT,
                     4,           // JMS priority
-                    ttlMillis);   // 0 = không giới hạn TTL do producer đặt
+                    ttlMillis);   // 0 = no producer-imposed TTL limit
             session.commit();
             System.out.println("SENT/COMMITTED " + category
                     + " id=" + message.getJMSMessageID()
@@ -452,8 +452,8 @@ public final class DeadLetterExpiryLab {
         Queue source = session.createQueue(SOURCE);
         MessageConsumer consumer = session.createConsumer(source);
         try {
-            // max-delivery-attempts=3 trong broker.xml của bài lab.
-            // Giới hạn vòng lặp để không bao giờ thử vô hạn.
+            // max-delivery-attempts=3 in this lab's broker.xml.
+            // Bound the loop so it never retries forever.
             for (int i = 1; i <= 5; i++) {
                 Message message = consumer.receive(6000);
                 if (message == null) {
@@ -470,7 +470,7 @@ public final class DeadLetterExpiryLab {
                         + " attempt=" + count
                         + " redelivered=" + message.getJMSRedelivered());
 
-                // Giả lập xử lý thất bại. Không gọi acknowledge().
+                // Simulate processing failure. Do not acknowledge().
                 session.rollback();
                 System.out.println("ROLLED_BACK");
             }
@@ -500,8 +500,8 @@ public final class DeadLetterExpiryLab {
                         + message.getStringProperty("requestId")
                         + " | body=" + body);
 
-                // Tìm metadata broker về nguồn gốc/chuyển đích;
-                // tên field thực tế phụ thuộc version/protocol.
+                // Inspect broker metadata about origin/redirection;
+                // actual property names vary by version/protocol.
                 Enumeration<?> props = message.getPropertyNames();
                 while (props.hasMoreElements()) {
                     String key = (String) props.nextElement();
@@ -518,50 +518,50 @@ public final class DeadLetterExpiryLab {
         }
         System.out.println("BROWSED " + queueFqqn
                 + ": " + found + " message(s)");
-        // QueueBrowser không consume/ack message.
+        // QueueBrowser does not consume/ack messages.
     }
 }
 ```
 
-### 7.3. Vì sao chọn những API này?
+### 7.3. Why These APIs Were Chosen
 
-- `ActiveMQConnectionFactory` thuộc package **`org.apache.activemq.artemis.jms.client`**, cùng Jakarta API `jakarta.jms.*`; không nhầm với factory của ActiveMQ Classic.
-- `Session.SESSION_TRANSACTED` giúp mô phỏng **rollback thật của lượt nhận** thay vì chỉ ném exception rồi dựa vào một acknowledgment mode không rõ.
-- `producer.send(message, DeliveryMode.PERSISTENT, 4, ttlMillis)` đặt TTL **cho lần gửi**. `ttlMillis=0` không thiết lập thời hạn từ producer; broker vẫn có thể có chính sách expiration/expiry riêng.
-- `session.commit()` ở producer xác nhận **JMS transaction gửi**. Nếu commit ném `JMSException` khi mạng lỗi, kết quả có thể **chưa xác định**; ứng dụng production cần business idempotency.
-- `MessageConsumer.receive()` ở mode thử poison chỉ nhận message rồi `rollback()`; nếu source queue còn message của bài khác, nó cũng có thể nhận nhầm. **Phải tách phép thử**.
-- `QueueBrowser` cho phép xem message mà **không ack hoặc thay đổi backlog do thao tác consume**. Trong hệ thống có producer/consumer đồng thời, kết quả enumeration không phải snapshot nguyên tử.
-- Các tên `DLA::DLQ` và `Expiry::ExpiryQueue` là **FQQN của cấu hình tĩnh ở mục 5**, không nhất thiết đúng khi dùng auto-created queue hay deployment khác.
+- `ActiveMQConnectionFactory` from **`org.apache.activemq.artemis.jms.client`** paired with Jakarta API `jakarta.jms.*`; do not confuse with the ActiveMQ Classic factory.
+- `Session.SESSION_TRANSACTED` simulates a **real receive rollback** instead of just throwing an exception under an unclear acknowledgment mode.
+- `producer.send(message, DeliveryMode.PERSISTENT, 4, ttlMillis)` sets TTL **for the send**. `ttlMillis=0` sets no producer expiration; the broker may still enforce its own expiration/expiry policies.
+- `session.commit()` on the producer confirms the **send JMS transaction**. If commit throws `JMSException` on a network drop, the outcome can be **unknown**; production apps need business idempotency.
+- `MessageConsumer.receive()` in poison mode receives and calls `rollback()`; if the source queue contains leftover messages from another test, it may receive the wrong message. **Isolate test runs.**
+- `QueueBrowser` inspects messages without **ACKing or modifying backlog by consuming**. Under concurrent producers/consumers, enumeration is not an atomic snapshot.
+- `DLA::DLQ` and `Expiry::ExpiryQueue` are **FQQNs for the static config in Section 5** and will not automatically match auto-created queues or other deployments.
 
-Code không thực hiện replay tự động. Đây là quyết định có chủ đích: replay poison message chưa sửa sẽ tạo một vòng nhận lỗi → DLQ → replay vô hạn, và replay event hết hạn có thể vi phạm tính đúng đắn của nghiệp vụ.
+The code intentionally performs no automatic replay. Replaying an unfixed poison message creates an infinite error → DLQ → replay loop, and replaying an expired event can violate business correctness.
 
-## 8. Kịch bản A — một poison message chuyển vào DLQ
+## 8. Scenario A — A Poison Message Moves to the DLQ
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-Đảm bảo broker có:
+Ensure the broker has:
 
-- Source queue `orders.work`, chưa có message khác và không có consumer ngoài lab.
-- `max-delivery-attempts=3`, `redelivery-delay=1000`, `dead-letter-address=DLA` đang có hiệu lực.
-- `DLA` có queue binding `DLQ` để giữ dead-letter message.
-- Không có TTL ngắn hoặc policy expiry làm thay đổi phép thử.
+- Source queue `orders.work`, empty of other messages and with no external consumers.
+- `max-delivery-attempts=3`, `redelivery-delay=1000`, `dead-letter-address=DLA` in effect.
+- `DLA` with queue binding `DLQ` to hold dead-lettered messages.
+- No short TTL or expiry policy altering the test.
 
-Chạy từ thư mục dự án:
+Run from the project directory:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DeadLetterExpiryLab" "-Dexec.args=send-poison"
 mvn -q compile exec:java "-Dexec.mainClass=lab.DeadLetterExpiryLab" "-Dexec.args=browse-source"
 ```
 
-Source queue thường đang có **một message** được gửi persistent, chưa ai tiêu thụ.
+The source queue now holds **one** persistently sent, unconsumed message.
 
-### 8.2. Tạo các lần delivery thất bại
+### 8.2. Inducing Failed Deliveries
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DeadLetterExpiryLab" "-Dexec.args=consume-poison"
 ```
 
-Đầu ra minh họa:
+Illustrative output:
 
 ```text
 DELIVERY 1 id=ID:... attempt=1 redelivered=false
@@ -573,16 +573,16 @@ ROLLED_BACK
 NO_MORE_DELIVERIES (source may be empty/DLQ)
 ```
 
-Tổng số lượt giao thực tế được giới hạn bởi policy của Artemis và có thể phụ thuộc thời điểm broker xử lý rollback; `JMSXDeliveryCount` là metadata hữu ích nhưng **không thay thế việc xem policy runtime**. `receive(6000)` trả `null` chỉ cho biết không có message để nhận trong thời hạn, **chưa tự chứng minh** nó đã vào DLQ. Cần kiểm tra queue đích.
+Actual total deliveries are bounded by Artemis policy and depend on broker rollback timing; `JMSXDeliveryCount` is useful metadata but **does not replace checking runtime policy**. `receive(6000)` returning `null` only tells you nothing arrived within the wait window—**it does not by itself prove DLQ arrival**. Check the target queue.
 
-### 8.3. Browse DLQ bằng FQQN
+### 8.3. Browsing the DLQ by FQQN
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DeadLetterExpiryLab" "-Dexec.args=browse-dlq"
 mvn -q compile exec:java "-Dexec.mainClass=lab.DeadLetterExpiryLab" "-Dexec.args=browse-source"
 ```
 
-Với một message poison cô lập và cấu hình đúng, kỳ vọng:
+With an isolated poison message and proper configuration, expect:
 
 ```text
 [1] queue=DLA::DLQ | id=ID:... | requestId=... | body=POISON example, requestId=...
@@ -590,36 +590,36 @@ BROWSED DLA::DLQ: 1 message(s)
 BROWSED orders.work: 0 message(s)
 ```
 
-Các dòng metadata bổ sung do `browse()` in ra có thể khác giữa phiên bản Artemis và giao thức JMS. Hãy tìm **original address/queue** khi broker cung cấp; mục tiêu là truy ra message đã đến từ `orders.work`, không dựa riêng vào queue hiện tại.
+Extra metadata lines printed by `browse()` may vary across Artemis versions and JMS protocols. Look for **original address/queue** if provided by the broker; the goal is tracing the message back to `orders.work`, not relying solely on its current queue.
 
-**Điều đã chứng minh:** Source message đã được broker chuyển sang queue gắn với dead-letter address sau những lần delivery thất bại. **Điều chưa chứng minh:** Message đã được xử lý thành công về nghiệp vụ hoặc việc tự động replay sẽ an toàn.
+**What has been proven:** The source message was moved by the broker to the queue bound to the dead-letter address after failed deliveries. **What has not been proven:** That business processing succeeded or that automatic replay would be safe.
 
-## 9. Kịch bản B — message hết hạn chuyển vào expiry queue
+## 9. Scenario B — An Expired Message Moves to the Expiry Queue
 
-Phép thử này **không chạy đồng thời** với poison consumer.
+Do **not** run this test concurrently with the poison consumer.
 
-### 9.1. Gửi một message TTL ngắn, không có consumer
+### 9.1. Sending a Short-TTL Message with No Consumer
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DeadLetterExpiryLab" "-Dexec.args=send-expiring"
 ```
 
-Lệnh đặt TTL **2.500ms** và gửi message persistent. Không chạy `consume-poison` hoặc consumer khác trên `orders.work` trong khoảng quan sát. Khi producer hoàn thành:
+This sets a **2,500ms** TTL and sends a persistent message. Do not run `consume-poison` or other consumers on `orders.work` during observation. Once the producer finishes:
 
-1. Message có thể ở source queue trước khi hết hạn.
-2. Sau khi TTL đến và broker kiểm tra expiry, message không còn hợp lệ để giao như công việc thường.
-3. Nếu `expiry-address=Expiry` áp dụng và queue `ExpiryQueue` nhận đúng, message xuất hiện ở `Expiry::ExpiryQueue`.
+1. The message sits on the source queue before expiration.
+2. Once TTL elapses and the broker checks expiry, the message is no longer eligible for normal delivery.
+3. With `expiry-address=Expiry` applied and `ExpiryQueue` bound, the message appears at `Expiry::ExpiryQueue`.
 
-### 9.2. Quan sát sau thời điểm expiration
+### 9.2. Observing After Expiration
 
-Đợi đủ thời gian để broker chạy cơ chế kiểm tra expiry (nhiều hơn TTL 2,5 giây, và có thể cần chờ thêm theo scan period/cấu hình thực tế), sau đó:
+Wait long enough for the broker's expiry check to run (longer than the 2.5s TTL, plus any scan period in your config), then run:
 
 ```bash
 mvn -q compile exec:java "-Dexec.mainClass=lab.DeadLetterExpiryLab" "-Dexec.args=browse-expiry"
 mvn -q compile exec:java "-Dexec.mainClass=lab.DeadLetterExpiryLab" "-Dexec.args=browse-source"
 ```
 
-Đầu ra minh họa:
+Illustrative output:
 
 ```text
 [1] queue=Expiry::ExpiryQueue | id=ID:... | requestId=... | body=EXPIRING example, requestId=...
@@ -627,184 +627,184 @@ BROWSED Expiry::ExpiryQueue: 1 message(s)
 BROWSED orders.work: 0 message(s)
 ```
 
-Nếu expiry queue chưa thấy message ngay:
+If the expiry queue does not show the message right away:
 
-- Xác nhận **thời gian UTC/clock và TTL** được tính đúng, không cần suy diễn từ giờ hiển thị của UI.
-- Kiểm tra broker có đang chạy cơ chế expiry scan/scheduled expiration và đã đến chu kỳ chưa.
-- Đối chiếu `expiry-address` ở address-setting thực sự áp dụng cho `orders.work`.
-- Xác nhận `Expiry` có queue binding `ExpiryQueue` và client dùng đúng FQQN.
-- Kiểm tra message có bị consumer khác nhận/ack trước lúc hết hạn hoặc đã bị policy khác loại không.
+- Verify **UTC/clock synchronization and TTL** math rather than relying on UI display timezones.
+- Check whether the broker's expiry scanner/scheduled expiration has executed its cycle.
+- Verify `expiry-address` in the effective address-setting for `orders.work`.
+- Confirm `Expiry` has queue binding `ExpiryQueue` and the client uses the exact FQQN.
+- Check whether another consumer read/acked it before expiration or another policy discarded it.
 
-Đừng sửa redelivery policy để xử lý một vấn đề **thuần TTL**. Với kịch bản này, không có lỗi handler và không cần một lần `rollback()` nào.
+Do not tweak redelivery policy to solve a **pure TTL** issue. In this scenario, there are zero handler errors and zero `rollback()` calls.
 
-### 9.3. Các metadata hữu ích
+### 9.3. Useful Metadata
 
-Artemis có thể ghi thêm thông tin nội bộ về **address/queue gốc** khi dead-letter/expire và thời điểm expiry thực tế. Tên property có thể mang tiền tố của broker, ví dụ những trường liên quan đến *original address*, *original queue* hoặc *actual expiry*. Cách biểu diễn một số property có thể thay đổi theo phiên bản/client, nên hãy đọc metadata qua management hoặc liệt kê JMS properties như trong code, thay vì hardcode một schema metadata chưa được kiểm chứng cho toàn bộ phiên bản.
+Artemis may record internal properties about the **original address/queue** upon dead-lettering/expiry as well as actual expiry time. Property names may carry broker prefixes, such as fields related to *original address*, *original queue*, or *actual expiry*. Exact representation can vary across versions/clients, so inspect metadata via management or enumerate JMS properties as in the code rather than hardcoding an unverified metadata schema across all versions.
 
-**Đừng nhầm `JMSExpiration` trên message đã được chuyển đến expiry queue với một hợp đồng về thời hạn giữ ở queue đích.** Khi broker chuyển và điều chỉnh metadata, expiry queue còn chịu các chính sách lưu giữ riêng; muốn xác định lúc message thật sự hết hạn ở queue gốc, ưu tiên thông tin original/actual expiry mà broker cung cấp.
+**Do not mistake `JMSExpiration` on a message already moved to the expiry queue for a retention contract on that target queue.** When the broker moves and updates metadata, the expiry queue has its own retention rules; to know when the message originally expired on the source queue, check broker-supplied original/actual expiry metadata.
 
-## 10. Một source queue, hai nhánh vận hành khác nhau
+## 10. One Source Queue, Two Distinct Operational Branches
 
-| Khía cạnh | Dead-letter queue | Expiry queue |
+| Aspect | Dead-letter queue | Expiry queue |
 |---|---|---|
-| Điều kiện vào | Vượt giới hạn giao thử/loại bỏ theo dead-letter policy. | Message hết hạn trước khi được tiêu thụ phù hợp. |
-| Nguyên nhân phổ biến | Payload sai, dependency chết lâu, xử lý quá chậm, rollback liên tục. | TTL quá ngắn, backlog cao, consumer offline lâu, SLA xử lý bị vượt. |
-| Policy nguồn | `dead-letter-address`, `max-delivery-attempts`, `redelivery-delay`. | `expiry-address` và TTL/expiration cùng chính sách expiry. |
-| Address nhận | `DLA` trong lab. | `Expiry` trong lab. |
-| Queue giữ | `DLQ` trên `DLA`. | `ExpiryQueue` trên `Expiry`. |
-| Có phải retry thành công? | Không. Message còn yêu cầu triage. | Không. Message không còn đáp ứng thời hạn gốc. |
-| Hướng xử lý | Phân loại lỗi, sửa dependency/payload, đối soát business key, replay có kiểm soát. | Phân tích SLA/TTL/backlog; thường không tự replay message hết hạn. |
-| Metric cần xem | Delivery attempts, DLQ depth, tuổi message, reason code, retry/delay. | Expired count, age, TTL, expiry queue depth, consumer lag. |
+| Entry condition | Exceeded delivery attempts / routed per dead-letter policy. | Message expired before eligible consumption. |
+| Common causes | Bad payload, prolonged dependency outage, slow processing, repeated rollbacks. | TTL too short, high backlog, consumer offline too long, missed processing SLA. |
+| Source policy | `dead-letter-address`, `max-delivery-attempts`, `redelivery-delay`. | `expiry-address` and TTL/expiration plus expiry policies. |
+| Target address | `DLA` in lab. | `Expiry` in lab. |
+| Holding queue | `DLQ` under `DLA`. | `ExpiryQueue` under `Expiry`. |
+| Was retry successful? | No. Message still requires triage. | No. Message no longer meets original time constraints. |
+| Remediation path | Triage failure, fix dependency/payload, reconcile business key, controlled replay. | Analyze SLA/TTL/backlog; usually do not blindly replay expired messages. |
+| Metrics to watch | Delivery attempts, DLQ depth, message age, reason codes, retry/delay. | Expired count, age, TTL, expiry queue depth, consumer lag. |
 
-Đặc biệt, **DLQ tăng không tự động đồng nghĩa consumer gặp bug**: một phụ thuộc downstream có thể outage kéo dài hơn giới hạn retry. **Expiry queue tăng không tự động đồng nghĩa broker làm mất message**: TTL và backlog có thể không tương thích. Hai metric này nên được phân tích với tiêu chí nghiệp vụ khác nhau.
+Specifically, **DLQ growth does not automatically mean the consumer has a bug**: a downstream dependency outage can outlast the retry budget. **Expiry queue growth does not automatically mean the broker dropped messages**: TTL and backlog may be mismatched. Both metrics require distinct business criteria during analysis.
 
-## 11. Topology nâng cao: nhiều source queue, nhiều DLQ/expiry queue
+## 11. Advanced Topology: Multiple Source Queues, Multiple DLQs/Expiry Queues
 
-### 11.1. Dùng chung một address nhận
+### 11.1. Sharing One Target Address
 
-Giả sử hai source address `orders.work` và `billing.work` đều cấu hình:
+Suppose two source addresses `orders.work` and `billing.work` both configure:
 
 ```xml
 <dead-letter-address>DLA</dead-letter-address>
 <expiry-address>Expiry</expiry-address>
 ```
 
-Nếu cả hai route đến **cùng queue `DLQ`** và **cùng queue `ExpiryQueue`** như lab, các message từ nhiều nguồn có thể bị trộn. Đây là lựa chọn vận hành có thể hợp lý khi quy mô nhỏ, nhưng yêu cầu:
+If both route to the **same `DLQ`** and **same `ExpiryQueue`** as in the lab, messages from multiple sources mix together. This can work at small scale, provided you ensure:
 
-- Có thể truy về source address/queue gốc và business/correlation ID.
-- Quyền triage không làm lộ dữ liệu nhạy cảm giữa những team.
-- Không replay một message của `billing.work` sang `orders.work` vì chỉ nhìn tên queue hiện tại.
-- Metric và chính sách retention phân loại theo nguồn, không chỉ tổng backlog.
+- Ability to trace back to the original source address/queue and business/correlation ID.
+- Triage permissions do not expose sensitive data across teams.
+- Never replay a `billing.work` message into `orders.work` by looking only at the current queue name.
+- Metrics and retention policies are broken down by source, not just total backlog.
 
-### 11.2. Khi cần queue tách theo source
+### 11.2. When Separate Queues Per Source Are Needed
 
-Đối với môi trường nhiều tenant hoặc nhiều domain, cân nhắc **dead-letter/expiry queue riêng** cho từng nguồn, thông qua cấu hình tĩnh hoặc cơ chế auto-create resources có naming convention. Khi dùng auto-create, phải xác minh:
+In multi-tenant or multi-domain environments, consider **dedicated dead-letter/expiry queues** per source via static definitions or auto-create resources with naming conventions. When using auto-create, verify:
 
-1. Source address nào được address-setting match.
-2. Resource nào sẽ được broker tạo (address, queue và tên thực).
-3. FQQN của queue cần browse/consume.
-4. Quyền/retention/alert của từng queue.
+1. Which source addresses match the address-setting.
+2. Which resources the broker will actually create (addresses, queues, exact names).
+3. The FQQN of the queue to browse/consume.
+4. Permissions, retention, and alerting on each created queue.
 
-Không nên vừa cấu hình một queue tĩnh `DLA::DLQ` vừa giả định auto-created queues sẽ có **cùng tên đó** và cùng policy. Với nhiều queue trên một address, **routing type/binding** sẽ quyết định bản nào vào queue nào; hãy quan sát thực tế thay vì suy luận chỉ từ tên address.
+Do not define a static `DLA::DLQ` queue while assuming auto-created queues will share **that exact name** and policy. With multiple queues on one address, **routing type/bindings** govern where copies land; observe actual runtime state rather than guessing from address names.
 
-### 11.3. Topic subscription cũng có thể dead-letter hoặc expire
+### 11.3. Topic Subscriptions Can Also Dead-Letter or Expire
 
-Trong một address `MULTICAST`, các queue subscription có backlog và trạng thái ack riêng. Một event có thể:
+On a `MULTICAST` address, subscription queues maintain independent backlogs and ack states. A single event can be:
 
-- Được subscriber A xử lý/ack thành công.
-- Gặp rollback nhiều lần ở subscriber B, rồi bản thuộc queue B được dead-letter.
-- Hết hạn trong backlog của subscriber C vì consumer offline quá lâu.
+- Successfully processed and acked by subscriber A.
+- Rolled back repeatedly by subscriber B, dead-lettering queue B's copy.
+- Expired in subscriber C's backlog because its consumer stayed offline too long.
 
-Không kết luận rằng event “toàn topic” đã bị dead-letter hoặc hết hạn chỉ vì một queue subscription chuyển message đi. Đối với Artemis, hãy tìm **source queue cụ thể** bên cạnh source address, nhất là khi nhiều subscription cùng chia address.
+Never conclude an event was dead-lettered or expired "across the whole topic" just because one subscription queue moved it. In Artemis, look up the **specific source queue** alongside the source address, especially when multiple subscriptions share an address.
 
-## 12. Reprocess và dọn DLQ/expiry queue an toàn
+## 12. Reprocessing and Safely Cleaning Up DLQs/Expiry Queues
 
-### 12.1. Không tự động chuyển mọi message từ DLQ về source
+### 12.1. Never Automatically Move Every DLQ Message Back to Source
 
-Khi một message đến DLQ, broker đã xác định **chuỗi xử lý tự động không thành công theo policy**. Đưa nó về source ngay lập tức thường chỉ lặp lại lỗi cũ và tạo vòng lặp:
+When a message enters the DLQ, the broker has determined **automated handling failed under policy**. Moving it straight back to source usually repeats the same error and creates a loop:
 
 ```text
-source queue -> consumer lỗi -> max attempts -> DLQ
-     ^                                       |
-     +--------------- replay tự động --------+
+source queue -> consumer error -> max attempts -> DLQ
+     ^                                            |
+     +----------------- auto replay --------------+
 ```
 
-Để replay có kiểm soát:
+For controlled replay:
 
-1. Xác định **source address/queue gốc**, `requestId`, loại lỗi, số lần thử và service sở hữu nghiệp vụ.
-2. Kiểm tra dependency đã phục hồi, payload đã được sửa hoặc ứng dụng đã triển khai bản hỗ trợ schema tương ứng.
-3. **Đối soát side effect** theo business key; một lần xử lý trước đó có thể đã thành công dù ack/commit bị mất.
-4. Quyết định cách replay: giữ nguyên payload, tạo message sửa lỗi có tham chiếu bản gốc, hoặc chuyển sang một kênh xử lý thủ công.
-5. Nếu re-publish, giữ `businessRequestId` ổn định để consumer idempotent; đặt TTL, priority, delivery mode và correlation metadata có chủ đích. Không tùy tiện sao chép toàn bộ header provider-managed.
-6. Ghi nhận operator, thời gian, lý do, source và message ID mới. Xác nhận trạng thái thành công trước khi xóa/ack message trong DLQ.
+1. Identify **original source address/queue**, `requestId`, failure type, attempt count, and owning service.
+2. Confirm the dependency recovered, payload was repaired, or the application deployed a fix supporting the schema.
+3. **Reconcile side effects** by business key; an earlier attempt might have succeeded despite a lost ack/commit.
+4. Choose how to replay: keep payload as-is, construct a repaired message referencing the original, or route to a manual handling channel.
+5. If republishing, keep `businessRequestId` stable for idempotent consumers; explicitly set TTL, priority, delivery mode, and correlation metadata. Do not blindly copy every provider-managed header.
+6. Log operator, timestamp, reason, source, and new message ID. Confirm completion before deleting/acking the DLQ message.
 
-Một cách triển khai bằng **JMS local transaction** khi source và DLQ nằm trên cùng broker là nhận một message từ `DLA::DLQ`, tạo một **message mới** gửi về queue nguồn và `commit()` trong **cùng transacted session**. Như vậy việc tiêu thụ bản DLQ và gửi bản replay cùng là các thao tác JMS thuộc một transaction. Tuy nhiên, bạn vẫn phải xử lý tình huống **kết quả commit chưa xác định** và tác động nghiệp vụ trùng. Không tự động replay trên production bằng một script chỉ vì có hàng đợi.
+One **JMS local transaction** approach when source and DLQ share the same broker is to receive one message from `DLA::DLQ`, produce a **new message** to the source queue, and `commit()` within **the same transacted session**. That puts DLQ consumption and replay send inside one JMS transaction. Even so, you must still handle **ambiguous commit outcomes** and duplicate business effects. Never auto-replay in production with a blind script just because a queue exists.
 
-### 12.2. Expiry queue thường đòi hỏi quyết định khác DLQ
+### 12.2. Expiry Queues Usually Require Different Decisions Than DLQs
 
-Ví dụ `QuoteRequested` hết TTL vì giá đã quá hạn thì replay sau 30 phút có thể **sai nghiệp vụ**. Đối với expiry message, hãy đặt câu hỏi:
+For instance, if `QuoteRequested` expired because the price quote went stale, replaying it 30 minutes later may be **business-wrong**. For expired messages, ask:
 
-- Tại sao message chờ lâu hơn TTL? Consumer offline, throughput thấp, selector sai, không có queue binding hay network lỗi?
-- TTL được chọn có phù hợp SLA và thời gian xử lý thực tế không?
-- Có cần phát **yêu cầu mới** với timestamp/version mới, thay vì replay payload đã hết hạn?
-- Message có chỉ để phân tích/kiểm toán rồi xóa theo retention không?
+- Why did the message wait longer than its TTL? Consumer offline, low throughput, wrong selector, missing queue binding, or network failure?
+- Does the chosen TTL match real SLAs and processing times?
+- Should you emit a **new request** with a fresh timestamp/version instead of replaying the expired payload?
+- Is the message only needed for analytics/auditing before retention cleanup?
 
-Đừng “chữa” expiry bằng cách đặt TTL vô hạn trên mọi message. Điều đó có thể gây backlog lớn và khiến ứng dụng xử lý những tác vụ vốn không còn giá trị.
+Never "fix" expiry by setting infinite TTL on all messages. That builds huge backlogs and causes applications to execute stale work.
 
-### 12.3. Retention, quyền truy cập và dữ liệu nhạy cảm
+### 12.3. Retention, Access Control, and Sensitive Data
 
-DLQ/expiry queue có thể chứa nội dung đã xử lý thất bại, dữ liệu nghiệp vụ hoặc thông tin cá nhân. Cần:
+DLQs/expiry queues can contain failed business records or personal data. Enforce:
 
-- Phân quyền **browse/consume**, **send**, **purge** và quản trị riêng theo vai trò.
-- Không in body đầy đủ trong production log. Mã `browse()` của lab chỉ phù hợp với **payload thử nghiệm không nhạy cảm**.
-- Đặt chính sách giữ dữ liệu, dung lượng/quota, cleanup có xác nhận và nơi lưu audit trail.
-- Dùng cảnh báo theo **tuổi message, tốc độ tăng, số nguồn lỗi và tỷ lệ hồi phục**, không chỉ số lượng tổng.
+- Separate **browse/consume**, **send**, **purge**, and admin permissions by role.
+- Do not print full bodies in production logs. The lab's `browse()` code is only suitable for **non-sensitive test payloads**.
+- Retention policies, disk/quota limits, audited cleanup, and audit trail storage.
+- Alerts on **message age, growth rate, failing source count, and recovery rate** rather than raw totals alone.
 
-Khi queue đã tích nhiều message, thao tác purge là hành động mất dữ liệu có chủ đích; phải biết chính xác FQQN, phạm vi và quyền sở hữu trước khi thực hiện.
+When queues accumulate large backlogs, purging is deliberate data loss; confirm exact FQQN, scope, and ownership before purging.
 
-## 13. Runbook chẩn đoán nhanh
+## 13. Quick Diagnostic Runbook
 
-| Hiện tượng | Nguyên nhân cần loại trừ | Hành động kiểm chứng |
+| Symptom | Causes to rule out | Verification action |
 |---|---|---|
-| Đã khai báo `dead-letter-address=DLA` nhưng không thấy queue DLQ | Chỉ có address, chưa có binding; dùng auto-create nhưng queue được đặt tên khác. | Xem **address + queue binding** ở runtime, đối chiếu `DLA::DLQ`. |
-| Message rollback mãi mà không vào DLQ | Policy không match, giới hạn attempts khác thực tế, transaction không rollback như dự kiến. | Xem source address, `max-delivery-attempts`, attempt counter, session mode. |
-| Message rời source nhưng DLQ không có | Có thể hết TTL, expiry policy, selector/consumer khác, purge; hoặc đích lỗi không có queue nhận. | Kiểm tra **cả DLQ và expiry queue**, log, metrics và routing. |
-| Message có TTL đã qua nhưng vẫn thấy ở source | Chưa đến expiry scan, đồng hồ/mốc TTL sai, message đang delivering. | Kiểm tra `JMSExpiration`, expiry scanner, delivering count. |
-| `ExpiryQueue` không có message sau khi gửi TTL | `expiry-address` không match, thiếu queue binding, consumer đã nhận/ack hoặc expiry chưa được xử lý. | Đối chiếu topology, TTL thực tế và quyền browse FQQN. |
-| `createQueue("DLQ")` không cho ra dữ liệu | Dùng **tên queue** nhưng Artemis cần xác định address khác tên. | Dùng `createQueue("DLA::DLQ")` với binding tĩnh trong lab. |
-| Sau bật auto-create, có nhiều queue DLQ tên lạ | Resource naming theo prefix/suffix và source address; queue tĩnh/queue tự tạo cùng tồn tại. | Liệt kê queue binding thực, kiểm tra policy auto-create và naming convention. |
-| DLQ tăng vọt khi dependency outage | Retry quá nhanh hoặc giới hạn thấp so với thời gian phục hồi. | Xem backoff, max attempts, error rate, circuit breaker, health của dependency. |
-| Expiry tăng vọt trong giờ cao điểm | TTL nhỏ so với queue latency và consumer throughput. | So sánh message age, thời gian chờ p95/p99, SLA và capacity. |
-| Replay message rồi bị dead-letter lần nữa | Root cause chưa sửa, business key trùng hoặc retry/replay sai destination. | Kiểm tra rejection reason, source FQQN, idempotency, log phiên bản mới. |
+| Declared `dead-letter-address=DLA` yet no DLQ seen | Address exists without queue binding; auto-create used a different queue name. | Inspect **address + queue bindings** at runtime; compare `DLA::DLQ`. |
+| Message keeps rolling back without entering DLQ | Policy mismatch, actual attempt limit differs, transaction not rolling back as expected. | Check source address, `max-delivery-attempts`, attempt counter, session mode. |
+| Message leaves source yet missing from DLQ | May have expired (TTL/expiry policy), taken by another selector/consumer, purged; or error address lacks a queue. | Check **both DLQ and expiry queue**, logs, metrics, and routing. |
+| Message past TTL still visible on source | Expiry scan hasn't run yet, clock/TTL skew, message currently delivering. | Check `JMSExpiration`, expiry scanner, delivering count. |
+| `ExpiryQueue` empty after sending TTL message | `expiry-address` mismatch, missing queue binding, consumer already acked, or expiry not yet swept. | Check topology, actual TTL, and FQQN browse permissions. |
+| `createQueue("DLQ")` returns nothing | Used **queue name**, whereas Artemis needs the differently named address. | Use `createQueue("DLA::DLQ")` with the lab's static binding. |
+| After enabling auto-create, many odd DLQ names appear | Resource naming uses prefix/suffix plus source address; static and auto-created queues coexist. | List actual queue bindings, check auto-create policy and naming convention. |
+| DLQ spikes during dependency outage | Retries too fast or limit too low relative to recovery time. | Inspect backoff, max attempts, error rate, circuit breaker, dependency health. |
+| Expiry spikes during peak hours | TTL smaller than queue latency and consumer throughput. | Compare message age, p95/p99 wait times, SLA, and capacity. |
+| Replayed message gets dead-lettered again | Root cause unfixed, duplicate business key, or wrong target destination. | Check rejection reason, source FQQN, idempotency, logs of new attempt. |
 
-### 13.1. Checklist trước khi kết luận “broker làm mất message”
+### 13.1. Checklist Before Concluding "The Broker Lost a Message"
 
-- [ ] Message được gửi vào **đúng source address/queue**, transaction gửi đã commit.
-- [ ] Kiểm tra `JMSExpiration`/TTL và thời điểm broker phát hiện expiry.
-- [ ] Xem queue pending, delivering/in-flight, consumer count và trạng thái transaction.
-- [ ] Xác minh address-setting **được match thật**, không chỉ có một đoạn XML trong file đã sửa nhầm.
-- [ ] Xác nhận address DLQ và expiry **có queue binding**, đang hoạt động và có quyền xem.
-- [ ] Đối chiếu FQQN khi address và queue không cùng tên.
-- [ ] Kiểm tra redelivery attempts, dead-letter policy và nguyên nhân rollback.
-- [ ] Xem thao tác quản trị, purge, auto-delete hoặc retention policy có tác động không.
-- [ ] Đối chiếu metadata nguồn gốc, request ID và log của producer/consumer.
+- [ ] Message was sent to the **exact source address/queue** and the send transaction committed.
+- [ ] Checked `JMSExpiration`/TTL and when the broker detects expiry.
+- [ ] Inspected pending, delivering/in-flight, consumer count, and transaction state.
+- [ ] Verified the `address-setting` **actually matched**, not just sitting in the wrong XML block.
+- [ ] Confirmed DLQ and expiry addresses **have queue bindings**, are active, and are viewable with your permissions.
+- [ ] Used FQQN when address and queue names differ.
+- [ ] Checked redelivery attempts, dead-letter policy, and rollback causes.
+- [ ] Checked whether admin actions, purges, auto-delete, or retention policies removed it.
+- [ ] Correlated source metadata, request IDs, and producer/consumer logs.
 
-Những kiểm tra này giúp phân biệt **message được broker chuyển đích theo policy**, **message hết hạn rồi bị loại**, và **message vẫn tồn tại nhưng client đang truy vấn nhầm queue**.
+These checks separate **broker policy routing**, **expired message discard/routing**, and **messages still present while the client queries the wrong queue**.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-**Câu 1.** `orders.work` có `max-delivery-attempts=3` và `dead-letter-address=DLA`. Trong console chỉ thấy address `DLA`, không thấy queue. Có thể khẳng định message lỗi sẽ được giữ trong `DLQ` không?
+**Q1.** `orders.work` has `max-delivery-attempts=3` and `dead-letter-address=DLA`. The console shows address `DLA` with no queues. Can you guarantee failed messages will be saved in `DLQ`?
 
-**Trả lời:** Không. Cần kiểm tra queue binding gắn vào `DLA` hoặc chính sách tự tạo resources. Address không đồng nghĩa với một queue nhận message.
+**Answer:** No. You must check queue bindings attached to `DLA` or resource auto-creation policies. An address does not automatically provide a queue to hold messages.
 
-**Câu 2.** `DLA` có queue `DLQ`. Java gọi `session.createQueue("DLQ")` nhưng không nhận được message. Nguyên nhân có thể là gì?
+**Q2.** `DLA` has queue `DLQ`. Java calls `session.createQueue("DLQ")` and receives nothing. What is a likely cause?
 
-**Trả lời:** `DLQ` là queue **gắn với address `DLA`**, trong khi tên queue JMS không đủ biểu thị address khác tên. Dùng FQQN `DLA::DLQ` và kiểm tra quyền, routing/binding thực tế.
+**Answer:** `DLQ` is bound under **address `DLA`**, and the bare JMS queue name does not specify the differently named address. Use FQQN `DLA::DLQ` and verify permissions and actual routing/bindings.
 
-**Câu 3.** Một message TTL 3 giây chưa từng được consumer nhận, sau 30 giây xuất hiện ở `ExpiryQueue`. Có phải max-delivery-attempts đã hết?
+**Q3.** A message with a 3-second TTL was never read by a consumer and appears in `ExpiryQueue` after 30 seconds. Did `max-delivery-attempts` expire?
 
-**Trả lời:** Không. Expiry không yêu cầu delivery failure. Trigger là expiration theo TTL/policy; cần kiểm tra `expiry-address`.
+**Answer:** No. Expiry does not require delivery failures. The trigger is TTL/policy expiration; inspect `expiry-address`.
 
-**Câu 4.** Consumer rollback message hai lần, trước lần thứ ba TTL hết. Message có bắt buộc nằm trong DLQ không?
+**Q4.** A consumer rolls back a message twice, and before the third attempt its TTL expires. Must the message land in the DLQ?
 
-**Trả lời:** Không. Nếu broker phát hiện hết hạn trước khi đạt giới hạn delivery, message có thể được route sang expiry address.
+**Answer:** No. If the broker detects expiration before the delivery limit is reached, the message can be routed to the expiry address.
 
-**Câu 5.** Một source address multicast có subscription queue A và B. A xử lý thành công; B rollback đến giới hạn. Cả hai bản đều vào DLQ?
+**Q5.** A multicast source address has subscription queues A and B. A succeeds; B rolls back past the limit. Do both copies enter the DLQ?
 
-**Trả lời:** Không mặc định. Từng queue subscription có backlog và kết quả xử lý riêng. Bản thuộc queue B có thể bị dead-letter; bản A đã được ack thì không vì B thất bại mà tự chuyển đích.
+**Answer:** Not by default. Each subscription queue has its own backlog and outcome. Queue B's copy may be dead-lettered; A's copy was already acked and does not move just because B failed.
 
-**Câu 6.** DLQ có một message thanh toán. Người vận hành muốn chuyển thẳng về source để chạy lại. Bước quan trọng nhất trước khi replay là gì?
+**Q6.** The DLQ holds a payment message. An operator wants to move it straight back to source to rerun it. What is the most important step before replaying?
 
-**Trả lời:** Đối soát business key và side effect hiện có, xác định lý do lỗi đã được khắc phục, rồi mới chọn replay idempotent. Không được coi có mặt trong DLQ là bằng chứng chưa từng thanh toán.
+**Answer:** Reconcile the business key and existing side effects, confirm the failure cause is fixed, and then perform an idempotent replay. Never treat presence in the DLQ as proof that payment never occurred.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Trong **Apache ActiveMQ Artemis**, cấu hình `dead-letter-address` và `expiry-address` xác định **address nhận message được broker chuyển đi**; muốn message còn được quản lý và tiêu thụ, cần **queue binding tương ứng**. Với cấu hình tĩnh của bài:
+In **Apache ActiveMQ Artemis**, `dead-letter-address` and `expiry-address` designate **the target addresses to which the broker routes messages**; to retain messages for management and consumption, **matching queue bindings** are required. With this lesson's static configuration:
 
 ```text
 orders.work (address + source queue)
-    ├── vượt giới hạn delivery ──> DLA (address) ──> DLQ (queue)
-    └── hết TTL/expiration ──────> Expiry (address) ──> ExpiryQueue (queue)
+    ├── delivery limit exceeded ──> DLA (address) ──> DLQ (queue)
+    └── TTL/expiration elapsed ───> Expiry (address) ──> ExpiryQueue (queue)
 ```
 
-Đường **DLQ** trả lời “message thất bại sau những lượt xử lý nào?”; đường **expiry** trả lời “message còn hợp lệ đến khi nào?”. Cả hai phải được kiểm chứng bằng **address-setting hiệu lực, queue bindings, FQQN, metadata và metric runtime**. Không replay hoặc purge tự động khi chưa xét tác động nghiệp vụ, quyền sở hữu dữ liệu và khả năng xử lý trùng.
+The **DLQ** path answers "after which failed processing attempts did the message stop?"; the **expiry** path answers "until when was the message still valid?". Verify both via **effective address-settings, queue bindings, FQQNs, metadata, and runtime metrics**. Never replay or purge automatically without checking business impact, data ownership, and duplicate handling.

@@ -1,21 +1,21 @@
-# Cung cấp tài nguyên tĩnh và đường dẫn theo context
+# Serving Static Resources and Context-Relative Paths
 
-Ứng dụng Spring Web Flow thường hiển thị nhiều view trong một hành trình web: nhập dữ liệu, rà soát, xác nhận và hoàn tất. Các view này cần CSS, JavaScript, hình ảnh, font chữ và đôi khi các tệp tải xuống công khai. Những tài nguyên không cần xử lý theo từng request nghiệp vụ được gọi là **tài nguyên tĩnh**. Spring MVC có thể ánh xạ URL đến các thư mục chứa tài nguyên để trình duyệt tải chúng trực tiếp.
+A Spring Web Flow application typically renders multiple views across a web journey: entering data, reviewing, confirming, and completing. These views need CSS, JavaScript, images, fonts, and occasionally public downloads. Assets that do not require per-request business processing are called **static resources**. Spring MVC can map URLs to directories containing those assets so the browser loads them directly.
 
-Một vấn đề thường gặp là ứng dụng được triển khai dưới context path khác nhau giữa môi trường phát triển, kiểm thử và production. Ví dụ, ứng dụng có thể chạy tại **/** ở máy cá nhân nhưng tại **/booking-portal** trên máy chủ. Nếu view viết cứng URL bắt đầu bằng **/resources/...**, trình duyệt sẽ yêu cầu tài nguyên từ gốc domain và bỏ qua context path. Kết quả là trang flow có thể hiển thị nhưng mất CSS, JavaScript hoặc hình ảnh.
+A common issue arises when an application is deployed under different context paths across development, testing, and production. For instance, the app might run at **/** locally yet at **/booking-portal** on a server. If a view hardcodes URLs starting with **/resources/...**, the browser requests assets from the domain root and drops the context path. As a result, flow pages appear without CSS, JavaScript, or images.
 
-Để tích hợp ổn định, cần cấu hình nơi Spring MVC tìm tài nguyên, chọn URL mapping không xung đột với flow, và tạo URL trong view theo context của ứng dụng. Cũng cần hiểu thêm servlet mapping vì context path và servlet path là hai thành phần khác nhau của URL.
+For reliable integration, configure where Spring MVC locates resources, pick URL mappings that do not collide with flows, and generate URLs in views relative to the application context. Also keep servlet mappings in mind because context path and servlet path are two separate parts of a URL.
 
-## 1. Tài nguyên tĩnh và cấu trúc URL
+## 1. Static Resources and URL Structure
 
-Tài nguyên tĩnh thường gồm:
+Static resources typically include:
 
-- CSS để định dạng view.
-- JavaScript cho tương tác phía trình duyệt.
-- Hình ảnh, biểu tượng và font chữ.
-- Tệp tải xuống công khai không cần xử lý nghiệp vụ theo từng request.
+- CSS for styling views.
+- JavaScript for browser-side interactivity.
+- Images, icons, and fonts.
+- Public downloads that do not need per-request business logic.
 
-Giả sử ứng dụng có cấu trúc:
+Suppose an application has this layout:
 
 ~~~text
 src/main/webapp/
@@ -28,7 +28,7 @@ src/main/webapp/
         └── logo.svg
 ~~~
 
-Và view JSP nằm trong:
+And JSP views live under:
 
 ~~~text
 src/main/webapp/WEB-INF/views/booking/
@@ -36,23 +36,23 @@ src/main/webapp/WEB-INF/views/booking/
 └── review.jsp
 ~~~
 
-Nếu Spring MVC ánh xạ URL **/resources/*** tới thư mục **/resources/**, thì URL **/resources/css/booking.css** sẽ được phân giải thành tệp **resources/css/booking.css** trong web application.
+If Spring MVC maps URLs matching **/resources/*** to the **/resources/** directory, then **/resources/css/booking.css** resolves to **resources/css/booking.css** in the web application.
 
-Một URL đầy đủ có thể có các thành phần:
+A full URL can contain these parts:
 
 ~~~text
 https://example.com/booking-portal/resources/css/booking.css
                      |               |
-                     |               +-- path được MVC mapping xử lý
+                     |               +-- path handled by MVC mapping
                      +-- context path
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **/booking-portal** là context path, tức đường dẫn gốc của web application trong servlet container.
-- **/resources/css/booking.css** là đường dẫn sau context path được servlet và Spring MVC xử lý theo mapping.
+- **/booking-portal** is the context path, the root path of the web application inside the servlet container.
+- **/resources/css/booking.css** is the path after the context path processed by the servlet and Spring MVC mappings.
 
-Nếu **DispatcherServlet** được ánh xạ vào một prefix như **/mvc/***, URL còn có phần servlet mapping:
+If **DispatcherServlet** is mapped under a prefix such as **/mvc/***, the URL also includes the servlet mapping segment:
 
 ~~~text
 https://example.com/booking-portal/mvc/resources/css/booking.css
@@ -62,11 +62,11 @@ https://example.com/booking-portal/mvc/resources/css/booking.css
                      +-- context path
 ~~~
 
-Vì vậy, không nên nhầm context path với servlet mapping path. Các ví dụ JSP ở phần sau giả định **DispatcherServlet** được ánh xạ ở root **/**. Nếu dự án dùng prefix riêng, hãy thêm prefix đó theo cấu trúc URL mà servlet container và ứng dụng đang sử dụng.
+Therefore, do not confuse the context path with the servlet mapping path. Later JSP examples assume **DispatcherServlet** is mapped at root **/**. If your project uses a dedicated prefix, include that prefix according to your servlet container and application URL structure.
 
-## 2. Cấu hình resource handler bằng XML
+## 2. Configuring Resource Handlers in XML
 
-Spring MVC cung cấp namespace **mvc** để ánh xạ URL tới tài nguyên tĩnh. Trong application context có bật Spring MVC namespace, khai báo:
+Spring MVC provides the **mvc** namespace to map URLs to static resources. In an application context with the Spring MVC namespace enabled, declare:
 
 ~~~xml
 <mvc:resources mapping="/resources/**"
@@ -74,26 +74,26 @@ Spring MVC cung cấp namespace **mvc** để ánh xạ URL tới tài nguyên t
                cache-period="3600"/>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **mapping="/resources/**"** chỉ ra URL pattern mà resource handler nhận.
-- **location="/resources/"** chỉ ra thư mục tài nguyên trong web application.
-- **cache-period="3600"** cho phép trình duyệt cache tài nguyên trong 3.600 giây. Giá trị này là ví dụ; thời hạn thực tế nên dựa trên chiến lược phát hành tài nguyên.
+- **mapping="/resources/**"** specifies the URL pattern handled by the resource handler.
+- **location="/resources/"** specifies the resource directory inside the web application.
+- **cache-period="3600"** lets browsers cache assets for 3,600 seconds. This value is illustrative; real lifetimes should match your asset release strategy.
 
-Nếu tài nguyên được đóng gói trong classpath, có thể khai báo thêm location:
+If resources are packaged on the classpath, you can declare additional locations:
 
 ~~~xml
 <mvc:resources mapping="/assets/**"
                location="classpath:/static/,classpath:/public/"/>
 ~~~
 
-Khi đó, URL **/assets/css/site.css** được tìm trong các vị trí classpath đã khai báo theo quy tắc của resource handler. Hãy kiểm tra cấu trúc thư mục trong artifact đã đóng gói để bảo đảm tài nguyên thực sự có mặt ở vị trí tương ứng.
+Then **/assets/css/site.css** is searched across the declared classpath locations per the resource handler's rules. Check the directory structure inside the packaged artifact to ensure resources actually exist at those paths.
 
-**<mvc:resources>** đăng ký resource handler trong Spring MVC. Nó không tạo controller cho từng tệp và không đưa tài nguyên vào flow scope. Flow vẫn đảm nhiệm state và transition; resource handler xử lý các request lấy nội dung tĩnh.
+**<mvc:resources>** registers a resource handler in Spring MVC. It does not create a controller per file and does not place assets into flow scope. Flows still govern states and transitions; the resource handler serves requests for static content.
 
-## 3. Cấu hình resource handler bằng Java
+## 3. Configuring Resource Handlers in Java
 
-Với ứng dụng dùng Java configuration, có thể đăng ký tài nguyên bằng **WebMvcConfigurer**:
+In applications using Java configuration, register resources with **WebMvcConfigurer**:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -112,27 +112,27 @@ public class WebMvcConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Đoạn cấu hình đăng ký cùng URL mapping và các vị trí tìm tệp như ví dụ XML. Nếu dự án đã có lớp **WebMvcConfigurer**, hãy thêm cấu hình vào lớp phù hợp hoặc tổ chức nhiều cấu hình theo cách Spring context của dự án quản lý; tránh tạo các mapping trùng nhau cho cùng một URL pattern.
+This configuration registers the same URL mapping and lookup locations as the XML example. If your project already has a **WebMvcConfigurer** class, add the configuration there or organize multiple configs per your Spring context conventions; avoid creating duplicate mappings for the same URL pattern.
 
-Trong một số phiên bản Spring mới, có thể cấu hình cache bằng **CacheControl** thay cho thời hạn tính bằng giây. Hãy chọn API phù hợp với phiên bản Spring Framework mà dự án đang dùng. Dù dùng XML hay Java, nguyên tắc vẫn là mapping phải rõ ràng, location phải đúng và chính sách cache phải phù hợp với cách phát hành file.
+In newer Spring versions, caching can be configured via **CacheControl** instead of a duration in seconds. Choose the API matching your project's Spring Framework version. Whether using XML or Java, the rule stays the same: mappings must be clear, locations must be accurate, and cache policies must align with how files are released.
 
-## 4. Chọn vị trí lưu tài nguyên
+## 4. Choosing Where to Store Resources
 
-Với ứng dụng web đóng gói thành WAR, các thư mục thường gặp gồm:
+For web applications packaged as a WAR, common directories include:
 
-| Vị trí | Ví dụ location | Khi phù hợp |
+| Location | Example location | When appropriate |
 |---|---|---|
-| Web application root | **/resources/** | Tài nguyên nằm trong **src/main/webapp/resources** và được đóng gói vào WAR. |
-| Classpath | **classpath:/static/** | Tài nguyên nằm trong thư mục classpath như **src/main/resources/static**. |
-| Classpath dùng chung | **classpath:/public/** hoặc thư mục riêng của ứng dụng | Tài nguyên được cung cấp bởi module hoặc thư viện dùng chung. |
+| Web application root | **/resources/** | Assets live in **src/main/webapp/resources** and are packaged into the WAR. |
+| Classpath | **classpath:/static/** | Assets live in classpath folders such as **src/main/resources/static**. |
+| Shared classpath | **classpath:/public/** or an app-specific folder | Assets are provided by a shared module or library. |
 
-Chọn một cấu trúc nhất quán giúp người phát triển dễ tìm file và tránh sao chép tài nguyên giữa nhiều vị trí. Với dự án WAR truyền thống, **src/main/webapp/resources** là lựa chọn dễ hiểu. Với tài nguyên được đóng gói trong JAR hoặc module dùng chung, classpath location phù hợp hơn.
+Choosing a consistent layout helps developers find files and avoids duplicating assets across folders. For traditional WAR projects, **src/main/webapp/resources** is straightforward. For resources packaged inside JARs or shared modules, classpath locations fit better.
 
-Không đặt view JSP cần bảo vệ trong thư mục public của tài nguyên tĩnh. View thường nằm dưới **WEB-INF** để trình duyệt không thể yêu cầu trực tiếp qua URL; Spring MVC hoặc Spring Web Flow chọn view và render chúng ở phía máy chủ.
+Never place protected JSP views inside a public static resource directory. Views belong under **WEB-INF** so browsers cannot request them directly via URL; Spring MVC or Spring Web Flow selects views and renders them server-side.
 
-## 5. Tạo URL đúng context path trong JSP
+## 5. Building Context-Aware URLs in JSP
 
-Không nên viết cứng:
+Avoid hardcoding:
 
 ~~~jsp
 <link rel="stylesheet" href="/resources/css/booking.css">
@@ -140,9 +140,9 @@ Không nên viết cứng:
 <img src="/resources/images/logo.svg" alt="Logo">
 ~~~
 
-Dấu **/** ở đầu URL khiến trình duyệt bắt đầu từ root của domain. Khi ứng dụng nằm tại **/booking-portal**, trình duyệt vẫn yêu cầu **/resources/...** thay vì **/booking-portal/resources/...**.
+A leading **/** tells the browser to start at the domain root. When the application sits at **/booking-portal**, the browser still requests **/resources/...** instead of **/booking-portal/resources/...**.
 
-Với JSP, JSTL **c:url** tạo URL có gắn context path:
+In JSP, JSTL **c:url** builds URLs prefixed with the context path:
 
 ~~~jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
@@ -157,9 +157,9 @@ Với JSP, JSTL **c:url** tạo URL có gắn context path:
      alt="Logo">
 ~~~
 
-Nếu context path là **/booking-portal**, **c:url** tạo đường dẫn tương ứng với context đó. Nếu ứng dụng được triển khai tại root context, phần context path có thể rỗng và URL vẫn hợp lệ.
+If the context path is **/booking-portal**, **c:url** generates paths under that context. If deployed at the root context, the context path portion is empty and the URL remains valid.
 
-Với Spring tag library, cũng có thể dùng **spring:url** trực tiếp:
+With the Spring tag library, you can also use **spring:url** directly:
 
 ~~~jsp
 <%@ taglib prefix="spring" uri="http://www.springframework.org/tags" %>
@@ -168,11 +168,11 @@ Với Spring tag library, cũng có thể dùng **spring:url** trực tiếp:
       href="<spring:url value='/resources/css/booking.css'/>">
 ~~~
 
-Các thẻ này giúp view thích ứng khi context path thay đổi. Nếu ứng dụng dùng servlet mapping prefix thay vì mapping root, cần bảo đảm URL sinh ra còn bao gồm prefix theo cấu trúc triển khai của servlet.
+These tags help views adapt whenever the context path changes. If your application uses a servlet mapping prefix instead of root mapping, make sure generated URLs also include that prefix per the servlet deployment layout.
 
-## 6. Tạo URL đúng context path trong Thymeleaf
+## 6. Building Context-Aware URLs in Thymeleaf
 
-Nếu view dùng Thymeleaf, cú pháp URL expression **@{...}** tự động tính context path:
+If views use Thymeleaf, the URL expression syntax **@{...}** automatically prepends the context path:
 
 ~~~html
 <link rel="stylesheet" th:href="@{/resources/css/booking.css}">
@@ -180,60 +180,60 @@ Nếu view dùng Thymeleaf, cú pháp URL expression **@{...}** tự động tí
 <img th:src="@{/resources/images/logo.svg}" alt="Logo">
 ~~~
 
-Khi ứng dụng chạy tại context **/booking-portal**, Thymeleaf tạo URL tương ứng dưới context đó. Cách này cũng áp dụng cho liên kết tới endpoint Spring MVC:
+When the application runs under context **/booking-portal**, Thymeleaf generates URLs beneath that context. The same applies to links pointing to Spring MVC endpoints:
 
 ~~~html
-<a th:href="@{/booking/help}">Hướng dẫn đặt chỗ</a>
+<a th:href="@{/booking/help}">Booking Guide</a>
 ~~~
 
-Đối với JSP, dùng **c:url** hoặc **spring:url**; đối với Thymeleaf, dùng **@{...}**. Tránh ghép chuỗi context path thủ công ở nhiều nơi vì dễ tạo dấu **/** thừa hoặc thiếu và khiến code phụ thuộc môi trường.
+For JSP, use **c:url** or **spring:url**; for Thymeleaf, use **@{...}**. Avoid concatenating context paths manually in multiple places, which easily introduces extra or missing **/** characters and makes code environment-dependent.
 
-## 7. Đường dẫn tương đối trong view-state
+## 7. Relative Paths Inside view-states
 
-View-state của Spring Web Flow thường được hiển thị tại một URL chứa flow id hoặc thông tin tiếp tục flow. Nếu view viết đường dẫn tương đối như:
+Spring Web Flow view-states often render at a URL containing the flow ID or continuation parameters. If a view writes a relative path like:
 
 ~~~html
 <link rel="stylesheet" href="resources/css/booking.css">
 ~~~
 
-trình duyệt sẽ giải quyết URL dựa trên URL hiện tại của trang. Khi trang nằm dưới một đường dẫn lồng sâu hoặc URL có cấu trúc flow execution, đường dẫn có thể trỏ tới vị trí không mong muốn.
+the browser resolves that URL against the page's current URL. When the page sits under a nested path or a flow execution URL, relative paths can point to unintended locations.
 
-Hãy dùng URL bắt đầu từ context-aware root của ứng dụng thông qua tag hoặc template expression:
+Always generate URLs from the application's context-aware root using tags or template expressions:
 
 ~~~jsp
 <link rel="stylesheet"
       href="<c:url value='/resources/css/booking.css'/>">
 ~~~
 
-Đối với liên kết nội bộ trong flow, cần phân biệt:
+For internal links inside a flow, distinguish:
 
-- URL tài nguyên tĩnh như CSS, JS và ảnh được resource handler xử lý.
-- URL flow như **/booking** được **FlowHandlerMapping** nhận diện và **FlowHandlerAdapter** chuyển tới **FlowExecutor**.
-- URL controller như **/booking/help** được handler mapping của Spring MVC ánh xạ đến controller tương ứng.
+- Static resource URLs such as CSS, JS, and images are served by resource handlers.
+- Flow URLs such as **/booking** are matched by **FlowHandlerMapping** and forwarded by **FlowHandlerAdapter** to **FlowExecutor**.
+- Controller URLs such as **/booking/help** are mapped by Spring MVC handler mappings to their controllers.
 
-Không đặt tài nguyên tĩnh dưới một pattern URL dành riêng cho flow nếu điều đó khiến request tải CSS hoặc ảnh bị flow handler nhận nhầm. Nên dùng prefix riêng, ví dụ **/resources/** cho tài nguyên và **/booking/** cho flow.
+Never place static resources under a URL pattern reserved for flows if doing so causes CSS or image requests to be intercepted by a flow handler. Use distinct prefixes, such as **/resources/** for assets and **/booking/** for flows.
 
-## 8. Phối hợp resource handler với Spring Web Flow
+## 8. Coordinating Resource Handlers with Spring Web Flow
 
-Một ứng dụng Spring MVC tích hợp Spring Web Flow thường có nhiều **HandlerMapping**: mapping cho flow, mapping cho controller và mapping cho tài nguyên. Các mapping này cần có URL pattern và thứ tự phù hợp.
+A Spring MVC application integrated with Spring Web Flow usually has several **HandlerMappings**: mappings for flows, mappings for controllers, and mappings for resources. These mappings need non-overlapping URL patterns and proper ordering.
 
-Ví dụ phân chia URL:
+Example URL split:
 
-| URL pattern | Thành phần xử lý |
+| URL pattern | Handling component |
 |---|---|
 | **/resources/** | Spring MVC resource handler |
 | **/booking/** | **FlowHandlerMapping** |
-| **/account/** | Controller hoặc handler mapping của ứng dụng |
+| **/account/** | Application controllers or handler mappings |
 
-Khi một URL không được mapping nào nhận, Spring MVC có thể trả 404 hoặc chuyển cho default servlet tùy cấu hình. Không nên dựa vào thứ tự ngẫu nhiên của bean. Hãy xem xét **order** của **FlowHandlerMapping** và các **HandlerMapping** khác để bảo đảm request tài nguyên không bị nhận bởi flow handler hoặc controller tổng quát.
+When a URL matches no mapping, Spring MVC may return 404 or fall back to the default servlet depending on configuration. Never rely on arbitrary bean ordering. Check the **order** of **FlowHandlerMapping** and other **HandlerMappings** to guarantee asset requests are never hijacked by flow handlers or catch-all controllers.
 
-Nếu **DispatcherServlet** được ánh xạ vào **/**, request tài nguyên thường đi qua Spring MVC và resource handler có thể phục vụ chúng. Nếu servlet được ánh xạ vào một pattern mở rộng như **\*.do**, request **/resources/** có thể không đi qua **DispatcherServlet**; khi đó cần cấu hình servlet container hoặc default servlet phù hợp. Spring MVC có **<mvc:default-servlet-handler/>** để chuyển các request không được handler khác xử lý sang default servlet của container trong cấu hình thích hợp.
+If **DispatcherServlet** is mapped to **/**, asset requests pass through Spring MVC and resource handlers serve them. If the servlet is mapped to an extension pattern like **\*.do**, **/resources/** requests may bypass **DispatcherServlet** altogether; in that case, configure the servlet container or default servlet properly. Spring MVC provides **<mvc:default-servlet-handler/>** to forward unhandled requests to the container's default servlet when configured appropriately.
 
-Không thêm default servlet handler một cách máy móc. Hãy kiểm tra cách triển khai hiện tại, servlet mapping và mục tiêu của từng URL trước khi bật fallback. Nếu mapping đã xử lý tài nguyên bằng **<mvc:resources>** hoặc **ResourceHandlerRegistry**, thường không cần fallback cho chính những URL đó.
+Do not add a default servlet handler mechanically. Review your deployment setup, servlet mappings, and each URL's purpose before enabling fallback. If mappings already serve assets via **<mvc:resources>** or **ResourceHandlerRegistry**, fallback is generally unnecessary for those URLs.
 
-## 9. Đường dẫn trong CSS và JavaScript
+## 9. Paths Inside CSS and JavaScript
 
-Đường dẫn được khai báo bên trong CSS được trình duyệt phân giải tương đối với URL của file CSS, không phải URL của trang HTML. Ví dụ:
+Paths declared inside CSS are resolved by the browser relative to the CSS file's URL, not the HTML page's URL. For example:
 
 ~~~css
 /* File /resources/css/booking.css */
@@ -242,7 +242,7 @@ Không thêm default servlet handler một cách máy móc. Hãy kiểm tra các
 }
 ~~~
 
-Với cấu trúc:
+With the structure:
 
 ~~~text
 /resources/
@@ -250,18 +250,18 @@ Với cấu trúc:
 └── images/logo.svg
 ~~~
 
-đường dẫn **../images/logo.svg** được giải quyết đúng từ vị trí stylesheet. Đây là cách hữu ích để giữ quan hệ thư mục giữa CSS và ảnh.
+the path **../images/logo.svg** resolves properly from the stylesheet's location. This is a reliable way to preserve directory relationships between CSS and images.
 
-Tránh dùng URL bắt đầu bằng **/resources/...** trong CSS nếu ứng dụng có thể chạy dưới context path khác root. Đường dẫn bắt đầu bằng **/** vẫn trỏ về root domain. Hãy ưu tiên đường dẫn tương đối giữa các tài nguyên cùng nhóm hoặc một quy trình build tạo URL có prefix theo môi trường.
+Avoid writing paths starting with **/resources/...** inside CSS if the application might run under a non-root context path. Leading **/** paths still point to the domain root. Prefer relative paths among grouped assets or a build step that prefixes URLs per environment.
 
-JavaScript cũng cần cẩn trọng khi gọi endpoint. Nếu script cần gọi một endpoint của ứng dụng, có thể render URL từ view vào một thuộc tính dữ liệu:
+JavaScript must also be careful when calling endpoints. If a script needs to call an application endpoint, render the URL from the view into a data attribute:
 
 ~~~jsp
 <div id="booking-page"
      data-availability-url="<c:url value='/booking/availability'/>"></div>
 ~~~
 
-JavaScript đọc giá trị đã được tạo theo context:
+JavaScript reads the context-aware URL:
 
 ~~~javascript
 const page = document.getElementById("booking-page");
@@ -270,87 +270,87 @@ const availabilityUrl = page.dataset.availabilityUrl;
 fetch(availabilityUrl)
     .then(response => {
         if (!response.ok) {
-            throw new Error("Không thể kiểm tra tình trạng phòng");
+            throw new Error("Unable to check room availability");
         }
         return response.json();
     })
     .then(data => {
-        // Cập nhật giao diện theo kết quả
+        // Update UI with results
     });
 ~~~
 
-Không xây dựng URL endpoint bằng cách nối chuỗi với tên domain hoặc giả định context path luôn rỗng. Cũng cần xử lý lỗi mạng và trạng thái HTTP ở phía trình duyệt; tài nguyên tĩnh tải được không đồng nghĩa endpoint nghiệp vụ luôn sẵn sàng.
+Never construct endpoint URLs by concatenating domain strings or assuming the context path is always empty. Also handle network errors and HTTP status codes on the client; static assets loading cleanly does not guarantee business endpoints are available.
 
-## 10. Cache, phiên bản và bảo mật tài nguyên
+## 10. Caching, Versioning, and Resource Security
 
-Tài nguyên tĩnh thường được cache để giảm thời gian tải. Tuy nhiên, nếu thay nội dung CSS hoặc JavaScript mà giữ nguyên URL, trình duyệt có thể tiếp tục dùng bản cũ cho đến khi cache hết hạn.
+Static resources are commonly cached to reduce load times. However, if you change CSS or JavaScript contents while keeping the exact same URL, browsers may keep serving stale copies until the cache expires.
 
-Một số cách quản lý:
+Management strategies:
 
-- Dùng tên file có fingerprint hoặc version, ví dụ **booking.a81c2f.css**.
-- Khi nội dung thay đổi, phát hành URL mới để trình duyệt tải bản mới.
-- Chọn thời hạn cache dài cho tài nguyên có tên chứa fingerprint.
-- Chọn thời hạn ngắn hơn cho tài nguyên có URL cố định và thường xuyên thay đổi.
-- Không cache dữ liệu cá nhân hoặc nội dung phụ thuộc quyền người dùng như tài nguyên công khai.
+- Use fingerprinted or versioned filenames, such as **booking.a81c2f.css**.
+- When content changes, publish a new URL so browsers fetch the fresh file.
+- Use long cache lifetimes for fingerprinted URLs.
+- Use shorter cache lifetimes for fixed URLs that change frequently.
+- Never cache personal data or permission-dependent content as public static resources.
 
-**cache-period** trong XML hoặc **setCachePeriod(...)** trong Java là ví dụ cấu hình thời gian cache. Trong hệ thống production, cần xem xét thêm header Cache-Control, quy trình build fingerprint và chính sách CDN nếu có.
+**cache-period** in XML or **setCachePeriod(...)** in Java illustrates configuring cache duration. In production systems, also evaluate Cache-Control headers, build fingerprinting pipelines, and CDN policies if used.
 
-Về bảo mật:
+Security practices:
 
-- Chỉ cung cấp công khai những file thực sự là tài nguyên tĩnh.
-- Không đặt file cấu hình, log, bản sao lưu, khóa bí mật hoặc tài liệu nội bộ trong thư mục được resource handler ánh xạ.
-- Giữ view JSP và template phía máy chủ trong vị trí không thể truy cập trực tiếp như **WEB-INF**.
-- Cấu hình Spring Security cho phép truy cập các tài nguyên công khai cần thiết, nhưng vẫn bảo vệ endpoint nghiệp vụ và tài nguyên riêng tư.
-- Không dùng tên file hoặc đường dẫn do người dùng gửi để tự ghép đường dẫn hệ thống file.
+- Publicly expose only genuine static assets.
+- Never put config files, logs, backups, secret keys, or internal docs inside folders mapped by a resource handler.
+- Keep JSP views and server templates in non-directly-accessible locations like **WEB-INF**.
+- Configure Spring Security to allow access to required public assets while still protecting business endpoints and private resources.
+- Never use user-supplied filenames or paths to construct filesystem paths directly.
 
-## 11. Các lỗi thường gặp và cách xử lý
+## 11. Common Issues and Fixes
 
-### CSS hoặc JavaScript trả về 404 khi triển khai dưới context khác
+### CSS or JavaScript Returns 404 Under a Non-Root Context
 
-Kiểm tra URL trong HTML. Nếu URL bắt đầu bằng **/resources/...**, nó có thể bỏ qua context path. Dùng **c:url**, **spring:url** hoặc Thymeleaf **@{...}** để tạo URL theo context.
+Inspect URLs in the HTML. If a URL starts with **/resources/...**, it probably ignores the context path. Use **c:url**, **spring:url**, or Thymeleaf **@{...}** to produce context-aware URLs.
 
-### Trang hoạt động ở root nhưng lỗi khi đặt dưới context path
+### Page Works at Root but Breaks Under a Context Path
 
-Kiểm tra toàn bộ link, form action, script fetch và đường dẫn ảnh. Không chỉ sửa thẻ link; các URL trong JavaScript và CSS cũng có thể đang giả định ứng dụng nằm ở root.
+Check every link, form action, script fetch call, and image path. Do not fix only `<link>` tags; URLs inside JavaScript and CSS might also assume root deployment.
 
-### Tài nguyên bị flow handler nhận nhầm
+### Resources Intercepted by Flow Handler
 
-Kiểm tra URL pattern và thứ tự **HandlerMapping**. Tách prefix tài nguyên khỏi prefix flow và bảo đảm resource handler có thể nhận request tương ứng.
+Check URL patterns and **HandlerMapping** ordering. Separate asset prefixes from flow prefixes and confirm the resource handler receives matching requests.
 
-### Tài nguyên không được Spring MVC xử lý
+### Resources Not Handled by Spring MVC
 
-Kiểm tra mapping của **DispatcherServlet**. Nếu servlet chỉ nhận **\*.do** hoặc một prefix khác, request tài nguyên có thể không đi qua servlet đó. Cấu hình default servlet hoặc thay đổi mapping theo kiến trúc ứng dụng.
+Inspect **DispatcherServlet** mapping. If the servlet only handles **\*.do** or another prefix, asset requests may bypass that servlet. Configure the default servlet or adjust mappings to fit the architecture.
 
-### File có trong IDE nhưng thiếu trong WAR hoặc JAR
+### File Exists in IDE but Missing in WAR or JAR
 
-Kiểm tra vị trí source và nội dung artifact đã đóng gói. Tài nguyên trong **src/main/webapp** và **src/main/resources** được đóng gói theo các quy tắc khác nhau; location phải khớp với nơi file thực sự xuất hiện.
+Check source directories and packaged artifact contents. Assets in **src/main/webapp** and **src/main/resources** follow different packaging rules; resource locations must match where files actually land.
 
-### Trình duyệt tiếp tục dùng file cũ
+### Browser Keeps Using Stale Files
 
-Kiểm tra header cache và URL tài nguyên. Nếu file thay đổi nhưng URL giữ nguyên, áp dụng fingerprint hoặc versioning để tạo URL mới.
+Check cache headers and asset URLs. If files change without changing URLs, introduce fingerprinting or versioning so URLs change with content.
 
-### Tài nguyên trả 403
+### Resources Return 403
 
-Kiểm tra Spring Security, quyền truy cập của servlet container và quy tắc bảo vệ URL. Chỉ mở công khai các prefix tài nguyên đã xác định; không nới lỏng bảo vệ cho toàn bộ ứng dụng.
+Inspect Spring Security, servlet container permissions, and URL security rules. Permit only designated public resource prefixes; never weaken security across the entire application.
 
-## 12. Quy trình kiểm tra sau khi cấu hình
+## 12. Post-Configuration Verification Procedure
 
-Sau khi khai báo resource handler và cập nhật view, hãy kiểm tra theo thứ tự:
+After declaring resource handlers and updating views, verify in order:
 
-1. Khởi động application context và xác nhận cấu hình MVC, flow mapping và resource handler được tạo thành công.
-2. Truy cập trực tiếp URL tài nguyên trong context root và xác nhận trả đúng nội dung, content type và status.
-3. Triển khai thử ứng dụng dưới một context path khác root, ví dụ **/booking-portal**.
-4. Mở từng view-state của flow và kiểm tra CSS, JavaScript, ảnh, font đều tải được.
-5. Gửi form và xác nhận URL flow vẫn được **FlowHandlerMapping** nhận đúng.
-6. Kiểm tra endpoint controller và request JavaScript cũng có context path chính xác.
-7. Kiểm tra URL tài nguyên không bị chuyển sang flow handler và URL flow không bị resource handler nhận.
-8. Kiểm tra header cache sau khi thay đổi file và xác nhận fingerprint/version hoạt động như dự kiến.
-9. Thử request tài nguyên không tồn tại và tài nguyên không được phép công khai để xác nhận 404/403 phù hợp.
+1. Start the application context and confirm MVC config, flow mappings, and resource handlers initialize cleanly.
+2. Request an asset URL directly under the root context and verify its content, content type, and HTTP status.
+3. Deploy the application under a non-root context path, such as **/booking-portal**.
+4. Open each `view-state` of the flow and verify CSS, JavaScript, images, and fonts load properly.
+5. Submit forms and verify flow URLs still route cleanly through **FlowHandlerMapping**.
+6. Verify controller endpoints and JavaScript requests also include the right context path.
+7. Confirm asset URLs are not captured by flow handlers and flow URLs are not captured by resource handlers.
+8. Check cache headers after modifying a file and verify fingerprinting/versioning behaves as expected.
+9. Request non-existent assets and unauthorized paths to verify appropriate 404/403 responses.
 
-Có thể dùng tab Network của trình duyệt để xem request URL, status, content type, redirect và cache header. Khi CSS tải về với status 200 nhưng giao diện vẫn sai, kiểm tra nội dung file, đường dẫn ảnh bên trong CSS và lỗi JavaScript trong console.
+Use your browser's Network tab to inspect request URLs, statuses, content types, redirects, and cache headers. When CSS returns 200 yet styling looks wrong, inspect file contents, image paths inside CSS, and JavaScript console errors.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Spring MVC cung cấp resource handler để ánh xạ URL đến thư mục tài nguyên web hoặc classpath. Cấu hình có thể dùng **<mvc:resources>** trong XML hoặc **ResourceHandlerRegistry** trong Java. Các view Spring Web Flow dùng chung cơ chế URL của ứng dụng, vì vậy phải tạo đường dẫn có tính đến context path và servlet mapping.
+Spring MVC provides resource handlers to map URLs to web or classpath asset directories. Configuration can use **<mvc:resources>** in XML or **ResourceHandlerRegistry** in Java. Spring Web Flow views share the application's URL mechanism, so paths must account for the context path and servlet mapping.
 
-Trong JSP, dùng **c:url** hoặc **spring:url**; trong Thymeleaf, dùng **@{...}**. Tách prefix tài nguyên khỏi prefix flow, kiểm tra thứ tự handler mapping và xác nhận **DispatcherServlet** nhận đúng request. Kết hợp cache versioning, vị trí đóng gói rõ ràng và quy tắc bảo mật sẽ giúp tài nguyên tĩnh hoạt động nhất quán ở mọi môi trường triển khai.
+In JSPs, use **c:url** or **spring:url**; in Thymeleaf, use **@{...}**. Separate asset prefixes from flow prefixes, verify handler mapping order, and ensure **DispatcherServlet** routes requests accurately. Combining cache versioning, clean packaging paths, and security rules ensures static resources work reliably across every deployment environment.

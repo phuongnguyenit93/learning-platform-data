@@ -1,334 +1,334 @@
-# Xử lý HTTP, gRPC, WebSocket và các kết nối tồn tại lâu
+# Handling HTTP, gRPC, WebSockets, and Long-Lived Connections
 
-## 1. Vì sao traffic routing phải hiểu giao thức?
+## 1. Why Must Traffic Routing Understand Protocols?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Khi triển khai các chiến lược này, một câu hỏi quan trọng là request hoặc kết nối đang đi qua hệ thống sẽ được xử lý ra sao nếu backend thay đổi trong lúc phát hành.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. When implementing these strategies, a key question is how active requests or connections passing through the system are handled if backends change during a release.
 
-HTTP request ngắn, gRPC unary call, gRPC streaming và WebSocket có vòng đời khác nhau. Một proxy có thể chọn backend khi mở kết nối TCP, khi nhận từng HTTP request hoặc khi tạo từng stream. Nếu nhóm chỉ thay đổi danh sách Pod mà không hiểu điểm chọn backend, kết nối cũ có thể tiếp tục dùng phiên bản cũ sau cutover; kết nối mới có thể bị lỗi trong lúc backend đang drain; retry có thể gửi một thao tác tới backend khác và gây side effect lặp.
+Short HTTP requests, gRPC unary calls, gRPC streams, and WebSockets have different lifecycles. A proxy may select a backend when opening a TCP connection, when receiving each HTTP request, or when opening each stream. If a team only updates Pod lists without understanding the backend selection point, old connections can keep hitting the old version after cutover; new connections can fail while backends drain; and retries can dispatch an operation to another backend, causing duplicate side effects.
 
-Bài học này tập trung vào cách định tuyến và quản lý vòng đời của:
+This lesson focuses on routing and lifecycle management for:
 
-- HTTP/1.1 với connection reuse và keep-alive.
-- HTTP/2 với nhiều stream trên một kết nối.
-- gRPC unary và streaming dựa trên HTTP/2.
-- WebSocket sau HTTP Upgrade hoặc cơ chế tương đương được hỗ trợ.
-- TCP connection pool và các tác vụ có thời gian xử lý dài.
+- HTTP/1.1 with connection reuse and keep-alive.
+- HTTP/2 with multiple streams over one connection.
+- gRPC unary and streaming built on HTTP/2.
+- WebSockets after HTTP Upgrade or an equivalent supported mechanism.
+- TCP connection pools and long-running tasks.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt định tuyến ở Layer 4 và Layer 7.
-2. Giải thích sự khác nhau giữa TCP keepalive, HTTP persistent connection và HTTP/2 multiplexing.
-3. Xác định khi nào load balancing diễn ra theo kết nối, request hoặc stream.
-4. Thiết kế timeout, connection pool, retry và session affinity phù hợp với từng giao thức.
-5. Drain HTTP, gRPC và WebSocket an toàn khi rollout hoặc rollback.
-6. Quan sát backend/version thực tế bằng log, metric và trace.
-7. Kiểm thử hành vi của kết nối đang mở khi traffic chuyển từ stable sang candidate.
+1. Distinguish routing at Layer 4 and Layer 7.
+2. Explain the differences among TCP keepalive, HTTP persistent connections, and HTTP/2 multiplexing.
+3. Identify when load balancing occurs per connection, per request, or per stream.
+4. Design timeouts, connection pools, retries, and session affinity suited to each protocol.
+5. Safely drain HTTP, gRPC, and WebSockets during rollout or rollback.
+6. Observe actual backend/version traffic via logs, metrics, and traces.
+7. Test open-connection behavior when traffic shifts from stable to candidate.
 
-## 2. Định tuyến Layer 4 và Layer 7
+## 2. Layer 4 vs. Layer 7 Routing
 
-### 2.1. Layer 4: chọn đường theo kết nối mạng
+### 2.1. Layer 4: Routing by Network Connection
 
-Layer 4 routing hoạt động dựa trên thông tin tầng vận chuyển như địa chỉ IP, port và giao thức TCP/UDP. Một load balancer Layer 4 thường chọn backend khi thiết lập luồng kết nối. Sau khi kết nối được gắn với backend, các byte tiếp theo của kết nối tiếp tục đi tới backend đó cho đến khi kết nối đóng hoặc bị ngắt.
+Layer 4 routing operates on transport-layer information such as IP address, port, and TCP/UDP protocol. A Layer 4 load balancer normally picks a backend when establishing the connection flow. Once the connection is bound to a backend, subsequent bytes on that connection keep flowing to that backend until the connection closes or is dropped.
 
-Ví dụ, Kubernetes Service kiểu ClusterIP thường cung cấp một địa chỉ ảo và chuyển tiếp kết nối tới một Pod endpoint phù hợp. Cơ chế cụ thể có thể là kube-proxy iptables, IPVS hoặc một data plane thay thế. Với luồng TCP thông thường, việc chọn Pod diễn ra ở cấp kết nối; Service không tự hiểu từng HTTP request bên trong một kết nối keep-alive.
+For example, a Kubernetes `ClusterIP` Service provides a virtual IP and forwards connections to a matching Pod endpoint. The underlying mechanism may be kube-proxy iptables, IPVS, or an alternative data plane. For standard TCP flows, Pod selection happens at the connection level; the Service does not inspect individual HTTP requests inside a keep-alive connection.
 
-Layer 4 phù hợp khi:
+Layer 4 fits when:
 
-- Cần chuyển tiếp TCP/UDP mà không cần phân tích HTTP.
-- Muốn giữ TLS passthrough và để backend tự kết thúc TLS.
-- Ứng dụng dùng giao thức riêng trên TCP.
-- Cần giảm chi phí xử lý ở proxy hoặc muốn tránh giải mã TLS tại điểm vào.
+- Forwarding TCP/UDP without inspecting HTTP payloads.
+- Preserving TLS passthrough so backends terminate TLS themselves.
+- Applications speak custom TCP-based protocols.
+- Reducing proxy processing overhead or avoiding TLS decryption at the entry point.
 
-Giới hạn là Layer 4 không thể tự định tuyến theo HTTP path, method, header, cookie hoặc nội dung gRPC. Nó cũng không thể phân phối từng HTTP request trên cùng một TCP connection tới các backend khác nhau.
+The limitation is that Layer 4 cannot route by HTTP path, method, header, cookie, or gRPC payload. Nor can it distribute individual HTTP requests on the same TCP connection across different backends.
 
-### 2.2. Layer 7: chọn backend theo ngữ nghĩa ứng dụng
+### 2.2. Layer 7: Selecting Backends by Application Semantics
 
-Layer 7 proxy hiểu giao thức ứng dụng. Với HTTP, proxy có thể đọc host, path, method, header, cookie và một số thuộc tính khác để quyết định backend. Khi kết thúc TLS tại proxy, proxy có thể phân tích HTTP rồi mở kết nối upstream riêng tới ứng dụng.
+A Layer 7 proxy understands application protocols. For HTTP, it can inspect host, path, method, headers, cookies, and other attributes to select a backend. By terminating TLS at the proxy, it can parse HTTP and open separate upstream connections to the application.
 
-Ví dụ:
+Examples:
 
-- `/api/catalog` tới nhóm catalog.
-- `/api/payment` tới nhóm payment.
-- Request có header `X-Release: canary` hoặc cookie cohort tới candidate.
-- Một tỷ lệ request được chia giữa stable và canary.
-- gRPC được định tuyến theo authority hoặc service/method khi proxy hỗ trợ hiểu gRPC.
+- `/api/catalog` to the catalog group.
+- `/api/payment` to the payment group.
+- Requests carrying `X-Release: canary` or a cohort cookie to the candidate.
+- A percentage of requests split between stable and canary.
+- gRPC routed by authority or service/method when the proxy understands gRPC.
 
-Layer 7 có thể ra quyết định ở cấp request hoặc stream, nhưng điều này phụ thuộc giao thức và cách cấu hình proxy. Với HTTP/2, proxy có thể nhận nhiều stream trên một kết nối client và định tuyến từng stream tới upstream. Tuy nhiên, một proxy chỉ hoạt động như TCP pass-through vẫn giữ hành vi chọn backend theo kết nối.
+Layer 7 can decide per request or per stream, depending on the protocol and proxy configuration. With HTTP/2, the proxy can accept multiple streams on one client connection and route each stream to an upstream. However, a proxy operating purely in TCP pass-through mode still selects backends per connection.
 
-| Đặc điểm | Layer 4 | Layer 7 |
-|---|---|---|
-| Đơn vị thường chọn backend | Kết nối TCP/UDP | HTTP request, HTTP/2 stream hoặc kết nối tùy proxy |
-| Hiểu HTTP path/header | Không | Có khi proxy kết thúc và phân tích HTTP |
-| TLS passthrough | Có | Không thể phân tích nội dung HTTP được mã hóa nếu không kết thúc TLS |
-| Traffic splitting theo request | Không trực tiếp | Có thể hỗ trợ |
-| Sticky session theo cookie | Không | Có thể hỗ trợ |
-| WebSocket | Chuyển tiếp luồng TCP sau khi kết nối được thiết lập | Có thể xử lý HTTP Upgrade rồi giữ tunnel |
-| gRPC | Chuyển tiếp TCP; thường chọn backend theo connection | Có thể định tuyến theo HTTP/2 stream nếu hỗ trợ |
+| Feature | Layer 4 | Layer 7 |
+| --- | --- | --- |
+| Typical backend selection unit | TCP/UDP connection | HTTP request, HTTP/2 stream, or connection depending on proxy |
+| Understands HTTP path/header | No | Yes, when the proxy terminates and parses HTTP |
+| TLS passthrough | Yes | Cannot inspect encrypted HTTP content without terminating TLS |
+| Per-request traffic splitting | Not directly | Supported where implemented |
+| Cookie-based sticky sessions | No | Supported where implemented |
+| WebSocket | Forwards TCP stream once connected | Handles HTTP Upgrade and then maintains tunnel |
+| gRPC | Forwards TCP; typically selects backend per connection | Can route per HTTP/2 stream if supported |
 
-Không nên mặc định mọi Ingress hoặc load balancer đều có đầy đủ khả năng Layer 7. Cần xác minh loại controller, chế độ TLS, giao thức upstream, cấu hình timeout và khả năng drain cụ thể.
+Do not assume every Ingress or load balancer offers full Layer 7 capabilities. Verify the exact controller type, TLS mode, upstream protocol, timeout settings, and draining behavior.
 
-### 2.3. TLS termination ảnh hưởng tới routing
+### 2.3. How TLS Termination Affects Routing
 
-Nếu TLS được kết thúc ở load balancer hoặc gateway, thành phần đó có thể đọc HTTP và định tuyến theo path/header. Nếu TLS được chuyển tiếp nguyên vẹn tới backend, proxy trung gian chỉ thấy metadata mạng hoặc một phần metadata handshake như SNI, không thấy nội dung HTTP đã mã hóa.
+If TLS terminates at the load balancer or gateway, that component can read HTTP and route by path or header. If TLS passes through intact to the backend, intermediate proxies see only network metadata or partial handshake metadata like SNI—not encrypted HTTP content.
 
-Một số hệ thống dùng TLS passthrough để giữ xác thực đầu cuối; đổi lại, routing theo HTTP path hoặc gRPC method ở điểm trung gian sẽ không khả dụng nếu không có một lớp giải mã khác.
+Some systems use TLS passthrough to preserve end-to-end authentication; in return, HTTP-path or gRPC-method routing at intermediate hops is unavailable without another decryption layer.
 
-Cần ghi rõ TLS được kết thúc ở đâu:
+Document where TLS terminates along the path:
 
 1. Client → cloud load balancer.
 2. Cloud load balancer → ingress/gateway.
 3. Ingress/gateway → Pod.
-4. Pod → dependency nội bộ.
+4. Pod → internal dependency.
 
-Mỗi chặng có thể dùng TLS riêng. Khi cấu hình HTTP/2 hoặc gRPC, phải bảo đảm giao thức ALPN, TLS và HTTP version được hỗ trợ nhất quán trên từng chặng.
+Each hop can use separate TLS. When configuring HTTP/2 or gRPC, ensure ALPN, TLS, and HTTP versions are consistently supported at every hop.
 
-## 3. HTTP/1.1: request ngắn và persistent connection
+## 3. HTTP/1.1: Short Requests and Persistent Connections
 
-### 3.1. Một TCP connection có thể phục vụ nhiều request
+### 3.1. One TCP Connection Can Serve Many Requests
 
-HTTP/1.1 thường dùng persistent connection để tái sử dụng TCP connection cho nhiều request tuần tự. Client không cần bắt tay TCP và TLS lại cho mỗi request. Đây là cách giảm độ trễ và tải trên server.
+HTTP/1.1 typically uses persistent connections to reuse one TCP connection across multiple sequential requests. Clients avoid repeating TCP and TLS handshakes for every request, lowering latency and server load.
 
-Một trình duyệt hoặc HTTP client có thể mở connection tới gateway; gateway mở connection upstream tới một Pod. Nhiều request tiếp theo có thể dùng lại cặp connection đó. Nếu gateway định tuyến ở cấp kết nối upstream, các request trên connection có thể tiếp tục tới cùng Pod dù tỷ lệ backend đã thay đổi.
+A browser or HTTP client can open a connection to a gateway; the gateway opens an upstream connection to a Pod. Subsequent requests can reuse that pair of connections. If the gateway routes at the upstream connection level, requests on that connection may keep hitting the same Pod even after backend ratios change.
 
-Điều này tạo ra một khác biệt quan trọng:
+This creates an important distinction:
 
-- **Đổi backend cho kết nối mới:** ảnh hưởng tới connection được mở sau khi route mới có hiệu lực.
-- **Đổi backend cho request mới:** cần proxy có khả năng chọn upstream cho từng request hoặc đóng/drain connection cũ theo chính sách.
-- **Kết nối đang xử lý request:** không nên bị ngắt giữa chừng nếu có thể để request hoàn tất trong giới hạn timeout.
+- **Switching backends for new connections:** affects connections opened after the new route takes effect.
+- **Switching backends for new requests:** requires a proxy capable of choosing an upstream per request or closing/draining old connections per policy.
+- **Connections actively processing a request:** should not be severed mid-flight if possible, letting requests finish within timeout bounds.
 
-Header `Connection: keep-alive` thường không cần khai báo trong HTTP/1.1 vì persistent connection là mặc định. `Connection: close` có thể yêu cầu đóng kết nối sau response. Các proxy có thể quản lý connection pooling riêng và không nhất thiết giữ nguyên mọi header connection hop-by-hop.
+An explicit `Connection: keep-alive` header is normally unnecessary in HTTP/1.1 because persistent connections are the default. `Connection: close` can request closing the connection after the response. Proxies manage their own connection pools and do not necessarily preserve every hop-by-hop connection header.
 
-### 3.2. Phân biệt HTTP keep-alive và TCP keepalive
+### 3.2. Distinguishing HTTP Keep-Alive and TCP Keepalive
 
-Hai khái niệm này thường bị nhầm:
+These two concepts are often confused:
 
-| Cơ chế | Mục đích | Lớp hoạt động |
-|---|---|---|
-| HTTP persistent connection / keep-alive | Tái sử dụng một kết nối cho nhiều HTTP request | HTTP |
-| TCP keepalive probes | Kiểm tra một TCP connection lâu không có dữ liệu có còn tồn tại hay không | TCP / hệ điều hành |
+| Mechanism | Purpose | Operating Layer |
+| --- | --- | --- |
+| HTTP persistent connection / keep-alive | Reuse one connection for multiple HTTP requests | HTTP |
+| TCP keepalive probes | Probe an idle TCP connection to check whether it is still alive | TCP / OS |
 
-TCP keepalive không đồng nghĩa với việc gửi HTTP request định kỳ và không bảo đảm ứng dụng vẫn khỏe. Một TCP connection có thể còn sống trong khi tiến trình phía server bị treo hoặc không xử lý request. Ngược lại, HTTP client có thể đóng persistent connection dù TCP keepalive chưa từng được sử dụng.
+TCP keepalive does not mean sending periodic HTTP requests and does not guarantee the application is healthy. A TCP connection can stay alive while the server process is deadlocked or failing requests. Conversely, an HTTP client can close a persistent connection even if TCP keepalive was never used.
 
-Vì vậy, health check ứng dụng, HTTP idle timeout và TCP keepalive cần được thiết kế riêng theo mục đích.
+Therefore, application health checks, HTTP idle timeouts, and TCP keepalive must each be designed for their distinct purposes.
 
-### 3.3. Timeout cho HTTP request
+### 3.3. Timeouts for HTTP Requests
 
-Một request có thể chịu nhiều loại timeout khác nhau:
+A single request can be governed by multiple timeout types:
 
-- **Connect timeout:** thời gian tối đa để thiết lập kết nối tới upstream.
-- **TLS handshake timeout:** thời gian tối đa cho quá trình bắt tay TLS.
-- **Request/header timeout:** thời gian chờ client gửi đủ request hoặc header.
-- **Response/header timeout:** thời gian chờ backend bắt đầu trả response.
-- **Request timeout:** giới hạn tổng thời gian xử lý request.
-- **Idle timeout:** thời gian một connection không có hoạt động trước khi bị đóng.
-- **Keep-alive timeout:** thời gian giữ connection chờ request tiếp theo.
+- **Connect timeout:** maximum time to establish an upstream connection.
+- **TLS handshake timeout:** maximum time allowed for the TLS handshake.
+- **Request/header timeout:** time waiting for the client to send the full request or headers.
+- **Response/header timeout:** time waiting for the backend to start returning response headers.
+- **Request timeout:** cap on total request processing time.
+- **Idle timeout:** time a connection can sit idle before being closed.
+- **Keep-alive timeout:** time a connection is kept open waiting for the next request.
 
-Các timeout nằm ở nhiều tầng: client, gateway, load balancer, service mesh, server và dependency. Nếu timeout của proxy ngắn hơn thời gian xử lý hợp lệ của ứng dụng, request có thể bị cắt dù backend vẫn đang làm việc. Nếu timeout quá dài, connection treo có thể chiếm socket và tài nguyên.
+Timeouts exist across layers: client, gateway, load balancer, service mesh, server, and dependencies. If a proxy timeout is shorter than legitimate application processing time, requests get cut off while the backend is still working. If timeouts are too long, hung connections tie up sockets and resources.
 
-Nên xây dựng ngân sách timeout từ ngoài vào trong. Ví dụ, client timeout cần đủ dài để nhận phản hồi hợp lệ, gateway timeout phải tương thích với thời gian xử lý được phép, còn dependency timeout cần ngắn hơn deadline còn lại của request. Đặt một timeout duy nhất cho tất cả loại request thường không phù hợp.
+Build a timeout budget from the outside in. Client timeouts must be long enough for valid responses, gateway timeouts must align with allowed processing durations, and dependency timeouts should stay shorter than remaining request deadlines. Setting one uniform timeout for all request types is rarely appropriate.
 
-## 4. HTTP/2: nhiều stream trên một kết nối
+## 4. HTTP/2: Multiple Streams on One Connection
 
-### 4.1. Multiplexing thay đổi cách hiểu về load balancing
+### 4.1. Multiplexing Changes Load Balancing Assumptions
 
-HTTP/2 cho phép nhiều stream đồng thời trên cùng một TCP connection. Mỗi stream có thể đại diện cho một request/response độc lập. Client có thể gửi nhiều request song song mà không cần mở một TCP connection riêng cho mỗi request.
+HTTP/2 allows multiple concurrent streams over a single TCP connection. Each stream can represent an independent request/response exchange. Clients can send many parallel requests without opening a separate TCP connection for each.
 
-Khi client kết nối tới một Layer 7 proxy, proxy có thể nhận nhiều stream và định tuyến từng stream tới backend. Nhưng nếu Layer 4 load balancer chọn một Pod cho TCP connection trước khi HTTP/2 được phân tích, tất cả stream trên connection đó đều đi qua cùng backend.
+When a client connects to a Layer 7 proxy, the proxy can accept multiple streams and route each stream to a backend. However, if a Layer 4 load balancer binds the TCP connection to one Pod before HTTP/2 is parsed, every stream on that connection hits the same backend.
 
-Điều này đặc biệt quan trọng với gRPC vì một channel có thể giữ HTTP/2 connection lâu và phát nhiều RPC qua connection đó. Tăng số replica không bảo đảm mọi Pod nhận request đều nhau nếu phần lớn client chỉ mở một vài connection dài.
+This matters especially for gRPC because a channel can hold a long-lived HTTP/2 connection and send many RPCs over it. Scaling up replicas does not guarantee even request distribution if most clients hold only a few long-lived connections.
 
-### 4.2. HTTP/2 connection coalescing và connection reuse
+### 4.2. HTTP/2 Connection Coalescing and Connection Reuse
 
-Client có thể tái sử dụng connection theo các quy tắc của HTTP/2 và TLS. Vì thế, số TCP connection không nhất thiết tương đương số request, số user hoặc số RPC. Một metric chỉ đếm connection có thể che khuất mức tải request thực tế.
+Clients can reuse connections under HTTP/2 and TLS rules. Thus, TCP connection counts do not necessarily match request, user, or RPC counts. A metric counting only connections can mask actual request load.
 
-Khi đánh giá traffic splitting, cần theo dõi ít nhất:
+When evaluating traffic splitting, track at least:
 
-- Số connection đang mở.
-- Số stream đang hoạt động.
-- Request/RPC trên mỗi backend.
-- Thời gian xử lý stream.
-- Số stream bị reset hoặc lỗi.
-- Phân bố theo release/version.
+- Open connection counts.
+- Active stream counts.
+- Requests/RPCs per backend.
+- Stream processing durations.
+- Reset or errored streams.
+- Breakdown by release/version.
 
-### 4.3. GOAWAY và graceful connection drain
+### 4.3. GOAWAY and Graceful Connection Drain
 
-Khi server HTTP/2 cần ngừng nhận công việc mới, cơ chế GOAWAY cho phép server báo cho peer rằng connection đang được đóng một cách có kiểm soát. Client có thể ngừng mở stream mới trên connection đó và thiết lập connection khác nếu cần.
+When an HTTP/2 server needs to stop accepting new work, `GOAWAY` lets the server notify the peer that the connection is shutting down cleanly. The client can stop opening new streams on that connection and establish a new connection if needed.
 
-GOAWAY không tự hoàn tất mọi RPC hoặc bảo đảm client retry mọi request. Stream đang hoạt động cần được xử lý theo deadline. Retry còn phụ thuộc chính sách client, loại RPC và tính an toàn của thao tác.
+`GOAWAY` does not automatically complete in-flight RPCs or guarantee clients retry every request. Active streams must still be handled within deadlines. Retries depend on client policy, RPC type, and operation safety.
 
-Với proxy, cần xác minh hành vi drain của cả hai phía:
+With proxies, verify drain behavior on both sides:
 
-- Client connection tới proxy.
-- Proxy upstream connection tới backend.
-- Các stream đang hoạt động ở từng chặng.
-- Timeout tối đa trước khi proxy đóng connection.
+- Client connections to the proxy.
+- Proxy upstream connections to backends.
+- Active streams at each hop.
+- Maximum timeout before the proxy forcefully closes connections.
 
-Không phải mọi load balancer đều phát GOAWAY hoặc drain HTTP/2 giống nhau. Hãy kiểm tra tài liệu và log của proxy/controller thực tế.
+Not all load balancers emit `GOAWAY` or drain HTTP/2 identically. Check documentation and logs for your actual proxy/controller.
 
-## 5. gRPC: unary, server streaming, client streaming và bidirectional streaming
+## 5. gRPC: Unary, Server Streaming, Client Streaming, and Bidirectional Streaming
 
-gRPC thường chạy trên HTTP/2. Mỗi RPC được truyền trong một HTTP/2 stream và có metadata riêng. Có bốn kiểu giao tiếp phổ biến:
+gRPC normally runs over HTTP/2. Each RPC travels inside an HTTP/2 stream with its own metadata. Four communication patterns are common:
 
-| Kiểu RPC | Mô tả | Đặc điểm routing |
-|---|---|---|
-| Unary | Một request, một response | Thường có thời lượng ngắn; có thể retry nếu hợp đồng cho phép |
-| Server streaming | Client gửi một request, server gửi nhiều message | Stream có thể tồn tại lâu và gắn với một backend |
-| Client streaming | Client gửi nhiều message, server trả một response | Backend phải giữ trạng thái stream tới khi kết thúc |
-| Bidirectional streaming | Hai phía gửi message độc lập trong cùng RPC | Kết nối và stream có thể kéo dài; cần drain có kiểm soát |
+| RPC Type | Description | Routing Characteristics |
+| --- | --- | --- |
+| Unary | One request, one response | Typically short-lived; retryable if the contract permits |
+| Server streaming | Client sends one request, server sends multiple messages | Stream can be long-lived and pinned to one backend |
+| Client streaming | Client sends multiple messages, server returns one response | Backend must retain stream state until completion |
+| Bidirectional streaming | Both sides send messages independently within one RPC | Connections and streams can last long; requires controlled draining |
 
-### 5.1. Vì sao gRPC có thể bị dồn tải vào ít Pod?
+### 5.1. Why Can gRPC Traffic Pile Onto a Few Pods?
 
-Một gRPC client thường tạo channel, channel quản lý một hoặc nhiều HTTP/2 connection. Nếu load balancer Layer 4 chọn backend khi connection được tạo, mọi RPC trên connection đó có thể đi tới cùng Pod. Một số client tạo nhiều subchannel hoặc connection; phân bố phụ thuộc resolver, load balancing policy và cấu hình client.
+A gRPC client typically creates a channel managing one or more HTTP/2 connections. If a Layer 4 load balancer selects a backend at connection creation, every RPC on that connection hits the same Pod. Some clients create multiple subchannels or connections; actual distribution depends on the resolver, load balancing policy, and client configuration.
 
-Nếu một số ít client có lưu lượng lớn, một Pod có thể nhận nhiều RPC hơn các Pod khác. Cách xử lý có thể gồm:
+If a few clients generate heavy traffic, one Pod can receive far more RPCs than others. Mitigations include:
 
-- Dùng L7 proxy hiểu HTTP/2 và cân bằng theo stream/RPC.
-- Cấu hình client-side load balancing nếu kiến trúc cho phép.
-- Quản lý số connection/channel hợp lý.
-- Theo dõi request/RPC count và thời gian xử lý thay vì chỉ đếm TCP connection.
-- Tránh mở quá nhiều connection một cách thiếu kiểm soát, vì điều đó làm tăng socket, TLS handshake và tải proxy.
+- Using an L7 proxy that understands HTTP/2 and balances per stream/RPC.
+- Configuring client-side load balancing if the architecture permits.
+- Tuning connection/channel counts sensibly.
+- Tracking request/RPC counts and execution time rather than TCP connection counts alone.
+- Avoiding opening excessive connections indiscriminately, which increases sockets, TLS handshakes, and proxy load.
 
-### 5.2. Deadline, cancellation và retry
+### 5.2. Deadlines, Cancellation, and Retries
 
-gRPC client có thể đặt deadline cho RPC. Deadline giới hạn thời gian client chờ kết quả; khi hết hạn, client nhận trạng thái deadline exceeded. Server nên quan sát cancellation/deadline và dừng công việc không còn cần thiết nếu có thể.
+gRPC clients can attach deadlines to RPCs. Deadlines bound how long clients wait for results; once expired, clients receive deadline-exceeded errors. Servers should watch for cancellation/deadlines and halt unnecessary work when possible.
 
-Retry cần thận trọng:
+Handle retries carefully:
 
-- Retry chỉ phù hợp khi lỗi thuộc loại có thể retry và còn ngân sách deadline.
-- Không tự động retry thao tác có side effect nếu chưa có idempotency key hoặc cơ chế deduplication.
-- Retry nhiều lần ở client, proxy và service có thể khuếch đại tải khi backend đang lỗi.
-- Streaming RPC thường không thể retry toàn bộ một cách trong suốt sau khi đã trao đổi message; ứng dụng cần thiết kế resume hoặc checkpoint nếu nghiệp vụ yêu cầu.
+- Retry only on retryable errors while sufficient deadline budget remains.
+- Never auto-retry operations with side effects lacking idempotency keys or deduplication.
+- Retrying repeatedly at client, proxy, and service layers can amplify load against a failing backend.
+- Streaming RPCs generally cannot be transparently retried end-to-end once messages have been exchanged; applications must implement resume or checkpointing if business logic requires it.
 
-Hãy phân biệt lỗi transport, lỗi HTTP và gRPC status. Một proxy có thể trả HTTP 503 trước khi request được xử lý bởi ứng dụng; một ứng dụng có thể trả gRPC status trong HTTP response hợp lệ. Dashboard chỉ nhìn HTTP status có thể không phản ánh đầy đủ lỗi RPC.
+Distinguish transport errors, HTTP errors, and gRPC statuses. A proxy can return HTTP 503 before a request reaches the app; an app can return a non-OK gRPC status inside an otherwise valid HTTP response. Dashboards looking only at HTTP status codes can miss RPC failures.
 
-### 5.3. Drain gRPC server
+### 5.3. Draining a gRPC Server
 
-Khi một Pod gRPC chuẩn bị kết thúc, server nên ngừng nhận RPC mới và cho RPC đang hoạt động hoàn tất trong thời hạn. Nhiều thư viện gRPC có API graceful shutdown/stop để bắt đầu quá trình này; tên API và hành vi cụ thể phụ thuộc ngôn ngữ/runtime.
+When a gRPC Pod prepares to exit, the server should stop accepting new RPCs and let active RPCs finish within a deadline. Many gRPC libraries expose graceful shutdown/stop APIs to start this; exact API names and behaviors depend on language and runtime.
 
-Một trình tự hợp lý:
+A sound sequence:
 
-1. Đánh dấu Pod không còn nhận traffic mới bằng readiness/drain state.
-2. Cho EndpointSlice và proxy có thời gian hội tụ.
-3. Gọi cơ chế graceful stop của gRPC server để từ chối RPC mới trên listener.
-4. Chờ RPC đang chạy hoàn tất trong deadline.
-5. Nếu hết thời gian, đóng các RPC còn lại theo chính sách.
-6. Thoát tiến trình trước khi hết termination grace period.
+1. Mark the Pod ineligible for new traffic via readiness/drain state.
+2. Give EndpointSlice and proxies time to converge.
+3. Invoke the gRPC server's graceful stop mechanism to reject new RPCs on the listener.
+4. Wait for active RPCs to finish within a deadline.
+5. Once timed out, terminate remaining RPCs per policy.
+6. Exit the process before the termination grace period expires.
 
-Không chỉ dựa vào readiness. Readiness giúp loại endpoint khỏi đường định tuyến mới, nhưng client hoặc proxy có thể vẫn giữ connection HTTP/2 cũ. Graceful stop và GOAWAY ở lớp giao thức giúp xử lý connection/stream đang tồn tại.
+Do not rely on readiness alone. Readiness removes the endpoint from new routing selections, but clients or proxies may still hold existing HTTP/2 connections. Protocol-level graceful stop and `GOAWAY` handle active connections and streams.
 
-## 6. WebSocket: HTTP Upgrade rồi trở thành kết nối hai chiều
+## 6. WebSockets: HTTP Upgrade to Long-Lived Bidirectional Connections
 
-### 6.1. Handshake và vòng đời kết nối
+### 6.1. Handshake and Connection Lifecycle
 
-Trong WebSocket truyền thống trên HTTP/1.1, client gửi request Upgrade. Server chấp nhận bằng response `101 Switching Protocols`, sau đó kết nối trở thành kênh hai chiều lâu dài. Các message tiếp theo không còn là những HTTP request độc lập theo cách thông thường.
+In traditional WebSockets over HTTP/1.1, the client sends an Upgrade request. The server accepts with `101 Switching Protocols`, turning the connection into a persistent bidirectional channel. Subsequent messages are no longer discrete HTTP requests in the usual sense.
 
-Điều này có nghĩa là backend được chọn trong quá trình handshake thường tiếp tục giữ WebSocket cho tới khi kết nối đóng. Thay đổi routing rule sau handshake không tự di chuyển một WebSocket đang mở sang Pod khác.
+This means the backend selected during handshake normally holds the WebSocket until the connection closes. Changing routing rules after handshake does not move an already-open WebSocket to another Pod.
 
-Một WebSocket có thể sống vài phút hoặc nhiều giờ. Nếu backend bị xóa trong rollout, client có thể nhận close frame bất ngờ hoặc connection reset. Ứng dụng cần có chiến lược reconnect và khôi phục trạng thái phù hợp.
+A WebSocket can live for minutes or hours. If a backend is deleted during a rollout, clients can receive unexpected close frames or connection resets. Applications need appropriate reconnect and state recovery strategies.
 
-HTTP/2 có cơ chế mở rộng để chạy WebSocket qua extended CONNECT, nhưng khả năng hỗ trợ phụ thuộc client, proxy và server. Không nên giả định mọi ingress hoặc load balancer hỗ trợ WebSocket trên HTTP/2 chỉ vì nó hỗ trợ HTTP/2 cho request thông thường.
+HTTP/2 defines an extension to run WebSockets over extended CONNECT, though support varies across clients, proxies, and servers. Never assume an ingress or load balancer supports WebSockets over HTTP/2 just because it supports HTTP/2 for standard requests.
 
-### 6.2. Idle timeout và heartbeat
+### 6.2. Idle Timeouts and Heartbeats
 
-Một kết nối không truyền dữ liệu trong thời gian dài có thể bị đóng bởi proxy, NAT, firewall hoặc load balancer. Các lớp này có thể có idle timeout khác nhau.
+An idle connection carrying no traffic for long periods can be closed by proxies, NATs, firewalls, or load balancers, each potentially enforcing different idle timeouts.
 
-Ứng dụng có thể gửi WebSocket Ping/Pong hoặc heartbeat ở tầng ứng dụng để phát hiện kết nối mất và giữ kết nối hoạt động nếu hạ tầng cho phép. Chu kỳ heartbeat phải ngắn hơn idle timeout nhỏ nhất trên đường đi, có biên an toàn; nhưng không nên quá dày vì sẽ tạo tải không cần thiết.
+Applications can send WebSocket Ping/Pong frames or application-level heartbeats to detect dead connections and keep connections alive where infrastructure permits. Heartbeat intervals must be shorter than the smallest idle timeout along the path with a safety margin, without firing so frequently that they create unnecessary load.
 
-Cần phân biệt:
+Distinguish:
 
-- WebSocket Ping/Pong: frame của giao thức WebSocket.
-- TCP keepalive: probe ở tầng TCP do hệ điều hành quản lý.
-- Heartbeat ứng dụng: message do ứng dụng định nghĩa, có thể chứa trạng thái hoặc sequence number.
+- WebSocket Ping/Pong: WebSocket protocol control frames.
+- TCP keepalive: OS-managed TCP-layer probes.
+- Application heartbeat: app-defined messages that may include state or sequence numbers.
 
-Một heartbeat thành công chứng minh kết nối có thể trao đổi dữ liệu, nhưng không nhất thiết chứng minh backend hoàn thành được mọi tác vụ nghiệp vụ.
+A successful heartbeat proves the connection can pass bytes, not necessarily that the backend can complete all business operations.
 
-### 6.3. Drain và reconnect WebSocket
+### 6.3. Draining and Reconnecting WebSockets
 
-Một cách triển khai an toàn là thông báo trước cho client rằng server sắp bảo trì hoặc kết thúc kết nối. Client có thể kết thúc có kiểm soát, chờ một khoảng ngẫu nhiên rồi kết nối lại. Backend cần hỗ trợ resume hoặc đồng bộ lại trạng thái nếu người dùng không được phép mất message.
+A safe approach notifies clients ahead of time that the server is entering maintenance or closing connections. Clients can disconnect cleanly, back off with jitter, and reconnect. Backends must support session resumption or state resynchronization if users cannot lose messages.
 
-Quy trình drain có thể gồm:
+A drain procedure can include:
 
-1. Đánh dấu backend không nhận WebSocket mới.
-2. Gửi thông báo ứng dụng tới client về thời điểm reconnect.
-3. Cho client đóng kết nối sạch bằng close frame phù hợp.
-4. Theo dõi số connection còn lại và thời gian sống của connection.
-5. Sau deadline, đóng connection còn lại.
-6. Client reconnect tới endpoint và backend hiện tại.
-7. Xác minh session, subscription và trạng thái message được khôi phục.
+1. Marking the backend ineligible for new WebSockets.
+2. Sending an application notice telling clients when to reconnect.
+3. Letting clients close cleanly with proper close frames.
+4. Monitoring remaining connection counts and connection ages.
+5. Closing remaining connections after the deadline.
+6. Having clients reconnect to the current endpoint and backend.
+7. Verifying sessions, subscriptions, and message state recover.
 
-Không nên dựa vào việc đổi Service selector để chuyển WebSocket đang mở. Cần thiết kế reconnect hoặc một lớp session/broker dùng chung để client có thể tiếp tục ở backend khác.
+Do not rely on changing a Service selector to migrate active WebSockets. Design reconnect flows or a shared session/broker layer so clients can resume seamlessly on another backend.
 
-## 7. Connection pool, session affinity và phân phối tải
+## 7. Connection Pools, Session Affinity, and Load Distribution
 
-### 7.1. Connection pool phía client và proxy
+### 7.1. Client-Side and Proxy Connection Pools
 
-Connection pool giảm chi phí tạo kết nối nhưng cũng làm backend selection kéo dài. Một pool có thể giữ nhiều connection tới Pod cũ và tiếp tục sử dụng chúng sau khi routing rule thay đổi.
+Connection pools reduce connection setup costs but also prolong backend stickiness. A pool can hold connections to old Pods and keep using them after routing rules change.
 
-Cần cân nhắc:
+Consider:
 
-- Max connections: số connection tối đa tới mỗi upstream.
-- Max requests per connection: giới hạn số request được gửi trên một connection.
-- Max connection age: tuổi tối đa trước khi chủ động thay connection.
-- Idle timeout: thời gian connection không hoạt động trước khi đóng.
-- Connection drain: ngừng cấp request mới và chờ request hiện tại hoàn tất.
-- Pool warm-up: cách tạo connection mới mà không gây đột biến tải.
+- Max connections: maximum connections per upstream.
+- Max requests per connection: cap on requests sent over a single connection.
+- Max connection age: maximum lifetime before proactively cycling a connection.
+- Idle timeout: idle period before closing a connection.
+- Connection drain: stop dispatching new requests and wait for current ones to finish.
+- Pool warm-up: opening new connections without causing load spikes.
 
-Nếu đặt max connection age quá ngắn, hệ thống có thể tạo nhiều TLS handshake và connection churn. Nếu quá dài, traffic có thể tiếp tục bám vào một backend trong thời gian dài. Chọn giá trị dựa trên lưu lượng, giới hạn proxy và yêu cầu cutover.
+Setting max connection age too short triggers excessive TLS handshakes and connection churn. Setting it too long pins traffic to one backend indefinitely. Pick values based on traffic patterns, proxy limits, and cutover requirements.
 
-### 7.2. Session affinity khác connection stickiness
+### 7.2. Session Affinity vs. Connection Stickiness
 
-Session affinity gắn một người dùng hoặc session với backend dựa trên cookie, source IP hoặc key. Connection stickiness giữ các request trên một kết nối đi tới cùng backend. Hai cơ chế có thể cùng tồn tại nhưng không đồng nhất.
+Session affinity binds a user or session to a backend using cookies, source IP, or keys. Connection stickiness keeps requests on the same connection hitting the same backend. Both can coexist, yet they are not identical.
 
-| Cơ chế | Khóa định danh | Tác động |
-|---|---|---|
-| Source IP affinity | IP nguồn | Nhiều người dùng sau NAT có thể bị gom vào cùng backend |
-| Cookie affinity | Cookie do gateway/server cấp | Có thể giữ một session ở backend qua nhiều connection |
-| Header/token routing | Header hoặc thuộc tính request | Có thể chọn cohort hoặc tenant nếu được cấu hình an toàn |
-| Connection stickiness | TCP/HTTP2 connection | Các request/stream trên connection có thể cùng đi tới backend |
+| Mechanism | Identifier Key | Impact |
+| --- | --- | --- |
+| Source IP affinity | Client IP | Multiple users behind NAT collapse onto the same backend |
+| Cookie affinity | Gateway/server-issued cookie | Can keep one session on a backend across multiple connections |
+| Header/token routing | Header or request attribute | Can pick cohorts or tenants when configured safely |
+| Connection stickiness | TCP/HTTP2 connection | Requests/streams on that connection share the same backend |
 
-Sticky session giúp ứng dụng lưu state trong bộ nhớ dễ hoạt động hơn nhưng làm giảm khả năng phân phối đều và có thể khiến người dùng tiếp tục ở phiên bản cũ sau cutover. Nếu cần chuyển phiên bản, phải xác định affinity có bị xóa, hết hạn hoặc bỏ qua trong giai đoạn release không.
+Sticky sessions help in-memory stateful apps work, at the cost of uneven load distribution and users lingering on old versions after cutover. When version transitions are required, decide whether affinity should be cleared, expired, or overridden during release windows.
 
-### 7.3. Retry và tải trùng
+### 7.3. Retries and Duplicate Load
 
-Retry có thể giúp request vượt qua một backend lỗi, nhưng cần phân biệt request chưa được xử lý với request đã commit side effect nhưng response bị mất. Ví dụ, client gửi lệnh tạo đơn; server tạo đơn thành công rồi connection reset trước khi trả response. Client retry có thể tạo đơn thứ hai nếu không có idempotency key.
+Retries help requests survive transient backend failures, yet you must separate unprocessed requests from requests that committed side effects before their response was lost. For example, a client sends a create-order command; the server creates the order and then the connection resets before responding. A client retry creates a second order unless an idempotency key is used.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ retry các lỗi và phương thức được định nghĩa an toàn.
-- Đặt retry budget và giới hạn số lần retry.
-- Dùng exponential backoff cùng jitter.
-- Không retry vô hạn hoặc retry đồng thời ở nhiều tầng mà không có tổng ngân sách.
-- Dùng idempotency key/deduplication cho thao tác tạo giao dịch hoặc thay đổi trạng thái.
-- Ghi nhận attempt number và request ID để phân biệt request gốc với retry.
+- Retry only errors and methods explicitly defined as safe.
+- Enforce retry budgets and maximum attempt caps.
+- Use exponential backoff with jitter.
+- Never retry infinitely or across multiple layers simultaneously without a total budget.
+- Use idempotency keys/deduplication for state-changing or transactional operations.
+- Log attempt numbers and request IDs to distinguish original requests from retries.
 
-Khi rollout, retry storm có thể làm candidate hoặc stable quá tải. Theo dõi retry rate và upstream connection error như guardrail.
+During rollouts, retry storms can overload either the candidate or stable. Monitor retry rates and upstream connection errors as guardrails.
 
-## 8. Quản lý kết nối dài trong Kubernetes
+## 8. Managing Long-Lived Connections in Kubernetes
 
-### 8.1. Service không tự chuyển kết nối đang mở
+### 8.1. Services Do Not Automatically Migrate Open Connections
 
-Kubernetes Service cung cấp địa chỉ ổn định và chọn endpoint cho lưu lượng. Với TCP, lựa chọn backend thường gắn với connection. Khi selector thay đổi hoặc Pod bị loại khỏi EndpointSlice, connection mới sẽ dần dùng endpoint phù hợp theo data plane; connection đã được thiết lập không tự di chuyển sang Pod khác.
+A Kubernetes Service provides a stable address and selects endpoints for traffic. For TCP, backend choice typically binds to the connection. When a selector changes or a Pod leaves EndpointSlice, new connections gradually move to eligible endpoints per the data plane; already-established connections do not automatically migrate to another Pod.
 
-Điều này có các hệ quả:
+Consequences:
 
-- Request HTTP mới qua connection cũ có thể vẫn tới Pod cũ.
-- gRPC stream và WebSocket có thể tiếp tục tồn tại trên Pod cũ.
-- Xóa Pod có thể làm các connection này bị reset.
-- Chỉ kiểm tra số endpoint mới không cho biết số connection cũ còn tồn tại.
+- New HTTP requests over old connections can still reach old Pods.
+- gRPC streams and WebSockets can keep running on old Pods.
+- Deleting Pods forcibly resets those connections.
+- Checking only new endpoint counts does not reveal how many old connections remain open.
 
-### 8.2. Readiness, EndpointSlice và termination
+### 8.2. Readiness, EndpointSlice, and Termination
 
-Readiness probe xác định Pod có được xem là sẵn sàng nhận traffic mới hay không. Khi Pod bị xóa hoặc readiness thất bại, EndpointSlice được cập nhật theo trạng thái endpoint; proxy và node cần thời gian nhận thay đổi. Trong quá trình kết thúc, các trường `ready`, `serving` và `terminating` có ý nghĩa riêng; hành vi sử dụng chúng phụ thuộc consumer và phiên bản Kubernetes.
+Readiness probes control whether a Pod is eligible for new traffic. When a Pod is deleted or fails readiness, EndpointSlice updates endpoint conditions; proxies and nodes take time to observe the update. During termination, the `ready`, `serving`, and `terminating` fields have distinct meanings; how they are consumed depends on the consumer and Kubernetes version.
 
-Readiness không đóng socket đang mở. Vì thế, cần kết hợp:
+Readiness does not close open sockets. Combine:
 
-- Readiness để ngừng chọn endpoint cho traffic mới.
-- Cơ chế drain ở ứng dụng/proxy để xử lý connection hiện tại.
-- `terminationGracePeriodSeconds` để cấp thời gian thoát sạch.
-- Shutdown handler để ngừng nhận việc mới và hoàn tất công việc đang chạy.
-- Observability để xác nhận số request/stream/connection còn lại.
+- Readiness to stop routing new traffic to the endpoint.
+- Application/proxy draining to finish active connections.
+- `terminationGracePeriodSeconds` to grant enough time for clean exit.
+- Shutdown handlers to stop accepting new work and complete in-flight work.
+- Observability to verify remaining requests, streams, and connections.
 
-### 8.3. Ví dụ Deployment có thời gian graceful termination
+### 8.3. Deployment Example with Graceful Termination
 
 ~~~yaml
 apiVersion: apps/v1
@@ -361,210 +361,209 @@ spec:
             failureThreshold: 1
 ~~~
 
-Ví dụ đặt grace period 90 giây để minh họa một dịch vụ có kết nối lâu. Giá trị này phải dựa trên thời gian drain p95/p99 và giới hạn hạ tầng. Ứng dụng cần có shutdown handler để chuyển readiness sang false, ngừng nhận connection/request mới và chờ công việc đang chạy. Manifest này chưa tự tạo cơ chế drain; logic phải được triển khai trong ứng dụng hoặc proxy.
+This example sets a 90-second grace period to illustrate a service with long-lived connections. Choose this value based on p95/p99 drain times and infrastructure limits. The application must implement a shutdown handler that flips readiness to false, stops accepting new connections/requests, and waits for active work. This manifest alone does not create draining logic; that logic must live in the application or proxy.
 
-Khi Pod kết thúc, Kubernetes chạy lifecycle hook `preStop` nếu có trước khi gửi tín hiệu dừng thông thường tới container. Thời gian chạy hook nằm trong `terminationGracePeriodSeconds`, không phải khoảng thời gian cộng thêm. Nếu hook và graceful shutdown tiêu thụ hết grace period, container có thể bị kill trước khi connection dài hoàn tất.
+When a Pod terminates, Kubernetes runs any `preStop` lifecycle hook before sending the normal termination signal to the container. Hook execution time counts inside `terminationGracePeriodSeconds`, not as extra time on top. If the hook and graceful shutdown consume the entire grace period, the container can be killed before long connections finish.
 
-Có thể dùng hook để gọi endpoint drain nội bộ hoặc chờ proxy hội tụ, nhưng cần đảm bảo endpoint/hành động có thật, idempotent và có timeout rõ ràng. Một lệnh sleep cố định không thay thế được việc đo propagation và connection drain.
+Hooks can call an internal drain endpoint or allow proxies to converge, provided the endpoint/action actually exists, is idempotent, and has an explicit timeout. A fixed `sleep` does not replace measuring propagation and connection draining.
 
-### 8.4. Trình tự shutdown đề xuất
+### 8.4. Recommended Shutdown Sequence
 
-Một shutdown handler cho service có HTTP/gRPC/WebSocket có thể thực hiện theo trình tự:
+A shutdown handler for a service handling HTTP/gRPC/WebSockets can follow this order:
 
-1. Chuyển trạng thái readiness sang không sẵn sàng.
-2. Ngừng nhận kết nối mới ở listener hoặc proxy theo cơ chế hỗ trợ.
-3. Chờ EndpointSlice và routing layer có thời gian loại endpoint khỏi đường đi.
-4. HTTP/1.1: ngừng nhận request mới trên connection cũ, hoàn tất response đang xử lý và đóng connection.
-5. HTTP/2/gRPC: phát tín hiệu drain/GOAWAY, ngừng nhận stream mới và chờ RPC đang chạy.
-6. WebSocket: thông báo client, chờ close/reconnect hoặc hết deadline.
-7. Dừng worker và flush dữ liệu cần thiết.
-8. Thoát tiến trình trước khi hết grace period.
+1. Transition readiness to not ready.
+2. Stop accepting new connections on the listener or proxy as supported.
+3. Allow EndpointSlice and routing layers time to drop the endpoint.
+4. HTTP/1.1: stop accepting new requests on existing connections, finish active responses, and close connections.
+5. HTTP/2/gRPC: send drain/`GOAWAY` signals, reject new streams, and wait for active RPCs.
+6. WebSocket: notify clients, wait for clean close/reconnect or deadline.
+7. Stop workers and flush necessary buffers/state.
+8. Exit before the grace period expires.
 
-Thứ tự chi tiết phụ thuộc framework và proxy. Nếu ứng dụng đóng listener quá sớm trước khi readiness/routing hội tụ, request mới có thể bị reset. Nếu giữ listener quá lâu mà không đánh dấu drain, proxy có thể tiếp tục gửi request tới Pod đang kết thúc.
+Exact ordering depends on the framework and proxy. Closing listeners too early before readiness/routing converges causes resets on incoming requests. Keeping listeners open too long without marking drain allows proxies to keep sending requests to a terminating Pod.
 
-## 9. Cấu hình timeout xuyên suốt đường đi
+## 9. Configuring End-to-End Timeouts
 
-Một request có thể đi qua client, CDN, cloud load balancer, ingress/gateway, service mesh, Service và Pod. Mỗi lớp có timeout và giới hạn connection riêng.
+A request may traverse client, CDN, cloud load balancer, ingress/gateway, service mesh, Service, and Pod. Each layer enforces its own timeouts and connection limits.
 
-| Tham số | Cần xác định | Rủi ro khi cấu hình sai |
-|---|---|---|
-| Connect timeout | Thời gian thiết lập upstream | Quá dài làm request treo; quá ngắn gây lỗi giả khi tải cao |
-| Request/response timeout | Tổng hoặc một phần thời gian xử lý | Cắt request hợp lệ hoặc giữ tài nguyên quá lâu |
-| Idle timeout | Khoảng không hoạt động tối đa | Đóng WebSocket/gRPC stream nếu heartbeat không phù hợp |
-| Max connection age | Tuổi tối đa của connection | Quá dài gây bám backend; quá ngắn tạo churn |
-| Drain timeout | Thời gian chờ connection/request cũ hoàn tất | Quá ngắn làm rớt request; quá dài kéo dài rollout |
-| Keepalive interval | Khoảng giữa probe/heartbeat | Quá dày tạo tải; quá thưa không phát hiện connection chết kịp |
-| Max concurrent streams | Số stream đồng thời trên HTTP/2 connection | Quá cao làm một backend bị dồn tải; quá thấp tăng connection |
-| Max requests per connection | Số request trước khi đóng connection | Cần cân bằng giữa phân phối tải và chi phí tạo connection |
+| Parameter | What to Define | Misconfiguration Risk |
+| --- | --- | --- |
+| Connect timeout | Time to establish upstream connection | Too long hangs requests; too short causes spurious failures under load |
+| Request/response timeout | Total or partial processing duration | Cuts off valid requests or holds resources too long |
+| Idle timeout | Maximum idle duration | Drops WebSockets/gRPC streams if heartbeats do not align |
+| Max connection age | Maximum connection lifetime | Too long pins backends; too short creates churn |
+| Drain timeout | Time waiting for old connections/requests to finish | Too short drops requests; too long slows rollouts |
+| Keepalive interval | Interval between probes/heartbeats | Too frequent adds load; too sparse misses dead connections |
+| Max concurrent streams | Concurrent streams on an HTTP/2 connection | Too high overloads one backend; too low multiplies connections |
+| Max requests per connection | Requests before closing a connection | Balance load distribution against connection setup cost |
 
-Nguyên tắc đặt timeout:
+Timeout guidelines:
 
-- Timeout ở lớp ngoài phải cho client đủ thời gian nhận kết quả, nhưng không nên dài vô hạn.
-- Deadline của request nên được truyền hoặc suy giảm hợp lý qua các service call.
-- Idle timeout của proxy không được ngắn hơn heartbeat cần thiết cho kết nối dài.
-- Drain timeout phải phù hợp với thời gian xử lý hợp lệ dài nhất hoặc chính sách ngắt có kiểm soát.
-- Grace period của Pod phải đủ cho hook, shutdown handler và drain; nhớ rằng các khoảng này dùng chung một ngân sách.
-- Với nhiều lớp proxy, kiểm tra timeout nhỏ nhất trên toàn đường đi vì lớp đó có thể đóng connection trước các lớp còn lại.
+- Outer-layer timeouts must give clients enough time to receive results without being unbounded.
+- Request deadlines should propagate or tighten appropriately across downstream calls.
+- Proxy idle timeouts must not be shorter than heartbeats required for long connections.
+- Drain timeouts must cover the longest legitimate processing time or controlled cutoff policy.
+- Pod grace periods must cover hooks, shutdown handlers, and draining—remembering they share one budget.
+- Across multiple proxy layers, check the smallest timeout on the path because that layer can close connections before others.
 
-Không có một con số timeout chung cho mọi HTTP, gRPC và WebSocket. Hãy phân nhóm endpoint theo đặc tính: API tương tác ngắn, upload/download dài, server streaming, WebSocket realtime và background RPC.
+No single timeout works for all HTTP, gRPC, and WebSocket endpoints. Group endpoints by workload profile: short interactive APIs, long uploads/downloads, server streams, real-time WebSockets, and background RPCs.
 
-## 10. Quan sát và chẩn đoán traffic theo giao thức
+## 10. Protocol-Aware Traffic Observation and Diagnostics
 
-### 10.1. Gắn phiên bản vào response và telemetry
+### 10.1. Attach Version Info to Responses and Telemetry
 
-Trong môi trường thử nghiệm, có thể trả về header hoặc metadata để nhận biết backend:
+In test environments, you can return headers or metadata identifying the backend:
 
 ~~~text
 X-Service-Version: 2.1.0
 X-Release-Track: canary
 ~~~
 
-Với gRPC, có thể gắn release/version vào response metadata hoặc log phía server. Với WebSocket, có thể ghi version trong handshake response hoặc message chào đầu tiên nếu hợp đồng ứng dụng cho phép.
+For gRPC, attach release/version in response metadata or server logs. For WebSockets, include version in the handshake response or initial greeting message if allowed by the application contract.
 
-Không dùng header chứa thông tin nhạy cảm. Không đưa user ID hoặc token vào metric label có cardinality cao.
+Never expose sensitive information in headers. Never put user IDs or tokens into high-cardinality metric labels.
 
-### 10.2. Các chỉ số cần theo dõi
+### 10.2. Key Metrics to Monitor
 
-| Nhóm | HTTP | gRPC | WebSocket/kết nối dài |
-|---|---|---|---|
-| Traffic | Request/s, status code, bytes | RPC/s, method, status | Connection count, message/s |
+| Category | HTTP | gRPC | WebSocket / Long-Lived Connections |
+| --- | --- | --- | --- |
+| Traffic | Requests/s, status codes, bytes | RPCs/s, method, status | Connection count, messages/s |
 | Latency | p50/p95/p99, TTFB | RPC duration, stream age | Connection age, message latency |
-| Lỗi | 4xx/5xx, timeout, reset | gRPC status, deadline, cancel | Abnormal close, reconnect, heartbeat timeout |
-| Drain | Request đang xử lý, keep-alive connection | Active RPC/stream, GOAWAY | Active socket, close reason |
-| Tài nguyên | Socket, worker, CPU/memory | Concurrent streams, queue, memory | Connection memory, file descriptor, buffer |
-| Routing | Backend/version, route | Backend per RPC/stream | Backend được chọn khi handshake |
+| Errors | 4xx/5xx, timeouts, resets | gRPC status, deadline exceeded, canceled | Abnormal closes, reconnects, heartbeat timeouts |
+| Drain | In-flight requests, keep-alive connections | Active RPCs/streams, GOAWAY | Active sockets, close reasons |
+| Resources | Sockets, workers, CPU/memory | Concurrent streams, queues, memory | Connection memory, file descriptors, buffers |
+| Routing | Backend/version, route | Backend per RPC/stream | Backend selected at handshake |
 
-### 10.3. Logs và traces
+### 10.3. Logs and Traces
 
-Một access log hữu ích nên có:
+Useful access logs should include:
 
-- Timestamp và request/trace ID.
-- Protocol và HTTP version.
-- Route, upstream cluster/backend.
-- Release ID hoặc version của backend.
-- Response status hoặc gRPC status.
-- Duration, upstream connect time và response time.
-- Retry attempt, reset reason hoặc termination reason nếu có.
+- Timestamp and request/trace ID.
+- Protocol and HTTP version.
+- Route and upstream cluster/backend.
+- Backend release ID or version.
+- Response status or gRPC status.
+- Duration, upstream connect time, and response time.
+- Retry attempt, reset reason, or termination reason if any.
 
-Với kết nối dài, cần thêm connection ID, stream ID hoặc session ID đã được làm giả danh phù hợp để nối các sự kiện handshake, message, drain và close. Một log chỉ ghi thời điểm mở WebSocket sẽ không đủ để xác định vì sao connection bị đóng nhiều phút sau đó.
+For long-lived connections, add a connection ID, stream ID, or suitably pseudonymized session ID to correlate handshake, messages, drain, and close events. A log entry recording only when a WebSocket opened cannot explain why the connection dropped minutes later.
 
-### 10.4. Dấu hiệu lỗi thường gặp
+### 10.4. Common Failure Symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
-|---|---|---|
-| HTTP request mới vẫn tới Pod cũ | Keep-alive hoặc upstream pool tái sử dụng connection | Xem backend theo request và tuổi connection |
-| gRPC traffic lệch giữa Pod | Layer 4 cân bằng theo connection; ít channel dài | Đếm RPC theo backend, xem channel/subchannel và proxy mode |
-| gRPC stream bị reset khi rollout | Pod bị kết thúc trước khi stream hoàn tất | Kiểm tra GOAWAY, graceful stop, drain timeout |
-| WebSocket rớt hàng loạt | Pod bị xóa hoặc idle timeout của một lớp quá ngắn | Xem close code, reset, heartbeat và termination timeline |
-| 502/503 khi rollout | Endpoint không sẵn sàng, proxy chưa hội tụ hoặc backend đóng listener sớm | Đối chiếu EndpointSlice, proxy log và readiness |
-| Request bị thực hiện hai lần | Retry sau khi response mất nhưng side effect đã commit | Kiểm tra idempotency key và attempt log |
-| Client reconnect liên tục | Timeout không khớp hoặc reconnect đồng loạt | Dùng backoff/jitter và điều chỉnh idle timeout |
-| Một Pod quá tải dù replica đủ | Sticky session, connection pinning hoặc stream dài | Phân tích theo connection, stream và request |
+| Symptom | Possible Cause | Investigation Path |
+| --- | --- | --- |
+| New HTTP requests still hit old Pods | Keep-alive or upstream pool reusing connections | Check backend per request and connection age |
+| gRPC traffic skewed across Pods | Layer 4 balancing per connection; few long channels | Count RPCs per backend; inspect channels/subchannels and proxy mode |
+| gRPC streams reset on rollout | Pods terminated before streams finish | Check GOAWAY, graceful stop, and drain timeout |
+| Mass WebSocket drops | Pods deleted or an intermediate idle timeout is too short | Inspect close codes, resets, heartbeats, and termination timeline |
+| 502/503 during rollout | Unready endpoints, unconverged proxies, or listener closed early | Correlate EndpointSlice, proxy logs, and readiness |
+| Duplicate execution of requests | Retry after lost response when side effect already committed | Check idempotency keys and attempt logs |
+| Clients reconnecting continuously | Mismatched timeouts or synchronized reconnect storms | Add backoff/jitter and align idle timeouts |
+| One Pod overloaded despite enough replicas | Sticky sessions, connection pinning, or long streams | Analyze by connection, stream, and request |
 
-## 11. Bài thực hành: drain HTTP, gRPC và WebSocket khi rollout
+## 11. Lab: Draining HTTP, gRPC, and WebSockets During a Rollout
 
-### Mục tiêu
+### Objective
 
-Dựng một service thử nghiệm có endpoint HTTP, một gRPC method và một WebSocket endpoint. Chạy stable và candidate trên Kubernetes hoặc môi trường container tương đương. Trong khi client giữ kết nối và gửi request liên tục, thực hiện rollout để quan sát cách routing, drain và graceful shutdown ảnh hưởng từng giao thức.
+Stand up a test service exposing an HTTP endpoint, a gRPC method, and a WebSocket endpoint. Run stable and candidate on Kubernetes or an equivalent container environment. While clients hold connections open and send continuous traffic, run a rollout to observe how routing, draining, and graceful shutdown affect each protocol.
 
-### Chuẩn bị
+### Setup
 
-- Một service trả về release/version ở response hoặc metadata.
-- Một HTTP endpoint có thể gọi lặp.
-- Một gRPC unary method và một streaming method.
-- Một WebSocket endpoint có ping/pong hoặc heartbeat.
-- Hai phiên bản stable và candidate có log phân biệt.
-- Một Service hoặc gateway làm điểm vào ổn định.
-- Công cụ quan sát Pod, EndpointSlice, request, stream và connection.
-- Một chính sách timeout/grace period được ghi lại trước khi thử.
+- A service returning release/version in responses or metadata.
+- An HTTP endpoint callable repeatedly.
+- A gRPC unary method and a streaming method.
+- A WebSocket endpoint supporting ping/pong or heartbeats.
+- Two distinguishable versions, stable and candidate, with separate logs.
+- A Service or gateway serving as a stable entry point.
+- Tools to observe Pods, EndpointSlice, requests, streams, and connections.
+- A timeout/grace-period policy documented before testing.
 
-### Các bước
+### Steps
 
-1. Deploy stable với ít nhất hai replica; xác nhận readiness và gửi request HTTP, gRPC, WebSocket.
-2. Tạo HTTP client dùng persistent connection; gửi nhiều request liên tiếp qua cùng client.
-3. Tạo gRPC channel và gọi unary RPC liên tục; mở thêm một streaming RPC kéo dài.
-4. Mở WebSocket và gửi heartbeat định kỳ; ghi nhận backend/version của handshake.
-5. Deploy candidate và xác nhận Pod Ready.
-6. Thay route hoặc thực hiện rollout theo cơ chế đang thử; ghi thời điểm cấu hình được cập nhật.
-7. Theo dõi HTTP request mới, RPC mới, stream đang mở và WebSocket hiện tại.
-8. Kích hoạt shutdown một Pod stable; quan sát readiness, EndpointSlice, GOAWAY/graceful stop và connection close.
-9. Ghi nhận request nào hoàn tất, request nào bị retry, stream nào bị reset và WebSocket client reconnect ra sao.
-10. Thử một timeout ngắn hơn thời lượng stream để thấy tác động, sau đó điều chỉnh drain/grace period.
-11. Diễn tập rollback về stable và xác nhận client có thể reconnect hoặc tiếp tục luồng nghiệp vụ.
-12. Tổng hợp thời gian drain và đề xuất timeout phù hợp.
+1. Deploy stable with at least two replicas; verify readiness and send HTTP, gRPC, and WebSocket traffic.
+2. Run an HTTP client using persistent connections; send sequential requests through the same client.
+3. Open a gRPC channel and call unary RPCs continuously; open a long-lived streaming RPC as well.
+4. Open a WebSocket and send periodic heartbeats; record the handshake backend/version.
+5. Deploy candidate and confirm Pods become Ready.
+6. Update routes or trigger a rollout via your chosen mechanism; record the config update timestamp.
+7. Watch new HTTP requests, new RPCs, open streams, and active WebSockets.
+8. Trigger shutdown on one stable Pod; observe readiness, EndpointSlice, `GOAWAY`/graceful stop, and connection closes.
+9. Record which requests completed, which retried, which streams reset, and how WebSocket clients reconnected.
+10. Test a timeout shorter than stream duration to observe the impact, then tune drain/grace periods.
+11. Drill rolling back to stable and confirm clients reconnect or continue workflows.
+12. Summarize observed drain times and recommend appropriate timeouts.
 
-### Bảng ghi số liệu
+### Measurement Table
 
-| Chỉ số | HTTP | gRPC | WebSocket |
-|---|---:|---:|---:|
-| Connection mở trước rollout |  |  |  |
-| Request/stream đang chạy lúc drain |  |  |  |
-| Thời gian từ readiness false đến route ngừng chọn Pod |  |  |  |
-| Thời gian request/stream cuối cùng hoàn tất |  |  |  |
-| Số request/stream bị reset hoặc timeout |  |  |  |
-| Số lần retry/reconnect |  |  |  |
-| Backend/version sau reconnect |  |  |  |
+| Metric | HTTP | gRPC | WebSocket |
+| --- | ---: | ---: | ---: |
+| Connections open before rollout |  |  |  |
+| In-flight requests/streams at drain start |  |  |  |
+| Time from readiness false until route drops Pod |  |  |  |
+| Time last request/stream finishes |  |  |  |
+| Reset or timed-out requests/streams |  |  |  |
+| Retry/reconnect counts |  |  |  |
+| Backend/version after reconnect |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- HTTP request mới có tiếp tục tới Pod cũ qua connection keep-alive không?
-- Một gRPC channel có thể dồn nhiều RPC tới một Pod trong trường hợp nào?
-- GOAWAY ảnh hưởng tới stream hiện tại và RPC mới như thế nào?
-- WebSocket có thể chuyển backend ngay sau khi Service selector đổi không?
-- Idle timeout nào nhỏ nhất trên đường đi?
-- Grace period có đủ cho hook và graceful shutdown không?
-- Retry có thể tạo side effect trùng trong tình huống nào?
-- Nếu một stream kéo dài lâu hơn drain deadline, chính sách xử lý nên là gì?
-- Sau rollback, session và trạng thái ứng dụng có được khôi phục không?
+- Did new HTTP requests keep hitting the old Pod over keep-alive connections?
+- Under what conditions can a single gRPC channel concentrate many RPCs onto one Pod?
+- How did `GOAWAY` affect existing streams vs. new RPCs?
+- Can WebSockets switch backends immediately when a Service selector changes?
+- What is the smallest idle timeout along the path?
+- Was the grace period sufficient for both hooks and graceful shutdown?
+- In what scenarios can retries create duplicate side effects?
+- If a stream outlives the drain deadline, what should the handling policy be?
+- After rollback, were sessions and application state recovered?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Phân biệt được routing theo connection và routing theo request/stream.
-- Có số liệu HTTP, gRPC và WebSocket trong cùng một rollout.
-- Xác định được thời gian drain thực tế và nguyên nhân connection bị đóng.
-- Có log hoặc trace nối được backend/version với từng request/stream.
-- Diễn tập graceful shutdown, reconnect và rollback mà không tạo side effect trùng.
-- Đề xuất được timeout và grace period dựa trên số đo, không chỉ dựa vào giá trị mặc định.
+- Distinguish connection-level routing from request/stream-level routing.
+- Capture metrics for HTTP, gRPC, and WebSockets within the same rollout.
+- Measure actual drain times and explain why connections closed.
+- Correlate backend/version to individual requests/streams via logs or traces.
+- Drill graceful shutdown, reconnects, and rollback without duplicate side effects.
+- Propose timeouts and grace periods backed by measurements rather than defaults.
 
-## 12. Checklist vận hành
+## 12. Operational Checklist
 
-### Trước rollout
+### Pre-Rollout
 
-- [ ] Xác định giao thức và loại connection của từng endpoint.
-- [ ] Xác định load balancing diễn ra ở Layer 4, Layer 7, request hay stream.
-- [ ] Xác định vị trí TLS termination và HTTP/2/gRPC support trên từng chặng.
-- [ ] Ghi lại connect, request, idle, max-age và drain timeout.
-- [ ] Kiểm tra session affinity và connection pool.
-- [ ] Ứng dụng có readiness và shutdown handler phù hợp.
-- [ ] gRPC server có cơ chế graceful stop/GOAWAY phù hợp runtime.
-- [ ] WebSocket có heartbeat, close và reconnect strategy.
-- [ ] Retry có giới hạn và thao tác có side effect được bảo vệ bằng idempotency.
-- [ ] `terminationGracePeriodSeconds` đủ cho hook và drain.
+- [ ] Identified protocols and connection types for every endpoint.
+- [ ] Identified whether load balancing occurs at Layer 4, Layer 7, request, or stream level.
+- [ ] Identified TLS termination points and HTTP/2/gRPC support across every hop.
+- [ ] Documented connect, request, idle, max-age, and drain timeouts.
+- [ ] Checked session affinity and connection pools.
+- [ ] Application implements appropriate readiness and shutdown handlers.
+- [ ] gRPC servers implement runtime-appropriate graceful stop/`GOAWAY`.
+- [ ] WebSockets have heartbeat, close, and reconnect strategies.
+- [ ] Retries are bounded and side-effecting operations are idempotency-protected.
+- [ ] `terminationGracePeriodSeconds` covers hooks and draining.
 
-### Trong rollout
+### During Rollout
 
-- [ ] Theo dõi EndpointSlice và trạng thái backend.
-- [ ] Quan sát request mới theo version/backend.
-- [ ] Theo dõi active HTTP request, gRPC RPC/stream và WebSocket connection.
-- [ ] Kiểm tra reset, timeout, retry, reconnect và status theo giao thức.
-- [ ] Không kết thúc Pod khi còn công việc quan trọng chưa được xử lý.
-- [ ] Nếu guardrail vi phạm, pause hoặc rollback theo runbook.
+- [ ] Monitor EndpointSlice and backend status.
+- [ ] Watch new requests by version/backend.
+- [ ] Track active HTTP requests, gRPC RPCs/streams, and WebSocket connections.
+- [ ] Check resets, timeouts, retries, reconnects, and protocol statuses.
+- [ ] Do not terminate Pods while critical work remains unfinished.
+- [ ] If guardrails breach, pause or roll back per runbook.
 
-### Sau rollout
+### Post-Rollout
 
-- [ ] Request mới tới phiên bản mục tiêu.
-- [ ] Connection cũ đã drain hoặc đóng theo chính sách.
-- [ ] Không có retry storm hoặc reconnect storm.
-- [ ] Session, message và side effect được bảo toàn.
-- [ ] p95/p99 latency, error rate và tài nguyên ổn định.
-- [ ] Log/trace có thể xác định backend/version.
-- [ ] Cửa sổ rollback và khả năng tương thích dữ liệu còn được bảo đảm.
+- [ ] New requests hit the target version.
+- [ ] Old connections have drained or closed per policy.
+- [ ] No retry storms or reconnect storms occurred.
+- [ ] Sessions, messages, and side effects are intact.
+- [ ] p95/p99 latency, error rates, and resources are stable.
+- [ ] Logs/traces identify backend/version.
+- [ ] Rollback window and data compatibility remain guaranteed.
 
-## 13. Tự đánh giá
+## 13. Self-Assessment
 
-Người học hoàn thành bài khi có thể giải thích vì sao một HTTP request mới có thể vẫn đi tới Pod cũ qua kết nối persistent, vì sao gRPC channel có thể giữ nhiều RPC trên một HTTP/2 connection và vì sao WebSocket không thể tự chuyển backend sau handshake. Người học cần biết dùng readiness để điều khiển traffic mới, graceful shutdown để xử lý connection đang tồn tại và timeout phù hợp để tránh cắt request hợp lệ.
+Learners complete this lesson when they can explain why a new HTTP request can still hit an old Pod over a persistent connection, why a gRPC channel can pin multiple RPCs onto one HTTP/2 connection, and why WebSockets cannot migrate backends automatically after handshake. Learners should know how to use readiness to gate new traffic, graceful shutdown to finish active connections, and proper timeouts to avoid cutting off valid requests.
 
-**Sai lầm cần tránh:** coi TCP keepalive và HTTP keep-alive là một; giả định Kubernetes Service cân bằng từng HTTP request; chỉ đếm TCP connection để đánh giá gRPC; xóa Pod ngay khi selector thay đổi; dùng idle timeout ngắn cho WebSocket; retry thao tác có side effect mà không có idempotency; hoặc cộng thời gian preStop ngoài termination grace period.
+**Pitfalls to avoid:** equating TCP keepalive with HTTP keep-alive; assuming Kubernetes Services balance every HTTP request individually; evaluating gRPC distribution purely by TCP connection count; deleting Pods immediately upon selector changes; setting short idle timeouts for WebSockets; retrying non-idempotent writes without idempotency keys; or assuming `preStop` time is added on top of `terminationGracePeriodSeconds`.
 
-Kết quả cuối cùng là một kế hoạch routing và drain theo giao thức, có timeout, telemetry, hành vi retry/reconnect và tiêu chí hoàn tất. Khi những điều kiện này được kiểm soát, nhóm có thể phát hành phiên bản mới mà vẫn hiểu request, RPC và kết nối dài đang được xử lý ở đâu và khi nào có thể kết thúc backend cũ.
-
+The final outcome is a protocol-aware routing and draining plan with explicit timeouts, telemetry, retry/reconnect behaviors, and completion criteria. With these conditions controlled, teams can ship new versions while knowing exactly where requests, RPCs, and long-lived connections are handled and when old backends can safely shut down.

@@ -1,12 +1,12 @@
-# GitOps, trạng thái mong muốn và đối soát thay đổi ngoài luồng
+# GitOps, Desired State, and Reconciling Out-of-Band Changes
 
-> **Chương:** Quản lý manifest
+> **Chapter:** Manifest Management
 >
-> **Bối cảnh:** Kubernetes duy trì trạng thái mong muốn của workload qua API server và các controller. GitOps bổ sung một vòng điều khiển ở cấp cấu hình triển khai: phiên bản cấu hình đã được phê duyệt trong Git trở thành tham chiếu để đối chiếu với trạng thái thực trên cluster, phát hiện và xử lý các thay đổi không đi qua quy trình chuẩn.
+> **Context:** Kubernetes maintains workload desired state through the API server and controllers. GitOps adds a control loop at the deployment-configuration level: an approved configuration revision in Git serves as the reference compared against live cluster state to detect and handle changes made outside standard workflows.
 
-## 1. Vấn đề: manifest trong Git và cluster không còn giống nhau
+## 1. The Problem: Manifests in Git and the Cluster No Longer Match
 
-Giả sử một nhóm quản lý ứng dụng `checkout-api` bằng Git:
+Suppose a team manages the `checkout-api` application via Git:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -31,43 +31,43 @@ spec:
             - containerPort: 8080
 ~~~
 
-Trong một đợt xử lý sự cố, người vận hành chạy:
+During an incident response, an operator runs:
 
 ~~~bash
 kubectl -n orders scale deployment checkout-api --replicas=6
 ~~~
 
-Cluster đang chạy 6 replica, nhưng Git vẫn khai báo 3. Đó là **thay đổi ngoài luồng** (*out-of-band change*) nếu nhóm đã thống nhất Git là nguồn quản lý trường `spec.replicas`.
+The cluster now runs 6 replicas, yet Git still declares 3. That is an **out-of-band change** if the team agreed Git owns the `spec.replicas` field.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-1. Vòng GitOps có phát hiện khác biệt này không?
-2. Hệ thống sẽ tự đưa replica về 3, chỉ cảnh báo hay chờ phê duyệt?
-3. Nếu HPA cũng điều khiển replicas thì đâu mới là trạng thái mong muốn đúng?
-4. Người vận hành có thể lưu lại thay đổi khẩn cấp mà không bị GitOps ghi đè không?
-5. Làm sao xác nhận trạng thái đã hội tụ và ứng dụng vẫn khỏe?
+1. Will the GitOps loop detect this difference?
+2. Will the system automatically reset replicas to 3, only alert, or wait for approval?
+3. If HPA also controls replicas, which one represents the true desired state?
+4. Can an operator preserve an emergency change without GitOps overwriting it?
+5. How do you confirm state has converged and the application remains healthy?
 
-Câu trả lời phụ thuộc **cấu hình công cụ GitOps, phạm vi field ownership, controller đang quản lý tài nguyên và quy trình thay đổi**. GitOps không phải một nút bật lên là mọi giá trị trong YAML luôn được cưỡng chế.
+Answers depend on **GitOps tool configuration, field ownership scope, active controllers managing the resource, and change procedures**. GitOps is not a switch that blindly forces every field in YAML back at all times.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích GitOps, source of truth, desired state và reconciliation loop.
-- Phân biệt việc Kubernetes controller reconcile Pod/Deployment với việc GitOps controller reconcile manifest.
-- Nhận diện drift do `kubectl edit`, `patch`, `scale`, Helm, operator, HPA hoặc webhook.
-- Phân biệt **diff, sync, self-heal, prune, suspend** và rollback.
-- Hiểu server-side apply, `managedFields` và quyền sở hữu field khi nhiều controller cùng sửa tài nguyên.
-- Dùng lệnh chỉ đọc và lab an toàn để phát hiện, xử lý thay đổi ngoài luồng.
-- Thiết kế quy trình thay đổi khẩn cấp, audit, phân quyền và bảo vệ dữ liệu.
+- Explain GitOps, source of truth, desired state, and reconciliation loops.
+- Distinguish Kubernetes controllers reconciling Pods/Deployments from GitOps controllers reconciling manifests.
+- Recognize drift caused by `kubectl edit`, `patch`, `scale`, Helm, operators, HPA, or webhooks.
+- Distinguish **diff, sync, self-heal, prune, suspend**, and rollback.
+- Understand server-side apply, `managedFields`, and field ownership when multiple controllers touch a resource.
+- Use read-only commands and safe labs to detect and resolve out-of-band changes.
+- Design emergency change procedures, auditing, RBAC separation, and data protection.
 
-## 2. GitOps là gì và không phải là gì?
+## 2. What GitOps Is and Is Not
 
-**GitOps** là cách vận hành trong đó trạng thái hệ thống mong muốn được mô tả bằng cấu hình khai báo, có phiên bản, được xem xét và xác thực; một tác nhân tự động liên tục so sánh nguồn khai báo với hệ thống đích và đưa hệ thống về trạng thái được chấp nhận.
+**GitOps** is an operational practice where desired system state is described declaratively, versioned, reviewed, and validated; an automated agent continuously compares the declarative source against the target system and reconciles the system toward the accepted state.
 
-Với Kubernetes, nguồn khai báo thường là Git repository, chứa manifest YAML, Kustomize overlay, Helm chart/values hoặc tham chiếu artifact đã khóa phiên bản.
+With Kubernetes, the declarative source is usually a Git repository containing YAML manifests, Kustomize overlays, Helm charts/values, or version-locked artifact references.
 
-Một luồng làm việc phổ biến:
+A common workflow:
 
 ~~~mermaid
 flowchart LR
@@ -83,101 +83,101 @@ flowchart LR
     S --> DEV
 ~~~
 
-Khác biệt với script triển khai chạy một lần:
+Difference from one-shot deployment scripts:
 
-| Cách triển khai | Nguồn thay đổi | Có đối soát liên tục? | Khi một người sửa ngoài luồng |
+| Deployment Method | Source of Changes | Continuous Reconciliation? | When Someone Edits Out-of-Band |
 |---|---|---|---|
-| Chạy `kubectl apply` thủ công | Manifest được đưa vào mỗi lần chạy | Không tự động nếu chỉ chạy lệnh một lần | Giữ thay đổi cho tới lúc có hành động tiếp theo |
-| Pipeline CI/CD kiểu push | CI chủ động gọi API/Helm tới cluster | Phụ thuộc quy trình, không mặc định | Có thể không được phát hiện cho tới lần deploy tiếp |
-| GitOps controller | Nguồn khai báo có phiên bản; controller theo dõi | Có, theo lịch/sự kiện và cấu hình | Có thể phát hiện drift; tự sửa hoặc cảnh báo tùy chế độ |
-| HPA/Deployment/controller built-in | Tài nguyên API và controller tương ứng | Có, nhưng ở lớp workload cụ thể | Controller điều khiển các field và trạng thái nó sở hữu |
+| Manual `kubectl apply` | Manifests supplied per run | Not automatic for single-run commands | Manual edit persists until the next apply |
+| Push-based CI/CD pipeline | CI actively calls API/Helm against cluster | Workflow-dependent, not continuous by default | May go undetected until the next deploy |
+| GitOps controller | Versioned declarative source watched by controller | Yes, by schedule/events and configuration | Detects drift; self-heals or alerts per mode |
+| Built-in HPA/Deployment controllers | API resources and corresponding controllers | Yes, at the specific workload layer | Controller governs the fields and state it owns |
 
-**GitOps không phải bản sao lưu dữ liệu ứng dụng.** Git có thể lưu định nghĩa PVC, nhưng không lưu bytes trong volume. Nó cũng không thay thế RBAC, chính sách bảo mật, kiểm tra readiness, backup database hoặc quy trình disaster recovery.
+**GitOps is not a backup of application data.** Git stores PVC definitions, not bytes inside volumes. Nor does it replace RBAC, security policies, readiness checks, database backups, or disaster recovery plans.
 
-### 2.1. Nguồn chân lý và trạng thái mong muốn
+### 2.1. Source of Truth and Desired State
 
-- **Desired state:** cấu hình mà một nguồn có thẩm quyền mong hệ thống có, ví dụ image digest, resource limits, replicas hoặc rule NetworkPolicy.
-- **Live state / observed state:** dữ liệu thực tại API server và tình trạng đang vận hành của tài nguyên.
-- **Source of truth:** nơi nhóm thống nhất dùng để quyết định giá trị được quản lý. Trong GitOps thường là commit/branch/tag hoặc artifact được Git tham chiếu.
-- **Reconciliation:** đọc desired và live state, tính chênh lệch, rồi áp dụng thay đổi nếu policy cho phép.
-- **Drift:** sự khác biệt có ý nghĩa trong phạm vi controller được giao quản lý, không đơn giản là bất kỳ hai bản YAML nào có ký tự khác nhau.
+- **Desired state:** configuration an authoritative source expects the system to have, such as image digests, resource limits, replicas, or NetworkPolicy rules.
+- **Live state / observed state:** actual resource state in the API server and running runtime conditions.
+- **Source of truth:** the agreed authority deciding managed values. In GitOps, typically a commit/branch/tag or artifact referenced by Git.
+- **Reconciliation:** reading desired and live state, computing differences, and applying changes if policy permits.
+- **Drift:** meaningful divergence within a controller's managed scope—not merely any two YAML texts with formatting differences.
 
-Trong Kubernetes có nhiều desired state theo tầng. Deployment controller muốn số Pod như `Deployment.spec.replicas`; GitOps controller có thể muốn `Deployment.spec.replicas` giống Git. Nếu HPA cùng điều khiển `replicas`, phải định nghĩa rõ ai sở hữu field để tránh giằng co.
+Kubernetes has layered desired states. The Deployment controller wants Pod count to match `Deployment.spec.replicas`; the GitOps controller may want `Deployment.spec.replicas` to match Git. If HPA also manages `replicas`, field ownership must be explicitly defined to prevent tug-of-war.
 
-### 2.2. Một commit Git không tự đồng nghĩa đã deploy xong
+### 2.2. A Git Commit Does Not Automatically Mean Deployment Finished
 
-Một commit có thể trải qua:
+A commit traverses multiple stages:
 
 ~~~text
-Commit được merge
-    → Source artifact fetch thành công
-    → Render manifest thành công
-    → Diff và policy kiểm tra
-    → Apply/sync qua Kubernetes API
-    → Built-in controllers thực hiện rollout
-    → Pods Ready / Endpoints sẵn sàng
-    → SLI ứng dụng trở lại ngưỡng
+Commit merged
+    → Source artifact fetched
+    → Manifests rendered
+    → Diff and policies checked
+    → Applied/synced via Kubernetes API
+    → Built-in controllers execute rollout
+    → Pods Ready / Endpoints serving
+    → Application SLIs stay within thresholds
 ~~~
 
-Từng bước có thể thất bại độc lập. Vì vậy nên tách:
+Each step can fail independently. Separate:
 
-1. **Source synced:** controller đọc đúng revision hay chưa.
-2. **Manifest applied:** Kubernetes API đã nhận desired objects hay chưa.
-3. **Workload healthy:** controller, Pod, storage và network đã phục vụ được chưa.
-4. **Business successful:** request và giao dịch thực tế có đúng không.
+1. **Source synced:** whether the controller read the target revision.
+2. **Manifest applied:** whether the Kubernetes API accepted desired objects.
+3. **Workload healthy:** whether controllers, Pods, storage, and networking actually serve traffic.
+4. **Business successful:** whether real user requests and transactions succeed.
 
-Công cụ báo “Synced” không phải bằng chứng đầy đủ rằng người dùng không bị ảnh hưởng.
+A tool reporting "Synced" is never complete proof that users are unaffected.
 
-## 3. Vòng reconcile GitOps và vòng reconcile Kubernetes
+## 3. GitOps Reconcile Loop vs. Kubernetes Reconcile Loop
 
-Hai vòng điều khiển lồng nhau:
+Two nested control loops:
 
 ~~~mermaid
 flowchart TD
-    G["Git revision được phê duyệt"] --> R["GitOps reconcile"]
-    R --> O{"Live manifest có đúng<br/>theo phạm vi quản lý?"}
-    O -- "Khác và được phép sửa" --> A["Apply/Patch Kubernetes objects"]
-    O -- "Đúng" --> H["Báo Synced / theo dõi health"]
-    O -- "Khác nhưng policy không tự sửa" --> N["Báo Drift / OutOfSync<br/>chờ can thiệp"]
+    G["Approved Git revision"] --> R["GitOps reconcile"]
+    R --> O{"Does live manifest match<br/>within managed scope?"}
+    O -- "Differs and auto-fix allowed" --> A["Apply/Patch Kubernetes objects"]
+    O -- "Matches" --> H["Report Synced / monitor health"]
+    O -- "Differs, policy prohibits auto-fix" --> N["Report Drift / OutOfSync<br/>await intervention"]
     A --> D["Deployment/StatefulSet/etc.<br/>built-in reconcile"]
-    D --> P["Pod, endpoint, volume<br/>được tạo và phục vụ"]
+    D --> P["Pods, endpoints, volumes<br/>created and serving"]
     P --> R
     H --> R
 ~~~
 
-Ví dụ:
+Example:
 
-- Git yêu cầu `replicas: 3`.
-- GitOps controller áp dụng Deployment.
-- Deployment controller tạo ReplicaSet và Pod.
-- Scheduler chọn node; kubelet chạy container.
-- Pod chưa Ready vì Secret thiếu thì **manifest có thể đã sync đúng**, nhưng ứng dụng chưa khỏe.
+- Git specifies `replicas: 3`.
+- GitOps controller applies the Deployment.
+- Deployment controller creates a ReplicaSet and Pods.
+- Scheduler picks nodes; kubelet runs containers.
+- If Pods are not Ready because a Secret is missing, **manifests may be Synced**, yet the application is unhealthy.
 
-GitOps thường không trực tiếp tạo container; nó tạo/cập nhật các resource Kubernetes để những controller thích hợp thực hiện công việc.
+GitOps typically does not spawn containers directly; it creates/updates Kubernetes resources for appropriate controllers to realize.
 
-### 3.1. Reconcile không phải thao tác chạy đúng một lần
+### 3.1. Reconciliation Is Not a One-Time Action
 
-Một controller GitOps có thể reconcile khi:
+A GitOps controller may reconcile when:
 
-- Có commit/revision mới.
-- Đến chu kỳ đồng bộ định kỳ.
-- Phát hiện thay đổi live state.
-- Người vận hành yêu cầu reconcile/sync theo quy trình được hỗ trợ.
-- Một resource được quản lý bị xóa hoặc chỉnh sửa ngoài luồng.
+- A new commit/revision arrives.
+- A periodic sync interval elapses.
+- Live cluster state changes are detected.
+- An operator triggers sync/reconcile via supported workflows.
+- A managed resource is deleted or modified out-of-band.
 
-Điểm kích hoạt và mức độ tự sửa phụ thuộc công cụ, version và policy. Không suy từ việc đã cài Argo CD/Flux rằng bất cứ thay đổi nào cũng bị sửa lại lập tức.
+Triggers and self-healing behavior depend on the tool, version, and policies. Do not assume that installing Argo CD or Flux means every manual edit is immediately reverted.
 
-### 3.2. Thời điểm hội tụ phụ thuộc nhiều tầng
+### 3.2. Convergence Timing Depends on Multiple Layers
 
-Giả sử controller GitOps kiểm tra theo chu kỳ 5 phút. Một thay đổi ngoài luồng có thể tồn tại cho tới khi controller nhìn thấy nó, hoặc có thể được phát hiện sớm hơn nhờ watch/event. Sau apply, Deployment vẫn cần thời gian rollout, pull image, chạy startup/readiness probes và cập nhật EndpointSlice.
+Suppose a GitOps controller polls every 5 minutes. An out-of-band edit may persist until the controller observes it, or be caught sooner via watches/events. After apply, the Deployment still needs time for rollout, image pulls, startup/readiness probes, and EndpointSlice updates.
 
-**Eventual consistency** nghĩa là kết quả có thể không xuất hiện ngay, nhưng phải có điểm xác nhận hội tụ. Tránh viết test yêu cầu mọi Pod Ready ngay sau khi GitOps báo apply thành công.
+**Eventual consistency** means effects may not appear instantaneously, yet must reach a verifiable convergence point. Avoid writing tests expecting all Pods Ready the millisecond GitOps reports apply succeeded.
 
-## 4. Drift nào cần sửa và drift nào bình thường?
+## 4. Which Drift Needs Fixing and Which Drift Is Normal?
 
-### 4.1. Không so sánh nguyên xi hai YAML
+### 4.1. Never Compare Two YAMLs Verbatim
 
-Tài nguyên live có nhiều trường do API server hoặc controller tạo:
+Live resources contain fields populated by the API server or controllers:
 
 ~~~yaml
 metadata:
@@ -189,28 +189,28 @@ status:
   readyReplicas: 3
 ~~~
 
-Những trường như `uid`, `resourceVersion`, `managedFields`, `status` và defaulting có thể không có trong manifest Git. Điều đó **không** đồng nghĩa có drift cần chữa.
+Fields such as `uid`, `resourceVersion`, `managedFields`, `status`, and server defaults are absent from Git manifests. That **does not** mean drift requiring repair.
 
-GitOps cần so sánh theo semantics và phạm vi field có ý nghĩa, đồng thời tôn trọng sự thay đổi mà controller khác được phép quản lý.
+GitOps must compare semantically across meaningful managed fields while respecting mutations owned by authorized controllers.
 
-### 4.2. Phân loại nguồn khác biệt
+### 4.2. Classifying Sources of Divergence
 
-| Nguồn thay đổi | Ví dụ | Có nên cưỡng chế giống Git? |
+| Source of Change | Example | Should It Be Forced Back to Git? |
 |---|---|---|
-| Thao tác thủ công ngoài quy trình | `kubectl edit deployment` đổi image | Thường có, sau khi đánh giá thay đổi khẩn cấp |
-| Controller hệ thống | Deployment cập nhật `status.availableReplicas` | Không; đó là observed status |
-| Defaulting của API server | Thêm trường mặc định vào object | Thường không coi là drift cần sửa |
-| Mutating admission webhook | Inject sidecar, annotation hoặc default | Phụ thuộc ownership và quy tắc chuẩn hóa |
-| HPA | Cập nhật `scale.spec.replicas` của workload | Cần phân quyền field; không cưỡng chế replicas cố định nếu HPA là nguồn chính |
-| Operator | Điều chỉnh resource con theo custom resource | Đừng để GitOps và Operator cùng kiểm soát những field xung đột |
-| External controller | Cập nhật annotation, finalizer, endpoint | Xác minh contract; nhiều field là động và hợp lệ |
-| Kustomize/Helm render thay đổi | Template hoặc values không được khóa, thứ tự biểu diễn | Cần deterministic render và so sánh có ý nghĩa |
-| Resource bị xóa ngoài luồng | Người dùng xóa ConfigMap do Git quản lý | Thường nên khôi phục nếu không có lý do chủ đích |
-| Resource thừa | Service không còn trong Git nhưng vẫn trong cluster | Xem policy prune, ownership và nguy cơ mất dữ liệu |
+| Out-of-band manual edit | `kubectl edit deployment` changes image | Usually yes, after evaluating emergency fixes |
+| System controller | Deployment updates `status.availableReplicas` | No; that is observed status |
+| API server defaulting | Adds default fields to object | Usually not treated as actionable drift |
+| Mutating admission webhook | Injects sidecar, annotations, or defaults | Depends on ownership and normalization rules |
+| HPA | Updates workload `scale.spec.replicas` | Assign field ownership; do not force fixed replicas if HPA is primary |
+| Operator | Reconciles child resources from a custom resource | Never let GitOps and an Operator manage conflicting fields |
+| External controller | Updates annotations, finalizers, endpoints | Verify contract; many fields are dynamic and valid |
+| Changing Kustomize/Helm renders | Unpinned templates/values or unstable ordering | Ensure deterministic rendering and semantic diffing |
+| Out-of-band deletion | User deletes a Git-managed ConfigMap | Usually restore unless intentionally retired |
+| Extra leftover resource | Service removed from Git still exists in cluster | Check prune policy, ownership, and data loss risk |
 
-### 4.3. Ví dụ HPA và replicas
+### 4.3. Example: HPA and Replicas
 
-Một Deployment được autoscale bởi HPA:
+A Deployment autoscaled by HPA:
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -234,60 +234,60 @@ spec:
           averageUtilization: 70
 ~~~
 
-Nếu Git cũng khai báo cố định `Deployment.spec.replicas: 3` và controller GitOps liên tục ép về 3, HPA có thể lại đặt thành 6 theo tải. Hai controller tranh nhau quản lý `replicas`, dẫn tới churn, nhiều API writes và scaling bất ổn.
+If Git also hardcodes `Deployment.spec.replicas: 3` and the GitOps controller continuously forces 3, HPA may repeatedly scale back up to 6 under load. Two controllers fighting over `replicas` cause churn, excessive API writes, and unstable scaling.
 
-Giải pháp thiết kế thường là **không yêu cầu GitOps cưỡng chế trường replicas trong khi HPA được giao quyền điều chỉnh**, ví dụ bỏ field `spec.replicas` khỏi manifest được quản lý khi phù hợp hoặc cấu hình ignore/field ownership theo công cụ. Tuy nhiên cần lưu ý hành vi của apply, defaulting và các lần rollout đầu tiên: kiểm thử kỹ ở môi trường không phải production trước khi thay đổi cách quản lý replicas.
+The standard design is **not forcing `replicas` via GitOps while HPA owns scaling**—for instance, omitting `spec.replicas` from managed manifests when appropriate or configuring tool-specific diff-ignore/field-ownership rules. However, inspect apply behavior, server defaulting, and initial creation carefully: test thoroughly in non-production before changing how replicas are managed.
 
-Điều quan trọng không phải “ignore mọi khác biệt”, mà là **chỉ định đúng nguồn chân lý cho từng field**.
+The goal is not "ignore all differences," but **assigning the right source of truth to each field**.
 
-## 5. Các mức xử lý drift: detect, sync, self-heal, prune
+## 5. Drift Handling Modes: Detect, Sync, Self-Heal, Prune
 
-Một hệ thống GitOps có thể vận hành theo nhiều chế độ:
+A GitOps system can operate in several modes:
 
-| Khái niệm | Nghĩa | Rủi ro cần cân nhắc |
+| Concept | Meaning | Risks to Weigh |
 |---|---|---|
-| **Detect/diff** | So sánh desired và live state; báo chênh lệch | Nếu chỉ cảnh báo, drift tồn tại cho tới khi được xử lý |
-| **Manual sync** | Người có thẩm quyền phê duyệt áp dụng desired state | Có thể kéo dài cửa sổ drift nhưng tăng kiểm soát |
-| **Auto sync** | Tự đồng bộ khi revision hoặc điều kiện chính sách thay đổi | Có thể áp dụng thay đổi không mong muốn nếu review Git yếu |
-| **Self-heal** | Tự sửa thay đổi live state lệch khỏi desired state | Có thể ghi đè hotfix ngoài luồng hoặc field do controller khác sở hữu |
-| **Prune** | Xóa object được quản lý không còn thuộc tập desired resources | Có thể xóa tài nguyên quan trọng hoặc kích hoạt mất dữ liệu |
-| **Suspend/disable reconciliation** | Tạm ngừng đối soát với một phạm vi | Drift có thể tăng; cần thời hạn, lý do và đường tiếp tục an toàn |
-| **Rollback/revert** | Khôi phục version desired state cũ trong nguồn có thẩm quyền | Không tự rollback dữ liệu ứng dụng hoặc DB schema |
+| **Detect/diff** | Compares desired and live state; reports differences | If alert-only, drift persists until resolved |
+| **Manual sync** | Authorized person approves applying desired state | Lengthens drift window but increases human control |
+| **Auto sync** | Automatically syncs on revision or policy triggers | Can deploy bad configs quickly if Git review is weak |
+| **Self-heal** | Automatically reverts live state diverging from desired state | Can overwrite emergency hotfixes or fields owned by other controllers |
+| **Prune** | Deletes managed objects absent from desired resources | Can destroy critical resources or trigger data loss |
+| **Suspend/disable reconciliation** | Temporarily pauses reconciliation for a scope | Drift can accumulate; requires expiry, justification, and safe resume |
+| **Rollback/revert** | Restores prior desired-state revision in authoritative source | Does not automatically roll back app data or DB schemas |
 
-Các từ khóa trên là khái niệm chung. **Cách cấu hình, mặc định và kết quả chính xác khác nhau giữa Argo CD, Flux và các công cụ khác.** Ví dụ tự sync khi có commit mới chưa chắc tự sửa live drift khi không có commit mới.
+These terms are general concepts. **Exact configuration, defaults, and behavior differ between Argo CD, Flux, and other tools.** For example, auto-syncing on new commits does not automatically mean self-healing live drift when no commit occurred.
 
-### 5.1. Prune là hành vi có hậu quả thực tế
+### 5.1. Prune Has Real Consequences
 
-Giả sử manifest Git của Service `checkout-api` bị xóa khỏi thư mục do controller quản lý. Nếu pruning được cho phép, vòng reconcile có thể xóa Service khỏi cluster. Nếu một PVC/Namespace/CRD/Custom Resource thuộc diện prune, hậu quả có thể lớn hơn nhiều.
+Suppose the Git manifest for Service `checkout-api` is deleted from the watched folder. If pruning is enabled, reconciliation can delete the live Service from the cluster. If a PVC, Namespace, CRD, or Custom Resource is pruned, the blast radius is much larger.
 
-Trước khi bật prune:
+Before enabling prune:
 
-1. Biết controller có ownership đối với các resource nào.
-2. Xác định vòng đời PV/PVC, dữ liệu ứng dụng và chính sách reclaim của storage.
-3. Phân loại resource được phép xóa tự động và resource phải chờ phê duyệt.
-4. Có backup/restore và cơ chế khôi phục khỏi xóa nhầm.
-5. Xử lý tài nguyên finalizer, admission webhook và thứ tự dependency.
+1. Know exactly which resources the controller owns.
+2. Understand PV/PVC lifecycles, application data, and storage reclaim policies.
+3. Separate resources safe for automatic deletion from those requiring explicit approval.
+4. Maintain backups/restore procedures against accidental deletion.
+5. Account for finalizers, admission webhooks, and dependency order.
 
-**Tắt prune không làm các resource cũ tự biến mất.** Khi một resource bị xóa khỏi Git nhưng live resource vẫn còn, đó có thể là trạng thái có chủ đích theo policy hoặc trở thành tài nguyên mồ côi cần quản trị riêng.
+**Disabling prune does not make deleted manifests clean up themselves.** When a resource leaves Git yet remains live, it may be intentionally retained per policy or become an orphaned resource requiring separate governance.
 
-### 5.2. Self-heal và thay đổi khẩn cấp
+### 5.2. Self-Heal and Emergency Changes
 
-Giả sử một kỹ sư patch image trực tiếp lên cluster để khắc phục lỗi:
+Suppose an engineer patches an image directly in the cluster during an outage:
 
 ~~~bash
 kubectl -n orders set image deployment/checkout-api \
   app=registry.example.invalid/checkout-api:1.8.4
 ~~~
 
-Nếu Git vẫn ghim image `1.8.3` và self-heal đang hoạt động trên field đó, controller có thể đưa image về `1.8.3`. Vòng ghi đè khiến incident nặng hơn.
+If Git still pins `1.8.3` and self-heal is active on that field, the controller may revert the image back to `1.8.3`. This overwrite loop worsens the incident.
 
-Quy trình đúng là **ghi lại thay đổi khẩn cấp thành desired state được phê duyệt**, hoặc tạm suspend reconciliation theo cơ chế an toàn của công cụ, có thời hạn, phạm vi và quy trình khôi phục. Không disable toàn bộ GitOps cluster chỉ để sửa một Deployment nếu có cơ chế giới hạn nhỏ hơn.
+The right procedure is **recording the emergency fix into an approved desired state**, or temporarily suspending reconciliation using the tool's safe mechanism with a deadline, narrow scope, and restore checklist. Never disable GitOps across the entire cluster just to patch one Deployment when narrower controls exist.
 
-## 6. Minh họa với Argo CD
+## 6. Illustration with Argo CD
 
-**Argo CD** là một công cụ GitOps phổ biến. Nó định nghĩa custom resource `Application` để mô tả nguồn manifests, đích triển khai và chính sách đồng bộ. Các chi tiết sau giả định Argo CD đã được cài, namespace quản trị và API version phù hợp; không áp dụng manifest này lên một cluster không có CRD Argo CD.
+**Argo CD** is a widely used GitOps tool. It defines the `Application` custom resource to specify manifest sources, deployment destinations, and sync policies. Details below assume Argo CD, its management namespace, and compatible API versions are already installed; do not apply this manifest to clusters lacking Argo CD CRDs.
 
-Ví dụ Application đơn giản:
+Simple Application example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -310,27 +310,27 @@ spec:
       selfHeal: true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `repoURL` và `path` chỉ nơi lấy desired manifests. Địa chỉ trên là **ví dụ**, không phải repository thật.
-- `targetRevision: main` dùng branch; đối với môi trường đòi hỏi tái lập chính xác, cần kiểm soát commit/release revision, PR và nguồn chart/image.
-- `destination` chỉ cluster và namespace triển khai.
-- `automated.selfHeal: true` cho phép cơ chế tự đồng bộ khi live resource lệch với desired state theo cấu hình Argo CD.
-- `automated.prune: false` tránh tự động prune trong ví dụ, nhưng **không bảo đảm** mọi thao tác xóa được ngăn ở những đường vận hành khác.
+- `repoURL` and `path` point to desired manifests. The address above is an **example**, not a real repository.
+- `targetRevision: main` tracks a branch; environments requiring strict reproducibility should govern commits/release tags, PRs, and pinned chart/image sources.
+- `destination` targets the cluster and namespace.
+- `automated.selfHeal: true` enables automatic re-sync when live resources diverge from desired state per Argo CD settings.
+- `automated.prune: false` prevents automated pruning in this example, though **it does not block** deletion through other operational paths.
 
-Không xem `project: default` là cấu hình bảo mật mẫu cho production. Argo CD AppProject nên hạn chế source repositories, destinations, resource kinds và vai trò của người dùng theo nguyên tắc tối thiểu.
+Never treat `project: default` as a production security template. Argo CD `AppProject`s should restrict source repositories, destinations, allowed resource kinds, and user roles under least privilege.
 
-### 6.1. Sync status và Health status của Argo CD
+### 6.1. Argo CD Sync Status and Health Status
 
-Argo CD thường hiển thị các trạng thái như:
+Argo CD displays statuses such as:
 
-- **Synced / OutOfSync:** khác biệt giữa desired manifests đã render và live resource theo logic diff.
-- **Healthy / Progressing / Degraded / Missing...:** đánh giá sức khỏe tài nguyên theo health assessment.
-- **Sync operation status:** lần sync đang chạy, thành công hay gặp lỗi.
+- **Synced / OutOfSync:** difference between rendered desired manifests and live resources per diff rules.
+- **Healthy / Progressing / Degraded / Missing...:** resource health assessment.
+- **Sync operation status:** whether a sync is running, succeeded, or failed.
 
-Một Application có thể **Synced nhưng Degraded**: manifest đã được áp dụng, nhưng Pod `CrashLoopBackOff` hoặc readiness thất bại. Ngược lại, một Application có thể OutOfSync vì một thay đổi live nhỏ mà workload vẫn xử lý request bình thường.
+An Application can be **Synced yet Degraded**: manifests applied cleanly, while Pods are in `CrashLoopBackOff` or failing readiness. Conversely, an Application may be OutOfSync due to a minor live change while workloads serve requests normally.
 
-Kiểm tra Application nếu cluster có Argo CD:
+Inspect Applications if the cluster runs Argo CD:
 
 ~~~bash
 kubectl -n argocd get applications.argoproj.io
@@ -338,22 +338,22 @@ kubectl -n argocd get application checkout-api -o yaml
 kubectl -n orders get deployments,pods,services
 ~~~
 
-Tài khoản cần quyền đọc tài nguyên tương ứng. Việc có `Application` CR không chứng minh controller Argo CD đang hoạt động; cần kiểm tra reconciliation và trạng thái ứng dụng.
+Your account needs read permissions for the corresponding resources. Having an `Application` CR does not prove the Argo CD controller is healthy; check reconciliation and application status directly.
 
-### 6.2. Ignore differences: công cụ, không phải cách che lỗi
+### 6.2. Ignore Differences: A Tool, Not a Way to Hide Bugs
 
-Argo CD có thể cấu hình ignore differences theo field, JSON pointer, JQ hoặc field manager tùy khả năng phiên bản. Điều này hữu ích cho những field động do HPA, mutating webhook hoặc controller khác quản lý.
+Argo CD supports ignoring differences by field, JSON pointer, JQ, or field manager depending on version. This is useful for dynamic fields owned by HPA, mutating webhooks, or external controllers.
 
-Tuy nhiên:
+However:
 
-- Ignore toàn bộ `spec` hoặc `metadata.annotations` có thể che drift gây lỗi hoặc bảo mật.
-- Cần phân biệt diff customization và cách đồng bộ thực sự áp dụng các field đã ignore; tùy công cụ/option, chỉ ẩn diff chưa chắc ngăn việc sync ghi đè.
-- Phải có giải thích về owner và kiểm thử khi nâng cấp controller.
-- Khi nghi ngờ drift, xem cả nguồn, live object và chính sách ignore.
+- Ignoring all of `spec` or `metadata.annotations` can mask real bugs or security drift.
+- Distinguish diff customization from how sync actually applies ignored fields; depending on tool/options, hiding diff alone does not always stop sync from overwriting fields.
+- Document who owns each ignored field and retest when upgrading controllers.
+- When investigating suspected drift, inspect source, live objects, and ignore rules together.
 
-## 7. Minh họa với Flux
+## 7. Illustration with Flux
 
-**Flux** thường quản lý nguồn Git qua `GitRepository` và tập manifest áp dụng qua `Kustomization`. Hai tài nguyên thuộc các API group của Flux; ví dụ sau **chỉ minh họa**, cần controller/CRD Flux phù hợp trước khi dùng.
+**Flux** typically tracks Git sources via `GitRepository` and applies manifests via `Kustomization`. Both belong to Flux API groups; the example below is **illustrative only** and requires compatible Flux CRDs/controllers.
 
 ~~~yaml
 apiVersion: source.toolkit.fluxcd.io/v1
@@ -382,17 +382,17 @@ spec:
   targetNamespace: orders
 ~~~
 
-Đặc điểm đáng lưu ý:
+Notable points:
 
-- Source controller thu thập artifact từ GitRepository và quản lý revision tương ứng.
-- Kustomize controller build/áp dụng resource theo desired state bằng cơ chế quản lý field phù hợp.
-- `spec.interval` xác định chu kỳ đối soát cơ bản; có thể có trigger thủ công hoặc events tùy cấu hình.
-- `prune: false` trong ví dụ tránh việc Kustomization tự xóa resource không còn trong desired set.
-- Kustomization cũng có thể được suspend theo quy trình phù hợp khi bảo trì hoặc incident.
+- The source controller fetches artifacts from `GitRepository` and tracks revisions.
+- The kustomize controller builds and applies resources toward desired state using appropriate field management.
+- `spec.interval` sets the baseline reconciliation loop; manual triggers or webhook events may also apply.
+- `prune: false` prevents the Kustomization from deleting resources absent from the desired set.
+- Kustomizations can also be suspended per approved workflow during maintenance or incidents.
 
-Một Flux Kustomization có thể phát hiện/sửa drift do thay đổi live resource trong phạm vi field do Flux quản lý, nhưng **kết quả phụ thuộc server-side apply ownership, các biến thể policy và controller khác**, không nên khẳng định Flux cưỡng chế mọi field trong mọi tình huống.
+A Flux Kustomization detects and repairs drift on live resources within fields Flux owns, yet **exact outcomes depend on server-side apply ownership, policy variants, and other controllers**—do not assume Flux blindly forces every field in all scenarios.
 
-Kiểm tra read-only nếu có Flux:
+Read-only inspection if Flux is installed:
 
 ~~~bash
 kubectl -n flux-system get gitrepositories.source.toolkit.fluxcd.io
@@ -400,53 +400,53 @@ kubectl -n flux-system get kustomizations.kustomize.toolkit.fluxcd.io
 kubectl -n flux-system describe kustomization checkout-staging
 ~~~
 
-Tên namespace, API version và resource có thể khác theo bản cài đặt. Không tự sửa resource của tổ chức nếu chỉ đang học cách quan sát.
+Namespace names, API versions, and resources may vary by installation. Do not modify organizational resources when simply learning how to observe them.
 
-### 7.1. Argo CD và Flux không hoàn toàn giống nhau
+### 7.1. Argo CD and Flux Are Not Identical
 
-| Điểm cần đối chiếu | Argo CD | Flux |
+| Comparison Point | Argo CD | Flux |
 |---|---|---|
-| API quản lý | `Application` và các tài nguyên liên quan | `GitRepository`, `Kustomization`, `HelmRelease` và nguồn khác |
-| Đối soát | Controller đối chiếu nguồn/render/live; sync có cấu hình riêng | Các controller nguồn/kustomize/helm reconcile theo artifact, interval và policy |
-| Sửa drift | Cấu hình sync/self-heal và ignore differences ảnh hưởng | Reconciliation và server-side apply ownership ảnh hưởng |
-| Xóa resource không còn khai báo | Prune theo sync policy và tài nguyên | Prune theo Kustomization/Helm lifecycle và policy |
-| Quan sát | Sync status, health, operation events | Ready conditions, revision, reconciliation status và Events |
-| Tạm dừng | Theo cơ chế Argo CD và policy quản trị | Có thể suspend các đối tượng reconcile được hỗ trợ |
+| Management API | `Application` and related CRs | `GitRepository`, `Kustomization`, `HelmRelease`, and source CRs |
+| Reconciliation | Controller compares source/render/live; sync has explicit policies | Source/kustomize/helm controllers reconcile per artifacts, intervals, and policies |
+| Drift repair | Controlled by sync/self-heal settings and ignoreDifferences | Driven by reconciliation intervals and server-side apply ownership |
+| Removing omitted resources | Prune per sync policy and resource annotations | Prune per Kustomization/Helm lifecycle and policy |
+| Observability | Sync status, health, operation events | Ready conditions, revisions, reconciliation status, and Events |
+| Pausing | Via Argo CD mechanisms and governance policy | Via `suspend` on supported reconciler objects |
 
-Không tìm một flag tên giống nhau ở hai công cụ rồi giả định ngữ nghĩa giống hệt. Phải hiểu **đường reconcile thực tế của controller đang dùng** và version cài đặt.
+Never see a similarly named flag in both tools and assume identical semantics. Understand the **actual reconciliation path and installed version** of your controller.
 
-## 8. Đọc field ownership với Server-Side Apply
+## 8. Reading Field Ownership with Server-Side Apply
 
-Kubernetes cho phép nhiều client/controller quản lý các field trên cùng object. **Server-Side Apply (SSA)** dùng `managedFields` để ghi nhận field manager và những field mà mỗi manager đang sở hữu theo ngữ nghĩa apply.
+Kubernetes lets multiple clients/controllers manage fields on the same object. **Server-Side Apply (SSA)** uses `managedFields` to record each field manager and the specific fields it owns under apply semantics.
 
-Ví dụ:
+Example:
 
-- GitOps manager áp dụng `spec.template.spec.containers[].image`.
-- HPA cập nhật `spec.replicas` qua scale subresource.
-- Deployment controller cập nhật `status`.
-- Admission webhook bổ sung một vài field ở thời điểm request được chấp nhận.
+- GitOps manager applies `spec.template.spec.containers[].image`.
+- HPA updates `spec.replicas` via the scale subresource.
+- Deployment controller updates `status`.
+- An admission webhook adds fields when the request is accepted.
 
-Nếu có xung đột ownership của cùng field, một request SSA có thể trả `409 Conflict` trừ khi người gọi xử lý theo quy tắc của apply, chẳng hạn thỏa thuận ownership hoặc force-conflicts có kiểm soát.
+When two managers conflict over the same field, an SSA request can return `409 Conflict` unless the caller resolves it per apply rules, such as agreeing on ownership or controlled force-conflicts.
 
-### 8.1. Xem managedFields
+### 8.1. Inspecting `managedFields`
 
 ~~~bash
 kubectl -n orders get deployment checkout-api \
   -o yaml --show-managed-fields
 ~~~
 
-Đọc `metadata.managedFields[]`:
+Reading `metadata.managedFields[]`:
 
-- `manager` cho biết tên client/manager được khai báo.
-- `operation` có thể là `Apply` hoặc `Update`.
-- `apiVersion`, `fieldsType` và `fieldsV1` mô tả những phần field được quản lý.
-- `subresource` có thể cho biết thao tác vào `status` hoặc `scale`.
+- `manager` identifies the declared client/manager name.
+- `operation` is typically `Apply` or `Update`.
+- `apiVersion`, `fieldsType`, and `fieldsV1` specify the subset of fields owned.
+- `subresource` indicates operations targeting subresources such as `status` or `scale`.
 
-**managedFields không phải audit log đầy đủ.** Nó không giải thích mọi thay đổi lịch sử, nguyên nhân nghiệp vụ hoặc người phê duyệt; nhiều hoạt động Update có thể thay đổi ownership theo hành vi API. Để tìm ai đã thao tác ngoài luồng, cần dùng audit events, Git history và log công cụ theo phạm vi có sẵn.
+**`managedFields` is not a complete audit log.** It does not record full change history, business rationale, or approvers; `Update` calls can also overwrite ownership per API rules. To identify who performed an out-of-band change, inspect API audit logs, Git history, and tool logs where available.
 
-### 8.2. Field manager và cưỡng bức ownership
+### 8.2. Field Managers and Forcing Ownership
 
-Ví dụ minh họa cú pháp SSA:
+Illustrative SSA command syntax:
 
 ~~~bash
 kubectl apply --server-side \
@@ -454,30 +454,30 @@ kubectl apply --server-side \
   -f desired-deployment.yaml
 ~~~
 
-Cờ `--field-manager` đặt tên manager cho hành động của lệnh `kubectl`; **không làm nó trở thành GitOps controller thực sự**. Nếu field đang do manager khác sở hữu, apply có thể báo conflict.
+`--field-manager` names the manager for that `kubectl` invocation; **it does not turn `kubectl` into a live GitOps controller**. If another manager owns a conflicting field, apply can report a conflict.
 
-Không dùng `--force-conflicts` một cách máy móc để đẩy HPA, operator hoặc nhóm khác ra khỏi field ownership. Hãy xác định ai thực sự có quyền sở hữu field, cập nhật manifest/policy và điều phối thay đổi theo nguồn đã được phê duyệt.
+Never use `--force-conflicts` mechanically to evict HPA, an operator, or another team from field ownership. Clarify who legitimately owns the field, update manifests/policies, and coordinate changes through approved sources.
 
-### 8.3. Client-Side Apply và annotation last-applied
+### 8.3. Client-Side Apply and the `last-applied` Annotation
 
-`kubectl apply` kiểu client-side truyền thống thường dựa vào annotation `kubectl.kubernetes.io/last-applied-configuration` để tính merge ba chiều. SSA sử dụng managedFields phía API server.
+Traditional client-side `kubectl apply` relies on the `kubectl.kubernetes.io/last-applied-configuration` annotation to compute a three-way merge. SSA uses server-side `managedFields`.
 
-Hai chế độ có thể tạo khác biệt khi nhiều tool cùng quản lý tài nguyên:
+Mixing both modes when multiple tools manage a resource causes issues:
 
-- Client-side apply có thể dựa vào last-applied annotation của manager cũ.
-- SSA có thể tạo conflict để chỉ ra ownership không rõ.
-- Helm, GitOps và operator có cơ chế cập nhật khác nhau, không phải tất cả đều SSA.
-- Việc chuyển một resource giữa các công cụ có thể cần kế hoạch **adoption/migration** để không vô tình xóa field hoặc tranh chấp ownership.
+- Client-side apply relies on an outdated `last-applied` annotation from an earlier manager.
+- SSA raises conflicts exposing unclear ownership.
+- Helm, GitOps, and operators use differing update mechanisms—not all use SSA.
+- Migrating a resource between tools may require an **adoption/migration** plan to avoid silently dropping fields or fighting over ownership.
 
-Phải kiểm tra live object, annotation, managedFields và phương thức apply của **tool thực tế**, không chỉ đọc file YAML nguồn.
+Always inspect live objects, annotations, `managedFields`, and the apply mode of **the actual tool in use**, not just source YAML files.
 
-## 9. Quy trình phát hiện drift từ CLI
+## 9. CLI Workflow for Detecting Drift
 
-Không cần triển khai GitOps controller để học cách kiểm tra khác biệt giữa manifest nguồn và object live. Tuy nhiên với GitOps thật, công cụ còn render Helm/Kustomize và áp dụng các quy tắc ignore/ownership riêng.
+You do not need a running GitOps controller to practice checking differences between source manifests and live objects. In real GitOps, however, the controller also renders Helm/Kustomize and applies custom ignore/ownership rules.
 
-### 9.1. Xác định phạm vi
+### 9.1. Defining Scope
 
-Giả sử Git quản lý ConfigMap `app-settings` trong namespace `lab-gitops`. File cấu hình muốn có:
+Suppose Git manages ConfigMap `app-settings` in namespace `lab-gitops`. Desired config:
 
 ~~~yaml
 apiVersion: v1
@@ -490,39 +490,39 @@ data:
   LOG_LEVEL: info
 ~~~
 
-Đọc object live:
+Inspect the live object:
 
 ~~~bash
 kubectl -n lab-gitops get configmap app-settings -o yaml
 ~~~
 
-Nếu live `APP_MODE: debug` khác Git `APP_MODE: stable` thì đó là drift có ý nghĩa **nếu** Git được giao quản lý khóa này.
+If live `APP_MODE: debug` differs from Git's `APP_MODE: stable`, that is meaningful drift **provided** Git owns that key.
 
-### 9.2. kubectl diff
+### 9.2. `kubectl diff`
 
-Khi có manifest được cấp quyền và phù hợp với cluster:
+When you have an authorized manifest matching the cluster:
 
 ~~~bash
 kubectl diff -f app-settings.yaml
 ~~~
 
-Kết quả `kubectl diff` có thể dùng để xem thay đổi giữa manifest được áp dụng theo cơ chế client/server và live state. Với `kubectl diff`, exit code thông thường là:
+`kubectl diff` previews changes between the manifest applied under client/server semantics and live state. Typical `kubectl diff` exit codes:
 
-- `0`: không có khác biệt.
-- `1`: có khác biệt.
-- `>1`: có lỗi, chẳng hạn RBAC, schema hoặc API không sẵn sàng.
+- `0`: no differences.
+- `1`: differences detected.
+- `>1`: error (RBAC, schema, or unreachable API).
 
-**Exit code 1 có thể là kết quả mong đợi của kiểm tra drift, không phải lệnh thất bại theo nghĩa hỏng hệ thống.** Trong pipeline, xử lý riêng trường hợp diff và lỗi để tránh bỏ qua sự cố.
+**Exit code 1 can be the expected outcome of a drift check, not a system failure.** In pipelines, handle diff exit codes separately from errors so real problems are not masked.
 
-Các yếu tố cần kiểm tra khi đọc diff:
+Points to check when reading a diff:
 
-- Resource và namespace có khớp manifest không.
-- Diff là giá trị trong `spec/data` hay chỉ field runtime/default.
-- Có admission webhook hoặc controller quản lý field khác không.
-- Lệnh đang diff manifest raw, Kustomize output hay Helm render.
-- File có chứa Secret không; tránh ghi nội dung diff nhạy cảm ra log CI.
+- Do resource and namespace match the manifest?
+- Is the diff in `spec`/`data` values or merely runtime/default fields?
+- Does an admission webhook or external controller own the differing field?
+- Are you diffing raw manifests, Kustomize output, or Helm renders?
+- Does the file contain Secrets? Never print sensitive diffs to CI logs.
 
-### 9.3. Chỉ đọc để xác minh trước khi sửa
+### 9.3. Read-Only Verification Before Fixing
 
 ~~~bash
 kubectl -n lab-gitops get configmap app-settings \
@@ -532,23 +532,23 @@ kubectl -n lab-gitops get configmap app-settings \
 kubectl -n lab-gitops describe configmap app-settings
 ~~~
 
-`kubectl describe` có thể chưa nói rõ ai chỉnh sửa giá trị. Nếu cần xác định actor, dùng audit log của API server hoặc log controller/GitOps sẵn có.
+`kubectl describe` rarely reveals who modified a value. To identify the actor, consult API server audit logs or controller/GitOps logs where available.
 
-## 10. Runbook khi phát hiện thay đổi ngoài luồng ở production
+## 10. Runbook When Out-of-Band Changes Are Detected in Production
 
-Giả sử GitOps báo Deployment `payment-api` OutOfSync ngay sau một incident. Đừng bấm Sync hoặc chạy `kubectl apply` ngay; trước hết xác định thay đổi là gì và có ai đang phụ thuộc vào nó.
+Suppose GitOps flags Deployment `payment-api` as OutOfSync right after an incident. Do not hit Sync or run `kubectl apply` immediately; first determine what changed and whether anything currently relies on it.
 
-### Bước 1 — Xác định desired revision và live object
+### Step 1 — Identify Desired Revision and Live Object
 
-Thu thập:
+Collect:
 
-- Source repository, path, target revision/commit và thời điểm controller lấy artifact.
-- Manifest đã render sau Helm/Kustomize, không chỉ file template chưa xử lý.
-- Object live, namespace, resourceVersion, generation, labels, managedFields.
-- Trạng thái sync/health của GitOps và các sự kiện reconcile gần đây.
-- Lịch sử PR/release, thao tác khẩn cấp và controller khác có thể thay field.
+- Source repository, path, target revision/commit, and when the controller last fetched the artifact.
+- Rendered manifests from Helm/Kustomize, not just raw templates.
+- Live object, namespace, `resourceVersion`, `generation`, labels, and `managedFields`.
+- GitOps sync/health status and recent reconciliation events.
+- PR/release history, emergency interventions, and other controllers capable of writing fields.
 
-Các lệnh đọc ứng dụng:
+Read-only app inspection commands:
 
 ~~~bash
 kubectl -n orders get deployment payment-api -o yaml
@@ -557,66 +557,66 @@ kubectl -n orders get pods -l app=payment-api -o wide
 kubectl -n orders get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu chỉ đọc live YAML mà không có desired revision tương ứng, không thể kết luận cái gì đang drift theo đúng policy.
+Inspecting live YAML alone without the corresponding rendered desired revision cannot tell you what is actually drifting under policy.
 
-### Bước 2 — Phân loại drift
+### Step 2 — Classify the Drift
 
-Hỏi:
+Ask:
 
-1. Có phải thay đổi `spec.image`, `env`, `resources`, selector hay permission quan trọng?
-2. Có phải `status`/default field/hook/annotation do controller hợp lệ cập nhật?
-3. HPA/VPA/operator/sidecar injector có được giao ownership không?
-4. Thay đổi live xuất hiện do hotfix có chủ đích nhưng chưa ghi Git hay do thao tác không được phê duyệt?
-5. Resource có liên quan PVC, PV, Namespace, CRD hoặc dữ liệu phải tránh prune không?
-6. GitOps hiện đang tự heal hay chờ sync thủ công? Có nguy cơ đồng bộ lại sẽ undo hotfix không?
+1. Did critical fields change, such as `spec.image`, `env`, `resources`, selectors, or permissions?
+2. Is it `status`, a defaulted field, a hook, or an annotation updated by a legitimate controller?
+3. Do HPA, VPA, an operator, or a sidecar injector own that field?
+4. Did the live edit come from an intentional emergency hotfix not yet in Git, or an unauthorized change?
+5. Does the resource involve PVCs, PVs, Namespaces, CRDs, or stateful data at risk from pruning?
+6. Is GitOps currently self-healing or waiting for manual sync? Will syncing overwrite an active hotfix?
 
-Một drift nhỏ ở annotation do controller hệ thống không nên được xử lý giống thay image production trái phép.
+A harmless annotation added by a system controller must never be treated the same as an unauthorized production image edit.
 
-### Bước 3 — Đánh giá ảnh hưởng và chọn hướng xử lý
+### Step 3 — Assess Impact and Choose Remediation
 
-| Trường hợp | Hướng xử lý |
+| Scenario | Remediation |
 |---|---|
-| Live change trái phép, Git là desired state đúng | Phê duyệt sync/reconcile về Git, kiểm tra rollout và SLI |
-| Hotfix đúng nhưng chưa lưu Git | Đưa hotfix vào PR/commit/revision được phê duyệt; xác nhận controller dùng revision mới |
-| Controller khác có quyền sở hữu field | Cập nhật ownership/ignore rules và manifest, không dùng force để giành field |
-| Git desired state có lỗi | Sửa/revert nguồn Git trước khi tiếp tục reconcile; tránh tự heal về cấu hình lỗi |
-| Resource bị xóa ngoài luồng | Đánh giá phục hồi từ Git và phụ thuộc (Secret/PVC/CRD) |
-| Resource thừa và prune sẽ xóa | Kiểm tra ownership, data retention, backup và blast radius trước khi prune |
-| Chưa xác định nguyên nhân | Tạm dừng áp dụng thay đổi nguy hiểm trong phạm vi nhỏ nhất được phép, thu thập bằng chứng |
+| Unauthorized live change; Git is correct desired state | Approve sync/reconcile back to Git; verify rollout and SLIs |
+| Valid hotfix not yet recorded in Git | Submit hotfix via approved PR/commit/revision; verify controller picks up new revision |
+| Another controller owns the field | Align ownership/ignore rules and manifests; never force-claim the field |
+| Git desired state itself has a bug | Fix/revert Git source before resuming reconciliation; avoid self-healing into a broken config |
+| Resource deleted out-of-band | Evaluate restoring from Git and dependencies (Secrets/PVCs/CRDs) |
+| Extra resource slated for prune | Check ownership, data retention, backups, and blast radius before pruning |
+| Root cause unclear | Pause risky automated mutations at the narrowest allowed scope and gather evidence |
 
-### Bước 4 — Khôi phục source of truth
+### Step 4 — Restore Source of Truth
 
-Với hotfix cần giữ:
+For a hotfix that should be kept:
 
 ~~~text
-Điều tra và xác nhận hotfix
-    → Ghi patch vào manifest/values/overlay
+Investigate and confirm hotfix
+    → Record patch in manifest/values/overlay
     → PR + review + validation
-    → Merge vào branch/revision mà controller theo dõi
-    → Controller fetch và reconcile
-    → So sánh live/desired
-    → Xác nhận rollout, health và SLI
+    → Merge into branch/revision watched by controller
+    → Controller fetches and reconciles
+    → Compare live vs desired
+    → Confirm rollout, health, and SLIs
 ~~~
 
-Nếu GitOps đang liên tục ghi đè hotfix trước khi PR kịp merge, có thể cần tạm tắt self-heal/suspend reconciliation **ở Application/Kustomization cụ thể** theo runbook và quyền cho phép. Ghi thời điểm bắt đầu, người phê duyệt, điều kiện khôi phục; tránh quên bật lại khiến drift tồn tại lâu dài.
+If GitOps repeatedly overwrites a hotfix before the PR merges, temporarily disable self-heal or suspend reconciliation **only on that specific Application/Kustomization** per runbook and authorization. Log start time, approver, and resume conditions so you do not forget to re-enable it and leave permanent drift.
 
-### Bước 5 — Xác nhận không còn drift gây hại
+### Step 5 — Confirm Harmful Drift Is Resolved
 
-Sau reconcile:
+After reconciliation:
 
-- Revision thực tế bằng revision mong muốn.
-- Diff của những field thuộc ownership GitOps không còn hoặc đã được giải thích.
-- Deployment/StatefulSet đã Available/Ready; Pod không CrashLoopBackOff/ImagePullBackOff.
-- Service/EndpointSlice, DNS, storage, NetworkPolicy và admission vẫn bình thường.
-- Tỷ lệ lỗi/latency của ứng dụng nằm trong ngưỡng; các giao dịch quan trọng thành công.
-- Không có controller liên tục ghi đè cùng field hoặc tạo vòng reconcile.
-- Audit/incident record ghi lại nguyên nhân, tác động và điều chỉnh để tránh tái diễn.
+- Observed revision matches desired revision.
+- Diffs on GitOps-owned fields are gone or explicitly explained.
+- Deployments/StatefulSets are Available/Ready; Pods are not in `CrashLoopBackOff`/`ImagePullBackOff`.
+- Services/EndpointSlices, DNS, storage, NetworkPolicies, and admission behave normally.
+- Application error rates and latency remain within SLO; critical transactions succeed.
+- No controllers are fighting over the same field in an endless reconcile loop.
+- Audit/incident records capture root cause, impact, and follow-up actions to prevent recurrence.
 
-Không dùng “OutOfSync → Synced” làm tiêu chí duy nhất để đóng incident.
+Never use "OutOfSync → Synced" as the sole criterion for closing an incident.
 
-## 11. GitOps và môi trường nhiều tầng: base, overlays và promotion
+## 11. GitOps Across Layered Environments: Base, Overlays, and Promotion
 
-Một repository có thể được tổ chức như sau:
+A repository can be organized like this:
 
 ~~~text
 k8s-config/
@@ -643,110 +643,110 @@ k8s-config/
       apps.yaml
 ~~~
 
-Ý nghĩa:
+Purpose:
 
-- **Base** định nghĩa phần chung của một workload.
-- **Overlay** chỉ định thay đổi theo môi trường như image digest, replicas, resource limits hoặc hostname.
-- **Cluster entrypoint** chỉ rõ tập artifact/môi trường cần đối soát.
+- **Base** defines shared workload configuration.
+- **Overlays** specify environment variations such as image digests, replicas, resource limits, or hostnames.
+- **Cluster entrypoints** declare which artifacts/environments are reconciled onto each cluster.
 
-Đây là cấu trúc ví dụ; Kustomize hỗ trợ nhiều cách tổ chức. Không nhất thiết phải đặt mọi cluster trong một repository hoặc một branch.
+This is an illustrative layout; Kustomize supports many layouts. Not every cluster must live in a single repository or branch.
 
-### 11.1. Render phải tái lập được
+### 11.1. Renders Must Be Reproducible
 
-Cùng commit và cùng context build nên cho kết quả ổn định. Nếu template tự lấy thời điểm hiện tại, random string, chart version không khóa hoặc tham chiếu image tag mutable như `latest`, mỗi vòng render có thể phát sinh khác biệt không có PR.
+The same commit and build context must emit stable output. If templates read current timestamps, generate random strings, leave chart versions unpinned, or reference mutable tags like `latest`, each render cycle can produce phantom diffs without any PR.
 
-Các phương pháp hữu ích:
+Helpful practices:
 
-- Ghim image bằng digest hoặc version đã được kiểm soát.
-- Ghim Helm chart version và quản lý values theo môi trường.
-- Không template secret bằng dữ liệu biến đổi ngẫu nhiên trong mỗi vòng sync nếu không có thiết kế quản trị vòng đời phù hợp.
-- Dùng CI validation để kiểm tra render, schema và policy trước merge.
-- Lưu kết quả build/release revision để dễ kiểm toán và rollback.
+- Pin images by digest or strictly controlled immutable versions.
+- Pin Helm chart versions and manage environment values explicitly.
+- Do not template Secrets with random data on every sync loop without a proper lifecycle design.
+- Run CI validation for rendering, schemas, and policies prior to merge.
+- Archive build outputs and release revisions for auditing and rollbacks.
 
-### 11.2. Promotion: từ staging lên production
+### 11.2. Promotion: From Staging to Production
 
-Một phương án an toàn:
+A safe promotion flow:
 
-1. Build và kiểm thử image trong CI.
-2. Đóng băng version/image digest.
-3. Merge desired manifest cho dev/staging qua PR.
-4. Quan sát rollout, health và SLI.
-5. Tạo PR promotion sửa tham chiếu version ở prod.
-6. Reviewer kiểm tra diff và rủi ro prune/CRD/schema.
-7. Merge prod theo cửa sổ và policy, để controller reconcile.
-8. Kiểm chứng production độc lập với kết quả “Synced”.
+1. Build and test the image in CI.
+2. Freeze the version/image digest.
+3. Merge desired manifests for dev/staging via PR.
+4. Observe rollout, health, and SLIs.
+5. Open a promotion PR updating the version reference in prod.
+6. Reviewers inspect diffs and prune/CRD/schema risks.
+7. Merge prod within policy/change windows and let the controller reconcile.
+8. Verify production independently of the "Synced" status.
 
-GitOps kiểm soát **cách thay đổi được áp dụng**, không tự bảo đảm phiên bản ứng dụng không có bug. Rollout strategy, readiness, graceful shutdown và khả năng rollback dữ liệu vẫn là phần cần thiết.
+GitOps governs **how changes are applied**, not whether the new application code is bug-free. Rollout strategies, readiness, graceful shutdown, and data rollback readiness remain essential.
 
-## 12. Bí mật, quyền truy cập và an toàn chuỗi cung ứng
+## 12. Secrets, Access Control, and Supply-Chain Safety
 
-### 12.1. Không commit Secret plaintext
+### 12.1. Never Commit Plaintext Secrets
 
-File `Secret` dạng YAML có trường `data` base64; base64 không phải mã hóa bí mật. Nếu commit Secret thật vào Git, những người có quyền repo hoặc lịch sử commit có thể đọc và giải mã.
+YAML `Secret` files store `data` in base64; base64 is not encryption. Committing real Secrets to Git exposes them to anyone with repository or commit-history access.
 
-Các cách tiếp cận có thể gồm:
+Common approaches:
 
-- External Secrets Operator tham chiếu Secret từ hệ thống quản lý bí mật.
-- SOPS hoặc cơ chế mã hóa secret trong Git với key management và quyền giải mã được kiểm soát.
-- Secret manager/KMS của cloud và workload identity.
-- Sealed Secrets hoặc cơ chế tương đương, với kế hoạch backup và key rotation.
+- External Secrets Operator syncing Secrets from a secret manager.
+- SOPS or Git-encrypted secrets with controlled key management and decryption permissions.
+- Cloud secret managers/KMS paired with workload identity.
+- Sealed Secrets or equivalent mechanisms with key backup and rotation plans.
 
-Chọn cách nào tùy threat model và vận hành. **Không mặc định GitOps controller cần quyền đọc plaintext Secret của mọi namespace**, và không ghi Secret vào diff/log/PR preview.
+Choose based on threat model and operations. **Never assume a GitOps controller needs read access to plaintext Secrets across every namespace**, and keep Secret contents out of diffs, logs, and PR previews.
 
-### 12.2. Tách quyền commit và quyền apply
+### 12.2. Separating Commit Permissions from Apply Permissions
 
-Các vai trò thường khác nhau:
+Roles typically differ:
 
-| Vai trò | Quyền điển hình | Nguy cơ nếu cấp quá rộng |
+| Role | Typical Permissions | Risk if Overly Broad |
 |---|---|---|
-| Developer | Tạo PR thay cấu hình service | Có thể thay policy hoặc tạo resource có quyền cao nếu không review |
-| Reviewer/approver | Phê duyệt thay đổi vào nhánh triển khai | Sai sót review ảnh hưởng production |
-| CI | Build/test/render/scan artifact | Credential CI bị lộ có thể sửa nguồn |
-| GitOps controller | Đọc desired source và apply resource trong phạm vi | Token/controller compromise có thể sửa nhiều workload |
-| Cluster admin | Quản lý CRD, RBAC, control plane, emergency actions | Blast radius rất lớn |
-| Incident responder | Break-glass theo quy trình có audit | Hotfix không lưu Git dễ bị ghi đè hoặc bỏ quên |
+| Developer | Opens PRs updating service config | Can alter policies or request elevated Pod privileges if unreviewed |
+| Reviewer / approver | Approves merges into deployment branches | Review mistakes impact production |
+| CI | Builds/tests/renders/scans artifacts | Compromised CI credentials can tamper with sources |
+| GitOps controller | Reads desired source and applies scoped resources | Compromised token/controller can alter many workloads |
+| Cluster admin | Manages CRDs, RBAC, control plane, emergency ops | Huge blast radius |
+| Incident responder | Audited break-glass actions | Unrecorded hotfixes get overwritten or forgotten |
 
-Kết hợp branch protection, signed commits/artifacts nếu phù hợp, policy-as-code, RBAC, network policy và các cơ chế admission. Git review có giá trị nhưng **không thay cho kiểm soát cấp quyền Kubernetes**.
+Combine branch protection, signed commits/artifacts where appropriate, policy-as-code, RBAC, network policies, and admission controls. Git reviews add strong governance, yet **do not replace Kubernetes RBAC**.
 
-### 12.3. Audit thay đổi ngoài luồng
+### 12.3. Auditing Out-of-Band Changes
 
-Nguồn bằng chứng cần xem:
+Evidence sources to inspect:
 
-- Git commit/PR/review history.
-- GitOps events, sync history và controller logs.
-- Kubernetes API audit logs để xác định user/service account, verb và resource tại thời điểm thay đổi.
-- ManagedFields để hiểu field manager hiện tại, nhưng không coi là lịch sử đầy đủ.
-- Cloud provider audit logs khi thay đổi hạ tầng ngoài Kubernetes.
+- Git commit, PR, and review history.
+- GitOps events, sync history, and controller logs.
+- Kubernetes API audit logs identifying user/service account, verb, resource, and timestamp.
+- `managedFields` to see current field managers, without treating it as full history.
+- Cloud provider audit logs when out-of-cluster infrastructure changes.
 
-Nếu môi trường không bật API auditing từ trước, có thể không có đủ dữ liệu để xác định người thay đổi. Không suy diễn actor chỉ dựa vào `manager: kubectl`.
+If API auditing was not enabled beforehand, you may lack sufficient data to identify who made a change. Never guess an actor based solely on `manager: kubectl`.
 
-## 13. Những loại resource cần đặc biệt cẩn trọng khi prune/rollback
+## 13. Resource Types Requiring Extra Care on Prune/Rollback
 
-| Resource | Điều cần kiểm tra trước khi xóa/rollback |
+| Resource | What to Check Before Deleting / Rolling Back |
 |---|---|
-| Namespace | Xóa Namespace có thể xóa hàng loạt tài nguyên namespaced, tạo ảnh hưởng lớn |
-| CRD | Xóa CRD có thể xóa mọi custom resource thuộc kind trên cluster |
-| Custom resource của Operator | Finalizer, external resource và dữ liệu thực tế do Operator quản lý |
-| PVC/PV | Reclaim policy, snapshot/backup, dynamic provisioning, dữ liệu DB |
-| StatefulSet | Identity, thứ tự rollout, volume, readiness, replication/quorum |
-| Secret | Credentials/keys có được quản lý ngoài Git, rotation và giải mã được không |
-| RBAC | Có khóa mất quyền controller hoặc người khôi phục không |
-| NetworkPolicy | Có chặn DNS, API, storage hoặc ingress không |
-| Ingress/Gateway | Có làm mất đường vào công khai hoặc TLS không |
-| Service LoadBalancer | Có thay đổi địa chỉ ngoài cluster, DNS hoặc cloud resource không |
-| Jobs và hooks | Có side effect hoặc dữ liệu nghiệp vụ không thể lặp lại không |
+| Namespace | Deleting a Namespace cascade-deletes all namespaced resources inside it |
+| CRD | Deleting a CRD deletes every custom resource of that kind across the cluster |
+| Operator Custom Resource | Finalizers, external resources, and live data managed by the Operator |
+| PVC / PV | Reclaim policy, snapshots/backups, dynamic provisioning, DB data |
+| StatefulSet | Pod identities, ordered rollouts, volumes, readiness, replication/quorum |
+| Secret | Whether keys/credentials live outside Git, rotation, and decryptability |
+| RBAC | Could removing a Role lock out controllers or responders? |
+| NetworkPolicy | Could changes block DNS, API access, storage, or ingress? |
+| Ingress / Gateway | Could edits drop public routes or TLS? |
+| LoadBalancer Service | Could deletion release external IPs, DNS mappings, or cloud LBs? |
+| Jobs and hooks | Do they cause non-idempotent business side effects or data writes? |
 
-**Rollback manifest không tự rollback database schema hoặc dữ liệu.** Ví dụ app v2 đã migrate bảng sang schema v2, revert image về v1 có thể làm v1 không tương thích. Cần có chiến lược backward-compatible migration và phương án khôi phục dữ liệu riêng.
+**Manifest rollback does not roll back database schemas or data.** If app v2 migrated tables to schema v2, reverting the image to v1 can break v1 compatibility. Use backward-compatible migrations and dedicated data recovery plans.
 
-## 14. Bài thực hành: mô phỏng GitOps và thay đổi ngoài luồng
+## 14. Practice Lab: Simulating GitOps and Out-of-Band Changes
 
-**Mục tiêu:** quan sát desired state, thay đổi thủ công, diff và vòng áp dụng lại trên một resource vô hại. Lab này dùng `ConfigMap` trong namespace riêng, không yêu cầu Argo CD/Flux đang chạy và không thao tác Pod/Secret production.
+**Goal:** observe desired state, manual edits, diffs, and re-application on a harmless resource. This lab uses a `ConfigMap` in a dedicated namespace, does not require running Argo CD/Flux, and never touches production Pods or Secrets.
 
-**Giới hạn:** đây là **mô phỏng reconciliation thủ công** bằng `kubectl apply`, không phải chứng minh một GitOps controller cụ thể có tự-heal hay không.
+**Limitation:** this is a **manual reconciliation simulation** using `kubectl apply`, not proof of how a specific GitOps controller self-heals.
 
-### 14.1. Chuẩn bị manifest trong thư mục thực hành
+### 14.1. Prepare the Manifest in a Practice Directory
 
-Tạo file `lab-gitops.yaml` với nội dung:
+Create `lab-gitops.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -764,9 +764,9 @@ data:
   LOG_LEVEL: info
 ~~~
 
-Không đưa Secret thật vào lab. Nếu namespace `lab-gitops` đã tồn tại và chứa tài nguyên do nhóm khác sở hữu, **không sử dụng**; chọn một namespace lab riêng được phép tạo để tránh tác động ngoài phạm vi.
+Never put real Secrets into the lab. If namespace `lab-gitops` already exists and holds resources owned by another team, **do not use it**; pick a dedicated lab namespace you are authorized to create.
 
-### 14.2. Áp dụng desired state lần đầu
+### 14.2. Apply Desired State Initially
 
 ~~~bash
 kubectl apply -f lab-gitops.yaml
@@ -775,9 +775,9 @@ kubectl -n lab-gitops get configmap app-settings \
   -o jsonpath='{.data.APP_MODE}{"\n"}'
 ~~~
 
-Kỳ vọng: `APP_MODE=stable`. Trong một hệ thống GitOps thực, manifest tương tự được lưu tại commit được quản lý và controller sẽ áp dụng thay bạn.
+Expected: `APP_MODE=stable`. In a real GitOps setup, an equivalent manifest lives in a managed Git commit applied by a controller.
 
-### 14.3. Thực hiện thay đổi ngoài luồng chỉ trong lab
+### 14.3. Introduce an Out-of-Band Change in the Lab Only
 
 ~~~bash
 kubectl -n lab-gitops patch configmap app-settings \
@@ -787,22 +787,22 @@ kubectl -n lab-gitops get configmap app-settings \
   -o jsonpath='{.data.APP_MODE}{"\n"}'
 ~~~
 
-Kỳ vọng: live state trở thành `debug` trong khi manifest `lab-gitops.yaml` vẫn muốn `stable`.
+Expected: live state becomes `debug` while `lab-gitops.yaml` still declares `stable`.
 
-**Lưu ý shell:** mẫu quoting `-p '{"data":{"APP_MODE":"debug"}}'` phù hợp với shell Unix phổ biến; trong PowerShell/Windows cần escape JSON theo quy tắc shell hoặc dùng patch file/tùy chọn `--patch-file` của phiên bản kubectl tương thích. Mục đích lab là thay đổi giá trị trong ConfigMap, không kiểm tra cú pháp quote giữa các shell.
+**Shell note:** quoting `-p '{"data":{"APP_MODE":"debug"}}'` follows common Unix shell rules; in PowerShell/Windows, escape JSON per shell rules or pass a patch file via `--patch-file` on compatible `kubectl` versions. The goal is changing the ConfigMap value, not testing cross-shell quoting syntax.
 
-### 14.4. Quan sát drift
+### 14.4. Observe the Drift
 
 ~~~bash
 kubectl diff -f lab-gitops.yaml
 kubectl -n lab-gitops get configmap app-settings -o yaml
 ~~~
 
-Đọc phần diff của `APP_MODE` và bỏ qua khác biệt metadata mặc định nếu chúng không thuộc desired state. Với lệnh `kubectl diff`, exit code `1` thường là “có diff” và là kết quả mong đợi trong bước này.
+Inspect the diff on `APP_MODE` and ignore default metadata differences outside desired state. With `kubectl diff`, exit code `1` indicates differences exist and is expected here.
 
-Nếu diff báo lỗi API/RBAC hoặc render, cần phân biệt với “có drift”. Không áp dụng một manifest chưa kiểm tra vào cluster đang có tài nguyên tên trùng ngoài lab.
+Distinguish API/RBAC/render errors from real drift. Never apply an unverified manifest into a cluster containing identically named resources outside the lab.
 
-### 14.5. Mô phỏng reconcile về desired state
+### 14.5. Simulate Reconciling Back to Desired State
 
 ~~~bash
 kubectl apply -f lab-gitops.yaml
@@ -811,15 +811,15 @@ kubectl -n lab-gitops get configmap app-settings \
 kubectl diff -f lab-gitops.yaml
 ~~~
 
-Kỳ vọng: sau apply, giá trị là `stable`; diff không còn thay đổi có ý nghĩa thuộc phạm vi khai báo.
+Expected: after apply, the value returns to `stable`; diff shows no meaningful remaining changes within declared scope.
 
-Đây là diễn giải cơ bản của GitOps reconcile: nguồn mong muốn không thay đổi, live bị chỉnh ngoài luồng, sau đó controller (ở lab là người chạy `kubectl apply`) áp lại cấu hình mong muốn.
+This illustrates the core GitOps reconcile cycle: desired source stayed unchanged, live state drifted out-of-band, and the controller (simulated here by running `kubectl apply`) restored desired configuration.
 
-**Giới hạn cần nhớ:** với các tài nguyên phức tạp, một thay đổi ngoài luồng có thể tác động field khác owner, admission webhook hoặc apply conflicts; việc apply lại không phải lúc nào cũng ghi đè mọi field. Cần đọc live state và thông báo apply cụ thể.
+**Limitation to remember:** on complex resources, an out-of-band edit can involve different field owners, admission webhooks, or apply conflicts; re-applying will not blindly overwrite every field. Inspect live state and specific apply messages.
 
-### 14.6. Mô phỏng thay đổi có chủ đích qua nguồn manifest
+### 14.6. Simulate an Intentional Change via the Source Manifest
 
-Giờ sửa **file lab-gitops.yaml** (tương đương tạo PR rồi merge) để:
+Now edit **`lab-gitops.yaml`** (equivalent to opening and merging a PR):
 
 ~~~yaml
 data:
@@ -827,7 +827,7 @@ data:
   LOG_LEVEL: debug
 ~~~
 
-Áp lại:
+Re-apply:
 
 ~~~bash
 kubectl apply -f lab-gitops.yaml
@@ -835,78 +835,78 @@ kubectl -n lab-gitops get configmap app-settings -o yaml
 kubectl diff -f lab-gitops.yaml
 ~~~
 
-Lần này live thay đổi **theo nguồn mong muốn**, không phải drift. So sánh với bước 14.3: hai hành động cùng có thể làm ConfigMap thay đổi, nhưng chỉ một hành động làm thay đổi desired state có phiên bản/phê duyệt.
+This time live state changes **according to the desired source**, not drift. Compare with Step 14.3: both actions mutated the ConfigMap, yet only one updated the versioned, reviewed desired state.
 
-Trong lab đơn giản này, file trên máy chưa được commit Git. Nếu muốn làm bài GitOps đầy đủ, tạo commit trong một repository thử nghiệm và dùng môi trường Argo CD/Flux đã được tổ chức cấp quyền; không gắn thử nghiệm với repo triển khai production.
+In this simple lab, the local file is not committed to Git. To practice full GitOps, commit to a test repository watched by an authorized Argo CD/Flux sandbox; never test against production deployment repos.
 
-### 14.7. Dọn dẹp
+### 14.7. Cleanup
 
-Khi đã xác nhận namespace được tạo riêng cho lab và không có tài nguyên khác cần giữ:
+Once confirmed the namespace was created strictly for the lab and holds no other resources:
 
 ~~~bash
 kubectl delete namespace lab-gitops
 ~~~
 
-Không xóa namespace có ứng dụng thật hoặc đang được một GitOps controller khác sở hữu. Nếu GitOps thực đang quản lý namespace lab, controller có thể tạo lại tài nguyên sau khi bạn xóa; phải xóa desired source/hoặc suspend theo đúng quy trình của môi trường thử nghiệm trước.
+Never delete namespaces holding real apps or managed by another GitOps controller. If an active GitOps controller manages the lab namespace, it may recreate deleted objects; remove or suspend the desired source per your sandbox workflow first.
 
-### 14.8. Tiêu chí hoàn thành
+### 14.8. Completion Criteria
 
-- Giải thích được khác nhau giữa sửa live object và sửa desired manifest.
-- Thấy `kubectl diff` phát hiện thay đổi `APP_MODE` khi manifest khác live.
-- Hiểu vì sao apply lại manifest có thể đưa giá trị trở về `stable`.
-- Phân biệt công cụ reconcile thực tế với phép mô phỏng thủ công.
-- Biết vì sao phải xác định field owner trước khi tự-heal hoặc force-conflicts.
-- Nêu được quy trình đưa hotfix hợp lệ thành PR/commit và kiểm chứng rollout.
+- Explain the difference between editing a live object and editing a desired manifest.
+- Observe `kubectl diff` detecting `APP_MODE` divergence when manifest and live state differ.
+- Understand why re-applying the manifest restores `stable`.
+- Distinguish a real continuous reconciler from manual simulation.
+- Know why field ownership must be checked before self-healing or using `--force-conflicts`.
+- Outline the workflow for turning a valid emergency hotfix into a PR/commit and verifying rollout.
 
-## 15. Ví dụ incident: một bản vá đúng bị controller hoàn tác
+## 15. Incident Example: A Valid Hotfix Reverted by the Controller
 
-### 15.1. Timeline giả định
+### 15.1. Hypothetical Timeline
 
 ~~~text
-14:00  Git prod khai báo checkout-api image v1.8.3, replicas=3.
-14:03  Người trực sửa image trực tiếp lên v1.8.4 để xử lý lỗi nghiêm trọng.
-14:04  Pods mới chạy v1.8.4, tỷ lệ lỗi giảm.
-14:05  GitOps self-heal nhận thấy live image khác Git và áp v1.8.3.
-14:07  Lỗi quay lại; người trực tiếp tục patch v1.8.4.
-14:08  GitOps áp v1.8.3 lần nữa: tạo vòng lặp rollout.
+14:00  Production Git declares checkout-api image v1.8.3, replicas=3.
+14:03  On-call patches live image directly to v1.8.4 to mitigate a critical bug.
+14:04  New Pods run v1.8.4; error rate drops.
+14:05  GitOps self-heal detects live image differs from Git and reverts to v1.8.3.
+14:07  Errors spike again; on-call patches v1.8.4 a second time.
+14:08  GitOps re-applies v1.8.3: creating an oscillating rollout loop.
 ~~~
 
-Sự cố gốc không nhất thiết do GitOps hỏng. Controller đang thực hiện đúng policy đã cấu hình: đưa live về Git. Vấn đề là **quy trình hotfix không phối hợp với nguồn chân lý**.
+The root incident is not necessarily a broken GitOps tool. The controller enforced its configured policy: converging live state to Git. The gap was **an uncoordinated hotfix bypassing the source of truth**.
 
-### 15.2. Cách xử lý đúng
+### 15.2. Proper Resolution
 
-1. Dừng việc patch qua lại khi chưa biết cơ chế sync; xác nhận Application/Kustomization và policy ownership.
-2. Nếu cần bảo vệ hotfix ngay, tạm ngừng self-heal/reconcile đúng phạm vi theo runbook được phê duyệt.
-3. Tạo PR thay image về `v1.8.4` hoặc sửa cấu hình nguồn theo quyết định incident.
-4. Review/merge và xác nhận desired revision đã được controller tải.
-5. Re-enable reconciliation nếu đã suspend.
-6. Quan sát Deployment rollout, Pod Ready và SLI để khẳng định không còn lặp rollout.
-7. Cập nhật quy trình break-glass: ai có quyền làm gì, cách đưa hotfix trở lại Git và cách phát hiện controller ghi đè.
+1. Stop back-and-forth manual patching once sync mechanics are suspected; inspect Application/Kustomization and ownership policy.
+2. If the hotfix must be preserved immediately, suspend self-heal/reconcile narrowly per approved runbook.
+3. Open a PR updating the image to `v1.8.4` (or fixing source config) per incident decision.
+4. Review, merge, and confirm the controller fetches the new desired revision.
+5. Re-enable reconciliation if suspended.
+6. Monitor Deployment rollout, Ready Pods, and SLIs to verify oscillation has stopped.
+7. Update break-glass procedures: who has permission to intervene, how hotfixes return to Git, and how controller overwrites are surfaced.
 
-Trường hợp Git hiện đang đúng nhưng live bị thay đổi trái phép, hành động có thể là áp Git lại và audit. Quyết định phải dựa vào sự thật về lỗi, không phải ưu tiên Git hoặc live một cách máy móc.
+Conversely, if Git was right and live was altered without authorization, re-apply Git and audit. Base decisions on root-cause facts rather than blindly prioritizing Git or live state.
 
-## 16. Những lỗi hay gặp trong GitOps và cách chẩn đoán
+## 16. Common GitOps Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Troubleshooting |
 |---|---|---|
-| Git đã merge nhưng cluster không thay đổi | Controller không theo dõi đúng branch/path, fetch lỗi, suspend, sync cần approval | Kiểm tra revision, source conditions, controller logs và sync policy |
-| Live bị hoàn tác sau `kubectl edit` | Self-heal/reconcile đang cưỡng chế field Git quản lý | Đưa thay đổi vào nguồn hoặc suspend có kiểm soát |
-| Application báo Synced nhưng Pod không Ready | Image pull, Secret, scheduling, config hoặc probe lỗi | Kiểm tra child resources, readiness, Events và SLI |
-| OutOfSync liên tục nhưng không thay đổi có ý nghĩa | Defaulting, mutating webhook, field động, render không ổn định | Phân tích diff và ownership; ignore có phạm vi khi thích hợp |
-| Flux/Argo sync báo API conflict | SSA ownership, immutable field, admission hoặc webhook | Đọc thông báo; sửa contract hoặc kế hoạch migration, không force tùy tiện |
-| HPA và GitOps cùng thay replicas | Hai nguồn desired state cho một field | Chọn owner, cập nhật manifest/ignore policy |
-| Resource không còn Git nhưng còn trên cluster | Prune tắt, ownership khác hoặc reconcile chưa chạy | Xác định chính sách xóa và rủi ro dữ liệu |
-| Resource bị xóa ngoài ý muốn sau sync | Prune và thay đổi desired set, render path/selector sai | Dừng thay đổi tiếp, khôi phục theo runbook, kiểm tra ownership |
-| Nhiều controller sửa cùng annotation | Field ownership chưa thống nhất | Quy định field owner, sử dụng managedFields và audit |
-| Diff hiển thị Secret | Pipeline/logging lộ dữ liệu nhạy cảm | Ẩn/mã hóa dữ liệu, điều chỉnh quyền và quy trình |
-| Controller không đọc được Git | Credential, network, repository permission hoặc TLS | Kiểm tra source status và quyền truy cập |
-| Controller không apply được resource | Kubernetes RBAC, CRD thiếu, quota, policy, webhook | Đọc Events, audit, controller logs, API response |
-| Rollback Git nhưng database vẫn phiên bản mới | Schema/data không được rollback tự động | Thiết kế rollback/migration tương thích và backup dữ liệu |
-| Hotfix đã merge mà GitOps tiếp tục dùng image cũ | Sai revision/path, cache, pinned artifact, Helm values khác | Kiểm tra manifest render thực và revision đang triển khai |
+| Git merged yet cluster unchanged | Controller watching wrong branch/path, fetch error, suspended, or manual sync required | Check revision, source conditions, controller logs, sync policy |
+| Live edit reverted after `kubectl edit` | Self-heal/reconciliation enforces Git-owned field | Commit change to source or suspend safely |
+| Application Synced yet Pods not Ready | Image pull, Secret, scheduling, config, or probe failure | Inspect child resources, readiness, Events, and SLIs |
+| Perpetual OutOfSync with no meaningful diff | Defaulting, mutating webhook, dynamic fields, non-deterministic render | Analyze diff and ownership; scope narrow ignore rules |
+| Flux/Argo sync reports API conflict | SSA ownership conflict, immutable field, admission, or webhook | Read message; fix contract or plan migration—never force blindly |
+| HPA and GitOps both edit replicas | Two desired-state authorities on one field | Assign single owner; update manifest/ignore policy |
+| Resource removed from Git still exists in cluster | Prune disabled, different owner, or sync pending | Verify deletion policy and data risks |
+| Resource deleted unexpectedly after sync | Prune triggered by desired-set shift, wrong path/selector | Halt further syncs, restore per runbook, audit ownership |
+| Multiple controllers edit the same annotation | Unclear field ownership | Define field owner, inspect `managedFields` and audit logs |
+| Diff exposes Secret contents | Pipeline/logging leaks sensitive payloads | Mask/encrypt data, restrict permissions and workflows |
+| Controller cannot read Git | Credentials, network, repo permissions, or TLS | Check source status and access controls |
+| Controller fails to apply resource | Kubernetes RBAC, missing CRD, quota, policy, webhook | Check Events, audit logs, controller logs, API responses |
+| Git rolled back yet DB still on new version | Schema/data do not roll back automatically | Use backward-compatible migrations and data backups |
+| Hotfix merged yet GitOps keeps old image | Wrong revision/path, cache, pinned artifact, different Helm values | Inspect actual rendered manifests and deployed revision |
 
-## 17. Kiểm soát thay đổi và phương án khẩn cấp
+## 17. Change Control and Emergency Procedures
 
-### 17.1. Đường thay đổi chuẩn
+### 17.1. Standard Change Path
 
 ~~~mermaid
 flowchart LR
@@ -915,50 +915,50 @@ flowchart LR
     V --> A["Approval / merge"]
     A --> G["Git revision"]
     G --> R["GitOps sync / reconcile"]
-    R --> H["Health, SLI, audit"]
+    R --> H["Health, SLIs, audit"]
 ~~~
 
-Các guardrail gợi ý:
+Recommended guardrails:
 
-1. Review bắt buộc cho production, không tự merge vào branch triển khai.
-2. CI kiểm tra schema, policy, manifest render và khả năng tương thích version.
-3. Ghim image digest/chart version, đảm bảo artifact có thể tái lập.
-4. Tách account quản lý môi trường và giới hạn quyền deploy.
-5. Chia nhỏ blast radius theo Application/Kustomization, namespace hoặc cluster.
-6. Có policy prune, sync waves/order và health checks phù hợp.
-7. Theo dõi controller errors, backlog, drift, số lần sync và rollback.
-8. Có RPO/RTO cùng backup độc lập cho PVC/database/secret keys.
+1. Mandatory reviews for production; disallow direct merges without checks into deployment branches.
+2. CI validates schemas, policies, rendered manifests, and version compatibility.
+3. Pin image digests and chart versions so artifacts are reproducible.
+4. Separate environment accounts and limit deployment permissions.
+5. Limit blast radius by splitting Applications/Kustomizations across namespaces or clusters.
+6. Configure sensible prune policies, sync waves/order, and health checks.
+7. Alert on controller errors, reconcile lag, drift, sync frequency, and rollbacks.
+8. Maintain RPO/RTO targets with independent backups for PVCs, databases, and secret keys.
 
-### 17.2. Break-glass không đồng nghĩa bỏ GitOps vĩnh viễn
+### 17.2. Break-Glass Does Not Mean Abandoning GitOps Permanently
 
-Trong outage nghiêm trọng, người có quyền có thể phải sửa trực tiếp để cứu dịch vụ. Nhưng cần quy trình:
+During severe outages, authorized responders may intervene directly to restore service. Follow a clear discipline:
 
-- Ghi nhận lý do, người thực hiện, thời điểm, phạm vi và kết quả.
-- Biết controller nào có thể hoàn tác.
-- Nếu cần suspend, đặt thời hạn và người chịu trách nhiệm bật lại.
-- Chuyển thay đổi thành PR hoặc một commit hợp lệ ngay khi an toàn.
-- Đối chiếu Git/live và khôi phục vòng reconcile.
-- Kiểm tra SLI, audit, permission và mọi khác biệt còn lại sau incident.
+- Record reason, actor, timestamp, scope, and outcome.
+- Know which controller might revert the manual change.
+- If suspending reconciliation, set an expiration time and an owner responsible for re-enabling it.
+- Translate the emergency fix into a reviewed PR/commit as soon as safe.
+- Reconcile Git against live state and resume normal loops.
+- Review SLIs, audit trails, permissions, and any lingering differences post-incident.
 
-Cách làm này giúp bảo toàn tính ứng biến của vận hành mà không đánh mất khả năng kiểm toán và trạng thái mong muốn dài hạn.
+This preserves operational agility during emergencies without sacrificing long-term auditability and desired-state integrity.
 
-## 18. Thực hành với các tài nguyên có nhiều controller
+## 18. Working with Multi-Controller Resources
 
-### 18.1. GitOps và HPA
+### 18.1. GitOps and HPA
 
-Lý tưởng là Git quản lý HPA policy như `minReplicas`, `maxReplicas` và metrics targets; HPA điều chỉnh scale thực tế. Khi quyết định field ownership, xem cả Deployment rollout, `kubectl apply` và hành vi lần tạo đầu.
+Ideally, Git manages HPA policies such as `minReplicas`, `maxReplicas`, and metric targets while HPA drives live replica counts. When deciding field ownership, test Deployment rollouts, `kubectl apply`, and initial resource creation together.
 
-Đừng mặc định một `ignoreDifferences` hẹp luôn giải quyết được tất cả trường hợp cập nhật replicas ở cả diff và apply. Cần thử cả:
+Do not assume a narrow `ignoreDifferences` rule handles every replica update across both diffing and applying. Test:
 
-- First apply khi Deployment chưa tồn tại.
-- HPA tăng/giảm replicas.
-- Thay image nhưng không thay autoscaling policy.
-- Rollback image hoặc thay đổi HPA specification.
-- Controller khởi động lại và resource adoption.
+- Initial apply when the Deployment does not yet exist.
+- HPA scaling replicas up and down.
+- Updating the container image without modifying autoscaling policy.
+- Rolling back an image or modifying HPA specifications.
+- Controller restarts and resource adoption.
 
-### 18.2. GitOps và Operator
+### 18.2. GitOps and Operators
 
-Một Operator có thể nhận CR do GitOps quản lý:
+An Operator can consume a CR managed by GitOps:
 
 ~~~yaml
 apiVersion: database.example.org/v1alpha1
@@ -971,98 +971,98 @@ spec:
   storageSize: 100Gi
 ~~~
 
-GitOps nên quản lý **custom resource có thẩm quyền**; Operator quản lý StatefulSet, Service, Secret hoặc PVC con theo contract của nó. Nếu GitOps đồng thời khai báo thủ công toàn bộ resource con, hai controller có thể xung đột.
+GitOps should manage the **authoritative custom resource**; the Operator manages child StatefulSets, Services, Secrets, or PVCs per its contract. If GitOps manually declares those child resources too, both controllers will collide.
 
-Ngoài ra, hãy kiểm tra chính sách delete của Operator: prune CR có thể kéo theo finalizer cleanup hoặc xóa dữ liệu bên ngoài. **Không xem mọi CR của Operator là an toàn để prune tự động**.
+Also check the Operator's deletion behavior: pruning a CR can trigger finalizer cleanup or destroy external cloud resources/data. **Never assume every Operator CR is safe for auto-pruning.**
 
-### 18.3. GitOps và webhook
+### 18.3. GitOps and Webhooks
 
-Mutating webhook có thể inject sidecar, đặt securityContext, thay annotation hoặc thêm default. Nếu GitOps diff không hiểu đó là thay đổi được phép, Application có thể OutOfSync liên tục.
+Mutating webhooks can inject sidecars, set `securityContext`, modify annotations, or insert defaults. If GitOps diffing flags those as drift, the Application can appear perpetually OutOfSync.
 
-Không giải quyết bằng cách bỏ qua `spec.template` toàn bộ. Xác định chính xác field do webhook quản lý, hiệu lực của defaulting và cách GitOps/controller áp dụng các field ấy trong những lần sync sau.
+Do not solve this by ignoring all of `spec.template`. Pinpoint the exact webhook-managed fields, defaulting behavior, and how GitOps/controllers handle those fields on subsequent syncs.
 
-## 19. Tự kiểm tra bằng tình huống
+## 19. Scenario-Based Self-Check
 
-**Tình huống A — OutOfSync nhưng ứng dụng khỏe:** Deployment có `status.availableReplicas=3`, Git không lưu `status`. Công cụ hiển thị bản YAML khác nhau.
+**Scenario A — OutOfSync Yet App Is Healthy:** Deployment has `status.availableReplicas=3`, while Git omits `status`. A naive tool shows YAML differences.
 
-**Phân tích:** không được kết luận `status` là drift cần sửa chỉ vì khác text. Cần dùng cơ chế diff đúng semantics, bỏ qua observed status được controller quản lý.
+**Analysis:** never treat `status` as drift needing repair simply because text differs. Use semantic diffing that ignores controller-managed observed status.
 
-**Tình huống B — Replica nhảy 3 ↔ 6:** Git khai báo `replicas: 3`, HPA muốn 6, GitOps tự apply lại 3 theo chu kỳ.
+**Scenario B — Replicas Oscillating 3 ↔ 6:** Git sets `replicas: 3`, HPA wants 6, and GitOps periodically resets to 3.
 
-**Phân tích:** ownership của `spec.replicas` xung đột. Chọn nguồn điều khiển và điều chỉnh manifest/policy theo thiết kế autoscaling.
+**Analysis:** conflicting ownership of `spec.replicas`. Pick the authoritative owner and update manifests/policies to match autoscaling design.
 
-**Tình huống C — Bật prune rồi PVC biến mất:** Một người xóa resource khỏi thư mục Git để “dọn manifest”.
+**Scenario C — Prune Enabled and PVC Vanishes:** Someone deletes a file from Git to "clean up manifests."
 
-**Phân tích:** prune là hành động có thể xóa object thực, với rủi ro storage/dữ liệu. Cần inventory, protection, backup và quy trình approval trước khi bật.
+**Analysis:** pruning deletes real objects, endangering storage/data. Require inventory, protection policies, backups, and explicit approvals before enabling prune.
 
-**Tình huống D — Git đã merge nhưng cluster vẫn image cũ:** Application đang theo dõi branch `release` trong khi PR merge vào `main`.
+**Scenario D — Git Merged Yet Cluster Keeps Old Image:** The Application watches branch `release` while the PR merged into `main`.
 
-**Phân tích:** source of truth mà controller thực sự theo dõi chưa đổi. Kiểm tra target revision, path, render và sync status.
+**Analysis:** the source of truth watched by the controller did not change. Check target revision, path, render, and sync status.
 
-**Tình huống E — Hotfix bị tự hoàn tác:** Kỹ sư patch live image mới, Argo CD có selfHeal, Git vẫn image cũ.
+**Scenario E — Hotfix Automatically Reverted:** Engineer patches a live image, Argo CD has `selfHeal`, and Git still holds the old image.
 
-**Phân tích:** cập nhật source-of-truth và điều phối với self-heal; không patch lặp mãi.
+**Analysis:** update source of truth and coordinate with `selfHeal`; never patch repeatedly in a loop.
 
-**Tình huống F — Argo CD Synced nhưng Pod Pending:** Tất cả manifest đã áp dụng, nhưng scheduler báo thiếu CPU.
+**Scenario F — Argo CD Synced Yet Pods Stay Pending:** All manifests applied cleanly, yet the scheduler reports insufficient CPU.
 
-**Phân tích:** GitOps sync và runtime health là hai tầng khác nhau. Điều tra scheduling/capacity/PDB, không chỉ xem Application status.
+**Analysis:** GitOps sync and runtime health are separate layers. Investigate scheduling/capacity/PDBs instead of looking only at Application status.
 
-**Tình huống G — Flux SSA báo conflict:** Một manager khác sở hữu field mà Kustomization muốn apply.
+**Scenario G — Flux SSA Reports Conflict:** Another manager owns a field the Kustomization tries to apply.
 
-**Phân tích:** xem managedFields và hợp đồng ownership, không dùng force-conflicts trước khi xác nhận tác động.
+**Analysis:** inspect `managedFields` and ownership contracts; never pass `--force-conflicts` without evaluating impact.
 
-**Tình huống H — Rollback commit nhưng database lỗi:** App v2 đã chạy migration không tương thích với v1; revert image về v1.
+**Scenario H — Git Rolled Back Yet Database Fails:** App v2 ran a schema migration incompatible with v1; image reverted to v1.
 
-**Phân tích:** rollback Git không rollback dữ liệu hoặc schema. Cần chiến lược migration backward-compatible, backup/PITR và restore test.
+**Analysis:** Git rollback does not roll back data or schemas. Maintain backward-compatible migrations, backups/PITR, and tested restores.
 
-**Tình huống I — Resource được tạo ngoài Git:** Một operator tạo Service do CR trong Git yêu cầu; Service không hiện trong nguồn Git.
+**Scenario I — Resource Exists Outside Git:** An Operator creates a Service required by a CR in Git; the Service is absent from Git.
 
-**Phân tích:** Service có thể là tài nguyên con hợp lệ do Operator quản lý, không nên lập tức thêm vào Git rồi chiếm ownership.
+**Analysis:** the Service is a valid Operator-owned child resource—do not blindly commit it to Git and steal ownership.
 
-**Tình huống J — Disable sync để cứu incident:** Người trực tạm suspend reconcile nhưng quên bật lại sau khi sửa.
+**Scenario J — Sync Suspended During Incident:** On-call paused reconciliation and forgot to re-enable it afterward.
 
-**Phân tích:** drift có thể tồn tại vô thời hạn. Runbook phải có hạn hoàn tất, người chịu trách nhiệm và kiểm tra khôi phục reconciliation.
+**Analysis:** drift can linger indefinitely. Runbooks must enforce expiration times, owners, and reconciliation-resume checks.
 
-## 20. Checklist trước khi triển khai GitOps hoặc bật self-heal
+## 20. Pre-Flight Checklist Before Deploying GitOps or Enabling Self-Heal
 
-### A. Desired state
+### A. Desired State
 
-- [ ] Đã xác định đúng repository, revision, path và công cụ render.
-- [ ] Manifest tái lập được, image/chart version được kiểm soát.
-- [ ] Có review/CI validation và người chịu trách nhiệm phê duyệt.
-- [ ] Secret được bảo vệ, không tồn tại plaintext trong Git không an toàn.
-- [ ] Có chiến lược quản lý nhiều môi trường/cluster và promotion.
+- [ ] Correct repository, revision, path, and rendering tool verified.
+- [ ] Manifests are reproducible; image and chart versions are controlled.
+- [ ] PR reviews, CI validation, and approvers are enforced.
+- [ ] Secrets are protected; zero plaintext secrets exist in unencrypted Git.
+- [ ] Multi-environment/cluster layout and promotion flows defined.
 
-### B. Ownership và reconciliation
+### B. Ownership and Reconciliation
 
-- [ ] Đã phân loại các field do GitOps, HPA, Operator, webhook và built-in controller quản lý.
-- [ ] Không có controller cạnh tranh trên những field quan trọng.
-- [ ] Đã chọn detect-only, manual sync, auto sync và self-heal có chủ đích.
-- [ ] Có policy prune bảo vệ Namespace, PVC, CRD, CR và dữ liệu quan trọng.
-- [ ] Có kế hoạch adoption/migration nếu chuyển từ Helm/kubectl sang GitOps.
-- [ ] Đã hiểu cơ chế retry, backoff và giới hạn tải Kubernetes API.
-- [ ] Đã kiểm thử first apply, drift, controller restart và resource deletion.
+- [ ] Fields owned by GitOps, HPA, Operators, webhooks, and built-in controllers classified.
+- [ ] No competing controllers fight over critical fields.
+- [ ] Detect-only, manual sync, auto sync, and self-heal modes chosen deliberately.
+- [ ] Prune policies protect Namespaces, PVCs, CRDs, CRs, and critical data.
+- [ ] Adoption/migration plan exists when transitioning from Helm/kubectl to GitOps.
+- [ ] Retry/backoff behavior and Kubernetes API load limits understood.
+- [ ] Initial apply, drift, controller restart, and deletion scenarios tested.
 
-### C. Vận hành
+### C. Operations
 
-- [ ] Có dashboard cho source revision, reconcile errors, sync/health và drift.
-- [ ] Có API audit hoặc log thay đổi ngoài luồng ở mức phù hợp.
-- [ ] Có runbook xử lý hotfix, suspend/resume và rollback.
-- [ ] Có health checks/readiness cùng SLI ứng dụng để kết luận thành công.
-- [ ] Có backup/restore riêng cho database, PV, Secret và external systems.
-- [ ] Có giới hạn quyền GitOps controller và quy trình bảo vệ branch/repository.
-- [ ] Có cảnh báo khi một Application/Kustomization bị suspend quá lâu.
+- [ ] Dashboards track source revisions, reconcile errors, sync/health, and drift.
+- [ ] API audit logs or out-of-band change tracking enabled appropriately.
+- [ ] Runbooks cover hotfixes, suspend/resume, and rollbacks.
+- [ ] Health checks/readiness paired with application SLIs define success.
+- [ ] Independent backups/restores exist for databases, PVs, Secrets, and external systems.
+- [ ] GitOps controller RBAC and branch/repo protections are locked down.
+- [ ] Alerts fire if an Application/Kustomization stays suspended too long.
 
-## 21. Nguyên tắc cần nhớ
+## 21. Principles to Remember
 
-1. **GitOps quản lý vòng đời cấu hình triển khai bằng vòng đối soát liên tục.** Nó bổ sung controller bên trên các controller Kubernetes, không thay thế chúng.
-2. **Desired state và live state là hai khái niệm khác nhau.** Git là nguồn thẩm quyền trong phạm vi đã thỏa thuận; cluster chứa cả spec và status động.
-3. **Drift phải được hiểu theo ownership.** Status, defaulting, HPA, Operator hoặc webhook có thể tạo khác biệt hợp lệ.
-4. **Detect, sync, self-heal, prune là các quyết định riêng.** Không suy từ việc có GitOps rằng mọi drift sẽ được sửa và mọi object thừa sẽ bị xóa.
-5. **Server-Side Apply và managedFields giúp hiểu tranh chấp field**, nhưng không thay thế Git audit, RBAC và hợp đồng giữa các controller.
-6. **Hotfix ngoài luồng cần quay lại nguồn chân lý.** Khi phải suspend reconcile, phải có thời hạn và cách bật lại an toàn.
-7. **Rollback manifest không khôi phục dữ liệu ứng dụng.** Đặc biệt cẩn thận với PVC, CRD, operator và database migration.
-8. **Kết luận thành công bằng cả sync và sức khỏe dịch vụ.** Manifest giống Git chưa đủ nếu Pod, storage, networking hoặc nghiệp vụ đang lỗi.
-9. **Vận hành an toàn đòi hỏi có kiểm chứng và giới hạn tác động.** Kiểm soát quyền, review PR, chia phạm vi reconcile, quan sát SLI và chuẩn bị rollback/restore.
+1. **GitOps manages configuration deployment lifecycles via continuous reconciliation.** It layers above Kubernetes controllers rather than replacing them.
+2. **Desired state and live state are distinct.** Git is authoritative within agreed boundaries; clusters also maintain dynamic spec and status fields.
+3. **Drift must be interpreted through ownership.** Status, defaulting, HPA, Operators, and webhooks produce valid differences.
+4. **Detect, sync, self-heal, and prune are independent choices.** Using GitOps does not mean all drift must auto-revert or all unreferenced objects must auto-delete.
+5. **Server-Side Apply and `managedFields` expose field contention**, yet never replace Git audits, RBAC, and cross-controller contracts.
+6. **Out-of-band hotfixes must return to the source of truth.** Any reconciliation suspension needs a strict expiry and safe resume plan.
+7. **Manifest rollback does not restore application data.** Exercise extreme caution with PVCs, CRDs, operators, and database migrations.
+8. **Success requires both sync status and service health.** Matching Git means little if Pods, storage, networking, or business logic fail.
+9. **Safe operations require verification and blast-radius limits.** Enforce permissions, PR reviews, scoped reconcilers, SLO monitoring, and tested rollbacks/restores.
 
-Mô hình tư duy cuối cùng: **Git lưu trạng thái mong muốn đã được phê duyệt → GitOps controller đọc, so sánh và đối soát → Kubernetes controllers hiện thực hóa workload → hệ thống quan sát xác nhận trạng thái thực và trải nghiệm người dùng**. Khi phát hiện thay đổi ngoài luồng, hãy xác minh owner và ý đồ trước khi sửa; sau đó đưa hệ thống trở về một nguồn chân lý rõ ràng, nhất quán và có thể kiểm toán.
+Final mental model: **Git holds approved desired state → GitOps controller reads, compares, and reconciles → Kubernetes controllers realize workloads → observability confirms live state and user experience**. When out-of-band changes appear, verify ownership and intent before acting, then restore a single clear, consistent, auditable source of truth.

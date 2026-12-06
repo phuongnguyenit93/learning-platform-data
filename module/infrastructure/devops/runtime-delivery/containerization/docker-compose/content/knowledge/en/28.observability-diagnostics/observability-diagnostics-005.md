@@ -1,12 +1,12 @@
-# Chẩn đoán lỗi YAML, nội suy biến và đường dẫn tệp
+# Diagnosing YAML Syntax, Variable Interpolation, and File Path Errors
 
-## 1. Vì sao Compose báo lỗi dù từng dòng YAML trông có vẻ đúng?
+## 1. Why Does Compose Report Errors Even When Every YAML Line Looks Right?
 
-Một nhóm khai báo ứng dụng nhiều container bằng Docker Compose: API, PostgreSQL, Redis, network, volume, healthcheck và secrets. Trên laptop của developer, lệnh `docker compose up -d` chạy được; ở CI, Compose lại báo `invalid interpolation format`, `required variable is missing`, `services must be a mapping`, hoặc Docker Engine từ chối mount một đường dẫn không tồn tại.
+A team declares a multi-container application with Docker Compose: API, PostgreSQL, Redis, networks, volumes, healthchecks, and secrets. On a developer's laptop, `docker compose up -d` works; in CI, Compose fails with `invalid interpolation format`, `required variable is missing`, `services must be a mapping`, or Docker Engine refuses to mount a nonexistent path.
 
-Những thông báo đó có thể thuộc **những tầng xử lý khác nhau**. Nếu lập trình viên sửa theo cảm tính — đổi dấu nháy, thêm `./`, xóa `env_file`, chạy `down --volumes` — một lỗi đơn giản có thể trở thành sự cố dữ liệu hoặc làm lộ cấu hình.
+Those messages can belong to **entirely different processing layers**. If an engineer edits things by guesswork—changing quotes, adding `./`, deleting `env_file`, running `down --volumes`—a simple error can escalate into data loss or exposed configuration.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -18,96 +18,96 @@ services:
       - ./config/app.conf:/etc/app/app.conf:ro
 ```
 
-Đoạn trên có thể **hợp lệ về cú pháp YAML** nhưng vẫn gây vấn đề:
+This snippet can be **syntactically valid YAML** yet still cause problems:
 
-- `API_MODE` đang lấy từ shell, `.env` hay `--env-file` nào? Giá trị mặc định `dev` có được dùng không?
-- `./config/app.conf` được giải quyết theo thư mục nào, nhất là khi file Compose override ở thư mục khác?
-- Host source có tồn tại và **là file**, hay bị tạo nhầm thành thư mục?
-- Container đang chạy có thực sự dùng model mới, hay là container cũ chưa được recreate?
-- Nếu volume khác vẫn được giữ, có dữ liệu đã tồn tại cần bảo vệ không?
+- Which shell, `.env`, or `--env-file` is supplying `API_MODE`? Is the default `dev` actually being used?
+- Relative to which directory is `./config/app.conf` resolved, especially when an override Compose file sits in another directory?
+- Does the host source exist and is it **a file**, or was it accidentally created as a directory?
+- Is the running container actually using the new model, or is it an old container that has not been recreated?
+- If another volume remains, is there existing data that must be protected?
 
-Đó là lý do bài **“Chẩn đoán lỗi YAML, nội suy biến và đường dẫn tệp”**, thuộc chương **Quan sát và chẩn đoán** của module **DEVOPS_DOCKER_COMPOSE**, không chỉ trình bày vài lỗi thụt lề. Trọng tâm là một **quy trình tìm nguyên nhân có bằng chứng**, dùng đúng lệnh Compose để phân biệt lỗi **parse**, **interpolation**, **merge**, **path resolution** và **runtime**.
+That is why **"Diagnosing YAML Syntax, Variable Interpolation, and File Path Errors"**, in the **Observability and Diagnostics** chapter of the **DEVOPS_DOCKER_COMPOSE** module, covers more than indentation mistakes. Its focus is an **evidence-based root-cause workflow**, using the right Compose commands to separate **parse**, **interpolation**, **merge**, **path resolution**, and **runtime** errors.
 
-Trong phạm vi module, Docker Compose được dùng để dựng stack phát triển và kiểm thử tích hợp có thể tái tạo, quản lý service, network, volume, biến môi trường, healthcheck, secrets và dữ liệu bền vững. Vì vậy, chẩn đoán phải vừa chính xác vừa tránh ảnh hưởng tài nguyên đang chạy.
+Within this module's scope, Docker Compose is used to stand up reproducible development and integration-testing stacks while managing services, networks, volumes, environment variables, healthchecks, secrets, and persistent data. Diagnostics must therefore be both accurate and non-destructive to running resources.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân loại thông báo lỗi thuộc cú pháp YAML, Compose schema, nội suy biến, ghép nhiều file, đường dẫn host hay Docker runtime.
-2. Dùng `docker compose config --quiet`, `config` và `config --format json` để xem **mô hình cuối**, không chỉ đọc YAML nguồn.
-3. Hiểu các toán tử `${VAR}`, `${VAR:-fallback}`, `${VAR-fallback}`, `${VAR:?message}` và cách escape `$$` khi muốn shell container xử lý `$`.
-4. Phân biệt biến để nội suy Compose với `environment`/`env_file` đưa vào container; phân biệt unset và empty.
-5. Xác định đường dẫn tương đối dựa vào **file Compose nền**, working directory, `--env-file`, host bind mount và Docker context.
-6. Chạy lab BusyBox có base + dev overlay, secret-free env files, bind mount chỉ đọc và healthcheck, rồi tái tạo những lỗi phổ biến một cách an toàn.
-7. Biết khi nào phải kiểm tra runtime bằng `ps`, `logs`, `exec` và `inspect`; biết trường hợp nào **không nên dùng** `down --volumes`.
+1. Classify error messages across YAML syntax, Compose schema, variable interpolation, multi-file merging, host paths, or Docker runtime.
+2. Use `docker compose config --quiet`, `config`, and `config --format json` to inspect the **final model**, rather than reading source YAML alone.
+3. Understand `${VAR}`, `${VAR:-fallback}`, `${VAR-fallback}`, `${VAR:?message}`, and `$$` escaping when the container shell should process `$`.
+4. Distinguish variables for Compose interpolation from container `environment`/`env_file`; distinguish unset from empty.
+5. Determine relative paths based on the **base Compose file**, working directory, `--env-file`, host bind mounts, and Docker context.
+6. Run a BusyBox lab with a base + dev overlay, secret-free env files, read-only bind mount, and healthcheck, then safely reproduce common errors.
+7. Know when to inspect runtime via `ps`, `logs`, `exec`, and `inspect`; know when **not to use** `down --volumes`.
 
-> **Nguyên tắc:** Tìm lỗi ở **tầng sớm nhất có thể tái tạo**. Đừng khởi động stack hoặc xóa dữ liệu chỉ để kiểm tra một lỗi có thể thấy bằng `docker compose config`. Cấu hình hợp lệ về mặt model không chứng minh ứng dụng, port, mount hay database đã hoạt động.
+> **Principle:** Find errors at the **earliest reproducible layer**. Never start a stack or delete data just to check an error that `docker compose config` can catch. A valid model configuration does not prove the application, ports, mounts, or database are working.
 
-## 2. Bản đồ năm tầng xử lý cấu hình
+## 2. Map of the Five Configuration Processing Layers
 
 ```mermaid
 flowchart TD
-    A["Chọn đúng compose files, -f order, -p và --env-file"] --> B["Parse YAML<br/>indent, mapping, list, quotes"]
+    A["Select compose files, -f order, -p, and --env-file"] --> B["Parse YAML<br/>indent, mapping, list, quotes"]
     B --> C["Compose model + interpolation<br/>shell, .env, --env-file, required/default"]
-    C --> D["Merge các file và resolve path<br/>service, mounts, env_file, secrets"]
-    D --> E["docker compose config<br/>model cuối đã chuẩn hóa"]
+    C --> D["Merge files and resolve paths<br/>services, mounts, env_file, secrets"]
+    D --> E["docker compose config<br/>final normalized model"]
     E --> F["Docker Engine: build/pull/create/up"]
     F --> G["Runtime: process, mount, network, health"]
-    G --> H["Ứng dụng: API, DB, migration, nghiệp vụ"]
+    G --> H["Application: API, DB, migration, business logic"]
 ```
 
-Đây là mô hình tư duy; Compose có thể thực hiện một số bước nội bộ theo thứ tự/chi tiết riêng. Điều quan trọng là **bằng chứng và phạm vi** của từng bước.
+This is a mental model; Compose may execute certain internal steps in its own order or detail. What matters is the **evidence and scope** of each step.
 
-| Tầng | Dấu hiệu lỗi thường thấy | Kiểm tra đầu tiên | Chưa cần làm |
+| Layer | Common Error Signs | First Check | Do Not Do Yet |
 | --- | --- | --- | --- |
-| YAML parser | `did not find expected key`, lỗi tab, `mapping values are not allowed` | Đọc số dòng/cột và cấu trúc indent | Pull image, restart container |
-| Compose model | `services must be a mapping`, field sai kiểu, service/resource thiếu | `docker compose ... config --quiet` | Chạy DB thật |
-| Nội suy biến | `required variable is missing`, warning biến không đặt, `invalid interpolation format` | Shell env, `--env-file`, biểu thức trong YAML | Xóa volume, thay image |
-| Merge/path | Host port bị thêm, biến bị ghi đè, đường dẫn mount sai | `config`/`--format json` đúng `-f` | Sửa ngẫu nhiên cả hai file |
-| Docker/runtime | Bind source không tồn tại, `port is already allocated`, container exited/unhealthy | `ps -a`, `logs`, `inspect`, kiểm tra host | Kết luận do YAML parser |
-| Ứng dụng | SQL thiếu bảng, kết nối sai DB, HTTP lỗi sau khi healthy | Test kết nối/schema/nghiệp vụ | Chỉ tăng `sleep` rồi coi đã sửa |
+| YAML parser | `did not find expected key`, tab errors, `mapping values are not allowed` | Read line/column number and indentation structure | Pull images, restart containers |
+| Compose model | `services must be a mapping`, wrong field type, missing service/resource | `docker compose ... config --quiet` | Run a live DB |
+| Variable interpolation | `required variable is missing`, unset var warning, `invalid interpolation format` | Shell env, `--env-file`, expressions in YAML | Delete volumes, swap images |
+| Merge/path | Extra host port added, variable overwritten, wrong mount path | `config`/`--format json` with exact `-f` | Randomly edit both files |
+| Docker/runtime | Bind source missing, `port is already allocated`, container exited/unhealthy | `ps -a`, `logs`, `inspect`, check host | Blame YAML parser |
+| Application | Missing SQL table, wrong DB connection, HTTP error despite healthy | Test connectivity/schema/business logic | Just bump `sleep` and call it fixed |
 
-### 2.1. `config` không sửa file và không chạy container
+### 2.1. `config` Does Not Modify Files or Run Containers
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml config --quiet
 docker compose -f compose.yaml -f compose.dev.yaml config
 ```
 
-Lệnh thứ nhất kiểm tra cấu hình và thường **không in toàn bộ model** khi thành công; lệnh thứ hai cho thấy model đã được ghép, nội suy và chuẩn hóa.
+The first command validates the config and normally **prints nothing of the model** on success; the second displays the merged, interpolated, and normalized model.
 
-Chúng không bảo đảm:
+They do not guarantee:
 
-- Image có sẵn trong registry hoặc Dockerfile build được.
-- Host port có thể bind.
-- Bind source thực sự tồn tại, đúng loại file/directory và đọc được trên Docker Engine host.
-- Secret file có nội dung đúng, quyền phù hợp.
-- Database đã initialize, migrate và sẵn sàng cho API.
+- That images exist in a registry or Dockerfiles can build.
+- That host ports can bind.
+- That bind sources actually exist, have the right file/directory type, and are readable on the Docker Engine host.
+- That secret files have valid contents and permissions.
+- That the database has initialized, migrated, and is ready for the API.
 
-Với vấn đề model, ưu tiên `config`. Chỉ khi model hợp lý mới đi tiếp tới `up`, `inspect`, healthcheck và smoke test.
+For model issues, start with `config`. Only once the model makes sense should you proceed to `up`, `inspect`, healthchecks, and smoke tests.
 
-### 2.2. Luôn lưu “ngữ cảnh lệnh” trước khi điều tra
+### 2.2. Always Record the "Command Context" Before Investigating
 
-Một cấu hình chỉ có ý nghĩa trong ngữ cảnh đã chạy:
+A configuration has meaning only in the context in which it was invoked:
 
-- Shell/working directory nào?
-- Docker Compose CLI version và Docker context nào?
-- Project name `-p` hay `COMPOSE_PROJECT_NAME`?
-- File nào, thứ tự `-f` ra sao? Có `COMPOSE_FILE` hoặc file override mặc định không?
-- Dùng `--env-file` nào, các biến shell nào đang export?
-- Profile nào được bật?
-- Đường dẫn source mount nằm trên filesystem của Docker host nào?
+- Which shell and working directory?
+- Which Docker Compose CLI version and Docker context?
+- Which project name `-p` or `COMPOSE_PROJECT_NAME`?
+- Which files and what `-f` order? Is `COMPOSE_FILE` or an automatic override file present?
+- Which `--env-file` is passed, and which shell variables are exported?
+- Which profiles are enabled?
+- On which Docker host filesystem do mount source paths reside?
 
-Không cần thu mật khẩu/token thật vào biên bản lỗi. Chỉ ghi **tên biến**, nguồn quản lý, giá trị không nhạy cảm và những thuộc tính đã được kiểm tra.
+Do not record real passwords or tokens in error reports. Record only **variable names**, management sources, non-sensitive values, and checked attributes.
 
-## 3. Những lỗi YAML thực sự: indent, mapping, list và kiểu giá trị
+## 3. Real YAML Errors: Indentation, Mappings, Lists, and Value Types
 
-YAML không dựa vào dấu ngoặc như JSON mà dựa nhiều vào **thụt lề và cấu trúc mapping/list**. Một file có thể nhìn “gần đúng” nhưng parser giải thích thành loại đối tượng khác hoặc từ chối hoàn toàn.
+Unlike JSON with its braces, YAML relies heavily on **indentation and mapping/list structure**. A file can look "mostly right" yet be parsed into a completely different object type or rejected outright.
 
-### 3.1. Sai indent làm trường nằm sai cấp
+### 3.1. Wrong Indentation Puts a Field at the Wrong Level
 
-**Sai** — `image` không nằm dưới service `api` như ý định:
+**Wrong** — `image` is not nested under service `api` as intended:
 
 ```yaml
 services:
@@ -115,9 +115,9 @@ services:
   image: nginx:stable-alpine
 ```
 
-Ở đây `api` có giá trị rỗng, còn `image` bị hiểu như một key ngang cấp service. Có thể phát sinh lỗi model kiểu service không hợp lệ.
+Here `api` has an empty value, while `image` is parsed as a sibling key at the service level. This triggers a model error such as an invalid service definition.
 
-**Đúng:**
+**Right:**
 
 ```yaml
 services:
@@ -125,17 +125,17 @@ services:
     image: nginx:stable-alpine
 ```
 
-Hãy quan sát **cấp indent của key**, không chỉ đọc từ ngữ. Trong ví dụ, `api` có indent hai spaces; `image` là thuộc tính của `api` nên cần indent sâu hơn.
+Inspect **key indentation levels**, not just the words. In this example, `api` is indented by two spaces; `image` is a property of `api` and must be indented deeper.
 
-### 3.2. Dùng tab để indent
+### 3.2. Using Tabs for Indentation
 
-YAML indentation dùng **spaces**, không dùng ký tự tab như một cách thụt lề hợp lệ. Một editor hiển thị tab giống 2 hoặc 4 spaces có thể khiến lỗi khó nhìn.
+YAML indentation uses **spaces**, not tab characters as valid indentation. An editor displaying tabs like 2 or 4 spaces makes the mistake hard to spot.
 
-**Khuyến nghị:** Cấu hình editor lưu YAML bằng spaces, dùng hiển thị whitespace và chạy `docker compose config --quiet` trước khi commit. Không giải quyết bằng cách tìm-thay tab bừa bãi trong chuỗi literal nơi tab có thể là dữ liệu hợp lệ.
+**Recommendation:** Configure your editor to save YAML with spaces, enable visible whitespace, and run `docker compose config --quiet` before committing. Do not blindly find-and-replace tabs inside literal strings where tabs may be valid data.
 
-### 3.3. Mapping và list có hình thức khác
+### 3.3. Mappings and Lists Have Different Forms
 
-Hai dạng environment hợp lệ thường gặp:
+Two valid common forms for `environment`:
 
 ```yaml
 services:
@@ -155,7 +155,7 @@ services:
       - LOG_LEVEL=info
 ```
 
-Một dạng rất dễ nhầm:
+An easy-to-make mistake:
 
 ```yaml
 services:
@@ -165,13 +165,13 @@ services:
       - APP_MODE: development
 ```
 
-Ở đây `environment` là một **list chứa mapping** thay vì list các chuỗi `KEY=value`; có thể bị Compose từ chối hoặc chuẩn hóa không như ý định. Hãy dùng **mapping** hoặc **list string** có chủ đích; đừng trộn hai kiểu.
+Here `environment` is a **list containing a mapping** instead of a list of `KEY=value` strings; Compose may reject it or normalize it unexpectedly. Deliberately pick **mapping** or **string list**; never mix the two forms.
 
-### 3.4. Dấu hai chấm, ký tự `#` và dấu nháy
+### 3.4. Colons, `#` Characters, and Quotes
 
-Khi giá trị chứa `: ` (dấu hai chấm kèm khoảng trắng), `#` hoặc ký tự đặc biệt YAML, hãy dùng quotes đúng chỗ.
+When a value contains `: ` (a colon followed by whitespace), `#`, or YAML special characters, quote it properly.
 
-**Dễ gây lỗi hoặc hiểu sai:**
+**Error-prone or misparsed:**
 
 ```yaml
 environment:
@@ -179,7 +179,7 @@ environment:
   PASSWORD: abc # 123
 ```
 
-**Đúng nếu muốn giữ nguyên cả hai chuỗi ví dụ:**
+**Correct if you want to preserve both example strings intact:**
 
 ```yaml
 environment:
@@ -187,9 +187,9 @@ environment:
   PASSWORD: "abc # 123"
 ```
 
-**Không dùng password thật trong YAML**, ví dụ trên chỉ minh họa cú pháp. Trong YAML, dấu `#` sau whitespace có thể bắt đầu comment khi không được quote, khiến giá trị vô tình bị cắt.
+**Never store real passwords in YAML**; the example above merely illustrates syntax. In YAML, `#` after whitespace starts a comment when unquoted, silently truncating the value.
 
-### 3.5. Quote các giá trị dễ bị suy ra kiểu
+### 3.5. Quote Values Prone to Type Inference
 
 ```yaml
 services:
@@ -202,17 +202,17 @@ services:
       - "127.0.0.1:8081:8080"
 ```
 
-Biến môi trường trong container là chuỗi; quote giúp tránh parser suy ra boolean/number theo những trường hợp YAML. Các port mappings cũng nên được quote để giữ biểu diễn chuỗi đúng chủ đích.
+Container environment variables are strings; quoting prevents YAML parsers from inferring booleans or numbers in edge cases. Port mappings should also be quoted to preserve the intended string representation.
 
-Đặc biệt phân biệt:
+Specifically distinguish:
 
-- Chuỗi `"false"` là một giá trị environment, **không** đồng nghĩa `false` có tác dụng tự tắt một feature.
-- Chuỗi rỗng `""` là **có đặt giá trị rỗng**, khác với key hoàn toàn không tồn tại.
-- Giá trị `null` trong model có thể mang semantics khác nhau tùy field; không dùng `null` để “xóa giá trị cũ” trong merge nếu không biết quy tắc.
+- The string `"false"` is an environment value, **not** a magic boolean `false` that turns off a feature by itself.
+- An empty string `""` **sets an empty value**, different from an absent key.
+- `null` in the model can carry field-specific semantics; do not use `null` to "delete an old value" during merges without knowing the rules.
 
-### 3.6. Không khai báo trùng key trong cùng mapping
+### 3.6. Do Not Duplicate Keys in the Same Mapping
 
-Ví dụ đáng nghi:
+Suspicious example:
 
 ```yaml
 services:
@@ -221,9 +221,9 @@ services:
     image: nginx:alpine
 ```
 
-Parser/Compose có thể báo duplicate key; các YAML parsers khác đôi khi xử lý trùng key theo cách không nhất quán. **Đừng trông chờ “key sau thắng” trong cùng một mapping YAML.** Muốn ghi đè theo môi trường, dùng file override có chủ đích hoặc sửa một nguồn sự thật.
+Parsers/Compose may reject duplicate keys, and different YAML parsers handle duplicates inconsistently. **Never rely on "last key wins" within a single YAML mapping.** To override by environment, use a dedicated override file or edit the single source of truth.
 
-### 3.7. YAML anchor không thay cho merge nhiều file
+### 3.7. YAML Anchors Do Not Replace Multi-File Merging
 
 ```yaml
 x-common-env: &common-env
@@ -238,11 +238,11 @@ services:
       APP_MODE: dev
 ```
 
-Anchor/alias của YAML giúp tái sử dụng cấu trúc trong phạm vi YAML document tương ứng. Không giả định alias ở `overlays/compose.dev.yaml` tự nhận anchor từ `compose.yaml`. Nếu lỗi `undefined alias`, tìm **phạm vi YAML file**, không sửa Docker network/volume.
+YAML anchors/aliases reuse structure within that YAML document. Do not assume an alias in `overlays/compose.dev.yaml` automatically resolves an anchor defined in `compose.yaml`. On `undefined alias`, check **YAML file scope**, not Docker networks or volumes.
 
-## 4. Compose schema: YAML parse được vẫn có thể sai mô hình
+## 4. Compose Schema: Valid YAML Can Still Be an Invalid Model
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -250,9 +250,9 @@ services:
       image: nginx:stable-alpine
 ```
 
-YAML này có thể parse thành công nhưng `services` đang là **list**, trong khi Compose cần **mapping từ service name tới service definition**.
+This YAML parses cleanly, yet `services` is a **list**, whereas Compose requires a **mapping from service name to service definition**.
 
-Mẫu đúng:
+Valid pattern:
 
 ```yaml
 services:
@@ -260,25 +260,25 @@ services:
     image: nginx:stable-alpine
 ```
 
-Những lỗi thuộc tầng model gồm:
+Model-layer errors include:
 
-- `services` không phải mapping.
-- `ports` có dạng giá trị sai hoặc published/target port không hợp lệ.
-- Service tham chiếu tới network/volume/secret chưa khai báo đúng.
-- `depends_on` sai kiểu; `condition` không được phiên bản Compose chấp nhận.
-- `healthcheck.test` sai cấu trúc.
-- Một thuộc tính bị viết sai tên, thiếu trường bắt buộc hoặc đặt sai cấp.
-- File Compose dùng tính năng mới trên phiên bản CLI chưa hỗ trợ.
+- `services` is not a mapping.
+- `ports` has invalid formatting or invalid published/target ports.
+- A service references an undeclared network, volume, or secret.
+- `depends_on` has the wrong type, or `condition` is unsupported by the Compose version.
+- `healthcheck.test` has invalid structure.
+- A property is misspelled, missing a required field, or placed at the wrong nesting level.
+- The Compose file uses a new feature on an older CLI version.
 
-**Quy trình:** Sửa ngay cấu trúc theo thông báo lỗi của `config --quiet`. Không chạy `up` để “xem Docker có tự sửa schema hay không”.
+**Workflow:** Fix the structure directly according to `config --quiet`'s error message. Never run `up` to "see if Docker auto-fixes the schema."
 
-Một thông báo `version is obsolete` ở Compose V2 thường liên quan top-level `version:` cũ; nó **khác** lỗi parse hoặc model không hợp lệ. Không cho rằng việc xóa dòng `version` sẽ chữa một đường dẫn mount sai hoặc biến nội suy chưa đặt.
+A `version is obsolete` notice in Compose V2 usually refers to the legacy top-level `version:` field; it is **distinct from** a parse error or invalid model. Do not assume removing `version` will cure a bad mount path or unset interpolation variable.
 
-## 5. Nội suy biến: ai thay `${VAR}` và thay khi nào?
+## 5. Variable Interpolation: Who Substitutes `${VAR}`, and When?
 
-Compose hỗ trợ nội suy biến trong các giá trị YAML. **Đây là thao tác của Compose CLI trước khi container được tạo**, không phải shell của container tự hiểu mọi biểu thức `${...}`.
+Compose supports variable interpolation in YAML values. **This is performed by the Compose CLI before containers are created**, not by the container's shell interpreting every `${...}` expression.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -289,24 +289,24 @@ services:
       API_URL: "${API_URL:-http://api:8000}"
 ```
 
-Nếu các biến không được đặt trong nguồn nội suy, Compose dùng fallback tương ứng. Nếu shell/`.env`/`--env-file` cung cấp giá trị, chúng có thể thay fallback.
+If variables are unset in the interpolation source, Compose uses the corresponding fallback. If the shell, `.env`, or `--env-file` supplies values, those override the fallback.
 
-### 5.1. Bảng toán tử quan trọng
+### 5.1. Key Operators Table
 
-| Biểu thức | Khi biến **unset** | Khi biến **set nhưng empty** | Ý nghĩa |
+| Expression | When Variable Is **unset** | When Variable Is **set but empty** | Meaning |
 | --- | --- | --- | --- |
-| `${X}` | Thường nội suy thành chuỗi rỗng và có thể cảnh báo | Rỗng | Yêu cầu chú ý cảnh báo |
-| `${X:-fallback}` | `fallback` | `fallback` | Dùng fallback khi unset **hoặc empty** |
-| `${X-fallback}` | `fallback` | Rỗng | Chỉ fallback khi **unset** |
-| `${X:?message}` | Lỗi có thông báo | Lỗi có thông báo | Fail-fast nếu unset/empty |
-| `${X?message}` | Lỗi có thông báo | Rỗng | Chỉ bắt buộc biến phải tồn tại |
-| `$$X` | Giữ ký hiệu `$X` tới bước sau | Giữ ký hiệu `$X` | Escape để Compose không nội suy biến đó |
+| `${X}` | Usually interpolates to empty string and may warn | Empty | Pay attention to warnings |
+| `${X:-fallback}` | `fallback` | `fallback` | Use fallback when unset **or empty** |
+| `${X-fallback}` | `fallback` | Empty | Use fallback only when **unset** |
+| `${X:?message}` | Error with message | Error with message | Fail-fast if unset or empty |
+| `${X?message}` | Error with message | Empty | Require variable only to exist |
+| `$$X` | Preserves literal `$X` for the next stage | Preserves literal `$X` | Escape so Compose does not interpolate that variable |
 
-**Chú ý:** `:?` thường thích hợp cho biến bắt buộc không được rỗng, ví dụ đường dẫn secret file hoặc tên môi trường triển khai. Với biến được phép là chuỗi rỗng, dùng toán tử phù hợp và viết test riêng.
+**Note:** `:?` is usually best for required non-empty variables, such as a secret file path or deployment environment name. For variables allowed to be empty strings, choose the matching operator and write explicit tests.
 
-### 5.2. Trường hợp empty khác unset
+### 5.2. Empty Differs from Unset
 
-Giả sử:
+Suppose:
 
 ```yaml
 services:
@@ -317,25 +317,25 @@ services:
       B: "${FEATURE_FLAG-disabled}"
 ```
 
-Nếu `FEATURE_FLAG` **không tồn tại** ở nguồn nội suy:
+If `FEATURE_FLAG` is **absent** from the interpolation source:
 
 ```text
 A=disabled
 B=disabled
 ```
 
-Nếu nó **tồn tại nhưng rỗng**:
+If it is **present but empty**:
 
 ```text
 A=disabled
 B=
 ```
 
-Nếu nó là `enabled`, cả hai dùng `enabled`. Bẫy thường gặp ở CI: một secret/environment được tạo với chuỗi rỗng và logic dùng `-` thay vì `:-`, khiến service nhận empty thay vì fallback.
+If it is `enabled`, both evaluate to `enabled`. A common CI trap: an environment/secret variable is created as an empty string while the YAML uses `-` instead of `:-`, passing an empty string to the service instead of the fallback.
 
-### 5.3. Biến bắt buộc nên fail ở `config`
+### 5.3. Required Variables Should Fail at `config`
 
-Ví dụ:
+Example:
 
 ```yaml
 secrets:
@@ -343,13 +343,13 @@ secrets:
     file: "${API_TOKEN_FILE:?API_TOKEN_FILE is required}"
 ```
 
-Khi biến thiếu/rỗng, `docker compose config --quiet` báo lỗi **trước khi tạo container**, giúp bạn sửa nguồn config. Điều này **không** có nghĩa secret file đã tồn tại hoặc nội dung hợp lệ; sau khi biến được đặt, còn phải kiểm tra file thật và permission.
+When missing or empty, `docker compose config --quiet` fails **before creating containers**, letting you fix the config source. That **does not** prove the secret file exists or has valid contents; once the variable is set, still verify the actual file and permissions.
 
-Không đưa **giá trị token thật** vào biểu thức fallback hoặc output chẩn đoán. Giữ giá trị nhạy cảm ở secret manager/file mount an toàn.
+Never put **real token values** into fallback expressions or diagnostic output. Keep sensitive values in a secret manager or properly secured mounted files.
 
-### 5.4. Escape `$$` cho shell thực thi trong container
+### 5.4. Escaping `$$` for Shell Execution Inside the Container
 
-Một trong những lỗi khó hiểu là Compose vô tình nội suy biến **lẽ ra thuộc shell bên trong container**:
+One of the most confusing bugs occurs when Compose accidentally interpolates a variable **intended for the shell inside the container**:
 
 ```yaml
 services:
@@ -363,9 +363,9 @@ services:
         echo "$$value"
 ```
 
-`$$value` trong Compose YAML giữ lại `$value` để `sh` **bên trong container** mở rộng thành `from-container`. Nếu viết `$value`, Compose có thể tìm biến `value` ở shell host (không có) rồi thay bằng rỗng/cảnh báo, khiến script sai trước khi chạy.
+`$$value` in Compose YAML becomes `$value` so `sh` **inside the container** expands it to `from-container`. Writing `$value` makes Compose look up `value` in the host shell (absent), replacing it with empty/warning and breaking the script before it runs.
 
-Tương tự:
+Similarly:
 
 ```yaml
 command:
@@ -376,13 +376,13 @@ command:
     echo "HOME=$$HOME"
 ```
 
-Ở đây `$$$$` trong giá trị Compose trở thành `$$` của shell, để shell in PID. Không áp dụng mẹo này ở mọi nơi: nếu bạn **muốn Compose nội suy** một biến host lúc tạo config, phải dùng `${VAR}` chứ không escape.
+Here `$$$$` in the Compose value becomes `$$` for the shell, printing the shell's PID. Do not apply this trick everywhere: if you **want Compose to interpolate** a host variable at config-render time, use `${VAR}` without escaping.
 
-### 5.5. Key và value không có cùng quy tắc nội suy
+### 5.5. Keys and Values Do Not Follow Identical Interpolation Rules
 
-Compose interpolation áp dụng chủ yếu lên **giá trị** YAML. Khi cần nội suy tên environment key hoặc label key, dạng list `KEY=VALUE` có thể được dùng theo cấu trúc được hỗ trợ, thay vì suy rằng mọi mapping key đều được biến đổi.
+Compose interpolation applies primarily to YAML **values**. When you need to interpolate an environment key name or label key, the `KEY=VALUE` list syntax can be used where supported, rather than assuming every mapping key is expanded.
 
-Ví dụ cần kiểm tra bằng `config`:
+Example to verify with `config`:
 
 ```yaml
 services:
@@ -392,19 +392,19 @@ services:
       - "APP_${SUFFIX:-MODE}=development"
 ```
 
-Output cuối là bằng chứng về key/value thực tế. Đừng lấy một cú pháp nội suy trong key làm phương án bắt buộc mà chưa kiểm tra Compose version và semantics.
+Final output is proof of the actual key/value. Never treat key interpolation as mandatory before verifying your Compose version and semantics.
 
-## 6. Nguồn biến: shell, `.env`, `--env-file` và `env_file` của service
+## 6. Variable Sources: Shell, `.env`, `--env-file`, and Service `env_file`
 
-### 6.1. Biến host không phải biến container
+### 6.1. Host Variables Are Not Container Variables
 
-Giả sử shell có:
+Suppose the shell has:
 
 ```bash
 export APP_MODE=staging
 ```
 
-và Compose có:
+and Compose has:
 
 ```yaml
 services:
@@ -414,11 +414,11 @@ services:
       APP_MODE: "${APP_MODE:-dev}"
 ```
 
-Compose đọc `APP_MODE` từ nguồn nội suy (với giá trị shell đang đặt), thay biểu thức thành `staging` trong model. Container nhận `APP_MODE=staging` vì service **đã khai báo** field đó. Nếu service không có `environment`, `env_file` hay cơ chế truyền biến tương ứng, chỉ export biến ở host **không mặc nhiên đưa biến ấy vào container**.
+Compose reads `APP_MODE` from the interpolation source (taking the active shell value) and renders `staging` in the model. The container receives `APP_MODE=staging` because the service **explicitly declared** that field. If a service lacks `environment`, `env_file`, or another pass-through declaration, exporting a variable on the host **does not automatically place it inside the container**.
 
-### 6.2. `--env-file` là nguồn nội suy của lệnh Compose
+### 6.2. `--env-file` Is the Compose Command's Interpolation Source
 
-Ví dụ file `env/dev.env`:
+Example `env/dev.env`:
 
 ```dotenv
 APP_MODE=development
@@ -426,30 +426,30 @@ CHECKER_LABEL=team-local
 FEATURE_FLAG=
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 docker compose --env-file env/dev.env \
   -f compose.yaml config
 ```
 
-Compose đọc các giá trị ở file đó cho mục đích nội suy các biểu thức `${...}`. File này không tự là một biến môi trường của mọi service.
+Compose reads values from that file to interpolate `${...}` expressions. The file does not automatically become an environment file for every service.
 
-**Quan trọng:** Với `--env-file env/dev.env`, đường dẫn của tùy chọn CLI thường được hiểu **tương đối với working directory nơi gọi lệnh**, không phải mặc nhiên thư mục chứa bất kỳ file override nào. Nếu chạy ở thư mục khác, file có thể không được tìm thấy. Trong CI, cố định thư mục làm việc hoặc truyền đường dẫn rõ ràng.
+**Important:** With `--env-file env/dev.env`, the CLI option's path is typically resolved **relative to the working directory where the command is invoked**, not relative to any override file's directory. Running from a different folder can cause a file-not-found error. In CI, pin the working directory or pass explicit paths.
 
-### 6.3. `.env` mặc định có thể thay đổi theo ngữ cảnh chạy
+### 6.3. Default `.env` Can Shift with Execution Context
 
-Khi không truyền `--env-file`, Compose có thể tự đọc `.env` theo những quy tắc tìm file và project directory của Compose. Chi tiết ưu tiên của `.env`, shell environment và `--project-directory` có thể khác tùy ngữ cảnh.
+When `--env-file` is omitted, Compose may automatically read `.env` per Compose file-discovery and project-directory rules. Precedence details among `.env`, shell environment, and `--project-directory` can vary by context.
 
-Đừng đoán:
+Do not guess:
 
-- `.env` đang được lấy từ thư mục nào.
-- Có `COMPOSE_FILE` trong một `.env` khiến project directory thay đổi không.
-- Biến shell có đang ghi đè giá trị trong file không.
+- Which directory `.env` is being read from.
+- Whether `COMPOSE_FILE` inside a `.env` shifted the project directory.
+- Whether a shell variable is overriding a file value.
 
-Trong lab và CI, chúng ta **truyền `--env-file` tường minh**, chạy từ một thư mục đã xác định và dùng `config` để kiểm tra giá trị cuối. Khi cần xem danh sách biến phục vụ nội suy, xem `docker compose config --help`: một số phiên bản hỗ trợ `config --environment`/`--variables`. **Không in output chứa credentials lên log công khai**.
+In labs and CI, we **pass `--env-file` explicitly**, run from a known directory, and inspect final values with `config`. To check variables used for interpolation, check `docker compose config --help`: some versions support `config --environment`/`--variables`. **Never print output containing credentials into public logs.**
 
-### 6.4. `env_file:` cấp environment cho container
+### 6.4. `env_file:` Supplies Environment Variables to the Container
 
 ```yaml
 services:
@@ -459,9 +459,9 @@ services:
       - ./runtime/app.env
 ```
 
-Field này là **cấu hình của service** để Compose cấp các giá trị environment từ file cho container. Nó không giống `--env-file` đặt ở lệnh CLI.
+This field is a **service configuration** instructing Compose to pass environment values from the file into the container. It is different from `--env-file` on the CLI.
 
-Nếu có:
+If you have:
 
 ```dotenv
 # runtime/app.env
@@ -469,29 +469,29 @@ APP_MODE=from-service-file
 COLOR=blue
 ```
 
-và đồng thời service khai báo:
+and the service also declares:
 
 ```yaml
 environment:
   APP_MODE: "${APP_MODE:-from-compose}"
 ```
 
-thì giá trị `APP_MODE` trong `environment` của service được ưu tiên hơn giá trị cùng tên trong `env_file` theo quy tắc Compose, còn `COLOR` từ `env_file` có thể được giữ. Đọc `config` và kiểm tra runtime để biết giá trị cuối.
+then `APP_MODE` in the service's `environment` overrides the same key in `env_file` per Compose rules, while `COLOR` from `env_file` is kept. Inspect `config` and runtime to confirm final values.
 
-### 6.5. Không coi `config` là nơi an toàn để in secrets
+### 6.5. Never Treat `config` as Safe for Printing Secrets
 
-Lệnh `docker compose config` có thể nội suy biến, resolve service env files và in giá trị môi trường được cấp. Vì vậy:
+`docker compose config` can interpolate variables, resolve service env files, and print injected environment values. Therefore:
 
-- Không đăng toàn bộ output `config` lên issue/ticket không hạn chế quyền.
-- Không bật debug của CI để in mọi env var hoặc toàn bộ `docker inspect .Config.Env`.
-- Ưu tiên `config --quiet` để kiểm tra cấu trúc, chỉ trích xuất những thuộc tính **không nhạy cảm** khi cần.
-- Dùng Compose secrets/secret manager cho thông tin nhạy cảm, với chính sách quyền đọc và rotation.
+- Do not post raw `config` output onto unrestricted issues or tickets.
+- Do not enable CI debug flags that dump all env vars or full `docker inspect .Config.Env`.
+- Prefer `config --quiet` for structural checks, extracting only **non-sensitive** attributes when needed.
+- Use Compose secrets or a secret manager for sensitive data, with proper read permissions and rotation.
 
-## 7. Đường dẫn tương đối: rất dễ đúng YAML nhưng sai file
+## 7. Relative Paths: Easy to Write Valid YAML That Points to the Wrong File
 
-### 7.1. Thư mục gốc của file Compose và working directory
+### 7.1. Base Compose File Directory vs. Working Directory
 
-Giả sử:
+Suppose:
 
 ```text
 workspace/
@@ -507,30 +507,30 @@ workspace/
     └── compose.dev.yaml
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 docker compose -f compose.yaml -f overlays/compose.dev.yaml config
 ```
 
-với cơ chế ghép nhiều `-f`, đường dẫn tương đối trong các Compose files được resolve dựa trên **base file** (thường là file Compose đầu tiên) và project directory theo quy tắc của Compose. Không mặc định `./config/dev.txt` trong overlay sẽ được hiểu là `overlays/config/dev.txt`.
+with multiple `-f` flags, relative paths inside Compose files are resolved relative to the **base file** (typically the first Compose file) and project directory per Compose rules. Do not assume `./config/dev.txt` inside the overlay resolves to `overlays/config/dev.txt`.
 
-Nếu bạn đảo thứ tự `-f`, vừa có thể đổi **quy tắc ghi đè** vừa đổi **base path**. Đây là lý do file nền luôn cần đứng trước overlay trong quy ước lab.
+Reversing the `-f` order changes both **override precedence** and the **base path**. That is why the base file must always precede overlays in lab conventions.
 
-### 7.2. Tách ba kiểu đường dẫn để khỏi nhầm
+### 7.2. Separate Three Path Types to Avoid Confusion
 
-| Vị trí | Ví dụ | Cách hiểu |
+| Location | Example | How It Is Resolved |
 | --- | --- | --- |
-| Đường dẫn chỉ định file Compose ở CLI | `-f overlays/compose.dev.yaml` | Được tìm theo ngữ cảnh lệnh/working directory |
-| Đường dẫn nguồn trong Compose model | `volumes.source: ./config/dev.txt` | Được Compose resolve theo cơ chế base/project directory |
-| Đường dẫn của `--env-file` CLI | `--env-file env/dev.env` | Thường tương đối với working directory khi gọi CLI |
-| Đường dẫn `env_file:` service | `./runtime/app.env` | Thuộc Compose model và path resolution của model |
-| Đường dẫn target container | `/etc/checker/settings.txt` | Bên **trong container**, không phải host |
-| Đường dẫn host trên remote Engine | Source bind mount đã resolve | Phải tồn tại/được hỗ trợ trên **Docker daemon host**, có thể khác máy CLI |
+| Compose file path on CLI | `-f overlays/compose.dev.yaml` | Located relative to command invocation / working directory |
+| Source path in Compose model | `volumes.source: ./config/dev.txt` | Resolved by Compose relative to base/project directory |
+| CLI `--env-file` path | `--env-file env/dev.env` | Usually relative to working directory at CLI invocation |
+| Service `env_file:` path | `./runtime/app.env` | Part of the Compose model and model path resolution |
+| Container target path | `/etc/checker/settings.txt` | **Inside the container**, not on the host |
+| Host path on a remote Engine | Resolved bind mount source | Must exist/be supported on the **Docker daemon host**, which may differ from the CLI machine |
 
-### 7.3. Dấu `./` và `/` có ý nghĩa
+### 7.3. Leading `./` vs. Bare Name Matters
 
-Với bind mount, `./data:/data` biểu diễn một đường dẫn tương đối ở host theo Compose; trong khi `data:/data` thường được hiểu là **named volume** có tên `data`. Chỉ thiếu `./` có thể chuyển sang **loại mount hoàn toàn khác**.
+For mounts, `./data:/data` denotes a relative host path under Compose, whereas `data:/data` is normally interpreted as a **named volume** called `data`. Simply missing `./` switches to an **entirely different mount type**.
 
 ```yaml
 services:
@@ -545,17 +545,17 @@ services:
   api:
     image: alpine:3.20
     volumes:
-      - data:/app/data    # named volume, cần khai báo top-level
+      - data:/app/data    # named volume, requires top-level declaration
 
 volumes:
   data:
 ```
 
-Khi chẩn đoán “mất dữ liệu”, đừng suy rằng Docker đã xóa file. Có thể service đã chuyển từ bind mount sang named volume hoặc đổi project name làm tên volume thực tế thay đổi.
+When diagnosing "missing data," never assume Docker deleted files. The service may have switched from a bind mount to a named volume or changed project name, altering the actual volume name.
 
-### 7.4. Path tồn tại và đúng kiểu phải được xác minh riêng
+### 7.4. Path Existence and Type Must Be Verified Separately
 
-Với config file bắt buộc là **file**, ưu tiên long syntax để tránh tạo nhầm thư mục:
+For config mounts that must be **files**, prefer long syntax to avoid accidentally creating directories:
 
 ```yaml
 volumes:
@@ -567,77 +567,77 @@ volumes:
       create_host_path: false
 ```
 
-Điều này giúp fail rõ khi source thiếu. Nó không thay bước kiểm tra source thực sự là file, quyền đọc, symlink, path trên remote Docker host và đường target của image.
+This fails clearly when the source is missing. It does not replace checking that the source is actually a file, read permissions, symlinks, paths on a remote Docker host, and the target path in the image.
 
-**Không dùng `mkdir` hoặc tạo file rỗng bừa để làm mount pass** nếu source chứa database, secret hoặc cấu hình quan trọng. Hãy xác định path đúng rồi mới sửa.
+**Do not blindly run `mkdir` or create empty files to make a mount pass** if the source is supposed to hold databases, secrets, or critical configs. Locate the real path first before changing anything.
 
-### 7.5. Project name làm thay đổi tên tài nguyên, không sửa host path
+### 7.5. Project Names Rename Managed Resources, Not Host Paths
 
-`-p lab-a` và `-p lab-b` giúp namespace container/network/volume Compose-managed. Nhưng chúng **không tự biến một host bind path chung thành hai đường dẫn riêng**. Hai project có thể mount cùng `./config/dev.txt` hoặc `./data` nếu model chỉ cùng host source.
+`-p lab-a` and `-p lab-b` namespace Compose-managed containers, networks, and volumes. However, they **do not automatically split a shared host bind path into two separate paths**. Two projects can still mount the exact same `./config/dev.txt` or `./data` if their models point to the same host source.
 
-Với database/CI, dùng named volume hoặc source riêng và kiểm soát project name. Không dùng `down --volumes` khi chỉ đang điều tra lỗi đường dẫn.
+For databases and CI, use named volumes or distinct sources and control project names. Never run `down --volumes` when merely investigating a path error.
 
-## 8. Ghép nhiều file làm tăng độ khó chẩn đoán
+## 8. Multi-File Merging Makes Diagnostics Harder
 
-Compose hỗ trợ nhiều `-f` để chia base và overlay:
+Compose supports multiple `-f` flags to split base and overlay configurations:
 
 ```bash
 docker compose -p diag-lab \
   -f compose.yaml -f overlays/compose.dev.yaml config
 ```
 
-Quy tắc đơn giản hóa:
+Simplified rules:
 
-| Dạng trường | Điểm cần nhớ |
+| Field Type | What to Remember |
 | --- | --- |
-| Mapping như `environment` | Ghép theo key; key cùng tên nhận giá trị theo thứ tự merge |
-| Scalar như `image`, `restart` | Trường từ file sau có thể thay giá trị file trước |
-| Sequence như `ports` | Có quy tắc uniqueness; mapping khác host port có thể cùng tồn tại |
-| Mount list `volumes` | Unique key theo target; mount cùng target có thể thay source |
-| `command` và `entrypoint` | Được xử lý như trường đặc biệt thay toàn bộ, không nối lệnh |
-| `healthcheck.test` | Giá trị test ở file sau thay test ở file trước khi khai báo |
+| Mappings like `environment` | Merged by key; matching keys take values according to merge order |
+| Scalars like `image`, `restart` | Later file overrides earlier file |
+| Sequences like `ports` | Follow uniqueness rules; mappings with different host ports can coexist |
+| Mount list `volumes` | Keyed by target; mounting the same target can replace the source |
+| `command` and `entrypoint` | Handled specially by replacing entirely, not appending |
+| `healthcheck.test` | Later file's test replaces earlier file's test when declared |
 
-Quan trọng hơn, **nội suy biến được áp dụng trên từng file trước khi các file được merge**. Một default trong overlay không nhất thiết được dùng nếu shell đã đặt biến; một key environment trong file sau có thể ghi đè value ở file trước.
+More importantly, **variable interpolation runs on each file before files are merged**. A default in an overlay may not apply if the shell already exported the variable; an environment key in a later file can overwrite a value from an earlier file.
 
-Không có quy tắc “file cuối xóa sạch những gì file trước không nhắc lại”. Nếu muốn xóa/thay hoàn toàn một list, Compose có cơ chế như `!reset` và `!override` ở các phiên bản phù hợp; không dùng mù quáng mà phải kiểm tra `docker compose config`.
+There is no rule saying "the last file erases anything the earlier file didn't repeat." When you need to clear or replace a list completely, Compose provides mechanisms such as `!reset` and `!override` on supported versions; never use them blindly—always verify with `docker compose config`.
 
-### 8.1. Debug nên bắt đầu từ chính bộ file dùng để chạy
+### 8.1. Debugging Should Start with the Exact Set of Files Used to Run
 
-**Sai quy trình:**
+**Wrong workflow:**
 
 ```bash
-# Kiểm tra chỉ base
+# Checking base only
 docker compose -f compose.yaml config
 
-# Nhưng lại chạy base+dev
+# Yet running base+dev
 docker compose -f compose.yaml -f overlays/compose.dev.yaml up -d
 ```
 
-**Đúng quy trình:**
+**Right workflow:**
 
 ```bash
 docker compose -f compose.yaml -f overlays/compose.dev.yaml config --quiet
 docker compose -f compose.yaml -f overlays/compose.dev.yaml config
 
-# Chỉ sau khi model đạt và đã xác minh host path
+# Only after model passes and host paths are verified
 docker compose -f compose.yaml -f overlays/compose.dev.yaml up -d
 ```
 
-Tương tự, nếu CI dùng `compose.ci.yaml` thì phải kiểm tra **base+CI**, không lấy output base+dev để kết luận cho môi trường CI.
+Likewise, if CI uses `compose.ci.yaml`, validate **base+CI**, not base+dev output, to draw conclusions for CI.
 
-## 9. Lab chẩn đoán theo tầng với BusyBox, env và bind mount
+## 9. Layered Diagnostics Lab with BusyBox, Env Files, and Bind Mount
 
-Chúng ta sẽ tạo một stack **không cần database, không có secrets thật, không publish host port**. Service `checker` in các giá trị môi trường, đọc file cấu hình chỉ đọc và tiếp tục chạy để kiểm tra bằng `exec`/`inspect`.
+We will create a stack requiring **no database, no real secrets, and no published host ports**. Service `checker` prints environment values, reads a read-only config file, and stays running for inspection with `exec`/`inspect`.
 
-Lab minh họa ba vấn đề trong cùng một cấu trúc:
+The lab demonstrates three problems within one structure:
 
-1. **Merge:** File base mount `config/base.txt`; overlay ở thư mục `overlays/` thay source thành `config/dev.txt` tại **cùng target container**.
-2. **Interpolation:** `RUN_MODE`, `CHECKER_LABEL` và `FEATURE_FLAG` đến từ env file của CLI hoặc shell; `RUN_MODE` trong `environment` ghi đè cùng tên từ `env_file` của service.
-3. **Path:** `./config/dev.txt` được resolve theo thư mục của base `compose.yaml`, **không phải** `overlays/config/dev.txt`.
+1. **Merge:** Base file mounts `config/base.txt`; overlay in `overlays/` replaces the source with `config/dev.txt` at **the same container target**.
+2. **Interpolation:** `RUN_MODE`, `CHECKER_LABEL`, and `FEATURE_FLAG` come from CLI env files or shell; `RUN_MODE` in `environment` overrides the same key from the service's `env_file`.
+3. **Path:** `./config/dev.txt` resolves relative to the base `compose.yaml` directory, **not** `overlays/config/dev.txt`.
 
-### 9.1. Cấu trúc file
+### 9.1. File Structure
 
-Tạo thư mục lab riêng:
+Create a separate lab directory:
 
 ```text
 compose-diagnostics-lab/
@@ -654,17 +654,17 @@ compose-diagnostics-lab/
     └── without-mode.env
 ```
 
-Với bash/zsh, trong thư mục trống đã chọn:
+In bash/zsh, inside the chosen empty directory:
 
 ```bash
 mkdir -p overlays config runtime env
 ```
 
-Với PowerShell, có thể tạo các thư mục qua File Explorer hoặc lệnh `New-Item -ItemType Directory`. Những câu lệnh Compose bên dưới được viết theo bash với dấu `\` để tiếp dòng; trên PowerShell dùng **một dòng** hoặc backtick tiếp dòng theo cú pháp PowerShell.
+In PowerShell, create the directories via File Explorer or `New-Item -ItemType Directory`. The Compose commands below use bash `\` line continuations; in PowerShell, use **a single line** or PowerShell backtick continuations.
 
-**Điều kiện:** Docker Compose V2, Docker Engine hoạt động để chạy phần runtime, có thể pull `busybox:1.36`. Chỉ cần Docker Compose CLI để làm phần `config`. Chọn project name `diag-yaml-lab` nếu chắc chắn nó chưa thuộc stack thật trên Engine.
+**Prerequisites:** Docker Compose V2, a running Docker Engine for the runtime portion, ability to pull `busybox:1.36`. Only Docker Compose CLI is needed for the `config` portion. Choose project name `diag-yaml-lab` if you are certain it does not collide with a real stack on your Engine.
 
-### 9.2. Hai file dữ liệu thật trên host
+### 9.2. Two Real Data Files on Host
 
 File `config/base.txt`:
 
@@ -678,11 +678,11 @@ File `config/dev.txt`:
 DEVELOPMENT-SETTINGS
 ```
 
-Tạo **hai file thực**. Đây là phần quan trọng của bài về path: nếu chỉ khai báo source trong YAML mà không có file, lỗi runtime có thể không phản ánh được quy tắc merge/path dự kiến.
+Create **both real files**. This is essential to the path exercise: merely referencing sources in YAML without files on disk can prevent runtime behavior from illustrating the expected merge/path rules.
 
-### 9.3. File environment cho container
+### 9.3. Container Environment File
 
-Tạo `runtime/app.env`:
+Create `runtime/app.env`:
 
 ```dotenv
 RUN_MODE=from-service-env-file
@@ -690,11 +690,11 @@ RUNTIME_COLOR=blue
 FEATURE_FLAG=from-runtime-file
 ```
 
-Đây là file được service khai báo qua `env_file:`. Nó dùng để cấp môi trường **cho container**, không phải nguồn duy nhất cho nội suy các biểu thức `${...}` của Compose.
+This is declared via the service's `env_file:`. It supplies **container environment variables**, not the sole source for Compose `${...}` interpolation.
 
-### 9.4. Hai file cung cấp giá trị nội suy qua CLI
+### 9.4. Two Files Supplying Interpolation Values via CLI
 
-Tạo `env/dev.env`:
+Create `env/dev.env`:
 
 ```dotenv
 RUN_MODE=from-cli-env
@@ -702,21 +702,21 @@ CHECKER_LABEL=dev-team
 FEATURE_FLAG=
 ```
 
-Tạo `env/without-mode.env`:
+Create `env/without-mode.env`:
 
 ```dotenv
 CHECKER_LABEL=without-mode
 FEATURE_FLAG=
 ```
 
-Giải thích:
+Explanation:
 
-- `dev.env` có `RUN_MODE=from-cli-env` và `CHECKER_LABEL=dev-team`.
-- `without-mode.env` **không chứa key `RUN_MODE`**, để xem fallback khi biến thực sự unset.
-- Cả hai đặt `FEATURE_FLAG` thành **chuỗi rỗng**, nhằm chứng minh toán tử `:-` chọn fallback.
-- Không có mật khẩu/token trong lab. Nếu trong shell đã export `RUN_MODE`/`FEATURE_FLAG`/`CHECKER_LABEL`, phải biết nó có thể ghi đè file. Khi làm bài test fallback, dùng terminal sạch hoặc xóa tạm các biến của lab theo hệ điều hành rồi khôi phục sau.
+- `dev.env` sets `RUN_MODE=from-cli-env` and `CHECKER_LABEL=dev-team`.
+- `without-mode.env` **omits `RUN_MODE`**, letting us observe fallback when the variable is truly unset.
+- Both set `FEATURE_FLAG` to an **empty string**, proving `:-` selects the fallback.
+- There are no passwords/tokens in the lab. If your shell already exported `RUN_MODE`/`FEATURE_FLAG`/`CHECKER_LABEL`, remember it can override the files. For fallback tests, use a clean terminal or temporarily unset lab variables per your OS and restore afterward.
 
-### 9.5. File nền `compose.yaml`
+### 9.5. Base File `compose.yaml`
 
 ```yaml
 services:
@@ -755,18 +755,18 @@ services:
     restart: "no"
 ```
 
-Các chi tiết thiết kế:
+Design details:
 
-- `busybox:1.36` nhỏ, có shell, `cat`, `sleep` và `test` để quan sát.
-- `env_file: ./runtime/app.env` cấp `RUNTIME_COLOR=blue` và một giá trị `RUN_MODE` từ service env file.
-- `environment.RUN_MODE` lại được nội suy từ CLI env source; **field `environment` ưu tiên hơn giá trị cùng key từ service `env_file`**.
-- `CHECKER_LABEL` dùng `:?`; thiếu hoặc empty sẽ làm `config` fail trước khi tạo container.
-- `FEATURE_FLAG` dùng `:-`; giá trị empty ở `env/dev.env` biến thành `disabled`.
-- `MODE_BASE_ONLY` chỉ có ở base, dùng để quan sát mapping merge giữ lại key không bị overlay thay.
-- `$$RUN_MODE` và các biến cùng dạng trong `command` dùng **escape cho Compose**, để shell container đọc đúng environment lúc chạy.
-- `./config/base.txt` được mount read-only vào đường dẫn cố định `/etc/checker/settings.txt`.
-- `create_host_path: false` giúp Compose không tự tạo một host path sai thành thư mục, thay vì che lỗi missing file.
-- Healthcheck chỉ đo file mount **có thể đọc được**; nó **không chứng minh** nội dung file có đúng môi trường hay không. Điều này sẽ được kiểm tra qua `cat` và logs.
+- `busybox:1.36` is small and includes `sh`, `cat`, `sleep`, and `test` for inspection.
+- `env_file: ./runtime/app.env` supplies `RUNTIME_COLOR=blue` and a `RUN_MODE` value from the service env file.
+- `environment.RUN_MODE` is interpolated from the CLI env source; **`environment` overrides matching keys from service `env_file`**.
+- `CHECKER_LABEL` uses `:?`; missing or empty causes `config` to fail before creating containers.
+- `FEATURE_FLAG` uses `:-`; the empty value in `env/dev.env` becomes `disabled`.
+- `MODE_BASE_ONLY` exists only in base, illustrating that mapping merge retains keys not altered by the overlay.
+- `$$RUN_MODE` and similar variables in `command` use **Compose escaping** so the container shell reads the runtime environment.
+- `./config/base.txt` is bind-mounted read-only to the fixed path `/etc/checker/settings.txt`.
+- `create_host_path: false` prevents Compose from silently creating a wrong host path as a directory instead of surfacing a missing-file error.
+- The healthcheck measures only whether the mounted file **is readable**; it **does not prove** the file content matches the intended environment. We verify that via `cat` and logs.
 
 ### 9.6. Overlay `overlays/compose.dev.yaml`
 
@@ -785,18 +785,18 @@ services:
           create_host_path: false
 ```
 
-Điểm cố ý:
+Intentional points:
 
-- `RUN_MODE` ở overlay có fallback khác base. Khi biến unset, output **base+overlay** sẽ chọn `overlay-default`, còn **base-only** chọn `base-default`.
-- `DEBUG` được thêm, `CHECKER_LABEL`, `FEATURE_FLAG` và `MODE_BASE_ONLY` vẫn được giữ từ base mapping.
-- Mount ở overlay cùng target `/etc/checker/settings.txt` nên source `config/dev.txt` thay source base theo quy tắc unique mount target.
-- Dù overlay file nằm trong `overlays/`, `source: ./config/dev.txt` vẫn trỏ tới file trong **thư mục base của project** theo ngữ cảnh `-f compose.yaml -f overlays/compose.dev.yaml`.
+- `RUN_MODE` in the overlay has a different fallback than base. When unset, **base+overlay** selects `overlay-default`, whereas **base-only** selects `base-default`.
+- `DEBUG` is added, while `CHECKER_LABEL`, `FEATURE_FLAG`, and `MODE_BASE_ONLY` are kept from the base mapping.
+- The overlay mount targets `/etc/checker/settings.txt`, so `config/dev.txt` replaces the base source per mount-target uniqueness rules.
+- Even though the overlay file sits in `overlays/`, `source: ./config/dev.txt` still resolves against the **project's base directory** under `-f compose.yaml -f overlays/compose.dev.yaml`.
 
-## 10. Lab A — dùng `config` đọc mô hình cuối mà chưa chạy container
+## 10. Lab A — Using `config` to Read the Final Model Without Running Containers
 
-### 10.1. Lệnh preflight chuẩn
+### 10.1. Standard Preflight Commands
 
-Từ đúng thư mục `compose-diagnostics-lab/`:
+From the `compose-diagnostics-lab/` directory:
 
 ```bash
 docker compose version
@@ -811,33 +811,33 @@ docker compose -p diag-yaml-lab \
   config
 ```
 
-Tương đương trên PowerShell dùng một dòng:
+Equivalent in PowerShell on one line:
 
 ```powershell
 docker compose -p diag-yaml-lab --env-file env/dev.env -f compose.yaml -f overlays/compose.dev.yaml config --quiet
 docker compose -p diag-yaml-lab --env-file env/dev.env -f compose.yaml -f overlays/compose.dev.yaml config
 ```
 
-Nếu `config --quiet` lỗi, **không** chuyển sang `up`. Xem dòng/cột hoặc field được báo, sửa đúng nguồn rồi chạy lại.
+If `config --quiet` fails, **do not** move on to `up`. Read the reported line/column or field, fix the right source, and re-run.
 
-### 10.2. Các giá trị dự kiến trong cấu hình cuối
+### 10.2. Expected Values in the Final Configuration
 
-| Thuộc tính | Kết quả mong đợi | Vì sao |
+| Attribute | Expected Result | Why |
 | --- | --- | --- |
-| `services.checker.image` | `busybox:1.36` | Overlay không đổi image |
-| `RUN_MODE` | `from-cli-env` | File CLI có giá trị, base/overlay đều nội suy nó |
-| `CHECKER_LABEL` | `dev-team` | Biến bắt buộc được đặt |
-| `FEATURE_FLAG` | `disabled` | Empty từ env file, `:-` dùng fallback |
-| `MODE_BASE_ONLY` | `from-base` | Mapping merge giữ key chỉ có ở base |
-| `DEBUG` | `1` | Overlay thêm key mới |
-| `RUNTIME_COLOR` | `blue` | Service `env_file` cấp biến không bị ghi đè |
-| `volumes[].target` | `/etc/checker/settings.txt` | Target mount vẫn như cũ |
-| `volumes[].source` | Source host trỏ tới `config/dev.txt` | Overlay thay mount cùng target |
-| `healthcheck` | Vẫn có `test -r` từ base | Overlay không thay healthcheck |
+| `services.checker.image` | `busybox:1.36` | Overlay does not change image |
+| `RUN_MODE` | `from-cli-env` | CLI env file supplies it; both base and overlay interpolate it |
+| `CHECKER_LABEL` | `dev-team` | Required variable is set |
+| `FEATURE_FLAG` | `disabled` | Empty in env file; `:-` applies fallback |
+| `MODE_BASE_ONLY` | `from-base` | Mapping merge retains base-only keys |
+| `DEBUG` | `1` | Overlay adds a new key |
+| `RUNTIME_COLOR` | `blue` | Service `env_file` supplies un-overridden variable |
+| `volumes[].target` | `/etc/checker/settings.txt` | Mount target remains the same |
+| `volumes[].source` | Host path pointing to `config/dev.txt` | Overlay replaces mount sharing the same target |
+| `healthcheck` | Still has `test -r` from base | Overlay does not replace healthcheck |
 
-Output `config` có thể chuẩn hóa environment thành mapping và source bind thành **đường dẫn tuyệt đối**. Trật tự key có thể khác YAML nguồn; đừng so sánh từng byte/indent mà hãy so **giá trị trường**.
+`config` output may normalize `environment` into a mapping and bind sources into **absolute paths**. Key order may differ from source YAML; compare **field values**, not byte-for-byte indentation.
 
-### 10.3. Xuất JSON để truy vấn theo field
+### 10.3. Exporting JSON to Query by Field
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -846,7 +846,7 @@ docker compose -p diag-yaml-lab \
   config --format json
 ```
 
-Nếu có `jq`:
+If `jq` is installed:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -859,7 +859,7 @@ docker compose -p diag-yaml-lab \
          .services.checker.environment.RUNTIME_COLOR'
 ```
 
-Kỳ vọng bốn dòng:
+Expect four lines:
 
 ```text
 from-cli-env
@@ -868,7 +868,7 @@ disabled
 blue
 ```
 
-Để kiểm tra mount source mà không dựa vào format YAML:
+To inspect the mount source independent of YAML formatting:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -880,38 +880,38 @@ docker compose -p diag-yaml-lab \
          | .source'
 ```
 
-Kết quả là đường dẫn source đã resolve chứa `config/dev.txt`, không phải `config/base.txt` hoặc `overlays/config/dev.txt`. `jq` là **tùy chọn**, không bắt buộc để hoàn thành bài.
+The output is a resolved source path containing `config/dev.txt`, not `config/base.txt` or `overlays/config/dev.txt`. `jq` is **optional** and not required to complete the lesson.
 
-### 10.4. Khi có nghi ngờ về nội suy hoặc chuẩn hóa
+### 10.4. When in Doubt About Interpolation or Normalization
 
-Kiểm tra trợ giúp của phiên bản đang dùng:
+Check your version's help:
 
 ```bash
 docker compose config --help
 ```
 
-Một số bản Compose hỗ trợ tùy chọn như `--no-interpolate` hoặc `--no-path-resolution` để quan sát biểu thức chưa nội suy/đường dẫn chưa resolve. Chúng hữu ích cho **chẩn đoán**, nhưng output khi dùng cờ đó **không phải model cuối sẽ áp dụng**. Để quyết định triển khai, quay lại `config` mặc định với đúng toàn bộ tham số.
+Some Compose versions support flags like `--no-interpolate` or `--no-path-resolution` to view uninterpolated expressions or unresolved paths. They are helpful for **diagnostics**, yet their output **is not the final model that gets applied**. Before deciding on a deployment, return to default `config` with the full set of flags.
 
-Không dùng các cờ chẩn đoán để che một lỗi required variable hoặc source path trong CI.
+Never use diagnostic flags to hide a missing required variable or source path error in CI.
 
-## 11. Lab B — phân biệt file CLI env và service env file
+## 11. Lab B — Distinguishing CLI Env Files from Service Env Files
 
-### 11.1. Nội suy khi CLI env có `RUN_MODE`
+### 11.1. Interpolation When CLI Env Defines `RUN_MODE`
 
-Đối với `env/dev.env`, `RUN_MODE=from-cli-env`. Trong model:
+With `env/dev.env`, `RUN_MODE=from-cli-env`. In the model:
 
 ```yaml
 environment:
   RUN_MODE: from-cli-env
 ```
 
-Mặc dù `runtime/app.env` có `RUN_MODE=from-service-env-file`, service-level `environment` thắng khi cùng key. `RUNTIME_COLOR=blue` chỉ có trong `runtime/app.env` nên được giữ.
+Even though `runtime/app.env` sets `RUN_MODE=from-service-env-file`, service-level `environment` wins on matching keys. `RUNTIME_COLOR=blue` exists only in `runtime/app.env` and is retained.
 
-**Chẩn đoán đúng:** Nếu container không có `RUN_MODE=from-service-env-file`, không nên kết luận `env_file` bị Compose bỏ qua. Có thể nó bị `environment` ghi đè theo đúng quy tắc.
+**Right diagnosis:** If a container lacks `RUN_MODE=from-service-env-file`, do not conclude Compose ignored `env_file`. It was overridden by `environment` according to precedence rules.
 
-### 11.2. Thử trường hợp `RUN_MODE` thực sự unset
+### 11.2. Testing When `RUN_MODE` Is Truly Unset
 
-Dùng file `env/without-mode.env`. Lưu ý shell không được có `RUN_MODE` đang export; có thể mở terminal sạch hoặc kiểm tra/xóa tạm biến rồi phục hồi sau lab.
+Use `env/without-mode.env`. Make sure the shell does not already export `RUN_MODE`; open a clean terminal or temporarily clear and restore it after the lab.
 
 Base + overlay:
 
@@ -921,13 +921,13 @@ docker compose -p diag-yaml-lab \
   -f compose.yaml -f overlays/compose.dev.yaml config
 ```
 
-Giá trị `RUN_MODE` dự kiến:
+Expected `RUN_MODE`:
 
 ```text
 overlay-default
 ```
 
-Chỉ base:
+Base only:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -935,20 +935,20 @@ docker compose -p diag-yaml-lab \
   -f compose.yaml config
 ```
 
-`RUN_MODE` dự kiến:
+Expected `RUN_MODE`:
 
 ```text
 base-default
 ```
 
-Điều này minh họa rằng **mỗi file được nội suy theo biến đang có trước khi merge**, rồi file sau thay giá trị field trùng tên. Nếu shell đã export `RUN_MODE=production`, cả hai có thể nhận `production` dù default trong YAML khác nhau.
+This illustrates that **each file is interpolated with active variables before merging**, and the later file overrides matching field values. If the shell exported `RUN_MODE=production`, both would pick `production` despite differing YAML defaults.
 
-### 11.3. Thử shell override một cách có kiểm soát
+### 11.3. Controlled Shell Override Test
 
-Trong bash/zsh:
+In bash/zsh:
 
 ```bash
-# Thực hiện ở terminal chỉ dành cho lab và khôi phục sau khi thử
+# Run in a lab-only terminal and restore afterward
 export RUN_MODE=from-shell
 
 docker compose -p diag-yaml-lab \
@@ -958,7 +958,7 @@ docker compose -p diag-yaml-lab \
 unset RUN_MODE
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $env:RUN_MODE = "from-shell"
@@ -966,18 +966,18 @@ docker compose -p diag-yaml-lab --env-file env/dev.env -f compose.yaml -f overla
 Remove-Item Env:RUN_MODE
 ```
 
-Kỳ vọng `RUN_MODE=from-shell` khi biến shell đang đặt. **Không xóa/ghi đè một biến shell có giá trị quan trọng từ trước**; trong môi trường làm việc thật, lưu giá trị cũ hoặc dùng session lab riêng.
+Expect `RUN_MODE=from-shell` while the shell variable is set. **Do not delete or overwrite an important pre-existing shell variable**; on a real workstation, back up the old value or use an isolated lab session.
 
-### 11.4. Thử required variable thiếu
+### 11.4. Testing a Missing Required Variable
 
-Tạo file `env/missing-label.env` chỉ dành cho bài test:
+Create `env/missing-label.env` solely for this test:
 
 ```dotenv
 RUN_MODE=testing
 FEATURE_FLAG=
 ```
 
-Khi shell **không có `CHECKER_LABEL`**:
+When the shell **does not have `CHECKER_LABEL`**:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -985,31 +985,31 @@ docker compose -p diag-yaml-lab \
   -f compose.yaml -f overlays/compose.dev.yaml config --quiet
 ```
 
-Lệnh được **kỳ vọng thất bại** trước khi chạy container, với thông báo từ:
+The command is **expected to fail** before creating containers, reporting the message from:
 
 ```text
 CHECKER_LABEL is required
 ```
 
-Không cần xóa `:?` để “cho config pass”; đây là một guard có chủ đích. Cần sửa môi trường gọi Compose bằng giá trị phù hợp và xem nguồn nào đang được sử dụng.
+Do not remove `:?` to "make config pass"; it is an intentional guard. Fix the calling environment with an appropriate value and inspect which source is active.
 
-### 11.5. Trường hợp biến empty trong runtime
+### 11.5. Empty Variables at Runtime
 
-Trong `env/dev.env`, `FEATURE_FLAG=` được đặt rỗng. Do dùng:
+In `env/dev.env`, `FEATURE_FLAG=` is set empty. Because the YAML uses:
 
 ```yaml
 FEATURE_FLAG: "${FEATURE_FLAG:-disabled}"
 ```
 
-container sẽ nhận `FEATURE_FLAG=disabled` theo model. Dù service env file có `FEATURE_FLAG=from-runtime-file`, giá trị từ `environment` vẫn ưu tiên.
+the container receives `FEATURE_FLAG=disabled` per the model. Even though the service env file has `FEATURE_FLAG=from-runtime-file`, `environment` still takes precedence.
 
-Nếu thay toán tử thành `${FEATURE_FLAG-disabled}`, giá trị explicit empty sẽ được giữ; đây là ví dụ cần phân biệt **unset** và **empty**. Không thay toán tử chỉ để xóa một warning mà chưa xác định semantics nghiệp vụ.
+If changed to `${FEATURE_FLAG-disabled}`, the explicit empty string would be preserved; this shows why **unset** and **empty** must be distinguished. Never swap operators just to silence a warning without verifying business semantics.
 
-## 12. Lab C — kiểm tra đường dẫn khi overlay nằm trong thư mục con
+## 12. Lab C — Checking Paths When an Overlay Sits in a Subdirectory
 
-### 12.1. Path nào thực sự được mount?
+### 12.1. Which Path Is Actually Mounted?
 
-Trong `overlays/compose.dev.yaml`:
+In `overlays/compose.dev.yaml`:
 
 ```yaml
 volumes:
@@ -1021,7 +1021,7 @@ volumes:
       create_host_path: false
 ```
 
-Trên CLI:
+On the CLI:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1029,30 +1029,30 @@ docker compose -p diag-yaml-lab \
   -f compose.yaml -f overlays/compose.dev.yaml config
 ```
 
-Kỳ vọng source đã resolve trỏ tới:
+Expect the resolved source to point to:
 
 ```text
 <absolute-path-to-lab>/config/dev.txt
 ```
 
-không phải:
+not:
 
 ```text
 <absolute-path-to-lab>/overlays/config/dev.txt
 ```
 
-Ký hiệu `<absolute-path-to-lab>` chỉ là placeholder minh họa. Đường dẫn thật có thể khác giữa Linux/macOS/Windows/Docker Desktop và môi trường CI; phải đọc output trên máy của bạn.
+`<absolute-path-to-lab>` is an illustrative placeholder. Actual paths vary across Linux, macOS, Windows, Docker Desktop, and CI; read the output on your machine.
 
-### 12.2. Thử lỗi missing bind source mà không đụng dữ liệu thật
+### 12.2. Testing a Missing Bind Source Without Touching Real Data
 
-Trong **chính file overlay lab**, tạm đổi `source` từ:
+In **the lab overlay file itself**, temporarily change `source` from:
 
 ```diff
 -        source: ./config/dev.txt
 +        source: ./config/not-existing.txt
 ```
 
-Trước tiên chạy `config`. Một số phiên bản vẫn xuất model hợp lệ vì **không nhất thiết stat bind source trong giai đoạn này**. Khi thử `up`, Docker Engine có thể từ chối bind mount do `create_host_path: false`:
+First run `config`. Some versions still output a valid model because they **do not necessarily stat bind sources at that stage**. When running `up`, Docker Engine rejects the bind mount because of `create_host_path: false`:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1064,32 +1064,32 @@ docker compose -p diag-yaml-lab \
   -f compose.yaml -f overlays/compose.dev.yaml up -d --wait checker
 ```
 
-Lệnh `up` ở tình huống này **được kỳ vọng thất bại** vì source file không tồn tại, dù `config` có thể đạt.
+`up` is **expected to fail** here because the source file does not exist, even though `config` passed.
 
-**Sửa đúng:** Khôi phục `source: ./config/dev.txt` đã có thật, **không** tạo thư mục `not-existing.txt` để ép lệnh qua và không bỏ `create_host_path: false`. Sau đó chạy lại `config` trước khi start.
+**Proper fix:** Restore the real `source: ./config/dev.txt`; **do not** create a `not-existing.txt` directory to force it through and do not remove `create_host_path: false`. Then re-run `config` before starting.
 
-### 12.3. Vì sao không dùng cú pháp bind ngắn để thử lỗi?
+### 12.3. Why Not Use Short Bind Syntax to Test the Error?
 
-Ví dụ:
+Example:
 
 ```yaml
 volumes:
   - ./config/not-existing.txt:/etc/checker/settings.txt
 ```
 
-Với tương thích lịch sử của short syntax, source host chưa tồn tại có thể bị **tạo nhầm thành thư mục**. Nếu container kỳ vọng mount một file, bạn có thể nhận lỗi “not a directory” hoặc trạng thái host path bị biến đổi ngoài ý muốn.
+For historical compatibility with short syntax, a missing host source can be **mistakenly created as a directory**. If the container expects a mounted file, you get errors like "not a directory" or an unintended modification of the host path.
 
-Trong bài tập chẩn đoán, long syntax với `create_host_path: false` giúp giữ lỗi **rõ và không tạo thêm host directory**.
+In diagnostic exercises, long syntax with `create_host_path: false` keeps the failure **explicit and avoids creating stray host directories**.
 
-### 12.4. Cùng target, source khác
+### 12.4. Same Target, Different Source
 
-Base dùng `config/base.txt`; overlay dùng `config/dev.txt`; cả hai mount vào `/etc/checker/settings.txt`. Trong model cuối, mount ở overlay tại cùng target sẽ thay source của base theo quy tắc uniqueness của mount target.
+Base uses `config/base.txt`; overlay uses `config/dev.txt`; both mount at `/etc/checker/settings.txt`. In the final model, the overlay mount at the same target replaces the base source per mount-target uniqueness rules.
 
-**Không phải** Compose mount hai file vào cùng target theo thứ tự, rồi app đọc “file nào may mắn đến trước”. Đọc model cuối và khi chạy, inspect `.Mounts` để chứng minh source thực.
+Compose **does not** mount both files at the same target in order and let the app read "whichever wins." Inspect the final model and, once running, inspect `.Mounts` to verify the actual source.
 
-### 12.5. Thay working directory làm lệnh không tìm thấy env file
+### 12.5. Changing Working Directory Breaks Env File Lookup
 
-Giả sử bạn đứng ở thư mục cha `workspace/` và gọi:
+Suppose you are in the parent `workspace/` directory and invoke:
 
 ```bash
 docker compose --env-file env/dev.env \
@@ -1098,21 +1098,21 @@ docker compose --env-file env/dev.env \
   config
 ```
 
-`--env-file env/dev.env` có thể được tìm **từ `workspace/`** thay vì `compose-diagnostics-lab/`. Kết quả là lỗi thiếu env file, mặc dù `compose.yaml` được tìm đúng.
+`--env-file env/dev.env` may be looked up **from `workspace/`** rather than `compose-diagnostics-lab/`. The result is a missing env file error, even though `compose.yaml` was found.
 
-Cách khắc phục:
+Fix:
 
-- Chạy từ **đúng thư mục lab** và dùng `--env-file env/dev.env`.
-- Hoặc chỉ định đường dẫn env file rõ ràng theo working directory mới, ví dụ `--env-file compose-diagnostics-lab/env/dev.env`.
-- Chạy lại `config` và so đường source bind đã resolve.
+- Run from **inside the lab directory** and pass `--env-file env/dev.env`.
+- Or specify the env file path relative to the new working directory, e.g., `--env-file compose-diagnostics-lab/env/dev.env`.
+- Re-run `config` and check the resolved bind source path.
 
-Không sửa `env_file: ./runtime/app.env` trong service chỉ để chữa lỗi **CLI `--env-file`** — đó là hai cơ chế khác nhau.
+Never edit `env_file: ./runtime/app.env` inside a service to fix a **CLI `--env-file`** error—they are two separate mechanisms.
 
-## 13. Lab D — quan sát runtime sau khi model đã hợp lệ
+## 13. Lab D — Observing Runtime After the Model Is Valid
 
-### 13.1. Khởi động checker với đúng bộ tham số
+### 13.1. Start `checker` with the Exact Set of Flags
 
-Đảm bảo file overlay đã **khôi phục source hợp lệ** `./config/dev.txt`, rồi chạy từ thư mục lab:
+Ensure the overlay file has **restored the valid source** `./config/dev.txt`, then run from the lab directory:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1130,9 +1130,9 @@ docker compose -p diag-yaml-lab \
   logs --tail=50 checker
 ```
 
-`--wait` chờ container running/healthy theo healthcheck được khai báo. Nếu CLI không hỗ trợ `--wait`, dùng `up -d checker` và theo dõi `ps`, `logs`, `inspect` để xác nhận health trước khi kết luận.
+`--wait` waits for the container to become running/healthy per the declared healthcheck. If your CLI lacks `--wait`, use `up -d checker` and inspect `ps`, `logs`, and `inspect` to verify health before drawing conclusions.
 
-### 13.2. Output log dự kiến
+### 13.2. Expected Log Output
 
 ```text
 run_mode=from-cli-env
@@ -1143,17 +1143,17 @@ base_only=from-base
 DEVELOPMENT-SETTINGS
 ```
 
-Tại sao output này hữu ích?
+Why is this output informative?
 
-- `RUN_MODE` xác nhận nội suy theo CLI env file, không lấy `RUN_MODE` từ service env file.
-- `FEATURE_FLAG=disabled` chứng minh `:-` đã dùng fallback khi env file có empty value.
-- `RUNTIME_COLOR=blue` chứng minh service `env_file` đã cấp biến cho container.
-- `base_only=from-base` chứng minh mapping merge không làm mất key base.
-- `DEVELOPMENT-SETTINGS` chứng minh mount đã chọn source overlay, không phải `BASE-SETTINGS`.
+- `RUN_MODE` confirms interpolation from the CLI env file rather than `RUN_MODE` from the service env file.
+- `FEATURE_FLAG=disabled` proves `:-` applied the fallback for an empty value in the env file.
+- `RUNTIME_COLOR=blue` proves the service `env_file` supplied variables to the container.
+- `base_only=from-base` proves mapping merge preserved base keys.
+- `DEVELOPMENT-SETTINGS` proves the mount selected the overlay source, not `BASE-SETTINGS`.
 
-Nếu một dòng khác kỳ vọng, không mặc định do Docker cache; hãy so **mô hình cuối, runtime environment và mount source**.
+If any line differs from expectations, do not blame "Docker cache" by default; compare the **final model, runtime environment, and mount source**.
 
-### 13.3. Kiểm tra file và env trong container mà không dump toàn bộ secrets
+### 13.3. Inspect File and Env Inside the Container Without Dumping Secrets
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1168,9 +1168,9 @@ docker compose -p diag-yaml-lab \
   'printf "RUN_MODE=%s FEATURE_FLAG=%s RUNTIME_COLOR=%s\n" "$RUN_MODE" "$FEATURE_FLAG" "$RUNTIME_COLOR"'
 ```
 
-Lệnh `exec` đọc một vài biến **không nhạy cảm của lab**; với ứng dụng thật, không dùng `env`/`printenv` để in tất cả secrets ra CI log.
+`exec` reads a few **non-sensitive lab variables**; on real applications, never run `env`/`printenv` to dump all secrets into CI logs.
 
-### 13.4. Inspect đường dẫn mount và healthcheck thật
+### 13.4. Inspect Actual Mount Paths and Healthcheck
 
 Bash/zsh:
 
@@ -1192,13 +1192,13 @@ docker inspect --format '{{json .Mounts}}' $cid
 docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' $cid
 ```
 
-Trong `.Mounts`, đọc cả **Source**, **Destination**, **Type** và **RW**. Mong đợi mount bind có source kết thúc bằng `config/dev.txt`, destination `/etc/checker/settings.txt`, và `RW=false` vì đã cấu hình read-only.
+In `.Mounts`, check **Source**, **Destination**, **Type**, and **RW**. Expect a bind mount whose source ends with `config/dev.txt`, destination `/etc/checker/settings.txt`, and `RW=false` because it is configured read-only.
 
-**Không chỉ xem `Destination`.** Nếu source không đúng nhưng target đúng, ứng dụng vẫn có thể đọc một file hoàn toàn khác môi trường dự định.
+**Do not look only at `Destination`.** If the target is right while the source is wrong, the app may silently read a file meant for another environment.
 
-### 13.5. Khi thay YAML nhưng container chưa áp dụng
+### 13.5. Editing YAML Without Applying It to the Container
 
-Bạn sửa một biến ở overlay rồi chỉ chạy:
+You edit a variable in the overlay and run only:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1206,9 +1206,9 @@ docker compose -p diag-yaml-lab \
   -f compose.yaml -f overlays/compose.dev.yaml restart checker
 ```
 
-`restart` khởi động lại **container hiện có**, không tự recreate container để cập nhật environment/mount/ports từ YAML mới. Vì vậy runtime có thể vẫn chứa biến/mount cũ dù `config` đã in model mới.
+`restart` restarts the **existing container** without recreating it to pick up new environment variables, mounts, or ports from YAML. Thus runtime can retain old variables/mounts even though `config` prints the new model.
 
-Để áp dụng thay đổi:
+To apply changes:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1216,13 +1216,13 @@ docker compose -p diag-yaml-lab \
   -f compose.yaml -f overlays/compose.dev.yaml up -d checker
 ```
 
-Compose sẽ so config và hội tụ/recreate khi cần. Sau đó so container ID, `exec` và `inspect`. Với thay đổi image/build, cần thêm `pull` hoặc `build` đúng pipeline, không kỳ vọng `restart` tự thay image.
+Compose compares the config and converges/recreates as needed. Then compare container ID, `exec`, and `inspect`. For image/build changes, also run `pull` or `build` as part of your pipeline rather than expecting `restart` to swap images.
 
-## 14. Tạo một lỗi YAML có chủ đích và phân biệt với lỗi path
+## 14. Intentionally Creating a YAML Error and Distinguishing It from a Path Error
 
-### 14.1. Tạo một file **riêng để thử cú pháp**
+### 14.1. Create a **Separate File for Syntax Testing**
 
-Không làm hỏng file lab đã chạy tốt, tạo `overlays/compose.bad.yaml`:
+Without breaking the working lab files, create `overlays/compose.bad.yaml`:
 
 ```yaml
 services:
@@ -1231,7 +1231,7 @@ services:
       DEBUG: Error: invalid syntax
 ```
 
-Một giá trị mapping không quote chứa `: ` ở đây là ví dụ cố ý **sai YAML**. Hãy chạy **chỉ `config`**:
+An unquoted mapping value containing `: ` is an intentional **YAML syntax error**. Run **`config` only**:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1240,7 +1240,7 @@ docker compose -p diag-yaml-lab \
   config --quiet
 ```
 
-Kỳ vọng một lỗi YAML parser có nhắc vị trí/đoạn token, **không** phải lỗi Docker không mount được file. Sửa:
+Expect a YAML parser error mentioning a line/token position, **not** a Docker mount failure. Fix:
 
 ```yaml
 services:
@@ -1249,9 +1249,9 @@ services:
       DEBUG: "Error: invalid syntax"
 ```
 
-Sau đó `config --quiet` có thể pass vì cấu trúc hợp lệ. Giá trị `DEBUG` ở đây chỉ minh họa quotes, **không** phải biến debug dùng trong lab chính.
+Afterward `config --quiet` can pass because the structure is valid. Here `DEBUG` only illustrates quoting and is **not** a debug flag consumed by the core lab.
 
-### 14.2. Một file YAML hợp lệ nhưng Compose model sai
+### 14.2. Valid YAML with an Invalid Compose Model
 
 File `overlays/compose.schema-bad.yaml`:
 
@@ -1261,17 +1261,17 @@ services:
       image: busybox:1.36
 ```
 
-YAML parser có thể đọc thành list, nhưng Compose yêu cầu `services` là mapping. Chạy:
+A YAML parser reads it as a list, yet Compose requires `services` to be a mapping. Run:
 
 ```bash
 docker compose -f overlays/compose.schema-bad.yaml config --quiet
 ```
 
-Kỳ vọng lỗi ở tầng schema/model. Đừng vội thêm `-p` hoặc xóa named volume; lỗi này có thể thấy mà không đụng Engine.
+Expect a schema/model-layer error. Do not rush to add `-p` or delete named volumes; this error is caught without touching the Engine.
 
-### 14.3. Một file đúng parser/model nhưng có thể lỗi ở runtime
+### 14.3. Valid Parser/Model That Fails at Runtime
 
-File overlay có:
+An overlay with:
 
 ```yaml
 services:
@@ -1285,13 +1285,13 @@ services:
           create_host_path: false
 ```
 
-Nó có thể qua `config --quiet` nhưng fail ở `up` do file host thiếu. Đây là **lỗi source path ở runtime**, không phải lỗi thụt lề. Hãy so sự khác biệt giữa ba loại lỗi để chọn bước chẩn đoán đúng.
+passes `config --quiet` yet fails at `up` because the host file is missing. This is a **runtime source path error**, not an indentation mistake. Contrast the three failure types so you always pick the right diagnostic step.
 
-## 15. Mở rộng: build context, Dockerfile, secrets và network
+## 15. Extensions: Build Context, Dockerfile, Secrets, and Networks
 
-### 15.1. `build.context` không tồn tại
+### 15.1. `build.context` Does Not Exist
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -1301,18 +1301,18 @@ services:
       dockerfile: Dockerfile
 ```
 
-Nếu source `./service-api` sai đường dẫn, `config` có thể in một path hợp lệ về hình thức nhưng `build` thất bại vì directory/Dockerfile không tồn tại hoặc không nằm trong build context mong đợi.
+If `./service-api` is the wrong path, `config` may print a formally valid path while `build` fails because the directory or Dockerfile does not exist or lies outside the expected build context.
 
-Kiểm tra:
+Check:
 
-- `build.context` sau path resolution.
-- `dockerfile` được giải quyết theo quy tắc build context của Dockerfile reference.
-- `.dockerignore` có loại bỏ file cần `COPY` không.
-- Docker CLI đang dùng đúng Docker context và build platform không.
+- `build.context` after path resolution.
+- `dockerfile` resolved per build-context rules.
+- Whether `.dockerignore` excludes files needed by `COPY`.
+- Whether the Docker CLI targets the right Docker context and build platform.
 
-**Đừng đồng nhất `config` pass với Dockerfile có thể build.** Build cần filesystem, daemon và image registry thật.
+**Never equate a passing `config` with a buildable Dockerfile.** Building requires real filesystems, the daemon, and image registries.
 
-### 15.2. `env_file` service không được tìm thấy
+### 15.2. Service `env_file` Not Found
 
 ```yaml
 services:
@@ -1322,9 +1322,9 @@ services:
       - ./runtime/missing.env
 ```
 
-Compose có thể báo không đọc được env file trong lúc xử lý `config` hoặc tạo service tùy phiên bản/cờ dùng. Kiểm tra đường dẫn theo **base Compose file**, không theo project folder do người viết suy đoán. Nếu file thực sự không bắt buộc, có các kiểu khai báo tùy phiên bản hỗ trợ `required: false`; nhưng đừng làm optional một file chứa biến vận hành bắt buộc chỉ để tránh lỗi.
+Compose may report an unreadable env file during `config` or service creation depending on version and flags. Check the path relative to the **base Compose file**, not whichever project folder the author assumed. If a file is genuinely optional, some versions support `required: false`; never mark an env file carrying required operational variables as optional merely to silence an error.
 
-### 15.3. Path secret file đã nội suy nhưng source không có
+### 15.3. Secret File Path Interpolates, Yet Source Is Missing
 
 ```yaml
 secrets:
@@ -1332,16 +1332,16 @@ secrets:
     file: "${DB_PASSWORD_FILE:?DB_PASSWORD_FILE is required}"
 ```
 
-Hai bước khác nhau:
+Two distinct steps:
 
-1. `DB_PASSWORD_FILE` **được đặt** → Compose nội suy đường dẫn.
-2. File tại đường dẫn đã resolve **tồn tại, đúng loại và có quyền đọc** trên môi trường Docker Engine/Compose.
+1. `DB_PASSWORD_FILE` **is set** → Compose interpolates the path.
+2. The file at the resolved path **exists, has the right type, and is readable** in the Docker Engine/Compose environment.
 
-Một lỗi ở bước (2) không được chữa bằng cách hard-code password trong YAML. Dùng secret manager/CI provisioning và kiểm tra nguồn file an toàn, không in nội dung secret.
+A failure at step (2) must never be "fixed" by hard-coding passwords into YAML. Use a secret manager or CI provisioning and safely verify file sources without printing secret contents.
 
-### 15.4. File path đúng nhưng container vẫn không kết nối DB
+### 15.4. Paths Are Right, Yet Container Still Cannot Reach DB
 
-Với app và DB cùng Compose project:
+With app and DB in the same Compose project:
 
 ```yaml
 services:
@@ -1355,49 +1355,49 @@ services:
     image: postgres:16-alpine
 ```
 
-Đây là mẫu minh họa, không phải stack chạy hoàn chỉnh. Trong một container, `localhost` chỉ chính container đó; app cần gọi `db:5432` qua Compose network nếu hai service dùng chung network phù hợp.
+This is an illustrative snippet, not a full runnable stack. Inside a container, `localhost` means that container itself; the app must connect to `db:5432` over the Compose network if both services share an appropriate network.
 
-Nếu YAML và env đúng mà kết nối vẫn lỗi:
+If YAML and env are right yet connectivity still fails:
 
-- Xem `docker compose ps -a` và `logs db`.
-- Kiểm tra service có cùng network, DNS tên service và credential.
-- Kiểm tra `pg_isready`, healthcheck và schema/migration.
-- Không dùng host-published port làm mặc định cho kết nối nội bộ giữa hai container.
+- Check `docker compose ps -a` and `logs db`.
+- Verify shared networks, service-name DNS, and credentials.
+- Check `pg_isready`, healthchecks, and schema/migrations.
+- Never default to host-published ports for container-to-container communication.
 
-### 15.5. Lỗi file tạm ở runtime không phải lỗi path source
+### 15.5. Runtime Temp-File Failures Are Not Source Path Errors
 
-Một ứng dụng `read_only: true` có thể crash khi ghi `/tmp` hoặc `/run` nếu chưa có tmpfs/writable mount. Đây là **quyền ghi filesystem của container**, không phải đường dẫn của `--env-file`. Kiểm tra `.Mounts`, user UID/GID và logs; không tạo writable bind mount vào cả `/etc` hoặc `/app` để che lỗi.
+A container with `read_only: true` can crash writing to `/tmp` or `/run` if no `tmpfs` or writable mount is provided. That is a **container filesystem write-permission** issue, not a `--env-file` path problem. Inspect `.Mounts`, user UID/GID, and logs; never attach writable bind mounts over `/etc` or `/app` to paper over it.
 
-## 16. Quy trình điều tra có thứ tự: không sửa theo phỏng đoán
+## 16. Ordered Investigation Workflow: Do Not Fix by Guesswork
 
-### Bước 1. Ghi lại command và môi trường đang dùng
+### Step 1. Record the Command and Environment in Use
 
-Trước khi sửa, xác định:
+Before changing anything, verify:
 
 ```bash
 docker compose version
 docker context show
 ```
 
-Ghi lại:
+Record:
 
-- Working directory và đúng tên các file `-f` theo thứ tự.
-- Project name thực sự và giá trị profile (nếu có).
-- `--env-file`, các biến shell cần thiết, có hay không có `.env`/`COMPOSE_FILE`.
-- Docker Engine là local hay remote, hệ điều hành host nào.
-- Service/command đang lỗi: `config`, `build`, `up`, `exec`, migration hay request nghiệp vụ.
+- Working directory and exact `-f` file names in order.
+- Actual project name and active profiles (if any).
+- `--env-file`, relevant shell variables, presence of `.env`/`COMPOSE_FILE`.
+- Whether the Docker Engine is local or remote, and host OS.
+- Which service/command is failing: `config`, `build`, `up`, `exec`, migration, or business request.
 
-Không xuất toàn bộ environment/secret vào ticket. Nếu cần chứng minh một biến là empty/unset, ghi **trạng thái** thay vì giá trị nhạy cảm.
+Never export full environments or secrets into tickets. To prove a variable is empty or unset, record its **state** rather than sensitive values.
 
-### Bước 2. Thu thông báo lỗi đầu tiên, không chỉ đoạn cuối
+### Step 2. Capture the First Error Message, Not Just the Tail
 
-Lỗi YAML thường có số dòng/cột; lỗi schema chỉ key/model; lỗi mount có đường source/target; lỗi health có container name và trạng thái. Nếu xem log sau khi lệnh đã chạy, giữ thời điểm phát sinh và service liên quan.
+YAML errors include line/column numbers; schema errors name keys/models; mount errors show source/target paths; health errors include container names and statuses. If reviewing logs after a failure, preserve timestamps and affected services.
 
-Với file YAML nhiều trăm dòng, hãy xác định **lỗi đầu tiên được parser báo**, xem những dòng gần đó, đặc biệt dòng **ngay trước**. Một dấu hai chấm/dấu nháy thiếu ở dòng trước có thể khiến parser báo lỗi ở dòng sau.
+In YAML files hundreds of lines long, locate the **first error reported by the parser** and inspect nearby lines, especially the line **immediately above**. A missing colon or quote on one line often triggers a parser error on the following line.
 
-### Bước 3. Validate model trước khi chạm Engine
+### Step 3. Validate the Model Before Touching the Engine
 
-Từ đúng thư mục lab:
+From the lab directory:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1406,16 +1406,16 @@ docker compose -p diag-yaml-lab \
   config --quiet
 ```
 
-Nếu lỗi, phân loại:
+On failure, classify:
 
-- Parser: sửa indent, mapping/list, quotes, ký tự đặc biệt.
-- Schema: sửa field/kiểu dữ liệu/khai báo resource.
-- Interpolation: sửa nguồn biến, required/default syntax, escape `$$`.
-- File env phục vụ config: sửa `--env-file` hoặc `env_file` đúng loại/path.
+- Parser: fix indentation, mappings/lists, quotes, special characters.
+- Schema: fix fields, data types, or resource declarations.
+- Interpolation: fix variable sources, required/default syntax, `$$` escaping.
+- Config env files: fix `--env-file` or `env_file` type/path.
 
-**Không chạy `down --volumes` để chữa lỗi `config`.** Khi model chưa tạo container, xóa data là thao tác không liên quan và nguy hiểm.
+**Never run `down --volumes` to fix a `config` error.** When the model has not even created containers, deleting data is irrelevant and dangerous.
 
-### Bước 4. Đọc model cuối, không đọc một file rời
+### Step 4. Read the Final Model, Not Individual Files in Isolation
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1429,31 +1429,31 @@ docker compose -p diag-yaml-lab \
   config --format json
 ```
 
-Đặc biệt kiểm tra:
+Inspect specifically:
 
-| Nhóm | Vì sao quan trọng |
+| Group | Why It Matters |
 | --- | --- |
-| `services.*.image/build` | Image/build context/version khác dự kiến có thể làm runtime khác |
-| `environment` và `env_file` | Biến nào vào container? Empty hay fallback? File nào đã cấp? |
-| `ports` | Cổng nào được publish, có vô tình giữ mapping base/dev không? |
-| `volumes` | Loại mount, source đã resolve, target, RW/RO, đường dẫn có thật? |
-| `secrets/configs` | Nguồn được resolve và service nào nhận mount? |
-| `networks` | Service có cùng network, tên nào được dùng để truy cập? |
-| `healthcheck` | Probe đo điều gì, có bị file override thay test/interval không? |
-| `depends_on` | Chờ started, healthy hay completed successfully? |
-| `profiles` | Service definition có trong model nhưng có được kích hoạt khi `up` không? |
+| `services.*.image/build` | Unexpected image, build context, or version alters runtime |
+| `environment` and `env_file` | Which vars reach the container? Empty or fallback? Which file supplied them? |
+| `ports` | Which ports are published; were base/dev mappings unintentionally kept? |
+| `volumes` | Mount type, resolved source, target, RW/RO, and whether path exists |
+| `secrets/configs` | Resolved sources and which services receive mounts |
+| `networks` | Whether services share networks and which names resolve |
+| `healthcheck` | What the probe measures, and whether an overlay replaced test/interval |
+| `depends_on` | Waiting on started, healthy, or completed successfully? |
+| `profiles` | Service exists in model, but is it activated on `up`? |
 
-### Bước 5. Kiểm tra filesystem host và quyền
+### Step 5. Check Host Filesystem and Permissions
 
-Khi thấy bind mount/build context/secret path:
+When encountering bind mounts, build contexts, or secret paths:
 
-1. Đọc đường **source sau resolve** từ `config`.
-2. Xác định host của Docker Engine. Với Docker Desktop hoặc remote daemon, không suy rằng path local giống path của daemon.
-3. Kiểm tra source tồn tại, đúng kiểu file/directory, owner/permissions/symlink.
-4. Kiểm tra target trong image có là file/directory phù hợp, và có mount khác che target không.
-5. Không tự tạo mới/chown/xóa nội dung đang chứa DB/secrets chỉ để xử lý một lỗi path.
+1. Read the **resolved source** path from `config`.
+2. Identify the Docker Engine host. With Docker Desktop or remote daemons, do not assume local paths match daemon paths.
+3. Verify source existence, file/directory type, ownership/permissions/symlinks.
+4. Verify the image target is a matching file/directory and no other mount masks it.
+5. Never create/chown/delete directories holding DBs or secrets just to clear a path error.
 
-### Bước 6. Chỉ khi model/path hợp lý mới tạo container
+### Step 6. Only After Model and Paths Are Valid, Create Containers
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1462,71 +1462,71 @@ docker compose -p diag-yaml-lab \
   up -d --wait checker
 ```
 
-Nếu fail lúc này, lệnh đã đi vào tầng Docker Engine/runtime. Xem `ps -a`, `logs`, `inspect`, image, mounts, health và host port availability tùy trường hợp.
+If it fails here, execution has reached Docker Engine/runtime. Check `ps -a`, `logs`, `inspect`, images, mounts, health, and host port availability as appropriate.
 
-### Bước 7. Kiểm chứng chức năng, không chỉ `running`
+### Step 7. Verify Functionality, Not Just `running`
 
-Một container có thể running trước khi service ready. Một healthcheck có thể pass dù cấu hình môi trường không đúng. Vì vậy:
+A container can be running before the service is ready. A healthcheck can pass even with wrong environment config. Therefore:
 
-- Với lab, kiểm tra nội dung file `DEVELOPMENT-SETTINGS` và các giá trị env.
-- Với API, gọi endpoint thật và kiểm tra response.
-- Với database, chạy query schema/fixture và kiểm tra quyền.
-- Với CI test runner, bắt đúng exit code test; không coi exit code của `up -d` là kết quả nghiệp vụ.
+- In the lab, verify `DEVELOPMENT-SETTINGS` and the environment values.
+- For APIs, hit real endpoints and inspect responses.
+- For databases, run schema/fixture queries and check permissions.
+- In CI test runners, capture test exit codes directly; never treat `up -d`'s exit code as business test success.
 
-### Bước 8. Chỉ cleanup sau khi thu bằng chứng
+### Step 8. Clean Up Only After Gathering Evidence
 
-Trước `down`, thu logs và output kiểm tra liên quan. Với sự cố dữ liệu, ghi nhận volume name/mount source trước khi recreate hoặc xóa container. Không dùng `down --volumes` như thao tác debug mặc định.
+Before `down`, capture relevant logs and check outputs. For data incidents, record volume names and mount sources prior to recreating or removing containers. Never use `down --volumes` as a default debugging step.
 
-## 17. Bảng lỗi thường gặp và cách phân biệt nguyên nhân
+## 17. Common Errors Table and Root-Cause Distinction
 
-| Triệu chứng/thông báo | Lớp lỗi | Cần kiểm tra | Cách sửa hợp lý |
+| Symptom / Message | Error Layer | What to Check | Proper Fix |
 | --- | --- | --- | --- |
-| `mapping values are not allowed` | YAML parser | Colon-space, quotes, indent | Quote giá trị chứa `: `, sửa dòng được báo |
-| `did not find expected key` | YAML parser | Key trước đó, tab, quote/list sai | Kiểm tra dòng trước và cấu trúc indent |
-| `services must be a mapping` | Compose schema | `services` đang là list/null | Chuyển sang mapping theo service name |
-| Field không được chấp nhận | Compose schema/version | Tên/kiểu field, Compose CLI version | Sửa field hoặc nâng CLI khi cần tính năng mới |
-| `required variable is missing` | Interpolation | `${X:?}`, shell, `--env-file` | Cấp nguồn biến hợp lệ, không xóa guard |
-| Warning biến unset → blank | Interpolation | Biến typo hay thật sự optional? | Dùng `:-` hoặc cấp biến rõ, không bỏ qua warning vô điều kiện |
-| `invalid interpolation format` | Interpolation | Ký tự `$`, shell script trong command | Escape `$$` khi muốn container shell xử lý |
-| Model có giá trị từ shell thay vì file | Env precedence | Shell exported var có ưu tiên | Làm sạch/kiểm soát shell hoặc dùng session riêng |
-| Value empty thay vì fallback | Unset/empty | `${X-default}` vs `${X:-default}` | Chọn toán tử đúng semantics |
-| Biến trong `env_file` không xuất hiện | Runtime env/model | Trùng key trong `environment`, path sai | Đọc output cuối và precedence |
-| `--env-file` không tìm được file | CLI path | Working directory, path CLI | Chạy ở đúng folder hoặc truyền path rõ |
-| Service `env_file` không tìm được file | Model path | Base Compose file/path resolution | Sửa `env_file:` đúng đường và tồn tại |
-| File override không có tác dụng | File selection | Thiếu `-f`, sai order, `COMPOSE_FILE` | Dùng đúng bộ file cho config/up |
-| Port bị publish thêm | Merge | `ports` là unique sequence, không phải list replace tự động | Xem model, dùng override/reset đúng version hoặc chuyển port vào overlay |
-| Volume đọc dữ liệu khác | Merge/path/project | Cùng target đổi source, project name khác | Inspect `.Mounts`, giữ volume cũ khi điều tra |
-| `bind source path does not exist` | Host filesystem/runtime | Source đã resolve có tồn tại? | Sửa đường dẫn; tránh auto-create host path |
-| `not a directory` khi mount | Host/container path type | File bị tạo thành directory hoặc target không khớp | Kiểm tra source/target type, không xóa tùy tiện |
-| `port is already allocated` | Docker runtime/host | Process/container khác giữ host IP/port | Đổi mapping hoặc giải phóng đúng port |
-| `exec` thấy env cũ sau sửa YAML | Lifecycle | Chỉ restart container cũ | Dùng `up` để recreate với model mới |
-| `health: unhealthy` nhưng process chạy | Runtime/app | Probe sai URL, file/path/permission, readiness | Xem health log và app log, sửa probe/nguyên nhân |
-| `localhost:5432` không đến DB khác | Docker network | Container localhost không phải DB service | Dùng `db:5432` trên network chung |
-| `config` pass nhưng build fail | Build/filesystem | Context/Dockerfile/COPY/.dockerignore/registry | Kiểm tra đúng build inputs, không sửa schema bừa |
-| CI pass local nhưng fail runner | Environment/path/state | Host path cá nhân, env source, volume cũ, image cache | Build từ checkout, project/fixture/secret riêng |
-| Secret vô tình hiện trong log | An toàn thông tin | `config`/`inspect env`, log debug | Thu hồi quyền, hạn chế output, rotate nếu lộ |
+| `mapping values are not allowed` | YAML parser | Colon-space, quotes, indent | Quote values containing `: `, fix the reported line |
+| `did not find expected key` | YAML parser | Preceding key, tabs, mismatched quotes/lists | Check the prior line and indentation |
+| `services must be a mapping` | Compose schema | `services` is a list/null | Convert to a mapping keyed by service name |
+| Unrecognized field | Compose schema/version | Field name/type, Compose CLI version | Fix field or upgrade CLI when a new feature is needed |
+| `required variable is missing` | Interpolation | `${X:?}`, shell, `--env-file` | Supply a valid variable source; do not delete the guard |
+| Warning: unset var → blank | Interpolation | Typo or genuinely optional? | Use `:-` or supply explicitly; do not ignore warnings blindly |
+| `invalid interpolation format` | Interpolation | `$` character, shell script inside command | Escape `$$` when container shell should evaluate |
+| Model gets shell value instead of file | Env precedence | Exported shell var takes priority | Clean/control the shell or use an isolated session |
+| Value is empty instead of fallback | Unset vs. empty | `${X-default}` vs `${X:-default}` | Choose the operator matching desired semantics |
+| Variable in `env_file` missing | Runtime env/model | Key collision in `environment`, wrong path | Inspect final output and precedence |
+| `--env-file` file not found | CLI path | Working directory, CLI path | Run from the right folder or pass an explicit path |
+| Service `env_file` not found | Model path | Base Compose file / path resolution | Fix `env_file:` path and ensure file exists |
+| Override file has no effect | File selection | Missing `-f`, wrong order, `COMPOSE_FILE` | Use the exact same file set for `config` and `up` |
+| Extra port gets published | Merge | `ports` is a unique sequence, not auto-replaced | Check model; use version-supported override/reset or move port to overlay |
+| Volume reads different data | Merge/path/project | Same target swapped source, different project name | Inspect `.Mounts`; preserve old volume while investigating |
+| `bind source path does not exist` | Host filesystem/runtime | Does resolved source exist? | Fix path; avoid auto-creating host paths |
+| `not a directory` on mount | Host/container path type | File created as directory or target mismatch | Verify source/target types; avoid reckless deletion |
+| `port is already allocated` | Docker runtime/host | Another process/container holds host IP/port | Change mapping or stop the right owner |
+| `exec` shows old env after YAML edit | Lifecycle | Only restarted old container | Use `up` to recreate with the new model |
+| `health: unhealthy` while process runs | Runtime/app | Probe URL/file/path/permission wrong, or readiness | Inspect health log and app logs; fix probe or root cause |
+| `localhost:5432` fails to reach DB | Docker network | Container `localhost` is not the DB service | Use `db:5432` on a shared network |
+| `config` passes yet build fails | Build/filesystem | Context/Dockerfile/COPY/.dockerignore/registry | Verify build inputs; do not randomly tweak schema |
+| Passes locally in CI fails on runner | Environment/path/state | Personal host paths, env sources, stale volumes, image cache | Build from clean checkout, isolated project/fixtures/secrets |
+| Secret leaked in logs | Information security | `config`/`inspect env`, debug logs | Restrict access, scrub outputs, rotate exposed credentials |
 
-**Đọc bảng theo hướng “bằng chứng → tầng → hành động”, không theo hướng “cứ gặp lỗi thì thêm `restart: always`”.** Restart policy có thể tạo vòng lặp crash và che log nguyên nhân.
+**Read the table from "evidence → layer → action," never "whenever something fails, add `restart: always`."** Restart policies can trigger crash loops and hide root-cause logs.
 
-### 17.1. Phân biệt lỗi Compose CLI với lỗi của ứng dụng
+### 17.1. Distinguishing Compose CLI Errors from Application Errors
 
-Ví dụ hai thông báo:
+Compare two messages:
 
 ```text
 services must be a mapping
 ```
 
-và:
+and:
 
 ```text
 FATAL: database files are incompatible with server
 ```
 
-Thông báo đầu thuộc mô hình Compose; không có lý do liên quan tới volume database. Thông báo sau là lỗi do tiến trình PostgreSQL khi khởi chạy, có thể do image major mới không tương thích data directory cũ. Không “sửa” bằng cách thay `PG_VERSION`, xóa volume hoặc thay YAML theo phỏng đoán; cần kế hoạch database migration/backup riêng.
+The first belongs to the Compose model; it has nothing to do with database volumes. The second is a PostgreSQL startup error, likely because a new major image version is incompatible with an older data directory. Never "fix" it by swapping `PG_VERSION`, deleting volumes, or editing YAML blindly; follow a proper database migration/backup plan.
 
-### 17.2. Khi nào phải xem `docker inspect`?
+### 17.2. When Should You Inspect `docker inspect`?
 
-Nếu model `config` đã đúng nhưng runtime sai:
+When the `config` model is valid yet runtime behaves unexpectedly:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1535,7 +1535,7 @@ docker compose -p diag-yaml-lab \
   ps -a
 ```
 
-Lấy container ID rồi xem:
+Grab the container ID and inspect:
 
 ```bash
 cid="$(docker compose -p diag-yaml-lab \
@@ -1548,44 +1548,44 @@ docker inspect --format '{{.State.ExitCode}}' "$cid"
 docker inspect --format '{{.State.Error}}' "$cid"
 ```
 
-Nếu container đã bị xóa hoặc chưa được tạo do lỗi mount, `ps -q` có thể trống và `inspect` sẽ thất bại; lúc đó xem output `up`, `ps -a` và các file host. `State.Error` rỗng không có nghĩa ứng dụng không lỗi; đọc app logs và `ExitCode` riêng.
+If the container was deleted or never created due to a mount error, `ps -q` may be empty and `inspect` will fail; look at `up` output, `ps -a`, and host files instead. An empty `State.Error` does not mean the app had no errors; check app logs and `ExitCode` separately.
 
-## 18. Phòng ngừa trong CI: fail sớm, ít làm lộ dữ liệu
+## 18. Prevention in CI: Fail Early, Leak Minimal Data
 
-### 18.1. Cấu trúc preflight tối thiểu
+### 18.1. Minimal Preflight Structure
 
-Trong pipeline có Compose base + CI overlay riêng, thứ tự thường là:
+In a pipeline with a base Compose file plus a CI overlay, the typical sequence is:
 
 ```text
-Checkout commit xác định
+Checkout specific commit
        |
        v
-Cấp env file/secret file từ CI secret store
+Provision env file / secret files from CI secret store
        |
        v
-Chọn project name duy nhất và Docker context
+Pick unique project name and Docker context
        |
        v
-docker compose config --quiet (đúng base + CI)
+docker compose config --quiet (exact base + CI)
        |
        v
-Kiểm tra field quan trọng trong model JSON (không in secrets)
+Assert key fields in JSON model (without printing secrets)
        |
        v
-Kiểm tra đường dẫn source/secret/build context
+Verify source / secret / build context paths
        |
        v
-Build/pull, up --wait và test job
+Build/pull, up --wait, and run test job
        |
        v
-Thu exit code + logs, cleanup đúng project
+Collect exit code + logs, clean up project
 ```
 
-Không dùng output config từ **dev overlay** để xác nhận CI. Một file dev có thể thêm host ports và bind mounts; nếu pipeline nạp cả base+dev+CI, cấu hình cuối có thể vẫn giữ các phần dev đó.
+Never use config output from a **dev overlay** to validate CI. A dev file can add host ports and bind mounts; if a pipeline loads base+dev+CI together, the final config may keep those dev entries.
 
-### 18.2. Bắt lỗi model trong CI
+### 18.2. Catching Model Errors in CI
 
-Ví dụ minh họa shell ở một repository có `compose.yaml`, `compose.ci.yaml` và `env/ci.env`:
+Illustrative shell example in a repository containing `compose.yaml`, `compose.ci.yaml`, and `env/ci.env`:
 
 ```sh
 #!/bin/sh
@@ -1598,21 +1598,21 @@ docker compose -p "$CI_PROJECT" \
   -f compose.yaml -f compose.ci.yaml \
   config --quiet
 
-# Chỉ đi tiếp khi model hợp lệ và source files đã được cấp.
-# Sau đó build/up/test theo đúng tập file/biến của lệnh config.
+# Proceed only when the model is valid and source files are provisioned.
+# Then build/up/test using the exact same files and variables as config.
 ```
 
-Trong đoạn script:
+In this script:
 
-- `set -eu` giúp lệnh `config` fail thì job dừng trước khi tạo container.
-- `CI_PROJECT` phải là tên hợp lệ, duy nhất và được kiểm soát; với pipeline thật cần validate/sanitize giá trị từ runner.
-- Trong **file shell script thực** như đoạn trên, dùng `$CI_PROJECT` (một dấu `$`) để shell bên ngoài container mở rộng biến. Nếu chuyển **nội dung shell command vào trường `command:` của Compose YAML**, khi đó phải dùng `$$CI_PROJECT` để tránh Compose CLI nội suy trước. Hai ngữ cảnh khác nhau, không nên copy nguyên biểu thức escape giữa chúng.
+- `set -eu` stops the job before creating containers if `config` fails.
+- `CI_PROJECT` must be valid, unique, and controlled; in real pipelines, validate/sanitize runner-provided values.
+- Inside an **actual shell script file** like this, use `$CI_PROJECT` (single `$`) so the outer shell expands it. When embedding **shell commands inside `command:` in Compose YAML**, use `$$CI_PROJECT` to prevent the Compose CLI from interpolating it prematurely. The two contexts differ; never copy escaping verbatim between them.
 
-Đoạn script trên chỉ thực hiện bước **validate model**; nó không tự build, chạy test hoặc cleanup. Với pipeline thật, cần thêm project ID đã sanitize, cấp file secret từ runner, test exit code và quy trình dọn đúng tài nguyên.
+This script performs only **model validation**; it does not build, run tests, or clean up. Real pipelines add sanitized project IDs, runner-provisioned secret files, test exit-code checks, and proper resource teardown.
 
-### 18.3. Kiểm tra JSON mà không dump toàn bộ model
+### 18.3. Checking JSON Without Dumping the Whole Model
 
-Nếu CI có `jq` và service `api`, có thể kiểm tra vài invariant không nhạy cảm, ví dụ:
+If CI has `jq` and an `api` service, you can assert non-sensitive invariants, e.g.:
 
 ```bash
 docker compose -p ci-example \
@@ -1626,38 +1626,38 @@ docker compose -p ci-example \
   '
 ```
 
-Đây là ví dụ **tùy chọn**, không phải lệnh chạy trên lab BusyBox vì lab không có service `api`. Nếu model có secrets trong environment, output JSON đã được truyền tới pipeline `jq` trong cùng job dù không in; quản lý process/log/artifact và quyền runner phù hợp.
+This is an **optional** example, not a command for the BusyBox lab since that lab has no `api` service. If a model contains secrets in `environment`, the JSON output still passes through `jq` in the same job even if not printed; manage processes, logs, artifacts, and runner permissions accordingly.
 
-### 18.4. Giữ exit code của test, không để cleanup che lỗi
+### 18.4. Preserve the Test Exit Code; Never Let Cleanup Mask Failures
 
-Một pipeline nên coi:
+A pipeline should treat:
 
 ```bash
 docker compose ... up -d
 ```
 
-chỉ là bước **dựng service**, không phải integration test đã pass. Với test job hữu hạn, dùng `docker compose run --rm test` hoặc luồng phù hợp, capture exit code của job, thu logs rồi cleanup.
+as merely **starting services**, not a passing integration test. For finite test jobs, use `docker compose run --rm test` or a suitable test flow, capture the job's exit code, collect logs, and then clean up.
 
-**Không** dùng `down --volumes` nếu project có database dữ liệu thật hoặc resource chia sẻ. Việc cleanup phải kiểm tra project name và ownership, đặc biệt khi CI jobs chạy song song.
+**Never** run `down --volumes` if the project has real database data or shared resources. Cleanup must verify project name and ownership, especially when CI jobs run concurrently.
 
-### 18.5. Chia sẻ lỗi mà không chia sẻ secret
+### 18.5. Sharing Errors Without Sharing Secrets
 
-Khi mở ticket, thông tin có ích gồm:
+Helpful info when filing a ticket:
 
-- Lệnh đã chạy với tên file và thứ tự (loại bỏ token).
-- Compose version, Docker context và OS.
-- Đoạn YAML **đã ẩn mọi giá trị nhạy cảm**, vẫn giữ indent/key/type liên quan.
-- Thông báo lỗi đầu tiên có timestamp/dòng/cột.
-- Field cuối bị sai từ `config` (chỉ trích xuất giá trị không nhạy cảm).
-- Runtime status, mount type/path đã xử lý ẩn thông tin riêng, health/log của service liên quan.
+- Exact command run, with file names and order (tokens removed).
+- Compose version, Docker context, and OS.
+- YAML excerpt **with all sensitive values masked**, preserving indentation, keys, and types.
+- First error message with timestamp/line/column.
+- Misconfigured final field from `config` (extracting non-sensitive values only).
+- Runtime status, redacted mount type/path, and relevant service health/logs.
 
-Tránh đính kèm nguyên `.env`, secret files, `docker inspect .Config.Env` hoặc file dump database. Nếu đã lỡ lộ token/password, cần thực hiện rotation và xử lý sự cố theo chính sách.
+Avoid attaching raw `.env`, secret files, `docker inspect .Config.Env`, or database dumps. If a token/password was accidentally exposed, rotate it and follow incident response policy.
 
-## 19. Bài tập thực hành tự kiểm tra
+## 19. Self-Check Practice Exercises
 
-### Câu 1. Sai indent hay sai image?
+### Question 1. Indentation Error or Image Error?
 
-Cho:
+Given:
 
 ```yaml
 services:
@@ -1665,11 +1665,11 @@ services:
   image: nginx:stable-alpine
 ```
 
-Vì sao lỗi xuất hiện trước khi pull image?
+Why does an error appear before pulling any image?
 
-**Đáp án:** `image` bị đặt ngang cấp với `api`, nên cấu trúc Compose model sai. Sửa indent để `image` thuộc service. Không cần thay image tag hoặc kiểm tra registry trước.
+**Answer:** `image` is indented at the same level as `api`, breaking the Compose model structure. Fix indentation so `image` sits under the service. No need to change image tags or check the registry first.
 
-### Câu 2. Parser YAML và Compose schema có giống nhau?
+### Question 2. Are the YAML Parser and Compose Schema Identical?
 
 ```yaml
 services:
@@ -1677,119 +1677,119 @@ services:
       image: nginx:stable-alpine
 ```
 
-**Đáp án:** Không. Cú pháp này có thể parse thành list hợp lệ theo YAML, nhưng `services` của Compose cần mapping. `config --quiet` phát hiện ở tầng model.
+**Answer:** No. This parses as a valid YAML list, whereas Compose requires `services` to be a mapping. `config --quiet` catches it at the model layer.
 
-### Câu 3. Biến empty và toán tử `:-`
+### Question 3. Empty Variable and `:-`
 
-File env có `FEATURE_FLAG=` (empty). Compose dùng `${FEATURE_FLAG:-disabled}`. Giá trị cuối là gì?
+An env file sets `FEATURE_FLAG=` (empty). Compose uses `${FEATURE_FLAG:-disabled}`. What is the final value?
 
-**Đáp án:** `disabled`, vì `:-` dùng fallback khi biến unset hoặc set thành chuỗi rỗng.
+**Answer:** `disabled`, because `:-` applies the fallback when the variable is unset or set to an empty string.
 
-### Câu 4. Biến empty và toán tử `-`
+### Question 4. Empty Variable and `-`
 
-Cùng file env có `FEATURE_FLAG=` nhưng Compose dùng `${FEATURE_FLAG-disabled}`. Giá trị cuối?
+With the same env file `FEATURE_FLAG=`, Compose uses `${FEATURE_FLAG-disabled}`. Final value?
 
-**Đáp án:** Chuỗi rỗng, vì toán tử `-` chỉ dùng fallback khi biến **không được đặt**.
+**Answer:** Empty string, because `-` applies the fallback only when the variable is **unset**.
 
-### Câu 5. Shell ghi đè env file
+### Question 5. Shell Overrides Env File
 
-`env/dev.env` đặt `RUN_MODE=development`; shell export `RUN_MODE=staging`. Compose có `RUN_MODE: "${RUN_MODE:-dev}"`. Mong đợi?
+`env/dev.env` sets `RUN_MODE=development`; the shell exports `RUN_MODE=staging`. Compose has `RUN_MODE: "${RUN_MODE:-dev}"`. Expected value?
 
-**Đáp án:** `staging` theo biến shell có ưu tiên trong trường hợp này. Cần kiểm tra môi trường gọi Compose và output `config`.
+**Answer:** `staging`, because the shell variable takes precedence here. Check the environment invoking Compose and `config` output.
 
-### Câu 6. Vì sao service `env_file` không thắng?
+### Question 6. Why Did Service `env_file` Not Win?
 
-`runtime/app.env` có `RUN_MODE=from-service-file`, service `environment` lại khai báo `RUN_MODE: "${RUN_MODE:-base}"`. Tại sao container dùng giá trị khác?
+`runtime/app.env` sets `RUN_MODE=from-service-file`, while service `environment` declares `RUN_MODE: "${RUN_MODE:-base}"`. Why does the container get a different value?
 
-**Đáp án:** `environment` của service ưu tiên hơn key trùng từ `env_file`. Chẩn đoán bằng model cuối và runtime env đã chọn, không xóa env file tùy tiện.
+**Answer:** Service `environment` takes precedence over matching keys from `env_file`. Diagnose using the final model and selected runtime env rather than deleting the env file blindly.
 
-### Câu 7. Dấu `$` trong `command`
+### Question 7. `$` Inside `command`
 
-Trong Compose YAML có lệnh shell `echo "$USER"`. Bạn muốn shell **trong container** mở rộng `USER` thay vì Compose nội suy từ host. Làm gì?
+In Compose YAML you have `echo "$USER"`. You want the shell **inside the container** to expand `USER` instead of Compose interpolating it from the host. What should you do?
 
-**Đáp án:** Dùng `echo "$$USER"` trong **Compose YAML**. Nếu viết một shell script `.sh` chạy ngoài YAML, dùng cú pháp shell bình thường `$USER`.
+**Answer:** Write `echo "$$USER"` inside **Compose YAML**. If writing a standalone `.sh` script outside YAML, use normal shell syntax `$USER`.
 
-### Câu 8. Overlay đặt trong thư mục con
+### Question 8. Overlay Placed in a Subdirectory
 
-Base là `compose.yaml` ở root; overlay là `overlays/compose.dev.yaml` và có source `./config/dev.txt`. Khi chạy `-f compose.yaml -f overlays/compose.dev.yaml` từ root, source thường dựa vào đâu?
+Base is `compose.yaml` in root; overlay is `overlays/compose.dev.yaml` with source `./config/dev.txt`. Running `-f compose.yaml -f overlays/compose.dev.yaml` from root, what is the source typically resolved against?
 
-**Đáp án:** Dựa trên base/project directory theo quy tắc nhiều `-f`, không mặc nhiên dựa vào `overlays/`. Xác nhận bằng đường dẫn đã resolve trong `docker compose config`.
+**Answer:** Against the base/project directory under multi-`-f` rules, not `overlays/` by default. Verify via resolved paths in `docker compose config`.
 
-### Câu 9. `--env-file` chạy từ thư mục khác
+### Question 9. `--env-file` Invoked from Another Directory
 
-Developer đứng ở parent folder, chỉ định `-f project/compose.yaml` nhưng vẫn dùng `--env-file env/dev.env`. Compose không tìm thấy env file. Sửa gì?
+A developer runs from the parent folder, passing `-f project/compose.yaml` while still passing `--env-file env/dev.env`. Compose cannot find the env file. What needs fixing?
 
-**Đáp án:** Path của `--env-file` thuộc ngữ cảnh working directory của CLI. Dùng `--env-file project/env/dev.env` hoặc chạy lệnh từ project folder. Không nhầm với service `env_file`.
+**Answer:** `--env-file` paths belong to the CLI's working directory context. Pass `--env-file project/env/dev.env` or invoke the command from the project directory. Do not confuse it with service `env_file`.
 
-### Câu 10. Bind source sai kiểu
+### Question 10. Wrong Bind Source Type
 
-Ứng dụng mong `/etc/app/config.yaml` là file, nhưng host source thiếu và short syntax tự tạo nhầm source thành directory. Lỗi nào có thể xuất hiện và khắc phục?
+The app expects `/etc/app/config.yaml` to be a file, yet the host source was missing and short syntax created it as a directory. What error can occur, and how do you fix it?
 
-**Đáp án:** Có thể gặp lỗi kiểu `not a directory` hoặc mount target mismatch. Dùng source file tồn tại đúng loại và long syntax `create_host_path: false`; kiểm tra dữ liệu trước khi xóa một host path vừa bị tạo.
+**Answer:** Errors such as `not a directory` or mount target mismatch. Create a real file of the right type and use long syntax with `bind.create_host_path: false`; inspect any contents before removing a mistakenly created host path.
 
-### Câu 11. Vì sao `config` pass nhưng `up` fail?
+### Question 11. Why Did `config` Pass Yet `up` Failed?
 
-`config --quiet` đạt, nhưng `up` báo `port is already allocated`. Có phải YAML parser sai?
+`config --quiet` succeeded, yet `up` fails with `port is already allocated`. Is the YAML parser broken?
 
-**Đáp án:** Không. `config` không bind host port; Docker Engine kiểm tra xung đột khi tạo container. Kiểm tra host address/port và container/process khác, thay mapping hoặc dừng đúng owner có kiểm soát.
+**Answer:** No. `config` does not bind host ports; Docker Engine checks for conflicts when creating containers. Check host address/port and competing containers/processes, then adjust the mapping or stop the conflicting owner cleanly.
 
-### Câu 12. Source volume nào được sử dụng?
+### Question 12. Which Volume Source Is Used?
 
-Base có mount `data_a:/var/lib/app`; overlay có `data_b:/var/lib/app`. Nếu không thấy dữ liệu cũ, có chắc `data_a` đã bị xóa không?
+Base mounts `data_a:/var/lib/app`; overlay mounts `data_b:/var/lib/app`. If old data seems missing, is `data_a` definitely deleted?
 
-**Đáp án:** Không. Mount cùng target có thể bị thay source theo merge; dữ liệu cũ có thể vẫn nằm trong named volume khác. Kiểm tra `config`/`inspect .Mounts` và volume thực trước khi xử lý dữ liệu.
+**Answer:** No. Merging mounts with the same target can replace the source; old data may still sit in the other named volume. Inspect `config`/`inspect .Mounts` and live volumes before touching data.
 
-### Câu 13. Đổi YAML nhưng chỉ restart
+### Question 13. Edited YAML, Only Ran `restart`
 
-`docker compose config` hiển thị `APP_MODE=ci`, nhưng `exec printenv APP_MODE` trong container vẫn là `dev`. Vì sao?
+`docker compose config` shows `APP_MODE=ci`, yet `exec printenv APP_MODE` inside the container still prints `dev`. Why?
 
-**Đáp án:** Container có thể chưa recreate để nhận environment mới. `restart` không áp model YAML mới. Chạy `up -d` đúng bộ tham số, kiểm tra container ID và runtime.
+**Answer:** The container has not been recreated to receive the new environment. `restart` does not apply a new YAML model. Run `up -d` with the exact arguments, then check container ID and runtime.
 
-### Câu 14. DB healthy nhưng bảng không tồn tại
+### Question 14. DB Healthy Yet Table Missing
 
-`pg_isready` trả thành công, API query báo `relation does not exist`. Có nên sửa indent của `depends_on` cho đến khi hết lỗi?
+`pg_isready` succeeds, yet API queries fail with `relation does not exist`. Should you keep tweaking `depends_on` indentation until it goes away?
 
-**Đáp án:** Không nếu model đã hợp lệ. Healthcheck kết nối không chứng minh init/migration/seed đã hoàn tất. Kiểm tra schema, init logs, migration job, volume/DB được dùng, rồi sửa nguyên nhân tương ứng.
+**Answer:** Not if the model is already valid. A connection healthcheck does not prove init, migrations, or seeding finished. Check schema, init logs, migration job, and active volume/DB, then fix the real cause.
 
-### Câu 15. Lệnh nào nên chạy trước?
+### Question 15. Which Command Should Run First?
 
-Một stack chứa PostgreSQL production đang lỗi `required variable is missing`. Bạn có nên chạy `docker compose down --volumes` để “reset cấu hình” không?
+A production PostgreSQL stack fails with `required variable is missing`. Should you run `docker compose down --volumes` to "reset the configuration"?
 
-**Đáp án:** Tuyệt đối không. Đây là lỗi nội suy biến trước khi container có thể được tạo đúng. Dùng `config --quiet`, kiểm tra nguồn biến và không động vào volume database.
+**Answer:** Absolutely not. That is a variable interpolation error before containers can even be properly created. Use `config --quiet`, check variable sources, and do not touch database volumes.
 
-## 20. Checklist chẩn đoán trước khi thay đổi stack
+## 20. Diagnostic Checklist Before Modifying a Stack
 
-- [ ] Tôi biết đúng `SERVICE_NAME`/bối cảnh module và service thực sự đang lỗi, không sửa theo tên folder suy đoán.
-- [ ] Tôi ghi nhận working directory, Docker context, Compose version và project name trước khi thử lệnh.
-- [ ] Tôi xác định đúng danh sách `-f` và **thứ tự file**; không kiểm tra base rồi chạy base+overlay.
-- [ ] Tôi phân biệt parser YAML với Compose schema và lỗi runtime.
-- [ ] Tôi kiểm tra **spaces, indent, mapping/list, colon/quotes, duplicate keys** của YAML.
-- [ ] Tôi không coi một file parse được là đủ bảo đảm model Compose hợp lệ.
-- [ ] Tôi biết nguồn nội suy biến là shell, `.env` hay `--env-file` nào.
-- [ ] Tôi phân biệt **unset** và **empty**, dùng `:-`/`-`/`:?` đúng semantics.
-- [ ] Tôi escape `$$` đúng khi command trong Compose YAML phải để shell container xử lý biến.
-- [ ] Tôi phân biệt CLI `--env-file` với service `env_file` và `environment` runtime.
-- [ ] Tôi không in bí mật từ `config`/`inspect`/logs lên ticket hoặc CI artifacts công khai.
-- [ ] Tôi chạy `docker compose config --quiet` trước `up`.
-- [ ] Tôi đọc `config` hoặc `--format json` để kiểm tra **giá trị cuối sau merge**.
-- [ ] Tôi xem full `ports` để phát hiện port được thêm chứ không bị thay.
-- [ ] Tôi xem source **và** target của `volumes`, kể cả mount type và RW/RO.
-- [ ] Tôi biết path trong overlay không mặc nhiên lấy thư mục của overlay làm base.
-- [ ] Tôi phân biệt đường dẫn của `--env-file` ở CLI và đường dẫn `env_file` trong model.
-- [ ] Tôi kiểm tra host bind source tồn tại, đúng kiểu, có quyền đọc và nằm ở đúng Docker Engine host.
-- [ ] Tôi ưu tiên `create_host_path: false` cho file bind bắt buộc để tránh tạo nhầm directory host.
-- [ ] Tôi không nhầm named volume `data` với bind mount `./data`, không vội kết luận dữ liệu bị xóa.
-- [ ] Tôi chỉ dùng `ps`/`logs`/`inspect` sau khi model hợp lệ và biết lệnh đã tới tầng runtime.
-- [ ] Tôi không dùng `restart` để kỳ vọng áp environment/volume/port/image mới.
-- [ ] Tôi kiểm tra readiness và dữ liệu nghiệp vụ, không chỉ `running` hoặc `pg_isready`.
-- [ ] Tôi không xóa/format/chown volume chứa dữ liệu chỉ để xử lý lỗi YAML hoặc path.
-- [ ] Tôi thu bằng chứng cần thiết trước cleanup và giữ exit code thật của bước test CI.
+- [ ] I know the exact `SERVICE_NAME`/module context and which service is actually failing, rather than guessing from folder names.
+- [ ] I record working directory, Docker context, Compose version, and project name before running commands.
+- [ ] I specify the exact `-f` list and **file order**; I do not check base alone when running base+overlay.
+- [ ] I distinguish YAML parser errors from Compose schema errors and runtime errors.
+- [ ] I check **spaces, indentation, mappings/lists, colons/quotes, and duplicate keys** in YAML.
+- [ ] I do not treat valid YAML parsing as proof of a valid Compose model.
+- [ ] I know whether interpolation variables come from shell, `.env`, or `--env-file`.
+- [ ] I distinguish **unset** from **empty**, using `:-`/`-`/`:?` with accurate semantics.
+- [ ] I escape `$$` properly when commands inside Compose YAML require the container shell to evaluate variables.
+- [ ] I distinguish CLI `--env-file` from service `env_file` and runtime `environment`.
+- [ ] I never paste secrets from `config`/`inspect`/logs into tickets or public CI artifacts.
+- [ ] I run `docker compose config --quiet` before `up`.
+- [ ] I inspect `config` or `--format json` to verify **final merged values**.
+- [ ] I inspect full `ports` to spot appended ports that were not replaced.
+- [ ] I inspect both source **and** target of `volumes`, including mount type and RW/RO.
+- [ ] I know paths in an overlay do not default to the overlay's directory as base.
+- [ ] I distinguish CLI `--env-file` paths from `env_file` paths in the model.
+- [ ] I verify host bind sources exist, match file/directory type, are readable, and live on the right Docker Engine host.
+- [ ] I prefer `create_host_path: false` for required file binds to avoid silently creating host directories.
+- [ ] I do not confuse named volume `data` with bind mount `./data`, nor jump to conclusions that data was deleted.
+- [ ] I use `ps`/`logs`/`inspect` only after verifying the model is valid and execution reached runtime.
+- [ ] I do not expect `restart` to apply new environment variables, volumes, ports, or images.
+- [ ] I verify readiness and business data, not just `running` or `pg_isready`.
+- [ ] I never delete, format, or `chown` data-bearing volumes just to resolve YAML or path errors.
+- [ ] I gather needed evidence before cleanup and preserve real CI test exit codes.
 
-## 21. Dọn lab đúng phạm vi và tổng kết
+## 21. Scoped Lab Cleanup and Summary
 
-### 21.1. Dọn service checker không xóa dữ liệu khác
+### 21.1. Clean Up Service `checker` Without Deleting Other Data
 
-Sau khi hoàn thành, trong đúng thư mục `compose-diagnostics-lab/` và khi chắc chắn `diag-yaml-lab` thuộc về bạn:
+When finished, from inside `compose-diagnostics-lab/` and after confirming `diag-yaml-lab` belongs to you:
 
 ```bash
 docker compose -p diag-yaml-lab \
@@ -1808,23 +1808,23 @@ docker compose -p diag-yaml-lab \
   down
 ```
 
-Lab này không khai báo named volume, không có database và không cần `down --volumes`. Những file `config/*.txt`, `env/*.env`, `runtime/app.env` trên host được giữ nguyên.
+This lab declares no named volumes or databases and does not need `down --volumes`. Host files `config/*.txt`, `env/*.env`, and `runtime/app.env` are preserved.
 
-Nếu trong lúc làm bài bạn đã thay `source` của overlay thành một file sai, hãy **khôi phục `./config/dev.txt` trước khi chạy lệnh dọn** để mọi thao tác tham chiếu cùng model dự kiến. Không dùng cleanup như một cách chữa missing-file hoặc nhầm project.
+If during the exercises you altered the overlay's `source` to a nonexistent file, **restore `./config/dev.txt` before running cleanup** so every command targets the same expected model. Never use cleanup as a workaround for missing files or wrong projects.
 
-### 21.2. Cần chứng minh được điều gì?
+### 21.2. What Should You Be Able to Prove?
 
-| Bằng chứng | Kết luận |
+| Evidence | Conclusion |
 | --- | --- |
-| Lỗi colon-space xuất hiện ở `config` | Parser YAML bị sai; chưa liên quan Docker runtime |
-| `services` dạng list bị từ chối | YAML parse được nhưng model Compose sai |
-| `CHECKER_LABEL` thiếu gây fail trước `up` | `:?` giúp phát hiện biến bắt buộc |
-| `RUN_MODE` đổi theo CLI env/shell | Interpolation phụ thuộc nguồn và ưu tiên |
-| `FEATURE_FLAG` empty thành `disabled` | Toán tử `:-` có hiệu lực với empty |
-| `RUNTIME_COLOR=blue` vào container | `env_file` của service cấp runtime environment |
-| Source mount cuối là `config/dev.txt` | Overlay thay mount cùng target, path resolve theo base |
-| `create_host_path: false` làm missing bind source bị từ chối | Không tạo nhầm host directory để che lỗi |
-| `config` đạt nhưng runtime mount fail | Model hợp lệ chưa chứng minh host source/mount thực tế hợp lệ |
-| `inspect .Mounts` và `exec cat` cho cùng file | Runtime đã áp dụng đúng mount dự kiến |
+| Colon-space error reported by `config` | YAML parser error; unrelated to Docker runtime |
+| List-form `services` rejected | Valid YAML syntax, invalid Compose model |
+| Missing `CHECKER_LABEL` fails before `up` | `:?` catches missing required variables early |
+| `RUN_MODE` changes per CLI env/shell | Interpolation follows source and precedence |
+| Empty `FEATURE_FLAG` becomes `disabled` | `:-` operator applies to empty values |
+| `RUNTIME_COLOR=blue` reaches container | Service `env_file` supplies runtime environment |
+| Final mount source is `config/dev.txt` | Overlay replaces mount at same target; path resolves from base |
+| `create_host_path: false` rejects missing bind source | Prevents silently creating host directories to mask bugs |
+| `config` passes yet runtime mount fails | Valid model does not prove host source/mount validity |
+| `inspect .Mounts` and `exec cat` match | Runtime applied the expected mount |
 
-**Ghi nhớ:** Chẩn đoán Compose theo thứ tự **cú pháp YAML → Compose schema → nội suy biến → merge nhiều file → đường dẫn đã resolve → Docker Engine/runtime → kiểm thử ứng dụng**. Dùng `docker compose config --quiet` để fail sớm và `docker compose config`/`--format json` để đọc **model cuối**. Phân biệt `--env-file` của CLI với `env_file`/`environment` của service, **unset** với **empty**, file path host với container target, và config dự kiến với container thực tế. Khi đã tới runtime, dùng `ps`, `logs`, `inspect` và test nghiệp vụ để tìm bằng chứng. Không bao giờ biến một lỗi YAML hoặc đường dẫn thành lý do xóa volume dữ liệu đang có.
+**Remember:** Diagnose Compose in order: **YAML syntax → Compose schema → variable interpolation → multi-file merge → resolved paths → Docker Engine/runtime → application testing**. Use `docker compose config --quiet` to fail fast and `docker compose config`/`--format json` to inspect the **final model**. Distinguish CLI `--env-file` from service `env_file`/`environment`, **unset** from **empty**, host file paths from container targets, and desired config from live containers. Once at runtime, use `ps`, `logs`, `inspect`, and business tests to gather evidence. Never turn a YAML or path error into an excuse to wipe existing data volumes.

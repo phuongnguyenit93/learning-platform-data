@@ -1,45 +1,45 @@
-# Theo dõi tỷ lệ thành công, tỷ lệ lỗi, độ trễ và mức sử dụng tài nguyên
+# Tracking Success Rate, Error Rate, Latency, and Resource Utilization
 
-Một API trả `200 OK` cho phần lớn request có thể vẫn gây trải nghiệm tệ: 5% yêu cầu mất hơn 8 giây, một số giao dịch tạo đơn chỉ được **tiếp nhận** bằng `202 Accepted` nhưng không bao giờ hoàn thành, hoặc số kết nối database đã chạm giới hạn khiến lỗi tăng mạnh vào giờ cao điểm. Ngược lại, tỷ lệ `404` cao trên một endpoint bị quét có thể khiến biểu đồ “lỗi” đỏ rực dù những người dùng hợp lệ vẫn truy cập bình thường.
+An API returning `200 OK` for most requests can still deliver a poor experience: 5% of requests take over 8 seconds, some order-creation transactions are only **accepted** with `202 Accepted` yet never complete, or database connections hit their limit causing errors to spike during peak hours. Conversely, a high `404` rate on a scanned endpoint can turn an "error" chart bright red even while legitimate users access the system normally.
 
-Muốn vận hành API đáng tin, không thể chỉ theo dõi tổng số request hoặc số exception. Cần xác định **thành công được hiểu như thế nào**, phân loại lỗi theo trách nhiệm, đo **phân phối độ trễ** thay vì chỉ giá trị trung bình và quan sát **tài nguyên đang được sử dụng hoặc bị bão hòa**. Các tín hiệu đó phải nối được với một request, một thao tác nghiệp vụ, một phiên bản triển khai và những hệ thống phụ thuộc để hỗ trợ chẩn đoán, cảnh báo và cải thiện thiết kế.
+To operate an API reliably, one cannot monitor only total request counts or exception counts. One must define **how success is understood**, classify errors by responsibility, measure **latency distributions** instead of only averages, and observe **resources being used or saturated**. Those signals must connect back to a request, a business operation, a deployment version, and dependent systems to support diagnosis, alerting, and design improvements.
 
-Bài thuộc chương **Khả năng quan sát và vận hành API** của module **INTEGRATION_API_FUNDAMENTALS**. Trong mục tiêu xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, ta sẽ gắn request-response, HTTP status, retry, bảo mật, hiệu năng, caching và tác vụ bất đồng bộ với một hệ đo lường phản ánh **cam kết mà client thực sự quan sát**.
+This lesson belongs to the **API Observability and Operations** chapter of the **INTEGRATION_API_FUNDAMENTALS** module. With the goal of building a foundation for designing APIs as **communication contracts between systems**, we connect request-response, HTTP statuses, retries, security, performance, caching, and asynchronous jobs to a measurement system reflecting **the commitments clients actually observe**.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **tỷ lệ thành công HTTP**, **thành công nghiệp vụ**, **tỷ lệ lỗi** và **availability SLI**.
-- Định nghĩa mẫu số, tập request hợp lệ, cách phân loại `4xx`/`5xx`/timeout và SLO có thể kiểm chứng.
-- Đo độ trễ theo percentile/histogram, hiểu sự khác nhau giữa độ trễ tại gateway, origin và client.
-- Theo dõi throughput, CPU, memory, connection pool, queue và saturation để tìm nút thắt.
-- Thiết kế dashboard, alert, metric labels và trace/log correlation có kiểm soát cardinality và dữ liệu nhạy cảm.
-- Xây quy trình điều tra khi error rate hoặc p99 tăng, kiểm thử observability và tránh các ngộ nhận trong vận hành.
+- Distinguish **HTTP success rate**, **business success**, **error rate**, and **availability SLI**.
+- Define the denominator, eligible request set, classification of `4xx`/`5xx`/timeouts, and verifiable SLOs.
+- Measure latency via percentiles/histograms and understand differences among gateway, origin, and client latency.
+- Monitor throughput, CPU, memory, connection pools, queues, and saturation to locate bottlenecks.
+- Design dashboards, alerts, metric labels, and trace/log correlation while controlling cardinality and sensitive data.
+- Build investigation workflows when error rate or p99 rises, test observability, and avoid operational misconceptions.
 
-## 1. Bốn câu hỏi cơ bản khi quan sát một API
+## 1. Four Fundamental Questions When Observing an API
 
-Bốn câu hỏi là:
+The four questions are:
 
-1. **Bao nhiêu yêu cầu đã đến?** — Lưu lượng, tốc độ yêu cầu và cơ cấu operation.
-2. **Bao nhiêu yêu cầu đạt kết quả được cam kết?** — Thành công, lỗi và availability.
-3. **Client phải đợi bao lâu?** — Độ trễ, tail latency và timeout.
-4. **Hệ thống còn bao nhiêu năng lực xử lý?** — Tài nguyên, saturation, queue, concurrency và dependency health.
+1. **How many requests arrived?** — Traffic, request rate, and operation mix.
+2. **How many requests achieved the committed outcome?** — Success, errors, and availability.
+3. **How long did clients wait?** — Latency, tail latency, and timeouts.
+4. **How much processing capacity remains?** — Resources, saturation, queuing, concurrency, and dependency health.
 
-Một dashboard chỉ trả lời một câu hỏi thường không đủ. Ví dụ lưu lượng giảm có thể khiến CPU giảm nhưng cũng có thể do **gateway đã bắt đầu từ chối request**. CPU thấp không có nghĩa API khỏe nếu database connection pool bị chặn và mọi worker đang chờ.
+A dashboard answering only one question is rarely sufficient. For instance, falling traffic can make CPU drop, yet it could also happen because **the gateway has started rejecting requests**. Low CPU does not mean the API is healthy if the database connection pool is blocked and every worker is waiting.
 
-| Tín hiệu | Dữ liệu cần thu | Trả lời được | Dễ hiểu sai |
+| Signal | Data to collect | What it answers | Easy to misinterpret |
 |---|---|---|---|
-| **Traffic** | Request/giây, operation, method | Khối lượng vào và thay đổi tải | RPS thấp có thể do hệ thống mất khả năng nhận request |
-| **Success/error** | Status, outcome, timeout, rejection | Client có nhận kết quả phù hợp không | 202 không đồng nghĩa nghiệp vụ đã hoàn tất |
-| **Latency** | Duration/histogram, timeout, percentiles | Client chờ bao lâu, tail tệ thế nào | Trung bình đẹp có thể che p99 rất xấu |
-| **Resource/saturation** | CPU, memory, DB pool, queue, in-flight | Hệ thống còn dư năng lực không | CPU thấp nhưng connection pool có thể đã đầy |
-| **Dependency** | Upstream calls, error/latency, queue lag | Có lỗi lan truyền từ dịch vụ khác không | Gộp lỗi provider vào lỗi business client |
-| **Business outcome** | Order completed, payment reconciled | Mục tiêu nghiệp vụ có hoàn tất không | HTTP 200/202 chỉ mô tả một bước giao tiếp |
+| **Traffic** | Requests/sec, operation, method | Incoming volume and load shifts | Low RPS may mean the system lost the ability to receive requests |
+| **Success/error** | Status, outcome, timeout, rejection | Are clients getting appropriate results? | 202 does not mean business completion |
+| **Latency** | Duration/histogram, timeouts, percentiles | How long clients wait, how bad the tail is | A good mean can hide a terrible p99 |
+| **Resource/saturation** | CPU, memory, DB pool, queue, in-flight | Does the system have spare capacity? | CPU is low yet the connection pool may be full |
+| **Dependency** | Upstream calls, errors/latency, queue lag | Are errors propagating from other services? | Lumping provider errors into client business errors |
+| **Business outcome** | Order completed, payment reconciled | Was the business goal completed? | HTTP 200/202 only describes one communication step |
 
-Không có một giá trị duy nhất như `success_rate` đủ mô tả toàn bộ chất lượng API. Cần một **tập chỉ số có định nghĩa rõ và nhất quán**.
+No single value such as `success_rate` suffices to describe overall API quality. A **set of clearly and consistently defined indicators** is needed.
 
-## 2. Tách bốn lớp kết quả: transport, HTTP, application, business
+## 2. Separating Four Result Layers: Transport, HTTP, Application, Business
 
-Xét một lệnh tạo báo cáo:
+Consider a report-generation command:
 
 ```http
 POST /v1/reports HTTP/1.1
@@ -49,7 +49,7 @@ Content-Type: application/json
 {"month":"2026-11"}
 ```
 
-Server trả:
+The server responds:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -59,28 +59,28 @@ Content-Type: application/json
 {"jobId":"job_810","status":"queued"}
 ```
 
-Trên đường truyền, HTTP đã thành công. Nhưng báo cáo có thể thất bại sau đó do hết bộ nhớ, nguồn dữ liệu không khả dụng, quyền đọc dữ liệu bị thu hồi hoặc worker bị treo. Do đó nên phân biệt:
+Over the wire, HTTP succeeded. Yet the report may fail later due to out-of-memory, an unavailable data source, revoked data-read permissions, or a hung worker. Therefore, distinguish:
 
-| Lớp | Trạng thái thành công | Ví dụ thất bại |
+| Layer | Success state | Failure examples |
 |---|---|---|
-| **Transport** | TCP/TLS/HTTP exchange hoàn tất | Kết nối reset, TLS lỗi, client timeout trước response |
-| **HTTP** | Endpoint trả phản hồi đúng với request theo contract | 5xx, 429 do quá tải, status/header trái contract |
-| **Application** | Server thực hiện bước ứng dụng tương ứng | Đã nhận job nhưng không ghi bền vững vào queue |
-| **Business** | Kết quả đầu cuối thực sự đạt | Job không tạo được file; payment không được đối soát |
+| **Transport** | TCP/TLS/HTTP exchange completes | Connection reset, TLS error, client timeout before response |
+| **HTTP** | Endpoint returns a response matching the request per contract | 5xx, 429 from overload, status/headers violating contract |
+| **Application** | Server executes the corresponding application step | Job accepted yet not durably written to queue |
+| **Business** | Actual end-to-end outcome achieved | Job fails to produce a file; payment is not reconciled |
 
-**`202` là thành công của bước tiếp nhận, không chứng minh business success**. Tương tự, một số API legacy trả `200` với body `{"success": false}`; đây có thể là cách diễn đạt business failure nhưng làm méo SLI HTTP nếu chỉ đo mã trạng thái.
+**`202` is success of the intake step, not proof of business success.** Similarly, some legacy APIs return `200` with a body `{"success": false}`; this may express a business failure while distorting HTTP SLIs if only status codes are measured.
 
-### 2.1. Hai loại tỷ lệ nên hiện riêng trên dashboard
+### 2.1. Two Rates That Should Be Shown Separately on Dashboards
 
-- **HTTP request success rate**: tỷ lệ phản hồi được phân loại thành công theo định nghĩa của endpoint/tổ chức.
-- **Business operation completion rate**: tỷ lệ **ý định nghiệp vụ duy nhất** đạt trạng thái terminal thành công trong cửa sổ hoặc cohort đã xác định.
+- **HTTP request success rate**: proportion of responses classified as successful per endpoint/organization definition.
+- **Business operation completion rate**: proportion of **unique business intents** reaching a successful terminal state within a defined window or cohort.
 
-Không cộng hai tỷ lệ này làm một. Một request HTTP có thể là một lượt polling hoặc retry, còn một thao tác nghiệp vụ có thể đi qua nhiều request, queue và webhook.
+Do not add these two rates together. One HTTP request might be a poll or retry, while one business operation may traverse multiple requests, queues, and webhooks.
 
-Ví dụ đơn hàng:
+Order example:
 
 ```text
-Ý định checkout op_810
+Checkout intent op_810
   POST /orders             → 202 Accepted
   GET /operations/op_810   → 200 pending
   GET /operations/op_810   → 200 pending
@@ -88,85 +88,85 @@ Ví dụ đơn hàng:
   GET /operations/op_810   → 200 completed
 ```
 
-Đếm năm HTTP exchanges làm năm thao tác nghiệp vụ sẽ làm sai mẫu số. Nếu client poll nhiều, HTTP RPS tăng nhưng **số đơn được tạo không nhất thiết tăng**.
+Counting five HTTP exchanges as five business operations corrupts the denominator. If clients poll frequently, HTTP RPS rises while **the number of orders created does not necessarily increase**.
 
-## 3. Định nghĩa tỷ lệ thành công từ mẫu số trước khi vẽ biểu đồ
+## 3. Defining Success Rate from the Denominator Before Plotting Charts
 
-Một công thức cơ bản:
+A basic formula:
 
 \[
 \text{HTTP success rate}
-=\frac{\text{số request được phân loại thành công}}
-       {\text{số request thuộc tập đo lường}}\times100\%.
+=\frac{\text{requests classified as successful}}
+       {\text{requests in the measurement population}}\times100\%.
 \]
 
-Vấn đề khó nhất không phải phép chia mà là định nghĩa **tập đo lường** và **“thành công”**.
+The hardest problem is not division, but defining **the measurement population** and **"success"**.
 
-### 3.1. Ví dụ với dữ liệu minh họa
+### 3.1. Example with Illustrative Data
 
-Trong 10 phút một endpoint có:
+Over 10 minutes, an endpoint sees:
 
-| Kết quả quan sát | Số lượt |
+| Observed outcome | Count |
 |---|---:|
-| `200` | 8.500 |
+| `200` | 8,500 |
 | `201` | 200 |
 | `304` | 400 |
-| `400` do input sai | 300 |
-| `401/403` vì thiếu quyền | 200 |
-| `429` do quota client | 100 |
+| `400` from invalid input | 300 |
+| `401/403` from missing permissions | 200 |
+| `429` from client quota | 100 |
 | `500/503` | 200 |
-| Timeout không có HTTP response | 100 |
-| **Tổng lượt từ góc nhìn client** | **10.000** |
+| Timeout with no HTTP response | 100 |
+| **Total attempts from client view** | **10,000** |
 
-Nếu định nghĩa đơn giản “mọi `2xx/3xx` thành công, tất cả phần còn lại thất bại”, tỷ lệ là `9.100/10.000 = 91%`. Nhưng đó **không nhất thiết** là availability mà API chịu trách nhiệm: các lỗi input/auth có thể là từ chối đúng hợp đồng.
+If simply defined as "all `2xx/3xx` succeed, everything else fails," the rate is `9,100/10,000 = 91%`. Yet that is **not necessarily** the availability the API is responsible for: input/auth errors may be contract-compliant rejections.
 
-Nếu đo “server-side availability” theo policy **loại những yêu cầu client sai `400/401/403` và quota tự gây `429` khỏi mẫu số**, còn xem 500/503 và timeout như lỗi phục vụ, tỷ lệ trong ví dụ sẽ khác. Mọi phép tính phải ghi rõ cách loại trừ; không được chọn mẫu số có lợi chỉ để dashboard xanh.
+If measuring "server-side availability" under a policy that **excludes client-error `400/401/403` and self-inflicted quota `429` from the denominator**, while treating 500/503 and timeouts as serving failures, the rate in the example differs. Every calculation must explicitly document exclusions; never pick a convenient denominator just to keep dashboards green.
 
-### 3.2. Phân loại 4xx theo trách nhiệm
+### 3.2. Classifying 4xx by Responsibility
 
-| Nhóm | Có luôn là lỗi hệ thống? | Cách đo khuyến nghị |
+| Group | Always a system error? | Recommended measurement |
 |---|---|---|
-| `400/422` dữ liệu sai | Thường không | Theo dõi riêng client/validation errors |
-| `401/403` quyền | Thường không | Theo dõi auth anomalies và impact người dùng |
-| `404` resource không có | Tùy nghiệp vụ | Có thể là điều kiện bình thường hoặc bug trong SDK |
-| `409/412` conflict/concurrency | Tùy | Theo dõi xung đột và retry loops |
-| `429` | **Phụ thuộc nguyên nhân** | Tách quota policy bình thường với overload/capacity |
-| `5xx` | Thường phản ánh lỗi phục vụ | Là đầu vào quan trọng của availability/error SLI |
-| Timeout/reset | Có thể không có status HTTP | Phải đo ở gateway/client, không thể chỉ dựa origin status |
+| `400/422` invalid data | Usually not | Track client/validation errors separately |
+| `401/403` permissions | Usually not | Track auth anomalies and user impact |
+| `404` resource missing | Business-dependent | Can be a normal condition or an SDK bug |
+| `409/412` conflict/concurrency | Depends | Track conflicts and retry loops |
+| `429` | **Depends on cause** | Separate normal quota policy from overload/capacity |
+| `5xx` | Usually reflects serving error | Core input to availability/error SLIs |
+| Timeout/reset | May lack HTTP status | Must be measured at gateway/client, cannot rely only on origin status |
 
-Một API đăng nhập liên tục bị bot gửi mật khẩu sai sẽ có rất nhiều `401`. Không nên kết luận khả dụng thấp chỉ vì tỷ lệ `non-2xx` cao. Ngược lại, nếu bản cập nhật SDK làm request của người dùng hợp lệ bị `422` hàng loạt, business impact vẫn lớn dù quy tắc SLI server-side loại `422`.
+A login API repeatedly hit by bots sending wrong passwords will have many `401`s. One should not conclude low availability merely because the `non-2xx` ratio is high. Conversely, if an SDK update causes valid users' requests to fail with `422` en masse, business impact is still severe even if server-side SLI rules exclude `422`.
 
-**Tổ chức nên công bố policy phân loại cho từng SLI**, không dùng “2xx tốt, 4xx lỗi client, 5xx lỗi server” như công thức tuyệt đối.
+**Organizations should publish classification policies per SLI**, rather than using "2xx good, 4xx client error, 5xx server error" as an absolute rule.
 
-## 4. Phân biệt HTTP error rate, failure rate và rejection rate
+## 4. Distinguishing HTTP Error Rate, Failure Rate, and Rejection Rate
 
-Các biểu đồ phục vụ câu hỏi khác nhau:
+Different charts answer different questions:
 
-- **HTTP 5xx rate**: tỷ lệ request được origin/gateway trả 5xx.
-- **Client-visible failure rate**: lỗi mà client thực tế quan sát, bao gồm timeout/reset và các lỗi ứng dụng đã định nghĩa.
-- **Validation rejection rate**: phần request bị từ chối bởi input/schema/business rule.
-- **Authorization rejection rate**: request bị chặn bởi chính sách quyền.
-- **Throttling rate**: request bị `429`, phân biệt quota được thiết kế và overload.
-- **Business failure rate**: tỷ lệ operation terminal FAILED trên những operation đã hoàn tất quan sát.
-- **Unknown outcome rate**: phần operation không thể xác định thành công/thất bại trong thời hạn quy định.
+- **HTTP 5xx rate**: fraction of requests returning 5xx from origin/gateway.
+- **Client-visible failure rate**: failures actually observed by clients, including timeouts/resets and defined application errors.
+- **Validation rejection rate**: fraction of requests rejected by input/schema/business rules.
+- **Authorization rejection rate**: requests blocked by permission policies.
+- **Throttling rate**: requests receiving `429`, separating designed quotas from overload.
+- **Business failure rate**: fraction of terminal `FAILED` operations among observed completed operations.
+- **Unknown outcome rate**: fraction of operations whose success/failure cannot be determined within the defined deadline.
 
-Ví dụ một gateway bị reset kết nối trước khi gửi response: **không có status để đếm vào `5xx` của origin**. Nếu chỉ nhìn `http_requests_total{status="500"}`, dashboard có thể không thấy lỗi. Cần thêm metric của proxy/client và các deadline/timeout.
+For instance, a gateway resets a connection before sending a response: **there is no status to count in the origin's `5xx`**. Looking only at `http_requests_total{status="500"}`, the dashboard may miss the failure. Proxy/client metrics and deadlines/timeouts are also required.
 
-### 4.1. Một response 5xx không luôn có nghĩa side effect chưa xảy ra
+### 4.1. A 5xx Response Does Not Always Mean Side Effects Did Not Happen
 
-Với `POST /payments`, request có thể đã commit charge ở provider nhưng timeout khi trả response. SLI request có thể ghi nhận failure/unknown từ góc nhìn client, còn outcome nghiệp vụ vẫn có thể thành công.
+With `POST /payments`, a request may have committed a charge at the provider yet timed out returning the response. Request SLIs may record failure/unknown from the client's perspective, while the business outcome may still be successful.
 
-Không vì metrics cho `5xx`/timeout mà tự động retry request bằng **idempotency key mới**. Hệ thống cần operation ID, dedup và đối soát trạng thái như đã quy định trong hợp đồng API.
+Never automatically retry a request with a **new idempotency key** just because metrics show `5xx`/timeouts. The system needs operation IDs, deduplication, and state reconciliation as specified in the API contract.
 
-## 5. Từ metric tới SLI, SLO và error budget
+## 5. From Metrics to SLI, SLO, and Error Budget
 
-Ba khái niệm cần tách:
+Three concepts to separate:
 
-- **Metric**: dữ liệu đo được, ví dụ số request, histogram duration, CPU usage.
-- **SLI** (*Service Level Indicator*): thước đo chất lượng đã được định nghĩa chính xác, có tập request và ngữ nghĩa rõ.
-- **SLO** (*Service Level Objective*): mục tiêu cho SLI trong cửa sổ xác định, ví dụ “99,9% lượt đọc hợp lệ được phục vụ thành công trong 30 ngày trượt”.
+- **Metric**: measured data, e.g., request count, duration histogram, CPU usage.
+- **SLI** (*Service Level Indicator*): a precisely defined quality measurement with a clear request population and semantics.
+- **SLO** (*Service Level Objective*): a target for an SLI over a defined window, e.g., "99.9% of valid read requests served successfully over a rolling 30 days."
 
-Một công thức request-based SLI có thể là:
+A request-based SLI formula can be:
 
 \[
 \text{Availability SLI}
@@ -174,60 +174,60 @@ Một công thức request-based SLI có thể là:
        {\text{eligible requests}}.
 \]
 
-Ví dụ SLO minh họa:
+Illustrative SLO example:
 
-> Trong cửa sổ trượt 30 ngày, tối thiểu 99,9% request GET của các client hợp lệ trên operation tra cứu đơn có kết quả được phân loại tốt. Các request sai schema, thiếu quyền và quota bị vượt do client được đo riêng. Các request bị server quá tải, timeout hoặc 5xx trong tập eligible được tính là không tốt.
+> Over a rolling 30-day window, at least 99.9% of GET requests from valid clients on the order-lookup operation receive outcomes classified as good. Schema-invalid requests, unauthorized requests, and client-exceeded quotas are measured separately. Server overload, timeouts, or 5xx on the eligible set count as bad.
 
-Cách diễn đạt trên còn cần chính sách xử lý *cancellation*, client timeout và dữ liệu telemetry bị mất, nhưng đã tốt hơn câu “uptime 99,9%” không xác định.
+The phrasing above still needs policies for *cancellations*, client timeouts, and lost telemetry data, yet it is far better than an undefined "99.9% uptime."
 
-### 5.1. Error budget
+### 5.1. Error Budget
 
-Nếu mục tiêu SLI là 99,9%, **ngân sách error request-based** tương ứng là **0,1% số eligible requests** trong cửa sổ SLO. Với 1.000.000 eligible requests, đó là 1.000 bad requests.
+If an SLI target is 99.9%, the corresponding **request-based error budget** is **0.1% of eligible requests** in the SLO window. With 1,000,000 eligible requests, that is 1,000 bad requests.
 
-Không đồng nhất với “43,2 phút downtime” trong mọi tình huống: phép đổi ra phút chỉ phù hợp với **time-based availability** trong một cửa sổ 30 ngày có cách định nghĩa cụ thể, không phải mọi request-based SLI khi traffic biến thiên.
+Do not equate this with "43.2 minutes of downtime" in all cases: converting to minutes only fits **time-based availability** in a 30-day window under a specific definition, not every request-based SLI when traffic fluctuates.
 
-Tác dụng vận hành của error budget:
+Operational value of an error budget:
 
-- Giúp cân bằng tốc độ phát hành và độ tin cậy.
-- Theo dõi ngân sách còn lại, tốc độ tiêu thụ và tác động của sự cố.
-- Cảnh báo dựa vào **burn rate**, không chỉ số lỗi tuyệt đối.
-- Cho phép quyết định giảm rollout/ưu tiên reliability khi ngân sách bị tiêu quá nhanh.
+- Balances release velocity with reliability.
+- Tracks remaining budget, consumption rate, and incident impact.
+- Alerts based on **burn rate**, not merely absolute error counts.
+- Supports decisions to slow rollouts or prioritize reliability when the budget is consumed too quickly.
 
-SLO phải phản ánh điều client cảm nhận, không chỉ chỉ số thuận tiện nhất cho server.
+SLOs must reflect what clients perceive, not simply the metric most convenient for the server.
 
-## 6. Golden signals, RED và USE là các góc nhìn bổ sung
+## 6. Golden Signals, RED, and USE Are Complementary Perspectives
 
-Một số khung quan sát phổ biến:
+Common observability frameworks:
 
-| Khung | Thành phần | Phù hợp với |
+| Framework | Components | Suited for |
 |---|---|---|
-| **Four golden signals** | Latency, traffic, errors, saturation | Sức khỏe dịch vụ và điều tra nguyên nhân |
-| **RED** | Rate, Errors, Duration | Request-driven services như HTTP API |
+| **Four golden signals** | Latency, traffic, errors, saturation | Service health and root-cause investigation |
+| **RED** | Rate, Errors, Duration | Request-driven services like HTTP APIs |
 | **USE** | Utilization, Saturation, Errors | CPU, memory, disk, network, connection pools |
 
-### 6.1. RED cho API HTTP
+### 6.1. RED for HTTP APIs
 
-- **Rate**: số request/giây của operation.
-- **Errors**: request lỗi theo định nghĩa đã chọn, thường phân tách 5xx/4xx/timeout.
-- **Duration**: phân phối độ trễ của request.
+- **Rate**: requests/second per operation.
+- **Errors**: failed requests per the chosen definition, typically splitting 5xx/4xx/timeouts.
+- **Duration**: latency distribution of requests.
 
-RED rất hữu ích cho dashboard endpoint. Tuy nhiên, nếu một request trả `202` nhanh nhưng job backend thất bại sau 30 phút, RED ở HTTP handler **không đủ**. Cần RED/SLI ở bước xử lý job hoặc business operation.
+RED is very useful for endpoint dashboards. However, if a request returns `202` quickly while the backend job fails 30 minutes later, RED at the HTTP handler **is not enough**. RED/SLIs are needed at job processing or business operation stages too.
 
-### 6.2. USE cho tài nguyên
+### 6.2. USE for Resources
 
-- **Utilization**: phần năng lực tài nguyên đang dùng, ví dụ CPU utilization hoặc DB pool connections in-use.
-- **Saturation**: lượng công việc phải **chờ** vì tài nguyên bị giới hạn, ví dụ queue wait time, blocked tasks, pending acquire.
-- **Errors**: lỗi do tài nguyên hoặc dependency, ví dụ connection acquisition timeout, OOM, disk I/O errors.
+- **Utilization**: fraction of resource capacity in use, e.g., CPU utilization or DB pool connections in-use.
+- **Saturation**: amount of work having to **wait** because a resource is constrained, e.g., queue wait time, blocked tasks, pending acquires.
+- **Errors**: resource or dependency errors, e.g., connection acquisition timeouts, OOMs, disk I/O errors.
 
-CPU 95% có thể còn xử lý được nếu queue không tăng và latency ổn định. Ngược lại, DB pool 100% với pending waiters tăng cho thấy saturation dù CPU chỉ 20%.
+CPU at 95% may still process cleanly if queues are not growing and latency is stable. Conversely, a DB pool at 100% with rising pending waiters indicates saturation even when CPU is only 20%.
 
-**Không suy bottleneck từ một metric đơn lẻ.** Quan sát correlation giữa traffic, resource utilization, wait, latency và errors.
+**Do not infer bottlenecks from a single metric.** Observe correlations across traffic, resource utilization, wait times, latency, and errors.
 
-## 7. Đo request rate và lưu lượng đúng đơn vị
+## 7. Measuring Request Rate and Traffic in the Right Units
 
-Request rate thường đo bằng `requests/second` (RPS), có thể theo operation, method, status class và environment.
+Request rate is typically measured in `requests/second` (RPS), broken down by operation, method, status class, and environment.
 
-Ví dụ metric counter tự đặt tên:
+Example custom-named counter metric:
 
 ```text
 api_http_requests_total{
@@ -239,9 +239,9 @@ api_http_requests_total{
 } 932174
 ```
 
-Counter tăng theo mỗi request hoàn tất ở điểm đo. Giá trị tuyệt đối `932174` ít hữu ích hơn **tốc độ tăng trong một khoảng thời gian**.
+The counter increments on each completed request at the measurement point. The absolute value `932174` is less useful than **its rate of increase over a time interval**.
 
-Ví dụ PromQL, giả định hệ thống thực sự expose metric và labels như minh họa:
+PromQL example, assuming the system actually exposes the illustrated metric and labels:
 
 ```promql
 sum by (route, method) (
@@ -249,11 +249,11 @@ sum by (route, method) (
 )
 ```
 
-Đây là RPS trung bình theo cửa sổ 5 phút, không phải số request đúng tại một nano-giây.
+This is average RPS over a 5-minute window, not the exact request count at a given nanosecond.
 
-### 7.1. Đo từ tầng nào?
+### 7.1. Measuring From Which Layer?
 
-Một request có thể đi qua:
+A request may traverse:
 
 ```mermaid
 flowchart LR
@@ -262,24 +262,24 @@ flowchart LR
   A --> D["Database / upstream"]
 ```
 
-Các con số có thể khác:
+Numbers may differ:
 
-- Gateway thấy request bị chặn ở WAF/rate limit, origin **không thấy**.
-- Proxy có retry nội bộ: origin có thể thấy nhiều attempt cho một client request.
-- CDN trả cache hit: origin thấy ít GET hơn client.
-- Client có thể retry cùng request, khiến gateway RPS lớn hơn số operation nghiệp vụ duy nhất.
+- The gateway sees requests blocked at WAF/rate limit; the origin **does not see them**.
+- A proxy retries internally: the origin may see multiple attempts for a single client request.
+- A CDN serves cache hits: the origin sees fewer GETs than the client sends.
+- Clients may retry the same request, making gateway RPS higher than unique business operations.
 
-Do đó nên đặt tên và dashboard phân biệt **client request**, **gateway request**, **origin attempt**, **upstream attempt** và **business operation**.
+Therefore, naming and dashboards should distinguish **client requests**, **gateway requests**, **origin attempts**, **upstream attempts**, and **business operations**.
 
-### 7.2. Chọn route template để giữ cardinality thấp
+### 7.2. Choosing Route Templates to Keep Cardinality Low
 
-Đúng:
+Right:
 
 ```text
 route="/v1/orders/{orderId}"
 ```
 
-Không nên:
+Avoid:
 
 ```text
 route="/v1/orders/ord_810"
@@ -287,11 +287,11 @@ route="/v1/orders/ord_811"
 route="/v1/orders/ord_812"
 ```
 
-Metric labels theo ID tài nguyên tạo ra vô số time series, làm tăng chi phí và nguy cơ lộ dữ liệu. Route template ổn định là lựa chọn phù hợp cho quan sát theo endpoint.
+Metric labels by resource ID generate unbounded time series, increasing costs and data-exposure risks. Stable route templates are the right choice for endpoint-level observability.
 
-## 8. Đo tỷ lệ lỗi bằng counter
+## 8. Measuring Error Rate with Counters
 
-Một counter request với label `status_class` có thể hỗ trợ đo tỉ lệ 5xx:
+A request counter with a `status_class` label can help measure the 5xx ratio:
 
 ```promql
 sum(
@@ -308,24 +308,24 @@ sum(
 )
 ```
 
-**Điều kiện:** Query này tính 5xx chia **tất cả** request, gồm cả 4xx. Đây là một *operational 5xx ratio*, **không tự động là availability SLI** đã loại invalid requests, quota và timeout theo policy. Nếu dashboard ghi nhãn “SLO availability” thì numerator/denominator phải được instrument theo đúng tập eligible.
+**Caveat:** This query divides 5xx by **all** requests, including 4xx. It is an *operational 5xx ratio*, **not automatically an availability SLI** that excludes invalid requests, quotas, and timeouts per policy. If a dashboard is labeled "SLO availability," the numerator and denominator must be instrumented for the exact eligible population.
 
-### 8.1. Không có traffic không phải “100% thành công”
+### 8.1. Zero Traffic Is Not "100% Success"
 
-Nếu denominator bằng 0, phép chia không có nghĩa. Một Prometheus query có thể trả no data/NaN tùy dữ liệu và biểu thức; không nên ép thành 0% error rồi hiển thị “100% availability” khi API hoàn toàn không nhận request.
+If the denominator is 0, division is undefined. A Prometheus query may return no data/NaN depending on data and expression; never coerce this into 0% error and display "100% availability" when the API is receiving no requests at all.
 
-Cần thêm:
+Add:
 
-- Alert no traffic khi endpoint **được kỳ vọng** phải có traffic.
-- Synthetic probe/health checks nếu muốn đo khi không có request thật.
-- SLI undefined hoặc “không đủ dữ liệu” khi mẫu không có.
-- Cách xử lý metric ingestion/scraping gap.
+- No-traffic alerts when an endpoint **is expected** to have traffic.
+- Synthetic probes/health checks if measuring when real requests are absent.
+- SLI undefined or "insufficient data" when samples are missing.
+- Handling for metric ingestion/scraping gaps.
 
-Các API dùng theo lịch (batch hàng tháng) không nên có alert “no traffic 5 phút” giống endpoint đăng nhập liên tục.
+Scheduled APIs (monthly batches) should not have the same "5-minute no-traffic" alert as a continuous login endpoint.
 
-### 8.2. Tỷ lệ lỗi theo operation quan trọng hơn tỷ lệ tổng
+### 8.2. Per-Operation Error Rate Matters More Than Overall Rate
 
-Ví dụ:
+Example:
 
 | Operation | RPS | 5xx |
 |---|---:|---:|
@@ -333,72 +333,72 @@ Ví dụ:
 | `GET /orders/{id}` | 80 | 1% |
 | `POST /payments` | 5 | 15% |
 
-Nếu tính chung, 1000 RPS health check có thể làm tỷ lệ lỗi tổng thấp dù payment đang gặp sự cố nghiêm trọng. Nên tách operation/user journey; các endpoint health/metrics thường **không thuộc** tập business SLI.
+When aggregated, 1,000 RPS of health checks can make the overall error rate look low even while payments are suffering a severe outage. Separate by operation/user journey; health/metrics endpoints generally **do not belong** in business SLIs.
 
-## 9. Độ trễ API: phải xác định điểm bắt đầu và kết thúc
+## 9. API Latency: Start and End Boundaries Must Be Defined
 
-**Latency** là khoảng thời gian giữa hai mốc đo, nhưng mốc nào tùy metric.
+**Latency** is the duration between two measurement points, which vary by metric.
 
-| Điểm đo | Bao gồm | Có thể bỏ sót |
+| Measurement point | Includes | May miss |
 |---|---|---|
-| **Client-perceived latency** | DNS/TLS/network, retry, thời gian chờ, response transfer theo công cụ đo | Phụ thuộc client/network; khó thu đủ dữ liệu |
-| **Gateway latency** | Thời gian nhận request đến trả response qua gateway | Network trước gateway, một số thời gian client render |
-| **Origin handler latency** | Request vào app tới response handler hoàn tất | Gateway queue, mạng ngoài app |
-| **DB query latency** | Chờ và thực thi query theo driver | Các bước ứng dụng còn lại |
-| **Upstream call latency** | RPC/HTTP tới dependency | Toàn bộ workflow khác |
-| **Business completion latency** | Từ ý định được tiếp nhận đến terminal outcome | Không phải thời gian của một HTTP exchange |
+| **Client-perceived latency** | DNS/TLS/network, retries, wait time, response transfer per measurement tool | Client/network-dependent; hard to collect completely |
+| **Gateway latency** | Request receipt to response return through gateway | Network before gateway, some client rendering time |
+| **Origin handler latency** | Request entering app to response handler completion | Gateway queue, external network |
+| **DB query latency** | Driver-measured query wait and execution | Remaining application steps |
+| **Upstream call latency** | RPC/HTTP to dependency | Rest of the workflow |
+| **Business completion latency** | From intent acceptance to terminal outcome | Not the duration of a single HTTP exchange |
 
-Một request `POST /reports` có latency HTTP 40 ms nhưng **job completion latency** 8 phút. Hai chỉ số này đều cần thiết; không nên báo cáo “báo cáo tạo trong 40 ms” chỉ vì server trả 202 nhanh.
+A `POST /reports` request has an HTTP latency of 40 ms yet a **job completion latency** of 8 minutes. Both metrics are needed; do not report "reports are generated in 40 ms" merely because the server returns 202 quickly.
 
-### 9.1. Định nghĩa độ trễ được đo
+### 9.1. Defining Measured Latency
 
-Với endpoint GET, có thể định nghĩa:
+For a GET endpoint, one can define:
 
-> Request duration là khoảng từ lúc gateway nhận đủ metadata để định tuyến cho tới lúc gửi xong response tới downstream, đo bằng giây, phân chia theo method và route template.
+> Request duration is the interval from when the gateway receives enough metadata to route until it finishes sending the response downstream, measured in seconds, segmented by method and route template.
 
-Với backend, nên ghi rõ có bao gồm request body upload, response streaming, queuing trong middleware và timeout không. Nếu hai môi trường đo khác mốc, p95 không thể so sánh trực tiếp.
+For the backend, specify whether it includes request body upload, response streaming, middleware queuing, and timeouts. If two environments measure different boundaries, their p95 values cannot be compared directly.
 
-## 10. Trung bình, p50, p95, p99 và tail latency
+## 10. Mean, p50, p95, p99, and Tail Latency
 
-Một API có 100 request:
+An API has 100 requests:
 
-- 95 request hoàn thành trong 100 ms.
-- 5 request mất 8.000 ms.
+- 95 requests complete in 100 ms.
+- 5 requests take 8,000 ms.
 
-Trung bình xấp xỉ:
+The mean is approximately:
 
 \[
 \frac{95\times100+5\times8000}{100}
 =495\ \text{ms}.
 \]
 
-Chỉ xem trung bình 495 ms không cho biết **5 người dùng đã đợi 8 giây**.
+Looking only at the 495 ms mean hides the fact that **5 users waited 8 seconds**.
 
-| Chỉ số | Diễn giải đơn giản | Khi có ích |
+| Metric | Simple interpretation | When useful |
 |---|---|---|
-| Mean | Tổng duration / số request | Ước lượng tải, chi phí trung bình |
-| p50 | Khoảng 50% request nhanh hơn hoặc bằng mức này | Trải nghiệm phổ biến |
-| p90/p95 | Phần đuôi chậm đáng kể | SLO, regressions |
-| p99 | 1% request chậm nhất bắt đầu từ ngưỡng này | Tail latency, contention |
-| Max | Request dài nhất quan sát | Chẩn đoán ngoại lệ, nhạy với mẫu ít |
+| Mean | Total duration / request count | Load estimation, average cost |
+| p50 | About 50% of requests are faster than or equal to this | Typical experience |
+| p90/p95 | Significant slow tail | SLOs, regressions |
+| p99 | Slowest 1% of requests start from this threshold | Tail latency, contention |
+| Max | Longest observed request | Outlier diagnosis, sensitive to small samples |
 
-**Percentile không cộng/trung bình tùy tiện được.** p95 của hai instance không thể lấy trung bình p95 từng instance để ra p95 toàn dịch vụ nếu traffic khác nhau.
+**Percentiles cannot be arbitrarily added or averaged.** The p95 across two instances cannot be averaged to get the service-wide p95 if traffic differs.
 
-### 10.1. Độ trễ phải đi cùng traffic và error
+### 10.1. Latency Must Accompany Traffic and Errors
 
-Nếu sau deploy:
+If after a deploy:
 
-- p95 từ 400 ms giảm còn 120 ms.
-- Nhưng 30% request timeout bị loại khỏi histogram.
-- Chỉ 70% request có duration ghi nhận.
+- p95 drops from 400 ms to 120 ms.
+- Yet 30% of requests time out and are excluded from the histogram.
+- Only 70% of requests have recorded durations.
 
-“p95 tốt lên” có thể là **metric đo thiếu mẫu thất bại**, không phải tối ưu thực. Phải kiểm tra số observation histogram so với request counter/attempts, lỗi và timeout.
+"Improved p95" may be **the metric missing failed samples**, not a real optimization. Check histogram observation counts against request counters/attempts, errors, and timeouts.
 
-Với long polling, SSE, streaming hoặc upload lớn, nên tách endpoint/mốc đo vì duration có thể được quyết định bởi thời gian giữ kết nối, không trực tiếp là chất lượng xử lý nghiệp vụ.
+For long polling, SSE, streaming, or large uploads, separate endpoints/boundaries because duration may be governed by connection hold time rather than business processing quality.
 
-## 11. Histogram để tính percentile và latency SLI
+## 11. Histograms for Computing Percentiles and Latency SLIs
 
-Histogram lưu số observation nằm trong các ngưỡng duration. Một histogram Prometheus cổ điển minh họa:
+Histograms store observation counts falling within duration bounds. An illustrative classic Prometheus histogram:
 
 ```text
 api_http_request_duration_seconds_bucket{route="/v1/orders/{orderId}",le="0.1"} 12500
@@ -410,9 +410,9 @@ api_http_request_duration_seconds_sum{route="/v1/orders/{orderId}"} 3100
 api_http_request_duration_seconds_count{route="/v1/orders/{orderId}"} 20000
 ```
 
-Các bucket `le` là **cộng dồn**: bucket 0,5 giây đã bao gồm những request dưới 0,1/0,25 giây. Tổng `_count` phải khớp bucket `+Inf` cho cùng population.
+`le` buckets are **cumulative**: the 0.5-second bucket already includes requests under 0.1/0.25 seconds. Total `_count` must match the `+Inf` bucket for the same population.
 
-### 11.1. Tính p95 qua PromQL
+### 11.1. Computing p95 with PromQL
 
 ```promql
 histogram_quantile(
@@ -426,27 +426,27 @@ histogram_quantile(
 )
 ```
 
-Đây là cách tính percentile xấp xỉ từ **classic histogram buckets** giả định metric instrument đúng. Không áp cùng cú pháp cho mọi định dạng histogram native hoặc client summary mà không xem cấu trúc metric.
+This approximates percentiles from **classic histogram buckets**, assuming proper metric instrumentation. Do not apply the same syntax blindly to native histograms or client summaries without checking metric structure.
 
-Những lưu ý:
+Notes:
 
-- `histogram_quantile` **ước lượng** theo bucket boundary; bucket quá thưa tạo sai số lớn.
-- Cần aggregation theo `le` khi dùng classic histogram.
-- Không trung bình p95 giữa pod/region để tạo p95 tổng.
-- Cửa sổ 5 phút có thể nhiễu khi traffic ít; chọn theo SLO và nhu cầu alert.
-- Có thể dùng histogram count/sum để tính mean, nhưng mean không thay p95/p99.
+- `histogram_quantile` **estimates** using bucket boundaries; overly coarse buckets create large errors.
+- Aggregating by `le` is required when using classic histograms.
+- Do not average p95 across pods/regions to produce a total p95.
+- A 5-minute window can be noisy at low traffic; choose based on SLO and alerting needs.
+- Histogram count/sum can compute the mean, but mean does not replace p95/p99.
 
-### 11.2. Latency SLI theo ngưỡng thường đáng tin hơn chỉ p95
+### 11.2. Threshold-Based Latency SLIs Are Often More Reliable Than p95 Alone
 
-Ví dụ SLO: “99% eligible GET hoàn tất trong 500 ms”. Có thể đo trực tiếp:
+Example SLO: "99% of eligible GETs complete within 500 ms." This can be measured directly:
 
 \[
 \text{Latency SLI}
-=\frac{\text{eligible requests có duration}\leq0{,}5\text{ s}}
-       {\text{eligible requests được đo}}.
+=\frac{\text{eligible requests with duration}\leq0.5\text{ s}}
+       {\text{measured eligible requests}}.
 \]
 
-Nếu histogram được tạo riêng cho eligible successful GET cùng label/population:
+If a histogram is recorded specifically for eligible successful GETs with matching labels/population:
 
 ```promql
 sum(
@@ -469,137 +469,137 @@ sum(
 )
 ```
 
-Ví dụ này đo **trong tập outcome=good**. Nếu SLO yêu cầu cả request lỗi/timeout là “bad”, mẫu số phải bao gồm tất cả eligible attempts và cách gán duration khi timeout; không được vô tình loại chúng khỏi mẫu số rồi báo số đẹp hơn.
+This example measures **within the `outcome=good` population**. If the SLO requires counting errors/timeouts as "bad," the denominator must include all eligible attempts and define how durations are assigned on timeouts; never accidentally exclude them and report a prettier number.
 
-**Lựa chọn bucket nên dựa trên threshold SLO**, ví dụ 0,1 / 0,25 / 0,5 / 1 / 2 / 5 giây. Không áp một dãy bucket bất kỳ khi cần đo sát ngưỡng 300 ms.
+**Bucket selection should be based on SLO thresholds**, e.g., 0.1 / 0.25 / 0.5 / 1 / 2 / 5 seconds. Do not apply arbitrary buckets when needing accurate measurement around a 300 ms threshold.
 
-## 12. Retry, timeout và coordinated omission làm lệch latency
+## 12. Retries, Timeouts, and Coordinated Omission Distort Latency
 
-### 12.1. Một client request có thể tạo nhiều attempt
+### 12.1. One Client Request Can Generate Multiple Attempts
 
-Ví dụ:
+Example:
 
 ```text
 Client operation op_810
   attempt 1 → origin, timeout 2 s
-  attempt 2 → origin, 503 sau 300 ms
-  attempt 3 → origin, 200 sau 250 ms
-Tổng thời gian client nhìn thấy > 2,5 s + backoff
+  attempt 2 → origin, 503 after 300 ms
+  attempt 3 → origin, 200 after 250 ms
+Total client-observed time > 2.5 s + backoff
 ```
 
-Origin metrics có thể cho thấy một request 200 rất nhanh và hai attempt lỗi. Nếu chỉ đo duration attempt thành công, client-perceived latency bị đánh giá thấp.
+Origin metrics may show one fast 200 request and two failed attempts. Measuring only the successful attempt's duration underestimates client-perceived latency.
 
-Nên phân biệt:
+Distinguish:
 
-- `attempt_duration`, `attempts_total` ở origin/upstream.
-- `operation_end_to_end_duration` ở client/gateway nếu có.
-- Retry count và retry reason.
-- Deadline expired và cancellation count.
+- `attempt_duration`, `attempts_total` at origin/upstream.
+- `operation_end_to_end_duration` at client/gateway if available.
+- Retry count and retry reason.
+- Deadline expired and cancellation counts.
 
-Không ghép mọi attempt thành “ba operation hoàn tất”; metric business outcome cần khóa định danh ý định.
+Do not conflate attempts into "three completed operations"; business outcome metrics must key on intent identity.
 
-### 12.2. Coordinated omission
+### 12.2. Coordinated Omission
 
-Khi bộ tạo tải gửi request mới **chỉ sau khi request trước hoàn tất**, một server bị đứng 5 giây có thể làm bộ đo **không tạo các request lẽ ra đã đến trong 5 giây đó**. Histogram từ load test có thể thiếu phần chờ đợi đáng kể — hiện tượng được gọi là *coordinated omission*.
+When a load generator sends a new request **only after the previous request finishes**, a server stall of 5 seconds can stop the generator from **issuing requests that would have arrived during those 5 seconds**. Histograms from load tests can miss significant wait time—a phenomenon called *coordinated omission*.
 
-Vì vậy khi test tải:
+Therefore, when load testing:
 
-- Xác định traffic generation model: closed-loop hay open-loop.
-- So sánh offered load và completed requests.
-- Ghi thời gian chờ ngay từ thời điểm dự kiến phát request nếu công cụ hỗ trợ.
-- Đo queue length/time, deadline và dropped requests.
-- Không báo p99 đẹp nếu số request bị từ chối hoặc không được tạo đã tăng.
+- Identify the traffic generation model: closed-loop or open-loop.
+- Compare offered load against completed requests.
+- Record wait time starting from the intended send time if the tool supports it.
+- Measure queue length/time, deadlines, and dropped requests.
+- Do not report a good p99 if rejected or unissued requests increased.
 
-## 13. Phân chia latency theo tuyến và dependency
+## 13. Breaking Down Latency by Path and Dependency
 
-Một request tổng 900 ms có thể gồm:
+A total 900 ms request might consist of:
 
 ```text
 Gateway parsing/auth      15 ms
-Queue chờ worker          180 ms
+Worker queue wait        180 ms
 Database                 520 ms
-Upstream shipping         120 ms
-Serialization/response     65 ms
-Tổng                       900 ms
+Upstream shipping        120 ms
+Serialization/response    65 ms
+Total                    900 ms
 ```
 
-Số liệu trên là **minh họa**, các phần thực tế có thể chồng lắp do concurrency và không thể luôn cộng tuyến tính nếu có parallel calls.
+These numbers are **illustrative**; actual segments may overlap due to concurrency and cannot always be summed linearly when parallel calls occur.
 
-Một distributed trace có thể giúp xác định đoạn nào tốn thời gian, nhưng metrics mới cho biết **tần suất** và mức độ ảnh hưởng theo toàn bộ traffic. Tracing không thay thế latency histogram vì sampling có thể bỏ những request quan trọng.
+A distributed trace helps identify which step took time, while metrics show **frequency** and impact across total traffic. Tracing does not replace latency histograms because sampling can miss important requests.
 
-### 13.1. Những nhánh cần tách
+### 13.1. Branches to Separate
 
-- Cache hit vs miss.
-- Endpoint read vs write.
+- Cache hit vs. miss.
+- Read vs. write endpoints.
 - Authentication/authorization.
-- Phân trang nhỏ vs lớn.
-- Response 200 vs 304.
-- Request thành công vs timeout/5xx.
-- Có/không gọi dependency.
-- Một tenant/cohort quan trọng, nhưng phải kiểm soát metric cardinality/privacy.
+- Small vs. large pagination.
+- 200 vs. 304 responses.
+- Successful requests vs. timeouts/5xx.
+- With vs. without dependency calls.
+- An important tenant/cohort, while controlling metric cardinality/privacy.
 
-Không phân biệt các nhóm này có thể dẫn tới nhận định sai. Ví dụ tỷ lệ cache hit tăng làm p95 tổng giảm dù nhánh cache miss trở nên chậm hơn.
+Failing to separate these groups can mislead analysis. For instance, an increasing cache hit rate lowers overall p95 even as the cache miss branch gets slower.
 
-## 14. Tài nguyên: CPU utilization, load và throttling
+## 14. Resources: CPU Utilization, Load, and Throttling
 
-Để đo CPU cần biết **đơn vị năng lực** đang được cấp cho pod/VM/container:
+Measuring CPU requires knowing the **capacity units** allocated to the pod/VM/container:
 
-- CPU usage theo cores hoặc phần trăm so với quota.
-- CPU throttling time/events khi container chạm limit.
-- Run queue / runnable threads khi có contention.
+- CPU usage in cores or percentage of quota.
+- CPU throttling time/events when containers hit limits.
+- Run queue / runnable threads under contention.
 - System/user CPU time.
-- Tỷ lệ garbage collection CPU nếu runtime quản lý bộ nhớ.
+- Garbage collection CPU share if using a managed-memory runtime.
 
-Ví dụ:
+Examples:
 
-| Quan sát | Có thể gợi ý | Cần kiểm tra thêm |
+| Observation | Possible indication | Further checks needed |
 |---|---|---|
-| CPU 90%, RPS tăng, p95 tăng | CPU-bound/saturation | Run queue, profiler, serialization |
-| CPU 25%, p95 tăng mạnh | Chờ I/O, pool, locks, network | DB wait, tracing, queue |
-| CPU throttling tăng, usage báo vừa phải | Giới hạn cgroup/quota | Thời điểm throttling, pod limit |
-| CPU cao, RPS không tăng | Regression/loop/retry storm | Deploy version, error rate |
-| CPU giảm đồng thời traffic giảm đột ngột | Có thể ingress/gateway lỗi | Requests ở edge, network errors |
+| CPU 90%, RPS up, p95 up | CPU-bound/saturation | Run queue, profiler, serialization |
+| CPU 25%, p95 spikes sharply | Waiting on I/O, pools, locks, network | DB waits, tracing, queues |
+| CPU throttling up, reported usage moderate | cgroup/quota limits | Throttling timestamps, pod limits |
+| CPU high, RPS flat | Regression/loop/retry storm | Deploy version, error rate |
+| CPU drops alongside sudden traffic drop | Possible ingress/gateway failure | Edge requests, network errors |
 
-CPU utilization cao **không tự nói cần scale** nếu latency/SLO vẫn ổn, nhưng kết hợp saturation và tail latency có thể cho thấy cần tối ưu hoặc tăng capacity.
+High CPU utilization **does not automatically mean scaling is needed** if latency/SLOs remain fine, yet combined with saturation and tail latency it can signal a need for optimization or added capacity.
 
-## 15. Memory: usage, pressure, leak và GC
+## 15. Memory: Usage, Pressure, Leaks, and GC
 
-Các chỉ số quan trọng tùy runtime:
+Important metrics depending on runtime:
 
-| Chỉ số | Diễn giải |
+| Metric | Interpretation |
 |---|---|
-| Process RSS / container memory usage | Bộ nhớ resident/được tính cho container |
-| Heap used / committed | Heap ứng dụng, đặc biệt JVM/managed runtime |
-| GC pause duration/count | Dừng ứng dụng do GC và mức ảnh hưởng tail latency |
-| Allocation rate | Tốc độ tạo object, có thể dự báo GC pressure |
-| Page faults / swap | Áp lực bộ nhớ hệ thống |
-| OOM kills / restart count | Dấu hiệu vượt giới hạn hoặc tiến trình chết |
-| Memory pool saturation | Buffer/connection objects chiếm dụng tài nguyên |
+| Process RSS / container memory usage | Resident memory / memory billed to container |
+| Heap used / committed | Application heap, especially JVM/managed runtimes |
+| GC pause duration/count | Application pauses from GC and tail latency impact |
+| Allocation rate | Object creation rate, predictive of GC pressure |
+| Page faults / swap | System memory pressure |
+| OOM kills / restart count | Signs of exceeding limits or process termination |
+| Memory pool saturation | Buffer/connection objects tying up resources |
 
-**Memory usage cao không luôn là memory leak**: cache hoặc runtime có thể cố ý dùng RAM để tăng hiệu năng. Cần xem xu hướng theo traffic, sau GC, qua nhiều chu kỳ và giới hạn container.
+**High memory usage is not always a memory leak**: caches or runtimes may intentionally use RAM to improve performance. Look at trends relative to traffic, post-GC baselines, across multiple cycles, and against container limits.
 
-Ví dụ một endpoint trả danh sách 100.000 item, serialize toàn bộ vào một chuỗi JSON trước khi streaming có thể gây peak memory. Giải pháp có thể là pagination, streaming có kiểm soát, giới hạn response hoặc tối ưu serializer — không chỉ tăng RAM.
+For example, an endpoint returning 100,000 items that serializes everything into a single JSON string before streaming can cause memory spikes. Solutions include pagination, controlled streaming, response limits, or optimizing the serializer—not just adding RAM.
 
-### 15.1. Log và metrics cũng có chi phí
+### 15.1. Logs and Metrics Also Have Overhead
 
-Nếu mỗi request ghi nhiều log JSON có payload lớn, hệ thống có thể tăng CPU, disk I/O và bill lưu trữ. Đo overhead của observability pipeline, đặc biệt trong retry storms; không phát log chứa raw PII/tokens để “debug dễ hơn”.
+If every request emits multiple large-payload JSON logs, the system can see increased CPU, disk I/O, and storage bills. Measure the observability pipeline's overhead, especially during retry storms; do not emit logs with raw PII/tokens to "debug more easily."
 
-## 16. Connection pools, database và thread/worker saturation
+## 16. Connection Pools, Databases, and Thread/Worker Saturation
 
-Một nguồn latency phổ biến là **chờ connection**, không phải query chạy chậm.
+A common source of latency is **waiting for a connection**, rather than slow query execution.
 
-Các metric nên có:
+Recommended metrics:
 
 - Database connections active/idle/max.
-- Số request đang chờ lấy connection.
-- Thời gian chờ acquire connection.
-- Connection acquisition timeout.
-- Query duration theo loại query/operation.
+- Requests waiting to acquire a connection.
+- Connection acquisition wait time.
+- Connection acquisition timeouts.
+- Query duration by query/operation type.
 - Lock wait duration, deadlocks, transaction duration.
-- Slow query count, throughput và error rate của database.
-- Worker/thread pool active, queued và rejected tasks.
+- Slow query count, database throughput, and error rate.
+- Worker/thread pool active, queued, and rejected tasks.
 
-### 16.1. Tình huống CPU thấp nhưng API vẫn chậm
+### 16.1. Scenario: Low CPU Yet Slow API
 
 ```text
 DB pool max connections: 20
@@ -610,127 +610,127 @@ CPU origin:              18%
 HTTP p95:                3.1 s
 ```
 
-Ở đây CPU thấp không chứng minh ứng dụng thừa năng lực. Thread/async tasks đang chờ DB pool. Tăng số replica API có thể **khiến database chịu nhiều kết nối hơn** nếu không xem capacity hệ thống.
+Here low CPU does not prove the application has spare capacity. Threads/async tasks are waiting on the DB pool. Increasing API replicas could **subject the database to even more connections** without checking system-wide capacity.
 
-Cần xác định:
+Identify:
 
-1. Query nào giữ connection lâu?
-2. Có transaction hoặc lock kéo dài không?
-3. Có N+1 query làm tăng số lượt truy cập DB không?
-4. Pool size và database max connections có hợp lý với số replica?
-5. Timeout acquire có phù hợp request deadline?
-6. Có thể cache/batch/tối ưu query hay cần tăng database capacity?
+1. Which queries hold connections for long durations?
+2. Are there long-running transactions or locks?
+3. Are N+1 queries multiplying DB round trips?
+4. Do pool sizes and database max connections align with replica count?
+5. Does the acquire timeout match the request deadline?
+6. Can queries be cached/batched/optimized, or does database capacity need scaling?
 
-## 17. Queue, concurrency và tác vụ bất đồng bộ
+## 17. Queues, Concurrency, and Asynchronous Jobs
 
-Một API `POST /reports` trả 202 trong 50 ms, nhưng worker xử lý báo cáo trong queue. Metrics chỉ ở HTTP handler sẽ không nhìn thấy backlog.
+A `POST /reports` API returns 202 in 50 ms, while workers process reports from a queue. Metrics only at the HTTP handler will miss the backlog.
 
-Theo dõi ít nhất:
+Track at minimum:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Queue depth | Bao nhiêu công việc đang chờ |
-| Oldest message age | Công việc cũ nhất đã chờ bao lâu |
-| Enqueue rate / dequeue rate | Tốc độ vào/ra |
-| Worker concurrency | Bao nhiêu job đang xử lý |
-| Processing duration | Thời gian chạy một job |
-| Retry attempts / DLQ count | Thất bại và backlog cần xử lý |
-| Job terminal success/failure | Kết quả nghiệp vụ |
-| End-to-end completion latency | Từ accepted tới completed/failed |
-| Reconciliation lag | Độ trễ xử lý trạng thái chưa rõ |
-| Cancellation/timeout count | Công việc bị hủy/quá hạn |
+| Queue depth | How many jobs are waiting |
+| Oldest message age | How long the oldest job has been waiting |
+| Enqueue rate / dequeue rate | Arrival and consumption rates |
+| Worker concurrency | How many jobs are actively processing |
+| Processing duration | Time to run one job |
+| Retry attempts / DLQ count | Failures and backlog needing handling |
+| Job terminal success/failure | Business outcome |
+| End-to-end completion latency | From accepted to completed/failed |
+| Reconciliation lag | Delay in resolving uncertain states |
+| Cancellation/timeout count | Cancelled or expired jobs |
 
-**Queue depth thấp chưa chắc tốt**: worker có thể ngừng nhận, metric không cập nhật hoặc job bị drop trước khi vào queue. Cần đối chiếu enqueue/dequeue, lag và outcome.
+**Low queue depth is not guaranteed good**: workers may have stopped accepting, metrics may have stopped updating, or jobs may be dropped before entering the queue. Cross-check enqueue/dequeue rates, lag, and outcomes.
 
-### 17.1. Little's Law để suy nghĩ về in-flight
+### 17.1. Little's Law for Reasoning About In-Flight Work
 
-Với hệ ổn định và định nghĩa nhất quán:
+For a stable system with consistent definitions:
 
 \[
 L=\lambda W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số công việc trung bình đang ở trong hệ.
-- `\lambda`: throughput công việc hoàn tất trung bình theo thời gian.
-- `W`: thời gian lưu lại trung bình của công việc.
+- `L`: average number of jobs in the system.
+- `\lambda`: average throughput of completed jobs over time.
+- `W`: average time a job stays in the system.
 
-Ví dụ throughput 100 request/giây với latency trung bình 0,2 giây tương ứng khoảng 20 request in-flight trung bình, **trong hệ ổn định**.
+For example, throughput of 100 requests/second with an average latency of 0.2 seconds corresponds to about 20 in-flight requests on average, **in a stable system**.
 
-Quan hệ này giúp thấy nếu traffic tăng mà latency tăng, in-flight và queue thường tăng theo. Không dùng nó để suy ra p99 hoặc capacity tối đa từ một snapshot khi hệ đang quá tải, bỏ request hoặc không ổn định.
+This relationship shows that if traffic rises and latency rises, in-flight work and queues generally grow as well. Do not use it to derive p99 or maximum capacity from a single snapshot while the system is overloaded, dropping requests, or unstable.
 
-## 18. Tài nguyên mạng, disk và giới hạn hạ tầng
+## 18. Network, Disk, and Infrastructure Limits
 
-Bên cạnh CPU/DB:
+Besides CPU/DB:
 
-- Bytes inbound/outbound, bandwidth và network errors.
+- Inbound/outbound bytes, bandwidth, and network errors.
 - Active TCP connections, connection establishment failures, TLS handshake errors.
-- Proxy/gateway in-flight và rejected connections.
-- Disk utilization, queue depth, I/O latency, fsync/flush delay.
+- Proxy/gateway in-flight and rejected connections.
+- Disk utilization, queue depth, I/O latency, fsync/flush delays.
 - Storage capacity, inode/volume usage, write failures.
-- Cache hit/miss ratio, eviction rate và cache memory usage.
-- Upstream API concurrency, quota/rate-limit và open circuit count.
+- Cache hit/miss ratio, eviction rate, and cache memory usage.
+- Upstream API concurrency, quota/rate-limits, and open circuit counts.
 
-Ví dụ một API trả file lớn có thể bị **network-bound** dù CPU thấp. Một hệ thống ghi event/outbox mỗi request có thể bị **disk fsync latency** dù DB query average nhanh.
+For example, an API serving large files can be **network-bound** despite low CPU. A system writing events/outbox rows on every request can suffer **disk fsync latency** even when average DB query time looks fast.
 
-Nên đo tài nguyên ở **đúng lớp**: pod, node, service, database, broker, proxy; gộp tất cả thành “resource usage của API” có thể làm mất nguyên nhân.
+Measure resources at the **right layer**: pod, node, service, database, broker, proxy; collapsing everything into "API resource usage" obscures root causes.
 
-## 19. Thiết kế metric labels: đủ phân tích nhưng không bùng nổ cardinality
+## 19. Designing Metric Labels: Rich Analysis Without Cardinality Explosion
 
-Mỗi tổ hợp label value là một time series. Nếu một metric có 100 routes × 5 methods × 6 status classes × 10 regions × 100.000 user IDs, số series lý thuyết trở nên khổng lồ. Chi phí lưu trữ và query có thể làm hỏng chính hệ observability.
+Every combination of label values is a time series. If a metric has 100 routes × 5 methods × 6 status classes × 10 regions × 100,000 user IDs, the theoretical series count becomes enormous. Storage and query costs can break the observability system itself.
 
-### 19.1. Label thường hợp lý
+### 19.1. Generally Reasonable Labels
 
-| Nên cân nhắc | Vì sao |
+| Consider | Why |
 |---|---|
-| `service` | Phân biệt dịch vụ |
+| `service` | Distinguish services |
 | `environment` | Prod/staging |
-| `route` theo template | Phân tích operation |
+| `route` as template | Analyze operations |
 | `method` | GET/POST/PATCH... |
-| `status_class` hoặc status code | Phân loại lỗi |
-| `region`/`zone` | Xác định vùng ảnh hưởng |
-| `deployment_version` với giới hạn cụ thể | So sánh rollout/canary |
-| `outcome` hữu hạn | Phân biệt good/bad/unknown |
-| `dependency` tên dịch vụ ổn định | Đánh giá upstream |
+| `status_class` or status code | Classify errors |
+| `region`/`zone` | Isolate affected regions |
+| `deployment_version` with bounded scope | Compare rollouts/canaries |
+| Bounded `outcome` | Separate good/bad/unknown |
+| Stable `dependency` service name | Evaluate upstreams |
 
-### 19.2. Label thường không nên dùng trong metric
+### 19.2. Labels Generally Not to Use in Metrics
 
 - `requestId`, `traceId`, `sessionId`.
-- `userId`, email, số điện thoại hoặc token.
+- `userId`, email, phone number, or token.
 - `orderId`, `paymentId`, idempotency key.
-- URL đầy đủ chứa path dynamic hoặc query.
-- IP client, raw User-Agent, error message.
-- SQL query có giá trị đầu vào.
-- Request/response body hoặc webhook signature.
+- Full URL containing dynamic paths or queries.
+- Client IP, raw User-Agent, error messages.
+- SQL queries containing input values.
+- Request/response bodies or webhook signatures.
 
-Để điều tra một request cụ thể, đưa correlation ID vào **log/trace có bảo vệ** thay vì metric labels. Nếu cần phân tích theo khách hàng lớn hoặc tenant, cân nhắc aggregation được cấp quyền, giới hạn số cohort và policy privacy; không tự biến tenant ID vào mọi histogram.
+To investigate a specific request, put correlation IDs into **protected logs/traces** instead of metric labels. If analysis by major customers or tenants is needed, consider authorized aggregation, bounded cohorts, and privacy policies; do not blindly attach tenant IDs to every histogram.
 
-### 19.3. Chống cardinality do route không khớp
+### 19.3. Guarding Against Cardinality from Unmatched Routes
 
-Nếu routing framework báo “unmatched route”, dùng nhãn bounded như `route="unmatched"` thay vì dùng raw path. Bot quét hàng triệu URL khác nhau không nên tạo hàng triệu time series mới.
+If the routing framework reports an "unmatched route," use a bounded label like `route="unmatched"` rather than the raw path. Bots scanning millions of distinct URLs must not create millions of new time series.
 
-## 20. Logs, metrics và distributed traces bổ sung lẫn nhau
+## 20. Logs, Metrics, and Distributed Traces Complement One Another
 
-Một tình huống vận hành:
+An operational situation:
 
-> “5xx của `POST /v1/orders` tăng từ 0,2% lên 4%, p95 tăng từ 300 ms lên 2 giây, chủ yếu sau bản deploy mới.”
+> "`POST /v1/orders` 5xx jumped from 0.2% to 4%, p95 rose from 300 ms to 2 seconds, mostly after the new deploy."
 
-Metrics cho biết **mức độ và thời điểm**, logs cho biết **thông điệp/nhánh lỗi**, còn traces cho thấy **đoạn xử lý hoặc dependency nào chậm**.
+Metrics show **magnitude and timing**, logs show **error messages/branches**, and traces show **which processing step or dependency is slow**.
 
 ```mermaid
 flowchart TD
-  A["Metrics: error rate/p95 tăng"] --> B["Tách route, region, version"]
-  B --> C["Chọn trace tương ứng, xem critical path"]
-  C --> D["Tìm log theo traceId/requestId có quyền"]
-  D --> E["Xác định dependency/state/lock"]
-  E --> F["Rollback/giảm tải/khắc phục"]
-  F --> G["Kiểm chứng SLI, backlog, side effects hồi phục"]
+  A["Metrics: error rate/p95 rises"] --> B["Slice by route, region, version"]
+  B --> C["Pick relevant trace, inspect critical path"]
+  C --> D["Find logs by authorized traceId/requestId"]
+  D --> E["Identify dependency/state/lock"]
+  E --> F["Rollback/shed load/remediate"]
+  F --> G["Verify SLI, backlog, side effects recover"]
 ```
 
-### 20.1. Correlation ID và trace context
+### 20.1. Correlation ID and Trace Context
 
-Một API có thể trả một request ID an toàn:
+An API can return a safe request ID:
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -740,124 +740,124 @@ Retry-After: 15
 
 {
   "type": "https://api.example.test/problems/temporarily-unavailable",
-  "title": "Dịch vụ tạm thời không khả dụng",
+  "title": "Service temporarily unavailable",
   "status": 503,
   "code": "UPSTREAM_UNAVAILABLE",
   "requestId": "req_810_abc"
 }
 ```
 
-Ví dụ dùng `X-Request-ID` là **quy ước API**, không phải header bắt buộc của HTTP. Nội bộ có thể dùng trace context theo W3C/OTel và propagate qua downstream, nhưng vẫn cần trust boundary và không dùng client-supplied ID để cấp quyền.
+Using `X-Request-ID` is an **API convention**, not a mandatory HTTP header. Internally, W3C/OTel trace context can be used and propagated downstream, while preserving trust boundaries and never using client-supplied IDs to grant permissions.
 
-### 20.2. Trace sampling cần chính sách
+### 20.2. Trace Sampling Requires Policy
 
-Nếu chỉ sample ngẫu nhiên 1% request, sự cố hiếm có thể không có trace. Có thể cân nhắc:
+If only 1% of requests are sampled randomly, rare incidents may have no traces. Consider:
 
-- Head sampling có kiểm soát để quản lý overhead.
-- Tail sampling ưu tiên trace lỗi/latency cao nếu hạ tầng hỗ trợ.
-- Exemplars từ histogram tới trace cụ thể khi công cụ cho phép.
-- Recording/sampling dựa trên privacy và chi phí.
-- Không coi sampled trace counts là request counts toàn hệ thống nếu chưa hiệu chỉnh.
+- Controlled head sampling to manage overhead.
+- Tail sampling prioritizing error or high-latency traces if infrastructure supports it.
+- Exemplars from histograms to specific traces when tools support it.
+- Recording/sampling based on privacy and cost.
+- Never treating sampled trace counts as system-wide request counts without calibration.
 
-**SLI về tỷ lệ thành công/lỗi nên dựa trên dữ liệu đếm đại diện đầy đủ**, không lấy tỷ lệ từ vài trace được sample vì đó có thể là tập được thiên lệch.
+**Success/error rate SLIs should rely on fully representative counters**, not percentages taken from a few sampled traces that form a biased subset.
 
-## 21. Bảo mật và quyền riêng tư của dữ liệu observability
+## 21. Security and Privacy of Observability Data
 
-Metrics/logs/traces có thể vô tình tiết lộ:
+Metrics/logs/traces can inadvertently expose:
 
-- URL có token trên query string.
-- Email hoặc ID người dùng trong route.
-- Authorization bearer token.
-- Request/response JSON chứa dữ liệu tài chính.
-- Tên tài khoản/tenant, IP, cookie và thông tin vị trí.
-- Stack trace hoặc internal hostnames có giá trị với attacker.
+- URLs with tokens in query strings.
+- Emails or user IDs in routes.
+- Authorization bearer tokens.
+- Request/response JSON containing financial data.
+- Account/tenant names, IPs, cookies, and location data.
+- Stack traces or internal hostnames useful to attackers.
 
-Các nguyên tắc:
+Principles:
 
-1. **Không đưa PII/secrets vào metric labels.**
-2. Redact/sanitize log fields trước lưu trữ; mặc định không log raw payload nhạy cảm.
-3. Phân quyền xem dashboard, traces và logs theo nhóm cần thiết.
-4. Áp retention và data minimization khác nhau cho metrics tổng hợp, logs chi tiết và traces.
-5. Encrypt transport/storage theo tiêu chuẩn tổ chức và kiểm tra truy cập.
-6. Không coi ID trace hay request ID là bearer token.
-7. Ngăn người gọi từ bên ngoài chèn header để thao túng metric route/tenant.
-8. Kiểm tra export tới dịch vụ observability bên thứ ba có phù hợp policy.
-9. Khi cần correlation qua tenant, không expose full trace liên tenant cho caller.
-10. Test log/trace trong cả đường lỗi, vì exception middleware dễ ghi nguyên request body.
+1. **Never put PII/secrets into metric labels.**
+2. Redact/sanitize log fields before storage; by default do not log raw sensitive payloads.
+3. Restrict viewing permissions for dashboards, traces, and logs by need-to-know groups.
+4. Apply different retention and data minimization rules to aggregated metrics, detailed logs, and traces.
+5. Encrypt in transit and at rest per organizational standards, and audit access.
+6. Never treat trace IDs or request IDs as bearer tokens.
+7. Prevent external callers from injecting headers to manipulate route/tenant metrics.
+8. Verify whether exporting to third-party observability services complies with policy.
+9. When cross-tenant correlation is needed, do not expose full cross-tenant traces to callers.
+10. Test logs/traces on error paths too, since exception middleware easily dumps whole request bodies.
 
-**Mức chi tiết càng cao không đồng nghĩa khả năng quan sát càng tốt** nếu hệ giám sát bị quá tải, không thể truy vấn hoặc vi phạm quyền riêng tư.
+**Higher detail does not mean better observability** if the monitoring system is overloaded, unqueryable, or violates privacy.
 
-## 22. Thiết kế dashboard nhiều tầng
+## 22. Multi-Layer Dashboard Design
 
-Một dashboard vận hành hữu ích có thể gồm:
+A useful operational dashboard can include:
 
-### 22.1. Lớp dịch vụ tổng quan
+### 22.1. Service Overview Layer
 
-- RPS ingress/gateway và origin, so với baseline.
-- Availability/error SLI trong 5 phút, 1 giờ và cửa sổ SLO.
-- p50/p95/p99 latency và tỷ lệ request dưới ngưỡng.
-- 429, 5xx, timeout/reset theo nguồn quan sát.
-- Tổng active in-flight, queue backlog và saturation.
-- Phiên bản deploy, thời điểm rollout và vùng ảnh hưởng.
+- Ingress/gateway and origin RPS compared to baseline.
+- Availability/error SLI over 5 minutes, 1 hour, and the SLO window.
+- p50/p95/p99 latency and fraction of requests under threshold.
+- 429, 5xx, timeouts/resets by observation source.
+- Total active in-flight work, queue backlog, and saturation.
+- Deployment version, rollout time, and affected regions.
 
-### 22.2. Lớp operation
+### 22.2. Operation Layer
 
-- Các route có error rate cao nhất **theo tỷ lệ và số lượng**.
-- Độ trễ theo route/method, cache hit/miss.
-- POST write success vs pending vs terminal failure.
-- Số conflict/precondition failures theo rule/code.
-- Upstream latency, DB wait và queue time cho operation đó.
-- Tỷ lệ retry/idempotency replay.
+- Routes with the highest error rates **by percentage and volume**.
+- Latency by route/method, cache hit/miss.
+- POST write success vs. pending vs. terminal failure.
+- Conflict/precondition failure counts by rule/code.
+- Upstream latency, DB wait, and queue time for that operation.
+- Retry/idempotency replay rates.
 
-### 22.3. Lớp resource/dependency
+### 22.3. Resource/Dependency Layer
 
-- CPU, throttling, memory, GC, restart/OOM.
+- CPU, throttling, memory, GC, restarts/OOMs.
 - DB connections/locks/query duration.
-- Worker pool/queue lag/dead-letter.
+- Worker pool/queue lag/dead-letter queue.
 - Network/disk/cache saturation.
-- Dependency availability và quota.
+- Dependency availability and quotas.
 
-Một dashboard có hàng trăm biểu đồ nhưng không liên kết được từ triệu chứng tới nguyên nhân vẫn kém hữu ích. Nên có navigation từ **SLI bất thường → operation/region/version → dependency/trace/log**.
+A dashboard with hundreds of charts that cannot connect symptoms to causes remains unhelpful. Provide navigation from **SLI anomaly → operation/region/version → dependency/trace/log**.
 
-## 23. Alert theo triệu chứng người dùng và mức nghiêm trọng
+## 23. Alerting on User Symptoms and Severity
 
-Một cảnh báo tốt cần cho biết:
+A good alert indicates:
 
-- **Điều kiện:** SLI nào đang vi phạm, trên tập request nào?
-- **Thời gian:** cửa sổ đánh giá và thời gian duy trì?
-- **Phạm vi:** service/route/region/cohort?
-- **Mức tác động:** bao nhiêu người dùng hoặc operation quan trọng?
-- **Hành động:** runbook, người chịu trách nhiệm và đường điều tra?
+- **Condition:** which SLI is violated, on which request set?
+- **Duration:** evaluation window and persistence duration?
+- **Scope:** service/route/region/cohort?
+- **Impact:** how many users or critical operations?
+- **Action:** runbook, owner, and investigation path?
 
-Ví dụ bảng chính sách minh họa:
+Illustrative policy table:
 
-| Cảnh báo | Trigger gợi ý | Mục tiêu |
+| Alert | Suggested trigger | Goal |
 |---|---|---|
-| Availability giảm nghiêm trọng | Error budget burn rate vượt ngưỡng trên cửa sổ ngắn và dài | Nhận biết sự cố ảnh hưởng user |
-| Tail latency tăng | Tỷ lệ eligible requests quá SLO threshold tăng | Bắt regressions p95/p99 |
-| Không có traffic bất thường | Request ingress về 0 trên endpoint phải có traffic | Phát hiện routing/edge outage |
-| 429 tăng bất thường | Throttling của client hợp lệ tăng mạnh | Phân biệt abuse với thiếu capacity |
-| DB pool saturation | Pending acquire và wait time tăng kéo dài | Dự báo timeout |
-| Queue oldest age vượt hạn | Job tồn đọng quá thời gian chấp nhận | SLO async completion |
-| DLQ tăng | Worker không xử lý được event | Tránh mất business outcome |
-| OOM/restart tăng | Process chết/lặp | Bảo vệ độ tin cậy |
-| Observability missing | Scrape/ingestion gap, metric biến mất | Tránh dashboard xanh giả |
+| Severe availability drop | Error budget burn rate exceeds threshold over short and long windows | Detect user-impacting outages |
+| Tail latency spike | Fraction of eligible requests exceeding SLO threshold increases | Catch p95/p99 regressions |
+| Unexpected zero traffic | Ingress requests drop to 0 on an endpoint expected to have traffic | Detect routing/edge outages |
+| Unexpected 429 spike | Throttling of legitimate clients jumps sharply | Distinguish abuse from capacity shortfall |
+| DB pool saturation | Pending acquires and wait time climb persistently | Predict timeouts |
+| Queue oldest age over limit | Queued jobs exceed acceptable wait time | Async completion SLO |
+| DLQ growth | Workers fail to process events | Prevent lost business outcomes |
+| OOM/restart spike | Processes crashing/looping | Protect reliability |
+| Missing observability | Scrape/ingestion gaps, disappearing metrics | Avoid false-green dashboards |
 
-### 23.1. Cảnh báo tỷ lệ cần đủ traffic
+### 23.1. Rate Alerts Require Sufficient Traffic
 
-Ví dụ 1 request lỗi trên tổng 2 request trong 5 phút cho ra error rate 50%, nhưng không nhất thiết cần page on-call ngay. Có thể dùng kết hợp:
+For example, 1 failed request out of 2 total requests in 5 minutes yields a 50% error rate, yet does not necessarily warrant paging on-call immediately. Combine:
 
-- **Tỷ lệ lỗi** để thấy mức chất lượng.
-- **Số lỗi tuyệt đối** hoặc traffic tối thiểu để tránh nhiễu.
-- **Cửa sổ dài/ngắn** nhằm giảm alert do spike thoáng qua.
-- **Business criticality** để quyết định severity dù traffic nhỏ.
-- **Synthetic probes** cho endpoint ít traffic nhưng quan trọng.
+- **Error rate** to see quality level.
+- **Absolute error count** or minimum traffic to avoid noise.
+- **Long/short windows** to reduce alerts from transient spikes.
+- **Business criticality** to decide severity even at low traffic.
+- **Synthetic probes** for low-traffic yet critical endpoints.
 
-Không đặt một ngưỡng cố định cho mọi operation.
+Do not set one fixed threshold for every operation.
 
-### 23.2. Burn rate thay vì chỉ “5xx > 1%”
+### 23.2. Burn Rate Instead of Only "5xx > 1%"
 
-Với SLO 99,9%, lỗi cho phép trên eligible requests là 0,1%. **Burn rate** được hiểu là:
+With a 99.9% SLO, the allowed error ratio on eligible requests is 0.1%. **Burn rate** is defined as:
 
 \[
 \text{burn rate}
@@ -865,60 +865,60 @@ Với SLO 99,9%, lỗi cho phép trên eligible requests là 0,1%. **Burn rate**
        {\text{allowed bad request ratio}}.
 \]
 
-Nếu trong một khoảng có bad ratio 1% trên cùng tập eligible, burn rate là `1% / 0,1% = 10`. Tức là đang tiêu error budget nhanh gấp 10 lần tốc độ cho phép nếu mức này tiếp diễn.
+If in a given period the bad ratio is 1% over the same eligible population, the burn rate is `1% / 0.1% = 10`. That means error budget is being consumed 10 times faster than the sustainable rate if this level persists.
 
-Một chính sách cảnh báo thực tế thường dùng **multi-window, multi-burn-rate**: cửa sổ ngắn bắt sự cố nhanh, cửa sổ dài xác nhận tác động; một ngưỡng nhẹ hơn trong cửa sổ dài phát hiện suy giảm kéo dài. Giá trị cụ thể phải gắn với SLO window, volume, on-call capacity và mức chấp nhận cảnh báo giả.
+A practical alerting policy typically uses **multi-window, multi-burn-rate**: a short window catches incidents quickly, a long window confirms impact; a lower threshold over a longer window catches prolonged degradation. Specific values must tie to the SLO window, volume, on-call capacity, and false-alert tolerance.
 
-## 24. Phân tích tình huống: 5xx tăng và p99 xấu sau deploy
+## 24. Scenario Analysis: 5xx Rises and p99 Degrades After Deploy
 
-Giả sử 15 phút sau khi triển khai bản server mới:
+Suppose 15 minutes after deploying a new server version:
 
-| Chỉ số | Trước deploy | Sau deploy |
+| Indicator | Before deploy | After deploy |
 |---|---:|---:|
-| RPS origin | 800 | 820 |
-| 5xx ratio | 0,2% | 3,5% |
+| Origin RPS | 800 | 820 |
+| 5xx ratio | 0.2% | 3.5% |
 | p50 latency | 90 ms | 110 ms |
-| p95 latency | 350 ms | 1,4 s |
-| p99 latency | 900 ms | 5,2 s |
+| p95 latency | 350 ms | 1.4 s |
+| p99 latency | 900 ms | 5.2 s |
 | CPU usage | 45% | 48% |
 | DB pool active/max | 30/100 | 100/100 |
-| p95 DB acquire wait | 20 ms | 1,9 s |
+| p95 DB acquire wait | 20 ms | 1.9 s |
 
-Một nhận định “CPU mới 48%, tăng replica” có thể sai. Tín hiệu mạnh hơn là **DB pool đầy và thời gian chờ kết nối tăng**.
+Concluding "CPU is only 48%, add replicas" may be wrong. A stronger signal is **the DB pool being full and connection wait time spiking**.
 
-Quy trình điều tra:
+Investigation procedure:
 
-1. Xác minh số liệu là từ cùng route/cohort/version, không phải thay traffic mix.
-2. Kiểm tra gateway có trả lỗi hoặc reset trước origin không.
-3. Tách 5xx theo operation, region, deployment version.
-4. Xem trace slow requests: thời gian ở DB acquire/lock/query nào tăng.
-5. Kiểm tra thay đổi SQL, transaction scope hoặc dependency pool config của deploy.
-6. Nếu phù hợp, giảm rollout/rollback an toàn.
-7. Theo dõi 5xx, p95/p99, DB wait và queue backlog trở về baseline.
-8. Kiểm tra operation có side effect đang UNKNOWN, tránh retry nhân giao dịch.
-9. Viết post-incident analysis, cập nhật test capacity và alert liên quan.
+1. Verify the numbers come from the same route/cohort/version, not a shift in traffic mix.
+2. Check whether the gateway returned errors or resets before the origin.
+3. Break down 5xx by operation, region, and deployment version.
+4. Inspect slow request traces: which DB acquire/lock/query durations increased.
+5. Inspect SQL changes, transaction scopes, or dependency pool configs in the deploy.
+6. If appropriate, reduce rollout or safely roll back.
+7. Monitor 5xx, p95/p99, DB wait, and queue backlog returning to baseline.
+8. Check operations with UNKNOWN side effects; avoid retries multiplying transactions.
+9. Write a post-incident analysis, updating capacity tests and relevant alerts.
 
-**Metrics chỉ nêu giả thuyết.** Cần log/trace, query plans hoặc bằng chứng runtime để kết luận nguyên nhân, không suy một mình từ tương quan.
+**Metrics only suggest hypotheses.** Logs/traces, query plans, or runtime evidence are needed to conclude cause; do not infer solely from correlation.
 
-## 25. API đọc có cache: chỉ số origin và client có thể rất khác
+## 25. Read APIs with Caching: Origin and Client Metrics Can Differ Greatly
 
-Một CDN cache 90% request GET danh mục. Khách hàng gửi 10.000 RPS tới edge, origin chỉ nhận 1.000 RPS. Nếu xem origin latency hoặc origin success rate, ta không thấy những lỗi **cache miss/hit/edge response**.
+A CDN caches 90% of catalog GET requests. Customers send 10,000 RPS to the edge; the origin receives only 1,000 RPS. Looking only at origin latency or origin success rate misses **cache miss/hit/edge response** failures.
 
-Nên theo dõi:
+Track:
 
-- Edge request rate và status.
-- Cache hit, miss, revalidation và stale serve.
-- Origin requests, origin 304 ratio và origin latency.
-- Body bytes/egress theo loại response.
-- Lỗi cache nhầm variant hoặc unauthorized data.
-- Tỷ lệ response hết hạn/không đạt freshness SLO nếu có.
-- Sự thay đổi của `Vary`/ETag qua deploy.
+- Edge request rate and status.
+- Cache hits, misses, revalidations, and stale serves.
+- Origin requests, origin 304 ratio, and origin latency.
+- Body bytes/egress by response type.
+- Errors caching the wrong variant or unauthorized data.
+- Fraction of expired responses / responses failing freshness SLOs if applicable.
+- Changes to `Vary`/ETag across deployments.
 
-`304 Not Modified` là **thành công về revalidation**, không phải lỗi chỉ vì thuộc nhóm 3xx. Ngược lại, cache hit phục vụ dữ liệu riêng tư trái quyền là **thất bại bảo mật nghiêm trọng** dù status là 200 và latency rất thấp.
+`304 Not Modified` is **revalidation success**, not an error just because it is in the 3xx range. Conversely, a cache hit serving private data without authorization is a **critical security failure** even with status 200 and very low latency.
 
-## 26. Tác vụ dài: đo HTTP acceptance và business completion riêng
+## 26. Long-Running Jobs: Measure HTTP Acceptance and Business Completion Separately
 
-Ví dụ một API tạo file báo cáo:
+Example of a report-generation API:
 
 ```mermaid
 sequenceDiagram
@@ -929,147 +929,147 @@ sequenceDiagram
   C->>A: POST /reports
   A->>Q: Enqueue job_810
   A-->>C: 202 + Location
-  W->>Q: Nhận job_810
-  W->>W: Xử lý báo cáo
-  W-->>A: Ghi completed/failed
+  W->>Q: Pick up job_810
+  W->>W: Process report
+  W-->>A: Record completed/failed
   C->>A: GET /jobs/job_810
-  A-->>C: 200 + trạng thái hiện tại
+  A-->>C: 200 + current status
 ```
 
-Đo ít nhất ba nhóm:
+Measure at least three groups:
 
-1. **Acceptance SLI**: POST hợp lệ có được tiếp nhận bền vững với response đúng thời hạn?
-2. **Completion SLI**: job được chốt thành công trước deadline? Denominator theo **job/operation IDs** chứ không theo số lần poll.
-3. **Reconciliation/unknown SLI**: bao nhiêu job quá hạn chưa rõ kết quả, bị kẹt hoặc cần can thiệp?
+1. **Acceptance SLI**: Are valid POSTs durably accepted with timely responses?
+2. **Completion SLI**: Do jobs reach successful completion before the deadline? Denominator by **job/operation IDs**, not by polling count.
+3. **Reconciliation/unknown SLI**: How many jobs are overdue with unknown outcomes, stuck, or needing intervention?
 
-Một worker thất bại sau 202 không được biến thành một HTTP 500 trên request đã kết thúc từ trước; phải quan sát bằng job state, outbox/webhook events và metrics riêng.
+A worker failing after 202 must not turn into an HTTP 500 on an already-finished request; it must be observed via job state, outbox/webhook events, and separate metrics.
 
-### 26.1. Một operation có thể nhận nhiều lần delivery
+### 26.1. One Operation Can Receive Multiple Deliveries
 
-Webhook có thể được phát lại. Nếu metric `jobs_completed_total` tăng mỗi lần handler nhận `job.completed`, dashboard sẽ báo hoàn tất nhiều hơn số job thực.
+Webhooks can be re-delivered. If `jobs_completed_total` increments every time a handler receives `job.completed`, dashboards will report more completions than actual jobs.
 
-**Chỉ tăng business terminal outcome counter theo transition/idempotent business event đã chốt**, không theo số lần delivery trùng. Có thể có metric riêng `webhook_deliveries_total` và `webhook_duplicates_total` để quan sát retry.
+**Increment business terminal outcome counters only on finalized, idempotent business transitions/events**, not on duplicate delivery attempts. Separate metrics like `webhook_deliveries_total` and `webhook_duplicates_total` can observe retries.
 
-## 27. Thiết kế metric names và instrumentation có kiểm soát
+## 27. Controlled Metric Naming and Instrumentation Design
 
-Một bộ metric **do hệ thống tự định nghĩa** có thể gồm:
+A **self-defined** metric suite might include:
 
-| Metric minh họa | Loại | Unit/semantics |
+| Illustrative metric | Type | Unit/semantics |
 |---|---|---|
-| `api_http_requests_total` | Counter | HTTP requests/attempts hoàn tất tại origin |
-| `api_http_request_duration_seconds` | Histogram | Giây, duration theo route/method |
-| `api_http_in_flight_requests` | Gauge | Request đang xử lý tại origin |
-| `api_http_timeouts_total` | Counter | Timeout phát hiện ở một lớp chỉ rõ |
-| `api_http_retries_total` | Counter | Số attempt retry |
-| `api_business_operations_total` | Counter | Terminal outcomes theo business key đã dedup |
-| `api_db_pool_in_use` | Gauge | Connections đang dùng |
-| `api_db_pool_pending_acquire` | Gauge | Requests đang chờ connection |
-| `api_db_acquire_duration_seconds` | Histogram | Thời gian chờ acquire DB connection |
-| `api_queue_oldest_age_seconds` | Gauge | Tuổi message chờ lâu nhất |
-| `api_jobs_completion_duration_seconds` | Histogram | Giây từ accepted tới terminal outcome |
-| `api_dependency_requests_total` | Counter | Outbound attempts theo dependency/outcome |
+| `api_http_requests_total` | Counter | HTTP requests/attempts completed at origin |
+| `api_http_request_duration_seconds` | Histogram | Seconds, duration by route/method |
+| `api_http_in_flight_requests` | Gauge | Requests currently processing at origin |
+| `api_http_timeouts_total` | Counter | Timeouts detected at an explicitly named layer |
+| `api_http_retries_total` | Counter | Number of retry attempts |
+| `api_business_operations_total` | Counter | Terminal outcomes deduplicated by business key |
+| `api_db_pool_in_use` | Gauge | Connections currently in use |
+| `api_db_pool_pending_acquire` | Gauge | Requests waiting for a connection |
+| `api_db_acquire_duration_seconds` | Histogram | Time waiting to acquire DB connection |
+| `api_queue_oldest_age_seconds` | Gauge | Age of oldest waiting message |
+| `api_jobs_completion_duration_seconds` | Histogram | Seconds from accepted to terminal outcome |
+| `api_dependency_requests_total` | Counter | Outbound attempts by dependency/outcome |
 
-Đây là **tên giả định để minh họa**, không phải bộ tên metric bắt buộc của OpenTelemetry/Prometheus. Khi dùng instrumentation library cụ thể, cần tuân semantic conventions của phiên bản thư viện đang triển khai để tránh đo hai lần hoặc đổi unit sai.
+These are **hypothetical illustrative names**, not mandatory OpenTelemetry/Prometheus metric names. When using a specific instrumentation library, follow the semantic conventions of the deployed library version to avoid double counting or mismatched units.
 
-### 27.1. Ghi metric tại một điểm xác định
+### 27.1. Recording Metrics at a Well-Defined Point
 
-Với counter request và histogram duration:
+For request counters and duration histograms:
 
-- Chốt khi request **kết thúc theo tiêu chí instrumentation**, gồm cả error/cancellation nếu có thể.
-- Dùng monotonic timer để đo duration, không lấy hiệu hai wall-clock timestamps nếu đồng hồ có thể nhảy.
-- Không tăng request count cả ở middleware lẫn controller rồi coi là một request.
-- Xác định retry attempts và business operations là hai tập riêng.
-- Chuẩn hóa route name theo template.
-- Nếu metric labels thay đổi qua deploy, cần migration dashboard/alerts tương ứng.
+- Finalize when the request **terminates per instrumentation criteria**, including errors/cancellations where possible.
+- Use a monotonic timer to measure duration, not the difference of two wall-clock timestamps if clocks can jump.
+- Do not increment request counts in both middleware and controller and treat them as one request.
+- Treat retry attempts and business operations as two distinct sets.
+- Normalize route names via templates.
+- If metric labels change across deploys, manage corresponding dashboard/alert migrations.
 
-Đối với metrics mất do process crash, cần biết giới hạn đo: request bị kill có thể **không kịp ghi observation tại origin**. Edge/client và restart metrics giúp bổ sung góc nhìn.
+For metrics lost due to process crashes, recognize measurement limits: killed processes may **not finish recording origin observations**. Edge/client and restart metrics help fill that view.
 
-## 28. Kiểm thử độ đúng của hệ observability
+## 28. Testing Observability Correctness
 
-Instrumented API cũng cần **contract tests cho metrics**, không chỉ functional tests.
+An instrumented API also needs **contract tests for metrics**, not just functional tests.
 
-| Ca thử | Tình huống | Kỳ vọng |
+| Test case | Scenario | Expectation |
 |---|---|---|
-| Request 200 | GET thành công | Counter tăng đúng 1 và duration quan sát được |
-| Request 304 | Conditional GET khớp | Tăng nhánh 3xx/success policy, không ghi 304 là error |
-| Request 400 | JSON sai | 4xx riêng, không tự tăng 5xx |
-| Request 401/403 | Thiếu quyền | Counter auth rejection, không lộ token |
-| Request 429 | Rate limit | Nhãn reason đủ tách quota vs overload nếu policy yêu cầu |
-| Request 500 | Exception | Server error metric tăng, trace/log tương ứng |
-| Timeout ở gateway | Origin có thể không thấy | Gateway/client timeout vẫn được đếm |
-| Client cancel | Ngắt kết nối | Có policy về cancellation; không giả thành 200 |
-| Request qua CDN | Cache hit | Edge count tăng; origin count có thể không tăng |
-| HTTP retry | Một user intent có hai attempts | Request attempt count 2, business operation count 1 |
-| ETag revalidation | GET → 304 | Correct method/route/status, body không được gửi |
-| Report job 202 → completed | Async workflow | Acceptance và completion metric riêng |
-| Webhook duplicate | Giao lại cùng event | Delivery count tăng; terminal outcome không nhân đôi |
-| DB pool saturation | Cố ý giữ connection | Pending acquire/wait tăng |
-| High cardinality URL | Nhiều order IDs khác nhau | Chỉ một route template label |
-| Security | Payload chứa PII/token | Metric labels và logs không chứa secrets |
-| Deploy version | Canary vs stable | Phân tách version/region đúng |
-| Scrape mất | Ngắt metrics exporter | Alert no-data/ingestion gap nếu cần |
-| Low traffic | 0 eligible requests trong cửa sổ | SLI undefined, không tự báo 100% |
-| Histogram consistency | Nhiều durations | Bucket cộng dồn, +Inf/count nhất quán |
-| Histogram bucket threshold | Duration quanh 500 ms | SLI đúng theo ngưỡng |
-| Alert | Burn rate vượt ngưỡng | Cảnh báo đúng severity, có runbook |
-| Recovery | Hạ tải/rollback | Dashboard xác nhận error/latency/backlog giảm |
-| Multi-instance | Một pod restart/counter reset | Dùng rate/increase đúng loại counter |
-| Query sample bias | Trace sampling khác nhau | SLI không lấy trực tiếp sampled trace count |
+| 200 request | Successful GET | Counter increments by exactly 1 and duration is observed |
+| 304 request | Conditional GET match | Increments 3xx/success policy branch, not recorded as error |
+| 400 request | Malformed JSON | Separate 4xx, does not increment 5xx |
+| 401/403 request | Missing permissions | Auth rejection counter, no token leak |
+| 429 request | Rate limit | Reason label separates quota vs. overload if policy requires |
+| 500 request | Exception | Server error metric increments, matching trace/log |
+| Gateway timeout | Origin may not see it | Gateway/client timeout still counted |
+| Client cancel | Disconnect | Explicit cancellation policy; do not fake as 200 |
+| CDN request | Cache hit | Edge count rises; origin count may stay unchanged |
+| HTTP retry | One user intent has two attempts | Request attempt count 2, business operation count 1 |
+| ETag revalidation | GET → 304 | Correct method/route/status, body not sent |
+| Report job 202 → completed | Async workflow | Separate acceptance and completion metrics |
+| Duplicate webhook | Redelivery of same event | Delivery count increases; terminal outcome not doubled |
+| DB pool saturation | Intentionally hold connections | Pending acquire/wait increases |
+| High-cardinality URL | Many distinct order IDs | Only one route template label |
+| Security | Payload contains PII/tokens | Metric labels and logs contain no secrets |
+| Deploy version | Canary vs. stable | Version/region separated properly |
+| Lost scrape | Stop metrics exporter | No-data/ingestion-gap alert if required |
+| Low traffic | 0 eligible requests in window | SLI undefined, do not auto-report 100% |
+| Histogram consistency | Multiple durations | Cumulative buckets, `+Inf`/count consistent |
+| Histogram bucket threshold | Durations around 500 ms | SLI accurate at threshold |
+| Alert | Burn rate exceeds threshold | Fires at right severity with runbook |
+| Recovery | Shed load/rollback | Dashboard confirms errors/latency/backlog drop |
+| Multi-instance | Pod restart/counter reset | Use rate/increase properly for counter type |
+| Query sample bias | Varying trace sampling | SLI does not take raw sampled trace counts directly |
 
-### 28.1. Chọn kiểm thử theo ba cấp
+### 28.1. Choosing Tests Across Three Levels
 
-**Unit/instrumentation test:** kiểm tra metric emitter tăng counter đúng một lần, tên, unit, route template, duration đo bằng monotonic clock và không có high-cardinality labels.
+**Unit/instrumentation tests:** verify metric emitters increment counters once, check names, units, route templates, monotonic duration measurement, and absence of high-cardinality labels.
 
-**Integration/load test:** phát một workload có xác định RPS, 4xx/5xx, timeout, latency phân phối; so metric tổng với số attempts/operations và phát hiện coordinated omission.
+**Integration/load tests:** generate a workload with known RPS, 4xx/5xx, timeouts, and latency distributions; compare aggregate metrics with attempt/operation counts and check for coordinated omission.
 
-**End-to-end/production-like test:** chạy qua CDN/gateway, retries và proxy timeouts; kiểm tra cả client-visible failure, cache, auth, trace propagation và bảng điều khiển.
+**End-to-end/production-like tests:** run through CDN/gateway, retries, and proxy timeouts; check client-visible failures, caching, auth, trace propagation, and dashboards.
 
-Chỉ kiểm thử metric endpoint có thể scrape thành công **không chứng minh metric đúng ngữ nghĩa**.
+Merely testing that a metrics endpoint scrapes successfully **does not prove the metrics are semantically accurate**.
 
-## 29. Các anti-pattern thường gặp
+## 29. Common Anti-Patterns
 
-**“Tỷ lệ 2xx chính là tỷ lệ thành công nghiệp vụ.”** 202 có thể mới là tiếp nhận; job vẫn có thể thất bại sau đó.
+**"The 2xx rate is the business success rate."** 202 may only be acceptance; the job can still fail later.
 
-**“Mọi 4xx là lỗi hệ thống.”** 400/401/403 có thể là từ chối đúng; 429 có thể liên quan quota hoặc overload.
+**"Every 4xx is a system error."** 400/401/403 may be valid rejections; 429 may relate to quotas or overload.
 
-**“Mọi 4xx luôn bỏ khỏi SLO.”** Một SDK mới bị server từ chối 422 hàng loạt vẫn có tác động người dùng nghiêm trọng; policy phải theo user journey.
+**"Always exclude all 4xx from SLOs."** A new SDK rejected en masse with 422 still causes severe user impact; policies must follow user journeys.
 
-**“5xx thấp chứng minh mọi client khỏe.”** Client timeout/reset có thể không tạo 5xx origin.
+**"Low 5xx proves all clients are healthy."** Client timeouts/resets may generate no origin 5xx.
 
-**“Tỷ lệ lỗi 0% khi không có request.”** Không có traffic là thiếu dữ liệu, không phải thành công 100%.
+**"0% error rate when there are no requests."** Zero traffic is missing data, not 100% success.
 
-**“CPU thấp là không có bottleneck.”** DB pool/queue/network/lock có thể đã bão hòa.
+**"Low CPU means no bottleneck."** DB pools/queues/network/locks may be saturated.
 
-**“p95 của toàn hệ bằng trung bình p95 từng pod.”** Percentile không gộp được theo cách đó.
+**"System-wide p95 equals the mean of per-pod p95s."** Percentiles cannot be combined that way.
 
-**“Mean latency đủ để chứng minh hiệu năng.”** Một nhóm nhỏ người dùng có thể chịu p99 rất tệ.
+**"Mean latency is enough to prove performance."** A small group of users may suffer terrible p99.
 
-**“Có histogram là không bao giờ sai p99.”** Bucket quá thưa, bỏ request lỗi, sampling hoặc test load sai vẫn làm méo kết quả.
+**"Having a histogram means p99 is never wrong."** Sparse buckets, dropped failed requests, sampling, or flawed load tests still distort results.
 
-**“Request count bằng số thao tác nghiệp vụ.”** Retry, polling, 304, webhook duplicates làm một ý định tạo nhiều request.
+**"Request count equals business operations."** Retries, polling, 304s, and webhook duplicates make one intent produce many requests.
 
-**“Trace sampling 1% đại diện hoàn hảo cho error rate.”** Sampling có thể thiên lệch; dùng counter phù hợp làm SLI.
+**"1% trace sampling perfectly represents error rate."** Sampling can be biased; use appropriate counters for SLIs.
 
-**“Gắn user ID/order ID lên metric sẽ dễ debug hơn.”** Gây cardinality lớn, chi phí và rủi ro lộ PII.
+**"Adding user ID/order ID to metrics makes debugging easier."** Causes high cardinality, cost, and PII exposure risks.
 
-**“Một endpoint health 200 có thể che lỗi payment.”** Health checks không thay business SLIs.
+**"A 200 health endpoint can mask payment failures."** Health checks do not replace business SLIs.
 
-**“Dashboard xanh nghĩa là đã hết sự cố.”** Backlog, unknown outcomes và khách hàng chưa được đối soát có thể vẫn tồn tại.
+**"A green dashboard means the incident is over."** Backlogs, unknown outcomes, and unreconciled customers may still exist.
 
-**“Retry-After xử lý được mọi timeout.”** Thao tác có side effect cần idempotency và status lookup.
+**"`Retry-After` handles every timeout."** Operations with side effects need idempotency and status lookups.
 
-**“Chỉ tăng replica khi latency cao.”** Có thể đẩy thêm tải vào database pool đã bão hòa.
+**"Just add replicas when latency is high."** Can push extra load onto an already saturated database pool.
 
-## 30. Bài tập tình huống: dashboard xanh nhưng khách hàng báo lỗi
+## 30. Case Exercise: Green Dashboard While Customers Report Errors
 
-Một dịch vụ API báo:
+An API service reports:
 
-- 99,95% request trả `2xx` trong 15 phút.
+- 99.95% of requests return `2xx` over 15 minutes.
 - p95 HTTP handler latency = 120 ms.
-- CPU origin = 30%.
-- Khách hàng báo tạo báo cáo mất hàng giờ và nhiều lần không thấy file.
+- Origin CPU = 30%.
+- Customers report that generating reports takes hours and often no file appears.
 
-Dữ liệu bổ sung:
+Additional data:
 
 ```text
 POST /v1/reports:
@@ -1082,66 +1082,66 @@ Queue:
   completion_rate:    70 jobs/min
 
 Jobs:
-  terminal_success_ratio: 82% (trên các job đã terminal)
-  operations_pending_over_deadline: tăng
+  terminal_success_ratio: 82% (among terminal jobs)
+  operations_pending_over_deadline: rising
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tại sao HTTP success rate và handler latency nhìn tốt?
-2. Hai SLI nào còn thiếu trên dashboard chính?
-3. Vì sao chỉ nhìn `terminal_success_ratio` trên các job đã terminal chưa đủ?
-4. Resource/saturation nào nên điều tra?
-5. Khi worker bị lỗi, có nên client tự tạo lại báo cáo bằng một idempotency key mới không?
+1. Why do the HTTP success rate and handler latency look good?
+2. Which two SLIs are missing from the main dashboard?
+3. Why is looking only at `terminal_success_ratio` on terminal jobs insufficient?
+4. Which resources/saturation signals should be investigated?
+5. When a worker fails, should the client automatically recreate the report using a new idempotency key?
 
-**Hướng trả lời:**
+**Suggested Answers:**
 
-1. HTTP chỉ đo bước tiếp nhận 202, không đo kết quả report generation.
-2. Cần job **end-to-end completion within deadline** và queue/job age/overdue rate (hoặc SLI tương đương), đồng thời theo dõi unresolved outcomes.
-3. Job còn pending/quá hạn bị loại khỏi mẫu số “đã terminal”; tỷ lệ 82% có thể che backlog cực lớn.
-4. Worker concurrency, DB connections, queue lag, retry/DLQ, dependency latency và throttling.
-5. Không tự gửi như một ý định mới khi chưa biết trạng thái cũ; dùng operation ID/status endpoint và idempotency/reconciliation.
+1. HTTP only measures the 202 intake step, not the report-generation result.
+2. Job **end-to-end completion within deadline** and queue/job age/overdue rate (or equivalent SLIs), alongside tracking unresolved outcomes.
+3. Pending/overdue jobs are excluded from the "terminal" denominator; an 82% ratio can mask a massive backlog.
+4. Worker concurrency, DB connections, queue lag, retries/DLQ, dependency latency, and throttling.
+5. Do not resend as a new intent without knowing the prior status; use the operation ID/status endpoint and idempotency/reconciliation.
 
-Bài tập cho thấy **chất lượng request-response và chất lượng tác vụ nghiệp vụ là hai lớp khác nhau**. Hệ thống tốt cần đo cả hai.
+This exercise shows that **request-response quality and business operation quality are two separate layers**. A good system needs to measure both.
 
-## 31. Checklist triển khai đo lường API
+## 31. API Measurement Implementation Checklist
 
-- [ ] Đã xác định request attempt, client request và business operation là những đối tượng đếm khác nhau.
-- [ ] Có traffic rate theo service, route template, method, region và nguồn ingress/origin.
-- [ ] Có bộ phân loại good/bad/eligible rõ cho từng SLI, không chỉ “2xx tốt”.
-- [ ] 4xx được tách theo validation, authentication, authorization, conflict và throttling.
-- [ ] 429 được phân biệt quota policy với overload khi cần.
-- [ ] Timeout/reset/cancel được đo ở tầng phù hợp, kể cả khi origin không có HTTP status.
-- [ ] Có metrics riêng cho business success, terminal failed và unknown/pending quá hạn.
-- [ ] SLO có đối tượng, điều kiện, cửa sổ và error budget được định nghĩa.
-- [ ] Không coi không có traffic là availability 100%.
-- [ ] Độ trễ được đo bằng đơn vị và mốc rõ; có p50/p95/p99 hoặc SLI theo ngưỡng.
-- [ ] Histogram có buckets phù hợp ngưỡng, không trung bình percentile giữa instance.
-- [ ] Các request lỗi, timeout, retry được xét đúng population; không làm đẹp latency bằng bỏ mẫu.
-- [ ] Có quan sát gateway latency, origin latency và business completion latency khi cần.
-- [ ] Tài nguyên gồm CPU/throttling, memory/GC, DB pool/locks, network/disk, queue và dependencies.
-- [ ] Có saturation metrics như pending acquire, queue age và in-flight, không chỉ utilization.
-- [ ] Metric labels theo route template, cardinality bounded; không gắn PII/IDs động.
-- [ ] Traces/logs kết nối bằng correlation IDs với chính sách bảo mật và retention.
-- [ ] Sampling policy được hiểu; SLI không lấy trực tiếp từ tập traces thiên lệch.
-- [ ] Dashboard tách operation/cohort, gồm cả critical low-volume operations.
-- [ ] Alert theo user impact, error budget/burn rate hoặc điều kiện saturation có runbook.
-- [ ] Có giám sát metric ingestion gap, no-data và các phép đo sai.
-- [ ] CI/load test kiểm tra đúng số count, histograms, labels và retry/dedup.
-- [ ] End-to-end test đi qua gateway/cache/queue để phát hiện điểm đo bị thiếu.
-- [ ] Sau sự cố, không chỉ xác nhận 5xx giảm mà còn kiểm tra backlog và business outcomes.
-- [ ] Mọi thay đổi tên/label/unit metric được quản lý cùng dashboard/alert migration.
+- [ ] Defined request attempts, client requests, and business operations as distinct counted entities.
+- [ ] Traffic rates broken down by service, route template, method, region, and ingress/origin source.
+- [ ] Clear good/bad/eligible classification per SLI, not just "2xx good."
+- [ ] 4xx split across validation, authentication, authorization, conflict, and throttling.
+- [ ] 429 separated between quota policy and overload where needed.
+- [ ] Timeouts/resets/cancellations measured at appropriate layers, even without an origin HTTP status.
+- [ ] Separate metrics for business success, terminal failures, and overdue unknown/pending operations.
+- [ ] SLOs have defined populations, conditions, windows, and error budgets.
+- [ ] Zero traffic is not treated as 100% availability.
+- [ ] Latency measured with clear units and boundaries; p50/p95/p99 or threshold SLIs in place.
+- [ ] Histograms have buckets matching thresholds; percentiles are not averaged across instances.
+- [ ] Failed, timed-out, and retried requests accounted for in the right population; latency not beautified by dropping samples.
+- [ ] Visibility into gateway latency, origin latency, and business completion latency when needed.
+- [ ] Resources include CPU/throttling, memory/GC, DB pool/locks, network/disk, queues, and dependencies.
+- [ ] Saturation metrics such as pending acquires, queue age, and in-flight count included, not just utilization.
+- [ ] Metric labels use route templates with bounded cardinality; no PII/dynamic IDs attached.
+- [ ] Traces/logs linked via correlation IDs under security and retention policies.
+- [ ] Sampling policy understood; SLIs not taken directly from biased trace subsets.
+- [ ] Dashboards separate operations/cohorts, including critical low-volume operations.
+- [ ] Alerts based on user impact, error budget/burn rate, or saturation conditions with runbooks.
+- [ ] Monitoring for metric ingestion gaps, no-data, and measurement errors.
+- [ ] CI/load tests verify counts, histograms, labels, and retry/dedup behavior.
+- [ ] End-to-end tests traverse gateway/cache/queue to uncover measurement blind spots.
+- [ ] Post-incident, verify not only that 5xx fell, but also backlogs and business outcomes.
+- [ ] All metric name/label/unit changes managed alongside dashboard/alert migrations.
 
-**Kết luận:** Quan sát API đúng nghĩa là đo **điều client và nghiệp vụ thực sự nhận được**, thay vì chỉ đếm response 200 hoặc nhìn CPU. Tỷ lệ thành công/lỗi cần định nghĩa tập đo lường; độ trễ cần nhìn cả **đuôi phân phối và end-to-end path**; tài nguyên phải được quan sát qua **utilization, saturation và lỗi**. Khi metrics liên kết với logs, traces, SLI/SLO và hành động vận hành, các số liệu mới trở thành công cụ bảo đảm độ tin cậy, hiệu năng và chất lượng hợp đồng tích hợp.
+**Conclusion:** Proper API observability means measuring **what clients and the business actually receive**, rather than just counting 200 responses or watching CPU. Success/error rates require well-defined measurement sets; latency requires looking at **distribution tails and end-to-end paths**; resources must be observed through **utilization, saturation, and errors**. When metrics connect with logs, traces, SLIs/SLOs, and operational actions, measurements become a tool for ensuring reliability, performance, and integration contract quality.
 
-### Tài liệu tham khảo
+### References
 
-- **Google SRE Book — Monitoring Distributed Systems**: bốn golden signals, quan sát hệ thống và thiết kế cảnh báo. https://sre.google/sre-book/monitoring-distributed-systems/
-- **Google SRE Workbook — Alerting on SLOs**: error budget, burn rate và chiến lược cảnh báo theo cửa sổ. https://sre.google/workbook/alerting-on-slos/
-- **OpenTelemetry — Concepts/Signals**: metrics, logs, traces và observability instrumentation. https://opentelemetry.io/docs/concepts/signals/
-- **OpenTelemetry — Semantic Conventions**: tham khảo quy ước đặt tên đo lường theo giao thức và dịch vụ. https://opentelemetry.io/docs/specs/semconv/
-- **Prometheus — Histograms and Summaries**: histogram, quantiles, aggregation và lựa chọn buckets. https://prometheus.io/docs/practices/histograms/
-- **Prometheus — Query functions**: `rate`, `histogram_quantile` và hàm tính từ counters. https://prometheus.io/docs/prometheus/latest/querying/functions/
-- **RFC 9110 — HTTP Semantics**: status codes, methods, caching validators và ý nghĩa 202/304/4xx/5xx. https://www.rfc-editor.org/rfc/rfc9110
-- **W3C Trace Context**: truyền context giữa các thành phần trong distributed tracing. https://www.w3.org/TR/trace-context/
-- **OWASP Logging Cheat Sheet**: bảo vệ thông tin nhạy cảm và xây application logging an toàn. https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
+- **Google SRE Book — Monitoring Distributed Systems**: four golden signals, system monitoring, and alert design. https://sre.google/sre-book/monitoring-distributed-systems/
+- **Google SRE Workbook — Alerting on SLOs**: error budgets, burn rates, and window-based alerting strategies. https://sre.google/workbook/alerting-on-slos/
+- **OpenTelemetry — Concepts/Signals**: metrics, logs, traces, and observability instrumentation. https://opentelemetry.io/docs/concepts/signals/
+- **OpenTelemetry — Semantic Conventions**: reference naming conventions for protocol and service telemetry. https://opentelemetry.io/docs/specs/semconv/
+- **Prometheus — Histograms and Summaries**: histograms, quantiles, aggregation, and bucket selection. https://prometheus.io/docs/practices/histograms/
+- **Prometheus — Query functions**: `rate`, `histogram_quantile`, and counter functions. https://prometheus.io/docs/prometheus/latest/querying/functions/
+- **RFC 9110 — HTTP Semantics**: status codes, methods, caching validators, and semantics of 202/304/4xx/5xx. https://www.rfc-editor.org/rfc/rfc9110
+- **W3C Trace Context**: context propagation across components in distributed tracing. https://www.w3.org/TR/trace-context/
+- **OWASP Logging Cheat Sheet**: protecting sensitive data and building secure application logging. https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html

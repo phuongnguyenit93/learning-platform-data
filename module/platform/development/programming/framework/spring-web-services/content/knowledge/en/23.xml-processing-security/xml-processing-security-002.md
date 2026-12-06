@@ -1,40 +1,40 @@
-# DTD, external entity và điều kiện dẫn đến XXE
+# DTDs, External Entities, and Conditions Leading to XXE
 
-## 1. Vì sao SOAP client/server cần quan tâm đến XXE?
+## 1. Why Must SOAP Clients and Servers Care About XXE?
 
-Trong module **SPRING_WEB_SERVICES**, ta phát triển SOAP service theo hướng **contract-first** với XSD/WSDL, ánh xạ JAXB, xây dựng Spring-WS `@Endpoint` và `WebServiceTemplate`, thêm SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. XML là định dạng trung tâm của SOAP, vì vậy **cách XML được phân tích** là ranh giới bảo mật quan trọng không kém logic nghiệp vụ.
+In the **SPRING_WEB_SERVICES** module, we build **contract-first** SOAP services with XSD/WSDL, JAXB mappings, Spring-WS `@Endpoint` and `WebServiceTemplate`, SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing. Because XML is the central format of SOAP, **how XML is parsed** is a security boundary just as critical as business logic.
 
-Một SOAP message có thể đi qua nhiều bộ xử lý XML:
+A SOAP message can pass through multiple XML processors:
 
-- SOAP message factory đọc Envelope, Header và Body.
-- Spring-WS định tuyến endpoint dựa trên payload QName hoặc action.
-- JAXB/OXM unmarshal/marshal các Java objects.
-- DOM/SAX/StAX/Transformer phục vụ xử lý XML trực tiếp.
-- XSD validator đọc payload và biên dịch schema imports/includes.
-- Các thành phần WSDL/XSD generation và SOAP client đọc tài liệu contract.
-- WS-Security sử dụng XML Signature/Encryption và xử lý những XML nodes liên quan.
+- The SOAP message factory reads the Envelope, Header, and Body.
+- Spring-WS routes endpoints based on payload QName or action.
+- JAXB/OXM unmarshals/marshals Java objects.
+- DOM/SAX/StAX/Transformer handle direct XML processing.
+- The XSD validator reads payloads and compiles schema imports/includes.
+- WSDL/XSD generation components and SOAP clients read contract documents.
+- WS-Security uses XML Signature/Encryption and processes the relevant XML nodes.
 
-Nếu parser nhận dữ liệu từ phía ngoài mà **cho phép DTD và phân giải external entities** không kiểm soát, một XML document có thể khiến ứng dụng mở tệp cục bộ, truy cập mạng hoặc tiêu thụ quá nhiều tài nguyên. Lớp tấn công này gọi là **XML External Entity injection (XXE)**. Một biến thể gây gián đoạn khác là **entity expansion/resource exhaustion**, có thể xảy ra ngay cả khi entity không trỏ đến tài nguyên bên ngoài.
+If a parser accepts external input while **allowing DTDs and unrestricted external entity resolution**, an XML document can cause the application to open local files, access the network, or consume excessive resources. This attack class is called **XML External Entity injection (XXE)**. Another disruptive variant is **entity expansion/resource exhaustion**, which can occur even when entities do not point to external resources.
 
-Bài thuộc chương **Bảo vệ xử lý XML**, tập trung vào chủ đề **“DTD, external entity và điều kiện dẫn đến XXE”**. Đây là bài về **nguyên nhân, bề mặt tấn công, phòng vệ và kiểm chứng**, không phải hướng dẫn sử dụng XXE để lấy dữ liệu của hệ thống khác.
+This lesson belongs to the **XML Processing Security** chapter and focuses on **"DTDs, External Entities, and Conditions Leading to XXE"**. It covers **causes, attack surface, defenses, and verification**, not instructions for exploiting XXE to extract data from other systems.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Giải thích vai trò của `DOCTYPE`, DTD internal/external subset và XML entity.
-2. Phân biệt entity nội bộ, external entity, parameter entity, character reference và predefined entity.
-3. Nêu đủ những điều kiện để XML không đáng tin gây XXE, SSRF, rò rỉ file hoặc denial of service.
-4. Phân biệt **DTD parsing**, **schema validation**, **XInclude**, **XSLT** và **WS-Security**.
-5. Cấu hình JAXP DOM, SAX, StAX, TransformerFactory và SchemaFactory theo hướng chặn external access.
-6. Hiểu vì sao cấu hình một `Jaxb2Marshaller` không nhất thiết bảo vệ toàn SOAP ingress.
-7. Thiết kế policy fail-closed, local XML catalog và schema resolver khi cần DTD/XSD dependencies.
-8. Viết negative tests cho SOAP endpoint, SOAP client, WSDL/XSD load và các đường XML trực tiếp.
-9. Quan sát parser violations an toàn, không để thông tin nhạy cảm xuất hiện trong SOAP Fault hoặc log.
+1. Explain the roles of `DOCTYPE`, DTD internal/external subsets, and XML entities.
+2. Distinguish internal entities, external entities, parameter entities, character references, and predefined entities.
+3. Identify the conditions under which untrusted XML leads to XXE, SSRF, file disclosure, or denial of service.
+4. Distinguish **DTD parsing**, **schema validation**, **XInclude**, **XSLT**, and **WS-Security**.
+5. Configure JAXP DOM, SAX, StAX, TransformerFactory, and SchemaFactory to block external access.
+6. Understand why configuring a single `Jaxb2Marshaller` does not necessarily protect all SOAP ingress paths.
+7. Design fail-closed policies, local XML catalogs, and schema resolvers when DTD/XSD dependencies are needed.
+8. Write negative tests for SOAP endpoints, SOAP clients, WSDL/XSD loading, and direct XML paths.
+9. Observe parser violations safely without exposing sensitive information in SOAP Faults or logs.
 
-## 2. XML document và DTD gồm những thành phần gì?
+## 2. What Components Make Up an XML Document and DTD?
 
-XML cho phép phần khai báo `DOCTYPE` để liên kết tài liệu với **Document Type Definition (DTD)**. DTD có thể mô tả element types, attributes, entities và một số ràng buộc cấu trúc.
+XML allows a `DOCTYPE` declaration to associate a document with a **Document Type Definition (DTD)**. A DTD can describe element types, attributes, entities, and certain structural constraints.
 
-Một ví dụ độc lập không cần tài nguyên bên ngoài:
+A self-contained example requiring no external resources:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -45,17 +45,17 @@ Một ví dụ độc lập không cần tài nguyên bên ngoài:
 <greeting>Hello, &company;!</greeting>
 ~~~
 
-Nếu parser hỗ trợ DTD và entity replacement, giá trị văn bản sau expansion có thể tương đương:
+If the parser supports DTDs and entity replacement, the post-expansion text value may become equivalent to:
 
 ~~~xml
 <greeting>Hello, Example Company!</greeting>
 ~~~
 
-Điểm cần hiểu: entity là một **cơ chế thay thế trong quá trình XML processing**, không phải business field mà XSD của ứng dụng chủ động định nghĩa. Việc thay thế có thể diễn ra **trước** khi code Java nhận được DOM, JAXB object hay payload validation result.
+Key takeaway: entities are a **substitution mechanism during XML processing**, not business fields explicitly defined by the application's XSD. Substitution can occur **before** Java code receives a DOM tree, JAXB object, or payload validation result.
 
-### 2.1. DOCTYPE và root element
+### 2.1. DOCTYPE and the Root Element
 
-`DOCTYPE` là declaration ở **prolog của XML document**, trước document element:
+`DOCTYPE` is a declaration in the **prolog of an XML document**, preceding the document element:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -65,13 +65,13 @@ Nếu parser hỗ trợ DTD và entity replacement, giá trị văn bản sau ex
 <GetOrderRequest>&reference;</GetOrderRequest>
 ~~~
 
-Nó **không** phải một thẻ con được đặt tùy ý bên trong `soap:Body`. Khi phân tích một SOAP Envelope như một XML document, `DOCTYPE` (nếu được phép) nằm ở trước phần tử `Envelope`.
+It is **not** an arbitrary child tag placed inside `soap:Body`. When parsing a SOAP Envelope as an XML document, `DOCTYPE` (if permitted) appears before the `Envelope` element.
 
-Nếu một hệ thống tách riêng XML payload thành document mới rồi parse lại, payload đó có thể có prolog/DOCTYPE của riêng nó tùy cách wrapper xây dựng dữ liệu. Vì vậy phải bảo vệ **mọi parser nhận XML từ nguồn không tin cậy**, không chỉ lớp đọc SOAP Envelope đầu tiên.
+If a system extracts an XML payload into a new document and re-parses it, that payload can carry its own prolog/DOCTYPE depending on how the wrapper builds the data. Therefore, you must protect **every parser receiving XML from untrusted sources**, not just the first layer reading the SOAP Envelope.
 
-### 2.2. Internal subset
+### 2.2. Internal Subset
 
-Phần DTD nằm trong ngoặc vuông:
+The DTD section inside square brackets:
 
 ~~~xml
 <!DOCTYPE order [
@@ -79,24 +79,24 @@ Phần DTD nằm trong ngoặc vuông:
 ]>
 ~~~
 
-được gọi là **internal subset**. Nó không yêu cầu tải một tệp DTD khác để định nghĩa `region`, nhưng vẫn có thể chứa các khai báo dẫn tới external entity hoặc tạo chuỗi expansions tiêu thụ tài nguyên.
+is called the **internal subset**. It does not require fetching another DTD file to define `region`, yet it can still contain declarations leading to external entities or create resource-exhausting expansion chains.
 
-### 2.3. External subset
+### 2.3. External Subset
 
-XML cũng có thể trỏ đến một DTD bên ngoài bằng system identifier:
+XML can also reference an external DTD via a system identifier:
 
 ~~~xml
 <!DOCTYPE order SYSTEM "https://schemas.example.test/order.dtd">
 <order>...</order>
 ~~~
 
-Ở parser có external DTD loading được bật, việc đọc DTD có thể tạo request mạng. Nếu nguồn XML do client không đáng tin cung cấp, **không nên để client quyết định máy chủ nào được parser truy cập**.
+On a parser with external DTD loading enabled, reading the DTD can trigger a network request. If the XML comes from an untrusted client, **never let the client decide which hosts the parser contacts**.
 
-External subset có thể dùng trong một số XML standards/legacy contracts hợp lệ. Vì thế câu trả lời phòng vệ là **đánh giá xem DTD có cần thiết không**; nếu không cần, cấm DOCTYPE hoàn toàn. Nếu cần, chỉ cho phân giải qua nguồn tài nguyên được cấp phép và kiểm soát.
+An external subset may be used in certain valid XML standards or legacy contracts. Thus, the defensive approach is to **evaluate whether DTDs are needed**; if not, forbid DOCTYPE completely. If needed, allow resolution only through approved and controlled resources.
 
-### 2.4. SYSTEM và PUBLIC
+### 2.4. SYSTEM and PUBLIC
 
-Ngoài `SYSTEM`, DTD có thể sử dụng `PUBLIC` với public identifier và system identifier:
+Besides `SYSTEM`, a DTD can use `PUBLIC` with a public identifier and a system identifier:
 
 ~~~xml
 <!DOCTYPE order
@@ -104,69 +104,69 @@ Ngoài `SYSTEM`, DTD có thể sử dụng `PUBLIC` với public identifier và 
            "https://schemas.example.test/order.dtd">
 ~~~
 
-Public identifier **không làm tài nguyên trở nên đáng tin**. XML processor/entity resolver phải quản lý nơi thực sự lấy nội dung. Một XML catalog cục bộ có thể ánh xạ các identifiers được phép đến tài liệu đã kiểm soát thay vì tải URL từ internet.
+A public identifier **does not make the resource trustworthy**. The XML processor/entity resolver must control where content is actually fetched from. A local XML catalog can map permitted identifiers to controlled documents instead of downloading URLs from the internet.
 
-## 3. Entity có những loại nào?
+## 3. What Types of Entities Exist?
 
-Entity là tên được tham chiếu trong XML. Không phải loại entity nào cũng nguy hiểm như nhau.
+An entity is a named reference in XML. Not all entity types carry the same risk.
 
-| Loại | Ví dụ | Rủi ro/ghi chú |
+| Type | Example | Risk / Notes |
 |---|---|---|
-| Predefined entity | `&amp;`, `&lt;` | Có sẵn theo XML; không cần DTD bên ngoài |
-| Numeric character reference | `&#65;`, `&#x41;` | Biểu diễn ký tự theo mã điểm; không phải external entity |
-| Internal general entity | `<!ENTITY x "abc">`, dùng `&x;` | Có thể nhân bản nội dung gây resource exhaustion |
-| External general entity | `<!ENTITY x SYSTEM "...">` | Có thể khiến parser đọc file/URL nếu được phép |
-| Internal parameter entity | `<!ENTITY % p "...">`, dùng `%p;` trong DTD | Thay thế trong DTD, có thể khiến declarations phức tạp |
-| External parameter entity | `<!ENTITY % p SYSTEM "...">` | Có thể dẫn tới việc parser tải tài nguyên ngoài khi xử lý DTD |
-| External DTD subset | `<!DOCTYPE r SYSTEM "...">` | Có thể tải tài liệu DTD từ ngoài |
-| Unparsed external entity | Khai báo có `NDATA` | Cơ chế khác với parsed entity; vẫn cần đánh giá URI/access |
+| Predefined entity | `&amp;`, `&lt;` | Built into XML; requires no external DTD |
+| Numeric character reference | `&#65;`, `&#x41;` | Represents a character by code point; not an external entity |
+| Internal general entity | `<!ENTITY x "abc">`, used via `&x;` | Can amplify content causing resource exhaustion |
+| External general entity | `<!ENTITY x SYSTEM "...">` | Can cause the parser to read files/URLs if permitted |
+| Internal parameter entity | `<!ENTITY % p "...">`, used via `%p;` in DTD | Substituted within DTD, enabling complex declarations |
+| External parameter entity | `<!ENTITY % p SYSTEM "...">` | Can cause the parser to fetch external resources while processing DTD |
+| External DTD subset | `<!DOCTYPE r SYSTEM "...">` | Can fetch an external DTD document |
+| Unparsed external entity | Declaration with `NDATA` | Differs from parsed entities; still requires URI/access review |
 
-### 3.1. Predefined entities không phải lý do phải bật DTD
+### 3.1. Predefined Entities Are Not a Reason to Enable DTDs
 
-XML sử dụng các entity định nghĩa sẵn như:
+XML uses predefined entities such as:
 
 ~~~xml
 <note>Tom &amp; Jerry</note>
 <comparison>2 &lt; 3</comparison>
 ~~~
 
-Một parser chặn DOCTYPE vẫn đọc các predefined entities và numeric character references theo XML specification. Không nên bật DTD chỉ vì SOAP payload có dấu `&amp;` hoặc `&lt;`.
+A parser that blocks DOCTYPE still handles predefined entities and numeric character references per the XML specification. Never enable DTDs simply because a SOAP payload contains `&amp;` or `&lt;`.
 
-### 3.2. General entity và parameter entity khác nhau
+### 3.2. General Entities and Parameter Entities Differ
 
-- **General entity** được tham chiếu trong nội dung XML bằng cú pháp `&name;`.
-- **Parameter entity** được tham chiếu trong DTD bằng cú pháp `%name;`.
+- **General entities** are referenced in XML content using `&name;`.
+- **Parameter entities** are referenced inside a DTD using `%name;`.
 
-Một số cấu hình phòng thủ chặn external general entities nhưng quên external parameter entities, hoặc tắt việc đọc external DTD nhưng vẫn cho DTD internal subset khai báo entities phức tạp. Vì vậy nếu không cần DTD, **chặn hẳn DOCTYPE** là một chiến lược đơn giản và rõ ràng hơn việc chỉ tắt một tập con.
+Some defensive configurations block external general entities but forget external parameter entities, or disable external DTD loading while still letting internal DTD subsets declare complex entities. Therefore, when DTDs are unnecessary, **blocking DOCTYPE entirely** is simpler and clearer than disabling only a subset.
 
-### 3.3. Không phải mọi dấu & là một entity hợp lệ
+### 3.3. Not Every `&` Is a Valid Entity
 
-Một dấu `&` trong XML text phải được escape nếu nó không mở entity reference hợp lệ:
+A literal `&` in XML text must be escaped unless it opens a valid entity reference:
 
 ~~~xml
-<!-- XML đúng -->
+<!-- Valid XML -->
 <name>R&amp;D</name>
 ~~~
 
-Không cố “sửa” dữ liệu XML không hợp lệ bằng cách bật external entity resolution. XML escaping là trách nhiệm serialization; DTD và schema validation là các tầng khác.
+Do not try to "fix" invalid XML data by enabling external entity resolution. XML escaping is a serialization responsibility; DTD and schema validation belong to separate layers.
 
-## 4. XXE là gì và phát sinh tại đâu?
+## 4. What Is XXE and Where Does It Arise?
 
-**XML External Entity injection (XXE)** là trường hợp một XML processor phân giải entity hoặc DTD reference bên ngoài theo nội dung mà attacker có thể ảnh hưởng, từ đó thực hiện hành vi ngoài ý muốn ở phía ứng dụng.
+**XML External Entity injection (XXE)** occurs when an XML processor resolves external entities or DTD references based on content an attacker can influence, triggering unintended application-side behavior.
 
-Các tác động có thể gồm:
+Potential impacts include:
 
-- Đọc tài nguyên cục bộ mà process có quyền truy cập.
-- Truy vấn HTTP hoặc các schemes khác theo khả năng XML resolver.
-- Truy cập tài nguyên nội bộ qua network (một dạng server-side request forgery).
-- Lộ thông tin qua response/log/error nếu nội dung hoặc kết quả được xuất ra.
-- Từ chối dịch vụ do entity expansion, remote DTD loading, xử lý kích thước lớn hoặc các biến thể parser workload.
+- Reading local resources accessible to the process.
+- Issuing HTTP requests or other URI schemes supported by the XML resolver.
+- Accessing internal network resources (a form of server-side request forgery).
+- Information disclosure via responses/logs/errors if resolved content or outcomes are exposed.
+- Denial of service from entity expansion, remote DTD loading, oversized processing, or parser workload variants.
 
-Không phải mọi XML có `DOCTYPE` đều là XXE. Nhưng một parser **cho phép DOCTYPE và external resolution từ input không đáng tin** có thể tạo ra bề mặt tấn công.
+Not every XML document containing `DOCTYPE` is XXE. However, a parser that **allows DOCTYPE and external resolution on untrusted input** creates an attack surface.
 
-### 4.1. Ví dụ minh họa chỉ dùng một tệp thử nghiệm vô hại
+### 4.1. Illustrative Example Using a Harmless Test File
 
-Đây là fixture để hiểu rủi ro, **không dùng trên máy chủ không thuộc quyền kiểm thử**. Tệp `/tmp/xxe-demo-only.txt` chỉ là tài liệu giả định chứa chuỗi thử nghiệm công khai:
+This is a fixture for understanding risk; **never use it on servers you are not authorized to test**. `/tmp/xxe-demo-only.txt` is purely a hypothetical file containing a public test string:
 
 ~~~xml
 <?xml version="1.0"?>
@@ -177,55 +177,55 @@ Không phải mọi XML có `DOCTYPE` đều là XXE. Nhưng một parser **cho 
 <order>&externalLabel;</order>
 ~~~
 
-Nếu parser được cấu hình cho phép đọc external file entity, giá trị `&externalLabel;` có thể bị thay bằng dữ liệu từ tệp. Nếu tệp không tồn tại, parser có thể báo lỗi I/O; **việc parser cố đọc tệp đã là tín hiệu boundary thất bại** trong hệ thống không cho phép external entity.
+If the parser is configured to allow reading external file entities, `&externalLabel;` can be replaced with data from the file. If the file does not exist, the parser may raise an I/O error; **even attempting to read the file signals a boundary failure** in a system where external entities are disallowed.
 
-Trong production, không thử bằng các tệp chứa secret thật. Một negative test nên kiểm tra parser **từ chối DOCTYPE ngay**, hoặc chặn external access, thay vì cố chứng minh đọc được một bí mật.
+In production, never test with files containing real secrets. A negative test should verify that the parser **rejects DOCTYPE immediately** or blocks external access, rather than attempting to prove a secret can be read.
 
-### 4.2. XML well-formed không đồng nghĩa an toàn
+### 4.2. Well-Formed XML Does Not Mean Safe
 
-Một tài liệu chứa DTD external entity có thể đúng cú pháp XML. Việc parse thành công hoặc JAXB unmarshal ra Java object không có nghĩa XML đó an toàn.
+A document containing an external DTD entity can be syntactically valid XML. Successful parsing or JAXB unmarshalling into a Java object does not mean the XML is safe.
 
-Ngược lại, XSD validation có thể báo `orderId` sai pattern **sau khi** parser đã cố đọc external entity. Vì vậy chỉ dựa vào XSD validator để “bảo vệ XXE” là sai thứ tự trách nhiệm.
+Conversely, XSD validation may report that `orderId` fails a pattern **after** the parser already attempted to read the external entity. Relying solely on an XSD validator to "prevent XXE" reverses the order of responsibilities.
 
-### 4.3. XXE là lớp lỗi của parser/resolver, không phải SOAP operation
+### 4.3. XXE Is a Parser/Resolver Flaw, Not a SOAP Operation Flaw
 
-SOAP service có thể chỉ expose `GetOrderRequest` và `GetOrderResponse` nhưng vẫn gặp XXE nếu XML parser bên dưới resolve external entities. Lỗ hổng không nhất thiết nằm trong `getOrder(...)`; nó có thể ở tầng message factory, DTO converter, XSLT transformer hoặc nơi đọc một XML document phụ.
+A SOAP service may expose only `GetOrderRequest` and `GetOrderResponse` and still be vulnerable to XXE if the underlying XML parser resolves external entities. The vulnerability need not reside in `getOrder(...)`; it can lie in the message factory, a DTO converter, an XSLT transformer, or wherever an auxiliary XML document is read.
 
-## 5. Điều kiện cần để XXE thực sự xảy ra
+## 5. Necessary Conditions for XXE to Occur
 
-Một mô hình phân tích tối thiểu:
+A minimal analysis model:
 
 ~~~mermaid
 flowchart TD
-    A["XML input từ nguồn có thể bị điều khiển"] --> B{"Parser nhận DTD/entity declarations?"}
-    B -->|"Không"| X["Chặn nhánh XXE qua DTD"]
-    B -->|"Có"| C{"External entity / subset resolution được phép?"}
-    C -->|"Không"| Y["External reference không được thực thi"]
-    C -->|"Có"| D{"Resolver/transport truy cập đích?"}
-    D -->|"Không"| Z["Bị chặn bởi resolver, permissions hoặc network"]
-    D -->|"Có"| E["Parser đọc tài nguyên ngoài"]
-    E --> F{"Nội dung hay side effect có thể gây hại?"}
-    F -->|"Có"| G["XXE impact: file, network hoặc resource abuse"]
-    F -->|"Không"| H["Vẫn là bề mặt cần kiểm soát"]
+    A["XML input from controllable source"] --> B{"Does parser accept DTD/entity declarations?"}
+    B -->|"No"| X["XXE path via DTD blocked"]
+    B -->|"Yes"| C{"Is external entity / subset resolution permitted?"}
+    C -->|"No"| Y["External reference not executed"]
+    C -->|"Yes"| D{"Can resolver/transport reach target?"}
+    D -->|"No"| Z["Blocked by resolver, permissions, or network"]
+    D -->|"Yes"| E["Parser reads external resource"]
+    E --> F{"Can content or side effect cause harm?"}
+    F -->|"Yes"| G["XXE impact: file, network, or resource abuse"]
+    F -->|"No"| H["Still an uncontrolled surface to restrict"]
 ~~~
 
-Cần phân biệt **bề mặt bị mở** và **tác động thực tế**:
+Distinguish between **exposed surface** and **actual impact**:
 
-1. XML có nguồn không tin cậy hoặc bị attacker tác động được.
-2. Nó đi tới XML processor xử lý DTD/external references.
-3. XML processor và entity resolver được phép truy xuất loại tài nguyên được chỉ định.
-4. Process có quyền đọc file/network tương ứng.
-5. Có một hậu quả quan sát được: truy cập mạng, nội dung bị đưa vào XML, exception/log, tài nguyên bị tiêu thụ...
+1. Untrusted or attacker-influenced XML enters the system.
+2. It reaches an XML processor that handles DTDs/external references.
+3. The XML processor and entity resolver are permitted to access the specified resource type.
+4. The process has permissions to read the corresponding file or network target.
+5. There is an observable consequence: network access, injected content in XML, exceptions/logs, resource consumption, etc.
 
-Thiếu một điều kiện có thể ngăn một kiểu XXE, nhưng không nên coi firewall hoặc file permission **là biện pháp duy nhất**. Defense-in-depth gồm parser policy, runtime permission, network egress control, validation và tests.
+Lacking one condition may prevent a specific XXE variant, yet firewall rules or file permissions should never be **the sole control**. Defense-in-depth combines parser policy, runtime permissions, network egress controls, validation, and tests.
 
-### 5.1. Không cần thấy bí mật trong SOAP response mới có XXE
+### 5.1. XXE Does Not Require Secrets to Appear in the SOAP Response
 
-Một parser có thể cố gửi request tới một endpoint nội bộ, hoặc tạo traffic không mong muốn, dù ứng dụng không bao giờ echo nội dung entity ra SOAP Body. Vì vậy negative test nên quan sát **parser rejection và network access** (qua fake resolver/server được phép), không chỉ kiểm tra response không chứa dữ liệu bí mật.
+A parser can attempt to send a request to an internal endpoint or generate unwanted traffic even if the application never echoes entity contents into the SOAP Body. Therefore, negative tests should observe **parser rejection and network attempts** (using an authorized fake resolver/server), not merely check that the response omits secrets.
 
-### 5.2. Internal entity expansion không cần external network
+### 5.2. Internal Entity Expansion Requires No External Network
 
-Một XML document có thể khai báo các entities nội bộ lồng nhau:
+An XML document can declare nested internal entities:
 
 ~~~xml
 <!DOCTYPE sample [
@@ -236,95 +236,95 @@ Một XML document có thể khai báo các entities nội bộ lồng nhau:
 <sample>&c;</sample>
 ~~~
 
-Ví dụ nhỏ này có chủ đích vô hại. Khi quy mô declarations và số lần tham chiếu tăng, entity expansion có thể tiêu thụ CPU và memory. Vì vậy chặn external network **không tự ngăn** mọi entity-based denial of service; nếu không cần DTD, chặn DOCTYPE là cách giảm bề mặt rõ nhất.
+This small example is intentionally benign. As declaration scale and reference counts grow, entity expansion can exhaust CPU and memory. Thus, blocking external networks **does not automatically prevent** entity-based denial of service; when DTDs are unnecessary, blocking DOCTYPE is the clearest way to reduce the surface.
 
-### 5.3. “Billion Laughs” và quadratic blowup là lớp resource exhaustion
+### 5.3. "Billion Laughs" and Quadratic Blowup Are Resource Exhaustion Classes
 
-Tên gọi “Billion Laughs” thường dùng cho entity expansion theo cấp số nhân; quadratic blowup dùng nội dung được lặp lại rất nhiều lần. Không cần tái tạo payload cực lớn để hiểu cơ chế: một đoạn XML ngắn có thể khiến parser tạo ra lượng text/DOM nodes lớn hơn nhiều.
+"Billion Laughs" typically refers to exponential entity expansion; quadratic blowup repeats a large block many times. You do not need to reproduce massive payloads to understand the mechanism: a short XML snippet can make a parser allocate vastly larger text or DOM nodes.
 
-Biện pháp bảo vệ cần gồm:
+Defenses must include:
 
-- Không nhận DTD khi business contract không yêu cầu.
-- XML parser resource limits/secure processing.
-- Giới hạn request body và thời gian xử lý.
-- Hạn chế memory và concurrency ở service boundary.
-- Kiểm thử bằng fixture nhỏ, có kiểm soát, không dùng payload gây cạn tài nguyên môi trường chung.
+- Rejecting DTDs when the business contract does not require them.
+- XML parser resource limits / secure processing.
+- Bounding request body size and processing time.
+- Limiting memory and concurrency at the service boundary.
+- Testing with small, controlled fixtures rather than payloads that exhaust shared environment resources.
 
-## 6. External entity có thể chạm đến những nguồn nào?
+## 6. Which Resources Can External Entities Reach?
 
-Phụ thuộc XML parser/provider, resource resolver, runtime permissions và network:
+Depending on the XML parser/provider, resource resolver, runtime permissions, and network:
 
-| Tài nguyên | Bề mặt rủi ro | Ví dụ chính sách |
+| Resource | Risk Surface | Policy Example |
 |---|---|---|
-| Local file scheme | Đọc file ứng dụng có quyền truy cập | Cấm `file:` đối với XML không tin cậy |
-| HTTP/HTTPS URL | SSRF, tải DTD từ mạng không kiểm soát | Cấm external fetch; dùng resource local |
-| File shares hoặc schemes đặc thù | Truy cập tài nguyên ngoài ý muốn | Whitelist protocols tuyệt đối nếu cần |
-| Remote DTD/XSD | Supply-chain/reproducibility, network outage | Pin/copy dependencies vào classpath |
-| Large expansion | CPU/RAM và queue pressure | DTD off, resource limits |
-| XInclude, XSLT imports | XML transformation/include riêng | Cấu hình riêng; không chỉ chặn entity |
+| Local file scheme | Reading files accessible to the application process | Forbid `file:` for untrusted XML |
+| HTTP/HTTPS URL | SSRF, fetching DTDs from untrusted networks | Forbid external fetch; use local resources |
+| File shares or special schemes | Unintended resource access | Strictly allowlist protocols if needed |
+| Remote DTD/XSD | Supply-chain/reproducibility, network outages | Pin/bundle dependencies on classpath |
+| Large expansion | CPU/RAM and queue pressure | DTD off, resource limits |
+| XInclude, XSLT imports | Separate XML transformation/inclusion mechanisms | Configure explicitly; do not only block entities |
 
-### 6.1. Parser authority là quyền của process, không phải của SOAP caller
+### 6.1. Parser Authority Is Process Authority, Not SOAP Caller Authority
 
-Một attacker có thể không có quyền đọc file của container, nhưng nếu dịch vụ SOAP chạy dưới identity có quyền, parser có thể đọc file **nhân danh process của dịch vụ**. Đây là lý do XXE là một dạng confused-deputy: input người ngoài kích hoạt quyền mạnh hơn của server.
+An attacker may have no direct access to container files, yet if the SOAP service runs under a privileged identity, the parser can read files **on behalf of the service process**. This makes XXE a form of confused-deputy vulnerability: external input triggers higher server privileges.
 
-### 6.2. XML network access có thể vượt qua kiểm soát HTTP client thông thường
+### 6.2. XML Network Access Can Bypass Standard HTTP Client Controls
 
-Một application có thể cấu hình `WebServiceTemplate` chỉ gọi allowlisted partner URLs. Nhưng một XML parser riêng, được phép tải external DTD, có thể tạo network access **ngoài đường đi của WebServiceMessageSender**. Bảo vệ chỉ ở HTTP client không thay parser hardening.
+An application might configure `WebServiceTemplate` to call only allowlisted partner URLs. Yet a separate XML parser allowed to load external DTDs can initiate network access **outside the `WebServiceMessageSender` path**. Securing only the HTTP client does not replace parser hardening.
 
-### 6.3. Không dựa chỉ vào container network policy
+### 6.3. Do Not Rely Solely on Container Network Policy
 
-Egress allowlist, no-internet container hoặc filesystem permissions là defense-in-depth tốt. Nhưng policy hạ tầng có thể thay đổi, tests chạy ở máy phát triển có mạng khác, hoặc parser tiếp cận file local dù không có network. **Không bỏ các cờ chống XXE chỉ vì hiện tại container bị chặn outbound internet.**
+Egress allowlists, internet-disabled containers, or filesystem permissions are good defense-in-depth. However, infrastructure policies can change, developer tests run on different networks, or the parser can access local files without network connectivity. **Never omit anti-XXE flags just because the container currently blocks outbound internet access.**
 
-## 7. Bề mặt XXE trong Spring-WS contract-first
+## 7. XXE Surfaces in Contract-First Spring-WS
 
-Một service SOAP có các điểm XML ingress/processing như sau:
+A SOAP service has the following XML ingress/processing points:
 
 ~~~mermaid
 flowchart TD
-    A["SOAP request không tin cậy"] --> B["HTTP / MessageDispatcherServlet"]
-    B --> C["SOAP message factory parse Envelope"]
+    A["Untrusted SOAP request"] --> B["HTTP / MessageDispatcherServlet"]
+    B --> C["SOAP message factory parses Envelope"]
     C --> D["SOAP Header/security processing"]
     D --> E["Payload XML Source"]
     E --> F["JAXB / DOM / SAX / StAX"]
-    F --> G["XSD validation và endpoint"]
+    F --> G["XSD validation and endpoint"]
     G --> H["Domain logic"]
-    I["WSDL / XSD / XML từ đối tác"] --> J["Contract parser/schema compiler"]
-    K["SOAP response từ đối tác"] --> L["Client SOAP message factory"]
+    I["WSDL / XSD / XML from partner"] --> J["Contract parser/schema compiler"]
+    K["SOAP response from partner"] --> L["Client SOAP message factory"]
     L --> F
     J --> G
 ~~~
 
-Những điểm quan trọng:
+Key points:
 
-- **SOAP Envelope parser** có thể đã xử lý DTD trước khi Spring-WS chọn endpoint.
-- Một endpoint nhận `@RequestPayload Element` rồi tự tạo `DocumentBuilderFactory` có thể parse **lần thứ hai** từ XML string.
-- `Jaxb2Marshaller` có thể được gọi trên `Source` do framework hoặc ứng dụng tạo; nguồn đó có thể đến từ parser khác.
-- `SchemaFactory` có thể tải external schema qua `xs:import`/`xs:include` nếu cho phép.
-- Một SOAP client đọc XML response không đáng tin cậy từ partner cũng cần hardening; client không được miễn bảo mật parser.
-- WS-Security signature validation không thay việc ngăn DTD/entity loading ở tầng parser.
+- The **SOAP Envelope parser** may already process a DTD before Spring-WS selects an endpoint.
+- An endpoint accepting `@RequestPayload Element` and then instantiating its own `DocumentBuilderFactory` can parse **a second time** from an XML string.
+- `Jaxb2Marshaller` can be invoked on a `Source` created by the framework or application; that source may come from another parser.
+- `SchemaFactory` can load external schemas via `xs:import`/`xs:include` if permitted.
+- A SOAP client reading untrusted XML responses from partners also needs hardening; clients are not exempt from parser security.
+- WS-Security signature validation does not replace preventing DTD/entity loading at the parser layer.
 
-### 7.1. Bảo vệ ở điểm sớm nhất nhận XML
+### 7.1. Protect at the Earliest XML Entry Point
 
-Nếu một `EndpointInterceptor` kiểm tra text `<!DOCTYPE` sau khi SOAP message factory đã parse XML, nó có thể **quá muộn**: external entity đã được xử lý. Cấu hình kiểm soát XXE phải ở **XML processor trước khi side effect phát sinh**, hoặc tại một ranh giới nhận XML sớm hơn có thể từ chối dữ liệu đó.
+If an `EndpointInterceptor` checks for `<!DOCTYPE` text after the SOAP message factory has already parsed the XML, it may be **too late**: the external entity has already been resolved. XXE controls must live in the **XML processor before side effects occur**, or at an earlier XML ingress boundary capable of rejecting the input.
 
-### 7.2. Kiểm tra XSD là việc khác
+### 7.2. XSD Validation Is a Separate Concern
 
-Spring-WS `PayloadValidatingInterceptor` kiểm tra **business XML payload theo XSD**; nó không phải biện pháp cấu hình DTD/external entity resolution cho toàn bộ SOAP parser.
+Spring-WS `PayloadValidatingInterceptor` validates the **business XML payload against an XSD**; it does not configure DTD/external entity resolution for the entire SOAP parser.
 
-Một yêu cầu có thể sai XSD và đồng thời kích hoạt external read trước lúc validator thấy được các phần tử. Vì vậy cần:
+A request can violate the XSD and still trigger an external read before the validator sees the elements. Therefore you need:
 
 ~~~text
 Secure parsing / external access policy
     -> SOAP interpretation / security
     -> XSD validation
-    -> Domain authorization và nghiệp vụ
+    -> Domain authorization and business logic
 ~~~
 
-Thứ tự tuyệt đối của từng interceptor phụ thuộc stack, nhưng ranh giới security về mặt khái niệm phải được giải quyết trước khi tin vào XML data.
+Exact interceptor ordering depends on the stack, but the conceptual security boundary must be resolved before trusting XML data.
 
-## 8. Một hợp đồng XSD có an toàn không khi vẫn cho XML DOCTYPE?
+## 8. Is an XSD Contract Safe If XML DOCTYPE Is Still Allowed?
 
-Giả sử XSD cho `GetOrderRequest`:
+Suppose the XSD for `GetOrderRequest` is:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -351,7 +351,7 @@ Giả sử XSD cho `GetOrderRequest`:
 </xs:schema>
 ~~~
 
-Một SOAP document là XML hoàn chỉnh:
+A SOAP document is a complete XML document:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -366,23 +366,23 @@ Một SOAP document là XML hoàn chỉnh:
 </soap:Envelope>
 ~~~
 
-XSD validator kiểm tra root business payload `GetOrderRequest`, namespace và pattern. Việc **từ chối `DOCTYPE`** là quyết định bảo mật XML parser/SOAP stack, không phải kết quả mặc định của `xs:pattern`.
+The XSD validator checks the business payload root `GetOrderRequest`, namespace, and pattern. **Rejecting `DOCTYPE`** is an XML parser/SOAP stack security decision, not an automatic consequence of `xs:pattern`.
 
-### 8.1. DTD không bắt buộc để dùng XSD
+### 8.1. DTDs Are Not Required to Use XSD
 
-XSD validation có thể được thực hiện trên XML không có DOCTYPE. Một service contract-first hiện đại thường có thể:
+XSD validation can run on XML without a DOCTYPE. A modern contract-first service can typically:
 
-- Không cho phép DTD trong SOAP input.
-- Đóng gói XSD đáng tin trong application resources.
-- Không tải schemaLocation từ XML document do client tự cung cấp.
-- Sử dụng schema đã biên dịch/resolver cục bộ.
-- Kiểm tra element QNames và facets theo XSD.
+- Disallow DTDs in SOAP input.
+- Package trusted XSDs inside application resources.
+- Never load `schemaLocation` from client-supplied XML documents.
+- Use precompiled schemas / local resolvers.
+- Validate element QNames and facets against the XSD.
 
-Đó là thiết kế đơn giản hơn so với “cho phép mọi DTD rồi cố validate để lọc”.
+That is a simpler design than "allow all DTDs and try to filter via validation".
 
-### 8.2. xsi:schemaLocation không phải lời mời tự tải từ Internet
+### 8.2. xsi:schemaLocation Is Not an Invitation to Fetch from the Internet
 
-XML có thể chứa:
+XML may contain:
 
 ~~~xml
 <ord:GetOrderRequest
@@ -395,32 +395,32 @@ XML có thể chứa:
 </ord:GetOrderRequest>
 ~~~
 
-Trong một SOAP server contract-first, **không nên tự tin dùng URL `xsi:schemaLocation` từ request như nguồn schema để kiểm tra hợp lệ**. Validator nên được cấu hình theo XSD version mà service công bố/trust từ trước, để client không điều khiển nguồn schema hoặc quy tắc validation.
+In a contract-first SOAP server, **never trust a request's `xsi:schemaLocation` URL as the schema source for validation**. Configure the validator with the XSD version published and trusted by the service so clients cannot dictate schema sources or validation rules.
 
-Đây là vấn đề **external schema loading**, có họ hàng với XML parser external access nhưng khác cơ chế DTD entity. Cần cấu hình `SchemaFactory` và `Validator` tương ứng.
+This is an **external schema loading** issue, related to XML parser external access yet distinct from DTD entity mechanisms. Configure `SchemaFactory` and `Validator` accordingly.
 
-## 9. Phòng thủ ưu tiên: không cho DTD nếu không cần
+## 9. Primary Defense: Disallow DTDs When Unneeded
 
-Trong dịch vụ SOAP/XSD hiện đại, một lựa chọn mạnh là **reject mọi XML document chứa DOCTYPE** ở parser nhận nguồn không tin cậy.
+In modern SOAP/XSD services, a strong default is to **reject every XML document containing a DOCTYPE** at parsers receiving untrusted input.
 
-Ưu điểm:
+Benefits:
 
-- Ngăn các general/parameter entities do DTD khai báo.
-- Ngăn việc tải external DTD subset.
-- Giảm các kiểu entity expansion attacks từ DTD.
-- Chính sách dễ hiểu: “SOAP input không có DTD”.
-- Negative tests có thể assert parser reject ngay, trước domain service.
+- Blocks DTD-declared general and parameter entities.
+- Prevents fetching external DTD subsets.
+- Mitigates DTD-based entity expansion attacks.
+- Provides a clear policy: "No DTDs in SOAP input."
+- Negative tests can assert immediate parser rejection prior to domain services.
 
-Nhưng cần nhớ:
+Caveats to keep in mind:
 
-- Những cấu hình parser có thể dùng tên feature/property **đặc thù implementation**.
-- Nếu một feature bảo mật không được parser hỗ trợ, **không được lặng lẽ tiếp tục với parser thiếu bảo vệ**.
-- Vẫn cần giới hạn XML body size, entity-independent XML depth, timeouts và concurrency.
-- XInclude, XSLT và external schema loading cần các cấu hình riêng khi được sử dụng.
+- Parser configurations may use **implementation-specific** feature/property names.
+- If a security feature is unsupported by the parser, **never silently proceed with an unprotected parser**.
+- You still need limits on XML body size, entity-independent XML depth, timeouts, and concurrency.
+- XInclude, XSLT, and external schema loading require separate configuration when used.
 
-### 9.1. Fail-closed khi feature không được hỗ trợ
+### 9.1. Fail Closed When a Feature Is Unsupported
 
-Một đoạn cấu hình kiểu này **không an toàn** nếu chỉ log warning rồi tiếp tục:
+A configuration snippet like this is **unsafe** if it only logs a warning and continues:
 
 ~~~java
 try {
@@ -429,17 +429,17 @@ try {
         true
     );
 } catch (ParserConfigurationException unsupported) {
-    log.warn("Không bật được XXE protection", unsupported);
+    log.warn("Could not enable XXE protection", unsupported);
 
-    // Nguy hiểm: ứng dụng vẫn tiếp tục nhận XML không tin cậy.
+    // Dangerous: application keeps accepting untrusted XML.
 }
 ~~~
 
-Nếu policy của hệ thống yêu cầu cấm DOCTYPE, hãy fail startup hoặc từ chối đường xử lý cần parser đó khi không thể chứng minh bảo vệ được áp dụng.
+If system policy requires forbidding DOCTYPE, fail startup or reject the affected processing path whenever enforcement cannot be guaranteed.
 
-### 9.2. Không dựa vào chuỗi tìm kiếm raw "<!DOCTYPE"
+### 9.2. Do Not Rely on Raw String Searches for `"<!DOCTYPE"`
 
-Một số hệ thống cố chặn XXE bằng cách:
+Some systems attempt to block XXE by doing:
 
 ~~~java
 if (xmlString.contains("<!DOCTYPE")) {
@@ -447,33 +447,33 @@ if (xmlString.contains("<!DOCTYPE")) {
 }
 ~~~
 
-Đây **không** phải biện pháp bảo mật đủ tin cậy: XML encoding, parser behavior, input splitting, và nhiều parser entrypoints có thể khiến kiểm tra raw string không tương đương parse policy. Hãy cấu hình **XML processor** đúng cách và kiểm thử để không cho DTD được giải nghĩa.
+This is **not** a reliable security control: XML encoding, parser behavior, input splitting, and multiple parser entry points can cause raw string checks to diverge from parser policy. Configure the **XML processor** properly and test that DTD interpretation is impossible.
 
-## 10. Secure XML processing là defense-in-depth
+## 10. Secure XML Processing Is Defense-in-Depth
 
-Nhiều lớp bảo vệ kết hợp:
+Multiple defense layers combined:
 
-| Lớp | Chính sách gợi ý |
+| Layer | Recommended Policy |
 |---|---|
-| XML parser | Cấm DOCTYPE nếu không cần; chặn general/parameter external entities |
-| JAXP external access | `ACCESS_EXTERNAL_DTD=""` và `ACCESS_EXTERNAL_SCHEMA=""` nơi áp dụng |
-| Schema compiler | Chỉ compile trusted XSD và resolve imports/includes nội bộ |
-| XSLT/Transformer | Chặn external DTD/stylesheet và URIResolver tùy nhu cầu |
-| Filesystem | Process quyền tối thiểu, không cho đọc secrets không cần |
-| Network | Egress allowlist, chặn metadata/internal services |
+| XML parser | Forbid DOCTYPE if unneeded; block general/parameter external entities |
+| JAXP external access | `ACCESS_EXTERNAL_DTD=""` and `ACCESS_EXTERNAL_SCHEMA=""` where applicable |
+| Schema compiler | Compile only trusted XSDs and resolve imports/includes locally |
+| XSLT/Transformer | Block external DTDs/stylesheets and custom URIResolvers as needed |
+| Filesystem | Least-privilege process, no read access to unnecessary secrets |
+| Network | Egress allowlist, block metadata/internal services |
 | HTTP ingress | Request size limits, timeouts, content-type policy |
 | Resource limits | XML nesting/attribute/element limits, CPU/memory constraints |
-| SOAP framework | Đánh giá message factory và các XML parsing entrypoints |
-| WS-Security | Chữ ký, timestamp, trust và authorization theo policy |
-| Tests | DTD negative fixtures, network observations, parser reuse và upgrade regression |
+| SOAP framework | Audit message factory and all XML parsing entry points |
+| WS-Security | Signatures, timestamps, trust, and authorization per policy |
+| Tests | DTD negative fixtures, network observations, parser reuse, upgrade regressions |
 
-**Không một checkbox duy nhất bảo vệ toàn bộ XML pipeline.** Ví dụ chặn external entities trong `DocumentBuilderFactory` không kiểm soát một `TransformerFactory` khác đang tải stylesheet từ URL, và WS-Security không tự chặn external schemaLocation.
+**No single checkbox protects the entire XML pipeline.** For instance, blocking external entities in `DocumentBuilderFactory` does not control a separate `TransformerFactory` loading stylesheets from URLs, and WS-Security does not automatically block external `schemaLocation`.
 
-## 11. Cấu hình DOM DocumentBuilderFactory chống XXE
+## 11. Configuring DOM `DocumentBuilderFactory` Against XXE
 
-Nếu ứng dụng tự đọc XML từ SOAP attachment, file import hoặc string của đối tác để tạo DOM, hãy cấu hình `DocumentBuilderFactory` **trước khi parse**.
+If the application reads XML from SOAP attachments, file imports, or partner strings to build a DOM, configure `DocumentBuilderFactory` **before parsing**.
 
-Một helper theo chính sách **không chấp nhận DOCTYPE**:
+A helper enforcing a **no-DOCTYPE** policy:
 
 ~~~java
 package com.example.soap.xml;
@@ -497,22 +497,22 @@ public final class SecureXml {
         DocumentBuilderFactory factory =
             DocumentBuilderFactory.newInstance();
 
-        // Rất quan trọng với SOAP QName/namespace.
+        // Crucial for SOAP QNames/namespaces.
         factory.setNamespaceAware(true);
 
-        // Hạn chế chi phí của XML processing.
+        // Constrain XML processing costs.
         factory.setFeature(
             XMLConstants.FEATURE_SECURE_PROCESSING,
             true
         );
 
-        // Chính sách chính: từ chối mọi DOCTYPE.
+        // Primary policy: reject every DOCTYPE.
         factory.setFeature(
             "http://apache.org/xml/features/disallow-doctype-decl",
             true
         );
 
-        // Defense-in-depth cho provider có hỗ trợ features.
+        // Defense-in-depth for providers supporting these features.
         factory.setFeature(
             "http://xml.org/sax/features/external-general-entities",
             false
@@ -526,11 +526,11 @@ public final class SecureXml {
             false
         );
 
-        // Không bật XInclude hoặc tự mở rộng entity refs.
+        // Disable XInclude and automatic entity ref expansion.
         factory.setXIncludeAware(false);
         factory.setExpandEntityReferences(false);
 
-        // Chặn truy cập tài nguyên ngoài qua JAXP.
+        // Block external resource access via JAXP.
         factory.setAttribute(
             XMLConstants.ACCESS_EXTERNAL_DTD, ""
         );
@@ -540,66 +540,66 @@ public final class SecureXml {
 
         DocumentBuilder builder = factory.newDocumentBuilder();
 
-        // Nếu provider cố resolve, từ chối ngay.
+        // If the provider still attempts resolution, reject immediately.
         builder.setEntityResolver((publicId, systemId) -> {
             throw new SAXException(
                 "External XML entity is forbidden"
             );
         });
 
-        // Truyền InputStream do caller kiểm soát vòng đời.
+        // Pass InputStream whose lifecycle is managed by the caller.
         return builder.parse(xml);
     }
 }
 ~~~
 
-Đoạn code minh họa sử dụng Java/JAXP provider hỗ trợ các features/attributes trên. Các URI `http://apache.org/xml/features/...` là **provider-specific features**, không phải những phương thức bắt buộc của mọi XML parser. Nếu parser không hỗ trợ chính sách cấm DTD, lời gọi `setFeature(...)` có thể ném exception; ví dụ trên **để exception lan ra**, không âm thầm tiếp tục với cấu hình yếu hơn.
+This snippet assumes a Java/JAXP provider supporting those features/attributes. The `http://apache.org/xml/features/...` URIs are **provider-specific features**, not universal mandatory methods across every XML parser. If a parser does not support the no-DOCTYPE policy, `setFeature(...)` can throw an exception; the example **lets the exception propagate** rather than silently continuing with a weaker configuration.
 
-Trong ứng dụng thật, nên dùng typed exceptions, logging an toàn và kiểm tra parser provider tại startup. `DocumentBuilder` và các cấu trúc DOM mutable **không nên chia sẻ đồng thời giữa threads**.
+In real applications, use typed exceptions, safe logging, and verify the parser provider at startup. `DocumentBuilder` and mutable DOM structures **should not be shared concurrently across threads**.
 
-### 11.1. Vì sao cấu hình nhiều cờ?
+### 11.1. Why Set Multiple Flags?
 
-| Cờ | Mục đích |
+| Flag | Purpose |
 |---|---|
-| `disallow-doctype-decl=true` | Chặn DOCTYPE nói chung, kể cả internal subset |
-| `external-general-entities=false` | Không phân giải external general entities |
-| `external-parameter-entities=false` | Không phân giải external parameter entities |
-| `load-external-dtd=false` | Không tải external DTD từ non-validating parser |
-| `ACCESS_EXTERNAL_DTD=""` | Không cho phép các protocols ngoài đối với DTD/entity access ở JAXP layer |
-| `ACCESS_EXTERNAL_SCHEMA=""` | Hạn chế external schema access trong các đường xử lý liên quan |
-| `setXIncludeAware(false)` | Không bật XInclude processing |
-| `FEATURE_SECURE_PROCESSING=true` | Bật giới hạn bảo vệ của XML processor, không thay thế các cờ khác |
-| `setExpandEntityReferences(false)` | Hạn chế expansion behavior của DOM, **không đủ để chống XXE nếu đứng một mình** |
+| `disallow-doctype-decl=true` | Blocks DOCTYPE in general, including internal subsets |
+| `external-general-entities=false` | Disables resolving external general entities |
+| `external-parameter-entities=false` | Disables resolving external parameter entities |
+| `load-external-dtd=false` | Prevents non-validating parsers from loading external DTDs |
+| `ACCESS_EXTERNAL_DTD=""` | Disallows external protocols for DTD/entity access at the JAXP layer |
+| `ACCESS_EXTERNAL_SCHEMA=""` | Restricts external schema access in related processing paths |
+| `setXIncludeAware(false)` | Disables XInclude processing |
+| `FEATURE_SECURE_PROCESSING=true` | Enables processor safety limits; does not replace other flags |
+| `setExpandEntityReferences(false)` | Limits DOM expansion behavior; **insufficient alone against XXE** |
 
-Một số flags có ý nghĩa phòng vệ trùng lặp khi `DOCTYPE` đã bị từ chối. Việc đặt nhiều lớp nhằm giảm rủi ro khi provider có những đường xử lý khác nhau và giúp policy rõ ràng; nhưng cần **test trên parser thực tế**.
+Some flags overlap defensively when `DOCTYPE` is already disallowed. Layering them reduces risk across provider code paths and clarifies intent; however, you must **test on the actual parser**.
 
-### 11.2. Không bắt UnsupportedOperationException rồi bỏ qua
+### 11.2. Do Not Catch `UnsupportedOperationException` and Ignore It
 
-`setXIncludeAware(false)` có thể không được provider hỗ trợ. Nếu yêu cầu chắc chắn XInclude bị tắt mà provider không thể xác minh, phải chọn provider khác hoặc từ chối xử lý. Không viết:
+`setXIncludeAware(false)` may be unsupported by a provider. If your policy requires XInclude to be disabled and the provider cannot confirm it, choose a different provider or reject processing. Do not write:
 
 ~~~java
 try {
     factory.setXIncludeAware(false);
 } catch (UnsupportedOperationException ignore) {
-    // Sai: tiếp tục mà không biết provider có xử lý XInclude hay không.
+    // Wrong: continuing without knowing whether the provider processes XInclude.
 }
 ~~~
 
-Nếu tổ chức đã chứng minh một parser không hỗ trợ XInclude trong mọi trường hợp, chính sách có thể được tài liệu hóa qua tests. Nhưng bỏ qua lỗi cấu hình mà không xác minh là lựa chọn yếu.
+If your organization has verified through tests that a parser never supports XInclude in any scenario, that policy can be documented via tests. Silently ignoring configuration errors without verification is a weak choice.
 
-### 11.3. Vì sao setExpandEntityReferences(false) không đủ?
+### 11.3. Why `setExpandEntityReferences(false)` Is Not Enough
 
-Một số implementation có thể vẫn truy cập hoặc phân giải external entity trước khi DOM builder quyết định có chèn replacement node hay không. Chỉ tắt entity reference expansion không bảo đảm **không có I/O**; cần chặn DOCTYPE và external resolution từ parser.
+Some implementations may still fetch or resolve an external entity before the DOM builder decides whether to insert a replacement node. Disabling entity reference expansion alone does not guarantee **zero I/O**; you must block DOCTYPE and external resolution at the parser.
 
-### 11.4. Nên giới hạn kích thước trước khi parse
+### 11.4. Bound Size Before Parsing
 
-Ngay cả XML không có DTD cũng có thể có hàng triệu element hoặc text cực dài. Hạn chế HTTP request body size, attachment size và định dạng XML được chấp nhận **trước khi tạo DOM**. Việc xây DOM có chi phí memory theo toàn bộ document.
+Even XML without a DTD can contain millions of elements or huge text values. Restrict HTTP request body size, attachment sizes, and accepted XML formats **before constructing a DOM**. DOM construction incurs memory cost proportional to the full document.
 
-## 12. SAX và XMLReader: chặn external resolution ở parser streaming
+## 12. SAX and `XMLReader`: Blocking External Resolution in Streaming Parsers
 
-SAX xử lý XML theo các callbacks sự kiện, nhưng nó cũng có thể chịu rủi ro DTD/external entity nếu không được cấu hình.
+SAX processes XML via event callbacks, yet it remains vulnerable to DTD/external entities if unconfigured.
 
-Một ví dụ:
+An example:
 
 ~~~java
 import java.io.InputStream;
@@ -669,21 +669,21 @@ public final class SecureSaxReader {
 }
 ~~~
 
-Các SAX/JAXP feature/property có khả năng không được hỗ trợ trên một provider; **fail closed** khi yêu cầu security bắt buộc không áp dụng được. `DefaultHandler` trong ví dụ xử lý events của ứng dụng, còn parser phải reject DTD trước khi handler nhận dữ liệu đã bị mở rộng.
+SAX/JAXP features/properties may be unsupported on a given provider; **fail closed** when mandatory security requirements cannot be applied. `DefaultHandler` handles application events, while the parser must reject DTDs before the handler receives expanded data.
 
-### 12.1. SAX streaming không tự chống XXE
+### 12.1. SAX Streaming Does Not Automatically Prevent XXE
 
-SAX đọc XML theo stream và thường dùng ít memory hơn DOM, nhưng không có nghĩa nó bỏ qua DTD. Cấu hình parser là yếu tố quyết định, không phải việc API có tên `SAX` hay `DOM`.
+SAX streams XML and typically uses less memory than DOM, but that does not mean it ignores DTDs. Parser configuration is the deciding factor, not whether the API is named `SAX` or `DOM`.
 
-### 12.2. EntityResolver không thay thế cấm DOCTYPE
+### 12.2. `EntityResolver` Does Not Replace Disallowing DOCTYPE
 
-Nếu ứng dụng cần DTD legacy, `EntityResolver` hoặc `EntityResolver2` có thể định tuyến identifiers đến tài liệu local đáng tin. Nhưng nếu DTD không cần, reject toàn bộ DOCTYPE đơn giản hơn.
+If an application needs legacy DTDs, `EntityResolver` or `EntityResolver2` can route identifiers to trusted local documents. When DTDs are unneeded, rejecting all DOCTYPEs is simpler.
 
-Một resolver chỉ trả empty InputSource có thể làm document parse thành công nhưng semantics thay đổi âm thầm. Với security policy chặn external entities, **ném lỗi rõ ràng** thường dễ kiểm tra và quan sát hơn.
+A resolver that merely returns an empty `InputSource` can allow parsing to succeed while silently altering semantics. Under a policy blocking external entities, **throwing an explicit error** is generally easier to test and observe.
 
-## 13. StAX XMLInputFactory và XMLStreamReader
+## 13. StAX `XMLInputFactory` and `XMLStreamReader`
 
-StAX thường được dùng khi xử lý SOAP/XML streaming hoặc JAXB unmarshal từ `XMLStreamReader`. Nó có những cờ riêng:
+StAX is often used for streaming SOAP/XML processing or JAXB unmarshalling from an `XMLStreamReader`. It has its own flags:
 
 ~~~java
 import java.io.InputStream;
@@ -729,7 +729,7 @@ public final class SecureStaxReader {
         try {
             while (reader.hasNext()) {
                 int event = reader.next();
-                // Xử lý sự kiện XML được phép ở đây.
+                // Process allowed XML events here.
             }
         } finally {
             reader.close();
@@ -738,19 +738,19 @@ public final class SecureStaxReader {
 }
 ~~~
 
-Trong Java, `XMLStreamReader.close()` đóng reader/resource nội bộ theo implementation, **không được giả định luôn đóng InputStream do caller truyền**. Caller nên quản lý input stream bằng `try-with-resources` hoặc cơ chế lifecycle của transport.
+In Java, `XMLStreamReader.close()` closes internal reader resources per implementation, **and must not be assumed to always close the caller-supplied `InputStream`**. Callers should manage the input stream using `try-with-resources` or the transport's lifecycle management.
 
-### 13.1. Những chi tiết version/provider cần kiểm tra
+### 13.1. Version/Provider Details to Verify
 
-- `SUPPORT_DTD=false` có thể khiến DOCTYPE bị từ chối hoặc không được xử lý theo cách khác nhau giữa các StAX providers; cần negative test.
-- `IS_SUPPORTING_EXTERNAL_ENTITIES=false` nhằm chặn resolution.
-- `XMLConstants.ACCESS_EXTERNAL_DTD` có thể không được một số providers chấp nhận qua `setProperty`; khi đó phải đánh giá bảo vệ thay thế hoặc chọn provider phù hợp.
-- XMLResolver chủ động chặn attempts ngoại lệ là một lớp bảo vệ.
-- Các XML readers đã tạo **trước** khi factory được cấu hình không được tự thay đổi; thiết lập trước khi tạo reader.
+- `SUPPORT_DTD=false` may reject DOCTYPE or handle it differently across StAX providers; write negative tests.
+- `IS_SUPPORTING_EXTERNAL_ENTITIES=false` disables entity resolution.
+- `XMLConstants.ACCESS_EXTERNAL_DTD` may be rejected by some providers via `setProperty`; evaluate alternative protections or pick a suitable provider.
+- An `XMLResolver` that explicitly blocks resolution attempts serves as an extra guard.
+- `XMLStreamReader` instances created **before** the factory was configured do not inherit later settings; configure before creating readers.
 
 ### 13.2. StAX + JAXB Unmarshaller
 
-Một phương án khi nhận XML từ nguồn trực tiếp là tạo stream reader an toàn trước, sau đó chuyển cho JAXB unmarshaller:
+One pattern for direct XML sources is to create a safe stream reader first, then pass it to the JAXB unmarshaller:
 
 ~~~java
 import jakarta.xml.bind.JAXBContext;
@@ -758,7 +758,7 @@ import jakarta.xml.bind.Unmarshaller;
 
 import javax.xml.stream.XMLStreamReader;
 
-// reader đã được tạo bởi XMLInputFactory có chính sách an toàn.
+// reader was created by an XMLInputFactory with a secure policy.
 JAXBContext context = JAXBContext.newInstance(
     com.example.contract.orders.v1.ObjectFactory.class
 );
@@ -769,13 +769,13 @@ Unmarshaller unmarshaller =
 Object result = unmarshaller.unmarshal(reader);
 ~~~
 
-Mẫu này **không tự cấu hình reader**; caller phải bảo đảm `reader` được tạo từ factory an toàn như phần trên. Không đưa một `XMLStreamReader` do thư viện khác tạo vào JAXB rồi kết luận `JAXBContext` đã tự chặn DTD.
+This pattern **does not configure the reader automatically**; the caller must ensure `reader` came from a secure factory as shown above. Never pass an `XMLStreamReader` created by another library into JAXB and assume `JAXBContext` blocked DTDs on its own.
 
-`JAXBContext` thường có thể được chia sẻ, còn `Unmarshaller` là đối tượng mutable và **không nên chia sẻ không đồng bộ giữa threads**.
+`JAXBContext` can generally be shared, whereas `Unmarshaller` is mutable and **should not be shared unsynchronized across threads**.
 
-## 14. JAXB và Jaxb2Marshaller trong Spring-WS
+## 14. JAXB and `Jaxb2Marshaller` in Spring-WS
 
-Với Spring OXM, `Jaxb2Marshaller` có các tùy chọn liên quan đến hỗ trợ DTD/external entities ở những phiên bản nhất định:
+In Spring OXM, `Jaxb2Marshaller` provides options related to DTD/external entity support in certain versions:
 
 ~~~java
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
@@ -785,25 +785,25 @@ marshaller.setContextPath(
     "com.example.contract.orders.v1"
 );
 
-// Chính sách: không cần DTD cho SOAP payload.
+// Policy: no DTD needed for SOAP payloads.
 marshaller.setSupportDtd(false);
 marshaller.setProcessExternalEntities(false);
 ~~~
 
-Các setters có thể khác về khả năng hỗ trợ/default giữa những dòng Spring Framework/Spring-WS. **Đối chiếu API cụ thể của dependency** trước khi dùng. Nếu thiết lập không có hoặc không thể thực thi, phải chọn cách đưa vào nguồn XML được parse an toàn, hoặc dùng đường xử lý khác đã được chứng minh an toàn.
+Setter availability and defaults can vary across Spring Framework/Spring-WS lines. **Check the exact API of your dependency** before relying on them. If a setting is absent or cannot be enforced, feed only pre-parsed safe XML sources or use a processing path proven safe.
 
-### 14.1. JAXB không tự nhận nhiệm vụ bảo vệ mọi XML input
+### 14.1. JAXB Is Not Responsible for Securing All XML Input
 
-Một JAXB unmarshaller có thể nhận:
+A JAXB unmarshaller may receive:
 
-- `StreamSource` hoặc `InputStream` chưa qua parser hardened.
-- `SAXSource` có XMLReader do ứng dụng tạo.
-- `DOMSource` đã được xây bằng DOM parser khác.
-- `StAXSource`/`XMLStreamReader` do provider khác tạo.
+- A `StreamSource` or `InputStream` not yet processed by a hardened parser.
+- A `SAXSource` holding an application-created `XMLReader`.
+- A `DOMSource` already built by another DOM parser.
+- A `StAXSource`/`XMLStreamReader` created by another provider.
 
-Nếu một DOM document **đã** chứa dữ liệu external entity được mở rộng, việc truyền DOM đó cho marshaller/unmarshaller “an toàn” **không thể thu hồi file/network access đã xảy ra**.
+If a DOM document **already** contains expanded external entity data, passing that DOM to a "safe" marshaller/unmarshaller **cannot undo file/network access that already occurred**.
 
-Điều này đặc biệt quan trọng khi Spring-WS endpoint có custom adapter:
+This is especially important when a Spring-WS endpoint uses custom adapters:
 
 ~~~java
 @PayloadRoot(
@@ -813,23 +813,23 @@ Nếu một DOM document **đã** chứa dữ liệu external entity được m�
 @ResponsePayload
 public GetOrderResponse handle(
         @RequestPayload GetOrderRequest request) {
-    // XML đã đi qua SOAP parser/unmarshaller trước method này.
+    // XML already passed through SOAP parser/unmarshaller before this method.
 }
 ~~~
 
-Bên trong method, kiểm tra business DTO hoặc XSD quá muộn để ngăn một external fetch đã được SOAP message factory thực hiện. Cần đánh giá security **ở ingress parser stack**.
+Inside the method, checking business DTOs or XSD is too late to prevent an external fetch performed by the SOAP message factory. Security must be evaluated **at the ingress parser stack**.
 
-### 14.2. XSD validation của JAXB khác XXE protection
+### 14.2. JAXB XSD Validation Differs from XXE Protection
 
-`marshaller.setSchema(...)` giúp kiểm tra XML có tuân XSD không, nhưng không thay thế `setSupportDtd(false)` hoặc parser external access policy. Khi schema có import/include, phần compiler cũng phải được bảo vệ.
+`marshaller.setSchema(...)` checks whether XML conforms to an XSD, but does not replace `setSupportDtd(false)` or parser external access policies. When schemas use imports/includes, the compiler must also be secured.
 
-Không lập luận rằng XSD cấm `orderId` sai pattern thì entity loading không thể xảy ra: parser có thể resolve entity **trước khi** áp facet.
+Never argue that because XSD rejects malformed `orderId` patterns, entity loading cannot happen: the parser can resolve entities **before** facets are applied.
 
-### 14.3. JAXB context path nên cố định theo contract version
+### 14.3. Keep JAXB Context Paths Fixed to Contract Versions
 
-Với Spring-WS contract-first, hãy biên dịch JAXB classes từ trusted XSD đã versioned. Không tải `xsi:schemaLocation` do SOAP caller cung cấp làm “phiên bản schema mới” rồi tự sinh/nhận binding trong runtime.
+In contract-first Spring-WS, compile JAXB classes from versioned, trusted XSDs. Never download a caller-supplied `xsi:schemaLocation` as a "new schema version" to generate or accept bindings at runtime.
 
-Một sơ đồ an toàn:
+A safe pipeline:
 
 ~~~text
 Trusted XSD/WSDL v1
@@ -840,13 +840,13 @@ Trusted XSD/WSDL v1
     -> @Endpoint
 ~~~
 
-Nếu contract đổi v2, kiểm soát versioning và interoperability. Đừng cho XML request từ đối tác tự quyết định schema compiler sẽ tải XSD ở đâu.
+When the contract evolves to v2, manage versioning and interoperability deliberately. Never let partner XML requests dictate where the schema compiler fetches XSDs.
 
-## 15. SchemaFactory và Validator: chặn external schema access
+## 15. `SchemaFactory` and `Validator`: Blocking External Schema Access
 
-XML Schema là thứ khác DTD, nhưng XSD có thể dùng `xs:include`, `xs:import` hoặc `xs:redefine` tùy schema version để nạp các tài liệu khác. Nếu dùng schemaLocation không đáng tin hoặc resolver truy cập network tự do, bộ schema compiler có thể bị lợi dụng hoặc trở nên không tái lập được.
+XML Schema differs from DTD, yet XSD can use `xs:include`, `xs:import`, or `xs:redefine` depending on schema version to load external documents. With untrusted `schemaLocation` or unrestricted network resolvers, the schema compiler can be abused or become non-reproducible.
 
-Một helper kiểm tra **XSD đơn lẻ đã đóng gói trong classpath**:
+A helper validating against a **single XSD packaged on the classpath**:
 
 ~~~java
 import java.io.InputStream;
@@ -885,15 +885,15 @@ public final class OrdersXsdValidator {
         ClassPathResource resource =
             new ClassPathResource("xsd/orders-v1.xsd");
 
-        // XSD này phải là trusted resource không có external
-        // includes/imports, hoặc đã có local resolver phù hợp.
+        // This XSD must be a trusted resource without external
+        // includes/imports, or paired with an appropriate local resolver.
         schema = factory.newSchema(resource.getURL());
     }
 
     public void validate(InputStream xml)
             throws Exception {
 
-        // Từ chối DOCTYPE trước khi kiểm tra XSD.
+        // Reject DOCTYPE before XSD validation.
         Document safeDom = SecureXml.parse(xml);
 
         Validator validator = schema.newValidator();
@@ -909,13 +909,13 @@ public final class OrdersXsdValidator {
 }
 ~~~
 
-Ở ví dụ, `SecureXml.parse` là helper đã tạo ở phần 11. `Schema` có thể dùng chung khi implementation tuân JAXP thread-safety requirements; `Validator` là mutable, **không chia sẻ đồng thời** giữa các threads. Nếu cần sử dụng nhiều XSD files có imports/includes, cấu hình resolver/catalog **cục bộ được kiểm soát**, không đơn giản bỏ restrictions để parser tải Internet.
+In this example, `SecureXml.parse` is the helper from Section 11. `Schema` can be shared across threads when the implementation obeys JAXP thread-safety rules; `Validator` is mutable and **must not be shared concurrently** across threads. If multiple XSD files with imports/includes are required, configure a **controlled local resolver/catalog** rather than lifting restrictions to fetch over the internet.
 
-### 15.1. Đường dẫn resource của XSD vẫn có base URI
+### 15.1. XSD Resource Paths Still Carry a Base URI
 
-`schemaFactory.newSchema(resource.getURL())` có thể dùng URL của resource để xác định base URI cho relative imports/includes. Nếu `ACCESS_EXTERNAL_SCHEMA=""`, một dependency được tham chiếu qua URL ngoài có thể bị chặn (đúng theo policy). Nếu contract sử dụng nhiều schema, phải cung cấp **nguồn tin cậy tương ứng** cho compiler.
+`schemaFactory.newSchema(resource.getURL())` can use the resource URL as the base URI for relative imports/includes. When `ACCESS_EXTERNAL_SCHEMA=""`, a dependency referenced via an external URL will be blocked (as intended by policy). If the contract spans multiple schemas, supply **corresponding trusted local sources** to the compiler.
 
-Không “sửa” startup error bằng cách đặt:
+Never "fix" startup errors by setting:
 
 ~~~java
 factory.setProperty(
@@ -924,30 +924,30 @@ factory.setProperty(
 );
 ~~~
 
-chỉ để mọi imports hoạt động. Điều đó mở rộng external access, không chứng minh tất cả dependencies đều đáng tin.
+just to make imports work. That opens unrestricted external access without verifying that dependencies are trustworthy.
 
-### 15.2. XML catalog và LSResourceResolver
+### 15.2. XML Catalogs and `LSResourceResolver`
 
-Một chiến lược cho XSD dependencies:
+A strategy for XSD dependencies:
 
-- Package toàn bộ XSD v1/v2 đã phê duyệt trong JAR/WAR.
-- Gán các namespace/system IDs vào local catalog.
-- Dùng `LSResourceResolver` hoặc resolver của framework để trả đúng resources đã cho phép.
-- Fail khi import trỏ tới namespace/system ID lạ.
-- Kiểm tra schema compilation ở CI/startup.
-- Không dựa vào DNS hoặc external HTTPS để build `Schema` mỗi request.
+- Package all approved v1/v2 XSDs inside the JAR/WAR.
+- Map namespaces/system IDs in a local catalog.
+- Use `LSResourceResolver` or a framework resolver to return only approved resources.
+- Fail if an import points to an unknown namespace/system ID.
+- Test schema compilation in CI and at startup.
+- Never rely on DNS or external HTTPS to build `Schema` per request.
 
-Lưu ý: theo một số JAXP implementations, một custom resolver được tin cậy có thể cung cấp resource dù `ACCESS_EXTERNAL_SCHEMA` bị hạn chế. Vì vậy resolver cũng phải enforce allowlist; không coi property một mình kiểm soát mọi mã tùy chỉnh.
+Note: in some JAXP implementations, a trusted custom resolver can supply resources even when `ACCESS_EXTERNAL_SCHEMA` is restricted. Therefore, the resolver itself must enforce an allowlist; do not rely solely on the property to constrain custom code.
 
-### 15.3. Không tải XSD từ URL do client gửi
+### 15.3. Never Fetch XSDs from Client-Sent URLs
 
-Một client SOAP có thể tự thêm `xsi:schemaLocation` vào payload, nhưng application phải dùng **schema đã được cấu hình từ hợp đồng**, không tự lấy XSD ở một hostname theo ý client. Điều này quan trọng với cả bảo mật lẫn khả năng tương thích.
+A SOAP client may add `xsi:schemaLocation` to a payload, but the application must validate using **schemas configured from its contract**, never fetching an XSD from a client-chosen hostname. This matters for both security and interoperability.
 
-## 16. TransformerFactory và XSLT cũng cần external-access policy
+## 16. `TransformerFactory` and XSLT Also Need External-Access Policies
 
-Nếu ứng dụng dùng XSLT hoặc `TransformerFactory` để biến đổi SOAP payload, có thể gặp những cơ chế nạp tài liệu khác như stylesheet imports/includes, `document()` trong XSLT hoặc resolver tùy biến.
+If an application uses XSLT or `TransformerFactory` to transform SOAP payloads, it encounters additional document-loading mechanisms such as stylesheet imports/includes, XSLT `document()`, or custom resolvers.
 
-Một cấu hình hạn chế:
+A restrictive configuration:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -974,29 +974,29 @@ Transformer transformer =
     factory.newTransformer();
 ~~~
 
-Đối với một `StreamSource` XML từ nguồn không tin cậy, **đừng giả định** các thuộc tính của transformer đủ để chặn mọi parser paths. Có thể parse trước bằng DOM/SAX an toàn rồi dùng `DOMSource`/`SAXSource`, đồng thời giới hạn output/result size.
+For an untrusted XML `StreamSource`, **do not assume** transformer attributes alone block all parser paths. Pre-parse with a secure DOM/SAX parser and pass a `DOMSource`/`SAXSource`, while also bounding output/result size.
 
-### 16.1. ACCESS_EXTERNAL_STYLESHEET khác ACCESS_EXTERNAL_SCHEMA
+### 16.1. `ACCESS_EXTERNAL_STYLESHEET` Differs from `ACCESS_EXTERNAL_SCHEMA`
 
-- `ACCESS_EXTERNAL_DTD` hạn chế DTD/entity external access.
-- `ACCESS_EXTERNAL_SCHEMA` hạn chế schema access của validation infrastructure.
-- `ACCESS_EXTERNAL_STYLESHEET` hạn chế stylesheet/document access của XSLT/Transformer.
+- `ACCESS_EXTERNAL_DTD` restricts external DTD/entity access.
+- `ACCESS_EXTERNAL_SCHEMA` restricts schema access in validation infrastructure.
+- `ACCESS_EXTERNAL_STYLESHEET` restricts stylesheet/document access in XSLT/Transformer.
 
-Chúng phục vụ **những XML processors khác nhau**. Một ứng dụng không dùng XSLT có thể không cần cấu hình TransformerFactory, nhưng nếu đã dùng thì không thể dựa vào settings của DocumentBuilderFactory bên cạnh.
+They apply to **different XML processors**. An application not using XSLT may not configure `TransformerFactory`, but if it uses XSLT, it cannot rely on settings from an adjacent `DocumentBuilderFactory`.
 
-### 16.2. Custom URIResolver là nguồn đáng chú ý
+### 16.2. Custom `URIResolver`s Are a Notable Risk Surface
 
-Nếu `TransformerFactory`/`Transformer` sử dụng custom `URIResolver`, ứng dụng có thể tự tải HTTP/file resources. Resolver phải áp dụng allowlist và local resource mapping, không trả mọi URL từ stylesheet theo input bên ngoài.
+If `TransformerFactory`/`Transformer` uses a custom `URIResolver`, application code itself may fetch HTTP/file resources. The resolver must enforce an allowlist and local resource mapping, never dereferencing arbitrary URLs from stylesheets or external input.
 
-### 16.3. XInclude không thuộc external entity DTD
+### 16.3. XInclude Is Separate from DTD External Entities
 
-XInclude là cơ chế include riêng (`http://www.w3.org/2001/XInclude`). Tắt external general entities không đủ để chứng minh XInclude bị tắt nếu một processor khác được cấu hình xử lý XInclude. Với DOM factory, dùng `setXIncludeAware(false)` khi không cần và kiểm thử provider thực tế.
+XInclude is a distinct inclusion mechanism (`http://www.w3.org/2001/XInclude`). Disabling external general entities does not prove XInclude is disabled if another processor handles XInclude. On DOM factories, call `setXIncludeAware(false)` when unneeded and test the actual provider.
 
-## 17. SOAP message factory và ranh giới parse trước endpoint
+## 17. SOAP Message Factories and the Pre-Endpoint Parse Boundary
 
-Spring-WS có thể dùng SAAJ hoặc các XML message factories khác tùy version/dependencies. Một `SaajSoapMessageFactory` bao bọc SOAP provider; parser XML nằm trong provider/runtime và không nhất thiết nhận cài đặt từ một `DocumentBuilderFactory` do ứng dụng tạo riêng ở một bean khác.
+Spring-WS can use SAAJ or other XML message factories depending on version and dependencies. A `SaajSoapMessageFactory` wraps a SOAP provider; its underlying XML parser lives in the provider/runtime and does not automatically inherit settings from a separate `DocumentBuilderFactory` bean defined elsewhere.
 
-Ví dụ:
+Example:
 
 ~~~text
 HTTP POST /ws
@@ -1008,106 +1008,106 @@ HTTP POST /ws
     -> @Endpoint method
 ~~~
 
-Nếu parser ở bước “SOAP Envelope parsed” đã truy cập external resource, một interceptor kiểm tra XML sau đó là **quá muộn** để ngăn side effect. Vì thế cần đánh giá cụ thể XML parser của message factory/runtime.
+If the parser at "SOAP Envelope parsed" already accessed an external resource, a subsequent interceptor inspecting XML is **too late** to stop the side effect. Therefore, evaluate the specific XML parser used by the message factory/runtime.
 
-### 17.1. Không có một setter chung cho mọi SOAP provider
+### 17.1. There Is No Universal Setter Across All SOAP Providers
 
-Không tự chế một dòng:
+Do not invent a call like:
 
 ~~~java
 soapMessageFactory.setDisallowDoctype(true);
 ~~~
 
-và coi nó là API Spring-WS chung khi chưa có bằng chứng. Tùy message factory, XML provider và Spring-WS major version, việc hạn chế DTD/entity có thể nằm ở:
+and treat it as a universal Spring-WS API without verification. Depending on the message factory, XML provider, and Spring-WS major version, DTD/entity restrictions may reside in:
 
-- Cấu hình XML parser/transport handler được framework sử dụng.
-- XML provider (SAAJ, Axiom hoặc thành phần tương đương).
-- Factory/resource resolver của một transform custom.
-- Upstream XML ingress filter có thể kiểm tra đúng encoding/stream.
-- Thư viện XML cập nhật đã chặn DTD mặc định, cần test để xác nhận.
+- The XML parser/transport handler configuration used by the framework.
+- The XML provider (SAAJ, Axiom, or equivalent).
+- A custom transform's factory/resource resolver.
+- An upstream XML ingress filter that handles encoding/streams properly.
+- An updated XML library that already blocks DTDs by default, verified by tests.
 
-Vì vậy phần hành động là **xác minh parser thực tế** và viết SOAP integration test, không ghi một setter không có trong class.
+Thus the concrete action is to **verify the actual parser** and write SOAP integration tests, rather than inventing non-existent setters.
 
-### 17.2. SOAP client cũng có đường XML không đáng tin
+### 17.2. SOAP Clients Also Handle Untrusted XML Paths
 
-`WebServiceTemplate` nhận response từ remote server và SOAP factory parse nó. Dù remote có HTTPS, ứng dụng vẫn cần defense-in-depth nếu response bị malformed hoặc server bị compromise. Một client chỉ cấu hình `Jaxb2Marshaller` mà không biết SOAP provider parse behavior vẫn chưa chứng minh toàn đường nhận response chống XXE.
+`WebServiceTemplate` receives responses from remote servers and the SOAP factory parses them. Even over HTTPS, an application needs defense-in-depth in case a response is malformed or a remote server is compromised. A client that only configures `Jaxb2Marshaller` without checking its SOAP provider's parsing behavior has not proven its full response path is XXE-safe.
 
-### 17.3. XML attachments và multipart
+### 17.3. XML Attachments and Multipart
 
-Nếu dịch vụ hỗ trợ SOAP with Attachments hoặc MTOM, nội dung attachment có thể được ứng dụng đọc rồi parse như XML riêng. Khi đó nó là **một parser ingress thứ hai**, không mặc định hưởng cấu hình bảo vệ Envelope parser. Hạn chế attachment size, content type, XML features và external access độc lập.
+If a service supports SOAP with Attachments or MTOM, attachment contents may be read and parsed separately as XML. That becomes **a second XML parser ingress**, which does not automatically inherit Envelope parser protections. Enforce attachment size limits, content types, XML feature restrictions, and external access blocks independently.
 
-## 18. XSD validation, SOAP Fault và bảo vệ XML parser là ba lớp khác nhau
+## 18. XSD Validation, SOAP Faults, and XML Parser Protection Are Three Distinct Layers
 
-Giả sử client gửi payload với `orderId=ABC` không khớp `ORD-[0-9]+`. `PayloadValidatingInterceptor` có thể tạo lỗi validation và SOAP Fault theo policy.
+Suppose a client sends a payload with `orderId=ABC`, failing `ORD-[0-9]+`. `PayloadValidatingInterceptor` can generate a validation error and SOAP Fault per policy.
 
-Nếu XML có DOCTYPE chứa external entity, parser nên **từ chối DOCTYPE ở tầng thấp hơn**. Kỳ vọng không nhất thiết là cùng một loại Fault giống lỗi XSD; đây có thể là lỗi SOAP message creation/XML parse.
+If the XML has a DOCTYPE containing an external entity, the parser should **reject the DOCTYPE at a lower layer**. Expecting the exact same Fault type as an XSD error is unnecessary; this may surface as a SOAP message creation or XML parse error.
 
-Nếu SOAP Header WS-Security signature không đúng, lỗi phải qua policy của WS-Security. Không gộp tất cả thành “Schema invalid”.
+If a WS-Security signature in the SOAP Header is invalid, failure must follow WS-Security policy. Do not lump everything together as "Schema invalid".
 
-| Tình huống | Lớp phát hiện | Hành vi mong muốn |
+| Scenario | Detection Layer | Expected Behavior |
 |---|---|---|
-| XML không well-formed | XML parser | Reject sớm, không chạy domain |
-| XML có DOCTYPE bị cấm | Secure XML parser | Reject sớm, không external I/O |
-| XML external DTD URL | Parser/resolver | Không truy cập network từ untrusted XML |
-| XSD pattern sai | Schema validator | SOAP validation Fault/error theo policy |
-| SOAP Header signature sai | WS-Security | Reject, không xử lý nghiệp vụ |
-| JAXB class không map được | OXM/unmarshaller | Contract/mapping error |
-| Người dùng không có quyền xem đơn | Authentication/authorization | Domain/security rejection |
+| Malformed XML | XML parser | Reject early, do not run domain logic |
+| XML with forbidden DOCTYPE | Secure XML parser | Reject early, zero external I/O |
+| XML external DTD URL | Parser/resolver | No network access from untrusted XML |
+| XSD pattern mismatch | Schema validator | SOAP validation Fault/error per policy |
+| Invalid SOAP Header signature | WS-Security | Reject, do not process business logic |
+| JAXB class mapping failure | OXM/unmarshaller | Contract/mapping error |
+| User lacks permission to view order | Authentication/authorization | Domain/security rejection |
 
-### 18.1. Không tiết lộ parser internals trong SOAP Fault
+### 18.1. Do Not Expose Parser Internals in SOAP Faults
 
-Nếu parser ném exception có absolute path/URL của external entity, **không đưa nguyên error message** vào SOAP Fault cho client không tin cậy. Một Fault công khai có thể có mã lỗi an toàn như `INVALID_XML_REQUEST`, correlation ID và thông báo chung; log nội bộ phải masking theo policy.
+If a parser throws an exception containing an absolute path or URL of an external entity, **never copy the raw error message** into a SOAP Fault returned to an untrusted client. Public Faults can return a safe error code like `INVALID_XML_REQUEST`, a correlation ID, and a generic message; internal logs must apply masking per policy.
 
-### 18.2. Payload validation không thay Authentication/Authorization
+### 18.2. Payload Validation Does Not Replace Authentication/Authorization
 
-XML hợp XSD và không có DOCTYPE vẫn có thể yêu cầu một operation trái quyền. Ngược lại, chữ ký WS-Security hợp lệ không cho phép parser tải external entities. Các lớp bảo mật phải phối hợp chứ không được thay thế lẫn nhau.
+XML that is XSD-valid and free of DOCTYPE can still request an unauthorized operation. Conversely, a valid WS-Security signature does not permit the parser to fetch external entities. Security layers must work together rather than substitute for one another.
 
-## 19. Phân biệt XXE, XML Signature Wrapping và XPath injection
+## 19. Distinguishing XXE, XML Signature Wrapping, and XPath Injection
 
-Các lỗi đều liên quan XML nhưng điều kiện và cách phòng vệ khác nhau:
+All relate to XML, yet their conditions and defenses differ:
 
-| Lớp lỗi | Trọng tâm | Biện pháp chính |
+| Vulnerability Class | Focus | Primary Defense |
 |---|---|---|
-| XXE | External entities/DTD làm parser truy cập tài nguyên | Cấm DTD, external access restrictions, resolver an toàn |
-| Entity expansion DoS | Entities nội bộ nhân bản nội dung quá mức | DTD off, parser resource limits |
-| XML Signature Wrapping | Sự khác biệt giữa phần XML được ký và phần xử lý nghiệp vụ | Xác minh WS-Security đúng nodes/IDs, schema/profile |
-| XPath injection | Dữ liệu đầu vào được ghép vào biểu thức XPath | Tham số hóa/escaping đúng và giới hạn query |
-| XSLT external document access | Stylesheet lấy tài nguyên từ ngoài | `ACCESS_EXTERNAL_STYLESHEET`, URIResolver allowlist |
-| XInclude SSRF/file access | Include XML khác từ URI | Tắt XInclude hoặc resolver có policy |
-| Oversized XML/Deep XML | XML quá lớn hoặc quá sâu gây CPU/RAM pressure | Request size, depth/time/concurrency limits |
+| XXE | External entities/DTD cause parser to access resources | Forbid DTD, external access restrictions, safe resolver |
+| Entity expansion DoS | Internal entities amplify content excessively | DTD off, parser resource limits |
+| XML Signature Wrapping | Mismatch between signed XML region and business-processed node | Verify WS-Security nodes/IDs, schema/profile |
+| XPath injection | Untrusted input concatenated into XPath expressions | Proper parameterization/escaping and query limits |
+| XSLT external document access | Stylesheets fetch external resources | `ACCESS_EXTERNAL_STYLESHEET`, URIResolver allowlist |
+| XInclude SSRF/file access | Including external XML via URI | Disable XInclude or policy-enforced resolver |
+| Oversized XML / Deep XML | Huge or deeply nested XML causing CPU/RAM pressure | Request size, depth/time/concurrency limits |
 
-Một dịch vụ có thể chống XXE đúng nhưng vẫn có XML Signature Wrapping nếu xác minh chữ ký xong lại xử lý sai DOM node. Vì vậy đừng ghi “XML secure” chỉ vì một negative XXE test pass.
+A service can defend properly against XXE and still suffer XML Signature Wrapping if signature verification passes while business code processes the wrong DOM node. Never mark a service "XML secure" simply because one negative XXE test passes.
 
-### 19.1. Well-formed vs valid vs authenticated vs authorized
+### 19.1. Well-Formed vs Valid vs Authenticated vs Authorized
 
-- **Well-formed**: XML đúng cú pháp.
-- **Schema-valid**: payload tuân XSD được tin cậy.
-- **Authenticated**: danh tính nguồn/endpoint được xác minh.
-- **Integrity-protected**: nội dung nằm trong phạm vi chữ ký không bị thay đổi.
-- **Authorized**: nguồn được phép thực hiện business operation.
-- **Safe-to-process**: parser/input/resource limits đã đáp ứng chính sách.
+- **Well-formed**: syntactically valid XML.
+- **Schema-valid**: payload conforms to a trusted XSD.
+- **Authenticated**: identity of source/endpoint verified.
+- **Integrity-protected**: content within signature scope has not been altered.
+- **Authorized**: source is permitted to perform the business operation.
+- **Safe-to-process**: parser/input/resource limits satisfy policy.
 
-Một thông điệp có thể đúng bốn điều đầu mà vẫn gây DoS vì XML quá lớn, hoặc đúng XSD nhưng người gửi không có quyền.
+A message can satisfy the first four and still cause DoS via oversized XML, or be XSD-valid while the sender lacks permission.
 
-## 20. Khi thật sự cần DTD legacy thì làm gì?
+## 20. What If Legacy DTDs Are Truly Required?
 
-Một số XML protocols hoặc tài liệu kế thừa cần DTD. Lúc đó không thể “cấm DOCTYPE vô điều kiện” mà không phá hợp đồng. Thay vì mở external entity resolution tự do:
+Some legacy XML protocols or documents require DTDs. In those cases, you cannot "unconditionally forbid DOCTYPE" without breaking the contract. Instead of opening unrestricted external entity resolution:
 
-1. **Phân loại dữ liệu**: DTD bắt buộc cho loại tài liệu nào, do ai cung cấp, với định danh nào?
-2. **Đóng gói DTD đáng tin** trong classpath hoặc local catalog.
-3. **Resolver allowlist** chỉ ánh xạ các public/system IDs được phê duyệt.
-4. **Không truy cập mạng** theo system IDs do XML input tự chọn.
-5. **Giới hạn entity expansion và tài nguyên**.
-6. **Không dùng chung permissive parser** cho dữ liệu SOAP bên ngoài không cần DTD.
-7. **Kiểm thử security riêng** cho DTD nội bộ/ngoài và các dependency references.
-8. **Ghi nhận migration plan** sang XSD/no-DTD nếu có thể.
+1. **Classify the data**: which document types require DTDs, from whom, and with which identifiers?
+2. **Bundle trusted DTDs** in the classpath or a local catalog.
+3. **Allowlist resolver** mapping only approved public/system IDs.
+4. **Zero network access** to system IDs chosen by XML input.
+5. **Bound entity expansion and resources**.
+6. **Never share the permissive parser** with external SOAP data that does not need DTDs.
+7. **Write dedicated security tests** for internal/external DTDs and dependency references.
+8. **Document a migration plan** toward XSD/no-DTD where feasible.
 
-### 20.1. Logic EntityResolver allowlist
+### 20.1. `EntityResolver` Allowlist Logic
 
 Pseudocode:
 
 ~~~java
-// PSEUDOCODE: logic chính sách, không phải implementation hoàn chỉnh.
+// PSEUDOCODE: policy logic, not a complete implementation.
 resolveEntity(publicId, systemId):
     if (publicId, systemId) == approvedLegacyCatalogKey:
         return trustedClasspathDtd()
@@ -1117,15 +1117,15 @@ resolveEntity(publicId, systemId):
         )
 ~~~
 
-Một resolver có thể trả `InputSource` của DTD đã kiểm soát. Đừng trả nguyên `new URL(systemId).openStream()` cho mọi request: điều đó chuyển quyền quyết định destination sang XML input của caller.
+A resolver can return an `InputSource` backed by a controlled DTD. Never simply return `new URL(systemId).openStream()` for arbitrary requests: that hands destination control to the caller's XML input.
 
-### 20.2. Local catalog không miễn việc kiểm tra nội dung
+### 20.2. Local Catalogs Do Not Exempt Content Review
 
-Tài liệu DTD được đóng gói phải được review và versioned. Nếu DTD tự định nghĩa parameter entities/imports trỏ ra network, resolver vẫn phải chặn nested external accesses không được phép. Kiểm thử mọi dependency paths và fail khi catalog chưa đầy đủ.
+Bundled DTD files must be reviewed and versioned. If a DTD defines parameter entities or imports pointing to the network, the resolver must still block unauthorized nested external accesses. Test all dependency paths and fail when the catalog is incomplete.
 
-### 20.3. Tách parser profile
+### 20.3. Separate Parser Profiles
 
-Một cách kiến trúc hợp lý:
+A sound architecture:
 
 ~~~text
 Public SOAP ingress:
@@ -1140,26 +1140,26 @@ Trusted legacy XML import:
     Isolated permissions and separate tests
 ~~~
 
-Không cho phép một legacy use case làm yếu mọi SOAP endpoints và SOAP client responses.
+Never let one legacy use case weaken all SOAP endpoints and SOAP client responses.
 
-## 21. Kiểm thử XXE: phải chứng minh không có external I/O
+## 21. Testing XXE: Prove Zero External I/O
 
-Một chính sách parser chỉ thực sự đáng tin nếu được kiểm tra trên **đúng XML provider và entrypoint** đang chạy production.
+A parser policy is trustworthy only when verified on the **exact XML provider and entry point** running in production.
 
-Các mục tiêu của security tests:
+Goals of security tests:
 
-1. XML bình thường được xử lý chính xác.
-2. XML có DOCTYPE bị reject khi policy yêu cầu.
-3. External entity tham chiếu file vô hại không được phép đọc.
-4. External DTD/network access không được thực hiện.
-5. Internal expansion không vượt qua parser policy.
-6. XSD validation vẫn hoạt động trên XML hợp lệ, nhưng không thay chặn DTD.
-7. SOAP endpoint không chạy domain logic nếu request bị reject.
-8. SOAP client không chấp nhận response chứa DTD/external entity.
-9. Schema/Transformer imports chỉ tới nguồn được phép.
-10. Parser factory/security settings không đổi khi upgrade JDK/Spring-WS/XML provider.
+1. Normal XML is processed accurately.
+2. XML containing DOCTYPE is rejected when required by policy.
+3. External entities referencing a harmless file are not read.
+4. External DTD/network access does not occur.
+5. Internal expansion cannot bypass parser policy.
+6. XSD validation still works on valid XML, without substituting for DTD blocking.
+7. SOAP endpoints do not execute domain logic when requests are rejected.
+8. SOAP clients reject responses containing DTDs/external entities.
+9. Schema/Transformer imports resolve only to permitted sources.
+10. Parser factory/security settings remain intact across JDK/Spring-WS/XML provider upgrades.
 
-### 21.1. Positive fixture: XML không có DTD
+### 21.1. Positive Fixture: XML Without DTD
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1168,9 +1168,9 @@ Các mục tiêu của security tests:
 </ord:GetOrderRequest>
 ~~~
 
-Đây là fixture hợp XSD `orders-v1.xsd` nếu contract định nghĩa các elements/namespace phù hợp. Test parser nên parse được, đọc root QName theo namespace và trả nội dung orderId đúng.
+This fixture conforms to `orders-v1.xsd` when the contract defines matching elements and namespace. Parser tests should parse it, read the root QName with namespace, and extract the right `orderId`.
 
-### 21.2. Negative fixture: DTD nội bộ, không tải bên ngoài
+### 21.2. Negative Fixture: Internal DTD, No External Fetch
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1180,9 +1180,9 @@ Các mục tiêu của security tests:
 <GetOrderRequest>&orderId;</GetOrderRequest>
 ~~~
 
-Nếu parser policy là **cấm mọi DOCTYPE**, fixture này phải bị reject **dù entity chỉ nội bộ và vô hại**. Đây là cách kiểm tra tính nhất quán của chính sách, không chỉ khả năng chặn một external URL.
+When parser policy is **forbid all DOCTYPEs**, this fixture must be rejected **even though the entity is internal and harmless**. This checks policy consistency, not merely blocking one external URL.
 
-### 21.3. Negative fixture: SOAP Envelope có DOCTYPE
+### 21.3. Negative Fixture: SOAP Envelope with DOCTYPE
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1200,9 +1200,9 @@ Nếu parser policy là **cấm mọi DOCTYPE**, fixture này phải bị reject
 </soap:Envelope>
 ~~~
 
-Một test SOAP ingress thực tế cần bảo đảm message factory từ chối document trước khi các XML entity replacements được dùng. Không chỉ assert payload validation sinh SOAP Fault và nghĩ rằng điều đó chứng minh external access bị chặn.
+An actual SOAP ingress test must ensure the message factory rejects the document before XML entity replacements are used. Do not merely assert that payload validation produces a SOAP Fault and assume external access was prevented.
 
-### 21.4. Negative fixture: external entity trỏ tệp mô phỏng
+### 21.4. Negative Fixture: External Entity Pointing to a Dummy File
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1220,15 +1220,15 @@ Một test SOAP ingress thực tế cần bảo đảm message factory từ ch�
 </soap:Envelope>
 ~~~
 
-Không đặt secret thật tại đường dẫn này. Khi parser policy là reject DOCTYPE, test kỳ vọng parser **thất bại sớm**, không có nỗ lực mở tệp. Có thể dùng một custom `EntityResolver` ghi nhận mọi attempt và tự ném lỗi; lưu ý parser có thể reject DOCTYPE trước khi resolver được gọi, vẫn là hành vi an toàn.
+Never place real secrets at this path. When the parser policy rejects DOCTYPE, the test expects the parser to **fail early** with no attempt to open the file. You can use a custom `EntityResolver` that records any attempt and throws an error; note that the parser may reject DOCTYPE before the resolver is even invoked, which is also safe behavior.
 
-### 21.5. Không dùng các payload DoS quá lớn trong CI chung
+### 21.5. Do Not Use Huge DoS Payloads in Shared CI
 
-Để kiểm tra entity expansion/resource limits, dùng fixture nhỏ và kiểm soát kích thước, có timeout test và memory limit phù hợp. Không cố tạo “billion laughs” thực sự trên shared CI hay máy vận hành để chứng minh ứng dụng dễ bị cạn tài nguyên.
+To test entity expansion/resource limits, use small, size-controlled fixtures with appropriate test timeouts and memory limits. Never launch an actual "billion laughs" payload on shared CI or operational hosts just to prove exhaustion.
 
-## 22. Unit test cho SecureXml.parse
+## 22. Unit Testing `SecureXml.parse`
 
-Một test JUnit 5 tối giản cho DOM helper ở mục 11:
+A minimal JUnit 5 test for the DOM helper from Section 11:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1287,88 +1287,88 @@ class SecureXmlTest {
 }
 ~~~
 
-Test này kiểm tra **DOM parser helper**, không chứng minh một Spring-WS SOAP provider khác cũng sử dụng helper. Cần thêm integration test cho SOAP request/response thật.
+This test verifies the **DOM parser helper**, not that another Spring-WS SOAP provider uses that helper. Add integration tests for real SOAP requests/responses.
 
-Nếu parser implementation báo lỗi khác trong một tình huống do setup API/provider, cần kiểm tra đúng nguyên nhân, không sửa test thành `assertThrows(Exception.class, ...)` quá rộng rồi mặc nhiên coi protection đúng.
+If a parser implementation throws a different error due to API/provider setup, investigate the exact root cause rather than loosening the test to `assertThrows(Exception.class, ...)` and assuming protection works.
 
-### 22.1. Test đảm bảo fail-closed ở startup
+### 22.1. Test Fail-Closed Behavior at Startup
 
-Một parser provider có thể không hỗ trợ `disallow-doctype-decl`. Nếu chọn provider đó, policy yêu cầu **không khởi chạy đường xử lý XML không an toàn**.
+A parser provider may not support `disallow-doctype-decl`. If that provider is selected, policy requires **refusing to start the unsafe XML processing path**.
 
-Test nên bao gồm việc tạo factory, áp toàn bộ các cờ và parse fixture DTD. Nếu chỉ assert methods `setFeature(...)` không ném exception, bạn chưa chắc provider thực thi như tài liệu.
+Tests should cover factory creation, applying all flags, and parsing a DTD fixture. Asserting only that `setFeature(...)` methods do not throw does not prove the provider enforces them as documented.
 
-### 22.2. Kiểm tra escape values không bị phá vỡ
+### 22.2. Verify Escaped Values Are Not Broken
 
-Parser an toàn vẫn phải xử lý XML hợp lệ như:
+A safe parser must still handle valid XML such as:
 
 ~~~xml
 <note>R&amp;D &lt;production&gt;</note>
 ~~~
 
-Không cần DTD để decode `&amp;`/`&lt;`. Nếu hệ thống “chống XXE” bằng cách reject mọi ký tự `&`, nó đã làm hỏng XML hợp lệ và không thay thế một XML parser policy đúng đắn.
+DTDs are not needed to decode `&amp;`/`&lt;`. If a system "prevents XXE" by rejecting every `&` character, it breaks valid XML and is no substitute for proper XML parser policy.
 
-### 22.3. Negative test không nên tạo tác động bên ngoài
+### 22.3. Negative Tests Must Not Produce External Side Effects
 
-Với external URL, dùng một HTTP test server **local và đã được phép**, đếm inbound requests và khẳng định **zero external fetch**; hoặc dùng entity resolver ghi nhận các attempts, đồng thời chặn I/O. Không gọi ngẫu nhiên các endpoint internet, nội bộ hay metadata service của hạ tầng thật để kiểm tra XXE.
+For external URLs, use an **authorized local HTTP test server**, count inbound requests, and assert **zero external fetches**; or use an entity resolver that logs attempts while blocking I/O. Never point XXE tests at arbitrary internet endpoints, internal services, or real infrastructure metadata services.
 
-## 23. Spring-WS server integration test: khác với unit test parser
+## 23. Spring-WS Server Integration Tests vs Parser Unit Tests
 
-Một XML string không có DTD khi được đưa trực tiếp vào `MockWebServiceClient` có thể đi qua một code path khác so với raw HTTP bytes được `MessageDispatcherServlet`/SOAP provider parse.
+An XML string without a DTD passed directly to `MockWebServiceClient` can traverse a different code path than raw HTTP bytes parsed by `MessageDispatcherServlet`/the SOAP provider.
 
-Vì thế có hai tầng test:
+Thus there are multiple test layers:
 
-| Tầng | Công cụ | Điều chứng minh |
+| Layer | Tool | What It Proves |
 |---|---|---|
-| Parser unit | `SecureXml.parse`, SAX/StAX helper | Parser do ứng dụng tạo chặn DTD/external access |
-| Endpoint unit | `MockWebServiceClient`/Spring-WS test | Endpoint mapping, SOAP Fault, domain side effects |
-| HTTP integration | SOAP POST tới servlet embedded test server | Message factory/transport parser nhận raw XML có an toàn không |
-| Client transport integration | Fake HTTP SOAP server trả XML có DOCTYPE | SOAP response parser/JAXB thực tế có chặn không |
-| Contract test | Trusted XSD/JAXB/XML fixtures | QName, schema facets, WSDL binding |
-| Security integration | WSS4J/TLS test configuration | Chữ ký, token, certificate, replay policy |
+| Parser unit | `SecureXml.parse`, SAX/StAX helpers | Application-created parsers block DTD/external access |
+| Endpoint unit | `MockWebServiceClient`/Spring-WS test | Endpoint mapping, SOAP Faults, domain side effects |
+| HTTP integration | SOAP POST to embedded servlet test server | Whether message factory/transport parser handling raw XML is safe |
+| Client transport integration | Fake HTTP SOAP server returning XML with DOCTYPE | Whether actual SOAP response parser/JAXB blocks it |
+| Contract test | Trusted XSD/JAXB/XML fixtures | QNames, schema facets, WSDL binding |
+| Security integration | WSS4J/TLS test configuration | Signatures, tokens, certificates, replay policy |
 
-**Điểm mạnh của HTTP integration test:** nó có thể gửi raw XML request chứa `DOCTYPE` ngay từ đầu tài liệu và quan sát hành vi của SOAP message factory trước khi endpoint được gọi.
+**Strength of HTTP integration tests:** they send raw XML requests containing `DOCTYPE` right at the start of the document and observe SOAP message factory behavior before any endpoint runs.
 
-### 23.1. Kỳ vọng cho request có DOCTYPE
+### 23.1. Expectations for Requests Containing DOCTYPE
 
-Một test đủ mạnh nên assert:
+A thorough test should assert:
 
-1. Response bị từ chối theo HTTP/SOAP error policy của runtime.
-2. Domain service mock không được gọi.
-3. Không có database write hoặc queue publish.
-4. Parser không truy cập file/network ngoài.
-5. Không log raw XML hoặc system paths.
-6. Metric phân loại là `XML_POLICY_REJECTED`/`INVALID_XML`, không đếm nhầm là lỗi nghiệp vụ.
+1. The response is rejected per the runtime's HTTP/SOAP error policy.
+2. Domain service mocks are never invoked.
+3. No database writes or queue publishes occur.
+4. The parser does not access external files/networks.
+5. Raw XML or system paths are not logged.
+6. Metrics classify the rejection as `XML_POLICY_REJECTED`/`INVALID_XML`, not miscounted as a business error.
 
-Không giả định mọi Spring-WS version trả cùng SOAP Fault code hoặc HTTP status khi parse lỗi **trước** endpoint mapping. Một số parser failures có thể không tạo SOAP Envelope response hợp lệ. Test phải bám theo chính sách được triển khai thực tế.
+Do not assume every Spring-WS version returns the exact same SOAP Fault code or HTTP status when parsing fails **before** endpoint mapping. Some parser failures may not even produce a valid SOAP Envelope response. Align tests with the deployed policy.
 
-### 23.2. Kỳ vọng cho SOAP client nhận response nguy hiểm
+### 23.2. Expectations for SOAP Clients Receiving Dangerous Responses
 
-Nếu partner trả một SOAP response có DOCTYPE bị cấm, client không nên:
+If a partner returns a SOAP response with a forbidden DOCTYPE, the client must not:
 
-- Đọc external entity.
-- Unmarshal message như response hợp lệ.
-- Đánh dấu operation thành công.
-- Retry vô hạn nếu response là dữ liệu XML không hợp chính sách.
+- Read the external entity.
+- Unmarshal the message as a valid response.
+- Mark the operation successful.
+- Retry endlessly if the response violates XML security policy.
 
-Client nên đưa lỗi tới tầng integration/contract handling và quan sát an toàn. `ClientInterceptor.handleFault` không nhất thiết chạy, vì lỗi parser có thể xảy ra **trước khi một SOAP Fault object tồn tại**.
+The client should surface the error to integration/contract handling and observe it safely. `ClientInterceptor.handleFault` will not necessarily run, because parser failures can occur **before a SOAP Fault object exists**.
 
-### 23.3. Tái kiểm tra khi nâng cấp runtime
+### 23.3. Re-Verify on Runtime Upgrades
 
-Sau khi nâng cấp Spring Boot/Spring-WS, Java/Jakarta XML Bind, SAAJ provider, Xerces, StAX provider hoặc WSS4J, phải chạy lại ít nhất:
+After upgrading Spring Boot/Spring-WS, Java/Jakarta XML Bind, SAAJ provider, Xerces, StAX provider, or WSS4J, re-run at least:
 
 - DOM/SAX/StAX DTD rejection.
 - SOAP Envelope DTD rejection.
 - SOAP client response DTD rejection.
 - Local XSD imports/includes.
-- XSLT external access restrictions nếu ứng dụng dùng XSLT.
-- SOAP 1.1 và SOAP 1.2 conformance.
-- WS-Security signatures và Fault handling.
+- XSLT external access restrictions if XSLT is used.
+- SOAP 1.1 and SOAP 1.2 conformance.
+- WS-Security signatures and Fault handling.
 
-Không chỉ nhìn version release notes rồi suy luận tất cả XML parsers mặc định đã an toàn.
+Never infer from release notes alone that all XML parsers are secure by default.
 
-## 24. Quan sát, log và xử lý vi phạm XML policy
+## 24. Observability, Logging, and Handling XML Policy Violations
 
-Một sự kiện chặn DTD có thể được ghi như:
+A blocked DTD event can be logged as:
 
 ~~~text
 event=xml_policy_rejected
@@ -1381,15 +1381,15 @@ correlation_id=<approved-safe-id>
 outcome=rejected
 ~~~
 
-Đây là minh họa về format, không yêu cầu log chính xác các fields nếu chúng chưa được xác thực. Nếu parser fail trước khi đọc được WS-Addressing header, không tự lấy Action/MessageID từ XML chưa tin cậy rồi hiển thị như đã xác minh.
+This illustrates format only, not a requirement to log fields before they are verified. If parsing fails before WS-Addressing headers are read, do not extract Action/MessageID from untrusted XML and present them as verified.
 
-### 24.1. Không xuất nội dung của external resource vào log
+### 24.1. Never Output External Resource Content in Logs
 
-Nếu parser trả lỗi có đường dẫn/URL, không ghi nguyên error stack vào một SOAP Fault công khai. Với log nội bộ, áp dụng data minimization và masking, nhất là khi system ID có thể do attacker tự đặt.
+If a parser error includes paths or URLs, never place the raw error stack in a public SOAP Fault. For internal logs, apply data minimization and masking, especially since system IDs can be attacker-controlled.
 
-### 24.2. Metric labels nên có cardinality hữu hạn
+### 24.2. Metric Labels Should Have Bounded Cardinality
 
-Các labels tốt:
+Good labels:
 
 ~~~text
 parser=dom
@@ -1398,50 +1398,50 @@ channel=soap_inbound
 result=rejected
 ~~~
 
-Tránh dùng URI external entity tùy ý, raw XML body, request UUID, file path hoặc entire error message làm metric label. Chúng có cardinality cao và có thể chứa dữ liệu nhạy cảm.
+Avoid using arbitrary external entity URIs, raw XML bodies, request UUIDs, file paths, or full error messages as metric labels. They have high cardinality and can leak sensitive data.
 
-### 24.3. Cảnh báo theo xu hướng, không chỉ một sự kiện
+### 24.3. Alert on Trends, Not Just Single Events
 
-Một số XML policy violations có thể do client lỗi hoặc test; nhiều yêu cầu bị chặn liên tiếp có thể cho thấy hoạt động thăm dò. Hãy giám sát tỷ lệ, nguồn ở mức được phép, failure phase và mức ảnh hưởng tài nguyên. Đừng tự động ghi raw payload để “phân tích bảo mật” nếu nó chứa dữ liệu nhạy cảm.
+Isolated XML policy violations can come from buggy clients or tests; bursts of blocked requests can indicate probing. Monitor rates, authorized source dimensions, failure phases, and resource impact. Never automatically log raw payloads for "security analysis" if they contain sensitive data.
 
-## 25. Các lỗi cấu hình thường gặp
+## 25. Common Configuration Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Parser vẫn mở external URL | External entities/DTD loading chưa bị tắt ở entrypoint thật | Factory/provider, resolver, integration test |
-| DOM helper an toàn nhưng SOAP service vẫn lỗi XXE | SOAP message factory parse trước helper | HTTP raw SOAP test, SOAP provider |
-| Chỉ tắt `setExpandEntityReferences(false)` | Không chặn I/O hoặc external entity resolution chắc chắn | Cấm DOCTYPE, access restrictions |
-| Chỉ bật `FEATURE_SECURE_PROCESSING` | Không chắc chặn mọi external access | Explicit access properties và tests |
-| Feature không được hỗ trợ nhưng service vẫn chạy | Catch exception rồi bỏ qua | Fail closed, chọn parser phù hợp |
-| SAX dùng reader từ factory khác | Config không áp vào XMLReader thực tế | Inspect reader/provider |
-| StAX vẫn xử lý DTD | Provider không tuân `SUPPORT_DTD` như kỳ vọng | External resolver + negative tests |
-| JAXB setSchema nhưng external entity vẫn được đọc | XSD validation không thay parser security | Secure Source và OXM config |
-| XSD compilation lỗi sau khi hardening | `xs:import` cần resource | Local catalog/LSResourceResolver |
-| XSLT tải document ngoài | Transformer/URIResolver chưa bị giới hạn | `ACCESS_EXTERNAL_STYLESHEET` |
-| SOAP Body có DOCTYPE bên trong | XML không well-formed | Nhớ DOCTYPE thuộc prolog document |
-| Chỉ bảo vệ request nhưng không bảo vệ response | Client SOAP factory dùng parser khác | Client transport integration |
-| Endpoint không thấy request nhưng có file/network I/O | Parser xảy ra trước endpoint mapping | Kiểm soát message factory |
-| XML không có DTD nhưng vẫn DoS | Body quá lớn/sâu hoặc XSLT phức tạp | Size/depth/time/concurrency limits |
-| Vừa sửa cấu hình parser, WS-Security signature fail | XML normalization/transform thay message | Signature coverage/canonicalization test |
+| Parser still opens external URLs | External entities/DTD loading not disabled at actual entry point | Factory/provider, resolver, integration test |
+| DOM helper is safe but SOAP service still vulnerable to XXE | SOAP message factory parses before helper | Raw HTTP SOAP test, SOAP provider |
+| Only `setExpandEntityReferences(false)` disabled | Does not reliably block I/O or external entity resolution | Forbid DOCTYPE, access restrictions |
+| Only `FEATURE_SECURE_PROCESSING` enabled | May not block all external access | Explicit access properties and tests |
+| Unsupported feature ignored and service still runs | Exception caught and swallowed | Fail closed, pick compliant parser |
+| SAX uses reader from different factory | Settings not applied to actual `XMLReader` | Inspect reader/provider |
+| StAX still processes DTD | Provider ignores `SUPPORT_DTD` as expected | External resolver + negative tests |
+| JAXB `setSchema` set but external entity still read | XSD validation does not replace parser security | Secure Source and OXM config |
+| XSD compilation fails after hardening | `xs:import` needs resources | Local catalog/`LSResourceResolver` |
+| XSLT loads external documents | Transformer/`URIResolver` unrestricted | `ACCESS_EXTERNAL_STYLESHEET` |
+| DOCTYPE placed inside SOAP Body | Malformed XML | Remember DOCTYPE belongs in document prolog |
+| Request protected but response unprotected | Client SOAP factory uses different parser | Client transport integration |
+| Endpoint sees no request yet file/network I/O occurs | Parsing happens before endpoint mapping | Control message factory |
+| XML without DTD still causes DoS | Oversized/deep body or expensive XSLT | Size/depth/time/concurrency limits |
+| Changing parser config breaks WS-Security signature | XML normalization/transform altered message | Signature coverage/canonicalization tests |
 
-### 25.1. Quy trình điều tra một nghi vấn XXE
+### 25.1. Investigation Workflow for Suspected XXE
 
-1. Xác định **XML entrypoint** thật: HTTP SOAP request, client response, file import, attachment, WSDL/XSD parser hay XSLT.
-2. Xác định parser/provider và nơi factory được tạo.
-3. Kiểm tra liệu XML có DOCTYPE hoặc external reference không qua log an toàn/test fixture.
-4. Xác định security flags và resolver có thực sự áp vào object đang parse.
-5. Xem có đường xử lý XML lần hai (DOM→StreamSource→JAXB) hay không.
-6. Kiểm tra network/file access tại runtime bằng monitoring hợp pháp và được kiểm soát.
-7. Đánh giá library/provider version và defaults, không dựa vào niềm tin “JDK mới đã an toàn”.
-8. Viết regression test không gây external side effects.
-9. Cấu hình fail-closed, hạn chế quyền filesystem/network và giới hạn tài nguyên.
-10. Đảm bảo các SOAP operations hợp lệ vẫn parse/validate được sau khi hardening.
+1. Identify the actual **XML entry point**: HTTP SOAP request, client response, file import, attachment, WSDL/XSD parser, or XSLT.
+2. Identify the parser/provider and where the factory is instantiated.
+3. Check whether the XML contains DOCTYPE or external references via safe logs or test fixtures.
+4. Verify security flags and resolvers are actually applied to the object performing the parse.
+5. Check for secondary XML parsing paths (DOM→StreamSource→JAXB).
+6. Check runtime network/file access using legitimate, controlled monitoring.
+7. Audit library/provider versions and defaults rather than assuming "a newer JDK is already safe".
+8. Write a regression test producing zero external side effects.
+9. Configure fail-closed behavior, restrict filesystem/network permissions, and bound resources.
+10. Verify legitimate SOAP operations still parse and validate after hardening.
 
-Không vô hiệu hóa security flags chỉ để làm một legacy DTD import hoạt động; giải quyết nguồn resource qua catalog đáng tin.
+Never disable security flags just to make a legacy DTD import work; resolve resources through a trusted catalog instead.
 
-## 26. Bài thực hành: bảo vệ GetOrder SOAP service
+## 26. Hands-On Exercise: Hardening the `GetOrder` SOAP Service
 
-Giả sử một service Spring-WS có:
+Suppose a Spring-WS service has:
 
 ~~~text
 POST /ws/orders
@@ -1452,78 +1452,75 @@ POST /ws/orders
   -> OrdersEndpoint
 ~~~
 
-Ứng dụng còn có một chức năng import XML từ đối tác legacy dùng DTD và xuất report XML bằng XSLT.
+The application also has a legacy partner XML import feature using DTDs and exports XML reports via XSLT.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ sơ đồ **mọi XML entrypoints và parsers**: SOAP factory, JAXB, DOM/SAX/StAX, XSD, XSLT.
-2. Phân loại nguồn XML nào **không đáng tin** và nguồn nào là trusted resources.
-3. Viết một XSD có `GetOrderRequest` và constraint cho `orderId`.
-4. Viết SOAP request hợp lệ không có DTD, xác nhận endpoint nhận đúng QName.
-5. Tạo `SecureXml.parse` cấm DOCTYPE và external access; test với XML đơn giản.
-6. Test internal DOCTYPE vô hại bị từ chối.
-7. Test external entity tham chiếu **dummy local file** không được đọc.
-8. Test external DTD tham chiếu một **fake HTTP server** không có request tới.
-9. Test malformed XML khác với parser-policy violation.
-10. Test SOAP HTTP POST có DOCTYPE bị chặn trước domain service.
-11. Test SOAP client nhận response có DTD không chấp nhận và không truy cập external resources.
-12. Test `SchemaFactory`/`Validator` với trusted XSD, chặn schema URL lạ.
-13. Nếu XSD có include/import, tạo `LSResourceResolver` chỉ trả resource có trong catalog.
-14. Cấu hình `TransformerFactory` chặn external DTD/stylesheet access và test.
-15. Với legacy DTD import, tạo parser profile riêng chỉ dùng catalog local và strict resource limits.
-16. Chạy regression với SOAP 1.1/1.2 và JAXB nil/namespace semantics.
-17. Kiểm tra WS-Security signature/timestamp không bị thay đổi ngoài ý muốn khi hardening.
-18. Đo XML body size, CPU/memory, latency và số requests bị policy chặn.
-19. Đảm bảo SOAP Fault/log không lộ file paths, external URLs hoặc secrets.
-20. Ghi lại chính sách fail-closed khi provider không hỗ trợ một protection feature.
+1. Diagram **all XML entry points and parsers**: SOAP factory, JAXB, DOM/SAX/StAX, XSD, XSLT.
+2. Classify which XML sources are **untrusted** and which are trusted resources.
+3. Write an XSD defining `GetOrderRequest` and a constraint for `orderId`.
+4. Write a valid SOAP request without DTD and verify the endpoint receives the right QName.
+5. Build `SecureXml.parse` forbidding DOCTYPE and external access; test with simple XML.
+6. Test that a harmless internal DOCTYPE is rejected.
+7. Test that an external entity referencing a **dummy local file** is not read.
+8. Test that an external DTD referencing a **fake HTTP server** generates zero requests.
+9. Test malformed XML separately from parser-policy violations.
+10. Test a SOAP HTTP POST with DOCTYPE is blocked before the domain service.
+11. Test a SOAP client receiving a response with DOCTYPE rejects it without accessing external resources.
+12. Test `SchemaFactory`/`Validator` with trusted XSDs, blocking unknown schema URLs.
+13. If the XSD uses include/import, implement an `LSResourceResolver` returning only cataloged resources.
+14. Configure `TransformerFactory` to block external DTD/stylesheet access and test it.
+15. For the legacy DTD import, create a separate parser profile using only a local catalog and strict resource limits.
+16. Run regressions for SOAP 1.1/1.2 and JAXB nil/namespace semantics.
+17. Verify WS-Security signatures/timestamps are not inadvertently altered by hardening.
+18. Measure XML body sizes, CPU/memory, latency, and policy-blocked request counts.
+19. Ensure SOAP Faults/logs never leak file paths, external URLs, or secrets.
+20. Document the fail-closed policy when a provider does not support a protection feature.
 
-**Tiêu chí đạt:** Request/response SOAP bình thường vẫn chạy đúng contract; mọi DOCTYPE bị chặn ở nguồn SOAP không tin cậy; không có file/network external access do entity; legacy DTD chỉ hoạt động qua catalog đã tin cậy; resource limits và security tests có thể tái chạy trên đúng runtime.
+**Acceptance criteria:** Normal SOAP requests/responses still follow the contract; all DOCTYPEs are blocked on untrusted SOAP inputs; zero external file/network accesses occur via entities; legacy DTDs work only through a trusted catalog; resource limits and security tests are repeatable on the target runtime.
 
-### 26.1. Câu hỏi tình huống A
+### 26.1. Scenario Question A
 
-Một đội phát triển bật `PayloadValidatingInterceptor` và xác nhận request sai pattern `orderId` bị SOAP Fault. Họ kết luận service không thể có XXE. Lập luận này sai ở bước nào? Hãy chỉ ra parser nào có thể đọc external entity **trước** validator và mô tả negative test chứng minh external I/O bị chặn.
+A development team enables `PayloadValidatingInterceptor` and confirms requests with invalid `orderId` patterns return a SOAP Fault. They conclude the service cannot be vulnerable to XXE. Where does this reasoning fail? Point out which parser can read external entities **before** the validator, and describe a negative test proving external I/O is blocked.
 
-### 26.2. Câu hỏi tình huống B
+### 26.2. Scenario Question B
 
-Một XSD sử dụng `xs:import` từ một namespace chung. Sau khi đặt `ACCESS_EXTERNAL_SCHEMA=""`, schema compilation fail vì không tìm thấy import. Có nên đặt `ACCESS_EXTERNAL_SCHEMA="all"` để chạy lại không? Hãy đề xuất cách đóng gói XSD cùng resolver/catalog local, vẫn giữ external access restricted.
+An XSD uses `xs:import` from a shared namespace. After setting `ACCESS_EXTERNAL_SCHEMA=""`, schema compilation fails because the import cannot be found. Should `ACCESS_EXTERNAL_SCHEMA="all"` be set to make it run again? Propose how to package XSDs with a local resolver/catalog while keeping external access restricted.
 
-## 27. Checklist trước khi phát hành SOAP service có XML an toàn
+## 27. Pre-Release Checklist for a SOAP Service with Secure XML Processing
 
-- [ ] Đã xác định tất cả XML entrypoints và parser implementations.
-- [ ] Không nhận DOCTYPE từ SOAP XML không tin cậy khi contract không cần DTD.
-- [ ] External general entities, external parameter entities và external DTD loading đã bị chặn.
-- [ ] `ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_SCHEMA` được cấu hình ở những JAXP processors phù hợp.
-- [ ] `FEATURE_SECURE_PROCESSING` được bật nhưng không bị coi là thay thế các bảo vệ khác.
-- [ ] XInclude tắt nếu ứng dụng không cần.
-- [ ] Không dựa riêng vào `setExpandEntityReferences(false)` hoặc quét raw XML string.
-- [ ] Parser không hỗ trợ security feature sẽ fail-closed theo policy.
-- [ ] SOAP message factory và JAXB/OXM được kiểm tra trên runtime thực, không chỉ trên helper DOM riêng.
-- [ ] Client SOAP response parsing cũng được harden.
-- [ ] XSD compilation sử dụng resources/resolver tin cậy, không tải URL client tự chọn.
-- [ ] XSLT/Transformer external access được giới hạn nếu có sử dụng.
-- [ ] Legacy DTD được tách profile và chỉ resolve từ local catalog allowlist.
-- [ ] Request body, attachment size, XML depth, entity limits, timeout và concurrency có giới hạn phù hợp.
-- [ ] XML parser policy được kiểm thử bằng benign DTD và external entity fixtures.
-- [ ] SOAP HTTP integration test chứng minh domain service không được gọi khi parse bị reject.
-- [ ] Có tests xác nhận không phát sinh external file/network access.
-- [ ] SOAP Fault/log/metrics không lộ secrets, file paths hoặc raw XML nhạy cảm.
-- [ ] WS-Security, SOAP 1.1/1.2, JAXB và WSDL/XSD interoperability vẫn chạy đúng.
-- [ ] Test XXE/resource limits được chạy lại sau mỗi nâng cấp JDK, Spring-WS, JAXB hoặc parser provider.
+- [ ] Identified all XML entry points and parser implementations.
+- [ ] Disallowed DOCTYPE from untrusted SOAP XML when the contract does not require DTDs.
+- [ ] Blocked external general entities, external parameter entities, and external DTD loading.
+- [ ] Configured `ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA` on applicable JAXP processors.
+- [ ] Enabled `FEATURE_SECURE_PROCESSING` without treating it as a replacement for other controls.
+- [ ] Disabled XInclude when unneeded.
+- [ ] Avoided relying solely on `setExpandEntityReferences(false)` or raw XML string scanning.
+- [ ] Ensured parsers fail closed per policy when security features are unsupported.
+- [ ] Verified SOAP message factory and JAXB/OXM on the actual runtime, not just isolated DOM helpers.
+- [ ] Hardened client SOAP response parsing as well.
+- [ ] Configured XSD compilation with trusted resources/resolvers, never fetching client-chosen URLs.
+- [ ] Restricted XSLT/Transformer external access if used.
+- [ ] Isolated legacy DTDs into a separate profile resolving only from a local catalog allowlist.
+- [ ] Bounded request body size, attachment size, XML depth, entity limits, timeouts, and concurrency.
+- [ ] Tested XML parser policy with benign DTD and external entity fixtures.
+- [ ] Verified via SOAP HTTP integration tests that domain services are not called when parsing rejects input.
+- [ ] Added tests confirming zero external file/network accesses occur.
+- [ ] Ensured SOAP Faults/logs/metrics do not leak secrets, file paths, or sensitive raw XML.
+- [ ] Verified WS-Security, SOAP 1.1/1.2, JAXB, and WSDL/XSD interoperability still pass.
+- [ ] Re-ran XXE/resource-limit tests after every JDK, Spring-WS, JAXB, or parser provider upgrade.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-- **DTD** có thể khai báo entities trong internal hoặc external subset; `DOCTYPE` nằm trước root element của XML document.
-- **External entity** có thể khiến XML processor truy cập file hoặc network khi parser/resolver cho phép; tác động phụ thuộc quyền process và cách dữ liệu bị sử dụng.
-- **XXE cần input không tin cậy đi tới parser có khả năng phân giải external references**, không chỉ vì XML chứa một chuỗi trông giống entity.
-- **Entity expansion DoS** có thể xảy ra với internal entities mà không cần external network.
-- **Cấm DOCTYPE khi không cần DTD** là chính sách đơn giản, rõ ràng; kết hợp external access restrictions, resource limits và fail-closed.
-- **DOM/SAX/StAX/JAXB, SchemaFactory và TransformerFactory có các điểm cấu hình riêng**; cài đặt một factory không tự bảo vệ mọi entrypoint.
-- **XSD validation không thay XXE prevention**, và WS-Security signature không thay XML parser hardening.
-- **Spring-WS message factory có thể parse XML trước endpoint/interceptor**, nên phải kiểm tra security ở ranh giới nhận XML thực tế.
-- **Legacy DTD phải qua local trusted catalog**, không mở URL/system IDs tự do.
-- **Negative tests cần chứng minh không có external I/O**, đồng thời giữ positive SOAP/XSD/JAXB tests hoạt động.
+- **DTDs** can declare entities in internal or external subsets; `DOCTYPE` sits before the root element of an XML document.
+- **External entities** can cause XML processors to access files or networks when permitted by the parser/resolver; impact depends on process privileges and how data is used.
+- **XXE requires untrusted input reaching a parser capable of resolving external references**, not merely XML containing something that looks like an entity.
+- **Entity expansion DoS** can occur with internal entities without any external network access.
+- **Disallowing DOCTYPE when DTDs are unneeded** is simple and clear; pair it with external access restrictions, resource limits, and fail-closed behavior.
+- **DOM/SAX/StAX/JAXB, `SchemaFactory`, and `TransformerFactory` have separate configuration points**; hardening one factory does not automatically protect all entry points.
+- **XSD validation does not replace XXE prevention**, and WS-Security signatures do not replace XML parser hardening.
+- **Spring-WS message factories can parse XML before endpoints/interceptors**, so security must be checked at the actual XML ingress boundary.
+- **Legacy DTDs must go through a trusted local catalog**, never arbitrary URLs/system IDs.
+- **Negative tests must prove zero external I/O**, while keeping positive SOAP/XSD/JAXB tests passing.
 
-**Câu hỏi tự kiểm tra:** Một ứng dụng Spring-WS nhận SOAP request qua `MessageDispatcherServlet` và dùng `PayloadValidatingInterceptor` kiểm tra XSD. Developer còn có một `DocumentBuilderFactory` riêng trong domain service, đã đặt `setExpandEntityReferences(false)`, nên khẳng định hệ thống chống XXE hoàn toàn. Hãy phân tích tại sao hai biện pháp đó chưa đủ, nêu các **điều kiện dẫn đến XXE**, điểm parser có thể chạy trước endpoint, cấu hình bảo vệ cần áp dụng cho DOM/SAX/StAX/JAXB và thiết kế ba negative tests chứng minh SOAP input không thể đọc file hoặc truy cập external URL.
-
-
-
+**Self-check question:** A Spring-WS application receives SOAP requests via `MessageDispatcherServlet` and uses `PayloadValidatingInterceptor` for XSD checks. A developer also has a separate `DocumentBuilderFactory` in a domain service with `setExpandEntityReferences(false)` set, claiming the system is completely immune to XXE. Analyze why those two measures are insufficient, state the **conditions leading to XXE**, where parsing can occur before the endpoint, the protections needed for DOM/SAX/StAX/JAXB, and design three negative tests proving SOAP input cannot read files or reach external URLs.

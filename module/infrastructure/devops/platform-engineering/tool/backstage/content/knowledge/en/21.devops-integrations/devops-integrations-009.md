@@ -1,36 +1,36 @@
-# Xác định quyền sở hữu, độ mới dữ liệu và hành vi khi tích hợp bị lỗi
+# Defining Ownership, Data Freshness, and Failure Behavior for Integrations
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Tích hợp DevOps  
-> **Mục tiêu:** Thiết kế tích hợp SCM, HR/Identity, CI/CD, cloud và observability sao cho mỗi dữ liệu có nguồn có thẩm quyền, owner chịu trách nhiệm, độ mới có thể đo lường và hành vi lỗi có thể dự đoán. Bài học tập trung vào Backstage integrations, Catalog entity providers, đồng bộ dữ liệu và cách giữ Catalog đáng tin cậy khi hệ thống ngoài bị gián đoạn.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** DevOps Integrations  
+> **Goal:** Design SCM, HR/Identity, CI/CD, cloud, and observability integrations so that every piece of data has an authoritative source, an accountable owner, measurable freshness, and predictable failure behavior. This lesson focuses on Backstage integrations, Catalog entity providers, data synchronization, and keeping the Catalog trustworthy during external system outages.
 
-## 1. Tích hợp DevOps phải trả lời được ba câu hỏi
+## 1. DevOps Integrations Must Answer Three Questions
 
-Một developer portal chỉ hữu ích khi thông tin trên đó đủ tin cậy để ra quyết định. Khi tích hợp GitHub, GitLab, Azure DevOps, LDAP/Entra ID, Kubernetes, cloud hoặc hệ thống CI/CD, cần xác định rõ:
+A developer portal is only useful when its information is reliable enough to drive decisions. When integrating GitHub, GitLab, Azure DevOps, LDAP/Entra ID, Kubernetes, cloud platforms, or CI/CD systems, clearly define:
 
-1. **Ai sở hữu dữ liệu?** Hệ thống nào là nguồn có thẩm quyền cho từng trường; nhóm nào chịu trách nhiệm khi dữ liệu sai?
-2. **Dữ liệu mới đến mức nào?** Lần đồng bộ thành công gần nhất là khi nào; độ trễ tối đa chấp nhận được là bao nhiêu?
-3. **Điều gì xảy ra khi tích hợp lỗi?** Portal giữ dữ liệu gần nhất, đánh dấu stale, bỏ qua bản ghi lỗi, thử lại hay xóa entity?
+1. **Who owns the data?** Which system is the authoritative source for each field, and which team is responsible when data is wrong?
+2. **How fresh is the data?** When did the last successful sync finish, and what is the maximum acceptable lag?
+3. **What happens when an integration fails?** Does the portal retain the last known data, flag it as stale, skip failing records, retry, or delete entities?
 
-Nếu không trả lời được ba câu hỏi này, Catalog dễ rơi vào hai trạng thái: hiển thị thông tin cũ như thể vẫn đúng, hoặc xóa hàng loạt dữ liệu khi một API upstream tạm thời không truy cập được.
+Without clear answers to these three questions, the Catalog tends to fall into one of two failure modes: showing stale data as if it were still current, or bulk-deleting entities whenever an upstream API becomes temporarily unreachable.
 
-Trong DEVOPS_BACKSTAGE, mục tiêu là xây dựng một quy trình tích hợp có owner rõ ràng, có thể quan sát và phục hồi an toàn. Backstage cung cấp integrations, entity providers, processors và Catalog API; tổ chức cần xác định policy dữ liệu và vận hành xung quanh các cơ chế đó.
+In DEVOPS_BACKSTAGE, the goal is an integration pipeline with clear ownership, observability, and safe recovery. Backstage supplies integrations, entity providers, processors, and the Catalog API; your organization must establish data and operational policies around them.
 
-## 2. Phân biệt SCM integration, authentication và Catalog provider
+## 2. Distinguishing SCM Integrations, Authentication, and Catalog Providers
 
-Ba khái niệm thường bị nhầm:
+Three concepts are frequently confused:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| SCM integration | Giúp backend đọc hoặc publish dữ liệu trên host SCM | GitHub, GitLab, Bitbucket |
-| Authentication provider | Đăng nhập người dùng vào Backstage | GitHub OAuth, Microsoft, Okta |
-| Catalog entity provider | Đồng bộ entity từ hệ thống ngoài vào Software Catalog | GitHub discovery, LDAP provider, custom provider |
+| SCM integration | Enables the backend to read or publish data on an SCM host | GitHub, GitLab, Bitbucket |
+| Authentication provider | Signs users into Backstage | GitHub OAuth, Microsoft, Okta |
+| Catalog entity provider | Syncs entities from external systems into the Software Catalog | GitHub discovery, LDAP provider, custom provider |
 
-Khai báo `integrations.github` giúp các tính năng dùng chung như URL reader hoặc plugin SCM hiểu cách truy cập GitHub. Chỉ thêm integration không có nghĩa Backstage tự động quét mọi repository và nhập tất cả vào Catalog. Muốn khám phá repository, cần đăng ký location, bật discovery processor hoặc cài entity provider phù hợp.
+Declaring `integrations.github` tells shared utilities like the URL reader or SCM plugins how to access GitHub. Adding an integration alone does not make Backstage scan every repository and import everything into the Catalog. To discover repositories, you must register locations, enable a discovery processor, or install an appropriate entity provider.
 
-Authentication provider phục vụ phiên đăng nhập của người dùng. Credential của integration thường được backend dùng để đọc/publish tài nguyên. Hai luồng này có quyền, vòng đời và chủ thể khác nhau; không dùng token đăng nhập của người dùng làm credential dùng chung cho mọi tác vụ backend.
+Authentication providers handle user login sessions. Integration credentials are used by the backend to read or publish resources. These two flows have different scopes, lifecycles, and principals; never use a user's login token as a shared credential for backend tasks.
 
-Ví dụ khai báo GitHub integration ở root `app-config.yaml`:
+Example GitHub integration in root `app-config.yaml`:
 
 ~~~yaml
 integrations:
@@ -43,35 +43,35 @@ integrations:
       token: ${GHE_TOKEN}
 ~~~
 
-Token được lấy từ environment hoặc secret manager. Với GitHub Enterprise, host trong URL phải khớp cấu hình integration; API base URL và raw base URL phải trỏ đúng instance. Integrations được cấu hình ở root vì nhiều plugin cùng sử dụng chúng.
+Tokens come from environment variables or a secret manager. For GitHub Enterprise, the host in URLs must match the integration config, and both `apiBaseUrl` and `rawBaseUrl` must point to the right instance. Integrations sit at the root because multiple plugins share them.
 
-## 3. Chọn nguồn có thẩm quyền cho từng loại dữ liệu
+## 3. Selecting the Authoritative Source for Each Data Type
 
-Không có một hệ thống duy nhất nên sở hữu mọi trường trong Catalog. Hãy lập ma trận nguồn dữ liệu trước khi viết provider.
+No single system should own every field in the Catalog. Build a data-source matrix before writing providers.
 
-| Dữ liệu | Nguồn có thẩm quyền thường gặp | Cách thể hiện trong Backstage | Owner vận hành |
+| Data | Common authoritative source | Representation in Backstage | Operational owner |
 | --- | --- | --- | --- |
-| Mục đích, lifecycle và team owner của service | `catalog-info.yaml` trong Git | Component metadata và spec | Nhóm phát triển service |
-| Repository, branch và SCM host | GitHub/GitLab/Azure DevOps | Source location, annotations và links | SCM/platform team |
-| User, Group và membership | HR/IdP như Entra ID, LDAP hoặc Okta | User, Group và quan hệ memberOf | Identity team |
-| Hạ tầng cloud và resource inventory | Cloud provider/API quản lý hạ tầng | Resource entities và links | Cloud/platform team |
-| Trạng thái build, deployment và runtime | CI/CD, Kubernetes, observability | Plugin cards, annotations hoặc dữ liệu tích hợp riêng | Nhóm sở hữu workload |
-| Tài liệu kỹ thuật | Markdown và `mkdocs.yml` trong Git | TechDocs entity và annotation | Nhóm phát triển service |
+| Service purpose, lifecycle, and team owner | `catalog-info.yaml` in Git | Component metadata and `spec` | Service engineering team |
+| Repository, branch, and SCM host | GitHub/GitLab/Azure DevOps | Source location, annotations, and links | SCM/platform team |
+| Users, Groups, and memberships | HR/IdP such as Entra ID, LDAP, or Okta | User, Group, and `memberOf` relations | Identity team |
+| Cloud infrastructure and resource inventory | Cloud provider/infrastructure API | Resource entities and links | Cloud/platform team |
+| Build, deployment, and runtime status | CI/CD, Kubernetes, observability | Plugin cards, annotations, or dedicated integration data | Workload owner team |
+| Technical documentation | Markdown and `mkdocs.yml` in Git | TechDocs entity and annotation | Service engineering team |
 
-Một trường chỉ nên có một nguồn có thẩm quyền. Ví dụ, nếu `spec.owner` được quản lý trong `catalog-info.yaml`, provider đồng bộ từ SCM không nên ghi đè trường đó bằng suy đoán từ tên repository. Nếu User/Group đến từ HR, repository không nên tự tạo bản sao User có cùng entity reference.
+Each field should have a single authoritative source. For example, if `spec.owner` is managed in `catalog-info.yaml`, an SCM discovery provider should not overwrite it by guessing from repository names. If Users/Groups originate from HR, repositories should not create duplicate User entities with the same entity reference.
 
-Có thể kết hợp nhiều nguồn ở cấp entity, nhưng phải quy định trường nào do nguồn nào quản lý. Khi một nguồn chỉ bổ sung thông tin, hãy dùng annotation có namespace của tổ chức, `metadata.links` hoặc một plugin hiển thị dữ liệu ngoài thay vì chiếm quyền sở hữu toàn bộ entity.
+Multiple sources can contribute to the same entity, provided you define which source manages which fields. When an external source merely enriches an entity, use organization-namespaced annotations, `metadata.links`, or a dedicated plugin rather than claiming ownership over the entire entity.
 
-## 4. Phân biệt owner trong Catalog với credential của tích hợp
+## 4. Distinguishing Catalog Owners from Integration Credentials
 
-Trong entity descriptor, `spec.owner` biểu thị một entity chịu trách nhiệm cuối cùng về phần mềm. Thường đó là Group của nhóm phát triển:
+In an entity descriptor, `spec.owner` denotes the entity ultimately accountable for the software—usually the development team's Group:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý giao dịch thanh toán
+  description: API for payment transaction processing
   annotations:
     github.com/project-slug: acme/payments-api
 spec:
@@ -81,100 +81,100 @@ spec:
   system: system:default/commerce
 ~~~
 
-`spec.owner` trả lời “ai chịu trách nhiệm về service này?”. Nó không phải GitHub token, không phải tài khoản chạy provider và không tự cấp quyền truy cập runtime. Backstage không khuyến nghị dùng owner field như cơ chế authorization cho hệ thống runtime.
+`spec.owner` answers "who is accountable for this service?" It is not a GitHub token, not the account running the provider, and does not grant runtime access permissions. Backstage does not recommend using the owner field as an authorization mechanism for runtime systems.
 
-Credential của provider trả lời câu hỏi khác: “backend được phép đọc dữ liệu nào từ GitHub/HR/cloud?”. Hãy tạo identity riêng cho backend integration, giới hạn scope và quyền theo nhu cầu thực tế. Không gán một token quản trị toàn tổ chức chỉ để đọc `catalog-info.yaml`.
+Provider credentials answer a different question: "what data is the backend permitted to read from GitHub/HR/cloud?" Create a dedicated identity for the backend integration, and scope permissions to actual requirements. Never assign an organization-wide admin token just to read `catalog-info.yaml`.
 
-Owner phải tham chiếu tới User hoặc Group có trong Catalog. Vì vậy, thứ tự đồng bộ User/Group và Component cần được thiết kế để quan hệ owner có thể được phân giải. Khi một nhóm đổi tên hoặc sáp nhập, cập nhật mapping và các entity reference theo một quy trình có kiểm soát.
+Owners must reference a User or Group existing in the Catalog. Design the sync order of Users/Groups and Components so owner relations resolve cleanly. When a team renames or merges, update mappings and entity references through a controlled process.
 
-## 5. Quản lý credential và phạm vi quyền
+## 5. Managing Credentials and Permission Scopes
 
-Với GitHub, token dùng để đọc software components và dữ liệu tổ chức cần các scope phù hợp với chức năng đang bật. Tài liệu GitHub integration nêu `repo` cho việc đọc component trong repository; dữ liệu tổ chức có thể cần thêm các quyền đọc organization/user. Nếu cần publish template, quyền ghi workflow có thể cần thiết. Không cấp các scope publish cho một credential chỉ dùng để đọc Catalog.
+For GitHub, tokens reading software components and org data need scopes matching enabled features. GitHub integration docs specify `repo` for reading components in repositories; org data may require additional org/user read permissions. If publishing templates is needed, workflow write scopes may be required. Never grant publish scopes to a credential meant strictly for reading the Catalog.
 
-Với tổ chức lớn hoặc nhiều repository, GitHub App thường có mô hình authorization rõ hơn và rate limit cao hơn so với một Personal Access Token dùng chung. Có thể giới hạn installation theo organization hoặc repository. Kiểm tra GitHub App permissions, installation và token rotation theo tài liệu của phiên bản đang sử dụng.
+For large organizations or many repositories, a GitHub App typically offers a clearer authorization model and higher rate limits than a shared Personal Access Token. Installations can be scoped per organization or repository. Check GitHub App permissions, installations, and token rotation against your version's documentation.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Dùng credential read-only cho collator chỉ đọc.
-- Tách credential đọc Catalog khỏi credential publish Software Template.
-- Không commit token, private key hoặc client secret vào Git.
-- Lưu secret trong secret manager hoặc environment được quản lý.
-- Theo dõi expiry, rotation và người chịu trách nhiệm.
-- Không ghi token, authorization header hoặc payload nhạy cảm vào log.
-- Giới hạn host được phép truy cập và TLS certificate theo chính sách tổ chức.
-- Khi token bị thu hồi, xác định các provider và plugin cùng dùng credential đó trước khi thay đổi.
+- Use read-only credentials for read-only collators.
+- Separate Catalog read credentials from Software Template publish credentials.
+- Never commit tokens, private keys, or client secrets to Git.
+- Store secrets in a secret manager or managed environment.
+- Track expiration, rotation, and responsible owners.
+- Never log tokens, authorization headers, or sensitive payloads.
+- Restrict allowed target hosts and TLS certificates per organizational policy.
+- Before revoking a token, identify all providers and plugins sharing that credential.
 
-Nếu cấu hình integration thay đổi, backend có thể cần restart hoặc reload theo cách cấu hình của ứng dụng. Sau khi thay secret, xác minh một thao tác đọc thực tế thay vì chỉ kiểm tra backend đã khởi động.
+When integration configs change, the backend may require a restart or reload depending on app configuration. After rotating a secret, verify an actual read operation rather than just checking that the backend started.
 
-## 6. Hiểu vòng đời dữ liệu từ nguồn tới Catalog
+## 6. Understanding the Data Lifecycle from Source to Catalog
 
-Catalog nhận dữ liệu qua ba giai đoạn:
+The Catalog ingests data through three stages:
 
 ~~~mermaid
 flowchart LR
-  Source["Nguồn có thẩm quyền<br/>Git / HR / Cloud"]
+  Source["Authoritative source<br/>Git / HR / Cloud"]
   Provider["Entity provider<br/>ingestion"]
-  Raw["Entity chưa xử lý"]
+  Raw["Unprocessed entity"]
   Process["Policy + processors<br/>validate / enrich"]
   Stitch["Stitching<br/>relations + metadata"]
-  Catalog["Catalog API<br/>entity cuối cùng"]
+  Catalog["Catalog API<br/>final entity"]
   UI["Backstage UI / plugins"]
 
   Source --> Provider --> Raw --> Process --> Stitch --> Catalog --> UI
 ~~~
 
-- **Ingestion:** entity provider đọc nguồn ngoài và gửi entity chưa xử lý vào Catalog.
-- **Processing:** policies và processors kiểm tra, làm giàu, tạo quan hệ hoặc phát hiện lỗi.
-- **Stitching:** Catalog hợp nhất kết quả processing, errors và relations thành entity cuối cùng mà API trả về.
+- **Ingestion:** an entity provider reads the external source and submits unprocessed entities into the Catalog.
+- **Processing:** policies and processors validate, enrich, generate relations, or flag errors.
+- **Stitching:** the Catalog merges processing results, errors, and relations into the final entity returned by the API.
 
-Entity chưa xuất hiện trên Catalog API ngay khi provider vừa đọc xong. Nó phải đi qua processing và stitching. Vì vậy, độ trễ hiển thị bao gồm thời gian gọi nguồn, lịch provider, processing backlog và stitching.
+An entity does not appear in the Catalog API the instant a provider finishes reading it; it must pass through processing and stitching. Display latency therefore includes source fetch time, provider schedule, processing backlog, and stitching.
 
-Nếu processor phát hiện lỗi, Catalog có thể giữ lại phiên bản cuối cùng đã xử lý thành công thay vì thay thế nó bằng bản lỗi. Entity vẫn có thể hiển thị trạng thái lỗi để operator điều tra. Đây là hành vi khác với provider chủ động xóa entity bằng mutation.
+If a processor detects an error, the Catalog may retain the last successfully processed version instead of replacing it with a broken one. The entity can still surface error states for operators to investigate. This differs from a provider explicitly removing an entity via a mutation.
 
-## 7. Chọn đúng cơ chế tích hợp: provider hay processor?
+## 7. Choosing the Right Mechanism: Provider or Processor?
 
-| Cơ chế | Dùng khi nào | Ví dụ |
+| Mechanism | When to use | Example |
 | --- | --- | --- |
-| Entity provider | Nguồn ngoài là nơi phát sinh entity; cần đồng bộ theo lịch hoặc event | HR API tạo User/Group; cloud inventory tạo Resource |
-| Processor | Entity đã vào Catalog và cần validate, enrich hoặc tạo relation | Đọc custom location, kiểm tra metadata, bổ sung quan hệ |
-| Incremental entity provider | Nguồn rất lớn, cần phân trang và đồng bộ theo nhiều đợt | Hàng trăm nghìn resource từ cloud inventory |
-| Static location | Danh sách descriptor nhỏ và do operator cấu hình | Một số location nền tảng trong app-config.yaml |
+| Entity provider | External system originates entities; needs scheduled or event-driven sync | HR API creating Users/Groups; cloud inventory creating Resources |
+| Processor | Entity is already in the Catalog and needs validation, enrichment, or relations | Reading custom locations, validating metadata, adding relations |
+| Incremental entity provider | Very large source needing pagination and batched syncing | Hundreds of thousands of resources from cloud inventory |
+| Static location | Small descriptor list configured by operators | Core platform locations in `app-config.yaml` |
 
-Entity provider phù hợp nhất khi một hệ thống ngoài là nguồn dữ liệu có thẩm quyền. Provider có thể chạy theo lịch hoặc nhận webhook và kiểm soát chính xác tập entity mà nó sở hữu.
+An entity provider is best when an external system is the authoritative source of entities. Providers can run on a schedule or react to webhooks and control the exact set of entities they own.
 
-Processor chạy trong Catalog processing loop. Không nên đặt một lời gọi API chậm tới HR/SCM cho từng entity ở mỗi lượt processing nếu có thể đồng bộ qua provider. Việc đó làm chậm toàn bộ vòng xử lý và có thể tạo nhiều request nhỏ tới hệ thống ngoài.
+Processors run inside the Catalog processing loop. Never place slow per-entity API calls to HR/SCM inside every processing cycle if the data can be synced through a provider. Doing so slows down the entire processing loop and generates bursts of small external requests.
 
-Với nguồn lớn, incremental provider hỗ trợ đọc theo page/burst và back-off, tránh tải toàn bộ dataset vào bộ nhớ. Chọn cơ chế dựa trên kích thước nguồn, tần suất thay đổi và khả năng cung cấp event.
+For large sources, incremental providers support paged/burst reads and back-off without loading the entire dataset into memory. Choose the mechanism based on source size, change frequency, and event availability.
 
-## 8. Xác định độ mới dữ liệu bằng các mốc thời gian riêng
+## 8. Measuring Data Freshness with Distinct Timestamps
 
-Không nên dùng một timestamp duy nhất để diễn giải mọi loại freshness. Phân biệt:
+Do not use a single timestamp to interpret all aspects of freshness. Distinguish:
 
-| Mốc | Ý nghĩa |
+| Timestamp | Meaning |
 | --- | --- |
-| `sourceUpdatedAt` | Thời điểm bản ghi thay đổi ở hệ thống nguồn |
-| `lastFetchStartedAt` | Thời điểm provider bắt đầu lần đọc |
-| `lastSuccessfulSyncAt` | Thời điểm provider hoàn tất đồng bộ thành công |
-| `lastProcessedAt` | Thời điểm entity đi qua processing; có thể theo dõi bằng telemetry riêng |
-| `publishedAt` | Thời điểm artifact như TechDocs được build/publish |
+| `sourceUpdatedAt` | When the record changed in the source system |
+| `lastFetchStartedAt` | When the provider began its read cycle |
+| `lastSuccessfulSyncAt` | When the provider completed a successful sync |
+| `lastProcessedAt` | When the entity passed through processing; trackable via separate telemetry |
+| `publishedAt` | When an artifact like TechDocs was built/published |
 
-Ví dụ Git repository có thể không thay đổi trong nhiều ngày. Điều đó không có nghĩa integration đã stale nếu lần đồng bộ mới nhất vừa thành công. Ngược lại, provider có thể chạy mỗi 10 phút nhưng liên tục lỗi; lịch chạy đều không chứng minh dữ liệu mới.
+For example, a Git repository may go days without commits. That does not mean the integration is stale if the latest sync just succeeded. Conversely, a provider might run every 10 minutes and fail every time; a regular schedule alone does not prove fresh data.
 
-Backstage không định nghĩa một field freshness chung tự động áp dụng cho mọi external provider. Tổ chức nên đo `lastSuccessfulSyncAt`, tuổi dữ liệu nguồn, thời gian xử lý và số lần lỗi bằng metrics/log/dashboard. Có thể bổ sung annotation tùy chỉnh nếu cần hiển thị thông tin nguồn trên entity, nhưng không nên ghi lại toàn bộ entity ở mỗi lần chạy chỉ để cập nhật timestamp, vì điều đó tạo churn không cần thiết.
+Backstage does not define a universal freshness field automatically applied to all external providers. Organizations should measure `lastSuccessfulSyncAt`, source data age, processing duration, and error counts via metrics, logs, and dashboards. You can attach custom annotations if source metadata needs to appear on entities, but avoid rewriting every entity on every run purely to bump a timestamp, as that creates unnecessary churn.
 
-## 9. Thiết kế freshness SLO và lịch đồng bộ
+## 9. Designing Freshness SLOs and Sync Schedules
 
-Độ mới cần gắn với mức độ quan trọng của dữ liệu. Ví dụ sau chỉ là mục tiêu minh họa, không phải mặc định của Backstage:
+Freshness targets should match data criticality. The examples below are illustrative targets, not Backstage defaults:
 
-| Loại dữ liệu | Freshness SLO mẫu | Cơ chế |
+| Data type | Sample freshness SLO | Mechanism |
 | --- | --- | --- |
-| Repository/component metadata | Thành công trong vòng 60 phút | Scheduled SCM provider/discovery |
-| User và Group từ IdP | Thành công trong vòng 2 giờ | Scheduled provider hoặc event + reconciliation |
-| Cloud inventory | Thành công trong vòng 30 phút | Provider có pagination |
-| Deployment status | 5 phút hoặc nhanh hơn | Runtime plugin, webhook hoặc polling ngắn |
-| TechDocs | Sau mỗi lần merge docs thành công | CI build và publish |
+| Repository/component metadata | Succeeded within 60 minutes | Scheduled SCM provider/discovery |
+| Users and Groups from IdP | Succeeded within 2 hours | Scheduled provider or events + reconciliation |
+| Cloud inventory | Succeeded within 30 minutes | Paginated provider |
+| Deployment status | 5 minutes or faster | Runtime plugin, webhooks, or short polling |
+| TechDocs | After each successful docs merge | CI build and publish |
 
-Ví dụ cấu hình lịch cho custom entity provider:
+Example schedule config for a custom entity provider:
 
 ~~~yaml
 catalog:
@@ -187,22 +187,22 @@ catalog:
           timeout: { minutes: 5 }
 ~~~
 
-Cấu hình cụ thể phụ thuộc schema của provider. Scaffold provider Backstage hiện tạo lịch mặc định 30 phút với timeout 3 phút nếu không chỉ định schedule; provider có thể định nghĩa lịch riêng. Lịch provider độc lập với `catalog.processingInterval`.
+Exact configuration depends on the provider's schema. Current Backstage provider scaffolds default to a 30-minute frequency and 3-minute timeout if no schedule is provided; individual providers may define their own schedules. Provider schedules are independent of `catalog.processingInterval`.
 
-Ví dụ cấu hình processing loop:
+Example processing loop configuration:
 
 ~~~yaml
 catalog:
   processingInterval: { minutes: 10 }
 ~~~
 
-`processingInterval` là khoảng tối thiểu gợi ý để Catalog quay lại xử lý entity; thời gian thực tế có thể dài hơn khi Catalog quá tải. Đặt quá thấp có thể làm cạn rate limit của SCM hoặc nguồn ngoài. Hãy đo tải thực tế rồi điều chỉnh provider frequency, processing interval và timeout như các thông số riêng.
+`processingInterval` is a suggested minimum interval before the Catalog reprocesses an entity; actual intervals can be longer under Catalog load. Setting it too low can exhaust SCM or upstream rate limits. Measure actual load and tune provider frequency, processing interval, and timeouts independently.
 
-## 10. Duy trì identity ổn định cho entity provider
+## 10. Maintaining Stable Entity Provider Identities
 
-Mỗi provider cần một tên ổn định và duy nhất qua các lần restart. Catalog dùng tên này để xác định tập entity mà provider sở hữu.
+Every provider needs a stable, unique name across restarts. The Catalog uses this name to determine which set of entities the provider owns.
 
-Ví dụ, hai provider đọc hai GitHub organization khác nhau nên có identity riêng:
+For instance, two providers reading two different GitHub organizations should have distinct identities:
 
 ~~~text
 github-provider:acme
@@ -211,27 +211,27 @@ hr-provider:production
 cloud-provider:aws-production
 ~~~
 
-Không tạo provider ID ngẫu nhiên mỗi lần khởi động. Nếu ID thay đổi, Catalog có thể coi đó là một provider khác và không quản lý đúng tập entity đã nhập trước đó.
+Never generate random provider IDs on startup. If the ID changes, the Catalog treats it as a different provider and fails to manage the previously ingested entity set properly.
 
-Trong implementation của `EntityProvider`, phương thức `getProviderName()` phải trả về ID ổn định và duy nhất, ví dụ `github-provider:acme`. Nếu provider có nhiều instance, mỗi instance cần ID riêng theo host/organization hoặc môi trường.
+In an `EntityProvider` implementation, `getProviderName()` must return a stable, unique ID such as `github-provider:acme`. If a provider runs multiple instances, each instance needs its own ID scoped by host/organization or environment.
 
-Với entity provider tùy chỉnh, mỗi entity cần có hai annotation quản lý nguồn:
+For custom entity providers, every entity must include the two source-management annotations:
 
 - `backstage.io/managed-by-location`
 - `backstage.io/managed-by-origin-location`
 
-Có thể dùng các constant `ANNOTATION_LOCATION` và `ANNOTATION_ORIGIN_LOCATION` từ `@backstage/catalog-model` để tránh gõ sai key. Giá trị annotation nên chỉ ra nguồn có thể truy vết, không chứa token hoặc secret.
+Use the `ANNOTATION_LOCATION` and `ANNOTATION_ORIGIN_LOCATION` constants from `@backstage/catalog-model` to avoid typos. Annotation values should point to a traceable source without containing tokens or secrets.
 
-## 11. Chọn full mutation hay delta mutation
+## 11. Choosing Full Mutation vs. Delta Mutation
 
-Entity provider có hai kiểu mutation:
+Entity providers support two mutation modes:
 
-| Kiểu | Hành vi | Phù hợp |
+| Mode | Behavior | Best suited for |
 | --- | --- | --- |
-| `full` | Thay toàn bộ tập entity trong bucket của provider bằng snapshot mới | Nguồn hỗ trợ đọc toàn bộ danh sách đáng tin cậy |
-| `delta` | Thêm/cập nhật và xóa từng entity cụ thể | Webhook/event hoặc nguồn phát ra thay đổi riêng lẻ |
+| `full` | Replaces the provider's entire bucket of entities with a new snapshot | Sources supporting reliable full-list reads |
+| `delta` | Adds/updates and removes specific individual entities | Webhooks/events or sources emitting granular changes |
 
-Ví dụ full mutation sau khi đọc thành công toàn bộ snapshot:
+Example full mutation after successfully reading a complete snapshot:
 
 ~~~typescript
 await connection.applyMutation({
@@ -243,7 +243,7 @@ await connection.applyMutation({
 });
 ~~~
 
-Ví dụ delta mutation:
+Example delta mutation:
 
 ~~~typescript
 await connection.applyMutation({
@@ -259,53 +259,53 @@ await connection.applyMutation({
 });
 ~~~
 
-`full` mutation thay toàn bộ bucket của provider. Nếu lần đọc nguồn thất bại nhưng code vẫn gửi `entities: []`, Catalog sẽ hiểu đó là snapshot rỗng hợp lệ và xóa các entity provider đang quản lý. Đây là lỗi vận hành nghiêm trọng.
+A `full` mutation replaces the provider's entire bucket. If a source read fails and the code still submits `entities: []`, the Catalog interprets that as a valid empty snapshot and deletes all entities managed by the provider. This is a severe operational failure.
 
-Chỉ gửi full mutation sau khi toàn bộ trang dữ liệu đã được tải, parse và validate thành công. Với delta mutation, chỉ gửi event đã xác thực và đã xác định đúng entity. Cả hai kiểu đều cần `locationKey` ổn định để tránh provider này chiếm entity do provider khác sở hữu.
+Submit a `full` mutation only after all pages have been fetched, parsed, and validated cleanly. With `delta` mutations, emit only verified events resolved to exact entities. Both modes require a stable `locationKey` so one provider does not hijack entities owned by another.
 
-## 12. Không nhầm lỗi nguồn với thao tác xóa dữ liệu
+## 12. Never Confuse Source Errors with Deletions
 
-Một provider có thể phát hiện entity đã bị xóa khỏi hệ thống nguồn. Tuy nhiên, cần phân biệt ba tình huống:
+A provider can detect when entities are removed from a source system. However, distinguish three situations:
 
-1. **Nguồn xác nhận xóa:** record không còn tồn tại sau một lần đọc hoàn chỉnh, thành công và có thẩm quyền. Có thể phát delta remove hoặc để full snapshot loại entity.
-2. **Nguồn tạm thời không truy cập được:** timeout, DNS, TLS, 5xx hoặc rate limit. Không xóa entity.
-3. **Credential mất quyền:** 401/403 hoặc repository không còn nhìn thấy được. Không mặc định rằng toàn bộ repository/entity đã bị xóa.
+1. **Authoritative deletion confirmed:** the record is absent after a complete, successful, authoritative read. You may emit a delta removal or let the full snapshot drop the entity.
+2. **Source temporarily unreachable:** timeouts, DNS, TLS, 5xx, or rate limits. Never delete entities.
+3. **Credential lost access:** 401/403 or repositories no longer visible. Never assume all repositories/entities were deleted.
 
-Một số SCM trả 404 cho tài nguyên private mà token không được phép đọc. Vì vậy, 404 không phải lúc nào cũng chứng minh record đã bị xóa. Kiểm tra quyền, host và audit log trước khi phát mutation remove.
+Some SCMs return `404` for private resources the token lacks permission to read. Thus, a `404` does not always prove a record was deleted. Check permissions, hosts, and audit logs before issuing remove mutations.
 
-Nếu nguồn trả snapshot rỗng bất thường, so sánh với số lượng entity kỳ vọng và ngưỡng biến động. Có thể từ chối snapshot nếu số record giảm đột ngột, gửi cảnh báo và giữ nguyên lần đồng bộ thành công gần nhất.
+If a source returns an abnormally empty snapshot, compare against expected entity counts and change thresholds. Reject the snapshot if record counts drop precipitously, alert operators, and retain the last successful sync.
 
-## 13. Xử lý lỗi theo loại và mức độ phục hồi
+## 13. Handling Errors by Type and Recoverability
 
-| Lỗi | Nguyên nhân thường gặp | Hành vi đề xuất |
+| Error | Common cause | Recommended behavior |
 | --- | --- | --- |
-| 400 / dữ liệu đầu vào sai | URL, query hoặc payload không đúng | Dừng xử lý bản ghi lỗi; log context đã làm sạch; không retry vô hạn |
-| 401 Unauthorized | Token hết hạn, sai secret hoặc sai credential chain | Kiểm tra secret/rotation; xác minh lại bằng một request đọc |
-| 403 Forbidden | Thiếu scope, quyền repository hoặc installation chưa được cấp | Sửa permission; không retry liên tục khi quyền không đổi |
-| 404 Not Found | Sai host/path, repository chuyển chỗ, hoặc tài nguyên private bị ẩn | Xác minh source và quyền trước khi coi là xóa |
-| 409 Conflict | Trùng entity reference hoặc xung đột ownership | Kiểm tra provider ID, entity ref và locationKey |
-| 429 Too Many Requests | Rate limit hoặc quá nhiều request đồng thời | Tôn trọng Retry-After/reset header, giảm concurrency và dùng back-off |
-| 5xx | Upstream tạm lỗi | Retry có giới hạn với exponential back-off và jitter |
-| Timeout / DNS / TLS | Mạng, certificate hoặc upstream chậm | Kiểm tra connectivity, timeout và circuit breaker |
-| Schema/parse error | Source thay đổi format hoặc metadata không hợp lệ | Cách ly bản ghi lỗi, phát cảnh báo; không publish snapshot thiếu dữ liệu |
-| Catalog processing error | Entity không hợp lệ, owner/reference không resolve hoặc processor lỗi | Kiểm tra entity status và Catalog error event |
+| 400 / invalid input | Bad URL, query, or payload | Stop processing faulty record; log sanitized context; do not retry infinitely |
+| 401 Unauthorized | Expired token, wrong secret, or broken credential chain | Check secrets/rotation; re-verify with a single read request |
+| 403 Forbidden | Missing scope, repo access, or unapproved installation | Fix permissions; do not continuously retry while rights are unchanged |
+| 404 Not Found | Wrong host/path, moved repo, or hidden private resource | Verify source and permissions before treating as deleted |
+| 409 Conflict | Duplicate entity reference or ownership collision | Inspect provider ID, entity ref, and `locationKey` |
+| 429 Too Many Requests | Rate limit or excessive concurrency | Honor `Retry-After`/reset headers, reduce concurrency, and back off |
+| 5xx | Temporary upstream failure | Bounded retries with exponential back-off and jitter |
+| Timeout / DNS / TLS | Network, certificate, or slow upstream | Inspect connectivity, timeouts, and circuit breakers |
+| Schema/parse error | Source format changed or invalid metadata | Quarantine bad record, alert; never publish a partial snapshot |
+| Catalog processing error | Invalid entity, unresolved owner/ref, or processor failure | Inspect entity status and Catalog error events |
 
-Không retry cùng một lỗi vô thời hạn. Authentication/permission error cần người vận hành sửa cấu hình; transient error cần retry có giới hạn; schema error cần sửa mapping hoặc dữ liệu nguồn.
+Never retry the exact same error indefinitely. Authentication/permission errors require operator configuration fixes; transient errors need bounded retries; schema errors require fixing mappings or source data.
 
-## 14. Retry, back-off và bảo vệ upstream
+## 14. Retries, Back-off, and Protecting Upstreams
 
-Một provider ổn định cần giới hạn số lần retry, thời gian chờ và concurrency. Quy tắc gợi ý:
+A resilient provider bounds retry counts, wait times, and concurrency. Recommended rules:
 
-- Với 429, tôn trọng Retry-After hoặc rate-limit reset header của upstream.
-- Với 5xx và lỗi mạng tạm thời, dùng exponential back-off kèm jitter.
-- Đặt timeout cho từng request và timeout tổng của một lượt đồng bộ.
-- Giới hạn số request đồng thời và page size.
-- Cache metadata ít thay đổi nếu upstream cho phép.
-- Dùng circuit breaker khi upstream lỗi liên tục để tránh tạo thêm tải.
-- Khi circuit breaker mở, giữ dữ liệu gần nhất và phát cảnh báo stale.
-- Chỉ đánh dấu sync thành công sau khi toàn bộ snapshot đã được validate và mutation hoàn tất.
+- For 429, honor the upstream's `Retry-After` or rate-limit reset header.
+- For 5xx and transient network errors, use exponential back-off with jitter.
+- Set per-request timeouts and an overall sync-run timeout.
+- Cap concurrent requests and page sizes.
+- Cache slowly changing metadata when allowed by upstream.
+- Trip a circuit breaker during sustained upstream failures to avoid amplifying load.
+- While the circuit breaker is open, keep the last snapshot and raise a stale-data alert.
+- Mark a sync successful only after the full snapshot is validated and the mutation completes.
 
-Ví dụ hàm đọc trang có retry giới hạn:
+Example paged fetch with bounded retries:
 
 ~~~typescript
 async function fetchPageWithRetry(url: string): Promise<Response> {
@@ -339,11 +339,11 @@ async function fetchPageWithRetry(url: string): Promise<Response> {
 }
 ~~~
 
-Đây là ví dụ rút gọn. Production cần thêm jitter, abort signal, logging, giới hạn tổng thời gian và xử lý header reset riêng của provider. Không retry 401/403 như lỗi mạng thông thường.
+This is an abbreviated example. Production code needs jitter, abort signals, logging, total-elapsed bounds, and provider-specific reset header handling. Never retry 401/403 as transient network failures.
 
-## 15. Giữ last-known-good snapshot khi provider thất bại
+## 15. Retaining the Last-Known-Good Snapshot on Provider Failure
 
-Một lần đồng bộ thất bại không nên làm mất dữ liệu tốt trước đó. Pattern an toàn là đọc và validate snapshot trước, sau đó mới áp dụng mutation.
+A failed sync run should never wipe out prior good data. The safe pattern is to fetch and validate the entire snapshot first, then apply the mutation.
 
 ~~~typescript
 async function refreshProvider(
@@ -376,64 +376,64 @@ async function refreshProvider(
 }
 ~~~
 
-Đoạn code minh họa ý tưởng. `fetchAllPages`, `mapAndValidateRecord` và `confirmSourceIsReallyEmpty` là logic của provider; `LoggerService` được inject từ backend services. Nếu fetch hoặc validate thất bại, không gọi `applyMutation`, do đó bucket của provider giữ snapshot trước đó.
+This snippet illustrates the pattern. `fetchAllPages`, `mapAndValidateRecord`, and `confirmSourceIsReallyEmpty` represent provider logic; `LoggerService` is injected from backend services. If fetching or validation throws, `applyMutation` is never called, leaving the provider's bucket intact with the previous snapshot.
 
-Với nguồn lớn, có thể validate từng page nhưng chỉ commit snapshot sau khi toàn bộ page và checkpoint được xác nhận. Nếu cần cập nhật từng event, dùng delta mutation và đảm bảo event được xác thực, deduplicate và xử lý theo thứ tự phù hợp.
+For large sources, validate each page incrementally while committing the snapshot only once all pages and checkpoints are verified. If incremental per-event updates are needed, use delta mutations and ensure events are authenticated, deduplicated, and ordered properly.
 
-Không bỏ qua mọi bản ghi lỗi rồi gửi full snapshot thiếu một phần. Điều đó có thể làm Catalog xóa những entity hợp lệ mà provider tạm thời không đọc được. Nếu muốn cho phép partial success, phải có chính sách rõ ràng để giữ nguyên entity lỗi và chỉ xóa khi có bằng chứng xóa từ nguồn.
+Do not silently drop failing records and submit a partial `full` snapshot. Doing so can cause the Catalog to delete valid entities that the provider temporarily failed to read. If partial success is desired, adopt an explicit policy that preserves errored entities and deletes only upon positive deletion proof from the source.
 
-## 16. Xử lý thay đổi owner, provider và orphan entity
+## 16. Handling Owner, Provider, and Orphan Entity Changes
 
-Khi owner rời tổ chức, nhóm đổi tên hoặc provider bị gỡ, cần có quy trình chuyển giao:
+When an owner leaves, a team renames, or a provider is retired, follow a transition procedure:
 
-- Cập nhật Group/User từ nguồn Identity có thẩm quyền.
-- Chuyển `spec.owner` của các entity liên quan sang Group mới.
-- Kiểm tra entity reference và quan hệ membership.
-- Xác nhận component không còn tham chiếu Group đã bị xóa.
-- Ghi nhận nhóm chịu trách nhiệm mới và thời điểm thay đổi.
+- Update Groups/Users from the authoritative Identity source.
+- Migrate `spec.owner` on affected entities to the new Group.
+- Validate entity references and membership relations.
+- Confirm Components no longer reference deleted Groups.
+- Record the new accountable team and transition date.
 
-Provider có thể xóa entity mà nó quản lý khi nhận mutation remove. Khi một provider bị gỡ khỏi cấu hình, Catalog mặc định có thể tự xóa các entity do provider đó quản lý (`orphanProviderStrategy`). Nếu muốn giữ entity trong thời gian chuyển đổi, có thể cấu hình `catalog.orphanProviderStrategy: keep`, nhưng cần có kế hoạch dọn dẹp và xác định nguồn tiếp quản.
+A provider can delete entities it manages via remove mutations. When a provider is removed from configuration, the Catalog by default can automatically remove entities managed by that provider (`orphanProviderStrategy`). To retain entities during a transition, you can set `catalog.orphanProviderStrategy: keep`, paired with a cleanup plan and a new owning source.
 
-Một entity bị orphan do nguồn cha không còn phát hiện hoặc không còn tham chiếu có hành vi riêng. Catalog có thể gắn annotation `backstage.io/orphan: 'true'` và áp dụng `orphanStrategy`. Đừng xóa entity thủ công khi nguồn có thẩm quyền vẫn đang quản lý nó; entity có thể xuất hiện lại ở lượt đồng bộ tiếp theo.
+An entity orphaned because its parent source no longer discovers or references it behaves differently. The Catalog can attach `backstage.io/orphan: 'true'` and apply `orphanStrategy`. Do not manually delete an entity while an authoritative source still manages it; it will simply reappear on the next sync cycle.
 
-## 17. Quan sát freshness và lỗi tích hợp
+## 17. Observing Freshness and Integration Failures
 
-Không chỉ xem log từng lần chạy. Hãy xây dashboard theo từng provider và từng nguồn:
+Do not rely solely on inspecting logs per run. Build dashboards per provider and per source:
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested metric | Meaning |
 | --- | --- |
-| `provider_sync_last_success_timestamp` | Lần đồng bộ thành công gần nhất |
-| `provider_sync_duration_seconds` | Thời gian xử lý một lượt |
-| `provider_sync_failures_total` | Tổng số lượt thất bại |
-| `provider_records_seen` | Số record đọc được từ nguồn |
-| `provider_records_upserted` | Số entity được thêm/cập nhật |
-| `provider_records_removed` | Số entity bị xóa |
-| `provider_source_age_seconds` | Tuổi của dữ liệu nguồn |
-| `provider_rate_limit_remaining` | Dung lượng rate limit còn lại nếu upstream cung cấp |
+| `provider_sync_last_success_timestamp` | Timestamp of the last successful sync |
+| `provider_sync_duration_seconds` | Processing duration per sync run |
+| `provider_sync_failures_total` | Total failed sync attempts |
+| `provider_records_seen` | Number of records read from source |
+| `provider_records_upserted` | Number of entities added or updated |
+| `provider_records_removed` | Number of entities deleted |
+| `provider_source_age_seconds` | Age of the source data |
+| `provider_rate_limit_remaining` | Remaining rate-limit quota if reported by upstream |
 
-Đây là tên metric minh họa do tổ chức tự instrument, không phải tất cả đều được Backstage tạo sẵn.
+These are illustrative custom metric names instrumented by your organization, not all built into Backstage by default.
 
-Nên có cảnh báo khi:
+Alert when:
 
-- Không có lần sync thành công trong nhiều chu kỳ liên tiếp.
-- Tuổi dữ liệu vượt freshness SLO.
-- Tỷ lệ lỗi 401/403/429 tăng.
-- Số entity bị xóa tăng đột biến.
-- Snapshot rỗng hoặc giảm bất thường.
-- Provider timeout hoặc processing backlog tăng kéo dài.
-- Owner Group không resolve được hoặc có nhiều entity orphan.
+- No sync has succeeded over several consecutive cycles.
+- Data age breaches the freshness SLO.
+- Rates of 401/403/429 errors spike.
+- Entity deletions spike suddenly.
+- Snapshots arrive empty or drop abnormally.
+- Provider timeouts or processing backlogs stay elevated.
+- Owner Groups fail to resolve or orphan counts rise.
 
-Log cần có provider ID, task/run ID, host nguồn, entity ref, HTTP status, retry count và thời gian xử lý. Mask token, header xác thực, private key, payload chứa PII và URL có query secret.
+Logs should include provider ID, task/run ID, source host, entity ref, HTTP status, retry count, and duration. Mask tokens, auth headers, private keys, PII payloads, and URLs with secret query parameters.
 
-Catalog errors có thể được phát qua Events backend. Operator có thể subscribe để ghi log, tạo alert hoặc ticket. Module `@backstage/plugin-catalog-backend-module-logs` cũng có thể ghi Catalog errors ở mức warn. Chọn cách quan sát phù hợp với phiên bản Backstage và hệ thống monitoring của tổ chức.
+Catalog errors can be emitted via the Events backend. Operators can subscribe to log, alert, or open tickets. The `@backstage/plugin-catalog-backend-module-logs` module can also log Catalog errors at warn level. Choose observability mechanisms matching your Backstage version and monitoring stack.
 
-## 18. Bài thực hành: đồng bộ GitHub organization mà không xóa nhầm Catalog
+## 18. Guided Lab: Syncing a GitHub Organization Without Accidental Catalog Deletion
 
-### Tình huống
+### Scenario
 
-Platform team cần đồng bộ các repository của organization `acme` vào Catalog. Mỗi repository có `catalog-info.yaml`. Nếu GitHub API bị rate limit hoặc token hết hạn, Catalog phải giữ dữ liệu đã đồng bộ thành công trước đó.
+The Platform team needs to sync repositories from the `acme` organization into the Catalog. Each repository contains a `catalog-info.yaml`. If the GitHub API hits rate limits or a token expires, the Catalog must preserve previously synced data.
 
-### Bước 1 — Khai báo GitHub integration
+### Step 1 — Declare the GitHub Integration
 
 ~~~yaml
 integrations:
@@ -442,23 +442,23 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Đưa token vào secret manager hoặc environment. Chỉ cấp quyền đọc repository và organization data cần thiết. Nếu có nhiều repository hoặc yêu cầu rate limit cao, đánh giá GitHub App.
+Place the token in a secret manager or environment variable. Grant only the repository and organization read permissions needed. If managing many repositories or needing higher rate limits, evaluate a GitHub App.
 
-### Bước 2 — Chọn cơ chế khám phá
+### Step 2 — Choose the Discovery Mechanism
 
-- Dùng GitHub discovery processor/provider nếu nhu cầu là tìm `catalog-info.yaml` trong organization.
-- Dùng custom entity provider nếu cần đồng bộ từ API riêng, mapping metadata hoặc kiểm soát lịch và deletion.
-- Không viết processor gọi GitHub API cho từng entity nếu có thể fetch theo provider.
+- Use the GitHub discovery processor/provider when the goal is locating `catalog-info.yaml` files across an organization.
+- Use a custom entity provider when syncing from custom APIs, mapping metadata, or controlling schedules and deletions.
+- Never write a processor that calls the GitHub API per entity if a provider can fetch in bulk.
 
-### Bước 3 — Định nghĩa ownership
+### Step 3 — Define Ownership
 
-- Repository descriptor là nguồn có thẩm quyền cho Component metadata và `spec.owner`.
-- HR/IdP là nguồn có thẩm quyền cho User/Group.
-- GitHub integration chỉ cung cấp quyền đọc SCM.
-- Provider ID ổn định, ví dụ `github-provider:acme`.
-- Không để provider khác tạo Component cùng entity reference nếu chưa có quy tắc ownership rõ ràng.
+- Repository descriptors are the authoritative source for Component metadata and `spec.owner`.
+- HR/IdP is the authoritative source for Users and Groups.
+- GitHub integration provides SCM read access only.
+- Provider ID is stable, e.g., `github-provider:acme`.
+- Prevent other providers from creating Components with conflicting entity references without explicit ownership rules.
 
-### Bước 4 — Cấu hình lịch và freshness SLO
+### Step 4 — Configure Schedule and Freshness SLO
 
 ~~~yaml
 catalog:
@@ -471,80 +471,80 @@ catalog:
           timeout: { minutes: 5 }
 ~~~
 
-Đây là ví dụ cho custom provider có schema tương ứng. Nếu dùng provider có cấu hình riêng, theo schema của package đó.
+This example targets a custom provider with the matching schema. If using a packaged provider, follow that package's config schema.
 
-### Bước 5 — Xử lý snapshot
+### Step 5 — Handle Snapshots
 
-- Fetch tất cả page.
-- Kiểm tra HTTP status và rate limit.
-- Validate repository metadata và descriptor.
-- Không áp dụng full mutation nếu request thất bại hoặc snapshot chưa hoàn chỉnh.
-- Nếu snapshot rỗng, xác minh organization thực sự không còn repository trước khi thay bucket.
-- Log số entity thêm, cập nhật và xóa.
+- Fetch all pages.
+- Validate HTTP statuses and rate limits.
+- Validate repository metadata and descriptors.
+- Never apply a `full` mutation if any request fails or the snapshot is incomplete.
+- If the snapshot is empty, confirm the organization truly has zero repositories before replacing the bucket.
+- Log counts of added, updated, and removed entities.
 
-### Bước 6 — Kiểm thử lỗi
+### Step 6 — Test Failure Cases
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| GitHub API trả 200 và đủ page | Catalog được cập nhật |
-| GitHub API trả 401 | Sync thất bại, dữ liệu cũ còn |
-| Token không có quyền organization | Báo 403, không xóa entity |
-| GitHub trả 429 | Back-off theo header và thử lại có giới hạn |
-| GitHub trả 503 | Retry có giới hạn, giữ snapshot cũ nếu hết retry |
-| Một descriptor sai schema | Báo lỗi; không publish snapshot thiếu dữ liệu |
-| Repository được xác nhận xóa | Entity được remove theo policy đã định |
-| API trả danh sách rỗng bất thường | Không áp dụng full mutation cho tới khi xác minh |
-| Owner Group không tồn tại | Entity có processing error; sửa mapping/Group |
-| Provider bị gỡ khỏi backend | Kiểm tra orphanProviderStrategy trước khi triển khai |
+| GitHub API returns 200 and all pages | Catalog updates normally |
+| GitHub API returns 401 | Sync fails; prior data preserved |
+| Token lacks organization permission | Reports 403; no entities deleted |
+| GitHub returns 429 | Backs off per header with bounded retries |
+| GitHub returns 503 | Bounded retries; keeps old snapshot if retries exhaust |
+| One descriptor has invalid schema | Logs error; refuses to publish incomplete snapshot |
+| Repository confirmed deleted | Entity removed according to defined policy |
+| API returns unexpectedly empty list | Refuses `full` mutation until verified |
+| Owner Group does not exist | Entity flags processing error; fix mapping/Group |
+| Provider removed from backend | Check `orphanProviderStrategy` before deploying |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Nguồn có thẩm quyền của từng field được ghi lại.
-- Component owner tham chiếu Group tồn tại.
-- Credential chỉ có quyền đọc cần thiết.
-- Provider ID và locationKey ổn định.
-- Freshness SLO và lịch sync được xác định.
-- Snapshot chỉ được commit sau khi fetch/validation thành công.
-- Lỗi 401/403/429/5xx không gây xóa dữ liệu cũ.
-- Việc xóa entity có bằng chứng và được ghi log.
-- Dashboard thể hiện last successful sync và tuổi dữ liệu.
-- Owner team nhận được cảnh báo khi dữ liệu stale hoặc provider lỗi kéo dài.
+- Authoritative source for every field is documented.
+- Component owners reference existing Groups.
+- Credentials hold only required read permissions.
+- Provider IDs and `locationKey` values are stable.
+- Freshness SLOs and sync schedules are defined.
+- Snapshots commit only after successful fetch and validation.
+- 401/403/429/5xx errors do not wipe existing data.
+- Entity deletions require evidence and are logged.
+- Dashboards surface last successful sync and data age.
+- Owner teams receive alerts when data goes stale or providers repeatedly fail.
 
-## 19. Checklist vận hành tích hợp DevOps
+## 19. DevOps Integration Operations Checklist
 
-- [ ] Mỗi loại dữ liệu có một nguồn có thẩm quyền.
-- [ ] Mỗi entity có owner chịu trách nhiệm và Group tồn tại trong Catalog.
-- [ ] Phân biệt `spec.owner` với credential và runtime authorization.
-- [ ] Phân biệt SCM integration, authentication provider và Catalog entity provider.
-- [ ] Credential được lưu trong secret manager/environment, không commit vào Git.
-- [ ] Scope và repository/organization access được giới hạn.
-- [ ] Provider ID và `locationKey` ổn định, duy nhất.
-- [ ] Entity provider có lịch, timeout và concurrency phù hợp.
-- [ ] `catalog.processingInterval` được xem xét riêng với provider schedule.
-- [ ] Đo `lastSuccessfulSyncAt`, source age và processing delay.
-- [ ] Có freshness SLO theo mức độ quan trọng của dữ liệu.
-- [ ] Full mutation chỉ chạy sau khi snapshot đầy đủ và hợp lệ.
-- [ ] Không gửi full mutation rỗng khi upstream request thất bại.
-- [ ] Delta event được xác thực, deduplicate và xử lý đúng thứ tự.
-- [ ] 401/403 được xử lý như lỗi credential/permission, không retry vô hạn.
-- [ ] 429 tôn trọng rate-limit header và back-off.
-- [ ] 5xx/network timeout có retry giới hạn và jitter.
-- [ ] Snapshot giảm bất thường hoặc rỗng phải qua kiểm tra trước khi xóa.
-- [ ] Processing errors và provider errors được quan sát riêng.
-- [ ] Có cảnh báo cho stale data, provider failure và orphan entity.
-- [ ] Thay owner/provider có quy trình chuyển giao và cleanup.
-- [ ] Log không chứa token, private key hoặc dữ liệu cá nhân không cần thiết.
+- [ ] Every data category has a single authoritative source.
+- [ ] Every entity has an accountable owner and existing Catalog Group.
+- [ ] `spec.owner` is clearly separated from credentials and runtime authorization.
+- [ ] SCM integrations, authentication providers, and Catalog entity providers are distinguished.
+- [ ] Credentials reside in a secret manager or environment, never committed to Git.
+- [ ] Scopes and repository/organization access are minimized.
+- [ ] Provider IDs and `locationKey` values are stable and unique.
+- [ ] Entity providers have appropriate schedules, timeouts, and concurrency limits.
+- [ ] `catalog.processingInterval` is tuned independently of provider schedules.
+- [ ] `lastSuccessfulSyncAt`, source age, and processing lag are measured.
+- [ ] Freshness SLOs align with data criticality.
+- [ ] `full` mutations run only after a complete and valid snapshot is assembled.
+- [ ] Empty `full` mutations are never sent when upstream requests fail.
+- [ ] Delta events are authenticated, deduplicated, and ordered properly.
+- [ ] 401/403 responses are treated as credential/permission errors without infinite retries.
+- [ ] 429 responses honor rate-limit headers and back off.
+- [ ] 5xx/network timeouts use bounded retries with jitter.
+- [ ] Sudden snapshot drops or empty snapshots undergo verification before deleting entities.
+- [ ] Processing errors and provider errors are monitored separately.
+- [ ] Alerts exist for stale data, provider failures, and orphaned entities.
+- [ ] Owner/provider changes follow a documented handoff and cleanup procedure.
+- [ ] Logs exclude tokens, private keys, and unnecessary personal data.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Integrations](https://backstage.io/docs/integrations/): cấu hình provider ngoài ở root app-config.yaml.
-- [Backstage — GitHub Locations](https://backstage.io/docs/integrations/github/locations/): GitHub host, token, GitHub Enterprise và scope.
-- [Backstage — GitLab Locations](https://backstage.io/docs/integrations/gitlab/locations/): GitLab SaaS và self-hosted configuration.
-- [Backstage — External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/): lựa chọn entity provider, processor và incremental provider.
-- [Backstage — Custom Entity Providers](https://backstage.io/docs/features/software-catalog/external-integrations/entity-providers/): provider identity, schedule, full/delta mutation và locationKey.
-- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing, stitching, errors và orphaning.
-- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): processing interval, provider options, orphan strategies và Catalog error events.
-- [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): metadata, owner, lifecycle, annotations và entity references.
-- [Backstage — Error Handling](https://backstage.io/docs/common-libraries/errors/): phân loại lỗi dùng chung trong Backstage.
+- [Backstage — Integrations](https://backstage.io/docs/integrations/): configuring external providers at the root of `app-config.yaml`.
+- [Backstage — GitHub Locations](https://backstage.io/docs/integrations/github/locations/): GitHub host, token, GitHub Enterprise, and scopes.
+- [Backstage — GitLab Locations](https://backstage.io/docs/integrations/gitlab/locations/): GitLab SaaS and self-hosted configuration.
+- [Backstage — External Integrations](https://backstage.io/docs/features/software-catalog/external-integrations/): choosing entity providers, processors, and incremental providers.
+- [Backstage — Custom Entity Providers](https://backstage.io/docs/features/software-catalog/external-integrations/entity-providers/): provider identity, schedules, full/delta mutations, and `locationKey`.
+- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing, stitching, errors, and orphaning.
+- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): processing intervals, provider options, orphan strategies, and Catalog error events.
+- [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): metadata, owner, lifecycle, annotations, and entity references.
+- [Backstage — Error Handling](https://backstage.io/docs/common-libraries/errors/): shared error classification in Backstage.
 
-> **Lưu ý phiên bản:** Cấu hình provider và package integration phụ thuộc phiên bản Backstage và loại provider được cài. Các ví dụ catalog.providers minh họa custom entity provider theo scaffold hiện hành; hãy đối chiếu schema config.d.ts của module thực tế. Các metric freshness trong bài là quy ước quan sát do tổ chức triển khai.
+> **Version note:** Provider configs and integration packages depend on your Backstage version and installed providers. The `catalog.providers` examples illustrate a custom entity provider following current scaffolds; check your actual module's `config.d.ts` schema. The freshness metrics in this lesson are organization-implemented observability conventions.

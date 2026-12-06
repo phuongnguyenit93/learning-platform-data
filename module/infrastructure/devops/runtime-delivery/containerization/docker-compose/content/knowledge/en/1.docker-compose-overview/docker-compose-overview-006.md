@@ -1,61 +1,61 @@
-# Nhận diện phạm vi phát triển, kiểm thử và triển khai trên một máy chủ
+# Identifying the Scopes of Development, Testing, and Single-Host Deployment
 
-## 1. Vì sao cần phân biệt ba phạm vi?
+## 1. Why Distinguish These Three Scopes?
 
-Docker Compose cho phép mô tả một ứng dụng gồm nhiều container trong một hoặc nhiều tệp YAML: những dịch vụ nào cần chạy, cách chúng giao tiếp qua network, nơi lưu dữ liệu bằng volume, biến môi trường, healthcheck và thứ tự phụ thuộc. Cùng một mô hình `ứng dụng + cơ sở dữ liệu + dịch vụ phụ trợ` có thể xuất hiện trên laptop lập trình viên, trong pipeline kiểm thử hoặc trên máy chủ chạy thật. Tuy nhiên, **mục tiêu vận hành của ba môi trường không giống nhau**, nên không thể lấy nguyên mọi lựa chọn cấu hình ở môi trường này áp dụng sang môi trường kia.
+Docker Compose lets you describe a multi-container application in one or more YAML files: which services to run, how they communicate over networks, where data is stored via volumes, environment variables, healthchecks, and dependency order. The same `application + database + supporting services` pattern can appear on a developer's laptop, in a testing pipeline, or on a live server. However, **the operational goals of these three environments are not the same**, so you cannot copy every configuration choice verbatim from one environment to another.
 
-Bài này tập trung vào câu hỏi: **Khi nào Docker Compose phù hợp cho phát triển, kiểm thử tích hợp và triển khai trên một máy chủ?** Người học sẽ biết xác định ranh giới trách nhiệm của Compose, chọn cấu hình phù hợp từng môi trường, xử lý phụ thuộc và dữ liệu, đồng thời nhận ra các dấu hiệu cần một giải pháp điều phối nhiều máy chủ.
+This lesson focuses on the question: **When is Docker Compose appropriate for development, integration testing, and single-host deployment?** You will learn how to define Compose's boundaries of responsibility, choose suitable configurations for each environment, handle dependencies and data, and recognize signs that a multi-host orchestration solution is needed.
 
-Giả sử nhóm xây dựng một API quản lý hàng tồn kho dùng PostgreSQL. Ba nhu cầu thường gặp:
+Suppose a team builds an inventory API backed by PostgreSQL. Three common needs arise:
 
-- **Phát triển:** lập trình viên chỉnh sửa mã, chạy API và PostgreSQL nhanh, xem log và debug tại máy cá nhân.
-- **Kiểm thử tích hợp:** CI khởi tạo một stack độc lập, chạy bộ test với database sạch, trả mã thoát cho pipeline rồi dọn tài nguyên.
-- **Triển khai trên một máy chủ:** một VPS hoặc máy nội bộ chạy API và PostgreSQL lâu dài, lưu dữ liệu qua các lần cập nhật, có giám sát, sao lưu và phương án khôi phục.
+- **Development:** developers edit code, run the API and PostgreSQL quickly, inspect logs, and debug on their personal machine.
+- **Integration testing:** CI spins up an isolated stack, runs a test suite against a clean database, returns an exit code to the pipeline, and cleans up resources.
+- **Single-host deployment:** a VPS or internal server runs the API and PostgreSQL long-term, preserves data across updates, and has monitoring, backups, and a recovery plan.
 
-Compose có thể mô tả và vận hành cả ba trường hợp; điều cần thay đổi là **chính sách về mã nguồn/image, cổng truy cập, dữ liệu, bí mật, vòng đời và mức độ sẵn sàng**.
+Compose can describe and operate all three scenarios; what must change are **policies around source code/images, exposed ports, data, secrets, lifecycle, and availability**.
 
-## 2. Docker Compose quản lý được gì, và đâu là ranh giới?
+## 2. What Can Docker Compose Manage, and Where Are Its Boundaries?
 
-Với lệnh `docker compose`, người vận hành có thể:
+With `docker compose`, an operator can:
 
-1. Khai báo `services`: image hoặc cách build, command, environment, ports, healthcheck, restart.
-2. Khai báo `networks`: các service gọi nhau bằng **tên service** trong cùng network, ví dụ `db:5432`, thay vì dựa vào IP container thay đổi sau khi tạo lại.
-3. Khai báo `volumes`: tách dữ liệu cần giữ khỏi vòng đời container, đặc biệt quan trọng với database.
-4. Khởi tạo, theo dõi, cập nhật và gỡ một **project Compose** với `up`, `ps`, `logs`, `exec`, `pull`, `down`.
-5. Phối hợp việc khởi động bằng `depends_on` và `healthcheck`; hỗ trợ đưa môi trường trở về trạng thái có thể tái tạo.
+1. Declare `services`: image or build definition, command, environment, ports, healthcheck, restart policy.
+2. Declare `networks`: services call each other by **service name** on the same network (e.g., `db:5432`) instead of relying on container IPs that change after recreation.
+3. Declare `volumes`: decouple persistent data from the container lifecycle, which is especially critical for databases.
+4. Create, observe, update, and tear down a **Compose project** via `up`, `ps`, `logs`, `exec`, `pull`, `down`.
+5. Coordinate startup via `depends_on` and `healthcheck`, helping return environments to a reproducible state.
 
-Compose thường làm việc với **một Docker Engine/context tại một thời điểm**. Nó không tự biến một máy chủ thành cụm chịu lỗi: nếu máy vật lý hoặc VPS hỏng, mọi container trên máy đó có thể cùng ngừng chạy. `restart: unless-stopped` chỉ giúp khởi động lại container khi Docker Engine còn hoạt động và restart policy áp dụng; nó không cung cấp máy dự phòng, tự chuyển tải sang host khác hay bảo đảm không mất dữ liệu.
+Compose generally operates against **one Docker Engine/context at a time**. It does not turn a single server into a fault-tolerant cluster: if the physical host or VPS fails, all containers on that host can stop together. `restart: unless-stopped` only restarts containers while Docker Engine remains running and the restart policy applies; it does not provision standby hosts, migrate workloads to another host, or guarantee zero data loss.
 
-> **Nguyên tắc lựa chọn:** Compose rất phù hợp khi cần quản lý nhiều container thành một ứng dụng với chi phí vận hành đơn giản, đặc biệt ở máy phát triển, môi trường test tạm thời và một host triển khai quy mô phù hợp. Yêu cầu chịu lỗi nhiều host, tự phân phối workload và failover tự động nằm ngoài phạm vi tự thân của Compose.
+> **Selection principle:** Compose is a strong fit when managing multiple containers as one application with low operational overhead—especially on developer workstations, ephemeral test environments, and appropriately sized single-host deployments. Multi-host fault tolerance, automatic workload distribution, and automatic failover lie outside Compose's own scope.
 
-## 3. Bảng so sánh phạm vi sử dụng
+## 3. Scope Comparison Table
 
-| Tiêu chí | Phát triển (development) | Kiểm thử tích hợp (integration test/CI) | Triển khai một máy chủ (single-host deployment) |
+| Criterion | Development | Integration Testing (CI) | Single-Host Deployment |
 | --- | --- | --- | --- |
-| Mục tiêu | Phản hồi nhanh khi sửa mã, dễ quan sát và debug | Kết quả lặp lại được, cô lập và tự động hóa | Dịch vụ chạy ổn định, cập nhật và khôi phục được |
-| Nguồn chạy ứng dụng | Thường `build` tại chỗ, bind mount mã nguồn, hot reload | Build từ commit hoặc dùng image được CI tạo ra | Ưu tiên image đã build, kiểm thử và gắn tag/digest rõ ràng |
-| Vòng đời | Bật/tắt theo phiên làm việc | Tạo → chờ sẵn sàng → test → dọn sạch | Chạy dài hạn, có lịch bảo trì và kế hoạch rollback |
-| Dữ liệu | Dữ liệu mẫu; có thể giữ hoặc reset theo nhu cầu | Dữ liệu riêng mỗi lần chạy; thường xóa sau test | Volume/dữ liệu bền vững; có backup và thử restore |
-| Ports | Có thể mở cổng debug trên `127.0.0.1` | Tránh publish nếu test gọi bằng tên service | Chỉ publish cổng cần thiết; cân nhắc reverse proxy và TLS |
-| Bí mật | Giá trị phát triển riêng, không commit | Credentials tạm thời do CI cấp | Quản trị secrets và quyền truy cập chặt chẽ |
-| Tín hiệu thành công | API chạy, thao tác phát triển thuận tiện | Exit code của test và báo cáo kiểm thử | Health, log, metric, độ ổn định và khôi phục |
-| Mất host | Không phải rủi ro hệ thống sản xuất | Có thể chạy lại job | Là điểm lỗi đơn; cần chấp nhận rủi ro hoặc đổi kiến trúc |
+| Goal | Fast feedback on code edits, easy observation and debugging | Repeatable, isolated, and automated results | Stable service operation, updates, and recoverability |
+| Application source | Typically local `build`, bind-mounted source code, hot reload | Built from commit or using CI-built image | Prefer tested, versioned images pinned by tag/digest |
+| Lifecycle | Started/stopped per work session | Create → wait for ready → test → clean up | Long-running, with maintenance windows and rollback plans |
+| Data | Sample data; kept or reset as needed | Fresh data per run; typically deleted after test | Persistent volumes/data; backed up with tested restores |
+| Ports | Can expose debug ports on `127.0.0.1` | Avoid publishing if tests call via service name | Publish only required ports; consider reverse proxy and TLS |
+| Secrets | Dedicated dev values, never committed | Ephemeral credentials provisioned by CI | Proper secrets management and strict access permissions |
+| Success signal | API runs and dev workflow is convenient | Test exit code and test reports | Health, logs, metrics, stability, and recoverability |
+| Host loss | Not a production outage risk | Job can simply be re-run | Single point of failure; risk must be accepted or architecture changed |
 
-Một file Compose có thể chia sẻ phần mô tả cốt lõi, nhưng việc giữ **cấu hình riêng theo mục tiêu** giúp tránh các lỗi như vô tình mount thư mục mã nguồn lên máy sản xuất hoặc xóa volume database thật khi dọn môi trường test.
+A Compose file can share the core service definitions, while keeping **environment-specific overrides** prevents mistakes like accidentally bind-mounting a source directory in production or wiping a real database volume when cleaning up tests.
 
-## 4. Mô hình chung và cách phân tách cấu hình
+## 4. Base Model and Splitting Configurations
 
-Sử dụng một cấu hình nền `compose.yaml`, sau đó bổ sung `compose.dev.yaml`, `compose.test.yaml` hoặc `compose.prod.yaml` tùy bối cảnh. Các tên file này chỉ là quy ước minh họa; khi dùng nhiều file cần truyền thứ tự qua `-f`. Các phần ghi sau có thể bổ sung hoặc ghi đè giá trị phần trước theo quy tắc merge của Compose.
+Use a base `compose.yaml`, then layer `compose.dev.yaml`, `compose.test.yaml`, or `compose.prod.yaml` depending on context. These filenames are illustrative conventions; when using multiple files, pass them in order with `-f`. Later definitions supplement or override earlier ones according to Compose merge rules.
 
 ```mermaid
 flowchart TB
     Base["compose.yaml<br/>app, db, network, volume, healthcheck"]
-    Base --> Dev["compose.dev.yaml<br/>build, mount mã nguồn, debug"]
-    Base --> Test["compose.test.yaml<br/>test runner, data tạm"]
-    Base --> Prod["compose.prod.yaml<br/>image cố định, restart, cổng hạn chế"]
+    Base --> Dev["compose.dev.yaml<br/>build, source mount, debug"]
+    Base --> Test["compose.test.yaml<br/>test runner, ephemeral data"]
+    Base --> Prod["compose.prod.yaml<br/>pinned image, restart, restricted ports"]
 ```
 
-### 4.1. Tệp nền minh họa
+### 4.1. Illustrative Base File
 
 ```yaml
 # compose.yaml
@@ -67,7 +67,7 @@ services:
       DB_PORT: "5432"
       DB_NAME: demo
       DB_USER: demo
-      DB_PASSWORD: ${DB_PASSWORD:?Phai_dat_DB_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD:?Must_set_DB_PASSWORD}
     depends_on:
       db:
         condition: service_healthy
@@ -85,7 +85,7 @@ services:
     environment:
       POSTGRES_USER: demo
       POSTGRES_DB: demo
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Phai_dat_DB_PASSWORD}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Must_set_DB_PASSWORD}
     volumes:
       - db_data:/var/lib/postgresql/data
     networks:
@@ -103,28 +103,28 @@ volumes:
   db_data:
 ```
 
-Đây là **mẫu kiến trúc để điều chỉnh cho dự án thực tế**, không phải ứng dụng hoàn chỉnh có thể chạy ngay. Image `demo-api:dev` phải được build ở môi trường dev/test hoặc thay bằng image đã phát hành; image ứng dụng phải thật sự có chương trình `/app/healthcheck` kiểm tra trạng thái API (hoặc sửa lệnh healthcheck cho phù hợp). PostgreSQL dùng healthcheck `pg_isready` để báo database đã chấp nhận kết nối.
+This is an **architectural template to adapt for real projects**, not a complete runnable application out of the box. The `demo-api:dev` image must be built in dev/test or replaced with a published image; the application image must actually include `/app/healthcheck` to verify API health (or adjust the healthcheck command accordingly). PostgreSQL uses `pg_isready` to signal that the database accepts connections.
 
-Các điểm quan trọng:
+Key points:
 
-- `app` kết nối `db` tại tên DNS **`db`**, cổng nội bộ `5432`; không cần publish cổng database ra host.
-- `depends_on` với `service_healthy` chờ healthcheck của `db` thành công trước khi tạo/chạy `app` theo điều kiện này. Nó **không** thay thế migration, kiểm tra schema, dữ liệu seed hay cơ chế retry khi kết nối mất về sau.
-- `db_data` là named volume giữ dữ liệu khi container được tạo lại. Nếu xóa volume, dữ liệu nằm trong volume đó cũng mất; volume **không phải bản sao lưu**.
-- `${DB_PASSWORD:?...}` yêu cầu người vận hành cung cấp biến khi Compose nội suy cấu hình; đây là ví dụ đơn giản cho dev/test. Đưa password vào environment vẫn có thể khiến nó xuất hiện trong cấu hình đã nội suy hoặc metadata container, nên cần cách quản trị secret thích hợp ở production.
-- `backend` là network riêng của project; service trong cùng network truy cập nhau qua tên service. Chỉ service nào thật sự cần kết nối mới nên tham gia network tương ứng.
+- `app` connects to `db` at DNS name **`db`**, internal port `5432`; there is no need to publish the database port to the host.
+- `depends_on` with `service_healthy` waits for `db`'s healthcheck to succeed before creating/starting `app` under this condition. It does **not** replace migrations, schema checks, seed data, or retry logic if connections drop later.
+- `db_data` is a named volume that preserves data when containers are recreated. If the volume is deleted, the data inside it is lost too; a volume **is not a backup**.
+- `${DB_PASSWORD:?...}` requires the operator to supply the variable during Compose interpolation; this is a simple dev/test example. Passing passwords via `environment` can still expose them in interpolated config or container metadata, so proper secrets management is required for production.
+- `backend` is a project-private network; services on the same network reach each other by service name. Only services that genuinely need connectivity should join a given network.
 
-Trước khi chạy, kiểm tra cấu hình đã ghép:
+Before running, inspect the merged configuration:
 
 ```bash
 docker compose --env-file .env.dev \
   -f compose.yaml -f compose.dev.yaml config
 ```
 
-Lệnh `config` giúp phát hiện YAML lỗi, biến môi trường bị thiếu và kết quả merge. Kết quả có thể hiển thị giá trị nhạy cảm đã nội suy, vì vậy **không đăng log đầu ra chứa secret lên nơi công khai**.
+The `config` command catches YAML errors, missing environment variables, and merge outcomes. Its output can display interpolated sensitive values, so **never post output containing secrets to public logs**.
 
-## 5. Phát triển: tối ưu vòng lặp sửa mã → chạy → debug
+## 5. Development: Optimizing the Code → Run → Debug Loop
 
-Trong môi trường dev, tốc độ thay đổi quan trọng hơn tính bất biến của image. Một nhóm dùng API Node.js có thể khai báo phần riêng:
+In dev environments, iteration speed matters more than image immutability. A team working on a Node.js API can declare a dev override:
 
 ```yaml
 # compose.dev.yaml
@@ -140,46 +140,46 @@ services:
       - "127.0.0.1:3000:3000"
 ```
 
-Ở đây:
+Here:
 
-- `build: .` sử dụng Dockerfile của dự án; command và thư mục `/app` giả định ứng dụng Node được thiết kế tương ứng.
-- Bind mount `./:/app` đưa thay đổi mã nguồn trên máy vào container, giúp công cụ dev hỗ trợ hot reload. Mount `/app/node_modules` riêng tránh thư mục dependency của máy host che khuất dependency Linux bên trong container (cách này cần được điều chỉnh tùy dự án).
-- `127.0.0.1:3000:3000` chỉ xuất bản API trên loopback của host, tránh mở nhầm cổng phát triển cho cả mạng.
-- Database có thể lưu qua `db_data` để tái sử dụng dữ liệu giữa các phiên; nếu cần chạy test với dữ liệu sạch thì chủ động reset ở **project thử nghiệm**, không xóa volume dùng chung.
+- `build: .` uses the project's Dockerfile; the command and `/app` directory assume the Node app is structured accordingly.
+- Bind-mounting `./:/app` mirrors host source edits into the container for dev tools with hot reload. Mounting `/app/node_modules` separately keeps the host's dependency folder from shadowing Linux dependencies inside the container (this pattern should be tailored per project).
+- `127.0.0.1:3000:3000` publishes the API only on the host loopback interface, avoiding accidentally exposing development ports to the whole network.
+- The database can persist across sessions via `db_data`; if you need clean data for tests, reset inside a **testing project** rather than wiping a shared dev volume.
 
-Ví dụ file `.env.dev` cục bộ (không commit giá trị thật):
+Example local `.env.dev` file (never commit real values):
 
 ```dotenv
 DB_PASSWORD=dev_only_password
 ```
 
-Lệnh thường dùng:
+Common commands:
 
 ```bash
-# Tạo/build và chạy stack phát triển
+# Build/create and start the dev stack
 docker compose --env-file .env.dev \
   -f compose.yaml -f compose.dev.yaml up --build -d
 
-# Kiểm tra trạng thái; theo dõi log API
+# Check status; follow API logs
 docker compose --env-file .env.dev \
   -f compose.yaml -f compose.dev.yaml ps
 docker compose --env-file .env.dev \
   -f compose.yaml -f compose.dev.yaml logs -f app
 
-# Tắt stack; mặc định vẫn giữ named volume
+# Tear down the stack; keeps named volumes by default
 docker compose --env-file .env.dev \
   -f compose.yaml -f compose.dev.yaml down
 ```
 
-**Ranh giới nhận diện:** nếu ưu tiên là xem log ngay, reload khi sửa file, mở công cụ debug, dùng dữ liệu mẫu và có thể tắt tùy lúc, đó là **phát triển**. Không nên coi bind mount mã nguồn hay mật khẩu demo là cấu hình vận hành production.
+**Identifying boundary:** if the priority is viewing logs immediately, reloading on file edits, opening debug tools, using sample data, and stopping at will, that is **development**. Never treat source-code bind mounts or demo passwords as production configuration.
 
-## 6. Kiểm thử tích hợp: cô lập, lặp lại được và tự dọn tài nguyên
+## 6. Integration Testing: Isolated, Repeatable, and Self-Cleaning
 
-Kiểm thử tích hợp cần xác minh nhiều thành phần làm việc cùng nhau: API thực sự kết nối database, migration hoạt động, request tạo bản ghi rồi đọc lại cho kết quả đúng. Compose hữu ích vì runner CI có thể dựng chính các service phụ thuộc của ứng dụng cho một job.
+Integration testing verifies that multiple components work together: the API genuinely connects to the database, migrations succeed, and requests create records and read them back accurately. Compose shines here because a CI runner can spin up the application's real dependencies for a single job.
 
-### 6.1. Khai báo test runner
+### 6.1. Declaring a Test Runner
 
-Giả sử dự án Node có script `npm run test:integration`, API phục vụ HTTP ở cổng nội bộ `3000` và `/app/healthcheck` đã được định nghĩa trong image.
+Suppose the Node project has an `npm run test:integration` script, the API serves HTTP on internal port `3000`, and `/app/healthcheck` is baked into the image.
 
 ```yaml
 # compose.test.yaml
@@ -202,50 +202,50 @@ services:
       - backend
 ```
 
-`test` gọi API qua `http://app:3000` trên network nội bộ nên không cần ánh xạ cổng API ra host. `profiles: ["test"]` giữ service chạy test khỏi vòng `up` thông thường, và bật nó chỉ khi yêu cầu.
+`test` calls the API at `http://app:3000` over the internal network, so no API port mapping to the host is needed. `profiles: ["test"]` excludes the test runner from normal `up` runs and enables it only when requested.
 
-### 6.2. Một lượt test trong CI
+### 6.2. A Test Run in CI
 
-Giả sử `BUILD_ID` là mã job chỉ chứa ký tự hợp lệ cho project name, và `.env.test` chứa password **riêng cho test**:
+Suppose `BUILD_ID` is a job identifier containing only valid characters for a project name, and `.env.test` holds a **test-only** password:
 
 ```dotenv
 DB_PASSWORD=test_only_password
 ```
 
 ```bash
-# Mỗi job có tên project riêng để cô lập container/network/volume
+# Each job uses its own project name to isolate containers/networks/volumes
 docker compose -p ci-1234 --env-file .env.test \
   -f compose.yaml -f compose.test.yaml --profile test \
   up --build --abort-on-container-exit --exit-code-from test
 
-# Chỉ dọn project test tạm thời sau khi đã lưu kết quả test
+# Clean up only the ephemeral test project after saving test results
 docker compose -p ci-1234 --env-file .env.test \
   -f compose.yaml -f compose.test.yaml --profile test \
   down --volumes --remove-orphans
 ```
 
-Trong pipeline thực tế, dùng cùng một project name duy nhất cho cả hai lệnh, bảo đảm bước `down` chạy ngay cả khi test thất bại (ví dụ qua bước cleanup/finally của CI), và **giữ exit code của lệnh test** làm kết quả job. Tùy CI và yêu cầu thu thập log, có thể lưu `docker compose logs` trước khi dọn.
+In real pipelines, pass the exact same unique project name to both commands, ensure the `down` step runs even when tests fail (e.g., via CI's cleanup/finally step), and **preserve the test command's exit code** as the job result. Depending on your CI and log retention needs, save `docker compose logs` before cleaning up.
 
-Lệnh `--exit-code-from test` dùng mã thoát của service `test` làm kết quả lệnh `up`; `--abort-on-container-exit` kết thúc lượt chạy khi một container dừng. Nếu cần nhiều bộ test hoặc thu thập artifact, thiết kế bước điều phối tương ứng thay vì giả định một service test đáp ứng mọi nhu cầu.
+`--exit-code-from test` uses the `test` service's exit code as the exit status of `up`; `--abort-on-container-exit` terminates the run once a container stops. If you need multiple test suites or artifact collection, design orchestration steps accordingly rather than assuming one `test` service fits all needs.
 
-### 6.3. Điều kiện để test đáng tin cậy
+### 6.3. Conditions for Reliable Tests
 
-1. **Cô lập:** dùng project name khác nhau, không trùng host ports, không trỏ tới database development/production. Compose thường đặt tên container, network và named volume kèm project; tránh đặt `container_name` cố định hoặc dùng volume external trỏ vào tài nguyên chung khi cần cô lập.
-2. **Trạng thái ban đầu rõ ràng:** dùng database mới, chạy migration và seed fixture có kiểm soát. Healthcheck database chỉ cho biết tiến trình sẵn sàng nhận kết nối, không chứng minh schema đã chuẩn bị xong.
-3. **Tái tạo được:** khóa phiên bản dependency, image và đầu vào test; không dùng image `latest` tùy ý nếu kết quả cần lặp lại.
-4. **Trả kết quả cho CI:** kết thúc test bằng mã 0 khi thành công, khác 0 khi thất bại; giữ báo cáo/log nếu cần rồi dọn riêng project test.
+1. **Isolation:** use distinct project names, avoid overlapping host ports, and never point to development/production databases. Compose scopes container, network, and named volume names by project; avoid hardcoding `container_name` or using external volumes pointing to shared resources when isolation is required.
+2. **Clear initial state:** use a fresh database, run migrations, and seed fixtures cleanly. A healthy database only indicates the process accepts connections, not that the schema is ready.
+3. **Reproducibility:** lock dependency versions, images, and test inputs; avoid floating `latest` tags when repeatable outcomes are needed.
+4. **Return status to CI:** exit `0` on pass, non-zero on failure; preserve reports/logs if needed, then clean up only the test project.
 
-**Ranh giới nhận diện:** nếu stack có tuổi thọ bằng một lượt kiểm thử, chấp nhận xóa dữ liệu sau job và phải trả kết quả máy đọc được cho pipeline, đó là **kiểm thử tích hợp**. Tùy mục tiêu, kiểm thử có thể chạy trên máy cá nhân, runner CI hoặc máy build riêng; gọi là test vì **mục đích và vòng đời**, không vì nó chạy ở vị trí nào.
+**Identifying boundary:** if the stack's lifespan equals one test run, data is expected to be discarded after the job, and it must return a machine-readable result to a pipeline, that is **integration testing**. Depending on goals, tests can run on a laptop, a CI runner, or a dedicated build host; it is testing because of its **purpose and lifecycle**, not where it runs.
 
-## 7. Triển khai trên một máy chủ: ổn định và có kế hoạch khôi phục
+## 7. Single-Host Deployment: Stability and Recovery Planning
 
-Một ứng dụng nội bộ, demo cho khách hàng hoặc sản phẩm nhỏ có thể phù hợp với một máy chủ Docker chạy Compose nếu tổ chức **chấp nhận giới hạn về tính sẵn sàng**. Thêm cấu hình vận hành:
+An internal tool, client demo, or small product can fit well on a single Docker host running Compose if the organization **accepts the availability limits**. Add operational configuration:
 
 ```yaml
 # compose.prod.yaml
 services:
   app:
-    image: ${APP_IMAGE:?Phai_dat_APP_IMAGE}
+    image: ${APP_IMAGE:?Must_set_APP_IMAGE}
     restart: unless-stopped
     ports:
       - "127.0.0.1:3000:3000"
@@ -254,154 +254,154 @@ services:
     restart: unless-stopped
 ```
 
-Biến `APP_IMAGE` phải trỏ tới image đã phát hành, ví dụ `registry.example.org/team/demo-api:1.8.3` (địa chỉ **minh họa**); có thể cố định bằng digest để xác định nội dung image chính xác. Mẫu này giả định reverse proxy/TLS chạy trên **chính host** và chuyển request tới `127.0.0.1:3000`. Nếu reverse proxy cũng ở trong Compose, thường đặt nó và `app` trên network phù hợp và chỉ publish cổng 80/443 của proxy. Đừng vô tình public cổng database.
+`APP_IMAGE` should point to a released image such as `registry.example.org/team/demo-api:1.8.3` (**illustrative** address); it can be pinned by digest to lock exact image contents. This pattern assumes a reverse proxy/TLS runs on **the host itself** and forwards requests to `127.0.0.1:3000`. If the reverse proxy also runs in Compose, place it and `app` on an appropriate network and publish only ports 80/443 on the proxy. Never accidentally expose the database port publicly.
 
-### 7.1. Vận hành một bản phát hành
+### 7.1. Operating a Release
 
 ```bash
-# Kiểm tra file đã ghép trước khi áp dụng
+# Validate the merged files before applying
 docker compose --env-file .env.prod \
   -f compose.yaml -f compose.prod.yaml config --quiet
 
-# Lấy image và áp dụng cấu hình tại host đích
+# Pull images and apply configuration on the target host
 docker compose --env-file .env.prod \
   -f compose.yaml -f compose.prod.yaml pull
 docker compose --env-file .env.prod \
   -f compose.yaml -f compose.prod.yaml up -d --wait
 
-# Quan sát trạng thái, lỗi và xác minh API
+# Inspect status, errors, and verify the API
 docker compose --env-file .env.prod \
   -f compose.yaml -f compose.prod.yaml ps
 docker compose --env-file .env.prod \
   -f compose.yaml -f compose.prod.yaml logs --tail=100 app
 ```
 
-`up -d --wait` chờ các service đạt trạng thái chạy/healthy theo điều kiện được Compose hỗ trợ; vẫn cần **smoke test từ bên ngoài** để xác nhận đường đi thực tế qua proxy, TLS, xác thực và các chức năng chính. Đảm bảo healthcheck trong image thật sự hoạt động: một healthcheck sai khiến service báo unhealthy dù ứng dụng vẫn phục vụ, còn một healthcheck quá nông có thể bỏ sót lỗi chức năng.
+`up -d --wait` waits for services to reach running/healthy state as supported by Compose; you still need **external smoke tests** to verify the actual request path through the proxy, TLS, authentication, and core endpoints. Ensure the image healthcheck genuinely works: a broken healthcheck marks a healthy app as unhealthy, whereas a superficial one can miss functional failures.
 
-### 7.2. Trước khi gọi là triển khai production
+### 7.2. Before Calling It a Production Deployment
 
-| Câu hỏi kiểm tra | Điều cần chuẩn bị |
+| Verification Question | What Must Be Prepared |
 | --- | --- |
-| Máy chủ mất điện hoặc reboot thì sao? | Docker khởi động cùng host; restart policy phù hợp; quy trình kiểm tra lại sau sự cố |
-| Database hoặc ổ đĩa hỏng thì sao? | Lịch backup ngoài volume/ngoài host và **thử khôi phục định kỳ**; theo dõi dung lượng |
-| Cập nhật phiên bản lỗi thì sao? | Lưu image/tag trước đó và quy trình rollback; đánh giá migration database có tương thích rollback hay không |
-| Có ai truy cập được cổng dịch vụ? | Firewall, TLS/reverse proxy, chỉ mở cổng cần thiết, không publish Postgres trực tiếp |
-| Mật khẩu/token được cung cấp thế nào? | Dùng cơ chế quản lý secret phù hợp, giới hạn quyền đọc file/CI; không commit `.env.prod` |
-| Tài nguyên host có đủ không? | Dự trù CPU, RAM, disk, I/O, log rotation, giám sát và cảnh báo |
-| Ứng dụng sẵn sàng hay chỉ `running`? | Healthcheck đúng mục tiêu, metric/log, smoke test và cảnh báo khi service lỗi |
-| Có xử lý được schema change không? | Migration là một bước triển khai có kiểm soát, có backup và phương án quay lại |
+| What if the server loses power or reboots? | Docker starts on boot; appropriate restart policies; post-incident verification runbook |
+| What if the database or disk fails? | Off-volume/off-host backup schedule and **periodic restore drills**; disk usage monitoring |
+| What if a bad release is deployed? | Retained previous image/tag and rollback procedure; assessment of whether DB migrations are rollback-compatible |
+| Who can reach service ports? | Firewall, TLS/reverse proxy, only necessary ports open, never expose Postgres directly |
+| How are passwords/tokens supplied? | Proper secrets management, restricted file/CI permissions; never commit `.env.prod` |
+| Are host resources sufficient? | Headroom for CPU, RAM, disk, I/O, log rotation, monitoring, and alerting |
+| Is the app ready or merely `running`? | Meaningful healthchecks, metrics/logs, smoke tests, and alerts when services fail |
+| How are schema changes handled? | Controlled migration step with backups and a fallback plan |
 
-Compose hỗ trợ khai báo `secrets` từ file hoặc nguồn phù hợp để mount vào `/run/secrets/...` **nếu ứng dụng/image hỗ trợ đọc secret qua file**; ví dụ PostgreSQL hỗ trợ biến `POSTGRES_PASSWORD_FILE`. Tuy nhiên, khi nguồn secret là file plaintext trên host, Compose **không tự mã hóa hoặc xoay vòng bí mật**. Quyền file, phương thức cung cấp và sao lưu secret vẫn là trách nhiệm vận hành. Không lấy ví dụ `DB_PASSWORD` trong environment ở trên làm chuẩn bảo mật bắt buộc cho production.
+Compose supports declaring `secrets` from files or suitable sources mounted at `/run/secrets/...` **if the application/image supports reading secrets from files**; for example, PostgreSQL supports `POSTGRES_PASSWORD_FILE`. However, when the secret source is a plaintext file on the host, Compose **does not encrypt or rotate secrets**. File permissions, delivery mechanisms, and secret backups remain operational responsibilities. Do not treat the `DB_PASSWORD` in `environment` above as a mandatory security standard for production.
 
-### 7.3. Rollback và giới hạn chịu lỗi
+### 7.3. Rollback and Fault-Tolerance Limits
 
-Nếu phiên bản mới gây lỗi, có thể đặt lại `APP_IMAGE` về bản image trước và áp dụng lại `docker compose up -d`, **sau khi** đánh giá tính tương thích dữ liệu. Khi migration đã thay đổi schema không thể đảo ngược, chỉ đổi image cũ có thể không đủ; cần kế hoạch phục hồi database đã thử nghiệm.
+If a new release introduces bugs, you can revert `APP_IMAGE` to the prior version and re-run `docker compose up -d`, **after** assessing data compatibility. When a migration has applied irreversible schema changes, simply rolling back the image is insufficient; a tested database recovery plan is needed.
 
-Không dùng `docker compose down --volumes` cho project production để `khởi động lại từ đầu`: tùy cấu hình, lệnh này **xóa named volumes khai báo trong project**, có thể làm mất dữ liệu. `down` thông thường cũng làm gián đoạn dịch vụ vì gỡ container/network; khi chỉ cần áp dụng phiên bản mới, `up -d` là thao tác thường gặp hơn.
+Do not run `docker compose down --volumes` on a production project to "start fresh": depending on configuration, this command **deletes project-declared named volumes**, risking data loss. Even plain `down` causes downtime because it tears down containers and networks; when applying a new version, `up -d` is the standard operation.
 
-Một máy chủ duy nhất còn là điểm lỗi chung cho ứng dụng, database và các service phụ. Nếu yêu cầu không gián đoạn khi host chết, phân phối replica qua nhiều node hoặc tự động chuyển dịch vụ sang máy khác, cần thiết kế kiến trúc và nền tảng điều phối thích hợp; bản thân Compose không bảo đảm các khả năng đó.
+A single host is also a shared point of failure for the application, database, and supporting services. If zero downtime on host failure, distributing replicas across multiple nodes, or automatic failover to another machine is required, design an architecture and orchestration platform accordingly; Compose alone does not provide those guarantees.
 
-## 8. Những đặc điểm dùng chung nhưng mang ý nghĩa khác nhau
+## 8. Shared Features That Mean Different Things Across Scopes
 
-### 8.1. `depends_on` và healthcheck
+### 8.1. `depends_on` and Healthchecks
 
-Với `depends_on: condition: service_healthy`, Compose kiểm tra trạng thái health trước khi khởi chạy service phụ thuộc theo lần dựng stack. Nhưng:
+With `depends_on: condition: service_healthy`, Compose checks health status before starting the dependent service during stack startup. However:
 
-- Database `healthy` chưa có nghĩa migration xong; test runner phải đợi đủ điều kiện nghiệp vụ.
-- Healthcheck chỉ tốt khi lệnh kiểm tra phản ánh đúng mức sẵn sàng. Nếu image không có `curl`, `wget` hoặc script được khai báo, healthcheck sẽ lỗi.
-- Kết nối có thể mất **sau khi** ứng dụng đã chạy. Ứng dụng cần timeout, retry có giới hạn và xử lý lỗi; Compose không thay thế cơ chế phục hồi kết nối trong code.
+- A `healthy` database does not mean migrations have completed; a test runner must still wait for application-level readiness.
+- A healthcheck is only as good as its probe command. If an image lacks `curl`, `wget`, or the configured script, the healthcheck will fail.
+- Connectivity can drop **after** the application is running. Applications need timeouts, bounded retries, and error handling; Compose does not replace connection recovery in code.
 
-### 8.2. Network và ports
+### 8.2. Networks and Ports
 
-- `ports` nối cổng host với cổng container, ví dụ `127.0.0.1:3000:3000`. Nó phục vụ truy cập từ bên ngoài network Compose; container cùng network thường dùng trực tiếp `app:3000`.
-- `expose` có thể ghi chú cổng nội bộ nhưng không bắt buộc để hai container cùng network truy cập nhau; không nên nhầm nó với publish ra host.
-- Publish `5432:5432` cho Postgres chỉ khi có nhu cầu cụ thể và đã giới hạn truy cập. Thông thường app và test runner giao tiếp với `db:5432` qua network nội bộ là đủ.
-- Nhiều project Compose trên một host có thể dùng cùng cổng container nhưng **không thể cùng bind một host IP:port** tại cùng thời điểm. Đây là nguyên nhân phổ biến khiến hai job CI chạy song song xung đột.
+- `ports` maps a host port to a container port, e.g., `127.0.0.1:3000:3000`. It serves access from outside the Compose network; containers on the same network normally use `app:3000` directly.
+- `expose` documents internal ports but is not required for two containers on the same network to talk to each other; do not confuse it with publishing to the host.
+- Publish `5432:5432` for Postgres only when specifically needed and access-restricted. Normally, the app and test runner communicate with `db:5432` over the internal network.
+- Multiple Compose projects on one host can use the same container ports, yet they **cannot bind the same host IP:port** simultaneously. This is a common cause of conflicts between concurrent CI jobs.
 
-### 8.3. Volume và vòng đời dữ liệu
+### 8.3. Volumes and Data Lifecycle
 
-| Thao tác | Kết quả thường gặp |
+| Operation | Typical Outcome |
 | --- | --- |
-| `docker compose stop` | Dừng container, không chủ động gỡ named volume |
-| `docker compose down` | Gỡ container và network của project; giữ named volume theo mặc định |
-| `docker compose down --volumes` | Gỡ cả named volume khai báo trong project và anonymous volume gắn với container; nguy hiểm khi chứa dữ liệu cần giữ |
-| `docker compose up -d` sau sửa image/config | Tạo hoặc tạo lại container cần thiết; named volume được gắn lại nếu không bị xóa |
+| `docker compose stop` | Stops containers without deleting named volumes |
+| `docker compose down` | Removes project containers and networks; keeps named volumes by default |
+| `docker compose down --volumes` | Also removes project-declared named volumes and container anonymous volumes; dangerous when holding data to keep |
+| `docker compose up -d` after image/config edits | Creates or recreates needed containers; reattaches named volumes if not deleted |
 
-Vì vậy, test cần cleanup mạnh để bảo đảm dữ liệu sạch; production cần kỷ luật backup và tránh lệnh phá hủy volume. Hai môi trường có thể dùng **cùng cú pháp**, nhưng chính sách dữ liệu khác nhau hoàn toàn.
+Consequently, tests require aggressive cleanup to guarantee clean state, whereas production requires backup discipline and avoiding volume-destroying commands. Two environments may share **the same syntax**, yet have completely opposite data policies.
 
-### 8.4. Biến môi trường và secrets
+### 8.4. Environment Variables and Secrets
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-1. File `.env` hoặc tùy chọn `--env-file` chủ yếu cung cấp giá trị **để Compose nội suy** ký hiệu `${VARIABLE}` và một số thiết lập Compose; chúng không tự động bảo đảm mọi biến đều có trong container.
-2. `environment` hoặc `env_file` của **service** mới quy định biến nào được đưa vào môi trường tiến trình container.
-3. `secrets` thường đưa giá trị vào file bên trong container thay vì biến environment, nhưng an toàn cuối cùng phụ thuộc nguồn secret, quyền file và cách ứng dụng sử dụng.
+1. `.env` files or `--env-file` primarily provide values **for Compose to interpolate** `${VARIABLE}` expressions and certain Compose settings; they do not automatically guarantee every variable appears inside containers.
+2. Service-level `environment` or `env_file` determines which variables enter the container process environment.
+3. `secrets` typically place values into files inside containers rather than environment variables, though overall security depends on the secret source, file permissions, and how the app consumes them.
 
-Môi trường dev có thể dùng mật khẩu giả, CI nên cấp giá trị tạm thời và không tái sử dụng production credentials; production cần nguồn secret đáng tin cậy, tránh lộ qua Git, log và bản cấu hình xuất ra.
+Dev environments can use dummy passwords, CI should provision ephemeral credentials and never reuse production secrets, and production requires trusted secret sources kept out of Git, logs, and exported config output.
 
-## 9. Quy trình chọn phạm vi trong thực tế
+## 9. Practical Workflow for Identifying Scope
 
-Khi nhận yêu cầu `hãy dockerize hệ thống bằng Compose`, hãy hỏi lần lượt:
+When asked to "dockerize the system with Compose", ask in order:
 
-1. **Ai sử dụng stack và trong bao lâu?** Lập trình viên chạy theo buổi → dev; CI chạy theo job → test; người dùng cuối phụ thuộc dịch vụ liên tục → deployment.
-2. **Dữ liệu có thể xóa không?** Nếu có và phải cô lập mỗi lần chạy → test. Nếu cần giữ để phát triển → volume dev. Nếu là dữ liệu thật → backup/restore, bảo vệ volume và kế hoạch migration.
-3. **Mã nguồn thay đổi theo cách nào?** Dev thường bind mount/hot reload; test chạy commit xác định; triển khai dùng image đã xác minh với phiên bản rõ ràng.
-4. **Đường truy cập và yêu cầu bảo mật là gì?** Debug port thường chỉ loopback; test giao tiếp trong network; triển khai thực tế cần TLS, firewall và kiểm soát quyền.
-5. **Nếu host hỏng, mức gián đoạn có được chấp nhận không?** Nếu **không**, một stack Compose trên một host chưa đáp ứng yêu cầu; đánh giá mô hình nhiều host, lưu trữ và cơ chế khôi phục phù hợp.
+1. **Who uses the stack and for how long?** Developers per session → dev; CI per job → test; end users relying on continuous uptime → deployment.
+2. **Can the data be deleted?** If yes and it must be isolated per run → test. If kept for development → dev volume. If real user data → backups/restore, volume protection, and migration planning.
+3. **How does source code change?** Dev typically uses bind mounts/hot reload; test runs a specific commit; deployment uses verified versioned images.
+4. **What are the access paths and security requirements?** Debug ports are typically loopback-only; tests communicate inside the network; real deployments need TLS, firewalls, and access control.
+5. **If the host fails, is the resulting downtime acceptable?** If **no**, a single-host Compose stack is insufficient; evaluate multi-host topologies, storage, and recovery mechanisms.
 
-### Tình huống A: Nhóm ba người làm API trên laptop
+### Scenario A: Three-Person Team Building an API on Laptops
 
-Chọn Compose cho **phát triển**: `app + db`, bind mount mã, cổng API loopback, log trực tiếp, password phát triển riêng. Dữ liệu có thể lưu ở volume để tiện kiểm tra thủ công. Không cần tự động failover giữa laptop.
+Choose Compose for **development**: `app + db`, bind-mounted code, loopback API port, live logs, dedicated dev passwords. Data can persist in a volume for manual inspection. Cross-laptop automatic failover is unnecessary.
 
-### Tình huống B: Mỗi pull request phải chạy test API–PostgreSQL
+### Scenario B: Every Pull Request Must Run API–PostgreSQL Tests
 
-Chọn Compose cho **kiểm thử tích hợp**: mỗi job một project name, build từ commit, test chạy qua network nội bộ, database có migration/fixture riêng, lấy exit code của test và dọn `down --volumes` trên project test. Không dùng dữ liệu dev hoặc production.
+Choose Compose for **integration testing**: unique project name per job, build from commit, tests run over internal network, database gets fresh migrations/fixtures, capture test exit code, and tear down with `down --volumes` on the test project only. Never touch dev or production data.
 
-### Tình huống C: Ứng dụng nội bộ nhỏ chạy trên một VPS
+### Scenario C: Small Internal App Running on a Single VPS
 
-Có thể chọn Compose cho **triển khai một máy chủ** nếu chấp nhận rủi ro mất host: image được pin, restart policy, reverse proxy/TLS, secrets, backup/restore, healthcheck, theo dõi log/disk và kế hoạch cập nhật. Compose giúp đơn giản hóa vận hành nhưng **không làm VPS thành cụm high availability**.
+Compose can be chosen for **single-host deployment** if host outage risk is acceptable: pinned images, restart policies, reverse proxy/TLS, secrets, backups/restore, healthchecks, log/disk monitoring, and an update plan. Compose simplifies operations, yet **it does not turn a VPS into a high-availability cluster**.
 
-### Tình huống D: Dịch vụ thanh toán bắt buộc tiếp tục chạy nếu một host bị hỏng
+### Scenario D: Payment Service That Must Stay Up If a Host Dies
 
-Không xem cấu hình Compose trên một máy là đủ. Cần thiết kế khả năng chịu lỗi liên host, database/volume phù hợp, cân bằng tải và nền tảng điều phối hoặc giải pháp hạ tầng đáp ứng SLA. Compose vẫn có thể hữu ích để phát triển hoặc test các thành phần của hệ thống này.
+Do not treat a single-host Compose setup as sufficient. You must design cross-host fault tolerance, resilient database/storage, load balancing, and an orchestration platform or infrastructure meeting the SLA. Compose can still be valuable for developing or testing components of that system.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| API báo `connection refused` lúc khởi động | Database chưa sẵn sàng hoặc app dùng `localhost` thay vì `db` | Dùng DNS service, healthcheck phù hợp, retry trong app; kiểm tra migration |
-| CI job thứ hai lỗi `port is already allocated` | Hai project cùng publish một host port | Hạn chế publish trong test; dùng tên project riêng và network nội bộ |
-| Sửa mã mà container không phản ánh thay đổi | Không bind mount hoặc dev process không hot reload | Kiểm tra cấu hình override, mount path và lệnh dev |
-| Database `mất dữ liệu` sau cleanup | Đã dùng `down --volumes` với project chứa dữ liệu cần giữ | Kiểm tra project/file trước khi dọn; quản lý backup/restore; không dùng lệnh này cho production |
-| App chạy `Up` nhưng client không gọi được | Healthcheck quá nông, bind cổng sai, firewall/proxy/TLS lỗi | Kiểm tra `ps`, `logs`, `ports`, proxy, rồi thử request từ ngoài host |
-| Hai môi trường dùng nhầm database | Credential, volume external hoặc endpoint chia sẻ | Tách project, networks, dữ liệu, secrets và quy trình phát hành |
-| Deploy đã `restart` nhưng host mất thì tất cả vẫn ngừng | Restart policy chỉ tác động ở mức container/Engine | Đánh giá yêu cầu failover nhiều host và kiến trúc phù hợp |
+| API logs `connection refused` on startup | Database not ready yet or app uses `localhost` instead of `db` | Use service DNS, proper healthcheck, and app retries; check migrations |
+| Second CI job fails with `port is already allocated` | Two projects publishing the same host port | Avoid publishing ports in tests; use unique project names and internal networks |
+| Source edits do not reflect in container | Missing bind mount or dev process lacks hot reload | Check override config, mount path, and dev command |
+| Database "lost data" after cleanup | Ran `down --volumes` on a project holding data to keep | Verify project/files before cleanup; manage backups/restore; never run this in production |
+| App shows `Up` but clients cannot reach it | Superficial healthcheck, wrong port binding, or firewall/proxy/TLS misconfiguration | Inspect `ps`, `logs`, `ports`, proxy config, and test requests from outside host |
+| Two environments accidentally share a database | Shared credentials, external volume, or endpoint | Separate projects, networks, data, secrets, and release pipelines |
+| Deployment had `restart` configured, yet everything stopped when host died | Restart policies only operate at the container/Engine level | Evaluate multi-host failover requirements and suitable architecture |
 
-Để phân tích sự cố, bắt đầu bằng `docker compose ... ps`, `logs --tail=100 <service>`, `config`, và nếu cần `exec` vào service để kiểm tra DNS/port nội bộ. Luôn truyền **cùng project name, env file và bộ `-f`** với lần `up` để tránh nhìn nhầm stack.
+To analyze issues, start with `docker compose ... ps`, `logs --tail=100 <service>`, `config`, and if needed `exec` into a service to test internal DNS/ports. Always pass **the same project name, env file, and `-f` set** as used during `up` so you do not inspect the wrong stack.
 
-## 11. Bài luyện tập nhận diện phạm vi
+## 11. Scope Identification Practice Exercises
 
-**Bài 1.** Pipeline chạy 20 nhánh cùng lúc. Mỗi nhánh cần PostgreSQL độc lập, test tự quyết định pass/fail; lỗi bind cổng `5432` xảy ra liên tục. Hãy chọn phạm vi, đề xuất cách gọi service và cách cleanup.
+**Exercise 1.** A pipeline runs 20 branches concurrently. Each branch needs an independent PostgreSQL instance, tests decide pass/fail automatically, and port `5432` binding errors happen constantly. Identify the scope and propose how services should connect and clean up.
 
-**Gợi ý đáp án:** Đây là kiểm thử tích hợp. Dùng `-p` riêng cho mỗi job, gọi database qua `db:5432` trong project network, không publish `5432` lên host nếu không cần. Lưu kết quả test rồi `down --volumes` **đúng project test**.
+**Suggested Answer:** This is integration testing. Pass a unique `-p` per job, reach the database via `db:5432` inside the project network, and avoid publishing `5432` to the host unless needed. Save test results, then run `down --volumes` **for that test project only**.
 
-**Bài 2.** API trên VPS cần duy trì dữ liệu bán hàng. Một người đề xuất `docker compose down -v && docker compose up -d` mỗi khi phát hành. Hãy chỉ ra rủi ro và quy trình tốt hơn.
+**Exercise 2.** An API on a VPS must preserve sales data. Someone proposes running `docker compose down -v && docker compose up -d` on every release. Point out the risk and propose a better workflow.
 
-**Gợi ý đáp án:** `down -v` có thể xóa volume database. Cần backup đã kiểm chứng, image có phiên bản rõ ràng, migration có kiểm soát, `pull` và `up -d` theo kế hoạch, kiểm tra health/smoke test và khả năng rollback.
+**Suggested Answer:** `down -v` can delete the database volume. You need verified backups, explicitly versioned images, controlled migrations, planned `pull` and `up -d`, health/smoke checks, and rollback readiness.
 
-**Bài 3.** Khách hàng yêu cầu ứng dụng luôn phục vụ dù máy chủ chính chết. Hãy giải thích vì sao thêm `restart: always` vào Compose chưa đáp ứng điều kiện.
+**Exercise 3.** A client requires the app to keep serving even if the primary server dies. Explain why adding `restart: always` in Compose does not meet this requirement.
 
-**Gợi ý đáp án:** Restart policy chỉ khởi động lại container trên Engine còn hoạt động theo chính sách tương ứng; không tạo máy dự phòng, sao chép dữ liệu, chuyển mạng hoặc điều phối failover sang host khác. Cần thiết kế high availability nhiều host.
+**Suggested Answer:** A restart policy only restarts containers on a functioning Docker Engine according to policy; it does not provision standby hosts, replicate data, reroute networking, or orchestrate failover to another host. Multi-host high availability architecture is required.
 
-## 12. Checklist trước khi áp dụng Compose
+## 12. Checklist Before Adopting Compose
 
-- [ ] Xác định rõ đây là dev, test hay triển khai trên một host và người chịu trách nhiệm vận hành.
-- [ ] Dịch vụ, network, volume, cổng và healthcheck phản ánh đúng nhu cầu môi trường.
-- [ ] Mọi service phụ thuộc có cách xử lý readiness và lỗi kết nối về sau.
-- [ ] Project name và tài nguyên test được cô lập; không dùng chung dữ liệu sản xuất.
-- [ ] Có quy tắc rõ ràng cho volume: giữ dữ liệu gì, xóa khi nào, backup/restore ra sao.
-- [ ] Image, biến môi trường và secret có nguồn tin cậy, không hardcode credential thật vào Git.
-- [ ] Có bước `config`, `ps`, `logs` và kiểm tra chức năng sau `up`.
-- [ ] Nếu là production, đã xác định khả năng downtime khi host hỏng và điều kiện cần chuyển sang kiến trúc chịu lỗi.
+- [ ] Clearly identify whether the stack is for dev, test, or single-host deployment, and who owns operations.
+- [ ] Services, networks, volumes, ports, and healthchecks match the target environment's requirements.
+- [ ] Dependent services handle both initial readiness and subsequent connection failures.
+- [ ] Test project names and resources are isolated; production data is never shared.
+- [ ] Clear volume rules exist: what data is retained, when it may be deleted, and how backup/restore work.
+- [ ] Images, environment variables, and secrets come from trusted sources; real credentials are never hardcoded in Git.
+- [ ] Post-`up` steps include `config`, `ps`, `logs`, and functional verification.
+- [ ] For production, potential downtime on host failure and triggers for moving to a fault-tolerant architecture have been documented.
 
-**Ghi nhớ:** Docker Compose là công cụ khai báo và vận hành stack nhiều container hiệu quả trong cả ba bối cảnh. Việc chọn đúng phạm vi nằm ở **mục tiêu và yêu cầu vận hành**: dev ưu tiên vòng lặp sửa mã, test ưu tiên cô lập/tái lập, triển khai một host ưu tiên vận hành bền vững và khôi phục; yêu cầu high availability nhiều máy chủ cần được giải quyết ở cấp kiến trúc rộng hơn.
+**Key takeaway:** Docker Compose is an effective tool for declaring and operating multi-container stacks across all three contexts. Choosing the right scope comes down to **operational goals and requirements**: dev prioritizes the code-edit loop, test prioritizes isolation/repeatability, and single-host deployment prioritizes durable operations and recoverability; multi-host high availability must be solved at a broader architectural level.

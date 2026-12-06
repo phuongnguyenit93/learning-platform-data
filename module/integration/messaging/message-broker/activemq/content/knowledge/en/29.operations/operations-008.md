@@ -1,22 +1,22 @@
-# Triển khai một hoặc nhiều broker trên Kubernetes với danh tính và lưu trữ ổn định
+# Deploying Single or Multiple Brokers on Kubernetes with Stable Identity and Storage
 
-> **Chương:** Vận hành  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Phạm vi:** Triển khai broker stateful trên Kubernetes, giữ nguyên **network identity, broker identity và persistent store** khi Pod bị thay thế hoặc chuyển node. Ví dụ chính dùng image Apache ActiveMQ Artemis **2.40.0**, StatefulSet, headless Service và PersistentVolumeClaim; cuối bài đối chiếu ActiveMQ Classic.
+> **Chapter:** Operations  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis in asynchronous communication with queues, topics, routing, and JMS; practicing Java producers/consumers, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Scope:** Deploying stateful brokers on Kubernetes while preserving **network identity, broker identity, and persistent store** when Pods are replaced or rescheduled across nodes. Main examples use Apache ActiveMQ Artemis **2.40.0** image, StatefulSet, headless Service, and PersistentVolumeClaim; ActiveMQ Classic is compared near the end.
 
-## 1. Broker là workload có trạng thái
+## 1. A Broker Is a Stateful Workload
 
-Broker giữ nhiều dữ liệu mà không thể xem như cache của một Pod:
+A broker holds state that cannot be treated as a single Pod's ephemeral cache:
 
-- Message persistent chưa được consumer ACK.
-- Queue references, durable topic subscriptions và backlog.
-- Journal, paging và large-message files.
-- Transaction/acknowledgment state và dữ liệu phục hồi.
-- Cấu hình broker, security users/roles và thông tin nhận diện node.
+- Persistent messages not yet ACKed by consumers.
+- Queue references, durable topic subscriptions, and backlog.
+- Journal, paging, and large-message files.
+- Transaction/acknowledgment state and recovery metadata.
+- Broker configuration, security users/roles, and node identity details.
 
-Nếu chạy broker bằng `Deployment` với `emptyDir`, Pod bị thay thế có thể tạo instance mới không có journal cũ. Nếu mount cùng một volume cho nhiều broker active, hai process có thể cùng ghi vào một store và làm hỏng dữ liệu. Nếu tạo nhiều replica mà không cấu hình cluster/HA, Kubernetes chỉ tạo nhiều process broker độc lập; nó không tự đồng bộ queue.
+Running a broker via `Deployment` with `emptyDir` means a replaced Pod can spin up a fresh instance missing the old journal. Mounting the same volume into multiple active brokers lets two processes write to one store and corrupt data. Scaling replicas without cluster/HA configuration just creates independent broker processes; Kubernetes does not automatically synchronize queues.
 
-StatefulSet cung cấp ordinal ổn định, hostname ổn định và PVC riêng gắn với ordinal. Ví dụ `artemis-0` khi bị reschedule có thể gắn lại claim `data-artemis-0` nếu storage provisioner và topology cho phép. Đây là nền tảng phù hợp cho broker stateful, nhưng **StatefulSet không tự cấu hình replication, cluster hoặc failover của ActiveMQ**.
+StatefulSet provides stable ordinals, stable hostnames, and dedicated PVCs bound to ordinals. For instance, when `artemis-0` is rescheduled, it can reattach claim `data-artemis-0` if the storage provisioner and topology permit. This provides a suitable foundation for stateful brokers, yet **StatefulSet does not automatically configure ActiveMQ replication, clustering, or failover**.
 
 ~~~mermaid
 flowchart TD
@@ -30,26 +30,26 @@ flowchart TD
     C --> P1
 ~~~
 
-**Các lớp identity cần phân biệt:**
+**Identity layers to distinguish:**
 
-| Lớp | Ví dụ | Cơ chế giữ ổn định |
+| Layer | Example | Stability Mechanism |
 |---|---|---|
 | Kubernetes Pod | `artemis-0` | StatefulSet ordinal |
 | Network | `artemis-0.artemis-headless.messaging.svc.cluster.local` | Headless Service + DNS |
 | Storage | `data-artemis-0` | PVC template + PV |
-| Broker | Artemis node ID hoặc Classic `brokerName` | Broker config và persisted instance data |
+| Broker | Artemis node ID or Classic `brokerName` | Broker config and persisted instance data |
 
-Pod name ổn định không có nghĩa broker node ID được tạo lại tùy ý. Với Artemis, thông tin node/instance có thể nằm trong instance data. Không clone nguyên PVC của broker A để tạo broker B độc lập rồi cho cả hai cùng chạy: identity và journal có thể bị trùng.
+A stable Pod name does not mean the broker node ID can be regenerated arbitrarily. With Artemis, node/instance details may live inside persisted instance data. Never clone broker A's PVC to create an independent broker B and run both simultaneously: identities and journals can collide.
 
-## 2. Chọn mô hình trước khi viết YAML
+## 2. Choosing a Topology Before Writing YAML
 
-### 2.1. Một broker độc lập
+### 2.1. Single Independent Broker
 
-Một StatefulSet `replicas: 1`, một PVC và một Service phù hợp cho lab hoặc workload chấp nhận downtime khi broker restart. Pod có tên ổn định; volume chứa broker instance được mount lại sau khi Pod thay thế. Client kết nối qua Service ổn định. Đây **không phải HA**: khi Pod dừng, producer/consumer vẫn bị gián đoạn.
+A StatefulSet with `replicas: 1`, one PVC, and one Service works for labs or workloads that tolerate downtime during broker restarts. The Pod keeps a stable name; the volume containing the broker instance reattaches after Pod replacement. Clients connect via a stable Service. This is **not HA**: when the Pod stops, producers/consumers experience disruption.
 
-### 2.2. Nhiều broker độc lập
+### 2.2. Multiple Independent Brokers
 
-Nếu cần broker tách biệt theo ứng dụng, tenant hoặc failure domain, tạo **mỗi broker một StatefulSet/PVC/configuration**:
+If brokers must be isolated by application, tenant, or failure domain, create **one StatefulSet/PVC/configuration per broker**:
 
 ~~~text
 namespace messaging
@@ -58,28 +58,28 @@ namespace messaging
   artemis-audit-0    -> PVC data-artemis-audit-0
 ~~~
 
-Các broker này không tự chia sẻ queue. Client chọn đúng endpoint hoặc dùng routing/bridge/federation được cấu hình ở tầng broker.
+These brokers do not automatically share queues. Clients pick the right endpoint, or routing/bridges/federation are configured at the broker layer.
 
-### 2.3. Cluster hoặc HA pair
+### 2.3. Cluster or HA Pair
 
-- **Artemis cluster** cần cluster connection/discovery/connectors và node identity phù hợp. Mỗi broker active có store riêng; cluster routing không phải replication của mọi message trên mọi node.
-- **Artemis HA** cần primary/backup với replication hoặc shared-store theo topology được hỗ trợ. Backup phải được đồng bộ và có activation/fencing đúng.
-- **ActiveMQ Classic** có master/slave hoặc Network of Brokers với semantics riêng. Network connector chuyển message theo demand/policy; nó không tự biến hai broker thành một store HA.
-- Một Service Kubernetes chọn ngẫu nhiên mọi Pod trong HA pair có thể gửi client tới backup chưa active. Cần client failover hiểu topology hoặc endpoint chỉ chọn broker active bằng readiness/role đã kiểm chứng.
+- **Artemis cluster** requires cluster connections/discovery/connectors and proper node identities. Each active broker has its own store; cluster routing is not replication of every message onto every node.
+- **Artemis HA** requires primary/backup with replication or shared-store following a supported topology. Backups must stay synchronized with proper activation/fencing.
+- **ActiveMQ Classic** uses master/slave or Network of Brokers with distinct semantics. Network connectors forward messages by demand/policy; they do not turn two brokers into one HA store.
+- A Kubernetes Service randomly load-balancing across every Pod in an HA pair can send clients to an inactive backup. Use topology-aware client failover or endpoints selecting only the active broker via verified readiness/role.
 
-**Không tăng `replicas` từ 1 lên 3 chỉ để có HA.** Trước khi scale, phải có per-node configuration, unique identity, discovery/connectors, persistence và client failover được kiểm thử.
+**Never bump `replicas` from 1 to 3 expecting HA.** Before scaling, you must have per-node configuration, unique identities, discovery/connectors, persistence, and tested client failover.
 
-## 3. StatefulSet tạo network identity và volume như thế nào?
+## 3. How StatefulSet Creates Network Identity and Volumes
 
-Với StatefulSet `artemis`, headless Service `artemis-headless`, namespace `messaging`, Pod đầu tiên có hostname `artemis-0`. DNS mặc định:
+With StatefulSet `artemis`, headless Service `artemis-headless`, and namespace `messaging`, the first Pod has hostname `artemis-0`. Default DNS:
 
 ~~~text
 artemis-0.artemis-headless.messaging.svc.cluster.local
 ~~~
 
-Tên `cluster.local` là cluster domain mặc định; cụm có thể cấu hình domain khác.
+`cluster.local` is the default cluster domain; clusters may use a different domain.
 
-`volumeClaimTemplates` tên `data` tạo PVC:
+`volumeClaimTemplates` named `data` creates PVCs:
 
 ~~~text
 data-artemis-0
@@ -87,38 +87,38 @@ data-artemis-1
 data-artemis-2
 ~~~
 
-Khi `artemis-0` bị xóa và StatefulSet tạo Pod thay thế, controller dùng lại claim `data-artemis-0` nếu PVC vẫn tồn tại và mount thành công.
+When `artemis-0` is deleted and the StatefulSet creates a replacement Pod, the controller reuses claim `data-artemis-0` if the PVC still exists and mounts cleanly.
 
 ### 3.1. Headless Service
 
-StatefulSet tham chiếu `spec.serviceName` tới headless Service đã tồn tại. Service có `clusterIP: None` và quản lý DNS riêng của từng Pod. Nó phục vụ nhận diện peer trong topology, không phải load balancer thông thường cho ứng dụng.
+The StatefulSet references an existing headless Service via `spec.serviceName`. The Service sets `clusterIP: None` and manages per-Pod DNS records. It serves peer discovery in topologies, not general application load balancing.
 
-`publishNotReadyAddresses: true` hữu ích khi broker cần resolve peer trước khi Pod đạt readiness, nhưng DNS sẽ công bố cả endpoint chưa Ready. Với client traffic, dùng một Service riêng chỉ nhận Pod đủ điều kiện phục vụ.
+`publishNotReadyAddresses: true` helps when brokers need to resolve peers before Pods pass readiness, though DNS publishes NotReady endpoints too. For client traffic, use a separate Service selecting only eligible Ready Pods.
 
-### 3.2. PVC retention và access mode
+### 3.2. PVC Retention and Access Modes
 
-- `ReadWriteOnce`: volume read-write trên một node; nhiều Pod cùng node vẫn có thể truy cập.
-- `ReadWriteOncePod`: volume read-write chỉ cho một Pod trên cluster; cần CSI driver/sidecar tương thích.
-- `ReadWriteMany`: nhiều node có thể mount read-write nếu backend hỗ trợ. Nó không làm journal broker an toàn khi nhiều broker cùng ghi.
+- `ReadWriteOnce`: read-write mount on one node; multiple Pods on the same node can still access it.
+- `ReadWriteOncePod`: read-write mount restricted to one Pod across the cluster; requires compatible CSI driver/sidecar.
+- `ReadWriteMany`: multiple nodes can mount read-write if backend supports it. This does not make a broker journal safe for concurrent writes across multiple brokers.
 
-Kubernetes giữ PVC khi Pod bị xóa; PVC do StatefulSet tạo mặc định không bị xóa chỉ vì StatefulSet bị xóa hoặc scale down. Tuy vậy, xóa PVC có thể làm PV bị reclaim theo `persistentVolumeReclaimPolicy`. Phải kiểm tra StorageClass/PV trước khi thao tác.
+Kubernetes preserves PVCs when Pods are deleted; PVCs created by StatefulSet are not deleted by default when the StatefulSet is deleted or scaled down. However, deleting a PVC can trigger PV reclamation depending on `persistentVolumeReclaimPolicy`. Check the StorageClass/PV before taking action.
 
-## 4. Chọn storage cho journal và paging
+## 4. Selecting Storage for Journal and Paging
 
-Broker nhạy với **latency ghi bền vững, fsync, IOPS, throughput và filesystem consistency**. Không chọn storage chỉ dựa trên dung lượng.
+Brokers are sensitive to **durable write latency, fsync, IOPS, throughput, and filesystem consistency**. Never choose storage based solely on capacity.
 
-| Kiểu lưu trữ | Dùng khi | Điều cần kiểm tra |
+| Storage Type | Use When | What to Verify |
 |---|---|---|
-| Block volume qua CSI | Phương án thường dùng cho journal | IOPS/latency, fsync, detach/attach khi Pod chuyển node |
-| SSD-backed StorageClass | Persistent workload cao | Throughput ổn định, quota, burst credits |
-| Local PV | Cần latency thấp trên node cụ thể | Node failure, rescheduling và DR phức tạp |
-| Network filesystem/RWX | Chỉ khi broker/version/storage hỗ trợ rõ | Locking, cache consistency, shared-store semantics |
-| `emptyDir` | Cache hoặc dữ liệu tạm | Không dùng cho journal cần giữ qua Pod replacement |
-| `hostPath` | Lab node đơn | Không portable, phụ thuộc node, khó phục hồi |
+| Block volume via CSI | Standard choice for journals | IOPS/latency, fsync, detach/attach on Pod node moves |
+| SSD-backed StorageClass | High persistent workloads | Sustained throughput, quotas, burst credits |
+| Local PV | Low latency on a specific node | Node failure, rescheduling, and complex DR |
+| Network filesystem/RWX | Only when explicitly supported by broker/version/storage | Locking, cache consistency, shared-store semantics |
+| `emptyDir` | Caches or temporary scratch data | Never use for journals that must survive Pod replacement |
+| `hostPath` | Single-node labs | Non-portable, node-bound, hard to recover |
 
-Với Artemis replication HA, mỗi broker node thường có persistent storage riêng. Shared-store HA là mô hình khác; chỉ dùng shared filesystem khi storage đáp ứng locking/consistency mà broker hỗ trợ. **Không mount một PVC journal read-write cho hai broker active độc lập.**
+With Artemis replication HA, each broker node typically uses its own persistent storage. Shared-store HA is a different model; use a shared filesystem only when storage satisfies broker-supported locking/consistency guarantees. **Never mount one read-write journal PVC across two independent active brokers.**
 
-### 4.1. Ước lượng dung lượng
+### 4.1. Estimating Capacity
 
 \[
 D_{\text{required}} =
@@ -129,20 +129,20 @@ D_{\text{metadata}} +
 D_{\text{headroom}}.
 \]
 
-Backlog trong thời gian downstream gián đoạn có thể ước lượng:
+Backlog during downstream downtime can be estimated as:
 
 \[
 D_{\text{backlog}} \approx
 \lambda \times T_{\text{outage}} \times \bar{s},
 \]
 
-trong đó \(\lambda\) là message/giây, \(T_{\text{outage}}\) là giây và \(\bar{s}\) là byte/message. Đây mới là payload gần đúng; journal records, queue references, paging, replication và biên an toàn làm dung lượng thực lớn hơn.
+where \(\lambda\) is messages/second, \(T_{\text{outage}}\) is seconds, and \(\bar{s}\) is bytes/message. This only approximates payload; journal records, queue references, paging, replication, and safety margins push actual usage higher.
 
-Theo dõi disk free, page bytes, journal growth, oldest message age và dự báo thời gian đến watermark. Broker hết disk có thể từ chối producer hoặc mất khả năng vận hành tùy policy.
+Monitor free disk, page bytes, journal growth, oldest message age, and forecast time-to-watermark. Running out of disk can cause the broker to reject producers or halt operations depending on policy.
 
-## 5. Chuẩn bị namespace, Secret và image
+## 5. Preparing Namespace, Secrets, and Image
 
-Ví dụ dùng image chính thức `apache/activemq-artemis:2.40.0`. Với release này, container sử dụng các biến `ARTEMIS_USER`, `ARTEMIS_PASSWORD`, `ANONYMOUS_LOGIN` và thư mục instance `/var/lib/artemis-instance`. Đây là ví dụ version-pinned; production nên pin **digest** đã quét và kiểm tra chữ ký/provenance, không dùng tag `latest`.
+Examples use the official image `apache/activemq-artemis:2.40.0`. For this release, the container uses `ARTEMIS_USER`, `ARTEMIS_PASSWORD`, `ANONYMOUS_LOGIN`, and instance directory `/var/lib/artemis-instance`. This is a version-pinned example; production should pin a scanned **digest** with verified signatures/provenance, never the `latest` tag.
 
 ### 5.1. Namespace
 
@@ -150,9 +150,9 @@ Ví dụ dùng image chính thức `apache/activemq-artemis:2.40.0`. Với relea
 kubectl create namespace messaging
 ~~~
 
-### 5.2. Bootstrap administrator Secret
+### 5.2. Bootstrap Administrator Secret
 
-Tạo Secret qua secret manager/External Secrets hoặc pipeline bảo mật. Manifest sau chỉ minh họa cấu trúc; không commit password thật vào Git.
+Provision Secrets via a secret manager/External Secrets or secure pipeline. The manifest below only shows structure; never commit real passwords to Git.
 
 ~~~yaml
 apiVersion: v1
@@ -166,17 +166,17 @@ stringData:
   ARTEMIS_PASSWORD: REPLACE_FROM_SECRET_MANAGER
 ~~~
 
-Tài khoản này phục vụ bootstrap/admin, **không phải credential để mọi ứng dụng kết nối**. Tạo user/role riêng cho producer, consumer và operator, cấp quyền tối thiểu trên address/queue cần thiết.
+This account is for bootstrap/admin, **not a shared credential for applications to connect with**. Create distinct users/roles for producers, consumers, and operators, granting least-privilege permissions on required addresses/queues.
 
-**Secret rotation:** image dùng environment variables để tạo broker instance lần đầu. Khi PVC đã có instance/configuration, thay `ARTEMIS_PASSWORD` trong Secret không nhất thiết tự sửa password đã lưu trong broker security store. Rotation phải cập nhật identity trong broker theo quy trình hỗ trợ, đồng bộ Secret mới và restart/reconnect client có kiểm soát.
+**Secret rotation:** the image uses environment variables when creating the broker instance on first startup. Once the PVC holds an existing instance/configuration, changing `ARTEMIS_PASSWORD` in the Secret does not necessarily update passwords persisted in the broker's security store. Rotation must update identities inside the broker via supported procedures, sync the new Secret, and restart/reconnect clients cleanly.
 
-### 5.3. Credential ứng dụng
+### 5.3. Application Credentials
 
-Ứng dụng Java dùng Secret riêng, ví dụ `orders-jms-client` chứa `JMS_USERNAME` và `JMS_PASSWORD`. Không truyền bootstrap administrator Secret sang Pod ứng dụng. Broker admin, application identity và cluster/bridge identity là các vai trò khác nhau.
+Java apps use separate Secrets, e.g., `orders-jms-client` holding `JMS_USERNAME` and `JMS_PASSWORD`. Never pass the bootstrap administrator Secret into application Pods. Broker admin, application identities, and cluster/bridge identities are distinct roles.
 
-## 6. Manifest Artemis: Headless Service, client Service và StatefulSet
+## 6. Artemis Manifest: Headless Service, Client Service, and StatefulSet
 
-Manifest triển khai **một broker độc lập** trong namespace `messaging`. Điều chỉnh StorageClass, dung lượng, resource limits, image digest, Secret và NetworkPolicy theo cluster thực tế.
+This manifest deploys **one standalone broker** in namespace `messaging`. Tune StorageClass, capacity, resource limits, image digest, Secret, and NetworkPolicy to your cluster.
 
 ~~~yaml
 apiVersion: v1
@@ -300,45 +300,45 @@ spec:
             storage: 100Gi
 ~~~
 
-### 6.1. Hai Service có nhiệm vụ khác nhau
+### 6.1. Two Services Have Different Responsibilities
 
-- `artemis-headless` là governing service cho StatefulSet, cung cấp DNS riêng của Pod.
-- `artemis-client` là ClusterIP cho ứng dụng. Vì manifest chỉ có một replica, Service trỏ tới đúng broker đó.
-- Port 8161 được khai báo trong container để quản trị nội bộ, nhưng không expose qua `artemis-client`. Nếu cần console, tạo Service/Ingress riêng có authentication, TLS và network restriction.
+- `artemis-headless` is the governing service for the StatefulSet, providing per-Pod DNS.
+- `artemis-client` is the ClusterIP for applications. Because this manifest runs one replica, the Service routes to that single broker.
+- Port 8161 is declared on the container for internal management, not exposed via `artemis-client`. If Console access is needed, create a separate Service/Ingress with authentication, TLS, and network restrictions.
 
-Với cluster domain mặc định, endpoint client:
+With the default cluster domain, the client endpoint is:
 
 ~~~text
 artemis-client.messaging.svc.cluster.local:61616
 ~~~
 
-DNS riêng của broker:
+Per-broker DNS is:
 
 ~~~text
 artemis-0.artemis-headless.messaging.svc.cluster.local:61616
 ~~~
 
-### 6.2. Vì sao mount toàn bộ instance directory?
+### 6.2. Why Mount the Entire Instance Directory?
 
-Với image 2.40.0, `/var/lib/artemis-instance` chứa configuration và data của instance. Mount PVC vào đây giúp cấu hình, identity và store tiếp tục tồn tại khi container bị thay thế. Nếu chỉ mount một thư mục con mà broker lưu journal hoặc config ở nơi khác, dữ liệu vẫn có thể mất.
+In image 2.40.0, `/var/lib/artemis-instance` holds both instance configuration and data. Mounting the PVC here ensures config, identity, and store survive container replacement. Mounting only a subdirectory while the broker writes journal or config elsewhere can still lose data.
 
-**Không áp dụng đường dẫn này cho mọi tag Artemis.** Image mới có thể thay layout filesystem; đối chiếu tài liệu đúng image digest. Không dùng image version mới với volume path cũ chỉ vì manifest trước đó chạy được.
+**Do not assume this path holds for every Artemis tag.** Newer images may change filesystem layouts; verify against documentation for the exact image digest. Never point a new image version at an old volume path solely because an earlier manifest worked.
 
-### 6.3. Probe có giới hạn gì?
+### 6.3. What Are the Limits of These Probes?
 
-`startupProbe` cho broker thời gian khởi động và recover journal; ví dụ cho tối đa khoảng 300 giây. `readinessProbe` TCP chỉ xác nhận cổng Core đang accept TCP. Nó **không chứng minh** user authenticate được, queue đã provision, cluster/backup khỏe hoặc consumer xử lý message được.
+`startupProbe` gives the broker time to boot and recover its journal; here up to roughly 300 seconds. The TCP `readinessProbe` only confirms the Core port accepts TCP connections. It **does not prove** users can authenticate, queues are provisioned, cluster/backup peers are healthy, or consumers can process messages.
 
-Production có thể bổ sung broker-aware health check đã được xác minh theo release hoặc synthetic JMS probe bên ngoài. Không đặt liveness probe TCP quá nhạy: khi broker đang paging/recover dưới tải, restart liên tục có thể kéo dài recovery. Nếu tiến trình broker tự exit, Kubernetes đã restart container theo restart policy; chỉ thêm liveness khi có tín hiệu đáng tin để phát hiện deadlock không tự thoát.
+Production may add release-verified broker-aware health checks or external synthetic JMS probes. Do not set an aggressive TCP liveness probe: when the broker is paging/recovering under load, repeated restarts prolong recovery. If the broker process exits, Kubernetes restarts the container via its restart policy; add liveness only when you have a reliable signal for hung deadlocks that never exit.
 
-### 6.4. JVM và container memory
+### 6.4. JVM and Container Memory
 
-Memory limit không phải toàn bộ heap Java. Broker còn cần direct memory, thread stacks, metaspace, native allocations và page cache. Đặt heap qua cơ chế image/version hỗ trợ, giữ headroom dưới container limit và benchmark với paging/large messages. Không copy một giá trị `-Xmx` cố định cho mọi tải.
+Container memory limits are not 100% Java heap. Brokers also need direct memory, thread stacks, metaspace, native allocations, and page cache. Configure heap via the mechanism supported by the image/version, keep headroom below the container limit, and benchmark with paging/large messages. Never copy one fixed `-Xmx` across all workloads.
 
-## 7. StorageClass, access mode và dữ liệu sau Pod replacement
+## 7. StorageClass, Access Modes, and Data Across Pod Replacement
 
-### 7.1. Kiểm tra PVC
+### 7.1. Inspecting PVCs
 
-Với StatefulSet `artemis` và claim template `data`, PVC của Pod ordinal 0 là `data-artemis-0`:
+With StatefulSet `artemis` and claim template `data`, ordinal 0's PVC is `data-artemis-0`:
 
 ~~~bash
 kubectl get statefulset artemis -n messaging
@@ -348,61 +348,61 @@ kubectl describe pvc data-artemis-0 -n messaging
 kubectl get pv
 ~~~
 
-PVC `Pending` thường cho thấy StorageClass không tồn tại, provisioner không hoạt động, capacity/access mode không phù hợp hoặc topology không thể bind.
+A `Pending` PVC typically indicates a missing StorageClass, an inactive provisioner, mismatched capacity/access mode, or unbindable topology constraints.
 
-### 7.2. Chọn access mode
+### 7.2. Choosing an Access Mode
 
-- `ReadWriteOnce`: read-write mount trên một node; nhiều Pod cùng node vẫn có thể truy cập.
-- `ReadWriteOncePod`: read-write mount chỉ cho một Pod trên cluster; cần CSI driver/sidecar tương thích.
-- `ReadWriteMany`: nhiều node có thể mount read-write nếu backend hỗ trợ. Điều đó không làm journal broker an toàn khi nhiều broker cùng ghi.
+- `ReadWriteOnce`: read-write mount on one node; multiple Pods on that node can still access it.
+- `ReadWriteOncePod`: read-write mount restricted to one Pod across the cluster; requires compatible CSI driver/sidecar.
+- `ReadWriteMany`: multiple nodes can mount read-write if backend supports it. That does not make a broker journal safe for concurrent writes across multiple brokers.
 
-Với một broker process/claim, `ReadWriteOncePod` chặt hơn nếu CSI hỗ trợ. Manifest dùng `ReadWriteOnce` để tương thích rộng hơn; đổi sau khi xác minh storage driver.
+For one broker process/claim, `ReadWriteOncePod` is stricter where CSI supports it. The manifest uses `ReadWriteOnce` for broader compatibility; switch after verifying your storage driver.
 
-### 7.3. PVC retention và xóa dữ liệu
+### 7.3. PVC Retention and Deleting Data
 
-StatefulSet giữ PVC khi Pod bị xóa; PVC do `volumeClaimTemplates` tạo mặc định không bị xóa chỉ vì StatefulSet bị xóa hoặc scale down. Nhưng nếu operator xóa PVC, PV có thể được reclaim theo policy `Delete` hoặc `Retain`.
+StatefulSets keep PVCs when Pods are deleted; PVCs created by `volumeClaimTemplates` are not deleted by default when the StatefulSet is deleted or scaled down. However, if an operator deletes a PVC, its PV may be reclaimed under `Delete` or `Retain` policies.
 
-1. Trước khi xóa StatefulSet, xác nhận PVC/PV và reclaim policy.
-2. Backup broker store theo phương pháp nhất quán được hỗ trợ.
-3. Xác minh restore trong môi trường riêng.
-4. Chỉ xóa PVC khi có phê duyệt data-retirement và đã đối soát message/backlog.
-5. Không dùng `kubectl delete pvc` để sửa Pod Pending hoặc lỗi mount.
+1. Before deleting a StatefulSet, verify PVCs/PVs and reclaim policies.
+2. Back up the broker store using a consistent, supported method.
+3. Verify restore in an isolated environment.
+4. Delete PVCs only with data-retirement approval after reconciling messages/backlogs.
+5. Never use `kubectl delete pvc` to "fix" Pending Pods or mount errors.
 
-### 7.4. Snapshot journal
+### 7.4. Journal Snapshots
 
-Snapshot volume có thể là crash-consistent hoặc application-consistent tùy CSI/backend. Nếu broker đang ghi journal, snapshot không phối hợp với broker có thể không tương đương backup hợp lệ. Dùng broker-aware backup/quiesce hoặc quy trình snapshot được vendor/storage xác nhận; định kỳ restore test và đo RPO/RTO.
+Volume snapshots may be crash-consistent or application-consistent depending on CSI/backend. If the broker is actively writing to the journal, an uncoordinated snapshot may not equal a valid backup. Use broker-aware backups/quiesce or vendor/storage-verified snapshot procedures; test restores periodically and measure RPO/RTO.
 
-## 8. Graceful shutdown, rolling update và node drain
+## 8. Graceful Shutdown, Rolling Updates, and Node Drains
 
-### 8.1. Pod termination
+### 8.1. Pod Termination
 
-Khi Pod bị xóa hoặc node drain, kubelet gửi SIGTERM rồi chờ `terminationGracePeriodSeconds`. Ví dụ đặt 180 giây để broker có thời gian shutdown và đóng store. Giá trị thực dựa trên journal size và shutdown behavior của image.
+When a Pod is deleted or a node drains, kubelet sends SIGTERM and waits `terminationGracePeriodSeconds`. Here 180 seconds allows the broker time to shut down and close its store. Base actual values on journal size and image shutdown behavior.
 
-Không đặt grace period quá ngắn rồi thường xuyên buộc container kill. Shutdown không sạch làm lần khởi động sau recover journal lâu hơn và có thể tăng redelivery.
+Do not set a short grace period that routinely force-kills the container. Unclean shutdowns lengthen journal recovery on next startup and can increase redeliveries.
 
-### 8.2. `OnDelete` để nâng version có kiểm soát
+### 8.2. `OnDelete` for Controlled Version Upgrades
 
-Manifest dùng:
+The manifest sets:
 
 ~~~yaml
 updateStrategy:
   type: OnDelete
 ~~~
 
-Khi cập nhật image/config template, StatefulSet không tự thay Pod đang chạy. Operator thực hiện:
+When updating the image/config template, StatefulSet does not automatically replace running Pods. Operators perform:
 
-1. Backup/kiểm tra restore và đọc release notes.
-2. Cập nhật image digest/config revision.
-3. Xác nhận Pod khỏe và queue backlog trong ngưỡng.
-4. Xóa một Pod theo lịch bảo trì; StatefulSet tạo lại Pod cùng ordinal/PVC.
-5. Chờ broker recover, readiness và messaging smoke test PASS.
-6. Chỉ tiếp tục node tiếp theo nếu topology/HA cho phép.
+1. Back up / verify restore and read release notes.
+2. Update image digest/config revision.
+3. Confirm Pods are healthy and queue backlogs are within limits.
+4. Delete one Pod during the maintenance window; StatefulSet recreates the Pod with the same ordinal/PVC.
+5. Wait for broker recovery, readiness, and messaging smoke tests to PASS.
+6. Proceed to the next node only if topology/HA permits.
 
-Với một broker duy nhất, bước thay Pod tạo downtime; `OnDelete` không tạo HA. Với HA pair, cập nhật từng node theo thứ tự được hỗ trợ, giữ đủ backup state và không restart cả hai cùng lúc.
+With a single broker, replacing the Pod causes downtime; `OnDelete` does not provide HA. With an HA pair, update nodes in supported order, preserve backup state, and never restart both simultaneously.
 
 ### 8.3. PodDisruptionBudget
 
-PDB giới hạn voluntary disruption như eviction khi drain node; nó không ngăn node crash hoặc lỗi storage. Ví dụ cho cụm có **hai broker replica thực sự sẵn sàng phục vụ theo thiết kế**:
+A PDB limits voluntary disruptions such as evictions during node drains; it does not prevent node crashes or storage failures. Example for a cluster with **two broker replicas genuinely ready to serve by design**:
 
 ~~~yaml
 apiVersion: policy/v1
@@ -417,23 +417,23 @@ spec:
       app.kubernetes.io/name: artemis
 ~~~
 
-Không áp dụng PDB `minAvailable: 1` cho StatefulSet một Pod nếu cần drain node: eviction có thể bị chặn vì không thể giảm số Ready Pod xuống dưới một. Với primary/backup, PDB selector và readiness phải phản ánh trạng thái thực; nếu backup không được xem Ready, PDB có thể không cho drain như mong đợi.
+Do not apply a PDB with `minAvailable: 1` to a single-Pod StatefulSet if node drains are expected: evictions will be blocked because Ready Pods cannot drop below one. With primary/backup pairs, PDB selectors and readiness must reflect reality; if the backup is not considered Ready, the PDB may block drains unexpectedly.
 
-### 8.4. Placement cho HA
+### 8.4. Placement for HA
 
-Đặt primary và backup trên node/zone khác nhau bằng pod anti-affinity hoặc topology spread constraints. Nếu hai Pod cùng node/zone, một sự cố node/zone có thể làm mất cả hai. Spread rule phải phù hợp số node khả dụng; `requiredDuringScheduling` có thể khiến Pod Pending nếu cluster không đủ topology domains.
+Place primary and backup on distinct nodes/zones using pod anti-affinity or topology spread constraints. If both Pods land on the same node/zone, a single node/zone outage loses both. Spread rules must fit available nodes; `requiredDuringScheduling` can leave Pods Pending if the cluster lacks enough topology domains.
 
-## 9. Triển khai nhiều broker: tránh load balancing ngẫu nhiên
+## 9. Multi-Broker Deployments: Avoid Random Load Balancing
 
-| Mô hình | Kubernetes layout | Điều kiện broker |
+| Model | Kubernetes Layout | Broker Requirements |
 |---|---|---|
-| Nhiều broker độc lập | Mỗi broker một StatefulSet 1 replica, PVC/Service riêng | Config và identity riêng; app chọn broker theo domain |
-| Artemis cluster | StatefulSet/Operator nhiều Pod với headless DNS | Cluster connection/discovery, connector URI, unique node identity, cluster credentials |
-| Artemis HA primary/backup | Primary/backup workload và PVC theo HA design | Replication/shared store, activation/fencing, backup topology và client HA |
+| Multiple independent brokers | One 1-replica StatefulSet, PVC, and Service per broker | Separate configs and identities; apps select broker by domain |
+| Artemis cluster | Multi-Pod StatefulSet/Operator with headless DNS | Cluster connections/discovery, connector URIs, unique node identities, cluster credentials |
+| Artemis HA primary/backup | Primary/backup workloads and PVCs per HA design | Replication/shared store, activation/fencing, backup topology, and HA clients |
 
-### 9.1. Nhiều StatefulSet độc lập
+### 9.1. Multiple Independent StatefulSets
 
-Ví dụ đặt tên:
+Example naming:
 
 ~~~text
 artemis-orders
@@ -441,34 +441,34 @@ artemis-billing
 artemis-audit
 ~~~
 
-Mỗi StatefulSet có `replicas: 1`, headless Service riêng, PVC riêng, broker config riêng và client Service riêng. Nếu cần bridge giữa chúng, cấu hình bridge/federation ở broker theo đúng routing/security design.
+Each StatefulSet has `replicas: 1`, its own headless Service, PVC, broker config, and client Service. If bridging between them is needed, configure broker bridges/federation with proper routing/security designs.
 
-### 9.2. Artemis cluster
+### 9.2. Artemis Cluster
 
-Mỗi Pod cần peer discovery/connectors có thể resolve qua stable DNS. Không mặc định UDP multicast/JGroups multicast hoạt động trong mọi CNI/cloud network.
+Each Pod needs peer discovery/connectors resolvable via stable DNS. Do not assume UDP multicast/JGroups multicast works across every CNI/cloud network.
 
-Cấu hình cluster phải giải quyết:
+Cluster configuration must address:
 
-- Mỗi broker có identity/node ID riêng và persist đúng qua restart.
-- Connector tới peer dùng DNS/port truy cập được từ mọi Pod.
-- Cluster user/password và security permissions được quản lý riêng.
-- Address/queue routing type, redistribution và message load được hiểu đúng.
-- Khi node rời cluster, client/consumer và message ownership phục hồi theo policy.
-- Cluster connection không đồng nghĩa mọi message được replicate lên mọi node.
+- Each broker keeps a unique identity/node ID persisted across restarts.
+- Peer connectors use DNS/ports reachable from all Pods.
+- Cluster users/passwords and security permissions are managed separately.
+- Address/queue routing types, redistribution, and message load are clearly understood.
+- When a node leaves the cluster, clients/consumers and message ownership recover per policy.
+- Cluster connections do not mean every message is replicated to every node.
 
-Nếu dùng một StatefulSet `replicas: 3`, Kubernetes tạo ba PVC riêng, nhưng broker config trong cùng Pod template cũng giống nhau. Phải có **per-ordinal configuration** hoặc operator tạo broker identity/connector đúng cho từng Pod. Nếu không, node ID/broker name có thể trùng hoặc broker độc lập bị Service phân phối ngẫu nhiên.
+If using one StatefulSet with `replicas: 3`, Kubernetes creates three separate PVCs, yet broker config inside the shared Pod template is identical. You must supply **per-ordinal configuration** or use an operator that assigns unique broker identities/connectors per Pod. Otherwise, node IDs/broker names may collide or independent brokers may get randomly load-balanced by Services.
 
-### 9.3. Artemis HA pair
+### 9.3. Artemis HA Pair
 
-Để có primary/backup, cấu hình HA mode trong broker và storage theo replication hoặc shared store được hỗ trợ. Kubernetes chỉ đảm bảo Pod identity/PVC; nó không tự promote backup, fence primary cũ hay đồng bộ journal.
+For primary/backup, configure broker HA mode and storage via supported replication or shared store. Kubernetes only maintains Pod identity/PVCs; it does not promote backups, fence old primaries, or sync journals.
 
-Không đặt một Service ClusterIP round-robin lên cả primary và backup rồi cho mọi client kết nối qua đó. Dùng broker-aware HA client/topology hoặc Service chỉ chọn active endpoint bằng readiness/role được kiểm chứng.
+Never front both primary and backup with a single round-robin ClusterIP Service and point all clients there. Use broker-aware HA clients/topologies or Services selecting only the active endpoint via verified readiness/role.
 
-## 10. Network, TLS và security boundary
+## 10. Network, TLS, and Security Boundaries
 
 ### 10.1. NetworkPolicy
 
-Service `ClusterIP` chỉ giới hạn exposure ở cấp Service; Pod vẫn có thể nhận traffic nội bộ theo NetworkPolicy/CNI. Mẫu sau cho phép Pod `orders-api` trong namespace `orders` kết nối Artemis port 61616:
+A `ClusterIP` Service only scopes exposure at the Service layer; Pods can still receive internal traffic depending on NetworkPolicy/CNI. This sample permits `orders-api` Pods in namespace `orders` to reach Artemis on port 61616:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -495,56 +495,56 @@ spec:
           port: 61616
 ~~~
 
-NetworkPolicy có tính additive. Muốn default-deny ingress, cần policy deny mặc định phù hợp namespace và CNI hỗ trợ NetworkPolicy. Kiểm tra label namespace thật trước khi triển khai.
+NetworkPolicies are additive. For default-deny ingress, add an appropriate namespace default-deny policy on a CNI supporting NetworkPolicy. Verify actual namespace labels before deploying.
 
-### 10.2. TLS và management port
+### 10.2. TLS and Management Ports
 
-- Broker acceptor production dùng TLS với certificate/SAN đúng hostname client sử dụng.
-- Nếu client kết nối qua Service DNS, certificate cần phù hợp tên Service hoặc client phải kết nối endpoint được certificate bao phủ.
-- Port 8161 (console/management HTTP) chỉ mở cho admin network/gateway được kiểm soát; không thêm vào Service ứng dụng.
-- Quản lý certificate bằng Secret/CSI/secret operator; rotation bao gồm trust chain, broker reload/restart và client reconnect.
-- NetworkPolicy cần cho phép traffic cluster/HA/replication giữa broker peers ngoài port client, theo đúng topology.
+- Production broker acceptors should use TLS with certificates/SANs matching hostnames clients use.
+- If clients connect via Service DNS, certificates must match the Service name or clients must connect to covered endpoints.
+- Port 8161 (HTTP console/management) must be restricted to controlled admin networks/gateways; never expose it on the application Service.
+- Manage certificates via Secrets/CSI/secret operators; rotation includes trust chains, broker reloads/restarts, and client reconnects.
+- NetworkPolicies must also allow cluster/HA/replication traffic between broker peers beyond client ports, matching the topology.
 
-### 10.3. Security context và filesystem permissions
+### 10.3. Security Context and Filesystem Permissions
 
-Image Artemis 2.40.0 chạy bằng user không root `artemis`; PVC mount phải cho user đó quyền ghi. Nếu đặt `runAsUser`, `runAsGroup` hoặc `fsGroup`, xác minh UID/GID thật của image digest đang pin và hành vi CSI driver. Không sửa permission bằng `chmod -R 777` hoặc chạy broker root để né lỗi mount.
+Artemis 2.40.0 runs as non-root user `artemis`; mounted PVCs must grant write access to that user. When setting `runAsUser`, `runAsGroup`, or `fsGroup`, verify the actual UID/GID of the pinned image digest and CSI driver behavior. Never fix permissions with `chmod -R 777` or run the broker as root to bypass mount errors.
 
-## 11. ActiveMQ Classic trên Kubernetes
+## 11. ActiveMQ Classic on Kubernetes
 
-Classic cũng là workload stateful và dùng StatefulSet/PVC/headless Service theo nguyên lý Kubernetes, nhưng container, protocol, cấu hình và storage path khác Artemis.
+Classic is also a stateful workload using StatefulSet/PVC/headless Service on Kubernetes, though containers, protocols, configurations, and storage paths differ from Artemis.
 
-- Image Classic chính thức dùng repository `apache/activemq`; pin release tag/digest, không dùng `latest`.
-- Port 61616 thường là OpenWire connector; 8161 là web console trong image phổ biến.
-- Persistent data nằm ở đường dẫn broker resolve từ property `activemq.data`/`dataDirectory` trong `activemq.xml`. Kiểm tra image và cấu hình thật; **không mount đường dẫn `/var/lib/artemis-instance` của Artemis vào Classic**.
-- Mỗi Classic broker độc lập có `brokerName` riêng, connector và KahaDB path riêng.
-- Master/slave/shared storage hoặc Network of Brokers cần cấu hình storage/locking/network connector theo tài liệu Classic; StatefulSet không tự cung cấp semantics đó.
-- Durable topic subscriptions và message store cần được giữ trên PVC đúng broker.
+- Official Classic images use repository `apache/activemq`; pin release tags/digests, never `latest`.
+- Port 61616 is typically the OpenWire connector; 8161 is the web console in common images.
+- Persistent data resides where the broker resolves `activemq.data`/`dataDirectory` in `activemq.xml`. Inspect the actual image and config; **never mount Artemis's `/var/lib/artemis-instance` path into Classic**.
+- Each standalone Classic broker needs a unique `brokerName`, connectors, and KahaDB path.
+- Master/slave/shared storage or Network of Brokers require storage/locking/network connector configs per Classic docs; StatefulSet does not provide those semantics automatically.
+- Durable topic subscriptions and message stores must reside on the broker's dedicated PVC.
 
-Mảnh cấu hình Classic minh họa, cần hợp nhất vào `activemq.xml` hiện hữu:
+Illustrative Classic configuration fragment to merge into existing `activemq.xml`:
 
 ~~~xml
 <broker brokerName="orders-classic-0"
         dataDirectory="ACTIVEMQ_DATA_DIR"
         persistent="true">
     <!-- persistenceAdapter, transportConnectors,
-         plugins và destinationPolicy theo cấu hình broker -->
+         plugins, and destinationPolicy per broker config -->
 </broker>
 ~~~
 
-`ACTIVEMQ_DATA_DIR` là placeholder cần thay bằng đường dẫn thực tế mà image mount trên PVC. Không để hai broker độc lập dùng chung KahaDB directory. Nếu dùng HA shared store, chỉ làm theo mô hình file locking/shared filesystem được Classic hỗ trợ; một PVC `ReadWriteMany` bất kỳ không tự trở thành shared store an toàn.
+`ACTIVEMQ_DATA_DIR` is a placeholder to replace with the actual PVC-mounted path used by the image. Never let two independent brokers share a KahaDB directory. If using shared-store HA, follow only Classic-supported file locking/shared filesystem models; an arbitrary `ReadWriteMany` PVC does not automatically act as a safe shared store.
 
-## 12. Triển khai và xác minh trên cluster
+## 12. Deploying and Verifying on the Cluster
 
-### 12.1. Apply tài nguyên
+### 12.1. Applying Resources
 
-Lưu manifest thành `artemis-statefulset.yaml`, Secret được cấp riêng từ secret manager, rồi chạy:
+Save the manifest as `artemis-statefulset.yaml`, provision Secrets separately from your secret manager, then run:
 
 ~~~bash
 kubectl apply -f artemis-statefulset.yaml
 kubectl rollout status statefulset/artemis -n messaging --timeout=10m
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 kubectl get statefulset,pods,services,pvc -n messaging
@@ -554,9 +554,9 @@ kubectl get endpointslices -n messaging
 kubectl logs artemis-0 -n messaging
 ~~~
 
-Nếu Pod Pending, xem Events, PVC binding, StorageClass, node affinity và resource requests. Nếu Pod CrashLoopBackOff, kiểm tra log khởi động, Secret keys, volume permissions và cấu hình broker.
+If a Pod stays `Pending`, check Events, PVC binding, StorageClass, node affinity, and resource requests. If `CrashLoopBackOff`, inspect startup logs, Secret keys, volume permissions, and broker configuration.
 
-### 12.2. Xác minh identity
+### 12.2. Verifying Identity
 
 ~~~bash
 kubectl get pod artemis-0 -n messaging -o wide
@@ -565,11 +565,11 @@ kubectl get pvc data-artemis-0 -n messaging -o wide
 kubectl get service artemis-headless artemis-client -n messaging
 ~~~
 
-Xác nhận hostname Pod là `artemis-0`, PVC `data-artemis-0` ở trạng thái Bound, DNS headless resolve đúng Pod IP, Client Service có endpoint Ready và broker startup log load đúng persistent path.
+Confirm Pod hostname is `artemis-0`, PVC `data-artemis-0` is `Bound`, headless DNS resolves to the Pod IP, Client Service has a Ready endpoint, and broker startup logs open the expected persistent path.
 
-### 12.3. Test Pod replacement nhưng giữ storage
+### 12.3. Testing Pod Replacement While Preserving Storage
 
-Trong môi trường test, ghi persistent event với event ID, xác nhận queue depth, sau đó xóa **Pod**:
+In a test environment, write a persistent event with an event ID, check queue depth, then delete the **Pod**:
 
 ~~~bash
 kubectl delete pod artemis-0 -n messaging
@@ -578,154 +578,154 @@ kubectl get pod artemis-0 -n messaging -o wide
 kubectl get pvc data-artemis-0 -n messaging
 ~~~
 
-StatefulSet tạo Pod `artemis-0` mới và mount lại PVC `data-artemis-0`. Kết nối client, consume event và đối chiếu event ID. Đây là test Pod replacement/storage reattachment, **không phải** HA failover giữa hai broker.
+The StatefulSet creates a new `artemis-0` Pod and reattaches PVC `data-artemis-0`. Connect a client, consume the event, and reconcile the event ID. This tests Pod replacement/storage reattachment, **not** HA failover between two brokers.
 
-### 12.4. Kiểm tra sau restart
+### 12.4. Post-Restart Checks
 
-Kiểm tra broker load đúng config/node identity, journal recovery hoàn tất, queue/address và durable subscription còn, message chưa ACK redeliver đúng, consumer reconnect và disk/page/journal ổn định. Không chỉ dựa vào Pod `Ready`; probe TCP có thể thành công khi business destination/authorization vẫn sai.
+Verify the broker loads the right config/node identity, completes journal recovery, keeps queues/addresses and durable subscriptions, redelivers unacked messages properly, accepts client reconnects, and maintains stable disk/page/journal metrics. Never rely solely on Pod `Ready`; TCP probes can pass while business destinations or authorization remain broken.
 
-## 13. Scale, upgrade và khôi phục dữ liệu
+## 13. Scaling, Upgrading, and Data Recovery
 
-### 13.1. Scale StatefulSet
+### 13.1. Scaling StatefulSet
 
 ~~~bash
 kubectl scale statefulset artemis -n messaging --replicas=2
 ~~~
 
-Lệnh tạo `artemis-1` và PVC `data-artemis-1`. Nó **không** tự cấu hình cluster connection, tạo unique broker config, chuyển message, replicate journal/durable subscription hay tạo HA backup. Chỉ scale sau khi per-pod identity/config, discovery, storage và routing policy đã được test.
+This creates `artemis-1` and PVC `data-artemis-1`. It **does not** configure cluster connections, generate unique broker configs, move messages, replicate journals/durable subscriptions, or create an HA backup. Scale only after per-pod identity/config, discovery, storage, and routing policies are tested.
 
-Nếu chỉ muốn tăng throughput consumer, có thể scale consumer application độc lập; không phải lúc nào cũng cần scale broker.
+If you only need higher consumer throughput, scale the consumer application independently; scaling the broker is not always required.
 
-### 13.2. Upgrade image
+### 13.2. Upgrading Images
 
-Với `OnDelete`, sau khi thay image digest, cần chủ động restart từng Pod theo kế hoạch:
+With `OnDelete`, after updating the image digest, manually restart Pods in a planned order:
 
-1. Đọc release notes và compatibility.
-2. Backup/restore rehearsal.
-3. Xác nhận PVC và storage health.
-4. Drain/giảm producer traffic nếu cần maintenance.
-5. Upgrade một node theo thứ tự HA được hỗ trợ.
-6. Chạy smoke tests JMS, persistence, subscription, redelivery và failover.
-7. Theo dõi disk, GC, journal recovery và queue age.
+1. Read release notes and compatibility details.
+2. Rehearse backup/restore.
+3. Verify PVC and storage health.
+4. Drain/reduce producer traffic if maintenance requires.
+5. Upgrade one node in supported HA order.
+6. Run smoke tests covering JMS, persistence, subscriptions, redelivery, and failover.
+7. Monitor disk, GC, journal recovery, and queue age.
 
-Không rollback binary mù quáng nếu version mới đã thay đổi store/config format. Restore từ backup nhất quán có thể an toàn hơn, nhưng phải tính RPO và message phát sinh sau backup.
+Never blindly roll back binaries if the new version altered store/config formats. Restoring from a consistent backup may be safer, factoring in RPO and post-backup messages.
 
-### 13.3. Restore PVC hoặc snapshot
+### 13.3. Restoring PVCs or Snapshots
 
-Khi restore, gắn snapshot/clone vào một Pod broker duy nhất trong môi trường cô lập. Xác minh node identity, broker config, queue counts, message IDs và subscription state trước khi cho phép client production kết nối.
+When restoring, attach the snapshot/clone to a single broker Pod in an isolated environment. Verify node identity, broker config, queue counts, message IDs, and subscription state before allowing production clients to connect.
 
-Không chạy đồng thời broker gốc và broker clone từ cùng snapshot có cùng identity trên cùng mạng/cluster. Điều này có thể gây duplicate node identity, connector confusion, split-brain hoặc duplicate message delivery.
+Never run the original broker and a clone restored from the same snapshot with the same identity on the same network/cluster simultaneously. That causes duplicate node identities, connector confusion, split-brain, or duplicate message deliveries.
 
-## 14. Những anti-pattern cần tránh
+## 14. Anti-Patterns to Avoid
 
-- **Deployment + emptyDir:** mất journal/store khi Pod bị thay thế.
-- **Một PVC cho nhiều broker active:** có nguy cơ ghi đè/corrupt journal.
-- **StatefulSet replicas tăng mà không cluster config:** tạo broker độc lập, không có message replication.
-- **ClusterIP round-robin primary và backup:** client có thể bị gửi tới node không active.
-- **Dùng cùng broker identity/config cho nhiều broker:** trùng node identity/connector hoặc security state.
-- **Clone PVC để tạo broker mới:** sao chép persisted identity và store.
-- **Dùng hostPath cho production:** dữ liệu gắn với node, khó reschedule và DR.
-- **Xóa PVC để sửa Pending/CrashLoop:** có thể xóa message và subscription state.
-- **Dùng liveness TCP quá nhạy:** restart loop khi broker đang recover/paging.
-- **Expose 8161 ra Internet:** mở rộng bề mặt quản trị.
-- **Đổi Secret nhưng nghĩ password trong broker tự đổi:** environment bootstrap không nhất thiết sửa instance đã tồn tại.
-- **Snapshot journal khi đang ghi mà không có quy trình hỗ trợ:** backup có thể không nhất quán.
-- **PDB một Pod với `minAvailable: 1`:** có thể chặn voluntary eviction và drain node.
-- **Scale down StatefulSet tùy tiện:** PVC có thể còn nhưng Pod/cluster topology và service availability thay đổi.
-- **Dùng chung storage Artemis và Classic:** khác store layout, broker process và locking semantics.
+- **Deployment + emptyDir:** loses journal/store on Pod replacement.
+- **One PVC for multiple active brokers:** risks overwriting/corrupting the journal.
+- **Increasing StatefulSet replicas without cluster config:** creates isolated brokers without message replication.
+- **ClusterIP round-robin across primary and backup:** sends clients to an inactive node.
+- **Sharing one broker identity/config across brokers:** causes duplicate node identities/connectors or security state conflicts.
+- **Cloning a PVC to spin up a new broker:** duplicates persisted identity and store.
+- **Using hostPath in production:** binds data to a single node, complicating rescheduling and DR.
+- **Deleting PVCs to fix Pending/CrashLoop:** destroys messages and subscription state.
+- **Overly sensitive TCP liveness probes:** triggers restart loops while recovering/paging.
+- **Exposing 8161 to the Internet:** widens the administrative attack surface.
+- **Updating Secret expecting broker password to auto-update:** environment bootstrap does not necessarily modify existing instances.
+- **Snapshotting live journals without supported quiescing:** produces inconsistent backups.
+- **PDB `minAvailable: 1` on a single-Pod StatefulSet:** blocks voluntary evictions and node drains.
+- **Arbitrarily scaling down StatefulSets:** PVCs may remain while Pod/cluster topology and service availability break.
+- **Sharing storage between Artemis and Classic:** incompatible store layouts, broker processes, and locking semantics.
 
-## 15. Ma trận nghiệm thu vận hành
+## 15. Operational Acceptance Matrix
 
-| ID | Kịch bản | Bằng chứng PASS |
+| ID | Scenario | PASS Evidence |
 |---|---|---|
-| K8S-01 | Pod được tạo từ StatefulSet | Pod ordinal/hostname ổn định |
-| K8S-02 | DNS headless | FQDN trỏ đúng Pod IP |
-| K8S-03 | PVC binding | Claim đúng ordinal Bound với StorageClass |
-| K8S-04 | Xóa Pod rồi tạo lại | Cùng PVC được mount, message IDs còn |
-| K8S-05 | Restart broker | Journal recovery, queue/subscription state đúng |
-| K8S-06 | Storage unavailable | Pod không nhận traffic; có alert và runbook |
-| K8S-07 | Disk gần đầy | Alert watermark/backpressure hoạt động |
-| K8S-08 | Node drain | Graceful shutdown, PDB/maintenance policy đúng |
-| K8S-09 | Upgrade image | Runtime version/digest mới, JMS regression PASS |
-| K8S-10 | Restore snapshot | Store và identity được xác minh trong môi trường cách ly |
-| HA-01 | Primary failover | Backup activation và client reconnect theo topology |
-| HA-02 | Backup không reachable | Alert/RTO failure được ghi, không báo HA PASS giả |
-| SEC-01 | App user kết nối | Chỉ có quyền cần thiết; admin secret không nằm ở app Pod |
-| SEC-02 | NetworkPolicy | Chỉ workload được phép kết nối Core port |
-| SEC-03 | Management console | 8161 chỉ accessible từ admin network được kiểm soát |
-| MULTI-01 | Thêm broker thứ hai | Unique config/node identity/PVC và routing được xác minh |
-| MULTI-02 | Broker Classic | `activemq.data` trên PVC riêng, OpenWire/ACL đúng |
-| DATA-01 | Restore sau lỗi | Event ID, DLQ, durable subscription và DB inbox được đối soát |
+| K8S-01 | Pod created by StatefulSet | Stable Pod ordinal/hostname |
+| K8S-02 | Headless DNS | FQDN resolves to exact Pod IP |
+| K8S-03 | PVC binding | Matching ordinal claim Bound via StorageClass |
+| K8S-04 | Delete Pod and recreate | Same PVC reattached, message IDs preserved |
+| K8S-05 | Broker restart | Journal recovery, queue/subscription state intact |
+| K8S-06 | Storage unavailable | Pod does not accept traffic; alert and runbook triggered |
+| K8S-07 | Disk nearing full | Watermark alerts/backpressure active |
+| K8S-08 | Node drain | Graceful shutdown, PDB/maintenance policies honored |
+| K8S-09 | Image upgrade | New runtime version/digest, JMS regression PASS |
+| K8S-10 | Snapshot restore | Store and identity verified in isolated environment |
+| HA-01 | Primary failover | Backup activation and client reconnect per topology |
+| HA-02 | Backup unreachable | Alert/RTO failure recorded, no false HA PASS |
+| SEC-01 | App user connects | Least-privilege permissions; admin secret absent from app Pods |
+| SEC-02 | NetworkPolicy | Only authorized workloads reach Core port |
+| SEC-03 | Management console | 8161 reachable only from controlled admin network |
+| MULTI-01 | Add second broker | Unique config/node identity/PVC and routing verified |
+| MULTI-02 | Classic broker | `activemq.data` on separate PVC, OpenWire/ACLs valid |
+| DATA-01 | Recovery after failure | Event IDs, DLQ, durable subscriptions, and DB inbox reconciled |
 
-Một test chỉ thấy Pod `Running` hoặc Service có endpoint chưa chứng minh broker đã phục hồi dữ liệu và xử lý message đúng.
+Simply observing a `Running` Pod or Service endpoint does not prove the broker recovered data and processes messages properly.
 
-## 16. Runbook khi broker Pod không khởi động hoặc mất dữ liệu
+## 16. Runbook When a Broker Pod Fails to Start or Loses Data
 
 ### Pod Pending
 
-1. Kiểm tra `kubectl describe pod` và Events.
-2. Kiểm tra PVC `Bound`, StorageClass và CSI provisioner.
-3. Kiểm tra node affinity/zone của volume.
-4. Xem resource requests, quota và scheduling constraints.
-5. Không xóa PVC để “thử lại”.
+1. Inspect `kubectl describe pod` and Events.
+2. Check PVC `Bound` state, StorageClass, and CSI provisioner.
+3. Check volume node affinity/zone constraints.
+4. Check resource requests, quotas, and scheduling constraints.
+5. Never delete the PVC to "retry."
 
 ### CrashLoopBackOff
 
-1. Đọc `kubectl logs --previous`.
-2. Kiểm tra Secret name/key và quyền đọc.
-3. Kiểm tra volume ownership/UID/GID và filesystem permission.
-4. Kiểm tra cấu hình broker và version image/path.
-5. Xem broker đang recover journal hay gặp corruption; tránh lặp restart quá nhanh.
+1. Read `kubectl logs --previous`.
+2. Verify Secret name/keys and read permissions.
+3. Verify volume ownership/UID/GID and filesystem permissions.
+4. Verify broker configuration and image version/paths.
+5. Check whether the broker is recovering the journal or hitting corruption; avoid rapid restart loops.
 
-### Pod Running nhưng client không kết nối
+### Pod Running Yet Clients Cannot Connect
 
-1. Kiểm tra Service/EndpointSlice và port target.
-2. Kiểm tra NetworkPolicy, DNS và TLS/SAN.
-3. Kiểm tra acceptor protocol/port.
-4. Kiểm tra user/role và credential rotation.
-5. Kiểm tra readiness probe chỉ TCP hay đã có broker-aware health.
-6. Không expose management console để thay thế việc chẩn đoán Core/OpenWire.
+1. Inspect Service/EndpointSlices and target ports.
+2. Check NetworkPolicy, DNS, and TLS/SAN.
+3. Check acceptor protocols/ports.
+4. Check users/roles and credential rotation.
+5. Check whether readiness probe is TCP-only or broker-aware.
+6. Never expose the management console as a workaround for diagnosing Core/OpenWire.
 
-### Pod mới lên nhưng queue/subscription rỗng
+### New Pod Starts with Empty Queues/Subscriptions
 
-1. Xác nhận Pod dùng đúng PVC claim name và volume ID.
-2. Kiểm tra mount path đúng image version.
-3. Kiểm tra startup log và broker instance path.
-4. Xác minh node identity và config revision.
-5. Đối chiếu message IDs, queue/address, durable subscription, expiry/DLQ.
-6. Dừng traffic nếu nghi Pod đang chạy store rỗng; không tiếp tục ghi lên nhầm instance.
-7. Khôi phục từ backup/snapshot đã kiểm chứng và reconciliation theo RPO.
+1. Confirm the Pod mounts the exact PVC claim name and volume ID.
+2. Verify mount path matches the image version.
+3. Inspect startup logs and broker instance path.
+4. Verify node identity and config revision.
+5. Reconcile message IDs, queues/addresses, durable subscriptions, expiry/DLQ.
+6. Halt traffic if suspecting the Pod booted an empty store; stop writing to the wrong instance.
+7. Restore from a verified backup/snapshot and reconcile per RPO.
 
-## 17. Checklist trước khi đưa broker lên production
+## 17. Pre-Production Broker Checklist
 
-- [ ] Chọn rõ standalone, nhiều broker độc lập, Artemis cluster hay HA pair.
-- [ ] Dùng StatefulSet cho broker stateful và headless Service cho Pod identity.
-- [ ] Pod ordinal, DNS FQDN, PVC claim và broker node identity được ghi inventory.
-- [ ] Mỗi broker có persistent store riêng, trừ shared-store HA được hỗ trợ rõ.
-- [ ] StorageClass đáp ứng IOPS/latency/fsync và có capacity/headroom.
-- [ ] PVC retention, PV reclaim policy, backup và restore test đã rõ.
-- [ ] Image được pin release/digest; đường dẫn instance/data đúng version.
-- [ ] Bootstrap admin Secret tách khỏi app user/role credentials.
-- [ ] TLS/SAN, NetworkPolicy, security context và management access đã kiểm soát.
-- [ ] Startup/readiness probe phản ánh mức health phù hợp; không dùng TCP liveness quá nhạy.
-- [ ] Graceful termination đủ thời gian và rollout có thứ tự.
-- [ ] PDB/anti-affinity/topology spread phù hợp số broker và HA mode.
-- [ ] Không scale replicas nếu chưa có per-node config/discovery/unique identity.
-- [ ] Client dùng endpoint/failover phù hợp, không dựa vào Service round-robin cho active/backup.
-- [ ] Đã test Pod replacement, broker restart, node drain, failover, PVC reattach và restore.
-- [ ] Có alert queue age/depth, journal/page/disk, consumer count, restart, reconnect và DLQ.
-- [ ] Có runbook bảo toàn PVC/message store trước khi xử lý lỗi.
+- [ ] Explicitly chosen standalone, multiple independent brokers, Artemis cluster, or HA pair.
+- [ ] StatefulSet used for stateful brokers and headless Service for Pod identity.
+- [ ] Pod ordinals, DNS FQDNs, PVC claims, and broker node identities inventoried.
+- [ ] Each broker has a separate persistent store, unless explicitly using supported shared-store HA.
+- [ ] StorageClass meets IOPS/latency/fsync requirements with capacity/headroom.
+- [ ] PVC retention, PV reclaim policy, backups, and restore tests defined.
+- [ ] Image pinned by release/digest; instance/data paths match version.
+- [ ] Bootstrap admin Secret separated from app user/role credentials.
+- [ ] TLS/SAN, NetworkPolicy, security context, and management access controlled.
+- [ ] Startup/readiness probes match appropriate health depth; no aggressive TCP liveness probes.
+- [ ] Graceful termination duration sufficient and rollouts ordered.
+- [ ] PDB/anti-affinity/topology spread match broker count and HA mode.
+- [ ] Replicas never scaled without per-node config/discovery/unique identity.
+- [ ] Clients use appropriate endpoints/failover rather than round-robin Services across active/backup.
+- [ ] Tested Pod replacement, broker restart, node drain, failover, PVC reattach, and restore.
+- [ ] Alerts exist for queue age/depth, journal/page/disk, consumer count, restarts, reconnects, and DLQ.
+- [ ] Runbooks preserve PVCs/message stores before troubleshooting.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Kubernetes giữ danh tính Pod và gắn storage ổn định; broker vẫn phải tự quản lý identity, persistence, replication và failover.** StatefulSet cùng headless Service tạo hostname theo ordinal; `volumeClaimTemplates` tạo PVC riêng cho mỗi Pod. Khi Pod được thay thế, cùng identity và PVC giúp broker phục hồi instance/store cũ.
+**Kubernetes preserves Pod identity and attaches storage stably; the broker remains responsible for its own identity, persistence, replication, and failover.** StatefulSet and headless Services provide ordinal-based hostnames; `volumeClaimTemplates` allocate dedicated PVCs per Pod. On Pod replacement, the same identity and PVC let the broker recover its previous instance/store.
 
-Với một broker, một StatefulSet replica và một PVC là điểm bắt đầu rõ ràng. Với nhiều broker, phải thiết kế riêng cho broker độc lập, Artemis cluster hoặc HA pair; `replicas > 1`, ClusterIP và PVC không tự tạo replication hay exactly-once. Độ tin cậy đến từ **stable identity + durable storage + broker topology đúng + graceful operations + backup/restore đã thử + kiểm thử message end-to-end**.
+For a single broker, a single-replica StatefulSet and one PVC make a clear baseline. For multiple brokers, design explicitly for independent brokers, an Artemis cluster, or an HA pair; `replicas > 1`, ClusterIP, and PVCs do not automatically provide replication or exactly-once guarantees. Reliability comes from **stable identity + durable storage + proper broker topology + graceful operations + tested backup/restore + end-to-end message verification**.
 
-## Tài liệu tham khảo
+## References
 
 - Kubernetes StatefulSets: https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
-- Kubernetes Persistent Volumes và access modes: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+- Kubernetes Persistent Volumes and access modes: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
 - Kubernetes startup/readiness/liveness probes: https://kubernetes.io/docs/concepts/workloads/pods/probes/
 - Apache ActiveMQ Artemis 2.40.0 documentation: https://activemq.apache.org/components/artemis/documentation/2.40.0/
 - Apache ActiveMQ Classic Docker image: https://activemq.apache.org/components/classic/documentation/docker-image

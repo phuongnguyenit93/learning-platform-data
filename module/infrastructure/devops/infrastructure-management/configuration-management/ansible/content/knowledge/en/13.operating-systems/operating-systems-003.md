@@ -1,43 +1,43 @@
-# Điều khiển dịch vụ bằng service hoặc systemd_service
+# Controlling Services with `service` or `systemd_service`
 
-Dịch vụ nền là thành phần quan trọng của hạ tầng Linux: web server phải chạy để nhận yêu cầu, database phải sẵn sàng để ứng dụng truy cập, còn agent giám sát phải khởi động cùng hệ thống để gửi dữ liệu. Khi quản lý các máy bằng Ansible, bạn có thể điều khiển những dịch vụ này bằng hai module tích hợp: **`ansible.builtin.service`** và **`ansible.builtin.systemd_service`**.
+Background services are essential to Linux infrastructure: a web server must run to accept requests, a database must be ready for applications to access, and a monitoring agent must start at boot to report metrics. When managing machines with Ansible, you can control these services using two built-in modules: **`ansible.builtin.service`** and **`ansible.builtin.systemd_service`**.
 
-Hai module có mục đích gần nhau nhưng mức độ chuyên biệt khác nhau:
+The two modules serve closely related purposes but differ in specialization:
 
-- **`ansible.builtin.service`** cung cấp giao diện chung để quản lý dịch vụ trên nhiều hệ thống init/service manager khác nhau. Đây thường là lựa chọn phù hợp khi playbook cần chạy trên nhiều bản phân phối hoặc không phụ thuộc riêng vào systemd.
-- **`ansible.builtin.systemd_service`** làm việc trực tiếp với systemd và cung cấp các thao tác đặc thù như nạp lại cấu hình unit, mask/unmask unit hoặc chọn scope.
+- **`ansible.builtin.service`** provides a generic interface for managing services across different init/service managers. It is typically the right choice when a playbook must run across multiple distributions or avoid relying exclusively on systemd.
+- **`ansible.builtin.systemd_service`** interacts directly with systemd and provides systemd-specific operations such as reloading unit definitions, masking/unmasking units, or selecting a scope.
 
-Bài này thuộc chương **Hệ điều hành** của module tự động hóa cấu hình hạ tầng bằng Ansible. Bạn sẽ hiểu trạng thái dịch vụ và trạng thái tự khởi động, viết task idempotent, phối hợp service với handler khi file cấu hình thay đổi, chọn đúng module, kiểm tra quyền và xử lý lỗi trong quá trình vận hành nhiều máy.
+This lesson belongs to the **Operating Systems** chapter of the infrastructure configuration automation module with Ansible. You will learn running state vs. boot enablement, writing idempotent tasks, pairing services with handlers when configuration files change, choosing the right module, verifying privileges, and troubleshooting multi-host operations.
 
-## 1. Dịch vụ Linux và vai trò của service manager
+## 1. Linux Services and the Role of the Service Manager
 
-Một dịch vụ (service) thường là tiến trình chạy nền để cung cấp chức năng, ví dụ `nginx`, `sshd`, `cron` hoặc `postgresql`. Hệ điều hành cần một cơ chế quản lý vòng đời của các dịch vụ: khởi động, dừng, giám sát, khởi động lại sau lỗi và tự chạy khi máy khởi động.
+A service is typically a background process providing a function, such as `nginx`, `sshd`, `cron`, or `postgresql`. The operating system needs a mechanism to manage service lifecycles: starting, stopping, monitoring, restarting on failure, and auto-starting at boot.
 
-Trên nhiều bản phân phối Linux hiện nay, **systemd** là service manager. Các unit file mô tả dịch vụ và quan hệ phụ thuộc, thường nằm trong những thư mục như `/etc/systemd/system` hoặc thư mục unit do gói hệ thống cài đặt. Lệnh `systemctl` là giao diện quản trị tương ứng.
+On many modern Linux distributions, **systemd** is the service manager. Unit files describe services and dependency relationships, usually located in directories such as `/etc/systemd/system` or unit directories installed by system packages. The `systemctl` command is the corresponding administrative interface.
 
-Một số hệ thống hoặc môi trường tối giản có thể dùng SysVinit, OpenRC hoặc cơ chế khác. Module `ansible.builtin.service` nhằm cung cấp cách điều khiển thống nhất hơn; module `ansible.builtin.systemd_service` dùng API/CLI của systemd và do đó yêu cầu managed node có systemd phù hợp.
+Some systems or minimal environments may use SysVinit, OpenRC, or other mechanisms. `ansible.builtin.service` aims to provide a more unified control interface; `ansible.builtin.systemd_service` uses systemd's API/CLI and therefore requires a compatible systemd installation on the managed node.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Service manager | Thành phần quản lý vòng đời dịch vụ | systemd |
-| Service/unit | Đối tượng dịch vụ được quản lý | `nginx.service`, `sshd.service` |
-| Running state | Dịch vụ hiện đang chạy hay dừng | `active`, `inactive` |
-| Boot enablement | Dịch vụ có được cấu hình để tự chạy khi boot không | `enabled`, `disabled` |
-| Masked unit | Unit bị chặn khởi động qua cơ chế systemd | `masked` |
-| Daemon reload | Yêu cầu systemd đọc lại unit definitions | `systemctl daemon-reload` |
-| Restart | Dừng và khởi động lại dịch vụ | `systemctl restart nginx` |
-| Reload | Yêu cầu dịch vụ đọc lại cấu hình theo khả năng hỗ trợ | `systemctl reload nginx` |
+| Service manager | Component managing service lifecycles | systemd |
+| Service/unit | Managed service object | `nginx.service`, `sshd.service` |
+| Running state | Whether the service is currently running or stopped | `active`, `inactive` |
+| Boot enablement | Whether the service is configured to start automatically at boot | `enabled`, `disabled` |
+| Masked unit | Unit prevented from starting via systemd's masking mechanism | `masked` |
+| Daemon reload | Instruct systemd to re-read unit definitions | `systemctl daemon-reload` |
+| Restart | Stop and start the service again | `systemctl restart nginx` |
+| Reload | Ask the service to reload its configuration if supported | `systemctl reload nginx` |
 
-Cần phân biệt **dịch vụ đang chạy** và **dịch vụ được bật khi khởi động**. Một dịch vụ có thể đang chạy nhưng bị disable, hoặc đã enable nhưng hiện đang dừng. Hai trạng thái này được điều khiển bằng hai tham số riêng của Ansible.
+Distinguish between a **running service** and a **service enabled at boot**. A service can be running while disabled, or enabled while currently stopped. These two states are controlled by two separate Ansible parameters.
 
-## 2. Chọn service hay systemd_service
+## 2. Choosing `service` or `systemd_service`
 
-### 2.1. ansible.builtin.service: giao diện chung
+### 2.1. `ansible.builtin.service`: Generic Interface
 
-Dùng module `ansible.builtin.service` khi muốn viết playbook ít phụ thuộc service manager cụ thể:
+Use `ansible.builtin.service` when you want playbooks with minimal dependency on a specific service manager:
 
 ```yaml
-- name: Dam bao web server dang chay va tu khoi dong
+- name: Ensure web server is running and enabled at boot
   ansible.builtin.service:
     name: nginx
     state: started
@@ -45,20 +45,20 @@ Dùng module `ansible.builtin.service` khi muốn viết playbook ít phụ thu�
   become: true
 ```
 
-Module này có thể làm việc với nhiều service manager thông qua cơ chế phù hợp trên host. Các tham số phổ biến:
+This module can work with multiple service managers through the appropriate mechanism on the host. Common parameters:
 
-- `name`: tên dịch vụ cần quản lý.
-- `state`: trạng thái cần đạt, ví dụ `started`, `stopped`, `restarted`, `reloaded`.
-- `enabled`: có bật dịch vụ tự khởi động khi boot hay không.
+- `name`: name of the service to manage.
+- `state`: target state, such as `started`, `stopped`, `restarted`, `reloaded`.
+- `enabled`: whether to enable the service to start at boot.
 
-`service` là lựa chọn tốt khi cùng một role phải hỗ trợ các hệ điều hành có service manager khác nhau và chỉ cần các thao tác vòng đời cơ bản. Tuy nhiên, giao diện chung không bao gồm mọi khả năng riêng của systemd.
+`service` is a good choice when a single role must support operating systems with different service managers and only basic lifecycle operations are needed. However, the generic interface does not cover every systemd-specific capability.
 
-### 2.2. ansible.builtin.systemd_service: điều khiển systemd cụ thể
+### 2.2. `ansible.builtin.systemd_service`: Explicit systemd Control
 
-Khi biết managed node dùng systemd và cần các tính năng riêng, dùng:
+When you know managed nodes run systemd and need systemd-specific features, use:
 
 ```yaml
-- name: Dam bao nginx chay tren systemd
+- name: Ensure nginx is running on systemd
   ansible.builtin.systemd_service:
     name: nginx.service
     state: started
@@ -66,86 +66,86 @@ Khi biết managed node dùng systemd và cần các tính năng riêng, dùng:
   become: true
 ```
 
-FQCN chính xác là **`ansible.builtin.systemd_service`**. Trong tài liệu Ansible cũ có thể gặp tên module `systemd`; hãy ưu tiên tên đầy đủ theo phiên bản `ansible-core` đang sử dụng và kiểm tra bằng `ansible-doc`.
+The exact FQCN is **`ansible.builtin.systemd_service`**. Older Ansible documentation may refer to `systemd`; prefer the full name matching your `ansible-core` version and verify with `ansible-doc`.
 
-Module này hỗ trợ thêm các tham số như:
+This module supports additional parameters such as:
 
-- `daemon_reload`: yêu cầu systemd đọc lại unit files.
-- `daemon_reexec`: yêu cầu systemd manager thực thi lại chính nó trong trường hợp cần thiết.
-- `masked`: mask hoặc unmask unit.
-- `scope`: chọn `system`, `user` hoặc `global` theo phạm vi unit và ngữ cảnh quyền.
-- `no_block`: gửi yêu cầu mà không chờ thao tác dịch vụ hoàn tất trong một số trường hợp hỗ trợ.
+- `daemon_reload`: instruct systemd to re-read unit files.
+- `daemon_reexec`: instruct the systemd manager to re-execute itself when necessary.
+- `masked`: mask or unmask a unit.
+- `scope`: select `system`, `user`, or `global` depending on unit scope and privilege context.
+- `no_block`: send the request without waiting for the service operation to complete in supported scenarios.
 
-Không dùng tham số đặc thù systemd với module `service` chỉ vì tên tham số có vẻ hợp lý. Nếu task cần `daemon_reload`, `masked` hoặc quản lý scope systemd, chọn `systemd_service`.
+Do not pass systemd-specific parameters to `service` merely because the parameter name looks plausible. If a task requires `daemon_reload`, `masked`, or systemd scope management, choose `systemd_service`.
 
-### 2.3. Bảng quyết định
+### 2.3. Decision Table
 
-| Nhu cầu | Lựa chọn phù hợp |
+| Need | Appropriate choice |
 | --- | --- |
-| Khởi động/dừng dịch vụ với cú pháp chung trên nhiều hệ thống | `ansible.builtin.service` |
-| Đảm bảo dịch vụ chạy và enabled trên Linux dùng systemd | Cả hai module đều có thể phù hợp; chọn theo phạm vi tương thích của role |
-| Nạp lại unit definitions sau khi thay đổi unit file | `ansible.builtin.systemd_service` với `daemon_reload: true` |
-| Mask/unmask một unit | `ansible.builtin.systemd_service` |
-| Quản lý systemd user scope | `ansible.builtin.systemd_service` với `scope: user` và môi trường người dùng phù hợp |
-| Cùng một role hỗ trợ Linux systemd và hệ thống init khác | Thường ưu tiên `service`, kết hợp biến/điều kiện nếu có khác biệt nền tảng |
+| Start/stop a service with generic syntax across multiple systems | `ansible.builtin.service` |
+| Ensure a service is running and enabled on systemd Linux | Either module can fit; choose based on the role's compatibility scope |
+| Reload unit definitions after changing a unit file | `ansible.builtin.systemd_service` with `daemon_reload: true` |
+| Mask/unmask a unit | `ansible.builtin.systemd_service` |
+| Manage systemd user scope | `ansible.builtin.systemd_service` with `scope: user` and proper user environment |
+| Single role supporting systemd Linux and other init systems | Usually prefer `service`, combined with variables/conditionals for platform differences |
 
-Bạn có thể tìm service manager qua facts:
+You can check the service manager via facts:
 
 ```yaml
-- name: Hien thi service manager
+- name: Display service manager
   ansible.builtin.debug:
     var: ansible_facts['service_mgr']
 ```
 
-Task này cần facts đã được thu thập, ví dụ `gather_facts: true`. `ansible_facts['service_mgr']` thường trả về tên manager như `systemd` trên những hệ thống được nhận diện. Đừng giả định mọi managed node đều dùng systemd chỉ vì control node đang dùng systemd.
+This task requires facts to be gathered, e.g., `gather_facts: true`. `ansible_facts['service_mgr']` usually returns the manager name such as `systemd` on recognized systems. Do not assume every managed node uses systemd just because the control node does.
 
-## 3. Điều khiển trạng thái bằng state
+## 3. Controlling State with `state`
 
-Tham số `state` mô tả trạng thái mong muốn của dịch vụ.
+The `state` parameter describes the desired running state of the service.
 
-| State | Ý nghĩa | Tình huống dùng |
+| State | Meaning | Use case |
 | --- | --- | --- |
-| `started` | Dịch vụ phải ở trạng thái chạy | Đảm bảo web server sẵn sàng |
-| `stopped` | Dịch vụ phải dừng | Dừng dịch vụ đã ngừng sử dụng |
-| `restarted` | Thực hiện thao tác restart | Buộc dịch vụ dừng rồi khởi động lại |
-| `reloaded` | Yêu cầu dịch vụ nạp lại cấu hình nếu được hỗ trợ | Áp dụng cấu hình mới mà không cần restart toàn bộ |
+| `started` | Service must be in running state | Ensure web server is ready |
+| `stopped` | Service must be stopped | Stop a decommissioned service |
+| `restarted` | Perform a restart operation | Force service to stop and start again |
+| `reloaded` | Ask service to reload configuration if supported | Apply new configuration without a full restart |
 
-### 3.1. started và stopped có tính idempotent
+### 3.1. `started` and `stopped` Are Idempotent
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Dam bao nginx dang chay
+- name: Ensure nginx is running
   ansible.builtin.service:
     name: nginx
     state: started
 ```
 
-Nếu nginx đang dừng, module sẽ khởi động dịch vụ. Nếu nginx đã chạy, module thường không cần thay đổi trạng thái và task có thể báo `changed: false`.
+If nginx is stopped, the module starts it. If nginx is already running, the module typically needs no state change and the task reports `changed: false`.
 
-Tương tự:
+Similarly:
 
 ```yaml
-- name: Dam bao dich vu cu da dung
+- name: Ensure legacy service is stopped
   ansible.builtin.service:
     name: legacy-agent
     state: stopped
 ```
 
-Nếu dịch vụ đã dừng thì không cần dừng lại lần nữa. Đây là ví dụ về **idempotence**: playbook mô tả trạng thái cuối cần đạt thay vì chỉ phát lệnh thủ công.
+If the service is already stopped, it does not need to be stopped again. This is an example of **idempotence**: the playbook describes the desired end state rather than issuing manual commands.
 
-### 3.2. restarted và reloaded khác nhau
+### 3.2. `restarted` and `reloaded` Differ
 
-`restarted` yêu cầu restart dịch vụ mỗi khi task thực thi. Nếu đặt trực tiếp trong một play chạy thường xuyên, dịch vụ có thể bị restart ở mọi lần chạy dù cấu hình không thay đổi.
+`restarted` requests restarting the service every time the task executes. Placed directly in a frequently run play, it will restart the service on every run even when configuration has not changed.
 
-`reloaded` yêu cầu dịch vụ nạp lại cấu hình theo khả năng của service manager/dịch vụ. Nó không đồng nghĩa mọi tiến trình được restart; một dịch vụ có thể không hỗ trợ reload hoặc có hành vi riêng.
+`reloaded` asks the service to reload its configuration as supported by the service manager/service. It does not necessarily mean every process restarts; a service may not support reload or may handle it in a service-specific way.
 
-Trong cấu hình hạ tầng, nên dùng **handler** để chỉ reload/restart khi file cấu hình thực sự thay đổi, thay vì đặt task `restarted` ở mỗi lần chạy.
+In infrastructure configuration, use a **handler** so reloads/restarts only occur when configuration files actually change, rather than running `restarted` on every execution.
 
-### 3.3. Không nhầm trạng thái dịch vụ với trạng thái enablement
+### 3.3. Do Not Confuse Service State with Enablement State
 
 ```yaml
-- name: Dung service nhung van cho phep tu khoi dong
+- name: Stop service while still allowing auto-start at boot
   ansible.builtin.service:
     name: nginx
     state: stopped
@@ -153,10 +153,10 @@ Trong cấu hình hạ tầng, nên dùng **handler** để chỉ reload/restart
   become: true
 ```
 
-Đây là trạng thái có thể xảy ra: nginx hiện dừng, nhưng vẫn được cấu hình để tự khởi động ở lần boot sau. Nếu mục tiêu là xóa khỏi cấu hình khởi động, cần `enabled: false` riêng:
+This is a completely valid state: nginx is currently stopped, yet configured to auto-start on the next boot. If the goal is to remove it from boot startup, explicitly set `enabled: false`:
 
 ```yaml
-- name: Dung va vo hieu hoa nginx khi khong con su dung
+- name: Stop and disable nginx when no longer in use
   ansible.builtin.service:
     name: nginx
     state: stopped
@@ -164,14 +164,14 @@ Trong cấu hình hạ tầng, nên dùng **handler** để chỉ reload/restart
   become: true
 ```
 
-Không suy ra `state: stopped` sẽ tự đặt `enabled: false`; hãy khai báo cả hai theo yêu cầu vận hành.
+Do not assume `state: stopped` automatically sets `enabled: false`; declare both according to operational requirements.
 
-## 4. Bật và tắt tự khởi động bằng enabled
+## 4. Enabling and Disabling Boot Startup with `enabled`
 
-Tham số `enabled` quản lý cấu hình để dịch vụ được khởi động tự động khi hệ điều hành boot.
+The `enabled` parameter manages whether the service is configured to start automatically when the operating system boots.
 
 ```yaml
-- name: Bat tu khoi dong cho sshd
+- name: Enable boot startup for sshd
   ansible.builtin.service:
     name: sshd
     enabled: true
@@ -179,17 +179,17 @@ Tham số `enabled` quản lý cấu hình để dịch vụ được khởi đ�
 ```
 
 ```yaml
-- name: Khong tu khoi dong dich vu demo
+- name: Disable boot startup for demo service
   ansible.builtin.service:
     name: demo-agent
     enabled: false
   become: true
 ```
 
-Không cần đưa `state` vào task nếu chỉ muốn điều chỉnh enablement; tuy nhiên, hãy cân nhắc liệu trạng thái đang chạy có cần được đảm bảo đồng thời không. Nếu muốn dịch vụ vừa chạy vừa tự khởi động:
+You do not have to include `state` in the task if you only want to adjust enablement; however, consider whether the running state should also be ensured at the same time. If you want the service both running and enabled at boot:
 
 ```yaml
-- name: Chay va enable cron
+- name: Run and enable cron
   ansible.builtin.service:
     name: cron
     state: started
@@ -197,33 +197,33 @@ Không cần đưa `state` vào task nếu chỉ muốn điều chỉnh enableme
   become: true
 ```
 
-Tên dịch vụ có thể khác giữa bản phân phối, ví dụ `cron` và `crond`, hoặc `ssh` và `sshd`. Kiểm tra tên unit thật trên từng OS, không mặc định một tên service áp dụng cho mọi nền tảng.
+Service names can differ across distributions—for instance `cron` vs. `crond`, or `ssh` vs. `sshd`. Verify actual unit names on each OS; never assume one service name applies to every platform.
 
-## 5. Tính năng riêng của systemd_service
+## 5. Specific Features of `systemd_service`
 
-### 5.1. daemon_reload: nạp lại unit definitions
+### 5.1. `daemon_reload`: Reloading Unit Definitions
 
-Khi bạn thay đổi hoặc cài đặt một file unit systemd, systemd manager cần được yêu cầu đọc lại các định nghĩa unit. Đây là mục đích của:
+When you modify or install a systemd unit file, the systemd manager must be told to re-read unit definitions. That is the purpose of:
 
 ```yaml
-- name: Nạp lại unit definitions của systemd
+- name: Reload systemd unit definitions
   ansible.builtin.systemd_service:
     daemon_reload: true
   become: true
 ```
 
-`daemon_reload: true` tương ứng với thao tác `systemctl daemon-reload`. Nó **không đồng nghĩa** reload cấu hình ứng dụng bên trong dịch vụ và cũng không tự restart dịch vụ đang chạy.
+`daemon_reload: true` corresponds to `systemctl daemon-reload`. It **is not equivalent to** reloading application configuration inside a service, nor does it automatically restart running services.
 
-Quy trình thường là:
+The typical sequence is:
 
-1. Cài hoặc thay đổi unit file.
-2. Gọi `daemon_reload: true` để systemd đọc lại định nghĩa.
-3. Dùng `state: started`, `restarted` hoặc thao tác khác nếu cần thay đổi vòng đời service.
+1. Install or modify the unit file.
+2. Call `daemon_reload: true` so systemd reads the updated definition.
+3. Use `state: started`, `restarted`, or another action if the service lifecycle needs updating.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Cai unit file cho demo-worker
+- name: Install unit file for demo-worker
   ansible.builtin.copy:
     src: files/demo-worker.service
     dest: /etc/systemd/system/demo-worker.service
@@ -242,18 +242,18 @@ handlers:
     become: true
 ```
 
-Trong ví dụ này, handler chỉ được kích hoạt khi task `copy` báo changed. Khi chạy handler, `daemon_reload` yêu cầu systemd đọc unit mới trước thao tác restart.
+In this example, the handler is only triggered when the `copy` task reports changed. When the handler runs, `daemon_reload` tells systemd to read the new unit before restarting.
 
-### 5.2. daemon_reexec không phải lựa chọn mặc định
+### 5.2. `daemon_reexec` Is Not a Default Choice
 
-`daemon_reexec: true` yêu cầu systemd manager thực thi lại chính nó. Đây là thao tác chuyên biệt, không nên dùng thay cho `daemon_reload` khi bạn chỉ sửa unit file. Hãy tham khảo tài liệu module/systemd và quy trình vận hành của bản phân phối trước khi dùng; thao tác không cần thiết có thể gây gián đoạn hoặc khó chẩn đoán.
+`daemon_reexec: true` asks the systemd manager to re-execute itself. This is a specialized operation and should not be used instead of `daemon_reload` when simply editing unit files. Consult module/systemd documentation and distribution operating procedures before using it; unnecessary re-execution can cause disruption or make diagnosis harder.
 
-### 5.3. Mask và unmask unit
+### 5.3. Masking and Unmasking Units
 
-Mask một unit ngăn systemd khởi động nó thông qua liên kết unit bị trỏ tới `/dev/null` trong cơ chế systemd.
+Masking a unit prevents systemd from starting it by linking the unit to `/dev/null` within systemd's mechanism.
 
 ```yaml
-- name: Chan service maintenance-tool khoi dong
+- name: Block maintenance-tool service from starting
   ansible.builtin.systemd_service:
     name: maintenance-tool.service
     masked: true
@@ -261,30 +261,30 @@ Mask một unit ngăn systemd khởi động nó thông qua liên kết unit b�
   become: true
 ```
 
-Bỏ mask:
+Unmasking:
 
 ```yaml
-- name: Cho phep maintenance-tool khoi dong lai
+- name: Allow maintenance-tool to start again
   ansible.builtin.systemd_service:
     name: maintenance-tool.service
     masked: false
   become: true
 ```
 
-`masked: true` mạnh hơn `enabled: false`: disable chỉ bỏ cấu hình tự khởi động, còn mask chặn cả các yêu cầu khởi động thông thường. Chỉ mask khi chính sách hệ thống yêu cầu; có thể làm hỏng dịch vụ khác nếu unit đang được dùng làm dependency.
+`masked: true` is stronger than `enabled: false`: disabling only removes boot auto-start configuration, whereas masking blocks normal start requests as well. Only mask when system policy requires it; it can break other services if the unit is used as a dependency.
 
-### 5.4. Scope system, user và global
+### 5.4. Scopes: `system`, `user`, and `global`
 
-`systemd_service` hỗ trợ phạm vi unit:
+`systemd_service` supports unit scopes:
 
-- `system`: unit cấp hệ thống, thường là lựa chọn mặc định; việc quản trị thường cần quyền root.
-- `user`: unit của user manager; tiến trình Ansible cần môi trường user session phù hợp, thường liên quan `XDG_RUNTIME_DIR` và user bus.
-- `global`: thao tác enable/disable ở phạm vi user manager toàn cục theo hỗ trợ của systemd.
+- `system`: system-level units, usually the default; administration typically requires root privileges.
+- `user`: user-manager units; the Ansible process needs a proper user session environment, usually involving `XDG_RUNTIME_DIR` and the user bus.
+- `global`: enable/disable operations in the global user-manager scope as supported by systemd.
 
-Ví dụ minh họa cho user service:
+Illustrative example for a user service:
 
 ```yaml
-- name: Dam bao service user cua deploy dang chay
+- name: Ensure deploy user service is running
   ansible.builtin.systemd_service:
     name: sync-agent.service
     scope: user
@@ -294,26 +294,26 @@ Ví dụ minh họa cho user service:
     XDG_RUNTIME_DIR: "/run/user/1001"
 ```
 
-Ví dụ này chỉ đúng khi user manager của tài khoản tương ứng đã tồn tại và có môi trường bus phù hợp. Chỉ đặt `XDG_RUNTIME_DIR` không đảm bảo user manager đã sẵn sàng; phải kiểm tra cấu hình session và quyền của người dùng. Không chuyển ví dụ user scope sang production nếu chưa hiểu vòng đời user manager.
+This example only works when the corresponding account's user manager already exists and has an active bus environment. Merely setting `XDG_RUNTIME_DIR` does not guarantee the user manager is ready; session configuration and user permissions must be verified. Do not move user-scope examples to production without understanding the user manager lifecycle.
 
-### 5.5. no_block và trạng thái bất đồng bộ
+### 5.5. `no_block` and Asynchronous State
 
-`no_block: true` yêu cầu gửi lệnh quản lý unit mà không chờ job hoàn tất trong một số trường hợp. Task có thể kết thúc trước khi dịch vụ thực sự đạt trạng thái cuối. Nếu task tiếp theo phụ thuộc dịch vụ đã sẵn sàng, bạn phải có bước kiểm tra/đợi phù hợp, thay vì giả định lệnh gửi đi đồng nghĩa dịch vụ đã chạy.
+`no_block: true` requests sending the unit management command without waiting for the job to complete in certain cases. The task may finish before the service actually reaches its final state. If subsequent tasks depend on the service being ready, you must add an appropriate check/wait step rather than assuming sending the command means the service is already running.
 
-Không dùng `no_block` để che lỗi khởi động; log và trạng thái unit vẫn cần được kiểm tra.
+Do not use `no_block` to hide startup errors; unit logs and status still need to be inspected.
 
-## 6. Phối hợp copy/template với handler
+## 6. Pairing `copy`/`template` with Handlers
 
-Mô hình phổ biến trong Ansible là **đưa cấu hình về trạng thái mong muốn**, sau đó chỉ reload/restart dịch vụ khi cấu hình thực sự thay đổi.
+A common Ansible pattern is to **converge configuration to the desired state**, then reload/restart the service only when the configuration actually changes.
 
 ```yaml
 ---
-- name: Cau hinh nginx tren may web
+- name: Configure nginx on web servers
   hosts: web
   become: true
 
   tasks:
-    - name: Tao file cau hinh nginx
+    - name: Create nginx configuration file
       ansible.builtin.template:
         src: templates/nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -323,7 +323,7 @@ Mô hình phổ biến trong Ansible là **đưa cấu hình về trạng thái 
         validate: "nginx -t -c %s"
       notify: Validate and reload nginx
 
-    - name: Dam bao nginx dang chay va enabled
+    - name: Ensure nginx is running and enabled
       ansible.builtin.service:
         name: nginx
         state: started
@@ -336,35 +336,35 @@ Mô hình phổ biến trong Ansible là **đưa cấu hình về trạng thái 
         state: reloaded
 ```
 
-Giải thích:
+Explanation:
 
-- `template` render Jinja2 ở control node rồi đưa file cấu hình lên managed node.
-- `validate` chạy lệnh kiểm tra cú pháp theo cơ chế module trước khi thay thế file đích (đối số `%s` đại diện file tạm).
-- `notify` thông báo handler khi task thay đổi.
-- Handler được thực thi ở giai đoạn handler của play (trừ khi dùng `meta: flush_handlers`), và chỉ chạy khi được notify.
-- Task service bảo đảm dịch vụ chạy và được bật khi boot, kể cả khi không có thay đổi trong file cấu hình.
+- `template` renders Jinja2 on the control node and delivers the configuration file to the managed node.
+- `validate` runs a syntax-check command through the module's mechanism before replacing the target file (`%s` represents the temporary file).
+- `notify` triggers the handler when the task reports a change.
+- Handlers run during the play's handler phase (unless `meta: flush_handlers` is used), and only run if notified.
+- The `service` task ensures the service is running and enabled at boot, even when the configuration file did not change.
 
-Ở đây sử dụng `state: reloaded` vì giả sử nginx hỗ trợ reload cấu hình. Nếu thay đổi yêu cầu restart toàn bộ tiến trình hoặc ứng dụng không hỗ trợ reload, chọn `restarted` theo yêu cầu. Không nên restart chỉ vì thói quen; restart có thể gây gián đoạn.
+Here `state: reloaded` is used assuming nginx supports configuration reload. If the change requires restarting the entire process or the application does not support reload, choose `restarted` as needed. Do not restart out of habit; restarts can cause service interruption.
 
-### 6.1. Handler có thể bị bỏ qua khi task sau lỗi
+### 6.1. Handlers May Be Skipped When a Subsequent Task Fails
 
-Mặc định, nếu một task báo lỗi trên host sau khi đã notify handler nhưng trước khi handlers chạy, handler đã được notify có thể không được thực thi trên host đó. Điều này có nghĩa file đã được thay đổi nhưng service chưa được reload.
+By default, if a task fails on a host after notifying a handler but before handlers run, the notified handler may not execute on that host. This means the file was changed while the service has not yet been reloaded.
 
-Với một quy trình cần đảm bảo handler chạy ngay sau nhóm task, có thể cân nhắc `meta: flush_handlers`, nhưng chỉ dùng khi bạn hiểu thứ tự và tác động:
+For workflows that require a handler to run immediately after a group of tasks, consider `meta: flush_handlers`, but only when you understand the ordering and impact:
 
 ```yaml
-- name: Chay handler da notify ngay luc nay
+- name: Run notified handlers immediately
   ansible.builtin.meta: flush_handlers
 ```
 
-Không thêm `flush_handlers` tùy tiện vào mọi play; nó làm thay đổi thời điểm áp dụng cấu hình và cần được kiểm thử.
+Do not scatter `flush_handlers` arbitrarily into every play; it changes when configuration takes effect and must be tested.
 
-## 7. Quyền quản trị và kiểm tra trạng thái trên hệ thống
+## 7. Administrative Privileges and System Status Verification
 
-Điều khiển system service thường cần quyền quản trị. Trong playbook, `become: true` yêu cầu Ansible nâng quyền cho task:
+Controlling system services usually requires administrative privileges. In a playbook, `become: true` tells Ansible to elevate privileges for the task:
 
 ```yaml
-- name: Quan ly dich vu voi quyen quan tri
+- name: Manage service with administrative privileges
   ansible.builtin.systemd_service:
     name: nginx
     state: started
@@ -372,9 +372,9 @@ Không thêm `flush_handlers` tùy tiện vào mọi play; nó làm thay đổi 
   become: true
 ```
 
-Tài khoản SSH cần được cấp quyền sudo phù hợp. Nếu sudo yêu cầu mật khẩu, có thể chạy với `--ask-become-pass` (`-K`) theo chính sách của tổ chức. Không đưa mật khẩu sudo vào playbook, inventory hoặc dòng lệnh dưới dạng văn bản thuần.
+The SSH account must be granted appropriate sudo permissions. If sudo requires a password, you can run with `--ask-become-pass` (`-K`) per organizational policy. Never put sudo passwords in playbooks, inventories, or command lines in plaintext.
 
-Các lệnh chỉ đọc hữu ích trên managed node:
+Useful read-only commands on a managed node:
 
 ```bash
 systemctl status nginx
@@ -385,21 +385,21 @@ systemctl list-unit-files --type=service
 journalctl -u nginx --no-pager -n 50
 ```
 
-Chúng giúp phân biệt:
+They help distinguish:
 
-- Dịch vụ có đang chạy không (`is-active`).
-- Dịch vụ có được enable khi boot không (`is-enabled`).
-- Unit definition thực tế được lấy từ đâu (`cat`).
-- Log gần đây có lỗi khởi động hay không (`journalctl`).
+- Whether the service is currently running (`is-active`).
+- Whether the service is enabled at boot (`is-enabled`).
+- Where the actual unit definition is loaded from (`cat`).
+- Whether recent logs show startup errors (`journalctl`).
 
-Trên các hệ thống không dùng systemd, `systemctl` không khả dụng; khi đó kiểm tra bằng công cụ tương ứng hoặc dùng module `service` phù hợp.
+On non-systemd hosts, `systemctl` is unavailable; inspect with the corresponding OS tool or use the appropriate `service` module.
 
-### 7.1. Service manager có thể khác nhau giữa các host
+### 7.1. Service Managers May Differ Between Hosts
 
-Khi role hỗ trợ nhiều hệ điều hành, hãy dùng facts và biến theo nền tảng để chọn module hoặc tên dịch vụ phù hợp. Ví dụ:
+When a role supports multiple operating systems, use facts and platform variables to choose the right module or service name. Example:
 
 ```yaml
-- name: Hien thi he dieu hanh va service manager
+- name: Display operating system and service manager
   ansible.builtin.debug:
     msg:
       distribution: "{{ ansible_facts['distribution'] }}"
@@ -407,45 +407,45 @@ Khi role hỗ trợ nhiều hệ điều hành, hãy dùng facts và biến theo
   when: ansible_facts is defined
 ```
 
-Đừng viết task systemd cho mọi host chỉ vì một vài host dùng systemd. Nếu có hệ thống không tương thích, cần tách task bằng điều kiện hoặc thiết kế role theo khả năng nền tảng.
+Do not write systemd tasks for every host merely because a few hosts use systemd. If incompatible systems exist, separate tasks with conditionals or design the role around platform capabilities.
 
-## 8. Kiểm tra thay đổi bằng check mode và đọc kết quả
+## 8. Validating Changes with Check Mode and Reading Results
 
-Cả `ansible.builtin.service` và `ansible.builtin.systemd_service` hỗ trợ check mode theo tài liệu module; tuy nhiên kết quả mô phỏng vẫn phụ thuộc trạng thái hiện tại, nền tảng và thao tác cụ thể.
+Both `ansible.builtin.service` and `ansible.builtin.systemd_service` support check mode per module documentation; however, simulated results still depend on current state, platform, and specific operation.
 
-Ví dụ:
+Example:
 
 ```bash
 ansible-playbook -i inventory.ini service.yml \
   --limit web01 --check --diff
 ```
 
-Khi đọc kết quả, chú ý:
+When reading results, pay attention to:
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 | --- | --- |
-| `ok`, `changed: false` | Trạng thái đã đúng hoặc task không cần thay đổi |
-| `changed: true` ở check mode | Ansible dự đoán cần thay đổi theo khả năng mô phỏng của module |
-| `failed: true` | Module không đạt yêu cầu, xem `msg` và điều kiện hệ thống |
-| `UNREACHABLE` | Ansible không kết nối được host; chưa thể kết luận dịch vụ sai trạng thái |
+| `ok`, `changed: false` | State already matches or the task needs no changes |
+| `changed: true` in check mode | Ansible predicts a change based on the module's simulation capability |
+| `failed: true` | Module could not satisfy the requirement; check `msg` and system conditions |
+| `UNREACHABLE` | Ansible could not connect to the host; cannot conclude the service is in the wrong state |
 
-`--check` không thể chứng minh một service chắc chắn khởi động thành công, vì mô phỏng không thực sự khởi động nó. `--diff` thường hữu ích hơn với file template/copy; module service không nhất thiết cung cấp nội dung diff.
+`--check` cannot prove a service will actually start cleanly, because simulation does not start the process. `--diff` is generally more useful for `template`/`copy` files; service modules do not necessarily output diff content.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Kiểm tra inventory và host pattern.
-2. Xác minh service name/unit đúng với bản phân phối.
-3. Chạy `--syntax-check` và `--list-hosts`.
-4. Chạy check mode trên một host hoặc VM lab.
-5. Xem xét tác động: start/stop/restart, enable/disable, mask và dependency.
-6. Triển khai thật trên phạm vi nhỏ; kiểm tra lại `systemctl is-active`, `is-enabled` và log.
-7. Mở rộng sang nhóm còn lại khi trạng thái đã được xác nhận.
+1. Verify inventory and host patterns.
+2. Verify the exact service/unit name for each distribution.
+3. Run `--syntax-check` and `--list-hosts`.
+4. Run check mode on a single host or lab VM.
+5. Review impacts: start/stop/restart, enable/disable, mask, and dependencies.
+6. Run for real on a small scope; re-check `systemctl is-active`, `is-enabled`, and logs.
+7. Expand to remaining groups once state is confirmed.
 
-## 9. Bài thực hành: quản lý một service systemd trong lab
+## 9. Practice Lab: Managing a systemd Service
 
-Bài lab này cần một **VM Linux thử nghiệm chạy systemd** và tài khoản được phép sudo. Hãy dùng dịch vụ có sẵn, ít ảnh hưởng như `cron` hoặc một dịch vụ demo đã chuẩn bị. Tên service khác nhau theo bản phân phối; ví dụ Ubuntu thường dùng `cron`, một số hệ thống khác dùng `crond`.
+This lab requires a **test Linux VM running systemd** and an account with sudo access. Use a built-in, low-impact service like `cron` or a prepared demo service. Service names vary by distribution; for example, Ubuntu typically uses `cron`, while some other systems use `crond`.
 
-Không thực hiện bài lab trên máy production hoặc dịch vụ trọng yếu nếu chưa được phép.
+Do not run the lab on production hosts or critical services without authorization.
 
 ### 9.1. Inventory
 
@@ -454,31 +454,31 @@ Không thực hiện bài lab trên máy production hoặc dịch vụ trọng y
 lab01 ansible_host=192.0.2.31 ansible_user=deploy ansible_become=true
 ```
 
-Địa chỉ `192.0.2.31` chỉ là ví dụ dành cho tài liệu. Hãy thay bằng địa chỉ VM của bạn, cấu hình SSH key và quyền sudo hợp lệ.
+The address `192.0.2.31` is for documentation only. Replace it with your VM address, SSH key configuration, and valid sudo permissions.
 
-### 9.2. Playbook service.yml
+### 9.2. Playbook `service.yml`
 
-Ví dụ cho host Ubuntu dùng dịch vụ `cron`:
+Example for an Ubuntu host using the `cron` service:
 
 ```yaml
 ---
-- name: Dam bao cron chay va tu khoi dong
+- name: Ensure cron is running and enabled at boot
   hosts: lab
   gather_facts: true
   become: true
 
   tasks:
-    - name: Xem service manager
+    - name: Show service manager
       ansible.builtin.debug:
         var: ansible_facts['service_mgr']
 
-    - name: Dam bao cron dang chay va enabled
+    - name: Ensure cron is running and enabled
       ansible.builtin.service:
         name: cron
         state: started
         enabled: true
 
-    - name: Thu thap trang thai sau khi quan ly
+    - name: Collect state after managing service
       ansible.builtin.command:
         argv:
           - systemctl
@@ -488,16 +488,16 @@ Ví dụ cho host Ubuntu dùng dịch vụ `cron`:
       changed_when: false
       when: ansible_facts['service_mgr'] == 'systemd'
 
-    - name: Xac nhan cron dang active
+    - name: Confirm cron is active
       ansible.builtin.assert:
         that:
           - cron_active.rc == 0
       when: ansible_facts['service_mgr'] == 'systemd'
 ```
 
-Task `command` chỉ dùng để đọc trạng thái sau khi module quản lý service. `changed_when: false` nói rõ tác vụ kiểm tra không chủ đích thay đổi trạng thái. Nếu dùng bản phân phối có tên dịch vụ là `crond`, thay tên service cho phù hợp.
+The `command` task is purely read-only to check status after the service management module runs. `changed_when: false` explicitly marks that this verification task does not intend to alter state. If using a distribution whose service name is `crond`, adjust the service name accordingly.
 
-### 9.3. Kiểm tra trước và thực thi
+### 9.3. Pre-Checks and Execution
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -506,86 +506,86 @@ ansible-playbook -i inventory.ini service.yml --list-hosts
 ansible-playbook -i inventory.ini service.yml --limit lab01 --check
 ```
 
-Sau khi kiểm tra host và tác động, chạy thật trong VM lab:
+After verifying the host and impact, run for real in the lab VM:
 
 ```bash
 ansible-playbook -i inventory.ini service.yml --limit lab01
 ```
 
-Kết quả mong đợi là service ở trạng thái active và được cấu hình enabled. Task `assert` phải thành công nếu `systemctl is-active cron` trả mã thoát 0.
+Expected result: the service is `active` and configured `enabled`. The `assert` task must succeed if `systemctl is-active cron` returns exit code 0.
 
-### 9.4. Quan sát tính idempotent
+### 9.4. Observing Idempotence
 
-Chạy lại:
+Re-run:
 
 ```bash
 ansible-playbook -i inventory.ini service.yml --limit lab01
 ```
 
-Nếu dịch vụ vẫn chạy và enabled, task `service` thường báo `changed: false`. Điều này cho thấy module quản lý trạng thái mong muốn, thay vì restart vô điều kiện.
+If the service remains running and enabled, the `service` task usually reports `changed: false`. This shows the module manages the desired state rather than restarting unconditionally.
 
-Nếu muốn thử module systemd chuyên biệt, thay task service bằng:
+If you want to try the dedicated systemd module, replace the service task with:
 
 ```yaml
-- name: Dam bao cron chay bang systemd_service
+- name: Ensure cron is running using systemd_service
   ansible.builtin.systemd_service:
     name: cron.service
     state: started
     enabled: true
 ```
 
-Chỉ dùng biến thể này khi host thực sự chạy systemd và tên unit chính xác. Không chạy song song cả hai task chỉ để quản lý cùng một service nếu không có mục đích khác biệt.
+Only use this variant when the host actually runs systemd and the unit name is exact. Do not run both tasks side by side to manage the same service without a distinct purpose.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra / hướng xử lý |
+| Symptom | Possible cause | Check / resolution |
 | --- | --- | --- |
-| `Could not find the requested service` | Sai tên service, package chưa cài, unit chưa tồn tại | Kiểm tra `systemctl list-unit-files`, tên `cron`/`crond`, package và unit |
-| `System has not been booted with systemd` | Host/container không dùng systemd làm PID 1 hoặc môi trường không hỗ trợ systemd | Kiểm tra service manager; dùng module/phương án phù hợp với môi trường |
-| `Failed to connect to bus` | systemd user/system bus không khả dụng, sai scope hoặc session | Xem bus, `XDG_RUNTIME_DIR`, quyền và ngữ cảnh user manager |
-| `Permission denied` khi start/stop | Thiếu quyền quản trị | Dùng `become: true` nếu được cấp; kiểm tra sudo policy |
-| Unit file thay đổi nhưng systemd không nhận | Chưa gọi daemon reload hoặc file đặt sai nơi | Dùng `ansible.builtin.systemd_service: daemon_reload: true`, kiểm tra unit path |
-| Service active nhưng không tự chạy khi boot | `enabled` chưa được đặt hoặc unit có chính sách riêng | Quản lý `enabled: true`; kiểm tra `systemctl is-enabled` |
-| Service enabled nhưng không chạy | Enablement không đồng nghĩa running state | Đặt cả `state: started` và `enabled: true`; đọc journal |
-| `reloaded` thất bại | Service không hỗ trợ reload hoặc unit không tương thích | Kiểm tra tài liệu dịch vụ; dùng restart nếu yêu cầu nghiệp vụ cho phép |
-| Task báo changed ở mọi lần chạy | Dùng `state: restarted` hoặc task có chủ ý restart mỗi lần | Chuyển sang `started` để đảm bảo running; dùng handler cho reload/restart theo thay đổi |
-| Handler không chạy dù cấu hình đổi | Task sau lỗi trên host trước thời điểm handler chạy | Kiểm tra output notify/failure; cân nhắc `flush_handlers` theo luồng |
-| Service name khác giữa OS | Quy tắc đặt tên gói/unit khác nền tảng | Dùng facts và biến theo distribution hoặc group vars |
-| `--check` đạt nhưng service thật không lên | Check mode không thực sự khởi động tiến trình | Thử trong lab, chạy thật có kiểm soát và kiểm tra active/log |
-| Mask khiến dịch vụ không thể start | Unit đang bị mask | Kiểm tra `systemctl is-enabled`/unit state; unmask theo chính sách trước khi start |
+| `Could not find the requested service` | Wrong service name, package not installed, unit missing | Check `systemctl list-unit-files`, `cron`/`crond` naming, package, and unit |
+| `System has not been booted with systemd` | Host/container does not use systemd as PID 1 or lacks systemd support | Check service manager; use module/approach suited to the environment |
+| `Failed to connect to bus` | systemd user/system bus unavailable, wrong scope or session | Inspect bus, `XDG_RUNTIME_DIR`, permissions, and user manager context |
+| `Permission denied` on start/stop | Insufficient administrative privileges | Use `become: true` if granted; check sudo policy |
+| Unit file changed but systemd did not pick it up | Forgot daemon reload or file placed in wrong path | Use `ansible.builtin.systemd_service: daemon_reload: true`, check unit path |
+| Service active but does not start at boot | `enabled` not set or unit has custom policy | Manage `enabled: true`; check `systemctl is-enabled` |
+| Service enabled but not running | Enablement does not mean running state | Set both `state: started` and `enabled: true`; read journal |
+| `reloaded` fails | Service does not support reload or unit is incompatible | Check service docs; use restart if operational requirements allow |
+| Task reports changed on every run | Used `state: restarted` or task intentionally restarts every time | Switch to `started` to ensure running state; use handler for config-driven reload/restart |
+| Handler did not run despite config change | Later task failed on host before handlers ran | Check notify/failure output; consider `flush_handlers` based on flow |
+| Service name differs across OSes | Package/unit naming conventions vary by platform | Use facts and variables by distribution or group vars |
+| `--check` passes but real service fails to come up | Check mode does not actually start the process | Test in lab, run controlled execution, and verify active/logs |
+| Mask prevents service from starting | Unit is currently masked | Check `systemctl is-enabled`/unit state; unmask per policy before starting |
 
-### 10.1. Quy trình chẩn đoán có thứ tự
+### 10.1. Ordered Diagnostic Workflow
 
 ```text
-Ansible chọn đúng managed host?
+Did Ansible target the right managed host?
            |
            v
-Host dùng service manager nào?
+Which service manager does the host use?
            |
            v
-Service/unit có tồn tại và đúng tên?
+Does the service/unit exist with the exact name?
            |
            v
-Tài khoản có quyền cần thiết?
+Does the account have the required permissions?
            |
            v
-State và enabled đã được khai báo đúng?
+Are state and enabled declared properly?
            |
            v
-Systemd có cần daemon_reload / unmask?
+Does systemd need daemon_reload / unmask?
            |
            v
-Đọc systemctl status và journalctl
+Read systemctl status and journalctl
 ```
 
-Khi service không khởi động, đừng lặp đi lặp lại task restart mà chưa đọc log. Một service có thể không lên do cấu hình sai, port đã được tiến trình khác dùng, dependency thiếu, permission hoặc file môi trường không tồn tại.
+When a service fails to start, do not repeatedly re-run restart tasks without reading logs. A service may fail to start due to bad configuration, a port already bound by another process, missing dependencies, permissions, or a missing environment file.
 
-## 11. Quy ước thiết kế cho roles và nhiều hệ điều hành
+## 11. Design Conventions for Roles and Multi-OS Environments
 
-Trong role quản lý dịch vụ, nên tách **tên dịch vụ**, **trạng thái mong muốn** và **cơ chế điều khiển** thành biến có ngữ nghĩa:
+In a service management role, separate **service name**, **desired state**, and **control mechanism** into semantic variables:
 
 ```yaml
-# Vi du defaults/main.yml
+# Example defaults/main.yml
 ---
 app_service_name: nginx
 app_service_state: started
@@ -593,10 +593,10 @@ app_service_enabled: true
 app_service_action: service
 ```
 
-Trong task:
+In tasks:
 
 ```yaml
-- name: Quan ly dich vu ung dung
+- name: Manage application service
   ansible.builtin.service:
     name: "{{ app_service_name }}"
     state: "{{ app_service_state }}"
@@ -604,10 +604,10 @@ Trong task:
   become: true
 ```
 
-Nếu role cần tính năng systemd riêng, có thể tổ chức nhánh task theo biến hoặc facts:
+If a role needs systemd-specific features, structure conditional task branches using variables or facts:
 
 ```yaml
-- name: Nap lai unit definitions neu can
+- name: Reload unit definitions if needed
   ansible.builtin.systemd_service:
     daemon_reload: true
   when:
@@ -616,60 +616,59 @@ Nếu role cần tính năng systemd riêng, có thể tổ chức nhánh task t
   become: true
 ```
 
-`app_unit_changed` có thể là kết quả đã được thiết kế từ một task copy/template; không tự mặc định biến này tồn tại. Trong một role tốt, biến cần thiết phải có default hoặc được kiểm tra trước khi dùng.
+`app_unit_changed` can be a result explicitly designed from a copy/template task; never assume this variable automatically exists. In a well-structured role, required variables must have defaults or be validated before use.
 
-Một số quy ước hữu ích:
+Useful conventions:
 
-- Không hardcode `nginx` nếu role dự kiến hỗ trợ nhiều hệ điều hành có tên service khác.
-- Không restart dịch vụ ở mọi lần chạy; dùng `started` để đảm bảo trạng thái và handler để phản ứng khi cấu hình thay đổi.
-- Chỉ dùng `systemd_service` khi cần khả năng systemd hoặc khi phạm vi triển khai đảm bảo systemd.
-- Tách system service và user service; không dùng scope `user` mà không đảm bảo user manager đang tồn tại.
-- Kiểm tra service manager và tên unit trên mọi nhóm OS được hỗ trợ.
-- Thu thập trạng thái sau khi thay đổi, đọc log khi lỗi và giới hạn triển khai theo inventory/serial hoặc `--limit` phù hợp.
+- Do not hardcode `nginx` if the role is expected to support multiple OSes with different service names.
+- Do not restart services on every run; use `started` to ensure running state and handlers to react to configuration changes.
+- Only use `systemd_service` when systemd capabilities are needed or when deployment scope guarantees systemd.
+- Separate system services and user services; do not use `scope: user` without ensuring the user manager exists.
+- Verify the service manager and unit name on every supported OS group.
+- Collect status after changes, read logs on errors, and scope rollouts with appropriate inventory/`serial` or `--limit`.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** `state: started` và `enabled: true` có cùng ý nghĩa không?
+**Q1.** Do `state: started` and `enabled: true` mean the same thing?
 
-**Đáp án:** Không. `started` đảm bảo dịch vụ đang chạy hiện tại; `enabled` cấu hình tự khởi động khi boot. Có thể cần cả hai.
+**Answer:** No. `started` ensures the service is currently running; `enabled` configures automatic startup at boot. You may need both.
 
-**Câu 2.** Bạn vừa thay file `/etc/systemd/system/demo.service`. Thao tác nào yêu cầu systemd đọc lại unit definitions?
+**Q2.** You just modified `/etc/systemd/system/demo.service`. Which operation tells systemd to re-read unit definitions?
 
-**Đáp án:** Dùng `ansible.builtin.systemd_service` với `daemon_reload: true`. Sau đó quyết định có cần start/restart dịch vụ hay không.
+**Answer:** Use `ansible.builtin.systemd_service` with `daemon_reload: true`. Then decide whether the service needs to be started or restarted.
 
-**Câu 3.** Khi role chạy trên cả Linux dùng systemd và hệ thống init khác, module nào thường phù hợp hơn cho thao tác start/stop cơ bản?
+**Q3.** When a role runs on both systemd Linux and another init system, which module is generally better suited for basic start/stop operations?
 
-**Đáp án:** `ansible.builtin.service`, vì cung cấp giao diện chung. Nếu cần tính năng systemd riêng thì phải tách theo nền tảng hoặc dùng module systemd chuyên biệt trên host tương thích.
+**Answer:** `ansible.builtin.service`, because it provides a generic interface. If systemd-specific features are required, branch by platform or use the dedicated systemd module on compatible hosts.
 
-**Câu 4.** Tại sao tránh đặt `state: restarted` trong task luôn chạy?
+**Q4.** Why avoid placing `state: restarted` in a task that always runs?
 
-**Đáp án:** Vì nó yêu cầu restart mỗi lần task thực thi, có thể gây gián đoạn và làm mất lợi ích idempotence. Hãy dùng `state: started` cho trạng thái mong muốn và handler khi cấu hình đổi.
+**Answer:** Because it requests a restart every time the task runs, which can cause downtime and defeat idempotence. Use `state: started` for the desired state and a handler when configuration changes.
 
-**Câu 5.** Nếu service báo active nhưng sau reboot không tự chạy, cần kiểm tra tham số nào?
+**Q5.** If a service reports active now but fails to start automatically after reboot, which parameter should you check?
 
-**Đáp án:** Kiểm tra `enabled` và `systemctl is-enabled`; running và boot enablement là hai trạng thái khác nhau.
+**Answer:** Check `enabled` and `systemctl is-enabled`; running state and boot enablement are two separate states.
 
-**Câu 6.** `masked: true` khác `enabled: false` thế nào?
+**Q6.** How does `masked: true` differ from `enabled: false`?
 
-**Đáp án:** Disable bỏ cấu hình tự khởi động; mask chặn yêu cầu start thông thường thông qua systemd. Mask mạnh hơn và cần sử dụng thận trọng.
+**Answer:** Disabling removes boot auto-start configuration; masking blocks normal start requests through systemd. Masking is stronger and must be used cautiously.
 
-**Câu 7.** `--check` trả về không có lỗi có chứng minh service sẽ khởi động thành công không?
+**Q7.** Does `--check` returning zero errors prove the service will start successfully?
 
-**Đáp án:** Không. Check mode chỉ mô phỏng trong khả năng hỗ trợ; cần chạy thật trong môi trường thử nghiệm có kiểm soát và kiểm tra status/log.
+**Answer:** No. Check mode only simulates within its capabilities; you must run for real in a controlled test environment and inspect status/logs.
 
-## 13. Checklist trước khi quản lý service trong môi trường thật
+## 13. Pre-Production Service Management Checklist
 
-- [ ] Đã xác định service manager và tên unit chính xác trên từng bản phân phối.
-- [ ] Đã chọn `ansible.builtin.service` cho nhu cầu chung hoặc `ansible.builtin.systemd_service` khi cần tính năng systemd.
-- [ ] Đã hiểu trạng thái hiện tại (`state`) và cấu hình tự khởi động (`enabled`) là hai điều riêng biệt.
-- [ ] Không dùng `restarted` ở task chạy thường xuyên nếu không có lý do; ưu tiên handler theo thay đổi cấu hình.
-- [ ] Khi thay unit file, đã dùng `daemon_reload: true`; phân biệt thao tác này với reload cấu hình ứng dụng.
-- [ ] Đã xem xét tác động của `masked`, `scope`, `no_block` và `daemon_reexec` trước khi dùng.
-- [ ] Tài khoản có quyền cần thiết, `become` và sudo được cấu hình theo chính sách.
-- [ ] Đã kiểm tra cấu hình trước khi reload/restart và bảo vệ nội dung nhạy cảm trong output/diff.
-- [ ] Đã chạy `--syntax-check`, xem `--list-hosts` và thử `--check` trên phạm vi hẹp.
-- [ ] Sau khi chạy thật, đã kiểm tra active/enabled và log trên host; không chỉ dựa vào trạng thái Ansible báo.
-- [ ] Đã thử trên một host/lab và xác nhận không ảnh hưởng dependency trước khi triển khai nhiều máy.
+- [ ] Verified the exact service manager and unit name on each distribution.
+- [ ] Selected `ansible.builtin.service` for generic needs or `ansible.builtin.systemd_service` when systemd features are required.
+- [ ] Understood that current running state (`state`) and boot startup configuration (`enabled`) are distinct.
+- [ ] Avoided `restarted` in routine tasks unless justified; preferred handlers triggered by config changes.
+- [ ] Used `daemon_reload: true` when modifying unit files; distinguished this from reloading application configuration.
+- [ ] Reviewed impacts of `masked`, `scope`, `no_block`, and `daemon_reexec` before using them.
+- [ ] Confirmed account privileges, `become`, and sudo are configured per policy.
+- [ ] Validated configuration before reloading/restarting and protected sensitive data in output/diff.
+- [ ] Ran `--syntax-check`, reviewed `--list-hosts`, and tested `--check` on a narrow scope.
+- [ ] After real execution, verified active/enabled status and logs on the host rather than relying solely on Ansible task status.
+- [ ] Tested on a single host/lab and confirmed no dependency breakage before deploying across multiple hosts.
 
-**Ghi nhớ:** `ansible.builtin.service` phù hợp cho thao tác vòng đời dịch vụ có tính phổ quát; `ansible.builtin.systemd_service` dành cho những khả năng riêng của systemd như daemon reload, mask và scope. Kết hợp đúng `state`, `enabled`, handlers, quyền quản trị và kiểm tra sau triển khai giúp dịch vụ chạy ổn định, được quản lý idempotent và nhất quán trên nhiều máy.
-
+**Key takeaway:** `ansible.builtin.service` fits portable service lifecycle operations; `ansible.builtin.systemd_service` is for systemd-specific capabilities such as daemon reload, masking, and scopes. Properly combining `state`, `enabled`, handlers, administrative privileges, and post-deployment checks keeps services stable, idempotent, and consistent across hosts.

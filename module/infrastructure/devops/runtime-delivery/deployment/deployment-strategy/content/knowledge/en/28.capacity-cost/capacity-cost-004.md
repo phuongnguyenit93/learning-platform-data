@@ -1,29 +1,29 @@
-# Tính chi phí giữ môi trường Blue-Green và thời gian dự phòng quay lui
+# Calculating the Cost of Maintaining a Blue-Green Environment and Rollback Reserve Window
 
-> **Phạm vi bài học:** Năng lực và chi phí trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn ước tính chi phí tăng thêm khi duy trì đồng thời môi trường Blue và Green, lựa chọn mức capacity dự phòng cho môi trường cũ và xác định thời gian giữ rollback window. Trọng tâm là liên hệ chi phí với RTO/RPO, mức sẵn sàng cần thiết, dữ liệu dùng chung, khả năng scale-up và điều kiện retire môi trường cũ trên Kubernetes hoặc cloud.
+> **Lesson Scope:** Capacity and Cost in module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson guides estimating the incremental cost of maintaining Blue and Green environments concurrently, choosing the standby capacity level for the old environment, and determining the rollback window duration. The focus is linking cost to RTO/RPO, required availability, shared data, scale-up capability, and conditions for retiring the old environment on Kubernetes or cloud platforms.
 
-## 1. Vì sao Blue-Green làm tăng chi phí?
+## 1. Why Does Blue-Green Increase Cost?
 
-Blue-Green giữ hai môi trường có thể chạy ứng dụng song song:
+Blue-Green keeps two environments capable of running the application in parallel:
 
-- **Blue:** phiên bản đang phục vụ trước release.
-- **Green:** phiên bản mới được triển khai, kiểm tra rồi nhận traffic sau cutover.
+- **Blue:** the version serving before the release.
+- **Green:** the new version deployed, verified, and then receiving traffic after cutover.
 
-Trước khi chuyển traffic, Blue vẫn phục vụ production còn Green cần được cấp tài nguyên để khởi động, warm-up và kiểm thử. Sau cutover, Green trở thành môi trường chính. Blue thường được giữ lại một khoảng thời gian để có thể chuyển traffic quay lại nếu phát hiện lỗi.
+Before shifting traffic, Blue continues serving production while Green must be allocated resources for startup, warm-up, and testing. After cutover, Green becomes the primary environment. Blue is typically retained for a period of time so traffic can be switched back if defects are discovered.
 
-Khoảng thời gian chạy đồng thời và thời gian giữ môi trường cũ tạo ra chi phí tăng thêm:
+The overlap period and the old environment retention period generate incremental costs:
 
-- Compute cho VM, Pod, container instance hoặc function capacity.
-- Bộ nhớ, CPU, disk, snapshot và image storage.
-- Load Balancer, gateway, service mesh và routing.
-- Database connection, read replica, cache và queue.
-- Network transfer, replication và cross-zone/cross-region traffic.
-- Logs, metrics, traces, alerting và retention.
-- License theo instance/core/host hoặc môi trường.
-- Nhân lực vận hành, diễn tập rollback và kiểm tra dữ liệu.
+- Compute for VMs, Pods, container instances, or function capacity.
+- Memory, CPU, disks, snapshots, and image storage.
+- Load balancers, gateways, service meshes, and routing.
+- Database connections, read replicas, caches, and queues.
+- Network transfer, replication, and cross-zone/cross-region traffic.
+- Logs, metrics, traces, alerting, and retention.
+- Per-instance/core/host or per-environment licenses.
+- Operational effort, rollback rehearsals, and data verification.
 
 ~~~text
-Trước cutover                    Sau cutover
+Before cutover                   After cutover
 ---------------                  -------------------------
 Blue: 100% traffic               Green: 100% traffic
 Green: warm/test, 0%             Blue: standby/rollback
@@ -43,69 +43,69 @@ Green: warm/test, 0%             Blue: standby/rollback
              Retire Blue             Route back to Blue
 ~~~
 
-Chi phí Blue-Green không nhất thiết gấp đôi toàn bộ hệ thống trong suốt tháng. Mức tăng phụ thuộc thời gian hai môi trường chạy đồng thời, capacity giữ lại cho rollback, cách dùng chung stateful dependency và cách tính phí của provider.
+Blue-Green cost does not necessarily double the entire system cost for the whole month. The increase depends on how long the two environments run concurrently, the capacity kept for rollback, how stateful dependencies are shared, and the provider's billing model.
 
-## 2. Phân biệt chi phí nền và chi phí tăng thêm
+## 2. Distinguishing Baseline Cost from Incremental Cost
 
-Khi lập ngân sách, cần trả lời rõ đang tính tổng chi phí vận hành hay phần chi phí tăng thêm do Blue-Green.
+When budgeting, clarify whether you are calculating total operating cost or the incremental cost caused by Blue-Green.
 
-- **Baseline:** chi phí của một môi trường đang phục vụ production.
-- **Overlap cost:** phần chi phí tăng thêm khi tạo và chạy Green trong lúc Blue vẫn phục vụ.
-- **Rollback reserve cost:** chi phí giữ Blue sau khi Green đã nhận traffic.
-- **Shared dependency delta:** phần tăng thêm do tải, replication, connection hoặc capacity dự phòng ở hệ thống dùng chung.
-- **Retirement cost:** chi phí drain, snapshot, lưu artifact/log và cleanup sau khi kết thúc rollback window.
+- **Baseline:** the cost of a single environment serving production.
+- **Overlap cost:** the incremental cost of creating and running Green while Blue is still serving.
+- **Rollback reserve cost:** the cost of retaining Blue after Green has taken traffic.
+- **Shared dependency delta:** increases from extra load, replication, connections, or reserve capacity on shared systems.
+- **Retirement cost:** costs for draining, snapshotting, retaining artifacts/logs, and cleanup after the rollback window ends.
 
-Ví dụ, sau cutover Green là môi trường production chính. Compute của Green là chi phí vận hành bình thường của release mới. Phần compute Blue được giữ lại là chi phí dự phòng tăng thêm. Trong giai đoạn trước cutover, Green là môi trường thứ hai nên compute Green là phần overlap tăng thêm so với baseline chỉ có Blue.
+For example, after cutover Green is the primary production environment. Green's compute is the normal operating cost of the new release. Retaining Blue's compute is the incremental reserve cost. Before cutover, Green is the second environment, so Green's compute is the incremental overlap cost over the Blue-only baseline.
 
-### 2.1. Không nhân đôi mọi thành phần một cách máy móc
+### 2.1. Do Not Mechanically Double Every Component
 
-Có thể cần hai application pool nhưng vẫn dùng chung:
+You may need two application pools while still sharing:
 
-- Database cluster.
-- Object storage bucket.
-- Message broker.
-- DNS zone.
-- Monitoring backend.
-- Artifact registry.
+- Database clusters.
+- Object storage buckets.
+- Message brokers.
+- DNS zones.
+- Monitoring backends.
+- Artifact registries.
 
-Các thành phần dùng chung không nhất thiết phải nhân đôi. Tuy nhiên, chúng có thể cần thêm capacity, connection limit, replication hoặc isolation để chịu tải từ hai version.
+Shared components do not necessarily need to be doubled. However, they may need extra capacity, connection limits, replication, or isolation to absorb load from two versions.
 
-Ngược lại, nếu Blue và Green dùng database/cache/queue riêng, chi phí có thể tăng đáng kể và cần tính thêm đồng bộ dữ liệu cùng vận hành.
+Conversely, if Blue and Green use separate databases/caches/queues, costs can increase substantially and must include data synchronization and operational overhead.
 
-### 2.2. Phân loại trước khi tính
+### 2.2. Classify Before Calculating
 
-| Thành phần | Cách tính thường gặp |
+| Component | Common Billing Basis |
 | --- | --- |
-| Application compute | Instance/Pod/CPU/memory × thời gian |
-| Disk/storage | GB-month, snapshot, IOPS hoặc provisioned volume |
-| Load Balancer/gateway | Giờ hoạt động, rule, request hoặc capacity unit |
-| Database | Instance size, replica, storage, IOPS, connection headroom |
-| Cache | Node/instance, memory size, replication |
-| Queue/event | Throughput, storage, partition hoặc request |
-| Network | GB truyền, cross-zone/cross-region, NAT/egress |
-| Observability | Ingested logs, metrics, traces và retention |
-| License | Theo host, core, instance, request hoặc environment |
-| Operations | Giờ kỹ sư, change window, kiểm thử và diễn tập |
+| Application compute | Instances/Pods/CPU/memory × duration |
+| Disk/storage | GB-month, snapshots, IOPS, or provisioned volumes |
+| Load Balancer/gateway | Active hours, rules, requests, or capacity units |
+| Database | Instance size, replicas, storage, IOPS, connection headroom |
+| Cache | Nodes/instances, memory size, replication |
+| Queue/event | Throughput, storage, partitions, or requests |
+| Network | GB transferred, cross-zone/cross-region, NAT/egress |
+| Observability | Ingested logs, metrics, traces, and retention |
+| License | Per host, core, instance, request, or environment |
+| Operations | Engineer hours, change windows, testing, and rehearsals |
 
-Đơn vị tính cần theo đúng hợp đồng và pricing model của provider. Một số dịch vụ tính theo giây/phút, một số theo giờ hoặc theo mức provisioned capacity; có thể có minimum charge, reservation discount hoặc quota riêng.
+Billing units must match the provider's actual contract and pricing model. Some services bill per second/minute, others per hour or provisioned capacity; minimum charges, reservation discounts, or separate quotas may apply.
 
-## 3. Mô hình chi phí tổng quát
+## 3. General Cost Model
 
-Đặt các biến:
+Define the variables:
 
-- \(T_o\): thời gian overlap, khi Blue và Green cùng được provision trước/sau cutover.
-- \(T_r\): thời gian giữ rollback reserve sau cutover.
-- \(C_g\): chi phí mỗi giờ để chạy Green ở capacity cần thiết trong overlap.
-- \(C_b(q)\): chi phí mỗi giờ giữ Blue ở mức reserve \(q\).
-- \(C_{route}\): chi phí tăng thêm cho routing/LB/gateway.
-- \(C_{state}\): chi phí tăng thêm cho database, cache, queue hoặc replication.
-- \(C_{network}\): chi phí network/data transfer tăng thêm.
-- \(C_{obs}\): chi phí telemetry tăng thêm.
-- \(C_{storage}\): chi phí image, disk, snapshot và artifact retention.
-- \(C_{license}\): license tăng thêm.
-- \(C_{ops}\): chi phí nhân lực/maintenance được phân bổ.
+- \(T_o\): overlap duration, when Blue and Green are both provisioned before/after cutover.
+- \(T_r\): duration for keeping the rollback reserve after cutover.
+- \(C_g\): hourly cost of running Green at required capacity during overlap.
+- \(C_b(q)\): hourly cost of keeping Blue at reserve level \(q\).
+- \(C_{route}\): incremental routing/LB/gateway cost.
+- \(C_{state}\): incremental cost for databases, caches, queues, or replication.
+- \(C_{network}\): incremental network/data transfer cost.
+- \(C_{obs}\): incremental telemetry cost.
+- \(C_{storage}\): cost of images, disks, snapshots, and artifact retention.
+- \(C_{license}\): incremental licensing cost.
+- \(C_{ops}\): allocated labor/maintenance cost.
 
-Chi phí tăng thêm so với chỉ chạy một môi trường production có thể ước tính:
+The incremental cost compared to running a single production environment can be estimated as:
 
 \[
 \Delta C_{BG} =
@@ -120,75 +120,75 @@ C_{license} +
 C_{ops}
 \]
 
-Trong công thức, \(C_g\) và \(C_b(q)\) là rate theo giờ; các thành phần còn lại là tổng chi phí tăng thêm trong toàn bộ khoảng release đang xét. Nếu muốn biểu diễn mọi thành phần dưới dạng rate, hãy nhân từng rate với đúng khoảng thời gian phát sinh rồi cộng lại. Nếu một thành phần chỉ phát sinh trong overlap, không nhân nó với rollback window. Nếu một replica database được giữ cả tháng, tính theo thời gian thực tế của replica đó. Khi rollback thực sự xảy ra, cộng thêm chi phí scale-up, warm-up, routing và thời gian hai pool cùng tồn tại trong giai đoạn failback.
+In this formula, \(C_g\) and \(C_b(q)\) are hourly rates; the remaining terms are total incremental costs over the release period being evaluated. If you want to express every component as a rate, multiply each rate by the exact duration in which it is incurred and sum them. If a component occurs only during overlap, do not multiply it by the rollback window. If a database replica is kept for an entire month, calculate it over that replica's actual duration. When a rollback actually happens, add the costs of scale-up, warm-up, routing, and the time both pools coexist during failback.
 
-### 3.1. Công thức compute theo instance
+### 3.1. Compute Formula by Instance
 
-Với môi trường có \(n\) instance, mỗi instance có rate \(r\) trên giờ và chạy \(h\) giờ:
+For an environment with \(n\) instances, each at hourly rate \(r\) running for \(h\) hours:
 
 \[
 C_{compute} = n \times r \times h
 \]
 
-Nếu instance thay đổi size hoặc số lượng theo thời gian, chia thành từng khoảng:
+If instance sizes or counts change over time, split into intervals:
 
 \[
 C_{compute} = \sum_{i=1}^{k} n_i \times r_i \times h_i
 \]
 
-Với Kubernetes, có thể dùng request/capacity đã cấp phát làm cơ sở phân bổ chi phí nội bộ; bill cloud thực tế còn phụ thuộc node utilization, node pool, autoscaling, reservation và phần tài nguyên nhàn rỗi. Không lấy CPU utilization trung bình làm đại diện duy nhất cho chi phí nếu cluster vẫn phải giữ node capacity.
+On Kubernetes, allocated requests/capacity can serve as the basis for internal cost allocation; the actual cloud bill also depends on node utilization, node pools, autoscaling, reservations, and idle capacity. Do not use average CPU utilization as the sole proxy for cost if the cluster still has to hold node capacity.
 
-Trong cluster dùng chung, thêm Pod vào node còn dư capacity có thể chưa làm tăng hóa đơn cloud ngay lập tức. Tuy vậy, workload vẫn chiếm phần capacity có thể dùng cho service khác và có thể làm node pool scale-out sớm hơn. Tách rõ provider bill, chi phí phân bổ cho service và opportunity cost của capacity bị giữ.
+In a shared cluster, adding Pods to nodes with spare capacity may not immediately raise the cloud bill. Nevertheless, the workload occupies capacity that other services could use and may trigger an earlier node pool scale-out. Separate the provider bill, cost allocated to the service, and opportunity cost of held capacity.
 
-### 3.2. Chi phí thực tế và chi phí phân bổ
+### 3.2. Actual Cost vs. Allocated Cost
 
-- **Provider bill:** số tiền nhà cung cấp tính theo resource và usage.
-- **Allocated cost:** chi phí nội bộ phân bổ cho service/environment.
-- **Opportunity cost:** capacity bị giữ cho rollback nên không dùng được cho workload khác.
-- **Engineering cost:** thời gian chuẩn bị, vận hành và diễn tập.
+- **Provider bill:** the amount charged by the provider for resources and usage.
+- **Allocated cost:** internal cost attributed to a service/environment.
+- **Opportunity cost:** capacity held for rollback and therefore unavailable to other workloads.
+- **Engineering cost:** time spent preparing, operating, and rehearsing.
 
-Không cộng trùng cùng một node cost vào cả compute trực tiếp và allocated cluster overhead. Ghi rõ phương pháp phân bổ.
+Do not double-count the same node cost in both direct compute and allocated cluster overhead. Document the allocation method clearly.
 
-## 4. Xác định capacity cần giữ cho môi trường rollback
+## 4. Determining the Capacity to Keep for the Rollback Environment
 
-Không nên chọn tỷ lệ reserve chỉ vì muốn giảm bill. Capacity Blue phải đủ để đáp ứng RTO và tải cần phục vụ nếu phải failback.
+Do not pick a reserve ratio solely to shrink the bill. Blue's capacity must be enough to meet the RTO and serve the required load if failback is necessary.
 
-Có ba mức phổ biến:
+There are three common levels:
 
-| Mức giữ Blue | Trạng thái | Thời gian phục hồi dự kiến | Chi phí |
+| Blue Retention Level | State | Expected Recovery Time | Cost |
 | --- | --- | --- | --- |
-| **Hot standby** | Blue giữ gần/full capacity, app và dependency đã warm | Nhanh nhất; chủ yếu chuyển route và verify | Cao |
-| **Warm standby** | Giữ một phần replica/instance, image/config sẵn, có thể scale-up | Cần thời gian scale-up, warm-up và health check | Trung bình |
-| **Cold standby** | Chỉ giữ artifact, config, dữ liệu/backup cần thiết; compute đã dừng hoặc gần 0 | Chậm hơn; cần provision/start/warm/validate | Thấp hơn |
+| **Hot standby** | Blue keeps near/full capacity; app and dependencies are warm | Fastest; mainly route switching and verification | High |
+| **Warm standby** | Keeps a subset of replicas/instances with image/config ready, able to scale up | Requires time for scale-up, warm-up, and health checks | Medium |
+| **Cold standby** | Keeps only artifacts, configs, and required data/backups; compute stopped or near zero | Slower; requires provisioning/starting/warming/validating | Lower |
 
-### 4.1. Hot standby
+### 4.1. Hot Standby
 
-Chọn khi:
+Choose when:
 
-- RTO rất ngắn.
-- Ứng dụng có tải lớn hoặc peak không thể chờ scale-up.
-- Scale từ zero hoặc tạo VM mới mất nhiều phút.
-- Có giới hạn quota/capacity có thể khiến scale-up thất bại.
-- Blue cần giữ connection, cache hoặc session để tiếp tục phục vụ ngay.
+- RTO is very short.
+- The application carries heavy load or peaks that cannot wait for scale-up.
+- Scaling from zero or launching new VMs takes many minutes.
+- Quota/capacity limits might cause scale-up to fail.
+- Blue needs to maintain connections, caches, or sessions to resume serving immediately.
 
-Hot standby có thể gần bằng chi phí một môi trường đầy đủ trong toàn bộ rollback window. Đây là chi phí mua thời gian phục hồi nhanh.
+Hot standby can cost nearly as much as a full environment throughout the rollback window. This is the cost of buying fast recovery time.
 
-### 4.2. Warm standby
+### 4.2. Warm Standby
 
-Giữ một phần capacity tối thiểu, ví dụ 20–40% tùy workload, đồng thời bảo đảm có thể tăng lên capacity mục tiêu trong RTO.
+Keep a minimum fraction of capacity—for example, 20–40% depending on the workload—while ensuring it can scale up to target capacity within the RTO.
 
-Trước khi chọn, cần đo:
+Before selecting it, measure:
 
-- Thời gian scale-up thực tế.
-- Quota và capacity theo zone/region.
-- Image pull, startup và warm-up duration.
-- Thời gian tạo connection pool/cache.
-- Khả năng tăng database/cache/queue capacity.
-- Thời gian LB health check và routing propagation.
+- Actual scale-up duration.
+- Quotas and capacity per zone/region.
+- Image pull, startup, and warm-up duration.
+- Time to initialize connection pools/caches.
+- Ability to scale database/cache/queue capacity.
+- LB health check and routing propagation time.
 
-Tỷ lệ 25% không tự động có nghĩa phục hồi 25% traffic. Cần kiểm tra request mix, concurrency và khả năng xử lý của từng instance.
+A 25% ratio does not automatically mean recovering 25% of traffic. Check request mix, concurrency, and per-instance processing capability.
 
-Có thể ước lượng số instance cần giữ từ peak demand:
+You can estimate the number of instances to keep from peak demand:
 
 \[
 N_{reserve} \geq
@@ -197,17 +197,17 @@ N_{reserve} \geq
 \right\rceil
 \]
 
-Trong đó \(D_{rollback}\) là demand dự kiến Blue phải nhận khi failback, \(C_{instance}\) là capacity bền vững đã đo của một instance với request mix đại diện, và \(H\) là hệ số headroom. Sau đó kiểm chứng bằng load test và diễn tập; không dùng throughput quảng cáo hoặc CPU trung bình làm capacity an toàn.
+Where \(D_{rollback}\) is the expected demand Blue must absorb on failback, \(C_{instance}\) is the measured sustainable capacity of one instance under a representative request mix, and \(H\) is a headroom factor. Then validate with load tests and rehearsals; do not use advertised throughput or average CPU as safe capacity.
 
-### 4.3. Cold standby
+### 4.3. Cold Standby
 
-Chỉ phù hợp khi RTO cho phép provision và warm-up lại. Cần giữ artifact, image digest, config revision, secret references, infrastructure definition và dữ liệu đủ để khởi động.
+Suitable only when RTO allows re-provisioning and warm-up. You must retain artifacts, image digests, config revisions, secret references, infrastructure definitions, and enough data to start up.
 
-Không gọi một bản backup chưa được restore test là rollback-ready. Cold standby cần được diễn tập để chứng minh có thể provision và phục hồi trong thời gian mục tiêu.
+Do not call a backup that has never been restore-tested "rollback-ready." Cold standby must be rehearsed to prove it can provision and recover within target time.
 
-## 5. Liên hệ reserve capacity với RTO
+## 5. Linking Reserve Capacity to RTO
 
-RTO là thời gian tối đa chấp nhận để khôi phục dịch vụ. Khi Blue bị scale down, RTO phải tính toàn bộ thời gian cần để Blue nhận lại traffic:
+RTO is the maximum acceptable time to restore service. When Blue has been scaled down, RTO must include the entire time required for Blue to take traffic back:
 
 \[
 T_{recovery} =
@@ -221,531 +221,531 @@ T_{route} +
 T_{verify}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{detect}\): phát hiện regression.
-- \(T_{decision}\): xác nhận rollback và người có thẩm quyền.
-- \(T_{scale}\): tăng capacity Blue.
-- \(T_{startup}\): khởi động instance/Pod.
-- \(T_{warmup}\): nạp cache, mở pool và khởi tạo runtime.
-- \(T_{health}\): chờ health/readiness ổn định.
-- \(T_{route}\): chuyển traffic.
-- \(T_{verify}\): xác nhận SLI và business flow.
+- \(T_{detect}\): detecting the regression.
+- \(T_{decision}\): confirming rollback and obtaining authorization.
+- \(T_{scale}\): scaling up Blue capacity.
+- \(T_{startup}\): starting instances/Pods.
+- \(T_{warmup}\): loading caches, opening pools, and initializing runtime.
+- \(T_{health}\): waiting for health/readiness to stabilize.
+- \(T_{route}\): switching traffic.
+- \(T_{verify}\): confirming SLIs and business flows.
 
-Nếu RTO là 2 phút nhưng scale-up, warm-up và health check mất 8 phút, warm reserve đó không đáp ứng RTO dù chi phí thấp.
+If the RTO is 2 minutes but scale-up, warm-up, and health checks take 8 minutes, that warm reserve fails the RTO despite its lower cost.
 
-### 5.1. Đo p95/p99 của thời gian phục hồi
+### 5.1. Measure p95/p99 of Recovery Time
 
-Không dùng một lần scale-up thành công làm bằng chứng. Diễn tập nhiều lần trong các điều kiện khác nhau và đo p95/p99 của thời gian phục hồi. Tính cả tình huống node/zone thiếu capacity, image pull chậm hoặc dependency đang tải cao.
+Do not rely on a single successful scale-up as proof. Rehearse multiple times under varying conditions and measure p95/p99 recovery time. Account for node/zone capacity shortages, slow image pulls, or heavily loaded dependencies.
 
-### 5.2. Quota là một phần của RTO
+### 5.2. Quota Is Part of RTO
 
-Provider có thể có quota instance, vCPU, concurrency, IP hoặc regional capacity. Khi Green đang chạy full và Blue đã scale down, việc scale Blue lên có thể bị giới hạn. Kiểm tra quota trước release; không giả định cloud luôn cấp ngay mọi capacity yêu cầu.
+Providers may enforce instance, vCPU, concurrency, IP, or regional capacity quotas. While Green is running at full scale and Blue is scaled down, scaling Blue back up can hit limits. Check quotas before release; do not assume the cloud will always grant requested capacity immediately.
 
-## 6. Xác định rollback window bao lâu?
+## 6. How Long Should the Rollback Window Be?
 
-Rollback window là khoảng thời gian giữ Blue sau khi Green nhận traffic, để phát hiện lỗi trễ và có thể quay lại nếu điều kiện tương thích còn cho phép.
+The rollback window is how long Blue is retained after Green takes traffic, in order to catch delayed bugs and allow switching back while compatibility conditions still hold.
 
-Không chọn thời gian chỉ theo thói quen. Hãy xét các cửa sổ rủi ro:
+Do not pick the duration out of habit. Consider risk windows:
 
-- Thời gian đủ để đi qua peak traffic.
-- Chu kỳ batch, cron, billing hoặc reconciliation.
-- Thời gian người dùng hoàn tất hành trình.
-- Thời gian event/queue được xử lý.
-- Attribution window của business metric.
-- Thời gian replication/consistency ổn định.
-- Thời gian quan sát lỗi hiếm hoặc theo vùng.
-- Thời gian cần để stakeholder xác nhận release.
+- Time sufficient to pass through peak traffic.
+- Batch, cron, billing, or reconciliation cycles.
+- Time for users to complete end-to-end journeys.
+- Time for events/queues to be processed.
+- Attribution windows for business metrics.
+- Time for replication/consistency to stabilize.
+- Time to observe rare or region-specific errors.
+- Time needed for stakeholders to sign off on the release.
 
-Ví dụ, một API stateless ít side effect có thể cần rollback window ngắn hơn một hệ thống thanh toán có đối soát cuối ngày. Một service chỉ có traffic giờ hành chính cần quan sát qua giờ cao điểm trước khi retire Blue.
+For example, a stateless API with minimal side effects may need a shorter rollback window than a payment system with end-of-day reconciliation. A service with business-hours-only traffic must be observed through peak hours before retiring Blue.
 
-### 6.1. Window không thay thế sample size
+### 6.1. Window Does Not Replace Sample Size
 
-Cần đồng thời có minimum observation time và minimum sample size. Nếu đã giữ Blue 24 giờ nhưng Green chỉ nhận vài chục request, vẫn có thể thiếu bằng chứng. Ngược lại, đủ hàng triệu request trong 10 phút không chứng minh batch job đêm đã chạy ổn.
+You need both a minimum observation time and a minimum sample size. If Blue has been kept for 24 hours yet Green only served a few dozen requests, evidence may still be insufficient. Conversely, millions of requests in 10 minutes do not prove that overnight batch jobs work properly.
 
-### 6.2. Window bắt đầu khi nào?
+### 6.2. When Does the Window Start?
 
-Ghi rõ mốc bắt đầu. Thông thường rollback window bắt đầu khi Green đã nhận traffic production ở mức mục tiêu hoặc sau cutover được xác nhận. Nếu rollout tăng dần nhiều giờ, có thể có observation window theo từng nấc và rollback retention tính từ lúc traffic cutover cuối cùng.
+State the starting milestone explicitly. Normally the rollback window starts once Green receives production traffic at the target level or after cutover is confirmed. If traffic ramps over several hours, there can be observation windows per step and rollback retention measured from the final traffic cutover.
 
-### 6.3. Window có thể thay đổi theo risk class
+### 6.3. Windows Can Vary by Risk Class
 
-| Loại thay đổi | Cửa sổ cần cân nhắc |
+| Change Type | Window to Consider |
 | --- | --- |
-| Static content, ít state | Qua smoke, peak và cache behavior |
-| API stateless | Qua peak traffic và đủ request sample |
-| Database query/index | Qua tải đọc/ghi đại diện và replication check |
-| Queue/worker | Qua ít nhất một chu kỳ xử lý/retry phù hợp |
-| Billing/payment | Qua chu kỳ giao dịch/đối soát liên quan |
-| Multi-region routing | Qua failover/region traffic window cần thiết |
+| Static content, minimal state | Through smoke, peak, and cache behavior |
+| Stateless API | Through peak traffic and sufficient request samples |
+| Database query/index | Through representative read/write load and replication checks |
+| Queue/worker | Through at least one relevant processing/retry cycle |
+| Billing/payment | Through the relevant transaction/reconciliation cycle |
+| Multi-region routing | Through the required failover/regional traffic window |
 
-Đây là khung lựa chọn, không phải thời lượng mặc định. Release owner cần ghi lý do chọn window và điều kiện kết thúc.
+This is a selection framework, not a default duration. The release owner must document why the window was chosen and the exit criteria.
 
-## 7. Ví dụ tính chi phí: giữ Blue ở mức warm 25%
+## 7. Cost Calculation Example: Keeping Blue at 25% Warm
 
-Giả sử dùng đơn vị chi phí giả định để minh họa, không phải bảng giá của nhà cung cấp:
+Assume hypothetical cost units for illustration, not a provider's price list:
 
-- Mỗi môi trường full capacity có 8 instance.
-- Mỗi instance có rate 0,10 credit/giờ.
-- Một môi trường full capacity tốn \(8 \times 0,10 = 0,80\) credit/giờ.
-- Thời gian Blue và Green cùng full capacity trước cutover: 4 giờ.
-- Sau cutover, giữ Blue ở 25% capacity, tương đương 2 instance, trong 48 giờ.
-- Chi phí routing/LB tăng thêm: 0,05 credit/giờ trong 52 giờ.
+- Each full-capacity environment has 8 instances.
+- Each instance costs 0.10 credits/hour.
+- One full-capacity environment costs \(8 \times 0.10 = 0.80\) credits/hour.
+- Pre-cutover overlap with both Blue and Green at full capacity: 4 hours.
+- Post-cutover, keep Blue at 25% capacity (2 instances) for 48 hours.
+- Incremental routing/LB cost: 0.05 credits/hour for 52 hours.
 
-### 7.1. Tính phần chi phí tăng thêm
+### 7.1. Calculating Incremental Cost
 
-Trong 4 giờ overlap, Green là môi trường thứ hai:
-
-\[
-C_{overlap} = 8 \times 0,10 \times 4 = 3,20
-\]
-
-Sau cutover, giữ Blue ở 2 instance trong 48 giờ:
+During the 4-hour overlap, Green is the second environment:
 
 \[
-C_{reserve} = 2 \times 0,10 \times 48 = 9,60
+C_{overlap} = 8 \times 0.10 \times 4 = 3.20
 \]
 
-Chi phí routing tăng thêm:
+After cutover, keeping Blue at 2 instances for 48 hours:
 
 \[
-C_{route} = 0,05 \times (4+48) = 2,60
+C_{reserve} = 2 \times 0.10 \times 48 = 9.60
 \]
 
-Tổng chi phí compute và routing tăng thêm:
+Incremental routing cost:
 
 \[
-\Delta C = 3,20 + 9,60 + 2,60 = 15,40
+C_{route} = 0.05 \times (4 + 48) = 2.60
 \]
 
-**15,40 credit**
-
-Đây chỉ là ví dụ đơn giản để minh họa phương pháp. Chưa bao gồm database/cache capacity, storage, network, logs/traces, license, snapshot, data replication và công vận hành.
-
-### 7.2. So sánh giữ Blue full capacity
-
-Nếu giữ đủ 8 instance Blue trong 48 giờ:
+Total incremental compute and routing cost:
 
 \[
-C_{reserve,full} = 8 \times 0,10 \times 48 = 38,40
+\Delta C = 3.20 + 9.60 + 2.60 = 15.40
 \]
 
-Tổng phần tăng thêm:
+**15.40 credits**
+
+This is only a simplified example to illustrate the method. It excludes database/cache capacity, storage, network, logs/traces, licenses, snapshots, data replication, and operational labor.
+
+### 7.2. Comparing with Keeping Blue at Full Capacity
+
+If all 8 Blue instances are kept for 48 hours:
 
 \[
-\Delta C_{full} = 3,20 + 38,40 + 2,60 = 44,20
+C_{reserve,full} = 8 \times 0.10 \times 48 = 38.40
 \]
 
-Warm reserve 25% trong ví dụ tiết kiệm 28,80 credit compute so với giữ full capacity trong 48 giờ. Đổi lại, RTO sẽ dài hơn và cần chứng minh scale-up thành công.
+Total increment:
 
-### 7.3. Bảng so sánh
+\[
+\Delta C_{full} = 3.20 + 38.40 + 2.60 = 44.20
+\]
 
-| Phương án | Compute overlap | Blue reserve 48h | Routing | Tổng minh họa |
+The 25% warm reserve in this example saves 28.80 compute credits compared to keeping full capacity for 48 hours. In return, RTO is longer and successful scale-up must be proven.
+
+### 7.3. Comparison Table
+
+| Option | Compute Overlap | Blue Reserve 48h | Routing | Illustrative Total |
 | --- | ---: | ---: | ---: | ---: |
-| Warm 25% | 3,20 | 9,60 | 2,60 | 15,40 |
-| Hot 100% | 3,20 | 38,40 | 2,60 | 44,20 |
-| Cold 0% compute | 3,20 | 0 | 2,60 | 5,80 |
+| Warm 25% | 3.20 | 9.60 | 2.60 | 15.40 |
+| Hot 100% | 3.20 | 38.40 | 2.60 | 44.20 |
+| Cold 0% compute | 3.20 | 0 | 2.60 | 5.80 |
 
-Cold standby vẫn có thể tốn storage, snapshot, registry, backup, replication và chi phí khởi động khi rollback. Tổng 5,80 credit không đại diện cho toàn bộ chi phí cold standby.
+Cold standby may still incur storage, snapshot, registry, backup, replication, and startup costs upon rollback. The 5.80 credits total does not represent the full cost of cold standby.
 
-## 8. Tính chi phí theo từng giai đoạn release
+## 8. Calculating Cost by Release Phase
 
-Chia release thành các giai đoạn để tránh tính trùng:
+Break the release into phases to avoid double-counting:
 
-| Giai đoạn | Blue | Green | Chi phí tăng thêm chính |
+| Phase | Blue | Green | Primary Incremental Cost |
 | --- | --- | --- | --- |
-| Provision | Full serving | Đang tạo | Compute/volume/image/automation của Green |
+| Provision | Full serving | Being created | Green compute/volumes/images/automation |
 | Preflight/warm-up | Full serving | Warm/test | Compute, network, dependency load |
-| Dual-run trước cutover | Full serving | Full candidate | Compute Green và shared dependency headroom |
-| Traffic ramp | Giảm dần traffic | Tăng dần traffic | Routing, telemetry, capacity hai version |
-| Post-cutover | Reserve | Full serving | Compute/storage của Blue reserve |
-| Rollback xảy ra | Scale/enable lại | Drain/disable | Traffic shift, scale-up, warm-up, reconciliation |
-| Window kết thúc | Retire | Full serving | Cleanup, snapshot retention, resource release |
+| Pre-cutover dual-run | Full serving | Full candidate | Green compute and shared dependency headroom |
+| Traffic ramp | Decreasing traffic | Increasing traffic | Routing, telemetry, two-version capacity |
+| Post-cutover | Reserve | Full serving | Compute/storage of Blue reserve |
+| Rollback occurs | Re-scale/re-enable | Drain/disable | Traffic shift, scale-up, warm-up, reconciliation |
+| Window closes | Retire | Full serving | Cleanup, snapshot retention, resource release |
 
-### 8.1. Đừng nhầm traffic weight với capacity cost
+### 8.1. Do Not Confuse Traffic Weight with Capacity Cost
 
-Blue nhận 0% traffic không có nghĩa chi phí compute bằng 0. Nếu Blue vẫn có 8 VM đang chạy, compute vẫn bị tính dù CPU utilization thấp. Ngược lại, serverless hoặc autoscaled service có thể giảm chi phí khi không có request, nhưng minimum instances/provisioned concurrency vẫn có thể tạo chi phí.
+Blue receiving 0% traffic does not mean its compute cost is 0. If Blue still has 8 running VMs, compute is still billed even though CPU utilization is low. Conversely, serverless or autoscaled services may reduce cost when idle, though minimum instances/provisioned concurrency can still incur charges.
 
-### 8.2. Đo actual usage và provisioned capacity
+### 8.2. Measure Actual Usage and Provisioned Capacity
 
-Theo dõi riêng:
+Track separately:
 
 - Provisioned vCPU/memory/instance count.
 - Actual CPU/memory utilization.
-- Request/invocation và concurrency.
+- Requests/invocations and concurrency.
 - Idle capacity.
 - Storage/IOPS.
 - Network egress.
-- Database connection và replica utilization.
+- Database connections and replica utilization.
 
-Chi phí thường gắn với resource được provision hoặc usage được tính bill, không đơn thuần với CPU utilization hiển thị trên dashboard.
+Costs usually follow provisioned resources or billable usage, not simply the CPU utilization shown on a dashboard.
 
-## 9. Chi phí stateful dependency khi Blue và Green cùng chạy
+## 9. Stateful Dependency Costs When Blue and Green Run Together
 
-Application pool có thể tách biệt nhưng stateful dependency thường dùng chung. Đây là nơi dễ bỏ sót chi phí và rủi ro.
+Application pools can be separated, but stateful dependencies are frequently shared. This is where costs and risks are easily overlooked.
 
-### 9.1. Database dùng chung
+### 9.1. Shared Database
 
-Nếu cả hai version dùng chung database:
+If both versions share a database:
 
-- Có thể cần tăng connection limit hoặc compute headroom.
-- Hai version có thể tạo query pattern khác nhau.
-- Migration phải backward-compatible.
-- Connection pool của hai pool cộng dồn.
-- Query mới có thể làm tăng CPU/IOPS.
-- Không được để Green ghi schema mà Blue không đọc được nếu muốn rollback app.
+- Connection limits or compute headroom may need to be raised.
+- Two versions may generate different query patterns.
+- Migrations must be backward-compatible.
+- Connection pools of both pools add up.
+- New queries may raise CPU/IOPS.
+- Green must not write schema changes that Blue cannot read if app rollback is desired.
 
-Chi phí tăng thêm nên tính theo phần capacity database thực sự phải tăng, không nhân đôi toàn bộ database nếu vẫn dùng chung và không cần replica riêng.
+Incremental cost should reflect the database capacity actually added, rather than doubling the whole database if it remains shared and no separate replica is needed.
 
-### 9.2. Database riêng hoặc replica riêng
+### 9.2. Dedicated Database or Dedicated Replica
 
-Nếu Green có database/replica riêng để thử nghiệm hoặc tách biệt:
+If Green has a separate database/replica for testing or isolation:
 
-- Tính compute, storage, IOPS và backup.
-- Tính data replication/CDC.
-- Tính network cross-zone/region.
-- Tính lag và consistency monitoring.
-- Tính thời gian bootstrap/snapshot restore.
-- Xác định write ownership và cách reconcile khi cutover.
+- Count compute, storage, IOPS, and backups.
+- Count data replication/CDC.
+- Count cross-zone/cross-region network traffic.
+- Count lag and consistency monitoring.
+- Account for bootstrap/snapshot restore duration.
+- Define write ownership and how to reconcile at cutover.
 
-Không giả định hai database có thể nhận write độc lập rồi merge an toàn. Blue-Green database cần thiết kế replication, fencing và consistency riêng.
+Do not assume two databases can accept independent writes and then merge safely. Blue-Green databases require dedicated replication, fencing, and consistency designs.
 
 ### 9.3. Cache
 
-Hai version có thể chia sẻ cache hoặc dùng cache riêng. Nếu share, kiểm tra key/schema compatibility và cache stampede khi hai version warm-up. Nếu tách, tính thêm memory/node và thời gian preload.
+Two versions may share a cache or use separate caches. If shared, verify key/schema compatibility and cache stampedes while both versions warm up. If separated, include extra memory/nodes and preload time.
 
-### 9.4. Queue và event broker
+### 9.4. Queues and Event Brokers
 
-Hai version có thể cùng consume hoặc publish event. Cần kiểm tra consumer group, duplicate processing, event schema và backlog. Nếu giữ worker Blue để rollback, nó có thể tiếp tục tiêu thụ queue; phải xác định version nào là consumer active và cách pause/drain an toàn.
+Two versions may consume or publish events concurrently. Check consumer groups, duplicate processing, event schemas, and backlogs. If keeping Blue workers for rollback, they might keep consuming from the queue; define which version is the active consumer and how to pause/drain safely.
 
-## 10. Chi phí network, routing và observability
+## 10. Network, Routing, and Observability Costs
 
 ### 10.1. Network
 
-Blue-Green có thể tăng network cost khi:
+Blue-Green can raise network costs when:
 
-- Green tải artifact/image.
-- Warm-up nạp cache/reference data.
-- Database replication hoặc CDC chạy.
-- Traffic đi qua gateway/service mesh.
-- Blue và Green ở zone/region khác nhau.
-- Log/trace được gửi từ hai pool.
-- Snapshot/backup được copy.
+- Green pulls artifacts/images.
+- Warm-up loads caches/reference data.
+- Database replication or CDC runs.
+- Traffic traverses gateways/service meshes.
+- Blue and Green reside in different zones/regions.
+- Logs/traces are shipped from both pools.
+- Snapshots/backups are copied.
 
-Phân biệt traffic nội vùng và egress liên vùng/liên cloud. Network cost có thể vượt compute nếu warm-up hoặc replication truyền lượng dữ liệu lớn.
+Distinguish intra-zone traffic from cross-zone/cross-cloud egress. Network costs can exceed compute if warm-up or replication transfers large volumes of data.
 
 ### 10.2. Routing
 
-Tính phí theo:
+Account for charges based on:
 
-- Load Balancer/gateway giờ hoạt động.
-- Rule/listener/target group.
-- Request count hoặc capacity unit.
+- Load Balancer/gateway operating hours.
+- Rules/listeners/target groups.
+- Request counts or capacity units.
 - Data processed.
-- Health check và cross-zone routing.
+- Health checks and cross-zone routing.
 
-Một Load Balancer có thể dùng chung, nhưng cấu hình target/rule bổ sung vẫn có thể tạo phí hoặc làm tăng capacity requirement.
+A Load Balancer may be shared, yet extra target/rule configurations can still incur fees or raise capacity requirements.
 
 ### 10.3. Observability
 
-Trong thời gian dual-run, logs/traces có thể tăng gần theo tổng request của cả hai version cộng warm-up/synthetic traffic. Cần:
+During dual-run, logs/traces can grow roughly with total requests across both versions plus warm-up/synthetic traffic. Ensure you:
 
-- Gắn release/version để tách candidate và stable.
-- Sampling hợp lý nhưng vẫn giữ đủ evidence cho incident.
-- Retention phù hợp rollback/audit window.
-- Tránh metric label có cardinality cao.
-- Tính phí ingest và query dashboard/alert.
+- Tag release/version to separate candidate and stable.
+- Sample appropriately while preserving enough evidence for incidents.
+- Align retention with rollback/audit windows.
+- Avoid high-cardinality metric labels.
+- Account for ingest and dashboard/alert query costs.
 
-Không giảm observability quá mức để tiết kiệm trong giai đoạn release rủi ro cao. Thiếu dữ liệu có thể kéo dài rollback window hoặc khiến không dám retire Blue.
+Do not cut observability excessively just to save money during a high-risk release. Missing data can prolong the rollback window or make the team hesitant to retire Blue.
 
-## 11. License và chi phí môi trường song song
+## 11. Licensing and Parallel Environment Costs
 
-Một số phần mềm tính license theo:
+Some software bills licenses based on:
 
-- Số VM/host.
-- CPU core/vCPU.
-- Socket.
-- Instance hoặc node.
-- Môi trường production/non-production.
-- Concurrent user hoặc throughput.
+- Number of VMs/hosts.
+- CPU cores/vCPUs.
+- Sockets.
+- Instances or nodes.
+- Production vs. non-production environments.
+- Concurrent users or throughput.
 
-Blue-Green có thể làm tăng license trong thời gian overlap dù Green chưa nhận production traffic. Kiểm tra điều khoản license và quyền dùng staging/standby. Không giả định môi trường standby được miễn phí.
+Blue-Green can increase licensing costs during overlap even before Green receives production traffic. Check license terms and staging/standby rights. Do not assume standby environments are free.
 
-Nếu license theo host, việc giữ Blue full capacity có thể đắt hơn phần compute. Đưa license vào mô hình từ đầu để tránh ngân sách thiếu.
+If licensing is host-based, keeping Blue at full capacity can cost more than the compute itself. Put licensing into the model from the start to avoid budget shortfalls.
 
-## 12. Chọn rollback window theo risk và chi phí
+## 12. Choosing the Rollback Window Based on Risk and Cost
 
-Rollback window dài giúp phát hiện lỗi trễ nhưng làm tăng chi phí giữ Blue. Window ngắn giảm chi phí nhưng có thể retire mất đường quay lại trước khi đủ bằng chứng.
+A long rollback window helps catch delayed defects but raises the cost of retaining Blue. A short window lowers cost but risks retiring the fallback path before enough evidence is gathered.
 
-Một cách chọn có hệ thống:
+A systematic selection approach:
 
-1. Phân loại release risk.
-2. Liệt kê lỗi trễ có thể xuất hiện.
-3. Xác định chu kỳ tải/nghiệp vụ cần quan sát.
-4. Xác định minimum observation time và sample.
-5. Xác định RTO/RPO.
-6. Chọn hot/warm/cold reserve phù hợp RTO.
-7. Tính chi phí từng phương án.
-8. Chốt điều kiện giữ, scale down và retire Blue.
+1. Classify release risk.
+2. List delayed failures that could emerge.
+3. Identify load/business cycles that must be observed.
+4. Define minimum observation time and samples.
+5. Define RTO/RPO.
+6. Select hot/warm/cold reserve matching RTO.
+7. Calculate the cost of each option.
+8. Finalize conditions for retaining, scaling down, and retiring Blue.
 
-### 12.1. Risk class thấp
+### 12.1. Low Risk Class
 
-Thay đổi stateless, không thay schema và dễ route về version cũ có thể dùng rollback window ngắn hơn, nếu đã qua peak và sample đủ.
+Stateless changes with no schema alterations and easy routing back to the old version can use a shorter rollback window once peak traffic and sufficient samples have passed.
 
-### 12.2. Risk class trung bình
+### 12.2. Medium Risk Class
 
-Thay đổi query, cache, dependency hoặc config cần quan sát tải đại diện, kiểm tra error/latency và giữ Blue đủ để failback theo RTO.
+Query, cache, dependency, or config changes require observing representative load, checking errors/latency, and keeping Blue ready to fail back within RTO.
 
-### 12.3. Risk class cao
+### 12.3. High Risk Class
 
-Payment, authorization, billing, data migration hoặc event semantics cần window bao phủ chu kỳ nghiệp vụ liên quan và có data reconciliation. Dù compute reserve đắt, retire Blue quá sớm có thể làm tăng thời gian phục hồi hoặc buộc phải roll-forward.
+Payment, authorization, billing, data migration, or event-semantics changes need a window covering the relevant business cycle plus data reconciliation. Even when reserve compute is expensive, retiring Blue too early can lengthen recovery or force a roll-forward.
 
-### 12.4. Không giữ Blue vô thời hạn
+### 12.4. Do Not Retain Blue Indefinitely
 
-Đặt expiry/owner cho rollback reserve. Nếu cần giữ artifact cũ lâu dài, có thể giữ image/config/manifest và backup thay vì giữ full compute. Chuyển từ hot sang warm rồi cold khi rủi ro giảm và RTO cho phép.
+Set an expiry and owner for the rollback reserve. If old artifacts must be kept long-term, retain images/configs/manifests and backups instead of full compute. Transition from hot to warm and then cold as risk drops and RTO allows.
 
-## 13. Tối ưu chi phí mà vẫn đáp ứng RTO
+## 13. Optimizing Cost While Meeting RTO
 
-Một số lựa chọn:
+Options include:
 
-- Giảm Blue từ full capacity xuống warm reserve sau khi Green ổn định.
-- Giữ một số instance warm và scale-up capacity đã được quota-reserve.
-- Tách stateful dependency dùng chung khi tương thích và có capacity headroom.
-- Dùng autoscaling với min capacity phù hợp.
-- Giảm retention của log/trace trùng lặp nhưng giữ release evidence.
-- Dừng synthetic/load generator sau khi gate hoàn tất.
-- Xóa resource tạm sau khi rollback window hết.
-- Dùng artifact immutable để không cần giữ toàn bộ VM.
-- Lập lịch rollback window theo chu kỳ nghiệp vụ, tránh giữ dư thừa cuối tuần nếu không có traffic và risk phù hợp.
-- Dùng reservation/commitment discount khi capacity standby tồn tại thường xuyên, sau khi kiểm tra điều khoản và mức sử dụng.
+- Scale Blue down from full capacity to warm reserve after Green stabilizes.
+- Keep a few warm instances alongside quota-reserved scale-up capacity.
+- Separate shared stateful dependencies only when needed, sharing when compatible and headroom exists.
+- Use autoscaling with an appropriate minimum capacity.
+- Reduce retention of redundant logs/traces while keeping release evidence.
+- Stop synthetic/load generators once gates pass.
+- Delete temporary resources as soon as the rollback window ends.
+- Use immutable artifacts so entire VMs do not have to stay running.
+- Schedule rollback windows around business cycles, avoiding unnecessary weekend retention if traffic is absent and risk allows.
+- Use reservations/commitment discounts when standby capacity exists regularly, after checking terms and utilization.
 
-### 13.1. Cẩn thận với scale-to-zero
+### 13.1. Beware of Scale-to-Zero
 
-Scale-to-zero có thể giảm compute cost nhưng tăng RTO do cold start, image pull và dependency initialization. Nếu cần rollback trong vài phút, phải đo thời gian thực tế và tính cả quota/capacity.
+Scale-to-zero reduces compute cost but increases RTO due to cold starts, image pulls, and dependency initialization. If rollback is needed within minutes, measure actual times and check quotas/capacity.
 
-### 13.2. Capacity reservation không đồng nghĩa instance luôn warm
+### 13.2. Capacity Reservation Does Not Mean Instances Are Warm
 
-Một số provider có thể giữ quota/capacity nhưng không giữ process, cache hoặc connection pool. Phân biệt:
+Some providers guarantee quota/capacity without keeping processes, caches, or connection pools alive. Distinguish:
 
-- Capacity được bảo đảm.
-- Compute instance đang chạy.
-- Process đã sẵn sàng.
-- Application đã warm.
-- Target đã healthy trong LB.
+- Guaranteed capacity.
+- Running compute instance.
+- Ready process.
+- Warmed application.
+- Healthy target in LB.
 
-Mỗi cấp có cost và RTO khác nhau.
+Each tier has a different cost and RTO.
 
-## 14. Điều kiện kết thúc rollback window và retire Blue
+## 14. Exit Criteria for the Rollback Window and Retiring Blue
 
-Chỉ retire Blue khi các điều kiện đã định trước đạt:
+Retire Blue only when predefined conditions are met:
 
-- Green ổn định qua observation window.
-- Minimum sample size đạt cho các route/operation quan trọng.
-- Peak/batch/cron window cần thiết đã qua.
-- SLI/SLO và business guardrail đạt.
-- Không có incident hoặc data reconciliation đang mở.
-- Event/queue/backlog đã được xử lý theo policy.
-- Schema/config đã qua giai đoạn cần backward compatibility.
-- Release owner chấp thuận kết thúc rollback window.
-- Artifact/config/manifest/backup cần thiết vẫn được giữ theo retention policy.
+- Green is stable across the observation window.
+- Minimum sample sizes are met for key routes/operations.
+- Required peak/batch/cron windows have passed.
+- SLIs/SLOs and business guardrails pass.
+- No open incidents or pending data reconciliations.
+- Events/queues/backlogs have been processed per policy.
+- Schemas/configs have passed the period requiring backward compatibility.
+- The release owner approves closing the rollback window.
+- Required artifacts/configs/manifests/backups are retained per retention policy.
 
-Retire Blue có thể gồm deregister target, drain connection, stop compute, xóa ephemeral volume và giữ snapshot/artifact theo policy. Trước khi xóa, xác minh Blue không còn là consumer, writer hoặc dependency của job nền.
+Retiring Blue may involve deregistering targets, draining connections, stopping compute, deleting ephemeral volumes, and retaining snapshots/artifacts per policy. Before deletion, verify Blue is no longer a consumer, writer, or dependency of any background job.
 
-### 14.1. Sau khi retire, rollback có thể đổi thành roll-forward
+### 14.1. After Retirement, Rollback May Become Roll-Forward
 
-Nếu Blue đã bị xóa hoặc schema không còn tương thích, phục hồi có thể cần dựng lại từ artifact/config hoặc triển khai forward fix. Cập nhật runbook để phản ánh thay đổi này; không ghi rollback RTO như lúc Blue còn hot.
+If Blue has been deleted or schemas are no longer compatible, recovery may require rebuilding from artifacts/configs or deploying a forward fix. Update the runbook to reflect this change; do not list the same rollback RTO as when Blue was hot.
 
-### 14.2. Giữ bằng chứng sau khi xóa compute
+### 14.2. Preserve Evidence After Deleting Compute
 
-Giữ release manifest, image digest, config revision, migration state, test report, deployment event và snapshot cần thiết. Không giữ secret value trong artifact hoặc log. Retention phải tuân theo policy bảo mật và dữ liệu.
+Retain release manifests, image digests, config revisions, migration states, test reports, deployment events, and needed snapshots. Do not store secret values in artifacts or logs. Retention must comply with security and data policies.
 
-## 15. Ví dụ bảng tính chi phí Blue-Green
+## 15. Blue-Green Cost Calculation Sheet Example
 
-Có thể lập spreadsheet với các cột:
+You can build a spreadsheet with columns:
 
-| Resource | Blue overlap | Green overlap | Blue reserve | Đơn giá | Số giờ | Chi phí tăng thêm |
+| Resource | Blue Overlap | Green Overlap | Blue Reserve | Unit Price | Hours | Incremental Cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| App instances | 8 | 8 | 2 | 0,10/instance-hour | Theo phase | Tính theo số lượng × rate × giờ |
-| LB/routing | Dùng chung | Rule/target bổ sung | Giữ route rollback | 0,05/hour | 52 | 2,60 |
-| Database headroom | Shared | Tải tăng trong dual-run | Theo mức tải | Theo provider | Theo phase | Delta so với baseline |
-| Cache | Shared hoặc riêng | Warm candidate | Có thể giảm reserve | Theo node/GB-hour | Theo phase | Delta |
-| Network | Image/warm-up | Replication/traffic | Snapshot/standby | Theo GB | Theo usage | Delta |
-| Logs/traces | Stable | Candidate | Retention rollback | Theo ingest/GB | Theo phase | Delta |
-| License | Host/core | Host/core | Host/core standby | Theo hợp đồng | Theo phase | Delta |
+| App instances | 8 | 8 | 2 | 0.10/instance-hour | By phase | Quantity × rate × hours |
+| LB/routing | Shared | Extra rule/target | Keep rollback route | 0.05/hour | 52 | 2.60 |
+| Database headroom | Shared | Dual-run load increase | By load level | By provider | By phase | Delta vs. baseline |
+| Cache | Shared or dedicated | Warm candidate | Reserve can drop | Per node/GB-hour | By phase | Delta |
+| Network | Images/warm-up | Replication/traffic | Snapshot/standby | Per GB | By usage | Delta |
+| Logs/traces | Stable | Candidate | Rollback retention | Per ingest/GB | By phase | Delta |
+| License | Host/core | Host/core | Standby host/core | Per contract | By phase | Delta |
 
-Tách sheet hoặc nhóm dữ liệu theo:
+Organize sheets or groupings by:
 
 - Resource inventory.
-- Unit price và billing unit.
-- Phase duration.
+- Unit prices and billing units.
+- Phase durations.
 - Capacity profile.
 - Rollback window.
 - Cost baseline.
 - Incremental cost.
 - RTO measurement.
-- Actual vs forecast.
+- Actual vs. forecast.
 
-Không đưa giá giả định vào ngân sách chính thức. Lấy rate từ billing export/pricing contract của đúng region và loại resource.
+Do not put assumed prices into official budgets. Pull rates from the billing export/pricing contract for the exact region and resource type.
 
-## 16. Runbook lập kế hoạch capacity và chi phí
+## 16. Capacity and Cost Planning Runbook
 
-### Trước release
+### Before Release
 
-- Ghi capacity Blue hiện tại và capacity Green mục tiêu.
-- Xác định overlap duration dự kiến.
-- Xác định rollback window và lý do.
-- Chọn hot/warm/cold reserve theo RTO.
-- Kiểm tra quota và khả năng scale-up.
-- Liệt kê stateful dependency dùng chung/riêng.
-- Tính compute, storage, network, routing, observability và license.
-- Xác định owner và điều kiện retire.
-- Ghi baseline cost và incremental budget.
+- Record current Blue capacity and target Green capacity.
+- Define expected overlap duration.
+- Define the rollback window and rationale.
+- Choose hot/warm/cold reserve based on RTO.
+- Check quotas and scale-up feasibility.
+- List shared vs. dedicated stateful dependencies.
+- Estimate compute, storage, network, routing, observability, and licensing.
+- Assign the owner and retirement criteria.
+- Record baseline cost and incremental budget.
 
-### Trong release
+### During Release
 
-1. Ghi actual resource count và provisioned capacity.
-2. Theo dõi thời gian provision, warm-up và validation.
-3. Ghi traffic weight theo từng bước.
-4. Theo dõi cost/usage của Blue và Green.
-5. Xác nhận capacity Blue còn đủ cho rollback target.
-6. Nếu lỗi, đo thời gian scale-up/route/verify.
-7. Nếu stable, chuyển Blue về reserve đã phê duyệt.
+1. Record actual resource counts and provisioned capacity.
+2. Track provisioning, warm-up, and validation times.
+3. Log traffic weights at each step.
+4. Monitor Blue and Green cost/usage.
+5. Confirm Blue capacity remains sufficient for the rollback target.
+6. If errors occur, measure scale-up/routing/verification duration.
+7. Once stable, transition Blue to the approved reserve.
 
-### Khi rollback
+### On Rollback
 
-- Dừng traffic ramp.
-- Xác minh Blue artifact/config/schema tương thích.
-- Scale Blue theo capacity cần thiết.
-- Warm-up và chờ health check.
-- Chuyển traffic về Blue.
-- Reconcile data/event/side effect.
-- Ghi actual RTO và cost phát sinh.
-- Không retire Green cho đến khi incident được kiểm soát.
+- Stop the traffic ramp.
+- Verify Blue artifact/config/schema compatibility.
+- Scale Blue to required capacity.
+- Warm up and wait for health checks.
+- Switch traffic back to Blue.
+- Reconcile data/events/side effects.
+- Record actual RTO and incurred costs.
+- Do not retire Green until the incident is contained.
 
-### Khi kết thúc window
+### When the Window Closes
 
-- Kiểm tra mọi gate và owner approval.
-- Xác nhận không còn request, worker hoặc queue consumer cần Blue.
+- Verify all gates and owner approvals.
+- Confirm no requests, workers, or queue consumers still rely on Blue.
 - Deregister/drain Blue.
-- Dừng compute và giải phóng resource không còn cần.
-- Giữ artifact, manifest, config metadata và evidence theo retention.
-- Cập nhật chi phí thực tế và giả định cho release sau.
+- Stop compute and release resources no longer needed.
+- Retain artifacts, manifests, config metadata, and evidence per retention policy.
+- Update actual costs and assumptions for the next release.
 
-## 17. Bài thực hành: chọn mức reserve và tính chi phí rollback
+## 17. Lab Exercise: Choosing Reserve Level and Calculating Rollback Cost
 
-### Mục tiêu
+### Objectives
 
-- Tính chi phí overlap và rollback window.
-- So sánh hot, warm và cold standby.
-- Liên hệ reserve capacity với RTO.
-- Tính chi phí stateful dependency và routing.
-- Xác định thời điểm retire Blue.
-- Đối chiếu forecast với actual cost trong một lần diễn tập.
+- Calculate overlap and rollback window costs.
+- Compare hot, warm, and cold standby.
+- Relate reserve capacity to RTO.
+- Calculate stateful dependency and routing costs.
+- Determine when to retire Blue.
+- Reconcile forecast against actual cost in a rehearsal.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Kubernetes cluster sandbox hoặc cloud account thử nghiệm.
-- Blue/Green deployment riêng biệt.
-- Metrics cho instance/Pod count, CPU/memory, latency và readiness.
-- Billing estimate hoặc đơn giá giả định của lab.
-- Database/cache sandbox có thể dùng chung hoặc tách riêng.
-- Load Balancer/gateway có weighted routing.
-- Không thay đổi capacity production trong lab.
+- Sandbox Kubernetes cluster or test cloud account.
+- Separate Blue/Green deployments.
+- Metrics for instance/Pod counts, CPU/memory, latency, and readiness.
+- Billing estimator or hypothetical lab unit rates.
+- Sandbox database/cache (shared or isolated).
+- Load Balancer/gateway with weighted routing.
+- Do not modify production capacity during the lab.
 
-### Thực hành A — Lập baseline
+### Exercise A — Establish Baseline
 
-1. Ghi số instance/Pod và resource request của Blue.
-2. Ước tính compute cost mỗi giờ.
-3. Ghi storage, LB, database/cache và observability baseline.
-4. Chọn Green capacity mục tiêu.
-5. Ghi thời gian provision và warm-up dự kiến.
+1. Record Blue's instance/Pod count and resource requests.
+2. Estimate hourly compute cost.
+3. Record storage, LB, database/cache, and observability baselines.
+4. Select target Green capacity.
+5. Record expected provisioning and warm-up durations.
 
-### Thực hành B — Tính ba mức reserve
+### Exercise B — Calculate Three Reserve Levels
 
-1. Tính overlap khi Blue và Green cùng full capacity.
-2. Tính Blue hot reserve 100%.
-3. Tính Blue warm reserve 25% hoặc mức lab chọn.
-4. Tính Blue cold reserve 0% compute nhưng giữ artifact/config/storage.
-5. Cộng routing, network, database/cache và observability delta.
-6. So sánh incremental cost của từng phương án.
+1. Calculate overlap when Blue and Green both run at full capacity.
+2. Calculate 100% hot Blue reserve.
+3. Calculate 25% warm Blue reserve (or lab-selected level).
+4. Calculate 0% compute cold Blue reserve while retaining artifacts/configs/storage.
+5. Add routing, network, database/cache, and observability deltas.
+6. Compare incremental cost across options.
 
-### Thực hành C — Đo RTO
+### Exercise C — Measure RTO
 
-1. Để Blue ở hot reserve và giả lập rollback.
-2. Đo thời gian từ alert đến khi request mới đi về Blue và SLI phục hồi.
-3. Giảm Blue xuống warm reserve.
-4. Scale-up và lặp lại diễn tập.
-5. Thử cold start trong môi trường lab.
-6. So sánh p95/p99 recovery time với RTO mục tiêu.
-7. Nếu không đạt RTO, tăng reserve hoặc thay đổi capacity strategy.
+1. Leave Blue at hot reserve and simulate a rollback.
+2. Measure time from alert until new requests route to Blue and SLIs recover.
+3. Reduce Blue to warm reserve.
+4. Scale up and repeat the rehearsal.
+5. Test a cold start in the lab environment.
+6. Compare p95/p99 recovery times against the target RTO.
+7. If RTO is not met, increase the reserve or change the capacity strategy.
 
-### Thực hành D — Xác định rollback window
+### Exercise D — Determine Rollback Window
 
-1. Chọn release risk class.
-2. Xác định peak window và chu kỳ batch/queue.
-3. Đặt minimum observation time và sample size.
-4. Mô phỏng lỗi trễ sau cutover.
-5. Xác định window có đủ phát hiện lỗi không.
-6. Điều chỉnh thời gian giữ Blue và tính lại cost.
+1. Choose a release risk class.
+2. Identify peak windows and batch/queue cycles.
+3. Set minimum observation time and sample size.
+4. Simulate a delayed post-cutover defect.
+5. Evaluate whether the window is long enough to catch it.
+6. Adjust Blue retention duration and recalculate cost.
 
-### Thực hành E — Retire và đối chiếu chi phí
+### Exercise E — Retire and Reconcile Cost
 
-1. Xác nhận gate hoàn tất.
-2. Drain và deregister Blue.
-3. Dừng compute nhưng giữ artifact/snapshot theo policy.
-4. Đối chiếu actual usage với forecast.
-5. Ghi khoản tăng thêm do network, logs, DB headroom hoặc license.
-6. Cập nhật mô hình cho release tiếp theo.
+1. Confirm gates are complete.
+2. Drain and deregister Blue.
+3. Stop compute while retaining artifacts/snapshots per policy.
+4. Reconcile actual usage against the forecast.
+5. Note incremental charges from network, logs, DB headroom, or licenses.
+6. Update the model for the next release.
 
-### Nhật ký lab
+### Lab Log
 
-| Phương án | Blue reserve | Rollback RTO đo được | Chi phí tăng thêm | Đạt mục tiêu? |
+| Option | Blue Reserve | Measured Rollback RTO | Incremental Cost | Meets Target? |
 | --- | --- | --- | --- | --- |
-| Hot | 100% | Đo trong lab | Cao | Đánh giá theo RTO |
-| Warm | 25% (ví dụ) | Gồm scale-up/warm-up | Trung bình | Đánh giá theo RTO |
-| Cold | 0% compute | Gồm provision/start/warm | Thấp hơn | Đánh giá theo RTO |
-| Retired | 0% runtime | Cần redeploy/rebuild | Thấp nhất sau window | Không còn rollback nhanh |
+| Hot | 100% | Measured in lab | High | Evaluate vs. RTO |
+| Warm | 25% (example) | Includes scale-up/warm-up | Medium | Evaluate vs. RTO |
+| Cold | 0% compute | Includes provision/start/warm | Lower | Evaluate vs. RTO |
+| Retired | 0% runtime | Requires redeploy/rebuild | Lowest post-window | Fast rollback no longer available |
 
-Không điền RTO hoặc cost bằng số giả định vào kết quả lab. Ghi actual timestamps, provider bill/estimate, resource count, traffic và metric evidence.
+Do not enter fabricated RTO or cost numbers in lab results. Record actual timestamps, provider bills/estimates, resource counts, traffic, and metric evidence.
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Coi Blue-Green luôn tốn gấp đôi | Ước tính sai do không phân chia phase/shared resource | Tính incremental cost theo từng giai đoạn |
-| Chỉ tính compute | Thiếu DB, network, LB, logs, license và storage | Lập inventory đầy đủ |
-| Coi 0% traffic là 0 cost | Blue vẫn có instance/disk/license provisioned | Dùng billing unit và resource count |
-| Scale Blue xuống thấp nhưng yêu cầu RTO rất ngắn | Không kịp phục hồi | Đo scale-up/warm-up p95/p99 |
-| Không kiểm tra quota | Scale-up rollback bị từ chối | Kiểm tra và reserve quota/capacity |
-| Chọn rollback window tùy ý | Giữ quá lâu hoặc retire quá sớm | Gắn với risk, sample và chu kỳ nghiệp vụ |
-| Chỉ chờ đủ giờ mà không xét sample | Thiếu bằng chứng | Dùng cả time và sample gate |
-| Nhân đôi database không cần thiết | Tăng chi phí và consistency risk | Phân biệt shared dependency và isolated copy |
-| Dùng chung DB nhưng không tính tải | Candidate làm quá tải database | Capacity headroom và query monitoring |
-| Không tính network replication | Bill vượt forecast | Đo GB và đường truyền thực tế |
-| Giữ Blue nhưng không kiểm tra data compatibility | Rollback app không đọc được dữ liệu Green | Expand–Migrate–Contract và compatibility test |
-| Retire Blue khi queue còn xử lý | Mất worker/consumer hoặc khó replay | Drain và reconcile queue trước |
-| Giữ full Blue vô thời hạn | Chi phí dự phòng không có điểm kết thúc | Owner, expiry và retire criteria |
-| Xóa Blue mà không giữ release evidence | Khó tái lập hoặc điều tra | Giữ digest, manifest, config và reports |
-| Dùng CPU utilization làm cost duy nhất | Bỏ sót provisioned capacity và license | Đối chiếu provider bill và allocation model |
+| Assuming Blue-Green always costs double | Wrong estimates due to ignoring phases/shared resources | Calculate incremental cost by phase |
+| Counting compute only | Misses DB, network, LB, logs, licenses, and storage | Build a complete inventory |
+| Treating 0% traffic as 0 cost | Blue still has provisioned instances/disks/licenses | Use billing units and resource counts |
+| Scaling Blue down low while requiring a very short RTO | Fails to recover in time | Measure p95/p99 scale-up/warm-up |
+| Skipping quota checks | Rollback scale-up gets rejected | Check and reserve quotas/capacity |
+| Picking rollback windows arbitrarily | Held too long or retired too early | Tie to risk, samples, and business cycles |
+| Waiting only by hours without checking samples | Insufficient evidence | Use both time and sample gates |
+| Duplicating databases unnecessarily | Higher cost and consistency risk | Distinguish shared dependencies vs. isolated copies |
+| Sharing DB without accounting for load | Candidate overloads database | Capacity headroom and query monitoring |
+| Ignoring network replication | Bill exceeds forecast | Measure actual GB and transfer paths |
+| Keeping Blue without checking data compatibility | Rolled-back app cannot read Green data | Expand–Migrate–Contract and compatibility testing |
+| Retiring Blue while queues are still active | Lost workers/consumers or difficult replay | Drain and reconcile queues first |
+| Keeping full Blue indefinitely | Open-ended reserve spending | Owner, expiry, and retirement criteria |
+| Deleting Blue without keeping release evidence | Hard to reproduce or investigate | Keep digests, manifests, configs, and reports |
+| Using CPU utilization as sole cost metric | Misses provisioned capacity and licenses | Reconcile provider bills and allocation models |
 
-## 19. Tự kiểm tra kiến thức
+## 19. Self-Check Questions
 
-1. Phân biệt baseline cost, overlap cost và rollback reserve cost.
-2. Vì sao không nên mặc định Blue-Green làm mọi thành phần hạ tầng tăng gấp đôi?
-3. Khi nào nên giữ Blue ở hot standby?
-4. Warm standby cần đo những gì để chứng minh đáp ứng RTO?
-5. Vì sao cold standby không thể được xem là rollback nhanh nếu chưa diễn tập?
-6. Những thành phần nào cần có trong mô hình chi phí ngoài compute?
-7. Tại sao traffic weight bằng 0 không có nghĩa chi phí Blue bằng 0?
-8. Rollback window cần bao phủ những chu kỳ nghiệp vụ nào?
-9. Minimum observation time và minimum sample size có vai trò gì?
-10. Vì sao database dùng chung vẫn có thể tăng chi phí khi chạy hai version?
-11. Khi nào cần tính chi phí database replica và data replication riêng?
-12. Vì sao scale-to-zero có thể giảm bill nhưng làm tăng RTO?
-13. Những điều kiện nào phải đạt trước khi retire Blue?
-14. Sau khi retire Blue, hướng phục hồi có thể thay đổi thế nào?
+1. Distinguish baseline cost, overlap cost, and rollback reserve cost.
+2. Why should you not assume Blue-Green doubles every infrastructure component?
+3. When should Blue be kept in hot standby?
+4. What must warm standby measure to prove it meets RTO?
+5. Why cannot cold standby be considered fast rollback without rehearsals?
+6. What components belong in the cost model besides compute?
+7. Why does a traffic weight of 0 not mean Blue costs 0?
+8. What business cycles should a rollback window cover?
+9. What roles do minimum observation time and minimum sample size play?
+10. Why can a shared database still increase cost when running two versions?
+11. When should dedicated database replicas and data replication be costed separately?
+12. Why can scale-to-zero lower the bill while increasing RTO?
+13. What conditions must pass before retiring Blue?
+14. After retiring Blue, how can the recovery path change?
 
-**Gợi ý đối chiếu:** (1) một là chi phí môi trường chính, một là chi phí chạy song song trước cutover, một là chi phí giữ môi trường cũ sau cutover; (2) database, storage, queue và monitoring có thể dùng chung; (3) khi RTO ngắn, scale-up không kịp hoặc quota/capacity không chắc chắn; (4) scale-up, startup, warm-up, readiness, routing và verify; (5) thời gian provision và dependency recovery chưa được đo; (6) storage, network, LB, database/cache, queue, observability, license và operations; (7) instance/disk/license vẫn được provision; (8) peak, batch, billing, queue, attribution và consistency; (9) bảo đảm cả chu kỳ quan sát lẫn lượng bằng chứng; (10) connection, query load và capacity headroom cộng dồn; (11) khi cần tách state hoặc tăng resilience/replication; (12) cold start và provisioning làm kéo dài recovery; (13) gate, sample, business reconciliation, queue, compatibility và approval; (14) có thể phải redeploy hoặc roll-forward thay vì failback tức thời.
+**Reference Answers:** (1) One is primary environment cost, one is parallel execution cost before cutover, and one is keeping the old environment after cutover; (2) databases, storage, queues, and monitoring can be shared; (3) when RTO is short, scale-up is too slow, or quota/capacity is uncertain; (4) scale-up, startup, warm-up, readiness, routing, and verification; (5) provisioning and dependency recovery durations are unmeasured; (6) storage, network, LB, database/cache, queues, observability, licenses, and operations; (7) instances/disks/licenses remain provisioned; (8) peak, batch, billing, queue, attribution, and consistency; (9) ensuring both an observation cycle and sufficient evidence volume; (10) connections, query load, and capacity headroom add up; (11) when state isolation or extra resilience/replication is needed; (12) cold starts and provisioning lengthen recovery; (13) gates, samples, business reconciliation, queues, compatibility, and approval; (14) recovery may require redeploying or rolling forward rather than instant failback.
 
 ---
 
-**Nguyên tắc vận hành:** tính chi phí Blue-Green theo từng giai đoạn và phần tài nguyên thực sự tăng thêm. Chọn mức Blue reserve từ RTO đã đo, chọn rollback window theo risk và chu kỳ nghiệp vụ, rồi chỉ retire khi đủ sample, thời gian quan sát, compatibility và owner approval. Tiết kiệm compute bằng cách scale down chỉ có ý nghĩa khi thời gian scale-up vẫn đáp ứng mục tiêu phục hồi.
+**Operational Principle:** calculate Blue-Green costs by phase and by the resources that genuinely increase. Choose Blue's reserve level from measured RTO, select the rollback window by risk and business cycles, and retire Blue only when samples, observation time, compatibility, and owner approval are all satisfied. Saving compute via scale-down is only valid when scale-up still meets recovery objectives.

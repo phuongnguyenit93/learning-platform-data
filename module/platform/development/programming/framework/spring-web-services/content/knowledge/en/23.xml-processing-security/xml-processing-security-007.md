@@ -1,59 +1,59 @@
-# Tránh ghép XPath hoặc XSLT từ dữ liệu không đáng tin
+# Avoiding Dynamic XPath or XSLT Construction from Untrusted Data
 
-Một SOAP endpoint có thể sử dụng JAXB để chuyển XML thành đối tượng Java, sau đó truy vấn một tài liệu XML nội bộ bằng XPath hoặc biến đổi XML thành định dạng khác bằng XSLT. Nếu mã lập trình viên **ghép trực tiếp giá trị do client gửi vào biểu thức XPath hoặc nội dung stylesheet XSLT**, dữ liệu đầu vào có thể được **diễn giải như mã lệnh truy vấn/biến đổi** thay vì chỉ là một giá trị. Hệ quả có thể là truy xuất sai tài liệu, bỏ qua điều kiện lọc, lộ dữ liệu, gọi tới tài nguyên bên ngoài hoặc làm cạn tài nguyên của máy chủ.
+A SOAP endpoint may use JAXB to convert XML into Java objects, then query an internal XML document with XPath or transform XML into another format with XSLT. If developer code **concatenates client-supplied values directly into an XPath expression or XSLT stylesheet source**, input data can be **interpreted as query or transformation instructions** rather than mere values. The consequences include accessing the wrong documents, bypassing filter predicates, data leakage, outbound external resource calls, or server resource exhaustion.
 
-Bài thuộc chương **Bảo vệ xử lý XML** trong module **SPRING_WEB_SERVICES**. Trong quy trình phát triển dịch vụ SOAP **contract-first** bằng Spring Web Services (Spring-WS), chúng ta thiết kế XSD/WSDL, ánh xạ JAXB, triển khai endpoint và SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Ở đây, trọng tâm là bảo vệ **những điểm mà ứng dụng tự thực thi XPath hoặc XSLT**, tránh nhầm rằng XML đã được parse, validate XSD hoặc xác minh chữ ký thì mọi phép truy vấn/biến đổi tự động an toàn.
+This lesson belongs to the **XML Processing Security** chapter of module **SPRING_WEB_SERVICES**. In **contract-first** SOAP development with Spring Web Services (Spring-WS), we design XSD/WSDL, bind JAXB, build endpoints and SOAP clients, and handle SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing. Here, the focus is on protecting **the points where the application itself executes XPath or XSLT**, avoiding the misconception that once XML is parsed, XSD-validated, or signature-verified, every downstream query or transformation is automatically safe.
 
-Thông điệp chủ đạo:
+Core takeaway:
 
-> **Dữ liệu không đáng tin phải được truyền như dữ liệu — không được tạo thành cú pháp XPath/XSLT bằng phép nối chuỗi.** Biểu thức, stylesheet, tên tài nguyên và quyền truy cập bên ngoài phải do ứng dụng kiểm soát.
+> **Untrusted data must be passed as data — never turned into XPath/XSLT syntax via string concatenation.** Expressions, stylesheets, resource names, and external access permissions must remain under application control.
 
-Các ví dụ sử dụng Java 17+, JAXP của Java SE (`javax.xml.xpath`, `javax.xml.transform`, `javax.xml.parsers`), Spring-WS thuộc thế hệ Jakarta và SOAP 1.1 khi minh họa Envelope. URI `example.org`, mã đơn hàng và nội dung XML chỉ là giả lập. Các ví dụ an toàn có thêm ràng buộc về parser, tài nguyên ngoài và giới hạn dung lượng; **một biện pháp đơn lẻ không thay thế mô hình phòng vệ nhiều lớp**.
+Examples use Java 17+, Java SE JAXP (`javax.xml.xpath`, `javax.xml.transform`, `javax.xml.parsers`), Jakarta-era Spring-WS, and SOAP 1.1 when illustrating Envelopes. The `example.org` URIs, order IDs, and XML snippets are purely illustrative. Secure examples include safeguards for parsers, external resources, and size bounds; **no single measure replaces a defense-in-depth model**.
 
-## 1. XPath và XSLT nằm ở đâu trong ứng dụng SOAP?
+## 1. Where Do XPath and XSLT Appear in a SOAP Application?
 
-**XPath** dùng để chọn node hoặc tính toán giá trị từ tài liệu XML. Ví dụ: tìm đơn hàng có mã `ORD-1001`.
+**XPath** selects nodes or computes values from an XML document—for example, finding an order with ID `ORD-1001`.
 
-**XSLT** là ngôn ngữ biến đổi XML theo stylesheet, có thể dùng XPath bên trong thuộc tính `select`/`match` hoặc biểu thức trong các instruction. Ví dụ: tạo bản tóm tắt XML hoặc HTML từ tài liệu đơn hàng.
+**XSLT** is a stylesheet-driven XML transformation language that can embed XPath inside `select`/`match` attributes or instruction expressions—for example, generating an XML or HTML summary from an order document.
 
 ```mermaid
 flowchart LR
-    C["SOAP client: FindOrderRequest"] --> P["Spring-WS parse SOAP"]
+    C["SOAP client: FindOrderRequest"] --> P["Spring-WS parses SOAP"]
     P --> X["XSD + JAXB mapping"]
-    X --> E["@Endpoint: xử lý nghiệp vụ"]
-    E --> Q["XPath query trên XML dữ liệu"]
-    E --> T["XSLT transform khi cần"]
-    Q --> R["Đọc tài liệu/kiểm soát truy cập"]
+    X --> E["@Endpoint: business logic"]
+    E --> Q["XPath query on XML data"]
+    E --> T["XSLT transform if needed"]
+    Q --> R["Document read / access control"]
     T --> O["Response XML/HTML"]
     R --> O
     O --> S["SOAP Response / Fault"]
 ```
 
-| Thành phần | Vai trò | Có tự ngăn XPath/XSLT injection không? |
+| Component | Role | Does It Prevent XPath/XSLT Injection? |
 | --- | --- | --- |
-| SOAP parser/message factory | Đọc Envelope/Body/Header đúng cú pháp SOAP | **Không**, vì lỗ hổng có thể xuất hiện sau bước parse |
-| `PayloadValidatingInterceptor` | Kiểm tra SOAP Body theo XSD khi được cấu hình | **Không**, vì chuỗi hợp lệ theo XSD vẫn có thể chứa ký tự đặc biệt XPath |
-| JAXB / Spring OXM | Chuyển XML ↔ Java | **Không**, vì một `String` có thể bị ghép thành mã ở bước tiếp theo |
-| `@Endpoint`/business service | Sử dụng input, quyết định quyền và thao tác | **Có trách nhiệm** không tạo biểu thức/stylesheet từ input |
-| JAXP XPath API | Biên dịch/đánh giá biểu thức XPath | An toàn hơn khi biểu thức cố định và giá trị truyền qua variable resolver |
-| JAXP XSLT API | Biên dịch/thực thi stylesheet | An toàn hơn khi stylesheet cố định, dữ liệu qua parameter, external access bị khóa |
-| WS-Security / TLS | Xác minh thông điệp, chữ ký, token, certificate/kênh | **Không** thay thế kiểm soát cú pháp truy vấn và transform |
+| SOAP parser/message factory | Reads Envelope/Body/Header per SOAP syntax | **No**, because injection can occur after parsing |
+| `PayloadValidatingInterceptor` | Validates SOAP Body against XSD when configured | **No**, because XSD-valid strings can still hold XPath metacharacters |
+| JAXB / Spring OXM | Maps XML ↔ Java | **No**, because a `String` can be concatenated into code downstream |
+| `@Endpoint`/business service | Uses inputs, enforces permissions and operations | **Responsible** for never constructing expressions/stylesheets from input |
+| JAXP XPath API | Compiles/evaluates XPath expressions | Safer when expressions are fixed and values pass through a variable resolver |
+| JAXP XSLT API | Compiles/executes stylesheets | Safer with fixed stylesheets, `xsl:param`/`Transformer#setParameter`, and blocked external access |
+| WS-Security / TLS | Verifies messages, signatures, tokens, certificates/channels | **Does not** replace query and transformation syntax controls |
 
-Một tấn công có thể dùng **SOAP Body hoàn toàn đúng XSD**; vấn đề xảy ra khi mã Java biến giá trị trường đó thành một phần biểu thức XPath/XSLT. Vì vậy không thể kết luận “đã bật XSD validation thì không có injection”.
+An attack can arrive in a **completely XSD-valid SOAP Body**; the flaw happens when Java code turns a field value into part of an XPath/XSLT expression. Thus, you cannot conclude "XSD validation is enabled, so injection is impossible".
 
-### 1.1. Phân biệt ba nhóm rủi ro XML
+### 1.1. Distinguishing Three XML Risk Groups
 
-| Rủi ro | Nguồn đầu vào | Điều có thể xảy ra | Biện pháp chính |
+| Risk | Input Source | What Can Happen | Primary Defense |
 | --- | --- | --- | --- |
-| **XPath injection** | Chuỗi client được nối vào biểu thức XPath | Thay đổi điều kiện lọc, chọn node khác, vượt kiểm soát truy vấn | Biểu thức cố định + `XPathVariableResolver`, allowlist tên cấu trúc |
-| **XSLT injection** | Chuỗi client được nối vào nội dung stylesheet, `select`, `match` hoặc template code | Thực thi biến đổi không dự kiến, chọn dữ liệu khác, gọi extension/tài nguyên ngoài tùy engine | Stylesheet tin cậy cố định + `xsl:param`/`Transformer#setParameter` |
-| **XXE / external resource access** | XML document, DTD, entity, stylesheet `document()`/`xsl:include`/`xsl:import` | Đọc file nội bộ, SSRF, mở rộng entity hoặc truy cập ngoài | Parser an toàn, hạn chế JAXP external access, resolver kiểm soát, resource limits |
+| **XPath injection** | Client strings concatenated into XPath expressions | Altering filter conditions, selecting other nodes, bypassing query controls | Fixed expressions + `XPathVariableResolver`, structural name allowlists |
+| **XSLT injection** | Client strings concatenated into stylesheet source, `select`, `match`, or template code | Running unintended transforms, selecting wrong data, invoking extensions/external resources depending on engine | Fixed trusted stylesheets + `xsl:param`/`Transformer#setParameter` |
+| **XXE / external resource access** | XML documents, DTDs, entities, stylesheet `document()`/`xsl:include`/`xsl:import` | Reading internal files, SSRF, entity expansion, or external fetches | Hardened parsers, JAXP external-access restrictions, controlled resolvers, resource limits |
 
-Ba nhóm có thể kết hợp: một stylesheet động chứa XPath không an toàn, lại được engine cho phép gọi `document()` tới địa chỉ do client điều khiển. **Phải phòng vệ cả phần tạo cú pháp và phần cho phép truy cập tài nguyên ngoài.**
+These three can combine: a dynamic stylesheet containing unsafe XPath may also run on an engine permitting `document()` to fetch a client-controlled URL. **Defend both syntax construction and external resource access.**
 
-## 2. Ví dụ XPath injection dễ xảy ra
+## 2. Example of How XPath Injection Occurs
 
-Giả sử một kho XML nội bộ:
+Suppose an internal XML store holds:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -71,7 +71,7 @@ Giả sử một kho XML nội bộ:
 </o:Orders>
 ```
 
-Một SOAP operation tìm đơn hàng nhận:
+A SOAP lookup operation receives:
 
 ```xml
 <o:FindOrderRequest xmlns:o="https://example.org/orders/v1">
@@ -79,10 +79,10 @@ Một SOAP operation tìm đơn hàng nhận:
 </o:FindOrderRequest>
 ```
 
-### 2.1. Mẫu không an toàn: nối giá trị thành biểu thức
+### 2.1. Unsafe Pattern: Concatenating Values into Expressions
 
 ```java
-// SAI: orderId đến từ request không đáng tin.
+// WRONG: orderId comes from an untrusted request.
 String xpathText =
         "/o:Orders/o:Order[o:orderId='" + orderId + "']";
 
@@ -91,67 +91,67 @@ NodeList matches = (NodeList) expression.evaluate(
         xmlDocument, XPathConstants.NODESET);
 ```
 
-Để ví dụ dễ hiểu, giả định `xpath` đã cấu hình namespace prefix `o`, `xmlDocument` là DOM và các import `javax.xml.xpath.*`, `org.w3c.dom.*` đã có.
+For clarity, assume `xpath` already maps prefix `o`, `xmlDocument` is a DOM `Document`, and `javax.xml.xpath.*` / `org.w3c.dom.*` imports are present.
 
-Với `orderId = ORD-1001`, biểu thức trở thành:
+For `orderId = ORD-1001`, the expression becomes:
 
 ```xpath
 /o:Orders/o:Order[o:orderId='ORD-1001']
 ```
 
-Nhưng một attacker có thể gửi giá trị:
+However, an attacker can send:
 
 ```text
 ORD-1001' or '1'='1
 ```
 
-Biểu thức được tạo ra:
+The resulting expression is:
 
 ```xpath
 /o:Orders/o:Order[o:orderId='ORD-1001' or '1'='1']
 ```
 
-Trong XPath 1.0, điều kiện `'1'='1'` là true, nên predicate có thể chọn **cả hai đơn hàng**, bao gồm đơn của người khác. Đây là **thay đổi cấu trúc logic truy vấn**; XML request không cần sai cú pháp để gây lỗi.
+In XPath 1.0, `'1'='1'` evaluates to true, so the predicate can match **both orders**, including someone else's. This **alters query logic**; the XML request need not be syntactically invalid to trigger the bug.
 
-### 2.2. Vì sao đây không chỉ là chuyện dấu nháy đơn?
+### 2.2. Why This Is Not Just About Single Quotes
 
-XPath còn có:
+XPath also includes:
 
-- Toán tử logic `and`, `or`; so sánh và tính toán.
-- Các trục và đường dẫn `//`, `..`, `@attribute`.
-- Toán tử hợp node-set `|`.
-- Các hàm như `contains()`, `starts-with()`, `string()` hoặc extension functions được engine đăng ký.
-- Các biểu thức có ngữ nghĩa khác nhau tùy kiểu dữ liệu XPath 1.0 (string, number, boolean, node-set).
+- Logical operators `and`, `or`; comparisons and arithmetic.
+- Axes and path steps `//`, `..`, `@attribute`.
+- Node-set union operator `|`.
+- Functions such as `contains()`, `starts-with()`, `string()`, or engine-registered extension functions.
+- Coercion semantics across XPath 1.0 data types (string, number, boolean, node-set).
 
-Một tấn công có thể lợi dụng nhiều ký tự hoặc cơ chế ép kiểu khác nhau. **Thay thế ký tự `'`, xóa `or` hoặc “escape vài ký tự đặc biệt” không phải chiến lược tổng quát đáng tin cậy.**
+Attacks can abuse many characters and type coercions. **Replacing `'`, stripping `or`, or "escaping a few special characters" is not a reliable general strategy.**
 
-### 2.3. Trường hợp nghiêm trọng hơn: dùng XPath làm kiểm tra quyền
+### 2.3. A Worse Case: Using XPath as an Authorization Check
 
-Ví dụ một ứng dụng viết biểu thức:
+Suppose an application builds:
 
 ```java
-// Anti-pattern: vừa chọn dữ liệu vừa quyết định quyền
-// bằng chuỗi ghép không đáng tin.
+// Anti-pattern: selecting data and deciding authorization
+// via untrusted string concatenation.
 String query = "/o:Orders/o:Order[" +
         "o:orderId='" + orderId + "' and " +
         "o:owner='" + claimedUsername + "']";
 ```
 
-Ngay cả khi đã sửa lỗi injection, **`claimedUsername` lấy từ SOAP Body không được coi là principal đáng tin cậy**. Quyền truy cập phải dựa trên identity đã được xác minh bởi authentication/WS-Security và business authorization. An toàn cú pháp XPath là **điều kiện cần**, không phải toàn bộ access-control policy.
+Even after fixing injection, **`claimedUsername` taken from the SOAP Body must never be treated as a trusted principal**. Access decisions must use the identity verified by authentication/WS-Security and business authorization. XPath syntax safety is a **necessary condition**, not an entire access-control policy.
 
-## 3. Giải pháp XPath: biểu thức cố định, dữ liệu qua biến
+## 3. The XPath Solution: Fixed Expressions, Data Passed via Variables
 
-JAXP cung cấp `javax.xml.xpath.XPathVariableResolver`. Thay vì ghép `orderId` vào biểu thức, ta biên dịch một chuỗi XPath **do lập trình viên kiểm soát**:
+JAXP provides `javax.xml.xpath.XPathVariableResolver`. Rather than concatenating `orderId` into the expression, compile a developer-controlled **constant XPath string**:
 
 ```xpath
 /o:Orders/o:Order[o:orderId = $requestedOrderId]
 ```
 
-Sau đó cung cấp giá trị `$requestedOrderId` bằng resolver khi đánh giá. Dữ liệu sẽ được sử dụng như một **giá trị XPath**, không bị parse lại thành các token `or`, `|`, `//` hoặc dấu nháy.
+Then supply `$requestedOrderId` via the resolver at evaluation time. The input is treated strictly as an **XPath value**, never re-parsed into `or`, `|`, `//`, or quotes.
 
-### 3.1. Lớp `NamespaceContext` minh họa
+### 3.1. Illustrative `NamespaceContext` Class
 
-XPath khi xử lý XML có namespace cần mapping prefix rõ ràng. **Prefix trong biểu thức XPath không cần trùng prefix của tài liệu XML**, miễn URI namespace và local name khớp.
+When querying namespaced XML, XPath requires explicit prefix mappings. **Prefixes in the XPath expression do not have to match prefixes in the XML document**, as long as the namespace URIs and local names match.
 
 ```java
 import java.util.Collections;
@@ -200,9 +200,9 @@ public final class OrdersNamespaces implements NamespaceContext {
 }
 ```
 
-Đây là một class Java độc lập. Không dùng `local-name()` tràn lan để “bỏ qua vấn đề namespace” trong các truy vấn nhạy cảm, vì hai element cùng local name ở các URI namespace khác nhau có thể có ngữ nghĩa bảo mật khác nhau.
+This is a standalone Java class. Avoid peppering sensitive queries with `local-name()` to "ignore namespaces", since two elements sharing a local name under different namespace URIs can carry different security meanings.
 
-### 3.2. Bộ chọn đơn hàng an toàn
+### 3.2. Safe Order Selector
 
 ```java
 import javax.xml.XMLConstants;
@@ -231,8 +231,8 @@ public final class SafeOrderXPath {
             throw new IllegalArgumentException("Invalid order ID");
         }
 
-        // Tạo XPath per-call: không chia sẻ resolver có state
-        // của request này với request khác.
+        // Create XPath per call: never share stateful resolvers
+        // across requests.
         XPath xpath = XPathFactory.newInstance().newXPath();
         xpath.setNamespaceContext(new OrdersNamespaces());
 
@@ -253,47 +253,47 @@ public final class SafeOrderXPath {
 }
 ```
 
-Với đầu vào `ORD-1001' or '1'='1`, resolver trả **một chuỗi nguyên văn**. Biểu thức cố định so `o:orderId` với chuỗi ấy; chuỗi không trở thành toán tử `or` và không thể khiến các đơn khác được chọn. Chừng nào không có đơn nào có mã thật trùng chuỗi tấn công, kết quả sẽ rỗng.
+Given `ORD-1001' or '1'='1`, the resolver returns **a literal string**. The fixed expression compares `o:orderId` against that string; it never becomes an `or` operator and cannot select other orders. Unless an actual order ID literally equals that attack string, the result is empty.
 
-Các điểm thiết kế:
+Design points:
 
-1. `EXPRESSION` là hằng số được review trong source, không được lấy từ SOAP Body/Header.
-2. Namespace prefix `o` được ánh xạ tới URI chính xác.
-3. `XPathVariableResolver` cung cấp **giá trị**, không trả một đoạn XPath.
-4. Mỗi lời gọi tạo một `XPath` với resolver theo request, tránh rò dữ liệu giữa request.
-5. Kiểm tra null/độ dài để bảo vệ nghiệp vụ và tài nguyên; đây là **biện pháp bổ sung**, không phải nguyên nhân chính ngăn injection.
-6. Nếu đối tượng đã parse có nguồn từ bên ngoài, **parser DOM cũng phải được cấu hình an toàn** (mục 7).
+1. `EXPRESSION` is a reviewed constant in source code, never taken from SOAP Body/Headers.
+2. Prefix `o` maps to the exact namespace URI.
+3. `XPathVariableResolver` supplies a **value**, never an XPath fragment.
+4. Each call constructs an `XPath` with a per-request resolver, avoiding cross-request state leaks.
+5. Null/length checks guard business rules and resources; they are **complementary**, not the primary anti-injection control.
+6. If the parsed document comes from an external source, **the DOM parser must also be hardened** (Section 7).
 
-**Giới hạn của parameterization:** nếu biểu thức cố định dùng biến làm **địa chỉ tài nguyên** trong một hàm nguy hiểm hoặc sử dụng một extension function tùy ý, truyền biến đúng cách vẫn chưa bảo đảm an toàn. Chỉ cho phép các hàm/path đã được review, chặn quyền truy cập tài nguyên bên ngoài và xác định chính xác ý nghĩa biến.
+**Limit of parameterization:** if a fixed expression passes a variable as a **resource URI** into a dangerous function or calls an arbitrary extension function, proper variable binding alone is still unsafe. Permit only reviewed functions/paths, block external resource access, and strictly define variable semantics.
 
-### 3.3. Dùng kiểu dữ liệu đúng với biểu thức
+### 3.3. Match Data Types to Expressions
 
-XPath 1.0 có các quy tắc ép kiểu giữa string, number, boolean và node-set. Trong trường hợp tìm `orderId`, cố ý truyền `String` để so sánh chuỗi. Khi dùng numeric filter:
+XPath 1.0 defines coercion rules across string, number, boolean, and node-set. For `orderId`, passing `String` performs string equality. For numeric filters:
 
 ```xpath
 /o:Orders/o:Order[o:quantity > $minimumQuantity]
 ```
 
-Hãy xác định và kiểm tra `minimumQuantity` là số hợp lệ, hữu hạn trong phạm vi nghiệp vụ, rồi bind kiểu số phù hợp. **Không nhận giá trị Java kiểu `Object` tùy ý** từ client và để engine quyết định hành vi không kiểm soát; với các quy tắc nghiệp vụ phức tạp, lọc bằng model Java sau khi chọn dữ liệu hoặc dùng repository/query API chuyên dụng có thể rõ ràng hơn.
+Validate `minimumQuantity` as a finite, business-valid number and bind the numeric type. **Never pass arbitrary client-controlled `Object` values** and leave coercion to the engine; for complex business rules, filtering in Java domain models or using dedicated repository/query APIs is clearer.
 
-## 4. Khi phải chọn đường dẫn hoặc trường động: allowlist, không nối bừa
+## 4. When Dynamic Paths or Fields Are Needed: Allowlist, Never Concatenate
 
-`XPathVariableResolver` rất phù hợp với **giá trị** trong biểu thức. Nó không phải công cụ để tham số hóa mọi **cấu trúc XPath**, chẳng hạn tên node, tên function hoặc toàn bộ đường dẫn do client tự soạn.
+`XPathVariableResolver` works well for **values** inside expressions. It cannot parameterize **XPath structure** such as element names, function names, or entire client-written paths.
 
-Ví dụ API SOAP cho phép sort theo một số field:
+For example, suppose a SOAP API allows sorting by specific fields:
 
 ```text
 sortBy = "orderId" | "status" | "owner"
 ```
 
-**Không làm:**
+**Do not do:**
 
 ```java
-// SAI: user quyết định một đoạn XPath cấu trúc.
+// WRONG: user controls a structural XPath segment.
 String expression = "/o:Orders/o:Order/o:" + sortBy;
 ```
 
-Hãy chọn từ tập biểu thức cố định:
+Instead, select from a fixed set of expressions:
 
 ```java
 public enum OrderField {
@@ -318,28 +318,28 @@ public final class AllowedPaths {
 }
 ```
 
-Hai `public` types phải nằm trong **hai file Java riêng**. Nếu API nhận `sortBy` là chuỗi, ánh xạ nó sang enum từ một allowlist nghiêm ngặt rồi mới chọn biểu thức. Không có case mặc định trả mọi node hoặc chấp nhận biểu thức do user viết.
+These two `public` types belong in **two separate Java files**. If the API receives `sortBy` as a string, map it to the enum through a strict allowlist before picking the expression. Have no default branch returning all nodes or accepting user-supplied expressions.
 
-### 4.1. Khi nào không nên dùng XPath để lọc nghiệp vụ?
+### 4.1. When Not to Use XPath for Business Filtering
 
-Nếu dữ liệu đã được JAXB ánh xạ thành danh sách Java và chỉ cần tìm theo mã, dùng collection/repository có thể đơn giản hơn. Nếu dữ liệu nằm trong SQL database, sử dụng **prepared query/ORM parameter binding** phù hợp, đừng export cả database sang XML rồi dùng XPath như cơ chế authorization. Chọn XPath khi thực sự cần biểu diễn cấu trúc XML.
+If JAXB already mapped data into Java lists and you only need to look up by ID, using collections or repositories is simpler. If data lives in a SQL database, use **prepared queries / ORM parameter binding** rather than exporting the database to XML and querying via XPath for access control. Use XPath when XML structure traversal is genuinely needed.
 
-### 4.2. Escape XPath literal có đủ không?
+### 4.2. Is Escaping XPath Literals Enough?
 
-Trong XPath 1.0 không có cú pháp escape dấu nháy bằng backslash theo cách Java/JavaScript thông thường. Có kỹ thuật tạo literal bằng `concat()` nếu chuỗi chứa cả dấu `'` và `"`, nhưng tự viết hàm này dễ sai và vẫn không giải quyết input dùng ở **vị trí cấu trúc**. Vì vậy:
+XPath 1.0 has no backslash quote-escaping syntax like Java or JavaScript. You can build literals containing both `'` and `"` using `concat()`, yet hand-rolled escapers are error-prone and still fail when input sits in a **structural position**. Therefore:
 
-- **Ưu tiên `XPathVariableResolver`**.
-- Dùng biểu thức hằng hoặc allowlist khi phải thay đổi structure.
-- Nếu thư viện không có parameter binding, cân nhắc đổi API/thiết kế hoặc dùng một helper literal encoder đã được kiểm thử đặc biệt; không coi escape ad hoc là lựa chọn mặc định.
+- **Prefer `XPathVariableResolver`**.
+- Use constant expressions or allowlists when structure varies.
+- Only if a library lacks parameter binding should you redesign or use a thoroughly tested literal encoder; never treat ad-hoc escaping as the default.
 
-## 5. XSLT injection: nguy hiểm khi dữ liệu trở thành stylesheet
+## 5. XSLT Injection: Dangerous When Data Becomes Stylesheet Code
 
-XSLT sử dụng các instruction như `xsl:template`, `xsl:value-of`, `xsl:for-each` và các biểu thức XPath trong thuộc tính `select`, `match` hoặc điều kiện `test`. Vì vậy ghép input vào **source code stylesheet** tạo ra một ranh giới tin cậy mới.
+XSLT uses instructions such as `xsl:template`, `xsl:value-of`, `xsl:for-each`, and XPath expressions inside `select`, `match`, or `test` attributes. Concatenating untrusted input into **stylesheet source code** creates a new trust boundary.
 
-### 5.1. Ví dụ ghép string không an toàn
+### 5.1. Unsafe String-Concatenation Example
 
 ```java
-// Anti-pattern: không bao giờ xây stylesheet từ ID user.
+// Anti-pattern: never build a stylesheet from a user ID.
 String untrustedId = command.orderId();
 String xslt = """
         <xsl:stylesheet
@@ -358,27 +358,27 @@ Transformer transformer = transformerFactory.newTransformer(
         new StreamSource(new StringReader(xslt)));
 ```
 
-Đoạn này mang tính **anti-pattern**, giả định `transformerFactory` và imports JAXP có sẵn. Vấn đề:
+This is an **anti-pattern**, assuming `transformerFactory` and JAXP imports exist. Problems:
 
-- Đầu vào có dấu nháy có thể phá ngữ nghĩa `select`, tạo XPath khác.
-- Đầu vào chứa ký tự đặc biệt XML có thể phá cú pháp stylesheet.
-- Nếu người dùng kiểm soát **một phần lớn hơn của stylesheet**, họ có thể tạo instruction/template/function khác, tùy engine và quyền hạn.
-- `newTransformer(Source)` **biên dịch một stylesheet từ Source**, không chỉ escape một giá trị.
-- Nếu engine còn cho phép external resource/extension functions, hậu quả có thể vượt khỏi phạm vi chọn node.
+- Quotes in input break `select` semantics, forging different XPath.
+- XML metacharacters in input break stylesheet syntax.
+- If a user controls **a larger portion of the stylesheet**, they can inject instructions, templates, or functions depending on engine and permissions.
+- `newTransformer(Source)` **compiles a stylesheet from `Source`**, not merely escaping a value.
+- If the engine permits external resources or extension functions, impact can go well beyond node selection.
 
-Tấn công XPath injection qua `select` chỉ là một **trường hợp con** của việc để user kiểm soát stylesheet.
+XPath injection inside `select` is only **one subset** of letting users control stylesheet code.
 
-### 5.2. Không coi XML escaping là cách sửa hoàn chỉnh
+### 5.2. Do Not Treat XML Escaping as a Complete Fix
 
-Giả sử ta thay `&` bằng `&amp;` và `<` bằng `&lt;` trước khi ghép vào stylesheet. Điều này có thể giữ XML well-formedness, nhưng **không bảo đảm an toàn ngữ nghĩa XPath** trong thuộc tính `select`; dấu nháy và toán tử vẫn có thể ảnh hưởng biểu thức sau khi XML parser giải mã.
+Suppose you replace `&` with `&amp;` and `<` with `&lt;` before concatenating into a stylesheet. That may preserve XML well-formedness, yet **does not preserve XPath safety** inside `select`; quotes and operators still alter the expression once the XML parser decodes attributes.
 
-Tương tự, escape dùng cho HTML, JSON hay SQL không phải giải pháp đúng cho XPath/XSLT. **Giải pháp đúng là không tạo mã từ dữ liệu không đáng tin.**
+Likewise, escaping meant for HTML, JSON, or SQL does not secure XPath/XSLT. **The right fix is never generating code from untrusted data.**
 
-## 6. XSLT an toàn: stylesheet cố định + `xsl:param`
+## 6. Safe XSLT: Fixed Stylesheet + `xsl:param`
 
-Thay vì tạo stylesheet bằng nối chuỗi, hãy giữ **một file XSLT do ứng dụng quản lý**, biên dịch nó một lần, rồi truyền giá trị động qua tham số XSLT.
+Rather than building stylesheets with string concatenation, keep **an application-managed XSLT file**, compile it once, and pass dynamic values via XSLT parameters.
 
-Ví dụ nội dung stylesheet `xslt/order-summary.xsl` được **đóng gói vào classpath** của ứng dụng:
+Example stylesheet `xslt/order-summary.xsl` **packaged on the application classpath**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -407,7 +407,7 @@ Ví dụ nội dung stylesheet `xslt/order-summary.xsl` được **đóng gói v
 </xsl:stylesheet>
 ```
 
-Điểm bảo vệ là **`select` và cấu trúc XSLT không đổi** khi client nhập dữ liệu. `$requestedOrderId` được ràng buộc bằng `Transformer#setParameter(...)`:
+The defense is that **`select` and the XSLT structure never change** with client input. `$requestedOrderId` is bound via `Transformer#setParameter(...)`:
 
 ```java
 Transformer transformer = trustedTemplates.newTransformer();
@@ -417,37 +417,37 @@ transformer.transform(
         new StreamResult(outputWriter));
 ```
 
-Các biến `trustedTemplates`, `securelyParsedDocument`, `outputWriter` là đối tượng đã được tạo an toàn; mục 8 trình bày cấu hình đầy đủ. Một chuỗi như `ORD-1001' or '1'='1` sẽ được so như **giá trị string**, không được biên dịch lại làm một phần `select`.
+Here `trustedTemplates`, `securelyParsedDocument`, and `outputWriter` are securely constructed objects; Section 8 shows full setup. A string like `ORD-1001' or '1'='1` is compared purely as **a string value**, never recompiled into `select`.
 
-### 6.1. Truyền tham số không đồng nghĩa cho phép stylesheet tùy ý
+### 6.1. Parameter Passing Does Not Make Arbitrary Stylesheets Safe
 
-`setParameter` chỉ bảo vệ **cách truyền giá trị**. Nếu trusted stylesheet chứa:
+`setParameter` only protects **how values are passed**. If a trusted stylesheet contains:
 
 ```xml
-<!-- Tránh thiết kế này với URI không tin cậy. -->
+<!-- Avoid this design with untrusted URIs. -->
 <xsl:param name="userUri"/>
 <xsl:copy-of select="document($userUri)"/>
 ```
 
-thì dữ liệu `userUri` vẫn có thể ảnh hưởng **đích đọc tài nguyên** nếu engine được phép truy cập ngoài. Dù tham số không gây XPath syntax injection, nó có thể dẫn đến **SSRF hoặc đọc file**. Vì vậy phải **khóa quyền truy cập ngoài** và chỉ dùng tham số trong những biểu thức đã được review, không đặt đầu vào tự do vào chức năng dereference URI.
+then `userUri` still controls **the target resource fetched** if the engine permits external access. Although the parameter prevents XPath syntax injection, it can still enable **SSRF or file reads**. Therefore, **lock down external access**, use parameters only in reviewed expressions, and never feed free-form input into URI dereferencing.
 
-### 6.2. Giới hạn nội dung output
+### 6.2. Bound Output Content
 
-`xsl:value-of` thường tạo text và để XML serializer escape phù hợp; nhưng không vì vậy mà tin mọi output format đều an toàn. Khi biến đổi XML thành **HTML, JavaScript, CSS, URL hoặc SQL**, các ngữ cảnh output có yêu cầu encoding riêng.
+`xsl:value-of` emits text and lets the XML serializer escape appropriately; however, do not assume every output format is automatically safe. When transforming XML to **HTML, JavaScript, CSS, URLs, or SQL**, each output context has distinct encoding rules.
 
-- Không bật `disable-output-escaping="yes"` cho input không đáng tin.
-- Không tạo markup/script động từ input nếu không có context-aware encoding.
-- Không coi XSLT transform là bước sanitize HTML hoặc làm sạch file XML.
-- Nếu output được nhúng vào SOAP Body, phải còn đáp ứng schema response và không làm thay đổi nội dung đã được ký.
-- Nếu XSLT có extension functions, hạn chế quyền và không cung cấp các hàm đọc file, network hoặc thực thi lệnh tùy ý.
+- Never enable `disable-output-escaping="yes"` on untrusted input.
+- Never emit dynamic markup/scripts from input without context-aware encoding.
+- Never treat an XSLT transform as an HTML sanitizer or XML file scrubber.
+- If output embeds into a SOAP Body, it must still satisfy the response schema and preserve signed content boundaries.
+- If XSLT has extension functions, restrict privileges and block arbitrary file, network, or command-execution functions.
 
-Một stylesheet **cố định nhưng nguy hiểm** vẫn có thể gây vấn đề. Cố định source là bước đầu; cần cả policy cho functions, external resources và output.
+A **fixed yet dangerous** stylesheet can still cause harm. Fixing the stylesheet source is step one; pair it with policies for functions, external resources, and outputs.
 
-## 7. Parse XML không đáng tin bằng DOM an toàn
+## 7. Parsing Untrusted XML with Hardened DOM
 
-Trước khi đánh giá XPath hoặc chạy XSLT, XML thường phải được parse. Nếu parser cho phép DTD/external entities, attacker có thể lợi dụng **XXE**, mở rộng entity hoặc đọc file dù biểu thức XPath hoàn toàn cố định.
+Before evaluating XPath or running XSLT, XML must usually be parsed. If the parser allows DTDs/external entities, an attacker can exploit **XXE**, entity expansion, or file reads even when XPath expressions are completely static.
 
-Ví dụ dùng JAXP `DocumentBuilderFactory` với các ràng buộc bảo mật phổ biến:
+Example using JAXP `DocumentBuilderFactory` with standard security settings:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -471,7 +471,7 @@ public final class SecureXmlDocuments {
         factory.setFeature(
                 XMLConstants.FEATURE_SECURE_PROCESSING, true);
 
-        // Không cho phép DOCTYPE, external entity hoặc XInclude.
+        // Disallow DOCTYPE, external entities, and XInclude.
         factory.setFeature(
                 "http://apache.org/xml/features/disallow-doctype-decl",
                 true);
@@ -494,34 +494,34 @@ public final class SecureXmlDocuments {
 }
 ```
 
-**Lưu ý triển khai:**
+**Implementation notes:**
 
-1. Một số feature URI phụ thuộc parser/provider. **Không catch lỗi cấu hình rồi tiếp tục parse với mặc định không an toàn**. Nếu yêu cầu bảo vệ không được hỗ trợ, fail startup hoặc từ chối input cho tới khi thay provider/cấu hình đúng.
-2. `FEATURE_SECURE_PROCESSING` là **một lớp phòng vệ**, không thay thế giới hạn kích thước, external-access properties và chính sách XML cụ thể.
-3. Ví dụ giới hạn **1 MiB byte đầu vào** để minh họa; giới hạn thực cần dựa trên hợp đồng/payload và áp thêm tại HTTP gateway, parser, CPU/time/heap.
-4. Dù đã tắt entity expansion, vẫn phải giới hạn độ sâu, số node và chi phí XPath/XSLT trên XML rất lớn; một file XML lớn nhưng well-formed vẫn có thể gây DoS.
-5. Nếu XSD validation là bắt buộc, thực hiện qua validator được cấu hình an toàn và các schema đáng tin; XML parse thành DOM không tự kiểm tra XSD.
+1. Several feature URIs depend on the parser/provider. **Never catch configuration errors and keep parsing with unsafe defaults**. If a required guard is unsupported, fail startup or reject input until configured with a compliant provider.
+2. `FEATURE_SECURE_PROCESSING` is **one defense layer**, not a replacement for size caps, external-access properties, and explicit XML policies.
+3. The **1 MiB input byte cap** is illustrative; base real limits on contracts/payloads and enforce them at the HTTP gateway, parser, and CPU/time/heap layers.
+4. Even with entity expansion off, bound depth, node count, and XPath/XSLT cost on large XML; a large well-formed XML file can still cause DoS.
+5. If XSD validation is required, run it via a securely configured validator with trusted schemas; parsing XML to DOM does not automatically validate against XSD.
 
-**Namespace:** DOM cần `setNamespaceAware(true)` để biểu thức `/o:Orders/o:Order` có thể so QName đúng. Tắt namespace awareness có thể làm query sai hoặc khiến nhà phát triển resort sang `local-name()` quá rộng.
+**Namespaces:** DOM requires `setNamespaceAware(true)` so `/o:Orders/o:Order` matches QNames properly. Disabling namespace awareness breaks queries or tempts developers into overly broad `local-name()` hacks.
 
-### 7.1. DOMSource và StreamSource: coi chừng parser thứ hai
+### 7.1. `DOMSource` vs `StreamSource`: Beware the Second Parser
 
-Khi truyền `DOMSource(document)` vào XSLT hoặc XPath, ứng dụng đã chủ động parse XML với cấu hình an toàn. Nếu thay bằng:
+When passing `DOMSource(document)` to XSLT or XPath, the application explicitly parsed XML with safe settings. Substituting:
 
 ```java
 new StreamSource(untrustedInputStream)
 ```
 
-thì transform engine có thể phải **tự tạo parser khác**. Các cài đặt bảo vệ trên `DocumentBuilderFactory` bạn dùng trước đó **không tự lan sang mọi parser**. Vì thế:
+can cause the transform engine to **create a different parser internally**. Settings applied earlier to `DocumentBuilderFactory` **do not automatically carry over to every parser**. Therefore:
 
-- Đối với nguồn XML không đáng tin, ưu tiên parse/validate một lần qua parser đã cấu hình rồi truyền DOM hoặc một `SAXSource`/`StAXSource` có parser/reader kiểm soát.
-- Nếu dùng `StreamSource` trực tiếp, phải kiểm tra chính sách JAXP của provider/transformer áp dụng cho đường xử lý đó.
-- `StreamSource`/`StAXSource` có thể chỉ đọc một lần; không dùng lại stream đã bị validator/transformer tiêu thụ.
-- DOM tiêu tốn RAM theo kích thước tài liệu; khi file lớn, cân nhắc pipeline streaming an toàn và resource budgets.
+- For untrusted XML sources, prefer parsing/validating once through a hardened parser and passing DOM or a controlled `SAXSource`/`StAXSource`.
+- If passing `StreamSource` directly, verify the JAXP policies enforced by the provider/transformer on that path.
+- `StreamSource`/`StAXSource` may be one-shot readable; never reuse a stream already consumed by a validator or transformer.
+- DOM holds memory proportional to document size; for large files, consider safe streaming pipelines and resource budgets.
 
-### 7.2. XSD validation và XPath injection là hai việc khác nhau
+### 7.2. XSD Validation and XPath Injection Are Separate Concerns
 
-XSD minh họa:
+Illustrative XSD:
 
 ```xml
 <xs:element name="FindOrderRequest"
@@ -534,17 +534,17 @@ XSD minh họa:
 </xs:element>
 ```
 
-Giá trị `ORD-1001' or '1'='1` hoàn toàn có thể là **một string hợp lệ theo XSD** này. Muốn hạn chế định dạng mã, có thể thêm `xs:pattern`/`maxLength` theo hợp đồng, nhưng **regex không thay thế việc ràng buộc biến XPath**. Hơn nữa, các operation khác có thể nhận chuỗi tự do hợp lệ (tên khách hàng, địa chỉ, mô tả) mà không được phép cấm mọi dấu nháy.
+The value `ORD-1001' or '1'='1` is **a valid string under this XSD**. You can tighten ID formats with `xs:pattern`/`maxLength` per contract, yet **regex never replaces XPath variable binding**. Moreover, other operations legitimately accept free-form strings (customer names, addresses, descriptions) where banning quotes is impossible.
 
-## 8. Biên dịch XSLT đáng tin với `TransformerFactory`
+## 8. Compiling Trusted XSLT with `TransformerFactory`
 
-JAXP phân biệt:
+JAXP distinguishes:
 
-- `TransformerFactory`: tạo `Transformer` hoặc biên dịch stylesheet.
-- `Templates`: **stylesheet đã biên dịch**, thường có thể dùng lại để tạo transformer mới.
-- `Transformer`: đối tượng thực thi transform có **tham số, output properties và state**; không nên chia sẻ trực tiếp giữa các thread.
+- `TransformerFactory`: creates `Transformer`s or compiles stylesheets.
+- `Templates`: **compiled stylesheet**, generally thread-safe to reuse for creating transformers.
+- `Transformer`: execution object holding **mutable parameters, output properties, and state**; must never be shared across threads.
 
-Lớp sau chỉ đọc stylesheet được đóng gói trong ứng dụng và tắt truy cập tài nguyên ngoài:
+The class below loads only a bundled stylesheet and disables external resource access:
 
 ```java
 import java.io.InputStream;
@@ -586,7 +586,7 @@ public final class SafeOrderXsltRenderer {
                 throw new IllegalStateException(
                         "Trusted XSLT not found");
             }
-            // Biên dịch stylesheet tin cậy một lần.
+            // Compile trusted stylesheet once.
             templates = factory.newTemplates(
                     new StreamSource(trusted));
         }
@@ -601,7 +601,7 @@ public final class SafeOrderXsltRenderer {
                     "Invalid order ID");
         }
 
-        // Transformer mutable được tạo mới cho mỗi lượt xử lý.
+        // Create a fresh mutable Transformer per render call.
         Transformer transformer = templates.newTransformer();
         transformer.setURIResolver(DENY_EXTERNAL);
         transformer.setParameter(
@@ -616,46 +616,46 @@ public final class SafeOrderXsltRenderer {
 }
 ```
 
-**Phạm vi ví dụ:** chỉ xử lý XML từ `Document` đã được parse an toàn tại mục 7, stylesheet `order-summary.xsl` là nội dung tin cậy ở mục 6 được đóng gói trong `src/main/resources/xslt/`. Không tạo stylesheet từ SOAP input. Với output lớn, không dùng `StringWriter` vô giới hạn; dùng writer/stream được giới hạn dung lượng và do ứng dụng sở hữu.
+**Scope of example:** processes only XML from a safely parsed `Document` (Section 7) with the trusted `order-summary.xsl` from Section 6 packaged under `src/main/resources/xslt/`. Never construct stylesheets from SOAP inputs. For large outputs, avoid unbounded `StringWriter`; use a bounded, application-owned writer/stream.
 
-### 8.1. Vì sao dùng cả `ACCESS_EXTERNAL_*` và `URIResolver`?
+### 8.1. Why Use Both `ACCESS_EXTERNAL_*` and `URIResolver`?
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| `FEATURE_SECURE_PROCESSING` | Bật chế độ bảo mật/giới hạn của JAXP provider |
-| `ACCESS_EXTERNAL_DTD=""` | Không cho transformer truy cập DTD ngoài qua các cơ chế JAXP liên quan |
-| `ACCESS_EXTERNAL_STYLESHEET=""` | Không cho truy cập stylesheet/tài nguyên ngoài theo cơ chế hỗ trợ của JAXP provider |
-| `URIResolver` từ chối | Không cho việc resolve `href`/base URI trong các đường XSLT dùng resolver |
-| Stylesheet được đóng gói cố định | Client không quyết định instruction/template hoặc đường dẫn stylesheet |
-| `Templates` biên dịch một lần | Giảm việc parse stylesheet lặp lại mỗi request |
+| `FEATURE_SECURE_PROCESSING` | Enables JAXP provider security mode and limits |
+| `ACCESS_EXTERNAL_DTD=""` | Blocks transformer access to external DTDs via JAXP controls |
+| `ACCESS_EXTERNAL_STYLESHEET=""` | Blocks external stylesheet/resource access where supported by the JAXP provider |
+| Rejecting `URIResolver` | Blocks resolving `href`/base URIs along XSLT resolver paths |
+| Fixed bundled stylesheet | Prevents clients from dictating instructions, templates, or stylesheet paths |
+| Compiled-once `Templates` | Avoids reparsing stylesheets per request |
 
-**Không thể kết luận mọi XSLT provider đều có cùng extension functions hoặc chính sách mặc định**. Kiểm tra provider/runtime và test cụ thể `document()`, `xsl:include`, `xsl:import`; nếu không hỗ trợ các property/feature cần thiết, phải **fail closed** hoặc chọn provider có thể kiểm soát. Không bắt exception từ `setAttribute` rồi “cố chạy tiếp”.
+**Never assume every XSLT provider shares the same extension functions or defaults.** Verify your runtime provider and explicitly test `document()`, `xsl:include`, and `xsl:import`; if required properties/features are unsupported, **fail closed** or pick a controllable provider. Never catch `setAttribute` exceptions and "keep running anyway".
 
-### 8.2. `Templates` dùng lại, `Transformer` theo lượt
+### 8.2. Reuse `Templates`, Instantiate `Transformer` Per Call
 
-`Templates` được thiết kế để tái sử dụng stylesheet đã biên dịch. `Transformer` có tham số mutable như `setParameter`, `setOutputProperty` và `setURIResolver`. Không chia sẻ **một Transformer singleton** cho nhiều request đồng thời vì:
+`Templates` is built to reuse compiled stylesheets. `Transformer` carries mutable state such as `setParameter`, `setOutputProperty`, and `setURIResolver`. Never share **one singleton `Transformer`** across concurrent requests because:
 
-- Request A có thể ghi đè tham số của request B.
-- Một request có thể thay output target hoặc URI resolver của request khác.
-- Dữ liệu khách hàng/tenant có thể rò qua output nếu state bị lẫn.
+- Request A can overwrite request B's parameters.
+- One request can swap another request's output target or URI resolver.
+- Customer/tenant data can leak into another output if state mixes.
 
-Tạo `templates.newTransformer()` cho từng lần render, sau đó đặt tham số riêng, sử dụng và bỏ đi. Tương tự, `XPath` có variable resolver theo request nên ví dụ mục 3 tạo instance mới mỗi lượt.
+Create `templates.newTransformer()` per render call, set per-request parameters, execute, and discard. Likewise, `XPath` holds a per-request variable resolver, so Section 3's example creates a fresh instance each call.
 
-### 8.3. External resources trong XSLT
+### 8.3. External Resources in XSLT
 
-Các điểm cần review trong stylesheet:
+What to audit in stylesheets:
 
-- `xsl:include` và `xsl:import` có thể kéo thêm stylesheet.
-- Hàm XPath/XSLT `document()` có thể đọc tài liệu XML từ URI khác.
-- Extension functions do provider hỗ trợ có thể mở rộng quyền truy cập môi trường.
-- Processor của một XSLT version/engine khác có thể hỗ trợ thêm instruction tạo file/đọc mạng; **không giả định mọi engine chỉ hỗ trợ đúng XSLT 1.0**.
-- Resource resolver tùy chỉnh có thể vô tình cho phép HTTP, `file:` hoặc classpath không được kiểm soát.
+- `xsl:include` and `xsl:import` can pull in extra stylesheets.
+- XPath/XSLT `document()` can read XML documents from external URIs.
+- Provider-supported extension functions can broaden environment access.
+- Newer XSLT versions/engines may add instructions that create files or read the network; **never assume every engine supports only XSLT 1.0**.
+- Custom resource resolvers can inadvertently permit HTTP, `file:`, or unchecked classpath reads.
 
-Với stylesheet cố định có include/import **được dự án chủ động cho phép**, có thể thay deny-all resolver bằng **resolver allowlist** map những tên resource đã duyệt tới classpath. Không chấp nhận URI tùy ý do client đưa vào. Resolver phải phân biệt nguồn tin cậy ở thời điểm biên dịch với dữ liệu runtime và không mở host ngoài chỉ vì một include “không tìm thấy”.
+For fixed stylesheets with **intentionally approved** includes/imports, replace the deny-all resolver with an **allowlist resolver** mapping approved resource names to classpath entries. Never accept arbitrary client-supplied URIs. Resolvers must distinguish trusted compile-time sources from runtime inputs and never hit external hosts just because an include was "missing".
 
-## 9. Một giải pháp sai phổ biến: cho client gửi XSLT để “tùy biến báo cáo”
+## 9. A Common Anti-Pattern: Letting Clients Submit XSLT to "Customize Reports"
 
-Một endpoint có thể được thiết kế ngây thơ:
+An endpoint might naively accept:
 
 ```xml
 <r:GenerateReportRequest xmlns:r="https://example.org/reports/v1">
@@ -665,19 +665,19 @@ Một endpoint có thể được thiết kế ngây thơ:
 </r:GenerateReportRequest>
 ```
 
-Rồi code:
+followed by:
 
 ```java
-// SAI: user kiểm soát stylesheet được biên dịch.
+// WRONG: user controls the stylesheet being compiled.
 Transformer transformer = TransformerFactory.newInstance()
         .newTransformer(
                 new StreamSource(
                         new StringReader(request.getStylesheet())));
 ```
 
-Đây là thiết kế **không phù hợp cho dữ liệu client không tin cậy**. Việc bật `FEATURE_SECURE_PROCESSING`/khóa network có thể giảm tác hại của một số extension/resource, nhưng **không biến một chương trình XSLT tùy ý thành business input an toàn**: nó vẫn có thể duyệt dữ liệu XML không nên công bố, tạo output ngoài ý muốn hoặc tiêu thụ CPU/bộ nhớ lớn.
+This design is **unsuitable for untrusted client input**. Enabling `FEATURE_SECURE_PROCESSING` and blocking network access reduces certain extension/resource risks, yet **does not turn an arbitrary XSLT program into safe business input**: it can still traverse undisclosed XML data, craft unexpected outputs, or burn excessive CPU/memory.
 
-### 9.1. Thiết kế lại thành lựa chọn mẫu đã duyệt
+### 9.1. Redesign as Selecting Approved Templates
 
 ```java
 public enum ReportTemplate {
@@ -697,26 +697,26 @@ public final class ReportTemplates {
 }
 ```
 
-Hai `public` types trong block là **hai file Java riêng**. Trong service:
+These two `public` types belong in **two separate Java files**. Inside the service:
 
-1. Nhận một mã template từ **enum/allowlist**, không nhận source XSLT.
-2. Kiểm tra caller có quyền xem loại báo cáo tương ứng.
-3. Lấy `Templates` đã biên dịch từ classpath/trusted registry.
-4. Bind tham số như order ID, date range, locale bằng API.
-5. Chỉ cho transform đọc dữ liệu đã được cấp quyền.
-6. Giới hạn số record/CPU/timeout/output.
+1. Accept a template identifier from an **enum/allowlist**, never raw XSLT source.
+2. Verify the caller is authorized to view that report type.
+3. Retrieve precompiled `Templates` from classpath/trusted registry.
+4. Bind parameters such as order ID, date range, and locale via API.
+5. Feed only authorized data to the transform.
+6. Bound record counts, CPU, timeouts, and output size.
 
-Đừng ánh xạ user input thành đường dẫn file trực tiếp như `"/xslt/" + userTemplate + ".xsl"` mà không kiểm tra allowlist/canonical path. Với template chọn từ một tập cố định, server có thể quản lý version, security review và compatibility test dễ hơn.
+Never map user input directly into a file path like `"/xslt/" + userTemplate + ".xsl"` without allowlist/canonical-path enforcement. Choosing from a fixed template set simplifies versioning, security review, and compatibility testing.
 
-### 9.2. Nếu business bắt buộc cho phép ngôn ngữ biểu thức
+### 9.2. If Business Requirements Truly Demand Custom Expressions
 
-Trong một số hệ thống báo cáo thật sự cần expression tùy biến, phải xây một **ngôn ngữ con (DSL) giới hạn** hoặc trình xây query có cấu trúc và allowlist field/operator. Không lấy nguyên XPath/XSLT user gửi rồi “cứ chạy trong JVM của server”.
+In reporting systems genuinely requiring customizable expressions, build a **constrained DSL** or structured query builder with an allowlist of fields and operators. Never take raw user-submitted XPath/XSLT and run it inside the application server JVM.
 
-Nếu thực sự phải thực thi chương trình biến đổi không tin cậy, cần **sandbox/isolated service** với tài nguyên, filesystem, network, process, identity và timeout bị hạn chế, cùng security review riêng. Đây là kiến trúc khác với việc nhận SOAP request thông thường.
+If untrusted transformation programs must execute, use a **sandboxed/isolated service** with strict resource, filesystem, network, process, identity, and timeout bounds under dedicated security review—a completely different architecture from normal SOAP request handling.
 
-## 10. Tích hợp với Spring-WS endpoint contract-first
+## 10. Integrating with a Contract-First Spring-WS Endpoint
 
-Giả sử WSDL/XSD đã định nghĩa element:
+Suppose the WSDL/XSD defines:
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -740,9 +740,9 @@ Giả sử WSDL/XSD đã định nghĩa element:
 </xs:schema>
 ```
 
-**Hai namespace độc lập**: request SOAP nghiệp vụ ở `https://example.org/orders/service/v1`, XML kho đơn hàng nội bộ ở `https://example.org/orders/v1`. XPath trong `SafeOrderXPath` phải dùng namespace của **tài liệu đang được truy vấn**, không suy từ SOAP Body.
+**Two independent namespaces**: business SOAP requests live in `https://example.org/orders/service/v1`, while the internal XML order store uses `https://example.org/orders/v1`. XPath in `SafeOrderXPath` must use the namespace of **the document being queried**, not inferred from the SOAP Body.
 
-Ví dụ cấu trúc endpoint:
+Endpoint skeleton example:
 
 ```java
 import javax.xml.xpath.XPathExpressionException;
@@ -770,8 +770,8 @@ public final class FindOrderEndpoint {
             @RequestPayload FindOrderRequest request)
             throws XPathExpressionException {
 
-        // Store chỉ trả XML đã được parse an toàn và
-        // áp authorization phù hợp với caller.
+        // Store returns only safely parsed XML scoped to
+        // what the caller is authorized to read.
         Document orders = store.authorizedSnapshot();
         NodeList matches = SafeOrderXPath.findById(
                 orders, request.getOrderId());
@@ -785,7 +785,7 @@ public final class FindOrderEndpoint {
 }
 ```
 
-`FindOrderRequest`/`FindOrderResponse` là JAXB-generated types từ XSD dịch vụ; `OrderXmlStore` là thành phần ứng dụng giả định cần định nghĩa:
+`FindOrderRequest`/`FindOrderResponse` are JAXB-generated types from the service XSD; `OrderXmlStore` is an illustrative application interface:
 
 ```java
 import org.w3c.dom.Document;
@@ -795,27 +795,27 @@ public interface OrderXmlStore {
 }
 ```
 
-API `authorizedSnapshot()` minh họa ý định: **chỉ cung cấp tập dữ liệu mà principal đã xác thực được phép đọc**. Với hệ thống thực, interface có thể nhận explicit security context/tenant để tránh ngầm dựa vào global state. Endpoint này chưa phải ứng dụng hoàn chỉnh; cần WSDL, JAXB mapping, bean configuration, business error mapping và tests.
+`authorizedSnapshot()` conveys the intent: **provide only the dataset the authenticated principal is permitted to read**. In real systems, pass an explicit security context/tenant rather than relying implicitly on global state. This endpoint is not a complete application; it requires WSDL, JAXB mappings, bean wiring, business error mappings, and tests.
 
-### 10.1. Quy tắc phân tầng trong SOAP endpoint
+### 10.1. Layering Rules Inside a SOAP Endpoint
 
 ```text
 SOAP Envelope/WS-Security
     │
-    ├── Parse + xác minh chữ ký/token/role
-    ├── Validate Body XSD (nếu contract yêu cầu)
+    ├── Parse + verify signature/token/role
+    ├── Validate Body XSD (if required by contract)
     ├── JAXB unmarshal → FindOrderRequest
-    ├── Authorization → tập dữ liệu được phép truy cập
-    ├── XPath biểu thức cố định + bind orderId
+    ├── Authorization → accessible dataset scope
+    ├── Fixed XPath expression + bind orderId
     ├── Business response
     └── JAXB marshal → SOAP Response
 ```
 
-Sơ đồ là **trách nhiệm logic**; thứ tự thực tế giữa các interceptor, security adapter và endpoint cần được xác nhận trên Spring-WS version/configuration đang dùng. Một XML document đã xác minh chữ ký chỉ bảo đảm những phần được signature policy bao phủ; không cho phép mã nghiệp vụ tự chọn một phần tử cùng tên khác chưa được xác minh.
+This diagram shows **logical responsibilities**; actual ordering across interceptors, security adapters, and endpoints must be verified on your Spring-WS version and config. A signature-verified XML document guarantees integrity only for elements covered by the signature policy; never let business code select a separate unverified same-named element.
 
-### 10.2. XSD giúp giảm dữ liệu sai, không sửa mã XPath sai
+### 10.2. XSD Reduces Bad Input, Not Bad XPath Code
 
-Có thể ràng buộc `orderId` bằng XSD:
+You can constrain `orderId` in XSD:
 
 ```xml
 <xs:simpleType name="OrderIdType"
@@ -827,75 +827,75 @@ Có thể ràng buộc `orderId` bằng XSD:
 </xs:simpleType>
 ```
 
-Điều này là **input validation bổ sung**, hữu ích cho tài nguyên và hợp đồng. Tuy nhiên, một tên khách hàng hoặc mô tả có thể hợp lệ khi chứa dấu nháy; không được dựa vào việc cấm ký tự để thay thế variable binding. XSD cũng không thể ngăn XSLT `document()` truy cập tài nguyên ngoài nếu stylesheet và transformer không được kiểm soát.
+This is **complementary input validation**, helpful for resource caps and contracts. However, customer names or descriptions can legitimately contain quotes; never rely on banning characters instead of variable binding. Nor can XSD prevent XSLT `document()` from fetching external resources if stylesheets and transformers are unguarded.
 
-## 11. SOAP Fault: không để lộ biểu thức, đường dẫn và nội dung tài liệu
+## 11. SOAP Faults: Never Leak Expressions, Paths, or Document Contents
 
-Một XPath hoặc XSLT lỗi có thể ném `XPathExpressionException`, `TransformerException` hoặc exception đặc thù của XML provider. Những exception này đôi khi mang **biểu thức**, URI stylesheet, stack trace, tên class hoặc một đoạn XML gây lỗi.
+A failing XPath or XSLT call can throw `XPathExpressionException`, `TransformerException`, or provider-specific exceptions. Those exceptions sometimes include **expressions**, stylesheet URIs, stack traces, class names, or snippets of offending XML.
 
-Phân loại:
+Classification:
 
-| Tình huống | Phát hiện ở đâu | Phản hồi công khai phù hợp |
+| Scenario | Where Detected | Appropriate Public Response |
 | --- | --- | --- |
-| SOAP Body sai XSD | Validation interceptor | Request/Client/Sender Fault theo hợp đồng |
-| order ID sai chính sách định dạng | Business/input validation | `INVALID_REQUEST` với message an toàn |
-| Caller không có quyền xem document | Authorization layer | `ACCESS_DENIED` hoặc fault che sự tồn tại theo policy |
-| XPath expression **cố định** có bug syntax | Code/configuration của server | Server/internal Fault chung; log nội bộ có kiểm soát |
-| Trusted XSLT thiếu resource hoặc compile thất bại | Khởi tạo/configuration | Fail startup hoặc lỗi server an toàn |
-| Stylesheet cố đọc resource bị cấm | Security guard/XSLT runtime | Từ chối, không tiết lộ URI/file nội bộ |
-| XML có DOCTYPE/XXE cố ý | Parser an toàn | Request lỗi, không đọc entity hay phản chiếu secret |
-| Biến đổi vượt quota/time limit | Resource policy | Timeout/processing Fault theo hợp đồng |
-| WS-Security signature sai | Security interceptor | Security Fault, không tiết lộ key/token/cert |
+| SOAP Body violates XSD | Validation interceptor | Request/Client/Sender Fault per contract |
+| Order ID violates format policy | Business/input validation | `INVALID_REQUEST` with safe message |
+| Caller unauthorized for document | Authorization layer | `ACCESS_DENIED` or existence-hiding fault per policy |
+| **Fixed** XPath expression has syntax bug | Server code/configuration | Generic Server/internal Fault; controlled internal logging |
+| Trusted XSLT missing resource or compile failure | Startup/configuration | Fail startup or safe server error |
+| Stylesheet attempts forbidden resource read | Security guard/XSLT runtime | Reject without exposing internal URI/file |
+| Intentional DOCTYPE/XXE XML | Hardened parser | Invalid request; do not resolve entity or reflect secrets |
+| Transform exceeds quota/time limit | Resource policy | Timeout/processing Fault per contract |
+| Invalid WS-Security signature | Security interceptor | Security Fault without leaking keys/tokens/certs |
 
-**Không viết:**
+**Never write:**
 
 ```java
-// Anti-pattern: mang raw lỗi parser/XPath/XSLT tới client.
+// Anti-pattern: returning raw parser/XPath/XSLT errors to clients.
 throw new SoapFaultException(exception.getMessage());
 ```
 
-`SoapFaultException` ở đây chỉ là kiểu giả lập để minh họa anti-pattern, **không phải tuyên bố đây là class Spring-WS chuẩn**. Khi viết Spring-WS thật, dùng exception resolver/Fault mapping được cấu hình để trả **public error catalog** và correlation ID đã chuẩn hóa; giữ nguyên nhân kỹ thuật trong log/tracing bảo vệ thích hợp.
+`SoapFaultException` here is merely a placeholder illustrating the anti-pattern, **not a claim that it is a standard Spring-WS class**. In real Spring-WS services, configure exception resolvers/Fault mappings to return a **standardized public error catalog** and correlation ID, keeping technical root causes in protected internal logs/traces.
 
-Lỗi tại message factory, parser, security interceptor hoặc gateway có thể xảy ra **trước** khi endpoint exception resolver chạy. Phải test cả các tầng, bao gồm HTTP error page không phải SOAP Fault.
+Failures at the message factory, parser, security interceptor, or gateway can occur **before** endpoint exception resolvers run. Test all layers, including non-SOAP HTTP error responses.
 
-## 12. Quản lý hiệu năng và chống từ chối dịch vụ
+## 12. Performance Management and Denial-of-Service Prevention
 
-Ngay cả biểu thức XPath cố định và stylesheet được kiểm soát cũng có thể tốn tài nguyên khi áp dụng lên XML rất lớn. Vì vậy mục tiêu không chỉ ngăn injection mà còn **giới hạn công việc do dữ liệu ngoài kích hoạt**.
+Even static XPath expressions and controlled stylesheets can consume heavy resources on massive XML. Therefore, aim not only to block injection but also to **bound work triggered by external inputs**.
 
-| Nguồn chi phí | Rủi ro | Hướng kiểm soát |
+| Cost Source | Risk | Control Direction |
 | --- | --- | --- |
-| DOM parse XML lớn | RAM/GC cao | Giới hạn byte/depth/nodes, xem xét SAX/StAX an toàn |
-| XPath dùng `//` trên cây khổng lồ | Duyệt nhiều node | Chọn đường dẫn cụ thể, giới hạn dataset được cấp quyền |
-| XPath expression biên dịch lại | CPU | Biểu thức cố định có thể cache nếu thread safety/variable binding được kiểm soát |
-| `XPath`/resolver mutable dùng chung | Lẫn dữ liệu giữa request | Instance theo lời gọi, không mutable singleton |
-| XSLT compile mỗi request | CPU/latency cao | `Templates` biên dịch một lần từ stylesheet tin cậy |
-| `Transformer` singleton mutable | Race và rò tham số | `templates.newTransformer()` per-call |
-| Output XSLT không giới hạn | Heap/disk/response rất lớn | Giới hạn record, output bytes, timeout |
-| `document()`/external include | Network/file/SSRF, timeout | External access properties và resolver |
-| Transformer extensions | Quyền ngoài ý muốn | Disable/review extension functions, sandbox nếu cần |
-| Source/stream bị đọc lặp | EOF hoặc parse thêm | Quản lý vòng đời stream và buffering có chủ đích |
+| DOM parsing huge XML | High RAM/GC | Cap bytes/depth/nodes; consider safe SAX/StAX |
+| XPath using `//` on huge trees | Traversing excessive nodes | Use specific paths; restrict authorized dataset |
+| Recompiling XPath expressions | CPU | Cache fixed expressions if thread safety/variable binding is sound |
+| Shared mutable `XPath`/resolver | Cross-request data bleed | Per-call instances; no mutable singletons |
+| Compiling XSLT per request | High CPU/latency | Precompile trusted `Templates` once |
+| Singleton mutable `Transformer` | Races and parameter leaks | `templates.newTransformer()` per call |
+| Unbounded XSLT output | Huge heap/disk/response | Cap records, output bytes, timeouts |
+| `document()`/external include | Network/file/SSRF, timeouts | External access properties and resolvers |
+| Transformer extensions | Unintended privileges | Disable/audit extension functions; sandbox if needed |
+| Re-reading `Source`/streams | EOF or duplicate parses | Manage stream lifecycles and deliberate buffering |
 
-### 12.1. Có nên cache `XPathExpression`?
+### 12.1. Should You Cache `XPathExpression`?
 
-`XPathExpression` có thể được compile từ biểu thức cố định để giảm chi phí. Nhưng cách bind variable theo `XPathVariableResolver` và **thread-safety của XPath engine/provider** có thể phức tạp; không mặc nhiên chia sẻ một expression với resolver có request-state giữa các thread. Đối với endpoint vừa/nhỏ, **tạo mới `XPath` và compile biểu thức ngắn cho từng request** thường dễ kiểm chứng hơn. Khi tối ưu, benchmark trên provider thực và xây cache/binding có kiểm thử concurrency rõ ràng.
+`XPathExpression` can be precompiled from fixed expressions to save overhead. However, binding variables via `XPathVariableResolver` and **thread safety of the underlying XPath engine/provider** can be subtle; never blindly share an expression with a request-stateful resolver across threads. For small/medium endpoints, **creating a new `XPath` and compiling short expressions per request** is simpler to verify. When optimizing, benchmark on the real provider and test concurrency thoroughly.
 
-### 12.2. Giới hạn thời gian không chỉ bằng `FEATURE_SECURE_PROCESSING`
+### 12.2. Time Limits Go Beyond `FEATURE_SECURE_PROCESSING`
 
-JAXP có một số giới hạn xử lý XML theo provider, nhưng **không phải API nào cũng cung cấp hard timeout per-transform hoặc bảo đảm CPU limit tuyệt đối**. Với XSLT phức tạp hoặc input lớn:
+JAXP enforces some provider-dependent XML processing limits, yet **not every API provides a hard per-transform timeout or strict CPU cap**. For complex XSLT or large inputs:
 
-- Bảo đảm request có deadline ở gateway và service.
-- Giới hạn XML input/output và số lượng phần tử xử lý.
-- Không cho phép stylesheet do client cung cấp.
-- Kiểm soát concurrency, queue và bộ nhớ.
-- Nếu yêu cầu chạy chương trình không tin cậy, dùng process/container cô lập với resource budget độc lập.
+- Enforce request deadlines at gateway and service layers.
+- Bound XML input/output sizes and processed element counts.
+- Never allow client-supplied stylesheets.
+- Bound concurrency, queues, and memory.
+- If untrusted programs must execute, isolate them in separate processes/containers with independent resource budgets.
 
-Một HTTP timeout không tự động dừng mọi công việc đang chạy của XSLT engine nếu thread không được ngắt/engine không hỗ trợ cancellation. Cần thiết kế resource isolation cho những workload có rủi ro cao.
+An HTTP timeout does not automatically halt running work inside an XSLT engine if threads are not interrupted or the engine ignores cancellation. Design resource isolation for high-risk workloads.
 
-## 13. Kiểm thử XPath injection
+## 13. Testing XPath Injection
 
-Unit test cần chứng minh hai trường hợp: **input hợp lệ chọn đúng node** và **input chứa toán tử injection được xử lý như string nguyên văn**.
+Unit tests should prove two behaviors: **valid inputs select the right nodes** and **inputs containing injection operators remain literal strings**.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -943,22 +943,22 @@ class SafeOrderXPathTest {
 }
 ```
 
-Test này dùng parser an toàn và selector từ các phần trước. Nó chứng minh behavior dưới provider XPath thực của môi trường test; **không chỉ kiểm tra regex input**. Hãy bổ sung test:
+This test uses the hardened parser and selector from earlier sections. It verifies behavior on the test environment's real XPath provider, **not just input regex checks**. Add tests for:
 
-- Chuỗi chứa dấu nháy đơn, kép và toán tử `|`.
-- Chuỗi Unicode/space theo hợp đồng.
-- Trường null, rỗng, quá dài.
-- XML khác namespace URI nhưng cùng local name.
-- Dữ liệu XML có duplicate ID/tenant khác.
-- Hai request đồng thời với biến khác nhau.
+- Strings containing single quotes, double quotes, and `|` operators.
+- Unicode/whitespace strings allowed by contract.
+- Null, empty, and oversized fields.
+- XML with a different namespace URI sharing the same local name.
+- XML datasets with duplicate IDs or other tenants.
+- Concurrent requests passing distinct variable values.
 
-Nếu một request là mã đơn hàng không hợp lệ theo quy tắc nghiệp vụ, có thể từ chối trước XPath; test vẫn hữu ích để bảo đảm **bất kỳ chuỗi nào lọt vào selector cũng không biến thành biểu thức**.
+Even if business validation rejects malformed order IDs before XPath, keep tests proving that **any string reaching the selector cannot turn into syntax**.
 
-## 14. Kiểm thử XSLT injection và external resources
+## 14. Testing XSLT Injection and External Resources
 
-### 14.1. Test giá trị tấn công không thay đổi stylesheet
+### 14.1. Test That Attack Strings Do Not Alter the Stylesheet
 
-Với stylesheet ở mục 6 và renderer ở mục 8:
+Using Section 6's stylesheet and Section 8's renderer:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -998,153 +998,153 @@ class SafeOrderXsltRendererTest {
 }
 ```
 
-Test đặt parameter là **literal string**; kết quả không được vô tình bao gồm cả hai order. Khi nâng cấp processor hoặc stylesheet, giữ test này như regression.
+The test passes the parameter as a **literal string**; output must not accidentally include both orders. Keep this as a regression test when upgrading processors or stylesheets.
 
-### 14.2. Test khóa DTD, include/import và `document()`
+### 14.2. Test Blocking DTDs, `include`/`import`, and `document()`
 
-Đừng chỉ xem cấu hình có set property; hãy **thử truy cập bị cấm** trong môi trường test có fixture vô hại.
+Do not just check that properties were called; **attempt forbidden accesses** in a test environment using harmless fixtures.
 
-| Ca thử | Input thử nghiệm | Kỳ vọng |
+| Test Case | Test Input | Expectation |
 | --- | --- | --- |
-| XML có `<!DOCTYPE ... SYSTEM "file:...">` | XML test file có DTD ngoài | Parser từ chối, không mở file |
-| XML chứa entity expansion | Chuỗi entity test vô hại | Không expand, parser từ chối hoặc policy chặn |
-| Stylesheet có `xsl:include href="http://..."` | Stylesheet test cố ý không tin cậy | Factory/URIResolver từ chối |
-| Stylesheet có `xsl:import href="file:..."` | XSLT test cố ý tham chiếu file | Không đọc file |
-| Stylesheet gọi `document("http://...")` | XSLT test dùng URI ngoài | Không thực hiện network fetch |
-| Template nhận tham số attacker | Order ID chứa XPath operator | Không thay đổi node selection |
-| Source có namespace không đúng | QName XML thay đổi | Không match nhầm |
-| Output quá lớn | Nhiều node/chuỗi rất lớn | Giới hạn quota/timeout theo policy |
-| Nhiều request đồng thời | Mỗi request có `requestedOrderId` riêng | Không lẫn tham số/response |
+| XML with `<!DOCTYPE ... SYSTEM "file:...">` | Test XML with external DTD | Parser rejects, never opens file |
+| XML with entity expansion | Harmless entity test string | Does not expand; parser rejects or policy blocks |
+| Stylesheet with `xsl:include href="http://..."` | Intentionally untrusted test stylesheet | Factory/`URIResolver` rejects |
+| Stylesheet with `xsl:import href="file:..."` | Test XSLT referencing file | File never read |
+| Stylesheet calling `document("http://...")` | Test XSLT using external URI | Zero network fetches |
+| Template receiving attacker parameter | Order ID with XPath operators | Does not alter node selection |
+| Source with wrong namespace | Altered XML QName | Does not falsely match |
+| Oversized output | Many nodes or huge strings | Bounded by quota/timeout per policy |
+| Concurrent requests | Each request sets its own `requestedOrderId` | Zero cross-request parameter/response bleed |
 
-**Chỉ sử dụng endpoint/fixture test thuộc quyền kiểm soát**, không dùng URL bên ngoài thật hay tệp nhạy cảm để “thử” khả năng đọc. Một số provider có thể ném `TransformerConfigurationException` lúc compile, provider khác ném `TransformerException` lúc execute; test nên xác minh **việc truy cập bị từ chối** thay vì phụ thuộc tuyệt đối vào một exception class.
+**Use only controlled test endpoints/fixtures**, never live external URLs or sensitive files to "test" read capability. Some providers throw `TransformerConfigurationException` at compile time while others throw `TransformerException` at execution time; tests should assert **access is denied** rather than coupling strictly to one exception class.
 
-### 14.3. Security test dưới pipeline SOAP thật
+### 14.3. Security Testing Under a Real SOAP Pipeline
 
-Với Spring-WS:
+In Spring-WS:
 
-- `MockWebServiceClient` kiểm tra endpoint nhận Body hợp lệ/sai schema, và xác minh payload chứa chuỗi injection **không làm lộ dữ liệu ngoài quyền**.
-- `MockWebServiceServer` kiểm tra client SOAP marshal payload an toàn; một raw string chứa dấu nháy được serialize đúng XML chứ không tự tạo XPath.
-- Integration test kiểm tra SOAP Fault code/detail không chứa XPath/XSLT source, file path, stack trace hoặc raw WS-Security token.
-- Kiểm tra các message factory/JAXB provider và cấu hình TLS/WS-Security thật khi các tầng đó tham gia đường xử lý.
+- `MockWebServiceClient` tests endpoints receiving valid/schema-invalid Bodies and verifies payloads containing injection strings **never expose unauthorized data**.
+- `MockWebServiceServer` tests SOAP clients marshalling payloads safely; raw strings with quotes serialize as valid XML text rather than forming XPath.
+- Integration tests verify SOAP Fault codes/details never leak XPath/XSLT sources, file paths, stack traces, or raw WS-Security tokens.
+- Verify the real message factory/JAXB provider and TLS/WS-Security setup whenever those layers sit in the request path.
 
-Một mock test **không** thay thế security test với engine XSLT/provider được deploy. Nếu test sử dụng provider khác production, `document()` hoặc extension-function restrictions có thể khác.
+Mock tests **do not** replace security tests on the deployed XSLT engine/provider. If tests use a different provider than production, `document()` or extension-function restrictions can differ.
 
-## 15. XSLT và chữ ký WS-Security: nội dung nào thực sự được bảo vệ?
+## 15. XSLT and WS-Security Signatures: Which Content Is Actually Protected?
 
-Đây là một điểm thường bị bỏ qua khi kết hợp XML transformation và security trong SOAP.
+This is often overlooked when combining XML transformations with SOAP security:
 
-1. WS-Security có thể ký SOAP Body, SOAP Header hoặc các phần tử được chỉ định.
-2. Ứng dụng parse/transform XML sau khi nhận message.
-3. Một phép XPath chọn **node khác với node đã được xác minh chữ ký** có thể dẫn tới lỗi logic hoặc rủi ro XML Signature wrapping.
-4. Một phép XSLT làm thay đổi dữ liệu sau bước xác minh có thể tạo nội dung khác với dữ liệu được ký; điều này phải được xem xét theo security policy.
-5. Nếu ứng dụng ký response, việc transform/serialize **sau bước ký** có thể thay đổi canonicalization hoặc phần đã ký và làm chữ ký không còn hợp lệ.
+1. WS-Security can sign the SOAP Body, SOAP Headers, or designated elements.
+2. The application parses/transforms XML upon receiving the message.
+3. An XPath selecting a **different node than the signature-verified node** causes logic flaws or XML Signature wrapping risks.
+4. An XSLT modifying data after verification produces content distinct from what was signed; assess this under security policy.
+5. When signing responses, transforming/serializing **after signing** alters canonicalization or signed content and invalidates the signature.
 
-**Không dùng một XPath tự xây để tự khẳng định “đây là phần XML đã được ký”** chỉ dựa trên local name hoặc ID không được xác minh. Hãy dựa trên kết quả của security framework (chẳng hạn WSS4J) và chính sách signed parts/ID reference, kết hợp XML parser và schema validation chặt chẽ.
+**Never write custom XPath claiming "this is the signed XML element"** based solely on local name or unverified IDs. Rely on the security framework's verification result (e.g., WSS4J) and signed-parts/ID-reference policies, paired with strict XML parsing and schema validation.
 
-### 15.1. Tránh biến transform thành một ranh giới tin cậy ẩn
+### 15.1. Avoid Turning Transformations into Hidden Trust Boundaries
 
-Nếu một interceptor kiểm tra dữ liệu **trước XSLT**, nhưng endpoint lại xử lý một output được biến đổi **sau khi kiểm tra**, cần tự hỏi:
+If an interceptor validates data **before XSLT**, while the endpoint consumes output transformed **after validation**, ask:
 
-- Dữ liệu đầu ra có còn đúng XSD/hợp đồng nghiệp vụ không?
-- Có thể tạo một element mới hoặc thay đổi meaning của trường đã xác minh không?
-- Nguồn dữ liệu nào được stylesheet phép đọc/merge vào?
-- Ai kiểm tra quyền cho dữ liệu hợp nhất?
-- Nếu response được ký, việc ký diễn ra trên output nào?
+- Does the output still conform to the XSD and business contract?
+- Can the transform introduce new elements or alter the meaning of verified fields?
+- Which data sources can the stylesheet read or merge in?
+- Who enforces authorization on the merged data?
+- If the response is signed, which representation gets signed?
 
-Validation đúng cho input không bảo đảm mọi output của stylesheet đều an toàn. Khi transform tạo tài liệu mới đi qua trust boundary, cân nhắc validate **output** theo schema và business rules thích hợp.
+Validating input does not guarantee every stylesheet output is safe. Whenever transforms produce new documents crossing trust boundaries, consider validating **the output** against schemas and business rules.
 
-## 16. Troubleshooting: nguyên nhân và cách sửa
+## 16. Troubleshooting: Root Causes and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/sửa |
+| Symptom | Possible Cause | Investigation / Fix |
 | --- | --- | --- |
-| Nhập `' or '1'='1` trả nhiều order | Nối request string vào XPath predicate | Dùng `XPathVariableResolver`, test injection |
-| XPath trả rỗng dù XML có order | Sai namespace/`NamespaceContext` | So URI namespace, không so prefix text |
-| XPath query được order khác tenant | Lấy principal từ SOAP Body hoặc query không có authorization | Áp identity đã xác minh và scoping dữ liệu |
-| Tên field từ client làm XPath chạy ngoài dự kiến | Ghép cấu trúc query động | Allowlist field/operator và biểu thức hằng |
-| XSLT compile lỗi do input có `&` hoặc dấu nháy | Ghép input vào stylesheet source | Dùng `xsl:param` và `Transformer#setParameter` |
-| XSLT đọc file/HTTP bất ngờ | `document()`, include/import, URIResolver, JAXP external access mở | Khóa `ACCESS_EXTERNAL_*`/resolver, review stylesheet |
-| TransformerFactory không hỗ trợ feature yêu cầu | Provider/JAXP version khác | Fail closed, chọn runtime/provider có policy kiểm soát |
-| Parser vẫn xử lý DTD/XXE | Feature XML parser chưa được bật hoặc code đi qua parser khác | Xác định parse entry point, bảo vệ DOM/SAX/StAX/SAAJ |
-| Một request trả dữ liệu của request khác | Share `XPath` resolver hoặc `Transformer` mutable | Instance per-call, tránh global request state |
-| XSLT chậm do compile mỗi request | `newTransformer(Source)` mỗi lần | Biên dịch trusted `Templates` khi khởi tạo |
-| Heap tăng khi báo cáo XML lớn | DOM/`StringWriter` output không giới hạn | Quota input/output, streaming/limits |
-| Chữ ký XML hỏng sau transform | Dữ liệu đã ký bị sửa/serialize lại | Kiểm tra order verify/transform/sign và signed parts |
-| SOAP Fault chứa XPath source hoặc URI file | Trả raw parser/transformer exception | Public Fault catalog, redaction, internal logging |
-| Test local pass, production mở URL ngoài | JAXP provider/URIResolver khác | Security test trên runtime deployment |
+| Input `' or '1'='1` returns multiple orders | Request string concatenated into XPath predicate | Switch to `XPathVariableResolver`, add injection tests |
+| XPath returns empty even though XML contains order | Wrong namespace / `NamespaceContext` | Match namespace URIs, not prefix strings |
+| XPath queries another tenant's order | Principal taken from SOAP Body or query lacks authorization | Enforce verified identity and dataset scoping |
+| Client-supplied field name runs unexpected XPath | Dynamic query structure concatenation | Allowlist fields/operators and use constant expressions |
+| XSLT fails to compile on `&` or quotes in input | Input concatenated into stylesheet source | Use `xsl:param` and `Transformer#setParameter` |
+| XSLT unexpectedly reads files/HTTP | `document()`, include/import, `URIResolver`, or open JAXP external access | Lock `ACCESS_EXTERNAL_*`/resolvers, audit stylesheets |
+| `TransformerFactory` rejects required feature | Different provider or JAXP version | Fail closed; select controllable runtime/provider |
+| Parser still processes DTD/XXE | XML parser features unset or different parser used | Locate real parse entry point; harden DOM/SAX/StAX/SAAJ |
+| One request returns another request's data | Shared mutable `XPath` resolver or `Transformer` | Create per-call instances; avoid global request state |
+| Slow XSLT due to per-request compilation | Calling `newTransformer(Source)` every time | Precompile trusted `Templates` at initialization |
+| Heap spikes on large XML reports | Unbounded DOM/`StringWriter` output | Enforce input/output quotas, streaming/limits |
+| XML signature breaks after transform | Signed data mutated or re-serialized | Audit verify/transform/sign ordering and signed parts |
+| SOAP Fault exposes XPath source or file URI | Raw parser/transformer exception returned | Use public Fault catalog, redaction, internal logs |
+| Local tests pass, production fetches external URLs | Different JAXP provider or `URIResolver` | Run security tests on deployment runtime |
 
-Một trình tự chẩn đoán hiệu quả: **xác định entry point nhận untrusted data → tìm nơi tạo XPath/XSLT source → kiểm tra biến/allowlist → xác định parser/transformer thực → kiểm tra external access → test Fault và output**. Không bắt đầu bằng cách vô hiệu XSD hay WS-Security chỉ vì một truy vấn XPath thất bại.
+An effective diagnostic sequence: **locate untrusted input entry point → trace where XPath/XSLT source is built → check variables/allowlists → identify actual parser/transformer → verify external access blocks → test Faults and outputs**. Never start by disabling XSD or WS-Security just because an XPath query failed.
 
-## 17. Checklist bảo vệ XPath/XSLT trong Spring-WS
+## 17. Checklist for Protecting XPath/XSLT in Spring-WS
 
-1. **Không ghép SOAP Body/Header values vào XPath/XSLT source** bằng `+`, `String.format`, `formatted`, template literal hay replace-string.
-2. **XPath query cố định + `XPathVariableResolver`** để bind giá trị từ request.
-3. **Tên node, path, function và sort key động phải nằm trong allowlist**; không dùng “param” cho toàn bộ biểu thức do client gửi.
-4. **XSLT source phải tin cậy và được version hóa**; user chỉ chọn template trong danh sách được phép.
-5. **Truyền dữ liệu qua `xsl:param`/`Transformer#setParameter`**, không ghép vào `select`/`match`/instruction.
-6. **Review cả stylesheet cố định**: tránh `document()` dùng URL tự do, extension functions không kiểm soát và output escape sai context.
-7. **Parser XML phải tắt DTD/external entities khi không cần**, giới hạn kích thước/độ sâu/nodes và fail closed khi security feature bị từ chối.
-8. **TransformerFactory phải có secure processing và external resource restrictions**; URIResolver được quản lý, không tự fetch URI ngoài.
-9. **Tái sử dụng `Templates`, tạo `Transformer` theo request**; tránh request-state trong singleton/resolver mutable.
-10. **XSD/JAXB không thay thế XPath/XSLT injection controls**; business authorization vẫn cần identity đã xác minh.
-11. **WS-Security phải xác minh đúng các phần được ký**; XPath không tự cấp tính đáng tin cậy cho một DOM node.
-12. **SOAP Fault công khai không lộ expression, stylesheet path, token hoặc stack trace**.
-13. **Test chuỗi injection, XXE, external resources, concurrency và DoS** trên provider/runtime thực tế, không chỉ test request hợp lệ.
+1. **Never concatenate SOAP Body/Header values into XPath/XSLT source** using `+`, `String.format`, `formatted`, template literals, or string replacement.
+2. **Use fixed XPath queries + `XPathVariableResolver`** to bind request values.
+3. **Dynamic node names, paths, functions, and sort keys must come from an allowlist**; never use a "parameter" for whole client-sent expressions.
+4. **XSLT sources must be trusted and versioned**; users select only from approved template lists.
+5. **Pass data via `xsl:param`/`Transformer#setParameter`**, never concatenating into `select`/`match`/instructions.
+6. **Audit even fixed stylesheets**: avoid `document()` with arbitrary URIs, uncontrolled extension functions, and wrong-context output escaping.
+7. **XML parsers must disable DTDs/external entities when unneeded**, bound size/depth/nodes, and fail closed if security features are rejected.
+8. **`TransformerFactory` must enable secure processing and external resource blocks**; `URIResolver` must be controlled and never fetch arbitrary URIs.
+9. **Reuse `Templates`, create `Transformer` per request**; avoid request state in mutable singletons or resolvers.
+10. **XSD/JAXB do not replace XPath/XSLT injection controls**; business authorization still requires a verified identity.
+11. **WS-Security must verify the exact signed parts**; XPath does not grant trust to an arbitrary DOM node.
+12. **Public SOAP Faults must never leak expressions, stylesheet paths, tokens, or stack traces**.
+13. **Test injection strings, XXE, external resources, concurrency, and DoS** on the actual deployed provider/runtime, not just happy-path requests.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-**Câu 1.** Một SOAP request đã pass XSD nhưng chứa giá trị `ORD-1001' or '1'='1`. Có thể còn XPath injection không?
+**Q1.** A SOAP request passes XSD validation yet contains `ORD-1001' or '1'='1`. Is XPath injection still possible?
 
-**Đáp án:** Có. XSD chỉ kiểm tra cấu trúc/kiểu input. Nếu ứng dụng nối giá trị đó vào XPath predicate, ký tự có thể thay đổi cú pháp truy vấn. Dùng biến XPath để tách code và data.
+**Answer:** Yes. XSD only checks input structure/types. If the application concatenates that value into an XPath predicate, those characters alter query syntax. Use XPath variables to separate code from data.
 
-**Câu 2.** `XPathVariableResolver` có giúp thay đổi an toàn tên element do client gửi không?
+**Q2.** Does `XPathVariableResolver` let you safely swap client-chosen element names?
 
-**Đáp án:** Resolver dùng để bind **giá trị**, không phải cho client quyết định cấu trúc path. Với tên element/field động, dùng enum/allowlist và chọn một biểu thức hằng.
+**Answer:** Resolvers bind **values**, not client-chosen path structures. For dynamic element/field names, use an enum/allowlist to pick a constant expression.
 
-**Câu 3.** Vì sao việc thay mọi dấu `'` bằng dấu cách không phải giải pháp đúng?
+**Q3.** Why is replacing every `'` with a space not a valid solution?
 
-**Đáp án:** Nó làm hỏng dữ liệu hợp lệ, không bao phủ các vị trí cú pháp/kiểu dữ liệu khác và không ngăn người dùng điều khiển toàn bộ expression. Truyền dữ liệu như biến XPath/XSLT mới đúng nguyên tắc.
+**Answer:** It corrupts legitimate data, misses other syntax positions/data types, and fails when users control broader expression structure. Passing data via XPath/XSLT variables/parameters is the right principle.
 
-**Câu 4.** Một stylesheet cố định dùng `document($url)`, trong đó `$url` được truyền qua `setParameter`. Có chắc không thể bị SSRF không?
+**Q4.** A fixed stylesheet uses `document($url)`, where `$url` is passed via `setParameter`. Is SSRF definitely impossible?
 
-**Đáp án:** Không. Parameter binding ngăn syntax injection nhưng dữ liệu vẫn quyết định URI được dereference. Phải cấm hoặc allowlist việc truy cập tài nguyên ngoài, không đưa URI tùy ý vào `document()`.
+**Answer:** No. Parameter binding prevents syntax injection, yet input data still chooses which URI gets dereferenced. Block or allowlist external resource access and never feed arbitrary URIs to `document()`.
 
-**Câu 5.** Có được nhận chuỗi XSLT từ SOAP Body rồi chạy `newTransformer(new StreamSource(...))` nếu đã bật secure processing không?
+**Q5.** Is it safe to take an XSLT string from the SOAP Body and call `newTransformer(new StreamSource(...))` as long as secure processing is enabled?
 
-**Đáp án:** Không nên với đầu vào không đáng tin. Secure processing là lớp bảo vệ phụ, không đảm bảo một chương trình XSLT tùy ý không thể chọn dữ liệu ngoài quyền hoặc gây DoS. Dùng stylesheet tin cậy cố định và tham số.
+**Answer:** No for untrusted input. Secure processing is a secondary guard and does not stop an arbitrary XSLT program from reading unauthorized XML data or causing DoS. Use fixed trusted stylesheets and parameters.
 
-**Câu 6.** Khi dùng `Templates` như bean singleton, có nên giữ thêm một `Transformer` singleton và thay `setParameter` cho từng request không?
+**Q6.** When `Templates` is a singleton bean, should you also keep a singleton `Transformer` and call `setParameter` per request?
 
-**Đáp án:** Không. `Transformer` có trạng thái mutable và không phù hợp chia sẻ trực tiếp giữa các thread. Tái sử dụng `Templates`, tạo `Transformer` mới theo lượt.
+**Answer:** No. `Transformer` holds mutable state and is unsafe for concurrent sharing across threads. Reuse `Templates` and create a new `Transformer` per call.
 
-**Câu 7.** Tại sao `DocumentBuilderFactory#setExpandEntityReferences(false)` một mình chưa đủ ngăn XXE?
+**Q7.** Why is `DocumentBuilderFactory#setExpandEntityReferences(false)` alone insufficient against XXE?
 
-**Đáp án:** Hành vi entity resolution phụ thuộc parser/provider; cần tắt DOCTYPE/external general/parameter entities, hạn chế external DTD/schema, bật secure processing và giới hạn input. Không được tiếp tục parse nếu cấu hình an toàn không được hỗ trợ.
+**Answer:** Entity resolution behavior varies across parsers/providers; disable DOCTYPE and external general/parameter entities, restrict external DTDs/schemas, enable secure processing, and bound input sizes. Never keep parsing if safe configuration is unsupported.
 
-**Câu 8.** XPath dùng `/o:Orders` nhưng XML trên wire dùng prefix `x` cho cùng namespace URI. Truy vấn có phải sửa thành `/x:Orders` không?
+**Q8.** XPath uses `/o:Orders`, while wire XML uses prefix `x` bound to the same namespace URI. Must the query change to `/x:Orders`?
 
-**Đáp án:** Không. XPath `NamespaceContext` map `o` tới **namespace URI**; prefix trong XML gốc có thể khác, miễn URI và local name tương ứng.
+**Answer:** No. XPath `NamespaceContext` maps `o` to the **namespace URI**; document prefixes may vary as long as the URI and local name match.
 
-**Câu 9.** Một SOAP Header chứa `userId=admin` và request đã ký XML Body hợp lệ. Có được lấy `userId` để cấp quyền khi SOAP Header không nằm trong signed parts không?
+**Q9.** A SOAP Header contains `userId=admin` and the request has a valid XML Body signature. Can `userId` be used for authorization when the SOAP Header is outside signed parts?
 
-**Đáp án:** Không. Cần identity đã xác thực và policy bảo vệ phần metadata được tin cậy; chữ ký Body không tự bảo vệ Header không được ký. XPath parameterization cũng không thay thế authorization.
+**Answer:** No. You need an authenticated identity and policy protecting trusted metadata; signing the Body does not protect unsigned Headers. XPath parameterization also does not replace authorization.
 
-**Câu 10.** XSLT có `xsl:value-of` thay cho concatenation, vậy mọi output HTML đều an toàn trước XSS chưa?
+**Q10.** XSLT uses `xsl:value-of` instead of concatenation, so is every HTML output automatically XSS-safe?
 
-**Đáp án:** Chưa. XML/HTML serialization giúp escape text trong một số ngữ cảnh, nhưng JavaScript, CSS, URL và dynamic attribute có các yêu cầu encoding khác. Phải kiểm soát stylesheet và output context riêng.
+**Answer:** No. XML/HTML serialization escapes text in certain contexts, yet JavaScript, CSS, URLs, and dynamic attributes require different encoding rules. Control stylesheets and output contexts explicitly.
 
-**Câu 11.** Vì sao `StreamSource` từ một `InputStream` chưa được kiểm soát có thể nguy hiểm dù một DOM parser khác đã được cấu hình an toàn?
+**Q11.** Why can `StreamSource` over an uncontrolled `InputStream` still be dangerous even if another DOM parser was hardened?
 
-**Đáp án:** Transformer có thể dùng parser khác trên stream ấy, không tự kế thừa mọi feature của DOM parser kia. Cần kiểm soát từng parse entry point hoặc truyền tài liệu đã parse an toàn.
+**Answer:** The transformer can spin up a separate parser for that stream rather than inheriting the DOM parser's settings. Secure every parse entry point or pass safely pre-parsed documents.
 
-**Câu 12.** Nếu XPath lookup sai ở production, có nên trả nguyên `XPathExpressionException#getMessage()` qua SOAP Fault cho client debug không?
+**Q12.** If an XPath lookup fails in production, should `XPathExpressionException#getMessage()` be returned directly in a SOAP Fault to help clients debug?
 
-**Đáp án:** Không. Exception có thể lộ biểu thức/path/runtime details. Trả public error code/message an toàn và correlation ID, lưu nguyên nhân đầy đủ ở kênh log nội bộ có kiểm soát.
+**Answer:** No. Exceptions can expose expressions, paths, or runtime internals. Return a safe public error code/message with a correlation ID, keeping full causes in controlled internal logs.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **XPath injection xảy ra khi dữ liệu client trở thành cú pháp biểu thức**, thường qua nối chuỗi. Giữ biểu thức cố định và bind giá trị bằng `XPathVariableResolver`.
-- **XSLT injection xảy ra khi dữ liệu client điều khiển stylesheet hoặc biểu thức bên trong nó**. Chỉ dùng stylesheet được kiểm soát và truyền giá trị qua `xsl:param`/`Transformer#setParameter`.
-- **Parameterization không tự ngăn SSRF/XXE** nếu biểu thức cố định dùng biến làm URI hoặc engine vẫn có quyền truy cập file/network. Khóa `document()`, include/import, DTD/external entities và extension functions theo policy.
-- **`Templates` tái sử dụng, `Transformer` theo lượt; `XPath` với resolver theo request cũng cần tránh state dùng chung.**
-- **XSD/JAXB/WS-Security là các lớp khác nhau**. XML đúng hợp đồng và có chữ ký không chứng minh một XPath/XSLT tự xây là an toàn hoặc dữ liệu đã được cấp quyền.
-- **Kiểm thử chuỗi injection, namespace, external resources, concurrency, output limits và SOAP Fault**, ưu tiên kiểm chứng trên đúng XML/XSLT provider đang deploy.
+- **XPath injection occurs when client data becomes expression syntax**, usually via string concatenation. Keep expressions constant and bind values with `XPathVariableResolver`.
+- **XSLT injection occurs when client data controls stylesheets or expressions inside them**. Use only controlled stylesheets and pass values via `xsl:param`/`Transformer#setParameter`.
+- **Parameterization does not automatically prevent SSRF/XXE** if fixed expressions pass variables as URIs or engines retain file/network access. Lock down `document()`, includes/imports, DTD/external entities, and extension functions per policy.
+- **Reuse `Templates`, create `Transformer` per call; keep per-request `XPath` and resolvers free of shared mutable state.**
+- **XSD, JAXB, and WS-Security are separate layers.** Contract-valid, signed XML does not make a hand-built XPath/XSLT safe or imply authorization.
+- **Test injection payloads, namespaces, external resources, concurrency, output limits, and SOAP Faults**, prioritizing verification on the actual deployed XML/XSLT provider.

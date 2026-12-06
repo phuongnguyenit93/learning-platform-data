@@ -1,141 +1,141 @@
-# Mục tiêu mất dữ liệu và thời gian phục hồi cần đáp ứng
+# Data Loss and Recovery Time Objectives to Meet
 
-## 1. Vì sao cần đặt mục tiêu phục hồi trước khi chọn công nghệ?
+## 1. Why Set Recovery Objectives Before Choosing Technologies?
 
-Một ứng dụng Java có thể sử dụng **MongoDB** để lưu đơn hàng (document), **Redis** để cache hoặc lưu phiên (key-value), **Cassandra** để lưu luồng sự kiện (wide-column), và **Neo4j** để lưu quan hệ khách hàng (graph). Khi một node hỏng, dữ liệu bị xóa nhầm, một vùng triển khai gặp sự cố hoặc phần mềm ghi dữ liệu sai, câu hỏi quan trọng không chỉ là “có backup không?” mà còn là:
+A Java application might use **MongoDB** to store orders (document), **Redis** for caching or session storage (key-value), **Cassandra** to store event streams (wide-column), and **Neo4j** to store customer relationships (graph). When a node fails, data is accidentally deleted, a deployment region experiences an outage, or software writes corrupt data, the critical question is not just "do we have backups?" but also:
 
-- Có thể chấp nhận mất **bao nhiêu dữ liệu mới nhất**, kể từ lần lưu bền vững cuối cùng có thể phục hồi?
-- Phải khôi phục **dịch vụ nghiệp vụ** trong bao lâu, tính từ khi sự cố ảnh hưởng đến người dùng?
-- Sau khi ứng dụng chạy lại, dữ liệu giữa các kho còn **nhất quán với nhau** không?
-- Mục tiêu đó đã được **đo bằng diễn tập phục hồi thực tế**, hay mới chỉ là giả định trên tài liệu?
+- How much **most recent data** can we afford to lose, measured from the last durable, recoverable save point?
+- How quickly must the **business service** be restored, measured from when the incident impacts users?
+- After the application resumes, is data across the stores still **consistent with one another**?
+- Have those objectives been **measured through actual recovery drills**, or are they merely assumptions on paper?
 
-Hai khái niệm cốt lõi là **RPO (Recovery Point Objective)** và **RTO (Recovery Time Objective)**. Chúng tạo ra yêu cầu có thể đo, kiểm thử và dùng để lựa chọn backup, replication, failover, point-in-time recovery, năng lực restore và quy trình vận hành.
+Two core concepts are **RPO (Recovery Point Objective)** and **RTO (Recovery Time Objective)**. They establish measurable, testable requirements used to select backup, replication, failover, point-in-time recovery, restore capacity, and operational procedures.
 
-Bài học này thuộc chương **Sao lưu và khôi phục** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Phạm vi gắn với ứng dụng Java sử dụng driver MongoDB, Redis, Cassandra và Neo4j, bao gồm giới hạn nhất quán, giao dịch, hiệu năng và cách xử lý lỗi. Các con số trong ví dụ là **mục tiêu giả định để học cách thiết kế**, không phải cam kết mặc định của bất kỳ sản phẩm NoSQL nào.
+This lesson belongs to the **Backup and Recovery** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module. The scope focuses on Java applications using MongoDB, Redis, Cassandra, and Neo4j drivers, including consistency limits, transactions, performance, and error handling. The numbers in the examples are **hypothetical targets for learning design**, not default guarantees of any NoSQL product.
 
-## 2. RPO và RTO định nghĩa chính xác điều gì?
+## 2. What Exactly Do RPO and RTO Define?
 
-### 2.1. RPO: mức mất dữ liệu tối đa chấp nhận được
+### 2.1. RPO: Maximum Acceptable Data Loss
 
-**RPO** là **độ lùi tối đa của thời điểm dữ liệu có thể phục hồi** so với mốc sự cố theo mục tiêu đã thống nhất. Nếu RPO = 5 phút, kiến trúc và quy trình phải có khả năng phục hồi về một điểm dữ liệu đủ mới, thường không cũ hơn 5 phút so với mốc sự cố áp dụng.
+**RPO** is the **maximum backward time interval of recoverable data** relative to the incident point according to an agreed objective. If RPO = 5 minutes, the architecture and procedures must be capable of recovering to a sufficiently recent data point, generally no older than 5 minutes prior to the applicable incident timestamp.
 
-Ví dụ: tại `10:00`, hệ thống mất hoàn toàn kho dữ liệu chính. Điểm dữ liệu **nhất quán, phục hồi được** mới nhất là `09:57`. Trong kịch bản giả định không còn nguồn dữ liệu mới hơn, mức mất dữ liệu theo thời gian là khoảng 3 phút. Với RPO mục tiêu 5 phút, sự cố này đạt mục tiêu; với RPO mục tiêu 1 phút, không đạt.
+Example: at `10:00`, the system completely loses its primary datastore. The most recent **consistent, recoverable** data point is `09:57`. In a hypothetical scenario with no newer data source available, the data loss in time is about 3 minutes. Against a target RPO of 5 minutes, this incident meets the objective; against a target RPO of 1 minute, it fails.
 
-RPO không tự nói được mất **bao nhiêu bản ghi**. Nếu hệ thống nhận 200 giao dịch ghi/giây ổn định, khoảng trống 3 phút có thể tương ứng tối đa khoảng `200 × 180 = 36.000` thao tác ghi được chấp nhận trong khoảng đó. Cần phân biệt các thao tác đã ghi bền vững, đã được ứng dụng xác nhận và có thể phát lại; con số chỉ là minh họa khi workload đều.
+RPO alone does not state **how many records** are lost. If the system receives a steady 200 write transactions/second, a 3-minute gap could correspond to up to about `200 × 180 = 36,000` accepted write operations within that window. It is necessary to distinguish operations that were durably written, acknowledged to the application, and replayable; the numbers are merely illustrative for a steady workload.
 
-### 2.2. RTO: thời gian tối đa để khôi phục dịch vụ
+### 2.2. RTO: Maximum Time to Restore Service
 
-**RTO** là **khoảng thời gian tối đa được chấp nhận để đưa chức năng nghiệp vụ trở lại trạng thái hoạt động theo tiêu chí phục hồi đã định nghĩa** sau sự cố.
+**RTO** is the **maximum acceptable duration to bring a business function back to an operational state meeting defined recovery criteria** after an incident.
 
-Ví dụ: chức năng tra cứu đơn hàng ngừng phục vụ lúc `10:00`; lúc `10:18` API đã nhận request, xác thực thành công, trả dữ liệu hợp lệ ở mức hiệu năng tối thiểu được chấp nhận. Thời gian phục hồi quan sát được là 18 phút. Với RTO 30 phút là đạt, nhưng RTO 10 phút là không đạt.
+Example: the order lookup function stops serving at `10:00`; at `10:18`, the API accepts requests, authenticates successfully, and returns valid data at the minimum acceptable performance level. The observed recovery time is 18 minutes. Against an RTO of 30 minutes, it passes, but against an RTO of 10 minutes, it fails.
 
-**Database process chạy lại không đồng nghĩa RTO đã kết thúc.** Để tính thời điểm hoàn tất, cần xác định “dịch vụ phục hồi” bao gồm tối thiểu: endpoint nhận traffic an toàn, xác thực/ủy quyền đúng, truy vấn dữ liệu cần thiết, không còn trạng thái phục hồi dở dang ảnh hưởng chức năng trọng yếu và thực hiện được smoke test nghiệp vụ. Những công việc phục hồi không thiết yếu có thể tiếp tục sau mốc này nếu chính sách cho phép.
+**The database process coming back up does not mean RTO is finished.** To determine completion, "service restored" must include at minimum: endpoints safely accepting traffic, proper authentication/authorization, querying required data, no incomplete recovery state affecting critical functions, and passing a business smoke test. Non-essential recovery tasks may continue after this milestone if policy permits.
 
-### 2.3. Các khái niệm liên quan dễ nhầm
+### 2.3. Commonly Confused Related Concepts
 
-| Khái niệm | Diễn giải | Phân biệt với RPO/RTO |
+| Concept | Explanation | Distinction from RPO/RTO |
 | --- | --- | --- |
-| **RPO** | Độ mất dữ liệu tối đa có thể chấp nhận theo thời gian. | Đo **mức mới của dữ liệu** phục hồi được. |
-| **RTO** | Thời gian tối đa để khôi phục chức năng có tiêu chí chấp nhận rõ ràng. | Đo **thời gian gián đoạn**. |
-| **Actual recovery point** | Thời điểm dữ liệu nhất quán mới nhất thực tế khôi phục được. | Dùng để đối chiếu với RPO mục tiêu. |
-| **Actual recovery time** | Thời gian phục hồi quan sát trong sự cố/diễn tập. | Dùng để đối chiếu với RTO mục tiêu. |
-| **MTTR** | Trung bình thời gian sửa chữa/phục hồi trên nhiều sự cố, tùy định nghĩa tổ chức. | Giá trị **trung bình** có thể che những lần vượt RTO. |
-| **SLO availability** | Mục tiêu tỷ lệ thời gian/dung lượng yêu cầu dịch vụ phục vụ được. | Không cho biết riêng độ mới dữ liệu có thể phục hồi. |
-| **Backup retention** | Khoảng thời gian giữ các bản sao lưu hoặc log. | Giữ 30 ngày backup không đồng nghĩa RPO bằng 30 ngày. |
-| **Durability/consistency** | Thuộc tính bảo đảm ghi bền và cách dữ liệu được nhìn thấy giữa node. | Ảnh hưởng đến RPO nhưng không tự thay thế chiến lược khôi phục lỗi logic. |
+| **RPO** | Maximum acceptable data loss measured in time. | Measures the **freshness of recoverable data**. |
+| **RTO** | Maximum time to restore a function with clear acceptance criteria. | Measures **downtime duration**. |
+| **Actual recovery point** | The latest consistent data timestamp actually recovered. | Used to compare against the target RPO. |
+| **Actual recovery time** | Observed recovery duration during an incident or drill. | Used to compare against the target RTO. |
+| **MTTR** | Mean time to repair/recover across multiple incidents, depending on organizational definition. | An **average** value can mask instances that exceeded RTO. |
+| **SLO availability** | Target percentage of time/capacity a service is required to serve. | Does not independently indicate recoverable data freshness. |
+| **Backup retention** | Duration for which backups or logs are kept. | Keeping 30 days of backups does not mean RPO equals 30 days. |
+| **Durability/consistency** | Properties governing durable writes and how data is visible across nodes. | Affects RPO but does not automatically replace a logic-error recovery strategy. |
 
-**RPO = 0** là một yêu cầu nghiêm ngặt: không chấp nhận mất bất kỳ thao tác ghi đã được xác nhận nào trong các kịch bản sự cố đã bao phủ. Không suy ra RPO = 0 chỉ vì có replication, quorum hoặc backup thường xuyên. Cần phân tích điều kiện ghi được ack, khả năng mất đồng thời các replica, lỗi logic và phạm vi thảm họa.
+**RPO = 0** is a strict requirement: zero loss of any acknowledged write operation within the covered failure scenarios. Do not infer RPO = 0 simply because replication, quorum, or frequent backups exist. One must analyze write acknowledgment conditions, simultaneous replica loss possibilities, logic errors, and disaster scope.
 
-## 3. Trục thời gian: kiểm tra RPO và RTO trên cùng một sự cố
+## 3. Timeline: Checking RPO and RTO on the Same Incident
 
 ```mermaid
 flowchart LR
-    A["09:55<br/>Điểm phục hồi nhất quán cuối cùng"] --> B["10:00<br/>Sự cố bắt đầu"]
-    B --> C["10:04<br/>Phát hiện, phân loại"]
-    C --> D["10:07<br/>Bắt đầu phục hồi"]
-    D --> E["10:18<br/>API nghiệp vụ sẵn sàng"]
-    A -. "5 phút khoảng dữ liệu cần xem xét" .-> B
-    B -. "18 phút gián đoạn thực đo" .-> E
+    A["09:55<br/>Last consistent recovery point"] --> B["10:00<br/>Incident starts"]
+    B --> C["10:04<br/>Detection, triage"]
+    C --> D["10:07<br/>Recovery starts"]
+    D --> E["10:18<br/>Business API ready"]
+    A -. "5-minute data window to examine" .-> B
+    B -. "18-minute measured outage" .-> E
 ```
 
-Giả sử không có nguồn giao dịch nào mới hơn `09:55` để replay và mọi bản ghi sau đó không thể khôi phục:
+Assuming no newer transaction source beyond `09:55` exists for replay and all subsequent records are unrecoverable:
 
 ```text
 RPO_actual = incident_time - latest_consistent_recoverable_point
            = 10:00 - 09:55
-           = 5 phút
+           = 5 minutes
 
 RTO_actual = business_service_restored_at - incident_start
            = 10:18 - 10:00
-           = 18 phút
+           = 18 minutes
 ```
 
-Nếu mục tiêu `RPO ≤ 5 phút` và `RTO ≤ 20 phút`, diễn tập này vừa đạt ngưỡng. Tuy nhiên, **diễn tập chỉ chứng minh kịch bản, workload và điều kiện được kiểm tra**; chưa chứng minh rằng mọi sự cố khác đều đạt.
+If the targets are `RPO ≤ 5 minutes` and `RTO ≤ 20 minutes`, this drill barely meets the thresholds. However, **a drill only proves the tested scenario, workload, and conditions**; it does not prove that every other incident will pass.
 
-Trong môi trường bất đồng bộ, “điểm phục hồi cuối cùng” phải là dữ liệu có thể thực sự dùng để khôi phục trạng thái nhất quán, không chỉ timestamp ghi trong file backup. Snapshot có thể chưa tải xong, log còn thiếu đoạn hoặc checksum sai. Thời điểm có file backup mới nhất **không tự bằng thời điểm phục hồi dữ liệu mới nhất**.
+In asynchronous environments, the "last recovery point" must be data that can genuinely be used to restore a consistent state, not merely a timestamp recorded in a backup filename. A snapshot might not have finished uploading, logs might have missing segments, or checksums might fail. The timestamp of the newest backup file **does not automatically equal the latest recoverable data point**.
 
-## 4. Đặt mục tiêu theo chức năng, dữ liệu và kịch bản lỗi
+## 4. Setting Objectives by Function, Data, and Failure Scenario
 
-RPO và RTO nên đi từ **Business Impact Analysis (BIA)**: mức thiệt hại khi dịch vụ dừng hoặc dữ liệu bị mất, tác động tài chính/pháp lý, khả năng tái tạo dữ liệu và ràng buộc người dùng.
+RPO and RTO should derive from a **Business Impact Analysis (BIA)**: the cost of service downtime or data loss, financial/legal impact, ability to regenerate data, and user constraints.
 
-### 4.1. Ma trận mục tiêu minh họa
+### 4.1. Illustrative Objectives Matrix
 
-| Chức năng / dữ liệu | Nguồn dữ liệu chính | RPO mục tiêu giả định | RTO mục tiêu giả định | Yêu cầu phục hồi |
+| Function / Data | Primary Data Source | Hypothetical Target RPO | Hypothetical Target RTO | Recovery Requirement |
 | --- | --- | --- | --- | --- |
-| Xác nhận đơn hàng đã được chấp nhận | MongoDB | ≤ 1 phút | ≤ 15 phút | Khôi phục giao dịch được xác nhận hoặc phát hiện và đối soát rõ các giao dịch thiếu. |
-| Tra cứu lịch sử sự kiện phục vụ vận hành | Cassandra | ≤ 10 phút | ≤ 60 phút | Có thể đọc timeline cần thiết; xử lý event thiếu theo nguồn có thẩm quyền. |
-| Graph gợi ý có thể tái dựng từ dữ liệu gốc | Neo4j | ≤ 24 giờ | ≤ 4 giờ | Có thể phục vụ tạm với chức năng giảm cấp, xây dựng lại graph sau. |
-| Cache sản phẩm có thể nạp lại | Redis | Không đặt RPO mất cache nếu chấp nhận rebuild | ≤ 10 phút cho chức năng tra cứu đủ phục vụ | Làm ấm cache hoặc fallback có kiểm soát, tránh dội tải DB gốc. |
-| Phiên đăng nhập lưu duy nhất ở Redis | Redis | Theo khả năng chấp nhận mất phiên của nghiệp vụ | Theo yêu cầu đăng nhập lại của hệ thống | Quyết định rõ người dùng được yêu cầu đăng nhập lại hay phải phục hồi session. |
+| Confirming accepted orders | MongoDB | ≤ 1 minute | ≤ 15 minutes | Recover acknowledged transactions or detect and clearly reconcile missing transactions. |
+| Operational event history lookup | Cassandra | ≤ 10 minutes | ≤ 60 minutes | Must be able to read required timeline; handle missing events from authoritative sources. |
+| Recommendation graph rebuildable from source data | Neo4j | ≤ 24 hours | ≤ 4 hours | Can temporarily serve with degraded functionality and rebuild the graph later. |
+| Reloadable product cache | Redis | No cache-loss RPO if rebuild is acceptable | ≤ 10 minutes for lookup function to serve adequately | Controlled cache warm-up or fallback, avoiding hammering the origin DB. |
+| Login sessions stored solely in Redis | Redis | Per business tolerance for session loss | Per system re-login requirements | Explicitly decide whether users must re-authenticate or sessions must be recovered. |
 
-Các mục tiêu trên **không phải khuyến nghị số phút chung**. Chúng chỉ dùng để thấy một ứng dụng có nhiều class dữ liệu với nhu cầu khác nhau. Chẳng hạn cache có thể mất toàn bộ mà không mất dữ liệu nghiệp vụ, nhưng Redis chứa dữ liệu phiên, idempotency key hoặc queue nghiệp vụ có thể cần RPO riêng nghiêm ngặt hơn.
+The targets above **are not universal minute recommendations**. They simply show that an application has multiple data classes with different needs. For instance, a cache can be lost entirely without losing business data, whereas Redis holding sessions, idempotency keys, or business queues may need its own stricter RPO.
 
-### 4.2. Phải ghi rõ phạm vi kịch bản lỗi
+### 4.2. Explicitly Specify the Failure Scenario Scope
 
-“RTO 15 phút” thiếu ý nghĩa nếu không biết áp dụng cho lỗi nào:
+"15-minute RTO" is meaningless without knowing which failure it applies to:
 
-| Kịch bản | Dữ liệu/đường phục hồi có thể dùng | Mức khó |
+| Scenario | Usable Data / Recovery Path | Difficulty |
 | --- | --- | --- |
-| Một process/node chết | Replica lành và tự động failover, có thể không cần restore backup. | Thường dễ hơn nếu topology và client retry phù hợp. |
-| Mất một availability zone | Replica ở zone khác, endpoint chuyển vùng, phụ thuộc cấu hình quorum. | Phải thử network partition, độ trễ failover và khả năng ghi. |
-| Mất toàn vùng (region) | Bản sao dữ liệu và hạ tầng độc lập ở region khác. | Cần phân tích độ trễ replication, DNS, credential và dịch vụ phụ trợ. |
-| Xóa nhầm document/collection hoặc sửa dữ liệu sai | Backup/PITR và khả năng chọn đúng thời điểm trước lỗi. | Replica có thể sao chép thao tác xóa nhầm ngay lập tức. |
-| Phần mềm ghi dữ liệu lỗi hàng loạt | Backup sạch + log/event được lọc + đối soát nghiệp vụ. | Không thể replay toàn bộ log nếu log chứa thao tác sai. |
-| Ransomware/chiếm quyền quản trị | Backup bất biến/tách quyền và môi trường phục hồi sạch. | Cần phục hồi trust, key, secret và xác minh nguồn backup. |
+| Single process/node crash | Healthy replicas and automatic failover, possibly without backup restore. | Usually easier if topology and client retries are appropriate. |
+| Loss of an availability zone | Replicas in another zone, endpoint shifting across zones, depending on quorum config. | Must test network partitions, failover latency, and write availability. |
+| Loss of an entire region | Data replicas and independent infrastructure in another region. | Requires analyzing replication lag, DNS, credentials, and supporting services. |
+| Accidental document/collection deletion or corrupt writes | Backup/PITR and ability to pick the exact point before the error. | Replicas may replicate the accidental deletion immediately. |
+| Software batch-writing corrupt data | Clean backup + filtered logs/events + business reconciliation. | Cannot replay the entire log if the log contains the bad writes. |
+| Ransomware / admin credential compromise | Immutable/privileged-isolated backups and a clean recovery environment. | Must restore trust, keys, secrets, and verify backup origin. |
 
-Với mỗi mục tiêu, ghi rõ **service nào**, **kiểu lỗi nào**, **từ mốc nào bắt đầu đo** và **điều kiện nào được coi là đã phục hồi**. Mục tiêu có thể khác nhau giữa single-node failover và disaster recovery toàn vùng.
+For each objective, specify **which service**, **which failure type**, **from which timestamp measurement starts**, and **what conditions count as restored**. Objectives may differ between single-node failover and full-region disaster recovery.
 
-## 5. Replication, backup và point-in-time recovery có vai trò khác nhau
+## 5. Replication, Backup, and Point-in-Time Recovery Serve Different Roles
 
-- **Replication:** giữ bản sao dữ liệu trên nhiều node/vùng, hỗ trợ availability và failover. Nếu thao tác xóa hoặc ghi sai được nhân bản, dữ liệu sai cũng lan đi. Replication bất đồng bộ có thể có khoảng trống dữ liệu khi failover.
-- **Snapshot/backup:** giữ bản sao tại một điểm đã xác định, phục vụ khôi phục dữ liệu sau lỗi logic hoặc mất cụm. Phải kiểm tra khả năng restore, metadata, quyền truy cập và tính nhất quán.
-- **Log-based recovery/PITR:** kết hợp snapshot hợp lệ với chuỗi log thay đổi để phục hồi đến thời điểm cụ thể, nếu sản phẩm và cách cấu hình hỗ trợ. Cần log liên tục, đầy đủ, có thứ tự và tương thích.
-- **Disaster recovery (DR) environment:** có sẵn hoặc tạo lại compute, network, storage, secret, schema, routing, DNS, ứng dụng và phụ thuộc để phục vụ traffic. Một file backup tốt chưa bảo đảm khôi phục dịch vụ nhanh.
-- **Rebuild/replay từ nguồn có thẩm quyền:** tạo lại cache, search index, graph read model hoặc projection từ event/bản ghi gốc; RPO phụ thuộc độ bền và tính đầy đủ của nguồn đó.
+- **Replication:** maintains data copies across multiple nodes/regions, supporting availability and failover. If a delete or bad write is replicated, the corrupt data propagates as well. Asynchronous replication can have a data gap during failover.
+- **Snapshot/backup:** preserves a copy at a defined point, serving data recovery after logic errors or cluster loss. Restore capability, metadata, access permissions, and consistency must be verified.
+- **Log-based recovery/PITR:** combines a valid snapshot with a stream of change logs to recover to a specific point in time, if the product and configuration support it. Requires continuous, complete, ordered, and compatible logs.
+- **Disaster recovery (DR) environment:** pre-provisioned or recreated compute, network, storage, secrets, schemas, routing, DNS, applications, and dependencies to serve traffic. A good backup file alone does not guarantee fast service recovery.
+- **Rebuild/replay from authoritative source:** reconstructs caches, search indexes, graph read models, or projections from source events/records; RPO depends on the durability and completeness of that source.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Java + NoSQL] --> B[Replica / failover]
-    A --> C[Backup nhất quán + metadata]
-    A --> D[Log / CDC / event nếu được bảo toàn]
-    C --> E[Restore vào môi trường sạch]
-    D --> F[Replay có kiểm soát]
+    A[Java Application + NoSQL] --> B[Replica / failover]
+    A --> C[Consistent backup + metadata]
+    A --> D[Logs / CDC / events if preserved]
+    C --> E[Restore into clean environment]
+    D --> F[Controlled replay]
     E --> F
-    F --> G[Kiểm tra dữ liệu và quyền truy cập]
-    B --> H[Chuyển traffic khi đủ điều kiện]
+    F --> G[Verify data and access permissions]
+    B --> H[Switch traffic when conditions are met]
     G --> H
-    H --> I[Ứng dụng phục vụ lại theo tiêu chí RTO]
+    H --> I[Application resumes serving per RTO criteria]
 ```
 
-**Không phải sự cố nào cũng cần đi qua toàn bộ sơ đồ.** Failover node có thể nhanh hơn restore backup; ngược lại, sau xóa nhầm dữ liệu phải chọn điểm trước sự cố rồi phục hồi/đối soát, không chỉ chuyển sang replica đang chứa bản ghi đã bị xóa.
+**Not every incident must pass through the entire diagram.** A node failover may be faster than restoring a backup; conversely, after accidental data deletion, one must choose a point before the incident and restore/reconcile, not merely switch to a replica holding the deleted records.
 
-## 6. MongoDB: bảo đảm điểm khôi phục cho dữ liệu document
+## 6. MongoDB: Ensuring Recovery Points for Document Data
 
-### 6.1. Replica set và write concern
+### 6.1. Replica Sets and Write Concern
 
-MongoDB replica set cung cấp cơ chế nhân bản và bầu primary. Ứng dụng Java sử dụng MongoDB Driver có thể cấu hình **write concern** tương ứng với yêu cầu độ bền, ví dụ `majority`. Điều này thay đổi điều kiện để thao tác ghi được xác nhận, nhưng mức bảo đảm còn phụ thuộc topology, cấu hình journal, trạng thái các node và failure model.
+A MongoDB replica set provides replication and primary election mechanisms. A Java application using the MongoDB Driver can configure a **write concern** matching durability requirements, such as `majority`. This alters the condition under which a write is acknowledged, though the actual guarantee also depends on topology, journal configuration, node states, and the failure model.
 
-Ví dụ Java rút gọn:
+Abbreviated Java example:
 
 ```java
 MongoCollection<Document> orders = database
@@ -147,51 +147,51 @@ orders.insertOne(new Document("_id", orderId)
     .append("status", "PLACED"));
 ```
 
-`WriteConcern.MAJORITY` giúp giảm nguy cơ acknowledged write bị rollback khi thay primary trong những điều kiện phù hợp, nhưng không bảo vệ khỏi **xóa nhầm được xác nhận hợp lệ**, mất toàn bộ failure domain, dữ liệu hỏng được sao chép hoặc sai lệch giữa MongoDB và các kho khác.
+`WriteConcern.MAJORITY` helps reduce the risk of acknowledged writes rolling back on primary stepdown under appropriate conditions, but it does not protect against **validly acknowledged accidental deletions**, loss of an entire failure domain, replicated corruption, or divergence between MongoDB and other stores.
 
-Đừng sử dụng chỉ `w:1` trên primary rồi khẳng định RPO = 0 trong mọi failover. Đọc và ghi phải có **timeout, retry, idempotency** và xử lý kết quả không rõ ràng (ambiguous outcome) tương ứng với chính sách nghiệp vụ.
+Do not use only `w:1` on the primary and claim RPO = 0 across all failovers. Reads and writes must have **timeouts, retries, idempotency**, and handling for ambiguous outcomes aligned with business policy.
 
-### 6.2. Backup/PITR và lỗi logic
+### 6.2. Backup/PITR and Logic Errors
 
-Để giảm RPO khi phải restore dữ liệu MongoDB, có thể dùng snapshot được tạo nhất quán kết hợp thay đổi từ oplog/đường PITR **nếu giải pháp backup hỗ trợ**. Một bản copy tùy tiện các file dữ liệu đang thay đổi không bảo đảm có thể restore thành trạng thái hợp lệ.
+To minimize RPO when restoring MongoDB data, you can use consistently taken snapshots combined with oplog/PITR changes **if the backup solution supports it**. An arbitrary file copy of changing data files does not guarantee restoration into a valid state.
 
-Đối với hệ sharded cluster, backup cần có **tính nhất quán xuyên shard và metadata cụm** theo phương án nhà cung cấp hỗ trợ; không sao chép từng shard ở các thời điểm tùy ý rồi coi đó là một snapshot toàn cụm. Cần kiểm tra phạm vi hỗ trợ PITR, retention oplog, tính liên tục log và phiên bản MongoDB/backup tooling thực tế.
+For a sharded cluster, backups require **cross-shard and cluster-metadata consistency** via a vendor-supported method; do not copy individual shards at arbitrary times and treat them as a cluster-wide snapshot. Verify PITR support scope, oplog retention, log continuity, and the actual MongoDB/backup tooling versions.
 
-**Change Streams** hữu ích cho ứng dụng phản ứng với thay đổi, nhưng bản thân luồng change stream hoặc resume token **không tự là backup khôi phục đầy đủ**. Nếu lịch sử thay đổi không còn, resume token có thể hết hiệu lực; replay cũng cần snapshot ban đầu và logic nhất quán.
+**Change Streams** are useful for applications reacting to changes, but the change stream or resume token alone **is not a complete recovery backup**. If change history expires, resume tokens become invalid; replay also requires an initial snapshot and consistency logic.
 
-### 6.3. Khi đo RPO/RTO của MongoDB
+### 6.3. When Measuring MongoDB RPO/RTO
 
-Cần biết:
+You must know:
 
-1. Thời điểm bản backup/snapshot **có thể restore** gần nhất và điểm PITR cuối cùng đã được xác minh.
-2. Các acknowledged writes nào nằm trong khoảng có nguy cơ mất sau failover/restore.
-3. Thời gian dựng cluster, tải dữ liệu, replay thay đổi, khởi tạo index/connection, kiểm tra quyền, driver topology discovery và mở lại traffic.
-4. Khả năng API thật sự truy vấn đúng dữ liệu sau khi MongoDB kết nối lại, chứ không chỉ lệnh `ping` thành công.
+1. The timestamp of the latest **restorable** backup/snapshot and the last verified PITR point.
+2. Which acknowledged writes fall into the window at risk of loss after failover/restore.
+3. Time to provision the cluster, load data, replay changes, initialize indexes/connections, verify permissions, perform driver topology discovery, and reopen traffic.
+4. Whether the API can genuinely query accurate data after MongoDB reconnects, not merely pass a `ping` command.
 
-## 7. Redis: RPO phụ thuộc dữ liệu đang lưu và chính sách persistence
+## 7. Redis: RPO Depends on Stored Data and Persistence Policy
 
-Redis thường được xem như cache có thể tái tạo, nhưng nhiều ứng dụng lưu thêm session, token metadata, counter, khóa idempotency hoặc queue. Vì vậy, trước hết phải phân loại **dữ liệu nào mất được và dữ liệu nào không**.
+Redis is often treated as a regenerable cache, yet many applications also store sessions, token metadata, counters, idempotency keys, or queues. Therefore, you must first classify **which data is expendable and which is not**.
 
-### 7.1. Các lựa chọn persistence và tác động RPO
+### 7.1. Persistence Options and RPO Impact
 
-| Cơ chế | Tác động tổng quát | Điều không nên suy luận |
+| Mechanism | General Impact | What Not to Assume |
 | --- | --- | --- |
-| **Không persistence** | Restart có thể mất dữ liệu trong bộ nhớ; chấp nhận nếu hoàn toàn là cache tái tạo được. | Không thể dùng cho dữ liệu nghiệp vụ cần phục hồi chỉ nhờ Redis. |
-| **RDB snapshot** | Lưu ảnh dữ liệu định kỳ; nếu chỉ có RDB, các thay đổi sau snapshot cuối có thể mất. | Khoảng giữa hai lệnh snapshot không phải bảo đảm chính xác RPO khi backup/restore chưa được thử. |
-| **AOF (Append Only File)** | Ghi log thao tác thay đổi theo chính sách fsync/độ bền; có thể giảm khoảng mất dữ liệu so với snapshot thưa. | `appendfsync everysec` không đồng nghĩa mất tối đa đúng 1 giây trong **mọi loại sự cố**. |
-| **Replication Redis** | Hỗ trợ failover/availability; replication thông thường là bất đồng bộ. | Không mặc nhiên bảo đảm đã nhân bản mọi write được ack trước sự cố. |
-| **Backup độc lập và offsite** | Giúp phục hồi khi mất cả cụm hoặc lỗi logic; cần quy trình tạo và khôi phục phù hợp. | Redis replica hoặc RDB nằm trên cùng host không thay thế backup offsite. |
+| **No persistence** | Restarts can lose in-memory data; acceptable if strictly regenerable cache. | Cannot be used for business data needing recovery solely from Redis. |
+| **RDB snapshot** | Saves periodic point-in-time snapshots; with RDB only, changes after the last snapshot can be lost. | The interval between two snapshots is not an exact RPO guarantee if backup/restore is untested. |
+| **AOF (Append Only File)** | Logs mutation operations per fsync/durability policy; can shrink data loss windows compared to sparse snapshots. | `appendfsync everysec` does not mean losing at most exactly 1 second in **all incident types**. |
+| **Redis Replication** | Supports failover/availability; replication is normally asynchronous. | Does not automatically guarantee all acknowledged writes were replicated before an outage. |
+| **Independent and offsite backup** | Enables recovery from full cluster loss or logic errors; needs proper creation and restore procedures. | A Redis replica or RDB on the same host does not replace offsite backups. |
 
-Redis Cluster chia key theo hash slot; nếu chỉ backup một node sẽ không có toàn bộ dữ liệu. Khi dùng managed Redis, hãy kiểm tra phương thức backup, định dạng, điểm thời gian phục hồi và điều kiện failover của **dịch vụ cụ thể**.
+Redis Cluster shards keys by hash slot; backing up only one node will not capture the whole dataset. When using managed Redis, verify the backup method, format, recovery point granularity, and failover conditions of the **specific service**.
 
-### 7.2. Thiết kế theo loại dữ liệu
+### 7.2. Designing by Data Type
 
-- **Cache có thể tái tạo:** RPO có thể không áp dụng với bản ghi cache; RTO của **chức năng dựa vào cache** vẫn phải đo. Cần chuẩn bị warm-up/fallback, rate limit để tránh stampede lên MongoDB/Cassandra.
-- **Session:** phải quyết định khi mất Redis có chấp nhận yêu cầu người dùng đăng nhập lại không. Nếu có, RPO/RTO của chức năng đăng nhập và trải nghiệm người dùng khác với dữ liệu giao dịch.
-- **Idempotency key hoặc quota counter:** mất key có thể dẫn tới lặp giao dịch hoặc vượt quota. Nếu có ảnh hưởng tài chính/nghiệp vụ, cần nguồn lưu bền vững hoặc phương án đối soát đáng tin cậy, không chỉ Redis replica bất đồng bộ.
-- **Queue/stream:** xác định delivery, acknowledgment, retention và việc consumer có thể replay hay không; chỉ bật AOF không tự tạo bảo đảm exactly-once processing.
+- **Regenerable cache:** RPO may not apply to cache entries; RTO of the **cache-dependent function** still must be measured. Prepare warm-up/fallback and rate limiting to avoid a stampede onto MongoDB/Cassandra.
+- **Sessions:** decide whether losing Redis allows requiring users to log in again. If so, the RPO/RTO of login and user experience differs from transactional data.
+- **Idempotency keys or quota counters:** losing keys can cause duplicate transactions or quota overruns. If there is financial/business impact, a durable store or reliable reconciliation mechanism is required, not just an asynchronous Redis replica.
+- **Queues/streams:** define delivery, acknowledgment, retention, and whether consumers can replay; merely enabling AOF does not create an exactly-once processing guarantee.
 
-Ví dụ Redis dùng `SET` cache có TTL:
+Example of Redis using `SET` for a cache with TTL:
 
 ```java
 String cacheKey = "catalog:tenant:" + trustedTenantId + ":item:" + itemId;
@@ -199,17 +199,17 @@ redisTemplate.opsForValue().set(
     cacheKey, serializedView, Duration.ofMinutes(10));
 ```
 
-Đoạn mã chỉ là cache khi `serializedView` có thể tái dựng từ nguồn bền vững. Nếu mất toàn bộ Redis, hệ thống cần chính sách đọc từ source-of-truth, làm ấm cache và giới hạn tải. RTO phải đo từ lúc mất Redis tới lúc endpoint có thể phục vụ lại ở mức đã định, kể cả khi cache đang trống.
+This snippet is strictly a cache when `serializedView` can be reconstructed from a durable source. If all of Redis is lost, the system needs a policy for reading from the source of truth, warming the cache, and throttling load. RTO must be measured from Redis loss until the endpoint can serve at the defined level, even with an empty cache.
 
-## 8. Cassandra: replication, commit log và snapshot không thay thế nhau
+## 8. Cassandra: Replication, Commit Log, and Snapshots Do Not Replace Each Other
 
-Cassandra được thiết kế để phân phối dữ liệu theo partition key và replication factor. Mỗi ghi đi qua coordinator, nhiều replica theo chính sách consistency, và phần lưu trữ liên quan commit log/memtable/SSTable. Độ bền của ghi phụ thuộc **consistency level**, topology, replication factor, trạng thái replica và điều kiện lỗi.
+Cassandra distributes data by partition key and replication factor. Each write goes through a coordinator, multiple replicas per consistency policy, and storage layers involving commit log/memtable/SSTable. Write durability depends on **consistency level**, topology, replication factor, replica states, and failure conditions.
 
-### 8.1. Local quorum không tự đồng nghĩa chịu được mất toàn region
+### 8.1. Local Quorum Does Not Automatically Survive Full Region Loss
 
-Ví dụ keyspace dùng chiến lược `NetworkTopologyStrategy` và đặt số replica theo datacenter. Ứng dụng ghi với `LOCAL_QUORUM` có thể đạt yêu cầu xác nhận trong datacenter cục bộ, nhưng **không mặc nhiên xác nhận mọi thay đổi đã đến datacenter dự phòng**. Nếu mục tiêu RPO cho mất toàn region rất nhỏ, phải phân tích replication liên vùng, trạng thái các replica và acknowledgment policy thực tế.
+For example, a keyspace uses `NetworkTopologyStrategy` and configures replica counts per datacenter. An application writing with `LOCAL_QUORUM` can satisfy acknowledgment within the local datacenter, but **does not automatically confirm that all changes reached the standby datacenter**. If the RPO target for total region loss is very small, you must analyze cross-region replication, replica states, and actual acknowledgment policies.
 
-Ví dụ CQL minh họa cấu hình **trong môi trường test**, không phải cấu hình production tối ưu mặc định:
+Illustrative CQL showing configuration **in a test environment**, not an optimal default production setup:
 
 ```sql
 CREATE KEYSPACE demo_orders
@@ -220,16 +220,16 @@ WITH replication = {
 };
 ```
 
-Chỉ định replication factor, datacenter name và consistency level phải phù hợp topology. Thêm bản sao hoặc tăng consistency có chi phí latency, availability và vận hành; mục tiêu RPO cần được định nghĩa theo failure domain.
+Specify replication factor, datacenter names, and consistency levels to match the topology. Adding replicas or raising consistency carries latency, availability, and operational costs; RPO objectives must be defined per failure domain.
 
-### 8.2. Khôi phục sau xóa nhầm hoặc mất dữ liệu
+### 8.2. Recovery After Accidental Deletion or Data Loss
 
-- **Node repair và replication** giúp duy trì tính nhất quán bản sao theo cơ chế của Cassandra; chúng không phải cơ chế quay về trước thao tác xóa nhầm.
-- **SSTable snapshots** cung cấp nền tảng backup tại một thời điểm của bảng/node. Khôi phục cả cụm/keyspace phải giữ đủ phạm vi, token ranges, schema và trạng thái nhất quán theo phương án được hỗ trợ.
-- **Incremental backup và commitlog archiving** có thể hỗ trợ các chiến lược khôi phục bổ sung theo cấu hình/công cụ, nhưng không tự tạo PITR chính xác nếu thiếu log hoặc thiếu quy trình replay tương thích.
-- **Tombstones, TTL và compaction** ảnh hưởng việc khôi phục các bản ghi đã xóa/hết hạn; cần hiểu retention, gc_grace và quy trình restore để tránh dữ liệu cũ tái xuất hiện hoặc mất sự kiện mong đợi.
+- **Node repair and replication** maintain replica consistency per Cassandra's mechanisms; they are not a rollback mechanism to undo accidental deletions.
+- **SSTable snapshots** provide the foundation for point-in-time node/table backups. Restoring a whole cluster/keyspace must preserve full scope, token ranges, schemas, and consistent state via a supported method.
+- **Incremental backups and commitlog archiving** can support supplemental recovery strategies depending on configuration/tools, but do not automatically provide exact PITR if logs are missing or compatible replay procedures are absent.
+- **Tombstones, TTL, and compaction** affect recovery of deleted/expired records; you must understand retention, `gc_grace`, and restore workflows to avoid resurrecting old data or losing expected events.
 
-Ví dụ một bảng lịch sử sự kiện dùng partition theo tenant và ngày:
+Example event history table partitioned by tenant and day:
 
 ```sql
 CREATE TABLE demo_orders.events_by_tenant_day (
@@ -241,22 +241,22 @@ CREATE TABLE demo_orders.events_by_tenant_day (
 );
 ```
 
-Khi diễn tập khôi phục, không chỉ đếm row: kiểm tra các partition quan trọng, sắp xếp theo clustering key, quyền truy cập và trạng thái các sự kiện có liên quan. RTO còn phụ thuộc thời gian phục hồi SSTable, schema, bootstrap/streaming, repair cần thiết và ứng dụng Java kết nối lại.
+During recovery drills, do not just count rows: verify critical partitions, clustering key ordering, access permissions, and the state of related events. RTO also depends on SSTable restoration, schema setup, bootstrap/streaming, required repairs, and Java application reconnection.
 
-## 9. Neo4j: backup nhất quán cho dữ liệu graph và transaction logs
+## 9. Neo4j: Consistent Backups for Graph Data and Transaction Logs
 
-Neo4j lưu node, relationship, property, index, constraint và transaction log. Nếu graph được cập nhật trực tiếp bởi nghiệp vụ, phải coi nó là nguồn dữ liệu cần RPO/RTO tương ứng. Nếu graph chỉ là **read model được tạo lại từ nguồn khác**, chiến lược có thể ưu tiên khôi phục nguồn chính trước rồi rebuild graph.
+Neo4j stores nodes, relationships, properties, indexes, constraints, and transaction logs. If the graph is updated directly by business logic, it must be treated as a data source needing its own RPO/RTO. If the graph is solely a **read model rebuilt from another source**, the strategy can prioritize restoring the primary source first and rebuilding the graph afterward.
 
-Các phương án backup/restore phụ thuộc **phiên bản, edition và topology Neo4j**. Chẳng hạn các tính năng online backup hoặc point-in-time recovery có giới hạn edition/công cụ; không giả định mọi môi trường đều hỗ trợ cùng một lệnh. Cần kiểm tra tài liệu và license của bản đang vận hành, tạo backup theo cơ chế được hỗ trợ để giữ trạng thái nhất quán.
+Backup/restore options depend on **Neo4j version, edition, and topology**. For instance, online backup or point-in-time recovery features have edition/tooling constraints; do not assume every environment supports the same commands. Check the documentation and license of the running edition, and take backups via supported mechanisms to preserve consistent state.
 
-Điểm đặc thù graph:
+Graph-specific considerations:
 
-1. **Tính toàn vẹn quan hệ:** chỉ khôi phục một phần node mà thiếu relationship có thể khiến các truy vấn traversal trả kết quả sai dù node count có vẻ hợp lý.
-2. **Schema và index:** cần có constraints/index cần thiết; một số bước restore/rebuild index có thể kéo dài RTO.
-3. **Routing/cluster:** Java driver có thể kết nối qua URI routing; sau failover, cần kiểm tra driver khám phá endpoint mới và transaction hoạt động bình thường.
-4. **Dữ liệu dẫn xuất:** nếu graph được dựng từ event/MongoDB, phải biết checkpoint cuối đã nạp, offset còn thiếu, quy tắc idempotency và thời gian rebuild.
+1. **Relationship integrity:** restoring only a subset of nodes without relationships can cause traversal queries to return wrong results even if node counts appear reasonable.
+2. **Schema and indexes:** required constraints/indexes must be present; certain restore/index-rebuild steps can extend RTO.
+3. **Routing/cluster:** the Java driver may connect via routing URIs; after failover, verify that the driver discovers the new endpoints and transactions work normally.
+4. **Derived data:** if the graph is built from events or MongoDB, you must know the last ingested checkpoint, missing offsets, idempotency rules, and rebuild time.
 
-Ví dụ tiêu chí smoke test đơn giản sau restore:
+Example of a simple post-restore smoke test criterion:
 
 ```cypher
 MATCH (u:User {id: $knownUserId})
@@ -265,91 +265,91 @@ MATCH (u:User {id: $knownUserId})
 RETURN count(p) AS membershipCount;
 ```
 
-Kết quả kỳ vọng phải dựa trên **fixture/đối soát đã biết trước**, không chỉ “query không lỗi”. Cần kiểm tra vài traversal, index/constraint và khả năng ghi theo quyền tương ứng nếu dịch vụ yêu cầu. Không chạy xóa/rebuild graph production chỉ để thử RTO; diễn tập trên môi trường cô lập hoặc theo runbook được phê duyệt.
+Expected results must be based on **known fixtures/reconciliation**, not just "the query threw no error." Verify several traversals, indexes/constraints, and write capability under appropriate permissions if the service requires writes. Do not run deletions or rebuilds on production graphs just to test RTO; drill in an isolated environment or follow an approved runbook.
 
-## 10. Dữ liệu ở nhiều kho: RPO từng nơi chưa đủ bảo đảm nhất quán nghiệp vụ
+## 10. Data Across Multiple Stores: Per-Store RPO Is Insufficient for Business Consistency
 
-Một request có thể tạo đơn trong MongoDB, gửi sự kiện sang Cassandra, cập nhật cache Redis và cập nhật Neo4j. Những thao tác đó **không tạo thành một giao dịch ACID xuyên bốn kho** chỉ vì chúng nằm trong cùng một method Java.
+A single request might create an order in MongoDB, emit an event to Cassandra, update a Redis cache, and update Neo4j. Those operations **do not form an ACID transaction across four stores** merely because they reside in the same Java method.
 
 ```mermaid
 sequenceDiagram
     participant A as Java Order Service
-    participant M as MongoDB - nguồn đơn hàng
-    participant C as Cassandra - sự kiện
+    participant M as MongoDB - order source
+    participant C as Cassandra - events
     participant G as Neo4j - projection
     participant R as Redis - cache
-    A->>M: Ghi order + outbox (cùng transaction nếu hỗ trợ)
-    M-->>A: Ack sau commit
-    A->>C: Đồng bộ sự kiện theo checkpoint
-    A->>G: Dựng graph từ event
-    A->>R: Invalidate / cập nhật cache
+    A->>M: Write order + outbox (same transaction if supported)
+    M-->>A: Ack after commit
+    A->>C: Sync events by checkpoint
+    A->>G: Build graph from events
+    A->>R: Invalidate / update cache
 ```
 
-**Sơ đồ là một kiến trúc ví dụ**, không phải đặc tính tích hợp tự động của các driver. Nếu dùng transactional outbox, chỉ bảo đảm atomicity giữa bản ghi nghiệp vụ và outbox khi chúng được ghi bằng cùng transaction được database hỗ trợ. Việc phát tới Cassandra/Neo4j/Redis vẫn có thể bị lặp, chậm hoặc thất bại; consumer cần idempotency, checkpoint và cơ chế replay.
+**This diagram is an example architecture**, not a built-in automatic feature of the drivers. If using a transactional outbox, atomicity between the business record and outbox is only guaranteed when written within a database-supported transaction. Delivery to Cassandra/Neo4j/Redis can still be duplicated, delayed, or fail; consumers need idempotency, checkpoints, and replay mechanisms.
 
-### 10.1. Chọn nguồn có thẩm quyền (source of truth)
+### 10.1. Choosing the Authoritative Source (Source of Truth)
 
-Ví dụ một chính sách phục hồi:
+Example recovery policy:
 
-| Thành phần | Vai trò | Phục hồi theo thứ tự |
+| Component | Role | Recovery Order |
 | --- | --- | --- |
-| MongoDB | Nguồn đơn hàng được xác nhận. | Phục hồi dữ liệu và outbox tới điểm nhất quán đã chọn. |
-| Cassandra | Lịch sử sự kiện đồng bộ được tạo từ outbox (giả định có thể replay). | Đối soát offset/checkpoint; replay sự kiện thiếu. |
-| Neo4j | Graph phân tích/quan hệ dẫn xuất có thể tái tạo (nếu thiết kế như vậy). | Rebuild hoặc bổ sung các sự kiện còn thiếu. |
-| Redis | Cache dữ liệu truy vấn, không phải nguồn dữ liệu gốc (nếu thiết kế như vậy). | Flush **chỉ namespace cache thuộc ứng dụng** hoặc invalidate phiên bản cũ rồi warm-up. |
+| MongoDB | Authoritative source of confirmed orders. | Restore data and outbox to the selected consistent point. |
+| Cassandra | Synced event history generated from outbox (assumed replayable). | Reconcile offsets/checkpoints; replay missing events. |
+| Neo4j | Derived analytical/relationship graph that can be regenerated (if designed so). | Rebuild or backfill missing events. |
+| Redis | Query cache, not the origin data source (if designed so). | Flush **only the application's cache namespace** or invalidate stale versions, then warm up. |
 
-Bảng chỉ đúng **khi quyền sở hữu và khả năng replay thực sự được thiết kế như mô tả**. Nếu Cassandra lưu sự kiện duy nhất không có ở MongoDB, hoặc Neo4j chứa quan hệ tạo thủ công không thể tái dựng, chúng có RPO độc lập và phải phục hồi riêng.
+This table is only valid **when ownership and replayability are actually designed as described**. If Cassandra holds unique events absent from MongoDB, or Neo4j contains manually created relationships that cannot be reconstructed, they have independent RPOs and must be recovered separately.
 
-### 10.2. Recovery point phải nhất quán theo nghiệp vụ
+### 10.2. Recovery Point Must Be Business-Consistent
 
-Giả sử MongoDB được restore tới `10:00`, Cassandra chỉ có events tới `09:50`, còn Redis cache chứa trạng thái từ `10:05`. Nếu mở traffic ngay:
+Suppose MongoDB is restored to `10:00`, Cassandra only has events up to `09:50`, and Redis cache contains state from `10:05`. If traffic opens immediately:
 
-- Cassandra có thể thiếu lịch sử cho những đơn hàng đã được MongoDB khôi phục.
-- Redis có thể trả trạng thái **mới hơn** state mà MongoDB hiện có sau restore.
-- Neo4j có thể phản ánh quan hệ của những đơn chưa còn tồn tại tại recovery point.
+- Cassandra may lack history for orders already restored in MongoDB.
+- Redis may return state **newer** than the state MongoDB currently holds post-restore.
+- Neo4j may reflect relationships for orders that no longer exist at the recovery point.
 
-Cần chọn một **mốc nghiệp vụ nhất quán**, replay/rebuild dữ liệu dẫn xuất theo checkpoint, xóa hoặc đổi namespace cache cũ, rồi mới bật các luồng đọc phụ thuộc. RTO tính đến thời điểm chức năng quan trọng đạt tiêu chí; nếu chỉ mở HTTP nhưng trả dữ liệu sai, chưa đạt RTO.
+You must select a **consistent business milestone**, replay/rebuild derived data by checkpoint, clear or switch stale cache namespaces, and only then enable dependent read paths. RTO runs until critical functions meet criteria; merely opening HTTP while returning wrong data does not meet RTO.
 
-Đối với các thao tác đã gửi phản hồi thành công cho người dùng nhưng về sau bị mất khi restore, cần phương án **đối soát giao dịch, deduplication và thông báo** theo mức độ nghiệp vụ. Phục hồi kỹ thuật không tự xóa trách nhiệm với những giao dịch đã xác nhận.
+For operations that already returned a success response to users but were later lost upon restore, you need a plan for **transaction reconciliation, deduplication, and notification** per business severity. Technical recovery does not erase responsibility for acknowledged transactions.
 
-## 11. Từ mục tiêu RPO đến chu kỳ backup và yêu cầu log
+## 11. From RPO Objectives to Backup Cadence and Log Requirements
 
-Giả sử một tập dữ liệu chỉ có full snapshot cứ 30 phút/lần và không có log phục hồi. Nếu sự cố xảy ra ngay trước snapshot tiếp theo, độ mới dữ liệu phục hồi có thể kém hơn 30 phút khi tính thêm thời gian snapshot tạo/đẩy/lưu xác nhận và chênh lệch thời điểm nhất quán. Cần xây dựng ngân sách thay vì đồng nhất:
+Suppose a dataset only takes full snapshots every 30 minutes and has no recovery logs. If an incident occurs right before the next snapshot, recoverable data freshness can be worse than 30 minutes once you factor in snapshot creation/upload/commit confirmation times and consistency point skew. Build a budget rather than equating the two:
 
 ```text
 RPO_actual = incident_time - latest_proven_recoverable_data_time
 
-RPO_budget phải bao quát:
-- khoảng thời gian giữa các điểm dữ liệu nhất quán có thể phục hồi
-- độ trễ đưa backup/log tới nơi sống sót sau sự cố
-- độ trễ/thiếu hụt log hoặc replication theo failure domain
-- khả năng điểm mới nhất không dùng được vì backup lỗi/corrupt
+RPO_budget must cover:
+- interval between consistent recoverable data points
+- latency to ship backups/logs to a location surviving the incident
+- log or replication lag/gaps per failure domain
+- possibility that the latest point is unusable due to corrupt/failed backup
 ```
 
-Để đạt RPO ngắn, có thể kết hợp snapshot theo lịch và **chuỗi log tăng dần liên tục**, hoặc một bản sao độc lập có xác nhận độ bền phù hợp. Bản sao ở cùng fault domain không giải quyết mất toàn vùng; backup xa nhưng chuyển dữ liệu chậm cũng có thể không đạt mục tiêu.
+To achieve a short RPO, combine scheduled snapshots with a **continuous incremental log chain**, or an independent replica with appropriate durability acknowledgments. A replica in the same fault domain does not solve a full region loss; an offsite backup with slow transfer may also miss the target.
 
-### 11.1. Ví dụ tính toán
+### 11.1. Calculation Example
 
-Giả định yêu cầu RPO ≤ 10 phút, tốc độ ghi 100 sự kiện/giây, backup dữ liệu đầy đủ mỗi 60 phút.
+Assume a requirement of RPO ≤ 10 minutes, write rate of 100 events/second, and full data backup every 60 minutes.
 
-- Chỉ snapshot hàng giờ không đủ cơ sở để cam kết RPO 10 phút.
-- Nếu công cụ hỗ trợ PITR, có thể tạo snapshot mỗi giờ và chuyển log thường xuyên để điểm phục hồi tiến sát sự cố.
-- Cần kiểm tra **độ trễ log thực nhận ở vị trí DR**, tính liên tục và khả năng replay, không chỉ nhìn “backup job SUCCESS”.
-- Nếu điểm dữ liệu có thể phục hồi cuối cùng lùi 6 phút, khoảng mất có thể tương ứng khoảng 36.000 sự kiện ở tải giả định, trước khi xét replay từ nguồn khác.
+- Hourly snapshots alone cannot substantiate a 10-minute RPO commitment.
+- If the tooling supports PITR, you can take hourly snapshots and ship logs frequently so the recovery point stays close to the incident.
+- You must verify **actual log reception lag at the DR site**, continuity, and replayability—not just observe "backup job SUCCESS."
+- If the last recoverable data point trails by 6 minutes, the loss window could correspond to roughly 36,000 events at the assumed load, before considering replay from other sources.
 
-Một hệ thống có RPO 10 phút nên có cảnh báo khi **recovery-point lag** tiến tới ngưỡng, và cần phương án hành động khi backup/log pipeline bị gián đoạn. Nên đặt ngưỡng cảnh báo **sớm hơn** RPO để còn thời gian xử lý.
+A system with a 10-minute RPO should alert when **recovery-point lag** approaches the threshold and have an action plan when the backup/log pipeline stalls. Alert thresholds should be set **earlier** than the RPO to leave time for intervention.
 
-### 11.2. Phân biệt khả năng khôi phục và độ trễ sao chép
+### 11.2. Distinguishing Recoverability from Replication Lag
 
-Replication lag nhỏ không chứng minh backup có thể restore, và backup mới không bảo đảm event replay không bị hổng. Đối với mục tiêu bảo vệ lỗi logic hoặc ransomware, điểm phục hồi phải nằm ở kho backup độc lập, có quyền tối thiểu, có retention và khả năng xác minh tính toàn vẹn.
+Low replication lag does not prove a backup can be restored, and a recent backup does not guarantee event replay has no gaps. For protection against logic errors or ransomware, the recovery point must reside in an independent backup store with least privilege, retention, and integrity verification capability.
 
-Nếu công cụ ghi “latest backup 10:00”, hãy làm rõ đó là **thời gian bắt đầu chụp**, **kết thúc upload**, **timestamp snapshot nhất quán** hay **thời điểm log cuối đã được lưu**. Chỉ loại timestamp phù hợp mới dùng để tính RPO.
+If a tool reports "latest backup 10:00," clarify whether that is the **capture start time**, **upload completion time**, **consistent snapshot timestamp**, or **last archived log timestamp**. Only the appropriate timestamp may be used to calculate RPO.
 
-## 12. Từ mục tiêu RTO đến ngân sách thời gian cho từng bước
+## 12. From RTO Objectives to a Per-Step Time Budget
 
-RTO là **thời gian đầu-cuối của chức năng**, vì vậy phải tính cả phát hiện sự cố, kích hoạt runbook, phục hồi dữ liệu, cấu hình ứng dụng, đối soát và chuyển traffic.
+RTO is the **end-to-end duration of the function**, so it must include incident detection, runbook activation, data restoration, application configuration, reconciliation, and traffic switching.
 
-Một mô hình tuần tự để lập ngân sách:
+A sequential budgeting model:
 
 ```text
 RTO_budget >=
@@ -363,74 +363,74 @@ RTO_budget >=
 + T_warmup_to_minimum_service
 ```
 
-Công thức trên chỉ là xấp xỉ khi các bước thực hiện nối tiếp; nhiều bước có thể chạy song song, còn bước fail/retry có thể tăng đáng kể thời gian. Phải đo **đường găng (critical path)** của runbook trong diễn tập.
+This formula is only an approximation when steps execute sequentially; many steps can run in parallel, while failed steps/retries can substantially increase duration. Measure the **critical path** of the runbook during drills.
 
-### 12.1. Ví dụ ước lượng restore 90 GB
+### 12.1. Example: Estimating a 90 GB Restore
 
-Giả định cần tải 90 GB dữ liệu từ backup; **throughput hữu hiệu đo được** là khoảng 150 MB/giây. Nếu dùng đơn vị thập phân, thời gian truyền lý thuyết:
+Assume 90 GB of data must be downloaded from backup; **measured effective throughput** is around 150 MB/second. Using decimal units, the theoretical transfer time is:
 
 ```text
-T_copy ≈ 90.000 MB / 150 MB/s = 600 giây = 10 phút
+T_copy ≈ 90,000 MB / 150 MB/s = 600 seconds = 10 minutes
 ```
 
-Nếu thêm 3 phút phát hiện, 5 phút cấp hạ tầng, 8 phút replay và kiểm tra, 4 phút chuyển traffic/warm-up, tổng xấp xỉ **30 phút**, chưa kể checkpoint, retries, giới hạn IOPS, decompress, index rebuild hoặc chênh lệch hiệu năng khi có tải thực. Với RTO 15 phút, kế hoạch đó **không đạt** dù RPO có thể rất tốt.
+Adding 3 minutes for detection, 5 minutes for infrastructure provisioning, 8 minutes for replay and verification, and 4 minutes for traffic switching/warm-up yields approximately **30 minutes**, excluding checkpoints, retries, IOPS limits, decompression, index rebuilds, or performance differences under real load. Against a 15-minute RTO, that plan **fails** even if RPO is very strong.
 
-Không lấy băng thông mạng danh nghĩa làm tốc độ restore. Đo throughput đến datastore đích gồm download, giải mã, giải nén, ghi đĩa, rebuild index, replay log và xác minh. Restore 90 GB thành công trong một môi trường nhỏ chưa chứng minh khả năng restore kho dữ liệu production lớn hơn.
+Do not equate nominal network bandwidth with restore speed. Measure end-to-end throughput into the target datastore including download, decryption, decompression, disk writes, index rebuilds, log replay, and verification. Successfully restoring 90 GB in a small test environment does not prove restore capability for a larger production datastore.
 
-### 12.2. Chiến lược rút ngắn RTO
+### 12.2. Strategies to Shorten RTO
 
-- **Warm standby/hot standby:** chuẩn bị hạ tầng/replica hoặc môi trường DR trước khi lỗi; giảm thời gian provision và restore.
-- **Infrastructure as Code:** có thể dựng lại network, cluster, secret bindings, application config đã được quản lý và kiểm thử.
-- **Dữ liệu phân lớp:** ưu tiên phục hồi collection/keyspace/graph projection thiết yếu để mở một phần chức năng; cần điều kiện nhất quán và quyền rõ ràng.
-- **Đa vùng:** có thể giảm thời gian mất một vùng, nhưng tăng chi phí và yêu cầu thiết kế failover/data replication.
-- **Tự động smoke test và traffic switch:** giảm các thao tác thủ công chậm; cần cơ chế rollback khi dữ liệu/ứng dụng không đạt.
-- **Đường phục hồi cache:** có fallback/read-through giới hạn tải để Redis trống không biến thành sự cố thứ cấp cho MongoDB/Cassandra.
+- **Warm standby/hot standby:** pre-provision infrastructure/replicas or a DR environment before failures occur; cuts provisioning and restore times.
+- **Infrastructure as Code:** recreate managed and tested networks, clusters, secret bindings, and application configs consistently.
+- **Tiered data:** prioritize restoring essential collections/keyspaces/graph projections to restore partial functionality; requires clear consistency conditions and permissions.
+- **Multi-region:** can reduce outage time when a single region fails, though it increases cost and failover/data-replication design requirements.
+- **Automated smoke tests and traffic switching:** reduces slow manual steps; requires a rollback mechanism if data/application checks fail.
+- **Cache recovery path:** implement throttled fallback/read-through so an empty Redis does not trigger a secondary outage on MongoDB/Cassandra.
 
-Không hy sinh các kiểm tra về tính toàn vẹn, quyền truy cập và sự phù hợp của dữ liệu chỉ để công bố RTO nhanh hơn. Mở traffic vào cơ sở dữ liệu bị lệch phục hồi có thể gây sự cố nghiêm trọng hơn.
+Do not sacrifice integrity, permission, or data suitability checks solely to claim a faster RTO. Opening traffic to a mismatched restored database can cause a worse incident.
 
-## 13. Kế hoạch khôi phục có thể thực hiện: runbook và ownership
+## 13. Actionable Recovery Plan: Runbook and Ownership
 
-Một **runbook** phải viết cho người trực vận hành có thể thực hiện trong áp lực sự cố, không phụ thuộc hoàn toàn vào tác giả kiến trúc. Mẫu tối thiểu:
+A **runbook** must be written so an on-call operator can execute it under incident pressure without relying entirely on the architecture author. Minimum template:
 
-1. **Xác định kích hoạt:** service/region nào hỏng, mức ảnh hưởng, kịch bản nằm trong runbook nào và tiêu chí ra quyết định phục hồi.
-2. **Khoanh vùng lỗi:** chặn ghi sai, cô lập credential bị lộ hoặc dừng pipeline phát tán dữ liệu hỏng trước khi restore.
-3. **Chọn recovery point:** liệt kê backup/log hiện có và chọn điểm **sạch, nhất quán** trước lỗi, ghi nhận mức mất dữ liệu dự kiến.
-4. **Chuẩn bị môi trường:** kiểm tra quyền truy cập backup, khóa giải mã, hạ tầng, phiên bản database, cấu hình cluster, mạng và chính sách TLS.
-5. **Phục hồi dữ liệu:** chạy quy trình backup tool được hỗ trợ, theo dõi checksum/restore errors, thời gian và kích thước.
-6. **Đối soát liên kho:** replay events theo checkpoint, kiểm tra idempotency, rebuild projection/cache phụ thuộc, tránh giữ cache từ timeline cũ.
-7. **Smoke test nghiệp vụ:** kiểm tra đọc/ghi được phép, sample record/relationship, consistency, khả năng xác thực và hiệu năng cơ bản.
-8. **Mở lại traffic có kiểm soát:** theo dõi lỗi, latency và tải; có tiêu chí rollback hoặc giữ chức năng giảm cấp.
-9. **Ghi thời gian thực tế:** mốc bắt đầu sự cố, điểm dữ liệu khôi phục, thời điểm chức năng đạt tiêu chí, dữ liệu đã mất/khôi phục bằng replay.
-10. **Hậu kiểm:** xác định nguyên nhân và cải tiến backup schedule, RTO path, quyền, công cụ và runbook.
+1. **Identify trigger:** which service/region failed, impact scope, which runbook applies, and criteria to invoke recovery.
+2. **Contain the fault:** block corrupt writes, isolate compromised credentials, or halt pipelines propagating bad data before restoring.
+3. **Select recovery point:** list available backups/logs, select a **clean, consistent** point prior to the error, and record expected data loss.
+4. **Prepare environment:** verify backup access permissions, decryption keys, infrastructure, database version, cluster configuration, networking, and TLS policies.
+5. **Restore data:** run supported backup tool procedures, monitor checksum/restore errors, elapsed time, and size.
+6. **Cross-store reconciliation:** replay events by checkpoint, check idempotency, rebuild dependent projections/caches, and avoid retaining caches from the old timeline.
+7. **Business smoke test:** verify authorized reads/writes, sample records/relationships, consistency, authentication, and baseline performance.
+8. **Controlled traffic reopening:** monitor errors, latency, and load; keep rollback or degraded-mode criteria ready.
+9. **Record actual timings:** incident start time, recovered data point, timestamp when function met criteria, data lost/recovered via replay.
+10. **Postmortem:** identify root cause and improve backup schedules, RTO paths, permissions, tooling, and the runbook.
 
-Ở bước 4, phải xác nhận **backup còn có thể giải mã**: backup mã hóa không giúp được nếu khóa KMS hoặc chính sách IAM cần thiết cùng mất với vùng chính. Backup bất biến hoặc ngoài vùng cũng cần được bảo vệ khỏi xóa/sửa trái phép.
+In step 4, confirm that **backups are still decryptable**: encrypted backups are useless if the required KMS keys or IAM policies were lost along with the primary region. Immutable or out-of-region backups must also be protected from unauthorized deletion/modification.
 
-### 13.1. Chia trách nhiệm
+### 13.1. Dividing Responsibilities
 
-| Vai trò | Công việc chính khi DR |
+| Role | Primary DR Responsibility |
 | --- | --- |
-| Incident commander/on-call lead | Quyết định mức ảnh hưởng, kích hoạt DR, phối hợp mốc thời gian và thông báo. |
-| DBA/platform operator | Định danh backup sạch, dựng lại MongoDB/Redis/Cassandra/Neo4j và theo dõi restore. |
-| Java service owner | Chuyển cấu hình endpoint, kiểm tra client driver, timeout, retry, idempotency và smoke test chức năng. |
-| Data owner/business representative | Xác nhận điểm khôi phục, mức dữ liệu mất được, thứ tự ưu tiên và tính đúng đắn nghiệp vụ. |
-| Security/identity owner | Xác minh credential, secret/KMS, network/TLS và giới hạn truy cập backup/restore. |
+| Incident commander / on-call lead | Assess impact, declare DR, coordinate timelines and communications. |
+| DBA / platform operator | Identify clean backups, rebuild MongoDB/Redis/Cassandra/Neo4j, and monitor restores. |
+| Java service owner | Switch endpoint configs, verify client drivers, timeouts, retries, idempotency, and functional smoke tests. |
+| Data owner / business representative | Approve recovery point, acceptable data loss, priority order, and business correctness. |
+| Security / identity owner | Verify credentials, secrets/KMS, network/TLS, and backup/restore access restrictions. |
 
-Trong tổ chức nhỏ một người có thể kiêm nhiều vai trò, nhưng owner và quyền quyết định vẫn phải rõ. Không thiết kế quy trình yêu cầu truy cập thủ công bằng một credential không ai biết dùng hoặc không có người được ủy quyền lúc ngoài giờ.
+In small organizations one person may wear multiple hats, but ownership and decision authority must remain clear. Do not design a procedure requiring manual access with a credential nobody knows how to use or with no authorized personnel available after hours.
 
-## 14. Kiểm tra điều kiện “đã phục hồi” bằng ứng dụng Java
+## 14. Verifying "Restored" Status from the Java Application
 
-Một lệnh kết nối được tới MongoDB/Redis/Cassandra/Neo4j chỉ là **readiness kỹ thuật**, chưa đủ cho RTO chức năng. Sau restore cần smoke test bằng chính đường truy cập Java mà người dùng sẽ đi qua.
+A single successful connection to MongoDB/Redis/Cassandra/Neo4j is only **technical readiness**, insufficient for functional RTO. Post-restore smoke tests must exercise the same Java access paths users will take.
 
-| Mục tiêu kiểm tra | Ví dụ | Ý nghĩa |
+| Verification Goal | Example | Significance |
 | --- | --- | --- |
-| **Connectivity** | Driver có thể bắt tay TLS, xác thực và ping/query tối thiểu. | Xác nhận đường mạng, credential, endpoint đúng. |
-| **Read correctness** | Đọc một đơn đã biết qua repository với tenant/owner hợp lệ. | Kiểm tra schema, index, phân quyền và recovery point. |
-| **Write correctness** | Ghi bản ghi thử có namespace riêng, đọc lại rồi dọn. | Kiểm tra khả năng ghi sau failover và cấu hình write concern/consistency. |
-| **Cross-store consistency** | Đối soát MongoDB order với Cassandra event và Neo4j relationship cần có. | Phát hiện projection/event bị thiếu hoặc “đi trước” snapshot chính. |
-| **Cache state** | Cache Redis được invalidate/warm-up, không trả dữ liệu từ timeline cũ. | Tránh trả trạng thái sai sau restore. |
-| **Operational readiness** | Error rate, latency, pool saturation, replica lag, job replay backlog dưới ngưỡng. | Xác định có thể nhận traffic với tải tối thiểu yêu cầu. |
+| **Connectivity** | Driver completes TLS handshake, authenticates, and runs minimal ping/query. | Confirms network path, credentials, and endpoints are valid. |
+| **Read correctness** | Read a known order via repository with valid tenant/owner. | Checks schema, indexes, authorization, and recovery point. |
+| **Write correctness** | Write a test record in an isolated namespace, read it back, then clean up. | Verifies post-failover writability and write concern/consistency config. |
+| **Cross-store consistency** | Reconcile MongoDB order with expected Cassandra events and Neo4j relationships. | Detects missing projections/events or state "ahead of" the primary snapshot. |
+| **Cache state** | Redis cache invalidated/warmed, not returning old-timeline data. | Prevents serving stale state post-restore. |
+| **Operational readiness** | Error rate, latency, pool saturation, replica lag, replay backlog below thresholds. | Determines whether minimum required traffic load can be served. |
 
-Ví dụ một smoke test Java mức ứng dụng (hợp đồng do service định nghĩa):
+Example application-level Java smoke test (contract defined by the service):
 
 ```java
 record RecoveryCheckResult(
@@ -460,32 +460,32 @@ RecoveryCheckResult checkRecovery(
 }
 ```
 
-Mã minh họa use case, chưa có import/implementation của các interface. `writeReadAndDeleteIsolatedProbe()` phải thao tác trên tài nguyên test riêng được phép xóa; không tạo hoặc xóa ngẫu nhiên dữ liệu nghiệp vụ production. Không để readiness probe liên tục ghi nặng hoặc chạy các query scan toàn bộ.
+This snippet illustrates the use case and omits imports/implementations of the interfaces. `writeReadAndDeleteIsolatedProbe()` must operate on dedicated deletable test resources; never create or delete arbitrary production business records. Do not let continuous readiness probes run heavy writes or full-scan queries.
 
-Trong tình huống doanh nghiệp cho phép **degraded mode**, `safeToServeTraffic` có thể được định nghĩa theo tập tính năng bắt buộc, ví dụ cho phép đọc đơn hàng nhưng chưa cho chỉnh sửa và recommendation. Khi ấy báo cáo RTO phải nói rõ **chức năng nào** đã phục hồi; không công bố toàn hệ thống hồi phục đầy đủ nếu mới mở read-only mode.
+In situations where the business permits **degraded mode**, `safeToServeTraffic` can be defined around a mandatory feature subset—for example, allowing order reads while disabling edits and recommendations. In that case, RTO reporting must specify **which functions** were restored; do not declare full system recovery when only read-only mode is open.
 
-## 15. Diễn tập phục hồi và đo RPO/RTO thực tế
+## 15. Recovery Drills and Measuring Actual RPO/RTO
 
-Để chứng minh mục tiêu, cần thực hiện **recovery drill** định kỳ trên môi trường tách biệt hoặc theo kế hoạch có kiểm soát. Chọn các failure mode phù hợp với BIA, không chỉ thử một kịch bản thuận tiện.
+To prove objectives, conduct periodic **recovery drills** in an isolated environment or under a controlled plan. Select failure modes aligned with the BIA, not merely one convenient scenario.
 
-### 15.1. Bộ ca diễn tập gợi ý
+### 15.1. Suggested Drill Suite
 
-| Ca diễn tập | Điểm cần đo | Điều kiện đạt |
+| Drill Case | What to Measure | Pass Criteria |
 | --- | --- | --- |
-| Kill một node MongoDB trong replica set test | Failover, acknowledged writes, Java retry/reconnect. | API phục vụ lại trong RTO cho lỗi node; không vượt RPO đã thỏa thuận. |
-| Mất Redis cache test | Thời gian fallback và warm-up, tải trên source-of-truth. | Dịch vụ đạt mức phục vụ tối thiểu; không mất dữ liệu nghiệp vụ nguồn. |
-| Khôi phục Cassandra keyspace từ snapshot được hỗ trợ | Dung lượng/restore time, schema, partition, event checkpoint. | Dữ liệu đúng, tối thiểu theo RPO và service timeline đạt RTO. |
-| Restore Neo4j ở môi trường cô lập | Graph integrity, constraint/index, driver routing và truy vấn nghiệp vụ. | Node/relationship đúng; graph service sẵn sàng theo tiêu chí. |
-| Xóa nhầm dữ liệu trong môi trường DR thử nghiệm | Chọn recovery point trước lỗi, replay có lọc và đối soát. | Không phát lại thao tác sai; phục hồi trong ngân sách. |
-| Mất toàn vùng giả lập | KMS/secret, backup location, IaC, DNS, endpoint client. | Hệ DR tự chạy từ nguồn độc lập; đạt RPO/RTO tương ứng. |
-| Backup mới nhất bị hỏng/thiếu log | Fallback sang điểm cũ hơn, phát hiện lỗi checksum/chain. | Biết chính xác mức RPO vi phạm, báo cáo và áp dụng phương án xử lý. |
-| Consumer chạy trễ khi khôi phục đa kho | Thời gian replay, idempotency và cache invalidation. | Dữ liệu liên kho nhất quán trước khi mở tính năng cần phụ thuộc. |
+| Kill a MongoDB node in a test replica set | Failover, acknowledged writes, Java retry/reconnect. | API resumes serving within node-failure RTO; does not exceed agreed RPO. |
+| Loss of test Redis cache | Fallback and warm-up time, load on source of truth. | Service achieves minimum service level; zero loss of source business data. |
+| Restore Cassandra keyspace from supported snapshot | Restore throughput/time, schema, partitions, event checkpoints. | Data accurate, meets RPO minimum, and service timeline meets RTO. |
+| Restore Neo4j in isolated environment | Graph integrity, constraints/indexes, driver routing, and business queries. | Nodes/relationships accurate; graph service ready per criteria. |
+| Accidental deletion in test DR environment | Select pre-error recovery point, filtered replay, and reconciliation. | Bad operations not replayed; recovery within budget. |
+| Simulated full region loss | KMS/secrets, backup location, IaC, DNS, client endpoints. | DR system runs autonomously from independent source; meets target RPO/RTO. |
+| Latest backup corrupt / missing logs | Fallback to earlier point, detect checksum/chain errors. | Exact RPO breach quantified, reported, and mitigation applied. |
+| Delayed consumer during multi-store recovery | Replay duration, idempotency, and cache invalidation. | Cross-store data consistent before enabling dependent features. |
 
-**Không thử xóa dữ liệu thật để “kiểm tra RPO”** khi chưa có phạm vi và kế hoạch DR riêng được phê duyệt. Có thể tạo dữ liệu tổng hợp, đánh dấu write sequence hoặc timestamp trong môi trường diễn tập để đo chính xác.
+**Never deliberately delete real production data to "test RPO"** without an approved scope and dedicated DR plan. You can generate synthetic data with numbered write sequences or timestamps in a drill environment to measure accurately.
 
-### 15.2. Phương pháp đo bằng canary record có thứ tự
+### 15.2. Measurement Using Sequenced Canary Records
 
-Trong môi trường thử nghiệm, ứng dụng ghi các canary records với sequence tăng dần:
+In a test environment, the application writes canary records with monotonically increasing sequences:
 
 ```json
 {
@@ -496,13 +496,13 @@ Trong môi trường thử nghiệm, ứng dụng ghi các canary records với 
 }
 ```
 
-Sau restore, tìm `sequence` lớn nhất có mặt và kiểm tra không có khoảng trống bất hợp lệ trong chuỗi theo cơ chế ghi; so sánh với chuỗi đã được **ack** ở nguồn trước sự cố. Nếu có đồng bộ sự kiện sang Cassandra/Neo4j, xác định checkpoint tương ứng. Dựa vào event timestamp được chuẩn hóa và thứ tự ghi thực tế để ước lượng mất dữ liệu; không tin mù quáng đồng hồ của nhiều node nếu chúng chưa đồng bộ.
+After restore, find the highest present `sequence` and verify there are no invalid gaps according to the write mechanism; compare against the sequence **acknowledged** at the source prior to the incident. If events are synced to Cassandra/Neo4j, check the corresponding checkpoints. Estimate data loss using normalized event timestamps and actual write order; do not blindly trust clocks across unsynchronized nodes.
 
-Với giao dịch song song, sequence không nhất thiết đồng nghĩa commit order. Có thể dùng marker ghi tuần tự phục vụ thử nghiệm hoặc event ID/checkpoint gắn với log có tính thứ tự đủ rõ. Mục tiêu là đo được **dữ liệu đã được xác nhận nhưng không còn sau restore**, không chỉ đếm bản ghi.
+With concurrent transactions, sequence does not necessarily equal commit order. You can use a sequential test write marker or event ID/checkpoint tied to a sufficiently ordered log. The goal is to measure **acknowledged data missing after restore**, not just count records.
 
-### 15.3. Báo cáo sau diễn tập
+### 15.3. Post-Drill Report
 
-Một biên bản tối thiểu nên có:
+A minimal report should include:
 
 ```text
 Scenario: region-primary-unavailable
@@ -523,20 +523,20 @@ Notes:
 - 2 retry-related errors were observed during traffic switch
 ```
 
-Ghi thêm phiên bản database/driver, khối lượng dữ liệu, topology, tốc độ load, RPO lag trước sự cố, danh sách bước thủ công, độ trễ từng giai đoạn và bằng chứng kiểm chứng. Diễn tập trên dữ liệu 1 GB không đủ chứng minh RTO restore 2 TB của production.
+Also record database/driver versions, data volume, topology, load rate, pre-incident RPO lag, list of manual steps, per-phase latency, and verification evidence. A drill on 1 GB of data does not prove RTO for restoring 2 TB in production.
 
-## 16. Quan sát vận hành: phát hiện sớm nguy cơ không đạt RPO/RTO
+## 16. Operational Observability: Detecting RPO/RTO Risk Early
 
-Sự cố không phải lúc nào cũng xuất hiện bất ngờ. Pipeline backup/log/replication có thể chậm nhiều giờ trước khi cần restore. Nên theo dõi ít nhất:
+Incidents do not always strike without warning. Backup/log/replication pipelines can fall behind hours before a restore is needed. Monitor at least:
 
-- **Recovery-point lag:** thời gian kể từ điểm dữ liệu nhất quán mới nhất có thể phục hồi, theo **kho backup/DR độc lập** khi failure domain yêu cầu.
-- **Backup success và restore verification:** tỷ lệ job thành công, độ dài chain log, checksum, test restore gần nhất, backup bị thiếu/quá hạn.
+- **Recovery-point lag:** time elapsed since the latest consistent recoverable data point in the **independent backup/DR store** as required by the failure domain.
+- **Backup success and restore verification:** job success rate, log chain length, checksums, latest restore test, missing/overdue backups.
 - **Replication/failover readiness:** replica lag, node health, quorum/capacity, coordinator/primary availability, endpoint discovery.
-- **Restore capacity:** throughput download và ghi đĩa, lượng dữ liệu, thời gian index/replay, sức tải của DR environment.
-- **Ứng dụng Java:** p95/p99 của giao dịch chính, lỗi kết nối, retry, thời gian chờ pool, backlog event và mức tải fallback từ cache.
-- **Bảo mật backup:** tình trạng mã hóa, khả dụng của KMS/secret, kiểm soát quyền và cảnh báo xóa/sửa backup bất thường.
+- **Restore capacity:** download and disk write throughput, data volume, index/replay time, capacity of the DR environment.
+- **Java application:** p95/p99 of critical transactions, connection errors, retries, pool wait time, event backlog, and cache fallback load.
+- **Backup security:** encryption status, KMS/secret availability, access controls, and alerts on abnormal backup deletion/modification.
 
-Một dashboard có thể có các chỉ báo:
+A dashboard might display indicators such as:
 
 ```text
 recovery_point_lag_seconds{dataset="orders"} = 120
@@ -546,38 +546,38 @@ recovery_drill_rto_seconds{scenario="region_loss"} = 1440
 projection_replay_backlog{store="graph"} = 850
 ```
 
-Tên metric và con số chỉ là **minh họa thiết kế**. Cần tránh gắn tenant ID, document ID hoặc backup path có độ phân biệt cao vào nhãn metric; dùng phạm vi service/dataset đã chuẩn hóa. Metric `backup job succeeded` không có nghĩa nội dung backup đã restore được: nên có kiểm chứng checksum và restore thử theo lịch.
+Metric names and values are **design illustrations**. Avoid putting high-cardinality labels like tenant IDs, document IDs, or backup paths in metrics; use normalized service/dataset scopes. A `backup job succeeded` metric does not prove backup contents are restorable: schedule checksum checks and test restores.
 
-**Ngưỡng cảnh báo:** nếu RPO 5 phút, nên cảnh báo khi lag tăng gần 5 phút, ví dụ từ 2–3 phút tùy biến động, và có escalation trước khi vượt mục tiêu. Chọn ngưỡng theo lịch sử độ trễ, độ tin cậy của phép đo và thời gian cần để xử lý; không dùng một ngưỡng chung cho mọi dataset.
+**Alert thresholds:** if RPO is 5 minutes, alert as lag rises toward 5 minutes—for example at 2–3 minutes depending on variance—with escalation before breaching the target. Choose thresholds based on lag history, measurement reliability, and remediation lead time; do not apply one generic threshold to all datasets.
 
-## 17. Các sai lầm phổ biến khi đặt và chứng minh RPO/RTO
+## 17. Common Pitfalls When Setting and Proving RPO/RTO
 
-1. **“Có ba replica nên RPO = 0.”** Replication có thể bất đồng bộ hoặc cùng fault domain; xóa nhầm vẫn được nhân bản.
-2. **“Backup mỗi 5 phút nên RPO = 5 phút.”** Backup có thể chưa nhất quán, upload chưa xong, bị hỏng hoặc điểm phục hồi không mới như thời điểm job bắt đầu.
-3. **“RTO tính từ lúc on-call bắt đầu xử lý.”** Nếu nghiệp vụ đo từ thời điểm gián đoạn, thời gian phát hiện và quyết định cũng nằm trong RTO.
-4. **“Database đã lên là hoàn thành RTO.”** Driver, schema/index, API, quyền, cache, read model và smoke test vẫn có thể chưa sẵn sàng.
-5. **“Backup Redis không cần vì Redis là cache.”** Điều này chỉ đúng nếu **tất cả dữ liệu Redis thực sự tái tạo được** và chức năng fallback có năng lực đáp ứng.
-6. **“Cassandra có nhiều replica thì không cần backup.”** Repair và replica không quay về trước dữ liệu bị xóa hoặc thao tác ghi sai.
-7. **“Neo4j graph có thể dựng lại nên không cần đo RTO.”** Rebuild từ nguồn đúng có thể mất nhiều giờ/ngày và ảnh hưởng chức năng đang phụ thuộc graph.
-8. **“Mỗi kho đạt RPO thì trạng thái toàn ứng dụng đúng.”** Recovery points khác nhau có thể tạo lệch order, event, graph và cache.
-9. **“Chỉ đo restore trên dữ liệu nhỏ.”** Kết quả không đại diện thời gian khôi phục với dữ liệu thực, index lớn và peak workload.
-10. **“Backup có mã hóa là đủ.”** Cần kiểm tra key/KMS còn dùng được ở môi trường DR, tính bất biến, quyền phục hồi và lưu trữ ngoài failure domain.
-11. **“Có một diễn tập PASS thì mọi sự cố đều PASS.”** RPO/RTO là mục tiêu theo kịch bản; phải thử lỗi node, region, logic, backup corrupt và restore nhiều hệ.
-12. **“RPO thấp tự động đồng nghĩa RTO thấp.”** Log đủ mới nhưng tải/replay dữ liệu lớn có thể khiến restore kéo dài; phải thiết kế hai ngân sách độc lập.
+1. **"Three replicas means RPO = 0."** Replication can be asynchronous or share a fault domain; accidental deletions still replicate.
+2. **"Backups every 5 minutes means RPO = 5 minutes."** Backups can be inconsistent, unfinished uploading, corrupt, or represent a recovery point older than job start time.
+3. **"RTO starts when on-call begins working."** If the business measures from service disruption, detection and decision times are part of RTO.
+4. **"Database is up means RTO is met."** Drivers, schemas/indexes, APIs, permissions, caches, read models, and smoke tests may still be unready.
+5. **"Redis needs no backup because it's a cache."** True only if **all Redis data is genuinely regenerable** and fallback capacity can handle the load.
+6. **"Cassandra has multiple replicas so no backup is needed."** Repair and replicas do not roll back deleted data or bad writes.
+7. **"Neo4j graph can be rebuilt so RTO doesn't matter."** Rebuilding from source can take hours or days and impact graph-dependent features.
+8. **"If each store meets RPO, whole-application state is valid."** Different recovery points can create divergence across orders, events, graphs, and caches.
+9. **"Only measuring restores on small datasets."** Results do not represent recovery time for real volumes, large indexes, and peak workloads.
+10. **"Encrypted backups are enough."** You must verify keys/KMS remain usable in the DR environment, immutability, restore permissions, and storage outside the failure domain.
+11. **"One passing drill means every incident will pass."** RPO/RTO are per-scenario targets; test node, region, logic, corrupt-backup, and multi-store restores.
+12. **"Low RPO automatically yields low RTO."** Logs may be fresh, yet transferring/replaying massive data can make restores long; budget both independently.
 
-## 18. Bài tập thực hành và tiêu chí hoàn thành
+## 18. Practical Exercise and Completion Criteria
 
-**Bối cảnh:** ứng dụng Java lưu đơn hàng tại MongoDB, cache tại Redis, log sự kiện tại Cassandra và graph quan hệ ở Neo4j. Business owner yêu cầu đơn hàng mới nhất không mất quá 5 phút khi mất cả vùng chính, endpoint tra cứu đơn hàng hoạt động lại trong 30 phút và graph recommendation có thể phục hồi sau 4 giờ.
+**Context:** a Java application stores orders in MongoDB, caches in Redis, event logs in Cassandra, and relationship graphs in Neo4j. The business owner requires that recent orders suffer no more than 5 minutes of loss upon losing the primary region, the order lookup endpoint resumes within 30 minutes, and the recommendation graph recovers within 4 hours.
 
-Thực hiện:
+Tasks:
 
-1. **Lập ma trận RPO/RTO** cho bốn kho và các chức năng `orders.create`, `orders.read`, `timeline.read`, `recommendations`. Xác định kho nào là source of truth, kho nào có thể rebuild, và cách đối soát đơn hàng đã được ack.
-2. **Vẽ hai dòng thời gian:** sự cố mất một MongoDB node và sự cố xóa nhầm collection. Chỉ ra khi nào replication/failover đủ, khi nào phải restore backup/PITR và lựa chọn điểm trước lỗi.
-3. **Thiết kế ngân sách RPO:** đề xuất backup cadence, log/PITR hoặc nguồn replay tương ứng. Giải thích cách xác minh điểm dữ liệu cuối cùng thực sự phục hồi được; phân biệt với timestamp job “SUCCESS”.
-4. **Thiết kế ngân sách RTO:** ước lượng thời gian detect, provision, copy, replay, kiểm tra và switch. Nếu restore 90 GB với tốc độ hữu hiệu 150 MB/s, tính thời gian copy tối thiểu và phần thời gian còn lại dành cho các bước khác.
-5. **Diễn tập trên môi trường cô lập:** tạo canary/order records và checkpoints có sequence, thử failover, giả lập mất một vùng hoặc mất database test; restore vào môi trường sạch và xác nhận bằng repository Java.
-6. **Khôi phục đa kho:** đưa MongoDB về điểm nhất quán; xác định event Cassandra còn thiếu, graph Neo4j cần rebuild và Redis key nào cần invalidation; kiểm tra idempotency khi replay.
-7. **Viết smoke test nghiệp vụ:** xác thực, kiểm tra quyền tenant, đọc đơn đã biết, ghi/readback một bản ghi test, kiểm tra timeline và graph với các điều kiện chấp nhận cụ thể.
-8. **Viết báo cáo diễn tập:** ghi mốc sự cố, điểm phục hồi, thời gian phục vụ lại, thao tác đã được ack nhưng bị mất (nếu có), các bước có độ trễ lớn nhất và mức PASS/FAIL cho từng mục tiêu.
+1. **Build an RPO/RTO matrix** for the four stores and the functions `orders.create`, `orders.read`, `timeline.read`, and `recommendations`. Identify which stores are sources of truth, which are rebuildable, and how acknowledged orders are reconciled.
+2. **Draw two timelines:** losing one MongoDB node and accidentally deleting a collection. Indicate when replication/failover suffices and when backup/PITR restoration to a pre-error point is required.
+3. **Design the RPO budget:** propose backup cadence, log/PITR, or replay sources. Explain how to verify the actual latest recoverable data point, distinguishing it from a "SUCCESS" job timestamp.
+4. **Design the RTO budget:** estimate detection, provisioning, copy, replay, verification, and switching times. If restoring 90 GB at 150 MB/s effective throughput, calculate minimum copy time and allocate remaining time for other steps.
+5. **Drill in an isolated environment:** generate sequenced canary/order records and checkpoints, test failover, simulate losing a region or test database, restore into a clean environment, and verify via Java repositories.
+6. **Multi-store recovery:** bring MongoDB to a consistent point; identify missing Cassandra events, Neo4j graphs needing rebuild, and Redis keys needing invalidation; verify replay idempotency.
+7. **Write business smoke tests:** authenticate, verify tenant authorization, read a known order, write/readback a test record, and verify timeline and graph against concrete acceptance conditions.
+8. **Write a drill report:** record incident timestamp, recovery point, service restoration time, lost acknowledged operations (if any), highest-latency steps, and PASS/FAIL status per objective.
 
-**Tiêu chí hoàn thành:** phân biệt đúng RPO, RTO và khả năng chịu lỗi; đặt mục tiêu theo chức năng và failure scenario; chọn giải pháp backup/replication/PITR/replay phù hợp đặc tính MongoDB, Redis, Cassandra, Neo4j; chứng minh bằng restore và smoke test thực tế rằng dữ liệu nhất quán, ứng dụng phục vụ lại trong thời gian mục tiêu và các giới hạn còn lại được ghi nhận rõ.
+**Completion criteria:** accurately distinguish RPO, RTO, and fault tolerance; set objectives by function and failure scenario; select backup/replication/PITR/replay solutions suited to MongoDB, Redis, Cassandra, and Neo4j characteristics; prove through actual restores and smoke tests that data is consistent, the application serves again within target times, and remaining limitations are clearly documented.

@@ -1,18 +1,18 @@
-# Ghép theo điều kiện thời gian và phạm vi tương quan
+# Joining by Time Conditions and Correlation Scope
 
-Trong pipeline **DATA_PROCESSING**, chỉ có khóa giống nhau chưa đủ để kết luận hai bản ghi phải được ghép với nhau. Một người dùng có thể tạo nhiều phiên đăng nhập, một sản phẩm có nhiều phiên bản giá, một giao dịch thanh toán có thể đến trước khi sự kiện đơn hàng được xử lý, và một thiết bị có thể gửi lại dữ liệu sau vài phút mất mạng. Nếu join chỉ theo `userId`, `productId` hoặc `orderId` mà không xét **thời gian** và **phạm vi tương quan**, hệ thống có thể ghép nhầm các sự kiện không liên quan, nhân bản kết quả hoặc chọn sai giá trị tham chiếu.
+In a **DATA_PROCESSING** pipeline, identical keys alone are not enough to conclude two records should be joined. A user can initiate multiple login sessions, a product can have multiple price versions, a payment transaction can arrive before its order event is processed, and a device can resend data after minutes offline. Joining solely on `userId`, `productId`, or `orderId` without evaluating **time** and **correlation scope** risks linking unrelated events, multiplying outputs, or picking stale reference values.
 
-Trong chương **Ghép và làm giàu**, bài này tập trung vào **temporal join** (ghép có điều kiện thời gian) và **correlation scope** (phạm vi những bản ghi được phép đối chiếu). Đây là nền tảng để thiết kế đúng các bước chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng **Java Collections và Stream API**; đồng thời giải quyết trạng thái, cửa sổ thời gian, dữ liệu đến muộn, điều tiết tải, xử lý lỗi và kiểm chứng kết quả trong **batch, streaming, xử lý phân tán**.
+Within **Joining and Enrichment**, this lesson focuses on **temporal joins** (joining with time conditions) and **correlation scope** (the boundary of records eligible to match). These form the foundation for designing normalization, filtering, transformation, grouping, joining, and aggregation steps with **Java Collections and the Stream API**, while managing state, time windows, late-arriving data, backpressure, error handling, and result verification across **batch, streaming, and distributed processing**.
 
-## 1. Vì sao join cùng khóa vẫn có thể sai?
+## 1. Why Can Same-Key Joins Still Go Wrong?
 
-Xét bài toán gắn một lượt nhấp quảng cáo (*click*) với một lượt hiển thị (*impression*) trước đó. Quy tắc giả định:
+Consider attributing an ad *click* to a preceding *impression*. Hypothetical rule:
 
-> Một click chỉ được liên kết với impression của **cùng người dùng và cùng chiến dịch**; impression phải phát sinh **không muộn hơn click** và **chưa quá 10 phút trước click**. Nếu có nhiều impression hợp lệ, chọn impression **mới nhất theo event time**, sau đó phân xử hòa bằng `impressionId` tăng dần.
+> A click links only to an impression for the **same user and same campaign**; the impression must occur **no later than the click** and **less than 10 minutes before the click**. If multiple impressions qualify, pick the **newest by event time**, breaking ties by ascending `impressionId`.
 
-Dữ liệu cùng ngày, cùng múi giờ `Asia/Ho_Chi_Minh`:
+Data on the same date in timezone `Asia/Ho_Chi_Minh`:
 
-| Loại | ID | userId | campaignId | Event time |
+| Type | ID | userId | campaignId | Event time |
 |---|---|---|---|---|
 | Impression | I1 | U1 | A | 10:00:00 |
 | Impression | I2 | U1 | A | 10:06:00 |
@@ -24,23 +24,23 @@ Dữ liệu cùng ngày, cùng múi giờ `Asia/Ho_Chi_Minh`:
 | Click | C4 | U1 | B | 10:02:00 |
 | Click | C5 | U1 | A | 10:16:00 |
 
-Nếu join chỉ theo `userId`, C1 có thể ghép với I1, I2 **và I4**, dù I4 thuộc chiến dịch khác. Nếu chỉ theo `campaignId`, C1 còn có thể ghép với I3 của người dùng khác. Nếu lọc đúng khóa nhưng không giới hạn thời gian, C2 sẽ ghép cả I1/I2 dù quá hạn.
+Joining only on `userId` matches C1 to I1, I2, **and I4**, even though I4 belongs to another campaign. Joining only on `campaignId` lets C1 match I3 from another user. Filtering keys properly without a time bound lets C2 match I1/I2 despite exceeding the window.
 
-Kết quả đúng theo **quy tắc minh họa**:
+Correct output under the **illustrative rule**:
 
-| Click | Impression được chọn | Giải thích |
+| Click | Chosen impression | Explanation |
 |---|---|---|
-| C1 | **I2** | I1 và I2 đều hợp lệ; I2 gần C1 hơn |
-| C2 | **Không có** | C2 cách I2 11 phút, vượt giới hạn |
-| C3 | **I3** | Cùng U2/A, cách 8 phút |
-| C4 | **I4** | Cùng U1/B, sự kiện cùng thời điểm được phép ghép |
-| C5 | **Không có** | C5 đúng mốc 10 phút sau I2, **bị loại** vì dùng khoảng nửa mở |
+| C1 | **I2** | Both I1 and I2 qualify; I2 is closer to C1 |
+| C2 | **None** | C2 is 11 minutes after I2, past the limit |
+| C3 | **I3** | Same U2/A, 8 minutes apart |
+| C4 | **I4** | Same U1/B; simultaneous events are allowed to match |
+| C5 | **None** | C5 is exactly 10 minutes after I2, **excluded** by the half-open interval |
 
-Dữ liệu này có **5 click**, **3 click ghép được** và **2 click chưa tìm thấy impression hợp lệ**. “Không ghép được” chưa đồng nghĩa “sự kiện lỗi”; phải định nghĩa riêng cách xử lý bản ghi thiếu đối tác.
+This dataset has **5 clicks**, **3 matched clicks**, and **2 clicks without a qualifying impression**. "Unmatched" does not automatically mean "bad event"; handling for records lacking counterparts must be explicitly defined.
 
-## 2. Hợp đồng join gồm ba phần độc lập
+## 2. A Join Contract Has Three Independent Parts
 
-Một temporal join có thể xem là ba điều kiện kết hợp:
+A temporal join can be expressed as three combined conditions:
 
 ~~~text
 MATCH(left, right)
@@ -49,61 +49,61 @@ MATCH(left, right)
       AND QUALITY_CONDITION(left, right)
 ~~~
 
-**Phạm vi tương quan** xác định các bản ghi nào thuộc cùng ngữ cảnh nghiệp vụ; **điều kiện thời gian** chọn các bản ghi trong khoảng hợp lệ; **điều kiện chất lượng** loại bản ghi sai schema, trùng ID, khác trạng thái hoặc không đạt các ràng buộc cần thiết.
+**Correlation scope** determines which records belong to the same business context; the **time condition** selects records within the valid interval; the **quality condition** excludes records with malformed schemas, duplicate IDs, wrong statuses, or unmet constraints.
 
-| Thành phần | Câu hỏi | Ví dụ |
+| Component | Question | Example |
 |---|---|---|
-| Khóa tương quan | Bản ghi nào cùng thực thể hoặc yêu cầu? | `(tenantId,userId,campaignId)` |
-| Chiều thời gian | Vế phải phải xảy ra trước, sau hay quanh vế trái? | Impression không muộn hơn click |
-| Khoảng hợp lệ | Chênh lệch nào được phép? | Trong vòng 10 phút |
-| Biên khoảng | Có bao gồm thời điểm bắt đầu/kết thúc? | `[start,end)` |
-| Đồng hồ | Dùng event time, ingestion time hay processing time? | `occurredAt` của từng sự kiện |
-| Cardinality | Một bản ghi trái ghép tối đa bao nhiêu bản ghi phải? | Mỗi click chọn tối đa một impression |
-| Phân xử nhiều ứng viên | Bản nào thắng nếu nhiều bản hợp lệ? | Mới nhất, hòa theo ID tăng |
-| Bản không khớp | Bỏ, giữ với null, chờ hay quarantine? | Giữ click với `UNMATCHED` |
-| Sự kiện đến muộn | Có sửa kết quả đã công bố không? | Upsert theo `clickId` trong thời hạn |
-| Retention | Lưu state bao lâu để chờ đối tác? | Theo điều kiện thời gian + watermark/lateness |
-| Replay | Có tính lại an toàn không? | Dedup theo event ID và sink idempotent |
+| Correlation key | Which records belong to the same entity or request? | `(tenantId,userId,campaignId)` |
+| Time direction | Must the right side occur before, after, or around the left? | Impression no later than click |
+| Valid range | What time difference is permitted? | Within 10 minutes |
+| Interval boundaries | Are start/end timestamps inclusive? | `[start,end)` |
+| Clock | Use event time, ingestion time, or processing time? | Each event's `occurredAt` |
+| Cardinality | At most how many right records can one left record match? | Each click picks at most one impression |
+| Multi-candidate tie-breaking | Which wins if several qualify? | Newest, ties broken by ascending ID |
+| Unmatched records | Drop, keep as null, wait, or quarantine? | Keep click as `UNMATCHED` |
+| Late arrivals | Update previously published outputs? | Upsert by `clickId` within deadline |
+| Retention | How long to hold state waiting for counterparts? | Driven by time condition + watermark/lateness |
+| Replay | Can results recompute safely? | Dedup by event ID and idempotent sink |
 
-**Không nên dùng một phép join thay cho tất cả các quyết định này.** Ví dụ `Map.get(key)` có thể trả được một bản ghi nhưng không chứng minh bản ghi đó đúng thời điểm, đúng phiên bản và đúng yêu cầu tương quan.
+**Never let a bare join substitute for these decisions.** For example, `Map.get(key)` might return a record without verifying it has the right timestamp, version, or correlation scope.
 
-## 3. Phạm vi tương quan: khóa đầy đủ và ranh giới nghiệp vụ
+## 3. Correlation Scope: Full Keys and Business Boundaries
 
-*Correlation scope* là tập điều kiện giới hạn những bản ghi **được phép** so khớp. Nó không đồng nghĩa với chỉ một chuỗi `correlationId`; phạm vi có thể bao gồm tenant, người dùng, phiên, chiến dịch, đơn hàng, loại sự kiện, phiên bản nghiệp vụ và thời gian.
+*Correlation scope* is the set of conditions bounding which records **are eligible** to match. It is not merely a single `correlationId` string; scope can span tenant, user, session, campaign, order, event type, business version, and time.
 
-### Khóa quá rộng làm ghép nhầm
+### Overly Broad Keys Cause Mis-Joins
 
-Ví dụ chỉ dùng `userId=U1` khi gắn click với impression sẽ ghép nhầm chiến dịch A với B. Trong hệ thống đa thuê bao (*multi-tenant*), nếu ID người dùng chỉ duy nhất trong từng tenant, thiếu `tenantId` còn có thể làm dữ liệu tenant này liên kết với tenant khác — không chỉ sai số liệu mà còn là lỗi ranh giới truy cập dữ liệu.
+Using only `userId=U1` when attributing clicks to impressions mixes campaign A with campaign B. In multi-tenant systems, if user IDs are unique only within each tenant, omitting `tenantId` can link data across tenants—creating not just wrong metrics, but a data-access boundary breach.
 
-### Khóa quá hẹp làm mất các liên kết hợp lệ
+### Overly Narrow Keys Drop Valid Links
 
-Nếu nguồn tạo `requestId` mới mỗi lần retry, dùng `requestId` làm khóa join có thể làm hai bản phát lại của cùng một giao dịch không gặp nhau. Ngược lại, dùng `sessionId` khi phiên bị xoay giữa một quy trình hợp lệ có thể khiến mất liên kết.
+If a source generates a fresh `requestId` on every retry, using `requestId` as the join key prevents two deliveries of the same transaction from meeting. Likewise, using `sessionId` when sessions rotate mid-flow breaks valid links.
 
-**Nguyên tắc thiết kế:**
+**Design principles:**
 
-1. Xác định **thực thể hoặc tiến trình nghiệp vụ** cần đối chiếu: một giao dịch, một phiên, một chiến dịch, một chuyến hàng, một mẫu cảm biến.
-2. Chọn khóa **ổn định đủ lâu** trong phạm vi đó; không lấy ID tạm của một kết nối thay thế ID nghiệp vụ.
-3. Bổ sung **namespace/tenant/source** nếu ID chỉ duy nhất trong một phạm vi con.
-4. Nếu bản ghi có `correlationId`, kiểm tra nó được tạo khi nào, có duy nhất hay bị tái sử dụng, có được truyền xuyên các dịch vụ không.
-5. Xác định khóa sau khi chuẩn hóa theo schema. Không tự `trim`/chuyển chữ thường/bỏ dấu nếu các ID đó có ngữ nghĩa phân biệt.
-6. Xử lý khóa `null`, thiếu và sai kiểu bằng nhánh validation/quarantine thay vì gom tất cả thành một nhóm `null`.
-7. Bảo đảm nguồn hoặc bảng tham chiếu được phép sử dụng cho tenant/nhóm tương ứng trước khi ghép.
+1. Identify the **entity or business process** to correlate: a transaction, session, campaign, shipment, or sensor reading.
+2. Pick a key **stable long enough** across that scope; never let a transient connection ID stand in for a business ID.
+3. Add **namespace/tenant/source** when IDs are unique only within a sub-scope.
+4. When using `correlationId`, verify when it is minted, whether it is unique or reused, and whether it propagates across services.
+5. Normalize keys per schema rules. Never silently `trim`/lowercase/strip diacritics if those IDs carry distinct meanings.
+6. Route `null`, missing, or wrongly typed keys to validation/quarantine rather than lumping them all under one `null` group.
+7. Verify that the source or reference table is authorized for the corresponding tenant/group before joining.
 
-### Phân biệt event ID, entity ID và correlation ID
+### Distinguishing Event ID, Entity ID, and Correlation ID
 
-| Trường | Mục đích chính | Có thường thay nhau được không? |
+| Field | Primary purpose | Usually interchangeable? |
 |---|---|---|
-| `eventId` | Nhận diện **một sự kiện** để chống replay | Không — nhiều sự kiện thuộc một thực thể |
-| `orderId` hoặc entity ID | Nhận diện **thực thể** trong nghiệp vụ | Không — một đơn có thể có nhiều sự kiện |
-| `correlationId` / trace ID | Ghép các bước của cùng luồng xử lý hoặc yêu cầu | Không — trace có thể đổi khi retry hoặc chỉ có trong một request |
-| `sessionId` | Giới hạn theo một phiên | Không — phiên có thời hạn và quy tắc xoay |
-| `tenantId` | Phân vùng không gian định danh và quyền truy cập | Thường là **một phần** khóa, không phải khóa join duy nhất |
+| `eventId` | Identify **one event** to prevent replay duplicates | No — many events belong to one entity |
+| `orderId` or entity ID | Identify a business **entity** | No — one order can have many events |
+| `correlationId` / trace ID | Link steps of one processing flow or request | No — traces can change on retry or span only one request |
+| `sessionId` | Bound a single session | No — sessions expire and rotate |
+| `tenantId` | Partition identity space and access control | Typically **part** of a key, rarely the sole join key |
 
-Ví dụ cho click/impression, khóa `(userId,campaignId)` được dùng **chỉ vì giả định tất cả dữ liệu cùng tenant**. Production đa tenant phải đưa `tenantId` vào cả schema, validation, correlation key và chính sách phân vùng.
+In the click/impression example, `(userId,campaignId)` works **only under the assumption all data shares one tenant**. Multi-tenant production systems must put `tenantId` into schemas, validation, correlation keys, and partitioning policies.
 
-## 4. Điều kiện thời gian: hướng, biên và kiểu thời gian
+## 4. Time Conditions: Direction, Boundaries, and Time Semantics
 
-Với impression `i` và click `c`, quy tắc là:
+For impression `i` and click `c`, the rule is:
 
 ~~~text
 scope(i) = scope(c)
@@ -111,48 +111,48 @@ AND i.occurredAt <= c.occurredAt
 AND c.occurredAt < i.occurredAt + 10 minutes
 ~~~
 
-Tương đương khi các timestamp và phép toán nằm trong miền hợp lệ:
+Equivalently, when timestamps and arithmetic lie in valid bounds:
 
 ~~~text
 0 <= c.occurredAt - i.occurredAt < 10 minutes
 ~~~
 
-Đây là **khoảng nửa mở**: impression ở đúng thời điểm click được phép ghép; impression cách click đúng **10 phút** không được ghép. Quy ước này phải được kiểm tra tại biên và được dùng đồng nhất giữa Java, SQL và engine streaming.
+This is a **half-open interval**: an impression at the exact click time can match; an impression exactly **10 minutes** before the click cannot. Test this boundary explicitly and enforce identical semantics across Java, SQL, and streaming engines.
 
-### Các dạng temporal join thường gặp
+### Common Temporal Join Patterns
 
-| Dạng | Ví dụ điều kiện | Bài toán |
+| Pattern | Example condition | Use case |
 |---|---|---|
-| **Range/interval join** | `0 <= paymentTime - orderTime < 30m` | Payment trong 30 phút sau đơn |
-| **Khoảng đối xứng** | `abs(tA - tB) <= 5s` | Ghép hai phép đo gần thời điểm nhau |
-| **As-of join** | Chọn phiên bản gần nhất với `validFrom <= eventTime` | Làm giàu giá tại thời điểm giao dịch |
-| **Validity interval join** | `validFrom <= t AND t < validTo` | Chọn bản ghi tham chiếu đúng khoảng hiệu lực |
-| **Session-scoped join** | Cùng session và trong khoảng phiên có hiệu lực | Ghép hành vi người dùng theo phiên |
-| **Windowed join** | Hai nguồn cùng key và cùng cửa sổ thời gian | Ghép sự kiện thuộc một cửa sổ xử lý |
+| **Range/interval join** | `0 <= paymentTime - orderTime < 30m` | Payments within 30 minutes after order |
+| **Symmetric interval** | `abs(tA - tB) <= 5s` | Pairing two readings occurring close together |
+| **As-of join** | Pick latest version with `validFrom <= eventTime` | Price enrichment at transaction time |
+| **Validity interval join** | `validFrom <= t AND t < validTo` | Selecting reference record for effective interval |
+| **Session-scoped join** | Same session within active session window | Correlating user actions per session |
+| **Windowed join** | Two sources sharing key and time window | Joining events within a processing window |
 
-**Interval join và as-of join không đồng nghĩa.** Interval join có thể tạo **nhiều** cặp trong một khoảng; as-of join thường chọn **một phiên bản phù hợp nhất** theo thứ tự thời gian. Nếu yêu cầu mỗi bản ghi trái có tối đa một đối tác, cần quy tắc chọn ứng viên hoặc ràng buộc dữ liệu, không chỉ một khoảng thời gian.
+**Interval joins and as-of joins are not synonymous.** An interval join can yield **multiple** pairs inside a window; an as-of join typically selects **the single best version** in chronological order. If each left record may have at most one partner, define candidate-selection rules or data constraints rather than a time interval alone.
 
-### Event time, ingestion time và processing time
+### Event Time, Ingestion Time, and Processing Time
 
-- **Event time** trả lời “sự kiện thực sự xảy ra khi nào?”, phù hợp truy vấn theo quan hệ nghiệp vụ và lịch sử.
-- **Ingestion time** trả lời “hệ thống nhận sự kiện khi nào?”, phù hợp quan sát tải và độ trễ ingest.
-- **Processing time** trả lời “worker xử lý nó khi nào?”, chịu ảnh hưởng queue, retry và tải.
+- **Event time** answers "when did the event actually happen?", fitting business relationships and historical queries.
+- **Ingestion time** answers "when did the system receive the event?", fitting load and ingest-lag monitoring.
+- **Processing time** answers "when did the worker process it?", affected by queues, retries, and load.
 
-Ví dụ impression phát sinh lúc 10:00 nhưng gửi đến 10:07; click phát sinh lúc 10:04 và được nhận lúc 10:05. Theo **event time**, impression xảy ra trước click. Theo **ingestion time**, click đến trước impression. Nếu chọn sai đồng hồ, kết quả join đảo khác dù nghiệp vụ không thay đổi.
+For instance, an impression occurs at 10:00 yet arrives at 10:07; a click occurs at 10:04 and arrives at 10:05. By **event time**, the impression preceded the click. By **ingestion time**, the click arrived before the impression. Picking the wrong clock flips the join outcome even though business facts didn't change.
 
-Timestamp nên dùng `Instant` (UTC/offset rõ ràng) hoặc dạng tương đương. Chỉ dùng `LocalDateTime` khi có hợp đồng timezone kèm theo; không trừ hai timestamp từ máy khác nhau rồi mặc định đồng hồ đã đồng bộ. Đối với dữ liệu IoT, sai lệch đồng hồ nguồn có thể làm một sự kiện “đến trước khi xảy ra”; cần kiểm tra độ tin cậy clock, không tự sửa thời điểm phát sinh theo giờ worker.
+Use `Instant` (explicit UTC/offset) or equivalent for timestamps. Use `LocalDateTime` only alongside an explicit timezone contract; never subtract timestamps from separate machines assuming synchronized clocks. With IoT data, source clock skew can make an event appear to "arrive before it occurred"; validate clock reliability rather than silently rewriting occurrence times to worker clocks.
 
-## 5. Ví dụ Java 17: ghép đúng phạm vi và chọn ứng viên mới nhất
+## 5. Java 17 Example: Scoping Correctly and Picking the Latest Candidate
 
-Ví dụ sau sử dụng dữ liệu ở mục 1, dùng `record` để giữ cấu trúc và `Instant` để so sánh các thời điểm tuyệt đối. Nó có thể đặt trong file `TemporalCorrelationJoin.java` và chạy với Java 17.
+The example uses the dataset from Section 1, employing `record`s for structure and `Instant` for comparing absolute instants. Place it in `TemporalCorrelationJoin.java` and run with Java 17.
 
-**Chính sách được cài đặt:**
+**Implemented policy:**
 
-- Hai sự kiện cùng `userId` và `campaignId`.
-- Click xảy ra trong `[impressionTime, impressionTime + 10 phút)`.
-- Nếu nhiều impression hợp lệ, chọn cái **mới nhất**; nếu trùng timestamp, dùng `impressionId` **tăng dần** để phá hòa.
-- Mỗi click cho tối đa một kết quả khớp. Click không có đối tác vẫn được trả về với `Optional.empty()`.
-- Ví dụ giả định ID hợp lệ và không có sự kiện trùng; lớp ingest phải validation/dedup trước.
+- Both events share `userId` and `campaignId`.
+- Click falls inside `[impressionTime, impressionTime + 10 minutes)`.
+- Among multiple qualifying impressions, pick the **newest**; break timestamp ties by **ascending `impressionId`**.
+- Each click gets at most one match. Unmatched clicks still return with `Optional.empty()`.
+- Assumes valid IDs and no duplicate events; ingestion must validate and deduplicate beforehand.
 
 ~~~java
 import java.time.Duration;
@@ -196,12 +196,12 @@ public final class TemporalCorrelationJoin {
     record MatchResult(String clickId, Optional<String> impressionId) {}
 
     static boolean withinWindow(Impression imp, Click click) {
-        // Các sự kiện phải cùng phạm vi.
+        // Events must share the same correlation scope.
         if (!imp.scope().equals(click.scope())) {
             return false;
         }
 
-        // Khoảng [impressionTime, impressionTime + 10 phút).
+        // Interval [impressionTime, impressionTime + 10 minutes).
         return !click.occurredAt().isBefore(imp.occurredAt())
                 && click.occurredAt().isBefore(
                         imp.occurredAt().plus(WINDOW));
@@ -212,8 +212,8 @@ public final class TemporalCorrelationJoin {
 
         Comparator<Impression> preference = Comparator
                 .comparing(Impression::occurredAt)
-                .reversed()                       // Thời điểm gần nhất
-                .thenComparing(Impression::impressionId); // Hòa theo ID
+                .reversed()                       // Most recent timestamp
+                .thenComparing(Impression::impressionId); // Tie-break by ID
 
         Optional<String> chosen = impressions.stream()
                 .filter(imp -> withinWindow(imp, click))
@@ -229,7 +229,7 @@ public final class TemporalCorrelationJoin {
         Scope u1b = new Scope("U1", "B");
         Scope u2a = new Scope("U2", "A");
 
-        // Thời gian UTC tương đương 10:xx tại Asia/Ho_Chi_Minh.
+        // UTC timestamps matching 10:xx in Asia/Ho_Chi_Minh.
         List<Impression> impressions = List.of(
                 new Impression("I1", u1a,
                         Instant.parse("2026-11-29T03:00:00Z")),
@@ -272,7 +272,7 @@ public final class TemporalCorrelationJoin {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 C1 -> I2
@@ -283,18 +283,18 @@ C5 -> UNMATCHED
 clicks=5 matched=3 unmatched=2
 ~~~
 
-Điểm quan trọng:
+Key takeaways:
 
-1. Một click không có impression được biểu diễn bằng **`Optional.empty()`**, không làm biến mất khỏi kết quả khi nghiệp vụ cần kiểm toán unmatched.
-2. `Instant` có thứ tự thời điểm rõ ràng; ví dụ dùng một ngày/múi giờ nhất quán.
-3. Hàm `withinWindow` được viết sao cho điều kiện biên nhìn thấy ngay trong mã. Nếu timestamp dữ liệu thực tế có thể sát giới hạn cực đại của `Instant`, phép cộng `plus(WINDOW)` cần kiểm tra miền hoặc triển khai công thức so sánh tránh overflow.
-4. `sorted` cùng khóa phụ tạo lựa chọn xác định khi nhiều ứng viên tồn tại; không trông chờ thứ tự nhận từ nhiều partition.
-5. Ví dụ dùng thuật toán duyệt tất cả impression cho từng click để dễ học, chi phí có thể tới **O(C × I)** phép kiểm tra với C click và I impression. Dữ liệu lớn cần index theo scope/thời gian, không dùng lại nguyên xi cách quét toàn bộ.
-6. Nếu chính sách cần **một impression chỉ được tiêu thụ cho một click**, ví dụ này **chưa** đáp ứng. Đó là bài toán matching một-một phải quản lý trạng thái sử dụng và quy tắc ưu tiên giữa nhiều click.
+1. An unmatched click is modeled with **`Optional.empty()`**, never silently dropped when business rules require auditing unmatched records.
+2. `Instant` establishes unambiguous chronological ordering; the example uses a consistent date and timezone.
+3. `withinWindow` makes boundary checks obvious in code. If real timestamps could approach `Instant.MAX`, guard `plus(WINDOW)` against overflow or compare `Duration.between` safely.
+4. `sorted` with a secondary comparator yields deterministic candidate selection across partition arrival orders.
+5. The demo scans all impressions per click for clarity, costing up to **O(C × I)** checks for C clicks and I impressions. Large datasets require scope/time indexing rather than full scans.
+6. If policy dictates **each impression can be consumed by at most one click**, this example does **not** solve that yet—that is a one-to-one matching problem requiring consumed-state tracking and multi-click priority rules.
 
-## 6. Tối ưu join bằng chỉ mục phạm vi và thời gian
+## 6. Optimizing Joins with Scope and Time-Range Indexes
 
-Trên dữ liệu lớn, lọc `List<Impression>` cho mỗi click sẽ tốn CPU. Một hướng thiết kế cho batch hoặc state store là tạo chỉ mục hai tầng:
+On large datasets, scanning `List<Impression>` per click burns CPU. One design for batch or state stores builds a two-level index:
 
 ~~~text
 Map<Scope, NavigableMap<Instant, List<Impression>>>
@@ -310,62 +310,62 @@ Map<Scope, NavigableMap<Instant, List<Impression>>>
            +-- 10:02 -> [I4]
 ~~~
 
-Đối với click ở thời điểm `t`, chỉ cần xem các impression với:
+For a click at `t`, inspect only impressions satisfying:
 
 ~~~text
 t - 10 minutes < impressionTime <= t
 AND same scope
 ~~~
 
-Nếu dùng `NavigableMap` đã được sắp theo `Instant`, có thể truy vùng `subMap(t.minus(window), false, t, true)` rồi xét từ mới nhất xuống cũ nhất. Khi có nhiều impression cùng timestamp, phải chọn ID đúng quy tắc; danh sách ở mỗi timestamp cần được sắp theo ID hoặc có phép tìm min ID riêng.
+Using a `NavigableMap` sorted by `Instant`, query `subMap(t.minus(window), false, t, true)` and scan from newest to oldest. When multiple impressions share a timestamp, pick the ID per tie-breaking rules; sort each timestamp's list by ID or take the minimum ID explicitly.
 
-### Khi nào chỉ mục này hữu ích?
+### When Is This Index Helpful?
 
-| Thiết kế | Ưu điểm | Đánh đổi |
+| Design | Advantage | Trade-off |
 |---|---|---|
-| Quét toàn bộ impression | Đơn giản để học và kiểm thử | CPU O(C × I) trên dữ liệu lớn |
-| `Map<Scope,List<Impression>>` | Chỉ quét cùng phạm vi | Vẫn tuyến tính theo số impression của từng scope |
-| `Map<Scope,NavigableMap<Instant,...>>` | Tìm theo khoảng thời gian hiệu quả | Tốn RAM, cập nhật và dọn state phức tạp |
-| Bảng DB có index `(scope,time)` | Tận dụng storage/index bền vững | I/O, giao dịch, chi phí nhiều truy vấn |
-| Streaming keyed state theo scope | Có thể giữ state chỉ trong thời hạn | Watermark, TTL, checkpoint và phân vùng cần cấu hình |
-| Sort-merge/range join batch | Phù hợp nguồn đã sort/partition | Cần sort/shuffle, cân nhắc skew và nhiều ứng viên |
+| Scan all impressions | Simple to learn and test | O(C × I) CPU on large data |
+| `Map<Scope,List<Impression>>` | Scans only matching scope | Still linear in impressions per scope |
+| `Map<Scope,NavigableMap<Instant,...>>` | Efficient time-range lookups | Higher RAM, more complex state updates and eviction |
+| DB table indexed on `(scope,time)` | Leverages durable storage/indexes | I/O, transaction, and multi-query costs |
+| Streaming keyed state by scope | Retains state only for bounded window | Watermarks, TTL, checkpoints, and partitioning setup |
+| Batch sort-merge/range join | Fits pre-sorted/partitioned sources | Sort/shuffle costs, skew, and multi-candidate handling |
 
-Nếu dữ liệu ngày càng nhiều, chỉ mục cần có **retention/cutoff** và cơ chế dọn. Không giữ mãi toàn bộ impression trong RAM chỉ để ghép click tương lai. Tuy nhiên dọn quá sớm sẽ làm mất khả năng ghép click đến muộn.
+As data grows, indexes need **retention/cutoffs** and cleanup. Never retain every impression in RAM forever waiting for future clicks. Yet evicting too early drops valid late-arriving clicks.
 
-## 7. Khi nhiều cặp hợp lệ: xác định cardinality và luật lựa chọn
+## 7. Multiple Valid Pairs: Defining Cardinality and Selection Rules
 
-Một phép `JOIN` thuần túy theo khóa và khoảng thời gian có thể sinh **tất cả các cặp phù hợp**. C1 trong ví dụ có hai impression hợp lệ: I1 và I2.
+A plain `JOIN` on key and time range emits **all qualifying pairs**. Click C1 in the example has two qualifying impressions: I1 and I2.
 
-Nếu công thức SQL/Java tạo cả hai cặp, có **hai hàng cho cùng click**. Khi sau đó `COUNT(clickId)` hoặc cộng doanh thu theo hàng, kết quả có thể bị nhân đôi.
+If SQL/Java emits both pairs, C1 produces **two rows**. Downstream `COUNT(clickId)` or revenue sums per row will double-count.
 
-| Ngữ nghĩa mong muốn | Đầu ra của C1 | Hệ quả |
+| Desired semantics | Output for C1 | Implication |
 |---|---|---|
-| **All matches** | (C1,I1), (C1,I2) | Một click xuất nhiều hàng; dùng khi nghiệp vụ yêu cầu mọi liên kết |
-| **Latest preceding match** | (C1,I2) | Tối đa một impression/click; cần tie-breaker |
-| **Earliest preceding match** | (C1,I1) | Kết quả khác; phải được quy định trước |
-| **One-to-one matching** | Tùy thứ tự gán và trạng thái đã dùng | Không thể giải quyết chỉ với `GROUP BY clickId` |
-| **Existence/semi join** | C1 đạt điều kiện có ít nhất một impression | Không nhất thiết lưu cặp ghép cụ thể |
-| **Anti join** | Chỉ lấy click chưa có impression hợp lệ | Phù hợp kiểm tra sai lệch, cần xử lý late data |
+| **All matches** | (C1,I1), (C1,I2) | One click emits multiple rows; use when business needs all links |
+| **Latest preceding match** | (C1,I2) | At most one impression/click; requires tie-breaker |
+| **Earliest preceding match** | (C1,I1) | Different output; must be specified upfront |
+| **One-to-one matching** | Depends on assignment order and consumed state | Cannot be solved with `GROUP BY clickId` alone |
+| **Existence/semi join** | C1 qualifies as having at least one impression | No need to emit specific matched pairs |
+| **Anti join** | Only clicks lacking valid impressions | Fits discrepancy checks; needs late-data handling |
 
-Mỗi lựa chọn trả lời câu hỏi nghiệp vụ khác nhau. **Không dùng `distinct()` để chữa nổ cardinality một cách mù quáng**: nó có thể che lỗi join hoặc xóa liên kết hợp lệ.
+Each option answers a different business question. **Never blindly apply `distinct()` to fix cardinality explosions**: it can mask join bugs or drop legitimate links.
 
-### Duy trì định danh và lineage
+### Maintaining Identity and Lineage
 
-Sau join nên giữ đủ:
+Post-join outputs should retain:
 
-- `leftEventId` (ví dụ `clickId`), `rightEventId` (ví dụ `impressionId`).
-- Khóa tương quan đã chuẩn hóa, tenant và schema version khi cần.
-- `leftOccurredAt`, `rightOccurredAt` và thời điểm join/commit để đối soát.
-- `joinPolicyVersion`, loại match, trạng thái preliminary/final.
-- `correlationReason` hoặc mã lý do unmatched, nếu được yêu cầu.
+- `leftEventId` (e.g., `clickId`), `rightEventId` (e.g., `impressionId`).
+- Normalized correlation key, tenant, and schema version as needed.
+- `leftOccurredAt`, `rightOccurredAt`, and join/commit timestamp for reconciliation.
+- `joinPolicyVersion`, match type, preliminary/final status.
+- `correlationReason` or unmatched reason code, if required.
 
-Nếu một event bị phát lại sau checkpoint, sink nên dùng khóa kết quả ổn định, chẳng hạn `(joinPolicyVersion, clickId)` cho ngữ nghĩa “mỗi click chọn một impression”. Khi áp dụng bản sửa vì dữ liệu muộn, cập nhật đúng khóa thay vì append thêm một match và làm tăng số đếm.
+If an event replays post-checkpoint, sinks should use a stable result key such as `(joinPolicyVersion, clickId)` for "one impression per click" semantics. When applying late-data revisions, update that exact key instead of appending another match and inflating counts.
 
-## 8. SQL: interval join và chọn một bản ghi bằng luật phân xử
+## 8. SQL: Interval Joins and Deterministic Candidate Selection
 
-Ví dụ dưới đây dùng cú pháp theo phong cách **PostgreSQL** cho phần cộng khoảng thời gian. Hệ quản trị khác có thể dùng cú pháp khác.
+The examples below use **PostgreSQL-style** syntax for interval arithmetic. Other databases use dialect-specific syntax.
 
-### Lấy mọi cặp trong khoảng
+### Retrieve All Pairs Within the Window
 
 ~~~sql
 SELECT
@@ -381,11 +381,11 @@ JOIN impressions AS i
  AND c.occurred_at < i.occurred_at + INTERVAL '10 minutes';
 ~~~
 
-C1 sẽ nhận **hai** cặp (I1 và I2). Đây là đúng với *all-match interval join*, nhưng **chưa** đáp ứng quy tắc “chọn impression mới nhất”.
+C1 receives **two** pairs (I1 and I2). That satisfies an *all-match interval join*, yet **does not** fulfill "select the newest impression".
 
-### Chọn mới nhất theo sự kiện, phá hòa theo ID
+### Pick Latest by Event Time, Tie-Break by ID
 
-Trong PostgreSQL, có thể dùng `LEFT JOIN LATERAL`:
+In PostgreSQL, use `LEFT JOIN LATERAL`:
 
 ~~~sql
 SELECT
@@ -405,32 +405,32 @@ LEFT JOIN LATERAL (
 ) AS chosen ON TRUE;
 ~~~
 
-`LEFT JOIN LATERAL` giữ click không có đối tác, giá trị `chosen.impression_id` là SQL `NULL`. Kết quả mong đợi giống ví dụ Java.
+`LEFT JOIN LATERAL` preserves clicks lacking counterparts, with `chosen.impression_id` as SQL `NULL`. Expected output matches the Java example.
 
-Với dữ liệu **đa tenant**, phải thêm `tenant_id` ở hai vế và điều kiện bằng nhau, đồng thời thực hiện chính sách quyền truy cập tương ứng. Ví dụ SQL được cố ý đơn giản hóa theo giả định cùng một tenant.
+For **multi-tenant** data, include `tenant_id` on both sides and in the equality predicate, alongside appropriate access controls. The SQL example is intentionally simplified assuming a single tenant.
 
-**Không nhầm SQL NULL với bản ghi không tồn tại.** Một `LEFT JOIN` có thể có hàng đối tác thực sự nhưng cột được chọn là null. Nếu cần phân biệt, kiểm tra khóa đối tác không null và trạng thái join theo schema.
+**Do not confuse SQL NULL with a nonexistent record.** A `LEFT JOIN` may match a real counterpart row whose selected column happens to be null. When distinction is needed, inspect a non-null counterpart key and explicit join status per schema.
 
-### Chỉ mục và tính xác định
+### Indexing and Determinism
 
-Một chỉ mục theo `(user_id,campaign_id,occurred_at)` có thể giúp tìm ứng viên theo scope và thời gian; hiệu quả thực tế phụ thuộc planner, phân bố dữ liệu, cardinality và cơ sở dữ liệu. Điều kiện ở nhiều trường vẫn phải được đo bằng `EXPLAIN` và benchmark.
+An index on `(user_id,campaign_id,occurred_at)` can accelerate finding scope-and-time candidates; actual benefit depends on the query planner, data distribution, cardinality, and DBMS. Multi-predicate conditions must always be verified with `EXPLAIN` and benchmarks.
 
-Tất cả tiêu chí trong `ORDER BY` cần có tính xác định. Nếu `impression_id` không duy nhất hoặc không ổn định, có thể phải dùng khóa sự kiện/phiên bản bổ sung. **Không dựa vào thứ tự hàng tự nhiên của DB** để chọn “bản đầu tiên”.
+Every criterion in `ORDER BY` must be deterministic. If `impression_id` is neither unique nor stable, add a secondary event/version key. **Never rely on natural database storage order** to pick "the first row".
 
-## 9. Temporal lookup/as-of join: làm giàu bằng bản ghi tham chiếu đúng hiệu lực
+## 9. Temporal Lookup / As-Of Join: Enriching with Effective-Time References
 
-Một dạng join quan trọng khác là làm giàu dữ liệu giao dịch bằng **giá hoặc thuộc tính có phiên bản theo thời gian**.
+Another critical join pattern enriches transactions with **time-versioned prices or attributes**.
 
-Giả sử bảng giá sản phẩm:
+Suppose a product price table:
 
 | productId | validFrom | validTo | price |
 |---|---|---|---:|
 | P1 | 01/11 00:00 | 15/11 00:00 | 100 |
 | P1 | 15/11 00:00 | 01/12 00:00 | 120 |
 
-Đơn hàng P1 phát sinh ngày **10/11** phải dùng giá **100**, còn đơn ngày **20/11** dùng giá **120**, bất kể hiện tại giá mới nhất là bao nhiêu.
+A P1 order occurring on **10/11** must use price **100**, whereas an order on **20/11** uses **120**, regardless of what today's latest price is.
 
-Điều kiện validity interval:
+Validity interval condition:
 
 ~~~text
 order.productId = price.productId
@@ -438,7 +438,7 @@ AND price.validFrom <= order.occurredAt
 AND order.occurredAt < price.validTo
 ~~~
 
-Một bảng tham chiếu có thể sử dụng `validTo = null` để biểu diễn hiệu lực vô hạn **theo hợp đồng**, nhưng không mặc nhiên dùng null ở mọi nguồn. SQL tham khảo:
+A reference table may use `validTo = null` to signify open-ended validity **by contract**, though never assume null means that in every source. Reference SQL:
 
 ~~~sql
 SELECT o.order_id, o.product_id, p.price
@@ -452,167 +452,167 @@ LEFT JOIN product_prices AS p
  );
 ~~~
 
-Đây là kiểu **valid-time join**, hay còn gặp trong bảng chiều thay đổi chậm kiểu 2 (*SCD Type 2*) khi định nghĩa hiệu lực được quản lý tốt.
+This is a **valid-time join**, commonly encountered in well-managed *SCD Type 2* dimension tables.
 
-### Các rủi ro của bảng lịch sử
+### Pitfalls of Historical Tables
 
-- **Khoảng hiệu lực chồng lấn:** một giao dịch có thể ghép với nhiều mức giá; cần ngăn chồng lấn hoặc có quy tắc ưu tiên có kiểm toán.
-- **Lỗ hổng thời gian:** không có mức giá nào có hiệu lực tại giao dịch; nên trả unmatched/quarantine theo nghiệp vụ, không tự lấy giá hôm nay.
-- **Bản sửa hồi tố:** giá lịch sử bị cập nhật sau khi báo cáo đã công bố; cần version/snapshot và cơ chế đối soát.
-- **Đồng nhất thời điểm:** `validFrom` và `validTo` phải cùng hệ quy chiếu thời gian hoặc chuyển đổi đúng timezone.
-- **Hai khái niệm thời gian:** *valid time* là lúc giá có hiệu lực trong nghiệp vụ, còn *system time* là lúc hệ thống ghi nhận bản giá. Khi cần tái hiện “báo cáo biết gì vào ngày X?”, có thể cần mô hình **bitemporal**, không chỉ valid-time.
+- **Overlapping effective intervals:** one transaction can match multiple prices; prevent overlaps or enforce auditable precedence rules.
+- **Time gaps:** no price is effective at transaction time; return unmatched/quarantine per business rules rather than falling back to today's price.
+- **Retroactive edits:** historical prices change after report publication; require versions/snapshots and reconciliation.
+- **Timestamp alignment:** `validFrom` and `validTo` must share the same time reference or convert timezones accurately.
+- **Two time concepts:** *valid time* is when a price applied in business reality; *system time* is when the system recorded that price. Reproducing "what did the report know on day X?" requires a **bitemporal** model, not valid-time alone.
 
-As-of join thường tìm **bản ghi gần nhất không muộn hơn thời điểm cần tra cứu**, kèm điều kiện hiệu lực phù hợp. Nếu không kiểm tra `validTo` hoặc giới hạn độ cũ, nó có thể chọn một bản tham chiếu đã hết hiệu lực. Tên gọi “as-of” không thay thế hợp đồng về phạm vi hiệu lực.
+As-of joins typically seek the **most recent record no later than lookup time**, subject to valid-interval bounds. Failing to check `validTo` or staleness bounds can match an expired reference record. The name "as-of" does not substitute for an explicit validity contract.
 
-## 10. Batch: toàn bộ dữ liệu đã có nhưng vẫn cần snapshot và cutoff
+## 10. Batch: Full Data Available, Yet Snapshots and Cutoffs Still Required
 
-Với batch hữu hạn, có thể đọc đầy đủ hai tập đầu vào, index theo correlation key và thời gian, sau đó join. Độ tin cậy của kết quả phụ thuộc phạm vi snapshot:
+With finite batches, both inputs can be read completely, indexed by correlation key and time, and joined. Output reliability hinges on snapshot scope:
 
-1. **Xác định kỳ nghiệp vụ:** ví dụ sự kiện từ 00:00 đến trước 24:00 giờ Việt Nam, nhưng dữ liệu đến muộn có thể được nhận sau ngày đó.
-2. **Xác định cutoff tiếp nhận:** chỉ lấy các bản ghi đã tới hệ thống trước mốc nào? Đừng đánh đồng ngày xảy ra với ngày nhận.
-3. **Đọc cùng phiên bản nhất quán:** nếu bảng tham chiếu đổi giữa hai truy vấn, một batch có thể đọc dữ liệu “nửa cũ nửa mới”.
-4. **Validate và dedup trước join** theo event ID/phiên bản; nếu hai bản sao cùng event được join thì số lượng cặp có thể tăng.
-5. **Đối soát số kết quả:** số bản ghi vế trái, số đã ghép, số unmatched, số candidate và số bị xung đột.
-6. **Ghi phiên bản kết quả và trạng thái complete:** chỉ công bố final sau khi ghi sink thành công và xác nhận phạm vi dữ liệu.
+1. **Define business period:** e.g., events from 00:00 up to 24:00 Vietnam time, even if late arrivals sync after midnight.
+2. **Define ingestion cutoff:** accept only records received before what cutoff? Never conflate occurrence date with ingestion date.
+3. **Read consistent versions:** if the reference table mutates between queries, a batch can read "half old, half new".
+4. **Validate and deduplicate before joining** by event ID/version; two duplicate event copies double joined pairs.
+5. **Reconcile output counts:** left records, matched, unmatched, candidates, and conflicts.
+6. **Persist output version and completion status:** finalize publication only after sink writes succeed and scope is verified.
 
-Giả sử report ngày 28/11 chạy 00:05 ngày 29/11, nhưng dữ liệu nguồn offline phát sinh 23:59 được đồng bộ lúc 03:00. Nếu batch không có chính sách late-arrival/backfill, một match đúng nghiệp vụ có thể bị bỏ sót mãi. Có thể tạo kết quả sơ bộ rồi tái xử lý/ghi bù theo lịch đối soát.
+Suppose Nov 28's report runs at 00:05 on Nov 29, while offline events from 23:59 sync at 03:00. Without a late-arrival/backfill policy, a valid business match is missed forever. Emit preliminary outputs and reprocess/backfill on a reconciliation schedule if needed.
 
-### Đối soát ở cùng độ hạt
+### Reconciling at the Same Grain
 
-Nếu hợp đồng là **mỗi click tối đa một impression**:
+Under the contract **at most one impression per click**:
 
 ~~~text
 clicks_seen = matched_clicks + unmatched_clicks
 5 = 3 + 2
 ~~~
 
-Với all-match join, số **cặp** có thể lớn hơn số click và không nên áp dụng công thức trên để đếm hàng join. Khi lọc lỗi và xử lý quarantine, cần bổ sung các nhánh đó vào phương trình.
+For an all-match join, **pair** count can exceed click count and must not use the equation above to count joined rows. When errors are filtered or quarantined, include those branches in the accounting equation.
 
-## 11. Streaming: join phải nhớ cả hai phía và chấp nhận đến lệch thứ tự
+## 11. Streaming: Remembering Both Sides and Handling Out-of-Order Arrivals
 
-Trong một stream đang chạy, bản ghi đối tác có thể chưa đến khi một bên được xử lý. Điều kiện event time đúng chưa đủ; cần quản lý **trạng thái của hai nguồn**, vị trí thời gian và cách kết thúc chờ.
+In a live stream, a counterpart record may not have arrived when one side is processed. Correct event-time predicates aren't enough; you must manage **two-sided state**, time progress, and wait-termination policies.
 
-Ví dụ:
+Example:
 
 ~~~text
-Sự kiện nghiệp vụ:
-  10:00 Impression I1 phát sinh
-  10:04 Click C1 phát sinh
+Business events:
+  10:00 Impression I1 occurs
+  10:04 Click C1 occurs
 
-Thứ tự hệ thống nhận:
-  10:05 Click C1 đến trước
-  10:07 Impression I1 mới đến
+System arrival order:
+  10:05 Click C1 arrives first
+  10:07 Impression I1 arrives later
 ~~~
 
-Nếu chỉ giữ những impression **đã được nhận trước click**, C1 sẽ bị gán unmatched dù I1 có event time hợp lệ. Stream join cần có khả năng lưu click chưa ghép hoặc cho phép sửa kết quả khi impression đến muộn.
+If we retain only impressions **seen prior to the click**, C1 gets flagged unmatched despite I1 having a valid event time. Stream joins must buffer unmatched clicks or revise outputs when impressions arrive late.
 
-### Luồng xử lý khái niệm
+### Conceptual Processing Flow
 
 ~~~mermaid
 flowchart TD
-    A[Impression stream] --> V1[Validate key, timestamp và dedup]
-    B[Click stream] --> V2[Validate key, timestamp và dedup]
-    V1 --> P[Partition theo scope]
+    A[Impression stream] --> V1[Validate keys, timestamps, and dedup]
+    B[Click stream] --> V2[Validate keys, timestamps, and dedup]
+    V1 --> P[Partition by scope]
     V2 --> P
-    P --> S[Keyed state cho hai phía + event-time index]
-    S --> M{Có ứng viên hợp lệ?}
-    M -->|Có| R[Áp quy tắc chọn mới nhất và phá hòa]
-    M -->|Chưa| W[Chờ theo watermark và lateness]
+    P --> S[Two-sided keyed state + event-time index]
+    S --> M{Valid candidates exist?}
+    M -->|Yes| R[Apply latest-selection and tie-breaker rules]
+    M -->|Not yet| W[Wait per watermark and lateness]
     W --> M
-    R --> O[Upsert kết quả theo clickId]
-    W -->|Hết phạm vi chờ| U[UNMATCHED/side output theo hợp đồng]
-    O --> C[Checkpoint state, offsets và sink]
+    R --> O[Upsert result by clickId]
+    W -->|Wait bound elapsed| U[UNMATCHED/side output per contract]
+    O --> C[Checkpoint state, offsets, and sink]
     U --> C
 ~~~
 
-Sơ đồ là **mô hình logic**, không phải cấu hình mặc định của bất kỳ framework nào. Việc chờ và đánh dấu kết thúc cần gắn với watermark thực tế; không đặt vòng lặp chờ vô hạn.
+This diagram is a **logical model**, not a default configuration for any framework. Waiting and termination signals must tie to real watermarks; never spin in infinite wait loops.
 
-### Watermark, allowed lateness và thời điểm công bố unmatched
+### Watermarks, Allowed Lateness, and When to Declare Unmatched
 
-**Watermark** phản ánh nhận định của engine về tiến độ event time; nó không cam kết tuyệt đối rằng không còn sự kiện cũ đang đến. Đối với click ở thời điểm `t`, impression hợp lệ phải có event time **≤ t** và **> t-10 phút**. Vì vậy, để khẳng định “không còn impression nào phù hợp”, cần xét tiến độ watermark/allowed lateness **của nguồn impression**, không chỉ nhìn số giây processing time đã chờ.
+**Watermarks** reflect the engine's estimate of event-time progress; they never guarantee zero older events remain in flight. For a click at `t`, qualifying impressions must have event time **≤ t** and **> t - 10 minutes**. Thus, asserting "no qualifying impression remains" depends on the watermark and allowed lateness **of the impression source**, not merely elapsed processing-time seconds.
 
-Một chính sách minh họa:
+An illustrative policy:
 
-- Giữ click chưa ghép trong state theo scope.
-- Khi có impression mới, kiểm tra liệu nó có làm click đang chờ được ghép hay **thay đổi** impression đã chọn không.
-- Công bố kết quả sơ bộ nếu yêu cầu latency thấp, ghi `provisional=true` và có thể **upsert/retract**.
-- Chỉ chuyển unmatched sang **final** sau khi mốc event time và thời hạn nhận late theo hợp đồng cho biết khả năng xuất hiện ứng viên mới đã hết.
-- Sự kiện đến sau hạn đi vào side output, đối soát hoặc được xử lý theo chính sách, không âm thầm sửa số liệu mà sink không hỗ trợ.
+- Hold unmatched clicks in keyed state by scope.
+- When a new impression arrives, check whether it matches waiting clicks or **improves** an already-chosen impression.
+- Emit provisional outputs if low latency is required, tagged `provisional=true`, supporting **upsert/retraction**.
+- Transition unmatched to **final** only once event-time markers and contracted lateness bounds indicate no newer candidates can arrive.
+- Events arriving past the deadline route to side output, reconciliation, or policy handling—never silently updating figures when the sink lacks update support.
 
-Một click đã tạm gắn với I1 có thể phải đổi sang I2 nếu I2 có event time **gần click hơn** nhưng đến sau. Vì vậy với quy tắc “latest preceding”, **có một match hiện tại không có nghĩa match đã final**.
+A click provisionally paired with I1 may need to switch to I2 if I2 has an event time **closer to the click** yet arrived later. Under a "latest preceding" rule, **having a current match does not mean the match is final**.
 
-### Khi nào có thể dọn state?
+### When Can State Be Evicted?
 
-- Impression `i` với time `ti` chỉ có thể ghép với click trong khoảng **`[ti,ti+10 phút)`**. Nếu watermark/cutoff của click đã vượt biên kết thúc theo chính sách, cộng thêm khả năng late data, state của impression có thể được dọn.
-- Click `c` tại time `tc` cần chờ những impression có event time **≤ tc** còn có thể đến muộn. Việc dọn click phụ thuộc watermark của impression và giới hạn chấp nhận late.
-- Nếu các nguồn có partition idle, watermark tổng có thể bị giữ lại; engine có thể cần cấu hình nhận diện idle partition nhưng không được đánh đồng **mất kết nối** với **nhàn rỗi an toàn**.
-- TTL theo **processing time** đơn giản hơn ở một số hệ thống nhưng có thể xóa state trước khi watermark tiến đủ, dẫn tới mất match khi backlog lớn.
+- Impression `i` at `ti` can only match clicks in **`[ti, ti + 10 minutes)`**. Once click watermarks/cutoffs pass that upper bound plus allowed lateness, impression state can be evicted.
+- Click `c` at `tc` must wait for impressions with event time **≤ tc** that could still arrive late. Evicting clicks depends on the impression watermark and lateness bounds.
+- If a source has idle partitions, combined watermarks can stall; engines may need idle-partition detection, without equating **disconnects** with **safe idleness**.
+- **Processing-time** TTLs are simpler on some platforms yet risk evicting state before watermarks advance during heavy backlogs, dropping valid matches.
 
-Không thể chỉ đặt `TTL=10 phút` rồi khẳng định đã bao phủ toàn bộ cửa sổ join; còn phải xét **độ trễ nhập, out-of-order, allowed lateness, replay và thời gian khôi phục**.
+Never set `TTL=10 minutes` and assume the entire join window is covered; factor in **ingest lag, out-of-order skew, allowed lateness, replays, and recovery time**.
 
-## 12. Điều kiện thời gian của hai stream không được suy từ processing order
+## 12. Time Conditions Across Two Streams Cannot Be Inferred from Processing Order
 
-Một số lỗi điển hình:
+Typical anti-patterns:
 
-| Cách làm sai | Hậu quả |
+| Wrong approach | Consequence |
 |---|---|
-| Chỉ join với bản ghi “đã thấy” trong Map | Bỏ sót sự kiện đối tác đến lệch thứ tự |
-| Dùng `System.currentTimeMillis()` thay `occurredAt` | Backlog làm dịch thời gian nghiệp vụ |
-| Dùng cùng một timestamp nhận cho toàn bộ batch | Nhiều sự kiện con bị gán sai cửa sổ |
-| Đổi thời gian phát sinh khi retry | Bản sao có thể khớp đối tác khác |
-| Xóa state ngay sau khi emit match | Không thể thay thế match nếu có ứng viên mới hơn đến muộn |
-| Dùng watermark từ một nhánh làm cơ sở chốt cả hai | Dễ chốt sớm khi nhánh khác còn trễ |
-| Thấy một partition im lặng rồi coi toàn nguồn hoàn tất | Dễ thiếu dữ liệu khi partition phục hồi |
+| Joining only against records "already seen" in a Map | Misses counterparts arriving out of order |
+| Substituting `System.currentTimeMillis()` for `occurredAt` | Backlogs warp business event times |
+| Assigning one batch-arrival timestamp to an entire batch | Child events land in wrong time windows |
+| Overwriting occurrence time on retry | Replays match different counterparts |
+| Evicting state immediately after emitting a match | Cannot replace match if a closer candidate arrives late |
+| Using one branch's watermark to close both sides | Prematurely finalizes when the other branch lags |
+| Treating one quiet partition as whole-source completion | Drops data when that partition recovers |
 
-Với temporal join giữa hai nguồn, phải xác định rõ **tín hiệu hoàn thành của từng phía** và xử lý khác nhau cho bounded source, idle source, source gián đoạn. Một nguồn có thời gian “không có dữ liệu” không đồng nghĩa sẽ không còn sự kiện với event time cũ.
+In two-source temporal joins, define explicit **completion signals for each side** and distinguish bounded sources, idle sources, and disconnected sources. A period of "no messages" does not prove older event-time records won't follow.
 
-## 13. Phân tán: partition, hot key và tính nhất quán
+## 13. Distributed Processing: Partitioning, Hot Keys, and Consistency
 
-Nếu impression và click cùng scope được phân tới hai worker **không chia sẻ state**, một trong hai worker có thể không nhìn thấy đối tác. Vì vậy hệ thống thường partition cả hai stream theo **cùng correlation key** (ví dụ `tenantId,userId,campaignId`) hoặc dùng state store/lookup có khả năng phối hợp giữa các worker.
+If impressions and clicks for the same scope land on two workers **not sharing state**, one worker misses its counterpart. Systems therefore partition both streams by the **same correlation key** (e.g., `tenantId,userId,campaignId`) or share coordinated state stores/lookups.
 
-Một số vấn đề quan trọng:
+Key considerations:
 
-| Rủi ro | Tác động | Hướng xử lý |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| Hai nguồn dùng key/normalization khác nhau | Bản ghi cần ghép không cùng partition | Dùng schema, serializer và quy tắc key thống nhất |
-| Một scope nhận quá nhiều sự kiện | Hot key, state lớn, latency tăng | Giới hạn scope, thiết kế index/partition phụ có bảo toàn tính đúng |
-| Join với nhiều ứng viên | Nổ số cặp và network shuffle | Giới hạn thời gian; chọn rõ all-match hay one-best |
-| Rebalance worker | State nằm ở worker cũ | Checkpoint/restore keyed state; fencing ownership |
-| Worker crash sau khi ghi sink nhưng trước checkpoint | Replay có thể phát lại match | Stable result key + idempotent upsert/transaction |
-| Worker crash sau checkpoint nhưng sink chưa ghi | Có thể mất match | Cần phối hợp commit đầu ra và tiến độ nguồn |
-| Collation/clock policy không đồng nhất | Worker chọn ứng viên khác nhau | Policy/version thống nhất; so thời điểm tuyệt đối |
-| Retention không đủ | State bị dọn trước khi đối tác tới | TTL dựa trên watermark, lateness và SLO |
+| Different keys/normalization between sources | Related records land on different partitions | Unify schemas, serializers, and key rules |
+| High-traffic scope | Hot key, oversized state, latency spikes | Narrow scope or design secondary partitioning/indexing preserving correctness |
+| Joins with many candidates | Pair explosion and network shuffle | Bound time windows; choose all-match vs. one-best |
+| Worker rebalance | State resides on former worker | Checkpoint/restore keyed state; fence ownership |
+| Crash after sink write, before checkpoint | Replay re-emits matches | Stable result key + idempotent upsert/transaction |
+| Crash after checkpoint, before sink write | Dropped matches | Coordinate output commits with source progress |
+| Inconsistent clock/collation policies | Workers pick different candidates | Uniform policy/version; compare absolute instants |
+| Insufficient retention | State evicted before counterpart arrives | Derive TTL from watermarks, lateness, and SLOs |
 
-Với phạm vi tương quan rất rộng (ví dụ chỉ `campaignId` của chiến dịch có hàng triệu người), một khóa nóng sẽ giữ lượng state khổng lồ. Bổ sung `userId` có thể vừa **đúng nghiệp vụ** vừa giúp phân tán tải. Tuy nhiên việc thêm key chỉ để giảm skew mà làm hỏng ngữ nghĩa correlation là không chấp nhận được; cần tìm phương án partition/index vẫn bảo toàn tất cả cặp hợp lệ.
+Overly broad scopes (e.g., `campaignId` alone on a campaign reaching millions) concentrate massive state onto one key. Adding `userId` both **aligns with business logic** and spreads load. However, adding arbitrary keys solely to reduce skew while breaking correlation semantics is unacceptable; use partitioning/indexing schemes that preserve all valid pairs.
 
-### Không được hiểu “exactly once” là thuộc tính của phép join
+### Never Treat "Exactly Once" as an Inherent Join Property
 
-Một phép join có thể xác định duy nhất match theo event time, nhưng output vẫn ghi trùng nếu source phát lại hoặc sink không idempotent. Cần:
+A join can uniquely determine the right match by event time, yet outputs still duplicate if sources replay or sinks aren't idempotent. Ensure:
 
-1. Dedup từng nguồn bằng event ID và namespace đã xác định.
-2. Giữ state correlation theo khóa và thời gian cùng checkpoint.
-3. Xác định khóa kết quả ổn định, ví dụ `clickId + policyVersion` cho one-best join.
-4. Ghi bằng upsert/idempotent transaction hoặc cơ chế exactly-once phù hợp framework.
-5. Kiểm tra replay và late update để không cộng lại số liệu đã ghi.
+1. Per-source deduplication by defined event ID and namespace.
+2. Checkpointed keyed/temporal correlation state.
+3. Stable result keys, e.g., `clickId + policyVersion` for one-best joins.
+4. Idempotent upserts/transactions or framework-supported exactly-once sinks.
+5. Tested replays and late updates so numbers aren't added twice.
 
-## 14. Định tuyến bản ghi không khớp, lỗi và trường hợp chưa biết
+## 14. Routing Unmatched Records, Errors, and Unknowns
 
-“Không có match” có thể mang nhiều nghĩa:
+"No match" can mean several distinct things:
 
-| Tình huống | Diễn giải | Hành động khả dĩ |
+| Situation | Interpretation | Possible action |
 |---|---|---|
-| Scope không đủ trường bắt buộc | Dữ liệu không hợp lệ | Quarantine/repair; không tự join theo null |
-| Có scope hợp lệ nhưng không có ứng viên trong batch đã chốt | Unmatched thực sự trong snapshot | Left join với trạng thái `UNMATCHED` hoặc side output |
-| Stream mới nhận một bên | **PENDING**, chưa đủ dữ liệu | Chờ state/watermark theo ngân sách |
-| Đối tác quá hạn thời gian | Không thỏa temporal policy | Unmatched với reason `OUTSIDE_WINDOW` nếu có thể xác định |
-| Có quá nhiều ứng viên | Ambiguous nếu không có quy tắc chọn | Chọn theo policy hoặc quarantine conflict |
-| Có hai bản đối tác trùng ID, khác payload | Xung đột dữ liệu nguồn | Kiểm tra/dedup/quarantine, không tùy tiện chọn |
-| Kho tham chiếu timeout | Không xác minh được match | Retry/fail, **không** kết luận unmatched |
-| Watermark chốt nhưng late event xuất hiện | Quá hạn theo policy | Side output/backfill hoặc correction có kiểm toán |
+| Scope lacks required fields | Invalid data | Quarantine/repair; never auto-join on nulls |
+| Valid scope, no candidate in finalized batch | Truly unmatched in snapshot | Left join with `UNMATCHED` status or side output |
+| Stream has received only one side | **PENDING**, incomplete data | Wait within state/watermark budget |
+| Counterpart outside time limit | Violates temporal policy | Unmatched with reason `OUTSIDE_WINDOW` if determinable |
+| Multiple candidates | Ambiguous if no selection rule exists | Apply policy or quarantine conflict |
+| Duplicate counterpart IDs, differing payloads | Source data conflict | Inspect/dedup/quarantine; never pick arbitrarily |
+| Reference store timed out | Match unverifiable | Retry/fail; **never** mark unmatched |
+| Watermark passed, late event arrives | Out of policy deadline | Side output/backfill or audited correction |
 
-Cần phân biệt **unmatched hợp lệ** với **lookup thất bại**. Một API tham chiếu trả HTTP 503 không có nghĩa “không có khách hàng”; một truy vấn database timeout không thể được biến thành `Optional.empty()` như lookup thành công nhưng thiếu khóa.
+Separate **valid unmatched** from **lookup failures**. A reference API returning HTTP 503 does not mean "customer doesn't exist"; a database query timeout must never become `Optional.empty()` like a clean key miss.
 
-Hợp đồng có thể định nghĩa các trạng thái:
+Contracts may define explicit statuses:
 
 ~~~text
 MATCHED_PROVISIONAL
@@ -626,93 +626,93 @@ SOURCE_UNAVAILABLE
 LATE_OUT_OF_POLICY
 ~~~
 
-Không nhất thiết dùng đủ các trạng thái trong mọi ứng dụng, nhưng nên giữ thông tin để downstream và người vận hành phân biệt lỗi chất lượng với quyết định nghiệp vụ.
+Not every application needs all of them, yet preserving distinction lets downstream consumers and operators separate quality incidents from business outcomes.
 
-## 15. Thời gian, độ chính xác và điều kiện biên
+## 15. Time Precision and Boundary Conditions
 
-Với timestamp và khoảng, test ở đúng biên là bắt buộc:
+With timestamps and intervals, boundary tests are mandatory:
 
-- `clickTime == impressionTime`: **được** ghép trong ví dụ.
-- `clickTime == impressionTime + 10 phút`: **không** được ghép.
-- `clickTime` trước impression dù chỉ 1 nano giây: **không** được ghép nếu yêu cầu click xảy ra sau impression.
-- `clickTime` cách impression `9 phút 59 giây 999.999.999 ns`: **được** ghép.
-- Hai impression cùng event time: chọn theo `impressionId ASC`, không dựa vào thứ tự nhận.
-- Source clock lệch vài phút: dữ liệu có thể trông ngoài phạm vi; cần đánh dấu/điều tra clock skew theo hợp đồng, không sửa timestamp âm thầm.
+- `clickTime == impressionTime`: **matches** in our example.
+- `clickTime == impressionTime + 10 minutes`: **does not** match.
+- `clickTime` before impression even by 1 nanosecond: **does not** match if clicks must follow impressions.
+- `clickTime` `9 minutes 59 seconds 999,999,999 ns` after impression: **matches**.
+- Two impressions sharing exact event time: break tie by `impressionId ASC`, never arrival order.
+- Source clock skew of a few minutes: data can appear out of bounds; flag/audit clock skew per contract rather than silently altering timestamps.
 
-Một vấn đề thường bị bỏ qua là **độ chính xác của timestamp**: Java `Instant` hỗ trợ nano giây, nhưng DB hoặc broker có thể lưu mili giây/vi giây. Nếu `validTo` lưu ở độ chính xác giây nhưng sự kiện có nano giây, điều kiện đúng/sai tại biên có thể thay đổi do làm tròn/truncate. Cần định nghĩa đơn vị và quy tắc quy đổi timestamp giữa các tầng.
+An often overlooked detail is **timestamp precision**: Java `Instant` carries nanosecond precision, whereas databases or brokers may store milliseconds or microseconds. If `validTo` truncates to seconds while events carry nanoseconds, boundary comparisons can flip due to rounding/truncation. Define timestamp units and conversion rules across every layer.
 
-Khi đặt cửa sổ theo **ngày địa phương**, không giả định mọi ngày có 86.400 giây: múi giờ có DST có ngày ngắn/dài khác nhau. Với interval 10 phút ở ví dụ, dùng `Duration.ofMinutes(10)` trên `Instant` thể hiện đúng khoảng thời gian vật lý 10 phút; với “đến hết ngày nghiệp vụ”, dùng lịch và timezone nghiệp vụ để xác định biên.
+When windowing by **local calendar day**, never assume every day has 86,400 seconds: DST timezones have shorter and longer days. For the 10-minute interval here, `Duration.ofMinutes(10)` on `Instant` captures exact physical duration; for "end of business day", use calendars and business timezones to compute boundaries.
 
-## 16. Quan sát, ngân sách trạng thái và SLO
+## 16. Observability, State Budgets, and SLOs
 
-Một temporal join đúng không chỉ cần đúng kết quả mà còn phải hoạt động trong giới hạn CPU, RAM, lưu trạng thái và độ trễ.
+A temporal join must be not only accurate, but also operable within CPU, RAM, state-storage, and latency budgets.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `left_events_received_total`, `right_events_received_total` | Đầu vào mỗi phía |
-| `left_events_valid_total`, `right_events_valid_total` | Số bản ghi sau validation |
-| `join_candidates_examined_total` | Số ứng viên đã kiểm tra |
-| `join_matched_total` | Số bản ghi trái có match theo hợp đồng one-best |
-| `join_unmatched_total` | Số bản ghi trái chốt unmatched |
-| `join_pending_total` | Bản ghi đang chờ đối tác |
-| `join_ambiguous_total` | Nhiều ứng viên khi policy không cho phép tự chọn |
-| `join_corrections_total` | Số match thay đổi vì late event/version |
-| `join_time_gap_seconds` | Chênh event time của hai bản ghi đã ghép |
-| `join_state_entries`, `join_state_bytes` | Số bản ghi và dung lượng state |
-| `join_state_evictions_total` | Bản ghi bị xóa theo retention |
-| `watermark_lag_seconds` | Độ chậm tiến độ event time |
-| `late_events_total` | Sự kiện đến muộn theo policy |
-| `join_processing_latency_seconds` | Thời gian xử lý/ghép |
-| `checkpoint_age_seconds`, `sink_commit_failures_total` | Quan sát rủi ro phục hồi |
+| `left_events_received_total`, `right_events_received_total` | Inputs on each side |
+| `left_events_valid_total`, `right_events_valid_total` | Records passing validation |
+| `join_candidates_examined_total` | Candidates inspected |
+| `join_matched_total` | Left records matched under one-best contract |
+| `join_unmatched_total` | Left records finalized unmatched |
+| `join_pending_total` | Records awaiting counterparts |
+| `join_ambiguous_total` | Multi-candidate cases when policy forbids auto-pick |
+| `join_corrections_total` | Matches revised by late events/versions |
+| `join_time_gap_seconds` | Event-time gap between matched pairs |
+| `join_state_entries`, `join_state_bytes` | State entry count and byte footprint |
+| `join_state_evictions_total` | Entries evicted by retention |
+| `watermark_lag_seconds` | Event-time progress lag |
+| `late_events_total` | Events arriving late per policy |
+| `join_processing_latency_seconds` | Processing/matching latency |
+| `checkpoint_age_seconds`, `sink_commit_failures_total` | Recovery health signals |
 
-Nên đo **phân bố số ứng viên trên mỗi bản ghi trái** (p50/p95/p99/max) để phát hiện key nóng và nổ cardinality. Metric label chỉ nên chứa các nhóm ít cardinality như tên pipeline, loại nguồn, trạng thái và policy version; không đặt trực tiếp `clickId`, `userId`, `orderId` làm nhãn metric.
+Track **candidate count distribution per left record** (p50/p95/p99/max) to catch hot keys and cardinality spikes. Metric labels should hold only low-cardinality dimensions such as pipeline name, source type, status, and policy version; never put raw `clickId`, `userId`, or `orderId` into metric labels.
 
-### Ngân sách ví dụ
+### Example State Budget
 
-Giả sử nguồn A tạo 2.000 sự kiện/giây và phải giữ 15 phút để chờ ghép. Nếu mọi sự kiện đều cần state cho toàn thời hạn:
+Suppose source A produces 2,000 events/sec and must retain 15 minutes for matching. If every event sits in state for the full duration:
 
 ~~~text
-2.000 events/s × 15 × 60 s = 1.800.000 state entries
+2,000 events/s × 15 × 60 s = 1,800,000 state entries
 ~~~
 
-Nếu mỗi entry thực đo tốn trung bình 300 byte kể cả overhead được tính trong mô hình, riêng số entry đó đã khoảng **540 MB**, chưa kể index, checkpoint, serializer, buffer, GC, dữ liệu nguồn B và bộ nhớ của engine. Các số là **ví dụ dự toán**, không phải cấu hình khuyến nghị mặc định.
+If each measured entry averages 300 bytes including overhead in the model, those entries alone take roughly **540 MB**, before counting indexes, checkpoints, serializers, buffers, GC, source B state, and engine memory. These figures are **illustrative estimates**, not default recommendations.
 
-Cần đo trên tải thực tế: retention, độ lệch timestamp, tỷ lệ unmatched, số candidate, hot key, kích thước payload, checkpoint size/duration và hành vi khi broker bị backlog. Nếu state vượt ngân sách, phải giảm phạm vi hợp đồng bằng quyết định nghiệp vụ, cải thiện index/storage, điều tiết tải hoặc chọn architecture khác; không tự rút TTL khiến kết quả sai mà vẫn báo đầy đủ.
+Measure under realistic load: retention, timestamp skew, unmatched rates, candidate counts, hot keys, payload sizes, checkpoint size/duration, and broker backlog recovery. If state exceeds budget, narrow the contract via business decisions, improve indexing/storage, apply backpressure, or change architecture—never silently shrink TTL and drop matches while reporting full coverage.
 
-## 17. Bộ kiểm thử nghiệp vụ và kỹ thuật
+## 17. Business and Technical Test Suite
 
-| Tình huống | Dữ liệu thử | Kỳ vọng |
+| Scenario | Test data | Expectation |
 |---|---|---|
-| Cùng scope, trong cửa sổ | C1 tại 10:07, I2 tại 10:06 | Ghép I2 |
-| Có nhiều ứng viên hợp lệ | C1 có I1 và I2 | Chọn I2 theo latest preceding |
-| Khác user | C1 và I3 | Không ghép |
-| Khác campaign | C1 và I4 | Không ghép |
-| Bằng thời điểm đầu | C4 tại 10:02, I4 tại 10:02 | Ghép |
-| Bằng mốc hết hạn | C5 tại 10:16, I2 tại 10:06 | Không ghép do biên phải mở |
-| Vượt khoảng | C2 tại 10:17, I2 tại 10:06 | Không ghép |
-| Click xảy ra trước impression | Click 10:01, impression 10:02 | Không ghép |
-| Hai impression hòa timestamp | I7 và I8 cùng 10:06 | Chọn `impressionId` nhỏ hơn |
-| Thiếu scope | `campaignId=null` | Quarantine; không tạo nhóm khóa null chung |
-| Hai tenant cùng user/campaign | Tenant T1 và T2 | Không cross-tenant join |
-| Source replay | Hai bản cùng `eventId` | Dedup, không nhân match |
-| Payload xung đột cùng event ID | Cùng ID, nội dung khác | Phát hiện conflict theo chính sách |
-| Click đến trước impression | C1 nhận trước I2 | Vẫn ghép đúng khi state/watermark cho phép |
-| Impression mới hơn đến muộn | C1 tạm ghép I1, I2 đến sau | Upsert thành I2 hoặc giữ provisional theo policy |
-| Quá allowed lateness | I2 đến sau mốc chốt | Side output/backfill hoặc handling được công bố |
-| Nguồn đối tác timeout | Lookup thất bại | `SOURCE_UNAVAILABLE`, không tuyên bố unmatched |
-| Bản tham chiếu hết hiệu lực | Order time đúng `validTo` | Không ghép version cũ do khoảng nửa mở |
-| Bảng lịch sử chồng lấn | Hai mức giá cùng hiệu lực | Phát hiện nhiều ứng viên/xung đột |
-| SQL all-match vs one-best | Một click có hai impression | All-match có 2 hàng; one-best có 1 |
-| Chia lại partition | Một key chuyển worker | State khôi phục, kết quả không mất/trùng |
-| Crash sau sink trước checkpoint | Worker restart | Idempotent result key, không nhân đôi |
-| Input hoàn toàn rỗng | Không có click | Không phát match giả; completion theo mode nguồn |
-| Tải lớn/hot key | Một scope có rất nhiều sự kiện | Đúng kết quả và không vượt ngân sách state |
+| Same scope, within window | C1 at 10:07, I2 at 10:06 | Matches I2 |
+| Multiple qualifying candidates | C1 sees I1 and I2 | Picks I2 as latest preceding |
+| Different user | C1 and I3 | No match |
+| Different campaign | C1 and I4 | No match |
+| Equal to start boundary | C4 at 10:02, I4 at 10:02 | Matches |
+| Equal to expiration boundary | C5 at 10:16, I2 at 10:06 | No match due to open right bound |
+| Beyond range | C2 at 10:17, I2 at 10:06 | No match |
+| Click precedes impression | Click 10:01, impression 10:02 | No match |
+| Timestamp tie between impressions | I7 and I8 both at 10:06 | Picks smaller `impressionId` |
+| Missing scope | `campaignId=null` | Quarantine; never group under shared null key |
+| Two tenants share user/campaign | Tenant T1 and T2 | Zero cross-tenant joins |
+| Source replay | Two messages with same `eventId` | Deduped, zero duplicated matches |
+| Conflicting payloads, same event ID | Same ID, differing content | Conflict detected per policy |
+| Click arrives before impression | C1 received before I2 | Still matches when state/watermark allows |
+| Newer impression arrives late | C1 provisionally matches I1, I2 arrives later | Upserts to I2 or keeps provisional per policy |
+| Past allowed lateness | I2 arrives after cutoff | Side output/backfill or published handling |
+| Counterpart source timeout | Lookup fails | `SOURCE_UNAVAILABLE`, never marked unmatched |
+| Expired reference record | Order time exactly at `validTo` | Does not match old version due to half-open bound |
+| Overlapping history table | Two prices effective simultaneously | Detects multi-candidate conflict |
+| SQL all-match vs. one-best | One click sees two impressions | All-match emits 2 rows; one-best emits 1 |
+| Repartitioning | Key moves to another worker | State recovers; zero lost or duplicate results |
+| Crash after sink, before checkpoint | Worker restarts | Idempotent result key, zero double counts |
+| Completely empty input | No clicks | Emits no bogus matches; honors source completion mode |
+| High load / hot key | One scope floods events | Accurate outputs within state budget |
 
-Nên kiểm thử riêng **độ chính xác thời gian**, **cardinality**, **tình trạng dữ liệu thiếu/late**, **kết quả sau replay** và **trạng thái checkpoint/sink**. Chỉ đếm số hàng output mà không đối chiếu pair ID và event time có thể bỏ sót nhiều lỗi.
+Test **temporal precision**, **cardinality**, **missing/late-data states**, **post-replay outputs**, and **checkpoint/sink states** independently. Checking output row counts without comparing pair IDs and event times misses subtle bugs.
 
-### Ví dụ bất biến kiểm toán
+### Example Audit Invariant
 
-Với chính sách mỗi click hợp lệ được gán một trong ba trạng thái **MATCHED**, **UNMATCHED** hoặc **PENDING** tại một thời điểm quan sát:
+Under a policy where every valid click holds one of three statuses—**MATCHED**, **UNMATCHED**, or **PENDING**—at an observation point:
 
 ~~~text
 validated_clicks
@@ -721,49 +721,49 @@ validated_clicks
     + pending_clicks
 ~~~
 
-Nếu còn nhánh `INVALID/QUARANTINE`, cần tính chúng riêng ở phía dữ liệu trước validation; không đưa bản ghi lỗi vào mẫu số của bất biến dành cho click hợp lệ.
+Any `INVALID/QUARANTINE` branch belongs upstream of validation; never include invalid records in the denominator for valid clicks.
 
-Đối với kết quả cuối cùng sau khi cả hai nguồn đã hoàn tất và mọi pending đều được giải quyết:
+For finalized results after both sources complete and all pending items resolve:
 
 ~~~text
 final_valid_clicks = final_matched_clicks + final_unmatched_clicks
 ~~~
 
-Bất biến trên chỉ áp dụng khi **one-best** và mỗi click được phân loại đúng một lần. Với *all-match* hoặc một click ghép nhiều đối tác, phải đếm **số cặp** và **số click riêng biệt** bằng hai chỉ số khác nhau.
+This invariant applies only to **one-best** where each click is classified once. For *all-match* or multi-partner joins, track **pair counts** and **distinct click counts** via separate metrics.
 
-## 18. Lỗi thường gặp và cách tránh
+## 18. Common Pitfalls and How to Avoid Them
 
-1. **Join chỉ theo ID thực thể:** không giới hạn session/tenant/campaign hoặc thời gian, dẫn tới ghép nhầm.
-2. **Dùng thời điểm nhận thay thời điểm phát sinh:** retry/backlog làm thay đổi liên kết nghiệp vụ.
-3. **Quên biên nửa mở:** sự kiện ở đúng hạn 10 phút có thể bị tính hai lần hoặc sai policy.
-4. **Cho rằng interval join luôn một-một:** một click có thể có nhiều impression hợp lệ.
-5. **Lấy bản đầu tiên trong List/Map không có thứ tự ổn định:** kết quả khác giữa lần chạy, partition hoặc replay.
-6. **Chọn latest mà không có tie-breaker:** bản ghi đồng thời điểm được chọn tùy ý.
-7. **Dùng `Map<Scope,Event>` chỉ giữ bản gần nhất khi vẫn cần lịch sử:** bỏ mất ứng viên hợp lệ cho click có event time cũ đến muộn.
-8. **Phát unmatched ngay khi không thấy đối tác:** sự kiện đối tác có thể đến trễ.
-9. **Không sửa match sơ bộ khi ứng viên tốt hơn đến:** số liệu attribution hoặc enrichment bị sai.
-10. **Đặt TTL bằng đúng khoảng join mà không xét lateness:** mất state khi pipeline bị chậm.
-11. **Không định nghĩa trạng thái lookup lỗi:** timeout bị coi như “không có đối tác”.
-12. **Không version bảng tham chiếu:** giao dịch lịch sử bị ghép với giá hiện tại.
-13. **Không kiểm soát overlap của hiệu lực:** một giao dịch ghép nhiều version giá ngoài ý muốn.
-14. **Không đồng bộ khóa partition hai nguồn:** hai worker không nhìn thấy state của nhau.
-15. **Không dedup trước join hoặc không bảo đảm sink idempotent:** restart làm nhân số cặp/tổng.
-16. **Không kiểm chứng cardinality sau join:** downstream gom nhóm/tổng hợp bị nhân giá trị gốc.
+1. **Joining solely on entity ID:** omitting session/tenant/campaign or time leads to false links.
+2. **Using arrival time instead of occurrence time:** retries and backlogs shift business links.
+3. **Forgetting half-open boundaries:** events right on the 10-minute mark double-count or break policy.
+4. **Assuming interval joins are always one-to-one:** a single click can have multiple qualifying impressions.
+5. **Picking the first element in an unordered List/Map:** outputs vary across runs, partitions, or replays.
+6. **Picking latest without a tie-breaker:** simultaneous events resolve nondeterministically.
+7. **Using `Map<Scope,Event>` keeping only the most recent event when history is needed:** drops valid candidates for late-arriving older clicks.
+8. **Emitting unmatched immediately upon missing a counterpart:** counterparts can arrive late.
+9. **Failing to revise provisional matches when a better candidate arrives:** corrupts attribution or enrichment metrics.
+10. **Setting TTL equal to join window without lateness margin:** evicts state during pipeline delays.
+11. **Not defining a lookup-failure state:** timeouts get recorded as "no counterpart".
+12. **Failing to version reference tables:** historical transactions get joined with today's prices.
+13. **Failing to guard against overlapping validity intervals:** transactions unexpectedly match multiple price versions.
+14. **Mismatching partition keys across two sources:** workers never see each other's state.
+15. **Omitting pre-join dedup or idempotent sinks:** restarts multiply pairs and totals.
+16. **Skipping post-join cardinality checks:** downstream grouping/aggregation inflates base metrics.
 
-## 19. Checklist thiết kế ghép theo thời gian và tương quan
+## 19. Design Checklist for Time- and Scope-Based Joins
 
-- [ ] Đã xác định chính xác **phạm vi tương quan** (tenant, entity, session, campaign, event type, source khi cần).
-- [ ] Khóa correlation có schema, validation, chính sách missing/null và chuẩn hóa nhất quán.
-- [ ] Đã chọn **event time, ingestion time hoặc processing time** phù hợp ý nghĩa nghiệp vụ.
-- [ ] Điều kiện thời gian ghi rõ chiều, duration, biên `[start,end)`, đơn vị và timezone.
-- [ ] Đã phân biệt interval join, as-of join, validity join và join theo cửa sổ.
-- [ ] Đã xác định cardinality: all matches, one-best, one-to-one, semi/anti join và tie-breaker.
-- [ ] Có chính sách cho `PENDING`, unmatched, dữ liệu sai, lookup timeout, nguồn gián đoạn, sự kiện muộn.
-- [ ] Với giá/tham chiếu lịch sử, có `validFrom/validTo`, snapshot/version, quy tắc overlap/gap và sửa hồi tố.
-- [ ] Với batch, có snapshot, cutoff, dedup, đối soát, kết thúc nguồn và sink commit.
-- [ ] Với streaming, có state hai phía, watermark, allowed lateness, TTL, idle partition và correction/upsert.
-- [ ] Với phân tán, hai phía dùng cùng partitioning theo scope, state checkpoint/restore và xử lý hot key.
-- [ ] Có ước lượng cardinality, state bytes, độ trễ và backpressure theo lưu lượng thật.
-- [ ] Đã kiểm thử biên thời gian, nhiều ứng viên, event đến ngược thứ tự, replay, crash, cross-tenant và kết quả sau commit.
+- [ ] Defined the exact **correlation scope** (tenant, entity, session, campaign, event type, source as needed).
+- [ ] Correlation key has schema, validation, missing/null policy, and uniform normalization.
+- [ ] Selected **event time, ingestion time, or processing time** matching business semantics.
+- [ ] Time predicate specifies direction, duration, `[start,end)` boundaries, units, and timezone.
+- [ ] Distinguished interval joins, as-of joins, validity joins, and windowed joins.
+- [ ] Specified cardinality: all matches, one-best, one-to-one, semi/anti join, and tie-breakers.
+- [ ] Defined policies for `PENDING`, unmatched, invalid records, lookup timeouts, interrupted sources, and late events.
+- [ ] For historical prices/references, defined `validFrom/validTo`, snapshots/versions, overlap/gap rules, and retroactive edits.
+- [ ] For batch, defined snapshots, cutoffs, dedup, reconciliation, source completion, and sink commits.
+- [ ] For streaming, defined two-sided state, watermarks, allowed lateness, TTL, idle partitions, and corrections/upserts.
+- [ ] For distributed systems, aligned scope partitioning across both sides, checkpoint/restore state, and hot-key handling.
+- [ ] Estimated cardinality, state bytes, latency, and backpressure under realistic traffic.
+- [ ] Tested time boundaries, multiple candidates, out-of-order events, replays, crashes, cross-tenant isolation, and post-commit outputs.
 
-**Ghi nhớ:** Ghép đúng không đơn giản là hai bản ghi có chung một khóa. Trong DATA_PROCESSING, **phạm vi tương quan** quyết định *ai có thể ghép với ai*, **điều kiện thời gian** quyết định *khi nào hai bản ghi liên quan*, còn **quy tắc lựa chọn và trạng thái** quyết định *ghép bao nhiêu cặp, xử lý dữ liệu muộn và công bố kết quả thế nào*. Một temporal join đáng tin cậy phải giữ nguyên event time, có giới hạn tài nguyên, hỗ trợ kiểm chứng và khôi phục nhất quán từ batch đến streaming và hệ phân tán.
+**Takeaway:** Joining properly is never as simple as two records sharing a key. In DATA_PROCESSING, **correlation scope** decides *who may match whom*, **time conditions** decide *when two records relate*, and **selection rules and state** decide *how many pairs emit, how late data is handled, and how outputs publish*. A trustworthy temporal join preserves event time, bounds resources, and supports deterministic verification and recovery from batch to streaming and distributed systems.

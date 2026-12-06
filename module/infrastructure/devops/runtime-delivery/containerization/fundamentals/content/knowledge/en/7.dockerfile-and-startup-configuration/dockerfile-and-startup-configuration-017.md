@@ -1,44 +1,44 @@
-# Thực hành đọc một Dockerfile từ base image đến lệnh khởi chạy
+# Practice: Reading a Dockerfile from Base Image to Startup Command
 
-Trong chương **Viết Dockerfile và cấu hình khởi chạy ứng dụng**, bài học này hướng dẫn đọc một Dockerfile theo đúng thứ tự Docker xử lý các chỉ thị: chọn image nền, thiết lập thư mục làm việc, sao chép mã nguồn, chạy lệnh build, cấu hình môi trường và quyền, rồi xác định tiến trình được khởi chạy khi container bắt đầu.
+In the **Writing Dockerfiles and Startup Configuration** chapter, this lesson walks through reading a Dockerfile in the exact order Docker processes its instructions: selecting the base image, setting the working directory, copying source code, running build commands, configuring environment and permissions, and identifying the process launched when the container starts.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Đọc được Dockerfile giúp người học hiểu image chứa những gì, bước nào diễn ra lúc build, bước nào diễn ra lúc chạy, dữ liệu nào nằm trong layer và tiến trình nào quyết định vòng đời container.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Knowing how to read a Dockerfile helps learners see what an image contains, which steps happen at build time versus run time, what data lives in layers, and which process governs the container lifecycle.
 
-## 1. Đọc Dockerfile như một chuỗi câu hỏi
+## 1. Reading a Dockerfile as a sequence of questions
 
-Khi nhận một Dockerfile, hãy lần lượt trả lời:
+When handed a Dockerfile, answer these questions in order:
 
-1. **Bắt đầu từ đâu?** `FROM` chọn image nền hoặc stage trước đó.
-2. **Đang đứng ở đâu?** `WORKDIR` thiết lập thư mục làm việc cho các chỉ thị tiếp theo.
-3. **File nào được đưa vào?** `COPY` hoặc `ADD` chuyển nội dung từ build context hoặc stage khác vào image.
-4. **Lệnh nào chạy lúc build?** `RUN` thực thi lệnh trong quá trình tạo image và tạo ra filesystem layer khi có thay đổi.
-5. **Image lưu cấu hình nào?** `ENV`, `USER`, `EXPOSE`, `LABEL` và các chỉ thị cấu hình khác thiết lập metadata hoặc môi trường.
-6. **Container bắt đầu bằng lệnh nào?** `ENTRYPOINT` và `CMD` xác định tiến trình mặc định khi tạo container.
+1. **Where does it start?** `FROM` chooses the base image or an earlier stage.
+2. **Where are we located?** `WORKDIR` sets the working directory for subsequent instructions.
+3. **Which files are brought in?** `COPY` or `ADD` transfers content from the build context or another stage into the image.
+4. **Which commands run at build time?** `RUN` executes commands during image creation and creates filesystem layers when changes occur.
+5. **What configuration does the image store?** `ENV`, `USER`, `EXPOSE`, `LABEL`, and other configuration directives set metadata or environment defaults.
+6. **Which command starts the container?** `ENTRYPOINT` and `CMD` determine the default process when creating a container.
 
-Điểm cần giữ rõ trong đầu là ranh giới giữa build time và runtime. `RUN` chạy khi build image. `ENTRYPOINT` và `CMD` xác định lệnh chạy khi container được tạo. `COPY` đưa file vào image; nó không tự chạy ứng dụng. `EXPOSE` mô tả cổng ứng dụng dự kiến sử dụng; nó không tự publish cổng ra host.
+Keep the boundary between build time and runtime clear in your mind. `RUN` executes while building the image. `ENTRYPOINT` and `CMD` define the command executed when a container is created. `COPY` brings files into the image; it does not run the application. `EXPOSE` documents the port the application expects to use; it does not publish the port to the host.
 
-## 2. Dockerfile mẫu dùng trong bài thực hành
+## 2. Sample Dockerfile used in this lab
 
-Ta sẽ đọc một Dockerfile multi-stage cho ứng dụng Java Spring Boot. Ví dụ giả định dự án Maven đơn module và cấu hình Maven tạo artifact tại `target/app.jar` (ví dụ đặt `finalName` là `app` trong `pom.xml`).
+We will read a multi-stage Dockerfile for a Java Spring Boot application. The example assumes a single-module Maven project configured to produce an artifact at `target/app.jar` (for instance, setting `finalName` to `app` in `pom.xml`).
 
 ```dockerfile
-# Stage 1: build ứng dụng
+# Stage 1: build the application
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /workspace
 
-# Sao chép metadata dependency trước để tận dụng build cache
+# Copy dependency metadata first to leverage build cache
 COPY pom.xml ./
 RUN mvn -B dependency:go-offline
 
-# Sao chép source và đóng gói JAR
+# Copy source and package the JAR
 COPY src/ ./src/
 RUN mvn -B -DskipTests package
 
-# Stage 2: image runtime
+# Stage 2: runtime image
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 
-# Chỉ lấy artifact từ stage build
+# Pull only the artifact from the build stage
 COPY --from=build --chown=10001:10001 /workspace/target/app.jar ./app.jar
 
 ENV SERVER_PORT=8080
@@ -49,11 +49,11 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--spring.application.name=container-demo"]
 ```
 
-Đây là một Dockerfile gồm hai stage. Stage `build` có Maven và JDK để biên dịch ứng dụng. Stage cuối chỉ dùng JRE để chạy JAR. Khi build image cuối, các file công cụ build và source không được sao chép sang stage runtime trừ artifact được chỉ định bằng `COPY --from`.
+This is a two-stage Dockerfile. The `build` stage includes Maven and the JDK to compile the application. The final stage uses only the JRE to run the JAR. When building the final image, build tools and source files are not copied into the runtime stage except for the artifact specified by `COPY --from`.
 
 ```mermaid
 flowchart TB
-    CT[Build context<br/>pom.xml và src/]
+    CT[Build context<br/>pom.xml and src/]
     subgraph B[Stage build]
         BM[FROM Maven + JDK]
         BW[WORKDIR /workspace]
@@ -64,10 +64,10 @@ flowchart TB
         JAR[/workspace/target/app.jar]
         BM --> BW --> BP --> BD --> BS --> BR --> JAR
     end
-    subgraph R[Stage runtime - image cuối]
+    subgraph R[Stage runtime - final image]
         RJ[FROM JRE]
         RW[WORKDIR /app]
-        RC[COPY JAR từ build]
+        RC[COPY JAR from build]
         CFG[ENV / USER / EXPOSE]
         START[ENTRYPOINT + CMD]
         RJ --> RW --> RC --> CFG --> START
@@ -77,7 +77,7 @@ flowchart TB
     JAR --> RC
 ```
 
-## 3. Đọc từ FROM: image nền và build stage
+## 3. Reading FROM: base image and build stage
 
 ### 3.1. `FROM maven:... AS build`
 
@@ -85,11 +85,11 @@ flowchart TB
 FROM maven:3.9-eclipse-temurin-21 AS build
 ```
 
-`FROM` chọn image nền cho một stage. Ở đây, image Maven có sẵn Maven và JDK 21, phù hợp để tải dependency và đóng gói ứng dụng Java.
+`FROM` selects the base image for a stage. Here, the Maven image comes with Maven and JDK 21, suited to downloading dependencies and packaging a Java application.
 
-`AS build` đặt tên cho stage là `build`. Tên này cho phép các stage sau tham chiếu đến filesystem của stage hiện tại bằng `COPY --from=build`. Tên stage giúp Dockerfile dễ đọc và tránh phải dùng chỉ số stage.
+`AS build` names the stage `build`. This name allows later stages to reference this stage's filesystem via `COPY --from=build`. Stage names keep the Dockerfile readable and avoid numeric stage indices.
 
-Một Dockerfile có thể có nhiều chỉ thị `FROM`. Mỗi `FROM` bắt đầu một stage mới với filesystem và cấu hình nền riêng. Khi dùng multi-stage build, stage cuối cùng thường là image mặc định được build và tag, trừ khi chỉ định target khác bằng tùy chọn build.
+A Dockerfile can have multiple `FROM` instructions. Each `FROM` starts a new stage with its own filesystem and base configuration. In a multi-stage build, the last stage is normally the default image built and tagged unless a different target is selected via build options.
 
 ### 3.2. `FROM eclipse-temurin:21-jre`
 
@@ -97,36 +97,36 @@ Một Dockerfile có thể có nhiều chỉ thị `FROM`. Mỗi `FROM` bắt đ
 FROM eclipse-temurin:21-jre
 ```
 
-Đây là stage thứ hai và cũng là stage cuối. Nó bắt đầu từ một JRE để chạy ứng dụng Java. Stage này không cần Maven hoặc JDK nếu artifact đã được build ở stage trước.
+This is the second and final stage. It starts from a JRE to run the Java application. This stage does not need Maven or the JDK because the artifact was already built in the prior stage.
 
-Lựa chọn image nền ảnh hưởng đến:
+Choosing the base image affects:
 
-- Hệ điều hành và các thư viện hệ thống có trong image.
-- Kiến trúc CPU và nền tảng mà image hỗ trợ.
-- Runtime hoặc công cụ có sẵn.
-- Kích thước image, bề mặt tấn công và yêu cầu cập nhật bảo mật.
+- Operating system and system libraries present in the image.
+- CPU architectures and platforms supported by the image.
+- Available runtimes or tools.
+- Image size, attack surface, and security update requirements.
 
-Tag như `21-jre` giúp nhận diện phiên bản, nhưng tag có thể được cập nhật theo chính sách của nhà phát hành. Trong pipeline cần tính tái lập cao, tổ chức có thể pin digest của image nền và cập nhật digest theo quy trình kiểm soát.
+Tags like `21-jre` identify versions, though tags can be updated according to the publisher's policy. In pipelines requiring high reproducibility, organizations may pin the base image digest and update digests through a controlled workflow.
 
-## 4. Đọc WORKDIR: các lệnh đang chạy ở đâu?
+## 4. Reading WORKDIR: where are commands running?
 
 ```dockerfile
 WORKDIR /workspace
 ```
 
-Trong stage build, `WORKDIR /workspace` thiết lập thư mục làm việc. Docker tạo thư mục nếu chưa tồn tại. Những đường dẫn tương đối trong các chỉ thị tiếp theo được tính từ thư mục này; lệnh `RUN` cũng được thực thi với working directory là `/workspace`.
+In the `build` stage, `WORKDIR /workspace` sets the working directory. Docker creates the directory if it does not already exist. Relative paths in subsequent instructions resolve from this directory; `RUN` commands also execute with `/workspace` as their working directory.
 
-Ở stage runtime:
+In the `runtime` stage:
 
 ```dockerfile
 WORKDIR /app
 ```
 
-Docker thiết lập thư mục làm việc là `/app`. WORKDIR của stage build không được tự động chuyển sang stage runtime vì mỗi `FROM` tạo một stage độc lập.
+Docker sets the working directory to `/app`. The `WORKDIR` from the `build` stage does not automatically carry over to the `runtime` stage because each `FROM` creates an independent stage.
 
-Khi đọc Dockerfile, hãy ghi lại working directory hiện tại sau mỗi chỉ thị `WORKDIR`. Điều này giúp xác định đúng vị trí file được sao chép và lệnh được thực thi.
+When reading a Dockerfile, keep track of the active working directory after each `WORKDIR` instruction. This helps confirm the exact destination of copied files and where commands execute.
 
-## 5. Đọc COPY: file đến từ đâu và đi đâu?
+## 5. Reading COPY: where do files come from and go to?
 
 ### 5.1. `COPY pom.xml ./`
 
@@ -134,12 +134,12 @@ Khi đọc Dockerfile, hãy ghi lại working directory hiện tại sau mỗi c
 COPY pom.xml ./
 ```
 
-`COPY` có hai phần: đường dẫn nguồn và đường dẫn đích.
+`COPY` has two parts: source path and destination path.
 
-- Nguồn `pom.xml` được tìm trong build context mà người dùng truyền cho `docker build`.
-- Đích `./` là thư mục làm việc hiện tại của stage, tức `/workspace`.
+- The source `pom.xml` is looked up in the build context passed to `docker build`.
+- The destination `./` refers to the stage's current working directory, which is `/workspace`.
 
-Vì vậy, file được đặt tại `/workspace/pom.xml` trong stage build.
+Thus, the file is placed at `/workspace/pom.xml` inside the `build` stage.
 
 ### 5.2. `COPY src/ ./src/`
 
@@ -147,7 +147,7 @@ Vì vậy, file được đặt tại `/workspace/pom.xml` trong stage build.
 COPY src/ ./src/
 ```
 
-Docker lấy thư mục `src/` từ build context và sao chép vào `/workspace/src/`. Đường dẫn nguồn không được tính từ WORKDIR. Đây là điểm thường gây nhầm lẫn: WORKDIR ảnh hưởng destination tương đối và thư mục chạy lệnh, còn nguồn COPY lấy từ build context.
+Docker takes the `src/` directory from the build context and copies it into `/workspace/src/`. Source paths are not resolved from `WORKDIR`. This is a frequent source of confusion: `WORKDIR` affects relative destinations and command execution directory, whereas `COPY` sources come from the build context.
 
 ### 5.3. `COPY --from=build ...`
 
@@ -155,21 +155,21 @@ Docker lấy thư mục `src/` từ build context và sao chép vào `/workspace
 COPY --from=build --chown=10001:10001 /workspace/target/app.jar ./app.jar
 ```
 
-Chỉ thị này lấy file JAR từ stage có tên `build` thay vì từ build context. Source `/workspace/target/app.jar` là đường dẫn trong filesystem của stage build. Destination `./app.jar` được tính từ WORKDIR của stage hiện tại, tức `/app/app.jar`.
+This instruction pulls the JAR file from the stage named `build` instead of from the build context. The source `/workspace/target/app.jar` is a path inside the `build` stage's filesystem. The destination `./app.jar` resolves from the current stage's `WORKDIR`, resulting in `/app/app.jar`.
 
-`--chown=10001:10001` đặt user ID và group ID sở hữu file trong image runtime. Điều này giúp tiến trình chạy bằng UID/GID 10001 có quyền đọc file JAR mà không cần chạy ứng dụng dưới root.
+`--chown=10001:10001` sets the owning user ID and group ID for the file in the runtime image. This ensures a process running as UID/GID 10001 can read the JAR file without running the application as root.
 
-### 5.4. Build context và `.dockerignore`
+### 5.4. Build context and `.dockerignore`
 
-Khi chạy:
+When running:
 
 ```bash
 docker build -t sample-api:1.0 .
 ```
 
-Dấu `.` cuối lệnh xác định thư mục hiện tại là build context. Các nguồn tương đối trong `COPY` được lấy từ phạm vi này. Docker không thể COPY một file tùy ý nằm ngoài build context thông thường.
+The trailing `.` designates the current directory as the build context. Relative sources in `COPY` are fetched from within this scope. Docker cannot `COPY` arbitrary files outside the standard build context.
 
-Nên dùng `.dockerignore` để loại trừ file không cần thiết, ví dụ:
+Use `.dockerignore` to exclude unnecessary files, for example:
 
 ```text
 .git
@@ -179,31 +179,31 @@ node_modules/
 .env
 ```
 
-Build context nhỏ giúp giảm dữ liệu gửi cho builder, tránh vô tình đưa file bí mật hoặc artifact cũ vào image và cải thiện hiệu quả build. Mẫu `.dockerignore` cần điều chỉnh theo cấu trúc dự án; không loại trừ file mà Dockerfile thực sự cần.
+A lean build context reduces data sent to the builder, avoids accidentally packaging secrets or stale artifacts into the image, and improves build efficiency. Tailor `.dockerignore` patterns to your project layout; never exclude files that the Dockerfile actually needs.
 
-## 6. Đọc RUN: những gì xảy ra lúc build
+## 6. Reading RUN: what happens at build time?
 
-### 6.1. Tải dependency
+### 6.1. Downloading dependencies
 
 ```dockerfile
 RUN mvn -B dependency:go-offline
 ```
 
-`RUN` thực thi lệnh trong quá trình build image. Lệnh này gọi Maven để tải các dependency và plugin cần thiết dựa trên `pom.xml`. Tùy dự án, Maven có thể cần các file cấu hình hoặc parent POM bổ sung; ví dụ hiện tại giả định `pom.xml` tự mô tả đầy đủ dự án đơn module.
+`RUN` executes a command during image building. This command invokes Maven to download required dependencies and plugins based on `pom.xml`. Depending on the project, Maven may require extra config files or parent POMs; this example assumes `pom.xml` completely describes a single-module project.
 
-### 6.2. Đóng gói ứng dụng
+### 6.2. Packaging the application
 
 ```dockerfile
 RUN mvn -B -DskipTests package
 ```
 
-Lệnh này chạy Maven ở thư mục `/workspace`, biên dịch source và tạo artifact trong `target/`. `-B` bật chế độ batch phù hợp với CI. `-DskipTests` bỏ qua chạy test trong ví dụ; pipeline thực tế nên chạy test ở bước phù hợp trước khi phát hành image.
+This command runs Maven inside `/workspace`, compiles source code, and produces the artifact in `target/`. `-B` enables batch mode suited to CI. `-DskipTests` skips running tests in this example; real pipelines should run tests at an appropriate step before releasing images.
 
-Hai chỉ thị RUN là hai bước build riêng. Khi bước trước đã tạo layer và các đầu vào không đổi, builder có thể tái sử dụng cache. Việc đặt `COPY pom.xml` và tải dependency trước khi `COPY src/` giúp thay đổi source code không nhất thiết làm mất cache dependency.
+Two `RUN` instructions represent two distinct build steps. When the preceding step has already produced a cached layer and inputs have not changed, the builder can reuse the cache. Placing `COPY pom.xml` and dependency download before `COPY src/` prevents source-code edits from unnecessarily invalidating the dependency cache.
 
-`RUN` không phải lệnh khởi chạy ứng dụng khi container chạy. Khi build hoàn tất, tiến trình Maven đã kết thúc; image chỉ giữ lại filesystem và metadata kết quả.
+`RUN` is not the command that starts the application when a container runs. Once the build finishes, the Maven process has already exited; the image retains only the resulting filesystem and metadata.
 
-## 7. Đọc ENV, USER và EXPOSE
+## 7. Reading ENV, USER, and EXPOSE
 
 ### 7.1. `ENV SERVER_PORT=8080`
 
@@ -211,15 +211,15 @@ Hai chỉ thị RUN là hai bước build riêng. Khi bước trước đã tạ
 ENV SERVER_PORT=8080
 ```
 
-`ENV` thiết lập biến môi trường được lưu trong image config và có mặt trong môi trường của tiến trình container khi chạy, trừ khi bị ghi đè lúc runtime. Spring Boot có thể ánh xạ biến `SERVER_PORT` thành thuộc tính `server.port` theo quy tắc tên biến môi trường của Spring Boot.
+`ENV` sets an environment variable stored in the image config and present in the container process environment at runtime, unless overridden when starting the container. Spring Boot can map `SERVER_PORT` to the `server.port` property according to Spring Boot's environment variable binding rules.
 
-Có thể ghi đè biến khi chạy:
+You can override the variable at runtime:
 
 ```bash
 docker run --rm -e SERVER_PORT=9090 sample-api:1.0
 ```
 
-Giá trị runtime được ưu tiên cho container đó. ENV trong Dockerfile là giá trị mặc định, không phải bí mật; không đưa password, token hoặc private key vào ENV của image.
+The runtime value takes precedence for that container. `ENV` in a Dockerfile represents a default, not a secret; never put passwords, tokens, or private keys into image `ENV`.
 
 ### 7.2. `USER 10001:10001`
 
@@ -227,9 +227,9 @@ Giá trị runtime được ưu tiên cho container đó. ENV trong Dockerfile l
 USER 10001:10001
 ```
 
-`USER` đặt danh tính mặc định cho các chỉ thị build tiếp theo và tiến trình runtime. Ở đây ứng dụng chạy bằng UID/GID 10001 thay vì root.
+`USER` sets the default identity for subsequent build instructions and runtime processes. Here the application runs as UID/GID 10001 rather than root.
 
-Trước đó, `COPY --chown` đã đặt quyền sở hữu file JAR cho UID/GID 10001. Khi thiết kế image thực tế, cần bảo đảm user này có quyền đọc file ứng dụng và quyền ghi vào những thư mục dữ liệu hoặc thư mục tạm mà ứng dụng cần. Không nên cấp quyền ghi rộng cho toàn bộ filesystem nếu không cần.
+Earlier, `COPY --chown` set ownership of the JAR file to UID/GID 10001. When designing real images, verify that this user has read permissions on application files and write permissions on any data or temp directories the application requires. Avoid granting broad write access across the entire filesystem unnecessarily.
 
 ### 7.3. `EXPOSE 8080`
 
@@ -237,104 +237,104 @@ Trước đó, `COPY --chown` đã đặt quyền sở hữu file JAR cho UID/GI
 EXPOSE 8080
 ```
 
-`EXPOSE` ghi metadata rằng ứng dụng dự kiến lắng nghe trên cổng 8080 trong container. Nó không tự mở firewall, không tạo network rule và không publish cổng ra máy host.
+`EXPOSE` records metadata indicating the application expects to listen on port 8080 inside the container. It does not automatically open firewalls, create network rules, or publish ports to the host.
 
-Muốn truy cập ứng dụng từ host, khi chạy container cần publish cổng:
+To reach the application from the host, publish the port when running the container:
 
 ```bash
 docker run --rm -p 8080:8080 sample-api:1.0
 ```
 
-Vế trái là cổng host; vế phải là cổng container. Cổng container phải khớp với cổng mà ứng dụng thực sự lắng nghe.
+The left side is the host port; the right side is the container port. The container port must match the port the application actually listens on.
 
-## 8. Đọc ENTRYPOINT và CMD: lệnh khởi chạy
+## 8. Reading ENTRYPOINT and CMD: the startup command
 
-Hai chỉ thị cuối xác định tiến trình mặc định của container:
+The final two instructions determine the container's default process:
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--spring.application.name=container-demo"]
 ```
 
-`ENTRYPOINT` chỉ định chương trình chính. Ở đây Docker chạy Java để thực thi file JAR. Cú pháp JSON array là exec form: Docker khởi chạy executable trực tiếp, không thông qua shell mặc định.
+`ENTRYPOINT` specifies the main program. Here Docker runs Java to execute the JAR file. The JSON array syntax is exec form: Docker launches the executable directly without going through a default shell.
 
-`CMD` cung cấp tham số mặc định được nối vào ENTRYPOINT dạng exec. Lệnh thực tế tương đương:
+`CMD` supplies default flags appended to the exec-form `ENTRYPOINT`. The actual command is equivalent to:
 
 ```bash
 java -jar /app/app.jar --spring.application.name=container-demo
 ```
 
-Khi người dùng truyền tham số sau tên image trong `docker run`, các tham số đó thay thế CMD mặc định và được nối vào ENTRYPOINT:
+When a user passes arguments after the image name in `docker run`, those arguments replace the default `CMD` and get appended to `ENTRYPOINT`:
 
 ```bash
 docker run --rm -p 8080:8080 sample-api:1.0 --spring.application.name=demo-local
 ```
 
-Lệnh thực tế lúc này là:
+The actual command then becomes:
 
 ```bash
 java -jar /app/app.jar --spring.application.name=demo-local
 ```
 
-ENTRYPOINT vẫn giữ nguyên; CMD mặc định bị thay thế bởi đối số mới. Nếu image chỉ dùng CMD mà không có ENTRYPOINT, lệnh runtime truyền sau tên image có thể thay thế toàn bộ CMD.
+`ENTRYPOINT` stays intact; the default `CMD` is replaced by the new argument. If an image defines only `CMD` without `ENTRYPOINT`, a runtime command passed after the image name replaces the entire `CMD`.
 
-### 8.1. Vì sao nên dùng exec form?
+### 8.1. Why use exec form?
 
-Exec form như:
+Exec form such as:
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-giúp Java trở thành tiến trình chính trong container và nhận signal trực tiếp hơn. Với shell form:
+lets Java become the main process in the container and receive signals directly. With shell form:
 
 ```dockerfile
 ENTRYPOINT java -jar /app/app.jar
 ```
 
-Docker chạy lệnh qua shell, khiến shell có thể trở thành PID 1 và cần chuyển tiếp signal đến ứng dụng. Nếu thực sự cần shell expansion hoặc shell logic, có thể dùng dạng rõ ràng `ENTRYPOINT ["sh", "-c", "..."]`, nhưng phải cân nhắc việc quản lý process và signal.
+Docker invokes the command through a shell, which can leave the shell as PID 1 needing to forward signals to the application. If shell expansion or shell logic is genuinely needed, you can use the explicit form `ENTRYPOINT ["sh", "-c", "..."]`, keeping process and signal management in mind.
 
-### 8.2. Lệnh khởi chạy và vòng đời container
+### 8.2. Startup command and container lifecycle
 
-Container tiếp tục ở trạng thái running khi tiến trình chính còn chạy. Khi Java process kết thúc, container chuyển sang stopped với exit code tương ứng. `docker exec` có thể tạo tiến trình phụ để chẩn đoán, nhưng tiến trình phụ không thay thế ENTRYPOINT và không quyết định vòng đời chính của container.
+The container stays in the `running` state while its main process remains alive. When the Java process exits, the container transitions to `stopped` with the corresponding exit code. `docker exec` can spawn auxiliary processes for diagnostics, yet auxiliary processes do not replace `ENTRYPOINT` or govern the container's primary lifecycle.
 
-## 9. Đọc Dockerfile theo dòng thời gian
+## 9. Reading the Dockerfile along a timeline
 
-Có thể chia Dockerfile mẫu thành hai giai đoạn:
+The sample Dockerfile breaks down into two phases:
 
-| Giai đoạn | Chỉ thị | Điều xảy ra |
+| Phase | Instruction | What happens |
 |---|---|---|
-| Build stage | `FROM maven... AS build` | Tạo stage có Maven và JDK |
-| Build stage | `WORKDIR /workspace` | Đặt thư mục làm việc |
-| Build stage | `COPY pom.xml ./` | Đưa metadata Maven từ build context vào stage |
-| Build stage | `RUN mvn ... go-offline` | Tải dependency trong lúc build |
-| Build stage | `COPY src/ ./src/` | Đưa source code vào stage |
-| Build stage | `RUN mvn ... package` | Biên dịch và tạo JAR |
-| Runtime stage | `FROM eclipse-temurin:21-jre` | Bắt đầu filesystem runtime mới từ JRE |
-| Runtime stage | `WORKDIR /app` | Đặt thư mục ứng dụng |
-| Runtime stage | `COPY --from=build ...` | Chỉ sao chép JAR từ build stage |
-| Runtime stage | `ENV`, `USER`, `EXPOSE` | Thiết lập môi trường, user và metadata cổng |
-| Runtime stage | `ENTRYPOINT`, `CMD` | Định nghĩa chương trình và tham số mặc định lúc chạy |
+| Build stage | `FROM maven... AS build` | Creates stage with Maven and JDK |
+| Build stage | `WORKDIR /workspace` | Sets working directory |
+| Build stage | `COPY pom.xml ./` | Copies Maven metadata from build context into stage |
+| Build stage | `RUN mvn ... go-offline` | Downloads dependencies during build |
+| Build stage | `COPY src/ ./src/` | Copies source code into stage |
+| Build stage | `RUN mvn ... package` | Compiles and builds JAR |
+| Runtime stage | `FROM eclipse-temurin:21-jre` | Starts fresh runtime filesystem from JRE |
+| Runtime stage | `WORKDIR /app` | Sets application directory |
+| Runtime stage | `COPY --from=build ...` | Copies only the JAR from the build stage |
+| Runtime stage | `ENV`, `USER`, `EXPOSE` | Sets environment, user, and port metadata |
+| Runtime stage | `ENTRYPOINT`, `CMD` | Defines runtime program and default flags |
 
 ```mermaid
 flowchart TD
-    A[Người dùng chạy docker build] --> B[Builder đọc build context]
-    B --> C[Thực thi chỉ thị build trong stage Maven]
-    C --> D[Tạo JAR tại target/app.jar]
-    D --> E[Bắt đầu stage JRE]
-    E --> F[Copy JAR sang /app/app.jar]
-    F --> G[Đóng gói image runtime]
-    G --> H[Người dùng chạy docker run]
-    H --> I[Docker tạo container và cấu hình runtime]
-    I --> J[Chạy java -jar /app/app.jar với CMD mặc định]
-    J --> K[Tiến trình Java quyết định vòng đời container]
+    A[User runs docker build] --> B[Builder reads build context]
+    B --> C[Executes build instructions in Maven stage]
+    C --> D[Produces JAR at target/app.jar]
+    D --> E[Starts JRE stage]
+    E --> F[Copies JAR to /app/app.jar]
+    F --> G[Packages runtime image]
+    G --> H[User runs docker run]
+    H --> I[Docker creates container and runtime config]
+    I --> J[Runs java -jar /app/app.jar with default CMD]
+    J --> K[Java process governs container lifecycle]
 ```
 
-## 10. Thực hành build, inspect và chạy image
+## 10. Practice: build, inspect, and run the image
 
-### 10.1. Chuẩn bị dự án
+### 10.1. Prepare the project
 
-Ví dụ giả định thư mục dự án có cấu trúc:
+Assume the project directory has this layout:
 
 ```text
 sample-api/
@@ -346,86 +346,86 @@ sample-api/
         └── java/...
 ```
 
-`pom.xml` cần cấu hình Maven tạo artifact tên `app.jar` trong `target/`. Nếu tên file thực tế khác, sửa đường dẫn source trong `COPY --from=build` cho khớp.
+`pom.xml` must configure Maven to produce an artifact named `app.jar` in `target/`. If the actual filename differs, update the source path in `COPY --from=build` to match.
 
-### 10.2. Build image
+### 10.2. Build the image
 
-Chạy tại thư mục `sample-api`:
+Run inside the `sample-api` directory:
 
 ```bash
 docker build -t sample-api:1.0 .
 ```
 
-Docker dùng Dockerfile mặc định trong thư mục và gửi build context `.` đến builder. Nếu build thành công, image cuối được gắn tag `sample-api:1.0`.
+Docker uses the default `Dockerfile` in the directory and sends `.` as the build context to the builder. If the build succeeds, the final image is tagged `sample-api:1.0`.
 
-### 10.3. Đọc cấu hình image
+### 10.3. Inspect image configuration
 
-Kiểm tra image và các metadata quan trọng:
+Check the image and key metadata:
 
 ```bash
 docker image inspect sample-api:1.0 \
   --format 'WorkingDir={{.Config.WorkingDir}} User={{.Config.User}} ExposedPorts={{json .Config.ExposedPorts}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
 ```
 
-Kết quả giúp xác nhận WORKDIR, USER, cổng metadata, ENTRYPOINT và CMD đã được lưu trong image config. `docker history sample-api:1.0` có thể dùng để quan sát lịch sử các bước/layer build, dù output không phải lúc nào cũng thể hiện đầy đủ mọi chỉ thị metadata.
+The output confirms `WORKDIR`, `USER`, port metadata, `ENTRYPOINT`, and `CMD` saved in the image config. `docker history sample-api:1.0` can be used to observe build steps/layers, although its output does not always show every metadata instruction completely.
 
-### 10.4. Chạy container với mặc định
+### 10.4. Run the container with defaults
 
 ```bash
 docker run --rm --name sample-api -p 8080:8080 sample-api:1.0
 ```
 
-Docker tạo container, thiết lập môi trường, filesystem, user và network, sau đó chạy Java với tham số CMD mặc định. Nếu ứng dụng lắng nghe cổng 8080, có thể truy cập qua `http://localhost:8080`.
+Docker creates the container, sets up environment, filesystem, user, and networking, and then runs Java with the default `CMD` flag. If the application listens on port 8080, it can be accessed via `http://localhost:8080`.
 
-### 10.5. Ghi đè cấu hình lúc chạy
+### 10.5. Override configuration at runtime
 
-Ghi đè biến môi trường:
+Override environment variable:
 
 ```bash
 docker run --rm -e SERVER_PORT=9090 -p 9090:9090 sample-api:1.0
 ```
 
-Ghi đè tham số CMD:
+Override `CMD` flags:
 
 ```bash
 docker run --rm -p 9090:9090 sample-api:1.0 --server.port=9090
 ```
 
-Hai cách đều có thể làm ứng dụng Spring Boot lắng nghe cổng 9090, nhưng thông qua hai cơ chế khác nhau: biến môi trường và tham số dòng lệnh. Cấu hình ứng dụng quyết định thứ tự ưu tiên giữa các nguồn cấu hình. Cổng host/container trong `-p` phải khớp với cổng thực tế ứng dụng sử dụng.
+Both methods can make the Spring Boot application listen on port 9090, using two different mechanisms: environment variables and command-line arguments. Application configuration rules determine precedence between configuration sources. The host/container port in `-p` must match the port the application actually uses.
 
-## 11. Các câu hỏi để tự đọc một Dockerfile khác
+## 11. Questions to ask when reading any other Dockerfile
 
-Khi đọc Dockerfile không quen thuộc, hãy tự trả lời:
+When reading an unfamiliar Dockerfile, ask yourself:
 
-1. Có bao nhiêu `FROM`? Stage nào là stage cuối và stage nào được dùng qua `COPY --from`?
-2. Image nền có runtime, thư viện và kiến trúc nào?
-3. WORKDIR hiện tại là gì ở từng stage?
-4. Các nguồn COPY đến từ build context hay từ stage khác?
-5. RUN nào tải dependency, compile, test hoặc tạo artifact?
-6. Layer nào có thể được cache khi chỉ source thay đổi?
-7. ENV nào là mặc định runtime và có thể bị ghi đè?
-8. USER cuối cùng là ai? User đó có quyền đọc ứng dụng và ghi dữ liệu cần thiết không?
-9. EXPOSE mô tả cổng nào? Ứng dụng có thực sự lắng nghe cổng đó không?
-10. ENTRYPOINT là executable nào? CMD bổ sung đối số gì? Lệnh `docker run` có thể thay thế phần nào?
-11. Khi tiến trình chính kết thúc, container sẽ có trạng thái gì?
+1. How many `FROM` instructions exist? Which stage is final and which stages are referenced via `COPY --from`?
+2. What runtime, libraries, and architecture does each base image provide?
+3. What is the active `WORKDIR` in each stage?
+4. Do `COPY` sources come from the build context or from another stage?
+5. Which `RUN` commands download dependencies, compile, test, or produce artifacts?
+6. Which layers stay cached when only source code changes?
+7. Which `ENV` values are runtime defaults and can be overridden?
+8. Who is the final `USER`? Does that user have permissions to read the application and write needed data?
+9. Which ports does `EXPOSE` document? Does the application actually listen on those ports?
+10. What executable is `ENTRYPOINT`? What arguments does `CMD` add? Which parts can `docker run` replace?
+11. When the main process exits, what happens to the container's state?
 
-Một cách ghi chú nhanh là lập bảng `chỉ thị → tác động → thời điểm → đường dẫn/giá trị`. Cách này giúp tránh nhầm lẫn giữa thao tác build image và hành vi runtime.
+A handy note-taking pattern is a table of `instruction -> effect -> timing -> path/value`. This helps prevent confusing build-time actions with runtime behavior.
 
-## 12. Lỗi thường gặp khi đọc và chạy Dockerfile
+## 12. Common mistakes when reading and running Dockerfiles
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `COPY` báo không tìm thấy file | Nguồn không nằm trong build context hoặc sai đường dẫn/case | Kiểm tra thư mục chạy `docker build`, build context và `.dockerignore` |
-| `COPY --from` không tìm thấy artifact | Stage build không tạo file đúng đường dẫn hoặc tên stage sai | Kiểm tra output Maven và đường dẫn source trong stage build |
-| Image build được nhưng container thoát ngay | Lệnh ENTRYPOINT/CMD kết thúc hoặc ứng dụng lỗi khi khởi động | Dùng `docker logs`, `docker inspect` và kiểm tra exit code |
-| Ứng dụng không truy cập được từ host | Chưa publish port, mapping sai hoặc ứng dụng bind vào cổng khác | Kiểm tra `-p`, `EXPOSE`, biến môi trường và cấu hình ứng dụng |
-| Permission denied khi chạy ứng dụng | USER không có quyền đọc file hoặc ghi thư mục cần thiết | Kiểm tra `COPY --chown`, quyền thư mục và UID/GID |
-| Tham số khi `docker run` không có tác dụng như mong đợi | Nhầm việc thay CMD với thay ENTRYPOINT hoặc sai thứ tự tham số | Xem `.Config.Entrypoint` và `.Config.Cmd` bằng `docker image inspect` |
-| Image cuối quá lớn | Dùng image build đầy đủ làm runtime hoặc sao chép cả source/cache không cần thiết | Dùng multi-stage và chỉ COPY artifact cần thiết |
-| Build dependency chạy lại liên tục | Thay đổi thứ tự COPY khiến source được sao chép trước dependency metadata | COPY manifest trước, cài dependency, rồi mới COPY source |
+| `COPY` reports file not found | Source is outside build context or path/casing is wrong | Check directory where `docker build` ran, build context, and `.dockerignore` |
+| `COPY --from` cannot find artifact | Build stage did not produce file at expected path or wrong stage name | Check Maven output and source path inside build stage |
+| Image builds yet container exits immediately | `ENTRYPOINT`/`CMD` exited or app failed on startup | Use `docker logs`, `docker inspect`, and check exit code |
+| App unreachable from host | Port not published, wrong mapping, or app bound to another port | Check `-p`, `EXPOSE`, environment variables, and app config |
+| `Permission denied` at runtime | `USER` lacks read access to files or write access to required directories | Check `COPY --chown`, directory permissions, and UID/GID |
+| Arguments passed to `docker run` do not behave as expected | Confused replacing `CMD` with replacing `ENTRYPOINT`, or wrong argument order | Inspect `.Config.Entrypoint` and `.Config.Cmd` via `docker image inspect` |
+| Final image is too large | Used full build image as runtime or copied unnecessary source/cache | Use multi-stage builds and `COPY` only required artifacts |
+| Dependency build keeps re-running | `COPY` order copied source before dependency metadata | `COPY` manifests first, install dependencies, then `COPY` source |
 
-## 13. Kết luận
+## 13. Conclusion
 
-Đọc Dockerfile hiệu quả là lần theo luồng từ image nền đến tiến trình khởi chạy. `FROM` chọn môi trường cho từng stage; `WORKDIR` xác định vị trí làm việc; `COPY` đưa file từ build context hoặc stage khác; `RUN` thực hiện công việc trong lúc build; các chỉ thị như `ENV`, `USER` và `EXPOSE` thiết lập cấu hình image; `ENTRYPOINT` và `CMD` xác định lệnh runtime.
+Reading a Dockerfile effectively means tracing the flow from base image to startup process. `FROM` selects the environment per stage; `WORKDIR` sets the working directory; `COPY` brings files from the build context or another stage; `RUN` executes work during build time; instructions such as `ENV`, `USER`, and `EXPOSE` configure image settings; and `ENTRYPOINT` and `CMD` define the runtime command.
 
-Khi kết hợp cách đọc theo thứ tự với việc kiểm tra build context, layer cache, đường dẫn, user và cấu hình khởi chạy, người học có thể giải thích image được tạo ra như thế nào, container sẽ chạy tiến trình nào và cần kiểm tra ở đâu khi triển khai gặp lỗi.
+Combining sequential reading with verification of the build context, layer cache, paths, user permissions, and startup configuration enables learners to explain how an image is constructed, which process a container will execute, and where to inspect when deployments fail.

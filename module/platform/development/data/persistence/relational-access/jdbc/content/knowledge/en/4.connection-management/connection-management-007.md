@@ -1,74 +1,74 @@
-# Thiết lập mức cô lập và kiểm tra giá trị đang có hiệu lực
+# Setting Transaction Isolation Level and Inspecting the Effective Value
 
-Trong **JDBC (Java Database Connectivity)**, khi nhiều giao dịch cùng đọc hoặc ghi dữ liệu của một cơ sở dữ liệu quan hệ, kết quả mà mỗi giao dịch quan sát được phụ thuộc vào **mức cô lập giao dịch** (*transaction isolation level*). JDBC cung cấp hai API chính trên `java.sql.Connection`:
+In **JDBC (Java Database Connectivity)**, when multiple transactions concurrently read or write data in a relational database, what each transaction observes depends on the **transaction isolation level**. JDBC provides two main APIs on `java.sql.Connection`:
 
-- `setTransactionIsolation(int level)`: yêu cầu đặt mức cô lập cho kết nối.
-- `getTransactionIsolation()`: đọc mức cô lập mà đối tượng kết nối JDBC hiện báo cáo.
+- `setTransactionIsolation(int level)`: requests setting the isolation level for the connection.
+- `getTransactionIsolation()`: reads the isolation level currently reported by the JDBC connection object.
 
-Bài học thuộc chương **Quản lý kết nối**. Bạn sẽ học cách chọn mức cô lập, kiểm tra driver và cơ sở dữ liệu có hỗ trợ hay không, xác minh giá trị sau khi thiết lập, đặt mức cô lập **trước khi bắt đầu giao dịch**, và tránh làm rò rỉ cấu hình khi dùng connection pool.
+This lesson belongs to the **Connection Management** chapter. You will learn how to choose an isolation level, check whether the driver and database support it, verify the value after setting it, set the isolation level **before starting a transaction**, and avoid leaking configuration when using a connection pool.
 
-## 1. Vì sao mức cô lập là thuộc tính của Connection?
+## 1. Why Is Isolation Level a Property of `Connection`?
 
-Một ứng dụng quản lý đơn hàng có thể đồng thời xử lý hai giao dịch:
+An order-management application might concurrently process two transactions:
 
 ~~~text
-Thời gian ──────────────────────────────────────────────────→
+Time ────────────────────────────────────────────────────────→
 
-Giao dịch A                       Giao dịch B
+Transaction A                    Transaction B
 ────────────────────             ────────────────────────
-Đọc số lượng tồn kho
-                                 Cập nhật số lượng tồn kho
+Read inventory quantity
+                                 Update inventory quantity
                                  COMMIT
-Đọc lại số lượng tồn kho
+Re-read inventory quantity
 COMMIT
 
-Câu hỏi: Hai lần đọc ở A phải thấy cùng một giá trị hay có thể khác?
+Question: Must both reads in A see the same value, or can they differ?
 ~~~
 
-Điều đó tùy **mức cô lập**, hành vi cụ thể của hệ quản trị (DBMS), thời điểm giao dịch bắt đầu và các lệnh SQL liên quan. JDBC định nghĩa các mức cô lập chuẩn để ứng dụng yêu cầu với driver. Driver thực hiện yêu cầu bằng cơ chế của cơ sở dữ liệu, chẳng hạn khóa hoặc *multiversion concurrency control* (MVCC).
+That depends on the **isolation level**, specific DBMS behavior, when the transaction started, and the SQL statements involved. JDBC defines standard isolation levels for applications to request from the driver. The driver fulfills the request using database mechanisms such as locks or *multiversion concurrency control* (MVCC).
 
-`Connection` mang trạng thái liên quan đến giao dịch như `autoCommit`, mức cô lập, chế độ chỉ đọc và các cấu hình phiên khác. `Statement` hoặc `PreparedStatement` được tạo từ kết nối đó thường thực thi trong ngữ cảnh giao dịch của chính `Connection`.
+`Connection` carries transaction-related state such as `autoCommit`, isolation level, read-only mode, and other session settings. A `Statement` or `PreparedStatement` created from that connection normally executes in the transaction context of that `Connection` itself.
 
-Do vậy, khi cần mức cô lập nhất định cho một nhóm lệnh SQL, bạn phải bảo đảm **các lệnh đó dùng cùng một Connection và nằm trong đúng giao dịch**. Đặt mức cô lập trên kết nối A không tự thay đổi mức cô lập của kết nối B.
+Therefore, when a specific isolation level is needed for a group of SQL statements, you must ensure **those statements use the same `Connection` and belong to the right transaction**. Setting isolation on connection A does not automatically change the isolation level of connection B.
 
-## 2. Bốn mức cô lập chuẩn trong JDBC
+## 2. Four Standard Isolation Levels in JDBC
 
-JDBC định nghĩa các hằng số của `java.sql.Connection`:
+JDBC defines constants on `java.sql.Connection`:
 
-| Hằng số | Ý nghĩa tiêu biểu | Những hiện tượng có thể xảy ra theo mô hình JDBC |
+| Constant | Typical Meaning | Phenomena That Can Occur Under the JDBC Model |
 | --- | --- | --- |
-| `TRANSACTION_READ_UNCOMMITTED` | Mức cô lập thấp nhất trong bốn mức thông dụng | Có thể đọc dữ liệu chưa commit, đọc không lặp lại và phantom |
-| `TRANSACTION_READ_COMMITTED` | Không đọc các thay đổi chưa commit của giao dịch khác | Có thể đọc không lặp lại và phantom |
-| `TRANSACTION_REPEATABLE_READ` | Một hàng đã đọc không bị thay đổi theo kiểu non-repeatable read trong giao dịch | Theo mô hình chuẩn, phantom vẫn có thể xảy ra |
-| `TRANSACTION_SERIALIZABLE` | Mạnh nhất trong bốn mức chuẩn; bảo đảm hiệu ứng tương đương một thứ tự thực thi tuần tự hợp lệ | Ngăn ba hiện tượng điển hình theo mô hình chuẩn; vẫn có thể phải xử lý xung đột/retry |
+| `TRANSACTION_READ_UNCOMMITTED` | Lowest of the four common levels | Dirty reads, non-repeatable reads, and phantom reads may occur |
+| `TRANSACTION_READ_COMMITTED` | Does not read uncommitted changes from other transactions | Non-repeatable reads and phantom reads may occur |
+| `TRANSACTION_REPEATABLE_READ` | A row once read cannot change via non-repeatable read within the transaction | Under the standard model, phantom reads may still occur |
+| `TRANSACTION_SERIALIZABLE` | Strongest of the four standard levels; ensures an effect equivalent to some valid serial execution order | Prevents all three classic phenomena under the standard model; may still require handling conflicts/retries |
 
-Ba hiện tượng cần phân biệt:
+Three phenomena to distinguish:
 
-1. **Dirty read**: giao dịch A đọc dữ liệu B đã ghi nhưng **chưa commit**; B sau đó rollback nên giá trị A thấy không được xác nhận.
-2. **Non-repeatable read**: trong cùng một giao dịch A, đọc lại **cùng một hàng** cho kết quả khác vì giao dịch khác đã commit thay đổi liên quan.
-3. **Phantom read**: A thực hiện lại một truy vấn theo **điều kiện tìm kiếm**, rồi thấy tập hàng phù hợp thay đổi vì giao dịch khác đã commit thêm/xóa/sửa các hàng khớp điều kiện.
+1. **Dirty read**: transaction A reads data written by B that is **not yet committed**; B later rolls back, so the value A saw was never confirmed.
+2. **Non-repeatable read**: within the same transaction A, re-reading **the same row** yields a different result because another transaction committed a related change.
+3. **Phantom read**: A re-runs a query with a **search condition** and sees the matching row set change because another transaction committed inserts/deletes/updates matching that condition.
 
 ~~~text
-Ví dụ non-repeatable read
+Non-repeatable read example
 A: SELECT price FROM products WHERE id = 1;    → 100
 B: UPDATE products SET price = 120 WHERE id = 1;
 B: COMMIT;
-A: SELECT price FROM products WHERE id = 1;    → 120 (nếu mức cô lập cho phép)
+A: SELECT price FROM products WHERE id = 1;    → 120 (if isolation allows)
 
-Ví dụ phantom
+Phantom example
 A: SELECT COUNT(*) FROM orders WHERE status = 'NEW'; → 10
 B: INSERT INTO orders(status) VALUES ('NEW');
 B: COMMIT;
-A: SELECT COUNT(*) FROM orders WHERE status = 'NEW'; → 11 (nếu cho phép)
+A: SELECT COUNT(*) FROM orders WHERE status = 'NEW'; → 11 (if allowed)
 ~~~
 
-**Các bảng trên mô tả mô hình ANSI/JDBC, không phải dự đoán chính xác cho mọi DB.** Nhiều hệ quản trị dùng MVCC có ngữ nghĩa riêng: một DB có thể thực thi `READ_UNCOMMITTED` gần giống `READ_COMMITTED`; một DB khác có thể chặn phantom ở `REPEATABLE_READ` theo snapshot. Ngay cả `SERIALIZABLE` vẫn có thể làm giao dịch thất bại vì xung đột; ứng dụng phải xử lý và có thể cần retry *toàn bộ giao dịch*.
+**The table above describes the ANSI/JDBC model, not an exact prediction for every DB.** Many DBMSs using MVCC have their own semantics: one DB may implement `READ_UNCOMMITTED` nearly identically to `READ_COMMITTED`; another DB may prevent phantoms at `REPEATABLE_READ` via snapshots. Even `SERIALIZABLE` can still cause transactions to fail due to conflicts; the application must handle them and may need to retry *the entire transaction*.
 
-JDBC còn có `Connection.TRANSACTION_NONE`, nghĩa là **kết nối không hỗ trợ giao dịch**. Đây là giá trị đặc biệt có thể đọc được ở một số môi trường, **không phải mức cô lập để chọn bằng `setTransactionIsolation(...)`**.
+JDBC also defines `Connection.TRANSACTION_NONE`, meaning **the connection does not support transactions**. This is a special value readable in certain environments, **not an isolation level to select via `setTransactionIsolation(...)`**.
 
-## 3. Thiết lập mức cô lập bằng `setTransactionIsolation`
+## 3. Setting Isolation Level with `setTransactionIsolation`
 
-Chọn một hằng số do JDBC định nghĩa:
+Choose a constant defined by JDBC:
 
 ~~~java
 import java.sql.Connection;
@@ -83,7 +83,7 @@ public static void configureIsolation(Connection connection)
 }
 ~~~
 
-Bạn cũng có thể chọn:
+You can also choose:
 
 ~~~java
 connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
@@ -91,29 +91,29 @@ connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
 connection.setTransactionIsolation(Connection.TRANSACTION_READ_UNCOMMITTED);
 ~~~
 
-`setTransactionIsolation(int level)` yêu cầu driver cập nhật mức cô lập của kết nối. Nếu driver/cơ sở dữ liệu không hỗ trợ mức đó, hoặc cấu hình bị từ chối, API có thể ném `SQLException`. Đừng viết code âm thầm giả định lệnh luôn thành công.
+`setTransactionIsolation(int level)` asks the driver to update the connection's isolation level. If the driver/database does not support that level, or the setting is rejected, the API may throw `SQLException`. Do not write code silently assuming the call always succeeds.
 
-**Thời điểm rất quan trọng:** JDBC quy định rằng gọi `setTransactionIsolation(...)` **trong khi giao dịch đang hoạt động** sẽ có kết quả phụ thuộc triển khai. Do đó, hãy đặt mức cô lập **trước khi thực hiện câu SQL đầu tiên của giao dịch**; lý tưởng nhất là ngay sau khi lấy kết nối và trước khi chuyển `autoCommit` sang `false` để bắt đầu một giao dịch tường minh.
+**Timing is critical:** JDBC specifies that calling `setTransactionIsolation(...)` **while a transaction is active** has implementation-defined results. Therefore, set the isolation level **before executing the first SQL statement of the transaction**; ideally right after acquiring the connection and before setting `autoCommit` to `false` to start an explicit transaction.
 
 ~~~text
-Lấy Connection
+Acquire Connection
     │
-    ├─ Kiểm tra hỗ trợ mức cô lập
+    ├─ Check isolation level support
     ├─ setTransactionIsolation(level)
-    ├─ getTransactionIsolation() để kiểm tra
+    ├─ getTransactionIsolation() to verify
     ├─ setAutoCommit(false)
     │
-    ├─ Thực thi các câu SQL trong giao dịch
-    ├─ commit() hoặc rollback()
+    ├─ Execute SQL statements in transaction
+    ├─ commit() or rollback()
     │
-    └─ Đóng Connection / trả về pool
+    └─ Close Connection / return to pool
 ~~~
 
-Mặc định phần lớn kết nối JDBC mới ở `autoCommit=true`: mỗi câu SQL có thể được xác nhận thành một giao dịch riêng theo quy tắc JDBC và driver. Khi muốn **nhiều câu SQL cùng thuộc một giao dịch**, cần chuyển `autoCommit=false` rồi kết thúc bằng `commit()` hoặc `rollback()`. Chỉ đặt `setTransactionIsolation(...)` mà vẫn dùng nhiều câu SQL ở auto-commit **không tạo ra một giao dịch kéo dài qua tất cả câu SQL đó**.
+By default, most new JDBC connections start with `autoCommit=true`: each SQL statement may be confirmed as its own separate transaction according to JDBC and driver rules. When you want **multiple SQL statements to belong to one transaction**, switch `autoCommit=false` and end with `commit()` or `rollback()`. Calling `setTransactionIsolation(...)` alone while still running multiple statements in auto-commit mode **does not create a single transaction spanning all of those statements**.
 
-## 4. Đọc mức cô lập hiện tại với `getTransactionIsolation`
+## 4. Reading the Current Isolation Level with `getTransactionIsolation`
 
-Sau khi yêu cầu thay đổi, hãy đọc lại:
+After requesting a change, read it back:
 
 ~~~java
 int requested = Connection.TRANSACTION_REPEATABLE_READ;
@@ -130,9 +130,9 @@ if (observed != requested) {
 }
 ~~~
 
-`getTransactionIsolation()` trả về một giá trị nguyên tương ứng với hằng số `Connection.TRANSACTION_...`, ví dụ:
+`getTransactionIsolation()` returns an integer corresponding to a `Connection.TRANSACTION_...` constant, for example:
 
-| Hằng số | Giá trị nguyên |
+| Constant | Integer Value |
 | --- | ---: |
 | `Connection.TRANSACTION_NONE` | `0` |
 | `Connection.TRANSACTION_READ_UNCOMMITTED` | `1` |
@@ -140,9 +140,9 @@ if (observed != requested) {
 | `Connection.TRANSACTION_REPEATABLE_READ` | `4` |
 | `Connection.TRANSACTION_SERIALIZABLE` | `8` |
 
-Giá trị số **không phải thứ hạng dùng để tính toán**, và không được giả định driver hỗ trợ tất cả mức nằm giữa. Hãy so sánh bằng **hằng số**, không dùng các “magic number” như `4` rải rác trong mã.
+These numeric values are **not rankings for arithmetic**, and you must not assume a driver supports every level in between. Compare using **constants**, rather than scattering "magic numbers" like `4` throughout code.
 
-Có thể viết hàm chuyển mã sang tên dễ đọc để log:
+You can write a helper to map the code to a readable name for logging:
 
 ~~~java
 import java.sql.Connection;
@@ -165,17 +165,17 @@ public static String isolationName(int isolation) {
 }
 ~~~
 
-Khi chẩn đoán, ghi tên mức cô lập và dữ liệu định danh giao dịch phù hợp sẽ hữu ích hơn chỉ ghi một con số.
+When diagnosing issues, logging the isolation level name alongside relevant transaction identifiers is far more helpful than logging just a number.
 
-### “Đang có hiệu lực” có nghĩa gì?
+### What Does "Effective" Mean?
 
-`getTransactionIsolation()` cho biết **mức cô lập mà đối tượng `Connection`/driver báo cáo hiện tại**. Trong đường đi dùng API JDBC tiêu chuẩn, đọc sau khi đặt là cách kiểm tra quan trọng.
+`getTransactionIsolation()` reports **the isolation level currently reported by the `Connection`/driver**. On standard JDBC API paths, reading back after setting is an essential check.
 
-Tuy nhiên, giá trị này **không tự chứng minh toàn bộ hành vi thực tế của một giao dịch trên server**. Một số DB có mặc định ở phía máy chủ, alias/ánh xạ các mức cô lập, mức cô lập theo giao dịch, hoặc có lệnh SQL riêng để thay đổi isolation trực tiếp. Nếu dùng lệnh SQL đặc thù như `SET TRANSACTION ...` ngoài API JDBC, chưa chắc `getTransactionIsolation()` đồng bộ với thay đổi đó. Khi cần xác nhận chi tiết trạng thái giao dịch **phía DB**, kiểm tra thêm biến/khung nhìn hệ thống hoặc lệnh introspection *đúng nhà cung cấp*; không có một lệnh SQL kiểm tra mức cô lập phổ quát cho mọi hệ quản trị.
+However, this value **does not by itself prove the full server-side behavior of a transaction**. Some DBs have server-side defaults, aliases/mappings between isolation levels, per-transaction isolation settings, or custom SQL commands to alter isolation directly. If you use vendor-specific SQL like `SET TRANSACTION ...` outside the JDBC API, `getTransactionIsolation()` is not guaranteed to stay in sync with that change. When you need to confirm detailed **DB-side** transaction state, inspect *vendor-specific* system variables/views or introspection commands; there is no single universal SQL command to inspect isolation across all DBMSs.
 
-## 5. Kiểm tra khả năng hỗ trợ trước khi thiết lập
+## 5. Checking Support Before Setting
 
-JDBC cung cấp `java.sql.DatabaseMetaData` để hỏi khả năng mà driver/DB công bố:
+JDBC provides `java.sql.DatabaseMetaData` to query capabilities advertised by the driver/DB:
 
 ~~~java
 import java.sql.Connection;
@@ -210,19 +210,19 @@ public static void showIsolationSupport(Connection connection)
 }
 ~~~
 
-Có ba câu hỏi khác nhau:
+There are three distinct questions:
 
-- `supportsTransactions()`: hệ quản trị/driver có công bố hỗ trợ giao dịch không?
-- `supportsTransactionIsolationLevel(level)`: có công bố hỗ trợ **mức cô lập được yêu cầu** không?
-- `getDefaultTransactionIsolation()`: **mức mặc định của cơ sở dữ liệu** theo metadata; khác với `connection.getTransactionIsolation()` là mức của **kết nối đang xét**.
+- `supportsTransactions()`: does the DBMS/driver advertise transaction support?
+- `supportsTransactionIsolationLevel(level)`: does it advertise support for **the requested isolation level**?
+- `getDefaultTransactionIsolation()`: **the database's default level** per metadata; distinct from `connection.getTransactionIsolation()`, which is the level of **the connection under inspection**.
 
-Giá trị mặc định có thể khác mức hiện tại vì code ứng dụng, connection pool hoặc framework đã thay đổi isolation sau khi tạo kết nối. Đừng dùng `getDefaultTransactionIsolation()` thay thế cho kiểm tra mức cô lập thực tế của `Connection` đang dùng.
+The default value can differ from the current level because application code, a connection pool, or a framework changed isolation after creating the connection. Do not use `getDefaultTransactionIsolation()` as a substitute for checking the actual isolation level of the `Connection` in use.
 
-`supportsTransactionIsolationLevel(level)` giúp phát hiện sớm mức không được hỗ trợ; **kết quả `true` không thay thế bước `setTransactionIsolation()` và đọc lại**. Vì vậy, quy trình hợp lý là **kiểm tra hỗ trợ → yêu cầu đặt → đọc lại → thực thi giao dịch**.
+`supportsTransactionIsolationLevel(level)` helps detect unsupported levels early; **a `true` result does not replace `setTransactionIsolation()` and reading back**. Thus, a sound workflow is **check support → request level → read back → execute transaction**.
 
-## 6. Ví dụ hoàn chỉnh: giao dịch dùng mức cô lập được yêu cầu
+## 6. Complete Example: Transaction Using the Requested Isolation Level
 
-Phương thức bên dưới minh họa dùng **kết nối riêng** do `DriverManager` tạo ra. Nó yêu cầu `REPEATABLE_READ` trước khi bắt đầu giao dịch, xác minh giá trị, đọc số đơn hàng đang chờ rồi `commit()` hoặc `rollback()`:
+The method below demonstrates using an **owned connection** created by `DriverManager`. It requests `REPEATABLE_READ` before starting the transaction, verifies the value, reads pending order count, and then calls `commit()` or `rollback()`:
 
 ~~~java
 import java.sql.Connection;
@@ -256,7 +256,7 @@ public final class OrderStatistics {
                         "REPEATABLE_READ is not supported");
             }
 
-            // Đặt và đọc lại trước khi bắt đầu giao dịch.
+            // Set and read back before starting the transaction.
             connection.setTransactionIsolation(targetLevel);
 
             int actualLevel = connection.getTransactionIsolation();
@@ -265,7 +265,7 @@ public final class OrderStatistics {
                         "Unexpected isolation: " + isolationName(actualLevel));
             }
 
-            // Các câu SQL sau đây cùng thuộc một giao dịch tường minh.
+            // Subsequent SQL statements belong to one explicit transaction.
             connection.setAutoCommit(false);
 
             try {
@@ -277,7 +277,7 @@ public final class OrderStatistics {
                     statement.setLong(1, customerId);
 
                     try (ResultSet rows = statement.executeQuery()) {
-                        rows.next(); // COUNT(*) trả một hàng khi truy vấn thành công.
+                        rows.next(); // COUNT(*) returns one row when the query succeeds.
                         count = rows.getLong(1);
                     }
                 }
@@ -292,7 +292,7 @@ public final class OrderStatistics {
                 }
                 throw failure;
             }
-        } // Đóng Connection; không tái sử dụng connection này.
+        } // Close Connection; do not reuse this connection.
     }
 
     private static String isolationName(int level) {
@@ -314,42 +314,42 @@ public final class OrderStatistics {
 }
 ~~~
 
-*Ví dụ dùng Java text block (Java 15 trở lên). Có thể thay text block bằng chuỗi SQL thông thường trên Java cũ hơn. Bảng `orders` và các tham số kết nối chỉ dùng để minh họa.*
+*The example uses Java text blocks (Java 15 and above). You can replace text blocks with regular SQL strings on older Java versions. The `orders` table and connection parameters are illustrative only.*
 
-Những điều cần chú ý:
+Key points to note:
 
-1. `jdbcUrl` và `credentials` được cung cấp từ cấu hình, không ghi cứng mật khẩu trong nguồn.
-2. `setTransactionIsolation(...)` diễn ra **trước** `setAutoCommit(false)` và trước SQL đầu tiên.
-3. `getTransactionIsolation()` được dùng để **xác minh giá trị JDBC** sau khi đặt.
-4. `PreparedStatement` dùng `?` để truyền dữ liệu, không ghép trực tiếp `customerId` vào SQL.
-5. `commit()` hoặc `rollback()` kết thúc giao dịch **trước khi** kết nối đóng; lỗi rollback được giữ trong `getSuppressed()` của ngoại lệ ban đầu.
-6. Vì đây là kết nối riêng được mở và đóng trong hàm, ví dụ **không trả lại kết nối này cho pool**. Khi làm việc với pool, cần thêm quy tắc khôi phục cấu hình tại ranh giới trả về pool như mục sau.
+1. `jdbcUrl` and `credentials` are supplied from configuration; passwords are not hardcoded in source.
+2. `setTransactionIsolation(...)` happens **before** `setAutoCommit(false)` and before the first SQL statement.
+3. `getTransactionIsolation()` is used to **verify the JDBC value** after setting.
+4. `PreparedStatement` uses `?` to pass parameters rather than concatenating `customerId` directly into SQL.
+5. `commit()` or `rollback()` ends the transaction **before** the connection closes; rollback errors are preserved in `getSuppressed()` on the primary exception.
+6. Because this is a standalone connection opened and closed inside the method, the example **does not return this connection to a pool**. When working with a pool, add rules for restoring settings at the pool return boundary as described in the next section.
 
-**Không hiểu nhầm ví dụ:** Chỉ có một câu `SELECT COUNT(*)` nên `REPEATABLE_READ` chưa thể hiện rõ lợi ích của việc đọc lặp lại; mục đích chính của code là minh họa việc **đặt, xác minh và giữ isolation trong giao dịch**. Để quan sát khác biệt, cần có hai hoặc nhiều giao dịch đồng thời và nhiều lần đọc.
+**Do not misinterpret the example:** With only one `SELECT COUNT(*)`, `REPEATABLE_READ` does not yet showcase repeatable-read benefits; the code's main goal is to demonstrate **setting, verifying, and maintaining isolation in a transaction**. To observe differences, two or more concurrent transactions and multiple reads are required.
 
-## 7. Điều gì thay đổi khi dùng connection pool?
+## 7. What Changes When Using a Connection Pool?
 
-Trong server, `Connection` thường đến từ `DataSource` có pool (chẳng hạn HikariCP). Khi ứng dụng gọi `connection.close()`, thao tác đó thường **trả kết nối logic về pool**, để request khác có thể mượn. Những thay đổi trên trạng thái kết nối như `autoCommit`, isolation, read-only hoặc schema có thể ảnh hưởng đến lần mượn kế tiếp nếu không được reset đúng.
+On a server, a `Connection` normally comes from a pooled `DataSource` (such as HikariCP). When the application calls `connection.close()`, that action typically **returns the logical connection to the pool**, so another request can borrow it. Changes to connection state such as `autoCommit`, isolation, read-only, or schema can affect the next borrow if not properly reset.
 
-Một quy trình an toàn cần chú ý:
+A safe workflow should account for:
 
 ~~~text
-Pool cấp Connection
+Pool allocates Connection
     │
-    ├─ Đọc isolation ban đầu
-    ├─ Thiết lập isolation cho thao tác hiện tại
-    ├─ Xác minh isolation
-    ├─ Bắt đầu giao dịch
-    ├─ SQL / commit hoặc rollback
-    ├─ Khôi phục isolation ban đầu khi giao dịch đã kết thúc an toàn
-    └─ close() để trả Connection về pool
+    ├─ Read initial isolation
+    ├─ Set isolation for current operation
+    ├─ Verify isolation
+    ├─ Start transaction
+    ├─ SQL / commit or rollback
+    ├─ Restore initial isolation after transaction ends safely
+    └─ close() to return Connection to pool
 ~~~
 
-Nhiều pool hiện đại có cơ chế theo dõi và khôi phục một số trạng thái JDBC khi trả kết nối. Dù vậy, ứng dụng cần hiểu hợp đồng của pool: **không dựa vào việc một lệnh SQL thay đổi session ở phía DB sẽ luôn được pool nhận biết và reset**, nhất là khi lệnh đó bypass các setter JDBC. Nếu pool/framework quản lý isolation theo cấu hình hoặc transaction interceptor, hãy để thành phần đó quản lý thay đổi và phục hồi.
+Many modern pools track and reset certain JDBC properties upon connection return. Even so, the application must understand the pool's contract: **do not assume a server-side SQL session change will always be detected and reset by the pool**, especially if that statement bypassed JDBC setters. If the pool/framework manages isolation via configuration or a transaction interceptor, let that component manage changes and restoration.
 
-### Ví dụ khôi phục sau một thao tác không bắt đầu giao dịch
+### Example Restoring State After an Operation Without Starting a Transaction
 
-Đoạn ngắn dưới đây minh họa trường hợp chỉ muốn đổi isolation trên một connection còn ở trạng thái auto-commit, **không thực thi SQL trong thời gian thay đổi**:
+The short snippet below illustrates changing isolation on a connection still in auto-commit mode, **without executing SQL while the change is active**:
 
 ~~~java
 import java.sql.Connection;
@@ -374,33 +374,33 @@ public static void inspectAtSerializable(DataSource dataSource)
             System.out.println(
                     isolationName(connection.getTransactionIsolation()));
         } finally {
-            // Chưa có câu SQL / giao dịch mới trong phạm vi thay đổi.
+            // No SQL statements or new transaction ran during the modified scope.
             connection.setTransactionIsolation(original);
         }
     }
 }
 ~~~
 
-*Trong ví dụ này, `isolationName(...)` là hàm chuyển tên mức cô lập ở mục 4. Kết nối từ pool được lấy để minh họa trạng thái; thực tế không cần nâng isolation chỉ để in tên.*
+*In this example, `isolationName(...)` is the isolation-name helper from Section 4. A pooled connection is borrowed to illustrate state handling; in practice, there is no need to raise isolation just to print its name.*
 
-Nếu thực hiện **giao dịch thật**, hãy tuân thủ thêm các bước: kết thúc bằng `commit()` hoặc `rollback()`; chỉ khôi phục isolation sau khi giao dịch đã kết thúc an toàn; khôi phục `autoCommit` đúng contract nếu chính bạn đã thay đổi; đóng connection trong mọi trường hợp. Nếu rollback thất bại và trạng thái giao dịch không rõ, **không tự chuyển `autoCommit` về `true` một cách mù quáng**, vì chuyển từ `false` sang `true` có thể commit giao dịch đang hoạt động. Cần để cơ chế quản lý pool/transaction loại hoặc xử lý connection không còn tin cậy.
+When executing a **real transaction**, follow additional steps: finish with `commit()` or `rollback()`; restore isolation only after the transaction has ended safely; restore `autoCommit` per contract if you changed it yourself; close the connection in all cases. If rollback fails and transaction state is unknown, **do not blindly switch `autoCommit` back to `true`**, because switching from `false` to `true` can commit an active transaction. Let pool/transaction management discard or handle the untrusted connection.
 
-## 8. Isolation và AutoCommit: vì sao dễ nhầm?
+## 8. Isolation and AutoCommit: Why Are They Easily Confused?
 
-Giả sử ứng dụng viết:
+Suppose an application writes:
 
 ~~~java
 connection.setTransactionIsolation(
         Connection.TRANSACTION_REPEATABLE_READ);
 
-// autoCommit vẫn bằng true.
+// autoCommit is still true.
 readStock(connection);
 readStock(connection);
 ~~~
 
-Nếu `autoCommit=true`, hai lần gọi có thể thực thi thành **hai giao dịch độc lập**. Vì thế, lựa chọn isolation không tự bảo đảm hai lần đọc nhìn cùng một snapshot.
+If `autoCommit=true`, the two calls may execute as **two independent transactions**. Therefore, selecting an isolation level does not automatically ensure both reads see the same snapshot.
 
-Để hai lần đọc cùng nằm trong một giao dịch:
+To keep both reads inside a single transaction:
 
 ~~~java
 connection.setTransactionIsolation(
@@ -421,51 +421,51 @@ try {
 }
 ~~~
 
-Trong đoạn ví dụ, `readStock(connection)` là hàm truy vấn do ứng dụng định nghĩa và phải **không tự đóng connection hoặc tự commit/rollback**. Cơ chế MVCC, snapshot, locking và khả năng phát sinh xung đột vẫn do DB quyết định.
+In this snippet, `readStock(connection)` is an application-defined query method and must **neither close the connection nor call commit/rollback itself**. MVCC, snapshot, locking, and conflict behavior remain governed by the DB.
 
-**Tránh thay đổi isolation giữa chừng:** Nếu đã bắt đầu giao dịch và thực thi câu SQL, không gọi `setTransactionIsolation(...)` để “nâng mức” rồi mặc nhiên coi mọi câu trước đó đã chịu mức mới. JDBC xem kết quả gọi setter giữa giao dịch là *implementation-defined*. Khi cần một mức mạnh hơn, hãy bắt đầu giao dịch mới từ đầu với isolation tương ứng.
+**Avoid changing isolation mid-stream:** Once a transaction has started and executed SQL, do not call `setTransactionIsolation(...)` to "upgrade" and assume prior statements now obey the new level. JDBC treats calling the setter mid-transaction as *implementation-defined*. When a stronger level is required, start a fresh transaction from the beginning with the desired isolation.
 
-## 9. Isolation của kết nối, mặc định DB và mức theo giao dịch
+## 9. Connection Isolation, DB Default, and Per-Transaction Level
 
-Trong quá trình debug, ba loại thông tin thường dễ bị đánh đồng:
+During debugging, three pieces of information are often conflated:
 
-| Nguồn thông tin | Trả lời câu hỏi gì? | Không bảo đảm điều gì? |
+| Information Source | Answers Which Question? | Does Not Guarantee What? |
 | --- | --- | --- |
-| `DatabaseMetaData.getDefaultTransactionIsolation()` | DB/driver báo mức cô lập **mặc định** nào | Không bảo đảm connection hiện tại đang ở mặc định |
-| `Connection.getTransactionIsolation()` | Driver báo mức cô lập **hiện tại của Connection** nào | Không chứng minh mọi truy vấn đã chạy trong cùng một transaction |
-| Lệnh kiểm tra transaction/session riêng của DB | Phía DB báo cấu hình session/transaction gì | Không có một cú pháp SQL di động qua mọi DB |
+| `DatabaseMetaData.getDefaultTransactionIsolation()` | Which **default** isolation level the DB/driver reports | Does not guarantee the current connection is at that default |
+| `Connection.getTransactionIsolation()` | Which isolation level the driver reports **currently on this Connection** | Does not prove all queries ran in the same transaction |
+| DB-specific transaction/session inspection command | What session/transaction setting the DB side reports | No single portable SQL syntax across all DBs |
 
-Ví dụ, một pool có thể khởi tạo connection và gán `READ_COMMITTED` theo cấu hình, trong khi metadata của DB cho biết mức mặc định khác. Hai giá trị đó không mâu thuẫn: một bên là **default**, bên kia là **trạng thái hiện tại của connection**.
+For example, a pool might initialize connections and assign `READ_COMMITTED` per configuration, while DB metadata reports a different default. Those two values do not contradict: one is the **default**, while the other is the **connection's current state**.
 
-Tương tự, nếu có framework quản lý transaction (ví dụ Spring với khai báo isolation trên transaction), framework có thể thay đổi isolation cho giao dịch rồi khôi phục khi kết thúc. Trong trường hợp đó, code repository nên lấy connection trong ngữ cảnh transaction được quản lý và tránh tự thay isolation giữa chừng, vì có thể làm mất sự nhất quán với transaction manager.
+Similarly, if a framework manages transactions (such as Spring with declarative transaction isolation), the framework may adjust isolation for the transaction and restore it when done. In that scenario, repository code should obtain connections inside the managed transaction context and avoid changing isolation mid-way, as doing so can break consistency with the transaction manager.
 
-## 10. Chọn mức cô lập theo yêu cầu nghiệp vụ
+## 10. Choosing Isolation Level by Business Requirements
 
-Không có mức “mạnh nhất luôn tốt nhất” trong mọi tình huống. Mức cô lập cao hơn thường cần cân bằng giữa **tính nhất quán**, **khả năng đồng thời**, chi phí khóa/chụp phiên bản dữ liệu và xác suất phải retry.
+There is no "strongest is always best" rule for all situations. Higher isolation typically trades off between **consistency**, **concurrency**, locking/versioning overhead, and retry probability.
 
-| Tình huống | Cân nhắc | Lưu ý |
+| Scenario | Consideration | Notes |
 | --- | --- | --- |
-| Báo cáo chỉ đọc thông thường, chấp nhận thay đổi giữa các truy vấn | `READ_COMMITTED` thường là điểm bắt đầu hợp lý | Chọn theo mặc định của DB và tính đúng đắn nghiệp vụ |
-| Một giao dịch cần đọc đi đọc lại cùng một dữ liệu | Cân nhắc `REPEATABLE_READ` | Định nghĩa snapshot và phantom tùy DB |
-| Nghiệp vụ cần hành vi tương đương thực thi tuần tự | Cân nhắc `SERIALIZABLE` | Xung đột có thể làm transaction thất bại; cần chính sách retry |
-| Giảm chi phí đọc và chấp nhận giá trị chưa commit | `READ_UNCOMMITTED` trong hệ DB hỗ trợ | Có thể đọc dữ liệu bị rollback; nhiều DB không hỗ trợ hoặc ánh xạ khác |
-| Cần khóa một hàng trước khi cập nhật | Có thể kết hợp isolation với `SELECT ... FOR UPDATE` hay locking phù hợp | Cú pháp/ý nghĩa khóa phụ thuộc DB; isolation một mình chưa thay thế mọi ràng buộc nghiệp vụ |
+| Standard read-only reporting tolerating changes between queries | `READ_COMMITTED` is often a reasonable starting point | Choose based on DB default and business correctness |
+| A transaction needing repeated reads of the same data | Consider `REPEATABLE_READ` | Snapshot and phantom definitions vary by DB |
+| Business logic requiring serial-execution equivalence | Consider `SERIALIZABLE` | Conflicts can fail transactions; requires a retry policy |
+| Lowering read overhead and tolerating uncommitted values | `READ_UNCOMMITTED` on DBs that support it | Can read rolled-back data; many DBs do not support it or map it differently |
+| Needing to lock a row before updating | May combine isolation with `SELECT ... FOR UPDATE` or appropriate locking | Lock syntax/meaning depends on DB; isolation alone does not replace all business constraints |
 
-Ví dụ, chuyển từ `READ_COMMITTED` lên `SERIALIZABLE` có thể làm một số thao tác báo lỗi serialization/transaction conflict thay vì trả kết quả không mong muốn. Khi đó, ứng dụng cần **retry cả đơn vị giao dịch** (sau rollback và lấy trạng thái cần thiết), với giới hạn số lần thử và tránh lặp hiệu ứng ngoài DB không thể rollback, thay vì chỉ lặp lại một câu SQL thất bại.
+For example, raising from `READ_COMMITTED` to `SERIALIZABLE` can cause certain operations to throw serialization/transaction conflict errors instead of returning stale results. In that case, the application must **retry the entire transaction unit** (after rolling back and re-fetching needed state), with a bounded retry limit and avoiding repeating external non-rollbackable side effects, rather than merely re-running a single failed SQL statement.
 
-## 11. Chẩn đoán lỗi đặt mức cô lập
+## 11. Diagnosing Isolation Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `setTransactionIsolation(...)` ném `SQLException` | Mức không được hỗ trợ, giao dịch đang hoạt động, driver/DB từ chối | Kiểm tra `supportsTransactionIsolationLevel`, thời điểm gọi, SQLState và thông báo driver |
-| Getter không khớp mức yêu cầu | Driver chuyển đổi mức, trạng thái connection bị thay, logic cấu hình khác can thiệp | Đọc lại sau setter, ghi tên mức, kiểm tra pool/framework và trạng thái DB |
-| Dùng `getDefaultTransactionIsolation()` thấy khác getter | Connection đã được cấu hình khác mặc định | Phân biệt default của DB với hiện tại của connection |
-| Đọc hai lần vẫn khác dù đặt `REPEATABLE_READ` | Hai câu SQL không cùng transaction; DB có semantics riêng; transaction bị commit ở giữa | Kiểm tra `autoCommit`, transaction boundary, driver/DB |
-| Request sau nhận mức cô lập ngoài dự kiến | Connection pool hoặc code trước chưa reset trạng thái | Theo dõi lifecycle của connection, cấu hình pool và transaction manager |
-| `SERIALIZABLE` gây lỗi xung đột khi tải cao | DB phát hiện transaction không thể đồng thời commit hợp lệ | Rollback rồi retry đơn vị giao dịch có giới hạn |
-| Thay isolation bằng SQL riêng không hiện trong getter | Driver không đồng bộ trạng thái SQL server-side vào trạng thái JDBC | Dùng một cơ chế thống nhất; kiểm tra session/transaction ở DB nếu cần |
+| `setTransactionIsolation(...)` throws `SQLException` | Level unsupported, transaction active, driver/DB rejected | Check `supportsTransactionIsolationLevel`, call timing, SQLState, and driver message |
+| Getter does not match requested level | Driver mapped the level, connection state changed, other config logic intervened | Read back after setter, log level name, check pool/framework and DB state |
+| `getDefaultTransactionIsolation()` differs from getter | Connection was configured differently from default | Distinguish DB default from current connection state |
+| Two reads still differ despite `REPEATABLE_READ` | Two SQL statements not in same transaction; DB semantics differ; transaction committed in between | Check `autoCommit`, transaction boundaries, driver/DB |
+| Subsequent request receives unexpected isolation | Connection pool or earlier code failed to reset state | Trace connection lifecycle, pool config, and transaction manager |
+| `SERIALIZABLE` throws conflict errors under high load | DB detected transactions cannot validly commit concurrently | Rollback and retry the transaction unit with bounded retries |
+| Changing isolation via custom SQL not reflected in getter | Driver does not sync server-side SQL state into JDBC state | Use one consistent mechanism; inspect session/transaction on DB if needed |
 
-Bắt lỗi nên giữ nguyên nguyên nhân và thông tin chẩn đoán:
+Error handling should preserve the root cause and diagnostic details:
 
 ~~~java
 try {
@@ -479,32 +479,32 @@ try {
 }
 ~~~
 
-Không phải DB nào cũng báo lỗi serialization bằng cùng một loại exception; SQLState và vendor code cần được diễn giải theo tài liệu DB/driver. Đừng ghi mật khẩu hoặc toàn bộ URL kết nối khi thu thập log.
+Not all DBs report serialization errors with the same exception class; `SQLState` and vendor code must be interpreted using DB/driver documentation. Never log passwords or full connection URLs when collecting logs.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** `Connection.getTransactionIsolation()` và `DatabaseMetaData.getDefaultTransactionIsolation()` có nhất thiết bằng nhau?
+**Question 1.** Must `Connection.getTransactionIsolation()` and `DatabaseMetaData.getDefaultTransactionIsolation()` necessarily match?
 
-Không. Một phương thức đọc mức cô lập **hiện tại của kết nối**, phương thức kia cho biết **mức mặc định do DB/driver công bố**. Pool hoặc ứng dụng có thể đã thay đổi mức trên kết nối.
+No. One reads the **current isolation level of the connection**, while the other reports the **default level advertised by the DB/driver**. A pool or application may have changed the level on the connection.
 
-**Câu 2.** Nên gọi `setTransactionIsolation(...)` khi transaction đã có vài câu SQL chưa commit hay trước khi bắt đầu?
+**Question 2.** Should `setTransactionIsolation(...)` be called when a transaction already has uncommitted SQL statements, or before starting?
 
-Nên gọi **trước giao dịch**. JDBC xác định kết quả gọi setter trong một giao dịch đang hoạt động là phụ thuộc cách triển khai, nên không được coi là thao tác nâng/hạ mức cô lập an toàn giữa chừng.
+Call it **before the transaction**. JDBC defines calling the setter during an active transaction as implementation-defined, so it must not be treated as a safe mid-transaction upgrade/downgrade.
 
-**Câu 3.** `supportsTransactionIsolationLevel(SERIALIZABLE)` trả về `true`. Có thể bỏ qua `setTransactionIsolation(...)` và `getTransactionIsolation()`?
+**Question 3.** `supportsTransactionIsolationLevel(SERIALIZABLE)` returns `true`. Can you skip `setTransactionIsolation(...)` and `getTransactionIsolation()`?
 
-Không. Kết quả `true` chỉ cho biết driver/DB **công bố hỗ trợ**. Bạn vẫn cần yêu cầu đặt mức trên đúng connection, rồi xác minh giá trị JDBC hiện báo cáo.
+No. Returning `true` only indicates the driver/DB **advertises support**. You still must request the level on that connection and verify the value currently reported by JDBC.
 
-**Câu 4.** Hai lần SELECT trong `autoCommit=true`, dù đặt `REPEATABLE_READ`, có nhất thiết thấy cùng dữ liệu không?
+**Question 4.** Do two `SELECT` statements with `autoCommit=true`, even with `REPEATABLE_READ` set, necessarily see the same data?
 
-Không. Chúng có thể thuộc hai giao dịch khác nhau. Muốn dùng tính nhất quán trong một giao dịch nhiều câu SQL, hãy đặt `autoCommit=false` và quản lý `commit()/rollback()` phù hợp.
+No. They can execute in two separate transactions. To rely on consistency within a multi-statement transaction, set `autoCommit=false` and manage `commit()/rollback()` properly.
 
-**Câu 5.** Vì sao phải cẩn trọng khi dùng isolation trên connection pool?
+**Question 5.** Why must you be careful with isolation on a connection pool?
 
-Vì connection có thể được trả cho request khác. Cần bảo đảm isolation, `autoCommit` và trạng thái transaction được khôi phục/đóng đúng cách theo contract của pool hoặc framework.
+Because the connection may be handed to another request. Ensure isolation, `autoCommit`, and transaction state are properly restored/closed according to the pool or framework contract.
 
-**Câu 6.** `TRANSACTION_NONE` có phải là lựa chọn “nhẹ hơn” `READ_UNCOMMITTED` để tăng hiệu năng?
+**Question 6.** Is `TRANSACTION_NONE` a "lighter" alternative to `READ_UNCOMMITTED` for better performance?
 
-Không. `TRANSACTION_NONE` biểu thị **không hỗ trợ giao dịch**, không phải một mức cô lập để chọn khi bắt đầu transaction.
+No. `TRANSACTION_NONE` indicates **transactions are not supported**, not an isolation level to choose when starting a transaction.
 
-**Điểm cần nhớ:** Trong JDBC, hãy **kiểm tra hỗ trợ bằng `DatabaseMetaData` → gọi `Connection.setTransactionIsolation(level)` trước giao dịch → đọc `Connection.getTransactionIsolation()` → chạy SQL trong cùng transaction → `commit`/`rollback` rõ ràng**. Phân biệt giá trị JDBC driver báo cáo với hành vi thực tế phía DB, và luôn quản lý việc khôi phục trạng thái khi kết nối được pool tái sử dụng.
+**Key takeaway:** In JDBC, **check support via `DatabaseMetaData` → call `Connection.setTransactionIsolation(level)` before the transaction → read `Connection.getTransactionIsolation()` → execute SQL in the same transaction → explicitly `commit`/`rollback`**. Distinguish what the JDBC driver reports from actual DB-side behavior, and always manage state restoration when connections are reused by a pool.

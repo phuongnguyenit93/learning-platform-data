@@ -1,29 +1,29 @@
-# Phân biệt thứ tự toàn cục với thứ tự theo khóa
+# Distinguishing Global Order from Per-Key Order
 
-> **Chương:** Luồng sự kiện  
+> **Chapter:** Event Streams  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Hiểu các phạm vi bảo đảm thứ tự trong event stream, chọn khóa phân vùng và quy tắc xử lý phù hợp; không nhầm thứ tự đến, thứ tự trên partition, thứ tự theo entity và thứ tự toàn cục.
+> **Focus:** Understand ordering guarantee scopes in event streams, choose appropriate partition keys and processing rules; never confuse arrival order, per-partition order, per-entity order, and global order.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **global/total order**, **per-key order**, **per-partition order**, **per-source order**, **event-time order** và **processing/arrival order**.
-2. Giải thích vì sao thứ tự theo khóa thường đủ để cập nhật state của các thực thể độc lập, nhưng **không đủ** cho các bất biến xuyên nhiều khóa.
-3. Nêu điều kiện để thứ tự trong một partition bảo toàn thứ tự của cùng khóa, cùng với những trường hợp routing/retry/multi-producer làm giả định đó không còn đúng.
-4. Đọc đúng **partition offset**, **source log position**, **sequence theo entity** và **timestamp**, không lấy các giá trị khác phạm vi so trực tiếp.
-5. Phân loại sự kiện **đến sớm, đến muộn, replay, stale, conflict, gap**, thiết kế pending buffer và điều kiện được phép tiến trạng thái.
-6. Dùng **Java 17, Collections và Stream API** để mô phỏng hai khóa có các lệnh `SET`/`ADD` đến lệch thứ tự nhưng áp dụng đúng trình tự của từng khóa.
-7. Liên hệ ordering với **batch, streaming và xử lý phân tán**, bao gồm cửa sổ, watermark, checkpoint, retry, backpressure và kiểm chứng kết quả.
+1. Distinguish **global/total order**, **per-key order**, **per-partition order**, **per-source order**, **event-time order**, and **processing/arrival order**.
+2. Explain why per-key ordering is usually sufficient to update state for independent entities, yet **insufficient** for cross-key invariants.
+3. State the conditions under which per-partition ordering preserves same-key ordering, along with routing/retry/multi-producer cases that break that assumption.
+4. Read **partition offsets**, **source log positions**, **per-entity sequences**, and **timestamps** accurately, without comparing values from different scopes directly.
+5. Classify **early, late, replayed, stale, conflicting, and gap** events, and design pending buffers plus state-advancement conditions.
+6. Use **Java 17, Collections, and Stream API** to simulate two keys receiving `SET`/`ADD` commands out of order while applying each key's sequence properly.
+7. Connect ordering to **batch, streaming, and distributed processing**, including windows, watermarks, checkpoints, retries, backpressure, and result verification.
 
-## 1. Bài toán: hai luồng cùng đúng nhưng kết quả vẫn có thể sai
+## 1. The Problem: Two Valid Streams Can Still Produce Wrong Results
 
-Giả sử một hệ thống lưu giá trị hiện hành của hai thiết bị `A` và `B`. Mỗi thiết bị có thể nhận hai lệnh:
+Suppose a system stores the current value of two devices `A` and `B`. Each device can receive two commands:
 
-- `SET(x)`: đặt giá trị hiện hành bằng `x`.
-- `ADD(x)`: cộng `x` vào giá trị hiện hành; phải kiểm tra overflow và điều kiện nghiệp vụ.
+- `SET(x)`: sets the current value to `x`.
+- `ADD(x)`: adds `x` to the current value; must check for overflow and business constraints.
 
-Với khóa `A`, nguồn tạo:
+For key `A`, the source emits:
 
 ~~~text
 A v1: SET(100)
@@ -32,7 +32,7 @@ A v3: SET(80)
 A v4: ADD(10)
 ~~~
 
-Kết quả **đúng theo thứ tự A**:
+Result **in A's proper order**:
 
 ~~~text
 v1 → 100
@@ -41,9 +41,9 @@ v3 → 80
 v4 → 90
 ~~~
 
-Nếu áp dụng `A v3` **trước** `A v2`, kết quả có thể thành `100 → 80 → 100` thay vì `100 → 120 → 80`. Với lệnh `SET`, thay đổi thứ tự là thay đổi ngữ nghĩa.
+If `A v3` is applied **before** `A v2`, the result becomes `100 → 80 → 100` instead of `100 → 120 → 80`. With `SET`, changing the order changes the semantics.
 
-Trong khi đó `B` có chuỗi độc lập:
+Meanwhile, `B` has an independent sequence:
 
 ~~~text
 B v1: SET(50)
@@ -51,150 +51,150 @@ B v2: ADD(15)
 B v3: SET(70)
 ~~~
 
-Không có yêu cầu nghiệp vụ nào buộc `A v2` phải xảy ra trước hoặc sau `B v2`, **nếu hai thiết bị thực sự độc lập**. Ta chỉ cần bảo đảm từng khóa được xử lý theo chuỗi riêng.
+No business rule forces `A v2` to happen before or after `B v2` **if the two devices are truly independent**. We only need to guarantee each key is processed in its own sequence.
 
-**Vấn đề chính:** Hệ thống phải xác định **thứ tự của cái gì** và **trong phạm vi nào** trước khi quyết định cần một hàng đợi toàn cục, một partition theo khóa hay bộ đệm chờ phiên bản.
+**Core issue:** The system must establish **the order of what** and **within what scope** before deciding between a global queue, per-key partitioning, or version buffering.
 
-### 1.1. Vì sao vấn đề thuộc DATA_PROCESSING?
+### 1.1. Why Does This Belong in DATA_PROCESSING?
 
-Một luồng sự kiện thường đi qua:
+An event stream typically flows through:
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn sự kiện"] --> B["Decode / normalize"]
+    A["Event source"] --> B["Decode / normalize"]
     B --> C["Validate + dedup"]
-    C --> D["Route theo key"]
-    D --> E["Kiểm soát thứ tự / gap"]
+    C --> D["Route by key"]
+    D --> E["Order / gap control"]
     E --> F["Keyed state"]
     F --> G["Join / group / aggregate"]
     G --> H["Sink + checkpoint"]
     C -->|Invalid| Q["Quarantine"]
 ~~~
 
-Các phép xử lý **không trạng thái** như chuẩn hóa chuỗi có thể chạy song song độc lập hơn. Ngược lại, cập nhật trạng thái theo sự kiện hoặc tính tổng theo cửa sổ dễ sai khi **đếm trùng, áp dụng sai thứ tự hoặc thiếu bản ghi**.
+**Stateless** operations such as string normalization can run in parallel more independently. Conversely, event-driven state updates or windowed sums easily break under **double-counting, out-of-order application, or missing records**.
 
-## 2. Sáu khái niệm thứ tự dễ bị đồng nhất
+## 2. Six Ordering Concepts Commonly Conflated
 
-| Khái niệm | Phạm vi | Điều được bảo đảm nếu thiết kế nguồn/engine đúng | Không suy ra được |
+| Concept | Scope | Guaranteed if source/engine is designed right | Cannot be inferred |
 | --- | --- | --- | --- |
-| **Thứ tự toàn cục (global total order)** | Mọi sự kiện trong một miền xác định | Có một trình tự chung được tất cả bên liên quan đồng thuận/nhìn thấy | Không có sẵn chỉ vì sự kiện đều có timestamp |
-| **Thứ tự theo khóa (per-key order)** | Các sự kiện của một `entityId` | Cập nhật cùng thực thể theo trình tự đã định | Thứ tự giữa hai khóa khác nhau |
-| **Thứ tự theo partition** | Một partition của log/broker | Message có vị trí được sắp trong partition đó | Có thể so offset của hai partition khác nhau |
-| **Thứ tự theo nguồn/transaction** | Log/transaction context của một nguồn | Thứ tự nguồn bảo đảm theo phạm vi của nó | Một thứ tự toàn cầu giữa các DB độc lập |
-| **Thứ tự event time** | Theo thời điểm nghiệp vụ của các sự kiện | Có thể sắp sự kiện theo timestamp đã chuẩn hóa | Timestamp phản ánh thứ tự commit hoặc không có sự kiện đến muộn |
-| **Thứ tự đến/xử lý (arrival/processing)** | Một consumer/worker cụ thể | Trình tự worker thấy/tiêu thụ sự kiện | Thứ tự sinh ra hoặc thứ tự phải áp dụng cho entity |
+| **Global total order** | Every event in a defined domain | A single shared sequence agreed/seen by all parties | Does not exist automatically just because events have timestamps |
+| **Per-key order** | Events for one `entityId` | Same entity updates follow a defined sequence | Relative order between two different keys |
+| **Per-partition order** | One partition of a log/broker | Messages have ordered positions in that partition | Cannot compare offsets across two different partitions |
+| **Per-source/transaction order** | One source's log/transaction context | Order guaranteed by that source within its scope | Global order across independent DBs |
+| **Event-time order** | Business timestamps of events | Can sort events by normalized timestamps | That timestamps reflect commit order or no late events exist |
+| **Arrival/processing order** | A specific consumer/worker | Sequence in which the worker sees/consumes events | Occurrence order or required entity-application order |
 
-**Chú ý:** “Có thể sắp” theo một trường không có nghĩa trường ấy **mang bảo đảm thứ tự**. Hai sự kiện có thể có cùng timestamp; đồng hồ các nguồn có thể lệch; một message có thể bị replay sau restart.
+**Note:** Being "sortable" by a field does not mean that field **carries an ordering guarantee**. Two events may share a timestamp; source clocks can skew; messages can replay after restarts.
 
-### 2.1. Thứ tự toàn cục là gì?
+### 2.1. What Is Global Total Order?
 
-Nếu miền sự kiện là \(E=\{e_1,e_2,\ldots\}\), một **total order** cho phép so hai sự kiện bất kỳ \(a,b\) trong miền: hoặc \(a\prec b\), hoặc \(b\prec a\), nếu khác nhau.
+Given an event domain \(E=\{e_1,e_2,\ldots\}\), a **total order** compares any two distinct events \(a,b\) in the domain: either \(a\prec b\) or \(b\prec a\).
 
-Một hệ thống muốn **mọi consumer nhìn cùng một thứ tự** có thể dùng:
+A system wanting **every consumer to observe the same sequence** can use:
 
-- Một sequencer/leader cấp chỉ số đơn điệu cho toàn miền.
-- Một log có **một partition** hoặc một cơ chế sắp thứ tự tương đương.
-- Giao thức distributed ordering/consensus khi có nhiều bên ghi, nếu thuộc yêu cầu.
+- A sequencer/leader issuing monotonically increasing indices across the whole domain.
+- A log with **one partition** or an equivalent ordering mechanism.
+- Distributed ordering/consensus protocols across multiple writers, if required.
 
-Mỗi lựa chọn có **giá phải trả** về coordination, độ trễ, thông lượng hoặc khả năng chịu lỗi. Không có thứ tự toàn cục “miễn phí” chỉ từ việc tăng số worker.
+Every choice has a **cost** in coordination, latency, throughput, or fault tolerance. There is no "free" global order simply from adding workers.
 
-### 2.2. Thứ tự theo khóa là gì?
+### 2.2. What Is Per-Key Order?
 
-Gọi \(k(e)\) là khóa của sự kiện. Một hệ thống có **per-key order** khi, với mỗi khóa \(k\), các sự kiện thuộc khóa ấy được áp dụng theo trình tự xác định:
+Let \(k(e)\) be an event's key. A system has **per-key order** when, for every key \(k\), events belonging to that key apply in a deterministic sequence:
 
 \[
 e_{k,1}\prec_k e_{k,2}\prec_k \dots
 \]
 
-Không nhất thiết có quan hệ giữa \(e_{A,2}\) và \(e_{B,2}\). Các chuỗi của từng khóa có thể **xen kẽ theo nhiều cách** mà state cuối của các khóa độc lập vẫn đúng.
+There need not be any ordering relation between \(e_{A,2}\) and \(e_{B,2}\). Per-key sequences can **interleave in many ways** while final states for independent keys remain right.
 
-Điều này giống hai hàng đợi riêng có thứ tự: từng hàng đợi được bảo toàn, còn việc xen kẽ giữa các hàng đợi không được chuẩn hóa thành một lịch toàn cục.
+This resembles separate ordered queues: each queue stays ordered, while interleaving across queues is not standardized into a single global schedule.
 
-### 2.3. Thứ tự một phần (partial order)
+### 2.3. Partial Order
 
-Thực tế, nhiều hệ thống chỉ cần một **partial order**: một số cặp sự kiện có quan hệ trước/sau, còn một số cặp độc lập có thể xử lý đồng thời.
-
-~~~text
-A1 → A2 → A3
-B1 → B2 → B3
-~~~
-
-Không có mũi tên nối A với B nếu nghiệp vụ không đặt phụ thuộc. Đó là **hai chuỗi có thứ tự riêng**, không phải một chuỗi tổng duy nhất.
-
-Nếu thêm điều kiện `A2` phải xảy ra trước `B3`, cần biểu diễn cạnh phụ thuộc đó trong giao thức (ví dụ transaction, causal metadata, barrier hoặc một event có thể xác nhận). **Chỉ hash key thành hai partition sẽ không tạo cạnh phụ thuộc.**
-
-## 3. Ví dụ về hai cách xen kẽ hợp lệ
-
-Giả sử mỗi khóa có ba sự kiện:
+In practice, many systems only need a **partial order**: some pairs of events have a before/after relation, while independent pairs can execute concurrently.
 
 ~~~text
 A1 → A2 → A3
 B1 → B2 → B3
 ~~~
 
-Hai lịch sau cùng giữ nguyên per-key order:
+There is no arrow between A and B unless business rules impose a dependency. Those are **two separately ordered chains**, not one combined chain.
+
+If we add a constraint that `A2` must happen before `B3`, that dependency edge must be represented in the protocol (e.g., transaction, causal metadata, barrier, or an explicit acknowledgement event). **Hashing keys into two partitions alone creates no dependency edge.**
+
+## 3. Example of Two Valid Interleavings
+
+Suppose each key has three events:
 
 ~~~text
-Lịch X: A1, B1, A2, B2, A3, B3
-Lịch Y: B1, B2, A1, A2, B3, A3
+A1 → A2 → A3
+B1 → B2 → B3
 ~~~
 
-Trong cả hai lịch:
+Both schedules below preserve per-key order:
 
-- Đối với A: `A1` đứng trước `A2`, `A2` đứng trước `A3`.
-- Đối với B: `B1` đứng trước `B2`, `B2` đứng trước `B3`.
-- Vị trí tương đối của sự kiện thuộc **hai khóa khác nhau** có thể thay đổi.
+~~~text
+Schedule X: A1, B1, A2, B2, A3, B3
+Schedule Y: B1, B2, A1, A2, B3, A3
+~~~
 
-Với phép cập nhật **chỉ đọc/ghi state của chính khóa**, hai lịch cho cùng kết quả cuối theo khóa. Tuy nhiên, một dashboard công bố **tổng tạm tại thời điểm đã xử lý ba message** có thể cho số khác nhau giữa hai lịch, vì thành phần sự kiện đã áp dụng lúc đó khác nhau.
+In both schedules:
 
-**Phân biệt tính đúng của final keyed state với tính tái lập của intermediate snapshots.** Nếu người dùng yêu cầu số tổng phản ánh **cùng một mốc nhất quán** của tất cả khóa, chỉ bảo toàn thứ tự theo khóa là chưa đủ: cần xác định ranh giới snapshot/checkpoint/barrier.
+- For A: `A1` precedes `A2`, `A2` precedes `A3`.
+- For B: `B1` precedes `B2`, `B2` precedes `B3`.
+- Relative positions of events from **different keys** may vary.
 
-### 3.1. Trường hợp thứ tự không ảnh hưởng kết quả cuối
+For updates that **read/write only their own key's state**, both schedules yield the same final per-key state. However, a dashboard publishing a **running total after processing three messages** can show different numbers under the two schedules, because the subset of applied events differs at that point.
 
-Nếu một state chỉ giữ tổng:
+**Distinguish correctness of final keyed state from reproducibility of intermediate snapshots.** If users require totals reflecting **the same consistent cut** across all keys, per-key ordering alone is insufficient: define snapshot/checkpoint/barrier boundaries.
+
+### 3.1. Cases Where Order Does Not Affect the Final Result
+
+If state merely holds a sum:
 
 \[
 S'=S+x
 \]
 
-và mọi đóng góp hợp lệ, cùng đơn vị, không bị mất/đếm trùng, phép cộng toán học có tính giao hoán:
+and all contributions are valid, share units, and suffer no drops/duplicates, mathematical addition is commutative:
 
 \[
 a+b=b+a
 \]
 
-Do đó thứ tự của hai sự kiện `ADD` **có thể không ảnh hưởng** tổng cuối. Nhưng điều đó **không cho phép** bỏ:
+Hence the order of two `ADD` events **may not affect** the final sum. Yet this **does not permit** skipping:
 
-- Dedup/replay: cộng cùng sự kiện hai lần vẫn sai.
-- Kiểm tra overflow: cộng `long` có giới hạn miền.
-- Quy tắc nghiệp vụ: điều chỉnh số dư có ràng buộc không âm có thể phụ thuộc trạng thái từng bước.
-- Các thao tác khác như `SET`, `DELETE`, `REPLACE`, trạng thái đơn hàng hoặc last-write-wins.
+- Dedup/replay: adding the same event twice is still wrong.
+- Overflow checks: `long` addition has range limits.
+- Business rules: non-negative balance adjustments can depend on intermediate states.
+- Other operations like `SET`, `DELETE`, `REPLACE`, order statuses, or last-write-wins.
 
-Một phép tổng đơn giản không chứng minh **toàn bộ pipeline** là bất biến theo thứ tự.
+One simple sum does not prove **the entire pipeline** is order-invariant.
 
-### 3.2. Trường hợp thứ tự quyết định kết quả
+### 3.2. Cases Where Order Determines the Result
 
-Với \(S_0=0\):
+Starting with \(S_0=0\):
 
 ~~~text
 SET(100) → ADD(20) = 120
 ADD(20) → SET(100) = 100
 ~~~
 
-Vì kết quả khác nhau, các thao tác không giao hoán. Với cùng entity, phải xử lý thứ tự do nguồn/contract định nghĩa.
+Since results differ, these operations do not commute. For the same entity, you must apply the order defined by the source/contract.
 
-Tương tự:
+Similarly:
 
-- `ORDER_CREATED → PAID → CANCELLED` có chuyển trạng thái hợp lệ phụ thuộc thứ tự.
-- `INSERT → UPDATE → DELETE` của CDC cần biết row trước đó.
-- `UPDATE inventory` có thể cần kiểm tra tồn kho trước khi trừ.
-- `last-write-wins` cần định nghĩa “last” theo version/commit order, không tự dùng thời điểm worker nhận được.
+- `ORDER_CREATED → PAID → CANCELLED` has order-dependent valid state transitions.
+- CDC `INSERT → UPDATE → DELETE` needs the prior row context.
+- `UPDATE inventory` may require checking stock before deducting.
+- `last-write-wins` must define "last" by version/commit order, never worker receipt time.
 
-## 4. Partition order và keyed order liên quan nhưng không đồng nhất
+## 4. Partition Order and Keyed Order Are Related, Not Identical
 
-Trong nhiều hệ thống log phân vùng, mỗi message ở một partition có một **offset tăng theo vị trí ghi vào partition**. Một consumer đọc tuần tự partition đó có thể quan sát message theo thứ tự offset khi không tự chuyển giao sai thứ tự ở tầng sau.
+In many partitioned log systems, each message in a partition has an **offset increasing by partition append position**. A sequential reader of that partition observes messages in offset order unless downstream reorders them.
 
-Ví dụ:
+Example:
 
 ~~~text
 Partition P0: offset 100 -> A1
@@ -206,101 +206,101 @@ Partition P1: offset 210 -> B1
               offset 212 -> B3
 ~~~
 
-Đây là hai chuỗi thứ tự hợp lệ. **Không có ý nghĩa** khi hỏi `offset 102 của P0` đứng trước hay sau `offset 210 của P1` chỉ dựa vào hai số đó.
+These are two valid ordered sequences. It is **meaningless** to ask whether `P0 offset 102` precedes or follows `P1 offset 210` solely from those two numbers.
 
-### 4.1. Điều kiện để partition order cung cấp per-key order
+### 4.1. Conditions for Partition Order to Provide Per-Key Order
 
-Một chiến lược thường dùng:
+A common strategy:
 
 ~~~text
 partition = hash(canonicalKey) mod numberOfPartitions
 ~~~
 
-Nếu:
+If:
 
-1. Mọi sự kiện của cùng khóa được route **ổn định** tới cùng partition trong giai đoạn áp dụng;
-2. Nguồn/producers ghi các sự kiện cùng khóa theo **trình tự mong muốn**;
-3. Broker bảo toàn thứ tự trong partition theo hợp đồng;
-4. Consumer xử lý/commit state cùng khóa theo đúng thứ tự đó, không đảo thứ tự khi chạy async hoặc đa luồng;
+1. All events for the same key route **consistently** to the same partition during the active period;
+2. Sources/producers write same-key events in the **desired sequence**;
+3. The broker preserves in-partition order per contract;
+4. Consumers process/commit same-key state in that exact order without reordering across async or multi-threaded execution;
 
-thì partition order có thể **bảo toàn per-key order**.
+then partition order can **preserve per-key order**.
 
-**Nhưng hash theo khóa một mình không bảo đảm trật tự nếu các producer ghi cùng khóa đồng thời và bản thân nguồn không có sequence/ordering contract.** Broker bảo đảm thứ tự message được ghi, không tự biết thao tác nào “đúng” theo ngữ nghĩa nghiệp vụ.
+**Yet hashing by key alone does not guarantee order if concurrent producers write the same key without a source sequence/ordering contract.** The broker preserves append order of messages received, without knowing which operation is "right" semantically.
 
-### 4.2. Các tình huống làm hỏng giả định
+### 4.2. Scenarios That Break the Assumption
 
-| Tình huống | Rủi ro |
+| Scenario | Risk |
 | --- | --- |
-| Producer A và B đồng thời ghi cùng `orderId` | Thứ tự enqueue có thể khác mong muốn |
-| Producer retry hoặc batching không có cấu hình bảo toàn thứ tự | Message mới/cũ có thể bị ghi/nhận theo thứ tự khác dự kiến |
-| Consumer đưa message cùng khóa vào nhiều tác vụ async không kiểm soát completion | Bản xử lý sau có thể commit trước bản xử lý trước |
-| Thay đổi thuật toán routing hoặc số partition | Cùng khóa có thể di chuyển, cần migration/barrier phù hợp |
-| Chuyển khóa từ `orderId` sang `sku` giữa pipeline | Các sự kiện cùng order có thể đi nhiều nhánh |
-| Retry từ dead-letter queue | Bản cũ quay lại sau khi state đã tiến |
-| Restore state từ checkpoint cũ | Replay có thể trùng hoặc lệch với sink |
-| Snapshot CDC và log không có handoff nhất quán | UPDATE có thể đi trước trạng thái ban đầu |
+| Producers A and B write the same `orderId` concurrently | Enqueue order may differ from intent |
+| Producer retries or batching misconfigured for ordering | Newer/older messages may be written/seen out of expected order |
+| Consumer dispatches same-key messages to async tasks without ordered completion | Later event may commit before earlier event |
+| Routing algorithm or partition count changes | Same key can move; requires proper migration/barrier |
+| Switching key from `orderId` to `sku` mid-pipeline | Same-order events split across branches |
+| Dead-letter queue retries | Old record re-enters after state has advanced |
+| Restoring state from an old checkpoint | Replay may duplicate or drift from sink |
+| CDC snapshot and log without consistent handoff | UPDATE may arrive before initial state |
 
-Không nên gán nhãn `ORDERED=true` cho toàn pipeline chỉ vì một tầng broker có per-partition ordering. Bảo đảm **end-to-end** còn phụ thuộc cách task xử lý và commit kết quả.
+Do not label the whole pipeline `ORDERED=true` merely because one broker tier has per-partition ordering. **End-to-end** guarantees also depend on how tasks process and commit results.
 
-### 4.3. Bảo đảm thứ tự theo partition không đồng nghĩa global order
+### 4.3. Per-Partition Ordering Does Not Imply Global Order
 
-Nếu có 8 partition, thông thường có **8 dãy offset độc lập**. Một dashboard muốn tổng đồng bộ ở “cùng một thời điểm đã commit” phải dùng:
+With 8 partitions, there are typically **8 independent offset sequences**. A dashboard needing a synchronized sum at "the same committed cut" must use:
 
-- **Vector vị trí**: mỗi partition một offset đã xử lý.
-- **Epoch/barrier/checkpoint** được hệ xử lý phối hợp.
-- **Nguồn có snapshot/transaction boundary** nếu yêu cầu nhất quán giao dịch.
-- Hoặc một log total order với chi phí và giới hạn riêng.
+- A **position vector**: one processed offset per partition.
+- Coordinated **epochs/barriers/checkpoints** across the processing engine.
+- **Sources with snapshot/transaction boundaries** if transactional consistency is required.
+- Or a single total-order log with its own costs and limits.
 
-Một offset đơn lẻ của một partition **không đại diện cho tiến độ toàn bộ luồng**.
+A single offset from one partition **does not represent progress across the entire stream**.
 
-## 5. Global order: khi nào thực sự cần?
+## 5. Global Order: When Is It Truly Necessary?
 
-Đòi hỏi tất cả sự kiện trên nhiều khóa cùng chia sẻ một thứ tự duy nhất có thể đơn giản hóa một số bất biến, nhưng làm tăng phối hợp và có thể giảm khả năng scale ngang.
+Requiring all events across multiple keys to share one sequence simplifies certain invariants, yet increases coordination and limits horizontal scaling.
 
-### 5.1. Những yêu cầu thường không cần total order
+### 5.1. Requirements That Usually Do Not Need Total Order
 
-| Bài toán | Ordering thường đủ | Điều kiện |
+| Problem | Ordering Usually Sufficient | Condition |
 | --- | --- | --- |
-| Cập nhật hồ sơ một khách hàng | Per-customer | Không có tác động xuyên customer chưa được kiểm soát |
-| Tính tổng lần nhấp chuột theo user | Per-key hoặc gộp cộng giao hoán, có dedup | Chỉ cần tổng cuối, định nghĩa window và retry rõ |
-| Materialized state của một order | Per-order | UPDATE/DELETE có thứ tự/version đúng |
-| Đếm event theo SKU | Có thể partial aggregation | Phép gộp đúng, không tính trùng, cùng kỳ |
-| Theo dõi trạng thái thiết bị | Per-device | Lệnh `SET`/`ADD` của device phải áp dụng tuần tự |
+| Update one customer profile | Per-customer | No uncontrolled cross-customer effects |
+| Sum clicks per user | Per-key or commutative addition with dedup | Only final total needed, clear window and retry rules |
+| Materialized state of one order | Per-order | Correct UPDATE/DELETE order/version |
+| Count events per SKU | Partial aggregation possible | Proper merge, no double-counting, same period |
+| Track device state | Per-device | Device `SET`/`ADD` commands applied sequentially |
 
-### 5.2. Những yêu cầu cần phối hợp xuyên khóa
+### 5.2. Requirements Needing Cross-Key Coordination
 
-Ví dụ chuyển tiền từ tài khoản `A` sang `B`:
+Example: transferring money from account `A` to `B`:
 
 ~~~text
 Debit(A, 100)
 Credit(B, 100)
 ~~~
 
-Nếu downstream công bố số dư ngay sau debit nhưng trước credit, một báo cáo tổng tài sản có thể **tạm giảm 100** dù giao dịch nguồn đang phải được xem như một đơn vị nguyên tử.
+If downstream publishes balances right after the debit yet before the credit, a total-assets report can **temporarily drop by 100**, even though the source transaction must appear atomic.
 
-Giải pháp không nhất thiết là **global total order của mọi sự kiện**. Có thể:
+The solution does not have to be **global total order of all events**. You can:
 
-- Dùng **transaction** bao trùm hai khóa.
-- Dùng **transaction boundary/commit marker** và chỉ công bố snapshot sau khi đủ các thao tác đã commit.
-- Dùng giao thức phối hợp và invariant riêng cho transfer.
-- Nếu nghiệp vụ đòi replay tuyệt đối theo một timeline chung, dùng sequencer/log tổng phù hợp.
+- Use a **transaction** spanning both keys.
+- Use **transaction boundaries/commit markers** and publish snapshots only after all operations commit.
+- Use dedicated transfer coordination protocols and invariants.
+- If business requires strict replay on one shared timeline, use an appropriate global sequencer/log.
 
-**Global order một mình không tự tạo atomicity của transaction.** Nếu thao tác debit và credit được phát thành hai message riêng không có commit protocol, việc chúng có vị trí liên tiếp vẫn chưa đủ bảo đảm downstream không nhìn thấy trạng thái giữa chừng.
+**Global order alone does not create transactional atomicity.** If debit and credit emit as two separate messages without a commit protocol, consecutive log positions still do not stop downstream readers from seeing half-applied state.
 
-### 5.3. Đánh đổi thông lượng và độ trễ
+### 5.3. Throughput and Latency Trade-offs
 
-Một sequencer chung có thể là điểm điều phối hoặc nút nghẽn. Nhiều partition theo khóa tăng cơ hội xử lý song song nhưng đòi hỏi:
+One shared sequencer can become a coordination point or bottleneck. Multiple key-based partitions boost parallelism, yet demand:
 
-- Chọn partition key và xử lý hot keys.
-- Theo dõi offset của nhiều partition.
-- Checkpoint/barrier nhất quán khi cần kết quả toàn job/window.
-- Quy tắc gộp state và xử lý kết quả đến lệch tiến độ.
+- Partition key selection and hot-key handling.
+- Multi-partition offset tracking.
+- Consistent checkpoints/barriers when job/window-wide results are required.
+- State merging rules and handling skewed progress.
 
-Hãy chọn **phạm vi ordering nhỏ nhất đủ thỏa bất biến nghiệp vụ**, thay vì luôn chọn total order cho đơn giản hoặc luôn chia nhiều partition để tăng tốc.
+Choose **the smallest ordering scope sufficient to satisfy business invariants**, rather than defaulting to total order for simplicity or blindly splitting partitions for speed.
 
-## 6. Bốn loại dấu mốc không thể dùng thay nhau
+## 6. Four Markers That Cannot Substitute for One Another
 
-Một sự kiện thực tế có thể có nhiều trường:
+A real event may carry several fields:
 
 ~~~json
 {
@@ -318,94 +318,94 @@ Một sự kiện thực tế có thể có nhiều trường:
 }
 ~~~
 
-**Đây là envelope minh họa**, không phải schema mặc định của một broker hay CDC connector.
+**This is an illustrative envelope**, not the default schema of any specific broker or CDC connector.
 
-| Trường | Phạm vi phù hợp | Dùng cho |
+| Field | Appropriate Scope | Used For |
 | --- | --- | --- |
-| `entityVersion` | Một entity trong namespace cụ thể | Xác định phiên bản trước/sau của cùng khóa |
-| `sourceLogPosition` | Một nguồn/nhánh log xác định | Phục hồi tiến độ nguồn, xét commit context |
-| `brokerPartition` + `brokerOffset` | Một partition của broker | Ack/checkpoint và phát hiện đã tiêu thụ tới đâu |
-| `eventTime` | Thời điểm nghiệp vụ | Group theo event-time window, xử lý late events |
-| `receivedAt` | Hệ thống thu nhận | Đo ingestion lag, quan sát vận hành |
-| `eventId` | Namespace định danh sự kiện | Dedup/retry nếu uniqueness được cam kết |
+| `entityVersion` | One entity in a specific namespace | Determining before/after versions of the same key |
+| `sourceLogPosition` | One defined source/log branch | Recovering source progress, evaluating commit context |
+| `brokerPartition` + `brokerOffset` | One broker partition | Ack/checkpoint and tracking consumption progress |
+| `eventTime` | Business occurrence time | Grouping into event-time windows, handling late events |
+| `receivedAt` | Ingestion system | Measuring ingestion lag, operational observability |
+| `eventId` | Event identity namespace | Dedup/retry when uniqueness is guaranteed |
 
-### 6.1. Không so entity version của hai khóa
+### 6.1. Never Compare Entity Versions Across Two Keys
 
-`A v10` và `B v3` **không nói** rằng A xảy ra sau B. Hai số version được cấp trong **hai miền khóa** khác nhau. So chúng như timestamp toàn hệ thống là một lỗi thiết kế.
+`A v10` and `B v3` **do not mean** A happened after B. Those two version numbers are issued in **two separate key spaces**. Comparing them as system-wide timestamps is a design bug.
 
-### 6.2. Không so offset của hai partition
+### 6.2. Never Compare Offsets Across Two Partitions
 
-`P0 offset 500` không tự có trước/sau `P1 offset 1000`. Nếu cần chụp trạng thái toàn cụm, lưu **vector `{P0:500,P1:1000}`** cùng cơ chế snapshot/checkpoint phù hợp, không rút gọn thành `maxOffset=1000`.
+`P0 offset 500` has no inherent before/after relation to `P1 offset 1000`. To snapshot cluster-wide state, save **the vector `{P0:500,P1:1000}`** with an appropriate snapshot/checkpoint mechanism rather than reducing it to `maxOffset=1000`.
 
-### 6.3. Timestamp không thay thế version
+### 6.3. Timestamps Do Not Replace Versions
 
-Nếu đồng hồ producer A chạy nhanh 3 giây, một event phát sớm có thể mang timestamp lớn hơn event phát sau. Event time còn có thể được chọn theo thời điểm **khách hàng thao tác**, không phải thứ tự commit vào DB.
+If producer A's clock runs 3 seconds fast, an earlier event can carry a larger timestamp than a later event. Event time can also reflect **user action time** rather than DB commit order.
 
-Timestamp thích hợp cho **cửa sổ thời gian**, nhưng khi nghiệp vụ đòi áp dụng UPDATE theo sequence của entity, cần một **sequence/transaction ordering contract** phù hợp.
+Timestamps suit **time windows**, yet when business logic requires applying UPDATEs in entity sequence, a proper **sequence/transaction ordering contract** is needed.
 
-### 6.4. “Tăng đơn điệu” không đồng nghĩa “liên tiếp”
+### 6.4. "Monotonically Increasing" Does Not Mean "Contiguous"
 
-Một row version của ứng dụng có thể tăng **1 đơn vị mỗi lần thay đổi**, nhưng log position/offset không nhất thiết:
+An application row version may increment by **1 per change**, yet log positions/offsets need not:
 
-- Các event của một khóa có thể nằm ở offset 10, 18, 25 vì xen event của khóa khác.
-- Version có thể nhảy do nguồn cấp số theo block.
-- Một số vị trí log đại diện nhiều thao tác.
+- Events for one key may sit at offsets 10, 18, 25 because other keys sit between them.
+- Versions can jump if sources allocate numbers in blocks.
+- Some log positions represent multiple operations.
 
-Chỉ dùng quy tắc **`version == lastVersion + 1`** nếu **nguồn cam kết version liên tiếp cho từng entity**. Nếu chỉ cam kết tăng đơn điệu, việc thấy v8 sau v5 không tự chứng minh thiếu v6/v7.
+Enforce **`version == lastVersion + 1`** only if **the source guarantees contiguous per-entity versions**. If it only guarantees monotonic increase, seeing v8 after v5 does not prove v6/v7 are missing.
 
-## 7. Replay, stale, gap, conflict và out-of-order
+## 7. Replay, Stale, Gap, Conflict, and Out-of-Order
 
-Một bộ xử lý state theo khóa cần phân biệt những tình huống khác nhau:
+A per-key state processor must distinguish these cases:
 
-| Tình huống | Ví dụ đang giữ A v2 | Quyết định theo hợp đồng version liên tiếp |
+| Case | Example while holding A v2 | Decision under contiguous-version contract |
 | --- | --- | --- |
-| **Next in order** | A v3 với payload hợp lệ | Áp dụng nếu trạng thái cho phép |
-| **Out-of-order future** | A v5, chưa có v3/v4 | Đệm chờ; chưa áp dụng |
-| **Duplicate exact** | A v2 giống hệt sự kiện đã áp dụng | Không áp dụng lần nữa |
-| **Same-version conflict** | A v2 khác nội dung đã áp dụng | Báo xung đột; không tự chọn |
-| **Stale** | A v1 đến lại | Không được ghi đè state v2 |
-| **Missing history** | A v1 đến sau TTL, không còn dấu vết replay | Cần khả năng xác minh nguồn/retention khác |
-| **Invalid** | Key rỗng, amount không hợp lệ, overflow | Quarantine hoặc dừng theo hợp đồng |
+| **Next in order** | A v3 with valid payload | Apply if state constraints allow |
+| **Out-of-order future** | A v5, missing v3/v4 | Buffer and wait; do not apply yet |
+| **Duplicate exact** | A v2 identical to applied event | Do not apply again |
+| **Same-version conflict** | A v2 with different content from applied | Flag conflict; never choose arbitrarily |
+| **Stale** | A v1 arrives again | Never overwrite v2 state |
+| **Missing history** | A v1 arrives post-TTL, replay trace gone | Need another source/retention verification mechanism |
+| **Invalid** | Blank key, invalid amount, overflow | Quarantine or stop per contract |
 
-### 7.1. Buffer out-of-order cần ràng buộc
+### 7.1. Out-of-Order Buffers Must Be Bounded
 
-Đệm chờ `A v5` có thể giúp xử lý khi `A v3` và `A v4` đến sau. Nhưng với luồng vô hạn, nếu v3 **bị mất vĩnh viễn**, đệm có thể giữ mãi.
+Buffering `A v5` lets us process once `A v3` and `A v4` arrive later. Yet on an unbounded stream, if v3 is **permanently lost**, the buffer could hold forever.
 
-Hợp đồng cần:
+The contract needs:
 
-1. Giới hạn số event pending theo key và toàn worker.
-2. Thời hạn chờ/gap timeout phù hợp.
-3. Cơ chế replay từ nguồn hoặc truy vấn snapshot/resync.
-4. Cảnh báo và trạng thái **INCOMPLETE/GAP** khi không khôi phục được.
-5. Chính sách source offset/ack: không đánh dấu đã hoàn tất một gap khi event đang bị giữ chờ chưa có khả năng phục hồi bền vững.
-6. Không tạo **state đã công bố** chỉ vì muốn xả buffer cho nhẹ.
+1. Limits on pending events per key and per worker.
+2. Appropriate wait deadlines/gap timeouts.
+3. Replay from source or snapshot/resync lookup mechanisms.
+4. Alerts and an **INCOMPLETE/GAP** state when unrecoverable.
+5. Source offset/ack rules: never mark a gap complete while buffered events lack durable recovery.
+6. Never mint **published state** merely to flush the buffer for memory relief.
 
-### 7.2. Duplicate khác stale
+### 7.2. Duplicate Differs from Stale
 
-Khi giữ đầy đủ lịch sử phiên bản, ta có thể so nội dung v2 gửi lại với nội dung v2 đã áp dụng và xác định **exact duplicate**.
+When full version history is kept, a redelivered v2 can be compared against the applied v2 to confirm an **exact duplicate**.
 
-Khi chỉ giữ `lastVersion=10` mà đã xóa chữ ký v2, một event v2 đến lại chỉ được biết là **cũ hơn**. Có thể gọi `STALE`, nhưng **không khẳng định đó là một bản sao nguyên vẹn** của message từng xử lý.
+When keeping only `lastVersion=10` without v2's signature, an arriving v2 is known only to be **older**. We can label it `STALE`, yet **cannot assert it is an identical copy** of the previously processed message.
 
-Điều này quan trọng trong audit: stale event có thể chứa payload mâu thuẫn với lịch sử; nếu không giữ history thì không đủ dữ liệu để chứng minh điều gì đã xảy ra.
+This matters for audits: a stale event may carry a payload conflicting with history; without history you lack proof of what occurred.
 
-### 7.3. Cùng version, hai payload khác nhau
+### 7.3. Same Version, Two Different Payloads
 
 ~~~text
 A v4: ADD(10)
 A v4: ADD(100)
 ~~~
 
-Không tự lấy event “đến sau” làm đúng. Nếu nguồn cam kết một version duy nhất cho một thay đổi, đây là **CONFLICT** và phải xử lý theo policy của nguồn: quarantine, đối soát, source snapshot hoặc dừng pipeline.
+Never assume "whichever arrived later" is right. If the source promises a single version per change, this is a **CONFLICT** and must follow source policy: quarantine, reconcile, fetch source snapshot, or halt the pipeline.
 
-## 8. Một lịch nhận lệch thứ tự nhưng state theo khóa vẫn đúng
+## 8. An Out-of-Order Receipt Schedule Where Per-Key State Remains Right
 
-Giả sử nguồn có **version liên tiếp theo từng khóa A và B**. Mã Java ở phần tiếp theo chủ ý nhận event theo thứ tự bị xáo; đây là **mô phỏng tầng nhận/khôi phục khi không có bảo đảm thứ tự**, **không phải** mô tả rằng một consumer đọc tuần tự từ cùng broker partition tự nhiên sẽ thấy offset bị đảo.
+Suppose the source provides **contiguous per-key versions for A and B**. The Java code below intentionally receives events in a scrambled order; this **simulates ingestion/recovery layers lacking ordering guarantees**, **not** a claim that a sequential reader on one broker partition naturally sees reversed offsets.
 
-### 8.1. Tập sự kiện logic
+### 8.1. Logical Event Set
 
-Đối với A:
+For A:
 
-| Version | Lệnh | Kết quả sau khi áp dụng đúng thứ tự |
+| Version | Command | Result when applied in order |
 | ---: | --- | ---: |
 | 1 | `SET(100)` | 100 |
 | 2 | `ADD(20)` | 120 |
@@ -415,16 +415,16 @@ Giả sử nguồn có **version liên tiếp theo từng khóa A và B**. Mã J
 | 6 | `ADD(5)` | 90 |
 | 7 | `SET(200)` | **200** |
 
-Đối với B:
+For B:
 
-| Version | Lệnh | Kết quả sau khi áp dụng đúng thứ tự |
+| Version | Command | Result when applied in order |
 | ---: | --- | ---: |
 | 1 | `SET(50)` | 50 |
 | 2 | `ADD(15)` | 65 |
 | 3 | `SET(70)` | 70 |
 | 4 | `ADD(5)` | **75** |
 
-Vậy tổng trạng thái cuối của hai khóa tại ranh giới khi **A đã áp dụng qua v7 và B qua v4**:
+Thus, the sum of final states at the boundary where **A has applied through v7 and B through v4**:
 
 \[
 A_{\mathrm{final}}=200,\quad
@@ -432,28 +432,28 @@ B_{\mathrm{final}}=75,\quad
 \text{SUM}=275
 \]
 
-**Lưu ý:** Tổng này là phép cộng các giá trị state cuối tại hai mốc đã nêu, không phải một transaction snapshot của hai nguồn độc lập nếu không có cơ chế xác định mốc nhất quán.
+**Note:** This sum adds final state values at the two stated versions, not a transactional snapshot across independent sources without a consistent-cut mechanism.
 
-### 8.2. Lịch nhận gồm 14 delivery
+### 8.2. Delivery Schedule of 14 Receipts
 
-| Delivery | Sự kiện | Quyết định khi nhận | Ý nghĩa |
+| Delivery | Event | Decision on Receipt | Meaning |
 | --- | --- | --- | --- |
-| D-01 | A v2 `ADD(20)` | `BUFFERED` | Chưa có A v1 |
-| D-02 | B v1 `SET(50)` | `APPLIED` | Khởi tạo B |
-| D-03 | A v1 `SET(100)` | `APPLIED` | Áp dụng v1 rồi xả A v2 |
-| D-04 | B v3 `SET(70)` | `BUFFERED` | Chưa có B v2 |
-| D-05 | A v4 `ADD(10)` | `BUFFERED` | Chưa có A v3 |
-| D-06 | B v2 `ADD(15)` | `APPLIED` | Áp dụng v2 rồi xả B v3 |
-| D-07 | A v3 `SET(80)` | `APPLIED` | Áp dụng v3 rồi xả A v4 |
-| D-08 | A v2 `ADD(20)` | `DUPLICATE` | Phiên bản và payload đã áp dụng |
-| D-09 | B v2 `ADD(99)` | `CONFLICT` | Cùng version nhưng payload khác |
-| D-10 | B v1 `SET(50)` | `DUPLICATE` | Gửi lại sự kiện cũ nguyên vẹn |
-| D-11 | A v5 `ADD(-5)` | `APPLIED` | A từ 90 thành 85 |
-| D-12 | B v4 `ADD(5)` | `APPLIED` | B từ 70 thành 75 |
-| D-13 | A v7 `SET(200)` | `BUFFERED` | Chưa có A v6 |
-| D-14 | A v6 `ADD(5)` | `APPLIED` | Áp dụng v6 rồi xả A v7 |
+| D-01 | A v2 `ADD(20)` | `BUFFERED` | Missing A v1 |
+| D-02 | B v1 `SET(50)` | `APPLIED` | Initializes B |
+| D-03 | A v1 `SET(100)` | `APPLIED` | Applies v1 then drains A v2 |
+| D-04 | B v3 `SET(70)` | `BUFFERED` | Missing B v2 |
+| D-05 | A v4 `ADD(10)` | `BUFFERED` | Missing A v3 |
+| D-06 | B v2 `ADD(15)` | `APPLIED` | Applies v2 then drains B v3 |
+| D-07 | A v3 `SET(80)` | `APPLIED` | Applies v3 then drains A v4 |
+| D-08 | A v2 `ADD(20)` | `DUPLICATE` | Version and payload already applied |
+| D-09 | B v2 `ADD(99)` | `CONFLICT` | Same version, different payload |
+| D-10 | B v1 `SET(50)` | `DUPLICATE` | Exact redelivery of old event |
+| D-11 | A v5 `ADD(-5)` | `APPLIED` | A goes from 90 to 85 |
+| D-12 | B v4 `ADD(5)` | `APPLIED` | B goes from 70 to 75 |
+| D-13 | A v7 `SET(200)` | `BUFFERED` | Missing A v6 |
+| D-14 | A v6 `ADD(5)` | `APPLIED` | Applies v6 then drains A v7 |
 
-Kết quả phân loại **lần nhận (receipt)**:
+**Receipt** classification outcome:
 
 ~~~text
 received           = 14
@@ -463,7 +463,7 @@ duplicates         = 2
 conflicts          = 1
 ~~~
 
-`appliedOnArrival` đếm **7 lần nhận kích hoạt ít nhất một phép áp dụng**; `bufferedInitially` là **4 lần nhận ban đầu phải chờ**, nhưng sau đó được áp dụng qua quá trình xả buffer. Vì vậy số **sự kiện logic đã áp dụng** là **11**, không phải 7, và:
+`appliedOnArrival` counts **7 receipts that triggered at least one application**; `bufferedInitially` counts **4 receipts that had to wait at first** yet were later applied via buffer draining. Hence the count of **applied logical events** is **11**, not 7, and:
 
 \[
 14_{\mathrm{delivery}}=
@@ -472,25 +472,25 @@ conflicts          = 1
 1_{\mathrm{conflict}}
 \]
 
-Trong 11 sự kiện duy nhất, có 4 sự kiện ban đầu bị buffer nhưng tất cả đều được áp dụng khi gap được lấp. **Không cộng `bufferedInitially` vào số đã áp dụng như một nhóm tách biệt ở thời điểm cuối.**
+Among the 11 unique events, 4 were initially buffered, yet all 4 applied once gaps filled. **Never add `bufferedInitially` to the applied count as a separate terminal category.**
 
-## 9. Java 17: áp dụng đúng thứ tự theo khóa dù nhận sai thứ tự
+## 9. Java 17: Applying Per-Key Order Correctly Despite Out-of-Order Delivery
 
-Chương trình mô phỏng xử lý theo khóa với `HashMap`/`TreeMap`, `record` và `Stream API` cho đối soát.
+The program simulates per-key processing using `HashMap`/`TreeMap`, `record`, and `Stream API` for reconciliation.
 
-Các quy ước cụ thể:
+Explicit conventions:
 
-1. Hai khóa được phép là `A`, `B`; phiên bản của **từng khóa** bắt đầu từ 1 và tăng **chính xác 1**. Đây là hợp đồng của **ví dụ**, không áp dụng nguyên xi cho broker offset hay LSN.
-2. Sự kiện version 1 phải là `SET` để khởi tạo state; `SET` luôn đặt giá trị **không âm**.
-3. `ADD` có thể âm nhưng state sau cập nhật không được âm, và phép cộng phải dùng `Math.addExact`.
-4. Chỉ **một luồng** thao tác với engine trong ví dụ; nếu thực thi concurrent/distributed cần điều phối và state store phù hợp.
-5. Bản ghi đến trước version cần thiết sẽ **buffer**; một khi đủ chuỗi liên tiếp, engine tính trạng thái mới **trong vùng tạm** trước khi commit local.
-6. `applied` ghi chữ ký của mọi version đã áp dụng **trong batch minh họa** để phân biệt exact replay và conflict. Với streaming vô hạn, không thể giữ lịch sử không giới hạn mà không có chính sách retention/backend.
-7. Kết thúc batch chỉ được xem là đủ khi **mọi pending buffer rỗng** và đã đạt **target version** của từng khóa trong manifest.
+1. Allowed keys are `A`, `B`; **each key's** versions start at 1 and increment by **exactly 1**. This is **the example's** contract; do not apply it verbatim to broker offsets or LSNs.
+2. Version 1 must be `SET` to initialize state; `SET` always sets a **non-negative** value.
+3. `ADD` can be negative, yet post-update state must remain non-negative, and addition must use `Math.addExact`.
+4. Only **one thread** interacts with the engine in the example; concurrent/distributed execution requires proper coordination and state stores.
+5. Records arriving before their expected version are **buffered**; once a contiguous chain forms, the engine computes new state **in staging** before committing locally.
+6. `applied` records signatures of all applied versions **in the demo batch** to distinguish exact replays from conflicts. In unbounded streaming, history cannot grow infinitely without retention/backend policies.
+7. Batch completion is valid only when **all pending buffers are empty** and each key reaches its **target version** from the manifest.
 
-### 9.1. Chương trình đầy đủ
+### 9.1. Full Program
 
-Lưu thành **PerKeyOrderingDemo.java**, chạy với **Java 17 trở lên**:
+Save as **PerKeyOrderingDemo.java** and run with **Java 17 or later**:
 
 ~~~java
 import java.util.*;
@@ -505,7 +505,7 @@ public class PerKeyOrderingDemo {
         Kind kind, long argument
     ) {}
 
-    // Chu ky nghiep vu KHONG gom deliveryId.
+    // Business signature EXCLUDES deliveryId.
     record Command(Kind kind, long argument) {}
 
     record Versioned(long version, Command command) {}
@@ -519,7 +519,7 @@ public class PerKeyOrderingDemo {
         long lastVersion = 0L;
         long current = 0L;
 
-        // Day du lich su chi de minh hoa dedup trong batch huu han.
+        // Full history purely to illustrate dedup in a finite batch.
         final Map<Long, Command> applied = new HashMap<>();
         final NavigableMap<Long, Command> pending = new TreeMap<>();
     }
@@ -545,7 +545,7 @@ public class PerKeyOrderingDemo {
             Command cmd = new Command(
                 event.kind(), event.argument());
 
-            // Da ap dung version nay: so chu ky, khong ap dung lai.
+            // Already applied this version: compare signature, do not reapply.
             Command old = state.applied.get(event.version());
             if (old != null) {
                 Receipt receipt = old.equals(cmd)
@@ -554,7 +554,7 @@ public class PerKeyOrderingDemo {
                     event.deliveryId(), event.key(), receipt, 0);
             }
 
-            // Da buffer version nay: khong them mot ban nua.
+            // Already buffered this version: do not add another copy.
             Command buffered = state.pending.get(event.version());
             if (buffered != null) {
                 Receipt receipt = buffered.equals(cmd)
@@ -563,8 +563,8 @@ public class PerKeyOrderingDemo {
                     event.deliveryId(), event.key(), receipt, 0);
             }
 
-            // Neu state chi giu mot phan history, day la STALE
-            // UNKNOWN, khong phai bang chung duplicate chinh xac.
+            // If state kept partial history, this is STALE UNKNOWN,
+            // not proof of an exact duplicate.
             if (event.version() <= state.lastVersion) {
                 throw new IllegalStateException(
                     "OLD_VERSION_WITHOUT_HISTORY");
@@ -586,8 +586,8 @@ public class PerKeyOrderingDemo {
                     Receipt.BUFFERED, 0);
             }
 
-            // Version == expected. Gom cac version lien tiep
-            // co san trong pending, nhung chua mutate state.
+            // Version == expected. Gather contiguous versions
+            // available in pending without mutating state yet.
             List<Versioned> ready = new ArrayList<>();
             ready.add(new Versioned(event.version(), cmd));
             long cursor = event.version();
@@ -598,7 +598,7 @@ public class PerKeyOrderingDemo {
                 ready.add(new Versioned(cursor, next));
             }
 
-            // Tinh state moi theo dung thu tu version.
+            // Compute new state in strict version order.
             long nextValue = state.current;
             for (Versioned entry : ready) {
                 Command operation = entry.command();
@@ -619,7 +619,7 @@ public class PerKeyOrderingDemo {
                 }
             }
 
-            // Hoan tat tat ca check truoc khi thay state.
+            // Complete all checks before mutating state.
             long nextTotal = Math.addExact(
                 totalAppliedEvents, ready.size());
             state.current = nextValue;
@@ -712,7 +712,7 @@ public class PerKeyOrderingDemo {
         long total = Math.addExact(
             engine.valueOf("A"), engine.valueOf("B"));
 
-        // Tinh du pham vi cua batch theo target version.
+        // Verify full batch coverage against target versions.
         boolean completed =
             engine.lastVersionOf("A") == 7L
             && engine.lastVersionOf("B") == 4L
@@ -756,14 +756,14 @@ public class PerKeyOrderingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac PerKeyOrderingDemo.java
 java PerKeyOrderingDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 D-01 A v2 BUFFERED appliedNow=0
@@ -787,29 +787,29 @@ sum=275
 completion=PASS
 ~~~
 
-### 9.2. Các điểm cần hiểu từ ví dụ
+### 9.2. Key Takeaways from the Example
 
-| Thành phần | Ý nghĩa | Giới hạn |
+| Component | Meaning | Limitation |
 | --- | --- | --- |
-| `KeyState` | Một trạng thái riêng cho từng khóa | Trong RAM, chưa checkpoint |
-| `lastVersion` | Phiên bản cuối đã áp dụng liên tiếp | Chỉ dùng vì nguồn mô phỏng cam kết version liên tiếp |
-| `pending` | Các lệnh đến trước version cần thiết | Phải giới hạn size và có gap recovery |
-| `applied` | Nội dung lịch sử đã áp dụng để nhận replay chính xác | Tốn bộ nhớ tăng theo số event |
-| `Command` | Payload nghiệp vụ không chứa delivery ID | Replay có ID lần nhận khác vẫn so được |
-| `ingest()` | Bỏ replay/conflict, buffer future, áp dụng ready chain | Một luồng, không durable atomic commit |
-| Staging `nextValue` | Kiểm tra phép tính trước khi thay state | Không thay thế transaction với sink ngoài |
-| `Engine.totalAppliedEvents()` | Đếm số version logic thực sự được áp dụng | Khác số lần nhận nhận `APPLIED` |
-| `completion` | Kiểm tra target version và pending rỗng | Cần manifest/coverage nguồn trong production |
+| `KeyState` | Separate state per key | In RAM, not checkpointed |
+| `lastVersion` | Last contiguously applied version | Valid only because demo source promises contiguous versions |
+| `pending` | Commands arriving ahead of expected version | Must bound size and handle gap recovery |
+| `applied` | Applied history signatures for exact replay checks | Memory grows with event count |
+| `Command` | Business payload excluding delivery ID | Replays with different delivery IDs still compare equal |
+| `ingest()` | Rejects replays/conflicts, buffers future, applies ready chain | Single-threaded, no durable atomic commit |
+| Staging `nextValue` | Validates arithmetic before mutating state | Does not replace external sink transactions |
+| `Engine.totalAppliedEvents()` | Counts logical versions actually applied | Differs from count of `APPLIED` receipts |
+| `completion` | Checks target version and empty pending buffers | Needs source manifest/coverage in production |
 
-### 9.3. Vì sao không áp dụng theo arrival order?
+### 9.3. Why Not Apply in Arrival Order?
 
-Ngay ở delivery đầu `D-01`, `A v2` đến trước `A v1`. Áp dụng `ADD(20)` trực tiếp vào state mặc định 0 sẽ cho kết quả tạm 20 không hợp đồng. Về sau, `SET(100)` có thể ghi đè mà không tái lập đúng lịch sử.
+Right on the first delivery `D-01`, `A v2` arrives before `A v1`. Applying `ADD(20)` directly to default state 0 yields an invalid temporary value 20. Later, `SET(100)` overwrites it without reproducing history.
 
-Thứ tự nhận còn chứa một `A v7 SET(200)` tới trước `A v6 ADD(5)`. Nếu lấy arrival order, `ADD(5)` có thể trở thành **205** thay vì **200**. Đó là bằng chứng rõ rằng **“đến trước” không phải “phải áp dụng trước”**.
+The receipt sequence also delivers `A v7 SET(200)` before `A v6 ADD(5)`. Under arrival order, `ADD(5)` yields **205** instead of **200**. That clearly proves **"arrived first" does not mean "apply first."**
 
-### 9.4. Nếu chưa có A v6 khi job kết thúc?
+### 9.4. What If A v6 Is Still Missing When the Job Ends?
 
-Nếu bỏ D-14, `A v7` vẫn nằm pending. Khi ấy:
+If D-14 is omitted, `A v7` stays pending. Then:
 
 ~~~text
 A lastVersion=5
@@ -818,75 +818,75 @@ A pending={7:SET(200)}
 completion=FAIL
 ~~~
 
-Không được coi `value=85` là state cuối tới v7. Phải tiếp tục chờ/replay/khôi phục version 6 hoặc đánh dấu job **INCOMPLETE/GAP**. Một worker chỉ xử lý “hết các message đã nhận” chưa đủ để chứng minh đã xử lý **đủ các phiên bản mong đợi**.
+Never treat `value=85` as final state through v7. Keep waiting/replaying/recovering version 6, or mark the job **INCOMPLETE/GAP**. Processing "all messages received so far" does not prove all expected versions arrived.
 
-### 9.5. Giới hạn an toàn của code mô phỏng
+### 9.5. Safety Limits of the Demo Code
 
-- `HashMap`/`TreeMap` không an toàn để nhiều thread cùng ghi vào một `KeyState` mà không điều phối.
-- Mỗi lần `ingest()` staging bằng danh sách `ready` trong RAM, rồi cập nhật các cấu trúc; **không có atomic transaction qua process crash**.
-- Mọi sự kiện đã áp dụng đều được giữ trong `applied` để so replay; streaming vô hạn cần chiến lược retention và idempotency khác.
-- Không có **broker thật, offset, source commit log, watermark, CDC snapshot hoặc sink bền vững** trong demo.
-- Mô phỏng chỉ có hai khóa và biết target version của batch; thực tế có thể có khóa động, source chưa có mốc kết thúc hoặc version không liên tiếp.
-- `MAX_PENDING_PER_KEY` chỉ minh họa giới hạn **mỗi khóa**; production còn cần giới hạn tổng bộ nhớ/queue, quy trình overflow buffer và cảnh báo.
-- Sự kiện `CONFLICT` được đếm và không làm thay đổi state; một chính sách production có thể yêu cầu **dừng công bố toàn job** thay vì chỉ bỏ conflict.
+- `HashMap`/`TreeMap` are unsafe for concurrent multi-threaded writes to a `KeyState` without synchronization.
+- Each `ingest()` stages via a `ready` list in RAM then updates maps; **no atomicity across process crashes**.
+- Every applied event stays in `applied` for replay comparisons; unbounded streams need a different retention and idempotency strategy.
+- No **real broker, offsets, source commit log, watermarks, CDC snapshots, or durable sinks** exist in the demo.
+- The demo has two fixed keys and known batch target versions; real streams have dynamic keys, unbounded streams, or non-contiguous versions.
+- `MAX_PENDING_PER_KEY` shows only a **per-key** cap; production also needs global memory/queue limits, buffer overflow workflows, and alerts.
+- `CONFLICT` events are counted without mutating state; a production policy might require **halting publication for the entire job** instead of only skipping conflicts.
 
-**Đọc ví dụ như một bài học về ordering**, không xem đây là implementation production hoàn chỉnh của CDC, stream processor hoặc transactional state store.
+**Read the example as a lesson on ordering**, not a complete production implementation of CDC, a stream processor, or a transactional state store.
 
-## 10. Khi cùng khóa có nhiều producer và consumer
+## 10. Multiple Producers and Consumers on the Same Key
 
-### 10.1. Có một khóa chưa chắc có một nơi cấp thứ tự
+### 10.1. Having One Key Does Not Imply One Ordering Authority
 
-Ví dụ hai API service cùng nhận lệnh sửa `orderId=O-01`:
+Suppose two API services both receive updates for `orderId=O-01`:
 
 ~~~text
 Producer 1: SET status=PAID
 Producer 2: SET status=CANCELLED
 ~~~
 
-Nếu không có **nguồn thẩm quyền cấp version** hoặc hợp đồng chuyển trạng thái, thứ tự network tới broker có thể quyết định kết quả ngẫu nhiên. Hash cả hai vào cùng partition chỉ cho thứ tự **message đã được append**, không tự biết `PAID` hay `CANCELLED` có thẩm quyền nghiệp vụ.
+Without an **authoritative version issuer** or state-transition contract, network arrival order at the broker decides the outcome randomly. Hashing both into one partition orders only **appended messages**, without knowing whether `PAID` or `CANCELLED` holds business authority.
 
-Hướng giải quyết có thể là:
+Possible solutions:
 
-- CAS/optimistic concurrency ở nguồn gốc cập nhật.
-- Version do một aggregate/entity owner cấp.
-- Giao dịch DB rồi CDC đọc những thay đổi đã commit.
-- Một event log theo entity có writer/sequence contract rõ.
+- CAS/optimistic concurrency at the authoritative update source.
+- Versions issued by a single aggregate/entity owner.
+- DB transactions followed by CDC reading committed changes.
+- A per-entity event log with a clear writer/sequence contract.
 
-### 10.2. Ordering khi xử lý bất đồng bộ
+### 10.2. Ordering Under Asynchronous Processing
 
-Giả sử consumer tuần tự đọc:
+Suppose a consumer sequentially reads:
 
 ~~~text
 offset 10: A v1 SET(100)
 offset 11: A v2 ADD(20)
 ~~~
 
-Sau đó đẩy cả hai vào thread pool. Nếu xử lý v2 hoàn tất trước v1 và **commit state trực tiếp**, per-partition delivery order đã bị phá vỡ ở tầng application.
+and dispatches both to a thread pool. If v2 finishes before v1 and **commits state directly**, per-partition delivery order breaks at the application tier.
 
-Muốn giữ keyed order:
+To preserve keyed order:
 
-- Mỗi khóa được **serialize các cập nhật có side effect**.
-- Hoặc xử lý song song phần stateless (parse, validate) rồi **sắp/chốt kết quả theo sequence** trước khi mutate state.
-- Hoặc dùng keyed operator/state backend hỗ trợ ordering tương ứng.
-- Offset acknowledgment không được vượt qua kết quả chưa được bảo toàn theo phạm vi checkpoint/ack.
+- **Serialize side-effecting updates** per key.
+- Or parallelize stateless work (parsing, validation), then **reorder/apply by sequence** before mutating state.
+- Or use keyed operators/state backends that enforce ordering.
+- Offset acknowledgments must never overtake unpersisted results under checkpoint/ack boundaries.
 
-### 10.3. Repartition và thay đổi số partition
+### 10.3. Repartitioning and Changing Partition Counts
 
-Nếu thuật toán routing thay đổi từ `hash(key) mod 4` sang `hash(key) mod 8`, nhiều khóa sẽ chuyển partition.
+If routing changes from `hash(key) mod 4` to `hash(key) mod 8`, many keys migrate across partitions.
 
-Không thể bỏ qua:
+You cannot skip:
 
-1. Mốc dừng/đóng cửa sổ ghi cũ hoặc cơ chế chuyển giao có kiểm soát.
-2. Chuyển `KeyState`, dedup history và pending buffer sang owner mới.
-3. Bảo đảm message cũ còn ở partition trước không tới **sau** message mới đã xử lý ở partition mới.
-4. Cập nhật version/epoch của partition ownership và fencing token nếu cần.
-5. Kiểm tra state sau migration với nguồn/checkpoint.
+1. A stop/drain boundary on old writers or controlled handoff protocol.
+2. Migrating `KeyState`, dedup history, and pending buffers to new owners.
+3. Ensuring old messages lingering in prior partitions do not arrive **after** newer messages processed in new partitions.
+4. Updating partition ownership versions/epochs and fencing tokens if needed.
+5. Reconciling post-migration state against sources/checkpoints.
 
-Không có giao thức đó, một khóa có thể bị cập nhật **đồng thời ở hai worker**, dù mỗi worker riêng lẻ đều xử lý message “theo thứ tự” của partition nó.
+Without such a protocol, one key can be updated **concurrently on two workers**, even though each worker processes its own partition "in order."
 
-## 11. State, checkpoint và retry: ordering phải đúng sau restart
+## 11. State, Checkpoints, and Retries: Ordering Must Survive Restarts
 
-Thứ tự theo khóa cần bảo vệ cả khi tiến trình chết hoặc message bị phát lại.
+Per-key ordering must hold across process crashes and message replays.
 
 ~~~mermaid
 sequenceDiagram
@@ -895,112 +895,112 @@ sequenceDiagram
     participant S as Sink
     Src->>W: A v2 ADD(20)
     W->>W: State A=120, lastVersion=2
-    W->>S: Công bố snapshot A=120
-    S-->>W: Commit thành công
-    Note over W: Crash trước checkpoint/ack
+    W->>S: Publish snapshot A=120
+    S-->>W: Commit succeeded
+    Note over W: Crash before checkpoint/ack
     Src->>W: Replay A v2
-    Note over W: State hồi phục có thể còn ở v1
-    W->>S: Nguy cơ ghi lại hoặc cộng delta lần hai
+    Note over W: Restored state may still be v1
+    W->>S: Risk overwriting or adding delta twice
 ~~~
 
-### 11.1. Bộ trạng thái cần khôi phục
+### 11.1. State Components Requiring Recovery
 
-| Thành phần | Tại sao cần |
+| Component | Why Needed |
 | --- | --- |
-| Giá trị hiện hành của từng khóa | Tránh tính lại từ 0 sai hợp đồng |
-| `lastAppliedVersion` hoặc cursor tương ứng | Nhận diện bản cũ và version tiếp theo |
-| Dedup signatures trong horizon cần bảo đảm | Tránh replay hoặc xác định conflict |
-| Pending out-of-order buffer | Không bỏ mất sự kiện future đã nhận nhưng chưa áp dụng |
-| Source/broker offsets | Biết phải đọc lại từ vị trí nào |
-| Window/watermark metadata nếu có | Khôi phục tiến độ event time |
-| Sink output version/idempotency keys | Retry không gây tác động trùng |
+| Current value per key | Avoid wrong recomputation from 0 |
+| `lastAppliedVersion` or cursor | Detect stale records and expected next version |
+| Dedup signatures within required horizon | Prevent replays or detect conflicts |
+| Pending out-of-order buffer | Avoid losing already-received future events |
+| Source/broker offsets | Know where to resume reading |
+| Window/watermark metadata if used | Restore event-time progress |
+| Sink output versions/idempotency keys | Retries cause no duplicate effects |
 
-**Khôi phục một nửa trạng thái** có thể gây sai: lastVersion=5 nhưng value ở v3, hoặc value v5 nhưng pending/version thuộc một checkpoint cũ.
+**Partial state recovery** causes corruption: `lastVersion=5` while value is at v3, or value at v5 while pending/versions come from an older checkpoint.
 
-### 11.2. Source offset và application state phải nhất quán
+### 11.2. Source Offsets and Application State Must Align
 
-Nếu đã ack một message `A v7` vì “đã nhận” nhưng mới **buffer** và pending buffer chỉ nằm trong RAM, một crash làm mất buffer có thể khiến nguồn không phát lại v7.
+If `A v7` is acked as "received" while it sits only **buffered** in RAM, a crash wipes the buffer and prevents the source from replaying v7.
 
-Cần một trong những thiết kế:
+Use one of these designs:
 
-- Pending buffer và offset được checkpoint **cùng nhau**.
-- Chưa ack qua vị trí message chờ, hoặc có cơ chế rewind/replay đủ tin cậy.
-- Lưu sự kiện pending vào kho bền vững trước khi ack.
-- Dùng framework có bảo đảm rõ về quan hệ giữa state/checkpoint và nguồn.
+- Pending buffers and offsets are checkpointed **together**.
+- Do not ack past waiting messages, or rely on reliable rewind/replay.
+- Persist pending events durably before acking.
+- Use a framework providing clear guarantees relating state/checkpoints and sources.
 
-**Đọc xong message không đồng nghĩa đã áp dụng xong sự kiện.** Hai mốc tiến độ này cần được phân biệt.
+**Reading a message does not equal applying the event.** Distinguish those two progress marks.
 
-### 11.3. Exactly-once có phạm vi
+### 11.3. Exactly-Once Has a Scope
 
-Một framework có thể quảng bá “exactly-once state updates” nhưng sink bên ngoài chỉ hỗ trợ **at-least-once append**. Khi ấy replay vẫn có thể nhân đôi tác động bên ngoài.
+A framework may advertise "exactly-once state updates" while an external sink only supports **at-least-once append**. Replay can still duplicate external effects.
 
-Hệ thống cần hợp đồng:
+Define the contract:
 
-- Đầu ra là **snapshot/upsert** theo `(key,version)` hay **delta**.
-- Sink có transaction/unique constraint/idempotency token nào?
-- State, offset và sink cùng checkpoint/commit theo phạm vi nào?
-- Nếu ACK mất sau khi sink commit, readback giúp quyết định retry ra sao?
+- Is output **snapshot/upsert** by `(key,version)` or **delta**?
+- Which transactions/unique constraints/idempotency tokens does the sink support?
+- Over what scope do state, offsets, and sink checkpoint/commit together?
+- If an ACK is lost after sink commit, how does readback guide retries?
 
-Không tuyên bố exactly-once end-to-end chỉ vì code có `Map<key,lastVersion>` trong RAM.
+Never claim end-to-end exactly-once merely because code has an in-memory `Map<key,lastVersion>`.
 
-## 12. Event time, watermark và kết quả theo cửa sổ
+## 12. Event Time, Watermarks, and Windowed Results
 
-Trong streaming, sự kiện có thể đến **lệch event time** dù các UPDATE của một entity vẫn có version order đúng. Hai vấn đề **khác nhau**:
+In streaming, events can arrive **out of event-time order** even while entity UPDATEs maintain proper version order. These are **two distinct problems**:
 
-- **Ordering cho state:** phiên bản nào của entity được áp dụng trước?
-- **Windowing:** sự kiện thuộc cửa sổ nghiệp vụ nào, và cửa sổ có đủ dữ liệu để phát kết quả chưa?
+- **State ordering:** which version of the entity applies first?
+- **Windowing:** which business window does an event belong to, and has enough data arrived to emit?
 
-### 12.1. Ví dụ về event time và arrival
+### 12.1. Example of Event Time vs. Arrival
 
-| Sự kiện | Event time | Arrival time | Window event time |
+| Event | Event time | Arrival time | Event-time window |
 | --- | --- | --- | --- |
 | A v10 | 10:04:50 | 10:04:51 | `[10:00,10:05)` |
 | B v8 | 10:02:20 | 10:06:00 | `[10:00,10:05)` |
 | A v11 | 10:05:10 | 10:05:11 | `[10:05,10:10)` |
 
-Theo **thứ tự nhận**, B v8 đến sau A v11. Nhưng B v8 vẫn thuộc **cửa sổ 10:00–10:05** nếu hợp đồng dùng event time.
+By **arrival order**, B v8 arrives after A v11. Yet B v8 still belongs to **window 10:00–10:05** if the contract uses event time.
 
-Không dùng `arrivalIndex` làm thay thế cho event time hoặc entity version.
+Never substitute `arrivalIndex` for event time or entity version.
 
-### 12.2. Watermark không phải global total order
+### 12.2. Watermarks Are Not Global Total Order
 
-**Watermark** là thông tin tiến độ event time: hệ thống ước tính rằng những sự kiện có timestamp nhỏ hơn một mốc **thường đã tới**, theo chính sách và khả năng nguồn/engine. Nó được dùng để quyết định khi nào phát hoặc chốt cửa sổ.
+A **watermark** estimates event-time progress: the system anticipates that events older than a mark **have mostly arrived**, per source/engine policies and capabilities. It governs when to emit or close windows.
 
-Watermark **không sắp xếp** toàn bộ message thành một dãy duy nhất, cũng không có nghĩa mọi partition đã tiến đến **cùng offset**. Trong luồng nhiều partition, watermark chung thường bị ảnh hưởng bởi partition chậm hoặc idle, theo quy tắc cụ thể của framework.
+Watermarks **do not sort** all messages into a single sequence, nor imply all partitions reached **the same offset**. In multi-partition streams, combined watermarks are often paced by slow or idle partitions according to framework rules.
 
-### 12.3. Late events và version updates
+### 12.3. Late Events and Version Updates
 
-Nếu có UPDATE thay đổi dữ liệu thuộc cửa sổ đã công bố:
+If an UPDATE alters data inside an already-emitted window:
 
-- Cần rút đóng góp cũ ở **window cũ** nếu dữ liệu cũ từng được cộng.
-- Cộng đóng góp mới vào window đúng của giá trị mới.
-- Phát **revision/upsert** theo `(key,window,version)` hoặc giao thức retraction khác.
-- Nếu window đã đóng ngoài `allowed lateness`, chọn xử lý late-event riêng, backfill hoặc từ chối theo hợp đồng.
+- Retract the old contribution from the **old window** if previously summed.
+- Add the new contribution to the new value's proper window.
+- Emit a **revision/upsert** by `(key,window,version)` or another retraction protocol.
+- If the window closed past `allowed lateness`, route to late-event handling, backfill, or reject per contract.
 
-Một thuật toán có **per-key version order đúng** vẫn có thể làm sai **aggregate cửa sổ** nếu không quản lý event time và correction.
+An algorithm with **correct per-key version order** can still corrupt **windowed aggregates** without event-time and correction management.
 
-### 12.4. Thứ tự thời gian và thứ tự nhân quả
+### 12.4. Temporal Order vs. Causal Order
 
-Hai event cùng timestamp không chứng minh chúng đồng thời theo nghiệp vụ, cũng không chứng minh cái nào causally precedes cái nào.
+Two events with identical timestamps do not prove simultaneous business occurrence, nor which causally precedes the other.
 
-Nếu B phụ thuộc kết quả từ A, có thể cần **causal metadata, transaction ID hoặc dependency token**. Không suy thứ tự nhân quả chỉ từ timestamp được tạo bởi các đồng hồ không đồng bộ.
+If B depends on A's output, you may need **causal metadata, transaction IDs, or dependency tokens**. Never infer causal order solely from timestamps generated by unsynchronized clocks.
 
-## 13. Per-key order trong batch, streaming và phân tán
+## 13. Per-Key Order Across Batch, Streaming, and Distributed Systems
 
-| Vấn đề | Batch hữu hạn | Streaming liên tục | Xử lý phân tán |
+| Aspect | Finite Batch | Continuous Streaming | Distributed Processing |
 | --- | --- | --- | --- |
-| **Phạm vi đầu vào** | Snapshot, files/ranges cố định | Dòng sự kiện liên tục, offset tăng | Nhiều partition/nguồn |
-| **Ordering** | Có thể sort theo `(key,sequence)` nếu đủ dữ liệu | Áp dụng theo keyed state/sequence, buffer gap | Cùng key cần owner/routing hoặc giao thức |
-| **Bộ nhớ** | Sort có thể giữ toàn bộ batch | State và pending cần TTL/capacity | State phân mảnh, cần migration |
-| **Completion** | Đủ tất cả range và phiên bản mục tiêu | Theo offset/checkpoint/window; luồng không có kết thúc | Barrier/checkpoint fan-in |
-| **Replay** | Rerun lô; dedup theo ID | Restart từ checkpoint | Worker failover, rebalance |
-| **Cross-key** | Có thể sort/hợp nhất theo transaction nếu nguồn có metadata | Cần barrier/transaction boundary | Coordination giữa worker |
-| **Backpressure** | Spill/limit chunk/sort memory | Bounded queue, pause source | Điều tiết hot partitions/network |
-| **Verification** | Oracle sort/reduce từ input gốc | Đối soát state theo checkpoint | So snapshot/partial theo partition |
+| **Input scope** | Fixed snapshots, files/ranges | Continuous stream, growing offsets | Multiple partitions/sources |
+| **Ordering** | Can sort by `(key,sequence)` if complete | Apply by keyed state/sequence, buffer gaps | Same key requires owner/routing or protocol |
+| **Memory** | Sorting may hold entire batch | State and pending need TTL/capacity | State sharded, requires migration |
+| **Completion** | All ranges and target versions present | By offset/checkpoint/window; stream has no end | Barrier/checkpoint fan-in |
+| **Replay** | Rerun batch; dedup by ID | Restart from checkpoint | Worker failover, rebalance |
+| **Cross-key** | Can sort/merge by transaction if source carries metadata | Needs barrier/transaction boundaries | Cross-worker coordination |
+| **Backpressure** | Spill/bound chunk/sort memory | Bounded queues, pause source | Throttle hot partitions/network |
+| **Verification** | Oracle sort/reduce from raw input | Reconcile state per checkpoint | Compare snapshots/partials per partition |
 
-### 13.1. Batch: sắp xếp theo khóa có điều kiện
+### 13.1. Batch: Conditional Keyed Sorting
 
-Nếu toàn bộ batch có **per-key version đáng tin cậy**, có thể:
+If an entire batch has **reliable per-key versions**, you can write:
 
 ~~~java
 List<Event> ordered = new ArrayList<>(events);
@@ -1010,34 +1010,34 @@ ordered.sort(
 );
 ~~~
 
-Sau đó có thể fold từng nhóm theo sequence. Đây là **đoạn minh họa** với `Event` của ví dụ, không xử lý duplicate/conflict và gap.
+Then fold each group by sequence. This is an **illustrative snippet** using the example's `Event`, without handling duplicates, conflicts, or gaps.
 
-**Quan trọng:** Sort không tự biến dữ liệu thiếu thành dữ liệu đầy đủ:
+**Important:** Sorting does not turn incomplete data into complete data:
 
-- `A v1,A v3` sau sort vẫn thiếu `A v2` nếu nguồn cam kết version liên tiếp.
-- Hai payload khác nhau cùng `(A,v2)` vẫn là conflict.
-- Nếu các event mang `SET` và `ADD` trong nhiều transaction, cần hợp đồng trạng thái đầu.
-- Nếu version không liên tiếp theo thiết kế, không được tự coi mọi chỗ nhảy là lỗi.
+- `A v1,A v3` after sorting still lacks `A v2` if the source promises contiguous versions.
+- Two differing payloads sharing `(A,v2)` remain a conflict.
+- If events mix `SET` and `ADD` across batches, an initial state contract is needed.
+- If versions are non-contiguous by design, do not treat every jump as an error.
 
-Với batch lớn, sort toàn bộ có chi phí nhớ/CPU/I/O; có thể dùng external sort hoặc partition/sort theo khóa khi cần.
+For large batches, full sorting incurs memory/CPU/I/O cost; use external sort or partition/sort by key as needed.
 
-### 13.2. Streaming: không thể đợi toàn bộ luồng để sort
+### 13.2. Streaming: Cannot Wait for the Whole Stream to Sort
 
-Luồng không có điểm kết thúc tự nhiên. Muốn xử lý đúng:
+Streams have no natural end. To process accurately:
 
-1. Chọn/chuẩn hóa key.
-2. Dùng source ordering hoặc version contract.
-3. Giữ state theo khóa và biết phần việc nào đang pending.
-4. Đặt giới hạn bộ đệm và chính sách gap timeout.
-5. Checkpoint state cùng tiến độ nguồn.
-6. Phát output có version/idempotency.
-7. Theo dõi lateness/window độc lập với entity ordering.
+1. Choose/normalize keys.
+2. Enforce source ordering or version contracts.
+3. Maintain per-key state and track pending gaps.
+4. Bound buffer sizes and define gap-timeout policies.
+5. Checkpoint state alongside source progress.
+6. Emit versioned/idempotent outputs.
+7. Manage lateness/windows independently of entity ordering.
 
-**Không nên biến mọi out-of-order thành một danh sách chờ vô hạn**; đó là đổi một lỗi thứ tự thành rủi ro hết bộ nhớ.
+**Never turn every out-of-order arrival into an unbounded waitlist**; that trades an ordering bug for an out-of-memory crash.
 
-### 13.3. Phân tán: scale theo khóa và xử lý hot key
+### 13.3. Distributed: Key Scaling and Hot-Key Handling
 
-Một chiến lược xử lý nhiều khóa là:
+A common multi-key scaling layout:
 
 ~~~mermaid
 flowchart LR
@@ -1050,27 +1050,27 @@ flowchart LR
     F --> S["Versioned sink"]
 ~~~
 
-Khóa nóng (hot key) có thể làm một worker nghẽn. Nếu phải bảo toàn các lệnh `SET`/`ADD` của cùng khóa, không thể chỉ bẻ khóa đó ra nhiều worker rồi cộng state cục bộ theo ý thích.
+Hot keys can bottleneck a single worker. If `SET`/`ADD` commands for the same key must stay ordered, you cannot split that key across workers and merge local states arbitrarily.
 
-Có thể song song các công đoạn **stateless** trước keyed state, hoặc chia theo subtask rồi **commit theo sequence**. Nếu nghiệp vụ chỉ yêu cầu tổng cộng các delta có tính kết hợp/giao hoán và có dedup, có thể partial aggregate; nhưng sự đúng đắn phụ thuộc loại toán tử và điều kiện.
+You can parallelize **stateless** stages before keyed state, or shard subtasks and **commit by sequence**. If business rules only sum associative/commutative deltas with deduplication, partial aggregation works; correctness depends strictly on the operator and preconditions.
 
-## 14. Kiểm thử ordering và đối soát kết quả
+## 14. Testing Ordering and Reconciling Results
 
-### 14.1. Bất biến per-key
+### 14.1. Per-Key Invariants
 
-Với nguồn cam kết version liên tiếp bắt đầu 1, sau khi xử lý thành công tới version \(v\):
+For sources guaranteeing contiguous versions starting at 1, after processing through version \(v\):
 
-1. Tất cả các version `1..v` của khóa đã được áp dụng đúng **một lần**.
-2. `lastVersion` chỉ tiến theo các version liên tiếp.
-3. Không có pending version nhỏ hơn hoặc bằng `lastVersion`.
-4. Replay cùng version/payload không đổi state.
-5. Same-version conflict không tự ghi đè state.
-6. Các phép tính không overflow và thỏa invariant (ví dụ `balance>=0`).
-7. State sau replay khôi phục khớp state tính lại từ lịch sử hợp lệ.
+1. Every version `1..v` of the key has applied **exactly once**.
+2. `lastVersion` advances strictly through contiguous versions.
+3. No pending versions `<= lastVersion` remain.
+4. Exact version/payload replays do not alter state.
+5. Same-version conflicts never silently overwrite state.
+6. Arithmetic never overflows and invariants hold (e.g., `balance>=0`).
+7. Restored post-replay state matches recomputation from valid history.
 
-### 14.2. Bất biến phân loại delivery
+### 14.2. Delivery Classification Invariant
 
-Với bộ ví dụ 14 lần nhận, sau khi mọi pending đã được áp dụng:
+For the 14-delivery sample after all pending items apply:
 
 \[
 N_{\mathrm{received}}=
@@ -1083,168 +1083,168 @@ N_{\mathrm{conflicts}}
 14=11+2+1
 \]
 
-**Điều kiện:** mỗi lần nhận là một message được phân loại đúng ngữ nghĩa, không có invalid ngoài các nhóm trên và mọi unique event đã áp dụng. Nếu còn `PENDING`, phải đưa nó vào trạng thái chưa hoàn tất và **không đánh đồng** `bufferedInitially` với một loại terminal outcome riêng.
+**Condition:** every delivery is semantically classified once, no invalid records exist outside those categories, and all unique events have applied. If any remain `PENDING`, mark status incomplete and **never treat `bufferedInitially` as a separate terminal category**.
 
-### 14.3. Bộ kiểm thử cần có
+### 14.3. Required Test Suite
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| A v1 rồi A v2 | Áp dụng đúng thứ tự |
-| A v2 đến trước A v1 | Buffer, rồi drain v1/v2 theo thứ tự |
-| B xen giữa các version của A | Không làm lệch state A |
-| Hai lịch interleaving khác nhau nhưng per-key order giống | Final keyed state giống nhau |
-| A v2 replay nguyên vẹn | Không cộng lại |
-| A v2 trùng version nhưng payload khác | CONFLICT, không chọn theo arrival time |
-| Sự kiện version thấp hơn, history đã hết hạn | STALE/UNKNOWN, không tuyên bố exact duplicate |
-| V5 đến khi thiếu v3/v4 | PENDING/GAP, không nhảy state |
-| Gap không thể khôi phục | INCOMPLETE/NEEDS_RESYNC, không publish final |
-| ADD khiến state âm | Dừng theo contract, không mutate state sai |
-| ADD vượt `long` | ArithmeticException/failed apply, không wraparound |
-| Hai khóa có cùng version số | Không suy thứ tự giữa hai khóa |
-| Hai broker partition có cùng offset số | Không suy global order |
-| Source có multi-producer cạnh tranh | Kiểm tra producer/version authority |
-| Parallel async cùng khóa | Không commit state sai thứ tự |
-| Tăng số partition/rebalance | Migrate state và khóa ownership an toàn |
-| Crash trước checkpoint | Replay không nhân đôi sink |
-| Late event thuộc window cũ | Xử lý theo watermark/lateness và revision |
-| Cross-key transfer | Chỉ final khi transaction/barrier đáp ứng invariant |
-| Idle partition | Watermark/lag không kẹt vô hạn theo cấu hình engine |
+| A v1 then A v2 | Applied in order |
+| A v2 arrives before A v1 | Buffered, then drains v1/v2 in order |
+| B interleaved among A versions | Does not skew A state |
+| Two different interleavings with same per-key order | Identical final keyed state |
+| A v2 exact replay | Not double-added |
+| A v2 same version, different payload | CONFLICT, never chosen by arrival time |
+| Lower version after history expired | STALE/UNKNOWN, never labeled exact duplicate |
+| V5 arrives missing v3/v4 | PENDING/GAP, state does not jump |
+| Unrecoverable gap | INCOMPLETE/NEEDS_RESYNC, never published as final |
+| ADD would make state negative | Halts per contract, state stays uncorrupted |
+| ADD overflows `long` | ArithmeticException/failed apply, no silent wraparound |
+| Two keys sharing numeric version | No cross-key order inferred |
+| Two broker partitions sharing offset number | No global order inferred |
+| Competing multi-producers on source | Verify producer/version authority |
+| Parallel async on same key | Never commits state out of order |
+| Partition increase/rebalance | Safe state migration and ownership locking |
+| Crash before checkpoint | Replay does not double-write sink |
+| Late event in old window | Handled per watermark/lateness and revision policy |
+| Cross-key transfer | Finalized only when transaction/barrier meets invariant |
+| Idle partition | Watermarks/lag do not hang forever per engine config |
 
-### 14.4. Property-based và differential testing
+### 14.4. Property-Based and Differential Testing
 
-Một bộ kiểm chứng mạnh có thể:
+A strong test harness can:
 
-1. Tạo các chuỗi lệnh **đúng thứ tự cho từng khóa** và tính oracle tuần tự.
-2. Trộn các chuỗi thành nhiều lịch đến khác nhau, có thể bổ sung replay.
-3. Cho engine áp dụng theo per-key version.
-4. So **state cuối** từng khóa với oracle, không chỉ so một tổng chung.
-5. Cố ý tạo gap chưa lấp, same-version conflict, invalid và overflow; xác minh **không có trạng thái hoàn thành sai**.
-6. Kiểm thử retry sau checkpoint và rebalance nếu chạy framework phân tán.
+1. Generate **per-key ordered command sequences** and compute a sequential oracle.
+2. Interleave sequences into varied arrival schedules, optionally injecting replays.
+3. Run the engine using per-key versioning.
+4. Compare **final per-key state** against the oracle, never just an overall sum.
+5. Intentionally inject unclosed gaps, same-version conflicts, invalid records, and overflows; verify **no false completion**.
+6. Test post-checkpoint retries and rebalances on distributed engines.
 
-Không thể chỉ so `A+B=275` mà kết luận cả hai state đúng: `A=190,B=85` cũng cho tổng 275. Phải đối soát **đúng theo khóa và version**.
+Never compare just `A+B=275` and conclude both states are right: `A=190,B=85` also sums to 275. Reconcile **per key and version**.
 
-## 15. Giám sát ordering, độ trễ và tài nguyên
+## 15. Monitoring Ordering, Latency, and Resources
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `last_applied_version_by_key` hoặc thống kê gap | Tiến độ xử lý đúng thứ tự trong phạm vi khóa |
-| `pending_keys`, `pending_events`, `pending_bytes` | Áp lực bộ đệm out-of-order |
-| `gap_age_seconds`, `gap_recovery_count` | Mất event hay nguồn phát chậm |
-| `duplicate_count`, `conflict_count`, `stale_count` | Chất lượng thứ tự, replay và version |
-| `source_partition_lag`, `consumer_offset_lag` | Worker có theo kịp nguồn không |
-| `event_time_lag`, `watermark_lag` | Tiến độ event-time và cửa sổ |
-| `state_bytes`, `dedup_history_bytes` | Chi phí keyed state và retention |
-| `hot_key_update_rate`, `partition_skew` | Dấu hiệu một khóa/worker quá nóng |
-| `checkpoint_duration`, `recovery_time` | Khả năng phục hồi |
-| `out_of_order_delivery_rate` | Tần suất nhận future version trước expected |
-| `sink_version_conflict_count` | Downstream thấy snapshot/version bất nhất |
-| `reconciliation_mismatch_count` | Kết quả khác oracle/snapshot nguồn |
-| `backpressure_events`, `queue_depth` | Tốc độ downstream không theo kịp |
+| `last_applied_version_by_key` or gap stats | Ordered processing progress within key scope |
+| `pending_keys`, `pending_events`, `pending_bytes` | Out-of-order buffer pressure |
+| `gap_age_seconds`, `gap_recovery_count` | Lost events vs. delayed source emission |
+| `duplicate_count`, `conflict_count`, `stale_count` | Ordering, replay, and version health |
+| `source_partition_lag`, `consumer_offset_lag` | Whether workers keep pace with sources |
+| `event_time_lag`, `watermark_lag` | Event-time and window progress |
+| `state_bytes`, `dedup_history_bytes` | Keyed state and retention footprint |
+| `hot_key_update_rate`, `partition_skew` | Signs of an overloaded key/worker |
+| `checkpoint_duration`, `recovery_time` | Recoverability |
+| `out_of_order_delivery_rate` | Frequency of future versions arriving before expected |
+| `sink_version_conflict_count` | Downstream observing inconsistent snapshots/versions |
+| `reconciliation_mismatch_count` | Drift from oracle/source snapshots |
+| `backpressure_events`, `queue_depth` | Downstream falling behind |
 
-Không đưa raw `accountId`/`userId` vào nhãn metric cardinality cao hoặc log công khai. Có thể lưu tham chiếu/truy vấn kiểm toán tại nơi có phân quyền, và xuất chỉ số tổng hợp theo partition/service.
+Never emit raw `accountId`/`userId` into high-cardinality metric labels or public logs. Store references/audit queries in access-controlled stores and export aggregates by partition/service.
 
-### 15.1. Backpressure và ordering có quan hệ thế nào?
+### 15.1. How Do Backpressure and Ordering Interact?
 
-Khi một khóa bị gap và hàng nghìn future events tiếp tục đến, buffer có thể tăng mạnh. Để không làm OOM:
+When a key hits a gap and thousands of future events keep arriving, buffers can swell rapidly. To avoid OOM:
 
-- Giới hạn pending per key và tổng toàn worker.
-- Gửi tín hiệu tạm dừng/điều tiết nguồn nếu được hỗ trợ.
-- Lưu tạm bền vững với quota khi cần.
-- Cảnh báo khi `gap_age` vượt ngưỡng.
-- Không xóa tùy ý pending đã ack nhưng chưa áp dụng.
+- Cap pending items per key and globally per worker.
+- Signal source pause/throttling where supported.
+- Spill durably with quotas if necessary.
+- Alert when `gap_age` crosses thresholds.
+- Never arbitrarily delete acked yet unapplied pending records.
 
-**Backpressure là vấn đề tài nguyên, còn gap là vấn đề đầy đủ/thứ tự dữ liệu.** Tăng heap có thể giúp đệm lâu hơn nhưng không chứng minh một version đang mất sẽ tự xuất hiện.
+**Backpressure is a resource problem, while a gap is a data-completeness/ordering problem.** Adding heap buys buffer time, yet cannot conjure a missing version back into existence.
 
-### 15.2. Hiệu năng của global order
+### 15.2. Performance Cost of Global Order
 
-Đo đồng thời:
+Measure together:
 
-- Throughput theo số partition và số khóa hoạt động.
-- Latency end-to-end `eventTime → sink`, p95/p99.
-- Thời gian chờ sequencer/barrier/transaction.
-- Độ dài pending buffer và bộ nhớ state.
-- Chi phí cross-partition fan-in/checkpoint.
+- Throughput by partition count and active key count.
+- End-to-end latency `eventTime → sink`, p95/p99.
+- Wait time at sequencers/barriers/transactions.
+- Pending buffer depth and state memory.
+- Cross-partition fan-in/checkpoint cost.
 
-Một lời khẳng định “global order chậm hơn 10 lần” không có cơ sở nếu chưa đo workload, công nghệ, độ phân tán và yêu cầu consistency cụ thể.
+Claiming "global order is 10x slower" is unfounded without measuring the specific workload, technology, distribution, and consistency requirements.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Mọi sự kiện có timestamp là đã có global order.” | Timestamp có thể trùng, lệch đồng hồ hoặc phản ánh event time khác commit time. |
-| “Có broker partition order nghĩa là mọi khóa đều đúng thứ tự nghiệp vụ.” | Cần producer/version/routing và xử lý downstream phù hợp. |
-| “Offset P0=100 trước offset P1=200.” | Offset chỉ so được trong cùng phạm vi partition/stream. |
-| “A v5 lớn hơn B v3 nên A xảy ra sau B.” | Entity version không so xuyên khóa. |
-| “Hash theo key tự sửa thứ tự multi-producer.” | Hash đưa về một nơi; không xác định ai có quyền cấp sequence. |
-| “Event nhận trước luôn phải áp dụng trước.” | Out-of-order và replay đòi version policy. |
-| “ADD giao hoán nên không cần dedup.” | Replay vẫn làm tăng tổng; SET/DELETE lại phụ thuộc thứ tự. |
-| “Per-key order tự bảo đảm transaction xuyên hai tài khoản.” | Cần thêm atomic commit/barrier/transaction semantics. |
-| “Global order tự bảo đảm mọi reader chỉ thấy trạng thái giao dịch đầy đủ.” | Ordering không đồng nghĩa atomic visibility. |
-| “Watermark là một global offset cho cả luồng.” | Watermark theo tiến độ event time, không phải log offset. |
-| “Có gap thì cứ áp dụng version mới nhất.” | Có thể bỏ qua các lệnh `ADD`, correction hoặc transition bắt buộc. |
-| “Version nhảy số chắc chắn đã mất event.” | Chỉ kết luận vậy khi hợp đồng cam kết version liên tiếp. |
-| “Replay giống stale 100%.” | Stale có thể không có chữ ký lịch sử để chứng minh trùng nguyên vẹn. |
-| “Chạy async sau khi đọc có thứ tự vẫn giữ thứ tự.” | Side effect có thể hoàn tất/commit sai thứ tự. |
-| “Checkpoint offset tự bảo đảm state/sink exactly-once.” | Cần khôi phục nhất quán, idempotency hoặc transaction ở sink. |
-| “Xóa state dedup sau TTL không ảnh hưởng ordering.” | Replay cũ có thể bị nhận là mới hoặc không thể xác minh. |
-| “Một tổng cuối đúng chứng minh mọi khóa đúng.” | Hai khóa có thể sai bù trừ; cần đối soát theo từng khóa/version. |
+| "Every event has a timestamp, so we have global order." | Timestamps collide, clocks skew, and event time differs from commit time. |
+| "Broker partition order guarantees business order for all keys." | Needs proper producer/version/routing and downstream handling. |
+| "Offset P0=100 precedes P1=200." | Offsets compare only within the same partition/stream scope. |
+| "A v5 is greater than B v3, so A happened after B." | Entity versions are not comparable across keys. |
+| "Hashing by key fixes multi-producer ordering." | Hashing co-locates messages; it doesn't establish who holds sequence authority. |
+| "Earlier-received events always apply first." | Out-of-order arrivals and replays require version policies. |
+| "ADD commutes, so dedup is unnecessary." | Replays still inflate sums; SET/DELETE are also order-dependent. |
+| "Per-key order guarantees two-account transactions." | Needs atomic commits/barriers/transactional semantics. |
+| "Global order guarantees readers only see complete transactions." | Ordering does not imply atomic visibility. |
+| "Watermarks are a global offset for the stream." | Watermarks track event-time progress, not log offsets. |
+| "On a gap, just apply the latest version." | Skips `ADD` commands, corrections, or mandatory state transitions. |
+| "A version jump guarantees lost events." | True only when the contract mandates contiguous versions. |
+| "Replay is 100% identical to stale." | Stale events may lack historical signatures to prove identical payloads. |
+| "Running async after ordered reads preserves order." | Side effects can finish/commit out of order. |
+| "Offset checkpoints guarantee exactly-once state/sink." | Needs aligned state recovery, sink idempotency, or transactions. |
+| "Expiring dedup state via TTL doesn't affect ordering." | Old replays may look new or lose conflict checks. |
+| "One right grand total proves every key is right." | Keys can have offsetting errors; reconcile per key/version. |
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Phân biệt global total order, per-key order và per-partition order. Có thể so `P0 offset 90` với `P1 offset 140` không?
-2. Vì sao `A v3` và `B v3` không cho biết sự kiện nào xảy ra trước?
-3. Với `A: SET(100), ADD(20), SET(80)`, kết quả đúng là gì? Nếu đổi vị trí ADD và SET cuối, kết quả nào xuất hiện?
-4. Hai lịch `A1,B1,A2,B2` và `B1,B2,A1,A2` có giữ per-key order không? Có nhất thiết có cùng running aggregate sau hai lần nhận không?
-5. Thêm những điều kiện nào để partitioning theo `hash(key)` thực sự bảo đảm thứ tự xử lý theo khóa end-to-end?
-6. Tại sao hai producer ghi cùng order có thể làm state sai dù broker giữ partition order?
-7. Khi có `A v2` mà chưa có `A v1`, tại sao không được áp dụng ngay `ADD(20)`?
-8. Nếu `A v7` đến trước `A v6`, engine ví dụ làm gì? Khi nào nó được phép áp dụng v7?
-9. Sự kiện A v2 gửi lại với payload giống hệt khác gì A v2 có payload khác?
-10. Nếu chỉ giữ `lastVersion=10` mà không có lịch sử A v2, có được khẳng định A v2 đến lại là exact duplicate không?
-11. Nếu producer chỉ hứa `version` tăng đơn điệu, có được bắt buộc `nextVersion == lastVersion+1` không?
-12. Một consumer nhận tuần tự nhưng xử lý cùng key bằng thread pool. Rủi ro ordering nào xảy ra?
-13. Khi snapshot toàn hệ thống trải nhiều partition, vì sao chỉ lưu offset lớn nhất không đủ?
-14. Tại sao một transaction chuyển tiền giữa A và B cần nhiều hơn per-key order? Global order có tự giải quyết atomicity không?
-15. Với 14 delivery của ví dụ, có bao nhiêu sự kiện logic đã áp dụng, bao nhiêu duplicate và conflict? A và B cuối bằng bao nhiêu?
-16. Nếu chỉ nhận 13 delivery, thiếu D-14, trạng thái completion của A có thể là gì và vì sao?
-17. Event time 10:04 nhưng đến lúc 10:08 phải vào window nào nếu dùng event time? Watermark có khôi phục per-key ordering không?
-18. Một event đã được nhận và buffer nhưng chưa áp dụng; có thể ack source rồi để buffer chỉ trong RAM không?
-19. Khi tăng partition từ 4 lên 8, vì sao state migration/fencing quan trọng?
-20. Nêu các kiểm thử và metric giúp chứng minh hệ thống không áp dụng event mất thứ tự hoặc nhân đôi.
+1. Distinguish global total order, per-key order, and per-partition order. Can you compare `P0 offset 90` with `P1 offset 140`?
+2. Why do `A v3` and `B v3` not reveal which event happened first?
+3. Given `A: SET(100), ADD(20), SET(80)`, what is the right result? If you swap the final ADD and SET, what result appears?
+4. Do schedules `A1,B1,A2,B2` and `B1,B2,A1,A2` both preserve per-key order? Must they produce the same running aggregate after two deliveries?
+5. What extra conditions must hold for `hash(key)` partitioning to preserve end-to-end per-key processing order?
+6. Why can two producers writing the same order corrupt state even though the broker keeps partition order?
+7. When `A v2` arrives without `A v1`, why must we not apply `ADD(20)` immediately?
+8. If `A v7` arrives before `A v6`, what does the example engine do? When is it allowed to apply v7?
+9. How does redelivering A v2 with an identical payload differ from A v2 with a different payload?
+10. If only `lastVersion=10` is kept without A v2 history, can an arriving A v2 be confirmed as an exact duplicate?
+11. If a producer only promises monotonically increasing `version`, can you enforce `nextVersion == lastVersion+1`?
+12. A consumer reads sequentially yet processes same-key events via a thread pool. What ordering risk occurs?
+13. When snapshotting an entire system across partitions, why is storing only the largest offset insufficient?
+14. Why does a transfer transaction between A and B need more than per-key order? Does global order alone solve atomicity?
+15. Across the example's 14 deliveries, how many logical events were applied, how many duplicates, and how many conflicts? What are final A and B?
+16. If only 13 deliveries arrived, missing D-14, what is A's completion status and why?
+17. Event time 10:04 arriving at 10:08 belongs to which event-time window? Do watermarks restore per-key ordering?
+18. An event is received and buffered yet unapplied; is it safe to ack the source and hold the buffer only in RAM?
+19. When scaling partitions from 4 to 8, why are state migration and fencing critical?
+20. List tests and metrics that prove a system neither applies events out of order nor double-counts them.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Global order so được mọi event trong miền; per-key order chỉ cho từng entity; per-partition order theo dãy log partition. **Không** so offset khác partition trực tiếp.
-2. Version được đánh số riêng cho mỗi entity; không có quan hệ toàn cục từ hai số ấy.
-3. **80** theo thứ tự gốc; nếu đổi thành `SET(100), SET(80), ADD(20)` thì kết quả **100**.
-4. Cả hai giữ thứ tự A và B; **running aggregate** ở mốc hai lần nhận có thể khác nếu sự kiện/giá trị đã áp dụng khác.
-5. Routing cùng key ổn định, producer có ordering contract, broker giữ thứ tự partition và consumer không reorder side effects sau khi đọc.
-6. Broker chỉ biết append order, không tự xác định thứ tự nghiệp vụ khi nhiều người ghi đồng thời; cần source/version authority hoặc concurrency control.
-7. Vì chưa có trạng thái khởi tạo; ADD trên 0 không đại diện chuỗi lệnh thực tế của A.
-8. **Buffer v7**; chỉ áp dụng sau khi **v6** được áp dụng và mọi phiên bản trước đó liên tiếp.
-9. Payload giống là **DUPLICATE**, payload khác là **CONFLICT** theo cùng version/key, không tự ghi đè.
-10. **Không.** Chỉ biết stale nếu version cũ hơn mà thiếu chữ ký để so nguyên vẹn.
-11. **Không**, vì tăng đơn điệu không đồng nghĩa liên tiếp.
-12. Tác vụ xử lý lệnh sau có thể commit trước lệnh trước, phá per-key state.
-13. Vì cần vị trí đã xử lý **riêng cho mỗi partition** hoặc checkpoint/barrier nhất quán; max offset không mô tả tiến độ còn lại.
-14. Cần transactional atomicity/barrier/cross-key coordination để tránh công bố một nửa chuyển tiền. **Global order không tự tạo atomicity.**
-15. **11 sự kiện duy nhất đã áp dụng, 2 duplicate, 1 conflict**; A=**200**, B=**75**, tổng=**275**.
-16. A ở **version 5**, value **85**, còn v7 pending. Không đủ v6 nên không được báo hoàn tất tới v7.
-17. Thuộc `[10:00,10:05)` theo event time; watermark hỗ trợ tiến độ cửa sổ, **không sắp xếp lại** các phiên bản cùng khóa.
-18. **Không an toàn** nếu pending chỉ trong RAM và ack làm nguồn không thể replay. Cần durable pending/checkpoint hoặc giữ khả năng phát lại.
-19. Khóa có thể đổi owner trong khi message cũ/mới vẫn còn chạy; cần chuyển state, chặn writer cũ và bảo toàn trình tự.
-20. Thử interleavings, duplicates, conflicts, gap, crash/rebalance, cross-key transaction; theo dõi pending, gap age, duplicate/conflict, lastAppliedVersion, checkpoint và đối soát theo từng khóa.
+1. Global order ranks every event in the domain; per-key order orders within each entity; per-partition order follows one partition log. **Never** compare cross-partition offsets directly.
+2. Versions are numbered independently per entity; no global relationship exists between those two numbers.
+3. **80** in original order; swapping to `SET(100), SET(80), ADD(20)` yields **100**.
+4. Both preserve A and B orders; the **running aggregate** after two deliveries can differ if different events/values have applied.
+5. Stable same-key routing, producer ordering contract, broker per-partition order, and consumers not reordering post-read side effects.
+6. Brokers track append order, not business intent across concurrent writers; source/version authority or concurrency control is needed.
+7. There is no initialized state; adding onto 0 misrepresents A's real command chain.
+8. **Buffer v7**; apply only after **v6** and all contiguous prior versions have applied.
+9. Same payload is **DUPLICATE**; different payload at same version/key is **CONFLICT**, never silently overwritten.
+10. **No.** You only know it is stale if version is older without a signature to verify exact content match.
+11. **No**, because monotonic increase does not imply contiguity.
+12. A task handling a later command can commit before an earlier command, corrupting per-key state.
+13. You need processed positions **per partition** or consistent checkpoints/barriers; max offset misrepresents lagging partitions.
+14. Transactional atomicity/barriers/cross-key coordination are needed to avoid exposing half a transfer. **Global order does not create atomicity.**
+15. **11 unique applied events, 2 duplicates, 1 conflict**; A=**200**, B=**75**, sum=**275**.
+16. A is at **version 5**, value **85**, with v7 pending. Without v6, completion through v7 must fail.
+17. Belongs to `[10:00,10:05)` by event time; watermarks drive window progress, **not reordering** of same-key versions.
+18. **Unsafe** if pending is RAM-only and ack prevents source replay. Persist pending/checkpoints durably or preserve replayability.
+19. Keys can switch owners while old/new messages are still in flight; state must migrate, stale writers must be fenced, and sequence preserved.
+20. Test interleavings, duplicates, conflicts, gaps, crashes/rebalances, cross-key transactions; monitor pending counts, gap age, duplicates/conflicts, lastAppliedVersion, checkpoints, and per-key reconciliation.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Global total order** đặt một thứ tự chung trên các sự kiện trong miền; **per-key order** chỉ bảo toàn các thao tác của từng entity. Hai yêu cầu có chi phí và phạm vi khác nhau.
-- **Per-partition order có thể hỗ trợ per-key order** khi routing, producer sequencing, consumer processing và state commit cùng tôn trọng bảo đảm. Nó không tạo global order giữa các partition.
-- **Event time, arrival time, entity version, source position và broker offset** có các miền ý nghĩa khác nhau, không thể dùng thay nhau.
-- Với cập nhật phụ thuộc thứ tự như `SET`/`ADD`, phải xử lý **out-of-order/gap**, không dùng thời điểm nhận để quyết định ghi đè state.
-- **Replay, stale và conflict** là các tình huống khác nhau; dedup cần đúng phạm vi và retention.
-- **Per-key ordering không đủ** để bảo đảm giao dịch xuyên khóa hoặc snapshot đồng bộ; cần transaction/barrier/version phù hợp.
-- Trong **batch, streaming và phân tán**, checkpoint, state, pending buffer, watermark, backpressure, retry và sink idempotency quyết định tính đúng đắn end-to-end.
+- **Global total order** imposes one common sequence across all events in a domain; **per-key order** preserves operations within each entity. Both carry distinct costs and scopes.
+- **Per-partition order can support per-key order** when routing, producer sequencing, consumer processing, and state commits all honor the guarantee. It does not create global order across partitions.
+- **Event time, arrival time, entity version, source position, and broker offset** live in distinct semantic domains and cannot substitute for one another.
+- For order-dependent updates like `SET`/`ADD`, handle **out-of-order/gaps** explicitly instead of overwriting state by arrival time.
+- **Replay, stale, and conflict** are distinct cases; dedup needs proper scope and retention.
+- **Per-key ordering is insufficient** for cross-key transactions or synchronized snapshots; use transactions, barriers, or versioning as needed.
+- Across **batch, streaming, and distributed processing**, checkpoints, state, pending buffers, watermarks, backpressure, retries, and sink idempotency determine end-to-end correctness.
 
-Trong **DATA_PROCESSING**, thứ tự là một phần của hợp đồng dữ liệu và thuật toán, không phải chỉ là cách sắp xếp message để dễ đọc log. Khi thiết kế pipeline **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp**, hãy luôn trả lời: **“Thứ tự được bảo đảm ở phạm vi nào?”, “Những sự kiện nào thực sự phụ thuộc nhau?”, “Nếu một bản ghi đến muộn, trùng hoặc thiếu thì state và kết quả cuối còn đúng không?”**
+In **DATA_PROCESSING**, ordering is part of the data and algorithmic contract—not just a log-readability concern. When designing pipelines for **normalization, filtering, transformation, joins, grouping, and aggregation**, always ask: **"Within what scope is order guaranteed?", "Which events truly depend on each other?", and "If a record arrives late, duplicated, or missing, do final state and results remain right?"**

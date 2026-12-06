@@ -1,38 +1,38 @@
-# Phân biệt localhost trong container với host và container khác
+# Distinguishing Container `localhost` from the Host and Other Containers
 
-Trong chương **Mạng và phân giải tên**, một lỗi Docker Compose rất thường gặp là ứng dụng trong container cố kết nối database bằng `localhost:5432` hoặc Redis bằng `127.0.0.1:6379`, dù database/Redis chạy ở **container khác**. Địa chỉ nhìn có vẻ hợp lý, nhưng `localhost` luôn chỉ **chính không gian mạng nơi tiến trình đang chạy**. Vì vậy, `localhost` trong container ứng dụng không tự trỏ tới máy host, cũng không trỏ tới container database.
+In the **Networking and Name Resolution** chapter, a very common Docker Compose mistake is an application inside a container trying to connect to a database using `localhost:5432` or Redis using `127.0.0.1:6379`, even though the database/Redis is running in a **different container**. The address looks reasonable at a glance, yet `localhost` always refers to **the network namespace where the calling process is running**. Consequently, `localhost` inside an application container does not automatically point to the host machine, nor does it point to the database container.
 
-Bài này giúp bạn trả lời chính xác ba câu hỏi: **đang đứng ở đâu**, **muốn kết nối tới tiến trình nào**, và **đích nằm trong network nào**. Sau đó, bạn sẽ dựng một stack Docker Compose có API HTTP, Redis và container kiểm tra mạng, quan sát service DNS, loopback, cổng nội bộ và cổng publish. Đây là kỹ năng nền tảng khi vận hành stack phát triển/kiểm thử tích hợp có nhiều service, network, volume và healthcheck.
+This lesson helps you answer three questions accurately: **where are you running from**, **which process do you want to reach**, and **which network is the target on**. Afterward, you will build a Docker Compose stack with an HTTP API, Redis, and a network-probing container to observe service DNS, loopback, internal ports, and published ports. This is foundational for operating reproducible development/integration testing stacks with multiple services, networks, volumes, and healthchecks.
 
-## 1. `localhost` thuộc về không gian mạng của tiến trình đang gọi
+## 1. `localhost` Belongs to the Calling Process's Network Namespace
 
-Địa chỉ `localhost` thường phân giải về loopback IPv4 `127.0.0.1` hoặc IPv6 `::1`. Loopback là đường đi nội bộ của **một network namespace**. Docker Engine thông thường cấp cho mỗi container một network namespace riêng, gồm các giao diện, địa chỉ IP, định tuyến và cổng lắng nghe riêng.
+`localhost` usually resolves to IPv4 loopback `127.0.0.1` or IPv6 `::1`. Loopback is the internal path of a **single network namespace**. Docker Engine normally gives each container its own network namespace, complete with its own interfaces, IP addresses, routing table, and listening ports.
 
-Hãy tưởng tượng một stack có ba nơi chạy lệnh:
+Imagine a stack with three places where commands run:
 
-- **Máy host**: terminal và trình duyệt của bạn.
-- **Container `api`**: tiến trình HTTP chạy cổng `8000`.
-- **Container `cache`**: Redis chạy cổng `6379`.
+- **Host machine**: your terminal and browser.
+- **`api` container**: HTTP process running on port `8000`.
+- **`cache` container**: Redis running on port `6379`.
 
-Trong cả ba nơi, `localhost` đều là “bản thân tôi” — nhưng **“tôi” là ba thực thể mạng khác nhau**.
+In all three places, `localhost` means "myself"—but **"myself" is three different network entities**.
 
-| Nơi chạy lệnh | `localhost` / `127.0.0.1` trỏ tới | Không tự trỏ tới |
+| Where the command runs | `localhost` / `127.0.0.1` points to | Does NOT automatically point to |
 | --- | --- | --- |
-| Terminal trên host | Network namespace của **host** | Container `api` hoặc `cache` |
-| Shell/tiến trình trong `api` | Network namespace của **container `api`** | Host hoặc container `cache` |
-| Shell/tiến trình trong `cache` | Network namespace của **container `cache`** | Host hoặc container `api` |
-| Shell trong container `probe` | Network namespace của **container `probe`** | Bất kỳ container nào khác |
+| Terminal on the host | Network namespace of the **host** | Container `api` or `cache` |
+| Shell/process inside `api` | Network namespace of **container `api`** | Host or container `cache` |
+| Shell/process inside `cache` | Network namespace of **container `cache`** | Host or container `api` |
+| Shell inside container `probe` | Network namespace of **container `probe`** | Any other container |
 
-**Ngoại lệ cần biết:** các chế độ mạng đặc biệt như `network_mode: host` có thể cho tiến trình container dùng network namespace của host trên nền tảng được hỗ trợ. Bài thực hành này dùng **user-defined bridge networks của Compose**, nên áp dụng quy tắc mỗi container có loopback riêng. Đừng lấy ngoại lệ làm giả định cho cấu hình Compose thông thường.
+**Important exception:** special network modes like `network_mode: host` allow a container process to share the host's network namespace on supported platforms. This lab uses **Compose user-defined bridge networks**, so the rule that each container has its own loopback applies. Do not treat the exception as the assumption for standard Compose setups.
 
-### Sơ đồ tư duy
+### Mental Model Diagram
 
 ~~~mermaid
 flowchart LR
     H["Host<br/>localhost:8080"]
     subgraph F["Network frontend"]
         A["Container api<br/>localhost:8000"]
-        P["Container probe<br/>localhost: không có HTTP server"]
+        P["Container probe<br/>localhost: no HTTP server"]
     end
     subgraph B["Network backend"]
         C["Container cache<br/>localhost:6379"]
@@ -40,15 +40,15 @@ flowchart LR
     H -->|"Host port 8080 → container port 8000"| A
     P -->|"http://api:8000"| A
     A -->|"cache:6379"| C
-    A -.->|"localhost:6379 không phải Redis"| A
-    P -.->|"localhost:8000 không phải api"| P
+    A -.->|"localhost:6379 is not Redis"| A
+    P -.->|"localhost:8000 is not api"| P
 ~~~
 
-Trong sơ đồ, mũi tên `probe → api` dùng **tên service** qua network chung; mũi tên `api → cache` cũng dùng tên service nhưng qua network backend. Các vòng tự chỉ localhost thể hiện đúng đích loopback, **không phải** kết nối thành công tới ứng dụng mong muốn.
+In the diagram, the `probe → api` arrow uses the **service name** over a shared network; the `api → cache` arrow also uses the service name, but over the `backend` network. The self-pointing `localhost` loops indicate the actual loopback targets—**not** successful connections to the intended applications.
 
-## 2. Tên service và Docker DNS giải quyết vấn đề kết nối giữa container
+## 2. Service Names and Docker DNS Solve Container-to-Container Connectivity
 
-Trên một user-defined network do Compose quản lý, Docker cung cấp khả năng phân giải tên service cho các container tham gia **cùng network**. Ví dụ:
+On a user-defined network managed by Compose, Docker provides service name resolution for containers participating in the **same network**. Example:
 
 ~~~yaml
 services:
@@ -66,27 +66,27 @@ networks:
   backend: {}
 ~~~
 
-Trong cấu hình này, `api` có thể tìm `cache` qua hostname `cache` và kết nối tới cổng Redis `6379`. Ngược lại, `cache` có thể phân giải tên `api` khi cả hai cùng tham gia network `backend`.
+In this configuration, `api` can locate `cache` via hostname `cache` and connect to Redis port `6379`. Conversely, `cache` can resolve `api` when both share the `backend` network.
 
-**Điểm cần phân biệt:**
+**Key distinctions:**
 
-- `cache` là **tên service trong YAML**, không phải tên Docker image.
-- `cache:6379` có nghĩa “cổng 6379 của service cache trên network chung”.
-- Tên service có thể phân giải sang địa chỉ IP nội bộ khác khi container được tạo lại. Ứng dụng nên dùng **hostname service**, không hardcode IP.
-- Docker DNS phụ thuộc **network membership**. Hai container thuộc cùng project Compose nhưng không chung network thì không mặc nhiên phân giải/truy cập được nhau.
-- Tên service được dùng trong ngữ cảnh DNS của network Docker, **không tự được đăng ký trong DNS của máy host**. Gõ `http://api:8000` trên trình duyệt host sẽ không có cùng ý nghĩa như từ container khác cùng network.
+- `cache` is the **service name in YAML**, not the Docker image name.
+- `cache:6379` means "port 6379 of the `cache` service on the shared network."
+- A service name may resolve to a different internal IP address when a container is recreated. Applications should use the **service hostname**, not hardcode IPs.
+- Docker DNS depends on **network membership**. Two containers in the same Compose project that share no network cannot automatically resolve or reach one another.
+- Service names operate within Docker network DNS and **are not automatically registered in the host machine's DNS**. Typing `http://api:8000` in a host browser does not mean the same thing as calling it from another container on the same network.
 
-Trong Docker user-defined bridge network thông thường, container có thể dùng DNS nhúng của Docker để phân giải tên. Bạn có thể bắt gặp địa chỉ DNS nội bộ như `127.0.0.11` khi inspect cấu hình resolver của container, nhưng đừng coi địa chỉ nội bộ này là một service HTTP hay một cách truy cập container từ host.
+On typical Docker user-defined bridge networks, containers use Docker's embedded DNS for name resolution. You may notice an internal DNS address like `127.0.0.11` when inspecting a container's resolver config, but do not mistake this internal address for an HTTP service or a way to reach containers from the host.
 
-### Vì sao không dùng tên container do Compose sinh?
+### Why Not Use Compose-Generated Container Names?
 
-Tên container có thể trông như `demo-api-1`, nhưng tên service `api` ổn định và dễ quản lý hơn khi container được thay thế hoặc scale. Một service có thể có nhiều container, và Docker DNS có thể trả nhiều địa chỉ trong cấu hình phù hợp. Ứng dụng cần có chiến lược xử lý kết nối bị ngắt, retry/re-resolve theo nhu cầu; **đừng dựa vào IP nội bộ được ghi một lần**.
+Container names might look like `demo-api-1`, whereas the service name `api` is more stable and manageable when containers are replaced or scaled. A service can have multiple containers, and Docker DNS can return multiple addresses in appropriate configurations. Applications need strategies to handle dropped connections and retry/re-resolve as needed; **do not rely on a one-time recorded internal IP**.
 
-Trường `container_name` đặt tên container thủ công không phải giải pháp thay cho DNS service. Nó còn tạo nguy cơ trùng tên toàn Engine và cản trở scale service lên nhiều container.
+Manually setting `container_name` is not a substitute for service DNS. It also creates engine-wide name collision risks and prevents scaling a service to multiple containers.
 
-## 3. Ba lớp cổng: cổng tiến trình, cổng container, cổng host
+## 3. Three Port Layers: Process Port, Container Port, Host Port
 
-Giả sử tiến trình API **lắng nghe trên `0.0.0.0:8000` bên trong container** và Compose khai báo:
+Suppose the API process **listens on `0.0.0.0:8000` inside the container** and Compose declares:
 
 ~~~yaml
 services:
@@ -97,41 +97,41 @@ services:
       - "127.0.0.1:8080:8000"
 ~~~
 
-Phân tích chuỗi `127.0.0.1:8080:8000`:
+Breaking down `127.0.0.1:8080:8000`:
 
-| Thành phần | Nơi áp dụng | Ý nghĩa |
+| Part | Where it applies | Meaning |
 | --- | --- | --- |
-| `0.0.0.0:8000` trong lệnh Python | Bên trong container `api` | Tiến trình lắng nghe tất cả giao diện IPv4 của container, gồm giao diện network Docker. |
-| `8000` cuối trong `ports` | Cổng **container** | Đích mà Docker chuyển lưu lượng đến. |
-| `8080` ở giữa | Cổng **host** | Trình duyệt trên máy host kết nối đến cổng này. |
-| `127.0.0.1` ở đầu `ports` | Địa chỉ bind trên **host** | Chỉ publish qua loopback host trong cấu hình thông thường; hạn chế nhận kết nối qua các giao diện mạng khác. |
+| `0.0.0.0:8000` in the Python command | Inside the `api` container | The process listens on all IPv4 interfaces of the container, including the Docker network interface. |
+| Trailing `8000` in `ports` | **Container** port | Destination port to which Docker forwards traffic. |
+| Middle `8080` | **Host** port | Port that a browser on the host machine connects to. |
+| Leading `127.0.0.1` in `ports` | Bind address on the **host** | Publishes only on host loopback in standard setups; restricts incoming connections on other network interfaces. |
 
-Khi host chạy `curl http://127.0.0.1:8080/`, request đi qua **cổng được publish**, được Docker chuyển đến `api:8000` trong container. Điều đó không biến `127.0.0.1:8080` thành địa chỉ đúng cho **một container khác**.
+When the host runs `curl http://127.0.0.1:8080/`, the request passes through the **published port**, which Docker forwards to `api:8000` in the container. That does not make `127.0.0.1:8080` the right address for **another container**.
 
-Khi container `probe` cùng network với `api`, nó nên gọi:
+When container `probe` shares a network with `api`, it should call:
 
 ~~~text
 http://api:8000/
 ~~~
 
-Không phải:
+Not:
 
 ~~~text
 http://localhost:8000/
 http://127.0.0.1:8080/
 ~~~
 
-Hai URL thứ hai sẽ nhắm vào loopback **của `probe`**. Cổng host `8080` cũng không phải cổng dịch vụ mặc định để giao tiếp giữa các container.
+The latter two URLs target **`probe`'s** own loopback. Host port `8080` is also not the default service port for container-to-container communication.
 
-### Tiến trình bind `127.0.0.1` trong container có được không?
+### Can a Process Bind `127.0.0.1` Inside the Container?
 
-Có, nhưng có hệ quả: nếu API chỉ lắng nghe `127.0.0.1:8000` **bên trong `api`**, nó chỉ chấp nhận kết nối từ chính network namespace của `api`. Container `probe` gọi `api:8000` sẽ hướng tới địa chỉ giao diện Docker của `api`, vì thế có thể bị từ chối dù API chạy tốt khi gọi `localhost:8000` từ trong `api`.
+Yes, with a consequence: if the API listens only on `127.0.0.1:8000` **inside `api`**, it accepts connections only from `api`'s own network namespace. A `probe` container calling `api:8000` targets `api`'s Docker network interface address, so it may be refused even though the API works fine when calling `localhost:8000` from inside `api`.
 
-**Nguyên tắc thực hành:** web server chạy trong container thường cần bind `0.0.0.0` hoặc địa chỉ giao diện phù hợp để container khác/host port publishing truy cập được. Còn giới hạn nguồn truy cập nên được kiểm soát bằng network, địa chỉ publish trên host, firewall và cơ chế xác thực, không chỉ dựa vào biến hostname.
+**Practical rule:** web servers running in containers usually need to bind `0.0.0.0` or the appropriate interface address so other containers or host port publishing can reach them. Limiting access sources should be controlled via networks, host publish bind addresses, firewalls, and authentication—not merely via hostname choices.
 
-## 4. `ports`, `expose` và network nội bộ không giống nhau
+## 4. `ports`, `expose`, and Internal Networks Are Not the Same
 
-Docker Compose hỗ trợ:
+Docker Compose supports:
 
 ~~~yaml
 services:
@@ -142,40 +142,40 @@ services:
       - "8000"
 ~~~
 
-Hai trường **không đồng nghĩa**:
+The two fields are **not synonymous**:
 
-- `ports` **publish** cổng container ra địa chỉ/cổng **host**. Ví dụ trên ánh xạ loopback host `8080` tới container `8000`.
-- `expose` **ghi nhận các cổng dành cho giao tiếp liên container** nhưng **không publish** chúng ra host. Các container ở cùng network có thể giao tiếp bằng cổng container khi ứng dụng lắng nghe, ngay cả khi bạn **không khai báo `expose`**.
-- `EXPOSE` trong Dockerfile mang vai trò khai báo/metadata; nó không tự publish cổng ra host.
-- Quyền truy cập thực tế còn phụ thuộc việc hai container có network chung, tiến trình bind đúng giao diện, firewall và chính sách của môi trường.
+- `ports` **publishes** a container port to a **host** address/port. The example maps host loopback `8080` to container `8000`.
+- `expose` **documents ports intended for inter-container communication** without **publishing** them to the host. Containers on the same network can communicate via container ports when the application is listening, even if you **do not declare `expose`**.
+- `EXPOSE` in a Dockerfile serves as documentation/metadata; it does not publish ports to the host.
+- Actual reachability still depends on whether the two containers share a network, the process binds the right interface, firewalls, and environment policies.
 
-**Không cần `ports` trên Redis** chỉ để API kết nối Redis. Khi API và Redis ở cùng network backend, API dùng `cache:6379`. Việc mở `6379` ra host làm tăng bề mặt truy cập và thường không cần thiết cho luồng ứng dụng nội bộ.
+**`ports` is not needed on Redis** just for the API to connect to Redis. When the API and Redis share the `backend` network, the API uses `cache:6379`. Opening `6379` on the host increases exposure surface and is usually unnecessary for internal application flows.
 
-| Nhu cầu | Địa chỉ/cổng nên dùng | Cần publish? |
+| Requirement | Address/port to use | Need to publish? |
 | --- | --- | --- |
-| Trình duyệt trên host tới API | `127.0.0.1:8080` | Có, trên service API |
-| Container `probe` tới API (cùng network) | `api:8000` | Không |
-| Container `api` tới Redis (cùng network) | `cache:6379` | Không |
-| Redis CLI chạy **bên trong `cache`** | `127.0.0.1:6379` | Không |
-| Công cụ trên host tới Redis trực tiếp | Cần cơ chế truy cập riêng, ví dụ publish có kiểm soát | Có nếu chọn hướng publish |
-| Container bất kỳ không chung network tới `cache` | Không có đường service DNS mặc định | Không; trước hết phải đánh giá kết nối mạng và quyền |
+| Host browser to API | `127.0.0.1:8080` | Yes, on the API service |
+| Container `probe` to API (same network) | `api:8000` | No |
+| Container `api` to Redis (same network) | `cache:6379` | No |
+| Redis CLI running **inside `cache`** | `127.0.0.1:6379` | No |
+| Tool on host directly to Redis | Requires a dedicated access path, e.g., controlled publish | Yes, if choosing the publish approach |
+| Any container sharing no network with `cache` | No default service DNS path | No; first evaluate network connectivity and permissions |
 
-## 5. Lab có thể chạy lại: API, Redis và container probe
+## 5. Reproducible Lab: API, Redis, and Probe Container
 
-Lab dùng **ba service** trên **hai network** để thể hiện rõ cả thành công lẫn thất bại mong đợi của kết nối:
+The lab uses **three services** across **two networks** to clearly demonstrate both expected successes and expected failures of connectivity:
 
-- `api`: chạy Python HTTP server cổng `8000`; tham gia `frontend` và `backend`.
-- `cache`: chạy Redis cổng `6379`, có healthcheck và named volume; **chỉ** tham gia `backend`.
-- `probe`: container chuyên chạy `curl`; **chỉ** tham gia `frontend`. Nó truy cập được API bằng tên `api`, nhưng không có service DNS `cache` trên frontend.
+- `api`: runs a Python HTTP server on port `8000`; joins `frontend` and `backend`.
+- `cache`: runs Redis on port `6379`, with a healthcheck and named volume; joins **only** `backend`.
+- `probe`: container dedicated to running `curl`; joins **only** `frontend`. It can reach the API via name `api`, but has no `cache` service DNS on `frontend`.
 
-Điều kiện: Docker Engine hoặc Docker Desktop và Compose CLI v2 hoạt động. Tạo thư mục tùy chọn, ví dụ `compose-localhost-lab`, chứa:
+Prerequisites: Docker Engine or Docker Desktop and Compose CLI v2 working. Create any working directory, e.g., `compose-localhost-lab`, containing:
 
 ~~~text
 compose-localhost-lab/
 └── compose.yaml
 ~~~
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ~~~yaml
 name: loopback-lab
@@ -233,25 +233,25 @@ volumes:
   redis_data: {}
 ~~~
 
-**Vì sao cấu hình này phù hợp để học?**
+**Why is this configuration well-suited for learning?**
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `name: loopback-lab` | Cố định tên project để dễ tìm network/container/volume. |
-| `api.ports` | Chỉ publish API qua loopback host; đổi cổng host bằng `WEB_PORT` nếu bị chiếm. |
-| `api.command` | Bắt Python HTTP server lắng nghe `0.0.0.0:8000` bên trong container. |
-| `api.networks` | API làm cầu **ứng dụng** giữa hai miền mạng, nhưng không tự làm router/NAT cho `probe`. |
-| `cache.networks: [backend]` | Redis không hiện diện trên network frontend. |
-| `probe.networks: [frontend]` | Probe và API có network chung, nhưng probe không chung network với Redis. |
-| `cache.healthcheck` | `redis-cli ping` xác nhận Redis sẵn sàng ở mức cơ bản. |
-| `api.depends_on` | Compose đợi Redis healthy trước khi khởi động API ở bước đầu. |
-| `redis_data` | Named volume giữ dữ liệu Redis qua vòng đời container. |
+| `name: loopback-lab` | Fixes the project name so networks/containers/volumes are easy to locate. |
+| `api.ports` | Publishes the API only on host loopback; change the host port via `WEB_PORT` if occupied. |
+| `api.command` | Makes the Python HTTP server listen on `0.0.0.0:8000` inside the container. |
+| `api.networks` | API acts as an **application** bridge between two network zones, without becoming a router/NAT for `probe`. |
+| `cache.networks: [backend]` | Redis is not present on the `frontend` network. |
+| `probe.networks: [frontend]` | Probe and API share a network, but probe shares no network with Redis. |
+| `cache.healthcheck` | `redis-cli ping` confirms Redis readiness at a basic level. |
+| `api.depends_on` | Compose waits for Redis to be healthy before starting the API initially. |
+| `redis_data` | Named volume retains Redis data across container lifecycles. |
 
-`DEMO_CACHE_HOST=cache` là ví dụ biến môi trường có hostname service. Python `http.server` mặc định không dùng biến đó để gọi Redis; các lệnh kiểm chứng ở phần sau sẽ chủ động mở kết nối. Mục đích của lab là **quan sát mạng**, không phải xây dựng API nghiệp vụ đọc Redis.
+`DEMO_CACHE_HOST=cache` is an example of an environment variable holding a service hostname. Python's `http.server` does not use that variable to call Redis by default; verification commands later will explicitly open connections. The goal of the lab is **observing networking**, not building a business API that reads Redis.
 
-**Lưu ý an toàn:** Redis trong lab không cấu hình mật khẩu và không publish cổng `6379` lên host. Chỉ dùng môi trường học tập tin cậy; với stack chia sẻ/production cần xem xét secrets, xác thực, giới hạn mạng và quản lý quyền truy cập. Python `http.server` phục vụ demo, không dùng như web server production.
+**Safety note:** Redis in this lab has no password configured and does not publish port `6379` to the host. Use only in trusted learning environments; in shared/production stacks, evaluate secrets, authentication, network restrictions, and access control. Python `http.server` is for demos, not for use as a production web server.
 
-### Khởi động và xem các đối tượng
+### Starting and Inspecting Objects
 
 ~~~bash
 docker compose version
@@ -261,13 +261,13 @@ docker compose up -d --wait
 docker compose ps -a
 ~~~
 
-`config -q` kiểm tra cấu hình trước khi chạy; `config` hiển thị network, volume và cổng sau nội suy `WEB_PORT`. Lệnh `up -d --wait` đợi các service running hoặc healthy khi có healthcheck. Nếu CLI không hỗ trợ `--wait`, dùng `up -d` và quan sát `ps`/`logs`.
+`config -q` validates the configuration before running; `config` shows networks, volumes, and ports after interpolating `WEB_PORT`. `up -d --wait` waits for services to be running or healthy when healthchecks are present. If your CLI does not support `--wait`, run `up -d` and check `ps`/`logs`.
 
-Trong lab, không có file `.env` cũng được: `${WEB_PORT:-8080}` lấy mặc định `8080`. Nếu cổng host `8080` đang bận, tạo `.env` cạnh YAML với `WEB_PORT=8081` rồi chạy `up -d`; cổng host thay đổi nhưng cổng container vẫn là `8000`.
+In the lab, no `.env` file is needed: `${WEB_PORT:-8080}` defaults to `8080`. If host port `8080` is busy, create a `.env` next to the YAML with `WEB_PORT=8081` and run `up -d`; the host port changes while the container port remains `8000`.
 
-## 6. Thí nghiệm A: từ host vào API qua cổng publish
+## 6. Experiment A: From Host to API via Published Port
 
-Trong **terminal trên host**, chạy:
+In a **terminal on the host**, run:
 
 ~~~bash
 curl -I http://127.0.0.1:8080/
@@ -275,101 +275,101 @@ docker compose port api 8000
 docker compose ps
 ~~~
 
-`curl -I` yêu cầu HTTP HEAD. Python HTTP server trong lab trả response thành công (thường `HTTP/1.0 200 OK`) nếu API chạy. `docker compose port api 8000` dự kiến cho biết địa chỉ/cổng host được publish, ví dụ `127.0.0.1:8080`.
+`curl -I` sends an HTTP HEAD request. The Python HTTP server in the lab returns a success response (typically `HTTP/1.0 200 OK`) if the API is running. `docker compose port api 8000` is expected to show the published host address/port, e.g., `127.0.0.1:8080`.
 
-Nếu đã đổi `WEB_PORT`, hãy thay `8080` ở URL trên thành giá trị thực được in ở `docker compose port`. Khi dùng Docker context trỏ tới **Engine từ xa**, host port được publish trên **máy chạy Engine**, không nhất thiết trên laptop đang gõ lệnh. Tương tự, trên Docker Desktop có lớp chuyển tiếp giữa máy host và Linux VM; cần dùng URL mà môi trường đó hỗ trợ.
+If you changed `WEB_PORT`, replace `8080` in the URL above with the actual value printed by `docker compose port`. When using a Docker context pointing to a **remote Engine**, host ports are published on **the machine running the Engine**, not necessarily on the laptop where you type the command. Similarly, Docker Desktop has a forwarding layer between the host machine and its Linux VM; use a URL supported by that environment.
 
-**Phân tích đường đi:** `127.0.0.1:8080` ở đây là loopback của **host**. Docker chuyển request qua publish mapping đến cổng `8000` của container `api`. Nếu chỉ nhìn `http.server` mở cổng `8000` trong container, không thể kết luận rằng host gọi trực tiếp `localhost:8000` được; phải xem `ports`.
+**Path analysis:** `127.0.0.1:8080` here is the **host's** loopback. Docker forwards the request through the publish mapping to port `8000` of container `api`. Looking only at `http.server` opening port `8000` inside the container does not imply the host can call `localhost:8000` directly; you must check `ports`.
 
-## 7. Thí nghiệm B: từ probe tới API bằng tên service
+## 7. Experiment B: From `probe` to `api` by Service Name
 
-Container `probe` và `api` cùng tham gia network `frontend`. Gọi từ **probe**:
+Containers `probe` and `api` both join the `frontend` network. Call from **`probe`**:
 
 ~~~bash
 docker compose exec probe curl --noproxy '*' -I http://api:8000/
 ~~~
 
-Kết quả mong đợi là HTTP 200. Không cần publish `api` cổng `8000` ra host để `probe` gọi được. `api` được Docker DNS phân giải sang địa chỉ của container API trên network frontend.
+Expected result is HTTP 200. There is no need to publish `api` port `8000` to the host for `probe` to call it. `api` is resolved by Docker DNS to the API container's address on the `frontend` network.
 
-Thử cố tình gọi sai:
+Try intentionally calling the wrong targets:
 
 ~~~bash
 docker compose exec probe curl --noproxy '*' --max-time 3 -v http://localhost:8000/
 docker compose exec probe curl --noproxy '*' --max-time 3 -v http://127.0.0.1:8080/
 ~~~
 
-Hai lệnh trên **dự kiến thất bại** với cấu hình lab. Cả hai đang nhắm tới loopback **của `probe`**, nơi không có tiến trình HTTP tương ứng. Cổng `8080` trong lệnh thứ hai cũng là cổng publish của **host**, không phải cổng mà `api` cung cấp trên network frontend.
+Both commands above are **expected to fail** under the lab configuration. Both target **`probe`'s** loopback, where no corresponding HTTP process exists. Port `8080` in the second command is also the **host's** published port, not a port exposed by `api` on the `frontend` network.
 
-Những lệnh thất bại có thể trả mã thoát khác 0; đó là **kết quả chủ ý của bài học**, không phải yêu cầu sửa container probe. Tham số `--noproxy '*'` tránh một proxy HTTP/HTTPS từ môi trường làm thay đổi đường đi kiểm tra nội bộ.
+These failing commands may return non-zero exit codes; that is an **intentional outcome of the lesson**, not a prompt to modify the `probe` container. The `--noproxy '*'` flag prevents any environment HTTP/HTTPS proxy from altering the internal test path.
 
-### Dấu hiệu để nhận biết đang ở đâu
+### Clues to Tell Where You Are
 
-- `docker compose exec probe ...` chạy lệnh **bên trong container probe**.
-- `docker compose exec api ...` chạy lệnh **bên trong container api**.
-- `curl ...` được gõ trực tiếp ở terminal host chạy với network của host.
-- Tên `api` là service DNS có ý nghĩa từ container cùng network, không được mặc định coi là tên host trên máy người dùng.
+- `docker compose exec probe ...` runs a command **inside the `probe` container**.
+- `docker compose exec api ...` runs a command **inside the `api` container**.
+- `curl ...` typed directly in a host terminal runs in the host's network.
+- The name `api` is service DNS meaningful from containers on the same network, and should not be assumed to be a hostname on the user's host machine.
 
-Nếu container `probe` truy cập API được bằng `api:8000` nhưng không bằng `localhost:8000`, bạn đã chứng minh được vai trò của **network namespace** và **DNS service**.
+If `probe` reaches the API via `api:8000` but not via `localhost:8000`, you have demonstrated the role of **network namespaces** and **service DNS**.
 
-## 8. Thí nghiệm C: localhost của API khác localhost của cache
+## 8. Experiment C: `api`'s `localhost` Differs from `cache`'s `localhost`
 
-Kiểm tra rằng API nhìn thấy **chính** HTTP server của nó qua loopback:
+Verify that `api` sees **its own** HTTP server via loopback:
 
 ~~~bash
 docker compose exec api python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8000/", timeout=3).status)'
 ~~~
 
-Kết quả mong đợi: `200`.
+Expected output: `200`.
 
-Tiếp theo, từ **api**, phân giải Redis bằng tên service:
+Next, from **`api`**, resolve Redis by service name:
 
 ~~~bash
 docker compose exec api python -c 'import socket; print(socket.gethostbyname("cache"))'
 ~~~
 
-Kết quả là một IP nội bộ của Redis trên `backend`. Địa chỉ chính xác **không cố định**; không cần ghi nó vào YAML.
+The output is an internal IP for Redis on `backend`. The exact address is **not fixed**; do not write it into YAML.
 
-Thử kết nối TCP tới Redis:
+Test a TCP connection to Redis:
 
 ~~~bash
 docker compose exec api python -c 'import socket; s=socket.create_connection(("cache", 6379), timeout=3); print("connected to cache:6379"); s.close()'
 ~~~
 
-Kết quả mong đợi là dòng `connected to cache:6379`. Đây chỉ là **kiểm tra đường TCP**, chưa phải xác thực Redis hay kiểm tra một thao tác Redis hoàn chỉnh. Service Redis không publish cổng lên host; API kết nối vì cả hai cùng tham gia `backend`.
+Expected output is `connected to cache:6379`. This is only a **TCP path check**, not Redis authentication or a full Redis operation test. The Redis service publishes no port to the host; `api` connects because both join `backend`.
 
-Thử sai mục tiêu:
+Test the wrong target:
 
 ~~~bash
 docker compose exec api python -c 'import socket; socket.create_connection(("127.0.0.1", 6379), timeout=3)'
 ~~~
 
-Lệnh cuối dự kiến báo `ConnectionRefusedError`, vì không có tiến trình Redis lắng nghe ở loopback của **api**. Mặc dù API và Redis thuộc cùng project Compose, `127.0.0.1:6379` trong API **không** biến thành `cache:6379`.
+The final command is expected to raise `ConnectionRefusedError`, because no Redis process is listening on **`api`'s** loopback. Even though API and Redis belong to the same Compose project, `127.0.0.1:6379` inside API **does not** turn into `cache:6379`.
 
-Ngược lại, chạy ngay trong **cache**:
+Conversely, run directly inside **`cache`**:
 
 ~~~bash
 docker compose exec cache redis-cli -h 127.0.0.1 -p 6379 ping
 ~~~
 
-Kết quả mong đợi là `PONG`. Trong container cache, `127.0.0.1:6379` thật sự là Redis đang chạy cùng namespace. Ba phép thử làm rõ: **cùng một địa chỉ loopback nhưng kết quả tùy tiến trình đang chạy ở đâu**.
+Expected output is `PONG`. Inside the `cache` container, `127.0.0.1:6379` truly is Redis running in the same namespace. These three checks make it clear: **the same loopback address yields different results depending on where the calling process runs**.
 
-## 9. Thí nghiệm D: service DNS phụ thuộc network chung
+## 9. Experiment D: Service DNS Depends on a Shared Network
 
-Trong Compose YAML:
+In the Compose YAML:
 
-- `api` tham gia `frontend` và `backend`.
-- `probe` chỉ tham gia `frontend`.
-- `cache` chỉ tham gia `backend`.
+- `api` joins `frontend` and `backend`.
+- `probe` joins only `frontend`.
+- `cache` joins only `backend`.
 
-Vì vậy `probe` có thể tìm `api`, nhưng không có service DNS `cache` trên network của probe. Kiểm tra:
+Therefore, `probe` can find `api`, but there is no `cache` service DNS on `probe`'s network. Test:
 
 ~~~bash
 docker compose exec probe curl --noproxy '*' --max-time 3 -v http://cache:6379/
 ~~~
 
-Trong cấu hình này, kết quả dự kiến là lỗi tương tự `Could not resolve host: cache`. Lệnh dùng curl để kiểm tra việc phân giải tên; **Redis không nói giao thức HTTP**, nên ngay cả khi hostname phân giải được, HTTP request cũng không phải phép kiểm thử Redis đúng nghĩa. Nếu thấy một lỗi proxy khác, nhớ rằng ta đã tắt proxy bằng `--noproxy '*'`.
+Under this configuration, the expected output is an error similar to `Could not resolve host: cache`. The command uses `curl` to test name resolution; **Redis does not speak HTTP**, so even if the hostname resolved, an HTTP request is not a proper Redis test. If you see a different proxy error, remember that we disabled proxies with `--noproxy '*'`.
 
-### Dùng network inspect để xác nhận membership
+### Using `network inspect` to Confirm Membership
 
 ~~~bash
 docker network ls --filter "label=com.docker.compose.project=loopback-lab"
@@ -378,18 +378,18 @@ docker network inspect loopback-lab_backend
 docker compose ps -a
 ~~~
 
-Nếu tên project không bị ghi đè, Docker Compose thường đặt tên network thành `loopback-lab_frontend` và `loopback-lab_backend`. Trong `docker network inspect`, tìm `Containers` để thấy các endpoint tham gia từng network, cùng `Labels` gắn project và tên network logic.
+If the project name is not overridden, Docker Compose normally names the networks `loopback-lab_frontend` and `loopback-lab_backend`. In `docker network inspect`, look under `Containers` to see the endpoints attached to each network, along with `Labels` tying them to the project and logical network name.
 
-| Network | Container dự kiến |
+| Network | Expected containers |
 | --- | --- |
-| `loopback-lab_frontend` | `api` và `probe` |
-| `loopback-lab_backend` | `api` và `cache` |
+| `loopback-lab_frontend` | `api` and `probe` |
+| `loopback-lab_backend` | `api` and `cache` |
 
-Một service tham gia hai network **không tự trở thành router cho container khác**. `probe` không thể suy ra rằng nó được phép tìm `cache` chỉ vì `api` có mặt trên cả hai. Nếu API thật có logic truy cập Redis, probe có thể gọi API, để **API thực hiện thao tác Redis thay mặt probe** ở lớp ứng dụng; đó là một luồng hoàn toàn khác việc probe mở TCP trực tiếp tới cache.
+A service joining two networks **does not automatically become a router for other containers**. `probe` cannot assume it is allowed to reach `cache` merely because `api` sits on both. If a real API implements logic that queries Redis, `probe` can call the API and let **the API perform the Redis operation on `probe`'s behalf** at the application layer; that is an entirely different flow from `probe` opening TCP directly to `cache`.
 
-### Biến thể thực hành: tạm cho probe vào backend
+### Hands-On Variation: Temporarily Adding `probe` to `backend`
 
-Để kiểm nghiệm quan hệ network, bạn có thể sửa **chỉ cấu hình của probe** thành:
+To verify network relationships, you can edit **only `probe`'s configuration** to:
 
 ~~~yaml
 probe:
@@ -400,18 +400,18 @@ probe:
     - backend
 ~~~
 
-Đây là **trích đoạn thuộc `services`**, không phải một Compose file độc lập. Khi áp dụng lại `docker compose up -d`, probe cũng tham gia backend; giờ nó có đường DNS tới `cache`. Tuy nhiên, việc mở rộng network cho probe đồng thời mở thêm khả năng truy cập trực tiếp Redis — **chỉ dùng để học hoặc gỡ lỗi khi cần**, rồi hoàn nguyên. Với ứng dụng thật, phân chia network nên theo nguyên tắc quyền truy cập tối thiểu.
+This is a **snippet under `services`**, not a standalone Compose file. After re-applying with `docker compose up -d`, `probe` also joins `backend`; it now has a DNS path to `cache`. However, expanding `probe`'s network membership simultaneously opens direct access to Redis—**use this only for learning or debugging when needed**, then revert. In real applications, network segmentation should follow the principle of least privilege.
 
-## 10. Khi container cần gọi dịch vụ chạy trên host
+## 10. When a Container Needs to Call a Service Running on the Host
 
-Một nhu cầu khác với giao tiếp container–container là: **ứng dụng trong container cần truy cập một dịch vụ thực sự chạy trên máy host**. Khi đó `localhost` bên trong container vẫn trỏ về **container**, không phải host.
+A different requirement from container-to-container communication is: **an application inside a container needs to reach a service actually running on the host machine**. Here, `localhost` inside the container still points to **the container**, not the host.
 
-Hai hướng phổ biến:
+Two common approaches:
 
-1. Trên **Docker Desktop**, hostname đặc biệt `host.docker.internal` thường được hỗ trợ để container truy cập host.
-2. Với **Docker Engine trên Linux** và cấu hình hỗ trợ, có thể khai báo ánh xạ hostname sử dụng giá trị `host-gateway`.
+1. On **Docker Desktop**, the special hostname `host.docker.internal` is commonly supported for containers to reach the host.
+2. With **Docker Engine on Linux** and supported configurations, you can declare a hostname mapping using the `host-gateway` value.
 
-Ví dụ cấu hình bổ sung cho một service:
+Example additional configuration for a service:
 
 ~~~yaml
 services:
@@ -420,23 +420,23 @@ services:
       - "host.docker.internal:host-gateway"
 ~~~
 
-Lệnh này giúp container phân giải tên `host.docker.internal` sang địa chỉ gateway host do Docker hỗ trợ; nó **không tự mở cổng**, không tạo dịch vụ, cũng không bảo đảm kết nối sẽ thành công. Máy host phải có tiến trình lắng nghe trên địa chỉ/giao diện có thể đến từ container, và firewall/chính sách mạng phải cho phép.
+This setting lets the container resolve `host.docker.internal` to the Docker-supported host gateway address; it **does not automatically open ports**, start services, or guarantee connection success. The host machine must have a process listening on an address/interface reachable from containers, and firewalls/network policies must permit it.
 
-**Cảnh báo quan trọng:** nếu dịch vụ trên host chỉ bind `127.0.0.1`, kết nối tới địa chỉ gateway của host có thể **không tới được dịch vụ đó**. Đừng sửa thành bind `0.0.0.0` trên máy phát triển chỉ để thử mà không kiểm tra hệ quả bảo mật; hãy giới hạn firewall và địa chỉ lắng nghe phù hợp.
+**Important warning:** if the service on the host binds only to `127.0.0.1`, connections to the host gateway address may **fail to reach that service**. Do not change it to bind `0.0.0.0` on a development machine just to test without checking security implications; restrict firewalls and listening addresses appropriately.
 
-| Đích muốn gọi từ container | Cách tiếp cận |
+| Target to call from a container | Approach |
 | --- | --- |
-| Chính tiến trình trong container | `localhost:<container-port>` |
-| Service Compose cùng network | `<service-name>:<container-port>` |
-| Dịch vụ chạy thực trên host, Docker Desktop | `host.docker.internal:<host-service-port>` khi cấu hình/phiên bản hỗ trợ |
-| Dịch vụ chạy trên host, Linux Engine | Host gateway hoặc IP host có thể tới được, với cấu hình/phân quyền phù hợp |
-| Dịch vụ ngoài Docker trên Internet/VPN | DNS/IP thật của dịch vụ, network và chính sách truy cập cho phép |
+| Process inside the same container | `localhost:<container-port>` |
+| Compose service on the same network | `<service-name>:<container-port>` |
+| Actual service running on host, Docker Desktop | `host.docker.internal:<host-service-port>` when supported by config/version |
+| Service running on host, Linux Engine | Host gateway or reachable host IP, with appropriate config/permissions |
+| External non-Docker service on Internet/VPN | Service's real DNS/IP, permitted by network and access policies |
 
-Trong lab này **không cần** `host.docker.internal` để truy cập Redis hoặc API từ container khác. API và Redis đã có network Docker và service DNS. Chỉ dùng đường đi qua host khi **đích thực sự là host**.
+In this lab, `host.docker.internal` is **not needed** to reach Redis or the API from another container. API and Redis already have Docker networks and service DNS. Only use host-bound paths when **the target genuinely resides on the host**.
 
-## 11. Alias, scale và địa chỉ thay đổi
+## 11. Aliases, Scaling, and Changing Addresses
 
-Compose cho phép khai báo alias gắn với một network. Ví dụ:
+Compose allows declaring aliases scoped to a network. Example:
 
 ~~~yaml
 services:
@@ -451,33 +451,33 @@ networks:
   frontend: {}
 ~~~
 
-Nếu container gọi và API cùng network `frontend`, hostname `http-backend` cũng có thể phân giải về service API. Alias là **phạm vi theo network**; cùng một alias gắn cho nhiều container/service có thể làm kết quả phân giải không bảo đảm trỏ đúng một đích, nên tránh đặt alias trùng ngoài ý muốn.
+If the calling container and `api` share the `frontend` network, hostname `http-backend` can also resolve to the `api` service. Aliases are **scoped per network**; assigning the same alias to multiple containers/services can make resolution non-deterministic across targets, so avoid unintended duplicate aliases.
 
-Khi scale một service, tên service có thể liên quan tới nhiều endpoint. Không nên giả định luôn chỉ có một IP trả về, hoặc cache IP mãi mãi. Một lần `docker compose up` áp dụng thay đổi có thể thay container, khiến IP cũ không còn dùng được. Ứng dụng nên có timeout, xử lý reconnect và DNS re-resolution phù hợp với giao thức.
+When scaling a service, the service name may correspond to multiple endpoints. Do not assume only a single IP is ever returned, or cache an IP forever. Running `docker compose up` to apply changes can replace containers, invalidating old IPs. Applications should have timeouts, reconnect handling, and DNS re-resolution suitable for their protocol.
 
-Cũng phân biệt các khái niệm:
+Also distinguish these concepts:
 
-| Khái niệm | Công dụng | Có phải cách mặc định để container khác tìm service? |
+| Concept | Purpose | Is it the default way other containers find a service? |
 | --- | --- | --- |
-| Tên service (`api`) | Định danh logic trong Compose; DNS trên network chung | **Có** |
-| Network alias (`http-backend`) | Tên bổ sung, theo từng network | Có, trong phạm vi network đã khai báo |
-| `hostname` của container | Đặt hostname bên trong container | Không thay thế mặc định cho service discovery trên network |
-| `container_name` | Tên đối tượng container trên Engine | Không nên hardcode làm endpoint lâu dài |
-| Địa chỉ IP container | Endpoint mạng hiện tại | Không bền vững qua tạo lại container |
-| `localhost` / `127.0.0.1` | Loopback namespace đang gọi | **Không**, trừ khi đích thật ở cùng namespace |
+| Service name (`api`) | Logical identifier in Compose; DNS on shared network | **Yes** |
+| Network alias (`http-backend`) | Additional name, per network | Yes, within the declared network |
+| Container `hostname` | Sets the hostname inside the container | Not a default substitute for network service discovery |
+| `container_name` | Container object name on the Engine | Should not be hardcoded as a long-term endpoint |
+| Container IP address | Current network endpoint | Not durable across container recreation |
+| `localhost` / `127.0.0.1` | Calling namespace's loopback | **No**, unless the target truly is in the same namespace |
 
-## 12. Healthcheck, biến môi trường và secrets liên quan gì tới kết nối?
+## 12. How Do Healthchecks, Environment Variables, and Secrets Relate to Connectivity?
 
-Mạng hoạt động không có nghĩa ứng dụng chắc chắn sẵn sàng. Với lab:
+Working networking does not guarantee the application is ready. In the lab:
 
-- `api` có HTTP healthcheck gọi `http://127.0.0.1:8000/` **từ chính API container**, nên ở đây dùng localhost là **đúng**.
-- `cache` có healthcheck `redis-cli ping` chạy **bên trong cache container**, nên kiểm tra `127.0.0.1:6379` là đúng ngữ cảnh.
-- `depends_on: condition: service_healthy` giúp Compose đợi Redis healthy trước khi khởi động API. Nó **không** tự sửa kết nối sau này nếu Redis bị restart/mất mạng.
-- Biến `DEMO_CACHE_HOST=cache` chỉ cấp **chuỗi hostname** cho service; muốn ứng dụng thực sự truy cập Redis, code phải dùng biến đó và chọn đúng cổng `6379`.
-- Named volume `redis_data` giữ dữ liệu Redis khi container bị tạo lại; nó **không giữ** IP hoặc network connection cũ.
-- Secret file (nếu ứng dụng có mật khẩu DB/Redis) được cấp cho container theo cơ chế riêng, **không liên quan tới việc `localhost` trỏ ở đâu**. Có DNS và TCP kết nối không đồng nghĩa đã được xác thực.
+- `api` has an HTTP healthcheck calling `http://127.0.0.1:8000/` **from the `api` container itself**, so using `localhost` here is **correct**.
+- `cache` has a `redis-cli ping` healthcheck running **inside the `cache` container**, so checking `127.0.0.1:6379` is appropriate in context.
+- `depends_on: condition: service_healthy` makes Compose wait for Redis to be healthy before starting `api`. It **does not** repair connections later if Redis restarts or drops off the network.
+- `DEMO_CACHE_HOST=cache` only provides the **hostname string** to the service; for an application to actually access Redis, code must read that variable and select the right port `6379`.
+- The named volume `redis_data` preserves Redis data when the container is recreated; it **does not preserve** old IPs or network connections.
+- Secret files (if an application has DB/Redis passwords) are provided to containers through their own mechanism, **unrelated to where `localhost` points**. Having DNS and TCP connectivity does not imply authentication succeeded.
 
-Để thử dữ liệu bền vững mà không expose Redis ra host:
+To test persistent data without exposing Redis to the host:
 
 ~~~bash
 docker compose exec cache redis-cli SET networking:lesson "persisted"
@@ -487,11 +487,11 @@ docker compose up -d --wait
 docker compose exec cache redis-cli GET networking:lesson
 ~~~
 
-Nếu dùng lại đúng named volume và Redis đã ghi dữ liệu như cấu hình AOF, kết quả `GET` sau khi lên lại sẽ là `"persisted"`. Sau `down` rồi `up`, network/container có thể được tạo mới và IP thay đổi; việc sử dụng **tên service** cho kết nối mới vẫn đúng. Chỉ dùng `docker compose down --volumes` khi thật sự muốn xóa volume/dữ liệu lab.
+If reusing the same named volume and Redis has persisted data per its AOF configuration, the `GET` after coming back up will return `"persisted"`. After `down` then `up`, networks and containers may be newly created and IPs may change; continuing to use the **service name** for new connections remains valid. Only run `docker compose down --volumes` when you genuinely want to delete lab volumes/data.
 
-## 13. Gỡ lỗi: tên sai, cổng sai hay ứng dụng chưa lắng nghe?
+## 13. Debugging: Wrong Name, Wrong Port, or Application Not Listening?
 
-Khi không kết nối được, hãy xác định **nơi gửi**, **đích mong muốn**, **hostname**, **cổng**, **network chung** và **trạng thái tiến trình**. Quy trình khuyến nghị:
+When connectivity fails, identify the **sender**, **intended target**, **hostname**, **port**, **shared network**, and **process status**. Recommended inspection sequence:
 
 ~~~bash
 docker compose config
@@ -504,46 +504,46 @@ docker network inspect loopback-lab_backend
 docker compose port api 8000
 ~~~
 
-| Triệu chứng | Khả năng chính | Hướng kiểm tra |
+| Symptom | Primary possibility | Direction to check |
 | --- | --- | --- |
-| `api` gọi `localhost:6379` bị refused | `localhost` là API container, không phải Redis | Dùng `cache:6379`; bảo đảm có network `backend` chung. |
-| `probe` gọi `localhost:8000` thất bại | `localhost` là probe, không phải API | Dùng `api:8000` trên network `frontend`. |
-| Host gọi `localhost:8000` không được, nhưng `localhost:8080` được | Cổng `8000` là container port, `8080` là host port | Xem `ports` và `docker compose port api 8000`. |
-| Probe không phân giải được `cache` | Probe không ở network backend | Xem `docker network inspect`; cân nhắc kiến trúc thay vì mở mạng bừa bãi. |
-| DNS phân giải `api` được nhưng TCP refused | HTTP server không lắng nghe đúng cổng/giao diện hoặc tiến trình lỗi | Kiểm tra log, `ps`, command và bind `0.0.0.0`. |
-| `api:8080` thất bại nhưng `api:8000` hoạt động | Đã nhầm cổng host và container | Container–container dùng cổng container `8000`. |
-| Host mở `http://api:8000` không được | DNS service Docker không mặc nhiên có trên host | Dùng địa chỉ publish host, ví dụ `127.0.0.1:8080`. |
-| Container không gọi được `host.docker.internal` | Nền tảng/daemon chưa hỗ trợ hoặc host bind/firewall không cho phép | Kiểm tra Docker Desktop/Linux host-gateway và dịch vụ thật trên host. |
-| Container `running` nhưng `unhealthy` | Tiến trình tồn tại nhưng healthcheck thất bại | Đọc log, chạy phép thử từ **đúng container**. |
-| Kết nối đang mở bị ngắt sau `up` tạo lại service | Container/IP/endpoint cũ đã đổi | Dùng tên service, mở kết nối mới, có timeout/retry. |
-| Redis vẫn có data sau `down` | Named volume vẫn được giữ | Đây là hành vi đúng mặc định; kiểm tra mount/volume trước khi xóa. |
+| `api` calling `localhost:6379` gets refused | `localhost` is the `api` container, not Redis | Use `cache:6379`; verify shared `backend` network. |
+| `probe` calling `localhost:8000` fails | `localhost` is `probe`, not `api` | Use `api:8000` on the `frontend` network. |
+| Host cannot reach `localhost:8000`, but `localhost:8080` works | `8000` is the container port, `8080` is the host port | Check `ports` and `docker compose port api 8000`. |
+| `probe` cannot resolve `cache` | `probe` is not on the `backend` network | Check `docker network inspect`; evaluate architecture instead of widening networks carelessly. |
+| DNS resolves `api` but TCP is refused | HTTP server not listening on the right port/interface, or process failed | Check logs, `ps`, command, and `0.0.0.0` binding. |
+| `api:8080` fails while `api:8000` works | Confused host port with container port | Container-to-container uses container port `8000`. |
+| Host cannot open `http://api:8000` | Docker service DNS does not exist on the host by default | Use the published host address, e.g., `127.0.0.1:8080`. |
+| Container cannot call `host.docker.internal` | Platform/daemon doesn't support it, or host bind/firewall blocks it | Check Docker Desktop/Linux `host-gateway` and actual service on host. |
+| Container `running` but `unhealthy` | Process exists, but healthcheck is failing | Read logs, run the probe from **the right container**. |
+| Open connection drops after `up` recreates a service | Old container/IP/endpoint changed | Use service name, open new connection, implement timeouts/retries. |
+| Redis still has data after `down` | Named volume was preserved | Expected default behavior; inspect mounts/volumes before deleting. |
 
-**Trình tự chẩn đoán một lỗi thực tế:**
+**Step-by-step diagnostic flow for a real issue:**
 
-1. Đọc URL `localhost:...` và xác định lệnh/ứng dụng đang chạy **trên host hay container nào**.
-2. Nếu đích là container khác, thay `localhost` bằng **tên service** và **cổng container** phù hợp.
-3. Kiểm tra hai service có **network chung** bằng `docker compose config` và `docker network inspect`.
-4. Kiểm tra bên đích có tiến trình đang **listening** trên đúng giao diện/cổng hay không, cùng `ps`/`logs`/healthcheck.
-5. Nếu từ host vào container, kiểm tra `ports`, cổng published và địa chỉ host bind.
-6. Nếu tới host từ container, dùng cơ chế host gateway có hỗ trợ và xem lại firewall, địa chỉ bind cùng Docker context.
-7. Nếu đã kết nối TCP nhưng ứng dụng vẫn lỗi, chuyển sang kiểm tra giao thức, auth/secrets, dữ liệu và xử lý retry.
+1. Read the `localhost:...` URL and identify **whether the command/app runs on the host or inside which container**.
+2. If the target is another container, replace `localhost` with the appropriate **service name** and **container port**.
+3. Verify both services share a **common network** using `docker compose config` and `docker network inspect`.
+4. Verify the target has a process **listening** on the right interface/port, along with `ps`/`logs`/healthchecks.
+5. If going from host to container, verify `ports`, published port, and host bind address.
+6. If going from container to host, use a supported host gateway mechanism and inspect firewalls, bind addresses, and the Docker context.
+7. If TCP connects yet the application still errors, move on to checking protocol, auth/secrets, data, and retry handling.
 
-Một lỗi DNS, một lỗi kết nối bị từ chối và một HTTP 503 là **ba giai đoạn lỗi khác nhau**. Cần quan sát thông điệp cụ thể thay vì đổi bừa tên container, thêm `ports` hoặc xóa volume.
+A DNS error, a connection refused error, and an HTTP 503 are **three distinct failure stages**. Observe the specific message rather than randomly renaming containers, adding `ports`, or wiping volumes.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-1. **Dự đoán loopback.** Trong lab ba service, `localhost:8000` khi gọi từ host, `api`, `cache` và `probe` có cùng đích không? Dự đoán nơi nào có HTTP server lắng nghe và lý giải từng trường hợp.
-2. **Chứng minh DNS service.** Chạy `docker compose exec probe curl --noproxy '*' -I http://api:8000/`. Tại sao không cần `ports` cho kết nối này? Cổng host `8080` có vai trò gì?
-3. **Chứng minh localhost sai.** Từ `api` chạy Python mở kết nối `127.0.0.1:6379` rồi `cache:6379`. Ghi lại sự khác biệt và giải thích theo network namespace.
-4. **Kiểm tra network isolation.** Chạy probe tới `cache:6379`, sau đó dùng `docker network inspect` để chỉ ra vì sao tên không được phân giải. Nếu tạm nối probe vào backend, điều gì thay đổi về khả năng truy cập và rủi ro?
-5. **Phân biệt bind địa chỉ.** Dự đoán điều gì xảy ra nếu đổi Python HTTP server từ `--bind 0.0.0.0` sang `--bind 127.0.0.1`, trong khi vẫn giữ `ports` và network frontend. Kiểm tra từ bên trong API rồi từ probe.
-6. **Thay cổng host.** Đặt `WEB_PORT=8081` trong `.env` và chạy `up -d`. Địa chỉ nào thay đổi: `127.0.0.1:8081` ở host hay `api:8000` trong frontend? Vì sao?
-7. **Host gateway.** Một dịch vụ HTTP thật chạy trên host, không phải trong Compose. Bạn sẽ kiểm tra khả năng dùng `host.docker.internal` thế nào trên Docker Desktop và Linux Engine? Vì sao nó vẫn có thể không kết nối được nếu server chỉ bind host loopback?
-8. **Vòng đời.** Ghi một khóa Redis, chạy `down` rồi `up`. Giải thích tại sao dữ liệu có thể giữ nhưng container ID/IP có thể đổi, và vì sao ứng dụng nên kết nối lại qua hostname `cache`.
-9. **Tình huống điều tra.** Một service khai báo `DB_HOST=localhost`, `DB_PORT=5432` nhưng PostgreSQL chạy trong service `db` không publish port. Hãy sửa ý định kết nối đúng, nêu bước kiểm tra DNS/network, healthcheck, dữ liệu và secrets khi kết nối vẫn thất bại.
+1. **Predict loopback.** In the three-service lab, does `localhost:8000` target the same destination when called from the host, `api`, `cache`, and `probe`? Predict which ones have an HTTP server listening and explain each case.
+2. **Prove service DNS.** Run `docker compose exec probe curl --noproxy '*' -I http://api:8000/`. Why is `ports` unnecessary for this connection? What role does host port `8080` play?
+3. **Prove `localhost` misuse.** From `api`, run Python to open a connection to `127.0.0.1:6379` and then `cache:6379`. Record the difference and explain it in terms of network namespaces.
+4. **Verify network isolation.** Have `probe` call `cache:6379`, then use `docker network inspect` to show why the name did not resolve. If you temporarily attach `probe` to `backend`, what changes in reachability and risk?
+5. **Distinguish bind addresses.** Predict what happens if you change Python's HTTP server from `--bind 0.0.0.0` to `--bind 127.0.0.1` while keeping `ports` and the `frontend` network. Test from inside `api` and then from `probe`.
+6. **Change the host port.** Set `WEB_PORT=8081` in `.env` and run `up -d`. Which address changes: `127.0.0.1:8081` on the host or `api:8000` inside `frontend`? Why?
+7. **Host gateway.** A real HTTP service runs on the host, outside Compose. How would you verify using `host.docker.internal` on Docker Desktop vs. Linux Engine? Why might it still fail to connect if the server binds only to host loopback?
+8. **Lifecycle.** Write a Redis key, run `down`, and then `up`. Explain why data can be preserved while container IDs/IPs may change, and why applications should reconnect using hostname `cache`.
+9. **Investigation scenario.** A service declares `DB_HOST=localhost` and `DB_PORT=5432`, while PostgreSQL runs in a `db` service with no published ports. Correct the intended connection configuration and list the DNS/network, healthcheck, data, and secrets checks to run if connections still fail.
 
-**Tiêu chí đạt:** bạn phân biệt được localhost của host và từng container; chọn đúng tên service/cổng nội bộ cho giao tiếp container–container; hiểu `ports` chỉ publish cổng host, `expose` không tạo quyền mạng, DNS service phụ thuộc network chung; biết khi nào dùng host gateway; và kiểm tra bằng `compose ps/logs`, `network inspect`, `curl` hoặc lệnh kiểm tra TCP ở đúng namespace.
+**Completion criteria:** you can distinguish host `localhost` from each container's `localhost`; choose the right service name/internal port for container-to-container communication; understand that `ports` only publishes host ports, `expose` does not grant network permissions, and service DNS depends on shared networks; know when to use host gateways; and verify with `compose ps/logs`, `network inspect`, `curl`, or TCP checks from the right namespace.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`localhost` luôn chỉ nơi tiến trình đang chạy.** Trong container `api`, `localhost` là `api`; trong container `cache`, nó là `cache`; trên host, nó là host. Muốn container này gọi container khác, hãy dùng **tên service Docker Compose và cổng container**, đồng thời bảo đảm chúng có **network chung**. Muốn host gọi container, cần **publish port** và dùng địa chỉ/cổng host; muốn container gọi một dịch vụ thật trên host, cần địa chỉ host có thể truy cập hoặc cơ chế `host.docker.internal` phù hợp với nền tảng. Đừng hardcode IP container, đừng mở cổng database ra host chỉ để container khác kết nối, và luôn phân biệt lỗi DNS, lỗi TCP, lỗi ứng dụng/healthcheck với lỗi xác thực hoặc dữ liệu.
+**`localhost` always refers to where the calling process is running.** Inside container `api`, `localhost` is `api`; inside container `cache`, it is `cache`; on the host, it is the host. For one container to call another, use **the Docker Compose service name and container port**, and ensure they share a **common network**. For the host to call a container, **publish a port** and use the host address/port; for a container to call a real service on the host, use a reachable host address or platform-appropriate `host.docker.internal` mechanism. Never hardcode container IPs, never expose database ports to the host solely so other containers can connect, and always separate DNS errors, TCP errors, application/healthcheck errors, and authentication or data errors.

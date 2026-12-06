@@ -1,121 +1,121 @@
-# Kiểm tra tính toàn vẹn sau khi khôi phục
+# Verifying Integrity After Recovery
 
-> **Chương:** Độ bền dữ liệu  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu lưu trữ dữ liệu bền vững trong ứng dụng; kết nối việc chọn mô hình dữ liệu, lược đồ, chỉ mục, truy vấn, giao dịch và mức cô lập với thiết kế persistence cho Java, xử lý lỗi, tiến hóa schema, bảo mật, sao lưu, khôi phục và tối ưu hiệu năng.
+> **Chapter:** Data Durability  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding durable data persistence in applications; connecting data models, schemas, indexes, queries, transactions, and isolation levels to Java persistence design, error handling, schema evolution, security, backups, recovery, and performance optimization.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **khôi phục chạy được**, **toàn vẹn vật lý**, **toàn vẹn quan hệ**, **toàn vẹn nghiệp vụ** và **tính đầy đủ theo mục tiêu khôi phục**.
-2. Thiết kế quy trình kiểm tra một bản khôi phục độc lập trước khi cho ứng dụng Java kết nối và nhận ghi mới.
-3. Sử dụng công cụ và truy vấn PostgreSQL phù hợp để kiểm tra bản sao lưu, cấu trúc lưu trữ, constraint, chỉ mục, liên kết bảng và các bất biến dữ liệu.
-4. Giải thích ý nghĩa của mốc khôi phục, `RPO`, `RTO` và cách đối soát với nguồn sự kiện bên ngoài mà không nhầm dữ liệu chưa được phục hồi với dữ liệu hỏng.
-5. Tự động hóa các phép kiểm tra bằng Java/JDBC, phân loại lỗi và lưu bằng chứng để quyết định có đủ điều kiện đưa hệ thống trở lại phục vụ hay không.
+1. Distinguish **a runnable recovery**, **physical integrity**, **relational integrity**, **business integrity**, and **completeness relative to recovery targets**.
+2. Design a verification pipeline for an isolated restored instance before allowing Java applications to connect and accept new writes.
+3. Use appropriate PostgreSQL tools and queries to inspect backups, storage structures, constraints, indexes, table relationships, and data invariants.
+4. Explain the meaning of recovery points, `RPO`, `RTO`, and how to reconcile with external event sources without confusing unrecovered data with corrupted data.
+5. Automate verification checks using Java/JDBC, classify outcomes, and preserve evidence to decide whether the system is eligible to resume service.
 
-## 1. Vì sao “restore thành công” chưa đủ?
+## 1. Why “Restore Succeeded” Is Not Enough
 
-Một tiến trình khôi phục có thể báo thành công và PostgreSQL có thể chấp nhận kết nối, nhưng dữ liệu vẫn chưa đáp ứng mong đợi của ứng dụng:
+A restore process may report success and PostgreSQL may accept connections, yet the data may still fail application expectations:
 
-- Bản sao lưu được tạo **trước** một số giao dịch quan trọng; đây có thể là tổn thất dữ liệu phù hợp với mốc khôi phục đã chọn, nhưng cần nhận diện và đối soát.
-- Một bảng có đủ bản ghi, song vài hàng mất quan hệ với bảng cha hoặc một ràng buộc chưa được kiểm tra lại.
-- Chỉ mục hoặc trang dữ liệu có lỗi vật lý chưa lộ ra trong những câu truy vấn khởi động đơn giản.
-- Một đơn hàng có tổng tiền lưu trong `purchase_order` khác tổng các dòng trong `purchase_order_line`.
-- Ứng dụng được phục hồi lên một phiên bản schema không tương thích với phiên bản Java đang triển khai.
-- Một thanh toán ở nhà cung cấp bên ngoài đã thành công, nhưng bản ghi xác nhận tại DB nằm **sau điểm khôi phục** và chưa xuất hiện.
+- The backup was taken **before** several critical transactions; this may be expected data loss matching the chosen recovery point, yet must be identified and reconciled.
+- A table holds rows, yet some child rows lost parent links or a constraint was never revalidated.
+- Indexes or data pages carry physical errors not yet surfaced by simple startup queries.
+- An order’s stored total in `purchase_order` disagrees with the sum of its lines in `purchase_order_line`.
+- The system restored onto a schema version incompatible with the deployed Java application version.
+- A payment succeeded at an external provider, yet the DB confirmation record fell **after the recovery point** and is missing.
 
-**Tính toàn vẹn sau khôi phục** nghĩa là thu thập đủ bằng chứng rằng dữ liệu, cấu trúc và trạng thái nghiệp vụ của hệ thống khôi phục thỏa các điều kiện cần thiết **tại thời điểm phục hồi đã chọn**, trong phạm vi khả năng phát hiện của các phép kiểm tra.
+**Post-recovery integrity verification** means gathering sufficient evidence that the restored system’s data, structures, and business state satisfy required conditions **at the chosen recovery point**, within the detection capability of the checks run.
 
-Không có một lệnh `CHECK DATABASE` chung cho mọi DBMS có thể chứng minh mọi điều kiện nghiệp vụ đều đúng. Kiểm tra toàn vẹn là tập hợp nhiều bước có phạm vi, giả định và kết quả xác định.
+There is no universal `CHECK DATABASE` command across every DBMS capable of proving all business rules hold. Integrity verification is a collection of scoped checks with defined assumptions and outcomes.
 
-### 1.1. Các lớp toàn vẹn cần phân biệt
+### 1.1. Integrity Layers to Distinguish
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Bằng chứng thường dùng | Giới hạn |
+| Verification layer | Question to answer | Common evidence | Limitations |
 | --- | --- | --- | --- |
-| **Bản sao lưu và chuỗi phục hồi** | Tệp backup, manifest và WAL cần thiết có sẵn, đọc được và khớp kỳ vọng? | Kiểm tra checksum/manifest, nhật ký backup, restore, WAL. | Backup hợp lệ chưa chứng minh ứng dụng chạy đúng sau restore. |
-| **Vật lý** | Các trang dữ liệu, tệp và cấu trúc chỉ mục có lỗi mà công cụ DB nhận diện được không? | Kiểm tra page checksum nếu bật; `pg_amcheck` trong PostgreSQL. | Không phát hiện tất cả dạng hư hỏng, nhất là sai nghiệp vụ. |
-| **Schema và ràng buộc** | Bảng/cột, khóa chính/ngoại, constraint, index có đúng phiên bản và trạng thái không? | Danh mục hệ thống; so với schema/migration kỳ vọng. | Constraint có thể không biểu diễn được bất biến nhiều hàng. |
-| **Logic và nghiệp vụ** | Dữ liệu thỏa quan hệ và quy tắc thực tế không? | Truy vấn phát hiện orphan, bản ghi trùng, tổng lệch, trạng thái bất thường. | Phụ thuộc vào việc đặc tả nghiệp vụ đầy đủ. |
-| **Đầy đủ theo mốc khôi phục** | Những giao dịch nào cần có và những giao dịch nào cần xử lý lại? | Mốc thời gian/LSN, nhật ký giao dịch, outbox và biên nhận độc lập. | Bản ghi sau điểm khôi phục có thể vắng mặt theo thiết kế. |
-| **Tương thích ứng dụng** | Java service có thể đọc/ghi đúng theo hợp đồng persistence hiện tại? | Thử nghiệm kết nối, migration, nghiệp vụ và quyền trên bản sao thử nghiệm. | Thử nghiệm mẫu không chứng minh mọi đường đi đều đúng. |
+| **Backup and recovery chain** | Are backup files, manifests, and required WAL present, readable, and matching expectations? | Checksum/manifest checks, backup, restore, and WAL logs. | Valid backups do not prove the app works properly post-restore. |
+| **Physical** | Do data pages, files, and index structures show DB-detectable errors? | Page checksum checks if enabled; `pg_amcheck` in PostgreSQL. | Does not catch all corruption, especially business errors. |
+| **Schema and constraints** | Are tables/columns, PK/FKs, constraints, and indexes at expected version and state? | System catalogs; comparison with expected schema/migrations. | Constraints may not express multi-row business invariants. |
+| **Logical and business** | Does data satisfy relationships and real-world rules? | Queries finding orphans, duplicate keys, mismatched sums, invalid states. | Depends on complete business rule specifications. |
+| **Completeness at recovery point** | Which transactions should exist and which need replay/reconciliation? | Timestamps/LSNs, transaction logs, outbox, and independent receipts. | Records past the recovery point may legitimately be absent by design. |
+| **Application compatibility** | Can the Java service read/write correctly per current persistence contracts? | Connectivity, migration, workflow, and permission tests on a test copy. | Sample smoke tests do not prove every code path works. |
 
-Các lớp này bổ trợ cho nhau. Ví dụ, `pg_verifybackup` có thể xác minh một bản backup theo manifest, nhưng không thể xác định một khoản hoàn tiền đã được xử lý đúng quy tắc hay chưa.
+These layers complement one another. For instance, `pg_verifybackup` can validate a backup against its manifest, yet cannot tell whether a refund was processed according to business rules.
 
-## 2. Xác định “phải khôi phục đến đâu” trước khi đối chiếu
+## 2. Determine “How Far to Recover” Before Reconciling
 
-Để kết luận thiếu hay đủ dữ liệu, trước tiên phải biết **điểm phục hồi mục tiêu**. Hai khái niệm vận hành thường gặp:
+Before concluding data is missing or complete, you must first know the **target recovery point**. Two common operational concepts:
 
-- **RPO — Recovery Point Objective:** mức mất dữ liệu tối đa có thể chấp nhận theo thời gian hoặc một tiêu chí cam kết tương đương. Ví dụ, RPO 15 phút nghĩa là mục tiêu không mất quá 15 phút dữ liệu tính từ sự cố; không có nghĩa bản phục hồi thực tế chắc chắn đạt mục tiêu.
-- **RTO — Recovery Time Objective:** thời lượng tối đa được phép để khôi phục khả năng phục vụ theo yêu cầu đã định nghĩa. Một bản khôi phục đúng dữ liệu nhưng mất nhiều giờ hơn RTO vẫn không đạt cam kết phục hồi.
+- **RPO — Recovery Point Objective:** maximum acceptable data loss measured in time or an equivalent commitment criterion. For example, a 15-minute RPO means targeting no more than 15 minutes of data loss from the failure; it does not mean the actual restore automatically hit that target.
+- **RTO — Recovery Time Objective:** maximum allowed duration to restore serviceability per defined requirements. A restore with perfect data taking hours past RTO still fails the recovery objective.
 
-Ngoài mục tiêu, cần ghi nhận **thực tế**: bản base backup nào, các WAL hoặc log nào đã áp dụng, mốc kết thúc phục hồi, timeline và trạng thái DB sau recovery. Với PostgreSQL point-in-time recovery (PITR), cấu hình thời điểm hoặc LSN phục hồi quyết định những thay đổi đã được phát lại. Cần phân biệt thời gian đồng hồ của ứng dụng, thời gian commit trên DB và thời gian ghi nhận ở nhà cung cấp bên ngoài.
+Beyond targets, record **actuals**: which base backup, which WAL or logs were applied, exact recovery end milestone, timeline, and post-recovery DB status. With PostgreSQL point-in-time recovery (PITR), the configured target timestamp or LSN governs which changes were replayed. Distinguish application wall-clock time, DB commit time, and external provider timestamps.
 
-Ví dụ sự cố xảy ra lúc 10:20, hệ thống được phục hồi đến trạng thái tương ứng khoảng 10:12:
+Example: an incident occurs at 10:20, and the system recovers to state around 10:12:
 
-| Sự kiện | Quan sát | Diễn giải |
+| Event | Observation | Interpretation |
 | --- | --- | --- |
-| Đơn hàng X commit lúc 10:05 | Có trong DB phục hồi | Phù hợp mốc khôi phục. |
-| Đơn hàng Y commit lúc 10:17 | Không có trong DB phục hồi | Có thể là mất dữ liệu theo RPO, cần đối soát/xử lý lại; không mặc nhiên là lỗi vật lý. |
-| Biên nhận thanh toán Y lúc 10:18 ở hệ thống bên ngoài | Nhà cung cấp báo thành công, DB không có Y | Là **sai lệch liên hệ hai hệ thống** cần quy trình hòa giải. |
-| Bản ghi Z có `created_at = 10:02` nhưng commit lúc 10:15 | Có thể không hiện diện | Cột `created_at` không phải bằng chứng chắc chắn về thứ tự commit. |
+| Order X committed at 10:05 | Present in recovered DB | Matches recovery point. |
+| Order Y committed at 10:17 | Missing from recovered DB | Potential data loss within RPO requiring reconciliation/replay; not automatically physical corruption. |
+| Payment receipt Y at 10:18 in external system | Provider reports success; DB lacks Y | **Cross-system divergence** requiring reconciliation workflow. |
+| Record Z has `created_at = 10:02` yet committed at 10:15 | May be absent | `created_at` column is not reliable proof of commit order. |
 
-Không nên dùng duy nhất `MAX(created_at)` để “chứng minh DB đã phục hồi đến 10:12”: timestamp ở hàng có thể do ứng dụng cấp, được sửa hoặc khác thời gian commit. Nên dùng metadata/phương tiện khôi phục đã được ghi nhận, cộng đối soát giao dịch có định danh bền vững.
+Never rely solely on `MAX(created_at)` to "prove the DB recovered up to 10:12": row timestamps may be app-supplied, edited, or differ from commit timestamps. Use recorded recovery metadata/tooling alongside reconciliation of transactions carrying durable IDs.
 
-**Một bất biến quan trọng:** đối chiếu phải áp dụng cho **cùng phạm vi dữ liệu, cùng phiên bản schema, cùng mốc thời gian logic**. So số hàng DB hôm nay với thống kê đã chụp sau điểm PITR sẽ tạo cảnh báo không có ý nghĩa nếu không hiệu chỉnh phạm vi.
+**An important invariant:** reconciliation must compare **the same data scope, same schema version, and same logical timestamp**. Comparing today’s DB row counts with stats captured past the PITR point produces meaningless noise unless scope is adjusted.
 
-## 3. Quy trình xác minh theo lớp
+## 3. Layered Verification Workflow
 
-Khuyến nghị phục hồi vào **môi trường kiểm tra biệt lập** trước khi chuyển lưu lượng. Tránh để instance phục hồi thử nghiệm tự kết nối đến hàng đợi, email, thanh toán hoặc cổng thông tin ngoài và gây tác động thật.
+Restore into an **isolated verification environment** before routing traffic. Prevent test-restored instances from connecting to live queues, email servers, payment gateways, or external portals and causing real side effects.
 
 ```mermaid
 flowchart TD
-    A["Xác định backup, RPO/RTO và mốc PITR"] --> B["Kiểm tra manifest, tệp và WAL theo loại backup"]
-    B --> C["Khôi phục vào môi trường biệt lập"]
-    C --> D["Kiểm tra startup, recovery log và cấu trúc vật lý"]
-    D --> E["Kiểm tra schema, constraint, index"]
-    E --> F["Kiểm tra quan hệ và bất biến nghiệp vụ"]
-    F --> G["Đối soát nguồn độc lập theo mốc khôi phục"]
-    G --> H["Smoke test ứng dụng Java và đo hiệu năng"]
-    H --> I{"Đủ bằng chứng và rủi ro được chấp nhận?"}
-    I -- "Chưa" --> J["Cách ly, điều tra, phục hồi hoặc sửa dữ liệu theo quy trình"]
-    I -- "Đạt" --> K["Phê duyệt chuyển lưu lượng và giám sát"]
+    A["Identify backup, RPO/RTO, and PITR target"] --> B["Verify manifest, files, and WAL per backup type"]
+    B --> C["Restore into isolated environment"]
+    C --> D["Check startup, recovery logs, and physical structure"]
+    D --> E["Check schema, constraints, indexes"]
+    E --> F["Check relationships and business invariants"]
+    F --> G["Reconcile independent sources at recovery point"]
+    G --> H["Run Java app smoke tests and check performance"]
+    H --> I{"Sufficient evidence and acceptable risk?"}
+    I -- "No" --> J["Isolate, investigate, recover or remediate data per runbook"]
+    I -- "Pass" --> K["Approve traffic cutover and monitor"]
 ```
 
-Mỗi bước nên ghi **PASS / FAIL / INCONCLUSIVE** kèm thời điểm, phiên bản công cụ, phạm vi kiểm tra và đường dẫn log/bằng chứng. `INCONCLUSIVE` phù hợp khi không đủ dữ liệu đối chiếu, thiếu quyền chạy công cụ hoặc chỉ kiểm tra một phần.
+Each step should record **PASS / FAIL / INCONCLUSIVE** along with timestamp, tool version, check scope, and log/evidence paths. `INCONCLUSIVE` fits when reconciliation data is missing, tool permissions are insufficient, or only a partial check ran.
 
-**Thứ tự có chủ đích:** trước hết chứng minh tập tệp phục hồi đáng tin và DB có thể mở; sau đó kiểm tra cấu trúc, dữ liệu và hợp đồng nghiệp vụ; cuối cùng mới thử luồng ứng dụng/đưa vào phục vụ. Nếu kiểm tra vật lý phát hiện lỗi nghiêm trọng, cần ưu tiên điều tra bản backup và hệ thống lưu trữ trước khi dựa vào các phép tổng hợp SQL có thể bỏ sót hàng.
+**Intentional ordering:** first prove the restored files are trustworthy and the DB opens; next verify structure, data, and business contracts; finally test application flows before cutover. If physical checks uncover severe errors, investigate backups and storage before trusting SQL aggregates that might skip corrupted rows.
 
-## 4. Kiểm tra bản sao lưu, WAL và tình trạng phục hồi
+## 4. Verifying Backups, WAL, and Recovery Status
 
-### 4.1. Phân biệt backup vật lý và backup logic
+### 4.1. Distinguishing Physical Backups and Logical Backups
 
-**Backup vật lý** của PostgreSQL chứa tệp cụm dữ liệu và cần cơ chế phục hồi WAL phù hợp để đạt trạng thái nhất quán. **Backup logic** như `pg_dump` chứa khai báo/schema và dữ liệu theo định dạng dump, được khôi phục bằng `psql` hoặc `pg_restore` tùy loại file. Công cụ xác minh của hai loại không giống nhau.
+PostgreSQL **physical backups** contain cluster data files and require WAL recovery mechanics to reach consistency. **Logical backups** such as `pg_dump` contain schema/data declarations in dump format, restored via `psql` or `pg_restore` depending on file type. Verification tools differ between the two.
 
-Với bản backup vật lý do `pg_basebackup` tạo **và có backup manifest**, có thể kiểm tra bản backup **trước** khi restore:
+For physical backups created by `pg_basebackup` **with a backup manifest**, verify the backup **before** restoring:
 
 ```bash
-# Ví dụ chạy trên bản backup vật lý có manifest, chưa mở thành DB.
+# Example run on a physical backup with manifest, prior to starting as a DB.
 pg_verifybackup /backups/postgres/base_2026_11_22
 ```
 
-`pg_verifybackup` so sánh tập tệp và nội dung với manifest, thực hiện những phép kiểm tra WAL trong phạm vi công cụ hỗ trợ. Tuy nhiên nó không chứng minh rằng toàn bộ chuỗi archive WAL cần cho mốc PITR đều có sẵn, không xác nhận bất biến nghiệp vụ và không thay thế thử restore thực tế. Nếu bản backup không có manifest hoặc được tạo bởi công cụ khác, cần dùng cơ chế kiểm tra do công cụ đó cung cấp.
+`pg_verifybackup` compares files and contents against the manifest and runs WAL checks supported by the tool. However, it does not prove the entire archived WAL chain needed for a PITR target is present, does not confirm business invariants, and does not replace an actual restore test. If the backup lacks a manifest or came from another tool, use that tool’s verification mechanism.
 
-Với backup logic định dạng custom/tar/directory, `pg_restore --list` có thể đọc danh mục đối tượng của dump:
+For custom/tar/directory logical backups, `pg_restore --list` inspects the dump’s table of contents:
 
 ```bash
-# Liệt kê danh mục của một file custom-format đã được tạo trước đó.
+# List catalog of a previously created custom-format dump file.
 pg_restore --list /backups/postgres/app_2026_11_22.dump
 ```
 
-Đọc được danh mục **không bảo đảm** mọi dữ liệu trong dump đều hợp lệ. Phải khôi phục thử vào database biệt lập và kiểm tra schema, dữ liệu, constraint và log lỗi; kết quả restore không thành công phải được xử lý như một lỗi kiểm tra.
+Reading the catalog **does not guarantee** all dump contents are valid. Test-restore into an isolated database and inspect schemas, data, constraints, and error logs; restore failures must be treated as verification failures.
 
-Trong cả hai trường hợp, ghi nhận danh tính backup, checksum nếu có, nguồn tạo, dung lượng, công cụ và phiên bản tương thích. Đối với PITR, kiểm tra có đủ base backup và chuỗi WAL cần thiết, phát hiện khoảng trống trong archive, và xem log thực tế của quá trình replay đến mốc đích.
+In both cases, record backup identity, checksums if present, origin, size, tool, and compatible versions. For PITR, confirm both base backup and required continuous WAL sequence exist, detect archive gaps, and review actual replay logs up to the target milestone.
 
-### 4.2. Xác nhận quá trình restore thực sự hoàn tất
+### 4.2. Confirming Restore Actually Completed
 
-Thu thập log của công cụ restore/PostgreSQL, mã thoát, phiên bản PostgreSQL, cấu hình recovery, đường dẫn dữ liệu và thông tin timeline. Kiểm tra hệ thống đã đạt trạng thái phục hồi được mong đợi và không còn lỗi phục hồi hoặc tệp thiếu được báo trong log.
+Collect logs from restore tools/PostgreSQL, exit codes, PostgreSQL version, recovery settings, data paths, and timeline info. Confirm the system reached the expected recovery state with no remaining recovery errors or missing files reported in logs.
 
-Sau khi instance khôi phục sẵn sàng phục vụ truy vấn đọc, thực hiện kiểm tra kết nối và thông tin cơ bản:
+Once the restored instance serves read queries, run basic connectivity and status checks:
 
 ```sql
 SELECT version();
@@ -128,46 +128,46 @@ SELECT pg_size_pretty(pg_database_size(current_database()))
        AS approximate_database_size;
 ```
 
-`pg_is_in_recovery() = TRUE` cho biết server vẫn ở chế độ recovery/standby; nó **không tự xác nhận đã replay đến đúng điểm PITR**. Giá trị FALSE cũng không chứng minh bản khôi phục đầy đủ. Hãy kết hợp với recovery log, cấu hình target, timeline và bằng chứng nguồn của bản backup.
+`pg_is_in_recovery() = TRUE` indicates the server remains in recovery/standby mode; it **does not by itself prove replay reached the exact PITR target**. `FALSE` does not prove completeness either. Combine with recovery logs, target config, timeline, and backup provenance.
 
-Kích thước database, số bảng hoặc việc kết nối thành công chỉ là chỉ dấu sanity. Một bảng bị thiếu một phần dữ liệu vẫn có thể có kích thước gần giống dự kiến.
+Database size, table counts, or successful login are only sanity indicators. A table missing part of its rows can still show a similar overall size.
 
-## 5. Kiểm tra toàn vẹn vật lý của bản khôi phục
+## 5. Checking Physical Integrity of the Restore
 
-### 5.1. Page checksum
+### 5.1. Page Checksums
 
-PostgreSQL có thể được cấu hình **data page checksums** ở cấp cụm. Khi được bật, checksum giúp phát hiện một số trường hợp trang dữ liệu bị biến đổi/hư hỏng. Checksum **không chứng minh nội dung nghiệp vụ đúng**, không chống được mọi dạng lỗi và không đồng nghĩa với kiểm tra toàn bộ bảng.
+PostgreSQL can be configured with cluster-wide **data page checksums**. When enabled, checksums help detect certain forms of data-page alteration/corruption. Checksums **do not prove business content is right**, do not catch every fault class, and do not replace full-table checks.
 
-Trên **bản sao cluster đã dừng hẳn** và có bật page checksums, công cụ quản trị có thể kiểm tra:
+On a **cleanly stopped cluster copy** with page checksums enabled, administrators can verify:
 
 ```bash
-# Chỉ dùng với bản sao PostgreSQL đã shutdown sạch;
-# không chạy trên instance đang phục vụ.
+# Use only on a cleanly shut down PostgreSQL copy;
+# never run against a live serving instance.
 pg_checksums --check -D /srv/pg-restore-cluster
 ```
 
-Nếu cluster không bật checksums, bước này không thể cung cấp bằng chứng tương ứng. Công cụ/phiên bản PostgreSQL cũng phải tương thích; không bật/tắt checksum hay dừng một DB đang phục vụ chỉ để chạy thử trên production khi chưa có kế hoạch vận hành.
+If the cluster does not enable checksums, this step cannot supply corresponding evidence. Tool and PostgreSQL versions must also match; never toggle checksums or stop a live production DB just to test without an operational plan.
 
-### 5.2. Kiểm tra bảng và chỉ mục bằng amcheck
+### 5.2. Checking Tables and Indexes with `amcheck`
 
-PostgreSQL có tiện ích `pg_amcheck` để chạy các phép kiểm tra khả dụng của extension `amcheck` trên heap và B-tree indexes. Trên **database đã khôi phục, đang chạy và được cô lập**:
+PostgreSQL provides `pg_amcheck` to run checks offered by the `amcheck` extension on heap and B-tree indexes. On an **isolated, running restored database**:
 
 ```bash
-# Ví dụ: kết nối đến database phục hồi theo cấu hình kết nối an toàn.
+# Example: connect to restored database using secure connection settings.
 pg_amcheck --database=app_restore
 ```
 
-Xem mã thoát và toàn bộ thông báo để định vị relation/index có vấn đề. Các công cụ kiểm tra chỉ bao phủ những dạng cấu trúc và thuật toán chúng hỗ trợ; **kết quả sạch không bảo đảm không còn bất kỳ lỗi vật lý nào**. Một index lỗi có thể cần xây dựng lại theo quy trình sau khi điều tra; đừng tự động `REINDEX`/sửa dữ liệu trên bản chứng cứ duy nhất trước khi lưu thông tin phục vụ phân tích nguyên nhân.
+Inspect exit codes and full output to pinpoint problematic relations/indexes. Inspection tools cover only the structures and algorithms they support; **clean results do not guarantee zero physical flaws remain**. A damaged index may require rebuilding per procedure after investigation; avoid blindly running `REINDEX`/modifying data on the sole forensic copy before preserving root-cause evidence.
 
-**Tách phạm vi công cụ:** `pg_verifybackup` kiểm tra một *bản backup* có manifest; `pg_checksums` kiểm tra page checksums của *cluster dừng* khi được bật; `pg_amcheck` kiểm tra các cấu trúc được hỗ trợ trên *database đang chạy*. Không dùng các lệnh thay thế lẫn nhau hoặc suy diễn rằng một lệnh đã kiểm tra mọi bảng, mọi constraint và mọi giao dịch.
+**Keep tool scopes distinct:** `pg_verifybackup` validates a *backup* with a manifest; `pg_checksums` checks page checksums on a *stopped cluster* when enabled; `pg_amcheck` checks supported structures on a *running database*. Never substitute one for another or assume one command audited every table, constraint, and transaction.
 
-## 6. Kiểm tra schema, constraint và index
+## 6. Checking Schemas, Constraints, and Indexes
 
-Một database có thể mở được nhưng có schema lệch với phiên bản mã Java hiện tại: thiếu cột, khóa ngoại chưa hợp lệ, unique index bị bỏ, kiểu dữ liệu đã thay đổi hoặc migration mới chạy được một phần.
+A database may open yet hold a schema out of sync with the current Java codebase: missing columns, unvalidated foreign keys, dropped unique indexes, altered column types, or partially applied migrations.
 
-Cần có **bản kê schema mong đợi** từ bản release/migration đã phát hành, thay vì suy ra rằng tất cả đối tượng còn trong DB đều đúng. Đối chiếu version migration, bảng, cột, kiểu, nullable, khóa chính, khóa ngoại, unique/exclusion constraint, index và extension cần dùng.
+Maintain an **expected schema manifest** from the deployed release/migration rather than assuming whatever objects exist in the DB are right. Cross-check migration versions, tables, columns, types, nullability, primary keys, foreign keys, unique/exclusion constraints, indexes, and required extensions.
 
-Với PostgreSQL, có thể tìm các `CHECK`/`FOREIGN KEY` được ghi nhận là chưa validate:
+In PostgreSQL, locate `CHECK`/`FOREIGN KEY` constraints marked unvalidated:
 
 ```sql
 SELECT
@@ -182,9 +182,9 @@ WHERE connamespace = 'public'::regnamespace
 ORDER BY table_name, constraint_name;
 ```
 
-Kết quả không rỗng **không tự kết luận dữ liệu hỏng**: `NOT VALID` có thể là trạng thái migration được chấp nhận tạm thời. Nhưng các hàng cũ chưa được chứng minh thỏa constraint đó. Phải so với kế hoạch schema và kiểm tra dữ liệu tương ứng.
+Non-empty results **do not automatically mean corrupted data**: `NOT VALID` can be a valid temporary migration state. However, older rows are not yet proven to satisfy those constraints. Cross-check against the schema plan and verify underlying data accordingly.
 
-Tìm index không sẵn sàng hoặc không hợp lệ:
+Locate indexes that are not ready or invalid:
 
 ```sql
 SELECT
@@ -197,13 +197,13 @@ WHERE NOT i.indisready OR NOT i.indisvalid
 ORDER BY table_name, index_name;
 ```
 
-Một chỉ mục chưa `VALID` có thể do quá trình build concurrent bị gián đoạn hoặc migration đang diễn ra. Nó cần được đối chiếu với manifest schema và trạng thái vận hành; không mặc định rằng mọi kết quả đều chỉ ra dữ liệu bảng đã sai.
+An index not yet `VALID` may stem from an interrupted concurrent build or ongoing migration. Reconcile against the schema manifest and operational state; never assume every hit means table data is wrong.
 
-**Không dùng kết quả `SELECT` thông thường để chứng minh index không có lỗi**; bộ tối ưu có thể chọn cách quét khác, hoặc truy vấn không chạm mọi trang. Để kiểm tra index, dùng công cụ chuyên dụng và phối hợp kiểm tra vật lý ở phần 5.
+**Never use ordinary `SELECT` results to prove an index is error-free**; the planner may choose a different scan, or queries may not touch every page. Check indexes using dedicated tools alongside physical checks from Section 5.
 
-## 7. Kiểm tra tính toàn vẹn quan hệ bằng SQL
+## 7. Checking Relational Integrity with SQL
 
-Ví dụ sau dùng hệ thống đơn hàng đơn giản, với giả định **không áp dụng giảm giá, thuế, phí vận chuyển hoặc hoàn tiền**. Tổng đơn hàng vì vậy phải bằng tổng số lượng nhân đơn giá của các dòng hàng.
+The examples below use a simple order schema assuming **no discounts, taxes, shipping fees, or refunds**. Each order’s total must therefore equal the sum of quantity times unit price across its lines.
 
 ```sql
 CREATE TABLE customer (
@@ -227,12 +227,12 @@ CREATE TABLE purchase_order_line (
 );
 ```
 
-**Đây là lược đồ minh họa quy tắc cần kiểm tra**, không phải yêu cầu tạo lại bảng trên database đã restore. Khi dùng với hệ thống thật, áp dụng truy vấn vào đúng tên bảng/cột và quy tắc giá thực tế. Những câu lệnh `CREATE TABLE` chỉ có tác dụng giải thích, không được chạy trên bản khôi phục cần bảo toàn bằng chứng.
+**This schema illustrates the rules to verify**, not an instruction to recreate tables on a restored database. In real systems, adapt queries to actual table/column names and pricing rules. `CREATE TABLE` statements here are purely explanatory and must not run on a restored copy whose evidence must be preserved.
 
-### 7.1. Phát hiện bản ghi con không còn bản ghi cha
+### 7.1. Detecting Child Records Without Parent Records
 
 ```sql
--- Những dòng đơn hàng không tìm được đơn hàng cha.
+-- Order lines missing a parent order.
 SELECT l.order_id, l.line_no
 FROM purchase_order_line AS l
 LEFT JOIN purchase_order AS o
@@ -241,9 +241,9 @@ WHERE o.id IS NULL
 ORDER BY l.order_id, l.line_no;
 ```
 
-Nếu FK được thực thi và validate đúng, cơ sở dữ liệu thường đã ngăn tình huống này. Nhưng kiểm tra trực tiếp vẫn hữu ích khi dữ liệu từng được nhập với constraint vô hiệu, đã qua migration đặc biệt hoặc khi cần chứng cứ độc lập.
+If FKs are enforced and validated properly, the database normally prevents this. Direct verification still helps when data was imported with constraints disabled, went through special migrations, or requires independent proof.
 
-Tương tự, đơn hàng không tìm được khách hàng:
+Similarly, orders missing a customer:
 
 ```sql
 SELECT o.id, o.customer_id
@@ -252,9 +252,9 @@ LEFT JOIN customer AS c ON c.id = o.customer_id
 WHERE c.id IS NULL;
 ```
 
-Nếu những truy vấn này trả hàng, cần cách ly và điều tra: đó có thể là dữ liệu nguồn đã sai trước backup, restore/migration thiếu dữ liệu, hoặc ràng buộc từng bị bỏ qua. Đừng tùy tiện xóa hàng con để “làm sạch kết quả” khi chưa xác định ảnh hưởng nghiệp vụ.
+If these queries return rows, isolate and investigate: source data may have predated constraints, restore/migration may lack data, or constraints were bypassed. Never blindly delete child rows to "clean results" without evaluating business impact.
 
-### 7.2. Kiểm tra trùng khóa nghiệp vụ
+### 7.2. Checking Duplicate Business Keys
 
 ```sql
 SELECT email_key, COUNT(*) AS duplicates
@@ -264,9 +264,9 @@ HAVING COUNT(*) > 1
 ORDER BY duplicates DESC;
 ```
 
-Nếu unique constraint hợp lệ và dữ liệu được ghi hợp lệ, truy vấn phải trả rỗng. Tuy nhiên **trùng theo nghiệp vụ** có thể khác trùng theo SQL: `A@Example.com` và `a@example.com` có thể cần chuẩn hóa giống nhau tùy chính sách. Khi đó nên kiểm tra khóa đã chuẩn hóa, collation và quy tắc app chứ không chỉ nhìn cột hiển thị.
+With a valid unique constraint and valid writes, this query should return empty. However, **business duplicates** can differ from SQL duplicates: `A@Example.com` and `a@example.com` may require identical normalization per policy. Check normalized keys, collations, and app rules rather than raw display columns alone.
 
-### 7.3. Đối chiếu tổng tiền lưu và tổng các dòng
+### 7.3. Reconciling Stored Totals Against Line Sums
 
 ```sql
 SELECT
@@ -281,12 +281,12 @@ HAVING o.total_amount IS DISTINCT FROM
 ORDER BY o.id;
 ```
 
-`IS DISTINCT FROM` so sánh an toàn với `NULL`, dù `total_amount` trong mô hình này là `NOT NULL`. `COALESCE` khiến đơn không có dòng có tổng tính bằng 0; nếu chính sách yêu cầu **mọi đơn phải có ít nhất một dòng**, cần thêm truy vấn phát hiện đơn rỗng. Với nghiệp vụ có thuế, voucher, phí vận chuyển hay hoàn tiền, phải điều chỉnh công thức; không gọi một chênh lệch hợp lệ là hỏng dữ liệu.
+`IS DISTINCT FROM` compares safely with `NULL`, even though `total_amount` is `NOT NULL` here. `COALESCE` gives orders without lines a computed total of 0; if policy mandates **every order has at least one line**, add a query detecting empty orders. For domains with taxes, vouchers, shipping, or refunds, adapt the formula; never flag valid differences as data corruption.
 
-### 7.4. Kiểm tra sự tồn tại bắt buộc của các tập con
+### 7.4. Checking Required Existence of Subsets
 
 ```sql
--- Nếu mọi đơn PAID theo chính sách phải có ít nhất một dòng.
+-- If every PAID order must have at least one line by policy.
 SELECT o.id
 FROM purchase_order AS o
 WHERE o.status = 'PAID'
@@ -297,34 +297,34 @@ WHERE o.status = 'PAID'
   );
 ```
 
-Các phép kiểm tra cần được **định nghĩa từ bất biến nghiệp vụ thực tế**. Ví dụ có hệ thống cho phép đơn chưa thanh toán không có dòng trong lúc soạn, nhưng không cho phép đơn đã thanh toán rỗng. Điều kiện kiểm tra phải phản ánh đúng vòng đời trạng thái.
+Checks must be **derived from actual business invariants**. For example, a system might permit draft unpaid orders with zero lines while forbidding empty paid orders. Verification rules must match the state lifecycle.
 
-## 8. Đối soát tính đầy đủ và giao dịch ngoài DB
+## 8. Reconciling Completeness and External Transactions
 
-Các phép kiểm tra SQL ở phần 7 có thể đều PASS nhưng vẫn chưa đủ. Nếu cả bảng `purchase_order` và `purchase_order_line` cùng thiếu một đơn hàng do PITR trước mốc commit, mọi khóa ngoại và tổng tiền của **những hàng còn lại** vẫn đúng.
+SQL checks in Section 7 can all PASS and still be incomplete. If both `purchase_order` and `purchase_order_line` omit an entire order due to PITR stopping before its commit, every foreign key and total among **remaining rows** still checks out.
 
-Để phát hiện phần đã mất, cần bằng chứng **độc lập với chính bản DB được khôi phục**:
+Detecting missing records requires evidence **independent of the restored DB itself**:
 
-- Nhật ký nhận yêu cầu với **request_id** bất biến, được lưu ở hệ thống có thời gian và retention xác định.
-- Mã giao dịch/biên nhận của nhà cung cấp thanh toán, ngân hàng hoặc hệ thống giao hàng.
-- Sự kiện trong hàng đợi hoặc outbox đã xuất ra môi trường ngoài DB với trạng thái xử lý đáng tin cậy.
-- Báo cáo kiểm toán, watermark hoặc số tổng hợp có chữ ký/hash được tạo **trước sự cố**, được bảo quản độc lập.
+- Request intake logs carrying immutable **`request_id`**, stored in a system with defined durability and retention.
+- Transaction IDs/receipts from payment providers, banks, or shipping systems.
+- Queue events or outbox messages already exported outside the DB with reliable processing records.
+- Signed/hashed audit reports, watermarks, or summaries generated **pre-incident** and stored independently.
 
-Ví dụ đối soát thanh toán:
+Payment reconciliation example:
 
-1. Xác định mốc khôi phục thực tế và danh sách `payment_id`/`request_id` bên nhà cung cấp trong khoảng cần đối soát.
-2. So sánh với bản ghi giao dịch đã phục hồi bằng khóa định danh bền vững, không chỉ bằng tổng tiền hoặc timestamp.
-3. Phân loại: đã có và khớp; có nhưng trạng thái/số tiền lệch; biên nhận ngoài có nhưng DB thiếu; DB có nhưng chưa đối chiếu được biên nhận ngoài.
-4. Với giao dịch ngoài đã xác nhận thành công nhưng DB thiếu, dùng workflow hòa giải/idempotency để tái tạo trạng thái hợp lệ **theo bằng chứng**, không tự ý gọi lại thao tác thu tiền.
-5. Lưu kết quả và quyết định nghiệp vụ cho từng trường hợp, bao gồm các trường hợp phải kiểm tra thủ công.
+1. Identify the actual recovery point and the provider’s list of `payment_id`/`request_id` in the reconciliation window.
+2. Match against recovered transaction records using durable keys, not amounts or timestamps alone.
+3. Classify: present and matching; present with mismatched status/amount; external receipt exists while DB lacks record; DB has record without matching external receipt.
+4. For externally confirmed successes missing from the DB, use reconciliation/idempotent workflows to reconstruct valid state **from evidence**, never blindly re-charging customers.
+5. Record outcomes and business decisions for every case, including items requiring manual review.
 
-Các đối soát phải chú ý **giao dịch đang dở tại mốc khôi phục** và hành vi bất đồng bộ: một request có thể đã được nhận nhưng chưa commit, một message có thể đã gửi nhưng trạng thái xử lý chưa được ghi, một refund có thể diễn ra sau khi bản backup được tạo.
+Reconciliations must account for **in-flight transactions at the recovery point** and asynchronous behavior: a request may have arrived without committing, a message may have published before its processing state saved, or a refund may have occurred after the backup snapshot.
 
-**So sánh số lượng bản ghi không đủ chứng minh tập bản ghi giống nhau.** Nếu cần so sánh phiên bản dữ liệu, hãy dùng khóa ổn định và đối chiếu từng thực thể hoặc hash/digest tạo từ dữ liệu được chuẩn hóa có thứ tự xác định. Digest phải được lưu độc lập trước sự cố và phải thống nhất cách biểu diễn kiểu số, `NULL`, Unicode và phiên bản schema. Một hash trùng hay số đếm trùng không thay thế mọi kiểm tra nghiệp vụ.
+**Comparing row counts alone does not prove identical datasets.** To compare data versions, use stable keys and compare per-entity or deterministic canonical digests. Pre-incident digests must be stored independently and standardize numeric formatting, `NULL`s, Unicode, and schema versions. Matching hashes or counts never replace all business checks.
 
-## 9. Kiểm tra ở tầng Java/JDBC
+## 9. Verification at the Java/JDBC Layer
 
-Một ứng dụng Java có thể chạy các truy vấn xác minh bằng **connection chỉ đọc** với snapshot nhất quán. Ví dụ dùng JDBC (Java 17+), áp dụng cho lược đồ đơn hàng ở phần 7:
+A Java application can execute verification queries over a **read-only connection** with a consistent snapshot. JDBC (Java 17+) example applied to Section 7’s order schema:
 
 ```java
 import javax.sql.DataSource;
@@ -348,7 +348,7 @@ public final class RestoreIntegrityVerifier {
 
     public FindingCounts verify() throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            // Thiết lập trước khi transaction bắt đầu.
+            // Configure before transaction begins.
             connection.setReadOnly(true);
             connection.setTransactionIsolation(
                     Connection.TRANSACTION_REPEATABLE_READ);
@@ -375,7 +375,7 @@ public final class RestoreIntegrityVerifier {
                     ) AS invalid_orders
                     """);
 
-                // Transaction chỉ đọc: kết thúc và nhả snapshot.
+                // Read-only transaction: end and release snapshot.
                 connection.rollback();
                 return new FindingCounts(orphans, wrongTotals);
             } catch (SQLException | RuntimeException error) {
@@ -405,83 +405,83 @@ public final class RestoreIntegrityVerifier {
 }
 ```
 
-**Cách sử dụng kết quả:** `FindingCounts.passed()` chỉ cho biết **hai phép kiểm tra minh họa** không tìm thấy lỗi trong snapshot đã đọc. Nó không đại diện cho chứng nhận toàn vẹn toàn database. Mỗi bất biến khác phải có câu truy vấn riêng và kết quả/cách giải thích phù hợp.
+**Using the result:** `FindingCounts.passed()` only indicates **these two illustrative checks** found no errors within the read snapshot. It does not certify integrity across the entire database. Every additional invariant needs its own query and proper interpretation.
 
-Với PostgreSQL, `REPEATABLE READ` giúp hai phép đếm thông thường sử dụng snapshot nhất quán. Nếu ứng dụng đang phục hồi thử nghiệm hoàn toàn biệt lập và đã đóng nhận ghi, nguy cơ dữ liệu thay đổi giữa các phép kiểm tra còn thấp hơn. `Connection.setReadOnly(true)` cần được xác nhận có hiệu lực trên DB/driver thực tế; nếu cần bảo đảm cứng, dùng quyền database chỉ đọc và mạng biệt lập. Không dùng account sản xuất có quyền ghi chỉ vì API JDBC gọi `setReadOnly`.
+In PostgreSQL, `REPEATABLE READ` gives both count queries a consistent snapshot. If the restored instance under test is completely isolated with writes disabled, the chance of concurrent changes between checks drops further. Verify that `Connection.setReadOnly(true)` is actually honored by the DB/driver; for hard guarantees, enforce read-only DB privileges and network isolation. Never connect with write-privileged production credentials simply because JDBC calls `setReadOnly`.
 
-Khi dữ liệu lớn, các câu `COUNT`/join toàn bảng có thể tốn tài nguyên. Cần lập kế hoạch quét, timeout, chỉ mục, batch theo khóa và có cơ chế ghi kết quả từng phần. Nếu kiểm tra theo nhiều batch, xác định cách giữ cùng snapshot hoặc chấp nhận/tài liệu hóa sự khác biệt; không so sánh những batch được chụp ở các thời điểm khác nhau mà khẳng định chúng cùng phản ánh một trạng thái.
+For large datasets, full-table `COUNT`/joins can be resource-heavy. Plan scan strategies, timeouts, indexes, key-range batching, and incremental result logging. When scanning in multiple batches, determine how to share one snapshot or document any drift; never compare batches captured at different timestamps while claiming they reflect a single state.
 
-**Phân loại lỗi cho pipeline kiểm tra:**
+**Outcome classification for verification pipelines:**
 
-| Kết quả | Diễn giải | Xử lý |
+| Outcome | Interpretation | Handling |
 | --- | --- | --- |
-| PASS | Phép kiểm tra chạy đủ phạm vi, không có vi phạm | Lưu bằng chứng và tiếp tục bước kế. |
-| FAIL | Phát hiện hàng/trang/constraint vi phạm hoặc chênh lệch cần xử lý | Dừng quyết định chuyển lưu lượng, điều tra nguyên nhân. |
-| INCONCLUSIVE | Timeout, lỗi kết nối, quyền hạn thiếu, mốc đối chiếu chưa đủ | Không đánh dấu PASS; chạy lại hoặc bổ sung bằng chứng. |
+| `PASS` | Check ran across full scope with zero violations | Save evidence and proceed to next step. |
+| `FAIL` | Detected violating rows/pages/constraints or discrepancies needing action | Halt traffic cutover decision; investigate root cause. |
+| `INCONCLUSIVE` | Timeouts, connection errors, missing permissions, insufficient reconciliation baseline | Do not mark `PASS`; rerun or gather missing evidence. |
 
-Không nên nuốt `SQLException`, biến timeout thành “0 hàng sai” hay tự động sửa dữ liệu khi phép kiểm tra đang chạy. Cần giữ log truy vấn, mã lỗi, thời điểm, định danh DB phục hồi và phạm vi kiểm tra nhưng hạn chế đưa thông tin nhạy cảm vào nhật ký.
+Never swallow `SQLException`, turn a timeout into "0 invalid rows," or mutate data automatically while checks run. Log queries, error codes, timestamps, restored DB IDs, and check scopes while keeping sensitive data out of logs.
 
-## 10. Smoke test ứng dụng và tính tương thích schema
+## 10. Application Smoke Tests and Schema Compatibility
 
-Sau khi kiểm tra dữ liệu bằng SQL, cần chứng minh **ứng dụng Java hiện tại** hiểu đúng schema được khôi phục:
+After SQL data verification, prove the **current Java application** works properly against the restored schema:
 
-1. Khởi động ứng dụng trên một **bản sao dùng cho thử nghiệm**, với cấu hình trỏ đến DB phục hồi thử và vô hiệu hóa tác động bên ngoài.
-2. Kiểm tra trạng thái migration/version tương ứng với bản release dự kiến; tránh tự động chạy migration ghi dữ liệu trên bản bằng chứng.
-3. Thử luồng **đọc**: lấy đơn hàng và các dòng, tìm theo khóa chính/unique key, phân trang, truy vấn dùng chỉ mục và dữ liệu Unicode.
-4. Thử luồng **ghi và rollback** trên một bản sao có thể bỏ đi: tạo đơn nhiều dòng, cố tình gây lỗi giữa transaction rồi xác nhận không có dữ liệu ghi nửa chừng.
-5. Thử xử lý reconnect, pool connection, transaction timeout và logic retry/idempotency cho giao dịch có thể bị gọi lại.
-6. Đánh giá lại kế hoạch truy vấn, thống kê bảng, kích thước chỉ mục và độ trễ: sau restore, cache/stats/index có thể khác môi trường gốc, khiến truy vấn hợp lệ nhưng chậm.
+1. Boot the application against a **disposable test copy** pointed at the test-restored DB with external side effects disabled.
+2. Verify migration/version status matches the target release; avoid auto-running write migrations onto the forensic copy.
+3. Exercise **read** flows: fetch orders and lines, primary/unique key lookups, pagination, indexed queries, and Unicode data.
+4. Exercise **write and rollback** flows on a disposable copy: create multi-line orders, inject a mid-transaction error, and confirm no half-written data persists.
+5. Exercise reconnect handling, connection pools, transaction timeouts, and retry/idempotency logic for replayable calls.
+6. Re-evaluate query plans, table statistics, index sizes, and latency: post-restore, caches/stats/indexes may differ from the original host, leaving valid queries slow.
 
-**Không dùng smoke test ghi để thay đổi bản khôi phục lưu làm chứng cứ.** Nếu cần sửa schema, `ANALYZE`, `REINDEX` hoặc chạy migration, hãy làm trên bản sao phù hợp sau khi đã giữ lại trạng thái và log ban đầu, kèm phê duyệt/phương án có thể kiểm chứng.
+**Never use write smoke tests to mutate the forensic restored copy preserved as evidence.** If schema fixes, `ANALYZE`, `REINDEX`, or migrations are required, run them on an approved copy after preserving initial state and logs, backed by verifiable review/approval.
 
-Kiểm tra quyền truy cập cũng là một phần của khả năng phục vụ: ứng dụng có thể đọc dữ liệu nhưng thất bại khi chạy prepared statement hoặc `INSERT` vì thiếu quyền bảng, sequence, schema hoặc extension. Mặt khác, khôi phục không được vô tình mở rộng quyền truy cập hoặc làm lộ backup chứa dữ liệu cá nhân.
+Checking permissions is also part of readiness: an app may read successfully yet fail on prepared statements or `INSERT`s due to missing table, sequence, schema, or extension grants. Conversely, recovery must never inadvertently widen access or expose backups holding personal data.
 
-## 11. Thế nào là đủ để chuyển hệ thống trở lại phục vụ?
+## 11. When Is It Ready to Return to Service?
 
-Quyết định chuyển lưu lượng nên dựa trên **tiêu chí đã thống nhất trước**, ví dụ:
+The cutover decision should follow **pre-agreed criteria**, such as:
 
-| Tiêu chí | Bằng chứng tối thiểu |
+| Criterion | Minimum evidence |
 | --- | --- |
-| Mốc phục hồi phù hợp mục tiêu | Backup/restore log, điểm PITR, phần dữ liệu được xác định nằm ngoài phạm vi và đánh giá RPO thực tế. |
-| Backup và cấu trúc vật lý khả dụng | Manifest/kiểm tra tệp khi áp dụng; kiểm tra vật lý theo khả năng công cụ; không còn lỗi nghiêm trọng chưa giải thích. |
-| Schema hợp lệ | Migration/version, constraints và indexes đúng kỳ vọng; danh sách `NOT VALID`/index invalid có giải thích. |
-| Quan hệ và nghiệp vụ đúng | Kết quả các truy vấn bất biến quan trọng, số lượng vi phạm bằng 0 hoặc ngoại lệ được phê duyệt/đối soát cụ thể. |
-| Đối soát hệ thống ngoài | Danh sách giao dịch thiếu/lệch theo request ID, trạng thái xử lý và người chịu trách nhiệm. |
-| Ứng dụng Java hoạt động | Smoke test trên bản sao, kiểm tra transaction, quyền, cấu hình, hàng đợi và kết nối. |
-| Khả năng vận hành | RTO thực tế, tốc độ truy vấn, cảnh báo sau chuyển đổi, kế hoạch rollback/fallback và người xác nhận. |
+| Recovery point fits target | Backup/restore logs, PITR point, identified out-of-scope data window, and actual RPO assessment. |
+| Backups and physical structures usable | Manifest/file checks where applicable; tool-supported physical checks; zero unexplained critical errors. |
+| Valid schema | Migrations/versions, constraints, and indexes match expectations; any `NOT VALID`/invalid indexes explained. |
+| Relational and business integrity holds | Results of key invariant queries, zero violations or explicitly approved/reconciled exceptions. |
+| External system reconciliation | List of missing/divergent transactions by request ID, handling status, and owner. |
+| Java application operational | Smoke tests on copy, transaction, permission, config, queue, and connectivity checks. |
+| Operational readiness | Actual RTO, query latency, post-cutover alerts, rollback/fallback plan, and sign-off owner. |
 
-**Bản báo cáo tối thiểu** nên ghi: `restore_run_id`, định danh/timestamp của backup, mốc PITR/timeline, phiên bản DB và application, môi trường, công cụ và lệnh đã dùng, các truy vấn kiểm tra, phạm vi/bộ lọc, số lượng lỗi theo từng bất biến, mã thoát/log, kết quả đối soát, đánh giá RPO/RTO, ngoại lệ còn mở và quyết định cuối cùng.
+**A minimal report** should capture: `restore_run_id`, backup ID/timestamp, PITR target/timeline, DB and app versions, environment, tools and commands run, verification queries, scope/filters, violation counts per invariant, exit codes/logs, reconciliation outcomes, RPO/RTO evaluation, open exceptions, and final decision.
 
-Nếu gặp FAIL hoặc INCONCLUSIVE đối với một bất biến quan trọng, cần tiếp tục điều tra; không nên đánh dấu “đã toàn vẹn” chỉ vì dashboard và endpoint health đều xanh. Việc sửa sai thường là một **quy trình phục hồi nghiệp vụ** có kiểm soát: chọn lại backup tốt hơn, replay WAL đúng mốc, phục hồi bản ghi từ nguồn độc lập hoặc chạy script sửa có kiểm chứng và đối soát sau sửa.
+If a critical invariant reports `FAIL` or `INCONCLUSIVE`, continue investigating; never stamp "integrity verified" merely because dashboards and health endpoints turn green. Remediation is normally a **controlled recovery workflow**: picking a better backup, replaying WAL to the right milestone, reconstructing records from independent sources, or running reviewed repair scripts with post-repair reconciliation.
 
-## 12. Thực hành: xác minh phục hồi hệ thống đơn hàng
+## 12. Practice: Verifying Recovery of an Order System
 
-**Bối cảnh:** tại 14:20, hệ thống đơn hàng gặp lỗi ổ lưu trữ. Đội vận hành khôi phục một bản backup và WAL vào database `app_restore`, ước tính đạt trạng thái khoảng 14:12. Nhà cung cấp thanh toán có thể đã ghi nhận các giao dịch giữa 14:12 và 14:20.
+**Context:** at 14:20, an order system suffers storage drive failure. Operations restores a backup and WAL into database `app_restore`, estimating state around 14:12. The payment provider may have processed transactions between 14:12 and 14:20.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Lập bảng xác minh `RPO`, `RTO` và mốc recovery dựa vào bằng chứng backup/WAL, không dựa riêng vào `MAX(created_at)`.
-2. Xác định backup là loại vật lý hay logic. Chọn công cụ kiểm tra phù hợp và nêu giới hạn của từng công cụ.
-3. Kiểm tra database mở được, đọc được schema, trạng thái các constraint/index cần thiết, và chạy phép kiểm tra vật lý theo tính năng được bật.
-4. Áp dụng ba truy vấn trong phần 7: orphan order lines, trùng khóa nghiệp vụ và tổng tiền đơn hàng lệch. Ghi rõ giả định nghiệp vụ về giá, giảm giá và thuế.
-5. So sánh `request_id` hoặc `payment_id` giữa DB phục hồi với danh sách biên nhận độc lập; lập danh sách giao dịch cần hòa giải thay vì thực hiện thanh toán lại tự động.
-6. Chạy bộ JDBC read-only verifier và một số smoke test trên bản sao có thể bỏ đi; phân loại PASS/FAIL/INCONCLUSIVE.
-7. Viết báo cáo kết luận có bằng chứng, phần chưa xác minh, rủi ro và phương án xử lý trước khi mở traffic.
+1. Build an `RPO`, `RTO`, and recovery-point verification table grounded in backup/WAL evidence rather than `MAX(created_at)` alone.
+2. Determine whether the backup is physical or logical. Choose appropriate verification tools and note each tool’s limits.
+3. Verify the database opens, read schema, constraint/index status, and run enabled physical checks.
+4. Apply the three queries from Section 7: orphan order lines, duplicate business keys, and mismatched order totals. State business assumptions regarding pricing, discounts, and taxes.
+5. Compare `request_id` or `payment_id` between the recovered DB and independent receipts; build a reconciliation list rather than automatically re-charging payments.
+6. Run the read-only JDBC verifier and smoke tests on a disposable copy; classify `PASS`/`FAIL`/`INCONCLUSIVE`.
+7. Write a conclusion report documenting evidence, unverified gaps, risks, and remediation plans before reopening traffic.
 
-**Câu hỏi tự đánh giá**
+**Self-Assessment Questions**
 
-1. Vì sao `pg_verifybackup` PASS chưa chứng minh toàn vẹn nghiệp vụ sau khôi phục?
-2. Tại sao trạng thái `pg_is_in_recovery() = FALSE` không đủ xác nhận đúng mốc PITR?
-3. Nếu tất cả FK và unique constraint đều hợp lệ, vẫn có thể thiếu nguyên một đơn hàng không? Vì sao?
-4. Khi nào kết quả “thiếu bản ghi” phản ánh RPO thay vì hư hỏng? Cần bằng chứng gì để phân biệt?
-5. Vì sao cần kiểm tra `convalidated` và `indisvalid` khi đối chiếu schema?
-6. Khi kiểm tra tổng giá đơn hàng, vì sao phải chốt cách tính thuế, giảm giá và phí vận chuyển trước?
-7. Những tình huống nào pipeline kiểm tra phải trả `INCONCLUSIVE` thay vì `PASS`?
-8. Tại sao thao tác sửa dữ liệu hoặc chạy migration trên bản khôi phục duy nhất có thể gây khó cho điều tra nguyên nhân?
-9. Nếu nhà cung cấp thanh toán báo “thành công” nhưng DB không có payment, quy trình an toàn hơn việc gọi lại thanh toán là gì?
+1. Why does `pg_verifybackup` passing not prove post-recovery business integrity?
+2. Why is `pg_is_in_recovery() = FALSE` insufficient to confirm the right PITR milestone?
+3. If all FKs and unique constraints pass, can an entire order still be missing? Why?
+4. When does a "missing record" finding reflect RPO rather than corruption? What evidence distinguishes them?
+5. Why check `convalidated` and `indisvalid` when verifying schema?
+6. When checking order totals, why must tax, discount, and shipping rules be confirmed first?
+7. Under what conditions must a verification pipeline return `INCONCLUSIVE` instead of `PASS`?
+8. Why can editing data or running migrations on the sole restored copy hinder root-cause investigation?
+9. If the payment provider reports "succeeded" while the DB has no payment record, what workflow is safer than re-calling payment?
 
-## Ghi nhớ
+## Takeaways
 
-**Kiểm tra tính toàn vẹn sau khi khôi phục là một bài toán nhiều lớp.** Phải xác định chính xác mốc dữ liệu cần có, xác minh bản backup và quá trình recovery, kiểm tra cấu trúc vật lý, schema, quan hệ, bất biến nghiệp vụ, rồi đối soát bằng chứng độc lập cho những giao dịch ở ranh giới PITR. Mỗi phép kiểm tra đều có phạm vi và giới hạn; “DB mở được” hay “không thấy lỗi ở một truy vấn” không đồng nghĩa đã kiểm chứng toàn diện.
+**Post-recovery integrity verification is a multi-layered problem.** You must establish the target data milestone, verify backups and recovery execution, inspect physical structures, schemas, relationships, and business invariants, and reconcile independent evidence for transactions along the PITR boundary. Every check has defined scope and limits; "the DB opened" or "one query showed no errors" does not equal comprehensive verification.
 
-Với ứng dụng Java, hãy giữ môi trường xác minh biệt lập, dùng truy vấn có transaction và snapshot phù hợp, ghi nhận lỗi một cách có thể kiểm toán, chỉ thử ghi trên bản sao và tránh lặp tác động ngoài DB khi kết quả commit chưa chắc chắn. Chỉ đưa hệ thống trở lại phục vụ khi các bất biến quan trọng, mục tiêu phục hồi và kế hoạch xử lý sai lệch đều đã được đánh giá bằng bằng chứng.
+For Java applications, keep verification environments isolated, execute queries inside transactions with suitable snapshots, log failures auditably, run write tests only on disposable copies, and avoid repeating external side effects when commit outcomes are uncertain. Return the system to service only once critical invariants, recovery targets, and discrepancy-handling plans are backed by evidence.

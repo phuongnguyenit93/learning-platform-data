@@ -1,26 +1,26 @@
-# Chạy bộ kiểm thử dữ liệu cũ trước khi triển khai cấu hình mới
+# Running a Legacy Data Test Suite Before Deploying New Configurations
 
-Khi thay đổi cấu hình Jackson hoặc nâng cấp `jackson-core`, `jackson-databind` và các module dataformat, dữ liệu JSON đã lưu từ những phiên bản ứng dụng trước có thể được đọc hoặc ghi theo cách khác. Một cấu hình mới có thể làm thay đổi tên field, cách xử lý null, enum, ngày giờ, kiểu số, unknown property, polymorphic type hoặc giới hạn parser. Những thay đổi này đôi khi không làm ứng dụng khởi động thất bại; chúng chỉ xuất hiện khi một file cũ, message trong queue hoặc record lịch sử được đọc lại.
+When changing Jackson configuration or upgrading `jackson-core`, `jackson-databind`, and dataformat modules, JSON data saved from previous application versions may be read or written differently. A new configuration can alter field names, null handling, enums, dates/times, numeric types, unknown properties, polymorphic types, or parser limits. These changes sometimes do not prevent the application from starting; they surface only when an old file, queued message, or historical record is read back.
 
-Trước khi triển khai cấu hình mới, cần chạy một **bộ kiểm thử dữ liệu cũ (legacy data compatibility suite)**: tập payload đại diện cho các phiên bản đã phát hành, kèm kết quả mong đợi và test tự động chạy bằng cấu hình ứng viên. Mục tiêu là xác nhận ứng dụng mới vẫn hiểu dữ liệu cần hỗ trợ, đồng thời output mới không phá consumer còn được hỗ trợ.
+Before deploying a new configuration, run a **legacy data compatibility suite**: a corpus of payloads representing previously released versions, paired with expected outcomes and automated tests run against the candidate configuration. The goal is to confirm the new application still understands data it must support, while new output does not break supported consumers.
 
-Kiểm thử dữ liệu cũ khác với kiểm thử một mapper mới trên object mới tạo. Một test round-trip dùng cùng mapper có thể thành công dù format đã thay đổi theo cách khiến dữ liệu lịch sử hoặc service cũ không đọc được. Cần giữ fixture độc lập, kiểm tra semantics sau deserialize và xác nhận chiều tương thích mà hệ thống cam kết.
+Testing legacy data differs from testing a new mapper on freshly created objects. A round-trip test using the same mapper can pass even when the format changed in a way that breaks historical data or older services. Maintain independent fixtures, assert post-deserialization semantics, and verify every compatibility direction your system promises.
 
-## 1. Vì sao phải kiểm thử dữ liệu cũ trước khi nâng cấp?
+## 1. Why Test Legacy Data Before Upgrading?
 
-Jackson là một phần của wire contract nếu ứng dụng lưu JSON, gửi message hoặc trao đổi dữ liệu với service khác. Cùng một Java class có thể được serialize thành JSON khác nhau khi thay đổi:
+Jackson forms part of the wire contract whenever an application persists JSON, sends messages, or exchanges data with other services. The same Java class can serialize to different JSON when changing:
 
-- `ObjectMapper` feature hoặc `JsonFactory` feature.
-- Jackson version hoặc module version.
-- Naming strategy, annotation hoặc mix-in.
-- Custom serializer/deserializer.
-- Java Time module và date/time settings.
-- Enum representation và coercion policy.
-- Inclusion/null policy.
-- Polymorphic typing và type metadata.
-- Parser strictness, duplicate detection, trailing-token checks hoặc input constraints.
+- `ObjectMapper` features or `JsonFactory` features.
+- Jackson version or module versions.
+- Naming strategies, annotations, or mix-ins.
+- Custom serializers/deserializers.
+- Java Time module and date/time settings.
+- Enum representations and coercion policies.
+- Inclusion/null policies.
+- Polymorphic typing and type metadata.
+- Parser strictness, duplicate detection, trailing-token checks, or input constraints.
 
-Ví dụ, phiên bản cũ ghi enum bằng tên constant:
+For example, an older version wrote an enum using its constant name:
 
 ```json
 {
@@ -28,49 +28,49 @@ Ví dụ, phiên bản cũ ghi enum bằng tên constant:
 }
 ```
 
-Sau khi đổi cấu hình, writer có thể ghi `"in-progress"`, còn reader mới có thể chỉ nhận `"IN_PROGRESS"`. Object vừa tạo trong test nội bộ vẫn có thể round-trip nếu writer và reader mới dùng cùng quy tắc, nhưng dữ liệu cũ hoặc consumer cũ sẽ không hiểu output mới.
+After a config change, the new writer might emit `"in-progress"`, while the new reader might accept only `"in-progress"`. Freshly constructed objects in internal tests will still round-trip if the new writer and reader share the same rule, yet legacy data or older consumers will fail to understand the output.
 
-Một ví dụ khác là đổi timestamp từ epoch milliseconds sang ISO-8601. Cả hai đều có thể parse thành kiểu thời gian, nhưng nếu consumer cũ hiểu số là milliseconds thì chuỗi mới không còn tương thích. Đó là thay đổi contract dù code compile và unit test thông thường vẫn pass.
+Another example is changing timestamps from epoch milliseconds to ISO-8601. Both parse into a time type, yet if an old consumer expects a number representing milliseconds, the new string is incompatible. That is a contract break even though code compiles and standard unit tests pass.
 
-## 2. Xác định phạm vi tương thích trước khi chạy test
+## 2. Defining Compatibility Scope Before Running Tests
 
-Không phải mọi ứng dụng đều cần hỗ trợ mọi payload từng tồn tại. Trước tiên, xác định dữ liệu nào phải tiếp tục đọc được và consumer nào phải tiếp tục đọc output mới.
+Not every application needs to support every payload that ever existed. First define which stored data must remain readable and which consumers must keep understanding new output.
 
-Các nguồn dữ liệu thường cần đưa vào corpus:
+Data sources commonly included in the corpus:
 
-- JSON file đã lưu trong database, object storage hoặc filesystem.
-- Message còn tồn tại trong broker, retry queue hoặc dead-letter queue.
-- Event lịch sử được replay để dựng lại projection.
-- Request/response mẫu từ client đang được hỗ trợ.
-- Snapshot hoặc export do các bản ứng dụng trước tạo ra.
-- Payload từ hệ thống đối tác có chu kỳ nâng cấp chậm.
-- Fixture cũ đang được dùng trong integration/contract tests.
+- JSON files stored in databases, object storage, or filesystems.
+- Messages sitting in brokers, retry queues, or dead-letter queues.
+- Historical events replayed to rebuild projections.
+- Sample requests/responses from supported clients.
+- Snapshots or exports generated by previous application releases.
+- Payloads from partner systems with slower upgrade cycles.
+- Legacy fixtures already used in integration/contract tests.
 
-Ghi rõ khoảng version cần hỗ trợ, ví dụ: đọc được payload từ ba release gần nhất; output mới phải được consumer hiện tại và release trước đó đọc được; dữ liệu trước một mốc migration không còn được hỗ trợ nếu đã có chuyển đổi chính thức.
+Explicitly document the supported version window—for instance: read payloads from the last three releases; new output must remain readable by current and previous consumer releases; data predating a formal migration milestone is no longer supported if officially converted.
 
-### 2.1. Bốn câu hỏi tương thích
+### 2.1. Four Compatibility Questions
 
-| Câu hỏi | Ý nghĩa | Ví dụ kiểm tra |
+| Question | Meaning | Test Example |
 |---|---|---|
-| New reader đọc old data? | Reader mới phải hiểu payload đã lưu trước đây | V1 fixture → candidate mapper |
-| Old reader đọc new output? | Consumer cũ có hiểu dữ liệu writer mới không? | Candidate writer → mapper/consumer V1 |
-| New reader đọc new output? | Cấu hình mới hoạt động bình thường | Candidate writer → candidate reader |
-| Old reader đọc old output? | Baseline lịch sử vẫn được tái lập | V1 writer → V1 reader |
+| Can the new reader read old data? | New reader must understand previously stored payloads | V1 fixture → candidate mapper |
+| Can the old reader read new output? | Do old consumers understand what the new writer emits? | Candidate writer → V1 mapper/consumer |
+| Can the new reader read new output? | Does the new configuration work normally? | Candidate writer → candidate reader |
+| Can the old reader read old output? | Is the historical baseline still reproducible? | V1 writer → V1 reader |
 
-Không phải hệ thống nào cũng cần cả bốn chiều. Nhưng phải ghi rõ chiều nào là yêu cầu bắt buộc, chiều nào chỉ để tham khảo và chiều nào không được hỗ trợ.
+Not every system requires all four directions. Document which directions are mandatory, which are informational, and which are unsupported.
 
-### 2.2. Backward compatibility và forward compatibility
+### 2.2. Backward Compatibility vs. Forward Compatibility
 
-- **Backward compatibility:** phiên bản mới đọc được dữ liệu do phiên bản cũ tạo ra.
-- **Forward compatibility:** phiên bản cũ đọc được dữ liệu do phiên bản mới tạo ra.
+- **Backward compatibility:** the new version can read data produced by older versions.
+- **Forward compatibility:** older versions can read data produced by the new version.
 
-Đối với dữ liệu lưu lâu dài, backward compatibility thường rất quan trọng vì reader mới phải mở được record cũ. Với rolling deployment, forward compatibility cũng quan trọng: trong một khoảng thời gian, instance cũ có thể nhận message do instance mới phát ra.
+For long-lived persisted data, backward compatibility is critical because new readers must open old records. For rolling deployments, forward compatibility also matters: temporarily, old instances may receive messages emitted by new instances.
 
-Nếu deployment bảo đảm mọi consumer được nâng cấp trước producer, có thể không cần forward compatibility trong thời gian đó. Nhưng thứ tự rollout phải được bảo đảm bằng quy trình triển khai và kiểm thử, không nên dựa vào giả định.
+If deployment ensures all consumers upgrade before producers, forward compatibility may not be required during that transition. However, that rollout order must be enforced by deployment pipelines and tests, never assumed.
 
-## 3. Tạo corpus dữ liệu lịch sử có version
+## 3. Building a Versioned Historical Data Corpus
 
-Một corpus tốt gồm nhiều payload nhỏ, có tên và metadata rõ ràng. Ví dụ:
+A good corpus consists of small, well-named payloads with clear metadata. Example:
 
 ```text
 src/test/resources/legacy-json/
@@ -92,22 +92,22 @@ src/test/resources/legacy-json/
     trailing-root-value.json
 ```
 
-Tên fixture nên thể hiện phiên bản producer hoặc loại tình huống, không chỉ là `test1.json`. Nếu nhiều service tạo cùng event type, ghi rõ producer/service trong metadata.
+Fixture names should reflect the producer version or scenario, not generic names like `test1.json`. If multiple services emit the same event type, record the producer/service in metadata.
 
-### 3.1. Mỗi fixture cần có thông tin nguồn gốc
+### 3.1. Every Fixture Needs Provenance Information
 
-README hoặc manifest của corpus nên ghi:
+The corpus README or manifest should document:
 
 - Event/API type.
-- Producer version hoặc schema version.
-- Jackson version và các module liên quan nếu biết.
-- Ngày hoặc release tạo fixture.
-- Nội dung fixture được lấy từ đâu (synthetic, integration test hay bản sao đã ẩn danh).
-- Kết quả semantics mong đợi.
-- Các field đặc biệt: null, absent, enum cũ, timestamp, decimal, binary hoặc extension.
-- Reader version tối thiểu cần hỗ trợ.
+- Producer version or schema version.
+- Jackson version and relevant modules if known.
+- Date or release when the fixture was created.
+- Where the fixture came from (synthetic, integration test, or anonymized copy).
+- Expected semantic outcome.
+- Notable fields: `null`, absent, old enums, timestamps, decimals, binaries, or extensions.
+- Minimum reader version required to support it.
 
-Ví dụ metadata mô tả fixture:
+Example fixture metadata:
 
 ```yaml
 id: order-created-v1-null-shipping
@@ -121,71 +121,71 @@ expected:
 compatibility: must-read
 ```
 
-Đây chỉ là ví dụ cách mô tả. Không cần đưa metadata vào chính JSON payload nếu contract không yêu cầu.
+This is an illustrative description format. Do not embed metadata inside the JSON payload itself if the contract does not permit it.
 
-### 3.2. Giữ fixture độc lập với code đang kiểm thử
+### 3.2. Keep Fixtures Independent of the Code Under Test
 
-Không regenerate toàn bộ corpus bằng mapper ứng viên mỗi khi test chạy. Nếu làm vậy, test có thể tự cập nhật expected data theo implementation mới và không còn phát hiện thay đổi ngoài ý muốn.
+Do not regenerate the entire corpus using the candidate mapper on each test run. Doing so causes tests to rewrite expected data to match the new implementation and stop catching unintended shifts.
 
-Fixture nên được tạo từ một nguồn đã biết:
+Fixtures should originate from a known source:
 
-- Artifact từ release cũ đã được lưu.
-- Test fixture được commit từ thời điểm contract được chốt.
-- Payload do producer độc lập tạo ra.
-- Dữ liệu production đã được ẩn danh và phê duyệt sử dụng.
+- Artifacts captured from previously released builds.
+- Test fixtures committed when the contract was finalized.
+- Payloads generated by an independent producer.
+- Production data anonymized and approved for test use.
 
-Khi cần cập nhật fixture, thực hiện thay đổi có chủ đích, ghi nguồn và review diff như một thay đổi contract.
+When fixtures legitimately need updates, change them deliberately, document the source, and review diffs as contract changes.
 
-## 4. Bảo vệ dữ liệu thật khi xây dựng corpus
+## 4. Protecting Real Data When Building the Corpus
 
-Payload production có thể chứa email, số điện thoại, token, địa chỉ, thông tin tài chính hoặc dữ liệu cá nhân. Không đưa nguyên dữ liệu nhạy cảm vào repository chỉ để làm fixture.
+Production payloads can contain emails, phone numbers, tokens, addresses, financial records, or personal data. Never copy raw sensitive data into a repository just for fixtures.
 
-Các lựa chọn an toàn hơn:
+Safer options:
 
-- Tạo synthetic fixture có cùng cấu trúc và edge case.
-- Ẩn danh hoặc thay thế dữ liệu định danh trước khi lưu.
-- Loại bỏ password, access token, secret, session ID và thông tin xác thực.
-- Giữ kích thước, kiểu và trạng thái null/absent cần kiểm thử sau khi ẩn danh.
-- Lưu fixture nhạy cảm trong môi trường test được kiểm soát nếu không thể tạo synthetic equivalent.
-- Không ghi toàn bộ payload vào CI log khi test thất bại.
+- Author synthetic fixtures with identical structure and edge cases.
+- Anonymize or replace identifying fields before saving.
+- Strip passwords, access tokens, secrets, session IDs, and credentials.
+- Preserve sizes, types, and null/absent states under test after anonymization.
+- Store sensitive fixtures in a restricted test environment if synthetic equivalents are impossible.
+- Do not dump entire payloads to CI logs when tests fail.
 
-Ẩn danh phải giữ các đặc tính quan trọng của dữ liệu. Ví dụ, nếu test cần xác nhận Unicode, không thay mọi tên thành ASCII. Nếu test cần một string dài sát giới hạn, giữ độ dài nhưng thay nội dung.
+Anonymization must preserve important data properties. For example, if a test checks Unicode handling, do not replace every name with ASCII. If a test checks a string near a length limit, preserve its length while replacing its contents.
 
-## 5. Chụp baseline bằng cấu hình hiện tại
+## 5. Capturing a Baseline with the Current Configuration
 
-Trước khi đổi cấu hình, chạy corpus với mapper hiện tại để biết trạng thái baseline. Lưu lại:
+Before altering settings, run the corpus against the current mapper to record the baseline. Save:
 
-- Fixture nào deserialize thành công.
-- DTO/domain values sau khi đọc.
-- Fixture nào cố ý bị từ chối.
-- JSON output của các object mẫu nếu cần so sánh writer.
-- Warning, coercion hoặc deprecated behavior đã biết.
-- Thời gian parse/serialize nếu hiệu năng là mục tiêu nâng cấp.
+- Which fixtures deserialize successfully.
+- Resulting DTO/domain values after reading.
+- Which fixtures are intentionally rejected.
+- JSON output of sample objects if writer comparison is needed.
+- Known warnings, coercions, or deprecated behaviors.
+- Parse/serialization timings if performance is an upgrade goal.
 
-Baseline giúp phân biệt regression mới với lỗi đã tồn tại. Nếu fixture đã fail ở cấu hình hiện tại, không nên quy lỗi đó cho thay đổi mới; ghi nhận trạng thái và quyết định có sửa trong cùng đợt hay không.
+The baseline separates new regressions from pre-existing failures. If a fixture already fails under the current configuration, do not blame the new change; document its status and decide whether to fix it in the same release.
 
-### 5.1. Cố định mapper cũ trong test
+### 5.1. Pinning the Old Mapper in Tests
 
-Có thể tạo hai mapper factory trong cùng test suite nếu đang so sánh cấu hình trên cùng Jackson runtime:
+You can instantiate two mapper factories in the same test suite if comparing configurations on the same Jackson runtime:
 
 ```java
 ObjectMapper oldMapper = createCurrentMapper();
 ObjectMapper candidateMapper = createCandidateMapper();
 ```
 
-`createCurrentMapper()` phải tái tạo chính xác cấu hình đang chạy ở production, gồm module, feature, mix-in và custom serializer. Không chỉ dùng `new ObjectMapper()` nếu ứng dụng thực tế có Spring Boot auto-configuration hoặc module riêng.
+`createCurrentMapper()` must accurately reproduce the configuration running in production, including modules, features, mix-ins, and custom serializers. Do not use `new ObjectMapper()` if the real application uses Spring Boot auto-configuration or custom modules.
 
-Nếu thay đổi Jackson dependency version, hai bộ thư viện khác version không thể luôn được nạp an toàn trong cùng classloader vì trùng package/class. Trong trường hợp đó, chạy baseline và candidate trong các Gradle/Maven module, process hoặc container riêng, mỗi bên khóa dependency của chính nó. So sánh fixture và kết quả qua file/JSON contract thay vì cố nạp hai Jackson version vào một JVM.
+If changing Jackson dependency versions, two different versions cannot usually be loaded safely into the same classloader due to duplicate packages/classes. In that case, run baseline and candidate in separate Gradle/Maven modules, processes, or containers, each locked to its own dependencies. Compare fixtures and outputs over files/JSON contracts instead of forcing two Jackson versions into one JVM.
 
-### 5.2. Không thay đổi mapper dùng chung trong runtime test
+### 5.2. Do Not Mutate Shared Mappers During Test Execution
 
-Tạo mapper hoàn chỉnh trước khi sử dụng. `ObjectMapper` được thiết kế để tái sử dụng sau khi cấu hình; thay đổi feature/module trên mapper đang được dùng đồng thời có thể làm test không xác định hoặc không phản ánh production.
+Configure mappers completely before use. `ObjectMapper` is designed for reuse after setup; mutating features/modules on a concurrently used mapper makes tests non-deterministic and unrepresentative of production.
 
-## 6. Chạy old payload qua candidate reader
+## 6. Running Old Payloads Through the Candidate Reader
 
-Đây là kiểm tra trung tâm của backward compatibility: dữ liệu lịch sử phải được đọc bởi cấu hình mới.
+This is the core backward-compatibility check: historical data must remain readable by the new configuration.
 
-Ví dụ test fixture JSON:
+JSON fixture test example:
 
 ```java
 class LegacyOrderCompatibilityTest {
@@ -214,9 +214,9 @@ class LegacyOrderCompatibilityTest {
 }
 ```
 
-Không dừng ở việc `readValue()` không ném exception. Hãy xác nhận các field quan trọng được hiểu đúng. Một payload có thể parse thành công nhưng giá trị mặc định, enum fallback hoặc coercion khiến semantics thay đổi.
+Do not stop at confirming `readValue()` throws no exception. Assert that key fields were interpreted accurately. A payload can parse without error while defaults, enum fallbacks, or coercion silently alter semantics.
 
-### 6.1. Test tất cả fixture bắt buộc
+### 6.1. Test Every Mandatory Fixture
 
 ```java
 @ParameterizedTest
@@ -240,11 +240,11 @@ void candidateReaderAcceptsSupportedHistoricalPayloads(String resource)
 }
 ```
 
-Đây là kiểm tra smoke cho tập fixture. Với từng loại fixture, nên có assertion semantics cụ thể hơn, ví dụ timestamp, null, decimal và enum.
+This is a smoke check over the fixture set. Add targeted semantic assertions per fixture type—for timestamps, nulls, decimals, and enums.
 
-## 7. So sánh kết quả cũ và mới theo semantics
+## 7. Comparing Old and New Results Semantically
 
-Khi cùng một fixture được đọc bằng mapper cũ và mapper mới, có thể so sánh kết quả:
+When the same fixture is read by both the old mapper and the new mapper, you can compare results:
 
 ```java
 OrderCreated oldResult = oldMapper.readValue(payload, OrderCreated.class);
@@ -255,20 +255,20 @@ assertEquals(oldResult.getStatus(), newResult.getStatus());
 assertEquals(oldResult.getCreatedAt(), newResult.getCreatedAt());
 ```
 
-Không nhất thiết mọi field phải giống nhau. Một nâng cấp có thể cố ý chuẩn hóa legacy value, ví dụ alias enum cũ thành constant mới. Khi đó, assertion phải kiểm tra mapping mới theo contract được phê duyệt, không chỉ so sánh object cũ và mới một cách máy móc.
+Not every field must match identically. An upgrade might deliberately normalize a legacy value—for instance, aliasing an old enum token to a new constant. In that case, assert the approved new mapping per contract rather than mechanically comparing old and new objects.
 
-Nên định nghĩa expected result độc lập:
+Define expected results independently:
 
 ```java
 assertEquals(OrderStatus.IN_PROGRESS, newResult.getStatus());
 assertEquals(Instant.parse("2024-03-01T10:00:00Z"), newResult.getCreatedAt());
 ```
 
-Expected values rõ ràng giúp test phát hiện cả hai mapper cùng có lỗi hoặc baseline cũ vốn đã hiểu sai dữ liệu.
+Explicit expected values catch cases where both mappers share the same bug or the old baseline already misinterpreted the data.
 
-### 7.1. So sánh JsonNode khi kiểm tra JSON representation
+### 7.1. Comparing `JsonNode` When Checking JSON Representation
 
-Nếu cần so sánh output JSON theo cấu trúc thay vì thứ tự property:
+To compare JSON output structurally regardless of property order:
 
 ```java
 JsonNode expected = jsonMapper.readTree(expectedJson);
@@ -277,15 +277,15 @@ JsonNode actual = jsonMapper.readTree(candidateJson);
 assertEquals(expected, actual);
 ```
 
-So sánh tree phù hợp khi contract quan tâm field/value và không quan tâm thứ tự key. Nhưng tree equality không thay thế mọi kiểm tra type/format; hãy kiểm tra riêng number type, null, array order và representation của timestamp/decimal.
+Tree comparison works when contracts care about fields/values and not key order. Yet tree equality does not replace all type/format checks; verify numeric types, nulls, array ordering, and timestamp/decimal representations separately.
 
-Nếu output được ký số, hash hoặc dùng byte-level cache key, cần kiểm tra canonicalization/deterministic serialization theo một contract riêng. Không coi `JsonNode.equals()` là bằng chứng byte output giống nhau.
+If output is digitally signed, hashed, or used as a byte-level cache key, verify canonicalization/deterministic serialization under a dedicated contract. Never treat `JsonNode.equals()` as proof of identical byte output.
 
-## 8. Kiểm tra writer mới có phá consumer cũ không
+## 8. Checking Whether the New Writer Breaks Old Consumers
 
-Nếu hệ thống rolling deploy hoặc có consumer ngoài chưa nâng cấp, hãy test payload mới bằng reader cũ.
+If the system uses rolling deployments or has external consumers that have not upgraded, test new payloads against the old reader.
 
-Ví dụ trong cùng Jackson runtime với hai mapper config:
+Example within the same Jackson runtime using two mapper configurations:
 
 ```java
 byte[] newPayload = candidateMapper.writeValueAsBytes(newEvent);
@@ -298,25 +298,25 @@ OrderCreated oldConsumerResult = oldMapper.readValue(
 assertEquals(newEvent.getOrderId(), oldConsumerResult.getOrderId());
 ```
 
-Nếu `oldMapper` dùng Jackson dependency cũ, chạy phần đọc trong module/process riêng. Cần test consumer thực tế hoặc artifact consumer được khóa version, không chỉ tạo một mapper mới với vài feature giả lập.
+If `oldMapper` uses an older Jackson dependency, run the reading check in a separate module/process. Test the real consumer or a version-pinned consumer artifact rather than building a fresh mapper with a few simulated features.
 
-### 8.1. Unknown property policy
+### 8.1. Unknown Property Policy
 
-Nếu writer mới thêm field, reader cũ có thể:
+If the new writer adds fields, old readers may:
 
-- Từ chối với `FAIL_ON_UNKNOWN_PROPERTIES`.
-- Bỏ qua nếu cấu hình lenient hoặc DTO có `@JsonIgnoreProperties(ignoreUnknown = true)`.
-- Thu thập field qua `@JsonAnySetter`.
+- Reject with `FAIL_ON_UNKNOWN_PROPERTIES`.
+- Ignore them if leniently configured or if the DTO has `@JsonIgnoreProperties(ignoreUnknown = true)`.
+- Capture them via `@JsonAnySetter`.
 
-Hãy kiểm tra policy thực tế của consumer. Không mặc định mọi client đều bỏ qua field mới.
+Verify the consumer's actual policy. Never assume every client ignores new fields.
 
-### 8.2. Thay đổi required field
+### 8.2. Required Field Changes
 
-Thêm field mới bắt buộc có thể khiến reader mới không đọc được payload cũ hoặc khiến consumer cũ không hiểu payload mới. Nếu field có default, kiểm tra default có cùng semantics với giá trị lịch sử hay không.
+Adding a new required field can prevent the new reader from reading old payloads or keep old consumers from understanding new payloads. If a field has a default, verify whether the default matches historical semantics.
 
-### 8.3. Đổi tên property
+### 8.3. Renaming Properties
 
-`@JsonAlias` có thể giúp reader mới chấp nhận tên cũ khi deserialize:
+`@JsonAlias` lets a new reader accept legacy names during deserialization:
 
 ```java
 public class OrderCreated {
@@ -325,11 +325,11 @@ public class OrderCreated {
 }
 ```
 
-Alias không làm writer tự serialize đồng thời tên cũ và mới. Writer thường dùng tên property canonical theo cấu hình. Nếu consumer cũ chỉ biết tên cũ, output mới dùng tên mới vẫn có thể phá consumer; cần migration/versioning phù hợp.
+Aliases do not make the writer emit both old and new names simultaneously. Writers typically emit the configured canonical property name. If old consumers know only the old name, new output using the new name can still break consumers; plan migrations and versioning accordingly.
 
-## 9. Kiểm thử thay đổi naming strategy
+## 9. Testing Naming Strategy Changes
 
-Thay naming strategy có thể đổi mọi key trong JSON:
+Changing naming strategies can rename every key in JSON:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -337,15 +337,15 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Java property `createdAt` có thể trở thành `created_at`. Trước khi triển khai:
+A Java property `createdAt` can become `created_at`. Before deploying:
 
-- Đọc fixture có tên cũ.
-- Xác nhận alias hoặc mix-in nhận được cả tên legacy nếu cần.
-- So sánh output mới với golden JSON.
-- Kiểm tra consumer đang chờ tên nào.
-- Kiểm tra tên đặc biệt có `@JsonProperty` override hay không.
+- Read fixtures with legacy names.
+- Confirm aliases or mix-ins accept legacy names if required.
+- Compare new output against golden JSON.
+- Check which names consumers expect.
+- Check whether special fields override the strategy via `@JsonProperty`.
 
-Ví dụ DTO nhận cả tên cũ và mới:
+Example DTO accepting both old and new names:
 
 ```java
 public class EventRequest {
@@ -354,13 +354,13 @@ public class EventRequest {
 }
 ```
 
-Nếu mapper dùng snake_case, property chính có thể serialize thành `created_at`; alias chỉ hỗ trợ deserialize `createdAt`. Cần test chính xác output canonical để tránh đổi wire format ngoài ý muốn.
+If the mapper uses `snake_case`, the primary property may serialize as `created_at`; the alias only helps deserialize `createdAt`. Verify the exact canonical output to avoid unintended wire changes.
 
-## 10. Kiểm thử null, absent và inclusion policy
+## 10. Testing Null, Absent, and Inclusion Policies
 
-Các feature như `JsonInclude.Include.NON_NULL`, `NON_EMPTY` hoặc `NON_DEFAULT` có thể làm output mới bỏ đi field từng được ghi trước đây.
+Features such as `JsonInclude.Include.NON_NULL`, `NON_EMPTY`, or `NON_DEFAULT` can cause new output to drop fields that were previously emitted.
 
-Ví dụ:
+Example:
 
 ```java
 ObjectMapper candidateMapper = JsonMapper.builder()
@@ -368,34 +368,34 @@ ObjectMapper candidateMapper = JsonMapper.builder()
     .build();
 ```
 
-Nếu field `middleName` null, output có thể không còn chứa key:
+If `middleName` is `null`, output may omit the key:
 
 ```json
 {}
 ```
 
-thay vì:
+instead of:
 
 ```json
 {"middleName":null}
 ```
 
-Với một số API, absent và null có semantics khác nhau, đặc biệt khi consumer dùng PATCH hoặc merge logic. Test phải bao gồm:
+In some APIs, absent and `null` have distinct semantics, especially for PATCH or merge logic. Tests must cover:
 
-- Field có giá trị.
-- Field null.
-- Field absent trong input cũ.
-- Field được khởi tạo default.
-- Chuỗi rỗng và collection rỗng.
-- Output trước/sau thay đổi inclusion policy.
+- Non-null populated fields.
+- Explicit `null` fields.
+- Fields absent in old inputs.
+- Fields initialized with defaults.
+- Empty strings and empty collections.
+- Output before and after inclusion policy changes.
 
-Không kết luận tương thích chỉ vì DTO Java sau deserialize có cùng giá trị null. Cần kiểm tra key presence nếu contract phụ thuộc vào sự khác nhau giữa absent và null.
+Do not conclude compatibility just because the deserialized Java DTO has the same `null` field value. Check key presence whenever the contract distinguishes absent from `null`.
 
-## 11. Kiểm thử enum và giá trị legacy
+## 11. Testing Enums and Legacy Values
 
-Enum là một điểm dễ bị phá khi đổi tên constant hoặc cấu hình serialize/deserialize.
+Enums easily break when constants are renamed or serialization/deserialization settings change.
 
-Ví dụ enum mới:
+New enum example:
 
 ```java
 public enum OrderStatus {
@@ -407,7 +407,7 @@ public enum OrderStatus {
 }
 ```
 
-Nếu dữ liệu cũ có token `PROCESSING`, có thể chấp nhận alias hoặc custom mapping:
+If historical data contains the token `PROCESSING`, you can accept an alias or custom mapping:
 
 ```java
 public enum OrderStatus {
@@ -420,32 +420,32 @@ public enum OrderStatus {
 }
 ```
 
-Tùy contract, có thể dùng `@JsonCreator` để map nhiều token cũ. Điều quan trọng là giữ writer output ổn định và test token cũ/mới.
+Depending on the contract, `@JsonCreator` can map multiple legacy tokens. The key is keeping writer output stable and testing both old and new tokens.
 
-Corpus enum nên bao gồm:
+The enum corpus should include:
 
-- Mọi token enum từng được phát hành và còn nằm trong dữ liệu lưu trữ.
-- Case khác nhau nếu từng được chấp nhận.
-- Alias cũ sau khi rename.
-- Giá trị không biết.
-- Null và field absent.
-- Numeric ordinal nếu hệ thống lịch sử từng ghi số.
+- Every enum token ever emitted that still exists in stored data.
+- Case variations if previously accepted.
+- Legacy aliases after renames.
+- Unknown values.
+- `null` and absent fields.
+- Numeric ordinals if the system historically wrote numbers.
 
-Nếu bật `READ_UNKNOWN_ENUM_VALUES_AS_NULL` hoặc `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE`, kiểm tra xem giá trị lạ có bị biến thành null/UNKNOWN ngoài ý muốn hay không. Với workflow quan trọng, fail có thể an toàn hơn fallback âm thầm.
+If `READ_UNKNOWN_ENUM_VALUES_AS_NULL` or `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` is enabled, verify that unexpected values do not silently turn into `null` or `UNKNOWN` unintentionally. For critical workflows, failing may be safer than silent fallback.
 
-## 12. Kiểm thử date/time và timezone
+## 12. Testing Dates/Times and Timezones
 
-Nâng cấp module Java Time hoặc đổi date feature có thể làm thay đổi representation của ngày giờ. Các trường hợp cần giữ trong corpus:
+Upgrading the Java Time module or altering date features can change date/time representations. Cases to keep in the corpus:
 
-- ISO-8601 UTC với `Z`.
-- Offset dương/âm.
-- Timestamp có fractional seconds.
-- Local date không có time.
-- Legacy epoch seconds hoặc milliseconds.
-- Giá trị null/absent.
-- Ngày giờ ở biên timezone/DST nếu domain sử dụng local time.
+- ISO-8601 UTC with `Z`.
+- Positive/negative offsets.
+- Timestamps with fractional seconds.
+- Local dates without time.
+- Legacy epoch seconds or milliseconds.
+- `null`/absent values.
+- Dates/times around timezone/DST boundaries if the domain uses local times.
 
-Ví dụ assertion:
+Assertion example:
 
 ```java
 assertEquals(
@@ -454,46 +454,46 @@ assertEquals(
 );
 ```
 
-Không chỉ so sánh chuỗi output. Hãy xác nhận cùng một instant và timezone semantics. Nếu format mới đổi từ numeric timestamp sang ISO string, cần đánh giá consumer cũ có đọc được hay không và có version migration không.
+Do not compare only output strings. Confirm identical instant and timezone semantics. If a new format switches from numeric timestamps to ISO strings, check whether old consumers can read it and whether version migration is needed.
 
-## 13. Kiểm thử numeric coercion, decimal và overflow
+## 13. Testing Numeric Coercion, Decimals, and Overflow
 
-Jackson có các coercion rule để chuyển token JSON sang kiểu Java. Thay đổi coercion configuration có thể khiến dữ liệu cũ từng đọc được nay bị từ chối hoặc được chuyển theo cách khác.
+Jackson applies coercion rules to convert JSON tokens to Java types. Changing coercion config can cause previously readable legacy data to be rejected or converted differently.
 
-Corpus số nên có:
+The numeric corpus should include:
 
-- Integer bình thường và số âm.
-- Integer gần giới hạn `int`/`long`.
-- Số nguyên lớn cần `BigInteger`.
-- Decimal có scale đáng kể.
+- Normal integers and negative numbers.
+- Integers near `int`/`long` bounds.
+- Large integers requiring `BigInteger`.
+- Decimals with significant scale.
 - Exponent notation.
-- Numeric string nếu từng được chấp nhận.
-- Empty string/null ở cột số nếu dữ liệu cũ có.
-- Giá trị vượt range hoặc sai kiểu.
+- Numeric strings if previously accepted.
+- Empty strings/`null` in numeric fields if present in legacy data.
+- Out-of-range or mistyped values.
 
-Ví dụ tiền nên dùng `BigDecimal` và assertion chính xác:
+Monetary values should use `BigDecimal` with exact assertions:
 
 ```java
 assertEquals(new BigDecimal("125.50"), order.getTotal());
 ```
 
-Không chuyển qua `double` trong expected test nếu contract yêu cầu decimal precision. Nếu thay đổi coercion policy, xác nhận numeric string như `"12"` được chấp nhận hay từ chối đúng ý định.
+Do not convert through `double` in expected tests if the contract requires decimal precision. When coercion policy changes, confirm whether numeric strings like `"12"` are accepted or rejected as intended.
 
-## 14. Kiểm thử unknown properties và duplicate keys
+## 14. Testing Unknown Properties and Duplicate Keys
 
-Khi thay đổi `FAIL_ON_UNKNOWN_PROPERTIES`, `@JsonIgnoreProperties` hoặc `@JsonAnySetter`, hãy kiểm tra payload cũ có extension fields.
+When changing `FAIL_ON_UNKNOWN_PROPERTIES`, `@JsonIgnoreProperties`, or `@JsonAnySetter`, test old payloads containing extension fields.
 
-Các fixture cần phân biệt:
+Fixtures should distinguish:
 
-- Field mới nhưng hợp lệ theo schema mới.
-- Field gõ sai.
-- Field lạ cần giữ lại.
-- Field lạ cần từ chối.
-- Duplicate key ở root.
-- Duplicate key trong object lồng nhau.
-- Token/root value dư sau document.
+- New fields valid under the new schema.
+- Misspelled fields.
+- Unfamiliar fields that must be retained.
+- Unfamiliar fields that must be rejected.
+- Duplicate keys at root.
+- Duplicate keys in nested objects.
+- Extra tokens/root values trailing the document.
 
-Nếu bật strict duplicate detection:
+If strict duplicate detection is enabled:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -504,29 +504,29 @@ ObjectMapper candidateMapper = new ObjectMapper(factory)
     .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 ```
 
-Một fixture cũ có duplicate key có thể bắt đầu fail sau thay đổi này. Đó có thể là điều mong muốn để loại bỏ input mơ hồ, nhưng nếu dữ liệu đã lưu chứa duplicate thì cần kế hoạch migration hoặc xử lý trước khi bật strict mode cho luồng đọc lịch sử.
+An old fixture with duplicate keys may start failing after this change. That may be desirable to eliminate ambiguous inputs, yet if stored data contains duplicates, plan data migration or handling before enabling strict mode on historical read paths.
 
-## 15. Kiểm thử polymorphic type và security configuration
+## 15. Testing Polymorphic Types and Security Configuration
 
-Nếu ứng dụng dùng `@JsonTypeInfo`, custom type resolver hoặc default typing, thay đổi type metadata có thể làm dữ liệu cũ không còn đọc được. Cần fixture cho mọi subtype đang được lưu hoặc truyền.
+If the application uses `@JsonTypeInfo`, custom type resolvers, or default typing, changing type metadata can make legacy data unreadable. Maintain fixtures for every subtype persisted or transmitted.
 
-Kiểm tra:
+Verify:
 
-- Property discriminator và tên type cũ.
-- Subtype đã rename hoặc package đã đổi.
-- Type ID không biết.
-- Payload thiếu discriminator.
-- Nested polymorphic property.
+- Discriminator properties and legacy type names.
+- Renamed subtypes or moved packages.
+- Unknown type IDs.
+- Payloads missing a discriminator.
+- Nested polymorphic properties.
 - Unknown subtype behavior.
-- Default typing và allowlist/subtype validator.
+- Default typing and allowlists/subtype validators.
 
-Không bật default typing rộng cho dữ liệu không tin cậy chỉ để đọc được fixture cũ. Nếu legacy payload có type metadata không an toàn, dùng allowlist và migration có kiểm soát. Tương thích dữ liệu không được đánh đổi bằng việc cho phép khởi tạo arbitrary Java type.
+Never enable broad default typing on untrusted data just to read an old fixture. If legacy payloads have unsafe type metadata, use allowlists and controlled migration. Data compatibility must never come at the cost of allowing arbitrary Java type instantiation.
 
-## 16. Kiểm thử parser constraints mới trên dữ liệu cũ
+## 16. Testing New Parser Constraints on Old Data
 
-Khi bật `StreamReadConstraints`, payload cũ có thể bị từ chối nếu chứa string, property name, number token hoặc nesting depth vượt giới hạn mới.
+When enabling `StreamReadConstraints`, old payloads may be rejected if they contain strings, property names, number tokens, or nesting depths exceeding new limits.
 
-Ví dụ:
+Example:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -542,31 +542,31 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper candidateMapper = new ObjectMapper(factory);
 ```
 
-Nếu có fixture vượt giới hạn, quyết định có chủ đích:
+If a fixture exceeds a limit, make an intentional decision:
 
-- Payload đó là dữ liệu lỗi/không hợp lệ và nên bị từ chối.
-- Payload đó hợp lệ theo contract cũ nhưng giới hạn mới quá thấp.
-- Cần migration hoặc tách reader legacy có giới hạn phù hợp.
-- Cần giới hạn body/record ở transport thay vì hạ ngưỡng token một cách rộng.
+- The payload is invalid/corrupt data and should be rejected.
+- The payload is valid under the old contract and the new limit is too low.
+- Migration or a separate legacy reader with appropriate bounds is needed.
+- Transport-level body/record caps are needed instead of lowering token thresholds broadly.
 
-Không tăng giới hạn vô hạn để mọi fixture đều pass. Parser constraints là lớp bảo vệ tài nguyên; mục tiêu là giữ dữ liệu hợp lệ trong giới hạn an toàn và xử lý ngoại lệ có kiểm soát.
+Do not raise limits to infinity just so every fixture passes. Parser constraints protect resources; keep valid data within safe bounds and handle exceptions intentionally.
 
-## 17. Kiểm thử custom module, serializer và deserializer
+## 17. Testing Custom Modules, Serializers, and Deserializers
 
-Một mapper production có thể đăng ký:
+A production mapper may register:
 
 - `JavaTimeModule`.
-- Custom serializer/deserializer.
+- Custom serializers/deserializers.
 - Mix-in annotations.
-- Naming strategy.
+- Naming strategies.
 - Problem handlers.
 - Subtype registrations.
-- Coercion configuration.
-- Module riêng do ứng dụng hoặc thư viện cung cấp.
+- Coercion configurations.
+- Custom modules supplied by the app or libraries.
 
-Nếu quên đăng ký một module trong test candidate, kết quả test không đại diện production. Nên có một factory method duy nhất tạo mapper theo cấu hình production, hoặc một Spring configuration được test trực tiếp.
+If a module is omitted in the candidate test, test results will not reflect production. Maintain a single factory method constructing the mapper with production settings, or test the Spring configuration directly.
 
-Ví dụ:
+Example:
 
 ```java
 public final class ApiObjectMappers {
@@ -585,51 +585,51 @@ public final class ApiObjectMappers {
 }
 ```
 
-Ví dụ này chỉ minh họa cấu trúc. Mapper thực tế phải bao gồm toàn bộ module, serializer, mix-in và feature của ứng dụng. Nếu dùng Spring Boot auto-configuration, hãy test `ObjectMapper` được Spring inject thay vì chỉ test mapper tự tạo.
+This example illustrates structure only. The real mapper must include all application modules, serializers, mix-ins, and features. If using Spring Boot auto-configuration, test the Spring-injected `ObjectMapper` rather than only a manually instantiated mapper.
 
-## 18. Tách kiểm thử cấu hình khỏi kiểm thử nâng cấp dependency
+## 18. Separating Configuration Tests from Dependency Upgrade Tests
 
-Có hai loại thay đổi thường xảy ra cùng lúc nhưng nên phân biệt:
+Two types of changes often happen together but should be distinguished:
 
-1. **Configuration change:** vẫn dùng cùng Jackson version nhưng đổi feature, module registration, naming, inclusion hoặc parser policy.
-2. **Library upgrade:** đổi Jackson Core/Databind/dataformat version và có thể thay đổi behavior mặc định/API.
+1. **Configuration change:** keeping the same Jackson version while changing features, module registrations, naming, inclusion, or parser policies.
+2. **Library upgrade:** changing Jackson Core/Databind/dataformat versions, which may alter default behaviors or APIs.
 
-Nếu thay cả hai cùng lúc và test fail, khó xác định nguyên nhân. Quy trình an toàn hơn:
+If both change simultaneously and tests fail, pinpointing the cause is hard. A safer workflow:
 
-- Chạy baseline trên version hiện tại/cấu hình hiện tại.
-- Chỉ đổi config trên cùng dependency để xác định tác động của feature.
-- Nâng dependency với cấu hình đã biết và chạy lại corpus.
-- Nếu cần, thử từng module version theo BOM đồng bộ.
-- Ghi lại kết quả riêng cho config và dependency upgrade.
+- Run baseline on current version and current configuration.
+- Change configuration alone on the same dependencies to isolate feature impacts.
+- Upgrade dependencies with a known configuration and re-run the corpus.
+- If needed, advance modules together per synchronized BOM.
+- Record config and dependency upgrade results separately.
 
-Không phải lúc nào cũng cần phát hành thành nhiều deployment. Nhưng trong kiểm thử, tách biến số giúp xác định chính xác regression.
+You do not always need separate production deployments for each. In testing, separating variables cleanly isolates regressions.
 
-## 19. Ma trận test cho old/new reader và writer
+## 19. Test Matrix for Old/New Readers and Writers
 
-Một ma trận đơn giản:
+A simple matrix:
 
-| Writer | Reader | Kết quả kỳ vọng | Khi nào cần |
+| Writer | Reader | Expected Result | When Needed |
 |---|---|---|---|
-| Old | Old | Pass baseline | Luôn hữu ích để tái lập lịch sử |
-| Old | New | Pass với mọi fixture còn hỗ trợ | Bắt buộc cho backward compatibility |
-| New | New | Pass | Bắt buộc cho candidate release |
-| New | Old | Pass hoặc fail có chủ đích | Quan trọng với rolling deploy/consumer cũ |
+| Old | Old | Baseline pass | Always useful to reproduce history |
+| Old | New | Pass for all supported fixtures | Mandatory for backward compatibility |
+| New | New | Pass | Mandatory for candidate release |
+| New | Old | Pass or intentional fail | Crucial for rolling deploys / old consumers |
 
-Với nhiều release, có thể tạo matrix:
+Across multiple releases, build a matrix:
 
-| Producer fixture | Candidate reader | Must pass? |
+| Producer Fixture | Candidate Reader | Must Pass? |
 |---|---|---|
-| V1 | Current | Theo retention/support policy |
-| V2 | Current | Có nếu V2 còn trong support window |
-| V3 | Current | Có |
-| Candidate | Previous consumer | Theo deployment order |
-| Candidate | Current consumer | Có |
+| V1 | Current | Per retention/support policy |
+| V2 | Current | Yes if V2 is within support window |
+| V3 | Current | Yes |
+| Candidate | Previous consumer | Depends on deployment order |
+| Candidate | Current consumer | Yes |
 
-Không nhất thiết chạy mọi cặp version nếu chi phí lớn. Chọn các cặp dựa trên retention window, rollout strategy và consumer đang hoạt động.
+You do not have to run every version pair if cost is prohibitive. Select pairs based on retention windows, rollout strategies, and active consumers.
 
-## 20. Ví dụ một bộ test tương thích có thể tái sử dụng
+## 20. Example of a Reusable Compatibility Test Suite
 
-Có thể mô tả fixture và expected behavior bằng test case object:
+You can model fixtures and expected behavior with a test-case record:
 
 ```java
 record LegacyFixtureCase(
@@ -640,7 +640,7 @@ record LegacyFixtureCase(
 ) {}
 ```
 
-Sau đó dùng parameterized test:
+Then run a parameterized test:
 
 ```java
 @ParameterizedTest
@@ -682,11 +682,11 @@ static Stream<LegacyFixtureCase> legacyFixtures() {
 }
 ```
 
-Ví dụ dùng JUnit 5. Thay expected values và DTO theo contract thực tế. Điểm quan trọng là fixture và expected semantics được khai báo tường minh, không được tính từ cùng mapper đang kiểm thử.
+This example uses JUnit 5. Replace expected values and DTOs per your contract. The key point is declaring fixtures and expected semantics explicitly, never computing them with the mapper under test.
 
-## 21. Kiểm tra output mới bằng golden files
+## 21. Verifying New Output with Golden Files
 
-Nếu thay đổi writer configuration, hãy kiểm tra output mới:
+When changing writer configuration, check new output:
 
 ```java
 String actual = candidateMapper.writeValueAsString(event);
@@ -696,29 +696,29 @@ JsonNode expectedTree = jsonMapper.readTree(expectedJson);
 assertEquals(expectedTree, actualTree);
 ```
 
-Golden file hữu ích để phát hiện:
+Golden files help catch:
 
-- Field rename hoặc naming strategy thay đổi.
-- Null field bị bỏ hoặc xuất hiện.
-- Enum đổi token.
-- Timestamp đổi format/unit.
-- Decimal bị chuyển thành floating point/string.
-- Property mới vô tình lộ ra.
-- Nested structure hoặc array order thay đổi.
+- Field renames or naming strategy shifts.
+- `null` fields disappearing or appearing.
+- Changed enum tokens.
+- Changed timestamp formats/units.
+- Decimals turning into floats/strings.
+- New properties leaking unexpectedly.
+- Nested structures or array order changing.
 
-Khi expected output thay đổi có chủ đích, review diff và ghi rõ contract change. Không tự động cập nhật golden file khi test fail.
+When expected output changes intentionally, review the diff and document the contract change. Never auto-update golden files on test failures.
 
-### 21.1. Khi nào cần byte-for-byte golden test?
+### 21.1. When Is a Byte-for-Byte Golden Test Needed?
 
-Chỉ dùng byte-for-byte khi byte representation là contract, ví dụ chữ ký số, canonical JSON, deterministic artifact hoặc hash content. Với JSON thông thường, thứ tự object property có thể không mang ý nghĩa; so sánh JSON tree thường phù hợp hơn.
+Use byte-for-byte comparison only when byte representation is contractual—such as digital signatures, canonical JSON, deterministic artifacts, or content hashes. For ordinary JSON, object property ordering rarely carries meaning; JSON tree comparison is usually better.
 
-Nếu output là CBOR/Smile, byte-for-byte có thể khác do encoder version hoặc map ordering dù semantics giống nhau. Chỉ yêu cầu byte identity nếu đã chọn canonical encoding/deterministic serialization rõ ràng.
+For CBOR/Smile output, exact bytes can differ across encoder versions or map orderings even with identical semantics. Require byte identity only when explicit canonical encoding/deterministic serialization has been chosen.
 
-## 22. Kiểm thử migration và reserialization
+## 22. Testing Migration and Reserialization
 
-Một số hệ thống đọc record cũ rồi ghi lại bằng cấu hình mới để chuẩn hóa dữ liệu. Đây là migration, không chỉ là đọc dữ liệu.
+Some systems read legacy records and rewrite them under a new configuration to normalize data. This is migration, not just reading.
 
-Pipeline có thể là:
+Pipeline:
 
 ```text
 Legacy bytes
@@ -739,24 +739,24 @@ Candidate writer
 New bytes
 ```
 
-Test migration cần xác nhận:
+Migration tests must confirm:
 
-- Dữ liệu quan trọng không bị mất.
-- Null/absent/empty có semantics đúng.
-- Enum alias được chuẩn hóa đúng.
-- Timestamp không đổi instant.
-- Decimal không mất precision.
-- Unknown extension field có được giữ hoặc loại bỏ theo policy.
-- Migration có idempotent không: chạy hai lần có tạo thêm thay đổi không?
-- Có thể rollback hoặc khôi phục bản gốc nếu migration thất bại không?
+- Critical data is not lost.
+- Null/absent/empty semantics stay intact.
+- Enum aliases normalize properly.
+- Timestamps preserve exact instants.
+- Decimals do not lose precision.
+- Unknown extension fields are preserved or dropped per policy.
+- Migration is idempotent: running twice produces no further changes.
+- Rollback or recovery of the original record is possible if migration fails.
 
-Không ghi đè dữ liệu gốc trước khi migration được kiểm chứng và có backup/rollback plan. Với event log immutable, thường nên giữ payload gốc và tạo projection/version mới thay vì rewrite lịch sử tùy tiện.
+Never overwrite original data before migration is verified and backed up with a rollback plan. For immutable event logs, usually preserve original payloads and create new projections/versions rather than rewriting history arbitrarily.
 
-## 23. Kiểm thử dữ liệu cũ ở tầng Spring
+## 23. Testing Legacy Data at the Spring Layer
 
-Nếu ứng dụng dùng Spring Boot, `ObjectMapper` thường được cấu hình qua auto-configuration, builder customizer hoặc bean riêng. Test mapper tự tạo có thể bỏ sót cấu hình thật.
+In Spring Boot applications, `ObjectMapper` is typically configured through auto-configuration, builder customizers, or dedicated beans. Testing a manually built mapper can miss real configuration.
 
-Có thể inject mapper production trong Spring test:
+Inject the production mapper in a Spring test:
 
 ```java
 @SpringBootTest
@@ -781,19 +781,19 @@ class LegacyPayloadSpringCompatibilityTest {
 }
 ```
 
-Nếu ứng dụng có nhiều mapper cho REST, Kafka, Redis hoặc file import, test từng mapper/factory riêng. Một mapper của HTTP không nhất thiết là mapper dùng cho message consumer.
+If the application maintains distinct mappers for REST, Kafka, Redis, or file imports, test each mapper/factory separately. An HTTP mapper is not necessarily the mapper used by message consumers.
 
-### 23.1. Test qua endpoint hoặc message listener
+### 23.1. Testing Through Endpoints or Message Listeners
 
-Đối với API, dùng `MockMvc` hoặc WebTestClient để kiểm tra `HttpMessageConverter` thực tế. Đối với broker, dùng integration test cho serializer/deserializer thực tế và header/content type. Đối với file import, test đường đọc `InputStream`/`ObjectReader` thực tế.
+For APIs, use `MockMvc` or `WebTestClient` to verify the real `HttpMessageConverter`. For brokers, use integration tests covering real serializers/deserializers and headers/content types. For file imports, test the real `InputStream`/`ObjectReader` path.
 
-Mục tiêu là kiểm tra toàn bộ đường đi mà dữ liệu cũ sẽ sử dụng sau deployment, không chỉ một mapper isolated.
+The goal is verifying the entire path legacy data travels after deployment, not just an isolated mapper.
 
-## 24. Đưa legacy suite vào CI/CD
+## 24. Integrating the Legacy Suite into CI/CD
 
-Chạy bộ kiểm thử trước khi build artifact được phát hành hoặc trước khi promote candidate lên môi trường tiếp theo.
+Run the test suite before publishing artifacts or promoting candidates to the next environment.
 
-Một pipeline gợi ý:
+Suggested pipeline:
 
 ```text
 Pull request / dependency update
@@ -829,123 +829,123 @@ Pull request / dependency update
        Full rollout
 ```
 
-Không phải mọi performance test đều cần chạy ở mỗi pull request; có thể chạy theo lịch hoặc khi dependency/configuration thay đổi. Nhưng fixture compatibility suite nên đủ nhanh để chạy thường xuyên.
+Not every performance test needs to run on every pull request; those can run on schedule or when dependencies/configs change. However, the fixture compatibility suite should be fast enough to run regularly.
 
-### 24.1. Đặt release gate rõ ràng
+### 24.1. Setting Clear Release Gates
 
-Một candidate không nên được promote nếu:
+Do not promote a candidate if:
 
-- Fixture bắt buộc đọc được nhưng candidate reader từ chối.
-- Giá trị quan trọng sau deserialize thay đổi ngoài dự kiến.
-- Writer output phá consumer còn được hỗ trợ.
-- Enum/date/decimal/null semantics bị đổi ngoài contract.
-- Parser mới từ chối dữ liệu hợp lệ trong retention window.
-- Security-sensitive payload trở nên permissive ngoài chủ đích.
+- A mandatory readable fixture is rejected by the candidate reader.
+- Important deserialized values shift unexpectedly.
+- Writer output breaks a still-supported consumer.
+- Enum/date/decimal/null semantics drift off contract.
+- The new parser rejects valid data inside the retention window.
+- Security-sensitive payloads become unintentionally permissive.
 
-Một fixture không còn thuộc support window có thể được đánh dấu deprecated/expected-to-fail, nhưng quyết định đó cần có owner và thời điểm loại bỏ rõ ràng.
+A fixture outside the support window can be marked deprecated/expected-to-fail, provided that decision has a clear owner and removal date.
 
-## 25. Canary và quan sát sau triển khai
+## 25. Canary and Post-Deployment Observation
 
-Test corpus không thể bao phủ mọi payload production. Sau khi deploy canary, theo dõi:
+Test corpora cannot cover every production payload. After deploying a canary, monitor:
 
-- Tỷ lệ deserialize failure theo event type và producer version.
-- Unknown property/enum frequency.
+- Deserialization failure rates by event type and producer version.
+- Unknown property/enum frequencies.
 - Parser constraint violations.
 - Invalid format/coercion errors.
-- Message retry và dead-letter rate.
-- Số lượng record cũ được replay thành công.
-- Latency parse/serialize và allocation/GC.
-- Sự khác biệt output giữa canary và baseline nếu có shadow comparison.
+- Message retry and dead-letter rates.
+- Count of legacy records successfully replayed.
+- Parse/serialize latency and allocation/GC.
+- Output diffs between canary and baseline if using shadow comparison.
 
-Không log raw payload nhạy cảm. Ghi exception category, schema/event version, source service, correlation ID và field path an toàn khi cần điều tra.
+Do not log raw sensitive payloads. Record exception categories, schema/event versions, source services, correlation IDs, and safe field paths for investigation.
 
-### 25.1. Shadow read hoặc dual decode
+### 25.1. Shadow Reads or Dual Decoding
 
-Trong một giai đoạn kiểm soát, có thể gửi cùng payload tới reader cũ và candidate reader ở chế độ shadow, chỉ so sánh kết quả mà không để candidate ghi side effect. Điều này giúp phát hiện dữ liệu production chưa có trong corpus.
+During a controlled period, you can feed the same payload to both the old reader and candidate reader in shadow mode, comparing results without letting the candidate trigger side effects. This catches production shapes absent from the corpus.
 
-Dual decode tiêu tốn thêm CPU và cần tránh xử lý nghiệp vụ hai lần. Không chạy hai reader nếu việc đó làm tăng tải vượt khả năng hệ thống hoặc gây side effect.
+Dual decoding consumes extra CPU and must avoid running business logic twice. Do not run dual readers if the extra load exceeds capacity or risks side effects.
 
-## 26. Quy trình rollback và migration
+## 26. Rollback and Migration Workflow
 
-Nếu candidate reader bắt đầu từ chối dữ liệu cũ hoặc writer mới tạo output consumer không hiểu:
+If the candidate reader begins rejecting legacy data or the new writer emits output consumers cannot parse:
 
-1. Dừng rollout hoặc rollback về artifact/cấu hình trước nếu còn tương thích.
-2. Giữ nguyên payload lỗi và metadata an toàn để tái hiện.
-3. Thêm fixture đã ẩn danh vào corpus.
-4. Xác định thay đổi đến từ config, Jackson dependency, module hay contract producer.
-5. Quyết định sửa candidate reader, thêm compatibility alias, migrate data hoặc version contract.
-6. Chạy lại toàn bộ legacy suite và consumer matrix.
-7. Chỉ triển khai lại khi release gate pass và có kế hoạch theo dõi.
+1. Halt rollout or roll back to the prior artifact/config if still compatible.
+2. Preserve failing payloads and safe metadata for reproduction.
+3. Add anonymized fixtures to the corpus.
+4. Identify whether the change came from config, Jackson dependency, module, or producer contract.
+5. Decide whether to fix the candidate reader, add compatibility aliases, migrate data, or version the contract.
+6. Re-run the full legacy suite and consumer matrix.
+7. Redeploy only once release gates pass and monitoring is in place.
 
-Nếu writer mới đã phát ra dữ liệu không đọc được bởi release cũ, rollback ứng dụng có thể không đủ. Có thể cần reader hotfix, replay/migration hoặc tiếp tục chạy consumer mới. Vì vậy, forward compatibility và deployment order cần được quyết định trước khi rollout.
+If the new writer already emitted data unreadable by the previous release, application rollback alone may be insufficient. You may need a reader hotfix, replay/migration, or to keep the new consumer running. Therefore, decide forward compatibility and deployment order prior to rollout.
 
-## 27. Những lỗi thường gặp
+## 27. Common Mistakes
 
-**Chỉ test object mới tạo rồi round-trip bằng mapper mới.** Test này không chứng minh dữ liệu lịch sử đọc được. Dùng fixture thật từ các release cũ.
+**Testing only freshly created objects round-tripped with the new mapper.** This does not prove historical data is readable. Use real fixtures from past releases.
 
-**Chỉ kiểm tra không có exception.** Deserialize thành công nhưng enum, timestamp, decimal hoặc null có thể bị diễn giải sai. Assert expected semantics.
+**Checking only for absence of exceptions.** Deserialization may succeed while enums, timestamps, decimals, or nulls are misinterpreted. Assert expected semantics.
 
-**Tạo fixture bằng mapper đang kiểm thử.** Producer và test cùng chia sẻ giả định, dễ che lỗi. Giữ fixture độc lập và không tự regenerate.
+**Generating fixtures with the mapper under test.** Producer and test share assumptions, hiding bugs. Keep fixtures independent and do not auto-regenerate.
 
-**Nâng Jackson version và đổi config cùng lúc mà không tách baseline.** Khi test fail khó xác định nguyên nhân. Đo riêng config change và dependency upgrade.
+**Upgrading Jackson versions and changing config simultaneously without isolating baselines.** When tests fail, finding the cause is hard. Measure config changes and dependency upgrades separately.
 
-**Giả lập Jackson cũ bằng mapper mới với vài feature cũ.** Đây không tương đương runtime cũ. Dùng process/module/container riêng nếu cần so sánh library version thật.
+**Simulating old Jackson using a new mapper with a few old features.** That is not equivalent to the old runtime. Use separate processes/modules/containers when comparing real library versions.
 
-**Bỏ qua consumer cũ trong rolling deployment.** Writer mới có thể phát field/enum/format mà instance cũ không hiểu. Test chiều new writer → old reader nếu deployment yêu cầu.
+**Ignoring old consumers in rolling deployments.** A new writer can emit fields/enums/formats older instances cannot parse. Test new writer → old reader when deployment requires it.
 
-**Coi null và absent là giống nhau.** Inclusion policy hoặc default có thể làm thay đổi semantics. Kiểm tra cả key presence và value.
+**Treating `null` and absent as identical.** Inclusion policies or defaults can change semantics. Check both key presence and values.
 
-**Không có fixture cho enum cũ hoặc timestamp legacy.** Đây là những trường dễ đổi behavior khi nâng cấp module/config. Giữ fixture đại diện cho mọi token/unit từng phát hành.
+**Lacking fixtures for legacy enums or legacy timestamps.** These fields easily shift behavior on module/config upgrades. Maintain fixtures covering all previously emitted tokens/units.
 
-**Tăng parser limit để mọi dữ liệu cũ pass mà không điều tra.** Một payload cực lớn có thể là dữ liệu lỗi hoặc rủi ro. Phân loại fixture trước khi thay giới hạn.
+**Raising parser limits to make all legacy data pass without investigation.** An oversized payload may be corrupt or risky. Classify fixtures before raising thresholds.
 
-**Dùng permissive parsing để tương thích mà không đánh giá security.** Alias/unknown fallback/duplicate handling cần policy rõ; không bật default typing rộng cho dữ liệu không tin cậy.
+**Using permissive parsing for compatibility without security review.** Aliases, unknown fallbacks, and duplicate handling need clear policies; never enable broad default typing for untrusted data.
 
-**Tự cập nhật golden files khi test fail.** Điều này biến thay đổi ngoài ý muốn thành expected output. Review mọi golden change như một contract change.
+**Auto-updating golden files when tests fail.** That turns unintended shifts into expected outputs. Review every golden diff as a contract change.
 
-**Chỉ test mapper tự tạo, bỏ qua mapper Spring production.** Auto-configuration và customizer có thể làm behavior khác. Test bean mapper thực tế và đường HTTP/message/file.
+**Testing only manually created mappers while ignoring Spring production mappers.** Auto-configuration and customizers alter behavior. Test actual mapper beans and real HTTP/message/file paths.
 
-## 28. Checklist triển khai nâng cấp cấu hình Jackson
+## 28. Checklist for Deploying Jackson Configuration Upgrades
 
-### Trước khi thay đổi
+### Before Making Changes
 
-- [ ] Liệt kê mapper/factory được dùng cho HTTP, message, cache, file và persistence.
-- [ ] Ghi lại Jackson Core, Databind và dataformat module versions.
-- [ ] Xác định support window của dữ liệu lịch sử và consumer cũ.
-- [ ] Thu thập fixture cũ đại diện cho từng event/request type.
-- [ ] Ẩn danh dữ liệu thật và ghi nguồn gốc fixture.
-- [ ] Chạy baseline trên cấu hình đang production.
-- [ ] Lưu expected semantic values và golden output cần thiết.
+- [ ] List mappers/factories used for HTTP, messaging, caching, files, and persistence.
+- [ ] Record Jackson Core, Databind, and dataformat module versions.
+- [ ] Define support windows for historical data and legacy consumers.
+- [ ] Gather representative legacy fixtures per event/request type.
+- [ ] Anonymize real data and record fixture provenance.
+- [ ] Run baseline against the current production configuration.
+- [ ] Save expected semantic values and required golden outputs.
 
-### Khi thử cấu hình mới
+### When Testing the New Configuration
 
-- [ ] Xác nhận candidate mapper chứa đủ module, mix-in và custom serializer.
-- [ ] Chạy old fixture → candidate reader.
-- [ ] Kiểm tra null, absent, empty, enum, timestamp, decimal và nested values.
-- [ ] Kiểm tra unknown properties, duplicate keys và trailing tokens.
-- [ ] Kiểm tra parser constraints với dữ liệu lịch sử sát giới hạn.
-- [ ] So sánh output mới với golden contract.
-- [ ] Chạy new output → old consumer nếu rollout yêu cầu.
-- [ ] Tách lỗi do config với lỗi do dependency version.
-- [ ] Chạy test qua mapper Spring/broker/file thực tế.
+- [ ] Confirm the candidate mapper includes all modules, mix-ins, and custom serializers.
+- [ ] Run old fixtures → candidate reader.
+- [ ] Verify null, absent, empty, enum, timestamp, decimal, and nested values.
+- [ ] Verify unknown properties, duplicate keys, and trailing tokens.
+- [ ] Verify parser constraints against historical payloads near limits.
+- [ ] Compare new output against golden contracts.
+- [ ] Run new output → old consumers if rollout requires it.
+- [ ] Separate config-induced errors from dependency-version errors.
+- [ ] Run tests through actual Spring/broker/file mappers.
 
-### Trước và sau rollout
+### Before and After Rollout
 
-- [ ] Chạy legacy suite trong CI làm release gate.
-- [ ] Xác nhận thứ tự nâng cấp producer/consumer.
-- [ ] Có rollback hoặc migration plan cho dữ liệu đã ghi bằng format mới.
-- [ ] Deploy canary và theo dõi decode failure, unknown enum/property, parser limit và dead-letter.
-- [ ] Thêm fixture cho mọi lỗi production có thể tái hiện.
-- [ ] Chỉ bỏ fixture cũ khi hết support window và có quyết định rõ ràng.
+- [ ] Run the legacy suite in CI as a release gate.
+- [ ] Confirm producer/consumer upgrade order.
+- [ ] Prepare rollback or migration plans for data written in the new format.
+- [ ] Deploy canary and watch decode failures, unknown enums/properties, parser limits, and dead letters.
+- [ ] Add fixtures for every reproducible production failure.
+- [ ] Remove old fixtures only when their support window ends with an explicit decision.
 
-## Kết luận
+## Conclusion
 
-Chạy bộ kiểm thử dữ liệu cũ trước khi triển khai cấu hình Jackson mới giúp phát hiện breaking change trước khi nó chạm tới file lưu trữ, message queue, API client hoặc consumer cũ. Hãy tạo corpus fixture có version và nguồn gốc rõ ràng; chạy baseline trên mapper hiện tại; đọc toàn bộ fixture bắt buộc bằng candidate reader; kiểm tra semantics chứ không chỉ việc parse thành công; so sánh output writer với golden contract; và test chiều new writer → old reader khi rolling deployment yêu cầu. Tách thay đổi cấu hình khỏi nâng cấp dependency, kiểm tra mapper Spring thực tế, giữ dữ liệu fixture an toàn và đặt legacy suite thành release gate. Sau triển khai, tiếp tục theo dõi decode errors và bổ sung fixture từ các trường hợp production đã được ẩn danh để bộ kiểm thử luôn phản ánh dữ liệu thực tế.
+Running a legacy data test suite before deploying a new Jackson configuration catches breaking changes before they hit stored files, message queues, API clients, or older consumers. Build a fixture corpus with clear versions and provenance; run a baseline on the current mapper; read all mandatory fixtures with the candidate reader; verify semantics rather than mere parse success; compare writer outputs to golden contracts; and test new writer → old reader when rolling deployments require it. Isolate configuration changes from dependency upgrades, test real Spring mappers, keep fixture data safe, and make the legacy suite a release gate. After deployment, continue watching decode errors and adding anonymized production edge cases so the suite keeps reflecting real data.
 
-## Tài liệu tham khảo
+## References
 
-- [Jackson Databind](https://github.com/FasterXML/jackson-databind) — `ObjectMapper`, `ObjectReader`, `ObjectWriter` và data binding configuration.
-- [Jackson Core](https://github.com/FasterXML/jackson-core) — parser/generator features, stream constraints và low-level JSON processing.
-- [Jackson Java 8 Modules](https://github.com/FasterXML/jackson-modules-java8) — Java Time module và các module hỗ trợ kiểu Java.
-- [Spring Boot JSON support](https://docs.spring.io/spring-boot/reference/features/json.html) — cách Spring Boot cấu hình Jackson và JSON message conversion.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — parameterized tests và tổ chức test suite.
+- [Jackson Databind](https://github.com/FasterXML/jackson-databind) — `ObjectMapper`, `ObjectReader`, `ObjectWriter`, and data binding configuration.
+- [Jackson Core](https://github.com/FasterXML/jackson-core) — parser/generator features, stream constraints, and low-level JSON processing.
+- [Jackson Java 8 Modules](https://github.com/FasterXML/jackson-modules-java8) — Java Time module and modules supporting Java types.
+- [Spring Boot JSON support](https://docs.spring.io/spring-boot/reference/features/json.html) — how Spring Boot configures Jackson and JSON message conversion.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — parameterized tests and test suite organization.

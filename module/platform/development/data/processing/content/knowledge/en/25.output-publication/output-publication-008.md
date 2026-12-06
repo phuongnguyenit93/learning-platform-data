@@ -1,50 +1,50 @@
-# Ngăn hai lần chạy ghi đè lẫn nhau ngoài ý muốn
+# Preventing Two Runs from Unintentionally Overwriting Each Other
 
-Một pipeline có thể đọc, chuẩn hóa, lọc, biến đổi, nhóm, join và tổng hợp **đúng từng dòng**, nhưng vẫn công bố báo cáo sai nếu **hai lần chạy cùng ghi vào một đích**. Ví dụ job tổng kết doanh thu ngày 28/11 đang chạy chậm; một lần backfill với dữ liệu mới hơn hoàn tất trước và công bố báo cáo chính xác. Vài phút sau, job cũ kết thúc và ghi đè bảng báo cáo bằng dữ liệu đã lỗi thời. Không có exception; cả hai task đều log “SUCCESS”, nhưng người dùng lại thấy số liệu **đi lùi**.
+A pipeline can read, normalize, filter, transform, group, join, and aggregate **accurately row by row**, yet still publish a wrong report if **two runs write to the same target**. For example, the daily revenue job for November 28 is running slow; a backfill run with newer data finishes earlier and publishes the accurate report. Minutes later, the old job finishes and overwrites the report table with stale data. Zero exceptions occur; both tasks log "SUCCESS", yet users see numbers **regress**.
 
-Trong chương **Công bố đầu ra** của module **DATA_PROCESSING**, bài này thiết kế cách phân biệt **lần chạy (run)**, **lần thử lại (attempt)**, **phiên bản dữ liệu nguồn**, **artifact đã tạo** và **phiên bản đang được công bố**. Người học sẽ sử dụng Java 17 Collections và Stream API để mô phỏng hai run tranh nhau công bố, rồi phân tích cách triển khai đúng trên database, object storage, batch, streaming và hệ phân tán có checkpoint, retry, fencing và backpressure.
+In the **Output Publication** chapter of **DATA_PROCESSING**, this lesson designs how to separate **run**, **attempt**, **source data version**, **generated artifact**, and **active published version**. Learners use Java 17 Collections and the Stream API to simulate two runs racing to publish, then analyze proper implementations across databases, object storage, batch, streaming, and distributed systems with checkpoints, retries, fencing, and backpressure.
 
-> **Nguyên tắc:** tạo output và **công bố output cho người đọc** là hai thao tác khác nhau. Mọi lần chạy có thể chuẩn bị dữ liệu trong vùng riêng; chỉ một giao thức commit có kiểm tra **đích, phiên bản cơ sở, quyền sở hữu và thứ tự chính sách** mới được thay đổi phiên bản công khai. “Job hoàn tất sau cùng” không tự có quyền ghi đè.
+> **Principle:** generating output and **publishing output to readers** are two distinct operations. Every run can prepare data in its own isolated space; only a commit protocol verifying **target, base version, ownership, and policy order** may change the public version. "Whichever job finishes last" never grants overwrite rights.
 
-## 1. Một lỗi ghi đè không mong muốn
+## 1. An Unintended Overwrite Bug
 
-Một job xuất tổng tiền theo ngày ra `reports/daily/2026-11-28.json`:
+A job outputs daily totals to `reports/daily/2026-11-28.json`:
 
 ```text
-09:00  Run A: đọc source snapshot S1
-09:02  Run B: backfill/correction, đọc snapshot S2
-09:10  Run B hoàn tất, công bố total=8.500.000 cent (S2)
-09:12  Run A hoàn tất, ghi vào cùng đường dẫn
-09:12  Người dùng đọc total=8.000.000 cent (S1) -> LÙI DỮ LIỆU
+09:00  Run A: reads source snapshot S1
+09:02  Run B: backfill/correction, reads snapshot S2
+09:10  Run B finishes, publishes total=8,500,000 cents (S2)
+09:12  Run A finishes, writes to the same path
+09:12  Users read total=8,000,000 cents (S1) -> DATA REGRESSION
 ```
 
-Đây là **race ở ranh giới công bố**, không đơn giản là lỗi cộng số học. Nếu cả hai cùng ghi file tại đường dẫn cố định, kết quả còn có thể bị trộn một phần: header của B, phần dữ liệu của A, hoặc manifest trỏ tới những file không thuộc cùng một snapshot. Với database, hai transaction ghi riêng từng partition rồi job đánh dấu “DONE” có thể khiến báo cáo **nửa v1, nửa v2**.
+This is a **race at the publication boundary**, not an arithmetic error. If both write to a fixed file path, outputs can even interleave: headers from B, data from A, or a manifest pointing to files from different snapshots. In databases, two transactions updating separate partitions before marking "DONE" can leave the report **half v1, half v2**.
 
-Hành vi đúng phải được lựa chọn trước:
+Expected behavior must be chosen upfront:
 
-- **Không cho phép hai run cùng thay thế đích:** run đến sau bị từ chối nếu đích đã thay đổi.
-- **Cho phép run có quyền cao hơn thay thế run cũ:** nhưng phải kiểm thứ tự phiên bản được coordinator cấp, độ đầy đủ và phiên bản nguồn.
-- **Giữ cả hai output bất biến:** người đọc chọn một phiên bản được công bố qua manifest/active pointer.
-- **Cho phép hai run ở hai phạm vi độc lập:** ví dụ tenant A và B, hoặc hai ngày không trùng cửa sổ, nếu không cùng sửa một tài nguyên dùng chung.
+- **Disallow two runs replacing the same target:** the later run is rejected if the target already changed.
+- **Allow higher-authority runs to replace older ones:** only after verifying coordinator-issued version order, completeness, and source versions.
+- **Retain both outputs immutably:** readers resolve one published version via a manifest/active pointer.
+- **Allow runs across independent scopes:** e.g., tenant A and B, or non-overlapping dates, provided they do not mutate a shared resource.
 
-Không có một policy phù hợp với mọi báo cáo. **Điểm bắt buộc** là policy phải được diễn đạt bằng dữ liệu và điều kiện commit, không bằng hy vọng scheduler hiếm khi khởi chạy trùng.
+No single policy fits every report. What is **mandatory** is expressing the policy through data and commit conditions, rather than hoping the scheduler rarely launches overlapping runs.
 
-## 2. Tách sáu danh tính dễ bị nhầm
+## 2. Separating Six Easily Confused Identities
 
-| Danh tính | Ví dụ | Mục đích |
+| Identity | Example | Purpose |
 |---|---|---|
-| **Pipeline/job ID** | `daily-revenue` | Loại công việc và logic nghiệp vụ |
-| **Run ID** | `run-20261129-021` | Một lần thực hiện logic trên một phạm vi/snapshot đã chốt |
-| **Attempt ID** | `attempt-3` | Lượt thử lại của cùng run/chunk sau lỗi |
-| **Publication target** | `(tenant=T1, dataset=daily-revenue, date=2026-11-28)` | Tài nguyên logic người đọc yêu cầu |
-| **Artifact/version ID** | `artifact-a91/manifest-sha256:...` | Nội dung bất biến được chuẩn bị |
-| **Active publication revision** | `revision=18` | Trạng thái đang được công bố của target |
+| **Pipeline/job ID** | `daily-revenue` | Job type and business logic |
+| **Run ID** | `run-20261129-021` | One execution of logic over a pinned scope/snapshot |
+| **Attempt ID** | `attempt-3` | A retry attempt of the same run/chunk after failure |
+| **Publication target** | `(tenant=T1, dataset=daily-revenue, date=2026-11-28)` | Logical resource requested by readers |
+| **Artifact/version ID** | `artifact-a91/manifest-sha256:...` | Prepared immutable content |
+| **Active publication revision** | `revision=18` | Currently published state of the target |
 
-Một run có thể có **nhiều attempt** và tạo nhiều file tạm; một target có thể trải qua **nhiều run được công bố**; một run cũng có thể tạo nhiều target hoặc part output. Không lấy `attemptId` làm khóa nghiệp vụ duy nhất của phiên bản đã công bố: retry sẽ có attempt mới và tạo ra bản ghi “mới” dù thực ra là cùng một tác động.
+One run can have **multiple attempts** and create multiple temp files; one target can span **multiple published runs**; one run can also produce multiple targets or output parts. Never use `attemptId` as the unique business key of a published version: retries spawn new attempts and create "new" records for the exact same logical effect.
 
-### Tên file chưa đủ nhận diện bản có hiệu lực
+### Filenames Alone Cannot Identify the Authoritative Version
 
-`reports/daily/current.json` là một **địa chỉ mà reader tra**. Nó không nói hiện có phiên bản nào, nguồn nào, transform nào, đã kiểm đủ partition chưa. Một publication record tốt nên có:
+`reports/daily/current.json` is an **address readers look up**. It does not reveal which version, source, or transform produced it, or whether all partitions were verified. A solid publication record should include:
 
 ```text
 targetKey          = (tenant, dataset, date)
@@ -60,56 +60,56 @@ committedAt        = ...
 status             = COMMITTED
 ```
 
-**Không dùng `committedAt` làm thứ tự nghiệp vụ duy nhất.** Đồng hồ giữa worker có thể lệch, và một run cũ có thể được hoàn tất/ghi muộn hơn một run mới. Tương tự, `runId` dạng UUID hoặc timestamp không tự chứng minh dữ liệu mới hơn. Cần một **thứ tự được cấp quyền và có ngữ nghĩa**: generation/epoch từ coordinator, source cutoff có thể so sánh, version correction hoặc chính sách ưu tiên được công bố.
+**Never use `committedAt` as the sole business ordering.** Worker clocks can skew, and an older run can finish/commit later than a newer run. Likewise, UUID or timestamp `runId`s do not prove newer data. You need an **authoritative semantic ordering**: coordinator generation/epoch, comparable source cutoffs, correction versions, or documented precedence policies.
 
-## 3. Khi nào thực sự có hai run xung đột?
+## 3. When Do Two Runs Actually Conflict?
 
-Hai run xung đột nếu chúng cùng thay đổi **cùng một trạng thái có hiệu lực**, không nhất thiết cùng tên file vật lý.
+Two runs conflict when they modify the **same effective state**, not solely the same physical filename.
 
-| Run A | Run B | Có thể chạy song song? | Điều kiện |
+| Run A | Run B | Can Run in Parallel? | Conditions |
 |---|---|---|---|
-| Báo cáo T1/ngày 28 | Báo cáo T2/ngày 28 | Thường có | Tenant tách biệt ở dữ liệu, target và quyền ghi |
-| Báo cáo ngày 28 | Báo cáo ngày 29 | Có thể | Không cùng cập nhật `latest`/index/cursor chưa được bảo vệ |
-| Tính snapshot v1 | Backfill snapshot v2 cùng target | Có thể **chuẩn bị**, tranh quyền **publish** | Chỉ một active pointer mỗi thời điểm |
-| Hai retry của cùng run | Cùng artifact, cùng target | Có thể chịu retry | Same run + same canonical content -> idempotent |
-| Hai run cập nhật cùng partition của một bảng | Cùng target range | Xung đột | Cần transaction/version guard hoặc tách staging |
-| Hai run cập nhật hai partition khác nhau | Bảng/manifest chung | Phụ thuộc | Part có thể riêng nhưng manifest chung cần đồng bộ |
-| Một run overwrite toàn bộ dataset | Run khác append theo ngày | Xung đột tiềm ẩn | Rewrite có thể xóa append của run kia |
-| Streaming window UPSERT | Batch backfill cùng window | Xung đột | Quyền sở hữu output/version/correction policy phải rõ |
+| T1 / Day 28 report | T2 / Day 28 report | Usually yes | Tenants isolated across data, targets, and write permissions |
+| Day 28 report | Day 29 report | Possibly | Provided they do not mutate an unprotected shared `latest`/index/cursor |
+| Compute v1 snapshot | Backfill v2 snapshot same target | Can **prepare**, compete to **publish** | Only one active pointer at a time |
+| Two retries of same run | Same artifact, same target | Tolerates retries | Same run + same canonical content -> idempotent |
+| Two runs updating same table partition | Overlapping target range | Conflict | Needs transaction/version guard or isolated staging |
+| Two runs updating different partitions | Shared table/manifest | Depends | Parts may isolate, yet shared manifest needs synchronization |
+| One run overwrites whole dataset | Another appends by day | Potential conflict | Rewrite may wipe the other run's appends |
+| Streaming window UPSERT | Batch backfill same window | Conflict | Output ownership/version/correction policy must be clear |
 
-**Granularity của khóa công bố** cần khớp đối tượng mà người đọc thấy là một tổng thể. Nếu người đọc tải **toàn bộ tháng** bằng một manifest, hai run cùng cập nhật các ngày khác nhau nhưng **cùng ghi đè manifest tháng** vẫn có thể xóa mất entry của nhau. Vì vậy “file part độc lập” không có nghĩa “publication metadata độc lập”.
+**Publication key granularity** must match the unit readers perceive as a whole. If readers load an **entire month** via one manifest, two runs updating different days yet **both overwriting the monthly manifest** can erase each other's entries. Hence "independent part files" does not imply "independent publication metadata".
 
-### Kiểm tra vùng ghi chồng lấn
+### Checking Overlapping Write Scopes
 
-Ví dụ hai job:
+Consider two jobs:
 
 ```text
 A: overwrite dataset=T1.dailyRevenue, dates=[2026-11-01, 2026-11-30]
 B: overwrite dataset=T1.dailyRevenue, dates=[2026-11-28, 2026-11-28]
 ```
 
-Hai phạm vi chồng lấn. Nếu lock/commit chỉ khóa theo `jobId`, A và B vẫn có thể giẫm lên nhau. Có thể phải khóa/kiểm metadata **theo target partition hoặc dataset manifest** và xác định hành vi khi cập nhật nhiều partition. Bài toán này tương tự write-set conflict trong transaction và optimistic concurrency ở table formats.
+Their scopes overlap. If locks/commits key solely on `jobId`, A and B can still trample each other. You may need to lock/check metadata **per target partition or dataset manifest** and define multi-partition update rules. This mirrors write-set conflicts in transactions and optimistic concurrency in table formats.
 
-## 4. Bốn bất biến của công bố đầu ra
+## 4. Four Invariants of Output Publication
 
-Thiết kế đúng cần ít nhất bốn bất biến:
+A sound design upholds at least four invariants:
 
-1. **Isolation của chuẩn bị:** run A không ghi vào part/staging thuộc run B; artifact đã được kiểm chứng là bất biến.
-2. **Atomic visibility:** người đọc thấy một **phiên bản trọn vẹn**, không thấy một nửa của A và một nửa của B khi cùng target yêu cầu nhất quán.
-3. **Conditional publication:** run chỉ thay active version khi **revision cơ sở vẫn như kỳ vọng** và vẫn thỏa chính sách thứ tự/quyền sở hữu.
-4. **Idempotent retry:** cùng run, cùng artifact/payload nếu gửi lại thao tác publish thì **không sinh thêm một publication có hiệu lực**; nếu cùng ID nhưng nội dung khác, phải báo conflict.
+1. **Preparation isolation:** run A never writes into run B's parts/staging; verified artifacts are immutable.
+2. **Atomic visibility:** readers see one **complete version**, never half of A and half of B when the target demands consistency.
+3. **Conditional publication:** a run switches the active version only if the **base revision still matches expectations** and order/ownership policies hold.
+4. **Idempotent retries:** re-submitting publish for the same run and artifact/payload **creates no extra effective publication**; same ID with different content raises a conflict.
 
-Khi một hệ cần audit, thêm:
+When auditing is required, add:
 
-5. **History không bị xóa ngầm:** giữ publication record, artifact ID, checksum và lý do supersede/rollback trong thời hạn quy định.
-6. **Recovery được:** sau timeout không rõ commit, có thể đọc lại registry/active pointer và nhận diện run đã publish, bị thay thế hay chưa commit.
-7. **Fencing stale writer:** worker đã mất quyền, hoặc run có generation thấp hơn active, không được ghi đè phiên bản đang có hiệu lực.
+5. **History is never silently erased:** retain publication records, artifact IDs, checksums, and supersede/rollback reasons per policy.
+6. **Recoverable:** after an ambiguous-commit timeout, query the registry/active pointer to tell whether the run published, was superseded, or never committed.
+7. **Fencing stale writers:** workers that lost ownership—or runs with generation lower than active—cannot overwrite the active version.
 
-Không coi “đã dùng transaction” là đủ nếu transaction chỉ bảo vệ **một row** mà job còn sửa nhiều file/object ngoài database. Cũng không coi “đã lấy distributed lock” là đủ nếu worker cũ vẫn có request in-flight ở sink sau khi lease hết.
+Do not assume "we used a transaction" suffices if the transaction guards **one row** while the job mutates external files/objects. Nor assume "we held a distributed lock" suffices if an old worker still has in-flight sink requests after its lease expires.
 
-## 5. Thiết kế hai pha: chuẩn bị bất biến rồi commit con trỏ
+## 5. Two-Phase Design: Prepare Immutably, Then Commit the Pointer
 
-Một cách tiếp cận có thể dùng cho nhiều loại sink:
+An approach applicable across many sink types:
 
 ```text
                         RUN A                    RUN B
@@ -128,11 +128,11 @@ Một cách tiếp cận có thể dùng cho nhiều loại sink:
                            |                       |
                       one COMMITTED          other CONFLICT
                            |                       |
-                    readers see one          artifact vẫn còn
-                    complete version         để reconcile/retry
+                    readers see one          artifact remains
+                    complete version         to reconcile/retry
 ```
 
-**Phase 1 — Prepare:** mỗi run ghi vào prefix/namespace bất biến riêng, ví dụ:
+**Phase 1 — Prepare:** each run writes into its own immutable prefix/namespace, e.g.:
 
 ```text
 staging/daily-revenue/T1/2026-11-28/run-A/attempt-1/part-000
@@ -141,21 +141,21 @@ staging/daily-revenue/T1/2026-11-28/run-B/attempt-1/part-000
 ...
 ```
 
-Khi mọi part bắt buộc đã ghi bền, run kiểm **row counts, checksum, schema, source snapshot, reference version, rejected branch và manifest**. Lúc này status là `PREPARED`/**chưa công bố**. Reader **không** quét `staging/` để lấy dữ liệu.
+Once all mandatory parts are durably written, the run verifies **row counts, checksums, schema, source snapshot, reference version, rejected branches, and manifest**. Status is `PREPARED` / **unpublished**. Readers **must not** scan `staging/` for data.
 
-**Phase 2 — Commit:** coordinator kiểm `targetKey`, `expectedBaseRevision`, authority/generation và nội dung prepared, rồi **atomically** thay phiên bản active hoặc trả `CONFLICT`. Reader lấy **active manifest** rồi đọc các part trong manifest ấy; không đọc một số part của A cùng part của B.
+**Phase 2 — Commit:** coordinator checks `targetKey`, `expectedBaseRevision`, authority/generation, and prepared content, then **atomically** swaps the active version or returns `CONFLICT`. Readers fetch the **active manifest** and read only its parts—never mixing parts from A and B.
 
-### Không nhầm prepare/commit này với transaction 2PC tổng quát
+### Do Not Confuse This Prepare/Commit with General 2PC Transactions
 
-Hai pha ở đây là **mẫu công bố snapshot qua manifest/pointer**; không mặc nhiên tương đương distributed two-phase commit giữa nhiều database/broker. Sự nguyên tử đến từ **một ranh giới metadata/active-pointer có conditional update**, và việc mọi part đã hoàn tất **trước** khi con trỏ được thay. Nếu metadata store không hỗ trợ atomic conditional write, mẫu trên không tự tạo bảo đảm.
+Two-phase here means the **manifest/pointer snapshot publication pattern**; it is not automatically equivalent to distributed two-phase commit across arbitrary databases/brokers. Atomicity stems from **one metadata/active-pointer boundary with conditional updates**, paired with all parts completing **before** the pointer moves. If the metadata store lacks atomic conditional writes, this pattern alone does not provide that guarantee.
 
-### Vì sao cần artifact immutable?
+### Why Must Artifacts Be Immutable?
 
-Nếu sau khi publish một run vẫn sửa `artifact-A/part-001`, active pointer không đổi nhưng reader thấy nội dung biến đổi. Phải bảo đảm part được publish **không bị sửa**; nếu cần correction thì tạo artifact/manifest **mới** và commit một revision mới. Cùng tên file vật lý có thể có versioning ở object store, nhưng hợp đồng reader phải cố định **đúng version ID** chứ không lấy “latest content” tùy thời điểm.
+If after publishing, a run can still mutate `artifact-A/part-001`, the active pointer stays unchanged while readers observe shifting contents. Ensure published parts are **never modified**; corrections require building a **new** artifact/manifest and committing a new revision. Even if an object store uses object versioning on the same physical key, reader contracts must pin an **exact version ID**, never fetching arbitrary "latest content".
 
-## 6. Compare-and-swap: ngăn “ai kết thúc cuối ghi đè”
+## 6. Compare-and-Swap: Preventing "Last Finisher Overwrites"
 
-Một target lưu:
+A target stores:
 
 ```text
 target=(T1,dailyRevenue,2026-11-28)
@@ -164,7 +164,7 @@ activeArtifact=artifact-S1
 activeGeneration=40
 ```
 
-Run A và B cùng đọc `activeRevision=17` rồi tạo artifact của riêng mình. Khi publish, cả hai yêu cầu:
+Runs A and B both read `activeRevision=17` and build their own artifacts. At publish time, both request:
 
 ```text
 publish(
@@ -175,42 +175,42 @@ publish(
 )
 ```
 
-**Compare-and-swap (CAS)** tại nơi lưu active metadata bảo đảm chỉ một run có thể chuyển `17 → 18`; run kia thấy revision đã khác, **không được mù quáng thử lại bằng `expectedRevision=18`** nếu chưa đánh giá lại quyền publish. Điều kiện `generation > activeGeneration` có thể chặn run cũ khi nó hoàn tất sau run mới.
+**Compare-and-swap (CAS)** on active metadata ensures only one run transitions `17 -> 18`; the other sees the revision changed and **must not blindly retry with `expectedRevision=18`** without re-evaluating publish eligibility. The guard `generation > activeGeneration` blocks an older run finishing after a newer one.
 
-### CAS bảo vệ gì và không bảo vệ gì?
+### What CAS Protects vs. What It Does Not
 
-- CAS giải quyết **mất cập nhật ở metadata** khi hai run cùng nhắm một revision.
-- CAS không tự kiểm **artifact có đủ part, checksum đúng và hợp đồng dữ liệu đúng**.
-- CAS không chứng minh run mới hơn **có dữ liệu nghiệp vụ tốt hơn**. Generation phải được một coordinator đáng tin cấp theo **policy**; nếu source snapshot S2 không thực sự đầy đủ, không được chỉ vì generation lớn mà công bố.
-- CAS một **active pointer** không tự tạo transaction với một external API hoặc nhiều pointer không nằm trong cùng transactional store.
-- CAS thất bại không mặc nhiên là “run lỗi”; run có thể hoàn tất bước tính toán nhưng bị `PUBLICATION_CONFLICT` và cần theo dõi riêng.
+- CAS prevents **lost metadata updates** when two runs target the same revision.
+- CAS does not check whether the **artifact has all parts, valid checksums, or valid data contracts**.
+- CAS does not prove a newer run has **better business data**. Generations must be issued by a trusted coordinator per **policy**; if source snapshot S2 is incomplete, a high generation never justifies publishing it.
+- CAS on **one active pointer** does not wrap an external API or unrelated pointers inside a shared transaction.
+- CAS failure is not automatically a "job crash"; a run can compute cleanly yet encounter `PUBLICATION_CONFLICT` and require separate tracking.
 
-### Các outcome cần phân biệt
+### Outcomes to Distinguish
 
-| Kết quả publish | Ý nghĩa | Hành động |
+| Publish Result | Meaning | Action |
 |---|---|---|
-| `PUBLISHED` | Artifact của run vừa trở thành phiên bản active | Lưu receipt và kiểm reader visibility |
-| `ALREADY_PUBLISHED` | Cùng run/content đã có commit record | Trả lại receipt cũ; không commit lần hai |
-| `ALREADY_PUBLISHED_BUT_SUPERSEDED` | Run từng publish nhưng target hiện đã có bản khác | Không chiếm lại active; trả lịch sử |
-| `CONFLICT_BASE_REVISION` | Target thay đổi so với base mà run đọc | Dừng publish, refresh và đánh giá policy |
-| `CONFLICT_STALE_GENERATION` | Run không đủ quyền/thứ tự để thay current | Không ghi đè; đánh dấu superseded |
-| `CONFLICT_SAME_RUN_DIFFERENT_CONTENT` | Cùng run ID nhưng artifact không giống | Quarantine/điều tra, không lấy last writer |
-| `UNKNOWN_COMMIT` | Caller timeout khi gửi commit | Đọc registry/receipt bằng run ID rồi reconcile |
+| `PUBLISHED` | This run's artifact just became active | Save receipt and monitor reader visibility |
+| `ALREADY_PUBLISHED` | Same run/content already has a commit record | Return existing receipt; do not commit twice |
+| `ALREADY_PUBLISHED_BUT_SUPERSEDED` | Run published previously, yet target now holds another version | Do not reclaim active; return history |
+| `CONFLICT_BASE_REVISION` | Target changed since this run's base read | Stop publish, refresh, evaluate policy |
+| `CONFLICT_STALE_GENERATION` | Run lacks authority/order to replace current | Do not overwrite; mark superseded |
+| `CONFLICT_SAME_RUN_DIFFERENT_CONTENT` | Same run ID with differing artifact | Quarantine/investigate; never pick last writer |
+| `UNKNOWN_COMMIT` | Caller timed out sending commit | Query registry/receipt by run ID and reconcile |
 
-Đừng biến mọi trường hợp thành `boolean success`: “tính xong nhưng bị cạnh tranh publish” cần ghi nhận khác “không ghi được dữ liệu” hoặc “đã commit nhưng ACK mất”.
+Never collapse all cases into `boolean success`: "computed fine yet lost publish race" must be tracked differently from "write failed" or "committed yet ACK lost".
 
-## 7. Java 17: mô phỏng hai run tranh quyền công bố
+## 7. Java 17: Simulating Two Runs Racing to Publish
 
-Ví dụ có thể biên dịch thành một file `PublicationRaceDemo.java` trên Java 17. Ta giả lập một nơi lưu metadata gồm:
+This single-file example compiles as `PublicationRaceDemo.java` on Java 17. It simulates a metadata store tracking:
 
-- `staged`: artifact đã chuẩn bị theo `(target,runId)`; cùng ID khác content bị từ chối.
-- `active`: phiên bản công khai hiện hành cho mỗi target.
-- `history`: một publication receipt cho mỗi `(target,runId)` đã commit.
-- `publish`: thực hiện nguyên tử trong **một JVM** bằng `synchronized`, kiểm `expectedRevision` và `generation` trước khi thay active.
+- `staged`: prepared artifacts by `(target,runId)`; same ID with differing content fails.
+- `active`: current public version per target.
+- `history`: one publication receipt per committed `(target,runId)`.
+- `publish`: executes atomically in **one JVM** via `synchronized`, checking `expectedRevision` and `generation` before swapping active.
 
-Đây là mô hình **không bền và không phân tán**. Nó chỉ minh họa quy tắc đúng, không thay thế transaction/conditional writes của DB hoặc object store.
+This model is **non-durable and non-distributed**. It illustrates the rules, not DB transactions or object-store conditional writes.
 
-### 7.1. Khai báo khóa, artifact, kết quả commit
+### 7.1. Keys, Artifacts, and Commit Outcomes
 
 ```java
 import java.util.HashMap;
@@ -308,7 +308,7 @@ public final class PublicationRaceDemo {
                 throw new IllegalArgumentException("Invalid revision");
             }
 
-            // Phải có artifact chuẩn bị sẵn, đúng nội dung canonical.
+            // Must have a prepared artifact matching canonical content.
             if (!artifact.equals(staged.get(artifact.runKey()))) {
                 throw new IllegalStateException("NOT_PREPARED_OR_CONFLICT");
             }
@@ -316,7 +316,7 @@ public final class PublicationRaceDemo {
             Published current = active.get(artifact.target());
             Published oldCommit = history.get(artifact.runKey());
 
-            // Retry được nhận ra TRƯỚC khi so base revision.
+            // Detect retries BEFORE checking base revision.
             if (oldCommit != null) {
                 if (!oldCommit.artifact().equals(artifact)) {
                     throw new IllegalStateException(
@@ -351,7 +351,7 @@ public final class PublicationRaceDemo {
                 artifact.generation(),
                 artifact
             );
-            // Cùng một critical section: history và active cùng đổi.
+            // Same critical section: update history and active together.
             history.put(artifact.runKey(), next);
             active.put(artifact.target(), next);
             return new Decision(Status.PUBLISHED, next, true);
@@ -364,7 +364,7 @@ public final class PublicationRaceDemo {
         );
         PublicationStore store = new PublicationStore();
 
-        // Hai run đọc cùng active revision 0.
+        // Both runs read active revision 0.
         Artifact older = new Artifact(
             target, "run-A", "artifact-A", "sha-A",
             "snapshot-S1", "transform-v4", 1
@@ -412,7 +412,7 @@ public final class PublicationRaceDemo {
             throw new AssertionError("Same run replay was not idempotent");
         }
 
-        // Run có thế hệ 3 được phép thay target sau khi đọc base revision 1.
+        // Run with generation 3 is allowed to replace target after reading base revision 1.
         Artifact approvedSuccessor = new Artifact(
             target, "run-C", "artifact-C", "sha-C",
             "snapshot-S3", "transform-v4", 3
@@ -424,14 +424,14 @@ public final class PublicationRaceDemo {
             throw new AssertionError("Explicit successor failed");
         }
 
-        // Retry của run cũ trả receipt, KHÔNG giành lại active.
+        // Retry of earlier run returns receipt, DOES NOT reclaim active.
         if (store.publish(winner, 0L).status()
                 != Status.ALREADY_PUBLISHED_BUT_SUPERSEDED
                 || store.active(target).revision() != 2L) {
             throw new AssertionError("Old run overwrote a successor");
         }
 
-        // Cùng run ID nhưng checksum/nội dung khác: không cho stage.
+        // Same run ID with different checksum/content: staging rejected.
         Artifact changed = new Artifact(
             target, winner.runId(), "altered-artifact", "DIFFERENT",
             winner.sourceSnapshot(), "transform-v4",
@@ -451,33 +451,33 @@ public final class PublicationRaceDemo {
 }
 ```
 
-### 7.2. Phân tích điều ví dụ chứng minh
+### 7.2. Analyzing What the Example Proves
 
-Hai tác vụ `fa` và `fb` cùng khởi phát sau một latch, cùng yêu cầu `expectedRevision=0`. Do `publish` được tuần tự hóa trong một critical section, **một** tác vụ xuất bản revision 1; tác vụ còn lại nhận `CONFLICT_BASE_REVISION`. Nếu run A thắng đầu tiên, **run B thế hệ 2 vẫn có thể bị conflict** và phải đánh giá lại. Bài **không** tuyên bố generation lớn nhất sẽ tự động thắng mọi race; đó là một chính sách khác, phải được triển khai bằng coordinator, preemption hoặc giao thức rebase có kiểm định.
+Tasks `fa` and `fb` release together behind a latch, both passing `expectedRevision=0`. Because `publish` serializes in one critical section, **one** publishes revision 1 while the other receives `CONFLICT_BASE_REVISION`. If run A wins first, **generation-2 run B still conflicts** and must re-evaluate. This lesson **does not** claim the highest generation automatically wins every race; that requires a separate policy enforced by coordinator preemption or verified rebasing.
 
-Run C được chấp nhận chỉ vì trong **mô phỏng** ta chủ động đưa nó vào với generation 3 và base revision 1. Trong production, quyền tạo successor phải đến từ scheduler/policy có kiểm chứng, không để mỗi worker tự cấp số generation cao rồi cưỡng ép publish.
+Run C succeeds only because in the **simulation** we explicitly gave it generation 3 and base revision 1. In production, successor authority comes from a verified scheduler/policy, never letting workers self-assign high generation numbers to force publication.
 
-Retry cùng run sau khi đã commit không sinh revision mới. Nếu run C đã thay active, retry của run trước chỉ trả **lịch sử publication cũ**, không chiếm lại target. Phân biệt `ALREADY_PUBLISHED` và `ALREADY_PUBLISHED_BUT_SUPERSEDED` giúp caller không thông báo sai “run của tôi hiện đang active” trong khi nó chỉ từng được công bố.
+Retrying the same run after commit creates no new revision. Once run C updates active, retrying the prior run returns its **old publication receipt** without reclaiming the target. Separating `ALREADY_PUBLISHED` from `ALREADY_PUBLISHED_BUT_SUPERSEDED` keeps callers from wrongly reporting "my run is currently active" when it was only historically active.
 
-### 7.3. Giới hạn của mẫu Java
+### 7.3. Limitations of the Java Sample
 
-1. `synchronized`/`HashMap` chỉ bảo vệ thread **trong một JVM**, không đủ cho nhiều máy.
-2. Ba map không bền; crash tiến trình có thể mất registry/active và làm cùng run được công bố lại.
-3. Chưa có network, manifest hay kiểm checksum thật; `stage` giả định artifact đã được xác nhận.
-4. `generation` do caller cung cấp; production cần **cấp phát, lưu và xác thực quyền** qua coordinator tin cậy.
-5. `SourceSnapshot S2/S3` chỉ là chuỗi; code không tự kiểm nguồn S3 đầy đủ hoặc tương thích với S2.
-6. Mỗi run chỉ công bố một target; nhiều target cần ranh giới transaction/manifest nhóm riêng.
-7. Không có logic thu hồi quyền khi owner lease hết hay commit request còn pending; hệ phân tán cần **fencing** tại nơi ghi.
-8. Không có cleanup/version retention hay authorization. Gỡ artifact đã publish khi reader còn pin nó sẽ làm báo cáo lỗi.
+1. `synchronized`/`HashMap` guards threads **inside one JVM**, insufficient across machines.
+2. All three maps are volatile; process crashes lose registry/active state and can allow duplicate publications.
+3. No real network, manifests, or checksum verification; `stage` assumes artifacts are already verified.
+4. `generation` is caller-supplied; production must **issue, store, and validate authority** via a trusted coordinator.
+5. `SourceSnapshot S2/S3` are mere strings; code does not verify S3 completeness or compatibility with S2.
+6. Each run targets one target; multi-target commits need dedicated transaction/manifest group boundaries.
+7. No lease-expiry revocation or pending-commit fencing; distributed systems need **fencing** at the write store.
+8. No cleanup/version retention or authorization. Deleting published artifacts while readers pin them breaks reports.
 
-**Trọng tâm mẫu:** không cần biết task nào chạy nhanh hơn để bảo vệ target khỏi ghi đè không chủ đích; cần một **atomic conditional commit** và registry để phân biệt retry với run cạnh tranh.
+**Sample takeaway:** you do not need to know which task finishes faster to protect the target from accidental overwrites; you need an **atomic conditional commit** and a registry separating retries from competing runs.
 
-## 8. Transaction trong database: thực hiện CAS thật
+## 8. Database Transactions: Implementing Real CAS
 
-Đối với một database có transaction/row locking phù hợp, có thể lưu metadata:
+In a database with transactions and row locking, store metadata:
 
 ```sql
--- Ví dụ PostgreSQL, không phải cú pháp SQL chung.
+-- PostgreSQL example, not generic SQL across all engines.
 CREATE TABLE publication_targets (
     target_key            TEXT PRIMARY KEY,
     active_revision       BIGINT NOT NULL DEFAULT 0,
@@ -514,7 +514,7 @@ CREATE TABLE prepared_artifacts (
 );
 ```
 
-**Khởi tạo target row** theo khóa trong một transaction an toàn trước khi chạy publish; ví dụ:
+**Initialize the target row** safely in a transaction before publishing, e.g.:
 
 ```sql
 INSERT INTO publication_targets(target_key)
@@ -522,20 +522,20 @@ VALUES (:target_key)
 ON CONFLICT (target_key) DO NOTHING;
 ```
 
-Nếu hai job cùng khởi tạo, unique primary key phân xử. **Không** tự tạo hai row “target rỗng” vì cùng logical target có hai cách biểu diễn khác nhau; chuẩn hóa `target_key`, namespace/tenant và quyền truy cập.
+If two jobs initialize together, the primary key arbitrates. **Never** create duplicate "empty target" rows because the same logical target has two string formats; normalize `target_key`, namespaces/tenants, and access permissions.
 
-### Giao thức publish trong một transaction
+### Single-Transaction Publish Protocol
 
-Một triển khai đơn giản có thể:
+A straightforward implementation:
 
-1. `BEGIN`. Khóa target row bằng `SELECT ... FOR UPDATE`.
-2. Đọc `publication_history` theo `(targetKey,runId)`. Nếu đã commit, kiểm artifact ID/checksum/source/transform rồi trả **receipt lịch sử** theo nghĩa idempotent; không update active.
-3. Kiểm `prepared_artifacts.ready=TRUE`, artifact ID, checksum và mọi validation bắt buộc; **không** tin một cờ ready nếu artifact bên ngoài chưa thật sự hoàn tất.
-4. So `active_revision` với `expectedRevision` và `active_generation` với generation được cấp bởi coordinator. Nếu mismatch, **rollback/return conflict**.
-5. Thay active pointer và chèn publication history **trong cùng transaction**. Kiểm affected rows, commit; có thể lưu result receipt trong history.
-6. Nếu `COMMIT` timeout không rõ kết quả, query lại `publication_history(target,runId)` và active pointer. **Không tạo run ID mới khi retry cùng publish**.
+1. `BEGIN`. Lock the target row with `SELECT ... FOR UPDATE`.
+2. Query `publication_history` by `(targetKey,runId)`. If already committed, verify artifact ID/checksum/source/transform and return the **historical receipt** idempotently without updating active.
+3. Verify `prepared_artifacts.ready=TRUE`, artifact ID, checksum, and all required validations; **never** trust a ready flag if external artifacts are still incomplete.
+4. Compare `active_revision` to `expectedRevision` and `active_generation` to coordinator-issued authority. On mismatch, **rollback/return conflict**.
+5. Update the active pointer and insert into `publication_history` **in the same transaction**. Verify affected row count, commit, and return the receipt.
+6. If `COMMIT` times out with an uncertain outcome, re-query `publication_history(target,runId)` and the active pointer. **Never mint a new run ID when retrying the same publish**.
 
-Ví dụ câu `UPDATE` kiểm cùng lúc revision và generation:
+Example `UPDATE` checking both revision and generation:
 
 ```sql
 UPDATE publication_targets
@@ -549,34 +549,34 @@ WHERE target_key = :target_key
 RETURNING active_revision;
 ```
 
-**Chỉ commit nếu đúng một row được cập nhật** và publication history phù hợp đã được chèn trong cùng transaction. Nếu không, trả conflict; không chạy tiếp một `UPDATE` không điều kiện.
+**Commit only if strictly one row updated** and the matching `publication_history` entry inserted in the same transaction. Otherwise return conflict—never follow up with an unconditional `UPDATE`.
 
-### CAS cần phối hợp với registry lũy đẳng
+### CAS Needs an Idempotent Registry
 
-Chỉ có lệnh `UPDATE ... WHERE active_revision=:expected` không đủ cho retry sau khi commit: lần retry cầm revision cũ sẽ thấy 0 row affected rồi không biết mình **đã thắng trước đó** hay chưa. Registry `publication_history` giải quyết phân biệt:
+A bare `UPDATE ... WHERE active_revision=:expected` cannot handle post-commit retries: a retry carrying the old revision sees 0 rows affected and cannot tell whether **it won previously**. The `publication_history` registry resolves this:
 
 ```text
 same target + same run + same artifact:
-    đã có receipt -> ALREADY_PUBLISHED, không update active
+    receipt exists -> ALREADY_PUBLISHED, do not update active
 
-same target + same run + artifact khác:
-    CONFLICT, không lấy last-write-wins
+same target + same run + different artifact:
+    CONFLICT, never apply last-write-wins
 
-run khác, target revision đã đổi:
+different run, target revision already changed:
     CONFLICT_BASE_REVISION
 ```
 
-Transaction bảo đảm cập nhật **active target row và publication history** là nguyên tử trong database ấy. Nhưng artifact ngoài DB vẫn cần **immutable storage/manifest**, và source offset hoặc broker checkpoint **không tự nằm trong cùng transaction** nếu ở hệ khác.
+Transactions guarantee updates to the **active target row and publication history** are atomic within that database. External artifacts still require **immutable storage/manifests**, and source offsets or broker checkpoints **do not join the transaction** if stored elsewhere.
 
-### Lưu ý isolation và concurrency
+### Isolation and Concurrency Notes
 
-`SELECT FOR UPDATE` tuần tự hóa các publisher của cùng target row trong PostgreSQL. Nếu một hệ dùng optimistic `UPDATE WHERE revision` không khóa trước, điều kiện update vẫn phải được backend đảm bảo **nguyên tử**; tránh `SELECT revision` rồi `UPDATE` không điều kiện. Với transaction isolation, deadlock/serialization failure có thể xảy ra; retry **cả transaction** với cùng run ID và content, không retry nửa câu lệnh sau khi mất kết nối.
+`SELECT FOR UPDATE` serializes publishers targeting the same row in PostgreSQL. If using optimistic `UPDATE WHERE revision` without pre-locking, the backend must still enforce the update condition **atomically**—avoid `SELECT revision` followed by an unconditional `UPDATE`. Under strict isolation, deadlocks/serialization failures can happen; retry the **entire transaction** with the same run ID and content, never half of a broken transaction.
 
-Một target có thể có nhiều part/partition output. Đảm bảo **manifest đại diện toàn bộ target** đã được xác nhận trước khi ghi active; không update từng file rồi tuyên bố transaction metadata đã bảo vệ tất cả file.
+A target may contain multiple output parts/partitions. Confirm the **manifest representing the whole target** is verified before updating active; never update file by file pretending metadata transactions protect unverified files.
 
-## 9. Object storage: immutable part + manifest + conditional pointer
+## 9. Object Storage: Immutable Parts + Manifest + Conditional Pointer
 
-Khi xuất báo cáo thành CSV, Parquet hoặc JSON trên object storage, cần phân biệt **vùng tạo dữ liệu**, **phiên bản hoàn chỉnh** và **địa chỉ reader nhìn thấy**:
+When exporting reports to CSV, Parquet, or JSON on object storage, separate **data creation area**, **complete versions**, and **reader lookup address**:
 
 ```text
 objects/
@@ -589,10 +589,10 @@ objects/
       parts/part-000.parquet
       parts/part-001.parquet
       manifest.json
-    active.json   <--- một pointer phiên bản có điều kiện
+    active.json   <--- conditional version pointer
 ```
 
-Một manifest có thể mô tả:
+A manifest can describe:
 
 ```json
 {
@@ -612,48 +612,48 @@ Một manifest có thể mô tả:
 }
 ```
 
-Các chuỗi checksum ở ví dụ là **minh họa cấu trúc**, không phải mã băm SHA-256 thực. Khi triển khai, phải dùng checksum thực, độ dài/thuật toán đúng, và có thể cần row count, schema fingerprint, source partition ranges, rejected count và aggregate verification để phát hiện một part bị thiếu hoặc ghi nhầm.
+Checksums in this example are **structural illustrations**, not real SHA-256 hashes. Implementations must compute real checksums of proper length/algorithm, and may include row counts, schema fingerprints, source partition ranges, rejected counts, and aggregate checks to catch missing or corrupted parts.
 
-### Reader phải đọc phiên bản nào?
+### Which Version Must Readers Read?
 
-Reader:
+Readers:
 
-1. Đọc **một lần** active pointer hoặc metadata revision đã commit.
-2. Pin `manifestId/objectVersionId` của revision ấy.
-3. Đọc **đúng danh sách part** trong manifest đã pin; kiểm checksum/schema khi cần.
-4. Không chuyển sang `active` mới **giữa chừng** rồi ghép part của hai phiên bản.
+1. Read the active pointer or committed metadata revision **once**.
+2. Pin that revision's `manifestId/objectVersionId`.
+3. Read **strictly the part list** inside that pinned manifest; check checksums/schemas as needed.
+4. Never switch to a newer `active` **mid-read**, stitching parts from two versions.
 
-Nếu query dài, revision active có thể thay đổi trong lúc query đang đọc. Vì artifact **bất biến**, query vẫn có thể hoàn tất trên bản đã pin. Vì thế cần retention/reference counting/TTL phù hợp để **không xóa part cũ khi reader còn dùng**.
+During long queries, active may advance. Because artifacts are **immutable**, the query still completes cleanly on its pinned version. Enforce proper retention/reference counting/TTL so **old parts are not deleted while readers use them**.
 
-### Atomic rename không phải API phổ dụng
+### Atomic Rename Is Not a Universal API
 
-Với một filesystem có điều kiện atomic rename được bảo đảm, có thể viết file tạm rồi rename để công bố **một file**. Tuy nhiên:
+On filesystems with guaranteed atomic rename, you can write a temp file and rename to publish **one file**. However:
 
-- Rename trên object storage **không nhất thiết là thao tác atomic rename**; một số hệ mô phỏng rename bằng copy/delete.
-- Rename một file không tạo atomic publish **cho hàng trăm part**.
-- `Files.move(..., ATOMIC_MOVE)` của Java chỉ có ý nghĩa khi provider/filesystem hỗ trợ và còn những giới hạn về ghi bền, cleanup và race.
-- Nếu dùng tên cố định và thao tác **overwrite** không điều kiện, run A có thể ghi đè B kể cả mỗi file được thay nguyên tử.
+- Object-storage renames **are not necessarily atomic renames**; some stores emulate rename via copy/delete.
+- Single-file rename does not make publishing **hundreds of parts** atomic.
+- Java's `Files.move(..., ATOMIC_MOVE)` works only where provider/filesystem support it, and still carries durability, cleanup, and race caveats.
+- Using fixed filenames with unconditional **overwrites** lets run A overwrite B even if each individual file swap is atomic.
 
-Với nhiều file, nên có **manifest immutable + một commit point** cho metadata được mọi reader tuân thủ.
+With multiple files, use **immutable manifests + a single metadata commit point** obeyed by all readers.
 
-### Conditional write và ETag/version
+### Conditional Writes and ETags/Versions
 
-Nhiều object store có cơ chế **conditional put** như `If-Match`/ETag hoặc version precondition; semantics cụ thể **phụ thuộc provider, API và cấu hình**. Nếu nó bảo đảm điều kiện nguyên tử ở cùng một object, có thể cập nhật `active.json` dựa trên version đang đọc. Nếu không có CAS thích hợp, đặt active pointer ở database/coordinator có transaction thay vì tự làm:
+Many object stores offer **conditional puts** like `If-Match`/ETag or version preconditions; exact semantics **depend on provider, API, and configuration**. If the store guarantees atomic conditions on one object, you can update `active.json` conditioned on the version you read. Otherwise, keep the active pointer in a transactional database/coordinator rather than rolling your own:
 
 ```text
 GET active.json -> revision 17
-PUT active.json -> revision 18   // blind overwrite: SAI
+PUT active.json -> revision 18   // blind overwrite: WRONG
 ```
 
-Hai client cùng thấy 17 có thể đều PUT 18. Một conditional PUT hợp lệ phải kiểm **expected object generation/ETag** tại chính backend; không phải `GET` rồi `PUT` bằng code client không có điều kiện. Khi active pointer còn chưa tồn tại, cơ chế `If-None-Match` hoặc insert-if-absent cũng cần đúng ngữ nghĩa.
+Two clients both reading 17 can both PUT 18. A valid conditional PUT enforces **expected object generation/ETag** inside the storage backend itself—never `GET` followed by an unconditional client-side `PUT`. When `active.json` does not yet exist, `If-None-Match` or insert-if-absent must also behave accurately.
 
-### Object phiên bản được ghi ra phải không đổi
+### Written Versioned Objects Must Never Mutate
 
-Đừng dùng `runs/run-A/parts/part-000` làm chỗ mà attempt 2 có thể **overwrite khác nội dung** sau khi manifest đã pin. Có thể dùng attempt-scoped immutable path, rồi chỉ chọn **một** attempt thành artifact committed; hoặc content-addressed object với checksum được xác minh. Cần ràng buộc `same artifact key → same content`, nếu khác phải conflict.
+Never use `runs/run-A/parts/part-000` where attempt 2 could **overwrite different content** after a manifest pinned it. Use attempt-scoped immutable paths and pick **one** attempt as the committed artifact, or use content-addressed objects with verified checksums. Enforce `same artifact key -> same content`, failing on conflict.
 
-## 10. Ghi đè toàn dataset khác ghi một partition
+## 10. Overwriting Whole Datasets vs. Updating One Partition
 
-Một lần chạy xuất ra 100 part, nhưng báo cáo có thể gồm nhiều target:
+A run writes 100 parts, yet the report spans multiple targets:
 
 ```text
 dataset=monthly-revenue
@@ -665,92 +665,92 @@ dataset=monthly-revenue
     day=30
 ```
 
-Hai lựa chọn thường gặp:
+Two common designs:
 
-**A. Một manifest cấp tháng:** mọi ngày thuộc **cùng một snapshot tháng**. Run thay ngày 28 phải tạo manifest tháng mới, kế thừa những part ngày khác hoặc tạo lại, rồi CAS **con trỏ tháng**. Nếu run khác vừa thêm ngày 29, không được publish manifest ngày 28 trên **base cũ** và vô tình xóa ngày 29.
+**A. One monthly-level manifest:** all days belong to **one monthly snapshot**. A run updating day 28 builds a new monthly manifest carrying over the other days' parts (or rebuilding them), then CASes the **monthly pointer**. If another run just added day 29, never publish day 28's manifest on the **stale base** and accidentally wipe day 29.
 
-**B. Manifest cấp ngày:** mỗi ngày có active pointer riêng. Có thể cập nhật hai ngày độc lập, nhưng một query yêu cầu **snapshot tháng nhất quán** cần một cơ chế chụp vector phiên bản hoặc metadata root chung. Chỉ đọc “current của từng ngày” ở những thời điểm khác nhau có thể tạo tập dữ liệu lai.
+**B. Day-level manifests:** each day has its own active pointer. Different days update independently, yet queries needing a **consistent monthly snapshot** need a version-vector snapshot or shared root metadata. Reading "current per day" at separate timestamps yields hybrid datasets.
 
-### Không chạy DELETE theo wildcard trước khi commit
+### Never Wildcard-DELETE Before Committing
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```text
 Run A: DELETE reports/daily/2026-11-28/*
 Run B: WRITE reports/daily/2026-11-28/part-000
 Run A: WRITE reports/daily/2026-11-28/part-000
-Run B: COMMIT -> reader thấy part của A
+Run B: COMMIT -> reader sees A's part
 ```
 
-Xóa một prefix dùng chung để “dọn trước khi chạy” có thể xóa output của run khác hoặc version đang được reader sử dụng. Hãy ghi vào **run-scoped staging**; chỉ xóa artifact **không còn được reference** sau khi đã kiểm manifest registry, retention và quyền sở hữu cleanup.
+Deleting a shared prefix to "clean up before running" can erase another run's output or data actively read by readers. Write into **run-scoped staging**; delete only **unreferenced** artifacts after checking the manifest registry, retention, and cleanup ownership.
 
-### Ghi tăng dần và ghi thay thế có write-set khác nhau
+### Incremental Writes and Replacement Writes Have Different Write-Sets
 
-- **Append-only dataset:** các run độc lập có thể thêm event khác nhau, nhưng duplicate event cần identity/idempotency. Hai run append cùng chunk không được tự tạo hai bản sao.
-- **Replace partition:** cần CAS/version trên partition đích hoặc table snapshot, tránh run cũ thay bản mới.
-- **Merge/UPSERT:** cần khóa entity/output và version guard; một giao dịch có thể sửa nhiều partition, cần consistency boundary.
-- **Overwrite table:** phải có transaction/pointer snapshot cho toàn table; không tự coi từng part/row update là commit toàn bộ.
+- **Append-only datasets:** independent runs can add different events, yet duplicates need identity/idempotency. Two runs appending the same chunk must not create two copies.
+- **Partition replace:** needs CAS/versioning on the target partition or table snapshot so old runs do not replace newer ones.
+- **Merge/UPSERT:** needs entity/output keys and version guards; one transaction can span partitions and requires a consistency boundary.
+- **Table overwrite:** needs a whole-table snapshot transaction/pointer—never treat individual part/row updates as a whole-table commit.
 
-Định nghĩa rõ **write set** và **đơn vị atomic visibility** trước khi cho các job chạy song song.
+Define the **write set** and **atomic visibility unit** before allowing jobs to run concurrently.
 
-## 11. Hai run tính trên source snapshot khác nhau
+## 11. Two Runs Computing Over Different Source Snapshots
 
-**Run mới hơn về thời gian bắt đầu không nhất thiết có snapshot “tốt hơn”.** Ví dụ:
+**A run with a newer start time does not necessarily hold a "better" snapshot.** For example:
 
 ```text
 Run A: snapshot S1, source watermark 10:00, generation 18
 Run B: snapshot S2, source watermark 10:15, generation 19
-Run C: backfill lịch sử S0 với correction nghiệp vụ, generation 20
+Run C: historical backfill S0 with business correction, generation 20
 ```
 
-Nếu policy của dataset là **latest ingest snapshot** thì B có thể thay A, nhưng C dùng source cutoff cũ không được ghi đè snapshot hiện hành nếu không có chế độ **correction**. Nếu policy là **corrected historical truth**, C có thể có quyền tạo revision mới cho giai đoạn lịch sử, nhưng phải được coordinator chấp thuận và có provenance rõ.
+If dataset policy is **latest ingest snapshot**, B may replace A, whereas C with an older source cutoff must not overwrite active unless under an explicit **correction** mode. If policy is **corrected historical truth**, C can earn authority to publish a new historical revision, subject to coordinator approval and clear provenance.
 
-### Tạo một thứ tự công bố có ngữ nghĩa
+### Establishing a Semantic Publication Order
 
-Các tín hiệu có thể có:
+Candidate signals:
 
-- `coordinatorGeneration` tăng đơn điệu cho mỗi publication target.
-- `sourceSnapshotId` và **source cutoff/offset vector** có thể kiểm tính đầy đủ.
-- `referenceSnapshotId`, `transformVersion` và schema version.
-- `correctionRevision`/backfill approval từ một quy trình có audit.
-- `ownerEpoch` để fence worker cũ trong cùng một lần xử lý.
+- Monotonically increasing `coordinatorGeneration` per publication target.
+- `sourceSnapshotId` and verifiable **source cutoff/offset vectors**.
+- `referenceSnapshotId`, `transformVersion`, and schema version.
+- `correctionRevision`/backfill approval from an audited workflow.
+- `ownerEpoch` to fence stale workers within one execution.
 
-**Generation không tự suy ra từ `Instant.now()`.** Một coordinator có thể cấp thế hệ theo thứ tự mong muốn, nhưng vẫn cần kiểm version của nguồn, chính sách dữ liệu và chất lượng output trước khi công bố. Nếu hai source snapshots không thể so sánh tuyến tính (vector offsets từ nhiều partition), phải định nghĩa rõ điều kiện “newer”, không chỉ so một con số tùy tiện.
+**Never derive generations from `Instant.now()`.** A coordinator can issue generations in desired order, yet still verify source versions, data policy, and output quality before publishing. When two source snapshots are incomparable linearly (multi-partition offset vectors), define what "newer" means explicitly instead of comparing arbitrary numbers.
 
-### Khi nào tự động rebase được?
+### When Can You Auto-Rebase?
 
-Run B thất bại CAS vì run A đã commit. Đừng mặc định sửa expected revision từ 17 thành 18 và gọi lại. **Rebase** chỉ an toàn nếu:
+Run B fails CAS because run A committed. Never blindly bump `expectedRevision` from 17 to 18 and resend. **Rebasing** is safe only if:
 
-1. Đã đọc trạng thái mới nhất và đánh giá **run B có quyền thay thế** theo policy.
-2. Artifact B đầy đủ với **source snapshot/transform/reference version** đúng, không bị lạc hậu theo ràng buộc nghiệp vụ.
-3. Nếu B chỉ thay một phần, đã **merge/rebuild** trên manifest mới để không xóa output A cần giữ.
-4. Đã kiểm mọi side effect gắn với artifact/commit có idempotency.
-5. Coordinator cấp expected revision/generation mới một cách audit được.
+1. You read the latest state and verify **run B holds authority to supersede** per policy.
+2. Artifact B is complete against valid **source snapshot/transform/reference versions**, not stale under business constraints.
+3. If B modifies only a subset, **merge/rebuild** on the new manifest without erasing A's kept outputs.
+4. All side effects tied to the artifact/commit are idempotent.
+5. The coordinator issues an auditable new expected revision/generation.
 
-Nếu không thỏa, **đánh dấu `SUPERSEDED` hoặc `PUBLICATION_CONFLICT`**, giữ artifact để điều tra hoặc cleanup theo retention.
+Otherwise, **mark `SUPERSEDED` or `PUBLICATION_CONFLICT`**, keeping the artifact for investigation or retention-based cleanup.
 
-## 12. Batch: overlapping scheduler run và backfill
+## 12. Batch: Overlapping Scheduler Runs and Backfills
 
-Batch thường có hai loại chồng lấn:
+Batch pipelines face two overlap types:
 
-- **Chồng lấn lịch chạy:** lịch 09:00 chưa hoàn tất, lịch 09:15 đã bắt đầu cùng ngày.
-- **Chồng lấn sửa lịch sử:** backfill ngày 28 đang chạy trong khi job hằng ngày chuẩn bị cập nhật cùng bảng/manifest.
+- **Schedule overlap:** 09:00 run is not done when 09:15 starts for the same day.
+- **Historical overlap:** Nov 28 backfill runs just as the daily job prepares to update the same table/manifest.
 
-Một workflow robust:
+A robust workflow:
 
 ```text
-1. Coordinator tạo runId + target scope + source snapshot + generation.
-2. Worker xử lý chunks ở staging theo runId/attemptId.
-3. Mỗi chunk có partId, input range, checksum, output count.
-4. Chỉ khi tất cả chunk/quarantine branches bắt buộc đã xác nhận,
-   ghi manifest READY bất biến.
-5. Publication coordinator đọc current revision của target,
-   kiểm generation/cutoff/quality, thực hiện CAS.
-6. Ghi publication receipt; chỉ khi commit an toàn mới đánh dấu
-   RUN_PUBLISHED, còn RUN_COMPUTED chỉ nghĩa đã tính xong.
+1. Coordinator creates runId + target scope + source snapshot + generation.
+2. Workers process chunks in staging under runId/attemptId.
+3. Each chunk records partId, input range, checksum, output count.
+4. Only when all mandatory chunks/quarantine branches confirm,
+   write an immutable READY manifest.
+5. Publication coordinator reads target's current revision,
+   checks generation/cutoff/quality, executes CAS.
+6. Write publication receipt; only after safe commit mark
+   RUN_PUBLISHED (RUN_COMPUTED means only computation finished).
 ```
 
-### Chunk hoàn tất không theo thứ tự
+### Chunks Completing Out of Order
 
 ```text
 chunk [0,100)     COMMITTED
@@ -759,19 +759,19 @@ chunk [200,300)   COMMITTED
 chunk [300,400)   COMMITTED
 ```
 
-Không cho manifest của run đánh dấu `complete=true` khi chunk `[100,200)` còn thiếu. Với progress tuần tự, **contiguous confirmed frontier** chỉ tới 100, không phải 400. Nếu workload có range độc lập, có thể lưu một **set confirmed ranges** bền, sau đó manifest verify mọi range cần thiết đã có và không nhân/chồng sai; không dùng `maxCompletedOffset` để coi lỗ hổng đã được giải quyết.
+Never let the run manifest mark `complete=true` while chunk `[100,200)` is missing. For sequential progress, the **contiguous confirmed frontier** is only 100, not 400. If ranges are independent, persist a durable **set of confirmed ranges**, then let the manifest verify every required range is present without gaps or double-counting—never use `maxCompletedOffset` to ignore holes.
 
-### Hai attempts cùng một chunk
+### Two Attempts for One Chunk
 
-Với speculative execution, worker A và B có thể tính cùng chunk. Mỗi attempt ghi vào **attempt-scoped path**. Commit protocol chọn **một kết quả hợp lệ cho `(runId,chunkId,transformVersion)`**, xác minh input/source snapshot/checksum; nếu hai attempts sinh khác nội dung, phát hiện nondeterminism/conflict. Không append cả hai part rồi coi chúng là hai chunk độc lập.
+With speculative execution, workers A and B can compute the same chunk. Each writes to an **attempt-scoped path**. The commit protocol chooses **one valid result per `(runId,chunkId,transformVersion)`**, checking inputs/source snapshot/checksums; if two attempts produce differing outputs, flag nondeterminism/conflict. Never append both parts as if they were two chunks.
 
-### Publish “một bảng” khi có nhiều file/partition
+### Publishing "One Table" Across Multiple Files/Partitions
 
-Reader có thể cần xem tất cả part của snapshot v23 **cùng nhau**. Một manifest cấp run/dataset và một active pointer cung cấp ranh giới công bố logic; riêng việc từng worker ghi file thành công không đủ. Với output vào database, có thể dùng bảng staging phiên bản hóa, transaction metadata chuyển `active_run_id`, view/query chỉ lọc active version; phải kiểm isolation và retention của row staging.
+Readers may need to see all parts of snapshot v23 **together**. A run/dataset manifest and active pointer establish the logical publication boundary; individual workers finishing file writes do not. With databases, use versioned staging tables, flip `active_run_id` in a metadata transaction, and have views/queries filter on the active version—checking isolation and staging retention.
 
-## 13. Streaming: cạnh tranh giữa online job và backfill
+## 13. Streaming: Contention Between Online Jobs and Backfills
 
-Streaming có thể ghi liên tục các **phiên bản kết quả theo key/window**, trong khi batch chạy lại lịch sử để sửa số liệu. Hai job có thể ghi vào cùng bảng:
+Streaming can continuously emit **keyed/windowed result versions** while batch backfills historical corrections. Both jobs may target the same table:
 
 ```text
 online streaming:
@@ -779,16 +779,16 @@ online streaming:
   total=8000
 
 backfill:
-  cùng window, đọc snapshot cũ hơn, outputVersion=4
+  same window, reading older snapshot, outputVersion=4
   total=7500
 
-Nếu sink chọn "last write wins" theo arrival:
-  backfill đến cuối -> total=7500 (SAI theo policy hiện hành)
+If sink picks "last write wins" by arrival:
+  backfill arrives last -> total=7500 (WRONG per active policy)
 ```
 
-### Versioned UPSERT theo target key
+### Versioned UPSERT by Target Key
 
-Đối với materialized view mỗi window:
+For a per-window materialized view:
 
 ```text
 resultKey = (tenant,group,windowStart,windowEnd)
@@ -799,100 +799,100 @@ incoming:
   runId
   payload
 
-if writer không còn quyền / version cũ:
+if writer lacks authority / version is stale:
   reject STALE
-else if cùng version + cùng payload:
+else if same version + same payload:
   idempotent replay
-else if cùng version + payload khác:
+else if same version + different payload:
   conflict
 else:
-  replace current atomically theo contract
+  replace current atomically per contract
 ```
 
-**Không dùng `runGeneration` đơn độc thay thế `outputVersion`.** Một online run có thể phát nhiều UPDATE cho cùng cửa sổ khi event đến trễ; một batch correction có thể cần tạo **đời kết quả mới** theo policy riêng. Phải xác định thứ tự đa chiều hoặc **một nguồn quyền ghi** cho output key trong giai đoạn chuyển giao.
+**Do not use `runGeneration` alone in place of `outputVersion`.** One online run can emit multiple UPDATEs for the same window as late events arrive; a batch correction may need to spawn a **new result lineage** per policy. Define multi-dimensional ordering or a **single write authority** per output key during handoff.
 
-### Hai mô hình vận hành thường an toàn hơn
+### Two Safer Operational Patterns
 
-**Mô hình A — Blue/green materialization:**
+**Pattern A — Blue/green materialization:**
 
 ```text
 online view v1 ----- active
-backfill xây view v2 tại namespace riêng
-validate v2 trên cùng snapshot/cutoff
+backfill builds view v2 in separate namespace
+validate v2 on matching snapshot/cutoff
 freeze/coordinate handoff of new updates
 CAS active pointer -> v2
-resume online updates vào v2 theo checkpoint tương thích
+resume online updates into v2 from compatible checkpoint
 ```
 
-Nếu backfill snapshot tại cutoff T, trong lúc xây v2 online vẫn nhận event sau T. Muốn v2 thực sự cập nhật, phải có **replay delta/changelog từ T** hoặc một barrier đảm bảo không bỏ những update mới sau snapshot. Chuyển pointer mà không catch up sẽ làm số liệu lùi dù CAS đúng.
+If the backfill snapshot cut off at T, online kept ingesting events after T while v2 built. For v2 to be current, you must **replay deltas/changelogs from T** or enforce a handoff barrier so updates after T are never dropped. Flipping pointers without catching up regresses data even when CAS succeeds.
 
-**Mô hình B — Versioned conditional writes per key:**
+**Pattern B — Versioned conditional writes per key:**
 
-Hai writer có thể ghi vào bảng chung nếu sink **atomically** kiểm source revision, writer ownership và correction version trên mỗi result key. Các phép ghi cũ bị từ chối, nhưng cần chính sách xử lý update phát ra từ những writer khác nhau và cách chuyển quyền/timer/state.
+Two writers can share one table if the sink **atomically** checks source revision, writer ownership, and correction version on each result key. Stale writes fail, though you still need policies for updates emitted across different writers and state/timer handoffs.
 
-### Watermark không thay generation hoặc fencing
+### Watermarks Do Not Replace Generations or Fencing
 
-Watermark cho biết tiến độ **event-time** để trigger/cleanup window, không chứng minh quyền công bố. Một run có watermark lớn hơn có thể vẫn dùng reference snapshot sai hoặc data gap; một historical correction có event-time cũ có thể được phép publish phiên bản mới theo cơ chế riêng. Cần **provenance, source offset/cutoff, event-time policy và publication authority** đồng thời.
+Watermarks reflect **event-time** progress for triggering/evicting windows, not publication authority. A run with a higher watermark may still hold a bad reference snapshot or data gap; a historical correction with old event times may legitimately publish a new version via its own mechanism. Combine **provenance, source offsets/cutoffs, event-time policies, and publication authority**.
 
-### CDC DELETE và ghi đè phiên bản cũ
+### CDC DELETEs vs. Stale Version Overwrites
 
-Nếu entity đã nhận DELETE revision 7, UPSERT revision 6 từ run cũ không được làm entity hồi sinh. Giữ tombstone/version fence, không xóa hết metadata khi delete. Với delta/patch không giao hoán, chỉ CAS vào kết quả cuối không chứng minh đã áp đầy đủ các revision trung gian; cần restore/replay hoặc state transition có phiên bản đúng.
+If an entity received DELETE revision 7, a stale UPSERT revision 6 from an old run must not resurrect it. Retain tombstones/version fences rather than wiping all metadata on delete. For non-commutative deltas/patches, CASing only the final value does not prove intermediate revisions applied completely; use versioned state restoration/replays.
 
-## 14. Hệ phân tán: lease không thay thế fencing
+## 14. Distributed Systems: Leases Do Not Replace Fencing
 
-Khi coordinator giao một partition/run cho worker A, A có thể tạm dừng rất lâu do GC, mạng hoặc treo process. Lease hết hạn, coordinator cấp lại cho B:
+When the coordinator assigns a partition/run to worker A, A may pause extensively due to GC, network, or process hangs. The lease expires and is reassigned to B:
 
 ```text
-epoch 7: worker A có quyền publish target T
-        A gửi yêu cầu ghi nhưng chưa nhận phản hồi
+epoch 7: worker A holds publish rights for target T
+         A sends write request, response pending
 
-lease của A hết
-epoch 8: worker B nhận quyền, build artifact mới
-        B publish revision 21
+A's lease expires
+epoch 8: worker B takes over, builds new artifact
+         B publishes revision 21
 
-worker A thức dậy và retry request từ epoch 7
-        -> nếu sink không kiểm epoch, A có thể ghi đè B.
+worker A wakes up and retries request from epoch 7
+         -> if sink skips epoch check, A can overwrite B.
 ```
 
-Một distributed lock trong coordinator nói “hiện chỉ B có lease” **không tự ngăn A**. Worker A có thể đã gửi request trước khi hết lease; request đến sink sau request của B. **Fencing token** là thế hệ tăng, được kiểm **tại nơi ghi có hiệu lực**:
+A coordinator distributed lock saying "only B currently holds the lease" **does not stop A**. Worker A may have dispatched its request before expiry; it arrives at the sink after B. A **fencing token** is an increasing epoch checked **at the authoritative write store**:
 
 ```text
 conditionalPublish(target, artifact, expectedRevision,
                    ownerEpoch, coordinatorGeneration)
 
 Sink:
-  reject nếu ownerEpoch không còn hợp lệ cho target
-  reject nếu base revision sai
-  reject nếu generation không đủ quyền/thứ tự
-  chỉ commit qua atomic metadata boundary
+  reject if ownerEpoch is no longer valid for target
+  reject if base revision mismatches
+  reject if generation lacks authority/order
+  commit only across atomic metadata boundary
 ```
 
-**Epoch khác publication revision.** Epoch là quyền thực thi của một owner; revision là thứ tự các lần target đã được công bố. Một epoch có thể chạy nhiều phiên bản kết quả hoặc không publish lần nào; hai khái niệm phải được quản lý độc lập.
+**Epoch differs from publication revision.** Epoch is an owner's execution authority; revision is the sequence of published versions of the target. One epoch may publish multiple versions or none; track both independently.
 
-### Sửa lỗi “check lock trước, ghi sau”
+### Fixing "Check Lock First, Write Later"
 
-Mẫu sai:
+Broken pattern:
 
 ```text
 if coordinator.currentOwner(target) == me:
-    overwrite(target, artifact)   // không có điều kiện tại sink
+    overwrite(target, artifact)   // unconditional at sink
 ```
 
-Giữa hai thao tác, quyền có thể đổi. Cần **atomic compare-and-write** tại sink hoặc gateway được sink tôn trọng, chứ không phải một lần kiểm bên ngoài. Với API bên thứ ba không hỗ trợ fencing/conditional update, có thể phải serial hóa mọi tác động qua một owner/gateway bền, dùng idempotency key, hoặc công bố giới hạn bảo đảm rõ ràng.
+Ownership can change between those two calls. Enforce **atomic compare-and-write** at the sink or a sink-enforced gateway, never an external pre-check. For third-party APIs lacking fencing/conditional updates, serialize mutations through a durable single owner/gateway using idempotency keys, or explicitly state the guarantee limits.
 
-### Rescale: mapping thay đổi nhưng target không thay đổi
+### Rescaling: Mapping Changes While Targets Stay Fixed
 
-Khi tăng từ 4 lên 8 worker:
+Scaling from 4 to 8 workers:
 
-- Keyed/window state có thể đổi chủ, nhưng **publication target** vẫn là dataset/tenant/partition logic.
-- Restore phải mang theo source offsets, window timers, output versions, pending writes và manifest references khi cần.
-- Một worker mới **không được mặc định activeRevision=0** vì state cục bộ mới rỗng.
-- Checkpoint/lease và active pointer thuộc những cơ chế riêng; cần phối hợp để không tiếp tục output đã bị supersede hoặc bỏ input chưa an toàn.
-- Nếu dùng hash, partition key/version cần tương thích; thay đổi normalized key có thể làm hai worker nghĩ mình sở hữu hai khóa khác nhau cho cùng business target.
+- Keyed/window state changes owners, yet the **publication target** remains the logical dataset/tenant/partition.
+- Restores must carry source offsets, window timers, output versions, pending writes, and manifest references as needed.
+- A fresh worker **must never default `activeRevision=0`** just because its local state starts empty.
+- Checkpoints/leases and active pointers are separate mechanisms; coordinate them so workers do not emit superseded outputs or drop uncommitted inputs.
+- When hashing, keep partition keys/versions compatible; altering normalized keys makes two workers think they own different keys for the same business target.
 
-## 15. Công bố nhiều bảng hoặc nhiều đích cùng một run
+## 15. Publishing Multiple Tables or Multiple Sinks in One Run
 
-Một run có thể tạo ba sản phẩm:
+A run can produce three deliverables:
 
 ```text
 Run R:
@@ -901,7 +901,7 @@ Run R:
   anomaly_report
 ```
 
-Nếu run công bố lần lượt:
+If published sequentially:
 
 ```text
 1. revenue_by_day v18     COMMITTED
@@ -909,11 +909,11 @@ Nếu run công bố lần lượt:
 3. anomaly_report v18     FAILED
 ```
 
-Reader thấy **một phần phiên bản v18**, trong khi business có thể yêu cầu cả ba báo cáo thuộc cùng một snapshot. CAS riêng cho từng target **không tạo atomic publication nhóm**.
+Readers observe **part of v18**, whereas business needs all three reports aligned to one snapshot. Per-target CAS **does not create atomic group publication**.
 
-### Root manifest cho bộ kết quả thống nhất
+### Root Manifest for a Unified Result Set
 
-Một cách thiết kế là tạo **cả bộ artifact bất biến**, rồi công bố **một root manifest**:
+Build the **entire set of immutable artifacts**, then publish **one root manifest**:
 
 ```json
 {
@@ -929,23 +929,23 @@ Một cách thiết kế là tạo **cả bộ artifact bất biến**, rồi c�
 }
 ```
 
-Reader pin **một root revision** rồi đọc các manifest con tương ứng. Chỉ khi cả ba artifact được xác nhận sẵn sàng mới CAS root pointer. Như vậy reader tuân thủ giao thức không thấy một bộ kết quả nửa v17 nửa v18. Nếu các API đích buộc công bố riêng, không thể đạt atomic visibility chỉ bằng JSON manifest trừ khi **reader thực sự đi qua root manifest** và các part chưa bị lộ qua đường khác.
+Readers pin **one root revision** and follow its child manifests. CAS the root pointer only after all three artifacts verify ready. Compliant readers then never mix half v17 and half v18. If target APIs force separate publications, a JSON manifest alone cannot achieve atomic visibility unless **readers actually go through the root manifest** and parts are not exposed sideways.
 
-### Ghi sang DB, broker và object storage
+### Writing to DBs, Brokers, and Object Storage
 
-Transaction PostgreSQL không tự rollback thông điệp đã phát tới broker hoặc object store. Có thể cần:
+PostgreSQL transactions do not automatically roll back messages sent to brokers or object stores. You may need:
 
-- **Transactional outbox** trong DB để lưu intent phát sau commit.
-- **Idempotent consumer/inbox** để delivery lặp không tạo nhiều hiệu lực.
-- **Publication ledger** ghi trạng thái từng sink/target, có receipts và dependency.
-- **Saga/compensation** cho thao tác thực sự đã xảy ra không thể rollback chung.
-- **Root manifest/active pointer** cho nhóm dữ liệu mà reader cần nhìn đồng bộ.
+- **Transactional outbox** in the DB storing post-commit emission intents.
+- **Idempotent consumers/inboxes** so duplicate deliveries produce one effect.
+- **Publication ledger** recording per-sink/target status, receipts, and dependencies.
+- **Sagas/compensation** for already-committed actions that cannot roll back together.
+- **Root manifest/active pointer** for dataset groups readers must view together.
 
-Đừng viết `status=RUN_PUBLISHED` ngay sau khi **sink đầu tiên** thành công nếu hợp đồng đòi tất cả đích. Có thể dùng `COMPUTED`, `PREPARED`, `PARTIALLY_PUBLISHED`, `RECONCILE_REQUIRED`, `PUBLISHED` với bằng chứng và hành động phục hồi cho từng trạng thái.
+Never write `status=RUN_PUBLISHED` after only the **first sink** succeeds when the contract requires all targets. Use `COMPUTED`, `PREPARED`, `PARTIALLY_PUBLISHED`, `RECONCILE_REQUIRED`, and `PUBLISHED` with evidence and recovery steps for each.
 
-## 16. Commit đã xảy ra nhưng ACK mất: phục hồi thế nào?
+## 16. Commit Happened Yet ACK Was Lost: How to Recover
 
-Giả sử run B đã gửi yêu cầu CAS revision 17→18, backend commit thành công nhưng client timeout. Client chỉ thấy **UNKNOWN_COMMIT**.
+Suppose run B sent a CAS request `revision 17 -> 18`, the backend committed, and the client timed out. The client sees only **UNKNOWN_COMMIT**.
 
 ```text
 Run B:
@@ -953,164 +953,164 @@ Run B:
   |            \
   |             backend COMMIT revision=18
   |
-  +--- connection timeout trước ACK
-       caller không thể biết thành công hay thất bại
+  +--- connection timeout before ACK
+       caller cannot tell success from failure
 ```
 
-**Không được** tạo `run-C` và gửi một bản mới chỉ vì B timeout. Một thuật toán recovery:
+**Never** spin up `run-C` and publish a fresh copy just because B timed out. Recovery algorithm:
 
-1. Đọc `publication_history(target,runB)` hoặc commit marker tương đương.
-2. Nếu có record với **cùng artifact/checksum/source/transform**, B đã publish; trả receipt cũ.
-3. Nếu record có cùng run ID nhưng content khác, báo `SAME_RUN_DIFFERENT_CONTENT`.
-4. Nếu chưa có record, đọc active revision/generation và kiểm trạng thái prepared.
-5. Nếu active vẫn ở base cũ và run còn quyền, retry CAS **cùng run ID, cùng artifact**.
-6. Nếu active đã đổi do run khác, phân loại `CONFLICT/SUPERSEDED`; **không tự nâng expectedRevision** rồi ghi đè.
-7. Nếu backend phản hồi không nhất quán hoặc không thể tra marker, giữ trạng thái `RECONCILE_REQUIRED` và không khẳng định publish success.
+1. Query `publication_history(target,runB)` or equivalent commit marker.
+2. If a record exists with the **same artifact/checksum/source/transform**, B already published; return the existing receipt.
+3. If a record exists with the same run ID yet different content, raise `SAME_RUN_DIFFERENT_CONTENT`.
+4. If no record exists, read active revision/generation and check prepared status.
+5. If active is still at the old base and the run keeps authority, retry CAS with the **same run ID and same artifact**.
+6. If active changed due to another run, classify `CONFLICT/SUPERSEDED`; **never bump `expectedRevision` and overwrite**.
+7. If the backend returns inconsistent responses or markers cannot be queried, hold `RECONCILE_REQUIRED` rather than claiming publish success.
 
-### Retry sau khi active đã bị thay thế
+### Retrying After Active Was Already Replaced
 
-Run B có thể thực sự đã publish revision 18, sau đó run C publish 19; khi B retry vì mất ACK, active hiện là C. Nếu chỉ xem active pointer, B tưởng mình chưa từng publish. **Publication history** giúp trả `ALREADY_PUBLISHED_BUT_SUPERSEDED`. Không được dùng việc B từng publish làm lý do đưa artifact B trở lại active.
+Run B may have truly published revision 18, then run C published 19; when B retries after a lost ACK, active is now C. Looking only at the active pointer tricks B into thinking it never published. **Publication history** returns `ALREADY_PUBLISHED_BUT_SUPERSEDED`. Never use B's past publish as justification to put B's artifact back as active.
 
-### Idempotency key và retention
+### Idempotency Keys and Retention
 
-Một khóa như `(targetKey,runId)` phải ổn định qua retry. Registry/receipt phải được giữ đủ lâu theo:
+A key like `(targetKey,runId)` must stay stable across retries. Registries/receipts must be kept long enough to cover:
 
-- Thời gian chạy và retry của scheduler.
-- Khả năng restart/replay source.
-- Thời gian đối soát sau sự cố.
-- Retention của artifact và nguồn.
-- Backfill/historical corrections.
+- Scheduler runtimes and retry windows.
+- Source restarts/replays.
+- Post-incident reconciliation periods.
+- Artifact and source retention.
+- Backfills/historical corrections.
 
-Nếu xóa history quá sớm, cùng run có thể bị coi như run chưa công bố; cần archival hoặc một cơ chế chống replay khác. Không tuyên bố idempotency vô hạn khi chỉ giữ marker vài phút.
+Purging history too early makes an already-committed run look brand new; archive or add secondary replay guards. Never claim infinite idempotency if markers expire in minutes.
 
-## 17. Chạy song song không nhất thiết phải khóa toàn job
+## 17. Running in Parallel Need Not Lock the Entire Job
 
-Một cách ngăn ghi đè là **không cho chạy trùng job** bằng distributed lock. Điều này có thể đơn giản nhưng cũng có nhược điểm:
+One way to avoid overwrites is **forbidding overlapping jobs** with a distributed lock. This is simple yet has downsides:
 
-- Một backfill của T1/ngày 28 có thể chặn cả job T2/ngày 29 dù target độc lập.
-- Lease hết, hai worker có thể chạy chồng lấn; nếu thiếu fencing thì lock không bảo đảm output.
-- Lock dài khi job tốn nhiều giờ làm giảm throughput; một owner mất mạng có thể giữ lock tới timeout.
-- Một run vẫn có thể **ghi nhầm target** do bug, dù nó là run duy nhất theo job ID.
+- A backfill for T1/day 28 blocks T2/day 29 even though targets are independent.
+- On lease expiry, two workers can still overlap; without fencing, locks fail to protect outputs.
+- Long multi-hour locks hurt throughput; a disconnected owner can hold the lock until timeout.
+- A run can still **write to the wrong target** due to a bug even when it is the sole active instance of its job ID.
 
-Nên phân biệt:
+Separate two policies:
 
-**Admission policy:** có cho phép nhiều run tính toán cùng lúc không?
+**Admission policy:** may multiple runs compute simultaneously?
 
-**Publication policy:** một run được thay trạng thái active của target theo điều kiện nào?
+**Publication policy:** under what conditions may a run change a target's active state?
 
-Hai lớp có thể kết hợp:
+Combine both layers:
 
-| Chiến lược | Thích hợp | Giới hạn |
+| Strategy | Best Fit | Limits |
 |---|---|---|
-| Không cho job overlap | Job độc lập với một output cố định, chi phí không lớn | Không tự bảo vệ stale writer sau mất lock |
-| Lock theo target | Một thời điểm chỉ một run chủ động publish target | Cần lease/fencing và xử lý target nhiều partition |
-| Optimistic CAS | Nhiều run chuẩn bị song song, chỉ một commit theo base | Run thất bại publish vẫn tốn compute; cần conflict handling |
-| Immutable snapshot + pointer | Đầu ra nhiều file, reader cần snapshot nhất quán | Metadata store và reader phải tuân thủ pointer contract |
-| Per-key conditional UPSERT | Streaming/materialized view cập nhật liên tục | Phải có version/ownership trên từng key |
-| Root manifest transaction | Nhiều bảng cần một version chung | Không bao trùm reader đi đường vòng hoặc external side effect |
+| Disallow job overlap | Independent jobs with one fixed target and low cost | Does not guard stale writers after lock loss |
+| Per-target lock | One run actively publishing a target at a time | Needs leases/fencing and multi-partition handling |
+| Optimistic CAS | Multiple runs prepare concurrently; one commits per base | Losing runs spend compute; needs conflict handling |
+| Immutable snapshot + pointer | Multi-file outputs requiring consistent snapshots | Metadata store and readers must follow pointer contract |
+| Per-key conditional UPSERT | Streaming/materialized views updating continuously | Needs version/ownership per key |
+| Root manifest transaction | Multiple tables sharing one version | Does not guard bypassing readers or external side effects |
 
-**Khuyến nghị thiết kế:** với output đắt và run overlap hiếm, có thể ngăn overlap sớm để giảm chi phí; vẫn cần **conditional commit tại sink** như tuyến phòng vệ cuối. Với backfill và online processing cần đồng thời, ưu tiên output immutable/versioned và giao thức publish tách khỏi compute.
+**Design recommendation:** when compute is expensive and overlaps are rare, prevent overlaps early to save cost; still keep **sink-side conditional commits** as the final defense. When backfills and online runs must coexist, favor immutable/versioned outputs and decouple publish protocols from compute.
 
-## 18. Điều gì xảy ra khi hai run có output thực sự giống nhau?
+## 18. What Happens When Two Runs Produce Identical Output?
 
-Hai run A và B khác `runId` nhưng tạo cùng checksum và cùng snapshot/version. Có thể chọn:
+Two runs A and B have different `runId`s yet produce matching checksums, snapshots, and versions. Options:
 
-- **Content deduplication:** cùng artifact byte-for-byte dùng chung content-addressed storage.
-- **Publication deduplication:** chính sách cho phép coi run B là no-op vì target đang có **nội dung tương đương**.
-- **Lưu audit của hai run** nhưng chỉ một active revision nếu policy không cần publish lại.
+- **Content deduplication:** byte-identical artifacts share content-addressed storage.
+- **Publication deduplication:** policy treats run B as a no-op because the target already holds **equivalent content**.
+- **Audit both runs** while keeping a single active revision if policy requires no republish.
 
-Tuy nhiên, **cùng checksum** không chứng minh hai run có cùng quyền ghi, cùng provenance hoặc đúng hợp đồng: cùng dữ liệu có thể xuất phát từ hai tenant/cutoff khác nhau; một hash cần thuật toán/canonicalization có kiểm tra. Nếu một run chưa được phê duyệt, nó không được tự nhận quyền bằng cách chỉ ra checksum giống run đã công bố.
+However, **matching checksums** do not prove two runs share write authority, provenance, or contract compliance: identical bytes can come from different tenants/cutoffs, and hashes require verified canonicalization. An unapproved run cannot claim authority just by matching a published checksum.
 
-Ngược lại, **cùng `runId` nhưng checksum khác** là tình huống cần xem như conflict/nondeterminism hoặc một **version mới được cấp có chủ đích**. Không tự chấp nhận “last attempt wins” vì một task đã dùng reference snapshot khác, làm tròn khác hoặc map iteration không ổn định.
+Conversely, **same `runId` with differing checksums** indicates a conflict/nondeterminism or an **intentionally issued new version**. Never accept "last attempt wins" when one task used a different reference snapshot, rounding, or unstable map iteration order.
 
-### Byte-identical và semantic-equivalent khác nhau
+### Byte-Identical vs. Semantically Equivalent
 
-Hai file Parquet có thể khác byte do compression/order/metadata nhưng biểu diễn cùng dữ liệu nghiệp vụ. Nếu cần quyết định semantic equivalence, phải có canonical sort/row hash và định nghĩa grain, null, numeric precision, schema version. Ngược lại, checksum giống nhau về bytes nhưng dữ liệu có thể **thiếu input** do hai run cùng bỏ một partition; do đó còn phải đối soát **completeness**.
+Two Parquet files can differ byte-for-byte due to compression/ordering/metadata while holding the exact same business data. To decide semantic equivalence, define canonical sorting/row hashes alongside grain, nulls, numeric precision, and schema version. Conversely, byte-identical checksums can both **miss inputs** if both runs dropped a partition; always reconcile **completeness**.
 
-## 19. Lỗi logic vẫn có thể “publish đúng cách”
+## 19. Logic Bugs Can Still "Publish Cleanly"
 
-Một thuật toán CAS tuyệt đối đúng chỉ đảm bảo **không ghi đè bất ngờ** ở metadata. Nó không sửa được kết quả sai do:
+Even flawless CAS protects only against **unexpected metadata overwrites**. It cannot fix wrong outputs caused by:
 
-- Dùng `sku` thay vì `(tenantId,sku)` khi join, gây cross-tenant match.
-- Dimension N:1 có duplicate key, phép join làm nhân doanh thu.
-- Khử replay bằng `amountCents` khiến hai giao dịch hợp lệ bị gộp.
-- Lấy trung bình của các trung bình nhóm mà không dùng trọng số.
-- Mất sự kiện late trong streaming do watermark/allowed lateness sai.
-- Tràn `long` hoặc làm tròn tiền không đúng.
-- Một batch chunk bị bỏ qua khi chỉ nhìn `maxCompletedOffset`.
-- Đọc nhiều source/reference không cùng snapshot/cutoff.
+- Joining on `sku` instead of `(tenantId,sku)`, causing cross-tenant matches.
+- Duplicate keys on an N:1 dimension join multiplying revenue.
+- Deduplicating replays by `amountCents`, merging two legitimate transactions.
+- Averaging group averages without weights.
+- Losing late streaming events due to wrong watermarks/allowed lateness.
+- `long` overflow or improper currency rounding.
+- Skipping a batch chunk by inspecting only `maxCompletedOffset`.
+- Reading multiple sources/references at mismatched snapshots/cutoffs.
 
-Do đó, **điều kiện để cho phép publish** phải kiểm cả:
+Hence, **publication eligibility** must verify all five:
 
-1. **Data completeness:** đủ input ranges/partitions, source snapshot đã chốt.
-2. **Data correctness:** schema, validation/reject policy, uniqueness/cardinality và thống kê đối soát.
-3. **Determinism/reproducibility:** transform/reference version, event-time/window policy, output grain.
-4. **Authority/order:** expected base revision, generation/epoch và policy correction.
-5. **Sink readiness:** artifact/manifest sẵn sàng, checksum, memory/quota và permission.
+1. **Data completeness:** full input ranges/partitions, pinned source snapshot.
+2. **Data correctness:** schemas, validation/reject policies, uniqueness/cardinality, reconciliation statistics.
+3. **Determinism/reproducibility:** transform/reference versions, event-time/window policies, output grain.
+4. **Authority/order:** expected base revision, generation/epoch, correction policy.
+5. **Sink readiness:** artifacts/manifests ready, checksums, memory/quotas, permissions.
 
-Không nên publish một artifact bị thiếu 10% input chỉ vì run ấy có generation cao nhất.
+Never publish an artifact missing 10% of its input simply because its run holds the highest generation.
 
-## 20. Cleanup, retention và backpressure khi nhiều run cùng tồn tại
+## 20. Cleanup, Retention, and Backpressure When Many Runs Coexist
 
-Tách staging khỏi publication bảo vệ người đọc, nhưng cũng tạo nhiều artifact **chưa được chọn**. Một pipeline chạy hằng giờ, mỗi run tạo 50 GiB, sẽ hết quota nếu mọi run bị conflict đều giữ output vĩnh viễn.
+Isolating staging from publication protects readers, yet leaves behind **unselected** artifacts. An hourly pipeline producing 50 GiB per run exhausts storage if conflicted runs keep outputs forever.
 
-| Tài nguyên | Nguy cơ | Cách quản lý |
+| Resource | Risk | Management |
 |---|---|---|
-| Run staging bytes | Nhiều run overlap cùng tạo dữ liệu lớn | Quota per dataset/tenant, giới hạn outstanding runs |
-| Prepared artifacts không publish | Conflict/superseded tạo rác | Retention theo trạng thái, cleanup có điều kiện |
-| Artifact đã publish cũ | Reader còn pin manifest v18 | Không xóa trước khi hết reader retention/cutoff |
-| Publication history | Registry tăng theo run | Archival theo retry/backfill/audit horizon |
-| Active pointer cache | Worker/reader giữ version cũ | TTL/invalidation có policy và version pinning |
-| Part upload in-flight | Crash trước manifest | Bounded upload concurrency, abort/cleanup attempts |
-| Commit request UNKNOWN | Caller không biết publish đã xảy ra | Query registry, không phát run ID mới liên tục |
-| Backfill conflict backlog | Nhiều run đều thua CAS | Scheduler coalesce/hủy run lỗi thời trước compute |
-| Checkpoint và CDC state | Cần replay để catch-up | Quota, retention và tránh đẩy progress vượt output an toàn |
+| Run staging bytes | Concurrent runs generate massive temp data | Quotas per dataset/tenant, cap outstanding runs |
+| Unpublished prepared artifacts | Conflicts/superseded runs pile up garbage | State-based retention, conditional cleanup |
+| Old published artifacts | Readers still pin manifest v18 | Do not delete before reader retention/cutoff expires |
+| Publication history | Registry grows per run | Archive per retry/backfill/audit horizon |
+| Active pointer cache | Workers/readers hold stale versions | Policy-driven TTL/invalidation and version pinning |
+| In-flight part uploads | Crashes before manifest | Bounded upload concurrency, abort/cleanup attempts |
+| UNKNOWN commit requests | Callers uncertain whether publish occurred | Query registry; never spam fresh run IDs |
+| Backfill conflict backlog | Multiple runs lose CAS | Scheduler coalesces/cancels obsolete runs before compute |
+| Checkpoints and CDC state | Needed to replay/catch up | Quotas, retention, never advance progress past safe output |
 
-### Garbage collection của artifact không được chạy bằng wildcard
+### Garbage Collection Must Not Use Wildcards
 
-Một GC hợp lý:
+A sound GC flow:
 
-1. Liệt kê artifacts từ **registry/manifest references** có thẩm quyền.
-2. Xác định active và những revision cũ còn reader đang dùng hoặc còn trong retention.
-3. Chọn artifact **không còn tham chiếu** và đã quá thời hạn cleanup.
-4. Xác minh không có run đang PREPARE/COMMIT/UNKNOWN cần artifact đó.
-5. Xóa đúng artifact/part được định danh, có audit và khả năng retry.
+1. Enumerate artifacts from authoritative **registry/manifest references**.
+2. Identify active revisions plus old revisions pinned by readers or inside retention.
+3. Select **unreferenced** artifacts past cleanup grace periods.
+4. Verify no run in `PREPARE/COMMIT/UNKNOWN` needs that artifact.
+5. Delete explicitly identified artifacts/parts with auditing and retry support.
 
-Không dùng `DELETE staging/*` như một bước mặc định của run mới. Một run khác có thể đang dùng staging cùng prefix do lỗi namespace; xóa wildcard còn có thể đụng cả artifact của lần retry hoặc reader cũ.
+Never run `DELETE staging/*` as a default startup step for a new run. Another run could share a prefix due to a namespace bug, or wildcard deletion could wipe retry/reader artifacts.
 
-### Concurrency limit không giải quyết conflict publication
+### Concurrency Limits Do Not Solve Publication Conflicts
 
-Một `ThreadPoolExecutor(4)` hoặc `Semaphore(4)` bảo vệ số task/requests đồng thời, **không tự ngăn hai job riêng ghi vào cùng target**. Ngược lại, CAS bảo vệ publication metadata, không giới hạn bytes staging hay số DB connection. Nên có **cả admission/backpressure** và **conditional commit**.
+A `ThreadPoolExecutor(4)` or `Semaphore(4)` bounds concurrent tasks/requests, **not two separate jobs targeting the same dataset**. Conversely, CAS protects publication metadata without capping staging bytes or DB connections. You need **both admission/backpressure** and **conditional commits**.
 
-Khi không đủ tài nguyên, đừng tăng quota để cứ tính lại các run chắc chắn không còn quyền publish. Có thể **cancel/coalesce run đã superseded** nếu biết chắc không còn output phụ thuộc hoặc nghĩa vụ side effect; cancellation vẫn cần được xử lý theo protocol, không tùy ý ACK nguồn hay xóa work đang UNKNOWN_COMMIT.
+When resources run short, do not raise quotas just to keep recomputing runs guaranteed to lose publication. You can **cancel/coalesce superseded runs** if guaranteed no dependent outputs or side-effect obligations remain; cancellations must still follow protocol—never arbitrarily ACK sources or drop `UNKNOWN_COMMIT` work.
 
-## 21. Giám sát và kiểm toán quyền công bố
+## 21. Monitoring and Auditing Publication Authority
 
-Một dashboard chỉ báo `job_success=1` sẽ che mất việc một run **tính xong nhưng không trở thành active**. Nên đo:
+A dashboard showing only `job_success=1` hides runs that **finished computing yet failed to become active**. Track:
 
-| Metric / audit field | Mục đích |
+| Metric / Audit Field | Purpose |
 |---|---|
-| `runs_started` / `runs_computed` | Số run bắt đầu và tính xong |
-| `runs_prepared` | Artifact/manifest đã xác nhận nhưng chưa công bố |
-| `runs_published` | Số run trở thành active tại một thời điểm |
-| `publication_conflicts{reason}` | CAS base mismatch, stale generation, same-run payload conflict |
-| `publication_replay_hits` | Retry được trả receipt cũ |
-| `publication_superseded_count` | Run từng publish hoặc prepared nhưng không còn active |
-| `active_revision` / `active_generation` | Trạng thái công bố theo target |
-| `stale_owner_fenced_writes` | Số thao tác ghi từ owner epoch cũ bị chặn |
-| `publish_commit_unknown_count` | Số transaction chưa rõ outcome |
-| `manifest_part_count` / `manifest_missing_parts` | Completeness của snapshot |
-| `artifact_checksum_mismatches` | Phát hiện artifact không giống manifest |
-| `source_snapshot_id` / `reference_snapshot_id` | Truy vết provenance, nên là audit/log field thay vì metric label cardinality cao |
-| `prepared_not_published_bytes` | Dung lượng staging chưa công bố |
-| `old_active_artifacts_retained` | Artifact cũ còn được reader pin |
-| `read_snapshot_mismatch` | Reader ghép part của hai revision |
-| `sink_commit_lag` / `checkpoint_lag` | Phần tính xong nhưng chưa bền hoặc chưa chốt nguồn |
-| `reconciliation_mismatches` | Sai lệch số liệu sau publication |
+| `runs_started` / `runs_computed` | Runs started and finished computing |
+| `runs_prepared` | Artifacts/manifests verified, awaiting publish |
+| `runs_published` | Runs becoming active at a point in time |
+| `publication_conflicts{reason}` | Base CAS mismatch, stale generation, same-run payload conflict |
+| `publication_replay_hits` | Retries returning existing receipts |
+| `publication_superseded_count` | Runs previously published/prepared now inactive |
+| `active_publication_generation` | Current publication state per target |
+| `stale_owner_fenced_writes` | Writes blocked from stale owner epochs |
+| `publish_commit_unknown_count` | Transactions with ambiguous outcomes |
+| `manifest_part_count` / `manifest_missing_parts` | Snapshot completeness |
+| `artifact_checksum_mismatches` | Artifacts diverging from manifests |
+| `source_snapshot_id` / `reference_snapshot_id` | Provenance fields; keep in audit/logs rather than high-cardinality metric labels |
+| `prepared_not_published_bytes` | Unpublished staging storage |
+| `old_active_artifacts_retained` | Old artifacts still pinned by readers |
+| `read_snapshot_mismatch` | Readers mixing parts across two revisions |
+| `sink_commit_lag` / `checkpoint_lag` | Computed work not yet durable or source-committed |
+| `reconciliation_mismatches` | Post-publication numeric discrepancies |
 
-### Truy vết một lần thay active
+### Tracing an Active Version Switch
 
-Một audit record có thể chứa:
+An audit record may hold:
 
 ```text
 eventType=PUBLICATION_COMMITTED
@@ -1129,62 +1129,62 @@ coordinatorDecision=APPROVED_CORRECTION
 committedAt=...
 ```
 
-Lưu log/audit có phân quyền; không lấy số tài khoản, event ID cá nhân hay payload nhạy cảm làm metric label. Với một lần rollback/correction có chủ đích, **tạo publication revision mới** với `reason`/`approvedBy` phù hợp thay vì xóa lịch sử làm người đọc không thể giải thích vì sao số liệu đổi.
+Store logs/audits under access controls; never put account numbers, personal event IDs, or sensitive payloads in metric labels. For an intentional rollback/correction, **create a new publication revision** with `reason`/`approvedBy` rather than erasing history so readers can explain why figures changed.
 
-### Tách ba loại “thành công”
+### Separate Three Kinds of "Success"
 
 ```text
-COMPUTE_SUCCEEDED: các chunk đã tính đúng theo contract
-PUBLISH_SUCCEEDED: active pointer/manifest đã commit
-DELIVERY_SUCCEEDED: downstream reader/consumer đã nhận/áp hiệu lực
+COMPUTE_SUCCEEDED: chunks computed accurately per contract
+PUBLISH_SUCCEEDED: active pointer/manifest committed
+DELIVERY_SUCCEEDED: downstream readers/consumers received/applied effect
 ```
 
-Chúng không tương đương. Một run có thể compute thành công nhưng publish conflict; một snapshot đã được publish nhưng dashboard cache vẫn chưa refresh; broker có thể nhận event nhưng warehouse consumer chưa commit. **Chỉ gắn nhãn SUCCESS cho đúng phạm vi được xác nhận.**
+They are not equivalent. A run can compute cleanly yet hit a publish conflict; a snapshot can publish while dashboard caches still serve stale versions; a broker can receive an event before the warehouse consumer commits. **Label `SUCCESS` strictly for the verified scope.**
 
-## 22. Ma trận kiểm thử hai run cạnh tranh và phục hồi
+## 22. Test Matrix for Competing Runs and Recovery
 
-### Bộ kiểm thử điều kiện công bố
+### Publication Condition Test Suite
 
-| Tình huống | Cách tạo | Kỳ vọng |
+| Scenario | How to Trigger | Expected |
 |---|---|---|
-| Một run bình thường | PREPARE + CAS đúng revision | PUBLISHED, active tăng đúng một |
-| Hai run cùng base | A và B cùng `expectedRevision=17` | Một PUBLISHED, một CONFLICT; không lost update |
-| Run cũ hoàn tất sau | B generation 20 publish, A gen 19 đến sau | A không ghi đè B |
-| Run mới hơn thua race | A gen 19 publish trước, B gen 20 cùng base | B conflict; chỉ rebase sau policy review |
-| Retry cùng run/content | Gửi publish hai lần | Receipt cũ, không tăng revision |
-| Retry sau supersede | A từng publish, B đã thay active | A trả ALREADY_PUBLISHED_BUT_SUPERSEDED |
-| Cùng run khác checksum | Replay run ID với artifact khác | Conflict, không âm thầm chọn cuối |
-| Same checksum khác run | Hai run độc lập tạo byte-identical | Chỉ no-op nếu policy cho phép, vẫn giữ provenance |
-| Artifact chưa đủ part | Một chunk bị thiếu | Không được đánh dấu READY hoặc publish |
-| Checksum không khớp | Một part bị sửa sau manifest | Fail/alert, không phục vụ snapshot lỗi |
-| Target khác tenant | T1 và T2 cùng ngày | Không ghi nhầm tenant, có thể publish độc lập |
-| Target ngày khác nhau | A ngày 28, B ngày 29 | Có thể độc lập nếu manifest root không xung đột |
-| Hai run sửa manifest tháng | A sửa ngày 28, B sửa ngày 29 cùng base | CAS chặn mất entry; loser merge/rebuild |
-| Overwrite và append chồng lấn | A rewrite table, B append partition | Conflict write-set được phát hiện |
-| Staging chung prefix | Hai attempts dùng cùng path | Test phải bác bỏ cấu hình; tách namespace |
-| Worker A mất lease | B epoch mới publish, A còn request | Sink fence A |
-| Commit thành công nhưng ACK mất | Cắt response ngay sau backend commit | Query history, trả receipt cũ |
-| History có, active đã đổi | C đã supersede B | B không giành lại pointer |
-| DB transaction rollback | Lỗi sau active update trước history insert | Cả active/history rollback |
-| DB transaction commit timeout | Kết quả không rõ | Retry cùng run ID, đọc commit record |
-| Object pointer không có CAS | Hai client `GET→PUT` không điều kiện | Test chứng minh lỗi; dùng conditional write |
-| Reader đang pin revision cũ | Run mới publish và GC bắt đầu | Reader hoàn tất từ parts cũ được giữ |
-| Mixed-part snapshot | Reader đổi active giữa query | Reader pin manifest một lần, không trộn |
-| Backfill vs online stream | Backfill source cutoff cũ publish sau | Version/owner policy chặn stale write |
-| Blue/green handoff | Backfill đến T, online có delta sau T | Replay/catch-up đầy đủ rồi mới swap |
-| Streaming late UPDATE | Window v1→v2→v3 | Sink giữ bản mới, không cộng snapshots |
-| CDC DELETE stale UPSERT | DELETE rev7, UPSERT rev6 tới sau | Tombstone/version guard chặn hồi sinh |
-| Nhiều bảng root manifest | Một dataset con upload chưa đủ | Không publish root mới |
-| Quota staging đầy | Nhiều runs PREPARED | Backpressure/fail an toàn, không xóa active |
-| Crash trước pointer | Artifacts xong nhưng chưa active | Reader tiếp tục thấy phiên bản cũ |
-| Crash sau pointer | Active đã đổi, worker chưa checkpoint | Registry/replay không publish lần hai |
+| Normal single run | PREPARE + CAS right revision | PUBLISHED, active increments by 1 |
+| Two runs same base | A and B both pass `expectedRevision=17` | One PUBLISHED, one CONFLICT; zero lost updates |
+| Older run finishes later | B generation 20 publishes; A gen 19 arrives later | A does not overwrite B |
+| Newer run loses race | A gen 19 publishes first; B gen 20 same base | B conflicts; rebases only after policy review |
+| Retry same run/content | Send publish twice | Existing receipt, revision stays flat |
+| Retry after supersede | A published, B later replaced active | A gets `ALREADY_PUBLISHED_BUT_SUPERSEDED` |
+| Same run different checksum | Replay run ID with different artifact | Conflict; never silently pick latest |
+| Same checksum different run | Two independent runs yield byte-identical output | No-op only if policy allows; keep provenance |
+| Artifact missing parts | One chunk missing | Never marked READY or published |
+| Checksum mismatch | Part mutated after manifest | Fail/alert; never serve corrupt snapshot |
+| Different tenant targets | T1 and T2 same day | No cross-tenant overwrite; independent publishes |
+| Different date targets | A day 28, B day 29 | Independent unless root manifest conflicts |
+| Two runs edit monthly manifest | A edits day 28, B edits day 29 same base | CAS prevents lost entry; loser merges/rebuilds |
+| Overlapping overwrite and append | A rewrites table, B appends partition | Write-set conflict detected |
+| Shared staging prefix | Two attempts use same path | Test rejects config; isolate namespaces |
+| Worker A loses lease | B new epoch publishes; A sends late request | Sink fences A |
+| Commit succeeded yet ACK lost | Drop response right after backend commit | Query history, return old receipt |
+| History exists, active changed | C superseded B | B does not reclaim pointer |
+| DB transaction rollback | Failure after active update before history insert | Both active and history roll back |
+| DB transaction commit timeout | Uncertain outcome | Retry same run ID, query commit record |
+| Object pointer without CAS | Two clients `GET -> PUT` unconditionally | Test demonstrates bug; enforce conditional write |
+| Reader pinning old revision | New run publishes and GC starts | Reader finishes using retained old parts |
+| Mixed-part snapshot | Reader switches active mid-query | Reader pins manifest once; zero mixing |
+| Backfill vs online stream | Backfill with older cutoff publishes later | Version/owner policy blocks stale write |
+| Blue/green handoff | Backfill up to T, online has deltas after T | Full replay/catch-up before swap |
+| Streaming late UPDATE | Window v1 -> v2 -> v3 | Sink keeps latest; never sums snapshots |
+| CDC DELETE stale UPSERT | DELETE rev7, stale UPSERT rev6 arrives later | Tombstone/version guard blocks resurrection |
+| Multi-table root manifest | One child dataset incomplete | Do not publish new root |
+| Staging quota full | Multiple runs PREPARED | Safe backpressure/failure; never delete active |
+| Crash before pointer | Artifacts ready yet not active | Readers keep seeing old version |
+| Crash after pointer | Active flipped, worker didn't checkpoint | Registry/replay prevents double publish |
 
-### Kiểm thử bổ sung với ví dụ Java
+### Additional Tests on the Java Example
 
-Trong `main` của `PublicationRaceDemo` đã kiểm hai run tranh cùng revision và một successor được phép. Có thể thêm logic sau, **vẫn trong cùng `main`**:
+In `PublicationRaceDemo.main`, we already tested two runs racing on the same revision and an authorized successor. You can add this logic **inside `main`**:
 
 ```java
-// Run đã thua CAS không được phép tự nâng base để ghi đè.
+// Losing run must not bump expected base to overwrite.
 Artifact loser =
     da.status() == Status.PUBLISHED ? newer : older;
 Decision staleAttempt = store.publish(loser, 0L);
@@ -1192,7 +1192,7 @@ if (staleAttempt.status() != Status.CONFLICT_BASE_REVISION) {
     throw new AssertionError("Losing run stole the target");
 }
 
-// Mỗi tenant có target độc lập.
+// Each tenant has an independent target.
 Target anotherTenant = new Target(
     "T2", "daily-revenue", "2026-11-28"
 );
@@ -1208,50 +1208,50 @@ if (store.publish(isolated, 0L).status() != Status.PUBLISHED
 }
 ```
 
-**Lưu ý quan trọng:** code ở ví dụ trước dùng `synchronized` nên test chỉ xác minh atomicity **trong một JVM**. Không dùng nó như bằng chứng tính đúng của một distributed lock, transaction SQL thật hoặc object-store conditional PUT. Production cần test với backend thực, nhiều process/node, network partition, mất ACK ở commit, crash sau pointer update, source replay và stale owner.
+**Important note:** the earlier example code uses `synchronized`, so tests prove atomicity **within a single JVM only**. Never cite it as proof for distributed locks, real SQL transactions, or object-store conditional PUTs. Production tests must cover real backends, multiple processes/nodes, network partitions, lost commit ACKs, crashes after pointer updates, source replays, and stale owners.
 
-### Test đối soát dữ liệu, không chỉ metadata
+### Data Reconciliation Tests, Not Just Metadata Tests
 
-Sau khi chạy hai execution plans/runs, cần so **same snapshot/cutoff**:
+After running two execution plans/runs, compare over the **same snapshot/cutoff**:
 
-- Unique input records được chấp nhận, invalid/rejected và duplicate counts.
-- Reference snapshot và transform/schema version.
-- Group/join cardinality; output row count và sum/cents đúng grain.
-- Manifest partCount, checksums, min/max keys hoặc source range coverage.
-- Active artifact đang được reader dùng và lịch sử những revision đã thay.
-- Result sau crash/retry bằng bản tính lại trên snapshot chuẩn.
+- Accepted unique input records, invalid/rejected, and duplicate counts.
+- Reference snapshots and transform/schema versions.
+- Group/join cardinality; output row counts and sums/cents at exact grain.
+- Manifest `partCount`, checksums, min/max keys, or source range coverage.
+- Active artifact currently read by readers and history of replaced revisions.
+- Post-crash/retry outputs against recomputation over the golden snapshot.
 
-Không chỉ kiểm “activeRevision tăng 1” rồi bỏ qua dữ liệu thực. Một run thiếu part hoặc join nhân số dòng vẫn có thể qua CAS mà báo cáo sai.
+Never verify only "`activeRevision` incremented by 1" while ignoring actual data. A run missing a part or multiplying rows via a join can still pass CAS and publish wrong reports.
 
-## 23. Checklist thiết kế chống ghi đè giữa các run
+## 23. Design Checklist Against Cross-Run Overwrites
 
-1. **Publication target key** đã phân biệt dataset, tenant, phân vùng/ngày và phạm vi snapshot đúng mức reader cần chưa?
-2. **Run ID và attempt ID** đã tách biệt? Retry cùng run có giữ artifact/version hoặc phát hiện conflict khi nội dung khác không?
-3. **Source snapshot/cutoff** có được chốt, kiểm đầy đủ và gắn với transform/reference/schema version không?
-4. **Output được staging riêng và bất biến**? Không worker nào ghi vào phần của run khác hoặc sửa part đã publish chứ?
-5. **Manifest READY** có đòi đủ mọi chunk, rejected branch, checksum và cardinality, không chỉ thấy file tồn tại không?
-6. **Reader** có pin một active manifest revision và chỉ đọc part của revision đó không?
-7. **Active pointer** có atomic conditional update/CAS tại backend đáng tin, kể cả lần đầu target chưa tồn tại không?
-8. **Expected base revision** có được kiểm, tránh `GET→blind PUT` hoặc `SELECT→unconditional UPDATE` không?
-9. **Generation/authority** có do coordinator cấp theo chính sách thay vì đo bằng giờ hoàn tất của worker không?
-10. **CAS conflict** có làm run dừng publish và đánh giá lại, không tự rebase mù quáng không?
-11. **Same-run retry** có publication history/receipt bền, phân biệt còn active với đã bị supersede không?
-12. **Unknown commit** có readback registry/marker hoặc retry cùng khóa, không tạo run ID mới để “thử lại” không?
-13. **Lease/fencing** có ngăn worker cũ ghi tại sink sau rebalance/rescale không?
-14. **Ghi nhiều partition** có phát hiện write-set overlap và tránh xóa entry của run khác khỏi manifest root không?
-15. **Nhiều dataset** có một root commit boundary khi reader đòi snapshot đồng nhất, không công bố nửa bộ kết quả không?
-16. **Batch parallel chunks** có confirmed-range coverage/frontier và commit marker trước khi publish toàn run không?
-17. **Streaming/window/CDC** có versioned output, tombstone, late updates và policy quyền ghi với backfill không?
-18. **Blue/green cutover** có catch-up delta từ source cutoff, không bỏ event khi đổi active version không?
-19. **Cleanup/retention** có giữ artifact đang active, reader còn pin, run UNKNOWN và receipt còn trong replay horizon không?
-20. **Backpressure và quota** có giới hạn staging bytes, outstanding runs, sink in-flight và conflict retry budget không?
-21. **Observability** có phân biệt COMPUTED, PREPARED, PUBLISHED, CONFLICT, SUPERSEDED và UNKNOWN_COMMIT không?
-22. **Bảo mật** có quyền publish theo tenant/dataset, hạn chế copy/manifest và audit các lần override/correction không?
-23. **Fault injection** đã kiểm hai run cùng base, stale owner, mất ACK sau commit, partial manifest, active pointer race và mixed reader snapshot chưa?
-24. **Cam kết đối với người dùng** đã nói rõ một revision công bố thể hiện snapshot/cutoff nào, và khi nào bản sửa lịch sử có quyền supersede không?
+1. **Publication target key** distinguishes dataset, tenant, partition/day, and snapshot scope at reader granularity?
+2. **Run ID and attempt ID** separated? Same-run retries preserve artifact/version or raise conflicts on differing content?
+3. **Source snapshot/cutoff** pinned, checked for completeness, and bound to transform/reference/schema versions?
+4. **Outputs staged separately and immutably?** No worker writes into another run's files or mutates published parts?
+5. **Manifest READY** requires all chunks, rejected branches, checksums, and cardinality rather than just checking files exist?
+6. **Readers** pin one active manifest revision and read only that revision's parts?
+7. **Active pointer** uses atomic conditional update/CAS in a reliable backend, including initial target creation?
+8. **Expected base revision** verified, avoiding `GET -> blind PUT` or `SELECT -> unconditional UPDATE`?
+9. **Generation/authority** issued by coordinator policy rather than worker finish wall-clock time?
+10. **CAS conflict** halts publish and re-evaluates rather than blindly rebasing?
+11. **Same-run retries** backed by durable publication history/receipts distinguishing active vs. superseded?
+12. **Unknown commits** read back registry/markers or retry the same key instead of minting new run IDs?
+13. **Leases/fencing** stop stale workers from writing to sinks after rebalances/rescales?
+14. **Multi-partition writes** detect write-set overlaps and avoid wiping other runs' entries from root manifests?
+15. **Multi-dataset outputs** share a root commit boundary when readers demand unified snapshots instead of publishing half a bundle?
+16. **Batch parallel chunks** track confirmed-range coverage/frontiers and commit markers before whole-run publication?
+17. **Streaming/windows/CDC** enforce versioned outputs, tombstones, late-update handling, and backfill write-authority policies?
+18. **Blue/green cutovers** catch up deltas from the source cutoff without dropping events during active switches?
+19. **Cleanup/retention** protects active artifacts, reader-pinned versions, UNKNOWN runs, and receipts within the replay horizon?
+20. **Backpressure and quotas** cap staging bytes, outstanding runs, in-flight sink calls, and conflict retry budgets?
+21. **Observability** separates COMPUTED, PREPARED, PUBLISHED, CONFLICT, SUPERSEDED, and UNKNOWN_COMMIT?
+22. **Security** enforces per-tenant/dataset publish permissions, locks down copy/manifest access, and audits overrides/corrections?
+23. **Fault injection** tested two runs on the same base, stale owners, lost commit ACKs, partial manifests, active pointer races, and mixed-snapshot reads?
+24. **User SLAs** state clearly which snapshot/cutoff an active revision represents and when historical corrections may supersede it?
 
-## 24. Kết luận
+## 24. Conclusion
 
-**Ngăn hai lần chạy ghi đè lẫn nhau ngoài ý muốn** không chỉ là thêm một khóa cho scheduler hay đổi tên file tạm. Đó là việc **xác định ranh giới quyền công bố**: target có khóa logic đầy đủ, mỗi run có ID/provenance ổn định, mỗi artifact được chuẩn bị bất biến, và một bước **atomic conditional commit** kiểm base revision, authority/generation cùng quyền owner trước khi thay phiên bản active. Publication history giúp retry không nhân tác động và giúp phân biệt một run **đã từng publish** với một run **đang active**.
+**Preventing two runs from unintentionally overwriting each other** takes more than adding a scheduler lock or renaming temp files. It means **defining publication authority boundaries**: targets have complete logical keys, runs carry stable IDs and provenance, artifacts are prepared immutably, and an **atomic conditional commit** verifies base revision, authority/generation, and owner fencing before flipping the active version. Publication history prevents retries from duplicating effects and distinguishes a run that **is active** from one that **was superseded**.
 
-Trong DATA_PROCESSING, nguyên tắc ấy phải xuyên suốt **batch, incremental, streaming và hệ phân tán**: các chunk độc lập cần manifest hoàn chỉnh; late-event/CDC cần result version và tombstone; backfill và online job phải có handoff/catch-up; nhiều worker cần fencing; nhiều dataset cần root publication boundary khi người đọc đòi snapshot nhất quán. Khi kết hợp **idempotent sink, checkpoint, đối soát dữ liệu, quota và kiểm thử crash/race**, pipeline có thể cho phép nhiều run tính toán song song nhưng chỉ công bố **những phiên bản được phép, đầy đủ và có thể truy vết**, không âm thầm ghi đè kết quả mới bằng dữ liệu cũ.
+In DATA_PROCESSING, this principle spans **batch, incremental, streaming, and distributed pipelines**: independent chunks need complete manifests; late events/CDC need result versions and tombstones; backfills and online jobs need coordinated handoffs/catch-up; multi-worker runs need fencing; multi-dataset releases need root publication boundaries when readers demand unified snapshots. Pairing **idempotent sinks, checkpoints, data reconciliation, quotas, and crash/race testing** lets pipelines compute runs in parallel while publishing **only authorized, complete, traceable versions**—never silently overwriting fresh results with stale data.

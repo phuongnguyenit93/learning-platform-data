@@ -1,105 +1,105 @@
-# Kiểm soát quyền chạy lại, sửa quy tắc và công bố kết quả
+# Controlling Permissions for Reruns, Rule Edits, and Result Publication
 
-> **Chương: Bảo mật — module `DATA_PROCESSING`.** Pipeline xử lý dữ liệu có thể chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API, sau đó ghi kết quả cho báo cáo hoặc hệ thống khác sử dụng. Khi được phép **chạy lại dữ liệu (replay/backfill)**, **thay đổi quy tắc xử lý** hoặc **công bố kết quả**, người vận hành có khả năng làm thay đổi dữ liệu nghiệp vụ trên phạm vi lớn. Vì vậy, cần kiểm soát ai được thực hiện, thực hiện trên dữ liệu nào, theo phiên bản quy tắc nào, bằng những điều kiện phê duyệt nào và có thể truy vết/khôi phục ra sao. Bài áp dụng cho batch, streaming và xử lý phân tán, đồng thời liên hệ với state, cửa sổ thời gian, backpressure, lỗi và kiểm chứng tính đúng đắn.
+> **Chapter: Security — module `DATA_PROCESSING`.** A data processing pipeline can normalize, filter, transform, group, join, and aggregate data with Java Collections/the Stream API, then write outputs for reports or downstream systems. When allowed to **rerun data (replay/backfill)**, **modify processing rules**, or **publish results**, operators can alter business data on a large scale. Therefore, controls must govern who may act, on which data, under which rule version, with what approvals, and how actions are traced and rolled back. This lesson applies to batch, streaming, and distributed processing, connecting to state, time windows, backpressure, errors, and correctness verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt ba quyền nhạy cảm: **khởi chạy lại**, **soạn/sửa quy tắc**, **công bố/đổi phiên bản kết quả đang phục vụ**.
-2. Áp dụng nguyên tắc **ít quyền nhất (least privilege)**, phân tách nhiệm vụ (*separation of duties*) và từ chối mặc định khi thiết kế quyền của người dùng, dịch vụ và worker.
-3. Thiết kế luồng phê duyệt có ràng buộc đối với **phạm vi dữ liệu, phiên bản quy tắc, mốc nguồn, candidate kết quả và thời hạn**.
-4. Kiểm soát tính bất biến, khả năng tái hiện và tính toàn vẹn của cấu hình, output, checkpoint, lịch sử thay đổi và nhật ký kiểm toán.
-5. Viết phép kiểm tra quyền ở backend và kiểm thử các trường hợp vượt quyền, chạy lại nhầm tenant, phát lại yêu cầu hoặc thay đổi dữ liệu sau khi phê duyệt.
+1. Distinguish three sensitive permissions: **triggering reruns**, **authoring/editing rules**, and **publishing/switching the active serving output version**.
+2. Apply **least privilege**, *separation of duties*, and deny-by-default when designing permissions for users, services, and workers.
+3. Design bounded approval workflows covering **data scope, rule version, source cut, candidate output, and expiration**.
+4. Enforce immutability, reproducibility, and integrity of configs, outputs, checkpoints, change history, and audit logs.
+5. Implement backend authorization checks and test privilege escalation, wrong-tenant reruns, request replay, and post-approval tampering.
 
-## 2. Tình huống xuyên suốt: sửa cách tính doanh thu
+## 2. Running Scenario: Fixing Revenue Calculation
 
-Một pipeline đọc sự kiện đơn hàng, chuẩn hóa `customerId`, lọc trạng thái `PAID`, join dữ liệu khách hàng rồi tổng hợp doanh thu theo ngày. Một lỗi nghiệp vụ được phát hiện: một số đơn `REFUNDED` trước đây bị tính như đơn đã thanh toán. Nhóm dữ liệu muốn sửa quy tắc, chạy lại 90 ngày và đưa báo cáo mới vào sử dụng.
+A pipeline reads order events, normalizes `customerId`, filters `status == PAID`, joins customer data, and aggregates daily revenue. A business bug is found: some `REFUNDED` orders were previously counted as paid. The data team wants to fix the rule, rerun 90 days of history, and switch the new report into production.
 
-Các câu hỏi về **bảo mật và tính toàn vẹn** xuất hiện ngay cả khi code Java tính toán đúng:
+**Security and integrity** questions arise even if the Java computation is right:
 
-- Người có quyền chạy job hằng ngày có được phép xử lý lại 90 ngày và ghi đè bảng báo cáo hiện hành không?
-- Người sửa predicate `status == PAID` có được tự phê duyệt và công bố kết quả do chính mình tạo không?
-- Một yêu cầu phê duyệt cho khách hàng/tenant A có thể bị dùng lại để chạy dữ liệu của tenant B không?
-- Quy tắc đã duyệt có bị sửa giữa lúc tạo candidate và lúc publish không?
-- Nếu job chết giữa chừng hoặc publish lỗi, người đọc có nhìn thấy một nửa dữ liệu cũ và một nửa mới không?
-- Nếu kết quả được công bố nhưng sai, có thể xác định ai làm gì, dùng input và rule nào, rồi quay lại phiên bản trước không?
+- Should someone allowed to run daily jobs also be allowed to reprocess 90 days and overwrite the active reporting table?
+- Should the person who edits `status == PAID` be allowed to self-approve and publish the output they generated?
+- Could an approval issued for Customer/Tenant A be reused to run Tenant B's data?
+- Could an approved rule be altered between candidate generation and publication?
+- If the job dies mid-run or publishing fails, will readers see half old data and half new data?
+- If published results turn out wrong, can we tell who did what, with which inputs and rules, and roll back to the previous version?
 
-Vấn đề có thể do thao tác nhầm, cấu hình yếu hoặc hành vi cố ý. Kiểm soát quyền cần thực thi ở **dịch vụ điều phối, kho cấu hình, nơi lưu state và nơi ghi kết quả**, không chỉ ở nút bấm trên giao diện.
+Issues can stem from human mistakes, weak configuration, or malicious intent. Access controls must be enforced in **orchestration services, config stores, state stores, and output sinks**, not just on UI buttons.
 
-## 3. Xác định tài sản, hành động và ranh giới tin cậy
+## 3. Identifying Assets, Actions, and Trust Boundaries
 
-| Tài sản cần bảo vệ | Ví dụ trong `DATA_PROCESSING` | Rủi ro nếu thiếu kiểm soát |
+| Asset to Protect | Examples in `DATA_PROCESSING` | Risk Without Controls |
 | --- | --- | --- |
-| Dữ liệu nguồn | Sự kiện, CDC log, file batch, snapshot, offset | Chạy sai phạm vi, đọc dữ liệu ngoài tenant, dữ liệu bị sửa/xóa |
-| Quy tắc xử lý | Normalize, filter, mapping, join, window, aggregation, schema | Lén thay quy tắc để làm lệch báo cáo hoặc lộ dữ liệu |
-| Trạng thái và checkpoint | Tổng theo khóa, cửa sổ, dedup ID, vị trí nguồn | Replay gây mất/trùng dữ liệu, khôi phục sai phiên bản |
-| Job và cấu hình chạy | Khoảng thời gian backfill, batch size, concurrency, sink | Chiếm tài nguyên, quá tải, ghi nhầm nơi đích |
-| Candidate kết quả | Bảng tạm, file/object theo version, manifest | Bị thay thế giữa kiểm thử và công bố |
-| Con trỏ phiên bản công bố | `active_version`, view hoặc manifest pointer | Người đọc thấy dữ liệu chưa kiểm chứng hoặc pha trộn nhiều phiên bản |
-| Nhật ký kiểm toán | Ai yêu cầu, ai phê duyệt, phiên bản và checksum nào | Không thể quy trách nhiệm hoặc xác minh sự kiện |
-| Bí mật hệ thống | Credentials đọc nguồn, ghi sink, khóa ký | Escalation từ worker sang quyền quản trị toàn hệ thống |
+| Source data | Events, CDC logs, batch files, snapshots, offsets | Wrong-scope runs, reading out-of-tenant data, data tampering/deletion |
+| Processing rules | Normalization, filters, mappings, joins, windows, aggregations, schemas | Silently altering rules to skew reports or leak data |
+| State and checkpoints | Per-key totals, windows, dedup IDs, source positions | Replays causing lost/duplicated data, restoring wrong versions |
+| Jobs and run configs | Backfill date ranges, batch sizes, concurrency, sinks | Resource exhaustion, overload, writing to wrong targets |
+| Result candidates | Staging tables, versioned files/objects, manifests | Swapped between validation and publication |
+| Published version pointer | `active_version`, views, or manifest pointers | Readers seeing unverified data or mixed versions |
+| Audit logs | Who requested, who approved, which versions and checksums | Inability to attribute accountability or verify events |
+| System secrets | Source-read credentials, sink-write credentials, signing keys | Worker escalation to system-wide administrative rights |
 
-Một quyết định cấp quyền nên xét đủ năm yếu tố:
+An authorization decision should evaluate all five factors:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| **Subject** | Ai đang gọi? Identity đã xác thực, tài khoản cá nhân hay service account, roles/scopes nào? |
-| **Action** | Yêu cầu `RERUN`, tạo bản nháp rule, duyệt rule hay `PUBLISH`? |
-| **Resource** | Tenant/dataset nào, môi trường thử nghiệm hay production, đích output nào? |
-| **Context** | Input cut, rule version, operation digest, thời hạn, change ticket, trạng thái candidate, approval nào? |
-| **Policy** | Quy tắc nào cho phép/không cho phép thao tác này ở thời điểm ra quyết định? |
+| **Subject** | Who is calling? Authenticated identity, human account or service account, roles/scopes? |
+| **Action** | Requesting `RERUN`, creating a rule draft, approving a rule, or `PUBLISH`? |
+| **Resource** | Which tenant/dataset, staging or production environment, which output target? |
+| **Context** | Input cut, rule version, operation digest, expiration, change ticket, candidate state, approval? |
+| **Policy** | Which policy allows or denies this operation at decision time? |
 
-Kết quả mặc định là **DENY** nếu thiếu dữ liệu hoặc không đủ quyền. `ADMIN` không nên là lối tắt tùy tiện để vượt quy trình phê duyệt; quy trình khẩn cấp phải có phân quyền riêng, thời hạn ngắn và kiểm toán độc lập.
+The default outcome is **DENY** when data is missing or permissions are insufficient. `ADMIN` should not be an arbitrary shortcut to bypass approvals; emergency procedures require dedicated permissions, short lifetimes, and independent auditing.
 
-## 4. Thiết kế quyền theo vai trò và điều kiện
+## 4. Designing Role- and Condition-Based Permissions
 
-### 4.1. Ma trận trách nhiệm minh họa
+### 4.1. Illustrative Responsibility Matrix
 
-| Vai trò | Đề xuất replay | Soạn rule nháp | Duyệt thay đổi | Publish kết quả |
+| Role | Propose Replay | Author Draft Rule | Approve Change | Publish Output |
 | --- | --- | --- | --- | --- |
-| Người xem dữ liệu (*viewer*) | Không | Không | Không | Không |
-| Người vận hành (*operator*) | Có, trong phạm vi được giao | Không | Không | Không |
-| Tác giả quy tắc (*rule author*) | Có thể đề nghị | Có | Không tự duyệt bản mình viết | Không mặc định |
-| Người kiểm duyệt độc lập (*reviewer*) | Xét duyệt theo trách nhiệm | Chỉ nếu được giao riêng | Có, nếu độc lập với tác giả | Không mặc định |
-| Người phát hành (*release manager*) | Không mặc định | Không mặc định | Không tự duyệt việc mình phát hành | Có sau đủ cổng kiểm soát |
-| Service account của worker | Chỉ thực thi job được cấp token theo phạm vi | Không | Không | Chỉ ghi candidate ở sink được chỉ định |
+| Data viewer (*viewer*) | No | No | No | No |
+| Operator (*operator*) | Yes, within assigned scope | No | No | No |
+| Rule author (*rule author*) | May propose | Yes | Cannot self-approve own draft | No by default |
+| Independent reviewer (*reviewer*) | Reviews per responsibility | Only if separately assigned | Yes, if independent of author | No by default |
+| Release manager (*release manager*) | No by default | No by default | Cannot self-approve own release | Yes after all gates pass |
+| Worker service account | Executes only scoped job token | No | No | Writes only candidate to designated sink |
 
-Ma trận là **ví dụ tổ chức quyền**, không phải quy định cố định cho mọi công ty. Đơn vị nhỏ có thể gộp một số vai trò nhưng phải đánh giá nguy cơ tự phê duyệt, khả năng giám sát và quy trình ngoại lệ. Một người có nhiều role cũng không mặc nhiên được tự duyệt chính thay đổi của mình.
+This matrix is an **illustrative permission structure**, not a rigid mandate for every company. Small teams may combine certain roles, but must assess self-approval risks, oversight, and exception processes. Even a person holding multiple roles must not by default self-approve their own changes.
 
-### 4.2. RBAC + ABAC: một role chưa đủ
+### 4.2. RBAC + ABAC: Roles Alone Are Not Enough
 
-**RBAC** quyết định nhóm hành động một vai trò có thể thực hiện. **ABAC** kiểm tra các thuộc tính của yêu cầu như `tenantId`, `datasetId`, `environment`, phạm vi ngày, độ nhạy dữ liệu, số bản ghi tối đa, trạng thái ứng viên và thời hạn approval. Ví dụ:
+**RBAC** governs which actions a role can perform. **ABAC** checks request attributes such as `tenantId`, `datasetId`, `environment`, date ranges, data sensitivity, max record counts, candidate status, and approval expiration. For example:
 
 ```text
-ALLOW RERUN khi:
-  actor có vai trò OPERATOR trên dataset tương ứng
+ALLOW RERUN when:
+  actor holds OPERATOR role on the target dataset
   AND actor.tenant == job.tenant
-  AND input_cut được chốt và lưu bền vững
-  AND môi trường nằm trong quyền của actor
-  AND (non-production hoặc approval hợp lệ cho chính phạm vi/job này)
+  AND input_cut is pinned and durably recorded
+  AND environment is within actor's permissions
+  AND (non-production OR valid approval exists for this exact scope/job)
 
-ALLOW PUBLISH khi:
-  actor có vai trò PUBLISHER trên dataset tương ứng
-  AND candidate đã qua kiểm thử và đối soát
-  AND candidate/rule/input không thay đổi sau lần duyệt
-  AND approver là người hợp lệ, độc lập với tác giả và người publish
-  AND approval chưa hết hạn/chưa thu hồi
+ALLOW PUBLISH when:
+  actor holds PUBLISHER role on the target dataset
+  AND candidate passed testing and reconciliation
+  AND candidate/rule/input did not change after approval
+  AND approver is valid and independent of both author and publisher
+  AND approval has not expired or been revoked
 ```
 
-Kiểm tra quyền phải được áp dụng **trước khi đưa lệnh vào hàng đợi** và **tại điểm thực thi thao tác nhạy cảm**. Việc đã qua kiểm tra khi tạo job không có nghĩa token vẫn hợp lệ khi job bắt đầu chạy nhiều giờ sau đó. Backend không được tin `role`, `tenantId`, `checksPassed` hoặc `approved=true` do client tùy ý gửi lên; các giá trị này phải lấy từ identity/authorization service và hệ thống lưu trạng thái đáng tin cậy.
+Enforce permission checks **before enqueueing commands** and **at execution time of sensitive steps**. Passing a check when creating a job does not mean the token remains valid hours later when the job runs. Backends must never trust client-supplied `role`, `tenantId`, `checksPassed`, or `approved=true`; retrieve these from identity/authorization services and trusted state stores.
 
-### 4.3. Quyền của worker và máy xử lý
+### 4.3. Permissions for Workers and Compute Nodes
 
-Orchestrator có thể đọc chính sách và tạo job, nhưng worker chỉ cần quyền tối thiểu: đọc đúng dataset/mốc nguồn, đọc rule version đã chốt, ghi vào vùng **candidate** của đúng job và ghi checkpoint ở namespace tương ứng. Worker không cần token cho phép sửa rule gốc, duyệt bản phát hành hay đổi `active_version`. Với pipeline nhiều tenant, namespace, encryption key, đường dẫn/object prefix, bảng và quyền DB phải ràng buộc tenant ở phía hệ thống lưu trữ, ngoài việc so sánh tenant trong code.
+The orchestrator may read policies and create jobs, whereas workers need only least privilege: reading the right dataset/source cut, reading the pinned rule version, writing to that job's **candidate** area, and writing checkpoints in its namespace. Workers do not need tokens to edit source rules, approve releases, or switch `active_version`. In multi-tenant pipelines, namespaces, encryption keys, paths/object prefixes, tables, and DB privileges must enforce tenant isolation at the storage layer in addition to code checks.
 
-Định danh service account theo workload, cấp credential ngắn hạn khi khả thi, có cơ chế thu hồi và xoay vòng. Không dùng chung một tài khoản quản trị DB cho cả bước đọc nguồn, chạy transform và phát hành. Không ghi bí mật hoặc token vào log lỗi, checkpoint hay file output.
+Identify service accounts by workload, issue short-lived credentials where feasible, and support revocation and rotation. Never share one DB admin account across source reads, transforms, and publication. Never write secrets or tokens into error logs, checkpoints, or output files.
 
-## 5. Kiểm soát quyền chạy lại (replay/backfill)
+## 5. Controlling Rerun Permissions (Replay/Backfill)
 
-### 5.1. Xác định rõ yêu cầu chạy lại
+### 5.1. Explicitly Defining Rerun Requests
 
-Một yêu cầu replay nên có tài liệu bất biến chứa tối thiểu:
+A replay request should produce an immutable specification containing at least:
 
 ```yaml
 operationId: rerun-sales-2026-11-29-01
@@ -113,109 +113,109 @@ target: candidates/rerun-sales-2026-11-29-01
 reason: "Recompute after REFUNDED filtering correction"
 ```
 
-Đây là ví dụ **thông tin yêu cầu**, không chứa thông tin xác thực. Trong môi trường thực tế nên bổ sung approver, định mức CPU/bộ nhớ, timeout, mức dữ liệu được phép truy cập, số partition tối đa, chính sách retry và mốc rollback. Tập trường được ký/phê duyệt phải được canonicalize và tính digest nhất quán; **không** duyệt một JSON/YAML rời rạc rồi cho phép worker tự thay `inputCut`, `ruleVersion` hoặc `target`.
+This is an example of **request metadata**, containing no credentials. Real environments should add approver, CPU/memory quotas, timeouts, allowed data sensitivity, max partitions, retry policies, and rollback anchor. Signed/approved fields must be canonicalized and hashed consistently; **never** approve a loose JSON/YAML request and let workers swap `inputCut`, `ruleVersion`, or `target`.
 
-### 5.2. Các cổng trước khi cho replay
+### 5.2. Pre-Replay Gates
 
-1. **Phạm vi:** actor được phép đọc dữ liệu trong `tenantId`, `datasetId`, thời gian và môi trường yêu cầu; hạn chế replay toàn bộ lịch sử nếu chỉ cần một phần.
-2. **Mục đích và ticket:** nêu nguyên nhân, nguồn phát hiện sai lệch, output cần sửa và người chịu trách nhiệm nghiệp vụ.
-3. **Bản chụp/offset:** cố định snapshot hoặc vector offset theo partition; giữ nguyên input và phiên bản rule trong suốt job.
-4. **Kế hoạch tài nguyên:** ước lượng record count, CPU, heap/state, mạng, sink capacity, batch size; dùng quota, rate limit, backpressure và lịch chạy tránh ảnh hưởng production.
-5. **Khu vực ghi:** replay tạo `candidate` mới theo operation ID; không tự ghi đè kết quả đang phục vụ.
-6. **Phê duyệt:** đối với phạm vi nhạy cảm/production, ghi rõ người duyệt, digest yêu cầu, TTL, ràng buộc một lần hoặc chính sách sử dụng lại.
-7. **Tính an toàn khi chạy lại:** cùng một operation ID phải có idempotency, trạng thái job và retry/resume rõ ràng.
+1. **Scope:** actor is authorized to read data for the requested `tenantId`, `datasetId`, time range, and environment; forbid full-history replays when a subset suffices.
+2. **Purpose and ticket:** document reason, source of discrepancy, outputs to fix, and business owner.
+3. **Snapshot/offsets:** pin source snapshots or partition offset vectors; keep inputs and rule versions fixed throughout the job.
+4. **Resource plan:** estimate record counts, CPU, heap/state, network, sink capacity, and batch size; use quotas, rate limits, backpressure, and scheduling to protect production.
+5. **Write target:** replays write a new `candidate` keyed by operation ID; never overwrite live serving outputs directly.
+6. **Approval:** for sensitive/production scopes, record approver, request digest, TTL, and single-use or reuse constraints.
+7. **Rerun safety:** each operation ID needs idempotency, job state tracking, and explicit retry/resume behavior.
 
-Không chỉ chặn ở API `POST /rerun`; phải chặn cả đường chạy qua scheduler, CLI nội bộ và worker queue. Một job được gửi trực tiếp vào queue nhưng thiếu bản ghi phê duyệt hợp lệ cũng phải bị từ chối.
+Do not guard only `POST /rerun` APIs; guard schedulers, internal CLIs, and worker queues too. A job pushed directly to a queue without a valid approval record must still be rejected.
 
-### 5.3. Replay, state và lỗi giữa chừng
+### 5.3. Replays, State, and Mid-Run Failures
 
-Khi xử lý tăng dần, việc chọn checkpoint phải nhất quán với input cut và rule version. Ví dụ một state tổng hợp theo khách hàng của rule v13 **không mặc nhiên tương thích** với rule v14 sửa cách lọc `REFUNDED`. Có thể cần dựng state mới từ snapshot ban đầu, chạy lại từ mốc sớm hơn hoặc có migration được kiểm chứng. Replay từ offset cũ trên state đã chứa phần dữ liệu đó có thể đếm trùng; rewind offset sau khi đổi rule không tự động sửa state trước đó.
+For incremental processing, checkpoint selection must align with the input cut and rule version. For example, per-customer aggregate state from rule v13 is **not automatically compatible** with rule v14 changing how `REFUNDED` is filtered. Rebuilding state from an initial snapshot, replaying from an earlier point, or running a verified migration may be needed. Replaying from old offsets onto state that already includes those events can double-count; rewinding offsets after a rule change does not automatically undo prior state.
 
-**Chạy lại có quyền hạn** và **chạy lại đúng dữ liệu** là hai điều kiện độc lập. Quyền điều phối không thay thế kiểm thử dedup, exactly-once trong ranh giới cụ thể, transaction của sink, watermark, chính sách late event hoặc đối soát output với phép tính lại toàn bộ.
+**Authorized replay** and **accurate replay** are independent requirements. Orchestration permissions do not replace testing deduplication, scoped exactly-once semantics, sink transactions, watermarks, late-event policies, or output reconciliation against full recomputation.
 
-## 6. Kiểm soát quyền sửa quy tắc xử lý
+## 6. Controlling Rule Modification Permissions
 
-Quy tắc có thể là Java code, cấu hình YAML/JSON, biểu thức filter, định nghĩa join, schema transformation hoặc SQL. Mọi thay đổi có thể làm thay đổi dữ liệu nguồn được chọn, trường bị loại, đơn vị tính, định nghĩa khóa, window và cả dữ liệu xuất ra. Quy trình an toàn nên tách **soạn bản nháp** và **kích hoạt bản dùng thật**.
+Rules may be Java code, YAML/JSON configs, filter expressions, join definitions, schema transformations, or SQL. Any change can alter selected source records, dropped fields, units, key definitions, windows, and emitted outputs. Safe workflows separate **authoring drafts** from **activating production versions**.
 
-### 6.1. Quy trình thay đổi có phiên bản
+### 6.1. Versioned Change Workflow
 
 ```mermaid
 flowchart LR
-    A[Đề xuất change] --> B[Phiên bản rule mới, bất biến]
-    B --> C[Review code/chính sách]
-    C --> D[Test với fixture và dữ liệu đại diện]
-    D --> E[Build/sign digest + ghi lineage]
-    E --> F[Tạo candidate qua replay hoặc incremental]
-    F --> G[Đối soát độc lập]
-    G --> H[Phê duyệt phát hành]
-    H --> I[Đổi active version có điều kiện]
+    A[Propose change] --> B[New immutable rule version]
+    B --> C[Code/policy review]
+    C --> D[Test with fixtures and representative data]
+    D --> E[Build/sign digest + record lineage]
+    E --> F[Generate candidate via replay or incremental]
+    F --> G[Independent reconciliation]
+    G --> H[Release approval]
+    H --> I[Conditional active version switch]
 ```
 
-Nên lưu rule như artifact **có version và checksum/digest**, kèm tác giả, change request, thời điểm và bộ test/approval liên quan. Một bản đã được duyệt cần không thể sửa âm thầm: sửa một byte phải tạo phiên bản/digest mới và quay lại bước kiểm thử/phê duyệt cần thiết. Tùy hạ tầng có thể dùng Git, CI, kho artifact bất biến và chữ ký số để bảo đảm nguồn gốc.
+Store rules as **versioned artifacts with checksums/digests**, recording author, change request, timestamp, and linked tests/approvals. Approved versions must be unmodifiable in place: changing a single byte must yield a new version/digest and re-trigger required testing and approvals. Depending on infrastructure, use Git, CI, immutable artifact repositories, and digital signatures for provenance.
 
-### 6.2. Điều kiện kiểm tra trước khi duyệt rule
+### 6.2. Pre-Approval Rule Checks
 
-| Nhóm kiểm tra | Câu hỏi thực tế |
+| Check Area | Practical Questions |
 | --- | --- |
-| Hợp đồng dữ liệu | Quy tắc xử lý `null`, kiểu số, timezone, dữ liệu lỗi, schema mới/cũ thế nào? |
-| Kết quả nghiệp vụ | Tổng hợp theo khóa, tỷ lệ filter, số dòng output, duplicate, join cardinality có thay đổi dự kiến không? |
-| Bảo mật dữ liệu | Rule có thể truy cập trường nhạy cảm, chuyển dữ liệu ra sink khác hoặc bỏ chính sách che dữ liệu không? |
-| Hiệu năng | Rule mới có tạo join bùng nổ, state/TTL tăng vô hạn, thiếu backpressure hay vượt quota không? |
-| Phục hồi | Rule mới có tương thích checkpoint/state, migration, dedup ID và replay không? |
-| Kiểm toán | Có liên kết rule digest, source cut, test run ID, approver và lý do thay đổi không? |
+| Data contract | How does the rule handle `null`, numeric types, timezones, bad records, and old/new schemas? |
+| Business results | Do per-key aggregates, filter rates, output row counts, duplicates, and join cardinality change as expected? |
+| Data security | Could the rule access sensitive fields, route data to another sink, or bypass redaction policies? |
+| Performance | Could the new rule trigger join explosions, unbounded state/TTL growth, missing backpressure, or quota overruns? |
+| Recovery | Is the new rule compatible with checkpoints/state, migrations, dedup IDs, and replays? |
+| Auditing | Are rule digest, source cut, test run ID, approver, and change reason linked? |
 
-Với “quy tắc” là biểu thức được người dùng cấu hình, không chạy mã Java/SQL tùy ý trong worker có quyền đọc mọi dữ liệu. Dùng ngôn ngữ quy tắc có cú pháp giới hạn, allowlist trường/hàm, kiểm tra schema, giới hạn thời gian/tài nguyên và kiểm tra quyền theo dataset. Đối với SQL, cần phân quyền bảng/cột, truy vấn tham số hóa và giới hạn việc ghi; parser hoặc sandbox tự làm không mặc nhiên an toàn khi xử lý dữ liệu nhạy cảm.
+When "rules" are user-configured expressions, never execute arbitrary Java/SQL in workers holding broad data access. Use a constrained rule language, field/function allowlists, schema checks, CPU/memory bounds, and dataset-scoped authorization. For SQL, enforce table/column privileges, parameterized queries, and write restrictions; homegrown parsers or sandboxes are not safe by default on sensitive data.
 
-### 6.3. Khi nào cần backfill sau sửa rule?
+### 6.3. When Is Backfill Needed After a Rule Edit?
 
-- Nếu sửa cách chuẩn hóa khóa, dữ liệu lịch sử có thể đang được nhóm dưới khóa cũ, phải tính lại hoặc migration state có đối soát.
-- Nếu sửa filter, dữ liệu trước đây bị đưa vào sai hoặc bỏ sót phải được tái tính trong phạm vi ảnh hưởng.
-- Nếu sửa window/late-event policy, cần xác định những cửa sổ lịch sử chịu tác động và thời điểm được xem là final.
-- Nếu sửa join với bảng tham chiếu, phải chốt phiên bản bảng lookup/as-of time khi tính lại.
-- Nếu chỉ đổi cách trình bày báo cáo nhưng giữ nguyên hợp đồng dữ liệu có thể không cần chạy lại nguồn; vẫn phải kiểm thử đường publish.
+- Changing key normalization means historical data may sit under old keys, requiring recomputation or reconciled state migration.
+- Changing filters means previously included or omitted records must be recomputed over the affected window.
+- Changing window/late-event policies requires identifying affected historical windows and when results become final.
+- Changing lookup table joins requires pinning lookup versions / as-of times during recomputation.
+- Changing only report presentation while preserving the data contract may not require source reruns, though the publish path still needs testing.
 
-Một bản rule mới **không** được tự động làm thay đổi kết quả đã công bố mà không có bước tạo candidate, đối soát và phát hành tương ứng.
+A new rule version must **never** automatically alter published outputs without candidate generation, reconciliation, and release steps.
 
-## 7. Kiểm soát quyền công bố kết quả
+## 7. Controlling Result Publication Permissions
 
-**Công bố (publish)** là thời điểm người tiêu thụ bắt đầu nhìn thấy một phiên bản kết quả. Đây là thao tác quan trọng hơn việc worker đã ghi xong file/bảng, vì có thể khiến nhiều dashboard, dịch vụ hoặc quyết định nghiệp vụ thay đổi.
+**Publication (publish)** is the moment consumers begin seeing a result version. It is more consequential than a worker finishing a file/table write, because dashboards, services, and business decisions can change simultaneously.
 
-### 7.1. Đường đi của một candidate
+### 7.1. Lifecycle of a Candidate
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> RUNNING: replay đã được ủy quyền
-    RUNNING --> CANDIDATE: hoàn tất xử lý
-    CANDIDATE --> VERIFIED: kiểm thử + đối soát đạt
-    VERIFIED --> APPROVED: reviewer độc lập duyệt digest
-    APPROVED --> PUBLISHED: publisher đổi pointer có điều kiện
-    CANDIDATE --> REJECTED: kiểm chứng lỗi
-    VERIFIED --> REJECTED: phát hiện sai lệch
-    APPROVED --> REJECTED: approval hết hạn/thu hồi
-    PUBLISHED --> SUPERSEDED: công bố phiên bản khác
+    REQUESTED --> RUNNING: authorized replay
+    RUNNING --> CANDIDATE: processing complete
+    CANDIDATE --> VERIFIED: tests + reconciliation pass
+    VERIFIED --> APPROVED: independent reviewer approves digest
+    APPROVED --> PUBLISHED: publisher switches pointer conditionally
+    CANDIDATE --> REJECTED: verification failed
+    VERIFIED --> REJECTED: discrepancy detected
+    APPROVED --> REJECTED: approval expired/revoked
+    PUBLISHED --> SUPERSEDED: another version published
 ```
 
-Giữ kết quả ở địa chỉ **bất biến**, ví dụ `reports/daily-revenue/versions/v14-run-025/`. File/object hoặc bảng candidate được kiểm tra checksum, số bản ghi, số khóa, tổng theo từng nhóm, dữ liệu lỗi, freshness và lineage. Bản đã duyệt không được chỉnh sửa tại chỗ; nếu phải sửa candidate thì sinh digest mới và cần phê duyệt lại.
+Store outputs at **immutable locations**, such as `reports/daily-revenue/versions/v14-run-025/`. Candidate files/objects or tables are verified for checksums, record counts, key counts, per-group totals, error counts, freshness, and lineage. Approved candidates cannot be edited in place; fixing a candidate produces a new digest requiring re-approval.
 
-### 7.2. Cổng công bố tối thiểu
+### 7.2. Minimum Publication Gates
 
-1. Xác nhận candidate xuất phát từ **input cut** và **rule digest** đã được chốt.
-2. Kiểm tra kết quả đã hoàn tất, không có partition/file còn dang dở; state và checkpoint đạt trạng thái yêu cầu.
-3. Đối soát với oracle/baseline hoặc phiên bản trước; ghi rõ sai lệch có chủ đích và ngưỡng chấp nhận được.
-4. Kiểm tra chính sách dữ liệu: vùng truy cập, trường nhạy cảm, retention, mã hóa, quyền đọc và quyền chia sẻ của output.
-5. Xác minh phê duyệt độc lập dành cho đúng `tenantId`, `datasetId`, `candidateDigest`, rule version và thời hạn.
-6. Đảm bảo publisher có quyền hiện tại; kiểm tra lại quyền ngay trước khi thay đổi con trỏ phát hành.
-7. Publish bằng thao tác **nguyên tử hoặc có điều kiện** (ví dụ transaction DB, compare-and-swap của pointer) để người đọc thấy một phiên bản hoàn chỉnh.
-8. Ghi audit về phiên bản trước/sau và hỗ trợ rollback sang bản đã kiểm chứng nếu cần.
+1. Confirm the candidate was produced from pinned **input cut** and **rule digest**.
+2. Verify completion with zero partial partitions/files; state and checkpoints reached required states.
+3. Reconcile against an oracle/baseline or prior version; document intentional deltas and acceptable tolerances.
+4. Check data policies: access zones, sensitive fields, retention, encryption, read rights, and sharing permissions on the output.
+5. Verify independent approval matching the exact `tenantId`, `datasetId`, `candidateDigest`, rule version, and expiration.
+6. Confirm the publisher currently holds permission; re-verify rights immediately before flipping the release pointer.
+7. Publish via **atomic or conditional operations** (e.g., DB transaction, pointer compare-and-swap) so readers observe one complete version.
+8. Audit previous/new versions and support safe rollback to a previously verified version if needed.
 
-Một pattern phổ biến: job chỉ ghi `candidate v14`, quá trình kiểm chứng đánh dấu v14 đạt, rồi publish transaction cập nhật `active_version` từ `v13` sang `v14` **với điều kiện** active vẫn là v13. Nếu một đợt phát hành khác đã thay pointer, thao tác phải thất bại có kiểm soát và cần đánh giá lại. Điều này tránh hai publisher đồng thời vô tình ghi đè quyết định của nhau (*lost update*).
+A common pattern: the job writes only `candidate v14`, verification marks v14 passed, and the publish transaction updates `active_version` from `v13` to `v14` **only if** active is still v13. If another release already updated the pointer, the operation fails cleanly for re-evaluation, preventing concurrent publishers from overwriting each other (*lost update*).
 
-Rollback pointer có thể phục hồi nội dung mà truy vấn mới nhìn thấy, nhưng **không tự thu hồi** các email, API calls hay export downstream đã dùng dữ liệu của phiên bản sai. Cần lưu phiên bản theo từng lần phát dữ liệu và có quy trình sửa/đối soát với hệ thống tiêu thụ.
+Rolling back a pointer restores what new queries see, but **does not automatically recall** emails, API calls, or downstream exports that already consumed the bad version. Version each data emission and maintain correction/reconciliation procedures with consumers.
 
-## 8. Java 17: ví dụ kiểm tra quyền ở backend
+## 8. Java 17: Backend Authorization Check Example
 
-Mẫu sau minh họa **policy quyết định quyền**, độc lập với controller và DB. Quyền không được suy đoán từ dữ liệu request do người dùng gửi. Trong hệ thống thật, `Principal` phải được tạo từ thông tin xác thực đã kiểm chứng, còn `Approval`, kết quả đối soát và trạng thái `inputPinned` được đọc từ kho trạng thái/approval service có quyền bảo vệ.
+This sample illustrates a **permission decision policy**, decoupled from controllers and databases. Permissions are never inferred from user-submitted request data. In real systems, `Principal` must be built from verified authentication, while `Approval`, verification status, and `inputPinned` come from protected state/approval services.
 
 ```java
 package example.processing.security;
@@ -246,8 +246,8 @@ public final class ProcessingPolicy {
     public record Resource(String tenantId, String datasetId,
                            boolean production) {}
 
-    // Được tạo/lưu bởi approval service đáng tin cậy, không nhận trực tiếp
-    // từ request body. operationDigest ràng buộc cả phạm vi và nội dung.
+    // Created/stored by a trusted approval service, never accepted directly
+    // from request bodies. operationDigest binds both scope and content.
     public record Approval(Action action, String tenantId,
                            String datasetId, String operationDigest,
                            String approverId, Instant expiresAt) {}
@@ -260,7 +260,7 @@ public final class ProcessingPolicy {
     public static boolean allowed(Principal actor, Command cmd, Instant now) {
         if (actor == null || cmd == null || now == null
                 || cmd.action() == null || cmd.resource() == null) {
-            return false; // mặc định từ chối
+            return false; // deny by default
         }
         Resource resource = cmd.resource();
         if (!Objects.equals(actor.tenantId(), resource.tenantId())
@@ -313,18 +313,18 @@ public final class ProcessingPolicy {
 }
 ```
 
-Các chủ đích bảo vệ trong ví dụ:
+Protective intents in this example:
 
-- `EDIT_RULE_DRAFT` chỉ cho phép tạo/sửa **bản nháp** do tác giả khởi tạo; việc kích hoạt rule dùng cho production phải qua review, build và luồng phát hành riêng.
-- `RERUN` trên production yêu cầu operator, input đã chốt và approval gắn đúng digest/phạm vi; môi trường ngoài production vẫn phải cùng tenant và có input cut.
-- `PUBLISH` yêu cầu role riêng, candidate đã được kiểm chứng và approval độc lập với cả người tạo thay đổi và người phát hành.
-- Hết hạn approval, sai tenant/dataset, digest khác hoặc thiếu trường dẫn đến từ chối.
+- `EDIT_RULE_DRAFT` permits only creating/editing **drafts** initiated by the author; activating rules for production requires separate review, build, and release workflows.
+- `RERUN` in production requires an operator, pinned inputs, and an approval bound to the exact digest/scope; non-production still requires matching tenant and a pinned input cut.
+- `PUBLISH` requires a dedicated role, verified candidate, and an approval independent of both initiator and publisher.
+- Expired approvals, tenant/dataset mismatches, digest mismatches, or missing fields result in denial.
 
-**Đây là ví dụ sư phạm, không phải một hệ thống IAM hoàn chỉnh.** Code chưa kiểm tra role/scope của reviewer tại thời điểm approval được cấp, chưa xác minh chữ ký/revocation/reuse của approval, chưa hạn chế môi trường/dataset theo ACL chi tiết, và chưa giải quyết cạnh tranh publish. Việc đó thuộc dịch vụ ủy quyền, DB và quy trình phát hành. `operationDigest` phải được tạo từ biểu diễn canonical của **toàn bộ** tham số nhạy cảm, bao gồm action, tenant, dataset, rule digest, input cut, candidate digest, target và hạn mức; một hash chỉ chứa tên job không đủ. Mọi trường `verified`, `inputPinned`, `approval` phải được backend tự truy xuất/tính toán từ nguồn tin cậy ở thời điểm thực thi; cờ boolean do client gửi không có giá trị bảo mật.
+**This is a pedagogical example, not a complete IAM system.** The code does not verify reviewer role/scope at the time approval was granted, does not check approval signatures/revocation/reuse, does not enforce fine-grained environment/dataset ACLs, and does not resolve concurrent publish races. Those belong in the authorization service, DB, and release workflow. `operationDigest` must be computed from a canonical representation of **all** sensitive parameters—including action, tenant, dataset, rule digest, input cut, candidate digest, target, and quotas; hashing only a job name is insufficient. `verified`, `inputPinned`, and `approval` must all be fetched/computed by the backend from trusted sources at execution time; client-sent booleans have zero security value.
 
-## 9. Kiểm thử những quyết định cấp quyền quan trọng
+## 9. Testing Critical Authorization Decisions
 
-Tạo các unit test JUnit 5 dưới đây để minh họa kiểm tra quyền. Ở hệ thống thật cần thêm integration test qua API, scheduler và worker queue nhằm chắc chắn policy được gọi trên **mọi** đường thực thi.
+The JUnit 5 unit tests below illustrate permission checks. In real systems, add integration tests across APIs, schedulers, and worker queues to ensure the policy runs on **every** execution path.
 
 ```java
 package example.processing.security;
@@ -416,25 +416,25 @@ class ProcessingPolicyTest {
 }
 ```
 
-Unit test là bước đầu. Cần thêm test rằng API không tin `tenantId`/role/approval đến từ body request, scope trong token của worker không thể ghi `active_version`, và một job bị thu hồi quyền trước khi chạy sẽ bị từ chối ngay cả khi đã nằm trong queue.
+Unit tests are just the start. Add tests verifying that APIs ignore `tenantId`/role/approval sent in request bodies, worker token scopes cannot update `active_version`, and jobs whose permissions are revoked before execution are rejected even if already queued.
 
-## 10. Kiểm tra TOCTOU, chạy song song và phát lại yêu cầu
+## 10. TOCTOU Checks, Concurrency, and Request Replay
 
-Một kiểm tra quyền thành công ở thời điểm **T1** có thể không còn đúng ở thời điểm **T2** khi job thực thi. Đây là rủi ro *time-of-check to time-of-use (TOCTOU)*. Ví dụ: rule đã duyệt ở T1 nhưng tác giả cập nhật lại file cấu hình trước khi worker đọc; hoặc publish được duyệt cho candidate A nhưng pointer đã đổi trước khi câu lệnh publish chạy.
+An authorization check passing at time **T1** may no longer hold at time **T2** when the job executes. This is *time-of-check to time-of-use (TOCTOU)* risk. For example, a rule approved at T1 is modified before workers read it, or publication is approved for Candidate A while the pointer already moved before the publish statement executes.
 
-Áp dụng các rào chắn:
+Apply these guardrails:
 
-1. **Đóng băng danh tính artifact:** gọi rule, source cut, candidate bằng version/digest bất biến, không tham chiếu tới đường dẫn `latest` có thể đổi nội dung.
-2. **Re-authorize lúc thực thi:** kiểm tra token, scope, approval TTL/revocation và state của candidate ngay trước hành động nhạy cảm.
-3. **Kiểm tra có điều kiện:** dùng database transaction và optimistic lock/compare-and-swap của `active_version`; không cho hai publish ghi đè quyết định của nhau.
-4. **Idempotency:** mỗi lệnh có `operationId` ổn định; bảng job ghi trạng thái, digest và kết quả. Retry cùng operation không được tạo hai bản công bố hoặc hai lần tác động đến dữ liệu.
-5. **Khóa phạm vi:** giới hạn một job có quyền thay đổi cùng dataset/window theo chính sách; với pipeline phân tán, chỉ worker có lease hợp lệ được ghi checkpoint/output cho partition.
-6. **Chống sửa sau duyệt:** chỉ publish đúng checksum đã được reviewer duyệt; output thay đổi một byte phải invalidate approval.
+1. **Freeze artifact identity:** reference rules, source cuts, and candidates by immutable version/digest rather than mutable `latest` paths.
+2. **Re-authorize at execution time:** re-verify tokens, scopes, approval TTL/revocation, and candidate state right before sensitive actions.
+3. **Conditional checks:** use database transactions and optimistic locking/compare-and-swap on `active_version`; prevent two publishes from overwriting each other.
+4. **Idempotency:** assign each command a stable `operationId`; job tables record status, digest, and outcome. Retrying the same operation must never publish twice or double-apply data effects.
+5. **Scope locking:** restrict concurrent jobs mutating the same dataset/window per policy; in distributed pipelines, only workers holding valid leases may write partition checkpoints/outputs.
+6. **Prevent post-approval edits:** publish only the exact checksum approved by the reviewer; a single-byte change to output must invalidate approval.
 
-Ví dụ pseudo-SQL cho việc đổi con trỏ theo phiên bản kỳ vọng:
+Pseudo-SQL for switching the pointer against an expected version:
 
 ```sql
--- Trong transaction có kiểm tra authorization và candidate VERIFIED.
+-- Inside a transaction verifying authorization and VERIFIED candidate status.
 UPDATE report_publications
 SET active_version = :new_version,
     generation = generation + 1
@@ -443,106 +443,106 @@ WHERE tenant_id = :tenant_id
   AND active_version = :expected_old_version
   AND generation = :expected_generation;
 
--- Chỉ coi publish thành công nếu số dòng cập nhật = 1 và transaction commit.
+-- Treat publish as successful only when updated row count = 1 and transaction commits.
 ```
 
-Đây là minh họa nguyên lý, chưa phải transaction đầy đủ: hệ thống cần kiểm tra candidate tồn tại, checksum đúng, trạng thái `VERIFIED/APPROVED`, ACL và phiên bản approval **trong cùng ranh giới giao dịch có thể bảo đảm**, hoặc dùng cơ chế phối hợp tương đương khi lưu trên nhiều hệ thống. Không suy đoán publish thất bại chỉ vì client nhận timeout; cần truy vấn trạng thái theo `operationId` trước khi retry.
+This illustrates the principle, not a complete transaction: the system must check candidate existence, exact checksum, `VERIFIED/APPROVED` state, ACLs, and approval version **within the strongest achievable transaction boundary** or equivalent cross-system coordination. Never assume publish failed merely because the client timed out; query status by `operationId` before retrying.
 
-## 11. Audit, lineage và dấu vết không thể âm thầm thay đổi
+## 11. Auditing, Lineage, and Tamper-Evident Trails
 
-Một bản ghi kiểm toán hữu ích nên trả lời được: **ai, làm gì, ở đâu, khi nào, với đầu vào/quy tắc/kết quả nào, được ai duyệt, quyết định cho phép hay từ chối, kết quả cuối ra sao**.
+A useful audit record answers: **who, did what, where, when, with which inputs/rules/outputs, approved by whom, allow/deny decision, and final outcome**.
 
-| Trường audit | Ví dụ / ý nghĩa |
+| Audit Field | Example / Meaning |
 | --- | --- |
-| `eventId`, `operationId`, `correlationId` | Nối request, job, approval, checkpoint và lần publish |
-| `actorId`, `serviceIdentity`, `roles/scopes` | Danh tính đã xác thực, thông tin quyền tại thời điểm quyết định |
-| `action`, `decision`, `policyVersion` | `RERUN`/`EDIT_RULE_DRAFT`/`PUBLISH`, ALLOW/DENY và policy áp dụng |
-| `tenantId`, `datasetId`, `environment` | Phạm vi tài nguyên bị tác động |
-| `inputCut`, `ruleDigest`, `candidateDigest` | Có thể tái hiện output và phát hiện thay đổi sau phê duyệt |
-| `approvalId`, `approverId`, `expiresAt` | Bằng chứng phê duyệt cho đúng hành động |
-| `oldVersion`, `newVersion`, `result` | Đã đổi con trỏ nào, thành công/thất bại, rollback ra sao |
-| `timestamp`, `reason`, `ticketId` | Thời điểm, lý do nghiệp vụ, dấu vết điều tra |
+| `eventId`, `operationId`, `correlationId` | Links request, job, approval, checkpoint, and publication |
+| `actorId`, `serviceIdentity`, `roles/scopes` | Verified identity and permission context at decision time |
+| `action`, `decision`, `policyVersion` | `RERUN`/`EDIT_RULE_DRAFT`/`PUBLISH`, ALLOW/DENY, and applied policy |
+| `tenantId`, `datasetId`, `environment` | Affected resource scope |
+| `inputCut`, `ruleDigest`, `candidateDigest` | Enables reproducing output and catching post-approval edits |
+| `approvalId`, `approverId`, `expiresAt` | Approval evidence for that specific action |
+| `oldVersion`, `newVersion`, `result` | Which pointer moved, success/failure, rollback details |
+| `timestamp`, `reason`, `ticketId` | Timestamp, business justification, investigation trail |
 
-Phải ghi cả **yêu cầu bị từ chối** và **thất bại giữa chừng**; tránh chỉ ghi log khi publish thành công. Nhật ký cần gửi tới nơi lưu độc lập với quyền của worker và người publish, với retention/chống sửa phù hợp. Khóa định danh và digest thường đủ cho audit; hạn chế đưa payload chứa PII, thông tin đăng nhập, token hoặc toàn bộ bản ghi khách hàng vào log. `hash`/checksum giúp phát hiện sửa đổi khi được gắn với kênh lưu và quản lý khóa đáng tin cậy; chỉ thêm một trường checksum vào log có thể sửa được cùng lúc **không** tạo ra tính chống giả mạo.
+Log both **denied requests** and **mid-run failures**—not only successful publications. Send audit logs to storage independent of worker and publisher privileges, with proper retention and tamper protections. Identifiers and digests usually suffice for audits; avoid placing PII payloads, credentials, tokens, or full customer records in logs. Hashes/checksums detect tampering when paired with trusted storage and key management; simply adding a checksum field to a log editable alongside the rest **does not** create tamper resistance.
 
-**Lineage** nối dữ liệu đầu ra với nguồn, schema, rule version, mã triển khai và thao tác xử lý. Khi đối soát sai, lineage giúp xác định phiên bản nào bị ảnh hưởng và phạm vi cần backfill. Trong pipeline có nhiều bước, lưu các thông tin này ở mức job/batch/partition và candidate; không nhất thiết nhân bản toàn bộ dữ liệu thô trong mỗi log line.
+**Lineage** links outputs to sources, schemas, rule versions, deployment code, and processing operations. When reconciliation fails, lineage pinpoints affected versions and backfill scopes. In multi-stage pipelines, store this metadata at the job/batch/partition and candidate level rather than duplicating raw payloads into every log line.
 
-## 12. Đặc thù batch, streaming và xử lý phân tán
+## 12. Specifics for Batch, Streaming, and Distributed Processing
 
-| Kiểu pipeline | Điểm nhạy cảm | Biện pháp kiểm soát |
+| Pipeline Type | Sensitive Areas | Control Measures |
 | --- | --- | --- |
-| **Batch** | Chạy lại cả thư mục, ghi đè CSV/Parquet hoặc bảng báo cáo | Snapshot/manifest nguồn, prefix output bất biến, quota, phê duyệt theo khoảng dữ liệu, publish qua manifest/pointer |
-| **Streaming** | Rewind offset, xóa state, đổi filter/window tại thời điểm chạy | Phê duyệt theo source cut/rule, checkpoint version, khôi phục nhất quán, cập nhật trạng thái và replay có idempotency |
-| **Phân tán** | Worker xử lý nhiều tenant/partition, lease hết hạn, hot key | Isolate identity và state namespace, quyền theo partition, fencing token/lease, audit theo job và worker |
-| **Join đa nguồn** | Bảng tham chiếu chứa dữ liệu nhạy cảm, phiên bản không đồng bộ | Khống chế ACL từng nguồn, cùng snapshot/as-of version, giới hạn cột xuất ra và lineage của join |
-| **Window/late events** | Kết quả đã publish bị cập nhật sau watermark hoặc rule mới | Công bố rõ provisional/final, version cửa sổ, chính sách sửa/thu hồi và quyền phát hành lại |
+| **Batch** | Reprocessing whole directories, overwriting CSV/Parquet or report tables | Source snapshots/manifests, immutable output prefixes, quotas, date-range approvals, manifest/pointer publish |
+| **Streaming** | Rewinding offsets, clearing state, changing filters/windows at runtime | Source-cut/rule approvals, checkpoint versions, consistent recovery, idempotent state updates and replays |
+| **Distributed** | Workers handling multiple tenants/partitions, expired leases, hot keys | Isolate identities and state namespaces, per-partition permissions, fencing tokens/leases, per-job/worker audits |
+| **Multi-source joins** | Reference tables with sensitive data, unsynchronized versions | Per-source ACLs, consistent snapshot/as-of versions, output column limits, join lineage |
+| **Windows/late events** | Published results updated after watermarks or new rules | Clearly mark provisional/final, window versions, correction/retraction policies, republish permissions |
 
-Sự cố quá tải cũng có tác động bảo mật và tính sẵn sàng: một quyền replay quá rộng có thể tạo ra hàng triệu task, tăng bộ nhớ do buffer không giới hạn, gây backpressure và làm chậm pipeline đang hoạt động. Kết hợp **quota theo actor/tenant, giới hạn concurrency, rate limit, dry-run ước lượng và cảnh báo**. Việc đặt quyền truy cập đúng nhưng không giới hạn tài nguyên vẫn có thể làm hệ thống mất khả năng phục vụ.
+Overload incidents also impact security and availability: overly broad replay permissions can spawn millions of tasks, blow out unbounded buffers, trigger backpressure, and stall live pipelines. Combine **per-actor/tenant quotas, concurrency caps, rate limits, dry-run estimation, and alerts**. Correct authorization without resource limits can still cause denial of service.
 
-Trong mọi trường hợp, kiểm tra kết quả đúng vẫn bắt buộc: đối soát theo khóa và thời gian, phát hiện output thiếu/trùng, kiểm tra số lượng record, tổng tiền và kết quả sau restart/replay. Một người được cấp quyền hợp lệ vẫn có thể chạy nhầm rule hoặc snapshot.
+In every case, correctness checks remain mandatory: reconcile by key and time, detect missing/duplicate outputs, and verify record counts, monetary sums, and post-restart/replay results. Even an authorized user can run the wrong rule or snapshot.
 
-## 13. Ma trận kiểm thử bảo mật và quy trình phát hành
+## 13. Security Testing and Release Matrix
 
-| Tình huống | Hành vi kỳ vọng | Bằng chứng cần kiểm tra |
+| Scenario | Expected Behavior | Evidence to Verify |
 | --- | --- | --- |
-| Viewer yêu cầu replay production | DENY | API, queue và audit cùng từ chối |
-| Operator tenant A yêu cầu replay tenant B | DENY | Không khởi tạo job, không đọc dữ liệu B |
-| Replay production thiếu approval | DENY | Approval service không có bản hợp lệ |
-| Approval đúng dataset nhưng sai `inputCut`/rule digest | DENY | Digest toàn bộ operation không khớp |
-| Người sửa rule tự phê duyệt rule | DENY | Quy tắc phân tách nhiệm vụ được áp dụng |
-| Publisher tự duyệt candidate của mình | DENY | Actor và reviewer không trùng |
-| Candidate chưa đủ đối soát nhưng được gọi `publish` | DENY | Trạng thái candidate chưa VERIFIED |
-| Rule/output bị sửa sau khi đã duyệt | DENY và cần duyệt lại | Checksum mới làm approval cũ không hợp lệ |
-| Approval hết hạn hoặc bị thu hồi trước khi job chạy | DENY khi thực thi | Re-authorization ở worker/publisher |
-| Hai publisher cùng đổi `active_version` | Tối đa một cập nhật thắng | CAS/transaction, audit trạng thái còn lại |
-| Mất phản hồi sau transaction publish | Truy vấn lại trạng thái, retry idempotent | `operationId` không phát hành lặp |
-| Worker bị chiếm quyền hoặc task giả trong queue | Không đổi rule/pointer, không truy cập tenant khác | Scope tài khoản, admission check, token/lease |
-| Backfill lớn quá quota | Từ chối hoặc giới hạn theo chính sách | Quota, rate limit và metric backlog |
-| Rollback sau công bố sai | Trở về version trước qua bước được ủy quyền | Audit old/new version, đối soát downstream |
+| Viewer requests production replay | DENY | API, queue, and audit all reject |
+| Tenant A operator requests Tenant B replay | DENY | No job created, zero Tenant B data read |
+| Production replay lacks approval | DENY | Approval service holds no valid record |
+| Approval matches dataset but wrong `inputCut`/rule digest | DENY | Full operation digest mismatch |
+| Rule author self-approves rule | DENY | Separation-of-duties rule enforced |
+| Publisher self-approves own candidate | DENY | Actor and reviewer must differ |
+| Unreconciled candidate invokes `publish` | DENY | Candidate status is not VERIFIED |
+| Rule/output modified after approval | DENY and require re-approval | New checksum invalidates prior approval |
+| Approval expires or revoked before job runs | DENY at execution | Re-authorization in worker/publisher |
+| Two publishers concurrently update `active_version` | At most one update wins | CAS/transaction, audit of other attempt |
+| Lost response after publish transaction | Query status, idempotent retry | `operationId` never double-publishes |
+| Compromised worker or forged queue task | Cannot alter rules/pointers or access other tenants | Account scope, admission check, token/lease |
+| Backfill exceeds quota | Denied or throttled per policy | Quotas, rate limits, and backlog metrics |
+| Rollback after bad release | Reverts to prior version via authorized step | Old/new version audit, downstream reconciliation |
 
-Để kiểm thử end-to-end, tạo một dataset giả lập có ít nhất hai tenant và hai phiên bản rule cho cùng một nguồn sự kiện. Cho actor thực hiện các thao tác được phép và cố ý vi phạm scope, expiry, digest, reviewer independence. Sau đó đo: không có dữ liệu tenant khác bị truy cập, chỉ candidate được ghi, `active_version` không đổi khi DENY, audit đầy đủ và kết quả hợp lệ sau những lần retry/crash có kiểm soát.
+For end-to-end testing, create a synthetic dataset with at least two tenants and two rule versions for the same event source. Have actors execute both permitted actions and deliberate violations of scope, expiry, digest, and reviewer independence. Verify: zero cross-tenant data access, only candidates written, `active_version` unchanged on DENY, complete audits, and accurate outputs after controlled retries/crashes.
 
-## 14. Quy trình vận hành gợi ý khi cần sửa số liệu lịch sử
+## 14. Recommended Operations Workflow for Correcting Historical Figures
 
-1. **Tạo yêu cầu:** nêu lỗi tính toán, tập dữ liệu bị ảnh hưởng, rule cũ/mới và người chịu trách nhiệm; không mở quyền rộng theo thói quen.
-2. **Soạn bản nháp:** thay đổi rule dưới version mới, review, chạy unit test normalize/filter/join/group/window, test dữ liệu biên và kiểm tra truy cập trường nhạy cảm.
-3. **Chốt kế hoạch replay:** snapshot/offset, partition, thời gian, resource quota, state migration, target candidate và digest của toàn bộ yêu cầu.
-4. **Duyệt replay:** người có thẩm quyền xác nhận phạm vi, rủi ro, dữ liệu và tài nguyên; approval có thời hạn/phạm vi cụ thể.
-5. **Thực thi có giới hạn:** worker dùng token theo job, ghi candidate bất biến, lưu checkpoint/idempotency/audit và metric tiến độ.
-6. **Kiểm chứng độc lập:** so sánh candidate với oracle/full recomputation, phân tích chênh lệch theo khóa/window; kiểm tra completeness và các yêu cầu riêng tư.
-7. **Duyệt phát hành:** reviewer độc lập xác nhận đúng rule/source/candidate digest, lưu phê duyệt và hạn dùng.
-8. **Publish an toàn:** publisher kiểm tra lại quyền, trạng thái và digest, đổi con trỏ bằng transaction/CAS, ghi audit.
-9. **Theo dõi và đối soát:** giám sát downstream, latency, lỗi, số liệu; rollback hoặc tạo bản sửa mới khi cần theo quy trình có kiểm soát.
+1. **Create request:** document calculation bug, affected datasets, old/new rules, and owner; never widen permissions out of habit.
+2. **Author draft:** update rule under a new version, review, run unit tests for normalize/filter/join/group/window, test edge cases, and check sensitive-field access.
+3. **Pin replay plan:** snapshot/offsets, partitions, time range, resource quotas, state migration, candidate target, and full request digest.
+4. **Approve replay:** authorized reviewer confirms scope, risk, data, and resources; approval is time- and scope-bound.
+5. **Bounded execution:** workers use job-scoped tokens, write immutable candidates, and record checkpoints/idempotency/audits and progress metrics.
+6. **Independent verification:** compare candidate against oracle/full recomputation, analyze deltas per key/window, check completeness and privacy requirements.
+7. **Approve release:** independent reviewer verifies exact rule/source/candidate digests and records time-bound approval.
+8. **Safe publish:** publisher re-checks permissions, status, and digests, updates pointer via transaction/CAS, and records audit.
+9. **Monitor and reconcile:** watch downstream consumers, latency, errors, and metrics; roll back or issue a controlled fix if needed.
 
-Không xóa candidate, job history hay phiên bản cũ ngay khi thành công nếu chính sách retention, rollback hoặc kiểm toán còn yêu cầu giữ lại. Đồng thời, quyền giữ lại dữ liệu không đồng nghĩa được lưu vô hạn: phải tuân thủ quy tắc lưu giữ/xóa và quyền riêng tư của dữ liệu nguồn và output.
+Never delete candidates, job history, or old versions immediately upon success if retention, rollback, or audit policies require keeping them. At the same time, retaining data for governance does not mean keeping it forever: enforce retention/deletion rules and privacy requirements on source and output data.
 
-## 15. Bài tập và câu hỏi tự kiểm tra
+## 15. Exercises and Self-Check Questions
 
-**Bài 1 — Ma trận quyền.** Xây RBAC + ABAC cho ba dataset: báo cáo công khai, đơn hàng nội bộ và dữ liệu nhạy cảm. Viết bảng ai được replay, soạn rule, duyệt và publish ở môi trường thử nghiệm/production. Nêu cách xử lý người có nhiều vai trò.
+**Exercise 1 — Permission matrix.** Build an RBAC + ABAC design for three datasets: public reports, internal orders, and sensitive data. Tabulate who may replay, author rules, approve, and publish in staging/production. Explain how multi-role users are handled.
 
-**Bài 2 — Approval gắn với artifact.** Một operator được duyệt replay tenant A, snapshot S1, rule v3. Sau đó thay snapshot S2 hoặc thay output target sang bảng đang phục vụ. Hãy chỉ ra trường nào khiến approval phải bị vô hiệu và đề xuất operation digest.
+**Exercise 2 — Artifact-bound approval.** An operator receives approval to replay Tenant A, snapshot S1, rule v3. Someone later swaps snapshot S2 or points output target at the live serving table. Identify which fields must invalidate the approval and propose an operation digest.
 
-**Bài 3 — Tấn công qua đường nội bộ.** API có kiểm tra role nhưng queue consumer không kiểm tra lại. Mô tả cách một message giả có thể vượt quyền và đề xuất admission policy tại điểm tiêu thụ, token service account và audit.
+**Exercise 3 — Internal-path bypass.** The API checks roles, but the queue consumer does not re-verify. Describe how a forged message can bypass authorization and propose consumer admission checks, service-account tokens, and audits.
 
-**Bài 4 — Phát hành đồng thời.** Hai publisher cùng đọc `active_version=v13`, sau đó muốn publish `v14` và `v15`. Viết điều kiện CAS và mô tả kết quả khi một publish thành công trước.
+**Exercise 4 — Concurrent publication.** Two publishers both read `active_version=v13`, then try to publish `v14` and `v15`. Write the CAS predicate and describe what happens when one succeeds first.
 
-**Bài 5 — State và replay.** Rule v14 sửa filter `REFUNDED`, nhưng checkpoint đang lưu state của v13. Giải thích vì sao dùng lại checkpoint và chỉ rewind offset có thể tạo tổng sai; thiết kế kế hoạch rebuild, đối soát và publish.
+**Exercise 5 — State and replay.** Rule v14 fixes the `REFUNDED` filter, while the checkpoint holds v13 state. Explain why reusing the checkpoint and merely rewinding offsets yields wrong totals; design a rebuild, reconciliation, and publish plan.
 
-**Bài 6 — Xử lý sự cố.** Candidate đã publish rồi bị phát hiện thiếu sự kiện đến muộn. Hãy mô tả quyền cần có để tạo phiên bản sửa, dữ liệu audit phải giữ và cách bảo đảm downstream biết bản nào đã được sử dụng.
+**Exercise 6 — Incident handling.** A published candidate is found missing late-arriving events. Describe the permissions required to produce a corrected version, audit records to preserve, and how to ensure downstream consumers know which version they used.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Các thao tác replay, sửa rule nháp, duyệt và publish có **quyền riêng**, mặc định từ chối khi thiếu điều kiện.
-- [ ] Quyền giới hạn theo tenant, dataset, environment, phạm vi lịch sử và độ nhạy dữ liệu.
-- [ ] Người sửa quy tắc không tự duyệt hoặc tự phát hành thay đổi của mình theo chính sách phân tách nhiệm vụ.
-- [ ] Replay trên production có input cut, rule version, target, quota, mục đích và approval được ràng buộc bằng digest.
-- [ ] Rule và candidate đã duyệt là artifact bất biến hoặc được kiểm tra toàn vẹn trước lúc sử dụng.
-- [ ] Backend và worker kiểm tra lại quyền, approval expiry/revocation và scope tại thời điểm thực thi.
-- [ ] Service account của worker chỉ có quyền đọc/ghi tối thiểu; không có quyền đổi bản công bố đang hoạt động.
-- [ ] Kiểm thử correctness, replay, checkpoint, window/join và đối soát đạt trước khi công bố kết quả.
-- [ ] Publish dùng transaction/CAS/manifest phù hợp để độc giả thấy một phiên bản hoàn chỉnh, có rollback an toàn.
-- [ ] Retry theo `operationId` không gây áp dụng trùng; job chạy song song không ghi đè state hoặc output của nhau.
-- [ ] Audit và lineage ghi đầy đủ actor, approval, input cut, rule/candidate digest và kết quả, đồng thời bảo vệ dữ liệu nhạy cảm.
-- [ ] Đã kiểm thử hành vi DENY, cross-tenant, approval hết hạn, artifact bị sửa, publish cạnh tranh và đường thực thi qua queue.
+- [ ] Replay, draft rule editing, approval, and publication have **separate permissions**, denying by default when conditions fail.
+- [ ] Permissions are scoped by tenant, dataset, environment, historical range, and data sensitivity.
+- [ ] Rule authors cannot self-approve or self-publish their own changes under separation of duties.
+- [ ] Production replays bind input cut, rule version, target, quotas, purpose, and approval via a digest.
+- [ ] Approved rules and candidates are immutable artifacts or integrity-verified before use.
+- [ ] Backends and workers re-check permissions, approval expiry/revocation, and scope at execution time.
+- [ ] Worker service accounts hold minimal read/write rights and cannot switch the active published version.
+- [ ] Correctness, replay, checkpoint, window/join, and reconciliation tests pass before publishing results.
+- [ ] Publication uses transactions/CAS/manifests so readers observe one complete version, with safe rollback.
+- [ ] Retries by `operationId` do not double-apply; concurrent jobs never overwrite each other's state or output.
+- [ ] Audits and lineage capture actor, approval, input cut, rule/candidate digests, and outcome while protecting sensitive data.
+- [ ] Tested DENY behavior, cross-tenant isolation, expired approvals, tampered artifacts, concurrent publishes, and queue execution paths.
 
-**Ghi nhớ:** Bảo vệ pipeline dữ liệu là kiểm soát **quyền quyết định thay đổi dữ liệu**, từ lúc chạy lại, sửa quy tắc đến lúc công bố một phiên bản kết quả. Phân quyền theo phạm vi, phê duyệt độc lập, version bất biến, xác minh đúng kết quả và audit có thể truy vết giúp quá trình xử lý dữ liệu vừa đáng tin cậy vừa có thể phục hồi khi xảy ra sai sót.
+**Remember:** Protecting a data pipeline means controlling **the authority to change data**, from triggering reruns and editing rules to publishing an output version. Scoped authorization, independent approvals, immutable versions, output verification, and traceable audits keep data processing both trustworthy and recoverable when mistakes occur.

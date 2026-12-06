@@ -1,147 +1,147 @@
-# Chọn ngưỡng thất bại, chu kỳ kiểm tra và thời gian khởi động phù hợp
+# Choosing Appropriate Failure Thresholds, Check Intervals, and Startup Times
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, health check giúp nền tảng xác định một instance đã khởi động, có thể nhận traffic hay cần được khởi động lại. Trên Kubernetes, startup probe, readiness probe và liveness probe có mục tiêu khác nhau. Việc chọn `failureThreshold`, `periodSeconds`, `timeoutSeconds`, `successThreshold` và ngân sách khởi động không phù hợp có thể làm Pod bị restart quá sớm, nhận traffic khi chưa sẵn sàng hoặc tiếp tục giữ traffic dù ứng dụng đã lỗi.
+In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, health checks help the platform determine whether an instance has started, can accept traffic, or needs to be restarted. In Kubernetes, startup probes, readiness probes, and liveness probes serve distinct goals. Choosing inappropriate `failureThreshold`, `periodSeconds`, `timeoutSeconds`, `successThreshold`, and startup budgets can cause Pods to restart prematurely, receive traffic before being ready, or keep receiving traffic even when the application has failed.
 
-Một cấu hình tốt phải cân bằng ba mục tiêu: phát hiện lỗi đủ nhanh, không nhầm trạng thái khởi động chậm hoặc sự cố dependency tạm thời thành lỗi chết tiến trình, và không tạo thêm tải hay gián đoạn trong lúc hệ thống đang phục hồi. Ngưỡng probe cần dựa trên số liệu startup thực tế, thời gian xử lý request, đặc tính dependency và SLO của dịch vụ.
+A sound configuration must balance three goals: detecting failures fast enough, not mistaking slow startup or transient dependency incidents for a dead process, and not adding load or disruption while the system is recovering. Probe thresholds must be grounded in actual startup measurements, request processing times, dependency characteristics, and service SLOs.
 
-## 1. Ba loại probe và hành động của Kubernetes
+## 1. Three Probe Types and Kubernetes Actions
 
-| Probe | Câu hỏi | Khi thất bại liên tiếp đủ ngưỡng | Mục đích chính |
+| Probe | Question | When Consecutive Failures Reach Threshold | Primary Purpose |
 |---|---|---|---|
-| Startup | Ứng dụng đã hoàn tất khởi tạo chưa? | Container bị restart | Cho ứng dụng thời gian khởi động dài hoặc không ổn định |
-| Readiness | Instance hiện có thể nhận request mới không? | Pod bị đánh dấu NotReady và không được chọn làm endpoint sẵn sàng của Service | Điều khiển traffic vào instance |
-| Liveness | Tiến trình còn hoạt động và có khả năng tự phục hồi không? | Container bị restart | Phát hiện deadlock hoặc trạng thái không thể phục hồi |
+| Startup | Has the application finished initializing? | Container is restarted | Give applications long or variable startup windows |
+| Readiness | Can the instance accept new requests right now? | Pod is marked NotReady and not chosen as a ready Service endpoint | Control traffic entering the instance |
+| Liveness | Is the process still working and able to self-recover? | Container is restarted | Detect deadlocks or unrecoverable states |
 
-Ba probe không thay thế nhau. Readiness thất bại không tự restart container; liveness thất bại có thể restart container; startup probe ngăn liveness/readiness chạy cho đến khi ứng dụng vượt qua giai đoạn khởi động.
+The three probes do not replace one another. Readiness failure does not automatically restart a container; liveness failure can restart a container; startup probes prevent liveness/readiness from running until the application clears its startup phase.
 
 ```mermaid
 flowchart TD
-    A[Container bắt đầu chạy] --> B[Startup probe]
-    B -->|Chưa đạt ngưỡng thất bại| B
-    B -->|Thành công| C[Readiness và Liveness bắt đầu]
-    C --> D{Readiness đạt?}
-    D -->|Có| E[Pod có thể nhận traffic]
-    D -->|Không| F[Pod NotReady, ngừng nhận traffic mới]
-    E --> G{Liveness đạt?}
+    A[Container starts running] --> B[Startup probe]
+    B -->|Failure threshold not yet reached| B
+    B -->|Succeeded| C[Readiness and Liveness begin]
+    C --> D{Readiness passes?}
+    D -->|Yes| E[Pod can receive traffic]
+    D -->|No| F[Pod NotReady, stops accepting new traffic]
+    E --> G{Liveness passes?}
     F --> G
-    G -->|Có| C
-    G -->|Thất bại liên tiếp đủ ngưỡng| H[Restart container]
-    B -->|Thất bại liên tiếp đủ ngưỡng| H
+    G -->|Yes| C
+    G -->|Consecutive failures reach threshold| H[Restart container]
+    B -->|Consecutive failures reach threshold| H
 ```
 
-### 1.1. Startup probe
+### 1.1. Startup Probe
 
-Startup probe dành cho ứng dụng cần thời gian khởi động, ví dụ phải tải model, dựng cache, chạy migration an toàn, nạp cấu hình hoặc thiết lập kết nối ban đầu. Trong khi startup probe chưa thành công, Kubernetes chưa chạy liveness và readiness probe của container đó.
+Startup probes target applications needing initialization time, such as loading models, building caches, running safe migrations, reading configs, or establishing initial connections. While the startup probe has not succeeded, Kubernetes does not run liveness or readiness probes for that container.
 
-Nếu startup probe thất bại liên tiếp đến `failureThreshold`, Kubernetes kết luận container chưa khởi động thành công và restart nó. Vì vậy, startup probe cần cho phép thời gian khởi động lớn nhất hợp lý, nhưng vẫn phải có giới hạn để phát hiện tiến trình treo ngay từ lúc khởi tạo.
+If the startup probe fails consecutively up to `failureThreshold`, Kubernetes concludes the container failed to start and restarts it. Therefore, the startup probe must allow the maximum reasonable startup duration while still capping it to detect processes hung right from initialization.
 
-### 1.2. Readiness probe
+### 1.2. Readiness Probe
 
-Readiness probe quyết định Pod có nên nhận traffic mới hay không. Khi probe thất bại, Pod được đánh dấu NotReady và endpoint tương ứng được loại khỏi tập endpoint sẵn sàng của Service sau khi trạng thái được truyền qua control plane/dataplane.
+Readiness probes determine whether a Pod should receive new traffic. When the probe fails, the Pod is marked NotReady and the corresponding endpoint is removed from the Service's ready endpoint set once status propagates through the control plane/dataplane.
 
-Readiness phù hợp để kiểm tra ứng dụng đã nạp cấu hình, mở listener, khởi tạo route và có thể xử lý loại request được giao. Nó cũng có thể kiểm tra dependency thiết yếu nếu ứng dụng thực sự không thể phục vụ khi dependency đó mất. Không nên đưa mọi dependency tùy chọn vào readiness vì một sự cố phụ có thể làm toàn bộ Pod cùng NotReady.
+Readiness is suited for verifying the application loaded config, opened listeners, initialized routes, and can process assigned request types. It may also check essential dependencies if the application genuinely cannot serve when those dependencies are lost. Avoid placing optional dependencies into readiness, as a minor fault could turn all Pods NotReady together.
 
-### 1.3. Liveness probe
+### 1.3. Liveness Probe
 
-Liveness probe xác định tiến trình có còn hoạt động theo cách có thể tự phục hồi không. Ví dụ, endpoint health có thể phát hiện event loop bị deadlock hoặc worker chính không còn tiến triển.
+Liveness probes determine whether a process continues operating in a self-recoverable manner. For example, a health endpoint can detect a deadlocked event loop or a main worker that stopped advancing.
 
-Không nên để liveness phụ thuộc trực tiếp vào database, cache, DNS hoặc API bên ngoài nếu các dependency đó có thể gặp sự cố độc lập. Nếu database ngừng hoạt động, mọi Pod cùng liveness fail rồi restart hàng loạt; điều này làm mất connection, tăng tải khởi động và có thể khiến sự cố nặng hơn. Với lỗi dependency, readiness thường phù hợp hơn nếu instance thực sự không thể nhận request.
+Do not tie liveness directly to databases, caches, DNS, or external APIs if those dependencies can fail independently. If the database goes down, every Pod failing liveness and restarting en masse drops connections, spikes startup load, and can worsen the outage. For dependency faults, readiness is usually more appropriate if instances truly cannot accept requests.
 
-## 2. Ý nghĩa các tham số probe
+## 2. Meaning of Probe Parameters
 
-| Tham số | Ý nghĩa | Ảnh hưởng khi tăng giá trị |
+| Parameter | Meaning | Effect of Increasing the Value |
 |---|---|---|
-| `initialDelaySeconds` | Số giây chờ trước khi bắt đầu probe | Trì hoãn lần kiểm tra đầu; có thể bỏ lỡ lỗi sớm nếu đặt quá lớn |
-| `periodSeconds` | Khoảng thời gian giữa các lần probe | Giảm tần suất kiểm tra, giảm overhead nhưng phát hiện lỗi chậm hơn |
-| `timeoutSeconds` | Thời gian tối đa một lần probe được phép chạy | Dung sai với phản hồi chậm hơn nhưng có thể làm chậm phát hiện probe bị treo |
-| `failureThreshold` | Số lần thất bại liên tiếp để probe bị xem là thất bại | Chống flapping tốt hơn nhưng kéo dài thời gian phát hiện lỗi |
-| `successThreshold` | Số lần thành công liên tiếp để chuyển về trạng thái thành công sau khi đã fail | Giảm việc chuyển Ready/NotReady liên tục nhưng tăng thời gian phục hồi trạng thái |
-| `terminationGracePeriodSeconds` | Thời gian container được phép kết thúc sau khi bị restart do probe hoặc khi Pod dừng, tùy cấu hình áp dụng | Cho phép shutdown có kiểm soát nhưng kéo dài thời gian thay thế container |
+| `initialDelaySeconds` | Seconds to wait before starting probes | Delays the first check; can miss early faults if set too large |
+| `periodSeconds` | Interval between probes | Lowers check frequency and overhead, but slows failure detection |
+| `timeoutSeconds` | Maximum duration a single probe may run | Tolerates slower responses, but can delay detecting hung probes |
+| `failureThreshold` | Consecutive failures before probe is treated as failed | Reduces flapping, but lengthens failure detection time |
+| `successThreshold` | Consecutive successes to return to healthy after failing | Prevents rapid Ready/NotReady toggling, but slows state recovery |
+| `terminationGracePeriodSeconds` | Time allowed for container exit upon probe restart or Pod termination, per applicable config | Enables controlled shutdown, but lengthens container replacement time |
 
-Một số ràng buộc quan trọng của Kubernetes:
+Important Kubernetes constraints:
 
-- `periodSeconds` và `timeoutSeconds` có giá trị mặc định 10 giây và 1 giây nếu không khai báo.
-- `failureThreshold` mặc định là 3.
-- `successThreshold` mặc định là 1.
-- Với liveness và startup probe, `successThreshold` phải bằng 1.
-- `successThreshold` của readiness có thể lớn hơn 1 để yêu cầu nhiều lần thành công liên tiếp trước khi đưa Pod trở lại Ready.
-- `initialDelaySeconds` mặc định là 0; khi dùng startup probe, liveness/readiness chỉ bắt đầu sau khi startup probe thành công.
+- `periodSeconds` and `timeoutSeconds` default to 10 seconds and 1 second if unspecified.
+- `failureThreshold` defaults to 3.
+- `successThreshold` defaults to 1.
+- For liveness and startup probes, `successThreshold` must equal 1.
+- Readiness `successThreshold` may exceed 1 to require multiple consecutive successes before returning the Pod to Ready.
+- `initialDelaySeconds` defaults to 0; when using a startup probe, liveness/readiness start only after the startup probe succeeds.
 
-Giá trị mặc định không phải khuyến nghị chung. Hãy điều chỉnh theo SLO, tải, thời gian startup và mức độ nghiêm trọng của lỗi.
+Defaults are not universal recommendations. Tune them to SLOs, load, startup duration, and fault severity.
 
-## 3. Tính thời gian phát hiện lỗi từ period và failure threshold
+## 3. Calculating Failure Detection Time from Period and Failure Threshold
 
-`periodSeconds` xác định tần suất probe; `failureThreshold` xác định cần bao nhiêu lần thất bại liên tiếp trước khi Kubernetes thực hiện hành động tương ứng.
+`periodSeconds` governs probe frequency; `failureThreshold` governs how many consecutive failures are needed before Kubernetes takes action.
 
-Ước lượng đơn giản:
+Simple estimate:
 
 \[
 T_{detect}\approx failureThreshold\times periodSeconds
 \]
 
-Đây là ước lượng để lập kế hoạch, không phải thời gian chính xác tuyệt đối. Thời điểm lỗi có thể xảy ra ngay trước hoặc ngay sau một lần probe; thời gian chạy probe, lịch thực thi của kubelet và cập nhật endpoint cũng ảnh hưởng thời điểm quan sát được. Đối với liveness, sau khi đạt ngưỡng còn có thời gian termination grace và khởi động container mới.
+This is a planning estimate, not an exact absolute time. A fault can happen right before or right after a probe; probe execution time, kubelet scheduling, and endpoint propagation also affect observed timing. For liveness, reaching the threshold is followed by termination grace period and new container startup.
 
-Ví dụ liveness:
+Liveness example:
 
 - `periodSeconds: 10`
 - `timeoutSeconds: 2`
 - `failureThreshold: 3`
 
-Nếu endpoint liên tục timeout, ngưỡng thất bại thường được phát hiện trong khoảng vài chục giây, xấp xỉ 30 giây theo công thức lập kế hoạch. Sau đó container mới bắt đầu quá trình kết thúc/restart; người vận hành cần tính thêm thời gian này khi đánh giá thời gian phục hồi.
+If the endpoint times out continuously, the failure threshold is typically detected within a few tens of seconds—roughly 30 seconds by the planning formula. The container then begins termination/restart; operators must add that time when evaluating recovery duration.
 
-### 3.1. Chọn failureThreshold theo loại probe
+### 3.1. Choosing `failureThreshold` by Probe Type
 
-| Loại probe | Cách chọn ngưỡng | Lý do |
+| Probe Type | Threshold Strategy | Reason |
 |---|---|---|
-| Startup | Đủ lớn để bao phủ startup chậm hợp lệ | Không restart ứng dụng chỉ vì khởi tạo lâu |
-| Readiness | Cân bằng giữa loại Pod lỗi nhanh và tránh flapping | Tránh đưa Pod vào/ra Service liên tục do một lỗi thoáng qua |
-| Liveness | Chỉ restart khi có bằng chứng tiến trình không thể tự phục hồi | Tránh restart loop khi dependency hoặc hạ tầng gặp sự cố tạm thời |
+| Startup | Large enough to cover valid slow startups | Avoid restarting apps just for long initialization |
+| Readiness | Balance removing broken Pods fast vs. preventing flapping | Avoid cycling Pods in/out of Service on a single brief blip |
+| Liveness | Restart only with evidence the process cannot self-recover | Avoid restart loops during transient dependency or infrastructure faults |
 
-Không nên đặt `failureThreshold: 1` cho mọi probe chỉ để phát hiện nhanh. Một lần timeout có thể do CPU contention, GC pause, network jitter hoặc kubelet bận. Ngược lại, đặt ngưỡng quá cao làm Pod lỗi tiếp tục nhận traffic lâu hơn cần thiết hoặc khiến tiến trình treo giữ tài nguyên.
+Do not set `failureThreshold: 1` everywhere just for fast detection. A single timeout can stem from CPU contention, GC pauses, network jitter, or a busy kubelet. Conversely, setting thresholds too high lets broken Pods continue receiving traffic longer than needed or keeps hung processes holding resources.
 
-## 4. Chọn periodSeconds và timeoutSeconds
+## 4. Choosing `periodSeconds` and `timeoutSeconds`
 
-### 4.1. PeriodSeconds
+### 4.1. `periodSeconds`
 
-Chu kỳ kiểm tra quyết định mức độ thường xuyên kubelet hỏi trạng thái container.
+The check interval controls how often kubelet queries container state.
 
-- Chu kỳ ngắn giúp phát hiện trạng thái thay đổi nhanh hơn, nhưng tăng số lần probe và tải lên ứng dụng.
-- Chu kỳ dài giảm overhead nhưng làm readiness phản ứng chậm khi instance đã khỏe trở lại hoặc vừa gặp lỗi.
-- Nhiều container trong nhiều Pod có cùng chu kỳ có thể tạo đợt probe đồng thời; endpoint cần nhẹ và không thực hiện công việc nặng.
+- Short intervals detect state changes faster, but increase probe volume and app load.
+- Long intervals reduce overhead, yet slow readiness reaction when instances recover or start failing.
+- Many containers across many Pods sharing identical intervals can create synchronized probe bursts; endpoints must be lightweight and perform no heavy work.
 
-Đối với readiness của API có traffic cao, chu kỳ 3–5 giây có thể phù hợp nếu endpoint rất nhẹ và cần cập nhật traffic tương đối nhanh. Liveness có thể dùng chu kỳ 10–15 giây nếu ứng dụng không cần phát hiện deadlock tức thời. Đây chỉ là điểm bắt đầu để thử nghiệm, không phải cấu hình chuẩn cho mọi dịch vụ.
+For high-traffic API readiness, a 3–5 second interval can fit if the endpoint is very lightweight and traffic needs relatively fast updates. Liveness can use 10–15 seconds if instant deadlock detection is unnecessary. These are starting points for testing, not rigid standards for all services.
 
-### 4.2. TimeoutSeconds
+### 4.2. `timeoutSeconds`
 
-Timeout phải lớn hơn thời gian phản hồi bình thường của endpoint probe trong điều kiện tải dự kiến, nhưng đủ ngắn để phát hiện endpoint bị treo. Nếu endpoint readiness gọi database hoặc API ngoài, timeout của probe có thể bị kéo dài bởi dependency không cần thiết.
+Timeouts must exceed normal probe endpoint response times under expected load, yet stay short enough to catch hung endpoints. If readiness calls databases or external APIs, probe latency can get stretched by unnecessary dependencies.
 
-Probe endpoint nên:
+Probe endpoints should:
 
-- Trả kết quả nhanh và ổn định.
-- Không thực hiện truy vấn lớn, scan bảng hoặc gọi nhiều dịch vụ.
-- Không tạo side effect.
-- Không phụ thuộc vào traffic người dùng hoặc queue backlog nếu các yếu tố đó không quyết định khả năng nhận request.
-- Có timeout nội bộ ngắn hơn hoặc bằng timeout của probe.
+- Return fast and predictable results.
+- Run no large queries, table scans, or multi-service calls.
+- Produce no side effects.
+- Not depend on user traffic or queue backlogs unless those determine ability to accept requests.
+- Enforce internal timeouts shorter than or equal to the probe timeout.
 
-Nếu probe timeout 1 giây nhưng endpoint thường mất 1,5 giây khi GC hoặc CPU cao, Pod có thể liên tục fail readiness dù request bình thường vẫn xử lý được. Nếu timeout 30 giây, hệ thống có thể mất quá lâu mới nhận ra endpoint bị treo. Hãy dùng histogram thời gian phản hồi của endpoint và thử dưới tải.
+If probe timeout is 1 second yet the endpoint regularly takes 1.5 seconds during GC or high CPU, Pods may fail readiness continuously while normal requests still succeed. If timeout is 30 seconds, the system takes far too long to notice a hung endpoint. Use endpoint response-time histograms and test under load.
 
-## 5. Tính startup budget bằng startupProbe
+## 5. Calculating Startup Budget with `startupProbe`
 
-Startup time nên đo từ lúc tiến trình container bắt đầu đến khi ứng dụng thực sự sẵn sàng, không chỉ đến lúc cổng TCP mở. Các công việc có thể kéo dài:
+Startup time should be measured from container process launch until the application is genuinely ready, not just until the TCP port opens. Time-consuming work may include:
 
-- Nạp cấu hình và secrets.
-- Khởi tạo framework, dependency injection và route.
-- Tải model, rule, cache hoặc dữ liệu tham chiếu.
-- Kiểm tra schema hoặc thực hiện bước khởi tạo cần thiết.
-- Thiết lập pool kết nối và xác minh dependency thiết yếu.
+- Loading config and secrets.
+- Initializing frameworks, dependency injection, and routes.
+- Loading models, rules, caches, or reference data.
+- Checking schemas or running required initialization steps.
+- Establishing connection pools and verifying essential dependencies.
 
-Với startup probe, ngân sách xấp xỉ:
+With a startup probe, approximate budget is:
 
 \[
 T_{startup\ budget}\approx failureThreshold\times periodSeconds
 \]
 
-Ví dụ:
+Example:
 
 ```yaml
 startupProbe:
@@ -153,54 +153,54 @@ startupProbe:
   failureThreshold: 36
 ```
 
-Ngân sách startup xấp xỉ `36 × 5 = 180 giây`. Nếu ứng dụng khởi động hợp lệ trong tối đa 120 giây ở điều kiện tải và tài nguyên đã kiểm chứng, ngân sách 180 giây tạo khoảng dự phòng. Nếu startup vượt 180 giây, container sẽ bị restart theo hành vi startup probe.
+The startup budget is roughly `36 × 5 = 180 seconds`. If the app legitimately starts within at most 120 seconds under tested load and resources, a 180-second budget leaves headroom. If startup exceeds 180 seconds, the container restarts per startup probe behavior.
 
-Startup probe chỉ bắt đầu sau khi container đã chạy; nó không bao gồm thời gian Pod chờ schedule, kéo image hoặc chạy init container. Những giai đoạn đó cần được quan sát riêng khi phân tích thời gian rollout.
+Startup probes start only after the container begins running; they exclude time spent scheduling the Pod, pulling images, or running init containers. Those stages must be observed separately when analyzing rollout duration.
 
-### 5.1. Vì sao startupProbe tốt hơn initialDelaySeconds lớn?
+### 5.1. Why `startupProbe` Beats a Large `initialDelaySeconds`
 
-`initialDelaySeconds` trì hoãn probe một khoảng cố định. Nếu ứng dụng khởi động nhanh, hệ thống vẫn phải chờ hết delay mới kiểm tra; nếu ứng dụng khởi động chậm hơn dự kiến, liveness có thể bắt đầu quá sớm sau delay.
+`initialDelaySeconds` delays probes by a fixed window. If the app starts fast, the system still waits out the delay before checking; if the app starts slower than expected, liveness may begin prematurely once the delay expires.
 
-Startup probe kiểm tra liên tục cho đến khi thành công, trong giới hạn ngân sách. Ứng dụng khởi động nhanh được đánh dấu startup complete sớm; ứng dụng khởi động chậm vẫn có thời gian hợp lệ. Sau khi startup thành công, readiness và liveness bắt đầu theo cấu hình của chúng.
+Startup probes check repeatedly until they succeed within the budget. Fast-starting apps complete startup early; slow-starting apps still receive valid time. After startup passes, readiness and liveness begin per their own settings.
 
-Không dùng startup probe để che giấu một ứng dụng bị treo vô hạn. Ngân sách cần dựa trên phân bố startup thực tế, có giới hạn và cảnh báo khi gần chạm ngưỡng.
+Do not use startup probes to mask an infinitely hung app. Budgets should follow real startup distributions, stay bounded, and alert when nearing limits.
 
-## 6. Thiết kế endpoint health đúng mục tiêu
+## 6. Designing Purpose-Aligned Health Endpoints
 
-Nên cung cấp endpoint riêng cho từng mục tiêu:
+Expose separate endpoints for separate purposes:
 
-| Endpoint ví dụ | Probe sử dụng | Nội dung kiểm tra |
+| Example Endpoint | Probe Used | What Is Checked |
 |---|---|---|
-| `/startupz` | Startup | Khởi tạo thiết yếu đã hoàn tất, cấu hình đã nạp, listener sẵn sàng |
-| `/readyz` | Readiness | Instance có thể nhận loại request được giao ở thời điểm hiện tại |
-| `/livez` | Liveness | Event loop/process còn tiến triển, không bị deadlock hoặc trạng thái nội bộ không thể phục hồi |
+| `/startupz` | Startup | Essential initialization completed, config loaded, listener ready |
+| `/readyz` | Readiness | Instance can accept its assigned request types right now |
+| `/livez` | Liveness | Event loop/process advancing, no deadlock or unrecoverable internal state |
 
-Không nên dùng một endpoint duy nhất kiểm tra mọi dependency cho cả ba probe. Nếu `/health` gọi database, Redis, Kafka, API ngoài và mọi thành phần phụ, một sự cố dependency có thể khiến liveness restart tất cả Pod.
+Do not use a single endpoint checking every dependency for all three probes. If `/health` queries database, Redis, Kafka, external APIs, and every secondary component, a dependency fault can make liveness restart every Pod.
 
-### 6.1. Readiness và dependency
+### 6.1. Readiness and Dependencies
 
-Chỉ đưa dependency vào readiness khi thiếu nó đồng nghĩa instance không thể phục vụ an toàn. Ví dụ, API đọc đơn hàng có thể vẫn phục vụ cache hoặc một số endpoint khi search service lỗi; không nên đánh dấu toàn Pod NotReady nếu chỉ một tính năng tùy chọn bị ảnh hưởng.
+Include a dependency in readiness only when its absence means the instance cannot serve safely. For example, an order-reading API can still serve cache or certain endpoints when the search service fails; do not mark the entire Pod NotReady if only an optional feature is affected.
 
-Với dependency dùng chung đang gặp sự cố, hãy cân nhắc tác động nếu mọi Pod cùng NotReady: traffic có thể bị dồn sang region khác, tạo quá tải hoặc làm mất toàn bộ capacity dù ứng dụng vẫn có thể phục vụ một phần request.
+For shared dependencies experiencing outages, weigh the impact of every Pod going NotReady together: traffic may shift to another region, cause overload, or wipe out all capacity even when the app could still serve partial requests.
 
-### 6.2. Liveness phải kiểm tra khả năng tự phục hồi
+### 6.2. Liveness Must Check Self-Recoverable States
 
-Liveness nên phát hiện tình trạng mà restart có khả năng khôi phục, chẳng hạn deadlock hoặc event loop ngừng tiến triển. Không dùng liveness để kiểm tra “mọi dependency đều khỏe”. Restart không sửa được database outage, DNS outage hay quota của dịch vụ ngoài; nó chỉ làm tăng số kết nối mới và áp lực lên hệ thống.
+Liveness should detect conditions a restart can actually fix, such as deadlocks or stalled event loops. Do not use liveness to check "all dependencies are healthy." Restarts do not fix database outages, DNS outages, or external service quotas; they only spike new connections and system pressure.
 
-## 7. Chọn loại probe: HTTP, TCP, exec và gRPC
+## 7. Choosing Probe Types: HTTP, TCP, Exec, and gRPC
 
-| Loại | Cách kiểm tra | Phù hợp | Lưu ý |
+| Type | How It Checks | Best Suited For | Notes |
 |---|---|---|---|
-| HTTP GET | Gọi endpoint trong container | Web/API có endpoint health riêng | Mã trạng thái 200–399 được xem là thành công; endpoint phải nhẹ |
-| TCP socket | Thử mở kết nối đến port | Dịch vụ TCP không có HTTP health endpoint | Chỉ chứng minh port nhận kết nối, không chứng minh nghiệp vụ sẵn sàng |
-| Exec | Chạy command trong container | Kiểm tra trạng thái cục bộ đặc thù | Command tốn CPU hoặc tạo process liên tục có thể tăng overhead |
-| gRPC | Gọi gRPC Health Checking Protocol | Service có triển khai health service tương thích | Cần khai báo đúng port/service; không thay thế kiểm tra khả năng phục vụ nghiệp vụ |
+| HTTP GET | Calls endpoint inside container | Web/APIs with dedicated health endpoints | Status codes 200–399 count as success; endpoint must be lightweight |
+| TCP socket | Attempts connection to port | TCP services lacking an HTTP health endpoint | Proves only that the port accepts connections, not business readiness |
+| Exec | Runs command inside container | Specialized local state checks | CPU-heavy commands or frequent process spawns increase overhead |
+| gRPC | Calls gRPC Health Checking Protocol | Services implementing a compatible health service | Requires correct port/service config; does not replace business checks |
 
-TCP probe thường quá nông cho API: port có thể mở trong khi ứng dụng chưa nạp route hoặc worker pool chưa hoạt động. Exec probe có thể hữu ích nhưng không nên chạy script nặng mỗi vài giây. gRPC probe yêu cầu service triển khai đúng health protocol; chỉ mở cổng gRPC không đủ để probe thành công.
+TCP probes are usually too shallow for APIs: ports can open before routes load or worker pools initialize. Exec probes can help but should not run heavy scripts every few seconds. gRPC probes require implementing the health protocol properly; simply opening the gRPC port is insufficient.
 
-## 8. Ví dụ cấu hình Kubernetes cho API khởi động chậm
+## 8. Kubernetes Configuration Example for a Slow-Starting API
 
-Ví dụ sau minh họa một API cần tối đa khoảng ba phút để khởi động. Startup probe bảo vệ giai đoạn khởi tạo; readiness và liveness bắt đầu sau khi startup thành công.
+The following illustrates an API needing up to roughly three minutes to start. The startup probe protects initialization; readiness and liveness begin once startup succeeds.
 
 ```yaml
 apiVersion: apps/v1
@@ -247,137 +247,137 @@ spec:
             failureThreshold: 3
 ```
 
-Giải thích cấu hình minh họa:
+Configuration explanation:
 
-- Startup cho tối đa khoảng 180 giây theo `36 × 5`; một lần startup probe thành công sẽ cho phép các probe còn lại bắt đầu.
-- Readiness kiểm tra mỗi 5 giây; hai lần thất bại liên tiếp đưa Pod về NotReady. Hai lần thành công liên tiếp mới đưa Pod trở lại Ready, giúp giảm flapping.
-- Liveness kiểm tra mỗi 10 giây; ba lần thất bại liên tiếp kích hoạt restart. Endpoint `/livez` phải độc lập với dependency bên ngoài.
+- Startup grants up to roughly 180 seconds via `36 × 5`; a single startup probe success unlocks the remaining probes.
+- Readiness checks every 5 seconds; two consecutive failures mark the Pod NotReady. Two consecutive successes return it to Ready, reducing flapping.
+- Liveness checks every 10 seconds; three consecutive failures trigger a restart. `/livez` must remain independent of external dependencies.
 
-Các giá trị cần được xác nhận bằng startup histogram và thử nghiệm tải của chính dịch vụ. `successThreshold: 2` ở readiness làm chậm thời điểm nhận traffic trở lại; đó là lựa chọn có chủ đích nếu endpoint có thể dao động, nhưng không nên đặt quá cao vì kéo dài thời gian phục hồi.
+Values must be validated against startup histograms and load tests of the actual service. `successThreshold: 2` on readiness slows traffic re-admission; that is deliberate for potentially noisy endpoints, though setting it too high prolongs recovery.
 
-## 9. Ví dụ chọn ngưỡng theo số liệu startup và SLO
+## 9. Example: Choosing Thresholds from Startup Metrics and SLOs
 
-Giả sử checkout API có số liệu startup từ staging và production:
+Suppose the checkout API has startup metrics from staging and production:
 
-| Phân vị startup | Thời gian |
+| Startup Percentile | Duration |
 |---|---:|
-| p50 | 24 giây |
-| p95 | 48 giây |
-| p99 | 75 giây |
-| p99.9 | 105 giây |
-| Giới hạn hợp lệ đã kiểm chứng | 120 giây |
+| p50 | 24 seconds |
+| p95 | 48 seconds |
+| p99 | 75 seconds |
+| p99.9 | 105 seconds |
+| Verified valid upper limit | 120 seconds |
 
-Nhóm chọn startup budget 180 giây để có dự phòng cho cold cache hoặc node bận, thay vì chỉ đặt 75 giây theo p99. Ngưỡng này vẫn hữu hạn và đủ thấp để phát hiện startup bị treo.
+The team chooses a 180-second startup budget for headroom against cold caches or busy nodes, rather than tightly setting 75 seconds at p99. This limit stays finite and tight enough to catch hung startups.
 
-Với readiness, nếu endpoint phản hồi bình thường trong 20–80 ms và cần phát hiện Pod không sẵn sàng trong khoảng 10–15 giây, có thể bắt đầu với `periodSeconds: 5`, `timeoutSeconds: 1`, `failureThreshold: 2`. Với liveness, nếu deadlock cần phát hiện trong khoảng 30–40 giây và một lần GC pause ngắn không nên gây restart, có thể dùng `periodSeconds: 10`, `timeoutSeconds: 2`, `failureThreshold: 3`.
+For readiness, if the endpoint normally responds in 20–80 ms and unready Pods should be detected within ~10–15 seconds, starting with `periodSeconds: 5`, `timeoutSeconds: 1`, `failureThreshold: 2` makes sense. For liveness, if deadlocks should be caught within ~30–40 seconds and a brief GC pause must not trigger restarts, `periodSeconds: 10`, `timeoutSeconds: 2`, `failureThreshold: 3` works well.
 
-Sau khi deploy, đo thời gian từ lúc lỗi xuất hiện đến khi Pod NotReady hoặc container restart. Nếu thực tế chậm hơn SLO, kiểm tra lịch probe và endpoint trước khi giảm threshold. Nếu restart tăng trong giờ cao điểm, kiểm tra probe timeout và CPU throttling trước khi kết luận ứng dụng chết.
+After deploying, measure actual elapsed time from fault injection until Pod NotReady or container restart. If observed reaction lags behind SLO, check probe schedules and endpoints before shrinking thresholds. If restarts spike during peak hours, check probe timeouts and CPU throttling before concluding the application died.
 
-## 10. Tránh flapping, restart loop và cascading failure
+## 10. Preventing Flapping, Restart Loops, and Cascading Failures
 
-### 10.1. Flapping readiness
+### 10.1. Readiness Flapping
 
-Readiness flapping xảy ra khi Pod liên tục chuyển Ready/NotReady do endpoint health có kết quả không ổn định. Nguyên nhân thường là:
+Readiness flapping happens when Pods toggle Ready/NotReady repeatedly due to unstable health endpoint results. Common causes:
 
-- Endpoint probe phụ thuộc vào một dịch vụ chập chờn.
-- `timeoutSeconds` quá thấp so với độ trễ thực tế khi tải cao.
-- `failureThreshold` quá nhỏ.
-- Probe endpoint thực hiện truy vấn nặng hoặc cạnh tranh connection pool với request thật.
-- Readiness chỉ kiểm tra một thành phần tùy chọn không quyết định khả năng phục vụ toàn bộ request.
+- Probe endpoints depend on a flaky service.
+- `timeoutSeconds` is too low for real latency under high load.
+- `failureThreshold` is too small.
+- Probe endpoints run heavy queries or contend for connection pools with real requests.
+- Readiness checks an optional component that does not govern overall request serving.
 
-Giải pháp là làm endpoint nhẹ, giới hạn timeout nội bộ, chọn threshold phù hợp, phân biệt dependency thiết yếu và tùy chọn, đồng thời theo dõi số lần chuyển trạng thái.
+Fixes include keeping endpoints lightweight, bounding internal timeouts, picking appropriate thresholds, separating essential vs. optional dependencies, and tracking state transition counts.
 
-### 10.2. Liveness restart loop
+### 10.2. Liveness Restart Loops
 
-Nếu liveness quá nhạy, một đợt CPU throttling hoặc database outage có thể làm tất cả Pod fail cùng lúc. Kubernetes restart container, ứng dụng đồng loạt khởi tạo lại, tải database tăng thêm và thời gian phục hồi dài hơn.
+If liveness is overly sensitive, a bout of CPU throttling or a database outage can fail all Pods together. Kubernetes restarts containers, apps reinitialize en masse, database load climbs, and recovery drags out.
 
-Chỉ dùng liveness cho tình trạng process không thể tự phục hồi. Nếu hệ thống cần thời gian phục hồi sau dependency outage, hãy để ứng dụng retry có backoff và giữ liveness ổn định; readiness có thể tạm rút instance khỏi traffic nếu cần.
+Reserve liveness for unrecoverable process states. When systems need time to ride out dependency outages, let apps retry with backoff and keep liveness stable; readiness can pull instances from traffic temporarily if necessary.
 
-### 10.3. Probe không được trở thành nguồn tải
+### 10.3. Probes Must Not Become a Load Source
 
-Một probe chạy mỗi giây trên hàng trăm Pod, mỗi lần gọi nhiều dependency, có thể tạo hàng trăm hoặc hàng nghìn request kiểm tra mỗi giây. Thiết kế endpoint O(1), tránh truy vấn lớn, tránh ghi log mỗi lần thành công và không dùng probe thay cho synthetic monitoring.
+Probes running every second across hundreds of Pods, each calling multiple dependencies, can generate hundreds or thousands of check requests per second. Design O(1) endpoints, avoid large queries, avoid logging every success, and do not substitute probes for synthetic monitoring.
 
-## 11. Health check trong rollout và autoscaling
+## 11. Health Checks in Rollouts and Autoscaling
 
-Health check ảnh hưởng trực tiếp đến tốc độ và an toàn của deployment:
+Health checks directly govern deployment speed and safety:
 
-| Chiến lược | Vai trò probe | Rủi ro cần chú ý |
+| Strategy | Probe Role | Risks to Watch |
 |---|---|---|
-| Recreate | Chỉ đưa phiên bản mới vào phục vụ khi startup và readiness đạt | Nếu startup budget quá ngắn, phiên bản mới restart liên tục và downtime kéo dài |
-| Rolling Update | Readiness xác định Pod mới có thể nhận traffic; liveness phát hiện process hỏng | Readiness quá dễ có thể gửi traffic sớm; quá chặt có thể làm rollout thiếu capacity |
-| Blue-Green | Xác minh Green sẵn sàng trước khi chuyển route; tiếp tục theo dõi sau cutover | Probe nội bộ khỏe không bảo đảm global route hoặc dependency ngoài khỏe |
-| Canary | So sánh health và metric theo version/cohort trước khi tăng traffic | Probe chung có thể che lỗi chỉ xuất hiện ở một route hoặc một nhóm người dùng |
+| Recreate | Admit new version only when startup and readiness pass | If startup budget is too short, new version loops restarts and extends downtime |
+| Rolling Update | Readiness determines when new Pods accept traffic; liveness catches broken processes | Overly loose readiness sends traffic early; overly strict stalls rollouts short of capacity |
+| Blue-Green | Verify Green readiness before switching routes; keep monitoring post-cutover | Healthy internal probes do not guarantee global routes or external dependencies are healthy |
+| Canary | Compare health and metrics by version/cohort before increasing traffic | Aggregate probes mask faults affecting a single route or user cohort |
 
-Probe cũng ảnh hưởng autoscaling. Pod mới có thể được tạo nhưng chưa Ready; HPA hoặc hệ thống autoscaling cần phân biệt capacity đã tạo với capacity thực sự phục vụ. Nếu startup lâu, queue hoặc request có thể dồn lên Pod cũ trong lúc chờ Pod mới sẵn sàng.
+Probes also impact autoscaling. New Pods may spawn yet remain unready; HPA or autoscalers must distinguish provisioned capacity from actively serving capacity. During long startups, queues or requests can pile onto old Pods while waiting for new ones.
 
-Readiness không thay thế metric SLO. Một Pod có thể trả `/readyz` thành công nhưng vẫn có error rate cao cho một API cụ thể. Canary cần kết hợp health check với error rate, latency, saturation và chỉ số nghiệp vụ.
+Readiness does not replace SLO metrics. A Pod can pass `/readyz` yet suffer high error rates on one specific API. Canary must combine health checks with error rates, latency, saturation, and business indicators.
 
-## 12. Health check ở cloud load balancer
+## 12. Health Checks at Cloud Load Balancers
 
-Cloud load balancer thường có health check riêng với readiness/liveness của Kubernetes. Một target có thể được coi là healthy ở load balancer nhưng Pod đã NotReady, hoặc ngược lại, tùy đường đi và thời gian propagation.
+Cloud load balancers often run health checks distinct from Kubernetes readiness/liveness. A target may appear healthy at the load balancer while the Pod is NotReady, or vice versa, depending on traffic paths and propagation delays.
 
-Khi cấu hình, xác định:
+When configuring, determine:
 
-- Health check đang kiểm tra node, Pod, ingress hay ứng dụng cuối?
-- Probe path có xác thực hoặc yêu cầu header đặc biệt không?
-- Interval, timeout, healthy threshold và unhealthy threshold của load balancer là bao nhiêu?
-- Thời gian deregistration/draining có đủ cho request đang chạy không?
-- Trạng thái healthy có được cập nhật đồng bộ với EndpointSlice và ingress không?
-- Có region hoặc target group nào dùng ngưỡng khác không?
+- Is the health check targeting nodes, Pods, ingress, or the final application?
+- Does the probe path require authentication or special headers?
+- What are the load balancer's interval, timeout, healthy threshold, and unhealthy threshold?
+- Is deregistration/draining delay long enough for in-flight requests?
+- Does healthy status sync consistently with EndpointSlices and ingress?
+- Do different regions or target groups use different thresholds?
 
-Không nên dùng cùng một endpoint liveness cho load balancer nếu mục tiêu của load balancer là xác định khả năng nhận traffic. Thường endpoint readiness phù hợp hơn. Health check của load balancer cần được kiểm thử cùng Kubernetes probes để tránh hai hệ thống đưa ra quyết định trái ngược.
+Avoid pointing load balancers at liveness endpoints when the load balancer needs to gauge ability to accept traffic. Readiness endpoints are usually better suited. Load balancer health checks must be tested alongside Kubernetes probes so the two layers do not make conflicting decisions.
 
-## 13. Quy trình chọn ngưỡng thực tế
+## 13. Practical Process for Choosing Thresholds
 
-1. **Đo startup:** thu thập p50/p95/p99/p99.9 từ lúc process bắt đầu đến lúc thực sự sẵn sàng; phân biệt cold start, warm start và tải cao.
-2. **Xác định hành vi lỗi:** phân loại lỗi khởi tạo, không sẵn sàng tạm thời, deadlock và dependency outage.
-3. **Thiết kế endpoint:** tách `/startupz`, `/readyz`, `/livez`; bảo đảm mỗi endpoint trả lời đúng một câu hỏi.
-4. **Đặt startup budget:** dùng `failureThreshold × periodSeconds` để lập ngân sách, có dự phòng nhưng vẫn hữu hạn.
-5. **Đặt readiness:** chọn period, timeout và failure/success threshold theo thời gian rút Pod khỏi traffic và phục hồi Ready mong muốn.
-6. **Đặt liveness:** chọn ngưỡng đủ khoan dung với pause ngắn nhưng phát hiện process không thể tự phục hồi trong giới hạn SLO.
-7. **Kiểm thử dưới tải:** tạo CPU pressure, GC pause, dependency outage và startup chậm để xem probe phản ứng.
-8. **Quan sát sau rollout:** theo dõi restart count, readiness transition, probe latency, startup duration và lỗi theo version.
-9. **Điều chỉnh có kiểm soát:** thay một nhóm tham số mỗi lần, ghi nhận lý do và so sánh trước/sau.
+1. **Measure startup:** collect p50/p95/p99/p99.9 from process start to true readiness; separate cold starts, warm starts, and high load.
+2. **Define failure behaviors:** classify initialization failures, temporary unavailability, deadlocks, and dependency outages.
+3. **Design endpoints:** separate `/startupz`, `/readyz`, `/livez`; ensure each answers a single question.
+4. **Set startup budget:** use `failureThreshold × periodSeconds` to budget with headroom while staying finite.
+5. **Set readiness:** choose period, timeout, and failure/success thresholds matching desired traffic withdrawal and recovery times.
+6. **Set liveness:** choose thresholds tolerant of brief pauses yet detecting unrecoverable processes within SLO limits.
+7. **Test under load:** inject CPU pressure, GC pauses, dependency outages, and slow startups to observe probe behavior.
+8. **Observe post-rollout:** monitor restart counts, readiness transitions, probe latency, startup durations, and per-version errors.
+9. **Tune deliberately:** adjust one parameter group at a time, document rationale, and compare before/after.
 
-## 14. Ví dụ thực hành: chọn probe cho API checkout
+## 14. Practice Example: Choosing Probes for a Checkout API
 
-Giả sử API checkout có startup p99 là 75 giây, cold start tối đa đã kiểm chứng là 120 giây. API xử lý request ngắn nhưng cần kết nối database chính; Redis chỉ phục vụ cache tùy chọn. Nhóm cần rollout không gửi traffic đến Pod trước khi route và pool kết nối đã sẵn sàng.
+Suppose a checkout API has a p99 startup of 75 seconds and a verified worst-case cold start of 120 seconds. It serves short requests requiring the primary database; Redis is optional cache only. The team needs rollouts to withhold traffic until routes and connection pools are ready.
 
-**Startup:** `/startupz` chỉ thành công sau khi cấu hình đã nạp, listener và connection pool thiết yếu đã khởi tạo. Chọn period 5 giây, timeout 2 giây, failure threshold 36, tương ứng budget khoảng 180 giây.
+**Startup:** `/startupz` succeeds only after config loads and listeners plus essential connection pools initialize. Choose period 5s, timeout 2s, failure threshold 36, giving roughly a 180-second budget.
 
-**Readiness:** `/readyz` kiểm tra listener, cấu hình route và khả năng dùng database chính theo cách nhẹ. Không fail readiness chỉ vì Redis cache tạm thời mất kết nối nếu API vẫn có thể phục vụ bằng fallback. Chọn period 5 giây, timeout 1 giây, failure threshold 2 và success threshold 2 để tránh flapping.
+**Readiness:** `/readyz` checks the listener, route config, and primary database usability lightly. It does not fail solely on transient Redis disconnects if fallbacks keep serving. Choose period 5s, timeout 1s, failure threshold 2, and success threshold 2 to avoid flapping.
 
-**Liveness:** `/livez` kiểm tra event loop và trạng thái process nội bộ. Không gọi database hoặc Redis. Chọn period 10 giây, timeout 2 giây, failure threshold 3 để không restart vì một pause ngắn.
+**Liveness:** `/livez` checks the event loop and internal process state without calling the database or Redis. Choose period 10s, timeout 2s, failure threshold 3 to avoid restarting on brief pauses.
 
-**Kiểm thử:** tạo database outage ngắn, CPU throttling và deadlock giả lập trong staging. Database outage làm readiness thay đổi theo khả năng phục vụ nhưng không làm liveness restart toàn bộ Pod; deadlock làm liveness fail và container được restart; startup chậm trong 100 giây vẫn được chấp nhận.
+**Testing:** inject a brief database outage, CPU throttling, and simulated deadlock in staging. The database outage updates readiness per serving capability without liveness restarting every Pod; the deadlock fails liveness and restarts the container; a 100-second slow startup is tolerated.
 
-**Đánh giá rollout:** trong Rolling Update, chỉ Pod Ready mới nhận traffic; trong Canary, ngoài probe cần theo dõi metric theo version. Nếu probe thành công nhưng checkout error rate tăng, dừng rollout theo guardrail ứng dụng thay vì kết luận phiên bản khỏe chỉ dựa trên endpoint probe.
+**Rollout evaluation:** during Rolling Update, only Ready Pods get traffic; during Canary, track per-version metrics alongside probes. If probes succeed yet checkout error rates rise, stop the rollout via application guardrails instead of assuming health solely from probe endpoints.
 
-## 15. Checklist trước khi đưa probe vào production
+## 15. Pre-Production Probe Checklist
 
-### Mục tiêu và endpoint
+### Goals and Endpoints
 
-- [ ] Startup, readiness và liveness trả lời ba câu hỏi riêng biệt.
-- [ ] Liveness chỉ phát hiện trạng thái process không thể tự phục hồi.
-- [ ] Readiness chỉ phụ thuộc vào khả năng nhận request thực tế; dependency tùy chọn có fallback phù hợp.
-- [ ] Probe endpoint nhanh, nhẹ, không side effect và không ghi log quá mức.
-- [ ] Loại probe HTTP/TCP/exec/gRPC phù hợp với giao thức và mục tiêu.
+- [ ] Startup, readiness, and liveness answer three separate questions.
+- [ ] Liveness detects only unrecoverable process states.
+- [ ] Readiness depends only on real ability to take requests; optional dependencies have proper fallbacks.
+- [ ] Probe endpoints are fast, lightweight, side-effect-free, and avoid excessive logging.
+- [ ] Probe type (HTTP/TCP/exec/gRPC) matches protocol and goal.
 
-### Ngưỡng và thời gian
+### Thresholds and Timing
 
-- [ ] Startup budget dựa trên p95/p99/p99.9 và cold start đã đo.
-- [ ] `failureThreshold × periodSeconds` đáp ứng thời gian phát hiện mong muốn.
-- [ ] `timeoutSeconds` lớn hơn độ trễ probe bình thường nhưng đủ ngắn để phát hiện treo.
-- [ ] `successThreshold` readiness được chọn để tránh flapping mà không làm phục hồi quá chậm.
-- [ ] Liveness/startup `successThreshold` bằng 1.
-- [ ] Đã tính thời gian termination/restart và readiness propagation vào thời gian rollout.
+- [ ] Startup budget is based on measured p95/p99/p99.9 and cold starts.
+- [ ] `failureThreshold × periodSeconds` meets target detection times.
+- [ ] `timeoutSeconds` exceeds normal probe latency yet catches hangs quickly.
+- [ ] Readiness `successThreshold` prevents flapping without overly slowing recovery.
+- [ ] Liveness/startup `successThreshold` equals 1.
+- [ ] Termination/restart and readiness propagation delays are factored into rollout times.
 
-### Vận hành
+### Operations
 
-- [ ] Đã kiểm thử startup chậm, dependency outage, CPU pressure và deadlock.
-- [ ] Theo dõi restart count, probe failures, startup duration và Ready transition.
-- [ ] Cloud load balancer, ingress và Kubernetes probes có mục tiêu và ngưỡng nhất quán.
-- [ ] Có cảnh báo khi Pod NotReady kéo dài hoặc restart loop.
-- [ ] Có thể rollback khi lỗi ứng dụng xuất hiện dù probe vẫn thành công.
+- [ ] Tested slow startup, dependency outages, CPU pressure, and deadlocks.
+- [ ] Tracking restart counts, probe failures, startup durations, and Ready transitions.
+- [ ] Cloud load balancer, ingress, and Kubernetes probes align in goals and thresholds.
+- [ ] Alerts fire on prolonged NotReady Pods or restart loops.
+- [ ] Can roll back when application faults occur despite passing probes.
 
-Ngưỡng probe phù hợp không phải là ngưỡng phát hiện nhanh nhất bằng mọi giá. Nó là điểm cân bằng giữa tốc độ phát hiện lỗi, độ ổn định của trạng thái, thời gian khởi động thực tế và khả năng phục hồi của dịch vụ. Hãy tách rõ startup, readiness và liveness, đo startup theo phân vị, tính ngân sách bằng threshold và period, rồi xác minh hành vi trong rollout thực tế.
+Appropriate probe thresholds are not the fastest-detecting values at all costs. They balance failure detection speed, state stability, real startup duration, and service resilience. Keep startup, readiness, and liveness distinct, measure startup by percentiles, calculate budgets via thresholds and periods, and verify behavior in real rollouts.

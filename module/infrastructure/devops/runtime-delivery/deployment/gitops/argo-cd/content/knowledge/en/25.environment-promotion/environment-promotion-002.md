@@ -1,20 +1,20 @@
-# Chuyển cùng một artifact đã kiểm chứng giữa các môi trường
+# Promoting the Same Verified Artifact Across Environments
 
-Promotion là thay đổi môi trường nào được phép triển khai một artifact đã được chọn và kiểm chứng. Nếu dev đã kiểm tra image A, nhưng pipeline build lại một image khác cho staging rồi build thêm lần nữa cho production, bằng chứng ở dev không trực tiếp chứng minh nội dung sẽ chạy ở production.
+Promotion means changing which environment is permitted to deploy an artifact that has already been selected and verified. If dev tested image A, but the pipeline rebuilds a different image for staging and builds yet another one for production, the evidence from dev does not directly prove what will run in production.
 
-Trong GitOps với Argo CD, cách tổ chức rõ ràng là tách hai công việc: CI tạo và công bố artifact có định danh cụ thể; quy trình promotion cập nhật desired state của từng môi trường để tham chiếu artifact đó. Argo CD đối soát desired state với cluster, còn các gate kiểm chứng quyết định khi nào artifact đủ điều kiện sang môi trường tiếp theo.
+In GitOps with Argo CD, a clear structure separates two responsibilities: CI builds and publishes an artifact with a specific identity; the promotion process updates each environment's desired state to reference that artifact. Argo CD reconciles desired state with the cluster, while verification gates decide when an artifact qualifies for the next environment.
 
-Bài này tập trung vào giữ nguyên artifact qua các môi trường, cho phép cấu hình môi trường khác nhau có chủ đích, và ghi bằng chứng gắn đúng artifact, config revision và target.
+This lesson focuses on keeping the artifact unchanged across environments, allowing intentional environment-specific configurations to differ, and recording evidence tied to the exact artifact, config revision, and target.
 
-## 1. “Cùng artifact” nghĩa là gì?
+## 1. What does "the same artifact" mean?
 
-Với container image, một cách định danh mạnh là repository và digest của manifest hoặc image index:
+For a container image, a strong form of identification is the repository and digest of the manifest or image index:
 
 ~~~text
 registry.example.com/payments@sha256:<REAL_DIGEST>
 ~~~
 
-Cùng tag không đủ:
+The same tag is not enough:
 
 ~~~text
 dev:     payments:release-42 → digest A
@@ -22,61 +22,61 @@ staging: payments:release-42 → digest B
 prod:    payments:release-42 → digest C
 ~~~
 
-Tên tag giống nhau nhưng nội dung có thể khác nếu registry cho phép thay tag. Ngược lại, hai tên tham chiếu có thể trỏ cùng artifact nếu nội dung/manifest tương ứng thực sự giống nhau và được kiểm chứng.
+The tag name is identical, yet the contents can differ if the registry allows tag overwrites. Conversely, two reference names can point to the same artifact if their underlying contents/manifests are genuinely identical and verified.
 
-Một luồng promotion giữ cùng artifact:
+A promotion flow that preserves the same artifact:
 
 ~~~text
 Source commit S
-    → CI build/publish artifact A
-    → dev chạy A và kiểm chứng
-    → staging chạy A và kiểm chứng
-    → production chạy A và kiểm chứng sau triển khai
+    → CI builds/publishes artifact A
+    → dev runs A and verifies
+    → staging runs A and verifies
+    → production runs A and verifies post-deployment
 ~~~
 
-Nếu cần artifact cho nhiều architecture, có thể giữ một image index đã chọn và ghi rõ các platform manifest thuộc index đó. Không nhầm việc amd64 và arm64 dùng manifest platform khác nhau với việc rebuild tùy tiện mỗi môi trường. [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/).
+If multi-architecture artifacts are needed, you can keep a single selected image index and record the platform manifests belonging to that index. Do not confuse amd64 and arm64 using different platform manifests with arbitrarily rebuilding per environment. [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/).
 
-Artifact cũng có thể là chart package, OCI bundle hoặc tập manifest đã render. Phải nói rõ loại artifact đang được giữ nguyên; “cùng release” có thể là một tập nhiều artifact được định danh chung.
+An artifact can also be a chart package, an OCI bundle, or a set of rendered manifests. You must state explicitly which artifact type is being preserved; "same release" may refer to a collection of jointly identified artifacts.
 
-## 2. Cùng artifact không có nghĩa cùng mọi cấu hình
+## 2. Same artifact does not mean identical configuration
 
-Một ứng dụng thường cần khác nhau giữa môi trường:
+An application typically needs differences across environments:
 
-| Thành phần | Ví dụ khác nhau hợp lệ |
+| Component | Valid Differences Example |
 |---|---|
-| Namespace/destination | payments-dev và payments-prod |
-| Replica/resource | Một replica ở dev, nhiều replica ở prod |
-| Endpoint | Database và dịch vụ tương ứng môi trường |
-| Credential reference | Secret được quản lý riêng mỗi môi trường |
-| Logging/feature flag | Giá trị được phê duyệt cho từng môi trường |
-| Network/storage | Ingress, storage class, policy của target |
+| Namespace/destination | payments-dev and payments-prod |
+| Replicas/resources | One replica in dev, multiple replicas in prod |
+| Endpoints | Environment-specific databases and services |
+| Credential references | Secrets managed separately per environment |
+| Logging/feature flags | Values approved for each environment |
+| Network/storage | Target ingress, storage class, and policies |
 
-Những khác biệt đó không nhất thiết đòi build lại code. Nếu ứng dụng hỗ trợ runtime configuration, artifact có thể giữ nguyên trong khi config thay theo môi trường.
+These differences do not necessarily require rebuilding code. If the application supports runtime configuration, the artifact can stay identical while config changes per environment.
 
-Điều cần kiểm chứng là:
+What needs to be verified is:
 
 ~~~text
 Artifact A
-    + cấu hình môi trường E
+    + environment configuration E
     + desired config revision C
     + target T
-    → kết quả triển khai được chấp thuận
+    → approved deployment result
 ~~~
 
-Không sao chép toàn bộ overlay dev sang prod chỉ để “giữ giống”. Có thể vô tình mang theo log debug, replica thấp, endpoint thử nghiệm hoặc quyền không phù hợp.
+Do not copy the entire dev overlay to prod just to "keep them the same." You could accidentally carry over debug logging, low replica counts, test endpoints, or inappropriate permissions.
 
-Nếu một ứng dụng bắt buộc bake cấu hình môi trường vào build, phải thừa nhận mỗi build có thể là artifact khác. Có thể điều chỉnh kiến trúc cấu hình khi phù hợp, hoặc quản lý một release bundle có nhiều artifact riêng; không dùng cùng một nhãn để che sự khác biệt.
+If an application forces environment configuration to be baked into the build, you must acknowledge that each build may be a different artifact. You can adjust the configuration architecture where appropriate, or manage a release bundle containing multiple separate artifacts; do not use the same label to mask differences.
 
-## 3. Bốn định danh nên được ghi riêng
+## 3. Four identities that should be recorded separately
 
-| Định danh | Ý nghĩa |
+| Identity | Meaning |
 |---|---|
-| Source code commit | Nội dung dùng để build ứng dụng |
-| Build/publish record | Pipeline, toolchain và kết quả tạo artifact |
-| Artifact digest | Nội dung artifact được chọn |
-| GitOps config commit | Desired state môi trường, tham số và reference artifact |
+| Source code commit | Code used to build the application |
+| Build/publish record | Pipeline, toolchain, and artifact creation result |
+| Artifact digest | Content of the selected artifact |
+| GitOps config commit | Environment desired state, parameters, and artifact reference |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 releaseId: payments-candidate-42
@@ -97,120 +97,120 @@ promotions:
     verification: "<PROD_EVIDENCE_ID>"
 ~~~
 
-Đây là hồ sơ release minh họa, không phải schema Argo CD có sẵn. Không đưa token hoặc secret values vào hồ sơ phổ thông.
+This is an illustrative release record, not a built-in Argo CD schema. Do not include tokens or secret values in general records.
 
-Các config commit dev/staging/prod có thể khác nhau trong khi artifact digest giống nhau. Cũng có thể nhiều ứng dụng dùng chung config repo commit nhưng tham chiếu artifact khác nhau. Một Git SHA không tự thay thế artifact identity.
+The dev/staging/prod config commits may differ while the artifact digest remains the same. Multiple applications might also share a config repo commit while referencing different artifacts. A Git SHA does not automatically substitute for artifact identity.
 
-## 4. Phân chia vai trò CI, promotion và Argo CD
+## 4. Dividing responsibilities across CI, promotion, and Argo CD
 
 ~~~mermaid
 flowchart LR
     S["Source code commit"] --> C["CI build / test / publish"]
-    C --> A["Artifact A có digest"]
-    A --> D["Promotion dev"]
-    D --> V1["Kiểm chứng dev gắn A và config"]
-    V1 --> ST["PR promotion staging giữ A"]
-    ST --> V2["Kiểm chứng staging gắn A và config"]
-    V2 --> P["PR promotion prod giữ A"]
-    P --> V3["Kiểm chứng sau triển khai prod"]
-    G["GitOps desired state"] --> AR["Argo CD đối soát"]
+    C --> A["Artifact A with digest"]
+    A --> D["Dev promotion"]
+    D --> V1["Dev verification tied to A and config"]
+    V1 --> ST["Staging promotion PR keeping A"]
+    ST --> V2["Staging verification tied to A and config"]
+    V2 --> P["Prod promotion PR keeping A"]
+    P --> V3["Post-deployment prod verification"]
+    G["GitOps desired state"] --> AR["Argo CD reconciliation"]
     D --> G
     ST --> G
     P --> G
 ~~~
 
-### CI tạo artifact
+### CI creates the artifact
 
-CI chịu trách nhiệm build từ source đã chọn, kiểm tra phù hợp, publish artifact và ghi digest từ registry. Nếu có provenance/SBOM hoặc chữ ký, gắn chúng với đúng artifact theo trust workflow.
+CI is responsible for building from the selected source, running appropriate checks, publishing the artifact, and recording the digest from the registry. If provenance/SBOM or signatures exist, attach them to the exact artifact following your trust workflow.
 
-Sau khi chọn artifact A, các bước promotion không được âm thầm gọi lại build ứng dụng rồi lấy artifact mới dưới cùng tên release.
+Once artifact A is selected, promotion steps must not silently re-invoke the application build and pull a new artifact under the same release name.
 
-Build lại cùng source commit cũng chưa bảo đảm cùng bytes: base image, dependency tải qua mạng, timestamp hoặc build environment có thể đã đổi.
+Rebuilding the same source commit also does not guarantee identical bytes: base images, network-fetched dependencies, timestamps, or the build environment may have changed.
 
-### Promotion cập nhật desired state
+### Promotion updates desired state
 
-Promotion chọn artifact cụ thể, target và config tương ứng, qua review/gate đã định. Kết quả thường là một commit/PR thay image digest hoặc reference release tại môi trường đích.
+Promotion selects the specific artifact, target, and corresponding config, passing through defined reviews and gates. The result is typically a commit or PR updating the image digest or release reference in the target environment.
 
-### Argo CD thực hiện đối soát
+### Argo CD performs reconciliation
 
-Argo CD lấy config đã được chọn, render, diff và sync theo operation/policy. Nó không tự biết toàn bộ bằng chứng kiểm thử nghiệp vụ chỉ từ trạng thái Synced/Healthy.
+Argo CD retrieves the selected config, renders, diffs, and syncs according to operations and policies. It does not automatically know all business-test evidence solely from Synced/Healthy status.
 
-Tài liệu CI automation của Argo CD mô tả luồng build/publish, cập nhật cấu hình Git rồi đồng bộ. Khi autosync đã được cấu hình phù hợp, pipeline có thể chỉ cần cập nhật Git thay vì giữ thêm quyền gọi sync target. [Automation from CI](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
+Argo CD's CI automation documentation describes the flow of build/publish, updating Git configuration, and syncing. When autosync is configured appropriately, the pipeline may only need to update Git instead of also holding permission to trigger target syncs. [Automation from CI](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
 
-## 5. Quy trình promotion có bằng chứng
+## 5. Evidence-based promotion workflow
 
-Một lần chuyển A từ dev sang staging nên trả lời:
+Promoting A from dev to staging should answer:
 
-1. Artifact nào được đề nghị?
-2. Ai/CI nào tạo artifact đó từ source nào?
-3. Bằng chứng dev có thật sự kiểm tra A không?
-4. Config staging sẽ dùng là gì?
-5. Diff có nằm trong phạm vi được duyệt không?
-6. Sau sync, staging có thực sự chạy A không?
-7. Các kiểm tra chức năng/tải/quan sát cần thiết có đạt không?
-8. Nếu không đạt, nguồn desired và kế hoạch phục hồi là gì?
+1. Which artifact is being proposed?
+2. Who/which CI job built that artifact from which source?
+3. Did dev evidence genuinely test A?
+4. What config will staging use?
+5. Is the diff within the approved scope?
+6. After sync, is staging actually running A?
+7. Do the required functional/load/observability checks pass?
+8. If they fail, what is the desired source and recovery plan?
 
-Một gate có thể yêu cầu:
+A gate might require:
 
 ~~~text
-Artifact digest được chọn: A
-Config revision đã render: C
+Selected artifact digest: A
+Rendered config revision: C
 Environment/target: staging/T
-Test suite và phiên bản: Q
-Kết quả: PASS
-Khoảng quan sát: đã đủ theo chính sách
-Approval: gắn đúng bộ A/C/T
+Test suite and version: Q
+Result: PASS
+Observation window: sufficient per policy
+Approval: tied to the exact A/C/T tuple
 ~~~
 
-Không có lỗi được báo không đồng nghĩa đã có kiểm tra thành công. Test chưa chạy, dữ liệu metrics không có hoặc target không quan sát được phải được phân biệt với PASS.
+No reported errors does not mean successful testing occurred. Unrun tests, missing metrics data, or an unobservable target must be distinguished from PASS.
 
-Các ngưỡng latency, error rate và thời gian quan sát cần do đội vận hành định nghĩa theo dịch vụ; không dùng một con số phổ thông làm bảo đảm cho mọi hệ thống.
+Latency, error rate, and observation duration thresholds must be defined by operations per service; do not treat a generic number as a guarantee for every system.
 
-## 6. Chuẩn bị artifact trước khi sửa GitOps
+## 6. Prepare the artifact before modifying GitOps
 
-Có thể xem digest registry bằng công cụ phù hợp. Ví dụ nếu đã có Docker Buildx và quyền đọc:
+You can inspect registry digests with an appropriate tool. For example, if you have Docker Buildx and read access:
 
 ~~~bash
 docker buildx imagetools inspect \
   registry.example.com/payments:candidate-42
 ~~~
 
-Xem digest cấp manifest/index và các platform được công bố. Không tự lấy digest của một layer hoặc Docker local image ID thay cho artifact identity cần triển khai. [Docker imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/).
+Inspect the manifest/index-level digest and published platforms. Do not take a single layer digest or a local Docker image ID instead of the artifact identity to deploy. [Docker imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/).
 
-Sau khi lấy digest:
+After obtaining the digest:
 
-- Ghi lại từ nguồn registry đáng tin cậy.
-- Kiểm chứng identity/provenance và policy bảo mật phù hợp.
-- Bảo đảm các target có quyền và route để pull.
-- Giữ artifact trong thời gian rollout/rollback cần thiết.
-- Kiểm tra architecture và runtime phù hợp.
-- Ghi lại digest, không để bước sau chỉ resolve lại mutable tag.
+- Record it from a trusted registry source.
+- Verify identity/provenance and relevant security policies.
+- Ensure targets have permissions and network routes to pull it.
+- Retain the artifact for the required rollout and rollback window.
+- Verify compatible architectures and runtime.
+- Record the digest so subsequent steps do not merely re-resolve a mutable tag.
 
-Nếu một tag candidate đã chuyển sang B sau khi A được duyệt, promotion A vẫn phải dùng digest A trong hồ sơ, không đọc tag một lần nữa rồi coi kết quả mới là A.
+If a candidate tag moves to B after A has been approved, promoting A must still use digest A from the record—do not read the tag again and treat the new result as A.
 
-## 7. Lab: một artifact qua dev, staging và prod
+## 7. Lab: one artifact across dev, staging, and prod
 
-Lab dùng ba namespace trên một cluster lab để tập trung vào promotion. Có thể mở rộng sang ba cluster bằng cách thay destination mapping; nguyên tắc artifact identity không đổi.
+The lab uses three namespaces on a single lab cluster to focus on promotion. You can scale this to three clusters by changing destination mappings; the artifact identity principle stays the same.
 
-Các tên prod trong lab không có nghĩa dùng hạ tầng production thật.
+`prod` names in the lab do not imply using real production infrastructure.
 
-### 7.1. Điều kiện chuẩn bị
+### 7.1. Prerequisites
 
-Cần:
+You need:
 
-- Một artifact ứng dụng A đã được CI publish và có digest thật.
-- Một artifact cũ D0 để quan sát sự chuyển phiên bản; nếu chỉ có một artifact thì vẫn kiểm tra reference nhưng chưa mô phỏng đầy đủ thay đổi.
-- Image ứng dụng tương thích manifest lab; ví dụ bên dưới giả định HTTP port 8080 và endpoint `/healthz`.
-- Một GitOps repo Argo CD đọc được.
-- Namespace `payments-dev`, `payments-staging`, `payments-prod` đã được bootstrap.
-- AppProject và target rights chỉ cho đúng repo/destination/resource cần dùng.
-- Registry credential phù hợp từng namespace nếu cần.
-- Đồng bộ thủ công trong giai đoạn thực hành, chưa bật autosync.
-- Không có promotion khác ghi đè các path lab trong thời gian thử.
+- An application artifact A published by CI with a real digest.
+- An older artifact D0 to observe version transition; if you only have one artifact, you can still check references but won't fully simulate a change.
+- Application images compatible with the lab manifest; the examples below assume HTTP port 8080 and endpoint `/healthz`.
+- A GitOps repo readable by Argo CD.
+- Namespaces `payments-dev`, `payments-staging`, `payments-prod` bootstrapped.
+- AppProject and target rights scoped only to the needed repos, destinations, and resources.
+- Appropriate per-namespace registry credentials if needed.
+- Manual sync during practice, with autosync not yet enabled.
+- No other promotion overwriting lab paths during testing.
 
-Nếu image không có giao diện HTTP như ví dụ, điều chỉnh probe/port theo artifact thật trước khi kiểm chứng. Không coi manifest mẫu là hợp đồng cho mọi ứng dụng.
+If the image does not expose the HTTP interface shown in the example, adjust probes/ports to match the real artifact before verifying. Do not treat sample manifests as a contract for all applications.
 
-### 7.2. Cấu trúc repository
+### 7.2. Repository structure
 
 ~~~text
 gitops/
@@ -227,9 +227,9 @@ gitops/
     └── applications/
 ~~~
 
-Base chứa resource dùng chung. Mỗi overlay sở hữu reference artifact và cấu hình riêng của môi trường.
+The base holds shared resources. Each overlay owns the artifact reference and environment-specific configuration.
 
-### 7.3. Base ứng dụng
+### 7.3. Application base
 
 `apps/payments/base/deployment.yaml`:
 
@@ -275,9 +275,9 @@ resources:
   - deployment.yaml
 ~~~
 
-`application-image` là tên để overlay thay thế, không phải artifact thật để áp trực tiếp. Base chưa có ConfigMap môi trường; chỉ render/deploy các overlay hoàn chỉnh.
+`application-image` is a placeholder name for overlays to replace, not a real artifact to apply directly. The base has no environment ConfigMap yet; only render or deploy complete overlays.
 
-### 7.4. Dev nhận artifact A
+### 7.4. Dev receives artifact A
 
 `environments/dev/kustomization.yaml`:
 
@@ -298,7 +298,7 @@ configMapGenerator:
       - LOG_LEVEL=debug
 ~~~
 
-### 7.5. Staging ban đầu giữ artifact D0
+### 7.5. Staging initially holds artifact D0
 
 `environments/staging/kustomization.yaml`:
 
@@ -319,7 +319,7 @@ configMapGenerator:
       - LOG_LEVEL=info
 ~~~
 
-### 7.6. Prod ban đầu giữ artifact D0 và cấu hình riêng
+### 7.6. Prod initially holds artifact D0 and specific config
 
 `environments/prod/kustomization.yaml`:
 
@@ -343,11 +343,11 @@ configMapGenerator:
       - LOG_LEVEL=info
 ~~~
 
-Thay mọi placeholder digest/repository bằng artifact thật trước render/sync. Khác namespace, ConfigMap hoặc replica là có chủ đích; không yêu cầu ba manifest hoàn toàn giống nhau.
+Replace all placeholder digests and repositories with real artifacts before rendering or syncing. Differences in namespace, ConfigMap, or replicas are intentional; the three manifests are not expected to be identical.
 
-Kustomize cung cấp các phép biến đổi image, replica và composition cho trường hợp này. [Kubernetes Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+Kustomize provides image, replica, and composition transformations for this use case. [Kubernetes Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-### 7.7. Render để kiểm tra scope
+### 7.7. Render to inspect scope
 
 ~~~bash
 kubectl kustomize environments/dev > rendered-dev.yaml
@@ -357,11 +357,11 @@ kubectl kustomize environments/prod > rendered-prod.yaml
 rg 'image:' rendered-dev.yaml rendered-staging.yaml rendered-prod.yaml
 ~~~
 
-Kiểm tra từng lệnh thành công và output không rỗng. Kỳ vọng dev dùng A; staging/prod dùng D0. Không có tên placeholder trong output, namespace đúng và reference ConfigMap được viết lại phù hợp.
+Confirm each command succeeds and outputs are non-empty. Expect dev to use A, and staging/prod to use D0. No placeholder names should remain in the output, namespaces should be correct, and ConfigMap references should be rewritten appropriately.
 
-Một shared base có thể ảnh hưởng cả ba môi trường. Vì vậy một PR promotion cần xác nhận output của các môi trường không được nhắm tới không đổi ngoài mục tiêu; đừng chỉ kiểm tra tên file thay đổi.
+A shared base can impact all three environments. Therefore, a promotion PR must verify that outputs of untargeted environments do not change unexpectedly; do not just check changed filenames.
 
-## 8. Ánh xạ Application theo môi trường
+## 8. Map Applications per environment
 
 | Application | Source path | Namespace |
 |---|---|---|
@@ -369,7 +369,7 @@ Một shared base có thể ảnh hưởng cả ba môi trường. Vì vậy m�
 | payments-staging | environments/staging | payments-staging |
 | payments-prod | environments/prod | payments-prod |
 
-Ví dụ Application staging:
+Example staging Application:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -388,15 +388,15 @@ spec:
     namespace: payments-staging
 ~~~
 
-Tạo các Application còn lại bằng mapping tương ứng, giữ tên/destination đúng. Project, namespace, credential và quyền phải được chuẩn bị trước. Ví dụ không khai báo automated sync để người học chủ động thao tác.
+Create the remaining Applications with corresponding mappings, keeping names and destinations accurate. Projects, namespaces, credentials, and permissions must be prepared beforehand. The example omits automated sync so learners can act deliberately.
 
-Branch `main` là lựa chọn lab. Khi cần giữ một config revision chính xác qua một giai đoạn approval dài, có thể dùng desired pin hoặc cơ chế serialize/gate phù hợp. Một operation sync revision cụ thể không tự thay chính sách desired theo branch của Application.
+Tracking `main` is a lab choice. When you need to hold an exact config revision across a long approval stage, you can use desired pinning or suitable serialization/gate mechanisms. A revision-specific sync operation does not by itself alter the Application's branch-tracking desired policy.
 
-Nếu Application do root/ApplicationSet quản lý, thay đổi field liên quan promotion ở nguồn điều khiển đó; không dùng patch live như một nguồn release thứ hai.
+If Applications are managed by a root app or ApplicationSet, modify promotion-related fields in that controlling source; do not use live patches as a second release source.
 
-## 9. Kiểm chứng dev đang chạy đúng A
+## 9. Verify dev is actually running A
 
-Trước khi dùng bằng chứng dev làm gate:
+Before using dev evidence as a gate:
 
 ~~~bash
 argocd app get payments-dev --refresh
@@ -405,7 +405,7 @@ argocd app sync payments-dev
 argocd app wait payments-dev --sync --health --timeout 180
 ~~~
 
-Sau đó kiểm tra target:
+Then inspect the target:
 
 ~~~bash
 kubectl --context=target-lab -n payments-dev \
@@ -424,15 +424,15 @@ kubectl --context=target-lab -n payments-dev get pods \
   }'
 ~~~
 
-Đối chiếu requested image với digest A. Runtime `imageID` có định dạng phụ thuộc runtime/platform; nếu A là index digest, kiểm tra quan hệ platform manifest phù hợp thay vì so sánh mù chuỗi.
+Compare the requested image against digest A. Runtime `imageID` formatting depends on the container runtime and platform; if A is an index digest, check the corresponding platform manifest relationship rather than blindly comparing strings.
 
-Tiếp tục kiểm tra chức năng bằng giao diện dịch vụ phù hợp, không chỉ readiness. Lưu kết quả gắn với artifact A, GitOps config revision thực sự áp và target dev.
+Continue with functional checks via the appropriate service interface, not just readiness. Save results linked to artifact A, the actually applied GitOps config revision, and the dev target.
 
-Bằng chứng “dev Healthy” không đủ nếu dev vẫn chạy D0, hoặc các Pod mới chưa thay hết Pod cũ. Cần xác nhận workload đúng phiên bản và rollout hoàn tất theo tiêu chí.
+"dev Healthy" evidence is insufficient if dev is still running D0, or if new Pods have not finished replacing old Pods. You must confirm the workload is at the right version and rollout has completed according to criteria.
 
-## 10. Promotion A sang staging bằng thay đổi Git có phạm vi
+## 10. Promote A to staging via a scoped Git change
 
-Sau gate dev, sửa **đúng reference artifact của staging**:
+After the dev gate, update **only staging's artifact reference**:
 
 ~~~diff
  images:
@@ -442,27 +442,27 @@ Sau gate dev, sửa **đúng reference artifact của staging**:
 +    digest: "sha256:<REAL_DIGEST_A>"
 ~~~
 
-Giữ `APP_ENV=staging`, `LOG_LEVEL=info`, namespace và các cấu hình target riêng. Không copy nguyên overlay dev.
+Preserve `APP_ENV=staging`, `LOG_LEVEL=info`, namespace, and target-specific configurations. Do not copy the dev overlay wholesale.
 
-PR promotion nên có:
+A promotion PR should include:
 
 ~~~text
 Artifact: repository@digest A
-Nguồn build: source commit và build record
-Bằng chứng dev: đúng A/config/target
-Môi trường đích: staging
-Config changes: file và field thay
-Artifact đang thay thế: D0
-Kết quả render/diff: phạm vi dự kiến
-Kiểm chứng sau sync:
-Kế hoạch phục hồi:
+Build source: source commit and build record
+Dev evidence: exact A/config/target
+Target environment: staging
+Config changes: modified files and fields
+Artifact being replaced: D0
+Render/diff result: expected scope
+Post-sync verification:
+Recovery plan:
 ~~~
 
-Review không chỉ một dòng digest: kiểm tra PR có thay shared base, image khác, chart/values hoặc field nhạy cảm ngoài mục tiêu không.
+Do not review only a single digest line: inspect whether the PR modifies the shared base, other images, charts/values, or sensitive out-of-scope fields.
 
-Sau merge, ghi config commit thật. Refresh/diff Application và bảo đảm nó chọn đúng desired state đã được duyệt.
+After merging, record the real config commit. Refresh and diff the Application and ensure it selects the approved desired state.
 
-Trong lab không có thay đổi đồng thời:
+In a lab without concurrent changes:
 
 ~~~bash
 argocd app get payments-staging --refresh
@@ -471,34 +471,34 @@ argocd app sync payments-staging
 argocd app wait payments-staging --sync --health --timeout 180
 ~~~
 
-Lệnh sync này không khóa branch khỏi một commit mới. Production cần gate/concurrency phù hợp; nếu input đã thay ngoài bộ đã được duyệt, phải đánh giá lại hoặc giữ desired revision chính xác.
+This sync command does not lock the branch against a new commit. Production needs appropriate gates and concurrency controls; if inputs changed beyond the approved set, re-evaluate or hold the exact desired revision.
 
-CLI có hỗ trợ sync tới revision cụ thể:
+The CLI supports syncing to a specific revision:
 
 ~~~bash
 argocd app sync payments-staging --revision "<APPROVED_CONFIG_COMMIT>"
 ~~~
 
-Đó là lựa chọn operation theo revision và vẫn giữ parameter overrides theo semantics CLI, không tự sửa `spec.source.targetRevision` khỏi branch. Phải kiểm tra desired state sau đó và tránh có automation áp revision khác ngoài ý muốn. Với multiple sources cần xác định đầy đủ các revision tương ứng. [app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+This selects a revision for the operation and retains parameter overrides per CLI semantics; it does not automatically change `spec.source.targetRevision` away from the branch. You must inspect desired state afterward and avoid automation applying an unintended revision. With multiple sources, specify all corresponding revisions completely. [app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-Kiểm chứng staging tương tự dev, cộng những test tích hợp/phù hợp môi trường. Kết quả staging chỉ được coi là bằng chứng cho A nếu runtime và config đúng bộ đã ghi.
+Verify staging similarly to dev, plus integration and environment-appropriate tests. Staging results only count as evidence for A if the runtime and config match the recorded tuple.
 
-## 11. Promotion sang prod giữ A nhưng review config prod
+## 11. Promote to prod keeping A while reviewing prod config
 
-Sau gate staging:
+After the staging gate:
 
-- Chọn lại **A từ hồ sơ đã duyệt**, không resolve một tag hoặc đọc “staging hiện tại” một cách mù.
-- Đổi digest prod từ D0 sang A.
-- Giữ namespace, replica và config prod đã được chấp thuận.
-- Render và đánh giá mọi thay đổi.
-- Kiểm tra dependency/data migration và khả năng rollback.
-- Merge theo chính sách quyền/review.
-- Sync theo cửa sổ/operation được cho phép.
-- Kiểm tra runtime và nghiệp vụ sau triển khai.
+- Select **A again from the approved record**, rather than resolving a tag or blindly reading "current staging."
+- Update prod's digest from D0 to A.
+- Preserve the approved namespace, replicas, and prod config.
+- Render and evaluate all changes.
+- Verify dependencies, data migrations, and rollback capability.
+- Merge according to permission/review policies.
+- Sync within permitted windows/operations.
+- Verify runtime and business behavior post-deployment.
 
-Một sync window là điều kiện thời gian, không phải bằng chứng artifact đã qua staging. Approval promotion, policy thời gian và quyền sync cần được xem là các lớp riêng. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
+A sync window is a time condition, not evidence that an artifact passed staging. Promotion approval, time policies, and sync permissions must be treated as separate layers. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/).
 
-Ví dụ thao tác lab:
+Lab operation example:
 
 ~~~bash
 argocd app get payments-prod --refresh
@@ -510,192 +510,192 @@ kubectl --context=target-lab -n payments-prod \
   rollout status deployment/payments --timeout=180s
 ~~~
 
-Đối chiếu requested/runtime artifact, trạng thái rollout, log/metrics và kiểm tra dịch vụ. Nếu ứng dụng cần thời gian quan sát sau Ready, ghi kết quả sau khoảng đó.
+Compare requested/runtime artifacts, rollout status, logs/metrics, and service checks. If the application requires an observation period after Ready, record results after that window.
 
-Bảng cuối kỳ vọng:
+Expected final table:
 
-| Môi trường | Artifact | Config | Trạng thái kiểm chứng |
+| Environment | Artifact | Config | Verification Status |
 |---|---|---|---|
-| dev | A | Dev config | PASS với bằng chứng tương ứng |
-| staging | A | Staging config | PASS với bằng chứng tương ứng |
-| prod | A | Prod config | Đã kiểm chứng sau triển khai |
+| dev | A | Dev config | PASS with corresponding evidence |
+| staging | A | Staging config | PASS with corresponding evidence |
+| prod | A | Prod config | Verified post-deployment |
 
-Ba config có thể khác nhau; artifact được promotion là A.
+The three configs may differ; the promoted artifact is A.
 
-## 12. Chặn stale approval và promotion chạy đồng thời
+## 12. Prevent stale approvals and concurrent promotions
 
-Một tình huống dễ sai:
+An error-prone scenario:
 
 ~~~text
-10:00 staging kiểm chứng A
-10:10 PR prod cho A được duyệt
-10:15 staging chuyển sang B
-10:20 bot đọc digest hiện tại của staging rồi cập nhật prod
+10:00 staging verifies A
+10:10 prod PR for A is approved
+10:15 staging moves to B
+10:20 bot reads current staging digest and updates prod
 ~~~
 
-Nếu bot lấy B, approval cho A đã bị dùng sai. Cần promote định danh A đã ghi trong yêu cầu và bằng chứng, không lấy một con trỏ thay đổi.
+If the bot grabs B, the approval for A has been misused. You must promote the exact identity A recorded in the request and evidence, not read a moving pointer.
 
-Một approval nên ràng buộc tối thiểu:
+An approval should bind at least:
 
 ~~~text
 artifact digest
-config/release input được duyệt
+approved config/release inputs
 environment/target
-bằng chứng kiểm thử
-người/policy chấp thuận
-thời điểm và điều kiện hết hiệu lực nếu có
+test evidence
+approver/policy
+timestamp and expiration conditions if applicable
 ~~~
 
-Các biện pháp điều phối có thể gồm:
+Coordination safeguards can include:
 
-- Serialize các promotion cùng một môi trường/Application.
-- Kiểm tra artifact hiện tại còn đúng expected prior state trước cập nhật.
-- Kiểm tra PR không bị thay nội dung sau approval mà thiếu gate mới.
-- Dùng candidate/release record bất biến thay vì “latest staging”.
-- Làm thao tác idempotent: yêu cầu A đã được áp đúng thì kiểm chứng/hoàn tất, không tạo build mới.
-- Dừng khi có conflict về desired state thay vì force overwrite.
-- Đánh giá lại bằng chứng nếu chart, config, target hoặc điều kiện quan trọng thay đổi.
+- Serialize promotions targeting the same environment/Application.
+- Verify the current artifact still matches the expected prior state before updating.
+- Ensure PR contents were not modified after approval without a fresh gate.
+- Use immutable candidate/release records instead of "latest staging."
+- Make operations idempotent: if A is already correctly applied, verify/complete rather than triggering a new build.
+- Halt on desired state conflicts instead of forcing an overwrite.
+- Re-evaluate evidence if charts, configs, targets, or critical conditions change.
 
-Không coi mọi config thay đổi đều buộc chạy lại toàn bộ test theo cùng một cách; policy nên nói rõ thay đổi nào làm mất hiệu lực gate. Nhưng không được im lặng gắn PASS cũ cho một bộ đầu vào khác.
+Not every config change requires re-running the entire test suite in the exact same way; policy should specify which changes invalidate a gate. However, never silently attach an old PASS to a different set of inputs.
 
-## 13. Registry khác nhau giữa môi trường
+## 13. Different registries across environments
 
-Một tổ chức có thể cần registry dev/staging/prod riêng. Việc sao chép artifact không nên trở thành rebuild ngầm.
+An organization may require separate dev, staging, and prod registries. Copying artifacts must not become an implicit rebuild.
 
-Quy trình cần làm rõ:
+The process must make clear:
 
-1. Chọn artifact nguồn A bằng digest.
-2. Copy/mirror với công cụ và định dạng đã được kiểm chứng.
-3. Kiểm tra digest/manifest/index và các platform ở đích.
-4. Kiểm tra các layer/artifact cần thiết có thể tải.
-5. Giữ hoặc thiết lập bằng chứng/chữ ký theo trust policy ở đích.
-6. Ghi mapping nguồn/đích và artifact identity.
-7. Kiểm tra target có quyền pull reference đích.
+1. Select source artifact A by digest.
+2. Copy/mirror with a verified tool and format.
+3. Verify the digest, manifest/index, and platforms at the destination.
+4. Verify required layers/artifacts are pullable.
+5. Preserve or establish evidence/signatures per target trust policy.
+6. Record source/target mapping and artifact identity.
+7. Verify the target has permissions to pull the destination reference.
 
-Không mặc định một thao tác retag/copy qua mọi tool/registry luôn giữ nguyên manifest digest. Chuyển đổi media type, đóng gói lại hoặc tạo index khác có thể đổi định danh.
+Do not assume a retag/copy operation across all tools and registries always preserves the manifest digest. Media-type conversions, re-packing, or generating a different index can change the identity.
 
-Nếu digest đích khác, phải giải thích chính xác mối quan hệ và bằng chứng; không tuyên bố “đúng cùng bytes artifact” chỉ vì tên version giống. Với mục tiêu giữ nguyên artifact theo digest, chọn cách copy giữ manifest thích hợp và kiểm chứng.
+If the destination digest differs, explain the exact relationship and evidence; do not claim "exact same artifact bytes" simply because the version name matches. When the goal is preserving the artifact by digest, choose a copy method that preserves manifests and verify it.
 
-SBOM, provenance, chữ ký hoặc OCI referrers không nên được mặc định đã copy theo image chính. Kiểm tra khả năng và policy của công cụ/registry thực tế.
+SBOMs, provenance, signatures, or OCI referrers should not be assumed to be copied automatically alongside the primary image. Check the capabilities and policies of your actual tools and registries.
 
-## 14. Artifact ứng dụng và artifact cấu hình
+## 14. Application artifacts vs. configuration artifacts
 
-Có ít nhất hai mô hình:
+There are at least two models:
 
-| Mô hình | Artifact giữ nguyên | Khác biệt môi trường |
+| Model | Preserved Artifact | Environment Differences |
 |---|---|---|
-| Image + cấu hình runtime | Image digest A | Values, ConfigMap/Secret reference, resource policy |
-| Bundle manifest đã render | Bundle artifact cụ thể | Bundle có thể đã riêng cho môi trường hoặc còn phần biến đổi được định nghĩa |
+| Image + runtime configuration | Image digest A | Values, ConfigMap/Secret references, resource policies |
+| Rendered manifest bundle | Specific bundle artifact | Bundle may already be environment-specific or retain defined transforms |
 
-Nếu đã render namespace/domain production vào một bundle, bundle dev và prod có thể không giống nhau dù dùng cùng image. Nên nói rõ “cùng image” thay vì gọi mọi output là cùng artifact.
+If you already rendered production namespaces/domains into a bundle, the dev and prod bundles may differ even when using the same image. State "same image" clearly instead of calling every output the same artifact.
 
-Với Helm, pin cả chart và image khi đó là thành phần release cần giữ. Đổi chart ở prod trong khi chỉ giữ image A có thể thay resource/security/lifecycle; staging đã kiểm chứng chart khác chưa chứng minh bộ prod mới.
+With Helm, pin both the chart and image when they are release components that must stay fixed. Changing the chart in prod while keeping only image A can alter resources, security, or lifecycle; staging testing a different chart does not prove the new prod combination.
 
-Với multiple sources, lưu revision của chart, values và các dependency. Với ApplicationSet, cần kiểm soát input sinh Application và source của child. Một digest trong values không đóng băng toàn bộ hệ thống.
+With multiple sources, record the revisions of the chart, values, and dependencies. With ApplicationSet, control Application generation inputs and child sources. A single digest in values does not freeze the entire system.
 
-## 15. Khi verification thất bại
+## 15. When verification fails
 
-### Trước khi prod nhận A
+### Before prod receives A
 
-Nếu staging fail:
+If staging fails:
 
-- Dừng promotion A sang prod.
-- Xác định lỗi artifact, config, dependency hay target.
-- Ghi kết quả FAIL/blocked với đúng input.
-- Nếu sửa code và tạo artifact B, B là candidate mới.
-- Nếu chỉ sửa config, ghi config mới và chạy lại gate phù hợp.
-- Không chỉnh lại tag A sang B rồi giữ nguyên bằng chứng của A.
+- Stop promotion of A to prod.
+- Identify whether the failure is in the artifact, config, dependency, or target.
+- Record FAIL/blocked with the exact inputs.
+- If code is fixed and produces artifact B, B is a new candidate.
+- If only config is fixed, record the new config and re-run appropriate gates.
+- Do not overwrite tag A to point to B while keeping A's evidence.
 
-### Sau khi prod đã nhận A
+### After prod has received A
 
-Đánh giá phạm vi và kế hoạch ứng phó. Có thể cần giữ rollout, giảm traffic hoặc khôi phục artifact trước đó D0 bằng thay đổi desired state có review phù hợp mức sự cố.
+Assess blast radius and the response plan. You may need to pause rollout, reduce traffic, or restore the prior artifact D0 via a desired-state change reviewed appropriately for the incident severity.
 
-Khôi phục không chỉ là thao tác runtime tạm thời:
+Recovery is not merely a temporary runtime action:
 
 ~~~text
-Cập nhật desired source của prod về bộ tốt
-    → review diff và điều kiện dữ liệu
-    → sync có kiểm soát
-    → kiểm chứng runtime/dịch vụ
-    → giữ nguồn Git và automation nhất quán
+Update prod desired source to known-good set
+    → review diff and data conditions
+    → controlled sync
+    → verify runtime/service
+    → keep Git source and automation consistent
 ~~~
 
-Nếu chỉ rollback live nhưng Git/root/ApplicationSet vẫn yêu cầu A, automation có thể áp lại A. Tài liệu autosync có các ràng buộc riêng về rollback; chọn luồng GitOps phù hợp và kiểm tra operation thực tế. [Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+If you only roll back live while Git/root/ApplicationSet still requests A, automation may reapply A. Autosync documentation specifies constraints around rollbacks; choose an appropriate GitOps flow and verify actual operations. [Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Artifact cũ phải còn tải được. Rollback image không tự hoàn tác schema hoặc dữ liệu migration. Migration/hook image cũng cần định danh và kiểm chứng như phần của release.
+The old artifact must still be pullable. Rolling back an image does not automatically undo schema or data migrations. Migration/hook images must also be identified and verified as part of the release.
 
-## 16. Quan sát và hồ sơ promotion
+## 16. Observability and promotion records
 
-Theo dõi đủ các lớp:
+Track all layers thoroughly:
 
-| Lớp | Bằng chứng |
+| Layer | Evidence |
 |---|---|
-| CI | Source, build run, artifact digest và kiểm tra artifact |
-| GitOps | PR/merge commit, env path và diff được duyệt |
-| Argo CD | Desired/resolved source, operation và sync result |
-| Kubernetes | Workload/Pod spec, rollout và runtime image report |
-| Dịch vụ | Functional check, error/latency và dữ liệu phù hợp |
-| Quản trị | Approval đúng input/target, ngoại lệ và người chịu trách nhiệm |
+| CI | Source, build run, artifact digest, and artifact checks |
+| GitOps | PR/merge commit, env path, and approved diff |
+| Argo CD | Desired/resolved source, operation, and sync result |
+| Kubernetes | Workload/Pod spec, rollout, and runtime image report |
+| Service | Functional checks, error/latency, and appropriate data checks |
+| Governance | Approval matching inputs/target, exceptions, and accountable owner |
 
-Synced không đồng nghĩa artifact chắc chắn đã được kiểm thử ở môi trường trước. Healthy cũng không thay một phép thử nghiệp vụ.
+Synced does not mean the artifact was definitely tested in the previous environment. Healthy also does not substitute for a business test.
 
-Nếu một shared repo có commit mới chỉ sửa staging, dev có thể báo một config repository revision mới mà image digest vẫn là A. Vì vậy không chỉ nhìn commit mới/cũ để kết luận artifact đã đổi.
+If a shared repo gets a new commit that only edits staging, dev might report a new config repository revision while its image digest remains A. Thus, do not judge whether an artifact changed solely by whether a commit is newer or older.
 
-Ghi riêng desired artifact và observed artifact. Trong rollout có thể tạm có Pod D0 và A cùng tồn tại; thời điểm kết luận hoàn tất phải phù hợp tiêu chí rollout và quan sát.
+Record desired artifact and observed artifact separately. During rollout, D0 and A Pods may temporarily coexist; the completion point must align with rollout and observation criteria.
 
-## 17. Những lỗi làm mất ý nghĩa “đã kiểm chứng”
+## 17. Mistakes that invalidate "verified" claims
 
-| Lỗi | Hệ quả |
+| Mistake | Consequence |
 |---|---|
-| Build lại cho mỗi môi trường dưới cùng release ID | Bằng chứng kiểm thử không gắn chắc với nội dung cuối |
-| Chỉ promote tag mutable | Reference có thể đổi sau phê duyệt |
-| Copy toàn bộ overlay dev sang prod | Mang theo cấu hình không phù hợp |
-| Duyệt A rồi bot lấy latest staging | Có thể deploy B bằng approval của A |
-| Chỉ xem Argo CD xanh | Bỏ qua identity runtime và test dịch vụ |
-| Pin image chính, bỏ migration/sidecar | Release còn artifact chưa kiểm chứng |
-| Đổi chart ở prod nhưng giữ image A | Bộ manifest/security/lifecycle chưa được kiểm chứng tương đương |
-| Không giữ artifact cũ | Rollback gặp lỗi pull |
-| Sửa live mà không sửa desired source | Automation có thể áp lại trạng thái lỗi |
-| Hai promotion force overwrite cùng path | Mất quyết định và bằng chứng của một candidate |
-| Dùng PASS khi metrics/test không có dữ liệu | Không chứng minh đã đạt gate |
-| Cùng source commit nhưng tạo image mới | Không đủ để gọi là cùng artifact |
+| Rebuilding per environment under the same release ID | Test evidence is not firmly tied to final contents |
+| Promoting only mutable tags | Reference may change after approval |
+| Copying the entire dev overlay to prod | Carries inappropriate configuration |
+| Approving A then bot picks latest staging | May deploy B using A's approval |
+| Checking only green Argo CD status | Misses runtime identity and service tests |
+| Pinning main image while ignoring migration/sidecar | Release still contains unverified artifacts |
+| Changing chart in prod while keeping image A | Manifest/security/lifecycle combination not equivalently verified |
+| Failing to retain old artifacts | Rollback hits pull errors |
+| Patching live without fixing desired source | Automation may reapply faulty state |
+| Two promotions force-overwriting the same path | Loses decisions and evidence of one candidate |
+| Marking PASS when metrics/tests have no data | Fails to prove the gate was met |
+| Same source commit but building a new image | Insufficient to call it the same artifact |
 
-## 18. Tiêu chí hoàn tất lab
+## 18. Lab completion criteria
 
-Người học cần có:
+Learners should have:
 
-1. Định danh artifact A và record CI/source tương ứng.
-2. Bằng chứng dev thực sự chạy A.
-3. PR staging chỉ promotion đúng A và giữ config staging.
-4. Bằng chứng staging gắn A/config/target.
-5. PR prod lấy A từ record đã duyệt.
-6. Output render đúng namespace/resource và không có thay đổi ngoài mục tiêu.
-7. Bằng chứng prod chạy artifact tương ứng và đạt kiểm tra sau rollout.
-8. Phân biệt desired config revision với artifact digest.
-9. Kế hoạch concurrency/stale approval và retry rõ.
-10. Kế hoạch khôi phục có artifact cũ và giới hạn dữ liệu được ghi nhận.
+1. Identity of artifact A and corresponding CI/source record.
+2. Evidence that dev actually runs A.
+3. Staging PR promoting only A while preserving staging config.
+4. Staging evidence tied to A/config/target.
+5. Prod PR taking A from the approved record.
+6. Rendered output with accurate namespaces/resources and no unintended changes.
+7. Evidence that prod runs the corresponding artifact and passes post-rollout checks.
+8. Distinction between desired config revision and artifact digest.
+9. Clear concurrency/stale-approval prevention and retry plans.
+10. Recovery plan with old artifact retention and documented data constraints.
 
-Nếu thực hành trên cluster, cleanup đúng namespace/resource lab theo chính sách vòng đời, giữ kết nối/quyền cho tới khi cleanup hoàn tất. Không dọn registry artifacts cần giữ cho audit hoặc rollback ngoài kế hoạch đã chấp thuận.
+If practicing on a cluster, clean up lab namespaces and resources according to lifecycle policy, keeping connections and permissions intact until cleanup completes. Do not purge registry artifacts needed for audit or rollback outside an approved plan.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Vì sao cùng source commit chưa bảo đảm hai build là cùng artifact?
-2. Cùng image digest có bắt buộc cùng replica/endpoint giữa môi trường không?
-3. Source commit, config commit và artifact digest trả lời ba câu hỏi nào?
-4. Vì sao approval cho A không được dùng để deploy latest staging?
-5. Cần kiểm tra gì ngoài Application Synced/Healthy?
-6. Nếu chart đổi ở prod nhưng image A giữ nguyên, bằng chứng staging còn đủ không?
-7. Sao chép qua registry cần kiểm chứng gì để giữ định danh artifact?
-8. Runtime imageID và index digest cần đối chiếu ra sao khi nhiều architecture?
-9. Khi config đổi mà artifact giữ nguyên, gate nào cần đánh giá lại?
-10. Vì sao rollback phải đồng bộ với nguồn desired GitOps?
+1. Why does the same source commit not guarantee two builds produce the same artifact?
+2. Does the same image digest require identical replicas/endpoints across environments?
+3. Which three questions do source commit, config commit, and artifact digest answer?
+4. Why must an approval for A not be used to deploy latest staging?
+5. What must be verified beyond Application Synced/Healthy?
+6. If the chart changes in prod while image A stays the same, is staging evidence still sufficient?
+7. What must be verified when copying across registries to preserve artifact identity?
+8. How should runtime `imageID` and index digest be compared for multi-architecture images?
+9. When config changes while the artifact stays the same, which gates need re-evaluation?
+10. Why must a rollback stay synchronized with the GitOps desired source?
 
-## Tài liệu tham khảo
+## References
 
-- [Argo CD Automation from CI](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/): tách build/publish, cập nhật Git và sync.
-- [Argo CD Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/): quản lý cấu hình và đầu vào bất biến.
-- [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/): tag/digest, pull policy và image platform.
-- [Docker imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): xem artifact digest và manifest/index.
-- [Kubernetes Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): overlay và image transformations.
-- [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/): sync operation và revision.
-- [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/), [Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/): điều kiện sync và tương tác automation.
+- [Argo CD Automation from CI](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/): separating build/publish, updating Git, and syncing.
+- [Argo CD Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/): configuration management and immutable inputs.
+- [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/): tags/digests, pull policy, and image platforms.
+- [Docker imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): inspecting artifact digests and manifests/indexes.
+- [Kubernetes Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): overlays and image transformations.
+- [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/): sync operations and revisions.
+- [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/), [Automated Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/): sync conditions and automation interactions.

@@ -1,24 +1,24 @@
-# Kiểm soát chi phí đếm tổng số kết quả
+# Controlling the Cost of Counting Total Results
 
-Một API chỉ trả 50 dòng vẫn có thể chạy chậm vì truy vấn đếm tổng số phải xét một tập dữ liệu rất lớn. Trong nhiều màn hình phân trang, câu `COUNT(*)` là một truy vấn riêng với kế hoạch và chi phí riêng; giới hạn của truy vấn danh sách không tự làm truy vấn đếm trở nên rẻ.
+An API that returns only 50 rows can still run slowly because the total-count query has to examine a massive dataset. On many paginated screens, `COUNT(*)` is a separate query with its own execution plan and cost; limiting the list query does not automatically make the count query cheap.
 
-Kiểm soát chi phí đếm bắt đầu từ yêu cầu sản phẩm: cần tổng số chính xác, chỉ cần biết còn trang sau, hay chấp nhận một con số ước lượng? Sau đó mới chọn SQL, cache và cách tổ chức lời gọi MyBatis phù hợp.
+Controlling count cost starts with product requirements: do you need an exact total, only whether a next page exists, or is an approximate number acceptable? Only then should you choose the SQL, caching, and MyBatis call structure.
 
-## 1. Phân biệt ba loại thông tin
+## 1. Distinguishing three types of information
 
-| Thông tin cần trả | Câu hỏi thực sự | Cách tính có thể dùng |
+| Required information | The real question | Possible calculation methods |
 |---|---|---|
-| Tổng số chính xác | Có bao nhiêu kết quả theo đúng bộ lọc và đơn vị đã định nghĩa? | Truy vấn count chính xác hoặc một nguồn đếm được duy trì đúng |
-| `hasNext` | Có ít nhất một kết quả nữa sau trang hiện tại không? | Lấy thêm một dòng |
-| Tổng số ước lượng | Quy mô gần đúng của tập dữ liệu là bao nhiêu? | Thống kê hoặc cơ chế ước lượng phù hợp |
+| Exact total | How many results exist under the exact defined filters and unit? | Exact count query or a properly maintained counter source |
+| `hasNext` | Is there at least one more result after the current page? | Fetch one extra row |
+| Approximate total | Roughly how large is the dataset? | Statistics or an appropriate estimation mechanism |
 
-Không dùng một số ước lượng rồi đặt vào trường API được hiểu là chính xác mà không giải thích. Cũng không chạy count chính xác chỉ vì DTO phân trang có sẵn trường `total`, trong khi giao diện thực tế chỉ cần nút “Tải thêm”.
+Do not put an approximate figure into an API field understood as exact without explanation. Nor should you run an exact count solely because a pagination DTO happens to have a `total` field when the UI only needs a "Load more" button.
 
-Một count trả về nhanh nhờ cache vẫn có thể là count cũ. Tốc độ và tính chính xác theo thời điểm là hai tiêu chí riêng.
+A count returned fast from cache may still be stale. Speed and point-in-time accuracy are two separate criteria.
 
-## 2. Vì sao trang nhỏ nhưng COUNT có thể lớn?
+## 2. Why can a small page still have an expensive COUNT?
 
-Truy vấn danh sách:
+List query:
 
 ```sql
 SELECT id, name, created_at
@@ -28,7 +28,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 50;
 ```
 
-Truy vấn tổng:
+Total query:
 
 ```sql
 SELECT COUNT(*)
@@ -36,39 +36,39 @@ FROM product
 WHERE active = TRUE;
 ```
 
-Với kế hoạch và index phù hợp, truy vấn đầu có thể tìm được 50 dòng rồi dừng sớm. Truy vấn thứ hai cần xác định tổng số dòng thỏa điều kiện theo ngữ nghĩa của cơ sở dữ liệu; nó không được dừng chỉ vì đã đếm được 50.
+With an appropriate plan and index, the first query can find 50 rows and stop early. The second query must determine the total number of matching rows per database semantics; it cannot stop just because it reached 50.
 
-Chi phí có thể chịu ảnh hưởng bởi:
+Cost can be influenced by:
 
-- Số dòng và độ chọn lọc của bộ lọc.
-- Index và khả năng thực hiện count qua index.
-- Điều kiện JOIN hoặc kiểm tra tồn tại.
-- `DISTINCT`, `GROUP BY`, window function và subquery.
-- Cơ chế visibility/isolation của cơ sở dữ liệu.
-- Tần suất gọi và số yêu cầu count đồng thời.
+- Row count and filter selectivity.
+- Indexes and whether index-only counts are possible.
+- JOIN conditions or existence checks.
+- `DISTINCT`, `GROUP BY`, window functions, and subqueries.
+- The database's visibility/isolation mechanism.
+- Call frequency and concurrent count requests.
 
-Không có quy tắc chung rằng `COUNT(*)` luôn là phép đọc metadata tức thời. Cũng không có một thay đổi tên biểu thức count bảo đảm mọi hệ quản trị sẽ nhanh hơn.
+There is no general rule that `COUNT(*)` is always an instant metadata lookup. Nor does changing the count expression's argument guarantee faster execution across all database systems.
 
-## 3. Xác định đơn vị được đếm trước khi tối ưu
+## 3. Identify the counted unit before optimizing
 
-“Tổng kết quả” có thể là:
+"Total results" could mean:
 
 ```text
-Số dòng SQL
-Số sản phẩm duy nhất
-Số đơn hàng
-Số nhóm theo danh mục
-Số đối tượng cha sau resultMap
-Số kết quả còn lại sau một cursor phân trang
+Number of SQL rows
+Number of distinct products
+Number of orders
+Number of category groups
+Number of parent objects after resultMap
+Number of results remaining after a pagination cursor
 ```
 
-Các đơn vị này không luôn giống nhau.
+These units are not always identical.
 
-Ví dụ một sản phẩm có ba tag. Truy vấn JOIN sản phẩm với tag có thể trả ba dòng cho cùng một sản phẩm. Nếu giao diện hiển thị một sản phẩm, count ba dòng JOIN là sai về nghiệp vụ dù SQL chạy đúng.
+For example, a product has three tags. A JOIN query between products and tags can return three rows for the same product. If the UI displays one product per card, counting three JOIN rows is a business error even though the SQL ran fine.
 
-Hãy mô tả rõ tổng số là tổng trước phân trang hay tổng còn lại sau cursor. Với keyset pagination, việc thêm điều kiện `id > lastId` vào count sẽ tạo số còn lại sau cursor, không phải tổng toàn bộ bộ lọc gốc.
+Clarify whether the total is the total before pagination or the remaining count after a cursor. With keyset pagination, adding `id > lastId` to the count yields the remaining items after the cursor, not the full total matching the original filters.
 
-## 4. Dùng chung điều kiện lọc giữa SELECT và COUNT
+## 4. Sharing filter conditions between SELECT and COUNT
 
 Mapper interface:
 
@@ -86,7 +86,7 @@ public interface ProductSearchMapper {
 }
 ```
 
-`ProductFilter` trong ví dụ có các thuộc tính `categoryId` và `minPrice` với accessor thích hợp. `ProductSummary` ánh xạ các cột được chọn. SQL dùng cú pháp LIMIT phù hợp PostgreSQL:
+`ProductFilter` in the example has `categoryId` and `minPrice` properties with suitable accessors. `ProductSummary` maps the selected columns. SQL uses PostgreSQL-compatible LIMIT syntax:
 
 ```xml
 <mapper namespace="com.example.search.ProductSearchMapper">
@@ -120,29 +120,29 @@ public interface ProductSearchMapper {
 </mapper>
 ```
 
-Ứng dụng cần bảo đảm `filter` không null hoặc có chính sách xử lý null rõ ràng. Fragment dùng cùng alias `p` trong cả hai truy vấn.
+The application must ensure `filter` is non-null or have a clear null-handling policy. The fragment uses the same alias `p` in both queries.
 
-Tái sử dụng phần điều kiện giúp giảm nguy cơ count thiếu một bộ lọc. Trong hệ thống thật, các điều kiện tenant, soft-delete, quyền nhìn dữ liệu và trạng thái nghiệp vụ cũng phải được áp dụng thống nhất.
+Reusing the condition fragment lowers the risk of the count missing a filter. In real systems, tenant conditions, soft-deletes, access permissions, and business status predicates must also be applied consistently.
 
-Không tái sử dụng cả ORDER BY, LIMIT và OFFSET chỉ vì muốn SQL giống nhau. Truy vấn tổng thường cần cùng tập lọc, nhưng không cần cách trình bày trang.
+Do not reuse `ORDER BY`, `LIMIT`, and `OFFSET` merely to make the SQL look identical. The total query needs the same filtering set, not the page presentation clauses.
 
-## 5. Hiểu đúng COUNT(*) và COUNT(column)
+## 5. Understanding COUNT(*) vs. COUNT(column)
 
-| Biểu thức | Ý nghĩa cơ bản |
+| Expression | Basic meaning |
 |---|---|
-| `COUNT(*)` | Đếm số dòng trong tập đang xét |
-| `COUNT(column)` | Đếm các dòng có giá trị column không null |
-| `COUNT(DISTINCT column)` | Đếm số giá trị khác nhau không null của column |
+| `COUNT(*)` | Counts rows in the evaluated set |
+| `COUNT(column)` | Counts rows where `column` is non-null |
+| `COUNT(DISTINCT column)` | Counts distinct non-null values of `column` |
 
-Nếu `id` là khóa chính không null, `COUNT(id)` có thể cho cùng kết quả với `COUNT(*)`. Điều đó không chứng minh nó luôn nhanh hơn.
+If `id` is a non-null primary key, `COUNT(id)` can produce the same result as `COUNT(*)`. That does not prove it is always faster.
 
-Đổi sang một cột có thể null chỉ để “tối ưu” có thể làm count nhỏ hơn số kết quả thật. Chọn biểu thức trước hết theo ngữ nghĩa, sau đó đo kế hoạch trên DB mục tiêu.
+Switching to a nullable column just to "optimize" can make the count smaller than the real result count. Pick the expression by semantics first, then measure the plan on the target DB.
 
-Kiểu trả về Java cũng cần đủ lớn cho số liệu. Dùng `long` thay vì `int` cho các tổng có thể lớn, đồng thời kiểm tra kiểu và giới hạn mà hàm count của hệ quản trị trả về. Một kiểu Java lớn không tự thay đổi giới hạn tính toán bên trong SQL của DB.
+The Java return type must also be large enough for the figure. Use `long` instead of `int` for totals that can grow large, and check the return type and limits of your database's count function. A wide Java type does not change internal SQL calculation limits inside the DB.
 
-## 6. Tránh đếm trùng vì JOIN
+## 6. Avoiding duplicate counting from JOINs
 
-Ví dụ một sản phẩm có nhiều tag:
+Example where a product has multiple tags:
 
 ```sql
 SELECT COUNT(*)
@@ -151,7 +151,7 @@ JOIN product_tag pt ON pt.product_id = p.id
 WHERE pt.tag_id IN (...);
 ```
 
-Một sản phẩm khớp nhiều tag có thể được đếm nhiều lần. Nếu mục tiêu là số sản phẩm, có thể cần:
+A product matching multiple tags can be counted multiple times. If the goal is the number of products, you might need:
 
 ```sql
 SELECT COUNT(DISTINCT p.id)
@@ -160,7 +160,7 @@ JOIN product_tag pt ON pt.product_id = p.id
 WHERE pt.tag_id IN (...);
 ```
 
-Nhưng `DISTINCT` có thể cần thêm xử lý sort/hash hoặc các cơ chế khác theo kế hoạch. Khi JOIN chỉ nhằm kiểm tra có bản ghi liên quan, có thể biểu đạt bằng `EXISTS`:
+However, `DISTINCT` can add sort/hash steps or other plan overhead. When a JOIN is solely for checking whether related records exist, you can express it with `EXISTS`:
 
 ```sql
 SELECT COUNT(*)
@@ -173,13 +173,13 @@ WHERE EXISTS (
 );
 ```
 
-Cách viết này tránh nhân dòng ở cấp truy vấn ngoài trong tình huống minh họa. Nó không có lời bảo đảm luôn nhanh hơn mọi JOIN; cần đo trên schema, index và dữ liệu thực tế.
+This avoids row multiplication at the outer query level in the illustrative scenario. It carries no guarantee of always beating every JOIN; measure against real schema, indexes, and data.
 
-Không bỏ JOIN khỏi count nếu JOIN đó quyết định sản phẩm có được xuất hiện hay không. “Count không cần lấy cột bảng con” không đồng nghĩa “count không cần điều kiện bảng con”.
+Do not drop a JOIN from the count if that JOIN determines whether a product qualifies to appear. "Count does not need child columns" does not mean "count does not need child filtering conditions".
 
-## 7. GROUP BY và tổng số nhóm
+## 7. GROUP BY and total group count
 
-Truy vấn sau trả một count cho mỗi danh mục:
+The following query returns one count per category:
 
 ```sql
 SELECT category_id, COUNT(*)
@@ -187,9 +187,9 @@ FROM product
 GROUP BY category_id;
 ```
 
-Nó không trả một giá trị tổng số nhóm duy nhất. Ánh xạ nguyên truy vấn này vào một mapper `long countExact(...)` có thể không đúng hợp đồng và có thể gây lỗi do nhiều dòng kết quả.
+It does not return a single total number of groups. Mapping this query as-is onto a `long countExact(...)` mapper violates the contract and can fail due to multiple result rows.
 
-Nếu giao diện phân trang theo nhóm danh mục và cần số nhóm, có thể đếm tập nhóm:
+If the UI paginates category groups and needs the group count, count the grouped set:
 
 ```sql
 SELECT COUNT(*)
@@ -201,26 +201,26 @@ FROM (
 ) grouped_categories;
 ```
 
-Nếu có `HAVING`, nó phải được giữ trong phần xác định nhóm được hiển thị. Thay toàn bộ truy vấn bằng `COUNT(*) FROM product` làm mất ý nghĩa đó.
+If there is a `HAVING` clause, keep it inside the part defining the displayed groups. Replacing the whole query with `COUNT(*) FROM product` loses that semantics.
 
-Truy vấn có `UNION`, `DISTINCT` hoặc các biến đổi khác cũng cần xác định tập kết quả trước khi viết count tương đương. Không thay chuỗi `SELECT ...` bằng `SELECT COUNT(*)` một cách cơ học cho mọi SQL.
+Queries with `UNION`, `DISTINCT`, or other transformations likewise require identifying the result set before writing an equivalent count. Do not mechanically swap `SELECT ...` for `SELECT COUNT(*)` on every SQL statement.
 
-## 8. Không cần total thì lấy thêm một dòng
+## 8. When total is not needed, fetch one extra row
 
-Nếu API chỉ cần `hasNext`, có thể lấy `pageSize + 1` dòng:
+If the API only needs `hasNext`, fetch `pageSize + 1` rows:
 
 ```java
 public record Slice<T>(List<T> items, boolean hasNext) {
 }
 ```
 
-Ví dụ Java có hỗ trợ record:
+Example with Java record support:
 
 ```java
 public Slice<ProductSummary> searchSlice(
         ProductFilter filter, long offset, int pageSize) {
     if (offset < 0 || pageSize < 1 || pageSize > 200) {
-        throw new IllegalArgumentException("Phân trang không hợp lệ");
+        throw new IllegalArgumentException("Invalid pagination parameters");
     }
 
     List<ProductSummary> rows = mapper.findPage(
@@ -236,31 +236,31 @@ public Slice<ProductSummary> searchSlice(
 }
 ```
 
-Giới hạn trên 200 là ví dụ của hợp đồng ứng dụng. Truy vấn SQL cần thực sự áp dụng limit; không tải toàn bộ rồi lấy N+1 ở Java.
+The upper bound of 200 is an example application contract. The SQL query must genuinely enforce the limit; do not load everything and take N+1 in Java.
 
-Cách này tránh count, nhưng không khắc phục mọi chi phí offset sâu. Nếu luồng duyệt lớn, có thể kết hợp N+1 với keyset pagination.
+This avoids the count, though it does not eliminate all deep-offset costs. For large traversal flows, N+1 can be combined with keyset pagination.
 
-Trong response không có total, hãy biểu đạt là không cung cấp hoặc không yêu cầu. Không gán `total=0` để đại diện cho “chưa đếm”, vì người dùng có thể hiểu đó là không có kết quả.
+In responses without a total, represent it as omitted or unrequested. Never set `total=0` to represent "not counted", as consumers can interpret that as zero results.
 
-## 9. Cho phép yêu cầu total một cách có chủ đích
+## 9. Allowing callers to request total intentionally
 
-Một API có thể cho bên gọi chọn `includeTotal`, hoặc có endpoint thống kê riêng. Khi không cần total, không gọi mapper count.
+An API can let callers pass `includeTotal` or expose a dedicated statistics endpoint. When total is unnecessary, skip calling the count mapper.
 
-Điều cần thiết kế:
+Decisions to design:
 
-- Total là chính xác hay ước lượng?
-- Nó áp dụng cho bộ lọc nào?
-- Nó được tính ở thời điểm nào?
-- Nếu count thất bại thì toàn bộ response thất bại hay chỉ thiếu total?
-- Có giới hạn tần suất hoặc thời gian cho phép không?
+- Is the total exact or approximate?
+- Which filters does it apply to?
+- At what point in time is it computed?
+- If the count fails, does the whole response fail or just omit total?
+- Are rate limits or execution timeouts enforced?
 
-Một lựa chọn khác là chỉ đếm ở lần tìm kiếm đầu rồi tái sử dụng theo chính sách. Nhưng sau khi dữ liệu thay đổi, total đó có thể cũ; cần chấp nhận và biểu đạt điều này thay vì coi nó mãi chính xác.
+Another option is counting only on the initial search and reusing it per policy. Once data changes, that total can go stale; accept and communicate this rather than treating it as perpetually exact.
 
-Một trang đầu ngắn hơn kích thước yêu cầu đôi khi cho phép suy ra total từ kết quả, nếu SQL và dữ liệu trong ngữ cảnh đọc đáp ứng điều kiện cần. Không tổng quát hóa thành `total = offset + rows.size()` cho mọi trường hợp: trang rỗng ở offset rất lớn không cho biết tổng thật là bao nhiêu, và thay đổi dữ liệu giữa các lần đọc có thể phá giả định.
+A first page shorter than requested sometimes lets you infer the total from results, provided SQL and the read context meet required conditions. Do not generalize `total = offset + rows.size()` to every case: an empty page at a huge offset does not reveal the real total, and concurrent data changes between reads can break the assumption.
 
-## 10. COUNT(*) OVER() không làm chi phí đếm biến mất
+## 10. COUNT(*) OVER() does not make counting cost vanish
 
-Có thể đưa tổng vào cùng truy vấn bằng window function:
+You can embed the total into the same query using a window function:
 
 ```sql
 SELECT id,
@@ -273,82 +273,82 @@ LIMIT #{limit}
 OFFSET #{offset};
 ```
 
-Lợi ích có thể có là giảm một lượt round trip và tính danh sách/tổng trong cùng statement theo ngữ nghĩa truy vấn. Tuy nhiên, cơ sở dữ liệu vẫn phải thực hiện công việc để biết tổng của tập phù hợp. LIMIT cuối không tự làm phần window count chỉ xét N dòng.
+A potential benefit is saving one round trip and computing list and total within the same statement per query semantics. However, the database still has to do the work to compute the total of the matching set. The trailing LIMIT does not make the window count inspect only N rows.
 
-Cần xem kế hoạch, latency và bộ nhớ của DB thay vì mặc định “một câu SQL luôn nhanh hơn hai câu”.
+Inspect the execution plan, latency, and database memory instead of assuming "one SQL statement is always faster than two".
 
-Một giới hạn API khác: nếu trang không có dòng nào, không có dòng kết quả để mang `total_count`. Trường hợp offset vượt cuối tập dữ liệu cần chính sách riêng, không mặc định total bằng 0.
+Another API limitation: if the page contains zero rows, there is no result row carrying `total_count`. Offsets past the end of the dataset need a separate policy rather than defaulting total to 0.
 
-## 11. Dữ liệu trang và total có thể lệch theo thời điểm
+## 11. Page data and total can drift across time
 
-Giả sử:
+Suppose:
 
 ```text
-Lần 1: COUNT cho kết quả 1.000
-Một giao dịch khác chèn hoặc xóa dữ liệu
-Lần 2: SELECT lấy trang
+Step 1: COUNT returns 1,000
+Another transaction inserts or deletes data
+Step 2: SELECT fetches the page
 ```
 
-Total và trang có thể phản ánh hai trạng thái khác nhau.
+Total and page can reflect two different states.
 
-Đặt hai SELECT vào cùng transaction không tự bảo đảm cùng snapshot trong mọi cơ sở dữ liệu và mọi isolation. Với một số chế độ đọc, mỗi statement có thể quan sát dữ liệu đã commit ở một thời điểm khác.
+Placing two SELECTs inside the same transaction does not guarantee the same snapshot across all databases and isolation levels. Under certain read modes, each statement can observe data committed at a different instant.
 
-Cần chọn mức bảo đảm phù hợp:
+Choose an appropriate level of guarantee:
 
-| Yêu cầu | Điều cần xem xét |
+| Requirement | Consideration |
 |---|---|
-| Giao diện chấp nhận thay đổi nhẹ | Có thể trả total theo thời điểm, tránh hứa snapshot tuyệt đối |
-| Cần trang và tổng nhất quán trong một snapshot | Cơ chế transaction/isolation hoặc một statement có ngữ nghĩa phù hợp |
-| Total lấy từ cache hoặc tác vụ nền | Ghi rõ mức mới và phạm vi dữ liệu |
+| UI tolerates slight drift | Can return point-in-time total without promising strict snapshots |
+| Page and total must be consistent in one snapshot | Transaction/isolation mechanism or a single statement with suitable semantics |
+| Total comes from cache or background job | Document freshness and data scope clearly |
 
-Không dùng cache hoặc `@Transactional(readOnly=true)` như một lời bảo đảm chung rằng total và danh sách luôn tương ứng hoàn hảo.
+Do not use caching or `@Transactional(readOnly=true)` as a blanket guarantee that total and list always correspond perfectly.
 
-## 12. Cache total cần cùng chính sách invalidation
+## 12. Caching totals requires a matching invalidation policy
 
-Tổng số thường chỉ là một số nhỏ, nhưng dữ liệu để tính nó có thể lớn nên dễ tạo động lực cache. Vấn đề chính không phải kích thước giá trị mà là khi nào nó hết đúng.
+A total is just a small number, yet computing it can touch huge data—creating strong motivation to cache. The real challenge is not value size, but knowing when it stops being valid.
 
-Khóa cache cần phản ánh đầy đủ bộ lọc, chẳng hạn category, trạng thái, phạm vi tenant và điều kiện thời gian. Hai yêu cầu khác nhau không được chia sẻ một total chỉ vì dùng cùng phương thức mapper.
+The cache key must capture all filters, such as category, status, tenant scope, and date ranges. Different requests must never share a total merely because they invoke the same mapper method.
 
-Cache count cũng cần được vô hiệu hóa khi có thay đổi ảnh hưởng tập kết quả. Nếu update nằm ở namespace khác, datasource khác hoặc dịch vụ khác, cache MyBatis mặc định không tự suy ra mọi phụ thuộc đó.
+Count caches must also be invalidated when changes affect the matching set. If updates occur in another namespace, datasource, or external service, default MyBatis caching cannot automatically infer all those dependencies.
 
-`useCache=false` giúp count không tham gia cache cấp hai, nhưng không tự tắt local cache của session. Nếu cùng session lặp lại count sau một thay đổi ngoài đường MyBatis của session đó, vẫn cần xét local cache và transaction isolation.
+`useCache=false` keeps the count out of the second-level cache, though it does not disable the session's local cache. If the same session repeats a count after a change outside that session's MyBatis path, local cache and transaction isolation still apply.
 
-Một TTL giới hạn tuổi cache theo chính sách, không làm total trở thành chính xác ở mọi thời điểm. Hãy mô tả total cached là giá trị có độ trễ nếu đó là điều hệ thống chấp nhận.
+A TTL bounds staleness by policy without making the total exact at every instant. Describe a cached total as an eventually fresh or delayed figure if the system accepts that tradeoff.
 
-## 13. Ước lượng và bộ đếm được duy trì sẵn
+## 13. Approximations and pre-maintained counters
 
-Với các màn hình không cần số chính xác tức thời, có thể dùng:
+For screens that do not require instant exact numbers, options include:
 
-- Thống kê hoặc ước lượng từ hệ quản trị.
-- Một bảng tổng hợp được cập nhật theo lịch hoặc theo sự kiện.
-- Một bộ đếm được duy trì cùng các thay đổi nghiệp vụ.
+- Database statistics or estimates.
+- A summary table updated on a schedule or by events.
+- A counter maintained alongside business writes.
 
-Mỗi cách có giới hạn riêng. Thống kê bảng không tự cho count chính xác của một bộ lọc tùy ý. Bảng tổng hợp cần biết đang phản ánh dữ liệu đến thời điểm nào. Bộ đếm ghi đồng bộ có thể tạo cạnh tranh hoặc cần xử lý nhiều loại cập nhật.
+Each option has limits. Table statistics do not automatically yield exact counts for arbitrary filters. Summary tables require knowing which point in time they reflect. Synchronously updated counters can introduce contention or complex edge cases across write paths.
 
-Nếu dùng một bộ đếm chính xác được duy trì, phải kiểm tra các đường insert, delete và update làm bản ghi đi vào/ra tập được đếm, kể cả rollback và chạy lại. Một bộ đếm nhanh nhưng mất đồng bộ là một lỗi dữ liệu, không chỉ một tối ưu hiệu năng chưa hoàn hảo.
+When maintaining an exact counter, verify every insert, delete, and update path that moves records into or out of the counted set, including rollbacks and retries. A fast counter that drifts out of sync is a data bug, not merely an imperfect performance optimization.
 
-Trên giao diện, nên phân biệt “khoảng N kết quả” hoặc “tổng được cập nhật lúc ...” với tổng chính xác tại thời điểm truy vấn.
+In the UI, distinguish "about N results" or "total updated at ..." from an exact count at query time.
 
-## 14. Kiểm tra SQL count mà plugin thực sự tạo
+## 14. Inspect the count SQL actually generated by plugins
 
-Nếu ứng dụng dùng plugin phân trang, plugin có thể tự sinh count. Cần quan sát SQL cuối cùng thay vì chỉ xem XML truy vấn danh sách.
+If the application uses a pagination plugin, the plugin may auto-generate count queries. Inspect the final SQL rather than looking solely at the list query XML.
 
-Những tình huống cần kiểm tra:
+Cases to check:
 
-- JOIN làm nhân dòng.
-- `DISTINCT` hoặc `GROUP BY`.
-- Điều kiện quyền truy cập, tenant và soft-delete.
-- Subquery có ORDER BY/LIMIT mang ý nghĩa riêng.
-- `UNION` và các cấu trúc SQL đặc biệt.
-- Plugin loại bỏ JOIN hoặc cột theo quy tắc tối ưu.
+- JOINs multiplying rows.
+- `DISTINCT` or `GROUP BY`.
+- Access control, tenant, and soft-delete predicates.
+- Subqueries with meaningful ORDER BY/LIMIT clauses.
+- `UNION` and special SQL constructs.
+- Plugins stripping JOINs or columns via optimization heuristics.
 
-Một phép bỏ JOIN có thể đúng với một truy vấn đơn giản nhưng sai khi bảng con quyết định điều kiện tồn tại hoặc lọc. Nếu plugin cho phép count tùy chỉnh, dùng nó ở những truy vấn mà việc tự suy diễn không đáp ứng ngữ nghĩa.
+Stripping a JOIN might be valid for a simple query yet wrong when the child table governs existence or filtering. If the plugin allows custom count queries, use them wherever automatic derivation breaks semantics.
 
-Không thêm một mapper count thủ công rồi vẫn để plugin đếm thêm lần nữa mà không biết. Một trang có thể vô tình chạy hai count và một SELECT.
+Do not add a manual count mapper while leaving the plugin counting a second time unknowingly. A single page could accidentally execute two counts plus one SELECT.
 
-## 15. Timeout và phản hồi khi count quá đắt
+## 15. Timeouts and fallback when counts are too expensive
 
-Có thể đặt timeout riêng cho statement count:
+A dedicated timeout can be set on the count statement:
 
 ```xml
 <select id="countExact"
@@ -361,38 +361,38 @@ Có thể đặt timeout riêng cho statement count:
 </select>
 ```
 
-Số 5 chỉ minh họa timeout theo giây; khả năng thực thi timeout phụ thuộc driver và DB. Timeout là một giới hạn vận hành, không phải phương pháp làm truy vấn nhanh hơn.
+The `5` illustrates a timeout in seconds; enforcement depends on the driver and database. A timeout is an operational guardrail, not a way to make the query faster.
 
-Nếu total là tùy chọn, API có thể có chính sách trả trang mà không có total khi phép đếm không hoàn tất. Nhưng không chỉ bắt lỗi rồi tiếp tục dùng cùng transaction một cách mù quáng: một số lỗi DB có thể làm transaction không còn hợp lệ hoặc đã bị đánh dấu rollback.
+If total is optional, the API may have a policy to return the page without a total when counting times out. Do not blindly catch the error and keep using the same transaction: certain DB errors can invalidate the transaction or mark it rollback-only.
 
-Muốn count best-effort độc lập, cần thiết kế phạm vi transaction và hợp đồng dữ liệu rõ ràng. Một count chạy riêng cũng có thể khác snapshot của trang, nên không nên đồng thời hứa tính nhất quán tuyệt đối.
+For an independent best-effort count, design transaction scopes and data contracts explicitly. A separately executed count can also see a different snapshot from the page, so do not simultaneously promise strict consistency.
 
-## 16. Đo chi phí count như một truy vấn độc lập
+## 16. Measure count cost as an independent query
 
-Nên ghi nhận tách biệt:
+Record separately:
 
 ```text
-Thời gian SELECT trang
-Thời gian COUNT
-Số dòng/nhóm được đếm theo ngữ nghĩa
-Số lần count trên mỗi yêu cầu
-Cache hit và mức mới của total
-Bộ lọc, phạm vi dữ liệu và phiên bản truy vấn
+Page SELECT duration
+COUNT duration
+Semantic count unit (rows/groups)
+Number of counts per request
+Cache hit rate and total freshness
+Filters, data scope, and query version
 ```
 
-Dùng công cụ phân tích kế hoạch trên môi trường thử nghiệm phù hợp với dữ liệu thực tế. Những công cụ có chế độ thực thi truy vấn để đo sẽ thật sự chạy count; cần tính đến khối lượng đó khi thiết kế phép đo.
+Use execution-plan analysis tools in a test environment matching production data. Tools with execution-measuring modes actually run the count; account for that load when designing measurements.
 
-Các ca kiểm thử nên bao gồm:
+Test cases should cover:
 
-| Ca | Mục tiêu |
+| Case | Goal |
 |---|---|
-| Không có kết quả | Tổng bằng 0, không nhầm với “chưa đếm” |
-| Nhiều hơn một trang | Tổng không bị giới hạn theo page size |
-| JOIN có nhiều dòng con | Không đếm trùng đơn vị nghiệp vụ |
-| GROUP BY/HAVING | Đếm đúng số nhóm được hiển thị |
-| Trang vượt cuối | Không suy ra tổng bằng offset hoặc 0 một cách sai |
-| Thay đổi dữ liệu giữa count và list | Hợp đồng nhất quán được hiểu và đáp ứng |
-| Cache total | Invalidation và độ trễ đáp ứng chính sách |
-| Không yêu cầu total | Không phát sinh count ngoài dự kiến |
+| Zero results | Total is 0, not confused with "uncounted" |
+| More than one page | Total is not capped by page size |
+| JOIN with multiple child rows | Does not double-count business units |
+| GROUP BY/HAVING | Counts the displayed groups accurately |
+| Page past the end | Does not falsely infer total as offset or 0 |
+| Data changes between count and list | Consistency contract is understood and satisfied |
+| Cached total | Invalidation and staleness meet policy |
+| Total not requested | Does not trigger unexpected count queries |
 
-Kiểm soát chi phí đếm là chọn đúng lượng thông tin cần cung cấp, rồi tính nó bằng SQL đúng ngữ nghĩa. Khi `hasNext` đủ dùng, không cần trả giá cho total chính xác; khi total thật sự bắt buộc, hãy đo và tối ưu nó như một truy vấn quan trọng của hệ thống.
+Controlling count cost means choosing the exact information needed and computing it with semantically correct SQL. When `hasNext` suffices, avoid paying for an exact total; when an exact total is truly required, measure and optimize it as a critical query in the system.

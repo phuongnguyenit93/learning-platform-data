@@ -1,142 +1,142 @@
-# Xung đột cổng host và lỗi cấp phát địa chỉ mạng
+# Host Port Conflicts and Network Address Allocation Errors
 
-Trong chương **Chẩn đoán các lỗi container thường gặp**, bài học này hướng dẫn nhận diện và xử lý hai nhóm lỗi mạng thường gặp khi chạy container: host port đã được sử dụng và Docker không thể cấp phát địa chỉ IP cho endpoint/container. Hai nhóm lỗi có thể xuất hiện cùng lúc nhưng xảy ra ở các lớp khác nhau: port publishing ánh xạ cổng host đến cổng container, còn IPAM quản lý subnet, gateway và địa chỉ của endpoint trên Docker network.
+In the **Common Container Troubleshooting** chapter, this lesson guides you through identifying and resolving two common networking errors when running containers: host port already in use, and Docker failing to allocate IP addresses for endpoints/containers. Both can surface together yet belong to different layers: port publishing maps host ports to container ports, whereas IPAM manages subnets, gateways, and endpoint addresses on Docker networks.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Chẩn đoán chính xác port và IPAM giúp khôi phục dịch vụ mà không vô tình dừng workload khác hoặc phá vỡ định tuyến của host.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and distinguish containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Accurately diagnosing port and IPAM issues restores services without unintentionally stopping other workloads or breaking host routing.
 
-## 1. Phân biệt hai lớp địa chỉ trong Docker networking
+## 1. Distinguishing Two Addressing Layers in Docker Networking
 
-Khi chạy container ở bridge network, có ít nhất hai lớp cần xem xét:
+When running a container on a bridge network, at least two layers come into play:
 
-- **Địa chỉ và cổng trong container/network:** container có địa chỉ IP trên Docker network và ứng dụng lắng nghe một cổng bên trong network namespace.
-- **Địa chỉ và cổng trên host:** Docker có thể publish một host port và chuyển tiếp kết nối đến địa chỉ/cổng của container.
+- **Address and port inside container/network:** the container receives an IP address on the Docker network, and the app listens on a port inside its network namespace.
+- **Address and port on the host:** Docker can publish a host port and forward traffic to the container's IP/port.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d --name orders-api -p 8080:8080 example/orders-api:1.0
 ```
 
-Ứng dụng lắng nghe cổng `8080` trong container. Docker publish cổng host `8080` và chuyển tiếp traffic đến cổng `8080` của container. Nếu host port `8080` đã được một process hoặc container khác sử dụng, việc tạo port mapping có thể thất bại dù địa chỉ IP nội bộ của container vẫn còn khả dụng.
+The application listens on port `8080` inside the container. Docker publishes host port `8080` and forwards traffic to container port `8080`. If host port `8080` is already held by another process or container, creating the port mapping fails even though internal container IPs remain available.
 
-Ngược lại, Docker có thể không cấp được IP cho container vì subnet hết địa chỉ hoặc bị xung đột với network khác, dù host port dự định publish vẫn đang trống.
+Conversely, Docker can fail to assign an IP to the container if the subnet has exhausted addresses or overlaps another network, even if the intended host port is completely free.
 
-| Hiện tượng | Lớp gặp lỗi | Ví dụ nguyên nhân |
+| Symptom | Failing Layer | Example Cause |
 |---|---|---|
-| `port is already allocated` | Host port publishing | Container khác đã publish cùng host IP/port/protocol |
-| `bind: address already in use` | Host socket/listener | Process host đang lắng nghe cổng đó |
-| `cannot assign requested address` | Host bind address | IP chỉ định không tồn tại trên host |
-| `Pool overlaps with other one` | Docker IPAM/subnet | Subnet mới chồng lấn subnet của Docker network hiện có |
-| `no available IPv4 addresses` | Docker IPAM allocation | Pool của network đã hết địa chỉ khả dụng |
-| Static IP không hợp lệ | Endpoint/IPAM configuration | IP nằm ngoài subnet, trùng địa chỉ hoặc network chưa khai báo IPAM tương ứng |
+| `port is already allocated` | Host port publishing | Another container already published the same host IP/port/protocol |
+| `bind: address already in use` | Host socket/listener | A host process is already listening on that port |
+| `cannot assign requested address` | Host bind address | Specified IP does not exist on the host |
+| `Pool overlaps with other one` | Docker IPAM/subnet | New subnet overlaps an existing Docker network subnet |
+| `no available IPv4 addresses` | Docker IPAM allocation | Network pool has exhausted usable addresses |
+| Invalid static IP | Endpoint/IPAM configuration | IP lies outside subnet, duplicates another address, or network lacks matching IPAM |
 
 ```mermaid
 flowchart TD
-    START[Container không khởi động hoặc không kết nối được]
-    PORT{Lỗi port publishing?}
-    IPAM{Lỗi cấp phát network/IP?}
-    HOST[Kiểm tra host listeners và Docker port mappings]
-    SUBNET[Kiểm tra Docker networks, subnet, gateway và IPAM pool]
-    FIXPORT[Chọn host port/bind address phù hợp]
-    FIXIP[Chọn subnet không chồng lấn hoặc giải phóng IP]
-    VERIFY[Xác minh container, route và kết nối]
+    START["Container fails to start or connect"]
+    PORT{"Port publishing error?"}
+    IPAM{"Network/IP allocation error?"}
+    HOST["Inspect host listeners and Docker port mappings"]
+    SUBNET["Inspect Docker networks, subnets, gateways, and IPAM pools"]
+    FIXPORT["Pick appropriate host port / bind address"]
+    FIXIP["Pick non-overlapping subnet or free IPs"]
+    VERIFY["Verify container, routes, and connectivity"]
     START --> PORT
-    PORT -->|Có| HOST --> FIXPORT --> VERIFY
-    PORT -->|Không| IPAM
-    IPAM -->|Có| SUBNET --> FIXIP --> VERIFY
-    IPAM -->|Không| VERIFY
+    PORT -->|Yes| HOST --> FIXPORT --> VERIFY
+    PORT -->|No| IPAM
+    IPAM -->|Yes| SUBNET --> FIXIP --> VERIFY
+    IPAM -->|No| VERIFY
 ```
 
-## 2. Host port được xác định bởi địa chỉ, cổng và giao thức
+## 2. Host Ports Are Identified by Address, Port, and Protocol
 
-Một listener trên host thường được xác định bởi tổ hợp:
+A host listener is normally identified by the tuple:
 
-- Địa chỉ IP local mà process bind.
+- Local IP address bound by the process.
 - Port number.
-- Transport protocol, thường là TCP hoặc UDP.
-- Hành vi socket IPv4/IPv6 của hệ điều hành.
+- Transport protocol, typically TCP or UDP.
+- OS IPv4/IPv6 socket behavior.
 
-Hai service thường xung đột khi chúng cần bind cùng địa chỉ local, cùng port và cùng protocol. Một listener bind `0.0.0.0:8080` thường chiếm cổng TCP 8080 trên mọi interface IPv4, nên service khác khó có thể bind cùng cổng vào một địa chỉ IPv4 cụ thể. Listener TCP và UDP trên cùng số port có thể cùng tồn tại vì chúng là protocol khác nhau. Hành vi giữa IPv4 và IPv6 còn phụ thuộc cấu hình socket và hệ điều hành.
+Two services conflict when they attempt to bind the same local address, port, and protocol. A listener bound to `0.0.0.0:8080` claims TCP `8080` across all IPv4 interfaces, generally preventing another service from binding the same port on a specific IPv4 address. TCP and UDP listeners on the same port number can coexist because their protocols differ. IPv4 vs. IPv6 interaction depends on OS and socket configuration.
 
-Các trường hợp thường gặp:
+Common situations:
 
-- Một web server trên host đang dùng TCP 8080.
-- Một container khác đã publish `0.0.0.0:8080`.
-- Một container publish `127.0.0.1:8080`, trong khi container khác cũng muốn bind cùng loopback/port/protocol.
-- Một process đã bind wildcard address, khiến bind vào IP cụ thể cùng port bị từ chối.
-- Docker Desktop đang giữ hoặc chuyển tiếp host port qua môi trường Linux VM.
+- A host web server already uses TCP `8080`.
+- Another container already published `0.0.0.0:8080`.
+- One container published `127.0.0.1:8080`, and another tries to bind the same loopback/port/protocol.
+- A process holds a wildcard bind, causing a specific-IP bind on the same port to be rejected.
+- Docker Desktop holds or forwards the host port through its Linux VM layer.
 
-Không nên kết luận rằng hai container luôn xung đột chỉ vì chúng dùng cùng container port. Nhiều container có thể cùng lắng nghe cổng `8080` bên trong network namespace riêng; xung đột chỉ xuất hiện nếu chúng tranh cùng host binding hoặc dùng network mode chia sẻ namespace/host.
+Never assume two containers conflict merely because they use the same internal container port. Many containers can listen on `8080` inside their own isolated network namespaces; conflicts happen only when they contend for the same host binding or share host/namespace networking.
 
-## 3. Nhận diện lỗi port publishing
+## 3. Identifying Port Publishing Errors
 
-Một số thông báo thường gặp:
+Common messages:
 
 ```text
 Bind for 0.0.0.0:8080 failed: port is already allocated
 ```
 
-Hoặc:
+Or:
 
 ```text
 listen tcp4 0.0.0.0:8080: bind: address already in use
 ```
 
-Các thông báo này cho biết Docker không thể dành host binding theo yêu cầu. Cần tìm process hoặc container đang giữ binding đó trước khi đổi cấu hình.
+These messages indicate Docker could not claim the requested host binding. Find which process or container owns that binding before modifying configuration.
 
-### 3.1. Kiểm tra container đang publish port
+### 3.1. Checking Containers Publishing Ports
 
 ```bash
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 ```
 
-Lệnh hiển thị các container đang chạy và port mapping của chúng. Có thể lọc container cụ thể:
+This lists running containers and their port mappings. Filter a specific container:
 
 ```bash
 docker port orders-api
 docker inspect orders-api --format '{{json .HostConfig.PortBindings}}'
 ```
 
-`docker port` cho biết host binding đang được công bố; `HostConfig.PortBindings` cho biết cấu hình mapping mà Docker nhận được. Cần phân biệt container port với host port: `8080->80/tcp` nghĩa là host port 8080 được chuyển tiếp đến container port 80.
+`docker port` displays active published host bindings; `HostConfig.PortBindings` shows the mapping configuration Docker received. Distinguish container ports from host ports: `8080->80/tcp` means host port `8080` forwards to container port `80`.
 
-### 3.2. Kiểm tra listener trên Linux
+### 3.2. Checking Listeners on Linux
 
 ```bash
 sudo ss -ltnp
 sudo ss -lunp
 ```
 
-- `-l`: chỉ hiển thị socket đang listen.
+- `-l`: show listening sockets only.
 - `-t`: TCP.
 - `-u`: UDP.
-- `-n`: hiển thị số port/IP thay vì tên dịch vụ.
-- `-p`: hiển thị process nếu có đủ quyền.
+- `-n`: show numeric ports/IPs instead of service names.
+- `-p`: show owning process if permitted.
 
-Kiểm tra riêng TCP 8080:
+Check TCP `8080` specifically:
 
 ```bash
 sudo ss -ltnp 'sport = :8080'
 ```
 
-Có thể dùng `lsof` nếu được cài:
+You can also use `lsof` if installed:
 
 ```bash
 sudo lsof -nP -iTCP:8080 -sTCP:LISTEN
 sudo lsof -nP -iUDP:8080
 ```
 
-Không phải mọi listener đều hiển thị tên process nếu người dùng không có quyền phù hợp. Nếu output không có kết quả, vẫn cần kiểm tra Docker mapping, IPv6 và network mode.
+Not every listener displays process names without elevated privileges. If output is empty, still check Docker mappings, IPv6, and network modes.
 
-### 3.3. Kiểm tra listener trên Windows
+### 3.3. Checking Listeners on Windows
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 Get-NetTCPConnection -State Listen -LocalPort 8080
 Get-NetUDPEndpoint -LocalPort 8080
 ```
 
-Lấy PID và tên process:
+Retrieve PID and process name:
 
 ```powershell
 Get-NetTCPConnection -State Listen -LocalPort 8080 |
@@ -144,31 +144,31 @@ Get-NetTCPConnection -State Listen -LocalPort 8080 |
 Get-Process -Id <PID>
 ```
 
-Hoặc dùng:
+Or:
 
 ```powershell
 netstat -ano | findstr :8080
 tasklist /FI "PID eq <PID>"
 ```
 
-Trên Docker Desktop với WSL2/Hyper-V, cổng có thể được chuyển tiếp qua thành phần Docker Desktop hoặc Linux VM. Nếu listener không rõ ràng từ Windows, kiểm tra thêm container mapping và trạng thái Docker Desktop/WSL2.
+On Docker Desktop with WSL2/Hyper-V, ports may be forwarded via Docker Desktop components or the Linux VM. If the listener is unclear on Windows, also inspect container mappings and Docker Desktop/WSL2 state.
 
-### 3.4. Kiểm tra trên macOS
+### 3.4. Checking on macOS
 
 ```bash
 sudo lsof -nP -iTCP:8080 -sTCP:LISTEN
 sudo lsof -nP -iUDP:8080
 ```
 
-Docker Desktop chạy container trong Linux VM, nhưng port publish được chuyển tiếp ra host macOS. Kiểm tra cả Docker mapping và process macOS đang dùng cổng.
+Docker Desktop runs containers inside a Linux VM, forwarding published ports onto the macOS host. Check both Docker mappings and macOS host processes using the port.
 
-## 4. Cách xử lý xung đột host port
+## 4. Resolving Host Port Conflicts
 
-Sau khi xác định chủ sở hữu cổng, chọn thay đổi nhỏ nhất phù hợp với yêu cầu triển khai.
+After identifying the port owner, pick the minimal change fitting deployment requirements.
 
-### 4.1. Dùng host port khác
+### 4.1. Using a Different Host Port
 
-Nếu service chỉ cần một cổng host khác, thay phần host port:
+If the service simply needs another host port, change the host port side:
 
 ```bash
 docker run -d \
@@ -177,9 +177,9 @@ docker run -d \
   example/orders-api:1.0
 ```
 
-Client kết nối host port `8081`; ứng dụng bên trong container vẫn nghe `8080`. Đây thường là cách nhanh nhất để chạy nhiều service cùng loại trên một host.
+Clients connect to host port `8081`; the app inside the container still listens on `8080`. This is typically the fastest way to run multiple similar services on one host.
 
-Trong Compose:
+In Compose:
 
 ```yaml
 services:
@@ -189,9 +189,9 @@ services:
       - "8081:8080"
 ```
 
-### 4.2. Bind vào loopback nếu chỉ truy cập local
+### 4.2. Binding to Loopback for Local-Only Access
 
-Nếu service chỉ phục vụ công cụ chạy trên host:
+If the service only serves tools running on the host:
 
 ```yaml
 services:
@@ -201,20 +201,20 @@ services:
       - "127.0.0.1:8081:8080"
 ```
 
-Binding vào loopback giới hạn truy cập qua địa chỉ IPv4 local của host. Nếu cần IPv6 loopback, cấu hình riêng và xác minh bằng công cụ socket của hệ điều hành.
+Loopback binding restricts access to the host's local IPv4 address. If IPv6 loopback is needed, configure it explicitly and verify with OS socket tools.
 
-### 4.3. Dùng host port ngẫu nhiên
+### 4.3. Using an Ephemeral Host Port
 
-Khi không cần một host port cố định, có thể yêu cầu Docker chọn port khả dụng:
+When no fixed host port is required, let Docker assign an available port:
 
 ```bash
 docker run -d --name api -p 8080 example/orders-api:1.0
 docker port api 8080
 ```
 
-Docker chọn host port và ánh xạ đến container port 8080. Dùng `docker port` để tìm port đã cấp. Cách này hữu ích cho test song song và CI, nhưng ứng dụng bên ngoài phải lấy port động thay vì giả định một số cố định.
+Docker picks an available host port and maps it to container port `8080`. Use `docker port` to discover the assigned port. This works well for parallel tests and CI, provided callers look up the dynamic port rather than hardcoding one.
 
-Trong Compose, cú pháp chỉ ghi container port cũng có thể yêu cầu host port ngẫu nhiên:
+In Compose, listing only the container port also requests a dynamic host port:
 
 ```yaml
 services:
@@ -224,9 +224,9 @@ services:
       - "8080"
 ```
 
-### 4.4. Không publish port nếu chỉ container khác cần truy cập
+### 4.4. Do Not Publish Ports If Only Peer Containers Connect
 
-Các service cùng user-defined network có thể kết nối qua service name và container port. Ví dụ API gọi `db:5432`; database không cần `ports: - "5432:5432"` nếu không có client ngoài Docker host cần truy cập.
+Services on the same user-defined network connect via service name and container port. For instance, an API calls `db:5432`; the database does not need `ports: - "5432:5432"` if no external clients outside the Docker host connect.
 
 ```yaml
 services:
@@ -242,63 +242,63 @@ networks:
   backend:
 ```
 
-Không publish port giúp giảm host port conflicts và giảm bề mặt truy cập. `expose` không bắt buộc để các container cùng network giao tiếp; nó chủ yếu mô tả cổng nội bộ trong Compose model/image metadata.
+Omitting host port publishing avoids port conflicts and shrinks the exposed surface area. `expose` is not required for peer containers on the same network to communicate; it primarily documents internal ports in the Compose model and image metadata.
 
-### 4.5. Dừng service đang giữ cổng khi có chủ đích
+### 4.5. Deliberately Stopping the Conflicting Service
 
-Nếu listener là service cũ và đã xác nhận không còn cần thiết, dừng nó theo quy trình quản trị tương ứng. Với container:
+If the existing listener is an obsolete service confirmed unnecessary, stop it via standard management procedures. For containers:
 
 ```bash
 docker stop old-api
 ```
 
-Với service hệ điều hành, dùng service manager phù hợp sau khi xác nhận process và tác động. Không kill PID chỉ dựa vào số port; process có thể là dịch vụ dùng chung hoặc workload quan trọng.
+For OS services, use the appropriate service manager after verifying the process and impact. Never kill a PID based solely on port number; it might belong to a shared service or critical workload.
 
-Container đã dừng thông thường không còn giữ port mapping, nhưng cần xác nhận Docker đã giải phóng binding và không có process khác tiếp tục lắng nghe.
+Stopped containers normally release their port mappings, yet confirm Docker released the binding and no other process remains listening.
 
-## 5. Một số nguyên nhân port conflict ít rõ ràng
+## 5. Less Obvious Causes of Port Conflicts
 
-### 5.1. Wildcard bind và địa chỉ cụ thể
+### 5.1. Wildcard Binds vs. Specific Addresses
 
-Process bind `0.0.0.0:8080` có thể chiếm TCP 8080 trên tất cả IPv4 interface. Container khác muốn bind `192.168.1.10:8080` vẫn có thể thất bại vì wildcard listener đã chiếm địa chỉ đó.
+A process bound to `0.0.0.0:8080` claims TCP `8080` across all IPv4 interfaces. Another container trying to bind `192.168.1.10:8080` can still fail because the wildcard listener owns that port.
 
-Ngược lại, nếu service cũ chỉ bind `127.0.0.1:8080`, một service khác có thể bind vào một địa chỉ interface riêng trong một số hệ điều hành/cấu hình. Không dựa vào giả định này; kiểm tra socket thực tế và thử cấu hình có kiểm soát.
+Conversely, if an existing service binds strictly to `127.0.0.1:8080`, another service may succeed in binding a distinct interface IP on certain OS/configurations. Do not rely on assumptions; inspect actual sockets and test carefully.
 
-### 5.2. TCP và UDP
+### 5.2. TCP vs. UDP
 
-Port number không phải định danh duy nhất nếu khác transport protocol. Một DNS service có thể dùng UDP 53 và TCP 53 cùng lúc. Tuy nhiên, hai container tranh cùng host IP/port/protocol vẫn có thể xung đột.
+Port numbers are not unique across different transport protocols. A DNS server can use both UDP `53` and TCP `53` simultaneously. However, two containers contending for the exact same host IP/port/protocol still conflict.
 
-### 5.3. IPv4 và IPv6
+### 5.3. IPv4 vs. IPv6
 
-Một socket IPv6 bind vào `::` có thể nhận cả IPv6 và IPv4-mapped traffic nếu hệ điều hành cho phép dual-stack (`IPV6_V6ONLY` tắt). Vì vậy, một listener IPv6 wildcard có thể làm bind IPv4 cùng port thất bại. Hành vi mặc định khác nhau theo OS và cấu hình.
+An IPv6 socket bound to `::` can accept both IPv6 and IPv4-mapped traffic if dual-stack is enabled (`IPV6_V6ONLY` off). Consequently, a wildcard IPv6 listener can block an IPv4 bind on the same port. Default behavior varies by OS and config.
 
-### 5.4. Host network mode
+### 5.4. Host Network Mode
 
-Container dùng `network_mode: host` chia sẻ network namespace của host trên nền tảng Linux phù hợp. Ứng dụng trong container bind trực tiếp cổng host; hai container cùng host network không thể cùng lắng nghe một socket tuple giống nhau. Trong mode này, port publishing bằng `-p` không hoạt động theo cách bridge thông thường.
+Containers using `network_mode: host` share the host's network namespace on compatible Linux platforms. Apps bind host ports directly; two host-network containers cannot bind the identical socket tuple. In this mode, `-p` port publishing does not behave like bridge mode.
 
-### 5.5. Docker Desktop và cổng chuyển tiếp
+### 5.5. Docker Desktop and Port Forwarding
 
-Docker Desktop chạy Linux container trong VM/WSL2 nhưng publish port ra host Windows/macOS. Một port có thể bị chiếm ở host hoặc gặp lỗi trong lớp forwarding của Desktop. Kiểm tra cả:
+Docker Desktop runs Linux containers inside a VM/WSL2 while publishing ports onto the Windows/macOS host. Ports can be occupied on the host or fail in Desktop's forwarding layer. Check all of:
 
-- Process listener trên host.
-- Container đang publish port.
-- Compose project khác đang chạy.
-- Docker Desktop/WSL2 VM và port forwarding state.
-- VPN hoặc phần mềm bảo mật có thể ảnh hưởng đến route/forwarding.
+- Host listener processes.
+- Containers publishing ports.
+- Other running Compose projects.
+- Docker Desktop/WSL2 VM and port forwarding state.
+- VPN or security software affecting routes/forwarding.
 
-## 6. Docker IPAM quản lý địa chỉ container như thế nào?
+## 6. How Docker IPAM Manages Container Addresses
 
-IPAM (IP Address Management) là thành phần quản lý subnet và phân bổ địa chỉ IP cho endpoint tham gia Docker network. Khi tạo bridge network, Docker chọn subnet từ các pool cấu hình; khi container kết nối network, IPAM cấp một địa chỉ chưa được dùng trong pool.
+IPAM (IP Address Management) manages subnets and allocates IP addresses for endpoints joining Docker networks. When creating a bridge network, Docker selects a subnet from configured pools; when a container attaches, IPAM assigns an unused address from that pool.
 
-Một Docker network có thể có:
+A Docker network can define:
 
-- **Subnet:** dải địa chỉ IP của network, ví dụ `172.30.0.0/24`.
-- **Gateway:** địa chỉ gateway của network, thường là địa chỉ bridge gateway trên host.
-- **IP range:** phần subnet dành cho cấp phát động nếu được cấu hình.
-- **Auxiliary addresses:** các địa chỉ được dành riêng để không cấp cho endpoint thông thường.
-- **Endpoint addresses:** IP được cấp cho container hoặc endpoint kết nối network.
+- **Subnet:** the network's IP address block, e.g. `172.30.0.0/24`.
+- **Gateway:** the network's gateway IP, typically the host bridge gateway.
+- **IP range:** sub-range reserved for dynamic allocation if configured.
+- **Auxiliary addresses:** reserved addresses excluded from normal endpoint assignment.
+- **Endpoint addresses:** IPs assigned to attached containers/endpoints.
 
-Ví dụ network:
+Network example:
 
 ```text
 Network:   app-backend
@@ -308,62 +308,62 @@ IP range:  172.30.0.128/25
 Container: 172.30.0.129, 172.30.0.130, ...
 ```
 
-IP range là pool con dành cho allocation động. Subnet xác định phạm vi địa chỉ của network. Gateway và địa chỉ dành riêng không được cấp như IP endpoint thông thường.
+The IP range is the sub-pool used for dynamic allocation. The subnet defines the overall network range. The gateway and reserved auxiliary addresses are not handed out as normal endpoint IPs.
 
-## 7. Lỗi subnet overlap và xung đột route
+## 7. Subnet Overlap and Route Conflicts
 
-Docker thường báo lỗi tương tự:
+Docker commonly reports errors like:
 
 ```text
 Pool overlaps with other one on this address space
 ```
 
-Lỗi này thường xuất hiện khi tạo Docker network có subnet chồng lấn với subnet của Docker network khác trong cùng address space do IPAM quản lý.
+This appears when creating a Docker network whose subnet overlaps another Docker network's subnet in the same IPAM-managed address space.
 
-Một vấn đề khác có thể xảy ra khi subnet Docker chồng lấn với mạng LAN, VPN hoặc route của host. Việc tạo network có thể thành công tùy môi trường, nhưng route đến cùng một dải có thể trở nên mơ hồ: host không biết nên gửi packet qua Docker bridge hay VPN/LAN. Kết quả là container không truy cập được dịch vụ ở mạng ngoài, hoặc traffic đi nhầm interface.
+Another problem arises when a Docker subnet overlaps a LAN, corporate VPN, or host route. Network creation may succeed depending on the environment, yet routing to that range becomes ambiguous: the host does not know whether to send packets via the Docker bridge or the VPN/LAN. Containers fail to reach external services, or traffic exits the wrong interface.
 
-Ví dụ:
+Example:
 
-- LAN văn phòng sử dụng `10.20.0.0/16`.
-- VPN công ty cũng route `10.20.0.0/16`.
-- Docker network được tạo với `10.20.5.0/24`.
+- Office LAN uses `10.20.0.0/16`.
+- Corporate VPN also routes `10.20.0.0/16`.
+- A Docker network is created with `10.20.5.0/24`.
 
-Subnet Docker chồng lấn với route LAN/VPN. Container có thể gửi traffic đến địa chỉ `10.20.5.10` theo route Docker local thay vì qua VPN, hoặc ngược lại tùy route priority và host implementation.
+The Docker subnet overlaps the LAN/VPN routes. Containers may route `10.20.5.10` locally into the Docker bridge instead of over the VPN, or vice versa depending on route priority and host behavior.
 
-Trước khi chọn subnet, kiểm tra:
+Before selecting a subnet, check:
 
-- Các Docker network đang tồn tại.
-- Route của host.
-- Dải địa chỉ LAN, VPN, cloud VPC/VNet và network peering.
-- Các dải RFC1918 đã được tổ chức phân bổ.
-- Các Docker host khác nếu có kết nối overlay hoặc routing liên host.
+- Existing Docker networks.
+- Host routing tables.
+- LAN, VPN, cloud VPC/VNet, and peered network ranges.
+- RFC1918 blocks already allocated by your organization.
+- Other Docker hosts if using overlay or cross-host routing.
 
-Không chọn subnet chỉ vì nó trông ít được dùng trên một máy; cần tránh chồng lấn trong toàn bộ phạm vi mạng có thể kết nối.
+Never pick a subnet merely because it looks unused on one machine; avoid overlaps across the entire reachable network footprint.
 
-## 8. Kiểm tra subnet và route đang tồn tại
+## 8. Inspecting Existing Subnets and Routes
 
-### 8.1. Liệt kê Docker networks
+### 8.1. Listing Docker Networks
 
 ```bash
 docker network ls
 ```
 
-Xem cấu hình một network:
+Inspect a network's configuration:
 
 ```bash
 docker network inspect bridge
 docker network inspect app-backend
 ```
 
-Trong output, xem `IPAM.Config` để tìm subnet, gateway và auxiliary addresses. Xem `Containers` để biết endpoint nào đang dùng network và IP nào đã được cấp.
+Check `IPAM.Config` for subnets, gateways, and auxiliary addresses. Check `Containers` to see which endpoints are attached and which IPs were allocated.
 
-Có thể rút gọn output bằng format:
+Print a concise slice:
 
 ```bash
 docker network inspect app-backend --format '{{json .IPAM.Config}}'
 ```
 
-### 8.2. Kiểm tra route trên Linux
+### 8.2. Checking Routes on Linux
 
 ```bash
 ip addr
@@ -371,16 +371,16 @@ ip route
 ip route get 10.20.5.10
 ```
 
-`ip route get` cho biết kernel dự kiến chọn route/interface nào cho một đích cụ thể. Thay địa chỉ ví dụ bằng IP đang gặp sự cố.
+`ip route get` reveals which route and interface the kernel selects for a specific destination. Replace the example IP with the failing destination.
 
-Kiểm tra route IPv6 khi cần:
+Check IPv6 routes when relevant:
 
 ```bash
 ip -6 addr
 ip -6 route
 ```
 
-### 8.3. Kiểm tra trên Windows
+### 8.3. Checking on Windows
 
 ```powershell
 Get-NetRoute -AddressFamily IPv4
@@ -388,9 +388,9 @@ Get-NetIPAddress -AddressFamily IPv4
 route print -4
 ```
 
-Với Docker Desktop/WSL2, route bên trong Linux VM có thể khác route Windows host. Khi nghi ngờ xung đột VPN, kiểm tra route trên cả host và môi trường Linux mà Docker Engine đang chạy.
+With Docker Desktop/WSL2, routes inside the Linux VM can differ from Windows host routes. When suspecting VPN collisions, inspect routes on both the host and the Linux environment running Docker Engine.
 
-### 8.4. Kiểm tra trên macOS
+### 8.4. Checking on macOS
 
 ```bash
 ifconfig
@@ -398,27 +398,27 @@ netstat -rn -f inet
 netstat -rn -f inet6
 ```
 
-VPN client có thể cài route động sau khi kết nối. So sánh route trước và sau khi VPN bật để xác định dải nào bị chồng lấn.
+VPN clients often inject dynamic routes after connecting. Compare routes before and after enabling the VPN to pinpoint overlapping blocks.
 
-## 9. Cấp phát IP hết pool hoặc không hợp lệ
+## 9. Pool Exhaustion and Invalid IP Allocations
 
-### 9.1. Hết địa chỉ khả dụng
+### 9.1. No Available Addresses
 
-Nếu subnet nhỏ hoặc có nhiều endpoint, Docker có thể không còn địa chỉ khả dụng. Ví dụ một `/29` chỉ có 8 địa chỉ IPv4 tổng cộng; sau khi dành địa chỉ network, broadcast, gateway và các địa chỉ đặc biệt, số endpoint có thể dùng ít hơn nhiều.
+If a subnet is small or holds many endpoints, Docker can run out of free addresses. For example, a `/29` has only 8 IPv4 addresses total; after subtracting network, broadcast, gateway, and reserved addresses, far fewer endpoints fit.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Subnet được chọn quá nhỏ so với số container/endpoint.
-- Nhiều container kết nối nhiều network và mỗi network cần một địa chỉ riêng.
-- Endpoint cũ hoặc workload khác vẫn đang kết nối network.
-- IP range cấp phát động quá nhỏ.
-- Các địa chỉ bị dành riêng bởi gateway hoặc `aux_addresses`.
+- Chosen subnet is too small for the number of containers/endpoints.
+- Many containers attach to multiple networks, consuming one IP per network.
+- Stale endpoints or other workloads remain attached.
+- Dynamic `ip_range` is too narrow.
+- Addresses reserved by gateway or `aux_addresses`.
 
-Thông báo có thể nói không còn IPv4 address khả dụng hoặc không thể cấp endpoint. Kiểm tra `docker network inspect` để xem container và IP đang dùng trước khi thay subnet.
+Error messages indicate no available IPv4 addresses or endpoint allocation failure. Run `docker network inspect` to view attached containers and used IPs before changing subnets.
 
-### 9.2. Static IP nằm ngoài subnet
+### 9.2. Static IP Outside Subnet
 
-Compose có thể khai báo `ipv4_address`:
+Compose can declare `ipv4_address`:
 
 ```yaml
 services:
@@ -436,23 +436,23 @@ networks:
           gateway: 172.30.0.1
 ```
 
-Địa chỉ tĩnh phải thuộc subnet đã cấu hình, không được là địa chỉ network/broadcast/gateway hoặc địa chỉ đang được endpoint khác sử dụng. Nếu network không khai báo subnet phù hợp, Docker không thể xác nhận và cấp địa chỉ tĩnh như yêu cầu.
+A static IP must fall within the configured subnet, cannot be the network/broadcast/gateway address, and cannot collide with another endpoint. If the network lacks an explicit matching subnet config, Docker cannot validate and assign the requested static IP.
 
-### 9.3. Hai endpoint được gán cùng một IP
+### 9.3. Two Endpoints Assigned the Same IP
 
-Nếu nhiều service khai báo cùng static IP trên cùng network, endpoint thứ hai không thể nhận địa chỉ đó. Một IP chỉ được cấp cho một endpoint trong cùng network tại một thời điểm.
+If multiple services declare the same static IP on the same network, the second endpoint fails to receive that address. An IP can belong to only one endpoint per network at a time.
 
-Không nên gán static IP cho mọi service chỉ để tránh DNS. Docker user-defined network hỗ trợ DNS theo service name; IP có thể thay đổi khi container được recreate, nhưng tên service/alias vẫn là cách tham chiếu ổn định hơn.
+Avoid assigning static IPs to every service merely to skip DNS. Docker user-defined networks support DNS by service name; IPs change when containers are recreated, whereas service names and aliases remain stable.
 
-### 9.4. Gateway không thuộc subnet
+### 9.4. Gateway Outside Subnet
 
-Gateway phải thuộc subnet được khai báo và không xung đột với địa chỉ khác. Nếu gateway nằm ngoài subnet hoặc bị trùng với IP endpoint/reserved address, IPAM có thể từ chối cấu hình hoặc network hoạt động sai.
+The gateway must lie inside the declared subnet and not collide with other addresses. If the gateway sits outside the subnet or matches an endpoint/reserved IP, IPAM rejects the configuration or networking breaks.
 
-### 9.5. IP range và auxiliary address
+### 9.5. IP Range and Auxiliary Addresses
 
-Nếu đặt `ip_range`, cần bảo đảm range nằm trong subnet. `aux_addresses` dùng để dành trước các IP cho mục đích riêng; nếu khai báo quá nhiều hoặc chồng lấn với gateway/range, pool động có thể thiếu địa chỉ.
+When setting `ip_range`, ensure it fits inside `subnet`. `aux_addresses` reserves specific IPs; if too many are reserved or they overlap the gateway/range, the dynamic pool can shrink or fail.
 
-Ví dụ:
+Example:
 
 ```yaml
 networks:
@@ -467,17 +467,17 @@ networks:
             reserved-monitor: 172.30.0.10
 ```
 
-Địa chỉ `172.30.0.10` được dành riêng, không cấp cho endpoint thông thường. Cần quản lý danh sách reserved address để tránh trùng lặp và tránh làm pool quá nhỏ.
+`172.30.0.10` is reserved and excluded from normal endpoint assignment. Maintain an inventory of reserved addresses to avoid collisions and pool exhaustion.
 
-## 10. Chọn subnet và cấu hình IPAM rõ ràng
+## 10. Planning Subnets and Explicit IPAM Configuration
 
-Khi hệ thống có nhiều project, VPN hoặc nhiều Docker host, nên lập kế hoạch dải mạng thay vì để mọi project tự chọn subnet tùy ý.
+When running multiple projects, VPNs, or Docker hosts, plan address allocations instead of letting every project pick arbitrary subnets.
 
-### 10.1. Chọn dải không chồng lấn
+### 10.1. Choosing Non-Overlapping Ranges
 
-Chọn một dải RFC1918 chưa được dùng trong phạm vi mạng liên quan, ví dụ `172.30.0.0/16` hoặc một phần phù hợp của `10.0.0.0/8`. Đây chỉ là ví dụ; phải đối chiếu với LAN, VPN, VPC/VNet và các Docker network hiện có.
+Pick an unused RFC1918 block within your network scope, such as `172.30.0.0/16` or an unallocated slice of `10.0.0.0/8`. These are examples only; cross-check against LAN, VPN, VPC/VNet, and existing Docker networks.
 
-Chia dải lớn thành subnet theo project hoặc mục đích:
+Partition the supernet by project or function:
 
 ```text
 172.30.10.0/24  -> project orders
@@ -485,9 +485,9 @@ Chia dải lớn thành subnet theo project hoặc mục đích:
 172.30.12.0/24  -> project observability
 ```
 
-Không cần dùng đúng các dải ví dụ. Điều quan trọng là có quy ước phân bổ và ghi nhận để tránh hai project tạo network chồng lấn.
+You do not need to use these exact ranges; what matters is having a documented allocation convention so projects never collide.
 
-### 10.2. Tạo network với subnet và gateway
+### 10.2. Creating a Network with Subnet and Gateway
 
 ```bash
 docker network create \
@@ -498,11 +498,11 @@ docker network create \
   orders-backend
 ```
 
-Lệnh tạo bridge network `orders-backend` với subnet `/24`, gateway `.1` và dynamic allocation range `/25` ở nửa cuối subnet. Chỉ dùng sau khi xác minh subnet không chồng lấn với các route hoặc Docker network hiện có.
+This creates the `orders-backend` bridge network with a `/24` subnet, `.1` gateway, and `/25` dynamic allocation range in the upper half. Run this only after verifying zero overlap with existing routes or Docker networks.
 
-### 10.3. Cấu hình default address pools
+### 10.3. Configuring `default-address-pools`
 
-Docker daemon có thể cấu hình các pool mặc định dùng để cấp subnet cho network mới. Trên Linux, cấu hình trong `/etc/docker/daemon.json` có thể có dạng:
+The Docker daemon can configure default pools used to carve subnets for newly created networks. On Linux, `/etc/docker/daemon.json` may look like:
 
 ```json
 {
@@ -513,20 +513,20 @@ Docker daemon có thể cấu hình các pool mặc định dùng để cấp su
 }
 ```
 
-`base` là dải lớn và `size` là prefix length của subnet được cấp từ pool đó. Ví dụ `/16` được chia thành các subnet `/24`. Cấu hình này áp dụng cho network mới do daemon tạo; không tự động thay subnet của các network đã tồn tại.
+`base` is the larger block and `size` is the prefix length carved from it—for instance, `/16` sliced into `/24` subnets. This setting applies to newly created networks; it does not retroactively change existing networks' subnets.
 
-Trước khi chỉnh daemon config:
+Before editing daemon config:
 
-- Hợp nhất với các thuộc tính JSON hiện có, không ghi đè tùy tiện.
-- Kiểm tra các dải base không chồng lấn với LAN/VPN/cloud network.
-- Lập kế hoạch recreate network nếu cần chuyển các project hiện có.
-- Khởi động lại Docker daemon theo quy trình của host và kiểm tra workload bị ảnh hưởng.
+- Merge with existing JSON keys rather than overwriting blindly.
+- Verify `base` blocks do not overlap LAN/VPN/cloud networks.
+- Plan network recreation if migrating existing projects.
+- Restart the Docker daemon per host procedures and check affected workloads.
 
-Trên Docker Desktop, cấu hình daemon có thể được quản lý trong giao diện/settings của Desktop thay vì file Linux host như cài đặt Docker Engine native. Cần áp dụng đúng hướng dẫn cho nền tảng.
+On Docker Desktop, daemon config is usually managed through Desktop's UI/settings rather than the native Linux host file. Follow platform-specific guidance.
 
-## 11. Compose IPAM và static address
+## 11. Compose IPAM and Static Addresses
 
-Ví dụ Compose khai báo subnet rõ ràng:
+Compose example with explicit subnet:
 
 ```yaml
 services:
@@ -551,66 +551,66 @@ networks:
           gateway: 172.30.10.1
 ```
 
-Hai static IP nằm trong subnet và không trùng nhau. Trong đa số ứng dụng Compose, không cần khai báo static IP; service discovery theo tên service ổn định hơn và giảm rủi ro xung đột địa chỉ.
+Both static IPs sit inside the subnet without colliding. For most Compose stacks, static IPs are unnecessary; service discovery by service name is more resilient and reduces address conflicts.
 
-Nếu dùng static IP vì yêu cầu tích hợp bên ngoài, ghi nhận địa chỉ đã dành riêng trong sơ đồ IPAM và tránh cấp cùng địa chỉ cho workload khác. Cân nhắc `ip_range` để tách pool động khỏi vùng địa chỉ dành cho static assignment, sau đó xác minh behavior với Docker Engine/Compose version thực tế.
+If external integration requires static IPs, document reserved addresses in your IPAM plan and avoid overlapping assignments. Consider using `ip_range` to separate the dynamic pool from static ranges, and verify behavior against your Docker Engine and Compose versions.
 
-## 12. DNS và service discovery sau khi đổi IP
+## 12. DNS and Service Discovery After IP Changes
 
-Container có thể nhận IP mới sau khi recreate hoặc reconnect network. Ứng dụng không nên lưu cứng container IP nếu có thể dùng DNS service name trên user-defined network.
+Containers may receive new IPs after recreation or network reconnection. Applications should avoid hardcoding container IPs when service-name DNS on user-defined networks is available.
 
-Ví dụ API kết nối database bằng hostname `db`:
+For example, the API connects to the database via hostname `db`:
 
 ```text
 DB_HOST=db
 DB_PORT=5432
 ```
 
-Khi container database được thay thế, Docker DNS trên user-defined network có thể phân giải service/container name đến endpoint hiện tại. Ứng dụng vẫn cần xử lý DNS refresh, reconnect và connection pool khi endpoint thay đổi.
+When the database container is replaced, Docker DNS on the user-defined network resolves the service/container name to the current endpoint. Applications still need DNS refresh, reconnect logic, and pool handling when endpoints change.
 
-Nếu một service không phân giải được tên:
+If a service fails to resolve a name:
 
-1. Kiểm tra hai container có network chung không.
-2. Kiểm tra alias/service name và network inspect.
-3. Kiểm tra DNS resolver bên trong container.
-4. Kiểm tra ứng dụng có cache IP quá lâu không.
-5. Kiểm tra network vừa bị recreate hoặc endpoint chưa attach.
+1. Check whether both containers share a network.
+2. Check aliases/service names via `network inspect`.
+3. Check the DNS resolver inside the container.
+4. Check whether the app caches DNS lookups too aggressively.
+5. Check whether the network was recreated or the endpoint is unattached.
 
-DNS lỗi không đồng nghĩa IPAM hết địa chỉ; đó là lớp service discovery cần chẩn đoán riêng.
+DNS failures do not mean IPAM ran out of addresses; service discovery is a separate layer to diagnose.
 
-## 13. Quy trình chẩn đoán host port conflict
+## 13. Host Port Conflict Diagnostic Workflow
 
-Thực hiện theo thứ tự để không dừng nhầm workload:
+Follow this order so you never stop the wrong workload:
 
-1. Ghi lại host IP, host port, container port và protocol trong cấu hình `ports`.
-2. Đọc nguyên văn lỗi khi `docker compose up` hoặc `docker run`.
-3. Kiểm tra container đang chạy và port mappings bằng `docker ps`/`docker port`.
-4. Kiểm tra process listener trên host bằng `ss`, `lsof` hoặc PowerShell networking cmdlets.
-5. Xác định process/service sở hữu cổng và mục đích của nó.
-6. Chọn host port khác, bind address hẹp hơn hoặc bỏ port publishing nếu chỉ cần container-to-container traffic.
-7. Nếu service cũ cần dừng, thực hiện theo quy trình quản trị đã xác nhận.
-8. Khởi động lại đúng service và xác minh mapping bằng `docker port`.
-9. Kiểm tra kết nối từ đúng nguồn: localhost, LAN hoặc container network.
+1. Record host IP, host port, container port, and protocol from `ports` config.
+2. Read the exact error from `docker compose up` or `docker run`.
+3. List running containers and port mappings using `docker ps`/`docker port`.
+4. Check host listener processes using `ss`, `lsof`, or PowerShell networking cmdlets.
+5. Identify which process/service owns the port and its purpose.
+6. Choose another host port, narrow the bind address, or omit port publishing if only container-to-container traffic is needed.
+7. If an obsolete service must be stopped, follow approved administrative procedures.
+8. Start the target service and verify mappings with `docker port`.
+9. Test connectivity from the intended source: localhost, LAN, or container network.
 
-Không chỉ kiểm tra `docker ps` vì process host ngoài Docker cũng có thể chiếm port. Cũng không kill PID trước khi xác định service và tác động.
+Never check only `docker ps`, because non-Docker host processes can hold ports too. And never kill a PID before identifying the service and its impact.
 
-## 14. Quy trình chẩn đoán lỗi IPAM/address allocation
+## 14. IPAM/Address Allocation Diagnostic Workflow
 
-1. Đọc lỗi để phân loại subnet overlap, pool exhaustion, invalid static IP hay gateway issue.
-2. Liệt kê Docker networks bằng `docker network ls`.
-3. Inspect các network liên quan, ghi lại subnet, gateway, IP range và endpoint IP.
-4. Kiểm tra route và interface của host, bao gồm VPN/LAN/cloud routes.
-5. Đối chiếu static IP, gateway, auxiliary addresses và IP range trong Compose.
-6. Xác định network có endpoint cũ hoặc workload nào còn sử dụng.
-7. Nếu subnet chồng lấn, chọn subnet mới không chồng lấn với tất cả route liên quan.
-8. Nếu pool hết, đánh giá lại subnet size, IP range và số endpoint; chỉ giải phóng network sau khi xác nhận không còn workload phụ thuộc.
-9. Recreate đúng network/project khi cần, sau đó xác minh IP và DNS service name.
+1. Read the error to classify it: subnet overlap, pool exhaustion, invalid static IP, or gateway issue.
+2. List Docker networks with `docker network ls`.
+3. Inspect relevant networks and record subnets, gateways, IP ranges, and endpoint IPs.
+4. Inspect host routes and interfaces, including VPN/LAN/cloud routes.
+5. Cross-check static IPs, gateways, auxiliary addresses, and IP ranges in Compose.
+6. Identify stale endpoints or active workloads attached to the network.
+7. For subnet overlaps, select a new subnet clear of all relevant routes.
+8. For exhausted pools, re-evaluate subnet size, IP range, and endpoint counts; remove networks only after confirming zero dependent workloads.
+9. Recreate networks/projects when required, then verify IPs and service DNS names.
 
-Không chạy `docker network prune` như phản xạ đầu tiên. Lệnh này xóa tất cả network không được container sử dụng tại thời điểm chạy; network external hoặc chuẩn bị dùng có thể bị xóa nếu đang không có endpoint. Inspect và xác nhận ownership trước khi xóa.
+Never run `docker network prune` as a reflex. It deletes all networks lacking attached containers at that instant, potentially removing external or staged networks that happen to have zero active endpoints. Inspect and confirm ownership before deleting.
 
-## 15. Ví dụ lỗi và cách xử lý
+## 15. Examples and Remediation
 
-### 15.1. Hai Compose project cùng publish host port
+### 15.1. Two Compose Projects Publishing the Same Host Port
 
 Project A:
 
@@ -632,90 +632,90 @@ services:
       - "8080:8080"
 ```
 
-Nếu cả hai cùng bind trên một host IP/protocol, project khởi động sau có thể báo port đã được cấp phát. Sửa project B thành:
+If both bind the same host IP/protocol, the second project fails reporting the port is already allocated. Update Project B to:
 
 ```yaml
 ports:
   - "8081:8080"
 ```
 
-Container port vẫn là 8080, host port đổi thành 8081.
+Container port stays `8080`, while host port changes to `8081`.
 
-### 15.2. Hai Docker network có subnet chồng lấn
+### 15.2. Two Docker Networks with Overlapping Subnets
 
-Network cũ:
+Existing network:
 
 ```bash
 docker network create --subnet 172.30.0.0/24 legacy-net
 ```
 
-Network mới thử tạo:
+Attempted new network:
 
 ```bash
 docker network create --subnet 172.30.0.128/25 new-net
 ```
 
-Subnet `172.30.0.128/25` nằm bên trong `172.30.0.0/24`, nên IPAM có thể từ chối vì overlap. Chọn dải khác, ví dụ `172.30.1.0/24`, sau khi kiểm tra route host và các Docker network khác.
+`172.30.0.128/25` falls inside `172.30.0.0/24`, so IPAM rejects it as overlapping. Choose a distinct block such as `172.30.1.0/24` after verifying host routes and other Docker networks.
 
-### 15.3. Static IP không thuộc subnet
+### 15.3. Static IP Outside Subnet
 
-Nếu network có subnet `172.30.10.0/24` nhưng service khai báo `172.31.10.10`, IP nằm ngoài subnet và endpoint không thể được tạo theo cấu hình đó. Chọn IP trong subnet đã cấu hình, hoặc sửa IPAM subnet theo kế hoạch mạng.
+If a network has subnet `172.30.10.0/24` yet a service declares `172.31.10.10`, the IP lies outside the subnet and endpoint creation fails. Pick an IP inside the configured subnet, or adjust the IPAM subnet per network plans.
 
-### 15.4. Pool nhỏ bị cạn
+### 15.4. Small Pool Exhausted
 
-Một network lab `/29` có ít địa chỉ khả dụng. Khi nhiều container hoặc endpoint kết nối vào, Docker có thể không còn IP. Tăng subnet size sau khi xác minh không overlap, hoặc giảm endpoint không cần thiết. Không xóa container đang chạy chỉ để giải phóng IP nếu chưa biết service nào phụ thuộc.
+A `/29` lab network holds very few usable addresses. As containers or endpoints attach, Docker runs out of IPs. Enlarge the subnet after checking for overlaps, or remove unneeded attachments. Never delete running containers solely to free IPs without knowing which services depend on them.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Errors and Remedies
 
-| Thông báo/hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Message / Symptom | Possible Cause | Remediation |
 |---|---|---|
-| `port is already allocated` | Container khác đã publish cùng host binding | Kiểm tra `docker ps`, `docker port`; đổi host port hoặc dừng service cũ có chủ đích |
-| `bind: address already in use` | Process host hoặc listener khác đang giữ socket | Dùng `ss`/`lsof`/PowerShell để xác định PID và owner |
-| `cannot assign requested address` | Host IP được yêu cầu không tồn tại trên host | Kiểm tra `ip addr`/`Get-NetIPAddress`; chọn IP interface hợp lệ hoặc loopback |
-| Port publish thành công nhưng client ngoài host không vào được | Bind loopback, firewall hoặc route chặn | Kiểm tra host binding, firewall và đường mạng từ client |
-| `Pool overlaps with other one on this address space` | Subnet mới chồng lấn Docker network hiện có | Inspect network, chọn subnet khác không overlap |
-| Không tìm được pool IPv4 không overlap | Default address pools đã bị dùng hoặc chồng lấn với network hiện có | Rà soát pool, cấu hình `default-address-pools` cho network mới theo kế hoạch |
-| Không còn IPv4 address khả dụng | Subnet/IP range quá nhỏ hoặc endpoint đã dùng hết pool | Inspect endpoint, tăng subnet/pool hoặc giải phóng endpoint không còn dùng |
-| Static IP không hợp lệ | IP ngoài subnet, trùng IP, hoặc network chưa cấu hình IPAM | Đối chiếu `ipv4_address` với subnet, gateway và địa chỉ đã cấp |
-| Container không truy cập được LAN/VPN | Docker subnet overlap route LAN/VPN hoặc route priority không phù hợp | So sánh `ip route`/route table host với Docker IPAM; chọn subnet khác |
-| Container có IP nhưng không phân giải service name | Không có network chung, alias sai hoặc DNS cache | Inspect network, kiểm tra alias và resolver |
-| Lỗi chỉ xuất hiện trên Docker Desktop | Port forwarding/VM/WSL2 hoặc VPN route khác host native | Kiểm tra listener host, Docker Desktop, WSL2 và route trong Linux VM |
+| `port is already allocated` | Another container published the same host binding | Check `docker ps`, `docker port`; change host port or deliberately stop old service |
+| `bind: address already in use` | Host process or another listener holds the socket | Use `ss`/`lsof`/PowerShell to identify PID and owner |
+| `cannot assign requested address` | Requested host IP does not exist on host | Check `ip addr`/`Get-NetIPAddress`; pick valid interface IP or loopback |
+| Port published, yet remote clients cannot connect | Bound to loopback, firewall, or route block | Check host binding, firewall, and client network path |
+| `Pool overlaps with other one on this address space` | New subnet overlaps existing Docker network | Inspect networks, pick a non-overlapping subnet |
+| Could not find non-overlapping IPv4 pool | Default address pools exhausted or overlapping existing networks | Audit pools, configure planned `default-address-pools` |
+| No available IPv4 addresses | Subnet/IP range too small or exhausted by endpoints | Inspect endpoints, expand subnet/pool, or remove unused attachments |
+| Invalid static IP | IP outside subnet, duplicate IP, or missing IPAM config | Compare `ipv4_address` with subnet, gateway, and assigned IPs |
+| Container cannot reach LAN/VPN | Docker subnet overlaps LAN/VPN routes or route priority mismatch | Compare host `ip route`/route table with Docker IPAM; pick another subnet |
+| Container has IP yet fails service-name DNS | Not on shared network, wrong alias, or DNS cache | Inspect network, check aliases and resolver |
+| Failure occurs only on Docker Desktop | Port forwarding/VM/WSL2 or VPN routes differ from native host | Inspect host listeners, Docker Desktop, WSL2, and Linux VM routes |
 
-## 17. Thực hành: xử lý port conflict và IPAM overlap
+## 17. Hands-On Lab: Handling Port Conflicts and IPAM Overlaps
 
-Thực hiện trong môi trường lab, dùng dải địa chỉ dành riêng cho thử nghiệm và không thay đổi network production.
+Run inside a lab environment using dedicated test address ranges without altering production networks.
 
-### 17.1. Tạo container chiếm host port
+### 17.1. Create a Container Claiming a Host Port
 
 ```bash
 docker run -d --name port-owner -p 127.0.0.1:18080:80 nginx:alpine
 docker port port-owner
 ```
 
-Ghi lại host IP/port/protocol mà Docker publish.
+Note the published host IP, port, and protocol.
 
-### 17.2. Thử publish cùng port
+### 17.2. Attempt to Publish the Same Port
 
 ```bash
 docker run -d --name port-conflict -p 127.0.0.1:18080:80 nginx:alpine
 ```
 
-Lệnh thứ hai dự kiến thất bại do host binding đã được container đầu sử dụng. Đọc lỗi và xác nhận bằng:
+The second command fails as expected because the host binding belongs to the first container. Read the error and confirm with:
 
 ```bash
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 ```
 
-### 17.3. Khắc phục bằng host port khác
+### 17.3. Resolve Using a Different Host Port
 
 ```bash
 docker run -d --name port-alternative -p 127.0.0.1:18081:80 nginx:alpine
 docker port port-alternative
 ```
 
-Hai container dùng cùng container port 80 nhưng host port khác nhau.
+Both containers listen on container port `80` internally while using distinct host ports.
 
-### 17.4. Tạo network IPAM
+### 17.4. Create an IPAM Network
 
 ```bash
 docker network create \
@@ -725,47 +725,47 @@ docker network create \
   ipam-lab
 ```
 
-Chỉ dùng dải ví dụ nếu đã xác nhận nó không chồng lấn với LAN, VPN hoặc Docker network hiện có. Kiểm tra:
+Use the example range only after confirming it does not overlap your LAN, VPN, or existing Docker networks. Inspect:
 
 ```bash
 docker network inspect ipam-lab
 ```
 
-### 17.5. Thử subnet overlap
+### 17.5. Test Subnet Overlap
 
 ```bash
 docker network create --driver bridge --subnet 172.30.250.128/25 ipam-overlap-lab
 ```
 
-Lệnh này dự kiến bị IPAM từ chối vì subnet nằm trong `172.30.250.0/24`. Ghi lại thông báo lỗi và xác nhận network đầu tiên vẫn tồn tại.
+IPAM rejects this because the subnet sits inside `172.30.250.0/24`. Record the error message and confirm the first network remains intact.
 
-### 17.6. Dọn dẹp đúng tài nguyên lab
+### 17.6. Clean Up Only Lab Resources
 
 ```bash
 docker rm -f port-owner port-alternative
 docker network rm ipam-lab
 ```
 
-Container `port-conflict` có thể chưa được tạo vì lệnh thất bại. Nếu cần xác nhận, kiểm tra tên container trước khi xóa. Chỉ xóa network lab sau khi không còn endpoint kết nối.
+`port-conflict` was likely never created since the command failed; check container names before deleting if unsure. Remove the lab network only after zero endpoints remain attached.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-Deployment Checklist
 
-- Ghi rõ host IP, host port, container port và protocol cho từng port mapping.
-- Không publish port nếu chỉ container khác cần truy cập.
-- Dùng host port khác hoặc port động cho nhiều instance trên cùng host.
-- Bind loopback khi service chỉ dành cho truy cập local.
-- Kiểm tra listener host và container mapping trước khi dừng bất kỳ process nào.
-- Kiểm tra subnet, gateway, IP range và auxiliary addresses trước khi tạo network.
-- Đối chiếu Docker subnet với LAN, VPN, cloud VPC/VNet và route liên quan.
-- Hạn chế static IP; ưu tiên service DNS name trên user-defined network.
-- Nếu cần static IP, ghi nhận và dành riêng địa chỉ để tránh trùng lặp.
-- Chọn subnet đủ lớn cho số endpoint dự kiến và tăng trưởng.
-- Inspect network trước khi remove/prune; không xóa network đang được sử dụng.
-- Xác minh port mapping, IP, route và DNS sau khi khởi động.
-- Với Docker Desktop, kiểm tra thêm host forwarding, Linux VM/WSL2 và VPN.
+- Specify host IP, host port, container port, and protocol for each port mapping.
+- Do not publish ports when only peer containers require access.
+- Use distinct host ports or dynamic ports for multiple instances on the same host.
+- Bind loopback when a service is meant solely for local host access.
+- Inspect host listeners and container mappings before stopping any process.
+- Verify subnets, gateways, IP ranges, and auxiliary addresses before creating networks.
+- Cross-check Docker subnets against LAN, VPN, cloud VPC/VNet, and relevant routes.
+- Minimize static IPs; prefer service DNS names on user-defined networks.
+- When static IPs are needed, document and reserve them to avoid collisions.
+- Size subnets adequately for expected endpoints and growth.
+- Inspect networks before removing or pruning; never delete active networks.
+- Verify port mappings, IPs, routes, and DNS after startup.
+- On Docker Desktop, also verify host forwarding, Linux VM/WSL2, and VPN routes.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Host port conflict xảy ra khi Docker không thể dành tổ hợp host IP, port và protocol theo yêu cầu. Hãy xác định listener hoặc container đang giữ binding, sau đó chọn host port khác, bind vào địa chỉ hẹp hơn hoặc bỏ publish nếu chỉ cần giao tiếp nội bộ.
+Host port conflicts occur when Docker cannot claim the requested host IP, port, and protocol combination. Identify the listener or container holding the binding, then switch to another host port, narrow the bind address, or drop port publishing when only internal traffic is needed.
 
-Lỗi IPAM xuất hiện khi subnet chồng lấn, pool hết, gateway/static IP không hợp lệ hoặc địa chỉ đã được cấp cho endpoint khác. Cần inspect Docker network, kiểm tra route host và đối chiếu với LAN/VPN trước khi thay subnet hoặc xóa network. Phân biệt hai lớp port publishing và IP allocation, kết hợp service DNS name cùng quy hoạch IP rõ ràng, giúp xử lý sự cố có kiểm soát và tránh làm gián đoạn workload không liên quan.
+IPAM errors occur when subnets overlap, pools run out of addresses, gateways/static IPs are invalid, or an address is already assigned. Inspect Docker networks, examine host routes, and cross-check LAN/VPN blocks before altering subnets or deleting networks. Separating port publishing from IP allocation, paired with service DNS names and clear IP planning, keeps troubleshooting controlled and protects unrelated workloads.

@@ -1,92 +1,92 @@
-# Dùng hệ quản trị thật trong container khi cần hành vi tương đương
+# Using a Real DBMS in a Container When Equivalent Behavior Is Required
 
-Trong **Jakarta Persistence (JPA)**, một bài kiểm thử dùng database in-memory có thể chạy xanh nhưng ứng dụng lại lỗi khi triển khai trên PostgreSQL, MySQL, Oracle hoặc SQL Server. Nguyên nhân không nhất thiết nằm ở entity Java. Nó có thể đến từ **SQL dialect, kiểu dữ liệu, cấu trúc schema, ràng buộc, collation, transaction isolation, locking, ID generation và hành vi của driver**.
+In **Jakarta Persistence (JPA)**, a test using an in-memory database can pass while the application fails when deployed to PostgreSQL, MySQL, Oracle, or SQL Server. The root cause is not necessarily in the Java entity code. It can stem from **SQL dialect, data types, schema structure, constraints, collation, transaction isolation, locking, ID generation, and driver behavior**.
 
-Ví dụ, một entity lưu thuộc tính JSON vào cột PostgreSQL `jsonb` có thể chạy đúng trên PostgreSQL thật nhưng không thể xác nhận đầy đủ bằng H2 compatibility mode. Một test kiểm tra `@Version` hoặc `PESSIMISTIC_WRITE` trên database giả lập cũng có thể bỏ sót hành vi khóa mà DBMS production sẽ sử dụng.
+For instance, an entity storing a JSON attribute into a PostgreSQL `jsonb` column may run properly on real PostgreSQL yet cannot be fully verified with H2 compatibility mode. A test exercising `@Version` or `PESSIMISTIC_WRITE` against an emulated database can also miss locking behaviors that the production DBMS enforces.
 
-Vì thế, khi yêu cầu là **hành vi tương đương với database đang triển khai**, cách thực dụng là chạy **chính hệ quản trị cơ sở dữ liệu đó trong một container cô lập** và cho JPA integration tests kết nối tới nó. Trong Java, **Testcontainers** là một thư viện phổ biến giúp tổ chức quy trình này từ JUnit và các framework kiểm thử.
+Therefore, when the requirement is **behavior equivalent to the deployed database**, the practical approach is running **that exact DBMS inside an isolated container** and pointing JPA integration tests at it. In Java, **Testcontainers** is a widely used library for orchestrating this workflow from JUnit and test frameworks.
 
-> **Nguyên tắc:** Chọn database test dựa trên **điều cần chứng minh**, không dựa trên việc database nào khởi động nhanh nhất. In-memory DB phù hợp với một số bài kiểm tra nhanh; database thật trong container phù hợp khi hành vi DBMS ảnh hưởng đến tính đúng đắn. Container làm tăng độ tương đồng với production, nhưng **không tự tạo ra production parity hoàn toàn**.
+> **Principle:** Choose the test database based on **what you need to prove**, not which database boots fastest. In-memory DBs suit certain fast checks; a real containerized database fits when DBMS behavior affects correctness. Containers improve production similarity, yet **do not automatically yield complete production parity**.
 
-Bài học thuộc chương **Kiểm thử JPA** của module **Data Persistence Relational Access ORM JPA**. Nội dung trình bày lý do cần database thật, cách chọn mức độ kiểm thử, cấu hình Testcontainers với Java SE/JUnit và Spring Data JPA, chạy migrations, kiểm tra mapping/constraints/query, transaction và concurrency, quản lý container trong CI, xử lý độ ổn định, đồng thời phân biệt “cùng DBMS” với “cùng điều kiện vận hành”.
+This lesson belongs to the **JPA Testing** chapter of **Data Persistence Relational Access ORM JPA**. It covers why real databases are needed, choosing test granularity, configuring Testcontainers with Java SE/JUnit and Spring Data JPA, running migrations, verifying mappings/constraints/queries, transactions and concurrency, managing containers in CI, stabilizing tests, and distinguishing “same DBMS” from “same operational environment.”
 
 ---
 
-## 1. Trước hết: thế nào là hành vi tương đương?
+## 1. First: What Does Equivalent Behavior Mean?
 
-Hai hệ quản trị cùng hỗ trợ JDBC và SQL không có nghĩa chúng luôn hành xử như nhau. **Hành vi tương đương** nên được hiểu theo một tập yêu cầu quan sát được của ứng dụng.
+Two DBMSs both supporting JDBC and SQL do not behave identically everywhere. **Equivalent behavior** should be scoped to a set of observable application requirements.
 
-Ví dụ, nếu production dùng PostgreSQL 16, bài kiểm thử JPA có thể muốn xác nhận:
+For example, if production uses PostgreSQL 16, a JPA test suite may need to verify:
 
-- Mapping `BigDecimal` thành `NUMERIC(14, 2)` không làm mất độ chính xác ngoài chính sách đã định.
-- `@Enumerated(EnumType.STRING)` được ghi/đọc theo kiểu và collation mong muốn.
-- Foreign key và unique constraints có hiệu lực trên schema do migrations tạo.
-- Native SQL có `jsonb` hoặc `ON CONFLICT` thực thi đúng.
-- JPQL `JOIN FETCH` và pagination sinh SQL tương thích dialect.
-- `@Version` phát hiện cập nhật dựa trên version cũ.
-- `PESSIMISTIC_WRITE` tạo hành vi lock và timeout hợp lệ.
-- Transaction khác không đọc được uncommitted changes nếu policy/database isolation không cho phép.
-- Timestamp, timezone, case sensitivity và index behavior phù hợp.
+- Mapping `BigDecimal` to `NUMERIC(14, 2)` does not lose precision outside defined policy.
+- `@Enumerated(EnumType.STRING)` reads and writes under the expected type and collation.
+- Foreign keys and unique constraints hold on the schema built by migrations.
+- Native SQL using `jsonb` or `ON CONFLICT` executes cleanly.
+- JPQL `JOIN FETCH` and pagination generate dialect-compatible SQL.
+- `@Version` detects stale updates.
+- `PESSIMISTIC_WRITE` exhibits valid lock and timeout semantics.
+- Concurrent transactions cannot read uncommitted changes when isolation disallows it.
+- Timestamp, timezone, case sensitivity, and index behaviors match expectations.
 
-Đây là những mục tiêu khác nhau; test suite nên nói rõ mục tiêu nào đang được chứng minh.
+These are distinct goals; the test suite should clearly identify which goal each test proves.
 
-### 1.1. Tính tương đương có nhiều chiều
+### 1.1. Equivalence Has Multiple Dimensions
 
-| Chiều so sánh | Câu hỏi | Container cùng DBMS giúp gì? |
+| Dimension | Question | How Does a Matching DBMS Container Help? |
 | --- | --- | --- |
-| **SQL dialect** | SQL do provider sinh có chạy được? | Rất hữu ích |
-| **Kiểu dữ liệu** | JSON, UUID, DATE, NUMERIC có đúng? | Rất hữu ích |
-| **Schema/constraints** | FK, UNIQUE, CHECK, index có hoạt động? | Rất hữu ích nếu chạy migrations thật |
-| **Transaction/locking** | Isolation, deadlock, timeout có đúng? | Hữu ích với test nhiều connections |
-| **Driver/JDBC** | Parameter binding, generated keys, batching? | Hữu ích nếu dùng đúng driver/config |
-| **Performance** | Query có cùng p95 ở production không? | Chỉ phản ánh một phần |
-| **Hạ tầng** | Replication, failover, proxies, TLS, pool? | Không tự tương đương |
-| **Khối lượng dữ liệu** | Plan với 100 triệu rows có đúng? | Không nếu container chỉ có vài rows |
-| **Bảo mật vận hành** | Roles, grants, RLS, secrets? | Cần cấu hình riêng để test |
+| **SQL dialect** | Does provider-generated SQL execute? | Very helpful |
+| **Data types** | Are JSON, UUID, DATE, NUMERIC right? | Very helpful |
+| **Schema / constraints** | Do FK, UNIQUE, CHECK, indexes work? | Very helpful if real migrations run |
+| **Transactions / locking** | Do isolation, deadlocks, timeouts work? | Helpful with multi-connection tests |
+| **Driver / JDBC** | Parameter binding, generated keys, batching? | Helpful with matching driver/config |
+| **Performance** | Will query p95 match production? | Only partially representative |
+| **Infrastructure** | Replication, failover, proxies, TLS, pooling? | Not automatically equivalent |
+| **Data volume** | Is the query plan right at 100M rows? | Not if container holds only a few rows |
+| **Operational security** | Roles, grants, RLS, secrets? | Needs explicit setup to test |
 
-Cùng một database image chỉ giải quyết **một số** yếu tố trong bảng.
+A matching database image solves only **some** dimensions in this table.
 
-### 1.2. “Chạy đúng” và “chạy nhanh” là hai kết luận
+### 1.2. “Runs Correctly” and “Runs Fast” Are Two Separate Conclusions
 
-Một integration test xác nhận rằng câu JPQL chạy và trả dữ liệu đúng. Nó chưa chắc chứng minh câu SQL có performance tương đương production.
+An integration test verifies that JPQL executes and returns accurate rows. It does not necessarily prove SQL performance matches production.
 
-Để đánh giá performance cần thêm dữ liệu, index statistics, kích thước máy, cấu hình DB, concurrency, network và cache state. Container integration test trước hết là một công cụ kiểm tra **tính đúng đắn và khả năng tương thích hành vi**.
+Evaluating performance requires realistic data volumes, index statistics, hardware sizing, DB tuning, concurrency levels, network layout, and cache state. Container integration tests are primarily tools for **correctness and behavioral compatibility**.
 
-## 2. Vì sao H2/in-memory DB có thể tạo test xanh giả?
+## 2. Why Can H2 / In-Memory DBs Produce False Passes?
 
-H2, HSQLDB, Derby và các database nhẹ vẫn có giá trị. Nhưng nếu production dùng một DBMS khác, chúng có thể khác về:
+H2, HSQLDB, Derby, and lightweight DBs still have their place. Yet when production runs a different DBMS, they can differ in:
 
-- SQL dialect và các function.
-- `IDENTITY`, sequence, auto-increment.
-- Kiểu `UUID`, `JSON`, `JSONB`, arrays, enum và timestamp.
-- Quy tắc ép kiểu tự động.
-- Kiểu dữ liệu boolean.
-- Độ dài string, precision và scale.
-- Chữ hoa/chữ thường, quoting và reserved words.
-- Collation và cách so sánh chuỗi.
-- Unique constraint với `NULL`.
-- Deferred constraints, CHECK và foreign key.
-- Isolation level, locking và deadlocks.
+- SQL dialect and built-in functions.
+- `IDENTITY`, sequences, and auto-increment behavior.
+- `UUID`, `JSON`, `JSONB`, arrays, enums, and timestamps.
+- Implicit type coercion rules.
+- Boolean column types.
+- String lengths, numeric precision, and scale.
+- Identifier case sensitivity, quoting, and reserved words.
+- Collation and string comparison rules.
+- `UNIQUE` constraint behavior with `NULL`.
+- Deferred constraints, `CHECK`s, and foreign keys.
+- Isolation levels, locking, and deadlock behavior.
 - Transactional DDL.
-- Optimizer, execution plan và indexes.
-- Stored procedures và native SQL.
-- Cách JDBC driver trả generated keys.
+- Query optimizer, execution plans, and indexes.
+- Stored procedures and native SQL.
+- How the JDBC driver returns generated keys.
 
-### 2.1. Compatibility mode không biến H2 thành PostgreSQL
+### 2.1. Compatibility Mode Does Not Turn H2 Into PostgreSQL
 
-Ví dụ:
+Example:
 
 ```properties
 spring.datasource.url=jdbc:h2:mem:testdb;MODE=PostgreSQL
 ```
 
-Chế độ tương thích có thể giúp hỗ trợ một số cú pháp/ngữ nghĩa, nhưng nó **không chạy engine PostgreSQL**.
+Compatibility mode helps emulate some syntax and semantics, yet **does not run the PostgreSQL engine**.
 
-Đặc biệt, những tính năng như `jsonb` operators, row-level security, PostgreSQL locking và execution planner cần kiểm thử trên PostgreSQL thật nếu chúng là một phần contract của ứng dụng.
+Features like `jsonb` operators, row-level security, PostgreSQL locking, and query planning must be tested on real PostgreSQL if they are part of the application's contract.
 
-### 2.2. Cùng JPQL vẫn có SQL khác nhau
+### 2.2. Identical JPQL Produces Different SQL
 
-JPA provider có thể chuyển:
+A JPA provider translates:
 
 ```jpql
 SELECT p
@@ -95,7 +95,7 @@ WHERE p.active = true
 ORDER BY p.id
 ```
 
-thành SQL khác theo dialect:
+into dialect-specific SQL:
 
 ```text
 JPQL
@@ -107,11 +107,11 @@ JPQL
    +-- EclipseLink + Oracle platform -> SQL for Oracle
 ```
 
-Một test H2 có thể xác nhận một con đường SQL khác production.
+An H2 test exercises a different SQL path than production.
 
-### 2.3. Native queries thường là tín hiệu mạnh
+### 2.3. Native Queries Are Usually a Strong Signal
 
-Nếu code chứa:
+If code runs:
 
 ```sql
 SELECT id
@@ -119,39 +119,39 @@ FROM events
 WHERE payload @> '{"type":"PAYMENT"}'::jsonb;
 ```
 
-đó là cú pháp PostgreSQL-specific. H2 không phải môi trường xác nhận tương đương cho behavior này.
+that is PostgreSQL-specific syntax. H2 cannot verify behavioral equivalence for it.
 
-### 2.4. Có nên loại bỏ H2 hoàn toàn không?
+### 2.4. Should H2 Be Eliminated Completely?
 
-Không nhất thiết. Có thể phân tầng:
+Not necessarily. You can stratify tests into tiers:
 
-- Unit tests thuần Java không cần database.
-- JPA smoke tests nhanh có thể dùng in-memory DB, nếu mục tiêu giới hạn và chấp nhận khác biệt.
-- Database contract/integration tests dùng DBMS đích trong container.
-- Performance/failover/replication tests dùng môi trường thích hợp khác.
+- Pure Java unit tests needing no database.
+- Fast JPA smoke tests using an in-memory DB if scoped carefully and differences are accepted.
+- Database contract/integration tests targeting the production DBMS in a container.
+- Performance, failover, and replication tests in dedicated environments.
 
-**Không biến một công cụ nhanh thành nguồn bảo đảm duy nhất cho sản phẩm production.**
+**Do not make a fast shortcut tool the sole guarantee for production quality.**
 
-## 3. Khi nào nên chọn DBMS thật trong container?
+## 3. When Should You Choose a Real DBMS in a Container?
 
-Những trường hợp đặc biệt nên dùng:
+Strong indicators to use one:
 
-1. Có **native SQL** hoặc database functions đặc thù.
-2. Dự án dùng **Flyway/Liquibase migrations** cần xác nhận chạy được trên DBMS mục tiêu.
-3. Mapping chứa **JSON/JSONB, UUID, ARRAY, enum, custom types, sequences**.
-4. Cần kiểm tra **FK, UNIQUE, CHECK, generated columns, partial indexes**.
-5. Có **concurrency**, optimistic/pessimistic locking hoặc transaction isolation.
-6. Có logic phụ thuộc **collation, timezone, decimal precision**.
-7. Có **schema/catalog** hoặc identifier quoting nhạy cảm.
-8. Cần xác nhận provider-generated SQL tương thích driver/dialect.
-9. Cần kiểm thử **stored procedures, views, triggers**.
-10. Hệ thống đã từng gặp lỗi chỉ xuất hiện ở production DB.
-11. Muốn test **schema được migrations tạo** thay vì schema JPA tự sinh.
-12. Muốn xác nhận code trước một lần nâng version provider/driver/DBMS.
+1. Use of **native SQL** or DBMS-specific functions.
+2. **Flyway/Liquibase migrations** needing verification against the target DBMS.
+3. Mappings using **JSON/JSONB, UUID, ARRAY, enums, custom types, or sequences**.
+4. Verification of **FKs, UNIQUEs, CHECKs, generated columns, or partial indexes**.
+5. **Concurrency**, optimistic/pessimistic locking, or transaction isolation tests.
+6. Logic sensitive to **collation, time zones, or decimal precision**.
+7. Sensitivity to **schemas/catalogs** or identifier quoting.
+8. Verifying provider-generated SQL against the real driver and dialect.
+9. Testing **stored procedures, views, or triggers**.
+10. Bugs that previously surfaced only against the production DB.
+11. Testing **migration-built schemas** rather than JPA auto-generated DDL.
+12. Pre-validating upgrades of the JPA provider, JDBC driver, or DBMS version.
 
-### 3.1. Khi nào container là quá mức?
+### 3.1. When Is a Container Overkill?
 
-Một pure domain test:
+A pure domain test:
 
 ```java
 @Test
@@ -168,26 +168,26 @@ void subtotalIsQuantityTimesPrice() {
 }
 ```
 
-không cần khởi động PostgreSQL. Chạy database thật chỉ làm test chậm hơn mà không tăng được tính chắc chắn cho phép tính thuần Java.
+does not need PostgreSQL running. Booting a real DB slows tests down without adding confidence to pure Java arithmetic.
 
-### 3.2. Phân loại theo câu hỏi
+### 3.2. Categorizing by Question
 
-| Câu hỏi kiểm thử | Lựa chọn phù hợp |
+| Test Question | Appropriate Choice |
 | --- | --- |
-| Domain method tính đúng không? | Unit test |
-| Mapping cơ bản có bootstrap không? | JPA test nhanh hoặc DB thật |
-| PostgreSQL `jsonb` query chạy không? | PostgreSQL container |
-| UNIQUE và FK trong migration có thật không? | DBMS container + migration |
-| Hai transactions có conflict đúng không? | DBMS thật + 2 connections |
-| API response/policy đúng không? | Web/service integration, có thể kết hợp DB |
-| SQL p99 có đủ nhanh với 50 triệu rows? | Benchmark môi trường gần production |
-| Replica lag/failover có đúng không? | Test topology riêng, không chỉ một DB container |
+| Does the domain method calculate accurately? | Unit test |
+| Does basic mapping bootstrap? | Fast JPA test or real DB |
+| Does a PostgreSQL `jsonb` query run? | PostgreSQL container |
+| Do UNIQUEs and FKs exist in migrations? | DBMS container + migrations |
+| Do two transactions conflict properly? | Real DBMS + 2 connections |
+| Are API responses/policies right? | Web/service integration, optionally with DB |
+| Is SQL p99 fast enough at 50M rows? | Production-like benchmark environment |
+| Do replica lag / failover work? | Dedicated topology test, not one DB container |
 
-## 4. Testcontainers làm việc như thế nào?
+## 4. How Does Testcontainers Work?
 
-**Testcontainers** là thư viện Java quản lý các containers phục vụ test, thường thông qua Docker-compatible container runtime.
+**Testcontainers** is a Java library managing test containers, typically via a Docker-compatible container runtime.
 
-Một mô hình:
+Conceptual flow:
 
 ```text
 JUnit test JVM
@@ -213,35 +213,35 @@ JPA provider (Hibernate/EclipseLink/...)
 EntityManager / Repositories / Integration tests
 ```
 
-Testcontainers có thể:
+Testcontainers handles:
 
-- Tạo và khởi động container.
-- Chờ service sẵn sàng theo cơ chế hỗ trợ.
-- Lấy JDBC URL/username/password được cấu hình.
-- Quản lý dừng/xóa container theo lifecycle test thông thường.
-- Gắn với JUnit 5 extension hoặc quản lý programmatically.
+- Creating and starting containers.
+- Waiting for service readiness via configured wait strategies.
+- Exposing generated JDBC URL, username, and password.
+- Stopping and removing containers along the test lifecycle.
+- Integrating with JUnit 5 extensions or programmatic lifecycle management.
 
-### 4.1. Một container không phải “database giả”
+### 4.1. A Container Is Not a “Fake Database”
 
-Nếu image là PostgreSQL, SQL thực thi bởi **engine PostgreSQL bên trong container**, không phải H2 chỉ bắt chước cú pháp.
+With a PostgreSQL image, SQL runs inside the **real PostgreSQL engine inside the container**, not H2 mimicking syntax.
 
-### 4.2. Điều kiện để chạy
+### 4.2. Runtime Prerequisites
 
-Máy developer hoặc CI runner cần có container runtime tương thích và quyền giao tiếp với daemon. Trên Windows, môi trường Docker Desktop/WSL2 thường phải được cấu hình phù hợp. Nếu daemon không khả dụng, test dựa vào Testcontainers có thể không khởi động được.
+Developer machines and CI runners need a compatible container runtime and permission to talk to its daemon. On Windows, Docker Desktop/WSL2 typically must be configured properly. Without an available daemon, Testcontainers tests cannot start.
 
-### 4.3. Network và cổng
+### 4.3. Networking and Ports
 
-Container thường expose một port trong container, còn Testcontainers cung cấp **host/port đã được ánh xạ động**.
+Containers expose an internal port while Testcontainers provides a **dynamically mapped host/port**.
 
-Không hard-code:
+Never hardcode:
 
 ```text
 localhost:5432
 ```
 
-trừ khi test setup của bạn thực sự cố định cổng đó. Sử dụng JDBC URL do container cung cấp để tránh xung đột với PostgreSQL local hoặc tests chạy song song.
+unless your test setup explicitly pins that port. Use the JDBC URL returned by the container to avoid colliding with local PostgreSQL or parallel test runs.
 
-### 4.4. Container lifecycle
+### 4.4. Container Lifecycle
 
 ```text
 Before tests:
@@ -259,11 +259,11 @@ After tests:
   Stop/remove disposable container
 ```
 
-Vòng đời thực tế có thể là per-class, per-suite hoặc theo một container manager khác; hãy chọn để tránh tests rò rỉ trạng thái.
+Lifecycles can be per-class, per-suite, or managed by a shared container orchestrator; pick one that prevents tests from leaking state.
 
-## 5. Chọn phiên bản Testcontainers và DBMS có chủ đích
+## 5. Choosing Testcontainers and DBMS Versions Deliberately
 
-Các examples dưới đây dùng API phổ biến của **Testcontainers Java 1.x** cho PostgreSQL:
+Examples below use common **Testcontainers Java 1.x** APIs for PostgreSQL:
 
 ```java
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -271,27 +271,27 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 ```
 
-Các major versions mới của Testcontainers có thể thay đổi module artifact, package hoặc API. Khi tích hợp thực tế, **kiểm tra tài liệu của đúng version đã khóa trong build**, không sao chép imports của ví dụ qua major version khác mà không đối chiếu.
+Newer major versions of Testcontainers may change module artifacts, packages, or APIs. When integrating into a real project, **check the documentation for the exact version pinned in your build** rather than copying imports across major versions blindly.
 
-### 5.1. Pin image version
+### 5.1. Pin the Image Version
 
-Ví dụ:
+Example:
 
 ```java
 new PostgreSQLContainer<>("postgres:16.6");
 ```
 
-Đây là image tag **minh họa**. Chọn patch version được dự án kiểm soát và có sẵn trong registry.
+This tag is **illustrative**. Pick the exact patch version controlled by your project and available in your registry.
 
-Không dùng `postgres:latest` cho test đòi hỏi reproducibility. Tag `latest` có thể đổi engine version qua các lần chạy.
+Never use `postgres:latest` for reproducible tests. The `latest` tag silently changes engine versions across runs.
 
-### 5.2. Khi cần reproducibility mạnh hơn
+### 5.2. Stronger Reproducibility
 
-Có thể pin image digest trong môi trường có chính sách image artifact phù hợp, và quản lý mirror/registry thay vì kéo image công khai tùy ý.
+Pin image digests in environments with strict artifact policies, and pull through managed mirrors/registries rather than arbitrary public pulls.
 
-### 5.3. Pin đồng bộ nhiều phiên bản
+### 5.3. Pin Versions Together
 
-Ghi rõ:
+Track:
 
 - PostgreSQL major/minor version.
 - JDBC driver version.
@@ -299,13 +299,13 @@ Ghi rõ:
 - Testcontainers version.
 - Java runtime.
 - Schema migration tool version.
-- Application properties ảnh hưởng SQL, timezone, encoding, isolation.
+- Application properties affecting SQL, timezone, encoding, and isolation.
 
-Một test thất bại sau upgrade có thể bắt nguồn từ **bất cứ thành phần nào** trong chuỗi này.
+A test failure after an upgrade can originate from **any component** in this chain.
 
-## 6. Dự án ví dụ: Catalog với PostgreSQL
+## 6. Example Project: Catalog With PostgreSQL
 
-Ta xây một mô hình đủ nhỏ để kiểm tra nhưng có những đặc điểm DB thật:
+Let's model a domain small enough to test cleanly while exercising real DB features:
 
 ```text
 Category
@@ -321,16 +321,16 @@ AuditEvent
   id, payload JSONB, occurred_at
 ```
 
-Ứng dụng cần xác nhận:
+Requirements to verify:
 
-- SKU duy nhất trong database.
-- Price không âm.
-- Product trỏ tới Category hợp lệ.
-- `@Version` xử lý stale updates.
-- Audit event dùng PostgreSQL JSONB.
-- DDL đến từ migrations chứ không được JPA tự tạo lại mỗi lần start.
+- SKU is unique in the database.
+- Price is non-negative.
+- Product points to a valid Category.
+- `@Version` rejects stale updates.
+- Audit events use PostgreSQL JSONB.
+- DDL comes from migrations rather than JPA regenerating tables on every startup.
 
-### 6.1. Category entity
+### 6.1. `Category` Entity
 
 ```java
 package com.example.catalog.domain;
@@ -364,7 +364,7 @@ public class Category {
 }
 ```
 
-### 6.2. Product entity
+### 6.2. `Product` Entity
 
 ```java
 package com.example.catalog.domain;
@@ -436,13 +436,13 @@ public class Product {
 }
 ```
 
-### 6.3. Vì sao mapping chưa đủ?
+### 6.3. Why Mapping Annotations Are Not Enough
 
-Các annotations thể hiện mapping intent. Chúng **không chứng minh** database đang dùng có `UNIQUE(sku)`, `CHECK(price >= 0)` hay sequence `product_id_seq`. Cần chạy schema migrations thật và kiểm tra constraints.
+Annotations express mapping intent. They **do not prove** the running database actually has `UNIQUE(sku)`, `CHECK(price >= 0)`, or sequence `product_id_seq`. Execute real schema migrations and test the constraints directly.
 
-## 7. Migrations PostgreSQL để tạo schema
+## 7. PostgreSQL Migrations Creating the Schema
 
-Ví dụ migration SQL:
+Illustrative migration SQL:
 
 ```sql
 CREATE TABLE categories (
@@ -484,35 +484,35 @@ CREATE INDEX idx_audit_payload
     ON audit_events USING GIN (payload);
 ```
 
-Đây là một **migration minh họa cho PostgreSQL**. Khi xây pipeline thực tế, đặt file trong thư mục migrations được công cụ lựa chọn quản lý, có phiên bản và review, ví dụ Flyway `V1__create_catalog.sql`. Nếu chia nhiều files, mỗi file cần phù hợp thứ tự phụ thuộc.
+This is an **illustrative PostgreSQL migration**. In real pipelines, place files under your chosen tool's versioned migration folder and review them—for example, Flyway `V1__create_catalog.sql`. If split across multiple files, respect dependency ordering.
 
-### 7.1. Vì sao schema này cần PostgreSQL để test?
+### 7.1. Why Does This Schema Require PostgreSQL for Testing?
 
-- `JSONB` và GIN index có ý nghĩa PostgreSQL-specific.
-- `TIMESTAMPTZ` có semantics PostgreSQL.
-- Sequence và ID strategy phải khớp.
-- Ràng buộc `CHECK` và `UNIQUE` cần kiểm tra trên DB thực.
-- Query native JSONB cần chính engine PostgreSQL.
+- `JSONB` and GIN indexes carry PostgreSQL-specific semantics.
+- `TIMESTAMPTZ` follows PostgreSQL semantics.
+- Sequences and ID strategies must align.
+- `CHECK` and `UNIQUE` constraints require verification against the real DB.
+- Native JSONB queries require the real PostgreSQL engine.
 
-### 7.2. Tắt schema generation của JPA khi test migrations
+### 7.2. Disable JPA Schema Generation When Testing Migrations
 
-Trong persistence unit hoặc runtime overrides:
+In `persistence.xml` or runtime overrides:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
 ```
 
-Nếu dùng Hibernate-specific validation:
+If using Hibernate-specific validation:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-thì `validate` là một tính năng của Hibernate, không phải action schema generation chuẩn JPA. Có thể dùng để phát hiện một số schema mismatches, nhưng không thay thế constraints/behavior integration tests.
+note that `validate` is a Hibernate feature, not a standard JPA schema-generation action. It helps catch certain schema mismatches, yet cannot replace constraint and behavior integration tests.
 
-### 7.3. Tránh hai schema owners
+### 7.3. Avoid Two Competing Schema Owners
 
-Không vừa chạy Flyway migrations, vừa cho JPA `drop-and-create` trên cùng test database nếu mục tiêu là xác nhận schema production.
+Never run Flyway migrations and then let JPA `drop-and-create` on the same test DB when your goal is testing the production schema.
 
 ```text
 Correct:
@@ -528,22 +528,22 @@ Wrong for migration contract:
     -> tests
 ```
 
-Trường hợp sai có thể xóa schema vừa được migration tạo và che lỗi migration.
+The wrong flow wipes the migration-built schema and hides migration defects.
 
-## 8. Khai báo dependencies cho Testcontainers
+## 8. Declaring Testcontainers Dependencies
 
-Với Maven hoặc Gradle, cần các nhóm dependencies tương ứng:
+For Maven or Gradle, include the corresponding dependency groups:
 
 - JUnit Jupiter.
-- Testcontainers core/JUnit Jupiter integration.
+- Testcontainers core / JUnit Jupiter integration.
 - Testcontainers PostgreSQL module.
 - PostgreSQL JDBC driver.
 - Jakarta Persistence API.
-- JPA provider như Hibernate hoặc EclipseLink.
-- Flyway hoặc Liquibase nếu test migrations.
-- Spring Boot Test nếu dùng Spring.
+- JPA provider such as Hibernate or EclipseLink.
+- Flyway or Liquibase if testing migrations.
+- Spring Boot Test if using Spring.
 
-Ví dụ **Gradle Kotlin DSL mang tính định hướng** theo module organization của Testcontainers 1.x:
+An **illustrative Gradle Kotlin DSL snippet** matching Testcontainers 1.x module layout:
 
 ```kotlin
 dependencies {
@@ -560,23 +560,23 @@ dependencies {
 }
 ```
 
-Các placeholder `<tc-version>` và `<jdbc-version>` phải thay bằng version/constraints thật theo dependency management của dự án. Không xem fragment này là build script đầy đủ: còn cần plugin, repositories, JPA provider, test runner và application dependencies.
+Replace `<tc-version>` and `<jdbc-version>` with real versions/constraints from your project's dependency management. This fragment is not a complete build script: you also need plugins, repositories, a JPA provider, a test runner, and application dependencies.
 
-### 8.1. Testcontainers major versions có thể đổi artifact
+### 8.1. Testcontainers Major Versions May Change Artifacts
 
-Trong một stack dùng Testcontainers 2.x hoặc mới hơn, artifact/module naming và package imports có thể khác so với ví dụ 1.x. Hãy dựa vào **version đang được build khóa** thay vì trộn API hai major versions.
+In a stack using Testcontainers 2.x or newer, module artifact names and package imports may differ from 1.x examples. Rely on the **exact version pinned by your build** rather than mixing APIs from two major versions.
 
-### 8.2. Vì sao không dùng version động?
+### 8.2. Why Avoid Dynamic Versions?
 
-`latest.release` hoặc image `latest` làm tests khó lặp lại giữa developer và CI. Một kết quả xanh hôm nay có thể đổi mà source không đổi.
+`latest.release` or the `latest` image tag ruins reproducibility between developers and CI. A test that passed yesterday can fail today without any source changes.
 
-### 8.3. JDBC driver là một phần contract
+### 8.3. The JDBC Driver Is Part of the Contract
 
-Mặc dù chạy đúng engine PostgreSQL, JDBC driver khác version vẫn có thể khác behavior về generated keys, timezone, JSON binding hoặc batching. Với mục tiêu tương đồng production, pin driver phù hợp.
+Even against the exact PostgreSQL engine, differing JDBC driver versions can change generated-key retrieval, timezone conversion, JSON binding, or batching. Pin the driver version matching production.
 
-## 9. JUnit 5 + Testcontainers: khung test
+## 9. JUnit 5 + Testcontainers: Test Skeleton
 
-Ví dụ dưới đây dùng **Testcontainers 1.x** và JUnit 5.
+The snippet below uses **Testcontainers 1.x** and JUnit 5.
 
 ```java
 package com.example.catalog.persistence;
@@ -610,16 +610,16 @@ class PostgreSqlContainerSmokeTest {
 }
 ```
 
-Đoạn này là **smoke test của infrastructure**, chưa phải test JPA mapping. Nó minh họa:
+This is an **infrastructure smoke test**, not yet a JPA mapping test. It illustrates:
 
-- `@Testcontainers` gắn JUnit Jupiter extension.
-- `@Container` khai báo container do extension quản lý.
-- Static container thường được dùng chung cho các test methods trong class.
-- JDBC URL được lấy từ container đang chạy.
+- `@Testcontainers` activating the JUnit Jupiter extension.
+- `@Container` declaring a container managed by the extension.
+- A `static` container typically shared across test methods in the class.
+- Obtaining the JDBC URL from the running container.
 
-### 9.1. Không hard-code host port
+### 9.1. Never Hardcode Host Ports
 
-Dùng:
+Use:
 
 ```java
 postgres.getJdbcUrl();
@@ -627,24 +627,24 @@ postgres.getUsername();
 postgres.getPassword();
 ```
 
-thay vì tự ghép `jdbc:postgresql://localhost:5432/catalog_test`.
+instead of assembling `jdbc:postgresql://localhost:5432/catalog_test`.
 
-### 9.2. Password trong ví dụ
+### 9.2. Password in the Example
 
-`local_test_password` chỉ là credential cho database test tạm, không phải production secret. Không copy production credentials vào fixture, log hoặc container configuration.
+`local_test_password` is strictly a credential for a disposable test container, not a production secret. Never copy production credentials into test fixtures, logs, or container config.
 
-### 9.3. Không cần import chưa dùng
+### 9.3. Unused Imports in the Smoke Snippet
 
-Các imports như `AfterAll` và `BeforeAll` trong snippet là cơ sở cho phiên bản tích hợp JPA ở phần sau; nếu chỉ chạy smoke test, có thể bỏ chúng. Phần trọng tâm là container lifecycle.
+Imports like `AfterAll` and `BeforeAll` set up the full JPA version in the next section; if keeping only the smoke test, omit them. The core focus is container lifecycle.
 
-## 10. Java SE JPA integration test với container thật
+## 10. Java SE JPA Integration Test With a Real Container
 
-Để có một phép thử JPA, cần kết nối `EntityManagerFactory` tới JDBC URL của container và khởi tạo schema.
+To run a JPA test, wire `EntityManagerFactory` to the container's JDBC URL and initialize the schema.
 
-Giả sử dự án có `META-INF/persistence.xml` khai báo `catalogTestPU` với entities cần test. Đoạn sau minh họa **hai bước setup**:
+Suppose the project has `META-INF/persistence.xml` defining `catalogTestPU` with the target entities. The snippet below shows **two setup steps**:
 
-1. Migrate database test.
-2. Tạo EntityManagerFactory bằng JDBC properties được override.
+1. Migrate the test database.
+2. Create `EntityManagerFactory` with overridden JDBC properties.
 
 ```java
 package com.example.catalog.persistence;
@@ -773,29 +773,29 @@ class ProductJpaContainerTest {
 }
 ```
 
-Đây là khung **để thích nghi vào project thực tế**: cần entity imports, JPA provider và `persistence.xml` đúng cấu hình. `Flyway` có thể cần database-specific plugin/module theo major version và database version đang dùng.
+Adapt this framework to your real project: include entity imports, JPA provider, and a configured `persistence.xml`. `Flyway` may require a database-specific plugin/module depending on Flyway and PostgreSQL versions.
 
-### 10.1. Vì sao đặt migrations trước EntityManagerFactory?
+### 10.1. Why Run Migrations Before Creating `EntityManagerFactory`?
 
-Để provider bootstrap trên schema có đúng bảng, sequence và constraints đã được deploy bởi migration. Nếu provider dùng `validate`, nó có thể kiểm tra một phần tương thích ngay lúc khởi tạo.
+So the provider bootstraps against a schema already containing the tables, sequences, and constraints deployed by migrations. If `validate` is enabled, it can check basic compatibility right at startup.
 
-### 10.2. Vì sao gọi flush rồi clear?
+### 10.2. Why Call `flush` Followed by `clear`?
 
-`persist` rồi `find` trong cùng persistence context có thể trả Java object từ L1 cache. `flush(); clear(); find()` giúp kiểm tra đường lưu và nạp lại. Nếu yêu cầu chứng minh SELECT vật lý, còn phải kiểm soát shared/L2 cache hoặc dùng JDBC assertion.
+`persist` followed by `find` in the same persistence context returns the managed Java object from L1 cache. `flush(); clear(); find()` verifies the write-and-reload path. If proving a physical SELECT is required, control shared/L2 cache or use JDBC assertions.
 
-### 10.3. Vì sao rollback cuối test?
+### 10.3. Why Roll Back at the End of the Test?
 
-Rollback giúp tránh để lại dữ liệu `Category#10`/`Product#...` cho test khác. Nhưng test đó chỉ chứng minh round-trip trong transaction; **không chứng minh commit visibility** cho transaction khác.
+Rolling back avoids leaving `Category#10`/`Product#...` fixtures behind for subsequent tests. However, this test only verifies roundtrip inside one transaction; it **does not prove commit visibility** to another transaction.
 
-### 10.4. Có cần tạo một PostgreSQL container cho mỗi test method?
+### 10.4. Do You Need One PostgreSQL Container Per Test Method?
 
-Không mặc nhiên. Container startup tốn chi phí. Một container dùng chung nhiều test methods có thể hợp lý nếu test data/transactions được cô lập. Nhưng nếu các tests thay đổi schema/state toàn cục, cần reset đáng tin cậy hoặc dùng database/schema riêng.
+Not by default. Container startup is expensive. Sharing one container across multiple test methods works well when test data and transactions are properly isolated. However, if tests mutate global schema or state, ensure reliable resets or use isolated databases/schemas.
 
-## 11. Spring Boot @DataJpaTest + PostgreSQL container
+## 11. Spring Boot `@DataJpaTest` + PostgreSQL Container
 
-Một cấu hình phổ biến là dùng Spring Data JPA test slice cùng Testcontainers.
+A common setup combines Spring Data JPA's test slice with Testcontainers.
 
-Ví dụ với Testcontainers 1.x và Spring Boot có `@DynamicPropertySource`:
+Example with Testcontainers 1.x and Spring Boot `@DynamicPropertySource`:
 
 ```java
 package com.example.catalog.persistence;
@@ -890,35 +890,35 @@ class ProductRepositoryPostgresTest {
 }
 ```
 
-Mẫu này dựa trên những version của Spring Boot có các annotation/packages tương ứng. Các major versions khác có thể đổi package hoặc cách auto-config. Mục đích là thể hiện **cách nối Spring Data JPA test datasource tới container thật**.
+This example matches Spring Boot versions providing those annotations/packages. Newer major releases may move packages or change auto-configuration. The goal is illustrating **how to wire Spring Data JPA's test datasource to a real container**.
 
-### 11.1. Vì sao cần @AutoConfigureTestDatabase(replace = NONE)?
+### 11.1. Why `@AutoConfigureTestDatabase(replace = NONE)`?
 
-Một `@DataJpaTest` có thể tự thay `DataSource` bằng embedded database khi một embedded driver có mặt và cấu hình test cho phép. Khi muốn test PostgreSQL container, cần bảo đảm auto-configuration **không thay datasource** thành H2 hoặc database khác.
+`@DataJpaTest` can automatically replace the `DataSource` with an embedded database when an embedded driver is on the classpath and test config permits it. To test a PostgreSQL container, ensure auto-configuration **does not swap the datasource** for H2 or another DB.
 
-### 11.2. Vai trò của @DynamicPropertySource
+### 11.2. Role of `@DynamicPropertySource`
 
-Các giá trị URL/username/password chỉ có ý nghĩa sau khi container chạy và port được map. `@DynamicPropertySource` cung cấp các properties động cho Spring test context.
+The JDBC URL, username, and password are only known after the container starts and maps its port. `@DynamicPropertySource` injects those runtime values into the Spring test context.
 
-### 11.3. Hibernate ddl-auto=validate là gì?
+### 11.3. What Is Hibernate `ddl-auto=validate`?
 
-`spring.jpa.hibernate.ddl-auto=validate` là cấu hình Spring/Hibernate, **không phải một schema generation action tiêu chuẩn của Jakarta Persistence**.
+`spring.jpa.hibernate.ddl-auto=validate` is a Spring/Hibernate setting, **not a standard Jakarta Persistence schema-generation action**.
 
-Mục đích là tránh Hibernate tự tạo/xóa schema và yêu cầu nó xác nhận một số mapping/schema tương thích. Với provider khác, cần cơ chế phù hợp.
+It stops Hibernate from creating/dropping tables while checking partial mapping/schema compatibility. For other providers, use their equivalent mechanism.
 
-### 11.4. Đảm bảo migrations thực sự được chạy
+### 11.4. Ensure Migrations Actually Executed
 
-Nếu dùng Flyway hoặc Liquibase, kiểm tra dependencies, resource locations, test profiles và thứ tự bootstrap. Đừng chỉ đặt `spring.flyway.enabled=true` rồi giả định tất cả migration files tồn tại và đã được thực thi.
+With Flyway or Liquibase, verify dependencies, resource locations, test profiles, and bootstrap ordering. Never set `spring.flyway.enabled=true` and assume all migration scripts exist and ran without verifying.
 
-### 11.5. @DataJpaTest thường rollback test transaction
+### 11.5. `@DataJpaTest` Normally Rolls Back Test Transactions
 
-Điều này phù hợp với persistence round-trip test nhưng không kiểm chứng **commit của transaction độc lập**. Với test concurrency/commit visibility, cần thiết kế transactions riêng, tránh outer rollback transaction che behavior.
+This works well for single-transaction persistence roundtrips yet does not test **independent transaction commits**. For concurrency or commit-visibility tests, orchestrate separate transactions so the outer test rollback does not mask behavior.
 
-## 12. Spring Boot @ServiceConnection: lựa chọn tích hợp khác
+## 12. Spring Boot `@ServiceConnection`: Another Integration Option
 
-Một số phiên bản Spring Boot hỗ trợ integration với Testcontainers qua `@ServiceConnection`.
+Some Spring Boot versions support Testcontainers integration via `@ServiceConnection`.
 
-Ví dụ kiểu:
+Illustrative pattern:
 
 ```java
 @Testcontainers
@@ -934,28 +934,28 @@ class ProductServiceConnectionTest {
 }
 ```
 
-`@ServiceConnection` là Spring Boot feature, không phải API JPA hay Testcontainers core. Chỉ sử dụng khi đúng Spring Boot version và đã có module hỗ trợ Testcontainers service connections.
+`@ServiceConnection` is a Spring Boot feature, not a JPA API or Testcontainers core feature. Use it only on supporting Spring Boot versions with the appropriate Testcontainers service-connection module.
 
-### 12.1. Chọn @DynamicPropertySource hay @ServiceConnection?
+### 12.1. Choosing `@DynamicPropertySource` vs. `@ServiceConnection`
 
-| Cách | Khi phù hợp | Lưu ý |
+| Approach | When Suitable | Notes |
 | --- | --- | --- |
-| `@DynamicPropertySource` | Muốn kiểm soát properties rõ | Nhiều cấu hình thủ công |
-| `@ServiceConnection` | Spring Boot hỗ trợ connection details | Phụ thuộc Spring Boot integration |
-| Java SE manual properties | Không dùng Spring | Cần tự quản lý EMF/migrations |
-| JDBC Testcontainers URL | Một số setup đơn giản | Cần biết lifecycle, naming và support đúng version |
+| `@DynamicPropertySource` | Want explicit property control | More manual wiring |
+| `@ServiceConnection` | Spring Boot supports connection details | Relies on Spring Boot integration |
+| Manual Java SE properties | Without Spring | Must manage EMF/migrations directly |
+| Testcontainers JDBC URL | Certain simple setups | Must understand lifecycle, naming, and version support |
 
-### 12.2. Không trộn mọi phương pháp nếu không cần
+### 12.2. Do Not Mix Approaches Unnecessarily
 
-Nếu đồng thời cấu hình một URL H2, một URL từ `@DynamicPropertySource` và một `@ServiceConnection` khác, khó xác định datasource thực sự được sử dụng. Chọn một chiến lược rõ, log identity của database test khi cần.
+Configuring an H2 URL, `@DynamicPropertySource`, and `@ServiceConnection` simultaneously makes it hard to tell which datasource won. Pick one clean strategy and log test DB identity when needed.
 
-## 13. Kiểm tra database thật đang được dùng
+## 13. Verify Which Database Is Actually Being Used
 
-Một lỗi cấu hình nguy hiểm là test tuyên bố dùng container nhưng thực tế nối H2 hoặc một database local cũ.
+A dangerous misconfiguration is a test claiming to run against a container while silently connecting to H2 or an old local database.
 
-### 13.1. Xác nhận JDBC metadata
+### 13.1. Verify JDBC Metadata
 
-Một test hoặc bước setup có thể lấy:
+A test or setup hook can inspect:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -969,36 +969,36 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là kiểm tra metadata, không phải benchmark hay xác nhận schema đúng. Product name có thể có format phụ thuộc driver; test nên chọn assertion phù hợp.
+This checks metadata rather than performance or schema correctness. Product name formatting can vary slightly by driver, so pick an appropriate assertion.
 
-### 13.2. Kiểm tra version khi cần
+### 13.2. Verify Version When Necessary
 
 ```java
 int major =
     metadata.getDatabaseMajorVersion();
 ```
 
-Nếu feature phụ thuộc PostgreSQL major version, pin image tag và xác nhận version thực trong test setup.
+If behavior relies on a specific PostgreSQL major version, pin the image tag and assert the runtime version during setup.
 
-### 13.3. Không chỉ kiểm tra URL string
+### 13.3. Do Not Check Only the URL String
 
-Một string bắt đầu bằng `jdbc:postgresql:` là tín hiệu cấu hình, nhưng JPA thực tế có thể dùng datasource khác nếu nhiều connection factories cùng tồn tại. Tốt nhất kiểm tra **connection thật** mà tests dùng.
+A string starting with `jdbc:postgresql:` suggests intent, yet JPA might use a different bean if multiple connection factories exist. Inspect the **actual connection** used by tests.
 
-### 13.4. Chú ý database/schema hiện hành
+### 13.4. Check Current Database and Schema
 
-Trong PostgreSQL:
+In PostgreSQL:
 
 ```sql
 SELECT current_database(), current_schema();
 ```
 
-Hữu ích khi schema không nằm ở `public` hoặc tests dùng `search_path` tùy chỉnh. Test đã nối đúng PostgreSQL nhưng sai schema vẫn có thể đọc nhầm bảng.
+Helpful when schemas live outside `public` or tests alter `search_path`. Connecting to the right PostgreSQL instance in the wrong schema can still read wrong tables.
 
-## 14. Kiểm thử schema migrations thực sự chạy được
+## 14. Testing That Schema Migrations Truly Execute
 
-Container là môi trường phù hợp để test database **từ trạng thái rỗng**.
+Containers provide the right environment to test a database **from an empty state**.
 
-### 14.1. Quy trình chuẩn
+### 14.1. Standard Flow
 
 ```text
 Start empty PostgreSQL container
@@ -1016,19 +1016,19 @@ Execute CRUD and constraints tests
 Assert current schema contract
 ```
 
-### 14.2. Không lấy DDL Hibernate làm nguồn sự thật nếu production dùng migrations
+### 14.2. Never Treat Hibernate DDL as Source of Truth When Production Uses Migrations
 
-Nếu production deploy bằng Flyway:
+If production deploys via Flyway:
 
 ```text
 Production schema owner = Flyway migrations
 ```
 
-thì test cũng nên chạy Flyway migrations. Nếu test để Hibernate tự `create`, nó có thể sinh đúng bảng theo annotations mới dù migration production đã quên thêm cột.
+then tests must run Flyway migrations too. Letting Hibernate auto-`create` builds tables matching new entity annotations even when production migrations forgot a column.
 
-### 14.3. Migration order matters
+### 14.3. Migration Order Matters
 
-Ví dụ:
+Example:
 
 ```text
 V1__create_categories.sql
@@ -1038,33 +1038,33 @@ V4__add_product_constraints.sql
 V5__create_audit_events.sql
 ```
 
-Khi test bắt đầu từ DB trắng và chạy toàn bộ phiên bản, có thể phát hiện thiếu bảng, cú pháp không tương thích hoặc migration phụ thuộc sai thứ tự.
+Running the full migration chain from an empty DB catches missing tables, dialect syntax errors, and broken dependency ordering.
 
-### 14.4. Test nâng cấp từ schema cũ
+### 14.4. Testing Upgrades From an Older Schema
 
-Chạy migrations từ DB trắng **không đủ** để chứng minh upgrade một DB có dữ liệu cũ an toàn.
+Running migrations from an empty DB **is not enough** to prove upgrading a populated production DB is safe.
 
-Một test khác nên:
+A dedicated upgrade test should:
 
-1. Tạo schema phiên bản cũ.
-2. Chèn fixture dữ liệu phiên bản cũ.
-3. Chạy migrations mới.
-4. Xác nhận dữ liệu không bị mất và constraints/queries phù hợp.
-5. Test application code mới trên schema nâng cấp.
+1. Build the older schema version.
+2. Seed historical data fixtures.
+3. Run the new migrations.
+4. Assert existing data remains intact and constraints/queries work.
+5. Exercise current application code against the upgraded schema.
 
-### 14.5. Migrations và transaction
+### 14.5. Migrations and Transactions
 
-Một số DDL có transaction/lock behavior riêng theo DBMS. Container PostgreSQL cho thấy behavior gần engine thật hơn in-memory DB, nhưng test vẫn cần mô phỏng dữ liệu/locks thích hợp.
+Some DDL statements have DBMS-specific transaction and locking behaviors. A PostgreSQL container surfaces engine behavior far better than in-memory DBs, though tests still need realistic data/lock setups.
 
-## 15. Test FK, UNIQUE và CHECK trên PostgreSQL thật
+## 15. Testing FKs, `UNIQUE`, and `CHECK` on Real PostgreSQL
 
-Một entity hợp lệ không chứng minh database constraints tồn tại. Hãy test **các điều kiện bị cấm**.
+Saving a valid entity does not prove database constraints exist. Test **forbidden inputs**.
 
-### 15.1. FK
+### 15.1. Foreign Keys
 
-Tạo Product với `category_id` không tồn tại bằng SQL/JPA và kiểm tra database từ chối.
+Attempt to create a Product referencing a nonexistent `category_id` via SQL or JPA and verify the database rejects it.
 
-Nếu muốn kiểm tra **DB constraint** độc lập Bean Validation/ORM, có thể dùng JDBC:
+To test the **DB constraint** independently of Bean Validation and ORM behavior, use JDBC:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -1086,42 +1086,42 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn code cần imports JDBC, datasource đã cấu hình và transaction/test cleanup phù hợp. PostgreSQL sẽ từ chối FK nếu constraint hiện hữu và được kiểm tra ngay; nếu constraint là deferred, lỗi có thể đến ở commit.
+This snippet needs JDBC imports, a configured datasource, and clean transaction/cleanup handling. PostgreSQL rejects the FK immediately if active; if deferred, failure arrives at commit.
 
-### 15.2. UNIQUE
+### 15.2. `UNIQUE`
 
-Tạo hai Products cùng SKU:
+Create two Products with the same SKU:
 
 ```text
 Product A: sku = "KB-100"
 Product B: sku = "KB-100"
 ```
 
-Chỉ check repository `existsBySku` trước khi insert **không bảo đảm** chống concurrent writes. Test database unique constraint sẽ kiểm chứng cơ chế cuối.
+Calling repository `existsBySku` before inserting **cannot stop concurrent writes**. Testing the DB unique constraint verifies the final safeguard.
 
-### 15.3. CHECK
+### 15.3. `CHECK`
 
 ```sql
 CONSTRAINT ck_product_price CHECK (price >= 0)
 ```
 
-nên từ chối giá âm ngay cả khi một writer không đi qua `Product.changePrice()`.
+must reject negative prices even if a writer bypasses `Product.changePrice()`.
 
-### 15.4. CHECK và NULL
+### 15.4. `CHECK` and `NULL`
 
-`CHECK(price >= 0)` không tự thay thế `NOT NULL`. Trong SQL, biểu thức CHECK trả UNKNOWN có thể không bị từ chối; cần cả hai constraints nếu quy tắc là “có giá và không âm”.
+`CHECK(price >= 0)` does not replace `NOT NULL`. In SQL, a CHECK evaluating to `UNKNOWN` is not rejected; combine both constraints when “present and non-negative” is required.
 
-### 15.5. Tại sao không chỉ assert lỗi của JPA flush?
+### 15.5. Why Not Only Assert Failures at JPA `flush()`?
 
-Bean Validation có thể ném trước khi gửi JDBC SQL. Nếu muốn chứng minh **DB constraint** thật sự tồn tại, cần kiểm thử phù hợp với layer đó.
+Bean Validation can throw before sending JDBC SQL. To prove the **DB constraint** exists, write tests exercising the DB layer directly.
 
-### 15.6. Deferred constraints
+### 15.6. Deferred Constraints
 
-Một số constraints có thể được kiểm tra tại transaction commit, không phải flush. Test nên biết schema semantics và đặt assertion đúng điểm.
+Some constraints defer enforcement until transaction commit rather than flush. Understand schema semantics and assert around the right boundary.
 
-## 16. Test JSONB và native SQL theo dialect
+## 16. Testing JSONB and Dialect-Specific Native SQL
 
-Mô hình AuditEvent dùng:
+`AuditEvent` uses:
 
 ```sql
 CREATE TABLE audit_events (
@@ -1131,7 +1131,7 @@ CREATE TABLE audit_events (
 );
 ```
 
-Ta có thể kiểm tra trực tiếp PostgreSQL:
+Direct PostgreSQL check:
 
 ```sql
 INSERT INTO audit_events (
@@ -1151,16 +1151,16 @@ FROM audit_events
 WHERE payload @> '{"eventType":"PAYMENT"}'::jsonb;
 ```
 
-### 16.1. Vì sao cần PostgreSQL thật?
+### 16.1. Why Is Real PostgreSQL Needed?
 
-- Operator `@>` là PostgreSQL JSONB containment semantics.
-- `::jsonb` cast là cú pháp PostgreSQL.
-- JSON path/index behavior là PostgreSQL-specific.
-- Query planner dùng GIN index theo semantics thật.
+- The `@>` containment operator has PostgreSQL JSONB semantics.
+- The `::jsonb` cast is PostgreSQL syntax.
+- JSON path and index operators are PostgreSQL-specific.
+- The query planner uses GIN indexes under real semantics.
 
-### 16.2. JPA native SQL test
+### 16.2. JPA Native SQL Tests
 
-Ví dụ với parameters, tốt hơn tránh nối JSON literal từ request:
+Parameterized query avoiding concatenating request JSON literals:
 
 ```java
 List<?> ids = em.createNativeQuery(
@@ -1177,73 +1177,73 @@ List<?> ids = em.createNativeQuery(
 .getResultList();
 ```
 
-Named parameters trong native SQL có thể phụ thuộc provider support. Test cần dùng cú pháp parameter được provider/version hỗ trợ; với portability JDBC, có thể dùng `PreparedStatement` và positional placeholders theo driver.
+Named-parameter support in native SQL can depend on provider support. Use parameter styles supported by your provider/version; for JDBC portability, `PreparedStatement` with positional placeholders works reliably.
 
-### 16.3. JSON mapping sang Java
+### 16.3. JSON Mapping to Java
 
-Nếu entity dùng Hibernate-specific JSON mapping như `@JdbcTypeCode(SqlTypes.JSON)`, test với PostgreSQL container là cách tốt để xác nhận provider type binding/reading. Đây là **Hibernate extension**, không phải toàn bộ behavior portable của Jakarta Persistence.
+If entities use Hibernate-specific JSON mappings like `@JdbcTypeCode(SqlTypes.JSON)`, testing against a PostgreSQL container validates provider type binding and reading. Note this is a **Hibernate extension**, not portable Jakarta Persistence behavior.
 
-### 16.4. Test không chỉ query pass
+### 16.4. Test Beyond “Query Didn't Throw”
 
-Cần kiểm tra:
+Verify:
 
-- Serialize object Java thành JSON storage.
-- Deserialize lại sau `flush/clear`.
-- Truy vấn theo thuộc tính JSON.
-- NULL handling.
-- Query với nested fields/arrays.
-- Index behavior khi cần performance testing riêng.
+- Serializing Java objects to JSON storage.
+- Deserializing back after `flush/clear`.
+- Querying by JSON properties.
+- Handling `NULL` values.
+- Querying nested fields and arrays.
+- Index behavior in dedicated performance tests.
 
-## 17. Precision, scale, timezone và locale
+## 17. Precision, Scale, Timezone, and Locale
 
-Hệ thống thương mại thường quan tâm hơn chỉ “INSERT có thành công?”.
+Business systems care about more than “did `INSERT` succeed?”
 
-### 17.1. BigDecimal
+### 17.1. `BigDecimal`
 
-Một field:
+A field:
 
 ```java
 @Column(precision = 14, scale = 2)
 private BigDecimal price;
 ```
 
-nên được test bằng các giá trị:
+should be tested with:
 
 ```text
 0.00
 19.99
-123456789012.34 (nếu phù hợp precision)
-Số có hơn hai chữ số thập phân
-Giá trị vượt precision
+123456789012.34 (matching precision)
+Numbers with more than two fractional digits
+Values exceeding precision
 ```
 
-Quy tắc rounding/rejection có thể khác giữa DBMS và driver. Khi test mapping, phải round-trip qua DB và khẳng định **giá trị thực nhận** theo policy đã định.
+Rounding and rejection rules differ across DBMSs and drivers. Round-trip through the DB and assert **actual retrieved values** match policy.
 
 ### 17.2. Timezone
 
-PostgreSQL `TIMESTAMPTZ` biểu diễn thời điểm thời gian với semantics khác “local timestamp” không timezone. Ứng dụng dùng `Instant`, `OffsetDateTime` hoặc `LocalDateTime` phải có policy rõ.
+PostgreSQL `TIMESTAMPTZ` represents instants in time differently from timezone-less local timestamps. Applications using `Instant`, `OffsetDateTime`, or `LocalDateTime` need explicit policies.
 
-Test nên xác nhận:
+Tests should confirm:
 
-- UTC instant được bảo toàn.
-- Session timezone không làm đổi meaning ngoài ý định.
-- Chuyển đổi Java ↔ JDBC ↔ DB đúng.
-- Date-only không tự bị chuyển như timestamp.
+- UTC instants round-trip accurately.
+- Session timezone changes do not unexpectedly shift meanings.
+- Java ↔ JDBC ↔ DB conversions agree.
+- Date-only values are not accidentally shifted like timestamps.
 
-### 17.3. Collation và case sensitivity
+### 17.3. Collation and Case Sensitivity
 
-Đối với SKU/email/username, hỏi:
+For SKUs, emails, and usernames, ask:
 
-- `"ABC"` và `"abc"` có được coi trùng không?
-- Case sensitivity trong `ORDER BY` thế nào?
-- Dấu tiếng Việt có ảnh hưởng sort/collation?
-- Database có functional/partial unique index không?
+- Do `"ABC"` and `"abc"` collide?
+- How does `ORDER BY` sort case?
+- How do Vietnamese diacritics affect sorting and collation?
+- Does the DB use functional or partial unique indexes?
 
-Một H2 test có thể cho kết quả khác PostgreSQL cấu hình collation production.
+H2 defaults can differ from production PostgreSQL collation settings.
 
 ### 17.4. Encoding
 
-Test với dữ liệu:
+Test strings like:
 
 ```text
 Bàn phím cơ
@@ -1252,15 +1252,15 @@ Café
 emoji 🎹
 ```
 
-Nếu domain cho phép Unicode, cần xác nhận JDBC/DB encoding và column constraints không phá dữ liệu.
+When Unicode is supported, confirm JDBC/DB encoding and column constraints preserve characters intact.
 
-### 17.5. Pin timezone và locale khi cần
+### 17.5. Pin Timezone and Locale Intentionally
 
-Để tránh flaky tests, xác định rõ timezone của JVM, JDBC/session và DB. Nhưng đừng chỉ pin một timezone duy nhất nếu ứng dụng phải hoạt động với nhiều timezone; cần thêm boundary cases.
+To avoid flaky tests, control JVM, JDBC/session, and DB timezones explicitly. Still, do not test only one timezone if production serves multiple timezones—add boundary cases.
 
-## 18. IDENTITY và SEQUENCE khác nhau theo DBMS
+## 18. `IDENTITY` and `SEQUENCE` Differ by DBMS
 
-JPA định nghĩa:
+JPA defines:
 
 ```java
 @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -1268,15 +1268,15 @@ JPA định nghĩa:
 @GeneratedValue(strategy = GenerationType.TABLE)
 ```
 
-Nhưng DBMS cụ thể có capabilities khác nhau.
+Yet specific DBMSs differ in capabilities.
 
-### 18.1. PostgreSQL sequence
+### 18.1. PostgreSQL Sequence
 
 ```sql
 CREATE SEQUENCE product_id_seq START WITH 1;
 ```
 
-Với:
+With:
 
 ```java
 @SequenceGenerator(
@@ -1291,11 +1291,11 @@ Với:
 private Long id;
 ```
 
-provider cần sequence matching như kỳ vọng.
+the provider expects a matching sequence definition.
 
-### 18.2. Vì sao không chỉ test ID non-null?
+### 18.2. Why Not Only Assert `id != null`?
 
-Provider có thể cấp ID trước INSERT. Test nên:
+The provider may allocate an ID prior to `INSERT`. Tests should do:
 
 ```java
 em.persist(product);
@@ -1308,21 +1308,21 @@ em.clear();
 assertNotNull(em.find(Product.class, id));
 ```
 
-### 18.3. Sequence gaps là bình thường
+### 18.3. Sequence Gaps Are Normal
 
-Sequence values có thể không rollback khi transaction rollback. Vì vậy một test “IDs phải liên tiếp 101,102,103” dễ sai giả định khi chạy thật.
+Sequences typically do not roll back when transactions roll back. Tests assuming consecutive IDs like `101, 102, 103` break easily under real execution.
 
-### 18.4. JDBC batching
+### 18.4. JDBC Batching
 
-Hibernate có thể giới hạn batching INSERT với IDENTITY trong một số mapping, trong khi SEQUENCE có thể cho chiến lược batching khác.
+Hibernate may disable/limit `INSERT` batching with `IDENTITY` in certain mappings, whereas `SEQUENCE` permits different batching strategies.
 
-Test DBMS thật giúp xác định SQL behavior của provider + driver, nhưng performance cần đo trong workload đại diện.
+Testing against the real DBMS validates provider + driver SQL behavior, while throughput must be measured under representative workloads.
 
-## 19. Flush, clear và dữ liệu thật
+## 19. Flush, Clear, and Real Persisted Data
 
-Một test JPA có thể bị đánh lừa bởi first-level cache.
+JPA tests are easily fooled by the first-level cache.
 
-### 19.1. Test yếu
+### 19.1. Weak Test
 
 ```java
 em.persist(product);
@@ -1333,9 +1333,9 @@ Product loaded =
 assertEquals(product.getSku(), loaded.getSku());
 ```
 
-Trong cùng persistence context, `loaded` có thể là chính managed entity `product`.
+Within the same persistence context, `loaded` may simply be the same managed `product` instance.
 
-### 19.2. Test tốt hơn
+### 19.2. Better Test
 
 ```java
 em.persist(product);
@@ -1350,26 +1350,26 @@ Product loaded = em.find(Product.class, id);
 assertEquals("KB-101", loaded.getSku());
 ```
 
-### 19.3. Nhưng L2 vẫn có thể tham gia
+### 19.3. Yet L2 Cache Can Still Intervene
 
-`clear()` chỉ detach L1 managed entities. Nếu shared/L2 cache bật, `find` vẫn có thể lấy state từ L2 mà không thực hiện SQL SELECT.
+`clear()` only detaches L1 managed entities. If L2 shared cache is enabled, `find` may still hydrate from L2 without emitting SQL SELECT.
 
-Nếu mục tiêu cụ thể là **database read path**, có thể:
+When targeting the **database read path**, consider:
 
-- Tắt shared cache trong persistence unit test.
-- Dùng `CacheRetrieveMode.BYPASS` khi phù hợp.
-- Đọc bằng JDBC để kiểm tra physical representation.
-- Đo SQL executions qua JDBC instrumentation.
+- Disabling shared cache in the test persistence unit.
+- Using `CacheRetrieveMode.BYPASS` where appropriate.
+- Inspecting physical DB state via JDBC.
+- Measuring SQL executions via JDBC instrumentation.
 
-### 19.4. Flush không phải commit
+### 19.4. `flush` Is Not `commit`
 
-`em.flush()` đồng bộ DML trong transaction nhưng vẫn có thể rollback. Khi test yêu cầu committed state, cần transaction commit và reader transaction mới.
+`em.flush()` sends DML within the active transaction, which can still roll back. When testing committed state, commit the write transaction and read in a new transaction.
 
-## 20. Transaction isolation không được test bằng một EntityManager
+## 20. Transaction Isolation Cannot Be Tested With One `EntityManager`
 
-Một test cùng một `EntityManager` không thể mô phỏng đúng hai actors cạnh tranh.
+A single `EntityManager` cannot simulate two competing actors.
 
-### 20.1. Sơ đồ hai transactions
+### 20.1. Two-Transaction Diagram
 
 ```text
 Transaction A / EntityManager A
@@ -1387,11 +1387,11 @@ Transaction A
        +-- Optimistic lock conflict
 ```
 
-### 20.2. Vì sao cần database thật?
+### 20.2. Why Is a Real Database Needed?
 
-Optimistic locking liên quan JPA provider version checks và SQL UPDATE row counts; transaction isolation/locking còn phụ thuộc engine. Test trên PostgreSQL container giúp quan sát behavior PostgreSQL thật.
+Optimistic locking involves JPA provider version predicates and SQL `UPDATE` row counts; isolation and locking also depend on the engine. Testing in a PostgreSQL container surfaces real PostgreSQL behavior.
 
-### 20.3. Mô hình JUnit test hai EntityManagers
+### 20.3. Two-`EntityManager` JUnit Skeleton
 
 ```java
 EntityManager a = emf.createEntityManager();
@@ -1428,27 +1428,27 @@ try {
 }
 ```
 
-Đây là **khung ý tưởng**, cần setup Product đã committed, cấu hình `@Version` và tách transaction lifecycle đúng. Việc ngoại lệ xuất hiện ở `flush` hay `commit` có thể khác; assertion tổng quát `RuntimeException` trong ví dụ chỉ minh họa, test thực tế nên kiểm tra exception category/cause theo provider/version.
+This is a **conceptual skeleton** requiring a committed Product fixture, `@Version` mapping, and clean transaction lifecycle setup. Whether the exception fires at `flush` or `commit` varies; asserting broad `RuntimeException` here is illustrative only—real tests should check provider-specific exception categories and causes.
 
-### 20.4. Không coi conflict xảy ra trong mọi thời điểm
+### 20.4. Do Not Assume Conflicts Occur Identically Under All Timings
 
-Nếu A lấy lock hoặc provider flush khác thứ tự, behavior có thể thay đổi. Test concurrency phải kiểm soát timing và conditions, không chỉ chạy hai threads rồi hy vọng race xuất hiện.
+If A acquires a lock or flushes in a different order, behavior shifts. Concurrency tests must control timing and preconditions explicitly rather than firing two threads and hoping a race happens.
 
-### 20.5. Không chỉ test optimistic locking
+### 20.5. Test Beyond Optimistic Locking
 
-Có thể cần test:
+You may also need tests for:
 
 - Pessimistic lock waits.
 - Deadlocks.
 - Unique constraint races.
 - Isolation visibility.
 - Atomic conditional updates.
-- Transaction timeout/retry.
-- Referential integrity dưới concurrency.
+- Transaction timeouts and retries.
+- Referential integrity under concurrency.
 
-## 21. Test pessimistic locking trên DBMS thật
+## 21. Testing Pessimistic Locking on a Real DBMS
 
-JPA có lock modes chuẩn:
+JPA provides standard lock modes:
 
 ```java
 Product p = em.find(
@@ -1458,9 +1458,9 @@ Product p = em.find(
 );
 ```
 
-Nhưng actual SQL, lock compatibility và timeout semantics phụ thuộc DBMS/provider.
+Yet actual SQL, lock compatibility, and timeout semantics depend on DBMS and provider.
 
-### 21.1. Kịch bản
+### 21.1. Scenario
 
 ```text
 T1: SELECT product FOR UPDATE
@@ -1473,70 +1473,70 @@ T1: commit or rollback
 T2: outcome inspected
 ```
 
-### 21.2. Thiết kế test concurrency đúng
+### 21.2. Proper Concurrency Test Design
 
-- Hai EntityManagers và hai independent connections.
-- Hai transactions thực sự độc lập.
-- Đồng bộ với `CountDownLatch`/`CyclicBarrier` thay vì `Thread.sleep` làm đồng hồ.
-- Có timeouts để tránh test treo vô hạn.
-- Khởi tạo committed fixture trước khi bắt đầu.
-- Kiểm soát DB isolation/lock timeout policy.
-- Đọc trạng thái committed cuối cùng để xác minh correctness.
+- Two `EntityManager`s and two independent connections.
+- Two genuinely independent transactions.
+- Synchronize via `CountDownLatch`/`CyclicBarrier` instead of `Thread.sleep` timers.
+- Bounded timeouts to prevent indefinite hangs.
+- Seed committed fixtures before starting.
+- Explicit DB isolation and lock-timeout settings.
+- Read final committed state to verify correctness.
 
-### 21.3. Không test bằng REQUIRES_NEW tùy tiện trong outer rollback transaction
+### 21.3. Never Use `REQUIRES_NEW` Recklessly Inside an Outer Rollback Test Transaction
 
-Trong Spring, test method có `@Transactional` có thể giữ một connection/lock khiến inner `REQUIRES_NEW` chờ trên chính fixture mà outer test đang giữ. Dùng transaction orchestration rõ và tránh deadlock do thiết kế test.
+In Spring, an `@Transactional` test method can hold a connection or row lock, blocking an inner `REQUIRES_NEW` call on the fixture held by the outer test. Use explicit transaction orchestration to avoid self-inflicted deadlocks.
 
-### 21.4. Có nên assert thời gian lock bằng milliseconds cố định?
+### 21.4. Should Lock Durations Be Asserted to Strict Milliseconds?
 
-Không nên đặt ngưỡng quá sát vì CI scheduling biến động. Quan sát trạng thái wait/timeout theo contract với ngưỡng hợp lý và đồng bộ deterministically.
+Avoid overly tight thresholds because CI scheduling fluctuates. Verify wait/timeout states per contract using reasonable bounds and deterministic synchronization.
 
-## 22. Transaction isolation và hiện tượng đọc
+## 22. Transaction Isolation and Read Phenomena
 
-Những hiện tượng phổ biến:
+Common phenomena:
 
-- Dirty read.
-- Non-repeatable read.
-- Phantom read.
-- Serialization failure.
-- Lock wait/deadlock.
+- Dirty reads.
+- Non-repeatable reads.
+- Phantom reads.
+- Serialization failures.
+- Lock waits and deadlocks.
 
-JDBC/JPA sử dụng các isolation settings của DBMS/connection/transaction manager. **Không có một mức mặc định chung cho mọi DBMS**, và các chi tiết thực thi có thể khác ngay khi tên isolation giống nhau.
+JDBC/JPA relies on DBMS, connection, and transaction manager isolation settings. **There is no universal default across all DBMSs**, and implementations differ even under identical isolation level names.
 
-### 22.1. Ví dụ read committed
+### 22.1. Read Committed Example
 
 ```text
-T1: update Product price; not commit yet
-T2: SELECT Product price
+T1: updates Product price; not committed yet
+T2: SELECTs Product price
 
 T2 under READ COMMITTED:
-  should not see T1 uncommitted value
+  must not see T1's uncommitted value
 ```
 
-Trên PostgreSQL mặc định, dirty read không được phép. Test H2 không phải là bằng chứng đầy đủ về tất cả locking/isolation effects PostgreSQL khi có concurrency.
+By default on PostgreSQL, dirty reads are disallowed. H2 tests do not provide full proof of PostgreSQL locking/isolation behavior under concurrency.
 
-### 22.2. Repeatable read và snapshot
+### 22.2. Repeatable Read and Snapshots
 
-Nếu business phụ thuộc một snapshot nhất quán qua nhiều queries, test phải kiểm tra actual isolation behavior. Không tự suy rằng `@Transactional` mặc định cho repeatable reads.
+If business logic relies on a consistent snapshot across multiple queries, verify actual isolation behavior directly. Never assume `@Transactional` gives repeatable reads automatically.
 
 ### 22.3. Serializable
 
-Serializable isolation có thể phát sinh serialization failures cần retry toàn transaction. A database container giúp kiểm thử behavior engine thật, nhưng concurrency harness phải tạo lịch thực thi dẫn tới tình huống đó.
+Serializable isolation can raise serialization failures requiring full-transaction retries. A real database container lets you verify engine behavior once the concurrency harness drives an execution schedule triggering that conflict.
 
-### 22.4. Đọc dữ liệu sau commit
+### 22.4. Reading Data After Commit
 
-Một test làm:
+A test doing:
 
 ```text
 T1: persist + flush, not committed
 T2: find -> null
 ```
 
-không chứng minh persist thất bại. T2 có thể không thấy uncommitted data theo isolation. Muốn test commit visibility, cho T1 commit trước rồi T2 đọc.
+does not prove `persist` failed. Under proper isolation, T2 cannot see uncommitted writes. To test commit visibility, commit T1 first and then read from T2.
 
-## 23. Test unique race condition
+## 23. Testing Unique Race Conditions
 
-Hai requests tạo cùng SKU:
+Two requests creating the same SKU concurrently:
 
 ```text
 T1: SELECT exists sku="KB-999" -> false
@@ -1546,33 +1546,33 @@ T1: INSERT sku="KB-999"
 T2: INSERT sku="KB-999"
 
 Commit behavior:
-  one committed row if UNIQUE(sku) enforced
+  one committed row if UNIQUE(sku) is enforced
   other transaction conflicts/fails
 ```
 
-### 23.1. Tại sao service check chưa đủ?
+### 23.1. Why Are Service-Level Pre-Checks Insufficient?
 
-`SELECT exists` chỉ cho biết trạng thái tại thời điểm đọc. Hai transactions đồng thời có thể cùng thấy chưa tồn tại.
+`SELECT exists` reports only a point-in-time snapshot. Two concurrent transactions can both observe absence simultaneously.
 
-### 23.2. Database constraint bảo vệ cuối
+### 23.2. Database Constraints Provide the Final Safeguard
 
-`UNIQUE(sku)` thực sự ngăn trạng thái committed có hai rows với SKU giống nhau theo uniqueness semantics của DB.
+`UNIQUE(sku)` physically guarantees committed rows cannot hold duplicate SKUs per DB uniqueness rules.
 
-### 23.3. Test phải kiểm tra final DB state
+### 23.3. Tests Must Inspect Final DB State
 
-Không chỉ assert một exception. Kiểm tra:
+Never assert only an exception. Verify:
 
-- Có đúng một committed SKU.
-- Không có partial dữ liệu liên quan sai.
-- Transaction thất bại được rollback.
-- Application trả error category phù hợp.
-- Retry/idempotency policy có chủ đích.
+- Strictly one committed SKU exists.
+- No orphaned partial related rows exist.
+- The failed transaction rolled back cleanly.
+- The application returns the right error category.
+- Retry/idempotency policies behave intentionally.
 
-### 23.4. Không chạy hai transaction trên cùng connection
+### 23.4. Never Run Two Transactions on One Shared Connection
 
-Muốn test concurrency phải dùng separate DB transactions/connections. Một shared `EntityManager` không thread-safe và không nên chia sẻ giữa các worker threads.
+Concurrency tests require separate DB transactions and connections. A shared `EntityManager` is not thread-safe and must never be shared across worker threads.
 
-## 24. @Version và thời điểm phát hiện conflict
+## 24. `@Version` and Conflict Detection Timing
 
 Mapping:
 
@@ -1582,7 +1582,7 @@ Mapping:
 private Long version;
 ```
 
-Provider có thể dùng SQL giống:
+The provider emits SQL similar to:
 
 ```sql
 UPDATE products
@@ -1592,25 +1592,25 @@ WHERE id = 101
   AND version = 5;
 ```
 
-Nếu row đã được transaction khác cập nhật version 6, operation có thể ảnh hưởng 0 rows và dẫn tới optimistic lock exception.
+If another transaction already updated `version` to `6`, the operation affects `0` rows and triggers an optimistic lock exception.
 
-### 24.1. SQL chỉ để minh họa
+### 24.1. SQL Is Illustrative Only
 
-Cú pháp và statement order thực tế phụ thuộc JPA provider, dialect và mapping.
+Exact syntax and statement ordering depend on JPA provider, dialect, and mapping.
 
-### 24.2. Khi nào exception xuất hiện?
+### 24.2. When Does the Exception Surface?
 
-Có thể tại `flush` hoặc `commit`; trong JTA/Spring có thể được wrap bởi transaction/runtime exceptions.
+At `flush` or `commit`; in JTA/Spring, it may be wrapped in transaction or runtime exceptions.
 
-### 24.3. Tại sao database container giúp?
+### 24.3. Why Does a Database Container Help?
 
-Nó kiểm tra tương tác thực giữa provider, JDBC driver, transaction isolation và update row counts trên DBMS đích.
+It verifies real interactions among the JPA provider, JDBC driver, transaction isolation, and updated row counts on the target DBMS.
 
-### 24.4. Không dùng cache để tạo hai versions giả
+### 24.4. Do Not Use Cache to Fabricate Two Versions
 
-Hai biến được load trong cùng persistence context thường là cùng instance, không tạo conflict thực. Cần hai EntityManagers/transactions độc lập.
+Two variables loaded in the same persistence context point to the same instance and never conflict. Use two independent `EntityManager`s/transactions.
 
-## 25. Test database-specific indexes và execution plan
+## 25. Testing Database-Specific Indexes and Execution Plans
 
 PostgreSQL index:
 
@@ -1619,22 +1619,22 @@ CREATE INDEX idx_product_category
 ON products(category_id);
 ```
 
-Hoặc GIN index trên JSONB:
+Or GIN index on JSONB:
 
 ```sql
 CREATE INDEX idx_audit_payload
 ON audit_events USING GIN (payload);
 ```
 
-### 25.1. Có thể kiểm thử index tồn tại
+### 25.1. You Can Verify Index Existence
 
-Kiểm tra catalog metadata hoặc thử query/schema introspection trên PostgreSQL container.
+Inspect catalog metadata or run schema queries against the PostgreSQL container.
 
-### 25.2. Index tồn tại không nghĩa optimizer luôn dùng
+### 25.2. An Index Existing Does Not Mean the Optimizer Always Uses It
 
-Với 10 rows trong test database, PostgreSQL có thể chọn sequential scan vì đó là plan rẻ nhất. Không assert “EXPLAIN phải chứa Index Scan” trong mọi dataset nếu index selection không phải contract chắc chắn.
+With 10 rows in a test database, PostgreSQL often prefers a sequential scan because it is cheapest. Never assert “EXPLAIN must show Index Scan” on tiny fixtures where index selection isn't guaranteed.
 
-### 25.3. EXPLAIN ANALYZE
+### 25.3. `EXPLAIN ANALYZE`
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1643,15 +1643,15 @@ FROM products
 WHERE category_id = 10;
 ```
 
-có thể giúp hiểu plan và buffers khi có workload phù hợp. Tuy nhiên performance container nhỏ không phản ánh production indexes, thống kê và dữ liệu lớn.
+illuminates execution plans and buffer activity on realistic datasets. Small-container timings, however, do not mirror production index behavior, statistics, or large data volumes.
 
-### 25.4. Khi cần performance parity hơn
+### 25.4. When Higher Performance Parity Is Needed
 
-Dùng tập dữ liệu đại diện, ANALYZE/statistics, indexes production và phần cứng/network đủ tương đồng. Container integration test với vài fixtures chủ yếu kiểm tra **khả năng chạy và correctness**, không phải production p99.
+Use representative datasets, updated `ANALYZE` statistics, production indexes, and comparable hardware/networking. Small-fixture container integration tests primarily verify **executability and correctness**, not production p99.
 
-## 26. Thử nghiệm trên nhiều DBMS khi sản phẩm hỗ trợ nhiều DB
+## 26. Testing Across Multiple DBMSs When Multi-DB Is Supported
 
-Nếu sản phẩm tuyên bố chạy trên PostgreSQL và MySQL, cần ít nhất một test matrix:
+If a product claims support for both PostgreSQL and MySQL, maintain at least a test matrix:
 
 ```text
 Shared contract tests
@@ -1661,28 +1661,28 @@ Shared contract tests
         +--> MySQL container
 ```
 
-### 26.1. Tách domain tests và DB-specific tests
+### 26.1. Separate Portable Tests From DB-Specific Tests
 
-- Common JPA CRUD contract tests chạy trên cả hai DB.
-- PostgreSQL JSONB tests chỉ chạy PostgreSQL.
-- MySQL-specific SQL tests chỉ chạy MySQL.
-- Migrations có SQL riêng theo DBMS nếu sản phẩm thực sự hỗ trợ đa DB.
+- Common JPA CRUD contract tests run against both DBs.
+- PostgreSQL JSONB tests run only on PostgreSQL.
+- MySQL-specific SQL tests run only on MySQL.
+- Maintain DBMS-specific migration scripts if true multi-DB support is promised.
 
-### 26.2. Đừng giả định chung một migration SQL cho mọi DB
+### 26.2. Do Not Assume One Migration SQL Script Fits All DBs
 
-`SERIAL`, `IDENTITY`, generated columns, JSON types, DDL clauses và index definitions có thể khác. Portability cần được thiết kế và kiểm thử.
+`SERIAL`, `IDENTITY`, generated columns, JSON types, DDL syntax, and index definitions vary across engines. Cross-DB portability must be explicitly designed and tested.
 
-### 26.3. Một container không chứng minh mọi DBMS
+### 26.3. One Container Does Not Prove Every DBMS
 
-Nếu chỉ chạy PostgreSQL, không thể tuyên bố application cũng tương thích Oracle chỉ vì JPA API đều là chuẩn.
+Testing only on PostgreSQL never proves Oracle compatibility simply because both implement the JPA API.
 
-### 26.4. Khi nào chỉ hỗ trợ một DBMS là hợp lý?
+### 26.4. When Supporting One DBMS Makes Sense
 
-Nếu business stack gắn cố định PostgreSQL, tập trung test sâu trên PostgreSQL có thể tốt hơn thử nông trên nhiều DB không có cam kết hỗ trợ.
+If your production stack is standardized on PostgreSQL, deep testing on PostgreSQL beats shallow testing across multiple DBs you never intend to support.
 
-## 27. CI: chạy Testcontainers trong pipeline
+## 27. CI: Running Testcontainers in Pipelines
 
-Một CI runner cần container runtime. Pipeline có thể:
+CI runners need a container runtime. Pipeline flow:
 
 ```text
 Checkout source
@@ -1712,160 +1712,160 @@ Collect test report/logs
 Stop/remove test resources
 ```
 
-### 27.1. Không cần host cố định port 5432
+### 27.1. No Need to Pin Host Port `5432`
 
-Testcontainers thường tự map ephemeral ports để hỗ trợ nhiều test jobs cùng runner.
+Testcontainers maps ephemeral ports automatically so concurrent jobs on the same runner do not collide.
 
-### 27.2. CI runner phải có quyền truy cập daemon
+### 27.2. CI Runners Need Runtime Access
 
-Nếu chạy test bên trong một CI container khác, có thể cần kết nối đến Docker daemon sidecar hoặc cơ chế container-in-container được quản trị cho phép.
+When tests run inside a CI container, you may need a Docker sidecar or a managed container-in-container mechanism.
 
-Không mở quyền Docker socket cho untrusted code tùy tiện; container runtime socket thường có quyền rất mạnh trên host.
+Never expose the raw Docker socket carelessly to untrusted code; container runtime sockets typically carry broad host privileges.
 
-### 27.3. Image pull có thể thất bại
+### 27.3. Image Pulls Can Fail
 
-Một build có thể fail vì:
+Builds can fail due to:
 
-- Registry không truy cập được.
-- Rate limit.
-- Image tag không tồn tại.
-- Architecture không phù hợp.
-- Proxy/network configuration lỗi.
-- Container runtime không khởi động.
+- Unreachable registry.
+- Rate limiting.
+- Missing image tags.
+- CPU architecture mismatches.
+- Broken proxy/network settings.
+- Container runtime startup failures.
 
-Cần logs rõ để phân biệt **infrastructure failure** với **JPA query failure**.
+Maintain clear logs distinguishing **infrastructure failures** from **JPA query failures**.
 
-### 27.4. Làm rõ chính sách cache image
+### 27.4. Define Image Caching Policies Clearly
 
-Caching images trên runner có thể giảm thời gian startup, nhưng không làm thay đổi version đang được pin hoặc phá isolation giữa jobs.
+Caching images on runners cuts startup latency without altering pinned versions or breaking cross-job isolation.
 
-### 27.5. Test report phải ghi database identity
+### 27.5. Test Reports Should Record Database Identity
 
-Khi gặp lỗi khó tái hiện, báo cáo nên có DBMS name/version, JPA provider/driver versions và migration version đã chạy — nhưng không in database passwords/secrets.
+For hard-to-reproduce bugs, log DBMS name/version, JPA provider/driver versions, and applied migration versions—never DB passwords or secrets.
 
-## 28. Dữ liệu test: cô lập, tái lập và đủ đại diện
+## 28. Test Data: Isolated, Reproducible, and Representative
 
-Database thật trong container không tự giải quyết dữ liệu test.
+A containerized real database does not automatically manage test data.
 
-### 28.1. Fixture tối thiểu
+### 28.1. Minimal Fixtures
 
-Cho một test FK:
+For an FK test:
 
 ```text
 Category#10
 Product#101 -> Category#10
 ```
 
-Cho một test UNIQUE:
+For a `UNIQUE` test:
 
 ```text
 Product SKU="KB-101" exists
 Try to insert SKU="KB-101" again
 ```
 
-Cho một test optimistic locking:
+For an optimistic locking test:
 
 ```text
 Product#101 committed version=1
 T1 and T2 load the same version
 ```
 
-### 28.2. Fixture hợp lệ và bất hợp lệ
+### 28.2. Both Valid and Invalid Fixtures
 
-Không chỉ test “INSERT thành công”. Những test âm quan trọng xác nhận constraints thực sự từ chối dữ liệu không hợp lệ.
+Go beyond “INSERT succeeded.” Negative tests prove constraints actually reject invalid writes.
 
-### 28.3. Rollback fixture
+### 28.3. Fixture Rollback
 
-Một transaction test rollback sau assertion thường giúp giữ database sạch. Nhưng nếu test cần commit visibility, transaction thất bại hoặc DDL, rollback wrapper đơn giản có thể không đủ.
+Rolling back test transactions after assertions keeps databases clean, yet is insufficient when tests need commit visibility, failed-transaction behavior, or DDL verification.
 
-### 28.4. Cleanup sau committed tests
+### 28.4. Cleanup After Committed Tests
 
-Có thể:
+Options:
 
-- Dùng database/schema tạm riêng.
-- Dùng transaction cleanup.
-- Reset data có thứ tự theo FK.
-- Recreate container cho một nhóm test nhạy cảm với state.
-- Quản lý unique fixture identifiers có kiểm soát.
+- Dedicated temporary database or schema.
+- Explicit cleanup transactions.
+- FK-ordered data truncation/deletion.
+- Recreating the container for state-sensitive test groups.
+- Distinct, collision-free fixture identifiers.
 
-### 28.5. Đừng dùng hard-coded ID liên tiếp
+### 28.5. Never Hardcode Sequential Expected IDs
 
-Sequence/IDENTITY có thể tạo gaps khi rollback hoặc concurrency. Test nên dựa trên returned IDs hoặc business keys, không giả định lần đầu luôn được ID 1.
+Sequences/`IDENTITY` leave gaps on rollback and concurrency. Reference returned IDs or business keys rather than assuming the first test gets ID `1`.
 
-## 29. Container lifetime: mỗi method hay mỗi class?
+## 29. Container Lifetime: Per Method or Per Class?
 
-Một PostgreSQL container khởi động tốn thời gian; sử dụng lại có thể giảm chi phí.
+Booting PostgreSQL containers takes time; reusing them lowers overhead.
 
-### 29.1. Một container cho cả test class
+### 29.1. One Container Per Test Class
 
-Ưu điểm:
+Pros:
 
-- Startup amortized.
-- Dễ quản lý với static `@Container`.
-- Thích hợp repository integration tests.
+- Amortized startup cost.
+- Easy via `static` `@Container`.
+- Suits repository integration tests well.
 
-Rủi ro:
+Risks:
 
-- Test methods có thể ảnh hưởng dữ liệu lẫn nhau.
-- Parallel tests phải có isolation strategy.
-- Schema mutations ngoài transaction có thể tồn tại.
+- Test methods can leak data to one another.
+- Parallel test methods require isolation strategies.
+- Non-transactional schema mutations persist across methods.
 
-### 29.2. Một container cho từng test method
+### 29.2. One Container Per Test Method
 
-Ưu điểm:
+Pros:
 
-- Isolation mạnh hơn.
-- Ít stale state.
+- Stronger isolation.
+- Minimal stale state.
 
-Rủi ro:
+Risks:
 
-- Startup chậm.
-- CI resource consumption lớn.
-- Không cần cho mọi test.
+- Slow startup.
+- High CI resource usage.
+- Unnecessary for most tests.
 
-### 29.3. Một container chung cả test suite
+### 29.3. One Container Across the Entire Test Suite
 
-Có thể hiệu quả nếu được tổ chức đúng, nhưng phải hiểu lifecycle giữa JUnit test classes, Spring application contexts và container ownership.
+Efficient when carefully engineered, yet requires matching lifecycles across JUnit test classes, Spring `ApplicationContext` caching, and container ownership.
 
-Một lỗi phổ biến là Spring context giữ datasource tới container đã bị dừng sau một test class, rồi context được reuse cho test class sau.
+A classic bug is a cached Spring context holding a datasource pointing at a container stopped after an earlier test class finished, causing subsequent classes to fail.
 
-### 29.4. Testcontainers reusable containers
+### 29.4. Reusable Testcontainers
 
-Một số chế độ tái sử dụng containers có thể hỗ trợ phát triển local, nhưng **không nên mặc nhiên bật lại sử dụng lâu dài cho CI** nếu mục tiêu là fresh disposable state và reproducibility. Cần chính sách explicit.
+Reusable container modes speed up local iteration, yet **should not be enabled silently on CI** when the goal is fresh disposable state and strict reproducibility. Govern with explicit policy.
 
-### 29.5. Đo thời gian build
+### 29.5. Measure Build Time Holistically
 
-Tối ưu lifecycle theo số lượng suites, tổng startup, CPU/memory và test flakiness. Đừng giảm vài giây bằng cách chia sẻ dữ liệu khiến tests không độc lập.
+Optimize lifecycles balancing suite count, total startup overhead, CPU/RAM limits, and flakiness. Never shave a few seconds by sharing dirty state that breaks test independence.
 
-## 30. Transaction rollback trong Spring tests có giới hạn
+## 30. Limits of Transaction Rollback in Spring Tests
 
-Một `@DataJpaTest` hoặc `@Transactional` test thường rollback khi method kết thúc. Điều đó hữu ích, nhưng có những giới hạn.
+`@DataJpaTest` and `@Transactional` tests normally roll back when the method finishes. Helpful as a default, this brings constraints.
 
-### 30.1. Không kiểm tra commit-time exceptions
+### 30.1. Does Not Exercise Commit-Time Exceptions
 
-Nếu một constraint deferred chỉ được kiểm tra ở commit, test rollback có thể không phát hiện cùng lỗi như production.
+If a deferred constraint fires only at commit, rollback tests miss failures that happen in production.
 
-### 30.2. REQUIRES_NEW có thể commit riêng
+### 30.2. `REQUIRES_NEW` Commits Independently
 
-Một service method với `Propagation.REQUIRES_NEW` có thể commit một transaction độc lập, để lại dữ liệu sau test dù outer test rollback.
+A service method with `Propagation.REQUIRES_NEW` commits its own transaction and leaves committed rows behind even though the outer test rolls back.
 
-### 30.3. Async code không cùng test transaction
+### 30.3. Async Code Runs Outside the Test Transaction
 
-Một worker thread hoặc message listener có thể sử dụng transaction riêng. Không giả định rollback test tự hoàn tác mọi side effects.
+Worker threads and message listeners run in separate transactions. Never assume test rollback automatically undoes async side effects.
 
-### 30.4. Rollback không phục hồi sequence counters
+### 30.4. Rollback Does Not Rewind Sequence Counters
 
-Một số DBMS không rollback sequence increments, vì vậy expected IDs cần độc lập với số lần test đã chạy.
+Many DBMSs do not roll back sequence increments, so expected IDs must not depend on test execution count.
 
-### 30.5. Kiểm tra commit bằng transaction orchestration riêng
+### 30.5. Verify Commits With Explicit Transaction Orchestration
 
-Nếu test yêu cầu chứng minh dữ liệu committed, tránh outer test transaction hoặc dùng các công cụ như `TransactionTemplate` với propagation phù hợp, rồi mở transaction mới để đọc.
+When proving committed outcomes, omit the outer test transaction or use `TransactionTemplate` with appropriate propagation, then read in a fresh transaction.
 
-Không mở một transaction thứ hai “giả” cùng connection và gọi đó là kiểm thử concurrent visibility.
+Never open a “fake” second transaction on the exact same JDBC connection and call it concurrent visibility testing.
 
-## 31. Một test migration upgrade có dữ liệu cũ
+## 31. Upgrade Migration Tests With Legacy Data
 
-Giả sử schema V1:
+Suppose V1 schema:
 
 ```sql
 CREATE TABLE products (
@@ -1874,20 +1874,20 @@ CREATE TABLE products (
 );
 ```
 
-V2 thêm:
+V2 adds:
 
 ```sql
 ALTER TABLE products
 ADD COLUMN price NUMERIC(14,2);
 ```
 
-Sau đó cần backfill, rồi mới `NOT NULL`.
+Followed by a backfill before enforcing `NOT NULL`.
 
-### 31.1. Test từ DB trắng không kiểm tra backfill
+### 31.1. Empty-DB Tests Miss Broken Backfills
 
-Chạy toàn bộ migrations trên DB rỗng có thể pass, nhưng khi production có hàng triệu rows, `SET NOT NULL` có thể thất bại nếu migration chưa backfill.
+Running all migrations on an empty DB passes trivially, whereas production with millions of rows fails `SET NOT NULL` if backfill logic is missing or faulty.
 
-### 31.2. Test upgrade đúng hơn
+### 31.2. Better Upgrade Test Flow
 
 ```text
 Start Postgres container
@@ -1911,19 +1911,19 @@ Create JPA EMF with current mappings
 Run domain reads/writes
 ```
 
-### 31.3. Backfill phải được kiểm tra
+### 31.3. Verify the Backfill Directly
 
-Test rằng old Product có price hợp lệ sau upgrade, không chỉ new Product INSERT thành công.
+Assert existing `Product` rows gained valid prices after upgrade, not just that new `Product` inserts succeed.
 
-### 31.4. Không thể mô phỏng production data volume bằng vài rows
+### 31.4. Small Fixtures Do Not Measure Production Lock Duration
 
-Test upgrade trên fixture nhỏ kiểm tra logic; đánh giá thời gian migrate/locks cần dataset lớn và environment gần production hơn.
+Small-fixture upgrade tests validate logic; gauging migration runtime and table locks requires production-scale datasets in representative environments.
 
-## 32. Kiểm tra Row-Level Security nếu dùng PostgreSQL
+## 32. Testing Row-Level Security If Using PostgreSQL
 
-PostgreSQL RLS là cơ chế DBMS-specific, không thuộc JPA standard.
+PostgreSQL RLS is a DBMS-specific mechanism outside standard JPA.
 
-Ví dụ policy dạng:
+Example policy:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -1939,160 +1939,160 @@ WITH CHECK (
 );
 ```
 
-### 32.1. Tại sao phải dùng PostgreSQL thật?
+### 32.1. Why Real PostgreSQL Is Essential
 
-H2 không bảo đảm RLS semantics như PostgreSQL.
+H2 does not enforce PostgreSQL RLS semantics.
 
-### 32.2. Test tenant isolation
+### 32.2. Tenant Isolation Cases to Test
 
-- Tenant A chỉ nhìn thấy rows A.
-- Tenant B chỉ nhìn thấy rows B.
-- Thiếu tenant context phải fail closed theo policy.
-- INSERT/UPDATE khác tenant bị từ chối.
-- Connection reuse không rò tenant context.
+- Tenant A sees only A's rows.
+- Tenant B sees only B's rows.
+- Missing tenant context fails closed per policy.
+- Cross-tenant `INSERT`/`UPDATE` is rejected.
+- Returning connections to the pool never leaks tenant context.
 
-### 32.3. Chú ý DB role
+### 32.3. Watch Database Roles
 
-Role là table owner/superuser hoặc có `BYPASSRLS` có thể được xử lý khác. Nếu test dùng superuser, có thể vô tình bypass policies.
+Table owners, superusers, and roles with `BYPASSRLS` bypass policies. Running tests as a superuser silently skips RLS enforcement.
 
-Tạo application-like DB role với quyền gần production khi test RLS.
+Create an application-like DB role with least privileges mirroring production when testing RLS.
 
-### 32.4. Container cùng DBMS chưa đủ nếu role khác
+### 32.4. Same-DBMS Container Is Insufficient With Wrong Roles
 
-Một PostgreSQL container mặc định dùng administrative credentials có thể chạy được queries mà runtime application role không có quyền. Vì vậy với security/privilege tests, cần mô phỏng roles và grants.
+Default container admin credentials execute queries that the runtime application role cannot. Security/privilege tests must reproduce production roles and grants.
 
-## 33. Kết nối pool, timeouts và settings
+## 33. Connection Pools, Timeouts, and Settings
 
-Để tăng độ tương đồng với production, xem:
+To align closer with production, examine:
 
 - JDBC driver version.
-- Connection pool implementation/version.
+- Connection pool implementation and version.
 - Maximum pool size.
-- Minimum idle.
+- Minimum idle connections.
 - Connection timeout.
 - Statement timeout.
 - Transaction isolation.
 - Auto-commit policy.
-- Default schema/search path.
+- Default schema / `search_path`.
 - Session timezone.
-- SSL/TLS settings khi là phần requirement.
+- SSL/TLS settings when required.
 
-### 33.1. Không cần giả lập toàn bộ production cho test CRUD
+### 33.1. Do Not Over-Engineer Simple CRUD Tests
 
-Một test mapping đơn giản không cần 100 pool connections hoặc TLS termination. Chỉ cấu hình những yếu tố ảnh hưởng đến behavior cần xác nhận.
+A basic mapping test does not need a 100-connection pool or TLS termination. Configure the knobs relevant to what you are testing.
 
-### 33.2. Pool saturation test
+### 33.2. Pool Saturation Tests
 
-Một test pool saturation cần nhiều concurrent connections và workload có chủ đích. Container một mình không tạo workload này.
+Testing pool exhaustion requires concurrent connections and deliberate workload—a container alone creates neither.
 
-### 33.3. Session variables và connection reuse
+### 33.3. Session Variables and Connection Reuse
 
-Nếu tenant RLS hoặc timezone dựa vào session settings, kiểm tra reset khi connection trả về pool. Một lỗi tenant context có thể không xuất hiện nếu test luôn tạo connection mới.
+If tenant RLS or timezone relies on session variables, test resetting them upon pool return. Connection-reuse bugs stay hidden if every test creates a fresh unpooled connection.
 
-### 33.4. Statement timeout
+### 33.4. Statement Timeouts
 
-Timeout ở driver, JPA hint, pool và database có semantics khác nhau. Test trên DBMS thật hữu ích nhưng cần biết timeout đang được áp dụng ở tầng nào.
+Driver, JPA hint, pool, and DB timeouts follow different semantics. Real-DBMS tests help, provided you know which layer enforces the timeout.
 
-## 34. Docker/container không tự bằng production
+## 34. Docker/Containers Do Not Automatically Equal Production
 
-Một ngộ nhận là:
+A common fallacy:
 
-> “Test dùng cùng PostgreSQL image nên chắc chắn tương đương production.”
+> “The test uses the same PostgreSQL image, so it is guaranteed identical to production.”
 
-Đúng hơn:
+More accurately:
 
-> “Test chạy cùng PostgreSQL engine/version trong những điều kiện được mô phỏng, nên kiểm tra tốt hơn các đặc điểm engine mà ta đã nêu và tạo dữ liệu kiểm thử phù hợp.”
+> “The test runs the matching PostgreSQL engine/version under simulated conditions, giving high confidence in engine-specific features we exercised with appropriate data.”
 
-### 34.1. Những khác biệt còn lại
+### 34.1. Remaining Differences
 
-| Yếu tố | Test container đơn giản | Production |
+| Factor | Simple Test Container | Production |
 | --- | --- | --- |
-| Data volume | Vài trăm rows | Có thể hàng triệu rows |
-| CPU/RAM | Máy dev/CI | Tài nguyên riêng |
-| Storage | Ephemeral local volume | SSD/network storage |
-| Connection traffic | Ít hoặc đơn luồng | Nhiều concurrent requests |
-| Schema | Tạo mới | Đã nâng cấp qua nhiều versions |
-| Index statistics | Mới/vừa tạo | Phụ thuộc workload lâu dài |
-| Pool/network | Local | Cross-zone/VPC/proxy |
-| Roles/grants | Test account rộng quyền | Least privilege |
-| Replication | Một primary | Primary/replicas/failover |
-| Backups | Không hoặc rất ít | Backup/restore/retention |
-| Config | Defaults | Tuned settings |
-| Extensions | Có thể thiếu | Có thể có extension/permissions |
+| Data volume | Hundreds of rows | Potentially millions/billions |
+| CPU/RAM | Dev laptop / CI runner | Dedicated sizing |
+| Storage | Ephemeral local volume | SSD / networked storage |
+| Traffic | Low or single-threaded | Heavy concurrency |
+| Schema history | Freshly created | Evolved through many upgrades |
+| Index statistics | Minimal/brand new | Shaped by long-term workloads |
+| Pool/network | Local loopback | Cross-AZ / VPC / proxies |
+| Roles/grants | Broad test credentials | Least privilege |
+| Replication | Single primary | Primary/replicas/failover |
+| Backups | None or minimal | Backup/restore/retention |
+| Config | Image defaults | Tuned parameters |
+| Extensions | May be absent | Managed extensions/permissions |
 | Timezone/collation | Image defaults | Production policy |
 
-### 34.2. Container là công cụ tăng fidelity, không phải oracle tuyệt đối
+### 34.2. Containers Increase Fidelity; They Are Not Absolute Oracles
 
-Có những vấn đề chỉ xuất hiện ở production-scale workload hoặc distributed topology. Cần phân biệt test đảm bảo **behavioral correctness** và performance/resilience test.
+Issues triggered only by production-scale volume or distributed topology still happen. Separate **behavioral correctness** tests from performance/resilience validation.
 
-### 34.3. Production có managed database
+### 34.3. Managed Production Databases
 
-Một dịch vụ như managed PostgreSQL có thể hạn chế superuser/extensions, có networking/failover riêng và patch policies khác container local. Với feature phụ thuộc managed-service specifics, cần thêm môi trường staging phù hợp.
+Managed PostgreSQL offerings restrict superusers/extensions and impose specific networking, failover, and patching rules absent in local containers. Verify managed-service specifics in staging environments.
 
-## 35. Khi nào cần mô hình nhiều containers?
+## 35. When Is a Multi-Container Topology Needed?
 
-Một ứng dụng có thể phụ thuộc vào:
+An application may integrate:
 
 - PostgreSQL.
-- Kafka/RabbitMQ.
+- Kafka / RabbitMQ.
 - Redis.
 - Object storage.
-- External authentication mock.
-- Một service nội bộ.
+- External auth mocks.
+- Internal microservices.
 
-Để test end-to-end transaction/outbox/event consumer, có thể phối hợp nhiều service containers.
+Coordinating multiple containers enables end-to-end transaction/outbox/consumer tests.
 
-### 35.1. Nhưng đừng biến mọi repository test thành E2E
+### 35.1. Do Not Turn Every Repository Test Into an E2E Test
 
-Một test xác nhận `@JoinColumn` không cần Kafka. Giữ phạm vi hẹp để test nhanh và lỗi dễ quy nguyên nhân.
+Testing `@JoinColumn` does not need Kafka. Keep scope tight so tests run fast and pinpoint failures cleanly.
 
-### 35.2. Test transactional outbox
+### 35.2. Testing Transactional Outbox
 
-Nếu một Order update đồng thời ghi outbox row trong cùng DB transaction, test PostgreSQL container có thể xác nhận:
+When updating an `Order` and inserting an outbox row in the same DB transaction, a PostgreSQL container confirms:
 
-- Order và outbox row cùng commit.
-- Rollback loại cả hai.
-- Poller không đọc uncommitted outbox row.
-- Retry/idempotency policy phù hợp.
+- `Order` and outbox row commit together.
+- Rollback discards both.
+- Pollers skip uncommitted outbox rows.
+- Retry/idempotency policies behave accurately.
 
-Khi cần xác nhận broker delivery, có thể thêm broker container trong một suite riêng.
+To test broker delivery as well, add a broker container in a dedicated suite.
 
-### 35.3. Network failures không tự xuất hiện
+### 35.3. Network Failures Do Not Simulate Themselves
 
-Muốn test connection disruption hoặc failover, cần công cụ chaos/fault injection hoặc topology riêng, không chỉ một container PostgreSQL mặc định.
+Testing dropped connections or failover requires fault-injection tooling or specialized topologies rather than a single default PostgreSQL container.
 
-## 36. Test data và tính bảo mật
+## 36. Test Data and Security
 
-Một container local không phải nơi hợp lý để sao chép tùy tiện production database chứa PII.
+Local test containers are not a place to dump production PII indiscriminately.
 
-### 36.1. Ưu tiên dữ liệu tổng hợp
+### 36.1. Prefer Synthetic Fixtures
 
-Tạo fixtures phản ánh:
+Craft fixtures reflecting realistic:
 
-- Kích thước chuỗi.
-- Unicode.
+- String lengths.
+- Unicode characters.
 - Numeric boundaries.
-- Quan hệ FK.
-- Distribution/skew khi benchmark.
-- Edge cases transaction.
+- FK relationships.
+- Data distributions/skew when benchmarking.
+- Transactional edge cases.
 
-Không cần chép thông tin nhận dạng thật.
+No real personal records are required.
 
-### 36.2. Nếu phải dùng dữ liệu trích xuất
+### 36.2. When Extracted Data Must Be Used
 
-Cần masking/anonymization phù hợp, quyền truy cập và retention; không lưu dumps chứa secrets/PII vào repository hoặc image layers.
+Apply strict masking/anonymization, access controls, and retention limits; never commit dumps containing secrets or PII into Git repositories or container image layers.
 
-### 36.3. Container logs có thể chứa dữ liệu
+### 36.3. Container Logs Can Leak Data
 
-SQL logs, DB errors và bind values có thể tiết lộ thông tin nhạy cảm. Cấu hình logging theo môi trường và không xuất raw sensitive payload lên CI artifacts vô thời hạn.
+SQL logs, DB error messages, and bind parameters can expose sensitive values. Configure logging per environment and avoid archiving raw sensitive payloads indefinitely in CI artifacts.
 
-### 36.4. Credentials của container
+### 36.4. Container Credentials
 
-Test credentials có thể là giá trị tạm cho DB ephemeral, nhưng production credentials phải được quản lý riêng. Không dùng cùng secret thật trong source test.
+Disposable test credentials are fine for ephemeral test DBs; manage production credentials separately and never reuse production secrets in test code.
 
-## 37. Chọn chiến lược test theo tốc độ và độ tin cậy
+## 37. Choosing a Layered Test Strategy for Speed and Confidence
 
-Một cấu trúc hợp lý:
+A sound pyramid:
 
 ```text
 Tests
@@ -2117,326 +2117,326 @@ Tests
         deployment + full stack/operational settings
 ```
 
-### 37.1. Local developer feedback
+### 37.1. Local Developer Feedback
 
-Unit tests có thể chạy liên tục; JPA container tests có thể chạy theo module/test group. CI nên có đủ integration coverage để ngăn những lỗi sai database trước merge/release.
+Unit tests run continuously; JPA container tests run per module or test group. CI should enforce strong integration coverage before merging or releasing.
 
-### 37.2. Không phải mọi test dùng container là integration test tốt
+### 37.2. Not Every Container Test Is a Good Integration Test
 
-Một test chỉ assert container running không kiểm chứng JPA. Cần assertions về schema, behavior và transaction.
+A test asserting only that the container started validates nothing about JPA. Assert schemas, mappings, behaviors, and transactions.
 
-### 37.3. Không phải integration test nào cũng cần container mới
+### 37.3. Not Every Integration Test Needs a Fresh Container
 
-Một container dùng chung với isolation đúng có thể giảm build time mà vẫn giữ độ tin cậy.
+Sharing one properly isolated container reduces CI time while keeping reliability intact.
 
-### 37.4. Test đơn giản không nên phụ thuộc mạng Internet mỗi lần
+### 37.4. Simple Runs Should Not Rely on Live Internet Pulls Every Time
 
-Sử dụng pinned images và image caching/mirror theo chính sách CI; nhưng không thay đổi artifact không kiểm soát.
+Use pinned images and CI image caches/mirrors per policy without allowing uncontrolled artifact drift.
 
-## 38. Một bảng các sai lầm thường gặp
+## 38. Common Pitfalls Summary
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Dùng H2 rồi tuyên bố đã test PostgreSQL behavior | Test xanh giả | Chạy đúng PostgreSQL engine |
-| Bật H2 PostgreSQL mode và xem như tương đương hoàn toàn | Bỏ sót JSONB/locks/DDL | Test DBMS thật cho feature phụ thuộc |
-| Dùng `postgres:latest` | Không reproducible | Pin image version/digest |
-| Hard-code `localhost:5432` | Port conflict, sai DB | Dùng container JDBC URL |
-| Dùng H2 datasource ngoài ý muốn | Test sai DB | Disable replacement, kiểm tra metadata |
-| Cho Hibernate `create` sau migrations | Che lỗi schema drift | Migration là schema owner |
-| Chỉ test DB trắng | Không thấy backfill bug | Test upgrade với old data |
-| Test commit visibility trong rollback-only transaction | Kết luận sai | Transactions/EM độc lập |
-| Chỉ `persist` rồi `find` cùng EM | L1 cache che read path | `flush/clear`, kiểm soát L2 |
-| Assert exception luôn tại flush | Deferred constraint fail at commit | Test đúng DB constraint semantics |
-| Một EM dùng cho hai concurrent actors | Không tạo concurrency thật | Hai EM/connections |
-| Dùng `Thread.sleep` để sắp lịch race | Flaky | Latches/barriers và timeout |
-| Assert IDs tăng liên tục | Sequence gaps | Dùng returned IDs |
-| Assert optimizer luôn chọn index với 10 rows | Flaky/sai mục tiêu | Representative data + plan analysis |
-| Container dùng admin role để test RLS | Policy bị bypass | Application-like role |
-| Reuse DB mà không cleanup | Dữ liệu rò giữa tests | Transaction rollback/reset |
-| Spring context reuse nhưng container đã stop | Connection refused ở test sau | Đồng bộ context/container lifecycle |
-| Không pin JDBC driver | Khác binding behavior | Pin driver phù hợp |
-| Không theo dõi database version | Debug khó | Log metadata/version |
-| Benchmark container nhỏ rồi gán p99 production | Sai kết luận | Test performance riêng |
-| Dùng production data không masking | Rò PII | Synthetic fixtures/masking |
-| Mở Docker socket cho code không tin cậy | Rủi ro host | CI security policy |
-| Không phân biệt infra error và DB assertion | Flaky builds khó điều tra | Logs/stages rõ |
-| Bật container cho mọi pure unit test | Build chậm | Test pyramid |
+| Claiming H2 proves PostgreSQL behavior | False passes | Run the real PostgreSQL engine |
+| Treating H2 PostgreSQL mode as full parity | Misses JSONB/locks/DDL bugs | Test dependent features on real DBMS |
+| Using `postgres:latest` | Non-reproducible builds | Pin image tag or digest |
+| Hardcoding `localhost:5432` | Port collisions, wrong DB | Read container JDBC URL dynamically |
+| Silently falling back to H2 | Wrong DB tested | Disable replacement, assert JDBC metadata |
+| Running Hibernate `create` after migrations | Masks schema drift | Let migrations own schema exclusively |
+| Testing migrations only on empty DB | Misses backfill failures | Add legacy-data upgrade tests |
+| Testing commit visibility inside rollback-only tx | Misleading conclusions | Use independent transactions and EMs |
+| `persist` then `find` in same EM | L1 cache hides read path | `flush`/`clear`, manage L2 cache |
+| Expecting exceptions strictly at `flush` | Deferred constraints fail at `commit` | Cover exact DB constraint timing |
+| Sharing one EM across two concurrent actors | No true concurrency | Use two EMs and two connections |
+| Ordering races with `Thread.sleep` | Flaky tests | Use latches/barriers with timeouts |
+| Asserting contiguous sequence IDs | Sequence gaps fail tests | Use returned IDs |
+| Asserting index scans on 10 rows | Flaky / misguided assertions | Test index existence and realistic plans separately |
+| Testing RLS with DB superuser | Policies silently bypassed | Use an application-like least-privilege role |
+| Reusing DB across tests without cleanup | Cross-test data leaks | Rollback or clean fixtures deterministically |
+| Spring context cached after container stops | Connection refused in later classes | Align Spring context and container lifecycles |
+| Leaving JDBC driver unpinned | Binding discrepancies | Pin exact driver version |
+| Not logging DB/provider versions | Hard-to-reproduce bugs | Log engine/provider metadata |
+| Treating tiny-container timings as prod p99 | Wrong performance claims | Run dedicated benchmarks |
+| Copying unmasked production dumps | PII leakage | Use synthetic data or proper masking |
+| Exposing Docker socket to untrusted code | Host security risk | Enforce CI runtime security controls |
+| Conflating infra startup errors with SQL failures | Confusing triage | Separate infra vs. test logs clearly |
+| Booting containers for pure unit tests | Slow feedback loop | Follow the test pyramid |
 
-## 39. Bài tập thực hành
+## 39. Hands-On Exercises
 
-### Bài 1 — Chọn database cho query JSONB
+### Exercise 1 — Choosing a DB for JSONB Queries
 
-Ứng dụng dùng PostgreSQL `payload @> ...::jsonb`. Team chỉ chạy test trên H2.
+An application runs PostgreSQL `payload @> ...::jsonb`, while the team tests solely on H2.
 
-**Câu hỏi:** Test này chứng minh được PostgreSQL syntax/semantics chưa?
+**Question:** Do those tests verify PostgreSQL syntax and semantics?
 
-**Đáp án:** Chưa. Cần PostgreSQL container hoặc một PostgreSQL instance test phù hợp.
+**Answer:** No. Use a PostgreSQL container or appropriate PostgreSQL test instance.
 
-### Bài 2 — H2 tương đương khi nào?
+### Exercise 2 — When Is H2 Needed?
 
-Một service chỉ có pure arithmetic domain methods, không dùng EntityManager.
+A service contains only pure arithmetic domain methods with no `EntityManager`.
 
-**Đáp án:** Thậm chí không cần database; dùng unit test.
+**Answer:** No database is needed at all; use fast unit tests.
 
-### Bài 3 — Port
+### Exercise 3 — Ports
 
-CI có hai jobs chạy Postgres Testcontainers song song.
+Two CI jobs run PostgreSQL Testcontainers in parallel on one host.
 
-**Hỏi:** Có nên ép cả hai vào host port 5432?
+**Question:** Should both bind host port `5432`?
 
-**Đáp án:** Không. Dùng mapped ports/JDBC URLs từ container.
+**Answer:** No. Use dynamic mapped ports and container-provided JDBC URLs.
 
-### Bài 4 — Schema owner
+### Exercise 4 — Schema Ownership
 
-Test chạy migrations rồi Hibernate `ddl-auto=create`.
+A test runs migrations and then runs Hibernate `ddl-auto=create`.
 
-**Đáp án:** Không phù hợp để kiểm tra migration production contract; để JPA không tạo/xóa và chạy migrations thật.
+**Answer:** Unsuitable for verifying production migration contracts; turn JPA DDL generation off and execute real migrations.
 
-### Bài 5 — L1 cache
+### Exercise 5 — L1 Cache
 
-Test `em.persist(p); em.find(id)` pass.
+A test runs `em.persist(p); em.find(id)` and passes.
 
-**Đáp án:** Có thể chỉ đọc từ L1; dùng `flush/clear` hoặc context mới để round-trip.
+**Answer:** It may only read from L1 cache; use `flush/clear` or a fresh context for real roundtrip verification.
 
-### Bài 6 — L2 cache
+### Exercise 6 — L2 Cache
 
-Sau `clear`, không thấy SQL SELECT.
+After calling `clear()`, zero SQL SELECTs appear.
 
-**Đáp án:** L2 có thể được dùng; tắt/bypass hoặc đo SQL nếu mục tiêu yêu cầu.
+**Answer:** L2 cache may be serving the entity; disable/bypass it or measure SQL when testing the DB read path.
 
-### Bài 7 — UNIQUE race
+### Exercise 7 — `UNIQUE` Race
 
-Hai transactions cùng chọn SKU chưa có rồi insert.
+Two transactions both check a SKU does not exist and then insert it.
 
-**Đáp án:** DB UNIQUE constraint mới là cơ chế cưỡng chế cuối dưới concurrency; test với two transactions trên DB thật.
+**Answer:** The DB `UNIQUE` constraint enforces the final invariant under concurrency; test with two independent transactions on a real DB.
 
-### Bài 8 — @Version
+### Exercise 8 — `@Version`
 
-Hai biến cùng `em.find(Product.class,id)` trong một EM.
+Two variables both call `em.find(Product.class, id)` inside one EM.
 
-**Đáp án:** Không phải two-transaction optimistic locking test; cần EM A/EM B và commits độc lập.
+**Answer:** Not a two-transaction optimistic locking test; use EM A and EM B with independent commits.
 
-### Bài 9 — FK
+### Exercise 9 — Foreign Key
 
-`@JoinColumn(nullable=false)` có mặt trong entity nhưng production migration thiếu FK.
+`@JoinColumn(nullable=false)` exists on the entity, yet production migration omitted the FK.
 
-**Đáp án:** Test dùng migrations thật và database constraints, không chỉ nhìn annotation.
+**Answer:** Test against real migrations and DB constraints rather than inspecting annotations alone.
 
-### Bài 10 — CHECK
+### Exercise 10 — `CHECK`
 
-`Product.changePrice()` từ chối negative price. Team cho rằng database CHECK đã được xác nhận.
+`Product.changePrice()` rejects negative prices, and the team assumes DB `CHECK` is verified.
 
-**Đáp án:** Không. Test DB CHECK riêng bằng SQL/JDBC hoặc cấu hình bỏ qua domain/Bean Validation phù hợp.
+**Answer:** False. Test DB `CHECK` directly via SQL/JDBC or a path bypassing domain/Bean Validation.
 
-### Bài 11 — Deferred constraint
+### Exercise 11 — Deferred Constraint
 
-`flush()` thành công nhưng `commit()` ném lỗi.
+`flush()` succeeds while `commit()` throws.
 
-**Đáp án:** Có thể do deferred constraint; test phải kiểm tra đúng thời điểm.
+**Answer:** Likely a deferred constraint; tests must span commit boundaries.
 
-### Bài 12 — Sequence
+### Exercise 12 — Sequences
 
-Test hard-code Product ID thứ hai bằng 2 sau rollback.
+A test hardcodes the second Product ID to `2` after a prior rollback.
 
-**Đáp án:** Không ổn định; sequence có thể không rollback.
+**Answer:** Brittle; sequences do not typically roll back.
 
-### Bài 13 — Migration upgrade
+### Exercise 13 — Upgrade Migrations
 
-Migrations chạy tốt trên DB trống nhưng production có data legacy.
+Migrations pass on an empty DB, yet production holds legacy data.
 
-**Đáp án:** Thêm upgrade test từ schema cũ chứa dữ liệu và kiểm tra backfill.
+**Answer:** Add upgrade tests starting from old schema + legacy fixture rows and verify backfills.
 
-### Bài 14 — Timezone
+### Exercise 14 — Timezones
 
-Test dùng `LocalDateTime` ở JVM UTC nhưng production session timezone khác.
+A test uses `LocalDateTime` on a UTC JVM while production uses a different DB session timezone.
 
-**Đáp án:** Cần test timestamp semantics theo policy trên DBMS thật và cấu hình timezone liên quan.
+**Answer:** Test timestamp semantics per explicit policy on the real DBMS with matching timezone configs.
 
-### Bài 15 — Testcontainers version
+### Exercise 15 — Testcontainers Version Upgrade
 
-Dự án nâng Testcontainers major, PostgreSQLContainer import cũ không còn khớp.
+Upgrading Testcontainers to a new major version breaks an older `PostgreSQLContainer` import.
 
-**Đáp án:** Kiểm tra module/package API của đúng version, không mix dependency và sample từ major khác.
+**Answer:** Check the module and package API for that exact pinned version rather than mixing docs from different majors.
 
-### Bài 16 — CI không có daemon
+### Exercise 16 — CI Missing Container Daemon
 
-Local tests pass, CI báo không thể kết nối Docker daemon.
+Tests pass locally, yet CI fails to connect to a Docker daemon.
 
-**Đáp án:** Đây là infrastructure configuration failure, không chứng minh JPA query sai; runner cần container runtime phù hợp.
+**Answer:** Infrastructure configuration error, not a JPA query bug; configure a supported container runtime on CI runners.
 
-### Bài 17 — RLS
+### Exercise 17 — RLS
 
-Test dùng PostgreSQL superuser rồi xác nhận tenant policy cho runtime app.
+A test runs as PostgreSQL superuser and claims to verify app tenant isolation policies.
 
-**Đáp án:** Chưa đủ vì privileged role có thể bypass RLS. Test với role/permissions gần production.
+**Answer:** Insufficient because privileged roles bypass RLS. Test with least-privilege runtime-like roles.
 
-### Bài 18 — Index
+### Exercise 18 — Indexes
 
-PostgreSQL container có 20 Products; `EXPLAIN` dùng seq scan dù index tồn tại.
+A PostgreSQL container holds 20 Products and `EXPLAIN` picks a sequential scan despite an index existing.
 
-**Đáp án:** Không nhất thiết lỗi. Dataset nhỏ có thể khiến seq scan rẻ hơn. Test index existence và benchmark workload riêng.
+**Answer:** Normal behavior—seq scans are often cheaper on tiny tables. Test index existence and benchmark realistic volumes separately.
 
-### Bài 19 — Connection pool
+### Exercise 19 — Connection Pooling
 
-Session tenant setting còn tồn tại khi pooled connection được tái sử dụng.
+A tenant session setting persists when a pooled connection is reused.
 
-**Đáp án:** Cần test transaction-local context/reset, không chỉ schema/permissions.
+**Answer:** Test transaction-local settings and pool reset hooks, not just schema permissions.
 
-### Bài 20 — Production parity
+### Exercise 20 — Production Parity
 
-PostgreSQL container cùng version nhưng production chạy trên replica topology với 1 TB data.
+A PostgreSQL container matches the production engine version while production runs replicas and 1 TB of data.
 
-**Đáp án:** Container kiểm tra engine behavior quan trọng, không chứng minh replica lag, failover hoặc p99 ở production.
+**Answer:** The container validates engine semantics, not replica lag, failover, or production p99 performance.
 
-## 40. Câu hỏi tự kiểm tra
+## 40. Self-Check Questions
 
-**1. Mục tiêu chính của việc dùng DBMS thật trong container là gì?**
+**1. What is the main goal of using a real DBMS inside a container?**
 
-Kiểm tra các hành vi phụ thuộc engine, dialect, schema, constraints và transactions bằng chính DBMS mục tiêu.
+To verify behaviors tied to engine semantics, dialect, schema, constraints, and transactions using the target DBMS itself.
 
-**2. H2 PostgreSQL mode có thay PostgreSQL hoàn toàn không?**
+**2. Does H2 PostgreSQL mode completely replace PostgreSQL?**
 
-Không.
+No.
 
-**3. Testcontainers có phải JPA provider không?**
+**3. Is Testcontainers a JPA provider?**
 
-Không. Nó quản lý containers phục vụ test; JPA vẫn chạy qua Hibernate/EclipseLink/provider khác.
+No. It manages test containers; JPA still runs through Hibernate, EclipseLink, or another provider.
 
-**4. Vì sao pin PostgreSQL image version?**
+**4. Why pin PostgreSQL image versions?**
 
-Để tăng tính reproducible và xác định runtime đang kiểm tra.
+To guarantee reproducibility and know the exact runtime being verified.
 
-**5. Vì sao không hard-code localhost:5432?**
+**5. Why avoid hardcoding `localhost:5432`?**
 
-Container có thể được map sang host port động và chạy song song.
+Containers map dynamically to host ports and may run concurrently.
 
-**6. JDBC URL nên lấy ở đâu?**
+**6. Where should tests obtain the JDBC URL?**
 
-Từ container instance đang chạy.
+From the running container instance.
 
-**7. @DataJpaTest có thể thay datasource bằng embedded DB không?**
+**7. Can `@DataJpaTest` swap the datasource for an embedded DB?**
 
-Có thể tùy cấu hình; khi muốn PostgreSQL cần ngăn việc thay datasource ngoài ý định.
+Yes, depending on configuration; disable replacement when testing PostgreSQL.
 
-**8. @DynamicPropertySource dùng làm gì?**
+**8. What is `@DynamicPropertySource` used for?**
 
-Cung cấp datasource properties động cho Spring test context.
+Supplying dynamic container datasource properties into the Spring test context.
 
-**9. @ServiceConnection là chuẩn JPA không?**
+**9. Is `@ServiceConnection` part of the JPA standard?**
 
-Không, là tính năng tích hợp Spring Boot khi được hỗ trợ.
+No; it is a Spring Boot integration feature where supported.
 
-**10. Vì sao nên chạy Flyway/Liquibase migrations trong tests?**
+**10. Why run Flyway/Liquibase migrations in tests?**
 
-Để kiểm tra schema thực tế được production deploy, không chỉ schema provider tự sinh.
+To verify the actual schema deployed in production, not just provider-generated DDL.
 
-**11. Hibernate ddl-auto=validate có phải JPA chuẩn không?**
+**11. Is Hibernate `ddl-auto=validate` standard JPA?**
 
-Không, là Hibernate/Spring setting.
+No; it is a Hibernate/Spring configuration setting.
 
-**12. Vì sao không chạy create/drop sau migrations?**
+**12. Why avoid running JPA create/drop after migrations?**
 
-Nó có thể phá schema hoặc che lỗi migration.
+It can overwrite the schema or mask broken migrations.
 
-**13. Một migration từ DB trắng có kiểm tra backfill old data không?**
+**13. Does running migrations on an empty DB verify legacy-data backfills?**
 
-Không đủ.
+No, not adequately.
 
-**14. Kiểm thử commit visibility cần gì?**
+**14. What is needed to test commit visibility?**
 
-Writer commit và reader transaction/persistence context mới.
+Writer commit plus a fresh reader transaction and persistence context.
 
-**15. flush có nghĩa commit không?**
+**15. Does `flush` mean `commit`?**
 
-Không.
+No.
 
-**16. clear có bảo đảm SQL SELECT không?**
+**16. Does `clear` guarantee a SQL SELECT fires?**
 
-Không; L2 cache có thể can thiệp.
+No; L2 cache may intercept.
 
-**17. @Version test cần một EM hay nhiều EM?**
+**17. Does a `@Version` test need one EM or multiple EMs?**
 
-Thông thường cần ít nhất hai EM/transactions độc lập để tạo conflict.
+Typically at least two independent EMs and transactions to produce a conflict.
 
-**18. Tại sao test constraints trên DB thật?**
+**18. Why test constraints on a real DB?**
 
-Để xác nhận constraint thực tế và thời điểm database kiểm tra, không chỉ metadata/validation.
+To prove physical constraint enforcement and check timing, not just metadata or Java validation.
 
-**19. Khi nào constraint có thể thất bại ở commit?**
+**19. When can a constraint fail at `commit`?**
 
-Khi DB định nghĩa/evaluate deferred constraint hoặc transaction semantics khác phù hợp.
+When the DB uses deferred constraints or commit-time transaction checks.
 
-**20. Transaction isolation có giống nhau giữa mọi DBMS không?**
+**20. Is transaction isolation identical across all DBMSs?**
 
-Không.
+No.
 
-**21. UNIQUE race có thể bị Java exists-check ngăn chắc không?**
+**21. Can a Java `exists` check reliably prevent a `UNIQUE` race?**
 
-Không.
+No.
 
-**22. PostgreSQL JSONB test nên chạy ở đâu?**
+**22. Where should PostgreSQL `JSONB` queries be tested?**
 
-Trên PostgreSQL thật, ví dụ container.
+On real PostgreSQL, such as inside a container.
 
-**23. Index scan có phải luôn xuất hiện khi index tồn tại không?**
+**23. Will an index scan always be chosen whenever an index exists?**
 
-Không; optimizer chọn plan theo chi phí và dữ liệu.
+No; the optimizer picks plans based on estimated cost and data statistics.
 
-**24. Container có tự cung cấp production data volume không?**
+**24. Do containers automatically provide production data volumes?**
 
-Không.
+No.
 
-**25. Container có tự mô phỏng replica failover không?**
+**25. Do containers automatically simulate replica failover?**
 
-Không.
+No.
 
-**26. Test RLS cần lưu ý gì về DB role?**
+**26. What must RLS tests pay attention to regarding DB roles?**
 
-Dùng role/permissions tương đương runtime app, tránh bypass.
+Use roles and permissions matching the runtime app to prevent superuser bypass.
 
-**27. Test migration nên bắt đầu ở trạng thái nào?**
+**27. From what starting state should migration tests run?**
 
-Ít nhất từ DB trắng; với upgrade còn cần trạng thái cũ có dữ liệu.
+At least from an empty DB; upgrade tests also require legacy schemas populated with historical fixtures.
 
-**28. Vì sao sequence IDs có gaps?**
+**28. Why do sequence IDs exhibit gaps?**
 
-Rollback, concurrency và allocation semantics có thể không hoàn lại sequence values.
+Rollbacks, concurrency, and sequence allocation semantics do not return consumed sequence values.
 
-**29. Static @Container có ưu điểm gì?**
+**29. What is the advantage of a static `@Container`?**
 
-Giảm startup so với khởi tạo per-method, nếu test data isolation đúng.
+Amortizes container startup across test methods when test data isolation is maintained.
 
-**30. Vì sao không mặc định bật container reuse cho CI?**
+**30. Why avoid enabling reusable containers by default in CI?**
 
-Có nguy cơ state rò và khó đảm bảo fresh disposable test environment.
+Risk of leaking state and losing clean disposable reproducibility.
 
-**31. Container runtime socket có rủi ro gì?**
+**31. What security risk does a container runtime socket carry?**
 
-Thường cấp quyền mạnh trên host, cần CI security controls.
+Broad host-level privileges requiring strict CI security controls.
 
-**32. Vì sao không copy production data tùy tiện?**
+**32. Why not copy production data casually into test containers?**
 
-Có thể lộ PII/secrets; nên dùng synthetic fixtures hoặc masking đúng policy.
+Risk of exposing PII and secrets; prefer synthetic fixtures or governed masking.
 
-**33. Khi nào cần JDBC direct assertion?**
+**33. When are direct JDBC assertions needed?**
 
-Khi kiểm tra physical DB constraints/values/triggers hoặc query ngoài ORM cache.
+When inspecting physical DB constraints, column values, triggers, or bypassing ORM caching.
 
-**34. Java unit test có cần DB container không?**
+**34. Do pure Java unit tests need a DB container?**
 
-Không nếu nó chỉ kiểm tra logic thuần Java.
+No, when testing pure Java logic.
 
-**35. Nguyên tắc chọn database test quan trọng nhất?**
+**35. What is the single most important principle when choosing a test database?**
 
-Dùng đúng DBMS/version khi yêu cầu tính đúng phụ thuộc DBMS; hiểu rõ những khác biệt với production vẫn còn.
+Use the matching DBMS and version whenever correctness depends on DBMS behavior, while staying clear-eyed about remaining production-parity gaps.
 
-## 41. Kịch bản tổng hợp: từ JPA test H2 đến PostgreSQL container
+## 41. End-to-End Scenario: Migrating From H2 JPA Tests to PostgreSQL Containers
 
-Một nhóm xây Catalog API bằng Spring Data JPA/Hibernate và triển khai trên PostgreSQL.
+A team builds a Catalog API using Spring Data JPA/Hibernate and deploys to PostgreSQL.
 
-### 41.1. Giai đoạn ban đầu
+### 41.1. Initial Phase
 
-Team chạy:
+The team ran:
 
 ```text
 @DataJpaTest
@@ -2446,28 +2446,28 @@ Team chạy:
   -> repository.findById(id)
 ```
 
-Tests xanh, nhưng production deployment gặp lỗi:
+Tests stayed green, yet production deployment failed with:
 
-- Migration thiếu `product_id_seq`.
-- Unique constraint khác mong đợi.
-- Native JSONB query sai cast.
-- Date/time conversion khác.
-- Một lock timeout chỉ xuất hiện với concurrent writes.
+- Migration missing `product_id_seq`.
+- Unique constraint differing from expectations.
+- Native JSONB query failing on a cast.
+- Date/time conversion discrepancy.
+- A lock timeout appearing only under concurrent writes.
 
-### 41.2. Xác định phạm vi test mới
+### 41.2. Scoping the New Tests
 
-Team không cần chuyển mọi unit test sang PostgreSQL. Họ thêm **JPA PostgreSQL contract tests** cho:
+The team does not need to move every unit test onto PostgreSQL. They add **JPA PostgreSQL contract tests** covering:
 
 1. Migrations.
-2. Entity round-trip.
+2. Entity roundtrips.
 3. ID generation.
-4. Foreign keys và unique/check constraints.
-5. JSONB native queries.
+4. Foreign keys, `UNIQUE`, and `CHECK` constraints.
+5. Native JSONB queries.
 6. Commit visibility.
-7. Optimistic/pessimistic locking.
-8. Transaction rollback và error mapping.
+7. Optimistic and pessimistic locking.
+8. Transaction rollback and error mapping.
 
-### 41.3. Cấu hình mới
+### 41.3. Updated Architecture
 
 ```text
 JUnit / @DataJpaTest
@@ -2485,42 +2485,42 @@ Hibernate validate (optional, provider-specific)
 JPA repository tests
 ```
 
-### 41.4. Thêm test âm
+### 41.4. Adding Negative Tests
 
-Ngoài case “tạo Product thành công”, test:
+Beyond “create Product succeeds,” tests verify:
 
-- Trùng SKU.
-- Category ID không tồn tại.
-- Giá âm khi bypass domain validation.
-- ID sequence thiếu hoặc sai.
-- JSONB query với filter thực.
-- Stale `@Version`.
-- Hai transactions cùng sửa record.
-- Connection/session settings khi test RLS.
+- Duplicate SKU rejection.
+- Nonexistent Category ID rejection.
+- Negative price when bypassing domain validation.
+- Missing or misconfigured ID sequence.
+- JSONB queries with realistic filters.
+- Stale `@Version` rejection.
+- Two transactions updating the same record concurrently.
+- Connection/session settings under RLS tests.
 
-### 41.5. Tạo test data xác định
+### 41.5. Deterministic Fixtures
 
-Fixtures gồm một Category, nhiều Products, các giá trị BigDecimal ranh giới, JSON payload đa dạng, một record có timestamp với timezone policy rõ.
+Fixtures include a Category, multiple Products, boundary `BigDecimal` amounts, varied JSON payloads, and timestamped records governed by an explicit timezone policy.
 
-### 41.6. Phân biệt kết luận
+### 41.6. Distinguishing Conclusions
 
-**Những gì có thể nói:**
+**What can be claimed:**
 
-- Mapping và migrations chạy trên PostgreSQL version đã pin.
-- Các constraints, JSONB queries và transactions đã được test trên engine đó.
-- Một số lỗi chỉ có trên PostgreSQL có cơ hội được phát hiện trước deploy.
+- Mappings and migrations execute on the pinned PostgreSQL version.
+- Constraints, JSONB queries, and transactions are verified on that engine.
+- PostgreSQL-specific failures are surfaced before deployment.
 
-**Những gì chưa thể nói:**
+**What cannot yet be claimed:**
 
-- p99 của production sẽ bằng test container.
-- Replica/failover hoạt động đúng.
-- Migration nâng cấp 1 TB data không khóa bảng quá lâu.
-- App runtime role an toàn nếu test chỉ dùng superuser.
-- Không còn rủi ro nào từ connection pool, network hoặc concurrency khác.
+- Production p99 matches the test container.
+- Replicas and failover work smoothly.
+- An upgrade migration over 1 TB of data avoids locking tables for too long.
+- Runtime app roles are secure if tests ran as superuser.
+- Zero risks remain around connection pooling, networking, or wider concurrency.
 
-### 41.7. Hoàn thiện test strategy
+### 41.7. Completing the Test Strategy
 
-Một pipeline trưởng thành có thể:
+A mature pipeline separates tiers:
 
 ```text
 Every code change:
@@ -2538,51 +2538,51 @@ Before critical release:
   production-like performance and staging verification
 ```
 
-Mỗi nhóm test trả lời một câu hỏi rõ ràng và tránh đánh đồng một container với toàn bộ production environment.
+Each tier answers one clear question without equating a single container with the entire production environment.
 
-## 42. Checklist thiết kế thực dụng
+## 42. Practical Design Checklist
 
-Trước khi thêm container vào một JPA test suite, hãy tự hỏi:
+Before introducing containers into a JPA test suite, ask:
 
-1. **Feature cần đúng với DBMS nào?** PostgreSQL, MySQL hay một DB khác?
-2. **Version đích là gì?** Có pin image/driver/provider không?
-3. **Schema được tạo bằng gì?** Migrations hay JPA schema generation?
-4. **Test dùng database thật không?** Có kiểm tra datasource/metadata thực tế không?
-5. **Có dùng đúng transaction boundaries không?** Rollback hay commit?
-6. **Có kiểm soát L1/L2 cache không?** Test `persist/find` có đọc lại state không?
-7. **Có test constraints thực, không chỉ annotations không?**
-8. **Có dùng hai EntityManagers/connections cho concurrency không?**
-9. **Có dữ liệu edge cases và dữ liệu cũ cho migrations không?**
-10. **Có test role/permission nếu dùng RLS không?**
-11. **Có test timezone/collation/decimal/JSON khi domain cần không?**
-12. **Có tránh hard-code host port, credentials thật và `latest` image không?**
-13. **Có xác định container lifetime và cleanup không?**
-14. **CI runner có container runtime được quản trị đúng quyền không?**
-15. **Có phân biệt infrastructure fail và assertion fail không?**
-16. **Có biết giới hạn production parity còn lại không?**
-17. **Có giữ unit tests độc lập với Docker khi không cần DB không?**
-18. **Có ghi version/setting để tái hiện lỗi không?**
+1. **Which DBMS must behave identically?** PostgreSQL, MySQL, or another engine?
+2. **What is the target version?** Are image, driver, and provider versions pinned?
+3. **Who owns schema creation?** Migrations or JPA schema generation?
+4. **Is the real database truly hit?** Were JDBC datasource and metadata verified?
+5. **Are transaction boundaries right?** Rollback vs. real commit?
+6. **Are L1/L2 caches controlled?** Do `persist/find` tests actually reload persisted state?
+7. **Are physical constraints tested directly, not just annotations?**
+8. **Are two `EntityManager`s/connections used for concurrency tests?**
+9. **Are edge-case and legacy-upgrade data fixtures covered?**
+10. **Are least-privilege DB roles tested when using RLS?**
+11. **Are timezone, collation, decimal precision, and JSON tested where required?**
+12. **Are hardcoded host ports, real credentials, and `latest` image tags avoided?**
+13. **Are container lifetime and cleanup policies well defined?**
+14. **Do CI runners provide properly secured container runtimes?**
+15. **Are infrastructure failures separated cleanly from test assertion failures?**
+16. **Are remaining production-parity gaps understood?**
+17. **Are pure unit tests kept independent of Docker?**
+18. **Are engine/driver/provider versions logged for bug reproduction?**
 
-Checklist này giúp xác định test contract; nó không buộc mỗi test phải khởi động mọi loại service.
+This checklist defines test contracts without forcing every single test to spin up every service.
 
-## 43. Kết luận
+## 43. Conclusion
 
-**Dùng hệ quản trị thật trong container** là một kỹ thuật quan trọng trong kiểm thử JPA khi ứng dụng phụ thuộc vào hành vi của DBMS cụ thể. Nó cho phép chạy queries, JDBC bindings, constraints, migrations và transactions trên **cùng engine** với production thay vì một database chỉ mô phỏng hoặc dùng dialect khác.
+**Running a real DBMS inside a container** is an essential JPA testing technique whenever correctness depends on target DBMS semantics. It runs queries, JDBC bindings, constraints, migrations, and transactions on the **same engine** as production rather than a simulator or differing SQL dialect.
 
-Những nguyên tắc cần ghi nhớ:
+Key takeaways:
 
-1. **Database in-memory không phải bản sao đầy đủ của DBMS production.** Compatibility modes chỉ giải quyết một phần khác biệt.
-2. **Chọn DBMS và version theo hành vi cần chứng minh.** Pin image, driver và JPA provider để kết quả dễ tái hiện.
-3. **Chạy migrations thật trong integration tests** khi migrations là nguồn tạo schema ở production.
-4. **Không để JPA create/drop ghi đè schema sau migrations** rồi kết luận schema production đã đúng.
-5. **Kết nối tới host/port do Testcontainers cung cấp**, không hard-code địa chỉ cổng.
-6. **Xác minh DataSource thực sự đang dùng container**, nhất là khi Spring test slice có thể thay bằng embedded DB.
-7. **Kiểm tra INSERT/UPDATE/DELETE, quan hệ, converters và database constraints qua round-trip**, với `flush/clear` và cache controls phù hợp.
-8. **Dùng transactions độc lập để test locking, optimistic conflicts và commit visibility**; rollback-only test không chứng minh dữ liệu đã commit.
-9. **Test các tính năng DB-specific trên chính engine đó**, ví dụ PostgreSQL JSONB/RLS, partial indexes và deferred constraints.
-10. **Phân biệt correctness tests và performance tests.** Một container ít dữ liệu không mô phỏng production query plans hay p99 latency.
-11. **Giữ test data và container lifecycle cô lập**, tránh flaky tests do fixtures rò, sequence assumptions hoặc Spring context reuse.
-12. **Đừng sao chép secrets/PII production vào container** và bảo vệ quyền container runtime trong CI.
-13. **Nhớ giới hạn production parity:** data volume, topology, replication, managed-service settings, network, roles và concurrency vẫn cần các test khác.
+1. **In-memory databases are not full replicas of production DBMSs.** Compatibility modes cover only part of the differences.
+2. **Match DBMS and version to what must be proven.** Pin image, driver, and JPA provider versions for reproducibility.
+3. **Run real migrations inside integration tests** when migrations own the production schema.
+4. **Never let JPA create/drop overwrite migration schemas** and conclude production migrations are valid.
+5. **Connect using Testcontainers' dynamic host/port**, never hardcoded ports.
+6. **Verify the `DataSource` actually points to the container**, especially where Spring test slices might substitute an embedded DB.
+7. **Test `INSERT`/`UPDATE`/`DELETE`, relationships, converters, and constraints via roundtrips** with proper `flush`/`clear` and cache control.
+8. **Use independent transactions to test locking, optimistic conflicts, and commit visibility**; rollback-only tests never prove committed writes.
+9. **Test DB-specific features on that exact engine**—such as PostgreSQL JSONB/RLS, partial indexes, and deferred constraints.
+10. **Separate correctness tests from performance tests.** Tiny-dataset containers do not simulate production query plans or p99 latency.
+11. **Keep test data and container lifecycles isolated**, preventing flakiness from leaked fixtures, sequence assumptions, or stale Spring context caches.
+12. **Never copy production secrets or PII into containers** and govern CI container runtime permissions carefully.
+13. **Stay mindful of production-parity limits:** data volumes, distributed topologies, replication, managed-service constraints, networking, roles, and scale still require dedicated validation.
 
-Đích đến không phải “mọi test đều dùng Docker”, mà là một chiến lược kiểm thử có lớp lang: **unit tests nhanh cho logic thuần Java, JPA integration tests trên DBMS thật cho database semantics, migration/concurrency tests cho tính đúng khi thay đổi và những thử nghiệm production-like cho hiệu năng/vận hành**. Khi mỗi lớp có mục đích rõ, những lỗi chỉ xuất hiện với database thật sẽ được phát hiện sớm hơn mà không làm toàn bộ bộ kiểm thử trở nên chậm và khó bảo trì.
+The goal is never “Docker for every test,” but a layered testing strategy: **fast unit tests for pure Java logic, real-DBMS JPA integration tests for database semantics, migration/concurrency tests for change safety, and production-like validation for performance and operations**. When every layer has a crisp purpose, database-specific defects surface early without slowing the entire test suite down or making it brittle.

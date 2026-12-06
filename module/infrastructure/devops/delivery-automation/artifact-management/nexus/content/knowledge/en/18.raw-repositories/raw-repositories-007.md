@@ -1,29 +1,29 @@
-# Hiểu giới hạn của Raw đối với phân giải phụ thuộc và metadata
+# Understanding Raw Limitations for Dependency Resolution and Metadata
 
-> **Chương:** Kho Raw  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý và phân phối artifact trong chuỗi build/phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, chính sách lưu giữ, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Raw Repositories  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learning to operate Sonatype Nexus Repository to manage and distribute artifacts across build/release pipelines; covering hosted/proxy/group repositories, Maven, npm, Docker registries, retention policies, access control, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Raw là kho lưu và phân phối file tổng quát, không phải package manager có mô hình dependency riêng.
-2. Phân biệt lưu file/HTTP delivery với phân giải version, dependency graph và metadata theo giao thức Maven, npm, NuGet, PyPI, Go hoặc Docker.
-3. Chọn Raw cho artifact tĩnh, bundle, binary, file cấu hình và nội dung riêng.
-4. Thiết kế layout/path, manifest, checksum và provenance để consumer tải đúng artifact.
-5. Xác định phần CI hoặc tooling riêng phải đảm nhiệm khi Raw được dùng làm nơi phân phối.
-6. Chẩn đoán tình huống “file có trên Nexus nhưng package manager không tìm thấy”, metadata thiếu, version không được liệt kê hoặc checksum sai.
+1. Explain that Raw is a general-purpose file storage and distribution repository, not a package manager with its own dependency model.
+2. Distinguish file storage/HTTP delivery from version resolution, dependency graphs, and protocol metadata in Maven, npm, NuGet, PyPI, Go, or Docker.
+3. Choose Raw for static artifacts, bundles, binaries, configuration files, and custom content.
+4. Design layouts/paths, manifests, checksums, and provenance so consumers download the right artifact.
+5. Identify which responsibilities custom CI or tooling must assume when Raw is used for distribution.
+6. Diagnose scenarios such as "file exists in Nexus but package manager cannot find it", missing metadata, unlisted versions, or wrong checksums.
 
-## 1. Raw repository là gì?
+## 1. What Is a Raw Repository?
 
-**Raw** là định dạng repository tổng quát trong Sonatype Nexus Repository, dùng để lưu và phân phối nội dung dạng file qua HTTP. Nó phù hợp với dữ liệu không cần package manager chuyên biệt hiểu cấu trúc bên trong, ví dụ:
+**Raw** is a general-purpose repository format in Sonatype Nexus Repository used to store and distribute file-based content over HTTP. It fits data that does not need a specialized package manager to understand internal structure, such as:
 
-- Bundle cài đặt, ZIP/TAR, binary đã build hoặc firmware.
-- Tài liệu phát hành, file cấu hình, dữ liệu tĩnh và file kiểm thử.
-- Bộ công cụ nội bộ, script, bản phân phối offline hoặc artifact từ quy trình riêng.
-- Manifest, checksum, chữ ký, SBOM và provenance do tổ chức tạo.
+- Installer bundles, ZIP/TAR archives, built binaries, or firmware.
+- Release documentation, configuration files, static data, and test files.
+- Internal toolkits, scripts, offline distributions, or artifacts from custom processes.
+- Organization-generated manifests, checksums, signatures, SBOMs, and provenance.
 
-Một Raw hosted repository có thể chứa layout logic như:
+A Raw hosted repository can contain a logical layout such as:
 
 ~~~text
 agents/1.7.2/agent-linux-amd64.tar.gz
@@ -32,71 +32,71 @@ agents/1.7.2/SHA256SUMS
 agents/1.7.2/SHA256SUMS.sig
 ~~~
 
-Client tải một file bằng URL chứa path tương ứng trong repository. Nexus lưu trữ và phục vụ file, nhưng không tự suy luận rằng file đó là package có dependency tới thư viện nào, không tự chọn version tương thích với nền tảng và không tự tạo dependency graph từ JSON tùy ý.
+Clients download a file using the URL containing its corresponding path in the repository. Nexus stores and serves files, but it does not automatically infer which libraries a file depends on, pick platform-compatible versions, or build dependency graphs from arbitrary JSON.
 
-## 2. Raw khác package repository như thế nào?
+## 2. How Does Raw Differ from Package Repositories?
 
-Repository theo format chuyên biệt hiểu protocol và một phần metadata của hệ sinh thái.
+Specialized-format repositories understand the protocols and part of the metadata of their ecosystems.
 
-| Nhu cầu | Repository phù hợp | Điều client mong đợi |
+| Need | Suitable Repository | What the Client Expects |
 | --- | --- | --- |
 | Java/Maven library | Maven2 | GAV, POM, version metadata, dependency declarations |
 | JavaScript package | npm | Package metadata, versions, dist-tags, tarball URLs |
 | .NET package | NuGet | Service index/feed, package ID/version, dependency groups |
-| Python package | PyPI | Simple API, wheel/sdist links và metadata |
+| Python package | PyPI | Simple API, wheel/sdist links, and metadata |
 | Go module | Go | Module proxy protocol, .info, .mod, .zip, version list |
 | Container image | Docker | Registry API, manifests, layers, tag/digest |
-| File/bundle tùy ý | Raw | HTTP path và nội dung file |
+| Arbitrary file/bundle | Raw | HTTP path and file content |
 
-Package manager không chỉ cần file cuối cùng. Trước khi tải, nó thường khám phá package nào tồn tại, version nào hợp lệ, dependency nào cần lấy và nội dung nào tương thích. Những thao tác đó phụ thuộc protocol và metadata format.
+Package managers need more than just the final file. Before downloading, they typically discover which packages exist, which versions are valid, which dependencies are required, and which content is compatible. Those operations depend on protocols and metadata formats.
 
-### 2.1. Lưu trữ file không đồng nghĩa phân giải dependency
+### 2.1. Storing Files Does Not Mean Resolving Dependencies
 
-Giả sử Raw repository có:
+Suppose a Raw repository contains:
 
 ~~~text
 /repository/tools-raw/compiler/5.2.0/compiler.zip
 /repository/tools-raw/compiler/5.3.0/compiler.zip
 ~~~
 
-Nexus có thể phục vụ hai file ở các URL đó. Nhưng chỉ từ hai đường dẫn, Raw không biết:
+Nexus can serve both files at those URLs. However, from those two paths alone, Raw does not know:
 
-- Version mới nhất là 5.3.0 hay có bản 5.4.0 ở một path khác.
-- Bản 5.3.0 yêu cầu runtime hoặc thư viện nào.
-- Linux ARM64 cần file khác Linux AMD64 như thế nào.
-- Version 5.2.0 đã bị thu hồi hay thay thế chưa.
-- Client cần kiểm tra checksum, chữ ký hoặc license nào.
-- Dependency graph của ứng dụng chứa những artifact con nào.
+- Whether the latest version is 5.3.0 or whether 5.4.0 exists at another path.
+- Which runtime or libraries version 5.3.0 requires.
+- How Linux ARM64 needs a different file from Linux AMD64.
+- Whether version 5.2.0 has been revoked or superseded.
+- Which checksums, signatures, or licenses clients must verify.
+- Which child artifacts belong in the application's dependency graph.
 
-Ý nghĩa trên phải đến từ quy ước path, manifest, metadata do hệ thống định nghĩa hoặc package manager chuyên biệt.
+Such meaning must come from path conventions, manifests, system-defined metadata, or a specialized package manager.
 
-## 3. Phân biệt các loại metadata
+## 3. Distinguishing Types of Metadata
 
-Từ “metadata” có nhiều nghĩa. Cần xác định đúng lớp:
+The word "metadata" has multiple meanings. Identify the right layer:
 
-| Loại metadata | Ví dụ | Ai hiểu và sử dụng? |
+| Metadata Type | Example | Who Understands and Uses It? |
 | --- | --- | --- |
-| HTTP metadata | Content-Type, Content-Length, ETag, Last-Modified, Content-Disposition | HTTP client, cache, browser |
-| Nexus metadata | Asset name, size, checksum theo khả năng UI/API, component information | Nexus quản trị/vận hành |
-| Package metadata | POM, npm package document, NuGet registration, PyPI project page, Go module information | Package manager tương ứng |
-| Dependency metadata | Requires/depends, version range, framework/OS constraints | Resolver của package manager hoặc tool riêng |
-| Release metadata | manifest JSON/YAML, SHA256SUMS, chữ ký, SBOM, provenance | Script/agent/release tooling do tổ chức quản lý |
+| HTTP metadata | Content-Type, Content-Length, ETag, Last-Modified, Content-Disposition | HTTP clients, caches, browsers |
+| Nexus metadata | Asset name, size, checksum per UI/API capabilities, component info | Nexus administration/operations |
+| Package metadata | POM, npm package document, NuGet registration, PyPI project page, Go module info | Corresponding package manager |
+| Dependency metadata | Requires/depends, version ranges, framework/OS constraints | Package manager resolver or custom tool |
+| Release metadata | JSON/YAML manifest, SHA256SUMS, signatures, SBOM, provenance | Organization-managed scripts/agents/release tooling |
 
-Raw vẫn có thể **lưu file metadata** như manifest, checksum, SBOM hoặc index. Nhưng việc file tồn tại không làm Nexus tự hiểu schema và thực thi semantics của nó.
+Raw can still **store metadata files** such as manifests, checksums, SBOMs, or indexes. However, a file's mere existence does not make Nexus understand its schema and execute its semantics.
 
-Ví dụ, manifest có trường dependencies chỉ có ý nghĩa nếu consumer biết schema, cách so sánh version, quy tắc chọn platform và cách xử lý dependency vòng lặp.
+For example, a manifest with a `dependencies` field is only meaningful if the consumer understands the schema, how to compare versions, platform selection rules, and how to handle cyclic dependencies.
 
-### 3.1. HTTP metadata có ích nhưng không thay package metadata
+### 3.1. HTTP Metadata Is Useful, Not a Substitute for Package Metadata
 
-HTTP response có thể cho client biết kích thước, loại nội dung hoặc validator của file. ETag/Last-Modified có thể hỗ trợ cache/revalidation tùy request và server. Những header này không biểu diễn dependency graph, version constraints hay compatibility rules.
+HTTP responses can tell clients a file's size, media type, or validators. ETag/Last-Modified can support caching/revalidation depending on requests and servers. Those headers do not express dependency graphs, version constraints, or compatibility rules.
 
-Đừng coi Content-Type là bằng chứng file ZIP là Maven/NuGet/PyPI package. MIME type chỉ mô tả kiểu nội dung ở lớp HTTP.
+Never treat Content-Type as proof that a ZIP file is a Maven/NuGet/PyPI package. MIME types only describe content at the HTTP layer.
 
-## 4. Vì sao package manager không tự phân giải từ Raw?
+## 4. Why Do Package Managers Not Automatically Resolve from Raw?
 
-Một resolver cần hợp đồng dữ liệu cụ thể. Maven phải đọc POM, xử lý parent/BOM, scope, exclusions và version mediation. npm cần package document, versions, dist-tags và tarball metadata. NuGet cần service index/feed cùng package metadata. PyPI client cần Simple API và distribution links. Go cần module proxy protocol cùng quy tắc module path/version.
+A resolver requires a concrete data contract. Maven must read POMs, handle parents/BOMs, scopes, exclusions, and version mediation. npm needs package documents, versions, dist-tags, and tarball metadata. NuGet needs service indexes/feeds alongside package metadata. PyPI clients need the Simple API and distribution links. Go needs the module proxy protocol along with module path/version rules.
 
-Raw cung cấp đường dẫn file tổng quát. Nó không tự biến layout sau thành package index:
+Raw provides generic file paths. It does not automatically turn the following layout into a package index:
 
 ~~~text
 /repository/raw/
@@ -105,52 +105,52 @@ Raw cung cấp đường dẫn file tổng quát. Nó không tự biến layout 
   group-a/lib-two/2.0.0/lib-two.zip
 ~~~
 
-Một script có thể liệt kê file nếu có API hoặc index do bạn tạo, nhưng script ấy đang đóng vai **resolver riêng**. Nó phải định nghĩa:
+A script can list files if an API or custom index exists, but that script is acting as a **custom resolver**. It must define:
 
-1. Cách nhận diện package name và version.
-2. Cách lấy danh sách version và sắp thứ tự.
-3. Dependency syntax và version constraints.
-4. Cách phát hiện conflict/cycle.
-5. Cách chọn artifact theo OS, CPU architecture, runtime hoặc ABI.
-6. Chính sách yanked/revoked version.
-7. Cách xác minh checksum, signature và provenance.
-8. Cách tương thích ngược khi metadata schema thay đổi.
+1. How to identify package names and versions.
+2. How to fetch and sort version lists.
+3. Dependency syntax and version constraints.
+4. How to detect conflicts/cycles.
+5. How to select artifacts by OS, CPU architecture, runtime, or ABI.
+6. Policies for yanked/revoked versions.
+7. How to verify checksums, signatures, and provenance.
+8. Backward compatibility when the metadata schema evolves.
 
-Nếu không muốn sở hữu và duy trì resolver, hãy dùng repository format-aware phù hợp công cụ tiêu thụ.
+If you do not want to own and maintain a resolver, use a format-aware repository matching your consumption tools.
 
-## 5. Nên dùng Raw cho trường hợp nào?
+## 5. When Should Raw Be Used?
 
-Raw phù hợp khi mỗi artifact được định danh bằng path ổn định và consumer biết chính xác file cần lấy, hoặc khi tổ chức có tooling riêng hiểu manifest.
+Raw works well when each artifact is identified by a stable path and consumers know the exact file to fetch, or when the organization has custom tooling that understands its manifests.
 
-| Trường hợp | Raw có phù hợp? | Lý do |
+| Case | Does Raw Fit? | Reason |
 | --- | --- | --- |
-| Tải file cài đặt theo version đã biết | Có | Client cần URL và file |
-| Phân phối bundle ZIP/TAR nội bộ | Có | Không nhất thiết cần package resolver |
-| Lưu checksum, chữ ký, SBOM đi kèm release | Có | Đây là file phát hành phụ trợ |
-| Phục vụ file cấu hình/bản đồ dữ liệu tĩnh | Có | Consumer biết schema |
-| Binary cho nhiều OS/architecture | Có, nếu layout/manifest được định nghĩa | Tool riêng chọn biến thể |
-| Maven/npm/NuGet/PyPI dependency thông thường | Thường không | Cần metadata/protocol riêng |
-| Tự động giải quyết dependency bắc cầu | Không tự có | Raw không cung cấp resolver |
-| Chọn latest theo semantic version | Không tự có | Cần index/version policy riêng |
-| Container image pull/push | Không | Cần Docker Registry API |
+| Downloading an installer for a known version | Yes | Client needs a URL and file |
+| Distributing internal ZIP/TAR bundles | Yes | Does not necessarily require a package resolver |
+| Storing release checksums, signatures, SBOMs | Yes | These are auxiliary release files |
+| Serving static config/data maps | Yes | Consumer knows the schema |
+| Multi-OS/architecture binaries | Yes, if layout/manifest is defined | Custom tool selects the variant |
+| Standard Maven/npm/NuGet/PyPI dependencies | Usually no | Requires dedicated metadata/protocols |
+| Automatically resolving transitive dependencies | Not built-in | Raw provides no resolver |
+| Picking latest by semantic version | Not built-in | Requires custom index/version policy |
+| Container image pull/push | No | Requires Docker Registry API |
 
-### 5.1. Dấu hiệu đang dùng Raw quá phạm vi
+### 5.1. Signs You Are Overstretching Raw
 
-- CI phải quét hàng nghìn path để tìm version mới nhất.
-- Mỗi consumer tự viết code riêng để tìm dependency.
-- Nhiều file index không tương thích nhau.
-- Không có xử lý conflict, version range hoặc dependency cycle.
-- Consumer tải ZIP nhưng không biết ZIP có hỗ trợ platform của nó không.
-- Release bị thu hồi nhưng không biết consumer nào phải ngừng dùng.
-- Tên file/folder bị dùng thay cho metadata có version semantics.
+- CI has to scan thousands of paths to find the latest version.
+- Every consumer writes custom code to find dependencies.
+- Multiple incompatible index files emerge.
+- There is no handling for conflicts, version ranges, or dependency cycles.
+- Consumers download a ZIP without knowing if it supports their platform.
+- A release is revoked, yet nobody knows which consumers must stop using it.
+- Filenames/folders are overloaded to act as semantic version metadata.
 
-Đây thường là dấu hiệu cần chuyển phần đó sang package repository phù hợp hoặc xây dựng metadata service/resolver rõ ràng, có owner và test.
+These are typically signs to migrate that portion to an appropriate package repository or build an explicit, owned, tested metadata service/resolver.
 
-## 6. Thiết kế layout/path cho Raw
+## 6. Designing Raw Layouts/Paths
 
-Raw không áp đặt package coordinate chuẩn chung như Maven GAV. Vì vậy, tổ chức cần quy ước path nhất quán, tránh tên mơ hồ và ghi đè.
+Raw does not impose universal package coordinates like Maven GAV. Therefore, organizations need consistent path conventions, avoiding ambiguous names and overwrites.
 
-Layout tham khảo:
+Reference layout:
 
 ~~~text
 /releases-raw/
@@ -164,7 +164,7 @@ Layout tham khảo:
           SHA256SUMS.sig
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 /releases-raw/edge-agent/collector/1.7.2/linux-amd64/collector.tar.gz
@@ -172,21 +172,21 @@ Ví dụ:
 /releases-raw/edge-agent/collector/1.7.2/linux-amd64/SHA256SUMS
 ~~~
 
-Quy tắc nên thống nhất:
+Conventions to standardize:
 
-- Tên product/component có namespace owner rõ ràng.
-- Version theo một quy tắc được công bố; prerelease và stable phải phân biệt.
-- Platform/architecture/runtime nằm ở vị trí xác định.
-- Release path không bị tái sử dụng cho nội dung khác.
-- Tên file có ý nghĩa, không chỉ là file.zip hoặc latest.zip.
-- Metadata schema có schemaVersion để tiến hóa có kiểm soát.
-- Có policy cho artifact bị thu hồi, deprecated hoặc hết hỗ trợ.
+- Product/component names have clear owning namespaces.
+- Versions follow a published rule; prereleases and stable releases must be distinct.
+- Platform/architecture/runtime sit at a deterministic position.
+- Release paths are never reused for different content.
+- Filenames are meaningful, not just `file.zip` or `latest.zip`.
+- Metadata schemas include `schemaVersion` for controlled evolution.
+- Policies exist for revoked, deprecated, or end-of-life artifacts.
 
-Không để người dùng đoán version từ thứ tự thư mục hoặc thời gian sửa file. Alias như stable/current là con trỏ có thể thay đổi; release manifest vẫn cần trỏ tới version bất biến.
+Do not force users to guess versions from directory order or file modification timestamps. Aliases like `stable/current` are mutable pointers; release manifests must still point to immutable versions.
 
-## 7. Thiết kế manifest do tổ chức quản lý
+## 7. Designing Organization-Managed Manifests
 
-Manifest có thể chứa trường mà Raw không tự suy luận:
+A manifest can contain fields that Raw does not infer on its own:
 
 ~~~json
 {
@@ -215,22 +215,22 @@ Manifest có thể chứa trường mà Raw không tự suy luận:
 }
 ~~~
 
-Đây là schema riêng, không phải schema Raw bắt buộc. Nếu dùng trường requires, consumer phải parse/validate schema, kiểm tra constraints, tìm version thỏa mãn, chọn platform, phát hiện dependency thiếu/xung đột, tải dependency và xác minh checksum.
+This is a custom schema, not a mandatory Raw schema. If a `requires` field is used, consumers must parse/validate the schema, check constraints, find matching versions, select platforms, detect missing/conflicting dependencies, download dependencies, and verify checksums.
 
-Không nên tạo manifest rồi giả định curl, browser hay Nexus tự giải quyết dependency. Hãy version hóa schema, viết validator và kiểm thử tương thích.
+Do not create a manifest and assume curl, browsers, or Nexus will automatically resolve dependencies. Version the schema, write validators, and test compatibility.
 
-## 8. Version, immutability và release index
+## 8. Versions, Immutability, and Release Indexes
 
-Để giữ tính tái lập:
+To preserve reproducibility:
 
-1. Mỗi stable release có version riêng.
-2. Cùng một release path không được upload nội dung khác sau khi công bố.
-3. CI kiểm tra collision trước publish.
-4. Lưu SHA-256 và signature nếu quy trình yêu cầu.
-5. Có manifest chỉ ra commit, pipeline, approval và platform.
-6. Giữ artifact cũ theo retention và rollback policy.
+1. Every stable release has a unique version.
+2. Different content is never uploaded to an already-published release path.
+3. CI checks for collisions before publishing.
+4. Store SHA-256 and signatures if required by process.
+5. Maintain manifests pointing to commit, pipeline, approval, and platform.
+6. Retain older artifacts per retention and rollback policies.
 
-Một index tĩnh có thể liệt kê release:
+A static index can list releases:
 
 ~~~json
 {
@@ -249,24 +249,24 @@ Một index tĩnh có thể liệt kê release:
 }
 ~~~
 
-Index do pipeline/tooling cập nhật. Raw không tự bảo đảm danh sách đầy đủ, sắp xếp đúng SemVer, đồng bộ với artifact hay tránh mất cập nhật khi nhiều publisher chạy song song. Cần publisher có kiểm soát, schema validation và quy trình update phù hợp.
+Indexes are updated by pipelines/tooling. Raw does not automatically guarantee complete lists, proper SemVer sorting, synchronization with artifacts, or prevention of lost updates when multiple publishers run concurrently. Controlled publishers, schema validation, and proper update procedures are required.
 
-Không dùng file latest.json mutable làm bằng chứng duy nhất cho production. Release pipeline phải ghi lại manifest/version cụ thể đã phê duyệt.
+Never use a mutable `latest.json` file as sole evidence for production. Release pipelines must record the specific approved manifest/version.
 
-## 9. Checksum, signature và provenance
+## 9. Checksums, Signatures, and Provenance
 
-Nexus có thể hiển thị checksum asset theo khả năng repository/API, nhưng checksum chỉ giúp phát hiện nội dung khác giá trị tham chiếu. Nếu attacker thay được cả artifact lẫn file checksum, hai file vẫn có thể khớp.
+Nexus may display asset checksums per repository/API capabilities, but checksums only detect content differing from a reference value. If an attacker can replace both the artifact and the checksum file, the two can still match.
 
-Chuỗi xác minh tốt hơn:
+Better verification chain:
 
-1. CI tạo artifact.
-2. CI tính SHA-256.
-3. CI tạo manifest chứa path, version, checksum, commit và pipeline.
-4. Manifest/checksum được ký bằng khóa quản lý riêng nếu policy yêu cầu.
-5. Consumer tải artifact, kiểm tra chữ ký bằng public key tin cậy, sau đó kiểm tra hash.
-6. Lưu provenance/SBOM và approval evidence để truy vết.
+1. CI builds the artifact.
+2. CI computes SHA-256.
+3. CI generates a manifest containing path, version, checksum, commit, and pipeline.
+4. Manifest/checksums are signed with separately managed keys if policy requires.
+5. Consumer downloads the artifact, verifies the signature with a trusted public key, then verifies the hash.
+6. Store provenance/SBOM and approval evidence for traceability.
 
-Ví dụ trên Linux:
+Linux example:
 
 ~~~bash
 BASE=https://nexus.example.com/repository/releases-raw/edge-agent/collector/1.7.2/linux-amd64
@@ -277,150 +277,150 @@ curl --fail --location --output SHA256SUMS "$BASE/SHA256SUMS"
 sha256sum --check SHA256SUMS
 ~~~
 
-Tên file trong SHA256SUMS phải khớp working directory và nội dung đã tải. Nếu checksum file cũng tải từ cùng nguồn mà không có chữ ký/bằng chứng tin cậy độc lập, nó không tạo trust anchor. Lấy public key qua kênh tin cậy và xác minh signature bằng công cụ đã chuẩn hóa.
+Filenames in `SHA256SUMS` must match the working directory and downloaded content. If the checksum file is also downloaded from the same source without an independent signature/trust proof, it does not establish a trust anchor. Obtain public keys via a trusted channel and verify signatures using standardized tools.
 
-Raw là nơi phân phối file; nó không tự tạo chữ ký, provenance hoặc quyết định artifact được phê duyệt hay không.
+Raw is a file distribution store; it does not create signatures, provenance, or decide whether an artifact is approved.
 
-## 10. Raw hosted, proxy và group: vai trò và giới hạn
+## 10. Raw Hosted, Proxy, and Group: Roles and Limitations
 
-Nexus có thể cung cấp Raw repository theo các loại phù hợp với mục tiêu lưu trữ/phân phối:
+Nexus can provide Raw repositories in types matching storage/distribution goals:
 
-| Loại | Vai trò | Giới hạn liên quan dependency |
+| Type | Role | Dependency-Related Limitations |
 | --- | --- | --- |
-| Raw hosted | Lưu file do tổ chức upload | Không tự parse package manifest hay resolve dependency |
-| Raw proxy | Proxy/cache file từ remote HTTP repository theo khả năng cấu hình | Không tự biến nguồn remote thành Maven/npm/PyPI index |
-| Raw group | Hợp nhất Raw member cho truy cập | Không tự tạo metadata hoặc resolver giữa các file |
+| Raw hosted | Store files uploaded by the organization | Does not parse package manifests or resolve dependencies |
+| Raw proxy | Proxy/cache files from remote HTTP repositories per configuration | Does not turn remote sources into Maven/npm/PyPI indexes |
+| Raw group | Combine Raw members for access | Does not generate metadata or resolve across files |
 
-Tên, tùy chọn và hành vi chi tiết phụ thuộc Nexus version/edition và repository recipe. Kiểm tra UI/tài liệu phiên bản thực tế.
+Exact names, options, and detailed behaviors depend on Nexus version/edition and repository recipe. Inspect the UI/documentation for your actual version.
 
-Raw proxy có thể cache một ZIP từ upstream; client vẫn cần biết URL hoặc metadata riêng để chọn file. Nếu upstream công bố catalog JSON, consumer có thể đọc catalog, nhưng semantics do upstream và client định nghĩa, không phải package protocol của Raw.
+A Raw proxy can cache a ZIP from upstream; clients still need to know the URL or custom metadata to select the file. If upstream publishes a JSON catalog, consumers can read the catalog, though its semantics are defined by upstream and the client, not by a Raw package protocol.
 
-Không trộn Maven repository vào Raw group hoặc kỳ vọng một group trộn nhiều format. Group được tạo cho repository tương thích cùng format theo cách Nexus hỗ trợ.
+Never mix Maven repositories into a Raw group or expect a group to mix multiple formats. Groups are created for compatible repositories of the same format as supported by Nexus.
 
-## 11. Khi nào nên dùng repository format-aware?
+## 11. When Should You Use a Format-Aware Repository?
 
-Dùng định dạng chuyên biệt khi consumer cần:
+Use a specialized format when consumers need to:
 
-- Tìm kiếm package theo tên/version.
-- Đọc version/registration/feed/index metadata.
-- Resolve dependency bắc cầu và constraints.
-- Chọn artifact theo runtime/framework/platform.
-- Hỗ trợ publish/restore theo CLI tiêu chuẩn.
-- Dùng authentication/publish workflows của hệ sinh thái.
+- Search packages by name/version.
+- Read version/registration/feed/index metadata.
+- Resolve transitive dependencies and constraints.
+- Select artifacts by runtime/framework/platform.
+- Support standard CLI publish/restore workflows.
+- Use ecosystem authentication/publish workflows.
 
-Ví dụ Maven cho JAR/POM; npm cho package document/dist-tag/tarball; NuGet cho package ID/version/dependency groups; PyPI cho wheel/sdist và Simple API; Go cho module path/version; Docker cho manifest/blob/layers/tag/digest.
+Examples include Maven for JAR/POM; npm for package documents/dist-tags/tarballs; NuGet for package ID/version/dependency groups; PyPI for wheel/sdist and Simple API; Go for module path/version; and Docker for manifests/blobs/layers/tags/digests.
 
-Raw vẫn hữu ích để lưu artifact phụ trợ như SBOM, signature, deployment bundle, release notes hoặc file cấu hình. Điều đó không có nghĩa nên thay package repository bằng Raw cho mọi dependency.
+Raw remains useful for auxiliary artifacts such as SBOMs, signatures, deployment bundles, release notes, or config files. That does not mean replacing package repositories with Raw for all dependencies.
 
-## 12. Tích hợp CI/CD với Raw
+## 12. Integrating CI/CD with Raw
 
-Một pipeline có thể được tổ chức như sau:
+A pipeline can be structured as follows:
 
 ~~~mermaid
 flowchart TD
     A["Git tag / release request"] --> B["Build artifact"]
-    B --> C["Test và scan"]
-    C --> D["Tạo manifest + checksum"]
-    D --> E["Ký metadata nếu policy yêu cầu"]
+    B --> C["Test and scan"]
+    C --> D["Generate manifest + checksum"]
+    D --> E["Sign metadata if policy requires"]
     E --> F["Validate path/version/collision"]
-    F --> G["Upload vào Raw hosted"]
+    F --> G["Upload to Raw hosted"]
     G --> H["Download readback"]
     H --> I["Verify hash/signature"]
-    I --> J["Ghi release record"]
-    J --> K["Consumer tải path/version đã pin"]
+    I --> J["Save release record"]
+    J --> K["Consumer downloads pinned path/version"]
 ~~~
 
-CI chịu trách nhiệm metadata semantics mà Raw không cung cấp:
+CI is responsible for the metadata semantics that Raw does not provide:
 
-- Tạo path/version từ Git release metadata.
-- Validate manifest/schema và dependency declarations nếu có.
-- Chặn ghi đè path stable.
-- Tính hash, ký và lưu provenance.
-- Kiểm tra upload bằng cách tải lại asset.
-- Ghi URL chính xác vào release manifest/consumer config.
-- Áp dụng quyền publish riêng, consumer chỉ đọc.
+- Derive paths/versions from Git release metadata.
+- Validate manifests/schemas and dependency declarations if present.
+- Block overwrites on stable paths.
+- Compute hashes, sign, and store provenance.
+- Verify uploads by re-downloading assets.
+- Record exact URLs in release manifests/consumer configs.
+- Enforce dedicated publish permissions, with read-only access for consumers.
 
-Nexus lưu và phục vụ file; pipeline kiểm soát ý nghĩa phát hành. Không để developer upload file tùy ý vào path stable nếu quy trình yêu cầu phê duyệt.
+Nexus stores and serves files; the pipeline controls release meaning. Never allow developers to upload arbitrary files to stable paths if the process requires approval.
 
-## 13. Bài thực hành: phân phối một bundle qua Raw
+## 13. Hands-on Lab: Distributing a Bundle via Raw
 
-**Bối cảnh:** Đội Platform phát hành edge-agent gồm binary, file cấu hình mặc định, manifest và checksum. Consumer tải đúng version theo OS/architecture. Bundle không yêu cầu dependency resolver Maven/npm/PyPI.
+**Context:** The Platform team releases `edge-agent` containing binaries, default config files, manifests, and checksums. Consumers download the right version per OS/architecture. The bundle does not require Maven/npm/PyPI dependency resolvers.
 
-### Nhiệm vụ A — thiết kế layout
+### Task A — Designing the Layout
 
-Đề xuất path cho:
+Propose paths for:
 
-- edge-agent version 1.7.2, Linux AMD64.
-- edge-agent version 1.7.2, Linux ARM64.
-- Manifest cho từng platform.
-- SHA-256 và signature.
-- Release notes và SBOM chung.
+- `edge-agent` version 1.7.2, Linux AMD64.
+- `edge-agent` version 1.7.2, Linux ARM64.
+- Manifest per platform.
+- SHA-256 and signature.
+- Shared release notes and SBOM.
 
-Đảm bảo version/platform rõ ràng và release stable không tái sử dụng.
+Ensure versions/platforms are unambiguous and stable releases are never reused.
 
-### Nhiệm vụ B — tạo và publish
+### Task B — Creating and Publishing
 
-1. Tạo Raw hosted repository releases-raw.
-2. Xác định path layout và quyền read/write.
-3. Tạo bundle từ CI, manifest có schema version, commit và platform.
-4. Tính checksum/signature theo policy.
-5. Upload vào path versioned bằng API/UI/client phù hợp.
-6. Không đưa secret hoặc file tạm vào bundle.
+1. Create a Raw hosted repository `releases-raw`.
+2. Define the path layout and read/write permissions.
+3. Build bundles from CI with a manifest containing schema version, commit, and platform.
+4. Compute checksums/signatures per policy.
+5. Upload to versioned paths via the appropriate API/UI/client.
+6. Ensure no secrets or temporary files are included in bundles.
 
-### Nhiệm vụ C — kiểm thử consumer
+### Task C — Consumer Testing
 
-1. Tạo consumer script nhận version và platform.
-2. Script đọc manifest đúng path, validate schema và chọn artifact.
-3. Tải artifact, verify chữ ký/hash rồi mới giải nén/cài đặt.
-4. Thử sai version, artifact thiếu, checksum sai và platform không hỗ trợ.
-5. Ghi log URL/version/digest đã sử dụng để truy vết.
+1. Create a consumer script taking version and platform.
+2. Have the script read the manifest at the exact path, validate the schema, and select the artifact.
+3. Download the artifact, verify signatures/hashes, and only then extract/install.
+4. Test wrong versions, missing artifacts, bad checksums, and unsupported platforms.
+5. Log used URLs/versions/digests for traceability.
 
-### Nhiệm vụ D — so sánh với package repository
+### Task D — Comparing Against a Package Repository
 
-Giải thích vì sao nếu artifact chuyển thành thư viện Java cần dependency graph Maven, đội nên publish JAR/POM vào Maven hosted thay vì tiếp tục tự xây resolver trên Raw.
+Explain why, if the artifact becomes a Java library requiring Maven dependency graphs, the team should publish JAR/POM files to Maven hosted instead of continuing to build a custom resolver on Raw.
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to Record |
 | --- | --- |
-| Nexus version/edition | Phiên bản thực tế |
+| Nexus version/edition | Actual version |
 | Raw repository | Name, hosted/proxy/group |
 | Path convention | Product/component/version/platform |
-| Metadata schema | Phiên bản schema và owner |
+| Metadata schema | Schema version and owner |
 | Artifact | Filename, size, platform |
-| Integrity | SHA-256, signature và trust key |
+| Integrity | SHA-256, signature, and trust key |
 | Provenance | Git commit, CI run, approval |
-| Access | Publisher identity và consumer read role |
+| Access | Publisher identity and consumer read role |
 | Verification | Upload/readback, hash/signature result |
-| Consumer | Script/tool version và URL được pin |
-| Retention | Thời gian giữ, rollback và backup |
+| Consumer | Script/tool version and pinned URL |
+| Retention | Retention duration, rollback, and backup |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao Raw có thể chứa ZIP nhưng không tự trở thành Maven/NuGet/PyPI package?
-2. HTTP metadata khác package metadata và dependency metadata như thế nào?
-3. Khi chỉ có folder versioned, vì sao client chưa biết version nào phù hợp?
-4. Nếu Raw chứa manifest JSON, thành phần nào phải hiểu schema và resolve dependency?
-5. Trường nào nên có trong release manifest để chọn platform và truy vết?
-6. Vì sao latest không phù hợp làm định danh duy nhất của production release?
-7. SHA-256 tải từ cùng nguồn có đủ xác thực nguồn gốc artifact không?
-8. Khi nào Raw proxy hữu ích và điều gì vẫn do client quyết định?
-9. Vì sao Raw group không thể thay group Maven hoặc npm?
-10. Dấu hiệu nào cho thấy đội đang tự xây package manager trên Raw?
-11. CI cần bước nào để bảo vệ release path khỏi ghi đè?
-12. Khi nào nên chuyển sang repository format-aware thay vì tiếp tục mở rộng manifest riêng?
+1. Why can Raw contain a ZIP without automatically becoming a Maven/NuGet/PyPI package?
+2. How does HTTP metadata differ from package metadata and dependency metadata?
+3. When only versioned folders exist, why does a client still not know which version is suitable?
+4. If Raw contains a JSON manifest, what component must understand the schema and resolve dependencies?
+5. Which fields should a release manifest contain for platform selection and traceability?
+6. Why is `latest` unsuitable as the sole identifier for a production release?
+7. Is a SHA-256 downloaded from the same source sufficient to authenticate an artifact's origin?
+8. When is a Raw proxy useful, and what remains up to the client to decide?
+9. Why can a Raw group not replace a Maven or npm group?
+10. What are the signs that a team is reinventing a package manager on top of Raw?
+11. What steps must CI take to protect release paths from overwrites?
+12. When should you migrate to a format-aware repository rather than continuing to expand custom manifests?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Raw là kho file tổng quát.** Nó phục vụ file qua HTTP và có thể lưu manifest/checksum/SBOM, nhưng không tự hiểu schema tùy ý.
-- **Lưu trữ không phải phân giải dependency.** Raw không tự tìm version phù hợp, giải quyết dependency graph, version constraints hoặc platform selection theo chuẩn Maven/npm/NuGet/PyPI/Go/Docker.
-- Muốn dùng Raw cho bundle riêng, tổ chức phải định nghĩa path, version, manifest schema, resolver/consumer, checksum/signature và lifecycle.
-- **Hosted/proxy/group Raw** hỗ trợ mô hình lưu/truy cập file; chúng không bổ sung package semantics của format chuyên biệt.
-- Dùng Raw khi consumer biết path hoặc có tool riêng hiểu manifest. Dùng repository format-aware khi cần package manager restore/search/publish và dependency resolution.
-- CI cần kiểm tra collision, validate metadata, tạo hash/provenance, publish, readback và xác minh; consumer phải pin version/path cụ thể.
-- Không coi ETag, Content-Type, filename hoặc checksum chưa được xác thực là bằng chứng đầy đủ về version, compatibility hay nguồn gốc artifact.
+- **Raw is a general-purpose file store.** It serves files over HTTP and can store manifests/checksums/SBOMs, but does not understand arbitrary schemas automatically.
+- **Storage is not dependency resolution.** Raw does not automatically find compatible versions or resolve dependency graphs, version constraints, or platform selection per Maven/npm/NuGet/PyPI/Go/Docker standards.
+- To use Raw for custom bundles, the organization must define paths, versions, manifest schemas, resolvers/consumers, checksums/signatures, and lifecycles.
+- **Raw hosted/proxy/group** support file storage/access models; they do not add specialized-format package semantics.
+- Use Raw when consumers know exact paths or have custom tools that understand manifests. Use format-aware repositories when package manager restore/search/publish and dependency resolution are needed.
+- CI must check for collisions, validate metadata, generate hashes/provenance, publish, read back, and verify; consumers must pin specific versions/paths.
+- Do not treat ETags, Content-Type, filenames, or unverified checksums as sufficient proof of version, compatibility, or artifact origin.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Raw repositories](https://help.sonatype.com/en/raw-repositories.html)
 - [Sonatype — Repository formats and types](https://help.sonatype.com/en/repository-management.html)

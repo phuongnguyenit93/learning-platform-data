@@ -1,277 +1,277 @@
-# Định lượng tác động và ghi rõ phần chưa thể xác định
+# Quantifying Impact and Explicitly Recording What Remains Undetermined
 
-## Mục tiêu học tập
+## Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-- Xác định khoảng thời gian, dịch vụ, hành trình, region, cohort và population cần dùng để định lượng tác động của incident.
-- Phân biệt request attempts, logical operations, transactions, unique accounts, unique people, jobs và support cases; tránh cộng hoặc đổi đơn vị sai.
-- Tính actual impact, baseline expected impact, excess impact và mức suy giảm SLI với denominator và semantics nhất quán.
-- Phân loại tác động trực tiếp, gián tiếp, trễ, correctness, security/privacy và financial exposure.
-- Đối chiếu dữ liệu từ gateway, application, queue, database, provider, ledger, analytics và support mà không double-count.
-- Đánh dấu điều đã xác minh, ước lượng, chưa xác định và chưa có dữ liệu; định lượng bounds và confidence thay vì tạo độ chính xác giả.
-- Lập uncertainty register với owner, phương pháp xác minh, thời hạn review và tác động tới quyết định.
-- Viết impact assessment có thể kiểm tra lại, cập nhật khi dữ liệu đến muộn và cung cấp bằng chứng cho postmortem không đổ lỗi của **DEVOPS_INCIDENT_MANAGEMENT**.
+- Identify the time window, services, journeys, regions, cohorts, and populations needed to quantify incident impact.
+- Distinguish request attempts, logical operations, transactions, unique accounts, unique people, jobs, and support cases; avoid summing or converting units improperly.
+- Calculate actual impact, baseline expected impact, excess impact, and SLI degradation using consistent denominators and semantics.
+- Categorize direct, indirect, delayed, correctness, security/privacy, and financial exposure impacts.
+- Reconcile data across gateways, applications, queues, databases, providers, ledgers, analytics, and support without double-counting.
+- Flag what is verified, estimated, undetermined, and missing data; quantify bounds and confidence rather than creating false precision.
+- Build an uncertainty register with owners, verification methods, review dates, and decision impact.
+- Write re-verifiable impact assessments that update when late data arrives and supply evidence for blameless postmortems in **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao phải định lượng tác động sau sự cố?
+## 1. Why Quantify Impact After an Incident?
 
-Một incident có thể kết thúc về mặt vận hành khi error rate đã trở lại bình thường, nhưng câu hỏi “đã ảnh hưởng bao nhiêu?” vẫn chưa có câu trả lời. Gateway có thể ghi nhận 1.000 timeout, trong đó một số request chưa tới provider, một số provider đã xử lý nhưng response bị mất, và một số người dùng đã thử lại nhiều lần. Nếu coi 1.000 timeout là 1.000 giao dịch thất bại hoặc 1.000 khách hàng, báo cáo sẽ sai.
+An incident may end operationally when error rates return to normal, yet the question "how much was affected?" remains unanswered. The gateway may record 1,000 timeouts where some requests never reached the provider, some were processed by the provider with lost responses, and some users retried multiple times. Treating 1,000 timeouts as 1,000 failed transactions or 1,000 customers will make the report inaccurate.
 
-Định lượng tác động là quá trình xác định **điều gì đã bị ảnh hưởng, trong phạm vi nào, trong bao lâu, ở mức độ nào và phần nào vẫn chưa thể kết luận**. Mục tiêu không phải tạo một con số duy nhất để đóng incident. Mục tiêu là cung cấp bằng chứng đủ rõ cho:
-- Đánh giá ảnh hưởng tới người dùng và hoạt động nghiệp vụ.
-- Xác định phạm vi dữ liệu/giao dịch cần đối soát hoặc phục hồi.
-- Ưu tiên xử lý residual và thông báo stakeholder.
-- Đánh giá SLI/SLO và error budget.
-- Phân tích contributing factors trong postmortem.
-- Chọn cải tiến có thể kiểm chứng, thay vì dựa trên cảm giác.
+Impact quantification is the process of determining **what was affected, within what scope, for how long, to what extent, and what remains inconclusive**. The goal is not to produce a single number to close the incident. The goal is to supply clear evidence for:
+- Evaluating impact on users and business operations.
+- Scoping data/transactions requiring reconciliation or recovery.
+- Prioritizing residual handling and stakeholder communications.
+- Evaluating SLIs/SLOs and error budgets.
+- Analyzing contributing factors in the postmortem.
+- Selecting verifiable improvements rather than relying on intuition.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, impact assessment phải trả lời sáu câu hỏi:
+In the **DEVOPS_INCIDENT_MANAGEMENT** module, an impact assessment must answer six questions:
 
-1. **Khi nào?** Impact bắt đầu và kết thúc lúc nào; có khoảng nào chưa đủ telemetry?
-2. **Ở đâu?** Service, route, region, version, tenant tier, job class hoặc dependency nào?
-3. **Cái gì bị ảnh hưởng?** Request, operation, transaction, dữ liệu, người dùng hay quy trình nào?
-4. **Bao nhiêu?** Count, rate, duration, latency, backlog, amount hoặc cohort size nào có bằng chứng?
-5. **Chắc chắn tới đâu?** Số liệu đã xác minh, ước lượng, bị giới hạn hay chưa thể xác định?
-6. **Còn việc gì?** Unknown, delayed outcome, residual và owner nào cần tiếp tục xử lý?
+1. **When?** When did impact start and end; are there windows lacking telemetry?
+2. **Where?** Which services, routes, regions, versions, tenant tiers, job classes, or dependencies?
+3. **What was affected?** Which requests, operations, transactions, data, users, or processes?
+4. **How much?** What counts, rates, durations, latencies, backlogs, amounts, or cohort sizes are evidenced?
+5. **How certain?** Which figures are verified, estimated, bounded, or still undetermined?
+6. **What remains?** Which unknowns, delayed outcomes, residuals, and owners require ongoing follow-up?
 
-> **Nguyên tắc:** Mọi con số phải có đơn vị, scope, khoảng thời gian, denominator, nguồn và mức độ chắc chắn. Nếu chưa biết, ghi rõ chưa biết và cách sẽ xác minh.
+> **Principle:** Every number must have a unit, scope, time window, denominator, source, and confidence level. If unknown, explicitly state it is unknown and how it will be verified.
 
-### 1.1. Impact assessment khác với incident severity
+### 1.1. Impact Assessment Differs from Incident Severity
 
-Severity là mức ưu tiên ứng phó theo policy. Impact assessment là bằng chứng mô tả tác động thực tế và chưa xác định.
+Severity is a response priority level per policy. Impact assessment is evidence describing actual and undetermined impact.
 
-- Một incident có thể được nâng severity khi dữ liệu cho thấy nhiều cohort hơn bị ảnh hưởng.
-- Một incident có severity cao vẫn có thể có số lượng request thấp nếu liên quan data loss hoặc security.
-- Số lượng attempts lớn không tự động có nghĩa nhiều unique customers.
-- Một số lượng nhỏ giao dịch có giá trị hoặc rủi ro correctness cao vẫn có thể tạo impact nghiêm trọng.
+- An incident may have its severity upgraded when data reveals more affected cohorts.
+- A high-severity incident may still involve low request counts if it affects data loss or security.
+- High attempt counts do not automatically mean many unique customers.
+- A small number of high-value or high-correctness-risk transactions can still create severe impact.
 
-Không suy severity chỉ từ một metric. Dùng impact assessment để hỗ trợ quyết định theo tiêu chí tổ chức.
+Do not infer severity from a single metric. Use impact assessment to inform decisions against organizational criteria.
 
-### 1.2. Impact assessment không phải root-cause analysis
+### 1.2. Impact Assessment Is Not Root-Cause Analysis
 
-Impact trả lời “điều gì đã xảy ra với người dùng, dữ liệu và dịch vụ”. Root-cause analysis trả lời “vì sao”. Có thể định lượng impact trước khi biết nguyên nhân.
+Impact answers "what happened to users, data, and services." Root-cause analysis answers "why." Impact can be quantified before knowing the root cause.
 
-Ví dụ:
-- Fact: gateway ghi nhận 7% payment attempts timeout/failed trong region A.
-- Fact: provider ledger xác nhận một phần attempts đã capture.
-- Unknown: 18 attempts chưa thể đối chiếu.
-- Hypothesis: DB pool contention góp phần làm response timeout.
+Example:
+- Fact: gateway recorded 7% payment attempts timed out/failed in region A.
+- Fact: provider ledger confirmed some attempts were captured.
+- Unknown: 18 attempts not yet reconciled.
+- Hypothesis: DB pool contention contributed to response timeouts.
 
-Không để giả thuyết về nguyên nhân làm sai lệch con số tác động.
+Do not let hypotheses about causes bias impact figures.
 
-## 2. Xác định scope và khoảng thời gian impact
+## 2. Defining Impact Scope and Time Window
 
-### 2.1. Các mốc thời gian cần tách biệt
+### 2.1. Milestones to Separate
 
-| Mốc | Ý nghĩa | Dùng để |
-| --- | --- | --- |
-| T0 | Thời điểm sớm nhất có bằng chứng impact bắt đầu | Xác định impact window |
-| T_detect | Thời điểm đội phát hiện/nhận alert | Đo detection delay |
-| T_ack | Thời điểm incident được xác nhận/điều phối | Đo response delay |
-| T_mitigate | Thời điểm bắt đầu thao tác giảm thiểu | Ghi hành động |
-| T_effective | Thời điểm mitigation thực sự có hiệu lực trên scope | Đánh giá hiệu quả |
-| T_last_impact | Thời điểm cuối cùng có event bị ảnh hưởng được ghi nhận | Ước lượng impact end |
-| T_recovered | Thời điểm IC xác nhận tiêu chí phục hồi | Ghi nhận recovery decision |
-| T_reconcile | Thời điểm outcome trễ được đối soát | Đóng phần impact chưa rõ |
+| Milestone | Meaning | Used For |
+|---|---|---|
+| T0 | Earliest time with evidence impact began | Defining impact window |
+| T_detect | Time team detected/received alert | Measuring detection delay |
+| T_ack | Time incident was acknowledged/coordinated | Measuring response delay |
+| T_mitigate | Time mitigation action began | Logging action |
+| T_effective | Time mitigation actually took effect across scope | Evaluating effectiveness |
+| T_last_impact | Last timestamp an affected event was recorded | Estimating impact end |
+| T_recovered | Time IC confirmed recovery criteria met | Recording recovery decision |
+| T_reconcile | Time delayed outcomes were reconciled | Closing undetermined impact |
 
-Không đồng nhất T_mitigate với T_effective. Một lệnh thay đổi lúc 09:24 có thể chỉ áp dụng đầy đủ lúc 09:32. Cũng không đồng nhất T_recovered với T_reconcile: service có thể phục hồi lúc 09:45 nhưng giao dịch cũ vẫn cần đối soát tới 11:00.
+Do not equate `T_mitigate` with `T_effective`. A change triggered at 09:24 may only fully apply by 09:32. Nor equate `T_recovered` with `T_reconcile`: a service may recover at 09:45 while older transactions need reconciliation until 11:00.
 
-### 2.2. Xác định impact window
+### 2.2. Determining the Impact Window
 
-Impact window bắt đầu từ event hoặc triệu chứng đầu tiên có thể chứng minh, không mặc định là thời điểm alert đầu tiên.
+The impact window begins at the earliest demonstrable event or symptom, not by default when the first alert fired.
 
-Các nguồn:
+Sources:
 - Gateway/request logs.
-- SLI time series và alert history.
+- SLI time series and alert history.
 - Application errors/traces.
-- Queue lag và job state.
+- Queue lag and job states.
 - Database audit/transaction records.
-- Provider status/ledger.
+- Provider status/ledgers.
 - Customer support signals.
 
-Nếu T0 chỉ có thể khoanh vùng, ghi khoảng:
+If `T0` can only be bracketed, record a range:
 - Earliest confirmed impact: 09:03.
-- Possible onset: từ 08:55 đến 09:03.
+- Possible onset: between 08:55 and 09:03.
 - First alert: 09:08.
 
-Không tự chọn 09:08 làm T0 chỉ vì đó là lúc alert phát ra.
+Do not pick 09:08 as `T0` just because an alert fired then.
 
-Impact end cũng cần thận trọng. Nếu request errors dừng lúc 09:32 nhưng job backlog chỉ xử lý xong lúc 10:20, báo cáo cần hai mốc: service impact ended và delayed-work recovery completed.
+Impact end also requires care. If request errors stopped at 09:32 but job backlogs drained until 10:20, the report needs two milestones: service impact ended and delayed-work recovery completed.
 
-### 2.3. Phân chia cửa sổ theo loại tác động
+### 2.3. Splitting Windows by Impact Type
 
-Một incident có thể có nhiều cửa sổ:
-- **Request impact window:** từ request đầu tiên bị lỗi tới request cuối cùng bị ảnh hưởng.
-- **User journey window:** thời gian người dùng không thể hoàn thành một journey.
-- **Data/transaction window:** tập operation cần reconciliation hoặc repair.
-- **Backlog window:** thời gian job/event bị chậm và thời gian drain.
-- **Security exposure window:** khoảng dữ liệu/quyền có thể bị lộ hoặc truy cập sai.
-- **Recovery verification window:** thời gian sau mitigation để xác nhận service behavior.
+An incident can have multiple windows:
+- **Request impact window:** from first failing request to last affected request.
+- **User journey window:** period during which users could not complete a journey.
+- **Data/transaction window:** set of operations needing reconciliation or repair.
+- **Backlog window:** period when jobs/events were delayed and drained.
+- **Security exposure window:** window when data/privileges may have been exposed or improperly accessed.
+- **Recovery verification window:** post-mitigation period confirming service behavior.
 
-Không ép tất cả thành một khoảng duy nhất. Mỗi loại impact có thể có điểm bắt đầu, kết thúc và độ trễ khác nhau.
+Do not force everything into one single range. Each impact type may have different starts, ends, and lags.
 
-### 2.4. Phân vùng scope
+### 2.4. Partitioning Scope
 
-Impact assessment nên tách theo:
-- Service/component và user journey.
-- API route hoặc event/job type.
+Break down impact assessment by:
+- Service/component and user journey.
+- API route or event/job type.
 - Region/zone/cluster.
 - Version/configuration/feature flag.
-- Tenant tier hoặc cohort có SLA riêng.
+- Tenant tier or cohort with distinct SLAs.
 - Dependency/provider.
 - Priority/business class.
-- Data partition hoặc time range.
+- Data partition or time range.
 
-Aggregate toàn hệ thống có thể che một cohort nhỏ nhưng quan trọng. Ngược lại, không nhân rộng impact của một route sang toàn bộ service nếu chưa có bằng chứng.
+System-wide aggregates can hide a small but critical cohort. Conversely, do not extrapolate impact on one route across the entire service without evidence.
 
-## 3. Phân biệt đơn vị đếm để tránh double-count
+## 3. Distinguishing Counting Units to Avoid Double-Counting
 
-### 3.1. Các đơn vị thường bị nhầm lẫn
+### 3.1. Commonly Confused Units
 
-| Đơn vị | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| Request | Một lần gọi vào API | Một HTTP POST |
-| Attempt | Một lần thử xử lý; có thể bao gồm retry | Client gửi lại request sau timeout |
-| Logical operation | Một ý định nghiệp vụ ổn định qua nhiều attempts | Một payment capture intent |
-| Transaction | Một giao dịch được ghi nhận theo contract nghiệp vụ/provider | Một capture đã được provider xác nhận |
-| Event/message | Một bản tin được phát hoặc giao | Một payment-status event |
-| Job/task | Một công việc nền | Một reconciliation job |
-| Unique account | Một tài khoản đã deduplicate trong scope | Một customer account key |
-| Unique person | Một cá nhân đã xác minh danh tính | Có thể khác account count |
-| Support case | Một ticket/contact | Một yêu cầu hỗ trợ |
+| Unit | Meaning | Example |
+|---|---|---|
+| Request | A single API call | One HTTP POST |
+| Attempt | A processing attempt; may include retries | Client resends request after timeout |
+| Logical operation | One stable business intent across multiple attempts | One payment capture intent |
+| Transaction | A transaction recorded per business/provider contract | One provider-confirmed capture |
+| Event/message | A message emitted or delivered | One payment-status event |
+| Job/task | A background unit of work | One reconciliation job |
+| Unique account | One deduplicated account within scope | One customer account key |
+| Unique person | One identity-verified individual | May differ from account count |
+| Support case | One ticket/contact | One support inquiry |
 
-Không thể đổi trực tiếp 1.000 attempts thành 1.000 transactions hoặc 1.000 customers. Một operation có thể có nhiều attempts; một người có thể có nhiều accounts; một ticket có thể liên quan nhiều operations.
+You cannot directly convert 1,000 attempts into 1,000 transactions or 1,000 customers. One operation can have multiple attempts; one person can hold multiple accounts; one ticket can involve multiple operations.
 
-### 3.2. Xác định identity và deduplication key
+### 3.2. Defining Identity and Deduplication Keys
 
-Trước khi đếm unique entities, xác định:
-- Key có ổn định xuyên retry không?
-- Có thể có nhiều key cho cùng một logical operation không?
-- Một key có đại diện cho nhiều side effects không?
-- Pseudonymous account key có thay đổi theo region/device không?
-- Có dữ liệu bị thiếu hoặc collision không?
-- Retention và late-arriving events có làm thiếu record không?
+Before counting unique entities, verify:
+- Is the key stable across retries?
+- Could multiple keys exist for the same logical operation?
+- Does one key represent multiple side effects?
+- Does a pseudonymous account key vary across regions/devices?
+- Are there missing records or key collisions?
+- Do retention limits or late-arriving events drop records?
 
-Ví dụ:
-- request_id: nhận diện request cụ thể.
-- attempt_id: nhận diện lần thực thi.
-- logical_operation_id: nhận diện ý định nghiệp vụ.
-- provider_reference: nhận diện operation phía provider.
-- pseudonymous_account_key: deduplicate account trong phạm vi được phép.
+Examples:
+- `request_id`: identifies a specific request.
+- `attempt_id`: identifies an execution attempt.
+- `logical_operation_id`: identifies business intent.
+- `provider_reference`: identifies provider-side operation.
+- `pseudonymous_account_key`: deduplicates accounts within permitted scope.
 
-Không dùng email/phone thô làm metric label hoặc công bố trong báo cáo rộng. Dùng khóa giả danh có kiểm soát truy cập và chỉ giữ mức chi tiết cần thiết.
+Do not use raw email/phone as metric labels or publish them in broad reports. Use access-controlled pseudonymous keys and keep only necessary detail.
 
-### 3.3. Retry và duplicate delivery
+### 3.3. Retries and Duplicate Delivery
 
-Nếu client retry ba lần sau một timeout, gateway có thể ghi ba attempts nhưng chỉ một logical operation. Khi tính:
-- Request/attempt impact: có thể đếm cả ba lần nếu user-facing attempts là đơn vị phân tích.
-- Logical operation impact: deduplicate theo operation ID.
-- Provider side effects: đếm capture/refund thực tế theo provider ledger.
-- Unique accounts: deduplicate theo account key hợp lệ.
+If a client retries three times after a timeout, the gateway may log three attempts for one logical operation. When calculating:
+- Request/attempt impact: may count all three if user-facing attempts are the unit of analysis.
+- Logical operation impact: deduplicate by operation ID.
+- Provider side effects: count actual captures/refunds from the provider ledger.
+- Unique accounts: deduplicate by valid account keys.
 
-Báo cáo có thể cần nhiều con số song song, nhưng phải gắn nhãn đơn vị rõ ràng.
+Reports may require multiple parallel counts, but units must be clearly labeled.
 
-### 3.4. Tránh cộng trùng giữa các hệ thống
+### 3.4. Avoiding Cross-System Double-Counting
 
-Một event có thể xuất hiện ở gateway, application log, message broker và provider callback. Không cộng số record từ bốn nguồn như bốn lần impact.
+An event may appear in the gateway, application logs, message broker, and provider callbacks. Do not sum records across four sources as four impacts.
 
-Chọn:
-- **Primary source** cho mỗi đơn vị đo.
-- **Cross-check source** để xác minh.
-- **Join key** và quy tắc dedupe.
-- **Coverage/lag** của từng nguồn.
-- **Owner** chịu trách nhiệm đối soát.
+Define:
+- **Primary source** for each unit of measure.
+- **Cross-check source** for verification.
+- **Join key** and deduplication rules.
+- **Coverage/lag** of each source.
+- **Owner** responsible for reconciliation.
 
-Ví dụ, dùng gateway làm nguồn đếm attempts, provider ledger làm nguồn transaction final state, account mapping được phân quyền làm nguồn unique account. Không cộng gateway timeout và provider timeout nếu chúng mô tả cùng operation.
+For example, use the gateway to count attempts, the provider ledger for final transaction states, and approved account mappings for unique accounts. Never add gateway timeouts and provider timeouts together if they describe the same operation.
 
-## 4. Phân loại các chiều tác động
+## 4. Categorizing Impact Dimensions
 
-### 4.1. Tác động trực tiếp tới người dùng
+### 4.1. Direct User Impact
 
-- Không truy cập được service.
-- Request thất bại hoặc timeout.
-- Latency vượt deadline.
-- Không hoàn thành user journey.
-- Kết quả hiển thị sai hoặc không cập nhật.
-- Người dùng phải thử lại hoặc liên hệ support.
+- Service unreachable.
+- Request failures or timeouts.
+- Latency exceeding deadlines.
+- Incomplete user journeys.
+- Incorrect or stale displayed results.
+- Users forced to retry or contact support.
 
-Định lượng theo cohort, route, time window, attempts và unique accounts khi có bằng chứng.
+Quantify by cohort, route, time window, attempts, and unique accounts where evidenced.
 
-### 4.2. Tác động gián tiếp tới hoạt động
+### 4.2. Indirect Operational Impact
 
-- Queue/job backlog tăng.
-- Batch, report hoặc settlement bị trễ.
-- Support workload tăng.
-- Nhóm vận hành phải xử lý thủ công.
-- Downstream service nhận tải/retry tăng.
-- SLA nội bộ hoặc business deadline bị vi phạm.
+- Growing queue/job backlogs.
+- Delayed batches, reports, or settlements.
+- Increased support workload.
+- Operations teams forced into manual handling.
+- Downstream services receiving elevated load/retries.
+- Breached internal SLAs or business deadlines.
 
-Không trộn backlog count với user count. Ghi job count, oldest age, processing delay và số operation đã hoàn tất trễ.
+Do not mix backlog counts with user counts. Record job counts, oldest age, processing delay, and late-completed operations.
 
-### 4.3. Tác động dữ liệu và correctness
+### 4.3. Data and Correctness Impact
 
-- Data loss hoặc write chưa commit.
-- Duplicate side effect.
-- State transition sai.
-- Event ordering bị phá.
-- Ledger mismatch.
-- Projection/report sai.
-- Dữ liệu bị stale hoặc chưa reconcile.
+- Data loss or uncommitted writes.
+- Duplicate side effects.
+- Invalid state transitions.
+- Broken event ordering.
+- Ledger mismatches.
+- Inaccurate projections/reports.
+- Stale or unreconciled data.
 
-Correctness impact có thể nghiêm trọng dù request error rate thấp. Dùng operation ledger, database audit, provider record, checksum và reconciliation.
+Correctness impact can be severe even when request error rates are low. Use operation ledgers, database audits, provider records, checksums, and reconciliation.
 
-### 4.4. Tác động tài chính
+### 4.4. Financial Impact
 
-Phân biệt:
-- **Transaction exposure:** số operation/amount đang UNKNOWN hoặc cần xác minh.
-- **Delayed settlement:** giao dịch đã xảy ra nhưng trạng thái/settlement đến muộn.
-- **Confirmed failed transaction:** provider/ledger xác nhận không thực hiện.
-- **Confirmed duplicate/incorrect transaction:** side effect sai đã được xác minh.
-- **Realized financial loss:** khoản tổn thất đã được finance/business xác nhận theo phương pháp của tổ chức.
-- **Potential revenue impact:** cơ hội/doanh thu có thể bị ảnh hưởng nhưng chưa được xác nhận.
+Distinguish:
+- **Transaction exposure:** operations/amounts currently UNKNOWN or needing verification.
+- **Delayed settlement:** transactions that happened, but status/settlement arrived late.
+- **Confirmed failed transaction:** provider/ledger confirmed not executed.
+- **Confirmed duplicate/incorrect transaction:** verified wrong side effect.
+- **Realized financial loss:** loss confirmed by finance/business per organizational methodology.
+- **Potential revenue impact:** opportunities/revenue possibly affected but unconfirmed.
 
-Không gọi tổng giá trị attempts timeout là “doanh thu mất”. Không cộng amount của retry attempts như các giao dịch độc lập nếu cùng logical operation.
+Never call the sum of timed-out attempt values "lost revenue." Never add amounts of retry attempts as independent transactions when they share one logical operation.
 
-### 4.5. Tác động security/privacy
+### 4.5. Security/Privacy Impact
 
-Khi có dấu hiệu:
+When signs exist of:
 - Wrong-tenant access.
 - Unauthorized data exposure.
 - Privilege escalation.
 - Secret/token exposure.
 - Integrity tampering.
 
-Cần giới hạn audience, bảo toàn evidence và phối hợp security/privacy/legal theo quy trình. Impact assessment kỹ thuật không tự kết luận nghĩa vụ thông báo pháp lý hoặc số cá nhân bị ảnh hưởng khi chưa có điều tra chuyên môn.
+Restrict audiences, preserve evidence, and coordinate with security/privacy/legal per process. Technical impact assessments do not independently determine legal notification duties or affected-person counts without specialist investigation.
 
-### 4.6. Tác động không xảy ra hoặc chưa quan sát
+### 4.6. Unobserved or Non-Occurring Impact
 
-Có thể báo cáo:
-- Chưa ghi nhận impact trong region B tới thời điểm X.
-- Route Y không có traffic trong cửa sổ, nên chưa thể đánh giá.
-- Không có mismatch trong subset đã đối soát.
-- Một số provider outcomes còn UNKNOWN.
+You may report:
+- No impact observed in region B as of time X.
+- Route Y had no traffic in the window, so it cannot be assessed.
+- No mismatches found in the reconciled subset.
+- Some provider outcomes remain UNKNOWN.
 
-“Không phát hiện” chỉ có nghĩa trong phạm vi nguồn, coverage và thời gian đã kiểm tra. Nó không đồng nghĩa “chắc chắn không có”.
+"Not detected" applies only within the checked sources, coverage, and timeframe. It does not mean "guaranteed zero."
 
-## 5. Chọn baseline và tính excess impact
+## 5. Choosing Baselines and Calculating Excess Impact
 
-### 5.1. Vì sao cần baseline?
+### 5.1. Why Is a Baseline Needed?
 
-Actual failures trong incident không phải toàn bộ đều do incident gây ra. Dịch vụ có thể có một tỷ lệ lỗi nền bình thường. Để ước lượng phần tác động tăng thêm, so actual outcome với baseline phù hợp.
+Not all failures during an incident were caused by the incident. A service has a normal background failure rate. To estimate excess impact, compare actual outcomes against an appropriate baseline.
 
-Baseline nên tương đương về:
-- Cùng service, route, region và operation class.
-- Cùng giờ/ngày hoặc mùa vụ nếu traffic biến động.
-- Cùng traffic mix và admission policy.
-- Cùng định nghĩa success/failure.
-- Cùng cách đếm attempts/operations.
-- Cùng telemetry pipeline và maturity.
+A baseline should match on:
+- Same service, route, region, and operation class.
+- Same hour/day or seasonality if traffic fluctuates.
+- Same traffic mix and admission policy.
+- Same success/failure definitions.
+- Same attempt/operation counting method.
+- Same telemetry pipeline and maturity.
 
-Không lấy một giờ off-peak làm baseline cho giờ peak. Nếu baseline đã bị incident ảnh hưởng kéo dài, tìm khoảng khỏe mạnh khác và ghi rõ giới hạn.
+Never use an off-peak hour as a baseline for peak hours. If the baseline itself was affected by a prolonged incident, find another healthy window and note limitations.
 
-### 5.2. Công thức cơ bản
+### 5.2. Basic Formulas
 
-Với đơn vị đo nhất quán:
+With consistent counting units:
 
 ```text
 actual_failure_rate = actual_failed_units / actual_eligible_units
@@ -281,337 +281,337 @@ absolute_rate_change = actual_failure_rate - baseline_failure_rate
 relative_rate_change = actual_failure_rate / baseline_failure_rate
 ```
 
-Relative rate change không xác định khi baseline bằng 0; không thay bằng số vô hạn rồi diễn giải như impact chính xác.
+Relative rate change is undefined when baseline is 0; do not replace it with infinity and interpret it as exact impact.
 
-Excess failures là ước lượng theo baseline, không phải số đếm nhân quả chắc chắn. Có thể có traffic mix, retry behavior hoặc điều kiện khác thay đổi cùng lúc.
+Excess failures are an estimate against a baseline, not definitive causal proof. Traffic mix, retry behavior, or other conditions may have shifted simultaneously.
 
-### 5.3. Ví dụ đơn giản
+### 5.3. Simple Example
 
-Giả sử trong cùng route/cohort có 10.000 eligible attempts:
+Suppose within the same route/cohort there are 10,000 eligible attempts:
 - Actual failed/timeout: 700.
-- Baseline failure rate: 0,5%.
-- Expected failures: 10.000 × 0,5% = 50.
+- Baseline failure rate: 0.5%.
+- Expected failures at same denominator: 10,000 × 0.5% = 50.
 - Actual failure rate: 7%.
-- Excess failures so với baseline: 700 − 50 = 650.
-- Chênh lệch tuyệt đối: 6,5 điểm phần trăm.
-- Relative rate: 7% / 0,5% = 14 lần baseline.
+- Excess failures over baseline: 700 − 50 = 650.
+- Absolute difference: 6.5 percentage points.
+- Relative rate: 7% / 0.5% = 14x baseline.
 
-Không nói “incident chắc chắn gây đúng 650 lỗi”. Cách viết phù hợp: “Ước tính có khoảng 650 failed/timeout attempts vượt mức nền trong cohort và cửa sổ này, theo baseline 0,5%.”
+Do not say "the incident definitely caused exactly 650 errors." Better wording: "An estimated ~650 failed/timeout attempts exceeded the 0.5% baseline in this cohort and window."
 
-### 5.4. So sánh counterfactual cẩn trọng
+### 5.4. Careful Counterfactual Comparisons
 
-Counterfactual là ước lượng điều gì có thể xảy ra nếu incident không xảy ra. Có thể dùng:
-- Cùng giờ trong các ngày tương đương.
-- Control region/cohort không bị ảnh hưởng.
-- Matched traffic class.
-- Forecast baseline đã hiệu chỉnh seasonality.
-- Historical rate và confidence interval.
+A counterfactual estimates what would have happened without the incident. Methods include:
+- Same hour on comparable days.
+- Unaffected control region/cohort.
+- Matched traffic classes.
+- Seasonality-adjusted forecast baselines.
+- Historical rates and confidence intervals.
 
-Ghi phương pháp, assumptions và sai số. Control region có thể dùng chung dependency nên không hoàn toàn độc lập. Baseline từ dữ liệu đã bị ảnh hưởng có thể làm excess impact bị đánh giá thấp.
+Document methods, assumptions, and errors. A control region may share dependencies and not be fully independent. A baseline drawn from already-degraded data underestimates excess impact.
 
-## 6. Định lượng SLI và mức suy giảm
+## 6. Quantifying SLIs and Degradation
 
-### 6.1. Chốt định nghĩa SLI trước khi tính
+### 6.1. Lock SLI Definitions Before Calculating
 
-Ví dụ availability/success SLI:
-- Numerator: eligible operations hoàn tất thành công trong deadline.
-- Denominator: tất cả eligible operations bắt đầu trong cohort/window.
-- Exclusions: synthetic probes, health checks hoặc operation không thuộc contract; phải ghi rõ.
-- Maturity: chỉ kết luận cohort sau khi deadline và ingest lag đã qua.
+For example, an availability/success SLI:
+- Numerator: eligible operations completing successfully within deadline.
+- Denominator: all eligible operations started in the cohort/window.
+- Exclusions: synthetic probes, health checks, or out-of-contract operations; must be documented.
+- Maturity: only finalize a cohort after deadlines and ingest lag pass.
 
-Không thay denominator giữa baseline và incident window.
+Never change the denominator between the baseline and incident windows.
 
-### 6.2. Percentage và percentage points
+### 6.2. Percentages vs. Percentage Points
 
-Nếu baseline SLI là 99,8% và incident SLI là 93,0%:
-- Absolute degradation = 99,8 − 93,0 = 6,8 percentage points.
-- Failure rate baseline = 0,2%.
-- Failure rate incident = 7,0%.
-- Failure-rate multiple = 7,0 / 0,2 = 35 lần.
+If baseline SLI is 99.8% and incident SLI is 93.0%:
+- Absolute degradation = 99.8 − 93.0 = 6.8 percentage points.
+- Baseline failure rate = 0.2%.
+- Incident failure rate = 7.0%.
+- Failure-rate multiple = 7.0 / 0.2 = 35x.
 
-Không gọi giảm 6,8 percentage points là “giảm 6,8%” vì hai khái niệm khác nhau.
+Do not call a 6.8 percentage-point drop a "6.8% drop"—they are different concepts.
 
-### 6.3. Error budget burn
+### 6.3. Error Budget Burn
 
-Error budget burn cần:
-- SLO target và compliance window.
+Error budget burn requires:
+- SLO target and compliance window.
 - Eligible event count.
-- Error count theo SLI definition.
+- Error count per SLI definition.
 - Window duration.
-- Burn rate calculation đã được tổ chức chuẩn hóa.
+- Standardized organizational burn rate calculation.
 
-Không tính burn từ một error metric tùy ý nếu metric đó khác SLI contract. Nêu rõ burn rate là estimate hay giá trị đã tổng hợp từ SLO system.
+Do not compute burn from an arbitrary error metric if it differs from the SLI contract. State whether the burn rate is an estimate or an aggregate from the SLO system.
 
-### 6.4. Latency và deadline impact
+### 6.4. Latency and Deadline Impact
 
-Đối với latency:
-- p50/p95/p99 theo cùng cohort và time window.
-- Request count để hiểu độ ổn định percentile.
-- Số requests vượt deadline.
-- Số operations hoàn tất trễ.
-- Queue/processing delay nếu liên quan.
+For latency:
+- p50/p95/p99 over the same cohort and time window.
+- Request counts to judge percentile stability.
+- Number of requests exceeding deadlines.
+- Number of operations completing late.
+- Queue/processing delays if relevant.
 
-Một p99 cao không cho biết bao nhiêu người dùng bị ảnh hưởng nếu thiếu sample/denominator. Đếm requests vượt deadline và deduplicate logical operations nếu cần.
+A high p99 does not tell how many users were affected without sample sizes/denominators. Count requests breaching deadlines and deduplicate logical operations if needed.
 
-## 7. Ước lượng unique users và affected population
+## 7. Estimating Unique Users and Affected Population
 
-### 7.1. Tách các population
+### 7.1. Separate Populations
 
-Báo cáo có thể gồm:
-- Accounts có ít nhất một affected attempt.
-- Unique authenticated users có ít nhất một failed journey.
-- Anonymous sessions bị ảnh hưởng.
+Reports may include:
+- Accounts with at least one affected attempt.
+- Unique authenticated users with at least one failed journey.
+- Affected anonymous sessions.
 - Unique transactions/operations.
 - Support cases.
-- Population có thể bị ảnh hưởng nhưng chưa xác định.
+- Potentially affected but undetermined populations.
 
-Không cộng account count với session count hoặc ticket count. Chúng là các population khác nhau.
+Never add account counts to session counts or ticket counts. They are distinct populations.
 
-### 7.2. Deduplicate và giới hạn quyền truy cập
+### 7.2. Deduplicate and Restrict Access
 
-Dùng pseudonymous key hoặc analytics identity theo policy. Kiểm tra:
-- Account có nhiều device/session.
-- Người dùng có nhiều account.
-- Anonymous-to-authenticated identity merge.
-- Key rotation hoặc missing IDs.
-- Duplicate events và retry.
+Use pseudonymous keys or analytics identities per policy. Check for:
+- Accounts across multiple devices/sessions.
+- Individuals holding multiple accounts.
+- Anonymous-to-authenticated identity merges.
+- Key rotation or missing IDs.
+- Duplicate events and retries.
 - Retention/consent constraints.
 
-Không đưa raw PII vào báo cáo rộng. Chỉ cung cấp aggregate hoặc evidence link có quyền truy cập.
+Never put raw PII in wide reports. Provide only aggregates or access-controlled evidence links.
 
-### 7.3. Khi chỉ có sample
+### 7.3. When Only Samples Exist
 
-Nếu unique user count chỉ có từ sample:
-- Nêu sample frame và cách chọn.
-- Ghi sample size, response rate và missingness.
-- Nêu weighting/extrapolation method.
-- Cung cấp khoảng ước lượng nếu phương pháp phù hợp.
-- Không trình bày point estimate như exact count.
+If unique user counts come only from samples:
+- State the sampling frame and selection method.
+- Record sample size, response rate, and missingness.
+- State weighting/extrapolation methods.
+- Provide interval estimates if the method supports them.
+- Do not present point estimates as exact counts.
 
-Nếu sample không đại diện, chỉ báo cáo sample quan sát được và ghi population estimate là UNKNOWN.
+If the sample is unrepresentative, report only the observed sample and mark population estimate as UNKNOWN.
 
-### 7.4. Đừng suy ra người dùng duy nhất từ số attempts
+### 7.4. Never Infer Unique People from Attempts
 
-Một account có thể thử lại nhiều lần. Một người có thể dùng nhiều account. Vì vậy:
-- 1.260 affected attempts không bằng 1.260 accounts.
-- 820 distinct account keys không nhất thiết bằng 820 people.
-- 150 timed-out attempts không đồng nghĩa 150 failed transactions.
+One account can retry many times. One person can use multiple accounts. Thus:
+- 1,260 affected attempts ≠ 1,260 accounts.
+- 820 distinct account keys ≠ 820 people.
+- 150 timed-out attempts ≠ 150 failed transactions.
 
-Nêu đơn vị ngay trong tiêu đề metric và bảng báo cáo.
+Include units directly in metric titles and report tables.
 
-## 8. Xử lý late-arriving data và outcome chưa rõ
+## 8. Handling Late-Arriving Data and Unknown Outcomes
 
-### 8.1. Event time và processing time
+### 8.1. Event Time and Processing Time
 
-Một event có:
-- Event time: lúc sự kiện xảy ra.
-- Ingest time: lúc telemetry nhận được.
-- Processing time: lúc pipeline xử lý.
-- Reconciliation time: lúc trạng thái cuối được xác nhận.
+An event has:
+- Event time: when it happened.
+- Ingest time: when telemetry received it.
+- Processing time: when the pipeline processed it.
+- Reconciliation time: when final state was confirmed.
 
-Nếu chỉ lọc theo ingest time, event đến trễ có thể bị gán sai vào impact window. Dùng event time cho cửa sổ nghiệp vụ nếu semantics đáng tin, đồng thời theo dõi ingest lag và watermark.
+Filtering solely by ingest time can assign late events to the wrong impact window. Use event time for business windows where semantics are reliable, while monitoring ingest lag and watermarks.
 
-### 8.2. Trạng thái outcome
+### 8.2. Outcome States
 
-Mỗi logical operation nên được phân loại:
-- **CONFIRMED_SUCCESS:** side effect/outcome được nguồn có thẩm quyền xác nhận.
-- **CONFIRMED_FAILURE:** nguồn có thẩm quyền xác nhận không thực hiện hoặc thất bại.
-- **DELAYED:** đã hoàn tất nhưng vượt deadline.
-- **UNKNOWN:** chưa đủ bằng chứng để xác định.
-- **PENDING:** còn trong thời gian outcome chưa mature.
-- **DUPLICATE/INCORRECT:** side effect sai hoặc trùng đã được xác minh.
-- **EXCLUDED:** ngoài scope theo quy tắc được ghi nhận.
+Each logical operation should be classified:
+- **CONFIRMED_SUCCESS:** side effect/outcome confirmed by an authoritative source.
+- **CONFIRMED_FAILURE:** authoritative source confirmed not executed or failed.
+- **DELAYED:** completed, but past deadline.
+- **UNKNOWN:** insufficient evidence to determine.
+- **PENDING:** still within the window before outcome matures.
+- **DUPLICATE/INCORRECT:** verified wrong or duplicated side effect.
+- **EXCLUDED:** out of scope per documented rules.
 
-Không gộp UNKNOWN và CONFIRMED_FAILURE. Không tính PENDING là success chỉ vì chưa có failure event.
+Do not merge UNKNOWN and CONFIRMED_FAILURE. Do not treat PENDING as success merely because no failure event appeared.
 
-### 8.3. Bounded impact
+### 8.3. Bounded Impact
 
-Khi chưa thể xác định outcome, dùng bounds:
-- Minimum confirmed impact: số operation chắc chắn bị ảnh hưởng.
-- Maximum plausible impact: confirmed impact + unresolved cases đủ điều kiện có thể bị ảnh hưởng.
-- Unknown subset: count và tỷ lệ riêng.
-- Assumptions: điều kiện để xác định upper bound.
+When outcomes cannot yet be determined, use bounds:
+- Minimum confirmed impact: operations definitely affected.
+- Maximum plausible impact: confirmed impact + eligible unresolved cases that could be affected.
+- Unknown subset: separate count and percentage.
+- Assumptions: conditions defining the upper bound.
 
-Ví dụ: 132 operations đã xác nhận capture nhưng confirmation trễ; 18 operation còn UNKNOWN. Có thể báo cáo 132 delayed confirmations và 18 unresolved outcomes; không cộng 18 vào failed transactions.
+Example: 132 operations confirmed captured with delayed confirmation; 18 operations remain UNKNOWN. Report 132 delayed confirmations and 18 unresolved outcomes; do not add the 18 into failed transactions.
 
-### 8.4. Uncertainty register
+### 8.4. Uncertainty Register
 
-Mỗi unknown cần có:
+Each unknown needs:
 
-| Trường | Nội dung |
-| --- | --- |
-| Unknown ID | Mã tham chiếu không chứa PII |
-| Question | Điều gì chưa xác định? |
-| Scope/count | Cohort và số lượng |
-| Why unknown | Thiếu reference, lag, coverage, conflicting sources |
-| Current bound | Minimum/maximum plausible |
+| Field | Content |
+|---|---|
+| Unknown ID | Reference ID without PII |
+| Question | What remains undetermined? |
+| Scope/count | Cohort and count |
+| Why unknown | Missing reference, lag, coverage, conflicting sources |
+| Current bound | Minimum / maximum plausible |
 | Evidence needed | Provider query, ledger, audit, sample |
-| Owner | Người/nhóm chịu trách nhiệm |
-| Next review | Ngày/giờ/timezone |
-| Decision impact | Có ảnh hưởng severity, customer notice hoặc closure không? |
-| Final disposition | Kết quả và evidence khi đóng |
+| Owner | Accountable person/team |
+| Next review | Date/time/time zone |
+| Decision impact | Does it affect severity, customer notice, or closure? |
+| Final disposition | Outcome and evidence when closed |
 
-Không để unknown chỉ xuất hiện trong một đoạn văn; cần owner và thời điểm xem xét.
+Do not bury unknowns inside paragraphs; give them owners and review times.
 
-### 8.5. Confidence không phải severity
+### 8.5. Confidence Is Not Severity
 
-Một impact có thể nghiêm trọng nhưng confidence thấp vì thiếu telemetry. Một impact có confidence cao có thể nhỏ. Dùng nhãn confidence độc lập:
-- **High:** nguồn có thẩm quyền, coverage rõ, key join/dedup ổn định.
-- **Medium:** nhiều nguồn hỗ trợ nhưng còn lag/partial coverage.
-- **Low:** sample nhỏ, suy rộng nhiều assumptions hoặc nguồn chưa xác minh.
-- **Unknown:** chưa có phương pháp đáng tin để ước lượng.
+An impact can be severe with low confidence due to missing telemetry. An impact can have high confidence while being small. Use independent confidence labels:
+- **High:** authoritative source, clear coverage, stable join/dedup keys.
+- **Medium:** multiple supporting sources, but lag/partial coverage remains.
+- **Low:** small sample, heavy extrapolation assumptions, or unverified source.
+- **Unknown:** no reliable estimation method available.
 
-Ghi lý do cho confidence. Không dùng “high confidence” chỉ vì có nhiều chữ số thập phân.
+Document the rationale for confidence. Never claim "high confidence" just because there are many decimal places.
 
-## 9. Chọn và đối chiếu nguồn dữ liệu
+## 9. Selecting and Reconciling Data Sources
 
-### 9.1. Source of truth theo từng loại impact
+### 9.1. Source of Truth by Impact Type
 
-| Impact | Nguồn chính thường dùng | Cross-check |
-| --- | --- | --- |
-| Request attempts | Gateway/access logs hoặc request counter | Application traces |
+| Impact | Typical Primary Source | Cross-Check |
+|---|---|---|
+| Request attempts | Gateway/access logs or request counters | Application traces |
 | Logical operations | Operation ledger | Event store/job database |
 | Payment capture/refund | Provider ledger/settlement | Local payment ledger |
-| Unique accounts | Identity/analytics mapping được duyệt | Support/CRM aggregate |
+| Unique accounts | Approved identity/analytics mapping | Support/CRM aggregates |
 | Queue/backlog | Broker/job state | Consumer metrics |
 | Data correctness | Database audit/reconciliation | Checksums/projection validation |
 | Latency/availability | SLI telemetry | Synthetic probes/traces |
-| Support impact | Support case system | Customer feedback aggregate |
-| Security/privacy | Security audit/evidence system | Access logs/forensic review |
+| Support impact | Support case system | Customer feedback aggregates |
+| Security/privacy | Security audit/evidence system | Access logs/forensic reviews |
 
-Nguồn chính phụ thuộc contract của hệ thống. Nêu rõ nguồn được dùng và vì sao nó có thẩm quyền cho đơn vị đo đó.
+Primary sources depend on system contracts. State which source is used and why it is authoritative for that unit.
 
-### 9.2. Kiểm tra coverage và freshness
+### 9.2. Checking Coverage and Freshness
 
-Với mỗi nguồn:
-- Coverage theo region/route/tenant/time.
-- Missing partitions hoặc exporter outage.
+For each source:
+- Coverage by region/route/tenant/time.
+- Missing partitions or exporter outages.
 - Scrape/ingest lag.
-- Counter reset và duplicate events.
-- Sampling rate.
-- Retention window.
+- Counter resets and duplicate events.
+- Sampling rates.
+- Retention windows.
 - Schema/version changes.
 - Access restrictions.
 
-Một query trả 0 có thể là không có sự kiện hoặc metric mất. Kiểm tra heartbeat/coverage trước khi kết luận.
+A query returning 0 could mean zero events or lost metrics. Check heartbeats/coverage before concluding.
 
-### 9.3. Join keys và reconciliation
+### 9.3. Join Keys and Reconciliation
 
-Khi nối nguồn:
-1. Chọn stable key: logical operation ID, provider reference hoặc event ID.
-2. Xác định cardinality: một-to-một, một-to-nhiều hoặc nhiều-to-một.
-3. Deduplicate theo semantics.
-4. Xử lý late arrivals và retry.
-5. Lưu unmatched records riêng.
-6. Ghi số lượng matched/unmatched/conflicting.
-7. Giữ query/version và thời điểm snapshot để tái lập.
+When joining sources:
+1. Pick a stable key: logical operation ID, provider reference, or event ID.
+2. Determine cardinality: one-to-one, one-to-many, or many-to-one.
+3. Deduplicate per semantics.
+4. Handle late arrivals and retries.
+5. Keep unmatched records separate.
+6. Record matched, unmatched, and conflicting counts.
+7. Preserve query/version and snapshot time for reproducibility.
 
-Không join chỉ bằng timestamp gần nhau nếu không có khóa tương quan đáng tin.
+Never join purely on close timestamps without reliable correlation keys.
 
-### 9.4. Tránh query gây thêm incident
+### 9.4. Avoid Queries That Cause Further Incidents
 
-Trong incident đang hoạt động:
-- Ưu tiên dashboard/replica/warehouse đã có.
-- Dùng time range và limit rõ.
-- Tránh full table scan hoặc truy vấn join nặng trên primary DB.
-- Không export payload/PII rộng.
-- Dùng read-only access và audit.
-- Xin hỗ trợ data/platform owner nếu truy vấn cần tài nguyên lớn.
+During an active incident:
+- Prefer existing dashboards, replicas, or warehouses.
+- Use explicit time ranges and limits.
+- Avoid full table scans or heavy joins on primary DBs.
+- Do not export wide payloads/PII.
+- Use read-only access and audits.
+- Ask data/platform owners for help if queries are resource-intensive.
 
-Impact assessment không được làm tăng tải trên dịch vụ đang suy giảm.
+Impact assessment must never add load to a degraded service.
 
-## 10. Định lượng financial impact một cách có trách nhiệm
+## 10. Quantifying Financial Impact Responsibly
 
-### 10.1. Tách amount theo trạng thái
+### 10.1. Separate Amounts by Status
 
-Một báo cáo tài chính có thể tách:
+A financial summary can separate:
 - Confirmed successful amount.
 - Confirmed failed/rejected amount.
 - Delayed settlement amount.
 - Unknown amount under reconciliation.
 - Confirmed duplicate/incorrect amount.
 - Potential revenue exposure.
-- Realized loss được finance xác nhận.
+- Finance-confirmed realized loss.
 
-Không cộng amount của attempts trùng operation. Không gọi số tiền đang UNKNOWN là mất mát.
+Do not sum amounts of duplicate retry attempts for the same operation. Do not label UNKNOWN amounts as losses.
 
-### 10.2. Cách tính exposure
+### 10.2. Calculating Exposure
 
-Nếu mỗi logical operation có amount và currency:
-- Deduplicate theo operation ID.
-- Xác định final state từ provider/ledger.
-- Giữ currency gốc; không cộng các currency khác nhau nếu chưa có FX method/time.
-- Tách gross amount, net amount, fee và refund.
-- Ghi snapshot time và unresolved amount.
+If each logical operation has an amount and currency:
+- Deduplicate by operation ID.
+- Determine final state from provider/ledger.
+- Keep original currencies; never sum differing currencies without an FX method/timestamp.
+- Separate gross amount, net amount, fees, and refunds.
+- Record snapshot time and unresolved amount.
 
-Nếu chưa có final state, ghi amount at risk/under reconciliation, không ghi confirmed loss.
+Without a final state, report amount at risk/under reconciliation, not confirmed loss.
 
-### 10.3. Phân biệt revenue, cash movement và customer impact
+### 10.3. Distinguish Revenue, Cash Movement, and Customer Impact
 
-Một order không hoàn tất có thể chưa phải revenue loss. Một capture bị chậm có thể ảnh hưởng trải nghiệm nhưng cuối cùng thành công. Một refund có thể là cash movement nhưng không nhất thiết là tổn thất bằng toàn bộ amount.
+An incomplete order is not automatically revenue loss. A delayed capture affects UX, yet ultimately succeeds. A refund is cash movement, not necessarily a loss equal to the full amount.
 
-Finance/business owner cần xác nhận cách phân loại. Impact assessment kỹ thuật cung cấp operation counts, status và evidence; không tự đưa ra kết luận kế toán.
+Finance/business owners must confirm financial classifications. Technical impact assessments provide operation counts, statuses, and evidence; they do not make independent accounting determinations.
 
-## 11. Quy trình lập impact assessment
+## 11. Impact Assessment Workflow
 
-### Bước 1. Chốt câu hỏi và scope
+### Step 1. Lock Questions and Scope
 
-IC và impact owner xác định:
+IC and impact owner define:
 - Incident ID.
 - Service/journey.
 - Impact window.
-- Region/route/cohort.
-- Đơn vị đo cần báo cáo.
-- Quyết định mà số liệu sẽ hỗ trợ.
+- Regions/routes/cohorts.
+- Counting units to report.
+- Decisions the numbers will inform.
 
-### Bước 2. Chọn source of truth
+### Step 2. Choose Sources of Truth
 
-Gán nguồn chính cho attempts, operations, transactions, users, jobs, data và financial impact. Ghi coverage, lag và owner.
+Assign primary sources for attempts, operations, transactions, users, jobs, data, and financial impact. Note coverage, lag, and owners.
 
-### Bước 3. Snapshot dữ liệu
+### Step 3. Snapshot Data
 
-Lưu:
-- Query/version.
-- Time range và timezone.
+Save:
+- Queries/versions.
+- Time ranges and time zones.
 - Event-time/ingest-time semantics.
 - Snapshot timestamp/watermark.
 - Filters/exclusions.
-- Count và checksum nếu phù hợp.
+- Counts and checksums if appropriate.
 
-Không chạy lại query động sau đó rồi coi kết quả mới là cùng snapshot.
+Do not rerun dynamic queries later and treat the new numbers as the same snapshot.
 
-### Bước 4. Chuẩn hóa identity và dedupe
+### Step 4. Normalize Identities and Deduplicate
 
-Phân biệt attempts, logical operations, transactions và unique accounts. Xử lý retry, duplicate delivery và unmatched records.
+Separate attempts, logical operations, transactions, and unique accounts. Handle retries, duplicate deliveries, and unmatched records.
 
-### Bước 5. Tính actual và baseline
+### Step 5. Compute Actuals and Baselines
 
-Tính actual count/rate, baseline expected count, excess estimate, SLI change, duration, latency/deadline và backlog. Giữ denominator và cohort tương đương.
+Compute actual counts/rates, baseline expected counts, excess estimates, SLI changes, duration, latency/deadlines, and backlogs. Keep denominators and cohorts comparable.
 
-### Bước 6. Đối soát outcome
+### Step 6. Reconcile Outcomes
 
-Gắn CONFIRMED_SUCCESS/FAILURE, DELAYED, UNKNOWN, PENDING, DUPLICATE/INCORRECT. Với external side effects, dùng provider/ledger có thẩm quyền.
+Tag CONFIRMED_SUCCESS/FAILURE, DELAYED, UNKNOWN, PENDING, DUPLICATE/INCORRECT. For external side effects, use authoritative providers/ledgers.
 
-### Bước 7. Đánh giá bounds và confidence
+### Step 7. Assess Bounds and Confidence
 
-Tách minimum confirmed impact, unresolved subset và maximum plausible impact. Ghi assumptions và confidence cho từng metric.
+Separate minimum confirmed impact, unresolved subset, and maximum plausible impact. Document assumptions and confidence for each metric.
 
-### Bước 8. Ghi uncertainty register
+### Step 8. Populate Uncertainty Register
 
-Mỗi unknown có owner, evidence needed, next review và decision impact.
+Each unknown gets an owner, needed evidence, next review, and decision impact.
 
-### Bước 9. Review với business/security/finance
+### Step 9. Review with Business/Security/Finance
 
-Xác nhận business correctness, financial classification và security/privacy scope theo quyền hạn của các owner.
+Confirm business correctness, financial classification, and security/privacy scope with appropriate owners.
 
-### Bước 10. Phát hành report và cập nhật
+### Step 10. Publish Report and Update
 
-Báo cáo version, snapshot time, impact summary, known/unknown, residual và thời điểm cập nhật tiếp. Dữ liệu đến muộn phải tạo revision có timestamp và delta, không sửa âm thầm.
+Report version, snapshot time, impact summary, knowns/unknowns, residuals, and next update time. Late data must generate a timestamped revision with deltas rather than silent edits.
 
 ```mermaid
 flowchart TD
-    A[Chốt incident scope and impact window] --> B[Chọn unit: attempts, operations, transactions, accounts]
-    B --> C[Chọn primary sources and snapshot]
+    A[Lock incident scope and impact window] --> B[Choose units: attempts, operations, transactions, accounts]
+    B --> C[Select primary sources and snapshot]
     C --> D[Check coverage, freshness and join keys]
     D --> E{Evidence sufficient?}
     E -- No --> F[Record missing data and uncertainty bounds]
@@ -627,35 +627,35 @@ flowchart TD
     L -- No --> N[Handoff residuals and close assessment]
 ```
 
-## 12. Case study giả định: định lượng payment impact mà không đếm sai
+## 12. Hypothetical Case Study: Quantifying Payment Impact Without Miscounting
 
-> **Tên dịch vụ, số liệu, thời gian và trạng thái trong case này là giả định đào tạo.** Không dùng làm severity policy, financial statement hoặc ngưỡng production.
+> **Service names, figures, timestamps, and statuses in this case are hypothetical for training.** Do not use them as severity policy, financial statements, or production thresholds.
 
-### 12.1. Bối cảnh và timeline
+### 12.1. Context and Timeline
 
-Payment API tại region A bị timeout khi DB pool contention tăng.
+Payment API in region A timed out as DB pool contention increased.
 
-- T0: 09:00 ICT, event đầu tiên xác nhận trong gateway logs.
-- T_detect: 09:08 ICT, alert kích hoạt.
-- T_ack: 09:12 ICT, IC nhận điều phối.
-- T_mitigate: 09:24 ICT, bắt đầu giảm concurrency worker.
-- T_effective: 09:32 ICT, worker state đã hội tụ trên scope.
-- T_last_impact: 09:31 ICT, request cuối cùng trong impact cohort bị ảnh hưởng.
-- T_recovered: 09:45 ICT, IC xác nhận request-level service criteria đạt trong scope.
-- T_reconcile: 11:00 ICT, lần đối soát provider đầu tiên hoàn tất; vẫn còn một subset UNKNOWN.
+- `T0`: 09:00 ICT, earliest confirmed event in gateway logs.
+- `T_detect`: 09:08 ICT, alert fired.
+- `T_ack`: 09:12 ICT, IC assumed coordination.
+- `T_mitigate`: 09:24 ICT, started reducing worker concurrency.
+- `T_effective`: 09:32 ICT, worker state converged across scope.
+- `T_last_impact`: 09:31 ICT, last affected request recorded in impact cohort.
+- `T_recovered`: 09:45 ICT, IC confirmed request-level service criteria met in scope.
+- `T_reconcile`: 11:00 ICT, initial provider reconciliation finished; an UNKNOWN subset remains.
 
-Request impact window là 09:00–09:32 (32 phút). Từ 09:32–09:45 là recovery verification window, không cộng vào thời gian impact nếu không có event bị ảnh hưởng.
+The request impact window is 09:00–09:32 (32 minutes). 09:32–09:45 is the recovery verification window and is not added to impact duration if no affected events occurred.
 
-### 12.2. Gateway attempts
+### 12.2. Gateway Attempts
 
-Trong 32 phút impact window, gateway ghi nhận:
-- Eligible payment API attempts: 18.000.
-- Failed/timeout attempts: 1.260.
-- On-time successful responses: 16.740.
-- Baseline failure rate từ các cửa sổ tương đương: 0,2%.
-- Expected failures ở cùng denominator: 18.000 × 0,2% = 36.
+Over the 32-minute impact window, the gateway recorded:
+- Eligible payment API attempts: 18,000.
+- Failed/timeout attempts: 1,260.
+- On-time successful responses: 16,740.
+- Baseline failure rate from comparable windows: 0.2%.
+- Expected failures at same denominator: 18,000 × 0.2% = 36.
 
-Tính:
+Calculations:
 
 ```text
 Actual failure rate = 1,260 / 18,000 = 7.0%
@@ -666,21 +666,21 @@ Absolute failure-rate increase = 7.0% - 0.2% = 6.8 percentage points
 Failure-rate multiple = 7.0% / 0.2% = 35x
 ```
 
-Cách diễn giải: gateway ghi nhận 1.260 failed/timeout attempts trong impact window; khoảng 1.224 attempts vượt mức nền theo baseline 0,2%. Đây là estimate theo baseline, không phải chứng minh nhân quả cho từng request.
+Interpretation: the gateway recorded 1,260 failed/timeout attempts during the impact window; an estimated ~1,224 attempts exceeded the 0.2% baseline. This is a baseline-based estimate, not causal proof for each individual request.
 
-### 12.3. Unique accounts và logical outcomes
+### 12.3. Unique Accounts and Logical Outcomes
 
-Sau khi deduplicate theo pseudonymous account key trong scope được phép:
-- 820 unique customer accounts có ít nhất một affected attempt.
-- 1.260 affected attempts không đồng nghĩa 1.260 accounts.
-- Không có phép suy ra số unique people từ account count.
+After deduplicating by pseudonymous account key within permitted scope:
+- 820 unique customer accounts had at least one affected attempt.
+- 1,260 affected attempts do not equal 1,260 accounts.
+- We cannot infer unique people from account count.
 
-Trong 1.260 failed/timeout attempts, reconciliation phân loại:
-- 1.110 attempts được xác nhận provider không capture hoặc bị reject trước side effect.
-- 132 attempts timeout ở client/gateway nhưng provider ledger xác nhận capture; local confirmation bị trễ.
-- 18 attempts chưa thể xác định final provider outcome tại 11:00 ICT.
+Among the 1,260 failed/timeout attempts, reconciliation classified:
+- 1,110 attempts confirmed by provider as not captured or rejected before side effects.
+- 132 attempts timed out at client/gateway, yet provider ledger confirmed capture; local confirmation was delayed.
+- 18 attempts lacked a confirmed final provider outcome as of 11:00 ICT.
 
-Kiểm tra tổng:
+Total check:
 
 ```text
 1,110 CONFIRMED_NOT_CAPTURED
@@ -689,72 +689,72 @@ Kiểm tra tổng:
 = 1,260 affected attempts
 ```
 
-Tỷ lệ trong tập timeout/failed:
-- Confirmed not captured: 1.110/1.260 = 88,10%.
-- Confirmed captured with delayed confirmation: 132/1.260 = 10,48%.
-- Unknown: 18/1.260 = 1,43%.
+Breakdown within the failed/timeout set:
+- Confirmed not captured: 1,110 / 1,260 = 88.10%.
+- Confirmed captured with delayed confirmation: 132 / 1,260 = 10.48%.
+- Unknown: 18 / 1,260 = 1.43%.
 
-Trong 150 attempts có timeout cần provider reconciliation, 132 đã được match với capture và 18 còn unresolved. Không gọi 150 là failed payments.
+Among 150 timed-out attempts needing provider reconciliation, 132 matched captures and 18 remain unresolved. Do not call all 150 failed payments.
 
-### 12.4. Correctness và financial impact
+### 12.4. Correctness and Financial Impact
 
-Trong 132 captures đã xác minh:
-- Provider reference match với logical operation.
-- Local payment state được cập nhật sau reconciliation.
-- Không phát hiện duplicate capture trong subset 132 operations đã đối chiếu.
+Among the 132 verified captures:
+- Provider references match logical operations.
+- Local payment state was updated post-reconciliation.
+- No duplicate captures were found in the 132 reconciled operations subset.
 
-Đối với 18 UNKNOWN:
-- Chưa thể kết luận provider có capture hay không.
-- Chưa thể kết luận có duplicate hay không.
-- Amount tương ứng được giữ ở trạng thái under reconciliation, không tính là realized loss.
-- Payment owner tiếp tục query/provider settlement review và ghi next review time.
+For the 18 UNKNOWN:
+- Cannot yet conclude whether the provider captured.
+- Cannot yet conclude whether duplicates occurred.
+- Corresponding amounts remain in under-reconciliation status, not counted as realized loss.
+- Payment owner continues querying/reviewing provider settlement and notes next review time.
 
-Đối với 1.110 confirmed not captured:
-- Có thể có người dùng thử lại sau đó.
-- Không tự động coi toàn bộ là lost orders hoặc lost revenue.
-- Cần nối với order lifecycle để xác định order bị bỏ, retry thành công hoặc hết hạn.
+For the 1,110 confirmed not captured:
+- Users may have retried afterward.
+- Do not automatically treat all as lost orders or lost revenue.
+- Join with order lifecycle to determine abandoned, retried-succeeded, or expired orders.
 
-### 12.5. Bảng impact assessment lúc 11:00 ICT
+### 12.5. Impact Assessment Table as of 11:00 ICT
 
-| Chiều tác động | Kết quả | Confidence/giới hạn |
-| --- | --- | --- |
-| Request attempts | 18.000 eligible; 1.260 failed/timeout | High, gateway coverage trong scope |
-| Request-level success | 93,0% trong impact window | High, cùng semantics |
-| Excess failed/timeout | Ước tính 1.224 so baseline 0,2% | Medium, phụ thuộc baseline tương đương |
-| Unique accounts | 820 accounts có ít nhất một affected attempt | High cho account key; không phải unique people |
-| Confirmed not captured | 1.110 attempts | High, provider/application evidence |
+| Impact Dimension | Result | Confidence / Limitations |
+|---|---|---|
+| Request attempts | 18,000 eligible; 1,260 failed/timeout | High, gateway coverage in scope |
+| Request-level success | 93.0% in impact window | High, same semantics |
+| Excess failed/timeout | Estimated 1,224 vs. 0.2% baseline | Medium, relies on baseline comparability |
+| Unique accounts | 820 accounts with at least one affected attempt | High for account key; not unique people |
+| Confirmed not captured | 1,110 attempts | High, provider/application evidence |
 | Captured with delayed confirmation | 132 attempts | High, provider ledger match |
-| Unknown final outcome | 18 attempts | High về count UNKNOWN; outcome chưa biết |
-| Duplicate captures | Không phát hiện trong 132 matched operations | Chỉ giới hạn subset đã reconcile |
-| Realized financial loss | Chưa xác định | Finance/business review cần thiết |
-| Impact duration | 32 phút request impact window | High theo gateway timestamps; possible onset trước T0 cần xem xét |
-| Detection delay | 8 phút từ T0 tới T_detect | High theo timeline |
-| Mitigation effective | 09:32 ICT | Đã xác minh worker state |
-| Request service recovered | 09:45 ICT | Không đóng phần reconciliation UNKNOWN |
+| Unknown final outcome | 18 attempts | High on UNKNOWN count; outcome unknown |
+| Duplicate captures | None found in 132 matched operations | Limited to reconciled subset only |
+| Realized financial loss | Undetermined | Finance/business review required |
+| Impact duration | 32-minute request impact window | High per gateway timestamps; possible earlier onset pre-T0 needs check |
+| Detection delay | 8 minutes from T0 to T_detect | High per timeline |
+| Mitigation effective | 09:32 ICT | Worker state verified |
+| Request service recovered | 09:45 ICT | Does not close UNKNOWN reconciliation |
 
-### 12.6. Uncertainty register của case
+### 12.6. Case Uncertainty Register
 
-| Unknown | Số lượng/phạm vi | Owner | Bằng chứng tiếp theo | Ảnh hưởng |
-| --- | --- | --- | --- | --- |
-| Final provider outcome | 18 attempts | Payment Operations | Provider settlement/reference lookup | Chưa đóng payment correctness |
-| Unique people | Chưa xác định từ account keys | Data/Privacy owner | Identity mapping theo policy | Không công bố people count |
-| Lost orders/revenue | Chưa xác định | Business/Finance | Order lifecycle và finance review | Không ghi realized loss |
-| Possible earlier onset | Trước 09:00 chưa loại trừ | SRE/Observability | Historical gateway/trace coverage | Có thể điều chỉnh duration |
-| Region B no-impact | Chưa có đủ chứng cứ cho mọi cohort | Regional service owner | Region-specific telemetry | Chỉ nói chưa ghi nhận cùng pattern |
+| Unknown | Count / Scope | Owner | Next Evidence | Impact |
+|---|---|---|---|---|
+| Final provider outcome | 18 attempts | Payment Operations | Provider settlement/reference lookup | Payment correctness not yet closed |
+| Unique people | Undetermined from account keys | Data/Privacy owner | Policy-compliant identity mapping | Do not publish people count |
+| Lost orders/revenue | Undetermined | Business/Finance | Order lifecycle and finance review | Do not report realized loss |
+| Possible earlier onset | Pre-09:00 not excluded | SRE/Observability | Historical gateway/trace coverage | Could adjust duration |
+| Region B no-impact | Insufficient evidence for all cohorts | Regional service owner | Region-specific telemetry | State only that same pattern was unobserved |
 
-### 12.7. Kết luận đúng phạm vi
+### 12.7. Properly Scoped Conclusion
 
-Một báo cáo có thể viết:
+A report might read:
 
-“Trong impact window 09:00–09:32 ICT tại payment API region A, gateway ghi nhận 1.260/18.000 attempts failed/timeout (7,0%), so với baseline failure rate 0,2%; ước tính 1.224 attempts vượt mức nền. Có 820 unique customer accounts với ít nhất một affected attempt. Provider reconciliation xác nhận 1.110 attempts không capture và 132 captures có confirmation trễ; 18 outcomes vẫn UNKNOWN lúc 11:00 ICT. Chưa phát hiện duplicate trong 132 operations đã đối chiếu. Chưa xác định unique people hoặc realized revenue loss. Request-level service được IC xác nhận phục hồi lúc 09:45; payment reconciliation tiếp tục có owner.”
+"During the 09:00–09:32 ICT impact window in payment API region A, the gateway recorded 1,260 of 18,000 attempts failed/timed out (7.0%), compared to a 0.2% baseline failure rate; an estimated 1,224 attempts exceeded baseline. There were 820 unique customer accounts with at least one affected attempt. Provider reconciliation confirmed 1,110 attempts not captured and 132 captures with delayed confirmation; 18 outcomes remain UNKNOWN as of 11:00 ICT. No duplicates were found in the 132 reconciled operations. Unique people and realized revenue loss are undetermined. Request-level service was confirmed recovered by IC at 09:45; payment reconciliation continues with an assigned owner."
 
-Đoạn này đưa ra số liệu, đơn vị, scope, time window, baseline, outcome và unknown. Nó không khẳng định 1.260 khách hàng, 1.260 giao dịch mất tiền hoặc toàn bộ hệ thống bị ảnh hưởng.
+This paragraph states figures, units, scope, time window, baseline, outcomes, and unknowns. It avoids claiming 1,260 customers, 1,260 lost-money transactions, or system-wide outage.
 
-## 13. Truy vấn và phép tính minh họa
+## 13. Illustrative Queries and Calculations
 
-Các truy vấn là pseudocode. Xác minh schema, semantics, permissions, retention và query cost trước khi dùng. Không chạy full scan trên primary database đang suy giảm.
+Queries are pseudocode. Verify schemas, semantics, permissions, retention, and query cost before running. Never run full scans against a degraded primary database.
 
-### 13.1. Gateway attempts theo impact window
+### 13.1. Gateway Attempts in Impact Window
 
 ```sql
 -- PostgreSQL-like pseudocode; use a bounded partition/time range.
@@ -774,9 +774,9 @@ WHERE event_time >= :impact_start
 GROUP BY region, route;
 ```
 
-Query này đếm attempts. Không diễn giải thành unique customers hoặc logical operations.
+This query counts attempts. Do not interpret it as unique customers or logical operations.
 
-### 13.2. Unique account keys trong affected cohort
+### 13.2. Unique Account Keys in Affected Cohort
 
 ```sql
 -- Pseudonymous key only; access-controlled analytical dataset.
@@ -790,9 +790,9 @@ WHERE event_time >= :impact_start
   AND pseudonymous_account_key IS NOT NULL;
 ```
 
-Ghi số records không có account key và coverage. DISTINCT account key không đồng nghĩa unique people.
+Record the count of records lacking account keys and coverage. `DISTINCT` account keys do not equal unique people.
 
-### 13.3. Logical operation outcomes
+### 13.3. Logical Operation Outcomes
 
 ```sql
 SELECT
@@ -804,9 +804,9 @@ WHERE snapshot_at = :snapshot_at
 GROUP BY final_disposition;
 ```
 
-Dùng snapshot cố định và final disposition từ nguồn có thẩm quyền. Không cộng số attempts từ gateway với số operations từ ledger.
+Use a fixed snapshot and final dispositions from authoritative sources. Never sum gateway attempts with ledger operations.
 
-### 13.4. Excess impact calculation
+### 13.4. Excess Impact Calculation
 
 ```text
 eligible_units = 18000
@@ -816,7 +816,7 @@ expected_failed = eligible_units * baseline_failure_rate
 excess_failed = max(0, actual_failed - expected_failed)
 ```
 
-### 13.5. PromQL request failure ratio
+### 13.5. PromQL Request Failure Ratio
 
 ```promql
 sum by (service, region, route) (
@@ -831,9 +831,9 @@ clamp_min(
 )
 ```
 
-Hai counter phải cùng cohort, semantics, retention và time window. Counter reset, missing series và scrape lag cần được kiểm tra.
+Both counters must share cohort, semantics, retention, and time window. Counter resets, missing series, and scrape lag must be checked.
 
-### 13.6. PromQL duration/latency context
+### 13.6. PromQL Duration/Latency Context
 
 ```promql
 histogram_quantile(
@@ -844,9 +844,9 @@ histogram_quantile(
 )
 ```
 
-Đọc cùng request count và SLI. p99 không tự cho biết số người hoặc operation bị ảnh hưởng.
+Read alongside request counts and SLIs. p99 alone does not tell how many people or operations were affected.
 
-### 13.7. Unknown outcomes
+### 13.7. Unknown Outcomes
 
 ```sql
 SELECT
@@ -858,11 +858,11 @@ WHERE impact_window_id = :window_id
   AND final_disposition = 'UNKNOWN';
 ```
 
-Dùng để theo dõi backlog reconciliation; không biến UNKNOWN thành failure khi quá thời hạn mà không có bằng chứng.
+Use to track reconciliation backlogs; do not turn UNKNOWN into failure when past deadlines without evidence.
 
-## 14. Mẫu báo cáo impact assessment
+## 14. Impact Assessment Report Templates
 
-### 14.1. Mẫu Markdown
+### 14.1. Markdown Template
 
 ```text
 Incident ID / service / severity:
@@ -922,7 +922,7 @@ CONCLUSION
 - Residual owners and deadlines:
 ```
 
-### 14.2. Mẫu uncertainty register
+### 14.2. Uncertainty Register Template
 
 ```text
 Unknown ID:
@@ -938,9 +938,9 @@ Decision affected:
 Final disposition / evidence:
 ```
 
-### 14.3. Mẫu YAML cho impact snapshot
+### 14.3. YAML Template for Impact Snapshot
 
-Mẫu phục vụ đào tạo, không phải schema production:
+Training template, not a production schema:
 
 ```yaml
 incident_id: "INC-EXAMPLE"
@@ -984,210 +984,209 @@ confidence:
   realized_financial_loss: "unknown"
 ```
 
-## 15. Truyền thông impact mà không tạo kết luận sai
-
-### 15.1. Mẫu cập nhật ngắn
-
-> Trong impact window đã xác minh, gateway ghi nhận <count>/<denominator> attempts bị failed/timeout tại <scope>. Số unique accounts đã deduplicate là <count> theo <identity basis>. Provider/ledger đã xác nhận <count> outcomes; <count> còn UNKNOWN và đang được đối soát. Ước tính excess impact so với baseline là <count/range> theo phương pháp <method>. Chưa thể kết luận <unknown>. Owner tiếp tục cập nhật lúc <timestamp/timezone>.
-
-### 15.2. Dùng từ ngữ theo mức độ chắc chắn
-
-- **Đã xác nhận:** có nguồn có thẩm quyền và scope rõ.
-- **Ước tính:** có phương pháp và assumptions được ghi.
-- **Ít nhất:** lower bound đã được xác minh, tổng có thể lớn hơn.
-- **Tối đa có thể:** upper bound theo tập unresolved đủ điều kiện.
-- **Chưa xác định:** chưa có phương pháp/bằng chứng đủ tin cậy.
-- **Không phát hiện trong scope:** đã kiểm tra một phạm vi cụ thể, không khẳng định toàn hệ thống.
-
-Tránh “chính xác”, “toàn bộ”, “không có ai”, “mất toàn bộ doanh thu” nếu evidence không hỗ trợ.
-
-### 15.3. Khi số liệu thay đổi
-
-Khi late data hoặc reconciliation thay đổi kết quả:
-1. Tạo report version mới.
-2. Ghi snapshot time và event-time range.
-3. Nêu metric nào thay đổi, giá trị cũ/mới và lý do.
-4. Cập nhật uncertainty register.
-5. Nêu tác động tới severity, customer communication hoặc remediation.
-6. Giữ bản cũ để audit; không ghi đè lịch sử.
-
-## 16. Postmortem không đổ lỗi và cải tiến
-
-### 16.1. Câu hỏi hồi cứu
-
-- Impact window được xác định từ event evidence hay chỉ từ alert time?
-- Có phân biệt T_effective, T_recovered và T_reconcile?
-- Attempts, logical operations, transactions và unique accounts có bị nhầm?
-- Retry/dedup có làm đếm trùng?
-- Baseline có tương đương về route, giờ, cohort và traffic mix?
-- SLI denominator và outcome maturity có đúng?
-- Provider/ledger reconciliation có bao phủ toàn bộ scope?
-- Late-arriving events có làm thay đổi kết quả?
-- Unknowns có owner, bounds và next review?
-- Có kết luận “không bị ảnh hưởng” từ nguồn thiếu coverage?
-- Financial exposure có bị gọi nhầm là realized loss?
-- Security/privacy scope có được đánh giá bởi owner phù hợp?
-- Report có query version, snapshot và assumptions để tái lập?
-- Những số liệu nào đã ảnh hưởng tới severity/decision nhưng sau đó phải sửa?
+## 15. Communicating Impact Without Creating False Conclusions
+
+### 15.1. Short Update Template
+
+> Within the verified impact window, the gateway recorded `<count>/<denominator>` failed/timed-out attempts in `<scope>`. Deduplicated unique accounts total `<count>` based on `<identity basis>`. Provider/ledger confirmed `<count>` outcomes; `<count>` remain UNKNOWN and are under reconciliation. Estimated excess impact against baseline is `<count/range>` per `<method>`. `<unknown>` cannot yet be determined. The owner will provide the next update at `<timestamp/timezone>`.
+
+### 15.2. Using Language Matching Confidence
+
+- **Confirmed:** backed by an authoritative source and clear scope.
+- **Estimated:** backed by a documented method and assumptions.
+- **At least:** verified lower bound; total may be higher.
+- **Up to / at most:** upper bound including eligible unresolved cases.
+- **Undetermined:** no sufficiently reliable method/evidence yet.
+- **Not observed in scope:** checked a specific scope, not asserting system-wide zero.
+
+Avoid "exact," "all," "nobody," or "total revenue lost" unless evidence supports them.
+
+### 15.3. When Numbers Change
+
+When late data or reconciliation changes results:
+1. Create a new report version.
+2. Record snapshot time and event-time range.
+3. State which metrics changed, old/new values, and why.
+4. Update the uncertainty register.
+5. Note impacts on severity, customer communications, or remediation.
+6. Retain prior versions for audit; never overwrite history.
+
+## 16. Blameless Postmortem and Improvement
+
+### 16.1. Retrospective Questions
+
+- Was the impact window determined from event evidence or alert time alone?
+- Were `T_effective`, `T_recovered`, and `T_reconcile` separated?
+- Were attempts, logical operations, transactions, and unique accounts confused?
+- Did retries/dedup cause double-counting?
+- Was the baseline comparable on route, hour, cohort, and traffic mix?
+- Were SLI denominators and outcome maturity right?
+- Did provider/ledger reconciliation cover the full scope?
+- Did late-arriving events alter results?
+- Did unknowns have owners, bounds, and next reviews?
+- Was "unaffected" concluded from sources lacking coverage?
+- Was financial exposure mislabeled as realized loss?
+- Was security/privacy scope assessed by appropriate owners?
+- Does the report include query versions, snapshots, and assumptions for reproducibility?
+- Which figures influenced severity/decisions yet later needed revision?
 
-Không kết luận “không có đủ dashboard” như nguyên nhân duy nhất. Hãy xác định identity, data contracts, observability coverage, retention, ownership và quy trình reconciliation nào khiến impact không thể định lượng.
+Do not conclude "not enough dashboards" as the sole cause. Identify which identities, data contracts, observability coverage, retention, ownership, and reconciliation processes prevented quantifying impact.
 
-### 16.2. Hành động cải tiến có thể kiểm định
+### 16.2. Verifiable Improvement Actions
 
-| Phát hiện | Cải tiến | Cách xác minh |
-| --- | --- | --- |
-| Attempts bị báo thành customers | Metric naming và unit glossary | Tabletop có retry nhiều lần |
-| Không có stable operation ID | Propagate logical operation ID | Fault injection và dedup test |
-| Provider outcomes đến muộn | Reconciliation workflow và owner | Simulate lost response |
-| Baseline không tương đương | Baseline cohort registry | Replay lịch sử cùng time-of-day |
-| Event time/ingest time nhầm | Lưu cả hai timestamps và watermark | Test late event |
-| Unknown không có owner | Uncertainty register bắt buộc | Audit report sau game day |
-| Financial exposure gọi là loss | Finance classification review | Tabletop settlement pending |
-| Query không tái lập | Version query/snapshot/filter | Re-run snapshot comparison |
-| PII trong report rộng | Aggregate/pseudonymized reporting | Privacy review |
-| Coverage gap bị hiểu là zero | Coverage/freshness status | Disable exporter test |
+| Finding | Improvement | Verification Method |
+|---|---|---|
+| Attempts reported as customers | Metric naming and unit glossary | Tabletop with multiple retries |
+| Missing stable operation ID | Propagate logical operation ID | Fault injection and dedup test |
+| Provider outcomes arrive late | Reconciliation workflow and owner | Simulate lost responses |
+| Incomparable baseline | Baseline cohort registry | Replay historical same-time-of-day |
+| Event time / ingest time confused | Store both timestamps and watermarks | Late-event test |
+| Unowned unknowns | Mandatory uncertainty register | Audit post-game-day report |
+| Financial exposure called loss | Finance classification review | Pending-settlement tabletop |
+| Non-reproducible queries | Version queries, snapshots, and filters | Re-run snapshot comparison |
+| PII in broad reports | Aggregated/pseudonymized reporting | Privacy review |
+| Coverage gaps read as zero | Coverage/freshness status | Disable-exporter test |
 
-### 16.3. Game day định lượng impact
+### 16.3. Impact Quantification Game Day
 
-Trong staging/tabletop:
-1. Tạo một incident có retries, duplicate delivery và late events.
-2. Cung cấp gateway attempts, application logs và provider ledger có trạng thái khác nhau.
-3. Yêu cầu đội chốt impact window và phân biệt T0/T_detect/T_effective.
-4. Tạo nhiều attempts cho cùng logical operation.
-5. Yêu cầu tính attempts, operations và unique accounts riêng.
-6. Giấu một phần provider outcomes để tạo UNKNOWN.
-7. Thêm baseline traffic có cùng giờ nhưng khác traffic mix; yêu cầu chọn baseline phù hợp.
-8. Tạo data mismatch và delayed settlement.
-9. Yêu cầu lập uncertainty register, bounds và owner.
-10. Gửi thêm late-arriving data; yêu cầu tạo report revision.
-11. Review privacy/financial wording.
-12. Viết postmortem về chất lượng dữ liệu và quyết định.
+In staging/tabletop:
+1. Create an incident with retries, duplicate deliveries, and late events.
+2. Supply gateway attempts, application logs, and a provider ledger with differing states.
+3. Ask the team to lock the impact window and separate `T0`/`T_detect`/`T_effective`.
+4. Generate multiple attempts per logical operation.
+5. Require separate counts for attempts, operations, and unique accounts.
+6. Hide a portion of provider outcomes to create UNKNOWNs.
+7. Include baseline traffic at the same hour with a different traffic mix; ask them to pick a valid baseline.
+8. Inject data mismatches and delayed settlements.
+9. Require an uncertainty register, bounds, and owners.
+10. Send late-arriving data; require a report revision.
+11. Review privacy and financial wording.
+12. Write a postmortem on data quality and decisions.
 
-Không dùng dữ liệu production nhạy cảm hoặc tạo financial side effect thật trong game day nếu chưa có authorization và môi trường được duyệt.
+Never use sensitive production data or trigger real financial side effects in a game day without authorization and an approved environment.
 
-## 17. Checklist impact assessment
+## 17. Impact Assessment Checklist
 
-- [ ] Incident ID, service, route, region và cohort đã xác định.
-- [ ] Impact window dựa trên event evidence; possible earlier onset được ghi.
-- [ ] T_detect, T_effective, T_recovered và T_reconcile tách riêng.
-- [ ] Request, attempt, operation, transaction, account và person không bị nhầm.
-- [ ] Retry/duplicate delivery có quy tắc dedup.
-- [ ] Mỗi metric có unit, scope, time range, numerator và denominator.
-- [ ] Baseline cùng semantics, cohort, giờ và traffic mix.
-- [ ] Actual, expected, excess và uncertainty được phân biệt.
-- [ ] Direct, indirect, delayed, correctness, financial và security impacts được xem xét.
-- [ ] Source of truth và cross-check source được ghi.
-- [ ] Coverage, freshness, sampling, retention và late data được kiểm tra.
-- [ ] Unmatched/conflicting records được giữ riêng.
-- [ ] CONFIRMED, DELAYED, UNKNOWN và PENDING không bị gộp.
-- [ ] Bounds/minimum/maximum và confidence có giải thích.
-- [ ] Financial exposure không bị gọi là realized loss.
-- [ ] Unique accounts không bị diễn giải thành unique people.
-- [ ] Unknown có owner, evidence needed và next review.
-- [ ] Snapshot/query version và exclusions có thể tái lập.
-- [ ] Privacy/security access được kiểm soát.
-- [ ] Report revision giữ lịch sử và nêu delta.
-- [ ] Residual được bàn giao cho owner và deadline.
+- [ ] Incident ID, service, route, region, and cohort are defined.
+- [ ] Impact window is based on event evidence; possible earlier onset is noted.
+- [ ] `T_detect`, `T_effective`, `T_recovered`, and `T_reconcile` are separated.
+- [ ] Requests, attempts, operations, transactions, accounts, and people are not confused.
+- [ ] Retries/duplicate deliveries have deduplication rules.
+- [ ] Every metric has unit, scope, time range, numerator, and denominator.
+- [ ] Baseline matches semantics, cohort, hour, and traffic mix.
+- [ ] Actual, expected, excess, and uncertainty are separated.
+- [ ] Direct, indirect, delayed, correctness, financial, and security impacts are considered.
+- [ ] Sources of truth and cross-check sources are recorded.
+- [ ] Coverage, freshness, sampling, retention, and late data are checked.
+- [ ] Unmatched/conflicting records are kept separate.
+- [ ] CONFIRMED, DELAYED, UNKNOWN, and PENDING are not merged.
+- [ ] Bounds/minimum/maximum and confidence have explanations.
+- [ ] Financial exposure is not called realized loss.
+- [ ] Unique accounts are not interpreted as unique people.
+- [ ] Unknowns have owners, evidence needed, and next review times.
+- [ ] Snapshots, query versions, and exclusions are reproducible.
+- [ ] Privacy/security access is controlled.
+- [ ] Report revisions preserve history and state deltas.
+- [ ] Residuals are handed off with owners and deadlines.
 
-## 18. Bài tập tự kiểm tra và gợi ý đáp án
+## 18. Self-Check Exercises and Guided Answers
 
-**Bài 1 – Attempts vs customers.** Gateway ghi 1.000 attempts nhưng chưa có identity mapping. Có thể báo 1.000 khách hàng?
+**Exercise 1 – Attempts vs. customers.** Gateway records 1,000 attempts, but no identity mapping exists yet. Can you report 1,000 customers?
 
-**Gợi ý:** Không. Chỉ báo 1.000 attempts. Unique accounts/people là UNKNOWN cho tới khi có phương pháp dedup phù hợp.
+**Guidance:** No. Report only 1,000 attempts. Unique accounts/people are UNKNOWN until an appropriate dedup method exists.
 
-**Bài 2 – Baseline expected failures.** Có 10.000 attempts và baseline failure rate 0,5%. Expected failures là bao nhiêu?
+**Exercise 2 – Baseline expected failures.** There are 10,000 attempts and a 0.5% baseline failure rate. What are expected failures?
 
-**Gợi ý:** 10.000 × 0,005 = **50 attempts**.
+**Guidance:** 10,000 × 0.005 = **50 attempts**.
 
-**Bài 3 – Excess impact.** Actual failures là 700, expected failures là 50. Excess estimate?
+**Exercise 3 – Excess impact.** Actual failures are 700; expected failures are 50. Excess estimate?
 
-**Gợi ý:** 700 − 50 = **650 attempts**, ước lượng theo baseline chứ không phải causal proof cho từng request.
+**Guidance:** 700 − 50 = **650 attempts**, estimated against baseline rather than causal proof per request.
 
-**Bài 4 – Percentage points.** Baseline SLI 99,8%, incident SLI 93,0%. Degradation là bao nhiêu percentage points?
+**Exercise 4 – Percentage points.** Baseline SLI is 99.8%, incident SLI is 93.0%. What is the degradation in percentage points?
 
-**Gợi ý:** 99,8 − 93,0 = **6,8 percentage points**.
+**Guidance:** 99.8 − 93.0 = **6.8 percentage points**.
 
-**Bài 5 – Failure-rate multiple.** Baseline failure rate 0,2%, incident 7%. Tỷ lệ tăng gấp bao nhiêu?
+**Exercise 5 – Failure-rate multiple.** Baseline failure rate is 0.2%, incident is 7%. What is the increase multiple?
 
-**Gợi ý:** 7/0,2 = **35 lần**.
+**Guidance:** 7 / 0.2 = **35x**.
 
-**Bài 6 – Timeout sau side effect.** Có 150 timeout; provider ledger xác nhận 132 captures, 18 chưa rõ. Có thể báo 150 failed payments?
+**Exercise 6 – Timeout after side effect.** There are 150 timeouts; provider ledger confirms 132 captures, 18 unclear. Can you report 150 failed payments?
 
-**Gợi ý:** Không. Báo 132 captured with delayed confirmation, 18 UNKNOWN; không suy outcome từ timeout.
+**Guidance:** No. Report 132 captured with delayed confirmation and 18 UNKNOWN; do not infer outcomes from timeouts.
 
-**Bài 7 – Dedup.** Một logical operation có bốn retry attempts. Khi đếm request impact và operation impact thì sao?
+**Exercise 7 – Dedup.** One logical operation has four retry attempts. How do you count request impact vs. operation impact?
 
-**Gợi ý:** Có thể là bốn attempts nhưng một logical operation. Báo hai đơn vị riêng.
+**Guidance:** It is four attempts, yet one logical operation. Report the two units separately.
 
-**Bài 8 – Unique accounts.** 1.260 affected attempts được deduplicate thành 820 account keys. Có thể nói 820 người?
+**Exercise 8 – Unique accounts.** 1,260 affected attempts deduplicate to 820 account keys. Can you say 820 people?
 
-**Gợi ý:** Chỉ nói 820 unique accounts theo pseudonymous key. Không đồng nhất accounts với people.
+**Guidance:** Say only 820 unique accounts per pseudonymous key. Never equate accounts with people.
 
-**Bài 9 – Impact window.** Alert lúc 09:08 nhưng gateway có event đầu tiên lúc 09:00. T0 là lúc nào?
+**Exercise 9 – Impact window.** Alert fired at 09:08, while gateway recorded the first event at 09:00. When is T0?
 
-**Gợi ý:** 09:00 theo evidence; T_detect là 09:08. Ghi possible earlier onset nếu coverage trước 09:00 không đầy đủ.
+**Guidance:** 09:00 per evidence; `T_detect` is 09:08. Note possible earlier onset if pre-09:00 coverage is incomplete.
 
-**Bài 10 – Mitigation time.** Lệnh mitigation chạy 09:24, worker hội tụ 09:32. Mốc effective?
+**Exercise 10 – Mitigation time.** Mitigation command ran at 09:24; workers converged at 09:32. When was it effective?
 
-**Gợi ý:** 09:32. T_apply và T_effective phải tách.
+**Guidance:** 09:32. `T_apply` and `T_effective` must be separated.
 
-**Bài 11 – Service recovery vs reconciliation.** Service phục hồi 09:45 nhưng 18 outcomes còn UNKNOWN tới 11:00. Incident report ghi gì?
+**Exercise 11 – Service recovery vs. reconciliation.** Service recovered at 09:45, yet 18 outcomes remain UNKNOWN at 11:00. What should the incident report say?
 
-**Gợi ý:** Request-level service recovered 09:45; reconciliation residual còn 18 UNKNOWN tại 11:00 với owner và next review.
+**Guidance:** Request-level service recovered at 09:45; reconciliation residual has 18 UNKNOWN as of 11:00 with an owner and next review.
 
-**Bài 12 – No data.** Query trả zero records vì exporter ngừng gửi. Có thể kết luận zero impact?
+**Exercise 12 – No data.** A query returns zero records because the exporter stopped sending. Can you conclude zero impact?
 
-**Gợi ý:** Không. Kiểm tra coverage/heartbeat/freshness; trạng thái MISSING, không phải zero.
+**Guidance:** No. Check coverage, heartbeats, and freshness; state is MISSING, not zero.
 
-**Bài 13 – Late events.** Event xảy ra 09:10 nhưng ingest lúc 10:00. Dùng timestamp nào để gán vào impact window?
+**Exercise 13 – Late events.** An event occurred at 09:10, yet ingested at 10:00. Which timestamp assigns it to the impact window?
 
-**Gợi ý:** Event time nếu semantics đáng tin; ghi ingest lag và watermark để giải thích thời điểm dữ liệu xuất hiện.
+**Guidance:** Event time if semantics are reliable; record ingest lag and watermark to explain when the data surfaced.
 
-**Bài 14 – Duplicate sources.** Cùng một timeout xuất hiện ở gateway, app log và broker. Có cộng ba records thành ba affected requests?
+**Exercise 14 – Duplicate sources.** The same timeout appears in gateway, app logs, and broker. Do you add three records as three affected requests?
 
-**Gợi ý:** Không. Join/dedup bằng request/operation identity; chọn source of truth cho từng unit.
+**Guidance:** No. Join/dedup using request/operation identity; pick one source of truth per unit.
 
-**Bài 15 – Financial exposure.** 18 payment operations UNKNOWN có tổng amount 5.000 đơn vị tiền. Có thể ghi realized loss 5.000?
+**Exercise 15 – Financial exposure.** 18 UNKNOWN payment operations total 5,000 currency units. Can you report realized loss of 5,000?
 
-**Gợi ý:** Không. Ghi amount under reconciliation/exposure; chỉ finance owner xác nhận realized loss sau đối soát.
+**Guidance:** No. Report amount under reconciliation/exposure; only the finance owner confirms realized loss post-reconciliation.
 
-**Bài 16 – Baseline không tương đương.** So incident peak với baseline ban đêm có hợp lệ?
+**Exercise 16 – Incomparable baseline.** Is comparing a peak incident to an overnight baseline valid?
 
-**Gợi ý:** Không. Chọn cùng giờ/traffic mix/route/region hoặc dùng counterfactual có phương pháp và caveat.
+**Guidance:** No. Choose the same hour, traffic mix, route, and region, or use a counterfactual with explicit methodology and caveats.
 
-**Bài 17 – Unique users từ sample.** Sample có 100 accounts, muốn suy rộng population nhưng sample chỉ gồm người gửi support ticket. Có thể extrapolate?
+**Exercise 17 – Unique users from sample.** A sample has 100 accounts, and you want to extrapolate to the population, but the sample only includes support-ticket submitters. Can you extrapolate?
 
-**Gợi ý:** Không nếu sample selection bias không được xử lý. Báo sample observed và population estimate UNKNOWN hoặc dùng phương pháp đại diện khác.
+**Guidance:** No, unless sample selection bias is addressed. Report the observed sample and mark population estimate UNKNOWN, or use a representative method.
 
-**Bài 18 – Unknown bounds.** Có 132 confirmed captures và 18 UNKNOWN. Có thể nói confirmed captures là 132 và tối đa 150 trong tập timeout?
+**Exercise 18 – Unknown bounds.** There are 132 confirmed captures and 18 UNKNOWN. Can you state confirmed captures are 132 and up to 150 within the timeout set?
 
-**Gợi ý:** Có thể nêu bound cho capture count trong tập 150 là ít nhất 132 và tối đa 150 nếu 18 UNKNOWN đều có thể đã capture; ghi assumption, không gọi upper bound là actual.
+**Guidance:** You can state bounds for captures in the 150-attempt set are at least 132 and at most 150 if all 18 UNKNOWN could have captured; note the assumption, and do not present the upper bound as actual.
 
-**Bài 19 – SLI denominator.** 16.740 successful responses trên 18.000 attempts. Request-level success rate?
+**Exercise 19 – SLI denominator.** 16,740 successful responses out of 18,000 attempts. Request-level success rate?
 
-**Gợi ý:** 16.740/18.000 = **93,0%**.
+**Guidance:** 16,740 / 18,000 = **93.0%**.
 
-**Bài 20 – Financial currency.** Có amount USD và VND. Có thể cộng trực tiếp?
+**Exercise 20 – Financial currency.** Amounts exist in USD and VND. Can they be summed directly?
 
-**Gợi ý:** Không. Giữ theo currency hoặc dùng FX method, timestamp và owner-approved rate.
+**Guidance:** No. Keep separate by currency or use an FX method, timestamp, and owner-approved rate.
 
-**Bài 21 – Data correctness.** Error rate thấp nhưng ledger mismatch tăng. Có thể kết luận impact nhỏ?
+**Exercise 21 – Data correctness.** Error rate is low, yet ledger mismatches rise. Can you conclude impact is small?
 
-**Gợi ý:** Không. Correctness impact độc lập với availability; xác định operations/data scope và ưu tiên reconciliation.
+**Guidance:** No. Correctness impact is independent of availability; scope affected operations/data and prioritize reconciliation.
 
-**Bài 22 – Report revision.** Late data làm 18 UNKNOWN giảm còn 5. Cập nhật ra sao?
+**Exercise 22 – Report revision.** Late data reduces 18 UNKNOWN to 5. How to update?
 
-**Gợi ý:** Tạo version mới, ghi snapshot time, 13 records đã disposition, 5 còn UNKNOWN, evidence và ảnh hưởng tới kết luận; giữ report cũ.
+**Guidance:** Create a new version, record snapshot time, 13 dispositioned records, 5 remaining UNKNOWN, evidence, and impact on conclusions; keep the old report.
 
-**Bài 23 – Confidence.** Count 1.260 có nguồn gateway đầy đủ; excess 1.224 phụ thuộc baseline. Hai confidence có giống nhau?
+**Exercise 23 – Confidence.** The count 1,260 has complete gateway data; excess 1,224 depends on a baseline. Do both have the same confidence?
 
-**Gợi ý:** Không. Actual gateway count có thể high confidence; excess estimate có confidence thấp hơn do assumptions baseline.
+**Guidance:** No. Actual gateway count can have high confidence; excess estimate has lower confidence due to baseline assumptions.
 
-**Bài 24 – Viết impact summary.** Hãy tóm tắt case payment trong 2–3 câu mà không biến attempts thành customers.
+**Exercise 24 – Writing an impact summary.** Summarize the payment case in 2–3 sentences without turning attempts into customers.
 
-**Gợi ý:** “Trong impact window 09:00–09:32 ICT tại payment API region A, gateway ghi nhận 1.260/18.000 attempts failed/timeout (7,0%), ước tính 1.224 vượt mức nền 0,2%. Có 820 unique accounts với ít nhất một affected attempt; provider reconciliation xác nhận 1.110 attempts không capture, 132 captures có confirmation trễ và 18 outcomes còn UNKNOWN lúc 11:00. Request service được xác nhận phục hồi lúc 09:45, trong khi payment reconciliation tiếp tục với owner riêng.”
+**Guidance:** "During the 09:00–09:32 ICT impact window in payment API region A, the gateway recorded 1,260/18,000 failed/timed-out attempts (7.0%), an estimated 1,224 above the 0.2% baseline. There were 820 unique accounts with at least one affected attempt; provider reconciliation confirmed 1,110 attempts not captured, 132 captures with delayed confirmation, and 18 outcomes still UNKNOWN as of 11:00. Request service was confirmed recovered at 09:45, while payment reconciliation continues with a dedicated owner."
 
 ---
 
-**Ghi nhớ:** **Định lượng tác động và ghi rõ phần chưa thể xác định** cần giữ đúng đơn vị, scope, thời gian, denominator và nguồn. Tách attempts khỏi operations, transactions và unique accounts; actual impact khỏi excess estimate; service recovery khỏi reconciliation completion; financial exposure khỏi realized loss. Ghi CONFIRMED, DELAYED, UNKNOWN và PENDING riêng, đặt bounds khi có thể, và giao mỗi unknown cho owner có bằng chứng cần thu thập cùng thời điểm review. Một báo cáo tốt không che lấp khoảng trống dữ liệu: nó chỉ rõ điều đã biết, điều ước lượng, điều chưa biết và cách tiếp tục xác minh.
-
+**Key Takeaways:** **Quantifying impact and explicitly recording what remains undetermined** requires preserving exact units, scope, time windows, denominators, and sources. Separate attempts from operations, transactions, and unique accounts; actual impact from excess estimates; service recovery from reconciliation completion; and financial exposure from realized loss. Record CONFIRMED, DELAYED, UNKNOWN, and PENDING separately, establish bounds where possible, and assign each unknown to an owner with needed evidence and a review time. A good report never papers over data gaps: it states clearly what is known, what is estimated, what is unknown, and how verification continues.

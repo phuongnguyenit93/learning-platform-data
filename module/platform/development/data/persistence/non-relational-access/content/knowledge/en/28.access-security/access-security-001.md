@@ -1,28 +1,28 @@
-# Cấp quyền theo vai trò ứng dụng và phạm vi dữ liệu cần dùng
+# Granting Permissions by Application Role and Required Data Scope
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to Solve
 
-Trong ứng dụng Java truy cập MongoDB, Redis, Cassandra hoặc Neo4j, **đăng nhập thành công không đồng nghĩa với được phép đọc mọi bản ghi mà ứng dụng kết nối tới**. Một kết nối cơ sở dữ liệu của backend thường có thể truy cập dữ liệu thuộc nhiều tài khoản, nhóm hoặc tổ chức. Vì vậy, nếu API chỉ kiểm tra người dùng đã đăng nhập rồi gọi `findById(id)`, người dùng có thể thay ID để truy cập dữ liệu không thuộc quyền của mình. Đây là dạng lỗi **Broken Object Level Authorization (BOLA/IDOR)**.
+In Java applications accessing MongoDB, Redis, Cassandra, or Neo4j, **successful login does not mean being permitted to read every record the application connects to**. A backend database connection can usually access data belonging to many accounts, teams, or organizations. Therefore, if an API only checks that the user is logged in and then calls `findById(id)`, a user can substitute the ID to access data outside their permissions. This is a **Broken Object Level Authorization (BOLA/IDOR)** vulnerability.
 
-Ví dụ, hệ thống quản lý đơn hàng phục vụ nhiều doanh nghiệp (tenant):
+For example, an order management system serving multiple enterprises (tenants):
 
-- Nhân viên bán hàng được xem đơn hàng do mình phụ trách trong tenant đang làm việc.
-- Trưởng nhóm được xem đơn hàng thuộc nhóm mình quản lý, nhưng không mặc nhiên thấy mọi tenant.
-- Nhân viên kiểm toán chỉ được đọc những trường dữ liệu cần thiết trong khoảng thời gian hoặc phạm vi được giao.
-- Dịch vụ nền có thể cập nhật trạng thái giao hàng mà không cần quyền đọc thông tin cá nhân của khách.
+- Sales staff may view orders they are responsible for within the tenant they are working in.
+- Team leads may view orders belonging to the team they manage, but do not by default see all tenants.
+- Auditors may only read necessary data fields within an assigned time range or scope.
+- Background services may update delivery status without needing permission to read customer personal information.
 
-Mục tiêu của bài là thiết kế **quyền thao tác theo vai trò ứng dụng** cùng **phạm vi dữ liệu được phép sử dụng**, rồi thực thi chúng ở tầng Java và truy vấn NoSQL. Các quyết định phải dựa trên danh tính và thuộc tính đã xác thực, tuân thủ nguyên tắc **quyền tối thiểu (least privilege)** và **mặc định từ chối (deny by default)**.
+The goal of this lesson is to design **operation permissions by application role** along with **the permitted data scope**, and enforce them at the Java layer and in NoSQL queries. Decisions must be based on verified identity and attributes, adhering to the principles of **least privilege** and **deny by default**.
 
-## 2. Phân biệt xác thực, quyền thao tác và phạm vi dữ liệu
+## 2. Distinguishing Authentication, Operation Permissions, and Data Scope
 
-| Câu hỏi | Khái niệm | Ví dụ |
+| Question | Concept | Example |
 | --- | --- | --- |
-| Ai đang gọi? | Authentication (xác thực) | Người gọi là `user-42`, token hợp lệ và chưa hết hạn. |
-| Có được thực hiện hành động này? | Authorization theo quyền/role | Người gọi có quyền `orders.read` hoặc `orders.updateStatus`. |
-| Được tác động lên dữ liệu nào? | Data scope / resource authorization | Chỉ đơn hàng có `tenantId = tenant-A` và `ownerId = user-42`. |
-| Được thấy hoặc sửa trường nào? | Field-level authorization và tối thiểu hóa dữ liệu | Xem `status`, `amount` nhưng không đọc `internalRiskNote`. |
+| Who is calling? | Authentication | The caller is `user-42`, with a valid, unexpired token. |
+| Are they allowed to perform this action? | Authorization by permission/role | The caller has the `orders.read` or `orders.updateStatus` permission. |
+| Which data may they act on? | Data scope / resource authorization | Only orders with `tenantId = tenant-A` and `ownerId = user-42`. |
+| Which fields may they view or edit? | Field-level authorization and data minimization | View `status`, `amount` but do not read `internalRiskNote`. |
 
-Điều kiện cho phép một thao tác có thể biểu diễn như sau:
+The condition for allowing an operation can be expressed as follows:
 
 ```text
 ALLOW(subject, action, resource, context)
@@ -31,77 +31,77 @@ ALLOW(subject, action, resource, context)
   AND in_authorized_scope(subject, resource, context)
   AND satisfies_constraints(subject, action, resource, context)
 
-Mọi trường hợp còn lại: DENY.
+All other cases: DENY.
 ```
 
-Trong đó:
+Where:
 
-- **Subject:** người dùng hoặc service account; định danh lấy từ phiên/token đã được xác thực.
-- **Action:** `orders.read`, `orders.updateStatus`, `customer.export`... Quyền diễn tả hành động cụ thể, không dùng một quyền `admin` mơ hồ cho mọi thao tác.
-- **Resource:** đơn hàng, khách hàng, nút/quan hệ đồ thị, khóa cache hoặc tập bản ghi cần truy cập.
-- **Context:** tenant đang hoạt động, nhóm phụ trách, mục đích sử dụng, thời điểm, điều kiện phê duyệt.
+- **Subject:** user or service account; identity obtained from an authenticated session/token.
+- **Action:** `orders.read`, `orders.updateStatus`, `customer.export`... Permissions express specific actions; do not use a vague `admin` permission for all operations.
+- **Resource:** order, customer, graph node/relationship, cache key, or record set to be accessed.
+- **Context:** active tenant, owning team, purpose of use, time, approval conditions.
 
-Role quyết định **người dùng có thể làm loại việc gì**; phạm vi dữ liệu quyết định **được làm việc đó trên đối tượng nào**. Cần kiểm tra cả hai. Ví dụ, có `orders.read` nhưng yêu cầu một đơn hàng ngoài tenant vẫn phải bị từ chối.
+Roles determine **what kinds of actions a user can perform**; data scope determines **which objects those actions can be performed on**. Both must be checked. For example, having `orders.read` while requesting an order outside the tenant must still be denied.
 
-## 3. Thiết kế quyền: RBAC kết hợp điều kiện trên dữ liệu
+## 3. Designing Permissions: RBAC Combined with Conditions on Data
 
-**Role-Based Access Control (RBAC)** gắn người dùng với vai trò và vai trò với tập quyền. Mô hình này thuận tiện để quản trị các quyền nghiệp vụ ổn định. Tuy nhiên, role đơn thuần không đủ để phân biệt đơn hàng của người A và người B. Những ràng buộc theo tenant, chủ sở hữu, nhóm, trạng thái hoặc khoảng thời gian thường cần **Attribute-Based Access Control (ABAC)** hoặc kiểm tra quan hệ giữa subject và resource.
+**Role-Based Access Control (RBAC)** binds users to roles and roles to permission sets. This model is convenient for administering stable business permissions. However, roles alone are insufficient to distinguish between user A's orders and user B's orders. Constraints by tenant, owner, team, status, or time range often require **Attribute-Based Access Control (ABAC)** or checking relationships between subject and resource.
 
-Một ma trận chính sách mẫu:
+A sample policy matrix:
 
-| Vai trò nghiệp vụ | Quyền thao tác | Phạm vi đối tượng | Phạm vi trường |
+| Business Role | Operation Permissions | Object Scope | Field Scope |
 | --- | --- | --- | --- |
-| `SALES` | `orders.read`, `orders.create` | Đơn hàng của chính mình trong tenant đã xác thực | Thông tin phục vụ bán hàng |
-| `TEAM_LEAD` | `orders.read`, `orders.assign` | Đơn hàng thuộc nhóm mình được giao quản lý trong tenant | Trường cần cho quản lý nhóm |
-| `AUDITOR` | `orders.readAudit` | Hồ sơ trong phạm vi đợt kiểm toán được phê duyệt | Dữ liệu đã che thông tin không cần thiết |
-| `DELIVERY_WORKER` | `orders.updateDeliveryStatus` | Đơn hàng được phân công giao | Mã đơn, địa chỉ giao tối thiểu, trạng thái |
+| `SALES` | `orders.read`, `orders.create` | Their own orders within the authenticated tenant | Information serving sales |
+| `TEAM_LEAD` | `orders.read`, `orders.assign` | Orders belonging to the team they are assigned to manage within the tenant | Fields needed for team management |
+| `AUDITOR` | `orders.readAudit` | Records within the scope of an approved audit engagement | Data with unnecessary information masked |
+| `DELIVERY_WORKER` | `orders.updateDeliveryStatus` | Orders assigned for delivery | Order ID, minimal delivery address, status |
 
-Các role trên chỉ là ví dụ thiết kế. Ứng dụng phải định nghĩa chính sách thực tế cùng người sở hữu dữ liệu và kiểm tra lại mỗi khi nghiệp vụ thay đổi.
+The roles above are only design examples. The application must define actual policies together with data owners and review them whenever business logic changes.
 
-Áp dụng tuần tự các bước sau:
+Apply the following steps sequentially:
 
-1. Liệt kê tài nguyên và thao tác nghiệp vụ. Tách quyền đọc, tạo, cập nhật một trường, xóa, xuất dữ liệu và tác vụ quản trị.
-2. Xác định ai cần thao tác, trên tenant/nhóm/chủ sở hữu nào, với trường dữ liệu nào và trong điều kiện nào.
-3. Gán quyền thao tác cho role; lưu quan hệ thành viên tenant, nhóm và phân công ở nguồn dữ liệu có thẩm quyền.
-4. Viết chính sách kiểm tra được bằng máy: `permission + tenant + ownership/membership + constraints`.
-5. Thực thi chính sách trước khi dữ liệu được trả về hoặc thay đổi; kiểm tra độc lập ở lớp dịch vụ và truy vấn dữ liệu phù hợp.
-6. Kiểm thử trường hợp được phép, ngoài phạm vi, quyền bị thu hồi và dữ liệu không tồn tại.
+1. List resources and business operations. Separate permissions for reading, creating, updating a single field, deleting, exporting data, and administrative tasks.
+2. Identify who needs to act, on which tenant/team/owner, with which data fields, and under what conditions.
+3. Assign operation permissions to roles; store tenant membership, team membership, and assignment relationships in an authoritative data source.
+4. Write machine-checkable policies: `permission + tenant + ownership/membership + constraints`.
+5. Enforce policies before data is returned or modified; check independently in the service layer and query data appropriately.
+6. Test permitted cases, out-of-scope cases, revoked permissions, and non-existent data.
 
-**Không lấy role, `tenantId`, `ownerId`, `teamId` hay danh sách quyền từ JSON request hoặc query parameter rồi mặc nhiên tin chúng.** Với tenant có thể chuyển đổi, server phải kiểm tra người dùng là thành viên tenant được chọn; token/phiên phải đến từ thành phần xác thực đáng tin cậy. Dữ liệu quan hệ phân quyền như `teamMembership` cũng cần được xác minh từ nguồn có thẩm quyền, không chỉ từ thông tin do client tự khai.
+**Do not take roles, `tenantId`, `ownerId`, `teamId`, or permission lists from a JSON request or query parameter and implicitly trust them.** For switchable tenants, the server must verify that the user is a member of the selected tenant; tokens/sessions must come from a trusted authentication component. Authorization relationship data such as `teamMembership` must also be verified from an authoritative source, not solely from client-declared information.
 
-## 4. Đặt điểm kiểm tra quyền tại đâu?
+## 4. Where to Place Permission Checks?
 
 ```mermaid
 flowchart TD
-    A[HTTP request / consumer event] --> B[Xác thực token hoặc danh tính dịch vụ]
-    B --> C{Có quyền thao tác?}
-    C -- Không --> D[403 Forbidden]
-    C -- Có --> E[Lấy tenant và thuộc tính phạm vi tin cậy]
-    E --> F[Đánh giá quan hệ sở hữu / thành viên / điều kiện]
-    F --> G[Truy vấn NoSQL đã ràng buộc phạm vi]
-    G --> H{Có tài nguyên phù hợp?}
-    H -- Không --> I[404 hoặc phản hồi từ chối theo chính sách]
-    H -- Có --> J[Chỉ trả về các trường được phép]
+    A[HTTP request / consumer event] --> B[Verify token or service identity]
+    B --> C{Has operation permission?}
+    C -- No --> D[403 Forbidden]
+    C -- Yes --> E[Obtain trusted tenant and scope attributes]
+    E --> F[Evaluate ownership / membership / constraints]
+    F --> G[Scope-constrained NoSQL query]
+    G --> H{Matching resource exists?}
+    H -- No --> I[404 or denial response per policy]
+    H -- Yes --> J[Return only permitted fields]
 ```
 
-Hãy coi kiểm tra quyền là một phần của **luồng thực hiện thao tác**, không phải bước chỉ có ở giao diện:
+Treat permission checking as part of the **operation execution flow**, not a step that only exists in the UI:
 
-- **API/controller:** xác thực, kiểm tra quyền sơ bộ, giới hạn và kiểm tra đầu vào; không coi việc ẩn nút trên frontend là kiểm soát bảo mật.
-- **Service/use case:** quyết định nghiệp vụ dựa trên principal, vai trò, tenant và quan hệ với tài nguyên. Đây là điểm kiểm tra cần có cả khi thao tác được gọi từ API, job hoặc message handler.
-- **Repository/truy vấn:** đưa điều kiện tenant, chủ sở hữu, nhóm hoặc tập ID được phép vào điều kiện đọc/ghi ngay tại kho dữ liệu. Tránh tải dữ liệu toàn hệ thống rồi lọc sau bằng Java.
-- **Database/service account:** giới hạn quyền lệnh, bộ sưu tập, keyspace, label hoặc tập khóa theo khả năng sản phẩm; mỗi dịch vụ dùng credential riêng với mức quyền phù hợp. Quyền DB là hàng rào bổ sung, không thay chính sách nghiệp vụ.
-- **Đầu ra:** trả về DTO/projection đã chọn trường; không serialize trực tiếp toàn bộ document chứa trường nhạy cảm.
+- **API/controller:** authentication, preliminary permission checks, rate limiting, and input validation; do not treat hiding buttons on the frontend as a security control.
+- **Service/use case:** business decisions based on principal, roles, tenant, and relationship to the resource. This check must be present even when the operation is invoked from an API, job, or message handler.
+- **Repository/query:** push tenant, owner, team, or permitted ID-set conditions into read/write predicates directly at the data store. Avoid loading system-wide data and filtering afterward in Java.
+- **Database/service account:** restrict allowed commands, collections, keyspaces, labels, or key sets according to product capabilities; each service uses its own credentials with appropriate privilege levels. DB permissions are an additional guardrail, not a replacement for business policy.
+- **Output:** return a DTO/projection with selected fields; do not directly serialize the entire document containing sensitive fields.
 
-Đối với yêu cầu đối tượng ngoài phạm vi, nhiều API sử dụng `404 Not Found` giống trường hợp ID không tồn tại để tránh tiết lộ sự tồn tại của dữ liệu. Nếu người dùng thiếu quyền thực hiện hành động ngay từ đầu, `403 Forbidden` thường phù hợp. Cần chọn một chính sách lỗi nhất quán; không suy diễn rằng `404` tự nó đã bảo vệ được dữ liệu.
+For requests targeting out-of-scope objects, many APIs return `404 Not Found` just like for non-existent IDs to avoid leaking data existence. If the user lacks permission to perform the action in the first place, `403 Forbidden` is usually appropriate. Choose a consistent error policy; do not assume `404` by itself protects the data.
 
-## 5. Ví dụ Java: Spring Security và Spring Data MongoDB
+## 5. Java Example: Spring Security and Spring Data MongoDB
 
-Giả sử ứng dụng dùng Spring Boot 3, Spring Security 6 và Spring Data MongoDB. JWT do bên phát hành đáng tin cậy ký, đã kiểm tra chữ ký, issuer, audience, thời hạn và trạng thái áp dụng của quyền. Token có `sub = user-42`, claim `tenant_id = tenant-A` và OAuth2 scope `orders.read`.
+Suppose the application uses Spring Boot 3, Spring Security 6, and Spring Data MongoDB. The JWT is signed by a trusted issuer, with signature, issuer, audience, expiration, and permission applicability already verified. The token has `sub = user-42`, claim `tenant_id = tenant-A`, and OAuth2 scope `orders.read`.
 
-Với cấu hình chuyển đổi scope mặc định của Spring Security Resource Server, `orders.read` thường được biểu diễn thành authority `SCOPE_orders.read`. Cần cấu hình `@EnableMethodSecurity`; nếu ứng dụng dùng cơ chế mapping role/authority khác, biểu thức kiểm tra quyền phải khớp chính xác với mapping đã cấu hình.
+With Spring Security Resource Server's default scope conversion configuration, `orders.read` is typically represented as authority `SCOPE_orders.read`. `@EnableMethodSecurity` must be configured; if the application uses another role/authority mapping mechanism, the permission check expression must match the configured mapping exactly.
 
 ```java
-// Ví dụ rút gọn phần import và cấu hình xác thực JWT.
+// Abbreviated example omitting imports and JWT authentication configuration.
 @Document("orders")
 record OrderDocument(
     @Id String id,
@@ -163,19 +163,19 @@ class OrderController {
 }
 ```
 
-Điểm cần chú ý trong ví dụ:
+Key points to note in the example:
 
-1. `@PreAuthorize` kiểm tra **quyền thao tác**, còn `findByIdAndTenantIdAndOwnerId` thực thi **phạm vi tài nguyên**. Chỉ dùng một trong hai sẽ để lại lỗ hổng.
-2. `tenantId` và `userId` đến từ JWT đã xác thực, không được đọc tùy ý từ HTTP request. Bên phát hành token chỉ đưa tenant vào token sau khi xác minh quan hệ thành viên.
-3. Repository dùng phép **AND** giữa ID, tenant và owner. Kết quả không khớp được xử lý giống như tài nguyên không tồn tại.
-4. `OrderView` chỉ gồm những trường được phép trả về; `internalRiskNote` bị loại khỏi phản hồi. Với truy vấn lớn, dùng projection ở database để tránh đọc cả trường không cần thiết.
-5. Đây là chính sách **nhân viên xem đơn hàng của mình**. Trưởng nhóm cần use case và truy vấn khác có kiểm tra thành viên nhóm; không nên thay bằng `findById` khi thấy role cao hơn.
+1. `@PreAuthorize` checks **operation permission**, while `findByIdAndTenantIdAndOwnerId` enforces **resource scope**. Using only one of the two leaves a gap.
+2. `tenantId` and `userId` come from the verified JWT and must not be arbitrarily read from the HTTP request. The token issuer only includes the tenant in the token after verifying membership.
+3. The repository uses **AND** across ID, tenant, and owner. Non-matching results are handled the same as a non-existent resource.
+4. `OrderView` includes only permitted return fields; `internalRiskNote` is excluded from the response. For large queries, use database projection to avoid even reading unnecessary fields.
+5. This is the policy for **staff viewing their own orders**. Team leads need a different use case and query that checks team membership; do not fall back to `findById` when seeing a higher role.
 
-> Lưu ý triển khai: cần bật method security và cấu hình Resource Server/JWT validation đúng chuẩn cho ứng dụng. Nếu principal lấy từ session hoặc auth provider khác, điều chỉnh cách lấy thuộc tính tương ứng. Quyền ở service cần được gọi qua Spring bean proxy để annotation có hiệu lực.
+> Implementation note: method security must be enabled and Resource Server/JWT validation properly configured for the application. If the principal comes from a session or another auth provider, adjust attribute extraction accordingly. Service-level permissions must be invoked through a Spring bean proxy for annotations to take effect.
 
-### Cập nhật: ràng buộc phạm vi ngay trong thao tác ghi
+### Updates: Binding Scope Directly in Write Operations
 
-Đọc một đơn hàng rồi kiểm tra quyền, sau đó cập nhật chỉ bằng `_id`, có thể khiến điều kiện dữ liệu thay đổi giữa hai thao tác. Hãy gắn scope vào chính điều kiện cập nhật:
+Reading an order and checking permissions, then updating only by `_id`, can allow data conditions to change between the two operations. Bind the scope directly into the update predicate:
 
 ```java
 Query query = Query.query(
@@ -194,20 +194,20 @@ if (result.getMatchedCount() == 0) {
 }
 ```
 
-Đoạn mã này chỉ minh họa **phần điều kiện dữ liệu**. Trước khi gọi, service vẫn phải kiểm tra quyền `orders.updateStatus`, trạng thái chuyển tiếp hợp lệ và các yêu cầu nghiệp vụ. Trường cần cập nhật được chọn cố định từ logic server, không chấp nhận toàn bộ document/field từ client để tránh **mass assignment**. Với ghi đồng thời, cân nhắc thêm điều kiện phiên bản (`@Version`/optimistic locking) và xử lý xung đột đúng cách.
+This snippet only illustrates **the data-condition part**. Before calling it, the service must still check the `orders.updateStatus` permission, valid state transitions, and business requirements. Fields to update are fixedly chosen by server logic; never accept an entire document/field map from the client to prevent **mass assignment**. For concurrent writes, consider adding a version condition (`@Version`/optimistic locking) and handling conflicts properly.
 
-Trong MongoDB, hãy cân nhắc chỉ mục hỗ trợ các trường lọc thường xuyên, chẳng hạn `tenantId`, `ownerId`, `id` hoặc trường lọc nghiệp vụ thích hợp. Đo đạc theo truy vấn thực tế: chỉ mục là tối ưu hiệu năng, không phải cơ chế thay thế kiểm tra quyền.
+In MongoDB, consider indexes supporting frequent filter fields such as `tenantId`, `ownerId`, `id`, or appropriate business filter fields. Measure against actual queries: indexes are a performance optimization, not a replacement for permission checks.
 
-## 6. Áp dụng phạm vi dữ liệu cho các mô hình NoSQL
+## 6. Applying Data Scope Across NoSQL Models
 
-| Kho dữ liệu | Cách gắn điều kiện phạm vi vào truy cập | Điểm dễ sai |
+| Data Store | How to Attach Scope Conditions to Access | Common Pitfalls |
 | --- | --- | --- |
-| **MongoDB (document)** | Điều kiện truy vấn/ghi chứa `_id`, `tenantId`, `ownerId` hoặc thuộc tính phân công; dùng projection. | Gọi `findById()` rồi quên kiểm tra owner; lọc sau khi đã đọc toàn bộ; update/delete không gắn scope. |
-| **Redis (key-value)** | Xây khóa qua hàm chuẩn hóa từ tenant đã xác thực, ví dụ `tenant:tenant-A:order:123`; kiểm tra quyền trước GET/SET/DEL; cấu hình Redis ACL phù hợp với credential dịch vụ. | Cho client gửi khóa Redis trực tiếp; suy ra quyền chỉ từ tiền tố khóa; dùng tài khoản Redis toàn quyền. |
-| **Cassandra (wide-column)** | Thiết kế khóa phân vùng chứa tenant và định danh phạm vi; bind mọi thành phần khóa trong CQL; giới hạn credential ở keyspace/table cần dùng. | Truy vấn hay ghi theo ID toàn cục mà thiếu tenant; coi quyền bảng trong Cassandra là quyền theo từng hàng. |
-| **Neo4j (graph)** | Ràng buộc tenant và quan hệ được phép trong `MATCH`; dùng tham số; cân nhắc quyền database ở mức phù hợp. | Duyệt graph tự do từ node biết ID; trả về cả đường đi hoặc các thuộc tính vượt phạm vi. |
+| **MongoDB (document)** | Query/write conditions include `_id`, `tenantId`, `ownerId`, or assignment attributes; use projection. | Calling `findById()` and forgetting to check owner; filtering after reading everything; unscoped update/delete. |
+| **Redis (key-value)** | Build keys via a canonicalizing function from the verified tenant, e.g. `tenant:tenant-A:order:123`; check permissions before GET/SET/DEL; configure Redis ACL appropriate to service credentials. | Letting clients send Redis keys directly; inferring permissions solely from key prefixes; using an all-powerful Redis account. |
+| **Cassandra (wide-column)** | Design partition keys containing tenant and scope identifiers; bind all key components in CQL; restrict credentials to needed keyspaces/tables. | Querying or writing by global ID without tenant; treating Cassandra table permissions as row-level permissions. |
+| **Neo4j (graph)** | Constrain tenant and permitted relationships in `MATCH`; use parameters; consider database privileges at an appropriate level. | Traversing the graph freely from a node with a known ID; returning entire paths or out-of-scope properties. |
 
-### Redis: khóa có namespace không tự tạo ra quyền truy cập
+### Redis: Namespaced Keys Do Not Create Access Permissions on Their Own
 
 ```java
 String tenantId = trustedTenantContext();
@@ -219,9 +219,9 @@ String key = "tenant:" + validatedKeyPart(tenantId)
 String cachedValue = redisTemplate.opsForValue().get(key);
 ```
 
-`validatedKeyPart(...)` là hàm giả định để chặn ký tự/dạng giá trị không hợp lệ khi xây khóa. `requireOrderAccess(...)` là bước kiểm tra quyền nghiệp vụ có thẩm quyền; không coi tên khóa là bằng chứng về quyền của người gọi. Nếu cache chứa dữ liệu theo user hoặc role, khóa cache cũng cần gắn ngữ cảnh tương ứng hoặc tái kiểm tra quyền mỗi lần đọc. Đặt TTL và chiến lược vô hiệu hóa khi quyền thành viên thay đổi. Redis ACL giúp giảm thiệt hại nếu credential bị lộ nhưng một credential dùng cho nhiều tenant không tự phân quyền chi tiết theo từng request.
+`validatedKeyPart(...)` is a hypothetical helper to block invalid characters/formats when constructing keys. `requireOrderAccess(...)` is an authoritative business permission check; do not treat the key name as proof of the caller's permission. If the cache stores per-user or per-role data, the cache key must also include the corresponding context or re-verify permissions on every read. Set a TTL and an invalidation strategy when membership permissions change. Redis ACLs reduce blast radius if credentials are leaked, but a single credential shared across multiple tenants does not enforce fine-grained per-request authorization on its own.
 
-### Cassandra: partition key hỗ trợ phạm vi nhưng không thay thế chính sách
+### Cassandra: Partition Keys Support Scoping but Do Not Replace Policy
 
 ```sql
 CREATE TABLE orders_by_customer (
@@ -237,9 +237,9 @@ FROM orders_by_customer
 WHERE tenant_id = ? AND customer_id = ?;
 ```
 
-Giá trị `tenant_id` phải lấy từ ngữ cảnh đáng tin cậy; `customer_id` phải là khách hàng mà subject có quyền truy cập, được quyết định bởi chính sách/quan hệ nghiệp vụ. Truy vấn chuẩn bị sẵn (`PreparedStatement`) và binding tham số giúp tránh nối CQL tùy ý; điều đó **không thay cho việc kiểm tra authorization**. Thiết kế partition key phải đáp ứng cả truy vấn và quy mô dữ liệu thực tế; không giả định Cassandra tự cung cấp row-level authorization chỉ vì bảng chứa `tenant_id`.
+`tenant_id` must come from a trusted context; `customer_id` must be a customer the subject is permitted to access, determined by business policy/relationships. `PreparedStatement` and parameter binding prevent arbitrary CQL concatenation; this **does not replace authorization checks**. Partition key design must satisfy both query patterns and actual data scale; do not assume Cassandra automatically provides row-level authorization just because a table contains `tenant_id`.
 
-### Neo4j: kiểm tra quan hệ được phép ngay trong truy vấn
+### Neo4j: Checking Permitted Relationships Directly in Queries
 
 ```cypher
 MATCH (actor:User {id: $actorId, tenantId: $tenantId})
@@ -248,58 +248,58 @@ MATCH (actor:User {id: $actorId, tenantId: $tenantId})
 RETURN order.id AS id, order.status AS status
 ```
 
-Tham số `$actorId`, `$tenantId` phải gắn với principal và tenant đã xác thực. Quan hệ `CAN_VIEW` phải được tạo/thu hồi bởi luồng nghiệp vụ có kiểm soát; nếu người dùng có thể tự tạo quan hệ này, chính sách sẽ bị vô hiệu. Nếu quyền được xác định gián tiếp qua nhóm hoặc dự án, truy vấn phải kiểm tra đúng đường quan hệ có hiệu lực và giới hạn phạm vi traversal. Tránh trả nguyên node hay toàn bộ path khi chỉ cần vài thuộc tính.
+Parameters `$actorId` and `$tenantId` must be bound to the authenticated principal and tenant. The `CAN_VIEW` relationship must be created/revoked by controlled business workflows; if users can create this relationship themselves, the policy is defeated. If permissions are determined indirectly via teams or projects, the query must check valid relationship paths and bound traversal scope. Avoid returning entire nodes or paths when only a few properties are needed.
 
-## 7. Quyền ứng dụng và quyền database khác nhau thế nào?
+## 7. How Do Application Permissions and Database Permissions Differ?
 
-Một tài khoản MongoDB có thể được cấp quyền đọc collection `orders`; một tài khoản Cassandra có thể được cấp quyền `SELECT` trên bảng; Redis ACL có thể cho phép nhóm lệnh với mẫu khóa; Neo4j có cơ chế quyền theo tài nguyên mà phiên bản triển khai hỗ trợ. Tuy nhiên, ứng dụng thường sử dụng **một credential kết nối chung** cho nhiều người dùng cuối. Database vì thế không tự biết người đang gọi API là ai hay đang thuộc nhóm dự án nào.
+A MongoDB account can be granted read permission on the `orders` collection; a Cassandra account can be granted `SELECT` on a table; Redis ACLs can permit command groups on key patterns; Neo4j has resource-based privileges supported by the deployed edition. However, applications typically use **a single shared connection credential** for many end users. The database therefore does not automatically know who is calling the API or which project team they belong to.
 
-Nên thiết lập hai lớp quyền:
+Two layers of permissions should be established:
 
-**Lớp ứng dụng:** principal → permission → đối tượng và trường dữ liệu được phép. Đây là nơi hiểu role, tenant, chủ sở hữu, phân công và quy trình phê duyệt.
+**Application layer:** principal → permission → permitted objects and data fields. This is where roles, tenants, owners, assignments, and approval workflows are understood.
 
-**Lớp hạ tầng:** service identity → thao tác và vùng dữ liệu tối thiểu cần dùng. Chẳng hạn dịch vụ tra cứu có credential chỉ đọc; tác vụ cập nhật trạng thái không cần quyền xóa dữ liệu; tác vụ quản trị/di chuyển schema dùng credential riêng và chỉ bật khi cần.
+**Infrastructure layer:** service identity → minimal required operations and data regions. For example, a lookup service has read-only credentials; a status-update worker does not need data-deletion permissions; schema migration/admin tasks use separate credentials enabled only when needed.
 
-Không sử dụng tài khoản superuser/database admin cho các request thông thường. Lưu secret trong cơ chế quản lý bí mật, xoay vòng khi cần, dùng TLS và phân tách môi trường. Nếu bắt buộc dùng credential chung, mọi đường đọc/ghi trong ứng dụng vẫn phải tự áp dụng chính sách theo từng người gọi.
+Never use superuser/database admin accounts for normal requests. Store secrets in a secrets manager, rotate them when needed, use TLS, and isolate environments. If a shared credential must be used, every read/write path in the application must still enforce policy per caller.
 
-## 8. Các lỗi thực tế cần phòng tránh
+## 8. Real-World Pitfalls to Avoid
 
-1. **Chỉ kiểm tra role:** `@PreAuthorize("hasRole('SALES')")` rồi `findById(id)` vẫn cho xem đơn hàng người khác nếu role giống nhau.
-2. **Tin tham số tenant/owner từ client:** `GET /orders/123?tenantId=other-tenant` không được phép chuyển scope chỉ vì caller gửi ID mới.
-3. **Kiểm tra chỉ trên giao diện hoặc controller:** đường gọi khác từ job/message handler có thể bỏ qua kiểm tra. Đặt chính sách trong use case/service dùng chung.
-4. **Thao tác ghi không điều kiện:** đã kiểm tra quyền ở bước đọc nhưng `updateOne({_id: id}, ...)` hoặc `deleteById(id)` có thể cập nhật/xóa ngoài phạm vi khi code thay đổi.
-5. **Phân quyền ở mức bản ghi nhưng quên trường:** DTO trả cả ghi chú nội bộ, PII hoặc dữ liệu định danh dù caller chỉ cần trạng thái.
-6. **Cache chứa kết quả của người khác:** khóa cache không gắn scope hoặc cache dùng chung kết quả đã lọc theo role khiến user khác đọc nhầm.
-7. **Quyền đã thu hồi vẫn còn hiệu lực:** JWT dài hạn, claim nhóm cũ, cache quyền hoặc session không bị vô hiệu hóa đúng chính sách.
-8. **Quá tin quyền quản trị:** role quản lý một nhóm không mặc nhiên được truy cập mọi tenant, mọi dữ liệu nhạy cảm hay mọi trường hợp xuất hàng loạt.
+1. **Checking only the role:** `@PreAuthorize("hasRole('SALES')")` followed by `findById(id)` still exposes other people's orders if they share the same role.
+2. **Trusting tenant/owner parameters from the client:** `GET /orders/123?tenantId=other-tenant` must not switch scope merely because the caller sent a new ID.
+3. **Checking only in the UI or controller:** other call paths from jobs/message handlers can bypass the check. Place policies in shared use cases/services.
+4. **Unconstrained write operations:** checking permissions on read while running `updateOne({_id: id}, ...)` or `deleteById(id)` can update/delete out of scope when code evolves.
+5. **Record-level authorization while forgetting fields:** DTOs returning internal notes, PII, or identity data even though the caller only needs status.
+6. **Cache containing another user's results:** unscoped cache keys or shared caches storing role-filtered results causing another user to read the wrong data.
+7. **Revoked permissions remaining effective:** long-lived JWTs, stale group claims, permission caches, or sessions not invalidated according to policy.
+8. **Over-trusting administrative roles:** a role managing one team is not by default permitted to access all tenants, all sensitive data, or all bulk exports.
 
-Với chức năng liệt kê, phân trang, tìm kiếm và xuất dữ liệu, **điều kiện scope phải áp dụng trước khi tính tổng, sắp xếp, phân trang hoặc xuất**. Nếu dữ liệu toàn cục bị đếm trước rồi mới lọc, ngay cả thông tin số lượng cũng có thể làm lộ dữ liệu ngoài phạm vi.
+For listing, pagination, search, and data export features, **scope predicates must be applied before counting totals, sorting, paginating, or exporting**. If global data is counted first and filtered afterward, even the count can leak out-of-scope data.
 
-## 9. Kiểm thử phân quyền và quan sát vận hành
+## 9. Testing Authorization and Operational Observability
 
-Dùng ít nhất hai người dùng và hai tenant, tạo dữ liệu có cùng dạng ID/định danh tương tự nhau, rồi kiểm tra cả API lẫn ảnh hưởng trong database.
+Use at least two users and two tenants, create data with similar ID/identifier patterns, and verify both API responses and database effects.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| `user-42` có `orders.read`, xem đơn của mình trong `tenant-A` | Cho phép, chỉ trả trường cần thiết. |
-| `user-42` có `orders.read`, xem đơn của `user-99` cùng tenant | Từ chối theo chính sách; không lộ nội dung. |
-| `user-42` có `orders.read`, thử ID của `tenant-B` | Từ chối, kể cả khi ID đoán đúng. |
-| Người dùng thuộc tenant đúng nhưng thiếu `orders.read` | `403`, không thực hiện truy vấn nghiệp vụ không cần thiết. |
-| Người dùng tự sửa `tenantId` hoặc `ownerId` trong request | Phạm vi vẫn lấy từ ngữ cảnh đáng tin cậy; không mở rộng quyền. |
-| Người dùng chỉ được đọc, gửi lệnh cập nhật/xóa | Từ chối; kiểm tra DB xác nhận dữ liệu chưa đổi. |
-| Truy vấn danh sách, count, cache và export | Chỉ bao gồm bản ghi thuộc scope và trường được phép. |
-| Thu hồi role/thành viên nhóm/tenant | Quyền hết hiệu lực theo thời hạn và cơ chế thu hồi đã thiết kế. |
-| Hai request ghi đồng thời hoặc quyền thay đổi trước khi ghi | Điều kiện ghi và cơ chế xử lý xung đột ngăn cập nhật ngoài phạm vi. |
+| `user-42` has `orders.read`, views their own order in `tenant-A` | Allowed; returns only required fields. |
+| `user-42` has `orders.read`, views `user-99`'s order in the same tenant | Denied per policy; does not leak content. |
+| `user-42` has `orders.read`, tries an ID from `tenant-B` | Denied, even if the ID is guessed accurately. |
+| User belongs to the right tenant but lacks `orders.read` | `403`; does not execute unnecessary business queries. |
+| User modifies `tenantId` or `ownerId` in the request | Scope is still taken from trusted context; permissions are not expanded. |
+| Read-only user sends an update/delete command | Denied; DB check confirms data is unchanged. |
+| List, count, cache, and export queries | Include only records within scope and permitted fields. |
+| Role/team/tenant membership revoked | Permissions expire according to designed TTL and revocation mechanisms. |
+| Two concurrent write requests or permissions changed before write | Write conditions and conflict handling prevent out-of-scope updates. |
 
-Ghi nhật ký quyết định truy cập với thời gian, định danh principal/service, hành động, tenant, ID tài nguyên (có thể băm/rút gọn), kết quả và correlation ID. Hạn chế log token, secret, tài liệu nguyên bản hoặc dữ liệu cá nhân không cần thiết. Theo dõi số lần từ chối đột biến, hành vi dò ID, truy cập xuyên tenant và các lần dùng quyền nhạy cảm. Log giúp điều tra; việc cho phép/từ chối phải dựa vào chính sách đang có hiệu lực, không dựa vào log.
+Log access decisions with timestamp, principal/service identity, action, tenant, resource ID (may be hashed/truncated), outcome, and correlation ID. Avoid logging tokens, secrets, raw documents, or unnecessary personal data. Monitor spikes in denials, ID enumeration behavior, cross-tenant access attempts, and sensitive permission usage. Logs assist investigation; allow/deny decisions must rely on currently active policies, not on logs.
 
-## 10. Bài tập áp dụng
+## 10. Practice Exercise
 
-Hãy thiết kế API `GET /customers/{id}/orders` và `PATCH /orders/{id}/status` cho hệ thống Java có MongoDB là nguồn dữ liệu chính, Redis là cache:
+Design the APIs `GET /customers/{id}/orders` and `PATCH /orders/{id}/status` for a Java system with MongoDB as the primary data source and Redis as the cache:
 
-1. Định nghĩa role, permission và phạm vi cho nhân viên bán hàng, trưởng nhóm và nhân viên giao hàng. Chỉ ra dữ liệu nguồn xác định người dùng thuộc tenant/nhóm nào.
-2. Viết truy vấn repository để liệt kê và cập nhật đúng đơn hàng được phép. Cập nhật phải gắn phạm vi vào điều kiện ghi, không dựa vào kết quả đọc trước đó.
-3. Xác định DTO cho từng thao tác và cách dựng khóa Redis để không dùng nhầm kết quả giữa người dùng/tenant.
-4. Viết tối thiểu sáu kiểm thử, trong đó bắt buộc có truy cập chéo tenant, ID của người khác, thiếu quyền thao tác, cache sau khi thu hồi quyền và cập nhật đồng thời.
+1. Define roles, permissions, and scopes for sales staff, team leads, and delivery workers. Indicate the authoritative data source determining which tenant/team a user belongs to.
+2. Write repository queries to list and update only permitted orders. Updates must embed the scope directly in the write condition rather than relying on a prior read result.
+3. Define DTOs for each operation and how Redis keys are constructed so results are never mixed between users/tenants.
+4. Write at least six tests, mandatory coverage including cross-tenant access, another user's ID, missing operation permission, cached entries after permission revocation, and concurrent updates.
 
-**Tiêu chí hoàn thành:** Mọi đường đọc/ghi đều xác định người gọi bằng thông tin đáng tin cậy, kiểm tra được quyền thao tác lẫn phạm vi bản ghi, chỉ sử dụng trường dữ liệu cần thiết, và có kiểm thử chứng minh yêu cầu ngoài phạm vi không làm lộ hoặc thay đổi dữ liệu.
+**Completion criteria:** Every read/write path identifies the caller using trusted information, checks both operation permission and record scope, uses only necessary data fields, and includes tests proving out-of-scope requests neither leak nor modify data.

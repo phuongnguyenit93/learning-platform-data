@@ -1,40 +1,40 @@
-# Ranh giới giữa quan sát bằng CLI và hệ thống thu thập metrics hoặc log tập trung
+# Boundaries Between CLI Observation and Centralized Metrics or Log Collection Systems
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Khi một container gặp lỗi, người vận hành thường bắt đầu bằng các lệnh như docker ps, docker inspect, docker stats, docker logs hoặc kubectl describe. Những lệnh này cho câu trả lời nhanh về trạng thái hiện tại: container có đang chạy không, lần thoát gần nhất có mã gì, log gần đây ghi nhận điều gì, CPU và memory đang ở mức nào.
+When a container fails, operators typically start with commands such as `docker ps`, `docker inspect`, `docker stats`, `docker logs`, or `kubectl describe`. These commands provide immediate answers about current state: whether a container is running, what exit code its last run returned, what recent logs say, and current CPU and memory levels.
 
-Tuy nhiên, CLI chỉ nhìn thấy dữ liệu mà runtime, node hoặc API server còn cung cấp tại thời điểm truy vấn. Một lần chạy đã kết thúc có thể không còn trong danh sách container; event có thể đã hết thời gian lưu; số liệu của docker stats chỉ phản ánh một thời điểm; log cục bộ có thể bị rotation hoặc mất khi node bị thay thế. Khi sự cố xảy ra lúc nửa đêm hoặc ảnh hưởng nhiều replica trên nhiều node, việc đăng nhập từng máy và chạy lệnh thủ công không tạo được lịch sử thống nhất.
+However, CLI commands only see data still available from the runtime, node, or API server at query time. A finished run may no longer appear in container listings; events may have expired from buffers; `docker stats` numbers represent a single moment; local logs may have rotated away or vanished when a node was replaced. When an incident occurs at midnight or impacts multiple replicas across multiple nodes, logging into machines individually and running manual commands cannot produce a unified history.
 
-Hệ thống observability tập trung giải quyết nhu cầu khác: thu thập telemetry liên tục từ nhiều workload, lưu dữ liệu theo thời gian, tổng hợp theo service và môi trường, hiển thị xu hướng, phát cảnh báo và hỗ trợ điều tra sau sự cố. Metrics cho biết hệ thống thay đổi ra sao theo thời gian; logs ghi lại sự kiện chi tiết; traces nối các thao tác qua nhiều thành phần trong một request.
+Centralized observability systems solve a different problem: continuously collecting telemetry from many workloads, storing data over time, aggregating by service and environment, visualizing trends, firing alerts, and supporting post-incident analysis. Metrics show how a system changes over time; logs record detailed events; traces connect operations across components within a single request.
 
-Hai lớp bổ trợ nhau:
+The two layers complement each other:
 
-- **CLI** phù hợp để kiểm tra nhanh, xác minh một giả thuyết và thao tác trực tiếp trên runtime hoặc cluster.
-- **Hệ thống tập trung** phù hợp để theo dõi liên tục, so sánh lịch sử, phát hiện bất thường, điều tra trên nhiều node và chia sẻ bằng chứng cho đội vận hành.
+- **CLI** excels at quick checks, testing a specific hypothesis, and interacting directly with a runtime or cluster.
+- **Centralized systems** excel at continuous monitoring, historical comparisons, anomaly detection, multi-node investigations, and sharing evidence across operations teams.
 
-Bài học thuộc chương **Quan sát trạng thái, log và dấu vết vận hành** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối, chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Observing Operational State, Logs, and Traces** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module teaches how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt quan sát tức thời bằng CLI với telemetry được thu thập liên tục.
-- Hiểu giới hạn về thời gian, phạm vi và retention của docker logs, docker stats, events và kubectl.
-- Chọn metrics, logs hoặc traces cho từng câu hỏi vận hành.
-- Mô tả pipeline thu thập metrics và log từ container đến backend tập trung.
-- Hiểu vai trò của Prometheus, exporters, OpenTelemetry Collector và log agents.
-- Thiết kế nhãn metrics, tránh cardinality cao và dữ liệu không cần thiết.
-- Kết hợp CLI với dashboard, alert và lịch sử telemetry để điều tra sự cố.
-- Thiết lập retention, quyền truy cập và bảo vệ dữ liệu quan sát.
-- Nhận biết lỗi trong chính pipeline observability.
-- Xây dựng quy trình vận hành từ cảnh báo đến xác minh runtime và hậu kiểm.
+- Distinguish point-in-time CLI observation from continuously collected telemetry.
+- Understand time, scope, and retention limits of `docker logs`, `docker stats`, `events`, and `kubectl`.
+- Choose metrics, logs, or traces for specific operational questions.
+- Describe telemetry pipelines shipping metrics and logs from containers to centralized backends.
+- Understand the roles of Prometheus, exporters, the OpenTelemetry Collector, and log agents.
+- Design metric labels while avoiding high cardinality and unnecessary data.
+- Combine CLI tools with dashboards, alerts, and historical telemetry during incidents.
+- Establish retention, access controls, and data protection for observability data.
+- Recognize failures inside the observability pipeline itself.
+- Build an operational workflow from alert detection to runtime verification and postmortem.
 
-## CLI cung cấp loại bằng chứng nào?
+## What Kind of Evidence Does the CLI Provide?
 
-CLI là giao diện điều khiển trực tiếp tới Docker Engine, container runtime, Kubernetes API hoặc hệ điều hành node. Nó hữu ích vì phản hồi nhanh, có thể chạy khi đang điều tra và không nhất thiết cần một nền tảng metrics/log riêng.
+The CLI is a direct control interface to the Docker Engine, container runtime, Kubernetes API, or node operating system. It is valuable because it responds immediately during active troubleshooting without requiring a separate metrics or logging platform.
 
 ### Docker CLI
 
-Một số lệnh thường dùng:
+Commonly used commands:
 
     docker ps -a
     docker inspect api
@@ -44,23 +44,23 @@ Một số lệnh thường dùng:
     docker top api
     docker system df
 
-Mỗi lệnh trả lời một nhóm câu hỏi:
+Each command answers a specific set of questions:
 
-| Lệnh | Dữ liệu chính | Câu hỏi phù hợp |
+| Command | Primary Data | Best Suited Questions |
 |---|---|---|
-| docker ps -a | Trạng thái container, image, thời gian chạy | Container nào đang chạy hoặc đã dừng? |
-| docker inspect | Cấu hình, state, mount, network, health và metadata | Container được tạo với cấu hình nào? |
-| docker stats | CPU, memory, network I/O, block I/O hiện tại | Tài nguyên đang dùng ở thời điểm này ra sao? |
-| docker logs | Dòng stdout/stderr được logging driver cung cấp | Ứng dụng vừa ghi thông báo gì? |
-| docker events | Sự kiện lifecycle gần đây của daemon | Container start, die, kill hoặc restart khi nào? |
-| docker top | Process đang chạy trong container | Process nào hiện tồn tại? |
-| docker system df | Dung lượng image, container, volume và build cache | Docker storage đang chiếm bao nhiêu dung lượng? |
+| `docker ps -a` | Container state, image, uptime | Which containers are running or stopped? |
+| `docker inspect` | Configuration, state, mounts, network, health, metadata | With what configuration was the container created? |
+| `docker stats` | Current CPU, memory, network I/O, block I/O | How much resource is being consumed right now? |
+| `docker logs` | stdout/stderr lines provided by the logging driver | What messages did the app emit recently? |
+| `docker events` | Recent daemon lifecycle events | When did the container start, die, get killed, or restart? |
+| `docker top` | Processes running inside the container | Which processes currently exist? |
+| `docker system df` | Disk usage of images, containers, volumes, build cache | How much storage is Docker consuming? |
 
-Các lệnh này không phải một kho dữ liệu lịch sử thống nhất. Chúng truy vấn runtime hoặc dữ liệu còn được lưu tại host.
+These commands do not form a unified historical datastore. They query the live runtime or whatever local data remains on the host.
 
 ### Kubernetes CLI
 
-Trong Kubernetes, kubectl truy vấn API server và các nguồn metrics/log mà cluster cung cấp:
+In Kubernetes, `kubectl` queries the API server and whatever metrics/log sources the cluster exposes:
 
     kubectl get pods -A
     kubectl describe pod api-7c9d
@@ -70,139 +70,139 @@ Trong Kubernetes, kubectl truy vấn API server và các nguồn metrics/log mà
     kubectl top pods -A
     kubectl top nodes
 
-Có thể dùng:
+Their capabilities and limits:
 
-| Lệnh | Dữ liệu chính | Giới hạn cần nhớ |
+| Command | Primary Data | Key Limitations |
 |---|---|---|
-| kubectl get | Trạng thái object hiện tại từ API | Không phải lịch sử mọi lần chuyển trạng thái |
-| kubectl describe | Chi tiết object và event liên quan còn lưu | Event có retention giới hạn |
-| kubectl logs | Log của container instance được runtime giữ | Không thay thế log archive dài hạn |
-| kubectl logs --previous | Log instance trước của container đã restart | Chỉ có nếu runtime còn giữ log đó |
-| kubectl get events | Event của cluster trong thời gian lưu | Event có thể bị expire hoặc bị giới hạn |
-| kubectl top | CPU/memory gần thời điểm truy vấn qua Metrics API | Phụ thuộc metrics-server; không phải time series dài hạn |
-| kubectl get ... -o yaml/json | Spec và status của object | Thể hiện trạng thái API hiện có, không lưu toàn bộ lịch sử thay đổi |
+| `kubectl get` | Current object state from the API | Not a history of every state transition |
+| `kubectl describe` | Object details and retained related events | Events have bounded retention |
+| `kubectl logs` | Container instance logs held by the runtime | Does not replace long-term log archiving |
+| `kubectl logs --previous` | Logs from the prior container instance after restart | Available only if the runtime still retains them |
+| `kubectl get events` | Cluster events within the retention window | Events expire or get compacted |
+| `kubectl top` | Recent CPU/memory via Metrics API | Depends on `metrics-server`; not long-term time series |
+| `kubectl get ... -o yaml/json` | Object spec and status | Reflects current API state, not full change history |
 
-kubectl top thường dựa trên Metrics API do metrics-server cung cấp. Đây là nguồn số liệu ngắn hạn phục vụ quan sát và autoscaling, không phải hệ thống lưu metrics dài hạn. Nếu cần biểu đồ nhiều ngày, so sánh release hoặc truy vấn lịch sử, cần backend time-series riêng.
+`kubectl top` typically relies on the Metrics API backed by `metrics-server`. It provides short-lived metrics for immediate observation and autoscaling, not long-term metric storage. Multi-day charts, release comparisons, or historical queries require a dedicated time-series backend.
 
-### Lệnh CLI có thể trả lời tốt câu hỏi hẹp
+### CLI Commands Answer Narrow Questions Well
 
-Ví dụ, nếu một container vừa thoát, inspect có thể cho biết ExitCode, OOMKilled, StartedAt và FinishedAt. docker logs có thể hiển thị log trước khi dừng. docker events có thể cho thấy event die hoặc oom nếu còn trong event stream.
+For example, if a container just exited, `inspect` reveals `ExitCode`, `OOMKilled`, `StartedAt`, and `FinishedAt`. `docker logs` reveals messages before exit. `docker events` shows `die` or `oom` events if still inside the event buffer.
 
-Khi một Pod không Ready, kubectl describe thường cho biết condition, restart count và event như failed scheduling, image pull hoặc probe failure. kubectl logs --previous có thể cho thấy log instance trước.
+When a Pod is not Ready, `kubectl describe` surfaces conditions, restart counts, and events like failed scheduling, image pull failures, or probe failures. `kubectl logs --previous` can show the prior instance's logs.
 
-Đây là các bước điều tra ban đầu hiệu quả. Nhưng nếu cần biết CPU tăng từ lúc nào, memory có tăng dần trong ba giờ trước crash hay không, error rate bắt đầu tăng sau release nào, hoặc nhiều replica trên các node khác có cùng biểu hiện không, CLI đơn lẻ không cung cấp đủ lịch sử và phép tổng hợp.
+These are effective initial triage steps. Yet if you need to know when CPU started rising, whether memory climbed steadily for three hours before crashing, which release triggered an error rate spike, or whether replicas on other nodes show identical symptoms, standalone CLI commands lack the history and aggregation required.
 
-## Giới hạn tự nhiên của quan sát bằng CLI
+## Inherent Limitations of CLI Observation
 
-### Dữ liệu mang tính thời điểm
+### Point-in-Time Data
 
-docker stats và kubectl top là ảnh chụp hoặc số liệu gần hiện tại. Nếu CPU tăng vọt trong 20 giây rồi trở lại bình thường, người vận hành chạy lệnh sau đó có thể không thấy đỉnh tải.
+`docker stats` and `kubectl top` provide snapshots or near-instantaneous figures. If CPU spikes for 20 seconds and subsides, an operator running the command afterward misses the peak.
 
-Một lần đo không cho biết:
+A single measurement does not show:
 
-- Baseline bình thường của service.
-- Xu hướng tăng hoặc giảm.
-- Peak đã xảy ra trước thời điểm truy vấn.
-- Thời điểm bắt đầu bất thường.
-- Mối liên hệ với release, traffic hoặc thay đổi cấu hình.
+- Normal service baseline.
+- Upward or downward trends.
+- Peaks that occurred before the query.
+- When an anomaly began.
+- Correlations with releases, traffic shifts, or config changes.
 
-Muốn trả lời các câu hỏi này, cần thu thập định kỳ và lưu time series.
+Answering those questions requires periodic collection and time-series storage.
 
-### Phạm vi quan sát thường hẹp
+### Narrow Scope
 
-CLI thường truy vấn một daemon, một host, một namespace hoặc một object. Có thể dùng vòng lặp hoặc script để truy vấn nhiều container, nhưng việc tổng hợp, đồng bộ thời gian, phân quyền và lưu kết quả vẫn là trách nhiệm của người viết công cụ.
+CLI commands typically target one daemon, one host, one namespace, or one object. Loops or scripts can query multiple containers, yet aggregating data, synchronizing clocks, enforcing access control, and storing output remain manual burdens.
 
-Trong cluster có hàng trăm node và hàng nghìn Pod, thao tác thủ công khó tạo được góc nhìn nhất quán. Hệ thống tập trung nhận dữ liệu từ nhiều node rồi cho phép lọc theo cluster, namespace, workload, service hoặc phiên bản.
+In clusters spanning hundreds of nodes and thousands of Pods, manual commands cannot yield a consistent overview. Centralized systems ingest data across nodes and allow filtering by cluster, namespace, workload, service, or version.
 
-### Retention phụ thuộc runtime và node
+### Runtime- and Node-Dependent Retention
 
-Log cục bộ có thể bị rotation, container bị xóa hoặc node được thay thế. Docker events có giới hạn buffer. Kubernetes events thường chỉ được lưu trong thời gian hữu hạn. Log của container instance trước chỉ có thể đọc nếu runtime còn giữ dữ liệu.
+Local logs rotate away, containers get deleted, or nodes get replaced. Docker events have bounded buffers. Kubernetes events expire after a limited retention window. Previous container logs exist only while the runtime still keeps them.
 
-Nếu cần điều tra một sự cố xảy ra tuần trước, dữ liệu tại node có thể đã mất. Hệ thống tập trung cần nhận dữ liệu trước khi nó bị xóa ở nguồn và có chính sách retention phù hợp.
+When investigating an incident from last week, node-local data may already be gone. Centralized systems must ingest telemetry before local eviction and enforce appropriate retention policies.
 
-### Không có baseline và cảnh báo liên tục
+### No Continuous Baselines or Alerting
 
-CLI không tự theo dõi một ngưỡng trong suốt ngày đêm. Người vận hành có thể chạy lệnh định kỳ, nhưng nếu không có scheduler, lưu trữ, đánh giá ngưỡng và thông báo, một sự cố có thể diễn ra giữa hai lần kiểm tra.
+CLI commands do not watch thresholds 24/7. Operators can script periodic checks, yet without a scheduler, persistent store, threshold evaluator, and notification router, outages happen unseen between checks.
 
-Metrics backend có thể tính rate, percentile, error ratio và so sánh với baseline. Alerting engine đánh giá rule liên tục và gửi cảnh báo đến kênh trực ca.
+Metrics backends compute rates, percentiles, and error ratios against baselines. Alerting engines continuously evaluate rules and page on-call responders.
 
-### Khó tương quan nhiều loại dữ liệu
+### Hard to Correlate Across Signal Types
 
-Một dòng log lỗi riêng lẻ không cho biết tỷ lệ lỗi của toàn service. Một metric CPU cao không tự giải thích request nào gây tải. Một trace chậm có thể chỉ ra service downstream đang giữ thời gian xử lý.
+A lone error log line does not tell you the service-wide error ratio. A high CPU metric does not show which request caused the load. A slow trace can pinpoint which downstream service stalled.
 
-CLI có thể mở từng nguồn, nhưng người vận hành phải tự liên kết timestamp, container ID, Pod, node và release. Hệ thống observability có thể dùng cùng service identity, labels, trace ID và timestamp để chuyển giữa metrics, logs và traces.
+While CLI commands can pull individual sources, operators must manually stitch together timestamps, container IDs, Pods, nodes, and releases. Centralized observability platforms link metrics, logs, and traces via consistent service identities, labels, trace IDs, and synchronized timestamps.
 
-### Phụ thuộc quyền truy cập và tình trạng node
+### Dependent on Node Access and Node Health
 
-Đăng nhập node hoặc gọi Docker socket thường cần quyền cao. Khi node bị treo, disk đầy hoặc daemon không phản hồi, chính CLI tại node có thể không sử dụng được. Telemetry đã chuyển đến backend bên ngoài vẫn có thể tồn tại để điều tra, miễn là pipeline đã gửi dữ liệu trước đó.
+Logging into nodes or querying Docker sockets typically requires elevated privileges. When a node hangs, fills its disk, or its daemon stops responding, local CLI tools may become unreachable. Telemetry already shipped to an external backend remains intact for investigation as long as the pipeline delivered it beforehand.
 
-## Metrics, logs và traces trả lời các câu hỏi khác nhau
+## Metrics, Logs, and Traces Answer Different Questions
 
-Observability không phải một loại dữ liệu duy nhất. Ba tín hiệu phổ biến bổ sung cho nhau.
+Observability is not a single data type. Three primary signals reinforce one another.
 
-### Metrics: xu hướng và mức độ
+### Metrics: Trends and Magnitude
 
-Metrics là số liệu có cấu trúc, thường được thu thập theo chu kỳ và gắn nhãn. Ví dụ:
+Metrics are structured numeric measurements collected periodically with labels. Examples:
 
-- CPU usage theo container hoặc service.
+- Container or service CPU usage.
 - Memory working set.
-- Số request mỗi giây.
-- Tỷ lệ request lỗi.
-- Latency histogram.
-- Số lần restart.
-- Số message trong queue.
-- Dung lượng filesystem còn trống.
+- Requests per second.
+- Error request ratio.
+- Latency histograms.
+- Restart counts.
+- Queue depth.
+- Available filesystem space.
 
-Metrics phù hợp để trả lời:
+Metrics answer:
 
-- Service có đang chậm hơn bình thường không?
-- Error rate bắt đầu tăng từ lúc nào?
-- Memory có tăng đều trước khi container bị OOM không?
-- Một node có CPU saturation hay disk pressure không?
-- Sau release mới, p95 latency có thay đổi không?
+- Is the service running slower than normal?
+- When did the error rate start rising?
+- Did memory grow steadily before the container OOM-killed?
+- Is a node experiencing CPU saturation or disk pressure?
+- Did p95 latency shift after the latest release?
 
-Metrics thường tiết kiệm dung lượng hơn logs cho xu hướng dài hạn, nhưng không chứa đầy đủ ngữ cảnh của từng request.
+Metrics are much more storage-efficient than logs for long-term trends, though they lack per-request context.
 
-### Logs: sự kiện và ngữ cảnh chi tiết
+### Logs: Discrete Events and Detailed Context
 
-Logs là các bản ghi sự kiện theo thời gian. Một log record có thể chứa timestamp, severity, service, message, trace ID và một số thuộc tính có cấu trúc.
+Logs are timestamped event records. A log record can carry timestamp, severity, service, message, trace ID, and structured attributes.
 
-Logs phù hợp để trả lời:
+Logs answer:
 
-- Request cụ thể bị lỗi ở bước nào?
-- Ứng dụng nhận exception nào?
-- Database trả về mã lỗi gì?
-- Một container đã ghi thông báo gì ngay trước khi restart?
-- Người dùng hoặc tác vụ nào gặp lỗi, nếu dữ liệu đó được ghi hợp lệ?
+- At which step did a specific request fail?
+- Which exception did the application throw?
+- What error code did the database return?
+- What did the container print right before restarting?
+- Which user or job failed, where legitimately logged?
 
-Logs có thể rất lớn và có thể chứa dữ liệu nhạy cảm. Cần chọn log level, sampling, redaction và retention hợp lý.
+Logs can grow very large and may contain sensitive data. Configure log levels, sampling, redaction, and retention carefully.
 
-### Traces: đường đi của một request
+### Traces: Request Execution Paths
 
-Distributed trace nối các span qua nhiều service. Mỗi span thể hiện một thao tác và thời gian thực hiện. Trace phù hợp để trả lời:
+Distributed traces link spans across multiple services, where each span captures an operation and its duration. Traces answer:
 
-- Request chậm ở service nào?
-- Thời gian bị tiêu tốn ở database, cache hay API downstream?
-- Một request đi qua những thành phần nào?
-- Lỗi bắt đầu ở span nào?
+- Which service introduced latency for a request?
+- Was time spent in the database, cache, or a downstream API?
+- Which components did a request traverse?
+- Which span originated an error?
 
-Trace không thay thế metrics hoặc logs. Metrics cho thấy phạm vi và xu hướng; logs cung cấp sự kiện; traces nối các thao tác của một request.
+Traces do not replace metrics or logs. Metrics reveal scope and trends; logs capture detailed events; traces connect operations across a request.
 
-### Bảng chọn tín hiệu
+### Signal Selection Guide
 
-| Câu hỏi | Tín hiệu nên dùng đầu tiên | CLI hỗ trợ |
+| Question | First Signal to Check | CLI Assistance |
 |---|---|---|
-| Container hiện có chạy không? | Runtime state | docker ps, kubectl get |
-| CPU/memory hiện tại là bao nhiêu? | Metrics gần nhất | docker stats, kubectl top |
-| Memory đã tăng thế nào trong 6 giờ? | Time-series metrics | CLI chỉ đo hiện tại, trừ khi đã lưu mẫu |
-| Lỗi nào xuất hiện trong request cụ thể? | Logs và trace | docker logs/kubectl logs cho log còn giữ |
-| Release nào làm error rate tăng? | Metrics + deployment events + logs | CLI xác minh release/object |
-| Request chậm ở service downstream nào? | Distributed traces | CLI có thể kiểm tra trạng thái service |
-| Node có disk pressure không? | Node metrics và events | kubectl describe node, df trên node |
+| Is the container currently running? | Runtime state | `docker ps`, `kubectl get` |
+| What is current CPU/memory usage? | Recent metrics | `docker stats`, `kubectl top` |
+| How did memory grow over 6 hours? | Time-series metrics | CLI measures current state only unless sampled externally |
+| Which error occurred on a specific request? | Logs and traces | `docker logs`/`kubectl logs` for retained logs |
+| Which release spiked error rates? | Metrics + deployment events + logs | CLI verifies current release/objects |
+| Which downstream service slowed a request? | Distributed traces | CLI inspects service state |
+| Does a node have disk pressure? | Node metrics and events | `kubectl describe node`, `df` on node |
 
-## Kiến trúc thu thập telemetry tập trung
+## Centralized Telemetry Collection Architecture
 
-Một hệ thống tập trung thường có các bước: instrumentation hoặc runtime source, collector/agent, transport, storage và query/alert.
+A centralized system typically spans instrumentation or runtime sources, collectors/agents, transport, storage, and query/alerting.
 
     Container / Application / Node
           |              |
@@ -230,49 +230,49 @@ Một hệ thống tập trung thường có các bước: instrumentation hoặ
                          v
                  Alerting / On-call
 
-Không nhất thiết phải triển khai ba backend khác nhau. Một nền tảng có thể hỗ trợ nhiều tín hiệu, nhưng cách lưu, truy vấn và retention của từng loại vẫn khác nhau.
+You do not necessarily need three separate backend products. A unified platform may handle multiple signals, yet storage, querying, and retention still differ by signal type.
 
-### Nguồn metrics
+### Metric Sources
 
-Nguồn metrics thường gồm:
+Common metric sources include:
 
-- Application instrumentation: ứng dụng xuất số request, lỗi, latency và business metrics.
-- Runtime/container metrics: CPU, memory, network, block I/O và trạng thái container.
-- Node exporter hoặc agent: CPU, memory, filesystem, disk, network và kernel metrics.
-- cAdvisor hoặc nguồn tương đương: tài nguyên theo container/cgroup.
-- kube-state-metrics: trạng thái object Kubernetes như Deployment, Pod, Job và resource requests/limits.
-- Metrics từ database, queue, ingress, proxy và dependency.
+- Application instrumentation: request counts, errors, latencies, and business metrics.
+- Runtime/container metrics: CPU, memory, network, block I/O, and container states.
+- Node exporters or agents: CPU, memory, filesystems, disks, network, and kernel metrics.
+- cAdvisor or equivalents: per-container/cgroup resource usage.
+- `kube-state-metrics`: Kubernetes object states such as Deployments, Pods, Jobs, and resource requests/limits.
+- Metrics from databases, queues, ingress controllers, proxies, and dependencies.
 
-Không phải mọi metric đều có sẵn chỉ vì đã cài agent. Ứng dụng cần instrument những hành vi nghiệp vụ quan trọng; runtime metrics không tự cho biết số đơn hàng thành công hoặc tỷ lệ request lỗi theo endpoint.
+Installing an agent alone does not provide every metric. Applications must instrument key business behaviors; runtime metrics alone cannot tell you successful order counts or per-endpoint error ratios.
 
-### Nguồn logs
+### Log Sources
 
-Log có thể đến từ:
+Logs originate from:
 
-- stdout/stderr do container runtime lưu.
-- File log do ứng dụng hoặc daemon tạo.
-- Kubernetes CRI log files trên node.
-- Audit log từ API server hoặc nền tảng.
-- Log của proxy, ingress, database và hệ thống bên ngoài.
+- stdout/stderr captured by the container runtime.
+- Log files created by applications or daemons.
+- Kubernetes CRI log files on nodes.
+- API server or platform audit logs.
+- Proxy, ingress, database, and external system logs.
 
-Node agent như Fluent Bit, Vector hoặc OpenTelemetry Collector có thể đọc log, parse định dạng, thêm metadata và chuyển tới backend. Agent cần theo dõi file rotation, offset, retry và buffer để tránh mất hoặc gửi trùng log.
+Node agents like Fluent Bit, Vector, or the OpenTelemetry Collector read logs, parse formats, attach metadata, and ship them to backends. Agents must track file rotation, offsets, retries, and buffers to avoid losing or duplicating records.
 
 ### OpenTelemetry Collector
 
-OpenTelemetry Collector là thành phần nhận, xử lý và xuất telemetry. Một pipeline có thể gồm:
+The OpenTelemetry Collector receives, processes, and exports telemetry. A pipeline consists of:
 
-- Receiver: nhận OTLP, Prometheus scrape hoặc nguồn log tương ứng.
-- Processor: batch, filter, transform, enrich resource attributes, redact dữ liệu.
-- Exporter: gửi metrics, logs hoặc traces đến backend.
-- Extensions: health check, authentication hoặc thành phần vận hành khác.
+- Receivers: ingest OTLP, Prometheus scrapes, or log streams.
+- Processors: batch, filter, transform, enrich resource attributes, and redact data.
+- Exporters: ship metrics, logs, or traces to backends.
+- Extensions: health checks, authentication, or operational utilities.
 
-Collector có thể chạy dạng agent trên node hoặc gateway tập trung. Agent gần workload giúp đọc nguồn cục bộ và gắn metadata node; gateway giúp áp dụng policy, batching và routing chung. Cần sizing CPU/memory và buffer vì collector cũng là workload có thể quá tải.
+Collectors run as node-level agents or centralized gateways. Node agents read local sources and attach host metadata; gateways enforce central policies, batching, and routing. Size collector CPU, memory, and buffers carefully, as collectors themselves can become overloaded.
 
-### Prometheus và time-series metrics
+### Prometheus and Time-Series Metrics
 
-Prometheus thường scrape endpoint metrics theo chu kỳ, lưu time series và cung cấp PromQL để truy vấn. Các target có thể là application endpoint hoặc exporter.
+Prometheus scrapes metric endpoints periodically, stores time series, and exposes PromQL for querying. Targets can be application endpoints or exporters.
 
-Ví dụ cấu hình rút gọn:
+Abbreviated config example:
 
     scrape_configs:
       - job_name: api
@@ -281,87 +281,87 @@ Ví dụ cấu hình rút gọn:
           - targets:
               - api:8080
 
-Trong môi trường Kubernetes, service discovery thường được cấu hình để tìm Pod hoặc Service theo label và annotation. Không nên giữ static target cho một tập Pod thay đổi liên tục nếu nền tảng có cơ chế discovery phù hợp.
+In Kubernetes, service discovery dynamically discovers Pods or Services using labels and annotations. Avoid hard-coding static targets for dynamic Pod sets when platform service discovery is available.
 
-Prometheus có thể đánh giá alert rule hoặc chuyển alert đến Alertmanager. Với quy mô lớn hoặc nhiều cluster, có thể cần remote write, federation hoặc một backend tương thích Prometheus để lưu dài hạn và truy vấn liên vùng.
+Prometheus can evaluate alerting rules and route alerts to Alertmanager. At scale or across multiple clusters, remote write, federation, or Prometheus-compatible backends support long-term retention and cross-region querying.
 
-## Metrics có cấu trúc và vấn đề cardinality
+## Structured Metrics and the Cardinality Problem
 
-### Time series là gì?
+### What Is a Time Series?
 
-Một time series được xác định bởi tên metric và tập labels. Ví dụ:
+A time series is uniquely identified by a metric name and a set of labels. Example:
 
     http_requests_total{service="api",method="GET",status="200"}
 
-Mỗi tổ hợp label tạo một series riêng. Khi có nhiều tổ hợp, số series tăng và chi phí memory, storage, ingestion và query cũng tăng.
+Each unique label combination creates a separate series. As combinations multiply, series count—and memory, storage, ingestion, and query costs—grow accordingly.
 
-### Tránh label có giá trị biến thiên cao
+### Avoiding High-Cardinality Labels
 
-Không nên dùng các giá trị gần như duy nhất cho mỗi request làm metric label:
+Avoid using near-unique per-request values as metric labels:
 
-- user_id.
-- email.
-- request_id.
-- trace_id.
-- URL đầy đủ có ID động.
-- session_id.
-- IP client nếu tập giá trị quá lớn và không có lý do rõ ràng.
+- `user_id`
+- `email`
+- `request_id`
+- `trace_id`
+- Full URLs with dynamic IDs
+- `session_id`
+- Client IP addresses if the value space is huge without clear need
 
-Các giá trị này phù hợp hơn trong logs hoặc traces, nơi có cách lưu và truy vấn khác. Metric labels nên là tập giá trị giới hạn như service, method, status class, region hoặc operation type.
+Those identifiers belong in logs or traces, which handle high-cardinality data differently. Metric labels should hold bounded sets such as service, method, status class, region, or operation type.
 
-Ví dụ, thay vì:
+For instance, instead of:
 
     http_requests_total{user_id="928374",request_id="abc..."}
 
-dùng:
+use:
 
     http_requests_total{service="api",method="GET",status_class="2xx"}
 
-Cardinality cao có thể khiến metrics backend tăng chi phí hoặc từ chối ingest. Cần review labels trước khi đưa metric mới vào production.
+Unbounded cardinality drives up backend costs and can trigger ingestion rejections. Review labels before introducing new metrics to production.
 
-### Chọn metric hữu ích
+### Choosing Useful Metrics
 
-Một số metric vận hành phổ biến:
+Common operational metric types:
 
-- Counter: tổng số request, lỗi, restart hoặc message.
-- Gauge: số connection hiện tại, memory usage, queue depth.
-- Histogram: phân phối latency hoặc kích thước request.
-- Summary: một số thống kê quantile do client tính, có giới hạn khi tổng hợp giữa instance.
+- Counter: cumulative totals of requests, errors, restarts, or messages.
+- Gauge: current active connections, memory usage, or queue depth.
+- Histogram: distributions of latencies or request sizes.
+- Summary: client-computed quantiles, which have aggregation limits across instances.
 
-Với latency, histogram thường thuận tiện cho việc tổng hợp percentile trên nhiều replica. Hãy chọn bucket phù hợp với thời gian đáp ứng mục tiêu.
+For latency, histograms aggregate cleanly across multiple replicas to compute percentiles. Choose bucket boundaries aligned with target response times.
 
-## Log tập trung: thu thập, parse và lưu trữ
+## Centralized Logs: Collection, Parsing, and Storage
 
-### Agent trên node
+### Node Agents
 
-Một log agent có thể theo dõi file CRI/Docker log, đọc từng record và gửi về collector. Trong Kubernetes, agent thường được triển khai dưới dạng DaemonSet để mỗi node có một instance.
+A log agent tails CRI/Docker log files, parses records, and ships them to a collector. In Kubernetes, agents commonly deploy as a DaemonSet so every node hosts one instance.
 
-Agent cần:
+An agent must:
 
-- Đọc log từ đường dẫn runtime.
-- Theo dõi inode/offset để tiếp tục đọc sau rotation.
-- Thêm metadata cluster, namespace, Pod, container và node.
-- Parse JSON hoặc định dạng ứng dụng.
-- Redact token, password và dữ liệu cá nhân.
-- Batch và retry khi backend tạm thời không sẵn sàng.
-- Giới hạn buffer để không làm đầy disk node.
+- Read logs from runtime paths.
+- Track inodes and offsets across rotations.
+- Enrich records with cluster, namespace, Pod, container, and node metadata.
+- Parse JSON or application log formats.
+- Redact tokens, passwords, and personal data.
+- Batch and retry when the backend is briefly unreachable.
+- Bound buffers so the agent never fills node disks.
 
-Nếu agent giữ spool trên disk, spool directory cũng cần quota và alert. Nếu buffer chỉ ở memory, restart agent có thể làm mất dữ liệu chưa gửi.
+If an agent spools to disk, apply quotas and alerts to the spool directory. If it buffers solely in memory, an agent restart drops unsent logs.
 
-### Backend logs
+### Log Backends
 
-Một số backend phổ biến:
+Common backends include:
 
-- Loki: lưu log theo stream labels và hỗ trợ truy vấn nội dung.
-- Elasticsearch/OpenSearch: index log để tìm kiếm và phân tích.
-- Backend logging của cloud provider.
-- Nền tảng observability hỗ trợ logs cùng metrics/traces.
+- Loki: indexes stream labels and queries log content.
+- Elasticsearch/OpenSearch: indexes log fields for search and analytics.
+- Cloud provider logging backends.
+- Unified observability platforms combining logs, metrics, and traces.
 
-Chọn backend theo khối lượng, tốc độ ingest, truy vấn, retention, phân quyền, chi phí và khả năng vận hành. Không chọn chỉ dựa trên tên công nghệ.
+Select backends based on log volume, ingest rate, query patterns, retention, access controls, cost, and operational effort—not technology buzzwords.
 
-### Cấu trúc log
+### Structured Logs
 
-Log có cấu trúc giúp truy vấn và tương quan tốt hơn. Ví dụ JSON:
+Structured logs improve querying and correlation. JSON example:
 
     {
       "timestamp": "2026-12-01T10:15:30Z",
@@ -372,55 +372,55 @@ Log có cấu trúc giúp truy vấn và tương quan tốt hơn. Ví dụ JSON:
       "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"
     }
 
-Các trường service, version và trace_id giúp liên kết log với deployment và trace. Không ghi credential, token hoặc toàn bộ payload request nếu không cần thiết.
+`service`, `version`, and `trace_id` link logs to deployments and traces. Never log credentials, tokens, or full request payloads unnecessarily.
 
-### Retention và chi phí
+### Retention and Cost
 
-Retention cần phân biệt:
+Distinguish retention across tiers:
 
-- Local runtime retention trên node.
-- Buffer/spool của agent.
-- Retention ở log backend.
-- Archive hoặc object storage dài hạn.
+- Node-local runtime retention.
+- Agent buffer/spool retention.
+- Hot log backend retention.
+- Long-term archive or object storage.
 
-Ví dụ, node có thể giữ log vài giờ để agent đọc; backend giữ log vận hành 14 ngày; audit log quan trọng được lưu theo chính sách riêng. Đây chỉ là mô hình minh họa, thời hạn thực tế cần theo yêu cầu tổ chức.
+For instance, nodes might keep logs for hours so agents can read them; the log backend retains operational logs for 14 days; critical audit logs follow separate retention rules. This is only an illustrative example; actual durations depend on organizational requirements.
 
-Dung lượng log phụ thuộc log rate, số replica, kích thước record, compression, index overhead và retention. Ước lượng sơ bộ:
+Storage footprint depends on log rate, replica count, record size, compression, index overhead, and retention. Rough estimate:
 
-    Dung lượng thô = log bytes/giây x số giây lưu
+    Raw size = log bytes/second x retention seconds
 
-Sau đó cộng overhead của index, replication, metadata và buffer. Dùng số liệu thực tế để sizing và đặt budget.
+Then add overhead for indexes, replication, metadata, and buffers. Base sizing and budgets on measured production rates.
 
-## Dashboard và cảnh báo
+## Dashboards and Alerting
 
-### Dashboard không chỉ là tập biểu đồ
+### Dashboards Are More Than Collections of Charts
 
-Một dashboard tốt giúp trả lời câu hỏi vận hành cụ thể:
+A good dashboard answers specific operational questions:
 
-- Service có đang đáp ứng SLO không?
-- Request rate, error rate và latency thay đổi ra sao?
-- Replica nào có memory hoặc CPU bất thường?
-- Restart hoặc OOM có tăng sau release không?
-- Node nào gần đầy disk?
-- Logging pipeline có dropped records hoặc backlog không?
+- Is the service meeting its SLOs?
+- How are request rate, error rate, and latency trending?
+- Which replica shows abnormal CPU or memory?
+- Did restarts or OOMs spike after a release?
+- Which node is running low on disk space?
+- Is the logging pipeline experiencing dropped records or backlogs?
 
-Nên có dashboard theo service, cluster và node. Dùng biến lọc environment, namespace, service và version để người trực ca thu hẹp phạm vi nhanh.
+Maintain dashboards by service, cluster, and node. Provide template variables for environment, namespace, service, and version so responders narrow scope rapidly.
 
-### Alert dựa trên tác động
+### Impact-Based Alerting
 
-Tránh tạo cảnh báo cho mọi metric tăng nhẹ. Alert nên ưu tiên tín hiệu thể hiện người dùng hoặc dịch vụ đang bị ảnh hưởng:
+Avoid paging on every minor metric wiggle. Prioritize alerts reflecting real user or service impact:
 
-- Error ratio vượt ngưỡng trong một khoảng thời gian.
-- p95/p99 latency vượt SLO.
-- Request throughput giảm bất thường khi traffic vẫn tồn tại.
-- Container restart/OOM tăng liên tục.
-- Node memory/disk pressure.
-- Log ingestion lag hoặc dropped records.
-- Metrics target không scrape được.
+- Error ratio exceeding threshold over a sustained window.
+- p95/p99 latency breaching SLOs.
+- Sudden traffic/throughput drops while upstream demand persists.
+- Repeated container restarts or OOMs.
+- Node memory or disk pressure.
+- Log ingestion lag or dropped records.
+- Unreachable metrics scrape targets.
 
-Một alert nên có tên, severity, mô tả tác động, điều kiện, thời gian giữ ngưỡng, dashboard liên quan và runbook.
+Every alert should include a clear name, severity, impact summary, condition, hold duration, linked dashboard, and runbook.
 
-### Ví dụ Prometheus alert rule
+### Example Prometheus Alert Rule
 
     groups:
       - name: api-alerts
@@ -438,242 +438,242 @@ Một alert nên có tên, severity, mô tả tác động, điều kiện, th�
               summary: API error rate is high
               description: More than 5 percent of API requests failed.
 
-Đây là ví dụ minh họa. Cần bảo đảm metric tồn tại, labels đúng và mẫu số không bằng 0; production rule nên xử lý trường hợp không có traffic và định nghĩa rõ service scope.
+This is an illustrative example. Verify metric existence, label accuracy, and divide-by-zero behavior; production rules must handle zero-traffic periods and scope services explicitly.
 
-## Kết hợp CLI với hệ thống tập trung khi điều tra
+## Combining CLI Tools with Centralized Systems During Incidents
 
-Một quy trình hiệu quả bắt đầu từ tín hiệu tập trung rồi dùng CLI xác minh ở nguồn.
+An effective workflow starts from centralized signals and uses CLI tools to verify at the source.
 
-### Bước 1: Nhận cảnh báo hoặc phát hiện trên dashboard
+### Step 1: Receive an Alert or Spot an Anomaly on a Dashboard
 
-Ví dụ alert báo error rate của service api tăng sau một lần deployment. Dashboard cho biết:
+For example, an alert fires showing `api` error rate spiking after a deployment. Dashboards show:
 
-- Thời điểm bắt đầu tăng lỗi.
-- Version đang chạy.
-- Namespace và cluster bị ảnh hưởng.
-- Số replica bị lỗi.
-- CPU, memory và latency trong cùng khoảng thời gian.
+- When errors began rising.
+- Running version.
+- Affected namespace and cluster.
+- Failing replica count.
+- CPU, memory, and latency over the same window.
 
-Metrics giúp xác định phạm vi và timeline trước khi đăng nhập node.
+Metrics establish scope and timeline before logging into any node.
 
-### Bước 2: Tìm log theo service, version và trace ID
+### Step 2: Search Logs by Service, Version, and Trace ID
 
-Truy vấn logs backend để tìm exception cùng thời điểm. Nếu log có trace ID, mở trace tương ứng để xem service nào gây lỗi hoặc chậm.
+Query the log backend for exceptions in that exact window. If logs carry trace IDs, inspect the corresponding trace to see which service failed or stalled.
 
-Không bắt đầu bằng việc tải toàn bộ log của mọi container. Lọc theo thời gian, service, severity và trace ID để giảm nhiễu.
+Never begin by downloading logs from every container. Filter by time, service, severity, and trace ID to eliminate noise.
 
-### Bước 3: Dùng kubectl hoặc Docker CLI xác minh runtime
+### Step 3: Verify Runtime State with `kubectl` or Docker CLI
 
-Ví dụ Kubernetes:
+Kubernetes example:
 
     kubectl get pods -n production -o wide
     kubectl describe pod api-7c9d -n production
     kubectl logs api-7c9d -n production -c api --tail=200
     kubectl get events -n production --sort-by=.lastTimestamp
 
-Ví dụ Docker:
+Docker example:
 
     docker ps -a
     docker inspect api
     docker stats --no-stream api
     docker logs --tail 200 --timestamps api
 
-CLI giúp xác minh Pod/container hiện tại có đúng image, config, restart count, health state và log tại node hay không.
+CLI tools confirm whether the live Pod/container matches the expected image, config, restart count, health state, and local logs on the node.
 
-### Bước 4: Kiểm tra node khi có dấu hiệu hạ tầng
+### Step 4: Inspect the Node When Infrastructure Signals Appear
 
-Nếu metrics cho thấy disk pressure hoặc memory pressure, kiểm tra node bằng công cụ hệ điều hành và runtime:
+If metrics indicate disk pressure or memory pressure, inspect the node using OS and runtime tools:
 
     df -h
     df -i
     free -m
     docker system df
 
-Trong Kubernetes, kiểm tra node conditions và events:
+In Kubernetes, check node conditions and events:
 
     kubectl describe node NODE_NAME
     kubectl get events -A --sort-by=.lastTimestamp
 
-CLI cung cấp dữ liệu tại node; metrics tập trung giúp biết pressure bắt đầu từ khi nào và ảnh hưởng bao nhiêu workload.
+CLI tools reveal live node-level state; centralized metrics show when pressure began and how many workloads are affected.
 
-### Bước 5: Ghi nhận kết quả và cập nhật runbook
+### Step 5: Document Findings and Update Runbooks
 
-Sau khi xử lý, lưu timeline, nguyên nhân, phạm vi ảnh hưởng, release liên quan, bằng chứng metrics/log/CLI và hành động khắc phục. Nếu thiếu telemetry cần thiết, bổ sung instrumentation hoặc collector cho lần sau.
+After resolution, record the timeline, root cause, blast radius, involved release, supporting metrics/logs/CLI evidence, and remediation actions. If critical telemetry was missing, add instrumentation or collector coverage for future incidents.
 
-## Hệ thống tập trung cũng có giới hạn
+## Centralized Systems Also Have Limitations
 
-Không nên coi dashboard là sự thật tuyệt đối. Telemetry pipeline có thể mất dữ liệu hoặc trễ.
+Never treat dashboards as infallible truth. Telemetry pipelines can lose or delay data.
 
-### Scrape gap và ingest delay
+### Scrape Gaps and Ingestion Delays
 
-Metrics có thể không được scrape nếu target down, network lỗi hoặc Prometheus quá tải. Log có thể đến backend trễ do agent queue hoặc retry. Một dashboard có khoảng trống không đồng nghĩa workload không phát sinh sự kiện.
+Metrics go unscraped if targets are down, networks fail, or Prometheus overloads. Logs arrive late when agent queues or retries back up. A flat gap on a dashboard does not mean the workload generated no events.
 
-Theo dõi:
+Monitor:
 
-- Scrape success và scrape duration.
+- Scrape success and scrape duration.
 - Target availability.
 - Collector queue depth.
-- Exporter retry/failure.
+- Exporter retries and failures.
 - Log ingestion lag.
 - Dropped log records.
 - Backend storage saturation.
 
-### Clock skew
+### Clock Skew
 
-Nếu node và backend lệch thời gian, timeline log/trace có thể khó ghép. Dùng NTP hoặc cơ chế đồng bộ thời gian của nền tảng; giữ timestamp nguồn và timestamp nhận nếu pipeline hỗ trợ.
+If node and backend clocks drift, log and trace timelines become misaligned. Enforce NTP or platform time synchronization, and retain both source and ingestion timestamps when supported.
 
-### Sampling và dữ liệu bị lược bỏ
+### Sampling and Dropped Data
 
-Trace sampling giảm chi phí nhưng có thể bỏ qua request lỗi nếu policy không phù hợp. Log sampling có thể bỏ các bản ghi lặp. Metrics aggregation có thể làm mất chi tiết theo từng instance.
+Trace sampling saves cost, yet aggressive sampling can drop failing requests unless configured properly. Log sampling drops repetitive lines. Metric aggregation hides single-instance spikes.
 
-Hãy hiểu policy sampling và bảo đảm lỗi quan trọng có đường giữ lại, chẳng hạn tail-based sampling theo error/latency nếu nền tảng hỗ trợ.
+Understand active sampling policies and ensure important errors are preserved—for example, using tail-based sampling keyed on errors or high latency where supported.
 
-### Backend là một dependency vận hành
+### The Backend Is an Operational Dependency
 
-Nếu observability backend down, ứng dụng vẫn có thể hoạt động nhưng người vận hành mất khả năng quan sát. Collector/agent cần buffer và retry có giới hạn; không để queue không giới hạn làm đầy disk hoặc memory. Cần alert cho chính backend và pipeline của nó.
+If the observability backend goes down, applications may keep running while operators fly blind. Agents and collectors need bounded buffers and retries; unbounded queues can fill disks or exhaust memory. Set up alerts for the observability backend and its pipeline health.
 
-### Dữ liệu sai hoặc thiếu nhãn
+### Missing or Misapplied Labels
 
-Metric không có label service/version phù hợp sẽ khó gắn với deployment. Log không có timestamp chuẩn hoặc metadata container sẽ khó tìm. Trước khi mở rộng hệ thống, thống nhất resource attributes và naming conventions.
+Metrics missing accurate `service` or `version` labels cannot be linked cleanly to deployments. Logs lacking standard timestamps or container metadata become hard to search. Standardize resource attributes and naming conventions before scaling out.
 
-## Bảo mật và quản trị dữ liệu observability
+## Security and Governance for Observability Data
 
-Telemetry có thể chứa tên người dùng, địa chỉ IP, URL, payload, SQL query, token hoặc thông tin nội bộ. Cần quản trị như một tập dữ liệu có độ nhạy phù hợp.
+Telemetry can capture usernames, IP addresses, URLs, payloads, SQL queries, tokens, or internal metadata. Govern it according to its sensitivity.
 
-- Redact credential và dữ liệu cá nhân trước khi export.
-- Hạn chế quyền truy vấn theo team, namespace và môi trường.
-- Mã hóa đường truyền agent-to-collector và collector-to-backend.
-- Dùng authentication cho scrape endpoint và OTLP receiver khi cần.
-- Không mở metrics endpoint ra mạng công cộng nếu không có kiểm soát.
-- Đặt retention theo mục đích, quy định và chi phí.
-- Ghi audit cho thao tác export hoặc truy cập dữ liệu nhạy cảm.
-- Giới hạn labels có thể chứa dữ liệu nhận dạng.
-- Tách audit/security logs khỏi log debug thông thường nếu cần chính sách lưu giữ khác.
+- Redact credentials and personal data before export.
+- Restrict query access by team, namespace, and environment.
+- Encrypt transport between agents, collectors, and backends.
+- Require authentication for scrape endpoints and OTLP receivers where needed.
+- Never expose metrics endpoints to public networks without access controls.
+- Enforce retention based on operational need, regulations, and cost.
+- Audit sensitive data queries and exports.
+- Avoid labels that expose identifying information.
+- Separate audit/security logs from routine debug logs when retention policies differ.
 
-Không gửi toàn bộ environment hoặc request body vào log chỉ để tăng khả năng chẩn đoán.
+Never dump full environment variables or request bodies into logs merely to make debugging easier.
 
-## Chọn CLI hay hệ thống tập trung?
+## Choosing Between CLI and Centralized Systems
 
-| Tình huống | CLI phù hợp | Hệ thống tập trung phù hợp |
+| Scenario | Where CLI Fits | Where Centralized Systems Fit |
 |---|---|---|
-| Kiểm tra container có đang chạy | docker ps | Dashboard trạng thái workload có thể hỗ trợ tổng quan |
-| Xem log vài phút gần nhất | docker logs hoặc kubectl logs | Log explorer nếu cần lọc nhiều replica |
-| Điều tra sự cố xảy ra hôm qua | Chỉ hữu ích nếu dữ liệu nguồn còn | Metrics/log backend có retention |
-| So sánh trước và sau release | Cần tự thu thập và so sánh | Dashboard theo version/deployment marker |
-| Theo dõi 100 node liên tục | Script CLI có giới hạn vận hành | Agent, collector và backend |
-| Xác minh cấu hình một container | docker inspect hoặc kubectl get | Backend có thể lưu config/deployment metadata |
-| Phát cảnh báo khi error rate tăng | CLI không tự trực ca | Alerting engine |
-| Debug syscall hoặc filesystem trên node | CLI/node tools cần thiết | Metrics/log tập trung định hướng node cần kiểm tra |
-| Điều tra request qua nhiều service | Logs thủ công có thể khó nối | Trace backend và trace ID trong logs |
-| Xác minh pipeline telemetry có mất dữ liệu | Kiểm tra agent/collector trực tiếp | Dashboard health của pipeline |
+| Check if a container is running | `docker ps` | Workload status dashboards give fleet overview |
+| Read logs from the last few minutes | `docker logs` or `kubectl logs` | Log explorer when filtering across many replicas |
+| Investigate an incident from yesterday | Useful only if source data still remains | Metrics/log backends with configured retention |
+| Compare before and after a release | Requires manual capture and comparison | Dashboards keyed by version/deployment markers |
+| Monitor 100 nodes continuously | CLI scripts hit operational limits | Agents, collectors, and centralized backends |
+| Verify a single container's config | `docker inspect` or `kubectl get` | Backends storing config/deployment metadata |
+| Alert when error rates spike | CLI cannot page on-call 24/7 | Continuous alerting engines |
+| Debug node syscalls or filesystems | CLI/node tools required | Centralized telemetry points to which node needs inspection |
+| Trace a request across multiple services | Manual logs are hard to stitch together | Distributed tracing backends and trace IDs |
+| Verify the telemetry pipeline isn't losing data | Inspect agents/collectors directly | Pipeline health dashboards |
 
-Chọn theo câu hỏi và thời gian cần quan sát. CLI không phải công cụ lỗi thời; nó là lớp xác minh trực tiếp. Hệ thống tập trung không thay thế khả năng inspect chi tiết của runtime.
+Select based on the question and time horizon. CLI tools are not obsolete; they remain the direct runtime verification layer. Centralized systems do not replace low-level runtime inspection.
 
-## Bài thực hành: điều tra service bằng cả CLI và telemetry
+## Practice Lab: Investigating a Service Using Both CLI and Telemetry
 
-Mục tiêu là phân biệt dữ liệu tức thời với dữ liệu lịch sử, sau đó kết hợp chúng để giải thích một sự cố.
+The goal is to distinguish point-in-time data from historical data, then combine both to explain an incident.
 
-### Bước 1: Kiểm tra runtime bằng CLI
+### Step 1: Check Runtime via CLI
 
-Với Docker:
+With Docker:
 
     docker ps -a
     docker stats --no-stream
     docker logs --tail 100 api
     docker inspect api
 
-Ghi lại trạng thái, restart, resource usage và log gần nhất. Lưu ý đây là dữ liệu ở thời điểm thực hiện lệnh.
+Record state, restarts, resource usage, and recent logs. Note that these reflect only the moment the commands ran.
 
-Với Kubernetes:
+With Kubernetes:
 
     kubectl get pods -n lab -o wide
     kubectl top pods -n lab
     kubectl describe pod api -n lab
     kubectl logs api -n lab --tail=100
 
-Nếu container đã restart, thử --previous khi runtime còn giữ log.
+If a container restarted, try `--previous` if the runtime still keeps prior logs.
 
-### Bước 2: Thu thập metrics liên tục
+### Step 2: Collect Continuous Metrics
 
-Dùng Prometheus hoặc nền tảng tương đương để thu thập tối thiểu:
+Use Prometheus or an equivalent platform to collect at minimum:
 
-- CPU usage theo container.
+- Per-container CPU usage.
 - Memory working set.
 - Restart count.
 - Request rate.
 - Error rate.
 - Request latency.
 
-Chọn scrape interval phù hợp với mục tiêu quan sát. Không tạo label request_id hoặc user_id cho các metric này.
+Pick a scrape interval suited to your monitoring goals. Never add `request_id` or `user_id` labels to these metrics.
 
-### Bước 3: Thu thập log tập trung
+### Step 3: Collect Centralized Logs
 
-Cấu hình agent đọc stdout/stderr của workload và gửi đến log backend. Thêm metadata service, environment, namespace, Pod/container và version. Bảo đảm secret và dữ liệu cá nhân được redact.
+Configure an agent to read workload stdout/stderr and ship to a log backend. Enrich with `service`, `environment`, `namespace`, Pod/container, and `version` metadata. Ensure secrets and personal data are redacted.
 
-Tìm log theo service và khoảng thời gian thay vì tải mọi log của cluster.
+Query logs by service and time window rather than loading all cluster logs.
 
-### Bước 4: Tạo một sự cố lab có kiểm soát
+### Step 4: Trigger a Controlled Lab Fault
 
-Có thể chạy một endpoint thử nghiệm trả lỗi theo tỷ lệ hoặc tạo một worker xử lý chậm. Ghi nhận thời điểm bắt đầu và kết thúc thử nghiệm.
+Run a test endpoint configured to return errors at a defined ratio, or introduce a slow worker. Record the exact start and end times of the test.
 
-Quan sát:
+Observe:
 
-- CLI có thể cho thấy log và resource hiện tại.
-- Metrics cho thấy error rate/latency thay đổi theo thời gian.
-- Logs cho biết exception hoặc thông điệp chi tiết.
-- Trace, nếu được instrument, cho thấy span nào chiếm thời gian.
+- CLI tools show immediate logs and live resource usage.
+- Metrics show error rate and latency shifting over time.
+- Logs reveal detailed exceptions or error messages.
+- Traces, if instrumented, highlight which span consumed time.
 
-### Bước 5: Dựng timeline
+### Step 5: Build a Timeline
 
-Tạo timeline gồm:
+Construct a timeline covering:
 
-1. Thời điểm release hoặc khởi động workload.
-2. Thời điểm metrics bắt đầu lệch baseline.
-3. Log đầu tiên có lỗi.
-4. Container restart hoặc health check failure.
-5. Thời điểm người vận hành chạy CLI xác minh.
-6. Thời điểm khắc phục và metrics trở lại bình thường.
+1. Release or workload startup time.
+2. When metrics first diverged from baseline.
+3. First error log entry.
+4. Container restart or health check failure.
+5. When operators ran CLI verification commands.
+6. Remediation time and metric recovery.
 
-Đối chiếu timestamp và timezone giữa node, collector và backend.
+Reconcile timestamps and time zones across nodes, collectors, and backends.
 
-### Bước 6: Kiểm tra pipeline
+### Step 6: Test the Pipeline
 
-Tạm dừng collector trong lab hoặc làm backend không nhận dữ liệu nếu môi trường cho phép. Quan sát queue, retry, ingest lag và dropped records. Khôi phục collector và xác định dữ liệu nào được gửi lại, dữ liệu nào mất.
+Pause the collector in the lab or simulate backend unavailability if the environment permits. Observe queues, retries, ingest lag, and dropped records. Restore the collector and check which records replayed versus which were lost.
 
-Không thử gây gián đoạn telemetry trong production.
+Never intentionally disrupt telemetry in production.
 
-### Bước 7: Viết kết luận vận hành
+### Step 7: Write the Operational Summary
 
-Báo cáo nên phân biệt:
+Distinguish clearly between:
 
-- Điều được xác nhận trực tiếp bằng CLI.
-- Xu hướng được xác nhận bằng metrics lịch sử.
-- Nguyên nhân chi tiết được hỗ trợ bởi logs/traces.
-- Khoảng thời gian thiếu telemetry.
-- Những giả thuyết chưa đủ bằng chứng.
-- Thay đổi cần thực hiện trong alert, instrumentation hoặc retention.
+- Facts verified directly via CLI.
+- Trends confirmed via historical metrics.
+- Root-cause details supported by logs and traces.
+- Any gaps with missing telemetry.
+- Hypotheses lacking sufficient evidence.
+- Improvements needed in alerts, instrumentation, or retention.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 |---|---|
-| docker stats là lịch sử CPU/memory | Đây chủ yếu là số liệu tức thời; cần time-series backend để xem xu hướng |
-| kubectl top thay thế Prometheus | Metrics API phục vụ số liệu gần hiện tại, không phải kho lịch sử dài hạn |
-| docker logs luôn lưu toàn bộ log | Retention phụ thuộc driver, rotation và vòng đời container |
-| kubectl get events lưu vĩnh viễn | Event có retention giới hạn và có thể bị expire |
-| Có dashboard nghĩa là mọi telemetry đều đầy đủ | Scrape, collector, network và backend có thể mất dữ liệu |
-| Metrics giải thích đầy đủ từng lỗi request | Metrics cho xu hướng; logs/traces cung cấp ngữ cảnh chi tiết |
-| Log tập trung tự động có metadata đúng | Agent cần parse và gắn resource attributes/labels phù hợp |
-| Thêm mọi ID vào metric label giúp debug | Cardinality cao làm tăng chi phí và có thể gây quá tải backend |
-| Collector luôn gửi được log | Buffer có giới hạn; backend chậm có thể gây delay hoặc drop |
-| CLI không còn cần khi có observability platform | CLI vẫn cần để xác minh cấu hình và trạng thái runtime tại nguồn |
-| Backend tập trung không cần được giám sát | Pipeline, collector và storage cũng cần metrics, alerts và capacity |
-| Lưu log càng lâu càng tốt | Retention cần cân bằng điều tra, bảo mật, quy định và chi phí |
+| `docker stats` provides CPU/memory history | It shows near-instantaneous figures; trends require a time-series backend |
+| `kubectl top` replaces Prometheus | Metrics API provides short-term snapshots, not long-term history |
+| `docker logs` always retains full logs | Retention depends on driver, rotation, and container lifecycle |
+| `kubectl get events` keeps events forever | Events have bounded retention and expire |
+| Having a dashboard means telemetry is complete | Scrapes, collectors, networks, and backends can lose data |
+| Metrics alone explain every failed request | Metrics reveal trends; logs/traces supply request context |
+| Centralized logs automatically carry right metadata | Agents must parse and attach proper resource attributes/labels |
+| Adding every ID to metric labels helps debugging | High cardinality spikes costs and can overload backends |
+| Collectors never fail to deliver logs | Buffers are bounded; slow backends cause delays or drops |
+| CLI tools are unneeded once an observability platform exists | CLI remains essential for verifying runtime config and node state |
+| Centralized backends don't need monitoring | Pipelines, collectors, and storage need metrics, alerts, and capacity planning |
+| Keep logs forever just in case | Retention must balance investigations, security, compliance, and cost |
 
-## Ghi nhớ
+## Key Takeaways
 
-CLI như docker ps, inspect, stats, logs, events và kubectl get/describe/logs/top là công cụ quan sát trực tiếp, nhanh và phù hợp để xác minh trạng thái hoặc điều tra một workload cụ thể. Dữ liệu CLI thường mang tính thời điểm, phạm vi hẹp và retention phụ thuộc runtime, node hoặc API.
+CLI tools such as `docker ps`, `inspect`, `stats`, `logs`, `events`, and `kubectl get/describe/logs/top` provide fast, direct observation for verifying state or investigating a specific workload. CLI data is point-in-time, narrow in scope, and bound to runtime, node, or API retention.
 
-Metrics, logs và traces tập trung cung cấp lịch sử, tổng hợp đa node, dashboard, alert và khả năng tương quan. Metrics cho xu hướng và mức độ; logs ghi sự kiện chi tiết; traces nối request qua nhiều service. Collector và agent phải được theo dõi vì chính pipeline telemetry cũng có thể trễ, mất dữ liệu hoặc quá tải.
+Centralized metrics, logs, and traces provide history, cross-node aggregation, dashboards, alerting, and correlation. Metrics capture trends and severity; logs record detailed events; traces follow requests across services. Collectors and agents must also be monitored because telemetry pipelines themselves can lag, drop data, or overload.
 
-Quy trình tốt dùng hệ thống tập trung để phát hiện và xác định timeline, sau đó dùng CLI để xác minh runtime, cấu hình và node. Gắn metadata nhất quán, kiểm soát cardinality, bảo vệ dữ liệu nhạy cảm và đặt retention phù hợp. Không coi một lệnh CLI là lịch sử đầy đủ, cũng không coi dashboard là bằng chứng tuyệt đối khi pipeline có khoảng trống.
+An effective workflow uses centralized systems to detect anomalies and establish timelines, then uses CLI tools to verify runtime, configuration, and node state directly. Standardize metadata, bound cardinality, protect sensitive data, and set appropriate retention. Never treat a single CLI command as a full history, nor treat a dashboard as absolute proof when pipeline gaps exist.

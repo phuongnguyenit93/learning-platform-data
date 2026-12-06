@@ -1,20 +1,20 @@
-# Triển khai đọc tương thích trước khi chuyển định dạng ghi
+# Deploying Compatible Reads Before Switching Write Formats
 
-## 1. Vì sao phải đổi phía đọc trước?
+## 1. Why Must Reads Change First?
 
-Trong ứng dụng Java dùng NoSQL, dữ liệu thường tồn tại lâu hơn một phiên bản triển khai. Một collection MongoDB, hash Redis, bảng Cassandra hoặc đồ thị Neo4j có thể đồng thời chứa các bản ghi được tạo bởi nhiều phiên bản ứng dụng. Khi thay đổi cấu trúc lưu trữ, chỉ sửa bộ ghi (writer) theo định dạng mới có thể khiến các tiến trình đọc (reader) phiên bản cũ không hiểu dữ liệu vừa được tạo.
+In Java applications backed by NoSQL databases, data typically outlives any single deployment version. A MongoDB collection, Redis hash, Cassandra table, or Neo4j graph can simultaneously contain records created by multiple application versions. When changing the storage structure, updating only the writer to the new format can cause older reader processes to misunderstand newly created records.
 
-**Đọc tương thích trước, chuyển ghi sau** (*reader-first migration*) nghĩa là triển khai bộ đọc hiểu cả định dạng hiện tại và định dạng đích, xác nhận các nơi đọc đã nâng cấp, rồi mới cho phép hệ thống bắt đầu ghi định dạng mới. Đây là một ứng dụng của phương pháp **expand → migrate → contract** trong tiến hóa dữ liệu.
+**Compatible reads first, write-format switch later** (*reader-first migration*) means deploying readers that understand both the current and target formats, confirming all read paths have upgraded, and only then allowing the system to begin writing the new format. This applies the **expand → migrate → contract** method to data evolution.
 
-Ví dụ, hồ sơ người dùng trước đây lưu tên ở `fullName`, sau đó chuyển vào `profile.displayName`.
+For example, user profiles previously stored names in `fullName` and are migrating to `profile.displayName`.
 
-Tài liệu V1:
+V1 Document:
 
 ```json
 { "_id": "u-101", "fullName": "Nguyễn An" }
 ```
 
-Tài liệu V2:
+V2 Document:
 
 ```json
 {
@@ -24,39 +24,39 @@ Tài liệu V2:
 }
 ```
 
-Mã chỉ gọi `doc.getString("fullName")` sẽ trả về `null` với V2; nếu tiếp tục xử lý không kiểm tra, ứng dụng có thể hiển thị thiếu tên, lỗi null hoặc ghi đè dữ liệu. Trái lại, bộ đọc tương thích chuyển cả V1 và V2 về cùng một mô hình Java, chẳng hạn `UserView(id, displayName)`.
+Code that solely calls `doc.getString("fullName")` receives `null` on V2; continuing without checks can display missing names, throw null errors, or overwrite data. Conversely, a compatible reader normalizes both V1 and V2 into one Java model, such as `UserView(id, displayName)`.
 
-**Mục tiêu học tập**: nhận diện phụ thuộc giữa reader và writer; thiết kế bộ đọc hỗ trợ nhiều định dạng với quy tắc ưu tiên rõ ràng; triển khai theo từng giai đoạn có thể kiểm chứng; xử lý backfill, quan sát, dữ liệu lỗi, rollback và loại bỏ tương thích cũ đúng thời điểm.
+**Learning objectives**: identify reader–writer dependencies; design readers supporting multiple formats with explicit precedence rules; roll out in verifiable phases; handle backfill, observability, malformed data, rollback, and timely retirement of legacy compatibility.
 
-## 2. Hiểu tương thích theo cả hai chiều
+## 2. Understanding Bidirectional Compatibility
 
-Không nên đánh đồng “đọc được dữ liệu cũ” với “mọi phiên bản ứng dụng đều tương thích”. Hai câu hỏi khác nhau quyết định tính an toàn của quá trình triển khai:
+Do not equate "can read old data" with "all application versions are compatible." Two separate questions determine rollout safety:
 
-- **Reader mới đọc dữ liệu cũ được không?** Cần để nâng cấp phía đọc trước khi dữ liệu đổi dạng.
-- **Reader cũ đọc dữ liệu mới được không?** Cần nếu vẫn còn reader cũ, hoặc nếu muốn rollback ứng dụng về phiên bản cũ sau khi đã ghi dữ liệu mới.
+- **Can the new reader read old data?** Required to upgrade read paths before data changes format.
+- **Can the old reader read new data?** Required if old readers still run, or if you want to roll the application back to the old version after new data has been written.
 
-Trong ví dụ trên, giả sử writer V1 chỉ ghi `fullName`, writer V2 chỉ ghi `profile.displayName`, và writer kép ghi cả hai giá trị trong cùng một document:
+In the example above, suppose the V1 writer writes only `fullName`, the V2 writer writes only `profile.displayName`, and a dual writer writes both values in the same document:
 
-| Phiên bản reader | Dữ liệu V1 | Dữ liệu V2 chỉ có trường mới | Dữ liệu ghi kép |
+| Reader Version | V1 Data | V2 New-Field-Only Data | Dual-Written Data |
 | --- | --- | --- | --- |
-| Reader V1 chỉ đọc `fullName` | Đọc được | **Không đọc được** | Đọc được nếu `fullName` luôn được duy trì |
-| Reader tương thích V1/V2 | Đọc được | Đọc được | Đọc được; cần quy định trường ưu tiên |
+| V1 reader (`fullName` only) | Readable | **Unreadable** | Readable if `fullName` is always maintained |
+| V1/V2 compatible reader | Readable | Readable | Readable; requires field precedence rule |
 
-**Bất biến quan trọng**: không phát sinh bản ghi mà reader đang hoạt động không thể giải mã. Nếu một reader V1 vẫn có thể nhận dữ liệu V2-only thì chưa thể bật writer V2-only. Chỉ nên chuyển dạng ghi sau khi biết được **toàn bộ** consumer liên quan: API, tác vụ nền, batch, báo cáo, dịch vụ độc lập, consumer của change stream/CDC và công cụ vận hành.
+**Critical invariant**: never emit records that active readers cannot decode. If a V1 reader can still receive V2-only data, you cannot enable a V2-only writer yet. Switch write format only after accounting for **all** relevant consumers: APIs, background tasks, batch jobs, reports, independent services, change stream/CDC consumers, and operational tools.
 
-Thay đổi tương thích còn liên quan đến **ngữ nghĩa**. Hai trường cùng có tên gần giống nhau không bảo đảm mang cùng ý nghĩa. Nếu `fullName` chứa họ tên đầy đủ còn `displayName` chỉ là biệt danh, không thể sao chép giá trị một cách tùy tiện: cần xác định quy tắc chuyển đổi và xử lý dữ liệu thiếu thông tin trước khi triển khai.
+Compatible changes also involve **semantics**. Two similarly named fields are not guaranteed to carry the same meaning. If `fullName` stores full legal names while `displayName` is a nickname, values cannot simply be copied blindly: define transformation rules and handle missing information before deployment.
 
-## 3. Thiết kế bộ đọc tương thích và hợp đồng dữ liệu
+## 3. Designing the Compatible Reader and Data Contract
 
-Thay vì để từng controller hay repository tự kiểm tra field, nên tập trung ánh xạ ở lớp đọc document. Lớp này phải bảo đảm:
+Rather than letting each controller or repository inspect fields ad hoc, centralize mapping in the document reader layer. This layer must guarantee:
 
-1. Trả về **một mô hình miền ổn định** để logic nghiệp vụ không quan tâm tài liệu lưu kiểu V1 hay V2.
-2. Ưu tiên `profile.displayName` nếu trường này tồn tại và hợp lệ; chỉ dùng `fullName` khi **thiếu** trường mới.
-3. Phân biệt **thiếu trường** với **trường có mặt nhưng sai kiểu, `null` hoặc rỗng**. Dữ liệu hỏng không được lặng lẽ che giấu bằng fallback.
-4. Không suy luận cấu trúc chỉ từ `schemaVersion`: nhãn phiên bản có thể thiếu, sai hoặc cập nhật chưa hoàn tất.
-5. Giữ một chính sách duy nhất cho document có cả hai trường nhưng giá trị khác nhau; ghi nhận xung đột để xử lý tận gốc.
+1. Returning **a stable domain model** so business logic does not care whether a document is stored as V1 or V2.
+2. Preferring `profile.displayName` if present and valid; falling back to `fullName` only when the new field is **missing**.
+3. Distinguishing **a missing field** from **a field present with the wrong type, `null`, or blank**. Corrupted data must never be silently masked by fallback.
+4. Not inferring structure solely from `schemaVersion`: version tags can be missing, wrong, or partially updated.
+5. Enforcing a single policy when a document has both fields with differing values; recording conflicts to fix at the root.
 
-Ví dụ với **MongoDB Java Sync Driver** và **Java 17+** (giả định `_id` là chuỗi trong tập dữ liệu minh họa):
+Example with **MongoDB Java Sync Driver** and **Java 17+** (assuming `_id` is a string in the illustrative dataset):
 
 ```java
 import org.bson.Document;
@@ -103,34 +103,34 @@ public final class UserDocumentMapper {
 }
 ```
 
-Ở đây, document chứa `profile.displayName` hợp lệ sẽ được đọc theo V2 ngay cả khi còn `fullName`. Nếu trường mới tồn tại nhưng rỗng hoặc không phải chuỗi, bộ đọc báo lỗi thay vì quay về tên cũ và che mất lỗi dữ liệu. Riêng document có `profile` là object nhưng chưa chứa `displayName` vẫn có thể fallback sang V1. Ứng dụng thực tế cần biến lỗi ánh xạ thành lỗi có kiểm soát (ví dụ đánh dấu bản ghi cần sửa, trả lỗi dịch vụ phù hợp, hoặc chuyển bản ghi vào luồng xử lý ngoại lệ), tránh làm hỏng cả lô xử lý.
+Here, a document with a valid `profile.displayName` is read as V2 even if `fullName` remains. If the new field exists but is blank or not a string, the reader throws rather than falling back to the old name and hiding data corruption. A document with a `profile` object that does not yet contain `displayName` can still fall back to V1. Real applications should turn mapping exceptions into controlled error handling (flagging records for repair, returning appropriate service errors, or routing to an exception queue) without crashing an entire batch.
 
-Nếu `_id` thực tế là `ObjectId`, UUID hoặc kiểu khác, phải chuyển đổi nó bằng quy tắc thống nhất thay vì dùng đoạn kiểm tra `String` của ví dụ. Khi đường đọc dựa trên Jackson/POJO codec, cùng quy tắc tương thích cần được triển khai trong adapter hoặc deserializer tương ứng.
+If `_id` is actually an `ObjectId`, UUID, or another type, convert it with a uniform rule instead of the example's `String` check. When reading through Jackson/POJO codecs, implement the exact same compatibility rules in the corresponding adapter or deserializer.
 
-### Xử lý khi hai định dạng cùng tồn tại
+### Handling Coexisting Formats
 
-Một chính sách có thể kiểm thử được là: `profile.displayName` là nguồn sự thật sau khi writer mới được kích hoạt; `fullName` là trường phục vụ tương thích; nếu hai giá trị khác nhau, **đọc V2, tăng bộ đếm xung đột và điều tra**. Chính sách này chỉ an toàn khi writer V1 đã ngừng: nếu writer V1 vẫn cập nhật `fullName` sau khi V2 xuất hiện thì reader ưu tiên V2 có thể trả về giá trị **cũ**.
+A testable policy is: `profile.displayName` is authoritative once the new writer is enabled; `fullName` is the compatibility field; if the two differ, **read V2, increment a conflict counter, and investigate**. This policy is safe only once V1 writers have stopped: if a V1 writer continues updating `fullName` after V2 exists, a V2-preferring reader can serve **stale** values.
 
-Chính vì vậy, trước khi writer mới được bật, cần xác nhận không còn tiến trình chỉ biết sửa `fullName`, hoặc thiết kế cơ chế đồng bộ/cạnh tranh ghi đáng tin cậy. Khi có cập nhật đồng thời, nên dùng **optimistic concurrency** (trường `revision`, cập nhật có điều kiện) hoặc giao thức ghi phù hợp để tránh một writer ghi đè dữ liệu mới bằng ảnh chụp cũ. `schemaVersion` chỉ mô tả biểu diễn dữ liệu, không thay thế điều khiển cạnh tranh.
+Accordingly, before enabling the new writer, confirm no processes still modify `fullName` alone, or establish reliable sync/write-concurrency controls. Under concurrent updates, use **optimistic concurrency** (`revision` fields, conditional updates) or suitable write protocols so one writer never overwrites newer data with an old snapshot. `schemaVersion` describes data shape, not concurrency control.
 
-## 4. Trình tự triển khai không làm gián đoạn dịch vụ
+## 4. Zero-Downtime Rollout Sequence
 
-| Giai đoạn | Reader đang chạy | Writer được phép | Việc cần xác nhận |
+| Phase | Active Readers | Permitted Writers | What to Confirm |
 | --- | --- | --- | --- |
-| **0. Kiểm kê** | V1 | Chỉ ghi V1 | Liệt kê mọi reader/writer, dạng dữ liệu, job, thời hạn rollback; có baseline lỗi |
-| **1. Expand phía đọc** | Triển khai reader V1/V2 dần dần | **Vẫn chỉ ghi V1** | Reader mới đọc V1 đúng, không tăng lỗi/độ trễ bất thường |
-| **2. Chốt độ phủ** | Toàn bộ reader đã tương thích | V1; chưa ghi V2-only | Không còn reader V1 chưa nâng cấp; job/consumer gián tiếp đã cập nhật |
-| **3. Chuyển ghi có kiểm soát** | V1/V2 | Writer V2; ghi kép nếu cần giữ đường rollback V1 | Không còn writer V1 có thể cập nhật lệch; có cờ bật/tắt và số liệu |
-| **4. Backfill, đối soát** | V1/V2 | V2 hoặc ghi kép trong cửa sổ tương thích | Bản ghi cũ được chuyển, kiểm tra tính đầy đủ và xung đột, theo dõi lỗi |
-| **5. Contract** | Có thể bỏ hỗ trợ V1 | Chỉ ghi V2 | Không còn dữ liệu/consumer phụ thuộc V1; đã qua cửa sổ rollback cần thiết |
+| **0. Inventory** | V1 | V1 writes only | List all readers/writers, data shapes, jobs, rollback window; establish error baseline |
+| **1. Expand reads** | Gradually deploy V1/V2 readers | **Still V1 writes only** | New readers read V1 accurately; no abnormal error or latency spikes |
+| **2. Verify coverage** | All readers compatible | V1; no V2-only writes yet | Zero un-upgraded V1 readers; indirect jobs/consumers updated |
+| **3. Controlled write switch** | V1/V2 | V2 writer; dual-write if preserving V1 rollback path | No stale V1 writers causing drift; feature flag and telemetry active |
+| **4. Backfill & reconcile** | V1/V2 | V2 or dual-write during compatibility window | Legacy records migrated, completeness and conflicts checked, errors tracked |
+| **5. Contract** | Can retire V1 support | V2 writes only | Zero data/consumers depend on V1; rollback window elapsed |
 
-**Độ phủ triển khai là điều kiện bắt buộc**, không đơn thuần là “đã deploy bản mới”. Trong rolling deployment, canary hoặc blue/green, một instance cũ vẫn có thể tồn tại sau khi đã nâng cấp phần lớn dịch vụ. Job chạy mỗi tuần, bản cài đặt offline hoặc consumer tạm dừng rồi khởi động lại cũng có thể đọc dữ liệu mới về sau.
+**Deployment coverage is a hard prerequisite**, not merely "we deployed the new build." In rolling, canary, or blue/green deployments, older instances can linger after most of the fleet upgrades. Weekly batch jobs, offline installations, or paused consumers that restart later may also read new data afterward.
 
-Nên điều khiển việc bật writer V2 bằng feature flag hoặc cấu hình độc lập với lần deploy reader. Khi chuyển cờ, thay đổi theo nhóm nhỏ (canary), quan sát rồi mở rộng. Không xóa trường cũ ngay trong đợt bật writer; việc đó làm mất khả năng tương thích với cả consumer chưa tìm thấy và phiên bản ứng dụng cần rollback.
+Control enabling the V2 writer via a feature flag or configuration decoupled from reader deployment. When toggling the flag, roll out to a small cohort (canary), observe, and then expand. Never delete the old field in the same wave as enabling the writer; doing so breaks compatibility for undiscovered consumers and rollback builds.
 
-### Ghi kép có kiểm soát trong MongoDB
+### Controlled Dual-Write in MongoDB
 
-Đoạn Java sau minh họa việc cập nhật cả hai đường dẫn **trong một thao tác cập nhật document**. MongoDB bảo đảm tính nguyên tử ở mức một document; điều này tránh trạng thái chỉ cập nhật một trong hai field do hai lệnh ghi rời rạc.
+The Java snippet below demonstrates updating both paths **in a single document update**. MongoDB guarantees single-document atomicity, avoiding partial states where only one field updates across two separate commands.
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -156,15 +156,15 @@ public final class UserWriter {
 }
 ```
 
-Đây là **dual-write trong một document**, phù hợp khi bản ghi có thể phải được đọc lại bởi phiên bản cũ trong thời gian chuyển tiếp. Nó không bảo đảm an toàn nếu một writer cũ còn chạy và chỉ cập nhật `fullName` sau đó. Cần ngừng hoặc nâng cấp writer cũ trước khi duy trì hai dạng đồng thời, đồng thời kiểm soát sửa đổi cạnh tranh. Với nhiều document, nhiều collection hoặc các hệ lưu trữ khác nhau, tính nguyên tử của một document không đủ để bảo đảm đồng bộ toàn cục.
+This is **single-document dual-write**, suitable when older versions may still need to read records during transition. It does not guarantee safety if an old writer remains running and updates `fullName` afterward. Shut down or upgrade old writers before maintaining both shapes concurrently, and guard against concurrent modifications. Across multiple documents, collections, or storage engines, single-document atomicity is insufficient for global synchronization.
 
-Sau khi toàn bộ consumer đều đọc được V2 và hết cửa sổ rollback về V1, writer có thể chỉ ghi `profile.displayName`; quy trình loại bỏ `fullName` được thực hiện riêng sau khi xác nhận không còn bên sử dụng.
+Once all consumers read V2 and the V1 rollback window closes, writers can switch to writing only `profile.displayName`; removing `fullName` happens separately after confirming no callers rely on it.
 
-## 5. Backfill dữ liệu cũ theo cách có thể kiểm tra
+## 5. Verifiable Backfill of Legacy Data
 
-Triển khai reader tương thích **không tự chuyển dữ liệu cũ**. Sau khi writer mới ổn định, cần backfill các document V1 còn lại sang V2 để tránh duy trì fallback vô thời hạn.
+Deploying compatible readers **does not migrate old data**. After the new writer stabilizes, backfill remaining V1 documents to V2 to avoid maintaining fallback logic forever.
 
-Ví dụ lệnh MongoDB để minh họa phép chuyển cho dữ liệu có `fullName` kiểu chuỗi, chưa có trường mới, và `profile` đang thiếu hoặc đã là object:
+Illustrative MongoDB command migrating records with a string `fullName`, missing the new field, and where `profile` is missing or already an object:
 
 ```javascript
 db.users.updateMany(
@@ -185,17 +185,17 @@ db.users.updateMany(
 );
 ```
 
-Ví dụ chỉ áp dụng khi nghiệp vụ xác nhận hai trường có cùng ngữ nghĩa và dữ liệu cũ hợp lệ. Với khối lượng lớn, nên chuyển thành các **lô nhỏ, giới hạn tốc độ, lưu checkpoint, đo tải và khả năng tiếp tục**, thay vì chạy một lượt `updateMany` trên toàn collection đang nóng. Nếu vẫn có thể xảy ra cập nhật đồng thời, backfill cần dùng điều kiện phiên bản hoặc thao tác so khớp trạng thái vừa đọc, nếu không có thể sao chép giá trị `fullName` đã cũ đè lên trường V2 mới hơn.
+This example applies only when business rules confirm both fields share identical semantics and legacy data is valid. At large scale, break it into **small, rate-limited batches with checkpoints, load telemetry, and resume capability**, rather than running a single `updateMany` across a hot collection. If concurrent updates can still occur, backfill must check version conditions or match the state just read; otherwise it could copy a stale `fullName` over a newer V2 field.
 
-Các tính chất cần đạt:
+Required properties:
 
-- **Idempotent**: chạy lại không làm hỏng bản ghi đã chuyển; chỉ điền trường mới khi còn thiếu, không ghi đè trường V2 hợp lệ.
-- **Có giới hạn và tiếp tục được**: mỗi lô ghi lại phạm vi đã xử lý, giới hạn throughput, có retry với backoff cho lỗi tạm thời.
-- **Có đối soát**: đếm bản ghi thiếu V2, bản ghi V2 lỗi, bản ghi có hai giá trị xung đột; đối chiếu trên toàn bộ tập dữ liệu hoặc mẫu có thiết kế.
-- **Có chính sách với ngoại lệ**: tên `null`, sai kiểu, dữ liệu trống hay cấu trúc `profile` bất thường được đưa vào danh sách cần sửa; không tự suy đoán thông tin.
-- **Không tạo log nhạy cảm**: dùng ID nội bộ và mã lý do phù hợp, tránh in trực tiếp họ tên hoặc dữ liệu cá nhân vào metric/log.
+- **Idempotent**: re-running does not corrupt migrated records; fills the new field only when missing, never overwriting valid V2 values.
+- **Bounded and resumable**: each batch records the processed range, caps throughput, and retries transient errors with backoff.
+- **Reconciled**: counts records missing V2, invalid V2 records, and conflicting values across the full dataset or a designed sample.
+- **Exception policy**: `null` names, wrong types, blank strings, or malformed `profile` structures go to a remediation queue; never guess values.
+- **No sensitive logs**: log internal IDs and reason codes rather than printing full names or personal data into metrics/logs.
 
-Một truy vấn theo dõi **riêng số bản ghi thiếu trường V2**:
+A query tracking **only records missing the V2 field**:
 
 ```javascript
 db.users.countDocuments({
@@ -203,26 +203,26 @@ db.users.countDocuments({
 });
 ```
 
-Số này bằng 0 chưa đủ chứng minh dữ liệu đều đúng: cần kiểm tra thêm kiểu dữ liệu, chuỗi rỗng, bản ghi xung đột, dữ liệu chưa từng được đọc và những collection/keyspace liên quan. Tương tự, `schemaVersion: 2` không chứng minh nội dung thực tế đạt hợp đồng V2.
+Reaching zero here does not prove all data is valid: you must also verify types, non-empty strings, conflicting records, unaccessed records, and related collections/keyspaces. Likewise, `schemaVersion: 2` does not prove the actual payload satisfies the V2 contract.
 
-## 6. Kiểm thử theo ma trận phiên bản và hành vi lỗi
+## 6. Testing Against a Version Matrix and Failure Behaviors
 
-Mục tiêu kiểm thử là bảo đảm hệ thống hoạt động khi **dữ liệu V1 và V2 cùng tồn tại**, đồng thời nhận diện sai lệch dữ liệu thay vì chỉ kiểm tra đường đi thành công.
+Testing aims to ensure the system works while **V1 and V2 data coexist**, while surfacing bad data rather than testing only the happy path.
 
-| Trường hợp kiểm thử | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| Chỉ có `fullName` hợp lệ | Reader mới trả về tên V1 |
-| Chỉ có `profile.displayName` hợp lệ | Reader mới trả về tên V2 |
-| Có cả hai, giá trị bằng nhau | Reader mới trả về V2; không có xung đột |
-| Có cả hai, giá trị khác nhau | Reader mới theo chính sách ưu tiên V2; phát hiện xung đột |
-| Trường mới tồn tại nhưng `null`, rỗng, sai kiểu | Báo lỗi dữ liệu; không fallback âm thầm |
-| Thiếu cả hai trường | Báo lỗi dữ liệu có kiểm soát |
-| V1 có thêm trường không liên quan | Không ảnh hưởng việc đọc tên |
-| Reader V1 gặp bản ghi ghi kép | Vẫn đọc `fullName` được |
-| Reader V1 gặp bản ghi chỉ ghi V2 | Không tương thích; dùng để xác định ngưỡng chuyển writer |
-| Writer cũ và mới cập nhật cùng người dùng | Kiểm tra mất cập nhật, ưu tiên và cơ chế concurrency |
+| Valid `fullName` only | New reader returns V1 name |
+| Valid `profile.displayName` only | New reader returns V2 name |
+| Both present, equal values | New reader returns V2; zero conflicts |
+| Both present, differing values | New reader prefers V2 per policy; conflict detected |
+| New field present as `null`, blank, or wrong type | Data error raised; no silent fallback |
+| Both fields missing | Controlled data error raised |
+| V1 has unrelated extra fields | Does not interfere with reading name |
+| V1 reader encounters dual-written record | Still reads `fullName` |
+| V1 reader encounters V2-only record | Incompatible; defines writer-switch gate |
+| Old and new writers update same user | Tests lost updates, precedence, and concurrency control |
 
-Ví dụ kiểm thử đơn vị với JUnit 5 cho chính mapper ở trên:
+JUnit 5 unit test example for the mapper above:
 
 ```java
 import org.bson.Document;
@@ -264,72 +264,72 @@ class UserDocumentMapperTest {
 }
 ```
 
-Đoạn kiểm thử minh họa ma trận quan trọng, nhưng trong hệ thống thật còn cần **integration test** với phiên bản MongoDB/driver đang dùng, contract test giữa các service, dữ liệu mẫu từ production đã loại thông tin nhạy cảm, và kiểm thử rolling deployment nơi V1/V2 cùng chạy. Đặc biệt, cần kiểm thử thao tác ghi và đọc sau cập nhật đồng thời thay vì chỉ kiểm tra mapper độc lập.
+The snippet illustrates the core matrix, while real systems also require **integration tests** against the actual MongoDB/driver version, cross-service contract tests, scrubbed production-like sample data, and rolling deployment tests with V1/V2 running concurrently. Specifically, test writes and subsequent reads under concurrent updates rather than testing the mapper in isolation.
 
-## 7. Quan sát và quyết định chuyển giai đoạn
+## 7. Observability and Phase-Transition Decisions
 
-Cần theo dõi trạng thái chuyển đổi bằng các số liệu gắn với mục tiêu cụ thể:
+Monitor transition status using metrics tied to specific questions:
 
-| Tín hiệu | Câu hỏi trả lời |
+| Signal | Question Answered |
 | --- | --- |
-| `reader_legacy_fallback_total` | Reader mới còn phải đọc V1 bao nhiêu lần? |
-| `reader_invalid_document_total` | Có bao nhiêu bản ghi không đúng hợp đồng đã thỏa thuận? |
-| `reader_field_conflict_total` | Có tình huống `fullName` và `profile.displayName` khác nhau không? |
-| `writer_v2_total` và lỗi ghi | Writer mới đã hoạt động đúng và ổn định chưa? |
-| Số bản ghi thiếu V2, sai kiểu | Backfill còn lại bao nhiêu việc? |
-| Số instance/job/consumer V1 còn hoạt động | Có thể bật V2-only hoặc xóa V1 chưa? |
-| Latency, error rate, queue lag, tải database | Quá trình chuyển đổi có ảnh hưởng SLO không? |
+| `reader_legacy_fallback_total` | How often do new readers still fall back to V1? |
+| `reader_invalid_document_total` | How many records violate the agreed contract? |
+| `reader_field_conflict_total` | Are there cases where `fullName` and `profile.displayName` diverge? |
+| `writer_v2_total` and write errors | Is the new writer working accurately and reliably? |
+| Records missing V2 / wrong type | How much backfill work remains? |
+| Active V1 instances/jobs/consumers | Can we enable V2-only or retire V1 yet? |
+| Latency, error rate, queue lag, DB load | Is the rollout impacting SLOs? |
 
-Đặt nhãn metric có cardinality thấp (phiên bản reader, loại lỗi, tên collection). Không đặt `_id`, tên người dùng hoặc payload làm nhãn. Đối với bản ghi xung đột, có thể ghi log kiểm soát truy cập với mã định danh phục vụ điều tra.
+Keep metric label cardinality low (reader version, error category, collection name). Never put `_id`, user names, or payloads in labels. For conflicting records, emit access-controlled logs with identifiers for investigation.
 
-Quyết định chuyển sang writer V2-only cần dựa trên bằng chứng: inventory consumer đã hoàn tất, không còn reader V1 nhận dữ liệu mới, khả năng rollback đã được đánh giá, lỗi đọc tương thích ở mức chấp nhận, và thử nghiệm canary không làm suy giảm SLO. Quyết định bỏ fallback V1 cần thêm xác nhận rằng backfill đã hoàn thành, không còn writer V1 và không còn dữ liệu cần đường đọc cũ. **Không suy ra việc hoàn tất migration chỉ vì metric fallback bằng 0**: có thể nhiều bản ghi cũ chưa từng được truy cập.
+Switching to a V2-only writer must be evidence-based: consumer inventory is complete, no V1 readers receive new data, rollback posture is assessed, compatibility read errors are acceptable, and canary testing shows no SLO regression. Dropping the V1 fallback additionally requires confirming backfill completion, zero remaining V1 writers, and zero data needing the old path. **Never infer migration completion solely because fallback metrics hit zero**: unaccessed historical records may still exist.
 
-## 8. Rollback khi đã có dữ liệu mới
+## 8. Rolling Back Once New Data Exists
 
-Rollback ứng dụng và rollback định dạng dữ liệu là hai công việc khác nhau:
+Application rollback and data-format rollback are separate tasks:
 
-- **Trước khi bật writer V2**: có thể quay về bản ứng dụng cũ nếu dữ liệu vẫn chỉ ở V1 và không có thay đổi hợp đồng liên quan.
-- **Khi writer đang ghi kép**: về lý thuyết reader V1 còn đọc được, nhưng phải xác nhận `fullName` được đồng bộ, writer cũ không gây lệch dữ liệu, và tính năng mới không tạo ngữ nghĩa mà reader cũ hiểu sai.
-- **Sau khi có document V2-only**: quay về reader V1 có thể gây lỗi. Phương án an toàn thường là tắt cờ ghi V2-only, giữ/khôi phục reader tương thích, sửa nguyên nhân và chỉ đổi dạng dữ liệu ngược khi có quy trình đối soát riêng.
+- **Before enabling the V2 writer**: reverting to the older build is straightforward since data remains V1-only and no contract changes broke it.
+- **While the writer dual-writes**: in theory V1 readers can still read records, provided `fullName` stayed synchronized, no old writer caused drift, and new features did not introduce semantics that V1 misinterprets.
+- **After V2-only documents exist**: reverting to a V1 reader can break. The safe option is disabling the V2-only write flag, keeping/restoring a compatible reader, fixing the bug, and reversing data formats only through a dedicated reconciliation workflow.
 
-Ví dụ về tình huống không thể khôi phục đơn giản: một bản ghi V2 chỉ chứa `profile.displayName` đã được cập nhật trong lúc `fullName` cũ không còn được duy trì. Nếu copy lại một giá trị `fullName` cũ để “rollback”, ứng dụng có thể hiển thị sai dữ liệu. Vì vậy cần định nghĩa **cửa sổ rollback** và điều kiện cho phép loại bỏ trường cũ trước khi triển khai.
+Example of a state that cannot be trivially reverted: a V2-only record updated `profile.displayName` while `fullName` was no longer maintained. Copying an old `fullName` back just to "roll back" would display stale data. Therefore, define the **rollback window** and preconditions for deleting old fields before rollout.
 
-## 9. Áp dụng nguyên tắc cho các mô hình NoSQL khác
+## 9. Applying the Principle to Other NoSQL Models
 
-Mẫu thiết kế vẫn giống nhau nhưng công cụ và rủi ro khác nhau theo storage:
+The pattern stays consistent while tooling and risks vary by storage engine:
 
-| Hệ lưu trữ | Cách mở rộng phía đọc | Điểm cần chú ý khi chuyển ghi |
+| Storage Engine | How to Expand Reads | Watchpoints When Switching Writes |
 | --- | --- | --- |
-| **MongoDB (document)** | Mapper đọc `profile.displayName`, fallback `fullName`; hỗ trợ document khác schema trong cùng collection | Ghi kép bằng một update document; backfill theo lô; đánh giá index và validation rule trước khi bỏ field cũ |
-| **Redis (key-value/hash)** | `HGET` field mới, kiểm tra sự hiện diện rồi fallback field cũ; hoặc đọc được cả hai key version | Duy trì TTL/expiration và tính nguyên tử khi cập nhật nhiều field/key; tránh key mới và cũ có tuổi thọ khác nhau |
-| **Cassandra (wide-column)** | Bổ sung cột mới, logic đọc fallback cột cũ trong thời kỳ chuyển đổi | Tránh giả định toàn bộ replica/driver đã có schema mới ngay lập tức; chú ý consistency level, TTL, tombstone và truy vấn phụ thuộc cột |
-| **Neo4j (graph)** | Mapper/Cypher đọc property mới, fallback property cũ; ví dụ `coalesce(n.displayName, n.fullName)` khi hai giá trị không `null` | `coalesce` không tự coi chuỗi rỗng là lỗi; cần xác định index, constraint và phiên bản query trước khi bỏ property |
+| **MongoDB (document)** | Mapper reads `profile.displayName`, falls back to `fullName`; mixed schemas supported per collection | Dual-write in a single document update; batch backfill; evaluate indexes and validation rules before dropping old fields |
+| **Redis (key-value/hash)** | `HGET` new field, check presence before fallback; or support reading both key versions | Preserve TTL/expiration and atomicity across fields/keys; avoid differing lifetimes between old and new keys |
+| **Cassandra (wide-column)** | Add new column; read logic falls back to old column during transition | Do not assume all replicas/drivers see new schema instantly; watch consistency levels, TTLs, tombstones, and column-dependent queries |
+| **Neo4j (graph)** | Mapper/Cypher reads new property, falls back to old, e.g., `coalesce(n.displayName, n.fullName)` when non-null | `coalesce` does not treat empty strings as errors; verify indexes, constraints, and query versions before dropping properties |
 
-Ở Redis, phân biệt `HGET` trả về không có field với field có dữ liệu rỗng; ở Cassandra, không đọc một cột mới khi schema chưa được đồng bộ trên các node cần thiết; ở Neo4j, cảnh giác với các truy vấn `MATCH` và index chỉ dựa vào property mới. Dù công nghệ nào, **tương thích của reader phải được xác nhận trên mọi đường đọc** trước khi writer tạo dữ liệu mà reader cũ không hiểu.
+In Redis, distinguish `HGET` missing-field responses from empty strings; in Cassandra, avoid reading a new column before schema propagation completes across required nodes; in Neo4j, watch `MATCH` queries and indexes targeting only the new property. Regardless of engine, **reader compatibility must be confirmed across every read path** before writers produce data unreadable by old readers.
 
-## 10. Bài thực hành: đổi cấu trúc tên người dùng trong hệ thống đang chạy
+## 10. Hands-On Lab: Restructuring User Names in a Live System
 
-Một dịch vụ Java quản lý 5 triệu tài liệu MongoDB, có API trực tuyến, job xuất báo cáo ban đêm và consumer sự kiện thay đổi hồ sơ. Nhóm muốn chuyển `fullName` thành `profile.displayName` mà không ngừng dịch vụ.
+A Java service manages 5 million MongoDB documents, serving an online API, a nightly reporting export job, and a profile-change event consumer. The team wants to move `fullName` to `profile.displayName` with zero downtime.
 
-**Yêu cầu thực hành**:
+**Lab tasks**:
 
-1. Lập inventory của ba đường đọc, mọi đường ghi và các bản deploy còn chạy. Xác định đường nào chỉ hiểu V1.
-2. Tạo mapper đọc cả V1/V2, định nghĩa cách xử lý `null`, sai kiểu, thiếu field và xung đột; chạy bộ kiểm thử trong mục 6.
-3. Deploy reader trước và giữ writer V1. Kiểm tra API, job báo cáo, consumer sự kiện đều đã nâng cấp.
-4. Bật writer mới theo canary, giữ ghi kép trong cửa sổ rollback nếu cần. Đo lỗi đọc/ghi, dữ liệu lệch và độ trễ.
-5. Backfill dữ liệu cũ theo lô, theo dõi số bản ghi thiếu V2, kiểm tra bản ghi sai cấu trúc và trường hợp cập nhật đồng thời.
-6. Chỉ sau khi đối soát xong mới đề xuất bỏ `fullName` và nhánh fallback. Ghi rõ tại sao có thể rollback hoặc tại sao phải dùng bản reader tương thích.
+1. Inventory the three read paths, all write paths, and active deployments. Identify which paths only understand V1.
+2. Build a mapper reading both V1 and V2, defining handling for `null`, wrong types, missing fields, and conflicts; run the test matrix from Section 6.
+3. Deploy readers first while keeping the V1 writer. Verify the API, reporting job, and event consumer are all upgraded.
+4. Enable the new writer via canary, retaining dual-writes for the rollback window if needed. Measure read/write errors, drift, and latency.
+5. Backfill historical records in batches, tracking counts missing V2, malformed records, and concurrent updates.
+6. Propose removing `fullName` and fallback branches only after reconciliation finishes. Document why rollback remains possible or why a compatible reader must be retained.
 
-**Tiêu chí đạt**: tất cả reader hiểu V1/V2 trước khi xuất hiện tài liệu V2-only; không có cập nhật cũ làm giá trị V2 trở nên lỗi thời; backfill có thể chạy lại; có bằng chứng về lỗi và độ phủ dữ liệu; loại bỏ V1 chỉ khi không còn phụ thuộc.
+**Pass criteria**: all readers understand V1/V2 before V2-only documents appear; no stale updates regress V2 values; backfill is re-runnable; evidence exists for errors and data coverage; V1 support is removed only after zero dependencies remain.
 
-## 11. Những lỗi triển khai cần tránh
+## 11. Deployment Mistakes to Avoid
 
-- **Bật V2-only ngay khi deploy một phần reader**: instance cũ, job định kỳ hoặc consumer chậm vẫn đọc dữ liệu mới và lỗi.
-- **Nhầm `null` với thiếu field**: fallback che giấu tài liệu V2 đã hỏng, khiến kiểm soát chất lượng không phát hiện sự cố.
-- **Để writer V1 cập nhật trong lúc reader ưu tiên V2**: cùng một hồ sơ có hai giá trị khác nhau; hiển thị dữ liệu cũ dù thao tác ghi vừa thành công.
-- **Dùng `schemaVersion` làm bảo đảm duy nhất**: nhãn phiên bản không thay thế kiểm tra field, kiểu và ngữ nghĩa thực tế.
-- **Chạy backfill hàng loạt khi dữ liệu vẫn thay đổi**: làm tăng tải và có thể tạo race condition hoặc ghi đè dữ liệu mới nếu thiếu điều kiện cập nhật.
-- **Xóa field cũ trước khi hết cửa sổ rollback**: ứng dụng cũ không còn đọc được dữ liệu, khiến rollback code trở thành một thay đổi dữ liệu phức tạp.
-- **Chỉ theo dõi tỷ lệ fallback đọc**: số 0 không chứng tỏ toàn bộ dữ liệu đã chuyển; cần quét và đối soát dữ liệu thực tế.
+- **Enabling V2-only immediately after partial reader deployment**: remaining old instances, scheduled jobs, or lagging consumers read new data and fail.
+- **Confusing `null` with a missing field**: fallback masks corrupted V2 documents, hiding data-quality incidents.
+- **Letting V1 writers mutate records while readers prefer V2**: the same profile holds two differing values, displaying stale data right after successful writes.
+- **Relying solely on `schemaVersion`**: version tags do not substitute for checking actual fields, types, and semantics.
+- **Running unthrottled bulk backfill while data mutates**: spikes load and risks race conditions or overwriting newer data without conditional updates.
+- **Dropping old fields before the rollback window closes**: older code can no longer read data, turning a code rollback into a complex data migration.
+- **Watching only read fallback rates**: zero fallbacks do not prove all records migrated; scan and reconcile the actual dataset.
 
-**Nguyên tắc cần nhớ**: mở rộng khả năng đọc trước; chỉ đổi cách ghi khi biết ai đang đọc và ai đang ghi; chuyển dữ liệu có kiểm soát; bỏ nhánh tương thích cũ khi có bằng chứng rằng không còn dữ liệu hoặc consumer phụ thuộc nó.
+**Core principle**: expand read compatibility first; switch writes only when you know every reader and writer; migrate data under control; retire legacy compatibility only with evidence that no data or consumer still depends on it.

@@ -1,145 +1,145 @@
-# Xử lý xung đột khi cùng khóa nhưng dữ liệu khác nhau
+# Handling Conflicts When Keys Match With Differing Data
 
-> **Chương:** Khử trùng lặp  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; áp dụng cho batch, streaming và xử lý phân tán, bao gồm trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Deduplication  
+> **Module:** DATA_PROCESSING — Designing pipelines for normalization, filtering, transformation, grouping, join, and aggregation with Java Collections and the Stream API; applying them to batch, streaming, and distributed processing, including state, time windows, backpressure, failures, and result verification.
 
-Một hệ thống nhận hai thông điệp có cùng `eventId = "pay-42"`. Thông điệp thứ nhất ghi số tiền **100.00**, thông điệp thứ hai ghi **120.00**. Nếu chỉ dùng `distinct()` hoặc chọn thông điệp đến trước, hệ thống có thể im lặng bỏ đi một giá trị. Nếu cộng cả hai, hệ thống đếm hai lần cùng một nghiệp vụ. Nếu chọn bản ghi đến sau, kết quả có thể thay đổi khi mạng, retry hoặc thứ tự partition thay đổi.
+A system receives two messages with the same `eventId = "pay-42"`. The first message records an amount of **100.00**, while the second records **120.00**. If you simply use `distinct()` or pick the first-arriving message, the system may silently drop one value. If you sum both, the system double-counts the same business transaction. If you keep the later-arriving record, results can shift whenever network conditions, retries, or partition ordering change.
 
-**Hai bản ghi cùng khóa chưa chắc là hai bản sao giống nhau.** Có thể đó là lần phát lại nguyên vẹn, một bản chỉnh sửa có phiên bản, lỗi từ nguồn, hoặc hai thực thể khác nhau bị gán nhầm chung khóa. Khử trùng lặp đáng tin cậy phải có **chính sách phân xử xung đột**, dấu vết quyết định và giới hạn rõ ràng về độ trễ, lưu trạng thái và tính xác định.
+**Two records sharing the same key are not necessarily identical copies.** They may be a verbatim redelivery, a versioned correction, a source bug, or two distinct entities mistakenly assigned the same key. Reliable deduplication requires a **conflict arbitration policy**, a decision audit trail, and clear bounds on latency, state retention, and determinism.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt `exact duplicate`, `semantic duplicate`, `same-key conflict` và bản sửa đổi hợp lệ (*versioned update*).
-2. Thiết kế khóa định danh và phạm vi khử trùng lặp trước khi chọn thuật toán hoặc bộ nhớ trạng thái.
-3. Lựa chọn chính sách `reject/quarantine`, ưu tiên nguồn có thẩm quyền, ưu tiên revision, merge trường có căn cứ hoặc yêu cầu đối soát thủ công.
-4. Dùng Java `record`, `Map`, `List`, `BigDecimal`, `Stream API` để gom nhóm, so sánh payload đã chuẩn hóa và tạo kết quả xác định.
-5. Giải thích vì sao `last write wins` theo thời điểm nhận thường không tái lập được, cũng như giới hạn của TTL, watermark, checkpoint và xử lý phân tán.
-6. Kiểm thử tính idempotent, độc lập thứ tự đầu vào, phân xử version và ảnh hưởng của chỉnh sửa đến join/group/aggregate.
+1. Distinguish `exact duplicate`, `semantic duplicate`, `same-key conflict`, and valid amendments (*versioned update*).
+2. Design identifying keys and deduplication scope before selecting algorithms or state storage.
+3. Choose among `reject/quarantine`, authoritative-source precedence, revision precedence, justified field-level merge, or manual reconciliation.
+4. Use Java `record`, `Map`, `List`, `BigDecimal`, and the `Stream API` to group, compare normalized payloads, and produce deterministic outcomes.
+5. Explain why arrival-time `last write wins` is usually non-reproducible, along with limitations of TTL, watermarks, checkpoints, and distributed execution.
+6. Test idempotency, input-order independence, version arbitration, and the impact of amendments on joins/grouping/aggregation.
 
-## 2. Xác định “trùng” nghĩa là gì
+## 2. Defining What “Duplicate” Means
 
-Trước khi loại bản ghi, cần thống nhất **identity** (dữ liệu xác định cùng một thực thể hoặc một sự kiện) và **payload** (các trường mang nội dung nghiệp vụ). Với sự kiện thanh toán, `eventId` có thể là định danh duy nhất của một sự kiện; với trạng thái đơn hàng, `orderId` có thể biểu thị *một thực thể thay đổi theo nhiều revision*. Hai trường hợp cần chính sách khác nhau.
+Before dropping records, agree on **identity** (fields identifying the same entity or event) and **payload** (fields carrying business content). For a payment event, `eventId` may uniquely identify an event; for order status, `orderId` may represent *an entity evolving across multiple revisions*. Both cases require different policies.
 
-| Trường hợp | Ví dụ theo cùng `eventId` | Diễn giải | Quyết định thường phù hợp |
+| Case | Example With Same `eventId` | Interpretation | Usually Appropriate Decision |
 | --- | --- | --- | --- |
-| Lặp nguyên vẹn | `rev=1, amount=100` xuất hiện hai lần, mọi trường liên quan bằng nhau | Retry hoặc phát lại đúng một phiên bản | Chỉ tính một lần, tăng metric duplicate |
-| Lặp tương đương về ngữ nghĩa | `" 100.0 "` và `"100.00"` cùng tiền tệ và chính sách số thập phân | Biểu diễn thô khác nhau nhưng chuẩn hóa thành cùng payload | Có thể xem là duplicate **sau chuẩn hóa hợp lệ** |
-| Xung đột cùng revision | `rev=1, amount=100` và `rev=1, amount=120` | Hai giá trị mâu thuẫn cho cùng khóa và cùng phiên bản | Quarantine/đối soát, hoặc chính sách nguồn tin cậy đã định |
-| Sửa đổi có phiên bản | `rev=1, amount=100` và `rev=2, amount=120` | Sự kiện có phiên bản mới hơn theo hợp đồng | Nếu revision có ý nghĩa và đáng tin, rev 2 thay rev 1 |
-| Trùng khóa giả | Hai tenant cùng có `eventId="42"` | Khóa thiết kế thiếu phạm vi | Dùng khóa tổng hợp (`tenantId`, `eventId`), không loại bản ghi |
-| Bản ghi đến muộn | Rev 1 đến sau rev 2 | Thứ tự nhận không phản ánh thứ tự phiên bản | Không thay rev 2 bằng rev 1 vì đến muộn |
+| Verbatim repeat | `rev=1, amount=100` appears twice, all relevant fields equal | Retry or replay of one exact version | Count once, increment duplicate metric |
+| Semantically equivalent repeat | `" 100.0 "` and `"100.00"` with same currency and decimal policy | Different raw forms normalizing to identical payload | Can treat as duplicate **after valid normalization** |
+| Same-revision conflict | `rev=1, amount=100` and `rev=1, amount=120` | Two conflicting values for same key and version | Quarantine/reconcile, or apply defined authoritative-source policy |
+| Versioned amendment | `rev=1, amount=100` and `rev=2, amount=120` | Event has newer version per contract | If revision is meaningful and reliable, rev 2 replaces rev 1 |
+| False key collision | Two tenants both have `eventId="42"` | Under-scoped key design | Use composite key (`tenantId`, `eventId`), do not drop record |
+| Late-arriving record | Rev 1 arrives after rev 2 | Arrival order does not match version order | Do not replace rev 2 with rev 1 due to late arrival |
 
-**Không nên định nghĩa khóa khử trùng lặp bằng tất cả các trường payload.** Nếu dùng khóa `(eventId, amount)`, hai bản ghi có cùng `eventId` nhưng amount khác sẽ biến thành hai khóa riêng và không bao giờ bị phát hiện là xung đột. Ngược lại, dùng mỗi `customerId` cho tất cả giao dịch của khách hàng sẽ loại nhầm những giao dịch hợp lệ.
+**Do not define the deduplication key using all payload fields.** If you use `(eventId, amount)` as the key, two records sharing `eventId` with different amounts turn into two distinct keys and will never be detected as a conflict. Conversely, using only `customerId` across all customer transactions mistakenly drops legitimate transactions.
 
-### Khóa theo sự kiện hay khóa theo thực thể?
+### Event-Keyed vs. Entity-Keyed?
 
-- **Sự kiện bất biến:** một `eventId` phải gắn với một payload duy nhất. Cùng ID nhưng payload khác là lỗi hoặc vi phạm hợp đồng; chỉ cho thay nếu có cơ chế sửa đổi tường minh.
-- **Thực thể có phiên bản:** `orderId` có nhiều trạng thái `revision`. Cùng `(orderId, revision)` nhưng payload khác là xung đột; revision lớn hơn có thể thay trạng thái cũ khi nguồn bảo đảm version tăng.
-- **Lệnh yêu cầu (command):** `idempotencyKey` giúp xử lý lặp thao tác gửi lệnh. Cùng key nhưng nội dung lệnh khác cần trả lỗi xung đột, thay vì âm thầm nhận như cùng yêu cầu.
+- **Immutable events:** one `eventId` must bind to a single payload. Same ID with a differing payload is an error or contract violation; permit replacement only via an explicit amendment mechanism.
+- **Versioned entities:** `orderId` has multiple `revision` states. Same `(orderId, revision)` with differing payloads is a conflict; a higher revision can replace older state when the source guarantees increasing versions.
+- **Commands:** `idempotencyKey` enables safely retrying command submissions. Same key with differing command parameters must return a conflict error instead of silently accepting it as the same request.
 
-Quyền ưu tiên của nguồn phát, khả năng tái sử dụng ID, phạm vi tenant, thứ tự sequence và thời hạn lưu trạng thái là **một phần của hợp đồng dữ liệu**, không phải chi tiết triển khai tùy ý.
+Source precedence, ID reuse rules, tenant scope, sequence ordering, and state retention duration are **part of the data contract**, not arbitrary implementation details.
 
-## 3. Chuẩn hóa trước khi so sánh, nhưng không làm mất ý nghĩa
+## 3. Normalize Before Comparing, Without Losing Meaning
 
-So sánh chuỗi thô thường tạo xung đột giả:
+Raw string comparisons frequently produce false conflicts:
 
 ```text
 Raw A: eventId=" pay-42 ", region=" hcm ", amount="100.0"
 Raw B: eventId="pay-42",   region="HCM",   amount="100.00"
 
-Nếu hợp đồng cho phép:
+If contract permits:
   eventId -> strip
-  region  -> trim, uppercase, ánh xạ alias theo bảng chuẩn
-  amount  -> BigDecimal với scale=2, cùng đơn vị tiền
+  region  -> trim, uppercase, map aliases via standard table
+  amount  -> BigDecimal with scale=2, same currency unit
 
 Canonical A == Canonical B
-=> Hai bản phát cùng nội dung nghiệp vụ, có thể xử lý như duplicate.
+=> Two deliveries carry identical business content, treatable as duplicate.
 ```
 
-Việc chuẩn hóa phải dựa trên metadata nguồn. Các trường hợp sau **không tự suy đoán**:
+Normalization must rely on source metadata. **Never guess** in these cases:
 
-- `"00123"` và `"123"` có thể là hai ID khác nhau; parse thành số sẽ xóa số 0 đầu.
-- `"1,250"` có thể là 1.250 hoặc 1250 tùy locale; cần định nghĩa nguồn rõ ràng.
-- `100 USD` và `100 VND` không tương đương; nếu quy đổi tiền, phải cố định tỷ giá/thời điểm/quy tắc làm tròn.
-- `null` và `0` khác nhau; một trường thiếu không thể biến thành 0 để khiến hai payload bằng nhau.
-- Timestamp cùng thời điểm có thể biểu diễn bằng hai offset khác nhau; so sánh theo `Instant` nếu hợp đồng trường là thời điểm tuyệt đối, nhưng cần giữ thông tin địa phương khi nghiệp vụ dựa vào giờ địa phương.
-- Việc đổi chữ hoa/chữ thường của mã chỉ an toàn khi namespace định nghĩa chúng tương đương.
+- `"00123"` and `"123"` may be distinct IDs; parsing as a number strips leading zeros.
+- `"1,250"` can mean `1.250` or `1250` depending on locale; define the source explicitly.
+- `100 USD` and `100 VND` are not equivalent; if converting currencies, fix exchange rate, timestamp, and rounding rules.
+- `null` and `0` differ; a missing field cannot be turned into `0` to make two payloads match.
+- Timestamps representing the same instant may carry different offsets; compare as `Instant` if the contract defines an absolute instant, while retaining local time info if business rules rely on local wall time.
+- Changing case on codes is safe only when the namespace defines them as equivalent.
 
-Khi có nguồn tham chiếu, phải cố định `schemaVersion`, `normalizationRuleVersion` và dữ liệu đối chiếu. Nếu hai node dùng hai bảng alias khác nhau, một cặp bản ghi có thể bị coi là duplicate ở node này và conflict ở node kia.
+When reference data is involved, pin `schemaVersion`, `normalizationRuleVersion`, and lookup snapshots. If two nodes use different alias tables, one node may classify a pair of records as a duplicate while another classifies it as a conflict.
 
-### So sánh payload và so sánh byte
+### Payload Comparison vs. Byte Comparison
 
-So sánh JSON/text theo byte có thể coi hai object tương đương là khác vì thứ tự trường, khoảng trắng hoặc cách biểu diễn số. Dùng `record` với các trường đã parse/chuẩn hóa giúp tạo **equality có ngữ nghĩa**; nhưng cần chú ý `BigDecimal.equals` phân biệt scale (`100.0` khác `100.00`). Nếu miền nghiệp vụ cho phép hai biểu diễn ấy tương đương, chuẩn hóa scale hoặc xác định chính sách so sánh bằng `compareTo` nhất quán.
+Byte-level comparison of JSON/text can treat two equivalent objects as different due to field ordering, whitespace, or number formatting. Using a `record` with parsed/normalized fields provides **semantic equality**; still, watch out that `BigDecimal.equals` distinguishes scale (`100.0` differs from `100.00`). If the business domain treats those representations as equivalent, normalize scale or compare consistently with `compareTo`.
 
-Hash hoặc fingerprint payload có thể tăng tốc phát hiện bản sao, nhưng **cùng hash không phải bằng chứng tuyệt đối hai payload bằng nhau** vì va chạm có thể xảy ra. Nếu tính đúng đắn quan trọng, kiểm tra nội dung canonical hoặc dùng cơ chế có chính sách xử lý va chạm và rủi ro được chấp thuận.
+Payload hashes or fingerprints can accelerate duplicate detection, yet **matching hashes are not absolute proof of equal payloads** because collisions can occur. When correctness is critical, verify canonical content or establish collision-handling policies with accepted risk.
 
-## 4. Các chính sách xử lý xung đột
+## 4. Conflict Resolution Policies
 
-Không có một chính sách tốt cho mọi cột và nguồn dữ liệu.
+No single policy fits every column and data source.
 
-| Chính sách | Khi nên dùng | Rủi ro hoặc điều kiện |
+| Policy | When to Use | Risks or Conditions |
 | --- | --- | --- |
-| **Quarantine** toàn bộ khóa mâu thuẫn | Cần độ chính xác cao; chưa biết bản nào đúng | Giảm độ phủ dữ liệu, cần quy trình đối soát và backfill |
-| **Reject** bản cập nhật mâu thuẫn | Một key/revision đã được ghi nhận không được thay nội dung | Cần phản hồi lỗi đến nguồn, giữ audit |
-| **Revision lớn nhất thắng** | Revision do nguồn có thẩm quyền cấp, tăng đơn điệu trên từng key | Rev không đáng tin hoặc nhiều writer độc lập khiến “max” sai |
-| **Ưu tiên nguồn** (*source precedence*) | Có bảng phân cấp nguồn authoritative theo loại trường | Cần giải quyết khi hai bản cùng cấp và ghi version quy tắc |
-| **Event time / sequence** | Có quy tắc “sự kiện mới nhất” rõ và khóa tie-break nhất quán | Clock skew, cùng timestamp, eventTime không nhất thiết là revision |
-| **Merge theo từng trường** | Các nguồn là chủ sở hữu hợp pháp của những trường khác nhau | Không được merge một cách tùy tiện làm ra trạng thái chưa từng tồn tại |
-| **Chọn đại diện cố định** | Hệ thống chấp nhận một luật tie-break (ví dụ ID nguồn) theo hợp đồng | Tính xác định **không chứng minh** đại diện được chọn là đúng |
-| **Last write wins theo processing time** | Chỉ khi nghiệp vụ thực sự chọn bản được hệ thống ghi gần nhất và chấp nhận biến động | Retry, backlog và lịch chạy khác nhau có thể đổi kết quả |
+| **Quarantine** entire conflicting key | High accuracy required; unclear which copy is right | Reduces data coverage, requires reconciliation and backfill workflows |
+| **Reject** conflicting update | Once recorded, a key/revision cannot change content | Must return error feedback to source and keep audit trail |
+| **Highest revision wins** | Revisions issued by authoritative source, monotonic per key | Unreliable revisions or multiple independent writers break “max” |
+| **Source precedence** | Clear hierarchy of authoritative sources per field category | Must resolve ties at same precedence and version rules |
+| **Event time / sequence** | Clear “latest event” rule with consistent tie-breaker | Clock skew, identical timestamps, `eventTime` may not equal revision |
+| **Field-level merge** | Different sources legitimately own different fields | Must not arbitrarily merge into a state that never existed |
+| **Deterministic representative** | System accepts a contract-approved tie-breaker (e.g., source ID) | Determinism **does not prove** the chosen representative is correct |
+| **Last write wins by processing time** | Only when business genuinely wants last-written record and accepts variance | Retries, backlogs, and run schedules can change results |
 
-**Cảnh báo về “newest”:** `eventTime`, `ingestedAt`, `processedAt`, `updatedAt` và `revision` không đồng nghĩa. Rev 2 có thể đến sau hoặc trước rev 1; event time có thể không thay đổi khi sửa lỗi. Nếu yêu cầu “bản sửa đổi cuối cùng”, hãy dựa trên **revision/sequence có hợp đồng**, không dựa vào “thông điệp nào đến cuối”.
+**Warning on “newest”:** `eventTime`, `ingestedAt`, `processedAt`, `updatedAt`, and `revision` are not synonymous. Rev 2 can arrive before or after rev 1; event time may stay unchanged during bug fixes. If “latest revision” is required, rely on a **contracted revision/sequence**, not “whichever message arrived last.”
 
-### Một chính sách cụ thể để học và kiểm chứng
+### A Concrete Policy to Study and Verify
 
-Bài này sử dụng quy tắc:
+This lesson uses the following rule set:
 
-1. Khóa nghiệp vụ là `eventId` (giả định duy nhất trong phạm vi dữ liệu minh họa).
-2. Mỗi `revision` là một phiên bản trạng thái, tăng đơn điệu do nguồn cấp.
-3. Với cùng `(eventId, revision)`, payload canonical bằng nhau là duplicate.
-4. Với cùng `(eventId, revision)` nhưng payload canonical khác nhau, đánh dấu conflict và **quarantine toàn bộ key**. Không chọn ngẫu nhiên.
-5. Nếu mọi revision của key không xung đột, chọn revision lớn nhất.
-6. Kết quả ghi nhận duplicate, conflict, trạng thái accepted và phiên bản quy tắc để có thể replay.
+1. Business key is `eventId` (assumed unique within the illustrative dataset).
+2. Each `revision` is a state version, monotonically increasing from the source.
+3. For the same `(eventId, revision)`, equal canonical payloads are duplicates.
+4. For the same `(eventId, revision)` with differing canonical payloads, mark a conflict and **quarantine the entire key**. Do not pick arbitrarily.
+5. If all revisions of a key are conflict-free, select the highest revision.
+6. Output records duplicates, conflicts, accepted state, and rule version to support replay.
 
-Đây là lựa chọn **bảo thủ**: một mâu thuẫn ở revision cũ cũng khiến key bị cô lập, dù đã có revision mới. Trong hệ thống thực tế có thể cho phép nguồn có thẩm quyền giải quyết lịch sử hoặc cách ly riêng một revision, nhưng phải viết lại quy tắc đó trước khi triển khai.
+This is a **conservative** choice: a conflict even on an older revision isolates the key despite a newer revision existing. Production systems may allow an authoritative source to resolve history or isolate only one revision, provided that rule is documented before implementation.
 
-## 5. Sơ đồ quyết định
+## 5. Decision Diagram
 
 ```mermaid
 flowchart TD
-    A["Nhận bản ghi + nguồn + version"] --> B["Parse và normalize key/payload"]
-    B --> C{"Key và payload hợp lệ?"}
-    C -->|Không| Q["INVALID -> quarantine / reject"]
-    C -->|Có| D["Tra trạng thái theo key + revision"]
-    D --> E{"Đã có cùng revision?"}
-    E -->|Chưa| F["Thêm candidate revision"]
-    E -->|Rồi| G{"Payload canonical bằng nhau?"}
-    G -->|Có| H["DUPLICATE -> tăng metric"]
-    G -->|Không| I["CONFLICT -> lưu các bản khác nhau"]
-    F --> J{"Toàn key có conflict?"}
+    A["Receive record + source + version"] --> B["Parse and normalize key/payload"]
+    B --> C{"Valid key and payload?"}
+    C -->|No| Q["INVALID -> quarantine / reject"]
+    C -->|Yes| D["Lookup state by key + revision"]
+    D --> E{"Same revision already present?"}
+    E -->|No| F["Add revision candidate"]
+    E -->|Yes| G{"Canonical payloads equal?"}
+    G -->|Yes| H["DUPLICATE -> increment metric"]
+    G -->|No| I["CONFLICT -> store distinct variants"]
+    F --> J{"Any conflict across key?"}
     H --> J
     I --> K["Quarantine key + audit"]
-    J -->|Có| K
-    J -->|Không| L["Chọn revision lớn nhất"]
-    L --> M["Xuất snapshot accepted"]
-    K --> N["Đối soát / sửa nguồn / backfill"]
+    J -->|Yes| K
+    J -->|No| L["Select highest revision"]
+    L --> M["Emit accepted snapshot"]
+    K --> N["Reconcile / fix source / backfill"]
 ```
 
-Điểm cần lưu ý: sơ đồ trên diễn tả **quyết định logic trên dữ liệu đã thu thập**. Với streaming, trạng thái có thể thay đổi khi nhận thêm bản ghi. Không thể coi đầu ra đã công bố là vĩnh viễn chính xác nếu sau đó một bản ghi cùng revision nhưng khác payload xuất hiện. Khi đó cần hợp đồng thu hồi, hiệu chỉnh hoặc đánh dấu bản ghi đã công bố là xung đột.
+Important note: the diagram depicts **logical decisions over collected data**. In streaming, state can change as additional records arrive. Already-published outputs cannot be assumed permanently final if a conflicting record for the same revision arrives later. In that case, a contract must exist to retract, amend, or flag published outputs as conflicting.
 
-## 6. Java 17: phát hiện xung đột mà không phụ thuộc thứ tự đầu vào
+## 6. Java 17: Order-Independent Conflict Detection
 
-Ví dụ sau xử lý một batch chứa sự kiện giao dịch có `eventId`, `revision`, `region`, `amount` và `eventTime`. Giả định:
+The following example processes a batch of transaction events containing `eventId`, `revision`, `region`, `amount`, and `eventTime`. Assumptions:
 
-- `eventId` chỉ duy nhất một sự kiện trong batch; `revision >= 1`.
-- `region` chỉ nhận `HCM` hoặc `HN` sau quy tắc chuẩn hóa minh họa.
-- `amount` dùng dấu chấm thập phân, không âm, tối đa hai chữ số thập phân có ý nghĩa; không tự đổi đơn vị hoặc locale.
-- `eventTime` là timestamp ISO-8601 biểu thị `Instant`; dùng như một phần payload, **không** dùng làm revision.
-- Dữ liệu sai định dạng làm ví dụ **fail-fast**. Trong pipeline sản xuất có thể chuyển từng bản ghi sai sang luồng lỗi và tiếp tục xử lý bản hợp lệ.
+- `eventId` uniquely identifies one event within the batch; `revision >= 1`.
+- `region` accepts only `HCM` or `HN` under the illustrative normalization rules.
+- `amount` uses a decimal point, is non-negative, and has at most two significant decimal places; no automatic unit or locale conversion.
+- `eventTime` is an ISO-8601 timestamp representing `Instant`; part of the payload, **not** used as revision.
+- Malformed data triggers **fail-fast** in this example. Production pipelines can route invalid records to an error stream and continue processing valid ones.
 
-Đoạn mã dưới đây có thể đặt vào `DedupConflictDemo.java` và chạy với Java 17+.
+The code below can be saved as `DedupConflictDemo.java` and run on Java 17+.
 
 ```java
 import java.math.BigDecimal;
@@ -165,7 +165,7 @@ public class DedupConflictDemo {
         String eventTime
     ) {}
 
-    // Payload là giá trị canonical; không chứa các biến phụ thuộc lần nhận.
+    // Payload is canonical; holds no delivery-dependent fields.
     record Payload(String region, BigDecimal amount, Instant eventTime) {}
 
     record Event(String eventId, long revision, Payload payload) {}
@@ -208,7 +208,7 @@ public class DedupConflictDemo {
             throw new IllegalArgumentException("Invalid decimal format");
         }
 
-        // Từ chối chữ số vượt độ chính xác cent có ý nghĩa.
+        // Reject digits beyond meaningful cent precision.
         BigDecimal amount = new BigDecimal(amountText)
             .setScale(2, RoundingMode.UNNECESSARY);
 
@@ -223,8 +223,8 @@ public class DedupConflictDemo {
     static Result resolve(List<Raw> rawEvents) {
         Objects.requireNonNull(rawEvents, "rawEvents");
 
-        // TreeMap giúp duyệt key/revision có thứ tự xác định;
-        // mọi revision của một key vẫn được kiểm tra, không chỉ revision mới.
+        // TreeMap gives deterministic key/revision iteration;
+        // every revision of a key is checked, not just the latest one.
         Map<String, NavigableMap<Long, List<Event>>> byKey =
             new TreeMap<>();
 
@@ -254,15 +254,15 @@ public class DedupConflictDemo {
             for (var revisionEntry : versions.entrySet()) {
                 List<Event> occurrences = revisionEntry.getValue();
 
-                // Record equality ở Payload dựa trên dữ liệu đã chuẩn hóa.
+                // Record equality on Payload relies on normalized data.
                 List<Payload> variants = occurrences.stream()
                     .map(Event::payload)
                     .distinct()
                     .sorted(payloadOrder)
                     .toList();
 
-                // Mỗi lần lặp chính xác thêm vượt quá một bản cho
-                // mỗi payload canonical được tính là duplicate.
+                // Each exact repeat beyond one copy per canonical
+                // payload counts as a duplicate.
                 duplicateCount += occurrences.size() - variants.size();
 
                 if (variants.size() > 1) {
@@ -273,8 +273,8 @@ public class DedupConflictDemo {
                 }
             }
 
-            // Chính sách bảo thủ: có conflict ở bất kỳ revision
-            // nào thì không xuất bản winner cho key này.
+            // Conservative policy: conflict at any revision
+            // suppresses publishing a winner for this key.
             if (!hasConflict) {
                 var latestRevision = versions.lastEntry();
                 accepted.put(key, latestRevision.getValue().get(0));
@@ -291,13 +291,13 @@ public class DedupConflictDemo {
             new Raw("pay-42", 1, "HCM", "100.00",
                     "2026-11-29T01:00:00Z"), // canonical duplicate
             new Raw("pay-42", 2, "HCM", "120.00",
-                    "2026-11-29T01:00:00Z"), // revision mới
+                    "2026-11-29T01:00:00Z"), // new revision
             new Raw("pay-99", 1, "HN", "20.00",
                     "2026-11-29T01:05:00Z"),
             new Raw("pay-99", 1, "HN", "25.00",
-                    "2026-11-29T01:05:00Z"), // conflict cùng revision
+                    "2026-11-29T01:05:00Z"), // same-revision conflict
             new Raw("pay-07", 1, "HN", "0",
-                    "2026-11-29T01:10:00Z") // 0 là giá trị thật
+                    "2026-11-29T01:10:00Z") // 0 is a valid value
         );
 
         Result first = resolve(input);
@@ -309,7 +309,7 @@ public class DedupConflictDemo {
             throw new AssertionError("Wrong conflict resolution: " + first);
         }
 
-        // Đảo thứ tự đầu vào không thay đổi kết quả cùng chính sách.
+        // Reversing input order does not alter output under the same policy.
         List<Raw> reversed = new ArrayList<>(input);
         Collections.reverse(reversed);
         Result second = resolve(reversed);
@@ -325,18 +325,18 @@ public class DedupConflictDemo {
 }
 ```
 
-Kết quả có ý nghĩa:
+Meaningful outcomes:
 
-- `pay-42`: một bản trùng canonical ở revision 1 được đếm một lần; revision 2 hợp lệ trở thành trạng thái hiện hành với amount 120.00.
-- `pay-99`: hai payload khác nhau trong **cùng revision 1**, được lưu vào danh sách conflict; không xuất bản winner.
-- `pay-07`: amount bằng 0 là giá trị hợp lệ, không bị coi là thiếu hay duplicate.
-- `resolve(input)` và `resolve(reversed)` tương đương theo `Result.equals`. Danh sách conflict được duyệt theo khóa/revision và các biến thể payload cũng được sắp theo thứ tự xác định.
+- `pay-42`: one canonical duplicate at revision 1 is counted once; valid revision 2 becomes current state with amount `120.00`.
+- `pay-99`: two different payloads at **the same revision 1** are recorded in the conflict list; no winner is published.
+- `pay-07`: amount `0` is a valid value, not treated as missing or duplicate.
+- `resolve(input)` and `resolve(reversed)` are equivalent under `Result.equals`. Conflicts are traversed in key/revision order and payload variants are sorted deterministically.
 
-**Chú ý:** `Map.copyOf` tạo map không sửa được nhưng **không cam kết thứ tự duyệt**. Ví dụ kiểm tra bằng khóa và equality, không dựa vào thứ tự khi in `keySet()`. Nếu sink yêu cầu đầu ra có thứ tự, hãy tạo/sắp danh sách theo khóa riêng tại ranh giới xuất.
+**Note:** `Map.copyOf` produces an unmodifiable map yet **does not guarantee iteration order**. The example checks by key and equality rather than relying on print order of `keySet()`. If a sink needs ordered output, build/sort a list by key at the output boundary.
 
-### Vì sao cách viết này an toàn hơn “ghi đè trong Map”?
+### Why Is This Approach Safer Than “Overwriting in a Map”?
 
-Một cách dễ viết nhưng nguy hiểm:
+An easy-to-write but dangerous pattern:
 
 ```java
 Map<String, Event> latest = new HashMap<>();
@@ -345,37 +345,37 @@ for (Event event : events) {
 }
 ```
 
-Nếu cùng `pay-42` có amount 100 và 120, vòng lặp chọn bản cuối theo thứ tự đọc. Khi đảo thứ tự batch, kết quả khác. Cách dùng `Map.put` còn khiến xung đột biến mất khỏi báo cáo nếu không có audit. Ở ví dụ chính, tất cả phiên bản/candidate được so sánh trước khi đưa ra quyết định và thứ tự lặp không làm thay đổi winner.
+If `pay-42` appears with amounts `100` and `120`, the loop picks whichever came last in read order. Reordering the batch yields a different result. Using `Map.put` also makes conflicts vanish from reports without any audit trail. In the main example, all revisions/candidates are inspected before making a decision, and iteration order never alters the winner.
 
-`distinct()` trên `Event` cũng không thay thế quy tắc phân xử: một record khác amount sẽ không bằng nhau và cả hai có thể còn trong tập kết quả; nếu chỉ dùng `eventId` để tạo key set thì một bản ghi sẽ bị bỏ mà không biết nội dung bị bỏ có mâu thuẫn hay không.
+`distinct()` on `Event` also cannot replace arbitration rules: records with different amounts are unequal and both remain in the output; using only `eventId` as a key set silently drops a record without knowing whether its content conflicted.
 
-## 7. Thiết kế đầu ra: quyết định phải truy vết được
+## 7. Designing Outputs: Decisions Must Be Traceable
 
-Không chỉ trả một danh sách “sau khử trùng lặp”. Mỗi quyết định nên có metadata phù hợp:
+Do not return merely a “post-dedup list.” Every decision should carry appropriate metadata:
 
-| Trường | Ví dụ | Tác dụng |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| `identityKey` | `(tenantA, pay-42)` | Xác định phạm vi nghiệp vụ |
-| `revision` / `sourceSequence` | `2` | Phân biệt bản cập nhật và bản cũ |
-| `decision` | `ACCEPTED`, `DUPLICATE`, `CONFLICT`, `SUPERSEDED`, `INVALID` | Giải thích số lượng bản ghi bị giữ/loại |
-| `canonicalPayload` hoặc fingerprint | `HCM/120.00/time` | Đối chiếu payload mà không phụ thuộc chuỗi thô |
-| `sourceId` và vị trí nguồn | topic, partition, offset, file và dòng | Truy nguyên thông điệp gây tranh chấp |
-| `ruleVersion` | `dedup-revision-v1` | Tái tạo quyết định sau khi thay logic |
-| `firstSeenAt` / `lastSeenAt` | Timestamp tiếp nhận | Phân tích độ trễ và retry; không mặc định dùng để chọn winner |
-| `resolutionReason` | `same-revision-different-payload` | Phục vụ điều tra và quarantine |
-| `resolvedBy` / nguồn có thẩm quyền | `customer-ledger-v3` | Chứng cứ khi một conflict được giải quyết |
+| `identityKey` | `(tenantA, pay-42)` | Defines business scope |
+| `revision` / `sourceSequence` | `2` | Distinguishes updates from stale records |
+| `decision` | `ACCEPTED`, `DUPLICATE`, `CONFLICT`, `SUPERSEDED`, `INVALID` | Explains why records were kept/dropped |
+| `canonicalPayload` or fingerprint | `HCM/120.00/time` | Reconciles payloads without depending on raw strings |
+| `sourceId` and source position | topic, partition, offset, file and line | Traces disputed messages |
+| `ruleVersion` | `dedup-revision-v1` | Reproduces decisions after logic changes |
+| `firstSeenAt` / `lastSeenAt` | Receipt timestamps | Analyzes latency and retries; never used by default to pick winner |
+| `resolutionReason` | `same-revision-different-payload` | Supports investigation and quarantine |
+| `resolvedBy` / authoritative source | `customer-ledger-v3` | Evidence when a conflict is resolved |
 
-Trong các hệ thống nhạy cảm, không nhất thiết log toàn bộ payload thô. Có thể lưu phiên bản đã kiểm soát truy cập, fingerprint và con trỏ đến bản gốc; việc ghi log phải phù hợp thời hạn lưu và chính sách bảo vệ dữ liệu.
+In sensitive systems, you do not need to log entire raw payloads. Store access-controlled versions, fingerprints, and pointers to originals; logging must adhere to retention windows and data-protection policies.
 
-### Không tạo dữ liệu “lai” bằng cách merge tùy tiện
+### Do Not Create “Hybrid” Data by Arbitrary Merging
 
-Ví dụ một thông điệp ghi `status = PAID, amount = 100`, thông điệp khác cùng revision ghi `status = CANCELLED, amount = 120`. Lấy `status` từ bản thứ nhất và `amount` từ bản thứ hai sẽ tạo ra trạng thái mà **không nguồn nào xác nhận**.
+Suppose one message says `status = PAID, amount = 100`, while another at the same revision says `status = CANCELLED, amount = 120`. Taking `status` from the first and `amount` from the second invents a state that **no source ever confirmed**.
 
-Merge theo trường chỉ hợp lệ khi có hợp đồng rõ ai là chủ sở hữu từng field, thứ tự cập nhật, tính nguyên tử giữa các field và cách giải quyết thông tin chưa có. Nếu các trường có ràng buộc cùng thay đổi (ví dụ `amount` phải đi với `currency` hoặc `invoiceVersion`), phải giữ chúng như một đơn vị.
+Field-level merging is valid only under an explicit contract specifying field ownership, update order, atomicity across coupled fields, and handling of absent values. If fields must change together (e.g., `amount` coupled with `currency` or `invoiceVersion`), keep them as a single unit.
 
-## 8. Batch: giải quyết xung đột khi đọc từ nhiều file/nguồn
+## 8. Batch: Resolving Conflicts When Reading Multiple Files/Sources
 
-Trong batch, có thể thu thập toàn bộ candidate theo khóa trước khi xác định winner. Với tập dữ liệu hữu hạn:
+In batch processing, all candidates for a key can be collected before determining a winner. Over a finite dataset:
 
 ```text
 read files / DB
@@ -383,167 +383,167 @@ read files / DB
   -> canonicalize identity & payload
   -> group by (business key, revision)
   -> classify duplicate / conflict
-  -> resolve revisions theo chính sách
+  -> resolve revisions per policy
   -> accepted + quarantine + metrics
   -> join / group / aggregate
 ```
 
-**Không cần sắp xếp toàn bộ batch chỉ để lấy “bản cuối được đọc”**. Thứ tự file, thứ tự SQL không có `ORDER BY` và lịch thực thi nhiều worker có thể thay đổi. Nếu dùng `max(revision)`, yêu cầu revision có quan hệ thứ tự nghiệp vụ thực sự. Nếu có hai nguồn khác nhau cập nhật cùng một entity, phải biết nguồn nào có thẩm quyền hoặc cách so sánh phiên bản liên nguồn.
+**Do not sort the entire batch just to pick “the last record read.”** File order, SQL queries without `ORDER BY`, and multi-worker scheduling can vary. When using `max(revision)`, revisions must reflect true business ordering. When two distinct sources update the same entity, specify which source is authoritative or how cross-source versions compare.
 
-Một chiến lược kiểm chứng batch:
+A batch verification strategy:
 
-1. Cố định tập input và phiên bản quy tắc.
-2. Chạy chính sách resolve.
-3. Hoán vị input, chia thành nhiều phần rồi ghép lại theo các thứ tự khác nhau.
-4. So sánh tập accepted, tập conflict và metric theo **khóa/ngữ nghĩa**, không theo thứ tự duyệt map.
-5. Đối soát những key conflict với dữ liệu gốc và nguyên nhân.
+1. Lock the input set and rule version.
+2. Run the resolution policy.
+3. Permute inputs, split into chunks, and recombine in different orders.
+4. Compare accepted sets, conflict sets, and metrics by **key/semantics**, not map iteration order.
+5. Reconcile conflicting keys against raw sources and root causes.
 
-Với batch rất lớn, gom tất cả vào `Map<String, List<Event>>` có thể vượt bộ nhớ. Khi đó phân vùng theo khóa, sort ngoại bộ hoặc dùng cơ sở dữ liệu lưu trung gian. Nhưng cơ chế phân vùng vẫn phải đưa **mọi candidate có thể xung đột của cùng key** đến cùng quy trình phân xử, hoặc có bước merge state nhất quán.
+For huge batches, collecting everything into `Map<String, List<Event>>` can exceed memory. Partition by key, use external sort, or use an intermediate database. Still, partitioning must route **all potentially conflicting candidates of the same key** to the same arbiter, or perform a consistent state-merge step.
 
-## 9. Streaming: trạng thái, đến trễ và TTL
+## 9. Streaming: State, Late Arrivals, and TTL
 
-Trong streaming, không thể đợi “toàn bộ dữ liệu” vì luồng có thể vô hạn. Một keyed operator thường giữ state:
+In streaming, you cannot wait for “all data” because streams can be unbounded. A keyed operator typically holds state:
 
 ```text
 Key = (tenantId, eventId)
 State:
   seen revisions + canonical payload(s)
-  highest accepted revision (nếu không conflict)
+  highest accepted revision (if conflict-free)
   conflict status + reason
   expiry / last-event metadata
   source offset / checkpoint reference
 
 New event
   -> canonicalize
-  -> tra state theo key/revision
-  -> duplicate? conflict? revision mới?
-  -> cập nhật state/checkpoint
-  -> phát decision hoặc correction tới sink
+  -> lookup state by key/revision
+  -> duplicate? conflict? new revision?
+  -> update state/checkpoint
+  -> emit decision or correction to sink
 ```
 
-Đây là một mô hình khái niệm; không bắt buộc lưu toàn bộ lịch sử mãi mãi. Việc rút gọn state phải được định nghĩa cẩn thận để tránh xem một bản cũ là “chưa từng thấy”.
+This is a conceptual model; retaining full history forever is not mandatory. State compaction must be designed carefully so an older record is never mistaken for “never seen.”
 
-### 9.1. Mất lịch sử gây bỏ sót xung đột
+### 9.1. Losing History Causes Missed Conflicts
 
-Nếu state chỉ giữ revision cao nhất, sau khi nhận rev 2 hệ thống có thể quên payload rev 1. Khi một bản khác có **cùng rev 1 nhưng khác payload** đến trễ, operator có thể coi nó là “stale” và bỏ đi, không phát hiện conflict lịch sử.
+If state keeps only the highest revision, after receiving rev 2 the system may forget rev 1's payload. When another record with **the same rev 1 yet a different payload** arrives late, the operator may treat it as “stale” and drop it without detecting the historical conflict.
 
-Có hai lựa chọn chính: lưu dấu vết theo revision trong khoảng thời gian chịu trách nhiệm, hoặc định nghĩa rõ rằng sau thời hạn đó hệ thống không còn phát hiện conflict quá khứ và phải đưa bất thường vào tuyến đối soát khác. **Thời hạn phát hiện xung đột phải là một điều khoản của hợp đồng**, nhất là với giao dịch tài chính.
+There are two main options: retain per-revision markers for the window of responsibility, or explicitly state in the contract that past-revision conflicts are no longer detected after that deadline and route anomalies to another reconciliation path. **The conflict-detection horizon must be a contract clause**, especially for financial transactions.
 
-### 9.2. TTL và cửa sổ không tương đương khóa toàn cục
+### 9.2. TTL and Windows Are Not Equivalent to Global Keys
 
-`TTL` giới hạn số key/revision được giữ để giảm state và hỗ trợ backpressure. Nếu sự kiện lặp xuất hiện sau TTL, nó có thể được xem là mới và đi qua lần nữa. TTL chỉ bảo đảm chống trùng **trong khoảng lưu trạng thái đã quy định**, không bảo đảm toàn thời gian.
+`TTL` caps retained keys/revisions to reduce state and assist backpressure. If a repeat arrives after TTL, it may be treated as new and pass through again. TTL guarantees deduplication **only within the specified state-retention window**, not for all time.
 
-Nếu khử trùng lặp trong cửa sổ 5 phút, khóa nên chứa phạm vi cửa sổ khi yêu cầu “mỗi key duy nhất trong mỗi cửa sổ” là chính xác; nhưng cùng `eventId` rơi vào hai cửa sổ vì timestamp sai hoặc cập nhật muộn có thể tạo double count. Với khóa định danh sự kiện toàn cục, đặt window vào khóa dedup một cách tùy ý thường **làm yếu** khả năng chống trùng.
+When deduplicating within 5-minute windows, keys should include the window scope if “unique per key per window” is the exact requirement; however, the same `eventId` landing in two windows due to bad timestamps or late updates can cause double counting. With globally identifying event keys, arbitrarily adding windows to dedup keys usually **weakens** duplicate protection.
 
-Watermark giúp điều phối thời điểm đóng cửa sổ dựa trên event time, nhưng **không tự loại bỏ mọi late event**. Nếu sau khi đã công bố rev 2 mà phát hiện xung đột cùng revision, hệ thống phải biết phát một quyết định hiệu chỉnh/thu hồi, hoặc đánh dấu kết quả đã xuất là cần rà soát.
+Watermarks coordinate window closure by event time, yet **do not eliminate all late events**. If a same-revision conflict is detected after rev 2 was already emitted, the system must emit a correction/retraction decision or flag the published output for review.
 
-### 9.3. Retry, checkpoint và sink
+### 9.3. Retries, Checkpoints, and Sinks
 
-Nếu operator đánh dấu `seen` rồi crash **trước khi sink ghi nhận kết quả**, bản ghi được phát lại có thể bị bỏ qua và kết quả mất. Nếu sink ghi thành công rồi operator crash **trước khi checkpoint state**, retry có thể khiến sink ghi hai lần.
+If an operator marks `seen` and crashes **before the sink commits output**, replayed records may be skipped and output lost. If the sink writes successfully and the operator crashes **before checkpointing state**, retries can make the sink write twice.
 
-Do đó, dedup chỉ là một phần của idempotency end-to-end. Cần phối hợp state, checkpoint, source offset và sink theo ngữ nghĩa giao hàng của hệ thống. Những cách thường dùng là:
+Hence, dedup is only one part of end-to-end idempotency. Coordinate state, checkpoints, source offsets, and sinks under the system's delivery semantics. Common techniques:
 
-- Sink dùng `upsert` theo khóa phiên bản có ý nghĩa, tránh cộng thêm mỗi lần retry.
-- Transaction hoặc commit protocol liên kết tiến độ nguồn với ghi kết quả khi nền tảng hỗ trợ.
-- Changelog quyết định theo key/revision để sink có thể áp dụng hiệu chỉnh hoặc bỏ bản lặp.
-- Thiết kế phép aggregate nhận delta/retraction hợp lệ khi revision mới thay bản cũ.
+- Sink uses `upsert` keyed by meaningful version, avoiding additive increments on every retry.
+- Transactions or commit protocols binding source progress with output writes when supported by the platform.
+- A decision changelog keyed by `(key, revision)` so the sink can apply corrections or drop repeats.
+- Aggregations designed to accept valid deltas/retractions when a newer revision replaces an older one.
 
-Không nên gọi riêng việc “đã có `Set<String> seen`” là **exactly-once**. Phải kiểm chứng cả vòng đời nguồn → operator state → sink → retry/recovery.
+Never label merely “having `Set<String> seen`” as **exactly-once**. Verify the full lifecycle: source → operator state → sink → retry/recovery.
 
-## 10. Phân tán: mọi candidate của một khóa cần chung nơi phân xử
+## 10. Distributed: All Candidates of a Key Need a Shared Arbiter
 
-Khi nhiều partition hoặc nhiều worker xử lý đồng thời, một `ConcurrentHashMap` chia sẻ **trong một JVM** không tự tạo tính nhất quán giữa các node. Nếu hai node cùng chấp nhận một key trước khi nhìn thấy nhau, cả hai có thể phát tác động phụ.
+When multiple partitions or workers process concurrently, a `ConcurrentHashMap` shared **within one JVM** does not provide consistency across nodes. If two nodes accept a key before seeing each other, both can trigger side effects.
 
-Các lựa chọn kiến trúc tùy nền tảng:
+Architectural options depending on platform:
 
-- **Partition by business key:** gửi mọi bản ghi của cùng `(tenantId, eventId)` đến cùng keyed operator. Cần quy định rebalancing và checkpoint state.
-- **Lưu quyết định vào kho có tính nguyên tử:** unique constraint, compare-and-set, transaction hoặc cơ chế phối hợp phù hợp để nhiều consumer không cùng thắng.
-- **Chuyển candidate qua giai đoạn hợp nhất:** trong batch phân tán, phân vùng theo key, phân xử các revision, sau đó merge kết quả dưới cùng quy tắc.
-- **Quy tắc merge có tính xác định:** nếu hợp nhất state từ nhiều node, phải truyền **thông tin về cả conflict**, không chỉ một winner tùy ý.
+- **Partition by business key:** route every record for `(tenantId, eventId)` to the same keyed operator. Define rebalancing and state checkpointing.
+- **Persist decisions in an atomic store:** unique constraints, compare-and-set, transactions, or appropriate coordination so multiple consumers cannot both win.
+- **Route candidates through a merge stage:** in distributed batch, partition by key, arbitrate revisions, then merge results under the same rules.
+- **Deterministic merge rules:** when merging state across nodes, propagate **conflict information too**, not just an arbitrary winner.
 
-Một merge có thể chọn `max(revision)` khi không có conflict, nhưng không được bỏ dấu vết hai payload trái ngược của cùng `(key, revision)`. Với đồng thời đa nguồn và không có revision tổng thể, có thể cần vector clock, causal metadata hoặc sự phân xử nghiệp vụ; chỉ so timestamp cục bộ không đủ đảm bảo quan hệ nhân quả.
+A merge can pick `max(revision)` when conflict-free, yet must never discard evidence of two opposing payloads at the same `(key, revision)`. With multi-source concurrency lacking a total revision, vector clocks, causal metadata, or business arbitration may be required; comparing local timestamps alone cannot guarantee causality.
 
-**Backpressure** có thể làm tăng độ trễ, tăng thời gian state còn sống và khiến phiên bản cũ đến sau bản mới. Thiết kế tài nguyên phải đo kích thước state theo key, số revision đang giữ, tốc độ conflict, độ trễ xử lý và chi phí cập nhật sink.
+**Backpressure** can raise latency, prolong state retention, and cause old versions to arrive after new ones. Capacity planning must measure per-key state size, retained revisions, conflict rate, processing latency, and sink update costs.
 
-## 11. Tác động của conflict đến join, group và aggregate
+## 11. Impact of Conflicts on Join, Group, and Aggregate
 
-Xử lý xung đột phải diễn ra trước những phép tính không thể dễ dàng đảo ngược. Ví dụ cùng `pay-42` có amount 100 ở rev 1 và 120 ở rev 2.
+Conflict resolution must precede operations that are hard to reverse. For example, `pay-42` has amount `100` at rev 1 and `120` at rev 2.
 
-| Cách xử lý | Doanh thu được cộng cho `pay-42` | Hệ quả |
+| Handling | Revenue Added for `pay-42` | Consequence |
 | --- | ---: | --- |
-| Cộng cả rev 1 và rev 2 | 220 | Đếm đôi một giao dịch |
-| Chỉ chọn rev 1 vì đến trước | 100 | Bỏ mất chỉnh sửa hợp lệ |
-| Chỉ chọn bản đến sau | 100 hoặc 120 | Kết quả phụ thuộc lịch nhận/replay |
-| Chọn revision cao nhất theo hợp đồng | 120 | Đúng nếu revision được đảm bảo tăng và không có conflict |
-| Nếu hai payload khác nhau ở cùng revision | Chưa chấp nhận | Quarantine hoặc phân xử bằng nguồn có thẩm quyền |
+| Sum both rev 1 and rev 2 | 220 | Double-counts a transaction |
+| Pick rev 1 only because it arrived first | 100 | Loses valid amendment |
+| Pick later-arriving record | 100 or 120 | Result varies with arrival/replay schedule |
+| Pick highest revision per contract | 120 | Accurate if revisions monotonically increase without conflicts |
+| Differing payloads at same revision | Not yet accepted | Quarantine or arbitrate via authoritative source |
 
-Nếu một sự kiện đã đóng góp 100 vào tổng và rev 2 sửa thành 120, **không được cộng thêm 120**. Có thể phát delta `+20`, hoặc dùng upsert và tính lại aggregate từ trạng thái chính xác. Nếu sửa cả `region`, phải trừ 100 khỏi nhóm cũ và cộng 120 vào nhóm mới; nếu sửa `eventTime`, kết quả có thể chuyển sang cửa sổ khác.
+If an event already contributed `100` to a sum and rev 2 changes it to `120`, **do not add another `120`**. Emit a `+20` delta, or use upsert and recompute the aggregate from exact state. If `region` also changes, subtract `100` from the old group and add `120` to the new group; if `eventTime` changes, the result may shift to another window.
 
-Ví dụ:
+Example:
 
 ```text
 Rev 1: pay-42 -> (HCM, window 01:00, amount 100)
 Rev 2: pay-42 -> (HN,  window 01:05, amount 120)
 
-Khi correction hợp lệ:
+On valid correction:
   (HCM, 01:00) -> -100
   (HN,  01:05) -> +120
 ```
 
-Một sink chỉ hỗ trợ `append` cần sự kiện hiệu chỉnh tường minh và consumer hiểu cách áp dụng; một bảng trạng thái dùng `upsert` có thể thay dòng theo key, nhưng tổng hợp downstream cũng cần xử lý đúng sự thay đổi. Sắp xếp lại thứ tự các stage để aggregate trước dedup thường làm mất dữ liệu cần biết để chống double count.
+An `append`-only sink needs explicit correction events understood by downstream consumers; an `upsert` state table can replace rows by key, yet downstream aggregations must still handle changes properly. Reordering stages to aggregate before dedup usually destroys the data needed to prevent double counting.
 
-### Join với dữ liệu tham chiếu
+### Joining With Reference Data
 
-Nếu một key xung đột được phép đi vào join, nó có thể nhân số dòng và gây gán sai thuộc tính. Nên chỉ join các bản đã được quyết định `ACCEPTED` hoặc các bản được xử lý theo quy tắc rõ ràng. Nếu kết quả cần kiểm toán, ghi nhận `resolutionVersion` và `sourceVersion` để giải thích vì sao sự kiện được join vào bảng tham chiếu cụ thể.
+If a conflicting key enters a join, it can multiply rows and assign wrong attributes. Only join records decided as `ACCEPTED` or handled under explicit rules. When outputs require auditing, record `resolutionVersion` and `sourceVersion` to explain why an event joined to a specific reference row.
 
-## 12. Đo lường chất lượng quyết định
+## 12. Measuring Decision Quality
 
-Ngoài tổng số bản ghi, nên theo dõi:
+Besides total record counts, track:
 
-| Metric | Định nghĩa gợi ý | Mục đích |
+| Metric | Suggested Definition | Purpose |
 | --- | --- | --- |
-| `duplicate_occurrences` | Số lần xuất hiện canonical lặp vượt quá một bản cho mỗi key/revision/payload | Đo retry và phát lại |
-| `conflicting_key_count` | Số khóa nghiệp vụ chứa ít nhất một revision có nhiều payload khác nhau | Đo độ tin cậy nguồn |
-| `conflicting_revision_count` | Số cặp `(key, revision)` mâu thuẫn | Phát hiện nơi xung đột tập trung |
-| `superseded_revision_count` | Số revision hợp lệ thấp hơn winner | Đo cập nhật phiên bản |
-| `invalid_row_count` | Bản ghi không đạt parse/schema/khóa | Phân biệt chất lượng dữ liệu với conflict |
-| `quarantine_age` | Thời gian conflict chưa được phân xử | Quản lý nợ đối soát |
-| `late_duplicate_after_ttl` | Bản lặp đến sau thời hạn ghi nhớ, nếu còn nguồn đối chiếu | Đánh giá độ dài TTL |
-| `aggregate_correction_count` | Số lần aggregate cần trừ/cộng vì version đổi | Đánh giá tác động downstream |
+| `duplicate_occurrences` | Canonical repeat count beyond one copy per key/revision/payload | Measure retries and replays |
+| `conflicting_key_count` | Business keys containing at least one revision with differing payloads | Measure source reliability |
+| `conflicting_revision_count` | Conflicting `(key, revision)` pairs | Locate where conflicts cluster |
+| `superseded_revision_count` | Valid revisions lower than the winner | Measure version updates |
+| `invalid_row_count` | Records failing parse/schema/key validation | Separate data quality from conflicts |
+| `quarantine_age` | Age of unresolved conflicts | Manage reconciliation debt |
+| `late_duplicate_after_ttl` | Repeats arriving after retention window, if exact store exists | Evaluate TTL length |
+| `aggregate_correction_count` | Times aggregates subtract/add due to version changes | Measure downstream churn |
 
-Phải công bố **mẫu số** mỗi tỷ lệ: theo số raw events, số key duy nhất, hay số `(key, revision)`; không so sánh hai nguồn có mẫu số khác nhau. Một bản ghi có thể là duplicate theo revision nhưng vẫn thuộc key đang conflict, vì vậy các metric không nhất thiết cộng lại thành tổng input nếu chưa định nghĩa bộ phân loại loại trừ nhau.
+Always publish the **denominator** of every ratio: raw events, unique keys, or `(key, revision)` pairs; never compare two sources with different denominators. A single record can be a duplicate at one revision while still belonging to a conflicting key, so metrics do not necessarily sum to raw input unless mutually exclusive categories are defined.
 
-Tại ranh giới sink, ghi quyết định theo `key`, `revision`, `ruleVersion` và `sourcePosition` để truy ra nguyên nhân. Khi phải che dữ liệu nhạy cảm, giữ metadata hoặc dấu vết có thể điều tra thay cho việc log payload nhạy cảm công khai.
+At the sink boundary, record decisions with `key`, `revision`, `ruleVersion`, and `sourcePosition` for root-cause tracing. When sensitive data must be masked, keep metadata or traceable pointers instead of logging sensitive payloads openly.
 
-## 13. Kiểm thử đúng lỗi xung đột
+## 13. Testing Conflict Cases Properly
 
-Một test chỉ kiểm tra “số dòng giảm sau dedup” là chưa đủ. Cần có bản ghi chung khóa nhưng khác payload và kiểm tra quyết định.
+A test checking only “row count decreases after dedup” is insufficient. Include records sharing keys with differing payloads and assert the exact decisions.
 
-| Tình huống | Input | Kết quả kỳ vọng |
+| Scenario | Input | Expected Outcome |
 | --- | --- | --- |
-| Duplicate nguyên vẹn | Cùng key/revision/payload xuất hiện hai lần | Một nội dung được xét, tăng duplicate |
-| Duplicate sau chuẩn hóa | `" 100.0 "` và `"100.00"` theo đơn vị/thang đo đã định | Không tạo conflict giả |
-| Conflict cùng revision | `(e1, rev1, 100)` và `(e1, rev1, 120)` | Quarantine; lưu hai biến thể |
-| Revision mới hợp lệ | `(e1, rev1, 100)` và `(e1, rev2, 120)` | Chọn rev 2 |
-| Rev cũ đến sau | Rev 2 đến trước rev 1 | Vẫn chọn rev 2 |
-| Conflict tại rev cũ | Rev 2 đã có; nhận hai payload khác nhau ở rev 1 | Cảnh báo/quarantine theo chính sách bảo thủ của bài |
-| Khóa trùng giữa hai tenant | Hai tenant, cùng eventId | Không bị gộp nếu khóa gồm tenant |
-| Giá trị thiếu và số 0 | `amount=null` so với `amount=0` | Không coi là tương đương |
-| Đảo thứ tự input | Nhiều hoán vị cùng tập bản ghi | Cùng accepted/conflicts và metric |
-| Dữ liệu đến sau TTL | Replay sau khi state hết hạn | Hành vi theo hợp đồng TTL, không hứa chống trùng vĩnh viễn |
-| Correction đổi region/window | Một rev mới thay cả amount và time | Trừ ở nhóm cũ, cộng ở nhóm mới một lần |
-| Crash giữa state/sink | Replay sau sự cố | Không mất hoặc nhân đôi tác động trong mô hình giao hàng đã chọn |
+| Verbatim duplicate | Same key/revision/payload twice | One canonical content kept, duplicate incremented |
+| Post-normalization duplicate | `" 100.0 "` and `"100.00"` under defined unit/scale | No false conflict |
+| Same-revision conflict | `(e1, rev1, 100)` and `(e1, rev1, 120)` | Quarantined; both variants retained |
+| Valid newer revision | `(e1, rev1, 100)` and `(e1, rev2, 120)` | Picks rev 2 |
+| Older rev arrives later | Rev 2 arrives before rev 1 | Still picks rev 2 |
+| Conflict on older rev | Rev 2 exists; two differing payloads arrive at rev 1 | Alert/quarantine per conservative policy |
+| Key collision across tenants | Two tenants, same `eventId` | Not merged if key includes tenant |
+| Missing value vs. zero | `amount=null` vs. `amount=0` | Not treated as equivalent |
+| Reordered input | Multiple permutations of same record set | Identical accepted/conflicts and metrics |
+| Data arriving after TTL | Replay after state expiration | Behaves per TTL contract; never claim infinite dedup |
+| Correction moves region/window | New rev changes both amount and time | Subtract from old group, add to new group once |
+| Crash between state and sink | Replay after failure | No lost or double-applied effects in chosen delivery model |
 
-### Các bất biến có thể kiểm tra bằng property-based testing
+### Invariants Verifiable via Property-Based Testing
 
-1. **Order invariance của batch:** với cùng multiset input và cùng chính sách, hoán vị không được đổi tập winner và conflict.
-2. **Duplicate idempotency:** thêm bản copy của một candidate canonical không được đổi accepted/conflicts; chỉ metric số lần duplicate thay đổi.
-3. **Revision monotonicity:** nếu không có conflict và nguồn đảm bảo thứ tự revision, winner có revision lớn nhất của key.
-4. **No silent conflict:** hai payload canonical khác nhau ở cùng key/revision luôn dẫn đến conflict hoặc quyết định phân xử có chứng cứ theo policy.
-5. **No double counting:** tính tổng trên trạng thái cuối tương đương áp dụng đúng delta/retraction từng revision, kể cả replay.
-6. **Deterministic serialization:** nếu cần hash kết quả, phải sắp theo khóa tổng thể, chuẩn hóa số/ngày, và dùng schema/version cố định trước khi serialize.
+1. **Batch order invariance:** for the same input multiset and policy, permutations must not change winners or conflicts.
+2. **Duplicate idempotency:** adding a copy of an existing canonical candidate must not change accepted/conflicts; only the duplicate count changes.
+3. **Revision monotonicity:** when conflict-free and source guarantees revision order, the winner has the key's highest revision.
+4. **No silent conflicts:** two distinct canonical payloads at the same key/revision always yield a conflict or an evidenced arbitration decision per policy.
+5. **No double counting:** summing final state matches applying exact per-revision deltas/retractions, including across replays.
+6. **Deterministic serialization:** if hashing outputs, sort by total key order, normalize numbers/dates, and fix schema/version before serializing.
 
-Có thể mở rộng `main` trong ví dụ Java bằng test như sau:
+You can extend `main` in the Java example with this test:
 
 ```java
 List<DedupConflictDemo.Raw> sameRevisionConflict = List.of(
@@ -563,41 +563,40 @@ if (!result.accepted().isEmpty() ||
 }
 ```
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to Avoid
 
-| Sai lầm | Điều có thể xảy ra | Hướng sửa |
+| Mistake | What Can Happen | Fix |
 | --- | --- | --- |
-| Dùng `Map.put(key, value)` và gọi đó là dedup | Bản cuối theo thứ tự nhận âm thầm thắng | So sánh canonical payload, revision, policy trước khi ghi |
-| Dùng `distinct` trên toàn bộ object rồi nghĩ đã dedup theo eventId | Hai payload khác nhau vẫn tồn tại | Group theo khóa nghiệp vụ, phân loại theo revision |
-| Dùng hash làm bằng chứng duy nhất | Có nguy cơ gộp nhầm khi hash va chạm | Lưu canonical payload hoặc kiểm tra bổ sung |
-| Chọn `Instant.now()` / processing time làm version | Replay cho winner khác | Dùng revision/sequence authoritative |
-| Gộp hai tenant theo một ID trùng chuỗi | Loại nhầm sự kiện hợp lệ | Định nghĩa khóa gồm namespace/tenant |
-| Thay `null` bằng `0` trước so sánh | Xung đột thực bị che | Giữ trạng thái thiếu và sai rõ ràng |
-| Giữ chỉ revision hiện tại, hứa phát hiện mọi xung đột quá khứ | Bản mâu thuẫn đến muộn bị bỏ sót | Lưu lịch sử theo phạm vi hợp đồng hoặc công bố giới hạn |
-| Đặt TTL ngắn rồi hứa exactly-once toàn thời gian | Replay muộn được cộng lần nữa | Thiết kế nguồn-state-sink và retention theo yêu cầu |
-| Chọn một bản mà không lưu reason | Không thể đối soát | Log decision, rule version, source position |
-| Cộng từng thông điệp vào aggregate trước khi phân xử | Double count hoặc correction không đúng | Dedup/resolve trước, hoặc hỗ trợ retraction/update chuẩn xác |
+| Using `Map.put(key, value)` and calling it dedup | Last record in read order silently wins | Compare canonical payload, revision, and policy before writing |
+| Using `distinct` on full objects thinking it dedups by `eventId` | Differing payloads remain | Group by business key, classify by revision |
+| Using hash as sole uniqueness proof | Risk of wrong merge on hash collision | Store canonical payload or run extra check |
+| Using `Instant.now()` / processing time as version | Replays produce different winners | Use authoritative revision/sequence |
+| Merging two tenants on a matching string ID | Drops valid events | Define keys with namespace/tenant |
+| Replacing `null` with `0` before comparison | Masks real conflicts | Keep missing and invalid states explicit |
+| Keeping only current revision while promising full historical conflict checks | Late conflicting records get missed | Retain history per contract scope or publish limits |
+| Setting short TTL then promising forever exactly-once | Late replays get counted again | Design source-state-sink and retention to match requirements |
+| Picking a record without saving a reason | Impossible to reconcile | Log decision, rule version, source position |
+| Adding every message to aggregates before arbitration | Double counting or bad corrections | Dedup/resolve first, or support exact retractions/updates |
 
-## 15. Bài tập vận dụng
+## 15. Applied Exercise
 
-Một nền tảng thanh toán nhận sự kiện từ nguồn chính và nguồn dự phòng. Mỗi bản ghi có `tenantId`, `paymentId`, `revision`, `status`, `amount`, `currency`, `eventTime`, `sourceId` và `sourceOffset`. Dữ liệu có thể được gửi lại nhiều lần; revision đôi khi đến đảo thứ tự; hai nguồn có thể phát payload khác nhau cho cùng payment và revision.
+A payment platform receives events from a primary source and a backup source. Each record contains `tenantId`, `paymentId`, `revision`, `status`, `amount`, `currency`, `eventTime`, `sourceId`, and `sourceOffset`. Data can be redelivered multiple times; revisions occasionally arrive out of order; both sources can emit differing payloads for the same payment and revision.
 
-Đề bài:
+Prompt:
 
-1. Chỉ rõ **khóa nghiệp vụ** và khóa **phiên bản**, nêu vì sao không thể dedup chỉ theo `amount` hoặc chỉ theo `paymentId` khi có nhiều tenant.
-2. Định nghĩa một số trường payload cần so sánh sau canonicalization; nêu trường nào không được tùy tiện chuẩn hóa vì có thể đổi nghĩa.
-3. Thiết kế bảng quyết định cho duplicate, conflict cùng revision, correction revision mới, bản stale và bản payload sai schema.
-4. Chọn chính sách phân xử giữa nguồn chính/dự phòng và giải thích xử lý khi hai bản cùng mức độ tin cậy nhưng trái nhau.
-5. Viết Java 17 tạo `Conflict` và `ResolutionDecision` có `ruleVersion` và nguồn truy vết; đảm bảo việc đảo thứ tự input không thay đổi kết quả.
-6. Đề xuất streaming keyed state với TTL, checkpoint, retry và sink upsert/retraction; nêu chính xác phạm vi được cam kết chống duplicate.
-7. Với rev 1 ở HCM amount 100 và rev 2 sửa thành HN amount 120, mô tả update cho hai aggregate cửa sổ. Xử lý thế nào nếu có bản thứ ba cùng rev 2 nhưng amount 130?
-8. Lập bộ test ít nhất tám ca, gồm duplicate canonical, concurrent partitions, conflict đến muộn, replay sau checkpoint và sửa đổi chuyển cửa sổ.
+1. Specify the **business key** and **version key**, explaining why you cannot dedup solely by `amount` or solely by `paymentId` across multiple tenants.
+2. Define payload fields to compare after canonicalization; state which fields must not be normalized arbitrarily because doing so could alter meaning.
+3. Design a decision table for duplicates, same-revision conflicts, new-revision corrections, stale records, and schema-invalid payloads.
+4. Choose an arbitration policy between primary and backup sources and explain how to handle conflicting records of equal trust.
+5. Write Java 17 code generating `Conflict` and `ResolutionDecision` with `ruleVersion` and provenance; ensure reversing input order does not alter outputs.
+6. Propose streaming keyed state with TTL, checkpoints, retries, and upsert/retraction sink; state the exact guaranteed duplicate-protection horizon.
+7. Given rev 1 in `HCM` amount `100` and rev 2 updating to `HN` amount `120`, describe updates for two windowed aggregates. How do you handle a third record with the same rev 2 yet amount `130`?
+8. Build a test suite of at least eight cases, including canonical duplicates, concurrent partitions, late-arriving conflicts, replay after checkpoint, and window-moving edits.
 
-**Tiêu chí hoàn thành:** một reviewer có thể truy được vì sao mỗi khóa được chấp nhận, bị thay thế hay bị cô lập, bản nào được coi là nguồn tin cậy, liệu kết quả có tái lập qua replay và liệu các bước join/aggregate có tránh được tác động kép hay không.
+**Completion criteria:** a reviewer can trace why every key was accepted, superseded, or isolated, which record served as the source of truth, whether results reproduce across replays, and whether joins/aggregates avoid double effects.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Cùng khóa không đồng nghĩa cùng dữ liệu, và bản ghi đến sau không nhất thiết là bản đúng.** Trong DATA_PROCESSING, khử trùng lặp cần phân biệt lặp nguyên vẹn, tương đương sau chuẩn hóa, revision hợp lệ và xung đột payload; mỗi loại phải có quyết định cùng dấu vết phù hợp. Java Collections và Stream API giúp gom và so sánh dữ liệu, nhưng chính hợp đồng identity, revision, nguồn có thẩm quyền, TTL và sink quyết định kết quả có chính xác hay không.
+**Same key does not mean same data, and the later-arriving record is not necessarily the right one.** In `DATA_PROCESSING`, deduplication must distinguish verbatim repeats, canonical equivalents, valid revisions, and payload conflicts; each category needs an explicit decision and audit trail. Java Collections and the Stream API help group and compare records, yet contracts for identity, revisions, authoritative sources, TTL, and sinks determine whether outcomes are accurate.
 
-Khi chuyển từ batch sang streaming hoặc phân tán, hãy giữ quy tắc phân xử có thể tái lập, đồng bộ state với kết quả công bố, và kiểm chứng rằng sửa một bản ghi sẽ **thay thế hoặc hiệu chỉnh** đóng góp cũ trong aggregate. Đó là điều kiện để chống trùng lặp mà không làm mất dữ liệu đúng hoặc âm thầm che giấu dữ liệu mâu thuẫn.
-
+When moving from batch to streaming or distributed processing, keep arbitration rules reproducible, synchronize state with published outputs, and verify that amending a record **replaces or corrects** its prior contribution in aggregates. That is how you prevent duplicates without dropping valid data or silently hiding conflicting records.

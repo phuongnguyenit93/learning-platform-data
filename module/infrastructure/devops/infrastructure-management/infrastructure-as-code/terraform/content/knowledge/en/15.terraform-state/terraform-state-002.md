@@ -1,46 +1,46 @@
-# Phân biệt state, cấu hình và bản sao lưu hạ tầng
+# Distinguishing state, configuration, and infrastructure backups
 
-Terraform quản lý hạ tầng bằng cách kết hợp cấu hình khai báo, state và thông tin đọc được từ hệ thống đích. Ba khái niệm này có quan hệ chặt chẽ nhưng không thay thế cho nhau. File HCL mô tả trạng thái mong muốn; state ghi nhận cách Terraform liên kết các địa chỉ resource với đối tượng thực tế; còn bản sao lưu hạ tầng bảo vệ dữ liệu và dịch vụ trước sự cố. Nhầm lẫn giữa chúng có thể khiến nhóm không khôi phục được tài nguyên hoặc dữ liệu khi gặp sự cố.
+Terraform manages infrastructure by combining declarative configuration, state, and information read from the target system. These three concepts are closely related but are not interchangeable. HCL files describe the desired state; state records how Terraform maps resource addresses to real-world objects; and infrastructure backups protect data and services against failures. Confusing them can prevent a team from recovering resources or data during an incident.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, state là thành phần trung tâm để Terraform theo dõi tài nguyên, lập plan và thực hiện thay đổi an toàn. Bài học này giúp phân biệt cấu hình, state, state backup và backup dữ liệu hạ tầng; đồng thời trình bày cách bảo vệ, kiểm tra và phục hồi từng loại dữ liệu đúng mục đích.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, state is the central component Terraform uses to track resources, generate plans, and execute changes safely. This lesson helps distinguish configuration, state, state backups, and infrastructure data backups, while presenting how to protect, inspect, and restore each type of data for its proper purpose.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt cấu hình HCL, Terraform state, saved plan và bản sao lưu dữ liệu hạ tầng.
-- Giải thích state liên kết resource address với đối tượng do provider quản lý như thế nào.
-- Nhận biết dữ liệu nhạy cảm có thể nằm trong state và plan.
-- Chọn backend, versioning, locking và quyền truy cập phù hợp để bảo vệ state.
-- Tạo và kiểm tra bản sao lưu state theo quy trình có kiểm soát.
-- Xử lý các tình huống mất state, state hỏng hoặc drift mà không tạo/xóa tài nguyên ngoài ý muốn.
-- Xây dựng chiến lược backup và kiểm thử khôi phục cho cả state lẫn dữ liệu hạ tầng.
+- Distinguish HCL configuration, Terraform state, saved plans, and infrastructure data backups.
+- Explain how state links resource addresses to provider-managed objects.
+- Identify sensitive data that may reside in state and plans.
+- Choose an appropriate backend, versioning, locking, and access control to protect state.
+- Create and verify state backups following a controlled procedure.
+- Handle lost state, corrupted state, or drift scenarios without unintentionally creating or deleting resources.
+- Build a backup and restore-testing strategy for both state and infrastructure data.
 
-## 1. Ba thành phần có vai trò khác nhau
+## 1. Three components with distinct roles
 
-Một hệ thống Terraform thường có ít nhất ba lớp dữ liệu:
+A Terraform system typically involves at least three layers of data:
 
-1. **Cấu hình (configuration):** các file `.tf`, module, variable definitions và các đầu vào cần thiết để mô tả hạ tầng mong muốn.
-2. **State:** dữ liệu Terraform lưu để ghi nhớ các resource instance đang được quản lý, định danh từ hệ thống đích và một số metadata cần cho lần chạy tiếp theo.
-3. **Bản sao lưu (backup):** bản sao có thể dùng để khôi phục một loại dữ liệu cụ thể. State backup bảo vệ state; backup hạ tầng bảo vệ dữ liệu hoặc dịch vụ như database, volume và object storage.
+1. **Configuration:** `.tf` files, modules, variable definitions, and required inputs describing the desired infrastructure.
+2. **State:** data Terraform stores to remember managed resource instances, target system identifiers, and metadata needed for subsequent runs.
+3. **Backup:** a copy that can be used to restore a specific type of data. State backups protect state; infrastructure backups protect data or services such as databases, volumes, and object storage.
 
-Saved plan là một loại artifact khác: nó ghi lại kế hoạch hành động được tính toán tại một thời điểm. Plan file không phải bản sao lưu cấu hình, state hay dữ liệu của hệ thống đích.
+A saved plan is another type of artifact: it records the planned actions computed at a specific point in time. A plan file is not a backup of configuration, state, or target system data.
 
-| Thành phần | Câu hỏi được trả lời | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| Cấu hình | Hạ tầng nên được mô tả và quản lý ra sao? | `main.tf`, `variables.tf`, module source, `terraform.tfvars` không chứa secret. |
-| State | Terraform đang liên kết địa chỉ nào với tài nguyên thực tế nào? | `terraform.tfstate` hoặc state trong remote backend. |
-| State backup | Có thể khôi phục bản ghi quản lý của Terraform về thời điểm nào? | Snapshot/version của object state hoặc file state được lưu an toàn. |
-| Infrastructure/data backup | Có thể khôi phục dữ liệu và dịch vụ thực tế ra sao? | Database snapshot, volume snapshot, object versioning, backup của nền tảng. |
-| Saved plan | Terraform đã dự kiến thực hiện những hành động nào tại thời điểm lập kế hoạch? | `review.tfplan`. |
+| Configuration | How should infrastructure be described and managed? | `main.tf`, `variables.tf`, module source, `terraform.tfvars` without secrets. |
+| State | Which address is Terraform linking to which real-world resource? | `terraform.tfstate` or state in a remote backend. |
+| State backup | To what point in time can Terraform's management record be restored? | A state object snapshot/version or a securely stored state file. |
+| Infrastructure/data backup | How can actual data and services be restored? | Database snapshot, volume snapshot, object versioning, platform backup. |
+| Saved plan | What actions did Terraform expect to perform at planning time? | `review.tfplan`. |
 
-Không có một file duy nhất chứa đủ cả cấu hình, state, credentials, lịch sử thay đổi và dữ liệu ứng dụng để khôi phục toàn bộ môi trường.
+No single file contains everything—configuration, state, credentials, change history, and application data—needed to restore an entire environment.
 
-## 2. Cấu hình Terraform mô tả trạng thái mong muốn
+## 2. Terraform configuration describes desired state
 
-Cấu hình là nguồn mô tả mà nhóm phát triển và review trong Git. Nó khai báo provider, resource, data source, module, variable, output và các quy tắc liên quan.
+Configuration is the source of truth the team develops and reviews in Git. It declares providers, resources, data sources, modules, variables, outputs, and related rules.
 
-Ví dụ:
+For example:
 
 ```hcl
 terraform {
@@ -71,137 +71,137 @@ output "service_name" {
 }
 ```
 
-Các file HCL thể hiện ý định quản lý. Chúng không tự ghi nhớ mọi ID mà provider đã cấp, không lưu toàn bộ lịch sử thay đổi ngoài Terraform và không chứa bản sao dữ liệu ứng dụng trong resource.
+HCL files express management intent. They do not automatically remember every ID assigned by a provider, do not store the full history of changes outside Terraform, and do not contain copies of application data inside resources.
 
-Để tái lập một lần chạy, ngoài file `.tf`, nhóm có thể cần:
+To reproduce a run, in addition to `.tf` files, a team may need:
 
-- Phiên bản Terraform CLI tương thích.
-- `.terraform.lock.hcl` để ghi nhận provider version và checksum đã chọn.
-- Module source hoặc phiên bản module được cố định.
-- Các giá trị đầu vào theo môi trường, được lưu và cấp theo chính sách phù hợp.
-- Cấu hình backend và thông tin xác thực được cung cấp an toàn từ môi trường chạy.
+- A compatible Terraform CLI version.
+- `.terraform.lock.hcl` to record selected provider versions and checksums.
+- Pinned module sources or module versions.
+- Environment-specific input values, stored and supplied under appropriate policies.
+- Backend configuration and authentication credentials supplied securely from the execution environment.
 
-Không commit secret hoặc credentials vào Git chỉ để làm cấu hình có thể chạy lại. Dùng secret manager, biến môi trường hoặc cơ chế danh tính của nền tảng CI/CD.
+Do not commit secrets or credentials to Git just to make a configuration runnable again. Use a secret manager, environment variables, or the CI/CD platform's identity mechanisms.
 
-## 3. Terraform state lưu những gì?
+## 3. What does Terraform state store?
 
-State là dữ liệu Terraform sử dụng để theo dõi tài nguyên đã được quản lý. Với mỗi resource instance, state thường chứa:
+State is the data Terraform uses to track managed resources. For each resource instance, state typically contains:
 
-- Địa chỉ resource trong cấu hình, bao gồm module path, `count` index hoặc `for_each` key nếu có.
-- Loại resource và provider được dùng để quản lý.
-- Định danh từ hệ thống đích, ví dụ ID, ARN hoặc tên tài nguyên.
-- Các thuộc tính mà provider đọc hoặc lưu trong state schema.
-- Metadata nội bộ phục vụ quá trình refresh, dependency và quản lý instance.
-- Root module outputs và thông tin định dạng/phiên bản state.
+- The resource address in configuration, including module path, `count` index, or `for_each` key if applicable.
+- The resource type and provider used to manage it.
+- Identifiers from the target system, such as ID, ARN, or resource name.
+- Attributes read or stored by the provider in the state schema.
+- Internal metadata used for refresh, dependencies, and instance management.
+- Root module outputs and state format/version information.
 
-Ví dụ state có thể liên kết địa chỉ Terraform với ID tài nguyên:
+For example, state may link a Terraform address to a resource ID:
 
 ```text
-Địa chỉ trong cấu hình:
+Address in configuration:
   aws_instance.application
 
-Định danh từ hệ thống đích:
+Identifier from target system:
   i-0123456789abcdef0
 
-Một số thuộc tính đã ghi nhận:
+Some recorded attributes:
   instance_type = "t3.small"
   subnet_id     = "subnet-0123abcd"
   availability_zone = "ap-southeast-1a"
 ```
 
-Đây là ví dụ minh họa cách liên kết, không phải cấu trúc JSON đầy đủ của một state file. Cấu trúc state thực tế do Terraform quản lý và có thể thay đổi theo phiên bản định dạng.
+This is an illustrative example of the association, not the complete JSON structure of a state file. The actual state structure is managed by Terraform and may vary across format versions.
 
-State không phải bản sao đầy đủ của API cloud hoặc database. Nó lưu những thông tin Terraform cần để quản lý resource, nhưng không chứa toàn bộ nội dung của volume, database, object storage hay máy chủ. Nếu một bucket có hàng triệu object, state thường chỉ theo dõi bucket resource và một số thuộc tính, không sao lưu từng object.
+State is not a full copy of a cloud API or database. It stores the information Terraform needs to manage resources, but it does not contain the entire contents of volumes, databases, object storage, or servers. If a bucket holds millions of objects, state typically tracks only the bucket resource and some of its attributes, not a backup of each object.
 
-## 4. Vì sao Terraform cần state?
+## 4. Why does Terraform need state?
 
-Nếu chỉ có cấu hình HCL, Terraform không thể luôn biết resource nào trong cloud tương ứng với từng block resource. State giữ mối liên hệ giữa địa chỉ cấu hình và định danh đối tượng thực tế.
+With only HCL configuration, Terraform cannot always know which resource in the cloud corresponds to each resource block. State maintains the link between configuration addresses and real-world object identifiers.
 
-State hỗ trợ Terraform:
+State helps Terraform:
 
-- Xác định resource instance nào đã được tạo và đang được quản lý.
-- So sánh thuộc tính trong cấu hình với state và dữ liệu provider refresh.
-- Lập dependency graph và tính thứ tự thao tác.
-- Phát hiện resource cần tạo, cập nhật, thay thế hoặc xóa.
-- Lưu output và một số metadata cần thiết giữa các lần chạy.
+- Identify which resource instances have already been created and are under management.
+- Compare attributes in configuration with state and provider-refreshed data.
+- Build the dependency graph and determine operation ordering.
+- Detect resources that need to be created, updated, replaced, or deleted.
+- Store outputs and metadata needed across runs.
 
-Ví dụ, cấu hình có `aws_instance.application` và state liên kết địa chỉ đó với ID `i-0123456789abcdef0`. Khi chạy plan, provider có thể đọc instance theo ID này để so sánh trạng thái thực tế với cấu hình.
+For example, the configuration has `aws_instance.application` and state links that address to ID `i-0123456789abcdef0`. When running plan, the provider can read the instance by this ID to compare actual status against the configuration.
 
-Nếu state bị mất nhưng instance vẫn tồn tại, Terraform có thể không còn biết resource đó thuộc địa chỉ nào. Nếu chạy apply từ state rỗng, Terraform có thể đề xuất tạo resource mới hoặc gặp xung đột tên/định danh. Đây là lý do cần bảo vệ state và có quy trình import/khôi phục.
+If state is lost while the instance still exists, Terraform may no longer know which address that resource belongs to. If apply is run from an empty state, Terraform may propose creating a new resource or run into name/identifier conflicts. This is why state must be protected and an import/recovery procedure must exist.
 
-## 5. State khác cấu hình và trạng thái thực tế
+## 5. State differs from configuration and actual status
 
-Ba nguồn thông tin có thể không hoàn toàn giống nhau:
+The three sources of information may not be completely identical:
 
-| Nguồn | Nội dung | Ai cập nhật? |
+| Source | Content | Who updates it? |
 | --- | --- | --- |
-| HCL configuration | Giá trị mong muốn do nhóm khai báo | Người phát triển/reviewer qua thay đổi cấu hình. |
-| Terraform state | Giá trị và định danh Terraform đang ghi nhận | Terraform khi refresh, apply hoặc thao tác state được kiểm soát. |
-| Trạng thái thực tế | Giá trị hiện đang tồn tại trên nền tảng đích | Provider/API, controller, người vận hành hoặc hệ thống khác. |
+| HCL configuration | Desired values declared by the team | Developers/reviewers via configuration changes. |
+| Terraform state | Values and identifiers currently recorded by Terraform | Terraform during refresh, apply, or controlled state operations. |
+| Actual status | Values currently existing on the target platform | Provider/API, controllers, operators, or other systems. |
 
-Khi chạy plan, Terraform thường refresh dữ liệu từ provider rồi so sánh với cấu hình. Nếu có thay đổi bên ngoài, plan có thể phát hiện drift và đề xuất hành động để đưa resource về cấu hình. Một số thuộc tính có thể được bỏ qua có chủ đích bằng `ignore_changes`, khi đó Terraform không cố đồng bộ khác biệt ở các thuộc tính được chỉ định trong các lần update.
+When running plan, Terraform typically refreshes data from the provider and compares it with the configuration. If external changes exist, plan can detect drift and propose actions to bring the resource back to the configuration. Some attributes can be intentionally ignored using `ignore_changes`, in which case Terraform will not attempt to reconcile differences on those specified attributes during normal updates.
 
-Ví dụ:
+For example:
 
-- HCL khai báo `desired_capacity = 3`.
-- Autoscaler tăng capacity thực tế lên `5`.
-- Provider đọc giá trị thực tế trong quá trình refresh.
-- Nếu thuộc tính được Terraform quản lý bình thường, plan có thể đề xuất đưa về `3`.
-- Nếu ownership được giao cho autoscaler và `desired_capacity` được ignore, Terraform không cố ghi đè giá trị đó trong update plan thông thường.
+- HCL declares `desired_capacity = 3`.
+- An autoscaler increases actual capacity to `5`.
+- The provider reads the actual value during refresh.
+- If the attribute is managed normally by Terraform, plan may propose returning it to `3`.
+- If ownership is delegated to the autoscaler and `desired_capacity` is ignored, Terraform does not try to overwrite that value during a normal update plan.
 
-State có thể được cập nhật theo giá trị provider đọc được sau refresh. Vì vậy, không nên xem state là bản sao bất biến của HCL hay là nguồn sự thật duy nhất của hệ thống đích.
+State can be updated to match values read by the provider after a refresh. Therefore, state should not be viewed as an immutable copy of HCL or as the sole source of truth for the target system.
 
-## 6. State không phải backup dữ liệu hạ tầng
+## 6. State is not an infrastructure data backup
 
-Đây là nhầm lẫn nguy hiểm: sao lưu `terraform.tfstate` không có nghĩa là đã sao lưu database, file, object hoặc nội dung máy chủ.
+This is a dangerous misconception: backing up `terraform.tfstate` does not mean you have backed up databases, files, objects, or server contents.
 
-Ví dụ, state của một database resource có thể chứa:
+For example, the state of a database resource may contain:
 
 - Database instance identifier.
-- Engine, version và cấu hình dung lượng.
-- Endpoint hoặc thuộc tính kết nối.
-- Metadata và một số thông tin mà provider lưu.
+- Engine, version, and capacity configuration.
+- Endpoint or connection attributes.
+- Metadata and some information stored by the provider.
 
-Nhưng state không sao lưu các bảng, transaction, record hoặc file dữ liệu bên trong database. Nếu database bị xóa hoặc dữ liệu bị hỏng, khôi phục state cũ không phục hồi các record.
+However, state does not back up tables, transactions, records, or data files inside the database. If the database is deleted or data is corrupted, restoring an old state does not recover the records.
 
-Tương tự:
+Similarly:
 
-- State của object storage không chứa bản sao mọi object trong bucket.
-- State của block volume không chứa snapshot của filesystem bên trong volume.
-- State của VM không chứa bản sao toàn bộ ổ đĩa hoặc dữ liệu ứng dụng.
-- State của Kubernetes deployment không sao lưu persistent volume data.
+- Object storage state does not contain a copy of every object in the bucket.
+- Block volume state does not contain a snapshot of the filesystem inside the volume.
+- VM state does not contain a full disk copy or application data.
+- Kubernetes deployment state does not back up persistent volume data.
 
-Backup dữ liệu phải được thiết kế theo từng dịch vụ: database backup/snapshot, volume snapshot, object versioning/replication, backup agent hoặc cơ chế backup chuyên dụng. Cần xác định retention, encryption, quyền truy cập và thời gian khôi phục (RTO/RPO) theo yêu cầu của hệ thống.
+Data backups must be designed per service: database backups/snapshots, volume snapshots, object versioning/replication, backup agents, or dedicated backup mechanisms. Retention, encryption, access permissions, and recovery objectives (RTO/RPO) must be defined according to system requirements.
 
-## 7. Phân biệt state backup với infrastructure backup
+## 7. Distinguishing state backup from infrastructure backup
 
-Hai loại backup bảo vệ hai mục tiêu khác nhau:
+The two types of backups protect different goals:
 
-| Tiêu chí | State backup | Infrastructure/data backup |
+| Criterion | State backup | Infrastructure/data backup |
 | --- | --- | --- |
-| Mục tiêu | Khôi phục mối liên hệ quản lý của Terraform. | Khôi phục tài nguyên, dữ liệu hoặc dịch vụ thực tế. |
-| Nội dung | State snapshot hoặc version state. | Database dump/snapshot, volume, object, file hoặc cấu hình dịch vụ. |
-| Khôi phục điều gì? | Terraform tiếp tục nhận diện resource theo địa chỉ và ID đã ghi. | Ứng dụng và dữ liệu trở lại một điểm khôi phục. |
-| Không bảo vệ điều gì? | Không khôi phục nội dung dữ liệu ứng dụng. | Không tự khôi phục mapping địa chỉ Terraform với resource. |
-| Kiểm thử | Pull/restore state trong quy trình cô lập, kiểm tra plan và mapping. | Thực hiện restore thực tế, kiểm tra tính toàn vẹn và ứng dụng. |
+| Goal | Restore Terraform's management relationship. | Restore real-world resources, data, or services. |
+| Content | State snapshot or state version. | Database dump/snapshot, volume, object, file, or service configuration. |
+| What it restores | Terraform resumes recognizing resources by recorded addresses and IDs. | Applications and data return to a recovery point. |
+| What it does not protect | Does not restore application data contents. | Does not automatically restore Terraform address-to-resource mappings. |
+| Testing | Pull/restore state in an isolated workflow, verify plan and mappings. | Perform an actual restore, verify integrity and application behavior. |
 
-Một hệ thống production cần cả hai. Sau khi khôi phục database snapshot, có thể vẫn cần state đúng để Terraform tiếp tục quản lý database resource. Ngược lại, khôi phục state không có nghĩa dữ liệu database được phục hồi.
+A production system needs both. After restoring a database snapshot, an accurate state may still be needed for Terraform to continue managing the database resource. Conversely, restoring state does not mean database data is recovered.
 
-## 8. State local và remote backend
+## 8. Local state and remote backend
 
-Với local backend, Terraform thường lưu state trong file `terraform.tfstate` tại working directory. Cách này đơn giản cho lab cá nhân nhưng khó phối hợp khi nhiều người hoặc pipeline cùng quản lý một môi trường.
+With the local backend, Terraform typically stores state in the `terraform.tfstate` file in the working directory. This approach is simple for personal labs but difficult to coordinate when multiple people or pipelines manage an environment together.
 
-Remote backend lưu state ở dịch vụ từ xa. Ví dụ có thể dùng Terraform Cloud/HCP Terraform hoặc backend lưu trữ được Terraform hỗ trợ như S3, Azure Blob Storage hay GCS tùy nền tảng và cấu hình.
+A remote backend stores state in a remote service. For example, you can use Terraform Cloud/HCP Terraform or a storage backend supported by Terraform such as S3, Azure Blob Storage, or GCS depending on the platform and configuration.
 
-Remote backend giúp nhóm:
+A remote backend helps teams:
 
-- Chia sẻ một state được quản lý tập trung.
-- Áp dụng quyền truy cập ở cấp workspace, bucket hoặc dịch vụ.
-- Dùng state locking nếu backend hỗ trợ.
-- Kết hợp versioning hoặc lịch sử state để phục hồi khi cần.
-- Giảm nguy cơ mỗi người làm việc trên một bản state cục bộ khác nhau.
+- Share a centrally managed state.
+- Apply access controls at the workspace, bucket, or service level.
+- Use state locking if supported by the backend.
+- Combine versioning or state history to recover when needed.
+- Reduce the risk of each person working against a different local state copy.
 
-Ví dụ cấu hình backend S3 minh họa:
+Illustrative S3 backend configuration example:
 
 ```hcl
 terraform {
@@ -215,94 +215,94 @@ terraform {
 }
 ```
 
-Backend cần được cấu hình theo phiên bản Terraform và tính năng mà backend hỗ trợ. Ví dụ trên giả định phiên bản Terraform/AWS backend hỗ trợ S3 lockfile; nếu dùng cơ chế locking khác, cần theo tài liệu phiên bản tương ứng. Không đặt access key hoặc secret trực tiếp trong block backend.
+The backend must be configured according to the Terraform version and features the backend supports. The example above assumes the Terraform/AWS backend version supports S3 lockfile; if using another locking mechanism, follow the documentation for the corresponding version. Do not put access keys or secrets directly in the backend block.
 
-## 9. Locking và versioning bảo vệ những gì?
+## 9. What do locking and versioning protect?
 
-State locking và state versioning thường bị nhầm là cùng một cơ chế, nhưng mục tiêu khác nhau:
+State locking and state versioning are often confused as the same mechanism, but their goals differ:
 
-- **Locking:** ngăn nhiều tiến trình ghi state đồng thời khi backend hỗ trợ. Nó giảm nguy cơ race condition hoặc ghi đè state.
-- **Versioning:** giữ các phiên bản state trước đó để có thể xem hoặc khôi phục một phiên bản khi cần.
-- **Encryption:** bảo vệ nội dung state khi lưu trữ hoặc truyền tải theo khả năng của backend.
-- **Access control:** giới hạn danh tính nào có thể đọc, ghi, xóa hoặc khôi phục state.
+- **Locking:** prevents multiple processes from writing to state simultaneously when supported by the backend. It reduces the risk of race conditions or state overwrites.
+- **Versioning:** retains previous state versions so a version can be inspected or restored when needed.
+- **Encryption:** protects state contents at rest or in transit according to backend capabilities.
+- **Access control:** restricts which identities can read, write, delete, or restore state.
 
-Locking không tạo bản backup. Versioning không tự ngăn hai writer cùng chạy nếu backend không có locking. Encryption không thay thế kiểm soát quyền truy cập.
+Locking does not create backups. Versioning does not by itself prevent two writers from running concurrently if the backend lacks locking. Encryption does not replace access control.
 
-Một remote backend an toàn nên có:
+A secure remote backend should have:
 
-1. Mã hóa at-rest và in-transit.
-2. Quyền truy cập tối thiểu cho người dùng và CI/CD.
-3. Locking hoặc cơ chế concurrency control được hỗ trợ.
-4. Versioning/snapshot với retention phù hợp.
-5. Audit log cho thao tác đọc, ghi, xóa và khôi phục.
-6. Quy trình kiểm thử restore và xác minh state sau khôi phục.
+1. Encryption at rest and in transit.
+2. Least-privilege access for users and CI/CD.
+3. Supported locking or concurrency control mechanisms.
+4. Versioning/snapshots with appropriate retention.
+5. Audit logs for read, write, delete, and restore operations.
+6. A process for restore testing and post-recovery state verification.
 
-## 10. Tạo bản sao lưu state có kiểm soát
+## 10. Creating controlled state backups
 
-Với backend và quyền truy cập phù hợp, `terraform state pull` xuất state hiện tại ra stdout. Có thể lưu đầu ra thành một file backup:
+With an appropriate backend and permissions, `terraform state pull` outputs the current state to stdout. You can save the output to a backup file:
 
 ```bash
 terraform state pull > terraform-state-backup.json
 ```
 
-Lệnh này đọc state của backend/workspace đang chọn. Trước khi chạy, xác nhận đúng root module, backend và workspace. File tạo ra chứa dữ liệu state đầy đủ và cần được bảo vệ như secret.
+This command reads the state of the currently selected backend/workspace. Before running it, confirm the right root module, backend, and workspace. The generated file contains complete state data and must be protected like a secret.
 
-Quy trình backup nên bao gồm:
+A backup procedure should include:
 
-1. Xác nhận workspace, backend và môi trường.
-2. Kiểm tra không có apply hoặc thao tác state đang chạy đồng thời.
-3. Dùng cơ chế locking/concurrency của backend theo quy trình nhóm.
-4. Xuất hoặc tạo snapshot state.
-5. Lưu backup trong kho mã hóa, quyền truy cập giới hạn và retention đã định.
-6. Ghi nhận thời điểm, workspace, backend, phiên bản Terraform và người thực hiện.
-7. Kiểm tra khả năng đọc file backup mà không đưa nội dung nhạy cảm vào log.
+1. Confirm workspace, backend, and environment.
+2. Verify no apply or state operation is running concurrently.
+3. Use the backend's locking/concurrency mechanism per team procedures.
+4. Export or create a state snapshot.
+5. Store the backup in an encrypted repository/vault with restricted access and defined retention.
+6. Record the timestamp, workspace, backend, Terraform version, and operator.
+7. Verify the backup file is readable without exposing sensitive contents in logs.
 
-Nếu backend có versioning hoặc snapshot tích hợp, ưu tiên dùng cơ chế chính thức của backend và lưu metadata về version cần khôi phục. Bản backup thủ công là lớp bảo vệ bổ sung, không nên là cách duy nhất.
+If the backend has built-in versioning or snapshots, prioritize the backend's official mechanism and record metadata about the version to restore. Manual backups are an additional layer of protection, not the sole method.
 
-## 11. Kiểm tra và đọc state an toàn
+## 11. Inspecting and reading state safely
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```bash
-# Liệt kê resource address đang được quản lý
+# List managed resource addresses
 terraform state list
 
-# Xem một resource instance cụ thể
+# View a specific resource instance
 terraform state show 'aws_instance.application'
 
-# Xuất state hiện tại
+# Export the current state
 terraform state pull
 
-# Xem state tổng quát theo định dạng dễ đọc
+# View overall state in a human-readable format
 terraform show
 ```
 
-`terraform state pull` có thể xuất toàn bộ state ở dạng JSON. Không nên in state ra log CI hoặc chia sẻ nguyên văn trong ticket/chat. Khi chỉ cần kiểm tra một resource, dùng `terraform state show` để giảm phạm vi dữ liệu hiển thị, nhưng đầu ra vẫn có thể chứa thông tin nhạy cảm.
+`terraform state pull` can output the entire state as JSON. Do not print state to CI logs or share it verbatim in tickets/chats. When you only need to inspect one resource, use `terraform state show` to narrow the displayed scope, though the output may still contain sensitive information.
 
-Thuộc tính `sensitive = true` trong variable hoặc output chủ yếu giúp che giá trị trong một số đầu ra CLI. Nó không mã hóa state và không loại bỏ giá trị khỏi file state hoặc saved plan. Hãy bảo vệ state ở backend và ở mọi bản sao được tải xuống.
+The `sensitive = true` attribute in variables or outputs mainly masks values in certain CLI outputs. It does not encrypt state and does not remove values from the state file or saved plans. Protect state in the backend and in every downloaded copy.
 
-## 12. Khôi phục state khi bị mất hoặc hỏng
+## 12. Recovering state when lost or corrupted
 
-Khi state bị mất, bị ghi sai hoặc không đọc được, không nên lập tức chạy `apply` từ một state rỗng. Hãy dừng các pipeline có thể ghi state và xác định backend/workspace chính xác trước.
+When state is lost, miswritten, or unreadable, do not immediately run `apply` from an empty state. Stop pipelines that may write to state and verify the exact backend/workspace first.
 
-Quy trình xử lý tổng quát:
+General handling procedure:
 
-1. **Dừng writer:** tạm dừng pipeline và thao tác apply/state để tránh có thêm thay đổi.
-2. **Xác nhận phạm vi:** kiểm tra workspace, backend, key/path và môi trường bị ảnh hưởng.
-3. **Tạo bản sao hiện tại:** nếu state còn đọc được, lưu snapshot hiện trạng trước khi sửa.
-4. **Chọn nguồn phục hồi:** xác định state backup hoặc backend version phù hợp với thời điểm cuối cùng được xác nhận tốt.
-5. **Khôi phục theo cơ chế backend:** dùng tính năng restore/versioning của backend hoặc quy trình state được phê duyệt; tránh ghi đè trực tiếp khi chưa kiểm tra lineage/serial và locking.
-6. **Xác minh mapping:** kiểm tra các địa chỉ resource và ID có còn tương ứng với tài nguyên thực tế không.
-7. **Lập plan:** chạy plan trong đúng workspace và review mọi create, update, destroy hoặc replacement bất thường.
-8. **Mở lại writer:** chỉ tiếp tục CI/CD sau khi state và plan được xác nhận.
+1. **Stop writers:** pause pipelines and apply/state operations to prevent further changes.
+2. **Confirm scope:** check the affected workspace, backend, key/path, and environment.
+3. **Create a copy of current state:** if state is still readable, save a snapshot of the current status before making fixes.
+4. **Select recovery source:** identify the state backup or backend version corresponding to the last known-good point.
+5. **Restore via backend mechanism:** use the backend's restore/versioning feature or an approved state procedure; avoid direct overwrites without checking lineage/serial and locking.
+6. **Verify mappings:** check whether resource addresses and IDs still correspond to real-world resources.
+7. **Generate a plan:** run plan in the proper workspace and review all unusual creates, updates, destroys, or replacements.
+8. **Re-enable writers:** resume CI/CD only after state and plan are verified.
 
-Không khôi phục một bản state cũ một cách mù quáng. Tài nguyên có thể đã được tạo, xóa hoặc thay đổi sau thời điểm backup. Một state cũ có thể khiến Terraform không nhận diện tài nguyên mới hoặc đề xuất hành động nguy hiểm.
+Do not blindly restore an old state. Resources may have been created, deleted, or modified after the backup timestamp. An old state can cause Terraform to fail to recognize new resources or propose dangerous actions.
 
-### Khi resource vẫn tồn tại nhưng state bị mất
+### When resources still exist but state is lost
 
-Nếu state không thể khôi phục nhưng tài nguyên thực tế vẫn tồn tại, cần đưa các tài nguyên đó trở lại state bằng quy trình import. Terraform hiện hỗ trợ `import` block khai báo trong cấu hình; lệnh `terraform import` cũng có thể được dùng trong quy trình phù hợp.
+If state cannot be recovered while real-world resources still exist, those resources need to be brought back into state via an import workflow. Terraform currently supports declarative `import` blocks in configuration; the `terraform import` command can also be used in appropriate workflows.
 
-Ví dụ import block:
+Example import block:
 
 ```hcl
 import {
@@ -311,111 +311,111 @@ import {
 }
 ```
 
-Sau khi khai báo, chạy plan để xem Terraform sẽ import resource và xác định các thuộc tính. Cần viết cấu hình HCL khớp với tài nguyên thực tế trước khi apply import. Không dùng import như cách tạo backup; import chỉ khôi phục mapping quản lý trong state.
+After declaring it, run plan to see how Terraform will import the resource and identify attributes. Write HCL configuration matching the actual resource before applying the import. Do not use import as a way to create backups; import only restores management mappings in state.
 
-Nếu có nhiều resource, lập danh sách địa chỉ và ID theo từng loại provider, xác minh quyền API và thực hiện import có kiểm soát. Tránh chạy một plan tạo mới toàn bộ khi state rỗng trong khi tài nguyên cũ vẫn đang tồn tại.
+If there are many resources, compile a list of addresses and IDs by provider type, verify API permissions, and perform imports in a controlled manner. Avoid running a plan that creates everything from scratch against an empty state while old resources still exist.
 
-## 13. Vì sao không nên sửa state JSON bằng tay?
+## 13. Why should state JSON not be edited manually?
 
-State có cấu trúc nội bộ, metadata và các trường phục vụ Terraform/provider. Sửa trực tiếp JSON có thể làm hỏng mapping, lineage, serial hoặc dữ liệu cần thiết để quản lý resource.
+State has internal structure, metadata, and fields used by Terraform/providers. Editing JSON directly can break mappings, lineage, serial, or data required to manage resources.
 
-Ưu tiên các lệnh state chuyên dụng như:
+Prefer dedicated state commands such as:
 
-- `terraform state mv` để đổi địa chỉ quản lý.
-- `terraform state rm` để bỏ mapping khỏi state mà không xóa tài nguyên thực tế.
-- `terraform import` hoặc `import` block để thêm mapping cho resource đã tồn tại.
-- `terraform state pull` để đọc state và lưu bản sao.
+- `terraform state mv` to change a management address.
+- `terraform state rm` to remove a mapping from state without deleting the real-world resource.
+- `terraform import` or an `import` block to add a mapping for an existing resource.
+- `terraform state pull` to read state and save a copy.
 
-Các lệnh này vẫn có thể ảnh hưởng đáng kể tới quản lý hạ tầng. Trước khi thực hiện, cần backup state, xác nhận đúng workspace/backend và review kế hoạch tiếp theo. Không dùng `terraform state rm` như lệnh xóa tài nguyên; nó chỉ bỏ resource khỏi state, khiến Terraform không còn quản lý địa chỉ đó.
+These commands can still significantly impact infrastructure management. Before executing them, back up state, confirm the right workspace/backend, and review the subsequent plan. Do not use `terraform state rm` as a resource deletion command; it only removes the resource from state, causing Terraform to stop managing that address.
 
-`terraform state push` có thể ghi state vào backend và có những kiểm tra bảo vệ như lineage/serial. Đây là thao tác nhạy cảm; chỉ dùng khi đã hiểu chính xác nguồn state, đích, locking và quy trình phục hồi của nhóm. Không dùng tùy chọn ép ghi để vượt qua cảnh báo khi chưa xác định nguyên nhân.
+`terraform state push` can write state to the backend and includes safety checks such as lineage/serial. This is a sensitive operation; use it only when you understand the exact source state, destination, locking, and your team's recovery procedure. Do not use force flags to bypass warnings before determining the root cause.
 
-## 14. Backup dữ liệu hạ tầng theo từng loại tài nguyên
+## 14. Infrastructure data backups by resource type
 
-State backup không thay thế chiến lược backup riêng cho từng dịch vụ. Ví dụ:
+State backup does not replace a dedicated backup strategy for each service. For example:
 
-| Tài nguyên | Dữ liệu cần bảo vệ | Cơ chế backup phù hợp |
+| Resource | Data to protect | Appropriate backup mechanism |
 | --- | --- | --- |
-| Database managed service | Schema, bảng, transaction và dữ liệu ứng dụng | Snapshot, point-in-time recovery, logical dump hoặc dịch vụ backup của nền tảng. |
-| Block volume | Filesystem và dữ liệu trên volume | Snapshot volume, backup agent hoặc replication. |
-| Object storage | Nội dung object và phiên bản | Versioning, replication, retention lock hoặc backup chuyên dụng. |
-| Virtual machine | Disk, cấu hình hệ điều hành và ứng dụng | Image/snapshot, file-level backup và quy trình restore. |
-| Kubernetes persistent volume | Nội dung volume và metadata liên quan | CSI snapshot, backup nền tảng hoặc công cụ bảo vệ cluster/data. |
-| Terraform state | Mapping resource và metadata quản lý | Backend versioning, snapshot và bản export được mã hóa. |
+| Database managed service | Schemas, tables, transactions, and application data | Snapshots, point-in-time recovery, logical dumps, or platform backup service. |
+| Block volume | Filesystem and data on the volume | Volume snapshots, backup agents, or replication. |
+| Object storage | Object contents and versions | Versioning, replication, retention lock, or dedicated backup. |
+| Virtual machine | Disks, OS configuration, and applications | Images/snapshots, file-level backups, and restore procedures. |
+| Kubernetes persistent volume | Volume contents and related metadata | CSI snapshots, platform backups, or cluster/data protection tools. |
+| Terraform state | Resource mappings and management metadata | Backend versioning, snapshots, and encrypted exports. |
 
-Mỗi cơ chế cần có chính sách retention, mã hóa, quyền truy cập và kiểm tra tính nhất quán. Snapshot thành công chưa đủ chứng minh có thể khôi phục; cần thực hiện restore test định kỳ.
+Each mechanism needs retention policies, encryption, access controls, and consistency checks. A successful snapshot alone does not prove recoverability; periodic restore tests must be performed.
 
-## 15. Kịch bản khôi phục state và dữ liệu cần phối hợp
+## 15. Scenario where state and data recovery must be coordinated
 
-Giả sử một ứng dụng gồm VM, database và network được quản lý bằng Terraform. Một sự cố làm mất database và state hiện tại bị ghi sai.
+Suppose an application consists of VMs, a database, and networking managed by Terraform. An incident destroys the database and corrupts the current state.
 
-Khôi phục đúng cần hai luồng phối hợp:
+Proper recovery requires two coordinated streams:
 
-1. Khôi phục database từ snapshot hoặc point-in-time recovery đã được xác minh.
-2. Khôi phục state từ phiên bản tốt hoặc import lại các resource nếu state không thể dùng.
-3. Kiểm tra HCL mô tả đúng các resource đang tồn tại sau phục hồi.
-4. Chạy plan để phát hiện resource nào Terraform muốn tạo, thay đổi hoặc xóa.
-5. Xác minh endpoint, network, security policy và kết nối ứng dụng.
-6. Chỉ tiếp tục apply sau khi state và dữ liệu đã nhất quán.
+1. Restore the database from a verified snapshot or point-in-time recovery.
+2. Restore state from a good version or re-import resources if state is unusable.
+3. Verify HCL accurately describes the resources existing after recovery.
+4. Run plan to detect which resources Terraform wants to create, modify, or delete.
+5. Verify endpoints, networking, security policies, and application connectivity.
+6. Only proceed with apply once state and data are consistent.
 
-Nếu chỉ khôi phục state, database vẫn có thể mất dữ liệu. Nếu chỉ khôi phục database, Terraform có thể vẫn không nhận diện đúng resource. Kế hoạch DR cần mô tả rõ thứ tự phục hồi và dependency giữa hai luồng.
+If only state is restored, the database may still have lost data. If only the database is restored, Terraform may still fail to recognize the resource properly. The DR plan must clearly describe the recovery order and dependencies between both streams.
 
-## 16. Lập chính sách backup và kiểm thử restore
+## 16. Establishing a backup policy and restore testing
 
-Một chính sách backup nên xác định:
+A backup policy should define:
 
-- **Phạm vi:** backend/state nào, workspace nào và tài nguyên dữ liệu nào cần backup.
-- **Tần suất:** theo lịch, trước thay đổi lớn hoặc trước thao tác state nhạy cảm.
-- **Retention:** giữ bao nhiêu phiên bản và trong bao lâu.
-- **Bảo mật:** mã hóa, quyền đọc/ghi, phân tách tài khoản và audit log.
-- **Khôi phục:** ai được phép restore, quy trình chọn version và xác minh sau restore.
-- **RTO/RPO:** thời gian khôi phục mục tiêu và lượng dữ liệu có thể mất chấp nhận được.
-- **Kiểm thử:** tần suất restore test, môi trường cô lập và tiêu chí thành công.
+- **Scope:** which backends/states, workspaces, and data resources require backup.
+- **Frequency:** scheduled, prior to major changes, or prior to sensitive state operations.
+- **Retention:** how many versions to keep and for how long.
+- **Security:** encryption, read/write permissions, account separation, and audit logs.
+- **Recovery:** who is authorized to restore, the process for selecting versions, and post-restore verification.
+- **RTO/RPO:** target recovery time and acceptable amount of data loss.
+- **Testing:** restore test frequency, isolated environment, and success criteria.
 
-Ví dụ bảng trách nhiệm:
+Example responsibility matrix:
 
-| Công việc | Người/nhóm chịu trách nhiệm | Bằng chứng cần lưu |
+| Task | Responsible person/team | Evidence to retain |
 | --- | --- | --- |
-| Backup state | Platform/IaC team | Backend version ID, thời gian, workspace. |
-| Backup database | Database/SRE team | Snapshot ID, retention và kết quả job. |
-| Kiểm tra quyền truy cập | Security/Platform team | Policy, audit log và kết quả review. |
-| Restore test | SRE và nhóm ứng dụng | Thời gian restore, dữ liệu kiểm tra và kết quả health check. |
-| Xác minh Terraform state | IaC owner | `state list`, plan sau restore và xác nhận mapping. |
+| State backup | Platform/IaC team | Backend version ID, timestamp, workspace. |
+| Database backup | Database/SRE team | Snapshot ID, retention, and job result. |
+| Access permission review | Security/Platform team | Policies, audit logs, and review results. |
+| Restore test | SRE and application team | Restore duration, verification data, and health check results. |
+| Terraform state verification | IaC owner | `state list`, post-restore plan, and mapping confirmation. |
 
-Không coi trạng thái “backup job thành công” là bằng chứng đủ. Cần thử khôi phục và xác nhận ứng dụng có thể sử dụng dữ liệu sau phục hồi.
+Do not treat a "backup job succeeded" status as sufficient proof. Test restoration and confirm the application can use the recovered data.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common mistakes and remediations
 
-| Nhầm lẫn hoặc sự cố | Hệ quả | Cách xử lý |
+| Mistake or incident | Consequence | Remediation |
 | --- | --- | --- |
-| Nghĩ state là bản sao hạ tầng | Không khôi phục được dữ liệu ứng dụng khi resource bị mất | Thiết kế backup riêng cho database, volume, object và VM. |
-| Nghĩ HCL đủ để Terraform nhận diện resource cũ | Có thể đề xuất tạo mới hoặc gặp xung đột | Khôi phục state hoặc import resource hiện có. |
-| Commit state lên Git | Secret và metadata nội bộ bị lộ; khó kiểm soát phiên bản nhạy cảm | Dùng remote backend và kho backup có kiểm soát truy cập. |
-| Chỉ bật locking mà không bật versioning | Có thể ngăn ghi đồng thời nhưng thiếu lịch sử phục hồi | Kết hợp locking và versioning/snapshot. |
-| Khôi phục state cũ mà không kiểm tra resource hiện tại | Terraform có thể đề xuất destroy/create sai | Dừng writer, xác minh mapping, chạy plan và review kỹ. |
-| Dùng `state rm` để xóa tài nguyên | Resource vẫn tồn tại nhưng bị Terraform bỏ quản lý | Dùng destroy plan/apply nếu mục tiêu là xóa hạ tầng. |
-| Chia sẻ state pull hoặc plan JSON trong log | Lộ secret và thuộc tính nhạy cảm | Giới hạn quyền, mã hóa và tránh in nội dung ra log. |
-| Chưa từng restore test | Không biết backup có dùng được hay không | Kiểm thử phục hồi định kỳ trong môi trường cô lập. |
+| Thinking state is a copy of infrastructure | Cannot recover application data when resources are lost | Design separate backups for databases, volumes, objects, and VMs. |
+| Thinking HCL is enough for Terraform to recognize old resources | May propose creating new ones or encounter conflicts | Restore state or import existing resources. |
+| Committing state to Git | Secrets and internal metadata are exposed; hard to control sensitive versions | Use a remote backend and an access-controlled backup store. |
+| Enabling locking without versioning | May prevent concurrent writes but lacks recovery history | Combine locking with versioning/snapshots. |
+| Restoring old state without checking current resources | Terraform may propose incorrect destroy/create actions | Stop writers, verify mappings, run plan, and review carefully. |
+| Using `state rm` to delete resources | Resources still exist but are unmanaged by Terraform | Use a destroy plan/apply if the goal is to delete infrastructure. |
+| Sharing state pull or plan JSON in logs | Exposes secrets and sensitive attributes | Restrict permissions, encrypt, and avoid printing contents to logs. |
+| Never running restore tests | Unknown whether backups are actually usable | Perform periodic restore tests in an isolated environment. |
 
-## 18. Quy trình kiểm tra trước và sau khi backup state
+## 18. Verification checklist before and after backing up state
 
-Trước backup:
+Before backup:
 
-1. Xác nhận đúng root module, backend, key và workspace.
-2. Kiểm tra không có thao tác apply hoặc state mutation đồng thời.
-3. Xác định state version hiện tại và cách backend khóa ghi.
-4. Tạo snapshot/version hoặc export state vào kho được bảo vệ.
-5. Ghi metadata backup và xác nhận file/version tồn tại.
+1. Confirm the correct root module, backend, key, and workspace.
+2. Verify no apply or state mutation operation is running concurrently.
+3. Identify the current state version and how the backend locks writes.
+4. Create a snapshot/version or export state to a protected store.
+5. Record backup metadata and confirm the file/version exists.
 
-Sau backup:
+After backup:
 
-1. Xác minh bản backup có thể đọc được và quyền truy cập phù hợp.
-2. Không đưa nội dung state vào log hoặc kho không được bảo vệ.
-3. Ghi nhận retention và người chịu trách nhiệm restore.
-4. Theo lịch, thực hiện restore test trong môi trường cô lập.
-5. Sau restore test, kiểm tra resource mapping và plan; không kết nối nhầm tới production backend.
+1. Verify the backup is readable and access permissions are appropriate.
+2. Do not place state contents into logs or unprotected storage.
+3. Record retention and the person responsible for restoration.
+4. On schedule, perform restore tests in an isolated environment.
+5. After a restore test, verify resource mappings and plan; do not accidentally connect to the production backend.
 
-Các lệnh quan sát thường dùng:
+Common inspection commands:
 
 ```bash
 terraform workspace show
@@ -424,11 +424,11 @@ terraform state pull > terraform-state-backup.json
 terraform show
 ```
 
-Lệnh `state pull` trong ví dụ xuất dữ liệu nhạy cảm ra file. Cần đặt quyền truy cập file và vị trí lưu trước khi thực hiện; xóa file an toàn hoặc chuyển vào kho lưu trữ được quản lý theo chính sách sau khi hoàn tất.
+The `state pull` command in the example exports sensitive data to a file. Set file permissions and storage location before running it; securely delete the file or move it into managed storage according to policy once finished.
 
-## 19. Bài thực hành
+## 19. Hands-on exercise
 
-Tạo một root module lab dùng `terraform_data` để quan sát khác biệt giữa cấu hình và state mà không cần tài khoản cloud:
+Create a lab root module using `terraform_data` to observe differences between configuration and state without needing a cloud account:
 
 ```hcl
 terraform {
@@ -452,29 +452,29 @@ output "service_id" {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete the following steps:
 
-1. Chạy `terraform init`, `terraform validate` và `terraform plan`.
-2. Apply trong thư mục lab để tạo state ban đầu.
-3. Mở file cấu hình và xác định phần mô tả trạng thái mong muốn.
-4. Chạy `terraform state list`, `terraform state show terraform_data.service` và `terraform show`; ghi lại thông tin state đang quản lý.
-5. Dùng `terraform state pull` để xuất một bản state backup vào thư mục lab được bảo vệ.
-6. Đổi `service_name` trong HCL, chạy plan và so sánh cấu hình mới với state hiện tại.
-7. Giải thích vì sao state backup không chứa bản sao dữ liệu ứng dụng và vì sao `terraform_data` không đại diện cho backup của hạ tầng cloud.
-8. Mô tả cách phục hồi state từ backend versioning và cách import resource nếu state bị mất nhưng resource thực tế vẫn tồn tại.
-9. Dùng `terraform destroy` trong thư mục lab để dọn resource thử nghiệm.
-10. Xóa hoặc lưu trữ bản state backup theo chính sách bảo vệ dữ liệu của môi trường lab.
+1. Run `terraform init`, `terraform validate`, and `terraform plan`.
+2. Apply in the lab directory to create the initial state.
+3. Open the configuration file and identify the section describing desired state.
+4. Run `terraform state list`, `terraform state show terraform_data.service`, and `terraform show`; record the information state is managing.
+5. Use `terraform state pull` to export a state backup into a protected lab directory.
+6. Change `service_name` in HCL, run plan, and compare the new configuration against the current state.
+7. Explain why the state backup does not contain a copy of application data and why `terraform_data` does not represent a cloud infrastructure backup.
+8. Describe how to restore state from backend versioning and how to import a resource if state is lost while the real-world resource still exists.
+9. Use `terraform destroy` in the lab directory to clean up the test resource.
+10. Delete or archive the state backup according to the lab environment's data protection policy.
 
-Trong báo cáo, lập bảng phân biệt cấu hình, state, saved plan, state backup và data backup; với mỗi loại, ghi vị trí lưu, người có quyền truy cập, tần suất backup và quy trình restore.
+In your report, build a table distinguishing configuration, state, saved plan, state backup, and data backup; for each type, document storage location, authorized personnel, backup frequency, and restore procedure.
 
-## Tự kiểm tra
+## Self-check
 
-- Cấu hình HCL, Terraform state và trạng thái thực tế khác nhau thế nào?
-- State lưu những thông tin gì để Terraform quản lý resource?
-- Vì sao state không phải bản backup của database hoặc volume?
-- State backup và infrastructure/data backup bảo vệ những mục tiêu nào?
-- Locking khác versioning và encryption như thế nào?
-- Vì sao state và saved plan cần được bảo vệ như dữ liệu nhạy cảm?
-- Khi state bị mất nhưng resource vẫn tồn tại, cần làm gì trước khi chạy apply?
-- `terraform state rm` khác thao tác destroy resource như thế nào?
-- Vì sao phải kiểm thử restore thay vì chỉ xác nhận backup job thành công?
+- How do HCL configuration, Terraform state, and actual status differ?
+- What information does state store for Terraform to manage resources?
+- Why is state not a backup of a database or volume?
+- What goals do state backups and infrastructure/data backups protect?
+- How does locking differ from versioning and encryption?
+- Why must state and saved plans be protected as sensitive data?
+- When state is lost but resources still exist, what must be done before running apply?
+- How does `terraform state rm` differ from a resource destroy operation?
+- Why is it necessary to test restores instead of only confirming that a backup job succeeded?

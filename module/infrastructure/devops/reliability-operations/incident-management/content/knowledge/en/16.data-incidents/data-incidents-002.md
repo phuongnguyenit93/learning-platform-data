@@ -1,61 +1,61 @@
-# Đánh giá phạm vi ghi sai và bảo vệ phần dữ liệu chưa bị ảnh hưởng
+# Assessing Bad-Write Scope and Protecting Unaffected Data
 
-Một bản phát hành mới tính sai giá đơn hàng, một tác vụ `UPDATE` thiếu điều kiện tenant hoặc một consumer xử lý lại sự kiện cũ có thể ghi đè dữ liệu vốn đang đúng. Trong những phút đầu của incident, mối nguy không chỉ là **bao nhiêu bản ghi đã bị thay đổi sai** mà còn là **đường ghi có tiếp tục hoạt động không**, **bản sai đã lan đến đâu** và **cách tránh làm hỏng những bản ghi chưa bị ảnh hưởng khi sửa chữa**. Một câu lệnh “sửa hết” được chạy quá sớm có thể biến sự cố cục bộ thành sai dữ liệu diện rộng.
+A new release miscalculating order prices, an `UPDATE` missing a tenant predicate, or a consumer reprocessing old events can overwrite data that was previously intact. In the first minutes of an incident, the danger lies not only in **how many records were written incorrectly** but also in **whether the write path is still active**, **how far the bad data has spread**, and **how to avoid damaging unaffected records during remediation**. A premature "fix everything" command can turn a localized fault into widespread data corruption.
 
-Bài học thuộc chương **Sự cố dữ liệu** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài kết nối việc phát hiện bất thường, phân cấp mức độ nghiêm trọng, tổ chức Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Trọng tâm là quy trình **đo phạm vi ghi sai, dựng ranh giới vùng an toàn, bảo toàn bằng chứng và phục hồi có kiểm soát**.
+This lesson belongs to the **Data Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It connects anomaly detection, severity classification, Incident Command organization, investigation and mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvements, and response drills. The focus is on the workflow for **measuring bad-write scope, establishing safe boundaries, preserving evidence, and executing controlled recovery**.
 
-> **Nguyên tắc:** Trước khi sửa một dữ liệu sai, cần xác định **đường ghi gây sai, các tập có thể bị chạm đến, nguồn sự thật để khôi phục, và các tập phải được bảo vệ khỏi mọi thao tác sửa**. “Chưa thấy sai” chưa đồng nghĩa “đã xác minh sạch”; “đã dừng writer” chưa đồng nghĩa dữ liệu đã đúng; “đã rollback code” không tự hoàn tác các ghi đã commit.
+> **Principle:** Before fixing bad data, determine the **faulty write path, potentially touched sets, source of truth for recovery, and sets that must be protected from any modification**. "No errors seen yet" does not equal "verified clean"; "writer stopped" does not equal "data is right"; "code rolled back" does not undo already committed writes.
 
-Ví dụ kỹ thuật, SQL, mã giả, mốc giờ và nhãn `SEV1–SEV4` trong bài là **minh họa đào tạo**. Không chạy lệnh sửa dữ liệu, restore, replay hoặc thay đổi quyền trên production chỉ từ ví dụ; cần tuân thủ thẩm quyền, data contract, bảo mật, backup và runbook được phê duyệt của tổ chức.
+Technical examples, SQL, pseudocode, timestamps, and `SEV1–SEV4` labels in this lesson are **training illustrations**. Do not execute data-modification commands, restores, replays, or permission changes in production solely from these examples; follow your organization's approved authority, data contracts, security, backups, and runbooks.
 
-## 1. Xác định thế nào là “ghi sai”
+## 1. Defining What Counts as a "Bad Write"
 
-### 1.1. Ghi sai khác mất dữ liệu, mất khả dụng và dữ liệu chậm
+### 1.1. Bad Writes vs. Data Loss, Unavailability, and Stale Data
 
-| Loại hậu quả | Biểu hiện | Câu hỏi để phân biệt |
+| Consequence Type | Symptom | Distinguishing Questions |
 |---|---|---|
-| **Ghi sai (incorrect write / corruption)** | Bản ghi tồn tại nhưng giá trị, quan hệ, tenant, trạng thái hoặc phiên bản không đúng | Ghi nào vi phạm bất biến? Giá trị đúng có thể kiểm chứng từ đâu? |
-| **Mất dữ liệu (loss)** | Dữ liệu lẽ ra đã được lưu bền vững không còn hoặc không thể phục hồi đầy đủ | Ghi đã được ACK/commit chưa? Có bản tốt, WAL, backup hay log replay không? |
-| **Mất khả dụng** | Không đọc/ghi được trong thời hạn cần thiết | Dữ liệu còn nguyên nhưng đường truy cập không hoạt động? |
-| **Dữ liệu chậm/cũ** | Consumer không thấy thay đổi mới đúng hạn | Source vẫn đúng nhưng replica, cache, index hoặc pipeline cập nhật muộn? |
+| **Bad write (incorrect write / corruption)** | Record exists, but value, relationship, tenant, state, or version is wrong | Which writes violate invariants? Where can the right value be verified? |
+| **Data loss** | Data that should have been durably stored is gone or cannot be fully recovered | Was the write ACKed/committed? Are good copies, WAL, backups, or replay logs available? |
+| **Unavailability** | Cannot read/write within the required deadline | Is the data intact while the access path is broken? |
+| **Stale/delayed data** | Consumers do not see new changes on time | Is the source still right while replicas, caches, indexes, or pipelines lag? |
 
-Một lần ghi sai có thể đồng thời **ghi đè phiên bản đúng**, gây mất thông tin lịch sử và tiếp tục lan qua downstream. Vì vậy, phải đánh giá nhiều chiều, không ép incident vào đúng một nhãn.
+A single bad write can simultaneously **overwrite a valid version**, erase historical information, and continue propagating downstream. Therefore, assess multiple dimensions rather than forcing the incident into a single label.
 
-### 1.2. Những hình thức ghi sai thường gặp
+### 1.2. Common Forms of Bad Writes
 
-- **Sai giá trị:** số tiền, đơn vị, giá, số lượng, trạng thái nghiệp vụ hoặc quyền truy cập bị ghi sai.
-- **Sai đối tượng/tenant:** `WHERE` thiếu tenant hoặc mapping ID nhầm khiến bản ghi của khách hàng khác bị sửa.
-- **Ghi đè bằng phiên bản cũ:** event đến trễ làm trạng thái mới quay về quá khứ.
-- **Ghi trùng:** retry/replay thiếu idempotency tạo hai khoản thu, hai hóa đơn hay hai bản ghi cho một hành động.
-- **Ghi thiếu thành phần:** cập nhật header nhưng các dòng con hoặc outbox event không nhất quán.
-- **Sai schema/đơn vị:** migration đổi cents sang đơn vị tiền mà không quy đổi chính xác.
-- **Ghi vào bản sao/projection không đúng:** source vẫn đúng, search index hoặc analytics bị sai.
-- **Ghi sai quyền hoặc dữ liệu nhạy cảm:** đối tượng thuộc tenant B bị đặt tenant_id A, có thể vừa là corruption vừa là sự cố bảo mật.
+- **Wrong values:** amounts, units, prices, quantities, business states, or access permissions written incorrectly.
+- **Wrong target/tenant:** a `WHERE` clause missing a tenant filter or mis-mapped ID alters another customer's records.
+- **Overwriting with an older version:** late-arriving events revert recent state back to the past.
+- **Duplicate writes:** retries/replays without idempotency create two charges, two invoices, or two records for one action.
+- **Partial component writes:** the header updates while child lines or outbox events become inconsistent.
+- **Wrong schema/unit:** a migration converts cents to currency units without proper scaling.
+- **Bad writes to copies/projections:** the source remains right, while the search index or analytics store is wrong.
+- **Wrong permissions or sensitive data:** an object owned by tenant B is assigned `tenant_id` A, constituting both corruption and a security incident.
 
-Đừng chỉ đếm số câu lệnh `UPDATE`: một câu lệnh có thể thay đổi nhiều hàng, một giao dịch có nhiều bảng, một event có thể fan-out đến nhiều hệ thống, và một hàng có thể bị ghi sai nhiều lần.
+Do not simply count `UPDATE` statements: one statement can alter many rows, one transaction spans multiple tables, one event fans out to multiple systems, and one row can be written incorrectly multiple times.
 
-### 1.3. Bất biến nghiệp vụ là tiêu chuẩn đánh giá
+### 1.3. Business Invariants Are the Evaluation Standard
 
-Để xác định bản ghi sai, cần **quy tắc đúng do chủ nghiệp vụ hoặc chủ dữ liệu xác nhận**. Ví dụ:
+To identify bad records, you need **correctness rules confirmed by the business or data owner**. Examples:
 
-- `order_total_cents` bằng tổng chi tiết **sau khi áp chính xác** thuế, phí, coupon và quy tắc làm tròn.
-- Một `payment_intent_id` có số lần thu tiền cuối cùng phù hợp với cơ chế idempotency.
-- Mỗi bản ghi có `tenant_id` đúng với tổ chức sở hữu và quyền được phép.
-- Một entity chỉ chuyển trạng thái theo sơ đồ hợp lệ, kể cả sự kiện bù trừ.
-- `source_version` hoặc `event_sequence` phải tuân thủ thứ tự được định nghĩa cho entity.
-- Số dư và ledger entries đối chiếu theo mô hình sổ cái thực tế của hệ thống.
+- `order_total_cents` equals the line-item sum **after properly applying** taxes, fees, coupons, and rounding rules.
+- A `payment_intent_id` has a final charge count matching the idempotency mechanism.
+- Every record has a `tenant_id` matching the owning organization and permitted access rights.
+- An entity transitions only along valid state paths, including compensating events.
+- `source_version` or `event_sequence` obeys the ordering defined for that entity.
+- Balances and ledger entries reconcile under the system's actual accounting model.
 
-Không tự coi một giá trị “bất thường” là sai nếu nghiệp vụ cho phép ngoại lệ. Ví dụ số dư âm hoặc hoàn tiền có thể hợp lệ; kiểm tra cần bao gồm phiên bản quy tắc kinh doanh đang áp dụng tại thời điểm ghi.
+Do not assume an "unusual" value is wrong if the business permits exceptions. For instance, negative balances or refunds may be valid; checks must account for the version of business rules active at write time.
 
-## 2. Dựng mô hình đường ghi để tìm được ranh giới ảnh hưởng
+## 2. Modeling the Write Path to Find Impact Boundaries
 
-### 2.1. Từ command tới nơi dữ liệu được sử dụng
+### 2.1. From Command to Where Data Is Consumed
 
 ```mermaid
 flowchart LR
-    U["Người dùng / batch / API client"] --> G["Gateway / Command"]
+    U["User / batch / API client"] --> G["Gateway / Command"]
     G --> W["Writer / Service"]
-    W --> DB["Transaction DB - nguồn chuẩn"]
+    W --> DB["Transaction DB - system of record"]
     DB --> OUT["Outbox / CDC"]
     OUT --> BUS["Queue / Stream"]
     BUS --> CON["Consumer / ETL"]
@@ -63,245 +63,245 @@ flowchart LR
     DB --> REPL["Read replica / Cache"]
     IDX --> USE["Dashboard / downstream"]
     REPL --> USE
-    W --> EXT["Hệ thống đối tác"]
+    W --> EXT["Partner systems"]
 ```
 
-Một lần ghi sai có thể thuộc các tầng khác nhau:
+A bad write can reside at different layers:
 
-1. **Trước commit:** command bị tính sai nhưng transaction chưa commit; chưa thể gọi là dữ liệu source đã hỏng.
-2. **Đã commit ở nguồn:** dữ liệu chính bị thay đổi, có thể phải sửa theo transaction ID và nghiệp vụ.
-3. **Đã tạo outbox/event:** bản sai có thể đang trong stream, DLQ, retry hoặc queue chưa xử lý.
-4. **Đã nhân bản/projection:** read replica, cache, index, báo cáo có thể chứa sai lệch.
-5. **Đã gây hiệu ứng bên ngoài:** email đã gửi, thanh toán đã thu, đối tác đã nhận file; rollback database không tự đảo ngược các hành động này.
+1. **Pre-commit:** the command miscalculated, but the transaction has not committed; the source data cannot yet be called corrupted.
+2. **Committed at source:** primary data was modified and may need repair by transaction ID and business rules.
+3. **Outbox/event created:** the bad payload may sit in a stream, DLQ, retry queue, or unprocessed queue.
+4. **Replicated/projected:** read replicas, caches, indexes, and reports may contain discrepancies.
+5. **External side effects triggered:** emails sent, payments captured, partner files delivered; a database rollback will not reverse these actions.
 
-Cần phân biệt **write path**, **data propagation path** và **business side effects**. Sửa giá trị trong primary mà bỏ qua downstream và đối tác có thể khiến người dùng tiếp tục thấy kết quả sai.
+Distinguish the **write path**, **data propagation path**, and **business side effects**. Fixing values in the primary while ignoring downstream stores and partners allows users to keep seeing wrong results.
 
-### 2.2. Định danh đơn vị kiểm tra
+### 2.2. Identifying Inspection Units
 
-| Đơn vị | Tác dụng khi khoanh phạm vi | Sai lệch thường gặp |
+| Unit | Role in Scoping | Common Pitfalls |
 |---|---|---|
-| `entity_id`, `order_id`, `document_id` | Đếm bản thể nghiệp vụ riêng biệt bị ghi sai | Một entity bị sửa nhiều lần và đếm trùng |
-| `transaction_id` / commit identifier | Liên hệ ghi đã commit và tập hàng đổi | Một transaction có nhiều bản ghi/bảng |
-| `tenant_id` / customer ID | Kiểm tra ranh giới tổ chức, quyền và thông báo | Tenant có nhiều vùng; một khách hàng có nhiều tenant |
-| `writer_version` / deploy ID / feature flag | Gắn ghi sai với một phiên bản code hoặc cấu hình | Có nhiều writer chạy song song, job cũ còn hoạt động |
-| `event_id` / partition / offset | Truy nguồn fan-out, replay và duplicate | Offset không so sánh xuyên partition |
-| `commit_time` / LSN / SCN | Xác định khoảng thay đổi bền vững | Đồng hồ ứng dụng có thể lệch, timestamp không đồng nghĩa thứ tự commit |
-| `region` / shard / partition | Khoanh phạm vi hạ tầng và chủ sở hữu | Dữ liệu một tenant có thể trải qua nhiều shard |
-| `request_id` / `trace_id` | Liên hệ request ban đầu với writer và side effects | Retry sinh nhiều request cho cùng ý định |
+| `entity_id`, `order_id`, `document_id` | Counts distinct business entities written incorrectly | An entity modified multiple times gets double-counted |
+| `transaction_id` / commit identifier | Links committed writes and changed row sets | One transaction spans multiple rows/tables |
+| `tenant_id` / customer ID | Checks organizational boundaries, permissions, and notifications | A tenant spans multiple regions; one customer has multiple tenants |
+| `writer_version` / deploy ID / feature flag | Ties bad writes to a code version or configuration | Multiple writers run concurrently; old jobs stay active |
+| `event_id` / partition / offset | Traces fan-out, replays, and duplicates | Offsets are not comparable across partitions |
+| `commit_time` / LSN / SCN | Bounds durable changes | App clocks can skew; timestamps do not equal commit order |
+| `region` / shard / partition | Scopes infrastructure and ownership | One tenant's data may span multiple shards |
+| `request_id` / `trace_id` | Links initial request to writer and side effects | Retries spawn multiple requests for one intent |
 
-**Điều kiện cần:** có một cách ánh xạ từ kết quả nghiệp vụ sai về writer, transaction và hệ thống tiêu thụ. Không có cách ánh xạ thì cần báo **phạm vi ước lượng, độ tin cậy và phần chưa quan sát**, không công bố con số duy nhất mang vẻ chính xác giả.
+**Necessary condition:** have a way to map incorrect business outcomes back to the writer, transaction, and consuming systems. Without that mapping, report an **estimated range, confidence level, and unobserved areas**, rather than publishing a single number with false precision.
 
-## 3. Phân biệt các tập bị ảnh hưởng và phần dữ liệu cần bảo vệ
+## 3. Distinguishing Affected Sets from Data Requiring Protection
 
-### 3.1. Bốn tập vận hành
+### 3.1. Four Operational Sets
 
-| Tập | Định nghĩa | Hành động |
+| Set | Definition | Action |
 |---|---|---|
-| **Confirmed corrupted — đã xác nhận sai** | Có chứng cứ vi phạm bất biến hoặc sai so với nguồn đúng trên tập ID xác định | Cô lập, đối soát, lập phương án sửa với phê duyệt |
-| **Potentially affected — nằm trong phạm vi nguy cơ** | Đã đi qua writer/version/partition/cửa sổ nguy hiểm nhưng chưa kiểm tra từng bản ghi | Ngăn lan, ưu tiên kiểm tra; không sửa hàng loạt theo giả định |
-| **Verified unaffected — đã xác minh không sai** | Kiểm tra đủ tin cậy cho phạm vi, phiên bản và bất biến đã công bố | Bảo vệ khỏi restore/replay rộng; tiếp tục giám sát nguồn ghi mới |
-| **Unknown — chưa thể xác định** | Thiếu audit, commit log, mapping hoặc telemetry đáng tin | Ghi rõ không chắc chắn, giao owner và mốc thu hẹp |
+| **Confirmed corrupted** | Evidence of invariant violation or discrepancy against good source on a defined ID set | Isolate, reconcile, prepare repair plan with approval |
+| **Potentially affected** | Passed through the risky writer/version/partition/window but not yet checked record by record | Prevent spread, prioritize inspection; do not bulk-fix on assumption |
+| **Verified unaffected** | Checked with sufficient confidence for the stated scope, version, and invariants | Protect from broad restores/replays; keep monitoring new writes |
+| **Unknown** | Missing reliable audits, commit logs, mappings, or telemetry | Explicitly document uncertainty, assign owner and narrowing milestone |
 
-Tập `verified unaffected` phải có **phạm vi và điều kiện kiểm tra**. Ví dụ “bản ghi của tenant B chưa bị writer version v17 chạm đến trong cửa sổ 09:00–09:15, theo commit audit đầy đủ” là kết luận hẹp có căn cứ; **không** tương đương “tenant B luôn an toàn trên mọi hệ thống”.
+The `verified unaffected` set must state **its inspection scope and conditions**. For example, "tenant B records were not touched by writer version v17 during 09:00–09:15, per complete commit audit" is a bounded, substantiated conclusion; it **does not** equal "tenant B is always safe across all systems."
 
-### 3.2. Không coi phần bù của tập sai là tập sạch
+### 3.2. Do Not Treat the Complement of Known Bad Records as Clean
 
-Giả sử có 100.000 order; đã phát hiện 200 order sai. Không thể kết luận 99.800 order còn lại “an toàn” nếu chỉ kiểm tra những order khách hàng đã báo. Phải xem:
+Suppose there are 100,000 orders and 200 bad orders have been found. You cannot conclude the remaining 99,800 orders are "safe" if you only checked customer-reported orders. Examine:
 
-- Tổng tập **có khả năng đi qua đường ghi nguy hiểm** là bao nhiêu?
-- Các order chưa bị chạm đến có **bằng chứng loại trừ theo transaction log hoặc routing** không?
-- Độ bao phủ audit, CDC, replica, shard và thời điểm có liên tục không?
-- Có writer hoặc batch **khác cùng dùng logic sai** mà chưa nhận diện không?
-- Có tác động **thứ cấp** từ việc một bản sai ảnh hưởng các đơn khác?
+- How large is the total set that **could have passed through the risky write path**?
+- Do untouched orders have **exclusion evidence via transaction logs or routing**?
+- Is coverage continuous across audits, CDC, replicas, shards, and timestamps?
+- Could **another writer or batch job share the faulty logic** without being identified yet?
+- Are there **secondary effects** from one bad record impacting other orders?
 
-Tập chắc chắn sạch thường nhỏ hơn tập “chưa thấy lỗi”. Dùng `verified unaffected` như một tuyên bố có điều kiện, không phải tập mặc định của tất cả ID ngoài danh sách đã hỏng.
+The proven-clean set is usually smaller than the "no errors observed yet" set. Use `verified unaffected` as a conditional assertion, never as the default bucket for every ID outside the corrupted list.
 
-### 3.3. Hai mục tiêu cần giữ đồng thời
+### 3.3. Holding Two Goals Simultaneously
 
-**Thu hẹp phạm vi nghi ngờ đủ nhanh** giúp giảm gián đoạn không cần thiết; **bảo vệ dữ liệu chưa bị sai** giúp tránh ghi đè hoặc sửa nhầm. Chỉ đạt mục tiêu thứ hai bằng cách:
+**Narrowing the suspect scope quickly** minimizes unnecessary disruption; **protecting unaffected data** prevents accidental overwrites or wrong fixes. Achieve the second goal only by:
 
-- Đóng băng **các luồng ghi nguy hiểm** có điều kiện thay vì xóa/khóa toàn hệ thống nếu chưa cần thiết.
-- Không restore cả database khi chỉ một tập ID cần phục hồi và có phương pháp sửa chọn lọc an toàn.
-- Không replay một dải event vào consumer đang khỏe nếu chưa xác minh idempotency và ordering.
-- Không dùng dữ liệu từ **bản sai làm “nguồn đúng”** cho các bản còn sạch.
-- Bảo vệ snapshot/backup/log trước khi backfill hoặc remediation; không sửa trực tiếp bản chứng cứ.
+- Freezing **risky write streams** conditionally instead of deleting or locking the whole system unless necessary.
+- Avoiding restoring the entire database when only a subset of IDs needs recovery and safe selective repair exists.
+- Avoiding replaying an event range into healthy consumers without verifying idempotency and ordering.
+- Never using data from a **corrupted copy as the "source of truth"** for clean records.
+- Protecting snapshots, backups, and logs before backfills or remediation; never modifying evidence copies directly.
 
-## 4. Xác định thời điểm bắt đầu, kết thúc và “cửa sổ ghi sai”
+## 4. Determining Start Time, End Time, and the "Bad-Write Window"
 
-### 4.1. Bốn thời điểm cần phân biệt
+### 4.1. Four Timestamps to Distinguish
 
-- `fault_introduced_at`: cấu hình/code/job nguy hiểm được đưa vào.
-- `first_bad_commit_at`: commit sai đầu tiên đã xác minh.
-- `last_bad_commit_at`: commit sai cuối cùng đã xác minh.
-- `containment_verified_at`: thời điểm có bằng chứng đường gây ghi sai không còn tạo thêm ghi mới.
+- `fault_introduced_at`: when the risky configuration, code, or job was introduced.
+- `first_bad_commit_at`: first verified bad commit.
+- `last_bad_commit_at`: last verified bad commit.
+- `containment_verified_at`: when evidence shows the faulty path no longer produces new writes.
 
-Không lấy thời điểm deployment làm first bad commit một cách mặc định: có thể feature flag chỉ bật cho một tenant sau đó, hoặc job đầu tiên chạy 30 phút sau. Không lấy thời điểm rollback làm last bad commit khi còn request in-flight, worker cũ, batch hoặc retry.
+Do not default to deployment time as the first bad commit: a feature flag might only be enabled for a tenant later, or a scheduled job might first run 30 minutes afterward. Do not assume rollback time is the last bad commit while in-flight requests, old workers, batches, or retries remain active.
 
-### 4.2. Xác định mốc bằng nhiều nguồn
+### 4.2. Corroborating Milestones Across Sources
 
-| Nguồn | Hữu ích để biết | Giới hạn |
+| Source | Useful for Determining | Limitations |
 |---|---|---|
-| Deploy log, feature flag audit | Phiên bản/config nào có hiệu lực, tenant nào được bật | Không tự chứng minh bản ghi đã commit |
-| Transaction / database audit / CDC | Giao dịch và ID thực sự bị thay đổi, thứ tự commit, row before/after nếu có | Retention, quyền log, schema và độ bao phủ |
-| Application trace | Endpoint, request, writer version, tenant, correlation | Có thể lấy mẫu, mất dữ liệu khi lỗi |
-| Job scheduler / queue | Batch nào chạy, offset/checkpoint, retry, công việc chờ | Offset xuyên partition không có thứ tự tổng |
-| Business reconciliation | Bất biến nào sai và đối tượng chịu hậu quả | Có thể chỉ phát hiện muộn, tốn thời gian |
-| Backup / snapshot / WAL | Ứng viên bản tốt trước lỗi và đường phục hồi | Backup có thể đã chứa ghi sai hoặc thiếu cập nhật mới |
+| Deploy logs, feature flag audits | Which version/config was active, which tenants were enabled | Does not prove records committed |
+| Transaction / DB audit / CDC | Which transactions and IDs actually changed, commit order, before/after rows if logged | Retention, log permissions, schema, and coverage |
+| Application traces | Endpoints, requests, writer version, tenant, correlation | May be sampled or lost on errors |
+| Job scheduler / queue | Which batches ran, offsets/checkpoints, retries, queued work | Offsets across partitions lack a total order |
+| Business reconciliation | Which invariants failed and which entities suffered consequences | Can surface late and take time |
+| Backups / snapshots / WAL | Pre-fault good candidates and recovery paths | Backups might already contain bad writes or miss newer updates |
 
-Cần dùng thứ tự commit hoặc transaction identity đáng tin khi đồng hồ ứng dụng lệch. Một marker log theo timestamp không chứng minh hàng được commit đúng thời điểm đó; ghi giả định và sai số cửa sổ.
+Rely on commit ordering or trustworthy transaction identities when application clocks skew. A log marker's timestamp does not prove the row committed at that exact moment; document assumptions and window error margins.
 
-### 4.3. Cửa sổ nguy cơ thường rộng hơn cửa sổ đã xác nhận
+### 4.3. The Risk Window Is Often Wider Than the Confirmed Window
 
-Ví dụ:
+Example:
 
-| Mốc | Thời điểm giả định | Ý nghĩa |
+| Milestone | Assumed Time | Meaning |
 |---|---|---|
-| Bật v17 cho một nhóm | 09:00 | Có nguy cơ từ khi writer version mới bắt đầu nhận ghi |
-| Giao dịch sai đầu tiên đã thấy | 09:07 | Bằng chứng tối thiểu về ảnh hưởng |
-| Cảnh báo bất biến | 09:13 | Nhóm bắt đầu điều tra |
-| Dừng rollout | 09:15 | Chưa đủ chứng minh worker cũ dừng |
-| Đã xác minh không còn writer v17 commit | 09:21 | Mốc containment đã được kiểm tra |
+| Enabled v17 for a cohort | 09:00 | Risk begins when the new writer version starts accepting writes |
+| First bad transaction observed | 09:07 | Minimum evidence of impact |
+| Invariant alert fired | 09:13 | Team begins investigation |
+| Rollout halted | 09:15 | Insufficient to prove old workers stopped |
+| Verified no more v17 commits | 09:21 | Verified containment milestone |
 
-Có thể xác định **cửa sổ nghi ngờ 09:00–09:21**, trong khi **cửa sổ confirmed** theo log bắt đầu 09:07. Không làm tròn thành “incident chỉ kéo dài 6 phút từ 09:07 đến 09:13”. Nếu không kiểm tra được request đang chạy hoặc job nền, để mốc kết thúc là **chưa chắc chắn** và tiếp tục quan sát.
+The **suspect window is 09:00–09:21**, whereas the **confirmed window** in logs starts at 09:07. Do not round this down to "the incident only lasted 6 minutes from 09:07 to 09:13." If in-flight requests or background jobs cannot be checked, mark the end bound as **uncertain** and keep monitoring.
 
-## 5. Đo blast radius theo không gian dữ liệu và đường ghi
+## 5. Measuring Blast Radius Across Data Space and Write Paths
 
-### 5.1. Cần đo đủ sáu chiều
+### 5.1. Measure All Six Dimensions
 
-| Chiều | Cách phân tổ | Câu hỏi |
+| Dimension | Breakdown | Questions |
 |---|---|---|
-| **Writer và phiên bản** | Service, deployment, feature flag, job name, config hash | Writer nào có bug? Bao nhiêu phiên bản còn hoạt động? |
-| **Thời gian** | Khoảng commit, batch run, event offsets | Từ khi nào đến khi nào và có thể có dữ liệu đến muộn? |
-| **Dữ liệu** | Bảng, entity type, key range, object prefix, schema | Những bản ghi nào thực sự bị thay đổi và những trường nào sai? |
-| **Địa điểm/partition** | Shard, region, replica, partition, queue | Có một nhóm không được log hoặc nhận phiên bản khác không? |
-| **Khách hàng/nghiệp vụ** | Tenant, customer, product line, workflow | Bao nhiêu tổ chức và hành trình có hậu quả, có hạn nghiệp vụ nào? |
-| **Downstream/side effect** | Index, cache, warehouse, notification, ledger, bên thứ ba | Bản sai đã phát tán đến đâu và có tác động không đảo ngược không? |
+| **Writer and version** | Service, deployment, feature flag, job name, config hash | Which writer has the bug? How many versions remain active? |
+| **Time** | Commit intervals, batch runs, event offsets | From when to when, and could late-arriving data exist? |
+| **Data** | Table, entity type, key range, object prefix, schema | Which records actually changed and which fields are wrong? |
+| **Location/partition** | Shard, region, replica, partition, queue | Is any group unlogged or running a different version? |
+| **Customer/business** | Tenant, customer, product line, workflow | How many organizations and journeys suffer consequences; what business deadlines apply? |
+| **Downstream/side effects** | Indexes, caches, warehouses, notifications, ledgers, third parties | How far did bad copies spread, and are there irreversible effects? |
 
-Phạm vi **người dùng bị tác động** có thể khác phạm vi **bản ghi sai**. Một bản ghi giá sai được dùng tính hàng nghìn hóa đơn; ngược lại 10.000 bản ghi sai trong một staging projection chưa được dùng có thể chưa tác động người dùng. Báo cáo hai phạm vi riêng.
+The scope of **affected users** can differ from **corrupted records**. One bad price record might calculate thousands of invoices; conversely, 10,000 bad records in an unused staging projection might affect zero users. Report both scopes separately.
 
-### 5.2. Đếm khóa duy nhất và lần ghi
+### 5.2. Counting Unique Keys vs. Write Operations
 
-Cần phân biệt:
+Distinguish:
 
-- `bad_write_operations`: số lần thao tác ghi bị nghi hoặc xác nhận sai.
-- `affected_entities_unique`: số entity duy nhất từng bị ghi sai trong cửa sổ.
-- `affected_fields`: trường dữ liệu bị sai, không chỉ hàng.
-- `confirmed_business_outcomes`: giao dịch, thông báo, kết quả nghiệp vụ đã bị tác động.
-- `potential_entities`: tập entity mà writer lỗi **có thể** đã chạm đến.
-- `downstream_exposures`: số consumer hoặc đường phụ thuộc đã nhận bản sai.
+- `bad_write_operations`: count of suspected or confirmed bad write operations.
+- `affected_entities_unique`: count of distinct entities written incorrectly within the window.
+- `affected_fields`: which fields are wrong, not just which rows.
+- `confirmed_business_outcomes`: transactions, notifications, or business results impacted.
+- `potential_entities`: entity set the faulty writer **could** have touched.
+- `downstream_exposures`: count of consumers or dependent paths that received bad copies.
 
-Giả sử 300 thao tác sai chạm 120 order khác nhau, trong đó 20 order có 2 lần ghi và phần còn lại có các lần ghi khác. **Không lấy 300 làm 300 khách hàng hay 300 đơn riêng biệt.** Phải khử trùng theo định danh đúng và tránh cộng count distinct giữa các shard hoặc tenant khi entity có thể di chuyển.
+Suppose 300 bad operations touched 120 distinct orders, where 20 orders were written twice and others had varying write counts. **Do not treat 300 as 300 customers or 300 distinct orders.** Deduplicate by the proper identifier and avoid summing distinct counts across shards or tenants if entities can migrate.
 
-### 5.3. “Đã ảnh hưởng tới một tenant” vẫn có thể rất nghiêm trọng
+### 5.3. "Only One Tenant Affected" Can Still Be High Severity
 
-Một tenant có thể bị ghi sai bảng định giá được dùng cho toàn bộ giao dịch trong ngày, trong khi tất cả tenant khác chưa thấy sai. Severity cần dựa trên hậu quả và tính đảo ngược, không chỉ số tenant. Nếu nghi sai quyền/ghi nhầm tenant, cần phối hợp với nhóm security/privacy, phân biệt **dữ liệu sai vị trí** và **bằng chứng người ngoài thực sự đã đọc**.
+A single tenant might have its pricing table miswritten for an entire day's transactions while all other tenants appear untouched. Severity must reflect consequence and reversibility, not just tenant count. If mis-assigned permissions or cross-tenant writes are suspected, coordinate with security/privacy and separate **misplaced data** from **evidence of external reads**.
 
-### 5.4. Gắn mức độ tin cậy cho phép ước lượng
+### 5.4. Assigning Confidence Levels to Estimates
 
-- **Cao:** có commit audit đủ độ bao phủ, ID nguồn và phép kiểm tra bất biến đối chiếu độc lập.
-- **Trung bình:** có danh sách writer/tenant/time nhưng log lấy mẫu hoặc chưa xác minh một vài đường phụ thuộc.
-- **Thấp:** chỉ thấy phản ánh, metric tổng hợp, mất log hoặc chưa rõ job nào thực thi.
+- **High:** commit audit has full coverage, source IDs exist, and invariants reconcile independently.
+- **Medium:** writer/tenant/time lists exist, but logs are sampled or some dependent paths remain unverified.
+- **Low:** relying only on reports, aggregate metrics, missing logs, or unknown executing jobs.
 
-Không sử dụng “0 bản ghi sai” khi nguồn kiểm chứng không truy cập được hoặc chỉ đo một vùng. Báo “**chưa có kết quả kiểm tra**” và chọn hành động khống chế phù hợp hậu quả.
+Never report "0 bad records" when verification sources are unreachable or only cover one region. Report "**not yet verified**" and choose containment suited to the potential consequence.
 
-## 6. Xác lập ranh giới bảo vệ dữ liệu chưa bị sai
+## 6. Establishing Boundaries to Protect Uncorrupted Data
 
-### 6.1. Ranh giới logic và ranh giới vật lý
+### 6.1. Logical and Physical Boundaries
 
-Các lớp bảo vệ minh họa:
+Illustrative protection layers:
 
-- **Theo tenant:** chặn writer lỗi cho tenant thuộc tập nguy cơ; giữ hoạt động bình thường ở tenant đã xác minh không đi qua đường nguy hiểm, nếu routing và cô lập đáng tin.
-- **Theo entity/key:** chỉ tạm dừng ghi tới những khóa/tập đối tượng bị nguy hiểm; cần tránh làm mất phụ thuộc giao dịch.
-- **Theo bảng hoặc schema:** dùng quyền viết hạn chế hoặc feature flag để cô lập đường lỗi; chú ý trigger, stored procedure và batch khác.
-- **Theo partition/shard:** tách writer/consumer hoặc giữ checkpoint theo khu vực, tránh replay vào partition sạch.
-- **Theo phiên bản writer:** dừng rollout, vô hiệu feature flag, thu hồi quyền write của code lỗi khi được phép, nhưng không làm mất quyền của writer an toàn.
-- **Theo outbound flow:** dừng publish bản sai đến search/report/đối tác; cân nhắc backlog và nghĩa vụ cập nhật.
+- **By tenant:** block the faulty writer for tenants in the risk set; keep normal operations for tenants verified not to use the risky path, provided routing and isolation are trustworthy.
+- **By entity/key:** pause writes only for endangered keys/object sets; avoid breaking transactional dependencies.
+- **By table or schema:** use restricted write permissions or feature flags to isolate the faulty path; watch out for triggers, stored procedures, and other batch jobs.
+- **By partition/shard:** separate writers/consumers or hold checkpoints by region, avoiding replays into clean partitions.
+- **By writer version:** halt rollouts, disable feature flags, or revoke write permissions for the faulty code where permitted without removing rights from safe writers.
+- **By outbound flow:** stop publishing bad records to search, reports, or partners; account for backlogs and update obligations.
 
-**Ranh giới tốt** là ranh giới có thể **chứng minh được** writer nguy hiểm không vượt qua, đồng thời duy trì các luồng lành mạnh. Nếu không chứng minh được độ cô lập, cách an toàn có thể là ngừng ghi rộng hơn trong thời gian ngắn, nhưng phải do người có thẩm quyền đánh giá trade-off về availability và nghiệp vụ.
+A **good boundary** is one where you can **prove** the risky writer cannot cross it while healthy flows stay up. If isolation cannot be proven, pausing writes more broadly for a short period may be safer, provided an authorized owner evaluates the availability and business trade-offs.
 
-### 6.2. Ví dụ: khóa vùng nguy hiểm nhưng vẫn cho ghi sạch
+### 6.2. Example: Locking the Danger Zone While Allowing Clean Writes
 
-Giả sử bug chỉ chạy trong worker batch `price-recalc-v17` cho tenant có feature flag `new_pricing=true`. Một phương án khả thi nếu hạ tầng hỗ trợ có thể là:
+Suppose a bug runs only inside batch worker `price-recalc-v17` for tenants with feature flag `new_pricing=true`. A viable approach, if supported by infrastructure, could be:
 
-1. Dừng cấp mới công việc cho worker v17 và xác nhận **không còn phiên v17 đang ghi**, kể cả in-flight/retry.
-2. Vô hiệu feature flag hoặc chuyển tenant nguy cơ về đường tính đã xác minh đúng, nhưng **không bật ghi lại trước khi kiểm chứng invariant**.
-3. Giữ writer version lành mạnh phục vụ những tenant **đã chứng minh không thuộc tập nguy cơ**.
-4. Chặn đường phát event dữ liệu giá sai tới downstream nếu có thể phân biệt theo version và event ID.
-5. Gắn nhãn quarantine cho các order hoặc price records đang điều tra, không xóa chúng khỏi nguồn.
-6. Theo dõi commit log cho các ghi mới và xác nhận đường lỗi không tái xuất hiện.
+1. Stop dispatching new work to worker v17 and confirm **no v17 sessions are still writing**, including in-flight and retries.
+2. Disable the feature flag or route at-risk tenants back to the verified calculation path, **without re-enabling writes until invariants are verified**.
+3. Keep healthy writer versions serving tenants **proven outside the risk set**.
+4. Block bad price events from reaching downstream if distinguishable by version and event ID.
+5. Quarantine orders or price records under investigation without deleting them from the source.
+6. Monitor commit logs for new writes to confirm the faulty path does not reappear.
 
-Đây là **mẫu ra quyết định**, không phải một lệnh triển khai sẵn. Nếu dữ liệu dùng chung không hỗ trợ cô lập tenant, “chỉ chặn tenant A” có thể không đủ vì event hoặc bảng nguồn vẫn ảnh hưởng tenant B.
+This is a **decision pattern**, not a ready-made command. If shared data lacks tenant isolation, "blocking tenant A only" may fail if events or source tables still affect tenant B.
 
-### 6.3. Những hành động tưởng an toàn nhưng có thể làm sai thêm
+### 6.3. Actions That Seem Safe but Can Cause Further Corruption
 
-| Hành động vội | Nguy cơ với phần dữ liệu chưa sai | Kiểm soát cần có |
+| Hasty Action | Risk to Clean Data | Required Control |
 |---|---|---|
-| Restore cả database về snapshot trước incident | Ghi đè ghi hợp lệ của các tenant/khóa khác sau snapshot | PITR/restore cô lập, selective merge, đối chiếu changed IDs |
-| Replay tất cả event kể từ 00:00 | Duplicate hoặc ghi đè phiên bản mới, phá partition sạch | Idempotency, ordering, scope và dry-run |
-| Chạy `UPDATE` không khóa danh sách ID | Sửa cả hàng sạch hoặc cập nhật nhầm tenant | Định danh chính xác, precondition/version, review và backup |
-| Rebuild mọi index bằng source đã hỏng | Phát tán bản sai sang nhiều consumer hơn | Xác minh nguồn đúng và tập sạch trước khi rebuild |
-| Dùng data warehouse làm nguồn khôi phục mặc định | Warehouse có thể stale, đã biến đổi hoặc chứa lỗi | Data contract, lineage và đối chiếu với nguồn độc lập |
-| Xóa DLQ/backlog để metric “xanh” | Mất bằng chứng và dữ liệu cần xử lý, che sai dữ liệu | Giữ message/offset, đánh giá replay theo kế hoạch |
-| Thu hồi mọi quyền write toàn hệ thống | Làm mất availability các nghiệp vụ sạch và gây timeout/queue | Cân nhắc containment theo scope, fallback và quyền phê duyệt |
+| Restore entire DB to a pre-incident snapshot | Overwrites valid writes from other tenants/keys after the snapshot | Isolated PITR/restore, selective merge, reconcile changed IDs |
+| Replay all events since 00:00 | Duplicates or overwrites newer versions, corrupting clean partitions | Idempotency, ordering, scoping, and dry-run |
+| Run `UPDATE` without locking down an ID list | Modifies clean rows or updates the wrong tenant | Exact identifiers, preconditions/versions, review, and backups |
+| Rebuild all indexes from a corrupted source | Spreads bad copies to more consumers | Verify good source and clean sets before rebuilding |
+| Use the data warehouse as default recovery source | Warehouse may be stale, transformed, or contain errors | Data contracts, lineage, and independent reconciliation |
+| Clear DLQ/backlog to turn metrics "green" | Loses evidence and required work, masking corruption | Preserve messages/offsets, plan scoped replay |
+| Revoke all write permissions system-wide | Destroys availability for clean operations and causes timeouts/queues | Weigh scoped containment, fallbacks, and approval authority |
 
-### 6.4. Không nhầm “không sửa” với “không cần theo dõi”
+### 6.4. Do Not Confuse "Untouched" with "Needs No Monitoring"
 
-Phần đã xác minh sạch vẫn có nguy cơ bị ảnh hưởng nếu **writer còn sống**, downstream nhận bản sai muộn, hoặc remediation dùng nguồn sai. Cần theo dõi những bất biến trọng yếu và phiên bản writer, giữ khả năng **tái escalation** khi ranh giới containment không còn hợp lệ.
+Verified-clean subsets remain at risk if **writers stay alive**, downstream consumers receive delayed bad records, or remediation uses a bad source. Monitor critical invariants and writer versions, keeping **re-escalation** ready if containment boundaries fail.
 
-## 7. Bảo toàn chứng cứ và tạo điểm khôi phục đáng tin cậy
+## 7. Preserving Evidence and Creating Reliable Recovery Points
 
-### 7.1. Điều cần lưu trước khi sửa
+### 7.1. What to Preserve Before Fixing
 
-Ghi và bảo vệ, theo quyền hạn:
+Capture and protect, within authority:
 
-- Timeline deploy/feature flag/job/rollout, người thực hiện và thời điểm.
-- Transaction IDs, commit markers, audit, WAL/CDC, event IDs, offsets và watermark.
-- Dữ liệu **before/after** khi hệ thống có nguồn chứng cứ hợp lệ.
-- Snapshot/backup ứng viên; mốc thời gian, retention và tính toàn vẹn.
-- Danh sách entity đã xác nhận sai, tập có nguy cơ, tập đã được kiểm tra sạch.
-- Bản đồ lineage và consumer đã nhận/đang giữ event sai.
-- Cấu hình writer/permissions và các quyết định containment.
-- Kết quả truy vấn đối soát, phương pháp và giới hạn lấy mẫu.
+- Deployment, feature flag, job, and rollout timelines—who acted and when.
+- Transaction IDs, commit markers, audits, WAL/CDC, event IDs, offsets, and watermarks.
+- **Before/after** data where the system has valid evidentiary logs.
+- Candidate snapshots/backups; timestamps, retention, and integrity checks.
+- Lists of confirmed-bad entities, at-risk sets, and verified-clean sets.
+- Lineage maps and consumers that received or hold bad events.
+- Writer/permission configs and containment decisions.
+- Reconciliation query results, methodology, and sampling limits.
 
-Những thứ chứa dữ liệu người dùng, giá trị tài chính hoặc bí mật cần lưu trong **kho có kiểm soát quyền**, không sao chép bản dump lên incident chat công khai.
+Anything containing user data, financial values, or secrets must be stored in an **access-controlled repository**—never paste dumps into public incident chat channels.
 
-### 7.2. Snapshot trước khi sửa không chứng minh sạch
+### 7.2. A Pre-Fix Snapshot Does Not Prove Cleanliness
 
-Một snapshot tại 09:20, trong khi writer lỗi từ 09:00, có thể đã chứa dữ liệu sai. Nó vẫn hữu ích để:
+A snapshot taken at 09:20 when a faulty writer started at 09:00 may already contain corrupted data. It remains valuable to:
 
-- Giữ trạng thái hiện tại phục vụ điều tra và rollback phương án sửa;
-- Đối chiếu sau remediation xem có vô tình làm đổi dữ liệu sạch không;
-- Giữ bằng chứng về bản ghi trong cửa sổ;
-- Khôi phục trạng thái trước **thao tác sửa chữa** nếu thao tác đó hỏng.
+- Preserve current state for investigation and rolling back a failed repair attempt;
+- Compare post-remediation to detect accidental changes to clean data;
+- Retain evidence of records within the incident window;
+- Restore state to just before the **repair operation** if the repair itself goes wrong.
 
-Để tìm **bản đúng**, cần kiểm tra snapshot/trạng thái **trước first bad commit**, nhưng snapshot sớm có thể thiếu ghi hợp lệ sau đó. Bởi vậy thường phải **phục hồi chọn lọc** và replay các ghi hợp lệ, thay vì đưa toàn bộ production trở về thời điểm cũ.
+To find the **right values**, inspect snapshots/states **prior to the first bad commit**, though early snapshots will lack subsequent valid writes. Thus, **selective recovery** and replaying valid writes are usually required instead of rolling back all of production.
 
-### 7.3. Chọn nguồn đúng theo thứ tự tin cậy
+### 7.3. Choosing the Right Source by Order of Trust
 
-Không có một thứ tự tuyệt đối cho mọi hệ thống. Nhìn chung nên đánh giá:
+No single order fits every system. Generally evaluate:
 
-1. **Business source of truth** được chủ nghiệp vụ xác nhận và chưa đi qua bug.
-2. **Transaction/event log** có commit semantics, thứ tự và retention phù hợp.
-3. **Backup/PITR** đã thử restore được, có mốc trước lỗi.
-4. **Bản sao độc lập** hoặc nguồn đối chiếu có kiểm chứng và không cùng đường hỏng.
-5. **Dữ liệu của đối tác/chứng từ** khi hợp đồng cho phép và đã đối soát.
-6. **Projection/warehouse/cache** chỉ dùng khi đã xác minh transformations và freshness.
+1. **Business source of truth** confirmed by the business owner and untouched by the bug.
+2. **Transaction/event logs** with appropriate commit semantics, ordering, and retention.
+3. **Backups/PITR** proven restorable, with a timestamp before the fault.
+4. **Independent copies** or verified reference sources without the same failure path.
+5. **Partner data / receipts** when contracts permit and reconciliation is done.
+6. **Projections/warehouses/caches** only after verifying transformations and freshness.
 
-Nếu các nguồn mâu thuẫn, phải ghi **xung đột và phép kiểm chứng**, không tự chọn bản có timestamp mới nhất. Bản mới nhất có thể chính là bản đã bị writer lỗi ghi đè.
+If sources conflict, document the **conflict and verification check**; never default to the record with the newest timestamp. The newest version may be the exact one overwritten by the faulty writer.
 
-### 7.4. Kiểm soát khả năng ghi đè bằng phiên bản
+### 7.4. Controlling Overwrites via Versioning
 
-Ở những hệ thống hỗ trợ, dùng **optimistic concurrency/version precondition**, transaction boundary, khóa nghiệp vụ hoặc các cơ chế tương đương để tránh ghi đè giá trị mới hợp lệ sau khi tạo bản ứng viên sửa. Một bản repair candidate sinh lúc 10:00 có thể trở nên lỗi thời nếu entity đã được thay đổi hợp lệ lúc 10:05.
+Where supported, use **optimistic concurrency / version preconditions**, transaction boundaries, business locks, or equivalent mechanisms to avoid overwriting valid updates made after the repair candidate was generated. A repair candidate created at 10:00 becomes stale if the entity was validly updated at 10:05.
 
-Không chạy công cụ sửa với giả định “ID tồn tại là đủ”. Cần xác minh **phiên bản hiện tại có đúng là phiên bản cần sửa** và cách giải quyết conflict hợp lệ theo nghiệp vụ.
+Never run repair tools assuming "ID exists is enough." Verify **the current version matches the version intended for repair** and define valid business conflict resolution.
 
-## 8. Truy vấn đọc dữ liệu để đo sai lệch và giới hạn phạm vi
+## 8. Read-Only Queries to Measure Skew and Bound Scope
 
-Những truy vấn dưới đây là **mẫu minh họa PostgreSQL**, không phải câu lệnh đã kiểm chứng với một hệ thống thực. Chỉ dùng trên snapshot/replica phù hợp hoặc nguồn read-only được chủ hệ thống cho phép; giới hạn cửa sổ/tenant/tải và phân quyền. Tránh chạy scan lớn ở primary trong lúc incident chưa ổn định.
+The queries below are **PostgreSQL illustrative templates**, not verified commands for any live system. Run only against appropriate snapshots/replicas or authorized read-only sources; restrict windows, tenants, load, and permissions. Avoid heavy scans on the primary while an incident is unstable.
 
-### 8.1. Liệt kê khóa đã được writer nguy hiểm thay đổi
+### 8.1. Listing Keys Modified by the Risky Writer
 
-Giả định bảng audit **đáng tin cậy và đầy đủ** cho phạm vi cần kiểm tra, có cột `entity_id, tenant_id, writer_version, committed_at, operation_id`:
+Assuming an audit table **that is reliable and complete** for the target scope, with columns `entity_id, tenant_id, writer_version, committed_at, operation_id`:
 
 ```sql
 WITH candidate_writes AS (
@@ -325,11 +325,11 @@ SELECT
 FROM candidate_writes;
 ```
 
-Kết quả là **candidate affected set**, không phải số entity đã xác nhận sai. Một writer có thể thực hiện cả ghi đúng và ghi sai. Nếu audit bị lấy mẫu hoặc có writer không gắn version, số này có thể thiếu; không gọi là giới hạn trên chắc chắn.
+The output is the **candidate affected set**, not the count of confirmed bad entities. A writer can perform both valid and invalid writes. If the audit is sampled or some writers lack version tags, these counts may be incomplete; do not call them a guaranteed upper bound.
 
-### 8.2. Tìm bản ghi vi phạm bất biến trong phạm vi ứng viên
+### 8.2. Finding Records Violating an Invariant Within the Candidate Scope
 
-Giả định bảng `orders` có `subtotal_cents` và `line_items` chứa tổng từng dòng, không có phí/thuế/discount ngoài subtotal. Cửa sổ chỉ minh họa việc khoanh vùng:
+Assuming `orders` has `subtotal_cents` and `line_items` holds per-line totals, with no fees/taxes/discounts inside subtotal. The window illustrates scoping:
 
 ```sql
 WITH candidate_orders AS (
@@ -362,11 +362,11 @@ ORDER BY o.order_id
 LIMIT 100;
 ```
 
-**Giới hạn:** Chỉ kiểm tra một bất biến giả định. Nếu có line item hợp lệ bằng 0, order không có item tạm thời, phí, discount hoặc sửa đổi đồng thời, phép kiểm tra cần được nghiệp vụ điều chỉnh. `LIMIT 100` chỉ giới hạn hàng trả về, **không đo tổng số entity sai**. Không dùng truy vấn này để tự động cập nhật dữ liệu.
+**Limitations:** Checks only one assumed invariant. If valid zero-amount items, temporarily empty orders, fees, discounts, or concurrent edits exist, business owners must adjust the check. `LIMIT 100` caps returned rows only; **it does not measure total bad entities**. Do not use this query to auto-update data.
 
-### 8.3. Xác minh phần chưa bị writer nguy hiểm chạm đến
+### 8.3. Verifying Data Untouched by the Risky Writer
 
-Giả định có một danh sách ID cần kiểm tra do chủ dữ liệu xác định sẵn trong tập `review_scope`; không suy ID sạch từ “chưa thấy bug”:
+Assuming a predefined ID list provided by the data owner in `review_scope`; do not infer clean IDs from "no bugs reported":
 
 ```sql
 SELECT
@@ -388,292 +388,292 @@ ORDER BY s.entity_id
 LIMIT 100;
 ```
 
-`NO_MATCH_IN_AUDIT_WINDOW` **không tương đương `VERIFIED_UNAFFECTED`**. Muốn đạt nhãn đã xác minh sạch, phải chứng minh audit phủ đủ writer, region, time, entity mapping và cả tác động thứ cấp, sau đó kiểm tra bất biến tương ứng. Một bug có thể phát sinh từ writer khác hoặc một thao tác ghi xảy ra ngoài cửa sổ ban đầu.
+`NO_MATCH_IN_AUDIT_WINDOW` **does not equal `VERIFIED_UNAFFECTED`**. To earn a verified-clean label, prove the audit covers all writers, regions, times, entity mappings, and secondary effects, then validate the corresponding invariants. A bug can arise from another writer or a write outside the initial window.
 
-### 8.4. So bản trước/sau để phát hiện sửa nhầm dữ liệu sạch
+### 8.4. Before/After Diffing to Catch Accidental Edits to Clean Data
 
-Sau khi tạo bản repair candidate trong môi trường cô lập, so ID, phiên bản và giá trị với snapshot trước khi sửa. Chỉ báo khác biệt ngoài **allowlist ID/trường được phê duyệt** là dấu hiệu cần dừng hoặc xem lại. So sánh cần chú ý dữ liệu có thay đổi hợp lệ đồng thời; không coi mọi diff là sai nếu source tiếp tục phục vụ ghi hợp lệ.
+After generating a repair candidate in an isolated environment, compare IDs, versions, and values against the pre-repair snapshot. Any change outside the **approved ID/field allowlist** is a stop-or-review trigger. Diffs must account for valid concurrent changes; do not flag every diff as a bug if the source kept serving valid writes.
 
-Bảng đối soát có thể ghi:
+A reconciliation table can record:
 
-| Chỉ số | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Số candidate entities | Tập có nguy cơ theo audit/route |
-| Số confirmed corrupted | Tập vi phạm bất biến đã xác nhận |
-| Số verified unaffected | Tập sạch theo điều kiện kiểm tra và phạm vi xác định |
-| Số unknown | Tập chưa thể kết luận |
-| Số entity dự kiến sửa | Đúng danh sách được phê duyệt |
-| Số entity thực sự thay đổi khi repair | Phải khớp phạm vi dự kiến hoặc có giải thích |
-| Số thay đổi ngoài allowlist | Phải được điều tra; không coi 0 nếu không đủ quan sát |
-| Số downstream đã nhận correction | Kiểm tra theo consumer/partition, không chỉ publish thành công |
+| Candidate entities | At-risk set per audit/routing |
+| Confirmed corrupted | Verified invariant violations |
+| Verified unaffected | Clean per stated checks and defined scope |
+| Unknown | Set that cannot yet be determined |
+| Planned repair entities | Exact approved list |
+| Actually modified during repair | Must match planned scope or be explained |
+| Changes outside allowlist | Must be investigated; do not report 0 without adequate observability |
+| Downstream corrections applied | Verify per consumer/partition, not just publish success |
 
-## 9. Bảo vệ dữ liệu sạch khi phục hồi và replay
+## 9. Protecting Clean Data During Recovery and Replay
 
-### 9.1. Tại sao restore toàn bộ thường nguy hiểm trong corruption cục bộ
+### 9.1. Why Full Restores Are Often Dangerous for Localized Corruption
 
-Giả sử bug v17 ghi sai 400 order thuộc tenant A lúc 09:00–09:20. Trong cùng thời gian, tenant B và C có 15.000 giao dịch hợp lệ. Nếu restore toàn bộ DB về 08:59:
+Suppose bug v17 miswrote 400 orders for tenant A during 09:00–09:20. Meanwhile, tenants B and C had 15,000 valid transactions. Restoring the entire DB to 08:59:
 
-- 400 order sai có thể quay về bản cũ, nhưng cũng có thể mất ghi hợp lệ sau đó.
-- 15.000 giao dịch hợp lệ sau snapshot có nguy cơ biến mất.
-- Downstream có thể đã nhận event mới từ các giao dịch đó.
-- Kết nối tới đối tác có thể đã phát sinh tác động bên ngoài không thể đảo ngược bằng restore.
+- Might revert the 400 bad orders, though subsequent valid edits to them could also be lost.
+- Risks erasing the 15,000 valid transactions made after the snapshot.
+- Downstream consumers may have already processed events from those valid transactions.
+- Partner integrations may have triggered external side effects irreversible via restore.
 
-Do đó, **snapshot/PITR phù hợp để tạo bản ứng viên đối chiếu**; việc đưa dữ liệu về production cần thiết kế **selective repair/merge** và điều kiện chính xác. Nếu thiệt hại đã phủ rất rộng và data contract cho phép recovery toàn cục, một kế hoạch restore đầy đủ có thể hợp lý, nhưng phải cân nhắc RPO, mất ghi hợp lệ, external side effects và có phê duyệt.
+Hence, **snapshots/PITR are best suited for building a reference candidate**; bringing data back to production requires designing a **selective repair/merge** with exact preconditions. If damage is pervasive and the data contract permits global recovery, a full restore plan may be justified, provided RPO, lost valid writes, external side effects, and approvals are weighed.
 
-### 9.2. Quy trình repair an toàn theo các cổng
+### 9.2. Safe Repair Workflow by Gates
 
-| Cổng | Tiêu chí cần chứng minh | Người liên quan |
+| Gate | Criteria to Prove | Stakeholders |
 |---|---|---|
-| **G0 — Containment** | Không còn writer nguy hiểm tạo ghi sai mới; đường retry/batch được kiểm soát | Technical Lead / service owner |
-| **G1 — Evidence preservation** | Snapshot, commit log, danh sách candidate và điều kiện kiểm tra được lưu an toàn | Data owner / DBA |
-| **G2 — Source validation** | Giá trị nguồn đúng hoặc phương pháp dựng đúng đã được nghiệp vụ kiểm chứng | Data owner / business owner |
-| **G3 — Scope freeze** | Danh sách ID/trường/phiên bản cần sửa được phê duyệt; tập không sửa được bảo vệ | IC / data owner |
-| **G4 — Dry-run và diff** | Thử trên bản tách biệt; thay đổi ngoài allowlist được kiểm tra | DBA / data engineer |
-| **G5 — Controlled execution** | Thao tác có quyền, khả năng ngừng/rollback, giám sát và batch size phù hợp | Người được ủy quyền |
-| **G6 — Post-repair verification** | Bất biến đúng, giao dịch nghiệp vụ đúng, downstream nhất quán, phần sạch không đổi sai | Impact lead / business owner |
-| **G7 — Stability/handoff** | Writer mới, replay, TTL và backlog ổn định; phần còn lại có owner | IC / responder |
+| **G0 — Containment** | No risky writer producing new bad writes; retries/batches controlled | Technical Lead / service owner |
+| **G1 — Evidence preservation** | Snapshots, commit logs, candidate lists, and check criteria safely stored | Data owner / DBA |
+| **G2 — Source validation** | Good source values or reconstruction method verified by business | Data owner / business owner |
+| **G3 — Scope freeze** | Approved list of IDs/fields/versions to repair; untouched set protected | IC / data owner |
+| **G4 — Dry-run and diff** | Tested on isolated copy; out-of-allowlist diffs inspected | DBA / data engineer |
+| **G5 — Controlled execution** | Authorized action, stop/rollback capability, monitoring, and right batch size | Authorized operator |
+| **G6 — Post-repair verification** | Invariants pass, business transactions right, downstream consistent, clean data intact | Impact lead / business owner |
+| **G7 — Stability/handoff** | New writer, replay, TTL, and backlog stable; remaining work owned | IC / responders |
 
-Không tự động cho `UNKNOWN` đi qua như `PASS`. Trong sự cố nguy hiểm, có thể cần hành động khống chế sớm trước khi đủ mọi cổng; nhưng **thao tác sửa dữ liệu không thể đảo ngược** phải theo quyền và phương án được phê duyệt.
+Never let `UNKNOWN` pass as `PASS`. In dangerous incidents, early containment may precede passing every gate; however, **irreversible data modification** requires proper authorization and an approved plan.
 
-### 9.3. Replay, idempotency và version ordering
+### 9.3. Replay, Idempotency, and Version Ordering
 
-Nếu lỗi đã đi vào stream, một chiến lược sửa cần phân biệt:
+If the fault entered a stream, a repair strategy must distinguish:
 
-- **Replay lại sự kiện đúng** từ nguồn đã xác minh, không phát lại sự kiện sai như bản đúng.
-- **Correction event** hoặc **compensating event** có ý nghĩa nghiệp vụ, thay vì giả vờ giao dịch ban đầu chưa xảy ra.
-- **Idempotency key** để consumer không thu tiền/gửi thông báo hai lần.
-- **Thứ tự theo entity** hoặc version để event cũ không ghi đè bản mới.
-- **Tập consumer phải nhận correction**, bao gồm search, warehouse, cache, downstream đối tác.
-- **Khoảng replay** và các partition bắt đầu/kết thúc; giữ checkpoint cũ và chứng cứ.
+- **Replaying right events** from a verified source—never re-emitting bad events as valid.
+- **Correction events** or **compensating events** with business meaning, rather than pretending the initial transaction never happened.
+- **Idempotency keys** so consumers do not double-charge or double-notify.
+- **Per-entity ordering** or version guards so old events never overwrite newer state.
+- **Consumers requiring correction**, including search, warehouse, caches, and partner downstream systems.
+- **Replay boundaries** and start/end partitions; preserve old checkpoints and evidence.
 
-Một stream báo lag=0 sau khi bỏ qua message lỗi không chứng minh dữ liệu đúng. Tương tự, publish correction thành công không chứng minh mọi consumer đã áp dụng; cần **acknowledgement/đối soát downstream phù hợp**.
+A stream reporting lag=0 after skipping bad messages does not prove data is right. Likewise, publishing a correction successfully does not prove every consumer applied it; verify via **appropriate downstream acknowledgements/reconciliation**.
 
-### 9.4. Bảo vệ ranh giới clean bằng kiểm chứng trước/sau
+### 9.4. Protecting Clean Boundaries via Pre/Post Checks
 
-Để giảm nguy cơ sửa nhầm dữ liệu sạch:
+To reduce the risk of modifying clean data:
 
-1. Xây **allowlist các entity IDs, trường và phiên bản** được phép thay đổi; kiểm tra tenant.
-2. Tạo **baseline snapshot/checksum/invariant** của các nhóm đã kiểm chứng sạch, trong phạm vi có thể đo và không làm quá tải.
-3. Chạy dry-run, ghi **diff dự kiến** và lý do nghiệp vụ từng loại thay đổi.
-4. Trong lúc thực thi, dùng precondition phiên bản hoặc cơ chế tương đương; không ghi đè cập nhật mới hợp lệ.
-5. So **diff thực tế** với allowlist; nếu có thay đổi bất thường ngoài phạm vi, dừng theo runbook và điều tra.
-6. Xác minh ngoài phạm vi entity: views, cache, index, event và external side effects.
-7. Tiếp tục quan sát những vùng sạch để bảo đảm writer/consumer không tái gây sai.
+1. Build an **allowlist of entity IDs, fields, and versions** permitted for change; verify tenants.
+2. Capture **baseline snapshots/checksums/invariants** of verified-clean cohorts, within measurable bounds without overloading systems.
+3. Run a dry-run, recording the **expected diff** and business rationale for each change type.
+4. During execution, enforce version preconditions or equivalents; never overwrite valid newer updates.
+5. Compare the **actual diff** against the allowlist; if unexpected out-of-scope edits appear, halt per runbook and investigate.
+6. Verify beyond the entity scope: views, caches, indexes, events, and external side effects.
+7. Continue monitoring clean zones to ensure writers/consumers do not re-introduce corruption.
 
-Không công bố “toàn bộ dữ liệu không ảnh hưởng” nếu phép kiểm tra chỉ lấy mẫu vài trăm hàng. Kết luận cần nêu **khoảng tin cậy/giới hạn quan sát và tập được bảo vệ**.
+Do not declare "all data unaffected" if checks only sampled a few hundred rows. Conclusions must state **confidence intervals, observation limits, and protected sets**.
 
-## 10. Đánh giá rủi ro lan truyền, dữ liệu nhạy cảm và severity
+## 10. Assessing Propagation Risk, Sensitive Data, and Severity
 
-### 10.1. Ghi sai có thể ảnh hưởng người dùng trước khi bị phát hiện
+### 10.1. Bad Writes Can Impact Users Before Detection
 
-Một giá sai trong source có thể phát ra:
+A wrong price in the source can generate:
 
-- Đơn hàng hoặc hóa đơn tài chính;
-- Thông báo giá/khuyến mại sai gửi khách hàng;
-- Kết quả tính điểm hoặc kiểm soát nghiệp vụ;
-- Báo cáo đối soát/kế toán;
-- Kết quả xuất khẩu dữ liệu sang đối tác;
-- Quyền truy cập sai tenant.
+- Orders or financial invoices;
+- Wrong price/promotion notifications sent to customers;
+- Scoring or business control outcomes;
+- Accounting/reconciliation reports;
+- Data exports sent to partners;
+- Incorrect tenant access rights.
 
-Đo **tập entity sai** và **tập kết quả nghiệp vụ đã tiêu thụ dữ liệu sai** riêng. Một entity sai có thể được nhiều consumer đọc; chỉ số người dùng bị ảnh hưởng phải suy từ outcome thực, không từ số row update.
+Measure the **corrupted entity set** and **business outcomes that consumed bad data** separately. One corrupted entity can be read by many consumers; affected-user metrics must derive from actual outcomes, not updated row counts.
 
-### 10.2. Một bản ghi sai có thể dẫn đến hậu quả lớn
+### 10.2. A Single Corrupted Record Can Have Major Consequences
 
-Đừng định SEV chỉ theo số hàng. Cần xét:
+Do not set SEV purely by row count. Consider:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Questions |
 |---|---|
-| **Độ rộng thực** | Bao nhiêu entity, tenant, người dùng, nghiệp vụ đã xác nhận chịu hậu quả? |
-| **Rủi ro tiềm năng** | Writer còn hoạt động không? Có đường fan-out hoặc batch sắp chạy không? |
-| **Tính đúng đắn** | Sai tiền, quyền, trạng thái, dữ liệu trọng yếu hay thông tin phụ? |
-| **Khả năng đảo ngược** | Có bản đúng tin cậy, transaction/audit, phương án bù trừ được phép không? |
-| **Deadline** | Có thời điểm chốt sổ/gửi báo cáo/thanh toán sắp qua không? |
-| **Bảo mật** | Dữ liệu có xuất hiện ngoài tenant/quyền, có nguy cơ lộ thông tin không? |
-| **Độ chắc chắn** | Có audit đầy đủ hay nguồn đo đang thiếu/trễ? |
+| **Actual breadth** | How many entities, tenants, users, and workflows have confirmed impact? |
+| **Potential risk** | Is the writer still active? Are fan-out paths or scheduled batches about to run? |
+| **Correctness impact** | Is money, permissions, state, critical data, or secondary info wrong? |
+| **Reversibility** | Are trustworthy copies, transaction audits, and authorized compensation paths available? |
+| **Deadlines** | Are accounting close, reporting, or settlement cutoffs approaching? |
+| **Security** | Did data cross tenant/permission boundaries, creating an exposure risk? |
+| **Certainty** | Is audit coverage complete, or are telemetry sources missing/lagging? |
 
-Một tenant duy nhất bị ghi sai cấu hình cho toàn bộ báo cáo tài chính có thể cần escalation cao hơn một tập lớn bản ghi staging chưa được dùng. Ngược lại không tự động SEV1 chỉ vì số liệu “data corruption” xuất hiện mà chưa kiểm tra hậu quả.
+A single tenant receiving a miswritten pricing config across all financial reporting can warrant higher escalation than a large batch of unused staging records. Conversely, do not automatically declare SEV1 just because "data corruption" appears without evaluating actual impact.
 
-### 10.3. Severity khác priority hành động
+### 10.3. Severity Differs from Action Priority
 
-- **Severity** mô tả hậu quả incident theo policy.
-- **Priority** xác định thao tác phải làm sớm nhất để chặn thiệt hại: dừng writer, bảo vệ log, cô lập publish, kiểm tra failover.
-- Một bug chưa gây hại diện rộng nhưng job sẽ chạy lại sau 3 phút có thể đòi **P0 dừng job** dù severity hiện tại mô tả tác động còn nhỏ.
-- Khi đã chặn nguồn ghi sai nhưng còn dữ liệu hỏng, priority chuyển sang đối soát và sửa có kiểm soát; severity lịch sử không tự biến mất.
+- **Severity** describes incident impact per policy.
+- **Priority** dictates which action runs first to stop harm: halt writer, protect logs, isolate publishing, check failover.
+- A bug causing limited harm right now whose batch job will re-run in 3 minutes may require a **P0 stop-job action** even if current severity reflects small impact.
+- Once the bad-write source is blocked while corrupted data remains, priority shifts to reconciliation and controlled repair; historical severity does not vanish automatically.
 
-Các mã `SEV` và `P` là ví dụ; người có thẩm quyền áp chính sách và ghi rationale cùng thời điểm.
+`SEV` and `P` codes are examples; authorized roles apply policy and record rationale alongside timestamps.
 
-## 11. Incident Command và cách phối hợp an toàn
+## 11. Incident Command and Safe Coordination
 
-### 11.1. Phân vai
+### 11.1. Role Assignment
 
-| Vai trò | Nhiệm vụ trong incident ghi sai |
+| Role | Duties in a Bad-Write Incident |
 |---|---|
-| **Incident Commander** | Phân loại hậu quả, ưu tiên containment, huy động đúng chuyên gia, ra quyết định theo thẩm quyền, giữ timeline và cadence |
-| **Technical Lead / Service Owner** | Chứng minh writer/config nào gây sai, cô lập đường ghi, kiểm tra in-flight, triển khai mitigation kỹ thuật an toàn |
-| **Data Owner / DBA** | Xác định source of truth, audit/commit semantics, backup, phạm vi transaction, thiết kế repair/restore và kiểm chứng |
-| **Impact Lead** | Đo candidate/confirmed/unknown, phân tổ theo tenant/time/version, hậu quả người dùng và downstream |
-| **Business Owner / Finance khi cần** | Xác định bất biến nghiệp vụ, hạn chót, giá trị đúng, quyền phê duyệt bù trừ giao dịch |
-| **Security / Privacy khi cần** | Đánh giá ghi sai tenant/quyền, bảo toàn log nhạy cảm, quy trình điều tra và thông báo |
-| **Communications / Scribe** | Ghi mốc, quyết định, bản cập nhật đã xác nhận, người nhận và mốc đánh giá kế tiếp |
+| **Incident Commander** | Classify impact, prioritize containment, mobilize specialists, make authorized decisions, maintain timeline and cadence |
+| **Technical Lead / Service Owner** | Prove which writer/config caused the error, isolate write paths, inspect in-flight work, deploy safe technical mitigation |
+| **Data Owner / DBA** | Identify system of record, audit/commit semantics, backups, transaction scope, repair/restore design, and verification |
+| **Impact Lead** | Measure candidate/confirmed/unknown sets, slice by tenant/time/version, assess user and downstream impact |
+| **Business Owner / Finance (as needed)** | Define business invariants, cutoffs, right values, and approval authority for transaction compensation |
+| **Security / Privacy (as needed)** | Assess cross-tenant/permission writes, preserve sensitive logs, lead specialized investigation and notification |
+| **Communications / Scribe** | Log milestones, decisions, verified updates, recipients, and next review times |
 
-Với sự cố có nhiều hệ thống cùng bị ảnh hưởng, nên tách **containment workstream**, **scope/reconciliation workstream**, **repair workstream** và **communication workstream**. Tránh nhiều nhóm cùng sửa production một cách độc lập rồi khó xác định thay đổi nào có hiệu lực.
+For multi-system incidents, separate **containment**, **scope/reconciliation**, **repair**, and **communications** workstreams. Avoid multiple teams editing production independently, making it unclear which change took effect.
 
-### 11.2. Quy trình quyết định
+### 11.2. Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Tín hiệu ghi sai hoặc vi phạm bất biến"] --> B["Xác nhận nguồn, ID, tenant và cửa sổ"]
-    B --> C["Ghi confirmed / potential / unknown"]
-    C --> D{"Writer nguy hiểm còn có thể ghi?"}
-    D -->|"Có hoặc chưa rõ"| E["IC yêu cầu khống chế an toàn và bảo toàn chứng cứ"]
-    D -->|"Đã kiểm chứng dừng"| F["Dựng ranh giới và tập sạch có căn cứ"]
+    A["Signal of bad writes or invariant violation"] --> B["Confirm source, IDs, tenant, and window"]
+    B --> C["Record confirmed / potential / unknown"]
+    C --> D{"Can risky writer still write?"}
+    D -->|"Yes or unknown"| E["IC requests safe containment and evidence preservation"]
+    D -->|"Verified stopped"| F["Establish boundaries and substantiated clean set"]
     E --> F
-    F --> G{"Có bản đúng và phạm vi repair được phê duyệt?"}
-    G -->|"Chưa"| H["Bổ sung nguồn đối chiếu, snapshot, audit và owner"]
+    F --> G{"Valid source and repair scope approved?"}
+    G -->|"Not yet"| H["Gather reference sources, snapshots, audits, and owners"]
     H --> G
-    G -->|"Có"| I["Dry-run selective repair và diff ngoài allowlist"]
-    I --> J{"Đủ điều kiện an toàn?"}
-    J -->|"Không"| H
-    J -->|"Có"| K["Thực thi có kiểm soát, theo dõi và rollback plan"]
-    K --> L["Xác minh dữ liệu sai đã sửa và phần sạch không bị đổi"]
-    L --> M["Đối soát downstream, user journeys, ổn định và truyền thông"]
-    M --> N{"Còn ghi sai mới, data risk hoặc tác động tồn dư?"}
-    N -->|"Có"| B
-    N -->|"Không / xử lý theo policy"| O["IC quyết định monitoring/resolved, postmortem"]
+    G -->|"Yes"| I["Dry-run selective repair and diff outside allowlist"]
+    I --> J{"Safety criteria met?"}
+    J -->|"No"| H
+    J -->|"Yes"| K["Controlled execution, monitoring, and rollback plan"]
+    K --> L["Verify bad data fixed and clean data untouched"]
+    L --> M["Reconcile downstream, user journeys, stability, and comms"]
+    M --> N{"Any new bad writes, data risk, or residual impact?"}
+    N -->|"Yes"| B
+    N -->|"No / managed per policy"| O["IC decides monitoring/resolved, postmortem"]
 ```
 
-Trong trường hợp cần ngăn tổn hại ngay, containment có thể bắt đầu **song song** với thu thập phạm vi, miễn đúng quyền và biện pháp đã được đánh giá an toàn. Không chờ hoàn tất root cause rồi mới dừng một đường ghi phá hủy đang hoạt động.
+When immediate harm prevention is needed, containment can run **in parallel** with scope gathering, provided authorization and safety checks are met. Never wait for full root cause analysis before stopping an active destructive write path.
 
-### 11.3. Mẫu quyết định ngắn cho IC
+### 11.3. Concise IC Decision Log Template
 
-> **09:23 ICT — Data incident: giữ trạng thái mitigating**
+> **09:23 ICT — Data incident: maintaining mitigating state**
 >
-> **Đã xác nhận:** 172 order IDs thuộc tenant A có subtotal sai theo bất biến đã kiểm chứng trong commit audit 09:07–09:18. Các order này có 290 thao tác ghi từ writer v17.
+> **Confirmed:** 172 order IDs in tenant A have wrong subtotals per verified invariant in commit audits from 09:07–09:18. These orders had 290 write operations from writer v17.
 >
-> **Tập nguy cơ:** 1.100 order IDs đi qua v17 trong cửa sổ 09:00–09:21; chưa đối soát hết. Các tenant khác chưa có bằng chứng bị sửa nhưng độ bao phủ writer audit đang kiểm tra.
+> **At-risk set:** 1,100 order IDs passed through v17 during 09:00–09:21; not fully reconciled yet. Other tenants show no evidence of modification, though writer audit coverage is under review.
 >
-> **Containment:** Đã dừng rollout và xác nhận không còn writer v17 commit. Snapshot/audit được bảo vệ; hệ thống đối tác đang kiểm tra event sai đã nhận.
+> **Containment:** Halted rollout and verified no remaining v17 commits. Snapshots/audits protected; partner system being checked for received bad events.
 >
-> **Hành động:** Data owner xác định bản đúng và xây allowlist, DBA dry-run bản repair cô lập, Impact Lead kiểm tra tenant và downstream, IC xem lại mức độ khi có kết quả.
+> **Actions:** Data owner verifying good values and building allowlist; DBA dry-running isolated repair; Impact Lead checking tenants and downstream; IC reviewing severity upon results.
 >
-> **Chưa biết:** Những order nào ngoài 172 bị sai không thuộc invariant hiện có; có tác động tiền/đối tác hay không.
+> **Unknowns:** Whether orders outside the 172 are wrong in ways not covered by current invariants; whether payment/partner impacts occurred.
 
-Các số chỉ để minh họa. Không gọi 1.100 order “đã hỏng” nếu mới đi qua writer nguy hiểm, và không gọi tất cả order ngoài 1.100 là “đã xác minh sạch” nếu audit chưa bao phủ toàn diện.
+Numbers are illustrative. Do not label the 1,100 orders "corrupted" if they merely passed through the risky writer, and do not label all orders outside the 1,100 "verified clean" if audit coverage is incomplete.
 
-## 12. Truyền thông khi phạm vi ghi sai chưa rõ
+## 12. Communicating When Bad-Write Scope Is Unclear
 
-### 12.1. Cấu trúc thông báo
+### 12.1. Notification Structure
 
-Bản tin cho stakeholder cần nêu:
+Stakeholder updates should cover:
 
-1. **Hành trình/tập dữ liệu** đang chịu tác động hoặc có nguy cơ.
-2. **Phần đã xác nhận sai**, kèm nguồn, cửa sổ và đơn vị đo.
-3. **Phạm vi nghi ngờ/chưa kiểm tra**, tránh nhầm thành số đã hỏng.
-4. **Nguồn tạo sai đã được khống chế chưa**, từ mốc nào.
-5. **Phần dữ liệu sạch đang được bảo vệ bằng cách nào**, trong phạm vi nào đã xác minh.
-6. **Kế hoạch phục hồi và người có quyền duyệt**.
-7. **Hậu quả khách hàng/đối tác và mốc cập nhật tiếp theo**.
+1. **Journeys/datasets** affected or at risk.
+2. **Confirmed corrupted subset**, with source, window, and measurement unit.
+3. **Suspect/uninspected scope**, avoiding confusion with confirmed corrupted counts.
+4. **Whether the bad-write source is contained**, and since when.
+5. **How clean data is protected**, and within what verified scope.
+6. **Recovery plan and approval authority**.
+7. **Customer/partner impact and next update time**.
 
-Ví dụ cập nhật nội bộ:
+Internal update example:
 
-> “Từ 09:07, một nhóm đơn hàng có thể bị ghi sai tổng tiền bởi worker v17. Đã xác nhận 172 order IDs sai theo bất biến; 1.100 order IDs nằm trong tập cần kiểm tra. Writer v17 đã được dừng và commit mới từ phiên bản này không còn quan sát được trong phạm vi audit hiện tại. Chúng tôi đang bảo vệ snapshot, đối soát bản đúng và kiểm tra các hệ thống downstream trước khi sửa chọn lọc. Chưa có kết luận về phạm vi đầy đủ hoặc hậu quả thanh toán; sẽ cập nhật khi có kiểm chứng tiếp theo.”
+> "Since 09:07, a subset of orders may have had order totals miswritten by worker v17. 172 order IDs are confirmed wrong per invariant; 1,100 order IDs are in the inspection set. Writer v17 has been stopped and no new commits from this version are observed within current audit scope. We are protecting snapshots, reconciling valid values, and inspecting downstream systems prior to selective repair. Full scope and payment impacts are not yet concluded; next update following upcoming verification."
 
-Không nói “dữ liệu các khách hàng khác hoàn toàn an toàn” chỉ từ việc họ chưa gửi ticket; cũng không công bố danh sách tenant, bản ghi nhạy cảm hoặc số tiền cụ thể ra kênh rộng không có quyền.
+Never say "other customers' data is completely safe" merely because they haven't filed tickets; nor should you post tenant lists, sensitive records, or specific monetary amounts in broad unprivileged channels.
 
-### 12.2. Quy tắc thông báo khi có rủi ro bảo mật hoặc tài chính
+### 12.2. Communication Rules for Security or Financial Risk
 
-- Nếu dữ liệu ghi sai khiến tenant A đọc được dữ liệu của tenant B, kích hoạt quy trình security/privacy theo policy.
-- Nếu ghi sai dẫn tới thu tiền trùng hoặc hóa đơn sai, phối hợp chủ tài chính và nghiệp vụ trước khi bù trừ.
-- Không suy ra **nghĩa vụ pháp lý hoặc thời hạn thông báo** từ giả định; người có thẩm quyền phải xác nhận.
-- Thông báo bên ngoài dùng **tác động người dùng đã được xác minh** và quy trình phê duyệt riêng; không buộc người nhận hiểu mã SEV nội bộ.
-- Nếu còn chưa rõ, truyền thông có thể nói “đang xác định phạm vi” và thời điểm cập nhật, thay vì chờ quá lâu để có kết luận hoàn hảo.
+- If bad writes allow tenant A to read tenant B's data, trigger security/privacy procedures per policy.
+- If bad writes caused double billing or wrong invoices, align finance and business owners before issuing compensations.
+- Do not infer **legal obligations or notification deadlines** from assumptions; authorized roles must confirm.
+- External notices use **verified user impact** and a dedicated approval flow; never force external recipients to decode internal SEV codes.
+- When details remain unclear, communicate "scoping in progress" with an update time rather than waiting too long for a perfect conclusion.
 
-## 13. Bảy tình huống thường gặp
+## 13. Seven Common Scenarios
 
-### Tình huống A — `UPDATE` thiếu điều kiện tenant
+### Scenario A — `UPDATE` Missing Tenant Predicate
 
-**Tín hiệu:** Sau một thao tác quản trị, nhiều hàng có `discount_rate` giống nhau trong các tenant khác nhau. Audit cho thấy statement đã commit trên bảng dùng chung.
+**Signal:** After an administrative operation, rows across different tenants share identical `discount_rate` values. Audits show a committed statement on a shared table.
 
-**Phạm vi:** Xác định transaction, tập hàng trước/sau, thời điểm, tenant đã bị chạm. Không suy tất cả hàng có cùng discount là sai; có thể nhiều hàng vốn đã hợp lệ.
+**Scope:** Identify the transaction, before/after row sets, timestamp, and touched tenants. Do not assume every row with that discount is wrong; many may legitimately share it.
 
-**Bảo vệ phần sạch:** Ngăn tiếp tục chạy script, giữ snapshot/audit, lập allowlist các `(tenant_id, entity_id, version)` cần sửa. Không restore toàn bảng về bản cũ vì tenant không liên quan có ghi hợp lệ sau đó.
+**Protecting clean data:** Stop further script runs, preserve snapshots/audits, and build an allowlist of `(tenant_id, entity_id, version)` to repair. Do not restore the entire table because unrelated tenants have subsequent valid writes.
 
-**Khôi phục:** Dựng giá trị đúng theo chính sách/nguồn lịch sử, dry-run diff và kiểm tra mọi thay đổi ngoài allowlist, sau đó đối soát tính toán hóa đơn đã dùng giá sai.
+**Recovery:** Reconstruct right values from policy/historical sources, dry-run diffs checking for out-of-allowlist edits, then reconcile invoices computed using the wrong rate.
 
-### Tình huống B — Deploy chỉ sai ở canary
+### Scenario B — Deployment Faulty Only in Canary
 
-**Tín hiệu:** Writer v17 áp công thức thuế sai trên 2% traffic. Hệ thống sắp rollout lên 100%.
+**Signal:** Writer v17 applies a wrong tax formula on 2% of traffic. The rollout is scheduled to advance to 100%.
 
-**Phạm vi:** Chia theo writer version, feature flag, vùng, tenant, cửa sổ; xác minh canary nào đã commit và có worker cũ đang chạy không.
+**Scope:** Slice by writer version, feature flag, region, tenant, and window; verify which canary instances committed and whether old workers still run.
 
-**Bảo vệ phần sạch:** Dừng rollout và writer v17 an toàn; không hạ dữ liệu của 98% traffic khác về snapshot vì chúng tiếp tục nhận ghi hợp lệ.
+**Protecting clean data:** Halt rollout and safely stop writer v17; do not roll back data for the other 98% of traffic because they continue receiving valid writes.
 
-**Khôi phục:** Đối soát danh sách giao dịch qua v17, sửa chọn lọc với chủ nghiệp vụ. **Priority dừng rollout** có thể cực cao dù số entity đã sai hiện tại còn nhỏ.
+**Recovery:** Reconcile transactions processed by v17 and selectively repair with the business owner. **Priority to stop the rollout** can be ultra-high even if current corrupted entity count is small.
 
-### Tình huống C — Replay event cũ ghi đè trạng thái mới
+### Scenario C — Replayed Old Event Overwrites Newer State
 
-**Tín hiệu:** Queue lag về 0 sau replay, nhưng một số order từ `PAID` quay lại `CREATED`.
+**Signal:** Queue lag drops to 0 after replay, yet several orders revert from `PAID` to `CREATED`.
 
-**Phạm vi:** Truy event IDs, partition, offsets, version theo entity, consumer groups và cửa sổ reprocessing. `lag=0` không chứng minh correctness.
+**Scope:** Trace event IDs, partitions, offsets, per-entity versions, consumer groups, and reprocessing windows. `lag=0` does not prove correctness.
 
-**Bảo vệ phần sạch:** Dừng consumer áp event sai hoặc dùng version guard đã kiểm chứng; tránh replay lại tất cả partitions vì có thể làm hỏng entity chưa bị chạm.
+**Protecting clean data:** Pause the faulty consumer or enforce verified version guards; avoid replaying all partitions, which could corrupt untouched entities.
 
-**Khôi phục:** Phục hồi trạng thái đúng có chứng cứ, đối chiếu ledger/transaction và phát correction event có idempotency.
+**Recovery:** Restore right states with evidence, reconcile against ledgers/transactions, and emit idempotent correction events.
 
-### Tình huống D — Restore toàn database có nguy cơ xóa ghi hợp lệ
+### Scenario D — Full Database Restore Risks Deleting Valid Writes
 
-**Tín hiệu:** Một batch xóa sai 400 product records; backup trước batch có đủ các product này. Trong lúc đó hàng nghìn đơn mới đã commit.
+**Signal:** A batch mistakenly deleted 400 product records; a pre-batch backup contains them. Meanwhile, thousands of new orders committed.
 
-**Phạm vi:** Xác định đúng product IDs bị xóa và các thay đổi hợp lệ sau backup.
+**Scope:** Identify the exact deleted product IDs and valid changes made after the backup.
 
-**Bảo vệ phần sạch:** Không phục hồi đè toàn primary khi chưa có kế hoạch. Dựng bản ứng viên từ backup riêng, chọn lọc ID, merge có precondition và xác minh quyền.
+**Protecting clean data:** Do not overwrite the primary without a plan. Stand up a candidate from an isolated backup, select target IDs, merge with preconditions, and verify permissions.
 
-**Khôi phục:** Kiểm tra product và các đơn phụ thuộc, giá/tồn kho, downstream index; xác minh các giao dịch mới không bị mất.
+**Recovery:** Check products and dependent orders, pricing/inventory, and downstream indexes; verify new transactions were not lost.
 
-### Tình huống E — Một bản sai đã lan tới đối tác
+### Scenario E — Corrupted Record Propagated to Partner
 
-**Tín hiệu:** Order total bị tính sai trong source và đã gửi qua outbox cho đối tác thanh toán.
+**Signal:** Order totals were miscalculated at source and sent via outbox to a payment partner.
 
-**Phạm vi:** Tách nguồn order sai khỏi message đã gửi, acknowledgment bên thứ ba và khoản tiền thực đã xử lý. Không gọi “đã thu sai” nếu chỉ biết message gửi.
+**Scope:** Separate wrong source orders from sent messages, third-party acknowledgements, and actual settled funds. Do not claim "wrongly charged" knowing only that a message was sent.
 
-**Bảo vệ phần sạch:** Ngăn gửi tiếp bản sai; không phát lại tất cả đơn giao dịch sạch hay chạy hoàn tiền không có chứng cứ.
+**Protecting clean data:** Stop emitting further bad records; do not re-emit all clean transactions or issue unsubstantiated refunds.
 
-**Khôi phục:** Đối soát `payment_intent_id` giữa hai hệ thống, bù trừ được chủ nghiệp vụ phê duyệt, kiểm tra tính nhất quán sau correction.
+**Recovery:** Reconcile `payment_intent_id` across both systems, execute business-approved compensation, and check consistency post-correction.
 
-### Tình huống F — Ghi nhầm tenant có nguy cơ lộ thông tin
+### Scenario F — Mis-Assigned Tenant Poses Exposure Risk
 
-**Tín hiệu:** Một tài liệu của tenant B bị gán `tenant_id=A`; user tenant A có thể nhìn thấy link tài liệu.
+**Signal:** A tenant B document was tagged `tenant_id=A`; tenant A users can view the document link.
 
-**Phạm vi:** Xác định bản ghi, bản sao/cached URL, audit, thời gian cấu hình sai, những đường đọc ngoài quyền. Phân biệt khả năng truy cập với bằng chứng thực sự tải dữ liệu.
+**Scope:** Identify records, copies/cached URLs, audits, misconfiguration duration, and unauthorized read paths. Distinguish accessibility from evidence of actual downloads.
 
-**Bảo vệ phần sạch:** Thu hẹp đường truy cập sai theo policy, giữ log có quyền hạn; không chạy mass rewrite tenant_id khi chưa có danh sách kiểm chứng.
+**Protecting clean data:** Narrow broken access paths per policy and secure logs; do not mass-rewrite `tenant_id` without a verified list.
 
-**Khôi phục:** Chỉnh ownership có phê duyệt, xác minh access control, đánh giá phạm vi phơi nhiễm và thông báo qua security/privacy nếu yêu cầu.
+**Recovery:** Fix ownership with approval, verify access controls, assess exposure scope, and notify via security/privacy if required.
 
-### Tình huống G — Sửa sai một phần nhưng vô tình ghi đè entity mới
+### Scenario G — Partial Fix Accidentally Overwrites Newer Entity Updates
 
-**Tín hiệu:** Kỹ sư tạo file repair vào 10:00. Lúc 10:05, người dùng cập nhật hợp lệ một order. Script ở 10:10 dùng giá trị cũ trong file để “sửa” order.
+**Signal:** An engineer generates a repair file at 10:00. At 10:05, a user validly updates an order. A script at 10:10 uses stale values from the file to "fix" the order.
 
-**Phạm vi:** Ngoài tập bug ban đầu còn nguy cơ **lost update** do remediation.
+**Scope:** Beyond the original bug set, there is now **lost update** risk from remediation.
 
-**Bảo vệ phần sạch:** So version hiện tại và version dự kiến, dùng optimistic concurrency/điều kiện trước ghi khi được hệ thống hỗ trợ; nếu không khớp, dừng và đưa vào hàng conflict để nghiệp vụ giải quyết.
+**Protecting clean data:** Compare current vs. expected versions, using optimistic concurrency / write preconditions where supported; on mismatch, halt and route to a conflict queue for business resolution.
 
-**Khôi phục:** Chỉ áp sửa đối với phiên bản đã được chấp thuận, so diff sau sửa và đảm bảo không ghi đè cập nhật hợp lệ.
+**Recovery:** Apply fixes only to approved versions, inspect post-repair diffs, and verify valid updates were not overwritten.
 
-Bài học từ cả bảy tình huống: **phạm vi sửa chữa phải là tập dữ liệu được chứng minh cần sửa, chứ không phải toàn bộ những gì công cụ có thể truy cập**.
+Lesson across all seven scenarios: **the repair scope must be the proven-bad dataset, not everything the tool can access**.
 
-## 14. Mẫu runbook và hồ sơ phạm vi ghi sai
+## 14. Runbook Template and Bad-Write Scope Record
 
-### 14.1. Hồ sơ incident YAML minh họa
+### 14.1. Illustrative Incident YAML Record
 
-Đây là cấu trúc để học cách ghi nhận, **không phải cấu hình production hay chính sách severity có hiệu lực**:
+This structure teaches documentation practices—**not a production configuration or active severity policy**:
 
 ```yaml
 incident_id: INC-BAD-WRITES-EXAMPLE
 module: DEVOPS_INCIDENT_MANAGEMENT
 state: mitigating
 severity:
-  current: "Theo policy"
+  current: "Per policy"
   provisional: true
   confidence: medium
 
@@ -687,21 +687,21 @@ data_scope:
   confirmed_bad_entities_unique: 172
   verified_unaffected:
     status: partial
-    evidence: "Một số tenant ngoài feature flag được đối chiếu audit"
+    evidence: "Some tenants outside feature flag verified via audit"
   unknowns:
-    - "Tất cả writer có gắn đúng phiên bản không?"
-    - "Có các event sai đang nằm trong retry queue không?"
-    - "Đối tác nào đã tiêu thụ kết quả sai?"
+    - "Do all writers tag versions accurately?"
+    - "Are bad events sitting in retry queues?"
+    - "Which partners consumed bad outputs?"
   affected_dimensions:
-    tenants: "Đang đối chiếu"
-    regions: "Đang đối chiếu"
+    tenants: "Reconciling"
+    regions: "Reconciling"
     downstream: [search-index, analytics, payment-partner]
 
 containment:
   writer_fenced: true
   in_flight_checked: true
   evidence_preserved: true
-  clean_data_write_path: "Duy trì trong phạm vi đã xác minh an toàn"
+  clean_data_write_path: "Maintained within verified-safe scope"
 
 repair:
   authorized_owner: data-owner
@@ -721,12 +721,12 @@ verification:
 
 incident_command:
   decision_owner: incident-commander
-  next_review: "Sau khi có kết quả đối soát và dry-run"
+  next_review: "After reconciliation results and dry-run"
 ```
 
-Các trạng thái có chủ đích khác nhau: `confirmed_bad_entities_unique` là số đã có bằng chứng, `candidate_entities_unique` là tập nguy cơ, `verified_unaffected` không được suy bằng phép trừ đơn giản. Trong hồ sơ thật, lưu timestamps có timezone, ID chứng cứ và quyền truy cập phù hợp.
+The distinct fields are intentional: `confirmed_bad_entities_unique` is evidence-backed, `candidate_entities_unique` is the risk set, and `verified_unaffected` must not be derived by simple subtraction. In real records, store timezone-aware absolute timestamps, evidence IDs, and proper access controls.
 
-### 14.2. Mã giả giúp tránh sửa ra ngoài phạm vi
+### 14.2. Pseudocode to Prevent Out-of-Scope Fixes
 
 ```text
 suspect_scope = derive_from_writer_and_commit_evidence()
@@ -758,84 +758,84 @@ reconcile_downstream_and_business_side_effects()
 keep_incident_open_or_monitor_per_policy_until_gates_pass()
 ```
 
-Đây là **mã giả quy trình**, không thể thay review nghiệp vụ, quyền phê duyệt hoặc kiểm tra transaction semantics. Phương pháp sửa phù hợp có thể là **event correction, bù trừ giao dịch hoặc rebuild projection**, không nhất thiết cập nhật trực tiếp hàng dữ liệu.
+This is **procedural pseudocode** and cannot replace business reviews, approval authority, or transaction semantics checks. Appropriate fixes may be **correction events, transaction compensation, or projection rebuilds**, rather than updating data rows directly.
 
-## 15. Xác minh phục hồi: sửa sai nhưng không phá phần lành
+## 15. Recovery Verification: Fixing the Bad Without Breaking the Clean
 
-### 15.1. Tiêu chí đủ để tuyên bố đã phục hồi
+### 15.1. Criteria Sufficient to Declare Recovery
 
-| Chiều | Bằng chứng cần đạt |
+| Dimension | Required Evidence |
 |---|---|
-| **Không có ghi sai mới** | Writer nguy hiểm và đường retry/batch đã được khống chế; audit theo dõi commit mới không tái hiện lỗi |
-| **Phạm vi đã được giải thích** | Candidate, confirmed, unknown và verified unaffected được phân biệt; phần chưa biết có kết luận hoặc xử lý theo policy |
-| **Dữ liệu sai được sửa đúng** | Tất cả entity đã xác nhận sai được đối soát theo invariant và nguồn nghiệp vụ |
-| **Dữ liệu sạch không bị hỏng do sửa** | Diff ngoài allowlist được kiểm tra, version conflicts xử lý, không có thay đổi ngoài phạm vi không giải thích |
-| **Downstream nhất quán** | Search, cache, warehouse, consumer và bên thứ ba được xác minh theo phạm vi ảnh hưởng |
-| **Người dùng thực sự phục hồi** | Hành trình đúng và đủ mới; giao dịch tiền/đối tác xử lý đúng, không chỉ API 200 |
-| **Giám sát ổn định** | Qua cửa sổ liên quan, không có sai lệch mới, backlog/TTL và worker an toàn |
-| **Hậu quả tồn dư có owner** | Mọi giao dịch, nghĩa vụ hoặc phần điều tra chưa thể đóng đều có quyết định, người phụ trách và thời hạn |
+| **No new bad writes** | Risky writers, retries, and batches contained; commit audits show no error recurrence |
+| **Scope accounted for** | Candidate, confirmed, unknown, and verified-unaffected sets distinguished; unknowns resolved or managed per policy |
+| **Bad data fixed properly** | All confirmed-bad entities reconciled against invariants and business sources |
+| **Clean data unharmed by repair** | Out-of-allowlist diffs checked, version conflicts resolved, no unexplained out-of-scope changes |
+| **Downstream consistent** | Search, caches, warehouses, consumers, and third parties verified across affected scope |
+| **Users truly recovered** | Journeys accurate and fresh; financial/partner transactions handled properly, beyond API 200 |
+| **Stable monitoring** | Across the relevant window, no new drift, backlogs/TTLs and workers healthy |
+| **Residual impact owned** | Unclosed transactions, obligations, or investigations have decisions, owners, and due dates |
 
-Không tự động hạ severity chỉ vì đã rollback hoặc sửa một số hàng. Một bảng có giá trị đúng nhưng downstream vẫn phát bản cũ thì incident chưa được xác minh phục hồi đầy đủ.
+Never automatically downgrade severity just because code was rolled back or a few rows were fixed. If a table holds right values while downstream still serves stale/bad copies, the incident has not achieved full verified recovery.
 
-### 15.2. Những bất định cần giữ khi bàn giao
+### 15.2. Uncertainties to Retain During Handoff
 
-- Không có đủ audit để loại trừ một số tenant.
-- Một replica hoặc consumer chưa kết nối để đối chiếu.
-- Có ghi hợp lệ đồng thời chưa thể hợp nhất vào bản khôi phục.
-- Một số giao dịch bên ngoài chưa có receipt/đối soát.
-- Một nhóm người dùng có thể đã sử dụng giá trị sai trước containment.
-- Một đường repair có thể phải chạy lại khi dữ liệu mới tới muộn.
+- Insufficient audit coverage to exclude certain tenants.
+- A replica or consumer remains disconnected and unreconciled.
+- Concurrent valid writes not yet merged into the recovered state.
+- External transactions awaiting receipts/reconciliation.
+- Users who may have acted on bad values before containment.
+- Late-arriving data requiring a subsequent repair pass.
 
-Những điều này không nhất thiết buộc duy trì Incident Command khẩn vô hạn. Theo policy, IC có thể chuyển monitoring hoặc lập remediation có kiểm soát, nhưng phải **nêu rõ trạng thái, phạm vi, owner và điều kiện gọi lại**, không giấu dưới nhãn “đã phục hồi”.
+These do not necessarily require keeping emergency Incident Command active indefinitely. Per policy, the IC may transition to monitoring or controlled remediation, provided **status, scope, owners, and re-escalation triggers are explicitly stated**—never hidden under "recovered."
 
-## 16. Hậu kiểm không đổ lỗi và diễn tập
+## 16. Blameless Postmortems and Drills
 
-### 16.1. Câu hỏi postmortem
+### 16.1. Postmortem Questions
 
-- Vì sao writer được phép ghi ra ngoài ranh giới tenant, partition hoặc tập entity dự định?
-- Có **kiểm thử data contract/invariant** trước khi rollout, migration hoặc batch chạy thật không?
-- Vì sao audit không cho biết tập ID nào đã commit, writer version và thứ tự thay đổi?
-- Điều kiện đóng writer có kiểm tra **in-flight, retry và job nền** không?
-- Backup/PITR đã từng thử **restore chọn lọc** hay mới kiểm tra backup tồn tại?
-- Có thể dùng ranh giới cô lập tốt hơn để giữ khả dụng cho dữ liệu sạch không?
-- Tại sao remediation có thể sửa ngoài allowlist hoặc ghi đè version mới hợp lệ?
-- Các consumer/downstream có hỗ trợ idempotency, version ordering và correction event không?
-- Incident đã báo số bản ghi sai như thế nào khi còn thiếu dữ liệu đo?
-- Các vai trò IC, data owner, security và nghiệp vụ có được mời đủ sớm và có quyền quyết định rõ không?
+- Why was the writer permitted to modify records outside its intended tenant, partition, or entity boundary?
+- Were **data contract/invariant tests** run prior to rollout, migration, or batch execution?
+- Why did audits fail to show committed ID sets, writer versions, and change order?
+- Did writer shutdown checks verify **in-flight work, retries, and background jobs**?
+- Had **selective restore** on backups/PITR ever been rehearsed, or only backup file existence?
+- Could tighter isolation boundaries maintain availability for clean data?
+- Why could remediation touch records outside the allowlist or overwrite valid newer versions?
+- Do downstream consumers support idempotency, version ordering, and correction events?
+- How did the incident report bad-record counts while measurement data was incomplete?
+- Were IC, data owner, security, and business roles engaged early enough with clear decision authority?
 
-Postmortem tập trung vào **cơ chế hệ thống và điều kiện phối hợp**, không quy lỗi cá nhân. Đầu ra nên có owner, hạn và tiêu chí nghiệm thu: audit versioned writes, dry-run tooling, query guard, tenant isolation, restore rehearsal, lineage, invariants, correction events và cảnh báo sai dữ liệu.
+Postmortems focus on **system mechanisms and coordination conditions**, not blaming individuals. Outputs need owners, deadlines, and acceptance criteria: versioned write audits, dry-run tooling, query guards, tenant isolation, restore rehearsals, lineage, invariants, correction events, and bad-data alerting.
 
-### 16.2. Bốn bài tập tabletop
+### 16.2. Four Tabletop Exercises
 
-**Bài tập A — Câu lệnh thiếu tenant.** Một batch chạm 3.000 hàng nhưng chỉ 200 hàng vi phạm invariant. Nhóm cần nêu candidate/confirmed/unknown, cách kiểm tra đã chạm những tenant nào và cách bảo vệ phần còn đúng.
+**Exercise A — Statement Missing Tenant Filter.** A batch touches 3,000 rows, though only 200 violate invariants. The team must state candidate/confirmed/unknown sets, how to determine which tenants were touched, and how to protect intact records.
 
-**Bài tập B — Writer đã rollback nhưng retry còn tồn.** Deployment cũ đã tắt nhưng queue còn job với version lỗi. Yêu cầu xác định mốc containment thực, cách kiểm chứng không có bad commit mới và lời gọi SME cần thiết.
+**Exercise B — Writer Rolled Back, Retries Persist.** The old deployment is off, yet queues still hold jobs from the faulty version. Determine the real containment time, how to verify no new bad commits occur, and which SMEs to engage.
 
-**Bài tập C — Restore có nguy cơ mất dữ liệu sạch.** Snapshot trước incident có bản tốt của 50 entity sai nhưng không có 500 giao dịch hợp lệ mới. Nhóm đề xuất restore cô lập, selective merge, precondition và đối soát.
+**Exercise C — Restore Risks Losing Clean Data.** A pre-incident snapshot holds good versions of 50 bad entities but lacks 500 new valid transactions. Design an isolated restore, selective merge, preconditions, and reconciliation.
 
-**Bài tập D — Correction lan sang đối tác.** Source đã đúng sau repair nhưng downstream có hóa đơn/notification gửi sai. Nhóm phải kiểm tra side effects, thông báo đúng quyền và không coi source data đã sạch là hoàn tất.
+**Exercise D — Correction Reaches Partner.** The source is clean post-repair, yet bad invoices/notifications were sent downstream. Inspect side effects, engage proper authorities for notifications, and avoid treating a clean source as complete closure.
 
-Chấm theo **bằng chứng ranh giới, tốc độ ngăn hại, sự bảo vệ phần sạch, khả năng đảo ngược, quyết định có thẩm quyền và xác minh kết quả nghiệp vụ**, không chỉ việc nói đúng tên một lệnh SQL.
+Grade on **boundary evidence, harm-containment speed, clean-data protection, reversibility, authorized decision-making, and business outcome verification**, not simply reciting SQL command names.
 
-## 17. Checklist ứng cứu ghi sai và bảo vệ dữ liệu sạch
+## 17. Checklist for Bad-Write Response and Clean-Data Protection
 
-- [ ] Đã mô tả **invariant bị vi phạm**, hành trình và kết quả nghiệp vụ có thể bị tác động.
-- [ ] Đã phân biệt **ghi sai đã commit** với request lỗi, event chưa xử lý, dữ liệu thiếu ở projection và giả thuyết chưa chứng minh.
-- [ ] Đã tìm **nguồn chuẩn**, commit semantics, writer version, feature flag, job và các đường ghi có thể thực thi.
-- [ ] Đã xác định **cửa sổ nghi ngờ, first/last bad commit và mốc containment được xác minh**.
-- [ ] Đã đo **tập entity/transaction duy nhất**, tenant, vùng, partition và các downstream consumer.
-- [ ] Đã phân loại **confirmed corrupted / potentially affected / verified unaffected / unknown**, nêu độ bao phủ phép kiểm tra.
-- [ ] Đã bảo toàn **audit, WAL/CDC, snapshot, ID, timeline và bản before/after** theo quyền hạn.
-- [ ] Đã dừng/cô lập **writer nguy hiểm** an toàn và kiểm tra cả in-flight, retry, batch và deployment cũ.
-- [ ] Đã cân nhắc **giữ đường ghi lành mạnh** cho tập đã chứng minh không thuộc rủi ro; không mở lại thiếu căn cứ.
-- [ ] **Không restore toàn DB, replay toàn stream hoặc UPDATE hàng loạt** khi chưa đánh giá tác động với dữ liệu sạch và có phê duyệt.
-- [ ] Nguồn dữ liệu đúng đã được kiểm chứng độc lập; không dùng bản mới nhất một cách mặc định.
-- [ ] Repair có **allowlist ID/field/version, precondition, dry-run và diff ngoài phạm vi** được xem xét.
-- [ ] Có kế hoạch cho **idempotency, thứ tự event, downstream, cache và hiệu ứng bên thứ ba**.
-- [ ] Đã xác minh **các entity sai trở lại đúng** và **các entity sạch không bị sửa nhầm** sau remediation.
-- [ ] Đã kiểm tra **hành trình người dùng, dữ liệu và backlog** thay vì chỉ health check.
-- [ ] Đã ghi **severity/priority, người phê duyệt, thông tin chưa rõ và mốc đánh giá lại**.
-- [ ] Đã truyền thông tách bạch **đã xác nhận sai, tập nguy cơ và tập đã xác minh sạch**.
-- [ ] Có postmortem không đổ lỗi và bài diễn tập để tăng khả năng cô lập, điều tra và phục hồi an toàn.
+- [ ] Described the **violated invariants**, journeys, and potentially affected business outcomes.
+- [ ] Distinguished **committed bad writes** from failed requests, unprocessed events, missing projections, and unproven hypotheses.
+- [ ] Located the **system of record**, commit semantics, writer versions, feature flags, jobs, and active write paths.
+- [ ] Identified the **suspect window, first/last bad commit, and verified containment timestamp**.
+- [ ] Measured **unique entity/transaction sets**, tenants, regions, partitions, and downstream consumers.
+- [ ] Classified **confirmed corrupted / potentially affected / verified unaffected / unknown**, noting check coverage.
+- [ ] Preserved **audits, WAL/CDC, snapshots, IDs, timelines, and before/after records** per authority.
+- [ ] Safely stopped/isolated the **risky writer** and checked in-flight work, retries, batches, and old deployments.
+- [ ] Evaluated **preserving healthy write paths** for proven low-risk cohorts; avoided unsubstantiated re-enabling.
+- [ ] **No full DB restores, full stream replays, or bulk UPDATEs** without clean-data impact assessment and approval.
+- [ ] Independently verified the good data source; did not default to the newest copy.
+- [ ] Repair plans include **ID/field/version allowlists, preconditions, dry-runs, and out-of-scope diff checks**.
+- [ ] Accounted for **idempotency, event ordering, downstream stores, caches, and third-party side effects**.
+- [ ] Verified **bad entities returned to right values** and **clean entities were not accidentally modified** post-remediation.
+- [ ] Verified **user journeys, data, and backlogs** rather than health checks alone.
+- [ ] Logged **severity/priority, approvers, unknowns, and next review times**.
+- [ ] Communications clearly separate **confirmed corrupted, at-risk, and verified-clean sets**.
+- [ ] Completed a blameless postmortem and drills to strengthen isolation, investigation, and safe recovery.
 
-**Ghi nhớ:** Điều khó nhất của một incident ghi sai không chỉ là tìm và sửa các giá trị đã hỏng, mà là **xác định ranh giới đủ tin cậy để không làm hỏng những giá trị vẫn đúng**. Hãy chặn đường ghi nguy hiểm, bảo toàn chứng cứ, tách confirmed/potential/unknown/verified unaffected, đối soát bản chuẩn, sửa chọn lọc có precondition và xác minh cả dữ liệu đã sửa lẫn dữ liệu không được phép thay đổi.
+**Remember:** The hardest part of a bad-write incident is not just finding and fixing broken values—it is **defining reliable boundaries so intact values are not harmed**. Block risky write paths, preserve evidence, separate confirmed/potential/unknown/verified unaffected sets, reconcile against the system of record, apply selective repairs with preconditions, and verify both the repaired data and the data that must remain untouched.

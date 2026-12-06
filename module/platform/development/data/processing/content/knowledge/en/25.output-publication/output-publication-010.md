@@ -1,45 +1,45 @@
-# Cách ly thao tác gửi thông báo hoặc gọi dịch vụ ngoài
+# Isolating Notification Sending or External Service Calls
 
-> **Chương:** Công bố đầu ra  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp với Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Output Publication  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while managing state, time windows, backpressure, failures, and result verification.
 
-Một hệ thống xử lý giao dịch thanh toán từ broker. Khi gặp event `PAID`, pipeline chuẩn hóa dữ liệu, khử trùng lặp, làm giàu mã khu vực, cộng vào doanh thu theo cửa sổ năm phút, ghi một phiên bản kết quả vào cơ sở dữ liệu rồi gửi thông báo cho người phụ trách. Một lần triển khai đơn giản có thể làm tất cả trong một hàm:
+A system processes payment events from a broker. Upon receiving a `PAID` event, the pipeline normalizes data, deduplicates, enriches region codes, adds to revenue per five-minute window, writes a result version to a database, and sends a notification to the owner. A naive implementation might do everything inside one function:
 
 ```java
-// PHẢN VÍ DỤ: minh họa sự ghép chặt giữa nghiệp vụ và side effect.
+// ANTI-PATTERN: illustrates tight coupling between business logic and side effects.
 PaymentResult result = calculateAndWritePayment(event);
 notificationClient.sendEmail(result);
 ackSource(event);
 ```
 
-Nếu `sendEmail` timeout sau khi cơ sở dữ liệu đã commit, liệu giao dịch chính đã thất bại? Có cần rollback kết quả đã ghi không? Nếu source giao lại event, việc gọi `calculateAndWritePayment` có làm doanh thu tăng lần nữa không? Nếu email đã được nhà cung cấp nhận nhưng phản hồi mạng mất, thử gửi lại có thể tạo hai email không?
+If `sendEmail` times out after the database already committed, did the core transaction fail? Should the committed result be rolled back? If the source redelivers the event, will calling `calculateAndWritePayment` inflate revenue a second time? If the provider already accepted the email yet the network response dropped, retrying could send two emails?
 
-Đó là lý do **cách ly thao tác gửi thông báo hoặc gọi dịch vụ ngoài** (*isolating outbound side effects*) là một phần quan trọng của thiết kế pipeline. Một công đoạn tính toán dữ liệu có thể đúng hoàn toàn nhưng hệ thống cuối vẫn không đáng tin nếu nó coi một lời gọi HTTP, SMTP, webhook hoặc API đối tác là bước đồng bộ không thể tách rời, rồi phản ứng sai khi dịch vụ ngoài chậm hoặc trả kết quả không rõ ràng.
+That is why **isolating outbound side effects** is a vital part of pipeline design. A computation stage can be 100% accurate yet the overall system remains unreliable if it treats an HTTP, SMTP, webhook, or partner API call as an inseparable synchronous step and reacts poorly when the external service slows down or returns an ambiguous response.
 
-**Nguyên tắc trung tâm:** xác định rõ **điểm commit của kết quả cốt lõi** và **nghĩa vụ thực hiện tác động ngoài**. Ghi ý định gửi bền vững khi cần, giao việc gửi cho một thành phần độc lập, có retry và idempotency theo hợp đồng, quan sát riêng trạng thái giao hàng, và chỉ công bố trạng thái toàn bộ đã hoàn tất khi **những nghĩa vụ thật sự bắt buộc** đã đạt.
+**Core principle:** clearly separate the **commit point of the core result** from the **obligation to execute outbound effects**. Persist the delivery intent durably when required, hand off dispatch to an independent component with contract-defined retries and idempotency, observe delivery state separately, and declare the overall flow complete only once **genuinely mandatory obligations** are satisfied.
 
-Cách ly không có nghĩa mọi notification đều được phép mất, cũng không có nghĩa mọi cuộc gọi ngoài đều có thể đẩy sau transaction. Phải phân biệt **phụ thuộc cần để tính đúng kết quả** với **side effect sau khi kết quả đã có**, và phân biệt **best-effort** với **nghĩa vụ bắt buộc**.
+Isolation does not mean every notification is disposable, nor can every external call be deferred past the transaction. Separate **dependencies needed to compute the right result** from **post-result side effects**, and separate **best-effort** from **mandatory obligations**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt tính toán/biến đổi dữ liệu cốt lõi với I/O có side effect, và phân biệt `computed`, `committed`, `publication pending`, `sent/accepted`, `delivered`, `acknowledged`.
-2. Giải thích vì sao gọi email/webhook/API ngay bên trong vòng lặp `Stream`, transaction DB hoặc lock của accumulator thường tạo lỗi lan truyền và rủi ro duplicate.
-3. Nhận diện tác vụ bên ngoài nào là **bước cần trước commit** (ví dụ xác minh bắt buộc để ra quyết định) và tác vụ nào là **hậu xử lý** (notification, webhook, indexing, analytics).
-4. Lựa chọn giao thức `afterCommit` đơn giản, durable queue, **transactional outbox**, idempotent consumer/inbox hoặc workflow/saga tùy SLA và khả năng mất dữ liệu.
-5. Thiết kế message với `operationId`, `eventId`, `revision`, `outputVersion`, `recipient`, `policyVersion`, payload snapshot và trạng thái retry rõ ràng.
-6. Viết ví dụ Java 17 dùng `record`, `Map`, `Set`, `BigDecimal` và mô phỏng outbox, delivery retry, lỗi trước gửi, mất phản hồi sau gửi và chống gửi trùng.
-7. Giới hạn tài nguyên bằng queue hữu hạn, timeout, retry budget, backoff, circuit breaker, bulkhead và rate limit mà không chặn vô hạn pipeline chính.
-8. Giữ đúng thứ tự theo entity/key hoặc revision, phối hợp checkpoint, batch manifest, event-time window, late correction và distributed ownership.
-9. Thiết kế metric, đối soát, kiểm thử fault injection và runbook để chứng minh dữ liệu cốt lõi không bị nhân/mất khi dịch vụ thông báo không ổn định.
+1. Distinguish core data processing/transformation from I/O with side effects, and distinguish `computed`, `committed`, `publication pending`, `sent/accepted`, `delivered`, and `acknowledged`.
+2. Explain why calling email/webhooks/APIs inside a `Stream` loop, DB transaction, or accumulator lock causes cascading failures and duplicate risks.
+3. Identify which external calls are **pre-commit prerequisites** (e.g., mandatory verification before deciding) vs. **post-processing effects** (notifications, webhooks, indexing, analytics).
+4. Choose among simple `afterCommit`, durable queues, **transactional outboxes**, idempotent consumers/inboxes, or workflows/sagas based on SLAs and data-loss tolerance.
+5. Design messages with explicit `operationId`, `eventId`, `revision`, `outputVersion`, `recipient`, `policyVersion`, payload snapshots, and retry states.
+6. Write Java 17 examples using `record`, `Map`, `Set`, and `BigDecimal` simulating an outbox, delivery retries, pre-send failures, lost post-send responses, and duplicate suppression.
+7. Bound resources via bounded queues, timeouts, retry budgets, backoff, circuit breakers, bulkheads, and rate limits without stalling the core pipeline indefinitely.
+8. Preserve per-entity/key or revision ordering alongside checkpoints, batch manifests, event-time windows, late corrections, and distributed ownership.
+9. Design metrics, reconciliation, fault-injection tests, and runbooks proving core data is neither multiplied nor lost when notification services become unstable.
 
-## 2. Hai luồng cần được tách về trách nhiệm
+## 2. Two Flows Whose Responsibilities Must Be Separated
 
-Một kiến trúc hữu ích chia thành:
+A useful architecture splits into:
 
-- **Data-processing path:** nhận dữ liệu, parse, normalize, validate, dedup, join/enrich, group/aggregate, ghi kết quả và commit theo hợp đồng.
-- **Outbound-effects path:** đọc một **ý định đã được ghi nhận**, gửi email, webhook hoặc gọi API bên ngoài; quản lý retry, trạng thái xác nhận và việc cần người vận hành can thiệp.
+- **Data-processing path:** ingest data, parse, normalize, validate, deduplicate, join/enrich, group/aggregate, write results, and commit per contract.
+- **Outbound-effects path:** read a **recorded intent**, send emails, webhooks, or partner API calls; manage retries, confirmation state, and operator escalation.
 
 ```mermaid
 flowchart LR
@@ -47,7 +47,7 @@ flowchart LR
     P --> A["Transform · Join · Aggregate"]
     A --> T["Business transaction"]
     T --> B["Committed business result"]
-    T --> O["Outbox intent cùng transaction"]
+    T --> O["Outbox intent in same transaction"]
     O --> W["Independent delivery worker"]
     W --> X["Email / webhook / partner API"]
     X --> R["Delivery acknowledgment / reconciliation"]
@@ -55,59 +55,59 @@ flowchart LR
     R --> M["Delivery status & metrics"]
 ```
 
-Đối với **transactional outbox**, hai nhánh `Business result` và `Outbox intent` phải được ghi **cùng một transaction** trong nguồn sự thật có hỗ trợ atomicity. Cổng đảm bảo ở đây là: *nếu kết quả cốt lõi commit, ý định gửi cũng tồn tại bền*. Cổng này **không chứng minh đã gửi** và không tự tạo transaction bao trùm dịch vụ email ở ngoài.
+For a **transactional outbox**, both `Business result` and `Outbox intent` must be written in **the same transaction** within an atomicity-supporting source of truth. The guarantee gate here is: *if the core result commits, the delivery intent persists durably*. This gate **does not prove delivery happened** and does not wrap an external email provider into the transaction.
 
-Nếu giao dịch cốt lõi không thể được thực hiện trong một storage hỗ trợ transaction cùng outbox, cần lựa chọn khác như durable log là nguồn sự thật, workflow orchestration, transactional sink của engine hoặc một giao thức reconciliation phù hợp. Chỉ gọi hai API liên tiếp rồi ghi chữ “atomic” không làm chúng thành atomic.
+If the core transaction cannot live inside storage supporting transactional outboxes, choose alternatives such as a durable log as source of truth, workflow orchestration, engine transactional sinks, or an appropriate reconciliation protocol. Simply calling two APIs back-to-back and labeling them "atomic" does not make them atomic.
 
-### Những câu hỏi phải chốt trước khi viết code
+### Questions to Settle Before Writing Code
 
-1. **Kết quả cốt lõi là gì?** Doanh thu, trạng thái đơn hàng, bảng kết quả phân tích, manifest báo cáo hay một event downstream?
-2. **Ai cần biết điều gì?** Người dùng, dịch vụ tìm kiếm, kiểm toán, đối tác vận chuyển, hệ thống thanh toán?
-3. **Nếu thông báo không đến, kết quả cốt lõi có còn hợp lệ không?**
-4. **Nếu lời gọi ngoài tạo thêm một tác động tiền hoặc hàng hóa, có bắt buộc phải đưa nó vào trạng thái của workflow không?**
-5. **Có thể retry không?** Dịch vụ nhận có hỗ trợ idempotency key hoặc tra cứu operation status không?
-6. **Thế nào là hoàn tất?** Đã enqueue, nhà cung cấp đã nhận, khách đã xem, hay đối tác đã xác nhận nghiệp vụ?
-7. **Thứ tự có quan trọng không?** Có cần revision 5 được xử lý sau revision 4 của cùng đơn hàng?
-8. **Tồn đọng được giữ ở đâu và bao lâu?** RAM, outbox table, broker, object storage, DLQ có quota?
-9. **Ai làm reconciliation?** Worker delivery, orchestrator, người vận hành hay đối tác?
+1. **What is the core result?** Revenue, order state, analytical result table, report manifest, or a downstream event?
+2. **Who needs to know what?** End users, search index, auditing, shipping partners, payment gateways?
+3. **If the notification fails to arrive, is the core result still valid?**
+4. **If the external call moves money or goods, must it be tracked as a workflow state?**
+5. **Is retry possible?** Does the receiver support idempotency keys or operation-status lookups?
+6. **What counts as done?** Enqueued, provider accepted, user viewed, or partner confirmed business execution?
+7. **Does order matter?** Must revision 5 arrive after revision 4 for the same order?
+8. **Where is backlog stored and for how long?** RAM, outbox table, broker, object storage, quota-bounded DLQ?
+9. **Who handles reconciliation?** Delivery worker, orchestrator, operators, or partners?
 
-## 3. Không phải mọi lời gọi dịch vụ ngoài đều là hậu xử lý
+## 3. Not Every External Service Call Is Post-Processing
 
-Một điểm thường bị bỏ sót: một pipeline có thể gọi bên ngoài **để tính kết quả** hoặc **để phát sinh tác động mới sau kết quả**. Hai trường hợp khác nhau về hợp đồng.
+An often-missed point: a pipeline may call out **to compute the result** or **to trigger new actions after the result**. The two follow different contracts.
 
-| Lời gọi | Vai trò | Hành vi khi lỗi |
+| Call | Role | Behavior on Failure |
 | --- | --- | --- |
-| Đọc snapshot bảng tỷ giá để tính tiền | Phụ thuộc để tính đúng kết quả | Không công bố số tiền chưa đủ dữ liệu; cache có version hoặc retry/fail theo policy |
-| Tra thông tin sản phẩm để join | Phụ thuộc dữ liệu | Phân biệt lookup timeout với key không tồn tại |
-| Kiểm tra quyền/fraud bắt buộc trước khi chấp nhận giao dịch | Điều kiện nghiệp vụ cốt lõi | Không tự cho qua khi service lỗi; trạng thái pending/unknown |
-| Gửi email “báo cáo đã sẵn sàng” | Thường là side effect hậu commit | Có thể phát qua outbox mà không tính lại báo cáo |
-| Gửi webhook cho đối tác đã đăng ký | Hậu commit nhưng có nghĩa vụ giao hàng theo SLA | Durable queue + retries + audit + endpoint policy |
-| Ghi telemetry debug | Tác động phụ có loss policy | Sampling/drop theo chính sách, không làm sai business output |
-| Ghi audit bắt buộc | Thành phần của bằng chứng nghiệp vụ | Thường cần commit bền cùng transaction/ledger hoặc protocol tương đương |
-| Gọi cổng thanh toán để thu tiền | Tác động nghiệp vụ bên ngoài, không phải email phụ | Cần state machine, operation ID, idempotency và reconciliation; có thể là saga/workflow |
-| Gọi dịch vụ vận chuyển để tạo đơn | Một bước orchestration có business side effect | Không đơn giản “fire and forget” nếu tạo đơn là nghĩa vụ bắt buộc |
+| Read FX rate table snapshot to compute amounts | Dependency for accurate computation | Never publish amounts with incomplete data; versioned cache or retry/fail per policy |
+| Look up product details to join | Data dependency | Distinguish lookup timeout from nonexistent key |
+| Mandatory permission/fraud check before accepting transaction | Core business condition | Never auto-pass when service fails; hold pending/unknown state |
+| Send "report ready" email | Typically post-commit side effect | Can dispatch via outbox without recomputing report |
+| Send webhook to subscribed partner | Post-commit yet SLA-bound obligation | Durable queue + retries + audit + endpoint policy |
+| Write debug telemetry | Secondary effect with loss policy | Sample/drop per policy without corrupting business output |
+| Write mandatory audit | Part of business evidence | Often requires durable commit with transaction/ledger or equivalent protocol |
+| Call payment gateway to charge | External business action, not a trivial email | Needs state machine, operation ID, idempotency, reconciliation; possibly saga/workflow |
+| Call shipping service to create order | Orchestration step with business side effect | Cannot simply "fire and forget" if order creation is mandatory |
 
-**Tách luồng lỗi không đồng nghĩa hạ mức bảo đảm.** Nếu người dùng yêu cầu “đã thanh toán và đã đặt vận chuyển”, trạng thái toàn workflow chỉ được `COMPLETED` sau khi hai nghĩa vụ có bằng chứng tương ứng hoặc đã thực hiện compensation có kiểm chứng.
+**Isolating failure paths does not mean lowering guarantees.** If users require "paid and shipping booked", overall workflow status reaches `COMPLETED` only once both obligations hold matching proof or verified compensations ran.
 
-### Nên đưa điều kiện nào vào transaction cốt lõi?
+### What Belongs Inside the Core Transaction?
 
-Không nên giữ một transaction DB mở trong khi chờ mạng:
+Never hold a DB transaction open while waiting on the network:
 
 ```text
 BEGIN TRANSACTION
   UPDATE order
-  CALL remote payment service  ← có thể timeout hoặc kéo dài
+  CALL remote payment service  ← may time out or stall
   INSERT audit
 COMMIT
 ```
 
-Đây là mẫu dễ gặp: giữ lock/kết nối DB lâu, nhưng transaction DB **không thể rollback tác động của API bên ngoài** chỉ bằng `ROLLBACK` cục bộ. Thay vào đó, hãy thiết kế một trạng thái `PAYMENT_PENDING`, ý định gọi `paymentOperationId` và một workflow rõ các trạng thái/compensation khi có yêu cầu đồng bộ nghiệp vụ phức tạp.
+This common anti-pattern holds DB locks/connections open too long, yet a local DB `ROLLBACK` **cannot undo external API side effects**. Instead, model a `PAYMENT_PENDING` state, a `paymentOperationId` intent, and an explicit state machine/compensation flow for complex business synchronization.
 
-Với một phụ thuộc **chỉ đọc** cần trước tính toán, việc dùng snapshot/caching có version và timeout có thể hợp lý. Không được đẩy một lookup bắt buộc sang sau công bố, rồi vẫn tuyên bố dữ liệu đã được enrich đầy đủ.
+For **read-only** lookups needed before computing, versioned snapshots/caches with timeouts can work well. Never defer a mandatory lookup until after publication while still claiming outputs were fully enriched.
 
-## 4. Các mốc công bố: accepted, sent, delivered không giống nhau
+## 4. Publication Milestones: Accepted, Sent, and Delivered Differ
 
-Một cuộc gọi gửi thông báo có thể đi qua:
+A notification call can traverse:
 
 ```text
 BUSINESS_COMMITTED
@@ -115,35 +115,35 @@ BUSINESS_COMMITTED
   → DELIVERY_PENDING
   → DISPATCHING
   → PROVIDER_ACCEPTED
-  → DELIVERED / ACKNOWLEDGED (nếu có tín hiệu đáng tin)
-  → CONSUMED / BUSINESS_CONFIRMED (nếu hợp đồng có bước này)
+  → DELIVERED / ACKNOWLEDGED (if reliable signal exists)
+  → CONSUMED / BUSINESS_CONFIRMED (if contract includes this step)
 ```
 
-| Mốc | Bằng chứng thường có | Điều không được suy ra |
+| Milestone | Typical Evidence | What Must Not Be Inferred |
 | --- | --- | --- |
-| Business committed | DB transaction/manifest commit | Email/webhook đã gửi |
-| Intent recorded | Outbox row hoặc durable message | Delivery worker đã nhận |
-| Dispatching | Worker đã gọi client API | Remote đã áp dụng |
-| Provider accepted | HTTP 2xx/SMTP acceptance/broker ack theo contract | Người nhận cuối chắc chắn đã đọc hoặc thực thi |
-| Delivered | Callback/trạng thái từ provider, nếu đáng tin và có | Toàn bộ workflow nghiệp vụ đã hoàn tất |
-| Business confirmed | Đối tác trả xác nhận một hành động nghiệp vụ | Source checkpoint/state đã đồng bộ nếu chưa có protocol |
+| Business committed | DB transaction/manifest commit | Email/webhook sent |
+| Intent recorded | Outbox row or durable message | Delivery worker picked it up |
+| Dispatching | Worker called client API | Remote applied it |
+| Provider accepted | HTTP 2xx / SMTP accept / broker ACK per contract | End user definitely read or executed it |
+| Delivered | Provider callback/status, if trustworthy and available | Whole business workflow completed |
+| Business confirmed | Partner returned business action confirmation | Source checkpoint/state synced without protocol |
 
-**HTTP 200/202, SMTP accepted hoặc broker acknowledgment có thể chỉ nói về phạm vi của nhà cung cấp.** Email được server nhận không có nghĩa người dùng đã mở; webhook được HTTP endpoint nhận không chắc nghiệp vụ nội bộ của đối tác đã commit nếu endpoint của họ chỉ enqueue.
+**HTTP 200/202, SMTP acceptance, or broker ACKs may speak only for the provider's boundary.** A mail server accepting a message does not mean the user opened it; an HTTP webhook endpoint returning 200 does not guarantee the partner's internal database committed if their endpoint merely queued it.
 
-Một status tối giản cho outbox có thể là:
+A minimal outbox status flow:
 
 ```text
 PENDING → CLAIMED → ACCEPTED / RETRY_PENDING
                      ↘ DEAD_LETTER / MANUAL_REVIEW
 
-COMMIT_UNKNOWN → QUERY_STATUS hoặc RETRY_IDEMPOTENT
+COMMIT_UNKNOWN → QUERY_STATUS or RETRY_IDEMPOTENT
 ```
 
-`CLAIMED` thường cần lease/owner epoch với hạn; nếu worker chết trong lúc giữ lease, message phải được giao lại. Khi message được giao lại, consumer có thể thấy **ít nhất một lần**, vì không thể dựa vào việc claim một message là bảo đảm chỉ có một side effect ở remote.
+`CLAIMED` usually requires a lease/owner epoch with expiration; if a worker dies while holding the lease, the message must be reassigned. Upon reassignment, the receiver can observe **at-least-once** delivery, because claiming a message never guarantees a single remote side effect.
 
-## 5. Vì sao gọi network trực tiếp trong stream dễ sai?
+## 5. Why Calling the Network Directly Inside a Stream Fails Easily
 
-Một cách viết “trông gọn”:
+A "clean-looking" anti-pattern:
 
 ```java
 events.parallelStream()
@@ -152,26 +152,26 @@ events.parallelStream()
     .forEach(event -> notificationClient.send(event));
 ```
 
-Đoạn code minh họa vấn đề; `events` và các hàm là API ứng dụng.
+Snippet illustrates the pitfall; `events` and the helpers represent application APIs.
 
-Các rủi ro:
+Risks:
 
-- **Side effect lẫn trong transformation:** một lần chạy lại có thể gửi lại thông báo, dù kết quả phân tích đã có.
-- **Thứ tự callback không bảo đảm:** `forEach` của parallel stream có thể gọi theo thứ tự khác encounter order.
-- **Số request đồng thời khó kiểm soát:** common fork-join pool không phải là concurrency budget riêng cho dịch vụ email.
-- **Blocking network ở thread tính toán:** worker tính toán bị giữ chờ socket, làm throughput và watermark lag xấu đi.
-- **Một exception phá toàn bộ terminal operation:** vài request có thể đã gửi, vài request chưa gửi; không có ledger để phân biệt.
-- **Không có durable intent:** process chết sau khi DB commit nhưng trước `forEach` thì thông báo có thể biến mất mãi.
-- **Không biết commit outcome:** timeout có thể xảy ra sau khi remote đã áp dụng.
-- **Khó test:** phép tính tiền và HTTP retries bị kết dính trong cùng một function.
+- **Side effects inside transformations:** reruns re-send notifications even though analytical results already exist.
+- **Unordered callbacks:** parallel stream `forEach` can invoke out of encounter order.
+- **Uncontrolled concurrency:** the common fork-join pool is not a dedicated concurrency budget for your email provider.
+- **Blocking compute threads on network I/O:** compute workers stall on sockets, hurting throughput and watermark lag.
+- **One exception breaks the entire terminal op:** some requests already fired while others did not; no ledger distinguishes them.
+- **No durable intent:** process crash after DB commit and before `forEach` permanently loses notifications.
+- **Unknown commit outcomes:** timeouts can happen after the remote already applied the change.
+- **Hard to test:** money math and HTTP retries are entangled inside one function.
 
-### Dùng `forEachOrdered` có giải quyết được không?
+### Does `forEachOrdered` Fix It?
 
-Không. Với ordered stream, `forEachOrdered` có thể bảo đảm **thứ tự gọi action** theo encounter order, nhưng nếu action chỉ enqueue request bất đồng bộ rồi trả về, **thứ tự commit ở remote** vẫn có thể khác. Nó cũng không biến một lời gọi side effect thành giao dịch atomic hoặc cho phép replay an toàn.
+No. On an ordered stream, `forEachOrdered` enforces **action invocation order** matching encounter order, yet if the action dispatches async requests and returns, **remote commit order** can still diverge. Nor does it make side-effect calls atomic or replay-safe.
 
-### Không phải Stream API là vấn đề
+### The Stream API Itself Is Not the Problem
 
-Java Collections và Stream API rất phù hợp cho các phép:
+Java Collections and the Stream API excel at pure steps:
 
 ```java
 List<NotificationIntent> intents = events.stream()
@@ -181,33 +181,33 @@ List<NotificationIntent> intents = events.stream()
     .toList();
 ```
 
-Ở đây các hàm minh họa nên **thuần hoặc không có side effect ngoại vi**. `toList()` tạo danh sách kết quả theo encounter order của ordered stream nhưng không tự lưu bền. **Bước lưu intent** phải là một hoạt động có ownership, transaction/idempotency và giới hạn tài nguyên rõ, không phải một tác dụng phụ vô hình của `map`.
+These illustrative functions should be **pure or free of external side effects**. `toList()` collects results in ordered-stream encounter order without persisting anything durably. **Persisting intents** must be an operation with clear ownership, transactions/idempotency, and resource bounds—not an invisible side effect inside `map`.
 
-## 6. Các phương án cách ly và mức bảo đảm
+## 6. Isolation Options and Guarantee Levels
 
-| Thiết kế | Lợi ích | Khoảng lỗi cần xét | Phù hợp khi |
+| Design | Benefit | Failure Window to Consider | Best Fit When |
 | --- | --- | --- | --- |
-| Gọi trực tiếp đồng bộ sau DB commit | Dễ viết, ít hạ tầng | Crash giữa commit và call → mất thông báo; timeout có duplicate | Thử nghiệm hoặc nghĩa vụ được phép best-effort |
-| Đăng callback `afterCommit` trong process | Không gọi trước khi DB commit | Process có thể chết sau commit trước callback; không durable | Tối ưu latency phụ, **không** dùng làm bằng chứng giao hàng bắt buộc |
-| Ghi vào queue RAM | Giảm blocking ở request thread | Crash mất queue; queue đầy | Telemetry/thông báo có loss policy rõ |
-| Ghi vào broker durable **sau** DB commit | Có thể retry và scale delivery | Dual-write gap: DB commit rồi chết trước khi publish broker | Có reconciliation/outbox hoặc mất message được chấp nhận |
-| **Transactional outbox** | Business result và delivery intent cùng transaction | Delivery có thể lặp, vẫn cần idempotent consumer | Workflow cần không mất ý định gửi sau business commit |
-| Transactional outbox + idempotent receiver | Recovery an toàn hơn với retry và lost ack | Không đảm bảo mọi API ngoài hỗ trợ atomic/idempotency | Webhook/integration có operation ID |
-| Workflow/saga với compensation | Theo dõi chuỗi business actions ngoài | Compensation không luôn đảo ngược hoàn toàn | Payment, shipping, reservation nhiều dịch vụ |
-| Engine transaction/source-sink protocol | Phối hợp source position/state/output | Phụ thuộc semantics của connector/sink | Streaming có checkpoint và transactional sink phù hợp |
+| Synchronous call right after DB commit | Easy to write, minimal infra | Crash between commit and call -> lost notice; timeout risks duplicates | Prototypes or truly best-effort notices |
+| In-process `afterCommit` callback | Never fires before DB commit | Process dies post-commit pre-callback; non-durable | Latency optimization, **never** proof of mandatory delivery |
+| In-RAM queue | Cuts blocking on request threads | Crash loses queue; queue fills | Telemetry/notices with explicit loss policy |
+| Durable broker write **after** DB commit | Supports retries and scaled delivery | Dual-write gap: DB commits then dies before broker publish | Reconciliation/outbox exists or loss tolerated |
+| **Transactional outbox** | Business result and delivery intent share one transaction | Delivery may repeat; still needs idempotent consumer | Workflows that must never drop intents post-commit |
+| Transactional outbox + idempotent receiver | Safe recovery on retries and lost ACKs | Not all external APIs support atomicity/idempotency | Webhooks/integrations supporting operation IDs |
+| Workflow/saga with compensation | Tracks chains of external business actions | Compensations cannot always invert fully | Multi-service payments, shipping, reservations |
+| Engine transaction/source-sink protocol | Coordinates source position/state/output | Depends on connector/sink semantics | Streaming with aligned checkpoints and transactional sinks |
 
-**Chọn phương án theo hợp đồng, không chọn outbox cho mọi log debug.** Outbox có chi phí storage, polling, retention, idempotency, vận hành và phân loại lỗi. Với dữ liệu cốt lõi hoặc nghĩa vụ thông báo quan trọng, chi phí ấy có thể đáng.
+**Choose by contract—never slap an outbox onto every debug log.** Outboxes carry storage, polling, retention, idempotency, operational, and error-classification costs. For core data or vital notification obligations, that cost is justified.
 
-### “Lưu vào outbox” không phải “đã gửi”
+### "Saved in Outbox" Does Not Mean "Sent"
 
-Ghi intent chỉ đảm bảo một công việc giao hàng đã được **lên lịch bền**, không xác nhận remote đã nhận. Với hệ thống cần báo cho người dùng, nên hiển thị trạng thái riêng như `REPORT_READY` và `NOTIFICATION_PENDING`, không đổi report thành `FAILED` chỉ vì email tạm chậm nếu hợp đồng cho phép.
+Writing an intent guarantees a delivery job is **durably scheduled**, not that the remote received it. When displaying status to users, surface distinct states like `REPORT_READY` and `NOTIFICATION_PENDING`, rather than flipping the report to `FAILED` just because email is temporarily slow if the contract permits.
 
-## 7. Transactional outbox: mô hình trách nhiệm
+## 7. Transactional Outbox: Responsibility Model
 
-Một transaction cốt lõi điển hình:
+A typical core transaction:
 
 ```sql
--- SQL minh họa, cú pháp upsert/constraint tùy DB.
+-- Illustrative SQL; upsert/constraint syntax depends on DBMS.
 BEGIN;
 
 INSERT INTO processed_events
@@ -229,55 +229,55 @@ VALUES
 COMMIT;
 ```
 
-Đây là phác thảo minh họa **không thể chạy nguyên trạng**, vì giả định đã có bảng, constraint, xử lý duplicate và cú pháp phù hợp. Production phải đặt unique constraint hoặc inbox/idempotency logic cho **logical contribution** và xử lý trường hợp `processed_events` đã tồn tại; không được để replay chạy `UPDATE total += amount` lại nếu `INSERT` chỉ bị bỏ qua. Transaction phải gắn **đúng một kết quả nghiệp vụ** với **các intent đã được xác định**.
+This is an illustrative sketch **that cannot execute verbatim**, as it assumes pre-existing tables, constraints, duplicate handling, and dialect syntax. Production must enforce unique constraints or inbox/idempotency logic per **logical contribution** and handle already-existing `processed_events`—never letting replays run `UPDATE total += amount` again if `INSERT` was skipped. The transaction must bind **exactly one business outcome** with its **determined intents**.
 
-### Những cột quan trọng
+### Key Columns
 
-| Trường | Vai trò |
+| Column | Role |
 | --- | --- |
-| `operationId` | ID logic của một hành động gửi; giữ nguyên qua retry |
-| `tenantId, eventId, revision` | Danh tính sự kiện và phiên bản nghiệp vụ |
-| `sourcePosition` | Namespace nguồn: source, partition, offset hoặc file row |
+| `operationId` | Logical ID of one delivery action; constant across retries |
+| `tenantId, eventId, revision` | Event identity and business version |
+| `sourcePosition` | Source namespace: source, partition, offset, or file row |
 | `channel` | Email, webhook, SMS, search-index, partner API |
-| `recipientId/destinationId` | Người nhận/dịch vụ đích có scope hợp lệ |
-| `payloadVersion` | Phiên bản cấu trúc dữ liệu outbound |
-| `businessOutputVersion` | Version của kết quả mà thông báo tham chiếu |
-| `payloadSnapshot/ref` | Nội dung bền hoặc reference bất biến để tái lập |
+| `recipientId/destinationId` | Scoped recipient/service target |
+| `payloadVersion` | Outbound data structure version |
+| `businessOutputVersion` | Version of the result the notification references |
+| `payloadSnapshot/ref` | Durable payload or immutable ref for reconstruction |
 | `status` | PENDING, CLAIMED, RETRY_PENDING, SENT, DEAD_LETTER... |
-| `attemptCount, nextAttemptAt` | Retry có ngân sách và lịch |
-| `leaseOwner, leaseUntil, ownerEpoch` | Điều phối nhiều delivery worker |
-| `providerMessageId` | Bằng chứng provider accepted nếu có |
-| `createdAt, lastErrorCode` | Observability, cảnh báo, audit |
-| `retentionUntil` | Thời gian cần giữ phục vụ replay/đối soát |
+| `attemptCount, nextAttemptAt` | Budgeted and scheduled retries |
+| `leaseOwner, leaseUntil, ownerEpoch` | Multi-worker delivery coordination |
+| `providerMessageId` | Provider acceptance receipt if available |
+| `createdAt, lastErrorCode` | Observability, alerting, auditing |
+| `retentionUntil` | Required retention for replay/reconciliation |
 
-Không dùng `attemptId` làm `operationId` vì một retry tạo attempt mới nhưng phải chỉ đại diện **một nghĩa vụ giao hàng logic**. Có thể xây deterministic ID theo `(tenant,eventId,revision,channel,recipient,notificationType)` và version policy, với quy tắc tránh trùng nhưng không làm mất thông báo mới hợp lệ.
+Never use `attemptId` as `operationId`, because retries spawn new attempts representing **one logical delivery obligation**. Build deterministic IDs from `(tenant,eventId,revision,channel,recipient,notificationType)` and version policies so duplicates are suppressed without dropping legitimate new notices.
 
-### Payload snapshot và dữ liệu thay đổi
+### Payload Snapshots vs. Mutating Data
 
-Outbox nên giữ nội dung đã được quyết định **đúng theo thời điểm commit**, hoặc một reference tới snapshot có version bất biến. Nếu delivery worker tải “trạng thái mới nhất” và lắp email dựa trên dữ liệu hiện tại mà không xét revision, một sự kiện cũ đang retry có thể gửi nội dung của revision mới và làm người nhận hiểu sai lịch sử.
+The outbox should preserve the content decided **at commit time**, or a reference to an immutable versioned snapshot. If a delivery worker queries "latest state" and builds emails from live data ignoring revisions, an older event retrying can emit newer revision content and confuse historical records.
 
-Ngược lại, không phải lúc nào cũng nên sao chép toàn bộ dữ liệu nhạy cảm vào outbox. Có thể lưu ID, commit/version và tra nguồn có quyền truy cập phù hợp; nhưng cần bảo đảm snapshot còn tồn tại trong suốt replay horizon.
+Conversely, copying sensitive data everywhere is not always wise. You can store IDs, commit/versions, and fetch from an access-controlled source, provided snapshots stay intact across the replay horizon.
 
-### Khi nào cập nhật status SENT?
+### When to Update Status to SENT?
 
-Chỉ khi provider trả xác nhận theo phạm vi đã công bố, hoặc workflow xác minh được hành động qua operation status. Nếu timeout và không có idempotency, phải giữ trạng thái **UNKNOWN** chứ không tự gọi SENT hoặc UNSENT chắc chắn.
+Only when the provider returns acceptance matching the published contract, or the workflow verifies execution via operation status. If it times out without idempotency, keep **`UNKNOWN`** rather than guessing `SENT` or `UNSENT`.
 
-## 8. Java 17: kết quả cốt lõi không bị ảnh hưởng khi thông báo lỗi
+## 8. Java 17: Core Results Stay Untouched When Notifications Fail
 
-Ví dụ độc lập minh họa một transaction và outbox **trong RAM**, không kết nối DB, SMTP hoặc HTTP thật. Dữ liệu gồm bốn giao dịch, ba `PAID` và một `CANCELLED`. Mỗi giao dịch `PAID` tạo một `Intent` bền **trong mô hình**; `CANCELLED` chỉ lưu quyết định xử lý.
+This standalone example illustrates a transaction and outbox **in RAM**, without real DB, SMTP, or HTTP connections. Input has four transactions: three `PAID` and one `CANCELLED`. Each `PAID` creates an `Intent` durable **within the model**; `CANCELLED` records only the processing decision.
 
-Chuỗi sự kiện:
+Sequence of events:
 
-1. Core xử lý cả bốn record và tạo outbox cho ba giao dịch `PAID`.
-2. Delivery worker gửi `e1` nhưng dịch vụ ngoài lỗi **trước khi ghi nhận**; intent vẫn pending.
-3. `e2` được dịch vụ ngoài ghi nhận nhưng phản hồi thất lạc (**unknown outcome**); intent vẫn pending.
-4. `e4` gửi thành công; intent được đánh dấu sent.
-5. Ở đợt sau, `e1` gửi thành công, `e2` được retry cùng ID và remote nhận diện duplicate, trả xác nhận an toàn.
-6. Kết quả doanh thu cốt lõi không đổi trong toàn bộ quá trình gửi.
+1. Core processes all four records and writes outbox intents for the three `PAID` transactions.
+2. Delivery worker sends `e1`, yet the external service fails **before accepting**; intent remains pending.
+3. `e2` is accepted by the external service yet the response drops (**unknown outcome**); intent remains pending.
+4. `e4` sends cleanly; intent is marked sent.
+5. On the next pass, `e1` succeeds, `e2` retries with the same ID, and the remote catches the duplicate and returns confirmation safely.
+6. Core revenue totals never change throughout delivery retries.
 
-**Giới hạn:** `Store`, `Outbox` và `SimulatedRemote` là state in-memory trong một JVM. `synchronized` trong demo chỉ đồng bộ các lời gọi trong process, **không đảm bảo atomic transaction, fsync hoặc survives-crash**. Dịch vụ ngoài giả lập có dedup theo operation ID; email/SMS/HTTP endpoint thật có thể không hỗ trợ điều đó. Ví dụ chứng minh **cách phân tách trách nhiệm và kết quả retry**, không hứa exactly-once end-to-end.
+**Limitations:** `Store`, `Outbox`, and `SimulatedRemote` are in-memory state within a single JVM. `synchronized` in the demo only serializes calls in-process, **providing zero atomic transactions, fsync, or crash survival**. The simulated remote deduplicates by operation ID; real email/SMS/HTTP endpoints may not. The example demonstrates **separation of concerns and retry outcomes**, not end-to-end exactly-once.
 
-Lưu thành `IsolatedOutboundEffectsDemo.java` và chạy trên Java 17+:
+Save as `IsolatedOutboundEffectsDemo.java` and run on Java 17+:
 
 ```java
 import java.math.BigDecimal;
@@ -340,8 +340,8 @@ public class IsolatedOutboundEffectsDemo {
         private final Map<String, BigDecimal> totals =
             new HashMap<>();
 
-        // Atomic NỘI BỘ đối với các thread gọi cùng Store,
-        // KHÔNG phải DB transaction/durable commit thật.
+        // Atomic INTERNALLY across threads calling this Store,
+        // NOT a real DB transaction or durable commit.
         synchronized void apply(Event event) {
             Decision existing = decisions.get(event.eventId());
             if (existing != null) {
@@ -349,7 +349,7 @@ public class IsolatedOutboundEffectsDemo {
                     throw new IllegalStateException(
                         "Conflicting logical event");
                 }
-                return; // Replay cùng event: không cộng lại.
+                return; // Replay same event: do not add again.
             }
 
             DecisionType type = event.status().equals("PAID")
@@ -456,14 +456,14 @@ public class IsolatedOutboundEffectsDemo {
                         "Conflicting operation payload");
                 }
                 duplicatesPrevented++;
-                return; // Remote chấp nhận retry idempotent.
+                return; // Remote accepts idempotent retry.
             }
 
             if (failBeforeOnce.remove(intent.operationId())) {
                 throw new ServiceUnavailable();
             }
 
-            // Mô phỏng provider đã nhận thao tác.
+            // Simulate provider accepting the operation.
             delivered.put(intent.operationId(), intent);
 
             if (loseAckAfterOnce.remove(intent.operationId())) {
@@ -482,8 +482,8 @@ public class IsolatedOutboundEffectsDemo {
         int acknowledged;
 
         void dispatchOnce(Store store, SimulatedRemote remote) {
-            // Chỉ đọc pending intent đã tồn tại;
-            // KHÔNG tính lại/tái áp dụng business event.
+            // Read only existing pending intents;
+            // NEVER recompute/reapply business events.
             for (Intent intent : store.pending()) {
                 try {
                     remote.send(intent);
@@ -491,10 +491,10 @@ public class IsolatedOutboundEffectsDemo {
                     acknowledged++;
                 } catch (ServiceUnavailable transientError) {
                     transientFailures++;
-                    // Giữ PENDING cho đợt retry sau.
+                    // Keep PENDING for next retry round.
                 } catch (OutcomeUnknown unknown) {
                     unknownResponses++;
-                    // Không tự markSent vì response mất.
+                    // Do not markSent when response dropped.
                 }
             }
         }
@@ -517,7 +517,7 @@ public class IsolatedOutboundEffectsDemo {
                 new BigDecimal("20.00"))
         );
 
-        // Business commit TRƯỚC mọi lời gọi ngoài.
+        // Business commit BEFORE any outbound calls.
         input.forEach(store::apply);
         check(store.decisionCount() == 4
                 && store.paidCount() == 3
@@ -539,8 +539,8 @@ public class IsolatedOutboundEffectsDemo {
         DeliveryWorker worker = new DeliveryWorker();
         worker.dispatchOnce(store, remote);
 
-        // e1: fail trước nhận; e2: đã nhận nhưng ack mất;
-        // e4: đã nhận và local markSent.
+        // e1: failed pre-accept; e2: accepted yet ack lost;
+        // e4: accepted and locally markSent.
         check(store.pendingCount() == 2
                 && remote.deliveredUnique() == 2,
             "Wrong first delivery round");
@@ -550,7 +550,7 @@ public class IsolatedOutboundEffectsDemo {
         System.out.println(
             "After first delivery: pending=2, delivered=2");
 
-        // Retry chỉ thao tác ngoài, không replay revenue.
+        // Retry outbound operations only; do not replay revenue.
         worker.dispatchOnce(store, remote);
         check(store.pendingCount() == 0
                 && remote.deliveredUnique() == 3,
@@ -562,7 +562,7 @@ public class IsolatedOutboundEffectsDemo {
                 && worker.unknownResponses == 1,
             "Wrong delivery/retry accounting");
 
-        // Replay event cốt lõi được dedup theo eventId.
+        // Core event replay deduplicated by eventId.
         store.apply(input.get(0));
         check(store.totals().equals(baseline),
             "Notification failures changed business result");
@@ -591,7 +591,7 @@ public class IsolatedOutboundEffectsDemo {
 }
 ```
 
-Kết quả dự kiến (thứ tự cố định của chương trình mô phỏng):
+Expected output (deterministic order in this simulation):
 
 ```text
 Core committed: records=4, paid=3
@@ -602,9 +602,9 @@ Revenue HCM=120.00 HN=50.00
 Business isolation: PASS
 ```
 
-### 8.1. Đối soát hai luồng khác nhau
+### 8.1. Reconciling Two Separate Flows
 
-Đối với business result:
+For the business result:
 
 \[
 N_{\text{business input}}
@@ -612,9 +612,9 @@ N_{\text{business input}}
 =3+1=4.
 \]
 
-Trong ví dụ, ba `PAID` có hai khoản HCM là `100.00` và `20.00`, một khoản HN là `50.00`. Tổng HCM `120.00` và HN `50.00` không thay đổi khi nhà cung cấp thông báo lỗi.
+In the example, three `PAID` include two HCM payments (`100.00` and `20.00`) and one HN payment (`50.00`). Totals HCM `120.00` and HN `50.00` never waver when the notification provider fails.
 
-Đối với delivery:
+For delivery:
 
 \[
 N_{\text{intents}}
@@ -622,23 +622,23 @@ N_{\text{intents}}
 +N_{\text{pending}}
 \]
 
-trong một snapshot đã phân loại hết, không có message bị dead-letter hay bị hủy theo policy. Sau vòng đầu, ba intent có **một** `SENT` và **hai** `PENDING`, dù remote đã nhận hai thao tác. Sau vòng hai, cả ba được xác nhận trong mô hình.
+within a fully classified snapshot with no dead-lettered or policy-canceled messages. After round one, three intents show **one** `SENT` and **two** `PENDING`, even though the remote received two operations. After round two, all three are confirmed in the model.
 
-**Remote calls không phải số notification unique.** Có năm lời gọi và ba operation được remote nhận duy nhất; không thể coi hai lời gọi thêm là hai giao dịch mới.
+**Remote calls are not unique notifications.** Five calls yielded three uniquely received operations; the two extra calls do not represent two new transactions.
 
-### 8.2. Vì sao mất phản hồi vẫn giữ PENDING?
+### 8.2. Why Keep `PENDING` on Lost Response?
 
-Remote đã ghi `notify:v1:e2`, nhưng client chỉ thấy `OutcomeUnknown`. Không có bằng chứng từ client rằng nhà cung cấp đã nhận, nên worker không được `markSent` theo phỏng đoán. Lần sau nó gửi lại **cùng operation ID**; remote giả lập chặn duplicate và trả xác nhận. Đây là hợp đồng **idempotent receiver** được mô hình hóa, không phải khả năng mặc định của mọi email service.
+The remote already wrote `notify:v1:e2`, yet the client saw `OutcomeUnknown`. Without proof the provider received it, the worker must not guess `markSent`. On the next round it resends the **same operation ID**; the simulated remote catches the duplicate and returns confirmation. This models an **idempotent receiver** contract, not a default property of every mail service.
 
-Nếu provider không có dedup, lần thứ hai có thể gửi ra hai email. Khi đó hệ thống thường chỉ hứa **at-least-once delivery attempts**, hoặc cần một API có operation status/idempotency, hoặc chấp nhận rủi ro trùng và có quy trình giảm thiểu.
+If the provider lacks dedup, the second send can emit two emails. In that case the system usually guarantees only **at-least-once delivery attempts**, or needs an API with operation status/idempotency, or accepts duplicate risk with mitigation workflows.
 
-### 8.3. Không nhầm Java `synchronized` với transaction bền
+### 8.3. Do Not Confuse Java `synchronized` with Durable Transactions
 
-`Store.apply` cập nhật nhiều map trong một critical section trong cùng JVM, nhưng không có transaction log, rollback, durable storage hoặc recovery sau crash. Nếu có exception/kill giữa các lần cập nhật, trạng thái có thể dở dang. Trong production, dùng transaction thực để commit **business decision + outbox intent cùng lúc**, đồng thời có unique constraint cho logical event và operation.
+`Store.apply` updates several maps inside one critical section in the same JVM, lacking transaction logs, rollbacks, durable storage, or crash recovery. An exception or kill mid-update leaves partial state. In production, use a real transaction committing **business decision + outbox intent together**, paired with unique constraints on logical events and operations.
 
-### 8.4. Một business event có thể tạo nhiều channel
+### 8.4. One Business Event Can Spawn Multiple Channels
 
-Trong demo mỗi `PAID` có một webhook. Production có thể cần:
+In the demo, each `PAID` creates one webhook. Production may need:
 
 ```text
 eventId=e1, revision=1:
@@ -647,39 +647,39 @@ eventId=e1, revision=1:
   operationId=index:e1:v1:search
 ```
 
-Mỗi operation có lifecycle/ack riêng. Không được để email thành công khiến webhook bị đánh dấu thành công. Nếu webhook quan trọng còn email là optional, trạng thái tổng hợp cần phản ánh đúng điều kiện hoàn tất của nghiệp vụ.
+Each operation has its own lifecycle/ACK. Email succeeding must not mark the webhook succeeded. If the webhook is critical while email is optional, overall status must reflect the real business completion rule.
 
-## 9. Idempotency: tránh gửi trùng khi retry và crash
+## 9. Idempotency: Avoiding Duplicate Sends Across Retries and Crashes
 
-Bản chất của giao hàng qua hai hệ riêng biệt thường có một khoảng không thể biết:
+Delivering across two separate systems inherently contains an uncertainty window:
 
 ```text
-Worker gửi request → remote thực hiện
-                  → remote gửi ACK
-                  → ACK bị mất
+Worker sends request → remote executes
+                     → remote sends ACK
+                     → ACK lost
 ```
 
-Sau timeout, worker không biết remote đã thực hiện hay chưa. Chọn không retry có thể mất thông báo; retry mù có thể nhân tác động. Một cơ chế mạnh cần **danh tính logic** cho operation và khả năng tra/idempotent apply ở phía nhận.
+After timing out, the worker cannot tell whether the remote executed. Not retrying risks losing notices; blind retrying risks duplicating effects. Strong protection requires **logical operation identities** plus receiver-side lookup or idempotent apply.
 
-### Các lớp identity khác nhau
+### Distinct Identity Layers
 
-| Danh tính | Cách dùng | Không được nhầm với |
+| Identity | Usage | Do Not Confuse With |
 | --- | --- | --- |
-| `eventId/revision` | Sự kiện nghiệp vụ cần công bố | ID của request attempt |
-| `notificationOperationId` | Một nghĩa vụ gửi cụ thể đến một recipient/channel | Mỗi lần scheduler chạy |
-| `deliveryAttemptId` | Một lượt HTTP/SMTP/broker send | Logical notification mới |
-| `providerMessageId` | Mã provider trả về theo API | Business event ID nếu provider tự sinh ngẫu nhiên |
-| `sourcePosition` | Nguồn và offset/file record | Identity xuyên partition |
-| `ownerEpoch` | Quyền worker claim/gửi | ID payload |
-| `outputVersion` | Snapshot báo cáo/kết quả được tham chiếu | Processing timestamp |
+| `eventId/revision` | Business event to publish | Request attempt ID |
+| `notificationOperationId` | Specific delivery obligation to one recipient/channel | Each scheduler run |
+| `deliveryAttemptId` | Single HTTP/SMTP/broker send | New logical notification |
+| `providerMessageId` | Code returned by provider API | Business event ID if provider generates random IDs |
+| `sourcePosition` | Source, offset, or file row | Cross-partition identity |
+| `ownerEpoch` | Worker claim/send authority | Payload ID |
+| `outputVersion` | Referenced report/result snapshot | Processing timestamp |
 
-Đặt `operationId` ổn định xuyên retry, gắn với recipient và loại notification. Nếu cần gửi **một thông báo mới** cho revision mới, ID phải thay đổi theo version/nghĩa vụ. Nếu event đã được replay cùng revision, ID không đổi.
+Keep `operationId` stable across retries, bound to recipient and notification type. When sending a **new notification** for a new revision, the ID must change per version/obligation. When an event replays at the same revision, the ID stays identical.
 
-### Idempotency ở bên gửi chưa đủ
+### Sender-Side Idempotency Alone Is Not Enough
 
-Bên gửi lưu `SENT` sau HTTP 200 giúp tránh gửi lại những bản đã xác nhận. Nhưng nếu HTTP 200 bị mất, bên gửi không biết đã SENT; nó có thể retry. **Bên nhận** hoặc giao thức dịch vụ ngoài phải giúp nhận diện operation lặp nếu cần tránh tác động trùng.
+Recording `SENT` after HTTP 200 avoids resending confirmed records. Yet if HTTP 200 drops, the sender never learns it succeeded and retries. The **receiver** or external protocol must detect repeated operations if duplicate effects must be avoided.
 
-Ví dụ DB phía nhận:
+Receiver-side DB example:
 
 ```sql
 BEGIN;
@@ -687,98 +687,98 @@ INSERT INTO inbox_operations(operation_id, payload_hash)
 VALUES (:operation_id, :payload_hash)
 ON CONFLICT (operation_id) DO NOTHING;
 
--- Chỉ áp dụng tác động nếu đây là lần chấp nhận mới,
--- và phải nằm trong CÙNG transaction.
+-- Apply effect ONLY if this insert claimed a new row,
+-- and strictly inside the SAME transaction.
 COMMIT;
 ```
 
-Đây chỉ là **phác thảo khái niệm**, không phải code tự hoàn chỉnh: phải thực sự kiểm tra kết quả insert, kiểm tra conflict cùng ID khác payload và áp dụng business effect trong cùng transaction. Nếu làm `INSERT` xong rồi `UPDATE business` ở transaction khác, vẫn có khoảng lỗi.
+This is a **conceptual sketch**, not production-ready code: you must check insert row count, catch same-ID differing-payload conflicts, and apply the business effect in the same transaction. Splitting `INSERT` and `UPDATE business` into separate transactions reopens a failure gap.
 
-### Tác vụ nào không thể làm idempotent đơn giản?
+### Which Actions Cannot Be Made Simply Idempotent?
 
-Một email đã được chuyển tới người nhận không thể “thu hồi khỏi hộp thư” chỉ bằng xóa flag nội bộ. Tương tự, API tạo vận đơn hoặc trừ tiền nếu không hỗ trợ operation ID có thể không cho đảm bảo exactly-once effect từ client. Khi không có cơ chế phía nhận, phải công bố giới hạn bảo đảm và dùng reconciliation/manual review cho trường hợp commit unknown.
+An email delivered to a user's inbox cannot be "unsent" by clearing an internal flag. Likewise, shipping-label or payment APIs without operation IDs cannot guarantee client-enforced exactly-once effects. Absent receiver support, document guarantee limits clearly and use reconciliation/manual review for unknown commits.
 
-## 10. Claim/lease outbox để nhiều worker cùng gửi
+## 10. Claim/Lease on Outbox for Concurrent Delivery Workers
 
-Khi outbox có hàng triệu message, một delivery worker có thể không đủ. Nhiều worker cùng poll đòi hỏi giao thức **claim** để tránh gửi cùng bản trong điều kiện bình thường:
+When an outbox holds millions of messages, one delivery worker is too slow. Multiple polling workers need a **claim** protocol to avoid duplicate sends in normal operation:
 
-1. Chọn message `PENDING` hoặc `RETRY_PENDING` đã đến `nextAttemptAt`.
-2. Claim bằng transaction/atomic update có `leaseOwner`, `leaseUntil` và `ownerEpoch`.
-3. Worker chỉ gửi nếu lease còn hiệu lực theo protocol.
-4. Sau xác nhận, cập nhật `SENT` với provider receipt.
-5. Nếu worker chết, lease hết hạn và message được giao lại cho worker khác.
-6. Nếu worker cũ vẫn trả callback muộn, dùng owner epoch/fencing để chặn cập nhật trạng thái stale.
+1. Select `PENDING` or `RETRY_PENDING` messages whose `nextAttemptAt` is due.
+2. Claim via transaction/atomic update setting `leaseOwner`, `leaseUntil`, and `ownerEpoch`.
+3. Workers dispatch only while their lease stays valid per protocol.
+4. On confirmation, mark `SENT` with provider receipt.
+5. If a worker dies, its lease expires and another worker reclaims the message.
+6. If the old worker returns a late callback, owner epoch/fencing blocks stale status updates.
 
-**Lease không ngăn tuyệt đối hai HTTP request cùng đến remote.** Worker cũ có thể đã gửi khi lease hết hạn; worker mới gửi lại. Do đó vẫn cần idempotency của operation ở phía nhận hoặc chấp nhận at-least-once.
+**Leases do not strictly prevent two HTTP requests from reaching the remote.** The old worker may have dispatched right as its lease expired while the new worker dispatches again. Receiver-side operation idempotency—or accepting at-least-once—is still required.
 
-### Không giữ DB lock khi gọi remote
+### Never Hold DB Locks During Remote Calls
 
-Một anti-pattern:
+Anti-pattern:
 
 ```text
 BEGIN TX
 SELECT outbox FOR UPDATE
-HTTP POST (đợi 30 giây)
+HTTP POST (wait 30 seconds)
 UPDATE outbox SET status='SENT'
 COMMIT
 ```
 
-Gọi network bên trong transaction làm lock/kết nối DB bị giữ dài, tăng deadlock, giảm throughput và có thể tạo dây chuyền timeout. Thiết kế thường là **claim ngắn → commit lease → gọi remote → transaction ngắn cập nhật trạng thái**.
+Making network calls inside transactions holds DB locks/connections long, spikes deadlocks, tanks throughput, and triggers cascading timeouts. Standard design is **short claim -> commit lease -> remote call -> short transaction to update status**.
 
-Có thể dùng `SKIP LOCKED` hoặc optimistic CAS/version ở các DB hỗ trợ, nhưng phải hiểu semantics và không phụ thuộc vào một cú pháp SQL duy nhất trong bài toán phân tán.
+`SKIP LOCKED` or optimistic CAS/versioning work on supporting DBs, though you must understand exact semantics rather than relying on a single SQL dialect across distributed problems.
 
-### Tránh mất thông báo vì worker chết
+### Prevent Lost Notifications When Workers Die
 
-Mọi message chưa có quyết định delivery terminal cần ở storage bền cho đến khi có xác nhận đủ nghĩa vụ hoặc chính sách xử lý lỗi cuối rõ. Không đặt toàn bộ backlog chỉ ở một queue RAM hoặc future list.
+Every message lacking a terminal delivery decision must sit in durable storage until obligations confirm or explicit terminal failure policies trigger. Never hold the whole backlog exclusively in an in-RAM queue or future list.
 
-## 11. Timeout, retry, backoff và trạng thái không xác định
+## 11. Timeouts, Retries, Backoff, and Unknown Outcomes
 
-Một delivery attempt thường có timeout kết nối, timeout đọc và deadline tổng. Sau timeout:
+A delivery attempt carries connect timeout, read timeout, and total deadline. After timeout:
 
-- **Thất bại được chứng minh trước khi remote nhận**: có thể retry khi action phù hợp.
-- **Remote trả 429/503 theo contract**: retry có giới hạn, tôn trọng `Retry-After`/rate limit.
-- **Remote trả 4xx không retryable**: đánh dấu lỗi cấu hình/payload/auth, sửa trước khi retry.
-- **Response mất sau khi request gửi**: outcome có thể unknown; cần status query/idempotent retry hoặc escalation.
-- **Remote trả 2xx nhưng payload/receipt không hợp lệ**: không mặc định business confirmation nếu contract đòi receipt cụ thể.
+- **Failure proven before remote accepted:** safe to retry when appropriate.
+- **Remote returns 429/503 per contract:** bounded retries respecting `Retry-After`/rate limits.
+- **Remote returns non-retryable 4xx:** flag config/payload/auth error; fix before retrying.
+- **Response lost after request sent:** outcome is unknown; query status, retry idempotently, or escalate.
+- **Remote returns 2xx with invalid payload/receipt:** never assume business confirmation if the contract requires a specific receipt.
 
-### Backoff theo ngân sách
+### Budgeted Backoff
 
-Công thức minh họa:
+Illustrative formula:
 
 \[
 d_n=\min(d_{\max},d_0\,2^{n-1})+\operatorname{jitter}_n.
 \]
 
-Cần ghi rõ `maxAttempts` có tính lần đầu hay không, deadline tổng, retention, per-destination limits và cách xử lý hết budget. Jitter giảm việc toàn bộ worker retry cùng lúc. Không retry vô hạn vì một endpoint đang từ chối xác thực hoặc URL đã bị xóa.
+Specify whether `maxAttempts` includes the first attempt, total deadline, retention, per-destination limits, and exhaustion behavior. Jitter stops workers from retrying in lockstep. Never retry infinitely against an endpoint rejecting auth or a deleted URL.
 
-### Phân loại hậu quả khi hết retry
+### Classifying Exhausted Retries
 
-| Kết quả | Ví dụ | Xử lý |
+| Outcome | Example | Handling |
 | --- | --- | --- |
-| `RETRY_PENDING` | 503 tạm, còn ngân sách và retention | Backoff, cho cơ hội phục hồi |
-| `PERMANENT_FAILURE` | Recipient invalid, payload contract sai | Dead-letter/manual review theo SLA |
-| `COMMIT_UNKNOWN` | Mất response sau HTTP POST | Tra status hoặc retry idempotent |
-| `CANCELLED_BY_POLICY` | Người nhận rút đăng ký trước khi gửi | Ghi lý do có version; không giữ retry vô hạn |
-| `SENT` | Provider xác nhận theo contract | Giữ receipt đủ thời gian đối soát |
-| `BUSINESS_CONFIRMED` | Đối tác đã hoàn tất tác vụ nghiệp vụ | Trạng thái khác SENT nếu workflow cần |
+| `RETRY_PENDING` | Transient 503 with budget and retention left | Backoff, give recovery time |
+| `PERMANENT_FAILURE` | Invalid recipient, broken payload contract | Dead-letter / manual review per SLA |
+| `COMMIT_UNKNOWN` | Lost response after HTTP POST | Status lookup or idempotent retry |
+| `CANCELLED_BY_POLICY` | Recipient unsubscribed before dispatch | Record versioned reason; stop retrying |
+| `SENT` | Provider accepted per contract | Keep receipt across reconciliation window |
+| `BUSINESS_CONFIRMED` | Partner finished business task | Distinct from `SENT` if workflow requires |
 
-Không cho `FAILED` ở kênh email tự đổi transaction thanh toán sang `FAILED` nếu payment đã commit và notification không phải điều kiện hoàn tất cốt lõi. Nếu thông báo bắt buộc về pháp lý, nó vẫn là một **nghĩa vụ chưa hoàn thành**, nhưng phải thể hiện bằng trạng thái phù hợp thay vì giả vờ rollback một giao dịch không thể rollback.
+Never let email `FAILED` flip a committed payment transaction to `FAILED` if payment succeeded and notification is not a core completion gate. If legally mandatory, track it as an **unfulfilled obligation** using an accurate state instead of pretending an irreversible transaction rolled back.
 
-## 12. Bulkhead, circuit breaker và bounded queue
+## 12. Bulkheads, Circuit Breakers, and Bounded Queues
 
-**Cách ly logic cần đi kèm cách ly tài nguyên.** Nếu mọi notification gọi chung một pool với xử lý dữ liệu, dịch vụ email chậm có thể chiếm hết thread/kết nối, khiến các công đoạn parse/join/commit bị tắc.
+**Logical isolation needs resource isolation.** If outbound notifications share a thread/connection pool with core data processing, a sluggish mail server starves sockets/threads and stalls parsing, joining, and commits.
 
-Một cấu hình thường có:
+Typical setup:
 
-- Executor hoặc worker group **riêng** cho outbound delivery.
-- `maxInFlight` trên từng channel/recipient/tenant.
-- Queue/broker durable có `maxPendingRecords` và quota bytes/age.
-- Timeout, circuit breaker và retry budget theo từng dependency.
-- Giới hạn connection pool, DNS/TLS concurrency, socket và CPU.
-- Worker có phép dừng/cancel rõ ràng, không block vô hạn trong `put`.
-- Ưu tiên/fair scheduling để một recipient chậm không chặn tất cả recipient khác.
+- **Dedicated** executor or worker pool for outbound delivery.
+- `maxInFlight` per channel, recipient, or tenant.
+- Durable queue/broker with `maxPendingRecords` and byte/age quotas.
+- Per-dependency timeouts, circuit breakers, and retry budgets.
+- Bounded connection pools, DNS/TLS concurrency, sockets, and CPU.
+- Clean cancellation/shutdown without blocking forever on `put`.
+- Fair scheduling so one slow recipient never starves all others.
 
-### Java 17: giới hạn lời gọi ngoài bằng `Semaphore`
+### Java 17: Bounding Outbound Calls with `Semaphore`
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -790,8 +790,8 @@ boolean permitted = slots.tryAcquire(
     200, TimeUnit.MILLISECONDS);
 
 if (!permitted) {
-    // Không xóa outbox intent chỉ vì hết slot.
-    // Lên lịch lại hoặc giữ message PENDING.
+    // Do not delete outbox intent just because slots are full.
+    // Reschedule or keep message PENDING.
     return;
 }
 
@@ -802,24 +802,24 @@ try {
 }
 ```
 
-Đoạn snippet là **minh họa theo ngữ cảnh**: `intent` và `sendWithTimeoutAndIdempotency` do ứng dụng định nghĩa; `return` phải nằm trong method. `Semaphore` chỉ giới hạn concurrency, không giới hạn queue chờ nếu scheduler cứ tạo thêm task mới. Cần giới hạn cả số message đã claim và số `Future` đang chờ.
+This snippet is **contextual illustration**: `intent` and `sendWithTimeoutAndIdempotency` are application-defined, and `return` belongs inside a method. `Semaphore` caps execution concurrency, not queue growth if the scheduler keeps spawning tasks. Bound both claimed messages and pending `Future`s.
 
-### Backpressure ở đâu?
+### Where Does Backpressure Go?
 
-Nếu outbox tăng nhanh hơn tốc độ remote xử lý lâu dài, local queue hoặc storage cuối cùng sẽ đầy. Một số lựa chọn:
+If outbox growth exceeds long-term remote capacity, local queues or storage eventually fill. Options:
 
-- Tăng khả năng delivery trong giới hạn rate limit thật của provider.
-- Coalesce thông báo theo key/version **nếu** hợp đồng cho phép: ví dụ UI chỉ cần snapshot trạng thái mới nhất.
-- Drop log debug theo loss policy nhưng **không** drop hóa đơn/audit bắt buộc.
-- Throttle/admission rejection ở upstream nếu nghĩa vụ thông báo bắt buộc và không còn capacity.
-- Đưa ra durable broker/spill có quota với retention, kiểm tra backlog age.
-- Tách channel quan trọng khỏi channel best-effort để lỗi không lan.
+- Scale delivery within the provider's real rate limits.
+- Coalesce notifications by key/version **if** contract allows (e.g., UI needs only latest state).
+- Drop debug logs per loss policy, **never** drop mandatory invoices/audits.
+- Throttle/reject upstream admissions if notification is mandatory and capacity is exhausted.
+- Spill to a quota-managed durable broker monitoring backlog age.
+- Separate critical channels from best-effort channels to contain blast radius.
 
-Không thể hứa “không bao giờ mất message” với storage hữu hạn và producer không thể dừng khi input vượt throughput dài hạn. Phải định nghĩa hành vi khi **mọi quota đều đầy**.
+You cannot promise "zero dropped messages ever" under finite storage and unstoppable producers when sustained input exceeds long-term capacity. Define exact behavior when **all quotas fill**.
 
-## 13. Thứ tự thông báo và revision của cùng entity
+## 13. Notification Ordering and Same-Entity Revisions
 
-Một đơn hàng có thể đi qua:
+An order can transition through:
 
 ```text
 revision 1: CREATED
@@ -827,58 +827,58 @@ revision 2: PAID
 revision 3: CANCELLED
 ```
 
-Nếu gửi các webhook bằng nhiều worker, revision 3 có thể tới đối tác trước revision 2. Một email “đã thanh toán” có thể tới người nhận sau email “đơn đã hủy”.
+With multiple workers dispatching webhooks, revision 3 can reach the partner before revision 2. A "paid" email can arrive after a "cancelled" email.
 
-Có vài lựa chọn:
+Options:
 
-1. **Không yêu cầu thứ tự:** mỗi notification có version, consumer áp dụng last-write-wins theo revision đáng tin hoặc chỉ cập nhật UI khi version mới hơn.
-2. **Thứ tự theo entity:** partition/queue theo `orderId` và chỉ dispatch revision kế tiếp sau khi đã có đủ điều kiện cho revision trước.
-3. **Event log đầy đủ:** consumer phải nhận mọi sự kiện tuần tự; giữ offset/sequence và retry theo tiền tố.
-4. **Snapshot mới nhất:** chỉ giữ trạng thái cuối, chấp nhận mất lịch sử trung gian theo hợp đồng.
+1. **Order-independent:** every notice carries a version; consumers apply trusted-revision last-write-wins or update UI only on newer versions.
+2. **Per-entity ordering:** partition/queue by `orderId` and dispatch the next revision only after the prior revision meets delivery criteria.
+3. **Full event log:** consumers must receive every event in sequence; preserve offsets/sequences and retry prefixes in order.
+4. **Latest snapshot:** retain only final state, accepting skipped intermediate states per contract.
 
-**Không dùng arrival/completion time làm thứ tự nghiệp vụ.** Một webhook revision 2 hoàn thành sau revision 3 không làm revision 2 trở thành bản mới.
+**Never treat arrival/completion time as business order.** Revision 2 finishing after revision 3 does not make revision 2 newer.
 
-### Theo key không bằng toàn cục
+### Per-Key Is Not Global
 
-Thông báo của `order-A` có thể phải tuần tự, còn `order-B` độc lập và được gửi song song. Bắt cả outbox đợi một retry chậm của order A trước khi gửi order B tạo head-of-line blocking không cần thiết.
+Notifications for `order-A` may need ordering while `order-B` is independent and dispatches in parallel. Making the whole outbox block on a slow retry for order A creates unnecessary head-of-line blocking.
 
-### Khi một notification bị huỷ
+### When a Notification Is Superseded
 
-Nếu nghiệp vụ hủy thông báo revision 1 vì revision 2 đã thay thế, lưu trạng thái `SUPERSEDED` hoặc `CANCELLED_BY_POLICY` với reason/version. Không im lặng xóa để metric “pending” thấp đi, đặc biệt khi hợp đồng có audit nghĩa vụ gửi.
+If business cancels revision 1's notice because revision 2 superseded it, record `SUPERSEDED` or `CANCELLED_BY_POLICY` with reason/version. Never silently delete rows just to shrink "pending" metrics, especially when obligations are audited.
 
-## 14. Batch: chỉ tạo thông báo sau khi báo cáo publish hợp lệ
+## 14. Batch: Create Notifications Only After Valid Report Publication
 
-Một batch cuối ngày có thể tạo 20 output part. Nếu worker gửi email “báo cáo đã sẵn sàng” sau khi part thứ 19 xong nhưng manifest final chưa commit, người dùng có thể bấm vào một báo cáo thiếu dữ liệu.
+A daily batch writes 20 output parts. If a worker sends "report ready" right after part 19 finishes before the final manifest commits, users click into an incomplete report.
 
-Thiết kế hợp lý:
+Sound design:
 
 ```mermaid
 flowchart TD
     I["Input manifest / source snapshot"] --> P["Parse · Validate · Transform"]
     P --> S["Stage all output parts"]
     S --> V{"Count, amount, schema, versions PASS?"}
-    V -->|Không| F["FAILED / INCOMPLETE"]
-    V -->|Có| C["Commit publish manifest vN"]
+    V -->|No| F["FAILED / INCOMPLETE"]
+    V -->|Yes| C["Commit publish manifest vN"]
     C --> O["Outbox: report-ready(vN)"]
     O --> D["Delivery worker: email/webhook"]
     D --> R["Provider receipt / retry"]
 ```
 
-Để tránh khoảng lỗi “publish manifest thành công rồi chết trước khi tạo outbox intent”, có thể ghi intent cùng transaction với publication metadata khi storage hỗ trợ. Nếu manifest nằm trong object store và metadata nằm trong DB, cần protocol hoặc reconciliation định kỳ: **một sơ đồ có hai mũi tên liên tiếp không tự cung cấp atomicity xuyên hai storage**.
+To close the gap "manifest published then died before creating outbox intent", write the intent in the same transaction as publication metadata when storage supports it. If the manifest lives in object storage and metadata lives in a DB, use a protocol or periodic reconciliation: **two consecutive arrows on a diagram do not magically grant cross-storage atomicity**.
 
-### Gửi một thông báo cho một phiên bản đã publish
+### One Notification per Published Version
 
-Ý định nên tham chiếu `reportId`, `manifestVersion` và checksum/source snapshot được xác nhận. Khi report được sửa lại với version mới, quyết định xem gửi một thông báo mới hay cập nhật notification cũ phải theo chính sách, không do một retry vô tình thay nội dung.
+Intents should reference the confirmed `reportId`, `manifestVersion`, and checksum/source snapshot. When a report amends to a new version, decide by policy whether to emit a new notification or update existing ones—never let a retry accidentally change content.
 
-Một message cũ đang retry có thể đến khi người dùng đã nhận email cho version mới. Nếu cần tránh thông báo lỗi thời, delivery worker có thể kiểm tra version/recipient policy và chuyển `SUPERSEDED` trước khi gửi; nhưng nếu nghĩa vụ phải cung cấp mọi phiên bản, không được tự bỏ.
+An old retrying message may arrive after users already received email for the newer version. To avoid stale alerts, delivery workers can check version/recipient policies and mark `SUPERSEDED` before sending; however, if obligations mandate sending every version, never skip unilaterally.
 
-### “Đã gửi email” khác “đã publish báo cáo”
+### "Email Sent" Differs from "Report Published"
 
-Có thể báo cáo đã `PUBLISHED` trong khi notification ở trạng thái `RETRY_PENDING`. Nếu UI hiển thị một cờ `DONE` không rõ nghĩa, người dùng sẽ không phân biệt được “report không có” với “email chưa đến”. Phải giữ hai trạng thái và timestamp/bằng chứng riêng.
+A report can be `PUBLISHED` while its notification is `RETRY_PENDING`. If the UI surfaces a single ambiguous `DONE` flag, users cannot tell "missing report" from "delayed email". Keep both states, timestamps, and receipts separate.
 
-## 15. Streaming: checkpoint, window và outbound effects
+## 15. Streaming: Checkpoints, Windows, and Outbound Effects
 
-Một streaming pipeline có source offset và keyed/window state, tạo cập nhật doanh thu theo event-time window rồi phát webhook:
+A streaming pipeline maintains source offsets and keyed/window state, computes revenue per event-time window, and emits webhooks:
 
 ```text
 source offset
@@ -889,69 +889,69 @@ source offset
   → asynchronous delivery
 ```
 
-Nếu nguồn đã ack nhưng kết quả/outbox intent chưa commit bền, crash có thể **mất lời hứa notification** hoặc mất contribution. Nếu window state đã tính nhưng offset rollback, replay có thể tạo duplicate trừ khi state/checkpoint được restore nhất quán hoặc sink có idempotency phù hợp.
+If the source ACKs before the result/outbox intent commits durably, crashes can **lose notification promises** or contributions. If window state updated yet offsets rolled back, replays risk duplicates unless state/checkpoints restore consistently or sinks deduplicate.
 
-Một engine có checkpoint/source-state-sink transaction có thể giải quyết các ranh giới này theo protocol riêng; không tự giả định mọi connector đến email/webhook đều tham gia giao dịch exactly-once.
+Engines with checkpoint/source-state-sink transactions coordinate these boundaries per their protocol; never assume arbitrary email/webhook connectors automatically join exactly-once transactions.
 
-### Event-time window và late correction
+### Event-Time Windows and Late Corrections
 
-Cửa sổ `[10:00,10:05)` có thể phát tổng doanh thu `100` khi watermark đến trigger. Sau đó event muộn hợp lệ cập nhật thành `120`. Nếu outbound webhook được gửi cho snapshot 100, rồi gửi tiếp snapshot 120, phải phân biệt:
+Window `[10:00,10:05)` may emit total `100` when the watermark triggers. Later, a valid late event raises it to `120`. If outbound webhooks fire for snapshot 100 and then snapshot 120, distinguish:
 
 - Notification `WINDOW_RESULT:v1=100`.
-- Notification `WINDOW_CORRECTION:v2=120`, nghĩa là **thay thế** snapshot trước.
-- Hoặc delta `+20` với một logical contribution ID được xử lý idempotent.
+- Notification `WINDOW_CORRECTION:v2=120`, meaning **replace** the prior snapshot.
+- Or delta `+20` carrying an idempotently handled logical contribution ID.
 
-Consumer không được cộng hai **snapshot** 100 và 120 thành 220. Payload nên có `windowKey`, `eventTimeRange`, `version`, `operationType=UPSERT/RETRACT/DELTA` và checksum/version của rule.
+Consumers must never sum two **snapshots** 100 and 120 to 220. Payloads should carry `windowKey`, `eventTimeRange`, `version`, `operationType=UPSERT/RETRACT/DELTA`, and rule checksum/version.
 
-### Partition idle và watermark
+### Idle Partitions and Watermarks
 
-Một partition im lặng có thể làm watermark không tiến, khiến window chưa phát và vì vậy chưa có notification intent. Không nên tạo thông báo “đã đóng cửa sổ” chỉ dựa trên processing time khi framework yêu cầu event-time progress.
+A quiet partition can stall the watermark, delaying window triggers and notification intents. Never emit "window closed" notices based solely on processing time when contracts require event-time progress.
 
-Khi partition được đánh dấu idle theo policy và watermark tiến, late event quay lại có thể gây correction. Outbox và sink phải đủ khả năng phát bản điều chỉnh hoặc lưu reason vì sao không điều chỉnh theo allowed lateness.
+If a partition is marked idle per policy and the watermark advances, returning late events can trigger corrections. Outboxes and sinks must either emit amendments or record why updates were dropped past allowed lateness.
 
-### Không gửi trong hàm cập nhật state
+### Never Dispatch Inside State Update Functions
 
-Trong keyed/window operator, tránh:
+Inside a keyed/window operator, avoid:
 
 ```java
 state.update(newValue);
 webhookClient.post(newValue);
 ```
 
-nếu webhook không nằm trong checkpoint transaction. Khi operator replay và `state.update` được thực hiện lại, webhook có thể gửi trùng; khi webhook lỗi, operator có thể block progress và tăng state. Thay bằng phát một **outbound intent có key/version** qua sink được tích hợp với checkpoint hoặc một storage bền theo protocol.
+when the webhook is outside checkpoint transactions. On operator replay re-running `state.update`, the webhook fires again; when the webhook stalls, the operator blocks progress and swells state. Instead, emit a keyed/versioned **outbound intent** via a checkpoint-integrated sink or durable protocol-compliant store.
 
-## 16. Xử lý phân tán: retry attempt và owner fencing
+## 16. Distributed Processing: Attempt Retries and Owner Fencing
 
-Một job có nhiều worker có thể có:
+A multi-worker job can experience:
 
 ```text
 logical task: (job-9, partition-2, offsets=[100,200))
-attempt A: tính xong, tạo outbox, timeout
-attempt B: retry cùng logical range, commit
-attempt A: callback trễ tiếp tục gửi message
+attempt A: computed, wrote outbox, timed out
+attempt B: retried same logical range, committed
+attempt A: late callback keeps sending message
 ```
 
-Nếu mỗi attempt sinh operation ID mới theo `attemptId`, remote có thể nhận **hai tác động** dù chúng cùng nguồn. Gate cần phân biệt:
+If every attempt derives a fresh operation ID from `attemptId`, the remote can receive **two effects** from the same source data. Gates must separate:
 
-- **Logical contribution ID:** xác định dữ liệu nghiệp vụ duy nhất.
-- **Delivery operation ID:** xác định nghĩa vụ gửi duy nhất.
-- **Attempt ID:** xác định lượt thực thi.
-- **Owner epoch:** quyền commit hiện tại.
-- **Payload version:** bản nội dung nào được phép gửi.
+- **Logical contribution ID:** identifies unique business data.
+- **Delivery operation ID:** identifies unique delivery obligation.
+- **Attempt ID:** identifies execution try.
+- **Owner epoch:** current commit authority.
+- **Payload version:** which content version is authorized.
 
-Outbox commit nên chịu unique constraint theo logical operation. Delivery claim nên dùng lease/fencing; downstream nên có idempotency để xử lý trường hợp request cũ vẫn tới remote sau khi owner đổi.
+Outbox commits should enforce unique constraints on logical operations. Delivery claims need leases/fencing; downstream needs idempotency in case stale requests reach the remote after ownership changes.
 
-### Không để worker gửi thông báo trước khi attempt được chọn commit
+### Never Let Workers Notify Before an Attempt Wins Commit
 
-Một speculative task có thể tính kết quả đúng nhưng **không phải attempt được chọn**. Nếu nó gửi webhook ngay sau khi tính, webhook có thể được phát dù output của attempt đó bị coordinator loại. Chỉ tạo intent từ **trạng thái nghiệp vụ/manifest đã commit**; không dùng callback “task success” làm giấy phép gửi.
+A speculative task may compute accurately yet **not be the chosen attempt**. Firing webhooks right upon compute sends notices even if the coordinator discards that attempt. Create intents strictly from **committed business state/manifests**—never treat a local "task succeeded" callback as permission to notify.
 
-### Tách pool, quota và sự cố theo dependency
+### Isolate Pools, Quotas, and Failures by Dependency
 
-Khi provider A lỗi, không để toàn bộ worker xử lý phụ thuộc B bị giữ vì chung một hàng đợi không giới hạn. Có thể dùng bulkhead theo `provider` và `tenant`, circuit breaker riêng và fair scheduling. Nhưng cần duy trì audit/retention cho các nghĩa vụ còn pending của provider A.
+When provider A goes down, never let workers serving provider B stall behind one unbounded shared queue. Use bulkheads per `provider` and `tenant`, separate circuit breakers, and fair scheduling—while maintaining audit/retention for provider A's pending obligations.
 
-## 17. Nhiều channel và chính sách hoàn tất
+## 17. Multiple Channels and Completion Policies
 
-Một giao dịch có thể phát ba tác động:
+One transaction may spawn three outbound effects:
 
 ```text
 Business: invoice-42 COMMITTED
@@ -960,16 +960,16 @@ Business: invoice-42 COMMITTED
   └─ email      : OPTIONAL
 ```
 
-Tùy hợp đồng:
+Depending on contract:
 
-- **Business committed:** giao dịch tài chính đã ghi bền.
-- **Publication ready:** output nghiệp vụ đã công bố.
-- **Audit completed:** bản audit bắt buộc đã ghi bền, có thể cần thuộc cùng transaction.
-- **Partner notified:** webhook đã được đối tác xác nhận theo giao thức.
-- **User email accepted:** provider mail đã nhận message.
-- **Workflow completed:** mọi nghĩa vụ được đánh dấu required đã đạt hoặc có resolution hợp lệ.
+- **Business committed:** financial transaction persisted durably.
+- **Publication ready:** business output published.
+- **Audit completed:** mandatory audit persisted durably, possibly in the same transaction.
+- **Partner notified:** partner acknowledged webhook per protocol.
+- **User email accepted:** mail provider accepted message.
+- **Workflow completed:** all obligations marked required succeeded or have valid resolutions.
 
-Chỉ ghi một `status=SUCCESS` không đủ để giải thích các trạng thái này. Có thể dùng state machine của workflow:
+A bare `status=SUCCESS` cannot express these states. Use a workflow state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -982,102 +982,102 @@ stateDiagram-v2
     ALL_REQUIRED_DELIVERED --> [*]
 ```
 
-Sơ đồ minh họa việc theo dõi nghĩa vụ sau commit. Trong thực tế, optional notification có thể vẫn pending ngay khi required đã hoàn tất. Nếu một nghĩa vụ bắt buộc **không bao giờ** có thể hoàn tất, cần trạng thái escalation/compensation chính thức; không đổi một payment đã commit thành “chưa từng tồn tại”.
+The diagram models tracking post-commit obligations. In practice, optional notifications can stay pending once mandatory ones complete. If a mandatory obligation **can never** complete, transition to formal escalation/compensation—never pretend a committed payment "never existed".
 
-### Không để channel phụ thay đổi thống kê dữ liệu
+### Never Let Secondary Channels Distort Data Statistics
 
-Chỉ số doanh thu được tính từ logical business contributions đã được commit, **không** từ số notification đã gửi. Nếu delivery retry email ba lần, doanh thu không được tăng ba lần. Tương tự, một báo cáo có 12 dòng output không có nghĩa tạo 12 logical payments mới.
+Revenue metrics come from committed logical business contributions, **not** sent notification counts. Retrying an email three times must never triple revenue. Likewise, a report with 12 output rows does not represent 12 new logical payments.
 
-## 18. Bảo mật và dữ liệu nhạy cảm trong outbox
+## 18. Security and Sensitive Data in Outboxes
 
-Outbox thường chứa email, số điện thoại, webhook URL, tenant ID hoặc thông tin giao dịch. Vì được lưu để retry nhiều lần, nó tạo thêm một **bản sao dữ liệu nhạy cảm** cần kiểm soát:
+Outboxes frequently hold emails, phone numbers, webhook URLs, tenant IDs, or transaction details. Storing them for retries creates another **copy of sensitive data** requiring governance:
 
-- Chỉ lưu payload cần thiết; tránh sao chép toàn bộ raw event khi không cần.
-- Mã hóa dữ liệu at-rest/in-transit theo chính sách hệ thống.
-- Giới hạn quyền của delivery worker theo channel/tenant.
-- Không đưa token, API key, chữ ký webhook hoặc payload chứa bí mật vào log.
-- Lưu reference tới secret manager thay vì nhúng secret vào intent.
-- Ký webhook, xác thực đích, quản lý rotation và chống replay ở phía nhận.
-- Với webhook URL do người dùng cung cấp, áp chính sách chống SSRF: hạn chế host/IP nội bộ, redirect và DNS rebinding theo môi trường.
-- Đặt retention cho outbox, receipts, failed attempts và DLQ đúng yêu cầu pháp lý/kinh doanh.
-- Có quy trình hủy subscription/xóa dữ liệu khi hợp đồng yêu cầu; việc bỏ notification phải có reason.
-- Ghi version/recipient-scope để không gửi thông báo của tenant A cho recipient tenant B.
-- Lưu message fingerprint khi cần để phát hiện cùng operation ID nhưng payload khác.
+- Store only necessary payload fields; avoid copying full raw events unnecessarily.
+- Encrypt at rest and in transit per policy.
+- Scope delivery worker permissions by channel/tenant.
+- Never log tokens, API keys, webhook secrets, or secret payloads.
+- Store references to a secret manager instead of embedding secrets inside intents.
+- Sign webhooks, authenticate targets, rotate keys, and defend receivers against replays.
+- For user-supplied webhook URLs, enforce SSRF protections: block internal hosts/IPs, unsafe redirects, and DNS rebinding per environment.
+- Set retention for outboxes, receipts, failed attempts, and DLQs matching legal/business rules.
+- Support unsubscribes/deletions per contract; canceling notifications must log a reason.
+- Track version/recipient scope so tenant A's notice never leaks to tenant B's recipient.
+- Store message fingerprints if needed to catch same-operation-ID differing-payload conflicts.
 
-**Retry phải giữ nguyên quyền truy cập và chính sách gửi phù hợp.** Một thông báo được lên lịch khi người dùng còn đăng ký có thể bị hạn chế sau khi họ hủy đăng ký; cần version/quy tắc hủy rõ, không tiếp tục gửi mù chỉ vì outbox còn PENDING.
+**Retries must respect current permissions and policies.** A notification scheduled while a user was subscribed may become restricted after they unsubscribe; enforce policy/version checks rather than sending blindly just because an outbox row says `PENDING`.
 
-## 19. Chi phí, độ trễ và mô hình tài nguyên
+## 19. Cost, Latency, and Resource Modeling
 
-Gọi:
+Let:
 
-- `λ_b`: tốc độ business events được commit.
-- `p`: tỷ lệ events tạo notification.
-- `F`: số channel/recipient trung bình trên một event có notification.
-- `λ_n≈λ_b×p×F`: tốc độ tạo outbound intent, khi các giả định và đơn vị đã thống nhất.
-- `μ_d`: thông lượng delivery được nhà cung cấp xác nhận bền theo contract.
-- `B(t)`: số intent đang chờ trong outbox.
-- `S_n`: kích thước trung bình của intent/receipt.
-- `R`: số lần retry trung bình theo mỗi logical operation.
+- `λ_b`: rate of committed business events.
+- `p`: fraction of events generating notifications.
+- `F`: average channels/recipients per notified event.
+- `λ_n ≈ λ_b × p × F`: outbound intent creation rate under aligned assumptions and units.
+- `μ_d`: durable provider-confirmed delivery throughput per contract.
+- `B(t)`: pending intents in outbox.
+- `S_n`: average intent/receipt size.
+- `R`: average retries per logical operation.
 
-Khi `λ_n > μ_d` kéo dài và không có chính sách điều tiết, backlog tăng xấp xỉ:
+When `λ_n > μ_d` persists without throttling, backlog grows roughly by:
 
 \[
 \Delta B \approx (\lambda_n-\mu_d)\,\Delta t.
 \]
 
-Một broker hoặc outbox có thể hấp thụ **burst hữu hạn**, nhưng không thể hấp thụ chênh lệch kéo dài mãi với dung lượng hữu hạn. Retry làm lưu lượng request tới provider tăng thêm; thông lượng gửi attempt không phải thông lượng **logical operations delivered**.
+A broker or outbox absorbs **finite bursts**, never permanent deficits under finite storage. Retries amplify traffic toward providers; attempt throughput is not **delivered logical-operation throughput**.
 
-### Không tối ưu chỉ bằng count
+### Do Not Optimize by Count Alone
 
-Outbox có 10.000 message mà mỗi payload vài trăm byte khác rất xa 10.000 message chứa các tệp đính kèm hàng MB. Đo cả `outbox_bytes`, `oldest_pending_age`, `provider_latency`, `attempts_per_operation`, `disk_quota` và `checkpoint_age`.
+10,000 outbox messages of a few hundred bytes differ vastly from 10,000 messages carrying megabyte attachments. Monitor `outbox_bytes`, `oldest_pending_age`, `provider_latency`, `attempts_per_operation`, `disk_quota`, and `checkpoint_age`.
 
-### Bulkhead và giới hạn worker
+### Bulkheads and Worker Limits
 
-Giả sử có 16 worker tính toán, 4 worker gửi webhook, 2 worker gửi email. Đây không phải cấu hình tối ưu chung; số worker phải dựa trên latency, rate limits, network, connection pool và p95/p99. Nhưng **tách budget** giúp email chậm không chiếm hết thread/connection dành cho tính doanh thu.
+Suppose 16 compute workers, 4 webhook workers, and 2 email workers. These are not universal defaults; size pools from latencies, rate limits, network, connection pools, and p95/p99. Yet **separating budgets** prevents slow email from starving revenue compute threads/connections.
 
-### Little's Law để hiểu backlog ổn định
+### Little's Law for Steady-State Backlogs
 
-Trong một hệ thống ổn định, với cùng phạm vi đo:
+In a stable system over the same measurement scope:
 
 \[
 L=\lambda_{\mathrm{effective}} W.
 \]
 
-Ví dụ 1.000 logical notifications/s hoàn tất và thời gian ở trạng thái pending trung bình 2 s tương ứng khoảng 2.000 intent trung bình trong phạm vi đo, nếu điều kiện áp dụng phù hợp. Đây là quan hệ **trung bình**, không đảm bảo p99 hoặc capacity đủ mọi burst. Khi đầu vào vượt năng lực kéo dài, backlog tăng và không còn giả định ổn định để suy diễn SLA cố định.
+For instance, 1,000 logical notifications/s completing with an average 2 s pending time corresponds to roughly 2,000 average intents in scope when assumptions hold. This is an **average** relation—not a p99 or burst-capacity guarantee. When sustained arrival exceeds capacity, backlogs climb and steady-state SLA assumptions break down.
 
-## 20. Quan sát vận hành và phép đối soát
+## 20. Operational Observability and Reconciliation
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `business_committed_events_total` | Số logical business events đã commit |
-| `business_revenue_by_currency` | Tổng đóng góp nghiệp vụ theo currency, không lấy từ notification |
-| `outbox_intents_created_total` | Số nghĩa vụ outbound mới |
-| `outbox_pending_count` | Số intent chưa xác nhận/giải quyết |
-| `outbox_pending_bytes` | Tài nguyên lưu pending |
-| `oldest_outbox_age_seconds` | Message chờ lâu nhất |
-| `outbox_claimed_count` | Intent đang được worker giữ lease |
-| `delivery_attempts_total{channel,provider}` | Lượt gọi dịch vụ, có thể tăng do retry |
-| `delivery_acknowledged_unique_total` | Logical operation đã có xác nhận theo contract |
-| `delivery_unknown_outcome_total` | Trường hợp response timeout/mất không chắc |
-| `delivery_duplicate_suppressed_total` | Replay được remote/inbox chặn khi có evidence |
-| `delivery_transient_errors_total` | Lỗi có khả năng phục hồi |
-| `delivery_permanent_errors_total` | Lỗi cần sửa/quarantine/escalate |
-| `delivery_retry_exhausted_total` | Hết ngân sách retry |
-| `provider_rate_limited_total` | Bị throttling/429 |
-| `provider_circuit_open_seconds` | Thời gian circuit breaker ngừng gửi |
-| `delivery_latency_seconds` | Thời gian từ outbox commit đến ack provider |
-| `business_to_notification_lag_seconds` | Độ trễ giữa core publish và notification |
-| `delivery_inflight_count` | Lời gọi ngoài đang chạy |
-| `owner_fencing_rejects_total` | Attempt stale bị từ chối |
-| `notification_superseded_total` | Bản bị thay theo version/policy |
-| `outbox_dlq_count` | Các intent không còn auto retry |
-| `reconciliation_missing_operations` | Nghĩa vụ đã tạo nhưng chưa tìm được bằng chứng giải quyết |
+| `business_committed_events_total` | Committed logical business events |
+| `business_revenue_by_currency` | Business totals by currency, never derived from notifications |
+| `outbox_intents_created_total` | New outbound obligations created |
+| `outbox_pending_count` | Unconfirmed/unresolved intents |
+| `outbox_pending_bytes` | Storage used by pending intents |
+| `oldest_outbox_age_seconds` | Age of oldest waiting message |
+| `outbox_claimed_count` | Intents currently leased by workers |
+| `delivery_attempts_total{channel,provider}` | Service calls, which rise on retries |
+| `delivery_acknowledged_unique_total` | Logical operations confirmed per contract |
+| `delivery_unknown_outcome_total` | Uncertain response timeouts/drops |
+| `delivery_duplicate_suppressed_total` | Replays blocked by remote/inbox with evidence |
+| `delivery_transient_errors_total` | Recoverable failures |
+| `delivery_permanent_errors_total` | Failures needing fixes/quarantine/escalation |
+| `delivery_retry_exhausted_total` | Exhausted retry budgets |
+| `provider_rate_limited_total` | Throttling/429 responses |
+| `provider_circuit_open_seconds` | Time circuit breaker blocked sends |
+| `delivery_latency_seconds` | Time from outbox commit to provider ACK |
+| `business_to_notification_lag_seconds` | Lag between core publish and notification |
+| `delivery_inflight_count` | Active outbound calls |
+| `owner_fencing_rejects_total` | Stale attempts rejected |
+| `notification_superseded_total` | Notices replaced by version/policy |
+| `outbox_dlq_count` | Intents out of auto-retry |
+| `reconciliation_missing_operations` | Created obligations lacking resolution proof |
 
-**Metric phải tách logical operation và attempt.** Một operation gửi ba lần nhưng remote dedup có thể có `delivery_attempts=3`, `unique_delivered=1`. Không cộng `spilled`, `retried` hoặc `deduplicated` vào số outbound intents như chúng là các nhóm loại trừ.
+**Metrics must separate logical operations from attempts.** One operation sent three times with remote dedup shows `delivery_attempts=3`, `unique_delivered=1`. Never add `spilled`, `retried`, or `deduplicated` into outbound intent counts as if they were mutually exclusive categories.
 
-### Đối soát hai tầng
+### Two-Tier Reconciliation
 
-Với mỗi business event đủ điều kiện tạo notification theo một policy cố định:
+For every business event eligible to trigger notifications under a fixed policy:
 
 \[
 N_{\mathrm{intents\ expected}}
@@ -1085,9 +1085,9 @@ N_{\mathrm{intents\ expected}}
 N_{\mathrm{missing\ intents}}
 \]
 
-khi phạm vi và thời điểm đối chiếu đã xác định; trong một thiết kế transactional outbox đúng, `missing intents` phải bằng 0 sau khi business transaction commit (đối với những event yêu cầu intent).
+for a defined scope and point in time; in a proper transactional outbox design, `missing intents` equals 0 once the business transaction commits (for events requiring intents).
 
-Với outbox tại một thời điểm:
+For the outbox at a given moment:
 
 \[
 N_{\mathrm{outbox}}
@@ -1098,11 +1098,11 @@ N_{\mathrm{outbox}}
 +N_{\mathrm{superseded}}
 \]
 
-nếu các trạng thái được định nghĩa **loại trừ** và chỉ đếm một bản logical operation. Một intent có lịch sử nhiều attempt không được cộng vào phương trình nhiều lần. Với cơ chế có trạng thái `UNKNOWN` hoặc `CANCELLED` riêng, đưa chúng vào phân hoạch tương ứng.
+when states are **mutually exclusive** and count one entry per logical operation. An intent with multiple attempts must appear only once in the equation. If separate `UNKNOWN` or `CANCELLED` states exist, include them in the partition.
 
-### Dashboard nên tách bảng trạng thái
+### Dashboards Should Separate Status Rows
 
-Người vận hành cần thấy:
+Operators need to see:
 
 ```text
 Business result: PUBLISHED (version v8)
@@ -1112,48 +1112,48 @@ Search index: PENDING (outbox backlog)
 Audit required: COMMITTED
 ```
 
-Đây là ví dụ trạng thái. Không gộp mọi dòng thành `PROCESSING_FAILED` khi phần dữ liệu cốt lõi đã đúng và một channel phụ còn pending.
+This is a status example. Never collapse all rows into `PROCESSING_FAILED` when core data is accurate and only a secondary channel is pending.
 
-## 21. Kiểm thử: chèn lỗi đúng giữa các ranh giới
+## 21. Testing: Injecting Faults Right Between Boundaries
 
-Một bộ kiểm thử tốt phải chứng minh **business effect không bị lặp hoặc mất** dù outbound effect retry, và phát hiện các chỗ chưa có idempotency.
+A strong test suite proves **business effects neither repeat nor vanish** during outbound retries, and exposes missing idempotency.
 
-| Tình huống | Thiết lập | Bất biến cần đạt |
+| Scenario | Setup | Required Invariant |
 | --- | --- | --- |
-| Không có input | Batch rỗng hợp lệ | Không tạo intent giả |
-| Event bị filter | `CANCELLED` | Không gửi notification PAID |
-| Một event paid | Input hợp lệ | Một business decision và một operation theo policy |
-| Duplicate cùng ID/payload | Replay event | Không cộng doanh thu và không tạo intent trùng |
-| Cùng ID khác payload | Event conflict | Từ chối hoặc resolver theo revision, không im lặng |
-| DB rollback trước commit | Lỗi trong transaction business | Không tồn tại output chính hoặc outbox intent bị mồ côi |
-| Crash sau business commit | Ngay trước delivery | Outbox bền vẫn được worker khác xử lý |
-| Crash sau gửi trước ack | Remote đã nhận nhưng client chưa biết | Idempotent retry/status lookup, không báo chắc sai |
-| Remote lỗi trước gửi | 503/timeout được xác minh | Pending, retry có hạn; core result giữ nguyên |
-| Remote nhận request nhưng 2xx mất | Commit unknown | Không tự gửi một business operation mới |
-| Provider từ chối 4xx | Payload hoặc auth sai | Không retry nóng vô hạn; sửa/escalate |
-| Rate limited | HTTP 429/Retry-After | Điều tiết tốc độ, giữ intent |
-| Endpoint chậm | Read timeout lâu | Không giữ business transaction lock |
-| Queue đầy | Hết slot delivery pool | Bounded backlog, không xóa nghĩa vụ bắt buộc |
-| Outbox disk quota đầy | Nguồn tiếp tục nhận | Admission/backpressure/fail rõ |
-| Lease hết hạn | Worker cũ chưa xong | Reclaim được, idempotency/fencing chặn stale state |
-| Nhiều delivery worker | Claim cùng lúc | Không sai state; remote chống trùng khi lease race |
-| Revision đảo thứ tự | v3 trước v2 | Receiver giữ version mới hoặc có ordered delivery |
-| Key nóng | Một entity có nhiều messages | Không chặn entity độc lập nếu không cần |
-| Report chưa publish | 19/20 output part | Không tạo report-ready intent sai |
-| Manifest commit timeout | Không rõ version publish | Reconcile, không gửi thông báo sớm |
-| Window late correction | Snapshot v1=100, v2=120 | Upsert/delta đúng; không cộng snapshot hai lần |
-| Source replay | Input offset cũ được giao lại | Outbox và business dedup theo logical IDs |
-| Multi-tenant | Recipient tenant A/B | Không rò dữ liệu; đúng scope identity |
-| Thay payload version | Producer deploy v2 | Consumer schema compatibility hoặc dead-letter rõ |
-| Unsubscribe | Recipient huỷ trước retry | Cancellation/suppression theo policy |
-| Producer shutdown | Outbox pending | Không báo hết nghĩa vụ; worker có thể resume |
-| Worker shutdown trong HTTP | Request còn ở remote | Không suy abort chắc chắn; idempotency |
-| Provider không hỗ trợ idempotency | Timeout sau send | Bộc lộ giới hạn at-least-once, có manual reconciliation |
-| Bị mất cấu hình/secret | Auth lỗi hoặc token hết hạn | Không log secret, pause và cảnh báo |
-| Retry storm | Nhiều provider lỗi cùng lúc | Circuit breaker/bulkhead, không kéo sập core |
-| Replay cả batch | Chạy lại cùng snapshot | Không gửi notification mới nếu operation ID/version không đổi |
+| Empty input | Valid empty batch | No phantom intents created |
+| Filtered event | `CANCELLED` | No PAID notification emitted |
+| Single paid event | Valid input | One business decision and one operation per policy |
+| Duplicate same ID/payload | Replay event | No extra revenue and no duplicate intent |
+| Same ID differing payload | Event conflict | Reject or resolve per revision; never silent |
+| DB rollback before commit | Error inside business transaction | Neither core output nor orphaned outbox intent exists |
+| Crash after business commit | Right before delivery | Durable outbox still picked up by another worker |
+| Crash post-send pre-ACK | Remote accepted yet client unaware | Idempotent retry/status lookup; never misreport failure |
+| Remote fails pre-send | Verified 503/timeout | Pending, bounded retries; core result untouched |
+| Remote accepts yet 2xx drops | Commit unknown | Never mint a brand-new business operation |
+| Provider rejects 4xx | Bad payload or auth | Never tight-loop retry forever; fix/escalate |
+| Rate limited | HTTP 429/Retry-After | Throttle rate, keep intent |
+| Slow endpoint | Long read timeout | Never hold business transaction locks |
+| Full queue | Delivery pool saturated | Bounded backlog; never drop mandatory obligations |
+| Outbox disk quota full | Source keeps sending | Clear admission/backpressure/failure |
+| Lease expires | Slow old worker | Reclaimed cleanly; idempotency/fencing blocks stale updates |
+| Concurrent delivery workers | Poll simultaneously | Clean state; remote deduplicates lease races |
+| Reordered revisions | v3 before v2 | Receiver keeps newer version or ordered delivery enforced |
+| Hot key | One entity floods messages | Does not block unrelated entities unnecessarily |
+| Unpublished report | 19/20 output parts | No premature report-ready intent |
+| Manifest commit timeout | Uncertain published version | Reconcile before notifying |
+| Window late correction | Snapshot v1=100, v2=120 | Proper upsert/delta; never sum both snapshots |
+| Source replay | Old input offsets redelivered | Outbox and business dedup by logical IDs |
+| Multi-tenant | Tenant A/B recipients | No data leaks; scoped identities |
+| Payload version change | Producer deploys v2 | Consumer schema compatibility or clean dead-letter |
+| Unsubscribe | Recipient opts out before retry | Cancellation/suppression per policy |
+| Producer shutdown | Outbox pending | Never drops obligations; workers resume |
+| Worker shutdown mid-HTTP | Request in flight at remote | Never assume aborted; rely on idempotency |
+| Non-idempotent provider | Post-send timeout | Expose at-least-once limit, use manual reconciliation |
+| Missing config/secrets | Auth fails or expired token | Never log secrets; pause and alert |
+| Retry storm | Multiple providers fail together | Circuit breakers/bulkheads protect core |
+| Full batch replay | Rerun same snapshot | No new notices when operation IDs/versions unchanged |
 
-### Fault injection theo thứ tự
+### Sequential Fault Injection
 
 ```text
 parse/normalize
@@ -1167,36 +1167,36 @@ parse/normalize
   → cleanup/retention
 ```
 
-Chèn lỗi **trước và sau** mỗi ranh giới, sau đó khôi phục bằng **state bền thật** (không chỉ object RAM) khi test production. So số business contributions, số logical notification operations, số attempts, số delivered receipts và trạng thái pending.
+Inject faults **before and after** each boundary, then recover from **real durable state** (not just in-RAM objects) in production tests. Compare business contributions, logical notification operations, attempts, delivered receipts, and pending states.
 
-### Kiểm thử concurrency
+### Concurrency Tests
 
-- Hai worker poll cùng message: chỉ một claim hợp lệ tại thời điểm, nhưng xử lý race/lease expiry.
-- Worker A mất lease, worker B takeover, A trả callback: fencing chặn cập nhật stale.
-- Một operation nhận ACK trễ sau khi retry đã thành công: không ghi đè trạng thái bằng response cũ.
-- Payload/recipient cùng operation ID bị thay sau deploy: phát hiện conflict/version, không im lặng nhận nội dung khác.
+- Two workers poll the same message: only one holds a valid claim at a time, while handling races/lease expiry cleanly.
+- Worker A loses lease, worker B takes over, A returns late callback: fencing blocks stale status updates.
+- An operation receives a late ACK after a retry already succeeded: never overwrite status with the stale response.
+- Payload/recipient under an existing operation ID changes after a deploy: catch conflict/version mismatch instead of silently accepting different content.
 
-## 22. Runbook khi người dùng thấy kết quả nhưng không có thông báo
+## 22. Runbook When Users See Results Yet No Notification Arrived
 
-Khi báo cáo đã hiển thị nhưng email/webhook chưa tới:
+When a report is visible yet the email/webhook has not arrived:
 
-1. **Xác định business status:** có transaction/manifest `PUBLISHED` thật không, hay chỉ `processed` trong RAM?
-2. **Xác định nghĩa vụ:** event/output version có yêu cầu gửi cho recipient/channel đó theo policy tại thời điểm commit không?
-3. **Tìm operation ID:** intent đã tồn tại bền chưa, payload snapshot/version khớp không?
-4. **Kiểm tra outbox:** trạng thái PENDING/CLAIMED/SENT/UNKNOWN/DLQ, next retry, age, lease owner.
-5. **Kiểm tra worker:** backlog, quota, connection pool, circuit breaker, lỗi cấu hình, timeout.
-6. **Kiểm tra provider:** đã accepted chưa, có receipt/message ID/status lookup không?
-7. **Nếu commit unknown:** tra cứu hoặc retry **cùng operation ID**, không tạo operation mới tùy ý.
-8. **Nếu provider từ chối vĩnh viễn:** xác định payload/recipient/auth/policy, sửa dữ liệu hoặc manual intervention.
-9. **Đối soát:** core result không thay đổi, không cộng doanh thu vì delivery retry; số nghĩa vụ expected vs recorded vs resolved.
-10. **Khôi phục và báo cáo:** giữ trạng thái riêng “đã có kết quả, thông báo còn pending” nếu đúng hợp đồng; không tuyên bố đã delivered khi chỉ có enqueue.
-11. **Chốt incident:** root cause, affected operations, bảo đảm duplicate/loss, cleanup và test chống tái diễn.
+1. **Verify business status:** did the transaction/manifest truly mark `PUBLISHED`, or was it merely `processed` in RAM?
+2. **Verify obligation:** did that event/output version require notifying that recipient/channel under the policy active at commit time?
+3. **Locate operation ID:** does a durable intent exist with matching payload snapshot/version?
+4. **Inspect outbox:** check `PENDING/CLAIMED/SENT/UNKNOWN/DLQ`, next retry, age, lease owner.
+5. **Inspect workers:** backlog, quotas, connection pools, circuit breakers, config errors, timeouts.
+6. **Inspect provider:** did provider accept it? Are receipts/message IDs/status lookups available?
+7. **If commit unknown:** query status or retry the **same operation ID**—never arbitrarily mint a new operation.
+8. **If permanently rejected by provider:** fix payload/recipient/auth/policy, remediate data, or handle manually.
+9. **Reconcile:** core results stay untouched; never inflate revenue on delivery retries; compare expected vs. recorded vs. resolved obligations.
+10. **Recover and report:** maintain clear "result ready, notification pending" status per contract—never claim delivered when merely enqueued.
+11. **Close incident:** document root cause, affected operations, duplicate/loss guarantees, cleanup, and regression tests.
 
-Khi provider không hỗ trợ idempotency hoặc status lookup, không được khẳng định sẽ tự động bảo đảm “không gửi trùng và không mất” trong mọi crash window. Cần chọn giới hạn ưu tiên (at-least-once hay at-most-once), quan sát và đường xử lý thủ công hoặc thay API.
+When providers lack idempotency or status lookups, never promise automatic "zero duplicates and zero loss" across every crash window. Pick your priority bound (at-least-once vs. at-most-once), add observability, and provide manual remediation or upgrade the API.
 
-## 23. Bài tập vận dụng
+## 23. Practice Exercise
 
-Một nền tảng bán hàng xử lý dữ liệu bằng Java 17 trên nhiều partition. Pipeline:
+A sales platform processes data in Java 17 across multiple partitions. Pipeline:
 
 ```text
 source (partition + offset)
@@ -1210,46 +1210,45 @@ source (partition + offset)
  → delivery workers (email, webhook, partner API)
 ```
 
-Mỗi transaction có `tenantId`, `eventId`, `revision`, `amount`, `currency`, `eventTime` và `sourcePosition`. Ngoài việc tính doanh thu, hệ thống gửi email cho khách, webhook cập nhật dashboard đối tác và API tạo phiếu vận chuyển; một số loại thông báo chỉ cần snapshot cuối, trong khi ledger thanh toán phải đủ mọi đóng góp.
+Each transaction has `tenantId`, `eventId`, `revision`, `amount`, `currency`, `eventTime`, and `sourcePosition`. Alongside computing revenue, the system emails customers, posts webhooks to partner dashboards, and calls a shipping-label API; some notifications need only the final snapshot, whereas the payment ledger requires every valid contribution.
 
-Tình huống:
+Scenarios:
 
-- Provider email trả 429 trong ba phút.
-- Webhook partner-A đã nhận request nhưng client mất response.
-- Partner-B không hỗ trợ idempotency key.
-- Worker A mất lease khi đang gửi, worker B lấy lại cùng operation.
-- Event revision 3 đến trước revision 2.
-- Cửa sổ 10:00–10:05 đã on-time fire rồi nhận correction muộn.
-- Một batch report 20 part mới commit 19 part.
-- Outbox disk gần đầy và broker upstream vẫn nhận 10.000 event/giây.
-- Một API tạo phiếu vận chuyển bắt buộc cho workflow, khác với email optional.
+- Email provider returns 429 for three minutes.
+- Partner-A webhook received the request yet the client lost the response.
+- Partner-B lacks idempotency keys.
+- Worker A loses its lease mid-send; worker B picks up the same operation.
+- Event revision 3 arrives before revision 2.
+- Window 10:00–10:05 fired on-time then received a late correction.
+- A 20-part batch report has committed only 19 parts.
+- Outbox disk is nearly full while the upstream broker pushes 10,000 events/second.
+- Shipping-label API is mandatory for the workflow, unlike optional email.
 
-Yêu cầu:
+Requirements:
 
-1. Phân loại các cuộc gọi ngoài thành **critical dependency trước commit**, **side effect sau commit** hoặc **business workflow step cần state riêng**. Giải thích cho API vận chuyển và email.
-2. Vẽ sơ đồ source → business transaction → outbox → delivery, chỉ rõ phạm vi transaction và điểm ack/checkpoint.
-3. Định nghĩa `eventId`, `revision`, `operationId`, `attemptId`, `providerMessageId`, `ownerEpoch`, `outputVersion` và các namespace để tránh trùng xuyên partition/tenant.
-4. Thiết kế schema outbox, unique constraints, claim lease, retry scheduling, status và retention.
-5. Chỉ ra crash window trong `DB commit → broker publish` nếu không có outbox; đề xuất cách xử lý theo storage/framework.
-6. Viết Java 17 mô phỏng ba message: một gửi thành công, một lỗi trước gửi, một đã nhận nhưng mất response. So số logical intents và delivery attempts.
-7. Mô tả trường hợp provider không hỗ trợ idempotency và lựa chọn giới hạn bảo đảm trung thực, không tự tuyên bố exactly-once end-to-end.
-8. Đề xuất backoff/jitter, circuit breaker, `maxInFlight`, queue/disk quota và fairness giữa tenant/provider; giải thích khi nào backpressure upstream là cần thiết.
-9. Thiết kế per-order revision ordering hoặc last-value policy; nêu vì sao completion order không chứng minh version mới hơn.
-10. Đề xuất payload cho webhook event-time window có `windowKey`, `version` và `UPSERT/RETRACT/DELTA`; xử lý late correction mà không nhân snapshot.
-11. Thiết kế flow batch chỉ tạo report-ready intent sau khi manifest vN đã commit và các part đạt count/amount/schema validation.
-12. Đề xuất state machine riêng cho business status, email status và partner API status; nêu khi nào workflow tổng thể được `COMPLETED`.
-13. Thiết kế test hai delivery worker chạy cùng message, lease hết hạn và callback stale; kiểm tra quyền commit và remote idempotency.
-14. Xây bảng metric cho `business_committed`, `outbox_intents`, `pending_age`, `delivery_attempts`, `remote_accepted_unique`, `unknown_outcomes`, `retries`, `dlq` và `source_checkpoint`; phân biệt metric chồng lấp.
-15. Viết ít nhất mười hai bài test fault injection từ trước transaction, sau business commit, trước/giữa/sau remote call, lost response, worker crash, rebalance đến cleanup.
-16. Lập một runbook cho ca “báo cáo đã publish nhưng email chưa tới”, giải thích cách tìm operation ID, kiểm tra provider receipt và retry mà không làm thay đổi business result.
-17. Đề xuất chính sách mã hóa, retention, secret rotation, webhook signing, callback authorization và chống URL nội bộ cho outbox chứa PII.
-18. Viết một quyết định kiến trúc ngắn: vì sao **transactional outbox + idempotent delivery** là lựa chọn phù hợp hoặc không phù hợp với từng channel, và giới hạn bảo đảm còn lại là gì.
+1. Classify the external calls into **critical pre-commit dependencies**, **post-commit side effects**, or **workflow steps needing separate state**. Explain for shipping API vs. email.
+2. Diagram `source -> business transaction -> outbox -> delivery`, marking transaction scopes and ACK/checkpoint boundaries.
+3. Define `eventId`, `revision`, `operationId`, `attemptId`, `providerMessageId`, `ownerEpoch`, `outputVersion`, and namespaces preventing cross-partition/tenant collisions.
+4. Design the outbox schema, unique constraints, claim leases, retry scheduling, statuses, and retention.
+5. Point out the crash window in `DB commit -> broker publish` without an outbox; propose storage/framework solutions.
+6. Write Java 17 simulating three messages: one succeeds, one fails pre-send, one succeeds remotely with lost response. Compare logical intents vs. delivery attempts.
+7. Describe handling a provider without idempotency and state honest guarantee limits without claiming end-to-end exactly-once.
+8. Propose backoff/jitter, circuit breakers, `maxInFlight`, queue/disk quotas, and tenant/provider fairness; explain when upstream backpressure is mandatory.
+9. Design per-order revision ordering or last-value policies; explain why completion order does not prove a newer version.
+10. Propose a webhook payload for event-time windows carrying `windowKey`, `version`, and `UPSERT/RETRACT/DELTA`; handle late corrections without multiplying snapshots.
+11. Design a batch flow creating report-ready intents only after manifest vN commits and all parts pass count/amount/schema checks.
+12. Propose separate state machines for business status, email status, and partner API status; state when overall workflow becomes `COMPLETED`.
+13. Design a concurrency test with two delivery workers polling the same message, lease expiry, and stale callbacks; verify commit authority and remote idempotency.
+14. Build a metrics table covering `business_committed`, `outbox_intents`, `pending_age`, `delivery_attempts`, `remote_accepted_unique`, `unknown_outcomes`, `retries`, `dlq`, and `source_checkpoint`; distinguish overlapping metrics.
+15. Write at least twelve fault-injection tests spanning pre-transaction, post-business commit, pre/mid/post remote call, lost responses, worker crashes, rebalances, and cleanup.
+16. Write a runbook for "report published yet email never arrived", explaining how to locate operation IDs, verify provider receipts, and retry without mutating business results.
+17. Propose encryption, retention, secret rotation, webhook signing, callback auth, and SSRF defenses for PII-bearing outboxes.
+18. Write a short architecture decision record explaining why **transactional outbox + idempotent delivery** fits or does not fit each channel, and state remaining guarantee limits.
 
-**Tiêu chí hoàn thành:** reviewer có thể chỉ ra **điểm commit của dữ liệu chính, nơi giữ nghĩa vụ gửi bền, danh tính chống trùng qua retry, điều kiện xác nhận remote, cách ngăn lỗi bên ngoài lan sang business processing, và bằng chứng cho biết một tác động nào đang pending, đã được nhận hay còn chưa xác định**.
+**Completion criteria:** a reviewer can point to **where core data commits, where delivery intents persist durably, which identity stops retry duplicates, remote confirmation conditions, how external faults stay isolated from business processing, and evidence showing whether any effect is pending, accepted, or still unknown**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Gửi email, webhook hoặc gọi API ngoài là một tác động độc lập với phép tính dữ liệu và transaction cốt lõi, trừ khi hợp đồng nghiệp vụ yêu cầu nó là một bước bắt buộc trong workflow.** Không nhúng network call trực tiếp vào `Stream.map/forEach`, lock/transaction DB hoặc hàm cập nhật keyed state rồi coi kết quả đã được bảo đảm. Thay vào đó, thiết kế ranh giới rõ giữa **business commit**, **durable delivery intent**, **delivery attempt**, **provider acknowledgment** và **business confirmation**.
+**Sending emails, firing webhooks, or calling external APIs is an independent effect separate from data computation and core transactions—unless the business contract makes it a mandatory workflow step.** Never embed network calls inside `Stream.map/forEach`, DB locks/transactions, or keyed-state updaters and assume results are safe. Instead, draw sharp boundaries between **business commit**, **durable delivery intent**, **delivery attempt**, **provider acknowledgment**, and **business confirmation**.
 
-Trong DATA_PROCESSING, transactional outbox cho phép ghi ý định gửi cùng kết quả cốt lõi trong một transaction thích hợp; delivery worker riêng xử lý retry, backoff, quota, idempotency, lease/fencing và metrics. Nhưng outbox **không tự ngăn remote nhận duplicate**, không biến email/HTTP thành exactly-once, và không chứng minh người nhận cuối đã đọc. Với batch, chỉ gửi report-ready sau khi manifest đã publish; với streaming, kết hợp checkpoint/window version, late correction và source replay; với distributed, phân biệt logical operation với attempt và owner epoch. **Một thiết kế tốt giữ cho lỗi bên ngoài không làm sai dữ liệu chính, đồng thời không che giấu những nghĩa vụ thông báo vẫn chưa hoàn tất hoặc có kết quả chưa xác định.**
-
+In DATA_PROCESSING, transactional outboxes let you persist delivery intents alongside core results in one suitable transaction; dedicated delivery workers handle retries, backoff, quotas, idempotency, leases/fencing, and metrics. Yet an outbox **does not automatically stop remotes from seeing duplicates**, does not turn email/HTTP into exactly-once, and does not prove end users read messages. For batch, emit report-ready only after manifests publish; for streaming, align checkpoints/window versions, late corrections, and source replays; for distributed jobs, separate logical operations from attempts and owner epochs. **Good designs keep external failures from corrupting core data while never hiding unfulfilled or ambiguous notification obligations.**

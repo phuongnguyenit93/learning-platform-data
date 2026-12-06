@@ -1,47 +1,47 @@
-# Thiết kế hợp đồng trả một đối tượng, nhiều đối tượng và không có dữ liệu trong JDBC
+# Designing Contracts for Returning One, Many, or Zero Objects in JDBC
 
-Một phương thức DAO hoặc Repository không chỉ thực thi SQL. Nó còn phải nói rõ **người gọi sẽ nhận được gì** khi truy vấn trả đúng một hàng, nhiều hàng hoặc không có hàng nào. Nếu hợp đồng không rõ, hai lập trình viên có thể hiểu khác nhau về `null`, danh sách rỗng, `Optional.empty()` và ngoại lệ, dẫn đến lỗi `NullPointerException`, bỏ qua dữ liệu hoặc coi một lỗi database là “không tìm thấy”.
+A DAO or Repository method does more than execute SQL. It must also make clear **what the caller receives** when a query returns one row, many rows, or zero rows. When the contract is ambiguous, different developers interpret `null`, empty lists, `Optional.empty()`, and exceptions differently, leading to `NullPointerException`, silently ignored data, or treating a database outage as "not found."
 
-Ví dụ, cùng tra cứu sản phẩm, ba nghiệp vụ có thể cần ba cách trả kết quả khác nhau:
+For example, even when looking up products, three use cases may require three different return contracts:
 
-- Trang chi tiết tìm sản phẩm theo ID: sản phẩm **có thể tồn tại hoặc không**, phù hợp với `Optional<Product>`.
-- Xuất danh sách theo danh mục: có thể nhận **0, 1 hoặc nhiều sản phẩm**, phù hợp với `List<Product>`.
-- Xử lý một đơn hàng đã xác thực tham chiếu sản phẩm bắt buộc: nếu không có sản phẩm thì đó là **lỗi nghiệp vụ**, phù hợp với một đối tượng `Product` hoặc ngoại lệ `ProductNotFoundException`.
+- A detail page looking up a product by ID: the product **may or may not exist**, fitting `Optional<Product>`.
+- Listing products by category: **0, 1, or many products** may come back, fitting `List<Product>`.
+- Processing a validated order referencing a required product: if the product is missing, that is a **business error**, fitting a `Product` object or throwing `ProductNotFoundException`.
 
-Bài thuộc chương **DAO và Repository** của module JDBC. Nội dung tập trung vào việc thiết kế hợp đồng trả về có ý nghĩa, triển khai bằng `DataSource`, `PreparedStatement` và `ResultSet`, phân biệt “không có hàng” với “cột SQL là NULL”, xử lý kết quả bất thường, bảo đảm tài nguyên và transaction, cũng như kiểm thử những tình huống 0/1/nhiều hàng.
+This lesson belongs to the **DAO and Repository** chapter of the JDBC module. It focuses on designing meaningful return contracts, implementing them with `DataSource`, `PreparedStatement`, and `ResultSet`, distinguishing "no rows" from "SQL NULL column", handling unexpected result counts, safeguarding resources and transactions, and testing 0/1/many-row scenarios.
 
-## 1. Bắt đầu từ lực lượng kết quả (cardinality)
+## 1. Start from result cardinality
 
-**Cardinality** ở đây là số hàng mà một thao tác đọc *được phép* trả về theo quy tắc nghiệp vụ. Hãy quyết định cardinality **trước khi** chọn kiểu Java.
+**Cardinality** here means the number of rows a read operation is *allowed* to return according to business rules. Decide on cardinality **before** choosing the Java return type.
 
-| Hợp đồng truy vấn | Số hàng hợp lệ | Kiểu trả về gợi ý | Khi 0 hàng | Khi nhiều hơn giới hạn |
+| Query Contract | Valid Row Count | Suggested Return Type | When 0 Rows | When Exceeding Limit |
 |---|---:|---|---|---|
-| Tìm đối tượng tùy chọn theo khóa | 0 hoặc 1 | `Optional<T>` | `Optional.empty()` | Lỗi bất biến nếu thực sự trả trên 1 hàng |
-| Lấy đối tượng bắt buộc | Đúng 1 | `T` | Ngoại lệ “không tìm thấy” có nghĩa nghiệp vụ | Ngoại lệ vi phạm tính duy nhất |
-| Tìm mọi đối tượng thỏa điều kiện | 0 đến N | `List<T>` | Danh sách rỗng | Tất cả hàng hợp lệ, hoặc chia trang nếu lớn |
-| Kiểm tra tồn tại | `true` hoặc `false` | `boolean` | `false` | Không cần ánh xạ cả đối tượng |
-| Đếm các đối tượng | Một giá trị đếm | `long` | `0` nếu không khớp hàng nào | Không liên quan đến số hàng của `ResultSet` tổng hợp |
-| Lấy một trang | 0 đến giới hạn trang | `Page<T>` / cấu trúc kết quả riêng | Trang có `items` rỗng | Cần chuyển sang trang tiếp theo |
-| Chạy lệnh cập nhật/xóa | Số hàng bị tác động | `int` hoặc kết quả nghiệp vụ riêng | Thường là `0` hàng tác động | Tùy lệnh, có thể là lỗi bất biến |
+| Find optional object by key | 0 or 1 | `Optional<T>` | `Optional.empty()` | Invariant error if more than 1 row actually returned |
+| Get required object | Exactly 1 | `T` | Meaningful "not found" exception | Uniqueness violation exception |
+| Find all matching objects | 0 to N | `List<T>` | Empty list | All valid rows, or paginate if large |
+| Check existence | `true` or `false` | `boolean` | `false` | No need to map the full object |
+| Count objects | One count value | `long` | `0` if no rows match | Unrelated to row count of aggregate `ResultSet` |
+| Fetch one page | 0 to page limit | `Page<T>` / dedicated result type | Page with empty `items` | Need to advance to next page |
+| Run update/delete command | Affected row count | `int` or dedicated business outcome | Usually `0` affected rows | Command-dependent; may indicate invariant error |
 
-Bảng này không có nghĩa mọi repository phải hỗ trợ tất cả kiểu. **Một phương thức chỉ nên có một hợp đồng rõ ràng**. Tên và kiểu trả về phải giúp người gọi hiểu được sự khác biệt giữa “không tìm thấy” và “thất bại khi truy cập dữ liệu”.
+This table does not mean every repository must support all of these types. **Each method should have one clear contract.** Its name and return type should help callers tell "not found" apart from "data access failure."
 
-### 1.1. Bảng quyết định theo kết quả 0, 1 và 2+ hàng
+### 1.1. Decision table for 0, 1, and 2+ rows
 
-| Kết quả SQL thực tế | `findById(): Optional<Product>` | `getRequiredById(): Product` | `listByCategory(): List<Product>` |
+| Actual SQL Result | `findById(): Optional<Product>` | `getRequiredById(): Product` | `listByCategory(): List<Product>` |
 |---|---|---|---|
-| 0 hàng | `Optional.empty()` | Ném `ProductNotFoundException` | `List.of()` hoặc danh sách rỗng khác |
-| 1 hàng | `Optional.of(product)` | Trả `product` | Danh sách một phần tử |
-| 2+ hàng | **Không hợp lệ** nếu hợp đồng là tối đa một; phải báo lỗi | **Không hợp lệ**; không tùy tiện lấy hàng đầu | Danh sách có nhiều phần tử |
-| Lỗi JDBC | Ném/biến đổi ngoại lệ theo chính sách | Ném/biến đổi ngoại lệ theo chính sách | Ném/biến đổi ngoại lệ theo chính sách |
+| 0 rows | `Optional.empty()` | Throws `ProductNotFoundException` | `List.of()` or another empty list |
+| 1 row | `Optional.of(product)` | Returns `product` | Single-element list |
+| 2+ rows | **Invalid** if contract is at-most-one; must fail | **Invalid**; do not silently pick the first row | Multi-element list |
+| JDBC error | Propagate/translate exception per policy | Propagate/translate exception per policy | Propagate/translate exception per policy |
 
-**Không biến `SQLException` thành `Optional.empty()` hoặc danh sách rỗng.** Lỗi kết nối, thiếu bảng và lỗi cú pháp SQL không phải là trường hợp không có dữ liệu; che lỗi sẽ khiến giao diện hiển thị “không tìm thấy” dù hệ thống đang hỏng.
+**Do not turn `SQLException` into `Optional.empty()` or an empty list.** Connection failures, missing tables, and SQL syntax errors are not empty-data cases; masking errors causes the UI to display "not found" even when the system is broken.
 
-## 2. Ba khái niệm rất dễ bị nhầm
+## 2. Three concepts easily confused
 
-Cần phân biệt **không có hàng**, **có hàng nhưng cột là `NULL`** và **có hàng với giá trị rỗng**.
+Distinguish **no rows**, **a row with a `NULL` column**, and **a row with an empty value**.
 
-Giả sử chạy:
+Suppose we run:
 
 ```sql
 SELECT id, sku, parent_product_id
@@ -49,75 +49,75 @@ FROM catalog_products
 WHERE id = ?;
 ```
 
-Ba kết quả khác nhau:
+Three different outcomes:
 
-1. **Không có hàng:** `rs.next()` trả `false` ngay lần đầu. Không có `Product` nào để ánh xạ.
-2. **Có hàng nhưng `parent_product_id IS NULL`:** `rs.next()` là `true`. Phải trả một `Product` hợp lệ có trường `parentProductId == null`, không phải `Optional.empty()`.
-3. **Có hàng và một cột văn bản là chuỗi rỗng:** `rs.next()` là `true`, giá trị cột có thể là `""`. Quy tắc nghiệp vụ quyết định chuỗi rỗng có hợp lệ không. Một số DBMS (đặc biệt Oracle với chuỗi ký tự thông thường) có ngữ nghĩa chuỗi rỗng khác; cần kiểm chứng trên DBMS cụ thể.
+1. **No rows:** `rs.next()` returns `false` on the first call. There is no `Product` to map.
+2. **A row where `parent_product_id IS NULL`:** `rs.next()` is `true`. Return a valid `Product` whose `parentProductId == null`, not `Optional.empty()`.
+3. **A row with an empty text column:** `rs.next()` is `true`, and the column value may be `""`. Business rules determine whether an empty string is valid. Some DBMSs (notably Oracle for standard character strings) have different empty-string semantics; verify on your target DBMS.
 
 ```text
 ResultSet.next()
       |
-      +-- false --------------------> Không có đối tượng
+      +-- false --------------------> No object
       |                                   Optional.empty()
-      |                                   hoặc List.of()
+      |                                   or List.of()
       |
-      +-- true ---------------------> Có một hàng
+      +-- true ---------------------> One row exists
                                          |
-                                         +-- cột nullable: SQL NULL
-                                         |         -> trường Java null
+                                         +-- nullable column: SQL NULL
+                                         |         -> Java null field
                                          |
-                                         +-- cột không null
-                                                   -> giá trị Java
+                                         +-- non-null column
+                                                   -> Java value
 ```
 
-Không nên dùng `Optional<Product>` để biểu diễn “có product nhưng cột price NULL”. `Optional` bên ngoài mô tả **sự hiện diện của cả đối tượng**, còn tính nullable của từng thuộc tính là hợp đồng mô hình dữ liệu.
+Do not use `Optional<Product>` to represent "product exists but price column is NULL." The outer `Optional` describes **presence of the whole object**, whereas per-attribute nullability is part of the data model contract.
 
-### 2.1. Đọc cột số nullable đúng cách
+### 2.1. Reading nullable numeric columns properly
 
-Với `ResultSet.getLong(...)`, JDBC trả `0L` khi cột SQL là `NULL`. Vì vậy cần kiểm tra `wasNull()` **ngay sau** lần đọc:
+With `ResultSet.getLong(...)`, JDBC returns `0L` when the SQL column is `NULL`. Therefore check `wasNull()` **immediately after** the read:
 
 ```java
 long rawParentId = rs.getLong("parent_product_id");
 Long parentId = rs.wasNull() ? null : rawParentId;
 ```
 
-Không làm như sau:
+Do not write:
 
 ```java
-// Sai: không thể biết 0 là dữ liệu thật hay SQL NULL.
+// Wrong: cannot tell real 0 from SQL NULL.
 Long parentId = rs.getLong("parent_product_id");
 ```
 
-Có thể dùng `rs.getObject("parent_product_id", Long.class)` trên driver hỗ trợ typed getter phù hợp, nhưng hành vi chuyển kiểu cần kiểm thử với JDBC driver thực tế. Cách dùng `getLong` + `wasNull` là minh họa minh bạch cho vấn đề nullable primitive.
+You can use `rs.getObject("parent_product_id", Long.class)` on drivers that properly support typed getters, though conversion behavior should be tested with the actual JDBC driver. Using `getLong` + `wasNull` clearly illustrates the nullable-primitive pitfall.
 
-### 2.2. Kết quả của `COUNT(*)` vẫn có một hàng
+### 2.2. `COUNT(*)` still returns one row
 
-`SELECT COUNT(*) FROM catalog_products WHERE category = ?` **không trả không hàng** khi không có sản phẩm nào khớp, nếu không có `GROUP BY`. Nó trả **một hàng** với giá trị `0`.
+`SELECT COUNT(*) FROM catalog_products WHERE category = ?` **does not return zero rows** when no products match, as long as there is no `GROUP BY`. It returns **one row** with value `0`.
 
 ```java
 try (ResultSet rs = ps.executeQuery()) {
     if (!rs.next()) {
-        throw new SQLException("COUNT(*) không trả hàng như kỳ vọng");
+        throw new SQLException("COUNT(*) did not return a row as expected");
     }
-    long total = rs.getLong(1); // Có thể bằng 0.
+    long total = rs.getLong(1); // May be 0.
 }
 ```
 
-Với `GROUP BY`, câu truy vấn tổng hợp có thể **không trả hàng** nếu không có nhóm thỏa điều kiện. Đừng thiết kế một helper “hễ không có entity thì SQL không có ResultSet row” áp dụng bừa cho mọi dạng SQL.
+With `GROUP BY`, an aggregate query can **return zero rows** if no groups match. Do not build a naive helper assuming "no entities means no ResultSet row" and apply it blindly to every SQL query.
 
-## 3. Chọn kiểu trả về từ ý nghĩa nghiệp vụ
+## 3. Choosing return types from business meaning
 
-### 3.1. `Optional<T>` cho truy vấn trả tối đa một đối tượng
+### 3.1. `Optional<T>` for queries returning at most one object
 
-Ví dụ:
+Example:
 
 ```java
 Optional<Product> findById(long id) throws SQLException;
 Optional<Product> findBySku(String sku) throws SQLException;
 ```
 
-Người gọi phải xem xét nhánh không có dữ liệu, thay vì nhận `null` bất ngờ.
+Callers are forced to consider the missing-data branch instead of receiving an unexpected `null`.
 
 ```java
 Optional<Product> found = repository.findById(100L);
@@ -129,33 +129,33 @@ Product product = repository.findById(100L)
         .orElseThrow(() -> new ProductNotFoundException(100L));
 ```
 
-**Không gọi `optional.get()` mà không kiểm tra**, bởi nó có thể ném `NoSuchElementException` không có ngữ cảnh nghiệp vụ. Nếu sự vắng mặt là bình thường, có thể dùng `ifPresent`, `map`, `orElse` hoặc `isEmpty`. Nếu sự vắng mặt là lỗi, dùng `orElseThrow` với ngoại lệ thích hợp.
+**Do not call `optional.get()` without checking**, because it throws a context-free `NoSuchElementException`. If absence is normal, use `ifPresent`, `map`, `orElse`, or `isEmpty`. If absence is an error, use `orElseThrow` with a suitable exception.
 
-`Optional<T>` thường phù hợp **ở kiểu trả về của method**; không nhất thiết cần dùng làm field của entity hoặc cho mọi tham số phương thức. Tránh trả `null` từ một method đã khai báo `Optional<T>`: điều đó phá vỡ chính hợp đồng tránh null.
+`Optional<T>` is generally suited **as a method return type**; it does not need to be used for entity fields or every method parameter. Never return `null` from a method declared to return `Optional<T>`: that breaks the very null-avoidance contract.
 
-### 3.2. `T` cho đối tượng bắt buộc
+### 3.2. `T` for a required object
 
-Ví dụ:
+Example:
 
 ```java
 Product getRequiredById(long id) throws SQLException;
 ```
 
-Method này có lời hứa **trả một đối tượng hoặc báo lý do không thể trả**. Khi không tìm thấy sản phẩm, có thể ném một ngoại lệ domain như `ProductNotFoundException`.
+This method promises to **return an object or explain why it cannot**. When the product is not found, it can throw a domain exception like `ProductNotFoundException`.
 
-Không cần ném `SQLException` chỉ để biểu diễn ID không tồn tại: database vẫn hoạt động bình thường và SQL vẫn hợp lệ. `SQLException` dành cho lỗi truy cập dữ liệu hoặc sự cố DBMS/driver.
+Do not throw `SQLException` merely to signal a non-existent ID: the database is working normally and the SQL is valid. `SQLException` is for data access errors or DBMS/driver failures.
 
-Một lựa chọn khác là để tầng service lấy `Optional<Product>` rồi quyết định điều gì được coi là bắt buộc. Trong nhiều dự án, cách này làm repository đơn giản hơn; không có yêu cầu phải tạo cả `findById` lẫn `getRequiredById` nếu không có tình huống dùng.
+Another option is having the service call `Optional<Product>` and decide what is required. In many projects this keeps the repository simpler; there is no obligation to create both `findById` and `getRequiredById` unless both are needed.
 
-### 3.3. `List<T>` cho kết quả 0 đến nhiều đối tượng
+### 3.3. `List<T>` for 0-to-many results
 
-Ví dụ:
+Example:
 
 ```java
 List<Product> listByCategory(String category) throws SQLException;
 ```
 
-Không có dữ liệu phải cho danh sách **rỗng**, không phải `null`. Điều đó cho phép người gọi dùng an toàn:
+No matching data must produce an **empty** list, never `null`. That lets callers safely write:
 
 ```java
 for (Product product : repository.listByCategory("books")) {
@@ -163,10 +163,10 @@ for (Product product : repository.listByCategory("books")) {
 }
 ```
 
-Không phải thêm:
+Without adding:
 
 ```java
-// Không nên cần thiết khi repository giữ đúng hợp đồng:
+// Should not be needed when the repository honors its contract:
 if (products != null) {
     for (Product product : products) {
         // ...
@@ -174,39 +174,39 @@ if (products != null) {
 }
 ```
 
-Danh sách rỗng đại diện một **kết quả truy vấn hợp lệ**. Tùy thiết kế, repository có thể trả `List.copyOf(items)` để người gọi không sửa được cấu trúc danh sách, hoặc trả một danh sách mới có thể sửa; nên ghi rõ lựa chọn trong API.
+An empty list represents a **valid query result**. Depending on design, the repository can return `List.copyOf(items)` so callers cannot structurally mutate the list, or return a new mutable list; document the choice clearly in the API.
 
-### 3.4. `Page<T>` và `Stream<T>` không thay thế trực tiếp `List<T>`
+### 3.4. `Page<T>` and `Stream<T>` are not drop-in replacements for `List<T>`
 
-Nếu truy vấn có thể trả hàng trăm nghìn bản ghi, `List<T>` sẽ giữ toàn bộ dữ liệu đã ánh xạ trong bộ nhớ. Khi đó cần **phân trang** hoặc một abstraction streaming có vòng đời tài nguyên rõ ràng.
+If a query can return hundreds of thousands of records, `List<T>` keeps all mapped data in memory. In that case you need **pagination** or a streaming abstraction with an explicit resource lifecycle.
 
-Tuy nhiên, `Stream<Product>` trả ra từ DAO **không tự an toàn hơn** `List<Product>`: nếu stream còn phụ thuộc `ResultSet` và connection đã đóng, việc duyệt sau đó sẽ thất bại. Nếu cần stream thật, API phải giao trách nhiệm đóng `ResultSet`/`Connection` rõ ràng hoặc nhận callback xử lý trong scope còn mở.
+However, returning `Stream<Product>` from a DAO is **not automatically safer** than `List<Product>`: if the stream still depends on a closed `ResultSet` and connection, consuming it later will fail. If true streaming is needed, the API must explicitly delegate `ResultSet`/`Connection` closing or accept a callback executed while the scope stays open.
 
-## 4. Xác định hợp đồng qua tên phương thức
+## 4. Expressing the contract through method names
 
-Tên phương thức nên giúp đoán được số lượng kết quả và cách xử lý vắng mặt:
+Method names should signal result cardinality and missing-data handling:
 
-| Tên ví dụ | Hợp đồng phù hợp | Tránh hiểu nhầm |
+| Example Name | Matching Contract | Avoiding Misunderstanding |
 |---|---|---|
-| `findById` | `Optional<Product>` | Không giả định ID luôn tồn tại |
-| `getRequiredById` | `Product` hoặc ngoại lệ not found | Không trả `null` khi thiếu |
-| `findBySku` | `Optional<Product>` nếu SKU có tính duy nhất | Phải có unique constraint hoặc quy tắc xử lý 2+ hàng |
-| `listByCategory` | `List<Product>` | Danh mục rỗng không phải lỗi |
-| `existsById` | `boolean` | Không cần SELECT mọi cột rồi ánh xạ Product |
-| `countByCategory` | `long` | 0 là một giá trị đếm hợp lệ |
-| `findPageByCategory` | `Page<Product>` | Phân biệt “trang rỗng” và “còn trang sau” |
-| `deleteById` | `boolean` hoặc số hàng bị xóa | 0 hàng bị xóa không nhất thiết là lỗi SQL |
+| `findById` | `Optional<Product>` | Does not assume the ID always exists |
+| `getRequiredById` | `Product` or not-found exception | Does not return `null` when missing |
+| `findBySku` | `Optional<Product>` if SKU is unique | Must have unique constraint or rule for 2+ rows |
+| `listByCategory` | `List<Product>` | Empty category is not an error |
+| `existsById` | `boolean` | No need to SELECT all columns and map Product |
+| `countByCategory` | `long` | 0 is a valid count |
+| `findPageByCategory` | `Page<Product>` | Distinguishes "empty page" from "more pages exist" |
+| `deleteById` | `boolean` or affected row count | 0 deleted rows is not necessarily a SQL error |
 
-Một method tên `findOneByCategory` nhưng không nói rõ khi hai sản phẩm cùng danh mục là một thiết kế dễ gây lỗi. Nếu không có ràng buộc duy nhất, cần chọn một trong hai ý định:
+A method named `findOneByCategory` that leaves unspecified what happens when two products share a category is error-prone. Without a uniqueness constraint, pick one of two clear intents:
 
-- **Tối đa một:** kiểm tra nếu nhiều hơn một hàng thì báo lỗi hợp đồng.
-- **Chọn một trong nhiều:** đặt tên có ý nghĩa như `findLatestByCategory` và dùng `ORDER BY ...` theo tiêu chí nghiệp vụ, kèm giới hạn kết quả.
+- **At most one:** check for more than one row and fail the contract if found.
+- **Pick one among many:** use a meaningful name like `findLatestByCategory` and specify `ORDER BY ...` per business criteria with a row limit.
 
-**Đừng dùng `LIMIT 1` để che một lỗi dữ liệu trùng** khi nghiệp vụ đòi đúng một bản ghi duy nhất.
+**Do not use `LIMIT 1` to hide duplicate-data bugs** when business logic requires a single unique record.
 
-## 5. Schema và mô hình dùng trong bài
+## 5. Schema and model used in this lesson
 
-Ta xây một DAO/Repository đọc sản phẩm từ bảng `catalog_products`. DDL gần với SQL quan hệ thông dụng; khi chạy thật có thể cần chỉnh kiểu dữ liệu hoặc cú pháp theo DBMS.
+We build a DAO/Repository reading products from `catalog_products`. The DDL uses common relational SQL; in real deployments data types or syntax may need DBMS-specific adjustments.
 
 ```sql
 CREATE TABLE catalog_products (
@@ -228,18 +228,18 @@ VALUES
     (102, 'JDBC-MUG',  'gifts', 40000.00, NULL);
 ```
 
-Từ dữ liệu trên:
+From this data:
 
-- `id=100` trả một sản phẩm.
-- `id=999` không có sản phẩm.
-- `category='books'` trả **hai** sản phẩm.
-- `category='unknown'` trả **danh sách rỗng**.
-- `parent_product_id` của sản phẩm 100 là SQL NULL; sản phẩm vẫn **tồn tại**.
-- `sku` có `UNIQUE`, nên `findBySku` có hợp đồng tối đa một đối tượng được DB bảo vệ.
+- `id=100` returns one product.
+- `id=999` returns no product.
+- `category='books'` returns **two** products.
+- `category='unknown'` returns an **empty list**.
+- `parent_product_id` of product 100 is SQL NULL; the product still **exists**.
+- `sku` has `UNIQUE`, so `findBySku`'s at-most-one contract is enforced by the DB.
 
-### 5.1. Model Java
+### 5.1. Java model
 
-Ví dụ dùng Java 17+ để có `record`:
+The example uses Java 17+ for `record`:
 
 ```java
 import java.math.BigDecimal;
@@ -254,7 +254,7 @@ public record Product(
 
     public Product {
         if (id <= 0) {
-            throw new IllegalArgumentException("ID phải dương");
+            throw new IllegalArgumentException("ID must be positive");
         }
         Objects.requireNonNull(sku, "sku");
         Objects.requireNonNull(category, "category");
@@ -263,31 +263,31 @@ public record Product(
         if (sku.isBlank() || category.isBlank()
                 || price.signum() < 0) {
             throw new IllegalArgumentException(
-                    "Thông tin sản phẩm không hợp lệ");
+                    "Invalid product details");
         }
     }
 }
 ```
 
-`parentProductId` là `Long`, không phải primitive `long`, để biểu diễn khi cột SQL có giá trị NULL. Trong ví dụ này model không được tạo nếu thiếu ID, SKU, danh mục hoặc giá; những trường đó cũng có constraint ở schema.
+`parentProductId` is `Long`, not primitive `long`, to represent SQL NULL. In this example the model cannot be instantiated without ID, SKU, category, or price; those fields also have schema constraints.
 
-### 5.2. Ngoại lệ nghiệp vụ cho đối tượng bắt buộc
+### 5.2. Business exception for required objects
 
 ```java
 public final class ProductNotFoundException
         extends RuntimeException {
 
     public ProductNotFoundException(long productId) {
-        super("Không tìm thấy sản phẩm id=" + productId);
+        super("Product not found id=" + productId);
     }
 }
 ```
 
-Đây là một lựa chọn thiết kế, không phải ngoại lệ có sẵn của JDBC. Trong API HTTP, service có thể biến tình trạng không tìm thấy thành phản hồi 404 khi phù hợp; ở một nghiệp vụ khác, nó có thể là lỗi xác thực quan hệ dữ liệu hoặc một sự kiện cần xử lý. **Repository không nên tự mã hóa status HTTP vào lớp dữ liệu**.
+This is a design choice, not a built-in JDBC exception. In an HTTP API, the service can turn a missing product into a 404 response when appropriate; in another workflow, it might be a referential validation error or an event to handle. **Repositories should not hardcode HTTP status codes into the data layer.**
 
-## 6. Ví dụ đầy đủ: Repository với hợp đồng nhất quán
+## 6. Complete example: Repository with a consistent contract
 
-Lớp sau dùng `javax.sql.DataSource` và các API JDBC chuẩn. Từng method đọc mở một logical `Connection`, đóng `PreparedStatement` và `ResultSet` bằng `try-with-resources`, rồi trả **đối tượng Java đã ánh xạ**, không trả tài nguyên JDBC còn sống.
+The class below uses `javax.sql.DataSource` and standard JDBC APIs. Each read method opens a logical `Connection`, closes `PreparedStatement` and `ResultSet` via `try-with-resources`, and returns **mapped Java objects** rather than live JDBC resources.
 
 ```java
 import javax.sql.DataSource;
@@ -312,7 +312,7 @@ public final class JdbcProductRepository {
                 Objects.requireNonNull(dataSource, "dataSource");
     }
 
-    /** Hợp đồng: 0 hoặc 1 đối tượng. */
+    /** Contract: 0 or 1 object. */
     public Optional<Product> findById(long id) throws SQLException {
         requirePositiveId(id);
 
@@ -330,13 +330,13 @@ public final class JdbcProductRepository {
         }
     }
 
-    /** Hợp đồng: một đối tượng hoặc lỗi nghiệp vụ. */
+    /** Contract: one object or business error. */
     public Product getRequiredById(long id) throws SQLException {
         return findById(id).orElseThrow(
                 () -> new ProductNotFoundException(id));
     }
 
-    /** Hợp đồng: 0 hoặc 1; cột sku được DB đặt UNIQUE. */
+    /** Contract: 0 or 1; sku column has DB UNIQUE constraint. */
     public Optional<Product> findBySku(String sku)
             throws SQLException {
 
@@ -356,7 +356,7 @@ public final class JdbcProductRepository {
         }
     }
 
-    /** Hợp đồng: danh sách rỗng hoặc nhiều đối tượng; không null. */
+    /** Contract: empty list or multiple objects; never null. */
     public List<Product> listByCategory(String category)
             throws SQLException {
 
@@ -380,11 +380,11 @@ public final class JdbcProductRepository {
             }
         }
 
-        // Trả snapshot danh sách, không lộ danh sách mutable nội bộ.
+        // Return snapshot list without exposing internal mutable list.
         return List.copyOf(products);
     }
 
-    /** Hợp đồng: true nếu có ít nhất một hàng phù hợp. */
+    /** Contract: true if at least one matching row exists. */
     public boolean existsById(long id) throws SQLException {
         requirePositiveId(id);
 
@@ -402,7 +402,7 @@ public final class JdbcProductRepository {
         }
     }
 
-    /** Hợp đồng: số hàng phù hợp, bao gồm 0. */
+    /** Contract: count of matching rows, including 0. */
     public long countByCategory(String category)
             throws SQLException {
 
@@ -419,7 +419,7 @@ public final class JdbcProductRepository {
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     throw new SQLException(
-                            "COUNT(*) không trả hàng như kỳ vọng");
+                            "COUNT(*) did not return a row as expected");
                 }
 
                 return rs.getLong(1);
@@ -428,10 +428,10 @@ public final class JdbcProductRepository {
     }
 
     /**
-     * Đọc tối đa một đối tượng.
+     * Reads at most one object.
      *
-     * Nếu result set có 2+ hàng, dữ liệu/SQL vi phạm hợp đồng;
-     * không im lặng chọn hàng đầu.
+     * If the result set has 2+ rows, data/SQL violates the contract;
+     * do not silently pick the first row.
      */
     private static Optional<Product> readAtMostOne(ResultSet rs)
             throws SQLException {
@@ -444,7 +444,7 @@ public final class JdbcProductRepository {
 
         if (rs.next()) {
             throw new SQLException(
-                    "Truy vấn vi phạm hợp đồng tối đa một sản phẩm");
+                    "Query violated at-most-one product contract");
         }
 
         return Optional.of(first);
@@ -468,7 +468,7 @@ public final class JdbcProductRepository {
 
     private static void requirePositiveId(long id) {
         if (id <= 0) {
-            throw new IllegalArgumentException("ID phải dương");
+            throw new IllegalArgumentException("ID must be positive");
         }
     }
 
@@ -477,17 +477,17 @@ public final class JdbcProductRepository {
 
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    field + " không được rỗng");
+                    field + " must not be blank");
         }
     }
 }
 ```
 
-Các lớp `Product`, `ProductNotFoundException` và `JdbcProductRepository` có thể được đặt vào những tệp Java riêng trong cùng package. Mẫu trên sử dụng Java 17+; các lệnh SQL sử dụng cấu trúc phổ biến, cần kiểm chứng và điều chỉnh nếu DBMS có quy tắc riêng.
+`Product`, `ProductNotFoundException`, and `JdbcProductRepository` can be placed in separate Java files within the same package. The sample targets Java 17+; SQL statements use common constructs that should be verified and adjusted if your DBMS has specific rules.
 
-### 6.1. Vì sao `readAtMostOne(...)` cần gọi `next()` hai lần?
+### 6.1. Why does `readAtMostOne(...)` call `next()` twice?
 
-Đọc một object chưa đủ chứng minh truy vấn trả **tối đa một** hàng:
+Reading one object does not prove the query returned **at most one** row:
 
 ```java
 if (rs.next()) {
@@ -496,81 +496,81 @@ if (rs.next()) {
 return Optional.empty();
 ```
 
-Đoạn trên sẽ **âm thầm bỏ qua** hàng thứ hai nếu dữ liệu bị trùng hoặc SQL không bảo đảm uniqueness. Trong repository mẫu, gọi thêm `rs.next()` để phát hiện tình trạng 2+ hàng, rồi ném `SQLException` thể hiện một lỗi hợp đồng dữ liệu.
+The snippet above **silently ignores** a second row if duplicates exist or the SQL does not guarantee uniqueness. In the sample repository, calling `rs.next()` a second time detects the 2+ row condition and throws `SQLException` indicating a data-contract violation.
 
-Với `findById`, khóa chính làm tình huống 2+ hàng không thể xảy ra nếu database thực thi constraint đúng. Với `findBySku`, ràng buộc `UNIQUE` bảo vệ điều tương tự. Kiểm tra thêm là biện pháp phòng thủ, **không thay thế unique constraint** trong database.
+For `findById`, the primary key prevents 2+ rows as long as the database enforces constraints properly. For `findBySku`, the `UNIQUE` constraint provides the same protection. The extra check is a defensive safeguard and **does not replace database unique constraints**.
 
-Ở hệ thống có nhiều hàng hoặc muốn tránh driver fetch thừa, có thể giới hạn kết quả để chỉ đọc **tối đa hai hàng** khi xác minh “at most one”, nhưng cú pháp SQL `LIMIT 2`, `FETCH FIRST 2 ROWS ONLY` hoặc biến thể khác tùy DBMS. Dù có giới hạn, vẫn phải kiểm tra nếu nhận được hàng thứ hai.
+On large tables or to prevent the driver from fetching extra rows, you can cap the query to read **at most two rows** while verifying "at most one," though syntax such as `LIMIT 2`, `FETCH FIRST 2 ROWS ONLY`, or other variants varies by DBMS. Even with a limit, still check whether a second row was received.
 
-### 6.2. Vì sao trả `List.copyOf(products)`?
+### 6.2. Why return `List.copyOf(products)`?
 
-Đối với `listByCategory`, kết quả trả về là danh sách đã ánh xạ hoàn toàn trước khi đóng JDBC resources. `List.copyOf(...)` tạo danh sách **không cho phép thêm/xóa phần tử**, giúp người gọi không sửa nhầm cấu trúc snapshot mà repository trả ra.
+For `listByCategory`, the returned value is a list fully mapped before closing JDBC resources. `List.copyOf(...)` creates a list that **forbids adding or removing elements**, preventing callers from accidentally mutating the repository's snapshot.
 
-Tuy nhiên, danh sách bất biến **không làm các object con tự động bất biến**. Ở đây `Product` là `record` với các kiểu field sử dụng trong ví dụ có ngữ nghĩa bất biến phù hợp. Nếu `Product` chứa đối tượng mutable, người gọi vẫn có thể đổi state của đối tượng con trừ khi model cũng bảo vệ nó.
+However, an unmodifiable list **does not automatically make child objects immutable**. Here `Product` is a `record` whose field types in this example have appropriate immutable semantics. If `Product` holds mutable objects, callers can still mutate child state unless the model protects it too.
 
-Không bắt buộc mọi repository trả immutable list; quan trọng là **hợp đồng nhất quán** và người dùng API biết họ có thể sửa danh sách hay không.
+Not every repository has to return an immutable list; what matters is a **consistent contract** where API consumers know whether they may mutate the returned list.
 
-### 6.3. Vì sao mọi method không tự viết `catch(SQLException)` rồi trả rỗng?
+### 6.3. Why shouldn't every method `catch(SQLException)` and return empty?
 
-Ví dụ:
+Example:
 
 ```java
-// CÁCH LÀM SAI:
+// WRONG APPROACH:
 public Optional<Product> findById(long id) {
     try {
-        // ... truy vấn DB
+        // ... query DB
     } catch (SQLException error) {
-        return Optional.empty(); // Che giấu sự cố hạ tầng!
+        return Optional.empty(); // Masks infrastructure failures!
     }
 }
 ```
 
-Khi database mất kết nối, người gọi sẽ nhận `Optional.empty()` và có thể kết luận sản phẩm không tồn tại, trong khi kết quả thực sự là **không thể truy cập dữ liệu**. Repository trong bài chọn khai báo `throws SQLException` để giữ minh bạch.
+When the database loses connectivity, the caller receives `Optional.empty()` and may conclude the product does not exist, even though the real outcome is **inability to access data**. The repository here declares `throws SQLException` to stay transparent.
 
-Trong ứng dụng lớn, có thể bọc `SQLException` thành ngoại lệ hạ tầng riêng như `DataAccessException`, nhưng phải **giữ cause**, SQLSTATE và loại lỗi phù hợp để dễ quan sát, không đổi nó thành “not found” hoặc danh sách rỗng.
+In larger applications, `SQLException` can be wrapped into a dedicated infrastructure exception such as `DataAccessException`, but it must **preserve the cause**, SQLSTATE, and error category for observability—never turning it into "not found" or an empty list.
 
-## 7. Cách sử dụng Repository ở tầng service
+## 7. Using the Repository in the service layer
 
-Giả sử cần hiển thị trang chi tiết sản phẩm theo URL. Trường hợp không thấy là một kết quả hợp lệ của truy vấn:
+Suppose you need to render a product detail page from a URL. Not finding the product is a valid query result:
 
 ```java
 Optional<Product> found = repository.findById(100L);
 
 if (found.isPresent()) {
     Product product = found.get();
-    System.out.println("Chi tiết: " + product.sku());
+    System.out.println("Details: " + product.sku());
 } else {
-    System.out.println("Không tìm thấy sản phẩm");
+    System.out.println("Product not found");
 }
 ```
 
-Có thể viết gọn hơn bằng `ifPresentOrElse(...)` khi không cần trả kết quả:
+It can be written more concisely with `ifPresentOrElse(...)` when no return value is needed:
 
 ```java
 repository.findById(999L).ifPresentOrElse(
         product -> System.out.println(product.sku()),
-        () -> System.out.println("Không tìm thấy")
+        () -> System.out.println("Not found")
 );
 ```
 
-Trong nghiệp vụ tạo đơn hàng, có thể yêu cầu sản phẩm phải tồn tại:
+In an order-creation workflow, the product may be required to exist:
 
 ```java
 Product product = repository.getRequiredById(100L);
 
-// Các kiểm tra tồn kho, giá, trạng thái khác...
-System.out.println("Đã xác thực SKU " + product.sku());
+// Additional inventory, pricing, status checks...
+System.out.println("Verified SKU " + product.sku());
 ```
 
-Nếu ID không tồn tại, `getRequiredById` ném `ProductNotFoundException`. **Đừng dùng method này cho trang danh sách mà “không có dữ liệu” là bình thường.**
+If the ID does not exist, `getRequiredById` throws `ProductNotFoundException`. **Do not use this method on a search/listing flow where "no data" is normal.**
 
-Với danh mục:
+For categories:
 
 ```java
 List<Product> books = repository.listByCategory("books");
 
 if (books.isEmpty()) {
-    System.out.println("Danh mục chưa có sản phẩm");
+    System.out.println("Category has no products yet");
 } else {
     for (Product product : books) {
         System.out.println(product.sku());
@@ -578,49 +578,49 @@ if (books.isEmpty()) {
 }
 ```
 
-Danh sách rỗng nói về **kết quả SQL hợp lệ** chứ không phải “query bị timeout”. Nếu một lỗi timeout xảy ra, method phải giữ đường báo lỗi riêng.
+An empty list describes a **valid SQL result**, not "the query timed out." If a timeout occurs, the method must preserve its separate error path.
 
-## 8. “Không tìm thấy”, “không có quyền”, “có nhưng chưa sẵn sàng” không giống nhau
+## 8. "Not found," "unauthorized," and "exists but unavailable" are not the same
 
-`Optional.empty()` phù hợp khi dữ liệu **không tồn tại theo điều kiện truy vấn**, nhưng không nên dùng nó để gom mọi trạng thái nghiệp vụ.
+`Optional.empty()` fits when data **does not exist under the query criteria**, but it should not be overloaded to collapse every business state.
 
-Ví dụ dịch vụ đặt hàng có thể gặp:
+For example, an ordering service may encounter:
 
-- Sản phẩm không tồn tại.
-- Sản phẩm tồn tại nhưng đã ngừng bán.
-- Sản phẩm tồn tại nhưng người dùng không có quyền xem.
-- Sản phẩm tồn tại nhưng hết tồn kho.
-- Không thể kiểm tra vì database tạm thời không khả dụng.
+- Product does not exist.
+- Product exists but is discontinued.
+- Product exists but the user lacks permission to view it.
+- Product exists but is out of stock.
+- Cannot check because the database is temporarily unavailable.
 
-Một repository có thể trả `Optional<Product>` từ `findById`, còn tầng service quyết định có được mua hay không. Nếu hệ thống cần phân biệt nhiều trạng thái, có thể dùng mô hình kết quả nghiệp vụ có kiểu rõ ràng, như enum trạng thái hoặc sealed interface, thay vì đặt `Optional.empty()` cho tất cả.
+A repository can return `Optional<Product>` from `findById`, leaving the service to decide whether it can be purchased. If the system needs to distinguish multiple states, use a strongly typed business outcome model such as a status enum or sealed interface instead of overloading `Optional.empty()` for everything.
 
-Về bảo mật, có API cố ý **không tiết lộ** tài nguyên tồn tại đối với người không có quyền và trả cùng phản hồi bên ngoài. Đây là **chính sách hiển thị của service/API**, không có nghĩa repository được tự tiện coi lỗi SQL là dữ liệu vắng mặt.
+From a security standpoint, some APIs intentionally **hide** resource existence from unauthorized users and return the same external response. That is a **service/API presentation policy**, not a license for the repository to treat SQL errors as absent data.
 
-## 9. SQL NULL trong các kiểu kết quả khác nhau
+## 9. SQL NULL across different result types
 
-### 9.1. `Optional<Product>` không diễn đạt “hàng có một cột NULL”
+### 9.1. `Optional<Product>` does not express "a row with a NULL column"
 
-Trong repository mẫu:
+In the sample repository:
 
 ```java
 return Optional.of(new Product(
         id, sku, category, price, parentProductId));
 ```
 
-Nếu `parentProductId == null`, `Optional.of(product)` vẫn chứa **một sản phẩm**. Không nên viết:
+If `parentProductId == null`, `Optional.of(product)` still contains **one product**. Do not write:
 
 ```java
-// Sai ý nghĩa: thiếu parent không có nghĩa thiếu product.
+// Wrong semantics: missing parent does not mean missing product.
 if (parentProductId == null) {
     return Optional.empty();
 }
 ```
 
-Nếu toàn bộ hàng không thỏa yêu cầu của domain model, hãy báo lỗi dữ liệu hoặc mô tả rõ trạng thái không hợp lệ, thay vì ngầm coi là “không tìm thấy”.
+If an entire row violates domain model requirements, report a data error or represent the invalid state explicitly rather than silently treating it as "not found."
 
-### 9.2. `LEFT JOIN` có thể có hàng ngoài nhưng không có hàng trong
+### 9.2. `LEFT JOIN` can have an outer row with no inner row
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT p.id AS product_id,
@@ -632,30 +632,30 @@ LEFT JOIN catalog_products parent
 WHERE p.id = ?;
 ```
 
-Nếu sản phẩm tồn tại nhưng không có parent, truy vấn vẫn trả **một hàng** với `parent_id = NULL`. Đó không phải là 0 hàng. Nếu một JOIN tạo ra nhiều bản ghi con trên mỗi sản phẩm, số hàng SQL có thể lớn hơn số entity cha; lúc đó mapper cần **gom nhóm/deduplicate** theo yêu cầu, không dùng helper `readAtMostOne` trực tiếp lên raw result set.
+If the product exists without a parent, the query still returns **one row** with `parent_id = NULL`. That is not 0 rows. If a JOIN produces multiple child rows per product, the SQL row count can exceed the parent entity count; the mapper must then **group/deduplicate** as needed instead of applying `readAtMostOne` directly to the raw result set.
 
-### 9.3. Chuỗi rỗng, danh sách rỗng và giá trị 0
+### 9.3. Empty strings, empty lists, and zero values
 
-Đây là những dữ liệu hợp lệ tùy schema:
+These are valid values depending on the schema:
 
-- Chuỗi `""` khác với Java `null` theo nhiều hệ quản trị.
-- `List.of()` là kết quả không có entity, không phải một entity với danh sách thuộc tính rỗng.
-- `0` là một số nguyên hợp lệ; không nên coi ID hoặc count bằng 0 là “SQL NULL” nếu không dùng `wasNull()` đúng cách.
-- `BigDecimal.ZERO` là giá trị tiền bằng 0, khác với không có hàng.
+- String `""` differs from Java `null` in many DBMSs.
+- `List.of()` means zero entities, not one entity with an empty attribute list.
+- `0` is a valid integer; do not treat ID or count 0 as "SQL NULL" without checking `wasNull()` properly.
+- `BigDecimal.ZERO` is a zero monetary amount, distinct from no row.
 
-Thiết kế trả về tốt giúp người gọi không phải đoán ý nghĩa của những giá trị đặc biệt.
+Good return contracts save callers from guessing what special values mean.
 
-## 10. Chọn đúng hành vi khi truy vấn trả nhiều hơn kỳ vọng
+## 10. Choosing the right behavior when a query returns more rows than expected
 
-Giả sử đội phát triển muốn “một bản ghi cấu hình duy nhất cho mỗi tenant” nhưng database chưa đặt `UNIQUE(tenant_id)`. Có ba hướng thiết kế, với ý nghĩa khác nhau:
+Suppose a team wants "a single configuration record per tenant," yet the database lacks `UNIQUE(tenant_id)`. Three design choices exist with different meanings:
 
-| Cách xử lý | Khi 2 bản ghi cùng tenant | Đánh giá |
+| Approach | When 2 records share a tenant | Assessment |
 |---|---|---|
-| `SELECT ... LIMIT 1` rồi trả bản đầu | Che giấu dữ liệu trùng | Không phù hợp nếu nghiệp vụ đòi duy nhất |
-| Đọc tối đa 2 bản ghi, nếu có bản thứ hai thì ném ngoại lệ | Phát hiện vi phạm dữ liệu | Phù hợp để bảo vệ hợp đồng đọc |
-| Thêm `UNIQUE(tenant_id)` và vẫn kiểm tra số hàng | Chặn trùng ngay khi ghi | Phù hợp nhất nếu uniqueness là bất biến dữ liệu |
+| `SELECT ... LIMIT 1` and return first | Hides duplicate data | Unsuitable if business logic demands uniqueness |
+| Read up to 2 records; throw if second exists | Detects data violation | Suitable for protecting the read contract |
+| Add `UNIQUE(tenant_id)` and still check row count | Rejects duplicates on write | Best when uniqueness is a data invariant |
 
-Nếu yêu cầu là “lấy bản ghi gần nhất”, có thể dùng:
+If the requirement is "fetch the latest record," you can write:
 
 ```sql
 SELECT id, sku, category, price, parent_product_id
@@ -665,17 +665,17 @@ ORDER BY id DESC
 FETCH FIRST 1 ROW ONLY;
 ```
 
-Đây là dạng cú pháp SQL chuẩn được một số DBMS hỗ trợ; cú pháp tương đương như `LIMIT 1` tùy sản phẩm. **Quan trọng là tiêu chí sắp xếp được định nghĩa rõ**, và tên method nên thể hiện ý nghĩa “latest” thay vì “unique”.
+This standard SQL form is supported by several DBMSs; equivalents such as `LIMIT 1` vary by product. **What matters is defining the sort criterion explicitly** and naming the method to convey "latest" rather than "unique."
 
-Nếu không có `ORDER BY`, “hàng đầu tiên” của tập nhiều hàng **không có thứ tự nghiệp vụ bảo đảm**. Kế hoạch truy vấn, index hay version DBMS có thể khiến hàng được trả trước thay đổi.
+Without `ORDER BY`, "the first row" of a multi-row set has **no guaranteed business ordering**. Query plans, indexes, or DBMS versions can change which row comes back first.
 
-## 11. Danh sách nhiều đối tượng cần thứ tự và giới hạn
+## 11. Multi-object lists need ordering and bounds
 
-`List<Product>` là kết quả thích hợp cho 0 đến N hàng, nhưng có hai vấn đề khi dùng trong hệ thống thật.
+`List<Product>` works well for 0 to N rows, but two issues arise in real systems.
 
-### 11.1. Thứ tự phải xuất phát từ SQL
+### 11.1. Ordering must come from SQL
 
-`ResultSet` trả hàng theo thứ tự mà query cho phép. Nếu repository hứa “sắp theo ID tăng dần”, SQL phải có:
+`ResultSet` yields rows in whatever order the query permits. If a repository promises "sorted by ascending ID," the SQL must include:
 
 ```sql
 SELECT id, sku, category, price, parent_product_id
@@ -684,17 +684,17 @@ WHERE category = ?
 ORDER BY id ASC;
 ```
 
-Không dựa vào thứ tự vật lý của bảng hay chỉ mục. Không có `ORDER BY`, DBMS **không cam kết thứ tự** kết quả, ngay cả khi thử trên dữ liệu nhỏ luôn thấy giống nhau.
+Do not rely on physical table order or index order. Without `ORDER BY`, the DBMS **does not guarantee result ordering**, even if small test datasets consistently look ordered.
 
-### 11.2. Đừng materialize danh sách không giới hạn
+### 11.2. Do not materialize unbounded lists
 
-Một `List<Product>` chứa 20 hàng rất tiện. Nhưng truy vấn trả 2 triệu sản phẩm có thể làm JVM thiếu bộ nhớ, giữ connection lâu và chiếm bandwidth lớn. Với giao diện danh sách, hãy xác định giới hạn trang, filter và sort.
+A `List<Product>` of 20 rows is convenient. A query returning 2 million products can exhaust JVM memory, hold connections too long, and saturate bandwidth. For listing APIs, define page limits, filters, and sorting.
 
-`Statement.setMaxRows(int)` không đồng nghĩa một chiến lược phân trang hiệu quả; tùy driver, DBMS vẫn có thể phải xử lý lượng dữ liệu lớn. Các cơ chế `LIMIT/OFFSET`, `FETCH FIRST` hoặc keyset pagination cần được thiết kế theo DBMS và các index tương ứng.
+`Statement.setMaxRows(int)` is not synonymous with an efficient pagination strategy; depending on the driver, the DBMS may still process a large volume of data. Mechanisms like `LIMIT/OFFSET`, `FETCH FIRST`, or keyset pagination must be designed for the target DBMS and matching indexes.
 
-## 12. Hợp đồng trang dữ liệu: kết quả rỗng khác “hết trang”
+## 12. Page contract: empty results differ from "no more pages"
 
-Khi một danh sách lớn cần chia trang, phương thức có thể trả:
+When a large list needs pagination, a method can return:
 
 ```java
 import java.util.List;
@@ -709,17 +709,17 @@ public record Page<T>(
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `items.isEmpty()`: trang này không có hàng.
-- `hasNext == true`: theo kết quả truy vấn tại thời điểm đó, còn dữ liệu sau trang này.
-- `hasNext == false`: không quan sát được trang kế tiếp theo cách truy vấn hiện tại.
+- `items.isEmpty()`: this page has no rows.
+- `hasNext == true`: based on the query at that moment, more rows remain after this page.
+- `hasNext == false`: no next page was observed under the current query.
 
-Không đồng nhất “trang cuối có 0 hàng” với “repository lỗi”. Trong hệ thống dữ liệu thay đổi liên tục, pagination không tự cung cấp một snapshot bất biến giữa các request.
+Do not equate "last page has 0 rows" with "repository failed." Under concurrent mutations, pagination does not automatically provide an immutable snapshot across requests.
 
-### 12.1. Ví dụ keyset pagination trên PostgreSQL
+### 12.1. Keyset pagination example on PostgreSQL
 
-Ví dụ sau dùng PostgreSQL/MySQL-style `LIMIT ?`, không phải SQL portable cho mọi DBMS. Với bảng có ID tăng dần, ta lấy **`pageSize + 1` hàng** để biết còn trang tiếp hay không.
+The following uses PostgreSQL/MySQL-style `LIMIT ?`, which is not portable SQL across all DBMSs. With ascending IDs, fetch **`pageSize + 1` rows** to determine whether a next page exists.
 
 ```java
 import java.sql.Connection;
@@ -737,7 +737,7 @@ public Page<Product> listPageByCategory(
 
     if (afterId < 0 || pageSize <= 0 || pageSize > 100) {
         throw new IllegalArgumentException(
-                "Cursor hoặc pageSize không hợp lệ");
+                "Invalid cursor or pageSize");
     }
 
     String sql = "SELECT " + COLUMNS
@@ -771,9 +771,9 @@ public Page<Product> listPageByCategory(
 }
 ```
 
-**Đoạn này là method bổ sung** đặt bên trong `JdbcProductRepository` từ phần 6, sử dụng `COLUMNS`, `dataSource`, `mapProduct` và `requireNonBlank` đã khai báo; cần import `Page` trong package nếu các lớp khác package.
+**This snippet is an additional method** placed inside `JdbcProductRepository` from Section 6, reusing the declared `COLUMNS`, `dataSource`, `mapProduct`, and `requireNonBlank`; import `Page` if the classes live in different packages.
 
-Caller lấy khóa `id` của hàng **cuối cùng trong `page.items()`** làm `afterId` cho trang tiếp theo, chỉ khi `hasNext` là `true`:
+The caller takes the `id` key of the **last item in `page.items()`** as `afterId` for the next page, only when `hasNext` is `true`:
 
 ```java
 Page<Product> page = repository.listPageByCategory(
@@ -787,15 +787,15 @@ if (page.hasNext() && !page.items().isEmpty()) {
     long nextAfterId =
             page.items().get(page.items().size() - 1).id();
 
-    // Dùng nextAfterId cho lần gọi tiếp theo.
+    // Use nextAfterId for the next call.
 }
 ```
 
-Đây là kiểu pagination theo `id`, không phù hợp khi UI yêu cầu sắp theo giá hay ngày mà không có cursor/tie-breaker tương ứng. Ngoài ra, keyset pagination phải cân nhắc xóa/thêm dữ liệu đồng thời và mức nhất quán mong muốn giữa các trang.
+This paginates by `id` and does not fit UIs sorting by price or date without a corresponding cursor and tie-breaker. Keyset pagination must also account for concurrent inserts/deletes and the desired cross-page consistency level.
 
-### 12.2. Không trả `ResultSet` để “tiết kiệm bộ nhớ” theo cách vô tình
+### 12.2. Do not return `ResultSet` to "save memory" accidentally
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 public ResultSet findAllUnsafe() throws SQLException {
@@ -804,20 +804,20 @@ public ResultSet findAllUnsafe() throws SQLException {
                  "SELECT id, sku FROM catalog_products")) {
 
         return ps.executeQuery();
-        // Ở đây ps và connection sẽ bị đóng trước khi caller đọc.
+        // Here ps and connection are closed before the caller reads.
     }
 }
 ```
 
-`ResultSet` là tài nguyên phụ thuộc vào statement/connection. Khi chúng đã đóng, caller không thể tin vào việc `rs.next()` còn hoạt động. Cách đơn giản là ánh xạ dữ liệu **trước khi** đóng tài nguyên và trả `List<T>`, hoặc định nghĩa API streaming rõ nghĩa, buộc caller đóng scope.
+`ResultSet` depends on its statement and connection. Once closed, the caller cannot rely on `rs.next()` working. The straightforward fix is mapping data **before** closing resources and returning `List<T>`, or defining an explicit streaming API that requires the caller to close the scope.
 
-Với dữ liệu lớn, thường nên **phân trang** hoặc dùng callback xử lý từng hàng ngay trong scope JDBC còn mở; không đơn thuần trả một raw `ResultSet` ra ngoài DAO.
+For large datasets, prefer **pagination** or a row-processing callback inside an open JDBC scope rather than returning a raw `ResultSet` outside the DAO.
 
-## 13. Lệnh ghi cũng cần hợp đồng khi không tìm thấy hàng
+## 13. Write commands also need a contract when no row matches
 
-Dù bài tập trung ở kết quả truy vấn, các phương thức CRUD ghi dữ liệu cũng cần phân biệt “không có hàng bị tác động” với lỗi database.
+Although this lesson focuses on query results, write CRUD methods must also distinguish "no rows affected" from database errors.
 
-Ví dụ xóa sản phẩm theo ID:
+Example deleting a product by ID:
 
 ```java
 public boolean deleteById(long id) throws SQLException {
@@ -839,57 +839,57 @@ public boolean deleteById(long id) throws SQLException {
             return true;
         }
         throw new SQLException(
-                "DELETE theo khóa chính đã tác động nhiều hơn một hàng");
+                "DELETE by primary key affected more than one row");
     }
 }
 ```
 
-Đây là **method bổ sung** cho lớp `JdbcProductRepository`. Nó hoạt động theo một câu DML/connection với auto-commit do `DataSource` cấp, tương tự các method đọc đã trình bày.
+This is an **additional method** on `JdbcProductRepository`. It runs as a single DML statement/connection using `DataSource`-provided auto-commit, like the read methods shown above.
 
-Hợp đồng `boolean` ở đây có nghĩa:
+Here the `boolean` contract means:
 
-- `true`: một sản phẩm đã bị xóa.
-- `false`: không có sản phẩm khớp ID.
-- `SQLException`: có lỗi truy cập dữ liệu hoặc vi phạm bất biến đếm số hàng.
+- `true`: one product was deleted.
+- `false`: no product matched the ID.
+- `SQLException`: a data access error or row-count invariant violation occurred.
 
-Một số ứng dụng chọn **xóa idempotent** và trả `void`, coi việc không tồn tại như trạng thái đích đã đạt. Hãy chọn chính sách và đặt tên method phù hợp, thay vì thay đổi tùy chỗ.
+Some applications choose **idempotent deletion** returning `void`, treating absence as the target state already achieved. Pick a policy and name the method accordingly instead of varying it ad hoc.
 
-Nếu lệnh `DELETE` có ràng buộc khóa ngoại hoặc trigger, kết quả và lỗi còn phụ thuộc schema. `executeUpdate() == 0` không tự chứng minh đối tượng chưa từng tồn tại; có thể có thao tác đồng thời xóa nó trước đó.
+If `DELETE` involves foreign key constraints or triggers, outcomes and errors also depend on schema. `executeUpdate() == 0` does not prove the object never existed; a concurrent operation may have deleted it earlier.
 
-### 13.1. Trả số hàng hay trả đối tượng sau khi ghi?
+### 13.1. Return row count or return object after a write?
 
-Có nhiều hợp đồng hợp lệ:
+Multiple valid contracts exist:
 
-| Nghiệp vụ | Kiểu trả | Diễn giải |
+| Operation | Return Type | Interpretation |
 |---|---|---|
-| `updatePrice(id, price)` | `boolean` | Có cập nhật được đúng một hàng hay không |
-| `updatePrice(id, price)` | `int` | Có bao nhiêu hàng bị tác động |
-| `insert(product)` | `Product` | Đối tượng vừa lưu sau khi lấy đủ giá trị cần thiết |
-| `insert(product)` | `long` | ID sinh ra, nếu schema/driver hỗ trợ và API cam kết |
-| `save(product)` | Kết quả giàu thông tin | Tách rõ created/updated/conflict nếu nghiệp vụ cần |
+| `updatePrice(id, price)` | `boolean` | Whether exactly one row was updated |
+| `updatePrice(id, price)` | `int` | How many rows were affected |
+| `insert(product)` | `Product` | Saved object after obtaining needed generated values |
+| `insert(product)` | `long` | Generated ID, if schema/driver supports it and API promises it |
+| `save(product)` | Rich result | Separates created/updated/conflict if business logic needs it |
 
-**Không suy rằng `executeUpdate()` trả ID**: giá trị này là số hàng bị ảnh hưởng theo hợp đồng JDBC; khóa tự sinh cần API `getGeneratedKeys()` hoặc cơ chế DB riêng. Kết quả từ khóa tự sinh và update counts khi batch có thể phụ thuộc driver, vì vậy cần kiểm thử tích hợp.
+**Never assume `executeUpdate()` returns an ID**: per the JDBC contract, it returns the affected row count; generated keys require `getGeneratedKeys()` or a DB-specific mechanism. Generated key and batch update-count behavior can vary by driver, so integration testing is necessary.
 
-## 14. Phân biệt lỗi truy cập dữ liệu và kết quả vắng mặt
+## 14. Separating data access errors from absent results
 
-Một repository tốt cần có **kênh báo lỗi riêng** cho tình trạng không thể thực hiện truy vấn.
+A well-designed repository needs a **separate error channel** for situations where a query cannot execute.
 
-| Tình huống | Có phải “không có dữ liệu”? | Ứng xử |
+| Situation | Is it "no data"? | Handling |
 |---|---|---|
-| `SELECT` hợp lệ trả 0 hàng | Có | `Optional.empty()` / `List.of()` / `false` tùy hợp đồng |
-| `SELECT` trả hàng có cột `NULL` | Không | Ánh xạ nullable field đúng cách |
-| `COUNT(*)` trả 0 | Không phải 0 hàng; là một giá trị đếm 0 | Trả `0L` |
-| Trùng khóa khi INSERT | Không | Lỗi constraint; xử lý nghiệp vụ hoặc báo SQL error |
-| Database bị mất kết nối | Không | Giữ ngoại lệ và phục hồi theo chính sách |
-| Sai cú pháp SQL / thiếu bảng | Không | Báo lỗi, không che thành empty |
-| Deadlock / serialization failure | Không | Xử lý transaction và retry có điều kiện |
-| Lỗi timeout | Không | Phân biệt timeout, trạng thái transaction và kết quả commit |
-| Không có quyền đọc | Không | Phân quyền/exception, không tùy tiện trả empty |
-| Truy vấn hứa 0/1 nhưng trả 2+ | Không | Lỗi invariant hoặc cấu hình schema/SQL |
+| Valid `SELECT` returns 0 rows | Yes | `Optional.empty()` / `List.of()` / `false` per contract |
+| `SELECT` returns a row with a `NULL` column | No | Map nullable field properly |
+| `COUNT(*)` returns 0 | Not 0 rows; it is a count of 0 | Return `0L` |
+| Duplicate key on INSERT | No | Constraint error; handle in business logic or report SQL error |
+| Database connection lost | No | Preserve exception and recover per policy |
+| SQL syntax error / missing table | No | Report error; do not mask as empty |
+| Deadlock / serialization failure | No | Handle transaction and bounded retry |
+| Timeout error | No | Distinguish timeout, transaction state, and commit outcome |
+| Insufficient read permissions | No | Authorization/exception; do not arbitrarily return empty |
+| Query promising 0/1 returns 2+ | No | Invariant error or schema/SQL misconfiguration |
 
-### 14.1. Ngoại lệ SQL và ngoại lệ domain
+### 14.1. SQL exceptions and domain exceptions
 
-Một thiết kế có thể dùng:
+One design can declare:
 
 ```java
 Optional<Product> findById(long id) throws SQLException;
@@ -898,42 +898,42 @@ Product getRequiredById(long id)
         throws SQLException, ProductNotFoundException;
 ```
 
-`ProductNotFoundException` trong ví dụ là **unchecked exception**, nên viết nó trong `throws` là tùy chọn và thường không cần thiết. Việc trình bày cả hai ở đây chỉ để làm rõ hai luồng lỗi khác nhau:
+In this example `ProductNotFoundException` is an **unchecked exception**, so listing it in `throws` is optional and usually unnecessary. Showing both here only highlights two distinct error paths:
 
-- `SQLException`: không thể lấy dữ liệu vì SQL/driver/database hoặc vi phạm hợp đồng kỹ thuật.
-- `ProductNotFoundException`: SQL thành công nhưng không có thực thể mà nghiệp vụ yêu cầu.
+- `SQLException`: data could not be retrieved due to SQL/driver/database issues or a technical contract violation.
+- `ProductNotFoundException`: SQL succeeded, but the business-required entity does not exist.
 
-Nếu ứng dụng dùng một `DataAccessException` unchecked để bọc lỗi JDBC, hãy giữ `cause` và dữ liệu chẩn đoán cần thiết. Không biến một lỗi mạng thành `ProductNotFoundException`.
+If the application wraps JDBC errors in an unchecked `DataAccessException`, preserve `cause` and diagnostic details. Never turn a network failure into `ProductNotFoundException`.
 
-### 14.2. Không tự động thử lại sau mọi ngoại lệ
+### 14.2. Do not retry automatically on every exception
 
-Một lỗi mất kết nối tại thời điểm commit có thể khiến kết quả ghi **chưa xác định**: database có thể đã commit dù client chưa nhận phản hồi. Không nên retry ngay một lệnh tạo đơn/hạch toán có nguy cơ nhân đôi dữ liệu chỉ vì method ném `SQLException`.
+A connection drop during commit can leave the write outcome **unknown**: the database may have committed even though the client received no response. Do not blindly retry order-creation or accounting commands just because a method threw `SQLException`.
 
-Phải có idempotency key, transaction boundary và quy trình đối soát khi cần. Đây là lý do “trả `Optional.empty()` khi lỗi” đặc biệt nguy hiểm: nó xóa luôn dấu hiệu cần xử lý sự cố hạ tầng.
+Use idempotency keys, clear transaction boundaries, and reconciliation workflows where needed. This is why "returning `Optional.empty()` on error" is especially dangerous: it erases the very signal that an infrastructure failure needs handling.
 
-## 15. Hợp đồng trả về phải phù hợp với ranh giới transaction
+## 15. Return contracts must match transaction boundaries
 
-Trong ví dụ `JdbcProductRepository`, mỗi method mở một connection riêng. Với các truy vấn độc lập, đây là cách đơn giản và phổ biến khi dùng pool.
+In the `JdbcProductRepository` example, each method opens its own connection. For independent queries, that is simple and common with a pool.
 
-Nhưng nếu service cần **đọc sản phẩm rồi giảm tồn kho trong cùng một transaction**, không thể gọi hai repository method mà mỗi method tự mở connection rồi coi chúng thuộc một transaction chung.
+However, if a service needs to **read a product and then decrement stock in the same transaction**, calling two repository methods that each open their own connection will not place them in a shared transaction.
 
 ```text
-Cách KHÔNG bảo đảm cùng transaction:
+Approach that does NOT guarantee the same transaction:
 
 service
-  ├── repo.findById(100)     -> Connection A, truy vấn
-  └── repo.decrement(100)    -> Connection B, cập nhật
+  ├── repo.findById(100)     -> Connection A, query
+  └── repo.decrement(100)    -> Connection B, update
 
-Hai connection không tự cùng một transaction chỉ vì được lấy
-từ cùng DataSource.
+Two connections do not share a transaction merely by coming
+from the same DataSource.
 ```
 
-Có hai cách thiết kế thông dụng:
+Two common designs exist:
 
-1. **Truyền `Connection` do service/unit-of-work sở hữu** cho những method DAO nội bộ; DAO không đóng connection của caller.
-2. Dùng **transaction manager / Unit of Work** để tất cả các thao tác được enlist đúng transaction, thường thông qua DataSource do framework quản lý.
+1. **Pass a service/unit-of-work-owned `Connection`** to internal DAO methods; the DAO does not close the caller's connection.
+2. Use a **transaction manager / Unit of Work** so all operations enlist in the proper transaction, typically via a framework-managed DataSource.
 
-Ví dụ ranh giới transaction JDBC trực tiếp:
+Direct JDBC transaction boundary example:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -951,7 +951,7 @@ try (Connection connection = dataSource.getConnection()) {
             }
         }
 
-        // Thực hiện các SQL khác trên CÙNG connection nếu cần.
+        // Run additional SQL on the SAME connection if needed.
         connection.commit();
 
     } catch (SQLException | RuntimeException failure) {
@@ -965,33 +965,33 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn minh họa nằm trong phương thức có `DataSource dataSource`; `ProductNotFoundException` là class từ phần trước. Nên đặt logic nghiệp vụ/transaction ở service hoặc một lớp transaction boundary, không để từng DAO con tự commit giữa chừng.
+This snippet sits inside a method holding `DataSource dataSource`; `ProductNotFoundException` is the class from earlier. Business/transaction logic belongs in a service or transaction boundary class, rather than letting child DAOs commit partway through.
 
-**Giới hạn về tính nhất quán:** hai lời gọi `findById` và `listByCategory` độc lập có thể quan sát dữ liệu ở hai thời điểm khác nhau. Nếu một API cần trả tổng số phần tử cùng một trang danh sách **trong cùng snapshot**, phải thiết kế transaction/isolation phù hợp hoặc chấp nhận tổng đếm có thể thay đổi khi các transaction khác ghi dữ liệu.
+**Consistency boundary:** two independent `findById` and `listByCategory` calls can observe data at two different points in time. If an API must return a total count together with a list page **in the same snapshot**, design an appropriate transaction/isolation level or accept that the total count may shift as concurrent transactions write.
 
-## 16. Kiểm thử hợp đồng 0/1/nhiều trên DBMS thật
+## 16. Testing 0/1/many contracts on a real DBMS
 
-Unit test logic ánh xạ giúp kiểm tra `mapProduct` và nhánh `Optional`. Nhưng SQL, constraint `UNIQUE`, kiểu `DECIMAL`, trạng thái `NULL` và transaction cần được xác minh bằng **JDBC driver/DBMS thật**.
+Unit testing mapping logic verifies `mapProduct` and `Optional` branches. However, SQL, `UNIQUE` constraints, `DECIMAL` types, `NULL` handling, and transactions must be verified against a **real JDBC driver/DBMS**.
 
-Một tập kiểm thử tối thiểu nên có:
+A minimal test suite should cover:
 
-| Test case | Fixture | Kỳ vọng |
+| Test Case | Fixture | Expectation |
 |---|---|---|
-| Không có ID | Không có hàng ID 999 | `findById(999).isEmpty() == true` |
-| Có đúng một ID | Hàng ID 100 | `Optional` có Product ID 100 |
-| Bắt buộc nhưng thiếu | Không có ID 999 | `getRequiredById(999)` ném `ProductNotFoundException` |
-| Danh mục rỗng | Không có category `unknown` | `listByCategory("unknown").isEmpty() == true` |
-| Danh mục nhiều hàng | Hai hàng category `books` | Danh sách có 2 phần tử theo `ORDER BY id` |
-| Cột nullable | ID 100 với parent NULL | Product tồn tại, `parentProductId() == null` |
-| Cột có giá trị | ID 101 với parent 100 | Product có `parentProductId() == 100L` |
-| Tìm theo unique SKU | `sku='JDBC-BOOK'` | Đúng một Product |
-| Count | Category không có hàng | `countByCategory(...) == 0L` |
-| Exists | ID 999 không tồn tại | `existsById(999) == false` |
-| Lỗi SQL/driver | Kết nối sai hoặc schema thiếu trong lab | Ném lỗi, **không** trả empty |
-| Xóa ID không tồn tại | Không có ID tương ứng | `deleteById` trả `false` |
-| Ràng buộc `UNIQUE` | Thử INSERT SKU trùng | DB báo lỗi, không tự trả `Optional.empty()` |
+| Missing ID | No row with ID 999 | `findById(999).isEmpty() == true` |
+| Exactly one ID | Row with ID 100 | `Optional` containing Product ID 100 |
+| Required but missing | No row with ID 999 | `getRequiredById(999)` throws `ProductNotFoundException` |
+| Empty category | No rows with category `unknown` | `listByCategory("unknown").isEmpty() == true` |
+| Multi-row category | Two rows with category `books` | List has 2 items in `ORDER BY id` order |
+| Nullable column | ID 100 with NULL parent | Product exists, `parentProductId() == null` |
+| Non-null column | ID 101 with parent 100 | Product has `parentProductId() == 100L` |
+| Lookup by unique SKU | `sku='JDBC-BOOK'` | Exactly one Product |
+| Count | Category with no rows | `countByCategory(...) == 0L` |
+| Exists | Non-existent ID 999 | `existsById(999) == false` |
+| SQL/driver failure | Bad connection or missing schema in lab | Throws error, **does not** return empty |
+| Delete missing ID | No matching ID | `deleteById` returns `false` |
+| `UNIQUE` constraint | Attempt duplicate SKU INSERT | DB rejects; does not turn into `Optional.empty()` |
 
-Ví dụ JUnit Jupiter (phương thức test trong lớp đã được cấu hình `repository` và fixture `catalog_products`):
+JUnit Jupiter example (test methods inside a class configured with `repository` and `catalog_products` fixture):
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1031,74 +1031,74 @@ void readsOneAndManyResults() throws Exception {
 }
 ```
 
-Những test này chỉ đúng nếu fixture đã tạo schema và dữ liệu theo phần 5, dùng `DataSource` tới **database thử nghiệm**. Trong CI có thể dùng Testcontainers hoặc DB lab riêng; không chạy DDL/test xóa dữ liệu trên production.
+These tests only hold if the fixture creates the schema and data from Section 5 using a `DataSource` pointing to a **test database**. In CI you can use Testcontainers or an isolated lab DB; never run destructive DDL/tests on production.
 
-### 16.1. Test nhánh 2+ hàng cho truy vấn “tối đa một”
+### 16.1. Testing the 2+ row branch for "at most one" queries
 
-Vì bảng `catalog_products` đã có `PRIMARY KEY` và `UNIQUE(sku)`, không thể cố ý tạo hai hàng có cùng ID hoặc SKU rồi vẫn mong DB chấp nhận. Để test thuật toán `readAtMostOne`:
+Because `catalog_products` has `PRIMARY KEY` and `UNIQUE(sku)`, you cannot intentionally insert two rows with the same ID or SKU and expect the DB to accept them. To test `readAtMostOne`:
 
-- Có thể mock `ResultSet` để lần gọi `next()` đầu và thứ hai đều trả `true`, rồi assert ném `SQLException`. Đây là **unit test logic kiểm tra cardinality**, không phải integration test DB.
-- Hoặc tạo một truy vấn test trên **cột không unique** với nhiều hàng và áp dụng helper tương đương (nếu thiết kế cho phép), để kiểm tra phát hiện vi phạm.
+- Mock `ResultSet` so both the first and second `next()` calls return `true`, and assert `SQLException` is thrown. This is a **unit test of cardinality-checking logic**, not a DB integration test.
+- Or create a test query on a **non-unique column** with multiple rows and apply the equivalent helper (if design allows) to verify violation detection.
 
-**Không bỏ unique constraint ở production chỉ để tạo dữ liệu trùng cho bài test.** Phát hiện 2+ hàng là một biện pháp phòng vệ; nguyên tắc chính vẫn là xây ràng buộc dữ liệu đúng từ database.
+**Never drop a unique constraint in production just to seed duplicate test data.** Detecting 2+ rows is a defensive check; the primary rule remains enforcing proper data constraints in the database.
 
-### 16.2. Đừng chỉ kiểm tra giá trị trả về mà quên tài nguyên
+### 16.2. Do not check return values while forgetting resources
 
-Test cũng nên xác nhận:
+Tests should also confirm:
 
-- `Connection` được trả về pool sau khi ánh xạ xong.
-- `PreparedStatement`/`ResultSet` được đóng ở cả nhánh 0 hàng và nhánh có dữ liệu.
-- Exception trong mapper không làm rò rỉ connection.
-- API không trả `ResultSet` ra ngoài phạm vi đã đóng.
-- Truy vấn dùng `ORDER BY` có thứ tự ổn định.
-- SQL tham số hóa với ký tự đầu vào đặc biệt không làm thay đổi cấu trúc câu lệnh.
+- `Connection` is returned to the pool after mapping finishes.
+- `PreparedStatement`/`ResultSet` are closed in both 0-row and non-empty branches.
+- Exceptions inside the mapper do not leak connections.
+- The API never leaks a `ResultSet` past a closed scope.
+- Queries using `ORDER BY` produce deterministic ordering.
+- Parameterized SQL with special characters does not alter statement structure.
 
-Trong hệ thống dùng pool, một test integration với pool thật sẽ phát hiện các lỗi về vòng đời mà mock đơn giản có thể bỏ qua.
+When using a connection pool, an integration test against a real pool catches lifecycle bugs that simple mocks miss.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-| Thiết kế sai hoặc mơ hồ | Hậu quả | Cách cải thiện |
+| Flawed or Ambiguous Design | Consequence | Improvement |
 |---|---|---|
-| `Product findById(...)` trả `null` khi thiếu | Caller dễ `NullPointerException` | `Optional<Product>` cho 0/1, hoặc ngoại lệ domain cho bắt buộc |
-| `List<Product> list(...)` trả `null` khi không có hàng | Mọi caller phải kiểm tra null | Luôn trả danh sách rỗng |
-| Catch mọi `SQLException` rồi trả empty | Che downtime, lỗi schema/SQL | Giữ lỗi truy cập dữ liệu trên đường riêng |
-| `Optional.of(null)` | `NullPointerException` ngay tại chỗ | Chỉ tạo `Optional.of(product)` khi đã có object hợp lệ |
-| Dùng `rs.getLong(...) == 0` để nhận biết SQL NULL | Nhầm giá trị thật 0 với NULL | `wasNull()` ngay sau getter |
-| Chỉ `rs.next()` một lần trong query hứa unique | Âm thầm bỏ hàng trùng | Ràng buộc UNIQUE + kiểm tra có hàng thứ hai |
-| Dùng `LIMIT 1` để “sửa” dữ liệu trùng | Che lỗi invariant | Xác định uniqueness hoặc đặt tên/tie-breaker đúng |
-| Trả raw `ResultSet` từ DAO đã đóng connection | Caller không còn đọc được | Ánh xạ trong scope rồi trả model/list |
-| List lớn vô hạn | Tốn memory, giữ connection lâu | Phân trang hoặc streaming có quản lý tài nguyên |
-| Không có `ORDER BY` nhưng UI đòi thứ tự | Kết quả thay đổi ngẫu nhiên | Sắp xếp tường minh trong SQL |
-| Dùng `getRequiredById` cho màn tìm kiếm tùy chọn | Coi “không thấy” như lỗi | Chọn `findById` và xử lý empty bình thường |
-| Dùng count bằng 0 để kết luận `ResultSet` không có hàng | Sai với `COUNT(*)` không `GROUP BY` | Hiểu đúng cardinality của SQL aggregate |
-| DAO tự mở connection mới trong transaction nhiều bước | Không cùng transaction | Truyền context/connection hoặc dùng transaction manager |
-| Dùng `CONCUR_UPDATABLE` chỉ để trả object | Phức tạp, phụ thuộc driver | Đọc `CONCUR_READ_ONLY` và dùng SQL UPDATE tường minh nếu cần |
-| Xem “không có quyền” là “không tồn tại” ở mọi tầng | Che hoặc lộ sai thông tin | Phân định repository và chính sách quyền ở service |
+| `Product findById(...)` returns `null` when missing | Callers easily hit `NullPointerException` | `Optional<Product>` for 0/1, or domain exception for required |
+| `List<Product> list(...)` returns `null` on no rows | Every caller must null-check | Always return an empty list |
+| Catching all `SQLException` and returning empty | Hides downtime, schema/SQL errors | Keep data access errors on a separate channel |
+| `Optional.of(null)` | Immediate `NullPointerException` | Only call `Optional.of(product)` with a valid object |
+| Checking `rs.getLong(...) == 0` for SQL NULL | Confuses real 0 with NULL | Call `wasNull()` immediately after getter |
+| Calling `rs.next()` only once on a unique query | Silently drops duplicate rows | `UNIQUE` constraint + check for second row |
+| Using `LIMIT 1` to "fix" duplicate data | Masks invariant bugs | Enforce uniqueness or pick proper name/tie-breaker |
+| Returning raw `ResultSet` from a DAO that closed its connection | Caller cannot read it | Map inside scope and return model/list |
+| Unbounded large lists | High memory usage, holds connections too long | Paginate or use resource-managed streaming |
+| Missing `ORDER BY` when UI expects order | Result order shifts arbitrarily | Sort explicitly in SQL |
+| Using `getRequiredById` for optional lookup screens | Treats "not found" as an error | Use `findById` and handle empty normally |
+| Treating count 0 as "ResultSet has no rows" | Wrong for `COUNT(*)` without `GROUP BY` | Understand SQL aggregate cardinality |
+| DAO opens new connection inside multi-step transaction | Operations fall outside same transaction | Pass context/connection or use transaction manager |
+| Using `CONCUR_UPDATABLE` just to return objects | Complex and driver-dependent | Read with `CONCUR_READ_ONLY` and use explicit SQL UPDATE |
+| Treating "unauthorized" as "non-existent" in every layer | Hides or leaks wrong info | Separate repository semantics from service auth policy |
 
-## 18. Checklist trước khi công bố một hợp đồng DAO/Repository
+## 18. Checklist before publishing a DAO/Repository contract
 
-1. Method trả **tối đa một**, **bắt buộc một**, **nhiều**, **đếm**, **tồn tại** hay **trang dữ liệu**?
-2. Trường hợp **0 hàng** được trả bằng `Optional.empty()`, `List.of()`, `false`, `0L` hay ngoại lệ domain?
-3. Với truy vấn **tối đa một**, DB đã bảo vệ tính duy nhất bằng khóa chính/unique constraint hoặc query có điều kiện đủ mạnh chưa?
-4. Nếu SQL trả **nhiều hơn dự kiến**, code có báo lỗi thay vì bỏ qua một cách im lặng không?
-5. Cột `NULL`, chuỗi rỗng, số 0 và **không có hàng** đã được phân biệt rõ chưa?
-6. `SQLException` có giữ đường báo lỗi riêng, không bị biến thành dữ liệu vắng mặt không?
-7. SQL có tham số hóa qua `PreparedStatement`, có thứ tự `ORDER BY` khi API hứa thứ tự không?
-8. Kết quả lớn có giới hạn trang hoặc chiến lược streaming quản lý tài nguyên không?
-9. `ResultSet`, `PreparedStatement`, `Connection` có được đóng đúng scope trước khi trả object Java không?
-10. Nghiệp vụ nhiều bước có cùng transaction/connection và phân định tầng sở hữu `commit`/`rollback` không?
-11. Khi xóa/cập nhật 0 hàng, hợp đồng phân biệt “không có dữ liệu” với lỗi thực thi có rõ không?
-12. Đã test các tình huống **0, 1, 2+ hàng**, cột nullable, lỗi SQL, transaction và resource cleanup trên driver thật khi cần chưa?
+1. Does the method return **at most one**, **required one**, **many**, **count**, **existence**, or a **page**?
+2. Is the **0-row** case handled via `Optional.empty()`, `List.of()`, `false`, `0L`, or a domain exception?
+3. For **at-most-one** queries, does the DB enforce uniqueness via primary key/unique constraint or sufficiently strong query conditions?
+4. If SQL returns **more rows than expected**, does the code raise an error instead of silently ignoring extra rows?
+5. Are `NULL` columns, empty strings, zero values, and **no rows** clearly distinguished?
+6. Does `SQLException` keep its own error channel rather than being turned into absent data?
+7. Is SQL parameterized via `PreparedStatement`, with `ORDER BY` whenever the API promises ordering?
+8. Do large result sets have page limits or resource-managed streaming?
+9. Are `ResultSet`, `PreparedStatement`, and `Connection` closed in the right scope before returning Java objects?
+10. Do multi-step operations share a transaction/connection with a clear owner for `commit`/`rollback`?
+11. When deleting/updating 0 rows, does the contract clearly separate "no matching data" from execution failures?
+12. Have **0, 1, and 2+ row** cases, nullable columns, SQL errors, transactions, and resource cleanup been tested against a real driver when needed?
 
-## Ghi nhớ
+## Key takeaways
 
-- **`Optional<T>`** biểu diễn một đối tượng **có thể vắng mặt** (0 hoặc 1), không dùng để che lỗi SQL.
-- **`T` hoặc ngoại lệ domain** phù hợp khi nghiệp vụ **bắt buộc** phải có một đối tượng.
-- **`List<T>`** biểu diễn 0 đến nhiều đối tượng; **không có dữ liệu thì trả danh sách rỗng, không trả null**.
-- Một hàng có cột **SQL NULL vẫn là một hàng**; `ResultSet.next()` quyết định có hàng hay không, `wasNull()` giúp đọc cột số nullable.
-- **Tính duy nhất cần được bảo vệ bằng ràng buộc DB**; repository nên kiểm tra và báo lỗi khi hợp đồng “tối đa một” bị vi phạm.
-- **Lỗi JDBC, timeout, mất kết nối và ràng buộc SQL** là một luồng lỗi riêng, không phải trạng thái not found.
-- **Không trả `ResultSet` đã hết vòng đời**; ánh xạ thành model/list trước khi đóng statement và connection.
-- Với danh sách lớn, **phân trang có thứ tự ổn định** phù hợp hơn việc materialize không giới hạn; với transaction nhiều bước, dùng **cùng connection/transaction**.
+- **`Optional<T>`** represents an object that **may be absent** (0 or 1), never a way to mask SQL errors.
+- **`T` or a domain exception** fits when business logic **requires** an object to exist.
+- **`List<T>`** represents 0 to many objects; **when no rows match, return an empty list, never null**.
+- A row with a **SQL NULL column is still a row**; `ResultSet.next()` tells whether a row exists, and `wasNull()` reads nullable numeric columns safely.
+- **Uniqueness belongs in DB constraints**; the repository should check and fail if an "at-most-one" contract is violated.
+- **JDBC errors, timeouts, dropped connections, and SQL constraint violations** form a distinct error path, not a not-found state.
+- **Never return a `ResultSet` past its lifecycle**; map rows into models/lists before closing statements and connections.
+- For large lists, **stable-ordered pagination** beats unbounded materialization; for multi-step transactions, share **the same connection/transaction**.
 
-Thiết kế đúng hợp đồng trả về khiến repository JDBC trở nên **dễ gọi, dễ kiểm thử và khó bị hiểu nhầm**: người dùng API biết khi nào nhận một đối tượng, khi nào nhận tập rỗng và khi nào cần xử lý lỗi thực sự. Đây là nền tảng để các tầng service xây nghiệp vụ CRUD rõ ràng trên driver, `DataSource` và cơ sở dữ liệu quan hệ.
+Designing clear return contracts makes a JDBC repository **easy to call, easy to test, and hard to misuse**: API consumers know when they receive an object, when they get an empty collection, and when they must handle a genuine failure. That forms the foundation for building clear CRUD business logic over drivers, `DataSource`, and relational databases.

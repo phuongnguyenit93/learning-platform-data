@@ -1,52 +1,52 @@
-# Tài nguyên (resource), biểu diễn dữ liệu (representation) và địa chỉ truy cập
+# Resources, Representations, and Access Addresses
 
-## 1. Bức tranh tổng thể: cùng một sản phẩm, vì sao có nhiều cách nhìn?
+## 1. The Big Picture: Same Product, Why Are There Multiple Views?
 
-Một ứng dụng bán hàng hiển thị sản phẩm mã `P-42`. Ứng dụng di động cần JSON để vẽ giao diện; một trình duyệt có thể nhận HTML; một hệ thống báo cáo cần dữ liệu đã lọc theo tiền tệ; hệ thống quản trị muốn cập nhật thông tin sản phẩm. Các bên cùng nói về **một sản phẩm**, nhưng chúng không nhất thiết nhận cùng một chuỗi byte hoặc cùng một định dạng.
+A retail app displays a product with code `P-42`. The mobile app needs JSON to render the UI; a browser may receive HTML; a reporting system needs data filtered by currency; an admin system wants to update product information. All parties are talking about **one product**, yet they do not necessarily receive the same byte stream or the same format.
 
-HTTP giúp phân tách ba khái niệm:
+HTTP helps separate three concepts:
 
-1. **Resource (tài nguyên):** đối tượng hoặc khái niệm mà ứng dụng muốn định danh và tương tác, như sản phẩm `P-42`, đơn hàng `O-900`, tập hợp sản phẩm hoặc trạng thái một công việc.
-2. **Representation (biểu diễn dữ liệu):** thông tin được truyền qua HTTP nhằm mô tả trạng thái của tài nguyên, ví dụ JSON của sản phẩm tại một thời điểm, HTML của trang sản phẩm, hoặc ảnh minh họa.
-3. **URI/URL (địa chỉ định danh hoặc truy cập):** cách xác định tài nguyên đích và cách truy cập tài nguyên; HTTP sử dụng URI và các thành phần tương ứng để tạo request.
+1. **Resource:** the object or concept an application wants to identify and interact with, such as product `P-42`, order `O-900`, a collection of products, or the status of a job.
+2. **Representation:** the information transferred over HTTP to describe the state of a resource, such as product JSON at a given time, the HTML of a product page, or an illustration image.
+3. **URI/URL (identifying or access address):** the way to identify the target resource and how to access it; HTTP uses URIs and their corresponding components to build requests.
 
-Trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**, nắm chắc ba khái niệm này giúp đọc đúng URL, method, header và body; đồng thời giải thích vì sao cache, redirect, content negotiation và status code lại ảnh hưởng đến việc client nhìn thấy dữ liệu gì.
+In the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module, mastering these three concepts helps you accurately read URLs, methods, headers, and bodies, while explaining why caching, redirects, content negotiation, and status codes affect what data the client sees.
 
-> Một resource không phải một file JSON. JSON chỉ là **một representation** của resource tại thời điểm và trong ngữ cảnh nhất định. Tương tự, URL là cách định danh hoặc truy cập; bản thân chuỗi URL không phải nội dung tài nguyên.
+> A resource is not a JSON file. JSON is only **one representation** of a resource at a specific point in time and context. Similarly, a URL is a way to identify or access; the URL string itself is not the resource's content.
 
-### Một tài nguyên, nhiều biểu diễn
+### One Resource, Multiple Representations
 
 ```mermaid
 flowchart LR
-    U["URI: /v1/products/P-42"] --> R["Resource: sản phẩm P-42"]
-    R --> J["JSON: dữ liệu cho ứng dụng"]
-    R --> H["HTML: trang hiển thị"]
-    R --> L["Biến thể ngôn ngữ / tiền tệ"]
-    R --> M["Metadata: ETag, thời gian sửa đổi"]
+    U["URI: /v1/products/P-42"] --> R["Resource: product P-42"]
+    R --> J["JSON: data for apps"]
+    R --> H["HTML: display page"]
+    R --> L["Language / currency variants"]
+    R --> M["Metadata: ETag, modification time"]
 ```
 
-Sơ đồ là mô hình tư duy: server không nhất thiết lưu một bản JSON, một bản HTML và một bản cho mỗi ngôn ngữ. Server có thể **tạo representation khi nhận request** từ cơ sở dữ liệu hoặc hệ thống khác. Cùng URI có thể mang các representation khác nhau theo thỏa thuận giao thức và hợp đồng API.
+The diagram is a mental model: the server does not necessarily store one JSON copy, one HTML copy, and one copy per language. The server can **generate representations upon receiving a request** from a database or another system. The same URI can carry different representations according to protocol negotiation and the API contract.
 
-## 2. Resource là gì và không phải là gì?
+## 2. What Is a Resource and What Is It Not?
 
-Resource là bất cứ thứ gì có thể được định danh trong mô hình tài nguyên của hệ thống. Nó không bắt buộc là một hàng trong cơ sở dữ liệu, một file trên đĩa hay một đối tượng Java.
+A resource is anything that can be identified in the system's resource model. It is not required to be a database row, a file on disk, or a Java object.
 
-| Resource | URI minh họa | Điều URI định danh |
+| Resource | Illustrative URI | What the URI identifies |
 |---|---|---|
-| Một sản phẩm | `/v1/products/P-42` | Sản phẩm có mã `P-42` |
-| Tập hợp sản phẩm | `/v1/products` | Danh sách/tập hợp có thể truy vấn |
-| Một đơn hàng | `/v1/orders/O-900` | Đơn hàng cụ thể |
-| Tập hợp đơn của khách | `/v1/customers/C-7/orders` | Quan hệ đơn hàng thuộc khách `C-7` |
-| Tệp báo cáo đã tạo | `/v1/reports/R-8/download` | Tài nguyên nội dung tải về theo hợp đồng |
-| Trạng thái tác vụ dài | `/v1/jobs/J-11` | Tài nguyên thể hiện tiến độ công việc |
+| A single product | `/v1/products/P-42` | Product with code `P-42` |
+| Collection of products | `/v1/products` | Queryable list/collection |
+| A single order | `/v1/orders/O-900` | Specific order |
+| Customer's collection of orders | `/v1/customers/C-7/orders` | Order relationship belonging to customer `C-7` |
+| Generated report file | `/v1/reports/R-8/download` | Downloadable content resource per contract |
+| Long-running job status | `/v1/jobs/J-11` | Resource representing job progress |
 
-Trong ví dụ sản phẩm, trạng thái nghiệp vụ có thể gồm mã hàng, tên, giá, tồn kho, phân loại, thuộc tính, ngày cập nhật. Server có thể tính giá cuối cùng bằng cách gọi dịch vụ khuyến mãi hoặc tiền tệ. **Resource là khái niệm trong hợp đồng**, không ép buộc một cách cài đặt lưu trữ cụ thể.
+In the product example, business state may include item code, name, price, stock, category, attributes, and update date. The server may compute the final price by calling a promotions or currency service. **A resource is a concept in the contract**, not enforcing any specific storage implementation.
 
-Mặt khác, một URL API như `/v1/search` cũng có thể định danh một tài nguyên phục vụ truy vấn; không phải endpoint nào cũng đại diện cho “một bản ghi”. Cách đặt đường dẫn và method nên phản ánh ngữ nghĩa mà API công bố.
+On the other hand, an API URL like `/v1/search` can also identify a resource serving queries; not every endpoint represents "a single record". Path naming and methods should reflect the semantics published by the API.
 
-### Phân biệt resource với đối tượng lưu trữ
+### Distinguishing a Resource from a Storage Object
 
-Giả sử server lưu sản phẩm trong bảng `product` và tồn kho trong bảng `inventory`. HTTP client không nên phụ thuộc vào việc server có bao nhiêu bảng, tên bảng là gì, hoặc service dùng Java hay ngôn ngữ khác. Server có thể đổi cấu trúc dữ liệu nội bộ nhưng vẫn trả một representation tương thích:
+Suppose the server stores products in a `product` table and stock in an `inventory` table. An HTTP client should not depend on how many tables the server has, what the table names are, or whether the service uses Java or another language. The server can change its internal data structures while still returning a compatible representation:
 
 ```json
 {
@@ -58,15 +58,15 @@ Giả sử server lưu sản phẩm trong bảng `product` và tồn kho trong b
 }
 ```
 
-JSON trên chỉ là **một ảnh chụp trạng thái có chọn lọc**. Nó không nhất thiết bộc lộ toàn bộ dữ liệu server biết về sản phẩm; những trường nhạy cảm hoặc chỉ dùng nội bộ không nên xuất hiện trong representation trả cho khách hàng.
+The JSON above is only **a selective state snapshot**. It does not necessarily expose everything the server knows about the product; sensitive or internal-only fields should not appear in representations returned to clients.
 
-## 3. Representation: trạng thái, định dạng và metadata
+## 3. Representation: State, Format, and Metadata
 
-Một representation thường được hiểu gồm **nội dung (representation data)** và **metadata** diễn giải nội dung đó. Trong HTTP, body mang dữ liệu biểu diễn; các header như `Content-Type`, `Content-Language`, `Content-Encoding` mô tả cách giải mã và hiểu những byte ấy.
+A representation is commonly understood as consisting of **representation data** and **metadata** explaining how to interpret that content. In HTTP, the body carries the representation data; headers such as `Content-Type`, `Content-Language`, and `Content-Encoding` describe how to decode and understand those bytes.
 
-Ví dụ cùng tài nguyên `/v1/products/P-42` có thể được trả dưới hai dạng, nếu server hỗ trợ:
+For example, the same resource `/v1/products/P-42` can be returned in two forms if the server supports it:
 
-**Dạng JSON cho ứng dụng:**
+**JSON form for applications:**
 
 ```http
 HTTP/1.1 200 OK
@@ -76,7 +76,7 @@ Content-Language: vi
 {"id":"P-42","name":"So tay A5","price":120000,"currency":"VND"}
 ```
 
-**Dạng HTML cho trình duyệt:**
+**HTML form for browsers:**
 
 ```http
 HTTP/1.1 200 OK
@@ -89,46 +89,46 @@ Content-Language: vi
 </html>
 ```
 
-Đây là **hai representation minh họa**, không phải hai resource chỉ vì body khác nhau. Việc server có trả cả hai dạng tại cùng URI hay sử dụng URI riêng là lựa chọn thiết kế API; client phải dựa trên hợp đồng và phản hồi thực tế.
+These are **two illustrative representations**, not two resources simply because the bodies differ. Whether the server returns both forms at the same URI or uses separate URIs is an API design choice; the client must rely on the contract and actual responses.
 
-**Chú ý về byte và ký tự:** HTML có chữ tiếng Việt thường được mã hóa UTF-8; một ký tự có dấu có thể chiếm nhiều byte. Khi `Content-Length` xuất hiện, giá trị tính bằng **byte**, không phải số ký tự hiển thị. Trong những ví dụ HTTP rút gọn ở bài này, các header đóng khung body có thể được lược bỏ để tập trung vào ngữ nghĩa.
+**Note on bytes and characters:** HTML containing Vietnamese text is usually UTF-8 encoded; an accented character can occupy multiple bytes. When `Content-Length` is present, its value is measured in **bytes**, not displayed characters. In the abbreviated HTTP examples in this lesson, body-framing headers may be omitted to focus on semantics.
 
-### Representation không nhất thiết là JSON
+### Representations Are Not Necessarily JSON
 
-| Media type | Nội dung thường gặp | Client cần xử lý |
+| Media type | Common content | Client handling needed |
 |---|---|---|
-| `application/json` | Dữ liệu đối tượng/danh sách API | Parse JSON và kiểm tra schema |
-| `text/html; charset=utf-8` | Trang HTML | Render hoặc phân tích HTML phù hợp |
-| `image/png` | Ảnh sản phẩm | Đọc như dữ liệu nhị phân |
-| `application/pdf` | Hóa đơn/tài liệu | Xem hoặc tải tệp PDF |
-| `text/csv` | Bảng xuất dữ liệu | Parse CSV theo hợp đồng định dạng |
-| `application/problem+json` | Biểu diễn lỗi có cấu trúc theo Problem Details | Đọc mã HTTP cùng các trường mô tả lỗi |
+| `application/json` | API object/list data | Parse JSON and validate schema |
+| `text/html; charset=utf-8` | HTML page | Render or parse HTML appropriately |
+| `image/png` | Product image | Read as binary data |
+| `application/pdf` | Invoice/document | View or download PDF file |
+| `text/csv` | Data export table | Parse CSV per format contract |
+| `application/problem+json` | Structured error representation per Problem Details | Read HTTP code along with error-description fields |
 
-Không thể kết luận body là JSON chỉ vì URL bắt đầu bằng `/api/` hoặc HTTP status là `200`. Hãy đọc `Content-Type`, hợp đồng API và schema.
+You cannot conclude the body is JSON merely because the URL starts with `/api/` or the HTTP status is `200`. Read `Content-Type`, the API contract, and the schema.
 
-## 4. URI, URL và các bộ phận của địa chỉ
+## 4. URI, URL, and the Parts of an Address
 
-**URI (Uniform Resource Identifier)** là khái niệm chung để định danh tài nguyên. **URL (Uniform Resource Locator)** là cách dùng URI để mô tả vị trí/cơ chế truy cập tài nguyên. Trong thực tế web và API, người ta thường gọi địa chỉ HTTPS là URL. Với HTTP, cả hai khái niệm đều hữu ích: URI là định danh, URL là địa chỉ client thường dùng để truy cập.
+**URI (Uniform Resource Identifier)** is the general concept for identifying a resource. **URL (Uniform Resource Locator)** is a way of using a URI to describe the location/access mechanism for a resource. In web and API practice, people commonly refer to HTTPS addresses as URLs. In HTTP, both concepts are useful: URI is the identifier, URL is the address clients typically use to access it.
 
-Xét URL giả định:
+Consider the hypothetical URL:
 
 ```text
 https://api.shop.example:443/v1/products/P-42?currency=VND&include=stock#specs
 ```
 
-| Phần | Giá trị | Ý nghĩa |
+| Part | Value | Meaning |
 |---|---|---|
-| **Scheme** | `https` | Giao thức/cơ chế truy cập qua HTTPS |
-| **Authority** | `api.shop.example:443` | Thông tin host và port |
-| **Host** | `api.shop.example` | Tên miền của server/gateway |
-| **Port** | `443` | Cổng kết nối, mặc định của HTTPS |
-| **Path** | `/v1/products/P-42` | Phần định danh đích trong API |
-| **Query** | `currency=VND&include=stock` | Tham số truy vấn theo quy ước endpoint |
-| **Fragment** | `specs` | Tham chiếu phía client đến một phần của tài nguyên |
+| **Scheme** | `https` | Protocol/access mechanism via HTTPS |
+| **Authority** | `api.shop.example:443` | Host and port information |
+| **Host** | `api.shop.example` | Domain name of the server/gateway |
+| **Port** | `443` | Connection port, default for HTTPS |
+| **Path** | `/v1/products/P-42` | Target identifier portion in the API |
+| **Query** | `currency=VND&include=stock` | Query parameters per endpoint convention |
+| **Fragment** | `specs` | Client-side reference to a portion of the resource |
 
-**Fragment `#specs` không được gửi trong HTTP request.** Browser dùng fragment, chẳng hạn để cuộn đến mục thông số; server nhận phần URI đích **không có fragment**. Cũng lưu ý `?` và `#` là dấu phân cách cấu trúc; thứ tự và cách mã hóa các ký tự trong path/query có thể làm thay đổi ý nghĩa URI.
+**The fragment `#specs` is not sent in the HTTP request.** Browsers use fragments, for instance to scroll to a specifications section; the server receives the target URI **without the fragment**. Also note that `?` and `#` are structural delimiters; the ordering and character encoding in path/query can alter the URI's meaning.
 
-Client có thể gửi request HTTP/1.1 đến origin với:
+The client can send an HTTP/1.1 request to origin with:
 
 ```http
 GET /v1/products/P-42?currency=VND&include=stock HTTP/1.1
@@ -137,79 +137,79 @@ Accept: application/json
 
 ```
 
-URI tuyệt đối dùng để chọn origin và kết nối, nhưng **request target** trong ví dụ origin-form ở HTTP/1.1 chỉ chứa path và query; host nằm ở `Host`. Khi dùng forward proxy, `CONNECT` hay HTTP/2/3, cách biểu diễn thông tin đích có khác. Ở HTTP/2/3, các pseudo-header như `:method`, `:scheme`, `:authority`, `:path` thay vai trò của request line văn bản.
+The absolute URI is used to select the origin and connect, but the **request target** in the HTTP/1.1 origin-form example contains only the path and query; the host sits in `Host`. When using a forward proxy, `CONNECT`, or HTTP/2/3, how target info is represented differs. In HTTP/2/3, pseudo-headers such as `:method`, `:scheme`, `:authority`, and `:path` take the place of the text request line.
 
-### URI tương đối và URI tuyệt đối
+### Relative URIs and Absolute URIs
 
-Các đường dẫn như `/v1/products/P-42` là **URI reference tương đối** so với base URL/origin thích hợp. Header `Location` cũng có thể chứa URI tương đối:
+Paths like `/v1/products/P-42` are **relative URI references** against the appropriate base URL/origin. The `Location` header can also contain a relative URI:
 
 ```http
 HTTP/1.1 201 Created
 Location: /v1/orders/O-900
 ```
 
-Client giải quyết tham chiếu này dựa trên URI của request tạo ra response. Không nên tự ghép chuỗi bằng cách cắt tiền tố tùy tiện; hãy dùng thư viện URI hỗ trợ resolve tương đối và chuẩn hóa theo quy tắc phù hợp.
+The client resolves this reference based on the URI of the request that produced the response. Do not manually concatenate strings by arbitrarily trimming prefixes; use a URI library that supports relative resolution and normalization per the proper rules.
 
-## 5. Path, query và định danh tài nguyên: thiết kế cho dễ hiểu
+## 5. Path, Query, and Resource Identification: Designing for Clarity
 
-Hai URI đều có thể hợp lệ nhưng thường mang các vai trò khác nhau:
+Both URIs can be valid, yet usually serve different roles:
 
-- `/v1/products/P-42`: đường dẫn đến **một sản phẩm** có định danh cụ thể.
-- `/v1/products?category=notebook&page=2`: truy vấn **tập hợp sản phẩm** với bộ lọc và phân trang.
+- `/v1/products/P-42`: path to **a single product** with a specific identifier.
+- `/v1/products?category=notebook&page=2`: querying a **collection of products** with filters and pagination.
 
-Đây là quy ước thiết kế API hữu ích, **không phải luật cứng của HTTP**. HTTP không tự hiểu `P-42` là ID hay `page=2` là phân trang; server và hợp đồng API quyết định điều đó.
+These are useful API design conventions, **not rigid HTTP rules**. HTTP does not inherently understand that `P-42` is an ID or `page=2` is pagination; the server and API contract decide that.
 
-| Cách đặt URI | Ví dụ | Lưu ý |
+| URI pattern | Example | Note |
 |---|---|---|
-| Một resource cụ thể | `/v1/products/P-42` | Sử dụng định danh ổn định nếu có thể |
-| Tập hợp resource | `/v1/products` | Có thể `GET` để liệt kê, `POST` để gửi yêu cầu tạo theo API |
-| Lọc/tìm kiếm | `/v1/products?category=books` | Rõ tên và nghĩa tham số |
-| Phân trang | `/v1/products?page=3&size=20` | Quy tắc số trang/kích thước do API quy định |
-| Sắp xếp | `/v1/products?sort=price&order=asc` | Có thể ảnh hưởng thứ tự dữ liệu |
-| Resource liên quan | `/v1/products/P-42/reviews` | Quan hệ có ý nghĩa trong mô hình tài nguyên |
+| Specific resource | `/v1/products/P-42` | Use stable identifiers where possible |
+| Resource collection | `/v1/products` | Can `GET` to list, `POST` to submit a creation request per API |
+| Filtering/search | `/v1/products?category=books` | Clear parameter names and meanings |
+| Pagination | `/v1/products?page=3&size=20` | Page number/size rules defined by API |
+| Sorting | `/v1/products?sort=price&order=asc` | Can affect data ordering |
+| Related resources | `/v1/products/P-42/reviews` | Meaningful relationship in the resource model |
 
-Giữ URI có thể được lưu và chia sẻ ổn định giúp liên kết, cache, log, giám sát và client đơn giản hơn. Không nên để client phải suy ra URI từ tên hiển thị: tên sản phẩm có thể thay đổi, chứa ký tự đặc biệt hoặc trùng nhau.
+Keeping URIs stable so they can be saved and shared simplifies linking, caching, logging, monitoring, and clients. Avoid requiring clients to derive URIs from display names: product names can change, contain special characters, or collide.
 
-### Mã hóa ký tự đặc biệt (percent-encoding)
+### Encoding Special Characters (Percent-Encoding)
 
-Khi dữ liệu động đi vào URI, ký tự cần được mã hóa theo **vị trí sử dụng**. Ví dụ khoảng trắng trong path có thể xuất hiện dưới dạng `%20`. Dấu `&`, `?`, `#`, `/` có vai trò phân cách trong các vùng URI; nếu là một phần của giá trị dữ liệu, phải được encode đúng cách.
+When dynamic data goes into a URI, characters must be encoded according to **where they are used**. For example, a space in a path may appear as `%20`. Characters `&`, `?`, `#`, and `/` act as delimiters in URI regions; if they are part of a data value, they must be properly encoded.
 
-Không dùng:
+Do not use:
 
 ```text
 /v1/products/Brand A/Notebook #2
 ```
 
-như một đường dẫn tự ghép trực tiếp. Dấu cách, `/` và `#` có thể làm thay đổi cách phân tích URI. Sử dụng thư viện tạo URI và encode **từng path segment hoặc từng query parameter** thay vì encode cả URI như một chuỗi duy nhất. Đồng thời không tự giải mã lặp nhiều lần vì có thể tạo mơ hồ khi routing.
+as a directly concatenated path. Spaces, `/`, and `#` can alter how the URI is parsed. Use a URI builder library and encode **each path segment or each query parameter individually** rather than encoding the entire URI as one string. At the same time, avoid decoding multiple times, as that can create routing ambiguity.
 
-Các tham số query có thể có giá trị lặp (ví dụ `tag=blue&tag=large`) hoặc thứ tự mang ý nghĩa theo API. Không nên giả định mọi server đều diễn giải query giống nhau hoặc coi mọi URI sau khi sắp xếp tham số là tương đương.
+Query parameters can have repeated values (e.g., `tag=blue&tag=large`) or ordering that carries meaning per the API. Do not assume every server interprets queries identically or treats every URI after sorting parameters as equivalent.
 
-### Không đặt thông tin bí mật trong URL
+### Never Put Secrets in URLs
 
-URI có thể được lưu trong lịch sử trình duyệt, log proxy, công cụ giám sát, analytics hoặc các liên kết chia sẻ. Vì vậy tránh để mật khẩu, access token, số thẻ hay dữ liệu nhạy cảm trong path/query. Dùng header xác thực và thiết kế body/bảo mật phù hợp, đồng thời kiểm soát log và quyền truy cập.
+URIs can be stored in browser history, proxy logs, monitoring tools, analytics, or shared links. Therefore, avoid putting passwords, access tokens, card numbers, or sensitive data in the path/query. Use authentication headers and appropriate body/security design while controlling logs and access permissions.
 
-## 6. Method nói client muốn làm gì với resource
+## 6. Methods Tell What the Client Wants to Do with the Resource
 
-URL/URI xác định **đích**; method mô tả **ý định** của request. Cùng một URI có thể hỗ trợ nhiều method:
+The URL/URI identifies the **target**; the method describes the **intent** of the request. The same URI can support multiple methods:
 
-| Method | Ví dụ | Ngữ nghĩa thường dùng |
+| Method | Example | Typical semantics |
 |---|---|---|
-| `GET` | `GET /v1/products/P-42` | Lấy một representation hiện tại của sản phẩm |
-| `HEAD` | `HEAD /v1/products/P-42` | Lấy thông tin về response giống `GET` nhưng không nhận body |
-| `POST` | `POST /v1/products` | Gửi dữ liệu để collection xử lý, thường tạo resource mới |
-| `PUT` | `PUT /v1/products/P-42` | Tạo/thay thế trạng thái tài nguyên đích theo hợp đồng |
-| `PATCH` | `PATCH /v1/products/P-42` | Yêu cầu sửa một phần trạng thái; kiểu patch do media type/hợp đồng quy định |
-| `DELETE` | `DELETE /v1/products/P-42` | Yêu cầu loại bỏ association/trạng thái resource |
+| `GET` | `GET /v1/products/P-42` | Retrieve a current representation of the product |
+| `HEAD` | `HEAD /v1/products/P-42` | Retrieve response metadata like `GET` without receiving a body |
+| `POST` | `POST /v1/products` | Submit data for the collection to process, commonly creating a new resource |
+| `PUT` | `PUT /v1/products/P-42` | Create/replace the target resource's state per contract |
+| `PATCH` | `PATCH /v1/products/P-42` | Request partial state modification; patch format defined by media type/contract |
+| `DELETE` | `DELETE /v1/products/P-42` | Request removal of resource association/state |
 
-**Safe** là tính chất của `GET` và `HEAD`: chúng không yêu cầu tác động nghiệp vụ thay đổi trạng thái. **Idempotent** là tính chất của `GET`, `HEAD`, `PUT`, `DELETE`: gửi lặp cùng yêu cầu có tác động mong muốn tương đương gửi một lần. `POST` và `PATCH` không được mặc định idempotent.
+**Safe** is a property of `GET` and `HEAD`: they do not request a business state-changing effect. **Idempotent** is a property of `GET`, `HEAD`, `PUT`, and `DELETE`: sending the same request repeatedly has an intended effect equivalent to sending it once. `POST` and `PATCH` are not idempotent by default.
 
-Ví dụ một `DELETE` đầu tiên có thể trả `204`, lần sau trả `404` khi tài nguyên không còn tồn tại: **status khác nhau vẫn có thể idempotent**. Không được suy ra mọi lời gọi `POST` đều an toàn để retry khi chưa có cơ chế chống lặp.
+For example, the first `DELETE` may return `204`, and the next may return `404` when the resource no longer exists: **different statuses can still be idempotent**. Never assume any `POST` call is safe to retry without a deduplication mechanism.
 
-Server phải quyết định method nào hỗ trợ cho URI cụ thể; gọi method không cho phép có thể nhận `405 Method Not Allowed` với header `Allow` liệt kê phương thức khả dụng.
+The server must decide which methods are supported for a specific URI; calling a disallowed method may return `405 Method Not Allowed` with an `Allow` header listing available methods.
 
-## 7. Content negotiation: cùng resource, chọn representation phù hợp
+## 7. Content Negotiation: Same Resource, Choosing a Suitable Representation
 
-HTTP có cơ chế **content negotiation** để client cho biết loại representation mong muốn. Ví dụ:
+HTTP provides **content negotiation** so the client can indicate its desired representation type. Example:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -220,13 +220,13 @@ Accept-Encoding: gzip, br
 
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `Accept`: client ưu tiên representation theo media type `application/json`.
-- `Accept-Language`: client thích nội dung tiếng Việt; đây thường là **ưu tiên**, không phải cam kết server bắt buộc đáp ứng.
-- `Accept-Encoding`: client chấp nhận các cách mã hóa nội dung như `gzip`, `br`.
+- `Accept`: the client prefers a representation with media type `application/json`.
+- `Accept-Language`: the client prefers Vietnamese content; this is usually a **preference**, not a guarantee the server must fulfill.
+- `Accept-Encoding`: the client accepts content encodings such as `gzip` and `br`.
 
-Response có thể là:
+The response may be:
 
 ```http
 HTTP/1.1 200 OK
@@ -235,30 +235,30 @@ Content-Language: vi
 Content-Encoding: gzip
 Vary: Accept, Accept-Language, Accept-Encoding
 
-[body JSON đã được nén gzip]
+[gzip-compressed JSON body]
 ```
 
-Body thực tế khi `Content-Encoding: gzip` là **dữ liệu nén nhị phân**, không phải nguyên dòng chữ placeholder trên dây truyền. HTTP client thường tự giải nén trước khi chuyển dữ liệu cho ứng dụng, tùy cấu hình. `Content-Type` vẫn mô tả media type nội dung sau khi giải mã content coding tương ứng.
+The actual body when `Content-Encoding: gzip` is used is **binary compressed data**, not the literal placeholder text on the wire. HTTP clients usually decompress it automatically before handing data to the application, depending on configuration. `Content-Type` still describes the media type of the content after decoding the corresponding content coding.
 
-`Vary` cho cache biết những request header nào có thể ảnh hưởng đến representation được chọn. Nếu response có `Vary: Accept-Language`, cache phải xét giá trị `Accept-Language` của request trước khi dùng lại response cho request khác. Không thêm `Vary` một cách tùy tiện nếu server không thực sự chọn representation theo header đó, vì điều này làm giảm hiệu quả cache.
+`Vary` tells caches which request headers can influence the chosen representation. If a response includes `Vary: Accept-Language`, caches must check a request's `Accept-Language` value before reusing a cached response for another request. Do not add `Vary` arbitrarily if the server does not actually vary representation selection by that header, as doing so reduces cache effectiveness.
 
-### Hỗ trợ định dạng và lỗi thương lượng
+### Format Support and Negotiation Errors
 
-| Tình huống | Kết quả có thể xảy ra |
+| Scenario | Possible outcome |
 |---|---|
-| Client muốn JSON và server hỗ trợ | `200 OK` với `Content-Type: application/json` |
-| Client muốn XML nhưng server không có representation được chấp nhận | `406 Not Acceptable` có thể phù hợp |
-| Client gửi body dạng `text/plain`, server chỉ nhận `application/json` | `415 Unsupported Media Type` |
-| Client không gửi `Accept` | Server tự lựa chọn representation theo hợp đồng/default |
-| Resource không tồn tại | `404 Not Found`, không liên quan trực tiếp đến việc chọn media type |
+| Client wants JSON and server supports it | `200 OK` with `Content-Type: application/json` |
+| Client wants XML but server has no acceptable representation | `406 Not Acceptable` may be appropriate |
+| Client sends a `text/plain` body, server only accepts `application/json` | `415 Unsupported Media Type` |
+| Client omits `Accept` | Server chooses a representation per contract/default |
+| Resource does not exist | `404 Not Found`, not directly related to media type selection |
 
-Phân biệt quan trọng: **`Accept` mô tả kiểu phản hồi mong muốn**, còn **`Content-Type` mô tả body của chính thông điệp đang được gửi**. Một request `POST` có thể gửi ảnh `image/png` và nhận response JSON `application/json`.
+Key distinction: **`Accept` describes the desired response type**, whereas **`Content-Type` describes the body of the message currently being sent**. A `POST` request can send an `image/png` image and receive an `application/json` response.
 
-## 8. Representation thay đổi theo thời điểm: ETag và xác thực cache
+## 8. Representations Change Over Time: ETag and Cache Revalidation
 
-Resource sản phẩm `P-42` có thể giữ nguyên URI trong nhiều năm, nhưng representation thay đổi khi giá, tên hoặc số lượng tồn kho thay đổi. Nếu client cứ tải lại toàn bộ JSON, hệ thống tốn thêm băng thông và xử lý.
+The product `P-42` resource may keep the same URI for years, yet its representation changes whenever price, name, or stock changes. If clients keep re-downloading the entire JSON, the system wastes bandwidth and processing.
 
-HTTP cho phép server gửi **validator** đại diện cho một representation đã chọn, thường là `ETag` hoặc `Last-Modified`. Ví dụ:
+HTTP lets the server send a **validator** representing a selected representation, typically `ETag` or `Last-Modified`. Example:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -276,7 +276,7 @@ ETag: "p42-json-v7"
 {"id":"P-42","price":120000,"available":5}
 ```
 
-Client/cache giữ body cùng metadata. Khi cần xác thực lại, nó gửi:
+The client/cache stores the body along with metadata. When needing to revalidate, it sends:
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -286,7 +286,7 @@ If-None-Match: "p42-json-v7"
 
 ```
 
-Nếu representation được chọn vẫn tương ứng với ETag đã lưu, server có thể trả:
+If the selected representation still corresponds to the stored ETag, the server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -295,31 +295,31 @@ Cache-Control: private, max-age=60
 
 ```
 
-**`304 Not Modified` không có response body.** Client/cache dùng lại body đã lưu, đồng thời cập nhật các metadata cache phù hợp từ response `304`. Nếu resource hoặc representation đã thay đổi, server có thể trả `200 OK` và bản JSON mới.
+**`304 Not Modified` has no response body.** The client/cache reuses the stored body while updating appropriate cache metadata from the `304` response. If the resource or representation changed, the server may return `200 OK` with the new JSON.
 
-### Cache policy khác nhau ở điểm nào?
+### How Do Cache Policies Differ?
 
-| Header/chỉ thị | Hiểu đúng |
+| Header/directive | Correct understanding |
 |---|---|
-| `Cache-Control: max-age=60` | Cho biết thời gian có thể xem representation là fresh theo quy tắc cache |
-| `private` | Chỉ cache riêng tư được phép lưu; shared cache không được lưu response |
-| `public` | Cho phép shared cache lưu response khi các điều kiện cache khác được đáp ứng |
-| `no-cache` | Có thể lưu nhưng phải xác thực với origin trước khi dùng lại |
-| `no-store` | Yêu cầu cache không lưu request/response theo chính sách |
-| `ETag` | Validator cho representation |
-| `If-None-Match` | Điều kiện kiểm tra client gửi để có thể nhận `304` hoặc phản hồi thích hợp |
+| `Cache-Control: max-age=60` | Indicates how long the representation may be considered fresh under caching rules |
+| `private` | Only private caches may store; shared caches must not store the response |
+| `public` | Allows shared caches to store the response when other cache conditions are met |
+| `no-cache` | May be stored, but must revalidate with origin before reuse |
+| `no-store` | Instructs caches not to store request/response per policy |
+| `ETag` | Validator for the representation |
+| `If-None-Match` | Condition sent by the client to potentially receive `304` or an appropriate response |
 
-Đừng nhầm “đã đọc được `available: 5`” với “được giữ chắc 5 sản phẩm”. Số lượng tồn kho có thể đổi ngay sau response. Cache giúp truy vấn hiệu quả, **không thay thế kiểm tra trạng thái tại thời điểm tạo đơn**.
+Do not confuse "read `available: 5`" with "5 items are guaranteed held". Stock quantity can change immediately after the response. Caching makes queries efficient, **and does not replace checking state at order-creation time**.
 
-### Strong và weak ETag
+### Strong and Weak ETags
 
-Một ETag dạng `"p42-json-v7"` là **strong validator** theo cú pháp. Dạng `W/"p42-json-v7"` là **weak validator**, cho phép khẳng định tương đương ngữ nghĩa trong những bối cảnh phù hợp dù byte biểu diễn có thể khác. Không lấy phiên bản giá/tồn kho tự đặt làm ETag một cách máy móc nếu nó không phản ánh đúng representation và các biến thể của response.
+An ETag like `"p42-json-v7"` is syntactically a **strong validator**. A form like `W/"p42-json-v7"` is a **weak validator**, asserting semantic equivalence in appropriate contexts even though representation bytes may differ. Do not mechanically reuse a custom price/stock version as an ETag if it does not accurately reflect the representation and response variants.
 
-## 9. Cập nhật resource an toàn: tránh ghi đè thay đổi của người khác
+## 9. Updating Resources Safely: Avoiding Overwriting Others' Changes
 
-ETag không chỉ dùng cho cache. Trong một hệ thống nhiều người cùng sửa, client có thể áp dụng **conditional request** để tránh ghi đè một phiên bản đã bị người khác thay đổi.
+ETag is not only for caching. In a multi-editor system, clients can apply **conditional requests** to avoid overwriting a version that someone else modified.
 
-Ví dụ người quản trị đọc representation sản phẩm và nhận:
+For example, an admin reads the product representation and receives:
 
 ```http
 HTTP/1.1 200 OK
@@ -329,7 +329,7 @@ ETag: "p42-json-v7"
 {"id":"P-42","name":"Notebook A5","price":120000}
 ```
 
-Sau đó client muốn cập nhật toàn bộ representation theo hợp đồng `PUT`:
+Then the client wants to update the entire representation under the `PUT` contract:
 
 ```http
 PUT /v1/products/P-42 HTTP/1.1
@@ -341,7 +341,7 @@ If-Match: "p42-json-v7"
 {"id":"P-42","name":"Notebook A5","price":125000}
 ```
 
-`If-Match` yêu cầu server chỉ thực hiện thao tác nếu representation mục tiêu còn thỏa điều kiện validator. Nếu có người khác đã sửa sản phẩm khiến ETag không còn khớp, server có thể trả:
+`If-Match` asks the server to execute the operation only if the target representation still satisfies the validator condition. If someone else modified the product so the ETag no longer matches, the server may return:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -350,39 +350,39 @@ Content-Type: application/problem+json
 {"title":"Precondition Failed","status":412,"detail":"Resource has changed"}
 ```
 
-Ứng dụng nên tải bản mới, cho người dùng xem khác biệt rồi quyết định cách tiếp tục. Một API yêu cầu tất cả lời gọi cập nhật phải có điều kiện cũng có thể trả `428 Precondition Required` khi client không cung cấp `If-Match`.
+The application should fetch the new version, show the user the differences, and decide how to proceed. An API requiring all update calls to be conditional may also return `428 Precondition Required` when the client omits `If-Match`.
 
-**Điểm cần phân biệt:** `If-None-Match` trong `GET` thường giúp xác thực lại cache; `If-Match` ở thao tác ghi giúp bảo vệ khỏi *lost update*. Hai cơ chế đều dựa trên validator của representation nhưng phục vụ mục tiêu khác nhau. Với `If-Match`, server áp dụng **so khớp strong** theo quy tắc HTTP; một weak ETag không thay thế strong validator cho kiểu kiểm tra này.
+**Key distinction:** `If-None-Match` on `GET` typically helps revalidate a cache; `If-Match` on write operations helps protect against *lost updates*. Both mechanisms rely on representation validators, yet serve different goals. With `If-Match`, the server applies **strong comparison** per HTTP rules; a weak ETag does not substitute for a strong validator for this check.
 
-## 10. Status code cho biết kết quả tương tác với resource
+## 10. Status Codes Indicate the Result of Interacting with a Resource
 
-HTTP status thuộc về **response của một request**, không phải một thuộc tính cố định của resource.
+An HTTP status belongs to **a request's response**, not as a fixed property of the resource.
 
-| Status | Khi nào thường xuất hiện | Client cần suy luận |
+| Status | When it typically appears | What the client should infer |
 |---|---|---|
-| `200 OK` | `GET` thành công, response có representation | Đọc metadata và body |
-| `201 Created` | Tạo resource thành công | Xem `Location` nếu server trả |
-| `202 Accepted` | Đã tiếp nhận công việc, chưa chắc xong | Theo dõi trạng thái tác vụ |
-| `204 No Content` | Thành công nhưng không có body | Không cố parse JSON |
-| `301` / `308` | Chuyển URI lâu dài | Cân nhắc địa chỉ mới và chính sách redirect |
-| `302` / `307` | Chuyển URI tạm thời | Xử lý chuyển đích đúng phương thức |
-| `304 Not Modified` | Validator của cache còn phù hợp | Dùng lại representation đã lưu |
-| `400 Bad Request` | Request không hợp lệ | Sửa request |
-| `401 Unauthorized` / `403 Forbidden` | Thiếu xác thực hợp lệ / không có quyền | Xử lý đăng nhập và quyền truy cập |
-| `404 Not Found` | Không tìm thấy tài nguyên theo chính sách server | Không mặc định resource luôn tồn tại |
-| `405 Method Not Allowed` | Tài nguyên không cho phép method | Kiểm tra `Allow` và hợp đồng |
-| `406 Not Acceptable` | Không chọn được representation mà client chấp nhận | Điều chỉnh `Accept` |
-| `409 Conflict` | Xung đột trạng thái nghiệp vụ | Làm mới dữ liệu, giải quyết xung đột |
-| `412 Precondition Failed` | Điều kiện request không đạt | Tải representation mới trước khi sửa |
-| `415 Unsupported Media Type` | Không chấp nhận kiểu body gửi lên | Sửa `Content-Type`/payload |
-| `429 Too Many Requests` | Vượt giới hạn tần suất | Giảm tốc độ, tuân thủ `Retry-After` nếu có |
-| `500` / `502` / `503` / `504` | Lỗi server hoặc hệ thống trung gian | Ghi nhận, cân nhắc retry an toàn |
+| `200 OK` | `GET` succeeds, response has representation | Read metadata and body |
+| `201 Created` | Resource created successfully | Check `Location` if returned by server |
+| `202 Accepted` | Work accepted, not necessarily finished | Track job status |
+| `204 No Content` | Success with no body | Do not try to parse JSON |
+| `301` / `308` | Permanent URI move | Note new address and redirect policy |
+| `302` / `307` | Temporary URI move | Handle redirection with proper method |
+| `304 Not Modified` | Cache validator still matches | Reuse stored representation |
+| `400 Bad Request` | Invalid request | Fix request |
+| `401 Unauthorized` / `403 Forbidden` | Missing valid auth / lacking permission | Handle login and access rights |
+| `404 Not Found` | Resource not found per server policy | Do not assume resource always exists |
+| `405 Method Not Allowed` | Resource disallows the method | Check `Allow` and contract |
+| `406 Not Acceptable` | Cannot select a representation client accepts | Adjust `Accept` |
+| `409 Conflict` | Business state conflict | Refresh data, resolve conflict |
+| `412 Precondition Failed` | Request condition not met | Fetch new representation before editing |
+| `415 Unsupported Media Type` | Submitted body type not accepted | Fix `Content-Type`/payload |
+| `429 Too Many Requests` | Rate limit exceeded | Slow down, respect `Retry-After` if present |
+| `500` / `502` / `503` / `504` | Server or intermediary error | Log, consider safe retry |
 
-Một request có thể thất bại **trước khi nhận HTTP response**, ví dụ DNS lỗi, TLS handshake thất bại hoặc mất mạng. Khi đó client **không có status HTTP** để diễn giải; thông báo “timeout” của thư viện không tự tương đương với `504 Gateway Timeout`. Nếu request ghi dữ liệu đã đến server nhưng response bị mất, kết quả nghiệp vụ có thể chưa rõ; cần khả năng tra cứu hoặc cơ chế idempotency, không retry mù quáng.
+A request can fail **before receiving an HTTP response**, e.g., DNS failure, failed TLS handshake, or network loss. Then the client has **no HTTP status** to interpret; a library's "timeout" message is not automatically equivalent to `504 Gateway Timeout`. If a write request reached the server but the response was lost, the business outcome may be unknown; lookup capability or idempotency is required instead of blind retries.
 
-## 11. Redirect: resource đổi địa chỉ hay chỉ đổi nơi truy cập?
+## 11. Redirects: Did the Resource Move Address or Just Access Location?
 
-Giả sử địa chỉ sản phẩm cũ là `/v1/items/P-42` và server công bố URI mới `/v1/products/P-42`:
+Suppose the old product address is `/v1/items/P-42` and the server announces the new URI `/v1/products/P-42`:
 
 ```http
 GET /v1/items/P-42 HTTP/1.1
@@ -396,26 +396,26 @@ Location: https://api.shop.example/v1/products/P-42
 
 ```
 
-Response `308` thông báo chuyển hướng lâu dài, khi client theo redirect **giữ nguyên method và body**. Một số mã khác có ngữ nghĩa khác:
+A `308` response announces a permanent redirect where the client **preserves method and body** when following. Other codes have different semantics:
 
-- `301 Moved Permanently`: chuyển lâu dài; một số client theo hành vi lịch sử có thể đổi `POST` thành `GET`.
-- `302 Found`: chuyển tạm; một số client cũng có thể đổi `POST` thành `GET`.
-- `303 See Other`: lấy tài nguyên khác bằng `GET` (hoặc `HEAD` khi thích hợp); thường gặp sau một request xử lý xong.
-- `307 Temporary Redirect`: chuyển tạm nhưng **giữ method và body**.
-- `308 Permanent Redirect`: chuyển lâu dài và **giữ method và body**.
+- `301 Moved Permanently`: permanent move; some clients following historical behavior may change `POST` to `GET`.
+- `302 Found`: temporary move; some clients may also change `POST` to `GET`.
+- `303 See Other`: fetch another resource using `GET` (or `HEAD` when appropriate); often seen after a completed request.
+- `307 Temporary Redirect`: temporary move that **preserves method and body**.
+- `308 Permanent Redirect`: permanent move that **preserves method and body**.
 
-`304 Not Modified` cũng thuộc nhóm `3xx` nhưng **không phải redirect sang URI khác**.
+`304 Not Modified` is also in `3xx` yet **is not a redirect to another URI**.
 
-### Location khác Content-Location
+### Location vs. Content-Location
 
-- **`Location`** thường chỉ đến URI mới trong redirect hoặc URI của resource mới được tạo (ví dụ response `201`).
-- **`Content-Location`** xác định URI tương ứng với **representation chứa trong response**, khi server cung cấp thông tin đó. Nó **không phải lệnh bảo client điều hướng** và không có nghĩa giống `Location`.
+- **`Location`** typically points to the new URI in a redirect or the URI of a newly created resource (e.g., `201` response).
+- **`Content-Location`** identifies the URI corresponding to the **representation contained in the response**, when provided by the server. It **is not an instruction telling the client to navigate** and does not mean the same thing as `Location`.
 
-Không tự chuyển tiếp `Authorization` hoặc cookie nhạy cảm sang một host mới chỉ vì server trả `Location`. Với request ghi như `POST`, client phải hiểu thư viện có tự theo redirect không, có bảo toàn method/body không và request có nguy cơ bị thực thi nhiều lần không.
+Never automatically forward `Authorization` or sensitive cookies to a new host simply because the server returned `Location`. For write requests such as `POST`, the client must know whether the library automatically follows redirects, preserves method/body, and risks executing the request multiple times.
 
-## 12. Liên kết giữa resource: URI không nhất thiết do client tự đoán
+## 12. Links Between Resources: URIs Do Not Always Need to Be Guessed by Clients
 
-Trong nhiều API, response có thể trả URI của các resource liên quan. Ví dụ khi tạo đơn hàng:
+In many APIs, responses can return URIs of related resources. For example, when creating an order:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -435,13 +435,13 @@ Cache-Control: no-store
 {"id":"O-900","status":"pending_payment","links":{"self":"/v1/orders/O-900","payment":"/v1/orders/O-900/payment"}}
 ```
 
-Ở đây `links` là **quy ước schema minh họa** của API, không phải trường tự động được HTTP thêm vào. Client có thể dùng liên kết được server trả thay vì tự ghép mọi URL từ ID. Cách tiếp cận này giúp giảm phụ thuộc vào cấu trúc path khi API tiến hóa, với điều kiện hợp đồng API xác định ý nghĩa và cách sử dụng các liên kết.
+Here, `links` is an **illustrative schema convention** of the API, not a field automatically added by HTTP. Clients can use server-returned links instead of manually assembling every URL from IDs. This approach reduces coupling to path structures as the API evolves, provided the API contract defines the meaning and usage of those links.
 
-Một resource còn có thể thay đổi trạng thái mà không thay đổi URI, ví dụ `status` của đơn hàng từ `pending_payment` sang `paid`. Thông thường client đọc lại `GET /v1/orders/O-900` để lấy representation mới; chỉ dựa vào ID hay URL không thể suy ra trạng thái.
+A resource can also change state without changing its URI—for example, order `status` transitioning from `pending_payment` to `paid`. Typically the client re-reads `GET /v1/orders/O-900` to obtain the new representation; you cannot deduce state solely from an ID or URL.
 
-### Phân trang và tập hợp
+### Pagination and Collections
 
-Kết quả `GET /v1/products?page=2&size=20` thường đại diện cho **một representation của trang tập hợp**, chứ không phải bản thân tất cả sản phẩm. API có thể cung cấp liên kết tới trang kế tiếp theo schema:
+The result of `GET /v1/products?page=2&size=20` typically represents **a representation of a collection page**, not all products themselves. The API may provide a link to the next page per schema:
 
 ```json
 {
@@ -450,29 +450,29 @@ Kết quả `GET /v1/products?page=2&size=20` thường đại diện cho **mộ
 }
 ```
 
-Client nên theo quy tắc phân trang được công bố (hoặc URI `next`) và chú ý dữ liệu có thể đổi giữa các lượt đọc. Một số API dùng cursor thay vì số trang; HTTP không bắt buộc một kiểu phân trang cụ thể.
+Clients should follow the published pagination rules (or `next` URI) and note that data can change between reads. Some APIs use cursors instead of page numbers; HTTP does not mandate a specific pagination style.
 
-## 13. URL và representation liên quan đến bảo mật như thế nào?
+## 13. How Do URLs and Representations Relate to Security?
 
-Những rủi ro khi thiết kế API thường xuất hiện ngay tại ranh giới định danh và biểu diễn:
+API design risks frequently appear right at the boundary of identification and representation:
 
-| Vấn đề | Ví dụ sai | Cách xử lý phù hợp |
+| Issue | Bad example | Appropriate handling |
 |---|---|---|
-| Dùng URL như bằng chứng được phép truy cập | Ai biết `/orders/O-900` đều xem được đơn | Server phải xác thực và kiểm tra quyền **trên từng resource** |
-| Đưa bí mật vào path/query | `/profile?token=secret` | Gửi credential qua cơ chế được thiết kế và kiểm soát log |
-| Lộ dữ liệu nội bộ qua JSON | Response chứa giá nhập, thông tin người dùng không liên quan | Chỉ trả các field đúng phạm vi, theo quyền |
-| Lưu nhầm response cá nhân vào shared cache | `public` trên thông tin đơn hàng | Xác định `private`/`no-store` và phân tách cache đúng |
-| Tin giá trị do client gửi lên | Client tự sửa `price=1` khi đặt hàng | Server tái tính toán giá và xác nhận trạng thái |
-| Đường dẫn ghép từ đầu vào không được xử lý | Ký tự `/`, `?`, `#` làm đổi URI | Encode thành phần theo ngữ cảnh và validate dữ liệu |
-| Redirect tới đích không đáng tin | Gửi Bearer token sang host lạ | Giới hạn redirect và không rò credential |
+| Treating the URL as proof of access authorization | Anyone who knows `/orders/O-900` can view the order | Server must authenticate and check authorization **per resource** |
+| Putting secrets in path/query | `/profile?token=secret` | Send credentials via designed mechanisms and control logs |
+| Leaking internal data via JSON | Response contains cost price, unrelated user info | Return only scoped fields per authorization |
+| Accidentally storing personal responses in shared caches | `public` on order details | Specify `private`/`no-store` and isolate caches properly |
+| Trusting client-submitted values | Client tampers with `price=1` when ordering | Server recalculates price and validates state |
+| Assembling paths from unsanitized input | Characters `/`, `?`, `#` alter the URI | Encode components by context and validate input |
+| Redirecting to untrusted targets | Sending Bearer token to an unknown host | Restrict redirects and avoid credential leakage |
 
-Ngay cả khi URI định danh đúng resource, server vẫn có thể trả `401`, `403` hoặc `404` tùy chính sách xác thực và bảo vệ thông tin. **HTTPS bảo vệ truyền tải**, nhưng không thay thế kiểm tra quyền nghiệp vụ hoặc kiểm soát representation trả ra.
+Even when a URI identifies a valid resource, the server may still return `401`, `403`, or `404` depending on authentication and information-hiding policies. **HTTPS protects transport**, but does not replace business authorization checks or output representation control.
 
-## 14. Thực hành: lần theo URI, representation, cache và redirect
+## 14. Practice: Tracing URI, Representation, Caching, and Redirects
 
-Các lệnh sau dùng tên miền ví dụ `api.shop.example`. Đây là **địa chỉ minh họa, không có API thật**; để chạy, thay bằng test API được cấp quyền.
+The following commands use the example domain `api.shop.example`. This is an **illustrative address with no real API**; to run them, replace it with an authorized test API.
 
-### 14.1. Đọc URI và response thực nhận
+### 14.1. Read the URI and Actual Response Received
 
 ```bash
 curl -i 'https://api.shop.example/v1/products/P-42?currency=VND' \
@@ -480,18 +480,18 @@ curl -i 'https://api.shop.example/v1/products/P-42?currency=VND' \
   -H 'Accept-Language: vi'
 ```
 
-`-i` hiển thị status line, response header và body. Hãy ghi lại: URI đã gọi, status, `Content-Type`, `Content-Language`, `ETag`, `Cache-Control`, các trường dữ liệu và biến thể representation được nhận.
+`-i` shows the status line, response headers, and body. Record: the URI called, status, `Content-Type`, `Content-Language`, `ETag`, `Cache-Control`, data fields, and the received representation variant.
 
-### 14.2. Yêu cầu representation theo media type khác
+### 14.2. Request a Representation in Another Media Type
 
 ```bash
 curl -i 'https://api.shop.example/v1/products/P-42' \
   -H 'Accept: text/html'
 ```
 
-Nếu API hỗ trợ HTML, response có thể là `200` với `Content-Type: text/html`. Nếu API chỉ hỗ trợ JSON, server có thể chọn phản hồi `406` theo hợp đồng. Cần phân biệt **server chọn representation nào** với **client mong muốn gì**.
+If the API supports HTML, the response may be `200` with `Content-Type: text/html`. If the API supports only JSON, the server may choose a `406` response per contract. Distinguish **which representation the server chooses** from **what the client wants**.
 
-### 14.3. Xác thực lại ETag đã lưu
+### 14.3. Revalidate a Stored ETag
 
 ```bash
 curl -i 'https://api.shop.example/v1/products/P-42' \
@@ -499,27 +499,27 @@ curl -i 'https://api.shop.example/v1/products/P-42' \
   -H 'If-None-Match: "p42-json-v7"'
 ```
 
-`304` nghĩa là bản đã cache tương ứng vẫn phù hợp. Nó không mang một body mới. Nếu server trả `200` với ETag mới, cập nhật representation đã lưu theo chính sách cache.
+`304` means the corresponding cached copy is still suitable. It carries no new body. If the server returns `200` with a new ETag, update the stored representation per caching policy.
 
-### 14.4. Quan sát redirect
+### 14.4. Observe a Redirect
 
 ```bash
 curl -i 'https://api.shop.example/v1/items/P-42'
 ```
 
-Lệnh trên thường giúp thấy response `3xx` và `Location` mà chưa cần đi theo chuyển hướng. Có thể dùng `-L` khi muốn theo redirect, nhưng phải kiểm tra giới hạn, origin mới và quy tắc giữ method/body đối với yêu cầu có tác động.
+The command above usually lets you see the `3xx` response and `Location` without following the redirect yet. You can add `-L` when you want to follow redirects, but check hop limits, new origin, and method/body preservation rules for state-changing requests.
 
-### 14.5. Đọc thông tin kết nối
+### 14.5. Read Connection Details
 
 ```bash
 curl -v 'https://api.shop.example/v1/products/P-42'
 ```
 
-`-v` giúp quan sát việc trao đổi header, bắt tay kết nối và phiên bản HTTP tùy môi trường. Khi chia sẻ log, ẩn `Authorization`, cookie và dữ liệu cá nhân. Nếu DNS/TLS thất bại hoặc kết nối ngắt, có thể không nhận được response HTTP; công cụ có thể báo lỗi kết nối thay vì status code.
+`-v` helps observe header exchange, connection handshake, and HTTP version depending on the environment. When sharing logs, redact `Authorization`, cookies, and personal data. If DNS/TLS fails or the connection drops, no HTTP response may be received; the tool may report a connection error instead of a status code.
 
-## 15. Thực hành Java: tạo URI an toàn và đọc metadata của representation
+## 15. Java Practice: Building Safe URIs and Reading Representation Metadata
 
-Từ Java 11, `java.net.http.HttpClient` cho phép gọi HTTP, đọc status, header và body. Đoạn mã sau minh họa **cách dựng URI có query động**, tránh nối trực tiếp một giá trị chứa ký tự đặc biệt. Ví dụ chỉ mang tính hướng dẫn; host `api.shop.example` không có dịch vụ thật.
+Since Java 11, `java.net.http.HttpClient` lets you make HTTP calls and read status, headers, and body. The snippet below demonstrates **how to build a URI with dynamic query parameters**, avoiding direct concatenation of values containing special characters. The example is illustrative only; host `api.shop.example` has no real service.
 
 ```java
 import java.net.URI;
@@ -536,7 +536,7 @@ public class ResourceRepresentationDemo {
         String encodedCurrency =
             URLEncoder.encode(currency, StandardCharsets.UTF_8);
 
-        // Path cố định, chỉ mã hóa giá trị query theo hợp đồng.
+        // Fixed path; encode only query values per contract.
         URI uri = URI.create(
             "https://api.shop.example/v1/products/P-42?currency="
                 + encodedCurrency);
@@ -564,60 +564,60 @@ public class ResourceRepresentationDemo {
         if (response.statusCode() == 200) {
             System.out.println("Representation: " + response.body());
         } else if (response.statusCode() == 304) {
-            System.out.println("Dùng lại representation đã cache nếu có");
+            System.out.println("Reuse cached representation if available");
         } else {
-            System.out.println("Đọc status và schema lỗi theo hợp đồng API");
+            System.out.println("Read status and error schema per API contract");
         }
     }
 }
 ```
 
-Lưu ý `URLEncoder` dùng quy tắc **form encoding**, phù hợp khi encode một giá trị query dạng form; nó **không phải encoder tổng quát cho cả URI hoặc path segment**. Với URI phức tạp, nên dùng URI builder của thư viện HTTP/framework tương ứng và tránh double encoding.
+Note that `URLEncoder` uses **form encoding** rules, suitable when encoding a form-style query value; it is **not a general-purpose encoder for whole URIs or path segments**. For complex URIs, use the URI builder of your HTTP library/framework and avoid double encoding.
 
-Nếu DNS hoặc TLS thất bại, `client.send` có thể ném exception, không trả đối tượng `HttpResponse`. Mã thực tế cần bắt lỗi phù hợp, kiểm tra schema JSON khi status thành công, xử lý retry/redirect/cache theo yêu cầu và không ghi thông tin nhạy cảm vào log.
+If DNS or TLS fails, `client.send` may throw an exception rather than returning an `HttpResponse`. Production code must catch errors properly, validate JSON schemas on success statuses, handle retries/redirects/caching as required, and avoid logging sensitive data.
 
-## 16. Bài tập: phân biệt resource, URI và representation
+## 16. Exercises: Distinguishing Resource, URI, and Representation
 
-**Bài 1.** Client gọi `GET /v1/products/P-42` với `Accept: application/json`, lần sau gọi cùng URI với `Accept: text/html`. Nếu server hỗ trợ cả hai, đây là mấy resource?
+**Exercise 1.** A client calls `GET /v1/products/P-42` with `Accept: application/json`, and next time calls the same URI with `Accept: text/html`. If the server supports both, how many resources are there?
 
-**Đáp án gợi ý:** Có thể là **một resource** với **hai representation**. Khác `Accept` có thể dẫn tới body và `Content-Type` khác nhau. Cache cần xem `Vary` nếu server chọn representation theo header đó.
+**Suggested answer:** It can be **one resource** with **two representations**. Different `Accept` values can lead to different bodies and `Content-Type` headers. Caches need to check `Vary` if the server selects representations based on that header.
 
-**Bài 2.** URI `https://api.shop.example/v1/products/P-42?currency=VND#details` có những thành phần nào không được gửi tới server?
+**Exercise 2.** In URI `https://api.shop.example/v1/products/P-42?currency=VND#details`, which part is not sent to the server?
 
-**Đáp án:** Fragment `#details` không gửi trong request HTTP. Scheme/authority được dùng để xác định kết nối và đích; trong HTTP/1.1 origin-form, request target là path + query.
+**Answer:** The fragment `#details` is not sent in the HTTP request. Scheme/authority are used to determine connection and destination; in HTTP/1.1 origin-form, the request target is path + query.
 
-**Bài 3.** `GET` trả `200 OK` với `ETag: "v3"`. Client gửi `If-None-Match: "v3"` và nhận `304`. Body JSON mới nằm ở đâu?
+**Exercise 3.** `GET` returns `200 OK` with `ETag: "v3"`. The client sends `If-None-Match: "v3"` and receives `304`. Where is the new JSON body?
 
-**Đáp án:** `304` không có body mới. Client/cache dùng representation đã lưu trước đó và cập nhật metadata theo quy tắc HTTP.
+**Answer:** `304` has no new body. The client/cache uses the previously stored representation and updates metadata per HTTP rules.
 
-**Bài 4.** Hai người quản trị cùng mở sản phẩm phiên bản `"v3"`. Người thứ nhất đã sửa thành `"v4"`; người thứ hai gửi `PUT` với `If-Match: "v3"`. Status phù hợp nếu server kiểm tra điều kiện?
+**Exercise 4.** Two admins simultaneously open product version `"v3"`. The first updates it to `"v4"`; the second sends `PUT` with `If-Match: "v3"`. What is the appropriate status if the server checks the precondition?
 
-**Đáp án:** `412 Precondition Failed` do ETag không còn khớp. Client nên tải phiên bản mới trước khi quyết định sửa tiếp.
+**Answer:** `412 Precondition Failed` because the ETag no longer matches. The client should fetch the new version before deciding how to edit further.
 
-**Bài 5.** `Location: /v1/orders/O-900` trong `201 Created` và `Content-Location` khác nhau thế nào?
+**Exercise 5.** How do `Location: /v1/orders/O-900` in `201 Created` and `Content-Location` differ?
 
-**Đáp án:** `Location` định danh resource mới được tạo trong tình huống này; `Content-Location` liên quan URI của representation trong response, không mặc định chỉ thị redirect.
+**Answer:** `Location` identifies the newly created resource in this scenario; `Content-Location` relates to the URI of the representation in the response, and does not imply a redirect directive.
 
-**Bài 6.** Server nhận `POST` đặt hàng, tạo xong đơn nhưng response bị mất; client timeout. Có thể kết luận resource đơn hàng chưa tồn tại không?
+**Exercise 6.** The server receives an order `POST`, creates the order, but the response is lost; the client times out. Can we conclude the order resource does not exist?
 
-**Đáp án:** Không. Cần tra cứu kết quả theo ID/mã tương quan hoặc dùng cơ chế chống lặp do API cung cấp; timeout không cho biết chắc thao tác ghi đã hoàn tất hay chưa.
+**Answer:** No. Look up the result by ID/correlation key or use a deduplication mechanism provided by the API; a timeout does not tell you for sure whether the write operation completed.
 
-**Bài 7.** Trong `GET /v1/products?category=books&page=2`, HTTP có bắt buộc `page=2` là trang thứ hai không?
+**Exercise 7.** In `GET /v1/products?category=books&page=2`, does HTTP enforce that `page=2` means the second page?
 
-**Đáp án:** Không. HTTP chỉ chuyển request target; ý nghĩa query và cách phân trang do hợp đồng API xác định.
+**Answer:** No. HTTP only transfers the request target; the meaning of query parameters and pagination behavior are defined by the API contract.
 
-## 17. Checklist khi tích hợp API dựa trên resource
+## 17. Checklist When Integrating Resource-Based APIs
 
-Trước khi hoàn thiện client hoặc endpoint, hãy kiểm tra:
+Before finalizing a client or endpoint, verify:
 
-1. **Resource:** Có mô tả rõ tài nguyên và trạng thái nghiệp vụ mà URI định danh không?
-2. **URI/URL:** Scheme, host, path, query có đúng không; ký tự động đã encode đúng chưa; có vô tình gửi bí mật qua URL không?
-3. **Method:** Client đang đọc, tạo, thay thế, sửa một phần hay xóa? Method có đúng với hợp đồng và đặc tính retry không?
-4. **Representation:** `Content-Type`, charset, content coding, schema, phiên bản dữ liệu và định dạng lỗi đã rõ chưa?
-5. **Content negotiation:** Client gửi `Accept`/`Accept-Language` phù hợp; server khai báo `Vary` khi cần chưa?
-6. **Cache/conditional request:** Dữ liệu có thể lưu không, có ETag/Last-Modified không, có xử lý `304` và cập nhật có điều kiện `If-Match` không?
-7. **Redirect:** Client có xử lý `Location` an toàn, giữ method/body đúng và không rò credential không?
-8. **Status và lỗi:** Các response `2xx/3xx/4xx/5xx` và lỗi không có HTTP response đã được xử lý riêng chưa?
-9. **Bảo mật:** Server kiểm tra quyền theo từng resource, tránh trả thừa dữ liệu, cấu hình cache và log phù hợp chưa?
+1. **Resource:** Are the resources and business states identified by the URIs clearly described?
+2. **URI/URL:** Are scheme, host, path, and query correct; are dynamic characters properly encoded; are secrets kept out of URLs?
+3. **Method:** Is the client reading, creating, replacing, partially modifying, or deleting? Does the method match the contract and retry properties?
+4. **Representation:** Are `Content-Type`, charset, content coding, schema, data version, and error format clear?
+5. **Content negotiation:** Does the client send appropriate `Accept`/`Accept-Language`; does the server declare `Vary` when needed?
+6. **Cache/conditional requests:** Is the data cacheable, are `ETag`/`Last-Modified` present, are `304` and conditional `If-Match` updates handled?
+7. **Redirects:** Does the client handle `Location` safely, preserve method/body properly, and avoid leaking credentials?
+8. **Status and errors:** Are `2xx/3xx/4xx/5xx` responses and errors without an HTTP response handled separately?
+9. **Security:** Does the server enforce per-resource authorization, avoid over-returning data, and configure caching and logging properly?
 
-**Điểm cần ghi nhớ:** **resource** là thứ được định danh và tương tác, **representation** là nội dung/metadata được trao đổi để diễn tả trạng thái của resource, còn **URI/URL** là cách định danh và truy cập. HTTP kết nối ba khái niệm bằng request target, method, headers, status và body. Nắm rõ ranh giới này giúp thiết kế API dễ dùng, hiểu đúng cache và redirect, chọn representation phù hợp, cập nhật có điều kiện và xử lý lỗi truyền tải mà không nhầm giữa “đã gọi đúng URL”, “đã nhận JSON” và “nghiệp vụ đã hoàn thành”.
+**Key takeaway:** a **resource** is what is identified and interacted with, a **representation** is the content/metadata exchanged to describe the resource's state, and a **URI/URL** is how it is identified and accessed. HTTP connects these three concepts via request targets, methods, headers, statuses, and bodies. Mastering these boundaries helps you design clean APIs, understand caching and redirects accurately, choose appropriate representations, perform conditional updates, and handle transport errors without confusing "called the right URL", "received JSON", and "business task succeeded".

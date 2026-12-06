@@ -1,60 +1,60 @@
-# Đặt ranh giới giữa lớp truy cập dữ liệu và logic nghiệp vụ trong JDBC
+# Setting Boundaries Between Data Access and Business Logic in JDBC
 
-## 1. Vấn đề kiến trúc: Ai quyết định *làm gì*, ai quyết định *lưu như thế nào*?
+## 1. Architectural Problem: Who Decides *What to Do*, Who Decides *How to Store It*?
 
-**JDBC (Java Database Connectivity)** là API của Java để làm việc với cơ sở dữ liệu quan hệ: lấy `Connection`, thực thi SQL, đọc `ResultSet` và quản lý giao dịch. JDBC cung cấp các công cụ kỹ thuật, nhưng không tự quyết định nên chia mã nguồn thành những lớp nào. Trong chương **Kiến trúc JDBC**, một ranh giới quan trọng là phân biệt:
+**JDBC (Java Database Connectivity)** is Java's API for working with relational databases: acquiring a `Connection`, executing SQL, reading `ResultSet`, and managing transactions. JDBC provides the technical tools, yet it does not dictate how source code should be split into classes. In the **JDBC Architecture** chapter, an essential boundary separates:
 
-- **Logic nghiệp vụ (business logic):** quy tắc của hệ thống, chẳng hạn số tiền chuyển phải dương, người dùng được phép thực hiện thao tác, hai tài khoản phải khác nhau, và các bước nào cần thành công cùng nhau.
-- **Lớp truy cập dữ liệu (data access):** cách biến yêu cầu đọc/ghi thành câu SQL, truyền tham số, ánh xạ hàng dữ liệu về đối tượng Java, kiểm tra số dòng bị tác động và quản lý tài nguyên của từng câu lệnh.
+- **Business logic:** system rules, such as transfer amounts must be positive, the user is authorized to act, source and destination accounts must differ, and which steps must succeed together.
+- **Data access layer:** how read/write requests become SQL statements, parameter binding, mapping data rows back to Java objects, checking affected row counts, and managing statement resources.
 
-Ví dụ yêu cầu “chuyển 200.000 đồng từ tài khoản A sang B” có hai nhóm quyết định:
+For example, a request to "transfer 200,000 VND from account A to B" involves two sets of decisions:
 
-| Câu hỏi | Lớp nên chịu trách nhiệm |
+| Question | Layer That Should Be Responsible |
 | --- | --- |
-| Số tiền âm, bằng 0 hay chuyển cho chính mình có hợp lệ không? | **Service / nghiệp vụ** |
-| Cần trừ tiền và cộng tiền trong cùng một giao dịch không? | **Service / điều phối nghiệp vụ** |
-| Cập nhật cột `balance` bằng SQL nào? | **DAO / repository** |
-| Dùng `PreparedStatement.setBigDecimal` như thế nào? | **DAO / repository** |
-| Nếu không có dòng nào được trừ tiền, có nghĩa nghiệp vụ là gì? | DAO báo kết quả; **service diễn giải** thành lỗi nghiệp vụ phù hợp |
-| Bao giờ `commit()` hoặc `rollback()` cho cả hai bước? | **Lớp sở hữu giao dịch** (service hoặc transaction manager) |
+| Is a negative, zero, or self-transfer amount valid? | **Service / business logic** |
+| Must the debit and credit occur in the same transaction? | **Service / business orchestration** |
+| Which SQL updates the `balance` column? | **DAO / repository** |
+| How is `PreparedStatement.setBigDecimal` called? | **DAO / repository** |
+| If zero rows were debited, what does that mean in business terms? | DAO reports result; **service interprets** it into an appropriate business error |
+| When to `commit()` or `rollback()` both steps? | **Transaction-owning layer** (service or transaction manager) |
 
-Mục tiêu là để sửa một quy tắc nghiệp vụ không buộc phải thay đổi cơ chế đọc `ResultSet`, và thay đổi bảng/câu SQL không lan ra toàn bộ logic đặt hàng, thanh toán hay xử lý người dùng.
+The goal is that changing a business rule does not force rewriting `ResultSet` reading code, and changing tables/SQL does not spill across ordering, payment, or user-handling logic.
 
-## 2. Sơ đồ phân lớp: Controller → Service → DAO → Database
+## 2. Layered Diagram: Controller → Service → DAO → Database
 
-Một ứng dụng Java đơn giản có thể chia theo luồng sau:
+A simple Java application can follow this flow:
 
 ~~~mermaid
 flowchart TD
-    A["Controller / API / CLI"] -->|"Yêu cầu, DTO đầu vào"| B["Application Service"]
-    B -->|"Gọi thao tác nghiệp vụ trên dữ liệu"| C["DAO / Repository"]
-    C -->|"JDBC: PreparedStatement, ResultSet"| D[("Cơ sở dữ liệu quan hệ")]
+    A["Controller / API / CLI"] -->|"Request, input DTO"| B["Application Service"]
+    B -->|"Invoke business data operations"| C["DAO / Repository"]
+    C -->|"JDBC: PreparedStatement, ResultSet"| D[("Relational database")]
     D --> C
-    C -->|"Bản ghi/đối tượng kết quả"| B
-    B -->|"Kết quả hoặc lỗi nghiệp vụ"| A
+    C -->|"Result records/objects"| B
+    B -->|"Business result or error"| A
 ~~~
 
-**Controller hoặc API adapter** nhận dữ liệu HTTP, xử lý xác thực/định dạng phản hồi theo cơ chế của tầng giao tiếp. **Service** dùng các quy tắc nghiệp vụ để điều phối một hoặc nhiều DAO. **DAO** biết cấu trúc lưu trữ và thao tác JDBC. **Database** thực thi SQL, cung cấp ràng buộc và các tính chất giao dịch theo DBMS.
+The **controller or API adapter** receives HTTP inputs and handles validation/response formatting per the transport layer's conventions. The **service** applies business rules to orchestrate one or more DAOs. The **DAO** knows storage structure and JDBC operations. The **database** executes SQL and enforces constraints and transaction properties per the DBMS.
 
-Đây là sơ đồ *trách nhiệm*, không bắt buộc mỗi chương trình phải có đúng ba lớp hoặc một DAO cho mỗi bảng. Với chương trình nhỏ, có thể gom một số phần, miễn là ranh giới giữa **quyết định nghiệp vụ** và **chi tiết JDBC** vẫn rõ ràng.
+This is a *responsibility* diagram, not a mandate that every program have exactly three classes or one DAO per table. Small programs can consolidate parts, as long as the boundary between **business decisions** and **JDBC details** remains clear.
 
-### DAO và repository có khác nhau?
+### Are DAO and Repository Different?
 
-- **DAO (Data Access Object)** thường mô tả một nhóm phương thức thao tác dữ liệu bằng các API gần với bảng và truy vấn, ví dụ `findById`, `insert`, `updateBalance`.
-- **Repository** thường được mô hình hóa theo khái niệm miền nghiệp vụ (domain), ví dụ `AccountRepository`, và có thể che giấu hoàn toàn cách lưu dữ liệu phía sau giao diện.
+- **DAO (Data Access Object)** typically describes a set of data-manipulation methods closer to tables and queries, such as `findById`, `insert`, and `updateBalance`.
+- **Repository** is typically modeled around domain concepts, such as `AccountRepository`, and may completely hide the underlying storage mechanism behind an interface.
 
-Trong thực tế, tên hai kiểu lớp đôi khi được dùng thay nhau. Tên gọi không quyết định chất lượng thiết kế; **hợp đồng của phương thức và chiều phụ thuộc** mới quyết định xem logic nghiệp vụ có bị trộn với truy cập dữ liệu hay không.
+In practice, the two names are sometimes used interchangeably. Naming does not determine design quality; **method contracts and dependency direction** determine whether business logic gets mixed with data access.
 
-## 3. Dấu hiệu đang đặt sai ranh giới
+## 3. Signs of Misplaced Boundaries
 
-Xem phương thức dưới đây:
+Look at the method below:
 
 ~~~java
-// Ví dụ cần tránh: trộn nghiệp vụ và JDBC trong cùng phương thức.
+// Anti-pattern to avoid: mixing business logic and JDBC in one method.
 public void transfer(Connection connection, long fromId, long toId,
                      BigDecimal amount) throws SQLException {
     if (amount.signum() <= 0) {
-        throw new IllegalArgumentException("Số tiền phải dương");
+        throw new IllegalArgumentException("Amount must be positive");
     }
 
     try (PreparedStatement debit = connection.prepareStatement(
@@ -64,28 +64,28 @@ public void transfer(Connection connection, long fromId, long toId,
         debit.executeUpdate();
     }
 
-    // Tiếp tục kiểm tra quy tắc nghiệp vụ, cộng tiền, tự quyết định commit...
+    // Continue checking business rules, crediting, deciding commit...
 }
 ~~~
 
-Đoạn mã này không bảo đảm đủ các quy tắc chuyển tiền và dễ xuất hiện lỗi thiếu kiểm tra số dòng, số dư hoặc giao dịch. Quan trọng hơn, khi service trực tiếp chứa nhiều `PreparedStatement`, SQL và ánh xạ dữ liệu, một thay đổi ở schema sẽ buộc sửa lớp chuyên điều phối nghiệp vụ.
+This snippet does not enforce all transfer rules and is prone to missing row-count, balance, or transaction checks. More importantly, when services directly contain many `PreparedStatement`s, SQL, and data mapping, schema changes force edits inside business orchestration classes.
 
-Các dấu hiệu thường gặp:
+Common warning signs:
 
-1. **Controller có SQL**: đổi URL hoặc API lại phải đọc/đổi câu `UPDATE`.
-2. **DAO quyết định cả luồng nghiệp vụ**: một DAO tự gửi email, tính khuyến mãi, gọi thanh toán và quyết định ngoại lệ nghiệp vụ.
-3. **DAO tự mở kết nối rồi tự commit cho từng bước**: service không thể gom hai cập nhật thành một giao dịch chung.
-4. **Service phụ thuộc dữ liệu dạng `ResultSet`**: code nghiệp vụ phải biết tên cột và cần giữ kết nối mở.
-5. **Một phương thức vừa duyệt cursor vừa tạo phản hồi HTTP**: lỗi database, mapping và giao tiếp người dùng bị kết dính.
+1. **Controller contains SQL**: changing a URL or API requires reading/editing an `UPDATE`.
+2. **DAO dictates full business workflows**: a single DAO sends emails, calculates promotions, calls payments, and decides business exceptions.
+3. **DAO opens and commits connections per step**: the service cannot combine two updates into one shared transaction.
+4. **Service depends on `ResultSet`**: business code must know column names and keep connections open.
+5. **One method iterates a cursor while building HTTP responses**: database errors, mapping, and user transport become tightly coupled.
 
-Ranh giới phù hợp sẽ giúp các phần này thay đổi tương đối độc lập và dễ kiểm thử hơn.
+Proper boundaries let these parts evolve relatively independently and make them easier to test.
 
-## 4. Thiết kế hợp đồng giữa service và lớp dữ liệu
+## 4. Designing the Contract Between Service and Data Layer
 
-Thay vì trả `ResultSet` ra ngoài DAO, hãy trả **đối tượng dữ liệu đã ánh xạ** hoặc giá trị đơn giản mang ý nghĩa rõ ràng:
+Instead of returning `ResultSet` outside a DAO, return **mapped data objects** or simple values with clear meaning:
 
 ~~~java
-// Record Java 16+; có thể thay bằng POJO cho dự án dùng Java cũ.
+// Java 16+ record; can be replaced with a POJO in older Java projects.
 public record Account(long id, BigDecimal balance) {}
 
 public interface AccountReader {
@@ -93,32 +93,32 @@ public interface AccountReader {
 }
 ~~~
 
-Một service dùng `Optional<Account>` hoặc đối tượng `Account` không cần biết cột trong `ResultSet` tên gì. Nếu việc truy cập dữ liệu cần báo lỗi, hợp đồng nên thống nhất cách chuyển lỗi kỹ thuật (`SQLException`, lỗi mạng, timeout...) thành ngoại lệ tầng dữ liệu hoặc lỗi nghiệp vụ ở tầng thích hợp.
+A service using `Optional<Account>` or `Account` does not need to know column names in `ResultSet`. If data access needs to report failures, the contract should standardize how technical errors (`SQLException`, network errors, timeouts...) translate into data-layer exceptions or business errors at the appropriate layer.
 
-Ví dụ ranh giới được gợi ý:
+Suggested boundary examples:
 
-| Đầu vào/đầu ra | Lợi ích |
+| Input / Output | Benefit |
 | --- | --- |
-| `findById(id) -> Optional<Account>` | Phân biệt rõ có/không có đối tượng; không để `ResultSet` lọt ra ngoài. |
-| `debitIfEnough(id, amount) -> int` | DAO báo **số hàng được cập nhật**; service diễn giải kết quả trong nghiệp vụ. |
-| `create(order) -> OrderId` | Cô lập chi tiết lấy generated keys/insert. |
-| `listByCustomer(customerId) -> List<Order>` | Chuyển kết quả nhiều dòng thành collection Java; trả dữ liệu dùng được sau khi đóng JDBC. |
+| `findById(id) -> Optional<Account>` | Clearly distinguishes presence/absence; prevents `ResultSet` from leaking out. |
+| `debitIfEnough(id, amount) -> int` | DAO reports **updated row count**; service interprets the outcome in business terms. |
+| `create(order) -> OrderId` | Isolates generated keys / insert details. |
+| `listByCustomer(customerId) -> List<Order>` | Converts multi-row results into a Java collection; returns data usable after JDBC closes. |
 
-Hợp đồng không nhất thiết phải khớp từng dòng SQL. Ví dụ `debitIfEnough` có thể là một phương thức hợp lệ của DAO dù câu `UPDATE` bên dưới chứa điều kiện `balance >= ?`: điều kiện này giúp thực hiện thao tác trừ tiền **nguyên tử trong database**, giảm rủi ro khi nhiều giao dịch cùng cập nhật số dư. Quy tắc *có chấp nhận chuyển tiền hay không* vẫn do service quyết định dựa trên kết quả.
+Contracts do not need to mirror individual SQL statements one-to-one. For instance, `debitIfEnough` can be a valid DAO method even though the underlying `UPDATE` includes `balance >= ?`: that condition performs the debit **atomically in the database**, reducing race risks under concurrent balance updates. Whether to allow the transfer remains the service's decision based on the result.
 
-### Chọn kiểu dữ liệu đi qua ranh giới
+### Choosing Types That Cross the Boundary
 
-Nên ưu tiên các kiểu Java tự chứa như `long`, `BigDecimal`, `String`, `record`, `List<...>`, `Optional<...>` hoặc các kiểu domain. Cẩn thận khi đưa ra ngoài DAO:
+Prefer self-contained Java types such as `long`, `BigDecimal`, `String`, `record`, `List<...>`, `Optional<...>`, or domain types. Be cautious when passing outside a DAO:
 
-- `ResultSet`, `Statement`: phụ thuộc vào cursor và tài nguyên JDBC còn mở.
-- `Connection`: là chi tiết hạ tầng; nếu xuất hiện ở service thì service phải hiểu vòng đời và giao dịch.
-- Chuỗi tên cột, thứ tự cột, câu SQL: khiến logic nghiệp vụ phụ thuộc trực tiếp vào schema.
+- `ResultSet`, `Statement`: depend on open JDBC cursors and resources.
+- `Connection`: an infrastructure detail; if it appears in a service, the service must understand its lifecycle and transactions.
+- Column name strings, column indices, SQL strings: couple business logic directly to the schema.
 
-Không phải lúc nào cũng cấm `Connection` đi qua service. Khi **tự quản lý giao dịch bằng JDBC thuần**, đây có thể là lựa chọn thực dụng. Tuy nhiên, cần nhận diện đây là một phụ thuộc kỹ thuật và giới hạn nó ở đúng tầng điều phối giao dịch.
+Passing `Connection` through a service is not always forbidden. When **managing transactions with plain JDBC**, it can be a pragmatic choice. However, recognize it as a technical dependency and confine it to the transaction-coordinating layer.
 
-## 5. Ví dụ Java: service điều phối, DAO chịu trách nhiệm SQL
+## 5. Java Example: Service Orchestrates, DAO Handles SQL
 
-Giả sử bảng tài khoản có cấu trúc:
+Suppose the account table has this structure:
 
 ~~~sql
 CREATE TABLE account (
@@ -128,9 +128,9 @@ CREATE TABLE account (
 );
 ~~~
 
-Ví dụ dùng `javax.sql.DataSource` và JDBC chuẩn. Các phần sau có thể đặt trong những file Java riêng cùng package. Để tập trung vào ranh giới lớp, ví dụ không bao gồm xác thực người dùng hay thanh toán bên ngoài database.
+The example uses `javax.sql.DataSource` and standard JDBC. The classes below can live in separate Java files in the same package. To focus on layer boundaries, the example omits user authentication or off-database payments.
 
-### 5.1. DAO chỉ thao tác dữ liệu
+### 5.1. DAO Only Performs Data Operations
 
 ~~~java
 import java.math.BigDecimal;
@@ -139,8 +139,8 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
 public final class AccountDao {
-    // Điều kiện balance >= ? được kiểm tra cùng lúc với phép cập nhật.
-    // 0 dòng: không có tài khoản hoặc không đủ số dư tại thời điểm UPDATE.
+    // The balance >= ? condition is checked atomically with the update.
+    // 0 rows: account missing or insufficient balance at UPDATE time.
     public int debitIfEnough(Connection c, long id, BigDecimal amount)
             throws SQLException {
         String sql = "UPDATE account SET balance = balance - ? "
@@ -153,7 +153,7 @@ public final class AccountDao {
         }
     }
 
-    // 0 dòng: tài khoản đích không tồn tại.
+    // 0 rows: destination account does not exist.
     public int credit(Connection c, long id, BigDecimal amount)
             throws SQLException {
         String sql = "UPDATE account SET balance = balance + ? WHERE id = ?";
@@ -166,11 +166,11 @@ public final class AccountDao {
 }
 ~~~
 
-DAO chỉ biết SQL và cách gán tham số. Nó **không gọi** `dataSource.getConnection()`, `commit()`, `rollback()` hoặc `Connection.close()` vì trong ví dụ này, các thao tác có thể thuộc cùng một giao dịch do service quản lý. DAO chỉ đóng `PreparedStatement` do chính nó tạo.
+The DAO knows only SQL and parameter binding. It **does not call** `dataSource.getConnection()`, `commit()`, `rollback()`, or `Connection.close()` because in this example, operations can belong to the same transaction managed by the service. The DAO closes only the `PreparedStatement`s it creates.
 
-Việc trả về `int` thay vì tự ném lỗi “không đủ tiền” cho phép service quyết định cách diễn giải kết quả. Nếu các yêu cầu khác có ngữ nghĩa riêng, có thể trả một kiểu kết quả chuyên biệt để giao diện rõ ràng hơn.
+Returning `int` instead of throwing an "insufficient funds" exception directly lets the service decide how to interpret the outcome. If other calls have distinct semantics, a dedicated result type can make the contract even clearer.
 
-### 5.2. Service xác định quy tắc và ranh giới giao dịch
+### 5.2. Service Defines Rules and Transaction Boundaries
 
 ~~~java
 import java.math.BigDecimal;
@@ -189,21 +189,21 @@ public final class TransferService {
 
     public void transfer(long fromId, long toId, BigDecimal amount)
             throws SQLException {
-        // Luật nghiệp vụ đặt ở service, không nằm trong SQL/JDBC.
+        // Business rules live in the service, not in SQL/JDBC.
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
         if (fromId == toId) {
             throw new IllegalArgumentException(
-                    "Tài khoản nguồn và đích phải khác nhau");
+                    "Source and destination accounts must differ");
         }
 
-        // Một Connection được dùng xuyên suốt toàn bộ giao dịch.
+        // One Connection is used throughout the entire transaction.
         try (Connection c = dataSource.getConnection()) {
-            // Giả định pool trả về một Connection sạch, bật autoCommit.
+            // Assumes the pool returns a clean Connection with autoCommit enabled.
             if (!c.getAutoCommit()) {
                 throw new SQLException(
-                        "Cần một kết nối mới, đang bật autoCommit");
+                        "Expected a fresh connection with autoCommit enabled");
             }
             c.setAutoCommit(false);
             boolean finished = false;
@@ -212,13 +212,13 @@ public final class TransferService {
                 int debited = accountDao.debitIfEnough(c, fromId, amount);
                 if (debited != 1) {
                     throw new IllegalStateException(
-                            "Tài khoản nguồn không tồn tại hoặc không đủ tiền");
+                            "Source account does not exist or has insufficient funds");
                 }
 
                 int credited = accountDao.credit(c, toId, amount);
                 if (credited != 1) {
                     throw new IllegalStateException(
-                            "Tài khoản đích không tồn tại");
+                            "Destination account does not exist");
                 }
 
                 c.commit();
@@ -232,8 +232,8 @@ public final class TransferService {
                 }
                 throw failure;
             } finally {
-                // Chỉ bật lại autoCommit khi transaction đã kết thúc.
-                // Nếu rollback thất bại, cần tránh commit ngầm khi đổi chế độ.
+                // Only re-enable autoCommit once the transaction has ended.
+                // If rollback fails, avoid an implicit commit when toggling modes.
                 if (finished) {
                     c.setAutoCommit(true);
                 }
@@ -243,39 +243,39 @@ public final class TransferService {
 }
 ~~~
 
-**Luồng thực tế** khi gọi `transfer(1, 2, new BigDecimal("200000.00"))`:
+**Actual flow** when calling `transfer(1, 2, new BigDecimal("200000.00"))`:
 
-1. Service kiểm tra số tiền và hai tài khoản.
-2. Service lấy **một `Connection`**, tắt `autoCommit`.
-3. Service gọi `AccountDao.debitIfEnough(c, ...)` rồi `AccountDao.credit(c, ...)` với **cùng đối tượng `c`**.
-4. DAO tự quản lý `PreparedStatement` của từng lệnh SQL và trả số hàng tác động.
-5. Service quyết định `commit()` nếu cả hai lệnh thành công; nếu lỗi, cố gắng `rollback()`.
-6. Khi giao dịch đã kết thúc, service khôi phục `autoCommit` và đóng/trả kết nối qua `try-with-resources`.
+1. Service validates amount and both accounts.
+2. Service acquires **one `Connection`** and disables `autoCommit`.
+3. Service calls `AccountDao.debitIfEnough(c, ...)` then `AccountDao.credit(c, ...)` with **the same object `c`**.
+4. DAO manages each SQL statement's `PreparedStatement` and returns affected row counts.
+5. Service decides to `commit()` if both succeed; on error, attempts `rollback()`.
+6. Once the transaction ends, service restores `autoCommit` and closes/returns the connection via `try-with-resources`.
 
-Nếu thao tác trừ tiền đã chạy nhưng tài khoản đích không tồn tại, service ném lỗi và yêu cầu rollback. Các thay đổi chưa commit trên kết nối đó được hoàn tác nếu rollback thành công.
+If the debit ran yet the destination account does not exist, the service throws an exception and triggers rollback. Uncommitted changes on that connection are undone if rollback succeeds.
 
-**Giới hạn của ví dụ:** `DataSource` phải trả về kết nối hợp lệ, sạch, chưa có giao dịch do bên khác quản lý. Việc khôi phục kết nối hỏng hoặc giao dịch đang ở trạng thái không xác định thuộc chính sách của connection pool; không nên đưa kết nối đó trở lại sử dụng nếu driver/pool không thể đảm bảo trạng thái. Khi `commit()` báo lỗi vì mất mạng, kết quả commit có thể không xác định; các nghiệp vụ tiền tệ còn cần cơ chế chống xử lý trùng và kiểm soát đồng thời phù hợp.
+**Limitations of the example:** `DataSource` must return a valid, clean connection free of externally managed transactions. Recovering broken connections or transactions in an indeterminate state belongs to the connection pool policy; do not return such a connection to service if the driver/pool cannot guarantee its state. When `commit()` fails due to network loss, the commit result may be indeterminate; monetary workflows also need idempotency safeguards and proper concurrency control.
 
-### 5.3. Controller không viết SQL
+### 5.3. Controller Does Not Write SQL
 
-Với lớp điều khiển HTTP (mã khái niệm):
+For the HTTP controller layer (conceptual code):
 
 ~~~java
-// Phần xử lý HTTP được rút gọn để minh họa trách nhiệm.
+// HTTP handling omitted to illustrate responsibility.
 void handleTransfer(long fromId, long toId, BigDecimal amount)
         throws SQLException {
     transferService.transfer(fromId, toId, amount);
-    // Tầng HTTP chọn mã trạng thái/thông điệp phù hợp.
+    // HTTP layer chooses appropriate status code/message.
 }
 ~~~
 
-Controller không biết câu `UPDATE`, không nhận `ResultSet` và không tự quyết định `commit/rollback`. Nó chỉ tiếp nhận đầu vào, gọi service và chuyển kết quả/lỗi sang định dạng giao tiếp phù hợp.
+The controller knows nothing of the `UPDATE` statement, receives no `ResultSet`, and never decides `commit/rollback`. It only accepts input, invokes the service, and translates outcomes/errors into the transport format.
 
-## 6. Quyền sở hữu Connection: ranh giới giao dịch đi xuyên các DAO
+## 6. Connection Ownership: Transaction Boundaries Cross DAOs
 
-Đây là điểm dễ sai nhất khi dùng JDBC thuần. **Giao dịch JDBC cục bộ gắn với một `Connection`**, không gắn với tên service, tên DAO hay một lời gọi HTTP.
+This is the easiest mistake to make in plain JDBC. **A local JDBC transaction is tied to a `Connection`**, not to a service name, DAO name, or HTTP call.
 
-Nếu viết:
+If you write:
 
 ~~~java
 class AccountDaoWrong {
@@ -287,53 +287,53 @@ class AccountDaoWrong {
 
     void debit(/* ... */) throws SQLException {
         try (Connection c1 = dataSource.getConnection()) {
-            // UPDATE tài khoản nguồn trên c1
+            // UPDATE source account on c1
         }
     }
 
     void credit(/* ... */) throws SQLException {
         try (Connection c2 = dataSource.getConnection()) {
-            // UPDATE tài khoản đích trên c2
+            // UPDATE destination account on c2
         }
     }
 }
 ~~~
 
-thì hai phương thức có thể dùng hai kết nối khác nhau. `c1.rollback()` không thể hoàn tác dữ liệu đã được commit ở `c2`. Ngay cả khi cả hai cùng dùng một `DataSource` và cùng một DBMS, điều đó **không tạo ra** một giao dịch chung.
+then the two methods can use two different connections. `c1.rollback()` cannot undo data already committed on `c2`. Even though both use the same `DataSource` and same DBMS, that **does not create** a shared transaction.
 
-Các cách điều phối thường gặp:
+Common coordination patterns:
 
-| Cách thiết kế | Cơ chế chia sẻ giao dịch | Lưu ý |
+| Design Approach | Transaction Sharing Mechanism | Notes |
 | --- | --- | --- |
-| **JDBC thuần, truyền `Connection`** | Service lấy `Connection` và truyền cho các DAO | Đơn giản, rõ ràng; service biết một phần API JDBC. |
-| **Transaction manager / Unit of Work** | Lớp điều phối giao dịch cung cấp ngữ cảnh; các repository dùng kết nối được quản lý | Giảm dấu vết JDBC trong service; cần cấu hình và giao ước nhất quán. |
-| **Framework như Spring + `@Transactional`** | Transaction manager giữ kết nối/nguồn lực trong ngữ cảnh giao dịch và các thành phần truy cập dữ liệu tham gia | Phải dùng đúng transaction manager và API truy cập dữ liệu; tự lấy kết nối không được quản lý có thể thoát giao dịch. |
+| **Plain JDBC, passing `Connection`** | Service acquires `Connection` and passes it to DAOs | Simple, explicit; service sees part of the JDBC API. |
+| **Transaction manager / Unit of Work** | Transaction coordinator provides context; repositories use managed connections | Reduces JDBC footprint in services; requires consistent config and conventions. |
+| **Frameworks like Spring + `@Transactional`** | Transaction manager holds connection/resource in transaction context and data access components join it | Must use the right transaction manager and data access APIs; manually acquiring an unmanaged connection can bypass the transaction. |
 
-Trong cách **JDBC thuần** ở mục 5, service sở hữu `Connection` vì nó đang sở hữu ranh giới nghiệp vụ. Một lựa chọn kiến trúc khác là đặt việc mở/đóng kết nối, `commit/rollback` vào một lớp `TransactionRunner` chuyên trách. Khi đó service chỉ đưa *hành động nghiệp vụ cần nguyên tử* cho transaction runner, còn DAO nhận cùng kết nối trong ngữ cảnh đó. Cách này đòi hỏi thêm abstraction, phù hợp khi có nhiều service phải lặp lại đoạn quản lý giao dịch.
+In the **plain JDBC** approach in Section 5, the service owns `Connection` because it owns the business boundary. Another architectural option puts opening/closing connections and `commit/rollback` into a dedicated `TransactionRunner` class. The service then passes *the atomic business action* to the transaction runner, while DAOs receive the same connection within that context. This adds an abstraction and pays off when multiple services repeat transaction boilerplate.
 
-Không được “sửa” một hệ thống đang dùng transaction manager bằng cách cho DAO tự `commit()`: việc đó có thể kết thúc giao dịch trước khi service hoàn thành các bước nghiệp vụ khác.
+Never "fix" a system using a transaction manager by having a DAO call `commit()` itself: doing so can terminate the transaction before the service completes remaining business steps.
 
-## 7. Ranh giới xử lý lỗi: kỹ thuật và nghiệp vụ
+## 7. Error-Handling Boundary: Technical vs. Business
 
-`SQLException` biểu diễn lỗi khi JDBC làm việc với SQL hoặc cơ sở dữ liệu. Nó có thể chứa `SQLState`, mã lỗi nhà cung cấp, hoặc chuỗi ngoại lệ phụ. Nhưng “không đủ tiền”, “đơn hàng đã khóa”, “khách hàng không có quyền” lại là **ý nghĩa nghiệp vụ**.
+`SQLException` represents an error when JDBC works with SQL or the database. It may contain `SQLState`, vendor error codes, or chained exceptions. By contrast, "insufficient funds," "order already locked," and "customer unauthorized" are **business meanings**.
 
-Một cách phân chia hợp lý:
+A sensible division:
 
-| Tình huống | DAO biết gì? | Service quyết định gì? |
+| Situation | What Does the DAO Know? | What Does the Service Decide? |
 | --- | --- | --- |
-| `UPDATE` trả 0 dòng | Không có dòng thỏa điều kiện tại thời điểm SQL chạy | Đây có phải “không tồn tại”, “không đủ số dư” hay một xung đột nghiệp vụ? |
-| Vi phạm khóa duy nhất | DBMS trả mã lỗi/ràng buộc tương ứng | Có báo “mã đã tồn tại” hoặc kết quả xử lý trùng hay không? |
-| Mất kết nối với DB | Driver ném `SQLException` | Bước nghiệp vụ nào thất bại, có thể retry an toàn không? |
-| Đầu vào có `amount <= 0` | Không cần truy cập DB | Từ chối yêu cầu trước khi gọi DAO. |
+| `UPDATE` returns 0 rows | No row matched the condition when SQL ran | Does this mean "not found," "insufficient balance," or a business conflict? |
+| Unique key violation | DBMS returned the corresponding error code/constraint | Should we report "code already exists" or treat it as a duplicate-handling outcome? |
+| Database connection lost | Driver threw `SQLException` | Which business step failed; can it be safely retried? |
+| Input has `amount <= 0` | No need to hit the DB | Reject request before calling DAO. |
 
-Có thể viết một lớp **adapter lỗi truy cập dữ liệu** để chuẩn hóa lỗi database thành `DataAccessException`, trong khi service dùng lỗi nghiệp vụ như `InsufficientFundsException`. Tuy nhiên, tránh bắt mọi `SQLException` rồi mặc định coi là lỗi nghiệp vụ: timeout, lỗi driver và vi phạm ràng buộc có cách khắc phục khác nhau.
+You can write a **data access error adapter** to normalize database errors into `DataAccessException`, while services use business exceptions such as `InsufficientFundsException`. Avoid catching every `SQLException` and blindly treating it as a business error: timeouts, driver failures, and constraint violations have different remedies.
 
-Trong đoạn ví dụ để học JDBC, service khai báo `throws SQLException` nhằm giữ luồng kỹ thuật rõ ràng. Ở kiến trúc nhiều tầng lớn hơn, thường nên che loại ngoại lệ JDBC khỏi API nghiệp vụ công khai bằng một lớp chuyển đổi thích hợp, giữ nguyên nguyên nhân gốc để chẩn đoán.
+In educational JDBC examples, services declare `throws SQLException` to keep technical control flow transparent. In larger layered architectures, it is usually better to shield public business APIs from JDBC exception types via a suitable translator, preserving the root cause for diagnostics.
 
-Không được “nuốt lỗi” như sau:
+Never "swallow errors" like this:
 
 ~~~java
-// Không nên: khiến tầng nghiệp vụ hiểu nhầm lỗi SQL là không có dữ liệu.
+// Avoid: causes business layer to mistake an SQL failure for empty data.
 try {
     return loadAccounts();
 } catch (SQLException error) {
@@ -341,58 +341,58 @@ try {
 }
 ~~~
 
-Danh sách trống là một **kết quả hợp lệ** và có ý nghĩa khác với thất bại truy cập cơ sở dữ liệu. Việc trộn hai trường hợp tạo ra những lỗi nghiệp vụ khó phát hiện.
+An empty list is a **valid query result** and means something completely different from a database access failure. Conflating the two creates hard-to-find business bugs.
 
-## 8. Kiểm thử ranh giới: kiểm thử service và DAO theo trách nhiệm
+## 8. Testing Boundaries: Testing Service and DAO by Responsibility
 
-Tách lớp tạo ra hai loại kiểm thử bổ trợ:
+Separating layers produces two complementary test types:
 
-**Kiểm thử service (unit test):** truyền một `AccountDao` giả hoặc một giao diện `AccountStore` với hành vi được điều khiển. Kiểm tra logic như “số tiền âm bị từ chối trước khi gọi dữ liệu”, “0 dòng cập nhật dẫn tới lỗi nghiệp vụ”, hoặc “khi bước hai thất bại thì transaction runner được yêu cầu rollback”. Nếu service vẫn trực tiếp sở hữu `Connection`, cần thay thế thêm `DataSource/Connection` bằng test double hoặc trích riêng logic giao dịch để kiểm thử gọn hơn.
+**Service tests (unit tests):** pass a fake `AccountDao` or an `AccountStore` interface with controlled behavior. Verify rules such as "negative amount rejected before calling data layer," "0 updated rows produces business error," or "when step two fails, transaction runner is asked to roll back." If the service still owns `Connection` directly, also substitute `DataSource/Connection` with test doubles or extract transaction logic for cleaner testing.
 
-**Kiểm thử DAO (integration test):** dùng DBMS thử nghiệm phù hợp để xác nhận SQL, tên cột, ràng buộc, `ResultSet` mapping, giá trị `NULL`, số dòng được cập nhật và hành vi khi nhiều giao dịch cạnh tranh. Chạy trên đúng loại DBMS của production khi có thể, bởi cú pháp SQL, isolation và driver có khác biệt.
+**DAO tests (integration tests):** use an appropriate test DBMS to verify SQL, column names, constraints, `ResultSet` mapping, `NULL` values, updated row counts, and behavior under concurrent transactions. Run against the same DBMS product as production whenever possible, since SQL syntax, isolation, and drivers differ.
 
-**Kiểm thử giao dịch:** khởi tạo hai tài khoản, ép thao tác thứ hai thất bại, kiểm tra số dư của cả hai không đổi sau rollback; sau đó thử hai thao tác thành công và kiểm tra tổng tiền được bảo toàn. Đây là kiểm tra của *toàn bộ luồng service + DAO + database*, không thể chứng minh chỉ bằng một unit test mock `PreparedStatement`.
+**Transaction tests:** seed two accounts, force the second operation to fail, verify neither balance changed after rollback; then test both succeeding and verify total balance is preserved. This tests *the full service + DAO + database flow*, which cannot be proven solely by a unit test mocking `PreparedStatement`.
 
-Sơ đồ kiểm thử:
+Testing diagram:
 
 ~~~mermaid
 flowchart LR
-    U["Unit test: quy tắc service"] --> S["Service"]
-    I["Integration test: SQL và mapping"] --> D["DAO"]
-    E["Integration test: nghiệp vụ + rollback"] --> S
+    U["Unit test: service rules"] --> S["Service"]
+    I["Integration test: SQL and mapping"] --> D["DAO"]
+    E["Integration test: business + rollback"] --> S
     S --> D
     D --> DB[("Test database")]
 ~~~
 
-## 9. Các tình huống thiết kế và cách lựa chọn
+## 9. Design Scenarios and Choices
 
-### 9.1. Một câu SELECT đơn giản
+### 9.1. A Simple SELECT
 
-Với yêu cầu “tìm sản phẩm theo ID”, một repository `findById()` có thể tự mượn/đóng kết nối nếu phương thức được sử dụng **độc lập** và không cần tham gia giao dịch lớn hơn. Nếu muốn gọi nó trong giao dịch do service quản lý, thiết kế cần có cách chia sẻ kết nối hoặc ngữ cảnh giao dịch; trộn hai cơ chế tùy tiện sẽ làm ranh giới khó hiểu.
+For "find product by ID," a repository `findById()` method may borrow and close its own connection if used **standalone** without needing to join a larger transaction. If it must be callable inside a service-managed transaction, the design needs a way to share connections or transaction context; mixing the two approaches ad hoc blurs boundaries.
 
-### 9.2. Nhiều thao tác ghi phải thành công cùng nhau
+### 9.2. Multiple Write Operations That Must Succeed Together
 
-Với “tạo đơn hàng và trừ tồn kho”, service cần sở hữu một ranh giới giao dịch đi qua cả `OrderDao` và `InventoryDao`. Mỗi DAO không được tự commit trước khi service kiểm tra toàn bộ điều kiện nghiệp vụ.
+For "create order and deduct inventory," the service must own a single transaction boundary spanning both `OrderDao` and `InventoryDao`. Neither DAO may commit independently before the service validates all business conditions.
 
-### 9.3. Có API ngoài database
+### 9.3. External APIs Outside the Database
 
-Nếu quy trình gồm ghi đơn hàng, gọi cổng thanh toán và gửi email, rollback JDBC **không thể hoàn tác** yêu cầu API đã gửi hoặc email đã phát. Tách lớp giúp bạn nhận ra hành động nào là SQL trong cùng DB và hành động nào cần quy trình phối hợp riêng (outbox, saga, idempotency, cơ chế bù trừ...). Không nên giữ giao dịch DB mở trong lúc chờ một dịch vụ mạng chậm nếu có phương án thiết kế tốt hơn.
+If a workflow inserts an order, calls a payment gateway, and sends an email, JDBC rollback **cannot undo** an already-sent API request or dispatched email. Layer separation helps identify which actions are SQL within the same DB and which need separate coordination patterns (outbox, saga, idempotency, compensating actions...). Avoid holding a DB transaction open while waiting on a slow network service when a better design exists.
 
-### 9.4. Logic phức tạp có nên đặt trong câu SQL?
+### 9.4. Should Complex Logic Live in SQL Statements?
 
-Một số điều kiện cần nằm **ngay trong SQL** để giữ tính nguyên tử, như `UPDATE ... WHERE balance >= ?`. Một số quy tắc cần được cưỡng chế bằng constraint của database, ví dụ `CHECK (balance >= 0)`, `UNIQUE`, khóa ngoại. Điều này không mâu thuẫn với việc service quyết định nghiệp vụ: **service xác định quy tắc và điều phối**, còn DAO/DBMS triển khai các thao tác sao cho dữ liệu nhất quán khi nhiều truy cập đồng thời.
+Some conditions belong **directly in SQL** to preserve atomicity, such as `UPDATE ... WHERE balance >= ?`. Some rules must be enforced by database constraints, such as `CHECK (balance >= 0)`, `UNIQUE`, and foreign keys. This does not contradict the service owning business rules: **the service defines rules and orchestrates**, while the DAO/DBMS implements operations so data stays consistent under concurrent access.
 
-Không nên nhất quyết chuyển mọi kiểm tra sang `if` trong Java. Ví dụ “đọc số dư trước, kiểm tra ở Java, rồi cập nhật sau” có thể xảy ra race condition khi có nhiều kết nối đồng thời; cần câu SQL nguyên tử, locking/isolation phù hợp hoặc chiến lược kiểm soát cạnh tranh.
+Do not insist on moving every check into Java `if` statements. For example, "read balance first, check in Java, then update later" creates race conditions under concurrent connections; atomic SQL, proper locking/isolation, or concurrency control strategies are required.
 
-## 10. Checklist để tự rà soát thiết kế JDBC
+## 10. Checklist for Reviewing Your JDBC Design
 
-- **Controller/API:** có chỉ chuyển đổi yêu cầu và kết quả, tránh chứa SQL và quyền quyết định giao dịch không?
-- **Service:** có thể đọc phương thức nghiệp vụ mà không phải hiểu từng câu SQL hoặc từng tên cột không?
-- **DAO/repository:** có chịu trách nhiệm tạo `PreparedStatement`, gán tham số, ánh xạ `ResultSet` và đóng tài nguyên câu lệnh không?
-- **Hợp đồng:** DAO trả đối tượng/giá trị rõ nghĩa và biểu diễn lỗi dữ liệu tách biệt với “không tìm thấy” không?
-- **Giao dịch:** một yêu cầu cần nguyên tử có dùng đúng **cùng `Connection` hoặc cùng transaction manager**, và chỉ một nơi sở hữu quyền `commit/rollback` không?
-- **Tài nguyên:** bên mở kết nối có chịu trách nhiệm đóng/trả kết nối đúng lúc không? Bên tạo `Statement`/`ResultSet` có dọn chúng không?
-- **Đồng thời:** kiểm tra quan trọng có được bảo vệ bằng SQL/constraint/isolation thích hợp không?
-- **Kiểm thử:** có thể kiểm thử quy tắc service riêng, SQL DAO riêng và một ca rollback tích hợp không?
+- **Controller/API:** Does it only translate requests and responses, avoiding SQL and transaction decisions?
+- **Service:** Can you read business methods without understanding individual SQL statements or column names?
+- **DAO/repository:** Is it responsible for creating `PreparedStatement`, binding parameters, mapping `ResultSet`, and closing statement resources?
+- **Contracts:** Does the DAO return meaningful objects/values and separate data errors from "not found"?
+- **Transactions:** Does an atomic operation use **the exact same `Connection` or transaction manager**, with only one owner of `commit/rollback`?
+- **Resources:** Does whoever opens the connection close/return it on time? Does whoever creates `Statement`/`ResultSet` clean them up?
+- **Concurrency:** Are critical checks protected by appropriate SQL/constraints/isolation?
+- **Testing:** Can service rules, DAO SQL, and an integration rollback case each be tested?
 
-**Kết luận:** trong kiến trúc JDBC, **service trả lời “nghiệp vụ cần đạt điều gì và các bước kết hợp ra sao”**, còn **DAO/repository trả lời “đọc/ghi dữ liệu bằng JDBC thế nào”**. Ranh giới nhất quán giúp SQL, xử lý lỗi, vòng đời kết nối và giao dịch có chủ sở hữu rõ ràng, qua đó làm ứng dụng dễ thay đổi và kiểm thử hơn.
+**Conclusion:** in JDBC architecture, **the service answers "what business outcome is needed and how steps combine"**, while **the DAO/repository answers "how data is read/written using JDBC"**. Consistent boundaries give SQL, error handling, connection lifecycles, and transactions clear owners, making the application easier to change and test.

@@ -1,22 +1,22 @@
-# Khi nào cần deserializer riêng thay vì chuyển kiểu mặc định
+# When a Custom Deserializer Is Needed Instead of Default Type Conversion
 
-Jackson có thể chuyển đổi rất nhiều dạng JSON sang kiểu Java mà không cần viết code riêng. Nó tự xử lý object, array, scalar, collection, enum, date/time khi module phù hợp được đăng ký, và nhiều phép chuyển đổi số hoặc chuỗi thông dụng. Với các hợp đồng JSON rõ ràng, dùng databinding mặc định thường là cách đơn giản và dễ bảo trì nhất.
+Jackson can convert many JSON shapes to Java types without custom code. It handles objects, arrays, scalars, collections, enums, date/time when the appropriate module is registered, and many common numeric or string conversions automatically. For clear JSON contracts, using default databinding is usually the simplest and most maintainable approach.
 
-Tuy nhiên, dữ liệu thực tế đôi khi có nhiều cách biểu diễn cho cùng một giá trị, chứa quy tắc chuyển đổi riêng của hệ thống cũ, hoặc cần kết hợp nhiều token JSON để tạo một value object. Khi quy tắc đó không thể mô tả rõ bằng kiểu Java, annotation hoặc cấu hình coercion có sẵn, một **custom deserializer** là lựa chọn phù hợp.
+However, real-world data sometimes has multiple representations for the same value, contains legacy system conversion rules, or needs to combine multiple JSON tokens to construct a value object. When such rules cannot be clearly expressed through Java types, annotations, or built-in coercion configuration, a **custom deserializer** is the right choice.
 
-Bài này giải thích cách quyết định khi nào cần deserializer riêng, khi nào nên giữ chuyển đổi mặc định, cách viết và đăng ký deserializer bằng Jackson, cùng các vấn đề về null, lỗi mapping, hiệu năng và kiểm thử.
+This article explains how to decide when a custom deserializer is needed, when to keep default conversion, how to write and register a deserializer in Jackson, along with issues around null, mapping errors, performance, and testing.
 
-## 1. Chuyển kiểu mặc định của Jackson đã làm được những gì?
+## 1. What Can Jackson's Default Type Conversion Already Do?
 
-Khi gọi:
+When calling:
 
 ```java
 User user = mapper.readValue(json, User.class);
 ```
 
-Jackson chọn deserializer phù hợp với kiểu đích `User`, đọc JSON token và gán giá trị vào các property. Với cấu trúc thông thường, không cần tự đọc từng token.
+Jackson selects the deserializer matching the target type `User`, reads JSON tokens, and assigns values to properties. For standard structures, there is no need to read each token manually.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public class User {
@@ -25,7 +25,7 @@ public class User {
     private int age;
     private boolean active;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
@@ -40,16 +40,16 @@ JSON:
 }
 ```
 
-Jackson có thể chuyển:
+Jackson can convert:
 
-- JSON string thành `String`.
-- JSON integer thành `int` nếu giá trị nằm trong miền.
-- JSON boolean thành `boolean`.
-- JSON object thành POJO lồng nhau.
-- JSON array thành collection hoặc array Java nếu kiểu phần tử được xác định.
-- JSON object thành `Map` nếu kiểu đích là map.
+- A JSON string into `String`.
+- A JSON integer into `int` if the value is within range.
+- A JSON boolean into `boolean`.
+- A JSON object into a nested POJO.
+- A JSON array into a Java collection or array if the element type is specified.
+- A JSON object into a `Map` if the target type is a map.
 
-Ví dụ collection:
+Collection example:
 
 ```java
 List<User> users = mapper.readValue(
@@ -58,21 +58,21 @@ List<User> users = mapper.readValue(
 );
 ```
 
-Với kiểu tổng quát đã được cung cấp đầy đủ, Jackson biết cách deserialize từng phần tử thành `User`.
+With full generic type information provided, Jackson knows how to deserialize each element into `User`.
 
-### 1.1. Chuyển đổi mặc định không có nghĩa là chấp nhận mọi đầu vào
+### 1.1. Default Conversion Does Not Mean Accepting Any Input
 
-Jackson vẫn kiểm tra cú pháp JSON, kiểu token và khả năng biểu diễn của kiểu đích. Ví dụ, chuỗi không phải số có thể gây lỗi khi gán vào `int`; số vượt miền `int` không thể được lưu chính xác vào kiểu đó.
+Jackson still checks JSON syntax, token types, and representability for the target type. For example, a non-numeric string can cause an error when assigned to `int`; a number outside the `int` range cannot be accurately stored in that type.
 
-Một số phép coercion có thể được bật theo cấu hình, ví dụ chuyển chuỗi số thành số hoặc chuyển floating-point token sang kiểu nguyên. Hành vi cụ thể phụ thuộc phiên bản Jackson và coercion configuration.
+Some coercions can be enabled via configuration, such as converting numeric strings to numbers or converting floating-point tokens to integer types. Specific behavior depends on the Jackson version and coercion configuration.
 
-Không nên viết custom deserializer chỉ để lặp lại những gì databinding đã hỗ trợ. Trước tiên hãy xác định kiểu JSON thực tế, kiểu Java đích và cấu hình mapper hiện tại.
+Do not write a custom deserializer merely to repeat what databinding already supports. First, determine the actual JSON shape, the target Java type, and the current mapper configuration.
 
-## 2. Khi nào nên giữ databinding mặc định?
+## 2. When Should You Keep Default Databinding?
 
-Hãy ưu tiên chuyển đổi mặc định khi JSON đã có cấu trúc tương ứng với class Java và quy tắc ánh xạ chỉ là quy ước thông thường.
+Prefer default conversion when the JSON already has a structure matching the Java class and mapping rules are standard conventions.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -81,7 +81,7 @@ Ví dụ:
 }
 ```
 
-Nếu vấn đề chỉ là tên field khác Java property, dùng `@JsonProperty` hoặc naming strategy:
+If the issue is only that field names differ from Java property names, use `@JsonProperty` or a naming strategy:
 
 ```java
 public class User {
@@ -90,7 +90,7 @@ public class User {
 }
 ```
 
-Nếu cần đọc chuỗi thời gian theo format đã hỗ trợ, dùng Java Time module và `@JsonFormat` khi thích hợp:
+If you need to read date/time strings in a supported format, use the Java Time module and `@JsonFormat` when appropriate:
 
 ```java
 public class AuditRecord {
@@ -99,29 +99,29 @@ public class AuditRecord {
 }
 ```
 
-Một số nhu cầu phổ biến có giải pháp declarative sẵn:
+Some common needs have built-in declarative solutions:
 
-| Nhu cầu | Nên thử trước |
+| Need | Try First |
 |---|---|
-| Đổi tên JSON property | `@JsonProperty`, naming strategy |
-| Chấp nhận tên field cũ và mới | `@JsonAlias` |
-| Định dạng ngày giờ | Java Time module, `@JsonFormat` |
-| Null bị bỏ qua, từ chối hoặc chuyển thành empty | `@JsonSetter(nulls = ...)` |
-| Immutable object nhận dữ liệu qua constructor | `@JsonCreator`, `@JsonProperty` |
-| Field JSON không biết trước | `@JsonAnySetter`, `JsonNode` |
-| Chọn subtype bằng discriminator | `@JsonTypeInfo`, `@JsonSubTypes` |
-| Chuyển một kiểu đầu vào đơn giản sang value object | `Converter` / `StdConverter` |
-| Quy tắc chuyển token phức tạp | Custom `JsonDeserializer` |
+| Rename a JSON property | `@JsonProperty`, naming strategy |
+| Accept both old and new field names | `@JsonAlias` |
+| Date/time formatting | Java Time module, `@JsonFormat` |
+| Ignore, reject, or convert null to empty | `@JsonSetter(nulls = ...)` |
+| Immutable object receiving data via constructor | `@JsonCreator`, `@JsonProperty` |
+| Unknown JSON fields | `@JsonAnySetter`, `JsonNode` |
+| Select subtype by discriminator | `@JsonTypeInfo`, `@JsonSubTypes` |
+| Convert a simple input type to a value object | `Converter` / `StdConverter` |
+| Complex token conversion rules | Custom `JsonDeserializer` |
 
-Nếu một annotation hoặc cấu hình chuẩn đã diễn đạt đúng hợp đồng, dùng nó thường ít code hơn và dễ tương thích với công cụ Jackson hơn.
+If a standard annotation or configuration already expresses the contract accurately, using it usually requires less code and integrates better with Jackson tooling.
 
-## 3. Dấu hiệu cho thấy cần deserializer riêng
+## 3. Signs That a Custom Deserializer Is Needed
 
-Custom deserializer hữu ích khi quy tắc chuyển đổi thuộc về cấu trúc hoặc ngữ nghĩa của dữ liệu, không chỉ là đổi tên field.
+A custom deserializer is useful when the conversion rule belongs to the structure or semantics of the data, not just renaming fields.
 
-### 3.1. Một kiểu Java chấp nhận nhiều hình dạng JSON
+### 3.1. One Java Type Accepts Multiple JSON Shapes
 
-Ví dụ một value object `Money` có thể đến từ API theo hai dạng:
+For example, a `Money` value object may arrive from an API in two forms:
 
 ```json
 {
@@ -132,7 +132,7 @@ Ví dụ một value object `Money` có thể đến từ API theo hai dạng:
 }
 ```
 
-Hệ thống cũ lại gửi:
+While a legacy system sends:
 
 ```json
 {
@@ -140,11 +140,11 @@ Hệ thống cũ lại gửi:
 }
 ```
 
-Cả hai dạng đều mang cùng một ý nghĩa domain: số tiền và loại tiền. Nếu không muốn tạo hai DTO khác nhau cho cùng một property, deserializer có thể kiểm tra token hiện tại và đọc theo đúng hình dạng.
+Both forms carry the same domain meaning: an amount and a currency. If you do not want to create two different DTOs for the same property, a deserializer can inspect the current token and read according to the matching shape.
 
-### 3.2. Giá trị được tạo từ nhiều token hoặc nhiều field
+### 3.2. A Value Is Built from Multiple Tokens or Multiple Fields
 
-Một kiểu đích có thể cần kết hợp nhiều phần của JSON:
+A target type may need to combine multiple parts of JSON:
 
 ```json
 {
@@ -155,56 +155,56 @@ Một kiểu đích có thể cần kết hợp nhiều phần của JSON:
 }
 ```
 
-Nếu domain type là `GeoPoint` bất biến và constructor cần hai tham số, `@JsonCreator` có thể đã đủ. Nhưng nếu dữ liệu có nhiều dạng đầu vào, cần kiểm tra quan hệ giữa các field, hoặc có quy tắc chuẩn hóa riêng, custom deserializer có thể làm rõ logic hơn.
+If the domain type is an immutable `GeoPoint` and the constructor needs two parameters, `@JsonCreator` may already be sufficient. However, if the data has multiple input shapes, requires checking relationships between fields, or has custom normalization rules, a custom deserializer can make the logic clearer.
 
-### 3.3. Quy tắc chuyển đổi đặc thù của hệ thống cũ
+### 3.3. Legacy System-Specific Conversion Rules
 
-Ví dụ API cũ gửi boolean dưới dạng `"Y"`, `"N"`, `"1"`, `"0"`. Nếu chỉ một property cần quy tắc này, có thể dùng converter hoặc deserializer riêng thay vì thay đổi coercion toàn mapper.
+For example, an old API sends booleans as `"Y"`, `"N"`, `"1"`, `"0"`. If only one property needs this rule, a dedicated converter or deserializer can be used instead of changing coercion globally across the mapper.
 
-### 3.4. Cần xác thực token shape trước khi tạo object
+### 3.4. Validating Token Shape Before Creating the Object
 
-Có property bắt buộc phải là JSON integer, dù Jackson có thể cho phép chuỗi số. Nếu contract yêu cầu token type cụ thể, custom deserializer có thể từ chối ngay khi token không đúng.
+Some properties strictly require a JSON integer, even though Jackson might allow numeric strings. If the contract requires a specific token type, a custom deserializer can reject immediately when the token does not match.
 
-### 3.5. Cần chuẩn hóa dữ liệu trước khi object được tạo
+### 3.5. Normalizing Data Before the Object Is Created
 
-Ví dụ mã định danh có thể có dấu cách, prefix cũ hoặc cách viết không thống nhất. Nếu chuẩn hóa là một phần ổn định của quy tắc parse kiểu đó, deserializer/converter có thể đưa dữ liệu về dạng canonical trước khi tạo object.
+For example, an identifier might have whitespace, legacy prefixes, or inconsistent casing. If normalization is a stable part of parsing that type, a deserializer/converter can bring the data into canonical form before constructing the object.
 
-### 3.6. Cần tạo một kiểu thư viện hoặc kiểu bên thứ ba
+### 3.6. Instantiating a Library or Third-Party Type
 
-Nếu class không do ứng dụng sở hữu và không thể thêm annotation hoặc constructor phù hợp, có thể đăng ký deserializer qua `Module` hoặc dùng mix-in để gắn cấu hình.
+If a class is not owned by the application and cannot have annotations or suitable constructors added, you can register a deserializer via a `Module` or use a mix-in to attach configuration.
 
-## 4. Khi nào custom deserializer là quá mức cần thiết?
+## 4. When Is a Custom Deserializer Overkill?
 
-Không nên tạo deserializer riêng chỉ vì một trong các lý do sau:
+Do not create a custom deserializer just for any of the following reasons:
 
-- Muốn đổi tên JSON property.
-- Muốn bỏ qua field không biết.
-- Muốn map một field vào constructor.
-- Muốn chấp nhận alias tên field.
-- Muốn format ngày giờ đã được Java Time module hỗ trợ.
-- Muốn chuyển một chuỗi đơn giản thành một value object bằng một phép biến đổi duy nhất.
-- Muốn validation nghiệp vụ sau khi object đã được tạo.
+- Renaming a JSON property.
+- Ignoring unknown fields.
+- Mapping a field to a constructor.
+- Accepting field name aliases.
+- Formatting date/time already supported by the Java Time module.
+- Converting a simple string into a value object via a single transformation.
+- Performing business validation after the object has been created.
 
-Custom deserializer làm ứng dụng chịu trách nhiệm trực tiếp cho token traversal, coercion, lỗi, null và tương thích. Nếu logic chỉ có một dòng chuyển đổi, dùng converter thường dễ hiểu hơn.
+A custom deserializer makes the application directly responsible for token traversal, coercion, errors, nulls, and compatibility. If the logic is just a one-line transformation, using a converter is usually easier to understand.
 
-Cũng không nên nhét toàn bộ validation domain vào deserializer. Deserialize nên tập trung chuyển biểu diễn wire thành kiểu Java. Những quy tắc như “số dư không được âm với tài khoản đang hoạt động” hoặc “người dùng phải có quyền sở hữu đơn hàng” thuộc tầng domain/service.
+You should also not cram all domain validation into a deserializer. Deserialization should focus on converting the wire representation into a Java type. Rules such as "balance must not be negative for an active account" or "user must own the order" belong in the domain/service layer.
 
-## 5. So sánh các lựa chọn trước khi viết deserializer
+## 5. Comparing Options Before Writing a Deserializer
 
-| Cách | Đầu vào phù hợp | Nơi đặt logic | Khi nên chọn |
+| Approach | Suitable Input | Where Logic Lives | When to Choose |
 |---|---|---|---|
-| Databinding mặc định | JSON có shape tương ứng DTO | Jackson | Hầu hết object/collection thông thường |
-| Annotation | Tên, format, creator, null, polymorphism | Class/property | Quy tắc declarative |
-| Coercion configuration | Điều chỉnh chuyển token theo logical type | Mapper/type config | Quy tắc chung cho nhiều property |
-| Converter | Một kiểu nguồn chuyển thành một kiểu đích | Converter class | Biến đổi giá trị tương đối đơn giản |
-| Custom deserializer | Nhiều token shape, cấu trúc đặc thù, parse phức tạp | `JsonDeserializer` | Cần kiểm soát quá trình đọc JSON |
-| Tree model rồi chuyển DTO | Cấu trúc động, discriminator hoặc nhánh thay đổi | Tầng tích hợp | Chỉ biết schema sau khi đọc một phần payload |
+| Default databinding | JSON whose shape matches the DTO | Jackson | Most standard objects/collections |
+| Annotations | Names, formats, creators, nulls, polymorphism | Class/property | Declarative rules |
+| Coercion configuration | Adjust token conversion by logical type | Mapper/type config | Shared rules across many properties |
+| Converter | One source type converted to one target type | Converter class | Relatively simple value transformations |
+| Custom deserializer | Multiple token shapes, custom structures, complex parsing | `JsonDeserializer` | Need control over JSON reading process |
+| Tree model then convert to DTO | Dynamic structures, discriminators, or varying branches | Integration layer | Schema is known only after reading part of the payload |
 
-Một nguyên tắc hữu ích: chọn giải pháp có phạm vi hẹp nhất vẫn diễn đạt đầy đủ hợp đồng. Property riêng thì dùng property-level annotation; quy tắc chung cho một nhóm kiểu thì cân nhắc mapper config; chỉ khi cần điều khiển cách đọc token mới chuyển sang custom deserializer.
+A useful rule of thumb: choose the narrowest solution that still expresses the contract completely. For an individual property, use property-level annotations; for shared rules across a group of types, consider mapper config; only switch to a custom deserializer when you need control over how tokens are read.
 
-## 6. Ví dụ: Money nhận object hoặc chuỗi legacy
+## 6. Example: Money Accepting an Object or a Legacy String
 
-Giả sử domain có kiểu `Money` bất biến:
+Suppose the domain has an immutable `Money` type:
 
 ```java
 import java.math.BigDecimal;
@@ -230,7 +230,7 @@ public final class Money {
 }
 ```
 
-Hợp đồng mới gửi object:
+The new contract sends an object:
 
 ```json
 {
@@ -239,17 +239,17 @@ Hợp đồng mới gửi object:
 }
 ```
 
-Hợp đồng cũ gửi chuỗi:
+The old contract sends a string:
 
 ```json
 "125.50 VND"
 ```
 
-Chúng ta muốn cả hai được đọc thành cùng một `Money`, đồng thời từ chối token khác như array hoặc boolean.
+We want both to be read into the same `Money`, while rejecting other tokens such as arrays or booleans.
 
-### 6.1. Viết StdDeserializer
+### 6.1. Writing StdDeserializer
 
-`StdDeserializer<T>` là lớp tiện ích để triển khai `JsonDeserializer<T>`. Ví dụ:
+`StdDeserializer<T>` is a convenience base class for implementing `JsonDeserializer<T>`. Example:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -294,7 +294,7 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
             if (parser.currentToken() == null) {
                 throw JsonMappingException.from(
                         parser,
-                        "JSON Money object chưa kết thúc"
+                        "JSON Money object has not ended"
                 );
             }
 
@@ -311,7 +311,7 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
             if (valueToken == null) {
                 throw JsonMappingException.from(
                         parser,
-                        "Thiếu giá trị cho field " + fieldName
+                        "Missing value for field " + fieldName
                 );
             }
 
@@ -329,11 +329,11 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
         }
 
         if (amount == null) {
-            throw JsonMappingException.from(parser, "Money thiếu amount");
+            throw JsonMappingException.from(parser, "Money is missing amount");
         }
 
         if (currency == null) {
-            throw JsonMappingException.from(parser, "Money thiếu currency");
+            throw JsonMappingException.from(parser, "Money is missing currency");
         }
 
         return new Money(amount, currency);
@@ -354,14 +354,14 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
         } catch (NumberFormatException ex) {
             throw JsonMappingException.from(
                     parser,
-                    "amount không phải số thập phân hợp lệ",
+                    "amount is not a valid decimal number",
                     ex
             );
         }
 
         throw JsonMappingException.from(
                 parser,
-                "amount phải là JSON number hoặc chuỗi số"
+                "amount must be a JSON number or numeric string"
         );
     }
 
@@ -369,7 +369,7 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
         if (parser.currentToken() != JsonToken.VALUE_STRING) {
             throw JsonMappingException.from(
                     parser,
-                    "currency phải là chuỗi mã tiền tệ"
+                    "currency must be a currency code string"
             );
         }
 
@@ -378,7 +378,7 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
         } catch (IllegalArgumentException ex) {
             throw JsonMappingException.from(
                     parser,
-                    "currency không phải mã ISO 4217 hợp lệ",
+                    "currency is not a valid ISO 4217 code",
                     ex
             );
         }
@@ -393,7 +393,7 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
         if (parts.length != 2) {
             throw JsonMappingException.from(
                     parser,
-                    "Money string phải có dạng '<amount> <currency>'"
+                    "Money string must have the form '<amount> <currency>'"
             );
         }
 
@@ -404,13 +404,13 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
         } catch (NumberFormatException ex) {
             throw JsonMappingException.from(
                     parser,
-                    "amount trong Money string không hợp lệ",
+                    "amount in Money string is invalid",
                     ex
             );
         } catch (IllegalArgumentException ex) {
             throw JsonMappingException.from(
                     parser,
-                    "currency trong Money string không hợp lệ",
+                    "currency in Money string is invalid",
                     ex
             );
         }
@@ -418,19 +418,19 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
 }
 ```
 
-Deserializer kiểm tra token hiện tại:
+The deserializer checks the current token:
 
-- `VALUE_STRING`: đọc định dạng legacy.
-- `START_OBJECT`: đọc hai field `amount` và `currency`.
-- Token khác: báo lỗi kiểu đầu vào không mong đợi.
+- `VALUE_STRING`: reads the legacy format.
+- `START_OBJECT`: reads the two fields `amount` and `currency`.
+- Any other token: reports an unexpected input type error.
 
-Với số trong object, `parser.getDecimalValue()` đọc trực tiếp decimal token thành `BigDecimal`, tránh chuyển qua `double`. Với currency, `Currency.getInstance()` xác thực mã tiền tệ theo danh sách ISO 4217 mà JDK hỗ trợ.
+For numbers inside the object, `parser.getDecimalValue()` reads the decimal token directly into `BigDecimal`, avoiding going through `double`. For currency, `Currency.getInstance()` validates the currency code against the ISO 4217 list supported by the JDK.
 
-Ví dụ trên chọn chính sách từ chối field lạ trong Money object. Nếu hợp đồng cần forward compatibility, có thể bỏ qua field lạ bằng `skipChildren()` thay vì ném lỗi. Hãy chọn rõ chính sách và kiểm thử nó.
+The example above chooses a policy of rejecting unknown fields in the Money object. If the contract needs forward compatibility, you can skip unknown fields with `skipChildren()` instead of throwing an error. Choose the policy explicitly and test it.
 
-### 6.2. Đăng ký deserializer bằng SimpleModule
+### 6.2. Registering a Deserializer Using SimpleModule
 
-Có thể đăng ký deserializer cho kiểu `Money` trên mapper:
+You can register the deserializer for `Money` on the mapper:
 
 ```java
 SimpleModule moneyModule = new SimpleModule();
@@ -466,11 +466,11 @@ public class Invoice {
 }
 ```
 
-Jackson dùng deserializer đã đăng ký khi gặp property có kiểu `Money`, kể cả khi property nằm sâu trong object lồng nhau.
+Jackson uses the registered deserializer whenever it encounters a property of type `Money`, even when the property is nested deep inside another object.
 
-### 6.3. Gắn deserializer ở một property
+### 6.3. Attaching a Deserializer to a Single Property
 
-Nếu chỉ một property cần cách đọc riêng, có thể dùng `@JsonDeserialize`:
+If only one property needs custom reading logic, you can use `@JsonDeserialize`:
 
 ```java
 public class Invoice {
@@ -481,15 +481,15 @@ public class Invoice {
 }
 ```
 
-Cách này giới hạn quy tắc cho property đó. Nếu mọi nơi dùng `Money` đều phải tuân theo cùng wire contract, đăng ký qua module hoặc gắn annotation trên kiểu có thể phù hợp hơn.
+This approach limits the rule to that property. If everywhere `Money` is used must follow the same wire contract, registering via a module or annotating the type itself may be more appropriate.
 
-Không nên đăng ký global và property-level cùng lúc nếu không có lý do rõ ràng; cấu hình chồng lấp làm việc tìm deserializer thực tế khó hiểu hơn.
+Avoid registering both globally and at the property level at the same time without a clear reason; overlapping configuration makes it harder to tell which deserializer is actually selected.
 
-## 7. Converter hay custom deserializer?
+## 7. Converter or Custom Deserializer?
 
-Nếu đầu vào luôn là một JSON string và chỉ cần biến đổi string thành object, một converter có thể đơn giản hơn.
+If the input is always a JSON string and only needs a transformation from string to object, a converter can be simpler.
 
-Ví dụ:
+Example:
 
 ```java
 public final class CurrencyCode {
@@ -520,7 +520,7 @@ public final class CurrencyCodeConverter
 }
 ```
 
-Gắn converter:
+Attaching the converter:
 
 ```java
 public class Payment {
@@ -529,26 +529,26 @@ public class Payment {
 }
 ```
 
-Converter phù hợp khi Jackson đã có thể đọc input thành kiểu nguồn, ở đây là `String`, rồi ứng dụng chỉ cần chuyển kiểu nguồn đó thành kiểu đích.
+A converter fits when Jackson can already read the input into a source type—here `String`—and the application only needs to convert that source type to the target type.
 
-Custom deserializer phù hợp hơn khi cần:
+A custom deserializer is more suitable when you need to:
 
-- Kiểm tra token có phải string, object, array hay number.
-- Đọc nhiều field trong một object.
-- Quyết định cách parse theo discriminator.
-- Kiểm soát thứ tự hoặc sự hiện diện của token.
-- Tạo lỗi gắn với vị trí JSON cụ thể.
-- Hỗ trợ nhiều biểu diễn JSON khác nhau cho cùng một kiểu đích.
+- Check whether the token is a string, object, array, or number.
+- Read multiple fields in an object.
+- Decide how to parse based on a discriminator.
+- Control token ordering or presence.
+- Produce errors tied to a specific JSON location.
+- Support multiple different JSON representations for the same target type.
 
-Đừng dùng custom parser cho một phép chuyển đổi scalar đơn giản nếu converter đã đủ.
+Do not use a custom parser for a simple scalar conversion if a converter is enough.
 
-## 8. Các cách khác có thể giải quyết vấn đề mà không cần custom deserializer
+## 8. Other Ways to Solve the Problem Without a Custom Deserializer
 
-Trước khi triển khai, hãy kiểm tra các cơ chế sẵn có.
+Before implementing one, check the built-in mechanisms.
 
-### 8.1. @JsonProperty và @JsonAlias cho tên field
+### 8.1. @JsonProperty and @JsonAlias for Field Names
 
-Nếu API cũ dùng `user_name` và API mới dùng `username`:
+If an old API uses `user_name` and the new API uses `username`:
 
 ```java
 public class User {
@@ -558,11 +558,11 @@ public class User {
 }
 ```
 
-Jackson chấp nhận cả hai tên khi deserialize, nhưng dùng tên chính khi serialize. Không cần viết parser chỉ để đổi tên field.
+Jackson accepts both names during deserialization, while using the primary name during serialization. There is no need to write a parser just to rename a field.
 
-### 8.2. @JsonCreator cho object bất biến
+### 8.2. @JsonCreator for Immutable Objects
 
-Nếu JSON đã có field rõ ràng nhưng class không có setter:
+If the JSON already has clear fields but the class has no setters:
 
 ```java
 public final class Coordinates {
@@ -580,11 +580,11 @@ public final class Coordinates {
 }
 ```
 
-Creator phù hợp khi dữ liệu đã có cấu trúc tương ứng với tham số constructor. Nếu cần chấp nhận nhiều shape khác nhau hoặc kết hợp quy tắc phức tạp, mới cân nhắc deserializer.
+A creator is suitable when the data already has a structure corresponding to constructor parameters. Only consider a deserializer if you need to accept multiple shapes or combine complex rules.
 
-### 8.3. @JsonFormat và Java Time module
+### 8.3. @JsonFormat and the Java Time Module
 
-Nếu input là ngày giờ theo pattern đã biết:
+If the input is a date/time with a known pattern:
 
 ```java
 public class AuditRecord {
@@ -593,11 +593,11 @@ public class AuditRecord {
 }
 ```
 
-Với Jackson 2.x, cần đăng ký `JavaTimeModule` cho các kiểu `java.time`. Chỉ viết deserializer nếu format có quy tắc đặc thù mà formatter chuẩn không thể diễn đạt, ví dụ nhiều pattern legacy cùng tồn tại hoặc đơn vị timestamp phụ thuộc field.
+With Jackson 2.x, you need to register `JavaTimeModule` for `java.time` types. Only write a deserializer if the format has special rules that a standard formatter cannot express, such as multiple coexisting legacy patterns or a timestamp unit that depends on another field.
 
-### 8.4. @JsonSetter điều khiển null
+### 8.4. @JsonSetter to Control Nulls
 
-Nếu vấn đề chỉ là JSON null:
+If the issue is only JSON null:
 
 ```java
 public class Profile {
@@ -610,11 +610,11 @@ public class Profile {
 }
 ```
 
-Không cần custom deserializer chỉ để giữ giá trị initializer khi input null.
+There is no need for a custom deserializer just to preserve an initializer value when the input is null.
 
-### 8.5. Coercion configuration cho quy tắc chung
+### 8.5. Coercion Configuration for General Rules
 
-Jackson 2.12+ có API coercion để kiểm soát cách một nhóm kiểu xử lý input shape. Ví dụ, nếu toàn bộ integer property phải từ chối JSON string:
+Jackson 2.12+ has a coercion API to control how a group of types handles input shapes. For example, if all integer properties must reject JSON strings:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder().build();
@@ -623,21 +623,21 @@ mapper.coercionConfigFor(LogicalType.Integer)
         .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ```
 
-Đây là cấu hình phạm vi logical type. Nếu chỉ một property có contract riêng, property-level converter/deserializer thường ít ảnh hưởng hơn.
+This is a logical-type-scoped configuration. If only a single property has a custom contract, a property-level converter/deserializer usually has less impact.
 
-## 9. Đặt deserializer ở đâu?
+## 9. Where to Place a Deserializer?
 
-Jackson cho phép gắn deserializer ở nhiều phạm vi. Nên chọn phạm vi nhỏ nhất đáp ứng đúng hợp đồng.
+Jackson allows attaching a deserializer at multiple scopes. Choose the narrowest scope that satisfies the contract.
 
-| Phạm vi | Cách khai báo | Ảnh hưởng |
+| Scope | Declaration | Effect |
 |---|---|---|
-| Kiểu Java | `@JsonDeserialize(using = ...)` trên class | Mọi nơi deserialize kiểu đó khi annotation được áp dụng |
-| Property | Annotation trên field/getter/setter/parameter | Một property cụ thể |
-| Content của container | `@JsonDeserialize(contentUsing = ...)` | Phần tử của collection/map/array |
-| Mapper/module | `SimpleModule.addDeserializer(...)` | Kiểu được đăng ký trong mapper |
-| Kiểu bên thứ ba | Mix-in hoặc module | Thêm cấu hình mà không sửa class gốc |
+| Java type | `@JsonDeserialize(using = ...)` on class | Everywhere that type is deserialized when the annotation applies |
+| Property | Annotation on field/getter/setter/parameter | One specific property |
+| Container content | `@JsonDeserialize(contentUsing = ...)` | Elements of collection/map/array |
+| Mapper/module | `SimpleModule.addDeserializer(...)` | The registered type within the mapper |
+| Third-party type | Mix-in or module | Add configuration without modifying the original class |
 
-Ví dụ custom deserializer cho phần tử collection:
+Example of a custom deserializer for collection elements:
 
 ```java
 public class ImportBatch {
@@ -648,15 +648,15 @@ public class ImportBatch {
 }
 ```
 
-Nếu deserializer đã đăng ký toàn cục cho `Money.class`, không cần lặp lại `contentUsing`. Dùng content deserializer khi chỉ collection này cần quy tắc khác.
+If a deserializer is already registered globally for `Money.class`, there is no need to repeat `contentUsing`. Use a content deserializer when only this collection needs different rules.
 
-## 10. Deserializer theo ngữ cảnh: ContextualDeserializer
+## 10. Context-Aware Deserializers: ContextualDeserializer
 
-Một số kiểu cần đọc khác nhau tùy property. Ví dụ một kiểu `Identifier` được dùng cho user ID và invoice ID, nhưng mỗi property có prefix hoặc format riêng. Khi đó, một deserializer stateless duy nhất có thể không đủ thông tin.
+Some types need to be read differently depending on the property. For example, an `Identifier` type used for both user IDs and invoice IDs, where each property has its own prefix or format. In that case, a single stateless deserializer may lack enough information.
 
-Jackson hỗ trợ `ContextualDeserializer`. Nó cho phép deserializer nhận `BeanProperty` và tạo một instance đã được cấu hình theo property hiện tại.
+Jackson supports `ContextualDeserializer`. It allows a deserializer to receive `BeanProperty` and create an instance configured for the current property.
 
-Khung triển khai:
+Implementation skeleton:
 
 ```java
 public final class IdentifierDeserializer
@@ -683,8 +683,8 @@ public final class IdentifierDeserializer
             return this;
         }
 
-        // Đọc annotation hoặc metadata của property
-        // rồi trả về deserializer đã cấu hình.
+        // Read property annotation or metadata
+        // and return a configured deserializer.
         return new IdentifierDeserializer(requiredPrefix);
     }
 
@@ -705,7 +705,7 @@ public final class IdentifierDeserializer
         if (requiredPrefix != null && !value.startsWith(requiredPrefix)) {
             throw JsonMappingException.from(
                     parser,
-                    "Identifier không có prefix mong đợi"
+                    "Identifier does not have the expected prefix"
             );
         }
 
@@ -714,29 +714,29 @@ public final class IdentifierDeserializer
 }
 ```
 
-Đây là skeleton minh họa vòng đời contextualization; ứng dụng thực tế cần cung cấp annotation hoặc metadata để lấy `requiredPrefix` từ property. Có thể định nghĩa annotation riêng như `@IdentifierPrefix("USR-")`, đọc annotation qua `property.getAnnotation(...)`, rồi tạo deserializer mới chứa cấu hình đó.
+This is a skeleton illustrating the contextualization lifecycle; a real application needs to provide an annotation or metadata to extract `requiredPrefix` from the property. You can define a custom annotation like `@IdentifierPrefix("USR-")`, read it via `property.getAnnotation(...)`, and create a new deserializer holding that configuration.
 
-Điều quan trọng là không lưu trạng thái của từng lần parse vào field mutable của deserializer dùng chung. Jackson có thể tái sử dụng deserializer. Contextual instance nên giữ cấu hình bất biến; dữ liệu của một record phải nằm trong biến cục bộ của `deserialize()`.
+Importantly, do not store per-parse state in mutable fields of a shared deserializer. Jackson may reuse deserializers. A contextual instance should hold immutable configuration; data for a single record must live in local variables inside `deserialize()`.
 
-## 11. Xử lý null và property bị thiếu
+## 11. Handling Null and Missing Properties
 
-Một custom deserializer không phải lúc nào cũng được gọi khi JSON value là null. Trong databinding chuẩn, Jackson thường xử lý token null thông qua null value provider và `getNullValue()`; `deserialize()` chủ yếu xử lý token không-null.
+A custom deserializer is not always called when a JSON value is null. In standard databinding, Jackson typically handles null tokens through a null value provider and `getNullValue()`; `deserialize()` primarily handles non-null tokens.
 
-Vì vậy, nếu kiểu đích không chấp nhận null, có thể chọn một trong các cách:
+Therefore, if the target type does not accept null, you can choose one of these approaches:
 
-- Đặt `@JsonSetter(nulls = Nulls.FAIL)` trên property.
-- Dùng Bean Validation như `@NotNull` sau deserialize.
-- Override `getNullValue(DeserializationContext)` trong custom deserializer nếu quy tắc null thuộc chính kiểu đó.
+- Put `@JsonSetter(nulls = Nulls.FAIL)` on the property.
+- Use Bean Validation such as `@NotNull` after deserialization.
+- Override `getNullValue(DeserializationContext)` in the custom deserializer if the null rule belongs to the type itself.
 
-Property bị thiếu là tình huống khác: deserializer của property không được gọi vì không có token tương ứng. Nếu field bắt buộc phải xuất hiện, cần required-property/creator semantics hoặc validation sau khi tạo object.
+A missing property is a different situation: the property's deserializer is not called because there is no corresponding token. If a field is required to be present, you need required-property/creator semantics or post-construction validation.
 
-Không nên xem `null` và missing là cùng một trường hợp. Với API cập nhật từng phần, missing có thể nghĩa là giữ nguyên; null có thể nghĩa là xóa; giá trị cụ thể nghĩa là thay thế.
+Do not treat `null` and missing as the same case. In partial update APIs, missing may mean keep unchanged; null may mean clear; a concrete value means replace.
 
-## 12. Xử lý unknown field trong custom deserializer
+## 12. Handling Unknown Fields in a Custom Deserializer
 
-Khi Jackson tự deserialize POJO, `FAIL_ON_UNKNOWN_PROPERTIES` có thể quyết định cách xử lý field không được nhận diện. Nhưng khi ứng dụng viết custom deserializer và tự duyệt token, chính deserializer chịu trách nhiệm cho các field nó gặp.
+When Jackson deserializes a POJO automatically, `FAIL_ON_UNKNOWN_PROPERTIES` can determine how unrecognized fields are handled. However, when the application writes a custom deserializer and traverses tokens manually, the deserializer itself is responsible for the fields it encounters.
 
-Ví dụ trong Money deserializer:
+Example in the Money deserializer:
 
 ```java
 if ("amount".equals(fieldName)) {
@@ -752,28 +752,28 @@ if ("amount".equals(fieldName)) {
 }
 ```
 
-Nếu thay đoạn throw bằng `skipChildren()` đơn thuần, field lạ sẽ bị bỏ qua bất kể cấu hình unknown-property thông thường. Đây là quyết định riêng của custom deserializer.
+If you replace the throw block with a plain `skipChildren()`, unknown fields will be ignored regardless of normal unknown-property settings. This is an explicit decision of the custom deserializer.
 
-Hãy xác định một trong các policy:
+Define one of these policies:
 
-- Strict: từ chối field lạ để phát hiện producer gửi sai schema.
-- Tolerant: bỏ qua field lạ để hỗ trợ mở rộng tương thích.
-- Preserve: giữ field lạ trong `Map<String, JsonNode>` hoặc tree để round-trip.
+- Strict: reject unknown fields to detect producers sending the wrong schema.
+- Tolerant: ignore unknown fields to support backward/forward-compatible extensions.
+- Preserve: keep unknown fields in a `Map<String, JsonNode>` or tree for round-tripping.
 
-Không nên vô tình bỏ qua field lạ chỉ vì parser cần tiến đến token tiếp theo.
+Do not accidentally ignore unknown fields just because the parser needs to advance to the next token.
 
-## 13. Báo lỗi đúng cách
+## 13. Reporting Errors Properly
 
-Custom deserializer nên ném exception mapping có thông tin về token và nguyên nhân. Tránh trả null cho input sai hoặc catch exception rồi bỏ qua, vì lỗi sẽ xuất hiện muộn ở tầng nghiệp vụ.
+A custom deserializer should throw mapping exceptions that carry information about the token and cause. Avoid returning null on invalid input or catching exceptions and ignoring them, because the error will surface later in the business layer.
 
-Các loại exception thường gặp:
+Common exception types:
 
-- `JsonMappingException`: cấu trúc hoặc giá trị JSON không ánh xạ được vào kiểu đích.
-- `MismatchedInputException`: token/input shape không phù hợp với kiểu mong đợi.
-- `InvalidFormatException`: giá trị có format không hợp lệ cho kiểu đích.
-- `JsonParseException`: cú pháp JSON sai ở parser layer.
+- `JsonMappingException`: JSON structure or value cannot be mapped to the target type.
+- `MismatchedInputException`: token/input shape does not match the expected type.
+- `InvalidFormatException`: value has an invalid format for the target type.
+- `JsonParseException`: invalid JSON syntax at the parser layer.
 
-Ví dụ:
+Example:
 
 ```java
 if (parser.currentToken() != JsonToken.VALUE_STRING) {
@@ -781,70 +781,70 @@ if (parser.currentToken() != JsonToken.VALUE_STRING) {
 }
 ```
 
-Hoặc tạo lỗi cụ thể:
+Or create a specific error:
 
 ```java
 throw JsonMappingException.from(
         parser,
-        "currency phải là chuỗi mã ISO 4217"
+        "currency must be an ISO 4217 code string"
 );
 ```
 
-Khi exception phát sinh trong property binding, Jackson thường bổ sung path gồm tên field và vị trí trong object graph. Điều này giúp xác định lỗi nằm ở `invoice.total.currency` thay vì chỉ biết toàn bộ JSON không hợp lệ.
+When an exception occurs during property binding, Jackson usually adds a path containing field names and positions in the object graph. This helps pinpoint that the error is at `invoice.total.currency` rather than only knowing the whole JSON is invalid.
 
-Không đưa raw payload nhạy cảm vào message exception. Thông báo nên mô tả field/token/constraint, còn log cần tuân thủ chính sách masking.
+Do not put sensitive raw payloads into exception messages. Messages should describe the field/token/constraint, and logs must comply with masking policies.
 
-## 14. Deserializer có generic type và collection
+## 14. Deserializers with Generic Types and Collections
 
-Nếu custom deserializer xử lý một kiểu generic như `Envelope<T>`, cần quan tâm tới `JavaType` và contextualization. Không thể giả định type parameter đã được giải quyết chỉ bằng cách viết `Envelope.class`.
+If a custom deserializer handles a generic type such as `Envelope<T>`, you must pay attention to `JavaType` and contextualization. You cannot assume the type parameter is resolved just by writing `Envelope.class`.
 
-Với các collection thông thường, Jackson đã có deserializer chuẩn và biết element type từ `List<User>`. Không cần tự viết deserializer cho list chỉ để lặp qua từng phần tử.
+For standard collections, Jackson already has built-in deserializers and knows the element type from `List<User>`. There is no need to write a custom deserializer for a list just to loop over its elements.
 
-Nếu một generic wrapper có cấu trúc đặc thù, có thể:
+If a generic wrapper has a custom structure, you can:
 
-- Dùng `@JsonCreator` và property type đầy đủ nếu cấu trúc đã rõ.
-- Dùng `JsonNode` cho nhánh động rồi `treeToValue()` với `JavaType` đã dựng.
-- Triển khai `ContextualDeserializer` để lấy contained type từ property.
-- Dùng deserializer chuẩn của kiểu con thông qua `DeserializationContext` thay vì tự parse lại mọi kiểu.
+- Use `@JsonCreator` with full property types if the structure is already clear.
+- Use `JsonNode` for the dynamic branch and then `treeToValue()` with a constructed `JavaType`.
+- Implement `ContextualDeserializer` to obtain the contained type from the property.
+- Use the standard deserializer of the child type via `DeserializationContext` instead of manually re-parsing every type.
 
-Khi gọi deserializer khác từ custom deserializer, phải tránh tự tìm lại chính deserializer đang chạy, vì có thể tạo đệ quy. Nếu cần delegate, xác định kiểu nguồn/kiểu con cụ thể và dùng API contextual value deserializer đúng cách.
+When invoking another deserializer from inside a custom deserializer, avoid looking up the currently running deserializer itself, as that can cause infinite recursion. If you need to delegate, identify the concrete source/child type and use the contextual value deserializer API properly.
 
-## 15. Hiệu năng và khả năng tái sử dụng
+## 15. Performance and Reusability
 
-Custom deserializer được Jackson cache và tái sử dụng trong nhiều lần đọc. Do đó:
+Custom deserializers are cached and reused by Jackson across many reads. Therefore:
 
-- Giữ deserializer stateless hoặc chỉ lưu cấu hình bất biến.
-- Không giữ `JsonParser`, object đang deserialize hoặc dữ liệu request trong field.
-- Không tạo `ObjectMapper` mới bên trong mỗi lần `deserialize()`.
-- Tránh serialize node thành chuỗi rồi parse lại nếu có thể đọc trực tiếp token.
-- Dùng tree model khi cấu trúc đủ phức tạp để tree làm code rõ ràng, nhưng cân nhắc bộ nhớ cho payload lớn.
-- Dùng streaming parser khi chỉ cần đọc vài field từ object lớn.
-- Đăng ký module trước khi mapper được chia sẻ trong ứng dụng.
+- Keep deserializers stateless or store only immutable configuration.
+- Do not store `JsonParser`, the object being deserialized, or request data in fields.
+- Do not create a new `ObjectMapper` inside each `deserialize()` call.
+- Avoid serializing a node back to a string and re-parsing it if you can read tokens directly.
+- Use the tree model when the structure is complex enough that a tree makes code clearer, while considering memory for large payloads.
+- Use a streaming parser when only a few fields need to be read from a large object.
+- Register modules before the mapper is shared across the application.
 
-Một custom deserializer viết tốt có thể nhanh hơn nhiều lớp chuyển đổi thủ công, nhưng một deserializer phức tạp cũng có thể làm tăng allocation và chi phí bảo trì. Hãy đo trên payload thực tế nếu hiệu năng là lý do chính để tùy biến.
+A well-written custom deserializer can be faster than multiple layers of manual conversion, while an overly complex one can increase allocations and maintenance cost. Measure on realistic payloads if performance is the main reason for customization.
 
-## 16. Bảo mật khi đọc dữ liệu không tin cậy
+## 16. Security When Reading Untrusted Data
 
-Deserializer là code chạy trên dữ liệu do producer gửi. Không nên coi input đã hợp lệ chỉ vì parser tạo được token.
+A deserializer is code running on data sent by a producer. Do not treat input as valid merely because the parser can produce tokens.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Giới hạn kích thước request, độ sâu lồng nhau và độ dài token bằng parser constraints phù hợp phiên bản.
-- Kiểm tra token type trước khi gọi getter.
-- Giới hạn độ dài string và số lượng phần tử nếu domain có giới hạn.
-- Không tạo class theo tên tùy ý trong JSON.
-- Không thực hiện truy vấn database hoặc HTTP side effect trong quá trình parse nếu có thể tách sang service.
-- Không để một field JSON điều khiển đường dẫn file, tên class hoặc biểu thức thực thi.
-- Xử lý rõ duplicate field nếu contract yêu cầu; có thể bật strict duplicate detection ở parser.
-- Trả lỗi mapping có kiểm soát, tránh lộ dữ liệu nhạy cảm.
+- Limit request size, nesting depth, and token length using parser constraints appropriate to your Jackson version.
+- Check token types before calling getters.
+- Limit string lengths and element counts if the domain has limits.
+- Do not instantiate classes by arbitrary names found in JSON.
+- Do not perform database queries or HTTP side effects during parsing if they can be separated into a service.
+- Do not let a JSON field control file paths, class names, or executable expressions.
+- Handle duplicate fields explicitly if the contract requires it; strict duplicate detection can be enabled on the parser.
+- Return controlled mapping errors and avoid leaking sensitive data.
 
-Đặc biệt, custom deserializer không thay thế allowlist subtype. Nếu payload có discriminator polymorphic, hãy cấu hình subtype logic rõ ràng và không bật class-name default typing rộng cho JSON không tin cậy.
+In particular, a custom deserializer does not replace a subtype allowlist. If a payload has a polymorphic discriminator, configure subtype logic explicitly and do not enable broad class-name default typing for untrusted JSON.
 
-## 17. Kiểm thử custom deserializer
+## 17. Testing a Custom Deserializer
 
-Không chỉ test một input hợp lệ. Một deserializer là boundary của wire contract nên cần test các token shape và trường hợp biên.
+Do not test only a single valid input. A deserializer is the boundary of a wire contract, so it needs tests for token shapes and edge cases.
 
-Với `MoneyDeserializer`, có thể dùng JUnit:
+With `MoneyDeserializer`, you can use JUnit:
 
 ```java
 class MoneyDeserializerTest {
@@ -923,62 +923,62 @@ class MoneyDeserializerTest {
 }
 ```
 
-Các test này xác nhận hai format được hỗ trợ, token boolean bị từ chối và field bắt buộc không thể thiếu. Có thể bổ sung test cho currency sai, amount sai format, field lạ, null và số decimal có nhiều chữ số.
+These tests verify the two supported formats, that a boolean token is rejected, and that required fields cannot be omitted. You can add tests for invalid currency, malformed amount, unknown fields, null, and decimal numbers with many digits.
 
-### 17.1. Kiểm tra cả contract đầu vào và đầu ra
+### 17.1. Testing Both Input and Output Contracts
 
-Deserializer chỉ kiểm soát chiều đọc. Nếu serialize `Money` ra một format khác, cần định nghĩa serializer hoặc dùng serializer mặc định tương ứng.
+A deserializer only controls the reading side. If `Money` is serialized into another format, you need to define a serializer or rely on the corresponding default serializer.
 
-Ví dụ, deserializer chấp nhận cả chuỗi legacy và object mới, nhưng serializer mặc định có thể phát object theo property của class. Điều đó có thể là chủ ý: đọc nhiều phiên bản cũ nhưng chỉ phát canonical format mới.
+For example, the deserializer accepts both legacy strings and new objects, while the default serializer outputs an object according to the class properties. That can be intentional: accept multiple legacy versions on read while emitting only the new canonical format on write.
 
-Nếu muốn output theo định dạng riêng, dùng `JsonSerializer` hoặc `@JsonSerialize`; đừng cố đưa logic ghi vào deserializer.
+If you want custom output formatting, use `JsonSerializer` or `@JsonSerialize`; do not try to put write logic into a deserializer.
 
-## 18. Các lỗi triển khai thường gặp
+## 18. Common Implementation Mistakes
 
-**Viết deserializer cho việc đổi tên field.** Dùng `@JsonProperty` hoặc `@JsonAlias` sẽ rõ hơn.
+**Writing a deserializer to rename fields.** Using `@JsonProperty` or `@JsonAlias` is clearer.
 
-**Tự parse ngày giờ đã được hỗ trợ.** Đăng ký Java Time module và dùng `@JsonFormat` nếu format chuẩn đáp ứng yêu cầu.
+**Manually parsing date/time formats that are already supported.** Register the Java Time module and use `@JsonFormat` if standard formatting meets the requirement.
 
-**Không kiểm tra token type.** Gọi `getText()` hoặc `getDecimalValue()` trên token không phù hợp có thể gây lỗi khó hiểu. Kiểm tra `currentToken()` trước.
+**Not checking the token type.** Calling `getText()` or `getDecimalValue()` on an incompatible token can cause confusing errors. Check `currentToken()` first.
 
-**Quên null được xử lý riêng.** Explicit JSON null thường đi qua `getNullValue()`/null provider, không nhất thiết gọi `deserialize()`. Dùng `Nulls` hoặc override null handling phù hợp.
+**Forgetting that null is handled separately.** Explicit JSON null usually goes through `getNullValue()` / the null provider and does not necessarily call `deserialize()`. Use `Nulls` or override null handling appropriately.
 
-**Nhầm missing với null.** Field không xuất hiện không gọi deserializer; null có mặt được xử lý theo null policy.
+**Confusing missing with null.** An absent field does not invoke the deserializer; an explicit null is handled according to the null policy.
 
-**Nuốt exception và trả null.** Dữ liệu sai trở thành object thiếu giá trị và lỗi phát sinh ở nơi khác. Hãy ném mapping exception có ngữ cảnh.
+**Swallowing exceptions and returning null.** Invalid data turns into an object with missing values and causes errors elsewhere. Throw a contextual mapping exception.
 
-**Tạo ObjectMapper mới trong mỗi lần parse.** Điều này tốn tài nguyên và có thể làm mất cấu hình/module chung. Dùng mapper đã cấu hình.
+**Creating a new ObjectMapper on every parse.** This wastes resources and can lose shared modules/configuration. Use the configured mapper.
 
-**Lưu trạng thái request trong field deserializer.** Jackson có thể tái sử dụng deserializer. Chỉ lưu cấu hình bất biến và dùng biến cục bộ cho mỗi lần đọc.
+**Storing request state in deserializer fields.** Jackson may reuse deserializers. Store only immutable configuration and use local variables per read.
 
-**Bỏ qua unknown field ngoài ý muốn.** Khi tự duyệt token, deserializer phải tự quyết định field lạ được từ chối, bỏ qua hay lưu lại.
+**Accidentally ignoring unknown fields.** When traversing tokens manually, the deserializer must explicitly decide whether unknown fields are rejected, skipped, or preserved.
 
-**Tự gọi lại chính deserializer.** Delegation sai cách có thể tạo đệ quy vô hạn. Xác định rõ kiểu nguồn hoặc kiểu con cần delegate.
+**Calling the deserializer recursively on itself.** Improper delegation can create infinite recursion. Specify the exact source or child type to delegate to.
 
-**Dùng deserializer để truy vấn persistence.** Việc đọc JSON nên chuyển đổi dữ liệu; service mới giải quyết ID, quyền truy cập và transaction.
+**Using a deserializer to query persistence.** Reading JSON should convert data; services should resolve IDs, check permissions, and manage transactions.
 
-## 19. Quy trình quyết định có cần deserializer riêng hay không
+## 19. Decision Process for Whether a Custom Deserializer Is Needed
 
-Khi gặp một property không đọc được như mong muốn, thực hiện theo trình tự:
+When a property cannot be read as desired, follow this sequence:
 
-1. **Kiểm tra JSON thực tế:** token là string, number, object, array, null hay field bị thiếu?
-2. **Kiểm tra kiểu Java đích:** có generic type bị mất hoặc kiểu không phù hợp không?
-3. **Kiểm tra cấu hình mapper:** module, date/time, coercion, naming và null policy.
-4. **Thử annotation chuẩn:** `@JsonProperty`, `@JsonAlias`, `@JsonFormat`, `@JsonCreator`, `@JsonSetter`.
-5. **Cân nhắc converter:** nếu chỉ cần chuyển một kiểu nguồn đơn giản thành kiểu đích.
-6. **Chọn tree model:** nếu schema chỉ biết sau khi kiểm tra discriminator hoặc một nhánh JSON.
-7. **Viết custom deserializer:** khi cần điều khiển token shape, đọc nhiều field, chuẩn hóa hoặc kiểm tra cấu trúc đặc thù.
-8. **Chọn phạm vi đăng ký:** property, class, content hoặc module; dùng phạm vi nhỏ nhất đáp ứng contract.
-9. **Định nghĩa null/unknown/error policy:** không để hành vi phụ thuộc ngẫu nhiên vào mặc định.
-10. **Kiểm thử dữ liệu thật và trường hợp biên:** cả input hợp lệ, sai format, thiếu, null, token không đúng và payload lớn.
+1. **Inspect the actual JSON:** is the token a string, number, object, array, null, or is the field missing?
+2. **Check the target Java type:** is generic type information lost or is the type mismatched?
+3. **Check mapper configuration:** modules, date/time, coercion, naming, and null policy.
+4. **Try standard annotations:** `@JsonProperty`, `@JsonAlias`, `@JsonFormat`, `@JsonCreator`, `@JsonSetter`.
+5. **Consider a converter:** if you only need to transform one simple source type into a target type.
+6. **Choose the tree model:** if the schema is known only after inspecting a discriminator or a JSON branch.
+7. **Write a custom deserializer:** when you need control over token shapes, reading multiple fields, normalization, or custom structural validation.
+8. **Choose registration scope:** property, class, content, or module; use the narrowest scope that satisfies the contract.
+9. **Define null/unknown/error policies:** do not leave behavior to chance defaults.
+10. **Test real data and edge cases:** valid input, invalid format, missing, null, wrong token types, and large payloads.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Databinding mặc định của Jackson nên là lựa chọn đầu tiên khi cấu trúc JSON tương ứng với kiểu Java và chỉ cần các quy tắc ánh xạ thông thường. Annotation, module, coercion configuration, creator constructor và converter đã giải quyết được nhiều nhu cầu mà không cần tự điều khiển parser.
+Jackson's default databinding should be the first choice when the JSON structure matches Java types and only standard mapping rules are needed. Annotations, modules, coercion configuration, creator constructors, and converters already address many requirements without manual parser control.
 
-Custom deserializer phù hợp khi cùng một kiểu đích phải nhận nhiều hình dạng JSON, khi cần kết hợp nhiều token, áp dụng quy tắc parse đặc thù hoặc kiểm soát chặt token type và lỗi. Hãy giữ deserializer stateless, xử lý rõ null và unknown field, ném mapping exception có ngữ cảnh, đồng thời đặt logic nghiệp vụ và truy xuất persistence ở tầng thích hợp. Chọn đúng mức tùy biến giúp wire contract linh hoạt mà code vẫn dễ kiểm thử và bảo trì.
+A custom deserializer fits when the same target type must accept multiple JSON shapes, when multiple tokens need to be combined, when custom parsing rules apply, or when strict token-type and error control is required. Keep deserializers stateless, handle null and unknown fields explicitly, throw contextual mapping exceptions, and keep business logic and persistence access in the appropriate layer. Choosing the right level of customization keeps the wire contract flexible while keeping the code testable and maintainable.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Databind — JsonDeserializer API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/JsonDeserializer.html)
 - [Jackson Databind — StdDeserializer API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/deser/std/StdDeserializer.html)
@@ -986,4 +986,3 @@ Custom deserializer phù hợp khi cùng một kiểu đích phải nhận nhi�
 - [Jackson Databind — SimpleModule API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/module/SimpleModule.html)
 - [Jackson Databind — ContextualDeserializer API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/deser/ContextualDeserializer.html)
 - [Jackson Databind — StdConverter API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/util/StdConverter.html)
-

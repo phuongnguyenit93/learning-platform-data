@@ -1,336 +1,336 @@
-# Phát hiện nhóm thử nghiệm không đại diện hoặc không có đủ lưu lượng
+# Detecting Unrepresentative Test Cohorts or Insufficient Traffic
 
-## 1. Vì sao nhóm thử nghiệm có thể dẫn tới kết luận sai?
+## 1. Why Can a Test Cohort Lead to False Conclusions?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Với Canary và progressive delivery, quyết định tăng traffic cần dựa trên dữ liệu của nhóm thử nghiệm. Nếu nhóm Canary không đại diện cho người dùng thực tế hoặc có quá ít request, các metric có thể trông tốt dù phiên bản mới vẫn có lỗi khi tiếp xúc với workload phổ biến.
+In module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, you learn to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practice traffic shifting, health checks, release observation, ensuring data compatibility, and rolling back on Kubernetes or cloud. With Canary and progressive delivery, decisions to ramp traffic must rest on data from the test cohort. If the Canary cohort does not represent real users or receives too few requests, metrics can look good even though the new version still fails when exposed to mainstream workloads.
 
-Ví dụ, Canary nhận 5% traffic nhưng phần lớn request đến từ health check và người dùng nội bộ. Nhóm này không có giao dịch thanh toán, upload lớn hoặc tenant có dữ liệu phức tạp. Error rate thấp không chứng minh release an toàn cho toàn bộ production. Một tình huống khác: Canary có 200 request và không ghi nhận lỗi. Số liệu đó chưa đủ để kết luận xác suất lỗi rất thấp; một lỗi hiếm có thể chưa xuất hiện trong mẫu nhỏ.
+For example, a Canary receives 5% traffic, yet most requests come from health checks and internal users. That group lacks payment transactions, large uploads, or tenants with complex data. A low error rate does not prove the release is safe for all of production. Another case: Canary gets 200 requests and records zero errors. That figure is insufficient to conclude a very low failure probability; a rare bug may simply not have appeared in a small sample.
 
-Có hai vấn đề cần phát hiện riêng:
+Two distinct problems must be detected:
 
-- **Không đại diện (unrepresentative cohort):** thành phần traffic, người dùng, tenant, thiết bị, region hoặc loại request trong nhóm thử nghiệm khác đáng kể với population mà release sẽ phục vụ.
-- **Không đủ lưu lượng (insufficient sample):** số request, số người dùng độc lập, số sự kiện hoặc thời gian quan sát quá nhỏ để đánh giá guardrail với độ tin cậy cần thiết.
+- **Unrepresentative cohort:** the traffic composition, users, tenants, devices, regions, or request types in the test group differ significantly from the population the release will serve.
+- **Insufficient sample:** the number of requests, unique users, events, or observation duration is too small to evaluate guardrails with the required confidence.
 
-Một nhóm có thể vừa không đại diện vừa quá nhỏ. Cũng có thể nhóm lớn nhưng bị lệch về một phân khúc. Vì vậy, không chỉ nhìn traffic weight hoặc tổng request count; cần kiểm tra thành phần mẫu, mức độ độc lập, dữ liệu telemetry và độ nhạy của phép đo.
+A cohort can be both unrepresentative and too small. It can also be large yet skewed toward a single segment. Therefore, do not look solely at traffic weight or total request count; inspect sample composition, independence, telemetry data, and measurement sensitivity.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xác định population, cohort và đơn vị phân nhóm phù hợp.
-- Phát hiện sample ratio mismatch và traffic skew.
-- So sánh cohort với traffic production theo phân khúc quan trọng.
-- Tính mức lưu lượng và thời gian quan sát cần thiết.
-- Hiểu confidence interval, statistical power và giới hạn của mẫu nhỏ.
-- Phân biệt thiếu traffic với lỗi telemetry hoặc attribution.
-- Thiết kế guardrail theo request, user, tenant, region và business outcome.
-- Quyết định hold, extend, expand hoặc abort Canary dựa trên bằng chứng.
-- Lập kế hoạch cho service có traffic thấp hoặc sự kiện hiếm.
+- Define the population, cohort, and appropriate assignment unit.
+- Detect sample ratio mismatch and traffic skew.
+- Compare the cohort against production traffic across key segments.
+- Calculate required traffic volume and observation duration.
+- Understand confidence intervals, statistical power, and small-sample limits.
+- Distinguish low traffic from telemetry or attribution errors.
+- Design guardrails across requests, users, tenants, regions, and business outcomes.
+- Decide to hold, extend, expand, or abort a Canary based on evidence.
+- Plan for low-traffic services or rare events.
 
-## 2. Population, cohort và đơn vị thử nghiệm
+## 2. Population, Cohort, and Experimental Units
 
-Trước khi chia traffic, phải xác định release đang muốn đại diện cho ai hoặc điều gì.
+Before splitting traffic, define who or what the release is meant to represent.
 
-- **Population:** toàn bộ tập người dùng, request, tenant hoặc workload mà phiên bản mới dự kiến phục vụ.
-- **Cohort:** nhóm được gán vào một treatment, ví dụ stable hoặc Canary.
-- **Unit of assignment:** đơn vị được dùng để phân nhóm, ví dụ user ID, tenant ID, device ID hoặc request ID.
-- **Unit of analysis:** đơn vị được dùng để tính metric, ví dụ request, session, order hoặc user.
-- **Exposure:** lần đầu hoặc số lần một unit thực sự tương tác với phiên bản mới.
+- **Population:** the entire set of users, requests, tenants, or workloads the new version is expected to serve.
+- **Cohort:** a group assigned to a treatment, such as stable or Canary.
+- **Unit of assignment:** the unit used to split groups, e.g., user ID, tenant ID, device ID, or request ID.
+- **Unit of analysis:** the unit used to compute metrics, e.g., request, session, order, or user.
+- **Exposure:** the first time or count of times a unit actually interacts with the new version.
 
-Các đơn vị này không nhất thiết giống nhau. Nếu một user gửi 1.000 request, đếm cả 1.000 request như 1.000 quan sát độc lập có thể làm độ chắc chắn thống kê bị phóng đại vì các request cùng user có hành vi tương quan.
+These units are not necessarily identical. If one user sends 1,000 requests, counting all 1,000 requests as 1,000 independent observations can overstate statistical certainty because requests from the same user have correlated behavior.
 
-### 2.1. Chọn đơn vị phân nhóm phù hợp
+### 2.1. Choosing the Right Unit of Assignment
 
-| Đơn vị | Phù hợp khi | Rủi ro cần xem xét |
+| Unit | Suitable When | Risks to Consider |
 | --- | --- | --- |
-| Request | Mỗi request độc lập và không cần giữ trạng thái giữa các lần gọi | Một user có thể đi qua cả stable và Canary |
-| User/account | Cần trải nghiệm nhất quán qua nhiều session | User activity không đồng đều |
-| Tenant/organization | Dữ liệu, quota và hành vi gắn với tenant | Số tenant có thể nhỏ; tenant size khác nhau |
-| Session | Trải nghiệm cần nhất quán trong một phiên | Một user có thể đổi cohort giữa các session |
-| Device/client | Lỗi phụ thuộc OS, app version hoặc thiết bị | Một user có nhiều device |
+| Request | Each request is independent and needs no state across calls | One user may bounce between stable and Canary |
+| User/account | Consistent experience across sessions is needed | User activity levels vary unevenly |
+| Tenant/organization | Data, quotas, and behavior are tied to tenants | Tenant count may be small; tenant sizes vary |
+| Session | Consistency is needed within a single session | One user may switch cohorts across sessions |
+| Device/client | Bugs depend on OS, app version, or device | One user may own multiple devices |
 
-Chọn đơn vị theo cách hệ thống lưu trạng thái và theo outcome cần đo. Nếu checkout, session hoặc giỏ hàng cần nhất quán, randomize theo user/tenant thường phù hợp hơn randomize từng request. Nếu service stateless và request độc lập, request-level split có thể chấp nhận được.
+Choose the unit based on how the system stores state and the outcome being measured. If checkout, sessions, or carts require consistency, randomizing by user/tenant is usually better than per-request randomization. If a service is stateless and requests are independent, request-level splitting may be acceptable.
 
-### 2.2. Sticky assignment
+### 2.2. Sticky Assignment
 
-Dùng deterministic hash trên một identifier ổn định hoặc lưu cohort assignment để một unit luôn được route về cùng version trong thời gian thử nghiệm. Cần kiểm tra:
-- Identifier có ổn định và không bị tái sử dụng không?
-- Anonymous user sau login có đổi cohort không?
-- Retry có giữ nguyên cohort không?
-- Một tenant có bị chia giữa hai version ngoài chủ đích không?
-- Cache key, session store và cookie có giữ được assignment không?
+Use a deterministic hash on a stable identifier or persist cohort assignments so a unit consistently routes to the same version during the experiment. Check:
+- Is the identifier stable and non-reused?
+- Do anonymous users switch cohorts after logging in?
+- Do retries preserve the same cohort?
+- Is a tenant unintentionally split across two versions?
+- Do cache keys, session stores, and cookies preserve assignment?
 
-Không dùng IP address làm đơn vị phân nhóm mặc định nếu nhiều người dùng chung NAT hoặc IP thay đổi thường xuyên.
+Do not use IP address as the default assignment unit if many users share NAT or IPs change frequently.
 
-## 3. Thế nào là một cohort đại diện?
+## 3. What Makes a Cohort Representative?
 
-Một cohort đại diện có thành phần và hành vi đủ gần với population mục tiêu ở các chiều có thể ảnh hưởng tới kết quả release. Không cần giống hệt mọi thuộc tính; cần xác định trước những chiều có liên quan tới logic, dependency, dữ liệu và hiệu năng.
+A representative cohort has composition and behavior sufficiently close to the target population along dimensions that can influence release outcomes. It does not need to match every attribute identically; identify in advance the dimensions tied to logic, dependencies, data, and performance.
 
-### 3.1. Các chiều cần so sánh
+### 3.1. Dimensions to Compare
 
-| Chiều | Ví dụ | Vì sao quan trọng |
+| Dimension | Examples | Why It Matters |
 | --- | --- | --- |
-| Request type/route | Search, checkout, upload, report | Code path và dependency khác nhau |
-| User/account tier | Free, paid, enterprise | Quyền, quota và traffic pattern khác nhau |
-| Tenant size | Nhỏ, vừa, lớn | Dataset và concurrency khác nhau |
-| Region/zone | APAC, EU, US | Latency, routing và dependency khác nhau |
-| Device/client | Web, iOS, Android, app version | Protocol và payload khác nhau |
-| Authentication | Anonymous, OAuth, SSO, MFA | Đường xác thực khác nhau |
-| Data shape | Record ít/nhiều, legacy/new schema | Có thể kích hoạt lỗi tương thích |
-| Traffic intensity | Low, normal, peak | Queue, cache và saturation khác nhau |
-| Time pattern | Giờ cao điểm, cuối tuần, batch | Tác động theo thời điểm |
-| Business outcome | Payment, order, refund, export | Lỗi có thể chỉ xuất hiện ở journey cụ thể |
+| Request type/route | Search, checkout, upload, report | Code paths and dependencies differ |
+| User/account tier | Free, paid, enterprise | Permissions, quotas, and traffic patterns differ |
+| Tenant size | Small, medium, large | Datasets and concurrency differ |
+| Region/zone | APAC, EU, US | Latency, routing, and dependencies differ |
+| Device/client | Web, iOS, Android, app version | Protocols and payloads differ |
+| Authentication | Anonymous, OAuth, SSO, MFA | Authentication paths differ |
+| Data shape | Few/many records, legacy/new schema | Can trigger compatibility bugs |
+| Traffic intensity | Low, normal, peak | Queues, caches, and saturation differ |
+| Time pattern | Peak hours, weekends, batches | Time-dependent impacts |
+| Business outcome | Payment, order, refund, export | Bugs may appear only in specific journeys |
 
-### 3.2. So sánh mix thay vì chỉ tổng số
+### 3.2. Comparing Mix Rather Than Totals Alone
 
-Ví dụ population có 60% search, 25% checkout và 15% upload. Canary lại có 90% search, 8% checkout và 2% upload. Tổng request có thể đủ lớn nhưng không đại diện cho các flow rủi ro cao.
+Suppose the population is 60% search, 25% checkout, and 15% upload. Yet Canary sees 90% search, 8% checkout, and 2% upload. Total requests may be large enough, yet they fail to represent high-risk flows.
 
-Tính tỷ trọng từng phân khúc trong stable và Canary:
+Compute each segment's share in stable and Canary:
 
 \[
 Share_{segment} = \frac{Requests_{segment}}{Requests_{total}}
 \]
 
-So sánh chênh lệch tuyệt đối hoặc tỷ số giữa các share. Đặt ngưỡng sai lệch dựa trên mức ảnh hưởng của phân khúc; không dùng một ngưỡng chung cho mọi service.
+Compare absolute differences or ratios between shares. Set deviation thresholds based on each segment's impact; do not apply one generic threshold to every service.
 
-### 3.3. Phân tầng (stratification)
+### 3.3. Stratification
 
-Nếu traffic khác nhau theo region, client hoặc route, có thể phân tầng cohort theo các chiều quan trọng để bảo đảm mỗi nhóm có coverage phù hợp. Có thể chia Canary theo:
-- Một tỷ lệ trong từng region.
-- Một tỷ lệ trong từng route hoặc request class.
-- Một số tenant thuộc các tier khác nhau.
-- Các client version được hỗ trợ.
+If traffic varies by region, client, or route, stratify cohorts along key dimensions to guarantee each group gets adequate coverage. Canary can be split by:
+- A percentage within each region.
+- A percentage within each route or request class.
+- Selected tenants across different tiers.
+- Supported client versions.
 
-Không nhất thiết phải tăng Canary lên 5% tổng traffic nếu 5% đó vẫn không có phân khúc cần kiểm tra. Mục tiêu là exposure có kiểm soát và có tính đại diện.
+You do not necessarily need to raise Canary to 5% of total traffic if that 5% still omits critical segments. The goal is controlled, representative exposure.
 
-### 3.4. Không ép đại diện khi có phân khúc rủi ro cao
+### 3.4. Do Not Force Representation on High-Risk Segments
 
-Một số tenant hoặc workflow có thể quá quan trọng hoặc nhạy cảm để đưa vào Canary ngẫu nhiên. Có thể tạo cohort riêng với approval, dữ liệu test phù hợp hoặc rollout ring theo tenant. Ghi rõ nhóm nào đã được thử nghiệm và nhóm nào chưa được xác nhận.
+Some tenants or workflows may be too critical or sensitive for random Canary inclusion. Create separate cohorts with approvals, suitable test data, or tenant-based rollout rings. Explicitly document which groups have been tested and which remain unverified.
 
-## 4. Dấu hiệu cohort không đại diện
+## 4. Signs of an Unrepresentative Cohort
 
-Một hoặc nhiều dấu hiệu sau cần làm dừng quyết định promote cho đến khi hiểu được nguyên nhân:
+One or more of these signs should pause promotion decisions until the cause is understood:
 
-- Traffic mix của Canary khác xa stable ở route, region hoặc client.
-- Canary chủ yếu nhận health check, synthetic traffic hoặc internal user.
-- Một tenant lớn chiếm phần lớn request của Canary.
-- Canary không có request tới endpoint hoặc dependency quan trọng.
-- Tỷ lệ request authenticated/anonymous khác thường.
-- Một client version hoặc device family bị thiếu.
-- Cohort assignment thay đổi giữa các request của cùng user/session.
-- Retry, cache hit hoặc bot traffic làm lệch request count.
-- Traffic được route theo hash có skew do identifier không đều.
-- Một nhóm có latency thấp vì chỉ nhận payload nhỏ hoặc cache warm.
-- Traffic ở giờ thấp điểm nhưng release sẽ chạy qua peak.
-- Canary không nhận batch, scheduled job hoặc event replay quan trọng.
+- Canary traffic mix diverges sharply from stable across routes, regions, or clients.
+- Canary mainly receives health checks, synthetic traffic, or internal users.
+- One large tenant dominates Canary request volume.
+- Canary receives no requests to key endpoints or dependencies.
+- Authenticated/anonymous request ratio is abnormal.
+- A client version or device family is missing.
+- Cohort assignment flips between requests from the same user/session.
+- Retries, cache hits, or bot traffic skew request counts.
+- Hash-routed traffic skews due to uneven identifiers.
+- One group shows low latency because it receives only small payloads or warm cache hits.
+- Traffic occurs off-peak while the release will run through peak hours.
+- Canary receives no batch jobs, scheduled jobs, or critical event replays.
 
 ### 4.1. Sample Ratio Mismatch (SRM)
 
-SRM xảy ra khi tỷ lệ quan sát giữa các cohort khác đáng kể so với tỷ lệ phân bổ dự kiến. Ví dụ, cấu hình 10% Canary nhưng sau khi loại request không hợp lệ, dữ liệu chỉ ghi nhận 4% ở Canary và 96% ở stable.
+SRM occurs when the observed ratio between cohorts differs significantly from the expected allocation ratio. For example, configured for 10% Canary, yet after filtering invalid requests, data records only 4% in Canary and 96% in stable.
 
-SRM có thể đến từ:
-- Routing rule hoặc hash không hoạt động như dự kiến.
-- Một cohort có nhiều request bị drop trước instrumentation.
-- Event logging chỉ hoạt động ở một version.
-- Retry hoặc redirect làm một request bị đếm nhiều lần.
-- User/tenant assignment không ổn định.
-- Bộ lọc dữ liệu loại bỏ cohort không đồng đều.
+SRM can stem from:
+- Routing rules or hashes not behaving as intended.
+- One cohort having more requests dropped prior to instrumentation.
+- Event logging working on only one version.
+- Retries or redirects causing one request to be counted multiple times.
+- Unstable user/tenant assignment.
+- Data filters excluding cohorts unevenly.
 
-SRM không tự chứng minh release có lỗi, nhưng làm cho phép so sánh không đáng tin. Kiểm tra assignment, routing, logging và denominator trước khi phân tích outcome.
+SRM does not itself prove the release has bugs, but it renders comparisons untrustworthy. Inspect assignment, routing, logging, and denominators before analyzing outcomes.
 
-### 4.2. Kiểm tra SRM
+### 4.2. Checking for SRM
 
-Với dữ liệu phân nhóm ngẫu nhiên và quan sát độc lập, có thể dùng kiểm định chi-square hoặc binomial test để so sánh observed count với expected count. Kiểm định cần dùng đúng đơn vị assignment và đúng tập đủ điều kiện tham gia. Nếu có stratification, tính expected count theo từng stratum.
+With randomized assignment and independent observations, use a chi-square or binomial test to compare observed counts against expected counts. Tests must use the true assignment unit and eligible population. If stratified, calculate expected counts per stratum.
 
-Không áp dụng một p-value máy móc cho traffic có tính mùa vụ hoặc assignment không ngẫu nhiên. Hãy kiểm tra cả sai lệch thực tế và nguyên nhân kỹ thuật.
+Do not apply a mechanical p-value to seasonal traffic or non-random assignments. Inspect both practical magnitude and technical causes.
 
-## 5. Phân biệt thiếu lưu lượng với thiếu telemetry
+## 5. Distinguishing Low Traffic from Missing Telemetry
 
-Không có metric không đồng nghĩa với không có lỗi. Trước khi kết luận Canary ít traffic, kiểm tra pipeline quan sát.
+Zero metrics do not mean zero errors. Before concluding Canary has low traffic, inspect the observability pipeline.
 
-### 5.1. Những lớp cần xác minh
+### 5.1. Layers to Verify
 
-1. **Routing:** request có thực sự được gửi tới Canary không?
-2. **Identity:** version label hoặc release ID có được gắn vào request không?
-3. **Instrumentation:** app có emit metric/log/trace tương tự stable không?
-4. **Collection:** collector có scrape hoặc nhận telemetry của Canary không?
-5. **Transport:** exporter, network và queue telemetry có hoạt động không?
-6. **Query:** dashboard có filter đúng namespace, version và time window không?
-7. **Aggregation:** denominator có loại trùng hoặc loại request sai không?
+1. **Routing:** are requests actually sent to Canary?
+2. **Identity:** are version labels or release IDs attached to requests?
+3. **Instrumentation:** does the app emit metrics/logs/traces identically to stable?
+4. **Collection:** do collectors scrape or ingest Canary telemetry?
+5. **Transport:** are telemetry exporters, networks, and queues working?
+6. **Query:** do dashboards filter the right namespace, version, and time window?
+7. **Aggregation:** do denominators deduplicate or mis-filter requests?
 
-### 5.2. Dấu hiệu telemetry bị thiếu
+### 5.2. Signs of Missing Telemetry
 
-- Load balancer cho thấy traffic nhưng application metric bằng 0.
-- Log có request nhưng metric counter không tăng.
-- Canary không có label version hoặc release ID.
-- Collector báo scrape error hoặc dropped samples.
-- Dashboard dùng selector chỉ match stable deployment.
-- Metric xuất hiện trễ hơn cửa sổ analysis.
-- Trace sampling khác nhau giữa stable và Canary.
+- Load balancer shows traffic while application metrics read 0.
+- Logs show requests yet metric counters do not increment.
+- Canary lacks version labels or release IDs.
+- Collectors report scrape errors or dropped samples.
+- Dashboards use selectors matching only the stable deployment.
+- Metrics appear later than the analysis window.
+- Trace sampling differs between stable and Canary.
 
-### 5.3. Đối chiếu nguồn độc lập
+### 5.3. Cross-Checking Independent Sources
 
-So sánh số request từ load balancer, ingress, application counter và tracing. Chênh lệch nhỏ có thể do retry, health check hoặc sampling; chênh lệch lớn cần được giải thích. Xác định nguồn nào là authoritative cho traffic assignment và nguồn nào chỉ là telemetry hỗ trợ.
+Compare request counts across load balancers, ingress, application counters, and tracing. Small discrepancies can arise from retries, health checks, or sampling; large discrepancies require explanation. Identify which source is authoritative for traffic assignment and which serve only as supporting telemetry.
 
-Không dùng trace sample count làm request denominator nếu tracing có sampling. Không dùng số log line làm số request nếu log có thể bị drop hoặc ghi nhiều dòng cho một request.
+Do not use trace sample counts as request denominators when tracing is sampled. Do not use log line counts as request counts if logs can drop or emit multiple lines per request.
 
-## 6. Khi nào sample được xem là đủ?
+## 6. When Is a Sample Considered Sufficient?
 
-Sample đủ khi có đủ thông tin để đánh giá các guardrail và mức thay đổi mà tổ chức quan tâm trong khoảng rủi ro chấp nhận được. Không có một request count cố định đúng cho mọi service.
+A sample is sufficient when it provides enough information to evaluate guardrails and detect changes the organization cares about within acceptable risk bounds. There is no fixed request count valid for every service.
 
-Cần xác định theo từng metric:
-- Denominator: số request, user, tenant, transaction hoặc job.
-- Numerator: số lỗi hoặc sự kiện cần đo.
-- Baseline rate và mức tăng tệ nhất có thể chấp nhận.
-- Mức sai số hoặc confidence interval mong muốn.
-- Statistical power nếu đang so sánh hai nhóm.
-- Thời gian cần bao phủ để thấy chu kỳ workload.
-- Phân khúc quan trọng cần có sample riêng.
+Determine per metric:
+- Denominator: count of requests, users, tenants, transactions, or jobs.
+- Numerator: count of errors or events to measure.
+- Baseline rate and worst acceptable increase.
+- Desired margin of error or confidence interval.
+- Statistical power if comparing two cohorts.
+- Required time span to cover workload cycles.
+- Critical segments requiring their own sample.
 
-### 6.1. Đừng gộp mọi metric vào một ngưỡng
+### 6.1. Do Not Lump All Metrics Under One Threshold
 
-Latency p95, error rate, crash rate, payment failure và duplicate order có phân phối khác nhau. Một Canary có 10.000 request có thể đủ để đánh giá latency tổng thể nhưng vẫn không đủ để đánh giá một sự kiện hiếm hoặc một tenant có traffic thấp.
+Latency p95, error rate, crash rate, payment failure, and duplicate orders have different distributions. A Canary with 10,000 requests may suffice for overall latency yet remain insufficient for rare events or low-traffic tenants.
 
-### 6.2. Confidence interval
+### 6.2. Confidence Intervals
 
-Một tỷ lệ lỗi quan sát được là ước lượng, không phải giá trị thật chắc chắn. Confidence interval biểu diễn mức không chắc chắn của ước lượng. Khi sample nhỏ, khoảng tin cậy rộng; không nên promote chỉ vì point estimate đang dưới threshold.
+An observed error rate is an estimate, not a certain true value. Confidence intervals express estimation uncertainty. When samples are small, intervals are wide; do not promote merely because a point estimate sits below threshold.
 
-Với tỷ lệ lỗi hiếm, nếu quan sát 0 lỗi trong n request độc lập, quy tắc gần đúng “rule of three” cho biết cận trên 95% của tỷ lệ lỗi xấp xỉ:
+For rare error rates, if 0 errors are observed in \(n\) independent requests, the approximate "rule of three" estimates the 95% upper bound of the error rate as roughly:
 
 \[
 p_{upper} \approx \frac{3}{n}
 \]
 
-Ví dụ 0 lỗi trong 300 request vẫn tương thích với tỷ lệ lỗi thật gần 1% ở cận trên 95%. 0 lỗi trong 3.000 request cho cận trên xấp xỉ 0,1%. Đây là xấp xỉ cho sự kiện nhị phân và quan sát độc lập; nếu request cùng user/tenant có tương quan, cần tính clustering hoặc dùng đơn vị phân tích phù hợp.
+For instance, 0 errors in 300 requests is still compatible with a true error rate near 1% at the 95% upper bound. 0 errors in 3,000 requests yields an upper bound near 0.1%. This approximates binary events and independent observations; if requests from the same user/tenant correlate, account for clustering or choose an appropriate unit of analysis.
 
-### 6.3. Ước lượng sample size cho một tỷ lệ
+### 6.3. Estimating Sample Size for a Proportion
 
-Nếu muốn ước lượng một tỷ lệ p với sai số biên E ở confidence level đã chọn, công thức gần đúng cho tỷ lệ độc lập là:
+To estimate a proportion \(p\) within margin of error \(E\) at a chosen confidence level, the approximate formula for independent trials is:
 
 \[
 n \approx \frac{z^2 p(1-p)}{E^2}
 \]
 
-Trong đó z là quantile của phân phối chuẩn tương ứng với confidence level. Khi chưa biết p, có thể dùng p = 0,5 để có ước lượng bảo thủ cho một tỷ lệ. Công thức này ước lượng một tỷ lệ; so sánh stable và Canary cần tính sample size cho hai nhóm theo effect size và statistical power.
+Where \(z\) is the standard normal quantile for the confidence level. When \(p\) is unknown, \(p = 0.5\) gives a conservative single-proportion estimate. This estimates one proportion; comparing stable versus Canary requires two-group sample sizing based on effect size and statistical power.
 
-### 6.4. Power và minimum detectable effect
+### 6.4. Power and Minimum Detectable Effect
 
-Khi so sánh hai cohort, phải quyết định mức thay đổi nhỏ nhất cần phát hiện (MDE) và xác suất phát hiện nếu thay đổi đó thực sự tồn tại (power). Nếu muốn phát hiện một mức tăng error rate rất nhỏ, cần sample lớn hơn. Với traffic thấp, không thể đạt mọi MDE trong một release window; khi đó phải chấp nhận chưa đủ bằng chứng hoặc chọn phương án kiểm soát rủi ro khác.
+When comparing two cohorts, decide the minimum detectable effect (MDE) and probability of detecting it if it truly exists (power). Detecting a very small error-rate increase requires larger samples. With low traffic, not every MDE is achievable within a single release window; you must then acknowledge insufficient evidence or choose another risk-control approach.
 
-### 6.5. Sample độc lập và clustering
+### 6.5. Independent Samples and Clustering
 
-Nếu 10.000 request đến từ 20 tenant, dữ liệu có thể ít đa dạng hơn 10.000 request từ hàng nghìn tenant. Request cùng user hoặc tenant thường có tương quan. Khi đó sample size hiệu dụng nhỏ hơn số request thô. Có thể phân tích theo user/tenant, dùng cluster-aware method hoặc điều chỉnh design effect theo đặc tính dữ liệu.
+If 10,000 requests come from 20 tenants, the data may be less diverse than 10,000 requests from thousands of tenants. Requests from the same user or tenant often correlate. In that case, effective sample size is smaller than raw request count. Analyze by user/tenant, use cluster-aware methods, or apply a design effect adjustment based on data properties.
 
-## 7. Thời gian quan sát và tính mùa vụ
+## 7. Observation Duration and Seasonality
 
-Đủ request count nhưng chỉ trong vài phút có thể bỏ lỡ:
-- Giờ cao điểm và thấp điểm.
-- Batch job chạy theo giờ/ngày.
-- Cuối tuần hoặc ngày làm việc.
-- Thời gian token/session hết hạn.
-- Cache cold start và cache refresh.
-- Retry sau timeout.
-- Delayed event, queue replay hoặc reconciliation.
-- Quy trình thanh toán, refund hoặc settlement kéo dài.
+Sufficient request counts compressed into a few minutes can still miss:
+- Peak and off-peak hours.
+- Hourly/daily batch jobs.
+- Weekends or weekdays.
+- Token/session expiration windows.
+- Cache cold starts and cache refreshes.
+- Post-timeout retries.
+- Delayed events, queue replays, or reconciliation.
+- Extended payment, refund, or settlement flows.
 
-Chọn observation window đủ dài để bao phủ hành vi cần kiểm tra. Với service có traffic thấp, có thể cần nhiều giờ hoặc nhiều ngày. Tuy nhiên, không kéo dài Canary vô hạn mà không có owner, expiry và capacity budget.
+Choose an observation window long enough to cover the behaviors under test. Low-traffic services may need hours or days. However, never extend a Canary indefinitely without an owner, expiry, and capacity budget.
 
-### 7.1. Hai điều kiện đồng thời
+### 7.1. Two Simultaneous Conditions
 
-Một gate có thể yêu cầu cả:
-- Minimum sample: số request/user/transaction tối thiểu.
-- Minimum duration: thời gian quan sát tối thiểu.
+A gate can require both:
+- Minimum sample: minimum requests/users/transactions.
+- Minimum duration: minimum observation time.
 
-Chỉ promote khi cả hai điều kiện đạt và telemetry hợp lệ. Nếu sample đạt nhanh nhưng thời gian chưa đủ để bao phủ peak, tiếp tục quan sát. Nếu hết thời gian mà sample chưa đủ, chuyển sang hold/insufficient evidence theo policy.
+Promote only when both criteria are met and telemetry is valid. If the sample is met quickly before the window covers peak hours, keep observing. If duration expires without enough sample, transition to hold/insufficient evidence per policy.
 
-### 7.2. Traffic theo chu kỳ
+### 7.2. Periodic Traffic
 
-So sánh cùng thời điểm trong ngày/tuần nếu có seasonal effect. Nếu stable và Canary chạy song song, dùng concurrent control group để giảm ảnh hưởng của biến động chung. Với traffic quá thấp để có concurrent control đủ mạnh, so sánh trước/sau cần điều chỉnh seasonality và ghi rõ độ bất định.
+Compare the same time of day/week when seasonal effects exist. If stable and Canary run concurrently, use the concurrent control group to reduce the impact of shared fluctuations. When traffic is too low for strong concurrent controls, before/after comparisons must adjust for seasonality and clearly state uncertainty.
 
-## 8. Phân tích phân khúc và Simpson's paradox
+## 8. Segment Analysis and Simpson's Paradox
 
-Metric tổng có thể che giấu một phân khúc bị lỗi. Ví dụ Canary nhận nhiều request dễ xử lý và ít request phức tạp, khiến latency tổng thấp hơn stable dù latency trong từng phân khúc lại cao hơn. Đây là dạng đảo chiều do thay đổi cơ cấu mẫu, thường được gọi là Simpson's paradox.
+Aggregate metrics can hide a broken segment. For example, Canary receives many easy requests and few complex ones, making aggregate latency lower than stable even though per-segment latency is higher inside every segment. This reversal caused by shifting sample composition is commonly known as Simpson's paradox.
 
-### 8.1. Phân tích theo strata
+### 8.1. Analyzing by Strata
 
-Ít nhất nên phân tích các chiều ảnh hưởng tới code path:
+At minimum, break down dimensions affecting code paths:
 - Route/endpoint.
 - Region/zone.
 - Client type/version.
 - User/tenant tier.
-- Payload size hoặc operation type.
+- Payload size or operation type.
 - Auth mode.
 - Dependency/backend.
 
-### 8.2. So sánh trong cùng phân khúc
+### 8.2. Comparing Within the Same Segment
 
-So sánh stable và Canary trong từng stratum trước khi tổng hợp. Nếu mix khác nhau, có thể chuẩn hóa theo trọng số population:
+Compare stable and Canary within each stratum before aggregating. If mixes differ, standardize using population weights:
 
 \[
 Metric_{standardized} = \sum_i w_i \times Metric_i
 \]
 
-Trong đó w_i là tỷ trọng phân khúc trong population mục tiêu, không phải tỷ trọng tùy ý của Canary. Cần chọn metric có thể tổng hợp hợp lệ; percentile không thể cộng hoặc lấy trung bình đơn giản từ các percentile con. Với p95, nên dùng histogram/bucket hoặc dữ liệu phân phối phù hợp để tính percentile tổng.
+Where \(w_i\) is the segment's weight in the target population, not the arbitrary weight in Canary. Choose metrics that aggregate validly; percentiles cannot be summed or simply averaged from sub-percentiles. For p95, aggregate histograms/buckets or appropriate distribution data to compute overall percentiles.
 
-### 8.3. Tránh phân tích quá nhiều chiều tùy tiện
+### 8.3. Avoiding Arbitrary Multi-Dimensional Slicing
 
-Chọn trước các phân khúc quan trọng dựa trên rủi ro và product behavior. Nếu thử rất nhiều slice sau khi xem dữ liệu, khả năng tìm thấy chênh lệch ngẫu nhiên tăng. Ghi rõ exploratory finding và xác nhận lại bằng mẫu mới hoặc phân tích đã định trước.
+Pre-select key segments based on risk and product behavior. Testing dozens of slices post-hoc increases the chance of finding random differences. Clearly label exploratory findings and confirm them on fresh samples or pre-specified analyses.
 
-## 9. Traffic weight không đồng nghĩa với sample đại diện
+## 9. Traffic Weight Does Not Equal a Representative Sample
 
-Cấu hình 5% traffic chỉ mô tả cách routing phân phối theo một tiêu chí. Nó không bảo đảm:
-- 5% user duy nhất được chọn.
-- Mỗi route có 5% request vào Canary.
-- Mỗi region có 5% exposure.
-- 5% transaction có cùng giá trị hoặc rủi ro.
-- Canary nhận đủ traffic trong toàn bộ observation window.
+Configuring 5% traffic describes only how routing distributes along one criterion. It does not guarantee:
+- 5% of unique users are selected.
+- Every route sends 5% of requests to Canary.
+- Every region gets 5% exposure.
+- 5% of transactions carry the same value or risk.
+- Canary receives enough traffic across the full observation window.
 
-### 9.1. Request-based versus user-based split
+### 9.1. Request-Based vs. User-Based Split
 
-Request-based split có thể đưa cùng user qua hai version. User-based split tạo trải nghiệm ổn định hơn nhưng phân phối request không nhất thiết đúng 5%. Ghi rõ tỷ lệ đang đo là request share, user share, tenant share hay transaction share.
+Request-based splitting can send the same user across both versions. User-based splitting gives a more consistent experience, yet request counts may not equal exactly 5%. State explicitly whether the measured ratio is request share, user share, tenant share, or transaction share.
 
-### 9.2. Sticky sessions và routing
+### 9.2. Sticky Sessions and Routing
 
-Session affinity có thể làm phân phối request lệch nếu một số session phát sinh nhiều request. Hash key có thể lệch nếu một vài identifier chiếm phần lớn traffic. Đối chiếu configured weight với actual routed requests theo version.
+Session affinity can skew request distributions if certain sessions generate heavy request volumes. Hash keys can skew if a few identifiers dominate traffic. Cross-check configured weight against actual routed requests by version.
 
-### 9.3. Traffic mirroring
+### 9.3. Traffic Mirroring
 
-Traffic mirroring có thể giúp kiểm tra behavior và compatibility bằng cách gửi bản sao request tới phiên bản thử nghiệm. Tuy nhiên, mirror traffic không tương đương cohort thực:
-- Response của bản mirror thường không trả về user.
-- Side effect có thể bị thực thi hai lần nếu hệ thống không cô lập.
-- Dữ liệu nhạy cảm cần được bảo vệ.
-- Mirror không đo trực tiếp trải nghiệm user hoặc business conversion.
-- Load mirror có thể làm thay đổi capacity của backend.
+Traffic mirroring helps test behavior and compatibility by sending copies of requests to a test version. However, mirrored traffic is not equivalent to a real cohort:
+- Mirrored responses usually do not return to users.
+- Side effects can execute twice if systems are unisolated.
+- Sensitive data must be protected.
+- Mirroring does not directly measure user experience or business conversion.
+- Mirror load can alter backend capacity.
 
-Dùng mirror để kiểm tra một số loại behavior, không coi đó là bằng chứng thay thế hoàn toàn Canary thực.
+Use mirroring to verify specific behaviors, never as a complete replacement for real Canary evidence.
 
-## 10. Kiểm tra data quality và attribution
+## 10. Checking Data Quality and Attribution
 
-Trước khi chạy statistical analysis, bảo đảm dữ liệu được ghi nhận đúng.
+Before running statistical analyses, ensure data is recorded accurately.
 
 ### 10.1. Denominator
 
-Định nghĩa chính xác request đủ điều kiện. Loại health check, bot, retry duplicate hoặc internal test chỉ khi policy đã quy định trước. Không thay đổi filter sau khi thấy kết quả vì có thể làm metric bị thiên lệch.
+Define eligible requests precisely. Exclude health checks, bots, duplicate retries, or internal tests only per predefined policy. Do not alter filters after seeing results, as that introduces bias.
 
 ### 10.2. Numerator
 
-Định nghĩa error event rõ ràng: HTTP 5xx, timeout, validation failure, payment decline do system, duplicate write hay business rejection hợp lệ. Không gộp mọi 4xx thành lỗi hệ thống nếu đó là input invalid bình thường.
+Define error events clearly: HTTP 5xx, timeouts, validation failures, system-caused payment declines, duplicate writes, or legitimate business rejections. Do not lump all 4xx responses into system errors if they represent normal invalid input.
 
-### 10.3. Version attribution
+### 10.3. Version Attribution
 
-Mỗi request/transaction cần gắn release/version thực sự xử lý nó. Nếu request đi qua gateway, service mesh, worker và downstream, xác định component nào đang chạy phiên bản mới. Tránh chỉ gắn label từ ingress nếu worker xử lý event lại thuộc release khác.
+Each request/transaction must carry the release/version that actually processed it. If requests traverse gateway, service mesh, workers, and downstream services, identify which components run the new version. Avoid relying solely on ingress labels if downstream workers belong to a different release.
 
-### 10.4. Delayed outcomes
+### 10.4. Delayed Outcomes
 
-Một request có thể tạo event hoặc transaction được hoàn tất sau vài phút/giờ. Không đóng sample window trước khi outcome đủ trưởng thành. Ghi rõ event-time, processing-time và lateness.
+A request may spawn an event or transaction that completes minutes or hours later. Do not close the sample window before outcomes mature. Track event-time, processing-time, and lateness.
 
-### 10.5. Duplicate và missing events
+### 10.5. Duplicate and Missing Events
 
-Kiểm tra idempotency key, event ID và duplicate instrumentation. So sánh counts giữa source và sink; nếu telemetry pipeline drop hoặc duplicate event, tỷ lệ lỗi có thể sai.
+Check idempotency keys, event IDs, and duplicate instrumentation. Compare counts between sources and sinks; if the telemetry pipeline drops or duplicates events, error rates will be distorted.
 
-## 11. Guardrail cho Canary và progressive delivery
+## 11. Guardrails for Canary and Progressive Delivery
 
-Mỗi stage cần gate định lượng và điều kiện dữ liệu hợp lệ. Một gate tốt không chỉ có threshold mà còn định nghĩa sample, time window, cohort coverage và behavior khi metric thiếu.
+Each stage needs quantitative gates and data-validity conditions. A good gate specifies not only thresholds, but also sample sizes, time windows, cohort coverage, and behavior when metrics are missing.
 
-### 11.1. Ví dụ gate khái niệm
+### 11.1. Conceptual Gate Example
 
 ~~~yaml
 canary_gate:
@@ -359,223 +359,223 @@ canary_gate:
   on_critical_failure: abort
 ~~~
 
-Đây là policy minh họa, không phải schema manifest của một rollout controller. Các số 15 phút, 5.000 request, 500 user và 20 tenant chỉ là ví dụ để diễn giải; cần chọn theo traffic, MDE, SLO, mức rủi ro và tính tương quan của workload. Ngưỡng max share deviation cũng phải được đánh giá theo từng phân khúc, không dùng một ngưỡng chung mà không kiểm tra.
+This is an illustrative policy, not a rollout controller manifest schema. Numbers like 15 minutes, 5,000 requests, 500 users, and 20 tenants are explanatory examples; tune them based on traffic, MDE, SLOs, risk, and workload correlation. Max share deviation thresholds must also be evaluated per segment rather than applied blindly across all cases.
 
-### 11.2. Phân biệt pass, fail và insufficient evidence
+### 11.2. Distinguishing Pass, Fail, and Insufficient Evidence
 
-- **Pass:** sample và telemetry hợp lệ; các guardrail đã định trước đạt.
-- **Fail:** có guardrail bị vi phạm hoặc lỗi nghiêm trọng.
-- **Insufficient evidence:** sample quá nhỏ, cohort lệch, telemetry lỗi hoặc observation window chưa đủ.
+- **Pass:** sample and telemetry are valid; predefined guardrails pass.
+- **Fail:** a guardrail is breached or a critical failure occurs.
+- **Insufficient evidence:** sample is too small, cohort is skewed, telemetry is broken, or the observation window is incomplete.
 
-Không biến insufficient evidence thành pass. Không kết luận fail chỉ vì traffic thấp nếu chưa có lỗi; giữ trạng thái hold để thu thập thêm bằng chứng.
+Never turn insufficient evidence into a pass. Do not declare failure solely because traffic is low if no errors occurred; hold to gather more evidence.
 
-### 11.3. Critical guardrail
+### 11.3. Critical Guardrails
 
-Một số sự kiện có thể yêu cầu abort ngay, ví dụ duplicate payment, data corruption hoặc security boundary violation. Không chờ đủ sample nếu đã quan sát được một sự kiện có mức độ nghiêm trọng đã định trước.
+Some events demand immediate abort, such as duplicate payments, data corruption, or security boundary violations. Do not wait for full sample size once a predefined critical-severity event is observed.
 
-### 11.4. Metric theo version
+### 11.4. Per-Version Metrics
 
-Tách metric stable và Canary theo version/release ID. Với traffic share, dùng số request thực tế đã route. Với error rate, dùng numerator và denominator tương ứng. Với latency, so sánh phân phối và cùng loại request, tránh chỉ so một p95 tổng.
+Separate stable and Canary metrics by version/release ID. For traffic share, use actually routed requests. For error rate, use matching numerators and denominators. For latency, compare distributions across identical request types instead of comparing only one aggregate p95.
 
-## 12. Quyết định khi không đủ lưu lượng
+## 12. Decisions When Traffic Is Insufficient
 
-Nếu Canary không đạt minimum sample trong observation window, có một số lựa chọn. Chọn dựa trên risk và khả năng tăng thông tin, không dựa vào mong muốn kết thúc release nhanh.
+If Canary does not reach minimum sample within the observation window, several options exist. Choose based on risk and ability to gain information, not the desire to finish the release quickly.
 
-### 12.1. Hold và kéo dài có giới hạn
+### 12.1. Hold and Extend Within Bounds
 
-Giữ traffic weight hiện tại, tiếp tục thu thập đến deadline đã đặt. Xác định owner, maximum observation window và budget tài nguyên. Nếu tới deadline vẫn thiếu sample, kết thúc stage với trạng thái insufficient evidence và yêu cầu quyết định mới.
+Hold current traffic weight and keep collecting until a defined deadline. Assign an owner, maximum observation window, and resource budget. If sample remains short at the deadline, close the stage as insufficient evidence and require a new decision.
 
-### 12.2. Mở rộng cohort có kiểm soát
+### 12.2. Controlled Cohort Expansion
 
-Có thể tăng traffic hoặc thêm phân khúc để thu thập sample nhanh hơn nếu:
-- Guardrail hiện tại không có dấu hiệu fail.
-- Stable capacity đủ để nhận lại traffic.
-- Dependency và connection budget đủ.
-- Cohort mới được chọn có tính đại diện.
-- Có approval và rollback trigger rõ.
+You may raise traffic or add segments to gather sample faster if:
+- Current guardrails show no signs of failure.
+- Stable has sufficient capacity to absorb traffic back.
+- Dependencies and connection budgets are adequate.
+- The newly included cohort is representative.
+- Clear approvals and rollback triggers exist.
 
-Không tăng traffic chỉ để đạt sample count nếu chính việc mở rộng làm tăng blast radius vượt mức chấp nhận.
+Do not raise traffic solely to hit sample counts if expansion itself pushes blast radius beyond acceptable limits.
 
-### 12.3. Dùng test bổ sung
+### 12.3. Supplemental Testing
 
-Khi production traffic thấp, bổ sung:
-- Load test với request mix đại diện.
-- Synthetic transaction theo critical journey.
-- Contract/integration test.
-- Replay dữ liệu đã ẩn danh và được phép sử dụng.
-- Shadow traffic có kiểm soát side effect.
-- Test riêng theo tenant/client/region hiếm.
+When production traffic is low, supplement with:
+- Load tests using a representative request mix.
+- Synthetic transactions covering critical journeys.
+- Contract/integration tests.
+- Replay of anonymized, authorized data.
+- Shadow traffic with controlled side effects.
+- Targeted tests for rare tenants/clients/regions.
 
-Các phương pháp này bổ sung bằng chứng nhưng không hoàn toàn thay thế production cohort vì có thể khác data shape, concurrency, external dependency hoặc user behavior.
+These methods add evidence but do not fully replace production cohorts, which can differ in data shapes, concurrency, external dependencies, and user behavior.
 
-### 12.4. Chọn chiến lược phù hợp hơn
+### 12.4. Choosing a More Suitable Strategy
 
-Nếu không thể có sample đủ lớn trong thời gian hợp lý, cân nhắc rollout theo ring hoặc tenant có kiểm soát, Blue-Green với smoke test và rollback nhanh, hoặc Rolling Update có batch nhỏ cùng guardrail mạnh. Ghi rõ mức bất định còn lại và quyết định chấp nhận rủi ro.
+If sufficient sample cannot be obtained in reasonable time, consider ring-based or controlled tenant rollouts, Blue-Green with smoke tests and fast rollback, or small-batch Rolling Updates with strong guardrails. Explicitly document remaining uncertainty and the risk-acceptance decision.
 
-## 13. Quyết định khi cohort không đại diện
+## 13. Decisions When the Cohort Is Unrepresentative
 
-Nếu cohort bị lệch, không chỉ kéo dài thời gian vì thêm request từ cùng phân khúc không giải quyết được thiếu coverage.
+If a cohort is skewed, simply extending duration does not help because more requests from the same segment do not fix missing coverage.
 
-Các bước:
-1. Xác định chiều bị thiếu hoặc bị overrepresented.
-2. Kiểm tra routing key và assignment logic.
-3. Kiểm tra SRM, filters, logging và attribution.
-4. Chọn cách phân tầng hoặc bổ sung cohort.
-5. Đặt minimum sample cho từng critical stratum.
-6. Chạy lại observation window hoặc tạo stage mới.
-7. So sánh theo strata và population weights.
-8. Chỉ promote khi nhóm có coverage phù hợp với risk.
+Steps:
+1. Identify which dimensions are missing or overrepresented.
+2. Check routing keys and assignment logic.
+3. Check SRM, filters, logging, and attribution.
+4. Choose stratification or add cohorts.
+5. Set minimum samples for each critical stratum.
+6. Restart the observation window or create a new stage.
+7. Compare by strata and population weights.
+8. Promote only when coverage aligns with risk.
 
-Nếu một phân khúc không có traffic trong production, ghi rõ nó chưa được kiểm chứng. Dùng test chuyên biệt hoặc rollout ring có approval cho phân khúc đó.
+If a segment receives no production traffic, explicitly note it is unverified. Use targeted tests or approved rollout rings for that segment.
 
-## 14. Quan sát sau khi tăng traffic
+## 14. Observing After Increasing Traffic
 
-Sau khi promote stage, tiếp tục kiểm tra representativeness và sample sufficiency. Traffic mix có thể thay đổi khi tỷ lệ Canary tăng hoặc khi cohort được mở rộng.
+After promoting a stage, continue verifying representativeness and sample sufficiency. Traffic mix can shift as Canary percentage increases or cohorts expand.
 
-Theo dõi:
-- Configured traffic weight và actual request share.
+Monitor:
+- Configured traffic weight vs. actual request share.
 - Unique user/tenant exposure.
-- Request mix theo route/region/client.
-- Error numerator/denominator theo version.
-- p95/p99 latency theo route và payload class.
-- Connection pool, queue lag và downstream saturation.
-- Business outcomes và delayed event.
-- SRM và missing telemetry.
-- Data freshness và event duplication.
+- Request mix by route/region/client.
+- Error numerator/denominator by version.
+- p95/p99 latency by route and payload class.
+- Connection pools, queue lag, and downstream saturation.
+- Business outcomes and delayed events.
+- SRM and missing telemetry.
+- Data freshness and event duplication.
 
-Mỗi stage cần có thời gian ổn định sau khi tăng weight vì cache, connection pool và worker có thể cần warmup. Không cộng dồn metric của nhiều stage nếu population hoặc điều kiện traffic đã thay đổi mà không điều chỉnh phân tích.
+Each stage needs stabilization time after weight increases because caches, connection pools, and workers may require warmup. Do not pool metrics across stages if population or traffic conditions changed without adjusting the analysis.
 
-## 15. Quy trình chẩn đoán từng bước
+## 15. Step-by-Step Diagnostic Procedure
 
-Khi dashboard báo Canary thiếu sample hoặc không đại diện:
+When dashboards indicate insufficient Canary sample or unrepresentative cohorts:
 
-1. **Freeze promotion:** giữ stage hiện tại trong lúc điều tra.
-2. **Check routing:** xác minh traffic thực tế tới từng version.
-3. **Check assignment:** xác minh unit có sticky và phân bổ đúng.
-4. **Check SRM:** so expected với observed cohort counts.
-5. **Check mix:** so route, region, client, tenant và request class.
-6. **Check telemetry:** đối chiếu LB, ingress, app metrics, logs và traces.
-7. **Check data quality:** denominator, duplicate, filter và delayed event.
-8. **Check sample:** request, unique units, event count, duration và confidence interval.
-9. **Choose action:** hold, extend, repair instrumentation, rebalance cohort, expand safely hoặc abort.
-10. **Record decision:** lưu bằng chứng, owner, deadline và lý do.
+1. **Freeze promotion:** hold the current stage while investigating.
+2. **Check routing:** verify actual traffic reaching each version.
+3. **Check assignment:** verify unit stickiness and proper distribution.
+4. **Check SRM:** compare expected against observed cohort counts.
+5. **Check mix:** compare routes, regions, clients, tenants, and request classes.
+6. **Check telemetry:** cross-check LB, ingress, app metrics, logs, and traces.
+7. **Check data quality:** denominators, duplicates, filters, and delayed events.
+8. **Check sample:** requests, unique units, event counts, duration, and confidence intervals.
+9. **Choose action:** hold, extend, repair instrumentation, rebalance cohort, expand safely, or abort.
+10. **Record decision:** save evidence, owner, deadline, and rationale.
 
-Không thay đổi routing, filter và threshold cùng lúc vì sẽ khó xác định thay đổi nào làm kết quả khác đi. Ghi từng thay đổi và tạo stage/evaluation window mới khi cần.
+Do not change routing, filters, and thresholds simultaneously, as doing so makes it hard to tell which change altered the outcome. Record each change and start a fresh stage/evaluation window when needed.
 
-## 16. Ví dụ phân tích cohort bị lệch
+## 16. Example Analysis of a Skewed Cohort
 
-Một service API có traffic theo request mix:
+An API service has a traffic mix of:
 - Search: 70%.
 - Checkout: 20%.
 - Upload: 10%.
 
-Canary nhận 10% traffic nhưng observed mix là:
+Canary receives 10% traffic, yet its observed mix is:
 - Search: 95%.
 - Checkout: 4%.
 - Upload: 1%.
 
-Canary có 20.000 request và error rate tổng là 0,2%, thấp hơn stable 0,5%. Tuy nhiên, checkout là flow có rủi ro cao nhất và chỉ có 800 request; upload chỉ có 200 request. Kết quả tổng có thể bị chi phối bởi search.
+Canary has 20,000 requests and an overall error rate of 0.2%, lower than stable's 0.5%. However, checkout is the highest-risk flow with only 800 requests; upload has only 200 requests. Overall results are dominated by search.
 
-Cần:
-1. Kiểm tra route weight có áp dụng đồng đều không.
-2. Kiểm tra retry hoặc client compatibility có làm request checkout/upload rơi khỏi Canary không.
-3. So sánh error và latency trong từng route.
-4. Xác định minimum sample cho checkout và upload.
-5. Nếu traffic đủ an toàn, điều chỉnh cohort để có exposure theo route.
-6. Giữ stage cho đến khi critical route có đủ bằng chứng.
-7. Nếu upload traffic quá thấp, chạy upload test riêng và ghi rõ production evidence chưa đủ.
+Required actions:
+1. Check whether route weights apply uniformly.
+2. Check whether retries or client compatibility cause checkout/upload requests to bypass Canary.
+3. Compare errors and latency within each route.
+4. Define minimum samples for checkout and upload.
+5. If traffic is safe enough, adjust cohorts to achieve per-route exposure.
+6. Hold the stage until critical routes have sufficient evidence.
+7. If upload traffic is too low, run dedicated upload tests and note insufficient production evidence.
 
-Không thể kết luận release an toàn cho checkout/upload chỉ vì tổng Canary request lớn và error rate thấp.
+You cannot conclude the release is safe for checkout/upload just because total Canary requests are large and aggregate error rate is low.
 
-## 17. Ví dụ phân tích sample nhỏ
+## 17. Example Analysis of a Small Sample
 
-Canary nhận 300 request và không có lỗi. Một người đề xuất promote vì observed error rate bằng 0%.
+Canary receives 300 requests with zero errors. Someone proposes promoting because observed error rate is 0%.
 
-Dùng rule of three:
+Using the rule of three:
 
 \[
 p_{upper} \approx \frac{3}{300} = 1\%
 \]
 
-Điều này có nghĩa mẫu 300 request vẫn chưa loại trừ được tỷ lệ lỗi thật gần 1% ở cận trên 95% theo xấp xỉ. Nếu SLO yêu cầu error rate thấp hơn nhiều, sample này chưa đủ.
+This means a 300-request sample still cannot rule out a true error rate near 1% at the approximate 95% upper bound. If SLOs demand much lower error rates, this sample is insufficient.
 
-Nếu Canary nhận 3.000 request không lỗi:
+If Canary receives 3,000 error-free requests:
 
 \[
-p_{upper} \approx \frac{3}{3.000} = 0,1\%
+p_{upper} \approx \frac{3}{3,000} = 0.1\%
 \]
 
-Độ bất định giảm nhưng vẫn phải xem request có độc lập, đại diện, bao phủ critical route và đủ thời gian không. Nếu 3.000 request đều đến từ một tenant hoặc một loại request, sample vẫn không đại diện.
+Uncertainty drops, yet you must still check whether requests are independent, representative, cover critical routes, and span sufficient duration. If all 3,000 requests came from a single tenant or one request type, the sample remains unrepresentative.
 
-## 18. Bài thực hành: quyết định hold hay promote Canary
+## 18. Lab Exercise: Deciding to Hold or Promote a Canary
 
-Một service checkout triển khai Canary ở 5%. Sau 20 phút, dashboard ghi nhận:
-- Stable: 40.000 request.
-- Canary: 1.200 request.
-- Canary error rate: 0,1%.
-- Stable error rate: 0,4%.
-- Canary có 95% request từ một region.
-- Stable có 45% request từ region đó.
-- Canary có 90% request là search/read-only.
-- Checkout chỉ có 80 request ở Canary.
-- Metric payment failure đến trễ khoảng 10 phút.
-- Load balancer ghi nhận 5% traffic weight đã cấu hình.
+A checkout service deploys Canary at 5%. After 20 minutes, the dashboard shows:
+- Stable: 40,000 requests.
+- Canary: 1,200 requests.
+- Canary error rate: 0.1%.
+- Stable error rate: 0.4%.
+- Canary receives 95% of its requests from one region.
+- Stable receives 45% of its requests from that region.
+- Canary has 90% search/read-only requests.
+- Checkout has only 80 requests in Canary.
+- Payment failure metrics arrive delayed by ~10 minutes.
+- Load balancer shows 5% configured traffic weight.
 
-Hãy trả lời:
+Answer:
 
-1. Tổng request Canary có đủ để kết luận release an toàn không?
-2. Cohort có đại diện theo region và route không?
-3. SRM có thể được kết luận chỉ từ 5% configured weight và 1.200/40.000 observed count không? Cần thêm dữ liệu gì?
-4. Payment metric trễ ảnh hưởng quyết định thế nào?
-5. Nên hold, extend, expand hay abort?
-6. Cần kiểm tra telemetry/routing nào?
-7. Điều kiện nào phải đạt trước khi promote stage tiếp theo?
+1. Are total Canary requests enough to conclude the release is safe?
+2. Is the cohort representative by region and route?
+3. Can SRM be concluded solely from 5% configured weight and 1,200/40,000 observed counts? What additional data is needed?
+4. How do delayed payment metrics affect the decision?
+5. Should you hold, extend, expand, or abort?
+6. What telemetry/routing checks are needed?
+7. What conditions must be met before promoting to the next stage?
 
-### Hướng giải quyết tham khảo
+### Reference Solution Approach
 
-Không promote chỉ dựa vào error rate tổng. Canary có mix lệch rõ: 95% tập trung ở một region so với 45% stable; search/read-only chiếm 90%, còn checkout chỉ có 80 request. Payment failure metric chưa trưởng thành vì dữ liệu trễ 10 phút. Đây là cả vấn đề representativeness và insufficient evidence.
+Do not promote based solely on aggregate error rate. Canary shows clear mix skew: 95% concentrated in one region versus 45% in stable; search/read-only accounts for 90%, while checkout has only 80 requests. Payment failure metrics have not matured due to the 10-minute lag. This involves both representativeness issues and insufficient evidence.
 
-Giữ stage ở 5% trong khi kiểm tra routing và attribution. So sánh request đủ điều kiện ở cùng time window, loại health check/internal traffic theo filter đã định trước và xác minh request share thực tế theo từng route/region. Đợi payment outcome đủ trưởng thành. Xác định minimum checkout transaction sample và unique user/tenant cần thiết. Nếu có thể tăng coverage ở checkout mà không vượt blast radius, thêm cohort có kiểm soát và theo dõi riêng. Nếu không đủ traffic trong deadline, kết thúc evaluation với trạng thái insufficient evidence, dùng test bổ sung hoặc đề xuất rollout strategy khác.
+Hold the stage at 5% while checking routing and attribution. Compare eligible requests over the same time window, exclude health checks/internal traffic per predefined filters, and verify actual request share by route/region. Wait for payment outcomes to mature. Define required minimum checkout transactions and unique users/tenants. If checkout coverage can be increased safely within blast radius limits, add a controlled cohort and monitor it separately. If traffic cannot meet thresholds by the deadline, close evaluation as insufficient evidence, supplement with targeted tests, or propose a different rollout strategy.
 
-Chỉ promote khi telemetry hợp lệ, cohort coverage đạt yêu cầu, critical route có sample đủ, payment outcome đã trưởng thành và guardrail theo từng stratum đạt. Nếu xuất hiện payment failure nghiêm trọng hoặc data integrity issue, abort theo policy dù tổng sample chưa đủ.
+Promote only when telemetry is valid, cohort coverage meets requirements, critical routes have sufficient samples, payment outcomes have matured, and per-stratum guardrails pass. If severe payment failures or data integrity issues appear, abort per policy even if total sample is incomplete.
 
-## 19. Checklist thiết kế và đánh giá cohort
+## 19. Cohort Design and Evaluation Checklist
 
-### Trước Canary
+### Before Canary
 
-- [ ] Xác định population, unit of assignment và unit of analysis.
-- [ ] Chọn stable assignment hoặc sticky cohort phù hợp.
-- [ ] Xác định route, region, client, tenant và data strata quan trọng.
-- [ ] Định nghĩa request đủ điều kiện và filter trước khi xem kết quả.
-- [ ] Đặt minimum sample và minimum duration theo metric.
-- [ ] Xác định MDE, confidence level và power khi so sánh.
-- [ ] Xác định critical event có thể abort ngay.
+- [ ] Define population, unit of assignment, and unit of analysis.
+- [ ] Select stable assignment or appropriate sticky cohorts.
+- [ ] Identify key routes, regions, clients, tenants, and data strata.
+- [ ] Define eligible requests and filters before viewing results.
+- [ ] Set minimum sample and minimum duration per metric.
+- [ ] Define MDE, confidence level, and power for comparisons.
+- [ ] Define critical events triggering immediate abort.
 
-### Trong Canary
+### During Canary
 
-- [ ] So configured weight với actual routed traffic.
-- [ ] Kiểm tra SRM và assignment consistency.
-- [ ] So sánh mix theo route, region, client và tenant.
-- [ ] Kiểm tra telemetry freshness, dropped samples và attribution.
-- [ ] Theo dõi numerator, denominator và unique units.
-- [ ] Phân tích theo strata trước khi xem metric tổng.
-- [ ] Đợi delayed outcome trưởng thành.
-- [ ] Giữ stage khi sample hoặc telemetry chưa đủ.
+- [ ] Compare configured weight against actual routed traffic.
+- [ ] Check SRM and assignment consistency.
+- [ ] Compare mix by route, region, client, and tenant.
+- [ ] Check telemetry freshness, dropped samples, and attribution.
+- [ ] Track numerator, denominator, and unique units.
+- [ ] Analyze by strata before looking at aggregate metrics.
+- [ ] Wait for delayed outcomes to mature.
+- [ ] Hold the stage when sample or telemetry is insufficient.
 
-### Trước khi promote hoặc đóng stage
+### Before Promoting or Closing a Stage
 
-- [ ] Sample đạt cho từng metric và critical stratum.
-- [ ] Cohort đại diện hoặc các phân khúc chưa đại diện được ghi rõ.
-- [ ] Confidence interval/MDE phù hợp với rủi ro.
-- [ ] Không có SRM hoặc data quality issue chưa giải thích.
-- [ ] Guardrail đạt trong observation window cần thiết.
-- [ ] Stable đủ capacity để nhận lại traffic.
-- [ ] Quyết định có owner, timestamp và evidence.
+- [ ] Samples met for every metric and critical stratum.
+- [ ] Cohort is representative or unrepresented segments are explicitly noted.
+- [ ] Confidence intervals/MDE align with risk.
+- [ ] No unexplained SRM or data quality issues.
+- [ ] Guardrails pass across the required observation window.
+- [ ] Stable has capacity to absorb traffic back.
+- [ ] Decision includes owner, timestamp, and evidence.
 
-## 20. Nguyên tắc vận hành
+## 20. Operational Principles
 
-Canary chỉ cung cấp bằng chứng hữu ích khi nhóm thử nghiệm có thành phần phù hợp với population và có đủ sample để đánh giá các guardrail. Traffic weight là cấu hình routing, không phải bằng chứng cohort đại diện. Tổng request count cũng không thay thế unique user/tenant, coverage theo critical route và thời gian quan sát.
+Canary provides useful evidence only when the test cohort matches population composition and provides enough samples to evaluate guardrails. Traffic weight is a routing setting, not proof of a representative cohort. Total request count also cannot replace unique users/tenants, critical route coverage, and observation duration.
 
-Hãy định nghĩa population, đơn vị phân nhóm, denominator, numerator, strata, minimum sample, minimum duration và MDE trước khi release. Kiểm tra SRM, routing, telemetry và data attribution trước khi so sánh metric. Phân tích theo phân khúc để tránh metric tổng che giấu lỗi. Với sample nhỏ, thể hiện độ bất định bằng confidence interval; không xem zero observed errors là zero risk.
+Define population, assignment unit, denominator, numerator, strata, minimum sample, minimum duration, and MDE before release. Verify SRM, routing, telemetry, and data attribution before comparing metrics. Analyze by segment to prevent aggregate metrics from hiding failures. For small samples, express uncertainty via confidence intervals; never treat zero observed errors as zero risk.
 
-Khi thiếu bằng chứng, giữ stage hoặc kết thúc với trạng thái insufficient evidence theo deadline. Chỉ mở rộng cohort khi blast radius, capacity và rollback đã được kiểm soát. Nếu traffic production không thể tạo sample cần thiết, dùng test bổ sung hoặc rollout ring có giới hạn và ghi rõ phần rủi ro chưa được xác nhận.
+When evidence is lacking, hold the stage or close as insufficient evidence at the deadline. Only expand cohorts when blast radius, capacity, and rollback are controlled. If production traffic cannot generate needed samples, use supplemental tests or bounded rollout rings and document unverified risk.

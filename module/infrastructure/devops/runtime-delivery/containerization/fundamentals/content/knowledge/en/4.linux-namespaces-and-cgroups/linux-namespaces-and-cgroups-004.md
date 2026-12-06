@@ -1,77 +1,77 @@
-# Network namespace với interface, địa chỉ và bảng định tuyến riêng
+# Network Namespaces with Separate Interfaces, Addresses, and Routing Tables
 
-Một container có thể sử dụng địa chỉ IP, cổng và bảng định tuyến riêng dù vẫn chạy trên cùng kernel với máy chủ. Cơ chế tạo ra ranh giới mạng này là **network namespace** của Linux. Mỗi network namespace có network stack riêng, bao gồm thiết bị mạng, địa chỉ, bảng định tuyến, neighbor table và các quy tắc lọc gói tin. Nhờ vậy, nhiều ứng dụng có thể dùng cùng một dải địa chỉ hoặc cùng số cổng mà không trực tiếp xung đột với nhau.
+A container can use its own IP address, ports, and routing table even while running on the same kernel as the host machine. The mechanism that creates this network boundary is the Linux **network namespace**. Each network namespace has its own network stack, including network devices, addresses, routing tables, neighbor tables, and packet filtering rules. As a result, multiple applications can use the same address range or the same port numbers without directly conflicting with one another.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung vào network namespace: cách tạo không gian mạng, đưa interface vào namespace, gán địa chỉ IP, cấu hình route và kiểm tra đường đi của gói tin. Đây là nền tảng để hiểu cách container runtime kết nối container với bridge, mạng host và các mạng bên ngoài.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and practice managing networking, storage, resources, security, and deployment lifecycles. This lesson focuses on network namespaces: how to create a network space, move interfaces into a namespace, assign IP addresses, configure routes, and verify packet paths. This serves as the foundation for understanding how container runtimes connect containers to bridges, host networks, and external networks.
 
-## 1. Network namespace cô lập những gì?
+## 1. What Does a Network Namespace Isolate?
 
-Linux namespace tạo ra các góc nhìn tài nguyên riêng cho nhóm tiến trình. Network namespace cô lập các thành phần của network stack, tiêu biểu gồm:
+Linux namespaces create separate resource views for groups of processes. A network namespace isolates the components of the network stack, typically including:
 
-- **Network device:** danh sách interface mà tiến trình trong namespace nhìn thấy, ví dụ loopback, veth hoặc thiết bị Ethernet được đưa vào namespace.
-- **Địa chỉ IP và trạng thái interface:** địa chỉ IPv4/IPv6, trạng thái UP/DOWN, MTU và một số thuộc tính của thiết bị.
-- **Bảng định tuyến:** các route cục bộ, route đến mạng cụ thể và default route.
-- **Neighbor table:** ánh xạ địa chỉ IP sang địa chỉ lớp liên kết như MAC, thường được quản lý qua ARP với IPv4 và Neighbor Discovery với IPv6.
-- **Cổng và socket mạng:** không gian cổng TCP/UDP và các socket thuộc network stack của namespace.
-- **Firewall và một số tham số mạng:** các quy tắc lọc gói tin cùng những tham số kernel gắn với network namespace.
-- **Thông tin mạng hiển thị qua hệ thống:** chẳng hạn nội dung liên quan trong /proc/net và danh sách interface trong /sys/class/net.
+- **Network devices:** the list of interfaces visible to processes inside the namespace, such as loopback, veth, or Ethernet devices moved into the namespace.
+- **IP addresses and interface states:** IPv4/IPv6 addresses, UP/DOWN states, MTU, and various device attributes.
+- **Routing tables:** local routes, routes to specific networks, and the default route.
+- **Neighbor tables:** mappings from IP addresses to link-layer addresses such as MACs, typically managed via ARP for IPv4 and Neighbor Discovery for IPv6.
+- **Network ports and sockets:** the TCP/UDP port space and sockets belonging to the namespace's network stack.
+- **Firewall rules and certain network parameters:** packet filtering rules along with kernel parameters scoped to the network namespace.
+- **System-exposed network information:** such as relevant contents in /proc/net and the list of interfaces in /sys/class/net.
 
-Vì mỗi namespace có network stack riêng, hai namespace có thể cùng sử dụng địa chỉ 10.0.0.2 hoặc cùng lắng nghe TCP port 8080 mà không xung đột trực tiếp. Các gói tin và socket của namespace này không tự động xuất hiện trong namespace kia.
+Because each namespace has its own network stack, two namespaces can both use the address 10.0.0.2 or both listen on TCP port 8080 without direct conflict. Packets and sockets of one namespace do not automatically appear in another.
 
-Network namespace không tạo ra một kernel mới. Các namespace vẫn dùng chung kernel của máy host; cơ chế namespace chỉ thay đổi góc nhìn và tài nguyên mạng mà tiến trình được phép sử dụng. Những namespace khác như PID, mount, user và UTS có mục đích riêng, có thể kết hợp với network namespace để cô lập container ở nhiều khía cạnh.
+A network namespace does not create a new kernel. Namespaces still share the host machine's kernel; the namespace mechanism simply alters the view and network resources a process is allowed to use. Other namespaces such as PID, mount, user, and UTS serve distinct purposes and can be combined with network namespaces to isolate containers across multiple dimensions.
 
-## 2. Interface và loopback trong namespace
+## 2. Interfaces and Loopback in a Namespace
 
-Một interface là điểm kết nối mà network stack dùng để gửi hoặc nhận gói tin. Interface có thể là thiết bị vật lý, thiết bị ảo hoặc interface logic như bridge. Một network namespace mới thường có interface **lo** (loopback), nhưng interface này ban đầu ở trạng thái DOWN.
+An interface is an attachment point used by the network stack to send or receive packets. An interface can be a physical device, a virtual device, or a logical interface like a bridge. A new network namespace normally has a **lo** (loopback) interface, though this interface starts in the DOWN state.
 
-Loopback dùng để các tiến trình trong cùng network namespace giao tiếp với chính network stack đó, thường qua địa chỉ 127.0.0.1 trong IPv4 và ::1 trong IPv6. Mỗi namespace có loopback riêng. Vì vậy, địa chỉ 127.0.0.1 bên trong container trỏ về chính container đó, không trỏ trực tiếp về máy host.
+Loopback allows processes in the same network namespace to communicate with that network stack itself, typically via 127.0.0.1 in IPv4 and ::1 in IPv6. Each namespace has its own loopback. Therefore, 127.0.0.1 inside a container refers to that container itself, not directly to the host machine.
 
-Tạo một namespace tên **app-net** và bật loopback:
+Create a namespace named **app-net** and bring up loopback:
 
 ~~~bash
 sudo ip netns add app-net
 sudo ip -n app-net link set lo up
 ~~~
 
-Kiểm tra interface:
+Inspect interfaces:
 
 ~~~bash
 sudo ip -n app-net link show
 sudo ip -n app-net addr show
 ~~~
 
-Lệnh **ip netns add** tạo namespace có tên, thường được tham chiếu qua điểm gắn trong /var/run/netns hoặc /run/netns. Lệnh **ip -n app-net** thực hiện thao tác iproute2 trong namespace có tên đó. Nếu chỉ tạo namespace mà chưa đưa interface mạng khác vào, namespace vẫn có loopback nhưng chưa có đường kết nối đến mạng bên ngoài.
+The **ip netns add** command creates a named namespace, usually referenced via mount points in /var/run/netns or /run/netns. The **ip -n app-net** command executes iproute2 operations within that named namespace. If you only create a namespace without moving any other network interface into it, the namespace has loopback but no connectivity path to external networks.
 
-Một interface vật lý có thể được chuyển vào network namespace, nhưng khi chuyển, interface đó sẽ biến mất khỏi danh sách interface của namespace cũ và chỉ được quản lý từ namespace mới. Với máy chủ đang vận hành, không nên di chuyển interface đang mang kết nối quản trị hoặc kết nối production nếu chưa có kế hoạch mạng thay thế.
+A physical interface can be moved into a network namespace, but once moved, it disappears from the old namespace's interface list and can only be managed from the new namespace. On a running server, do not move an interface carrying management or production traffic without an alternative networking plan.
 
-## 3. Veth pair: đường nối giữa hai network namespace
+## 3. Veth Pairs: Connecting Two Network Namespaces
 
-**Veth pair** là một cặp interface Ethernet ảo được nối trực tiếp với nhau như hai đầu của một sợi cáp. Gói tin gửi vào một đầu sẽ xuất hiện ở đầu còn lại. Một đầu có thể nằm trong namespace của container, đầu kia nằm trong namespace của host hoặc được gắn vào một Linux bridge.
+A **veth pair** is a pair of virtual Ethernet interfaces directly connected to each other like the two ends of a cable. A packet sent into one end appears at the other end. One end can reside in a container's namespace while the other resides in the host namespace or is attached to a Linux bridge.
 
-Tạo cặp veth:
+Create a veth pair:
 
 ~~~bash
 sudo ip link add veth-app type veth peer name veth-host
 ~~~
 
-Ngay sau khi tạo, cả hai đầu nằm trong network namespace hiện tại. Đưa một đầu vào namespace:
+Immediately after creation, both ends sit in the current network namespace. Move one end into a namespace:
 
 ~~~bash
 sudo ip link set veth-app netns app-net
 ~~~
 
-Từ đây, **veth-app** được nhìn thấy bên trong **app-net**, còn **veth-host** vẫn ở namespace hiện tại. Có thể xác nhận bằng:
+From here, **veth-app** is visible inside **app-net**, while **veth-host** remains in the current namespace. You can confirm this with:
 
 ~~~bash
 sudo ip -n app-net link show
 ip link show
 ~~~
 
-Đưa veth vào namespace không tự gán địa chỉ IP, bật interface hay tạo route. Người vận hành phải cấu hình từng phần. Trạng thái của hai đầu veth có liên quan: nếu một đầu bị xóa, đầu còn lại cũng mất vì chúng là một cặp.
+Moving a veth into a namespace does not automatically assign an IP address, bring the interface up, or create routes. The operator must configure each part. The states of the two veth ends are linked: if one end is deleted, the other disappears as well because they form a pair.
 
-## 4. Gán địa chỉ IP và bật interface
+## 4. Assigning IP Addresses and Bringing Up Interfaces
 
-Địa chỉ IP được gán cho interface thuộc network namespace tương ứng. Ví dụ, gán địa chỉ IPv4 cho đầu veth trong namespace:
+IP addresses are assigned to interfaces within their respective network namespaces. For instance, assign an IPv4 address to the veth end inside the namespace:
 
 ~~~bash
 sudo ip -n app-net addr add 10.10.0.2/24 dev veth-app
@@ -79,74 +79,74 @@ sudo ip -n app-net link set veth-app up
 sudo ip -n app-net addr show dev veth-app
 ~~~
 
-Địa chỉ **10.10.0.2/24** cho biết interface sử dụng prefix 24 bit, tương ứng mạng 10.10.0.0/24. Địa chỉ và prefix xác định mạng kết nối trực tiếp mà kernel có thể tạo route tương ứng khi địa chỉ được thêm vào interface.
+The address **10.10.0.2/24** indicates that the interface uses a 24-bit prefix, corresponding to the 10.10.0.0/24 network. The address and prefix define the directly connected network for which the kernel can create a corresponding route when the address is added to the interface.
 
-Có thể gán nhiều địa chỉ cho một interface nếu thiết kế mạng cần. IPv6 cũng được cấu hình riêng:
+Multiple addresses can be assigned to an interface if the network design requires it. IPv6 is also configured separately:
 
 ~~~bash
 sudo ip -n app-net -6 addr add 2001:db8:10::2/64 dev veth-app
 sudo ip -n app-net -6 addr show dev veth-app
 ~~~
 
-Dải 2001:db8::/32 dành cho tài liệu và ví dụ, không dùng làm địa chỉ Internet công cộng thực tế.
+The 2001:db8::/32 range is reserved for documentation and examples, not for real public Internet addresses.
 
-Các trạng thái cần phân biệt:
+States to distinguish:
 
-- **DOWN:** interface chưa được bật.
-- **UP:** interface đã được bật ở cấp quản trị; điều này chưa bảo đảm đường truyền hoặc route hoạt động.
-- **LOWER_UP:** lớp liên kết báo có tín hiệu hoặc đầu kết nối tương ứng đã sẵn sàng, tùy loại interface.
-- **NO-CARRIER:** thiết bị chưa có tín hiệu liên kết phù hợp.
+- **DOWN:** the interface has not been enabled.
+- **UP:** the interface is administratively enabled; this does not guarantee the link or routing works.
+- **LOWER_UP:** the link layer reports carrier signal or that the corresponding peer connection is ready, depending on the interface type.
+- **NO-CARRIER:** the device does not yet have a valid link signal.
 
-Một interface ở trạng thái UP nhưng chưa có địa chỉ IP vẫn chưa thể sử dụng địa chỉ đó để giao tiếp ở lớp IP. Ngược lại, gán địa chỉ thành công cũng chưa chứng minh có route đến đích.
+An interface in the UP state without an IP address cannot yet use an address for IP-layer communication. Conversely, successfully assigning an IP address does not prove there is a route to a destination.
 
-## 5. Bảng định tuyến riêng và default route
+## 5. Dedicated Routing Tables and Default Routes
 
-Mỗi network namespace có bảng định tuyến riêng. Kernel tra bảng này để quyết định gói tin đi qua interface nào và sử dụng next hop nào. Những route thường gặp gồm:
+Each network namespace has its own routing table. The kernel consults this table to decide which interface a packet exits through and which next hop to use. Common routes include:
 
-- **Route connected:** route đến mạng được kết nối trực tiếp thông qua interface có địa chỉ thuộc mạng đó.
-- **Host route:** route đến một địa chỉ cụ thể, thường có prefix /32 với IPv4 hoặc /128 với IPv6.
-- **Default route:** đường đi được chọn khi không có route cụ thể phù hợp hơn.
+- **Connected route:** a route to a directly connected network via an interface carrying an address in that network.
+- **Host route:** a route to a specific address, typically with a /32 prefix for IPv4 or /128 for IPv6.
+- **Default route:** the path selected when no more-specific matching route exists.
 
-Xem bảng định tuyến IPv4:
+View the IPv4 routing table:
 
 ~~~bash
 sudo ip -n app-net route show
 ~~~
 
-Thêm default route qua gateway 10.10.0.1:
+Add a default route via gateway 10.10.0.1:
 
 ~~~bash
 sudo ip -n app-net route add default via 10.10.0.1 dev veth-app
 ~~~
 
-Kiểm tra quyết định định tuyến cho một địa chỉ đích:
+Check the routing decision for a destination address:
 
 ~~~bash
 sudo ip -n app-net route get 1.1.1.1
 ~~~
 
-Lệnh **ip route get** cho biết kernel dự kiến dùng route và interface nào cho đích được hỏi. Nó không gửi gói tin và không chứng minh gateway có thể chuyển tiếp gói tin đến đích. Muốn kiểm tra thực tế, cần dùng ping, traceroute, curl hoặc một công cụ phù hợp với giao thức cần xác nhận.
+The **ip route get** command shows which route and interface the kernel expects to use for the queried destination. It does not send packets and does not prove the gateway can forward packets to the destination. To verify actual connectivity, use ping, traceroute, curl, or an appropriate tool for the protocol being tested.
 
-Đối với IPv6, dùng **ip -6 route** để xem route và **ip -6 route add default via ...** để thêm default route IPv6. Gateway IPv6 thường phải có khả năng được phân giải trên liên kết tương ứng và có thể cần chỉ rõ interface tùy cấu hình.
+For IPv6, use **ip -6 route** to inspect routes and **ip -6 route add default via ...** to add an IPv6 default route. An IPv6 gateway must usually be resolvable on the corresponding link and may need the interface explicitly specified depending on configuration.
 
-Một namespace có thể có nhiều route và nhiều gateway. Quyết định cuối cùng phụ thuộc prefix, metric, policy routing và các rule nếu hệ thống sử dụng nhiều bảng định tuyến. Không nên kết luận chỉ từ dòng default route mà bỏ qua route cụ thể hơn.
+A namespace can have multiple routes and multiple gateways. The final decision depends on prefix length, metrics, policy routing, and rules if the system uses multiple routing tables. Do not draw conclusions solely from the default route line while overlooking more specific routes.
 
-## 6. Kết nối namespace với host bằng Linux bridge
+## 6. Connecting a Namespace to the Host with a Linux Bridge
 
-Linux bridge hoạt động như một switch lớp 2 trong kernel. Nó có thể nối nhiều interface Ethernet ảo vào cùng một miền broadcast. Một mô hình container phổ biến là:
+A Linux bridge operates like a Layer 2 switch in the kernel. It can join multiple virtual Ethernet interfaces into the same broadcast domain. A common container networking pattern is:
 
-1. Tạo bridge trong network namespace của host.
-2. Tạo một cặp veth cho mỗi container.
-3. Đưa một đầu veth vào network namespace của container.
-4. Gắn đầu còn lại vào bridge của host.
-5. Gán địa chỉ IP và route bên trong namespace container.
+1. Create a bridge in the host's network namespace.
+2. Create a veth pair for each container.
+3. Place one end of the veth into the container's network namespace.
+4. Attach the other end to the host's bridge.
+5. Assign an IP address and routes inside the container namespace.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ~~~text
-Network namespace của host
+Host network namespace
 
-        Địa chỉ gateway 10.200.0.1/24
+        Gateway address 10.200.0.1/24
                     |
               +-----------+
               | br-lab    |  Linux bridge
@@ -159,17 +159,17 @@ Network namespace của host
                veth-app
                     |
 Network namespace app-net
-        Địa chỉ 10.200.0.2/24
+        Address 10.200.0.2/24
         Default route via 10.200.0.1
 ~~~
 
-Bridge chuyển frame giữa các cổng dựa trên địa chỉ MAC. Khi gán địa chỉ IP gateway cho bridge, host có thể giao tiếp ở lớp IP với các namespace được nối vào bridge. Để namespace truy cập mạng khác hoặc Internet, host còn phải bật chuyển tiếp IP và cấu hình firewall/NAT hoặc route phù hợp.
+The bridge forwards frames between ports based on MAC addresses. Assigning a gateway IP address to the bridge allows the host to communicate at the IP layer with namespaces connected to the bridge. For namespaces to reach other networks or the Internet, the host must also enable IP forwarding and configure appropriate firewall/NAT rules or routes.
 
-## 7. Thực hành tạo một namespace có IP và route riêng
+## 7. Practice: Creating a Namespace with Its Own IP and Route
 
-Phần thực hành sau tạo bridge trên host, kết nối một namespace qua veth pair, rồi kiểm tra địa chỉ và route. Các lệnh dùng **iproute2** trên Linux và cần quyền quản trị. Chọn dải IP riêng không trùng với mạng đang dùng trên máy.
+The following exercise creates a bridge on the host, connects a namespace via a veth pair, and then verifies addresses and routes. The commands use **iproute2** on Linux and require administrative privileges. Choose a private IP range that does not overlap with networks already in use on your machine.
 
-### Bước 1: Tạo bridge trên host
+### Step 1: Create a Bridge on the Host
 
 ~~~bash
 sudo ip link add br-lab type bridge
@@ -177,9 +177,9 @@ sudo ip addr add 10.200.0.1/24 dev br-lab
 sudo ip link set br-lab up
 ~~~
 
-Bridge **br-lab** nằm trong network namespace hiện tại, thường là namespace của host. Địa chỉ 10.200.0.1/24 sẽ đóng vai trò gateway cho mạng lab.
+The **br-lab** bridge resides in the current network namespace, typically the host namespace. The address 10.200.0.1/24 will act as the gateway for the lab network.
 
-### Bước 2: Tạo namespace và cặp veth
+### Step 2: Create the Namespace and Veth Pair
 
 ~~~bash
 sudo ip netns add app-net
@@ -189,9 +189,9 @@ sudo ip link set veth-host master br-lab
 sudo ip link set veth-host up
 ~~~
 
-Đầu **veth-app** được chuyển vào namespace **app-net**. Đầu **veth-host** được gắn vào bridge. Tên interface chỉ cần duy nhất trong namespace chứa nó; cùng một tên có thể được sử dụng ở namespace khác.
+The **veth-app** end is moved into the **app-net** namespace. The **veth-host** end is attached to the bridge. Interface names only need to be unique within the namespace containing them; the same name can be used in another namespace.
 
-### Bước 3: Cấu hình interface, địa chỉ và route trong namespace
+### Step 3: Configure Interface, Address, and Route Inside the Namespace
 
 ~~~bash
 sudo ip -n app-net link set lo up
@@ -200,11 +200,11 @@ sudo ip -n app-net link set veth-app up
 sudo ip -n app-net route add default via 10.200.0.1
 ~~~
 
-Namespace **app-net** lúc này có loopback và interface veth với địa chỉ 10.200.0.2/24. Default route chỉ định gateway 10.200.0.1 trên bridge của host.
+The **app-net** namespace now has loopback and a veth interface with the address 10.200.0.2/24. The default route specifies gateway 10.200.0.1 on the host's bridge.
 
-### Bước 4: Kiểm tra cấu hình và kết nối
+### Step 4: Verify Configuration and Connectivity
 
-Xem interface và địa chỉ trong namespace:
+Inspect interfaces and addresses inside the namespace:
 
 ~~~bash
 sudo ip -n app-net -br link
@@ -212,87 +212,87 @@ sudo ip -n app-net -br addr
 sudo ip -n app-net route show
 ~~~
 
-Kiểm tra đường đi đến gateway:
+Test the path to the gateway:
 
 ~~~bash
 sudo ip -n app-net route get 10.200.0.1
 sudo ip netns exec app-net ping -c 3 10.200.0.1
 ~~~
 
-Nếu ping thành công, namespace có thể trao đổi gói tin với địa chỉ gateway của host qua veth và bridge. Có thể kiểm tra chiều ngược lại từ host:
+If ping succeeds, the namespace can exchange packets with the host's gateway address via the veth pair and bridge. You can test the reverse direction from the host:
 
 ~~~bash
 ping -c 3 10.200.0.2
 ~~~
 
-Nếu lệnh ping không có sẵn, cài công cụ phù hợp trong môi trường lab hoặc dùng một công cụ kiểm tra ICMP khác. Firewall có thể chặn ICMP dù địa chỉ và route đã được cấu hình đúng; khi đó cần kiểm tra bộ đếm và chính sách firewall trước khi kết luận veth bị lỗi.
+If `ping` is unavailable, install the appropriate tool in the lab environment or use another ICMP testing tool. A firewall may drop ICMP even when addresses and routes are configured correctly; in that case, check firewall counters and policies before concluding the veth is faulty.
 
-### Bước 5: Dọn dẹp tài nguyên lab
+### Step 5: Clean Up Lab Resources
 
-Sau khi hoàn tất, xóa namespace và bridge:
+After finishing, delete the namespace and bridge:
 
 ~~~bash
 sudo ip netns del app-net
 sudo ip link del br-lab
 ~~~
 
-Khi namespace bị xóa, các interface nằm bên trong namespace sẽ bị loại bỏ; đầu veth còn lại cũng được giải phóng. Xóa bridge sau khi các cổng lab đã được tháo ra. Chỉ chạy lệnh dọn dẹp đối với đúng tài nguyên do bài thực hành tạo.
+When the namespace is deleted, interfaces inside it are removed; the peer veth end is also released. Delete the bridge after the lab ports have been detached. Run cleanup commands only on the exact resources created by the exercise.
 
-## 8. Khi nào cần bật IP forwarding và NAT?
+## 8. When Do You Need IP Forwarding and NAT?
 
-Trong lab trên, namespace có thể ping gateway 10.200.0.1 vì gateway là địa chỉ của bridge trên host. Điều đó chưa có nghĩa namespace có thể truy cập Internet. Để chuyển tiếp gói tin từ namespace sang một mạng khác, cần có:
+In the lab above, the namespace can ping gateway 10.200.0.1 because the gateway is the bridge's address on the host. That does not mean the namespace can reach the Internet. To forward packets from a namespace to another network, you need:
 
-1. **IP forwarding** được bật trên host cho họ giao thức tương ứng.
-2. **Route và gateway** phù hợp ở cả chiều đi lẫn chiều về.
-3. **Firewall policy** cho phép chuyển tiếp các gói tin cần thiết.
-4. **NAT hoặc route ngược** nếu mạng bên ngoài không có route đến dải IP riêng của namespace.
-5. **DNS resolver** phù hợp nếu ứng dụng cần truy cập bằng tên miền.
+1. **IP forwarding** enabled on the host for the corresponding protocol family.
+2. Proper **routes and gateways** in both outbound and return directions.
+3. **Firewall policy** permitting the necessary forwarded packets.
+4. **NAT or return routes** if external networks lack a route back to the namespace's private IP range.
+5. An appropriate **DNS resolver** if applications need to connect by domain name.
 
-Kiểm tra trạng thái IPv4 forwarding:
+Check IPv4 forwarding status:
 
 ~~~bash
 sysctl net.ipv4.ip_forward
 ~~~
 
-Giá trị 1 cho biết IPv4 forwarding đang bật; giá trị 0 cho biết kernel không chuyển tiếp gói IPv4 theo cấu hình hiện tại. Việc bật forwarding và thay đổi firewall là thay đổi ở cấp host, cần được thực hiện theo chính sách mạng của môi trường. Không nên thêm quy tắc NAT tùy tiện trên máy đang vận hành vì có thể ảnh hưởng lưu lượng của workload khác.
+A value of 1 indicates IPv4 forwarding is enabled; 0 indicates the kernel does not forward IPv4 packets under the current configuration. Enabling forwarding and modifying firewall rules are host-level changes that must follow the environment's networking policies. Do not add ad-hoc NAT rules on a live production machine, as this can disrupt traffic for other workloads.
 
-Nếu namespace có default route nhưng không truy cập được Internet, hãy kiểm tra lần lượt gateway, forwarding, firewall, NAT hoặc route ngược, rồi DNS. Một default route chỉ mô tả next hop mà kernel sẽ thử sử dụng; nó không tự tạo khả năng kết nối.
+If a namespace has a default route yet cannot reach the Internet, check the gateway, forwarding, firewall, NAT or return routes, and then DNS in order. A default route only describes the next hop the kernel will attempt to use; it does not create connectivity on its own.
 
-## 9. Kiểm tra và chẩn đoán network namespace
+## 9. Inspecting and Diagnosing Network Namespaces
 
-Các lệnh iproute2 giúp quan sát từng phần của network stack:
+The iproute2 commands help examine each component of the network stack:
 
-| Lệnh | Phạm vi kiểm tra |
+| Command | Inspection Scope |
 |---|---|
-| **ip netns list** | Liệt kê các namespace có tên được đăng ký |
-| **ip -n app-net link show** | Interface và trạng thái link trong namespace |
-| **ip -n app-net addr show** | Địa chỉ IPv4/IPv6 trên các interface |
-| **ip -n app-net route show** | Bảng định tuyến của namespace |
-| **ip -n app-net neigh show** | Neighbor table, ví dụ ánh xạ IP sang MAC |
-| **ip netns exec app-net ss -lntup** | Socket đang lắng nghe trong namespace |
-| **ip netns exec app-net ping -c 3 10.200.0.1** | Kiểm tra khả năng gửi/nhận ICMP đến gateway |
-| **ip netns exec app-net curl -v https://example.com** | Kiểm tra kết nối ứng dụng qua DNS, TCP và TLS |
+| **ip netns list** | Lists registered named namespaces |
+| **ip -n app-net link show** | Interfaces and link states in the namespace |
+| **ip -n app-net addr show** | IPv4/IPv6 addresses on interfaces |
+| **ip -n app-net route show** | Routing table of the namespace |
+| **ip -n app-net neigh show** | Neighbor table, such as IP-to-MAC mappings |
+| **ip netns exec app-net ss -lntup** | Listening sockets inside the namespace |
+| **ip netns exec app-net ping -c 3 10.200.0.1** | Verifies ICMP send/receive to the gateway |
+| **ip netns exec app-net curl -v https://example.com** | Tests application connectivity over DNS, TCP, and TLS |
 
-Một số tình huống chẩn đoán thường gặp:
+Common diagnostic scenarios:
 
-- **Không thấy interface:** kiểm tra interface có được chuyển vào đúng namespace chưa; kiểm tra tên namespace và lệnh đang chạy trong namespace nào.
-- **Interface ở trạng thái DOWN:** bật interface bằng **ip link set ... up** trong namespace sở hữu nó.
-- **Có địa chỉ nhưng không tới được gateway:** kiểm tra prefix, trạng thái hai đầu veth, bridge membership, VLAN nếu có, neighbor table và firewall.
-- **Tới được gateway nhưng không tới mạng ngoài:** kiểm tra default route, IP forwarding, firewall, NAT hoặc route ngược.
-- **Ping bằng IP được nhưng tên miền không phân giải:** kiểm tra cấu hình resolver như /etc/resolv.conf bên trong môi trường tiến trình và khả năng truy cập DNS.
-- **Có route nhưng kết nối TCP thất bại:** kiểm tra listener, firewall, MTU, đường đi bất đối xứng và dịch vụ đích.
+- **Interface not visible:** check whether the interface was moved into the right namespace; verify the namespace name and which namespace the command is running in.
+- **Interface in DOWN state:** bring the interface up using **ip link set ... up** inside the owning namespace.
+- **Address present, but gateway unreachable:** check the prefix, state of both veth ends, bridge membership, VLANs if any, neighbor table, and firewall.
+- **Gateway reachable, but external networks unreachable:** check the default route, IP forwarding, firewall, NAT, or return routes.
+- **Ping by IP works, but domain names do not resolve:** check resolver configuration such as /etc/resolv.conf inside the process environment and DNS reachability.
+- **Route exists, but TCP connections fail:** check listeners, firewall, MTU, asymmetric paths, and the target service.
 
-Không nên dựa vào một lệnh ping để kết luận toàn bộ mạng hoạt động. Ping kiểm tra ICMP; ứng dụng có thể dùng TCP hoặc UDP và chịu ảnh hưởng của DNS, TLS, proxy, policy hay cổng dịch vụ. Chọn công cụ kiểm tra phù hợp với giao thức thực tế.
+Do not rely on a single ping command to conclude that the entire network works. Ping tests ICMP; applications may use TCP or UDP and are affected by DNS, TLS, proxies, policies, or service ports. Choose diagnostic tools suited to the actual protocol.
 
-## 10. Quan sát network namespace của tiến trình và container
+## 10. Observing Network Namespaces of Processes and Containers
 
-Namespace có thể được tạo và quản lý bằng tên qua **ip netns**, hoặc được tạo trực tiếp cho một tiến trình. Công cụ **unshare** có thể khởi chạy một tiến trình trong network namespace mới:
+Namespaces can be created and managed by name via **ip netns**, or created directly for a process. The **unshare** tool can launch a process in a new network namespace:
 
 ~~~bash
 sudo unshare --net sh
 ~~~
 
-Trong shell mới, có thể kiểm tra:
+Inside the new shell, you can inspect:
 
 ~~~bash
 ip link show
@@ -300,56 +300,56 @@ ip addr show
 ip route show
 ~~~
 
-Network namespace mới có loopback riêng, thường đang DOWN, và không tự có kết nối mạng bên ngoài. Khi thoát shell, namespace không còn tiến trình giữ tham chiếu và có thể được giải phóng.
+The new network namespace has its own loopback, normally DOWN, and no automatic external network connectivity. When the shell exits, no processes hold a reference to the namespace and it can be reclaimed.
 
-Để chạy một lệnh trong network namespace của tiến trình có PID xác định:
+To run a command in the network namespace of a process with a given PID:
 
 ~~~bash
 sudo nsenter -t <PID> -n ip addr show
 sudo nsenter -t <PID> -n ip route show
 ~~~
 
-Tùy runtime, namespace của container có thể không xuất hiện dưới tên dễ đọc trong **ip netns list**. Có thể lấy PID của tiến trình container từ công cụ quản lý container, rồi dùng **nsenter -t <PID> -n** để quan sát network stack tương ứng. Cần chọn PID còn tồn tại và có quyền phù hợp.
+Depending on the runtime, a container's namespace may not appear under a human-readable name in **ip netns list**. You can obtain the container process's PID from the container management tool and use **nsenter -t <PID> -n** to inspect the corresponding network stack. Ensure you pick an active PID with appropriate privileges.
 
-Container runtime thường tạo network namespace riêng cho container, thiết lập loopback, gắn một đầu veth vào namespace đó và kết nối đầu còn lại với bridge hoặc cơ chế mạng khác. Runtime sau đó gán địa chỉ, route, DNS và áp dụng quy tắc firewall hoặc NAT theo cấu hình mạng. Cách triển khai cụ thể phụ thuộc engine và network driver.
+Container runtimes typically create a separate network namespace for a container, configure loopback, attach one end of a veth pair into that namespace, and connect the other end to a bridge or another networking mechanism. The runtime then assigns addresses, routes, DNS, and applies firewall or NAT rules according to network settings. Exact implementation details depend on the engine and network driver.
 
-Một số chế độ mạng thay đổi cách dùng namespace:
+Several networking modes alter how namespaces are used:
 
-- **Bridge:** container có network namespace riêng và được nối với bridge qua interface ảo.
-- **Host:** container chia sẻ network namespace của host, vì vậy dùng chung interface, địa chỉ và không gian cổng của host.
-- **None:** container có network namespace riêng nhưng không được nối vào mạng bên ngoài; loopback vẫn có thể được bật để giao tiếp nội bộ.
-- **Overlay:** các endpoint container có thể kết nối qua mạng phủ nhiều host; bên dưới vẫn cần các cơ chế namespace, interface ảo, định tuyến và đóng gói gói tin.
+- **Bridge:** the container has its own network namespace and connects to a bridge via a virtual interface.
+- **Host:** the container shares the host's network namespace, thus sharing the host's interfaces, addresses, and port space.
+- **None:** the container has its own network namespace without being connected to external networks; loopback may still be enabled for internal communication.
+- **Overlay:** container endpoints can communicate over a multi-host overlay network; underneath, namespace, virtual interface, routing, and packet encapsulation mechanisms are still required.
 
-## 11. Lưu ý về quyền và bảo mật
+## 11. Permission and Security Considerations
 
-Tạo network namespace, chuyển interface, gán địa chỉ và cấu hình route thường cần quyền quản trị hoặc capability như **CAP_NET_ADMIN** trong network namespace liên quan. Cấp quyền này cho container có thể cho phép tiến trình thay đổi cấu hình mạng trong phạm vi namespace đó; không nên cấp rộng hơn nhu cầu.
+Creating network namespaces, moving interfaces, assigning addresses, and configuring routes typically require administrative privileges or capabilities such as **CAP_NET_ADMIN** within the relevant network namespace. Granting this capability to a container allows processes to modify network configurations within that namespace's scope; do not grant it more broadly than required.
 
-Network namespace tạo ranh giới mạng hữu ích nhưng không thay thế toàn bộ biện pháp bảo mật. Cần kết hợp:
+Network namespaces provide a useful network boundary, but do not replace all security measures. Combine them with:
 
-- firewall và network policy để giới hạn luồng vào/ra;
-- quyền tối thiểu và capability phù hợp;
-- lọc kết nối quản trị và tránh chia sẻ network namespace ngoài chủ đích;
-- giám sát socket, route, interface và lưu lượng;
-- quản lý DNS, proxy và chứng chỉ tin cậy;
-- cập nhật kernel và container runtime.
+- firewalls and network policies to restrict ingress/egress traffic;
+- least-privilege permissions and appropriate capabilities;
+- filtering administrative connections and avoiding unintended network namespace sharing;
+- monitoring sockets, routes, interfaces, and traffic;
+- managing DNS, proxies, and trusted certificates;
+- updating the kernel and container runtime.
 
-Khi container chia sẻ network namespace với container khác, các tiến trình trong nhóm có thể nhìn thấy cùng interface, địa chỉ và không gian cổng. Điều này hữu ích cho các sidecar cần chia sẻ localhost, nhưng cũng làm thay đổi ranh giới tin cậy và cần được cân nhắc khi thiết kế.
+When a container shares a network namespace with another container, processes in the group see the same interfaces, addresses, and port space. This is useful for sidecars that need to share localhost, yet it changes the trust boundary and must be accounted for during design.
 
-## 12. Checklist khi thiết kế mạng cho container
+## 12. Checklist When Designing Container Networking
 
-Trước khi đưa container vào môi trường triển khai, hãy xác nhận:
+Before deploying a container to an environment, verify:
 
-- Namespace mạng được tạo đúng và tiến trình container sử dụng namespace dự kiến.
-- Loopback được bật nếu ứng dụng cần giao tiếp qua localhost.
-- Interface cần thiết tồn tại, ở trạng thái UP và có MTU phù hợp.
-- Địa chỉ IP, prefix và địa chỉ IPv6 được gán đúng.
-- Bảng định tuyến có route đến mạng đích và default route nếu cần.
-- Veth peer hoặc interface kết nối được gắn đúng bridge hoặc thiết bị mạng.
-- Host có forwarding, firewall và NAT hoặc route ngược khi workload cần đi qua host.
-- DNS resolver và đường truy cập dịch vụ tên miền hoạt động.
-- Network policy chỉ cho phép luồng cần thiết.
-- Có lệnh quan sát và quy trình dọn dẹp tài nguyên lab hoặc tài nguyên tạm.
+- The network namespace is properly created and container processes use the intended namespace.
+- Loopback is enabled if the application needs to communicate over localhost.
+- Required interfaces exist, are UP, and have an appropriate MTU.
+- IP addresses, prefixes, and IPv6 addresses are assigned correctly.
+- The routing table contains routes to target networks and a default route if needed.
+- The veth peer or connecting interface is attached to the right bridge or network device.
+- The host has forwarding, firewall, and NAT or return routes when the workload needs to traverse the host.
+- The DNS resolver and path to name resolution services work.
+- Network policies allow only required traffic flows.
+- Inspection commands and cleanup procedures exist for lab or temporary resources.
 
-## Kết luận
+## Conclusion
 
-Network namespace cung cấp một network stack riêng cho nhóm tiến trình, gồm interface, địa chỉ, route, neighbor table, socket và quy tắc mạng. Veth pair tạo liên kết giữa hai namespace; Linux bridge nối nhiều interface ở lớp 2; địa chỉ IP và bảng định tuyến xác định cách gói tin đi đến đích. Để một container truy cập được mạng bên ngoài, còn cần gateway, IP forwarding, firewall, NAT hoặc route ngược và DNS phù hợp. Hiểu các thành phần này giúp người vận hành kiểm tra đường đi của gói tin, thiết kế mạng container và xác định lỗi ở đúng lớp.
+Network namespaces provide a dedicated network stack for a group of processes, including interfaces, addresses, routes, neighbor tables, sockets, and network rules. Veth pairs link two namespaces; Linux bridges connect multiple interfaces at Layer 2; IP addresses and routing tables determine how packets reach destinations. For a container to reach external networks, appropriate gateways, IP forwarding, firewalls, NAT or return routes, and DNS are also required. Understanding these components helps operators trace packet paths, design container networking, and pinpoint faults at the right layer.

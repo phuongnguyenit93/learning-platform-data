@@ -1,11 +1,11 @@
-# JmsTemplate và JmsMessagingTemplate trong tầng gửi nhận
+# JmsTemplate and JmsMessagingTemplate in the Send/Receive Layer
 
-> **Chương:** Spring JMS  
-> **Phạm vi:** Ứng dụng Java/Spring Boot gửi và nhận thông điệp qua ActiveMQ Classic hoặc Apache Artemis bằng **Jakarta Messaging** (`jakarta.jms`). Bài tập trung vào hai abstraction `JmsTemplate` và `JmsMessagingTemplate`: API gửi/nhận, chuyển đổi payload/header, cấu hình provider, quản lý resource và ranh giới transaction. Ví dụ dùng **Spring Boot 3.5.x / Spring Framework 6.2.x / Java 17**; Spring Framework 7 vẫn có hai template và bổ sung `JmsClient` dạng fluent.
+> **Chapter:** Spring JMS  
+> **Scope:** Java/Spring Boot applications sending and receiving messages through ActiveMQ Classic or Apache Artemis using **Jakarta Messaging** (`jakarta.jms`). This lesson focuses on the two abstractions `JmsTemplate` and `JmsMessagingTemplate`: send/receive APIs, payload/header conversion, provider configuration, resource management, and transaction boundaries. Examples use **Spring Boot 3.5.x / Spring Framework 6.2.x / Java 17**; Spring Framework 7 still includes both templates and adds the fluent `JmsClient`.
 
-## 1. Hai mức trừu tượng trên cùng JMS provider
+## 1. Two Abstraction Levels on Top of the Same JMS Provider
 
-`JmsTemplate` và `JmsMessagingTemplate` không phải hai wire protocol. Cả hai dùng `jakarta.jms.ConnectionFactory` và client của broker tương ứng; chúng khác nhau ở **đối tượng mà tầng nghiệp vụ thao tác**.
+`JmsTemplate` and `JmsMessagingTemplate` are not two wire protocols. Both use `jakarta.jms.ConnectionFactory` and the corresponding broker client; they differ in **the object that the business layer operates on**.
 
 ```text
                        Business service / adapter
@@ -16,7 +16,7 @@
           jakarta.jms.Message              Spring Message<T>
            MessageCreator                  payload + headers
                   │                                │
-                  │                      (ủy quyền cho JmsTemplate)
+                  │                    (delegates to JmsTemplate)
                   └───────────────┬────────────────┘
                                   ▼
                     jakarta.jms.ConnectionFactory
@@ -27,40 +27,40 @@
                              Queue / Topic
 ```
 
-| Tiêu chí | `JmsTemplate` | `JmsMessagingTemplate` |
+| Criterion | `JmsTemplate` | `JmsMessagingTemplate` |
 |---|---|---|
 | Package | `org.springframework.jms.core.JmsTemplate` | `org.springframework.jms.core.JmsMessagingTemplate` |
-| Mô hình | JMS `Message`, `Session`, `MessageCreator` | Spring `org.springframework.messaging.Message<T>` |
-| Gửi đơn giản | `convertAndSend("queue", payload)` | `convertAndSend("queue", payload)` |
-| Gửi có metadata | `send(..., MessageCreator)` hoặc `MessagePostProcessor` | `send("queue", MessageBuilder.withPayload(...).build())` |
-| Nhận đồng bộ | `receive` / `receiveAndConvert` | `receive` / `receiveAndConvert("queue", Target.class)` |
-| Chuyển đổi | JMS `MessageConverter` | Spring Messaging converter + JMS message converter |
-| Runtime exception | Họ `org.springframework.jms.JmsException` | Họ `org.springframework.messaging.MessagingException` |
-| Phù hợp | Cần làm việc sát JMS header/property và callback Session | Service muốn envelope `Message<?>` nhất quán với Spring Messaging |
+| Model | JMS `Message`, `Session`, `MessageCreator` | Spring `org.springframework.messaging.Message<T>` |
+| Simple send | `convertAndSend("queue", payload)` | `convertAndSend("queue", payload)` |
+| Send with metadata | `send(..., MessageCreator)` or `MessagePostProcessor` | `send("queue", MessageBuilder.withPayload(...).build())` |
+| Synchronous receive | `receive` / `receiveAndConvert` | `receive` / `receiveAndConvert("queue", Target.class)` |
+| Conversion | JMS `MessageConverter` | Spring Messaging converter + JMS message converter |
+| Runtime exception | `org.springframework.jms.JmsException` hierarchy | `org.springframework.messaging.MessagingException` hierarchy |
+| Best suited for | Working close to JMS headers/properties and Session callbacks | Services wanting a `Message<?>` envelope consistent with Spring Messaging |
 
-**Cả hai đều quản lý việc tạo/đóng tài nguyên JMS cần cho một thao tác**. Chúng không tự triển khai consumer chạy nền, tự tạo queue bắt buộc trên broker hay bảo đảm gửi message cùng DB transaction.
+**Both manage creating/closing the JMS resources required for a single operation.** They do not implement background consumers on their own, do not automatically provision required queues on the broker, and do not guarantee sending a message together with a DB transaction.
 
-### Không dùng hai template một cách máy móc
+### Do Not Use Both Templates Mechanically
 
-`JmsMessagingTemplate` xây trên `JmsTemplate`. Nó thêm lớp Spring Messaging với payload và headers, nhưng khi cần tác động tới `jakarta.jms.Session`, `BytesMessage`, JMS correlation ID hoặc message selector thì `JmsTemplate` thường rõ ràng hơn. Chọn **một abstraction chính cho một luồng nghiệp vụ**, cấu hình `ConnectionFactory` ở một nơi.
+`JmsMessagingTemplate` is built on top of `JmsTemplate`. It adds the Spring Messaging layer with payload and headers, but when you need to interact with `jakarta.jms.Session`, `BytesMessage`, JMS correlation IDs, or message selectors, `JmsTemplate` is usually clearer. Choose **one primary abstraction per business flow**, and configure `ConnectionFactory` in one place.
 
-## 2. Kết nối ActiveMQ Classic hoặc Artemis với Spring Boot
+## 2. Connecting ActiveMQ Classic or Artemis with Spring Boot
 
-Spring Boot tự cấu hình `ConnectionFactory` và các template khi starter hợp lệ hiện diện. Hai template có thể inject thành bean dùng chung; đừng `new Connection` hoặc `new JmsTemplate` trong mỗi lần gửi.
+Spring Boot auto-configures `ConnectionFactory` and the templates when a valid starter is present. Both templates can be injected as shared beans; do not `new Connection` or `new JmsTemplate` on every send.
 
-### 2.1. Chọn một starter, không trộn provider
+### 2.1. Choose One Starter, Do Not Mix Providers
 
 **ActiveMQ Classic 6.x**:
 
 ```xml
-<!-- Spring Boot dependency management quản lý version. -->
+<!-- Spring Boot dependency management manages the version. -->
 <dependency>
   <groupId>org.springframework.boot</groupId>
   <artifactId>spring-boot-starter-activemq</artifactId>
 </dependency>
 ```
 
-**Apache Artemis 2.x** (phương án thay thế):
+**Apache Artemis 2.x** (alternative):
 
 ```xml
 <dependency>
@@ -69,9 +69,9 @@ Spring Boot tự cấu hình `ConnectionFactory` và các template khi starter h
 </dependency>
 ```
 
-Classic client mặc định nói **OpenWire**; Artemis client mặc định nói **Core**. Hai client có thể cùng dùng `jakarta.jms` nhưng không vì thế mà đổi broker chỉ bằng cách thay URI khi listener không hỗ trợ protocol. Với Spring Boot 3.x cần client Jakarta, không ghép nhầm dependency `javax.jms` cũ của Classic 5.x.
+The Classic client defaults to **OpenWire**; the Artemis client defaults to **Core**. Both clients may use `jakarta.jms`, but that does not mean you can switch brokers just by changing the URI when the listener does not support the protocol. With Spring Boot 3.x, a Jakarta client is required; do not mistakenly mix in the legacy `javax.jms` dependency from Classic 5.x.
 
-### 2.2. `application.yml` của ứng dụng Classic
+### 2.2. `application.yml` for a Classic Application
 
 ```yaml
 spring:
@@ -87,9 +87,9 @@ spring:
       receive-timeout: 2s
 ```
 
-`spring.activemq.broker-url` trỏ broker riêng; tránh vô tình dùng Classic embedded broker khi `activemq-broker` được thêm vào classpath. `pub-sub-domain: false` chọn **queue** làm default destination type khi resolve tên. Trong production, secrets lấy từ cơ chế quản lý bí mật của deployment, không ghi password vào Git.
+`spring.activemq.broker-url` points to a separate broker; avoid accidentally using the Classic embedded broker when `activemq-broker` is added to the classpath. `pub-sub-domain: false` selects **queue** as the default destination type when resolving names. In production, fetch secrets from the deployment's secret management mechanism and do not commit passwords to Git.
 
-### 2.3. `application.yml` của ứng dụng Artemis
+### 2.3. `application.yml` for an Artemis Application
 
 ```yaml
 spring:
@@ -106,11 +106,11 @@ spring:
       receive-timeout: 2s
 ```
 
-`mode: native` kết nối broker đang chạy riêng bằng TCP. Queue/address thật phải đã tồn tại, hoặc broker được bật auto-create phù hợp và user đủ quyền; một tên queue Java không thay quy trình provisioning production.
+`mode: native` connects to a separately running broker over TCP. The actual queue/address must already exist, or the broker must have appropriate auto-create enabled and the user must have sufficient permissions; a Java queue name does not replace production provisioning procedures.
 
-**Vòng đời:** Spring Boot thường bọc native factory bằng `CachingConnectionFactory`, giúp tái sử dụng Connection/Session/Producer theo giới hạn cấu hình. Tối ưu cache hoặc pool cần đo tải thật; không tự tạo ConnectionFactory cho mỗi HTTP request.
+**Lifecycle:** Spring Boot typically wraps the native factory with `CachingConnectionFactory`, which reuses Connections/Sessions/Producers up to configured limits. Tuning cache or pool sizes requires measuring real load; do not create a new ConnectionFactory per HTTP request.
 
-### 2.4. Nếu tự cấu hình Spring Framework không qua Boot
+### 2.4. Manual Spring Framework Configuration Without Boot
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -135,11 +135,11 @@ public class TemplateConfig {
 }
 ```
 
-Đây là **phương án tự tạo bean**, chỉ dùng khi không để Boot tự tạo hai bean, hoặc chủ động thay thế đúng bean. Constructor `JmsMessagingTemplate(JmsTemplate)` reuse cấu hình template cơ sở. Tránh tạo nhiều template cùng kiểu mà không dùng qualifier rồi gặp `NoUniqueBeanDefinitionException`.
+This is a **manual bean creation approach**, used only when not letting Boot auto-create the two beans or when intentionally replacing specific beans. The `JmsMessagingTemplate(JmsTemplate)` constructor reuses the base template's configuration. Avoid creating multiple templates of the same type without qualifiers and hitting `NoUniqueBeanDefinitionException`.
 
-## 3. `JmsTemplate`: gửi chuỗi, JMS header và nhận đồng bộ
+## 3. `JmsTemplate`: Sending Strings, JMS Headers, and Synchronous Receive
 
-### 3.1. Dùng `convertAndSend` và `MessagePostProcessor`
+### 3.1. Using `convertAndSend` and `MessagePostProcessor`
 
 ```java
 import org.springframework.jms.core.JmsTemplate;
@@ -168,7 +168,7 @@ public final class OrderTextGateway {
     public String pollOnce() {
         Object received = jms.receiveAndConvert(QUEUE);
         if (received == null) {
-            return null; // Hết receiveTimeout mà không có message.
+            return null; // receiveTimeout elapsed without a message.
         }
         if (received instanceof String text) {
             return text;
@@ -179,11 +179,11 @@ public final class OrderTextGateway {
 }
 ```
 
-`convertAndSend` chuyển `String` thành JMS `TextMessage` bằng converter mặc định. `MessagePostProcessor` chạy **sau conversion nhưng trước send**, thích hợp đặt JMS property/header. `JMSCorrelationID` là **header chuẩn**; `eventId` là **application property**. Để hai giá trị bằng nhau là một quy ước của ứng dụng, không phải ràng buộc JMS.
+`convertAndSend` converts `String` to a JMS `TextMessage` using the default converter. `MessagePostProcessor` runs **after conversion but before send**, making it suitable for setting JMS properties/headers. `JMSCorrelationID` is a **standard header**; `eventId` is an **application property**. Setting both to the same value is an application convention, not a JMS requirement.
 
-**Converter mặc định `SimpleMessageConverter`** xử lý `String` ↔ `TextMessage`, `byte[]` ↔ `BytesMessage`, và `Map` ↔ `MapMessage`. Không giả định `convertAndSend(new OrderDto(...))` tự tạo JSON portable giữa mọi Java/broker.
+**The default `SimpleMessageConverter`** handles `String` ↔ `TextMessage`, `byte[]` ↔ `BytesMessage`, and `Map` ↔ `MapMessage`. Do not assume `convertAndSend(new OrderDto(...))` automatically produces portable JSON across all Java versions or brokers.
 
-### 3.2. Khi cần callback `MessageCreator`
+### 3.2. When You Need the `MessageCreator` Callback
 
 ```java
 public void publishBinary(JmsTemplate jms, String eventId, byte[] bytes) {
@@ -196,24 +196,24 @@ public void publishBinary(JmsTemplate jms, String eventId, byte[] bytes) {
 }
 ```
 
-`MessageCreator` được Spring gọi với `Session` hợp lệ cho **thao tác hiện tại**. Không giữ `session` hoặc `MessageProducer` từ callback để dùng về sau; không gọi `close()` hoặc `commit()` trong callback vì chúng thuộc quyền quản lý của template/transaction manager.
+`MessageCreator` is invoked by Spring with a valid `Session` for **the current operation**. Do not retain the `session` or `MessageProducer` from the callback for later use; do not call `close()` or `commit()` inside the callback because they are managed by the template/transaction manager.
 
-### 3.3. Các kiểu nhận đồng bộ
+### 3.3. Synchronous Receive Methods
 
-| Phương thức | Kết quả | Khi dùng |
+| Method | Result | When to use |
 |---|---|---|
-| `jms.receive("queue")` | `jakarta.jms.Message` hoặc `null` | Cần đọc JMS headers/properties và loại message |
-| `jms.receiveAndConvert("queue")` | Payload Java hoặc `null` | Chỉ cần body |
-| `jms.receiveSelected("queue", "eventId = 'abc'")` | JMS message phù hợp selector | Chỉ quan tâm một ID (phải tạo selector hợp lệ) |
-| `jms.receiveSelectedAndConvert(...)` | Payload đã convert | Cần selector + body |
+| `jms.receive("queue")` | `jakarta.jms.Message` or `null` | Need to read JMS headers/properties and message type |
+| `jms.receiveAndConvert("queue")` | Converted Java payload or `null` | Only need the body |
+| `jms.receiveSelected("queue", "eventId = 'abc'")` | JMS message matching selector | Only interested in one ID (must build a valid selector) |
+| `jms.receiveSelectedAndConvert(...)` | Converted payload | Need selector + body |
 
-Sử dụng `receive()` trong đường HTTP request có thể làm thread block; `JmsTemplate` mặc định có **indefinite receive** nếu không đặt timeout. `spring.jms.template.receive-timeout: 2s` khiến polling rỗng trả `null` sau thời gian giới hạn, **không phải** lỗi broker. Nhận đồng bộ theo `AUTO_ACKNOWLEDGE` không tự bao trùm database write xảy ra sau `receive`; xem mục transaction.
+Calling `receive()` on an HTTP request path can block threads; `JmsTemplate` defaults to **indefinite receive** if no timeout is set. `spring.jms.template.receive-timeout: 2s` causes an empty poll to return `null` after the timeout, which is **not** a broker error. Synchronous receive under `AUTO_ACKNOWLEDGE` does not automatically cover a database write occurring after `receive`; see the transaction section.
 
-## 4. `JmsMessagingTemplate`: Spring `Message<T>` với payload và headers
+## 4. `JmsMessagingTemplate`: Spring `Message<T>` with Payload and Headers
 
-`org.springframework.messaging.Message<T>` gói **payload** và **headers** như một envelope. `JmsMessagingTemplate` chuyển đổi envelope sang JMS rồi ủy quyền thao tác gửi/nhận cho `JmsTemplate`.
+`org.springframework.messaging.Message<T>` wraps **payload** and **headers** as an envelope. `JmsMessagingTemplate` converts the envelope to JMS and delegates the send/receive operation to `JmsTemplate`.
 
-### 4.1. Gửi envelope và nhận lại header
+### 4.1. Sending an Envelope and Receiving Headers Back
 
 ```java
 import java.util.Map;
@@ -245,17 +245,17 @@ public final class OrderEnvelopeGateway {
     }
 
     public Message<?> pollEnvelope() {
-        return messaging.receive(QUEUE); // null nếu không có message.
+        return messaging.receive(QUEUE); // null if no message is available.
     }
 
     public String pollBody() {
-        // Đây là LẦN receive khác, tiêu thụ message khác.
+        // This is a DIFFERENT receive call, consuming a different message.
         return messaging.receiveAndConvert(QUEUE, String.class);
     }
 }
 ```
 
-Ví dụ đọc envelope:
+Example reading an envelope:
 
 ```java
 Message<?> msg = gateway.pollEnvelope();
@@ -267,9 +267,9 @@ if (msg != null) {
 }
 ```
 
-`pollEnvelope` và `pollBody` là **hai lựa chọn**, không phải hai phép đọc cùng một message. Mỗi lần gọi có thể consume một message riêng. Header tùy chọn như `eventId` và `schemaVersion` kiểu String thường được map thành JMS properties. Không giả định header object/UUID hoặc tên chứa ký tự đặc biệt đều được vận chuyển nguyên vẹn; tên và kiểu JMS properties có ràng buộc riêng.
+`pollEnvelope` and `pollBody` are **two alternatives**, not two reads of the same message. Each call may consume a separate message. Custom headers such as `String`-typed `eventId` and `schemaVersion` are typically mapped to JMS properties. Do not assume arbitrary object/UUID headers or names with special characters will be transported intact; JMS property names and types have their own constraints.
 
-### 4.2. Hai interface `MessageConverter` khác nhau
+### 4.2. Two Different `MessageConverter` Interfaces
 
 ```text
 Spring Message<String>
@@ -285,16 +285,16 @@ Spring Message<String>
                    JMS provider
 ```
 
-| Nơi cấu hình | Interface | Việc thực hiện |
+| Where configured | Interface | Responsibility |
 |---|---|---|
 | `JmsTemplate.setMessageConverter` | `org.springframework.jms.support.converter.MessageConverter` | `Object ⇄ jakarta.jms.Message` |
-| `JmsMessagingTemplate.setMessageConverter` | `org.springframework.messaging.converter.MessageConverter` | Payload Java ⇄ Spring Messaging representation |
-| `JmsMessagingTemplate.setJmsMessageConverter` | `org.springframework.jms.support.converter.MessageConverter` | Spring `Message<?>` ⇄ JMS `Message`, mặc định dùng `MessagingMessageConverter` |
-| `MessagingMessageConverter` | `org.springframework.jms.support.converter` | Kết hợp chuyển payload và map headers |
+| `JmsMessagingTemplate.setMessageConverter` | `org.springframework.messaging.converter.MessageConverter` | Java payload ⇄ Spring Messaging representation |
+| `JmsMessagingTemplate.setJmsMessageConverter` | `org.springframework.jms.support.converter.MessageConverter` | Spring `Message<?>` ⇄ JMS `Message`, defaults to `MessagingMessageConverter` |
+| `MessagingMessageConverter` | `org.springframework.jms.support.converter` | Combines payload conversion and header mapping |
 
-**Tên interface giống nhau, package khác nhau.** Dùng String đơn giản thì converter mặc định đủ. Với DTO JSON phải thống nhất schema, version/type ID và xác định rõ converter được dùng ở **cả đường gửi lẫn nhận**; không suy rằng hai template cấu hình converter giống nhau trong mọi trường hợp tùy biến.
+**Same interface name, different packages.** For simple Strings, the default converter is sufficient. For JSON DTOs, you must agree on the schema, version/type ID, and verify which converter is used on **both the send and receive paths**; do not assume the two templates configure converters identically in all customized setups.
 
-Ví dụ **JMS JSON converter trên Spring Framework 6.2** (tùy chọn, có Jackson tương thích):
+Example **JMS JSON converter on Spring Framework 6.2** (optional, with compatible Jackson):
 
 ```java
 import java.util.Map;
@@ -319,22 +319,22 @@ class JmsJsonConfig {
 }
 ```
 
-`OrderCreatedV1` là DTO **do dự án định nghĩa**, không phải class Spring có sẵn. Spring Boot 3.5 có thể gắn bean converter JMS vào `JmsTemplate` được auto-configure. Khi tự tạo `JmsMessagingTemplate` hoặc custom converter, **phải xác nhận** đường chuyển đổi envelope cũng sử dụng type mapping thích hợp. Với Spring Framework 7 kiểm tra API converter/Jackson tương ứng; ví dụ trên có mục tiêu tương thích 6.2. Tránh `ObjectMessage` cho hợp đồng liên ngôn ngữ và đừng bật trust-all deserialization để chữa lỗi classpath.
+`OrderCreatedV1` is a **project-defined** DTO, not a built-in Spring class. Spring Boot 3.5 can attach a JMS converter bean to the auto-configured `JmsTemplate`. When creating `JmsMessagingTemplate` manually or using a custom converter, **you must verify** that the envelope conversion path also uses appropriate type mappings. For Spring Framework 7, check the corresponding converter/Jackson API; the example above targets 6.2 compatibility. Avoid `ObjectMessage` for cross-language contracts and do not enable trust-all deserialization to work around classpath errors.
 
-## 5. Các núm cấu hình ảnh hưởng trực tiếp tới gửi/nhận
+## 5. Configuration Knobs That Directly Affect Send/Receive
 
-| Thuộc tính | Chức năng | Điểm cần tránh |
+| Property | Purpose | Pitfall to avoid |
 |---|---|---|
-| `spring.jms.template.receive-timeout: 2s` | Timeout **đợi khi nhận đồng bộ** | Không dùng thay send timeout |
-| `spring.jms.template.default-destination` | Destination khi gọi method không truyền tên | Không đặt một default mơ hồ cho mọi service |
-| `spring.jms.template.time-to-live: 30s` | TTL gửi message mới | Không phải timeout kết nối hoặc gửi |
-| `spring.jms.template.delivery-mode: persistent` | Delivery mode khi send | Phải có broker/queue durable để đạt độ bền mong muốn |
-| `spring.jms.template.qos-enabled: true` | Dùng giá trị QoS do template chỉ định | Có thể thay default của provider |
-| `spring.jms.template.session.transacted` | Session transacted cho thao tác độc lập | Hai thao tác gọi tách rời **không** tự có cùng local transaction |
-| `spring.jms.cache.session-cache-size` | Tái sử dụng session theo loại session | Không tự chia sẻ Session đồng thời giữa các thread |
-| `spring.jms.pub-sub-domain` | Default queue/topic cho destination resolver | Không nhầm queue thành topic |
+| `spring.jms.template.receive-timeout: 2s` | Timeout **waiting during synchronous receive** | Do not mistake it for a send timeout |
+| `spring.jms.template.default-destination` | Destination when calling methods without a name | Do not set one vague default for every service |
+| `spring.jms.template.time-to-live: 30s` | TTL for newly sent messages | Not a connection or send timeout |
+| `spring.jms.template.delivery-mode: persistent` | Delivery mode on send | Requires a durable broker/queue to achieve desired durability |
+| `spring.jms.template.qos-enabled: true` | Use QoS values specified by the template | May override provider defaults |
+| `spring.jms.template.session.transacted` | Transacted session for standalone operations | Two separate calls do **not** automatically share the same local transaction |
+| `spring.jms.cache.session-cache-size` | Reuse sessions per session type | Do not share a Session concurrently across threads |
+| `spring.jms.pub-sub-domain` | Default queue/topic for the destination resolver | Do not confuse queue with topic |
 
-Ví dụ đặt QoS cố định cho **một loại message**:
+Example setting fixed QoS for **one message type**:
 
 ```yaml
 spring:
@@ -346,11 +346,11 @@ spring:
       time-to-live: 30s
 ```
 
-TTL này áp dụng cho các lần gửi qua template, **không** phù hợp nếu deadline thay đổi cho từng message. Không `setTimeToLive(...)` lên singleton `JmsTemplate` trong từng HTTP request vì cấu hình chung có thể bị thread khác thay đổi. Dùng dedicated template hoặc cơ chế gửi QoS theo từng call.
+This TTL applies to sends via that template and is **not** suitable if the deadline varies per message. Do not call `setTimeToLive(...)` on a singleton `JmsTemplate` inside individual HTTP requests because shared configuration can be mutated by other threads. Use a dedicated template or per-call QoS sending mechanisms.
 
-### Request/reply có timeout
+### Request/Reply with Timeout
 
-Hai template đều hỗ trợ send-and-receive; bản Spring Messaging có thể chuyển reply về kiểu đích:
+Both templates support send-and-receive; the Spring Messaging version can convert the reply to a target type:
 
 ```java
 String response = messaging.convertSendAndReceive(
@@ -360,32 +360,32 @@ if (response == null) {
 }
 ```
 
-Cần **responder thực sự** và quyền tạo temporary destination; nếu không sẽ chờ đến `receiveTimeout` hoặc lỗi. Request/reply là thao tác đồng bộ có thể giữ thread lâu, không nên lạm dụng để biến pipeline bất đồng bộ thành chuỗi RPC nhiều hop.
+This requires an **actual responder** and permission to create temporary destinations; otherwise it waits until `receiveTimeout` or fails. Request/reply is a synchronous operation that can hold threads for a long time and should not be overused to turn asynchronous pipelines into multi-hop RPC chains.
 
-## 6. Resource lifecycle, conversion error và giới hạn của template
+## 6. Resource Lifecycle, Conversion Errors, and Template Limitations
 
-- Template là **Spring bean dùng chung**, an toàn khi cấu hình xong rồi inject cho nhiều component. Không giữ JMS `Session`/`MessageProducer` lấy từ callback để dùng sau.
-- `JmsMessagingTemplate` dùng cùng nền `JmsTemplate`/`ConnectionFactory`. Không tạo factory mới trên mỗi message chỉ để khởi tạo template.
-- Các API thường chuyển lỗi checked của JMS thành **runtime exception Spring**; phân loại lỗi broker/protocol, conversion, authorization và timeout tại biên service. Gửi timeout có thể là **IN_DOUBT**, không tự retry tạo ID mới.
-- `receiveAndConvert` thích hợp cho polling có điều kiện; với consumer chạy lâu, dùng `@JmsListener` và listener container để quản lý threads, rollback/recovery và shutdown.
-- Một message đã nhận trong `AUTO_ACKNOWLEDGE` không tự rollback khi bước DB/REST tiếp theo thất bại; muốn atomic JMS receive/send cần transaction như mục 7.
+- Templates are **shared Spring beans**, safe once configured and injected into multiple components. Do not retain a JMS `Session`/`MessageProducer` obtained from a callback for later use.
+- `JmsMessagingTemplate` shares the underlying `JmsTemplate`/`ConnectionFactory`. Do not create a new factory per message just to instantiate a template.
+- Template APIs typically translate checked JMS exceptions into **Spring runtime exceptions**; classify broker/protocol, conversion, authorization, and timeout errors at the service boundary. A send timeout may be **IN_DOUBT**—do not blindly retry by generating a new ID.
+- `receiveAndConvert` is suited for conditional polling; for long-running consumers, use `@JmsListener` and listener containers to manage threads, rollback/recovery, and shutdown.
+- A message received under `AUTO_ACKNOWLEDGE` does not automatically roll back if a subsequent DB/REST step fails; for atomic JMS receive/send, use transactions as described in Section 7.
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không inject được `JmsTemplate` | Thiếu starter/provider, auto-config không chạy | Kiểm tra dependency tree và `ConnectionFactory` bean |
-| Không kết nối được broker | Classic OpenWire và Artemis Core client/acceptor lệch | Đối chiếu provider và protocol listener |
-| `receiveAndConvert` luôn `null` | Queue rỗng, timeout hoặc consumer khác lấy message | Đọc broker queue metrics và đích đang dùng |
-| `receive` treo vô thời hạn | Chưa đặt receive timeout | Đặt `spring.jms.template.receive-timeout` |
-| Converter ném exception hoặc trả sai kiểu | Default converter, schema, type ID không khớp | Inspect JMS body và cấu hình từng converter |
-| Một số Spring headers không có ở JMS | Kiểu header không phù hợp, mapper bỏ qua | Dùng String/primitive headers và kiểm tra actual properties |
-| TTL/priority không có hiệu lực | QoS config chưa bật hoặc bị override | Đọc `qos-enabled`, QoS do provider dùng |
-| Gửi lại gây trùng | Hiểu nhầm mọi send exception đều chưa gửi | Giữ `eventId` ổn định, có idempotency |
+| Cannot inject `JmsTemplate` | Missing starter/provider, auto-config not running | Check dependency tree and `ConnectionFactory` bean |
+| Cannot connect to broker | Classic OpenWire vs Artemis Core client/acceptor mismatch | Align provider and protocol listener |
+| `receiveAndConvert` always returns `null` | Empty queue, timeout, or another consumer took the message | Inspect broker queue metrics and target destination |
+| `receive` hangs indefinitely | Receive timeout not configured | Set `spring.jms.template.receive-timeout` |
+| Converter throws exception or returns wrong type | Default converter, schema, or type ID mismatch | Inspect raw JMS body and each converter's configuration |
+| Some Spring headers missing in JMS | Unsuitable header type, ignored by mapper | Use String/primitive headers and check actual properties |
+| TTL/priority has no effect | QoS config not enabled or overridden | Check `qos-enabled` and QoS used by provider |
+| Retrying sends causes duplicates | Mistaking every send exception as unsent | Keep a stable `eventId` and enforce idempotency |
 
-## 7. Nhận–xử lý–gửi tiếp: giao dịch mà hai template không tự tạo
+## 7. Receive–Process–Forward: Transactions That Templates Do Not Create Automatically
 
-Hai thao tác `jms.receiveAndConvert("input")` rồi `jms.convertAndSend("output", result)` **không mặc nhiên nguyên tử**. Nếu ứng dụng chết giữa chúng, input có thể đã được acknowledge mà chưa có output.
+Two operations `jms.receiveAndConvert("input")` followed by `jms.convertAndSend("output", result)` are **not inherently atomic**. If the application crashes between them, the input may already be acknowledged without an output being sent.
 
-Để gộp các thao tác JMS trong **một local transaction**, dùng Spring `JmsTransactionManager` với cùng `ConnectionFactory`:
+To group JMS operations within **a single local transaction**, use Spring's `JmsTransactionManager` with the same `ConnectionFactory`:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -427,22 +427,22 @@ public class OrderRelay {
 }
 ```
 
-Để transaction áp dụng, lời gọi `moveOne()` phải **qua Spring proxy**, manager phải thực sự được sử dụng, và các thao tác dùng **cùng ConnectionFactory** với manager để `JmsTemplate` lấy Session ràng buộc theo thread. Manager commit cả input và output khi method thành công, rollback nếu exception phù hợp rollback rules. **Chỉ đặt `spring.jms.template.session.transacted=true` rồi gọi hai method ngoài một Spring transaction không bảo đảm chúng dùng cùng Session**.
+For the transaction to take effect, the call to `moveOne()` must go **through the Spring proxy**, the manager must actually be used, and the operations must use **the same ConnectionFactory** as the manager so `JmsTemplate` obtains the thread-bound Session. The manager commits both input and output when the method succeeds, and rolls back if an exception matches the rollback rules. **Merely setting `spring.jms.template.session.transacted=true` and calling two methods outside a Spring transaction does not guarantee they share the same Session.**
 
-Không suy rằng `@Transactional` mặc định sẽ đúng khi còn có `DataSourceTransactionManager`. Chỉ rõ tên `jmsTransactionManager` như trên; local JMS transaction **không bao phủ database**. Nếu muốn DB + JMS nhất quán, dùng transactional outbox/idempotent consumer hoặc XA/JTA được cấu hình thực sự. Khi commit mất phản hồi, tình trạng transaction vẫn có thể **không xác định**, dù có Spring.
+Do not assume an unqualified `@Transactional` will select the right manager when a `DataSourceTransactionManager` is also present. Specify `jmsTransactionManager` explicitly as shown above; a local JMS transaction **does not cover the database**. If you need DB + JMS consistency, use a transactional outbox / idempotent consumer or properly configured XA/JTA. When a commit loses its response, the transaction state may still remain **indeterminate**, even with Spring.
 
-## 8. Kiểm chứng hai template trên broker lab
+## 8. Verifying Both Templates Against a Lab Broker
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-- Khởi động **một broker Classic hoặc Artemis** dành cho lab; chọn **một** starter và cấu hình URI/protocol đúng.
-- Provision queue `lab.spring.orders.raw` và `lab.spring.orders.envelope`. Với Artemis, xác nhận address/queue tồn tại hoặc auto-create được phép; user có quyền send/consume.
-- Tắt các `@JmsListener`/consumer khác trên hai queue trong lúc test để không tranh chấp message.
-- Đặt `receive-timeout: 2s`; không chạy thử bằng queue có dữ liệu nghiệp vụ thật.
+- Start **one Classic or Artemis broker** dedicated to the lab; pick **one** starter and configure the matching URI/protocol.
+- Provision the queues `lab.spring.orders.raw` and `lab.spring.orders.envelope`. For Artemis, confirm the address/queue exists or auto-create is permitted, and the user has send/consume permissions.
+- Stop any other `@JmsListener`/consumers on these two queues during testing so they do not compete for messages.
+- Set `receive-timeout: 2s`; do not run experiments on queues containing real business data.
 
-### 8.2. Integration test đơn giản
+### 8.2. Simple Integration Test
 
-Thêm `spring-boot-starter-test` theo Spring Boot BOM; trong ứng dụng Spring Boot chứa hai gateway ở trên:
+Add `spring-boot-starter-test` via the Spring Boot BOM; in the Spring Boot application containing both gateways above:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -476,41 +476,41 @@ class SpringJmsGatewayIT {
 }
 ```
 
-**Giới hạn của test:** `@SpringBootTest` chỉ khởi tạo Spring context, **không bảo đảm broker ngoài đang chạy**. Cần test infrastructure khởi động broker và chờ ready; dùng queue lab rỗng/queue riêng theo mỗi run để tránh nhận nhầm message. Không tự purge queue có thể chứa message của người khác. Bài chỉ là code mẫu, chưa chạy thực tế trong bước soạn Markdown.
+**Test limitations:** `@SpringBootTest` only starts the Spring context; it **does not guarantee an external broker is running**. Test infrastructure must start the broker and wait until it is ready; use empty lab queues or per-run dedicated queues to avoid picking up unrelated messages. Never purge queues that may contain other people's messages. This lesson provides sample code that has not been executed during Markdown authoring.
 
-### 8.3. Ma trận thử nghiệm cần có
+### 8.3. Required Test Matrix
 
-| Phép thử | Thao tác | Kết quả kỳ vọng |
+| Test | Operation | Expected Result |
 |---|---|---|
-| Payload đơn giản | `JmsTemplate.convertAndSend` String | Nhận đúng `TextMessage`/String |
-| Spring envelope | `JmsMessagingTemplate.send` kèm header | Nhận đúng payload và `eventId` |
-| Queue rỗng | Gọi `receiveAndConvert` | Trả `null` sau khoảng 2 giây |
-| Sai provider | Classic client nối Core-only acceptor | Lỗi handshake/connection |
-| Converter không khớp | Gửi DTO chưa cấu hình serializer | Exception/chuyển kiểu sai, phải sửa converter |
-| Send bị mất kết nối | Cắt mạng lúc publish | Exception nhưng có thể **IN_DOUBT**, không khẳng định message chưa tồn tại |
-| JMS rollback | Gây exception sau send output trong `OrderRelay` | Input có thể được giao lại, output không được commit |
+| Simple payload | `JmsTemplate.convertAndSend` String | Receives exact `TextMessage`/String |
+| Spring envelope | `JmsMessagingTemplate.send` with headers | Receives exact payload and `eventId` |
+| Empty queue | Call `receiveAndConvert` | Returns `null` after roughly 2 seconds |
+| Wrong provider | Classic client connecting to Core-only acceptor | Handshake/connection error |
+| Mismatched converter | Send DTO without configured serializer | Exception/wrong type conversion; must fix converter |
+| Disconnected send | Cut network during publish | Exception, but outcome may be **IN_DOUBT**; do not assert message does not exist |
+| JMS rollback | Throw exception after sending output in `OrderRelay` | Input can be redelivered; output is not committed |
 
-## 9. Checklist chọn abstraction
+## 9. Abstraction Selection Checklist
 
-| Yêu cầu | Ưu tiên |
+| Requirement | Preferred Choice |
 |---|---|
-| Gửi/nhận String, byte[], JMS headers/properties | `JmsTemplate` |
-| Cần `MessageCreator`/`MessagePostProcessor`/`SessionCallback` | `JmsTemplate` |
-| API service dùng Spring `Message<T>` và custom headers | `JmsMessagingTemplate` |
-| Nhận payload bằng đích kiểu `receiveAndConvert("queue", Type.class)` | `JmsMessagingTemplate`, với converter tương ứng |
-| Consumer bất đồng bộ dài hạn | `@JmsListener` và listener container |
-| Framework 7 muốn fluent API mới | Xem thêm `JmsClient`, không cần loại bỏ hai template |
+| Send/receive String, byte[], JMS headers/properties | `JmsTemplate` |
+| Need `MessageCreator`/`MessagePostProcessor`/`SessionCallback` | `JmsTemplate` |
+| Service API uses Spring `Message<T>` and custom headers | `JmsMessagingTemplate` |
+| Receive payload with target type `receiveAndConvert("queue", Type.class)` | `JmsMessagingTemplate`, with matching converter |
+| Long-running asynchronous consumer | `@JmsListener` and listener container |
+| Framework 7 wanting the new fluent API | Also consider `JmsClient`, no need to remove both templates |
 
-**Tiêu chí nghiệm thu:** dependency JMS provider tương thích Classic/Artemis; bean template dùng chung factory; gửi/nhận đúng body; Spring headers tương ứng JMS properties; polling có timeout; payload converter được cấu hình rõ; không mặc định hai lời gọi tách rời có cùng transaction.
+**Acceptance criteria:** JMS provider dependency matches Classic/Artemis; template beans share the factory; send/receive body matches; Spring headers map to JMS properties; polling has a timeout; payload converter is explicitly configured; two separate calls are never assumed to share a transaction.
 
-**Kết luận:** `JmsTemplate` là lớp làm việc sát JMS API và thích hợp khi cần kiểm soát chi tiết message, selector, callback. `JmsMessagingTemplate` bổ sung Spring `Message<T>` với payload/headers, thuận lợi khi tầng service đã dùng Spring Messaging. Cả hai **dùng cùng nền JMS**, không tự thay thế broker reliability, transaction hoặc idempotency.
+**Conclusion:** `JmsTemplate` operates close to the JMS API and fits when you need fine-grained control over messages, selectors, and callbacks. `JmsMessagingTemplate` adds Spring `Message<T>` with payload/headers, which is convenient when the service layer already uses Spring Messaging. Both **share the same JMS foundation** and do not replace broker reliability, transactions, or idempotency.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Spring Framework 6.2 — Using Spring JMS](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/using.html): `JmsTemplate`, `JmsMessagingTemplate`, resource lifecycle và thread safety.
-2. [Spring Framework 6.2 — Sending a Message](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/sending.html): `MessageCreator`, `MessagePostProcessor`, converter và request/reply.
-3. [Spring Framework — Receiving a Message](https://docs.spring.io/spring-framework/reference/integration/jms/receiving.html): nhận đồng bộ, `receiveTimeout` và `@JmsListener`.
-4. [Spring Framework 6.2 Javadoc — JmsTemplate](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/jms/core/JmsTemplate.html): `convertAndSend`, `receiveAndConvert`, QoS và timeout.
-5. [Spring Framework 6.2 Javadoc — JmsMessagingTemplate](https://docs.spring.io/spring-framework/docs/6.2.5/javadoc-api/org/springframework/jms/core/JmsMessagingTemplate.html): `send`, `receiveAndConvert` và JMS message converter.
-6. [Spring Boot 3.5 — JMS](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html): starter Classic/Artemis, bean template và listener.
-7. [Spring Boot 3.5 — Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): `spring.jms.template.*`, `spring.activemq.*` và `spring.artemis.*`.
+1. [Spring Framework 6.2 — Using Spring JMS](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/using.html): `JmsTemplate`, `JmsMessagingTemplate`, resource lifecycle, and thread safety.
+2. [Spring Framework 6.2 — Sending a Message](https://docs.spring.io/spring-framework/reference/6.2/integration/jms/sending.html): `MessageCreator`, `MessagePostProcessor`, converters, and request/reply.
+3. [Spring Framework — Receiving a Message](https://docs.spring.io/spring-framework/reference/integration/jms/receiving.html): synchronous receive, `receiveTimeout`, and `@JmsListener`.
+4. [Spring Framework 6.2 Javadoc — JmsTemplate](https://docs.spring.io/spring-framework/docs/6.2.14/javadoc-api/org/springframework/jms/core/JmsTemplate.html): `convertAndSend`, `receiveAndConvert`, QoS, and timeout.
+5. [Spring Framework 6.2 Javadoc — JmsMessagingTemplate](https://docs.spring.io/spring-framework/docs/6.2.5/javadoc-api/org/springframework/jms/core/JmsMessagingTemplate.html): `send`, `receiveAndConvert`, and JMS message converters.
+6. [Spring Boot 3.5 — JMS](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html): Classic/Artemis starters, template beans, and listeners.
+7. [Spring Boot 3.5 — Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): `spring.jms.template.*`, `spring.activemq.*`, and `spring.artemis.*`.

@@ -1,28 +1,28 @@
-# Phân biệt thuộc tính bắt buộc, thuộc tính tùy chọn và giá trị mặc định
+# Distinguishing Required Properties, Optional Properties, and Default Values
 
-## 1. Một trường không xuất hiện trong JSON có nghĩa là gì?
+## 1. What Does an Omitted Field in JSON Mean?
 
-Giả sử ứng dụng bán hàng gọi API tạo đơn. Người dùng chọn hai sản phẩm nhưng không chọn loại giao hàng. Backend có thể áp dụng loại giao hàng tiêu chuẩn; tuy nhiên, nếu khách không gửi `currency`, server có nên tự suy ra VND từ vị trí mạng không? Và khi client gửi `"note": null`, đó là yêu cầu xóa ghi chú, ghi chú chưa được nhập, hay một giá trị không hợp lệ?
+Suppose a sales application calls an order creation API. The user selects two products without choosing a delivery type. The backend might apply standard delivery; however, if the client does not send `currency`, should the server infer VND from network location? And when a client sends `"note": null`, is that a request to delete the note, an unentered note, or an invalid value?
 
-Những câu hỏi này không thể trả lời chỉ bằng cách quan sát JSON. Hai hệ thống cần thống nhất **hợp đồng schema**: thuộc tính nào buộc có mặt, thuộc tính nào có thể vắng mặt, giá trị `null` có được phép hay không, và server/client xử lý thế nào khi không nhận một giá trị.
+These questions cannot be answered merely by inspecting JSON. Both systems must agree on a **schema contract**: which properties must be present, which properties may be omitted, whether `null` is allowed, and how the server/client behaves when a value is not provided.
 
-Bài học thuộc chương **Biểu diễn dữ liệu và hợp đồng schema** trong `INTEGRATION_API_FUNDAMENTALS`. Trong module xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống, việc phân biệt các thuộc tính này liên quan trực tiếp đến cấu trúc request–response, validation, mã lỗi HTTP, bảo mật, độ tin cậy, hiệu năng, tiến hóa phiên bản và khả năng tương thích.
+This lesson belongs to the chapter **Data Representations and Schema Contracts** in `INTEGRATION_API_FUNDAMENTALS`. In a module establishing the foundation of designing APIs as communication contracts between systems, distinguishing these properties directly affects request–response structure, validation, HTTP status codes, security, reliability, performance, version evolution, and compatibility.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **required (bắt buộc hiện diện)**, **optional (có thể vắng mặt)**, **nullable (cho phép JSON null)** và **default (giá trị mặc định được mô tả hoặc áp dụng)**.
-2. Viết schema JSON Schema/OpenAPI thể hiện chính xác các ràng buộc trên, kể cả object lồng và trường có điều kiện.
-3. Thiết kế hành vi request, response, POST, PUT, PATCH khi trường bị bỏ qua hoặc có `null`.
-4. Nêu rõ server hay client **thực sự áp dụng default**, ở thời điểm nào và cách kiểm thử.
-5. Đánh giá rủi ro bảo mật, tương thích phiên bản và lỗi nghiệp vụ nếu ngữ nghĩa trường không được công bố rõ.
+1. Distinguish **required (must be present)**, **optional (may be omitted)**, **nullable (allows JSON null)**, and **default (a default value documented or applied)**.
+2. Write JSON Schema/OpenAPI definitions that accurately express these constraints, including nested objects and conditional fields.
+3. Design request, response, POST, PUT, and PATCH behavior when fields are omitted or carry `null`.
+4. Specify whether the server or client **actually applies the default**, when it happens, and how to test it.
+5. Assess security risks, version compatibility, and business bugs when field semantics are undocumented.
 
-## 2. Bốn khái niệm không được đánh đồng
+## 2. Four Concepts That Must Not Be Conflated
 
-### 2.1. Thuộc tính bắt buộc (*required*)
+### 2.1. Required Properties (*required*)
 
-Một thuộc tính **bắt buộc** nghĩa là key tương ứng **phải xuất hiện** trong object đang được kiểm tra theo schema. Trong JSON Schema, điều này được biểu diễn bằng danh sách `required` ở **cấp object chứa thuộc tính**, không phải bằng một cờ `required: true` đặt bên trong property.
+A **required** property means its corresponding key **must appear** in the object being validated against the schema. In JSON Schema, this is expressed via the `required` list at the **containing object level**, not via a `required: true` flag inside the property itself.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -37,13 +37,13 @@ Ví dụ:
 }
 ```
 
-Input `{}` không hợp lệ vì thiếu key `customerId`. Input `{"customerId":null}` cũng không hợp lệ, nhưng **vì sai kiểu `string`**, không phải vì thiếu key. Input `{"customerId":""}` có key nhưng không đạt `minLength: 1`.
+Input `{}` is invalid because the `customerId` key is missing. Input `{"customerId":null}` is also invalid, **because its type is not `string`**, not because the key is missing. Input `{"customerId":""}` has the key, yet fails `minLength: 1`.
 
-**Required chỉ kiểm tra sự hiện diện; giá trị hợp lệ còn phụ thuộc các ràng buộc khác.**
+**`required` only checks presence; value validity still depends on other constraints.**
 
-### 2.2. Thuộc tính tùy chọn (*optional*)
+### 2.2. Optional Properties (*optional*)
 
-Một thuộc tính **tùy chọn** có thể vắng mặt. Nếu có mặt, nó vẫn phải hợp lệ theo schema của chính thuộc tính đó.
+An **optional** property may be absent. When present, it must still satisfy its own schema.
 
 ```json
 {
@@ -56,20 +56,20 @@ Một thuộc tính **tùy chọn** có thể vắng mặt. Nếu có mặt, nó
 }
 ```
 
-Với schema này:
+Under this schema:
 
-- `{}` hợp lệ vì `giftWrap` không bắt buộc.
-- `{"giftWrap":false}` hợp lệ.
-- `{"giftWrap":true}` hợp lệ.
-- `{"giftWrap":null}` **không hợp lệ** vì `null` không phải boolean.
+- `{}` is valid because `giftWrap` is not required.
+- `{"giftWrap":false}` is valid.
+- `{"giftWrap":true}` is valid.
+- `{"giftWrap":null}` is **invalid** because `null` is not a boolean.
 
-Không gửi trường khác với gửi một giá trị không đúng kiểu. Client cũng không nên diễn giải một thuộc tính tùy chọn là “server chắc chắn sẽ điền nó” nếu hợp đồng chưa nêu hành vi.
+Omitting a field differs from sending a value of the wrong type. Clients should also not interpret an optional property as "the server will definitely populate it" unless the contract explicitly specifies that behavior.
 
-### 2.3. Giá trị nullable (*cho phép null*)
+### 2.3. Nullable Values (*allowing null*)
 
-Trong JSON, `null` là một giá trị cụ thể. Trường **nullable** là trường mà schema cho phép giá trị đó.
+In JSON, `null` is a specific value. A **nullable** field is one whose schema permits that value.
 
-Với JSON Schema 2020-12 và OpenAPI 3.1 dùng cú pháp dựa trên JSON Schema:
+With JSON Schema 2020-12 and OpenAPI 3.1 using JSON Schema-based syntax:
 
 ```json
 {
@@ -83,9 +83,9 @@ Với JSON Schema 2020-12 và OpenAPI 3.1 dùng cú pháp dựa trên JSON Schem
 }
 ```
 
-Cả `{}`, `{"note":"Giao giờ hành chính"}` và `{"note":null}` đều hợp lệ. Tuy nhiên, **ba trường hợp có thể mang ý nghĩa nghiệp vụ khác nhau**.
+`{}`, `{"note":"Deliver during business hours"}`, and `{"note":null}` are all valid. However, **these three cases can carry different business meanings**.
 
-Nếu muốn trường bắt buộc phải hiện diện nhưng vẫn được phép nhận null:
+If a field must be present yet still allowed to take `null`:
 
 ```json
 {
@@ -99,13 +99,13 @@ Nếu muốn trường bắt buộc phải hiện diện nhưng vẫn được p
 }
 ```
 
-`{}` không hợp lệ, trong khi `{"middleName":null}` hợp lệ. Đây là ví dụ cho thấy **required và nullable là hai trục độc lập**.
+`{}` is invalid, whereas `{"middleName":null}` is valid. This demonstrates that **required and nullable are two independent axes**.
 
-### 2.4. Giá trị mặc định (*default*)
+### 2.4. Default Values (*default*)
 
-Giá trị mặc định là giá trị được **định nghĩa để sử dụng trong một tình huống thiếu giá trị**, theo quy tắc của hệ thống hoặc thư viện. Trong JSON Schema, keyword `default` là **annotation**: nó mô tả giá trị đề xuất, nhưng **quá trình validation chuẩn không tự thêm key hoặc thay đổi dữ liệu đầu vào**.
+A default value is a value **defined to be used when a value is missing**, according to the rules of the system or library. In JSON Schema, the `default` keyword is an **annotation**: it describes a suggested value, while **standard validation does not automatically insert keys or mutate input data**.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -120,34 +120,34 @@ Ví dụ:
 }
 ```
 
-Với schema này, `{}` **vẫn là một object hợp lệ không có `deliveryPriority`**. Validator JSON Schema không được mặc định xem việc chèn `"deliveryPriority":"STANDARD"` là một tác dụng bắt buộc của `default`. Nếu API muốn áp dụng mặc định khi client bỏ trường, **server phải triển khai và công bố hành vi đó** hoặc sử dụng công cụ thực sự hỗ trợ điền default theo cấu hình rõ ràng.
+Under this schema, `{}` **remains a valid object without `deliveryPriority`**. A JSON Schema validator must not be assumed to insert `"deliveryPriority":"STANDARD"` as a mandatory side effect of `default`. If the API wants to apply a default when the client omits a field, **the server must implement and publish that behavior** or use tooling explicitly configured to populate defaults.
 
-> Quy tắc nhớ nhanh: **`required` nói key có phải xuất hiện không; `type` nói giá trị được phép là gì; `default` mô tả giá trị dự kiến khi không có đầu vào theo một quy ước, chứ không tự bảo đảm thao tác điền giá trị xảy ra.**
+> Quick rule of thumb: **`required` states whether the key must appear; `type` states which values are allowed; `default` documents the expected value when input is absent under a convention, without guaranteeing value insertion occurs automatically.**
 
-## 3. Bảng sự khác nhau giữa thiếu trường, null và giá trị hợp lệ
+## 3. Comparison Table: Missing Field, Null, and Valid Values
 
-Xét request có trường `note` tùy chọn, có thể là string hoặc null, và trường `deliveryPriority` tùy chọn nhưng **không nullable**:
+Consider a request with an optional `note` field (string or `null`) and an optional `deliveryPriority` field that is **not nullable**:
 
-| Input | Có key `note`? | Giá trị `note` | Có thể hợp lệ? | Điểm cần hiểu |
+| Input | Key `note` present? | Value of `note` | Potentially valid? | Key takeaway |
 |---|---:|---|---|---|
-| `{}` | Không | Vắng mặt | Có | Không phải `note = null`. |
-| `{"note":null}` | Có | `null` | Có nếu cho phép null | Có thể được hợp đồng hiểu là “không có ghi chú” hoặc “xóa ghi chú” tùy thao tác. |
-| `{"note":""}` | Có | String rỗng | Có nếu không cấm rỗng | Không tự tương đương null; cần quy tắc business. |
-| `{"note":"Giao sau 18h"}` | Có | String có nội dung | Có nếu thỏa validation | Giá trị rõ ràng từ client. |
-| `{"deliveryPriority":null}` | Có | `null` | Không | Schema chỉ cho phép `STANDARD` hoặc `EXPRESS`. |
-| `{"deliveryPriority":"STANDARD"}` | Có | String trong enum | Có | Client đã yêu cầu rõ giá trị đó. |
-| `{"deliveryPriority":"SAME_DAY"}` | Có | String ngoài enum | Không | Không được ngầm chọn default để bỏ qua lỗi. |
+| `{}` | No | Absent | Yes | Not the same as `note = null`. |
+| `{"note":null}` | Yes | `null` | Yes if null is allowed | May mean "no note" or "delete note" depending on the operation. |
+| `{"note":""}` | Yes | Empty string | Yes unless empty is forbidden | Not automatically equivalent to `null`; needs business rules. |
+| `{"note":"Deliver after 18:00"}` | Yes | Non-empty string | Yes if validation passes | Explicit value from the client. |
+| `{"deliveryPriority":null}` | Yes | `null` | No | Schema only permits `STANDARD` or `EXPRESS`. |
+| `{"deliveryPriority":"STANDARD"}` | Yes | String in enum | Yes | Client explicitly requested this value. |
+| `{"deliveryPriority":"SAME_DAY"}` | Yes | String outside enum | No | Must not silently fall back to default and ignore the error. |
 
-Các giá trị `false`, `0`, `""`, `[]` và `{}` đều **khác JSON null và khác không có key**. Đặc biệt trong code xử lý request, cách kiểm tra kiểu “nếu giá trị falsy thì điền default” có thể vô tình thay **`false` bằng `true`**, **`0` bằng 20** hoặc bỏ ý định xóa một danh sách của người dùng.
+Values `false`, `0`, `""`, `[]`, and `{}` are all **distinct from JSON `null` and from a missing key**. Especially in request-handling code, checks like "if falsy, fill in default" can accidentally turn **`false` into `true`**, **`0` into 20**, or erase a user's intent to clear a list.
 
-Ví dụ pseudocode sai:
+Incorrect pseudocode example:
 
 ```text
 if not request.giftWrap:
     request.giftWrap = true
 ```
 
-Điều kiện trên có thể coi cả `false` và trường vắng mặt như nhau. Cách xử lý hợp đồng rõ hơn:
+That condition treats both `false` and an absent field identically. Clearer contract handling:
 
 ```text
 if key "giftWrap" is absent:
@@ -157,11 +157,11 @@ else:
     effectiveGiftWrap = request.giftWrap
 ```
 
-Không dùng một phép kiểm tra truthy/falsy để quyết định key có tồn tại hay không.
+Never use a truthy/falsy check to decide whether a key exists.
 
-## 4. Ví dụ JSON Schema đầy đủ cho request tạo đơn hàng
+## 4. Complete JSON Schema Example for an Order Creation Request
 
-Dưới đây là ví dụ **JSON Schema Draft 2020-12** cho `POST /v1/orders`. Schema dùng `required`, `properties`, `type`, `enum` và `default`:
+Below is a **JSON Schema Draft 2020-12** example for `POST /v1/orders`. The schema uses `required`, `properties`, `type`, `enum`, and `default`:
 
 ```json
 {
@@ -215,24 +215,24 @@ Dưới đây là ví dụ **JSON Schema Draft 2020-12** cho `POST /v1/orders`. 
 }
 ```
 
-### 4.1. Đọc hợp đồng từng thuộc tính
+### 4.1. Reading the Contract Property by Property
 
-| Trường | Bắt buộc? | Cho phép null? | Default mô tả | Ngữ nghĩa được API giả định |
+| Field | Required? | Allows null? | Documented default | Semantics assumed by the API |
 |---|---:|---:|---|---|
-| `customerId` | Có | Không | Không | Xác định khách được phép tạo đơn. |
-| `currency` | Có | Không | Không | Client phải xác định đơn vị tiền, không đoán theo IP/locale. |
-| `items` | Có | Không | Không | Phải có ít nhất một phần tử hợp lệ. |
-| `items[].productId` | Có trong từng phần tử | Không | Không | Phải định danh sản phẩm. |
-| `items[].quantity` | Có trong từng phần tử | Không | Không | Phải là số nguyên từ 1 trở lên. |
-| `deliveryPriority` | Không | Không | `STANDARD` | Server có thể áp dụng `STANDARD` khi bỏ trường nếu hợp đồng quy định. |
-| `giftWrap` | Không | Không | `false` | Server có thể chọn không gói quà nếu không có lựa chọn. |
-| `note` | Không | Có | Không | Nếu có, chỉ chấp nhận string tối đa 500 ký tự hoặc null. |
+| `customerId` | Yes | No | No | Identifies the customer authorized to place the order. |
+| `currency` | Yes | No | No | Client must specify currency explicitly; do not guess from IP/locale. |
+| `items` | Yes | No | No | Must contain at least one valid element. |
+| `items[].productId` | Yes within each item | No | No | Must identify the product. |
+| `items[].quantity` | Yes within each item | No | No | Must be an integer of 1 or more. |
+| `deliveryPriority` | No | No | `STANDARD` | Server may apply `STANDARD` when omitted if defined by the contract. |
+| `giftWrap` | No | No | `false` | Server may choose no gift wrap when no choice is supplied. |
+| `note` | No | Yes | No | If present, only accepts a string up to 500 characters or `null`. |
 
-**Lưu ý:** `additionalProperties: false` giúp chặn những key không được công bố ở ví dụ, nhưng cũng làm schema chặt hơn khi bổ sung trường mới. Việc chọn chế độ từ chối trường lạ hay chấp nhận mở rộng cần dựa vào chính sách an toàn và tương thích của API; không mặc định dùng một lựa chọn cho tất cả hợp đồng.
+**Note:** `additionalProperties: false` blocks undeclared keys in this example, while also making the schema stricter when new fields are added. Choosing whether to reject unknown fields or accept extensions must follow the API's security and compatibility policy; do not apply one choice blindly to all contracts.
 
-### 4.2. Những input hợp lệ
+### 4.2. Valid Inputs
 
-Một request tối thiểu hợp lệ về schema:
+Minimal schema-valid request:
 
 ```json
 {
@@ -244,7 +244,7 @@ Một request tối thiểu hợp lệ về schema:
 }
 ```
 
-Một request nêu rõ các trường tùy chọn:
+Request explicitly specifying optional fields:
 
 ```json
 {
@@ -259,66 +259,66 @@ Một request nêu rõ các trường tùy chọn:
 }
 ```
 
-Việc `giftWrap` xuất hiện với giá trị `false` có thể quan trọng đối với audit: client chủ động không chọn gói quà khác với trường hợp khách chưa đưa ra lựa chọn và server tự áp dụng default. Nếu nghiệp vụ cần phân biệt, hệ thống phải lưu thêm nguồn gốc quyết định; chỉ nhìn giá trị effective `false` là không đủ.
+Sending `giftWrap` explicitly as `false` can matter for auditing: a client actively declining gift wrap differs from a client making no choice and the server applying a default. If business rules must tell them apart, the system must record the origin of the decision; looking only at the effective value `false` is insufficient.
 
-### 4.3. Những input không hợp lệ và lý do
+### 4.3. Invalid Inputs and Reasons
 
-| Input rút gọn | Lý do không hợp lệ |
+| Abbreviated input | Reason it is invalid |
 |---|---|
-| `{"customerId":"c_17","items":[...]}` | Thiếu `currency` bắt buộc. |
-| `{"currency":"VND","items":[...]}` | Thiếu `customerId` bắt buộc. |
-| `{"customerId":null,"currency":"VND","items":[...]}` | Có key `customerId` nhưng sai kiểu. |
-| `{"customerId":"c_17","currency":"VND","items":[]}` | `items` không đạt `minItems: 1`. |
-| `{"customerId":"c_17","currency":"VND","items":[{"productId":"p_204"}]}` | Thiếu `quantity` trong phần tử mảng. |
-| `{"customerId":"c_17","currency":"VND","items":[{"productId":"p_204","quantity":0}]}` | `quantity` nhỏ hơn mức tối thiểu. |
-| `{"customerId":"c_17","currency":"VND","items":[{"productId":"p_204","quantity":1}],"giftWrap":null}` | `giftWrap` không nullable. |
-| Có thêm `"isAdmin":true` | `additionalProperties: false` từ chối trường chưa khai báo. |
+| `{"customerId":"c_17","items":[...]}` | Missing required `currency`. |
+| `{"currency":"VND","items":[...]}` | Missing required `customerId`. |
+| `{"customerId":null,"currency":"VND","items":[...]}` | Key `customerId` is present with the wrong type. |
+| `{"customerId":"c_17","currency":"VND","items":[]}` | `items` fails `minItems: 1`. |
+| `{"customerId":"c_17","currency":"VND","items":[{"productId":"p_204"}]}` | Missing `quantity` in array element. |
+| `{"customerId":"c_17","currency":"VND","items":[{"productId":"p_204","quantity":0}]}` | `quantity` is below minimum. |
+| `{"customerId":"c_17","currency":"VND","items":[{"productId":"p_204","quantity":1}],"giftWrap":null}` | `giftWrap` is not nullable. |
+| Extra `"isAdmin":true` | `additionalProperties: false` rejects undeclared fields. |
 
-Một request đạt JSON Schema **chưa chắc được chấp nhận về nghiệp vụ**: `customerId` có thể không thuộc người gọi, sản phẩm có thể ngừng bán, tồn kho không đủ hoặc giá không hợp lệ. Schema validation là một tầng của hợp đồng, không thay thế **authentication, authorization và domain rules**.
+A request passing JSON Schema **is not guaranteed to be accepted by business logic**: `customerId` may not belong to the caller, the product may be discontinued, stock may be insufficient, or prices may be invalid. Schema validation is one contract layer, not a substitute for **authentication, authorization, and domain rules**.
 
-## 5. Default trong schema không phải hành vi tự động của máy chủ
+## 5. Default in Schema Is Not Automatic Server Behavior
 
-### 5.1. Phân biệt tài liệu, validator và nghiệp vụ
+### 5.1. Separating Documentation, Validator, and Business Logic
 
-Ba bước độc lập:
+Three independent steps:
 
-1. **Khai báo schema:** `"default":"STANDARD"` thông báo giá trị mặc định được đề xuất cho `deliveryPriority`.
-2. **Validation:** kiểm tra key nếu có, kiểu và enum; việc thiếu key không khiến validator tự chèn `STANDARD`.
-3. **Xử lý request:** server **nếu hợp đồng quy định** sẽ áp dụng `STANDARD` khi key vắng mặt, sau đó dùng kết quả đó để tính phí và lưu đơn.
+1. **Schema declaration:** `"default":"STANDARD"` documents the suggested default value for `deliveryPriority`.
+2. **Validation:** checks the key (if present), type, and enum; a missing key does not make the validator insert `STANDARD`.
+3. **Request handling:** the server—**if specified by the contract**—applies `STANDARD` when the key is absent, then uses that result to calculate fees and save the order.
 
-Một số framework có thể được cấu hình để tự chèn default khi deserialize/validate; một số thì không. **Đừng dựa vào giả định công cụ đã làm thay công việc này**. Cần test request thiếu trường và kiểm tra dữ liệu cuối cùng mà hệ thống ghi.
+Some frameworks can be configured to auto-populate defaults during deserialization/validation; others do not. **Never assume tooling is already doing this work.** Test requests with omitted fields and verify the final data persisted by the system.
 
-### 5.2. Bảng quyết định default của API
+### 5.2. API Default Decision Table
 
-Với `deliveryPriority` kiểu string enum:
+For string enum `deliveryPriority`:
 
-| Input | Hành vi ví dụ của API | Vì sao? |
+| Input | Example API behavior | Why? |
 |---|---|---|
-| Không có key | Áp dụng `STANDARD` ở server | Hợp đồng công bố default khi vắng mặt. |
-| `"deliveryPriority":"STANDARD"` | Dùng `STANDARD` | Giá trị hợp lệ do client gửi. |
-| `"deliveryPriority":"EXPRESS"` | Dùng `EXPRESS` | Giá trị hợp lệ do client gửi. |
-| `"deliveryPriority":null` | Từ chối validation | Không nullable; không dùng null làm tín hiệu fallback. |
-| `"deliveryPriority":"OVERNIGHT"` | Từ chối validation | Không nằm trong enum; không sửa lặng lẽ thành STANDARD. |
+| Key omitted | Server applies `STANDARD` | Contract publishes default when absent. |
+| `"deliveryPriority":"STANDARD"` | Use `STANDARD` | Valid value sent by the client. |
+| `"deliveryPriority":"EXPRESS"` | Use `EXPRESS` | Valid value sent by the client. |
+| `"deliveryPriority":null` | Reject in validation | Not nullable; do not treat `null` as a fallback signal. |
+| `"deliveryPriority":"OVERNIGHT"` | Reject in validation | Not in enum; do not silently rewrite to `STANDARD`. |
 
-Quy tắc hợp đồng cần nói rõ **vắng mặt** mới kích hoạt default, hay một trường hợp khác được phép. Những “fallback thông minh” như null, chuỗi rỗng và giá trị lạ đều mặc định sang STANDARD có thể che giấu lỗi client hoặc thay đổi ý định nghiệp vụ.
+Contract rules must specify whether **absence** alone triggers the default or whether other cases are allowed. "Smart fallbacks" turning `null`, empty strings, and unrecognized values into `STANDARD` can hide client bugs or alter business intent.
 
-### 5.3. Default ở client và default ở server có thể khác nhau
+### 5.3. Client Default and Server Default Can Differ
 
-Một form UI có thể hiển thị `STANDARD` là lựa chọn mặc định. Client có thể gửi rõ `"deliveryPriority":"STANDARD"`, hoặc bỏ trường và để server áp dụng. Cả hai cách có thể tạo cùng trạng thái đơn nếu được thiết kế như vậy.
+A UI form may display `STANDARD` as its default choice. The client can either send `"deliveryPriority":"STANDARD"` explicitly or omit the field and let the server apply it. Both approaches produce the same order state when designed to match.
 
-Nhưng nếu một client cũ mặc định `STANDARD` còn server đổi default thành `EXPRESS`, client **gửi rõ STANDARD** vẫn giữ hành vi cũ; client **bỏ trường** có thể bị đổi hành vi. Do đó, nguồn mặc định và cách client gửi dữ liệu là một phần của **khả năng tương thích nghiệp vụ**, không chỉ của schema.
+However, if an older client expects `STANDARD` while the server changes its default to `EXPRESS`, a client **explicitly sending `STANDARD`** preserves old behavior, whereas a client **omitting the field** will have its behavior changed. Thus, the source of defaults and how clients send data are part of **business compatibility**, not just schema syntax.
 
-### 5.4. Default có điều kiện cần mô tả thêm
+### 5.4. Conditional Defaults Need Extra Documentation
 
-Ví dụ, phương thức vận chuyển mặc định có thể phụ thuộc địa chỉ và loại hàng. Một trường `default` tĩnh không đủ mô tả quy tắc “nếu địa chỉ thuộc miền đảo thì chọn phương án khác”. Nên ghi rõ ở tài liệu nghiệp vụ hoặc API contract, trả giá trị thực tế đã chọn trong response, và không để client tự đoán kết quả.
+For example, the default shipping method may depend on destination address and item type. A static `default` field cannot express "if the address is on an island, choose a different method." Document such rules in business/API docs, return the effective selected value in the response, and never force clients to guess the outcome.
 
-Với tiền, đơn vị tiền, quyền truy cập hoặc lựa chọn có ảnh hưởng pháp lý, thường nên **yêu cầu lựa chọn tường minh** hơn là âm thầm lấy default theo môi trường. Không phải default nào cũng an toàn.
+For money, currency, access permissions, or choices with legal impact, it is usually better to **require an explicit choice** than silently pick a default from the environment. Not every default is safe.
 
-## 6. Mỗi thao tác HTTP có ngữ nghĩa thiếu trường khác nhau
+## 6. Each HTTP Operation Has Different Missing-Field Semantics
 
-### 6.1. POST tạo mới: thiếu trường có thể kích hoạt default
+### 6.1. POST Creation: Omitted Fields May Trigger Defaults
 
-Một request tối thiểu:
+A minimal request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -336,7 +336,7 @@ Accept: application/json
 }
 ```
 
-Nếu hợp đồng server quy định `deliveryPriority` mặc định STANDARD và `giftWrap` mặc định false, response có thể công bố **giá trị thực tế được lưu**:
+If the server contract defines `deliveryPriority` defaulting to `STANDARD` and `giftWrap` defaulting to `false`, the response can publish **the effective stored values**:
 
 ```http
 HTTP/1.1 201 Created
@@ -358,13 +358,13 @@ Cache-Control: private, no-store
 }
 ```
 
-Response có `deliveryPriority` và `giftWrap` **không phải vì JSON Schema tự chèn**, mà vì server đã chọn áp dụng và công bố giá trị theo hợp đồng. Các trường `id`, `status` và `totalAmount` là dữ liệu do server quản lý, không được mặc nhiên cho client tạo/sửa.
+The response includes `deliveryPriority` and `giftWrap` **not because JSON Schema inserted them**, but because the server applied and published them per the contract. Fields `id`, `status`, and `totalAmount` are server-managed data and must not be writable by clients by default.
 
-### 6.2. PUT thay thế tài nguyên: thiếu trường không tự có nghĩa “giữ nguyên”
+### 6.2. PUT Resource Replacement: Omitted Fields Do Not Automatically Mean "Keep Unchanged"
 
-PUT mang ngữ nghĩa tạo hoặc thay thế trạng thái của **tài nguyên đích** theo biểu diễn được gửi. Nếu một thuộc tính không được gửi trong request PUT, client không nên mặc định server sẽ giữ giá trị cũ như PATCH.
+PUT carries the semantics of creating or replacing the state of the **target resource** with the sent representation. If a property is omitted from a PUT request, clients should not assume the server will keep the old value like PATCH.
 
-Ví dụ tài nguyên cấu hình:
+Example preferences resource:
 
 ```http
 PUT /v1/preferences/me HTTP/1.1
@@ -378,23 +378,23 @@ Content-Type: application/json
 }
 ```
 
-Hợp đồng phải quy định `notificationsEnabled` có bắt buộc trong biểu diễn PUT không và server xử lý thiếu trường thế nào (từ chối, đưa về mặc định, v.v.). **Không dùng PUT như phép hợp nhất từng trường ngầm** rồi gọi đó là ngữ nghĩa chuẩn. Đối với response có những trường server quản lý không được client gửi, cần xây schema request PUT riêng và nói rõ cách xác định trạng thái sau thay thế.
+The contract must define whether `notificationsEnabled` is required in the PUT representation and how the server handles omitted fields (reject, reset to default, etc.). **Do not use PUT as an implicit field-by-field merge** and call that standard semantics. When responses contain server-managed fields that clients cannot send, build a separate PUT request schema and state clearly how post-replacement state is determined.
 
-### 6.3. PATCH cập nhật từng phần: thiếu trường thường nghĩa là không thay đổi
+### 6.3. PATCH Partial Update: Omitted Fields Usually Mean Unchanged
 
-Với **JSON Merge Patch** (`application/merge-patch+json`), trường không xuất hiện trong tài liệu patch được giữ nguyên theo quy tắc định dạng; trường có giá trị `null` **loại bỏ member** khỏi object theo RFC 7396.
+With **JSON Merge Patch** (`application/merge-patch+json`), fields omitted from the patch document remain unchanged per format rules; fields with value `null` **remove the member** from the object per RFC 7396.
 
-Giả sử đơn đã có `note`:
+Suppose an order currently has `note`:
 
 ```json
 {
   "id": "o_204",
-  "note": "Gọi trước khi giao",
+  "note": "Call before delivery",
   "giftWrap": true
 }
 ```
 
-PATCH chỉ sửa ghi chú:
+PATCH updating only the note:
 
 ```http
 PATCH /v1/orders/o_204 HTTP/1.1
@@ -403,12 +403,12 @@ Authorization: Bearer <access_token>
 Content-Type: application/merge-patch+json
 If-Match: "order-o_204-v2"
 
-{"note":"Giao giờ hành chính"}
+{"note":"Deliver during business hours"}
 ```
 
-Theo Merge Patch, `giftWrap` không thay đổi. Nếu gửi `{"note":null}`, trường `note` bị loại bỏ theo định dạng. Điều này **không đồng nhất** với việc trong một POST tạo đơn, `note: null` có thể chỉ nghĩa “chưa có ghi chú”. Cùng hình dạng JSON có thể mang ngữ nghĩa khác nhau vì **method và media type khác nhau**.
+Under Merge Patch, `giftWrap` is unchanged. Sending `{"note":null}` removes the `note` field per the format. This is **not identical** to a POST order creation where `note: null` might simply mean "no note provided." The same JSON shape can carry different semantics because **the HTTP method and media type differ**.
 
-Với **JSON Patch** (`application/json-patch+json`), có thể dùng operation `replace` để đặt giá trị null nếu schema cho phép:
+With **JSON Patch** (`application/json-patch+json`), the `replace` operation can set a value to `null` if the schema permits it:
 
 ```json
 [
@@ -416,36 +416,36 @@ Với **JSON Patch** (`application/json-patch+json`), có thể dùng operation 
 ]
 ```
 
-Trong JSON Patch, đây là một phép thay giá trị thành null, **không phải thao tác `remove`**. Nếu muốn xóa, dùng `{"op":"remove","path":"/note"}` theo quy tắc path tồn tại của RFC 6902.
+In JSON Patch, this replaces the value with `null`, **not a `remove` operation**. To remove it, use `{"op":"remove","path":"/note"}` under RFC 6902's existing-path rules.
 
-### 6.4. GET response: thuộc tính có thể vắng mặt vì quyền hoặc trạng thái
+### 6.4. GET Response: Properties May Be Absent Due to Permissions or State
 
-Một response có thể bỏ `trackingNumber` khi chưa tạo vận đơn, hoặc chỉ công bố `paymentSummary` khi caller đủ quyền. API phải mô tả:
+A response might omit `trackingNumber` before a shipment is created, or only expose `paymentSummary` when the caller has sufficient permissions. The API must document:
 
-- Thuộc tính response luôn có mặt hay chỉ xuất hiện ở một số trạng thái?
-- Vắng mặt nghĩa “không có”, “không áp dụng”, “không được phép biết” hay “chưa tính xong”?
-- Nếu dùng `null`, ý nghĩa của null khác gì với thuộc tính vắng mặt?
-- Giá trị default có thực sự nằm trong response, hay chỉ là một giá trị mà client nên hiển thị khi thiếu?
+- Is the response property always present or only in certain states?
+- Does absence mean "none," "not applicable," "not authorized to know," or "not yet calculated"?
+- If `null` is used, how does `null` differ in meaning from an absent property?
+- Is the default value actually present in the response, or merely a fallback the client should display when missing?
 
-Khi một response có `"trackingNumber": null`, client phải hiểu theo **hợp đồng đã công bố**; JSON không tự diễn đạt tất cả lý do vì sao giá trị là null.
+When a response has `"trackingNumber": null`, clients must interpret it according to **the published contract**; JSON alone does not explain all reasons why a value is `null`.
 
-## 7. Required trong request và required trong response không nhất thiết giống nhau
+## 7. Required in Requests and Required in Responses Do Not Have to Match
 
-Không nên dùng một schema chung cho mọi thao tác rồi mặc định cùng danh sách `required` và cùng quyền ghi. Ví dụ:
+Never reuse a single shared schema across all operations and assume identical `required` lists and write permissions. Example:
 
-| Trường | `POST /orders` request | `GET /orders/{id}` response | Vì sao? |
+| Field | `POST /orders` request | `GET /orders/{id}` response | Why? |
 |---|---|---|---|
-| `customerId` | Required | Required nếu contract công bố | Client xác định khách, server xác minh quyền. |
-| `currency` | Required | Required | Tránh đơn vị tiền ngầm không an toàn. |
-| `items` | Required | Required | Cần danh sách hàng hợp lệ và biểu diễn thống nhất. |
-| `deliveryPriority` | Optional, server áp dụng default | Required sau khi tạo trong ví dụ | Server đã xác định một giá trị hiệu lực. |
-| `giftWrap` | Optional, server áp dụng default | Required sau khi tạo trong ví dụ | Server đã chốt lựa chọn hiệu lực. |
-| `note` | Optional, nullable | Optional/nullable theo quy tắc response | Ghi chú có thể vắng mặt hoặc bị xóa. |
-| `id` | Không cho client ghi | Required | Server cấp định danh. |
-| `status` | Không cho client ghi | Required | Server sở hữu trạng thái nghiệp vụ. |
-| `totalAmount` | Không cho client ghi | Required nếu đã tính xong | Không cho client tự ghi tiền phải trả. |
+| `customerId` | Required | Required if published by contract | Client specifies customer; server verifies permission. |
+| `currency` | Required | Required | Avoids unsafe implicit currency assumptions. |
+| `items` | Required | Required | Requires valid item list and consistent representation. |
+| `deliveryPriority` | Optional, server applies default | Required after creation in example | Server has determined an effective value. |
+| `giftWrap` | Optional, server applies default | Required after creation in example | Server has finalized the effective choice. |
+| `note` | Optional, nullable | Optional/nullable per response rules | Note may be absent or deleted. |
+| `id` | Not writable by client | Required | Server issues the identifier. |
+| `status` | Not writable by client | Required | Server owns business state. |
+| `totalAmount` | Not writable by client | Required once calculated | Prevent clients from forging payable amounts. |
 
-Một **response schema** có thể dùng:
+A **response schema** might use:
 
 ```json
 {
@@ -463,19 +463,19 @@ Một **response schema** có thể dùng:
 }
 ```
 
-Đây chỉ là phần schema minh họa; muốn kiểm tra thực tế cần khai báo đầy đủ các cấu trúc lồng và các kiểu trạng thái. Ý chính là **“request optional” không kéo theo “response optional”**. Server có thể hoàn thiện các trường trước khi trả representation. Ngược lại, response có trường chỉ đọc không có nghĩa client được gửi nó trong request.
+This is an illustrative partial schema; real validation requires full definitions for nested structures and status types. The key point is that **"optional in request" does not imply "optional in response."** The server can populate fields before returning the representation. Conversely, having a read-only field in the response does not mean the client may send it in a request.
 
-### readOnly và writeOnly trong OpenAPI
+### readOnly and writeOnly in OpenAPI
 
-OpenAPI cung cấp các annotation như `readOnly` và `writeOnly` để diễn đạt khả năng xuất hiện của property theo hướng giao tiếp. Ví dụ, `id` do server cấp là read-only; `password` gửi lúc tạo tài khoản có thể write-only và không được trả về.
+OpenAPI provides annotations like `readOnly` and `writeOnly` to express property visibility by communication direction. For example, a server-assigned `id` is read-only; a `password` sent during account creation can be write-only and never returned.
 
-Tuy nhiên, khi dùng `required` cùng `readOnly`/`writeOnly`, phải hiểu theo **ngữ nghĩa của phiên bản OpenAPI đang sử dụng** và không đồng nhất một schema chung với chính sách an toàn. Việc backend chỉ định `readOnly` trong tài liệu **không ngăn client độc hại gửi trường đó**. Server vẫn phải kiểm tra danh sách trường được phép ghi.
+However, when combining `required` with `readOnly`/`writeOnly`, follow the **semantics of your OpenAPI version** and do not confuse a shared documentation schema with security enforcement. Marking `readOnly` in OpenAPI docs **does not stop a malicious client from sending that field**. The server must still enforce an allowlist of writable fields.
 
-Một cách thường rõ ràng hơn là định nghĩa **CreateOrderRequest**, **UpdateOrderRequest** và **OrderResponse** tách biệt, tái sử dụng schema con khi thích hợp.
+A clearer approach is defining separate **CreateOrderRequest**, **UpdateOrderRequest**, and **OrderResponse** schemas while reusing shared sub-schemas where appropriate.
 
-## 8. OpenAPI 3.0 và OpenAPI 3.1: chú ý cú pháp nullable
+## 8. OpenAPI 3.0 and OpenAPI 3.1: Watch Nullable Syntax
 
-Trong OpenAPI **3.1**, Schema Object dựa trên JSON Schema 2020-12, nên cho phép kiểu hợp như:
+In OpenAPI **3.1**, the Schema Object is based on JSON Schema 2020-12, allowing union types such as:
 
 ```yaml
 note:
@@ -485,7 +485,7 @@ note:
   maxLength: 500
 ```
 
-Trong **OpenAPI 3.0**, cú pháp thường dùng để diễn đạt nullable là:
+In **OpenAPI 3.0**, nullable fields are typically written as:
 
 ```yaml
 note:
@@ -494,9 +494,9 @@ note:
   maxLength: 500
 ```
 
-Không copy `nullable: true` từ một tài liệu OAS 3.0 sang OAS 3.1 rồi giả định mọi validator JSON Schema 2020-12 đều diễn giải nó giống nhau. `nullable` không phải keyword validation chuẩn của JSON Schema 2020-12.
+Do not copy `nullable: true` from an OAS 3.0 document into OAS 3.1 and assume all JSON Schema 2020-12 validators interpret it identically. `nullable` is not a standard JSON Schema 2020-12 validation keyword.
 
-### Minh họa OpenAPI 3.1 cho request tạo đơn
+### OpenAPI 3.1 Illustration for Order Creation Request
 
 ```yaml
 openapi: 3.1.0
@@ -506,7 +506,7 @@ info:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create an order
       requestBody:
         required: true
         content:
@@ -547,10 +547,10 @@ paths:
                   type: [string, "null"]
       responses:
         "201":
-          description: Đơn hàng đã được tạo
+          description: Order created
           headers:
             Location:
-              description: URI của đơn hàng vừa tạo
+              description: URI of the newly created order
               schema:
                 type: string
           content:
@@ -564,23 +564,23 @@ paths:
                   status:
                     type: string
         "400":
-          description: Request không hợp lệ
+          description: Invalid request
 ```
 
-Đây là **ví dụ cấu trúc tối giản** để tập trung vào `required`, `type` và `default`, chưa phải hợp đồng Orders API hoàn thiện. Phải bổ sung schema response thực tế, quyền truy cập, lỗi, giới hạn kích thước, idempotency và các quy tắc nghiệp vụ trước khi triển khai.
+This is a **minimal structural example** focusing on `required`, `type`, and `default`, not a complete Orders API contract. Real response schemas, access controls, errors, size limits, idempotency, and business rules must be added before implementation.
 
-Lưu ý quan trọng: `requestBody.required: true` trong OpenAPI nói rằng **request body phải có**, khác với `schema.required` nói **các property nào phải có trong object của body**.
+Important note: `requestBody.required: true` in OpenAPI means **the request body must be present**, which is distinct from `schema.required` stating **which properties must exist inside the body object**.
 
-## 9. Trường bắt buộc có điều kiện: không phải mọi quy tắc đều áp dụng vô điều kiện
+## 9. Conditionally Required Fields: Not All Rules Apply Unconditionally
 
-Một số thuộc tính chỉ bắt buộc khi trường khác có giá trị cụ thể. Ví dụ:
+Some properties are required only when another field has a specific value. For example:
 
-- Nếu `deliveryMethod = "DELIVERY"`, cần `deliveryAddress`.
-- Nếu `deliveryMethod = "PICKUP"`, không cần địa chỉ giao hàng nhưng có thể cần `pickupPointId`.
+- If `deliveryMethod = "DELIVERY"`, `deliveryAddress` is required.
+- If `deliveryMethod = "PICKUP"`, no delivery address is needed, though `pickupPointId` may be required.
 
-Không nên đưa `deliveryAddress` và `pickupPointId` vào `required` vô điều kiện, vì sẽ buộc client gửi cả hai ngay cả khi chỉ chọn một hình thức giao nhận.
+Do not place both `deliveryAddress` and `pickupPointId` into unconditional `required`, as that would force clients to send both even when choosing only one fulfillment method.
 
-JSON Schema có thể dùng `if`/`then` để mô tả phụ thuộc:
+JSON Schema can use `if`/`then` to express dependencies:
 
 ```json
 {
@@ -623,69 +623,69 @@ JSON Schema có thể dùng `if`/`then` để mô tả phụ thuộc:
 }
 ```
 
-Schema trên **yêu cầu** địa chỉ trong trường hợp DELIVERY và điểm lấy hàng trong trường hợp PICKUP; nó **chưa cấm** client gửi thêm trường của phương án còn lại. Nếu doanh nghiệp muốn loại trừ các trường không liên quan, cần bổ sung ràng buộc thích hợp hoặc kiểm tra nghiệp vụ.
+The schema above **requires** an address for `DELIVERY` and a pickup point for `PICKUP`; it **does not yet forbid** clients from also sending fields for the other option. If the business wants to prohibit irrelevant fields, add appropriate constraints or business validation.
 
-### Các quy tắc phụ thuộc khác
+### Other Dependency Rules
 
-- `dependentRequired` có thể diễn đạt: khi có một property thì phải có thêm những property khác.
-- `oneOf` hữu ích khi mô hình có các biến thể loại trừ nhau và mỗi biến thể có schema rõ.
-- `minProperties`, `minItems`, `minLength` bảo đảm giá trị có nội dung đủ mức, không chỉ “có key”.
-- Ràng buộc quan hệ nghiệp vụ như “ngày giao không trước ngày tạo” hoặc “người mua có quyền dùng địa chỉ” có thể cần validation ở server, vì JSON Schema không có ngữ nghĩa nghiệp vụ cho dữ liệu từ database.
+- `dependentRequired` can express: when property A is present, these other properties are required as well.
+- `oneOf` is useful when a model has mutually exclusive variants and each variant has a clear schema.
+- `minProperties`, `minItems`, and `minLength` ensure values carry sufficient content rather than just "key exists."
+- Relational business constraints such as "delivery date is not earlier than creation date" or "buyer is authorized to use the address" require server-side validation, since JSON Schema has no domain semantics over database records.
 
-**Đừng dùng default để né các điều kiện bắt buộc.** Nếu `deliveryMethod` thiếu và không có lựa chọn an toàn, API nên từ chối thay vì tự chọn DELIVERY rồi yêu cầu địa chỉ mà client không có ý định cung cấp.
+**Do not use defaults to bypass conditional requirements.** If `deliveryMethod` is omitted and no safe option exists, the API should reject the request instead of silently picking `DELIVERY` and then demanding an address the client never intended to provide.
 
-## 10. Sơ đồ quyết định cho một trường trong request
+## 10. Decision Flowchart for a Request Field
 
 ```mermaid
 flowchart TD
-    A[Đọc object request] --> B{Key có xuất hiện không?}
-    B -- Không --> C{Required trong ngữ cảnh này?}
-    C -- Có --> D[Từ chối thiếu trường]
-    C -- Không --> E{API có quy tắc default khi thiếu?}
-    E -- Có --> F[Server áp dụng default theo hợp đồng]
-    E -- Không --> G[Giữ trạng thái không cung cấp]
-    B -- Có --> H{Giá trị là null?}
-    H -- Có --> I{Schema cho phép null?}
-    I -- Không --> J[Từ chối sai kiểu]
-    I -- Có --> K[Áp dụng ngữ nghĩa null theo operation]
-    H -- Không --> L{Đúng kiểu, enum và ràng buộc?}
-    L -- Không --> M[Từ chối validation]
-    L -- Có --> N[Áp dụng giá trị client cung cấp]
-    F --> O[Kiểm tra quyền và quy tắc nghiệp vụ]
+    A[Read request object] --> B{Is the key present?}
+    B -- No --> C{Required in this context?}
+    C -- Yes --> D[Reject missing field]
+    C -- No --> E{Does API have default rule when missing?}
+    E -- Yes --> F[Server applies default per contract]
+    E -- No --> G[Keep as not provided]
+    B -- Yes --> H{Is value null?}
+    H -- Yes --> I{Does schema allow null?}
+    I -- No --> J[Reject invalid type]
+    I -- Yes --> K[Apply null semantics per operation]
+    H -- No --> L{Valid type, enum, and constraints?}
+    L -- No --> M[Reject validation]
+    L -- Yes --> N[Apply client-provided value]
+    F --> O[Check permissions and business rules]
     G --> O
     K --> O
     N --> O
-    O --> P{Bất biến và quyền hợp lệ?}
-    P -- Không --> Q[Từ chối nghiệp vụ]
-    P -- Có --> R[Ghi theo giao dịch và trả kết quả]
+    O --> P{Invariants and permissions valid?}
+    P -- No --> Q[Reject business/auth error]
+    P -- Yes --> R[Persist transactionally and return result]
 ```
 
-Sơ đồ là một **mô hình ra quyết định** cho hợp đồng request, không phải cơ chế mà mọi thư viện JSON tự thực hiện. Ở bước `K`, ý nghĩa của null phụ thuộc vào POST/PUT/PATCH và media type; JSON Merge Patch có ngữ nghĩa xóa khác với một JSON request tạo mới.
+This diagram is a **decision model** for a request contract, not a mechanism automatically executed by every JSON library. At step `K`, the meaning of `null` depends on POST/PUT/PATCH and media type; JSON Merge Patch has deletion semantics different from a creation JSON request.
 
-## 11. Validation, mã lỗi HTTP và phản hồi có cấu trúc
+## 11. Validation, HTTP Error Codes, and Structured Error Responses
 
-Server cần kiểm tra ít nhất ba lớp:
+The server must validate at least three layers:
 
-1. **Cú pháp:** body là JSON hợp lệ, `Content-Type` được hỗ trợ.
-2. **Schema:** required, type, nullable, enum, độ dài, phạm vi số, cấu trúc lồng và ràng buộc điều kiện.
-3. **Nghiệp vụ và quyền:** người dùng có được phép tạo đơn cho `customerId`, sản phẩm có còn bán, tổng tiền có hợp lệ, các bất biến có được bảo vệ?
+1. **Syntax:** the body is valid JSON and `Content-Type` is supported.
+2. **Schema:** `required`, `type`, `nullable`, `enum`, lengths, numeric ranges, nested structures, and conditional constraints.
+3. **Business and authorization:** is the user allowed to create an order for `customerId`, are products still active, are totals valid, and are invariants preserved?
 
-Các mã trạng thái thường được dùng:
+Commonly used status codes:
 
-| Status | Tình huống minh họa | Hành vi client |
+| Status | Illustrative scenario | Client action |
 |---|---|---|
-| `400 Bad Request` | JSON sai cú pháp hoặc request không đáp ứng cú pháp được API quy định | Sửa request. |
-| `415 Unsupported Media Type` | Gửi `text/plain` trong khi endpoint yêu cầu JSON | Dùng đúng `Content-Type`. |
-| `422 Unprocessable Content` | JSON hợp lệ nhưng thiếu required, sai enum hoặc vi phạm validation theo quy ước API | Sửa dữ liệu; không retry y nguyên. |
-| `401 Unauthorized` | Thiếu hoặc sai credential | Xử lý xác thực. |
-| `403 Forbidden` | Có token nhưng không được phép tạo đơn cho khách cụ thể | Không suy ra đổi schema sẽ giải quyết quyền. |
-| `409 Conflict` | Trạng thái tài nguyên/nghiệp vụ hiện tại không cho phép thao tác | Đọc lại hoặc sửa ý định nghiệp vụ. |
-| `412 Precondition Failed` | `If-Match`/precondition không còn khớp trong cập nhật có điều kiện | Lấy phiên bản mới, xử lý xung đột. |
-| `429 Too Many Requests` | Vượt hạn mức | Giới hạn retry, tôn trọng `Retry-After` nếu có. |
+| `400 Bad Request` | Malformed JSON syntax or request fails API syntactic rules | Fix the request. |
+| `415 Unsupported Media Type` | Sending `text/plain` when endpoint requires JSON | Use the correct `Content-Type`. |
+| `422 Unprocessable Content` | Valid JSON missing required fields, wrong enum, or failing validation per API convention | Fix the data; do not retry verbatim. |
+| `401 Unauthorized` | Missing or invalid credentials | Handle authentication. |
+| `403 Forbidden` | Valid token but not permitted to place order for that customer | Do not assume changing schema fields resolves permissions. |
+| `409 Conflict` | Current resource/business state disallows operation | Re-read state or revise business intent. |
+| `412 Precondition Failed` | `If-Match`/precondition no longer matches in conditional update | Fetch latest version and resolve conflict. |
+| `429 Too Many Requests` | Rate limit exceeded | Throttle retries and honor `Retry-After` if present. |
 
-Không có một quy tắc duy nhất buộc mọi lỗi schema phải là `400` hay `422`. API cần **chọn chính sách nhất quán và công bố trong hợp đồng**. Lỗi validation không nên âm thầm bị đổi thành default rồi trả `200` để “cứ cho chạy”, vì điều đó làm client khó phát hiện bug.
+There is no single rule forcing all schema errors to be `400` or `422`. An API must **pick a consistent policy and publish it in the contract**. Validation errors should never be silently replaced with defaults to return `200` and "just let it run," as that hides client bugs.
 
-Ví dụ response lỗi theo RFC 9457:
+Example error response per RFC 9457:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -704,13 +704,13 @@ Cache-Control: no-store
 }
 ```
 
-`invalidParams` là **extension member do API tự định nghĩa**, không phải trường bắt buộc của RFC 9457. Lỗi cần chỉ đúng path và lý do, tránh trả bí mật, giá trị nhạy cảm hoặc cấu trúc nội bộ không cần thiết. Đặc biệt, khi một thuộc tính vừa vắng mặt vừa được đánh dấu required, báo “required” khác với “giá trị null không được cho phép”.
+`invalidParams` is an **API-defined extension member**, not a mandatory RFC 9457 field. Errors should pinpoint the exact path and reason without exposing secrets, sensitive values, or unnecessary internal structures. Specifically, when a property is both missing and required, reporting "required" differs from reporting "null value is not allowed."
 
-## 12. Rủi ro bảo mật khi lẫn default, optional và quyền ghi
+## 12. Security Risks When Conflating Defaults, Optionality, and Write Permissions
 
-### 12.1. Không cho client sửa trường server sở hữu
+### 12.1. Do Not Let Clients Modify Server-Owned Fields
 
-Giả sử response có:
+Suppose a response contains:
 
 ```json
 {
@@ -721,7 +721,7 @@ Giả sử response có:
 }
 ```
 
-Client có thể nhìn thấy những trường này nhưng không được quyền gửi:
+A client might observe these fields, yet must not be allowed to send:
 
 ```json
 {
@@ -731,88 +731,88 @@ Client có thể nhìn thấy những trường này nhưng không được quy�
 }
 ```
 
-để thay đổi nghiệp vụ. Nếu backend deserialize toàn bộ request vào entity lưu trữ, có thể xảy ra **mass assignment**. Nên dùng schema request riêng, allowlist field và phân quyền theo tài nguyên/trường, đồng thời từ chối thao tác cập nhật những trường không cho phép.
+to alter business state. If the backend deserializes the entire request straight into a storage entity, **mass assignment** can occur. Use separate request schemas, field allowlists, and resource/field authorization, and reject attempts to update disallowed fields.
 
-### 12.2. Default liên quan quyền truy cập phải an toàn
+### 12.2. Security-Related Defaults Must Be Safe
 
-Ví dụ tạo API key với trường `scope` tùy chọn. Nếu server mặc định `"scope":"admin"` khi thiếu, một client không gửi scope có thể nhận quyền cao ngoài ý muốn. **Quyền tối thiểu** yêu cầu default có giới hạn hoặc bắt client chọn rõ khi rủi ro cao. Cần kiểm thử request **vắng mặt**, **null**, **chuỗi rỗng** và **giá trị không nhận biết**; không để tất cả bị chuyển thành quyền cao.
+For example, when creating an API key with an optional `scope` field: if the server defaults to `"scope":"admin"` when omitted, a client omitting `scope` receives elevated privileges unexpectedly. **Least privilege** demands restricted defaults or requiring explicit client selection when risk is high. Test **absent**, **`null`**, **empty string**, and **unrecognized** inputs; never let them all collapse into high privileges.
 
-### 12.3. Không để UI là nơi quyết định default bảo mật
+### 12.3. Do Not Rely on the UI to Enforce Safe Defaults
 
-Ứng dụng web có thể ẩn checkbox hoặc đặt một giá trị mặc định an toàn, nhưng client khác vẫn gửi request trực tiếp. Server phải áp dụng default và validation đã được cam kết, không dựa vào việc mọi client đều chạy cùng form.
+A web app may hide a checkbox or prefill a safe default, yet other clients can send requests directly. The server must enforce the committed defaults and validation itself rather than assuming all clients run the same form.
 
-### 12.4. Tránh rò thông tin qua giá trị mặc định
+### 12.4. Avoid Information Leaks via Default Values
 
-Default dựa theo địa chỉ IP, thời gian, vị trí hoặc dữ liệu người dùng có thể đưa ra quyết định khác nhau và vô tình tiết lộ đặc điểm cá nhân. Nếu có hành vi này, cần kiểm soát quyền riêng tư và tài liệu hóa nguồn dữ liệu được sử dụng. Với dữ liệu quan trọng, ưu tiên input tường minh.
+Defaults derived from IP address, time, location, or user records can produce different decisions and inadvertently reveal personal characteristics. If such behavior exists, govern privacy and document the data sources used. For critical data, prefer explicit input.
 
-## 13. Tác động đến tương thích và tiến hóa schema
+## 13. Impact on Compatibility and Schema Evolution
 
-### 13.1. Thêm trường required vào request thường là thay đổi phá vỡ client cũ
+### 13.1. Adding a Required Field to a Request Usually Breaks Old Clients
 
-Một API đang chấp nhận:
+An API currently accepts:
 
 ```json
 {"customerId":"c_17","currency":"VND","items":[{"productId":"p_204","quantity":1}]}
 ```
 
-Nếu phiên bản mới yêu cầu `deliveryMethod` mà các client cũ chưa gửi, chúng sẽ bắt đầu nhận lỗi. Đổi một trường **optional thành required trong request** thường là **breaking change**.
+If a new version requires `deliveryMethod` which older clients do not send, they will start receiving errors. Changing an **optional field to required in a request** is usually a **breaking change**.
 
-Một cách phát triển an toàn hơn có thể là:
+A safer evolution path can be:
 
-- Giữ trường mới là optional với default **thực sự an toàn** và server áp dụng nhất quán.
-- Phát hành phiên bản hợp đồng mới nếu cần bắt buộc lựa chọn tường minh.
-- Thông báo hạn chuyển đổi, đo tỷ lệ client chưa gửi trường và kiểm thử tương thích.
+- Keep the new field optional with a **genuinely safe** default consistently applied by the server.
+- Release a new contract version if explicit selection must be required.
+- Announce migration deadlines, track the rate of clients still omitting the field, and run compatibility tests.
 
-Không nên thêm default chỉ để che một thay đổi nghiệp vụ quan trọng: nếu quyết định ảnh hưởng tiền, quyền hoặc tuân thủ, phiên bản mới và sự đồng ý tường minh có thể phù hợp hơn.
+Do not add a default just to mask an important business change: if a decision affects money, permissions, or compliance, a new version and explicit consent may be more appropriate.
 
-### 13.2. Thêm trường optional thường dễ tương thích hơn, nhưng không phải lúc nào
+### 13.2. Adding Optional Fields Is Often Easier to Keep Compatible, Though Not Always
 
-Nếu client/server bỏ qua trường không nhận biết theo hợp đồng, thêm optional field thường dễ triển khai dần. Nhưng với schema request có `additionalProperties: false`, client mới gửi field mới tới **server cũ** có thể bị từ chối. Ngược lại, client cũ với parser chặt có thể lỗi khi response mới thêm trường.
+If clients/servers ignore unrecognized fields per the contract, adding optional fields is often easier to roll out gradually. However, for a request schema with `additionalProperties: false`, new clients sending the new field to an **old server** may be rejected. Conversely, old clients with strict parsers may fail when a new response adds fields.
 
-Hãy đánh giá **hướng tương thích**:
+Evaluate **compatibility direction**:
 
-| Thay đổi | Client cũ → server mới | Client mới → server cũ | Lưu ý |
+| Change | Old client → new server | New client → old server | Notes |
 |---|---|---|---|
-| Thêm request optional với default an toàn | Thường tiếp tục chạy | Có thể bị từ chối nếu client gửi field server cũ không biết | Cần chính sách chấp nhận trường lạ và triển khai theo thứ tự. |
-| Thêm request required không có đường chuyển đổi | Có nguy cơ lỗi | Không nhất thiết lỗi nếu server cũ bỏ qua | Thường là breaking change cho client cũ. |
-| Đổi request optional thành required | Có nguy cơ lỗi ngay | Không giải quyết client cũ | Cần version hoặc migration. |
-| Đổi request required thành optional | Thường nới lỏng validation | Client mới bỏ field có thể bị server cũ từ chối | Server cũ có thể vẫn yêu cầu trường. |
-| Thêm response field | Có thể lỗi với client parse quá chặt | Client mới có thể không thấy field khi gọi server cũ | Client phải xử lý khả năng trường chưa xuất hiện. |
-| Đổi response optional thành required | Server mới có thể gửi nhất quán hơn | Client mới có thể sai nếu server cũ không trả | Cần kiểm tra quá trình rollout. |
-| Đổi nghĩa hoặc giá trị default | Có thể đổi kết quả dù JSON request không đổi | Tùy server cũ | **Có thể phá vỡ tương thích nghiệp vụ** dù schema vẫn hợp lệ. |
-| Bắt đầu cho phép null | Client cũ có thể không xử lý `null` | Tùy đường triển khai | Nới lỏng server không đồng nghĩa client cũ chấp nhận. |
+| Add optional request field with safe default | Usually keeps working | May be rejected if client sends field unknown to old server | Requires unknown-field policy and ordered rollout. |
+| Add required request field with no migration path | Risk of failure | Not necessarily failing if old server ignores it | Usually a breaking change for old clients. |
+| Change optional request field to required | Immediate failure risk | Does not solve old clients | Needs versioning or migration. |
+| Change required request field to optional | Usually relaxes validation | New client omitting field may be rejected by old server | Old server may still require the field. |
+| Add response field | May fail with overly strict client parsers | New client may not see field when calling old server | Client must handle the field not appearing yet. |
+| Change response optional field to required | New server sends more consistently | New client may break if old server omits it | Verify rollout sequence. |
+| Change default meaning or value | May alter outcome even with identical JSON request | Depends on old server | **Can break business compatibility** while remaining schema-valid. |
+| Begin allowing `null` | Old clients may not handle `null` | Depends on rollout path | Relaxing server does not mean old clients accept it. |
 
-### 13.3. Thay đổi default có thể là breaking change ẩn
+### 13.3. Changing a Default Can Be a Hidden Breaking Change
 
-Ví dụ `deliveryPriority` mặc định `STANDARD` ở phiên bản 1 và đổi thành `EXPRESS` ở phiên bản 2. Client cũ vẫn gửi request hợp lệ vì không có trường này, nhưng phí, SLA và kết quả nghiệp vụ có thể đổi. **Schema tương thích về cú pháp không bảo đảm hành vi tương thích**.
+For example, `deliveryPriority` defaults to `STANDARD` in version 1 and changes to `EXPRESS` in version 2. Old clients still send valid requests omitting the field, yet fees, SLAs, and business outcomes change. **Syntactic schema compatibility does not guarantee behavioral compatibility.**
 
-Cần version hoặc truyền chính sách mặc định được lựa chọn theo quy tắc rõ; trong một số nghiệp vụ, giữ default cũ cho client cũ là cần thiết. Đặc biệt nên kiểm thử cả request **gửi rõ giá trị cũ** và request **vắng mặt**.
+Version the API or tie default selection to explicit rules; in some domains, preserving the old default for older clients is necessary. In particular, test both requests **explicitly sending the old value** and requests **omitting the field**.
 
-### 13.4. Thay đổi required ở response có rủi ro riêng
+### 13.4. Changing Requiredness in Responses Has Its Own Risks
 
-Nếu server từng luôn trả `deliveryPriority` mà schema chưa ghi required, việc sửa schema để khớp thực tế có thể không làm đổi bytes response. Nhưng nếu code generator mới bắt đầu coi trường đó không thể thiếu, client mới vẫn có thể crash khi gặp server cũ, cache cũ hoặc trạng thái ngoại lệ không trả field. Hợp đồng phải bám sát hành vi thật và có quy trình rollout.
+If the server always returned `deliveryPriority` without marking it `required` in the schema, updating the schema to match reality might not change response bytes. Yet if a new code generator now treats the field as non-optional, new clients can still crash against old servers, stale caches, or exceptional states omitting the field. Contracts must reflect actual behavior and follow a proper rollout process.
 
-## 14. Default, tính nhất quán và hiệu năng giữa nhiều hệ thống
+## 14. Defaults, Consistency, and Performance Across Multiple Systems
 
-### 14.1. Tất cả instance phải áp dụng cùng chính sách
+### 14.1. All Instances Must Enforce the Same Policy
 
-Nếu một API chạy trên nhiều server:
+If an API runs across multiple server instances:
 
-- Instance A dùng default `STANDARD`.
-- Instance B dùng default `EXPRESS`.
-- Client bỏ `deliveryPriority`.
+- Instance A uses default `STANDARD`.
+- Instance B uses default `EXPRESS`.
+- The client omits `deliveryPriority`.
 
-Hai lần gửi request tương tự có thể tạo kết quả khác nhau tùy instance. Cần cấu hình mặc định tập trung hoặc version rõ ràng, có kiểm thử và quan sát sự khác biệt khi triển khai nhiều phiên bản.
+Sending identical requests twice can yield different outcomes depending on which instance handles them. Centralize default configuration or version explicitly, and test and observe discrepancies during multi-version deployments.
 
-### 14.2. Khi retry, phải giữ nguyên ý định nghiệp vụ
+### 14.2. Preserve Business Intent on Retry
 
-Client gửi POST tạo đơn thiếu `deliveryPriority`, bị timeout, rồi retry. Nếu trong lúc đó default đổi, hai lần xử lý có thể có kết quả khác nhau nếu server không có cơ chế idempotency. Với tác vụ quan trọng, hợp đồng có thể yêu cầu `Idempotency-Key` và lưu **kết quả hiệu lực** đã được xác định ở lần đầu để retry cùng ý định không gây thêm tác động.
+A client sends an order creation POST omitting `deliveryPriority`, hits a timeout, and retries. If the default changes in the meantime, two executions can yield different outcomes unless the server uses an idempotency mechanism. For critical operations, the contract may require an `Idempotency-Key` and persist the **effective outcome** resolved on the first attempt so retries with the same intent do not cause extra side effects.
 
-**Không nhận được response chưa đủ để kết luận request đầu thất bại**. Chỉ dùng một schema đúng không tự giải quyết vấn đề xử lý trùng, nhất quán hay giao dịch phân tán.
+**Not receiving a response is insufficient to conclude the first request failed.** Having a valid schema alone does not solve deduplication, consistency, or distributed transactions.
 
-### 14.3. Giá trị mặc định cho query parameter
+### 14.3. Default Values for Query Parameters
 
-Trong API đọc danh sách:
+In a list-reading API:
 
 ```http
 GET /v1/products?sort=createdAt HTTP/1.1
@@ -820,61 +820,61 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Server có thể chọn `limit=20` nếu không có tham số `limit` và quy định giá trị tối đa `limit <= 100` theo hợp đồng. Lưu ý query parameter **khác một thuộc tính JSON**; cách biểu diễn mặc định và validation của query được mô tả tại parameter trong OpenAPI, không dùng trực tiếp logic key JSON body.
+The server might choose `limit=20` when the `limit` parameter is omitted and enforce `limit <= 100` per contract. Note that a query parameter **differs from a JSON property**; defaults and validation for queries are described in OpenAPI parameter definitions, rather than directly applying JSON body key logic.
 
-Ví dụ các request:
+Example requests:
 
-- `GET /v1/products` — server áp dụng limit 20 theo hợp đồng.
-- `GET /v1/products?limit=20` — client yêu cầu rõ 20.
-- `GET /v1/products?limit=0` — phải có chính sách: có cho phép 0 hay từ chối; không được tự xem là “thiếu” vì số 0.
-- `GET /v1/products?limit=abc` — giá trị sai kiểu; trả lỗi thay vì mặc định thành 20 nếu hợp đồng không cho phép.
+- `GET /v1/products` — server applies limit 20 per contract.
+- `GET /v1/products?limit=20` — client explicitly requests 20.
+- `GET /v1/products?limit=0` — requires a policy: allow `0` or reject; do not treat `0` as "missing."
+- `GET /v1/products?limit=abc` — wrong value type; return an error rather than defaulting to 20 unless the contract allows it.
 
-Hai URI khác nhau có thể tạo **cache key khác nhau** ở gateway/CDN dù sau khi xử lý có ngữ nghĩa giống nhau. Nếu muốn chuẩn hóa URL hoặc cache, cần làm có chủ đích, giữ đúng phân trang, `Vary`, quyền và validator. Default lớn cũng có thể làm tăng tải và thời gian phản hồi; nên chọn dựa trên nhu cầu client và năng lực hệ thống.
+Two different URIs can produce **different cache keys** at gateways/CDNs even if they resolve to the same semantics. If normalizing URLs or caching, do so deliberately while preserving pagination, `Vary`, permissions, and validators. Large defaults can also raise load and latency; choose based on client needs and system capacity.
 
-### 14.4. Server nên công bố giá trị hiệu lực khi cần
+### 14.4. The Server Should Expose Effective Values When Needed
 
-Nếu request bỏ trường nhưng server áp dụng default, phản hồi trả lại **giá trị đã chốt** giúp client không phải tự suy diễn. Điều này đặc biệt hữu ích khi default phụ thuộc chính sách, phiên bản hoặc điều kiện hệ thống. Phân biệt:
+If a request omits a field and the server applies a default, returning the **finalized value** in the response prevents clients from guessing. This is especially useful when defaults depend on policies, versions, or system conditions. Distinguish:
 
-- **Raw input:** client đã gửi gì?
-- **Effective value:** server thực sự chọn gì sau default/validation?
-- **Stored value:** dữ liệu cuối cùng được ghi nhận ở nguồn có thẩm quyền là gì?
-- **Presented value:** client hiển thị gì từ biểu diễn response?
+- **Raw input:** what did the client send?
+- **Effective value:** what did the server actually select after defaults/validation?
+- **Stored value:** what was ultimately recorded in the authoritative store?
+- **Presented value:** what does the client display from the response representation?
 
-Bốn khái niệm có thể trùng nhưng không phải lúc nào cũng giống nhau. Audit quan trọng nên lưu nguồn của lựa chọn khi cần giải thích quyết định.
+These four concepts may match, though not always. Important audits should record the source of the choice when decisions must be explained.
 
-## 15. Kiểm thử hợp đồng theo ma trận trạng thái của trường
+## 15. Contract Testing with a Field-State Matrix
 
-Một bộ test chỉ kiểm tra “đủ trường thì 201” là không đủ. Mỗi trường nên được kiểm tra theo **vắng mặt, null, giá trị rỗng, đúng kiểu, sai kiểu, enum lạ, ranh giới kích thước** và ngữ cảnh phụ thuộc.
+A test suite that only verifies "all fields present returns 201" is insufficient. Every field should be tested for **absent, null, empty value, valid type, wrong type, unknown enum, size boundaries**, and conditional contexts.
 
-| Trường/ca | Input | Kỳ vọng |
+| Field/case | Input | Expectation |
 |---|---|---|
-| `customerId` required | Vắng mặt | Lỗi validation theo status đã công bố. |
-| `customerId` required | `null` | Lỗi sai kiểu. |
-| `customerId` required | `""` | Lỗi `minLength`. |
-| `currency` required | Vắng mặt | Lỗi validation, không tự đoán VND. |
-| `items` required | `[]` | Lỗi `minItems`. |
-| `items[].quantity` required | Một item không có `quantity` | Lỗi ở phần tử mảng tương ứng. |
-| `deliveryPriority` optional | Vắng mặt | Server thực sự áp dụng `STANDARD` theo hợp đồng. |
-| `deliveryPriority` optional | `null` | Bị từ chối; không coi là thiếu. |
-| `deliveryPriority` optional | `EXPRESS` | Dùng đúng lựa chọn, không ghi default. |
-| `giftWrap` optional | Vắng mặt | Áp dụng `false` nếu server cam kết. |
-| `giftWrap` optional | `false` | Giữ `false`, không bị xử lý falsy rồi đổi thành true. |
-| `note` optional nullable | Vắng mặt | Theo ngữ nghĩa POST đã công bố. |
-| `note` optional nullable | `null` | Hợp lệ với POST nếu cho phép, kiểm tra representation sau xử lý. |
-| `note` optional nullable | String vượt 500 ký tự | Từ chối theo giới hạn. |
-| Không cho field lạ | `{"isAdmin":true}` bổ sung | Từ chối theo schema/mass assignment policy. |
-| Trường có điều kiện | `deliveryMethod=DELIVERY` không có địa chỉ | Lỗi thiếu trường điều kiện. |
-| PATCH Merge Patch | Không gửi `note` | Không thay đổi ghi chú hiện có. |
-| PATCH Merge Patch | `"note":null` | Xóa member theo RFC 7396 nếu nghiệp vụ cho phép. |
-| PUT | Thiếu trường trong biểu diễn thay thế | Hành vi đúng theo contract PUT, không tự coi là PATCH. |
-| Multi-version | Client cũ không gửi trường mới | Server mới xử lý theo chính sách tương thích. |
-| Timeout sau commit | Retry cùng idempotency key | Không tạo tác động nghiệp vụ thứ hai. |
+| `customerId` required | Absent | Validation error per published status. |
+| `customerId` required | `null` | Type error. |
+| `customerId` required | `""` | `minLength` error. |
+| `currency` required | Absent | Validation error, do not guess VND. |
+| `items` required | `[]` | `minItems` error. |
+| `items[].quantity` required | An item missing `quantity` | Error pointing to the corresponding array element. |
+| `deliveryPriority` optional | Absent | Server actually applies `STANDARD` per contract. |
+| `deliveryPriority` optional | `null` | Rejected; not treated as omitted. |
+| `deliveryPriority` optional | `EXPRESS` | Uses the explicit choice, not overwritten by default. |
+| `giftWrap` optional | Absent | Applies `false` if committed by server. |
+| `giftWrap` optional | `false` | Keeps `false`, not falsy-coerced to `true`. |
+| `note` optional nullable | Absent | Follows published POST semantics. |
+| `note` optional nullable | `null` | Valid in POST if permitted; verify post-processing representation. |
+| `note` optional nullable | String exceeding 500 chars | Rejected per limit. |
+| Unknown fields disallowed | Extra `{"isAdmin":true}` | Rejected per schema/mass-assignment policy. |
+| Conditional field | `deliveryMethod=DELIVERY` with no address | Error for missing conditional field. |
+| PATCH Merge Patch | `note` omitted | Existing note remains unchanged. |
+| PATCH Merge Patch | `"note":null` | Removes member per RFC 7396 if business permits. |
+| PUT | Omitted field in replacement representation | Behaves per PUT contract, not treated as PATCH. |
+| Multi-version | Old client omits new field | New server handles per compatibility policy. |
+| Timeout after commit | Retry with same idempotency key | Does not create a second business side effect. |
 
-Ngoài test validator, phải kiểm tra **database/trạng thái nguồn**, response, log audit và đường qua API gateway. Một endpoint có thể trả `201` nhưng không ghi default như tài liệu nói; hoặc ghi giá trị đúng mà response bỏ trường đã được công bố là required. Cả hai đều là lỗi hợp đồng.
+Beyond validator tests, verify the **database/authoritative state**, response, audit logs, and API gateway path. An endpoint might return `201` yet fail to persist the documented default, or persist the right value while omitting a field promised as required in the response. Both are contract bugs.
 
-## 16. Bài tập tình huống: API đăng ký khóa học
+## 16. Case Study Exercise: Course Enrollment API
 
-Một nền tảng học tập muốn cung cấp:
+A learning platform wants to provide:
 
 ```text
 POST  /v1/enrollments
@@ -882,26 +882,26 @@ GET   /v1/enrollments/{id}
 PATCH /v1/enrollments/{id}
 ```
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- `studentId` và `courseId` bắt buộc khi đăng ký.
-- `enrollmentMode` tùy chọn; nếu không gửi thì hệ thống dùng `SELF_PACED`; có hai giá trị hợp lệ: `SELF_PACED`, `INSTRUCTOR_LED`.
-- `reminderEnabled` tùy chọn, mặc định `false`.
-- `mentorNote` tùy chọn và có thể là string hoặc null.
-- `status` do hệ thống quản lý, client không được đặt thẳng thành `COMPLETED`.
-- Nếu `enrollmentMode` là `INSTRUCTOR_LED`, phải có `cohortId`.
-- Khi PATCH `mentorNote` qua Merge Patch, gửi `null` để xóa ghi chú hiện có.
-- Người học chỉ được xem và chỉnh những thông tin mà policy cho phép; không được sửa enrollment của người khác.
+- `studentId` and `courseId` are required when enrolling.
+- `enrollmentMode` is optional; if omitted, the system uses `SELF_PACED`; two valid values exist: `SELF_PACED`, `INSTRUCTOR_LED`.
+- `reminderEnabled` is optional, defaulting to `false`.
+- `mentorNote` is optional and can be a string or `null`.
+- `status` is system-managed; clients cannot directly set it to `COMPLETED`.
+- If `enrollmentMode` is `INSTRUCTOR_LED`, `cohortId` must be provided.
+- When PATCHing `mentorNote` via Merge Patch, sending `null` deletes the existing note.
+- Learners may only view and edit information permitted by policy; they cannot modify someone else's enrollment.
 
-### Các request cần phân loại
+### Requests to Classify
 
-**A. Tối thiểu:**
+**A. Minimal:**
 
 ```json
 {"studentId":"s_11","courseId":"course_9"}
 ```
 
-**B. Trường optional có null:**
+**B. Optional field with null:**
 
 ```json
 {
@@ -913,7 +913,7 @@ Yêu cầu nghiệp vụ:
 }
 ```
 
-**C. Có điều kiện thiếu trường:**
+**C. Conditionally missing field:**
 
 ```json
 {
@@ -923,7 +923,7 @@ Yêu cầu nghiệp vụ:
 }
 ```
 
-**D. Cố đặt trạng thái server:**
+**D. Attempt to set server-owned status:**
 
 ```json
 {
@@ -933,7 +933,7 @@ Yêu cầu nghiệp vụ:
 }
 ```
 
-**E. Gửi lựa chọn rõ ràng:**
+**E. Explicit choices sent:**
 
 ```json
 {
@@ -945,50 +945,50 @@ Yêu cầu nghiệp vụ:
 }
 ```
 
-### Câu hỏi
+### Questions
 
-1. Request nào hợp lệ về mặt schema đã mô tả? Request nào cần bị từ chối và vì sao?
-2. Viết một schema JSON Schema 2020-12 biểu diễn `required`, `enum`, `default`, nullable và ràng buộc điều kiện `cohortId`.
-3. Nếu client không gửi `reminderEnabled`, việc có `"default": false` trong schema đã bảo đảm database lưu false chưa?
-4. Tại sao request gửi `reminderEnabled: false` không được xử lý như thiếu trường?
-5. `mentorNote: null` khi POST và khi PATCH Merge Patch có bắt buộc cùng ngữ nghĩa không?
-6. Khi thêm trường `acceptTerms` bắt buộc, những client cũ có thể gặp vấn đề gì? Có nên âm thầm mặc định true không?
-7. Nếu client timeout sau khi tạo enrollment và retry, cần cơ chế nào để tránh ghi danh trùng?
+1. Which requests are schema-valid as described? Which must be rejected and why?
+2. Write a JSON Schema 2020-12 expressing `required`, `enum`, `default`, nullability, and the conditional `cohortId` constraint.
+3. If the client omits `reminderEnabled`, does having `"default": false` in the schema already guarantee the database stores `false`?
+4. Why must a request sending `reminderEnabled: false` not be handled identically to omitting the field?
+5. Must `mentorNote: null` in POST and in PATCH Merge Patch carry the same semantics?
+6. When adding a required `acceptTerms` field, what problems could old clients face? Should it silently default to `true`?
+7. If a client times out after creating an enrollment and retries, what mechanism prevents duplicate enrollments?
 
-### Gợi ý giải quyết
+### Suggested Solutions
 
-- **A:** Hợp lệ về cấu trúc các required nếu API áp dụng default `SELF_PACED` và `false` ở server. Hệ thống vẫn phải kiểm tra quyền đăng ký.
-- **B:** Không hợp lệ vì `enrollmentMode` không nullable; `reminderEnabled: false` và `mentorNote: null` tự chúng có thể hợp lệ.
-- **C:** Không hợp lệ vì khi `INSTRUCTOR_LED` thì cần `cohortId`.
-- **D:** Phải từ chối hoặc xử lý theo chính sách chống mass assignment: `status` do hệ thống sở hữu, không phải trường cho phép ghi trong CreateEnrollmentRequest.
-- **E:** Hợp lệ về cấu trúc nếu các ID và quyền hợp lệ; `false` là giá trị tường minh phải được giữ.
-- **Default:** JSON Schema chỉ mô tả default; backend cần triển khai áp dụng và lưu đúng. Có thể kiểm thử response và dữ liệu cuối cùng.
-- **Null và PATCH:** Trong JSON Merge Patch, `null` yêu cầu xóa member; POST JSON thông thường có thể cho phép null để biểu thị không có ghi chú. Hai ngữ nghĩa không tự động giống nhau.
-- **Thêm `acceptTerms`:** Không được mặc định `true` để “tương thích”, vì đây có thể là một sự đồng ý quan trọng. Cần phiên bản/luồng xác nhận rõ, thông báo client và lưu bằng chứng đồng ý phù hợp.
-- **Retry:** Client cần định danh ý định ổn định hoặc idempotency key; server chống trùng trên cùng ý định và trả kết quả có thể tra cứu, không coi mất response là thất bại.
+- **A:** Structurally valid for required fields if the API applies defaults `SELF_PACED` and `false` on the server. The system must still verify enrollment permissions.
+- **B:** Invalid because `enrollmentMode` is not nullable; `reminderEnabled: false` and `mentorNote: null` are valid on their own.
+- **C:** Invalid because `INSTRUCTOR_LED` requires `cohortId`.
+- **D:** Must be rejected or handled under anti-mass-assignment policy: `status` is system-owned, not a writable field in `CreateEnrollmentRequest`.
+- **E:** Structurally valid if IDs and permissions are valid; `false` is an explicit value that must be preserved.
+- **Default:** JSON Schema only documents defaults; the backend must implement applying and storing them properly. Test both responses and final stored data.
+- **Null and PATCH:** In JSON Merge Patch, `null` requests deleting the member; a regular POST JSON may allow `null` to signify no note. The two semantics are not automatically identical.
+- **Adding `acceptTerms`:** Never default to `true` for "compatibility," as this can represent significant legal/user consent. Establish a new version/explicit confirmation flow, notify clients, and store proper consent records.
+- **Retry:** Clients need a stable intent identifier or idempotency key; the server deduplicates on the same intent and returns a retrievable result, without treating a lost response as a failure.
 
-Bài tập mở rộng: tự viết bảng kiểm thử cho sáu trường kể trên, bao gồm giá trị null, chuỗi rỗng, enum ngoài danh sách, một phiên bản API cũ và hai POST đồng thời với cùng định danh ý định.
+Extended exercise: write a test matrix for the six fields above covering `null`, empty strings, out-of-list enums, an older API version, and two concurrent POSTs with the same intent identifier.
 
-## 17. Checklist trước khi công bố schema
+## 17. Checklist Before Publishing a Schema
 
-- [ ] Mỗi **request property** có mô tả: required/optional, kiểu, nullable, giới hạn và quyền ghi.
-- [ ] Mỗi **response property** có chính sách hiện diện rõ, độc lập với request schema.
-- [ ] Tài liệu chỉ rõ **khi nào và ở đâu** default được thực sự áp dụng; không nhầm JSON Schema annotation với xử lý server.
-- [ ] **Vắng mặt, null, string rỗng, 0 và false** không bị gộp một cách vô ý.
-- [ ] Trường có điều kiện được kiểm tra theo ngữ cảnh; các bất biến nghiệp vụ có vị trí thực thi rõ.
-- [ ] POST, PUT, PATCH được mô tả đúng ngữ nghĩa, đặc biệt Merge Patch `null` và cập nhật một phần.
-- [ ] Server kiểm tra cả field-level authorization và object-level authorization; không mass assign trường chỉ đọc.
-- [ ] Schema request và response có chiến lược mở rộng/tương thích, kiểm thử phiên bản cũ–mới.
-- [ ] Validation trả status và lỗi có cấu trúc, có path và lý do nhưng không lộ dữ liệu nhạy cảm.
-- [ ] Default mang hệ quả tiền, quyền hoặc pháp lý được xem xét kỹ; khi cần, yêu cầu lựa chọn tường minh.
-- [ ] Giá trị hiệu lực được trả về và có thể truy vết nếu liên quan đến quyết định nghiệp vụ.
-- [ ] Gateway, cache, nhiều instance và retry không làm thay đổi ngầm default hay tạo tác động trùng.
-- [ ] Có contract tests cho các tình huống biên: thiếu, null, sai kiểu, sai enum, điều kiện, phiên bản và mất response.
+- [ ] Every **request property** specifies: required/optional, type, nullability, bounds, and write permission.
+- [ ] Every **response property** has an explicit presence policy, independent of the request schema.
+- [ ] Documentation specifies **when and where** defaults are actually applied; never confuse a JSON Schema annotation with server processing.
+- [ ] **Absent, `null`, empty string, `0`, and `false`** are not accidentally conflated.
+- [ ] Conditional fields are validated in context; business invariants have clear enforcement points.
+- [ ] POST, PUT, and PATCH semantics are accurately documented, especially Merge Patch `null` and partial updates.
+- [ ] Server enforces both field-level and object-level authorization; never mass-assign read-only fields.
+- [ ] Request and response schemas have extension/compatibility strategies tested across old and new versions.
+- [ ] Validation returns structured status and errors with paths and reasons without leaking sensitive data.
+- [ ] Defaults carrying financial, authorization, or legal impact are carefully reviewed; require explicit choice when needed.
+- [ ] Effective values are returned and traceable when tied to business decisions.
+- [ ] Gateways, caches, multiple instances, and retries do not silently alter defaults or create duplicate side effects.
+- [ ] Contract tests cover edge cases: missing, `null`, wrong type, invalid enum, conditionals, versions, and lost responses.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**Bắt buộc, tùy chọn, nullable và mặc định là những khái niệm khác nhau.** Một thuộc tính required phải có key; property tùy chọn có thể vắng mặt; nullable cho phép giá trị JSON null; `default` trong JSON Schema là annotation, **không tự chèn dữ liệu khi validation**.
+**Required, optional, nullable, and default are distinct concepts.** A `required` property must have the key present; an optional property may be absent; nullable permits JSON `null`; `default` in JSON Schema is an annotation and **does not insert data during validation**.
 
-Ngữ nghĩa của một trường còn phụ thuộc thao tác và media type: POST có thể dùng default khi thiếu, PUT thường mô tả trạng thái thay thế, PATCH theo JSON Merge Patch giữ nguyên trường vắng mặt và xóa trường có `null`. Hợp đồng tốt phải xác định **nguồn áp dụng default, quyền ghi, validation, lỗi, trạng thái trả về và tính tương thích**, nhất là khi dữ liệu ảnh hưởng đến tiền, bảo mật hoặc quyền của người dùng.
+Field semantics also depend on the HTTP operation and media type: POST may apply defaults on omission, PUT typically describes replacement state, and PATCH with JSON Merge Patch preserves omitted fields while deleting fields set to `null`. A solid contract specifies **where defaults are applied, write permissions, validation, errors, returned state, and compatibility**, especially when data impacts money, security, or user permissions.
 
-**Tài liệu tham khảo:** [JSON Schema — Understanding JSON Schema](https://json-schema.org/understanding-json-schema/) (required, type, annotation default); [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) (ngữ nghĩa validation và annotation); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (request/response schemas, version-specific keywords); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (POST, PUT, PATCH context và status); [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789); [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396); [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457).
+**References:** [JSON Schema — Understanding JSON Schema](https://json-schema.org/understanding-json-schema/) (required, type, default annotation); [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12) (validation and annotation semantics); [OpenAPI Specification](https://spec.openapis.org/oas/latest.html) (request/response schemas, version-specific keywords); [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (POST, PUT, PATCH context and status codes); [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789); [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396); [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902); [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457).

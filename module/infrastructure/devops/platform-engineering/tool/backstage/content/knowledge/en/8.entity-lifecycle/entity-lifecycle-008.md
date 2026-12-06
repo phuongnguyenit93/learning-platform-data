@@ -1,49 +1,49 @@
-# Đối chiếu Catalog với nguồn chuẩn và kiểm tra chất lượng dữ liệu
+# Reconciling the Catalog with Sources of Truth and Checking Data Quality
 
-## 1. Vì sao cần đối chiếu Software Catalog?
+## 1. Why Reconcile the Software Catalog?
 
-Software Catalog chỉ hữu ích khi thông tin trong đó phản ánh đúng những gì các nhóm đang phát triển và vận hành. Một Component có thể xuất hiện trong Catalog nhưng owner đã đổi; System có thể bị đổi tên; repository đã bị lưu trữ nhưng entity vẫn còn; một API reference có thể trỏ tới entity không tồn tại. Nếu không kiểm tra, developer portal sẽ dần trở thành một danh bạ cũ, khiến người dùng liên hệ sai nhóm, dựa vào dependency sai hoặc đọc nhầm tài liệu.
+The Software Catalog is only useful when the information inside accurately reflects what teams develop and operate. A Component might appear in the Catalog even though its owner changed; a System may have been renamed; a repository may be archived while the entity remains; an API reference might point to a non-existent entity. Without checks, the developer portal gradually becomes a stale directory, causing users to contact the wrong team, rely on wrong dependencies, or read outdated documentation.
 
-Trong module **DEVOPS_BACKSTAGE**, Catalog liên kết metadata sở hữu với Software Templates, TechDocs và các tích hợp DevOps. Vì vậy, chất lượng Catalog ảnh hưởng trực tiếp tới trải nghiệm tự phục vụ: template cần tạo owner hợp lệ, trang Component cần chỉ đúng repository và tài liệu, còn plugin CI/CD cần gắn trạng thái vào đúng entity.
+In the **DEVOPS_BACKSTAGE** module, the Catalog connects ownership metadata with Software Templates, TechDocs, and DevOps integrations. Therefore, Catalog quality directly impacts the self-service experience: templates must produce valid owners, Component pages must point to the right repositories and documentation, and CI/CD plugins must attach status to the right entities.
 
-Để duy trì chất lượng, nhóm platform cần làm hai việc liên tục:
+To sustain quality, the platform team needs two continuous practices:
 
-- **Đối chiếu với nguồn chuẩn (source of truth):** xác định hệ thống nào có quyền quyết định giá trị của từng trường metadata và kiểm tra Catalog có phản ánh đúng nguồn đó không.
-- **Kiểm tra chất lượng dữ liệu:** xác minh entity có cấu trúc hợp lệ, định danh duy nhất, owner và quan hệ có thể phân giải, thông tin đủ dùng và còn mới.
+- **Reconciling with sources of truth:** identify which system holds authority over each metadata field and verify the Catalog accurately reflects that source.
+- **Checking data quality:** verify entities have valid structure, unique identities, resolvable owners and relations, sufficient information, and up-to-date freshness.
 
-Catalog không nên được xem là nơi chỉnh sửa tùy tiện mọi dữ liệu. Nó là điểm tập hợp và cung cấp một góc nhìn thống nhất từ các nguồn được quản lý. Khi phát hiện sai lệch, cần sửa ở nguồn có thẩm quyền rồi để Catalog ingest lại theo cơ chế tương ứng.
+The Catalog should not be treated as a place for ad-hoc manual edits to all data. It is an aggregation point providing a unified view from managed sources. When discrepancies are found, fix them at the authoritative source and let the Catalog re-ingest via the corresponding mechanism.
 
-## 2. Xác định source of truth cho từng loại dữ liệu
+## 2. Identifying the Source of Truth for Each Data Type
 
-Source of truth là nơi được tổ chức công nhận có thẩm quyền đối với một thông tin. Không nhất thiết toàn bộ metadata của một entity phải đến từ cùng một hệ thống. Ví dụ, repository có thể là nguồn chuẩn cho `metadata.name`, `spec.type` và `spec.lifecycle`; hệ thống IAM là nguồn chuẩn cho danh sách User/Group; CMDB hoặc cloud inventory là nguồn chuẩn cho một số Resource; hệ thống CI/CD là nguồn chuẩn cho trạng thái build/deployment.
+A source of truth is the place recognized by the organization as authoritative for a piece of information. Not all metadata of an entity must come from the same system. For instance, the repository can be the source of truth for `metadata.name`, `spec.type`, and `spec.lifecycle`; the IAM system for User/Group lists; a CMDB or cloud inventory for certain Resources; and the CI/CD system for build/deployment status.
 
-| Dữ liệu | Nguồn chuẩn có thể chọn | Cách Catalog nhận dữ liệu |
+| Data | Candidate Source of Truth | How Catalog Receives Data |
 | --- | --- | --- |
-| Component metadata, mô tả, type, lifecycle | `catalog-info.yaml` trong repository của service | Location, discovery hoặc provider phù hợp |
-| Owner, User, Group, membership | Identity directory hoặc repository quản trị tổ chức | Entity provider hoặc descriptor được quản lý tập trung |
-| Domain và System | Repository platform catalog hoặc hệ thống architecture registry | Static location, provider hoặc descriptor |
-| API contract | Repository chứa OpenAPI/AsyncAPI definition | API entity và URL/source reference |
-| Resource cloud, database, queue | CMDB, cloud inventory hoặc hệ thống hạ tầng | Entity provider tích hợp nguồn đó |
-| Build/deployment status | CI/CD hoặc deployment platform | Plugin/backend integration; thường là dữ liệu động ngoài entity descriptor |
-| Tài liệu kỹ thuật | Source repository hoặc tài liệu đã publish | TechDocs và metadata tham chiếu |
+| Component metadata, description, type, lifecycle | `catalog-info.yaml` in the service repository | Location, discovery, or appropriate provider |
+| Owner, User, Group, membership | Identity directory or organizational governance repository | Entity provider or centrally managed descriptors |
+| Domain and System | Platform catalog repository or architecture registry system | Static location, provider, or descriptor |
+| API contract | Repository containing OpenAPI/AsyncAPI definitions | API entity and URL/source reference |
+| Cloud resources, databases, queues | CMDB, cloud inventory, or infrastructure system | Entity provider integrating that source |
+| Build/deployment status | CI/CD or deployment platform | Plugin/backend integration; usually dynamic data outside entity descriptors |
+| Technical documentation | Source repository or published documentation | TechDocs and reference metadata |
 
-Đối với mỗi trường, hãy ghi rõ **ai sở hữu, ai được sửa, ai đồng bộ và tần suất cập nhật**. Nếu cả `catalog-info.yaml`, một provider và thao tác chỉnh sửa thủ công đều cùng cố gắng quyết định `spec.owner`, nhóm sẽ khó biết giá trị nào phải thắng khi có xung đột.
+For every field, clearly document **who owns it, who can edit it, who syncs it, and update frequency**. If `catalog-info.yaml`, a provider, and manual edits all try to dictate `spec.owner`, teams will struggle to know which value wins during conflicts.
 
-Một ma trận ownership đơn giản có thể được thống nhất như sau:
+A simple ownership matrix can be agreed upon as follows:
 
-| Trường | Owner dữ liệu | Nguồn chuẩn | Hành động khi lệch |
+| Field | Data Owner | Source of Truth | Action on Drift |
 | --- | --- | --- | --- |
-| `metadata.name` | Nhóm service | Repository service | Sửa descriptor hoặc quy trình rename |
-| `spec.owner` | Nhóm service và platform governance | Repository hoặc directory theo quy ước tổ chức | Sửa ở nguồn được chỉ định, xác nhận Group/User tồn tại |
-| `spec.lifecycle` | Nhóm service | Repository service hoặc release governance | Cập nhật lifecycle theo vòng đời thực tế |
-| Group membership | Nhóm IAM/HR | Identity directory | Đồng bộ lại bằng provider |
-| Deployment status | Nhóm vận hành | CI/CD hoặc deployment platform | Refresh dữ liệu qua integration |
+| `metadata.name` | Service team | Service repository | Fix descriptor or follow rename workflow |
+| `spec.owner` | Service team and platform governance | Repository or directory per organizational convention | Fix at designated source; verify Group/User exists |
+| `spec.lifecycle` | Service team | Service repository or release governance | Update lifecycle to match actual stage |
+| Group membership | IAM/HR team | Identity directory | Resync via provider |
+| Deployment status | Operations team | CI/CD or deployment platform | Refresh data via integration |
 
-Không có một ma trận đúng cho mọi công ty. Điều quan trọng là không để hai nguồn cùng có quyền ghi một trường mà không có quy tắc ưu tiên rõ ràng.
+No single matrix fits every company. What matters is preventing two sources from having write authority over the same field without clear precedence rules.
 
-## 3. Hiểu Catalog như một góc nhìn được tạo từ nguồn dữ liệu
+## 3. Understanding the Catalog as a View Built from Data Sources
 
-Với phần lớn triển khai Backstage, entity được đưa vào Catalog từ descriptor, location hoặc entity provider. Catalog đọc, validate, xử lý, làm giàu metadata và tạo các relation để frontend có thể tìm kiếm và duyệt đồ thị phần mềm.
+In most Backstage deployments, entities enter the Catalog from descriptors, locations, or entity providers. The Catalog reads, validates, processes, enriches metadata, and builds relations so the frontend can search and browse the software graph.
 
 ```mermaid
 flowchart LR
@@ -58,43 +58,43 @@ flowchart LR
     X --> UI
 ```
 
-Catalog database lưu góc nhìn đã được xử lý để truy vấn nhanh. Các relation như `ownedBy`, `partOf`, `dependsOn`, `providesApi` được hình thành từ thông tin entity và quá trình stitching. Trạng thái deployment hoặc lần chạy pipeline thường đến từ hệ thống vận hành qua plugin, không nên coi Catalog entity là bản ghi realtime của mọi chỉ số runtime.
+The Catalog database stores the processed view for fast querying. Relations such as `ownedBy`, `partOf`, `dependsOn`, and `providesApi` are formed from entity data and stitching. Deployment statuses or pipeline runs typically come from operational systems via plugins; do not treat a Catalog entity as a real-time record of every runtime metric.
 
-Điều này dẫn tới một nguyên tắc: **đừng sửa trực tiếp dữ liệu đã được Catalog xử lý để chữa sai lệch có nguồn gốc từ upstream**. Hãy sửa descriptor, provider hoặc hệ thống có thẩm quyền, sau đó kích hoạt/đợi ingestion và xác minh kết quả. Nếu sửa ở một nơi chỉ là bản chiếu, lần đồng bộ sau có thể ghi đè thay đổi hoặc làm sai lệch quay lại.
+This leads to a core principle: **do not directly edit Catalog-processed data to fix upstream discrepancies**. Fix the descriptor, provider, or authoritative system, then trigger/wait for ingestion and verify the result. Editing a view-only mirror means the next sync may overwrite the edit or reintroduce drift.
 
-## 4. Hai mô hình ingest chính: Locations và Entity Providers
+## 4. Two Main Ingestion Models: Locations and Entity Providers
 
-Backstage có nhiều cơ chế đưa entity vào Catalog. Hai nhóm thường gặp có vòng đời khác nhau:
+Backstage has multiple mechanisms for bringing entities into the Catalog. Two common groups have distinct lifecycles:
 
-| Cơ chế | Cách hoạt động | Phù hợp với |
+| Mechanism | How It Works | Best Suited For |
 | --- | --- | --- |
-| Catalog locations | Đăng ký URL/file hoặc `Location` entity để Catalog đọc descriptor | `catalog-info.yaml` trong Git, metadata do nhóm service quản lý |
-| Entity providers | Plugin/provider phát hiện dữ liệu từ hệ thống ngoài rồi gửi các mutation entity cho Catalog | Identity directory, cloud inventory, discovery theo organization hoặc API nguồn |
+| Catalog locations | Register a URL/file or `Location` entity for the Catalog to read descriptors | `catalog-info.yaml` in Git, metadata managed by service teams |
+| Entity providers | Plugins/providers discover data from external systems and submit entity mutations to the Catalog | Identity directories, cloud inventories, organization-wide discovery, or source APIs |
 
-### Locations và vòng đời descriptor
+### Locations and Descriptor Lifecycles
 
-Một location chỉ ra nơi Catalog đọc descriptor. Ví dụ `catalog-info.yaml` nằm trong repository service; Catalog xử lý entity từ location đó. Khi nguồn thay đổi, Catalog refresh để đọc nội dung mới. Khi location bị gỡ, các entity chỉ còn phụ thuộc vào location đó có thể trở thành orphan; cần kiểm tra và xử lý theo chính sách lifecycle của tổ chức.
+A location points to where the Catalog reads descriptors—for example, `catalog-info.yaml` inside a service repository; the Catalog processes entities from that location. When the source changes, the Catalog refreshes to read new content. When a location is removed, entities depending solely on that location may become orphaned; inspect and handle them per organizational lifecycle policies.
 
-### Entity Providers và quyền sở hữu tập entity
+### Entity Providers and Ownership of Entity Sets
 
-Entity Provider phù hợp khi một hệ thống ngoài là nguồn chuẩn và cần đồng bộ tập entity theo thời gian. Provider kết nối với Catalog qua cơ chế `EntityProviderConnection` và gửi mutation. Về khái niệm:
+An Entity Provider fits when an external system is the source of truth and an entity set must be synced over time. Providers connect to the Catalog through `EntityProviderConnection` and submit mutations. Conceptually:
 
-- **Full mutation:** provider công bố toàn bộ tập entity mà nó đang quản lý; những entity trước đó do provider cung cấp nhưng không còn trong tập mới có thể được gỡ khỏi phần dữ liệu provider sở hữu.
-- **Delta mutation:** provider chỉ công bố phần thêm mới và phần cần loại bỏ so với trạng thái trước.
+- **Full mutation:** the provider publishes the entire set of entities it manages; entities previously supplied by the provider but absent from the new set may be removed from the provider-owned slice.
+- **Delta mutation:** the provider publishes only additions and removals relative to the previous state.
 
-Điều này giúp Catalog phản ánh việc một Group bị xóa khỏi directory hoặc một Resource không còn tồn tại trong inventory. Cần thiết kế provider sao cho danh tính entity ổn định và mutation phản ánh đúng tập dữ liệu do provider sở hữu. Không gửi một full mutation chỉ chứa một phần dữ liệu trong khi provider vẫn quản lý nhiều entity khác, vì những entity bị bỏ sót có thể bị loại khỏi Catalog.
+This enables the Catalog to reflect a Group deleted from a directory or a Resource no longer existing in inventory. Design providers so entity identities are stable and mutations accurately represent the dataset owned by the provider. Never send a full mutation containing only partial data while the provider manages many other entities, as omitted entities may be removed from the Catalog.
 
-Provider không nên ghi đè tùy tiện entity do một nguồn khác sở hữu. Hãy thiết kế ownership và origin rõ ràng, tránh để location và provider cùng quản lý cùng một entity reference nếu không có quy tắc hợp nhất được kiểm soát.
+Providers should not arbitrarily overwrite entities owned by another source. Design ownership and origins clearly, avoiding having both a location and a provider manage the same entity reference without controlled merging rules.
 
-## 5. Đối chiếu bằng entity reference ổn định
+## 5. Reconciling via Stable Entity References
 
-Trước khi so sánh trường dữ liệu, phải xác định đúng entity ở hai phía. Backstage định danh entity bằng:
+Before comparing data fields, identify the exact same entity on both sides. Backstage identifies entities using:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 component:default/payments-api
@@ -102,52 +102,52 @@ group:default/platform-team
 system:default/commerce-platform
 ```
 
-Không dùng `metadata.title`, display name hoặc URL repository làm khóa so sánh chính vì những giá trị đó có thể thay đổi hoặc không duy nhất. Khi so sánh, chuẩn hóa kind và namespace theo quy tắc entity reference của Backstage; namespace bị bỏ qua thường được hiểu là `default`.
+Do not use `metadata.title`, display names, or repository URLs as primary comparison keys because those values can change or lack uniqueness. When comparing, normalize kind and namespace per Backstage entity reference rules; an omitted namespace is typically treated as `default`.
 
-| Trường hợp | Kết quả đối chiếu |
+| Case | Reconciliation Result |
 | --- | --- |
-| `component:default/payments-api` ở cả nguồn và Catalog | Cùng một entity |
-| `component:payments/payments-api` so với `component:default/payments-api` | Hai entity khác nhau vì namespace khác |
-| `component:default/payments-api` so với `resource:default/payments-api` | Hai entity khác nhau vì kind khác |
-| `payments-api` so với reference đầy đủ | Cần ngữ cảnh kind/namespace để chuẩn hóa trước khi so sánh |
+| `component:default/payments-api` in both source and Catalog | Same entity |
+| `component:payments/payments-api` vs. `component:default/payments-api` | Two different entities because namespaces differ |
+| `component:default/payments-api` vs. `resource:default/payments-api` | Two different entities because kinds differ |
+| `payments-api` vs. full reference | Requires kind/namespace context to normalize before comparing |
 
-Trong code plugin, dùng helper của `@backstage/catalog-model` như `parseEntityRef` và `stringifyEntityRef` để parse/chuẩn hóa reference. Tránh tự tách chuỗi bằng `split`, vì reference rút gọn có thể cần default kind hoặc namespace.
+In plugin code, use helpers from `@backstage/catalog-model` such as `parseEntityRef` and `stringifyEntityRef` to parse/normalize references. Avoid manual string splitting with `split`, as shorthand references may require default kinds or namespaces.
 
-## 6. Những chiều chất lượng dữ liệu cần kiểm tra
+## 6. Data Quality Dimensions to Check
 
-Chất lượng Catalog không chỉ là YAML hợp lệ. Một entity có thể parse thành công nhưng vẫn thiếu owner, trỏ tới Group không tồn tại, dùng type không theo taxonomy hoặc chứa dữ liệu đã cũ.
+Catalog quality is more than valid YAML. An entity may parse cleanly yet lack an owner, point to a non-existent Group, use a non-standard type, or hold stale data.
 
-| Chiều chất lượng | Câu hỏi kiểm tra | Ví dụ lỗi |
+| Quality Dimension | Check Question | Example Error |
 | --- | --- | --- |
-| Validity | Descriptor có đúng schema và kind được phép không? | `spec.lifecycle` sai cấu trúc hoặc kind bị rule chặn |
-| Uniqueness | Entity reference có duy nhất không? | Hai nguồn cùng khai báo `component:default/payments-api` |
-| Completeness | Trường bắt buộc theo chuẩn tổ chức có đủ không? | Component production thiếu owner hoặc description |
-| Referential integrity | Các reference có phân giải tới entity tồn tại không? | `spec.owner` trỏ tới Group chưa ingest |
-| Consistency | Metadata giữa các nguồn có cùng ý nghĩa không? | Repository nói owner là Payments Team nhưng directory chỉ ra Platform Team |
-| Freshness | Dữ liệu có được cập nhật trong SLA không? | Component vẫn tồn tại sau khi repository đã archived |
-| Accuracy | Giá trị có phản ánh thực tế không? | Lifecycle là `production` nhưng service đã retired |
-| Traceability | Có biết nguồn và người chịu trách nhiệm cập nhật không? | Entity không xác định được repository/owner dữ liệu |
+| Validity | Does the descriptor match the schema and allowed kinds? | Invalid `spec.lifecycle` structure or kind blocked by rules |
+| Uniqueness | Is the entity reference unique? | Two sources both declare `component:default/payments-api` |
+| Completeness | Are required fields per organizational standards present? | Production Component lacks owner or description |
+| Referential integrity | Do references resolve to existing entities? | `spec.owner` points to an un-ingested Group |
+| Consistency | Does metadata across sources carry the same meaning? | Repository says owner is Payments Team, while directory shows Platform Team |
+| Freshness | Is data updated within SLA? | Component still exists after repository was archived |
+| Accuracy | Do values reflect reality? | Lifecycle is `production` while service is already retired |
+| Traceability | Are the source and responsible updater known? | Entity lacks identifiable repository/data owner |
 
-Không phải mọi trường đều bắt buộc với mọi kind. Ví dụ `owner` có thể được tổ chức đặt thành bắt buộc cho Component production; một entity thử nghiệm có thể có chính sách khác. Hãy định nghĩa quy tắc theo loại entity và lifecycle thay vì áp dụng một danh sách field chung thiếu ngữ cảnh.
+Not every field is mandatory for every kind. For instance, `owner` may be mandated by the organization for production Components, while experimental entities have different policies. Define rules by entity type and lifecycle rather than applying a single contextless checklist of fields.
 
-## 7. Kiểm tra schema, policy và metadata bắt buộc
+## 7. Checking Schemas, Policies, and Required Metadata
 
-Catalog xử lý entity theo schema và các policy/processor đã cấu hình. Ngoài validation kỹ thuật, tổ chức thường cần quy tắc chất lượng bổ sung như:
+The Catalog processes entities using configured schemas and policies/processors. Beyond technical validation, organizations often need additional quality rules such as:
 
-- Component phải có `spec.owner` và owner phải trỏ tới Group/User được quản lý.
-- Component production phải có `spec.system`, `spec.lifecycle` và mô tả đủ rõ.
-- `spec.type` phải thuộc taxonomy đã công bố.
-- Annotation repository hoặc TechDocs phải theo quy ước của tổ chức nếu plugin phụ thuộc vào chúng.
-- Entity có `dependsOn`, `providesApis` hoặc `consumesApis` phải tham chiếu tới entity đích tồn tại.
+- Components must have `spec.owner`, and the owner must point to a managed Group/User.
+- Production Components must have `spec.system`, `spec.lifecycle`, and a clear description.
+- `spec.type` must belong to the published taxonomy.
+- Repository or TechDocs annotations must follow organizational conventions if plugins depend on them.
+- Entities with `dependsOn`, `providesApis`, or `consumesApis` must reference existing target entities.
 
-Một descriptor mẫu:
+Sample descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     github.com/project-slug: acme/payments-api
     backstage.io/techdocs-ref: dir:.
@@ -158,65 +158,65 @@ spec:
   system: system:default/commerce-platform
 ```
 
-Các annotation trong ví dụ chỉ phù hợp nếu tích hợp GitHub và TechDocs của portal được cấu hình tương ứng. Một annotation có mặt không bảo đảm repository tồn tại hoặc tài liệu đã build thành công; đó là những điều cần kiểm tra qua integration riêng.
+The annotations in the example are only appropriate if the portal's GitHub and TechDocs integrations are configured accordingly. The presence of an annotation does not guarantee the repository exists or documentation builds cleanly; those require verification via separate integrations.
 
-Có thể áp dụng policy/processor để validate hoặc chuẩn hóa entity ở thời điểm ingestion. Tuy nhiên, đừng nhồi mọi quy tắc nghiệp vụ vào processor nếu nhóm cần báo lỗi sớm cho tác giả. Những kiểm tra có thể chạy trong pull request nên được đưa vào CI hoặc template validation để người tạo nhận phản hồi trước khi Catalog ingest.
+Policies/processors can validate or normalize entities at ingestion time. However, avoid stuffing every business rule into processors when teams need early feedback for authors. Checks that can run in pull requests should be placed in CI or template validation so creators receive feedback before Catalog ingestion.
 
-## 8. Đối chiếu source và Catalog theo từng trạng thái sai lệch
+## 8. Reconciling Sources and Catalog by Discrepancy State
 
-Khi so sánh snapshot nguồn chuẩn với Catalog, phân loại kết quả thành các trường hợp có hành động khác nhau:
+When comparing a source-of-truth snapshot against the Catalog, classify findings into states with distinct actions:
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| Present and matching | Entity có ở cả hai phía và trường thuộc quyền quản lý khớp nhau | Giữ nguyên, tiếp tục kiểm tra freshness |
-| Missing in Catalog | Nguồn có entity nhưng Catalog chưa có | Kiểm tra location/provider, reader, schema và ingestion error |
-| Missing in source | Catalog còn entity nhưng nguồn chuẩn đã xóa/retire | Xác minh việc xóa, kiểm tra orphan/provider mutation rồi dọn theo chính sách |
-| Field drift | Cùng entity nhưng giá trị khác nhau | Xác định field owner, sửa ở nguồn chuẩn và ingest lại |
-| Duplicate identity | Nhiều nguồn khai báo cùng entity reference | Chọn một nguồn sở hữu hoặc thiết kế hợp nhất rõ ràng |
-| Invalid relation | Owner/System/API/Resource reference không phân giải | Bổ sung entity đích hoặc sửa reference sai |
-| Stale source | Nguồn chưa được cập nhật trong thời hạn quy định | Liên hệ data owner và xử lý theo SLA |
+| Present and matching | Entity exists on both sides and owned fields match | Keep as-is; continue checking freshness |
+| Missing in Catalog | Source has entity, but Catalog does not yet | Check location/provider, reader, schema, and ingestion errors |
+| Missing in source | Catalog still has entity, but source of truth deleted/retired it | Verify deletion, check orphan/provider mutation, and clean up per policy |
+| Field drift | Same entity, but field values differ | Identify field owner, fix at source of truth, and re-ingest |
+| Duplicate identity | Multiple sources declare the same entity reference | Choose one owning source or design clear merging |
+| Invalid relation | Owner/System/API/Resource reference fails to resolve | Add target entity or fix broken reference |
+| Stale source | Source has not been updated within the specified timeframe | Contact data owner and handle per SLA |
 
-Không phải mọi khác biệt đều là drift cần sửa. Một số trường được Catalog hoặc processor tạo ra, ví dụ relation đã stitch, `metadata.uid`, `metadata.etag`, `metadata.generation`, `metadata.updatedAt` hoặc annotation nguồn/origin. Khi so sánh, chỉ so sánh các trường thuộc quyền quản lý của source of truth. Tránh coi các trường dẫn xuất hoặc nội bộ của Catalog là dữ liệu mà repository phải đồng bộ ngược lại.
+Not every difference is drift needing a fix. Some fields are generated by the Catalog or processors, such as stitched relations, `metadata.uid`, `metadata.etag`, `metadata.generation`, `metadata.updatedAt`, or location/origin annotations. When comparing, compare only fields governed by the source of truth. Avoid treating Catalog-derived or internal fields as data the repository must sync back.
 
-## 9. Kiểm soát entity trùng, orphan và entity không còn được quản lý
+## 9. Controlling Duplicate, Orphaned, and Unmanaged Entities
 
-### Entity trùng
+### Duplicate Entities
 
-Entity reference là định danh logic. Nếu hai location hoặc provider cùng đưa ra entity có cùng `kind`, `namespace` và `name`, Catalog có thể báo lỗi xung đột hoặc không chấp nhận một nguồn. Hãy tìm nguồn sở hữu thực sự và tránh đăng ký trùng descriptor qua nhiều đường ingestion.
+An entity reference is a logical identifier. If two locations or providers emit entities with the same `kind`, `namespace`, and `name`, the Catalog may report conflict errors or reject one source. Find the true owning source and avoid registering duplicate descriptors through multiple ingestion paths.
 
-### Orphaned entity
+### Orphaned Entities
 
-Trong Catalog, entity có thể trở thành *orphan* khi không còn được tham chiếu bởi một location gốc phù hợp. Ví dụ, một `catalog-info.yaml` từng được đọc qua Location nhưng repository hoặc location gốc bị xóa. Backstage có thể đánh dấu entity bằng annotation `backstage.io/orphan` để nhận biết tình trạng này.
+In the Catalog, an entity can become *orphaned* when it is no longer referenced by an appropriate root location. For example, a `catalog-info.yaml` was previously read via a Location, and the repository or root location was deleted. Backstage can mark the entity with the `backstage.io/orphan` annotation to signal this state.
 
-Orphan không đồng nghĩa với **thiếu owner**. Một entity có thể có `spec.owner` hợp lệ nhưng vẫn orphan vì nguồn location không còn tồn tại. Ngược lại, một entity không có `spec.owner` vẫn có thể được ingest từ một location hợp lệ.
+Orphaned does not mean **missing an owner**. An entity can have a valid `spec.owner` and still be orphaned because the location source no longer exists. Conversely, an entity lacking `spec.owner` can still be ingested from a valid location.
 
-Khi phát hiện orphan:
+When an orphan is detected:
 
-1. Xác minh repository/location có bị xóa hoặc đổi URL ngoài dự kiến không.
-2. Kiểm tra entity có được chuyển sang provider hoặc source khác chưa.
-3. Liên hệ owner dữ liệu để quyết định khôi phục nguồn, đăng ký lại hoặc retire entity.
-4. Chỉ xóa khi đã xác nhận entity không còn cần thiết và quy trình lifecycle cho phép.
+1. Verify whether the repository/location was deleted or had its URL changed unexpectedly.
+2. Check whether the entity was moved to another provider or source.
+3. Contact the data owner to decide whether to restore the source, re-register, or retire the entity.
+4. Delete only after confirming the entity is no longer needed and lifecycle rules allow it.
 
-Với Entity Provider, provider có trách nhiệm phản ánh tập entity mà nó quản lý qua full/delta mutations. Khi entity không còn thuộc nguồn, mutation phù hợp sẽ cập nhật tập được provider sở hữu. Không nên dùng orphan cleanup để thay thế logic đồng bộ của provider.
+For Entity Providers, the provider is responsible for reflecting its managed entity set via full/delta mutations. When an entity no longer belongs to the source, the appropriate mutation updates the provider-owned set. Do not use orphan cleanup as a substitute for proper provider sync logic.
 
-## 10. Freshness, drift và SLA cập nhật
+## 10. Freshness, Drift, and Update SLAs
 
-Một entity hợp lệ nhưng đã cũ vẫn là dữ liệu chất lượng thấp. Tổ chức nên đặt SLA freshness theo loại nguồn:
+A valid entity that is outdated is still low-quality data. Organizations should set freshness SLAs by source type:
 
-| Nguồn | Ví dụ SLA gợi ý | Dấu hiệu cần theo dõi |
+| Source | Example Suggested SLA | Signal to Monitor |
 | --- | --- | --- |
-| Git descriptor | Cập nhật sau mỗi merge thay đổi metadata; ingestion hoàn tất trong thời gian ngắn theo năng lực hệ thống | Commit mới nhưng Catalog vẫn giữ giá trị cũ |
-| Identity directory | Đồng bộ theo lịch đã thống nhất với IAM | User/Group đã rời tổ chức vẫn còn trong Catalog |
-| Cloud/CMDB inventory | Theo chu kỳ inventory của nền tảng | Resource đã xóa nhưng entity vẫn tồn tại |
-| CI/CD status | Theo lần deploy hoặc webhook/event | Trang service hiển thị lần build quá cũ |
+| Git descriptor | Updated after every metadata-changing merge; ingestion finishes promptly per system capacity | New commit exists while Catalog holds old values |
+| Identity directory | Synced on schedule agreed with IAM | Departed User/Group still appears in Catalog |
+| Cloud/CMDB inventory | Per platform inventory cycle | Deleted Resource still has an entity |
+| CI/CD status | Per deploy or webhook/event | Service page shows overly stale build run |
 
-Các con số SLA cụ thể phải dựa trên tần suất thay đổi, tải hệ thống và yêu cầu nghiệp vụ; không dùng cùng một chu kỳ cho dữ liệu directory, descriptor Git và trạng thái deployment realtime.
+Specific SLA numbers must be based on change frequency, system load, and business requirements; do not apply the same interval to directory data, Git descriptors, and real-time deployment status.
 
-Để phát hiện drift, có thể chạy một tác vụ định kỳ đọc snapshot từ nguồn chuẩn và Catalog API, chuẩn hóa entity reference, so sánh các trường có owner rõ ràng rồi phát hiện sai lệch. Báo cáo nên bao gồm thời điểm snapshot, source, entity reference, field sai khác và data owner để có thể xử lý.
+To detect drift, run a periodic job reading snapshots from sources of truth and the Catalog API, normalizing entity references, comparing fields with clear ownership, and surfacing discrepancies. Reports should include snapshot timestamp, source, entity reference, drifting fields, and data owner for remediation.
 
-## 11. Ví dụ logic kiểm tra chất lượng dữ liệu
+## 11. Example Data Quality Check Logic
 
-Một quality check đơn giản có thể xác định các trường bắt buộc cho Component. Đây là ví dụ TypeScript thuần minh họa logic; trong ứng dụng thật, cần lấy entity qua Catalog API hoặc từ snapshot đã export và dùng type/schema phù hợp với phiên bản Backstage.
+A simple quality check can verify required fields for a Component. This is plain TypeScript illustrating the logic; in a real application, fetch entities via the Catalog API or exported snapshots and use types/schemas matching your Backstage version.
 
 ```ts
 type ComponentRecord = {
@@ -253,7 +253,7 @@ function checkComponent(entity: ComponentRecord): QualityIssue[] {
     issues.push({
       entityRef,
       field: 'metadata.description',
-      message: 'Component cần có mô tả dễ hiểu',
+      message: 'Component needs a clear description',
     });
   }
 
@@ -261,7 +261,7 @@ function checkComponent(entity: ComponentRecord): QualityIssue[] {
     issues.push({
       entityRef,
       field: 'spec.type',
-      message: 'Component cần có type theo taxonomy',
+      message: 'Component needs a type from the taxonomy',
     });
   }
 
@@ -269,7 +269,7 @@ function checkComponent(entity: ComponentRecord): QualityIssue[] {
     issues.push({
       entityRef,
       field: 'spec.owner',
-      message: 'Component cần khai báo owner',
+      message: 'Component needs to declare an owner',
     });
   }
 
@@ -277,7 +277,7 @@ function checkComponent(entity: ComponentRecord): QualityIssue[] {
     issues.push({
       entityRef,
       field: 'spec.lifecycle',
-      message: 'Component cần khai báo lifecycle',
+      message: 'Component needs to declare a lifecycle',
     });
   }
 
@@ -285,97 +285,97 @@ function checkComponent(entity: ComponentRecord): QualityIssue[] {
 }
 ```
 
-Đoạn code trên chỉ kiểm tra tính đầy đủ của một số trường. Nó chưa xác minh owner có tồn tại, type có nằm trong taxonomy, entity reference có hợp lệ, System có được ingest hay dữ liệu còn mới. Các kiểm tra đó cần tra cứu Catalog snapshot/relations hoặc source of truth tương ứng.
+The snippet above only checks completeness of certain fields. It does not verify whether the owner exists, whether `type` belongs to the taxonomy, whether entity references are valid, whether the System is ingested, or whether data is fresh. Those checks require looking up Catalog snapshots/relations or the corresponding sources of truth.
 
-Ví dụ báo cáo đầu ra:
+Example output report:
 
 | Entity reference | Field | Issue | Data owner |
 | --- | --- | --- | --- |
-| `component:default/payments-api` | `spec.owner` | Owner chưa được khai báo | Payments Team |
-| `component:default/storefront` | `spec.system` | System reference không phân giải | Commerce Team |
-| `component:default/daily-sales-aggregation` | Freshness | Snapshot nguồn đã cũ hơn SLA | Data Engineering |
+| `component:default/payments-api` | `spec.owner` | Owner not declared | Payments Team |
+| `component:default/storefront` | `spec.system` | System reference fails to resolve | Commerce Team |
+| `component:default/daily-sales-aggregation` | Freshness | Source snapshot is older than SLA | Data Engineering |
 
-Quality gate nên phân loại lỗi theo mức độ:
+Quality gates should classify errors by severity:
 
-- **Error:** identity trùng, schema sai, owner reference bắt buộc không phân giải hoặc dữ liệu có nguy cơ gây sai hành động.
-- **Warning:** description thiếu, tag chưa theo quy ước hoặc freshness gần chạm SLA.
-- **Info:** thay đổi metadata đã được đồng bộ, entity đã được retire hoặc một trường không áp dụng cho loại entity.
+- **Error:** duplicate identity, invalid schema, unresolved required owner reference, or data risking wrong actions.
+- **Warning:** missing description, non-conforming tags, or freshness approaching SLA.
+- **Info:** metadata change synced, entity retired, or a field inapplicable to the entity type.
 
-Không nên chặn mọi thay đổi chỉ vì một warning. Hãy định nghĩa điều kiện fail rõ ràng theo loại entity và lifecycle.
+Do not block every change over a single warning. Define clear failure conditions by entity type and lifecycle.
 
-## 12. Quy trình đối soát và remediation
+## 12. Reconciliation and Remediation Workflow
 
-Một quy trình vận hành có thể thực hiện theo các bước:
+An operational workflow can follow these steps:
 
 ```mermaid
 flowchart TD
-    A[Chọn source of truth và data owner] --> B[Thu thập snapshot nguồn]
-    B --> C[Đọc snapshot Catalog]
-    C --> D[Chuẩn hóa entity references]
-    D --> E[So sánh field thuộc quyền quản lý]
-    E --> F[Chạy validity / completeness / relations / freshness]
-    F --> G{Có sai lệch?}
-    G -- Không --> H[Lưu kết quả và theo dõi SLA]
-    G -- Có --> I[Phân loại drift và mức độ]
-    I --> J[Giao data owner sửa nguồn chuẩn]
+    A[Select source of truth and data owner] --> B[Collect source snapshot]
+    B --> C[Read Catalog snapshot]
+    C --> D[Normalize entity references]
+    D --> E[Compare fields owned by source]
+    E --> F[Run validity / completeness / relations / freshness]
+    F --> G{Any discrepancies?}
+    G -- No --> H[Record result and track SLA]
+    G -- Yes --> I[Classify drift and severity]
+    I --> J[Assign data owner to fix source of truth]
     J --> K[Ingest / refresh / provider mutation]
-    K --> L[Xác minh Catalog và quan hệ]
+    K --> L[Verify Catalog and relations]
     L --> H
 ```
 
-Chi tiết thực hiện:
+Step-by-step details:
 
-1. **Chốt phạm vi:** chọn các entity kind, namespace và nguồn cần kiểm tra.
-2. **Lấy snapshot:** thu thập dữ liệu từ Git, directory, CMDB hoặc provider và Catalog API tại thời điểm có thể so sánh.
-3. **Chuẩn hóa:** tạo entity reference đầy đủ, chuẩn hóa giá trị theo schema và loại bỏ trường nội bộ/dẫn xuất khỏi phép so sánh.
-4. **Đối chiếu:** so sánh những field mà nguồn đang kiểm tra có quyền sở hữu.
-5. **Chạy quality rules:** kiểm tra validity, uniqueness, completeness, relations, freshness và traceability.
-6. **Phân loại và giao xử lý:** gán lỗi cho data owner, ghi nguồn, thời điểm và hành động cần thực hiện.
-7. **Sửa tại nguồn:** cập nhật descriptor, directory hoặc inventory; không sửa tay bản ghi Catalog như cách chữa gốc.
-8. **Đồng bộ lại:** refresh location, chờ provider chạy hoặc yêu cầu provider phát mutation theo cơ chế tích hợp.
-9. **Xác minh:** đọc lại entity, relations và trạng thái ingestion để bảo đảm sai lệch đã được giải quyết.
+1. **Lock scope:** select entity kinds, namespaces, and sources to check.
+2. **Capture snapshots:** collect data from Git, directory, CMDB, or providers and the Catalog API at comparable timestamps.
+3. **Normalize:** build full entity references, normalize values per schema, and exclude internal/derived fields from comparison.
+4. **Reconcile:** compare fields owned by the source being audited.
+5. **Run quality rules:** check validity, uniqueness, completeness, relations, freshness, and traceability.
+6. **Classify and assign:** assign issues to data owners, recording source, timestamp, and required action.
+7. **Fix at source:** update descriptors, directories, or inventories; do not manually edit Catalog records as a root fix.
+8. **Resync:** refresh locations, wait for provider runs, or trigger provider mutations per integration design.
+9. **Verify:** re-read entities, relations, and ingestion status to confirm discrepancies are resolved.
 
-Với lỗi ảnh hưởng owner hoặc quyền tự phục vụ, nên ưu tiên xử lý trước lỗi mang tính trình bày như thiếu tag. Việc thay đổi owner cần review vì nó có thể ảnh hưởng tới trách nhiệm vận hành và quy trình phê duyệt.
+Prioritize errors affecting owners or self-service permissions over presentational issues like missing tags. Changing an owner requires review as it can impact operational accountability and approval flows.
 
-## 13. Đưa kiểm tra chất lượng vào quy trình phát triển
+## 13. Integrating Quality Checks into the Development Workflow
 
-Không nên chờ tới lúc entity đã được ingest vào production mới phát hiện descriptor sai. Có thể đặt các lớp kiểm tra ở nhiều điểm:
+Do not wait until an entity is ingested into production to discover a broken descriptor. Place checks at multiple points:
 
-| Giai đoạn | Kiểm tra phù hợp | Phản hồi |
+| Stage | Appropriate Check | Feedback |
 | --- | --- | --- |
-| Pull request của repository service | YAML parse, schema, required metadata, type taxonomy, owner format | Comment/check status để tác giả sửa trước merge |
-| Software Template | Bắt buộc owner, type, lifecycle; sinh descriptor theo chuẩn | Người tạo không thể hoàn tất form với metadata thiếu |
-| Catalog ingestion | Entity policy, processor, relation stitching và ingestion errors | Ngăn hoặc đánh dấu dữ liệu không hợp lệ |
-| Scheduled reconciliation | So sánh source snapshot với Catalog, kiểm tra freshness và orphan | Báo cáo drift cho data owner |
-| Platform dashboard | Theo dõi tỷ lệ entity có owner, lỗi ingestion, stale data và orphan | Nhóm platform theo dõi chất lượng theo thời gian |
+| Service repository pull request | YAML parse, schema, required metadata, type taxonomy, owner format | Comment/check status for authors to fix before merge |
+| Software Template | Require owner, type, lifecycle; generate compliant descriptors | Creators cannot submit form with missing metadata |
+| Catalog ingestion | Entity policies, processors, relation stitching, and ingestion errors | Block or flag invalid data |
+| Scheduled reconciliation | Compare source snapshots with Catalog, check freshness and orphans | Drift reports sent to data owners |
+| Platform dashboard | Track % entities with owners, ingestion errors, stale data, and orphans | Platform team tracks quality over time |
 
-Các chỉ số có thể theo dõi:
+Metrics to track:
 
-- Tỷ lệ Component có owner hợp lệ.
-- Tỷ lệ Component có System và lifecycle theo chính sách.
-- Số entity reference không phân giải được.
-- Số entity trùng hoặc orphan cần xử lý.
-- Tuổi của snapshot gần nhất theo source/provider.
-- Thời gian từ khi source thay đổi đến khi Catalog phản ánh thay đổi.
-- Số ingestion errors theo nguồn và kind.
+- Percentage of Components with valid owners.
+- Percentage of Components with System and lifecycle per policy.
+- Count of unresolved entity references.
+- Count of duplicate or orphaned entities awaiting handling.
+- Age of the latest snapshot per source/provider.
+- Latency from source change to Catalog reflection.
+- Ingestion error counts by source and kind.
 
-Chỉ số phải có định nghĩa rõ. Ví dụ, tỷ lệ owner hợp lệ phải đo cả việc field tồn tại lẫn entity owner có thể phân giải, không chỉ đếm chuỗi `spec.owner` không rỗng.
+Metrics must be clearly defined. For example, valid owner rate must measure both field presence and that the owner entity resolves—not merely counting non-empty `spec.owner` strings.
 
-## 14. Checklist và tiêu chí hoàn thành
+## 14. Checklist and Completion Criteria
 
-Trước khi công nhận dữ liệu Catalog đạt chất lượng, hãy xác nhận:
+Before considering Catalog data high quality, confirm:
 
-- [ ] Mỗi loại entity/field có source of truth và data owner được xác định.
-- [ ] Không có nhiều nguồn cùng sở hữu một field mà thiếu quy tắc ưu tiên.
-- [ ] Entity được so sánh bằng reference chuẩn `kind:namespace/name`.
-- [ ] Các field nội bộ hoặc dẫn xuất của Catalog không bị coi là dữ liệu upstream phải đồng bộ ngược.
-- [ ] Descriptor hợp lệ theo schema và taxonomy type/lifecycle của tổ chức.
-- [ ] Entity reference duy nhất; không có duplicate identity không được xử lý.
-- [ ] Owner, System, API, Resource và dependency reference được phân giải.
-- [ ] Entity orphan được điều tra và xử lý theo lifecycle; không xóa hàng loạt thiếu kiểm soát.
-- [ ] Provider dùng full/delta mutations đúng tập entity thuộc quyền sở hữu.
-- [ ] Freshness và thời gian đồng bộ nằm trong SLA theo từng nguồn.
-- [ ] Sai lệch được sửa ở source of truth rồi ingest/refresh và xác minh lại.
-- [ ] Có quality gate ở pull request/template/ingestion và reconciliation định kỳ.
+- [ ] Every entity type/field has a defined source of truth and data owner.
+- [ ] No two sources co-own a single field without precedence rules.
+- [ ] Entities are compared using canonical `kind:namespace/name` references.
+- [ ] Internal or derived Catalog fields are not treated as upstream data requiring reverse sync.
+- [ ] Descriptors conform to schema and the organization's type/lifecycle taxonomy.
+- [ ] Entity references are unique; no unhandled duplicate identities exist.
+- [ ] Owner, System, API, Resource, and dependency references resolve.
+- [ ] Orphaned entities are investigated and handled per lifecycle; no uncontrolled bulk deletions.
+- [ ] Providers use full/delta mutations matching their owned entity sets.
+- [ ] Freshness and sync latency stay within per-source SLAs.
+- [ ] Discrepancies are fixed at the source of truth, then re-ingested/refreshed and re-verified.
+- [ ] Quality gates exist across pull requests/templates/ingestion and scheduled reconciliation.
 
-Người học hoàn thành chủ đề **Vòng đời entity — Đối chiếu Catalog với nguồn chuẩn và kiểm tra chất lượng dữ liệu** khi có thể xác định nguồn chuẩn cho metadata, phân biệt location với entity provider, so sánh entity bằng reference ổn định, phát hiện drift/orphan và xây dựng quy trình remediation có xác minh. Đây là nền tảng để Software Catalog của **DEVOPS_BACKSTAGE** duy trì ownership đáng tin cậy và hỗ trợ hiệu quả Software Templates, TechDocs cùng các tích hợp DevOps.
+Learners complete the topic **Entity Lifecycle — Reconciling the Catalog with Sources of Truth and Checking Data Quality** when they can identify metadata sources of truth, distinguish locations from entity providers, compare entities by stable references, detect drift/orphans, and build a verified remediation workflow. This forms the foundation for **DEVOPS_BACKSTAGE**'s Software Catalog to maintain reliable ownership and effectively power Software Templates, TechDocs, and DevOps integrations.

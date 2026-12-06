@@ -1,44 +1,44 @@
-# AbstractReactiveVaultConfiguration và thành phần cần cung cấp
+# AbstractReactiveVaultConfiguration and Required Components
 
-## 1. Vị trí của AbstractReactiveVaultConfiguration trong Spring Vault
+## 1. Role of AbstractReactiveVaultConfiguration in Spring Vault
 
-Khi ứng dụng Java xử lý HTTP bằng Spring WebFlux hoặc xây dựng pipeline Reactor, việc đọc KV secret, gọi Transit encryption hay thao tác với HashiCorp Vault cần được tích hợp theo cách phù hợp với luồng **reactive**. Thay vì gọi `VaultTemplate` đồng bộ, ứng dụng có thể sử dụng `ReactiveVaultTemplate` thông qua interface `ReactiveVaultOperations`.
+When a Java application handles HTTP with Spring WebFlux or builds Reactor pipelines, reading KV secrets, invoking Transit encryption, or interacting with HashiCorp Vault needs to integrate properly with the **reactive** flow. Instead of calling synchronous `VaultTemplate`, the application can use `ReactiveVaultTemplate` via the `ReactiveVaultOperations` interface.
 
-`AbstractReactiveVaultConfiguration` thuộc package `org.springframework.vault.config` là lớp cấu hình cơ sở của **Spring Vault**, giúp tạo các thành phần hạ tầng cần thiết trong Spring container:
+`AbstractReactiveVaultConfiguration` in package `org.springframework.vault.config` is the base **Spring Vault** configuration class that creates the required infrastructure components inside the Spring container:
 
-- Địa chỉ Vault và những lựa chọn kết nối/TLS.
-- Cơ chế xác thực của workload.
-- HTTP client dùng cho Vault theo hướng reactive.
-- Nguồn cung cấp và quản lý Vault client token.
-- `ReactiveVaultTemplate` để service nghiệp vụ gọi Vault API.
+- Vault address and connection/TLS options.
+- Workload authentication mechanism.
+- Reactive HTTP client for Vault.
+- Source and management of Vault client tokens.
+- `ReactiveVaultTemplate` for business services to call Vault APIs.
 
-Điểm quan trọng: khi **kế thừa `AbstractReactiveVaultConfiguration`**, ứng dụng không phải tự lắp tất cả các thành phần trên từ đầu. Thông thường, **hai phương thức môi trường cần triển khai** được kế thừa từ `AbstractVaultConfiguration` là `vaultEndpoint()` và `clientAuthentication()`. Các bean reactive còn lại được lớp cơ sở cung cấp, trừ khi dự án có yêu cầu tùy biến đặc biệt. <https://docs.spring.io/spring-vault/reference/vault/reactive-template.html>
+Key point: when **extending `AbstractReactiveVaultConfiguration`**, the application does not have to assemble all those components from scratch. Typically, **the two environment methods to implement**, inherited from `AbstractVaultConfiguration`, are `vaultEndpoint()` and `clientAuthentication()`. The remaining reactive beans are provided by the base class unless the project has special customization requirements. <https://docs.spring.io/spring-vault/reference/vault/reactive-template.html>
 
-Chương này tập trung vào **những thành phần cần cung cấp**, cách framework nối chúng với nhau, điều kiện để xác thực không chặn và cách kiểm chứng một cấu hình an toàn. Các thao tác KV, Transit, PKI đều cần Vault token có policy thích hợp; việc dùng API reactive **không tự cấp thêm quyền**.
+This lesson focuses on **what components must be provided**, how the framework wires them together, the requirements for non-blocking authentication, and how to verify a secure configuration. KV, Transit, and PKI operations all require a Vault token with appropriate policies; using the reactive API **does not automatically grant additional permissions**.
 
-### Mục tiêu sau bài học
+### Lesson Objectives
 
-Người học có thể giải thích:
+Learners will be able to explain:
 
-1. Vì sao `AbstractReactiveVaultConfiguration` kế thừa cấu hình Vault đồng bộ nhưng lại tạo được `ReactiveVaultOperations`.
-2. Những giá trị bắt buộc phải cung cấp và bean nào đã được tạo sẵn.
-3. Vì sao `ClientAuthentication` không đồng nghĩa với “login không chặn” và vai trò của `AuthenticationStepsFactory`.
-4. Khi nào cần tùy chỉnh client, session manager, TLS và token lifecycle.
-5. Cách viết một service reactive dùng KV v2 mà không tự đăng nhập cho mỗi request.
+1. Why `AbstractReactiveVaultConfiguration` extends the synchronous Vault configuration yet produces `ReactiveVaultOperations`.
+2. Which values must be supplied and which beans are already created for you.
+3. Why `ClientAuthentication` is not synonymous with "non-blocking login" and the role of `AuthenticationStepsFactory`.
+4. When to customize the client, session manager, TLS, and token lifecycle.
+5. How to write a reactive service using KV v2 without re-authenticating on every request.
 
-## 2. Sơ đồ lắp ghép các thành phần
+## 2. Component Assembly Diagram
 
 ```mermaid
 flowchart TD
     APP["Spring @Configuration<br/>extends AbstractReactiveVaultConfiguration"]
     EP["vaultEndpoint()<br/>VaultEndpoint / provider"]
-    AUTH["clientAuthentication()<br/>TokenAuthentication hoặc AuthenticationStepsFactory"]
+    AUTH["clientAuthentication()<br/>TokenAuthentication or AuthenticationStepsFactory"]
     NET["ClientOptions + SSL + ClientHttpConnector"]
-    CLIENT["Reactive WebClient / ReactiveVaultClient<br/>tùy phiên bản"]
-    SUP["VaultTokenSupplier<br/>AuthenticationStepsOperator khi cần login"]
-    SM["ReactiveSessionManager<br/>quản lý token / renewal"]
+    CLIENT["Reactive WebClient / ReactiveVaultClient<br/>depends on version"]
+    SUP["VaultTokenSupplier<br/>AuthenticationStepsOperator when login is needed"]
+    SM["ReactiveSessionManager<br/>token / renewal management"]
     VT["ReactiveVaultTemplate<br/>ReactiveVaultOperations"]
-    BIZ["Service WebFlux / Reactor"]
+    BIZ["WebFlux / Reactor Service"]
     VAULT["HashiCorp Vault<br/>auth, KV, Transit, PKI"]
 
     APP --> EP
@@ -55,17 +55,17 @@ flowchart TD
     VT --> VAULT
 ```
 
-Phần **ứng dụng cung cấp** nằm ở `vaultEndpoint()` và `clientAuthentication()`, kèm các tùy chọn bảo mật hoặc mạng nếu cần. Phần **framework cung cấp** bao gồm session manager, client reactive và template. Ranh giới này giúp service nghiệp vụ không cầm token, không gọi login endpoint và không biết chi tiết Kubernetes/AppRole/AWS/GCP/Azure authentication.
+The **application-supplied** part lies in `vaultEndpoint()` and `clientAuthentication()`, plus network or security options if needed. The **framework-supplied** part includes the session manager, reactive client, and template. This boundary keeps business services from holding tokens, calling login endpoints, or knowing Kubernetes/AppRole/AWS/GCP/Azure authentication details.
 
-Theo API Spring Vault, `AbstractReactiveVaultConfiguration` vẫn kế thừa `AbstractVaultConfiguration` và có thể cung cấp cả cấu hình imperative lẫn reactive. Chẳng hạn, một `SessionManager` đồng bộ có thể được tạo dưới dạng adapter bọc `ReactiveSessionManager`. Adapter kiểu này có thể phải đợi kết quả token; **không dùng client đồng bộ trên event-loop** chỉ vì cấu hình ban đầu là reactive.
+In the Spring Vault API, `AbstractReactiveVaultConfiguration` still extends `AbstractVaultConfiguration` and can provide both imperative and reactive configuration. For instance, a synchronous `SessionManager` may be created as an adapter wrapping `ReactiveSessionManager`. Such an adapter may have to block waiting for a token; **do not use the synchronous client on the event-loop** just because the initial configuration is reactive.
 
-## 3. Những phương thức bắt buộc phải cung cấp
+## 3. Methods You Must Provide
 
-### 3.1. vaultEndpoint(): địa chỉ server và ngữ cảnh kết nối
+### 3.1. vaultEndpoint(): Server Address and Connection Context
 
-`vaultEndpoint()` trả về một `VaultEndpoint` mô tả Vault server mà client sẽ truy cập. Lớp cơ sở sử dụng thông tin này khi tạo endpoint provider và HTTP client.
+`vaultEndpoint()` returns a `VaultEndpoint` describing the Vault server the client connects to. The base class uses this information when creating the endpoint provider and HTTP client.
 
-Ví dụ trên một môi trường thử nghiệm với Vault URI từ cấu hình triển khai:
+Example for a test environment with the Vault URI from deployment configuration:
 
 ```java
 import java.net.URI;
@@ -93,8 +93,8 @@ public class ReactiveVaultClientConfiguration
 
     @Override
     public ClientAuthentication clientAuthentication() {
-        // Chỉ minh họa token được cấp riêng cho môi trường test;
-        // không dùng root token hoặc token tĩnh dài hạn trong production.
+        // Illustrates a dedicated token issued for a test environment only;
+        // do not use a root token or long-lived static token in production.
         return new TokenAuthentication(
                 requireEnvironment("VAULT_TOKEN"));
     }
@@ -109,55 +109,55 @@ public class ReactiveVaultClientConfiguration
 }
 ```
 
-Ví dụ dùng Java có `String.isBlank()`, phù hợp Java 11 trở lên. Với một bản Spring Vault cụ thể, cần kiểm tra dependency và chữ ký API theo phiên bản. Giá trị `VAULT_URI` phải do deployment cung cấp, chẳng hạn `https://vault.internal.example:8200`. Không bỏ qua TLS certificate verification; chỉ kiểm thử qua HTTPS với CA trust đã cấu hình hoặc chứng chỉ tin cậy phù hợp.
+This example uses Java's `String.isBlank()`, suitable for Java 11+. For a specific Spring Vault release, verify dependencies and API signatures for that version. `VAULT_URI` must be supplied by the deployment, such as `https://vault.internal.example:8200`. Never disable TLS certificate verification; test only over HTTPS with a configured CA truststore or appropriate trusted certificates.
 
-**Đây là cấu hình minh họa hạ tầng, không phải mẫu xác thực production.** `TokenAuthentication` có thể nhận một token sẵn có, nhưng không tự tạo danh tính workload hoặc bảo đảm token được thay mới khi hết TTL. Nếu token do Vault Agent hoặc hệ thống bên ngoài cấp, phải xác định rõ ai quản lý rotation/revocation và client có nhận token mới hay không.
+**This is an infrastructure illustration, not a production authentication pattern.** `TokenAuthentication` can accept an existing token, but it does not establish a workload identity or ensure the token is replaced when its TTL expires. If tokens are issued by Vault Agent or an external system, clearly define who manages rotation/revocation and whether the client picks up the new token.
 
-### 3.2. clientAuthentication(): phương thức cấp danh tính
+### 3.2. clientAuthentication(): Identity Provisioning Method
 
-`clientAuthentication()` trả về một đối tượng `ClientAuthentication`. Trong luồng đồng bộ, đối tượng này có thể thực hiện thao tác login. Nhưng để **`AbstractReactiveVaultConfiguration` tạo được chuỗi xác thực phù hợp reactive**, không phải mọi implementation tùy ý của `ClientAuthentication` đều dùng được.
+`clientAuthentication()` returns a `ClientAuthentication` object. In a synchronous flow, this object can perform a login call. However, for **`AbstractReactiveVaultConfiguration` to build a reactive-compatible authentication chain**, not every arbitrary `ClientAuthentication` implementation can be used.
 
-Mô hình được hỗ trợ trong API Spring Vault:
+Supported models in the Spring Vault API:
 
-- `TokenAuthentication`: trường hợp đặc biệt cho **Vault token có sẵn**; framework có thể tạo nguồn token từ giá trị đã cấp.
-- `ClientAuthentication` đồng thời triển khai `AuthenticationStepsFactory`: mô tả chuỗi đăng nhập dưới dạng `AuthenticationSteps`, để runtime reactive thực thi bằng `AuthenticationStepsOperator`.
-- Một `ClientAuthentication` tùy biến chỉ có phương thức đăng nhập **blocking** mà không hỗ trợ `AuthenticationStepsFactory` có thể **không được lớp cơ sở chấp nhận** khi xây `VaultTokenSupplier`.
+- `TokenAuthentication`: special case for a **pre-existing Vault token**; the framework can create a token supplier from the provided value.
+- `ClientAuthentication` that also implements `AuthenticationStepsFactory`: describes the login sequence as `AuthenticationSteps`, which the reactive runtime executes via `AuthenticationStepsOperator`.
+- A custom `ClientAuthentication` that only provides a **blocking** login method without supporting `AuthenticationStepsFactory` may **not be accepted by the base class** when building `VaultTokenSupplier`.
 
-Điều này không đồng nghĩa mọi bước trong một custom `AuthenticationSteps` luôn hoàn toàn non-blocking. Nếu factory tự đọc file chậm, gọi SDK đồng bộ hoặc thực hiện network I/O trên event-loop, vẫn có thể gây nghẽn. Cần rà soát cả bước lấy bằng chứng workload, ký request, đăng nhập và gia hạn.
+This does not mean every step inside a custom `AuthenticationSteps` is always completely non-blocking. If the factory performs slow file reads, calls a blocking SDK, or executes network I/O on the event-loop, it can still cause stalls. Review the full flow across workload evidence retrieval, request signing, login, and renewal.
 
-### Bảng phân biệt theo khả năng đăng nhập
+### Comparison by Login Capability
 
-| Cách xác thực | Điều cần cung cấp | Vấn đề cần kiểm tra |
+| Authentication method | What to provide | What to check |
 | --- | --- | --- |
-| Token có sẵn | `TokenAuthentication` với token từ nguồn được bảo vệ | TTL, rotation, owner của token; không dùng root token |
-| Kubernetes | Role + service account JWT và authentication implementation tương thích | Token file rotation, auth mount, `AuthenticationStepsFactory` theo phiên bản |
-| AppRole | RoleID/SecretID, đường dẫn auth mount và implementation tương thích | SecretID TTL, số lần dùng, re-auth sau khi token hết hạn |
-| AWS/GCP/Azure | Danh tính cloud, SDK/bằng chứng và auth role đã cấu hình | SDK có thể blocking, refresh cloud credentials, hỗ trợ native reactive |
-| Custom authentication | Có mô tả `AuthenticationSteps` phù hợp hoặc token supplier riêng | Không giả định `ClientAuthentication.login()` có thể chạy trên event-loop |
+| Existing token | `TokenAuthentication` with token from a protected source | TTL, rotation, token owner; never use root token |
+| Kubernetes | Role + service account JWT and compatible auth implementation | Token file rotation, auth mount, `AuthenticationStepsFactory` in your version |
+| AppRole | RoleID/SecretID, auth mount path, and compatible implementation | SecretID TTL, use limits, re-auth after token expiration |
+| AWS/GCP/Azure | Cloud identity, SDK/credentials, and configured auth role | SDK may be blocking, cloud credential refresh, native reactive support |
+| Custom authentication | Suitable `AuthenticationSteps` definition or custom token supplier | Never assume `ClientAuthentication.login()` can run on the event-loop |
 
-Không tự chọn một phương thức xác thực chỉ vì nó có factory. Phải chọn theo danh tính workload thật, ràng buộc role bên Vault, chính sách least privilege và khả năng gia hạn/tái xác thực.
+Do not choose an authentication method solely because it has a factory. Choose based on real workload identity, Vault role constraints, least-privilege policies, and renewal/re-authentication capabilities.
 
-## 4. Các bean mà lớp cơ sở tạo giúp ứng dụng
+## 4. Beans Provided by the Base Class
 
-Ngoài hai phương thức môi trường ở trên, `AbstractReactiveVaultConfiguration` có các hook và bean cấu hình cho phần reactive. Tên và chữ ký chi tiết có thể thay đổi giữa các thế hệ thư viện; đối chiếu với API mà dự án đang dùng.
+Beyond the two environment methods above, `AbstractReactiveVaultConfiguration` provides hooks and configuration beans for the reactive stack. Exact names and signatures may vary across library generations; cross-check with the API version your project uses.
 
-| Thành phần | Nguồn gốc | Vai trò |
+| Component | Origin | Role |
 | --- | --- | --- |
-| `VaultEndpoint` / `VaultEndpointProvider` | Cấu hình do ứng dụng cung cấp và provider kế thừa | Địa chỉ Vault, khả năng lấy endpoint cho request |
-| `reactiveVaultEndpointProvider()` | Lớp cấu hình reactive | Đưa endpoint provider vào phần reactive |
-| `clientAuthentication()` | **Ứng dụng override** | Chỉ ra thông tin và cơ chế đăng nhập |
-| `vaultTokenSupplier()` | Lớp cấu hình reactive | Tạo `VaultTokenSupplier` từ authentication phù hợp |
-| `reactiveSessionManager()` | Bean của lớp cơ sở | Quản lý Vault token trong luồng reactive |
-| `clientHttpConnector()` | Hook protected của lớp cơ sở reactive | Tạo transport và áp dụng các tùy chọn client/TLS |
-| `webClientFactory()` | Bean của lớp cơ sở reactive | Tạo `WebClient` dùng cho request Vault |
-| `reactiveVaultTemplate()` | Bean của lớp cơ sở reactive | Cung cấp `ReactiveVaultTemplate` để thao tác API |
-| `sessionManager()` | Bean adapter kế thừa/override | Cung cấp `SessionManager` kiểu imperative dựa trên phiên reactive |
+| `VaultEndpoint` / `VaultEndpointProvider` | Application-provided config and inherited provider | Vault address and endpoint resolution per request |
+| `reactiveVaultEndpointProvider()` | Reactive configuration class | Exposes the endpoint provider to the reactive stack |
+| `clientAuthentication()` | **Application override** | Specifies credentials and login mechanism |
+| `vaultTokenSupplier()` | Reactive configuration class | Creates `VaultTokenSupplier` from compatible authentication |
+| `reactiveSessionManager()` | Base class bean | Manages the Vault token in reactive flows |
+| `clientHttpConnector()` | Protected hook in reactive base class | Creates transport and applies client/TLS options |
+| `webClientFactory()` | Reactive configuration bean | Creates `WebClient` instances for Vault requests |
+| `reactiveVaultTemplate()` | Reactive configuration bean | Provides `ReactiveVaultTemplate` for API operations |
+| `sessionManager()` | Inherited/overridden adapter bean | Provides imperative `SessionManager` backed by reactive session |
 
-Ở thế hệ Spring Vault **4.1**, lớp cấu hình còn có bean/hook `reactiveVaultClient()` sử dụng API `ReactiveVaultClient`. Ở các phiên bản trước, đường tạo template có thể dựa trực tiếp vào endpoint provider và `ClientHttpConnector`. **Không sao chép đoạn override từ 4.1 vào dự án 3.x** khi chưa đối chiếu Javadoc. <https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html>
+In Spring Vault **4.1**, the configuration class also includes a `reactiveVaultClient()` bean/hook using the `ReactiveVaultClient` API. In earlier versions, template construction may rely directly on the endpoint provider and `ClientHttpConnector`. **Do not copy 4.1 overrides into a 3.x project** without checking the Javadoc. <https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html>
 
-### 4.1. VaultTokenSupplier và AuthenticationStepsOperator
+### 4.1. VaultTokenSupplier and AuthenticationStepsOperator
 
-Chuỗi cấp token đi qua các thành phần:
+The token-provisioning flow traverses these components:
 
 ```mermaid
 sequenceDiagram
@@ -170,43 +170,43 @@ sequenceDiagram
     participant V as HashiCorp Vault
 
     S->>T: read KV v2
-    T->>M: Yêu cầu session token
-    M->>U: Lấy token theo lifecycle
-    alt Token có sẵn và còn dùng được
+    T->>M: Request session token
+    M->>U: Acquire token per lifecycle
+    alt Token available and still valid
         U-->>M: VaultToken
-    else Cần thực hiện login theo AuthenticationSteps
-        U->>A: Thực thi chuỗi bước
+    else Login required via AuthenticationSteps
+        U->>A: Execute step chain
         A->>V: POST auth/.../login
         V-->>A: Client token + TTL/renewable
         A-->>U: Login token
-        U-->>M: Token mới
+        U-->>M: New token
     end
-    M-->>T: Token phiên
-    T->>V: KV request với Vault token
-    V-->>T: Response theo policy
-    T-->>S: Mono kết quả
+    M-->>T: Session token
+    T->>V: KV request with Vault token
+    V-->>T: Response per policy
+    T-->>S: Result Mono
 ```
 
-Sơ đồ là mô hình trách nhiệm, **không khẳng định lớp framework thực hiện lại login cho từng request**. Mục tiêu của session manager là tái sử dụng token theo vòng đời; token renewal và re-auth phụ thuộc vào token metadata, loại xác thực, giới hạn TTL và việc authentication method có thể tạo chứng cứ mới.
+This diagram models responsibilities and **does not imply the framework logs in again on every request**. The session manager's purpose is to reuse tokens across their lifecycle; token renewal and re-auth depend on token metadata, auth type, TTL bounds, and whether the auth method can generate fresh proof.
 
-### 4.2. ReactiveSessionManager và token lifecycle
+### 4.2. ReactiveSessionManager and Token Lifecycle
 
-`ReactiveSessionManager` cung cấp một phương thức bất đồng bộ lấy token (trả về `Mono`). `ReactiveLifecycleAwareSessionManager` là implementation hỗ trợ quản lý token theo lifecycle trong Spring Vault. Nó sử dụng nguồn token cùng task scheduler thích hợp để renew/re-auth khi điều kiện cho phép.
+`ReactiveSessionManager` exposes an asynchronous method to obtain a token (returning `Mono`). `ReactiveLifecycleAwareSessionManager` is the implementation supporting lifecycle-driven token management in Spring Vault. It uses the token supplier along with an appropriate task scheduler to renew or re-authenticate when conditions allow.
 
-Lưu ý:
+Notes:
 
-- **Vault token TTL** là thời hạn phía server; app không thể làm token sống mãi bằng cache một `Mono`.
-- **Renew** gia hạn token hiện tại nếu Vault cho phép; **re-auth** thực hiện đăng nhập mới bằng bằng chứng workload.
-- Nếu AppRole dùng `secret_id_num_uses=1`, SecretID đã dùng không thể mặc nhiên tái sử dụng cho re-auth. Phải có luồng cấp SecretID mới.
-- Kubernetes service account JWT hoặc cloud credentials có thể rotate; authentication implementation cần lấy bằng chứng còn hiệu lực khi login lại.
-- Token bị revoke trước TTL có thể khiến API thất bại. Không retry login vô hạn cho mọi lỗi `403` vì `403` cũng có thể là thiếu policy.
-- Nếu dùng `TokenAuthentication` trỏ tới token tĩnh, framework không thể tự biến cùng token đã bị revoke thành token mới; phải phối hợp nguồn cấp token bên ngoài.
+- **Vault token TTL** is a server-side expiration; the app cannot keep a token alive forever by caching a `Mono`.
+- **Renew** extends the current token if Vault allows; **re-auth** performs a fresh login using workload credentials.
+- If AppRole uses `secret_id_num_uses=1`, an already-used SecretID cannot simply be reused for re-auth. A flow to issue a new SecretID is required.
+- Kubernetes service account JWTs or cloud credentials may rotate; the authentication implementation must fetch valid credentials when re-logging in.
+- A token revoked before its TTL can cause API calls to fail. Do not retry login infinitely on every `403`, as `403` may also indicate a missing policy.
+- If using `TokenAuthentication` pointing to a static token, the framework cannot turn a revoked token into a new one on its own; coordinate with an external token provider.
 
-**Session token không phải dynamic secret lease.** Credentials động từ Database secrets engine hoặc chứng chỉ PKI có vòng đời riêng, cần một chiến lược refresh/rotation khác. Gia hạn token truy cập Vault không đồng nghĩa gia hạn mọi credential mà ứng dụng đang dùng.
+**A session token is not a dynamic secret lease.** Dynamic credentials from the Database secrets engine or PKI certificates have separate lifecycles and require a distinct refresh/rotation strategy. Renewing the Vault access token does not renew every credential the application holds.
 
-## 5. Viết service chỉ phụ thuộc ReactiveVaultOperations
+## 5. Writing a Service Depending Only on ReactiveVaultOperations
 
-Khi đã cấu hình Spring bean, service nên chỉ tiêm `ReactiveVaultOperations`. Ví dụ ứng dụng đọc secret ở **KV v2** mount `kv`, logical path `apps/order-service`. Spring Vault phiên bản hỗ trợ `opsForKeyValue(...)` trong reactive API có thể dùng `ReactiveVaultKeyValueOperations`:
+Once Spring beans are configured, services should inject only `ReactiveVaultOperations`. Example reading a secret at **KV v2** mount `kv`, logical path `apps/order-service`. Spring Vault versions supporting `opsForKeyValue(...)` in the reactive API can use `ReactiveVaultKeyValueOperations`:
 
 ```java
 import java.time.Duration;
@@ -253,169 +253,169 @@ public final class OrderSecretRepository {
 }
 ```
 
-Đoạn này minh họa Java 17 pattern matching, không cố định phiên bản Spring Vault. Với Spring Vault 3.1+ (và các bản tương ứng), reactive KV operations hỗ trợ API chọn backend. Nếu dự án đang dùng phiên bản cũ hơn hoặc API khác, cần đối chiếu Javadoc và có thể dùng phương thức `read` với raw path KV v2.
+This snippet illustrates Java 17 pattern matching rather than a fixed Spring Vault version. In Spring Vault 3.1+ (and corresponding releases), reactive KV operations support the backend selection API. If your project uses an older version or different API, check the Javadoc and use `read` with the raw KV v2 path if needed.
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `"kv"` là **mount name**. `"apps/order-service"` là **logical secret path**.
-- KV v2 HTTP API dùng `kv/data/apps/order-service`, nhưng `opsForKeyValue("kv", KV_2)` tự xử lý route đó.
-- `Mono` chưa thực thi cho tới khi được subscribe bởi runtime/consumer. Không gọi `.block()` bên trong Netty event-loop.
-- `switchIfEmpty` xử lý response không có secret; `map` kiểm tra dữ liệu thiếu hoặc sai kiểu.
-- `timeout(5 giây)` chỉ là ví dụ. Timeout thực tế phải phối hợp với Vault client timeout, retry, network p99 latency và yêu cầu sản phẩm.
-- Không ghi token hoặc giá trị `signingKey` vào log, exception, trace hoặc metric label.
+- `"kv"` is the **mount name**. `"apps/order-service"` is the **logical secret path**.
+- The KV v2 HTTP API uses `kv/data/apps/order-service`, but `opsForKeyValue("kv", KV_2)` handles that routing automatically.
+- `Mono` does not execute until subscribed by the runtime/consumer. Never call `.block()` inside the Netty event-loop.
+- `switchIfEmpty` handles a response with no secret; `map` checks for missing or malformed fields.
+- `timeout(5 seconds)` is only an example. Actual timeouts must align with Vault client timeouts, retries, network p99 latency, and product requirements.
+- Never write the token or `signingKey` value to logs, exceptions, traces, or metric labels.
 
-API `ReactiveVaultTemplate` được thiết kế để tái sử dụng giữa các request; không tạo một template/session manager mới trong mỗi WebFlux handler. Nếu cùng ứng dụng gọi Transit hoặc PKI, service tương ứng sử dụng đúng operations/API của backend và token policy thích hợp, không dùng lại bí mật signing key theo cách không cần thiết.
+`ReactiveVaultTemplate` is designed to be reused across requests; do not create a new template/session manager inside each WebFlux handler. If the same application calls Transit or PKI, the corresponding service uses the appropriate backend operations/API and token policies without unnecessarily reusing a signing key secret.
 
-### 5.1. Dùng path HTTP thô khi cần
+### 5.1. Using Raw HTTP Paths When Needed
 
-Không phải mọi phiên bản đều có mọi abstraction tiện lợi. Khi gọi `ReactiveVaultOperations.read(String)` cho KV v2, path HTTP phải có `data/`:
+Not every version has every convenience abstraction. When calling `ReactiveVaultOperations.read(String)` for KV v2, the HTTP path must include `data/`:
 
 ```java
 Mono<VaultResponse> rawResponse =
         vault.read("kv/data/apps/order-service");
 ```
 
-`vault` trong ví dụ là một bean `ReactiveVaultOperations`. Với raw API, response KV v2 có lớp `data.data`; caller phải xử lý cấu trúc trả về theo HTTP API. Không kết hợp vừa dùng raw path `data/` vừa dùng `opsForKeyValue(..., KV_2)` một cách tùy tiện.
+`vault` in the example is a `ReactiveVaultOperations` bean. With the raw API, the KV v2 response wraps data under `data.data`; the caller must handle the HTTP API structure. Do not arbitrarily mix raw `data/` paths with `opsForKeyValue(..., KV_2)`.
 
-## 6. Gradle dependencies và ranh giới với Spring Cloud Vault
+## 6. Gradle Dependencies and Boundary with Spring Cloud Vault
 
-### 6.1. Spring Vault thuần
+### 6.1. Plain Spring Vault
 
-Để tạo các bean bằng `AbstractReactiveVaultConfiguration`, dự án cần các dependency hỗ trợ Spring Vault core và HTTP client reactive tương thích. Ví dụ khai báo cơ sở:
+To create beans with `AbstractReactiveVaultConfiguration`, the project needs dependencies supporting Spring Vault core and a compatible reactive HTTP client. Basic declaration example:
 
 ```groovy
 dependencies {
     implementation("org.springframework.vault:spring-vault-core")
     implementation("org.springframework:spring-webflux")
 
-    // Reactor là dependency transitively liên quan tới WebFlux;
-    // version phải được quản lý đồng bộ với Spring Framework.
+    // Reactor is a transitive dependency tied to WebFlux;
+    // versions must be managed consistently with Spring Framework.
 }
 ```
 
-Với dự án Spring Boot, nên dùng BOM/dependency management tương thích để quản lý phiên bản Spring Vault, Reactor và Spring WebFlux. Khi tùy biến transport (Reactor Netty, Jetty connector hoặc HTTP client được hỗ trợ), phải bảo đảm dependency **thực sự có trên runtime classpath**, chứ không chỉ ở compile-time. Không giả định bất cứ custom transport nào cũng tương thích với mọi phiên bản.
+For Spring Boot projects, use a compatible BOM/dependency management to align versions of Spring Vault, Reactor, and Spring WebFlux. When customizing transport (Reactor Netty, Jetty connector, or a supported HTTP client), ensure the dependency is **actually present on the runtime classpath**, not just at compile time. Never assume every custom transport is compatible across all versions.
 
-### 6.2. Spring Cloud Vault: tự động cấu hình thay vì kế thừa thủ công
+### 6.2. Spring Cloud Vault: Auto-Configuration Instead of Manual Inheritance
 
-Nếu dự án đã dùng `spring-cloud-starter-vault-config`, Spring Cloud Vault có thể tự tạo hạ tầng Vault cho các chế độ sử dụng tương ứng và tích hợp nguồn cấu hình Spring `Environment`. Khi đó, **không mặc định thêm** một lớp `AbstractReactiveVaultConfiguration` chỉ vì dự án dùng WebFlux: có thể tạo bean trùng tên, hai session manager hoặc các client dùng token khác nhau.
+If the project already uses `spring-cloud-starter-vault-config`, Spring Cloud Vault can create Vault infrastructure automatically for supported modes and integrate with Spring `Environment` property sources. In that case, **do not add** an `AbstractReactiveVaultConfiguration` class by default simply because the project uses WebFlux: you risk duplicate bean names, two session managers, or clients using different tokens.
 
-Các lựa chọn thường gặp:
+Common choices:
 
-| Kiến trúc | Cách cấu hình ưu tiên |
+| Architecture | Preferred configuration approach |
 | --- | --- |
-| Ứng dụng dùng Spring Vault thuần, muốn kiểm soát bean rõ ràng | Kế thừa `AbstractReactiveVaultConfiguration` |
-| Ứng dụng Spring Boot dùng Vault chủ yếu làm nguồn cấu hình | Spring Cloud Vault Config Data/autoconfiguration |
-| Ứng dụng vừa cần PropertySource vừa gọi reactive Vault API | Kiểm tra auto-config beans đã có; bổ sung đúng bean thiếu, tránh chồng session |
-| Hệ thống nhận token từ Vault Agent/sidecar | Xác định token rotation và owner; tạo client theo contract được quản lý |
-| Nhiều Vault clusters/danh tính | Tạo cấu hình/qualifier riêng, tránh dùng một mutable token toàn cục |
+| Plain Spring Vault app wanting explicit bean control | Extend `AbstractReactiveVaultConfiguration` |
+| Spring Boot app using Vault primarily as a config source | Spring Cloud Vault Config Data / auto-configuration |
+| App needing both PropertySource and reactive Vault API calls | Inspect existing auto-configured beans; add only missing beans, avoid overlapping sessions |
+| System receiving tokens from Vault Agent/sidecar | Define token rotation and owner; build client under a managed contract |
+| Multiple Vault clusters/identities | Create separate configs/qualifiers; avoid a single global mutable token |
 
-Không nên bật cả auto-config lẫn custom bean mà không có test xác nhận. Hai client dùng hai role/policy khác nhau có thể làm service đọc KV thành công ở môi trường local nhưng `403` ở production do lấy nhầm bean.
+Never enable both auto-configuration and custom beans without tests verifying the bean graph. Two clients with different roles/policies can cause a service to read KV successfully locally yet fail with `403` in production by picking up the wrong bean.
 
-## 7. Tùy biến HTTP transport, TLS và namespace
+## 7. Customizing HTTP Transport, TLS, and Namespaces
 
-Đa số ứng dụng không cần override `clientHttpConnector()` hay `webClientBuilder(...)`. Nhưng môi trường production có thể cần:
+Most applications do not need to override `clientHttpConnector()` or `webClientBuilder(...)`. However, production environments may require:
 
-- TLS truststore/CA nội bộ và xác minh hostname đúng.
-- Connection timeout, response timeout, connection pool và proxy phù hợp.
-- Vault Enterprise namespace khi sử dụng.
-- Custom WebClient filters để đo HTTP latency **mà không log header nhạy cảm**.
-- Cấu hình endpoint provider cho Vault HA hoặc thay đổi đích phù hợp client library.
-- Custom client SSL/transport do yêu cầu hạ tầng đã được phê duyệt.
+- Internal CA/TLS truststore and strict hostname verification.
+- Appropriate connection timeout, response timeout, connection pool, and proxy settings.
+- Vault Enterprise namespaces when used.
+- Custom WebClient filters to measure HTTP latency **without logging sensitive headers**.
+- Endpoint provider configuration for Vault HA or library-compatible endpoint selection.
+- Approved infrastructure-mandated custom client SSL/transport settings.
 
-Các tùy chọn trên nên được đặt ở tầng hạ tầng dùng bởi bean singleton. Không thay đổi Vault URI hoặc namespace theo input của người dùng cuối và không cho phép service truyền tùy tiện full URI vào client. API có thể gắn token vào request; cho phép full URI không kiểm soát có nguy cơ làm lộ token sang đích không tin cậy.
+Put these options at the infrastructure layer used by the singleton bean. Never alter the Vault URI or namespace from end-user input, and never allow services to pass arbitrary full URIs to the client. Because the API can attach tokens to requests, allowing uncontrolled full URIs risks leaking tokens to untrusted destinations.
 
-### 7.1. Cần chú ý khi override hook
+### 7.1. Considerations When Overriding Hooks
 
-| Hook | Khi cần | Rủi ro nếu tùy biến sai |
+| Hook | When needed | Risk if misconfigured |
 | --- | --- | --- |
-| `clientOptions()` | Timeout, policy HTTP client phù hợp | Timeout không nhất quán, retry storm |
-| `sslConfiguration()` | CA/truststore hoặc mTLS nếu được triển khai | Bỏ kiểm tra chứng chỉ, lỗi handshake |
-| `clientHttpConnector()` | Thay transport theo hạ tầng | Blocking connector hoặc HTTP client không tương thích |
-| `webClientBuilder(...)` | Đăng ký filter/customizer theo phiên bản | Header/token vô tình bị log, lỗi endpoint path |
-| `reactiveVaultEndpointProvider()` | Endpoint động, HA hoặc lựa chọn endpoint riêng | Đổi sang server/namespace không đúng |
-| `reactiveSessionManager()` | Lifecycle token đặc thù cần test riêng | Không renew/re-auth hoặc tạo nhiều token song song |
+| `clientOptions()` | Appropriate timeouts and HTTP client policies | Inconsistent timeouts, retry storms |
+| `sslConfiguration()` | Custom CA/truststore or mTLS if deployed | Disabled cert checks, handshake failures |
+| `clientHttpConnector()` | Swapping transport per infrastructure needs | Blocking connector or incompatible HTTP client |
+| `webClientBuilder(...)` | Registering filters/customizers per version | Accidental header/token logging, broken endpoint path |
+| `reactiveVaultEndpointProvider()` | Dynamic endpoints, HA, or custom endpoint routing | Routing to wrong server or namespace |
+| `reactiveSessionManager()` | Specialized token lifecycle needing dedicated tests | Missing renew/re-auth or multiple parallel tokens |
 
-Chỉ override nếu đã chứng minh default không đáp ứng yêu cầu. Cần xem **chữ ký phương thức** của phiên bản đang dùng và bảo toàn phần cấu hình cần thiết của lớp cơ sở (SSL, client options, token supplier và scheduler).
+Override only after proving the defaults cannot meet requirements. Check the **method signatures** for your library version and preserve essential base-class configuration (SSL, client options, token supplier, and scheduler).
 
-### 7.2. Ví dụ cấu hình không an toàn cần tránh
+### 7.2. Insecure Configurations to Avoid
 
 ```text
-Không làm:
-- tắt TLS certificate verification để “sửa” lỗi kết nối;
-- bật log nguyên WebClient request/response body và X-Vault-Token;
-- cho người dùng cuối truyền bất kỳ URL Vault nào;
-- tạo một ReactiveVaultTemplate mới cho mỗi request;
-- tự cache Vault token vô thời hạn trong Mono.cache();
-- gọi .block() trên Netty event-loop để lấy token.
+Do not:
+- disable TLS certificate verification to "fix" connection errors;
+- log full WebClient request/response bodies and X-Vault-Token;
+- let end users supply arbitrary Vault URLs;
+- instantiate a new ReactiveVaultTemplate for every request;
+- cache Vault tokens indefinitely inside Mono.cache();
+- call .block() on the Netty event-loop to fetch a token.
 ```
 
-Vấn đề non-blocking chỉ giải quyết **mô hình thực thi**; bảo mật vẫn phải dựa vào Vault role, policy, TLS và lifecycle credential.
+Non-blocking only solves the **execution model**; security still rests on Vault roles, policies, TLS, and credential lifecycles.
 
-## 8. Khi authentication không triển khai AuthenticationStepsFactory
+## 8. When Authentication Does Not Implement AuthenticationStepsFactory
 
-Đây là một trong những lỗi dễ nhầm nhất khi xây hạ tầng reactive. Một `ClientAuthentication` tùy biến có thể chạy tốt với `VaultTemplate` đồng bộ, nhưng `AbstractReactiveVaultConfiguration` không thể xây `VaultTokenSupplier` reactive từ nó nếu chỉ biết gọi `login()` đồng bộ.
+This is one of the easiest pitfalls when setting up reactive infrastructure. A custom `ClientAuthentication` may work well with synchronous `VaultTemplate`, yet `AbstractReactiveVaultConfiguration` cannot build a reactive `VaultTokenSupplier` from it if it only implements a synchronous `login()`.
 
-### Triệu chứng và quyết định xử lý
+### Symptoms and Remediation Decisions
 
-| Triệu chứng | Ý nghĩa có thể | Cách xử lý |
+| Symptom | Possible meaning | How to handle |
 | --- | --- | --- |
-| Lỗi dựng bean liên quan `vaultTokenSupplier` | Authentication không phải `TokenAuthentication` và không cung cấp `AuthenticationStepsFactory` | Chọn implementation hỗ trợ steps hoặc thiết kế supplier riêng |
-| SDK cloud chỉ có API blocking | Bước lấy/ký bằng chứng có thể chặn event-loop | Dùng SDK/reactive flow phù hợp hoặc tách blocking boundary |
-| Login thành công rồi KV `403` | Token policy thiếu quyền hoặc path KV v2 sai | Kiểm tra policy `kv/data/...`; không sửa bằng đổi scheduler |
-| Vault auth login `404` | Auth mount/path sai | Sửa đúng mount login, không tự hard-code token admin |
-| Token hết hạn nhưng re-auth thất bại | Identity bootstrap/JWT/SecretID không còn hợp lệ | Thiết kế refresh workload credential trước khi re-auth |
+| Bean creation fails around `vaultTokenSupplier` | Authentication is not `TokenAuthentication` and does not provide `AuthenticationStepsFactory` | Choose an implementation supporting steps or design a custom supplier |
+| Cloud SDK only has blocking APIs | Fetching/signing proof may block the event-loop | Use an SDK/reactive flow or isolate the blocking boundary |
+| Login succeeds then KV returns `403` | Token policy lacks permissions or KV v2 path is wrong | Check policy `kv/data/...`; do not fix by changing schedulers |
+| Vault auth login returns `404` | Wrong auth mount/path | Fix the login mount path; never hardcode an admin token |
+| Token expires and re-auth fails | Bootstrap identity/JWT/SecretID is no longer valid | Design workload credential refresh prior to re-auth |
 
-Có ba hướng giải quyết thực tế:
+There are three practical solutions:
 
-1. **Ưu tiên auth implementation đã hỗ trợ `AuthenticationStepsFactory`** cho đúng method và phiên bản thư viện.
-2. **Đưa việc cấp và xoay vòng token ra Vault Agent hoặc hệ thống issuer**, rồi để ứng dụng dùng token qua cơ chế cập nhật an toàn. Phải xác định ai sở hữu và thu hồi token.
-3. **Giữ Vault client đồng bộ phía hạ tầng và cô lập blocking work** bằng executor/scheduler được giới hạn, thay vì ép custom `ClientAuthentication.login()` vào event-loop. Đây là phương án chuyển tiếp, không biến code cũ thành non-blocking thực sự.
+1. **Prefer an auth implementation that already supports `AuthenticationStepsFactory`** for your auth method and library version.
+2. **Offload token issuance and rotation to Vault Agent or an external issuer**, and have the app consume the token through a safe refresh mechanism. Clarify token ownership and revocation.
+3. **Keep the synchronous Vault client at the infrastructure layer and isolate blocking work** on a bounded executor/scheduler, rather than forcing a custom `ClientAuthentication.login()` onto the event-loop. This is a transitional strategy and does not make legacy code truly non-blocking.
 
-Không sửa lỗi bằng cách tự gọi `.block()` trên event-loop hoặc tạo root token dùng vĩnh viễn. Những cách đó làm mất khả năng mở rộng và gây rủi ro bảo mật.
+Never fix the issue by calling `.block()` on the event-loop or creating an eternal root token. Those approaches destroy scalability and introduce security risks.
 
-## 9. Xử lý lỗi và quan sát trong ứng dụng reactive
+## 9. Error Handling and Observability in Reactive Applications
 
-Trong Reactor, lỗi I/O, token và quyền truy cập thường lan ra như **error signal** thay vì exception được ném trực tiếp ra caller đồng bộ. Vì vậy, service nên thiết kế xử lý lỗi dựa trên loại nguyên nhân.
+In Reactor, I/O, token, and authorization errors usually propagate as **error signals** rather than exceptions thrown synchronously to a caller. Therefore, services should design error handling around root-cause categories.
 
-| Lỗi | Biểu hiện | Chính sách gợi ý |
+| Error | Manifestation | Suggested policy |
 | --- | --- | --- |
-| Vault tạm mất kết nối | Timeout, DNS/TLS error, 5xx | Timeout hữu hạn, retry có backoff trong điều kiện an toàn |
-| Auth method/role sai | Login trả 400/403 | Sửa cấu hình hoặc identity; không retry không giới hạn |
-| Token hết hạn hoặc bị revoke | API bị Vault từ chối | Kiểm tra session manager và re-auth; phân biệt policy denial |
-| KV path thiếu | `Mono.empty()` hoặc lỗi theo API/version | Xử lý thiếu secret rõ ràng, không trả secret rỗng im lặng |
-| Sai KV v1/v2 path | `404` hoặc dữ liệu sai cấu trúc | Kiểm tra mount, `data/` và abstraction |
-| Lỗi đọc dữ liệu/cấu trúc | Thiếu key, sai kiểu | Báo lỗi nghiệp vụ có kiểm soát; không in response có bí mật |
-| Auth provider blocking | Event-loop lag, BlockHound hoặc latency tăng | Đo thread usage và kiểm tra `AuthenticationSteps` |
-| Session renewal lỗi sau TTL | Chỉ lỗi sau một thời gian chạy | Thử token expiry/re-auth, không chỉ test khởi động |
+| Temporary Vault disconnect | Timeout, DNS/TLS error, 5xx | Finite timeout, retry with backoff under safe conditions |
+| Wrong auth method/role | Login returns 400/403 | Fix configuration or identity; do not retry unboundedly |
+| Expired or revoked token | API rejected by Vault | Check session manager and re-auth; distinguish from policy denial |
+| Missing KV path | `Mono.empty()` or API/version-specific error | Handle missing secret explicitly; do not silently return empty secret |
+| Wrong KV v1/v2 path | `404` or malformed structure | Check mount, `data/`, and abstraction |
+| Data/schema parsing error | Missing key, wrong type | Report controlled business error; never print response with secrets |
+| Blocking auth provider | Event-loop lag, BlockHound alerts, or rising latency | Measure thread usage and inspect `AuthenticationSteps` |
+| Session renewal failure after TTL | Fails only after running for some time | Test token expiry/re-auth, not just startup |
 
-### 9.1. Phân biệt retry hợp lý và retry nguy hiểm
+### 9.1. Distinguishing Safe Retries from Dangerous Retries
 
-Đọc KV bằng GET thường có tính đọc, nhưng retry login, ghi secret, cấp chứng chỉ PKI hay phát hành credential mới có thể tạo thêm state. Cần đặt timeout và retry riêng cho từng hoạt động; không dùng một `retryWhen` chung vô hạn cho mọi Publisher. Với Transit encryption, việc retry có thể tạo ciphertext khác dù plaintext không đổi tùy cơ chế và IV, nên cần hiểu yêu cầu nghiệp vụ.
+Reading KV with GET is typically read-only, whereas retrying login, secret writes, PKI issuance, or dynamic credential creation can mutate state. Set timeouts and retries per operation rather than applying a single unbounded `retryWhen` to every Publisher. With Transit encryption, retrying can produce different ciphertexts for the same plaintext depending on the mode and IV, so understand business requirements.
 
-Trong trường hợp token đã hết TTL, auth backend có thể cũng gặp sự cố. Không tiếp tục gửi hàng nghìn login request đồng thời vì nhiều subscriber cùng nhận lỗi. Cần sử dụng session manager/supplier có khả năng hạn chế login trùng và quan sát trạng thái đăng nhập.
+When a token's TTL expires, the auth backend itself may also be degraded. Avoid sending thousands of concurrent login requests when many subscribers fail at once. Use a session manager/supplier that deduplicates concurrent logins and tracks login health.
 
-### 9.2. Giữ thông tin bí mật ngoài telemetry
+### 9.2. Keeping Secrets Out of Telemetry
 
-Chỉ nên đo latency, tỷ lệ thành công/thất bại, số lần login, renew, re-auth, số kết nối và event-loop delay theo nhãn có cardinality thấp. Không đưa `VaultToken`, `X-Vault-Token`, `SecretID`, JWT hoặc KV values vào log/trace/metric label. Cũng cần hạn chế hiển thị tên auth role và path nếu chúng tiết lộ cấu trúc nội bộ.
+Only record latency, success/failure rates, login/renew/re-auth counts, connection counts, and event-loop delay with low-cardinality labels. Never include `VaultToken`, `X-Vault-Token`, `SecretID`, JWTs, or KV values in logs, traces, or metric labels. Also restrict exposing auth role names and paths if they reveal internal topology.
 
-## 10. Kiểm thử cấu hình và vòng đời
+## 10. Testing Configuration and Lifecycle
 
-Một unit test chỉ mock `ReactiveVaultOperations` có thể xác minh logic đọc KV, nhưng **không chứng minh `AbstractReactiveVaultConfiguration` đã dựng đúng bean, TLS và authentication**. Hãy kiểm thử theo từng lớp.
+A unit test that only mocks `ReactiveVaultOperations` verifies KV reading logic, **not that `AbstractReactiveVaultConfiguration` builds beans, TLS, and authentication properly**. Test layer by layer.
 
-### 10.1. Context test
+### 10.1. Context Tests
 
-Khởi chạy Spring test application context với `ReactiveVaultClientConfiguration`, xác minh có thể lấy bean:
+Boot a Spring test application context with `ReactiveVaultClientConfiguration` and verify that you can resolve:
 
 - `ReactiveVaultOperations` / `ReactiveVaultTemplate`.
 - `ReactiveSessionManager`.
-- Endpoint và authentication bean/cấu hình dự kiến.
-- Không có bean session/template trùng do kết hợp thêm auto-configuration.
+- Expected endpoint and authentication bean/configuration.
+- No duplicate session/template beans caused by combining auto-configuration.
 
-Lưu ý `clientAuthentication()` không phải lúc nào cũng được tự động đăng ký thành một bean `ClientAuthentication` độc lập; điều quan trọng là **lớp cấu hình dùng đúng implementation**, không nhất thiết có bean riêng mang tên đó.
+Note that `clientAuthentication()` is not always automatically registered as an independent `ClientAuthentication` bean; what matters is that **the configuration class wires the right implementation**, not necessarily a separate bean of that name.
 
-### 10.2. Dùng StepVerifier cho logic KV
+### 10.2. Using StepVerifier for KV Logic
 
-Với `OrderSecretRepository`:
+For `OrderSecretRepository`:
 
 ```java
 import static org.mockito.Mockito.when;
@@ -443,8 +443,8 @@ class OrderSecretRepositoryLogicTest {
         when(kv.get("apps/order-service"))
                 .thenReturn(Mono.just(response));
 
-        // Khi test lớp xử lý thuần có constructor nhận KV operations,
-        // dùng cùng luồng map/switchIfEmpty như service minh họa.
+        // When testing a pure handler class whose constructor takes KV operations,
+        // apply the same map/switchIfEmpty flow as the sample service.
         Mono<String> result = kv.get("apps/order-service")
                 .map(r -> (String) r.getData().get("signingKey"));
 
@@ -455,64 +455,63 @@ class OrderSecretRepositoryLogicTest {
 }
 ```
 
-Đây là test minh họa cho **hợp đồng Publisher và response data**, chưa gọi constructor `OrderSecretRepository` ở trên. Khi chuyển thành test đầy đủ của service, nên tiêm/mocks `ReactiveVaultOperations` rồi xác nhận hàm `requireSigningKey()`, cả case thiếu path/thiếu key/timeout. Đừng gọi `.block()` trong WebFlux handler để làm test “nhanh hơn”.
+This test demonstrates **Publisher and response data contracts** without invoking the `OrderSecretRepository` constructor above. When writing full service tests, inject/mock `ReactiveVaultOperations` and verify `requireSigningKey()`, including missing path, missing key, and timeout cases. Never call `.block()` in WebFlux handlers to make tests "faster".
 
-`reactor-test` và JUnit/Mockito là **test dependencies**, không nên kéo chúng vào production runtime nếu không cần.
+`reactor-test` and JUnit/Mockito are **test dependencies** and should not be pulled into production runtime unless needed.
 
-### 10.3. Integration test với Vault
+### 10.3. Integration Tests with Vault
 
-Trong môi trường test cô lập (có thể dùng Testcontainers), tạo:
+In an isolated test environment (such as Testcontainers), provision:
 
-1. Một Vault instance có TLS hoặc trust phù hợp test.
-2. KV v2 mount `kv` chứa secret giả tại `apps/order-service`.
-3. Một auth role cho workload thử nghiệm với policy chỉ `read` tại `kv/data/apps/order-service`.
-4. Client cấu hình bằng `AbstractReactiveVaultConfiguration` hoặc cấu hình production tương đương, nhưng lấy identity/secret từ test fixtures an toàn.
-5. Các tình huống đọc thành công, secret không tồn tại, sai path, thiếu quyền, token hết hạn, renew/re-auth và Vault unavailable.
+1. A Vault instance with TLS or test-appropriate trust.
+2. A KV v2 mount `kv` holding dummy secret `apps/order-service`.
+3. An auth role for the test workload with a `read`-only policy on `kv/data/apps/order-service`.
+4. A client configured via `AbstractReactiveVaultConfiguration` or production-equivalent config, sourcing test identities/secrets from safe test fixtures.
+5. Scenarios for successful read, missing secret, wrong path, missing permission, expired token, renew/re-auth, and Vault unavailable.
 
-**Các assertion quan trọng:** đăng nhập không lặp mỗi lần đọc; bean reactive được tái sử dụng; token có policy tối thiểu; response không lộ secret trong error/log; session manager xử lý TTL theo khả năng auth method; khi token được thu hồi, ứng dụng báo lỗi có kiểm soát.
+**Key assertions:** login does not repeat on every read; the reactive bean is reused; the token holds least-privilege policies; error/log responses do not leak secrets; the session manager handles TTL per auth method capabilities; when the token is revoked, the app reports a controlled error.
 
-Nếu kiểm thử một cloud auth cần AWS/GCP/Azure principal thật, mock metadata hoặc stub signer chỉ chứng minh phần client; nó không chứng minh Vault production sẽ chấp nhận cloud identity đó.
+If testing cloud auth that requires a real AWS/GCP/Azure principal, mocking metadata or stubbing the signer only proves the client side; it does not prove production Vault will accept that cloud identity.
 
-### 10.4. Kiểm thử concurrency và backpressure
+### 10.4. Testing Concurrency and Backpressure
 
-Dùng nhiều subscriber đồng thời để phát hiện login storm, thread blocking, network saturation và pool exhaustion. Với auth method cần tương tác cloud SDK, kiểm tra thời gian login trước và sau khi token TTL hết. Nếu framework tạo adapter imperative bọc reactive session manager, không được gọi adapter đó từ Netty event-loop như thể hoàn toàn reactive.
+Run multiple concurrent subscribers to catch login storms, thread blocking, network saturation, and pool exhaustion. For auth methods that interact with cloud SDKs, measure login behavior before and after token TTL expiration. If the framework builds an imperative adapter around the reactive session manager, never call that adapter from the Netty event-loop as if it were purely reactive.
 
-## 11. Lỗi cấu hình thường gặp
+## 11. Common Configuration Mistakes
 
-| Sai sót | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Không override `vaultEndpoint()` | Thiếu endpoint môi trường; không khởi tạo đúng client | Cung cấp URI/endpoint và TLS trust |
-| Không override `clientAuthentication()` | Thiếu nguồn định danh Vault | Chọn auth method và role phù hợp |
-| Custom `ClientAuthentication` không hỗ trợ `AuthenticationStepsFactory` | Không dựng được token supplier reactive | Dùng provider tương thích hoặc thiết kế bridge có kiểm soát |
-| Nhầm bean `VaultOperations` với `ReactiveVaultOperations` | Service WebFlux gọi API đồng bộ trên event-loop | Tiêm interface reactive và dùng `Mono`/`Flux` |
-| Thêm cả Cloud Vault auto-config lẫn cấu hình thủ công | Bean trùng, token/session manager không đồng nhất | Xem bean graph và chọn một nguồn cấu hình chủ đạo |
-| Tắt TLS verification | Có thể bị MITM và lộ Vault token | Cấu hình CA/truststore đúng |
-| Dùng `TokenAuthentication` với token cũ/đã revoke | Đọc Vault thất bại sau TTL hoặc khi rotate | Dùng auth workflow hoặc nguồn token có rotation rõ |
-| Đọc KV v2 bằng raw path thiếu `data/` | `404` hoặc dữ liệu sai | Dùng `opsForKeyValue(mount, KV_2)` |
-| Permission denied sau khi login | Token policy không cho phép path tương ứng | Sửa policy đúng capability, không cấp root |
-| Đặt `block()` trong WebFlux controller | Event-loop bị chặn, latency tăng | Kết hợp Publisher tới response |
-| Tự cache token vô thời hạn | Dùng token quá hạn hoặc đã revoke | Để session manager quản lý lifecycle |
+| Failing to override `vaultEndpoint()` | Missing environment endpoint; client fails to initialize properly | Supply URI/endpoint and TLS trust |
+| Failing to override `clientAuthentication()` | Missing Vault identity source | Choose an appropriate auth method and role |
+| Custom `ClientAuthentication` lacking `AuthenticationStepsFactory` | Cannot construct reactive token supplier | Use a compatible provider or build a controlled bridge |
+| Confusing `VaultOperations` with `ReactiveVaultOperations` | WebFlux service calls blocking API on the event-loop | Inject reactive interface and use `Mono`/`Flux` |
+| Enabling both Cloud Vault auto-config and manual config | Duplicate beans, inconsistent token/session managers | Inspect bean graph and choose one primary config source |
+| Disabling TLS verification | Vulnerable to MITM and Vault token leakage | Configure CA/truststore properly |
+| Using `TokenAuthentication` with old/revoked token | Vault reads fail after TTL or rotation | Use an auth workflow or token source with clear rotation |
+| Reading KV v2 with raw path missing `data/` | `404` or wrong payload | Use `opsForKeyValue(mount, KV_2)` |
+| Permission denied after login | Token policy disallows the target path | Fix policy with exact capabilities; never grant root |
+| Placing `block()` in a WebFlux controller | Event-loop blocked, rising latency | Compose Publishers up to the response |
+| Caching tokens indefinitely | Uses expired or revoked tokens | Let the session manager manage lifecycle |
 
-## 12. Checklist cho cấu hình production
+## 12. Production Configuration Checklist
 
-- Xác định phiên bản **Spring Vault, Spring Framework, Reactor và Spring Cloud Vault**; kiểm tra chữ ký phương thức trên Javadoc của đúng phiên bản.
-- Cung cấp `vaultEndpoint()` với Vault URI hợp lệ; dùng HTTPS và cấu hình TLS trust/namespace theo môi trường.
-- Cung cấp `clientAuthentication()` theo danh tính workload, không hard-code token/SecretID trong source.
-- Với login không dùng token có sẵn, xác minh implementation hỗ trợ **`AuthenticationStepsFactory`** và không gọi blocking SDK trên event-loop.
-- Tái sử dụng `ReactiveVaultOperations`/`ReactiveVaultTemplate` dưới dạng bean ứng dụng, không khởi tạo theo từng request.
-- Để `ReactiveSessionManager`/`VaultTokenSupplier` quản lý token đúng TTL, renew và re-auth; thiết kế refresh identity cho workload.
-- Phân biệt **Vault client token lifecycle** với **lease của dynamic secrets**, PKI certificate validity và Transit key rotation.
-- Chỉ override `clientHttpConnector()`, `webClientBuilder(...)` hoặc session manager khi thật sự cần; giữ đúng timeout, TLS và lifecycle.
-- Không để bean auto-config và bean kế thừa `AbstractReactiveVaultConfiguration` quản lý hai token độc lập ngoài ý muốn.
-- Kiểm thử KV v2 policy, Transit/PKI permissions riêng, role/auth mount, credential expiration, Vault downtime, error signal, concurrency và shutdown.
-- Không tiết lộ token, request header, SecretID hoặc secret value trong log, tracing, metrics và HTTP error.
+- Identify versions of **Spring Vault, Spring Framework, Reactor, and Spring Cloud Vault**; verify method signatures in the exact version's Javadoc.
+- Provide `vaultEndpoint()` with a valid Vault URI; use HTTPS and configure TLS trust/namespace per environment.
+- Provide `clientAuthentication()` using workload identity, never hardcoding tokens/SecretIDs in source code.
+- For logins not using a pre-issued token, verify the implementation supports **`AuthenticationStepsFactory`** and does not call a blocking SDK on the event-loop.
+- Reuse `ReactiveVaultOperations`/`ReactiveVaultTemplate` as an application singleton bean rather than creating one per request.
+- Let `ReactiveSessionManager`/`VaultTokenSupplier` manage tokens according to TTL, renewal, and re-auth; design identity refresh for the workload.
+- Distinguish **Vault client token lifecycle** from **dynamic secret leases**, PKI certificate validity, and Transit key rotation.
+- Override `clientHttpConnector()`, `webClientBuilder(...)`, or session manager only when genuinely necessary; preserve timeouts, TLS, and lifecycle hooks.
+- Never allow auto-configured beans and `AbstractReactiveVaultConfiguration` beans to manage two independent tokens unintentionally.
+- Test KV v2 policies, separate Transit/PKI permissions, role/auth mounts, credential expiration, Vault downtime, error signals, concurrency, and shutdown.
+- Never expose tokens, request headers, SecretIDs, or secret values in logs, traces, metrics, or HTTP errors.
 
-**Ghi nhớ:** Với `AbstractReactiveVaultConfiguration`, ứng dụng thường chỉ cần triển khai **`vaultEndpoint()`** và **`clientAuthentication()`**; Spring Vault cung cấp `ReactiveVaultTemplate`, HTTP client và quản lý token tương ứng. Điều kiện quan trọng nhất là **luồng đăng nhập phải tương thích với reactive token supplier**, không chỉ API đọc KV trả về `Mono`. Kết hợp cấu hình này với TLS, least privilege và kiểm thử vòng đời giúp `ReactiveVaultOperations` vận hành an toàn và ổn định.
+**Takeaway:** With `AbstractReactiveVaultConfiguration`, an application typically only needs to implement **`vaultEndpoint()`** and **`clientAuthentication()`**; Spring Vault supplies `ReactiveVaultTemplate`, the HTTP client, and token management. The critical requirement is that **the login flow must be compatible with the reactive token supplier**, not just that KV read APIs return `Mono`. Combining this setup with TLS, least privilege, and lifecycle testing keeps `ReactiveVaultOperations` safe and reliable.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Vault — Reactive Infrastructure: https://docs.spring.io/spring-vault/reference/vault/reactive-template.html
 - Spring Vault — Authentication Methods/Authentication Steps: https://docs.spring.io/spring-vault/reference/vault/authentication.html
-- Spring Vault — API `AbstractReactiveVaultConfiguration`: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html
-- Spring Vault — API `ReactiveVaultOperations`: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html
-
+- Spring Vault — `AbstractReactiveVaultConfiguration` API: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html
+- Spring Vault — `ReactiveVaultOperations` API: https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html

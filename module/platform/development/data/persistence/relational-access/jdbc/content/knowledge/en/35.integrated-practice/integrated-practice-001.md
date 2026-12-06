@@ -1,38 +1,38 @@
-# Xây dựng DAO khách hàng bằng JDBC thuần
+# Building a Customer DAO with Plain JDBC
 
-Một ứng dụng Java quản lý khách hàng cần thêm hồ sơ mới, tìm theo ID hoặc email, sửa thông tin, phân trang danh sách và xóa khách hàng. Nếu đặt SQL trực tiếp trong controller hay service, các lớp nghiệp vụ sẽ sớm phải xử lý lặp lại việc lấy `Connection`, bind tham số, duyệt `ResultSet` và giải phóng tài nguyên. **DAO (Data Access Object)** giúp gom những chi tiết này sau một hợp đồng rõ ràng.
+A Java application that manages customers needs to add new records, look them up by ID or email, update information, paginate lists, and delete customers. If SQL is placed directly inside controllers or services, business classes will soon have to repeatedly handle acquiring a `Connection`, binding parameters, iterating through a `ResultSet`, and releasing resources. A **DAO (Data Access Object)** consolidates these details behind a clear contract.
 
-Bài thực hành thuộc chương **Thực hành tổng hợp** của module **JDBC**. Ta sẽ xây dựng một **Customer DAO bằng JDBC thuần**, sử dụng `DataSource`, `PreparedStatement`, `ResultSet`, transaction JDBC, `getGeneratedKeys()` và các kiểu Java phù hợp. Không dùng JPA, Hibernate, `JdbcTemplate` hoặc Spring Data Repository: mục tiêu là hiểu đầy đủ những việc một DAO thực sự phải làm.
+This hands-on lab belongs to the **Integrated Practice** chapter of the **JDBC** module. We will build a **Customer DAO with plain JDBC**, using `DataSource`, `PreparedStatement`, `ResultSet`, JDBC transactions, `getGeneratedKeys()`, and appropriate Java types. Without using JPA, Hibernate, `JdbcTemplate`, or Spring Data Repository, the goal is to thoroughly understand everything a DAO actually has to do.
 
-Bài chọn **Java 17+ và PostgreSQL** cho ví dụ có thể chạy trên database thật. Các API chính thuộc `java.sql` và `javax.sql`; cách cấu hình driver, DDL và câu phân trang có một số điểm đặc thù PostgreSQL được chỉ rõ. Không coi một bài lab JDBC là DAO đã sẵn sàng production nếu chưa kiểm thử với schema, driver, pool và yêu cầu nghiệp vụ thực tế.
+The lab chooses **Java 17+ and PostgreSQL** for an example that can run against a real database. The main APIs come from `java.sql` and `javax.sql`; driver configuration, DDL, and pagination queries include several PostgreSQL-specific details that are explicitly pointed out. Do not treat a JDBC lab as a production-ready DAO without testing against the actual schema, driver, pool, and business requirements.
 
-## 1. Yêu cầu bài thực hành và tiêu chí hoàn thành
+## 1. Lab requirements and completion criteria
 
-Giả sử hệ thống quản lý khách hàng có những chức năng:
+Suppose a customer management system has the following features:
 
-1. **Tạo khách hàng:** nhận họ tên, email, số điện thoại có thể thiếu và hạn mức tín dụng; database sinh ID.
-2. **Tìm theo ID:** trả đúng một khách hàng hoặc không có dữ liệu.
-3. **Tìm theo email:** email phải có tính duy nhất, được chuẩn hóa theo quy ước của ứng dụng.
-4. **Phân trang khách hàng đang hoạt động:** trả 0 đến N hàng theo thứ tự ổn định, không đọc toàn bộ bảng.
-5. **Cập nhật:** thay đổi thông tin với kiểm tra phiên bản để tránh ghi đè âm thầm khi có nhiều người sửa.
-6. **Xóa:** trả kết quả có xóa được đúng một khách hàng hay không.
-7. **Thực hành transaction nhiều thao tác:** hai lần tạo khách hàng phải cùng commit hoặc cùng rollback.
-8. **Kiểm thử driver thật:** xác minh dữ liệu NULL, số thập phân, khóa duy nhất, update count và rollback.
+1. **Create a customer:** accepts full name, email, an optional phone number, and credit limit; the database generates the ID.
+2. **Find by ID:** returns a single customer or no data.
+3. **Find by email:** email must be unique and normalized according to application conventions.
+4. **Paginate active customers:** returns 0 to N rows in a stable order without reading the entire table.
+5. **Update:** modifies information with a version check to prevent silent overwrites during concurrent edits.
+6. **Delete:** returns whether a single customer was deleted.
+7. **Multi-operation transaction practice:** two customer creations must commit together or roll back together.
+8. **Real-driver testing:** verifies NULL values, decimals, unique keys, update counts, and rollback.
 
-### Hợp đồng API trước khi viết SQL
+### API contract before writing SQL
 
-| Phương thức | Kiểu trả về | Không có hàng | Tình huống lỗi |
+| Method | Return type | No rows | Error scenarios |
 |---|---|---|---|
-| `create(draft)` | `long` | Không áp dụng | `SQLException` nếu INSERT không thành công/không lấy được ID |
-| `findById(id)` | `Optional<Customer>` | `Optional.empty()` | `SQLException` nếu lỗi JDBC |
-| `findByEmail(email)` | `Optional<Customer>` | `Optional.empty()` | Lỗi JDBC hoặc vi phạm tính duy nhất |
-| `findActivePage(afterId, pageSize)` | `CustomerPage` | `items` rỗng | Lỗi SQL hoặc tham số không hợp lệ |
-| `update(id, expectedVersion, changes, active)` | `boolean` | `false` khi không khớp ID/version | Lỗi JDBC hoặc constraint |
-| `deleteById(id)` | `boolean` | `false` | Lỗi JDBC hoặc ràng buộc khóa ngoại |
+| `create(draft)` | `long` | Not applicable | `SQLException` if INSERT fails / ID cannot be retrieved |
+| `findById(id)` | `Optional<Customer>` | `Optional.empty()` | `SQLException` on JDBC error |
+| `findByEmail(email)` | `Optional<Customer>` | `Optional.empty()` | JDBC error or uniqueness violation |
+| `findActivePage(afterId, pageSize)` | `CustomerPage` | Empty `items` | SQL error or invalid arguments |
+| `update(id, expectedVersion, changes, active)` | `boolean` | `false` when ID/version does not match | JDBC error or constraint violation |
+| `deleteById(id)` | `boolean` | `false` | JDBC error or foreign key constraint |
 
-**Nguyên tắc:** kết quả SQL hợp lệ có 0 hàng **không phải** lỗi truy cập database. Ngược lại, mất kết nối, sai cú pháp, timeout hay vi phạm constraint **không được** biến thành `Optional.empty()` hoặc `false` nếu hợp đồng không nói vậy.
+**Principle:** a valid SQL result with 0 rows is **not** a database access error. Conversely, a lost connection, syntax error, timeout, or constraint violation **must not** be turned into `Optional.empty()` or `false` unless the contract explicitly specifies so.
 
-### Sơ đồ các lớp
+### Class diagram
 
 ```mermaid
 flowchart TD
@@ -44,27 +44,27 @@ flowchart TD
     F --> G["ResultSet"]
     G --> H["Customer mapper"]
     H --> I["Customer record"]
-    J["CustomerOnboardingService"] --> K["Connection duy nhất"]
+    J["CustomerOnboardingService"] --> K["Single Connection"]
     K --> C
 ```
 
-Ở đây `CustomerDao` là hợp đồng truy cập dữ liệu, `JdbcCustomerDao` là triển khai JDBC thuần, còn `CustomerOnboardingService` chịu trách nhiệm transaction khi nghiệp vụ gồm nhiều thao tác.
+Here `CustomerDao` is the data access contract, `JdbcCustomerDao` is the plain JDBC implementation, and `CustomerOnboardingService` is responsible for transactions when a business operation spans multiple actions.
 
-## 2. Chuẩn bị công nghệ và database
+## 2. Technology and database setup
 
-Môi trường tối thiểu:
+Minimum environment:
 
-- JDK 17 trở lên để dùng `record` và Java text blocks trong test.
-- PostgreSQL ở môi trường phát triển/test; ví dụ minh họa có thể dùng PostgreSQL 16.
-- JDBC driver **pgJDBC** trên classpath.
-- Tài khoản database có quyền tạo bảng trong lab hoặc quyền CRUD với schema đã được migration chuẩn bị.
-- Khi chạy kiểm thử: JUnit Jupiter và, nếu muốn database cô lập tự động, Testcontainers + container runtime.
+- JDK 17 or later to use `record` and Java text blocks in tests.
+- PostgreSQL in the development/test environment; the illustrative example can use PostgreSQL 16.
+- The **pgJDBC** JDBC driver on the classpath.
+- A database account with table-creation privileges in the lab or CRUD privileges on a schema prepared by migrations.
+- For running tests: JUnit Jupiter and, if you want an automatically isolated database, Testcontainers + a container runtime.
 
-`java.sql.Connection` và `javax.sql.DataSource` thuộc API Java; **driver PostgreSQL không nằm sẵn trong JDK**. Hãy khai báo dependency runtime/test đúng với hệ thống build đang dùng, chốt version qua dependency management của dự án. Ví dụ bên dưới sử dụng `org.postgresql.ds.PGSimpleDataSource` để chạy standalone, không yêu cầu một connection pool riêng.
+`java.sql.Connection` and `javax.sql.DataSource` belong to the Java API; **the PostgreSQL driver is not built into the JDK**. Declare the runtime/test dependency according to your build system and pin the version via the project's dependency management. The example below uses `org.postgresql.ds.PGSimpleDataSource` to run standalone without requiring a separate connection pool.
 
-### Tạo bảng `customers`
+### Creating the `customers` table
 
-SQL dành cho PostgreSQL:
+SQL for PostgreSQL:
 
 ```sql
 CREATE TABLE customers (
@@ -82,38 +82,38 @@ CREATE TABLE customers (
         CHECK (email = lower(email))
 );
 
--- Tùy workload: hỗ trợ truy vấn danh sách khách hàng active.
+-- Workload-dependent: supports querying active customers.
 CREATE INDEX idx_customers_active_id
     ON customers (id) WHERE active = TRUE;
 ```
 
-Ý nghĩa một số cột:
+Meaning of some columns:
 
-| Cột | Kiểu | Hợp đồng |
+| Column | Type | Contract |
 |---|---|---|
-| `id` | `BIGINT IDENTITY` | ID do database sinh; khóa chính |
-| `full_name` | `VARCHAR(120) NOT NULL` | Họ tên bắt buộc |
-| `email` | `VARCHAR(254) UNIQUE NOT NULL` | Một email chuẩn hóa ứng với tối đa một khách hàng |
-| `phone` | `VARCHAR(32) NULL` | Cho phép SQL NULL |
-| `credit_limit` | `NUMERIC(14,2)` | Dùng `BigDecimal`, không dùng `double` cho tiền |
-| `active` | `BOOLEAN` | Chọn khách hàng đang hoạt động |
-| `version` | `BIGINT` | Tăng lên sau mỗi UPDATE có kiểm tra phiên bản |
-| `created_at` | `TIMESTAMPTZ` | Thời điểm tạo, do DB cấp |
+| `id` | `BIGINT IDENTITY` | Database-generated ID; primary key |
+| `full_name` | `VARCHAR(120) NOT NULL` | Required full name |
+| `email` | `VARCHAR(254) UNIQUE NOT NULL` | One normalized email maps to at most one customer |
+| `phone` | `VARCHAR(32) NULL` | Allows SQL NULL |
+| `credit_limit` | `NUMERIC(14,2)` | Uses `BigDecimal`, never `double` for money |
+| `active` | `BOOLEAN` | Selects active customers |
+| `version` | `BIGINT` | Incremented after every version-checked UPDATE |
+| `created_at` | `TIMESTAMPTZ` | Creation timestamp, assigned by the DB |
 
-Bảng chứa cả ràng buộc ứng dụng và ràng buộc database. Ví dụ, Java chuẩn hóa email thành chữ thường, còn `CHECK(email = lower(email))` giúp chặn một phần trường hợp ghi dữ liệu không qua Java. Đây là quy ước đơn giản cho lab; chính sách email thật có thể cần xét Unicode, tính phân biệt hoa/thường của local-part, collation và dữ liệu legacy.
+The table contains both application-level and database-level constraints. For example, Java normalizes emails to lowercase, while `CHECK(email = lower(email))` helps block some cases where data is written without going through Java. This is a simplified convention for the lab; a real email policy may need to consider Unicode, local-part case sensitivity, collation, and legacy data.
 
-Chỉ mục `idx_customers_active_id` là **giả thuyết tối ưu**, không bắt buộc cho tính đúng đắn. Với bảng nhỏ, PostgreSQL có thể không chọn index này; với production, đánh giá `EXPLAIN` và chi phí cập nhật index trước khi thêm.
+The index `idx_customers_active_id` is an **optimization hypothesis**, not required for correctness. On small tables, PostgreSQL might not choose this index; in production, evaluate `EXPLAIN` and index maintenance cost before adding it.
 
-## 3. Phân biệt model đọc và dữ liệu đầu vào
+## 3. Distinguishing read models from input data
 
-Tạo mới khách hàng **chưa có ID, version hoặc thời điểm tạo**. Do đó không nên yêu cầu caller tự điền những trường do database quản lý.
+A newly created customer **does not yet have an ID, version, or creation timestamp**. Therefore, callers should not be asked to fill in database-managed fields.
 
-Ta định nghĩa hai kiểu:
+We define two types:
 
-- `CustomerDraft`: dữ liệu để tạo hoặc thay đổi thông tin có thể sửa.
-- `Customer`: một hàng khách hàng đầy đủ đã được lưu.
+- `CustomerDraft`: data used to create or update editable fields.
+- `Customer`: a complete persisted customer row.
 
-### 3.1. `CustomerDraft.java` — xác thực sớm
+### 3.1. `CustomerDraft.java` — fail-fast validation
 
 ```java
 import java.math.BigDecimal;
@@ -133,22 +133,22 @@ public record CustomerDraft(
 
         if (creditLimit == null || creditLimit.signum() < 0) {
             throw new IllegalArgumentException(
-                    "creditLimit phải là số không âm");
+                    "creditLimit must be non-negative");
         }
 
         try {
-            // Không được âm thầm làm tròn số tiền của người dùng.
+            // Do not silently round the user's monetary amount.
             creditLimit = creditLimit.setScale(
                     2, RoundingMode.UNNECESSARY);
         } catch (ArithmeticException invalidScale) {
             throw new IllegalArgumentException(
-                    "creditLimit phải có tối đa 2 chữ số thập phân",
+                    "creditLimit must have at most 2 decimal places",
                     invalidScale);
         }
 
         if (creditLimit.precision() > 14) {
             throw new IllegalArgumentException(
-                    "creditLimit vượt NUMERIC(14,2)");
+                    "creditLimit exceeds NUMERIC(14,2)");
         }
     }
 
@@ -157,13 +157,13 @@ public record CustomerDraft(
 
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    name + " không được rỗng");
+                    name + " must not be blank");
         }
 
         String normalized = value.trim();
         if (normalized.length() > maxLength) {
             throw new IllegalArgumentException(
-                    name + " vượt " + maxLength + " ký tự Java");
+                    name + " exceeds " + maxLength + " Java characters");
         }
         return normalized;
     }
@@ -177,7 +177,7 @@ public record CustomerDraft(
                 || normalized.indexOf('@', at + 1) >= 0
                 || normalized.chars().anyMatch(Character::isWhitespace)) {
             throw new IllegalArgumentException(
-                    "Định dạng email không hợp lệ");
+                    "Invalid email format");
         }
 
         return normalized;
@@ -190,16 +190,16 @@ public record CustomerDraft(
 
         String result = phone.trim();
         if (result.length() > 32) {
-            throw new IllegalArgumentException("phone quá dài");
+            throw new IllegalArgumentException("phone is too long");
         }
         return result;
     }
 }
 ```
 
-Các kiểm tra này phục vụ ví dụ học tập, **không phải bộ kiểm tra email theo đầy đủ RFC**. `String.length()` đếm đơn vị UTF-16, còn `VARCHAR(n)` trong PostgreSQL theo độ dài ký tự của DB; với tên chứa ký tự Unicode ngoài BMP, cần kiểm thử chính sách độ dài thực tế. Database vẫn phải là nơi bảo vệ cuối cùng cho `UNIQUE`, `NOT NULL` và kiểu/precision.
+These checks serve the learning example and are **not a full RFC-compliant email validator**. `String.length()` counts UTF-16 code units, whereas PostgreSQL `VARCHAR(n)` measures DB character length; for names containing Unicode characters outside the BMP, test the actual length policy. The database must still serve as the final line of defense for `UNIQUE`, `NOT NULL`, and type/precision constraints.
 
-Ví dụ:
+Example:
 
 ```java
 CustomerDraft draft = new CustomerDraft(
@@ -214,17 +214,17 @@ CustomerDraft draft = new CustomerDraft(
 // draft.creditLimit(): 250000.00
 ```
 
-Không dùng `double` tạo `BigDecimal` từ các phép tính tiền:
+Do not use `double` to construct `BigDecimal` from monetary calculations:
 
 ```java
-// Nên dùng chuỗi khi cần số thập phân chính xác.
+// Prefer strings when exact decimal representation is needed.
 BigDecimal correct = new BigDecimal("120000.50");
 
-// Tránh nếu muốn biểu diễn tiền chính xác:
+// Avoid when representing exact monetary amounts:
 BigDecimal fragile = new BigDecimal(0.1);
 ```
 
-### 3.2. `Customer.java` — hàng đã ánh xạ
+### 3.2. `Customer.java` — mapped row
 
 ```java
 import java.math.BigDecimal;
@@ -244,7 +244,7 @@ public record Customer(
     public Customer {
         if (id <= 0 || version < 0) {
             throw new IllegalArgumentException(
-                    "ID hoặc version không hợp lệ");
+                    "Invalid ID or version");
         }
         Objects.requireNonNull(fullName, "fullName");
         Objects.requireNonNull(email, "email");
@@ -254,9 +254,9 @@ public record Customer(
 }
 ```
 
-Các `record` giúp model dễ đọc và không có setter thay đổi trạng thái tùy tiện. `phone` là `String` có thể bằng `null` vì dữ liệu SQL cho phép NULL. `OffsetDateTime` biểu diễn thời điểm có offset; với PostgreSQL `TIMESTAMPTZ`, điều quan trọng để so sánh giữa các môi trường thường là **`toInstant()`**, không phải giữ nguyên offset ban đầu.
+Using `record` makes models easy to read and prevents arbitrary state mutation via setters. `phone` is a nullable `String` because the SQL schema allows NULL. `OffsetDateTime` represents an instant with an offset; for PostgreSQL `TIMESTAMPTZ`, what matters when comparing across environments is usually **`toInstant()`**, not preserving the original offset.
 
-## 4. Chọn hợp đồng trả về cho DAO
+## 4. Choosing return contracts for the DAO
 
 ### 4.1. `CustomerPage.java`
 
@@ -275,13 +275,13 @@ public record CustomerPage(
 
         if (nextAfterId < 0) {
             throw new IllegalArgumentException(
-                    "nextAfterId không hợp lệ");
+                    "Invalid nextAfterId");
         }
     }
 }
 ```
 
-`items` là danh sách bất biến về cấu trúc; `hasNext` cho biết còn trang kế tiếp **theo trạng thái truy vấn hiện tại**; `nextAfterId` là khóa của khách hàng cuối cùng đã trả về hoặc mốc đầu vào nếu trang không có hàng.
+`items` is a structurally immutable list; `hasNext` indicates whether another page exists **according to the current query state**; `nextAfterId` is the key of the last returned customer or the input cursor if the page has no rows.
 
 ### 4.2. `CustomerDao.java`
 
@@ -301,11 +301,11 @@ public interface CustomerDao {
             throws SQLException;
 
     /**
-     * true: có đúng một hàng được sửa với version kỳ vọng.
-     * false: không có hàng khớp ID và version.
+     * true: exactly one row was updated with the expected version.
+     * false: no row matched the ID and version.
      *
-     * false không phân biệt khách hàng đã bị xóa với
-     * xung đột phiên bản; caller có thể đọc lại để xử lý.
+     * false does not distinguish a deleted customer from
+     * a version conflict; the caller may re-read to handle it.
      */
     boolean update(
             long id, long expectedVersion,
@@ -316,21 +316,21 @@ public interface CustomerDao {
 }
 ```
 
-Ta đã quyết định rõ:
+We made clear decisions:
 
-- **`findById` / `findByEmail` trả `Optional<Customer>`**, không trả `null`.
-- **`findActivePage` trả `CustomerPage` có `items` rỗng**, không trả `null` và không trả `ResultSet` còn mở.
-- **`update` trả `false`** khi `WHERE id = ? AND version = ?` không khớp; để phân biệt không tồn tại và stale version, service có thể đọc lại.
-- **`deleteById` trả `false`** khi không có hàng cần xóa.
-- **`SQLException` phải được giữ riêng**, không được biến thành `Optional.empty()` hoặc `false`.
+- **`findById` / `findByEmail` return `Optional<Customer>`**, never `null`.
+- **`findActivePage` returns a `CustomerPage` with empty `items`**, never `null` and never an open `ResultSet`.
+- **`update` returns `false`** when `WHERE id = ? AND version = ?` matches no rows; to distinguish missing vs. stale version, the service can re-read.
+- **`deleteById` returns `false`** when there is no row to delete.
+- **`SQLException` must remain separate**, never converted into `Optional.empty()` or `false`.
 
-## 5. Triển khai `JdbcCustomerDao` bằng JDBC thuần
+## 5. Implementing `JdbcCustomerDao` with plain JDBC
 
-Lớp triển khai sử dụng constructor injection của `DataSource` để dễ cấu hình và test. Không lưu `Connection` trong field của DAO: connection phải được mượn và đóng trong scope công việc để không bị chia sẻ giữa các request hoặc thread.
+The implementation class uses constructor injection of `DataSource` for easier configuration and testing. Never store a `Connection` in a DAO field: a connection must be borrowed and closed within the scope of work so it is not shared across requests or threads.
 
-Đối với **mỗi method public độc lập**, DAO lấy một connection, thực hiện SQL bằng `PreparedStatement` rồi đóng `ResultSet`, `PreparedStatement` và `Connection` bằng `try-with-resources`. Đối với transaction nhiều bước, ta cung cấp một helper **nhận connection do caller sở hữu** và không đóng nó.
+For **each standalone public method**, the DAO acquires a connection, executes SQL with `PreparedStatement`, and closes `ResultSet`, `PreparedStatement`, and `Connection` via `try-with-resources`. For multi-step transactions, we provide a helper that **accepts a caller-owned connection** and does not close it.
 
-### 5.1. Toàn bộ `JdbcCustomerDao.java`
+### 5.1. Complete `JdbcCustomerDao.java`
 
 ```java
 import javax.sql.DataSource;
@@ -368,8 +368,8 @@ public final class JdbcCustomerDao implements CustomerDao {
     }
 
     /**
-     * Dành cho service đang sở hữu Connection/transaction.
-     * Không đóng connection, không tự commit hoặc rollback.
+     * For a service that owns the Connection/transaction.
+     * Does not close the connection, commit, or roll back.
      */
     long create(Connection connection, CustomerDraft draft)
             throws SQLException {
@@ -392,24 +392,24 @@ public final class JdbcCustomerDao implements CustomerDao {
             int affected = ps.executeUpdate();
             if (affected != 1) {
                 throw new SQLException(
-                        "INSERT customers không tác động đúng 1 hàng");
+                        "INSERT customers did not affect exactly 1 row");
             }
 
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (!keys.next()) {
                     throw new SQLException(
-                            "Driver không trả generated customer ID");
+                            "Driver did not return a generated customer ID");
                 }
 
                 long id = keys.getLong(1);
                 if (keys.wasNull() || id <= 0) {
                     throw new SQLException(
-                            "Generated customer ID không hợp lệ");
+                            "Invalid generated customer ID");
                 }
 
                 if (keys.next()) {
                     throw new SQLException(
-                            "Driver trả nhiều hàng generated keys");
+                            "Driver returned multiple generated key rows");
                 }
 
                 return id;
@@ -472,11 +472,11 @@ public final class JdbcCustomerDao implements CustomerDao {
 
         if (afterId < 0 || pageSize < 1 || pageSize > 100) {
             throw new IllegalArgumentException(
-                    "afterId >= 0 và pageSize thuộc [1,100]");
+                    "afterId >= 0 and pageSize in [1,100]");
         }
 
-        // PostgreSQL LIMIT ?; DBMS khác có thể dùng
-        // FETCH FIRST hoặc cú pháp phân trang riêng.
+        // PostgreSQL LIMIT ?; other DBMSs may use
+        // FETCH FIRST or dialect-specific pagination syntax.
         String sql = "SELECT " + COLUMNS +
                 " FROM customers " +
                 "WHERE active = TRUE AND id > ? " +
@@ -517,7 +517,7 @@ public final class JdbcCustomerDao implements CustomerDao {
         requireId(id);
         if (expectedVersion < 0) {
             throw new IllegalArgumentException(
-                    "expectedVersion không hợp lệ");
+                    "Invalid expectedVersion");
         }
         Objects.requireNonNull(changes, "changes");
 
@@ -578,10 +578,10 @@ public final class JdbcCustomerDao implements CustomerDao {
 
         Customer first = mapCustomer(rs);
 
-        // Phát hiện trường hợp query hứa 0/1 mà trả 2+ hàng.
+        // Detect when a query promising 0/1 row returns 2+ rows.
         if (rs.next()) {
             throw new SQLException(
-                    "Truy vấn vi phạm hợp đồng tối đa một khách hàng");
+                    "Query violated at-most-one customer contract");
         }
 
         return Optional.of(first);
@@ -594,7 +594,7 @@ public final class JdbcCustomerDao implements CustomerDao {
         String name = rs.getString("full_name");
         String email = rs.getString("email");
 
-        // getString trả null cho SQL NULL.
+        // getString returns null for SQL NULL.
         String phone = rs.getString("phone");
 
         BigDecimal creditLimit =
@@ -620,47 +620,47 @@ public final class JdbcCustomerDao implements CustomerDao {
             return true;
         }
         throw new SQLException(
-                operation + " tác động ngoài phạm vi 0/1 hàng: " + count);
+                operation + " affected outside 0/1 row range: " + count);
     }
 
     private static void requireId(long id) {
         if (id <= 0) {
             throw new IllegalArgumentException(
-                    "Customer ID phải dương");
+                    "Customer ID must be positive");
         }
     }
 }
 ```
 
-Những đoạn mã trên là một lớp Java đầy đủ, cùng `Customer`, `CustomerDraft`, `CustomerPage` và `CustomerDao` trong cùng package lab. Nếu dự án sử dụng package, cần đặt các file trong cùng package hoặc import thích hợp. Các giá trị thời gian `OffsetDateTime` yêu cầu driver hỗ trợ typed `ResultSet.getObject(..., OffsetDateTime.class)`; pgJDBC với PostgreSQL `TIMESTAMPTZ` là một đường dùng phù hợp cần test.
+The code above is a complete Java class, alongside `Customer`, `CustomerDraft`, `CustomerPage`, and `CustomerDao` in the same lab package. If your project uses a package, place the files in the same package or add appropriate imports. `OffsetDateTime` values require driver support for typed `ResultSet.getObject(..., OffsetDateTime.class)`; pgJDBC with PostgreSQL `TIMESTAMPTZ` is a suitable combination that should be tested.
 
-### 5.2. Phân tích thao tác INSERT và generated keys
+### 5.2. Analyzing INSERT and generated keys
 
-Phần quan trọng:
+The key part:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
         sql, Statement.RETURN_GENERATED_KEYS)) {
 
-    // Bind các giá trị ? theo đúng thứ tự.
+    // Bind ? values in the exact order.
     int affected = ps.executeUpdate();
 
     try (ResultSet keys = ps.getGeneratedKeys()) {
         if (!keys.next()) {
-            throw new SQLException("Không có generated key");
+            throw new SQLException("No generated key");
         }
         long id = keys.getLong(1);
     }
 }
 ```
 
-`executeUpdate()` trả **số hàng chịu tác động**, **không phải ID**. Vì vậy ta dùng `getGeneratedKeys()`. Không phải driver nào cũng cung cấp generated keys giống nhau, đặc biệt với batch hoặc cấu trúc bảng phức tạp. Trên PostgreSQL có thể dùng cú pháp `INSERT ... RETURNING id` như một lựa chọn đặc thù, nhưng bài dùng API JDBC chuẩn để học cách yêu cầu khóa được sinh.
+`executeUpdate()` returns the **affected row count**, **not the ID**. That is why we use `getGeneratedKeys()`. Not all drivers provide generated keys in the same way, especially with batches or complex table structures. On PostgreSQL you can use `INSERT ... RETURNING id` as a dialect-specific option, but this lab uses the standard JDBC API to practice requesting generated keys.
 
-Mã DAO kỳ vọng cột khóa đầu tiên trong `ResultSet` của `getGeneratedKeys()` là ID do database sinh. Nếu driver/DDL trả nhiều trường khác, cần dùng nhãn cột hoặc danh sách generated columns cụ thể và kiểm thử trên driver đích. **Không lấy kết quả `getGeneratedKeys()` như một giả định không cần kiểm chứng.**
+The DAO code expects the first key column in the `ResultSet` from `getGeneratedKeys()` to be the database-generated ID. If the driver/DDL returns multiple fields, use column labels or an explicit generated-column list and test on the target driver. **Do not treat the `getGeneratedKeys()` result as an untested assumption.**
 
-### 5.3. Tại sao `PreparedStatement` cần thiết?
+### 5.3. Why is `PreparedStatement` necessary?
 
-Ví dụ:
+Example:
 
 ```java
 String sql =
@@ -669,25 +669,25 @@ String sql =
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setString(1, inputEmail);
     try (ResultSet rs = ps.executeQuery()) {
-        // Map các hàng.
+        // Map rows.
     }
 }
 ```
 
-Dùng placeholder `?` để bind **giá trị dữ liệu** thay vì nối một email vào SQL. Chuỗi chứa dấu nháy, dấu chấm phẩy hoặc `' OR 1=1 --` vẫn phải được hiểu là dữ liệu, không phải cú pháp SQL. Placeholder **không thay thế được tên bảng hoặc cột**; khi có identifier động, cần whitelist và quote theo DBMS, không thể bind nó như giá trị thường.
+Use `?` placeholders to bind **data values** instead of concatenating an email into SQL. Strings containing quotes, semicolons, or `' OR 1=1 --` are still interpreted as data, not SQL syntax. Placeholders **cannot replace table or column names**; when identifiers are dynamic, allowlist and quote them according to the DBMS rather than binding them as regular values.
 
-### 5.4. Khác biệt giữa “không có dữ liệu” và SQL NULL
+### 5.4. Difference between “no data” and SQL NULL
 
-- `findById(999)` trả `Optional.empty()` nếu `rs.next()` trả `false`.
-- Nếu `id=1` tồn tại nhưng `phone IS NULL`, phương thức vẫn trả `Optional.of(customer)` và `customer.phone() == null`.
-- `getBigDecimal("credit_limit")` trả số thập phân chính xác theo khả năng driver.
-- Nếu một cột số nguyên **nullable**, `getLong(...)` có thể trả `0` khi SQL NULL; khi đó phải gọi `rs.wasNull()` ngay sau getter để biết giá trị vừa đọc có phải SQL NULL không. Trong schema bài này, `id`/`version` đều NOT NULL nên không cần `wasNull()` riêng.
+- `findById(999)` returns `Optional.empty()` if `rs.next()` returns `false`.
+- If `id=1` exists but `phone IS NULL`, the method still returns `Optional.of(customer)` with `customer.phone() == null`.
+- `getBigDecimal("credit_limit")` returns an exact decimal according to driver capabilities.
+- If an integer column is **nullable**, `getLong(...)` may return `0` on SQL NULL; in that case, call `rs.wasNull()` immediately after the getter to determine whether the value just read was SQL NULL. In this schema, `id`/`version` are NOT NULL, so a separate `wasNull()` check is not needed.
 
-Không biến lỗi đọc cột thành “khách hàng không tồn tại”. `SQLException` phải được chuyển tiếp hoặc dịch sang một ngoại lệ hạ tầng có nguyên nhân gốc.
+Do not turn column-reading failures into “customer not found.” `SQLException` must be propagated or translated into an infrastructure exception preserving the root cause.
 
-## 6. Kết nối ứng dụng với PostgreSQL qua `DataSource`
+## 6. Connecting the application to PostgreSQL via `DataSource`
 
-`DataSource` là điểm mở rộng tự nhiên cho việc cấu hình connection và thay bằng pool sau này. Ví dụ standalone dùng pgJDBC:
+`DataSource` is the natural extension point for configuring connections and later swapping in a pool. Standalone example using pgJDBC:
 
 ```java
 import javax.sql.DataSource;
@@ -712,24 +712,24 @@ public final class CustomerDataSources {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu biến môi trường " + key);
+                    "Missing environment variable " + key);
         }
         return value;
     }
 }
 ```
 
-Ví dụ giá trị `JDBC_URL` trỏ vào database lab:
+Example `JDBC_URL` pointing to the lab database:
 
 ```text
 jdbc:postgresql://localhost:5432/customer_lab
 ```
 
-Trong lab, tạo user với quyền đúng phạm vi và cung cấp biến môi trường ở công cụ chạy chương trình. **Không ghi password thật trực tiếp vào source code, commit vào repository, in ra log hoặc đưa lên màn hình chẩn đoán.**
+In the lab, create a user with scoped privileges and pass environment variables in your runner configuration. **Never hardcode real passwords in source code, commit them to a repository, print them to logs, or display them on diagnostic screens.**
 
-`PGSimpleDataSource` là triển khai `DataSource` phía driver, **không phải connection pool**. Khi thay bằng HikariCP hoặc pool khác, `JdbcCustomerDao` không cần sửa nếu hợp đồng `DataSource` và trạng thái connection vẫn đúng. Việc cấu hình pool, reset transaction state và limit connection nằm ngoài lớp DAO.
+`PGSimpleDataSource` is a driver-provided `DataSource` implementation, **not a connection pool**. When replaced with HikariCP or another pool, `JdbcCustomerDao` does not need to change as long as the `DataSource` contract and connection state behavior remain intact. Pool configuration, transaction state resets, and connection limits live outside the DAO layer.
 
-### Chạy thử từ một lớp `Main`
+### Running a test from a `Main` class
 
 ```java
 import javax.sql.DataSource;
@@ -764,31 +764,31 @@ public final class CustomerDemo {
 }
 ```
 
-Chương trình chỉ hoạt động khi **schema đã được tạo và pgJDBC được đặt trên classpath**. Nó không tự tạo bảng để tránh vô tình thực hiện DDL mỗi khi ứng dụng chạy. Trong dự án thật, dùng migration có version để quản lý schema và một user vận hành không nhất thiết có quyền tạo/xóa bảng.
+This program only works when **the schema has been created and pgJDBC is on the classpath**. It does not create tables automatically so it does not accidentally execute DDL every time the application starts. In real projects, use versioned migrations to manage schemas, and the runtime database user does not necessarily have privileges to create/drop tables.
 
-## 7. Cập nhật có kiểm tra phiên bản (optimistic concurrency)
+## 7. Version-checked updates (optimistic concurrency)
 
-Nếu hai người cùng mở hồ sơ khách hàng version 4:
+If two people open the same customer record at version 4:
 
 ```text
-Người A đọc Customer(id=10, version=4)
-Người B đọc Customer(id=10, version=4)
+Person A reads Customer(id=10, version=4)
+Person B reads Customer(id=10, version=4)
 
-A cập nhật với WHERE id=10 AND version=4
-  -> 1 hàng; DB tăng version lên 5.
+A updates with WHERE id=10 AND version=4
+  -> 1 row; DB increments version to 5.
 
-B cập nhật với WHERE id=10 AND version=4
-  -> 0 hàng; không ghi đè bản sửa của A.
+B updates with WHERE id=10 AND version=4
+  -> 0 rows; does not overwrite A's edit.
 ```
 
-Đây là cách tránh một số tình huống **lost update** ở tầng DAO. Không nên viết:
+This prevents several kinds of **lost updates** at the DAO layer. Avoid writing:
 
 ```sql
 UPDATE customers SET full_name = ?
 WHERE id = ?;
 ```
 
-nếu nghiệp vụ cần phát hiện xung đột khi người dùng đã đọc bản cũ. DAO của bài sử dụng:
+if the business logic needs to detect conflicts when a user has read stale data. The DAO in this lab uses:
 
 ```sql
 UPDATE customers
@@ -801,9 +801,9 @@ SET full_name = ?,
 WHERE id = ? AND version = ?;
 ```
 
-Nếu số hàng thay đổi là `1`, cập nhật thành công. Nếu bằng `0`, có thể là **ID không tồn tại** hoặc **version không còn khớp**. Hợp đồng `boolean` không phân biệt hai nguyên nhân; tầng service có thể đọc lại `findById` hoặc dùng kết quả giàu thông tin hơn, tùy yêu cầu.
+If the updated row count is `1`, the update succeeded. If it is `0`, either **the ID does not exist** or **the version no longer matches**. The `boolean` contract does not distinguish the two causes; the service layer can re-read via `findById` or return a richer result type depending on requirements.
 
-Ví dụ:
+Example:
 
 ```java
 Customer original = customers.findById(id).orElseThrow();
@@ -822,17 +822,17 @@ boolean updated = customers.update(
 
 if (!updated) {
     System.out.println(
-            "Không tồn tại hoặc có người khác đã sửa bản ghi");
+            "Record does not exist or was modified by someone else");
 }
 ```
 
-Code này có `CustomerDao customers` và `long id` lấy từ ví dụ trước. **Sau UPDATE thành công, object `original` vẫn là snapshot cũ**; cần đọc lại nếu muốn giá trị `version` mới. Cột `version` tăng trong cùng câu UPDATE giúp phép kiểm tra và ghi diễn ra nguyên tử ở DB.
+In this snippet, `CustomerDao customers` and `long id` come from the previous example. **After a successful UPDATE, the `original` object is still the old snapshot**; re-read if you need the new `version` value. Incrementing `version` inside the same UPDATE statement makes the check and write atomic in the DB.
 
-Khi xảy ra lỗi `UNIQUE(email)`, database ném `SQLException`; DAO không tự coi nó là `false`. Với PostgreSQL, một unique violation thường có SQLSTATE `23505`, nhưng mã lỗi và thông điệp của các DBMS khác có thể khác. Chính sách trả lỗi cho người dùng nên được xây ở service/API, không hard-code status HTTP trong DAO.
+When a `UNIQUE(email)` error occurs, the database throws `SQLException`; the DAO does not silently turn it into `false`. With PostgreSQL, a unique violation typically has SQLSTATE `23505`, though error codes and messages vary across DBMSs. User-facing error mapping policies should live in the service/API layer, not hardcoding HTTP statuses inside the DAO.
 
-## 8. Phân trang bằng keyset thay vì tải toàn bộ bảng
+## 8. Keyset pagination instead of loading the entire table
 
-Giả sử ứng dụng cần hiển thị mỗi lần 20 khách hàng đang hoạt động. Query:
+Suppose the application needs to display 20 active customers at a time. Query:
 
 ```sql
 SELECT id, full_name, email, phone, credit_limit,
@@ -843,9 +843,9 @@ ORDER BY id ASC
 LIMIT ?;
 ```
 
-Repository luôn bind `pageSize + 1` hàng: một hàng dư dùng để xác định `hasNext` mà không chạy thêm `COUNT(*)`. Chỉ `pageSize` hàng đầu được trả trong `items`; `nextAfterId` lấy từ ID cuối của trang.
+The repository always binds `pageSize + 1` rows: the extra row determines `hasNext` without running an extra `COUNT(*)`. Only the first `pageSize` rows are returned in `items`; `nextAfterId` is taken from the last ID on the page.
 
-Ví dụ lặp qua các trang:
+Example iterating across pages:
 
 ```java
 long cursor = 0L;
@@ -866,29 +866,29 @@ while (true) {
 }
 ```
 
-Đây là ví dụ minh họa cách phân trang, **không khuyến khích một request HTTP tự động lặp hết mọi trang lớn**. Phân trang nên có điểm dừng rõ ràng theo yêu cầu UI hoặc API.
+This is an illustration of pagination, **not a recommendation for a single HTTP request to automatically loop through all large pages**. Pagination should have clear stopping bounds based on UI or API requirements.
 
-### Các giới hạn cần hiểu
+### Limitations to understand
 
-- `ORDER BY id` bắt buộc để mốc `afterId` có ý nghĩa và thứ tự ổn định.
-- `LIMIT ?` là cú pháp PostgreSQL; DBMS khác có thể dùng `FETCH FIRST` hoặc cơ chế riêng.
-- Nếu dữ liệu bị thêm/xóa/chuyển `active` giữa hai request, các trang không phải một snapshot bất biến; keyset pagination có tính chất nhất quán khác với đọc trong một transaction snapshot duy nhất.
-- Nếu UI muốn sắp theo `created_at` hoặc `full_name`, phải thiết kế cursor chứa **khóa sắp xếp tương ứng cộng tie-breaker ID**, không tái sử dụng mù `afterId`.
-- Chỉ mục có thể tăng tốc, nhưng thêm index cần dựa trên `EXPLAIN` và workload, không dựa vào số lượng dòng của code Java.
+- `ORDER BY id` is required so the `afterId` cursor is meaningful and order is deterministic.
+- `LIMIT ?` is PostgreSQL syntax; other DBMSs may use `FETCH FIRST` or another mechanism.
+- If rows are inserted, deleted, or toggled `active` between requests, pages do not form an immutable snapshot; keyset pagination has different consistency characteristics from reading inside a single snapshot transaction.
+- If the UI sorts by `created_at` or `full_name`, design a cursor containing the **corresponding sort key plus a tie-breaker ID**, rather than blindly reusing `afterId`.
+- Indexes can speed up queries, but adding indexes should be driven by `EXPLAIN` and workload rather than Java code volume.
 
-Không nên gọi `Statement.setMaxRows(20)` rồi giả định nó có cùng kế hoạch với truy vấn phân trang ở database. `setFetchSize(...)` cũng là một gợi ý fetch, **không phải cơ chế giới hạn tổng số hàng trả về**.
+Do not call `Statement.setMaxRows(20)` assuming it produces the same database execution plan as SQL pagination. `setFetchSize(...)` is also a fetch hint, **not a cap on total returned rows**.
 
-## 9. Xóa vật lý hay ngừng kích hoạt khách hàng?
+## 9. Physical delete or customer deactivation?
 
-Bài lab dùng:
+The lab uses:
 
 ```sql
 DELETE FROM customers WHERE id = ?;
 ```
 
-DAO trả `true` khi một hàng đã bị xóa; `false` khi không có hàng khớp. Đây là **hard delete**. Trong ứng dụng có lịch sử giao dịch hoặc yêu cầu kiểm toán, xóa vật lý có thể không phù hợp, vì các bảng khác có thể tham chiếu khách hàng và dữ liệu thường cần được giữ.
+The DAO returns `true` when one row was deleted and `false` when no row matched. This is a **hard delete**. In applications with transaction history or audit requirements, physical deletion may be inappropriate because other tables reference the customer and data often must be retained.
 
-Một lựa chọn là **soft delete/deactivation**:
+One alternative is **soft delete / deactivation**:
 
 ```sql
 UPDATE customers
@@ -899,27 +899,27 @@ WHERE id = ?
   AND active = TRUE;
 ```
 
-Với cách này, `findActivePage` tự loại những khách hàng đã ngừng hoạt động. Nếu thay đổi thiết kế, cần nói rõ hợp đồng method tên `deleteById`; có thể dùng `deactivate(...)` thay vì để caller tưởng đã xóa dữ liệu vĩnh viễn.
+With this approach, `findActivePage` naturally excludes deactivated customers. If you change the design, make the method contract clear rather than naming it `deleteById`; consider `deactivate(...)` instead of letting callers assume data was permanently removed.
 
-Ngay cả với hard delete, foreign key có thể chặn lệnh xóa và driver trả `SQLException`. Không bắt mọi lỗi xóa rồi trả `false`; làm vậy sẽ che một vi phạm tính toàn vẹn dữ liệu.
+Even with hard delete, foreign keys can block deletion and cause the driver to throw `SQLException`. Do not catch all delete errors and return `false`; doing so masks a data integrity violation.
 
-## 10. Transaction nhiều bước: service sở hữu `Connection`
+## 10. Multi-step transactions: the service owns the `Connection`
 
-Các method public trong `JdbcCustomerDao` **mỗi lần tự lấy một connection**. Với hoạt động CRUD độc lập và `DataSource` cấu hình auto-commit đúng mong đợi, điều đó hợp lý.
+Public methods in `JdbcCustomerDao` **each acquire their own connection**. For standalone CRUD operations with a `DataSource` configured for expected auto-commit behavior, this is appropriate.
 
-Nhưng nếu muốn **tạo hai khách hàng như một đơn vị nguyên tử**, không nên gọi:
+However, if you want to **create two customers as a single atomic unit**, do not call:
 
 ```java
-// Không bảo đảm nguyên tử trên cùng transaction:
+// Does not guarantee atomicity in the same transaction:
 long firstId = dao.create(first);
 long secondId = dao.create(second);
 ```
 
-Mỗi lời gọi trên có thể mở **connection khác nhau và tự commit**. Nếu lần hai bị lỗi email trùng, lần một có thể đã được xác nhận.
+Each call may open **a different connection and auto-commit independently**. If the second call fails due to a duplicate email, the first may already have been committed.
 
-### `CustomerOnboardingService.java` — một transaction cho hai INSERT
+### `CustomerOnboardingService.java` — one transaction for two INSERTs
 
-Ta đã cung cấp overload `JdbcCustomerDao.create(Connection, CustomerDraft)` có phạm vi package-private để service ở **cùng package** có thể tái sử dụng connection đang sở hữu.
+We provided a package-private `JdbcCustomerDao.create(Connection, CustomerDraft)` overload so a service in the **same package** can reuse the connection it owns.
 
 ```java
 import javax.sql.DataSource;
@@ -948,7 +948,7 @@ public final class CustomerOnboardingService {
         Objects.requireNonNull(second, "second");
 
         try (Connection connection = dataSource.getConnection()) {
-            // Service sở hữu Connection và biên transaction.
+            // Service owns the Connection and transaction boundary.
             connection.setAutoCommit(false);
 
             try {
@@ -971,57 +971,57 @@ public final class CustomerOnboardingService {
 }
 ```
 
-**Quyền sở hữu tài nguyên:**
+**Resource ownership:**
 
-- `CustomerOnboardingService` mở và đóng `Connection`, quyết định `commit()` hoặc `rollback()`.
-- `JdbcCustomerDao.create(connection, ...)` chỉ đóng `PreparedStatement` và generated-key `ResultSet` mà nó tạo; **không đóng `Connection` của service** và không tự commit.
-- Cả hai `INSERT` chạy trên **một connection**, do đó cùng một local JDBC transaction.
-- `try-with-resources` ở service trả connection về driver/pool khi xong.
+- `CustomerOnboardingService` opens and closes the `Connection`, and decides whether to `commit()` or `rollback()`.
+- `JdbcCustomerDao.create(connection, ...)` only closes the `PreparedStatement` and generated-key `ResultSet` it creates; **it does not close the service's `Connection`** and does not commit.
+- Both `INSERT`s run on **one connection**, hence in the same local JDBC transaction.
+- `try-with-resources` in the service returns the connection to the driver/pool when finished.
 
-Nếu lần INSERT thứ hai vi phạm `UNIQUE(email)`, PostgreSQL đánh dấu transaction bị lỗi; service rollback hủy cả lần INSERT thứ nhất. **Không cần rollback riêng từng statement**.
+If the second INSERT violates `UNIQUE(email)`, PostgreSQL marks the transaction as failed; the service's rollback cancels the first INSERT as well. **There is no need to roll back statements individually.**
 
-### Nếu `commit()` hoặc `rollback()` thất bại
+### If `commit()` or `rollback()` fails
 
-Một lỗi mạng tại thời điểm `commit()` có thể khiến phía Java **không biết chắc database đã commit hay chưa**. Lệnh rollback trong `catch` chỉ là cố gắng dọn trạng thái và không chứng minh commit đã thất bại về mặt nghiệp vụ. Trong hệ thống quan trọng, dùng mã tác vụ/idempotency key và truy vấn đối soát trước khi tự retry tạo dữ liệu.
+A network error at `commit()` time can leave Java **unsure whether the database actually committed**. Calling rollback in the `catch` block is only an attempt to clean up state and does not prove the commit failed from a business standpoint. In critical systems, use a request/idempotency key and a reconciliation query before automatically retrying data creation.
 
-Nếu `rollback()` cũng thất bại, connection có thể không còn an toàn để tái sử dụng. Pool và driver cần có cơ chế phát hiện/loại bỏ connection hỏng; DAO không nên gọi `setAutoCommit(true)` vô điều kiện sau rollback thất bại vì chuyển từ false sang true trên transaction còn tồn tại có thể **commit ngoài ý muốn**.
+If `rollback()` also fails, the connection may no longer be safe for reuse. The pool and driver need mechanisms to detect/evict broken connections; the DAO must not unconditionally call `setAutoCommit(true)` after a failed rollback because switching from false to true on an active transaction can **commit unintentionally**.
 
-Ở ví dụ service trên, kết nối được đóng sau khi kết thúc scope, không được giữ để chạy thêm nghiệp vụ. Trong ứng dụng dùng transaction manager của Spring/JTA, cần để manager sở hữu transaction thay vì tự thay đổi `autoCommit` hoặc `commit` trong DAO.
+In the service example above, the connection is closed after the scope ends and is not kept around for more business logic. In applications using a Spring/JTA transaction manager, let the manager own the transaction instead of manually changing `autoCommit` or calling `commit` inside a DAO.
 
-## 11. Các lỗi thường gặp khi xây DAO JDBC thuần
+## 11. Common mistakes when building a plain JDBC DAO
 
-| Sai lầm | Hậu quả | Cách thiết kế đúng |
+| Mistake | Consequence | Proper design |
 |---|---|---|
-| Nối email vào SQL bằng dấu nháy | SQL injection và lỗi escaping | `PreparedStatement` + bind `?` |
-| Trả `null` khi không có hàng | Caller dễ `NullPointerException` | `Optional.empty()` cho truy vấn 0/1 |
-| Catch `SQLException` rồi trả danh sách rỗng | Che sự cố DB thành “không có khách hàng” | Propagate/dịch lỗi hạ tầng có cause |
-| Không đóng `ResultSet` hoặc `PreparedStatement` | Rò rỉ cursor và tài nguyên DB | `try-with-resources` |
-| Lưu `Connection` ở field của singleton DAO | Trộn transaction giữa request/thread | Giữ `DataSource`, lấy connection theo scope |
-| Mở connection mới cho mỗi bước của transaction tổng hợp | Không bảo đảm rollback cùng nhau | Một connection do service sở hữu |
-| Gọi `commit()` trong mỗi method DAO con | Phá vỡ tính nguyên tử nghiệp vụ | Chuyển trách nhiệm transaction lên service |
-| Dùng `double` cho tiền | Sai số nhị phân | `BigDecimal` + `NUMERIC/DECIMAL` |
-| Không kiểm tra `getGeneratedKeys()` | Không phát hiện driver không trả ID | Kiểm tra `keys.next()`, validate ID |
-| Giả định update count là ID | Sai hợp đồng JDBC | `executeUpdate()` là số hàng tác động |
-| Không phân biệt SQL NULL và số 0 | Sai mô hình nullable primitive | `wasNull()` ngay sau getter nếu cần |
-| UPDATE không có version | Dễ ghi đè sửa đổi đồng thời | Optimistic locking hoặc chiến lược khác |
-| Dùng `SELECT *` trong mapper cố định | Dễ kéo cột thừa và phụ thuộc thứ tự | Chọn cột rõ ràng, đọc theo label |
-| Dùng `ORDER BY` mặc định của DB | Trang thay đổi khó dự đoán | Sắp xếp tường minh và tie-breaker |
-| Không giới hạn pageSize | Một request có thể tải quá nhiều hàng | Validate và dùng phân trang |
-| Đặt auto-commit true để “dọn” transaction lỗi | Có thể commit dữ liệu đang bỏ dở | Rollback đúng trước, không reuse khi chưa rõ |
-| Trộn JDBC URL/driver ở nhiều nơi | Khó test, khó đổi pool | Inject `DataSource` |
+| Concatenating email into SQL with quotes | SQL injection and escaping bugs | `PreparedStatement` + `?` binding |
+| Returning `null` when no row exists | Callers prone to `NullPointerException` | `Optional.empty()` for 0/1 queries |
+| Catching `SQLException` and returning an empty list | Hides DB outages as “no customers” | Propagate or translate infrastructure errors with cause |
+| Not closing `ResultSet` or `PreparedStatement` | Cursor and DB resource leaks | `try-with-resources` |
+| Storing `Connection` in a singleton DAO field | Mixes transactions across requests/threads | Hold `DataSource`, borrow connection per scope |
+| Opening a new connection per step in a composite transaction | Cannot guarantee atomic rollback | Single connection owned by the service |
+| Calling `commit()` inside each sub-DAO method | Breaks business atomicity | Move transaction responsibility up to the service |
+| Using `double` for money | Binary floating-point rounding errors | `BigDecimal` + `NUMERIC/DECIMAL` |
+| Not validating `getGeneratedKeys()` | Fails to detect driver returning no ID | Check `keys.next()` and validate ID |
+| Assuming update count is the ID | Violates JDBC contract | `executeUpdate()` returns affected row count |
+| Not distinguishing SQL NULL from 0 | Corrupts nullable primitive models | Call `wasNull()` immediately after getter when needed |
+| UPDATE without version | Prone to overwriting concurrent edits | Optimistic locking or alternative strategy |
+| Using `SELECT *` in a fixed mapper | Pulls extra columns and depends on column order | Select explicit columns, read by label |
+| Relying on default DB ordering | Unpredictable page shifts | Explicit ordering and tie-breaker |
+| Not bounding `pageSize` | One request can load too many rows | Validate bounds and paginate |
+| Setting auto-commit true to “clean up” a failed transaction | Can commit half-finished data | Roll back properly first; do not reuse when state is unknown |
+| Scattering JDBC URL/driver setup in many places | Hard to test, hard to switch pools | Inject `DataSource` |
 
-## 12. Kiểm thử DAO trên PostgreSQL thật
+## 12. Testing the DAO against real PostgreSQL
 
-Unit test mapper thuần có ích, nhưng không chứng minh **SQL, schema, driver, generated keys và rollback** hoạt động đúng. Vì vậy, DAO nên có integration test với DBMS mục tiêu.
+Unit tests for pure mappers are useful, but they do not prove that **SQL, schema, driver, generated keys, and rollback** work properly. Therefore, a DAO should have integration tests against the target DBMS.
 
-Để chạy ví dụ này cần các test dependencies:
+To run this example you need test dependencies:
 
 - JUnit Jupiter.
-- Testcontainers PostgreSQL và JUnit Jupiter integration.
+- Testcontainers PostgreSQL and JUnit Jupiter integration.
 - pgJDBC.
-- Container runtime khả dụng và image PostgreSQL đã chọn.
+- An available container runtime and the chosen PostgreSQL image.
 
-Các version nên được chốt từ dependency management dự án; ví dụ dùng image `postgres:16-alpine` để minh họa, không khẳng định đây là image thích hợp cho mọi production system.
+Versions should be pinned via the project's dependency management; the example uses `postgres:16-alpine` for illustration, without claiming this image suits every production system.
 
 ### 12.1. `JdbcCustomerDaoIT.java`
 
@@ -1151,10 +1151,10 @@ class JdbcCustomerDaoIT {
                 draft("An Moi", "an@example.test", "0123456"),
                 true));
 
-        // Dùng version cũ cho lần sửa sau.
+        // Use stale version for the subsequent update.
         assertFalse(dao.update(
                 id, before.version(),
-                draft("Ghi De", "an@example.test", null),
+                draft("Overwrite", "an@example.test", null),
                 true));
 
         Customer after = dao.findById(id).orElseThrow();
@@ -1219,173 +1219,173 @@ class JdbcCustomerDaoIT {
 }
 ```
 
-**Lưu ý tổ chức test:** lớp này khởi động một PostgreSQL container cho cả lớp, tạo bảng một lần rồi `TRUNCATE` trước mỗi test. Khi chạy test song song hoặc chia sẻ database với nhiều suite, cần **schema/container độc lập** thay vì để các test cùng xóa bảng. Dự án thật nên chạy migration giống production, không duy trì hai phiên bản DDL khác nhau lâu dài.
+**Test organization note:** this class starts one PostgreSQL container for the entire class, creates the table once, and `TRUNCATE`s before each test. When running tests in parallel or sharing a database across multiple suites, use **independent schemas/containers** instead of having tests wipe the table concurrently. Real projects should run production-like migrations rather than maintaining two separate DDL versions long-term.
 
-Các assertion trực tiếp trên dữ liệu sau rollback đặc biệt có giá trị: chúng kiểm tra hành vi thật của transaction, không chỉ `verify(connection).rollback()` trên một mock. Trong môi trường có transaction manager/framework test tự rollback, phải tổ chức test sao cho không vô tình che lỗi transaction của service.
+Direct assertions on post-rollback database state are especially valuable: they verify real transaction behavior rather than merely `verify(connection).rollback()` on a mock. In environments where a test framework's transaction manager auto-rolls back tests, organize tests so they do not accidentally mask service transaction bugs.
 
-### 12.2. Những trường hợp bổ sung nên kiểm thử
+### 12.2. Additional cases worth testing
 
-| Trường hợp | Mục đích |
+| Case | Purpose |
 |---|---|
-| Email chứa `' OR 1=1 --` | Xác minh query bind coi payload là dữ liệu, không thay cấu trúc SQL |
-| `creditLimit = 0.00` và giá trị gần giới hạn | Xác minh precision/scale và constraint |
-| Credit limit âm hoặc hơn 2 chữ số lẻ | Validation Java/DB không làm tròn âm thầm |
-| Phone null và phone có Unicode | Phân biệt SQL NULL và giá trị thật |
-| Truy vấn `findActivePage` không có hàng | Trả `items` rỗng, `hasNext=false` |
-| Cập nhật cùng version bởi 2 luồng | Chỉ một UPDATE phù hợp được xác nhận |
-| DELETE có foreign key tham chiếu | DB báo lỗi thay vì DAO trả `false` |
-| Connection bị mất giữa truy vấn | DAO báo `SQLException` và đóng tài nguyên |
-| Generated keys thiếu/bất thường | DAO phát hiện, không trả ID giả |
-| Pool connection được tái sử dụng | Không rò rỉ trạng thái auto-commit, schema hoặc transaction |
-| Kết quả commit chưa rõ | Không retry tạo khách hàng trùng mà thiếu đối soát |
+| Email containing `' OR 1=1 --` | Verify parameter binding treats payload as data without altering SQL structure |
+| `creditLimit = 0.00` and near-limit values | Verify precision/scale and constraints |
+| Negative credit limit or >2 decimal places | Java/DB validation does not silently round |
+| Null phone and Unicode phone | Distinguish SQL NULL from actual values |
+| `findActivePage` query returning no rows | Returns empty `items`, `hasNext=false` |
+| Two threads updating the same version | Only one matching UPDATE is committed |
+| DELETE with referencing foreign key | DB reports an error instead of DAO returning `false` |
+| Connection lost mid-query | DAO throws `SQLException` and closes resources |
+| Missing/unexpected generated keys | DAO detects it and does not return a fake ID |
+| Pooled connection reused | No leaked auto-commit, schema, or transaction state |
+| Ambiguous commit outcome | Does not blindly retry creating duplicate customers without reconciliation |
 
-Không nhất thiết mọi trường hợp cần một test unit riêng, nhưng các khác biệt **do driver/DBMS quyết định** phải được kiểm chứng ở ít nhất một integration suite trên công nghệ sẽ triển khai.
+Not every case requires a separate unit test, but **driver/DBMS-dependent differences** must be verified in at least one integration suite on the target technology stack.
 
-## 13. Phân biệt unit test mapper và integration test DAO
+## 13. Distinguishing mapper unit tests from DAO integration tests
 
-Để định vị lỗi nhanh, hãy phân chia:
+To pinpoint defects quickly, split your tests:
 
-| Loại test | Có database thật? | Kiểm tra được điều gì? |
+| Test type | Real database? | What does it verify? |
 |---|---|---|
-| Unit test `CustomerDraft` | Không | Chuẩn hóa tên/email, phone, `BigDecimal` và validation |
-| Unit test mapper với `ResultSet` giả | Không | Chọn tên cột, logic null, constructor |
-| Integration test `JdbcCustomerDao` | Có | SQL thực, bind parameter, generated key, result mapping, constraint |
-| Integration test transaction | Có | Hai câu lệnh cùng commit hoặc rollback, isolation/connection |
-| Integration test với pool thật | Có, dùng pool | Borrow/return, trạng thái phiên, timeout và connection failure |
+| `CustomerDraft` unit test | No | Name/email normalization, phone, `BigDecimal`, and validation |
+| Mapper unit test with mock `ResultSet` | No | Column name selection, null logic, constructor |
+| `JdbcCustomerDao` integration test | Yes | Real SQL, parameter binding, generated keys, result mapping, constraints |
+| Transaction integration test | Yes | Two statements committing or rolling back together, isolation/connection |
+| Real-pool integration test | Yes, with pool | Borrow/return, session state, timeouts, and connection failures |
 
-Một mock `PreparedStatement` có thể trả `executeUpdate()==1` vì test cấu hình nó như vậy; kết quả đó **không chứng minh** SQL thật có đúng cú pháp PostgreSQL hay bảng có khóa duy nhất. Ngược lại, integration test mỗi lần khởi động container để kiểm tra `CustomerDraft.normalizeEmail(...)` là quá tốn chi phí. Dùng mỗi loại test đúng nhiệm vụ.
+A mocked `PreparedStatement` can return `executeUpdate()==1` simply because the test stubbed it that way; that result **does not prove** the real SQL uses valid PostgreSQL syntax or that the table enforces unique keys. Conversely, spinning up a container for every integration test just to check `CustomerDraft.normalizeEmail(...)` is unnecessarily expensive. Use each test type for its proper role.
 
-## 14. Quản lý tài nguyên và hiệu năng cơ bản
+## 14. Resource management and basic performance
 
-### 14.1. Vì sao dùng `try-with-resources`?
+### 14.1. Why use `try-with-resources`?
 
-`Connection`, `Statement`, `PreparedStatement` và `ResultSet` là tài nguyên có vòng đời. Khi xử lý lỗi SQL mà không đóng, pool có thể cạn connection và database có thể giữ cursor/transaction lâu.
+`Connection`, `Statement`, `PreparedStatement`, and `ResultSet` are lifecycle-managed resources. Failing to close them on SQL error paths can exhaust the connection pool and keep database cursors/transactions open.
 
-Mẫu chuẩn ở method độc lập:
+Standard pattern in a standalone method:
 
 ```java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement ps = connection.prepareStatement(sql)) {
 
-    // Bind tham số và thực thi.
+    // Bind parameters and execute.
 
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Ánh xạ thành object Java ngay trong scope.
+            // Map to Java objects while inside scope.
         }
     }
 }
 ```
 
-Khi service sở hữu connection cho transaction nhiều bước, DAO **không đóng connection được truyền vào**; nó chỉ đóng statement và result set do chính DAO tạo. Phải phân biệt **quyền sở hữu connection** với việc chỉ được phép sử dụng nó.
+When a service owns the connection for a multi-step transaction, the DAO **must not close the passed-in connection**; it only closes the statements and result sets it creates itself. Distinguish **connection ownership** from merely borrowing it for use.
 
-### 14.2. Pool không sửa SQL chậm
+### 14.2. A pool does not fix slow SQL
 
-Một pool có thể giảm thời gian mở kết nối vật lý, nhưng SQL không có chỉ mục phù hợp vẫn có thể tốn hàng giây. Đo riêng:
+A pool reduces the overhead of opening physical connections, yet unindexed SQL can still take seconds. Measure separately:
 
-- Thời gian `DataSource.getConnection()`.
-- Thời gian `executeQuery()/executeUpdate()`.
-- Thời gian duyệt `rs.next()` và ánh xạ.
-- Thời gian transaction đến `commit()/rollback()`.
-- Số hàng đọc/trả và số lần query bị gọi.
+- `DataSource.getConnection()` duration.
+- `executeQuery()/executeUpdate()` duration.
+- `rs.next()` traversal and mapping duration.
+- Total transaction duration up to `commit()/rollback()`.
+- Number of rows read/returned and number of queries executed.
 
-Cần xem `EXPLAIN`, số hàng thực và lock wait trên DB khi có truy vấn chậm. Đừng tự tăng pool size nếu nhiều connection đang bị block bởi một transaction giữ khóa lâu.
+Inspect `EXPLAIN`, actual row counts, and DB lock waits when queries are slow. Do not blindly increase pool size if connections are blocked by a long-running lock-holding transaction.
 
-### 14.3. `SELECT` cột cụ thể, không dùng `SELECT *` mặc định
+### 14.3. Select explicit columns instead of defaulting to `SELECT *`
 
-`JdbcCustomerDao.COLUMNS` liệt kê rõ các cột cần cho `Customer`. Điều này giúp tránh trả thêm BLOB/cột nhạy cảm mà model không dùng và giảm phụ thuộc vào thứ tự cột. Khi schema thêm cột mới, mapper chỉ thay đổi khi model cần dữ liệu ấy.
+`JdbcCustomerDao.COLUMNS` explicitly lists the columns needed for `Customer`. This avoids fetching unused BLOBs or sensitive columns and reduces fragility from column ordering. When the schema adds a new column, the mapper only changes if the model needs that data.
 
-### 14.4. Batch và khối lượng lớn
+### 14.4. Batching and high volumes
 
-Nếu nhập hàng nghìn khách hàng, gọi `create(...)` liên tiếp với connection độc lập có thể tốn round trip và thiếu tính nguyên tử. Có thể xây một phương thức batch:
+If importing thousands of customers, calling `create(...)` sequentially with independent connections incurs round-trip overhead and lacks atomicity. You can build a batch method:
 
-1. Mượn một connection và `setAutoCommit(false)`.
-2. Tạo một `PreparedStatement` và bind từng `CustomerDraft`.
-3. Gọi `addBatch()` cho mỗi bản ghi.
-4. Gọi `executeBatch()` theo chunk.
-5. Kiểm tra `BatchUpdateException`/update counts và generated keys theo driver.
-6. `commit()` nếu tất cả hợp lệ; `rollback()` khi thất bại.
+1. Acquire one connection and call `setAutoCommit(false)`.
+2. Create one `PreparedStatement` and bind each `CustomerDraft`.
+3. Call `addBatch()` for each record.
+4. Call `executeBatch()` in chunks.
+5. Inspect `BatchUpdateException`/update counts and generated keys according to the driver.
+6. `commit()` if all succeed; `rollback()` on failure.
 
-Không mặc định generated keys của batch có đủ hoặc đúng thứ tự giống insert từng hàng. PostgreSQL JDBC và các driver khác có đặc điểm riêng; cần integration test khi mở rộng DAO sang batch.
+Do not assume batch generated keys are complete or ordered identically to single-row inserts. PostgreSQL JDBC and other drivers have specific behaviors; write integration tests when extending a DAO to batching.
 
-## 15. Không biến DAO thành tầng nghiệp vụ
+## 15. Do not turn the DAO into a business layer
 
-DAO chịu trách nhiệm **ánh xạ dữ liệu và thực thi truy vấn**. Những quyết định như khách hàng có được cấp tín dụng hay không, được xóa vì lý do pháp lý hay không, hoặc có gửi email chào mừng không nên bị nhét vào một method SQL.
+A DAO is responsible for **data mapping and query execution**. Decisions such as whether a customer qualifies for credit, whether deletion is legally allowed, or whether to send a welcome email do not belong inside a SQL method.
 
-Một phân tách phù hợp:
+A clean separation:
 
 ```text
 Controller / CLI
       |
       v
 CustomerService
-  - validation nghiệp vụ
-  - quyền truy cập
-  - quyết định transaction
-  - xử lý xung đột phiên bản
+  - business validation
+  - access control
+  - transaction decisions
+  - version conflict handling
       |
       v
 CustomerDao
-  - câu SQL tham số hóa
-  - ánh xạ ResultSet
-  - CRUD và số hàng tác động
+  - parameterized SQL
+  - ResultSet mapping
+  - CRUD and affected row counts
       |
       v
 DataSource / JDBC driver / PostgreSQL
 ```
 
-Không có nghĩa DAO được bỏ qua validation input. DAO vẫn nên từ chối ID âm, pageSize nguy hiểm và object null để tránh gửi những lệnh vô nghĩa đến DB. Nhưng **chính sách nghiệp vụ** và **cách phản hồi HTTP/UI** thuộc tầng cao hơn.
+This does not mean the DAO skips input validation. The DAO should still reject negative IDs, dangerous `pageSize` values, and null objects to avoid sending nonsensical statements to the DB. However, **business policy** and **HTTP/UI responses** belong in higher layers.
 
-Với ứng dụng nhiều tenant, chỉ thêm `tenant_id` vào bảng và WHERE nếu đã thiết kế nhất quán ở toàn bộ DAO, cùng ràng buộc/phân quyền DB. Không trông chờ một filter ở UI bảo vệ dữ liệu khi DAO vẫn cho phép tìm bằng ID của tenant khác.
+In multi-tenant applications, only add `tenant_id` to tables and `WHERE` clauses if it is designed consistently across all DAOs alongside DB constraints/permissions. Do not rely on UI filters to protect data when the DAO still permits lookups by another tenant's ID.
 
-## 16. Checklist nghiệm thu bài thực hành
+## 16. Lab acceptance checklist
 
-Hãy đánh dấu khi đã chạy được trên database thử nghiệm:
+Check off each item once verified on your test database:
 
-- [ ] Schema `customers` được tạo bằng migration hoặc DDL lab; driver kết nối thành công.
-- [ ] DAO dùng `DataSource` inject qua constructor, không giữ `Connection` ở field.
-- [ ] Tất cả giá trị đầu vào SQL được bind bằng `PreparedStatement`.
-- [ ] `create` dùng `executeUpdate()` và kiểm tra `getGeneratedKeys()` trả ID hợp lệ.
-- [ ] `findById` và `findByEmail` phân biệt 0 hàng với 1 hàng và không trả `null`.
-- [ ] `phone = SQL NULL` được ánh xạ thành Java `null` nhưng khách hàng vẫn tồn tại.
-- [ ] `BigDecimal` giữ giá trị số chính xác, không dùng `double` làm biểu diễn tiền.
-- [ ] `update` có `WHERE id=? AND version=?` và tăng version khi sửa thành công.
-- [ ] `findActivePage` giới hạn pageSize, dùng thứ tự rõ ràng và xác định `hasNext`.
-- [ ] `deleteById` trả `false` khi ID không tồn tại và báo lỗi riêng khi SQL thất bại.
-- [ ] Mọi statement/result set/connection được đóng đúng quyền sở hữu.
-- [ ] Hai câu INSERT trong onboarding dùng cùng `Connection`, rollback cùng nhau khi câu thứ hai lỗi.
-- [ ] Integration test xác minh CRUD, unique email, page rỗng, stale version và transaction trên driver thật.
-- [ ] Không dùng thông tin xác thực hard-code hay SQL text đã nội suy dữ liệu nhạy cảm trong log.
+- [ ] The `customers` schema is created via migration or lab DDL; the driver connects successfully.
+- [ ] The DAO receives `DataSource` via constructor injection and holds no `Connection` field.
+- [ ] All SQL input values are bound with `PreparedStatement`.
+- [ ] `create` uses `executeUpdate()` and verifies `getGeneratedKeys()` returns a valid ID.
+- [ ] `findById` and `findByEmail` distinguish 0 rows from 1 row and never return `null`.
+- [ ] `phone = SQL NULL` maps to Java `null` while the customer row still exists.
+- [ ] `BigDecimal` preserves exact numeric values without using `double` for money.
+- [ ] `update` uses `WHERE id=? AND version=?` and increments version on success.
+- [ ] `findActivePage` bounds `pageSize`, uses deterministic ordering, and computes `hasNext`.
+- [ ] `deleteById` returns `false` when the ID does not exist and propagates errors on SQL failure.
+- [ ] Every statement, result set, and connection is closed according to ownership.
+- [ ] Both INSERTs during onboarding share the same `Connection` and roll back together if the second fails.
+- [ ] Integration tests verify CRUD, unique email, empty pages, stale versions, and transactions on a real driver.
+- [ ] No hardcoded credentials or SQL text with interpolated sensitive data appear in logs.
 
-## 17. Bài tập mở rộng
+## 17. Extension exercises
 
-**Bài 1 — Tìm kiếm theo tên:** viết `searchByNamePrefix(String prefix, int limit)` có xử lý đúng dấu `%` và `_` của `LIKE`. Phân biệt tìm theo *tiền tố literal* và cho phép người dùng chủ ý nhập wildcard; dùng `PreparedStatement` để bind pattern.
+**Exercise 1 — Search by name:** implement `searchByNamePrefix(String prefix, int limit)` properly escaping `%` and `_` in `LIKE`. Distinguish *literal prefix* search from intentionally allowing user wildcards; use `PreparedStatement` to bind the pattern.
 
-**Bài 2 — Soft delete:** thay `deleteById` bằng `deactivate(id, expectedVersion)`. Chứng minh khách hàng không còn xuất hiện trong `findActivePage` nhưng vẫn có thể được đọc bởi một API quản trị phù hợp.
+**Exercise 2 — Soft delete:** replace `deleteById` with `deactivate(id, expectedVersion)`. Prove that deactivated customers no longer appear in `findActivePage` but can still be read via an appropriate administrative API.
 
-**Bài 3 — Kết quả cập nhật giàu thông tin:** thay `boolean update(...)` bằng loại kết quả phân biệt `UPDATED`, `NOT_FOUND` và `VERSION_CONFLICT`. Cân nhắc race condition khi đọc kiểm tra sau một UPDATE 0 hàng.
+**Exercise 3 — Richer update results:** replace `boolean update(...)` with a result type distinguishing `UPDATED`, `NOT_FOUND`, and `VERSION_CONFLICT`. Consider race conditions when performing a follow-up read after a 0-row UPDATE.
 
-**Bài 4 — Kiểm tra transaction:** thêm một lỗi cố tình xảy ra giữa hai thao tác cập nhật trên **cùng connection**, dùng connection khác xác minh rollback thực sự hủy toàn bộ thay đổi.
+**Exercise 4 — Transaction verification:** inject an intentional failure between two updates on the **same connection**, and use a different connection to verify that rollback truly undoes all changes.
 
-**Bài 5 — Batch import:** nhập 500 khách hàng bằng `addBatch()/executeBatch()` theo chunk, quản lý transaction và thử trường hợp email trùng. Phân tích tính nguyên tử khi driver báo `BatchUpdateException`.
+**Exercise 5 — Batch import:** import 500 customers using `addBatch()/executeBatch()` in chunks, manage the transaction, and test a duplicate email case. Analyze atomicity when the driver throws `BatchUpdateException`.
 
-**Bài 6 — Quan sát truy vấn:** đo thời gian lấy connection, thực thi SQL và ánh xạ result set. Dùng `EXPLAIN` so sánh kế hoạch phân trang có/không có partial index trong PostgreSQL khi bảng đủ lớn.
+**Exercise 6 — Query observability:** measure connection acquisition, SQL execution, and result set mapping times. Use `EXPLAIN` to compare pagination plans with and without the partial index in PostgreSQL once the table is sufficiently large.
 
-**Bài 7 — Tính portable:** thử triển khai trên DBMS thứ hai, ghi lại những phần cần thay: identity DDL, phân trang, generated keys, kiểu `TIMESTAMPTZ` và SQLSTATE. Giữ interface `CustomerDao` ổn định nếu hợp đồng nghiệp vụ không đổi.
+**Exercise 7 — Portability:** try implementing against a second DBMS and document what changes are needed: identity DDL, pagination, generated keys, `TIMESTAMPTZ` types, and SQLSTATE codes. Keep the `CustomerDao` interface stable if the business contract has not changed.
 
-## Tổng kết
+## Summary
 
-Một DAO khách hàng bằng **JDBC thuần** không chỉ là lớp chứa vài câu `INSERT` và `SELECT`. Một triển khai đáng tin cậy cần thống nhất các phần: **hợp đồng trả về, ánh xạ kiểu dữ liệu, truy vấn tham số hóa, tài nguyên, transaction, đồng thời và kiểm thử driver thật**.
+A customer DAO in **plain JDBC** is far more than a class wrapping a few `INSERT` and `SELECT` statements. A reliable implementation aligns **return contracts, type mapping, parameterized queries, resource management, transactions, concurrency, and real-driver testing**.
 
-Các điểm quan trọng nhất của bài:
+Key takeaways from this lab:
 
-1. **`DataSource`** cung cấp connection, giúp DAO không phụ thuộc cách tạo kết nối vật lý.
-2. **`PreparedStatement`** bind dữ liệu an toàn; không xây SQL bằng cách nối chuỗi đầu vào.
-3. **`ResultSet`** phải được ánh xạ trong scope tài nguyên còn mở; SQL NULL khác với không có hàng.
-4. **`Optional<Customer>`** mô tả 0/1 khách hàng, **`CustomerPage`** biểu diễn trang dữ liệu, còn `SQLException` biểu diễn lỗi truy cập dữ liệu.
-5. **`getGeneratedKeys()`** dùng lấy ID sau INSERT, cần kiểm tra kết quả driver.
-6. **Optimistic locking** với `version` giúp phát hiện ghi đè đồng thời.
-7. **Transaction nhiều bước** phải dùng một connection và một nơi chịu trách nhiệm `commit()/rollback()`.
-8. **Integration test PostgreSQL** là bằng chứng quan trọng rằng SQL, driver, ràng buộc và rollback thực sự hoạt động.
+1. **`DataSource`** provides connections, decoupling the DAO from physical connection creation.
+2. **`PreparedStatement`** binds data safely; never build SQL by concatenating input strings.
+3. **`ResultSet`** must be mapped while resources remain open; SQL NULL is distinct from missing rows.
+4. **`Optional<Customer>`** models 0/1 customers, **`CustomerPage`** represents a page of data, and `SQLException` represents data access failures.
+5. **`getGeneratedKeys()`** retrieves post-INSERT IDs and requires checking the driver's returned result.
+6. **Optimistic locking** with `version` detects concurrent overwrites.
+7. **Multi-step transactions** must share one connection and one owner responsible for `commit()/rollback()`.
+8. **PostgreSQL integration tests** provide essential proof that SQL, driver behavior, constraints, and rollback actually work.
 
-Sau bài thực hành này, bạn có thể bắt đầu từ một interface DAO rõ ràng, xây implementation JDBC dùng API chuẩn và có nền tảng để mở rộng sang connection pool, batch, stored procedure, giám sát hoặc tích hợp framework mà vẫn hiểu được những thao tác thực sự diễn ra phía database.
+After this lab, you can start from a clear DAO interface, build a JDBC implementation using standard APIs, and have a solid foundation for extending to connection pools, batching, stored procedures, monitoring, or framework integration while still understanding what happens underneath at the database level.

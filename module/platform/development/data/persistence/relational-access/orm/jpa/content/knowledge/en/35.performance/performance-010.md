@@ -1,6 +1,6 @@
-# Kết hợp chỉ mục cơ sở dữ liệu với điều kiện JPQL thực tế
+# Combining Database Indexes with Real-World JPQL Predicates
 
-Trong một ứng dụng JPA, câu JPQL ngắn chưa chắc dẫn tới một truy vấn database nhanh:
+In a JPA application, a short JPQL query does not guarantee a fast database query:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -15,7 +15,7 @@ List<PurchaseOrder> orders = em.createQuery(
  .getResultList();
 ```
 
-Khi bảng có hàng triệu dòng, database phải tìm đúng tenant, chọn trạng thái, sắp xếp theo thời gian và chỉ trả 20 đơn mới nhất. Một composite index như sau có thể phù hợp:
+When a table holds millions of rows, the database must locate the right tenant, filter by status, sort chronologically, and return only the 20 latest orders. A composite index like the following may fit:
 
 ```sql
 CREATE INDEX idx_order_tenant_status_created_id
@@ -27,23 +27,23 @@ ON purchase_orders (
 );
 ```
 
-Tuy nhiên, **có index không có nghĩa database chắc chắn sử dụng nó hoặc truy vấn chắc chắn nhanh**. Một câu JPQL có thể bị biến đổi bởi fetch graph, soft-delete filter, tenant predicate, paging và mapping. Cơ sở dữ liệu còn lựa chọn kế hoạch theo statistics, độ chọn lọc của điều kiện, chi phí I/O và phân bố dữ liệu. Vì vậy, thiết kế index phải xuất phát từ **SQL thật và execution plan thật**, không chỉ nhìn Java property names.
+However, **having an index does not guarantee the database will use it or that the query will run fast**. A JPQL query can be transformed by fetch graphs, soft-delete filters, tenant predicates, paging, and mappings. The database also picks plans based on statistics, predicate selectivity, I/O costs, and data distributions. Therefore, index design must start from **actual SQL and actual execution plans**, not just Java property names.
 
-Bài **“Kết hợp chỉ mục cơ sở dữ liệu với điều kiện JPQL thực tế”**, thuộc chương **Hiệu năng** của chủ đề **Data Persistence Relational Access ORM JPA**, trình bày:
+The lesson **"Combining Database Indexes with Real-World JPQL Predicates"**, part of the **Performance** chapter in **Data Persistence Relational Access ORM JPA**, covers:
 
-- Đọc JPQL, Criteria API rồi đối chiếu với SQL do provider tạo.
-- Phân tích điều kiện equality, range, IN, NULL, LIKE, function, JOIN, ORDER BY và pagination.
-- Chọn index một cột, nhiều cột, partial, expression, unique và covering.
-- Hiểu nguyên tắc equality-prefix-range-sort, giới hạn của các index.
-- Dùng EXPLAIN/ANALYZE, actual rows, buffer reads và metrics để kiểm chứng.
-- Phân biệt index tuning với N+1, over-fetch và chi phí hydration của entity.
-- Thiết kế migration, benchmark, integration test và regression monitoring.
+- Reading JPQL and Criteria API queries and comparing them with provider-generated SQL.
+- Analyzing equality, range, `IN`, `NULL`, `LIKE`, functions, `JOIN`, `ORDER BY`, and pagination predicates.
+- Choosing single-column, composite, partial, expression, unique, and covering indexes.
+- Understanding the equality-prefix-range-sort guideline and index limitations.
+- Using `EXPLAIN`/`ANALYZE`, actual rows, buffer reads, and metrics for verification.
+- Distinguishing index tuning from N+1 queries, over-fetching, and entity hydration cost.
+- Designing migrations, benchmarks, integration tests, and regression monitoring.
 
-Các ví dụ dùng Java 17+, Jakarta Persistence 3.x và SQL quan hệ. PostgreSQL được sử dụng cho những ví dụ index nâng cao; MySQL, SQL Server, Oracle hoặc những database khác có cú pháp, statistics và optimizer riêng. **Không coi tính năng index đặc thù của PostgreSQL là một phần của JPQL/JPA chuẩn.**
+Examples use Java 17+, Jakarta Persistence 3.x, and relational SQL. PostgreSQL is used for advanced index examples; MySQL, SQL Server, Oracle, or other databases have their own syntax, statistics, and optimizers. **Do not treat PostgreSQL-specific index features as part of standard JPQL/JPA.**
 
 ---
 
-## 1. Từ JPQL đến dữ liệu: index nằm ở bước nào?
+## 1. From JPQL to Data: Where Does the Index Sit?
 
 ```text
 Application service
@@ -54,7 +54,7 @@ JPQL / Criteria API / Repository
      ▼
 JPA provider
   - Entity/property → table/column
-  - Fetch graph, joins, tenant filters
+  - Fetch graphs, joins, tenant filters
   - Bind parameters, paging, SQL dialect
      │
      ▼
@@ -62,68 +62,68 @@ JDBC query
      │
      ▼
 Database query planner
-  - Chọn index scan hay table scan
-  - Chọn join order/algorithm
-  - Dự đoán row count, chi phí sort
-  - Xử lý I/O, memory, lock waits
+  - Chooses index scan vs. table scan
+  - Chooses join order/algorithm
+  - Estimates row counts, sort cost
+  - Handles I/O, memory, lock waits
      │
      ▼
 Rows / ResultSet
      │
      ▼
-JPA hydration, managed entities hoặc DTO
+JPA hydration, managed entities or DTOs
      │
      ▼
 Mapper / JSON response
 ```
 
-Chỉ mục trực tiếp giúp database truy cập, lọc, sắp xếp và nối rows hiệu quả hơn. Nó **không tự loại bỏ** số SQL N+1 do ORM phát sinh, không biến một JOIN FETCH hai collections thành tập kết quả nhỏ, và không loại chi phí tạo 100.000 managed entities.
+Indexes directly help the database access, filter, sort, and join rows efficiently. They **do not automatically eliminate** N+1 SQL statements emitted by the ORM, shrink a `JOIN FETCH` over two collections into a small result set, or remove the cost of instantiating 100,000 managed entities.
 
-Trước khi tạo index, hãy phân biệt bottleneck.
+Before creating an index, distinguish the bottleneck.
 
-| Dấu hiệu | Vấn đề nên điều tra trước | Công cụ |
+| Symptom | What to Investigate First | Tools |
 | --- | --- | --- |
-| Một SQL mất 800 ms, chỉ trả 20 rows | Query plan, index, sort, lock/I/O | Actual EXPLAIN, slow query metrics |
-| 101 SQL mỗi request | N+1, fetch plan | SQL count và tracing |
-| SQL chạy 20 ms nhưng request mất 900 ms | Result transfer/hydration/JSON/GC | JDBC timings, JVM profiler |
-| Request chờ connection 700 ms | Pool/transaction/threads | Connection pool metrics |
-| Page đầu nhanh, page số 5000 chậm | OFFSET, sort/index | Plan theo page, keyset benchmark |
-| Chỉ tenant lớn bị chậm | Data skew, selectivity, plan cache | Per-tenant data distribution |
+| One SQL takes 800 ms yet returns 20 rows | Query plan, index, sort, locks/I/O | Actual `EXPLAIN`, slow query metrics |
+| 101 SQL statements per request | N+1, fetch plan | SQL counts and tracing |
+| SQL takes 20 ms yet request takes 900 ms | Result transfer/hydration/JSON/GC | JDBC timings, JVM profiler |
+| Request waits 700 ms for connection | Pool/transaction/threads | Connection pool metrics |
+| Page 1 is fast, page 5000 is slow | `OFFSET`, sort/index | Per-page plans, keyset benchmark |
+| Only large tenants are slow | Data skew, selectivity, plan caching | Per-tenant data distribution |
 
-**Một request có thể có nhiều bottleneck đồng thời.** Tối ưu đúng SQL nhưng vẫn N+1 thì latency có thể không giảm như mong muốn.
+**A single request can suffer multiple bottlenecks simultaneously.** Fixing SQL indexing while leaving N+1 intact may fail to cut latency as hoped.
 
-## 2. Xác định một truy vấn thật trước khi tối ưu
+## 2. Define a Real Query Before Optimizing
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```text
 GET /tenants/7/orders?status=PAID&size=20
 
-Yêu cầu:
-- Chỉ thấy Order của tenant 7
-- Chỉ trạng thái PAID
-- Chỉ Orders chưa soft-delete
-- Đơn mới nhất trước
-- Nếu hai Orders có cùng createdAt, dùng id làm tie-breaker
-- Trả id, createdAt, status, totalAmount, customerName
+Requirements:
+- Show only Orders belonging to tenant 7
+- Only status PAID
+- Only non-soft-deleted Orders
+- Newest orders first
+- When two Orders share createdAt, use id as tie-breaker
+- Return id, createdAt, status, totalAmount, customerName
 ```
 
-Ta cần đo:
+We need to measure:
 
-1. SQL được JPA gửi, gồm JOIN và filter bổ sung.
-2. Số rows được database kiểm tra và trả về.
-3. Thời gian execution của từng SQL.
-4. Số SQL từ query/mapping/serialization.
-5. Tổng request latency P50/P95/P99.
-6. Số Orders/Customers theo tenant.
-7. Chỉ mục và DB statistics hiện có.
-8. Workload đọc/ghi trên bảng.
+1. SQL sent by JPA, including extra `JOIN`s and filters.
+2. Rows examined vs. returned by the database.
+3. Execution time of each SQL statement.
+4. SQL count from queries, mapping, and serialization.
+5. Total request latency P50/P95/P99.
+6. Order/Customer counts per tenant.
+7. Existing indexes and DB statistics.
+8. Table read/write workload balance.
 
-**Không tối ưu một chuỗi JPQL trừu tượng khi chưa biết data contract và mức tải thực tế.**
+**Do not optimize an abstract JPQL string without knowing its data contract and real load.**
 
-## 3. Entity và schema dùng xuyên suốt
+## 3. Entities and Schema Used Throughout
 
-Một mô hình đơn hàng đa tenant:
+A multi-tenant order model:
 
 ```java
 @Entity
@@ -191,7 +191,7 @@ public class Customer {
 }
 ```
 
-Schema logic:
+Logical schema:
 
 ```sql
 CREATE TABLE customers (
@@ -226,39 +226,39 @@ CREATE TABLE order_lines (
 );
 ```
 
-DDL trên chỉ minh họa bảng và ràng buộc. Chi tiết auto-generated IDs, timestamp, precision và migrations phải phù hợp DB/dialect thật.
+The DDL above only illustrates tables and constraints. Exact auto-generated IDs, timestamps, precision, and migrations must match your real DB/dialect.
 
-**Lưu ý:** JPQL dùng tên Java `tenantId` và `createdAt`; SQL dùng `tenant_id` và `created_at`. Khi tạo index phải dùng tên cột **thật trong database**, không dùng tên property Java.
+**Note:** JPQL uses Java property names `tenantId` and `createdAt`; SQL uses `tenant_id` and `created_at`. When creating indexes, always use **actual database column names**, never Java property names.
 
 ---
 
-## 4. Workflow tối ưu có thể lặp lại
+## 4. A Repeatable Optimization Workflow
 
 ```text
-1. Chọn endpoint/job đang chậm
+1. Pick the slow endpoint/job
           ↓
-2. Thu SQL thật và bind types/parameters an toàn
+2. Capture actual SQL and bind types/parameters safely
           ↓
-3. Đo SQL count + DB execution time + row counts
+3. Measure SQL count + DB execution time + row counts
           ↓
-4. Phân loại equality/range/join/sort/paging
+4. Classify equality/range/join/sort/paging
           ↓
-5. Đọc actual query plan và existing indexes
+5. Inspect actual query plan and existing indexes
           ↓
-6. Đề xuất một hoặc vài candidate indexes
+6. Propose one or a few candidate indexes
           ↓
-7. Tạo index ở môi trường đại diện
+7. Create the index in a representative environment
           ↓
-8. Đo trước/sau cả SELECT lẫn INSERT/UPDATE/DELETE
+8. Measure before/after for both SELECT and INSERT/UPDATE/DELETE
           ↓
-9. Test dữ liệu, tenant scope, sort và pagination đúng
+9. Test data accuracy, tenant scope, sort, and pagination
           ↓
-10. Deploy migration, theo dõi regression
+10. Deploy migration and monitor for regressions
 ```
 
-Việc cải thiện phải dựa trên **thay đổi định lượng** thay vì chỉ nhìn query planner có nhắc tới index mới.
+Improvements must rest on **quantitative changes**, not merely seeing the query planner mention the new index.
 
-## 5. Đọc SQL generated, không chỉ đọc JPQL
+## 5. Read Generated SQL, Not Just JPQL
 
 JPQL:
 
@@ -266,101 +266,101 @@ JPQL:
 "SELECT o FROM PurchaseOrder o WHERE o.status = :status"
 ```
 
-có thể sinh SQL nhiều hơn bạn tưởng do:
+can generate more SQL than expected due to:
 
-- Ánh xạ inheritance/discriminator.
-- FetchType.EAGER cho một số relationships.
-- Tenant filter hoặc soft-delete predicate.
-- EntityGraph/JOIN FETCH.
-- Pagination, sort do Spring Data tạo.
-- Criteria API bổ sung điều kiện.
-- SQL dialect/cast cần cho parameter types.
-- Cấu trúc JOIN khi truy cập association path.
+- Inheritance/discriminator mappings.
+- `FetchType.EAGER` on relationships.
+- Tenant filters or soft-delete predicates.
+- `EntityGraph`/`JOIN FETCH`.
+- Pagination and sorting added by Spring Data.
+- Predicates appended via Criteria API.
+- SQL dialect/casts required for parameter types.
+- `JOIN` clauses generated when traversing association paths.
 
-Ngay cả `findAll()` không chứa JOIN trong Java cũng có thể phát SQL phụ để nạp EAGER associations. Một index trên bảng Orders không tự giải quyết 20 SELECT Customers phát sinh thêm.
+Even `findAll()` with no explicit `JOIN` in Java can trigger extra SQL queries to load `EAGER` associations. An index on Orders will not fix 20 extra `SELECT` queries against Customers.
 
-### Công cụ thu SQL
+### Tools for Capturing SQL
 
-Có thể sử dụng Hibernate SQL logging, datasource-proxy, P6Spy, JDBC tracing, APM hoặc DB-side slow query logs. Với Hibernate Statistics (provider-specific) có thể xem statement/query counts và cache hits. DB-side metrics như PostgreSQL `pg_stat_statements` hữu ích để biết SQL patterns nào tiêu tốn tổng thời gian nhiều nhất.
+You can use Hibernate SQL logging, datasource-proxy, P6Spy, JDBC tracing, APM, or DB-side slow query logs. Hibernate `Statistics` (provider-specific) exposes statement/query counts and cache hits. DB-side views like PostgreSQL `pg_stat_statements` pinpoint SQL patterns consuming the most cumulative time.
 
-Cần bảo mật parameters: đừng bật bind logging chứa email, token, định danh cá nhân hoặc dữ liệu thanh toán trên production nếu không có masking và kiểm soát truy cập phù hợp.
+Protect parameters: never enable bind parameter logging carrying emails, tokens, PII, or payment data in production without masking and proper access controls.
 
-## 6. Một query chậm không nhất thiết do index
+## 6. A Slow Query Is Not Always Caused by Missing Indexes
 
-Các nguyên nhân khác:
+Other causes include:
 
-- Chờ row/table lock.
-- Chờ lấy JDBC connection.
-- Database CPU/memory saturated.
-- Sort lớn đổ ra disk.
-- Kết nối mạng chậm.
-- Trả quá nhiều bytes/rows.
-- Entity hydration và persistence context quá lớn.
-- Các SQL N+1 cộng dồn latency.
-- Cache cold/warm chênh lệch.
-- Large OFFSET.
-- Prepared/generic plan không phù hợp một tenant.
+- Waiting on row/table locks.
+- Waiting to acquire a JDBC connection.
+- Database CPU/memory saturation.
+- Large sorts spilling to disk.
+- Slow network connections.
+- Returning excessive bytes/rows.
+- Heavy entity hydration and oversized persistence contexts.
+- Latency compounding across N+1 SQL statements.
+- Cold vs. warm cache variance.
+- Large `OFFSET`.
+- Prepared/generic plans ill-suited for a skewed tenant.
 
-Chỉ tạo index khi actual plan/row counts cho thấy database access/search/sort là một phần đáng kể.
+Create indexes only when actual plans and row counts show database access/searching/sorting is a major contributor.
 
 ---
 
-## 7. Index B-tree phù hợp với những điều kiện nào?
+## 7. Which Predicates Fit B-Tree Indexes?
 
-B-tree thường phù hợp với exact lookup, range scan và đọc dữ liệu theo thứ tự index:
+B-trees typically suit exact lookups, range scans, and ordered reads:
 
-| Điều kiện SQL | Khả năng dùng B-tree | Lưu ý |
+| SQL Predicate | B-Tree Usability | Notes |
 | --- | --- | --- |
-| `column = ?` | Thường tốt | Tùy selectivity/data |
-| `column IN (?, ?)` | Có thể tốt | Nhiều values có thể cần merge/sort |
-| `column >= ? AND column < ?` | Thường tốt | Range scan |
-| `ORDER BY column LIMIT 20` | Có thể tốt | Khi prefix/filter/sort khớp |
-| `column IS NULL` | Có thể | DB/index type/selectivity khác nhau |
-| `column LIKE 'abc%'` | Có thể | Phụ thuộc collation/operator class |
-| `column LIKE '%abc%'` | B-tree thường không phù hợp | Cần search index khác nếu lớn |
-| `LOWER(column) = ?` | Raw-column index có thể không phù hợp | Expression index/collation |
-| `DATE(timestamp_col) = ?` | Có thể mất range optimization | Thường rewrite thành range |
-| `column <> ?` | Có thể ít lợi | Nếu giữ lại phần lớn rows |
+| `column = ?` | Usually good | Depends on selectivity/data |
+| `column IN (?, ?)` | Can be good | Many values may need merge/sort |
+| `column >= ? AND column < ?` | Usually good | Range scan |
+| `ORDER BY column LIMIT 20` | Can be good | When prefix/filter/sort align |
+| `column IS NULL` | Possible | Varies by DB/index type/selectivity |
+| `column LIKE 'abc%'` | Possible | Depends on collation/operator class |
+| `column LIKE '%abc%'` | Standard B-tree rarely fits | Needs another search index at scale |
+| `LOWER(column) = ?` | Raw-column index may not match | Expression index/collation |
+| `DATE(timestamp_col) = ?` | Can lose range optimization | Often rewritten into a range |
+| `column <> ?` | Often little benefit | If most rows match |
 
-Đây là hướng dẫn, không phải bảo đảm. Optimizer có thể chọn Seq Scan nếu bảng nhỏ hoặc điều kiện lấy đa số rows.
+This is guidance, not a guarantee. Optimizers may choose a Seq Scan on small tables or low-selectivity filters.
 
-## 8. Sargability: điều kiện giúp DB tìm đúng dải index
+## 8. Sargability: Predicates That Help the DB Target Index Ranges
 
-Predicate dễ tận dụng index timestamp:
+A predicate friendly to a timestamp index:
 
 ```sql
 WHERE created_at >= :from
   AND created_at < :to
 ```
 
-Predicate thường kém phù hợp với index raw timestamp:
+A predicate often unfriendly to a raw timestamp index:
 
 ```sql
 WHERE DATE(created_at) = :date
 ```
 
-Với query trên:
+With the JPQL query:
 
 ```java
 "WHERE FUNCTION('date', o.createdAt) = :date"
 ```
 
-provider có thể gọi DB function, khiến DB phải tính giá trị trên nhiều rows hoặc cần expression index tương ứng.
+the provider invokes a DB function, forcing the DB either to evaluate it over many rows or rely on a matching expression index.
 
-Thay bằng:
+Replacing it with:
 
 ```java
 "WHERE o.createdAt >= :from " +
 "AND o.createdAt < :to"
 ```
 
-là một lựa chọn dễ portable và thường phù hợp range index hơn.
+is portable and typically much better suited to range indexes.
 
-Nếu DB có expression index cho DATE(created_at), plan có thể khác; cần đo thay vì khẳng định mọi function predicate đều chậm.
+If the DB already has an expression index on `DATE(created_at)`, plans can differ; measure rather than declaring every function predicate slow.
 
-## 9. Chuyển ngày nghiệp vụ thành half-open range
+## 9. Converting Business Dates to Half-Open Ranges
 
-Ví dụ lọc ngày ở timezone Việt Nam:
+Example filtering a date in Vietnam timezone:
 
 ```java
 LocalDate day = LocalDate.of(2026, 11, 15);
@@ -383,13 +383,13 @@ JPQL:
 "AND o.createdAt < :end"
 ```
 
-Với khoảng `[start, end)`, hai ngày kề nhau không chồng mốc. Đây cũng là cách tránh viết `23:59:59.999` phụ thuộc precision.
+With `[start, end)`, adjacent days never overlap at midnight boundaries. This also avoids error-prone `23:59:59.999` literals tied to timestamp precision.
 
-Mapping `Instant`, timezone/column type và JDBC configuration phải phù hợp quy ước lưu thời gian của hệ thống; không suy rằng mọi kiểu SQL TIMESTAMP luôn là UTC.
+`Instant` mapping, timezone/column types, and JDBC configuration must agree on the system's timestamp storage convention; never assume every SQL `TIMESTAMP` column defaults to UTC.
 
-## 10. Một index riêng cho mỗi field chưa chắc tối ưu
+## 10. Separate Single-Column Indexes Are Not Necessarily Optimal
 
-Giả sử:
+Suppose:
 
 ```sql
 CREATE INDEX idx_orders_tenant ON purchase_orders(tenant_id);
@@ -406,13 +406,13 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Một số DB có thể kết hợp nhiều indexes bằng bitmap/index merge, nhưng còn sort, row fetching và overhead. Một composite index sắp đúng columns có thể hiệu quả hơn khi query hot.
+Some DBs can combine multiple indexes via bitmap/index merges, yet sorting, row fetches, and overhead remain. One properly ordered composite index is often faster for hot queries.
 
-Tuy nhiên, không xóa indexes cũ hoặc thêm index tổng hợp chỉ bằng trực giác; cần xem toàn workload và plan.
+However, never drop existing indexes or add composite indexes purely by intuition; inspect the whole workload and plans.
 
 ---
 
-## 11. Composite index và thứ tự cột
+## 11. Composite Indexes and Column Order
 
 Candidate:
 
@@ -435,18 +435,18 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-có thể thuận lợi:
+can benefit:
 
-1. Cố định tenant equality.
-2. Thu hẹp status equality.
-3. Duyệt rows theo created_at/id đã sắp.
-4. Dừng khi đủ 20 rows nếu kế hoạch, filter và visibility cho phép.
+1. Fixes `tenant_id` equality.
+2. Narrows `status` equality.
+3. Walks rows already ordered by `created_at`/`id`.
+4. Stops after 20 rows if plan, filters, and visibility allow.
 
-Trong B-tree composite, các cột dẫn đầu có ý nghĩa quan trọng. Nhưng DB engines có skip-scan, bitmap, index merge hoặc lựa chọn khác; “leftmost prefix” là **quy tắc thực hành**, không phải một định luật giống nhau trên mọi RDBMS.
+In composite B-trees, leading columns carry major weight. Yet DB engines have skip-scans, bitmaps, index merges, and other paths; "leftmost prefix" is a **practical heuristic**, not an identical law across every RDBMS.
 
-## 12. Equality trước range/sort: hướng dẫn phổ biến
+## 12. Equality Before Range/Sort: A Common Guideline
 
-Đối với:
+For:
 
 ```sql
 WHERE tenant_id = 7
@@ -457,9 +457,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-index `(tenant_id, status, created_at DESC, id DESC)` là candidate hợp lý.
+the index `(tenant_id, status, created_at DESC, id DESC)` is a sensible candidate.
 
-Mô hình:
+Pattern:
 
 ```text
 Equality columns
@@ -468,14 +468,14 @@ Range / ORDER BY column
      ↓
 Tie-breaker
      ↓
-Covering columns khi phù hợp
+Covering columns when appropriate
 ```
 
-Đây không phải công thức tuyệt đối. Thứ tự hai equality columns có thể phụ thuộc tần suất các query variants không dùng đầy đủ cả hai, tính chọn lọc và đặc tính engine.
+This is not an absolute formula. Ordering between two equality columns can depend on how often query variants omit one of them, selectivity, and engine behavior.
 
-## 13. Range đứng quá sớm có thể làm giảm lợi ích của các cột sau
+## 13. Putting Range Too Early Reduces Utility of Trailing Columns
 
-So sánh:
+Compare:
 
 ```sql
 -- Candidate A
@@ -485,15 +485,15 @@ So sánh:
 (tenant_id, status, created_at DESC)
 ```
 
-Với `tenant_id = ? AND status = ? AND created_at >= ?`, candidate B thường đáng thử vì status equality giúp thu hẹp trước dải date.
+For `tenant_id = ? AND status = ? AND created_at >= ?`, Candidate B is usually worth testing because `status` equality narrows keys before scanning the date range.
 
-Với query `tenant_id = ? ORDER BY created_at DESC` **không lọc status**, candidate A có thể phù hợp hơn.
+For `tenant_id = ? ORDER BY created_at DESC` **without filtering `status`**, Candidate A may suit better.
 
-Một index “tốt nhất” cho query A không nhất thiết tốt nhất cho query B. Hãy ghi tần suất truy vấn và tác động write trước khi duy trì hai indexes.
+The "best" index for query A is not necessarily best for query B. Weigh query frequency against write overhead before maintaining both indexes.
 
-## 14. Index theo equality + ORDER BY
+## 14. Indexing for Equality + ORDER BY
 
-Query list đơn hàng một tenant:
+Query listing one tenant's orders:
 
 ```java
 String jpql =
@@ -513,62 +513,62 @@ ON purchase_orders (
 );
 ```
 
-Điều kiện tenant equality đi trước hai cột sort.
+The tenant equality column precedes the two sort columns.
 
-**Không tự cho rằng index `(tenant_id, status, created_at)` đủ phục vụ thứ tự toàn tenant**, vì khi status không bị cố định, index sẽ nhóm rows theo status trước.
+**Do not assume `(tenant_id, status, created_at)` covers tenant-wide ordering**, because without a fixed `status`, entries are grouped by `status` ahead of `created_at`.
 
-## 15. Thứ tự predicates viết trong JPQL không phải thứ tự index
+## 15. Predicate Order Written in JPQL Is Not Index Order
 
-Hai JPQL/SQL filters:
+Two JPQL/SQL filters:
 
 ```sql
 WHERE tenant_id = 7 AND status = 'PAID'
 ```
 
-và:
+and:
 
 ```sql
 WHERE status = 'PAID' AND tenant_id = 7
 ```
 
-có ngữ nghĩa tương đương đối với những predicate thuần này. Optimizer quyết định access path; không phải vì bạn viết tenant trước trong chuỗi JPQL nên DB “đi theo thứ tự” đó.
+are semantically equivalent for pure predicates. The optimizer chooses the access path; writing `tenantId` first in a JPQL string does not force the DB to "scan in that order."
 
-Điều cần quan tâm là **thứ tự cột trong định nghĩa index** và actual execution plan.
+What matters is **column order inside the index definition** and the actual execution plan.
 
-## 16. ORDER BY nhiều cột và tie-breaker
+## 16. Multi-Column ORDER BY and Tie-Breakers
 
-Nếu sort chỉ:
+If sorting only by:
 
 ```java
 "ORDER BY o.createdAt DESC"
 ```
 
-nhiều Orders cùng timestamp có thể đổi thứ tự giữa các executions, gây duplicate/missing items khi phân trang.
+multiple Orders sharing the exact same timestamp can shift order across runs, causing duplicate or skipped rows during pagination.
 
-Nên có tie-breaker:
+Add a tie-breaker:
 
 ```java
 "ORDER BY o.createdAt DESC, o.id DESC"
 ```
 
-Index có thể chứa cả created_at và id theo thứ tự phù hợp.
+The index can include both `created_at` and `id` in matching directions.
 
-Chi tiết ASC/DESC, index scan ngược, mixed ordering và NULLS FIRST/LAST tùy engine. Đừng tạo cả ASC và DESC indexes theo phản xạ; kiểm tra plan vì B-tree có thể được quét ngược.
+Details of `ASC`/`DESC`, backward index scans, mixed ordering, and `NULLS FIRST`/`LAST` vary by engine. Do not reflexively create duplicate `ASC` and `DESC` indexes; check the plan because B-trees can often be scanned backward.
 
-## 17. LIMIT/OFFSET và giới hạn của index
+## 17. LIMIT/OFFSET and Index Limits
 
-JPQL dùng:
+JPQL using:
 
 ```java
 query.setFirstResult(200000);
 query.setMaxResults(20);
 ```
 
-Một index đúng có thể tránh sort lớn, nhưng database thường vẫn phải **skip rất nhiều entries** trước khi trả 20 rows.
+Even with a matching index avoiding a huge sort, the database still typically must **scan and skip a vast number of index entries** before returning 20 rows.
 
-Nếu màn hình cần duyệt tuần tự qua các trang, **keyset pagination** đáng thử.
+If screens browse sequentially page by page, **keyset pagination** is worth testing.
 
-SQL dạng keyset:
+Keyset-style SQL:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -585,9 +585,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT :pageSize;
 ```
 
-Candidate index `(tenant_id, created_at DESC, id DESC)` hỗ trợ lọc và thứ tự. Predicate OR có thể được optimizer xử lý khác nhau; đo plan thật, đặc biệt trên DB/driver cụ thể.
+Candidate index `(tenant_id, created_at DESC, id DESC)` supports both filtering and ordering. Optimizers handle `OR` predicates differently; verify the actual plan on your target DB/driver.
 
-## 18. Viết keyset JPQL portable
+## 18. Writing Portable Keyset JPQL
 
 ```java
 String jpql =
@@ -611,13 +611,13 @@ List<PurchaseOrder> page = em.createQuery(
  .getResultList();
 ```
 
-Trang đầu cần query không có cursor predicate. Cursor phải mang cùng tenant/filter/sort scope và được bảo vệ trước việc dùng chéo tenant. Các cột sort cần có semantics phù hợp khi null/concurrent updates.
+The first page needs a query without the cursor predicate. The cursor must share the exact same tenant/filter/sort scope and be protected against cross-tenant reuse. Sort columns need clean handling for nulls and concurrent updates.
 
-Keyset không thay thế mọi yêu cầu “nhảy tới trang số N” nhưng thường cải thiện duyệt sâu có thứ tự ổn định.
+Keyset does not satisfy every "jump to arbitrary page N" requirement, yet often greatly improves deep ordered browsing.
 
 ---
 
-## 19. Unique index cho exact lookup
+## 19. Unique Indexes for Exact Lookups
 
 JPQL:
 
@@ -632,7 +632,7 @@ PurchaseOrder order = em.createQuery(
  .getSingleResult();
 ```
 
-Nếu business rule là mã đơn duy nhất trong tenant, dùng ràng buộc:
+If business rules mandate unique order numbers per tenant, enforce a constraint:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -640,11 +640,11 @@ ADD CONSTRAINT uq_orders_tenant_no
 UNIQUE (tenant_id, order_no);
 ```
 
-Nhiều DB thực thi UNIQUE bằng index. Vì vậy một unique key có thể đồng thời bảo vệ integrity và tăng tốc lookup. Không tạo một index không unique trùng cùng columns nếu đã có unique index đủ dùng, trừ khi có lý do cụ thể đã đo.
+Most DBs back `UNIQUE` with an index. Thus one unique key enforces data integrity while accelerating lookups. Avoid creating an extra non-unique index on the exact same columns when the unique index already covers it unless measurements justify a difference.
 
-`getSingleResult()` không tự bảo đảm tính duy nhất dữ liệu. Nếu thiếu UNIQUE thật, hai concurrent writers vẫn có thể tạo trùng orderNo.
+`getSingleResult()` does not enforce uniqueness in the database. Without a real `UNIQUE` constraint, concurrent writers can insert duplicate `orderNo` values.
 
-## 20. `IN` với nhiều giá trị và ORDER BY
+## 20. Multi-Value `IN` and ORDER BY
 
 JPQL:
 
@@ -654,84 +654,84 @@ JPQL:
 "ORDER BY o.createdAt DESC"
 ```
 
-Một index `(tenant_id, status, created_at DESC)` có thể giúp tìm theo từng status, nhưng khi `statuses` có nhiều giá trị, index đang nhóm theo status trước. DB có thể cần **merge hoặc sort** để tạo thứ tự createdAt toàn cục.
+An index `(tenant_id, status, created_at DESC)` helps look up each status, yet with multiple `statuses`, the index groups by `status` first. The DB may need to **merge or sort** to establish global `createdAt` order.
 
-Nếu query chọn gần như tất cả statuses và quan trọng nhất là latest first, index `(tenant_id, created_at DESC, id DESC)` có thể hợp lý hơn.
+If queries select nearly all statuses and latest-first order dominates, `(tenant_id, created_at DESC, id DESC)` may fit better.
 
-Danh sách `IN` quá dài còn có thể gây overhead ở bind variables, planner, SQL text và chạm giới hạn DB. Cần xử lý collection rỗng để không tạo SQL `IN ()` không portable.
+Overly long `IN` lists can also add bind-variable, planner, and SQL-text overhead and hit DB limits. Handle empty collections cleanly so you never generate unportable `IN ()` SQL.
 
-## 21. Low cardinality và selectivity của status
+## 21. Low Cardinality and Status Selectivity
 
-Giả sử 80% Orders có `status = PAID`. Một index đơn:
+Suppose 80% of Orders have `status = PAID`. A standalone index:
 
 ```sql
 CREATE INDEX idx_orders_status
 ON purchase_orders(status);
 ```
 
-chưa chắc hữu ích cho `WHERE status='PAID'` vì phần lớn rows được chọn. DB có thể chọn scan.
+may rarely help `WHERE status='PAID'` since most rows match; the DB may choose a table scan.
 
-Nhưng với query có tenant equality, sort và LIMIT, composite index `(tenant_id, status, created_at DESC, id DESC)` vẫn có thể hiệu quả.
+Yet when combined with tenant equality, sorting, and `LIMIT`, a composite index `(tenant_id, status, created_at DESC, id DESC)` can still perform well.
 
-**Selectivity là thuộc tính của điều kiện trên dữ liệu thật**, không chỉ của từng column. Status hiếm ở tenant A có thể rất phổ biến ở tenant B.
+**Selectivity is a property of predicates against real data**, not just individual columns. A status rare in tenant A may be the majority in tenant B.
 
-## 22. Data skew theo tenant
+## 22. Per-Tenant Data Skew
 
-Ví dụ:
+Example:
 
 ```text
 Tenant A:       500 Orders
-Tenant B:  8.000.000 Orders
-Tenant C:     35.000 Orders
+Tenant B: 8,000,000 Orders
+Tenant C:    35,000 Orders
 ```
 
-Cùng SQL và index có thể có latency/plan khác nhau theo tenant:
+The same SQL and index can behave completely differently per tenant:
 
-- Row count khác.
-- Tỷ lệ PAID/CANCELLED khác.
-- Customer/order cardinality khác.
-- Planner estimates khác.
-- Parameter sniffing/generic plans khác theo DB.
-- Partitioning/extended statistics có thể ảnh hưởng.
+- Different row counts.
+- Different `PAID`/`CANCELLED` ratios.
+- Different Customer/Order cardinalities.
+- Different planner estimates.
+- Different parameter sniffing/generic plan behavior per DB.
+- Partitioning/extended statistics effects.
 
-Benchmark chỉ với tenant A thường không phản ánh tenant B. Với prepared statements, phải xem DB có dùng cached/generic plan phù hợp mọi parameter values không.
+Benchmarking only on Tenant A fails to represent Tenant B. With prepared statements, verify whether cached/generic plans work across skewed parameters.
 
-## 23. Bind parameters an toàn và đúng kiểu
+## 23. Safe and Properly Typed Bind Parameters
 
-Dùng:
+Use:
 
 ```java
 query.setParameter("tenantId", tenantId);
 query.setParameter("status", status);
 ```
 
-thay vì nối input vào query string:
+instead of concatenating inputs into query strings:
 
 ```java
-// Không làm: SQL/JPQL injection và plan fragmentation.
+// Avoid: SQL/JPQL injection and plan fragmentation.
 String jpql =
     "SELECT o FROM PurchaseOrder o WHERE o.orderNo = '"
     + userInput + "'";
 ```
 
-Binding giữ type semantics và giảm nguy cơ injection. Nhưng cần bảo đảm Java type khớp property/DB type; implicit casts quanh indexed column có thể khiến plan kém.
+Binding preserves type semantics and defends against injection. Still ensure Java types match mapped property/DB column types; implicit casts around indexed columns can defeat index usage.
 
-Nếu SQL phát `CAST(order_no AS BIGINT) = ?` trong khi orderNo là VARCHAR, tìm nguyên nhân type mismatch hoặc function ở JPQL trước khi thêm index.
+If SQL generates `CAST(order_no AS BIGINT) = ?` while `order_no` is `VARCHAR`, fix the type mismatch or JPQL function before adding indexes.
 
 ---
 
-## 24. Optional filters và bẫy OR
+## 24. Optional Filters and the OR Trap
 
-JPQL tiện lợi:
+Convenient JPQL:
 
 ```java
 "WHERE o.tenantId = :tenantId " +
 "AND (:status IS NULL OR o.status = :status)"
 ```
 
-Một số DB có thể khó tối ưu cùng prepared plan cho hai trường hợp “có status” và “không status”. Các OR predicates có thể thay đổi selectivity estimate/access path.
+Some DBs struggle to produce one optimal prepared plan serving both "status present" and "status absent." `OR` predicates can distort selectivity estimates and access paths.
 
-Có thể dùng hai query variants hoặc Criteria API để tạo đúng predicates xuất hiện.
+You can use separate query variants or the Criteria API to emit only active predicates:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -764,11 +764,11 @@ List<PurchaseOrder> page = em.createQuery(cq)
     .getResultList();
 ```
 
-Dùng imports `jakarta.persistence.criteria.*` và `java.util.*` phù hợp.
+Include matching `jakarta.persistence.criteria.*` and `java.util.*` imports.
 
-Không khẳng định OR luôn chậm. Với query hot, **so sánh SQL/plans theo cả hai kiểu parameters** rồi quyết định.
+Never assume `OR` is always slow. For hot queries, **compare SQL/plans across both parameter shapes** before deciding.
 
-## 25. Soft-delete và `IS NULL`
+## 25. Soft Deletes and `IS NULL`
 
 JPQL:
 
@@ -779,7 +779,7 @@ JPQL:
 "ORDER BY o.createdAt DESC, o.id DESC"
 ```
 
-Có thể dùng composite index gồm `deleted_at`:
+You could use a composite index including `deleted_at`:
 
 ```sql
 CREATE INDEX idx_orders_active_filter
@@ -788,7 +788,7 @@ ON purchase_orders(
 );
 ```
 
-Nhưng nếu đa số rows chưa xóa, column deleted_at có selectivity thấp. PostgreSQL hỗ trợ partial index:
+Yet if most rows are undeleted, `deleted_at` has low selectivity. PostgreSQL supports partial indexes:
 
 ```sql
 CREATE INDEX idx_active_orders_status_date
@@ -798,64 +798,64 @@ ON purchase_orders(
 WHERE deleted_at IS NULL;
 ```
 
-Index chỉ gồm active rows, có thể giảm size/maintenance. Tuy nhiên:
+The index tracks only active rows, cutting size and maintenance. However:
 
-- Đây là PostgreSQL-specific.
-- Query predicate phải đủ rõ để optimizer chứng minh khớp partial index.
-- Các query tìm deleted rows không được index này phục vụ.
-- Nếu hầu hết rows active, lợi ích size có thể nhỏ.
-- Phải đo query/write costs và tenant data distribution.
-- Parameterized conditions có thể ảnh hưởng predicate implication.
+- This is PostgreSQL-specific.
+- Query predicates must be explicit enough for the optimizer to prove partial-index match.
+- Queries searching deleted rows cannot use this index.
+- If nearly all rows are active, size savings may be modest.
+- Measure query/write costs and per-tenant distribution.
+- Parameterized predicates can affect implication proofs.
 
-## 26. Khi nào partial index phù hợp?
+## 26. When Is a Partial Index Appropriate?
 
-Thường đáng thử khi:
+Often worth testing when:
 
-- Một phần nhỏ rows được truy vấn thường xuyên.
-- Điều kiện lọc ổn định, ví dụ `deleted_at IS NULL`.
-- Query hot luôn áp filter đó.
-- Database có filtered/partial index đúng semantics.
-- Không cần index toàn bộ historical data cho các use cases khác.
+- Only a small subset of rows is queried frequently.
+- The filter predicate is stable, such as `deleted_at IS NULL`.
+- Hot queries consistently include that exact filter.
+- The database supports filtered/partial indexes with matching semantics.
+- Full historical data does not need the same index for other use cases.
 
-Không nên dùng partial index như cách thay một constraint bảo mật hoặc soft-delete policy ở application. Nếu query bỏ predicate, data vẫn có thể được đọc; index không quyết định quyền truy cập.
+Never treat a partial index as a replacement for security constraints or application soft-delete filtering. If a query omits the predicate, deleted data can still be read; indexes do not govern access control.
 
-## 27. `NULL` và comparison semantics
+## 27. `NULL` and Comparison Semantics
 
-Trong SQL:
+In SQL:
 
 ```sql
 WHERE deleted_at IS NULL
 ```
 
-khác:
+differs from:
 
 ```sql
 WHERE deleted_at = NULL
 ```
 
-Vì NULL dùng three-valued logic, phải viết IS NULL trong JPQL/SQL theo đúng ý định.
+Because `NULL` obeys three-valued logic, write `IS NULL` in JPQL/SQL matching intent.
 
-Index hỗ trợ null keys/IS NULL khác nhau theo engine và index type. Nếu dùng composite index, null distribution và stats vẫn ảnh hưởng planner.
+How indexes handle null keys/`IS NULL` varies by engine and index type. Even inside composite indexes, null distributions and statistics affect planner choices.
 
 ---
 
-## 28. `LIKE` prefix và contains
+## 28. `LIKE` Prefix vs. Contains
 
-Các tìm kiếm:
+Search patterns:
 
-| Search | Predicate | B-tree thường có ích? |
+| Search | Predicate | Does Standard B-Tree Usually Help? |
 | --- | --- | --- |
-| Exact code | `code = 'ABC123'` | Có |
-| Starts-with | `code LIKE 'ABC%'` | Có thể, tùy collation/operator class |
-| Contains | `name LIKE '%board%'` | Thường không bằng B-tree mặc định |
-| Case-insensitive exact | `LOWER(email)=...` | Expression/generated/collation |
-| Case-insensitive contains | DB-specific search | Trigram/fulltext/search engine |
+| Exact code | `code = 'ABC123'` | Yes |
+| Starts-with | `code LIKE 'ABC%'` | Possible, depends on collation/operator class |
+| Contains | `name LIKE '%board%'` | Usually no with default B-tree |
+| Case-insensitive exact | `LOWER(email)=...` | Expression/generated column/collation |
+| Case-insensitive contains | DB-specific search | Trigram/full-text/search engine |
 
-Đừng tạo một B-tree index cho `productName` rồi coi contains search `'%term%'` đã được tối ưu.
+Do not create a plain B-tree index on `productName` and assume contains search `'%term%'` is optimized.
 
-Trên PostgreSQL, extension `pg_trgm` và trigram indexes có thể phù hợp contains/ILIKE patterns; trên các DB khác có full-text/index/search features riêng. Cần xét ngôn ngữ, accent, Unicode và business search semantics.
+On PostgreSQL, the `pg_trgm` extension and trigram indexes can fit contains/`ILIKE` patterns; other DBs offer their own full-text/indexing features. Account for language, accents, Unicode, and business search semantics.
 
-## 29. `LOWER(column)` có thể cần expression index
+## 29. `LOWER(column)` May Require an Expression Index
 
 JPQL:
 
@@ -865,14 +865,14 @@ JPQL:
 "AND LOWER(c.email) = :normalizedEmail"
 ```
 
-Generated SQL có thể là:
+Generated SQL may be:
 
 ```sql
 WHERE tenant_id = ?
   AND LOWER(email) = ?
 ```
 
-Index trên `email` gốc không nhất thiết hỗ trợ expression. PostgreSQL có:
+An index on raw `email` does not necessarily support the expression. PostgreSQL supports:
 
 ```sql
 CREATE INDEX idx_customers_tenant_lower_email
@@ -882,7 +882,7 @@ ON customers(
 );
 ```
 
-Nếu business yêu cầu uniqueness theo dạng đó:
+If business rules require case-insensitive uniqueness:
 
 ```sql
 CREATE UNIQUE INDEX uq_customers_tenant_lower_email
@@ -892,9 +892,9 @@ ON customers(
 );
 ```
 
-Nhưng cần định nghĩa canonicalization, Unicode normalization, collation và đặc điểm email. `LOWER` không tự giải mọi vấn đề equivalence đa ngôn ngữ. Nếu application normalize một kiểu còn DB index normalize kiểu khác, uniqueness có thể sai.
+Define canonicalization, Unicode normalization, collation, and email rules explicitly. `LOWER` alone does not resolve all multilingual equivalence subtleties. If the application normalizes differently from the DB expression index, uniqueness can diverge.
 
-## 30. `ORDER BY LOWER(name)` khác ORDER BY raw column
+## 30. `ORDER BY LOWER(name)` Differs from `ORDER BY` Raw Column
 
 JPQL:
 
@@ -902,13 +902,13 @@ JPQL:
 "ORDER BY LOWER(c.displayName)"
 ```
 
-Index trên `display_name` nguyên gốc có thể không khớp thứ tự biểu thức. Cân nhắc expression index, generated sort column hoặc DB collation phù hợp.
+An index on raw `display_name` may not match the expression sort order. Consider expression indexes, generated sort columns, or appropriate DB collations.
 
-Tuy nhiên, thêm một index chỉ để tăng tốc sort của một trang ít sử dụng có thể không đáng. Đo sort node, memory/disk spills và tần suất query.
+However, adding an index solely to speed up sorting on a rarely visited screen may not pay off. Measure sort nodes, memory/disk spills, and query frequency.
 
 ---
 
-## 31. JOIN Customer và tìm theo email
+## 31. Joining Customer and Searching by Email
 
 JPQL:
 
@@ -921,7 +921,7 @@ JPQL:
 "ORDER BY o.createdAt DESC"
 ```
 
-DB có thể cần:
+The DB may benefit from:
 
 ```sql
 CREATE INDEX idx_customers_tenant_lower_email
@@ -931,50 +931,50 @@ CREATE INDEX idx_orders_customer_created
 ON purchase_orders(customer_id, created_at DESC);
 ```
 
-Nhưng index selection còn phụ thuộc join order:
+Yet index selection also depends on join order:
 
-- Tìm một Customer bằng email trước rồi Orders của Customer?
-- Hay duyệt Orders tenant mới nhất rồi kiểm tra Customer?
-- Email có selective/unique không?
-- Một Customer có bao nhiêu Orders?
-- Join có filters soft-delete/tenant khác không?
-- LIMIT/ORDER BY tác động join strategy ra sao?
+- Find the Customer by email first, then that Customer's Orders?
+- Or scan the tenant's newest Orders and probe Customer?
+- Is email selective/unique?
+- How many Orders does one Customer have?
+- Do soft-delete/tenant filters apply on the join?
+- How do `LIMIT`/`ORDER BY` steer join strategies?
 
-Index trên cả hai bảng có thể hữu ích, nhưng không mặc định “index mọi join key” luôn đem lại lợi ích xứng đáng với write overhead.
+Indexes on both tables can help, yet blindly "indexing every join key" is not always worth the write overhead.
 
-## 32. Foreign key không nhất thiết có index ở bảng con
+## 32. Foreign Keys Do Not Automatically Create Indexes on Child Tables
 
 ```sql
 FOREIGN KEY (customer_id) REFERENCES customers(id)
 ```
 
-bảo đảm referential integrity, nhưng **không phải mọi RDBMS tự tạo secondary index trên child referencing column**. Ví dụ PostgreSQL không mặc nhiên tạo index cho foreign key bên con.
+enforces referential integrity, yet **not every RDBMS automatically creates a secondary index on the child referencing column**. PostgreSQL, for instance, does not create an index on a child foreign-key column by default.
 
-Vì vậy index `purchase_orders(customer_id)` có thể giúp:
+Thus `purchase_orders(customer_id)` can aid:
 
-- Truy vấn Orders theo Customer.
-- JOIN parent-to-child.
-- Một số referential integrity checks khi xóa/sửa parent.
-- Giảm table scanning trong workload phù hợp.
+- Querying Orders by Customer.
+- Parent-to-child joins.
+- Certain referential integrity checks when deleting/updating parents.
+- Avoiding table scans in matching workloads.
 
-Nhưng với bảng nhỏ hoặc query hiếm, index có thể không cần thiết. Điều quan trọng là **plan và workload thực tế**.
+On small tables or rare queries, it might still be unnecessary. Let **actual plans and workloads** decide.
 
-## 33. Thứ tự tenant và customer trong composite index
+## 33. Ordering `tenant` and `customer` in Composite Indexes
 
-Hai candidate indexes:
+Two candidates:
 
 ```sql
 (tenant_id, customer_id, created_at DESC)
 (customer_id, created_at DESC)
 ```
 
-Candidate đầu phù hợp query tenant-scoped, nhất là nếu customer IDs chỉ unique trong tenant hoặc workload cần tenant prefix. Candidate sau có thể đủ với customer IDs unique toàn cục và query theo customer.
+The first suits tenant-scoped queries, especially if customer IDs are unique only within a tenant or workloads filter by tenant prefix. The second can suffice when customer IDs are globally unique and queries always start from customer.
 
-**Không bỏ tenant condition trong JPQL để tối ưu query**: đó là vấn đề bảo mật/tenant isolation. Chọn index phục vụ predicate bắt buộc, không thay đổi scope authorization.
+**Never drop the tenant predicate in JPQL just to fit an index**: that is a security/tenant-isolation defect. Pick indexes serving mandatory predicates rather than altering authorization scope.
 
-## 34. JOIN khác JOIN FETCH
+## 34. `JOIN` Differs from `JOIN FETCH`
 
-JPQL lọc theo Customer:
+JPQL filtering by Customer:
 
 ```java
 "SELECT o FROM PurchaseOrder o " +
@@ -982,7 +982,7 @@ JPQL lọc theo Customer:
 "WHERE c.email = :email"
 ```
 
-JPQL tải Customer cùng Order:
+JPQL loading Customer alongside Order:
 
 ```java
 "SELECT o FROM PurchaseOrder o " +
@@ -990,20 +990,20 @@ JPQL tải Customer cùng Order:
 "WHERE o.tenantId = :tenantId"
 ```
 
-Cả hai có thể dùng SQL JOIN, nhưng:
+Both can emit a SQL `JOIN`, yet:
 
-- JOIN lọc theo association.
-- JOIN FETCH yêu cầu tải association cho entity graph.
-- JOIN FETCH có thể tăng số columns và hydration.
-- JOIN FETCH to-many có thể nhân nhiều SQL rows.
-- Index giúp JOIN tìm rows nhưng không giảm chi phí quản lý entity tự động.
-- Một DTO projection JOIN Customer name có thể hợp hơn list endpoint.
+- `JOIN` filters using the association.
+- `JOIN FETCH` asks to populate the association in the entity graph.
+- `JOIN FETCH` widens selected columns and hydration work.
+- To-many `JOIN FETCH` can multiply SQL rows.
+- Indexes help `JOIN` locate rows, without reducing managed-entity overhead.
+- A DTO projection joining `Customer.name` may fit list endpoints better.
 
-Thiết kế index theo SQL; thiết kế fetch plan theo dữ liệu thật sự cần.
+Design indexes for SQL execution; design fetch plans for actually needed data.
 
-## 35. Đừng chữa N+1 chỉ bằng index
+## 35. Do Not Try to Cure N+1 Only with Indexes
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> orders = loadTwentyOrders();
@@ -1015,20 +1015,20 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Với lazy associations, có thể tạo 1 SQL Orders + 20 SQL Customers. Từng Customer SELECT có thể dùng PK index rất tốt, nhưng 21 roundtrips vẫn tốn latency.
+With lazy associations, this can emit 1 Order SQL + 20 Customer SQLs. Each Customer `SELECT` uses the PK index quickly, yet 21 round trips still accumulate latency.
 
-Hướng sửa N+1:
+Proper N+1 fixes:
 
-- DTO projection JOIN Customer name.
-- To-one JOIN FETCH có chọn lọc.
-- EntityGraph phù hợp use case.
-- Batch fetching provider-specific.
+- DTO projection joining `Customer.name`.
+- Selective to-one `JOIN FETCH`.
+- `EntityGraph` tailored to the use case.
+- Provider-specific batch fetching.
 
-Một index mới trên Orders không tự gom 20 SQL Customers thành một.
+Adding an index on Orders will not collapse 20 Customer SQLs into one.
 
-## 36. Đừng chữa Cartesian explosion bằng index
+## 36. Do Not Try to Cure Cartesian Explosions with Indexes
 
-JPQL fetch hai to-many collections:
+JPQL fetching two to-many collections:
 
 ```java
 "SELECT DISTINCT o FROM PurchaseOrder o " +
@@ -1036,15 +1036,15 @@ JPQL fetch hai to-many collections:
 "LEFT JOIN FETCH o.auditEvents"
 ```
 
-Nếu một Order có 10 Lines và 8 AuditEvents, joined SQL có thể trả khoảng 80 rows cho một root Order. Dù có indexes tốt trên `order_id` ở hai bảng con, phép nhân dữ liệu vẫn tồn tại.
+If an Order has 10 Lines and 8 AuditEvents, joined SQL can return ~80 rows for one root Order. Even with great indexes on `order_id` in both child tables, row multiplication persists.
 
-Cân nhắc split queries, batch fetching, selective DTO projections hoặc chỉ fetch collection thật sự cần. `DISTINCT` trên root entities không tự làm result set của database hết nhân rows.
+Consider split queries, batch fetching, selective DTO projections, or fetching only truly needed collections. `DISTINCT` on root entities does not stop the database from multiplying joined rows first.
 
 ---
 
-## 37. Covering index và DTO projection
+## 37. Covering Indexes and DTO Projections
 
-List endpoint chỉ cần:
+A list endpoint needing only:
 
 ```sql
 SELECT id, created_at, total_amount
@@ -1055,7 +1055,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Candidate PostgreSQL:
+PostgreSQL candidate:
 
 ```sql
 CREATE INDEX idx_orders_summary_cover
@@ -1065,27 +1065,27 @@ ON purchase_orders(
 INCLUDE (total_amount);
 ```
 
-Nếu index chứa những columns query cần, optimizer **có thể** sử dụng index-only scan. Nhưng PostgreSQL có visibility map/heap visibility rules: index-only không luôn tránh truy cập heap.
+When an index holds all columns a query needs, the optimizer **may** pick an index-only scan. However, PostgreSQL's visibility map/heap rules mean index-only scans still sometimes visit the heap.
 
-Phân biệt:
+Distinguish:
 
-- Key columns dùng tìm kiếm/sắp xếp.
-- INCLUDE columns là payload để cover projection, không cho cùng lợi thế search ordering.
-- INCLUDE làm index rộng hơn và tăng write cost.
-- Entity query `SELECT o` thường cần nhiều fields hơn DTO.
-- DDL INCLUDE không portable sang mọi database.
+- Key columns support searching and sorting.
+- `INCLUDE` columns carry extra payload to cover projections without providing search ordering.
+- `INCLUDE` widens the index and increases write cost.
+- Entity queries (`SELECT o`) normally need more columns than DTOs.
+- DDL `INCLUDE` syntax is not portable across every database.
 
-**Projection nhỏ và covering index có thể bổ trợ nhau**, nhưng phải đo actual plan.
+**Slim projections and covering indexes complement each other**, yet verify with actual plans.
 
-## 38. `SELECT entity` và `SELECT DTO` tạo nhu cầu index khác
+## 38. `SELECT entity` vs. `SELECT DTO` Create Different Index Needs
 
-Entity query:
+An entity query:
 
 ```java
 "SELECT o FROM PurchaseOrder o WHERE o.tenantId = :t"
 ```
 
-thường phải đọc các basic mapped columns và hydrate managed entity. DTO:
+must read all basic mapped columns and hydrate managed entities. A DTO query:
 
 ```java
 "SELECT new com.example.api.OrderSummary(" +
@@ -1093,15 +1093,15 @@ thường phải đọc các basic mapped columns và hydrate managed entity. DT
 "FROM PurchaseOrder o WHERE o.tenantId = :t"
 ```
 
-có thể chỉ cần một số cột và không đăng ký managed entities vào persistence context. Tùy workload, điều này giảm network, heap và dirty checking.
+can read fewer columns and skips registering managed entities in the persistence context. Depending on workload, this trims network traffic, heap, and dirty checking.
 
-Tuy nhiên DTO không có JPA lifecycle/dirty checking để cập nhật. Khi cần ghi, dùng domain service với managed entity hoặc bulk DML được thiết kế concurrency policy.
+However, DTOs lack JPA lifecycle and dirty checking for updates. For writes, use domain services with managed entities or bulk DML governed by clear concurrency policies.
 
 ---
 
-## 39. Xem execution plan trước khi tạo index
+## 39. Inspect Execution Plans Before Creating Indexes
 
-PostgreSQL SELECT ví dụ:
+PostgreSQL `SELECT` example:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1114,24 +1114,24 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Quan sát:
+Inspect:
 
-- Seq Scan, Index Scan, Index Only Scan hay Bitmap Heap Scan?
-- Index Cond và Filter khác nhau như thế nào?
-- Estimated rows vs actual rows?
-- Sort node, sort method, disk spill?
+- Seq Scan, Index Scan, Index Only Scan, or Bitmap Heap Scan?
+- How do `Index Cond` and `Filter` differ?
+- Estimated rows vs. actual rows?
+- Sort nodes, sort methods, disk spills?
 - Buffers hit/read?
-- Heap Fetches trong Index Only Scan?
-- Join strategy và loops?
-- Time của child nodes?
-- Có scan quá nhiều rows so với 20 rows trả về?
-- Lock waits có nằm ngoài query plan không?
+- Heap fetches in Index Only Scan?
+- Join strategy and loop counts?
+- Child node timings?
+- Are far more rows scanned than the 20 returned?
+- Are lock waits occurring outside the query plan?
 
-Không chỉ nhìn chữ `Index Scan` rồi kết luận query nhanh. Một index scan đọc hàng triệu entries vẫn có thể tốn kém.
+Never see `Index Scan` and stop checking. An index scan traversing millions of entries can still be expensive.
 
-## 40. Phân biệt `Index Cond` với `Filter`
+## 40. Distinguishing `Index Cond` from `Filter`
 
-Một plan minh họa:
+An illustrative plan:
 
 ```text
 Index Scan using idx_orders_tenant_created
@@ -1139,41 +1139,41 @@ Index Scan using idx_orders_tenant_created
   Filter: (status = 'PAID')
 ```
 
-Nó có thể duyệt một dải tenant rồi lọc status. Một candidate khác:
+It may walk a tenant range and filter `status` afterward. Another candidate:
 
 ```text
 Index Scan using idx_orders_tenant_status_date
   Index Cond: ((tenant_id = 7) AND (status = 'PAID'))
 ```
 
-có thể thu hẹp scan tốt hơn.
+can narrow the index scan range further.
 
-Nhưng cần xem **Rows Removed by Filter**, buffer reads và execution time. Một predicate nằm ở Filter không tự chứng minh plan sai; có thể index khác tốn tổng chi phí lớn hơn.
+Still inspect **Rows Removed by Filter**, buffer reads, and execution time. A predicate appearing under `Filter` does not automatically mean the plan is broken; an alternative index might carry higher overall cost.
 
-## 41. Estimated rows sai lệch và statistics
+## 41. Misestimated Row Counts and Statistics
 
-Nếu plan báo:
+If the plan shows:
 
 ```text
 Estimated rows = 100
 Actual rows    = 800000
 ```
 
-optimizer đánh giá sai cardinality. Có thể vì:
+the optimizer misjudged cardinality. Possible reasons:
 
-- Statistics cũ.
-- Data skew theo tenant.
-- Correlation giữa tenant và status.
-- Expressions không có statistics.
-- Prepared/generic plan.
-- Query pattern rất khác phổ biến.
-- Sampling/histogram giới hạn.
+- Stale statistics.
+- Per-tenant data skew.
+- Correlation between tenant and status.
+- Expressions lacking statistics.
+- Prepared/generic plans.
+- Unusual query parameters.
+- Sampling/histogram limits.
 
-Cân nhắc cập nhật statistics (PostgreSQL `ANALYZE`), extended statistics ở engine hỗ trợ, query rewrite hoặc index/partition strategy. Không ép index một cách mù quáng nếu estimates còn sai.
+Consider updating statistics (PostgreSQL `ANALYZE`), extended statistics on supporting engines, query rewrites, or index/partitioning strategies. Never force indexes blindly while estimates remain off.
 
-## 42. Seq Scan đôi khi là lựa chọn đúng
+## 42. Seq Scan Is Sometimes the Right Choice
 
-Nếu 90% rows là PAID:
+If 90% of rows are `PAID`:
 
 ```sql
 SELECT *
@@ -1181,25 +1181,25 @@ FROM purchase_orders
 WHERE status = 'PAID';
 ```
 
-table scan có thể nhanh hơn nhiều random index-to-heap lookups. Với bảng nhỏ, sequential scan cũng có thể rẻ hơn index startup.
+a table scan can beat thousands of random index-to-heap lookups. On tiny tables, a sequential scan can also beat index startup overhead.
 
-Đừng biến mục tiêu performance thành “100% queries có Index Scan”. Mục tiêu là **độ trễ và tài nguyên tổng thể** dưới workload thật.
+Never turn "100% Index Scans" into a performance goal. The goal is **overall latency and resource efficiency** under real workloads.
 
-## 43. `EXPLAIN ANALYZE` không phải lệnh chỉ đọc tuyệt đối
+## 43. `EXPLAIN ANALYZE` Is Not Strictly Read-Only
 
-Trên PostgreSQL, `EXPLAIN ANALYZE` **thực thi statement**. Với SELECT thường dùng được khi kiểm soát tải, nhưng với UPDATE/DELETE/INSERT có thể gây thay đổi dữ liệu thật.
+In PostgreSQL, `EXPLAIN ANALYZE` **actually executes the statement**. For `SELECT` this is generally safe under controlled load, whereas for `UPDATE`/`DELETE`/`INSERT` it modifies real data.
 
-Không chạy:
+Never run:
 
 ```sql
 EXPLAIN ANALYZE DELETE FROM purchase_orders ...;
 ```
 
-trên production mà không hiểu tác dụng thực thi. Dùng môi trường test/staging hoặc công cụ/transaction được phê duyệt; ngay cả rollback có thể không hoàn tác external side effects hoặc sequence increments như mong đợi.
+in production without understanding execution side effects. Use test/staging or approved transaction/tooling controls, noting that even rollbacks may leave external side effects or sequence increments intact.
 
 ---
 
-## 44. Ví dụ hoàn chỉnh: list Paid Orders của tenant
+## 44. Complete Example: Listing a Tenant's Paid Orders
 
 DTO:
 
@@ -1232,7 +1232,7 @@ List<OrderSummary> page = em.createQuery(
  .getResultList();
 ```
 
-Index PostgreSQL candidate:
+PostgreSQL candidate index:
 
 ```sql
 CREATE INDEX idx_active_orders_tenant_paid_list
@@ -1246,17 +1246,17 @@ INCLUDE (total_amount)
 WHERE deleted_at IS NULL;
 ```
 
-Tại sao?
+Why?
 
 - Tenant equality.
 - Status equality.
-- Partial predicate khớp active-only query.
-- Sort khớp createdAt/id.
-- INCLUDE cover totalAmount cho projection.
+- Partial predicate matches the active-only query.
+- Sort aligns with `createdAt`/`id`.
+- `INCLUDE` covers `totalAmount` for the projection.
 
-Nhưng **đây chỉ là candidate**. Nếu 99,9% Orders active, partial lợi ít; nếu provider thêm JOIN khác, SQL plan khác; nếu visibility map không phù hợp, index-only không được bảo đảm. Đo cùng dataset, parameters và traffic thực tế.
+Still, **this is only a candidate**. If 99.9% of Orders are active, partial saves little; if the provider adds another `JOIN`, the SQL plan changes; if visibility maps miss, index-only scans are not guaranteed. Measure with realistic datasets, parameters, and traffic.
 
-## 45. Khi endpoint không lọc status
+## 45. When the Endpoint Omits the Status Filter
 
 Query variant:
 
@@ -1266,9 +1266,9 @@ Query variant:
 "ORDER BY o.createdAt DESC, o.id DESC"
 ```
 
-Index status-list có cột status ở giữa nên có thể không thuận lợi cho sort toàn tenant.
+The status-list index puts `status` in the middle, making it less ideal for sorting across the whole tenant.
 
-Candidate khác:
+Another candidate:
 
 ```sql
 CREATE INDEX idx_active_orders_tenant_date
@@ -1280,18 +1280,18 @@ ON purchase_orders(
 WHERE deleted_at IS NULL;
 ```
 
-Có nên giữ cả hai? Phải cân nhắc:
+Should you keep both? Weigh:
 
-- Tần suất hai endpoints.
-- Độ trễ so với SLA.
-- Dung lượng indexes.
-- Tỷ lệ INSERT/UPDATE.
-- Indexes hiện có và duplicate prefixes.
-- Query có cần một generic-plan biến thể không.
+- Frequency of both endpoints.
+- Latency vs. SLAs.
+- Index storage footprint.
+- `INSERT`/`UPDATE` rates.
+- Existing indexes and redundant prefixes.
+- Whether dynamic/generic query plans interact cleanly.
 
-Không tạo index cho mọi combination khi chỉ một số patterns thật sự nóng.
+Avoid indexing every predicate combination when only specific patterns are hot.
 
-## 46. Tìm Customer bằng email rồi lấy Orders
+## 46. Finding Customer by Email Then Fetching Orders
 
 JPQL:
 
@@ -1316,20 +1316,20 @@ CREATE INDEX idx_order_customer_date
 ON purchase_orders(customer_id, created_at DESC, id DESC);
 ```
 
-Cần kiểm tra:
+Check:
 
-- Email có unique trong tenant?
-- DB có dùng expression index không?
-- Join order bắt đầu từ Customer hay Order?
-- Tenant filter có được áp đúng cả hai bảng?
-- Một Customer có bao nhiêu Orders?
-- SQL có thêm soft-delete filter không?
-- Có cần `LEFT JOIN` theo nghiệp vụ?
-- Result là DTO hay managed graph?
+- Is email unique within a tenant?
+- Does the DB use the expression index?
+- Does join order start at Customer or Order?
+- Are tenant filters applied cleanly on both tables?
+- How many Orders per Customer?
+- Does SQL include soft-delete filters?
+- Does business logic require `LEFT JOIN`?
+- Is the result a DTO or managed entity graph?
 
-Không coi JPQL constructor expression là giải pháp tự động cho một database join plan kém.
+Never expect a JPQL constructor expression to cure a bad database join plan automatically.
 
-## 47. Index cho range tổng tiền
+## 47. Indexing for Total-Amount Ranges
 
 JPQL:
 
@@ -1339,7 +1339,7 @@ JPQL:
 "ORDER BY o.totalAmount DESC, o.id DESC"
 ```
 
-Index candidate:
+Candidate index:
 
 ```sql
 CREATE INDEX idx_order_tenant_amount_id
@@ -1348,13 +1348,13 @@ ON purchase_orders(
 );
 ```
 
-Nó khác với index tenant/status/date. Một B-tree key order không thể đồng thời tối ưu mọi loại ORDER BY trên mọi cột.
+This differs from the tenant/status/date index. A single B-tree key order cannot simultaneously optimize arbitrary `ORDER BY` clauses on unrelated columns.
 
-Nếu có hai range conditions (date và amount), phải cân nhắc range nào selective/có sort quan trọng hơn, index combinations hoặc rewrite query. Không lạm dụng composite index với 15 cột để bao mọi filter của UI.
+When two range predicates coexist (date and amount), evaluate which range is more selective or carries the critical sort, consider index combinations, or rewrite the query. Never build 15-column composite indexes trying to cover every UI filter.
 
-## 48. Index cho aggregate/count query
+## 48. Indexing for Aggregate/Count Queries
 
-Sai mục đích:
+Misdirected:
 
 ```java
 long count = em.createQuery(
@@ -1366,7 +1366,7 @@ long count = em.createQuery(
  .size();
 ```
 
-Tốt hơn:
+Better:
 
 ```java
 Long count = em.createQuery(
@@ -1379,15 +1379,15 @@ Long count = em.createQuery(
  .getSingleResult();
 ```
 
-Composite index prefix `(tenant_id, status)` có thể giúp đếm. Nhưng một COUNT trên hàng triệu rows vẫn có chi phí, tùy DB MVCC/visibility/index-only scan.
+A composite index prefix `(tenant_id, status)` can help count queries. Still, counting millions of rows carries cost depending on DB MVCC/visibility/index-only scans.
 
-Không hydrate hàng triệu Orders chỉ để tính COUNT/SUM nếu database có thể tính aggregate trực tiếp.
+Never hydrate millions of Orders just to compute `COUNT` or `SUM` when the database can aggregate directly.
 
 ---
 
-## 49. `@Table(indexes=...)` có nghĩa gì?
+## 49. What Does `@Table(indexes=...)` Mean?
 
-JPA hỗ trợ metadata:
+JPA supports metadata:
 
 ```java
 @Entity
@@ -1403,20 +1403,20 @@ public class PurchaseOrder {
 }
 ```
 
-Nhưng:
+However:
 
-- `columnList` dùng tên SQL columns.
-- Metadata có thể được DDL generation dùng, không tự sửa schema production.
-- Standard annotation không diễn đạt được mọi PostgreSQL partial/expression/INCLUDE indexes.
-- Index sort directions và dialect capabilities cần kiểm tra.
-- Nếu schema quản lý bằng Flyway/Liquibase, migration mới là nguồn deploy.
-- Index có thể trùng PK/UNIQUE indexes đã có.
+- `columnList` uses SQL column names.
+- Metadata may be used by DDL generation; it does not alter existing production schemas by itself.
+- Standard annotations cannot express all PostgreSQL partial, expression, or `INCLUDE` indexes.
+- Index sort directions and dialect capabilities must be checked.
+- If schemas are managed via Flyway/Liquibase, migrations are the source deployed.
+- Indexes can duplicate existing PK/`UNIQUE` indexes.
 
-**Đừng nhầm annotation trên entity với một index đã được triển khai và dùng trong production.**
+**Never mistake a Java entity annotation for an index actually deployed and used in production.**
 
-## 50. Migration và online index creation
+## 50. Migrations and Online Index Creation
 
-Một migration PostgreSQL:
+A PostgreSQL migration:
 
 ```sql
 CREATE INDEX idx_orders_tenant_status_date
@@ -1425,48 +1425,48 @@ ON purchase_orders(
 );
 ```
 
-Trên bảng lớn cần tính:
+On large tables, evaluate:
 
-- Thời gian build.
+- Build duration.
 - Locking/online DDL semantics.
 - CPU/I/O pressure.
-- Replication/WAL.
+- Replication/WAL volume.
 - Disk space.
-- Failure/retry/cleanup plan.
+- Failure/retry/cleanup plans.
 - Query planner statistics.
 - Rolling deployments.
 
-PostgreSQL có `CREATE INDEX CONCURRENTLY` nhưng **không chạy bên trong transaction block thông thường**; công cụ migration phải cấu hình riêng khi dùng nó. SQL Server/MySQL có online DDL options khác và những giới hạn riêng.
+PostgreSQL offers `CREATE INDEX CONCURRENTLY`, which **cannot run inside a normal transaction block**; migration tooling must be configured explicitly when using it. SQL Server/MySQL have different online DDL flags and limitations.
 
-Không deploy một index lớn vào giờ cao điểm chỉ vì môi trường test tạo index tức thì.
+Never roll out a massive index build during peak traffic merely because test environments created it instantaneously.
 
-## 51. Chỉ mục có chi phí ghi và lưu trữ
+## 51. Indexes Carry Write and Storage Costs
 
-Mỗi index thêm làm database phải bảo trì khi:
+Every extra index adds database maintenance during:
 
-- INSERT Order.
-- DELETE Order.
-- UPDATE indexed columns.
-- Cập nhật trạng thái/soft-delete.
-- Vacuum/maintenance và replication.
-- Page split/fragmentation theo engine.
+- Order `INSERT`s.
+- Order `DELETE`s.
+- `UPDATE`s to indexed columns.
+- Status/soft-delete updates.
+- Vacuum/maintenance and replication.
+- Engine-specific page splits/fragmentation.
 
-Một index giúp report hiếm dùng giảm 20 ms nhưng làm write path tốn thêm IO đáng kể có thể không đáng giữ.
+An index shaving 20 ms off a rare report while noticeably slowing hot writes may not be worth keeping.
 
-Đo cả:
+Measure both:
 
-- Query latency và tần suất reads.
-- INSERT/UPDATE throughput/latency.
-- Index size.
+- Query latency and read frequency.
+- `INSERT`/`UPDATE` throughput and latency.
+- Index storage size.
 - Buffer cache hit ratios.
-- Maintenance cost.
-- Effects lên concurrent workloads.
+- Maintenance overhead.
+- Effects on concurrent workloads.
 
-**Index tuning là tối ưu tổng thể, không phải thêm càng nhiều càng tốt.**
+**Index tuning optimizes the whole system, not adding as many indexes as possible.**
 
-## 52. Chỉ mục trùng/lồng nhau
+## 52. Redundant and Overlapping Indexes
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX idx_a ON purchase_orders(tenant_id);
@@ -1476,19 +1476,19 @@ CREATE INDEX idx_c ON purchase_orders(
 );
 ```
 
-Index c có prefix của a/b nên có thể phục vụ một số queries tương tự. Nhưng không khẳng định a/b luôn dư thừa: index hẹp có thể nhỏ hơn, query frequency khác, PK/unique semantics hoặc engine khác.
+`idx_c` shares prefixes of `idx_a`/`idx_b` and can serve similar queries. Still, do not claim `idx_a`/`idx_b` are automatically redundant: narrower indexes fit more keys per page, serve different frequencies, or reflect PK/unique semantics or engine quirks.
 
-Trước khi drop:
+Before dropping:
 
-1. Xem usage metrics/actual plans.
-2. Đo SELECT hot paths.
-3. Kiểm tra integrity indexes, FK support.
-4. Đo storage/write savings.
-5. Theo dõi regression sau rollout.
+1. Check usage metrics and actual plans.
+2. Benchmark hot `SELECT` paths.
+3. Verify integrity constraints and FK support.
+4. Measure storage/write savings.
+5. Monitor for regressions post-rollout.
 
-Đặc biệt đừng drop UNIQUE constraint chỉ vì một nonunique composite index có cùng prefix.
+Specifically, never drop a `UNIQUE` constraint solely because a non-unique composite index shares its leading columns.
 
-## 53. Kiểm tra indexes thực trong PostgreSQL
+## 53. Inspecting Actual Indexes in PostgreSQL
 
 ```sql
 SELECT
@@ -1501,24 +1501,24 @@ WHERE tablename = 'purchase_orders'
 ORDER BY indexname;
 ```
 
-Kiểm tra index có:
+Check whether each index has:
 
-- Đúng schema/table.
+- Correct schema/table.
 - Key order.
-- ASC/DESC và collation.
-- INCLUDE columns.
-- Partial predicate.
+- `ASC`/`DESC` and collation.
+- `INCLUDE` columns.
+- Partial predicates.
 - Unique flag.
-- State hợp lệ.
-- Không quá nhiều redundant indexes.
+- Valid status.
+- No excess redundant indexes.
 
-Đây là PostgreSQL-specific catalog view; database khác có system catalogs tương ứng.
+This is a PostgreSQL-specific catalog view; other databases have their own system catalogs.
 
 ---
 
-## 54. Benchmark trước và sau tạo index
+## 54. Benchmarking Before and After Adding an Index
 
-Trước thay đổi, chạy SELECT phù hợp:
+Before modifying indexes, run the exact relevant `SELECT`:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1531,54 +1531,54 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Ghi:
+Record:
 
 - Planning/execution time.
-- Actual/estimated rows.
+- Actual vs. estimated rows.
 - Index/table scan type.
 - Buffers hit/read.
-- Sort method/memory spill.
-- Row width và rows removed by filter.
-- Query parameters và dataset size.
+- Sort method and memory/disk spills.
+- Row width and rows removed by filter.
+- Query parameters and dataset size.
 
-Sau index migration, đo **cùng SQL, cùng parameters và trạng thái dữ liệu tương đương**. Không kết luận từ một lần chạy, vì warm cache, JIT, background DB activity và concurrency gây nhiễu.
+After the index migration, measure **the exact same SQL, parameters, and comparable data state**. Never conclude from a single run since warm caches, JIT, DB background activity, and concurrency skew numbers.
 
-## 55. Benchmark nhiều tenants và filter combinations
+## 55. Benchmarking Across Multiple Tenants and Filter Combinations
 
-Data setup nên có:
+Data setup should include:
 
-- Tenant nhỏ/vừa/lớn.
-- PAID phổ biến hoặc hiếm.
-- Date range hẹp/rộng.
-- Page 1 và page sâu.
-- Customer có rất ít/nhiều Orders.
-- Soft-deleted data theo tỷ lệ thực.
-- Cột JSON/text lớn nếu entity có.
-- Rows có createdAt trùng.
-- Dataset đủ lớn để optimizer không chọn bảng nhỏ hoàn toàn khác production.
+- Small, medium, and large tenants.
+- Both common and rare `PAID` ratios.
+- Narrow and wide date ranges.
+- Page 1 and deep pages.
+- Customers with few vs. many Orders.
+- Realistic soft-deleted ratios.
+- Large JSON/text columns if the entity maps them.
+- Rows with tied `createdAt` timestamps.
+- A dataset large enough that the optimizer avoids small-table plans unlike production.
 
-So sánh cả cold/warm cache khi cần, và giữ phiên bản DB/driver/indexes đồng nhất.
+Compare cold and warm caches when appropriate, keeping DB, driver, and index versions consistent.
 
-## 56. Kiểm thử correctness sau rewrite JPQL
+## 56. Testing Correctness After Rewriting JPQL
 
-Khi thay query để dùng index tốt hơn, vẫn cần giữ:
+When rewriting a query to match an index better, preserve:
 
 - Tenant scope.
 - Authorization.
-- Soft-delete.
-- Đúng status.
-- Đúng timezone/time boundaries.
-- No duplicates/missing roots khi JOIN.
-- Sort ổn định.
+- Soft-delete rules.
+- Exact statuses.
+- Exact timezone/time boundaries.
+- No duplicate/missing roots across `JOIN`s.
+- Stable sort order.
 - Pagination semantics.
 - Null behavior.
 - Concurrent update consistency.
 
-Một query có thể chạy nhanh hơn nhưng **trả sai tenant data** nếu developer bỏ điều kiện tenant. Không bao giờ đánh đổi correctness/security lấy hiệu năng.
+A query can run faster yet **leak cross-tenant data** if a developer drops the tenant predicate. Never trade correctness or security for speed.
 
-## 57. Integration test result ordering
+## 57. Integration Testing Result Ordering
 
-Ví dụ pseudocode JUnit:
+JUnit pseudocode example:
 
 ```java
 @Test
@@ -1592,41 +1592,41 @@ void pageHasStableOrderAndCorrectTenant() {
         .map(OrderSummary::id)
         .toList());
 
-    // Kiểm tra expectedIds đều thuộc tenant 7
-    // và không chứa soft-deleted orders.
+    // Verify expectedIds all belong to tenant 7
+    // and contain no soft-deleted orders.
 }
 ```
 
-Fixtures/helpers cần được triển khai theo codebase thật. Mục đích test là chứng minh JPQL rewriting không thay business behavior.
+Fixtures and helpers must be wired per your actual codebase. The test's goal is proving JPQL rewrites never alter business behavior.
 
-## 58. Có nên assert plan chứa tên index?
+## 58. Should Tests Assert Specific Index Names in Plans?
 
-Test:
+A test checking:
 
 ```text
 EXPLAIN ... → Index Scan using idx_xyz
 ```
 
-có thể flaky nếu:
+can flake whenever:
 
-- Dataset nhỏ.
-- DB statistics thay đổi.
-- Version optimizer thay đổi.
-- Cache/parameters khác.
-- Seq Scan thực tế rẻ hơn.
-- Query planner chọn index khác hợp lệ.
+- Dataset is small.
+- DB statistics shift.
+- Optimizer version updates.
+- Cache/parameters vary.
+- Seq Scan is genuinely cheaper.
+- The planner picks another valid index.
 
-Các lớp test nên tách:
+Separate test layers:
 
-1. Functional integration test: bắt buộc đúng dữ liệu.
-2. SQL count/fetch-plan test: phát hiện N+1.
-3. Schema migration test: index thật tồn tại.
-4. Performance benchmark: latency/buffers/rows trên dữ liệu đại diện.
-5. Plan monitoring: phát hiện thay đổi đáng nghi, không nhất thiết fail vì thay đổi plan text.
+1. Functional integration tests: assert exact data correctness.
+2. SQL-count/fetch-plan tests: catch N+1 regressions.
+3. Schema migration tests: verify indexes actually exist.
+4. Performance benchmarks: latency/buffers/rows on representative data.
+5. Plan monitoring: flag suspicious shifts rather than brittle exact plan-text failures.
 
-Không biến mong muốn “phải dùng index X” thành tiêu chí duy nhất cho hiệu năng.
+Do not turn "must use index X" into the sole criterion of performance.
 
-## 59. SQL count growth test phân biệt N+1 và index
+## 59. SQL Count Growth Tests Separate N+1 from Indexing
 
 Seed:
 
@@ -1636,9 +1636,9 @@ Seed:
 30 Orders + 30 Customers  → 31 SQL
 ```
 
-Đây là dấu hiệu N+1 khi không bị cache nhiễu.
+This signals N+1 when cache effects are isolated.
 
-Nếu sau DTO projection:
+If after switching to a DTO projection:
 
 ```text
 1 Order    → 1 SQL
@@ -1646,117 +1646,117 @@ Nếu sau DTO projection:
 30 Orders  → 1 SQL
 ```
 
-là tín hiệu fetch plan đã cải thiện. Nhưng cần đo thêm rows, bytes, latency và heap; một SQL JOIN khổng lồ có thể tệ hơn nhiều SQL nhỏ.
+it signals fetch-plan improvement. Still measure rows, bytes, latency, and heap; one giant SQL `JOIN` can perform worse than several small SQLs.
 
-Test SQL count không thay thế actual execution plan cho việc chọn index.
-
----
-
-## 60. Các lỗi thực hành thường gặp
-
-### Lỗi 1: Tạo index cho mọi field có trong `WHERE`
-
-Không xét composite order, query patterns và write overhead.
-
-### Lỗi 2: Tưởng ba single-column indexes luôn bằng một composite index
-
-Không đúng trong nhiều access patterns, nhất là equality + sort.
-
-### Lỗi 3: Dựa vào thứ tự predicates trong JPQL để quyết định index
-
-DB optimizer không vận hành đơn giản theo thứ tự văn bản.
-
-### Lỗi 4: Index cột status ít giá trị rồi mặc định nhanh
-
-Low selectivity có thể khiến scan rẻ hơn.
-
-### Lỗi 5: Bỏ qua tenant data skew
-
-Một plan tốt cho tenant nhỏ có thể rất kém cho tenant lớn.
-
-### Lỗi 6: `LOWER`/`DATE`/`CAST` trên indexed column nhưng không xem plan
-
-Functions/casts có thể làm raw index kém hiệu quả.
-
-### Lỗi 7: Dùng B-tree cho contains search `LIKE '%x%'`
-
-Cần giải pháp search phù hợp engine.
-
-### Lỗi 8: Dùng OR-optional query cho mọi tình huống mà không benchmark
-
-Query variants có thể có plans khác; dynamic predicates đáng cân nhắc.
-
-### Lỗi 9: Bỏ tie-breaker trong pagination
-
-Rows có cùng timestamp có thể không có thứ tự ổn định.
-
-### Lỗi 10: Chỉ thêm index để chữa deep OFFSET
-
-Offset vẫn có chi phí bỏ qua rows; xem keyset khi phù hợp.
-
-### Lỗi 11: Cho rằng index status + date luôn tối ưu query không lọc status
-
-Cột status ở giữa có thể cản trở sort toàn tenant.
-
-### Lỗi 12: Cho rằng FK tự có index child
-
-Không phải mọi RDBMS tự tạo child index.
-
-### Lỗi 13: Cho rằng `JOIN FETCH` tương đương index optimization
-
-Fetch plan và index giải quyết khác tầng.
-
-### Lỗi 14: Cho rằng DISTINCT xóa Cartesian explosion
-
-Database vẫn có thể tạo/xử lý joined rows lặp.
-
-### Lỗi 15: Tối ưu một SELECT nhưng để N+1 từ serializer
-
-Cần đo toàn request, kể cả mapper/JSON.
-
-### Lỗi 16: Covering index luôn bảo đảm index-only scan
-
-Tùy DB visibility/cost, có thể vẫn cần table fetch.
-
-### Lỗi 17: Có `@Index` trong Java nghĩa production có index
-
-Schema thật phụ thuộc migration.
-
-### Lỗi 18: Thêm index trùng unique constraint
-
-Tăng maintenance mà có thể không thêm ích lợi.
-
-### Lỗi 19: Một Seq Scan đồng nghĩa planner sai
-
-Có thể là plan tối ưu cho bảng nhỏ/low selectivity.
-
-### Lỗi 20: Một Index Scan đồng nghĩa query nhanh
-
-Có thể quét hàng triệu index entries.
-
-### Lỗi 21: Chạy EXPLAIN ANALYZE DML vô ý
-
-Nó thực thi statement, có thể thay đổi dữ liệu.
-
-### Lỗi 22: Benchmark chỉ 100 rows
-
-Không phản ánh 10 triệu rows trong production.
-
-### Lỗi 23: Benchmark chỉ một tenant/filter value
-
-Không bao phủ selectivity/data skew.
-
-### Lỗi 24: Bỏ kiểm thử write workload sau index mới
-
-INSERT/UPDATE/DELETE có thể chậm hơn.
-
-### Lỗi 25: Bỏ tenant filter để index dễ dùng
-
-Có thể tạo lỗi bảo mật nghiêm trọng.
+SQL-count tests do not replace inspecting actual execution plans for index selection.
 
 ---
 
-## 61. Bài tập 1 — Composite index
+## 60. Common Practical Mistakes
+
+### Mistake 1: Indexing every field appearing in `WHERE`
+
+Ignores composite column order, query shapes, and write overhead.
+
+### Mistake 2: Assuming three single-column indexes always equal one composite index
+
+Not true for many access patterns, especially equality + sort.
+
+### Mistake 3: Relying on JPQL predicate order to determine index order
+
+DB optimizers do not simply follow source-text predicate ordering.
+
+### Mistake 4: Indexing a low-cardinality status column and expecting automatic speedups
+
+Low selectivity often favors scans over index lookups.
+
+### Mistake 5: Ignoring tenant data skew
+
+A plan fast on small tenants can crawl on hot tenants.
+
+### Mistake 6: Applying `LOWER`/`DATE`/`CAST` to indexed columns without checking plans
+
+Functions/casts can disable raw-column indexes.
+
+### Mistake 7: Using a B-tree for contains searches like `LIKE '%x%'`
+
+Needs search capabilities suited to your database engine.
+
+### Mistake 8: Using optional `OR` predicates everywhere without benchmarking
+
+Query shapes can cause suboptimal plans; dynamic predicates are worth testing.
+
+### Mistake 9: Omitting tie-breakers in pagination
+
+Rows sharing identical timestamps lack deterministic order.
+
+### Mistake 10: Adding only indexes to cure deep `OFFSET`
+
+`OFFSET` still skips rows; evaluate keyset pagination where suitable.
+
+### Mistake 11: Expecting a `(tenant, status, date)` index to optimize queries omitting `status`
+
+Middle columns can prevent index-ordered tenant-wide sorting.
+
+### Mistake 12: Assuming foreign keys auto-index child columns
+
+Not every RDBMS creates child FK indexes automatically.
+
+### Mistake 13: Confusing `JOIN FETCH` with index optimization
+
+Fetch plans and indexes solve problems at different layers.
+
+### Mistake 14: Thinking `DISTINCT` eliminates Cartesian explosions
+
+The database may still construct and scan multiplied joined rows first.
+
+### Mistake 15: Tuning one `SELECT` while ignoring serializer N+1
+
+Measure the entire request, including mappers and JSON serialization.
+
+### Mistake 16: Assuming covering indexes guarantee index-only scans
+
+Depending on DB visibility/cost, heap fetches may still happen.
+
+### Mistake 17: Assuming Java `@Index` means production has the index
+
+Production schemas come from migrations.
+
+### Mistake 18: Adding an index duplicating a unique constraint
+
+Increases write/storage maintenance often with zero benefit.
+
+### Mistake 19: Assuming `Seq Scan` always means the planner is wrong
+
+Sequential scans can be optimal on tiny tables or low selectivity.
+
+### Mistake 20: Assuming `Index Scan` always means the query is fast
+
+An index scan walking millions of entries can still be slow.
+
+### Mistake 21: Running `EXPLAIN ANALYZE` on DML carelessly
+
+It executes the statement and modifies data.
+
+### Mistake 22: Benchmarking only 100 rows
+
+Fails to reflect 10-million-row production plans.
+
+### Mistake 23: Benchmarking only one tenant or filter value
+
+Misses selectivity shifts and data skew.
+
+### Mistake 24: Skipping write-workload tests after adding new indexes
+
+`INSERT`/`UPDATE`/`DELETE` may slow down noticeably.
+
+### Mistake 25: Dropping tenant filters to make an index easier to use
+
+Introduces critical security/isolation vulnerabilities.
+
+---
+
+## 61. Exercise 1 — Composite Index
 
 JPQL:
 
@@ -1765,9 +1765,9 @@ JPQL:
 "ORDER BY o.createdAt DESC, o.id DESC"
 ```
 
-**Gợi ý:** Candidate `(tenant_id, status, created_at DESC, id DESC)`. Đo plan với dữ liệu tenant/status đại diện.
+**Hint:** Candidate `(tenant_id, status, created_at DESC, id DESC)`. Measure plans with representative tenant/status distributions.
 
-## 62. Bài tập 2 — Không lọc status
+## 62. Exercise 2 — Omitting Status
 
 JPQL:
 
@@ -1776,214 +1776,214 @@ JPQL:
 "ORDER BY o.createdAt DESC"
 ```
 
-**Đáp án:** Index có `status` ở giữa không nhất thiết tốt. Xem `(tenant_id, created_at DESC, id DESC)`.
+**Answer:** An index placing `status` in the middle is not ideal. Inspect `(tenant_id, created_at DESC, id DESC)`.
 
-## 63. Bài tập 3 — Ngày
+## 63. Exercise 3 — Dates
 
-JPQL dùng `FUNCTION('date', createdAt) = :day`.
+JPQL uses `FUNCTION('date', createdAt) = :day`.
 
-**Đáp án:** Thử half-open range với `>= :start AND < :end` và index raw timestamp; tính timezone đúng.
+**Answer:** Try a half-open range `>= :start AND < :end` matching an index on the raw timestamp, handling timezone conversions accurately.
 
-## 64. Bài tập 4 — Mã đơn unique
+## 64. Exercise 4 — Unique Order Number
 
-Rule: orderNo duy nhất theo tenant.
+Rule: `orderNo` is unique per tenant.
 
-**Đáp án:** DB UNIQUE(tenant_id, order_no), đồng thời là index exact lookup nếu engine hỗ trợ như thường thấy.
+**Answer:** DB `UNIQUE(tenant_id, order_no)`, which typically also backs exact lookups via an index on most engines.
 
-## 65. Bài tập 5 — LIKE contains
+## 65. Exercise 5 — `LIKE` Contains
 
-`name LIKE '%book%'` trên bảng rất lớn.
+`name LIKE '%book%'` on a massive table.
 
-**Đáp án:** Raw B-tree thường không giải hiệu quả; cân nhắc full-text/trigram/search index DB-specific.
+**Answer:** A plain B-tree rarely helps; consider DB-specific full-text, trigram, or dedicated search indexes.
 
-## 66. Bài tập 6 — LOWER email
+## 66. Exercise 6 — `LOWER` Email
 
-JPQL so sánh `LOWER(c.email) = :email`.
+JPQL compares `LOWER(c.email) = :email`.
 
-**Đáp án:** Xem expression index hoặc normalized column/collation và bảo đảm canonicalization policy phù hợp.
+**Answer:** Evaluate an expression index or normalized column/collation and align canonicalization rules cleanly.
 
-## 67. Bài tập 7 — IN nhiều trạng thái
+## 67. Exercise 7 — `IN` Over Multiple Statuses
 
 Query `status IN ('PAID','SHIPPED') ORDER BY createdAt DESC`.
 
-**Đáp án:** Index `(status, created_at)` có thể cần merge/sort across groups; test plan với real distributions.
+**Answer:** An index `(status, created_at)` may require merging/sorting across groups; test plans against real data distributions.
 
-## 68. Bài tập 8 — FK child
+## 68. Exercise 8 — Child FK
 
-OrderLines có FK order_id nhưng thiếu index.
+`OrderLines` has FK `order_id` without an index.
 
-**Đáp án:** Xem index `order_lines(order_id)` nếu thường tìm lines theo order; FK không tự đảm bảo index child trên mọi DB.
+**Answer:** Consider indexing `order_lines(order_id)` if frequently loading lines by order; FKs do not auto-index child tables on every DB.
 
-## 69. Bài tập 9 — N+1
+## 69. Exercise 9 — N+1
 
-20 Orders dẫn đến 20 Customer SELECT.
+20 Orders cause 20 Customer `SELECT`s.
 
-**Đáp án:** Đây là fetch-plan issue; DTO JOIN Customer hoặc fetch join/batch fetching, không chỉ tạo thêm Order index.
+**Answer:** This is a fetch-plan issue; use a DTO joining Customer, fetch join, or batch fetching rather than just adding indexes on Orders.
 
-## 70. Bài tập 10 — Collection join
+## 70. Exercise 10 — Collection Joins
 
-Một Order 12 Lines và 10 Events; JOIN FETCH cả hai.
+An Order has 12 Lines and 10 Events; `JOIN FETCH` both.
 
-**Đáp án:** Có nguy cơ 120 joined rows/Order. Index không tự giải row multiplication.
+**Answer:** Risks ~120 joined rows per Order. Indexes do not fix row multiplication.
 
-## 71. Bài tập 11 — Soft delete
+## 71. Exercise 11 — Soft Deletes
 
-99% queries có `deletedAt IS NULL`, 70% rows đã soft-deleted.
+99% of queries filter `deletedAt IS NULL`; 70% of rows are soft-deleted.
 
-**Đáp án:** Partial index `WHERE deleted_at IS NULL` đáng thử trên DB hỗ trợ; cần đo plan/size/write overhead.
+**Answer:** Partial index `WHERE deleted_at IS NULL` is worth testing on supporting DBs; measure plan, size, and write costs.
 
-## 72. Bài tập 12 — Covering
+## 72. Exercise 12 — Covering
 
-Endpoint chỉ cần id, createdAt, totalAmount.
+Endpoint needs only `id`, `createdAt`, `totalAmount`.
 
-**Đáp án:** Index keys cho predicates/sort với INCLUDE totalAmount có thể tạo cơ hội index-only scan trên PostgreSQL, không bảo đảm.
+**Answer:** Indexing filter/sort keys with `INCLUDE (total_amount)` opens index-only scan opportunities on PostgreSQL, though visibility rules still apply.
 
-## 73. Bài tập 13 — Status low selectivity
+## 73. Exercise 13 — Low-Selectivity Status
 
-80% records PAID.
+80% of records are `PAID`.
 
-**Đáp án:** Index đơn status không chắc hữu ích; composite tenant/status/sort/limit có thể tốt hơn.
+**Answer:** A standalone status index rarely helps; composite `(tenant, status, sort, limit)` may work well.
 
-## 74. Bài tập 14 — Deep OFFSET
+## 74. Exercise 14 — Deep OFFSET
 
-Page 5.000 bị chậm dù index đúng sort.
+Page 5,000 is slow despite an index matching the sort.
 
-**Đáp án:** Keyset pagination có thể giảm chi phí skip, nếu use case cần duyệt tuần tự.
+**Answer:** Keyset pagination can eliminate skip overhead when sequential browsing fits the UX.
 
-## 75. Bài tập 15 — Index Cond vs Filter
+## 75. Exercise 15 — `Index Cond` vs. `Filter`
 
-Plan có `Index Cond tenant_id=?` nhưng status ở Filter và loại rất nhiều rows.
+Plan shows `Index Cond tenant_id=?` while `status` sits in `Filter` discarding many rows.
 
-**Đáp án:** Cân nhắc composite index tenant/status trước date; so actual buffers/time.
+**Answer:** Consider a composite index placing `tenant` and `status` before `date`; compare actual buffers and timings.
 
-## 76. Bài tập 16 — Seq Scan
+## 76. Exercise 16 — `Seq Scan`
 
-Có index nhưng query lấy 90% bảng và optimizer chọn Seq Scan.
+An index exists, yet a query retrieving 90% of the table picks `Seq Scan`.
 
-**Đáp án:** Có thể hợp lý; đo execution time và total cost, không ép dùng index chỉ vì nó tồn tại.
+**Answer:** Likely rational; compare runtime and cost instead of forcing index usage blindly.
 
-## 77. Bài tập 17 — Data skew
+## 77. Exercise 17 — Data Skew
 
-Tenant nhỏ query 5 ms, tenant lớn 800 ms.
+Small tenants take 5 ms; large tenants take 800 ms.
 
-**Đáp án:** Xem per-tenant distributions, statistics, plan caching, index và sort/limit, test workload lớn.
+**Answer:** Inspect per-tenant distributions, statistics, plan caching, indexes, and sort/limit behavior under heavy workloads.
 
-## 78. Bài tập 18 — Migration
+## 78. Exercise 18 — Migrations
 
-Java có `@Table(indexes=...)` nhưng DB production không có index.
+Java has `@Table(indexes=...)` yet production lacks the index.
 
-**Đáp án:** Cần migration, schema verification và deploy plan. Annotation tự nó không tạo index trên DB đã triển khai.
+**Answer:** Needs a proper migration, schema verification, and rollout plan. Java annotations do not create indexes on deployed production DBs.
 
-## 79. Bài tập 19 — Redundant index
+## 79. Exercise 19 — Redundant Indexes
 
-Có UNIQUE(tenant_id, order_no), định thêm INDEX(tenant_id, order_no).
+Table already has `UNIQUE(tenant_id, order_no)`; someone plans to add `INDEX(tenant_id, order_no)`.
 
-**Đáp án:** Thường dư thừa; không thêm nếu chưa chứng minh lợi ích khác biệt.
+**Answer:** Usually redundant; do not add without measured justification.
 
-## 80. Bài tập 20 — Safe EXPLAIN
+## 80. Exercise 20 — Safe EXPLAIN
 
-Developer chạy `EXPLAIN ANALYZE DELETE ...` trên production.
+A developer runs `EXPLAIN ANALYZE DELETE ...` on production.
 
-**Đáp án:** Nguy hiểm vì thực thi DML; chỉ dùng môi trường/quy trình có kiểm soát.
+**Answer:** Dangerous because it executes the DML; run only in controlled environments/procedures.
 
-## 81. Bài tập 21 — Tính đúng sau rewrite
+## 81. Exercise 21 — Correctness After Rewrites
 
-Query nhanh hơn sau khi bỏ tenant predicate.
+A query runs faster after dropping the tenant predicate.
 
-**Đáp án:** Không chấp nhận; phá isolation/security. Tối ưu phải giữ kết quả và quyền truy cập đúng.
+**Answer:** Unacceptable; breaks isolation/security. Optimizations must preserve accurate results and access control.
 
-## 82. Bài tập 22 — Performance test
+## 82. Exercise 22 — Performance Tests
 
-Plan đổi từ Index Scan sang Seq Scan sau nâng cấp DB nhưng latency tốt hơn.
+A plan flips from `Index Scan` to `Seq Scan` after a DB upgrade while latency improves.
 
-**Đáp án:** Không mặc định regression; đánh giá latency/buffers/actual data thay vì assert plan text cứng.
+**Answer:** Do not assume a regression automatically; evaluate latency, buffers, and actual telemetry instead of brittle plan-text assertions.
 
-## 83. Bài tập 23 — Chi phí ghi
+## 83. Exercise 23 — Write Costs
 
-Một index mới cải thiện report hiếm dùng nhưng làm UPDATE cực thường xuyên chậm đáng kể.
+A new index speeds up a rare report yet slows frequent `UPDATE`s noticeably.
 
-**Đáp án:** Cân nhắc workload tổng, partial/narrow index, reporting replica/materialized view hoặc bỏ index.
+**Answer:** Evaluate overall workload, consider narrower/partial indexes, read replicas, materialized views, or dropping the index.
 
-## 84. Bài tập 24 — Two-phase fetch
+## 84. Exercise 24 — Two-Phase Fetch
 
-Pagination root Orders rồi JOIN FETCH Lines theo IDs.
+Paginating root Orders then `JOIN FETCH`ing Lines by IDs.
 
-**Đáp án:** Cần giữ thứ tự IDs ban đầu (IN không bảo đảm order), handle list rỗng, kiểm tra transaction consistency và data cardinality.
+**Answer:** Preserve initial ID ordering (`IN` does not guarantee order), handle empty ID lists cleanly, and verify transaction consistency and cardinality.
 
-## 85. Bài tập 25 — Tổng hợp
+## 85. Exercise 25 — Synthesis
 
-List 20 Orders PAID mới nhất trong tenant, chỉ cần id, date, Customer name, total; đang có N+1 Customers và SQL gốc sort nhiều rows.
+List the 20 latest `PAID` Orders in a tenant, needing only id, date, Customer name, total; currently hitting Customer N+1 and scanning/sorting many rows.
 
-**Gợi ý:** Viết DTO projection JOIN Customer, filter tenant/status/soft-delete, order theo date/id, cân nhắc index `orders(tenant_id,status,created_at DESC,id DESC)` và index phía Customer nếu cần; đo SQL count, actual plans, rows/bytes, heap và P95. Không fetch toàn Lines nếu không cần.
+**Hint:** Write a DTO projection joining Customer filtering tenant/status/soft-delete, ordering by date/id, consider `purchase_orders(tenant_id, status, created_at DESC, id DESC)` plus Customer indexes if needed; measure SQL counts, actual plans, rows/bytes, heap, and P95. Do not load Lines if unused.
 
 ---
 
-## 86. Checklist thiết kế index cho JPQL
+## 86. Checklist for Designing Indexes for JPQL
 
-Trước khi quyết định tạo hoặc giữ một index:
+Before deciding to create or retain an index:
 
-1. Đã xác định endpoint/query nóng và input thực chưa?
-2. Có baseline P50/P95/P99 và tần suất không?
-3. Đã phân biệt database bottleneck với N+1 và hydration chưa?
-4. Có SQL generated thực tế không?
-5. Có biết bind types và parameters đại diện không?
-6. Có tenant/soft-delete/filter khác được thêm tự động không?
-7. Có phân biệt Java property names với SQL column names không?
-8. Đã xem actual execution plan chưa?
-9. Có biết estimated/actual rows và buffer reads không?
-10. Có biết query đang sort/spill/lock wait không?
-11. Predicate nào là equality?
-12. Predicate nào là range?
-13. Có IN list nhiều values không?
-14. Có optional OR predicates không?
-15. Có function/cast trên indexed column không?
-16. LIKE là prefix hay contains?
-17. Có NULL/soft-delete predicates không?
-18. Tenant/status data có skew không?
-19. Có ORDER BY với tie-breaker ổn định không?
-20. OFFSET có quá sâu không?
-21. Composite index key order có khớp prefix và sort không?
-22. Có existing PK/UNIQUE/index trùng không?
-23. Các FK child columns có cần index không?
-24. Query JOIN có index ở phía selective không?
-25. Có N+1 cần sửa fetch plan không?
-26. Có row multiplication khi JOIN FETCH collections không?
-27. Có thể thay entity query bằng DTO projection không?
-28. Covering/index-only có thật sự hữu ích không?
-29. Partial/expression index có được DB hỗ trợ không?
-30. Partial predicate có khớp SQL thật không?
-31. Collation/timezone/Unicode rules có đúng không?
-32. Có prepared/generic-plan issues không?
-33. Benchmark có tenant nhỏ/vừa/lớn không?
-34. Có test date range hẹp/rộng và các statuses không?
-35. Dataset/index/statistics có production-like không?
-36. Có đo cold/warm cache không?
-37. Có tính chi phí INSERT/UPDATE/DELETE không?
-38. Có tính disk/maintenance/replication cost không?
-39. Index có trong migration được quản lý không?
-40. Có kế hoạch online creation/lock/rollback không?
-41. Có xác minh index thật trong DB catalog không?
-42. Có test tenant scope/authorization không?
-43. Có test sort/paging/NULL semantics không?
-44. Có tách benchmark khỏi test plan text quá cứng không?
-45. Có đo lại end-to-end API latency sau index change không?
+1. Did you identify the hot endpoint/query and real inputs?
+2. Do you have baseline P50/P95/P99 and call frequencies?
+3. Did you separate database bottlenecks from N+1 and hydration costs?
+4. Do you have the actual generated SQL?
+5. Do you know bind parameter types and representative values?
+6. Are tenant/soft-delete/other filters appended automatically?
+7. Did you distinguish Java property names from SQL column names?
+8. Did you inspect the actual execution plan?
+9. Do you know estimated vs. actual rows and buffer reads?
+10. Do you know whether the query sorts, spills to disk, or waits on locks?
+11. Which predicates are equality checks?
+12. Which predicates are range checks?
+13. Are there large `IN` lists?
+14. Are there optional `OR` predicates?
+15. Are there functions/casts wrapping indexed columns?
+16. Is `LIKE` prefix-only or contains?
+17. Are there `NULL`/soft-delete predicates?
+18. Is tenant/status data skewed?
+19. Does `ORDER BY` include a stable tie-breaker?
+20. Is `OFFSET` too deep?
+21. Does composite key order align with equality prefix and sort?
+22. Are there existing overlapping PK/`UNIQUE`/other indexes?
+23. Do child FK columns need indexes?
+24. Do `JOIN` queries have indexes on the selective/target side?
+25. Is there an N+1 requiring fetch-plan fixes?
+26. Is `JOIN FETCH` over collections multiplying rows?
+27. Can an entity query become a DTO projection?
+28. Is a covering/index-only scan genuinely beneficial?
+29. Does the DB support partial/expression indexes?
+30. Do partial predicates match actual generated SQL?
+31. Are collation/timezone/Unicode rules aligned?
+32. Are there prepared/generic plan caching pitfalls?
+33. Do benchmarks test small, medium, and large tenants?
+34. Do tests cover narrow vs. wide date ranges and varied statuses?
+35. Are dataset size, indexes, and statistics production-like?
+36. Did you measure both cold and warm caches?
+37. Did you factor in `INSERT`/`UPDATE`/`DELETE` write overhead?
+38. Did you factor in disk, maintenance, and replication costs?
+39. Is the index tracked inside managed schema migrations?
+40. Is there an online creation, locking, and rollback plan?
+41. Did you verify the deployed index in DB catalogs?
+42. Did you test tenant isolation and authorization?
+43. Did you test sort stability, paging, and `NULL` semantics?
+44. Are benchmarks decoupled from brittle plan-text assertions?
+45. Did you re-measure end-to-end API latency after adding the index?
 
-Checklist nhằm giúp nhóm kỹ thuật lựa chọn **ít index nhưng có tác dụng rõ ràng**, không phải tạo một index cho mỗi dòng điều kiện JPQL.
+This checklist helps engineering teams pick **fewer indexes with clear measured impact**, rather than indexing every single line of JPQL conditions.
 
-## Kết luận
+## Conclusion
 
-**Kết hợp chỉ mục database với JPQL hiệu quả bắt đầu từ SQL thực thi và workload thật, không bắt đầu từ annotation hay tên property.**
+**Effective database indexing for JPQL begins with executed SQL and real workloads, not entity annotations or Java property names.**
 
-Các điểm cốt lõi:
+Core takeaways:
 
-- Thu generated SQL, bind types, actual execution plan và row counts trước khi quyết định index.
-- Với B-tree composite, equality prefix trước range/sort thường là candidate tốt; cần xem thêm variants không có một predicate, dữ liệu skew và cách optimizer hoạt động.
-- Điều kiện `IN`, `IS NULL`, `LIKE`, functions `LOWER/DATE`, ORDER BY và pagination thay đổi khả năng dùng index.
-- Rewrite timestamp filter thành half-open range có thể vừa đúng biên thời gian vừa thuận lợi cho index.
-- Unique index phục vụ integrity và lookup; partial/expression/covering index phục vụ những use cases cụ thể, có tính phụ thuộc RDBMS.
-- Index trên FK và JOIN cần xét cả hai phía của plan; N+1 và Cartesian explosion là **vấn đề fetch plan**, không thể chữa chỉ bằng index.
-- `@Table(indexes=...)` là mapping metadata, không chứng minh production schema đã có index; cần migration và catalog verification.
-- Một index có thể cải thiện đọc nhưng tăng chi phí ghi, storage và maintenance; phải benchmark tổng thể.
-- Tối ưu query không được làm thay đổi kết quả, tenant isolation, transaction semantics hoặc pagination correctness.
+- Capture generated SQL, bind types, actual execution plans, and row counts before picking indexes.
+- For composite B-trees, equality prefixes before ranges/sorts are strong candidates; still inspect predicate variants, data skew, and optimizer plans.
+- `IN`, `IS NULL`, `LIKE`, functions like `LOWER`/`DATE`, `ORDER BY`, and pagination alter index usability.
+- Rewriting timestamp filters as half-open ranges keeps date boundaries exact while preserving index range scans.
+- Unique indexes serve integrity and lookups; partial/expression/covering indexes solve specific problems and carry RDBMS dependencies.
+- FK and `JOIN` indexing must consider both sides of the plan; N+1 and Cartesian explosions are **fetch-plan issues**, unfixable by indexes alone.
+- `@Table(indexes=...)` is mapping metadata, not proof an index exists in production; use migrations and catalog verification.
+- Indexes can speed reads while costing writes, storage, and maintenance; benchmark the whole workload.
+- Query optimizations must never alter results, tenant isolation, transaction semantics, or pagination correctness.
 
-Quy trình nên nhớ là: **JPQL → SQL thật → predicates và actual plan → candidate index → benchmark trước/sau → kiểm thử correctness → migration có kiểm soát**. Khi đi theo quy trình đó, chỉ mục trở thành một công cụ tối ưu có căn cứ thay vì một tập hợp cấu hình được thêm theo cảm giác.
+Remember the workflow: **JPQL → actual SQL → predicates and actual plan → candidate index → before/after benchmarks → correctness tests → controlled migration**. Following this workflow turns indexing into evidence-based engineering rather than guesswork configuration.

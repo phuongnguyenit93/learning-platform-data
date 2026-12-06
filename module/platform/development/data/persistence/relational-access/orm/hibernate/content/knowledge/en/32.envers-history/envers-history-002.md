@@ -1,21 +1,21 @@
-# Đăng ký thực thể cần theo dõi bằng `@Audited` trong Hibernate Envers
+# Registering Entities to Track with `@Audited` in Hibernate Envers
 
-## 1. Tại sao cần ghi lịch sử thay đổi dữ liệu?
+## 1. Why Do We Need to Record Data Change History?
 
-Trong ứng dụng Hibernate, database thường lưu **trạng thái hiện tại** của một entity. Khi thay đổi giá bán, trạng thái đơn hàng, cấu hình nghiệp vụ hoặc địa chỉ giao hàng, câu lệnh `UPDATE` ghi đè những giá trị cũ. Nếu sau đó cần trả lời “bản ghi này có giá bao nhiêu vào tuần trước?”, bảng nghiệp vụ hiện tại thường không đủ dữ liệu.
+In a Hibernate application, the database typically stores **the current state** of an entity. When changing a selling price, order status, business configuration, or shipping address, the `UPDATE` statement overwrites old values. If later we need to answer "what price did this record have last week?", the current business table usually lacks sufficient data.
 
-Giả sử entity `Product` có lịch sử:
+Suppose entity `Product` has a history:
 
-| Thời điểm nghiệp vụ minh họa | Tác động | Giá trị hiện tại sau tác động |
+| Illustrative Business Time | Action | Current Value After Action |
 |---|---|---|
-| Ngày A | Tạo Product#101 | Giá 100, tên “Bàn phím A” |
-| Ngày B | Đổi giá | Giá 120 |
-| Ngày C | Đổi tên | Giá 120, tên “Bàn phím A Pro” |
-| Ngày D | Xóa Product | Không còn trong bảng chính |
+| Day A | Create Product#101 | Price 100, name "Keyboard A" |
+| Day B | Change price | Price 120 |
+| Day C | Change name | Price 120, name "Keyboard A Pro" |
+| Day D | Delete Product | No longer in main table |
 
-Nếu chỉ lưu bảng `products`, ta không xem được các trạng thái trước khi xóa. Một hệ thống cần audit trail có thể cần lưu lại **phiên bản dữ liệu theo mỗi lần thay đổi**.
+If only the `products` table is kept, we cannot view states prior to deletion. A system requiring an audit trail may need to store **data versions per change**.
 
-**Hibernate Envers** là module đi kèm hệ sinh thái Hibernate ORM, hỗ trợ tự động ghi lịch sử các entity/thuộc tính được đăng ký. Annotation quan trọng nhất là:
+**Hibernate Envers** is a module bundled with the Hibernate ORM ecosystem that supports automatically recording the history of registered entities/properties. The most important annotation is:
 
 ```java
 import org.hibernate.envers.Audited;
@@ -27,27 +27,27 @@ public class Product {
 }
 ```
 
-`@Audited` chính là điểm bắt đầu: khai báo **entity hoặc property nào Hibernate Envers phải theo dõi** khi có thay đổi thông qua cơ chế persistence mà Envers quan sát được.
+`@Audited` is the starting point: declaring **which entity or property Hibernate Envers must track** when changes occur through persistence mechanisms observed by Envers.
 
-### 1.1. Mục tiêu của bài học
+### 1.1. Lesson Objectives
 
-Sau bài này, bạn cần biết:
+After this lesson, you should know how to:
 
-1. Thêm module Envers vào dự án Hibernate/Spring Boot đúng phiên bản.
-2. Đặt `@Audited` trên entity hay property và hiểu phạm vi được ghi lịch sử.
-3. Phân biệt bảng nghiệp vụ, bảng audit và bảng revision metadata.
-4. Biết các thao tác `persist`, update managed entity, `remove` được Envers xử lý thế nào.
-5. Dùng `@NotAudited`, `@AuditTable`, `@AuditOverride` và `@Audited(withModifiedFlag = true)` đúng nhu cầu.
-6. Hiểu điều kiện khi association được audit và khi target entity không được audit.
-7. Đọc lịch sử bằng `AuditReader`/`AuditQuery`, phân biệt revision với business timestamp.
-8. Nhận diện những thay đổi **không được Envers tự ghi** như bulk HQL/JPQL DML, raw SQL, trigger hoặc ứng dụng khác.
-9. Chuẩn bị schema, migration, bảo mật, kiểm thử tích hợp và vận hành audit trail.
+1. Add the Envers module to a Hibernate/Spring Boot project with the matching version.
+2. Place `@Audited` on an entity or property and understand the scope recorded in history.
+3. Distinguish between the business table, audit table, and revision metadata table.
+4. Know how `persist`, managed entity updates, and `remove` are handled by Envers.
+5. Use `@NotAudited`, `@AuditTable`, `@AuditOverride`, and `@Audited(withModifiedFlag = true)` appropriately for your needs.
+6. Understand conditions when an association is audited and when a target entity is not audited.
+7. Read history using `AuditReader`/`AuditQuery`, distinguishing revisions from business timestamps.
+8. Identify changes **not automatically recorded by Envers** such as bulk HQL/JPQL DML, raw SQL, triggers, or other applications.
+9. Prepare schema, migrations, security, integration tests, and audit trail operations.
 
-**Giới hạn cần nhớ:** Envers là cơ chế theo dõi thay đổi của Hibernate ORM, không tự biến thành hệ thống ghi mọi SQL của database hay hệ thống lưu sự kiện nghiệp vụ hoàn chỉnh.
+**Limitation to remember:** Envers is a change-tracking mechanism for Hibernate ORM; it does not automatically become a system capturing every database SQL statement or a complete business event logging system.
 
-## 2. Envers nằm ở đâu trong kiến trúc?
+## 2. Where Does Envers Sit in the Architecture?
 
-Mô hình cơ bản:
+Basic model:
 
 ```mermaid
 flowchart LR
@@ -59,36 +59,36 @@ flowchart LR
     E --> G[("REVINFO / revision metadata")]
 ```
 
-Envers tích hợp vào vòng đời entity của Hibernate. Với entity được audit, những thay đổi có ý nghĩa qua Hibernate sẽ tạo audit work units và được ghi vào bảng lịch sử ở cùng cơ chế transaction.
+Envers integrates into Hibernate's entity lifecycle. For audited entities, meaningful changes through Hibernate create audit work units and are written to history tables within the same transaction mechanism.
 
-Có ba nhóm dữ liệu cần phân biệt:
+There are three groups of data to distinguish:
 
-- **Business table:** giữ bản ghi hiện tại như `products`.
-- **Audit table:** giữ các trạng thái theo revision như `products_AUD` hoặc `Product_AUD`, tùy naming strategy và mapping.
-- **Revision entity/table:** giữ metadata chung về revision như số revision và thời gian tạo revision; tên bảng mặc định phổ biến là `REVINFO`.
+- **Business table:** holds current records such as `products`.
+- **Audit table:** holds states by revision such as `products_AUD` or `Product_AUD`, depending on naming strategy and mapping.
+- **Revision entity/table:** holds shared revision metadata such as revision number and revision creation time; the common default table name is `REVINFO`.
 
-Không nên hiểu `@Audited` là annotation chỉ “ghi log ra console”. Nó tạo ra **mô hình dữ liệu audit trong database** và đi kèm yêu cầu quản lý schema, dung lượng và quyền truy cập.
+Do not misunderstand `@Audited` as an annotation that merely "logs to the console". It creates **an audit data model in the database** and brings requirements for schema, storage, and access control management.
 
-### 2.1. Revision khác version của optimistic locking
+### 2.1. Revision Differs from Optimistic Locking Version
 
-Hai số trông giống nhau nhưng có nghĩa khác nhau:
+The two numbers look similar but have different meanings:
 
-- `@Version`: thuộc tính giúp Hibernate phát hiện concurrent update, thường được kiểm tra trong WHERE của UPDATE/DELETE.
-- **Envers revision number (`REV`):** định danh một revision audit được tạo theo transaction; có thể liên quan nhiều entity thay đổi trong cùng transaction.
+- `@Version`: a property helping Hibernate detect concurrent updates, usually checked in the WHERE clause of UPDATE/DELETE.
+- **Envers revision number (`REV`):** identifies an audit revision created per transaction; it can involve multiple entities changed in the same transaction.
 
-Ví dụ cùng một transaction cập nhật Product#101 và Category#9 có thể tạo một revision metadata chung cho cả hai audit entries. Revision number không phải “số phiên bản riêng của Product#101” và không nên dùng như counter liên tục theo mỗi entity.
+For example, the same transaction updating Product#101 and Category#9 can create one shared revision metadata entry for both audit entries. A revision number is not "Product#101's own version number" and should not be used as a contiguous per-entity counter.
 
-### 2.2. Envers có phải là event sourcing không?
+### 2.2. Is Envers Event Sourcing?
 
-Không. Envers thường lưu **snapshot trạng thái entity tại các revision** (theo chiến lược audit) và loại thay đổi thêm/sửa/xóa. Event sourcing lưu các **domain events** có ý nghĩa nghiệp vụ và xây lại state từ event stream.
+No. Envers typically stores **entity state snapshots at revisions** (per audit strategy) and the add/modify/delete change type. Event sourcing stores **domain events** with business meaning and rebuilds state from the event stream.
 
-Audit record dạng “giá đổi từ 100 sang 120” không tự giải thích lý do: quản trị viên điều chỉnh, chương trình khuyến mãi hay tác vụ đồng bộ. Nếu cần nguyên nhân, approval chain, actor, request ID và business event, phải thiết kế thêm metadata hoặc hệ thống events tương ứng.
+An audit record like "price changed from 100 to 120" does not explain the reason: admin adjustment, promotion, or sync job. If cause, approval chain, actor, request ID, and business event are needed, additional metadata or a corresponding event system must be designed.
 
-## 3. Điều kiện trước khi dùng `@Audited`
+## 3. Prerequisites Before Using `@Audited`
 
-### 3.1. Cần Hibernate Envers dependency
+### 3.1. Hibernate Envers Dependency Is Required
 
-Với Spring Boot 3 / Hibernate 6 dùng Jakarta Persistence, có thể thêm dependency Gradle khi dependency management đã cung cấp version đồng bộ:
+With Spring Boot 3 / Hibernate 6 using Jakarta Persistence, you can add the Gradle dependency when dependency management already provides aligned versions:
 
 ```kotlin
 dependencies {
@@ -97,7 +97,7 @@ dependencies {
 }
 ```
 
-Hoặc Maven, khi dự án sử dụng BOM/dependency management quản lý version tương ứng:
+Or Maven, when the project uses a BOM/dependency management managing the corresponding version:
 
 ```xml
 <dependency>
@@ -106,15 +106,15 @@ Hoặc Maven, khi dự án sử dụng BOM/dependency management quản lý vers
 </dependency>
 ```
 
-Nếu không có dependency management, phải khai báo version Envers **tương thích với Hibernate ORM Core đang dùng**. Không nâng Envers lên bản mới độc lập khi Hibernate Core vẫn ở bản cũ mà chưa xác nhận tương thích. Trong code với Hibernate 5/JPA cũ, Maven coordinates, package namespaces và cấu hình có thể khác; ví dụ ở bài này giả định **Hibernate 6 + `jakarta.persistence`**.
+Without dependency management, you must declare an Envers version **compatible with the Hibernate ORM Core in use**. Do not upgrade Envers to a newer version independently while Hibernate Core remains on an older version without verifying compatibility. In codebases using older Hibernate 5/JPA, Maven coordinates, package namespaces, and configuration may differ; examples in this lesson assume **Hibernate 6 + `jakarta.persistence`**.
 
-Bài học trình bày cấu hình và source mẫu; không yêu cầu chạy build ở đây.
+This lesson presents configuration and sample source; running a build is not required here.
 
-### 3.2. Cần entity thực sự được Hibernate quản lý
+### 3.2. The Entity Must Actually Be Managed by Hibernate
 
-`@Audited` áp dụng cho entity hoặc persistent property đã được Hibernate mapping. Annotation đặt trên DTO, Java record không phải entity, lớp service hoặc class nằm ngoài entity scan **không tạo audit trail**.
+`@Audited` applies to an entity or persistent property already mapped by Hibernate. Annotations placed on DTOs, non-entity Java records, service classes, or classes outside entity scanning **do not create an audit trail**.
 
-Ví dụ đúng:
+Correct example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -130,22 +130,22 @@ public class Customer {
 }
 ```
 
-Ví dụ không phải cách đăng ký entity:
+Example that is not how to register an entity:
 
 ```java
 @Audited
 public record CustomerResponse(Long id, String name) {}
 ```
 
-`CustomerResponse` là DTO không có lifecycle ORM; không có database INSERT/UPDATE/DELETE do Hibernate quản lý cho record này.
+`CustomerResponse` is a DTO without an ORM lifecycle; there are no Hibernate-managed database INSERT/UPDATE/DELETE operations for this record.
 
-### 3.3. Bật Envers khác bật log SQL
+### 3.3. Enabling Envers Differs from Enabling SQL Logging
 
-Envers sử dụng module và mapping/listeners. Các property `hibernate.show_sql` hoặc logger `org.hibernate.SQL` chỉ giúp quan sát SQL, không tự lưu lịch sử. Ngược lại, Envers có thể lưu audit rows khi không bật SQL logging.
+Envers uses its module, mappings, and listeners. Properties like `hibernate.show_sql` or the `org.hibernate.SQL` logger only help observe SQL; they do not persist history. Conversely, Envers can write audit rows without SQL logging enabled.
 
-## 4. Ví dụ đầu tiên: đánh dấu toàn bộ Product entity
+## 4. First Example: Marking the Whole Product Entity
 
-Giả sử hệ thống bán hàng muốn theo dõi thay đổi về SKU, tên và giá sản phẩm.
+Suppose a sales system wants to track changes to product SKU, name, and price.
 
 ```java
 package com.example.catalog.domain;
@@ -217,7 +217,7 @@ public class Product {
 }
 ```
 
-Hai dòng liên quan Envers:
+The two Envers-related lines:
 
 ```java
 import org.hibernate.envers.Audited;
@@ -225,34 +225,34 @@ import org.hibernate.envers.Audited;
 @Audited
 ```
 
-đặt trên **lớp entity** có ý nghĩa: theo dõi các thuộc tính persistent đủ điều kiện của entity, trừ những property được loại trừ hoặc có quy tắc đặc biệt.
+placed on **the entity class** mean: track eligible persistent properties of the entity, except excluded properties or those with special rules.
 
-Không cần thêm một bảng log bằng tay trong service và không cần `@PreUpdate` gọi `auditRepository.save(...)` chỉ để ghi lịch sử cơ bản. Envers sẽ sinh audit work units khi Hibernate xử lý entity changes.
+There is no need to manually add a log table in the service and no need for `@PreUpdate` calling `auditRepository.save(...)` just to record basic history. Envers generates audit work units when Hibernate processes entity changes.
 
-### 4.1. Vì sao entity còn cần `@Entity` và `@Id`?
+### 4.1. Why Does the Entity Still Need `@Entity` and `@Id`?
 
-`@Audited` không thay thế mapping JPA:
+`@Audited` does not replace JPA mapping:
 
-- `@Entity`: đăng ký class như entity.
-- `@Id`: định danh hàng hiện tại.
-- `@GeneratedValue`: cách cấp primary key cho entity.
-- `@Table`/`@Column`: ánh xạ sang schema nghiệp vụ.
-- `@Audited`: đăng ký audit cho state persistent.
+- `@Entity`: registers the class as an entity.
+- `@Id`: identifies the current row.
+- `@GeneratedValue`: how the primary key is assigned to the entity.
+- `@Table`/`@Column`: maps to the business schema.
+- `@Audited`: registers auditing for persistent state.
 
-Không viết `@Audited` thay cho `@Entity`. Audit table cần identity để nối các revisions của cùng một bản ghi.
+Do not write `@Audited` instead of `@Entity`. The audit table needs identity to link revisions of the same record.
 
-### 4.2. Khóa chính cần ổn định
+### 4.2. The Primary Key Needs to Be Stable
 
-Envers dùng entity identifier và revision number để nhận dạng trạng thái lịch sử. Thay đổi ID trong vòng đời entity thường không phải thao tác update hợp lệ theo JPA; nếu cần đổi business key như SKU, hãy để business key là một field có thể sửa và giữ PK ổn định.
+Envers uses the entity identifier and revision number to identify historical states. Changing the ID during an entity's lifecycle is generally not a valid update operation under JPA; if a business key such as SKU needs to change, keep the business key as a modifiable field and keep the PK stable.
 
-Nếu dùng composite ID với `@EmbeddedId` hoặc `@IdClass`, mô hình audit cũng cần identity mapping phù hợp. Không đơn giản xem một chuỗi mã tùy ý có thể đổi làm primary key nếu hệ thống yêu cầu lịch sử đáng tin.
+If using a composite ID with `@EmbeddedId` or `@IdClass`, the audit model also needs appropriate identity mapping. Do not simply treat an arbitrary mutable code string as a primary key if the system requires reliable history.
 
-## 5. Các bảng thường được tạo khi audit Product
+## 5. Tables Commonly Created When Auditing Product
 
-Với tên bảng nghiệp vụ `products`, tùy Hibernate naming strategy và cấu hình Envers, audit table có thể có tên `products_AUD`; revision table mặc định thường là `REVINFO`. Cấu trúc dưới đây chỉ để đọc hiểu, không phải DDL áp cho mọi dialect:
+With the business table name `products`, depending on Hibernate naming strategy and Envers configuration, the audit table may be named `products_AUD`; the default revision table is typically `REVINFO`. The structure below is for reading comprehension only, not DDL applicable to every dialect:
 
 ```sql
--- Bảng nghiệp vụ: chỉ trạng thái mới nhất.
+-- Business table: latest state only.
 CREATE TABLE products (
     id BIGINT PRIMARY KEY,
     sku VARCHAR(60) NOT NULL UNIQUE,
@@ -260,13 +260,13 @@ CREATE TABLE products (
     price DECIMAL(16, 2) NOT NULL
 );
 
--- Bảng metadata các revision.
+-- Revision metadata table.
 CREATE TABLE REVINFO (
     REV INTEGER PRIMARY KEY,
     REVTSTMP BIGINT
 );
 
--- Bảng audit: lịch sử từng Product.
+-- Audit table: history of each Product.
 CREATE TABLE products_AUD (
     id BIGINT NOT NULL,
     REV INTEGER NOT NULL,
@@ -279,42 +279,42 @@ CREATE TABLE products_AUD (
 );
 ```
 
-**Đây là DDL minh họa:** kiểu số, tên cột, FK/index, schema, naming strategy và cơ chế sequence/identity cấp revision phụ thuộc database, Hibernate version và cấu hình. Nếu dùng migration tool, phải tạo schema tương thích với metadata thực tế, không copy DDL demo rồi giả định đủ.
+**This is illustrative DDL:** numeric types, column names, FKs/indexes, schemas, naming strategy, and revision sequence/identity allocation depend on the database, Hibernate version, and configuration. If using a migration tool, create schema compatible with actual metadata rather than copying demo DDL and assuming it suffices.
 
-### 5.1. Phân biệt ba phần khóa
+### 5.1. Distinguishing the Three Parts of the Key
 
-Ở bảng `products_AUD`:
+In `products_AUD`:
 
-- `id` là ID của Product nghiệp vụ.
-- `REV` trỏ tới revision metadata.
-- Cặp `(id, REV)` thường định danh một bản ghi audit của Product tại revision đó.
-- `REVTYPE` mô tả loại thao tác.
+- `id` is the business Product ID.
+- `REV` points to revision metadata.
+- The `(id, REV)` pair typically identifies an audit record of Product at that revision.
+- `REVTYPE` describes the operation type.
 
-Các giá trị RevisionType trong mô hình Envers thường tương ứng:
+RevisionType values in the Envers model usually correspond to:
 
-| RevisionType | Giá trị thường lưu trong REVTYPE | Ý nghĩa |
+| RevisionType | Value Typically Stored in REVTYPE | Meaning |
 |---|---:|---|
-| `ADD` | 0 | Entity được tạo |
-| `MOD` | 1 | Entity được sửa |
-| `DEL` | 2 | Entity bị xóa |
+| `ADD` | 0 | Entity was created |
+| `MOD` | 1 | Entity was modified |
+| `DEL` | 2 | Entity was deleted |
 
-Khi đọc lịch sử nên dùng enum `org.hibernate.envers.RevisionType` thay vì hard-code 0/1/2 khắp business code.
+When reading history, use the `org.hibernate.envers.RevisionType` enum rather than hardcoding 0/1/2 throughout business code.
 
-### 5.2. Một revision có thể chứa nhiều entity changes
+### 5.2. One Revision Can Contain Multiple Entity Changes
 
-Giả sử một transaction tạo Product#101, Product#102 và cập nhật Category#9. Envers có thể dùng **cùng REV=42** cho các audit entries của các entity thay đổi trong transaction đó. Bảng `REVINFO` chỉ cần một record revision metadata tương ứng.
+Suppose a transaction creates Product#101, Product#102, and updates Category#9. Envers can use **the same REV=42** for the audit entries of entities changed in that transaction. The `REVINFO` table only needs one corresponding revision metadata record.
 
-Không nên hiểu `REV=42` là “lần sửa thứ 42 của Product#101”. Muốn xem các revision đã tác động một entity cụ thể, dùng Envers `AuditReader.getRevisions(...)` hoặc audit query.
+Do not interpret `REV=42` as "the 42nd edit of Product#101". To see the revisions that affected a specific entity, use Envers `AuditReader.getRevisions(...)` or an audit query.
 
-### 5.3. Bảng audit thường chỉ ghi khi có thay đổi cần audit
+### 5.3. Audit Tables Typically Only Write When There Are Auditable Changes
 
-Envers không phải bảng snapshot tự động chụp lại toàn bộ database theo lịch. Một revision của Product thường xuất hiện khi Hibernate thực hiện operation ADD/MOD/DEL thuộc phạm vi audit, không phải mỗi lần gọi SELECT hay mỗi lần request HTTP.
+Envers is not a scheduled snapshot table that automatically captures the entire database. A Product revision typically appears when Hibernate performs an ADD/MOD/DEL operation within the audit scope, not on every SELECT call or every HTTP request.
 
-## 6. Thao tác INSERT, UPDATE, DELETE tạo lịch sử như thế nào?
+## 6. How Do INSERT, UPDATE, and DELETE Operations Create History?
 
-### 6.1. Thêm Product
+### 6.1. Inserting a Product
 
-Trong transaction Spring:
+In a Spring transaction:
 
 ```java
 @Service
@@ -335,19 +335,19 @@ public class ProductCommandService {
 }
 ```
 
-`ProductRepository` có thể khai báo:
+`ProductRepository` can be declared as:
 
 ```java
 public interface ProductRepository extends JpaRepository<Product, Long> {}
 ```
 
-Sau khi transaction commit thành công, thông thường có:
+After the transaction commits successfully, there will typically be:
 
-- Row hiện tại trong `products`.
-- Một audit row `REVTYPE=ADD` trong `products_AUD`.
-- Metadata revision tương ứng trong `REVINFO`.
+- The current row in `products`.
+- An audit row with `REVTYPE=ADD` in `products_AUD`.
+- Corresponding revision metadata in `REVINFO`.
 
-SQL minh họa, thứ tự/cú pháp có thể khác:
+Illustrative SQL; order/syntax may differ:
 
 ```sql
 INSERT INTO products (id, sku, name, price)
@@ -360,9 +360,9 @@ INSERT INTO products_AUD (id, REV, REVTYPE, sku, name, price)
 VALUES (?, ?, 0, ?, ?, ?);
 ```
 
-Việc Envers lấy/ghi revision ID và ghi các rows diễn ra trong cơ chế flush/transaction; đừng dựa vào đúng thứ tự ba statement trên như một API contract.
+How Envers obtains/writes revision IDs and writes rows happens inside flush/transaction mechanics; do not rely on the exact order of these three statements as an API contract.
 
-### 6.2. Sửa managed entity
+### 6.2. Modifying a Managed Entity
 
 ```java
 @Transactional
@@ -376,11 +376,11 @@ public void changePrice(Long productId, BigDecimal nextPrice) {
 }
 ```
 
-Khi Hibernate phát hiện entity dirty và thực hiện UPDATE, Envers thường tạo record `REVTYPE=MOD` với trạng thái được audit tại revision đó.
+When Hibernate detects the entity is dirty and executes UPDATE, Envers typically creates a `REVTYPE=MOD` record with the audited state at that revision.
 
-**Không cần gọi `products.save(product)` cho managed entity chỉ để Envers hoạt động.** Dirty checking của Hibernate và transaction flush là cơ chế trọng tâm. `save` của Spring Data có semantics persist/merge phụ thuộc trạng thái entity; không phải “lệnh tạo revision” riêng.
+**You do not need to call `products.save(product)` on a managed entity just for Envers to work.** Hibernate dirty checking and transaction flush are the core mechanism. Spring Data's `save` has persist/merge semantics depending on entity state; it is not a dedicated "create revision" command.
 
-### 6.3. Xóa entity
+### 6.3. Deleting an Entity
 
 ```java
 @Transactional
@@ -391,41 +391,39 @@ public void delete(Long productId) {
 }
 ```
 
-Hibernate xử lý DELETE và Envers có thể ghi `REVTYPE=DEL` cho identity được xóa.
+Hibernate processes DELETE and Envers can record `REVTYPE=DEL` for the deleted identity.
 
-Theo cấu hình Envers thông thường, audit row lúc DELETE **có thể chỉ lưu ID, REV và REVTYPE**, còn giá trị thuộc tính khác null. Nếu cần lưu state đầy đủ tại revision xóa, có property `org.hibernate.envers.store_data_at_delete` với trade-off dung lượng. Không giả định mọi DEL row chứa đầy đủ snapshot ngay khi chưa kiểm tra cấu hình.
+Under typical Envers configuration, the audit row at DELETE **may store only ID, REV, and REVTYPE**, leaving other property values null. If you need full state stored at the delete revision, there is the property `org.hibernate.envers.store_data_at_delete` with a storage trade-off. Do not assume every DEL row contains a full snapshot without checking configuration.
 
-### 6.4. Flush và rollback
+### 6.4. Flush and Rollback
 
 ```java
 @Transactional
 public void example(Long id) {
     Product p = products.findById(id).orElseThrow();
-    p.rename("Tên mới");
+    p.rename("New Name");
     entityManager.flush();
 
-    // Nếu transaction bị rollback sau đó, phần cập nhật nghiệp vụ
-    // và audit row trong transaction cũng phải rollback theo DB.
+    // If the transaction rolls back afterward, the business update
+    // and the audit row in the transaction must also roll back with the DB.
 }
 ```
 
-`flush()` không tương đương commit. Audit row được chuẩn bị/ghi trong transaction có thể chưa được commit, nên consumer ở transaction khác không nhất thiết nhìn thấy. Nếu toàn transaction rollback thành công, không nên có audit revision **đã commit** mô tả một thay đổi nghiệp vụ chưa được commit.
+`flush()` is not equivalent to commit. An audit row prepared/written in the transaction may not be committed yet, so consumers in other transactions will not necessarily see it. If the entire transaction rolls back cleanly, there should be no **committed** audit revision describing an uncommitted business change.
 
-Không dựa vào revision numbers là chuỗi liên tục không có gap: generator/sequence và transaction rollback có thể tạo khoảng trống.
+Do not rely on revision numbers being a gapless contiguous sequence: generators/sequences and transaction rollbacks can create gaps.
 
-### 6.5. Gọi setter với cùng giá trị có tạo revision không?
+### 6.5. Does Calling a Setter with the Same Value Create a Revision?
 
-Một lời gọi setter không tự là một sự kiện audit. Hibernate cần nhận ra thay đổi persistence state hoặc association work unit tương ứng. Nếu giá trị mới bằng snapshot cũ, có thể không có UPDATE/audit row mới. Mapping, dirty tracking/enhancement và collection semantics có thể ảnh hưởng việc phát hiện thay đổi.
+A setter call by itself is not an audit event. Hibernate needs to detect a change in persistent state or a corresponding association work unit. If the new value equals the old snapshot, there may be no new UPDATE/audit row. Mapping, dirty tracking/enhancement, and collection semantics can affect change detection.
 
-Nếu nghiệp vụ cần ghi “người dùng đã bấm lưu mặc dù dữ liệu không đổi”, đó là **business action log**, không nên phụ thuộc vào cơ chế Envers phát hiện dirty state.
+If the business needs to record "the user clicked save even though data did not change", that is a **business action log**, and should not depend on Envers dirty-state detection.
 
+## 7. Class-Level and Property-Level `@Audited`
 
+### 7.1. Auditing All Eligible Persistent Properties
 
-## 7. `@Audited` ở cấp class và cấp property
-
-### 7.1. Audit toàn bộ các persistent properties đủ điều kiện
-
-Đặt trên entity:
+Placed on the entity:
 
 ```java
 @Entity
@@ -440,11 +438,11 @@ public class Product {
 }
 ```
 
-Thông thường các thuộc tính persistent được chọn để audit theo mapping. Envers không nhất thiết ghi Java `transient` fields, static fields hay properties không được ORM persist.
+Typically, persistent properties are selected for auditing according to mapping. Envers does not necessarily record Java `transient` fields, static fields, or properties not persisted by the ORM.
 
-### 7.2. Chỉ audit một số properties
+### 7.2. Auditing Only Certain Properties
 
-Có thể đặt `@Audited` trực tiếp lên một property thay vì cả class:
+`@Audited` can be placed directly on a property instead of the whole class:
 
 ```java
 @Entity
@@ -463,13 +461,13 @@ public class DeviceSettings {
 }
 ```
 
-Ở ví dụ này, chủ đích là chỉ theo dõi thay đổi của `securityMode` (cùng ID cần thiết cho lịch sử), không lưu mọi lần cập nhật timestamp `lastCheckedAt`.
+In this example, the intent is to track changes only to `securityMode` (along with the ID required for history), without storing every update of the `lastCheckedAt` timestamp.
 
-Lưu ý vị trí annotation phải phù hợp JPA access type (field access/property access). Nếu entity dùng property access qua getters, hãy đảm bảo annotation audit/mapping đặt nhất quán với cách provider đọc metadata.
+Note that annotation placement must match the JPA access type (field access/property access). If an entity uses property access via getters, ensure audit/mapping annotations are placed consistently with how the provider reads metadata.
 
-### 7.3. Loại một field khỏi audit bằng `@NotAudited`
+### 7.3. Excluding a Field from Auditing with `@NotAudited`
 
-Đặt `@Audited` trên class nhưng không muốn lưu một thuộc tính:
+When `@Audited` is on the class but you do not want to store one property:
 
 ```java
 import org.hibernate.envers.NotAudited;
@@ -490,28 +488,28 @@ public class Product {
 }
 ```
 
-`lastViewedAt` vẫn được Hibernate persist ở bảng chính, nhưng không trở thành một field theo dõi lịch sử của Product trong Envers.
+`lastViewedAt` is still persisted by Hibernate in the main table, but does not become a tracked historical field of Product in Envers.
 
-**Cần phân biệt:**
+**Must distinguish:**
 
-- `@NotAudited`: không audit property.
-- `@Transient` (JPA): không persist property qua ORM.
-- Java `transient`: có semantics Java serialization và có thể ảnh hưởng mapping tùy access/context.
-- `@Column(updatable = false)`: điều khiển khả năng Hibernate UPDATE column, không có nghĩa “không audit”.
+- `@NotAudited`: do not audit the property.
+- `@Transient` (JPA): do not persist the property via ORM.
+- Java `transient`: has Java serialization semantics and may affect mapping depending on access/context.
+- `@Column(updatable = false)`: controls Hibernate's ability to UPDATE the column; does not mean "do not audit".
 
-### 7.4. Loại field ồn ào, nhưng đừng che mất dữ liệu quan trọng
+### 7.4. Exclude Noisy Fields, But Do Not Hide Important Data
 
-Những field như last-viewed timestamp, volatile counters hoặc cache hints thường thay đổi rất nhiều và có thể khiến audit phình to nếu không cần nghiệp vụ. Ngược lại, field quan trọng như price, order status, owner, approval state và quyền truy cập có thể bắt buộc phải audit.
+Fields such as last-viewed timestamps, volatile counters, or cache hints often change very frequently and can bloat audit tables if not needed by the business. Conversely, important fields such as price, order status, owner, approval state, and access permissions may be mandatory to audit.
 
-Không dùng `@NotAudited` chỉ để giảm dung lượng khi business/legal yêu cầu truy nguyên field đó.
+Do not use `@NotAudited` solely to save storage when business/legal rules require traceability of that field.
 
-### 7.5. Một revision có thể được tạo do association thay đổi
+### 7.5. A Revision May Be Created Due to Association Changes
 
-Ngay cả khi chỉ một trường được đánh dấu audit, thay đổi relation hoặc collection liên quan có thể tạo work unit audit theo mapping và cấu hình. Không kết luận từ số lần setter gọi rằng revision count luôn bằng số lần sửa scalar property.
+Even if only one field is marked as audited, changes to related associations or collections can create audit work units depending on mapping and configuration. Do not conclude from the number of setter calls that revision count always equals the number of scalar property edits.
 
-## 8. `@Version` và những thuộc tính đặc biệt
+## 8. `@Version` and Special Properties
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -527,27 +525,27 @@ public class Product {
 }
 ```
 
-Envers mặc định thường **không audit optimistic-locking version field**, theo thiết lập `org.hibernate.envers.do_not_audit_optimistic_locking_field` (mặc định phổ biến là `true`).
+By default, Envers typically **does not audit the optimistic-locking version field**, per the setting `org.hibernate.envers.do_not_audit_optimistic_locking_field` (commonly `true` by default).
 
-Điều này không có nghĩa Hibernate bỏ optimistic locking: `@Version` vẫn phục vụ concurrent updates ở bảng chính. Revision number của Envers và version của entity là hai loại metadata có chức năng khác nhau.
+This does not mean Hibernate disables optimistic locking: `@Version` still handles concurrent updates in the main table. Envers's revision number and the entity's version are two distinct kinds of metadata with different roles.
 
-Nếu cần lưu version column trong lịch sử, phải kiểm tra mapping, cấu hình Envers và yêu cầu audit; không tự đồng nhất nó với `REV`.
+If the version column must be stored in history, verify mapping, Envers configuration, and audit requirements; do not automatically equate it with `REV`.
 
-### 8.1. Giá trị do database tự cập nhật
+### 8.1. Database-Updated Values
 
-Một field như `updated_at` do database trigger/default sinh có thể không được Hibernate nhận biết state mới ngay trong Java object, hoặc không tạo per-entity update event nếu database thay đổi ngoài ORM. Nếu business muốn ghi đầy đủ lịch sử trigger-generated values, cần thiết kế phối hợp giữa Envers, generated property refresh và database event/invalidation.
+A field such as `updated_at` generated by a database trigger/default may not have its new state immediately known to Hibernate in the Java object, or may not generate a per-entity update event if the database changes outside the ORM. If the business requires recording full history of trigger-generated values, coordinate Envers, generated property refresh, and database events/invalidation.
 
-Đừng hứa `@Audited` sẽ ghi mọi side effect của database trigger ở các bảng khác.
+Do not promise that `@Audited` will record every side effect of database triggers on other tables.
 
-### 8.2. @Formula không phải column nghiệp vụ thông thường
+### 8.2. @Formula Is Not a Regular Business Column
 
-Hibernate `@Formula` là giá trị tính qua SQL expression, thường read-only. Envers audit cơ bản tập trung vào những persistent state được mapping; không giả định formula tự động lưu giá trị lịch sử ở mọi revision.
+Hibernate `@Formula` is a value computed via an SQL expression, usually read-only. Basic Envers auditing focuses on mapped persistent state; do not assume formulas automatically store historical values at every revision.
 
-Nếu một computed value phải được tra lại chính xác theo thời điểm quá khứ, cần xác định nó phụ thuộc các bảng nào, những bảng đó có được audit không, và có nên materialize giá trị trong audit record hoặc read model riêng hay không.
+If a computed value must be looked up accurately at a past point in time, determine which tables it depends on, whether those tables are audited, and whether the value should be materialized in the audit record or a separate read model.
 
-## 9. Lịch sử association: không chỉ scalar fields
+## 9. Association History: Not Just Scalar Fields
 
-Các entity liên kết với nhau:
+Entities link to each other:
 
 ```mermaid
 erDiagram
@@ -556,11 +554,11 @@ erDiagram
     PURCHASE_ORDER ||--|{ ORDER_LINE : contains
 ```
 
-Khi đặt `@Audited` trên Product, cần quyết định **cả association đến Category có được theo dõi không?** Và nếu có, liệu Category cũng được audit?
+When placing `@Audited` on Product, you must decide **should the association to Category also be tracked?** And if so, is Category also audited?
 
-### 9.1. ManyToOne tới audited target
+### 9.1. ManyToOne to an Audited Target
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -582,11 +580,11 @@ public class Product {
 }
 ```
 
-Khi cả Product và Category được audit, Envers có thể tái tạo association theo revision. Nhưng không nên suy luận rằng việc load historical Product rồi gọi `getCategory()` luôn lấy toàn bộ association graph mà không phát thêm SQL. Lịch sử nhiều quan hệ có thể tốn truy vấn và memory.
+When both Product and Category are audited, Envers can reconstruct the association by revision. However, do not infer that loading a historical Product and calling `getCategory()` always retrieves the entire association graph without issuing extra SQL. History of multiple relationships can be expensive in queries and memory.
 
-### 9.2. ManyToOne tới entity không audited
+### 9.2. ManyToOne to a Non-Audited Entity
 
-Bảng tra cứu ổn định như Country, Currency hoặc TaxCode có thể **không cần lịch sử riêng**. Với audited entity tham chiếu một non-audited target:
+Stable lookup tables such as Country, Currency, or TaxCode may **not need their own history**. For an audited entity referencing a non-audited target:
 
 ```java
 import org.hibernate.envers.RelationTargetAuditMode;
@@ -611,15 +609,15 @@ public class Country {
 }
 ```
 
-`targetAuditMode = NOT_AUDITED` có ý nghĩa: Envers có thể audit liên kết/foreign key của Product nhưng **không yêu cầu audit state của Country**.
+`targetAuditMode = NOT_AUDITED` means: Envers can audit Product's link/foreign key without **requiring Country's state to be audited**.
 
-Khi đọc historical Product, association tới Country không được phục hồi theo “Country của quá khứ”; nó thường trỏ tới **state hiện tại** của Country. Nếu Country có thể đổi tên hoặc bị xóa, kết quả truy hồi lịch sử có thể không tái hiện đầy đủ màn hình như tại thời điểm đó.
+When reading a historical Product, the association to Country is not restored to "Country of the past"; it typically points to **the current state** of Country. If Country can be renamed or deleted, historical retrieval results may not fully reproduce the screen as it appeared at that time.
 
-Nếu cần snapshot tên quốc gia lúc đặt hàng, lưu một field snapshot như `countryDisplayNameAtPurchase` trên entity được audit, hoặc audit Country riêng tùy domain.
+If a snapshot of the country name at purchase time is needed, store a snapshot field like `countryDisplayNameAtPurchase` on the audited entity, or audit Country separately depending on the domain.
 
-### 9.3. Khi không muốn audit association
+### 9.3. When You Do Not Want to Audit an Association
 
-Nếu không cần theo dõi liên kết, có thể dùng:
+If tracking the link is not needed, you can use:
 
 ```java
 @Entity
@@ -634,11 +632,11 @@ public class Product {
 }
 ```
 
-Hibernate vẫn map association trong bảng nghiệp vụ, nhưng Envers bỏ thuộc tính đó khỏi lịch sử theo chính sách annotation.
+Hibernate still maps the association in the business table, but Envers omits that property from history per the annotation policy.
 
-### 9.4. Collection @OneToMany và @ManyToMany
+### 9.4. `@OneToMany` and `@ManyToMany` Collections
 
-Với audited entity có collection:
+For an audited entity with a collection:
 
 ```java
 @Entity
@@ -664,31 +662,31 @@ public class OrderLine {
 }
 ```
 
-Envers có thể theo dõi thay đổi membership của association theo mapping. Với quan hệ dùng join table, có thể có audit join table; quan hệ inverse `mappedBy` và owning side phải được thiết kế đúng.
+Envers can track association membership changes per mapping. For relationships using a join table, there may be an audit join table; inverse `mappedBy` relationships and the owning side must be properly designed.
 
-**Quan trọng:** lịch sử collection không phải Java snapshot deep-copy tự động của mọi child object trong mọi phiên bản. Khi quan hệ phức tạp, mapping đối tượng hai chiều, join table, owning side và thứ tự collection đều ảnh hưởng những gì Envers có thể tái dựng.
+**Important:** collection history is not an automatic Java deep-copy snapshot of every child object in all versions. When relationships are complex, bidirectional object mapping, join tables, owning side, and collection ordering all affect what Envers can reconstruct.
 
-### 9.5. Trường hợp cần @AuditJoinTable
+### 9.5. Cases Requiring `@AuditJoinTable`
 
-Một số association được quản lý qua join table hoặc cần bảng audit liên kết riêng. Envers có annotation `@AuditJoinTable` để kiểm soát thông tin bảng audit cho association phù hợp:
+Some associations are managed through a join table or require a dedicated link audit table. Envers has the `@AuditJoinTable` annotation to control audit table information for appropriate associations:
 
 ```java
 @AuditJoinTable(name = "order_line_link_AUD")
 ```
 
-Không nên thêm annotation này vào mọi collection theo thói quen. Cần dựa vào mapping association thực tế và schema do Envers yêu cầu.
+Do not add this annotation to every collection out of habit. Base it on actual association mapping and the schema required by Envers.
 
-### 9.6. Inverse collection và cấu hình revision_on_collection_change
+### 9.6. Inverse Collections and `revision_on_collection_change` Configuration
 
-Envers có property `org.hibernate.envers.revision_on_collection_change` để kiểm soát việc tạo revision khi collection quan hệ không phải owning side thay đổi trong những trường hợp được hỗ trợ. Giá trị mặc định phổ biến cho phép audit những thay đổi liên quan collection.
+Envers has the property `org.hibernate.envers.revision_on_collection_change` to control revision creation when a non-owning relationship collection changes in supported cases. The common default allows auditing collection-related changes.
 
-Đừng tự mặc định mỗi lần gọi `order.getLines().add(line)` đều tạo đúng một revision nếu owning side `line.order` chưa được đồng bộ hoặc Hibernate không thấy mutation. Trước tiên cần **mapping quan hệ đúng**, sau đó mới kiểm chứng lịch sử.
+Do not assume every call to `order.getLines().add(line)` creates exactly one revision if the owning side `line.order` has not been synchronized or Hibernate does not see a mutation. First ensure **correct relationship mapping**, then verify history.
 
-## 10. Embedded, mapped superclass và inheritance
+## 10. Embedded, Mapped Superclass, and Inheritance
 
-### 10.1. Embedded value object
+### 10.1. Embedded Value Objects
 
-Một entity có `@Embedded`:
+An entity with `@Embedded`:
 
 ```java
 @Embeddable
@@ -709,11 +707,11 @@ public class Customer {
 }
 ```
 
-Envers có thể audit persistent fields được mapping của embedded value object. Đường đi, column overrides và các nested embeddables phải tương thích với phiên bản Hibernate đang sử dụng.
+Envers can audit mapped persistent fields of an embedded value object. Paths, column overrides, and nested embeddables must be compatible with the Hibernate version in use.
 
-### 10.2. Loại một field inherited/embedded khỏi audit
+### 10.2. Excluding an Inherited/Embedded Field from Auditing
 
-`@AuditOverride` cho phép thay chính sách audit của property được thừa kế hoặc embedded trong các tình huống Envers hỗ trợ. Ví dụ minh họa:
+`@AuditOverride` allows changing the audit policy of an inherited or embedded property in scenarios supported by Envers. Illustrative example:
 
 ```java
 @Entity
@@ -730,30 +728,30 @@ public class Customer extends BaseRecord {
 }
 ```
 
-`BaseRecord` ở đây là mapped superclass hoặc superclass được mapping hợp lệ, có property `integrationTraceId`. Không copy ví dụ khi class này chưa được định nghĩa và chưa rõ JPA access type.
+Here `BaseRecord` is a valid mapped superclass or mapped superclass having property `integrationTraceId`. Do not copy the example if this class is not yet defined and JPA access type is unclear.
 
-### 10.3. Class-level audit trong inheritance hierarchy
+### 10.3. Class-Level Auditing in an Inheritance Hierarchy
 
-Nếu entity kế thừa nhiều field từ mapped superclass hoặc một hierarchy có nhiều entity classes, cần chủ động kiểm tra annotation trên từng cấp và `@AuditOverride` cần thiết. Không giả định chỉ đánh dấu một subclass sẽ tự bao phủ mọi bảng, subtype và field của toàn bộ hierarchy trong mọi mapping strategy.
+If an entity inherits many fields from a mapped superclass or a hierarchy has multiple entity classes, actively verify annotations at each level and required `@AuditOverride`s. Do not assume marking one subclass automatically covers every table, subtype, and field of the entire hierarchy across all mapping strategies.
 
-Với `JOINED`, `SINGLE_TABLE` và `TABLE_PER_CLASS`, audit schema có thể khác nhau. Cần dùng metadata Envers/schema generation của phiên bản thực tế rồi đưa DDL chính xác vào migration.
+With `JOINED`, `SINGLE_TABLE`, and `TABLE_PER_CLASS`, audit schemas may differ. Use Envers metadata/schema generation from the actual version and put exact DDL into migrations.
 
-## 11. Đặt tên và vị trí audit table
+## 11. Naming and Placement of Audit Tables
 
-### 11.1. Mặc định theo suffix
+### 11.1. Default by Suffix
 
-Theo cấu hình thường gặp, Envers dùng hậu tố `_AUD` cho audit tables. Các property như:
+Under common configuration, Envers uses the `_AUD` suffix for audit tables. Properties such as:
 
 ```properties
 org.hibernate.envers.audit_table_prefix=
 org.hibernate.envers.audit_table_suffix=_AUD
 ```
 
-điều khiển naming convention.
+control the naming convention.
 
-Nếu bảng nghiệp vụ tên `products`, audit table có thể là `products_AUD`. Nhưng physical naming strategy, explicit table names, schema và catalog có thể ảnh hưởng tên cuối cùng. Nên kiểm tra DDL thực tế, không suy luận chắc từ tên Java class.
+If the business table is named `products`, the audit table may be `products_AUD`. However, physical naming strategies, explicit table names, schemas, and catalogs can affect the final name. Inspect actual DDL rather than inferring with certainty from the Java class name.
 
-### 11.2. Chỉ định tên audit table cụ thể
+### 11.2. Specifying an Explicit Audit Table Name
 
 ```java
 import org.hibernate.envers.AuditTable;
@@ -767,25 +765,25 @@ public class Product {
 }
 ```
 
-`@AuditTable` chỉ định bảng audit cho entity. Tên table nghiệp vụ `products` không đổi. Nếu muốn tách audit schema:
+`@AuditTable` specifies the audit table for the entity. The business table name `products` stays unchanged. To separate into an audit schema:
 
 ```java
 @AuditTable(value = "product_history", schema = "audit")
 ```
 
-Cần đảm bảo database/schema `audit` tồn tại, quyền của user Hibernate cho phép INSERT/SELECT vào đó, và migration tool quản lý cấu trúc đúng.
+Ensure the `audit` database/schema exists, the Hibernate user has INSERT/SELECT permissions on it, and the migration tool manages the structure properly.
 
-### 11.3. Chú ý tránh va chạm tên revision columns
+### 11.3. Watch Out for Revision Column Name Collisions
 
-Các tên metadata như `REV`, `REVTYPE` và cấu hình property tương ứng có thể xung đột với cột business nếu naming không được thiết kế. Khi cấu hình revision field name khác mặc định, mọi audit tables và queries phải sử dụng cùng quy ước.
+Metadata names such as `REV`, `REVTYPE`, and corresponding property configurations can conflict with business columns if naming is not carefully designed. When configuring non-default revision field names, all audit tables and queries must follow the same convention.
 
-Không thay tên cột audit của database production mà không migration cùng metadata Envers.
+Do not rename production database audit columns without migrating Envers metadata alongside them.
 
-## 12. Theo dõi cụ thể thuộc tính nào đã thay đổi
+## 12. Tracking Specifically Which Property Changed
 
-Audit row có thể lưu snapshot, nhưng đôi khi business cần câu hỏi: “Revision này thay đổi giá hay chỉ đổi tên?”.
+An audit row may store a snapshot, but sometimes the business needs to ask: "Did this revision change the price or only the name?".
 
-Hibernate Envers hỗ trợ modified flags:
+Hibernate Envers supports modified flags:
 
 ```java
 @Entity
@@ -799,21 +797,21 @@ public class Product {
 }
 ```
 
-Với cấu hình này, audit table có thể có thêm các cột boolean tương ứng, ví dụ `name_MOD` và `price_MOD`; tên suffix/column thực tế theo configuration và mapping.
+With this configuration, the audit table can gain corresponding boolean columns, such as `name_MOD` and `price_MOD`; actual suffix/column names depend on configuration and mapping.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 | REV | REVTYPE | name | price | name_MOD | price_MOD |
 |---:|---:|---|---:|---|---|
-| 10 | ADD | Bàn phím A | 100 | true | true |
-| 11 | MOD | Bàn phím A | 120 | false | true |
-| 12 | MOD | Bàn phím A Pro | 120 | true | false |
+| 10 | ADD | Keyboard A | 100 | true | true |
+| 11 | MOD | Keyboard A | 120 | false | true |
+| 12 | MOD | Keyboard A Pro | 120 | true | false |
 
-Đây là bảng minh họa logic. Không coi mọi giá trị modified flag của ADD/DEL luôn đúng như trên ở mọi Hibernate version; nên test behavior thực tế nếu làm business rule trên flags.
+This table illustrates the logic. Do not assume every modified flag value for ADD/DEL is always identical across all Hibernate versions; test actual behavior if building business rules on flags.
 
-### 12.1. Chỉ theo dõi flag cho vài field
+### 12.1. Tracking Flags for Only a Few Fields
 
-Có thể đặt `@Audited(withModifiedFlag = true)` trên property cụ thể thay vì class nếu không muốn thêm flag cho mọi field:
+You can place `@Audited(withModifiedFlag = true)` on a specific property instead of the class if you do not want flags added for every field:
 
 ```java
 @Entity
@@ -826,11 +824,11 @@ public class Product {
 }
 ```
 
-Nếu ứng dụng cần audit cả tên và giá nhưng chỉ quan tâm flag giá, có thể audit những field cần thiết theo mapping và bật modified flag có chọn lọc.
+If the application needs to audit both name and price but only cares about a price flag, you can audit the required fields per mapping and enable modified flags selectively.
 
-### 12.2. Đọc revisions có thay đổi một field
+### 12.2. Reading Revisions Where a Specific Field Changed
 
-Envers AuditQuery hỗ trợ predicates như `hasChanged()` khi modified flags tương ứng được ghi:
+Envers AuditQuery supports predicates like `hasChanged()` when corresponding modified flags are recorded:
 
 ```java
 List<?> changedPriceRevisions =
@@ -842,19 +840,17 @@ List<?> changedPriceRevisions =
         .getResultList();
 ```
 
-Đây là query Hibernate-specific. Nếu field không được cấu hình modified flag hoặc version không hỗ trợ query đó theo cách mong muốn, predicate có thể không hoạt động như dự kiến.
+This is a Hibernate-specific query. If the field is not configured with a modified flag or the version does not support that query as intended, the predicate may not behave as expected.
 
-### 12.3. Trade-off của modified flags
+### 12.3. Trade-Offs of Modified Flags
 
-Modified flags có lợi cho tra cứu “thay đổi field X”, nhưng làm audit table có thêm cột và tăng chi phí lưu/duy trì. Với entity hàng trăm properties, bật toàn bộ flags không miễn phí.
+Modified flags help look up "changes to field X", but add columns to the audit table and increase storage/maintenance costs. For an entity with hundreds of properties, enabling all flags is not free.
 
-Đừng mặc định bật modified flags cho mọi entity nếu chỉ cần tra cứu snapshot.
+Do not enable modified flags on every entity by default if you only need snapshot lookups.
 
+## 13. Reading History with AuditReader
 
-
-## 13. Đọc lịch sử bằng AuditReader
-
-Đăng ký `@Audited` chỉ là nửa đầu bài toán. Khi cần tra cứu audit trail, Hibernate Envers cung cấp `AuditReader`:
+Registering `@Audited` is only half the problem. When querying the audit trail, Hibernate Envers provides `AuditReader`:
 
 ```java
 import org.hibernate.envers.AuditReader;
@@ -863,9 +859,9 @@ import org.hibernate.envers.AuditReaderFactory;
 AuditReader reader = AuditReaderFactory.get(entityManager);
 ```
 
-Nên gọi từ application read service trong ranh giới EntityManager/transaction thích hợp và trả DTO kết quả cho controller, thay vì trả các object historic rồi để HTTP serializer duyệt lazy association.
+It should be called from an application read service within an appropriate EntityManager/transaction boundary and return result DTOs to the controller, rather than returning historic objects and letting an HTTP serializer traverse lazy associations.
 
-### 13.1. Liệt kê revision của một entity
+### 13.1. Listing Revisions of an Entity
 
 ```java
 @Transactional(readOnly = true)
@@ -875,9 +871,9 @@ public List<Number> revisionsOf(Long productId) {
 }
 ```
 
-`getRevisions` trả về danh sách các revision numbers tương ứng với entity ID được audit, thường theo thứ tự tăng dần. Một entity được sửa nhiều lần có thể có danh sách như `[7, 19, 25, 31]` — không yêu cầu các revision liên tiếp vì những revision khác có thể liên quan entity khác.
+`getRevisions` returns a list of revision numbers corresponding to the audited entity ID, usually in ascending order. An entity modified multiple times might have a list like `[7, 19, 25, 31]` — revisions do not have to be contiguous because other revisions may relate to other entities.
 
-### 13.2. Lấy trạng thái entity tại một revision
+### 13.2. Retrieving Entity State at a Revision
 
 ```java
 @Transactional(readOnly = true)
@@ -916,25 +912,25 @@ public record ProductHistoryDto(
 ) {}
 ```
 
-`AuditReader.find` trả trạng thái lịch sử tương ứng với revision được hỏi theo quy tắc Envers; nếu entity chưa tồn tại hoặc đã bị xóa tại revision đó, kết quả có thể null. Không suy luận nó chỉ tìm những hàng có `REV` **đúng bằng** số được truyền: Envers có thể cần tìm revision hợp lệ gần nhất không vượt quá mốc yêu cầu, tùy audit strategy.
+`AuditReader.find` returns the historical state corresponding to the requested revision per Envers rules; if the entity did not yet exist or was already deleted at that revision, the result may be null. Do not infer it only looks for rows with `REV` **strictly equal** to the passed number: Envers may need to find the latest valid revision not exceeding the requested point, depending on audit strategy.
 
-**Quan trọng:** object historical dùng để đọc lịch sử, không phải entity managed biểu diễn state hiện tại để gọi setter rồi kỳ vọng UPDATE bảng nghiệp vụ. Tạo read DTO tường minh giúp tách lịch sử khỏi write model.
+**Important:** historical objects are for reading history, not managed entities representing current state on which to call setters and expect updates to the business table. Creating explicit read DTOs separates history from the write model.
 
-### 13.3. Lấy thời điểm của revision
+### 13.3. Retrieving a Revision's Timestamp
 
 ```java
 Date revisionDate = reader.getRevisionDate(revisionNumber);
 ```
 
-`Date` là kiểu trả về của API Envers ở nhiều phiên bản; có thể chuyển sang `Instant`:
+`Date` is the return type of the Envers API in many versions; it can be converted to `Instant`:
 
 ```java
 Instant changedAt = revisionDate.toInstant();
 ```
 
-Timestamp revision thường là **thời điểm revision entity được tạo/ghi theo cơ chế Envers**, không phải một chuẩn “thời điểm commit chính xác tới nanosecond”. Nếu cần audit ordering bằng database commit timestamp, CDC hoặc business timestamp, phải thiết kế riêng.
+Revision timestamps usually reflect **when the revision entity was created/written per Envers mechanics**, not a standard "exact nanosecond commit time". If audit ordering by database commit timestamp, CDC, or business timestamp is needed, design it separately.
 
-### 13.4. Truy vấn mọi revision cùng loại thay đổi
+### 13.4. Querying All Revisions Along with Change Type
 
 ```java
 import org.hibernate.envers.query.AuditEntity;
@@ -947,13 +943,13 @@ List<?> rows = reader.createQuery()
     .getResultList();
 ```
 
-Với `forRevisionsOfEntity(Product.class, false, true)`, mỗi phần tử kết quả thường là `Object[]` gồm:
+With `forRevisionsOfEntity(Product.class, false, true)`, each result element is typically an `Object[]` containing:
 
-1. Entity historical snapshot.
+1. Historical entity snapshot.
 2. Revision metadata entity.
-3. `RevisionType`: ADD, MOD hoặc DEL.
+3. `RevisionType`: ADD, MOD, or DEL.
 
-Ví dụ đọc có kiểm soát:
+Example of controlled reading:
 
 ```java
 for (Object record : rows) {
@@ -967,26 +963,26 @@ for (Object record : rows) {
 }
 ```
 
-Khi code production cần truyền metadata ra API, nên ánh xạ revision entity thành DTO có type cụ thể hoặc lấy số revision/time theo API thay vì gọi `toString` tùy tiện.
+When production code needs to return metadata to an API, map the revision entity into a strongly typed DTO or extract revision number/time via API rather than calling `toString` arbitrarily.
 
-### 13.5. Tránh N+1 khi đọc lịch sử quan hệ
+### 13.5. Avoiding N+1 When Reading Relation History
 
-Một list gồm 100 historic Product revisions mà mỗi DTO lại gọi `historical.getCategory().getName()` có thể tạo nhiều SQL lịch sử hoặc query hiện tại tùy association target audit mode. Hãy quyết định read model lịch sử thực sự cần gì, giới hạn số revision/pagination và kiểm tra SQL.
+A list of 100 historic Product revisions where each DTO calls `historical.getCategory().getName()` can generate many historical SQL queries or current queries depending on association target audit mode. Decide what the historical read model actually needs, limit revision count/pagination, and inspect SQL.
 
-Lịch sử sâu theo association thường đắt hơn một `SELECT` đơn lẻ; `@Audited` không tự biến mọi truy vấn lịch sử thành một câu SQL tối ưu.
+Deep history across associations is typically more expensive than a single `SELECT`; `@Audited` does not automatically turn every historical query into one optimal SQL statement.
 
-## 14. Revision entity và thông tin người thực hiện
+## 14. Revision Entity and Actor Information
 
-Mặc định revision metadata có thể chỉ lưu revision number và timestamp. Nhưng doanh nghiệp thường cần:
+By default, revision metadata may only store revision number and timestamp. But businesses often need:
 
-- Ai thực hiện thay đổi?
-- Thao tác từ API hay batch job?
-- Request/correlation ID nào liên quan?
-- Source system, tenant hoặc business action là gì?
+- Who performed the change?
+- Was the operation from an API or a batch job?
+- Which request/correlation ID is involved?
+- What is the source system, tenant, or business action?
 
-Envers có thể dùng **custom revision entity** thông qua `@RevisionEntity`, `@RevisionNumber`, `@RevisionTimestamp` và revision listener.
+Envers can use a **custom revision entity** via `@RevisionEntity`, `@RevisionNumber`, `@RevisionTimestamp`, and a revision listener.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Entity
@@ -1018,7 +1014,7 @@ public class RequestRevision {
 }
 ```
 
-`RequestRevisionListener` implement `org.hibernate.envers.RevisionListener`:
+`RequestRevisionListener` implements `org.hibernate.envers.RevisionListener`:
 
 ```java
 public class RequestRevisionListener implements RevisionListener {
@@ -1033,23 +1029,23 @@ public class RequestRevisionListener implements RevisionListener {
 }
 ```
 
-`AuditContext` là abstraction giả định do dự án tự định nghĩa; nó không phải class sẵn của Hibernate.
+`AuditContext` is a hypothetical project-defined abstraction; it is not a built-in Hibernate class.
 
-**Cẩn thận:** revision listener có thể chạy trong ngữ cảnh không có HTTP request (scheduled job, queue consumer, CLI). Nếu đọc actor từ Spring Security hoặc ThreadLocal, cần fallback rõ ràng, dọn context ở thread pool và tránh leak tenant/actor giữa requests. Không đưa token, mật khẩu hoặc PII không cần thiết vào revision metadata.
+**Be careful:** a revision listener can run in contexts without an HTTP request (scheduled job, queue consumer, CLI). If reading the actor from Spring Security or ThreadLocal, provide clear fallbacks, clean up context in thread pools, and avoid leaking tenant/actor across requests. Do not put tokens, passwords, or unnecessary PII in revision metadata.
 
-### 14.1. Có cần custom revision entity mới dùng được @Audited?
+### 14.1. Is a Custom Revision Entity Required to Use @Audited?
 
-Không. `@Audited` hoạt động với default revision entity. Chỉ tạo custom revision entity khi thật sự cần metadata bổ sung và đã thiết kế quyền truy cập, dữ liệu bắt buộc, migration.
+No. `@Audited` works with the default revision entity. Only create a custom revision entity when extra metadata is genuinely needed and access control, required data, and migrations have been designed.
 
-## 15. Mặc định audit strategy và validity strategy
+## 15. Default Audit Strategy and Validity Strategy
 
-Envers có các chiến lược lưu/tìm trạng thái lịch sử.
+Envers has strategies for storing and finding historical state.
 
 ### 15.1. DefaultAuditStrategy
 
-Với chiến lược mặc định phổ biến, query tại revision N thường cần tìm bản ghi audit có revision gần nhất `<= N` cho cùng entity, thường dùng subquery/điều kiện tương đương.
+With the common default strategy, querying at revision N usually finds the audit record with the latest revision `<= N` for the same entity, typically using a subquery or equivalent condition.
 
-Ý tưởng:
+Idea:
 
 ```sql
 SELECT a.*
@@ -1063,33 +1059,33 @@ WHERE a.id = :productId
   );
 ```
 
-SQL trên chỉ mô tả cách tìm candidate gần nhất, chưa xử lý đầy đủ `REVTYPE=DEL`, joins và logic Envers; không coi nó là SQL thay thế mọi API AuditReader.
+The SQL above only illustrates finding the closest candidate; it does not fully handle `REVTYPE=DEL`, joins, and Envers logic; do not treat it as SQL replacing every AuditReader API.
 
 ### 15.2. ValidityAuditStrategy
 
-Với validity strategy, audit row có thể chứa cột end revision như `REVEND` (và tùy cấu hình thêm end timestamp). Query có thể dùng khoảng revision `start <= N < end` thay vì một số dạng subquery.
+With the validity strategy, audit rows can include an end-revision column such as `REVEND` (and optionally an end timestamp). Queries can use the revision range `start <= N < end` instead of some forms of subqueries.
 
 ```properties
 org.hibernate.envers.audit_strategy=org.hibernate.envers.strategy.ValidityAuditStrategy
 ```
 
-Ưu điểm tiềm năng là query theo khoảng revision thuận lợi hơn ở một số database/index. Đổi lại, khi ghi revision mới có thể phải UPDATE audit row trước đó để đóng khoảng hiệu lực, làm thêm write work.
+A potential benefit is more favorable revision-range queries on certain databases/indexes. In return, when writing a new revision, the previous audit row may need to be UPDATED to close the validity range, adding write work.
 
-**Chọn strategy khi thiết kế schema ban đầu** hoặc có migration tương ứng. Không đổi property trên hệ thống đã có lịch sử audit theo chiến lược khác mà không di trú cấu trúc và dữ liệu.
+**Choose the strategy during initial schema design** or with a proper migration. Do not switch the property on a system that already has audit history under another strategy without migrating structure and data.
 
-### 15.3. Lịch sử revision không phải thời gian hiệu lực nghiệp vụ
+### 15.3. Revision History Is Not Business Effective Time
 
-“Revision 27 được tạo vào 10:02” không chứng minh giá có hiệu lực từ 09:00 nếu hệ thống cho phép nhập ngày hiệu lực trong quá khứ. Envers theo dõi persistence changes, không tự giải quyết **bitemporal modeling** (transaction time và valid time).
+"Revision 27 was created at 10:02" does not prove the price was effective at 09:00 if the system allows entering past effective dates. Envers tracks persistence changes; it does not automatically solve **bitemporal modeling** (transaction time and valid time).
 
-Nếu domain cần cả hai thời gian, hãy có business effective-from/effective-to fields hoặc hệ thống temporal modeling riêng.
+If the domain needs both times, add business `effective-from`/`effective-to` fields or a dedicated temporal modeling system.
 
-## 16. Những thay đổi Envers không tự audit
+## 16. Changes That Envers Does Not Automatically Audit
 
-`@Audited` dựa vào Hibernate entity events. Những hoạt động bypass ORM lifecycle có thể không tạo audit rows.
+`@Audited` relies on Hibernate entity events. Operations bypassing the ORM lifecycle may not create audit rows.
 
-### 16.1. HQL/JPQL bulk UPDATE
+### 16.1. HQL/JPQL Bulk UPDATE
 
-Ví dụ:
+Example:
 
 ```java
 int count = entityManager.createQuery(
@@ -1104,18 +1100,18 @@ int count = entityManager.createQuery(
     .executeUpdate();
 ```
 
-Đây là bulk DML, không tải từng Product rồi dirty-check. Hibernate Envers **không tự ghi per-entity revision rows cho mọi Product bị thay đổi theo đường bulk HQL/JPQL** như khi sửa managed entities.
+This is bulk DML; it does not load each Product and dirty-check it. Hibernate Envers **does not automatically write per-entity revision rows for every Product modified via bulk HQL/JPQL** as it does when modifying managed entities.
 
-Lệnh có thể cập nhật 5.000 records trong database nhưng không tạo 5.000 audit rows theo `@Audited`.
+The statement can update 5,000 records in the database without creating 5,000 audit rows under `@Audited`.
 
-Nếu yêu cầu lịch sử đầy đủ, lựa chọn gồm:
+If complete history is required, options include:
 
-- Chuyển thao tác thành entity updates qua ORM trong các transaction/batches phù hợp.
-- Dùng cơ chế audit ở database (trigger, CDC) được thiết kế riêng cho bulk SQL.
-- Thiết kế một audit event/business history table độc lập cho loại bulk operation.
-- Cấm bulk mutation trên bảng cần Envers history trừ khi có quy trình audit bù đáng tin cậy.
+- Converting the operation to entity updates via the ORM in suitable transactions/batches.
+- Using database auditing mechanisms (triggers, CDC) specifically designed for bulk SQL.
+- Designing an independent audit event/business history table for this type of bulk operation.
+- Prohibiting bulk mutations on tables needing Envers history unless a reliable compensating audit workflow exists.
 
-Không xem việc gọi `entityManager.clear()` sau bulk DML là “bổ sung audit”. `clear` chỉ detach managed entities.
+Do not treat calling `entityManager.clear()` after bulk DML as "adding audit". `clear` only detaches managed entities.
 
 ### 16.2. Spring Data JPA @Modifying
 
@@ -1131,11 +1127,11 @@ int updatePrice(
 );
 ```
 
-Đây vẫn là bulk JPQL mutation và không đồng nghĩa update managed entity. Nó có cùng giới hạn Envers event-based audit.
+This is still a bulk JPQL mutation and is not equivalent to updating a managed entity. It shares the same Envers event-based audit limitation.
 
-Tương tự, các operation xóa hàng loạt dựa vào bulk JPQL/SQL như một số `deleteAllInBatch`/`deleteAllByIdInBatch` variants của Spring Data có thể bỏ qua callbacks/Envers như thao tác remove từng entity. Phải kiểm tra API được dùng và SQL thật.
+Similarly, bulk delete operations based on JPQL/SQL such as some variants of Spring Data's `deleteAllInBatch`/`deleteAllByIdInBatch` may skip callbacks/Envers compared to removing entities one by one. Check the API used and actual SQL.
 
-### 16.3. Native SQL qua Hibernate
+### 16.3. Native SQL Through Hibernate
 
 ```java
 entityManager.createNativeQuery(
@@ -1146,9 +1142,9 @@ entityManager.createNativeQuery(
     .executeUpdate();
 ```
 
-Hibernate thực thi câu SQL native nhưng không nhất thiết đi qua listener entity-update của từng Product. **Không kỳ vọng `@Audited` tự chụp lịch sử rows mà native SQL đã sửa**.
+Hibernate executes the native SQL but does not necessarily run per-Product entity-update listeners. **Do not expect `@Audited` to automatically capture history of rows modified by native SQL**.
 
-### 16.4. JDBC trực tiếp và external writers
+### 16.4. Direct JDBC and External Writers
 
 ```java
 jdbcTemplate.update(
@@ -1157,31 +1153,31 @@ jdbcTemplate.update(
 );
 ```
 
-Spring `JdbcTemplate` không dùng Hibernate Envers listeners. DBA scripts, stored procedures, triggers, ETL jobs hoặc service khác cũng không tự sinh Envers history trừ khi chúng cố ý tích hợp cơ chế tương ứng.
+Spring `JdbcTemplate` does not use Hibernate Envers listeners. DBA scripts, stored procedures, triggers, ETL jobs, or other services do not automatically generate Envers history unless intentionally integrated with a corresponding mechanism.
 
-Nếu nhiều đường ghi cùng bảng, có thể cần database-level auditing hoặc thống nhất tất cả writes qua một service được audit.
+If multiple write paths target the same table, database-level auditing or unifying all writes through an audited service may be needed.
 
-### 16.5. Soft delete và @SQLDelete
+### 16.5. Soft Delete and @SQLDelete
 
-Nếu ứng dụng biến thao tác “xóa” thành UPDATE cột `deleted=true` qua custom SQL hoặc soft-delete mechanism, semantics Envers có thể khác DELETE vật lý thông thường. Một soft-delete bằng managed state có thể tạo revision dạng MOD; custom `@SQLDelete` hoặc provider-specific soft-delete handling phải được kiểm chứng riêng.
+If the application turns "delete" into an UPDATE of a `deleted=true` column via custom SQL or a soft-delete mechanism, Envers semantics may differ from a normal physical DELETE. A managed-state soft delete may produce a MOD revision; custom `@SQLDelete` or provider-specific soft-delete handling must be verified individually.
 
-Đừng mặc định mọi thao tác domain “xóa” đều tạo `REVTYPE=DEL` nếu database row chưa thật sự DELETE.
+Do not assume every domain "delete" operation produces `REVTYPE=DEL` if the database row is not actually deleted.
 
-### 16.6. Thay đổi chỉ xảy ra ở bộ nhớ và chưa flush
+### 16.6. In-Memory Unflushed Changes
 
-Gọi setter trên detached object không được reattach/persist không tạo audit revision.
+Calling setters on a detached object that is not reattached/persisted does not create an audit revision.
 
 ```java
-Product detached = ...; // Entity không còn managed.
+Product detached = ...; // Entity is no longer managed.
 detached.changePrice(new BigDecimal("120.00"));
-// Không có transaction/merge/update qua Hibernate -> không audit.
+// No transaction/merge/update through Hibernate -> not audited.
 ```
 
-Phải có persistence operation được Hibernate quản lý và transaction hoàn tất phù hợp.
+There must be a Hibernate-managed persistence operation and an appropriate completed transaction.
 
-## 17. @Audited và Spring transactions
+## 17. @Audited and Spring Transactions
 
-Spring thường quản lý transaction tại service:
+Spring typically manages transactions at the service layer:
 
 ```java
 @Service
@@ -1201,172 +1197,170 @@ public class ProductCommandService {
 }
 ```
 
-Những điểm cần chú ý:
+Key points to watch:
 
-- `@Transactional` được áp bằng Spring proxy trong cấu hình thông thường; self-invocation `this.rename(...)` từ cùng bean có thể không đi qua proxy.
-- Có transaction giúp Hibernate flush/commit các state changes và audit work units cùng đơn vị công việc.
-- `@Transactional(readOnly = true)` dùng cho lịch sử đọc; không dùng làm ranh giới cho thao tác ghi có chủ đích.
-- `saveAll` có thể tạo nhiều entity changes, nhưng batching/performance và Envers audit tables là chi phí cần tính.
-- Một transaction cập nhật nhiều entities có thể dùng **cùng revision number**, thay vì một revision cho mỗi lời gọi service.
+- `@Transactional` is applied via Spring proxy in typical setups; self-invocation `this.rename(...)` from the same bean may bypass the proxy.
+- Having a transaction ensures Hibernate flushes/commits state changes and audit work units in the same unit of work.
+- `@Transactional(readOnly = true)` is for reading history; do not use it as the boundary for intentional write operations.
+- `saveAll` can generate multiple entity changes, but batching/performance and Envers audit tables are costs to account for.
+- One transaction updating multiple entities can share **the same revision number**, rather than one revision per service call.
 
-### 17.1. Nếu update thất bại do optimistic locking
+### 17.1. When an Update Fails Due to Optimistic Locking
 
-Khi entity dùng `@Version`, concurrent updates có thể gây `OptimisticLockException` hoặc `ObjectOptimisticLockingFailureException`. Transaction rollback thì history của thay đổi thất bại cũng không nên được commit.
+When an entity uses `@Version`, concurrent updates can raise `OptimisticLockException` or `ObjectOptimisticLockingFailureException`. When the transaction rolls back, the history of the failed change should not be committed either.
 
-Audit trail ghi những state changes thành công qua transaction; nó không ghi mặc định mọi **nỗ lực** update đã bị từ chối. Nếu cần nhật ký cả thao tác thất bại (security/audit compliance), dùng application security event log riêng.
+The audit trail records successful state changes through transactions; by default it does not log every rejected update **attempt**. If logging failed attempts is also needed (security/audit compliance), use a separate application security event log.
 
-### 17.2. Spring Data JPA auditing là một tính năng khác
+### 17.2. Spring Data JPA Auditing Is a Different Feature
 
-Spring Data có `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`. Chúng giúp lưu **metadata trên row hiện tại**, không tự tạo bảng lịch sử cho mọi revision.
+Spring Data has `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, and `@LastModifiedBy`. They store **metadata on the current row**, without creating history tables for every revision.
 
-So sánh:
+Comparison:
 
-| Tính năng | Mục đích |
+| Feature | Purpose |
 |---|---|
-| `@CreatedDate` | Lưu thời điểm tạo hiện tại |
-| `@LastModifiedDate` | Lưu thời điểm sửa gần nhất |
+| `@CreatedDate` | Store current creation timestamp |
+| `@LastModifiedDate` | Store most recent modification timestamp |
 | `@Version` | Optimistic locking |
-| Envers `@Audited` | Ghi lịch sử state theo revision |
-| Custom revision entity | Bổ sung metadata revision, actor, request |
-| Database trigger/CDC | Quan sát thay đổi DB qua đường ghi khác, tùy thiết kế |
-| Domain event log | Ghi nghiệp vụ và ý nghĩa hành động |
+| Envers `@Audited` | Record state history by revision |
+| Custom revision entity | Add revision, actor, request metadata |
+| Database trigger/CDC | Observe DB changes from other write paths, per design |
+| Domain event log | Record business actions and intent |
 
-Có thể phối hợp nhiều cơ chế, nhưng mỗi cơ chế giải quyết câu hỏi khác nhau.
+Multiple mechanisms can be combined, but each solves a different question.
 
-## 18. Tích hợp schema migration trong Spring Boot
+## 18. Schema Migration Integration in Spring Boot
 
-### 18.1. Development so với production
+### 18.1. Development vs. Production
 
-Trong môi trường demo, Hibernate schema generation có thể tạo bảng `products_AUD` và `REVINFO`. Nhưng trong production, thường không nên phụ thuộc `hibernate.hbm2ddl.auto=update` để tự sửa audit schema.
+In demo environments, Hibernate schema generation can create `products_AUD` and `REVINFO`. But in production, you usually should not rely on `hibernate.hbm2ddl.auto=update` to auto-modify the audit schema.
 
-Với Flyway hoặc Liquibase:
+With Flyway or Liquibase:
 
-1. Xác định entity nào mới được `@Audited`.
-2. Dựa trên mapping Envers version hiện tại để tạo migration bảng audit/revision.
-3. Tạo PK/FK/index và quota/quyền phù hợp.
-4. Apply migration trước khi deploy code dựa vào bảng mới.
-5. Khởi động ứng dụng với schema validation phù hợp.
-6. Chạy test create/update/delete thật và đọc revision sau commit.
+1. Identify which entities are newly `@Audited`.
+2. Based on the current Envers version's mapping, create migrations for audit/revision tables.
+3. Create PKs/FKs/indexes and appropriate quotas/permissions.
+4. Apply migrations before deploying code that relies on the new tables.
+5. Start the application with appropriate schema validation.
+6. Run real create/update/delete tests and read revisions after commit.
 
-Ví dụ cấu hình kiểm tra schema:
+Example schema validation config:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-`validate` giúp phát hiện một số mismatch mapping/schema, nhưng không kiểm chứng rằng các audit rows cũ đầy đủ, retention policy đúng hoặc external SQL cũng được log.
+`validate` catches certain mapping/schema mismatches, but does not verify that old audit rows are complete, retention policies are right, or external SQL is also logged.
 
-### 18.2. Không có lịch sử tự nhiên trước thời điểm bật Envers
+### 18.2. No Natural History Before Envers Enablement
 
-Giả sử bảng Product đã có 10 triệu rows và hôm nay mới thêm `@Audited`. Envers không thể tự biết Product#101 đã có giá 100 ba tháng trước. Tạo audit tables mới chỉ giúp ghi các thay đổi **từ khi cơ chế bắt đầu hoạt động**.
+Suppose the Product table already has 10 million rows and `@Audited` is added today. Envers cannot automatically know that Product#101 had a price of 100 three months ago. Creating new audit tables only records changes **from the time the mechanism starts operating**.
 
-Có thể cần migration để tạo **baseline snapshot** cho rows hiện có, nhưng phải lên kế hoạch revision metadata, transaction consistency, identity mapping, revision type và date semantics. Không đổ trực tiếp hàng loạt rows vào `products_AUD` mà không biết cách Envers sẽ đọc chúng.
+A migration may be needed to create a **baseline snapshot** for existing rows, but revision metadata, transaction consistency, identity mapping, revision type, and date semantics must be planned. Do not dump bulk rows directly into `products_AUD` without knowing how Envers will read them.
 
-### 18.3. Rolling deployment giữa audited và non-audited version
+### 18.3. Rolling Deployment Between Audited and Non-Audited Versions
 
-Nếu trong quá trình deploy vẫn có nodes phiên bản cũ không chứa `@Audited`:
+If during deployment there are still older-version nodes without `@Audited`:
 
-- Node mới ghi audit rows khi thay entity qua Hibernate Envers.
-- Node cũ vẫn sửa bảng nghiệp vụ mà **không ghi audit rows**.
-- Audit trail trong giai đoạn mixed versions có thể thiếu các thay đổi từ node cũ.
+- New nodes write audit rows when modifying entities via Hibernate Envers.
+- Old nodes still modify the business table **without writing audit rows**.
+- The audit trail during the mixed-version window may miss changes from old nodes.
 
-**Chỉ deploy schema trước không tự giải quyết khoảng hở này.** Nếu yêu cầu audit không được mất một thao tác nào, cần dừng old writers, phối hợp database-level audit trong giai đoạn chuyển tiếp hoặc thiết kế release cutover với sự cho phép của nghiệp vụ.
+**Deploying the schema first alone does not close this gap.** If auditing cannot miss a single operation, stop old writers, coordinate database-level auditing during the transition, or design a release cutover approved by the business.
 
-### 18.4. Index cho audit queries
+### 18.4. Indexes for Audit Queries
 
-Các truy vấn thường dùng:
+Common queries:
 
-- Theo `(entity_id, revision)`.
-- Theo revision/time range.
-- Theo modified flag hoặc business key (tùy schema).
-- Theo nhiều entity trong cùng revision.
+- By `(entity_id, revision)`.
+- By revision/time range.
+- By modified flag or business key (depending on schema).
+- Across multiple entities within the same revision.
 
-Index PK `(id, REV)` giúp lookup history theo ID, nhưng các báo cáo “tìm tất cả thay đổi ngày X” có thể cần index khác như `REV` hoặc join với revision timestamp. Chọn indexes theo workload; quá nhiều indexes sẽ làm chậm audit writes.
+A PK index `(id, REV)` helps history lookups by ID, but reports like "find all changes on day X" may need other indexes such as `REV` or joining on revision timestamp. Choose indexes by workload; too many indexes slow down audit writes.
 
+## 19. Storage, Retention, and Security of Historical Data
 
+### 19.1. Every Update Can Grow Audit Data
 
-## 19. Dung lượng, retention và bảo mật dữ liệu lịch sử
+For an entity with 20 fields and 100,000 updates/day, the audit table can grow rapidly even though the main table has only one row per entity. Envers tracks audit-worthy changes per transaction, rather than automatically compressing every snapshot into per-field deltas.
 
-### 19.1. Mỗi update có thể tăng audit data
+Measure:
 
-Với entity có 20 fields và 100.000 updates/ngày, audit table có thể lớn nhanh dù bảng chính chỉ có một row cho mỗi entity. Envers theo dõi audit-worthy changes theo transaction, không phải nén tự động mọi snapshot thành delta của từng field.
+- Number of audited entities and change rate.
+- Size of one audit row.
+- Revision frequency and index growth.
+- Query latency as history grows long.
+- Backup/restore, replication, and retention.
+- Migration/archiving execution time.
 
-Cần đo:
+### 19.2. Avoid Auditing Unnecessary Secrets
 
-- Số audited entities và cường độ thay đổi.
-- Kích thước một audit row.
-- Tần suất revisions và index growth.
-- Query latency khi lịch sử dài.
-- Backup/restore, replication và retention.
-- Thời gian chạy migration/archiving.
+Do not by default audit plaintext passwords, access tokens, refresh tokens, API keys, encryption keys, or other sensitive content. If fields should not be kept in history, use `@NotAudited` or a safer design.
 
-### 19.2. Tránh audit secrets không cần thiết
+Even for encrypted fields, ciphertexts in audit tables can linger indefinitely; key rotation and right-to-erasure still carry their own requirements. Do not treat "it is encrypted" as a license for unlimited storage.
 
-Không nên mặc định audit plaintext password, access tokens, refresh tokens, API keys, encryption keys hoặc nội dung nhạy cảm khác. Nếu fields không nên được lưu trong lịch sử, dùng `@NotAudited` hoặc thiết kế an toàn hơn.
+### 19.3. Row-Level Security for Audit Tables
 
-Ngay cả field đã được mã hóa, bản mã trong audit table có thể giữ mãi; rotation và right-to-erasure vẫn có yêu cầu riêng. Không coi “có encryption” là giấy phép lưu vô hạn.
+Someone authorized to view the current Product is not necessarily authorized to view every Product version, especially when entities contain PII, internal info, or other tenants' data.
 
-### 19.3. Row-level security cho audit table
+History endpoints should:
 
-Một người có quyền xem Product hiện tại không nhất thiết được xem mọi Product versions, đặc biệt khi entity chứa PII, thông tin nội bộ hoặc dữ liệu tenant khác.
+1. Check entity/tenant access permissions.
+2. Return only permitted DTO fields.
+3. Limit revision counts and paginate.
+4. Avoid leaking actor IDs, audit metadata, secrets.
+5. Ensure queries do not leak another tenant's records even if IDs collide.
 
-Endpoint lịch sử nên:
+Audit tables may require separate database privileges, strict access policies, and auditing of read access to the audit trail itself depending on the compliance environment.
 
-1. Kiểm tra quyền truy cập entity/tenant.
-2. Chỉ trả DTO fields được phép.
-3. Giới hạn số revisions và pagination.
-4. Tránh leak actor IDs, audit metadata, secrets.
-5. Đảm bảo query không lọt records tenant khác dù ID trùng.
+### 19.4. Retention and Data Deletion Rights
 
-Audit tables có thể cần quyền database riêng, policy truy cập chặt và audit chính hành động đọc audit trail tùy môi trường compliance.
+History often has long retention requirements alongside data protection/retention laws. Deleting a business entity via `em.remove` **does not automatically delete the audit trail**; that is intentional for historical traceability.
 
-### 19.4. Retention và quyền xóa dữ liệu
+If data must be erased by regulation, a process for purging/anonymizing audit data is needed that evaluates revision table dependencies, FKs, indexes, archived backups, and legal constraints. Do not casually run `delete from REVINFO` because revision metadata may be shared across multiple entity audit tables.
 
-Lịch sử thường có yêu cầu lưu giữ lâu dài nhưng cũng có luật bảo vệ dữ liệu/retention. Xóa entity nghiệp vụ bằng `em.remove` **không tự xóa audit trail**; đó là chủ đích để truy nguyên lịch sử.
+### 19.5. Envers Is Not an Absolute Tamper-Proof Store
 
-Nếu phải xóa dữ liệu theo quy định, cần quy trình purge/anonymize audit data có đánh giá phụ thuộc revision tables, FK, indexes, archived backups và các ràng buộc pháp lý. Không tùy tiện chạy `delete from REVINFO` vì revision metadata có thể được chia sẻ cho nhiều entity audit tables.
+Anyone with UPDATE/DELETE privileges on audit tables can still alter history. Envers does not natively provide digital signatures, immutable append-only storage, external attestation, or WORM compliance.
 
-### 19.5. Envers không phải kho chống sửa đổi tuyệt đối
+If tamper-resistant auditing is required, supplement with DB permissions, immutable logs, cryptographic verification, SIEM/CDC, or a specialized audit system.
 
-Người có quyền UPDATE/DELETE audit tables vẫn có thể chỉnh sửa lịch sử. Envers không tự cung cấp chữ ký số, append-only storage bất biến, external attestation hay WORM compliance.
+## 20. Performance: Each Audited Entity Change Adds Database Writes
 
-Nếu yêu cầu audit chống giả mạo, phải bổ sung quyền DB, immutable logs, cryptographic verification, SIEM/CDC hoặc hệ thống audit chuyên biệt.
+If a transaction updates 500 Product entities, Envers may need to save 500 additional audit rows (plus revision metadata) beyond the 500 business updates. Impacts:
 
-## 20. Hiệu năng: mỗi thay đổi entity được audit có thêm ghi database
+- More INSERTs, redo/WAL, and IO.
+- Increased storage, index maintenance, and replication traffic.
+- May alter JDBC batching because audit INSERTs and entity UPDATEs have different SQL shapes.
+- Extra work at flush/commit.
+- When auditing many associations, audit/join-table row counts may exceed expectations.
 
-Nếu một transaction cập nhật 500 Product entities, Envers có thể cần lưu thêm 500 audit rows (và revision metadata) ngoài 500 business updates. Tác động:
+**Do not treat `@Audited` as "free" just because there is no manual logging code.**
 
-- Tăng số INSERT, redo/WAL và IO.
-- Tăng storage, index maintenance và replication traffic.
-- Có thể làm JDBC batching khác đi vì audit INSERT và entity UPDATE có SQL shape khác nhau.
-- Thêm công việc tại flush/commit.
-- Khi audit nhiều associations, số audit rows/join tables có thể nhiều hơn dự đoán.
+### 20.1. Can JDBC Batching Be Used for Audit INSERTs?
 
-**Không xem `@Audited` là “miễn phí” chỉ vì không có code tạo log thủ công.**
+Batchability depends on Hibernate action ordering, revision generator, dialect/JDBC driver, batch size, and work unit types. Do not assume audit INSERTs are always batched just because the business entity uses pooled SEQUENCEs. Measure generated SQL and JDBC batch executions.
 
-### 20.1. Có thể dùng JDBC batching cho audit INSERT không?
+### 20.2. History Queries Need Bounded Results
 
-Khả năng batching phụ thuộc Hibernate action ordering, generator revision, dialect/JDBC driver, batch size và loại work unit. Không mặc định audit INSERT luôn được batch chỉ vì business entity dùng SEQUENCE pooled. Hãy đo generated SQL và JDBC batch executions.
+A call to `getRevisions(Product.class, id)` can return thousands of revision numbers. Querying historic snapshots with associations can be very time-consuming. For large audit viewers, use AuditQuery with proper filtering/pagination instead of loading full history and stream-mapping in memory.
 
-### 20.2. Truy vấn lịch sử cần giới hạn kết quả
+### 20.3. Exclude Volatile Fields Reasonably
 
-Một call `getRevisions(Product.class, id)` có thể trả hàng nghìn revision numbers. Query historic snapshots kèm associations có thể rất tốn thời gian. Với audit viewer lớn, dùng AuditQuery có filtering/pagination phù hợp thay vì tải toàn bộ lịch sử rồi map stream trong memory.
+If `lastViewedAt` changes whenever someone views a Product, auditing that field can generate huge amounts of unhelpful history. Use `@NotAudited` or move access statistics to an appropriate mechanism. Always align with compliance/business before excluding a field.
 
-### 20.3. Loại trừ volatile fields hợp lý
+## 21. Testing `@Audited` with Committed Transactions
 
-Nếu lastViewedAt thay đổi khi mỗi người xem Product, audit cả field đó có thể tạo rất nhiều history không có ích. Dùng `@NotAudited` hoặc di chuyển dữ liệu thống kê truy cập sang cơ chế phù hợp. Nhưng cần thống nhất với compliance/business trước khi loại field.
+A proper integration test must separate:
 
-## 21. Kiểm thử @Audited bằng transaction đã commit
+- Setup transaction creating the entity.
+- Update transaction.
+- Transaction reading history.
 
-Một bài integration test đúng phải phân biệt:
+If an entire test method is annotated `@Transactional` and Spring Test rolls back at the end of the test, audit rows may not persist after the test finishes. To verify **committed** database history, use `TransactionTemplate` or explicit transaction boundaries.
 
-- Transaction setup tạo entity.
-- Transaction update.
-- Transaction đọc history.
-
-Nếu toàn test method được đánh dấu `@Transactional` rồi Spring Test rollback cuối test, audit rows có thể không còn sau khi test kết thúc. Muốn kiểm tra database history **đã commit**, dùng `TransactionTemplate` hoặc tách transaction rõ.
-
-### 21.1. Ví dụ Spring Boot integration test
+### 21.1. Spring Boot Integration Test Example
 
 ```java
 @SpringBootTest
@@ -1383,7 +1377,7 @@ class ProductAuditIT {
         Long productId = tx.execute(status -> {
             Product p = new Product(
                 "SKU-A",
-                "Bàn phím A",
+                "Keyboard A",
                 new BigDecimal("100.00")
             );
             em.persist(p);
@@ -1424,13 +1418,13 @@ class ProductAuditIT {
 }
 ```
 
-Test ví dụ giả định Spring Data/JPA, Envers dependency và schema đã cấu hình; `@Autowired EntityManager` có thể cần `@PersistenceContext` tùy cấu hình. Test cũng cần import JUnit, AssertJ, Spring TransactionTemplate, EntityManager, AuditReader, BigDecimal...
+This example test assumes Spring Data/JPA, the Envers dependency, and schema are configured; `@Autowired EntityManager` may require `@PersistenceContext` depending on configuration. The test also needs JUnit, AssertJ, Spring TransactionTemplate, EntityManager, AuditReader, BigDecimal imports, etc.
 
-Mỗi `tx.execute(...)` tạo transaction theo transaction manager đang được cấu hình, giả định không bị một outer test transaction bao trùm. Để test số revisions chính xác, dùng database/test fixture riêng, SKU duy nhất và không chạy test đồng thời sửa cùng Product.
+Each `tx.execute(...)` creates a transaction via the configured transaction manager, assuming no outer test transaction wraps it. To assert exact revision counts, use isolated test fixtures/database, unique SKUs, and avoid concurrent tests modifying the same Product.
 
-**Chú ý:** Nếu entity dùng `IDENTITY` hoặc generator khác, lúc lấy ID có thể có thời điểm sinh khác. Với entity ví dụ dùng `SEQUENCE`, ID thường có trước INSERT. Kiểm tra test theo generator thực tế.
+**Note:** If the entity uses `IDENTITY` or another generator, ID generation timing may differ. With `SEQUENCE` in the example entity, the ID is usually available before INSERT. Verify tests against the actual generator.
 
-### 21.2. Test rollback không lưu audit change thất bại
+### 21.2. Testing That Rollback Does Not Save Failed Audit Changes
 
 ```java
 try {
@@ -1440,225 +1434,225 @@ try {
         status.setRollbackOnly();
     });
 } catch (RuntimeException ex) {
-    // Xử lý tùy test; rollback có thể không ném lỗi riêng.
+    // Handle as test needs; rollback may not throw its own error.
 }
 ```
 
-Sau rollback, tạo transaction mới và đọc revisions: không được có **committed audit revision** cho giá 999. Có thể quan sát revision number gaps nếu revision generator đã cấp số trong transaction lỗi; điều đó không phủ định rollback.
+After rollback, open a new transaction and read revisions: there must be no **committed audit revision** for price 999. Revision number gaps may be observed if the revision generator already allocated a number in the failed transaction; that does not invalidate the rollback.
 
-### 21.3. Test @NotAudited
+### 21.3. Testing @NotAudited
 
-Tạo một entity có `lastViewedAt` đánh dấu `@NotAudited`. Sửa trường này trong transaction, sau đó đọc history và kiểm tra field không nằm trong audit snapshot theo kỳ vọng mapping.
+Create an entity with `lastViewedAt` marked `@NotAudited`. Modify this field in a transaction, then read history and verify the field is excluded from the audit snapshot per mapping expectations.
 
-Không nên khẳng định số revisions tuyệt đối cho mọi annotation/mapping khi còn association hoặc generated fields làm phát sinh audit work units. Mục đích là xác nhận **không lưu nội dung field bị loại trừ**.
+Do not assert absolute revision counts for every annotation/mapping when associations or generated fields also produce audit work units. The goal is to confirm **excluded field contents are not stored**.
 
-### 21.4. Test bulk DML không tạo audit tự động
+### 21.4. Testing That Bulk DML Does Not Auto-Audit
 
-1. Tạo Product được audit và commit.
-2. Chạy JPQL bulk UPDATE giá.
+1. Create an audited Product and commit.
+2. Run a JPQL bulk UPDATE on price.
 3. Commit.
-4. Đọc bảng chính và audit history.
-5. Quan sát sự khác biệt giữa trạng thái hiện tại và các audit revisions.
-6. Quyết định cấm bulk DML hoặc dùng cơ chế audit bù theo yêu cầu.
+4. Read the main table and audit history.
+5. Observe the divergence between current state and audit revisions.
+6. Decide whether to forbid bulk DML or use a compensating audit mechanism as required.
 
-Đây là test rất quan trọng trước khi bật Envers ở dự án đã có nhiều repository `@Modifying` methods.
+This is a very important test before enabling Envers in a project that already has many `@Modifying` repository methods.
 
-### 21.5. Test association target không audited
+### 21.5. Testing Non-Audited Association Targets
 
-Với `RelationTargetAuditMode.NOT_AUDITED`:
+With `RelationTargetAuditMode.NOT_AUDITED`:
 
-1. Tạo Country không audited.
-2. Tạo Product audited tham chiếu Country.
-3. Đổi tên Country sau đó.
-4. Đọc historical Product và quan sát reference sử dụng state hiện tại của Country theo mapping, không phải giá trị lịch sử.
-5. Nếu use case cần tên lịch sử, thêm snapshot field hoặc audit target.
+1. Create a non-audited Country.
+2. Create an audited Product referencing Country.
+3. Rename Country afterward.
+4. Read the historical Product and observe the reference using Country's current state per mapping, not the historical value.
+5. If the use case needs the historical name, add a snapshot field or audit the target.
 
-## 22. Quy trình triển khai từng bước cho một entity hiện có
+## 22. Step-by-Step Rollout Process for an Existing Entity
 
-Đối với hệ thống production đang chạy, nên xem `@Audited` như một **thay đổi có migration và rollout**, không chỉ thêm annotation rồi deploy.
+For a running production system, `@Audited` should be treated as a **change requiring migration and rollout**, not just adding an annotation and deploying.
 
-### Bước 1: xác định đối tượng và mục đích audit
+### Step 1: Identify Audit Subjects and Purpose
 
-Ví dụ cần lưu thay đổi `Product.sku`, `Product.name`, `Product.price`; không cần `Product.lastViewedAt`. Xác định ai được đọc, lưu bao lâu và liệu có cần actor metadata hay không.
+For example, store changes to `Product.sku`, `Product.name`, and `Product.price`; exclude `Product.lastViewedAt`. Determine who can read, how long to retain, and whether actor metadata is needed.
 
-### Bước 2: kiểm kê write paths
+### Step 2: Inventory Write Paths
 
-Tìm mọi nơi thay đổi Product:
+Find every place modifying Product:
 
 - `save`, `saveAll`, `persist`, managed entity setters.
 - `@Modifying` JPQL.
-- `deleteAllInBatch` và các bulk delete APIs.
+- `deleteAllInBatch` and bulk delete APIs.
 - Raw `JdbcTemplate`, native SQL.
 - Scheduled jobs, ETL, external services, triggers.
 
-Nếu có đường ghi không qua Hibernate entity events, Envers **không cung cấp lịch sử đầy đủ** nếu không sửa kiến trúc.
+If there are write paths bypassing Hibernate entity events, Envers **will not provide complete history** without architectural changes.
 
-### Bước 3: thêm dependency và mapping
+### Step 3: Add Dependency and Mapping
 
-Thêm `hibernate-envers` tương thích với Core, đặt `@Audited` trên Product và `@NotAudited` cho field không cần theo dõi. Kiểm tra relations cần target auditing/targetAuditMode gì.
+Add `hibernate-envers` matching Core, place `@Audited` on Product and `@NotAudited` on fields not needing tracking. Check which target auditing/`targetAuditMode` relations require.
 
-### Bước 4: tạo audit schema qua migration
+### Step 4: Create Audit Schema via Migration
 
-Tạo bảng revision và audit table có PK/FK/index phù hợp mapping. Nếu đã có custom revision entity, dùng schema tương ứng. Không bật hbm2ddl auto-update trên production để thay migration review.
+Create the revision table and audit table with PK/FK/indexes matching mapping. If using a custom revision entity, use the corresponding schema. Do not enable `hbm2ddl` auto-update in production in place of reviewed migrations.
 
-### Bước 5: cân nhắc baseline data
+### Step 5: Consider Baseline Data
 
-Bảng nghiệp vụ đã có dữ liệu trước đó; quyết định:
+The business table already has prior data; decide:
 
-- Chỉ lưu lịch sử từ thời điểm cutover trở đi.
-- Hoặc tạo baseline snapshot thông qua migration chuyên biệt.
+- Store history only from cutover forward.
+- Or create a baseline snapshot via a dedicated migration.
 
-Không quảng cáo audit history là hoàn chỉnh “từ ngày tạo entity” nếu Envers chỉ bắt đầu hôm nay.
+Do not advertise audit history as complete "since entity creation" if Envers only started today.
 
-### Bước 6: kiểm tra rolling deployment
+### Step 6: Check Rolling Deployment
 
-Nếu old application nodes chưa có Envers vẫn tiếp tục ghi Product, lịch sử trong giai đoạn mixed-version có thể thiếu. Dự kiến thời điểm dừng old writers hoặc giải pháp database-level audit tạm thời.
+If old application nodes without Envers continue writing Product, history during the mixed-version phase may be incomplete. Plan when old writers stop or a temporary database-level audit solution.
 
-### Bước 7: integration test và quan sát
+### Step 7: Integration Test and Observe
 
-Tạo/sửa/xóa Product, commit, đọc AuditReader, kiểm tra REVTYPE, đồng thời test bulk DML và association changes. Theo dõi audit table growth, SQL, lock, migration và cache effects.
+Create/update/delete Product, commit, read AuditReader, verify REVTYPE, and also test bulk DML and association changes. Monitor audit table growth, SQL, locks, migrations, and cache effects.
 
-### Bước 8: vận hành retention và bảo mật
+### Step 8: Operate Retention and Security
 
-Cấp quyền SELECT/INSERT audit theo vai trò, tránh dữ liệu nhạy cảm, định nghĩa retention/archiving, backup/restore và alert nếu audit write thất bại.
+Grant audit SELECT/INSERT permissions by role, avoid sensitive data, define retention/archiving, backup/restore, and alert if audit writes fail.
 
-## 23. Những lỗi thường gặp
+## 23. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Đã thêm `@Audited` nhưng không có bảng lịch sử | Thiếu Envers module hoặc chưa migrate audit schema | Thêm đúng dependency, tạo migration và kiểm tra startup |
-| Hibernate báo relation tới entity không audited | Association target không được audit theo mapping | Audit target hoặc dùng `targetAuditMode=NOT_AUDITED` có chủ đích |
-| Không muốn lưu một field | Class-level `@Audited` theo dõi field đó | Đánh dấu `@NotAudited` hoặc audit chọn lọc |
-| Lịch sử có revision nhưng thiếu actor | Default revision metadata không lưu actor | Custom revision entity/listener và request context an toàn |
-| Không thấy lịch sử khi chạy JPQL bulk update | Bulk DML bypass per-entity events | Chuyển đường ghi hoặc thiết kế audit riêng |
-| Không thấy lịch sử khi JdbcTemplate update | Không qua Hibernate listeners | Database audit/CDC hoặc unified write path |
-| Có `REV=20` rồi `REV=24` | Revision là global, có gaps từ events/rollback | Không yêu cầu số liên tục cho một entity |
-| Entity có 50 changes nhưng chỉ 30 revisions | No-op fields, changes không được audit, bulk DML, transaction grouping | Xác định audit scope và actual write paths |
-| Audit row lúc DELETE thiếu data | `store_data_at_delete` mặc định không lưu đầy đủ payload | Chọn policy có chủ đích; đọc snapshot trước DEL khi cần |
-| Số rows audit tăng quá nhanh | Auditing volatile fields/collections | Đánh giá field selection, storage/index/retention |
-| Đọc historic association cho ra tên hiện tại | Target `NOT_AUDITED` | Audit target hoặc snapshot tên khi ghi |
-| Không thấy audit từ node ứng dụng cũ | Old version chưa cài Envers | Điều phối rollout hoặc database audit |
-| `@Version` không có trong audit table | Mặc định do_not_audit_optimistic_locking_field | Phân biệt revision và optimistic version |
-| Đọc lịch sử chậm | Audit table lớn, query nhiều associations | Index, pagination, DTO projection, đo SQL |
-| Test audit history rỗng sau test | Spring Test rollback outer transaction | Dùng transaction đã commit trong integration test |
-| Xóa Product nhưng audit vẫn còn | Envers giữ lịch sử để truy nguyên | Định nghĩa retention/right-to-erasure riêng |
-| @NotAudited rồi vẫn có UPDATE business | @NotAudited chỉ ảnh hưởng audit, không ORM persistence | Nếu không muốn persist, xem `@Transient`/mapping khác |
-| Đổi audit strategy làm query lỗi | Schema cũ không tương thích strategy mới | Thiết kế migration metadata/audit tables |
-| Multi-tenant audit đọc sai dữ liệu | Lịch sử query chưa kiểm soát tenant/authorization | Phân quyền và filter chặt, test ID collisions |
+| Added `@Audited` but no history table | Missing Envers module or unmigrated audit schema | Add matching dependency, create migration, verify startup |
+| Hibernate reports relation to non-audited entity | Association target not audited per mapping | Audit target or intentionally use `targetAuditMode=NOT_AUDITED` |
+| Do not want to store a field | Class-level `@Audited` tracks it | Mark `@NotAudited` or audit selectively |
+| History has revisions but lacks actor | Default revision metadata does not store actor | Custom revision entity/listener and safe request context |
+| No history seen after JPQL bulk update | Bulk DML bypasses per-entity events | Change write path or design separate auditing |
+| No history seen after JdbcTemplate update | Bypasses Hibernate listeners | Database audit/CDC or unified write path |
+| Seeing `REV=20` then `REV=24` | Revisions are global, with gaps from events/rollbacks | Do not expect sequential numbers per entity |
+| Entity has 50 changes but only 30 revisions | No-op fields, unaudited changes, bulk DML, transaction grouping | Verify audit scope and actual write paths |
+| Delete audit row lacks data | Default `store_data_at_delete` does not store full payload | Choose policy intentionally; read snapshot prior to DEL if needed |
+| Audit row count grows too fast | Auditing volatile fields/collections | Review field selection, storage/indexes/retention |
+| Reading historic association gives current name | Target is `NOT_AUDITED` | Audit target or snapshot name on write |
+| Missing audit from old app nodes | Old version lacks Envers | Coordinate rollout or database auditing |
+| `@Version` missing from audit table | Default `do_not_audit_optimistic_locking_field` | Distinguish revision and optimistic version |
+| Reading history is slow | Large audit table, querying many associations | Indexes, pagination, DTO projection, measure SQL |
+| Audit history test empty after test | Spring Test rolls back outer transaction | Use committed transactions in integration tests |
+| Deleted Product but audit still exists | Envers preserves history for traceability | Define retention/right-to-erasure separately |
+| Marked `@NotAudited` yet business UPDATE still happens | `@NotAudited` only affects audit, not ORM persistence | If persistence is unwanted, look at `@Transient`/other mapping |
+| Changing audit strategy breaks queries | Old schema incompatible with new strategy | Design metadata/audit table migration |
+| Multi-tenant audit reads wrong data | History queries lack tenant/authorization controls | Enforce permissions and filters strictly, test ID collisions |
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bài 1 — Đăng ký Product.** Thêm module Envers, đánh dấu `@Audited` trên Product, tạo Product và xác nhận có row audit ADD sau commit.
+**Exercise 1 — Registering Product.** Add the Envers module, mark `@Audited` on Product, create a Product, and confirm an ADD audit row exists after commit.
 
-**Bài 2 — Đổi giá.** Cập nhật Product giá 100 → 120 trong transaction. Dùng `getRevisions` và `reader.find` để so snapshots.
+**Exercise 2 — Changing Price.** Update Product price 100 → 120 in a transaction. Use `getRevisions` and `reader.find` to compare snapshots.
 
-**Bài 3 — Xóa Product.** Gọi `em.remove`, xem revision DEL, phân biệt dữ liệu bảng nghiệp vụ và audit table.
+**Exercise 3 — Deleting Product.** Call `em.remove`, inspect the DEL revision, and compare data in the business table vs. the audit table.
 
-**Bài 4 — @NotAudited.** Thêm `lastViewedAt` và đánh dấu không audit. Sửa field, quan sát nội dung audit table.
+**Exercise 4 — @NotAudited.** Add `lastViewedAt` and mark it not audited. Modify the field and observe audit table contents.
 
-**Bài 5 — Property-level @Audited.** Bỏ class-level audit và chỉ audit `Product.price`. So phạm vi lịch sử với trường hợp audit toàn class.
+**Exercise 5 — Property-level @Audited.** Remove class-level auditing and audit only `Product.price`. Compare history scope against auditing the entire class.
 
-**Bài 6 — @AuditTable.** Đặt tên audit table riêng và di trú schema theo Flyway/Liquibase.
+**Exercise 6 — @AuditTable.** Specify a custom audit table name and migrate schema with Flyway/Liquibase.
 
-**Bài 7 — Modified flags.** Bật `withModifiedFlag = true` cho price, chạy query `hasChanged()` theo ID.
+**Exercise 7 — Modified Flags.** Enable `withModifiedFlag = true` for price and run a `hasChanged()` query by ID.
 
-**Bài 8 — Association audited.** Audit Product và Category, đổi liên kết category rồi đọc historical Product.
+**Exercise 8 — Audited Association.** Audit Product and Category, change the category link, and read historical Product.
 
-**Bài 9 — Target không audited.** Dùng `targetAuditMode = NOT_AUDITED` cho Country, đổi tên Country, xem historical Product.
+**Exercise 9 — Non-Audited Target.** Use `targetAuditMode = NOT_AUDITED` for Country, rename Country, and view historical Product.
 
-**Bài 10 — Bulk HQL.** Chạy `update Product ...` qua `executeUpdate`, so state bảng chính và revisions. Đề xuất thay thế nếu yêu cầu lịch sử đầy đủ.
+**Exercise 10 — Bulk HQL.** Run `update Product ...` via `executeUpdate`, compare main table state and revisions. Propose alternatives if full history is required.
 
-**Bài 11 — Native SQL/JdbcTemplate.** Thay giá trực tiếp bằng SQL và xác định vì sao không có per-entity audit revision.
+**Exercise 11 — Native SQL/JdbcTemplate.** Change price directly via SQL and explain why no per-entity audit revision exists.
 
-**Bài 12 — Rollback.** Flush thay đổi rồi rollback, sau đó kiểm tra không có audit row đã commit cho cập nhật thất bại.
+**Exercise 12 — Rollback.** Flush changes then roll back, and verify no committed audit row exists for the failed update.
 
-**Bài 13 — Revision actor.** Tạo custom revision entity với actorId; thiết kế fallback cho scheduled job không có HTTP context.
+**Exercise 13 — Revision Actor.** Create a custom revision entity with `actorId`; design a fallback for a scheduled job without HTTP context.
 
-**Bài 14 — Baseline.** Lập kế hoạch bật Envers cho bảng đã có một triệu Product và cần baseline; nêu rõ vấn đề revision date và historical completeness.
+**Exercise 14 — Baseline.** Plan enabling Envers on a table that already has one million Products and needs a baseline; describe revision date and historical completeness issues.
 
-**Bài 15 — Security.** Viết endpoint GET lịch sử chỉ cho phép chủ thể có quyền và trả DTO không có các trường nhạy cảm.
+**Exercise 15 — Security.** Write a history GET endpoint allowing only authorized principals and returning a DTO without sensitive fields.
 
-**Bài 16 — Retention.** Ước lượng audit storage khi có 200.000 entity changes/ngày và thiết kế policy lưu/archiving phù hợp yêu cầu nghiệp vụ.
+**Exercise 16 — Retention.** Estimate audit storage at 200,000 entity changes/day and design a retention/archiving policy aligned with business needs.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**1. `@Audited` dùng để làm gì?**
+**1. What is `@Audited` used for?**
 
-Đăng ký entity hoặc property để Hibernate Envers lưu lịch sử thay đổi persistent state qua các entity events mà nó theo dõi.
+Registering an entity or property so Hibernate Envers stores persistent state change history through entity events it observes.
 
-**2. Đặt `@Audited` lên class DTO có tạo audit không?**
+**2. Does placing `@Audited` on a DTO class create audit records?**
 
-Không. DTO không phải entity managed bởi Hibernate.
+No. A DTO is not a Hibernate-managed entity.
 
-**3. Một revision number có riêng cho một Product không?**
+**3. Is a revision number exclusive to one Product?**
 
-Không. Revision number là metadata thuộc audit revision, có thể dùng chung cho nhiều entity changes trong một transaction.
+No. A revision number is metadata belonging to an audit revision, which can be shared across multiple entity changes in one transaction.
 
-**4. `REVTYPE=ADD/MOD/DEL` khác `@Version` thế nào?**
+**4. How does `REVTYPE=ADD/MOD/DEL` differ from `@Version`?**
 
-REVTYPE mô tả thao tác lịch sử; `@Version` phục vụ optimistic locking của entity hiện tại.
+REVTYPE describes a historical operation; `@Version` serves optimistic locking on the current entity.
 
-**5. Có thể chỉ audit một field không?**
+**5. Can you audit just one field?**
 
-Có, với property-level `@Audited`; hoặc class-level `@Audited` kết hợp `@NotAudited` để loại field.
+Yes, with property-level `@Audited`; or class-level `@Audited` combined with `@NotAudited` to exclude fields.
 
-**6. Có cần bảng audit trong database không?**
+**6. Are audit tables needed in the database?**
 
-Có. Envers lưu history trong các bảng audit/revision được mapping; production cần schema migration đúng.
+Yes. Envers stores history in mapped audit/revision tables; production requires proper schema migrations.
 
-**7. Thay đổi qua `@Modifying` bulk JPQL có tự tạo revisions của từng entity không?**
+**7. Do changes via `@Modifying` bulk JPQL automatically create per-entity revisions?**
 
-Không theo cơ chế per-entity Envers listener thông thường; cần đường audit bổ sung nếu bắt buộc.
+Not via standard per-entity Envers listeners; a supplementary audit path is needed if mandatory.
 
-**8. Còn raw JDBC cập nhật bảng chính thì sao?**
+**8. What about raw JDBC updating the main table?**
 
-Không tự đi qua Envers entity lifecycle, nên không mặc định tạo audit revision.
+It does not go through the Envers entity lifecycle, so it does not create audit revisions by default.
 
-**9. RelationTargetAuditMode.NOT_AUDITED có nghĩa gì?**
+**9. What does `RelationTargetAuditMode.NOT_AUDITED` mean?**
 
-Target entity không có lịch sử audit riêng; historical association thường dùng target state hiện tại thay vì target snapshot quá khứ.
+The target entity has no separate audit history; historical associations typically use the current target state rather than a past target snapshot.
 
-**10. Tại sao DELETE revision có thể thiếu các field?**
+**10. Why might a DELETE revision lack fields?**
 
-Do cấu hình Envers mặc định thường chỉ cần lưu ID và loại xóa; store_data_at_delete có thể thay đổi cách lưu.
+Because default Envers settings usually only need to record ID and delete type; `store_data_at_delete` can change what is stored.
 
-**11. @Audited có tự lưu actor không?**
+**11. Does `@Audited` automatically store the actor?**
 
-Không mặc định; thường cần custom revision entity/listener và nguồn context an toàn.
+Not by default; it typically requires a custom revision entity/listener and a safe context source.
 
-**12. Nếu transaction rollback, audit history đã commit có chứa thay đổi đó không?**
+**12. If a transaction rolls back, does committed audit history contain that change?**
 
-Không nên. Audit rows thuộc cùng transaction phải rollback với thay đổi nghiệp vụ.
+It should not. Audit rows belonging to the same transaction must roll back with the business change.
 
-**13. Có dùng Envers để ghi toàn bộ SQL của mọi service không?**
+**13. Can Envers be used to record all SQL from every service?**
 
-Không. Envers theo dõi ORM entity changes, không phải database-wide change capture.
+No. Envers tracks ORM entity changes, not database-wide change capture.
 
-**14. Có nên giữ access token trong audit table không?**
+**14. Should access tokens be kept in audit tables?**
 
-Không. Cần loại trừ secrets hoặc thiết kế lưu trữ an toàn và retention theo chính sách.
+No. Exclude secrets or design secure storage and policy-driven retention.
 
-**15. Khi nào nên bật modified flags?**
+**15. When should modified flags be enabled?**
 
-Khi cần truy vấn field nào thay đổi trong từng revision và chấp nhận thêm cột/chi phí.
+When querying which field changed in each revision is needed and the extra columns/cost are acceptable.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-- `@Audited` từ `org.hibernate.envers.Audited` là annotation then chốt để **đăng ký entity/property cần theo dõi lịch sử**.
-- Envers là module riêng của Hibernate ORM; phải có dependency tương thích và schema audit/revision.
-- Bảng business giữ trạng thái hiện tại; bảng `*_AUD` lưu các snapshots theo revision; `REVINFO` giữ revision metadata.
-- `REV` là revision chung theo transaction, không phải `@Version` hoặc số lần update của riêng một entity.
-- Với entity được audit, `persist`, sửa managed entity và `remove` trong transaction có thể sinh ADD/MOD/DEL history records.
-- `@NotAudited` loại thuộc tính khỏi history; property-level `@Audited` cho phép chỉ theo dõi fields cụ thể.
-- Associations cần chính sách rõ: audit cả hai đầu, `targetAuditMode=NOT_AUDITED` hoặc `@NotAudited` tùy nhu cầu lịch sử.
-- `@AuditTable` điều chỉnh bảng audit; `@AuditOverride` điều chỉnh inherited/embedded fields; modified flags hỗ trợ truy vấn field thay đổi.
-- `AuditReader` đọc revision numbers, timestamps và entity snapshots, nhưng không nên coi historic entities là write model hiện tại.
-- **HQL/JPQL bulk DML, native SQL, JdbcTemplate, triggers và external writers không tự tạo Envers per-entity revisions.**
-- Audit trail có chi phí DB/storage, yêu cầu quyền truy cập, retention và giám sát. Nó không tự đáp ứng event sourcing hay tamper-proof compliance.
-- Kiểm thử bằng các transaction **đã commit**, đọc lịch sử trong transaction khác và kiểm tra cả trường hợp rollback/bulk mutations.
-- Khi bật Envers cho hệ thống đang chạy, audit history không tự chứa các thay đổi từ trước; cần xác định baseline và kế hoạch rollout giữa old/new writers.
+- `@Audited` from `org.hibernate.envers.Audited` is the key annotation to **register entities/properties for history tracking**.
+- Envers is a separate Hibernate ORM module; compatible dependencies and audit/revision schemas are required.
+- Business tables hold current state; `*_AUD` tables hold snapshots by revision; `REVINFO` holds revision metadata.
+- `REV` is a shared per-transaction revision, not `@Version` or a per-entity update count.
+- For audited entities, `persist`, modifying a managed entity, and `remove` within a transaction can generate ADD/MOD/DEL history records.
+- `@NotAudited` excludes properties from history; property-level `@Audited` allows tracking only specific fields.
+- Associations need a clear policy: audit both ends, `targetAuditMode=NOT_AUDITED`, or `@NotAudited` depending on history needs.
+- `@AuditTable` customizes the audit table; `@AuditOverride` adjusts inherited/embedded fields; modified flags help query changed fields.
+- `AuditReader` reads revision numbers, timestamps, and entity snapshots, but historic entities should not be treated as the current write model.
+- **HQL/JPQL bulk DML, native SQL, JdbcTemplate, triggers, and external writers do not automatically create Envers per-entity revisions.**
+- An audit trail carries DB/storage costs and requires access control, retention, and monitoring. It does not automatically provide event sourcing or tamper-proof compliance.
+- Test using **committed** transactions, read history in another transaction, and test both rollback and bulk mutation cases.
+- When enabling Envers on a running system, audit history does not automatically contain prior changes; a baseline and rollout plan between old/new writers are needed.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM 6.6 User Guide — Envers](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#envers)
 - [Hibernate ORM 6.6 JavaDoc — @Audited](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/envers/Audited.html)
@@ -1668,4 +1662,3 @@ Khi cần truy vấn field nào thay đổi trong từng revision và chấp nh�
 - [Hibernate ORM 6.6 JavaDoc — RelationTargetAuditMode](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/envers/RelationTargetAuditMode.html)
 - [Jakarta Persistence 3.1 Specification](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
 - [Spring Framework Reference — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html)
-

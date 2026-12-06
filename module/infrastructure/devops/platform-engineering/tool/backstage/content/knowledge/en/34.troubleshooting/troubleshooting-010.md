@@ -1,41 +1,41 @@
-# Chẩn đoán plugin lỗi do annotation, endpoint hoặc khác phiên bản
+# Diagnosing Plugin Errors Caused by Annotations, Endpoints, or Version Mismatches
 
-## 1. Mục tiêu và cách tiếp cận
+## 1. Objectives and Approach
 
-Trong module **DEVOPS_BACKSTAGE**, người học xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Portal còn có thể tích hợp plugin cho source control, CI/CD, Kubernetes, cloud, quan sát và các hệ thống nội bộ.
+In the **DEVOPS_BACKSTAGE** module, learners build a developer portal with Backstage, combining the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. The portal can also integrate plugins for source control, CI/CD, Kubernetes, cloud, observability, and internal systems.
 
-Một plugin hiển thị lỗi có thể do nhiều lớp khác nhau: entity thiếu annotation, Catalog chưa xử lý entity, frontend chưa đăng ký extension, backend plugin chưa được cài hoặc khởi tạo, endpoint sai, quyền truy cập không đủ, TLS/CORS/DNS lỗi, hoặc các package/plugin không tương thích phiên bản. Các triệu chứng trên giao diện đôi khi giống nhau, nhưng cách sửa khác nhau.
+A plugin displaying errors can stem from multiple layers: an entity missing an annotation, the Catalog failing to process the entity, the frontend lacking an extension registration, the backend plugin failing installation or initialization, a wrong endpoint, insufficient permissions, TLS/CORS/DNS errors, or incompatible package/plugin versions. UI symptoms often look identical even though fixes differ completely.
 
-Bài này cung cấp một quy trình chẩn đoán có thể lặp lại:
+This lesson provides a repeatable diagnostic workflow:
 
-1. Xác định chính xác plugin, entity, route, environment và thời điểm lỗi.
-2. Phân loại lỗi thuộc Catalog metadata, frontend, backend, network, authentication/authorization hay dependency version.
-3. Kiểm tra annotation đúng schema và đúng entity.
-4. Kiểm tra plugin đã được đăng ký ở frontend và backend.
-5. Xác minh endpoint từ đúng nơi thực hiện request.
-6. Kiểm tra credential, permission, TLS, proxy và CORS.
-7. Đối chiếu phiên bản package và backend architecture.
-8. Tạo minimal reproduction, sửa một nguyên nhân mỗi lần và xác minh.
-9. Ghi bằng chứng, cách khôi phục và biện pháp phòng ngừa.
+1. Pinpoint the exact plugin, entity, route, environment, and error timestamp.
+2. Classify the failure under Catalog metadata, frontend, backend, network, authentication/authorization, or dependency versions.
+3. Verify annotations follow the right schema on the right entity.
+4. Verify the plugin is registered on both frontend and backend.
+5. Verify the endpoint from the exact location executing the request.
+6. Check credentials, permissions, TLS, proxies, and CORS.
+7. Cross-check package versions and backend architecture.
+8. Create a minimal reproduction, fix one cause at a time, and verify.
+9. Document evidence, recovery steps, and recurrence prevention.
 
-Sau bài học, người học có thể phân biệt lỗi annotation với lỗi endpoint hoặc version mismatch; đọc Catalog processing status và browser network; xác định request chạy từ browser hay backend; đối chiếu package tree và API compatibility; và lập runbook xử lý plugin trong portal.
+After this lesson, learners can distinguish annotation errors from endpoint or version mismatch errors; read Catalog processing statuses and browser network traffic; identify whether requests originate from the browser or backend; analyze package trees and API compatibility; and build a plugin troubleshooting runbook.
 
-## 2. Kiến trúc request của một Backstage plugin
+## 2. Request Architecture of a Backstage Plugin
 
-### 2.1. Các lớp chính
+### 2.1. Core Layers
 
-Một plugin có thể gồm:
+A plugin may consist of:
 
-- Frontend extension: route, entity page tab, card, sidebar item hoặc component.
-- Frontend API client: gọi backend plugin hoặc proxy.
-- Backend plugin: xử lý request, xác thực, authorization và gọi hệ thống downstream.
-- Configuration schema: định nghĩa endpoint, credential, feature và behavior.
-- Catalog integration: đọc entity metadata và annotation.
-- External system: Git provider, Kubernetes API, CI server, TechDocs storage hoặc API nội bộ.
+- Frontend extension: route, entity page tab, card, sidebar item, or component.
+- Frontend API client: calls the backend plugin or proxy.
+- Backend plugin: handles requests, authentication, authorization, and downstream calls.
+- Configuration schema: defines endpoints, credentials, features, and behavior.
+- Catalog integration: reads entity metadata and annotations.
+- External system: Git provider, Kubernetes API, CI server, TechDocs storage, or internal API.
 
-Không phải mọi plugin đều dùng đủ các lớp. Một plugin frontend đơn giản có thể chỉ render dữ liệu có sẵn; plugin tích hợp hệ thống thường cần backend để giữ credential và kiểm soát outbound request.
+Not every plugin uses all layers. A simple frontend plugin may only render existing data; system-integration plugins usually require a backend to hold credentials and control outbound requests.
 
-### 2.2. Sơ đồ luồng
+### 2.2. Flow Diagram
 
 ~~~mermaid
 flowchart LR
@@ -53,113 +53,113 @@ flowchart LR
     Annotation --> API
 ~~~
 
-### 2.3. Xác định nơi request được thực hiện
+### 2.3. Identify Where Requests Execute
 
-Đây là bước quan trọng:
+This is a crucial step:
 
-- Request từ browser chịu ảnh hưởng của browser network, CORS, cookie và public DNS.
-- Request từ Backstage backend chịu ảnh hưởng của backend DNS, egress firewall, proxy, TLS trust store và service credential.
-- Request từ Kubernetes plugin backend cần có quyền tới Kubernetes API và resource được chọn.
-- Request từ TechDocs generator có thể chạy trong CI/build environment, trong khi reader chạy ở portal/backend/storage.
+- Requests from the browser are governed by browser networking, CORS, cookies, and public DNS.
+- Requests from the Backstage backend are governed by backend DNS, egress firewalls, proxies, TLS trust stores, and service credentials.
+- Requests from the Kubernetes plugin backend require permissions to the Kubernetes API and target resources.
+- Requests from the TechDocs generator may run in a CI/build environment, whereas readers run in portal/backend/storage.
 
-Một URL mở được trên laptop không chứng minh backend container cũng truy cập được. Ngược lại, backend gọi được API không chứng minh browser có thể gọi trực tiếp API đó.
+A URL opening on a laptop does not prove the backend container can reach it. Conversely, the backend reaching an API does not prove browsers can call that API directly.
 
-### 2.4. Triệu chứng không chỉ ra nguyên nhân duy nhất
+### 2.4. Symptoms Do Not Point to a Single Cause
 
-Ví dụ:
+For example:
 
-- Card trống có thể do annotation thiếu, entity chưa được xử lý, frontend extension chưa gắn hoặc backend trả empty result.
-- HTTP 404 có thể do sai path, route chưa đăng ký, reverse proxy rewrite sai hoặc plugin backend chưa chạy.
-- HTTP 401/403 thường liên quan identity, token hoặc permission, nhưng cũng có thể do proxy không truyền header.
-- HTTP 500 có thể do lỗi plugin, config parse, dependency hoặc downstream error.
-- TypeScript compile error có thể do import API thay đổi giữa các version hoặc package bị lệch.
-- Plugin hiển thị nhưng dữ liệu không có có thể do annotation không khớp resource label hoặc identity filter.
+- An empty card may mean a missing annotation, an unprocessed entity, an unmounted frontend extension, or an empty backend response.
+- HTTP 404 may mean a wrong path, unregistered route, bad reverse proxy rewrite, or unstarted backend plugin.
+- HTTP 401/403 usually involves identity, tokens, or permissions, yet can also mean a proxy stripped headers.
+- HTTP 500 may come from plugin bugs, config parsing, dependencies, or downstream errors.
+- TypeScript compile errors may stem from changed API imports across versions or skewed packages.
+- A plugin rendering without data may mean annotations mismatch resource labels or identity filters.
 
-Không sửa annotation chỉ vì card trống. Trước tiên tìm request nào thất bại và lớp nào trả lỗi.
+Do not change annotations just because a card is blank. First find which request fails and which layer returns the error.
 
-## 3. Bắt đầu bằng một incident record nhỏ
+## 3. Start with a Compact Incident Record
 
-Trước khi thay đổi cấu hình, ghi lại:
+Before altering configuration, record:
 
-| Trường | Nội dung cần ghi |
+| Field | Details to Record |
 |---|---|
-| Plugin | Tên package và chức năng đang lỗi |
-| Entity | Kind, namespace, name và entity reference |
-| Environment | Local, dev, staging hay production |
-| Version | Backstage app và plugin package versions |
+| Plugin | Package name and failing feature |
+| Entity | Kind, namespace, name, and entity reference |
+| Environment | Local, dev, staging, or production |
+| Version | Backstage app and plugin package versions |
 | Symptom | Blank card, 404, 401, 403, 5xx, build error |
-| Time | Timestamp và timezone |
-| Request | Method, path, status và request ID nếu có |
-| Scope | Một entity, một plugin, một cluster hay toàn portal |
-| Last change | Commit, config, annotation, endpoint hoặc upgrade gần nhất |
+| Time | Timestamp and timezone |
+| Request | Method, path, status, and request ID if present |
+| Scope | One entity, one plugin, one cluster, or entire portal |
+| Last change | Most recent commit, config, annotation, endpoint, or upgrade |
 
-Không ghi token, cookie, Authorization header hoặc payload nhạy cảm vào incident record.
+Never put tokens, cookies, `Authorization` headers, or sensitive payloads into incident records.
 
-### 3.1. Xác định phạm vi ảnh hưởng
+### 3.1. Scope the Impact
 
-- Chỉ một entity lỗi: ưu tiên kiểm tra metadata, annotation, owner và resource mapping.
-- Tất cả entity của một plugin lỗi: kiểm tra backend plugin, config, endpoint, permission và version.
-- Chỉ một environment lỗi: so sánh environment config, DNS, certificate, secret injection và network policy.
-- Nhiều plugin cùng lỗi sau deploy: kiểm tra backend startup, shared proxy, identity provider và package upgrade.
-- Chỉ build/compile lỗi: kiểm tra package compatibility và lockfile trước khi điều tra endpoint runtime.
+- Single entity fails: prioritize checking metadata, annotations, owner, and resource mappings.
+- All entities for one plugin fail: check backend plugin, config, endpoint, permissions, and version.
+- Single environment fails: compare environment config, DNS, certificates, secret injection, and network policies.
+- Multiple plugins fail together after deploy: check backend startup, shared proxies, identity provider, and package upgrades.
+- Only build/compile fails: check package compatibility and lockfile before investigating runtime endpoints.
 
-### 3.2. Ghi trạng thái trước khi sửa
+### 3.2. Capture Pre-Change State
 
-Lưu lại:
+Preserve:
 
 - Catalog entity YAML.
 - Catalog processing status.
-- Frontend browser console và network request đã redacted.
-- Backend log liên quan.
-- Config key liên quan nhưng không chứa secret.
-- Package versions và lockfile diff.
+- Redacted frontend browser console and network requests.
+- Relevant backend logs.
+- Relevant config keys excluding secrets.
+- Package versions and lockfile diffs.
 - Deployment revision.
-- Endpoint health từ đúng runtime network.
+- Endpoint health from the actual runtime network.
 
-Không thay nhiều biến cùng lúc; nếu annotation, endpoint và package đều bị đổi một lần, rất khó biết sửa đổi nào giải quyết lỗi.
+Do not change multiple variables at once; if annotation, endpoint, and package all change together, you lose clarity on which edit solved the bug.
 
-## 4. Kiểm tra Software Catalog entity trước
+## 4. Check the Software Catalog Entity First
 
-### 4.1. Xác minh entity reference
+### 4.1. Verify Entity Reference
 
-Một entity reference có dạng namespace/kind/name. Ví dụ:
+An entity reference follows `namespace/kind/name` (or `kind:namespace/name`). For example:
 
 ~~~text
 component:default/payments-api
 ~~~
 
-Kiểm tra:
+Check:
 
-- Kind có đúng không: Component, API, System, Resource, Group...
-- Namespace có đúng không: default hoặc namespace đã cấu hình.
-- Name có khớp với entity mà plugin đang mở không.
-- Entity có tồn tại và được Catalog xử lý thành công không.
-- Plugin đang đọc đúng entity context hay một entity khác.
+- Is `kind` right: `Component`, `API`, `System`, `Resource`, `Group`, etc.?
+- Is `namespace` right: `default` or configured namespace?
+- Does `name` match the entity opened in the plugin?
+- Does the entity exist and process cleanly in the Catalog?
+- Is the plugin reading the right entity context rather than a different entity?
 
-Không nhầm display name với entity name. Display name có thể thay đổi nhưng entity reference dùng để liên kết cần ổn định.
+Do not confuse display name with entity name. Display names can change, while entity references used for linking must stay stable.
 
-### 4.2. Kiểm tra Catalog processing status
+### 4.2. Check Catalog Processing Status
 
-Mở Catalog entity page hoặc Catalog API/UI được cấp trong lab. Kiểm tra:
+Open the Catalog entity page or Catalog API/UI provided in the lab. Check:
 
-- Entity có được ingest từ location không.
-- YAML có parse được không.
-- Kind/spec có hợp lệ không.
-- Annotation có được lưu trong entity metadata không.
-- Relations có unresolved reference không.
-- Processor có báo warning/error không.
-- Entity có bị orphan hoặc bị loại khỏi catalog không.
+- Was the entity ingested from a location?
+- Does YAML parse cleanly?
+- Are kind/spec valid?
+- Are annotations saved in entity metadata?
+- Do relations contain unresolved references?
+- Do processors report warnings/errors?
+- Is the entity orphaned or dropped from the catalog?
 
-Nếu Catalog không ingest entity, plugin không thể lấy annotation từ entity đó. Sửa plugin trước khi sửa ingestion thường đi sai lớp.
+If the Catalog failed to ingest the entity, plugins cannot read annotations from it. Fixing the plugin before fixing ingestion targets the wrong layer.
 
-### 4.3. Ví dụ Component descriptor
+### 4.3. Example Component Descriptor
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán cho hệ thống commerce
+  description: Payment processing API for the commerce system
   annotations:
     github.com/project-slug: example-org/payments-api
     backstage.io/techdocs-ref: dir:.
@@ -174,98 +174,98 @@ spec:
   system: commerce
 ~~~
 
-Ví dụ có ba annotation cho ba tích hợp khác nhau. Một plugin chỉ đọc annotation mà nó hỗ trợ; thêm annotation không tự động cài hoặc kích hoạt plugin.
+The example includes three annotations for three separate integrations. A plugin reads only the annotations it supports; adding an annotation does not automatically install or enable a plugin.
 
-### 4.4. Metadata và annotations khác nhau
+### 4.4. Metadata vs. Annotations
 
-- metadata.name: định danh entity.
-- metadata.namespace: namespace của entity.
-- metadata.annotations: key/value cho tích hợp và tooling.
-- metadata.labels: phân loại entity trong Catalog.
-- spec.owner: owner chịu trách nhiệm.
-- spec.system: hệ thống mà component thuộc về.
-- spec.type/lifecycle: loại và giai đoạn vòng đời.
+- `metadata.name`: entity identifier.
+- `metadata.namespace`: entity namespace.
+- `metadata.annotations`: key/value pairs for integrations and tooling.
+- `metadata.labels`: Catalog entity classification.
+- `spec.owner`: accountable owner.
+- `spec.system`: system containing the component.
+- `spec.type`/`lifecycle`: component type and lifecycle stage.
 
-Không đặt owner trong annotation nếu schema yêu cầu spec.owner. Không dùng Catalog label thay annotation plugin nếu plugin chỉ tìm key trong metadata.annotations.
+Never put owner inside annotations if the schema requires `spec.owner`. Never use Catalog labels instead of plugin annotations if the plugin looks strictly in `metadata.annotations`.
 
-### 4.5. Key và value phải khớp chính xác
+### 4.5. Keys and Values Must Match Exactly
 
-Annotation key cần đúng chính tả, dấu chấm, dấu gạch ngang và namespace. Value cần đúng format plugin mong đợi.
+Annotation keys must match exact spelling, dots, hyphens, and namespaces. Values must fit the format expected by the plugin.
 
-Ví dụ:
+Examples:
 
-- github.com/project-slug thường có dạng organization/repository.
-- backstage.io/techdocs-ref cần trỏ tới nguồn tài liệu theo convention TechDocs.
-- backstage.io/kubernetes-id cần khớp label trên workload được plugin tìm kiếm.
+- `github.com/project-slug` normally follows `organization/repository`.
+- `backstage.io/techdocs-ref` must point to the doc source per TechDocs conventions.
+- `backstage.io/kubernetes-id` must match labels on workloads searched by the plugin.
 
-Không tự đặt key như backstage.io/github-repo hoặc backstage.io/k8s-id rồi mong plugin hiểu. Kiểm tra tài liệu của đúng plugin/version đang cài.
+Do not invent keys like `backstage.io/github-repo` or `backstage.io/k8s-id` expecting the plugin to understand them. Consult documentation for the exact plugin/version installed.
 
-### 4.6. Annotation đặt sai entity
+### 4.6. Annotations Placed on the Wrong Entity
 
-Một số plugin đọc annotation trên Component; một số có thể đọc từ API hoặc entity khác tùy plugin. Đưa annotation lên Group hoặc System không đảm bảo Component page sẽ nhận được giá trị.
+Some plugins read annotations on `Component`; others may read from `API` or other entities depending on the plugin. Placing an annotation on `Group` or `System` does not ensure a Component page receives that value.
 
-Kiểm tra plugin documentation để biết:
+Check plugin documentation for:
 
-- Kind nào được hỗ trợ.
-- Annotation nào được đọc.
-- Có inheritance từ System/Group không.
-- Entity page extension nào dùng annotation.
-- Annotation có cần kết hợp với label/namespace khác không.
+- Supported entity kinds.
+- Read annotation keys.
+- Whether inheritance from System/Group exists.
+- Which entity page extensions consume the annotation.
+- Whether additional labels/namespaces are required alongside it.
 
-Đừng giả định metadata tự kế thừa qua quan hệ owner hoặc system.
+Never assume metadata inherits automatically across owner or system relations.
 
-## 5. Phân biệt lỗi annotation với lỗi plugin registration
+## 5. Distinguish Annotation Errors from Plugin Registration Errors
 
-### 5.1. Kiểm tra frontend plugin đã được thêm chưa
+### 5.1. Verify Frontend Plugin Registration
 
-Một package đã có trong dependencies chưa chắc đã được render. App cần đăng ký route, extension hoặc entity tab theo API của phiên bản đó.
+Having a package in `dependencies` does not mean it renders. The app must register routes, extensions, or entity tabs per that version's API.
 
-Kiểm tra:
+Check:
 
-- Package frontend có trong package manifest không.
-- Plugin có được import ở App.tsx hoặc extension registry không.
-- Route path có được gắn không.
-- Entity page có extension tương ứng không.
-- Component có được render trong đúng entity kind không.
-- Feature/permission policy có ẩn extension không.
-- Browser bundle có load chunk của plugin không.
+- Frontend package appears in the package manifest.
+- Plugin is imported in `App.tsx` or extension registry.
+- Route path is mounted.
+- Entity page includes the corresponding extension.
+- Component renders for the right entity kind.
+- Feature/permission policies do not hide the extension.
+- Browser bundle loads the plugin chunk.
 
-### 5.2. Kiểm tra backend plugin đã khởi tạo chưa
+### 5.2. Verify Backend Plugin Initialization
 
-Nếu plugin cần backend:
+If the plugin needs a backend:
 
-- Package backend đã được cài chưa.
-- Backend entry point có đăng ký plugin không.
-- Backend log có ghi plugin startup thành công không.
-- Config schema có được load không.
-- Route có được mount không.
-- Dependency injection/service registration có hoàn tất không.
-- Plugin có crash trong startup không.
+- Backend package is installed.
+- Backend entry point registers the plugin.
+- Backend logs record successful plugin startup.
+- Config schema loads properly.
+- Routes are mounted.
+- Dependency injection/service registrations succeed.
+- Plugin did not crash during startup.
 
-### 5.3. Hai kiến trúc backend phổ biến
+### 5.3. Two Common Backend Architectures
 
-Backstage codebase có thể dùng backend architecture kiểu cũ hoặc backend system mới. Các plugin version khác nhau có thể cung cấp entry point và cách đăng ký khác nhau.
+Backstage codebases may use the legacy backend architecture or the new backend system. Different plugin versions provide different entry points and registration patterns.
 
-- Backend kiểu cũ thường khởi tạo router/plugin và mount vào backend app theo convention cũ.
-- Backend system mới dùng backend feature/plugin registration và service APIs tương ứng.
+- Legacy backends initialize routers/plugins and mount them into the backend app via legacy conventions.
+- The new backend system uses backend features/plugin registrations and corresponding service APIs.
 
-Không trộn code ví dụ từ hai kiến trúc mà không theo migration guide. Nếu package backend mới chỉ cung cấp backend plugin cho backend system mới nhưng app vẫn dùng registration cũ, plugin có thể không khởi tạo hoặc compile fail.
+Never mix example snippets from both architectures without following the migration guide. If a new backend package only exports a feature for the new backend system while the app uses legacy registration, the plugin may fail to initialize or fail to compile.
 
-### 5.4. Dấu hiệu route chưa đăng ký
+### 5.4. Indicators of Unregistered Routes
 
-- Frontend gọi endpoint nhưng nhận 404 từ Backstage backend.
-- Backend log không có startup record của plugin.
-- API route không xuất hiện trong backend route tree/log.
-- Package có trong lockfile nhưng backend entry không import/register.
-- Plugin hoạt động local ở một branch nhưng không có trong deployed artifact.
+- Frontend calls an endpoint and receives 404 from the Backstage backend.
+- Backend logs show no startup record for the plugin.
+- API route is absent from the backend route tree/logs.
+- Package exists in lockfile, yet backend entry does not import/register it.
+- Plugin works locally on one branch, yet is absent from the deployed artifact.
 
-Một 404 từ backend không tự chứng minh endpoint downstream sai. Xác định 404 do Backstage route hay external API trả về bằng response body, server log và request correlation.
+A 404 from the backend does not automatically prove a downstream endpoint is wrong. Determine whether the 404 came from a Backstage route or an external API using response bodies, server logs, and request correlation.
 
-## 6. Chẩn đoán annotation cho Git provider plugin
+## 6. Diagnosing Annotations for Git Provider Plugins
 
-### 6.1. GitHub repository annotation
+### 6.1. GitHub Repository Annotation
 
-Một annotation phổ biến để liên kết Component với GitHub repository:
+A common annotation linking a Component to a GitHub repository:
 
 ~~~yaml
 metadata:
@@ -273,18 +273,18 @@ metadata:
     github.com/project-slug: example-org/payments-api
 ~~~
 
-Kiểm tra:
+Check:
 
-- Key chính xác là github.com/project-slug.
-- Value có organization/repository, không phải URL clone đầy đủ nếu plugin mong slug.
-- Repository tồn tại.
-- GitHub integration host trùng với host của repository.
-- Entity Catalog đã được refresh/processed sau thay đổi.
-- Plugin entity card/page có được đăng ký.
+- Key is exact `github.com/project-slug`.
+- Value uses `organization/repository`, not a full clone URL if the plugin expects a slug.
+- Repository exists.
+- GitHub integration host matches the repository host.
+- Catalog entity refreshed/processed after changes.
+- Plugin entity card/page is registered.
 
-### 6.2. Git integration config
+### 6.2. Git Integration Config
 
-Backend integration cần host và credential có scope phù hợp. Ví dụ cấu hình khái niệm:
+Backend integrations need matching hosts and appropriately scoped credentials. Conceptual example:
 
 ~~~yaml
 integrations:
@@ -293,32 +293,32 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Token phải được inject từ secret store hoặc environment runtime. Không commit giá trị thật.
+Tokens must be injected from a secret store or runtime environment. Never commit real values.
 
-Nếu repository ở GitHub Enterprise, host và base URL cần khớp hostname Enterprise. Không dùng github.com token cho Enterprise host trừ khi tổ chức đã cấu hình tương ứng.
+If the repository lives on GitHub Enterprise, host and base URL must match the Enterprise hostname. Never use a `github.com` token for an Enterprise host unless your organization configured it accordingly.
 
-### 6.3. Kiểm tra permission và repository visibility
+### 6.3. Check Permissions and Repository Visibility
 
-- Token có quyền đọc repository không.
-- Repository private hay public.
-- App identity có được cài vào organization/repository không.
-- Organization policy có chặn app/token không.
-- Branch hoặc metadata endpoint có yêu cầu quyền khác không.
-- Backend runtime có nhận được secret không.
+- Does the token have read access to the repository?
+- Is the repository private or public?
+- Is the App identity installed on the organization/repository?
+- Does organization policy block the app/token?
+- Do branches or metadata endpoints require distinct permissions?
+- Does the backend runtime receive the secret?
 
-401/403 từ Git provider thường cần xem token scope, app installation, SSO authorization và repository access. Không giải quyết bằng cách cấp quyền admin cho token.
+401/403 from a Git provider usually warrants inspecting token scopes, app installations, SSO authorization, and repository access. Never resolve it by granting admin scopes to the token.
 
-### 6.4. Phân biệt Catalog provider với entity annotation
+### 6.4. Distinguish Catalog Provider from Entity Annotation
 
-GitHub Catalog provider dùng để ingest entity từ repository/organization. GitHub entity plugin có thể dùng annotation để hiển thị thông tin repository trên entity page. Một bên ingest metadata, bên kia đọc metadata để hiển thị tích hợp.
+The GitHub Catalog provider ingests entities from repositories/organizations. The GitHub entity plugin uses annotations to display repository details on entity pages. One ingests metadata; the other reads metadata to render integrations.
 
-Nếu entity không xuất hiện, kiểm tra provider/location. Nếu entity xuất hiện nhưng card GitHub trống, kiểm tra annotation, frontend extension, backend integration và permission.
+If the entity is missing, check the provider/location. If the entity appears yet the GitHub card is blank, check annotations, frontend extensions, backend integrations, and permissions.
 
-## 7. Chẩn đoán annotation và kết nối Kubernetes plugin
+## 7. Diagnosing Kubernetes Plugin Annotations and Connectivity
 
-### 7.1. Annotation trên Component
+### 7.1. Component Annotation
 
-Ví dụ Component:
+Example Component:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -333,11 +333,11 @@ spec:
   owner: group:default/platform-engineering
 ~~~
 
-Plugin dùng annotation này để liên kết entity với workload có label phù hợp. Tên annotation cần theo plugin version và cấu hình hiện tại.
+The plugin uses this annotation to match the entity with workloads carrying matching labels. Annotation names must match your plugin version and current configuration.
 
-### 7.2. Label trên Kubernetes workload
+### 7.2. Labels on Kubernetes Workloads
 
-Deployment/Pod template cần label khớp ID:
+Deployment/Pod templates need labels matching the ID:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -360,27 +360,27 @@ spec:
           image: example.invalid/payments-api:lab
 ~~~
 
-Một lỗi thường gặp là annotation trên Catalog là payments-api nhưng label trên Pod là payments, hoặc label chỉ nằm trên Deployment metadata mà không có trên Pod template. Plugin thường truy vấn workload resource theo label; xác minh đúng object mà plugin cần tìm.
+A frequent mistake is setting the Catalog annotation to `payments-api` while Pod labels read `payments`, or putting the label only on Deployment metadata rather than the Pod template. Plugins typically query workload resources by label; verify the exact objects the plugin looks up.
 
-### 7.3. Namespace và cluster scope
+### 7.3. Namespace and Cluster Scope
 
-Nếu workload nằm trong namespace commerce, plugin cần được cấu hình để tìm đúng namespace hoặc annotation/selector theo cách plugin hỗ trợ.
+If workloads run in namespace `commerce`, the plugin must be configured to look in the right namespace or use supported annotations/selectors.
 
-Kiểm tra:
+Check:
 
-- Namespace có tồn tại.
-- Cluster được đăng ký trong Backstage config.
-- Cluster name/locator đúng.
-- Plugin có quyền list/get resource trong namespace.
-- Entity có annotation namespace nếu plugin/version yêu cầu.
-- Label selector không loại Pod.
-- Resource không nằm ở cluster khác với cluster mà plugin đang query.
+- Namespace exists.
+- Cluster is registered in Backstage config.
+- Cluster name/locator matches.
+- Plugin has list/get permissions for resources in that namespace.
+- Entity carries a namespace annotation if required by plugin/version.
+- Label selectors do not exclude Pods.
+- Resources are not running on a different cluster than the one queried.
 
-Không thêm cluster annotation tùy tiện. Chỉ dùng key được plugin/version hỗ trợ.
+Do not invent arbitrary cluster annotations. Use only keys supported by your plugin/version.
 
-### 7.4. Kubernetes backend config minh họa
+### 7.4. Illustrative Kubernetes Backend Config
 
-Cấu hình dưới đây minh họa một cluster được khai báo trong Backstage backend. Các key và auth provider cần đối chiếu với phiên bản plugin Kubernetes đang cài:
+The config below illustrates declaring a cluster in the Backstage backend. Verify keys and auth providers against your installed Kubernetes plugin version:
 
 ~~~yaml
 kubernetes:
@@ -396,11 +396,11 @@ kubernetes:
           skipTLSVerify: false
 ~~~
 
-Không bật skipTLSVerify trong môi trường thật. CA trust và token cần được inject an toàn. Một số phiên bản/plugin dùng cấu hình auth hoặc cluster locator khác; không sao chép ví dụ nếu schema config của package đang dùng không chấp nhận.
+Never enable `skipTLSVerify` in real environments. CA trust and tokens must be injected securely. Some versions/plugins use different auth or cluster locator schemas; do not copy this snippet if your package's config schema rejects it.
 
-### 7.5. RBAC cho Kubernetes API
+### 7.5. RBAC for the Kubernetes API
 
-Backstage backend cần quyền đọc đúng loại resource. Ví dụ Role read-only trong namespace lab:
+The Backstage backend needs read permissions on exact resource types. Example read-only Role in a lab namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -417,27 +417,27 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Role này chỉ là ví dụ theo resource mà plugin cần. Cấp quyền tối thiểu; không cấp secrets hoặc write nếu plugin chỉ hiển thị workload. Binding ServiceAccount phải trỏ đúng namespace và identity mà backend thực sự sử dụng.
+This Role is only an example matching what the plugin needs. Grant least privilege; avoid granting `secrets` or write verbs if the plugin only displays workloads. ServiceAccount bindings must point to the exact namespace and identity used by the backend.
 
-### 7.6. Kiểm tra kết nối và quyền
+### 7.6. Verify Connectivity and Permissions
 
-Từ đúng identity/backend context, xác minh:
+From the exact backend identity/context, confirm:
 
-- API server DNS resolve được.
-- TLS certificate được tin cậy.
-- Token chưa hết hạn.
-- RoleBinding/ClusterRoleBinding trỏ đúng ServiceAccount.
-- Có quyền list/get các resource cần thiết.
-- Network egress từ backend tới API server được phép.
-- Plugin có chọn đúng cluster và namespace.
+- API server DNS resolves.
+- TLS certificate is trusted.
+- Token is unexpired.
+- RoleBinding/ClusterRoleBinding targets the right ServiceAccount.
+- Required list/get permissions exist on target resources.
+- Network egress from backend to API server is permitted.
+- Plugin selects the right cluster and namespace.
 
-Lệnh kiểm tra bằng kubectl chỉ có ý nghĩa nếu chạy với identity tương đương backend. Quyền của developer trên laptop không chứng minh quyền của Backstage ServiceAccount.
+Running `kubectl` checks is meaningful only if tested under an identity equivalent to the backend. A developer's laptop permissions do not prove the Backstage ServiceAccount has access.
 
-## 8. Chẩn đoán TechDocs annotation và endpoint
+## 8. Diagnosing TechDocs Annotations and Endpoints
 
-### 8.1. Annotation nguồn tài liệu
+### 8.1. Documentation Source Annotation
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -445,104 +445,104 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-Giá trị cần khớp vị trí source docs và cách TechDocs builder/publisher của tổ chức hoạt động. Nếu tài liệu ở repository khác hoặc subdirectory, dùng ref theo convention được hỗ trợ, không mặc định dir:. luôn đúng.
+The value must align with doc source locations and your organization's TechDocs builder/publisher setup. If docs live in another repository or subdirectory, use a supported ref convention rather than assuming `dir:.` always works.
 
-### 8.2. Kiểm tra build và publish riêng
+### 8.2. Check Build and Publish Independently
 
-TechDocs có nhiều bước:
+TechDocs spans several stages:
 
-1. Đọc annotation và xác định source location.
-2. Generator tạo site từ Markdown/MkDocs.
-3. Publisher lưu site artifact.
-4. Backend/reader truy xuất artifact.
-5. Frontend render trang docs.
+1. Read annotation and resolve source location.
+2. Generator builds site from Markdown/MkDocs.
+3. Publisher saves site artifacts.
+4. Backend/reader retrieves artifacts.
+5. Frontend renders documentation pages.
 
-Nếu build thất bại, xem generator log. Nếu build pass nhưng portal không hiển thị, kiểm tra publisher, storage, backend URL và reader. Nếu trang hiển thị nhưng asset lỗi, kiểm tra base path và static asset URLs.
+If builds fail, inspect generator logs. If builds pass yet the portal shows nothing, inspect publisher, storage, backend URL, and reader. If pages render with broken assets, inspect base paths and static asset URLs.
 
-### 8.3. Endpoint storage
+### 8.3. Storage Endpoints
 
-Xác minh:
+Verify:
 
-- Storage bucket/path đúng.
-- Backend có quyền read.
-- Publisher có quyền write.
-- URL public/private đúng với kiến trúc.
-- Network egress/ingress được phép.
-- Object key có khớp entity namespace/kind/name không.
-- Cache không giữ artifact cũ sau publish.
+- Storage bucket/path is right.
+- Backend holds read permissions.
+- Publisher holds write permissions.
+- Public/private URLs match architecture.
+- Network egress/ingress is allowed.
+- Object keys match entity namespace/kind/name.
+- Caches are not serving stale artifacts post-publish.
 
-Không cấp quyền storage write cho mọi người dùng portal nếu chỉ pipeline cần publish.
+Do not grant storage write permissions to all portal users if only the pipeline needs to publish.
 
-## 9. Endpoint và proxy: kiểm tra từ đúng runtime
+## 9. Endpoints and Proxies: Verify from the Exact Runtime
 
-### 9.1. Phân biệt base URL
+### 9.1. Distinguish Base URLs
 
-Backstage thường có các URL quan trọng:
+Backstage typically tracks key URLs:
 
-- app.baseUrl: URL mà browser dùng để truy cập frontend.
-- backend.baseUrl: URL browser hoặc client dùng để gọi backend.
-- backend.listen.port: cổng process backend lắng nghe.
-- Plugin-specific endpoint: URL của hệ thống downstream.
-- Proxy target: endpoint backend gọi thay cho browser.
+- `app.baseUrl`: URL browsers use to open the frontend.
+- `backend.baseUrl`: URL browsers or clients use to reach the backend.
+- `backend.listen.port`: port the backend process binds.
+- Plugin-specific endpoints: downstream system URLs.
+- Proxy targets: endpoints called by the backend on behalf of the browser.
 
-Sai base URL có thể tạo request tới localhost, hostname nội bộ không resolve được hoặc path sai sau reverse proxy.
+Wrong base URLs can send requests to `localhost`, unresolvable internal hostnames, or broken paths behind reverse proxies.
 
-### 9.2. Kiểm tra browser network
+### 9.2. Inspect Browser Network
 
-Trong Developer Tools:
+In Developer Tools:
 
-- Xác định request URL.
-- Xem method và status.
-- Xem response body đã loại bỏ dữ liệu nhạy cảm.
-- Xem initiator để biết plugin/component gọi request.
-- Xem request timing và redirect.
-- Kiểm tra preflight OPTIONS nếu có CORS.
-- Xem request ID/correlation ID.
-- So sánh request thành công và thất bại.
+- Identify the request URL.
+- Check method and status.
+- Inspect sanitized response bodies.
+- Check initiator to see which plugin/component fired the request.
+- Inspect request timing and redirects.
+- Check `OPTIONS` preflight if CORS applies.
+- Capture request IDs/correlation IDs.
+- Compare working vs. failing requests.
 
-Không chia sẻ HAR file chưa redacted vì có thể chứa cookie, token, query data hoặc response payload nhạy cảm.
+Never share unredacted HAR files, as they may expose cookies, tokens, query data, or sensitive response payloads.
 
-### 9.3. Kiểm tra backend outbound
+### 9.3. Inspect Backend Outbound Traffic
 
-Từ log hoặc môi trường chạy backend, kiểm tra:
+From backend logs or runtime environment, check:
 
 - DNS resolution.
-- TCP connect.
-- TLS handshake và CA chain.
-- Proxy environment.
-- Firewall/security group/network policy.
-- Service credential.
-- Endpoint path và API version.
-- Timeout và retry.
+- TCP connectivity.
+- TLS handshake and CA chains.
+- Proxy environment settings.
+- Firewalls/security groups/network policies.
+- Service credentials.
+- Endpoint paths and API versions.
+- Timeouts and retries.
 - Downstream status/body.
 
-Không dùng browser để kiểm tra endpoint thay cho backend nếu request thực sự do backend thực hiện.
+Never use the browser to test an endpoint on behalf of the backend if the backend actually makes the request.
 
-### 9.4. Path prefix và reverse proxy
+### 9.4. Path Prefixes and Reverse Proxies
 
-Khi portal được publish dưới path prefix, ví dụ /backstage, reverse proxy phải rewrite và forward đúng frontend/backend paths. Nếu proxy bỏ prefix hoặc thêm prefix hai lần, plugin API có thể trả 404.
+When the portal is served under a path prefix such as `/backstage`, reverse proxies must rewrite and forward frontend/backend paths accurately. Stripping the prefix or doubling it causes plugin APIs to return 404.
 
-Kiểm tra:
+Check:
 
-- app.baseUrl có đúng scheme/host/path.
-- backend.baseUrl có đúng public path.
-- Reverse proxy route tới backend.
-- X-Forwarded-Proto/Host/Prefix nếu được sử dụng.
-- Redirect Location.
-- WebSocket hoặc streaming route nếu plugin cần.
-- Health endpoint path.
+- `app.baseUrl` has the right scheme/host/path.
+- `backend.baseUrl` has the right public path.
+- Reverse proxy routes to backend.
+- `X-Forwarded-Proto`/`Host`/`Prefix` headers if used.
+- Redirect `Location` headers.
+- WebSocket or streaming routes if needed by plugins.
+- Health endpoint paths.
 
-Không hardcode URL localhost trong production config.
+Never hardcode `localhost` URLs in production configuration.
 
 ### 9.5. CORS
 
-CORS chỉ áp dụng cho request từ browser giữa origin khác nhau. Nếu plugin gọi external API trực tiếp, browser có thể bị chặn dù endpoint hoạt động bằng curl.
+CORS applies solely to cross-origin browser requests. If a plugin calls an external API directly from the browser, the browser may block it even when `curl` succeeds.
 
-Ưu tiên backend proxy khi cần giữ credential và tránh expose secret. Nếu phải cho browser gọi trực tiếp, cấu hình allowlist origin, method và header cụ thể. Không dùng wildcard origin kết hợp credentialed requests.
+Prefer backend proxies when holding credentials or hiding secrets. If browsers must call directly, allowlist specific origins, methods, and headers. Never combine wildcard origins with credentialed requests.
 
-### 9.6. Proxy cấu hình minh họa
+### 9.6. Illustrative Proxy Config
 
-Ví dụ khái niệm về một proxy endpoint trong Backstage:
+Conceptual example of a proxy endpoint in Backstage:
 
 ~~~yaml
 proxy:
@@ -554,155 +554,155 @@ proxy:
         Authorization: Bearer ${PAYMENTS_API_TOKEN}
 ~~~
 
-Cú pháp proxy và cách gắn credential có thể khác theo Backstage version. Kiểm tra config schema và plugin API. Token phải được inject từ secret store, không commit vào Git. Chỉ proxy tới endpoint được phê duyệt và áp dụng timeout/egress controls.
+Proxy syntax and credential attachment vary by Backstage version. Check config schemas and plugin APIs. Tokens must be injected from a secret store, never committed to Git. Proxy only to approved endpoints with timeouts and egress controls.
 
-## 10. Authentication và authorization khi plugin gọi endpoint
+## 10. Authentication and Authorization on Plugin Calls
 
-### 10.1. Phân biệt lỗi 401 và 403
+### 10.1. Distinguish 401 and 403
 
-- 401 thường có nghĩa request thiếu hoặc có credential không hợp lệ.
-- 403 thường có nghĩa identity đã được nhận diện nhưng không có quyền cho hành động/resource.
-- Một proxy hoặc external system có thể dùng status khác; đọc response body và server log trước khi kết luận.
+- 401 typically means missing or invalid credentials.
+- 403 typically means recognized identity lacking permission for the action/resource.
+- Proxies or external systems may return different status codes; inspect response bodies and server logs before concluding.
 
-### 10.2. Kiểm tra token
+### 10.2. Check Tokens
 
-- Token được inject vào đúng backend process.
-- Token còn hạn.
-- Issuer/audience đúng nếu là OIDC/JWT.
-- Scope/role đủ cho API.
-- Token thuộc đúng environment.
-- Token không bị revoke.
-- Không có newline/whitespace làm hỏng header.
-- Credential không bị ghi log.
+- Token is injected into the right backend process.
+- Token is unexpired.
+- Issuer/audience match if OIDC/JWT.
+- Scopes/roles suffice for the API.
+- Token matches the environment.
+- Token is not revoked.
+- No trailing newlines/whitespace corrupt headers.
+- Credentials are not logged.
 
-### 10.3. User identity và service identity
+### 10.3. User Identity vs. Service Identity
 
-Người dùng portal có thể đăng nhập thành công nhưng backend plugin vẫn cần service credential riêng để gọi Git/Kubernetes/CI. Ngược lại, service token có quyền đọc repository không đồng nghĩa mọi user được phép xem mọi dữ liệu.
+Portal users may sign in cleanly while backend plugins still need dedicated service credentials to call Git/Kubernetes/CI. Conversely, a service token with repository read access does not imply every user may view all data.
 
-Kiểm tra cả:
+Verify:
 
 - Backstage user identity.
-- Permission policy của Backstage.
-- Backend service credential.
+- Backstage permission policy.
+- Backend service credentials.
 - Downstream authorization.
-- Entity visibility hoặc ownership policy.
+- Entity visibility or ownership policies.
 
-### 10.4. Không sửa lỗi bằng cách cấp quyền rộng
+### 10.4. Do Not Fix Errors by Over-Granting Permissions
 
-Nếu plugin nhận 403:
+If a plugin hits 403:
 
-1. Xác định endpoint và method.
-2. Xác định service identity thực tế.
-3. Đọc permission error.
-4. Xác định resource/action thiếu quyền.
-5. Cấp quyền tối thiểu.
-6. Kiểm tra lại bằng cùng identity.
-7. Ghi lại scope và owner.
+1. Identify endpoint and method.
+2. Identify the actual service identity.
+3. Read the permission error.
+4. Identify the missing resource/action permission.
+5. Grant minimal required access.
+6. Retest using the same identity.
+7. Document scope and owner.
 
-Không cấp cluster-admin, organization admin hoặc full repository access để “thử xem có hết lỗi không”.
+Never grant `cluster-admin`, organization admin, or full repository access just to "see if the error goes away."
 
-## 11. TLS, DNS và network
+## 11. TLS, DNS, and Networking
 
-### 11.1. TLS certificate
+### 11.1. TLS Certificates
 
-Backend có thể từ chối endpoint nếu:
+The backend may reject endpoints when:
 
-- Certificate hết hạn.
-- Hostname không khớp SAN.
-- CA chưa được trust.
-- Certificate chain thiếu intermediate.
-- TLS inspection proxy thay certificate.
-- Container trust store khác máy local.
+- Certificates expire.
+- Hostnames mismatch SANs.
+- CAs are untrusted.
+- Intermediate certificates are missing from the chain.
+- TLS-inspecting proxies swap certificates.
+- Container trust stores differ from local machines.
 
-Không bật bỏ qua TLS verification như biện pháp khắc phục lâu dài. Cài CA chain đúng hoặc sửa endpoint certificate.
+Never disable TLS verification as a long-term fix. Install the right CA chain or fix the endpoint certificate.
 
 ### 11.2. DNS
 
-DNS có thể khác nhau giữa:
+DNS resolution can differ across:
 
-- Browser laptop.
-- Backstage backend container.
-- Kubernetes Pod.
-- CI runner.
-- VPN network.
-- Production VPC.
+- Developer laptops.
+- Backstage backend containers.
+- Kubernetes Pods.
+- CI runners.
+- VPN networks.
+- Production VPCs.
 
-Chạy kiểm tra từ môi trường thực hiện request. Kiểm tra search domain, split-horizon DNS, private zone và DNS policy.
+Run lookups from the environment executing the request. Inspect search domains, split-horizon DNS, private zones, and DNS policies.
 
-### 11.3. Network egress
+### 11.3. Network Egress
 
-Backend có thể bị chặn outbound bởi:
+Backend outbound traffic may be blocked by:
 
-- Kubernetes NetworkPolicy.
-- Cloud firewall/security group.
-- NAT gateway.
-- Egress proxy.
-- Corporate proxy.
-- Service mesh egress policy.
+- Kubernetes `NetworkPolicy`.
+- Cloud firewalls/security groups.
+- NAT gateways.
+- Egress proxies.
+- Corporate proxies.
+- Service mesh egress policies.
 
-Kiểm tra destination host/port và allowlist. Không mở egress toàn internet nếu chỉ cần một API.
+Verify destination host/port and allowlists. Do not open unrestricted internet egress when only one API is needed.
 
-### 11.4. Timeout và retry
+### 11.4. Timeouts and Retries
 
-Một plugin có thể trả lỗi do downstream chậm. Kiểm tra:
+A plugin can error due to a slow downstream. Check:
 
-- DNS/connect/TLS time.
-- Server response time.
-- Timeout ở browser, proxy và backend.
-- Retry count.
-- Circuit breaker.
-- Rate limit.
+- DNS/connect/TLS timings.
+- Server response times.
+- Browser, proxy, and backend timeouts.
+- Retry counts.
+- Circuit breakers.
+- Rate limits.
 - Request concurrency.
 
-Retry vô hạn hoặc timeout quá dài có thể làm cạn backend connection pool. Dùng retry có giới hạn, backoff và idempotency phù hợp.
+Unbounded retries or excessive timeouts can exhaust backend connection pools. Apply bounded retries with backoff and proper idempotency.
 
-## 12. Version mismatch giữa Backstage core và plugin
+## 12. Version Mismatches Between Backstage Core and Plugins
 
-### 12.1. Những nhóm package cần đối chiếu
+### 12.1. Package Groups to Reconcile
 
-Một app có thể chứa package thuộc nhiều nhóm:
+An application can span multiple package groups:
 
 - Backstage core packages.
-- Frontend plugin.
-- Backend plugin.
+- Frontend plugins.
+- Backend plugins.
 - Plugin API packages.
 - Catalog React/API packages.
 - Scaffolder/TechDocs packages.
 - Shared UI/component packages.
 - Backend service APIs.
 
-Một plugin có thể compile với một API nhưng runtime yêu cầu peer dependency khác. Một package backend mới có thể cần backend system mới. Version mismatch không chỉ là số version khác nhau; cần xem compatibility range, peer dependency và API generation.
+A plugin may compile against one API while requiring different peer dependencies at runtime. A new backend package may require the new backend system. Version mismatch is not just differing version numbers; inspect compatibility ranges, peer dependencies, and API generations.
 
-### 12.2. Dấu hiệu version mismatch
+### 12.2. Indicators of Version Mismatch
 
-- Module export không tồn tại.
-- TypeScript báo type hoặc symbol không tương thích.
-- Plugin import path đã thay đổi.
-- Peer dependency warning/error.
-- Duplicate package versions trong dependency tree.
-- Backend plugin không khởi tạo với API hiện tại.
-- Frontend extension không được render do extension API khác.
-- Runtime error về service/token/route contract.
-- Build pass ở local nhưng deployed artifact dùng lockfile khác.
+- Missing module exports.
+- TypeScript reports incompatible types or symbols.
+- Plugin import paths changed.
+- Peer dependency warnings/errors.
+- Duplicate package versions in the dependency tree.
+- Backend plugin fails to initialize against current APIs.
+- Frontend extensions fail to render due to differing extension APIs.
+- Runtime errors on service/token/route contracts.
+- Local builds pass while deployed artifacts use a different lockfile.
 
-### 12.3. Kiểm tra package manifest và lockfile
+### 12.3. Inspect Package Manifests and Lockfiles
 
-Ghi lại:
+Record:
 
-- Backstage release/base package version.
+- Backstage release/base package versions.
 - Plugin frontend version.
 - Plugin backend version.
 - Peer dependency requirements.
-- Package manager và version.
+- Package manager and version.
 - Lockfile revision.
 - Node version.
 - Build artifact commit.
 
-Không chỉ đọc package.json; lockfile quyết định phiên bản thực sự được cài.
+Never inspect only `package.json`; the lockfile determines what is actually installed.
 
-### 12.4. Lệnh điều tra dependency
+### 12.4. Dependency Inspection Commands
 
-Các lệnh sau dùng Yarn; cú pháp có thể khác theo Yarn Classic/Berry và project scripts:
+The commands below use Yarn; exact syntax varies between Yarn Classic/Berry and project scripts:
 
 ~~~bash
 yarn why @backstage/core-plugin-api
@@ -711,561 +711,560 @@ yarn why @backstage/backend-plugin-api
 yarn backstage-cli versions:check
 ~~~
 
-Nếu CLI không cung cấp command versions:check, dùng yarn backstage-cli --help và hướng dẫn của release đang cài. Không chạy lệnh bump hàng loạt trước khi hiểu dependency graph và compatibility.
+If the CLI lacks `versions:check`, run `yarn backstage-cli --help` and consult your active release guide. Never run bulk version-bump commands before understanding the dependency graph and compatibility.
 
-### 12.5. Đối chiếu peer dependency
+### 12.5. Reconcile Peer Dependencies
 
-Với mỗi plugin:
+For each plugin:
 
-1. Mở package metadata từ package manager cache hoặc registry nội bộ.
-2. Xem peerDependencies.
-3. So sánh với core package đang cài.
-4. Xem release notes/migration guide.
-5. Kiểm tra plugin backend có yêu cầu backend system mới không.
-6. Kiểm tra plugin frontend yêu cầu extension API nào.
-7. Chọn một tập version tương thích.
-8. Update lockfile.
-9. Chạy typecheck, lint, tests và build.
-10. Test local/staging trước promotion.
+1. Inspect package metadata from the package manager cache or internal registry.
+2. Check `peerDependencies`.
+3. Compare against installed core packages.
+4. Read release notes/migration guides.
+5. Check whether the backend plugin requires the new backend system.
+6. Check which extension API the frontend plugin expects.
+7. Pick a compatible set of versions.
+8. Update the lockfile.
+9. Run typecheck, lint, tests, and build.
+10. Test in local/staging before promotion.
 
-Không dùng --force hoặc --legacy-peer-deps để che một dependency graph không tương thích nếu chưa hiểu hậu quả.
+Do not use `--force` or `--legacy-peer-deps` to mask an incompatible dependency graph without understanding the consequences.
 
-### 12.6. Tránh duplicate package instances
+### 12.6. Avoid Duplicate Package Instances
 
-Nếu nhiều version của shared Backstage package được cài, có thể phát sinh type identity mismatch, context/API instance không đồng nhất hoặc bundle tăng kích thước.
+Installing multiple versions of shared Backstage packages can cause type identity mismatches, split context/API instances, or bloated bundles.
 
-Dùng dependency tree để tìm package bị duplicate. Nâng cấp/dedupe theo quy trình của package manager và kiểm tra peer dependency sau khi thay đổi. Không xóa lockfile tùy tiện để “làm sạch” vì có thể thay đổi hàng loạt dependency ngoài phạm vi.
+Inspect dependency trees to find duplicated packages. Upgrade/deduplicate using package manager tooling and re-verify peer dependencies afterward. Never delete lockfiles arbitrarily to "clean up," as that can shift unrelated dependencies.
 
-## 13. Backend architecture mismatch
+## 13. Backend Architecture Mismatch
 
-### 13.1. Legacy backend và new backend system
+### 13.1. Legacy Backend vs. New Backend System
 
-Một số plugin cung cấp cách tích hợp khác nhau tùy kiến trúc backend. Đọc đúng hướng dẫn tương ứng với app:
+Plugins may offer different integration paths depending on backend architecture. Follow guides matching your app:
 
-- App dùng backend registration kiểu cũ thì plugin cần entry point/API tương thích.
-- App dùng backend system mới thì plugin phải cung cấp backend feature phù hợp hoặc có adapter/migration path.
-- Một số plugin có package split riêng giữa backend và frontend.
-- Một số plugin yêu cầu service API hoặc permission integration bổ sung.
+- Legacy backend registration requires compatible router/plugin entry points and APIs.
+- The new backend system requires plugins exporting compatible backend features or adapters/migration paths.
+- Some plugins split backend and frontend packages separately.
+- Some plugins require extra service APIs or permission integrations.
 
-Không copy đoạn import/register từ blog hoặc ví dụ của version khác mà không kiểm tra package hiện tại.
+Never copy import/registration snippets from blogs or examples for another version without verifying your installed packages.
 
-### 13.2. Dấu hiệu
+### 13.2. Indicators
 
-- Backend import không tìm thấy plugin module.
-- TypeScript báo plugin type không tương thích.
-- Backend start nhưng route không được mount.
-- Plugin khởi tạo nhưng dependency service không có.
-- Config key bị từ chối do schema khác.
-- Legacy router được gọi trong app đã chuyển backend architecture.
+- Backend imports cannot find the plugin module.
+- TypeScript reports incompatible plugin types.
+- Backend starts, yet routes never mount.
+- Plugin initializes, yet dependency services are missing.
+- Config keys are rejected due to changed schemas.
+- Legacy routers are called inside an app migrated to the new backend architecture.
 
-### 13.3. Cách xử lý
+### 13.3. Resolution
 
-1. Xác định backend architecture hiện tại.
-2. Xác định plugin version và integration guide.
-3. Kiểm tra package entry point exports.
-4. Dùng example cùng release line nếu có.
-5. Chọn migration path hoặc version tương thích.
-6. Chạy backend build/typecheck.
-7. Kiểm tra plugin startup và route.
-8. Smoke test endpoint.
-9. Ghi rõ architecture assumption trong README.
+1. Identify the current backend architecture.
+2. Identify the plugin version and integration guide.
+3. Inspect package entry point exports.
+4. Consult examples from the same release line if available.
+5. Choose the compatible migration path or version.
+6. Run backend build/typecheck.
+7. Verify plugin startup and routes.
+8. Smoke test endpoints.
+9. Document architecture assumptions in the README.
 
-## 14. Quy trình chẩn đoán theo thứ tự
+## 14. Ordered Diagnostic Workflow
 
-Thực hiện từng bước, giữ lại bằng chứng và không thay đổi nhiều lớp cùng lúc.
+Proceed step by step, preserving evidence and avoiding simultaneous multi-layer changes.
 
-### Bước 1 — Xác nhận đúng entity
+### Step 1 — Verify the Exact Entity
 
-- Xác nhận entity reference.
-- Xác nhận Catalog entity tồn tại.
-- Kiểm tra processing status.
-- Kiểm tra annotation key/value.
-- Kiểm tra annotation nằm trên đúng kind/entity.
+- Confirm entity reference.
+- Confirm Catalog entity exists.
+- Check processing status.
+- Check annotation keys/values.
+- Confirm annotations reside on the right kind/entity.
 
-Nếu entity không tồn tại hoặc chưa xử lý, sửa Catalog source/location trước.
+If the entity is absent or unprocessed, fix Catalog source/location first.
 
-### Bước 2 — Xác nhận plugin được render
+### Step 2 — Confirm the Plugin Renders
 
-- Kiểm tra frontend package.
-- Kiểm tra route/entity extension registration.
-- Kiểm tra permission/visibility.
-- Kiểm tra browser console.
-- Xác nhận plugin component đã mount.
+- Check frontend package.
+- Check route/entity extension registration.
+- Check permissions/visibility.
+- Check browser console.
+- Confirm plugin component mounts.
 
-Nếu extension không mount, sửa frontend registration/version; endpoint chưa phải nguyên nhân đầu tiên.
+If the extension does not mount, fix frontend registration/versions; endpoints are not the primary suspect yet.
 
-### Bước 3 — Xác định request path
+### Step 3 — Identify the Request Path
 
-- Browser gọi backend hay external API?
-- Request path có đúng prefix?
-- Response do Backstage hay downstream trả?
-- Status code và body là gì?
-- Request ID nào liên quan?
+- Does the browser call the backend or an external API?
+- Does the request path include the right prefix?
+- Did Backstage or downstream return the response?
+- What are the status code and body?
+- Which request ID correlates?
 
-Nếu request không được gửi, kiểm tra frontend extension và API client. Nếu request được gửi, tiếp tục.
+If no request fires, check frontend extensions and API clients. If a request fires, continue.
 
-### Bước 4 — Xác minh backend route
+### Step 4 — Verify Backend Routes
 
-- Backend plugin đã được đăng ký?
-- Route được mount?
-- Backend startup có lỗi?
-- Reverse proxy có rewrite path?
-- App đang dùng backend architecture nào?
+- Is the backend plugin registered?
+- Are routes mounted?
+- Did backend startup log errors?
+- Does the reverse proxy rewrite paths?
+- Which backend architecture does the app run?
 
-Nếu route 404 tại Backstage, kiểm tra registration và path trước endpoint downstream.
+If routes return 404 from Backstage, check registration and paths before downstream endpoints.
 
-### Bước 5 — Xác minh endpoint từ runtime thực
+### Step 5 — Verify Endpoints from the Actual Runtime
 
 - DNS.
 - TCP.
 - TLS.
 - Proxy/firewall.
-- URL path/API version.
-- Timeout/rate limit.
+- URL paths/API versions.
+- Timeouts/rate limits.
 - Downstream health.
 
-Nếu browser gọi, dùng browser network. Nếu backend gọi, kiểm tra từ backend environment.
+If browsers call directly, inspect browser networking. If the backend calls, verify from the backend environment.
 
-### Bước 6 — Xác minh identity và quyền
+### Step 6 — Verify Identity and Permissions
 
 - User identity.
-- Backstage permission.
-- Service credential.
-- Token scope/expiry.
-- Downstream role.
-- Resource/namespace scope.
+- Backstage permissions.
+- Service credentials.
+- Token scopes/expiry.
+- Downstream roles.
+- Resource/namespace scopes.
 
-Chỉ cấp đúng quyền cần thiết.
+Grant only required permissions.
 
-### Bước 7 — Kiểm tra package/version
+### Step 7 — Inspect Packages/Versions
 
-- package.json.
-- lockfile.
-- peer dependencies.
-- duplicate packages.
-- backend architecture.
-- migration guide.
+- `package.json`.
+- Lockfile.
+- Peer dependencies.
+- Duplicate packages.
+- Backend architecture.
+- Migration guides.
 
-Chỉ nâng cấp hoặc hạ phiên bản theo compatibility evidence.
+Upgrade or downgrade only based on compatibility evidence.
 
-### Bước 8 — Sửa và xác minh
+### Step 8 — Fix and Verify
 
-- Tạo thay đổi nhỏ nhất.
-- Chạy validation.
-- Khởi động/build lại.
-- Kiểm tra cùng entity và endpoint.
-- Kiểm tra một entity khác để tránh fix riêng một record.
-- Kiểm tra log không còn lỗi.
-- Ghi commit, release và kết quả.
+- Make the minimal change.
+- Run validations.
+- Rebuild/restart.
+- Test the exact same entity and endpoint.
+- Test another entity to avoid single-record fixes.
+- Confirm logs show no remaining errors.
+- Record commit, release, and outcomes.
 
-## 15. Bảng triệu chứng và hướng điều tra
+## 15. Symptom and Diagnostic Direction Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common Causes | First Check |
 |---|---|---|
-| Entity page không có plugin tab | Frontend extension chưa đăng ký hoặc permission ẩn | App route/extension và permission |
-| Card hiện nhưng trống | Annotation thiếu/sai hoặc backend trả empty | Entity metadata và API response |
-| Catalog entity không xuất hiện | Location/descriptor/processor lỗi | Catalog processing status |
-| 404 từ Backstage API | Backend plugin route chưa mount hoặc path prefix sai | Backend log và browser request URL |
-| 404 từ downstream | Endpoint path/API version sai | Backend outbound log và external API |
-| 401 | Token thiếu, sai audience/issuer, hết hạn | Identity/service credential |
-| 403 | Permission thiếu hoặc scope không đúng | Backend identity và downstream policy |
-| 5xx | Plugin exception, config hoặc downstream error | Backend stack trace đã redacted |
-| CORS error | Browser gọi cross-origin không được phép | Browser preflight và CORS config |
-| TLS error | CA/hostname/certificate không hợp lệ | Backend trust store và endpoint cert |
-| DNS error | Host không resolve trong runtime | DNS từ đúng container/network |
-| Kubernetes plugin không thấy Pod | Annotation ID/namespace không khớp label/cluster | Entity annotation, Pod labels và cluster |
-| GitHub card trống | project-slug, host integration hoặc token | Annotation và Git provider config |
-| TechDocs không tải | ref, generator, publisher hoặc storage | TechDocs build/publish/reader |
-| Build không compile | API/export/type mismatch | Package versions và peer dependencies |
-| Plugin startup failure | Backend registration/architecture mismatch | Backend entry point và startup log |
-| Chỉ staging lỗi | Config/secret/network khác production | Environment diff |
-| Plugin lỗi sau upgrade | Package skew hoặc config schema đổi | Lockfile, release notes và config check |
+| Entity page lacks plugin tab | Unregistered frontend extension or hidden by permissions | App routes/extensions and permissions |
+| Card appears blank | Missing/wrong annotation or empty backend return | Entity metadata and API response |
+| Catalog entity missing | Location/descriptor/processor error | Catalog processing status |
+| 404 from Backstage API | Unmounted backend plugin route or wrong path prefix | Backend logs and browser request URL |
+| 404 from downstream | Wrong endpoint path/API version | Backend outbound logs and external API |
+| 401 | Missing, wrong audience/issuer, or expired token | Identity/service credentials |
+| 403 | Missing permission or wrong scope | Backend identity and downstream policies |
+| 5xx | Plugin exception, config, or downstream error | Redacted backend stack trace |
+| CORS error | Disallowed cross-origin browser call | Browser preflight and CORS config |
+| TLS error | Invalid CA/hostname/certificate | Backend trust store and endpoint certs |
+| DNS error | Host fails to resolve in runtime | DNS from exact container/network |
+| Kubernetes plugin sees no Pods | Annotation ID/namespace mismatches labels/cluster | Entity annotations, Pod labels, and cluster |
+| GitHub card empty | `project-slug`, host integration, or token | Annotations and Git provider config |
+| TechDocs fails to load | `ref`, generator, publisher, or storage | TechDocs build/publish/reader |
+| Build fails to compile | API/export/type mismatch | Package versions and peer dependencies |
+| Plugin startup failure | Backend registration/architecture mismatch | Backend entry point and startup logs |
+| Fails only in staging | Config/secret/network differs from production | Environment diff |
+| Plugin breaks post-upgrade | Package skew or changed config schema | Lockfile, release notes, and config check |
 
-## 16. Ví dụ điều tra end-to-end: Kubernetes plugin không thấy workload
+## 16. End-to-End Walkthrough: Kubernetes Plugin Sees No Workloads
 
-### Tình huống
+### Scenario
 
-Component payments-api hiển thị trang Kubernetes nhưng không có Deployment hoặc Pod. Catalog entity vẫn tồn tại và portal frontend không có lỗi JavaScript.
+The `payments-api` Component opens its Kubernetes tab, yet shows no Deployments or Pods. The Catalog entity exists and the portal frontend has no JavaScript errors.
 
-### Điều tra
+### Investigation
 
-1. Mở entity YAML, xác nhận backstage.io/kubernetes-id là payments-api.
-2. Mở Deployment manifest, xác nhận Pod template label backstage.io/kubernetes-id cũng là payments-api.
-3. Xác nhận Pod template label thực sự được gắn vào Pod.
-4. Xác nhận namespace commerce.
-5. Xác nhận Backstage backend có cluster dev-cluster.
-6. Xác nhận cluster locator/service locator tìm đúng cluster.
-7. Kiểm tra backend log xem cluster nào được chọn và lỗi nào trả về.
-8. Kiểm tra ServiceAccount có quyền list/get pods, deployments, events trong namespace.
-9. Kiểm tra DNS/TLS/network từ backend tới Kubernetes API.
-10. Kiểm tra plugin package và backend architecture tương thích.
+1. Open entity YAML and confirm `backstage.io/kubernetes-id` is `payments-api`.
+2. Open Deployment manifest and confirm Pod template label `backstage.io/kubernetes-id` is also `payments-api`.
+3. Confirm Pod template labels actually propagated to running Pods.
+4. Confirm namespace `commerce`.
+5. Confirm Backstage backend configures cluster `dev-cluster`.
+6. Confirm cluster locator/service locator resolves the right cluster.
+7. Check backend logs for selected cluster and returned errors.
+8. Confirm ServiceAccount has list/get permissions on pods, deployments, and events in that namespace.
+9. Check DNS/TLS/network from backend to the Kubernetes API.
+10. Verify plugin packages and backend architecture compatibility.
 
-### Các lỗi có thể gặp
+### Potential Mismatches
 
-| Sai lệch | Triệu chứng | Sửa |
+| Mismatch | Symptom | Fix |
 |---|---|---|
-| Annotation ID là payments-api nhưng Pod label là payments | Không tìm thấy workload | Đồng bộ ID |
-| Label chỉ ở Deployment metadata, không ở Pod template | Không tìm thấy Pod | Thêm label vào template.metadata.labels |
-| Namespace sai | Không thấy resource | Sửa namespace selector/annotation |
-| Cluster chưa khai báo | Không có cluster data | Thêm cluster config đã được phê duyệt |
-| Token hết hạn | 401 từ Kubernetes API | Rotate/renew credential |
-| RBAC thiếu list pods | 403 hoặc resource bị ẩn | Cấp Role tối thiểu |
-| Backend không reach API server | Timeout/TLS/DNS | Sửa egress/DNS/CA |
-| Plugin version không tương thích | Backend không start hoặc runtime error | Align package versions |
+| Annotation ID is `payments-api`, Pod label is `payments` | Workload not found | Align IDs |
+| Label only on Deployment metadata, omitted from Pod template | Pods not found | Add label to `template.metadata.labels` |
+| Wrong namespace | Resources hidden | Fix namespace selector/annotation |
+| Cluster undeclared | No cluster data | Add approved cluster config |
+| Expired token | 401 from Kubernetes API | Rotate/renew credential |
+| RBAC lacks list pods | 403 or hidden resources | Grant minimal Role |
+| Backend cannot reach API server | Timeout/TLS/DNS | Fix egress/DNS/CA |
+| Incompatible plugin version | Backend fails to start or runtime error | Align package versions |
 
-### Xác minh sau sửa
+### Post-Fix Verification
 
-- Catalog entity được xử lý lại.
-- Plugin query trả resource mong đợi.
-- Không có permission rộng ngoài scope.
-- Pod/Deployment hiển thị đúng namespace/cluster.
-- Một Component khác không bị ảnh hưởng.
-- Log không chứa token hoặc secret.
-- Thay đổi được ghi vào Git và có owner review.
+- Catalog entity reprocessed.
+- Plugin query returns expected resources.
+- No broad out-of-scope permissions granted.
+- Pods/Deployments display in the right namespace/cluster.
+- Another Component remains unaffected.
+- Logs contain no tokens or secrets.
+- Changes committed to Git with owner review.
 
-## 17. Ví dụ điều tra end-to-end: GitHub plugin trả 404
+## 17. End-to-End Walkthrough: GitHub Plugin Returns 404
 
-### Tình huống
+### Scenario
 
-Entity page có GitHub card nhưng repository không được tìm thấy.
+Entity page shows the GitHub card, yet the repository is not found.
 
-### Điều tra
+### Investigation
 
-1. Xác nhận annotation github.com/project-slug.
-2. Kiểm tra value theo dạng organization/repository.
-3. Xác nhận repository tồn tại trên đúng host.
-4. Xác nhận GitHub integration config có cùng host.
-5. Kiểm tra backend credential có được inject.
-6. Xác định request 404 do Backstage proxy hay GitHub API trả về.
-7. Kiểm tra token/app installation có quyền đọc repository.
-8. Kiểm tra frontend plugin version và API client.
-9. Kiểm tra network/DNS/TLS từ backend.
-10. Kiểm tra rate limit và API path.
+1. Verify annotation `github.com/project-slug`.
+2. Check value format `organization/repository`.
+3. Confirm the repository exists on the target host.
+4. Confirm GitHub integration config uses the exact host.
+5. Verify backend credentials are injected.
+6. Determine whether 404 came from Backstage proxy or the GitHub API.
+7. Verify token/app installation has read access to the repository.
+8. Check frontend plugin version and API client.
+9. Check network/DNS/TLS from the backend.
+10. Check rate limits and API paths.
 
-### Phân biệt 404
+### Distinguishing 404s
 
-- Backstage route 404: frontend đang gọi route chưa được mount hoặc path sai.
-- Proxy route 404: proxy config/path rewrite không khớp.
-- Git provider 404: repository không tồn tại, host sai hoặc provider ẩn resource không có quyền.
-- Entity metadata sai: slug chỉ tới repository khác hoặc thiếu organization.
+- Backstage route 404: frontend calls an unmounted route or wrong path.
+- Proxy route 404: proxy config/path rewrite mismatches.
+- Git provider 404: repository missing, wrong host, or provider hides unauthorized private resources.
+- Wrong entity metadata: slug points to a different repository or lacks organization.
 
-Một số Git provider trả 404 cho resource private mà caller không có quyền, thay vì trả 403. Cần xác minh bằng service identity có quyền đã biết và audit của provider.
+Some Git providers return 404 instead of 403 for private resources the caller lacks permission to view. Verify using a service identity with known permissions and provider audits.
 
-## 18. Ví dụ điều tra end-to-end: plugin hỏng sau nâng cấp
+## 18. End-to-End Walkthrough: Plugin Breaks After Upgrade
 
-### Tình huống
+### Scenario
 
-Sau khi nâng Backstage package, frontend build lỗi và backend plugin không khởi tạo.
+After upgrading Backstage packages, frontend builds fail and the backend plugin fails to initialize.
 
-### Điều tra
+### Investigation
 
-1. So sánh commit trước/sau upgrade.
-2. Kiểm tra Node và package manager version.
-3. Kiểm tra package.json và lockfile.
-4. Liệt kê plugin frontend/backend versions.
-5. Đọc peerDependencies và release notes.
-6. Kiểm tra package duplicate.
-7. Xác định backend architecture.
-8. Kiểm tra import/export và config schema thay đổi.
-9. Tạo branch thử nghiệm với một nhóm package liên quan.
-10. Chạy install immutable, lint, typecheck, tests và build.
-11. Khởi động backend, xác minh plugin route.
-12. Smoke test plugin trên entity đại diện.
-13. Chỉ promotion sau khi staging validation đạt.
+1. Diff commits before/after upgrade.
+2. Check Node and package manager versions.
+3. Inspect `package.json` and lockfile.
+4. List frontend/backend plugin versions.
+5. Read `peerDependencies` and release notes.
+6. Check for duplicate packages.
+7. Confirm backend architecture.
+8. Check changed imports/exports and config schemas.
+9. Create a test branch targeting one related package group.
+10. Run immutable install, lint, typecheck, tests, and build.
+11. Start the backend and verify plugin routes.
+12. Smoke test the plugin on a representative entity.
+13. Promote only after staging validation passes.
 
-### Không nên làm
+### What to Avoid
 
-- Nâng toàn bộ dependency bằng một lệnh mà không xem diff.
-- Xóa lockfile rồi cài lại trong production branch.
-- Dùng force install để bỏ qua peer dependency.
-- Hạ riêng một package shared core khi plugin yêu cầu API mới.
-- Copy code đăng ký backend từ ví dụ khác release line.
-- Chỉ test compile mà không test runtime endpoint.
+- Upgrading every dependency in one command without reviewing diffs.
+- Deleting the lockfile and reinstalling on a production branch.
+- Using force install to bypass peer dependencies.
+- Downgrading a single shared core package when plugins require newer APIs.
+- Copying backend registration snippets from another release line's example.
+- Testing only compilation without testing runtime endpoints.
 
-## 19. Tạo minimal reproduction
+## 19. Creating a Minimal Reproduction
 
-Khi nguyên nhân chưa rõ, thu nhỏ phạm vi:
+When the cause remains unclear, narrow the scope:
 
-1. Chọn một entity thử nghiệm.
-2. Chỉ giữ annotation liên quan.
-3. Chỉ bật một plugin card/tab.
-4. Dùng một endpoint hoặc một cluster sandbox.
-5. Dùng service credential có quyền tối thiểu.
-6. Giữ package set đúng lockfile.
-7. Tắt các integration không liên quan trong lab.
-8. Ghi request và response đã redacted.
-9. Thay một biến mỗi lần.
-10. Lưu kết quả thành issue hoặc pull request.
+1. Select one test entity.
+2. Keep only relevant annotations.
+3. Enable only one plugin card/tab.
+4. Target one sandbox endpoint or cluster.
+5. Use a minimal-permission service credential.
+6. Keep packages aligned to the exact lockfile.
+7. Disable unrelated integrations in the lab.
+8. Capture redacted requests and responses.
+9. Change one variable at a time.
+10. Capture the result in an issue or pull request.
 
-Minimal reproduction giúp phân biệt lỗi plugin với cấu hình của tổ chức. Không dùng production credential hoặc dữ liệu thật trong reproduction.
+Minimal reproductions isolate plugin bugs from organizational configuration. Never use production credentials or real data in reproductions.
 
-## 20. Remediation và phòng ngừa tái diễn
+## 20. Remediation and Recurrence Prevention
 
-### 20.1. Quản lý annotation
+### 20.1. Annotation Governance
 
-- Dùng entity descriptor trong Git.
-- Chuẩn hóa key/value qua template.
-- Validate YAML và catalog schema trong CI.
-- Kiểm tra annotation bắt buộc theo plugin.
-- Kiểm tra workload label có khớp annotation.
-- Gắn owner cho entity.
-- Có catalog lint hoặc custom policy.
-- Tránh copy annotation không dùng.
+- Keep entity descriptors in Git.
+- Standardize keys/values via templates.
+- Validate YAML and catalog schemas in CI.
+- Verify plugin-required annotations.
+- Verify workload labels match annotations.
+- Assign entity owners.
+- Enforce catalog linting or custom policies.
+- Avoid copying unused annotations.
 
-### 20.2. Quản lý endpoint
+### 20.2. Endpoint Governance
 
-- Dùng config schema.
-- Tách endpoint theo environment.
-- Health check downstream.
-- Quản lý CA/certificate.
-- Kiểm soát egress.
-- Dùng proxy backend cho secret-bearing API.
-- Cấu hình timeout/retry.
+- Enforce config schemas.
+- Separate endpoints by environment.
+- Health-check downstreams.
+- Manage CAs/certificates.
+- Control egress.
+- Use backend proxies for secret-bearing APIs.
+- Configure timeouts/retries.
 - Monitor request status/latency.
-- Không hardcode localhost hoặc endpoint cá nhân.
+- Never hardcode `localhost` or personal endpoints.
 
-### 20.3. Quản lý plugin version
+### 20.3. Plugin Version Governance
 
-- Pin package versions theo release process.
-- Giữ lockfile.
-- Kiểm tra peer dependency.
-- Nâng cấp theo nhóm nhỏ.
-- Đọc release notes/migration guide.
-- Chạy CI checks.
-- Test cả frontend và backend.
-- Dùng staging.
-- Có rollback commit và artifact.
-- Theo dõi deprecation và support policy.
+- Pin package versions per release process.
+- Preserve lockfiles.
+- Check peer dependencies.
+- Upgrade in small batches.
+- Read release notes/migration guides.
+- Run CI checks.
+- Test both frontend and backend.
+- Validate in staging.
+- Maintain rollback commits and artifacts.
+- Track deprecations and support policies.
 
-### 20.4. Plugin ownership
+### 20.4. Plugin Ownership
 
-Mỗi plugin tích hợp nên có:
+Every integrated plugin should have:
 
 - Owner.
 - Business purpose.
 - Source repository.
 - Frontend/backend package list.
 - Endpoint/dependency list.
-- Auth method và credential owner.
+- Auth method and credential owner.
 - Required annotations.
 - Permission scope.
-- Dashboard/alert.
+- Dashboards/alerts.
 - Upgrade cadence.
-- Runbook và recovery path.
+- Runbook and recovery path.
 
-## 21. Security khi điều tra plugin
+## 21. Security During Plugin Investigations
 
-- Redact Authorization header, cookie, token và secret.
-- Không paste HAR hoặc backend config thô vào ticket.
-- Không bật debug logging toàn bộ payload trong production.
-- Không tắt TLS verification để bỏ qua certificate error.
-- Không mở CORS wildcard để né preflight.
-- Không cấp admin role để thử permission.
-- Không đăng ký Catalog location từ nguồn không tin cậy.
-- Không để plugin backend proxy tới URL tùy ý do user nhập.
-- Giới hạn outbound host và request size.
-- Kiểm tra SSRF risk nếu plugin nhận URL từ entity metadata hoặc user input.
-- Giữ audit cho thay đổi endpoint, credential và permission.
+- Redact `Authorization` headers, cookies, tokens, and secrets.
+- Never paste raw HAR files or raw backend configs into tickets.
+- Never enable full-payload debug logging in production.
+- Never disable TLS verification to bypass certificate errors.
+- Never open CORS wildcards to dodge preflights.
+- Never grant admin roles to test permissions.
+- Never register Catalog locations from untrusted sources.
+- Never let backend plugins proxy to arbitrary user-supplied URLs.
+- Restrict outbound hosts and request sizes.
+- Assess SSRF risks when plugins read URLs from entity metadata or user inputs.
+- Audit changes to endpoints, credentials, and permissions.
 
-Nếu annotation có thể trỏ tới URL, coi value là input không tin cậy cho tới khi validate allowlist. Backend plugin không nên fetch URL tùy ý từ entity mà không có policy chống SSRF.
+If an annotation can point to a URL, treat the value as untrusted input until allowlist-validated. Backend plugins must never fetch arbitrary URLs from entities without SSRF controls.
 
-## 22. Runbook xử lý plugin incident
+## 22. Plugin Incident Runbook
 
-### Khi tiếp nhận
+### Intake
 
-1. Ghi plugin/entity/environment/version/time.
-2. Xác định phạm vi ảnh hưởng.
-3. Kiểm tra recent changes.
-4. Lưu browser request và backend log đã redacted.
-5. Xác định severity và user impact.
+1. Record plugin/entity/environment/version/time.
+2. Assess impact scope.
+3. Review recent changes.
+4. Preserve redacted browser requests and backend logs.
+5. Determine severity and user impact.
 
-### Khi điều tra
+### Investigation
 
-1. Xác minh Catalog entity và annotation.
-2. Xác minh frontend extension.
-3. Xác minh backend registration và route.
-4. Xác định request origin.
-5. Kiểm tra endpoint, DNS, TLS và proxy.
-6. Kiểm tra identity, token và permission.
-7. Kiểm tra package/version/backend architecture.
-8. Tạo minimal reproduction nếu cần.
+1. Verify Catalog entity and annotations.
+2. Verify frontend extensions.
+3. Verify backend registration and routes.
+4. Identify request origin.
+5. Check endpoints, DNS, TLS, and proxies.
+6. Check identity, tokens, and permissions.
+7. Check packages/versions/backend architecture.
+8. Create a minimal reproduction if needed.
 
-### Khi khắc phục
+### Remediation
 
-1. Chọn một nguyên nhân đã có bằng chứng.
-2. Tạo thay đổi nhỏ trong branch.
-3. Chạy config/schema/type/build tests.
-4. Test trên entity/endpoint lab.
-5. Review bởi plugin owner.
-6. Deploy staging.
-7. Xác minh metric và log.
-8. Promotion theo quy trình.
-9. Theo dõi regression.
+1. Pick one evidence-backed cause.
+2. Make a minimal change on a branch.
+3. Run config/schema/type/build tests.
+4. Test against a lab entity/endpoint.
+5. Have the plugin owner review.
+6. Deploy to staging.
+7. Verify metrics and logs.
+8. Promote per procedure.
+9. Monitor for regressions.
 
-### Khi kết thúc
+### Closure
 
-1. Xác nhận plugin hoạt động.
-2. Xác nhận entity khác không bị ảnh hưởng.
-3. Xác nhận security controls vẫn bật.
-4. Lưu root cause và evidence.
-5. Cập nhật docs/annotation schema/config owner.
-6. Tạo follow-up cho automation hoặc dependency upgrade.
-7. Đóng incident theo policy.
+1. Confirm plugin works.
+2. Confirm other entities remain unaffected.
+3. Confirm security controls remain enabled.
+4. Document root cause and evidence.
+5. Update docs/annotation schemas/config owners.
+6. Create follow-up items for automation or dependency upgrades.
+7. Close incident per policy.
 
-## 23. Bài thực hành: chẩn đoán ba lỗi Backstage plugin
+## 23. Practice Lab: Diagnosing Three Backstage Plugin Failures
 
-### Mục tiêu
+### Objective
 
-Người học xử lý ba tình huống độc lập trên Backstage lab: annotation không khớp, endpoint không truy cập được và plugin package không tương thích. Mỗi tình huống phải có bằng chứng trước/sau và không thay nhiều biến cùng lúc.
+Learners resolve three independent scenarios in a Backstage lab: mismatched annotation, unreachable endpoint, and incompatible plugin package. Each scenario requires before/after evidence while changing only one variable at a time.
 
-### Chuẩn bị
+### Prerequisites
 
-- Backstage app lab.
-- Một Component payments-api trong Catalog.
-- GitHub hoặc Git provider sandbox.
-- Kubernetes cluster sandbox hoặc mock API.
-- Một plugin frontend và backend.
+- Lab Backstage app.
+- A `payments-api` Component in Catalog.
+- GitHub or sandbox Git provider.
+- Sandbox Kubernetes cluster or mock API.
+- One frontend and backend plugin.
 - Browser Developer Tools.
 - Backend logs.
-- Package manifest và lockfile.
-- Không dùng credential production.
+- Package manifest and lockfile.
+- Zero production credentials.
 
-### Kịch bản A — Annotation sai
+### Scenario A — Wrong Annotation
 
-1. Thay project-slug hoặc kubernetes-id bằng giá trị sai.
-2. Refresh/reprocess entity.
-3. Mở entity page và ghi nhận symptom.
-4. Kiểm tra Catalog metadata.
-5. Kiểm tra backend request/response.
-6. Sửa annotation theo plugin schema.
-7. Đồng bộ workload label nếu là Kubernetes plugin.
-8. Reprocess entity và xác minh dữ liệu hiển thị.
+1. Replace `project-slug` or `kubernetes-id` with a wrong value.
+2. Refresh/reprocess the entity.
+3. Open the entity page and record symptoms.
+4. Inspect Catalog metadata.
+5. Inspect backend requests/responses.
+6. Fix the annotation per plugin schema.
+7. Align workload labels if using the Kubernetes plugin.
+8. Reprocess the entity and verify displayed data.
 
-Kết quả cần ghi: annotation key/value sai, entity nào bị ảnh hưởng, plugin đọc annotation ở đâu và cách xác minh sau sửa.
+Deliverable notes: wrong annotation key/value, affected entities, where the plugin reads the annotation, and post-fix verification.
 
-### Kịch bản B — Endpoint sai
+### Scenario B — Wrong Endpoint
 
-1. Thay endpoint hostname/path trong lab config.
-2. Khởi động backend và ghi log.
-3. Xác định request được gọi từ browser hay backend.
-4. Kiểm tra status, DNS, TLS và proxy.
-5. Khôi phục endpoint đúng.
-6. Kiểm tra auth/permission.
-7. Xác minh request thành công và không có secret trong log.
+1. Alter endpoint hostname/path in lab config.
+2. Start backend and capture logs.
+3. Determine whether requests fire from browser or backend.
+4. Inspect status, DNS, TLS, and proxy.
+5. Restore the right endpoint.
+6. Check auth/permissions.
+7. Confirm requests succeed with zero secrets in logs.
 
-Kết quả cần ghi: lớp gây lỗi, bằng chứng endpoint và runtime network, status code trước/sau.
+Deliverable notes: failing layer, endpoint and runtime network evidence, before/after status codes.
 
-### Kịch bản C — Version mismatch
+### Scenario C — Version Mismatch
 
-1. Tạo branch lab.
-2. Chọn một plugin package có peer dependency không phù hợp trong thử nghiệm có kiểm soát.
-3. Cài dependencies và ghi lỗi install/typecheck/build.
-4. Đối chiếu package versions và backend architecture.
-5. Chọn version tương thích theo release notes.
-6. Cập nhật package manifest và lockfile.
-7. Chạy lint, typecheck, tests và build.
-8. Khởi động backend và kiểm tra route/plugin.
-9. Revert branch sau khi lưu evidence hoặc merge fix đã review.
+1. Create a lab branch.
+2. Pick a plugin package with incompatible peer dependencies in a controlled experiment.
+3. Install dependencies and record install/typecheck/build errors.
+4. Inspect package versions and backend architecture.
+5. Pick a compatible version per release notes.
+6. Update package manifest and lockfile.
+7. Run lint, typecheck, tests, and build.
+8. Start backend and inspect routes/plugin.
+9. Revert the branch after preserving evidence, or merge the reviewed fix.
 
-Không cố ý làm hỏng nhánh chính hoặc môi trường dùng chung. Dùng branch riêng và package set có thể phục hồi.
+Never intentionally break main branches or shared environments. Use isolated branches and recoverable package sets.
 
-### Bảng kết quả
+### Results Table
 
-| Kịch bản | Symptom | Root cause | Bằng chứng | Fix | Regression test |
+| Scenario | Symptom | Root Cause | Evidence | Fix | Regression Test |
 |---|---|---|---|---|---|
-| Annotation |  |  |  |  |  |
-| Endpoint |  |  |  |  |  |
-| Version |  |  |  |  |  |
+| Annotation | | | | | |
+| Endpoint | | | | | |
+| Version | | | | | |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao entity có thể tồn tại nhưng plugin card vẫn trống?
-- Annotation trên Component có tự kế thừa từ Group hoặc System không?
-- Làm sao biết 404 do Backstage route hay downstream endpoint?
-- Vì sao curl từ laptop không chứng minh backend container reach được endpoint?
-- CORS áp dụng cho request browser hay backend?
-- Vì sao GitHub project-slug và GitHub catalog provider có vai trò khác nhau?
-- Vì sao Kubernetes annotation và Pod label cần khớp?
-- Vì sao quyền kubectl của developer không chứng minh ServiceAccount của Backstage có quyền?
-- Package version khác nhau khi nào là hợp lệ và khi nào là mismatch?
-- Vì sao backend architecture cũ/mới cần integration code tương thích?
-- Vì sao cấp quyền admin không phải cách xử lý 403?
-- Cần lưu evidence nào để ngăn lỗi tái diễn?
+- Why can an entity exist while its plugin card stays blank?
+- Are annotations on a Component automatically inherited from Group or System?
+- How do you tell a Backstage route 404 apart from a downstream endpoint 404?
+- Why does `curl` from a laptop not prove the backend container can reach an endpoint?
+- Does CORS apply to browser requests or backend requests?
+- Why do GitHub `project-slug` and the GitHub catalog provider serve different purposes?
+- Why must Kubernetes annotations and Pod labels match?
+- Why do a developer's `kubectl` rights not prove Backstage's ServiceAccount has access?
+- When are differing package versions valid vs. a mismatch?
+- Why do legacy and new backend architectures require compatible integration code?
+- Why is granting admin not an acceptable fix for 403?
+- What evidence must be preserved to prevent recurrence?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Xác định đúng entity và plugin.
-- Phân loại đúng lỗi annotation, registration, endpoint, permission hoặc version.
-- Có bằng chứng từ Catalog, browser network và backend log.
-- Sửa annotation đúng schema và đúng entity.
-- Xác minh endpoint từ đúng runtime.
-- Cấp permission tối thiểu.
-- Align package versions theo compatibility.
-- Chạy validation/build/test và smoke test.
-- Không lộ secret trong log hoặc evidence.
-- Có root cause, fix và regression check.
+- Pinpoint exact entity and plugin.
+- Accurately classify annotation, registration, endpoint, permission, or version errors.
+- Gather evidence from Catalog, browser network, and backend logs.
+- Fix annotations per schema on the right entity.
+- Verify endpoints from the actual runtime.
+- Grant least-privilege permissions.
+- Align package versions for compatibility.
+- Run validation/build/tests and smoke tests.
+- Keep secrets out of logs or evidence.
+- Document root cause, fix, and regression checks.
 
-## 24. Checklist chẩn đoán plugin
+## 24. Plugin Diagnostic Checklist
 
-### Catalog và annotation
+### Catalog and Annotations
 
-- [ ] Entity reference đúng.
-- [ ] Catalog entity đã được ingest/processed.
-- [ ] Không có processing error chưa xử lý.
-- [ ] Annotation key đúng chính tả.
-- [ ] Annotation value đúng format.
-- [ ] Annotation đặt trên đúng entity kind.
-- [ ] Workload label/namespace khớp annotation nếu plugin yêu cầu.
-- [ ] Owner và relation hợp lệ.
+- [ ] Entity reference is accurate.
+- [ ] Catalog entity ingested/processed.
+- [ ] No unresolved processing errors.
+- [ ] Annotation key spelled accurately.
+- [ ] Annotation value formatted properly.
+- [ ] Annotation placed on the right entity kind.
+- [ ] Workload labels/namespaces match annotations if required by plugin.
+- [ ] Owner and relations are valid.
 
-### Frontend/backend registration
+### Frontend/Backend Registration
 
-- [ ] Frontend package được cài.
-- [ ] Route/entity extension đã đăng ký.
-- [ ] Permission không ẩn plugin ngoài ý muốn.
-- [ ] Backend package được cài.
-- [ ] Backend plugin khởi tạo thành công.
-- [ ] Route được mount.
-- [ ] Backend architecture phù hợp plugin version.
+- [ ] Frontend package installed.
+- [ ] Route/entity extension registered.
+- [ ] Permissions do not hide the plugin unintentionally.
+- [ ] Backend package installed.
+- [ ] Backend plugin initializes cleanly.
+- [ ] Routes mounted.
+- [ ] Backend architecture matches plugin version.
 
-### Endpoint và network
+### Endpoint and Network
 
-- [ ] Request path và base URL đúng.
-- [ ] Xác định request chạy từ browser hay backend.
-- [ ] DNS resolve từ đúng runtime.
-- [ ] TLS certificate và CA chain hợp lệ.
-- [ ] Proxy/reverse proxy path đúng.
-- [ ] CORS chỉ cấu hình khi browser cần cross-origin.
-- [ ] Timeout/retry có giới hạn.
-- [ ] Egress allowlist đúng.
+- [ ] Request path and base URL are accurate.
+- [ ] Determined whether request runs from browser or backend.
+- [ ] DNS resolves from the right runtime.
+- [ ] TLS certificates and CA chains are valid.
+- [ ] Proxy/reverse proxy paths are right.
+- [ ] CORS configured only when browsers make cross-origin calls.
+- [ ] Timeouts/retries are bounded.
+- [ ] Egress allowlists are accurate.
 
-### Identity và permission
+### Identity and Permissions
 
-- [ ] User identity hợp lệ.
-- [ ] Backstage permission phù hợp.
-- [ ] Service credential được inject.
-- [ ] Token còn hạn và đúng scope.
-- [ ] Downstream role cho đúng resource.
-- [ ] Không cấp quyền admin rộng.
-- [ ] Secret đã được redacted khỏi log.
+- [ ] User identity valid.
+- [ ] Backstage permissions appropriate.
+- [ ] Service credentials injected.
+- [ ] Tokens unexpired with right scopes.
+- [ ] Downstream roles target exact resources.
+- [ ] No broad admin permissions granted.
+- [ ] Secrets redacted from logs.
 
-### Version và validation
+### Version and Validation
 
-- [ ] Node/package manager phù hợp.
-- [ ] Package manifest và lockfile đồng bộ.
-- [ ] Peer dependencies thỏa mãn.
-- [ ] Không có duplicate package ngoài ý muốn.
-- [ ] Frontend/backend plugin versions tương thích.
-- [ ] Config schema check pass.
-- [ ] Lint/typecheck/test/build pass.
-- [ ] Staging smoke test pass.
-- [ ] Rollback path và owner được ghi.
+- [ ] Node/package manager versions match.
+- [ ] Package manifest and lockfile synchronized.
+- [ ] Peer dependencies satisfied.
+- [ ] No unintended duplicate packages.
+- [ ] Frontend/backend plugin versions compatible.
+- [ ] Config schema check passes.
+- [ ] Lint/typecheck/tests/build pass.
+- [ ] Staging smoke tests pass.
+- [ ] Rollback path and owner recorded.
 
-## 25. Tự đánh giá
+## 25. Self-Assessment
 
-Người học hoàn thành bài khi có thể xác định plugin đang lỗi ở lớp nào, đưa ra bằng chứng đủ để phân biệt annotation, frontend registration, backend route, endpoint, permission và package compatibility; sau đó sửa đúng nguyên nhân và chứng minh plugin hoạt động trở lại.
+Learners complete the lesson when they can determine which layer a plugin is failing at, present sufficient evidence distinguishing annotations, frontend registration, backend routes, endpoints, permissions, and package compatibility, fix the true cause, and prove the plugin works again.
 
-**Sai lầm cần tránh:** sửa annotation khi entity chưa được ingest; đặt annotation lên sai entity kind; nhầm 404 từ Backstage với 404 từ downstream; kiểm tra endpoint chỉ từ laptop; mở CORS wildcard; tắt TLS verification; cấp admin để xử lý 403; ép cài dependency không tương thích; trộn legacy backend với new backend registration; và log token để debug.
+**Mistakes to avoid:** editing annotations before entities ingest; putting annotations on the wrong entity kind; confusing Backstage 404s with downstream 404s; testing endpoints only from a laptop; opening CORS wildcards; disabling TLS verification; granting admin for 403s; force-installing incompatible dependencies; mixing legacy backend and new backend registrations; and logging tokens while debugging.
 
-Kết quả cuối cùng là một quy trình troubleshooting có thể lặp lại: bắt đầu từ entity và request thực tế, kiểm tra từng lớp theo thứ tự, thay đổi có kiểm soát, xác minh bằng cùng điều kiện trước/sau và lưu lại root cause để ngăn sự cố tái diễn.
-
+The end result is a repeatable troubleshooting process: start from the actual entity and request, inspect layers in order, make controlled edits, verify under matching before/after conditions, and record root causes to prevent recurrence.

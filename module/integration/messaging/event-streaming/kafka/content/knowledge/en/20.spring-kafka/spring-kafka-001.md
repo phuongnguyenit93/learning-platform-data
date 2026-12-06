@@ -1,49 +1,49 @@
-# Vai trò của Spring for Apache Kafka và Spring Boot auto-configuration
+# Role of Spring for Apache Kafka and Spring Boot auto-configuration
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Apache Kafka cung cấp Java client để producer gửi record và consumer đọc record. Khi xây dựng ứng dụng Spring, nhóm phát triển thường cần thêm dependency injection, cấu hình tập trung, quản lý vòng đời consumer, listener annotation, xử lý lỗi và tích hợp với hệ sinh thái Spring. Spring for Apache Kafka cung cấp các thành phần đó; Spring Boot auto-configuration kết nối chúng với cấu hình ứng dụng để giảm lượng cấu hình thủ công.
+Apache Kafka provides a Java client for producers to send records and consumers to read records. When building Spring applications, development teams often also need dependency injection, centralized configuration, consumer lifecycle management, listener annotations, error handling, and integration with the Spring ecosystem. Spring for Apache Kafka provides those components; Spring Boot auto-configuration wires them to application configuration to reduce manual configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt vai trò của Apache Kafka Java client, Spring for Apache Kafka và Spring Boot.
-- Giải thích `KafkaTemplate`, `ProducerFactory`, `ConsumerFactory` và listener container.
-- Hiểu Spring Boot tạo các bean Kafka mặc định dựa trên classpath và cấu hình như thế nào.
-- Cấu hình broker, producer, consumer và listener qua `application.yml`.
-- Sử dụng `@KafkaListener` và inject `KafkaTemplate` trong service.
-- Biết khi nào Boot auto-configuration tạo bean mặc định và khi nào bean tùy chỉnh thay thế cấu hình đó.
-- Chọn cách tùy biến phù hợp mà không tạo nhiều cấu hình producer/consumer trùng lặp.
-- Kiểm tra cấu hình thực tế, xử lý lỗi khởi động và tổ chức cấu hình theo môi trường.
+- Distinguish the roles of the Apache Kafka Java client, Spring for Apache Kafka, and Spring Boot.
+- Explain `KafkaTemplate`, `ProducerFactory`, `ConsumerFactory`, and the listener container.
+- Understand how Spring Boot creates default Kafka beans based on the classpath and configuration.
+- Configure the broker, producer, consumer, and listener via `application.yml`.
+- Use `@KafkaListener` and inject `KafkaTemplate` into services.
+- Know when Boot auto-configuration creates default beans and when custom beans replace that configuration.
+- Choose an appropriate customization approach without creating duplicate producer/consumer configurations.
+- Inspect the actual configuration, handle startup errors, and organize configuration by environment.
 
-## 1. Ba lớp công nghệ trong ứng dụng Spring Kafka
+## 1. Three Technology Layers in a Spring Kafka Application
 
 ### 1.1. Apache Kafka Java client
 
-Kafka client là thư viện Java chính thức để giao tiếp với Kafka cluster. Hai API cốt lõi là:
+The Kafka client is the official Java library for communicating with a Kafka cluster. The two core APIs are:
 
-- `KafkaProducer<K, V>` gửi record đến topic.
-- `KafkaConsumer<K, V>` subscribe topic, poll record và quản lý offset.
+- `KafkaProducer<K, V>` sends records to topics.
+- `KafkaConsumer<K, V>` subscribes to topics, polls records, and manages offsets.
 
-Client cung cấp các khả năng như serialization, partitioning, batching, retry, consumer group, commit offset và transaction. Nếu dùng trực tiếp, ứng dụng phải tự tạo, cấu hình và quản lý vòng đời producer/consumer.
+The client provides capabilities such as serialization, partitioning, batching, retries, consumer groups, offset commits, and transactions. If used directly, the application must create, configure, and manage the lifecycle of producers and consumers itself.
 
 ### 1.2. Spring for Apache Kafka
 
-Spring for Apache Kafka là framework tích hợp Kafka với mô hình lập trình Spring. Nó xây dựng abstraction và thành phần quản lý quanh Java client, ví dụ:
+Spring for Apache Kafka is a framework that integrates Kafka with the Spring programming model. It builds abstractions and management components around the Java client, for example:
 
-- `KafkaTemplate` cung cấp API gửi message theo phong cách Spring.
-- `ProducerFactory` tạo và quản lý producer.
-- `ConsumerFactory` tạo consumer cho listener container.
-- Listener container chạy vòng lặp poll và gọi method được đánh dấu `@KafkaListener`.
-- `KafkaAdmin` hỗ trợ quản trị tài nguyên Kafka như khai báo topic.
-- Error handler, retry, recovery, transaction và message conversion tích hợp với Spring.
+- `KafkaTemplate` provides a Spring-style messaging API.
+- `ProducerFactory` creates and manages producers.
+- `ConsumerFactory` creates consumers for listener containers.
+- Listener containers run the poll loop and invoke methods annotated with `@KafkaListener`.
+- `KafkaAdmin` supports Kafka resource administration such as declaring topics.
+- Error handlers, retry, recovery, transactions, and message conversion integrate with Spring.
 
-Spring Kafka không thay thế Kafka broker hay Kafka protocol. Cuối cùng, các thao tác vẫn được thực hiện bởi Kafka Java client.
+Spring Kafka does not replace the Kafka broker or the Kafka protocol. Ultimately, operations are still executed by the Kafka Java client.
 
 ### 1.3. Spring Boot auto-configuration
 
-Spring Boot tự cấu hình các bean phổ biến dựa trên dependency có mặt trong classpath, cấu hình ngoài ứng dụng và các bean do ứng dụng tự khai báo. Với Spring Kafka, Boot có thể tạo producer factory, consumer factory, `KafkaTemplate`, listener container factory và các thành phần quản trị cần thiết.
+Spring Boot auto-configures common beans based on dependencies present on the classpath, externalized application configuration, and beans declared by the application itself. For Spring Kafka, Boot can create the producer factory, consumer factory, `KafkaTemplate`, listener container factory, and necessary administrative components.
 
-Mục tiêu là giúp ứng dụng bắt đầu với một cấu hình nhỏ, sau đó chỉ tùy biến phần thực sự cần. Boot không tự tạo Kafka cluster; `bootstrap-servers` vẫn phải trỏ đến broker đang chạy.
+The goal is to let applications start with a small configuration and customize only what is actually needed. Boot does not create a Kafka cluster automatically; `bootstrap-servers` must still point to a running broker.
 
 ```text
 application.yml / environment variables
@@ -72,11 +72,11 @@ application.yml / environment variables
              Kafka cluster
 ```
 
-## 2. Dependency và cấu hình khởi đầu
+## 2. Dependencies and Initial Configuration
 
-### 2.1. Thêm Spring Kafka vào dự án
+### 2.1. Adding Spring Kafka to a Project
 
-Với dự án Spring Boot dùng Maven, thêm dependency `spring-kafka`. Nếu dự án đã dùng Spring Boot parent hoặc dependency management/BOM, thường để Boot quản lý version tương thích:
+For a Spring Boot project using Maven, add the `spring-kafka` dependency. If the project already uses the Spring Boot parent or dependency management/BOM, it is common to let Boot manage compatible versions:
 
 ```xml
 <dependency>
@@ -85,13 +85,13 @@ Với dự án Spring Boot dùng Maven, thêm dependency `spring-kafka`. Nếu d
 </dependency>
 ```
 
-Không nên tự chọn một version Spring Kafka bất kỳ mà không kiểm tra ma trận tương thích với Spring Boot, Spring Framework và Kafka client. Spring Boot dependency management đã chọn một bộ version được kiểm thử cùng nhau; chỉ override khi có lý do và đã kiểm tra tương thích.
+Do not arbitrarily pick a Spring Kafka version without checking the compatibility matrix with Spring Boot, Spring Framework, and the Kafka client. Spring Boot dependency management already selects a set of versions tested together; only override when there is a reason and compatibility has been verified.
 
-Với ứng dụng Java không dùng Boot, vẫn có thể dùng Spring Kafka nhưng phải tự khai báo cấu hình và bean cần thiết. Nội dung bài tập trung vào Spring Boot.
+For Java applications that do not use Boot, Spring Kafka can still be used, but configuration and required beans must be declared manually. This lesson focuses on Spring Boot.
 
-### 2.2. Khai báo broker trong `application.yml`
+### 2.2. Declaring the Broker in `application.yml`
 
-Ví dụ cấu hình tối thiểu cho producer và consumer dùng String:
+Example minimal configuration for a producer and consumer using `String`:
 
 ```yaml
 spring:
@@ -108,55 +108,55 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `bootstrap-servers`: địa chỉ broker dùng để khởi đầu kết nối và lấy metadata.
-- `consumer.group-id`: consumer group mặc định cho listener nếu listener không chỉ định group riêng.
-- `consumer.auto-offset-reset`: chính sách khi group không có offset hợp lệ.
-- `consumer.enable-auto-commit`: bật/tắt auto commit offset của Kafka client.
-- `key-serializer` và `value-serializer`: chuyển object phía producer thành bytes.
-- `key-deserializer` và `value-deserializer`: chuyển bytes phía consumer thành object.
+- `bootstrap-servers`: broker addresses used to initiate the connection and fetch metadata.
+- `consumer.group-id`: default consumer group for listeners if a listener does not specify its own group.
+- `consumer.auto-offset-reset`: policy when the group has no valid offset.
+- `consumer.enable-auto-commit`: enables/disables the Kafka client's auto-commit offset.
+- `key-serializer` and `value-serializer`: convert objects on the producer side into bytes.
+- `key-deserializer` and `value-deserializer`: convert bytes on the consumer side into objects.
 
-`localhost:9092` chỉ phù hợp khi ứng dụng chạy trên máy có thể truy cập broker qua địa chỉ đó. Nếu ứng dụng chạy trong container hoặc Kubernetes, địa chỉ có thể phải dùng service DNS và listener phù hợp với network của ứng dụng.
+`localhost:9092` is only appropriate when the application runs on a machine that can reach the broker at that address. If the application runs in containers or Kubernetes, the address may need to use service DNS and a listener matching the application's network.
 
-### 2.3. Cấu hình không có nghĩa broker đã sẵn sàng
+### 2.3. Configuration Does Not Mean the Broker Is Ready
 
-Boot có thể tạo bean Kafka dù broker chưa truy cập được tại thời điểm context khởi tạo. Kết nối thực tế thường diễn ra khi producer gửi hoặc consumer bắt đầu hoạt động. Khi ứng dụng khởi động nhưng không tiêu thụ được, hãy kiểm tra DNS, port, listener, authentication, TLS và quyền ACL, không chỉ kiểm tra YAML có parse thành công.
+Boot can create Kafka beans even if the broker is not yet reachable when the context initializes. Actual connections usually happen when a producer sends or a consumer starts operating. When the application starts up but cannot consume, check DNS, ports, listeners, authentication, TLS, and ACL permissions, not just whether the YAML parses successfully.
 
-## 3. Spring Boot tạo những bean nào?
+## 3. Which Beans Does Spring Boot Create?
 
-Các bean mặc định có thể thay đổi theo version và cấu hình ứng dụng, nhưng các thành phần cốt lõi thường gồm:
+Default beans may vary by version and application configuration, but the core components typically include:
 
-| Bean/Thành phần | Vai trò |
+| Bean/Component | Role |
 |---|---|
-| `KafkaProperties` | Giữ cấu hình đã bind từ namespace `spring.kafka` |
-| `ProducerFactory<K, V>` | Tạo Kafka producer với serializer và producer properties |
-| `ConsumerFactory<K, V>` | Tạo Kafka consumer với deserializer và consumer properties |
-| `KafkaTemplate<K, V>` | API gửi record/message từ ứng dụng |
-| `ConcurrentKafkaListenerContainerFactory<K, V>` | Cấu hình listener container cho `@KafkaListener` |
-| `KafkaAdmin` | Thực hiện các thao tác quản trị Kafka được khai báo qua Spring |
+| `KafkaProperties` | Holds configuration bound from the `spring.kafka` namespace |
+| `ProducerFactory<K, V>` | Creates Kafka producers with serializers and producer properties |
+| `ConsumerFactory<K, V>` | Creates Kafka consumers with deserializers and consumer properties |
+| `KafkaTemplate<K, V>` | API for sending records/messages from the application |
+| `ConcurrentKafkaListenerContainerFactory<K, V>` | Configures listener containers for `@KafkaListener` |
+| `KafkaAdmin` | Executes Kafka administrative operations declared via Spring |
 
 ### 3.1. `KafkaProperties`
 
-`KafkaProperties` là lớp cấu hình được Spring Boot bind từ `spring.kafka`. Auto-configuration dùng các giá trị này để xây dựng cấu hình cho producer, consumer, admin và listener.
+`KafkaProperties` is the configuration class bound by Spring Boot from `spring.kafka`. Auto-configuration uses these values to build configurations for the producer, consumer, admin, and listener.
 
-Ứng dụng thường không cần tự tạo `KafkaProperties`. Có thể inject nó nếu cần đọc một số cấu hình trong code, nhưng tránh lấy cấu hình từ nhiều nguồn không nhất quán.
+Applications generally do not need to create `KafkaProperties` themselves. It can be injected if some configuration needs to be read in code, but avoid pulling configuration from multiple inconsistent sources.
 
 ### 3.2. `ProducerFactory`
 
-`ProducerFactory` chịu trách nhiệm tạo Kafka producer với cấu hình đã định nghĩa. `KafkaTemplate` sử dụng factory này để gửi record.
+`ProducerFactory` is responsible for creating Kafka producers with the defined configuration. `KafkaTemplate` uses this factory to send records.
 
-Việc dùng factory giúp ứng dụng không phải tự `new KafkaProducer` cho mỗi lần gửi. Factory quản lý cách tạo producer và các tùy chọn liên quan đến cache/close tùy implementation và version.
+Using a factory keeps the application from having to call `new KafkaProducer` for every send. The factory manages how producers are created and options related to caching/closing depending on implementation and version.
 
 ### 3.3. `ConsumerFactory`
 
-`ConsumerFactory` tạo consumer cho listener container. Ứng dụng thường không trực tiếp gọi `poll()` khi dùng `@KafkaListener`; container sở hữu consumer, poll record và gọi method listener.
+`ConsumerFactory` creates consumers for listener containers. Applications normally do not call `poll()` directly when using `@KafkaListener`; the container owns the consumer, polls records, and invokes the listener method.
 
 ### 3.4. `KafkaTemplate`
 
-`KafkaTemplate<K, V>` là abstraction gửi message. Nó hỗ trợ gửi key/value, `ProducerRecord`, message có header, callback hoặc kết quả bất đồng bộ theo API version.
+`KafkaTemplate<K, V>` is the message-sending abstraction. It supports sending key/value, `ProducerRecord`, messages with headers, callbacks, or asynchronous results depending on the API version.
 
-Ví dụ inject vào service:
+Example of injecting into a service:
 
 ```java
 @Service
@@ -173,17 +173,17 @@ public class OrderEventPublisher {
 }
 ```
 
-`KafkaTemplate.send()` trả về kết quả bất đồng bộ. Trong ứng dụng thật, cần quan sát kết quả gửi và xử lý lỗi phù hợp; không giả định gọi method thành công đồng nghĩa broker đã ghi record.
+`KafkaTemplate.send()` returns an asynchronous result. In real applications, you need to observe the send outcome and handle errors appropriately; do not assume a successful method return means the broker has written the record.
 
-### 3.5. Listener container factory
+### 3.5. Listener Container Factory
 
-`ConcurrentKafkaListenerContainerFactory` dùng để cấu hình các listener container được tạo cho `@KafkaListener`, ví dụ consumer factory, concurrency, error handler, ack mode và transaction manager.
+`ConcurrentKafkaListenerContainerFactory` is used to configure the listener containers created for `@KafkaListener`, such as the consumer factory, concurrency, error handler, ack mode, and transaction manager.
 
-Khi dùng Boot auto-configuration, ứng dụng thường có factory mặc định tên `kafkaListenerContainerFactory`. Annotation có thể chỉ định factory khác bằng thuộc tính `containerFactory` nếu ứng dụng có nhiều nhóm listener cần cấu hình riêng.
+When using Boot auto-configuration, the application usually has a default factory named `kafkaListenerContainerFactory`. The annotation can specify another factory using the `containerFactory` attribute if the application has multiple listener groups requiring separate configurations.
 
-## 4. Dùng `KafkaTemplate` để publish event
+## 4. Using `KafkaTemplate` to Publish Events
 
-### 4.1. Publisher đơn giản
+### 4.1. Simple Publisher
 
 ```java
 @Service
@@ -198,7 +198,7 @@ public class OrderPublisher {
         kafkaTemplate.send("orders", orderId, eventJson)
             .whenComplete((result, error) -> {
                 if (error != null) {
-                    // Ghi log/metric và chuyển lỗi theo chính sách ứng dụng.
+                    // Log/emit metrics and propagate the error per application policy.
                     log.error("Cannot publish order event {}", orderId, error);
                     return;
                 }
@@ -211,11 +211,11 @@ public class OrderPublisher {
 }
 ```
 
-Đoạn code minh họa kiểu API trả về `CompletableFuture` ở các version Spring Kafka hiện đại. Một số version cũ dùng kiểu future khác; kiểm tra signature của dependency trong dự án trước khi copy code.
+This snippet illustrates the `CompletableFuture`-returning API style in modern Spring Kafka versions. Some older versions return a different future type; check the signature in your project's dependency before copying code.
 
-### 4.2. Gửi `Message<?>` có header
+### 4.2. Sending `Message<?>` with Headers
 
-Spring Kafka hỗ trợ gửi Spring `Message<?>` để gắn header:
+Spring Kafka supports sending a Spring `Message<?>` to attach headers:
 
 ```java
 Message<String> message = MessageBuilder
@@ -228,15 +228,15 @@ Message<String> message = MessageBuilder
 kafkaTemplate.send(message);
 ```
 
-Tên header và API cụ thể có thể thay đổi theo version Spring Kafka. Header nghiệp vụ như `event-type` cần được consumer hiểu theo contract; Kafka không tự diễn giải nó.
+Specific header names and APIs may vary by Spring Kafka version. Business headers such as `event-type` must be understood by the consumer according to the contract; Kafka does not interpret them automatically.
 
-### 4.3. Chọn topic mặc định
+### 4.3. Choosing a Default Topic
 
-Có thể cấu hình topic mặc định cho `KafkaTemplate` bằng thuộc tính Boot tương ứng hoặc truyền topic tường minh khi gọi `send()`. Với service có nhiều loại event, truyền topic rõ ràng thường dễ review hơn và tránh publish nhầm do default không phù hợp.
+You can configure a default topic for `KafkaTemplate` via the corresponding Boot property or pass the topic explicitly when calling `send()`. For services with multiple event types, passing the topic explicitly is usually easier to review and avoids accidental publishing due to an inappropriate default.
 
-## 5. Dùng `@KafkaListener` để nhận event
+## 5. Using `@KafkaListener` to Receive Events
 
-### 5.1. Listener đơn giản
+### 5.1. Simple Listener
 
 ```java
 @Component
@@ -250,15 +250,15 @@ public class OrderListener {
 }
 ```
 
-Spring Kafka phát hiện annotation và tạo listener container. Container tạo consumer từ `ConsumerFactory`, subscribe topic, gọi `poll()` và chuyển record cho method listener.
+Spring Kafka detects the annotation and creates a listener container. The container creates a consumer from `ConsumerFactory`, subscribes to the topic, calls `poll()`, and passes records to the listener method.
 
-Trong ứng dụng Spring Boot đã dùng Kafka auto-configuration, thông thường không cần tự tạo `KafkaConsumer` hoặc viết vòng lặp poll. Nếu tự tạo consumer song song với listener container, cần xác định rõ quyền sở hữu partition và group để tránh hai cơ chế đọc dữ liệu không mong muốn.
+In a Spring Boot application using Kafka auto-configuration, you normally do not need to create `KafkaConsumer` yourself or write a poll loop. If you create a manual consumer alongside a listener container, clearly define partition and group ownership to prevent two mechanisms from reading data unexpectedly.
 
-Với ứng dụng Spring Framework không dùng Boot, cần bật cơ chế xử lý annotation bằng `@EnableKafka` và tự cấu hình listener container factory. Trong ứng dụng Spring Boot dùng Kafka auto-configuration mặc định, hạ tầng annotation-driven thường đã được cấu hình; chỉ thêm `@EnableKafka` khi ứng dụng chủ động thay đổi hoặc loại bỏ phần auto-configuration tương ứng và hiểu rõ bean nào cần được tạo.
+In Spring Framework applications not using Boot, you need to enable annotation processing with `@EnableKafka` and configure a listener container factory manually. In a Spring Boot application using default Kafka auto-configuration, annotation-driven infrastructure is typically already configured; only add `@EnableKafka` when the application intentionally replaces or excludes the corresponding auto-configuration and clearly understands which beans must be created.
 
-### 5.2. Nhận key, metadata và payload
+### 5.2. Receiving Key, Metadata, and Payload
 
-Có thể nhận thêm key, partition, offset hoặc toàn bộ record:
+You can also receive the key, partition, offset, or the entire record:
 
 ```java
 @KafkaListener(topics = "orders", groupId = "order-audit")
@@ -274,19 +274,19 @@ public void onOrderEvent(
 }
 ```
 
-Tên header constant và kiểu dữ liệu cụ thể phụ thuộc version Spring Kafka. Nếu cần tất cả metadata hoặc thao tác theo record, có thể nhận `ConsumerRecord<K, V>` trực tiếp.
+Specific header constant names and data types depend on the Spring Kafka version. If you need all metadata or record-level operations, you can accept `ConsumerRecord<K, V>` directly.
 
-### 5.3. Chọn group ID
+### 5.3. Choosing a Group ID
 
-`groupId` trên `@KafkaListener` có thể chỉ định group cho listener. Nếu bỏ qua, listener có thể dùng `spring.kafka.consumer.group-id` đã cấu hình. Cần hiểu rõ:
+`groupId` on `@KafkaListener` can specify the group for the listener. If omitted, the listener can use the configured `spring.kafka.consumer.group-id`. Keep in mind:
 
-- Các instance của cùng một pipeline dùng cùng group ID để chia partition.
-- Các ứng dụng cần nhận toàn bộ event độc lập dùng group ID khác nhau.
-- Không tạo group ID ngẫu nhiên cho mỗi instance nếu mục tiêu là scale out cùng một pipeline.
+- Instances of the same pipeline use the same group ID to share partitions.
+- Applications that need to receive all events independently use different group IDs.
+- Do not generate a random group ID per instance if the goal is to scale out the same pipeline.
 
 ### 5.4. Concurrency
 
-Có thể cấu hình concurrency để một listener container chạy nhiều consumer thread:
+You can configure concurrency so a listener container runs multiple consumer threads:
 
 ```java
 @KafkaListener(
@@ -299,80 +299,80 @@ public void onOrderEvent(String payload) {
 }
 ```
 
-Concurrency tạo nhiều consumer member trong cùng group theo cấu hình container. Số partition giới hạn mức song song hữu ích; nếu topic có hai partition mà concurrency là năm, một số consumer có thể không nhận partition.
+Concurrency creates multiple consumer members in the same group according to container configuration. The partition count bounds useful parallelism; if a topic has two partitions and concurrency is five, some consumers may not receive any partitions.
 
-Concurrency có thể cấu hình tại annotation hoặc listener container factory. Nên chọn một nơi làm nguồn cấu hình chính để tránh khác biệt giữa code và môi trường.
+Concurrency can be configured on the annotation or the listener container factory. Choose one place as the primary configuration source to avoid discrepancies between code and environment.
 
-## 6. Spring Boot auto-configuration hoạt động ra sao?
+## 6. How Does Spring Boot Auto-Configuration Work?
 
-### 6.1. Dựa trên classpath và điều kiện
+### 6.1. Classpath and Condition Based
 
-Spring Boot auto-configuration là tập cấu hình có điều kiện. Khi dependency Spring Kafka có mặt, Boot có thể đăng ký các bean cần thiết nếu ứng dụng chưa cung cấp bean thay thế phù hợp.
+Spring Boot auto-configuration is a set of conditional configurations. When the Spring Kafka dependency is present, Boot can register the required beans if the application has not already provided suitable replacements.
 
-Ví dụ khái quát:
+Conceptual overview:
 
 ```text
-spring-kafka có trong classpath?
+Is spring-kafka on the classpath?
        |
-       +-- Không --> Không cấu hình Kafka integration
+       +-- No --> Do not configure Kafka integration
        |
-       +-- Có
+       +-- Yes
             |
             v
-KafkaProperties được bind
+KafkaProperties is bound
             |
             v
-Ứng dụng đã khai báo ProducerFactory/ConsumerFactory/KafkaTemplate?
+Has the application declared ProducerFactory/ConsumerFactory/KafkaTemplate?
             |
-            +-- Chưa --> Boot tạo bean mặc định phù hợp
+            +-- Not yet --> Boot creates appropriate default beans
             |
-            +-- Rồi --> Auto-configuration lùi lại theo điều kiện bean
+            +-- Already --> Auto-configuration backs off per bean conditions
             |
             v
-Listener factory và các thành phần còn thiếu được cấu hình
+Listener factory and remaining components are configured
 ```
 
-Đây là mô hình khái niệm; điều kiện chính xác và tên bean có thể thay đổi theo version Spring Boot. Khi cần biết bean nào được tạo, dùng condition evaluation report hoặc xem ApplicationContext thay vì đoán theo một bài hướng dẫn của version khác.
+This is a conceptual model; exact conditions and bean names may vary by Spring Boot version. When you need to know which beans are created, use the condition evaluation report or inspect the ApplicationContext rather than guessing from a tutorial for a different version.
 
-### 6.2. Bean do ứng dụng khai báo có thể làm Boot back off
+### 6.2. Application-Declared Beans Can Cause Boot to Back Off
 
-Nếu ứng dụng khai báo bean tùy chỉnh cho một thành phần, auto-configuration có thể không tạo bean mặc định tương ứng nữa. Cơ chế này thường được gọi là back-off.
+If the application declares a custom bean for a component, auto-configuration may stop creating the corresponding default bean. This mechanism is commonly called back-off.
 
-Ví dụ, khi cần một producer factory có serializer hoặc property riêng, ứng dụng có thể khai báo `ProducerFactory` tùy chỉnh. Nhưng nếu bean đó thay thế factory mặc định, các cấu hình Boot mà ứng dụng mong đợi có thể không còn được áp dụng tự động.
+For example, when a producer factory needs custom serializers or properties, the application can declare a custom `ProducerFactory`. However, if that bean replaces the default factory, Boot properties the application expects may no longer be applied automatically.
 
-Vì vậy:
+Therefore:
 
-- Chỉ override bean cần tùy biến.
-- Giữ các cấu hình chung trong `spring.kafka` nếu chúng vẫn phù hợp.
-- Khi tạo factory thủ công, chủ động giữ lại các thuộc tính cần thiết như bootstrap servers, serializer, security, retry và timeout.
-- Kiểm tra bean thực tế sau khi context khởi tạo.
+- Only override the beans that need customization.
+- Keep common configuration in `spring.kafka` if it remains appropriate.
+- When creating a factory manually, actively preserve required properties such as bootstrap servers, serializers, security, retries, and timeouts.
+- Verify the actual beans after context initialization.
 
-### 6.3. Tránh khai báo trùng bean
+### 6.3. Avoiding Duplicate Bean Declarations
 
-Một lỗi thường gặp là vừa dùng Boot auto-configuration, vừa khai báo một `KafkaTemplate` hoặc listener factory khác nhưng không biết bean nào được inject. Có thể dẫn đến:
+A common mistake is using Boot auto-configuration while also declaring another `KafkaTemplate` or listener factory without knowing which bean gets injected. This can lead to:
 
-- `NoSuchBeanDefinitionException` nếu bean cần thiết không được tạo.
-- `NoUniqueBeanDefinitionException` nếu có nhiều bean cùng type mà injection không phân biệt.
-- Listener dùng nhầm factory hoặc consumer group.
-- Producer dùng serializer khác với payload thực tế.
+- `NoSuchBeanDefinitionException` if a required bean is not created.
+- `NoUniqueBeanDefinitionException` if multiple beans of the same type exist and injection does not distinguish them.
+- Listeners using the wrong factory or consumer group.
+- Producers using a serializer different from the actual payload.
 
-Khi có nhiều factory/template, đặt tên bean rõ ràng và chỉ định bằng `@Qualifier` hoặc `containerFactory`.
+When there are multiple factories/templates, name beans clearly and specify them using `@Qualifier` or `containerFactory`.
 
-## 7. Tùy biến `ConcurrentKafkaListenerContainerFactory`
+## 7. Customizing `ConcurrentKafkaListenerContainerFactory`
 
-### 7.1. Khi nào cần factory riêng?
+### 7.1. When Is a Separate Factory Needed?
 
-Factory riêng hữu ích khi listener có yêu cầu khác nhau, ví dụ:
+A separate factory is useful when listeners have different requirements, for example:
 
-- Một nhóm listener xử lý String, nhóm khác xử lý JSON object.
-- Concurrency khác nhau theo workload.
-- Ack mode hoặc error handler khác nhau.
-- Một listener dùng transaction trong khi listener khác không dùng.
-- Một nhóm cần retry/DLT riêng.
+- One group of listeners handles `String`, while another handles JSON objects.
+- Different concurrency by workload.
+- Different ack modes or error handlers.
+- One listener uses transactions while another does not.
+- One group needs separate retry/DLT handling.
 
-Nếu mọi listener dùng cùng cấu hình, factory mặc định thường đủ và ít code hơn.
+If all listeners share the same configuration, the default factory is usually sufficient and requires less code.
 
-### 7.2. Ví dụ khai báo factory tùy chỉnh
+### 7.2. Example of Declaring a Custom Factory
 
 ```java
 @Configuration
@@ -391,7 +391,7 @@ public class KafkaListenerConfiguration {
 }
 ```
 
-Listener sử dụng factory này:
+Listener using this factory:
 
 ```java
 @KafkaListener(
@@ -404,24 +404,24 @@ public void onAuditEvent(String payload) {
 }
 ```
 
-Ví dụ dùng `ConsumerFactory` được Boot cung cấp, chỉ tạo listener factory riêng. Nếu muốn deserializer khác, hãy tạo `ConsumerFactory` riêng với cấu hình tương ứng và inject vào factory này. Tránh đổi deserializer dùng chung nếu listener khác vẫn cần kiểu cũ.
+This example uses the `ConsumerFactory` provided by Boot and only creates a separate listener factory. If you want a different deserializer, create a dedicated `ConsumerFactory` with the corresponding configuration and inject it into this factory. Avoid changing a shared deserializer if other listeners still need the old type.
 
-### 7.3. Ack mode và offset commit
+### 7.3. Ack Mode and Offset Commit
 
-Listener container có các chế độ acknowledgment/commit. Cấu hình cụ thể cần khớp semantics xử lý:
+Listener containers have acknowledgment/commit modes. The specific configuration must match processing semantics:
 
-- Record listener thường xử lý từng record, container quyết định commit theo ack mode.
-- Batch listener nhận một batch và cần xác định khi nào toàn batch đã xử lý thành công.
-- Manual acknowledgment cho phép listener xác nhận sau khi hoàn tất side effect, nhưng phải tuân thủ quy tắc commit và thứ tự xử lý.
-- Khi dùng Kafka transaction, cần cấu hình transaction manager/factory phù hợp thay vì tự commit offset độc lập.
+- Record listeners typically process one record at a time, and the container decides commits based on the ack mode.
+- Batch listeners receive a batch and must determine when the entire batch has succeeded.
+- Manual acknowledgment lets the listener confirm after completing side effects, but must follow commit rules and processing order.
+- When using Kafka transactions, configure an appropriate transaction manager/factory instead of committing offsets independently.
 
-Không chọn manual ack chỉ vì muốn “chắc chắn”. Nếu ack trước side effect, vẫn có nguy cơ mất xử lý; nếu ack sau side effect, vẫn có thể duplicate khi crash trước commit. Cần kết hợp idempotency nếu side effect nằm ngoài Kafka.
+Do not pick manual ack just to feel "safe." If you ack before the side effect, there is still a risk of lost processing; if you ack after the side effect, duplicates can still occur on a crash before commit. Combine with idempotency if side effects lie outside Kafka.
 
-## 8. Cấu hình theo môi trường
+## 8. Environment-Based Configuration
 
-### 8.1. Profile cho local và production
+### 8.1. Profiles for Local and Production
 
-Có thể tách cấu hình bằng Spring profile:
+Configuration can be separated using Spring profiles:
 
 `application-local.yml`:
 
@@ -446,30 +446,30 @@ spring:
       enable-auto-commit: false
 ```
 
-Kích hoạt profile bằng `spring.profiles.active` hoặc biến môi trường phù hợp. Tránh commit credentials hoặc truststore password vào source control.
+Activate the profile via `spring.profiles.active` or the appropriate environment variable. Avoid committing credentials or truststore passwords to source control.
 
-### 8.2. Externalized configuration
+### 8.2. Externalized Configuration
 
-Spring Boot có thể lấy cấu hình từ YAML, properties, environment variables, command-line arguments và config server. Điều này cho phép dùng cùng artifact ứng dụng ở nhiều môi trường nhưng thay đổi broker, group ID, security và tuning theo môi trường.
+Spring Boot can load configuration from YAML, properties, environment variables, command-line arguments, and config servers. This allows using the same application artifact across environments while varying brokers, group IDs, security, and tuning per environment.
 
-Ví dụ biến môi trường:
+Example environment variables:
 
 ```text
 SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:9092
 SPRING_KAFKA_CONSUMER_GROUP_ID=order-service
 ```
 
-Quy tắc ánh xạ tên biến môi trường theo relaxed binding của Spring Boot. Kiểm tra cấu hình đã bind nếu tên property có dấu gạch hoặc cấu trúc map phức tạp.
+Environment variable mapping rules follow Spring Boot relaxed binding. Verify bound configuration if property names contain hyphens or complex map structures.
 
 ### 8.3. Security
 
-Với cluster yêu cầu SASL/TLS, cấu hình client properties theo cơ chế bảo mật của cluster. Có thể dùng namespace `spring.kafka.properties` hoặc properties riêng cho producer/consumer/admin tùy nhu cầu và version Boot.
+For clusters requiring SASL/TLS, configure client properties according to the cluster's security mechanism. You can use the `spring.kafka.properties` namespace or dedicated producer/consumer/admin properties depending on needs and Boot version.
 
-Không ghi username, password, private key hoặc truststore secret trực tiếp trong YAML được commit. Dùng secret manager, environment injection hoặc cơ chế quản lý secret của nền tảng triển khai.
+Do not put usernames, passwords, private keys, or truststore secrets directly in committed YAML. Use a secret manager, environment injection, or the deployment platform's secret management mechanism.
 
-## 9. Tạo topic bằng Spring Kafka
+## 9. Creating Topics with Spring Kafka
 
-Spring Kafka cung cấp `KafkaAdmin` và kiểu `NewTopic` để khai báo topic như một bean:
+Spring Kafka provides `KafkaAdmin` and the `NewTopic` type to declare topics as beans:
 
 ```java
 @Configuration
@@ -485,51 +485,51 @@ public class TopicConfiguration {
 }
 ```
 
-Khi admin integration được cấu hình và có quyền quản trị phù hợp, Spring Kafka có thể yêu cầu broker tạo topic khi ứng dụng khởi động. Cần lưu ý:
+When admin integration is configured with sufficient administrative permissions, Spring Kafka can request the broker to create topics at application startup. Keep in mind:
 
-- Broker phải có đủ broker phù hợp cho replication factor.
-- Ứng dụng cần quyền tạo topic nếu cluster bật ACL.
-- Topic đã tồn tại không tự động được giảm partition hoặc thay đổi mọi cấu hình chỉ vì bean `NewTopic` khác.
-- Tạo topic khi khởi động cần được quản lý cẩn thận trong production, nhất là khi nhiều service cùng khởi động.
-- Việc tạo topic tự động của broker là cơ chế khác với khai báo `NewTopic` qua Spring Kafka.
+- The cluster must have enough suitable brokers for the replication factor.
+- The application needs topic creation permissions if ACLs are enabled on the cluster.
+- Existing topics do not automatically reduce partitions or change all settings just because a `NewTopic` bean differs.
+- Startup topic creation must be managed carefully in production, especially when multiple services start simultaneously.
+- Broker auto topic creation is a different mechanism from declaring `NewTopic` via Spring Kafka.
 
-Với hạ tầng production, topic có thể được quản lý bởi quy trình platform/IaC thay vì để từng ứng dụng tự tạo.
+In production infrastructure, topics may be managed by platform/IaC workflows rather than having each application create them.
 
-## 10. Spring Kafka và xử lý lỗi
+## 10. Spring Kafka and Error Handling
 
-Spring Kafka bổ sung cơ chế xử lý lỗi cho listener, ví dụ error handler, retry, backoff và dead-letter recoverer. Tuy nhiên, auto-configuration không tự biết chính sách nghiệp vụ của từng event.
+Spring Kafka adds error-handling mechanisms for listeners, such as error handlers, retries, backoff, and dead-letter recoverers. However, auto-configuration does not automatically know the business policy for each event.
 
-Khi listener ném exception, cần xác định:
+When a listener throws an exception, determine:
 
-- Đây là lỗi tạm thời như database/network unavailable hay lỗi dữ liệu không thể xử lý?
-- Có nên retry tại chỗ với backoff không?
-- Retry có làm block partition và tăng lag không?
-- Sau số lần thử, record được đưa vào DLT hay dừng container?
-- Offset chỉ được commit sau khi record thành công hoặc được recovery theo policy nào?
-- Side effect có idempotent khi record được giao lại không?
+- Is this a transient error like database/network unavailability, or unprocessable data?
+- Should it be retried in place with backoff?
+- Will retries block the partition and increase lag?
+- After the retry limit, is the record sent to a DLT or does the container stop?
+- Should offsets only be committed after a record succeeds or is recovered under a defined policy?
+- Are side effects idempotent if the record is redelivered?
 
-Ví dụ, một lỗi database tạm thời có thể retry hữu hạn. Một payload sai schema thường không nên retry vô hạn; nên đưa vào DLT kèm metadata nguồn để điều tra. Cấu hình error handler và DLT nên được thiết kế ở bài chuyên sâu, không bật một retry policy chung cho mọi listener.
+For example, a transient database error can be retried a bounded number of times. A malformed schema payload generally should not be retried indefinitely; it should go to a DLT with source metadata for investigation. Error handler and DLT configuration should be designed in a dedicated lesson rather than enabling a single generic retry policy for every listener.
 
-## 11. Quan sát cấu hình auto-configuration
+## 11. Inspecting Auto-Configuration
 
-Khi ứng dụng không tạo bean hoặc listener không chạy như dự kiến, kiểm tra theo thứ tự:
+When the application fails to create beans or listeners do not run as expected, check in order:
 
-1. Dependency `spring-kafka` có trong runtime classpath không?
-2. Spring Boot version và Spring Kafka version có tương thích không?
-3. `spring.kafka.bootstrap-servers` đã bind đúng chưa?
-4. Producer/consumer serializer và deserializer có đúng với payload không?
-5. Có bean tùy chỉnh nào làm auto-configuration back off không?
-6. Có nhiều `KafkaTemplate`, `ProducerFactory` hoặc listener factory gây ambiguity không?
-7. `@KafkaListener` có được scan trong Spring component scan không?
-8. Listener đang dùng đúng topic, group ID và container factory không?
-9. Broker có truy cập được, đúng listener và security protocol không?
-10. Consumer có assignment, poll và quyền ACL phù hợp không?
+1. Is the `spring-kafka` dependency on the runtime classpath?
+2. Are the Spring Boot version and Spring Kafka version compatible?
+3. Did `spring.kafka.bootstrap-servers` bind properly?
+4. Do producer/consumer serializers and deserializers match the payload?
+5. Is any custom bean causing auto-configuration to back off?
+6. Are multiple `KafkaTemplate`, `ProducerFactory`, or listener factory beans causing ambiguity?
+7. Is `@KafkaListener` included in Spring component scanning?
+8. Is the listener using the right topic, group ID, and container factory?
+9. Is the broker reachable with the right listener and security protocol?
+10. Does the consumer have assignments, polls, and appropriate ACL permissions?
 
-Có thể bật debug log cho auto-configuration hoặc dùng condition evaluation report của Spring Boot để biết cấu hình nào được áp dụng và điều kiện nào không thỏa. Không nên bật log nhạy cảm trong production lâu dài.
+You can enable debug logging for auto-configuration or use Spring Boot's condition evaluation report to see which configurations applied and which conditions were not met. Do not leave sensitive logging enabled long-term in production.
 
-## 12. Ví dụ ứng dụng Spring Boot tối thiểu
+## 12. Minimal Spring Boot Application Example
 
-Một cấu trúc package đơn giản:
+A simple package structure:
 
 ```text
 com.example.orders
@@ -582,77 +582,77 @@ public class OrderListener {
 }
 ```
 
-Với Spring Kafka version có API `CompletableFuture`, publisher có thể trả future để caller quyết định cách quan sát kết quả. Nếu version dự án dùng kiểu kết quả khác, điều chỉnh signature theo API thực tế.
+With Spring Kafka versions whose API returns `CompletableFuture`, the publisher can return the future so the caller decides how to observe the outcome. If your project version uses another result type, adjust the signature to match the actual API.
 
-Ứng dụng tối thiểu này dùng Boot auto-configuration để cung cấp template và listener infrastructure. Chưa bao gồm schema, retry/DLT, transaction hoặc database idempotency; các thành phần đó cần bổ sung theo yêu cầu nghiệp vụ.
+This minimal application uses Boot auto-configuration to provide the template and listener infrastructure. It does not yet include schemas, retry/DLT, transactions, or database idempotency; those components must be added according to business requirements.
 
-## 13. Spring Boot auto-configuration và cấu hình thủ công
+## 13. Spring Boot Auto-Configuration vs. Manual Configuration
 
-| Tiêu chí | Dùng auto-configuration | Tự khai báo bean |
+| Criterion | Using auto-configuration | Declaring beans manually |
 |---|---|---|
-| Khởi đầu dự án | Ít code, dùng `spring.kafka` | Nhiều cấu hình hơn |
-| Cấu hình chung | YAML/environment | Java config hoặc properties tự xây dựng |
-| Nhiều producer/consumer khác nhau | Cần thêm bean/factory riêng khi cấu hình khác biệt | Kiểm soát rõ từng factory |
-| Tùy biến listener | Dùng factory mặc định rồi bổ sung khi cần | Toàn quyền cấu hình container factory |
-| Nguy cơ | Không hiểu back-off/bean mặc định | Trùng bean, thiếu property hoặc bỏ sót cấu hình bảo mật |
-| Phù hợp | Ứng dụng phổ biến, một cấu hình Kafka chính | Nhiều cluster, nhiều format, listener có semantics khác nhau |
+| Starting a project | Less code, uses `spring.kafka` | More configuration |
+| Common settings | YAML/environment | Java config or custom properties |
+| Multiple distinct producers/consumers | Needs additional dedicated beans/factories when configs differ | Explicit control over each factory |
+| Customizing listeners | Uses default factory and supplements when needed | Full control over container factory |
+| Risk | Not understanding back-off/default beans | Duplicate beans, missing properties, or omitted security config |
+| Best suited for | Typical applications with one main Kafka configuration | Multiple clusters, multiple formats, listeners with different semantics |
 
-Nên bắt đầu bằng auto-configuration. Khi có yêu cầu thực sự khác biệt, mở rộng từng thành phần cụ thể và giữ cấu hình còn lại ở một nguồn rõ ràng.
+Start with auto-configuration. When genuinely distinct requirements arise, extend specific components while keeping the remaining configuration in one clear source.
 
-## 14. Các lỗi và anti-pattern thường gặp
+## 14. Common Mistakes and Anti-Patterns
 
-| Lỗi/anti-pattern | Nguyên nhân | Cách xử lý |
+| Mistake/Anti-pattern | Cause | Resolution |
 |---|---|---|
-| Nghĩ Spring Boot tự tạo Kafka broker | Auto-configuration chỉ tạo client-side bean | Chạy/provision Kafka cluster riêng và cấu hình bootstrap servers |
-| Thêm dependency nhưng không cấu hình broker | Client không biết bootstrap endpoint | Khai báo `spring.kafka.bootstrap-servers` |
-| Producer và consumer dùng serializer/deserializer không khớp | Hai phía diễn giải bytes khác nhau | Thống nhất key/value format và cấu hình tương ứng |
-| Tự tạo `KafkaConsumer` trong service dùng `@KafkaListener` | Có hai cơ chế sở hữu consumer và assignment | Dùng listener container hoặc quản lý manual consumer riêng có chủ đích |
-| Tạo `KafkaTemplate` tùy chỉnh không rõ bean mặc định | Auto-configuration back off hoặc injection ambiguity | Đặt tên/qualifier và kiểm tra condition report |
-| Nhiều listener dùng chung factory dù cần ack/error policy khác | Cấu hình dùng chung không đáp ứng semantics | Tạo factory riêng cho nhóm listener cần khác biệt |
-| Dùng `group.id` khác nhau trên từng instance | Mỗi instance thành group độc lập, đọc trùng dữ liệu | Dùng group ID ổn định cho cùng pipeline |
-| Coi `KafkaTemplate.send()` trả về là broker đã ghi | Gửi là bất đồng bộ | Quan sát future/callback và xử lý failure |
-| Bật auto commit nhưng xử lý side effect lâu | Offset có thể commit trước khi business logic hoàn tất | Thiết kế ack/commit theo semantics và idempotency |
-| Tạo topic ở mọi ứng dụng mà không có ownership | Khó quản lý partition, replication và config | Quản lý topic bằng platform/IaC hoặc quy trình rõ ràng |
-| Commit secret vào `application.yml` | Lộ credentials | Dùng secret manager hoặc environment injection |
-| Copy cấu hình từ version Boot khác | Property/API có thể đổi theo version | Đối chiếu documentation của version dự án |
+| Thinking Spring Boot creates a Kafka broker automatically | Auto-configuration only creates client-side beans | Run/provision a separate Kafka cluster and configure bootstrap servers |
+| Adding the dependency without configuring the broker | The client does not know the bootstrap endpoint | Declare `spring.kafka.bootstrap-servers` |
+| Producer and consumer use mismatched serializer/deserializer | Both sides interpret bytes differently | Align key/value formats and configure accordingly |
+| Creating `KafkaConsumer` manually in a service using `@KafkaListener` | Two mechanisms own consumers and assignments | Use listener containers or intentionally manage manual consumers separately |
+| Creating a custom `KafkaTemplate` without understanding default beans | Auto-configuration back-off or injection ambiguity | Use clear names/qualifiers and check the condition report |
+| Multiple listeners sharing a factory despite needing different ack/error policies | Shared config cannot satisfy different semantics | Create dedicated factories for listener groups that differ |
+| Using different `group.id` values per instance | Each instance becomes an independent group, reading duplicate data | Use a stable group ID for the same pipeline |
+| Treating `KafkaTemplate.send()` returning as broker persistence | Sending is asynchronous | Observe the future/callback and handle failures |
+| Enabling auto-commit with long-running side effects | Offsets may commit before business logic completes | Design ack/commit around semantics and idempotency |
+| Creating topics in every application without ownership | Hard to manage partitions, replication, and configs | Manage topics via platform/IaC or a clear workflow |
+| Committing secrets into `application.yml` | Exposes credentials | Use a secret manager or environment injection |
+| Copying configs from another Boot version | Properties/APIs may change across versions | Cross-check documentation for your project's version |
 
-## 15. Checklist triển khai Spring Kafka
+## 15. Spring Kafka Deployment Checklist
 
-Trước khi chạy ứng dụng, xác nhận:
+Before running the application, verify:
 
-- Dependency `spring-kafka` tương thích với Spring Boot version.
-- `bootstrap-servers` trỏ đến broker có thể truy cập từ runtime environment.
-- Producer serializer và consumer deserializer khớp format topic.
-- `group.id` phản ánh đúng subscription logic và ổn định qua restart.
-- `auto-offset-reset` được chọn theo yêu cầu dữ liệu.
-- Chính sách auto/manual commit phù hợp với side effect.
-- `KafkaTemplate` được inject từ bean đúng.
-- `@KafkaListener` được scan và dùng đúng topic/group/container factory.
-- Concurrency không vượt mức song song hữu ích của partition.
-- Bean tùy chỉnh không vô tình làm mất cấu hình Boot cần thiết.
-- Nhiều factory/template được đặt tên và qualifier rõ ràng.
-- Security credentials được quản lý ngoài source control.
-- Retry, DLT, transaction và idempotency được thiết kế theo nghiệp vụ.
-- Có log/metric cho publish failure, listener error, lag và rebalance.
-- Topic được quản lý bởi owner/quy trình có trách nhiệm rõ ràng.
+- The `spring-kafka` dependency is compatible with the Spring Boot version.
+- `bootstrap-servers` points to brokers reachable from the runtime environment.
+- Producer serializers and consumer deserializers match the topic format.
+- `group.id` accurately reflects the subscription logic and stays stable across restarts.
+- `auto-offset-reset` is chosen according to data requirements.
+- Auto/manual commit policy aligns with side effects.
+- `KafkaTemplate` is injected from the intended bean.
+- `@KafkaListener` is scanned and uses the right topic/group/container factory.
+- Concurrency does not exceed useful partition parallelism.
+- Custom beans do not inadvertently disable required Boot configurations.
+- Multiple factories/templates have clear bean names and qualifiers.
+- Security credentials are managed outside source control.
+- Retry, DLT, transactions, and idempotency are designed per business needs.
+- Logs/metrics cover publish failures, listener errors, lag, and rebalances.
+- Topics are managed by an owner/process with clear responsibility.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Apache Kafka Java client, Spring for Apache Kafka và Spring Boot khác nhau ở vai trò nào?
-2. `KafkaTemplate` dùng `ProducerFactory` để làm gì?
-3. `ConsumerFactory` khác listener container factory như thế nào?
-4. Spring Boot auto-configuration dựa vào những điều kiện nào để tạo bean Kafka?
-5. Vì sao khai báo một bean tùy chỉnh có thể khiến Boot back off?
-6. `spring.kafka.bootstrap-servers` có làm broker tự khởi động không?
-7. `@KafkaListener` được thực thi bởi thành phần nào?
-8. Khi nào cần một `ConcurrentKafkaListenerContainerFactory` riêng?
-9. Concurrency của listener có thể vượt số partition hữu ích không?
-10. Vì sao cần theo dõi kết quả bất đồng bộ của `KafkaTemplate.send()`?
-11. `group.id` mặc định và `groupId` trên annotation liên quan với nhau thế nào?
-12. Spring `NewTopic` và broker auto topic creation khác nhau ở đâu?
-13. Cần kiểm tra những gì khi listener không nhận record dù ứng dụng đã khởi động?
-14. Khi nào nên giữ auto-configuration và khi nào nên tự khai báo factory?
+1. How do the roles of Apache Kafka Java client, Spring for Apache Kafka, and Spring Boot differ?
+2. What does `KafkaTemplate` use `ProducerFactory` for?
+3. How does `ConsumerFactory` differ from a listener container factory?
+4. What conditions does Spring Boot auto-configuration rely on to create Kafka beans?
+5. Why can declaring a custom bean cause Boot to back off?
+6. Does `spring.kafka.bootstrap-servers` start the broker automatically?
+7. Which component executes `@KafkaListener`?
+8. When is a separate `ConcurrentKafkaListenerContainerFactory` needed?
+9. Can listener concurrency exceed the number of useful partitions?
+10. Why should you observe the asynchronous result of `KafkaTemplate.send()`?
+11. How do the default `group.id` and `groupId` on the annotation relate?
+12. How do Spring `NewTopic` and broker auto topic creation differ?
+13. What should you check when a listener receives no records even though the application started?
+14. When should you keep auto-configuration versus declaring factories manually?
 
-## Kết luận
+## Conclusion
 
-Spring for Apache Kafka cung cấp các abstraction như `KafkaTemplate`, producer/consumer factory và listener container để tích hợp Kafka vào ứng dụng Spring. Spring Boot auto-configuration bind `spring.kafka` và tạo các bean mặc định khi dependency cùng điều kiện phù hợp, giúp ứng dụng khởi đầu nhanh mà không phải tự dựng toàn bộ infrastructure. Khi cần nhiều cấu hình hoặc semantics khác nhau, có thể khai báo bean riêng; cần hiểu cơ chế back-off và quản lý bean rõ ràng. Nắm được ranh giới giữa Kafka client, Spring Kafka và Boot giúp cấu hình ứng dụng dễ kiểm soát, dễ quan sát và phù hợp với từng môi trường triển khai.
+Spring for Apache Kafka provides abstractions such as `KafkaTemplate`, producer/consumer factories, and listener containers to integrate Kafka into Spring applications. Spring Boot auto-configuration binds `spring.kafka` and creates default beans when dependencies and conditions match, helping applications start quickly without building all infrastructure manually. When different configurations or semantics are needed, you can declare custom beans; understand the back-off mechanism and manage beans clearly. Grasping the boundaries between the Kafka client, Spring Kafka, and Boot makes application configuration controllable, observable, and suited to each deployment environment.

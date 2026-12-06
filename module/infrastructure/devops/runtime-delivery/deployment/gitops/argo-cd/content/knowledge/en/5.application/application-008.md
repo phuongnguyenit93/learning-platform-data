@@ -1,94 +1,94 @@
-# Đọc status, conditions và operationState khi vận hành
+# Reading status, conditions, and operationState in Operations
 
-Khi một Application có vấn đề, thông tin cần đọc không chỉ là Synced hoặc Healthy. `status` chứa kết quả quan sát, `conditions` mô tả những điều kiện lỗi/cảnh báo đang được ghi nhận, còn `operationState` cho biết thao tác đồng bộ đang hoặc đã diễn ra thế nào.
+When an Application has an issue, the information to check is not just `Synced` or `Healthy`. `status` holds observed results, `conditions` describes active error/warning conditions being recorded, and `operationState` shows how a sync operation is progressing or completed.
 
-Đọc kết hợp các phần này giúp phân biệt lỗi lấy nguồn, khác biệt cấu hình, lỗi apply, công việc đang chờ và lỗi runtime. Mỗi phần trả lời một câu hỏi riêng; không nên dùng một nhãn trạng thái làm đại diện cho toàn bộ dịch vụ.
+Reading these sections together distinguishes source fetch errors, configuration differences, apply errors, pending work, and runtime failures. Each section answers a distinct question; never use a single status badge to represent an entire service.
 
-Bài học thuộc chương **Application**. Sau bài học, bạn có thể:
+This lesson belongs to the **Application** chapter. After this lesson, you will be able to:
 
-- Đọc cấu trúc status của Application theo mục đích.
-- Phân biệt trạng thái so sánh, health và kết quả operation.
-- Dùng conditions để chọn nhánh điều tra.
-- Đối chiếu revision và thời gian để tránh đọc nhầm một thao tác cũ.
-- Lấy một snapshot bằng CLI/JSON và đi tới tài nguyên lỗi.
-- Xác định điều kiện hoàn tất vận hành mà không chỉnh tay status.
+- Read the Application `status` structure by purpose.
+- Distinguish comparison status, health, and operation outcomes.
+- Use `conditions` to choose the right investigation branch.
+- Cross-check revisions and timestamps to avoid misreading a stale operation.
+- Capture a snapshot via CLI/JSON and drill down to the failing resource.
+- Define operational completion criteria without manually patching `status`.
 
-## 1. Bốn câu hỏi nên trả lời đầu tiên
+## 1. Four Questions to Answer First
 
-| Câu hỏi | Dữ liệu bắt đầu đọc |
+| Question | Data to inspect first |
 |---|---|
-| Cluster có khớp đầu vào mong muốn không? | `status.sync` |
-| Tài nguyên đang hoạt động ra sao? | `status.health` và dữ liệu tài nguyên |
-| Có điều kiện lỗi hoặc cảnh báo gì? | `status.conditions` |
-| Thao tác đồng bộ đã diễn ra thế nào? | `status.operationState` |
+| Does the cluster match desired inputs? | `status.sync` |
+| How are the resources performing? | `status.health` and resource data |
+| Are there active errors or warnings? | `status.conditions` |
+| How did the sync operation proceed? | `status.operationState` |
 
-Luôn đọc cùng thông tin định danh:
+Always read alongside identifying context:
 
-- Instance Argo CD.
-- Tên và namespace Application.
+- Argo CD instance.
+- Application name and namespace.
 - Project.
-- Repository/path hoặc các nguồn.
-- Cluster và namespace workload.
-- Revision mong đợi của lần phát hành.
+- Repository/path or sources.
+- Workload cluster and namespace.
+- Expected revision of the release.
 
-Nếu thiếu ngữ cảnh này, có thể điều tra rất kỹ một Application hoặc một lần sync không liên quan.
+Without this context, you can easily spend deep effort investigating the wrong Application or an unrelated sync run.
 
-### Bản đồ khái niệm
+### Conceptual Map
 
 ~~~mermaid
 flowchart TD
-    Source["Nguồn và tham số có hiệu lực"]
-    Live["Trạng thái Kubernetes"]
-    Compare["So sánh"]
+    Source["Effective source and parameters"]
+    Live["Kubernetes live state"]
+    Compare["Comparison"]
     Sync["status.sync"]
-    Health["status.health và resource health"]
+    Health["status.health and resource health"]
     Conditions["status.conditions"]
-    Operation["Thực hiện thao tác"]
+    Operation["Operation execution"]
     OpState["status.operationState"]
     Source --> Compare
     Live --> Compare
     Compare --> Sync
     Live --> Health
-    Compare -->|"lỗi hoặc cảnh báo liên quan"| Conditions
+    Compare -->|"related errors or warnings"| Conditions
     Operation --> OpState
-    Operation -->|"kết quả tài nguyên"| Live
-    Operation -->|"điều kiện liên quan"| Conditions
+    Operation -->|"resource outcomes"| Live
+    Operation -->|"related conditions"| Conditions
 ~~~
 
-Sơ đồ cho thấy các phần cùng phản ánh một hệ thống đang thay đổi. Chúng không phải các bản sao của một trạng thái duy nhất.
+The diagram shows how these sections reflect different aspects of a changing system. They are not redundant copies of one single state.
 
-## 2. Cấu trúc status cần biết
+## 2. Key `status` Structure to Know
 
-Các nhóm thường dùng:
+Common groups:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `sync` | Kết quả so sánh cùng nguồn/revision liên quan |
-| `health` | Đánh giá health tổng quan |
-| `resources` | Thông tin các tài nguyên do Application quản lý |
-| `conditions` | Điều kiện hiện được quan sát, thường là lỗi/cảnh báo |
-| `operationState` | Trạng thái của operation đang hoặc gần nhất được ghi nhận |
-| `reconciledAt` | Mốc liên quan lần đối soát nguồn |
-| `history` | Lịch sử đồng bộ được lưu theo cấu hình |
-| `summary` | Thông tin tóm tắt hỗ trợ trình bày |
+| `sync` | Comparison outcome along with related source/revision |
+| `health` | Overall health assessment |
+| `resources` | Information about resources managed by the Application |
+| `conditions` | Currently observed conditions, typically errors/warnings |
+| `operationState` | State of the active or most recently recorded operation |
+| `reconciledAt` | Timestamp related to source reconciliation |
+| `history` | Sync history retained per configuration |
+| `summary` | Summary metadata supporting display |
 
-Các trường và cách lưu chi tiết có thể thay đổi theo phiên bản. Khi cần viết tích hợp, đối chiếu schema/định nghĩa API của đúng phiên bản, không dùng ví dụ rút gọn như hợp đồng đầy đủ. [Application API Types](https://raw.githubusercontent.com/argoproj/argo-cd/master/pkg/apis/application/v1alpha1/types.go)
+Exact fields and storage details may vary by version. When writing integrations, check the schema/API definition of your exact version rather than treating abbreviated examples as a full contract. [Application API Types](https://raw.githubusercontent.com/argoproj/argo-cd/master/pkg/apis/application/v1alpha1/types.go)
 
-### Status không phải nơi đặt mong muốn
+### `status` Is Not Where Desired Intent Lives
 
-`spec` diễn đạt cấu hình Application, còn status do hệ thống cập nhật. Không sửa status để làm dashboard xanh hoặc để “xóa lỗi” mà chưa sửa nguyên nhân.
+`spec` expresses Application configuration, while `status` is updated by the system. Never edit `status` to turn a dashboard green or "clear an error" without fixing the underlying cause.
 
-Một giá trị bị patch vào status có thể bị controller ghi lại, đồng thời làm bằng chứng vận hành khó hiểu hơn. Thay đổi lâu dài phải đi vào nguồn hoặc cấu hình có thẩm quyền.
+A value patched into `status` can be overwritten by the controller while making operational evidence harder to interpret. Lasting changes must go into the authoritative source or configuration.
 
-## 3. Đọc status.sync
+## 3. Reading `status.sync`
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~yaml
 status:
   sync:
     status: OutOfSync
-    revision: "<commit-cau-hinh-da-resolve>"
+    revision: "<resolved-config-commit>"
     comparedTo:
       destination:
         server: https://kubernetes.default.svc
@@ -99,135 +99,135 @@ status:
         path: apps/orders/overlays/dev
 ~~~
 
-Dữ liệu và URL chỉ minh họa.
+Data and URLs are illustrative only.
 
-### Các kết quả so sánh chính
+### Primary Comparison Results
 
-| Giá trị | Ý nghĩa vận hành |
+| Value | Operational meaning |
 |---|---|
-| `Synced` | Desired và live khớp theo cách so sánh đang có hiệu lực |
-| `OutOfSync` | Có chênh lệch liên quan cần đọc |
-| `Unknown` | Chưa xác định được kết quả so sánh đáng tin cậy |
+| `Synced` | Desired and live match under the active comparison rules |
+| `OutOfSync` | Relevant discrepancies exist and need inspection |
+| `Unknown` | Reliable comparison result has not been determined |
 
-Unknown không nên được xử lý như “không có khác biệt”. Trước tiên cần đọc conditions và lỗi nguồn/quan sát.
+`Unknown` must not be treated as "no differences." Read `conditions` and source/observation errors first.
 
-### Revision là revision nào?
+### Which Revision Is It?
 
-- `spec.source.targetRevision` có thể là tên branch như `main`.
-- `status.sync.revision` liên quan commit/revision mà lần so sánh đã dùng.
-- Với nhiều nguồn, cần đọc các revision tương ứng và ánh xạ lại từng nguồn.
+- `spec.source.targetRevision` may be a branch name like `main`.
+- `status.sync.revision` refers to the commit/revision used in that comparison.
+- For multiple sources, inspect the corresponding revisions list and map back to each source.
 
-Branch có thể tiến thêm sau snapshot. Vì vậy, lưu commit mong đợi của công việc và đối chiếu giá trị đã resolve, không chỉ so tên branch.
+Branches can advance after a snapshot is taken. Therefore, record your task's expected commit and verify the resolved value rather than just comparing branch names.
 
-### Synced không đồng nghĩa rollout mới đã thành công
+### `Synced` Does Not Mean the New Rollout Succeeded
 
-Một Application có thể Synced nhưng tài nguyên đang Progressing hoặc Degraded. Live spec đã nhận đúng cấu hình nhưng workload chưa đạt điều kiện.
+An Application can be `Synced` while resources are `Progressing` or `Degraded`. The live spec received the configuration, yet the workload has not met readiness conditions.
 
-Ngoài ra, các trường bị bỏ qua khi diff có thể không làm sync status thay đổi. Khi cần kết luận artifact đang chạy, phải đối chiếu Deployment/Pod và các quy tắc so sánh liên quan.
+In addition, fields ignored during diffing may leave sync status unchanged. When confirming which artifact is actually running, inspect the Deployment/Pods and active diffing rules.
 
-## 4. Đọc status.health
+## 4. Reading `status.health`
 
-Health trả lời câu hỏi tài nguyên đang ở tình trạng nào theo đánh giá được cấu hình.
+Health answers what condition the resources are in under the configured assessment logic.
 
-| Giá trị thường gặp | Cách bắt đầu điều tra |
+| Common value | How to begin investigating |
 |---|---|
-| `Healthy` | Xác nhận revision và tiêu chí dịch vụ ngoài manifest |
-| `Progressing` | Xem tài nguyên/điều kiện đang chờ |
-| `Degraded` | Tìm resource health message, event và lỗi runtime |
-| `Missing` | Tài nguyên cần có chưa được quan sát thấy |
-| `Suspended` | Kiểm tra trạng thái tạm dừng có chủ đích |
-| `Unknown` | Kiểm tra dữ liệu hoặc health assessment phù hợp |
+| `Healthy` | Verify revision and service criteria outside manifests |
+| `Progressing` | Inspect resources/conditions still pending |
+| `Degraded` | Look for resource health messages, events, and runtime errors |
+| `Missing` | Expected resource has not been observed |
+| `Suspended` | Check for an intentional paused state |
+| `Unknown` | Check data or corresponding health assessment logic |
 
-Argo CD có health check cho nhiều loại tài nguyên chuẩn và cơ chế tùy chỉnh cho loại khác. Health của custom resource phụ thuộc cách đánh giá được cung cấp; không nên mặc định mọi CRD đều có cùng semantics. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
+Argo CD includes built-in health checks for many standard resource types and customization mechanisms for others. Health of custom resources depends on supplied assessment rules; do not assume all CRDs share identical semantics. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
 
-### Đọc cả message
+### Read the Message Too
 
-Một trạng thái Progressing có thể liên quan:
+A `Progressing` status can relate to:
 
-- Deployment chưa có đủ replica cập nhật/sẵn sàng.
-- Job đang chạy.
-- PVC chưa đạt điều kiện.
-- LoadBalancer/Ingress chưa có thông tin cần thiết.
-- Custom resource còn trong một bước riêng của operator.
+- A Deployment lacking enough updated/ready replicas.
+- A Job still running.
+- A PVC not yet bound.
+- A LoadBalancer/Ingress awaiting required details.
+- A custom resource mid-step in an operator workflow.
 
-Cùng nhãn nhưng nguyên nhân và cách xử lý khác nhau.
+Same badge, different root causes and fixes.
 
-### Không giả định health luôn nằm cùng một chỗ
+### Do Not Assume Health Always Sits in the Same Place
 
-Tùy phiên bản và cấu hình lưu dữ liệu, health chi tiết của resource có thể được đọc từ status inline hoặc qua cây tài nguyên. Một trường health không hiện trong một JSON path không tự có nghĩa tài nguyên Healthy.
+Depending on version and storage settings, per-resource health details may be read inline in `status` or via the resource tree. A health field missing from one JSON path does not automatically mean the resource is `Healthy`.
 
-Dùng CLI/UI tree hoặc API phù hợp của phiên bản để đi tới dữ liệu chi tiết.
+Use your version's CLI/UI tree or appropriate API to inspect detailed resource data.
 
-## 5. conditions: điểm chỉ dẫn nguyên nhân
+## 5. `conditions`: Pointers to Causes
 
-Trích đoạn:
+Excerpt:
 
 ~~~yaml
 status:
   conditions:
     - type: ComparisonError
-      message: "<thong-bao-loi-lay-nguon-hoac-sinh-manifest>"
+      message: "<source-fetch-or-manifest-generation-error>"
       lastTransitionTime: "2026-11-30T03:00:00Z"
 ~~~
 
-Đây là dữ liệu giả lập để đọc cấu trúc, không phải output của một cluster đã kiểm tra.
+This is simulated data for reading structure, not output from a live inspected cluster.
 
-Các thành phần cần đọc:
+Fields to read:
 
-- **type:** nhóm điều kiện.
-- **message:** nội dung có ngữ cảnh cụ thể.
-- **lastTransitionTime:** mốc thời gian khi có trường này.
+- **type:** condition category.
+- **message:** context-specific details.
+- **lastTransitionTime:** timestamp when present.
 
-Không giả định conditions của Application luôn có đúng cấu trúc Ready=True/False như một số loại Kubernetes khác. Cần dùng schema của Application.
+Do not assume Application conditions always follow the `Ready=True/False` structure of other Kubernetes resources. Follow the Application schema.
 
-### Những type thường gặp
+### Common Condition Types
 
-| Type | Hướng xem trước |
+| Type | Where to look first |
 |---|---|
-| `InvalidSpecError` | Source/spec/project/destination và tính hợp lệ cấu hình |
-| `ComparisonError` | Khả năng lấy nguồn, render và so sánh |
-| `SyncError` | Lỗi liên quan tự đồng bộ và thao tác tương ứng |
-| `SharedResourceWarning` | Tài nguyên liên quan nhiều Application |
-| `RepeatedResourceWarning` | Nguồn có tài nguyên trùng danh tính |
-| `OrphanedResourceWarning` | Tài nguyên orphaned trong phạm vi theo dõi |
-| `ExcludedResourceWarning` | Tài nguyên bị loại theo cấu hình |
-| `DeletionError` | Lỗi trong quá trình xóa Application/tài nguyên liên quan |
+| `InvalidSpecError` | Source/spec/project/destination and configuration validity |
+| `ComparisonError` | Source fetching, rendering, and comparison capability |
+| `SyncError` | Errors related to auto-sync and corresponding operations |
+| `SharedResourceWarning` | Resources referenced by multiple Applications |
+| `RepeatedResourceWarning` | Source containing resources with duplicate identities |
+| `OrphanedResourceWarning` | Orphaned resources within the watched scope |
+| `ExcludedResourceWarning` | Resources excluded by configuration |
+| `DeletionError` | Errors during deletion of the Application or related resources |
 
-Tên type định hướng điều tra, không tự là nguyên nhân gốc. Ví dụ ComparisonError có thể do DNS, credential, path, cú pháp chart hoặc một dependency không đọc được.
+The type guides investigation rather than serving as the root cause itself. For instance, `ComparisonError` may stem from DNS, credentials, path, chart syntax, or an unreadable dependency.
 
-### Đọc message theo bốn thành phần
+### Read Messages in Four Parts
 
-1. Thao tác nào không làm được.
-2. Nguồn hoặc resource nào liên quan.
-3. Lớp nào trả lỗi.
-4. Điều kiện cụ thể cần sửa.
+1. Which action failed.
+2. Which source or resource is involved.
+3. Which layer returned the error.
+4. Which specific condition needs fixing.
 
-Ví dụ một message nói destination không được project cho phép nên dẫn tới kiểm tra policy, không phải tăng retry hay restart Pod ứng dụng.
+For example, a message stating the destination is not allowed by the project points to checking policy—not increasing retries or restarting application Pods.
 
-### Conditions không phải nhật ký đầy đủ
+### Conditions Are Not a Full Event Log
 
-Đây là các điều kiện hiện được lưu, không phải kho lưu mọi sự kiện từng xảy ra. Một lỗi được giải quyết có thể không còn ở snapshot sau.
+These represent currently retained conditions, not an archive of every historical error. A resolved error may disappear in the next snapshot.
 
-Khi điều tra, ghi lại bằng chứng trước khi nó thay đổi; kết hợp event, log và hệ thống lưu vết phù hợp. Conditions rỗng không tự chứng minh toàn bộ dịch vụ chưa từng lỗi hoặc đang đáp ứng mọi yêu cầu.
+When investigating, capture evidence before it changes; combine with events, logs, and appropriate audit/logging systems. Empty `conditions` does not prove the service has never errored or meets all requirements.
 
-## 6. operationState: đọc thao tác đang hoặc đã chạy
+## 6. `operationState`: Reading Active or Past Operations
 
-Trích đoạn rút gọn:
+Abbreviated excerpt:
 
 ~~~yaml
 status:
   operationState:
     phase: Running
-    message: "<cong-viec-dang-duoc-thuc-hien-hoac-dang-cho>"
+    message: "<work-currently-running-or-waiting>"
     startedAt: "2026-11-30T03:02:00Z"
     retryCount: 1
     operation:
       initiatedBy:
         username: operator
       sync:
-        revision: "<revision-duoc-yeu-cau>"
+        revision: "<requested-revision>"
     syncResult:
-      revision: "<revision-dang-duoc-thuc-hien>"
+      revision: "<revision-being-executed>"
       resources:
         - group: apps
           version: v1
@@ -238,81 +238,81 @@ status:
           message: deployment.apps/orders configured
 ~~~
 
-Đây là ví dụ giả lập; output thật có thể chứa trường khác và không phải trường nào cũng hiện ở mọi giai đoạn.
+This is a simulated example; real output may include other fields, and not all fields appear at every stage.
 
-### Các phase chính
+### Main Phases
 
-| Phase | Cách hiểu |
+| Phase | Interpretation |
 |---|---|
-| `Running` | Thao tác đang tiến hành hoặc đang chờ điều kiện |
-| `Terminating` | Thao tác đang trong quá trình kết thúc theo yêu cầu |
-| `Succeeded` | Thao tác đã kết thúc thành công theo cơ chế operation |
-| `Failed` | Thao tác kết thúc không đạt yêu cầu |
-| `Error` | Có lỗi xử lý operation cần đọc chi tiết |
+| `Running` | Operation is in progress or waiting on a condition |
+| `Terminating` | Operation is terminating as requested |
+| `Succeeded` | Operation completed successfully under operation mechanics |
+| `Failed` | Operation ended without meeting requirements |
+| `Error` | Operation processing error requiring detailed inspection |
 
-Các mã phase được định nghĩa riêng với mã sync và health. Không dùng health Degraded như thể nó là một giá trị operation phase. [Sync Operation Types](https://raw.githubusercontent.com/argoproj/argo-cd/master/gitops-engine/pkg/sync/common/types.go)
+Phase values are defined separately from sync and health codes. Do not treat health `Degraded` as if it were an operation phase. [Sync Operation Types](https://raw.githubusercontent.com/argoproj/argo-cd/master/gitops-engine/pkg/sync/common/types.go)
 
-### Running chưa chắc là kẹt
+### `Running` Does Not Always Mean Stuck
 
-Cần xem:
+Check:
 
-- Operation bắt đầu từ lúc nào.
-- Message đang chờ gì.
-- Hook hoặc sync wave nào đang xử lý.
-- Có tài nguyên chưa sẵn sàng không.
-- Retry/backoff có đang có hiệu lực không.
-- Các mốc và resource result có tiến triển không.
+- When did the operation start?
+- What is the message waiting on?
+- Which hook or sync wave is currently processing?
+- Are resources not yet ready?
+- Is retry/backoff active?
+- Are timestamps and resource results progressing?
 
-Thời gian dài hơn bình thường là lý do điều tra, không tự là bằng chứng cần hủy hoặc Force sync.
+Taking longer than usual is a reason to investigate, not automatic proof that you should terminate or force sync.
 
-### Failed và Error không đủ để kết luận lớp lỗi
+### `Failed` and `Error` Alone Do Not Identify the Failing Layer
 
-Cả hai đều cần message, syncResult và log có ngữ cảnh. Đừng áp một quy tắc cứng như “Failed luôn do người dùng, Error luôn do hạ tầng”.
+Both require reading the message, `syncResult`, and contextual logs. Avoid rigid rules like "`Failed` is always user error, `Error` is always infrastructure."
 
-Có thể đã apply thành công một phần tài nguyên trước khi operation không thành công. Phải kiểm tra live state trước khi chọn bước tiếp theo.
+An operation may have successfully applied part of the resources before failing. Inspect live state before deciding the next step.
 
-## 7. Phân biệt operation request và operationState
+## 7. Distinguish Operation Request from `operationState`
 
-Đối tượng Application có thể có một yêu cầu ở trường top-level `operation`. Trong `status.operationState.operation` là thông tin của operation được controller ghi nhận trong trạng thái.
+An Application object can carry a top-level `operation` request field. Inside `status.operationState.operation` is the information about the operation recorded by the controller in status.
 
-Hai nơi không nên được đọc như một trường duy nhất:
+Do not treat the two locations as a single field:
 
-| Vị trí | Câu hỏi |
+| Location | Question |
 |---|---|
-| `operation` | Có yêu cầu thao tác đang được gửi/đợi xử lý không? |
-| `status.operationState` | Controller đang hoặc gần nhất đã xử lý thao tác nào, kết quả gì? |
-| `status.history` | Những mục lịch sử được giữ lại theo cơ chế hiện hành là gì? |
+| `operation` | Is there a requested operation currently submitted/pending? |
+| `status.operationState` | Which operation is the controller currently processing or did it most recently process, and with what result? |
+| `status.history` | Which history entries are retained under current settings? |
 
-Trong giai đoạn chuyển tiếp, một yêu cầu mới có thể xuất hiện trong khi status còn phản ánh thao tác trước đó. Cần đối chiếu revision và thời gian.
+During transitions, a new request may appear while status still reflects the previous operation. Cross-check revision and timestamps.
 
-### Không có operationState có thể là bình thường
+### Missing `operationState` Can Be Normal
 
-Application vừa tạo chưa có operation được ghi nhận không nhất thiết là lỗi. Với manual sync, hệ thống có thể đã so sánh nhưng chưa ai yêu cầu áp dụng.
+A newly created Application without a recorded operation is not necessarily broken. With manual sync, the system may have compared states while no one has requested an apply yet.
 
-Một policy không cho phép hoặc điều kiện nguồn chưa hợp lệ cũng cần được đọc riêng trước khi kết luận controller không hoạt động.
+Disallowing policies or invalid source conditions should also be inspected before concluding the controller is down.
 
-## 8. Đọc kết quả từng resource trong operation
+## 8. Reading Per-Resource Results in an Operation
 
-Trong `operationState.syncResult.resources`, chú ý:
+In `operationState.syncResult.resources`, note:
 
 - Group, kind, namespace, name.
-- Status và message.
-- Sync phase nếu có.
-- Hook type và hook phase nếu có.
-- Những tài nguyên đã xử lý trước điểm thất bại.
+- Status and message.
+- Sync phase if present.
+- Hook type and hook phase if present.
+- Which resources were processed before the failure point.
 
-Mã kết quả tài nguyên thường gặp:
+Common resource result codes:
 
-| Kết quả | Điều cần hiểu |
+| Result | What to understand |
 |---|---|
-| `Synced` | Tài nguyên được xử lý theo kết quả sync được báo |
-| `SyncFailed` | Có lỗi đồng bộ tài nguyên; đọc message |
-| `Pruned` | Tài nguyên đã được xử lý xóa trong thao tác |
-| `PruneSkipped` | Việc prune chưa được thực hiện; đọc lý do |
+| `Synced` | Resource was processed per the reported sync outcome |
+| `SyncFailed` | Error syncing the resource; read message |
+| `Pruned` | Resource was deleted during the operation |
+| `PruneSkipped` | Pruning was skipped; read reason |
 
-Với hook, các trường hook phase/type có ý nghĩa riêng. Không giả định status trống của một hook có nghĩa “không có lỗi” hoặc “chưa được hệ thống biết tới”.
+For hooks, `hookPhase` and `hookType` carry specific semantics. Do not assume an empty status on a hook means "no error" or "unknown to the system."
 
-### Ví dụ apply bị từ chối
+### Example: Apply Rejected
 
 ~~~yaml
 syncResult:
@@ -322,89 +322,89 @@ syncResult:
       namespace: orders-dev
       name: orders
       status: SyncFailed
-      message: "<loi-Forbidden-hoac-admission-cua-Kubernetes>"
+      message: "<Kubernetes-Forbidden-or-admission-error>"
 ~~~
 
-Hướng điều tra là quyền của danh tính thực thi hoặc policy tại Kubernetes theo nội dung thật. Người gọi có quyền sync ở Argo CD không tự giải quyết quyền API cluster.
+The investigation path is the executing identity's permissions or Kubernetes policies based on the actual error content. A caller having Argo CD sync permission does not solve cluster API permissions.
 
-### Ví dụ hook chưa xong
+### Example: Hook Still Running
 
-Một Job PreSync hoặc PostSync có thể giữ operation chưa hoàn tất. Cần đọc phase của hook rồi kiểm tra Job/Pod tương ứng, thay vì chỉ nhìn Deployment đang chạy.
+A `PreSync` or `PostSync` Job can keep an operation unfinished. Inspect the hook's phase and check the corresponding Job/Pod, rather than looking only at the running Deployment.
 
-Phases và waves quyết định điều kiện và thứ tự áp dụng; position của file trong Git không thay cơ chế này. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
+Phases and waves determine application conditions and ordering; file order in Git does not replace this mechanism. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
 
-## 9. status.resources và syncResult.resources khác nhau
+## 9. `status.resources` and `syncResult.resources` Differ
 
-| Dữ liệu | Ý nghĩa |
+| Data | Meaning |
 |---|---|
-| `status.resources` | Trạng thái các tài nguyên được quản lý đang được phản ánh |
-| `operationState.syncResult.resources` | Kết quả các tài nguyên trong operation liên quan |
-| Cây tài nguyên | Quan hệ và dữ liệu tài nguyên gốc/con phục vụ quan sát |
-| Live object trong Kubernetes | Đối tượng và status thực tế tại cluster ở thời điểm đọc |
+| `status.resources` | Current reflected state of managed resources |
+| `operationState.syncResult.resources` | Per-resource results from the associated operation |
+| Resource tree | Parent/child resource relationships and data for observability |
+| Live object in Kubernetes | Actual object and status on the cluster at read time |
 
-Một resource result thành công từ operation hôm qua không chứng minh Pod hiện tại đang khỏe.
+A successful resource result from yesterday's operation does not prove current Pods are healthy.
 
-Ngược lại, live resource có thể đã được sửa hoặc khôi phục sau một operation thất bại. Kết quả operation cũ vẫn cần được hiểu như thông tin lịch sử của thao tác đó.
+Conversely, live resources may have been fixed or recovered after a failed operation. Past operation results should still be read as historical records of that specific operation.
 
-### Tài nguyên con và health
+### Child Resources and Health
 
-ReplicaSet/Pod thường do Kubernetes sinh từ Deployment, không phải mỗi đối tượng đều có một manifest Git riêng. Muốn điều tra lỗi container, đi từ tài nguyên được quản lý xuống cây hoặc đọc Kubernetes trực tiếp với quyền phù hợp.
+ReplicaSets/Pods are typically created by Kubernetes from Deployments rather than each having its own Git manifest. To debug container errors, drill down from the managed resource through the tree or query Kubernetes directly with appropriate permissions.
 
-Tùy policy project, tracking và bộ lọc, cây có thể không hiển thị mọi thứ mà người dùng kỳ vọng. Không thấy một node chưa đủ để kết luận đối tượng đã bị xóa.
+Depending on project policies, tracking, and filters, the tree may not show everything a user expects. Not seeing a node is insufficient to conclude the object was deleted.
 
-## 10. Đọc revision và thời gian cùng nhau
+## 10. Reading Revision and Timestamps Together
 
-Một lần vận hành có ít nhất các mốc:
+An operational run has at least these milestones:
 
 ~~~text
-T0: Commit cấu hình được chấp nhận
-T1: Argo CD so sánh với revision mới
-T2: Operation bắt đầu
-T3: Các tài nguyên được xử lý
-T4: Operation kết thúc hoặc báo lỗi
-T5: Quan sát health và kết quả phục vụ
+T0: Configuration commit accepted
+T1: Argo CD compares against new revision
+T2: Operation starts
+T3: Resources are processed
+T4: Operation finishes or errors
+T5: Health and service outcome observed
 ~~~
 
-Không phải mọi luồng có thứ tự mốc hiển thị hoàn toàn như trên. Một số cập nhật xảy ra chồng lấn, và nguồn có thể đổi tiếp.
+Not every flow exhibits these milestones strictly in sequence. Some updates overlap, and the source may advance further.
 
-### Những trường nên đối chiếu
+### Fields to Cross-Check
 
-| Trường | Dùng để làm gì? |
+| Field | What to use it for |
 |---|---|
-| Revision mong đợi của công việc | Chuẩn đối chiếu lần phát hành |
-| `status.sync.revision/revisions` | Nguồn đã được so sánh |
-| `operationState.operation.sync` | Revision/tham số được yêu cầu |
-| `operationState.syncResult` | Revision của thao tác được ghi nhận |
-| `startedAt/finishedAt` | Khoảng thời gian operation |
-| `conditions[].lastTransitionTime` nếu có | Mốc liên quan điều kiện |
-| `reconciledAt` nếu có | Mốc liên quan lần đối soát |
+| Expected revision for the task | Release baseline reference |
+| `status.sync.revision/revisions` | Source that was compared |
+| `operationState.operation.sync` | Requested revision/parameters |
+| `operationState.syncResult` | Recorded operation revision |
+| `startedAt/finishedAt` | Operation time window |
+| `conditions[].lastTransitionTime` if present | Condition transition time |
+| `reconciledAt` if present | Reconciliation timestamp |
 
-Một giá trị resourceVersion Kubernetes không phải timestamp và không phải Git SHA.
+A Kubernetes `resourceVersion` is neither a timestamp nor a Git SHA.
 
-### Không dùng một timestamp làm heartbeat tuyệt đối
+### Do Not Treat One Timestamp as an Absolute Heartbeat
 
-Các trường thời gian có semantics riêng theo API và phiên bản. Chẳng hạn, mốc đối soát không tự chứng minh mọi health check, request người dùng hoặc dependency bên ngoài đều vừa được kiểm tra.
+Time fields have API- and version-specific semantics. For instance, a reconciliation timestamp does not prove every health check, user request, or external dependency was just tested.
 
-Khi nghi dữ liệu cũ, xác định controller còn hoạt động không, có lỗi quan sát không và lần refresh phù hợp thay đổi dữ liệu thế nào.
+When suspecting stale data, check whether the controller is active, whether observation errors exist, and how an appropriate refresh alters the data.
 
-## 11. Lấy snapshot bằng CLI và PowerShell
+## 11. Capturing Snapshots via CLI and PowerShell
 
-Trước hết đọc trạng thái hiện có:
+First inspect current state:
 
 ~~~powershell
 argocd app get orders-dev --show-operation
 argocd app get orders-dev -o json
 ~~~
 
-CLI hỗ trợ hiển thị operation cùng đầu ra JSON/YAML để xem chi tiết. Cờ refresh và hard-refresh có phạm vi khác nhau; không cần luôn dùng hard refresh cho mọi lần quan sát. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
+The CLI supports displaying operation details alongside JSON/YAML output for deep inspection. `--refresh` and `--hard-refresh` differ in scope; you do not always need a hard refresh for routine inspection. [argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
 
-### Một snapshot cho nhiều trường
+### One Snapshot for Multiple Fields
 
 ~~~powershell
 $applicationJson = argocd app get orders-dev -o json | Out-String
 
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không lấy được Application; đọc lỗi CLI trước khi phân tích.'
+    throw 'Failed to fetch Application; read the CLI error before analyzing.'
 }
 
 $application = $applicationJson | ConvertFrom-Json
@@ -425,9 +425,9 @@ $application = $applicationJson | ConvertFrom-Json
 }
 ~~~
 
-Ví dụ tập trung vào Application một nguồn. Với nhiều nguồn, bổ sung danh sách revisions và thông tin nguồn tương ứng.
+This example focuses on a single-source Application. For multiple sources, include the revisions list and corresponding source details.
 
-Một số trường có thể trống trước operation đầu hoặc do mô hình dữ liệu phiên bản. Không chuyển giá trị thiếu thành kết luận thành công.
+Some fields may be empty before the first operation or due to version data models. Never treat missing values as proof of success.
 
 ### Conditions
 
@@ -436,54 +436,54 @@ $application.status.conditions |
     Select-Object type, message, lastTransitionTime
 ~~~
 
-### Kết quả tài nguyên của operation
+### Operation Resource Results
 
 ~~~powershell
 $application.status.operationState.syncResult.resources |
     Select-Object group, kind, namespace, name, status, message, syncPhase, hookType, hookPhase
 ~~~
 
-### Tài nguyên đang được quản lý
+### Currently Managed Resources
 
 ~~~powershell
 $application.status.resources |
     Select-Object group, kind, namespace, name, status, requiresPruning
 ~~~
 
-Dữ liệu Application hoặc message có thể chứa thông tin hạ tầng, tên nguồn và tham số. Chỉ chia sẻ những trường cần thiết theo quyền của môi trường, không kèm credential hoặc toàn bộ output Secret.
+Application data or messages can expose infrastructure details, source names, and parameters. Share only fields permitted by the environment's security posture, never credentials or full Secret outputs.
 
-## 12. Ma trận tình huống vận hành
+## 12. Operational Scenario Matrix
 
-| Sync | Health | Operation | Nhận định ban đầu |
+| Sync | Health | Operation | Initial assessment |
 |---|---|---|---|
-| OutOfSync | Healthy | Chưa có thao tác mới | Workload có thể đang phục vụ, cấu hình mới hoặc drift chưa được áp dụng |
-| Synced | Progressing | Running | Có thể đang chờ rollout/hook hoặc điều kiện tiếp theo |
-| Synced | Degraded | Xem message và thời gian | Spec có thể khớp nhưng workload gặp lỗi |
-| Unknown | Unknown hoặc dữ liệu cũ | Có thể chưa chạy | Đọc conditions về nguồn/so sánh |
-| OutOfSync | Bất kỳ | Failed/Error | Xác định phần đã apply và nguyên nhân operation |
-| Synced | Healthy | Failed cũ | Có thể đã khôi phục sau lỗi; đối chiếu revision và timeline |
-| OutOfSync | Healthy | Succeeded trước đó | Có thay đổi mới hoặc drift sau lần thành công |
-| Synced | Healthy | Succeeded | Cần xác nhận đúng revision và tiêu chí phục vụ để khép lại |
+| `OutOfSync` | `Healthy` | No new operation | Workload may still be serving, new config or drift not yet applied |
+| `Synced` | `Progressing` | `Running` | May be waiting on rollout/hook or next condition |
+| `Synced` | `Degraded` | Check message and time | Spec may match while workload hits runtime error |
+| `Unknown` | `Unknown` or stale data | May not have run | Read `conditions` about source/comparison |
+| `OutOfSync` | Any | `Failed`/`Error` | Identify partially applied resources and operation cause |
+| `Synced` | `Healthy` | Old `Failed` | May have recovered after failure; verify revision and timeline |
+| `OutOfSync` | `Healthy` | Previous `Succeeded` | New change or drift occurred after the last success |
+| `Synced` | `Healthy` | `Succeeded` | Still verify exact revision and service criteria to close out |
 
-Bảng không phải quy tắc cố định về mọi tổ hợp có thể xuất hiện. Nó giúp chọn câu hỏi tiếp theo thay vì ép các trạng thái khác nhau thành một tín hiệu “xanh/đỏ”.
+This matrix is not an exhaustive rigid rulebook for every possible combination. It helps pick the next question instead of collapsing distinct states into a binary "green/red" signal.
 
-## 13. Quy trình điều tra từ tổng quan tới nguyên nhân
+## 13. Investigation Workflow from Overview to Root Cause
 
-### Bước 1: Chốt đối tượng và công việc
+### Step 1: Lock Down Object and Task
 
-Ghi instance, Application namespace, source/destination và revision mong đợi. Hỏi liệu đang điều tra lần phát hành mới hay một sự cố của workload đã chạy.
+Record instance, Application namespace, source/destination, and expected revision. Ask whether you are investigating a new release or an incident on an already-running workload.
 
-### Bước 2: Đọc điều kiện ngăn so sánh
+### Step 2: Read Conditions Blocking Comparison
 
-Nếu Unknown hoặc có ComparisonError, ưu tiên nguồn, render và khả năng quan sát. Chưa có manifest mong muốn đáng tin thì sync lại có thể chỉ lặp lỗi.
+If `Unknown` or `ComparisonError` is present, prioritize source, rendering, and observability. Without reliable desired manifests, retrying sync may just repeat the error.
 
-### Bước 3: Đọc operation có liên quan
+### Step 3: Read the Relevant Operation
 
-Đối chiếu revision và thời gian. Nếu Running, tìm điều kiện chờ. Nếu Failed/Error, tìm resource/hook đầu tiên có message hữu ích.
+Cross-check revision and timestamps. If `Running`, find what it is waiting on. If `Failed`/`Error`, locate the first resource/hook with a helpful message.
 
-Không kết luận chỉ từ một dòng tổng hợp nếu còn danh sách tài nguyên chi tiết.
+Do not draw conclusions from one summary line if detailed per-resource results exist.
 
-### Bước 4: Đi tới tài nguyên và Kubernetes
+### Step 4: Drill Down to Resources and Kubernetes
 
 ~~~powershell
 argocd app resources orders-dev --output tree=detailed
@@ -493,95 +493,95 @@ kubectl --namespace orders-dev get events --sort-by=.metadata.creationTimestamp
 kubectl --namespace orders-dev describe deployment orders
 ~~~
 
-Các lệnh kubectl cần đúng kubecontext destination. Nếu lỗi ở Pod, xem Pod/event/log được phép truy cập của đúng phiên bản container.
+`kubectl` commands require the destination kubecontext. If the failure is in a Pod, inspect Pods/events/logs you are authorized to view for the exact container version.
 
-### Bước 5: Sửa đúng nguồn và lớp lỗi
+### Step 5: Fix the Right Source and Layer
 
-- Lỗi manifest: sửa Git/values/overlay có hiệu lực.
-- Lỗi quyền: sửa policy hoặc credential của đúng chủ thể.
-- Lỗi kết nối: xử lý mạng/CA/proxy/credential tương ứng.
-- Lỗi runtime: nhóm ứng dụng xử lý cấu hình, artifact hoặc dependency.
-- Sai quyền sở hữu: thiết kế lại nơi quản lý trường hoặc tài nguyên.
+- Manifest error: fix the active Git/values/overlay input.
+- Permission error: fix policy or credentials for the right principal.
+- Connectivity error: address network/CA/proxy/credentials accordingly.
+- Runtime error: application team resolves configuration, artifact, or dependencies.
+- Ownership conflict: redesign where the field or resource is managed.
 
-### Bước 6: Xác nhận kết quả mới
+### Step 6: Verify the New Outcome
 
-Sau thay đổi, đọc lại revision, conditions, operation và health. Không chỉ kiểm tra message cũ đã biến mất.
+After changes, re-read revision, conditions, operation, and health. Do not check only that the old error message vanished.
 
-Nếu dùng refresh, nhớ auto-sync có thể thực thi theo policy khi đánh giá mới phát hiện khác biệt.
+When using refresh, remember auto-sync may execute per policy once a new evaluation detects differences.
 
-## 14. Chờ điều kiện trong automation
+## 14. Waiting on Conditions in Automation
 
-Ví dụ:
+Example:
 
 ~~~powershell
 argocd app wait orders-dev --sync --health --timeout 180
 ~~~
 
-CLI hỗ trợ chờ sync, health, operation và một số điều kiện khác với timeout. Chọn điều kiện đúng mục tiêu và xử lý mã thoát của lệnh. [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
+The CLI supports waiting for sync, health, operation, and other conditions with a timeout. Pick conditions matching your goal and handle the command's exit code. [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
 
-### Chưa đủ nếu branch đang di chuyển
+### Not Sufficient If the Branch Is Moving
 
-Một job có thể thấy Application Healthy nhưng ở revision khác revision công việc đang muốn xác nhận.
+A job may see the Application `Healthy` at a different revision than the one the job intended to verify.
 
-Automation cần:
+Automation needs to:
 
-1. Biết revision hoặc bộ revisions mong đợi.
-2. Xác nhận kết quả so sánh/operation liên quan.
-3. Chờ điều kiện tài nguyên.
-4. Thực hiện kiểm tra dịch vụ cần thiết.
-5. Báo rõ lý do nếu không đạt trong thời hạn.
+1. Know the expected revision or set of revisions.
+2. Verify the matching comparison/operation result.
+3. Wait for resource conditions.
+4. Run required service verification checks.
+5. Report clear reasons if not reached within the deadline.
 
-### Timeout không tự là nguyên nhân gốc
+### Timeout Is Not Itself the Root Cause
 
-Nếu hết thời gian, thu thập snapshot và thông báo đang chờ. Không chỉ tăng timeout hoặc retry vô hạn nếu một Pod luôn CrashLoopBackOff hoặc một quyền luôn bị từ chối.
+If it times out, capture a snapshot and report what was pending. Do not simply raise the timeout or retry indefinitely if a Pod is stuck in `CrashLoopBackOff` or a permission is persistently denied.
 
-## 15. Các cách đọc sai cần tránh
+## 15. Misreadings to Avoid
 
-| Cách đọc | Vấn đề |
+| Misreading | Problem |
 |---|---|
-| Chỉ xem Synced | Bỏ qua health, revision và lỗi nghiệp vụ |
-| Chỉ xem Healthy | Có thể bỏ qua cấu hình mới chưa được áp dụng |
-| Coi operationState là thao tác vừa gửi | Có thể đang đọc kết quả cũ |
-| Coi conditions là log đầy đủ | Các điều kiện có thể được cập nhật/xóa |
-| Tự map mọi Error thành lỗi Argo CD nội bộ | Cần message và điểm thất bại cụ thể |
-| Coi không có operationState là hỏng | Có thể chưa có operation đầu |
-| Thấy một resource Synced rồi kết luận mọi resource thành công | Operation có thể thành công một phần trước khi lỗi |
-| Dùng timestamp không rõ semantics để kết luận controller chết | Cần nhiều bằng chứng và hiểu trường |
-| Patch status để hết cảnh báo | Che bằng chứng và không sửa nguyên nhân |
-| Chạy Force/Replace khi chưa đọc lỗi | Có thể làm thay đổi phạm vi và vòng đời tài nguyên |
+| Checking only `Synced` | Ignores health, revision, and functional errors |
+| Checking only `Healthy` | Can miss new configuration not yet applied |
+| Assuming `operationState` is the request just sent | May be reading an older operation result |
+| Treating `conditions` as a full log | Conditions can be updated or cleared |
+| Mapping every `Error` to an internal Argo CD bug | Check the exact message and failure point |
+| Treating missing `operationState` as broken | May simply have no initial operation yet |
+| Seeing one resource `Synced` and assuming all succeeded | Operations can partially succeed before failing |
+| Using an unclear timestamp to declare the controller dead | Requires broader evidence and knowing field semantics |
+| Patching `status` to clear warnings | Hides evidence without fixing the root cause |
+| Running `Force`/`Replace` before reading the error | Can alter resource scope and lifecycle |
 
-## 16. Thực hành đọc một snapshot
+## 16. Practice: Reading a Snapshot
 
-Dùng Application dev hoặc dữ liệu giả lập được cung cấp. Không cần tạo sự cố trên hệ thống thật.
+Use a dev Application or provided simulated data. There is no need to cause an outage on a real system.
 
-1. Ghi nguồn–đích và revision mong đợi.
-2. Lấy một JSON snapshot.
-3. Giải thích sync, health và operation bằng ba câu riêng.
-4. Đọc toàn bộ conditions có trong snapshot.
-5. Xác định operation đang chạy hay là kết quả đã hoàn tất.
-6. Tìm resource/hook cần điều tra đầu tiên.
-7. Vẽ timeline dựa trên các mốc thật có sẵn.
-8. Chọn lệnh đọc tiếp theo và giải thích mục đích.
-9. Ghi điều kiện cần đạt để coi vấn đề đã được giải quyết.
+1. Record source–destination and expected revision.
+2. Capture a JSON snapshot.
+3. Explain sync, health, and operation in three separate sentences.
+4. Read every condition present in the snapshot.
+5. Determine whether the operation is running or a completed outcome.
+6. Identify the first resource/hook to investigate.
+7. Draw a timeline from actual available timestamps.
+8. Pick the next read command and explain its purpose.
+9. State the criteria required to consider the issue resolved.
 
-Mẫu kết quả:
+Result template:
 
 ~~~text
-Application và instance:
-Nguồn/đích:
-Revision mong đợi:
-Revision đang so sánh:
-Revision operation:
+Application and instance:
+Source/destination:
+Expected revision:
+Compared revision:
+Operation revision:
 
 Sync:
 Health:
-Conditions cần xử lý:
-Operation phase và khoảng thời gian:
-Resource/hook liên quan:
-Nhận định có bằng chứng:
-Điều chưa biết:
-Bước đọc tiếp theo:
-Điều kiện xác minh hoàn tất:
+Conditions to address:
+Operation phase and time window:
+Related resource/hook:
+Evidence-backed assessment:
+Unknowns:
+Next read step:
+Completion verification criteria:
 ~~~
 
-Bài thực hành hoàn tất khi bạn có thể nói rõ hệ thống đang không khớp cấu hình, đang chờ một thao tác, gặp lỗi ở một lớp cụ thể hay đã đạt điều kiện phục vụ cần thiết, đồng thời chỉ ra dữ liệu hỗ trợ cho nhận định đó.
+This exercise is complete when you can state clearly whether the system has a configuration mismatch, is waiting on an operation, failed at a specific layer, or meets required service criteria—while pointing to the exact data backing that conclusion.

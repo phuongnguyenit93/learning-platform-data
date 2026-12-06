@@ -1,27 +1,27 @@
-# Bổ sung processor hoặc policy cho quy tắc metadata riêng
+# Adding a Processor or Policy for Custom Metadata Rules
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Mở rộng backend  
-> **Mục tiêu:** Xây dựng quy tắc metadata riêng cho Software Catalog bằng Catalog Processor và các cơ chế policy/validation của Backstage. Bài học hướng dẫn chuẩn hóa annotation, label, kiểm tra metadata theo loại entity, tạo relation, đăng ký backend module và kiểm thử quy tắc trước khi áp dụng cho toàn bộ developer portal.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Backend Extensions  
+> **Objective:** Build custom metadata rules for the Software Catalog using Catalog Processors and Backstage's policy/validation mechanisms. This lesson guides normalizing annotations and labels, validating metadata per entity kind, emitting relations, registering backend modules, and testing rules before rolling them out across the entire developer portal.
 
-## 1. Khi nào cần quy tắc metadata riêng?
+## 1. When Are Custom Metadata Rules Needed?
 
-Software Catalog cung cấp mô hình chung cho Component, API, Resource, System, User, Group và các entity khác. Mô hình chung giúp plugin Backstage hiểu và kết nối dữ liệu. Mỗi tổ chức vẫn có những quy tắc riêng, chẳng hạn:
+The Software Catalog provides a common model for Component, API, Resource, System, User, Group, and other entities. A common model helps Backstage plugins understand and connect data. Still, every organization has specific rules, such as:
 
-- Component ở lifecycle production phải có runbook URL.
-- Service thuộc miền thanh toán phải có nhãn team-area.
-- API nội bộ phải khai báo mức phân loại dữ liệu.
-- Component phải dùng annotation đúng namespace để liên kết tới CI/CD.
-- Entity do template tạo ra phải có metadata phục vụ audit.
-- Một số kind hoặc loại Component chỉ được phép xuất hiện khi có đủ trường nghiệp vụ.
+- Components in the production lifecycle must have a runbook URL.
+- Services in the payments domain must have a team-area label.
+- Internal APIs must declare a data classification level.
+- Components must use annotations under the proper namespace to link to CI/CD.
+- Entities created from templates must include audit metadata.
+- Certain kinds or Component types are only permitted when required business fields are present.
 
-Không nên để mỗi nhóm tự diễn giải các quy tắc này theo cách khác nhau. Một processor hoặc policy ở Catalog backend giúp áp dụng chúng nhất quán trong lúc entity được xử lý, kể cả khi dữ liệu đến từ Git, SCM discovery, provider hoặc API đăng ký Catalog.
+You should not leave each team to interpret these rules differently. A processor or policy in the Catalog backend enforces them consistently whenever entities are processed, whether data arrives from Git, SCM discovery, providers, or the Catalog registration API.
 
-Trong DEVOPS_BACKSTAGE, metadata có chất lượng giúp Software Catalog thể hiện ownership chính xác, Software Templates sinh entity theo chuẩn, TechDocs và plugin DevOps tìm đúng tài nguyên, còn các nhóm platform có thể kiểm tra mức độ tuân thủ trên toàn portal.
+In DEVOPS_BACKSTAGE, high-quality metadata allows the Software Catalog to represent ownership accurately, Software Templates to generate compliant entities, TechDocs and DevOps plugins to locate the right resources, and platform teams to audit compliance across the portal.
 
-## 2. Catalog xử lý entity qua những giai đoạn nào?
+## 2. What Stages Does Catalog Process Entities Through?
 
-Catalog không đưa descriptor vừa đọc lên API ngay lập tức. Entity đi qua ingestion, processing và stitching:
+Catalog does not expose a newly read descriptor to the API immediately. An entity passes through ingestion, processing, and stitching:
 
 ~~~mermaid
 flowchart LR
@@ -38,63 +38,63 @@ flowchart LR
   Source --> Ingestion --> Policies --> Pre --> Validate --> Post --> Stitch --> API --> UI
 ~~~
 
-- **Ingestion:** entity provider hoặc location processor đưa dữ liệu thô vào Catalog.
-- **Policies:** áp dụng quy tắc nền về hình dạng và tính hợp lệ của entity.
-- **Processing:** các Catalog Processor chuẩn hóa, kiểm tra, phân tích và có thể phát sinh relation hoặc entity con.
-- **Stitching:** hợp nhất entity đã xử lý, relation và trạng thái lỗi thành kết quả cuối cùng.
-- **Catalog API:** cung cấp entity đã hoàn tất cho Backstage UI và các plugin.
+- **Ingestion:** an entity provider or location processor feeds raw data into Catalog.
+- **Policies:** baseline rules for entity shape and validity are applied.
+- **Processing:** Catalog Processors normalize, validate, parse, and may emit relations or child entities.
+- **Stitching:** processed entity data, relations, and error states are merged into the final result.
+- **Catalog API:** serves finished entities to the Backstage UI and plugins.
 
-Entity chưa xuất hiện trong Catalog API cho tới khi hoàn tất processing và stitching. Vì vậy, một rule mới có thể khiến entity cũ chuyển sang trạng thái processing error nếu metadata hiện tại không đáp ứng quy tắc.
+An entity does not appear in the Catalog API until processing and stitching complete. Consequently, introducing a new rule can put existing entities into a processing error state if their current metadata does not satisfy the rule.
 
-## 3. Chọn đúng cơ chế mở rộng
+## 3. Choosing the Right Extension Mechanism
 
-Backstage có nhiều điểm mở rộng liên quan đến metadata. Chọn theo loại quy tắc cần áp dụng:
+Backstage provides several metadata-related extension points. Choose according to the type of rule being enforced:
 
-| Nhu cầu | Cơ chế phù hợp | Phạm vi |
+| Requirement | Suitable mechanism | Scope |
 | --- | --- | --- |
-| Bổ sung annotation hoặc label còn thiếu | CatalogProcessor.preProcessEntity | Chuẩn hóa/enrich entity |
-| Bắt buộc field theo kind hoặc spec.type | CatalogProcessor.validateEntityKind | Quy tắc nghiệp vụ theo entity |
-| Tạo relation hoặc entity con | CatalogProcessor.postProcessEntity | Graph và dữ liệu phát sinh |
-| Điều chỉnh định dạng field envelope như metadata.name | catalogModelExtensionPoint.setFieldValidators | Validation định dạng field toàn Catalog |
-| Khai báo baseline EntityPolicy | EntityPolicy với CatalogBuilder ở backend legacy | Policy áp dụng cho entity đầu vào |
-| Giới hạn kind được phép ingest | catalog.rules | Allow-list kind |
-| Kiểm soát ai được đọc/xóa/sửa entity | Permission policy | Authorization của request/API |
-| Mô tả custom kind, schema và relation theo model | Catalog model layers | Model khai báo; hiện là Alpha |
+| Fill in missing annotations or labels | CatalogProcessor.preProcessEntity | Entity normalization/enrichment |
+| Require fields based on kind or spec.type | CatalogProcessor.validateEntityKind | Per-entity business rules |
+| Emit relations or child entities | CatalogProcessor.postProcessEntity | Graph and derived data |
+| Adjust envelope field formats like metadata.name | catalogModelExtensionPoint.setFieldValidators | Catalog-wide field format validation |
+| Declare a baseline EntityPolicy | EntityPolicy with CatalogBuilder in legacy backend | Policy applied to incoming entities |
+| Restrict which kinds may be ingested | catalog.rules | Kind allow-list |
+| Control who can read/delete/edit entities | Permission policy | Request/API authorization |
+| Describe custom kinds, schemas, and relations declaratively | Catalog model layers | Declarative model; currently Alpha |
 
-Trong New Backend System, cách thông dụng để thêm quy tắc metadata theo nghiệp vụ là tạo Catalog Processor và đăng ký bằng catalogProcessingExtensionPoint. Nếu cần đổi validator cho field cơ sở, dùng catalogModelExtensionPoint. Hai extension point này không cung cấp phương thức addEntityPolicy; CatalogBuilder.addEntityPolicy() thuộc cách cấu hình CatalogBuilder của backend legacy.
+In the New Backend System, the standard way to add business metadata rules is to build a Catalog Processor and register it with catalogProcessingExtensionPoint. If you need to change validators for base fields, use catalogModelExtensionPoint. Neither extension point provides an addEntityPolicy method; CatalogBuilder.addEntityPolicy() belongs to the legacy backend's CatalogBuilder configuration.
 
-## 4. Phân biệt EntityPolicy, CatalogProcessor và PermissionPolicy
+## 4. Distinguishing EntityPolicy, CatalogProcessor, and PermissionPolicy
 
-Ba tên gọi có chữ policy hoặc processor nhưng giải quyết vấn đề khác nhau:
+These three names contain "policy" or "processor" yet address different concerns:
 
-| Thành phần | Câu hỏi được trả lời | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| EntityPolicy | Entity có đáp ứng baseline về shape/validation khi đi vào Catalog không? | Chuẩn hóa namespace hoặc từ chối metadata không hợp lệ |
-| CatalogProcessor | Cần chuẩn hóa, kiểm tra hoặc bổ sung dữ liệu gì trong các bước xử lý entity? | Component production phải có runbook |
-| PermissionPolicy | Người dùng hiện tại có được phép thực hiện hành động trên entity không? | Chỉ owner được xóa Component |
-| catalog.rules | Catalog được ingest những kind nào? | Cho phép Component, API, Template |
+| EntityPolicy | Does the entity meet baseline shape/validation rules upon entering Catalog? | Normalize namespace or reject malformed metadata |
+| CatalogProcessor | What data needs normalizing, validating, or enriching during entity processing? | Production Components must have a runbook |
+| PermissionPolicy | Is the current user allowed to perform an action on the entity? | Only owners may delete a Component |
+| catalog.rules | Which kinds is Catalog permitted to ingest? | Allow Component, API, Template |
 
-EntityPolicy không phải cơ chế phân quyền người dùng. PermissionPolicy cũng không phải nơi kiểm tra cấu trúc catalog-info.yaml. Không dùng một loại policy để thay thế loại còn lại.
+EntityPolicy is not a user authorization mechanism. PermissionPolicy is not the place to validate catalog-info.yaml structure. Do not substitute one policy type for another.
 
-## 5. Thiết kế metadata theo quy ước của tổ chức
+## 5. Designing Metadata Around Organizational Conventions
 
-Trước khi viết processor, xác định field nào nên dùng annotation, label hay spec:
+Before writing a processor, decide which fields belong in annotations, labels, or spec:
 
-| Vị trí | Mục đích | Ví dụ |
+| Location | Purpose | Example |
 | --- | --- | --- |
-| metadata.annotations | Liên kết plugin, hệ thống ngoài hoặc thông tin tích hợp | Runbook URL, dashboard URL, CI project key |
-| metadata.labels | Phân loại và lọc entity | Team area, data tier, criticality |
-| spec | Thuộc tính nghiệp vụ của kind | Type, lifecycle, owner, system |
-| metadata.links | Link hiển thị trực tiếp cho người dùng | Runbook, architecture doc, migration guide |
+| metadata.annotations | Links to plugins, external systems, or integration info | Runbook URL, dashboard URL, CI project key |
+| metadata.labels | Classification and entity filtering | Team area, data tier, criticality |
+| spec | Business attributes of the kind | Type, lifecycle, owner, system |
+| metadata.links | Links displayed directly to users | Runbook, architecture doc, migration guide |
 
-Ví dụ Component:
+Component example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý giao dịch thanh toán
+  description: API handling payment transactions
   annotations:
     company.com/runbook-url: https://docs.example.com/payments/runbook
     company.com/data-classification: confidential
@@ -112,45 +112,45 @@ spec:
   system: system:default/commerce
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- Dùng prefix thuộc domain của tổ chức cho annotation và label riêng, ví dụ company.com/....
-- Không dùng prefix backstage.io cho field do tổ chức tự định nghĩa; prefix đó dành cho Backstage.
-- Annotation thường dùng cho plugin hoặc integration cần đọc giá trị cụ thể.
-- Label phù hợp cho phân loại, lọc và truy vấn.
-- Giữ spec.owner là quan hệ ownership có thẩm quyền; không ghi đè owner bằng suy đoán từ tên repository.
-- Không đưa token, secret, thông tin cá nhân hoặc dữ liệu nhạy cảm vào annotation/label.
-- Chỉ thêm field riêng vào spec khi đó thực sự là thuộc tính của domain và có quy ước consumer rõ ràng.
+- Use your organization's domain prefix for custom annotations and labels, e.g., company.com/....
+- Do not use the backstage.io prefix for organization-defined fields; that prefix is reserved for Backstage.
+- Annotations are typically used by plugins or integrations that need to read specific values.
+- Labels are well suited for categorization, filtering, and querying.
+- Keep spec.owner as the authoritative ownership relation; do not overwrite owner by guessing from repository names.
+- Never store tokens, secrets, personal information, or sensitive data in annotations/labels.
+- Add custom fields to spec only when they are genuine domain properties with clear consumer conventions.
 
-Backstage cho phép thêm annotation và label tùy chỉnh. Hãy đặt tên có namespace để tránh xung đột với plugin hoặc model mới trong tương lai.
+Backstage allows custom annotations and labels. Always namespace them to avoid colliding with future plugins or model updates.
 
-## 6. Hiểu các bước của CatalogProcessor
+## 6. Understanding CatalogProcessor Stages
 
-CatalogProcessor có một số method tùy chọn. Ba method thường dùng nhất:
+CatalogProcessor offers several optional methods. The three most commonly used are:
 
-| Method | Thời điểm | Công việc |
+| Method | Timing | Responsibility |
 | --- | --- | --- |
-| preProcessEntity | Sau ingestion, trước validation | Chuẩn hóa hoặc bổ sung metadata |
-| validateEntityKind | Sau pre-processing và basic validation | Xác nhận kind và áp dụng quy tắc riêng |
-| postProcessEntity | Sau khi entity hợp lệ | Emit relation, metadata hoặc child entity |
+| preProcessEntity | After ingestion, before validation | Normalize or enrich metadata |
+| validateEntityKind | After pre-processing and basic validation | Recognize kind and enforce custom rules |
+| postProcessEntity | After entity is valid | Emit relations, metadata, or child entities |
 
-Các method khác:
+Other methods:
 
-- getProcessorName() trả về tên duy nhất; đây là method bắt buộc.
-- getPriority() điều chỉnh thứ tự processor; mặc định là 20, số nhỏ hơn chạy sớm hơn.
-- readLocation() đọc một loại location tùy chỉnh. Đây không phải lựa chọn mặc định để áp dụng metadata rule.
+- getProcessorName() returns a unique name; this method is required.
+- getPriority() adjusts processor ordering; default is 20, lower numbers run earlier.
+- readLocation() reads a custom location type. This is not the default choice for enforcing metadata rules.
 
-Catalog gọi các processor theo processing loop. Mỗi processor chạy trên mọi entity ở các bước mà nó triển khai; vì vậy cần kiểm tra kind sớm và trả entity nguyên trạng nếu không áp dụng.
+Catalog invokes processors across its processing loop. Each processor runs on every entity for the stages it implements; therefore, check the kind early and return the entity untouched if it does not apply.
 
-## 7. Scaffold backend module cho Catalog Processor
+## 7. Scaffolding a Backend Module for a Catalog Processor
 
-Backstage CLI có template tạo processor module:
+The Backstage CLI provides a template for creating a processor module:
 
 ~~~bash
 yarn new --select catalog-processor-module
 ~~~
 
-Ví dụ cấu trúc package:
+Example package structure:
 
 ~~~text
 plugins/
@@ -164,13 +164,13 @@ plugins/
             └── ComponentMetadataProcessor.test.ts
 ~~~
 
-Module gắn với plugin catalog. Nó phụ thuộc extension point mà Catalog plugin cung cấp, sau đó đăng ký processor.
+The module attaches to the catalog plugin. It depends on the extension point provided by the Catalog plugin and registers the processor.
 
-Việc tách thành module giúp quy tắc metadata có package, test và phiên bản riêng. Các module khác có thể mở rộng Catalog mà không cần sửa trực tiếp code của Catalog backend.
+Isolating rules into a module gives metadata governance its own package, tests, and versioning. Other modules can extend Catalog without directly editing the Catalog backend codebase.
 
-## 8. Chuẩn hóa metadata bằng preProcessEntity
+## 8. Normalizing Metadata with preProcessEntity
 
-Ví dụ sau tự bổ sung label company.com/team-area từ tên Component nếu label chưa được khai báo. Nếu descriptor đã có giá trị, processor giữ nguyên giá trị đó để owner có thể override quy tắc mặc định.
+The following example automatically adds the company.com/team-area label derived from the Component name if the label is not already declared. If the descriptor already defines a value, the processor preserves it so owners can override the default rule.
 
 ~~~typescript
 import type { Entity } from '@backstage/catalog-model';
@@ -212,22 +212,22 @@ export class ComponentMetadataProcessor implements CatalogProcessor {
 }
 ~~~
 
-Ví dụ payments-checkout-api nhận label company.com/team-area: payments.
+For example, payments-checkout-api receives the label company.com/team-area: payments.
 
-Điểm cần giữ:
+Points to maintain:
 
-- Kiểm tra kind trước khi xử lý.
-- Chỉ bổ sung khi field chưa có giá trị.
-- Giữ nguyên các label/annotation khác bằng object spread.
-- Không thay kind, apiVersion, metadata.namespace hoặc metadata.name.
-- Logic phải idempotent: chạy nhiều lần không làm metadata thay đổi liên tục.
-- Chỉ suy ra giá trị từ quy ước tên nếu quy ước đó được tổ chức thống nhất.
+- Check kind before processing.
+- Populate a field only when it does not yet have a value.
+- Preserve existing labels/annotations using object spread.
+- Do not modify kind, apiVersion, metadata.namespace, or metadata.name.
+- Logic must be idempotent: running repeatedly must not continuously mutate metadata.
+- Only infer values from naming conventions if those conventions are agreed upon across the organization.
 
-## 9. Kiểm tra quy tắc nghiệp vụ bằng validateEntityKind
+## 9. Checking Business Rules with validateEntityKind
 
-Giả sử tổ chức quy định mọi Component ở lifecycle production phải có runbook HTTPS. Đây là rule riêng của DEVOPS_BACKSTAGE, không phải schema bắt buộc chung của Backstage.
+Suppose the organization requires every Component in the production lifecycle to have an HTTPS runbook. This is a rule specific to DEVOPS_BACKSTAGE, not a universal Backstage schema requirement.
 
-Có thể bổ sung method vào cùng processor:
+This method can be added to the same processor:
 
 ~~~typescript
 async validateEntityKind(entity: Entity): Promise<boolean> {
@@ -266,17 +266,17 @@ async validateEntityKind(entity: Entity): Promise<boolean> {
 }
 ~~~
 
-Ý nghĩa giá trị trả về:
+Meaning of return values:
 
-- true: processor nhận diện kind này và entity hợp lệ theo rule của nó.
-- false: processor không xử lý kind này, để processor khác kiểm tra.
-- Throw error: processor nhận diện entity nhưng entity vi phạm quy tắc.
+- true: the processor recognizes this kind and the entity passes its rules.
+- false: the processor does not handle this kind, leaving validation to other processors.
+- Throw error: the processor recognizes the entity, but the entity violates a rule.
 
-Không trả false khi Component thiếu runbook. Điều đó có nghĩa processor không nhận diện entity, chứ không phải từ chối entity. Hãy throw error để Catalog ghi nhận processing error.
+Do not return false when a Component lacks a runbook. Returning false means the processor does not recognize the entity, not that the entity is rejected. Throw an error so Catalog records a processing error.
 
-## 10. Bổ sung relation bằng postProcessEntity
+## 10. Adding Relations with postProcessEntity
 
-Nếu tổ chức muốn mô hình hóa quan hệ riêng, processor có thể emit relation sau khi entity đã hợp lệ. Ví dụ Component khai báo spec.maintainer để chỉ Group chịu trách nhiệm duy trì service, tách khỏi spec.owner.
+If the organization wants to model custom relationships, a processor can emit relations after the entity is valid. For example, a Component declares spec.maintainer to indicate the Group responsible for maintaining the service, separate from spec.owner.
 
 ~~~typescript
 import {
@@ -325,13 +325,13 @@ export class MaintainerRelationProcessor implements CatalogProcessor {
 }
 ~~~
 
-Relation là cạnh có hướng từ source tới target. Nếu Group đích chưa tồn tại, relation có thể trở thành dangling relation; hãy xác minh entity reference và đồng bộ User/Group trước hoặc cùng lúc.
+A relation is a directed edge from source to target. If the target Group does not exist yet, the relation becomes a dangling relation; verify entity references and synchronize Users/Groups beforehand or concurrently.
 
-Relation tùy chỉnh không tự động tạo quan hệ ngược. Nếu cần Catalog graph có cả hai chiều, khai báo relation pair trong Catalog model layer tương ứng. Model layers hiện là tính năng Alpha, vì vậy cần kiểm tra API version trước khi dùng.
+Custom relations do not automatically generate inverse relations. If the Catalog graph needs both directions, declare relation pairs in the corresponding Catalog model layer. Model layers are currently an Alpha feature, so check the API version before using them.
 
-## 11. Đăng ký processor bằng New Backend System
+## 11. Registering the Processor with the New Backend System
 
-Tạo module cho Catalog plugin:
+Create a module for the Catalog plugin:
 
 ~~~typescript
 import {
@@ -366,7 +366,7 @@ export const catalogModuleMetadataRules = createBackendModule({
 });
 ~~~
 
-Đăng ký cả Catalog backend và module trong backend entrypoint:
+Register both the Catalog backend and the module in the backend entrypoint:
 
 ~~~typescript
 import { createBackend } from '@backstage/backend-defaults';
@@ -382,21 +382,21 @@ backend.add(
 backend.start();
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-- pluginId: 'catalog' xác định plugin mà module mở rộng.
-- moduleId phải duy nhất trong Catalog plugin.
-- Module phụ thuộc catalogProcessingExtensionPoint.
-- catalog.addProcessor() đăng ký processor vào processing chain.
-- Backend phải cài cả Catalog plugin và module tùy chỉnh.
+- pluginId: 'catalog' identifies the plugin being extended.
+- moduleId must be unique within the Catalog plugin.
+- The module depends on catalogProcessingExtensionPoint.
+- catalog.addProcessor() registers the processor into the processing chain.
+- The backend must install both the Catalog plugin and the custom module.
 
-Trong New Backend System, module mở rộng plugin thông qua extension point. Không import trực tiếp implementation nội bộ của Catalog backend để tự sửa processing loop.
+In the New Backend System, modules extend plugins through extension points. Do not directly import internal Catalog backend implementations to modify the processing loop manually.
 
-## 12. Điều chỉnh thứ tự và trạng thái processor
+## 12. Adjusting Processor Ordering and Status
 
-Processor mặc định có priority 20. Số nhỏ hơn chạy sớm hơn. Điều này hữu ích khi processor B cần đọc annotation mà processor A vừa bổ sung.
+Processors default to priority 20. Lower numbers execute earlier. This is useful when processor B needs to read an annotation added by processor A.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 catalog:
@@ -406,13 +406,13 @@ catalog:
       priority: 15
 ~~~
 
-disabled cho phép tắt processor theo cấu hình; priority điều chỉnh thứ tự chạy. Tên key phải trùng với kết quả getProcessorName() của processor.
+disabled allows toggling the processor via config; priority adjusts execution order. The key name must match the processor's getProcessorName() result.
 
-Tất cả processor vẫn chạy theo cùng Catalog processing loop. catalog.processingInterval điều khiển chu kỳ xử lý entity; không có frequency riêng cho từng processor. Trước khi thay đổi priority, xác định dependency giữa các processor và kiểm tra thứ tự thực tế khi có nhiều module.
+All processors still run on the same Catalog processing loop. catalog.processingInterval governs the entity processing cycle; there is no per-processor frequency. Before changing priorities, map dependencies between processors and verify actual ordering when multiple modules are active.
 
-## 13. EntityPolicy và CatalogBuilder ở backend legacy
+## 13. EntityPolicy and CatalogBuilder in the Legacy Backend
 
-EntityPolicy là abstraction để kiểm tra hoặc biến đổi entity khi entity đi vào Catalog. Interface có method:
+EntityPolicy is an abstraction for validating or transforming an entity as it enters Catalog. The interface defines:
 
 ~~~typescript
 type EntityPolicy = {
@@ -420,9 +420,9 @@ type EntityPolicy = {
 };
 ~~~
 
-Policy có thể trả entity ban đầu, trả entity đã biến đổi hoặc throw error để từ chối entity. Giá trị undefined thể hiện policy không xử lý entity đó.
+A policy can return the original entity, return a transformed entity, or throw an error to reject the entity. Returning undefined indicates the policy does not handle that entity.
 
-Với backend legacy dùng CatalogBuilder, có thể thêm policy:
+In the legacy backend using CatalogBuilder, policies can be added with:
 
 ~~~typescript
 const builder = await CatalogBuilder.create(env);
@@ -432,15 +432,15 @@ builder.addEntityPolicy(
 );
 ~~~
 
-addEntityPolicy() bổ sung policy vào tập policy hiện có. replaceEntityPolicies() thay toàn bộ tập policy mặc định; thao tác này có rủi ro cao vì có thể loại bỏ những kiểm tra nền tảng của Catalog.
+addEntityPolicy() appends a policy to the existing set. replaceEntityPolicies() replaces the entire default policy set; this is high risk because it can remove foundational Catalog checks.
 
-Trong New Backend System, extension point công khai hiện tại của Catalog cung cấp catalogProcessingExtensionPoint để thêm processor và catalogModelExtensionPoint để cấu hình model/field validators. Các extension point này không có method addEntityPolicy. Vì vậy, nếu đang dùng New Backend System và cần rule riêng theo entity, hãy triển khai rule bằng CatalogProcessor.validateEntityKind. Chỉ dùng CatalogBuilder.addEntityPolicy() khi ứng dụng còn dùng kiến trúc CatalogBuilder legacy và API tương ứng được phiên bản của dự án hỗ trợ.
+In the New Backend System, Catalog's public extension points provide catalogProcessingExtensionPoint for adding processors and catalogModelExtensionPoint for configuring model/field validators. Neither extension point includes an addEntityPolicy method. Therefore, if you are on the New Backend System and need custom per-entity rules, implement them using CatalogProcessor.validateEntityKind. Use CatalogBuilder.addEntityPolicy() only when the application still relies on the legacy CatalogBuilder architecture and the corresponding API is supported by your project's version.
 
-## 14. Điều chỉnh field format bằng catalogModelExtensionPoint
+## 14. Adjusting Field Formats with catalogModelExtensionPoint
 
-Một số quy tắc không thuộc nghiệp vụ của Component mà thuộc format chung của entity envelope, ví dụ giới hạn ký tự cho metadata.name. Trong New Backend System, có thể cấu hình field validator qua catalogModelExtensionPoint.
+Some rules belong not to Component business logic, but to the general format of the entity envelope—for example, character restrictions on metadata.name. In the New Backend System, field validators can be configured via catalogModelExtensionPoint.
 
-Ví dụ:
+Example:
 
 ~~~typescript
 import { createBackendModule } from '@backstage/backend-plugin-api';
@@ -475,21 +475,21 @@ export const catalogNameFormatModule = createBackendModule({
 });
 ~~~
 
-Đây là ví dụ minh họa quy tắc tên entity chỉ gồm chữ thường, số và dấu gạch nối. Nó ảnh hưởng tới field format chung, không chỉ riêng Component.
+This illustrates a rule restricting entity names to lowercase letters, numbers, and hyphens. It affects the shared field format, not just Components.
 
-Thay đổi validator có thể khiến entity cũ không còn hợp lệ và không thể cập nhật. Trước khi bật rule:
+Changing validators can render existing entities invalid and prevent updates. Before enabling a rule:
 
-1. Kiểm tra toàn bộ entity hiện có có đáp ứng format mới không.
-2. Lập danh sách entity sẽ bị ảnh hưởng.
-3. Sửa dữ liệu nguồn trước khi triển khai validator.
-4. Chạy kiểm thử với dữ liệu đại diện và dữ liệu biên.
-5. Triển khai theo môi trường và theo dõi processing errors.
+1. Check whether all existing entities satisfy the new format.
+2. List the entities that will be affected.
+3. Fix source data before deploying the validator.
+4. Run tests with representative and edge-case data.
+5. Roll out environment by environment and monitor processing errors.
 
-Đừng dùng field validator để kiểm tra rule như “Component production phải có runbook”; đó là kiểm tra nghiệp vụ theo kind, phù hợp với processor.
+Do not use field validators to enforce rules like "production Components must have a runbook"; that is a kind-specific business check suited for a processor.
 
-## 15. Phân biệt catalog.rules với metadata validation
+## 15. Distinguishing catalog.rules from Metadata Validation
 
-catalog.rules quy định kind nào được phép ingest. Ví dụ:
+catalog.rules specifies which kinds are allowed to be ingested. Example:
 
 ~~~yaml
 catalog:
@@ -503,76 +503,76 @@ catalog:
         - Group
 ~~~
 
-Mặc định Catalog chỉ cho phép một tập kind cơ bản như Component, API và Location. Khi muốn ingest kind khác, cần khai báo rule phù hợp.
+By default, Catalog permits only a basic set of kinds such as Component, API, and Location. When you want to ingest other kinds, declare appropriate rules.
 
-catalog.rules không kiểm tra annotation nào bắt buộc, URL có dùng HTTPS hay label có đúng taxonomy không. Những quy tắc đó cần processor, schema hoặc policy phù hợp.
+catalog.rules does not check which annotations are required, whether URLs use HTTPS, or whether labels follow a taxonomy. Those rules require appropriate processors, schemas, or policies.
 
-Không mở rộng allow-list chỉ để bỏ qua lỗi metadata. Việc cho phép một kind được ingest và việc entity thuộc kind đó hợp lệ là hai bước khác nhau.
+Do not broaden the allow-list merely to bypass metadata errors. Permitting a kind to be ingested and validating an entity of that kind are two separate steps.
 
-## 16. Khi nào cần custom kind hoặc Catalog model layer?
+## 16. When Are Custom Kinds or Catalog Model Layers Needed?
 
-Nếu chỉ cần thêm metadata cho Component, ưu tiên annotation, label hoặc một field spec có quy ước rõ. Không tạo kind mới chỉ để tránh viết một processor nhỏ.
+If you only need extra metadata on a Component, prefer annotations, labels, or a clearly documented spec field. Do not create a new kind just to avoid writing a small processor.
 
-Khi cần một khái niệm thực sự khác, ví dụ Technology, DataProduct hoặc DeploymentEnvironment, hãy xác định:
+When you truly need a distinct concept—such as Technology, DataProduct, or DeploymentEnvironment—clarify:
 
-- Kind có schema riêng và owner rõ ràng không?
-- Plugin nào cần đọc kind đó?
-- Entity reference và namespace được đặt ra sao?
-- Relation nào kết nối kind mới với Component, Resource hoặc System?
-- Các plugin hiện hữu có hiểu kind mới không?
+- Does the kind have its own schema and a clear owner?
+- Which plugins need to read that kind?
+- How are entity references and namespaces structured?
+- Which relations connect the new kind to Components, Resources, or Systems?
+- Do existing plugins understand the new kind?
 
-Catalog model layers cho phép khai báo kind, JSON Schema, relation pairs, annotation và label theo mô hình. Đây là tính năng Alpha và dùng các export từ /alpha. Nếu không đăng ký model source, Catalog tiếp tục hành xử theo mô hình hiện có.
+Catalog model layers allow declaring kinds, JSON Schemas, relation pairs, annotations, and labels declaratively. This is an Alpha feature using exports from /alpha. If no model source is registered, Catalog continues behaving according to the built-in model.
 
-Khi đã đăng ký model source, model-driven processor có thể thay built-in kinds processor. Vì vậy cần bảo đảm model layer bao gồm default model hoặc dùng helper được Backstage cung cấp để bổ sung layer vào default model. Không tạo model source rỗng khiến các built-in kind biến mất khỏi validation.
+Once a model source is registered, the model-driven processor may replace the built-in kinds processor. Ensure your model layer includes the default model or uses Backstage-provided helpers to layer onto the default model. Never register an empty model source that causes built-in kinds to vanish from validation.
 
-## 17. Tránh gọi hệ thống ngoài trong mỗi processing cycle
+## 17. Avoid Calling External Systems on Every Processing Cycle
 
-Processor được gọi lặp lại trên mọi entity trong mỗi processing cycle. Một lời gọi HTTP chậm tới HR, SCM hoặc CMDB có thể làm chậm toàn bộ Catalog processing loop.
+Processors are invoked repeatedly for every entity on every processing cycle. A slow HTTP call to HR, SCM, or a CMDB can stall the entire Catalog processing loop.
 
-Quy tắc thực tế:
+Practical rules:
 
-- Nếu dữ liệu đã nằm trong entity hoặc descriptor, dùng preProcessEntity.
-- Nếu cần validate cấu trúc, dùng validateEntityKind.
-- Nếu cần emit relation từ dữ liệu hiện có, dùng postProcessEntity.
-- Nếu cần đồng bộ dữ liệu từ hệ thống ngoài theo lịch/webhook, ưu tiên Entity Provider.
-- Chỉ gọi API ngoài từ processor khi không thể dùng provider và có cache/ETag, timeout, back-off rõ ràng.
+- If data is already in the entity or descriptor, use preProcessEntity.
+- If structural validation is needed, use validateEntityKind.
+- If emitting relations from existing data, use postProcessEntity.
+- If syncing data from an external system on a schedule/webhook, prefer an Entity Provider.
+- Call external APIs from a processor only when a provider cannot be used and explicit caching/ETag, timeouts, and backoff are in place.
 
-CatalogProcessorCache cho phép lưu dữ liệu giữa các lần xử lý của cùng entity. Nếu dùng cache, đặt cache key có version để tránh đọc dữ liệu cũ sau khi thay đổi cấu trúc cache. Cache không thay thế cơ chế đồng bộ nguồn và không nên che giấu lỗi xác thực quan trọng.
+CatalogProcessorCache allows caching data across processing runs of the same entity. When using the cache, include a version in the cache key to avoid reading stale data after changing cache formats. Caching does not replace source synchronization and must not mask critical validation errors.
 
-## 18. Hiểu lỗi processing và ảnh hưởng đến entity đã có
+## 18. Understanding Processing Errors and Impact on Existing Entities
 
-Nếu processor throw error trong validation, Catalog ghi nhận processing error cho entity. Entity không được cập nhật thành bản hợp lệ mới cho tới khi lỗi được sửa.
+If a processor throws an error during validation, Catalog records a processing error on the entity. The entity is not updated to a new valid revision until the error is fixed.
 
-Khi entity trước đó đã được xử lý thành công, lỗi processing mới không làm bản cuối cùng đã error-free bị thay thế bằng dữ liệu lỗi. Điều này giúp Catalog không công bố trạng thái metadata sai như thể đã hợp lệ, đồng thời cho operator thấy entity đang có vấn đề.
+When an entity was previously processed successfully, a new processing error does not overwrite the last error-free state with broken data. This prevents Catalog from publishing invalid metadata as if it were valid while still surfacing the problem to operators.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Không bắt mọi lỗi rồi trả entity nguyên trạng nếu rule đó bắt buộc phải được thực thi.
-- Không biến lỗi nguồn tạm thời thành metadata hợp lệ giả.
-- Không xóa entity bằng processor; processor không trực tiếp xóa entity.
-- Nếu processor ngừng emit child entity, child có thể trở thành orphan và được xử lý theo orphanStrategy.
-- Theo dõi processing error events và trạng thái lỗi trên entity page.
+- Do not catch all errors and return the entity unchanged if the rule is mandatory.
+- Do not turn transient source failures into fake valid metadata.
+- Do not delete entities from a processor; processors do not directly delete entities.
+- If a processor stops emitting a child entity, that child may become an orphan and be handled according to orphanStrategy.
+- Monitor processing error events and error status on entity pages.
 
-Nếu rule mới nghiêm ngặt hơn dữ liệu đang tồn tại, hãy làm sạch descriptor trước hoặc triển khai theo từng giai đoạn. Bật rule cho toàn Catalog ngay có thể tạo nhiều processing errors cùng lúc.
+If a new rule is stricter than existing data, clean up descriptors beforehand or roll out in stages. Enabling a strict rule across the whole Catalog at once can trigger widespread processing errors simultaneously.
 
-## 19. Kiểm thử processor và policy
+## 19. Testing Processors and Policies
 
-Kiểm thử nên tập trung vào cả dữ liệu hợp lệ, dữ liệu không hợp lệ và hành vi khi chạy lặp:
+Testing should focus on valid data, invalid data, and idempotency across repeated runs:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Entity không phải Component | Processor trả nguyên trạng hoặc false ở validation |
-| Component đã có team-area label | Giữ nguyên giá trị được khai báo |
-| Component thiếu label nhưng tên đúng quy ước | Processor bổ sung label |
-| Component production có HTTPS runbook | Validation thành công |
-| Component production thiếu runbook | Validation throw error |
-| Runbook dùng HTTP hoặc URL sai | Validation throw error |
-| Component staging thiếu runbook | Không áp dụng production-only rule |
-| Entity xử lý nhiều lần | Metadata không bị thay đổi lặp hoặc nhân đôi |
-| Relation trỏ tới Group tồn tại | Relation xuất hiện trong Catalog graph |
-| Relation trỏ tới Group không tồn tại | Phát hiện dangling relation trong kiểm thử |
+| Non-Component entity | Processor returns unchanged or false in validation |
+| Component already has team-area label | Declared value is preserved |
+| Component missing label with compliant name | Processor adds the label |
+| Production Component with HTTPS runbook | Validation succeeds |
+| Production Component missing runbook | Validation throws error |
+| Runbook uses HTTP or invalid URL | Validation throws error |
+| Staging Component missing runbook | Production-only rule is not applied |
+| Entity processed multiple times | Metadata does not oscillate or duplicate |
+| Relation points to existing Group | Relation appears in the Catalog graph |
+| Relation points to nonexistent Group | Dangling relation detected during tests |
 
-Ví dụ unit test:
+Unit test example:
 
 ~~~typescript
 import type { Entity } from '@backstage/catalog-model';
@@ -628,41 +628,41 @@ describe('ComponentMetadataProcessor', () => {
 });
 ~~~
 
-Trong test thực tế, khai báo fixture với kiểu Entity hoặc helper fixture của dự án để TypeScript kiểm tra đầy đủ shape. Bổ sung test cho validateEntityKind, module registration và kết quả sau khi entity được Catalog xử lý.
+In real tests, type fixtures with Entity or project fixture helpers so TypeScript validates the complete shape. Add tests for validateEntityKind, module registration, and the post-processing entity output in Catalog.
 
-## 20. Troubleshooting các lỗi thường gặp
+## 20. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Processor không chạy | Module chưa được thêm vào backend | Kiểm tra backend.add(...) và package entrypoint |
-| Processor không được gọi | Sai pluginId hoặc extension point | Dùng pluginId: catalog và catalogProcessingExtensionPoint |
-| Entity bị processing error | Rule throw error hoặc entity không hợp lệ | Đọc error trên entity và kiểm tra descriptor |
-| Label bị ghi đè | Processor không kiểm tra giá trị có sẵn | Chỉ bổ sung khi label chưa tồn tại |
-| Metadata bị nhân đôi hoặc đổi liên tục | Logic không idempotent | Tạo kết quả ổn định và tránh append lặp |
-| API ngoài làm Catalog chậm | Processor gọi remote API cho mọi entity | Chuyển sang provider hoặc dùng cache/ETag |
-| Custom policy không được áp dụng | Đang dùng New Backend System nhưng code dùng CatalogBuilder legacy | Đăng ký processor qua extension point hiện hành |
-| Tất cả entity lỗi sau khi đổi name validator | Field validator mới loại entity cũ | Audit và chuẩn hóa dữ liệu trước rollout |
-| Kind mới không được ingest | catalog.rules chưa cho phép kind | Bổ sung allow-list có kiểm soát |
-| Permission policy không sửa được metadata | Dùng sai cơ chế | Dùng Catalog Processor hoặc validator |
-| Relation không hiển thị ngược | Chưa khai báo relation pair/model layer | Bổ sung relation pair nếu cần inverse relation |
-| Entity con thành orphan | Processor không còn emit entity con | Kiểm tra logic emit và orphanStrategy |
-| Processor chạy sai thứ tự | Priority hoặc module registration order không phù hợp | Kiểm tra getPriority() và catalog.processorOptions |
+| Processor does not run | Module not added to backend | Check backend.add(...) and package entrypoint |
+| Processor is not called | Wrong pluginId or extension point | Use pluginId: catalog and catalogProcessingExtensionPoint |
+| Entity enters processing error | Rule throws error or entity is invalid | Read the error on the entity and inspect the descriptor |
+| Label gets overwritten | Processor does not check for existing value | Add only if label is absent |
+| Metadata duplicates or mutates repeatedly | Logic is not idempotent | Produce deterministic output and avoid repeated appends |
+| External API slows down Catalog | Processor calls remote API per entity | Move to a provider or use caching/ETag |
+| Custom policy not applied | Running New Backend System with legacy CatalogBuilder code | Register processor via current extension point |
+| All entities fail after changing name validator | New field validator rejects existing entities | Audit and normalize data before rollout |
+| New kind not ingested | catalog.rules does not allow the kind | Expand allow-list in a controlled manner |
+| Permission policy cannot alter metadata | Wrong mechanism used | Use Catalog Processor or validator |
+| Inverse relation not shown | Relation pair/model layer not declared | Add relation pair if inverse relation is needed |
+| Child entity becomes orphan | Processor stopped emitting child entity | Check emit logic and orphanStrategy |
+| Processors run in wrong order | Priority or module registration order mismatch | Check getPriority() and catalog.processorOptions |
 
-## 21. Bài thực hành: áp dụng metadata policy cho Payments API
+## 21. Hands-on Practice: Enforcing a Metadata Policy for Payments API
 
-### Tình huống
+### Scenario
 
-Platform team muốn mọi Component production phải có runbook HTTPS, đồng thời mỗi Component có label team-area để các plugin DevOps lọc theo nhóm.
+The platform team requires every production Component to have an HTTPS runbook, and every Component to carry a team-area label so DevOps plugins can filter by team.
 
-### Bước 1 — Xác định quy tắc
+### Step 1 — Define the rules
 
-- Component production bắt buộc có company.com/runbook-url.
-- Runbook URL phải dùng HTTPS.
-- Component thiếu company.com/team-area được bổ sung từ tên entity.
-- Nếu descriptor đã khai báo team-area thì giữ nguyên.
-- spec.owner tiếp tục là nguồn ownership chính.
+- Production Components must define company.com/runbook-url.
+- The runbook URL must use HTTPS.
+- Components lacking company.com/team-area get it populated from the entity name.
+- If the descriptor already specifies team-area, preserve it.
+- spec.owner remains the primary ownership source.
 
-### Bước 2 — Chuẩn bị descriptor
+### Step 2 — Prepare the descriptor
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -680,64 +680,64 @@ spec:
   system: system:default/commerce
 ~~~
 
-### Bước 3 — Tạo và đăng ký processor
+### Step 3 — Create and register the processor
 
-- Scaffold package bằng yarn new --select catalog-processor-module.
-- Implement preProcessEntity để bổ sung team-area.
-- Implement validateEntityKind để kiểm tra production runbook.
-- Đăng ký processor trong module có pluginId: catalog.
-- Thêm module vào backend entrypoint.
+- Scaffold the package with yarn new --select catalog-processor-module.
+- Implement preProcessEntity to populate team-area.
+- Implement validateEntityKind to validate the production runbook.
+- Register the processor inside a module with pluginId: catalog.
+- Add the module to the backend entrypoint.
 
-### Bước 4 — Kiểm thử
+### Step 4 — Test
 
-- Descriptor production có runbook HTTPS phải xử lý thành công.
-- Bỏ annotation runbook để xác nhận validation thất bại.
-- Đổi URL thành HTTP để xác nhận validation thất bại.
-- Chuyển lifecycle thành staging để xác nhận rule production-only không áp dụng.
-- Khai báo sẵn team-area khác với giá trị suy ra để xác nhận processor không ghi đè.
-- Chạy lại processing để xác nhận metadata ổn định.
+- A production descriptor with an HTTPS runbook must process successfully.
+- Remove the runbook annotation to verify validation fails.
+- Change the URL to HTTP to verify validation fails.
+- Change lifecycle to staging to verify the production-only rule does not apply.
+- Specify an explicit team-area different from the inferred value to verify the processor does not overwrite it.
+- Re-run processing to verify metadata stability.
 
-### Bước 5 — Rollout
+### Step 5 — Roll out
 
-- Audit các Component production hiện có.
-- Bổ sung runbook URL trong repository trước khi bật rule.
-- Deploy module ở môi trường thử nghiệm.
-- Theo dõi processing errors và entity status.
-- Mở rộng rollout sau khi dữ liệu hiện hữu đã đáp ứng rule.
+- Audit existing production Components.
+- Add runbook URLs in repositories before enabling the rule.
+- Deploy the module to a staging environment.
+- Monitor processing errors and entity statuses.
+- Expand rollout once existing data complies with the rule.
 
-## 22. Checklist trước khi đưa metadata rule vào production
+## 22. Pre-Production Checklist for Metadata Rules
 
-- [ ] Quy tắc có owner và mục đích rõ ràng.
-- [ ] Chọn đúng giữa processor, EntityPolicy, field validator, Catalog rule và PermissionPolicy.
-- [ ] Annotation/label riêng có prefix domain của tổ chức.
-- [ ] Không sử dụng prefix backstage.io cho metadata riêng.
-- [ ] Không lưu secret hoặc PII trong annotation/label.
-- [ ] preProcessEntity chỉ enrich khi cần và giữ giá trị do owner khai báo.
-- [ ] validateEntityKind trả false cho kind không xử lý và throw khi entity vi phạm rule.
-- [ ] postProcessEntity chỉ emit relation/child entity có định danh hợp lệ.
-- [ ] Processor không sửa identity fields của entity.
-- [ ] Logic processor idempotent.
-- [ ] Không gọi API ngoài chậm trong mỗi processing cycle.
-- [ ] Dùng provider nếu cần đồng bộ dữ liệu ngoài theo lịch hoặc event.
-- [ ] Processor được đăng ký qua module và extension point đúng.
-- [ ] getProcessorName() ổn định, duy nhất.
-- [ ] Priority được kiểm tra nếu processor phụ thuộc processor khác.
-- [ ] Không thay toàn bộ EntityPolicy mặc định nếu không có lý do và kiểm thử đầy đủ.
-- [ ] Field validators được rollout sau khi audit entity hiện có.
-- [ ] catalog.rules chỉ được dùng để kiểm soát kind allow-list.
-- [ ] Có unit test cho valid/invalid entity và giá trị metadata đã khai báo.
-- [ ] Có integration test qua Catalog API và processing status.
-- [ ] Có dashboard/alert cho processing errors sau rollout.
-- [ ] Có kế hoạch sửa dữ liệu nguồn nếu rule mới làm entity cũ không hợp lệ.
+- [ ] Rule has a clear owner and purpose.
+- [ ] Correct mechanism chosen among processor, EntityPolicy, field validator, Catalog rule, and PermissionPolicy.
+- [ ] Custom annotations/labels use the organization's domain prefix.
+- [ ] backstage.io prefix is not used for custom metadata.
+- [ ] No secrets or PII are stored in annotations/labels.
+- [ ] preProcessEntity enriches only when needed and preserves owner-declared values.
+- [ ] validateEntityKind returns false for unhandled kinds and throws when an entity violates a rule.
+- [ ] postProcessEntity emits relations/child entities only with valid identifiers.
+- [ ] Processor does not alter entity identity fields.
+- [ ] Processor logic is idempotent.
+- [ ] No slow external API calls on every processing cycle.
+- [ ] Providers are used when external data needs scheduled or event-driven sync.
+- [ ] Processor is registered through the proper module and extension point.
+- [ ] getProcessorName() is stable and unique.
+- [ ] Priorities are verified if processors depend on one another.
+- [ ] Default EntityPolicies are not replaced without justification and thorough testing.
+- [ ] Field validators are rolled out only after auditing existing entities.
+- [ ] catalog.rules is used solely for controlling the kind allow-list.
+- [ ] Unit tests cover valid/invalid entities and pre-declared metadata values.
+- [ ] Integration tests verify Catalog API results and processing status.
+- [ ] Dashboards/alerts monitor processing errors after rollout.
+- [ ] Remediation plan exists if new rules invalidate existing entities.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Custom Processors](https://backstage.io/docs/next/features/software-catalog/external-integrations/processors/): lifecycle processor, preProcessEntity, validateEntityKind, postProcessEntity, priority và cache.
-- [Backstage — Extending the Model](https://backstage.io/docs/features/software-catalog/extending-the-model/): annotation, label, relation, field validators và mở rộng entity model.
-- [Backstage — Catalog Configuration](https://backstage.io/docs/next/features/software-catalog/configuration/): processor options, priority và catalog.rules.
-- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend module và extension point.
-- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing, stitching, processing errors và orphaning.
-- [Backstage API — EntityPolicy](https://backstage.io/api/stable/types/_backstage_catalog-model.index.EntityPolicy.html): contract enforce(entity).
-- [Backstage — Catalog Model Layers](https://backstage.io/docs/next/features/software-catalog/catalog-model-layers/): schema-based model và relation pairs (Alpha).
+- [Backstage — Custom Processors](https://backstage.io/docs/next/features/software-catalog/external-integrations/processors/): processor lifecycle, preProcessEntity, validateEntityKind, postProcessEntity, priority, and caching.
+- [Backstage — Extending the Model](https://backstage.io/docs/features/software-catalog/extending-the-model/): annotations, labels, relations, field validators, and extending the entity model.
+- [Backstage — Catalog Configuration](https://backstage.io/docs/next/features/software-catalog/configuration/): processor options, priority, and catalog.rules.
+- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend modules and extension points.
+- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing, stitching, processing errors, and orphaning.
+- [Backstage API — EntityPolicy](https://backstage.io/api/stable/types/_backstage_catalog-model.index.EntityPolicy.html): enforce(entity) contract.
+- [Backstage — Catalog Model Layers](https://backstage.io/docs/next/features/software-catalog/catalog-model-layers/): schema-based model and relation pairs (Alpha).
 
-> **Lưu ý phiên bản:** Ví dụ chính dùng New Backend System và Catalog Processor module. catalogModelExtensionPoint hiện được import từ /alpha; Catalog model layers cũng là Alpha. EntityPolicy/CatalogBuilder.addEntityPolicy() được trình bày trong phạm vi backend legacy; hãy đối chiếu API package trong lockfile trước khi áp dụng.
+> **Version note:** Primary examples use the New Backend System and Catalog Processor modules. catalogModelExtensionPoint is currently imported from /alpha; Catalog model layers are also Alpha. EntityPolicy/CatalogBuilder.addEntityPolicy() is presented in the context of the legacy backend; verify package APIs in your lockfile before applying.

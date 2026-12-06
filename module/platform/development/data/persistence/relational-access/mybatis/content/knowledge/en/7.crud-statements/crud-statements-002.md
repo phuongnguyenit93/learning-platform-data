@@ -1,28 +1,28 @@
-# Chọn resultType hoặc resultMap theo hình dạng kết quả
+# Choosing resultType or resultMap Based on Result Shape
 
-## 1. Bắt đầu từ kết quả caller cần nhận
+## 1. Starting from the Result the Caller Needs
 
-Trong module **MYBATIS**, lập trình viên chủ động viết SQL và dùng MyBatis để ánh xạ tham số cùng kết quả về Java. Sau khi viết một truy vấn SELECT, cần xác định dữ liệu trả về có hình dạng nào: một số đếm, một DTO phẳng, một Map theo dòng hay một đối tượng chứa nhiều phần tử con.
+In the **MYBATIS** module, developers explicitly write SQL and use MyBatis to map parameters and results back to Java. After writing a SELECT query, you must determine what shape the returned data takes: a count, a flat DTO, a per-row Map, or an object containing multiple child elements.
 
-Bài học thuộc chương **Câu lệnh CRUD**, tập trung vào lựa chọn giữa:
+This lesson belongs to the **CRUD Statements** chapter and focuses on choosing between:
 
-- `resultType`: khai báo kiểu Java của một phần tử kết quả để MyBatis thực hiện ánh xạ phù hợp, thường dựa vào tên cột/property hoặc cơ chế chuyển kiểu.
-- `resultMap`: tham chiếu một cấu hình ánh xạ được khai báo tường minh, có thể mô tả tên cột, thuộc tính, constructor, đối tượng liên quan và collection.
+- `resultType`: declares the Java type of a single result element so MyBatis performs appropriate mapping, typically based on column/property names or type conversion mechanisms.
+- `resultMap`: references an explicitly declared mapping configuration that can describe column names, properties, constructors, associated objects, and collections.
 
-Không chọn chỉ theo số lượng cột. Một truy vấn nhiều cột nhưng phẳng và có alias rõ có thể dùng resultType. Một truy vấn chỉ vài cột nhưng cần constructor hoặc chuyển kiểu đặc thù có thể cần resultMap.
+Do not choose solely by column count. A query with many columns that is flat and has clear aliases can use `resultType`. A query with only a few columns that needs a specific constructor or custom type conversion may need `resultMap`.
 
-Sau bài học, bạn cần nhìn đồng thời ba yếu tố: **dòng/cột mà SQL trả về, cấu trúc Java mong muốn và các quy tắc chuyển đổi giữa chúng**.
+After this lesson, you should look at three factors together: **the rows/columns SQL returns, the desired Java structure, and the conversion rules between them**.
 
-## 2. resultType và resultMap làm việc ở hai mức
+## 2. resultType and resultMap Operate at Two Levels
 
 ```mermaid
 flowchart TD
-    A[SQL trả các dòng và nhãn cột] --> B{Hợp đồng kết quả}
-    B --> C[Giá trị đơn hoặc mô hình phẳng phù hợp]
-    B --> D[Ánh xạ cần quy tắc tường minh]
+    A[SQL returns rows and column labels] --> B{Result contract}
+    B --> C[Single value or suitable flat model]
+    B --> D[Mapping requires explicit rules]
     C --> E[resultType]
     D --> F[resultMap]
-    E --> G[Giá trị hoặc đối tượng Java]
+    E --> G[Java value or object]
     F --> G
 ```
 
@@ -34,7 +34,7 @@ flowchart TD
 </select>
 ```
 
-Giá trị `long` ở đây là type alias của MyBatis cho kiểu tương ứng. MyBatis vẫn thực hiện chuyển dữ liệu JDBC về Java; dùng resultType không có nghĩa bỏ qua giai đoạn ánh xạ.
+The value `long` here is a MyBatis type alias for the corresponding type. MyBatis still performs JDBC-to-Java data conversion; using `resultType` does not mean skipping the mapping stage.
 
 ### resultMap
 
@@ -46,7 +46,7 @@ Giá trị `long` ở đây là type alias của MyBatis cho kiểu tương ứn
 </resultMap>
 ```
 
-Statement tham chiếu bằng tên:
+A statement references it by name:
 
 ```xml
 <select id="findSummaryById" resultMap="orderSummaryMap">
@@ -54,26 +54,26 @@ Statement tham chiếu bằng tên:
 </select>
 ```
 
-`resultType` nhận tên kiểu hoặc alias. `resultMap` nhận id của result map, có thể là tên đầy đủ gồm namespace khi tham chiếu phù hợp qua namespace khác. Không điền tên lớp vào resultMap chỉ vì lớp đó là kiểu cần trả.
+`resultType` takes a type name or alias. `resultMap` takes the ID of a result map, which can be a fully qualified name including the namespace when referencing across namespaces as appropriate. Do not enter a class name in `resultMap` just because that class is the return type.
 
-Trên một statement SELECT thông thường, chọn một trong hai cơ chế khai báo; không cấu hình đồng thời resultType và resultMap như hai ánh xạ dự phòng cho nhau.
+On a standard SELECT statement, choose one of the two declaration mechanisms; do not configure both `resultType` and `resultMap` simultaneously as fallback mappings for each other.
 
-## 3. Bảng quyết định theo hình dạng dữ liệu
+## 3. Decision Table by Data Shape
 
-| Hình dạng kết quả | Lựa chọn thường phù hợp | Điều cần kiểm tra |
+| Result Shape | Usually Suitable Choice | What to Check |
 | --- | --- | --- |
-| Một số, chuỗi hoặc giá trị thời gian | resultType scalar | Kiểu JDBC/Java và khả năng null |
-| Một DTO phẳng có tên property khớp nhãn cột | resultType DTO | Alias và auto-mapping |
-| DTO phẳng nhưng tên cột khác ý nghĩa property | resultMap hoặc alias rõ | Hợp đồng tên và mức tường minh cần có |
-| Map biểu diễn một dòng | resultType map | Tên khóa theo nhãn cột, kiểu giá trị thực tế |
-| Đối tượng bất biến cần constructor cụ thể | resultMap với constructor mapping | Kiểu, thứ tự/thông tin đối số theo cấu hình |
-| Đối tượng có association/collection | resultMap | Khóa nhận diện, alias và quan hệ |
-| Kết quả có chuyển đổi riêng theo thuộc tính | resultMap với TypeHandler khi cần | Hợp đồng chuyển kiểu và null |
-| Danh sách DTO | resultType DTO hoặc resultMap DTO | Khai báo kiểu phần tử, không phải List |
+| A number, string, or temporal value | scalar `resultType` | JDBC/Java types and nullability |
+| A flat DTO whose property names match column labels | DTO `resultType` | Aliases and auto-mapping |
+| Flat DTO where column names differ from property semantics | `resultMap` or explicit aliases | Naming contract and desired explicitness |
+| Map representing a single row | `resultType` `map` | Key names from column labels, actual value types |
+| Immutable object needing a specific constructor | `resultMap` with constructor mapping | Argument types, order/info per configuration |
+| Object with association/collection | `resultMap` | Identity keys, aliases, and relationships |
+| Result with custom per-property conversion | `resultMap` with `TypeHandler` as needed | Type conversion and null contract |
+| List of DTOs | DTO `resultType` or DTO `resultMap` | Declare the element type, not `List` |
 
-Bảng là hướng lựa chọn, không phải quy tắc buộc mọi DTO phải dùng cùng một cách. Khi yêu cầu thay đổi, cần xét lại hình dạng kết quả thay vì giữ nguyên cấu hình chỉ vì truy vấn trước đó dùng như vậy.
+This table is a guide for selection, not a rule forcing every DTO to use the same approach. When requirements change, re-evaluate the result shape rather than keeping an old configuration just because a previous query used it.
 
-## 4. Quy tắc quan trọng: kiểu phần tử khác kiểu collection
+## 4. Key Rule: Element Type Differs from Collection Type
 
 Mapper:
 
@@ -81,7 +81,7 @@ Mapper:
 List<OrderSummary> findSummaries();
 ```
 
-Cấu hình theo kiểu phần tử:
+Configure by element type:
 
 ```xml
 <select id="findSummaries" resultType="example.mybatis.OrderSummary">
@@ -89,7 +89,7 @@ Cấu hình theo kiểu phần tử:
 </select>
 ```
 
-Hoặc:
+Or:
 
 ```xml
 <select id="findSummaries" resultMap="orderSummaryMap">
@@ -97,21 +97,21 @@ Hoặc:
 </select>
 ```
 
-Không dùng `resultType="java.util.List"` để yêu cầu MyBatis tạo danh sách OrderSummary. MyBatis cần biết cách chuyển dữ liệu về từng phần tử, còn hình thức trả danh sách được xử lý theo API và chữ ký Mapper.
+Do not use `resultType="java.util.List"` to ask MyBatis to build a list of `OrderSummary`. MyBatis needs to know how to convert data into each individual element, while returning a list is handled by the API and Mapper signature.
 
-Tương tự:
+Similarly:
 
 ```java
 List<Long> findOrderIds();
 ```
 
-thì kiểu kết quả phần tử là `long` hoặc tên kiểu Long tương ứng, không phải `List<Long>` viết trực tiếp vào thuộc tính resultType.
+has element result type `long` or the corresponding `Long` type name, not `List<Long>` written directly into the `resultType` attribute.
 
-Một truy vấn trả một OrderSummary và một truy vấn trả List<OrderSummary> có thể tái sử dụng cùng resultMap. Sự khác biệt về số kết quả còn phải phù hợp với hợp đồng phương thức.
+A query returning one `OrderSummary` and a query returning `List<OrderSummary>` can reuse the same `resultMap`. The difference in result count must still match the method contract.
 
-## 5. Giá trị đơn: số đếm, tổng tiền và null
+## 5. Single Values: Counts, Totals, and Nulls
 
-Ví dụ các statement scalar:
+Examples of scalar statements:
 
 ```xml
 <select id="countOrders" resultType="long">
@@ -123,22 +123,22 @@ Ví dụ các statement scalar:
 </select>
 ```
 
-Mapper có thể khai báo:
+The Mapper can declare:
 
 ```java
 long countOrders();
 BigDecimal sumOrderTotals();
 ```
 
-`COUNT(*)` trên tập không có dòng vẫn trả một dòng giá trị đếm 0. Một phép tổng như SUM có thể trả null khi không có giá trị đầu vào theo ngữ nghĩa SQL. Nếu hợp đồng nghiệp vụ yêu cầu 0, cần quyết định chuẩn hóa ở SQL hoặc tầng ứng dụng một cách tường minh.
+`COUNT(*)` on an empty set still returns one row with count 0. An aggregate like `SUM` can return null when there are no input values according to SQL semantics. If the business contract requires 0, decide explicitly whether to normalize in SQL or in the application layer.
 
-Đối với truy vấn tìm một scalar có thể không có dòng, chọn kiểu tham chiếu nếu cần biểu diễn null. Phương thức trả primitive không thể biểu diễn kết quả null và có thể gây lỗi khi Mapper nhận một kết quả như vậy.
+For queries looking up a single scalar that might have no row, choose a reference type if null must be represented. A method returning a primitive cannot represent a null result and may fail when the Mapper receives one.
 
-Kiểu tiền nên tương thích với cột số và hợp đồng độ chính xác, chẳng hạn BigDecimal. Không chọn String chỉ vì log hiển thị tổng tiền dưới dạng chuỗi.
+Monetary types should be compatible with numeric columns and precision contracts, such as `BigDecimal`. Do not choose `String` just because logs display total amounts as strings.
 
-## 6. DTO phẳng: dùng resultType khi tên đã rõ
+## 6. Flat DTO: Using resultType When Names Are Clear
 
-### 6.1. Đối tượng Java
+### 6.1. Java Object
 
 ```java
 package example.mybatis;
@@ -179,9 +179,9 @@ public class OrderSummary {
 }
 ```
 
-### 6.2. SQL dùng alias phù hợp
+### 6.2. SQL Using Appropriate Aliases
 
-Ví dụ dùng PostgreSQL để giữ rõ nhãn cột camelCase bằng alias có nháy kép:
+Example using PostgreSQL to preserve camelCase column labels cleanly with double-quoted aliases:
 
 ```xml
 <select id="findSummaryWithAliases"
@@ -195,15 +195,15 @@ Ví dụ dùng PostgreSQL để giữ rõ nhãn cột camelCase bằng alias có
 </select>
 ```
 
-Mapper tương ứng khai báo phương thức `findSummaryWithAliases` và tham số `@Param("id")`. Giả định các bảng/cột đã được chuẩn bị và Mapper được đăng ký.
+The corresponding Mapper declares the `findSummaryWithAliases` method and `@Param("id")` parameter. It assumes the tables/columns are prepared and the Mapper is registered.
 
-Kết quả vẫn phẳng: một dòng biểu diễn id đơn, tên khách và tổng tiền. Dù có JOIN, không nhất thiết phải tạo association; mô hình Java trong ví dụ chỉ cần String customerName.
+The result remains flat: each row represents an order ID, customer name, and total amount. Even with a JOIN, creating an association is not strictly necessary; the Java model in the example only needs `String customerName`.
 
-Cú pháp alias có thể khác theo quy ước và hệ quản trị. Cần kiểm tra nhãn cột mà JDBC trả về, không chỉ tên cột trong bảng gốc.
+Alias syntax can vary by convention and database engine. Verify the column labels that JDBC actually returns, not just the column names in the underlying tables.
 
-### 6.3. Khi dùng mapUnderscoreToCamelCase
+### 6.3. Using mapUnderscoreToCamelCase
 
-Nếu cấu hình:
+If you configure:
 
 ```xml
 <settings>
@@ -211,11 +211,11 @@ Nếu cấu hình:
 </settings>
 ```
 
-có thể dùng nhãn `customer_name`, `total_amount` cho các property camelCase tương ứng theo cơ chế auto-mapping. Tuy nhiên, thiết lập này không suy luận ý nghĩa nghiệp vụ: cột `full_name` không tự trở thành `customerName` chỉ vì nó thuộc bảng khách hàng.
+labels like `customer_name` and `total_amount` can map to the corresponding camelCase properties via auto-mapping. However, this setting does not infer business meaning: a column named `full_name` does not automatically become `customerName` simply because it comes from the customer table.
 
-Nếu muốn giảm phụ thuộc vào thiết lập toàn cục hoặc cần mô tả ánh xạ cụ thể, dùng resultMap.
+If you want to reduce reliance on global settings or need to describe specific mappings, use `resultMap`.
 
-## 7. DTO phẳng: dùng resultMap để công khai hợp đồng
+## 7. Flat DTO: Using resultMap to Make the Contract Explicit
 
 ### 7.1. Interface
 
@@ -233,7 +233,7 @@ public interface OrderSummaryMapper {
 }
 ```
 
-### 7.2. Mapper XML đầy đủ
+### 7.2. Complete Mapper XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -274,11 +274,11 @@ public interface OrderSummaryMapper {
 </mapper>
 ```
 
-Tài nguyên XML phải được nạp qua cấu hình và namespace phải khớp interface. Hai statement dùng chung resultMap vì chúng trả cùng hình dạng cột và cùng hợp đồng DTO.
+The XML resource must be loaded through configuration and the namespace must match the interface. Both statements share the same `resultMap` because they return the same column shape and DTO contract.
 
-`autoMapping="false"` trong ví dụ giúp hợp đồng tường minh: các property cần đọc đã được liệt kê. Nó không phải yêu cầu bắt buộc cho mọi resultMap, nhưng hữu ích khi muốn tránh một cột mới vô tình được ánh xạ tự động vào property có tên gần giống.
+`autoMapping="false"` in the example keeps the contract explicit: the properties to be populated are listed. It is not mandatory for every `resultMap`, but it helps prevent a newly added column from accidentally auto-mapping to a similarly named property.
 
-### 7.3. Khi gọi trong Java thuần
+### 7.3. Calling from Standalone Java
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -292,11 +292,11 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-`SqlSession` thuộc `org.apache.ibatis.session`. Giả định factory đã có DataSource và Mapper phù hợp. Một đối tượng đã đọc hoàn chỉnh như DTO này có thể được sử dụng theo thiết kế ứng dụng sau khi hoàn tất truy vấn; Cursor hoặc tải trì hoãn cần xem xét tài nguyên riêng.
+`SqlSession` belongs to `org.apache.ibatis.session`. This assumes the factory already has an appropriate DataSource and Mapper. A fully populated object such as this DTO can be used as designed after the query completes; Cursors or lazy loading require separate resource considerations.
 
-## 8. Map theo dòng: linh hoạt nhưng hợp đồng ít rõ hơn
+## 8. Per-Row Map: Flexible but Less Explicit Contract
 
-Ví dụ:
+Example:
 
 ```xml
 <select id="findSummaryRows" resultType="map">
@@ -315,28 +315,28 @@ Mapper:
 List<Map<String, Object>> findSummaryRows();
 ```
 
-Mỗi phần tử danh sách là Map biểu diễn một dòng. Khóa gắn với nhãn cột theo cơ chế ánh xạ/driver; cần dùng alias ổn định và kiểm tra tên khóa thực tế.
+Each list element is a `Map` representing one row. Keys bind to column labels according to the mapping/driver mechanism; use stable aliases and verify the actual key names.
 
-Không giả định `mapUnderscoreToCamelCase` sẽ biến mọi khóa Map kết quả thành tên camelCase mong muốn. Nếu hợp đồng khóa phải là `customerName`, dùng alias được kiểm soát hoặc một resultMap cho Map phù hợp.
+Do not assume `mapUnderscoreToCamelCase` will convert every result Map key into your desired camelCase name. If the key contract must be `customerName`, use controlled aliases or an appropriate `resultMap` for Map.
 
-Map còn có các giới hạn:
+Maps also have limitations:
 
-- Caller phải biết chuỗi tên khóa.
-- Kiểu số và thời gian trong value cần được kiểm tra theo driver/ánh xạ.
-- Việc giữ một entry null có thể phụ thuộc cấu hình xử lý setter/null; không mặc định mọi cột NULL đều tạo một khóa có mặt.
-- Refactor tên cột dễ làm hỏng caller mà trình biên dịch không phát hiện.
+- The caller must know the string key names.
+- Numeric and temporal value types need to be checked against the driver/mapping.
+- Whether a null entry is retained can depend on null/setter settings; do not assume every NULL column creates a present key.
+- Refactoring column names easily breaks callers without compiler detection.
 
-Map có thể phù hợp với dữ liệu báo cáo thật sự linh hoạt. Với màn hình hoặc API có hợp đồng ổn định, DTO thường diễn đạt rõ hơn.
+Maps can suit genuinely dynamic reporting data. For screens or APIs with stable contracts, DTOs usually express intent much more clearly.
 
-### resultType map không phải bản đồ theo id
+### resultType map Is Not a Map Keyed by ID
 
-Một phương thức muốn trả `Map<Long, OrderSummary>` được tổ chức theo id cần cơ chế phù hợp như `@MapKey("id")` và ánh xạ từng giá trị về OrderSummary. Nó khác với `resultType="map"` tạo Map cột/giá trị cho từng dòng.
+A method wanting to return `Map<Long, OrderSummary>` keyed by ID needs an appropriate mechanism such as `@MapKey("id")` and mapping each value to `OrderSummary`. That differs from `resultType="map"`, which creates a column/value Map for each row.
 
-Nếu nhiều phần tử có cùng khóa khi tổ chức Map kết quả, có nguy cơ ghi đè theo cơ chế thu thập kết quả. Chọn khóa duy nhất và kiểm thử trường hợp trùng, không dùng Map để che dữ liệu lặp do JOIN sai.
+If multiple elements share the same key when building a result Map, there is a risk of overwriting depending on the collection mechanism. Pick unique keys and test duplicate cases, and do not use a Map to hide duplicate rows caused by a wrong JOIN.
 
-## 9. Đối tượng bất biến và constructor mapping
+## 9. Immutable Objects and Constructor Mapping
 
-Một lớp chỉ có constructor nhận đủ dữ liệu có thể cần hợp đồng ánh xạ constructor rõ ràng.
+A class that only has a constructor accepting all data may require an explicit constructor mapping contract.
 
 ```java
 package example.mybatis;
@@ -362,7 +362,7 @@ public final class OrderTotal {
 }
 ```
 
-Result map theo thứ tự constructor:
+Result map following constructor order:
 
 ```xml
 <resultMap id="orderTotalMap" type="example.mybatis.OrderTotal">
@@ -379,13 +379,13 @@ Result map theo thứ tự constructor:
 </select>
 ```
 
-Ví dụ khai báo kiểu và thứ tự tường minh, không dựa vào suy đoán tên đối số constructor. Một số cấu hình/model có thể được ánh xạ tự động, nhưng khi constructor quan trọng với hợp đồng kết quả, resultMap giúp làm rõ cách tạo đối tượng.
+The example declares types and order explicitly rather than relying on constructor argument name inference. Some configurations/models can auto-map constructors, but when a constructor is critical to the result contract, `resultMap` clarifies how objects are constructed.
 
-Cần kiểm tra null có được constructor chấp nhận không, đặc biệt nếu chuyển sang primitive hoặc có validation bên trong constructor. MyBatis không tự làm dữ liệu nullable trở thành giá trị nghiệp vụ hợp lệ.
+Check whether nulls are accepted by the constructor, especially if switching to primitives or if validation exists inside the constructor. MyBatis does not automatically turn nullable data into valid business values.
 
-## 10. Một-nhiều: hình dạng Java khác hình dạng dòng SQL
+## 10. One-to-Many: Java Shape Differs from SQL Row Shape
 
-Giả sử muốn đọc một đơn hàng chứa danh sách dòng hàng:
+Suppose we want to read an order containing a list of line items:
 
 ```text
 OrderDetails
@@ -396,9 +396,9 @@ OrderDetails
       └─ LineView
 ```
 
-SQL JOIN có thể trả nhiều dòng cho cùng một đơn. Mục tiêu Java lại là một đối tượng cha với nhiều phần tử con, nên resultMap cần mô tả cách ghép các dòng.
+A SQL JOIN can return multiple rows for the same order. The Java target is a single parent object with multiple child elements, so `resultMap` must describe how rows are grouped.
 
-### 10.1. Mô hình Java
+### 10.1. Java Models
 
 ```java
 package example.mybatis;
@@ -441,9 +441,9 @@ public class LineView {
 }
 ```
 
-### 10.2. Ánh xạ collection
+### 10.2. Collection Mapping
 
-Đặt các phần tử dưới trong namespace của Mapper có phương thức `OrderDetails findDetailsById(@Param("id") long id)`:
+Place the elements below in the namespace of the Mapper that declares `OrderDetails findDetailsById(@Param("id") long id)`:
 
 ```xml
 <resultMap id="orderDetailsMap"
@@ -474,131 +474,131 @@ public class LineView {
 </select>
 ```
 
-Giả định `order_items` có các cột được truy vấn. Alias `order_id` và `item_id` tách hai vai trò id, tránh việc các cột cùng tên làm đối tượng nhận nhầm dữ liệu.
+Assume `order_items` has the queried columns. The aliases `order_id` and `item_id` separate the two ID roles, preventing columns with the same name from causing objects to receive the wrong data.
 
-`type` của result map ngoài là kiểu cha. `ofType` của collection là kiểu phần tử con, không phải kiểu List.
+The outer result map's `type` is the parent type. The collection's `ofType` is the child element type, not the `List` type.
 
-### 10.3. Vì sao thông tin id quan trọng?
+### 10.3. Why Identity Information Matters
 
-Khóa nhận diện giúp MyBatis nhận biết các dòng nào thuộc cùng một đối tượng trong ánh xạ lồng nhau. Nếu một đơn có hai dòng hàng, mục tiêu là một OrderDetails với hai LineView, không phải hai OrderDetails mỗi đối tượng chỉ có một phần tử.
+Identity keys let MyBatis recognize which rows belong to the same object in nested mappings. If an order has two line items, the goal is one `OrderDetails` with two `LineView` items, not two `OrderDetails` objects each containing one item.
 
-Chọn sai cột nhận diện có thể làm ghép nhầm hoặc bỏ mất đối tượng con. Nếu khóa thực tế là khóa ghép, cần phản ánh đủ các thành phần nhận diện trong mô hình và result map tương ứng.
+Choosing the wrong identity column can misgroup or drop child objects. If the real key is composite, reflect all identifying components in the model and the corresponding result map.
 
-Không dùng tên sản phẩm làm id của dòng hàng nếu nhiều dòng có thể trùng tên. Nhãn hiển thị không tự là khóa duy nhất.
+Do not use product name as the line item ID if multiple lines can share the same product name. A display label is not inherently a unique key.
 
-### 10.4. LEFT JOIN và phần tử con không tồn tại
+### 10.4. LEFT JOIN and Non-Existent Child Elements
 
-Khi đơn chưa có dòng hàng, LEFT JOIN tạo các cột item bằng null. `notNullColumn="item_id"` giúp thể hiện rằng phần tử con chỉ được tạo khi có giá trị nhận diện con.
+When an order has no line items yet, a `LEFT JOIN` produces null for the item columns. `notNullColumn="item_id"` expresses that a child element should only be created when a child identity value is present.
 
-Cần kiểm thử đơn không có dòng hàng để tránh một phần tử giả chứa toàn null trong collection. Đồng thời, INNER JOIN và LEFT JOIN có ngữ nghĩa trả dòng khác nhau; resultMap không khôi phục được một đơn đã bị SQL loại bỏ bởi INNER JOIN.
+Test orders with no line items to avoid creating a dummy element full of nulls in the collection. Also, `INNER JOIN` and `LEFT JOIN` have different row-returning semantics; `resultMap` cannot recover an order that SQL already filtered out via `INNER JOIN`.
 
-### 10.5. Phân trang trên JOIN một-nhiều
+### 10.5. Pagination Over One-to-Many JOINs
 
-Giới hạn số dòng sau JOIN có thể cắt ngang các dòng của một đơn hàng. ResultMap chỉ ghép được dữ liệu SQL thực sự trả về, không tự đọc phần bị cắt.
+Limiting rows after a JOIN can cut across the rows of a single order. `resultMap` can only assemble the data SQL actually returns; it cannot read the truncated portion on its own.
 
-Nếu phân trang theo đơn, có thể chọn tập id đơn của trang trước rồi tải chi tiết tương ứng hoặc thiết kế truy vấn khác phù hợp. Kiểm thử cả số đối tượng cha lẫn số phần tử con, không chỉ số dòng SQL.
+If paginating by order, you can select the page's set of order IDs first and then fetch their details, or design another suitable query. Test both the parent object count and child element counts, not just the SQL row count.
 
-## 11. Association, TypeHandler và ranh giới ánh xạ
+## 11. Association, TypeHandler, and Mapping Boundaries
 
-Nếu Java cần một đối tượng khách hàng nằm trong đơn, dùng `association` phù hợp. Nếu chỉ cần tên khách hàng trên màn hình danh sách, một field String trên DTO có thể là mô hình đủ rõ.
+If Java needs a customer object nested inside the order, use an appropriate `association`. If a list screen only needs the customer's name, a `String` field on a DTO may be a clear enough model.
 
-Không tạo đồ thị đối tượng chỉ vì SQL JOIN nhiều bảng. Hình dạng Java phải phục vụ nhu cầu đọc dữ liệu của chức năng.
+Do not build an object graph just because SQL joins multiple tables. The Java shape should serve the feature's data reading needs.
 
-Với cột lưu mã trạng thái và property Java là enum hoặc kiểu nghiệp vụ, resultMap có thể khai báo TypeHandler cho thuộc tính cần chuyển đổi. Handler đó phải thực sự tồn tại, được cấu hình phù hợp và có hợp đồng rõ cho giá trị null hoặc mã lạ.
+When a column stores status codes and the Java property is an enum or domain type, `resultMap` can declare a `TypeHandler` for the property needing conversion. That handler must actually exist, be properly configured, and have a clear contract for null values or unknown codes.
 
-ResultMap không thực hiện thay SQL các công việc như tính tổng đúng nghiệp vụ, đảm bảo quyền truy cập hay chọn ranh giới giao dịch. Nếu SQL trả tổng sai do JOIN làm nhân dữ liệu, việc đổi ánh xạ không sửa phép tính đó.
+`resultMap` does not perform work on SQL's behalf such as computing business totals accurately, enforcing access permissions, or choosing transaction boundaries. If SQL returns wrong totals because a JOIN multiplies rows, changing the mapping will not fix that calculation.
 
-Các chiến lược nested select có thể phát sinh truy vấn bổ sung, trong khi nested result mapping qua JOIN có đặc điểm khác. Không coi resultMap tự gây hoặc tự loại bỏ N+1; phải quan sát SQL thực thi theo chiến lược đang khai báo.
+Nested select strategies can issue additional queries, whereas nested result mappings over JOINs have different characteristics. Do not assume `resultMap` automatically causes or eliminates N+1 queries; observe the executed SQL according to the declared strategy.
 
-## 12. Null và không có dòng cần hợp đồng riêng
+## 12. Nulls and Empty Result Sets Need Explicit Contracts
 
-| Tình huống | Ý nghĩa cần phân biệt |
+| Situation | Distinction to Make |
 | --- | --- |
-| SELECT tìm một DTO không có dòng | Thông thường trả null theo API truy vấn một kết quả |
-| SELECT danh sách không có dòng | Thông thường trả danh sách rỗng |
-| Có dòng, customer_name là NULL | Có thể vẫn có OrderSummary với customerName null |
-| Không có dòng con sau LEFT JOIN | Collection không có phần tử thật, theo ánh xạ đã thiết kế |
-| Một phép tổng trả NULL | Có dòng scalar nhưng giá trị tổng chưa có |
+| SELECT finding one DTO has no rows | Normally returns null per single-result query API |
+| SELECT list has no rows | Normally returns an empty list |
+| Row exists, `customer_name` is NULL | May still produce an `OrderSummary` with `customerName` null |
+| No child rows after LEFT JOIN | Collection has no real elements, per designed mapping |
+| An aggregate returns NULL | Scalar row exists, though aggregate value is absent |
 
-Các thiết lập liên quan đến setter cho null hoặc việc tạo đối tượng cho dòng toàn null có thể ảnh hưởng những trường hợp đặc biệt. Không suy ra hành vi của mọi result map từ một ví dụ có tất cả cột luôn có dữ liệu.
+Settings related to calling setters on nulls or creating objects for all-null rows can affect edge cases. Do not extrapolate the behavior of every result map from an example where all columns always have values.
 
-Với primitive, null không thể được gán như một giá trị Java thông thường. Nếu trạng thái “không có giá trị” có ý nghĩa, dùng kiểu tham chiếu hoặc thiết kế chuẩn hóa rõ ràng ở nơi phù hợp.
+For primitives, null cannot be assigned as an ordinary Java value. If a "no value" state is meaningful, use a reference type or design explicit normalization in the appropriate layer.
 
-## 13. Cách kiểm chứng hình dạng kết quả
+## 13. How to Verify Result Shapes
 
-Dùng dữ liệu thử có chủ đích:
+Use purposeful test data:
 
-- Một đơn có khách hàng và không có dòng hàng.
-- Một đơn có nhiều dòng hàng, gồm hai dòng trùng tên hiển thị nhưng khác id.
-- Giá trị tên khách null theo kịch bản JOIN được phép.
-- Một mã đơn không tồn tại.
-- Tổng tiền có phần thập phân.
-- Nhiều đơn cần thứ tự và phân trang ổn định.
+- An order with a customer and no line items.
+- An order with multiple line items, including two items with identical display names but different IDs.
+- A null customer name under an allowed JOIN scenario.
+- A non-existent order ID.
+- Total amounts with fractional decimals.
+- Multiple orders requiring stable ordering and pagination.
 
-| Kiểm tra | Bằng chứng mong đợi |
+| Check | Expected Evidence |
 | --- | --- |
-| Scalar | Đúng giá trị và kiểu nhận; xử lý null rõ |
-| DTO phẳng | Mỗi cột vào đúng property, không chỉ object khác null |
-| List DTO | Đúng số phần tử, đúng nội dung và thứ tự |
-| Map theo dòng | Đúng nhãn khóa, kiểu value và quy tắc null |
-| Constructor | Tạo đúng đối tượng với đúng đối số |
-| Một-nhiều | Đúng số cha, số con và id từng phần tử |
-| LEFT JOIN không có con | Không tạo phần tử giả |
-| Phân trang | Không làm thiếu collection của các cha được chọn |
+| Scalar | Accurate value and receiver type; clear null handling |
+| Flat DTO | Each column lands in the right property, not merely a non-null object |
+| List of DTOs | Right element count, content, and ordering |
+| Per-row Map | Right key labels, value types, and null rules |
+| Constructor | Constructs the right object with the right arguments |
+| One-to-many | Right parent count, child count, and individual item IDs |
+| LEFT JOIN with no children | No dummy element created |
+| Pagination | Does not drop collections of the selected parents |
 
-Kiểm thử chỉ mock Mapper không phát hiện alias hoặc resultMap sai. Cần một kiểm thử tích hợp qua MyBatis và cơ sở dữ liệu phù hợp.
+Tests that only mock the Mapper will not catch wrong aliases or `resultMap` mistakes. Integration tests through MyBatis and an appropriate database are required.
 
-Khi nghi ngờ ánh xạ, chạy và quan sát chính tập cột/nhãn cột mà SQL trả về. Không sửa property dựa trên lược đồ bảng nếu statement đã đổi alias hoặc tạo cột tính toán khác.
+When suspecting a mapping issue, run the SQL and inspect the exact columns/column labels returned. Do not adjust properties based solely on the table schema if the statement changed aliases or produced computed columns.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Nguyên nhân điển hình | Cách điều chỉnh |
+| Error | Typical Cause | How to Fix |
 | --- | --- | --- |
-| Có object nhưng field null | Alias/property không khớp | Dùng alias đúng hoặc resultMap tường minh |
-| Dùng resultType List | Nhầm collection với kiểu phần tử | Khai báo DTO/scalar của từng phần tử |
-| Điền tên lớp vào resultMap | Nhầm tên kiểu với id ánh xạ | Tham chiếu đúng result map đã đăng ký |
-| Cùng cột id trong JOIN | Nhãn cột không phân biệt vai trò | Alias riêng và ánh xạ rõ |
-| Collection mất phần tử | Khóa nhận diện con không đúng | Dùng id thực tế, xét khóa ghép khi cần |
-| Có phần tử con toàn null | LEFT JOIN chưa được kiểm soát | Kiểm tra notNullColumn và dữ liệu nhận diện |
-| Map khóa khác kỳ vọng | Giả định tự đổi nhãn cột thành tên API | Chốt alias và kiểm tra cấu trúc Map |
-| Kết quả một đối tượng nhưng nhiều cha | SQL không bảo đảm cardinality phù hợp | Sửa điều kiện hoặc trả danh sách đúng hợp đồng |
-| Chuyển sang resultMap mà SQL vẫn sai | Lỗi nằm ở JOIN/aggregate/phạm vi dữ liệu | Sửa SQL trước, rồi xác minh ánh xạ |
+| Object exists but fields are null | Alias/property mismatch | Use matching aliases or explicit `resultMap` |
+| Using `resultType` `List` | Confusing collection with element type | Declare the DTO/scalar of each element |
+| Putting class name in `resultMap` | Confusing type name with mapping ID | Reference the registered result map ID |
+| Duplicate `id` columns in JOIN | Column labels do not distinguish roles | Use distinct aliases and explicit mapping |
+| Collection drops elements | Wrong child identity key | Use the real ID; consider composite keys when needed |
+| Child element with all nulls | Uncontrolled `LEFT JOIN` | Check `notNullColumn` and identity data |
+| Map keys differ from expectations | Assuming labels auto-convert to API names | Lock down aliases and inspect the Map structure |
+| Single-object result gets multiple parents | SQL does not guarantee proper cardinality | Fix conditions or return a list per contract |
+| Switching to `resultMap` leaves SQL wrong | Bug is in JOIN/aggregate/data scope | Fix the SQL first, then verify mapping |
 
-Không bật auto-mapping rộng hơn chỉ để làm một truy vấn JOIN phức tạp tình cờ điền được dữ liệu. Với nhiều đối tượng và cột trùng vai trò, ánh xạ rõ giúp giảm việc một cột bị gán vào sai đối tượng.
+Do not widen auto-mapping just so a complex JOIN query happens to populate fields. With multiple objects and columns sharing roles, explicit mapping reduces the risk of a column being assigned to the wrong object.
 
-## 15. Quy trình lựa chọn cho một SELECT mới
+## 15. Selection Workflow for a New SELECT
 
-1. Viết ra kiểu Java mà caller cần, gồm cả số lượng kết quả và khả năng null.
-2. Xác định SQL trả scalar, dòng phẳng hay tập dòng cần ghép thành đồ thị đối tượng.
-3. Đặt alias rõ và chọn đúng cột, tránh SELECT * khi hợp đồng cần ổn định.
-4. Với scalar hoặc DTO phẳng khớp tên, cân nhắc resultType.
-5. Với khác biệt tên quan trọng, constructor, association, collection hoặc TypeHandler riêng, dùng resultMap phù hợp.
-6. Chốt khóa nhận diện cho các ánh xạ lồng nhau.
-7. Kiểm thử dữ liệu thiếu, null, nhiều phần tử và cardinality của phương thức.
-8. Quan sát số SQL và khối lượng dữ liệu trước khi tối ưu cache, fetch size hoặc chiến lược tải.
+1. Write down the Java type the caller needs, including cardinality and nullability.
+2. Determine whether SQL returns a scalar, a flat row, or a row set that must be assembled into an object graph.
+3. Choose clear aliases and explicit columns, avoiding `SELECT *` when contracts must stay stable.
+4. For scalars or name-matched flat DTOs, consider `resultType`.
+5. For significant name differences, constructors, associations, collections, or custom `TypeHandler`s, use an appropriate `resultMap`.
+6. Lock down identity keys for nested mappings.
+7. Test missing data, nulls, multiple elements, and method cardinality.
+8. Observe SQL count and data volume before optimizing caching, fetch size, or loading strategies.
 
-Dùng lại resultMap khi các statement thật sự trả cùng hợp đồng cột và cùng cấu trúc Java. Nếu một truy vấn chỉ phục vụ danh sách gọn và truy vấn khác phục vụ chi tiết nhiều cấp, hai DTO/resultMap riêng thường giúp trách nhiệm rõ hơn.
+Reuse a `resultMap` when statements genuinely return the same column contract and Java structure. If one query serves a compact list and another serves multi-level details, two separate DTOs/`resultMap`s usually keep responsibilities clearer.
 
-## 16. Bài thực hành và câu hỏi tự kiểm tra
+## 16. Practice Exercises and Self-Check Questions
 
-Trong dự án thử:
+In a practice project:
 
-1. Viết COUNT và SUM, kiểm tra trường hợp bảng không có dữ liệu.
-2. Ánh xạ OrderSummary bằng resultType với alias, rồi bằng resultMap tường minh.
-3. Giữ cùng dữ liệu đầu vào và đối chiếu giá trị của hai cách.
-4. Thử Map theo dòng, quan sát tên khóa và giá trị null thực tế.
-5. Tạo một đơn có hai dòng hàng và ánh xạ OrderDetails bằng collection.
-6. Thử đơn chưa có dòng hàng cùng phân trang nhiều đơn để kiểm tra hình dạng đầy đủ.
+1. Write `COUNT` and `SUM`, and test the case where the table has no data.
+2. Map `OrderSummary` using `resultType` with aliases, then using an explicit `resultMap`.
+3. Keep the same input data and compare the values from both approaches.
+4. Try a per-row `Map`, observing the actual key names and null values.
+5. Create an order with two line items and map `OrderDetails` using `<collection>`.
+6. Test an order with no line items alongside multi-order pagination to inspect the full shape.
 
-Sau đó trả lời:
+Then answer:
 
-- Vì sao List<OrderSummary> không dẫn đến resultType bằng List?
-- Một JOIN có bắt buộc dùng association không?
-- Vì sao cột full_name không tự trở thành customerName chỉ nhờ chuyển snake_case?
-- Khi nào constructor mapping giúp hợp đồng rõ hơn auto-mapping?
-- Vì sao thông tin id ở collection ảnh hưởng số phần tử Java?
-- ResultMap có tự khôi phục phần dữ liệu bị LIMIT cắt không?
-- resultType map khác Map được tổ chức theo id như thế nào?
-- Kiểm thử nào chứng minh kết quả đúng hình dạng thay vì chỉ khác null?
+- Why does `List<OrderSummary>` not lead to `resultType` equal to `List`?
+- Does a JOIN necessarily require using `association`?
+- Why does a `full_name` column not automatically become `customerName` simply by enabling snake_case conversion?
+- When does constructor mapping make a contract clearer than auto-mapping?
+- Why does identity info in `<collection>` affect the Java element count?
+- Does `resultMap` automatically restore data truncated by `LIMIT`?
+- How does `resultType="map"` differ from a `Map` organized by ID?
+- Which tests prove the result has the right shape rather than merely being non-null?
 
-Chọn resultType hay resultMap là lựa chọn cách diễn đạt hợp đồng giữa SQL và Java. Khi hình dạng dữ liệu, tên cột, kiểu và số lượng đối tượng được mô tả rõ, các câu lệnh đọc trong MyBatis dễ kiểm thử và tiếp tục tích hợp nhất quán với SQL động, TypeHandler, giao dịch, cache, batch và Spring Boot.
+Choosing between `resultType` and `resultMap` is choosing how to express the contract between SQL and Java. When data shapes, column names, types, and object cardinality are clearly described, MyBatis read statements are easy to test and integrate consistently with dynamic SQL, `TypeHandler`, transactions, caching, batching, and Spring Boot.

@@ -1,27 +1,27 @@
-# Đối chiếu thay đổi mặc định trước khi nâng phiên bản
+# Reviewing Default Changes Before Upgrading Versions
 
-Nâng Jackson lên phiên bản mới thường được xem là một thay đổi dependency. Nhưng Jackson không chỉ là một thư viện parse JSON: nó quyết định cách Java object được biểu diễn thành JSON, cách JSON được chuyển thành object, cách xử lý dữ liệu sai hoặc thiếu, và cách parser phản ứng trước payload lớn hay bất thường. Một thay đổi mặc định có thể làm API trả JSON khác, khiến một request trước đây được chấp nhận nay bị từ chối, hoặc làm dữ liệu được chuyển đổi theo cách khác dù code ứng dụng không thay đổi.
+Upgrading Jackson to a new version is often treated as a routine dependency change. Yet Jackson is not just a JSON parsing library: it governs how Java objects are represented as JSON, how JSON is converted into objects, how invalid or missing data is handled, and how the parser responds to large or unusual payloads. A single default change can alter the JSON an API emits, cause previously accepted requests to be rejected, or convert data differently even though application code did not change.
 
-Vì vậy, trước khi nâng phiên bản, cần đối chiếu **hành vi thực tế của cấu hình đang chạy** với hành vi của phiên bản đích. Không nên chỉ so sánh số version hoặc đọc một danh sách thay đổi rồi kết luận rằng ứng dụng không bị ảnh hưởng. Cùng một Jackson version có thể cho kết quả khác nhau khi được khởi tạo bằng `new ObjectMapper()`, qua Spring Boot auto-configuration, qua một customizer, hoặc qua một `ObjectReader` có feature override riêng.
+Therefore, before upgrading versions, compare the **actual behavior of the currently running configuration** against the behavior of the target version. Do not simply compare version numbers or skim a changelog and conclude the application is unaffected. The exact same Jackson version can yield different results depending on whether it is instantiated with `new ObjectMapper()`, via Spring Boot auto-configuration, via a customizer, or via an `ObjectReader` with per-call feature overrides.
 
-Bài học này trình bày cách lập baseline, tìm đúng các lớp cấu hình, so sánh thay đổi mặc định qua từng version, xây dựng test tương thích, nâng cấp dependency có kiểm soát và phát hiện regression trước khi đưa phiên bản mới vào production.
+This lesson covers establishing a baseline, identifying configuration layers, comparing default changes across versions, building compatibility tests, upgrading dependencies safely, and catching regressions before deploying the new version to production.
 
-## 1. Vì sao default behavior có thể làm hỏng tương thích?
+## 1. Why Can Default Behavior Break Compatibility?
 
-Một default là hành vi được dùng khi ứng dụng không cấu hình rõ một tùy chọn. Khi default thay đổi, code không đổi nhưng kết quả có thể thay đổi.
+A default is the behavior used when the application does not explicitly configure an option. When a default changes, code stays the same yet results can shift.
 
-Ví dụ, ứng dụng có DTO:
+For example, suppose an application has a DTO:
 
 ~~~java
 public class CustomerRequest {
     private String customerId;
     private Integer age;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Client gửi:
+A client sends:
 
 ~~~json
 {
@@ -31,43 +31,43 @@ Client gửi:
 }
 ~~~
 
-Ứng dụng có thể chịu ảnh hưởng từ nhiều chính sách:
+The application may be affected by several policies:
 
-- `"25"` có được coercion thành số nguyên hay không?
-- `legacyFlag` không có trong DTO có bị từ chối hay bỏ qua?
-- Nếu `age` bị thiếu thì object nhận `null`, zero hay lỗi?
-- Nếu `age` là `null` thì kết quả có khác trường hợp thiếu field không?
-- Nếu response có property null thì property đó có được ghi ra JSON?
-- Nếu enum nhận một giá trị chưa biết thì parser báo lỗi hay dùng giá trị fallback?
-- Nếu object có cấu trúc lồng quá sâu thì parser xử lý đến đâu?
+- Is `"25"` coerced into an integer or not?
+- Is `legacyFlag`, absent from the DTO, rejected or ignored?
+- If `age` is missing, does the object receive `null`, zero, or an error?
+- If `age` is `null`, does the result differ from a missing field?
+- If a response has a `null` property, is that property written to JSON?
+- If an enum receives an unknown value, does the parser throw an error or use a fallback?
+- If an object has deep nesting, how deep will the parser allow?
 
-Một số hành vi được quyết định bởi feature của Jackson; một số khác đến từ annotation, module, framework hoặc code ứng dụng. Khi nâng cấp, cần tìm đúng nguồn tạo ra hành vi.
+Some behaviors are governed by Jackson features; others come from annotations, modules, frameworks, or application code. When upgrading, locate the exact source producing each behavior.
 
-## 2. Phân biệt library default với effective configuration
+## 2. Distinguishing Library Defaults from Effective Configuration
 
-Không có một khái niệm “default Jackson” duy nhất cho toàn bộ ứng dụng. Cần phân biệt ít nhất bốn lớp:
+There is no single "Jackson default" for an entire application. Distinguish at least four layers:
 
-1. **Default của thư viện:** hành vi của `jackson-core`, `jackson-databind` và module khi không có cấu hình bổ sung.
-2. **Default của framework:** Spring Boot hoặc framework khác có thể tạo `ObjectMapper` với feature đã bật/tắt.
-3. **Cấu hình ứng dụng:** bean `ObjectMapper`, builder customizer, module, serializer, deserializer và cấu hình converter.
-4. **Override theo lần sử dụng:** annotation trên class/property, `ObjectReader`, `ObjectWriter` hoặc code gọi mapper có thể thay đổi hành vi tại một boundary cụ thể.
+1. **Library defaults:** behavior of `jackson-core`, `jackson-databind`, and modules with no additional configuration.
+2. **Framework defaults:** Spring Boot or another framework may create an `ObjectMapper` with features pre-enabled or pre-disabled.
+3. **Application configuration:** `ObjectMapper` beans, builder customizers, modules, serializers, deserializers, and converter configurations.
+4. **Per-use overrides:** annotations on classes/properties, `ObjectReader`, `ObjectWriter`, or call-site code that alter behavior at a specific boundary.
 
-Ví dụ:
+For example:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 ~~~
 
-không nhất thiết có cùng cấu hình với:
+does not necessarily share the same configuration as:
 
 ~~~java
 @Autowired
 ObjectMapper objectMapper;
 ~~~
 
-Mapper do Spring Boot cung cấp có thể đã nhận module, customizer và property cấu hình từ application. Một mapper được tạo thủ công trong test có thể không có các thiết lập đó.
+A mapper supplied by Spring Boot may already have modules, customizers, and application properties applied. A mapper constructed manually in a test may lack those settings.
 
-Sơ đồ các lớp cấu hình:
+Configuration layering diagram:
 
 ~~~text
 Jackson library defaults
@@ -88,34 +88,34 @@ ObjectReader / ObjectWriter overrides
 Actual JSON behavior
 ~~~
 
-Khi so sánh trước và sau nâng cấp, hãy đo lớp cuối cùng: hành vi của mapper/converter thực sự được ứng dụng sử dụng.
+When comparing before and after an upgrade, measure the final layer: the behavior of the mapper/converter actually used by the application.
 
-## 3. Xác định chính xác dependency đang chạy
+## 3. Identifying the Exact Running Dependencies
 
-Trước khi đọc release notes, cần biết ứng dụng đang chạy phiên bản nào của từng artifact. Jackson là một nhóm module, không phải một JAR duy nhất.
+Before reading release notes, know which version of each artifact the application is running. Jackson is a suite of modules, not a single JAR.
 
-Các artifact thường gặp:
+Common artifacts:
 
-| Artifact | Vai trò |
+| Artifact | Role |
 |---|---|
-| `jackson-core` | Streaming API, parser và generator |
+| `jackson-core` | Streaming API, parser, and generator |
 | `jackson-annotations` | Annotation metadata |
-| `jackson-databind` | Object mapping, ObjectMapper, ObjectReader, ObjectWriter |
+| `jackson-databind` | Object mapping, `ObjectMapper`, `ObjectReader`, `ObjectWriter` |
 | `jackson-datatype-jsr310` | Java Time types |
-| `jackson-datatype-jdk8` | Optional và một số kiểu JDK 8 |
+| `jackson-datatype-jdk8` | `Optional` and certain JDK 8 types |
 | `jackson-module-parameter-names` | Constructor parameter names |
-| `jackson-module-kotlin` | Kotlin data classes và constructor |
+| `jackson-module-kotlin` | Kotlin data classes and constructors |
 | `jackson-dataformat-xml` | XML data binding |
 | `jackson-dataformat-csv` | CSV data binding |
 | `jackson-dataformat-yaml` | YAML data binding |
 
-Dùng Gradle để xem dependency đã resolve:
+Use Gradle to inspect resolved dependencies:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Có thể lọc các dependency Jackson:
+You can filter Jackson dependencies:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -123,19 +123,19 @@ Có thể lọc các dependency Jackson:
   --configuration runtimeClasspath
 ~~~
 
-Lặp lại với `jackson-core`, `jackson-annotations` và các module mà ứng dụng dùng. Với Maven:
+Repeat for `jackson-core`, `jackson-annotations`, and any modules the application uses. With Maven:
 
 ~~~bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson
 ~~~
 
-Không chỉ nhìn version trong `build.gradle` hoặc `pom.xml`. BOM, dependency constraints, Spring Boot dependency management và dependency bắc cầu có thể quyết định version cuối cùng.
+Do not look only at versions in `build.gradle` or `pom.xml`. BOMs, dependency constraints, Spring Boot dependency management, and transitive dependencies can determine the final versions.
 
-## 4. Giữ các module Jackson đồng bộ
+## 4. Keeping Jackson Modules Synchronized
 
-Các artifact Jackson có quan hệ tương thích phiên bản. Khi nâng cấp, tránh tình trạng `jackson-databind` ở version mới nhưng `jackson-core` hoặc `jackson-annotations` ở version cũ ngoài dự kiến.
+Jackson artifacts share version compatibility relationships. During upgrades, avoid ending up with `jackson-databind` on a new version while `jackson-core` or `jackson-annotations` remain on an older version unexpectedly.
 
-Với Gradle, có thể dùng Jackson BOM:
+With Gradle, you can use the Jackson BOM:
 
 ~~~gradle
 dependencies {
@@ -146,73 +146,73 @@ dependencies {
 }
 ~~~
 
-Placeholder `<version>` phải được thay bằng version đã chọn và đã xác minh. Nếu Spring Boot quản lý Jackson qua dependency management, hãy cân nhắc nâng Spring Boot/BOM theo ma trận tương thích thay vì override tùy tiện từng artifact.
+Replace `<version>` with the selected, verified version. If Spring Boot manages Jackson via dependency management, consider upgrading Spring Boot/BOM according to the compatibility matrix rather than overriding individual artifacts arbitrarily.
 
-Không ép tất cả module lên cùng version chỉ bằng cách sửa một dòng mà bỏ qua Spring Boot. Hãy kiểm tra:
+Do not try to force all modules onto the same version by editing a single line while ignoring Spring Boot. Check:
 
-- Version do BOM quản lý.
-- Version bị pin bởi dependency constraint.
-- Module nào không còn được dùng.
-- Module nào có version lệch.
-- Dependency bắc cầu có kéo một version khác vào không.
-- Runtime classpath có trùng artifact hoặc xung đột không.
+- Versions managed by the BOM.
+- Versions pinned by dependency constraints.
+- Modules no longer used.
+- Modules with mismatched versions.
+- Transitive dependencies pulling in another version.
+- Duplicate artifacts or conflicts on the runtime classpath.
 
-## 5. Đọc release notes theo từng bước nâng cấp
+## 5. Reading Release Notes Across Every Step of the Upgrade
 
-Nếu ứng dụng đang ở một version cũ và muốn nhảy qua nhiều minor/patch release, hãy xem thay đổi của tất cả các version nằm giữa. Một thay đổi được giới thiệu ở minor version trung gian vẫn có thể ảnh hưởng dù ứng dụng không dừng lại ở version đó.
+If the application is on an older version and jumping across multiple minor/patch releases, review changes across all intermediate versions. A change introduced in an intermediate minor version still affects your app even if you do not stop at that version.
 
-Quy trình đọc:
+Reading workflow:
 
-1. Xác định version hiện tại đã resolve.
-2. Xác định version đích và các version trung gian.
-3. Đọc release notes của `jackson-core`, `jackson-databind` và module đang dùng.
-4. Tìm các mục liên quan đến default, coercion, parser, serializer, annotation, security và deprecation.
-5. Ghi lại thay đổi có khả năng ảnh hưởng tới input/output thực tế.
-6. Kiểm tra migration note và issue liên quan nếu release note nêu một thay đổi có điều kiện.
-7. Chuyển từng thay đổi thành một test hoặc một quyết định cấu hình.
+1. Identify the currently resolved versions.
+2. Identify the target version and all intermediate versions.
+3. Read release notes for `jackson-core`, `jackson-databind`, and active modules.
+4. Search for entries related to defaults, coercion, parsers, serializers, annotations, security, and deprecations.
+5. Note changes likely to impact real input/output.
+6. Check migration notes and linked issues when a release note describes conditional changes.
+7. Turn each relevant change into a test or configuration decision.
 
-Không nên chỉ đọc changelog của `jackson-databind`. Thay đổi trong Core có thể ảnh hưởng parser/generator; thay đổi trong module Java Time hoặc Kotlin có thể ảnh hưởng riêng một nhóm DTO.
+Do not read only the `jackson-databind` changelog. Changes in Core can affect parsers/generators; changes in Java Time or Kotlin modules can affect specific DTO groups.
 
-## 6. Lập bảng đối chiếu trước và sau
+## 6. Building a Before-and-After Comparison Matrix
 
-Tạo một bảng migration có các cột rõ ràng:
+Create a migration table with clear columns:
 
-| Hạng mục | Version hiện tại | Version đích | Nguồn cấu hình | Rủi ro | Test |
+| Item | Current Version | Target Version | Config Source | Risk | Test |
 |---|---|---|---|---|---|
-| Unknown properties | Giá trị thực tế | Giá trị thực tế | Boot / mapper | Request cũ bị từ chối | Unknown field |
-| Scalar coercion | Giá trị thực tế | Giá trị thực tế | Databind / coercion config | Thay đổi kiểu dữ liệu | String-to-number |
-| Null/missing | Giá trị thực tế | Giá trị thực tế | Feature / annotation | Sai semantics | Missing vs null |
-| Date/time | Output hiện tại | Output đích | JavaTimeModule / format | JSON contract đổi | Date golden |
-| Enum | Cách đọc/ghi hiện tại | Cách đọc/ghi đích | Feature / annotation | Client không tương thích | Unknown enum |
-| Parser limits | Ngưỡng hiện tại | Ngưỡng đích | JsonFactory | Payload bị từ chối | Boundary |
+| Unknown properties | Actual value | Actual value | Boot / mapper | Old requests rejected | Unknown field |
+| Scalar coercion | Actual value | Actual value | Databind / coercion config | Data type change | String-to-number |
+| Null/missing | Actual value | Actual value | Feature / annotation | Semantic mismatch | Missing vs. null |
+| Date/time | Current output | Target output | `JavaTimeModule` / format | JSON contract change | Date golden |
+| Enum | Current read/write | Target read/write | Feature / annotation | Client incompatibility | Unknown enum |
+| Parser limits | Current threshold | Target threshold | `JsonFactory` | Payloads rejected | Boundary |
 
-Không điền “giống nhau” chỉ vì chưa thấy lỗi. Mỗi hàng nên có bằng chứng từ cấu hình hoặc test. Nếu không thể đọc trực tiếp một giá trị cấu hình, ghi rõ rằng hành vi đã được xác minh bằng test.
+Do not fill in "same" just because no error has been seen yet. Every row should have evidence from configuration or tests. If a config setting cannot be inspected directly, note that behavior was verified by tests.
 
-## 7. Những default thường cần đối chiếu
+## 7. Defaults Commonly Worth Comparing
 
-Các feature dưới đây thường đáng đưa vào migration matrix. Bảng mô tả nhóm hành vi và giá trị thường gặp của vanilla Jackson; **không dùng bảng này thay cho việc đo cấu hình thực tế của ứng dụng**. Spring Boot, customizer, module, annotation hoặc reader/writer override có thể làm kết quả khác đi.
+The features below commonly belong in a migration matrix. The table describes behavior groups and common vanilla Jackson concepts; **do not use this table in place of measuring your application's actual configuration**. Spring Boot, customizers, modules, annotations, or reader/writer overrides can alter results.
 
-| Nhóm | Feature / hành vi | Điều cần xác nhận |
+| Group | Feature / Behavior | What to Verify |
 |---|---|---|
-| Unknown fields | `FAIL_ON_UNKNOWN_PROPERTIES` | Field lạ bị từ chối hay bỏ qua? |
-| Null primitive | `FAIL_ON_NULL_FOR_PRIMITIVES` | `null` vào int/boolean có bị từ chối? |
-| Number coercion | `ACCEPT_FLOAT_AS_INT` | `2.7` vào integer bị từ chối hay bị chuyển đổi? |
-| Enum numeric | `FAIL_ON_NUMBERS_FOR_ENUMS` | Số có thể được dùng làm ordinal enum không? |
-| Single value array | `ACCEPT_SINGLE_VALUE_AS_ARRAY` | Một object đơn có được chấp nhận thay array một phần tử? |
-| Array unwrapping | `UNWRAP_SINGLE_VALUE_ARRAYS` | Array một phần tử có được chuyển thành scalar? |
-| Trailing tokens | `FAIL_ON_TRAILING_TOKENS` | Có từ chối nội dung sau root value không? |
-| Empty bean | `FAIL_ON_EMPTY_BEANS` | Object không có property có làm serialize lỗi? |
-| Date/time | `WRITE_DATES_AS_TIMESTAMPS` | Date được ghi thành timestamp hay text? |
-| Property inclusion | `JsonInclude` | Null/empty/default có được ghi ra không? |
-| Case-insensitive | `ACCEPT_CASE_INSENSITIVE_PROPERTIES` | Tên field có phân biệt hoa/thường không? |
-| Parser constraints | `StreamReadConstraints` | Depth/string/number có ngưỡng nào? |
-| Duplicate keys | Strict duplicate detection | Key trùng trong object được xử lý ra sao? |
+| Unknown fields | `FAIL_ON_UNKNOWN_PROPERTIES` | Are unknown fields rejected or ignored? |
+| Null primitive | `FAIL_ON_NULL_FOR_PRIMITIVES` | Is `null` for `int`/`boolean` rejected? |
+| Number coercion | `ACCEPT_FLOAT_AS_INT` | Is `2.7` into integer rejected or converted? |
+| Enum numeric | `FAIL_ON_NUMBERS_FOR_ENUMS` | Can numbers be used as enum ordinals? |
+| Single value array | `ACCEPT_SINGLE_VALUE_AS_ARRAY` | Is a single object accepted in place of a one-element array? |
+| Array unwrapping | `UNWRAP_SINGLE_VALUE_ARRAYS` | Is a one-element array unwrapped into a scalar? |
+| Trailing tokens | `FAIL_ON_TRAILING_TOKENS` | Is content after the root value rejected? |
+| Empty bean | `FAIL_ON_EMPTY_BEANS` | Does an object with no properties fail serialization? |
+| Date/time | `WRITE_DATES_AS_TIMESTAMPS` | Are dates written as timestamps or text? |
+| Property inclusion | `JsonInclude` | Are `null`/empty/default values written out? |
+| Case-insensitive | `ACCEPT_CASE_INSENSITIVE_PROPERTIES` | Are field names case-sensitive? |
+| Parser constraints | `StreamReadConstraints` | What thresholds apply to depth/string/number? |
+| Duplicate keys | Strict duplicate detection | How are duplicate keys in objects handled? |
 
-Các feature có thể thay đổi theo version và cách khởi tạo. Đặc biệt, không suy luận rằng giá trị vanilla mapper chính là giá trị mapper trong Spring Boot.
+Features can vary by version and initialization path. In particular, never assume a vanilla mapper's values match a Spring Boot mapper's values.
 
-## 8. Unknown properties: strict hay tolerant?
+## 8. Unknown Properties: Strict or Tolerant?
 
-`DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` quyết định cách xử lý property JSON không có trong target type và không được xử lý bởi any-setter hoặc cơ chế khác.
+`DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES` governs how Jackson handles JSON properties absent from the target type and not captured by an any-setter or other mechanism.
 
 Input:
 
@@ -223,9 +223,9 @@ Input:
 }
 ~~~
 
-Nếu mapper strict, field không nhận diện có thể làm deserialize thất bại. Nếu mapper tolerant hoặc DTO có `@JsonIgnoreProperties(ignoreUnknown = true)`, field có thể được bỏ qua.
+If the mapper is strict, unrecognized fields can cause deserialization to fail. If the mapper is tolerant or the DTO has `@JsonIgnoreProperties(ignoreUnknown = true)`, the field can be ignored.
 
-Test hai policy:
+Test both policies:
 
 ~~~java
 @Test
@@ -237,7 +237,7 @@ void unknownPropertyPolicyIsExplicit() {
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
     String json = """
-        {"id":"ORD-1","newPartnerFlag":true}
+        {"id":"ORD-1001","newPartnerFlag":true}
         """;
 
     assertThrows(
@@ -246,21 +246,21 @@ void unknownPropertyPolicyIsExplicit() {
     );
 
     assertEquals(
-        "ORD-1",
+        "ORD-1001",
         tolerant.readValue(json, OrderRequest.class).getId()
     );
 }
 ~~~
 
-Khi nâng version, kiểm tra cả cấu hình mapper và annotation trên DTO. Một DTO có `ignoreUnknown = true` vẫn có thể tolerant dù mapper strict. Ngược lại, một reader có override riêng có thể thay đổi policy của mapper.
+When upgrading versions, inspect both mapper configuration and DTO annotations. A DTO with `ignoreUnknown = true` remains tolerant even when the mapper is strict. Conversely, a reader with its own override can alter the mapper's policy.
 
-Chọn policy theo hợp đồng: API nội bộ cần phát hiện typo có thể ưu tiên strict; API cần forward compatibility với producer mở rộng field có thể chọn tolerant hoặc capture extension field. Đừng để policy thay đổi ngoài ý muốn theo version.
+Choose policy by contract: internal APIs needing typo detection may prefer strictness; APIs needing forward compatibility with producers adding fields may choose tolerance or capturing extension fields. Never let policy drift unintentionally across versions.
 
-## 9. Scalar coercion và dữ liệu sai kiểu
+## 9. Scalar Coercion and Wrong-Type Data
 
-Jackson có thể chuyển một số scalar từ kiểu JSON này sang kiểu Java khác theo coercion policy. Ví dụ chuỗi `"25"` có thể được chuyển thành integer trong một số cấu hình; số thập phân có thể được chuyển vào integer tùy feature và coercion rules.
+Jackson can convert certain scalars from one JSON type to another Java type according to coercion policies. For example, the string `"25"` can become an integer in some configurations; floating-point numbers can convert to integers depending on features and coercion rules.
 
-Các input nên được kiểm tra riêng:
+Test these inputs separately:
 
 ~~~json
 {"quantity": 25}
@@ -282,13 +282,13 @@ Các input nên được kiểm tra riêng:
 {"quantity": null}
 ~~~
 
-Đừng chỉ test một payload hợp lệ. Một thay đổi coercion có thể làm dữ liệu vốn được chấp nhận chuyển thành lỗi, hoặc ngược lại làm dữ liệu không đúng contract vẫn lọt qua.
+Do not test only a single valid payload. A coercion change can turn previously accepted data into errors, or conversely allow off-contract data to slip through.
 
-Có thể đặt coercion policy rõ ràng bằng `CoercionConfig` trên `ObjectMapper`/`MutableCoercionConfig` ở các version hỗ trợ. API chi tiết phụ thuộc version; hãy kiểm tra Javadoc trước khi dùng. Với field quan trọng, DTO type rõ ràng cùng validation vẫn cần thiết.
+You can set explicit coercion policies using `CoercionConfig` on `ObjectMapper`/`MutableCoercionConfig` in supported versions. Exact APIs vary by version; consult Javadoc before using. For critical fields, clear DTO types paired with validation remain essential.
 
-## 10. Missing field, null và primitive
+## 10. Missing Fields, `null`, and Primitives
 
-Ba trường hợp sau không giống nhau:
+These three cases are not identical:
 
 ~~~json
 {}
@@ -302,26 +302,26 @@ Ba trường hợp sau không giống nhau:
 {"quantity": 0}
 ~~~
 
-Với Java primitive `int`, object không thể giữ trạng thái null. Nếu field bị thiếu hoặc null, kết quả phụ thuộc feature và coercion policy; có thể nhận giá trị mặc định hoặc lỗi. Với `Integer`, ứng dụng có thể phân biệt null với số 0, nhưng vẫn cần xác định semantics của field bị thiếu.
+With Java primitive `int`, the object cannot represent `null`. When the field is missing or `null`, behavior depends on features and coercion policies; it may receive a default value or fail. With `Integer`, the application can distinguish `null` from `0`, yet must still define semantics for missing fields.
 
-Khi nâng cấp, test các field:
+When upgrading, test fields that are:
 
-- Bắt buộc và không được null.
-- Có thể bỏ qua khi thiếu.
-- Có giá trị mặc định.
-- Dùng primitive.
-- Dùng wrapper type.
-- Có `@JsonSetter(nulls = ...)` hoặc `@JsonProperty(required = ...)`.
+- Required and non-null.
+- Ignorable when missing.
+- Assigned default values.
+- Primitive types.
+- Wrapper types.
+- Annotated with `@JsonSetter(nulls = ...)` or `@JsonProperty(required = ...)`.
 
-Đừng dùng giá trị Java mặc định để thay thế validation nghiệp vụ. Nếu quantity phải lớn hơn zero, hãy kiểm tra rõ sau deserialize.
+Do not rely on Java defaults to replace business validation. If quantity must be greater than zero, validate explicitly after deserialization.
 
-## 11. Date và time: thay đổi dễ làm hỏng API contract
+## 11. Dates and Times: Changes That Easily Break API Contracts
 
-Date/time là một trong các vùng có khả năng tạo regression cao vì kết quả phụ thuộc module, feature và annotation.
+Date/time is a high-regression area because output depends on modules, features, and annotations.
 
-Ví dụ `Instant` hoặc `LocalDateTime` có thể được ghi dưới dạng timestamp hoặc chuỗi ISO tùy cấu hình và loại Java Time. Với `JavaTimeModule`, hành vi còn liên quan tới `WRITE_DATES_AS_TIMESTAMPS`.
+For instance, `Instant` or `LocalDateTime` may be written as a timestamp or an ISO string depending on configuration and Java Time type. With `JavaTimeModule`, behavior also ties to `WRITE_DATES_AS_TIMESTAMPS`.
 
-Một cấu hình thường gặp:
+Common configuration:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -330,7 +330,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Test output thực tế:
+Test actual output:
 
 ~~~java
 @Test
@@ -343,23 +343,23 @@ void instantUsesExpectedWireFormat() throws Exception {
 }
 ~~~
 
-Test thêm:
+Also test:
 
-- `Instant`, `OffsetDateTime`, `ZonedDateTime`, `LocalDate` và `LocalDateTime`.
-- Múi giờ và offset.
+- `Instant`, `OffsetDateTime`, `ZonedDateTime`, `LocalDate`, and `LocalDateTime`.
+- Timezones and offsets.
 - Millisecond/nanosecond precision.
-- Date trước/sau epoch nếu dùng timestamp.
-- Format tùy chỉnh bằng `@JsonFormat`.
-- Giá trị null và field bị thiếu.
-- Parse chuỗi không có timezone vào kiểu cần timezone.
+- Dates before/after epoch if timestamps are used.
+- Custom formats via `@JsonFormat`.
+- `null` values and missing fields.
+- Parsing timezone-less strings into timezone-aware types.
 
-Không chỉ kiểm tra object round-trip với cùng mapper. Nếu cả writer và reader cùng thay đổi theo một hướng, round-trip vẫn có thể pass dù JSON contract đã đổi. Hãy so sánh wire format với fixture độc lập.
+Do not test only object round-trips with the same mapper. If writer and reader shift in the same direction, round-trips pass even though the JSON wire contract changed. Compare wire formats against independent fixtures.
 
-## 12. Enum và giá trị chưa biết
+## 12. Enums and Unknown Values
 
-Enum có thể được ghi theo tên, ordinal hoặc một representation tùy chỉnh. Khi deserialize, một giá trị chưa biết có thể làm lỗi hoặc dùng fallback nếu được cấu hình bằng annotation/feature phù hợp.
+Enums can be written by name, ordinal, or a custom representation. During deserialization, an unknown value can fail or fall back if configured via appropriate annotations/features.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum OrderStatus {
@@ -369,7 +369,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Test contract:
+Contract tests:
 
 ~~~java
 @Test
@@ -391,20 +391,20 @@ void unknownEnumValueFollowsDeclaredPolicy() throws Exception {
 }
 ~~~
 
-Nếu ứng dụng cần forward compatibility, có thể cân nhắc `@JsonEnumDefaultValue` cùng feature chấp nhận unknown enum default, tùy version. Hãy kiểm tra rõ cách feature được bật và enum có đánh dấu fallback hay không.
+If forward compatibility is required, consider `@JsonEnumDefaultValue` alongside the feature enabling unknown enum defaults, depending on version. Explicitly verify how the feature is enabled and whether the enum defines a fallback.
 
-Không dùng ordinal làm wire contract nếu enum có thể được sắp xếp lại. Thêm một enum constant ở đầu danh sách có thể làm thay đổi ordinal của các giá trị cũ.
+Do not use ordinals as a wire contract if enums may be reordered. Inserting an enum constant at the top shifts ordinals of existing values.
 
-## 13. Null và property inclusion khi serialize
+## 13. Nulls and Property Inclusion When Serializing
 
-`JsonInclude` quyết định property nào được ghi ra JSON. Các policy thường gặp:
+`JsonInclude` controls which properties are written to JSON. Common policies:
 
-- `ALWAYS`: ghi property kể cả null.
-- `NON_NULL`: bỏ property null.
-- `NON_EMPTY`: bỏ giá trị rỗng theo semantics của kiểu.
-- `NON_DEFAULT`: bỏ giá trị được xem là default.
+- `ALWAYS`: write properties including `null`.
+- `NON_NULL`: omit `null` properties.
+- `NON_EMPTY`: omit empty values according to the type's semantics.
+- `NON_DEFAULT`: omit values considered default.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -412,31 +412,31 @@ public class CustomerResponse {
     private String id;
     private String nickname;
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Hoặc cấu hình mapper:
+Or mapper configuration:
 
 ~~~java
 mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 ~~~
 
-Khi nâng cấp, test riêng:
+When upgrading, test individually:
 
-- Property null.
-- Chuỗi rỗng.
-- Collection rỗng.
-- Map rỗng.
-- Primitive zero/false.
-- Wrapper null.
-- Property có annotation riêng ghi đè global policy.
+- `null` properties.
+- Empty strings.
+- Empty collections.
+- Empty maps.
+- Primitive zero/`false`.
+- `null` wrappers.
+- Properties with dedicated annotations overriding global policy.
 
-Không coi `NON_EMPTY` và `NON_NULL` là tương đương. Thay đổi inclusion có thể ảnh hưởng client phân biệt “không gửi field” với “gửi field có null”.
+Do not treat `NON_EMPTY` and `NON_NULL` as equivalent. Changing inclusion affects clients that distinguish "field omitted" from "field sent as `null`".
 
-## 14. Property naming, annotation và visibility
+## 14. Property Naming, Annotations, and Visibility
 
-Một DTO có thể dùng tên Java camelCase nhưng wire contract là snake_case:
+A DTO may use Java camelCase names while the wire contract uses `snake_case`:
 
 ~~~java
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
@@ -445,34 +445,34 @@ public class CustomerRequest {
 }
 ~~~
 
-Hoặc mapper có global naming strategy. Khi nâng cấp, kiểm tra:
+Or the mapper may configure a global naming strategy. When upgrading, check:
 
-- `@JsonProperty` có ghi đè naming strategy không.
-- `@JsonAlias` có tiếp tục nhận tên cũ không.
+- Whether `@JsonProperty` overrides the naming strategy.
+- Whether `@JsonAlias` still accepts legacy names.
 - Field/getter/setter visibility.
-- Field private có được phát hiện không.
-- Getter boolean dạng `isActive()` có tên property mong đợi không.
-- `@JsonIgnore`, `@JsonIgnoreProperties` và mix-in.
+- Whether private fields are discovered.
+- Whether boolean getters like `isActive()` yield the expected property name.
+- `@JsonIgnore`, `@JsonIgnoreProperties`, and mix-ins.
 - Constructor/creator parameter names.
-- Java record và Kotlin constructor metadata nếu dự án dùng.
+- Java `record` and Kotlin constructor metadata if used.
 
-Test cả tên output và tên input. Một serializer có thể ghi `customer_id` nhưng deserializer không nhận tên đó nếu mix-in hoặc visibility config khác nhau.
+Test both output names and input names. A serializer might write `customer_id` while the deserializer rejects that name if mix-in or visibility settings differ.
 
-## 15. Constructor, record và creator discovery
+## 15. Constructors, Records, and Creator Discovery
 
-Jackson có thể tạo object qua constructor mặc định/setter, `@JsonCreator`, constructor parameter names, Java record canonical constructor hoặc cơ chế module tương ứng.
+Jackson can instantiate objects via no-arg constructors/setters, `@JsonCreator`, constructor parameter names, Java record canonical constructors, or module-specific mechanisms.
 
-Khi nâng cấp, kiểm tra DTO:
+When upgrading, test DTOs using:
 
-- Immutable class.
-- Java record.
-- Lombok-generated constructor.
-- `@JsonCreator` với `@JsonProperty`.
-- Constructor có nhiều overload.
-- Parameter names phụ thuộc compiler flag.
-- Kotlin data class và Kotlin module.
+- Immutable classes.
+- Java records.
+- Lombok-generated constructors.
+- `@JsonCreator` with `@JsonProperty`.
+- Overloaded constructors.
+- Parameter names dependent on compiler flags.
+- Kotlin data classes and the Kotlin module.
 
-Ví dụ creator rõ ràng:
+Explicit creator example:
 
 ~~~java
 public class Money {
@@ -497,19 +497,19 @@ public class Money {
 }
 ~~~
 
-Explicit creator metadata giúp giảm phụ thuộc vào auto-detection. Tuy vậy, hãy test trên đúng JDK/compiler/module mà production dùng; một unit test chạy trên classpath khác có thể che giấu lỗi parameter metadata.
+Explicit creator metadata reduces reliance on auto-detection. Still, test on the exact JDK/compiler/modules used in production; a unit test running on a different classpath can mask parameter-metadata issues.
 
-## 16. Trailing tokens và duplicate object keys
+## 16. Trailing Tokens and Duplicate Object Keys
 
-Một JSON text chuẩn có một root value. Nhưng một số parser có thể được cấu hình để đọc một root value rồi bỏ qua nội dung tiếp theo, hoặc phát hiện key trùng trong object theo policy riêng.
+Standard JSON text has a single root value. However, some parsers can be configured to read one root value and ignore trailing content, or to handle duplicate object keys under a specific policy.
 
-Ví dụ trailing content:
+Trailing content example:
 
 ~~~text
 {"id":"ORD-1"} {"id":"ORD-2"}
 ~~~
 
-Ví dụ duplicate key:
+Duplicate key example:
 
 ~~~json
 {
@@ -518,26 +518,26 @@ Ví dụ duplicate key:
 }
 ~~~
 
-Khi nâng cấp, xác nhận:
+When upgrading, verify:
 
-- `FAIL_ON_TRAILING_TOKENS` có được bật không.
-- Strict duplicate detection có được bật trên `JsonFactory` không.
-- Parser có chấp nhận comments, single quotes, unquoted field names hoặc non-numeric numbers không.
-- `readValue()` và sequence-reading API có được dùng đúng với framing của input không.
+- Whether `FAIL_ON_TRAILING_TOKENS` is enabled.
+- Whether strict duplicate detection is enabled on `JsonFactory`.
+- Whether the parser allows comments, single quotes, unquoted field names, or non-numeric numbers.
+- Whether `readValue()` and sequence-reading APIs match input framing.
 
-Duplicate key đặc biệt đáng chú ý vì các hệ thống khác nhau có thể giữ giá trị đầu, giá trị cuối hoặc từ chối. Nếu JSON được dùng cho authorization hoặc cấu hình nhạy cảm, hãy có một policy rõ ràng thay vì dựa vào parser mặc định.
+Duplicate keys deserve special attention because different systems keep the first value, keep the last value, or reject. If JSON drives authorization or sensitive configuration, enforce an explicit policy rather than relying on parser defaults.
 
-## 17. Parser constraints và giới hạn tài nguyên
+## 17. Parser Constraints and Resource Limits
 
-Jackson Core có `StreamReadConstraints` trong các phiên bản hỗ trợ. Những giới hạn thường cần đối chiếu gồm:
+Jackson Core includes `StreamReadConstraints` in supported versions. Limits commonly needing comparison include:
 
 - Maximum nesting depth.
 - Maximum string token length.
 - Maximum number token length.
 
-Khi nâng version, không chỉ xem API có thay đổi không; hãy kiểm tra default constraints và giá trị ứng dụng đã cấu hình. Một ứng dụng có thể bắt đầu từ default mới của thư viện nhưng Spring Boot hoặc custom `JsonFactory` lại áp dụng policy riêng.
+When upgrading versions, do not check only for API changes; inspect library default constraints alongside values configured by your application. An application might inherit new library defaults unless Spring Boot or a custom `JsonFactory` applies its own policy.
 
-Ví dụ cấu hình tường minh:
+Explicit configuration example:
 
 ~~~java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -553,40 +553,40 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Các giới hạn token không phải giới hạn tổng byte request hoặc số record. Hãy tiếp tục kiểm soát upload size, decompressed size, record count, batch size và concurrency ở tầng tương ứng.
+Token limits are not total request byte limits or record count limits. Continue enforcing upload size, decompressed size, record count, batch size, and concurrency at the appropriate layers.
 
-Nếu ứng dụng dựa vào một default constraints cụ thể, hãy biến nó thành cấu hình tường minh và test boundary để nâng version không âm thầm thay đổi policy.
+If the application relies on specific default constraints, make them explicit in configuration and test boundaries so version upgrades do not silently change policies.
 
-## 18. Polymorphic deserialization và bảo mật
+## 18. Polymorphic Deserialization and Security
 
-Polymorphic deserialization cho phép một property hoặc root value được tạo thành một subtype dựa trên type metadata. Đây là vùng cần kiểm tra cẩn thận khi nâng cấp vì nó liên quan tới bảo mật và tương thích dữ liệu.
+Polymorphic deserialization allows a property or root value to instantiate a subtype based on type metadata. This area requires careful checks on upgrades because it involves both security and data compatibility.
 
-Tránh bật default typing toàn cục cho JSON không tin cậy nếu không có một policy subtype an toàn. Khi cần polymorphism:
+Avoid enabling global default typing for untrusted JSON without a safe subtype policy. When polymorphism is required:
 
-- Ưu tiên discriminator rõ ràng trong hợp đồng.
-- Dùng subtype allowlist.
-- Dùng `PolymorphicTypeValidator` ở các API hỗ trợ.
-- Không cho payload tùy ý chọn class bất kỳ trên classpath.
-- Test subtype hợp lệ, subtype không được phép và type id chưa biết.
-- Xem lại annotation `@JsonTypeInfo` và `@JsonSubTypes`.
-- Kiểm tra dữ liệu cũ có type id đã bị đổi tên hoặc di chuyển package không.
+- Prefer explicit discriminators in the contract.
+- Use subtype allowlists.
+- Use `PolymorphicTypeValidator` in supported APIs.
+- Never let arbitrary payloads select any class on the classpath.
+- Test valid subtypes, disallowed subtypes, and unknown type IDs.
+- Review `@JsonTypeInfo` and `@JsonSubTypes` annotations.
+- Check legacy data whose type IDs may have been renamed or moved across packages.
 
-Một nâng cấp có thể làm một số type id cũ không còn được resolve hoặc policy validator không còn cho phép subtype. Đừng giải quyết bằng cách mở rộng allowlist quá rộng; hãy xác định tập subtype hợp lệ theo domain.
+An upgrade can prevent old type IDs from resolving or tighten validator checks on subtypes. Never fix this by loosening the allowlist excessively; define the valid subtype set by domain.
 
-## 19. Module và thứ tự đăng ký
+## 19. Modules and Registration Order
 
-Module bổ sung serializer, deserializer, type modifier hoặc hỗ trợ kiểu Java cụ thể. Những module thường gặp gồm Java Time, JDK 8 Optional, Kotlin và parameter names.
+Modules add serializers, deserializers, type modifiers, or support for specific Java types. Common modules include Java Time, JDK 8 `Optional`, Kotlin, and parameter names.
 
-Khi nâng version, kiểm tra:
+When upgrading versions, check:
 
-- Module có cùng dòng version với core/databind không.
-- Module đã được đăng ký tự động hay thủ công.
-- Module có bị đăng ký hai lần không.
-- Thứ tự đăng ký module có ảnh hưởng serializer/deserializer không.
-- Framework có tự discover module trên classpath không.
-- Custom module có phụ thuộc API đã deprecated hoặc đổi signature không.
+- Whether modules belong to the same version line as core/databind.
+- Whether modules are registered automatically or manually.
+- Whether any module is registered twice.
+- Whether module registration order affects serializers/deserializers.
+- Whether the framework auto-discovers modules on the classpath.
+- Whether custom modules depend on deprecated APIs or changed signatures.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -595,27 +595,27 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Không vừa đăng ký module thủ công vừa dựa vào auto-discovery mà không biết có trùng hay không. Hãy xem danh sách module thực tế và test những kiểu dữ liệu mà module chịu trách nhiệm.
+Do not combine manual module registration with auto-discovery without knowing whether duplicates occur. Inspect the actual registered module list and test the data types each module handles.
 
-## 20. Deprecated API và cấu hình cũ
+## 20. Deprecated APIs and Legacy Configuration
 
-Jackson có thể deprecate API trước khi loại bỏ ở major version sau. Khi nâng cấp, compiler warning là tín hiệu cần xử lý, nhưng không phải mọi deprecated API đều cần thay thế ngay trong cùng một patch release.
+Jackson may deprecate APIs before removing them in a later major version. During upgrades, compiler warnings are signals to address, though not every deprecated API must be replaced immediately in the same patch release.
 
-Phân loại:
+Categorize them:
 
-- API deprecated nhưng vẫn hoạt động và chưa có migration requirement.
-- API có replacement tương đương.
-- API thay đổi semantics hoặc không còn được hỗ trợ.
-- Feature cũ được chuyển sang một config API mới.
-- Extension point nội bộ không có cam kết tương thích.
+- Deprecated APIs that still work with no urgent migration requirement.
+- APIs with direct drop-in replacements.
+- APIs with altered semantics or removed support.
+- Legacy features superseded by a new config API.
+- Internal extension points without compatibility guarantees.
 
-Ví dụ, nhiều cấu hình trước đây gọi trực tiếp trên mapper có thể có builder hoặc config object tương ứng. Ưu tiên API được tài liệu version đích khuyến nghị, nhưng không thay đổi cấu hình hàng loạt mà không có test xác nhận semantics.
+For example, many settings previously called directly on the mapper may have corresponding builder or config-object APIs. Prefer the API recommended by the target version's docs, without mass-refactoring settings without semantic verification tests.
 
-Không bỏ qua warning từ module custom hoặc converter custom. Một method override không còn đúng signature có thể khiến extension point không được gọi như dự kiến.
+Do not ignore warnings in custom modules or custom converters. An overridden method whose signature no longer matches can cause an extension point to silently stop firing as expected.
 
-## 21. Tạo một báo cáo cấu hình mapper thực tế
+## 21. Generating an Effective Mapper Configuration Report
 
-Có thể ghi lại các feature của mapper đang được Spring inject. Ví dụ một component chẩn đoán chỉ chạy trong profile migration:
+You can log features of the Spring-injected mapper. For example, a diagnostic component active only under a migration profile:
 
 ~~~java
 @Component
@@ -649,15 +649,15 @@ public class JacksonConfigurationReporter implements ApplicationRunner {
 }
 ~~~
 
-Đây là báo cáo hữu ích nhưng chưa phải toàn bộ cấu hình. Nó không tự ghi lại mọi per-type override, annotation, mix-in, coercion rule, parser factory option hoặc `ObjectReader`/`ObjectWriter` riêng.
+This report is useful, though incomplete. It does not automatically capture per-type overrides, annotations, mix-ins, coercion rules, parser factory options, or separate `ObjectReader`/`ObjectWriter` settings.
 
-Hãy chạy báo cáo trên mapper thực tế trong Spring context. Nếu ứng dụng có nhiều mapper/converter, ghi rõ bean name và mục đích từng mapper; inject một bean ngẫu nhiên không đủ để chứng minh tất cả endpoint dùng cùng policy.
+Run the report on the actual mapper inside the Spring context. If the application has multiple mappers/converters, record each mapper's bean name and purpose; inspecting one arbitrary bean does not prove every endpoint uses the same policy.
 
-Không để log cấu hình nhạy cảm hoặc bật reporter vĩnh viễn nếu nó tạo quá nhiều log. Có thể dùng profile migration và lưu output làm artifact của lần nâng cấp.
+Do not log sensitive configuration or leave the reporter enabled permanently if it produces log noise. Use a migration profile and save outputs as upgrade artifacts.
 
-## 22. Xây dựng bộ fixture JSON làm baseline
+## 22. Building a Baseline JSON Fixture Suite
 
-Tạo một tập fixture nhỏ nhưng đại diện cho contract thực tế:
+Create a small but representative fixture set for the real contract:
 
 ~~~text
 src/test/resources/jackson-baseline/
@@ -674,26 +674,26 @@ src/test/resources/jackson-baseline/
   duplicate-key.json
 ~~~
 
-Mỗi fixture cần trả lời một câu hỏi cụ thể. Ví dụ:
+Each fixture should answer a concrete question. For example:
 
-- Minimal payload: field bắt buộc nào cần có?
-- Unknown property: forward compatibility hay strict validation?
-- Missing/null: client cũ có bỏ field không?
-- Scalar coercion: string number có được chấp nhận?
-- Date/time: timezone và precision có ổn định?
-- Trailing content: parser có từ chối thêm root value không?
-- Duplicate key: ứng dụng có phát hiện dữ liệu nhập nhằng không?
+- Minimal payload: which required fields must be present?
+- Unknown property: forward compatibility or strict validation?
+- Missing/null: do legacy clients omit fields?
+- Scalar coercion: are numeric strings accepted?
+- Date/time: are timezone and precision stable?
+- Trailing content: does the parser reject extra root values?
+- Duplicate key: does the application detect ambiguous data?
 
-Fixture nên độc lập với code tạo expected value. Nếu expected JSON được tạo bằng chính mapper đang test, test có thể lặp lại cùng một lỗi hoặc cùng một thay đổi default mà không phát hiện.
+Fixtures should be independent of code generating expected values. If expected JSON is generated by the very mapper under test, tests may repeat the same bug or default shift undetected.
 
-## 23. So sánh serialize output trước và sau nâng cấp
+## 23. Comparing Serialization Output Before and After Upgrade
 
-Có hai cách so sánh JSON output:
+There are two ways to compare JSON output:
 
-1. **So sánh semantic:** parse cả hai thành JSON tree rồi so sánh nội dung.
-2. **So sánh byte/text chính xác:** dùng khi whitespace, property order, escaping hoặc lexical form là một phần của contract.
+1. **Semantic comparison:** parse both into JSON trees and compare structure/content.
+2. **Exact byte/text comparison:** used when whitespace, property order, escaping, or lexical form is part of the contract.
 
-Ví dụ semantic comparison:
+Semantic comparison example:
 
 ~~~java
 JsonNode expected = baselineMapper.readTree(expectedJson);
@@ -702,27 +702,27 @@ JsonNode actual = upgradedMapper.readTree(actualJson);
 assertEquals(expected, actual);
 ~~~
 
-Cách này không coi thứ tự property object là khác biệt, phù hợp khi consumer chỉ quan tâm cấu trúc JSON. Tuy nhiên, nó vẫn có thể bỏ qua một số khác biệt lexical như cách biểu diễn số hoặc escaping. Nếu consumer phụ thuộc format cụ thể, hãy có test text/byte riêng.
+This ignores object property order and fits cases where consumers care only about JSON structure. However, it can still overlook lexical differences like number formatting or escaping. If consumers depend on exact formatting, add separate text/byte tests.
 
-Các trường hợp cần golden output:
+Cases needing golden outputs:
 
-- Date/time format.
+- Date/time formatting.
 - Enum representation.
 - Null/empty inclusion.
-- Decimal scale và numeric formatting.
+- Decimal scale and numeric formatting.
 - Property naming.
 - Polymorphic type metadata.
-- Escaping ký tự Unicode hoặc HTML-sensitive characters nếu contract yêu cầu.
+- Escaping of Unicode or HTML-sensitive characters if required by contract.
 - Array ordering.
-- Root wrapping hoặc unwrapping.
+- Root wrapping or unwrapping.
 
-Không tự động cập nhật mọi golden file khi test fail. Trước tiên xác định output mới có phải thay đổi được chấp nhận hay là regression.
+Do not automatically regenerate all golden files when tests fail. First determine whether the new output is an acceptable change or a regression.
 
-## 24. Chạy cùng contract test trên hai version
+## 24. Running the Same Contract Tests Across Both Versions
 
-Một cách hiệu quả là chạy cùng bộ test trên version hiện tại và version đích trong hai build/test job riêng. Không cố nạp hai phiên bản `jackson-databind` có cùng package vào một classloader thông thường; classpath conflict khiến kết quả không đáng tin cậy.
+An effective approach is running the same test suite on the current version and target version in two separate build/test jobs. Do not attempt to load two `jackson-databind` versions with the same package into a regular classloader; classpath conflicts make results unreliable.
 
-Pipeline có thể có hai job:
+A pipeline can run two jobs:
 
 ~~~text
                 Shared contract fixtures
@@ -742,76 +742,76 @@ Pipeline có thể có hai job:
                  Compare behavior
 ~~~
 
-Lưu output của từng job:
+Save outputs from each job:
 
 - Resolved dependency tree.
 - Mapper configuration report.
-- Test result.
+- Test results.
 - Golden serialization output.
-- Exception type cho fixture không hợp lệ.
-- Performance measurement nếu cần.
+- Exception types for invalid fixtures.
+- Performance measurements if relevant.
 
-Nếu version đích nằm trong một branch riêng, hãy giữ fixture và test source dùng chung để hai job không vô tình kiểm tra hai bộ test khác nhau.
+If the target version lives on a separate branch, keep shared fixtures and test sources identical so the two jobs do not accidentally run different test suites.
 
-## 25. Kiểm tra cấu hình Spring Boot và converter
+## 25. Checking Spring Boot Configuration and Converters
 
-Trong ứng dụng Spring MVC, `MappingJackson2HttpMessageConverter` thường dùng mapper do Boot hoặc ứng dụng cấu hình. Một mapper được inject trong service có thể không phải mapper của mọi converter nếu ứng dụng đăng ký converter riêng.
+In Spring MVC applications, `MappingJackson2HttpMessageConverter` normally uses the mapper configured by Boot or the application. A mapper injected into a service may not match every converter if the application registers custom converters.
 
-Khi nâng Spring Boot cùng lúc với Jackson, hãy đối chiếu:
+When upgrading Spring Boot alongside Jackson, review:
 
-- Spring Boot version và dependency management.
-- Jackson BOM version được Boot quản lý.
+- Spring Boot version and dependency management.
+- Jackson BOM version managed by Boot.
 - `spring.jackson.*` properties.
 - `Jackson2ObjectMapperBuilderCustomizer`.
-- Bean `ObjectMapper` do ứng dụng khai báo.
-- `WebMvcConfigurer` và converter custom.
-- Media type và thứ tự converter.
-- Mapper riêng cho vendor media type hoặc partner API.
+- Application-declared `ObjectMapper` beans.
+- `WebMvcConfigurer` and custom converters.
+- Media types and converter ordering.
+- Dedicated mappers for vendor media types or partner APIs.
 
-Test bằng `@WebMvcTest`/MockMvc để xác nhận request thực tế được đọc theo policy dự kiến. Test trực tiếp `ObjectMapper` không chứng minh converter trong Spring context đang dùng đúng bean hoặc đúng cấu hình.
+Test with `@WebMvcTest`/MockMvc to verify actual requests are read under the intended policy. Testing `ObjectMapper` directly does not prove converters in the Spring context use the right bean or settings.
 
-## 26. Không để test baseline phụ thuộc cấu hình ngầm
+## 26. Do Not Let Baseline Tests Rely on Implicit Settings
 
-Một test có thể pass trên máy developer nhưng fail trên CI nếu mapper được tạo từ auto-configuration khác nhau hoặc module classpath khác nhau.
+A test can pass on a developer machine yet fail in CI if mappers come from different auto-configurations or module classpaths.
 
-Các nguyên tắc:
+Guidelines:
 
-- Dùng dependency management nhất quán.
-- Không tạo mapper thủ công nếu mục tiêu test mapper của Spring.
-- Nếu test policy độc lập, tạo factory/mapper với feature được cấu hình tường minh.
-- Ghi nhận module được đăng ký.
-- Test date/time với timezone xác định.
-- Không phụ thuộc locale hoặc default timezone của máy.
-- Dùng fixture UTF-8 rõ ràng.
-- Không so sánh property order nếu contract không yêu cầu.
-- Không dùng reflection vào field nội bộ của Jackson để đọc config.
-- Không dùng global default override làm thay đổi test khác.
+- Use consistent dependency management.
+- Do not construct mappers manually if the goal is to test Spring's mapper.
+- When testing an isolated policy, create factories/mappers with explicitly configured features.
+- Record registered modules.
+- Test dates/times with explicit timezones.
+- Do not rely on machine locale or default timezone.
+- Use explicit UTF-8 fixtures.
+- Do not assert property order unless required by contract.
+- Do not use reflection into Jackson's internal fields to read config.
+- Do not use global default overrides that leak into other tests.
 
-Mỗi test nên mô tả hành vi được mong đợi, không chỉ kiểm tra một feature flag. Ví dụ, test `"quantity": "25"` tốt hơn việc chỉ assert `ACCEPT_FLOAT_AS_INT` đang bật.
+Every test should describe expected behavior rather than checking only a feature flag. For example, testing `"quantity": "25"` is better than merely asserting `ACCEPT_FLOAT_AS_INT` is enabled.
 
-## 27. Đánh giá thay đổi theo mức độ rủi ro
+## 27. Assessing Changes by Risk Level
 
-Không phải mọi default change đều có tác động như nhau. Có thể phân loại:
+Not every default change carries the same impact. Categorize them:
 
-| Mức độ | Ví dụ | Hướng xử lý |
+| Severity | Examples | Handling |
 |---|---|---|
-| Cao | Polymorphic subtype policy, parser security limits, unknown property handling của API quan trọng | Phải có test và quyết định rõ trước release |
-| Cao | Date/time hoặc enum wire format thay đổi | Golden contract test và kế hoạch tương thích client |
-| Trung bình | Scalar coercion, missing/null, empty collection | Boundary tests và kiểm tra dữ liệu production |
-| Trung bình | Module discovery, constructor detection, naming | DTO-focused regression tests |
-| Thấp hơn | Pretty print, whitespace hoặc property order không thuộc contract | Xác nhận consumer không phụ thuộc lexical output |
+| High | Polymorphic subtype policy, parser security limits, unknown property handling on critical APIs | Must have explicit tests and decisions before release |
+| High | Date/time or enum wire format changes | Golden contract tests and client compatibility plan |
+| Medium | Scalar coercion, missing/null, empty collections | Boundary tests and production data checks |
+| Medium | Module discovery, constructor detection, naming | DTO-focused regression tests |
+| Lower | Pretty print, whitespace, or non-contract property order | Confirm consumers do not depend on lexical output |
 
-Phân loại phải dựa trên dữ liệu và consumer thực tế. Một thay đổi tưởng nhỏ như bỏ null property có thể gây lỗi nếu client phân biệt field không có với field null.
+Classification must reflect actual data and consumers. A seemingly minor change like omitting `null` properties can cause failures if clients distinguish absent fields from `null` fields.
 
-## 28. Quyết định giữ default mới hay khóa hành vi cũ
+## 28. Deciding Whether to Keep New Defaults or Pin Legacy Behavior
 
-Sau khi phát hiện một thay đổi, có ba lựa chọn:
+Once a change is detected, there are three choices:
 
-1. **Chấp nhận default mới:** nếu phù hợp với contract và không làm hỏng consumer.
-2. **Cấu hình tường minh để giữ hành vi cũ:** nếu API cần tương thích trong giai đoạn chuyển tiếp.
-3. **Thay đổi contract có chủ đích:** nếu muốn sửa hành vi cũ, cần versioning, tài liệu và thông báo client.
+1. **Accept the new default:** if it fits the contract and does not break consumers.
+2. **Configure explicitly to preserve old behavior:** if APIs need compatibility during a transition period.
+3. **Change the contract intentionally:** if fixing legacy behavior, apply versioning, documentation, and client notice.
 
-Ví dụ bật strict unknown property rõ ràng:
+Example explicitly enabling strict unknown-property handling:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -819,7 +819,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc cho phép một DTO bỏ qua unknown fields:
+Or allowing a specific DTO to ignore unknown fields:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -828,141 +828,141 @@ public class PartnerWebhook {
 }
 ~~~
 
-Không nên bật một feature toàn cục chỉ để sửa một endpoint. Nếu hai API có contract khác nhau, cân nhắc mapper/converter hoặc DTO policy riêng thay vì làm thay đổi mọi endpoint.
+Do not flip a global feature just to fix a single endpoint. If two APIs have different contracts, consider separate mappers/converters or DTO-level policies rather than altering every endpoint.
 
-Cấu hình tường minh giúp hành vi ổn định qua lần nâng cấp tiếp theo, nhưng cũng tạo trách nhiệm bảo trì. Hãy ghi lý do cấu hình và test để sau này biết đó là quyết định có chủ đích.
+Explicit configuration keeps behavior stable across subsequent upgrades, though it creates maintenance responsibility. Document the rationale and tests so future engineers know the choice was intentional.
 
-## 29. Nâng cấp từng bước và rollback
+## 29. Step-by-Step Rollout and Rollback
 
-Một quy trình triển khai an toàn:
+A safe deployment flow:
 
-1. Chọn version đích và kiểm tra tương thích với JDK/Spring Boot.
-2. Cập nhật BOM hoặc dependency management.
-3. Xem dependency tree để xác nhận toàn bộ module Jackson được resolve đúng.
-4. Chạy unit test và contract test trên version mới.
-5. Chạy integration test qua Spring MVC converter.
-6. Chạy performance/security test phù hợp.
-7. So sánh log cấu hình mapper và golden output.
-8. Deploy vào môi trường staging với dữ liệu đại diện.
-9. Theo dõi lỗi deserialize/serialize, 400/406/415, latency, heap và GC.
-10. Triển khai theo canary hoặc từng nhóm instance nếu hệ thống hỗ trợ.
-11. Giữ khả năng rollback dependency/application artifact.
-12. Sau khi ổn định, cập nhật tài liệu và xóa compatibility override không còn cần thiết.
+1. Select target version and verify JDK/Spring Boot compatibility.
+2. Update the BOM or dependency management.
+3. Inspect the dependency tree to confirm all Jackson modules resolve properly.
+4. Run unit and contract tests on the new version.
+5. Run integration tests through Spring MVC converters.
+6. Run appropriate performance/security tests.
+7. Compare mapper configuration logs and golden outputs.
+8. Deploy to staging with representative data.
+9. Monitor deserialization/serialization errors, 400/406/415 responses, latency, heap, and GC.
+10. Roll out via canary or instance cohorts if supported.
+11. Keep dependency/application artifact rollback available.
+12. Once stable, update documentation and remove unnecessary compatibility overrides.
 
-Rollback cần tính tới dữ liệu đã được ghi bởi phiên bản mới. Nếu phiên bản mới serialize một format mà phiên bản cũ không đọc được, quay lại binary cũ không tự khôi phục tương thích dữ liệu. Hãy duy trì format tương thích trong giai đoạn rollout hoặc có kế hoạch migration dữ liệu riêng.
+Rollback must account for data already written by the new version. If the new version serialized a format the old version cannot read, reverting to the old binary will not automatically restore data compatibility. Maintain compatible formats during rollout or prepare a separate data migration plan.
 
-## 30. Checklist cho một lần nâng Jackson
+## 30. Checklist for a Jackson Upgrade
 
-### Trước khi thay dependency
+### Before Changing Dependencies
 
-- [ ] Ghi lại version hiện tại của core, databind, annotations và module.
-- [ ] Xác định Jackson được quản lý bởi BOM nào.
-- [ ] Xác định mapper thực tế trong Spring context.
-- [ ] Liệt kê converter và mapper riêng.
-- [ ] Ghi lại mapper feature và module.
-- [ ] Thu thập fixture request/response quan trọng.
-- [ ] Đọc release notes và security notes của các version trung gian.
+- [ ] Record current versions of core, databind, annotations, and modules.
+- [ ] Identify which BOM manages Jackson.
+- [ ] Identify actual mappers in the Spring context.
+- [ ] List custom converters and dedicated mappers.
+- [ ] Record mapper features and modules.
+- [ ] Gather key request/response fixtures.
+- [ ] Read release notes and security notes across all intermediate versions.
 
-### Khi nâng version
+### During Version Upgrade
 
-- [ ] Giữ các artifact/module tương thích.
-- [ ] Chạy cùng contract test trên version đích.
-- [ ] Kiểm tra unknown fields, coercion, null/missing và enum.
-- [ ] Kiểm tra date/time, naming, constructor và polymorphism.
-- [ ] Kiểm tra parser constraints và duplicate/trailing tokens.
-- [ ] Kiểm tra custom serializer/deserializer và deprecated API.
-- [ ] Kiểm tra Spring Boot properties và converter selection.
+- [ ] Keep artifacts/modules mutually compatible.
+- [ ] Run the same contract tests on the target version.
+- [ ] Check unknown fields, coercion, null/missing, and enums.
+- [ ] Check date/time, naming, constructors, and polymorphism.
+- [ ] Check parser constraints and duplicate/trailing tokens.
+- [ ] Check custom serializers/deserializers and deprecated APIs.
+- [ ] Check Spring Boot properties and converter selection.
 
-### Trước production
+### Before Production
 
-- [ ] Chạy integration test và test với payload đại diện.
-- [ ] Đo latency, throughput, heap và GC.
-- [ ] Kiểm tra lỗi 400/406/415 và error response.
-- [ ] Xác nhận log không lộ payload nhạy cảm.
-- [ ] Có kế hoạch canary và rollback.
-- [ ] Tài liệu hóa mọi override giữ hành vi cũ.
-- [ ] Chỉ xóa override sau khi test chứng minh không còn cần.
+- [ ] Run integration tests and tests with representative payloads.
+- [ ] Measure latency, throughput, heap, and GC.
+- [ ] Check 400/406/415 responses and error payloads.
+- [ ] Confirm logs do not expose sensitive payloads.
+- [ ] Prepare a canary and rollback plan.
+- [ ] Document every override preserving legacy behavior.
+- [ ] Remove overrides only after tests prove they are no longer needed.
 
-## 31. Những sai lầm thường gặp
+## 31. Common Mistakes
 
-### Chỉ thay version databind
+### Changing only the `jackson-databind` version
 
-Các module core, annotations và datatype có thể bị lệch. Kiểm tra runtime dependency tree và BOM.
+Core, annotations, and datatype modules may drift. Inspect the runtime dependency tree and BOM.
 
-### Chỉ đọc release notes của version đích
+### Reading release notes only for the target version
 
-Thay đổi ở version trung gian vẫn có thể ảnh hưởng. Đọc toàn bộ khoảng nâng cấp và module liên quan.
+Changes in intermediate versions still apply. Read the full upgrade range and relevant modules.
 
-### So sánh vanilla ObjectMapper thay vì mapper của ứng dụng
+### Comparing a vanilla `ObjectMapper` instead of the application mapper
 
-Spring Boot có thể áp dụng customizer và property riêng. Test mapper/converter trong Spring context.
+Spring Boot may apply customizers and properties. Test mappers/converters inside the Spring context.
 
-### Cho rằng default mới luôn tốt hơn
+### Assuming the new default is always better
 
-Default mới có thể an toàn hơn nhưng không tương thích với contract cũ. Đưa ra quyết định theo consumer và dữ liệu thực tế.
+New defaults may be safer yet incompatible with legacy contracts. Decide based on real consumers and data.
 
-### Chỉ test round-trip
+### Testing only round-trips
 
-Writer và reader có thể cùng thay đổi theo một hướng, khiến round-trip vẫn pass trong khi wire format đã đổi. So sánh với fixture độc lập.
+Writer and reader may shift together, keeping round-trips green while wire formats change. Compare against independent fixtures.
 
-### Cập nhật golden file để làm test pass
+### Updating golden files to make tests pass
 
-Golden output là contract evidence. Chỉ cập nhật sau khi đã xác định và chấp nhận thay đổi.
+Golden outputs are contract evidence. Update them only after identifying and approving the change.
 
-### Override global default để sửa một endpoint
+### Overriding global defaults to fix one endpoint
 
-Có thể thay đổi hành vi của mọi mapper trong JVM. Ưu tiên policy theo mapper/reader/DTO phù hợp.
+This can alter every mapper in the JVM. Prefer per-mapper, per-reader, or per-DTO policies.
 
-### Bỏ qua module và converter custom
+### Ignoring custom modules and converters
 
-Một custom serializer hoặc vendor converter có thể có hành vi khác mapper mặc định. Lập danh sách tất cả boundary JSON/XML/CSV mà ứng dụng sử dụng.
+Custom serializers or vendor converters may behave differently from the default mapper. Inventory all JSON/XML/CSV boundaries used by the application.
 
-### Nâng Jackson và Spring Boot cùng lúc mà không tách nguyên nhân
+### Upgrading Jackson and Spring Boot simultaneously without isolating causes
 
-Nếu có regression, khó biết nó đến từ Jackson hay framework. Khi có thể, tách thay đổi thành các bước và giữ cùng contract test.
+If regressions appear, it is hard to tell whether Jackson or the framework caused them. When possible, separate changes into steps while keeping shared contract tests.
 
-### Không có rollback data format
+### Having no data-format rollback plan
 
-Rollback code không đủ nếu output mới đã được lưu hoặc gửi cho consumer cũ. Duy trì tương thích dữ liệu trong giai đoạn rollout.
+Code rollback alone fails if new outputs were stored or sent to old consumers. Maintain data compatibility during rollout.
 
-## 32. Quy trình đối chiếu thay đổi mặc định
+## 32. Workflow for Reviewing Default Changes
 
-1. Xác định version hiện tại và version đích của toàn bộ Jackson artifacts.
-2. Kiểm tra BOM, dependency constraints và runtime classpath.
-3. Đọc release notes của core, databind và các module liên quan qua toàn bộ khoảng nâng cấp.
-4. Xác định mapper nào được dùng bởi từng converter và service.
-5. Ghi lại feature flags, module, naming, date/time, inclusion và parser constraints.
-6. Thu thập fixture JSON đại diện cho request, response và dữ liệu lưu trữ.
-7. Chạy cùng contract test trên version hiện tại và version đích.
-8. So sánh semantic JSON, wire format, exception và resource behavior.
-9. Chuyển mỗi thay đổi quan trọng thành một quyết định: chấp nhận, khóa cấu hình cũ hoặc thay contract.
-10. Cập nhật cấu hình tường minh tại đúng phạm vi.
-11. Chạy MVC/integration, security và performance tests.
-12. Deploy staging/canary, theo dõi metrics và giữ phương án rollback.
-13. Ghi tài liệu các override cùng lý do và test bảo vệ chúng.
+1. Identify current and target versions across all Jackson artifacts.
+2. Check BOM, dependency constraints, and runtime classpath.
+3. Read release notes for core, databind, and relevant modules across the entire upgrade range.
+4. Identify which mapper is used by each converter and service.
+5. Record feature flags, modules, naming, date/time, inclusion, and parser constraints.
+6. Gather representative JSON fixtures for requests, responses, and stored data.
+7. Run the same contract tests on current and target versions.
+8. Compare JSON semantics, wire formats, exceptions, and resource behavior.
+9. Turn each significant change into a decision: accept, pin old config, or version the contract.
+10. Apply explicit configuration at the right scope.
+11. Run MVC/integration, security, and performance tests.
+12. Deploy to staging/canary, monitor metrics, and keep rollback ready.
+13. Document overrides, rationale, and protective tests.
 
-## 33. Bảng ghi nhớ
+## 33. Summary Reference Table
 
-| Hạng mục | Cần đối chiếu |
+| Item | What to Compare |
 |---|---|
-| Dependency versions | jackson-core, jackson-databind, jackson-annotations, module |
-| Dependency management | BOM, Spring Boot và version được resolve |
-| Mapper thực tế | Bean, customizer, converter và reader/writer override |
-| Unknown fields | FAIL_ON_UNKNOWN_PROPERTIES |
-| Coercion | String/number, float-to-int, empty string và null |
-| Missing fields | Primitive, wrapper, creator và required property |
-| Serialization | Null inclusion, date/time, enum, naming và numeric output |
-| Deserialization | Enum unknown, case sensitivity, aliases và constructor |
-| Parser behavior | Trailing tokens, duplicate keys và non-standard JSON |
-| Resource limits | StreamReadConstraints, request bytes, record count |
-| Security | Polymorphic typing, subtype allowlist và payload logging |
-| Module behavior | Java Time, JDK 8, Kotlin và custom modules |
-| Framework integration | Spring Boot auto-configuration và converter order |
-| Compatibility evidence | Golden fixtures, contract tests và MVC tests |
-| Rollout | Staging, canary, metrics và rollback |
+| Dependency versions | `jackson-core`, `jackson-databind`, `jackson-annotations`, modules |
+| Dependency management | BOM, Spring Boot, and resolved versions |
+| Effective mapper | Beans, customizers, converters, and reader/writer overrides |
+| Unknown fields | `FAIL_ON_UNKNOWN_PROPERTIES` |
+| Coercion | String/number, float-to-int, empty string, and `null` |
+| Missing fields | Primitives, wrappers, creators, and required properties |
+| Serialization | Null inclusion, date/time, enum, naming, and numeric output |
+| Deserialization | Unknown enum, case sensitivity, aliases, and constructors |
+| Parser behavior | Trailing tokens, duplicate keys, and non-standard JSON |
+| Resource limits | `StreamReadConstraints`, request bytes, record counts |
+| Security | Polymorphic typing, subtype allowlists, and payload logging |
+| Module behavior | Java Time, JDK 8, Kotlin, and custom modules |
+| Framework integration | Spring Boot auto-configuration and converter ordering |
+| Compatibility evidence | Golden fixtures, contract tests, and MVC tests |
+| Rollout | Staging, canary, metrics, and rollback |
 
-## 34. Kết luận
+## 34. Conclusion
 
-Đối chiếu thay đổi mặc định trước khi nâng Jackson là việc so sánh hành vi thực tế của ứng dụng, không chỉ so sánh giá trị mặc định của một ObjectMapper mới. Hành vi đó được hình thành từ Jackson core/databind, module, Spring Boot, bean cấu hình, converter, annotation và override theo reader/writer.
+Reviewing default changes before upgrading Jackson means comparing your application's actual behavior—not just the defaults of a fresh `ObjectMapper`. That behavior is shaped by Jackson core/databind, modules, Spring Boot, configuration beans, converters, annotations, and reader/writer overrides.
 
-Hãy ghi lại dependency tree và mapper configuration, đọc release notes của toàn bộ khoảng nâng cấp, rồi dùng fixture độc lập để so sánh serialize, deserialize, coercion, null/missing, date/time, enum, parser constraints và security policy. Với mỗi thay đổi, quyết định rõ việc chấp nhận default mới, khóa hành vi cũ bằng cấu hình tường minh hay thay đổi contract có version. Chạy cùng contract tests trên version hiện tại và version đích, kiểm tra trong Spring context, triển khai có theo dõi và giữ rollback tương thích với dữ liệu. Cách làm này biến một lần nâng dependency thành một thay đổi có bằng chứng và có thể kiểm soát.
+Record the dependency tree and mapper configuration, read release notes across the entire upgrade range, and use independent fixtures to compare serialization, deserialization, coercion, null/missing handling, date/time, enums, parser constraints, and security policies. For each change, decide explicitly whether to accept the new default, pin the old behavior via explicit configuration, or evolve the contract with versioning. Run the same contract tests on current and target versions, verify inside the Spring context, roll out with monitoring, and keep rollback compatible with persisted data. This turns a dependency bump into an evidence-backed, controlled change.

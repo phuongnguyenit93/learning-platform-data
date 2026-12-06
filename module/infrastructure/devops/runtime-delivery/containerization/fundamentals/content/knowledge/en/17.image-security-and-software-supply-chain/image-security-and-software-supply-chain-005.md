@@ -1,153 +1,153 @@
-# Quét lỗ hổng trong image và hiểu giới hạn của kết quả quét
+# Scanning Images for Vulnerabilities and Understanding Scan Limitations
 
-Container image mang theo hệ điều hành nền, thư viện, runtime và dependency của ứng dụng. Một image có thể chạy ổn định nhưng vẫn chứa package có CVE, thư viện đã hết hỗ trợ hoặc thành phần không còn được vá. Quét image giúp phát hiện các thành phần đã biết có vấn đề để nhóm phát triển ưu tiên cập nhật trước khi phát hành và trong suốt vòng đời triển khai.
+Container images carry a base operating system, libraries, runtimes, and application dependencies. An image can run smoothly while still containing packages with CVEs, end-of-life libraries, or unpatched components. Image scanning helps surface known problematic components so engineering teams can prioritize updates before release and throughout the deployment lifecycle.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách image được tạo từ layer, phân phối qua registry và chạy trong runtime. Bài học này hướng dẫn quét image bằng các công cụ phổ biến, đọc kết quả theo ngữ cảnh và hiểu vì sao một báo cáo không thể chứng minh image hoàn toàn an toàn.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how images are constructed from layers, distributed through registries, and executed in runtimes. This lesson guides you through scanning images with common tools, interpreting results in context, and understanding why a single report cannot prove an image is completely secure.
 
-## 1. Scanner tìm kiếm điều gì?
+## 1. What Do Scanners Look For?
 
-Image scanner thường phân tích filesystem và metadata của image để nhận diện các thành phần phần mềm, sau đó đối chiếu phiên bản với cơ sở dữ liệu lỗ hổng. Tùy công cụ, scanner có thể nhận diện:
+Image scanners typically inspect an image's filesystem and metadata to identify software components, then match versions against vulnerability databases. Depending on the tool, a scanner can detect:
 
-- Package của hệ điều hành như OpenSSL, curl, glibc, busybox hoặc package manager.
-- Dependency của ứng dụng như npm, Maven, Gradle, pip, RubyGems và Go modules.
-- Binary hoặc thư viện có metadata đủ để nhận diện phiên bản.
-- Một số cấu hình nguy hiểm, secret hoặc license nếu bật các scanner tương ứng.
+- Operating system packages such as OpenSSL, `curl`, `glibc`, `busybox`, or package managers.
+- Application dependencies such as npm, Maven, Gradle, pip, RubyGems, and Go modules.
+- Binaries or libraries with sufficient metadata for version identification.
+- Certain dangerous configurations, secrets, or licenses if corresponding scanners are enabled.
 
-Khi tìm thấy package có phiên bản bị ảnh hưởng, công cụ đối chiếu với advisory/CVE và báo cáo các trường như package, installed version, fixed version, CVE ID, severity và đường dẫn hoặc nguồn package nếu xác định được.
+When an affected package version is found, the tool cross-references advisories/CVEs and reports fields such as package, installed version, fixed version, CVE ID, severity, and path or package source where determinable.
 
-Quét lỗ hổng tập trung vào thành phần phần mềm đã biết có vấn đề. Nó không tự động chứng minh:
+Vulnerability scanning focuses on known problematic software components. It does not automatically prove:
 
-- Ứng dụng không có lỗi logic hoặc lỗ hổng do chính mã nguồn tạo ra.
-- Không có malware hoặc hành vi độc hại.
-- Không có secret bị lộ trong layer, log hoặc cấu hình.
-- Runtime, kernel, host và network được cấu hình an toàn.
-- Mọi dependency đều được scanner nhận diện chính xác.
+- The application lacks logic bugs or vulnerabilities introduced by its own code.
+- Malware or malicious behavior is absent.
+- Exposed secrets are absent from layers, logs, or configurations.
+- The runtime, kernel, host, and network are securely configured.
+- Every dependency was accurately identified by the scanner.
 
-Các loại kiểm tra này bổ sung cho nhau; không nên gộp kết quả của một image vulnerability scan thành kết luận tổng thể về bảo mật.
+These checks complement one another; never collapse an image vulnerability scan result into an overall security conclusion.
 
-## 2. CVE, advisory và cơ sở dữ liệu lỗ hổng
+## 2. CVEs, Advisories, and Vulnerability Databases
 
-**CVE (Common Vulnerabilities and Exposures)** là mã định danh cho một lỗ hổng đã được công bố. Bản ghi CVE có thể liên kết tới mô tả, sản phẩm bị ảnh hưởng, tham chiếu và thông tin đánh giá mức độ nghiêm trọng.
+**CVE (Common Vulnerabilities and Exposures)** is an identifier for a publicly disclosed vulnerability. A CVE record may link to descriptions, affected products, references, and severity assessments.
 
-Scanner thường kết hợp nhiều nguồn:
+Scanners usually combine multiple sources:
 
-- Cơ sở dữ liệu CVE và dữ liệu từ NVD.
-- Advisory của bản phân phối Linux như Debian, Ubuntu, Alpine, Red Hat hoặc các vendor khác.
-- Advisory từ hệ sinh thái package và ngôn ngữ.
-- Metadata riêng của nhà cung cấp scanner.
+- CVE databases and data from NVD.
+- Linux distribution advisories such as Debian, Ubuntu, Alpine, Red Hat, or other vendors.
+- Package and language ecosystem advisories.
+- Scanner-vendor-specific metadata.
 
-Không phải mọi nguồn đều cập nhật cùng lúc hoặc dùng cùng cách biểu diễn phiên bản. Một bản phân phối có thể backport bản vá bảo mật vào package mà vẫn giữ phần lớn version upstream. Vì vậy, so sánh số version đơn giản có thể cho kết quả sai nếu không xét release revision và advisory của vendor.
+Not all sources update simultaneously or express versions in the same format. A distribution may backport security patches into a package while keeping most of the upstream version intact. Thus, naive version number comparisons can yield inaccurate results without considering vendor release revisions and advisories.
 
-Ví dụ, package có version upstream thấp hơn bản phát hành mới nhất không nhất thiết còn lỗ hổng nếu vendor đã backport bản vá. Ngược lại, package có version mới hơn một ngưỡng chung vẫn có thể bị ảnh hưởng bởi một advisory đặc thù của vendor.
+For example, a package with an upstream version lower than the latest release is not necessarily vulnerable if the vendor backported the fix. Conversely, a package with a version newer than a generic threshold might still be affected by a vendor-specific advisory.
 
-Kết quả scan phụ thuộc thời điểm cập nhật database. Báo cáo cần lưu thời điểm quét, phiên bản scanner và trạng thái database để có thể tái hiện và giải thích sự khác biệt giữa hai lần quét.
+Scan results depend on database freshness. Reports must record scan timestamp, scanner version, and database state so differences between scans can be reproduced and explained.
 
-## 3. Những loại kết quả thường thấy
+## 3. Common Result Fields
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Package | Thành phần được nhận diện |
-| Installed version | Phiên bản tìm thấy trong image |
-| Fixed version | Phiên bản được advisory xác định đã sửa, nếu có |
-| Vulnerability ID | CVE hoặc mã advisory |
-| Severity | Mức nghiêm trọng theo nguồn đánh giá |
-| Package type | OS package hoặc dependency của ứng dụng |
-| Location | Đường dẫn, manifest hoặc metadata giúp truy vết |
-| Data source | Nguồn advisory hoặc database dùng để kết luận |
-| Published/modified time | Thời điểm advisory được công bố hoặc cập nhật |
+| Package | Identified component |
+| Installed version | Version found inside the image |
+| Fixed version | Version marked as fixed by an advisory, if available |
+| Vulnerability ID | CVE or advisory identifier |
+| Severity | Severity level per the scoring source |
+| Package type | OS package or application dependency |
+| Location | Path, manifest, or metadata aiding traceability |
+| Data source | Advisory or database source used for the finding |
+| Published/modified time | When the advisory was published or updated |
 
-Một package có thể liên quan nhiều CVE. Một CVE cũng có thể xuất hiện qua nhiều package hoặc đường dẫn trong cùng image. Cần xem package identity, ecosystem và advisory trước khi cộng số lượng thành phần bị ảnh hưởng.
+One package can be linked to multiple CVEs. Conversely, one CVE can appear across multiple packages or paths within the same image. Examine package identity, ecosystem, and advisory before summing affected component counts.
 
-Các mức Critical, High, Medium, Low là cách phân loại mức độ nghiêm trọng, thường dựa trên CVSS hoặc quy tắc của nguồn dữ liệu. Severity không trực tiếp cho biết xác suất khai thác thành công trong môi trường của tổ chức.
+Levels such as Critical, High, Medium, and Low classify severity, typically based on CVSS or data-source rules. Severity does not directly indicate the probability of successful exploitation inside your organization's environment.
 
-## 4. Quét image bằng Trivy
+## 4. Scanning Images with Trivy
 
-Trivy là scanner có thể kiểm tra image, filesystem, repository và một số loại cấu hình. Để chỉ quét lỗ hổng trong image và lọc mức High/Critical:
+Trivy is a scanner capable of checking images, filesystems, repositories, and certain configurations. To scan solely for image vulnerabilities and filter for High/Critical levels:
 
 ~~~bash
 trivy image --scanners vuln --severity HIGH,CRITICAL registry.example.com/team/api:1.2.0
 ~~~
 
-Quét image local:
+Scan a local image:
 
 ~~~bash
 docker build -t payments-api:local .
 trivy image payments-api:local
 ~~~
 
-Chỉ hiển thị lỗ hổng đã có bản vá được scanner nhận diện:
+Show only vulnerabilities with a scanner-recognized fix:
 
 ~~~bash
 trivy image --ignore-unfixed --severity HIGH,CRITICAL payments-api:local
 ~~~
 
-Tùy chọn `--ignore-unfixed` giúp tập trung vào phát hiện có hướng cập nhật, nhưng cũng ẩn các lỗ hổng chưa có bản vá. Không dùng kết quả đã lọc này làm báo cáo duy nhất nếu chính sách yêu cầu biết toàn bộ exposure.
+The `--ignore-unfixed` option helps focus on findings with an upgrade path, yet hides unpatched vulnerabilities. Never use this filtered output as the sole report if policy requires visibility into full exposure.
 
-Xuất báo cáo JSON để lưu artifact CI:
+Export a JSON report to save as a CI artifact:
 
 ~~~bash
 trivy image --format json --output trivy-report.json payments-api:local
 ~~~
 
-Tên tùy chọn và hành vi chi tiết có thể thay đổi theo phiên bản Trivy. Hãy lưu phiên bản công cụ cùng report và kiểm tra tài liệu tương ứng với phiên bản đang dùng.
+Option names and detailed behavior can vary by Trivy version. Record the tool version with the report and consult documentation matching the version in use.
 
-## 5. Quét image bằng Grype
+## 5. Scanning Images with Grype
 
-Grype là công cụ quét lỗ hổng cho image và các nguồn artifact được hỗ trợ. Ví dụ:
+Grype is a vulnerability scanner for images and supported artifact sources. Example:
 
 ~~~bash
 grype payments-api:local
 ~~~
 
-Quét image từ registry:
+Scan an image from a registry:
 
 ~~~bash
 grype registry.example.com/team/api:1.2.0
 ~~~
 
-Xuất JSON:
+Export JSON:
 
 ~~~bash
 grype registry.example.com/team/api:1.2.0 -o json > grype-report.json
 ~~~
 
-Grype dùng catalog các package và vulnerability database để ghép package với advisory. Kết quả có thể khác Trivy vì cách catalog package, dữ liệu nguồn, quy tắc so sánh version và thời điểm cập nhật database khác nhau.
+Grype uses a package catalog and vulnerability database to match packages against advisories. Results may differ from Trivy due to differences in package cataloging, data sources, version comparison rules, and database update times.
 
-Nếu hai scanner không đồng ý, không nên chọn kết quả ít nghiêm trọng hơn theo cảm tính. So sánh package name, ecosystem, distro release, installed version, fixed version, advisory source và thời điểm database được cập nhật.
+If two scanners disagree, do not pick the less severe result out of convenience. Compare package names, ecosystems, distro releases, installed versions, fixed versions, advisory sources, and database timestamps.
 
-## 6. Quét bằng Docker Scout
+## 6. Scanning with Docker Scout
 
-Docker Scout cung cấp phân tích thành phần và lỗ hổng cho image. Ví dụ:
+Docker Scout provides component and vulnerability analysis for images. Example:
 
 ~~~bash
 docker scout cves payments-api:local
 ~~~
 
-Quét image đã push:
+Scan a pushed image:
 
 ~~~bash
 docker scout cves registry.example.com/team/api:1.2.0
 ~~~
 
-Kết quả có thể nhóm theo package, vulnerability và khả năng remediation. Khả năng sử dụng phụ thuộc phiên bản Docker CLI, plugin và quyền truy cập dịch vụ Docker Scout.
+Results can be grouped by package, vulnerability, and remediation availability. Availability depends on Docker CLI version, plugins, and Docker Scout service access.
 
-Không giả định ba công cụ Trivy, Grype và Docker Scout phải đưa ra số lượng CVE giống nhau. Mỗi công cụ có nguồn dữ liệu, thuật toán nhận diện, cách xử lý package và tùy chọn lọc riêng.
+Do not assume Trivy, Grype, and Docker Scout will output identical CVE counts. Each tool maintains its own data feeds, detection algorithms, package handling, and filtering defaults.
 
-## 7. Quy trình quét một image có thể lặp lại
+## 7. A Repeatable Image Scanning Workflow
 
-Một quy trình lab đơn giản:
+A simple lab workflow:
 
-1. Build image từ Dockerfile.
-2. Ghi lại image tag và digest.
-3. Cập nhật database của scanner theo cơ chế công cụ.
-4. Chạy scan với cấu hình severity và scanner đã định.
-5. Lưu báo cáo JSON hoặc định dạng máy đọc được.
-6. Kiểm tra các phát hiện Critical/High và xác định package nguồn.
-7. Cập nhật package/base image hoặc ghi nhận exception có lý do.
-8. Build image mới và quét lại.
-9. So sánh report trước và sau khi sửa.
+1. Build the image from a Dockerfile.
+2. Record the image tag and digest.
+3. Update the scanner database per tool mechanics.
+4. Run the scan with defined severity and scanner settings.
+5. Save the JSON or machine-readable report.
+6. Inspect Critical/High findings and identify source packages.
+7. Update packages/base images or document justified exceptions.
+8. Rebuild the new image and rescan.
+9. Compare before and after reports.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker build -t payments-api:1.2.0 .
@@ -155,88 +155,88 @@ docker image inspect --format '{{index .RepoDigests 0}}' payments-api:1.2.0
 trivy image --severity HIGH,CRITICAL --format json --output scan-before.json payments-api:1.2.0
 ~~~
 
-Nếu image chưa được push, trường RepoDigests có thể rỗng. Có thể dùng image ID để truy vết image local; sau khi push, lưu digest registry trả về để xác định artifact bất biến.
+If the image has not been pushed yet, `RepoDigests` may be empty. You can track the local image using its image ID; after pushing, record the registry-returned digest to pinpoint the immutable artifact.
 
-Không chỉ lưu report cuối cùng. Báo cáo trước/sau giúp chứng minh bản vá đã loại bỏ phát hiện nào và phát hiện nào còn tồn tại.
+Do not save only the final report. Before/after reports prove which findings were eliminated by patching and which still persist.
 
-## 8. Đọc kết quả theo mức độ rủi ro
+## 8. Reading Results by Risk Level
 
-Severity là điểm bắt đầu để ưu tiên, không phải quyết định tự động duy nhất. Khi đánh giá một phát hiện, xem xét:
+Severity is a starting point for prioritization, not the sole automated decision. When evaluating a finding, consider:
 
-- **Mức nghiêm trọng:** CVSS hoặc severity của vendor.
-- **Khả năng khai thác:** exploit đã được công bố hoặc có bằng chứng khai thác thực tế hay chưa.
-- **Mức độ phơi lộ:** package có được sử dụng trong tiến trình, endpoint hoặc đường truy cập từ bên ngoài không.
-- **Điều kiện khai thác:** cần quyền local, tương tác người dùng, cấu hình đặc biệt hay truy cập mạng?
-- **Ảnh hưởng:** có thể đọc dữ liệu, thực thi mã, leo thang quyền hoặc gây từ chối dịch vụ?
-- **Bản vá:** đã có fixed version hoặc workaround được vendor hỗ trợ chưa?
-- **Vai trò image:** image chạy production, build-only, test hay công cụ nội bộ?
+- **Severity:** CVSS score or vendor severity.
+- **Exploitability:** whether an exploit is public or real-world exploitation evidence exists.
+- **Exposure:** whether the package is used in processes, endpoints, or externally reachable paths.
+- **Exploitation prerequisites:** does it require local access, user interaction, special configs, or network access?
+- **Impact:** can it leak data, execute code, escalate privileges, or cause denial of service?
+- **Patch availability:** is a fixed version or vendor-supported workaround available?
+- **Image role:** is it a production, build-only, test, or internal utility image?
 
-Một CVE Critical trong package có thể truy cập từ mạng và được tiến trình sử dụng cần ưu tiên cao. Một CVE High trong thành phần không được nạp hoặc chỉ tồn tại trong môi trường build có thể có mức rủi ro thực tế khác, nhưng vẫn cần đánh giá vì package có thể bị gọi trong một đường chạy khác hoặc bị sao chép vào runtime image.
+A Critical CVE in a network-reachable package actively used by the process needs high priority. A High CVE in an unloaded component or build-only environment may pose a different actual risk, yet still needs assessment because the package could be invoked via another path or copied into the runtime image.
 
-Các nguồn như CISA Known Exploited Vulnerabilities (KEV) và EPSS có thể bổ sung tín hiệu về khai thác đã biết hoặc xác suất khai thác ước lượng. Chúng không thay thế phân tích điều kiện khai thác và exposure của hệ thống cụ thể.
+Sources such as CISA Known Exploited Vulnerabilities (KEV) and EPSS add signals on known exploitation or estimated exploitation probability. They do not replace analyzing exploit conditions and system-specific exposure.
 
-## 9. Fixed version và giới hạn của remediation
+## 9. Fixed Versions and Remediation Limits
 
-Nếu scanner báo fixed version, kiểm tra package đó đến từ đâu:
+If a scanner reports a fixed version, check where that package originated:
 
-- OS package được cài bằng apt, apk, dnf hoặc package manager khác.
-- Dependency được khai báo trong lockfile.
-- Binary được tải trực tiếp hoặc copy vào image.
-- Runtime hoặc base image cung cấp thư viện.
+- An OS package installed via `apt`, `apk`, `dnf`, or another package manager.
+- A dependency declared in a lockfile.
+- A binary downloaded directly or copied into the image.
+- A library supplied by the runtime or base image.
 
-Ưu tiên cập nhật bằng package manager hoặc dependency manager chính thức, sau đó build lại image. Không sửa trực tiếp container đang chạy như cách vá lâu dài; thay đổi trong container có thể mất khi recreate và không tạo artifact có thể kiểm chứng.
+Prefer updating via official package or dependency managers, then rebuilding the image. Never patch a running container directly as a long-term fix; changes inside a container vanish on recreate and fail to yield a verifiable artifact.
 
-Fixed version có thể không xuất hiện vì:
+A fixed version may be missing because:
 
-- Vendor chưa phát hành bản vá.
-- Bản phân phối dùng backport và scanner cần advisory để nhận diện.
-- Package đã hết hỗ trợ hoặc không còn được database theo dõi.
-- Scanner không biết bản vá riêng của vendor.
-- Dependency cần nâng phiên bản lớn có nguy cơ breaking change.
+- The vendor has not released a patch yet.
+- The distribution uses backports and the scanner needs advisories to recognize them.
+- The package is end-of-life or no longer tracked by the database.
+- The scanner does not recognize a vendor-specific patch.
+- The dependency requires a major version upgrade with breaking-change risk.
 
-Khi chưa có bản vá, có thể giảm exposure bằng cách bỏ package không cần thiết, tắt tính năng dễ bị ảnh hưởng, giới hạn network hoặc quyền process, thay image base được hỗ trợ và theo dõi advisory. Đây là biện pháp giảm rủi ro tạm thời, không đồng nghĩa CVE đã được sửa.
+When no patch exists, reduce exposure by removing unneeded packages, disabling vulnerable features, restricting network or process privileges, switching to a supported base image, and tracking advisories. These are temporary risk mitigations, not equivalents to the CVE being fixed.
 
-## 10. Vì sao kết quả scan có false positive?
+## 10. Why Do Scan Results Have False Positives?
 
-False positive là phát hiện được báo cáo nhưng package thực tế không bị ảnh hưởng theo trạng thái của môi trường hoặc vendor. Một số nguyên nhân:
+A false positive is a reported finding where the package is actually unaffected given the environment or vendor state. Common causes:
 
-- Scanner so sánh version upstream mà không nhận biết bản vá backport của distro.
-- Package được nhận diện sai do metadata thiếu hoặc binary vendor-customized.
-- Advisory áp dụng cho một release khác của distro.
-- Package trùng tên nhưng khác ecosystem hoặc cách đóng gói.
-- Scanner chưa cập nhật dữ liệu advisory mới nhất.
-- Package đã được vá theo cách riêng nhưng metadata không thể hiện rõ.
+- The scanner compares upstream versions without recognizing a distro backported fix.
+- A package is misidentified due to missing metadata or vendor-customized binaries.
+- An advisory applies to a different distro release.
+- A package shares a name across different ecosystems or packaging schemes.
+- The scanner has not updated to the latest advisory data.
+- A package was patched separately without clear metadata indicators.
 
-Khi nghi ngờ false positive:
+When suspecting a false positive:
 
-1. Xác định chính xác distro, release, package name và revision.
-2. Đọc advisory của vendor thay vì chỉ dựa vào CVE summary.
-3. Kiểm tra changelog/package release và bằng chứng bản vá.
-4. So sánh kết quả của scanner khác nếu cần.
-5. Ghi exception có người chịu trách nhiệm, lý do và ngày hết hạn.
+1. Identify the exact distro, release, package name, and revision.
+2. Read official vendor advisories rather than relying solely on CVE summaries.
+3. Check package changelogs/release notes and patch evidence.
+4. Cross-check results with another scanner if needed.
+5. Document an exception with an owner, justification, and expiration date.
 
-Không loại bỏ phát hiện chỉ vì package “có vẻ không được dùng”. Cần có bằng chứng về package, cách triển khai và phạm vi ảnh hưởng.
+Never dismiss a finding simply because a package "looks unused." You need concrete evidence regarding the package, deployment, and impact scope.
 
-## 11. Vì sao kết quả scan có false negative?
+## 11. Why Do Scan Results Have False Negatives?
 
-False negative là lỗ hổng tồn tại nhưng scanner không phát hiện. Nguyên nhân thường gặp:
+A false negative is a real vulnerability that the scanner fails to detect. Common causes:
 
-- Scanner không nhận diện được binary hoặc package không có metadata.
-- Dependency được vendor bundle trực tiếp, không có manifest/lockfile.
-- Thành phần được tải lúc runtime thay vì nằm trong image.
-- Database chưa có CVE/advisory hoặc chưa cập nhật.
-- Package ecosystem hoặc distro chưa được hỗ trợ đầy đủ.
-- Scanner chỉ quét một platform của image đa kiến trúc.
-- Lỗ hổng nằm trong cấu hình, logic ứng dụng hoặc hành vi runtime chứ không phải package đã biết.
-- Phần mềm được copy từ stage khác hoặc cài đặt theo cách scanner không catalog được.
+- The scanner cannot identify binaries or packages lacking metadata.
+- Dependencies are directly bundled/vendored without manifests or lockfiles.
+- Components are downloaded at runtime instead of residing inside the image.
+- The database lacks the CVE/advisory or is out of date.
+- The package ecosystem or distro is not fully supported.
+- The scanner checked only one platform of a multi-architecture image.
+- The flaw lies in configuration, application logic, or runtime behavior rather than a known package.
+- Software was copied from another stage or installed in a way the scanner fails to catalog.
 
-Không có finding không có nghĩa image không có lỗ hổng. Nó chỉ có nghĩa scanner không phát hiện thành phần khớp với dữ liệu và phạm vi kiểm tra tại thời điểm đó.
+Zero findings does not mean an image has zero vulnerabilities. It only means the scanner found no components matching its database and inspection scope at that moment.
 
-## 12. Ảnh hưởng của Docker layer và multi-stage build
+## 12. Effects of Docker Layers and Multi-Stage Builds
 
-Scanner thường phân tích filesystem cuối cùng của image, nhưng cách xử lý layer và artifact có thể khác nhau theo công cụ. Image OCI lưu các layer bất biến; thao tác xóa file ở layer sau không xóa byte đã được ghi trong layer trước.
+Scanners typically analyze the final image filesystem, yet layer and artifact handling differs by tool. OCI images store immutable layers; deleting a file in a later layer does not erase bytes written in an earlier layer.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM debian:bookworm
@@ -244,241 +244,241 @@ RUN apt-get update && apt-get install -y curl
 RUN apt-get purge -y curl && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Filesystem cuối cùng có thể không còn package curl theo trạng thái nhìn thấy ở merged root filesystem, nhưng layer cũ vẫn chứa dữ liệu đã tải. Tùy scanner và mục tiêu kiểm tra, package đã bị xóa có thể không xuất hiện trong catalog cuối cùng dù dữ liệu vẫn tồn tại trong layer. Vì vậy, tránh cài package không cần thiết rồi xóa ở layer sau; hãy gộp thao tác cài/xóa trong cùng layer hoặc dùng multi-stage build để chỉ copy artifact cần thiết.
+The final filesystem may no longer show the `curl` package in the merged root filesystem, yet the older layer still holds the downloaded data. Depending on the scanner and check type, removed packages may not appear in the final catalog even though bytes persist in layers. Avoid installing unneeded packages and deleting them in later layers; combine install/cleanup in a single layer or use multi-stage builds to copy only needed artifacts.
 
-Với multi-stage build, image runtime cuối cùng không nhất thiết chứa package của builder stage. Scanner quét runtime image sẽ tập trung vào artifact được đưa vào image cuối. Nếu chính sách yêu cầu kiểm tra cả toolchain/build environment, cần quét riêng build stage hoặc build artifact tương ứng.
+With multi-stage builds, the final runtime image does not necessarily hold builder-stage packages. Scanning the runtime image focuses on artifacts shipped in the final image. If policy mandates checking toolchains/build environments, scan the build stage or corresponding build artifacts separately.
 
-Không nhầm scan filesystem image với scan source/build context. Secret bị copy vào layer rồi xóa ở layer sau có thể vẫn tồn tại trong image history/layer data. Dùng secret mount trong build và secret scanning riêng cho repository/build context.
+Do not confuse scanning an image filesystem with scanning source code or build contexts. Secrets copied into a layer and deleted in a later layer can still remain in image history/layer data. Use build secret mounts and dedicated secret scanning for repositories and build contexts.
 
-## 13. Image đa kiến trúc và phạm vi quét
+## 13. Multi-Architecture Images and Scan Coverage
 
-Một tag multi-platform có thể trỏ tới OCI image index hoặc Docker manifest list, trong đó mỗi platform có child manifest riêng, ví dụ:
+A multi-platform tag can point to an OCI image index or Docker manifest list where each platform has its own child manifest, such as:
 
 - `linux/amd64`
 - `linux/arm64`
 - `linux/arm/v7`
 
-Mỗi child manifest có thể chứa package và binary khác nhau. Scanner chạy trên máy AMD64 có thể chọn manifest AMD64 khi phân giải tag, trong khi production ARM64 chạy một image khác dưới cùng tag.
+Each child manifest can contain different packages and binaries. A scanner running on an AMD64 host may pick the AMD64 manifest when resolving a tag, while ARM64 production runs a different image under the same tag.
 
-Để tránh bỏ sót:
+To avoid blind spots:
 
-1. Xem image index và danh sách platform được publish.
-2. Xác định child manifest digest của từng platform được hỗ trợ.
-3. Quét từng platform hoặc chỉ định platform theo khả năng scanner.
-4. Lưu digest và platform trong report.
-5. Chỉ phát hành sau khi các platform mục tiêu đều được đánh giá.
+1. Inspect the image index and list of published platforms.
+2. Identify the child manifest digest for every supported platform.
+3. Scan each platform or specify platforms as supported by the scanner.
+4. Record both digest and platform inside the report.
+5. Release only after all target platforms have been evaluated.
 
-Có thể kiểm tra image index:
+You can inspect an image index:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.2.0
 ~~~
 
-Kết quả hiển thị manifest/platform được registry công bố. Khi scanner hỗ trợ lựa chọn platform, dùng tùy chọn tương ứng theo tài liệu phiên bản. Nếu không, kéo hoặc tham chiếu child manifest digest riêng để bảo đảm scanner đang phân tích đúng artifact.
+Output displays manifests/platforms published by the registry. Where scanners support platform selection, use the appropriate flag per tool version docs. Otherwise, pull or reference child manifest digests individually to ensure the scanner analyzes the right artifact.
 
-## 14. SBOM bổ sung ngữ cảnh cho kết quả scan
+## 14. SBOMs Add Context to Scan Results
 
-Software Bill of Materials (SBOM) là danh mục thành phần phần mềm có trong artifact. SBOM có thể mô tả package, version, supplier, dependency relationship và định danh component.
+A Software Bill of Materials (SBOM) is an inventory of software components inside an artifact. An SBOM can describe packages, versions, suppliers, dependency relationships, and component identifiers.
 
-Có thể tạo SBOM bằng Syft:
+You can generate an SBOM using Syft:
 
 ~~~bash
 syft payments-api:local -o cyclonedx-json > payments-api.sbom.json
 ~~~
 
-SBOM giúp:
+SBOMs help:
 
-- Biết image chứa những package nào.
-- So sánh thành phần giữa hai release.
-- Đối chiếu một CVE mới công bố với các image đã phát hành.
-- Lưu bằng chứng thành phần cùng image digest.
-- Hỗ trợ điều tra khi một thư viện hoặc package bị phát hiện có vấn đề.
+- Reveal which packages an image contains.
+- Compare components between two releases.
+- Match newly disclosed CVEs against already released images.
+- Store component evidence alongside image digests.
+- Support investigations when a library or package turns out problematic.
 
-SBOM không phải chứng nhận image an toàn. Nó có thể thiếu component nếu scanner không nhận diện được, không phản ánh trạng thái runtime và không tự đánh giá khả năng khai thác. Cần lưu công cụ tạo SBOM, định dạng, phiên bản và digest artifact.
+An SBOM is not a security certification. It can miss components if the scanner fails to identify them, does not reflect runtime state, and does not assess exploitability itself. Record the SBOM generator, format, version, and artifact digest.
 
-## 15. Tổ chức scan trong CI/CD
+## 15. Structuring Scans in CI/CD
 
-Một pipeline hợp lý có thể chia thành các cổng:
+A sound pipeline can be organized into gates:
 
 ~~~mermaid
 flowchart TD
-    A[Source và lockfile] --> B[Dependency/source checks]
+    A[Source and lockfiles] --> B[Dependency/source checks]
     B --> C[Build image]
-    C --> D[Tạo SBOM]
-    D --> E[Quét image theo platform]
-    E --> F[Đánh giá policy]
-    F -->|Đạt| G[Push/publish artifact]
-    F -->|Không đạt| H[Fix hoặc exception có thời hạn]
+    C --> D[Generate SBOM]
+    D --> E[Scan image per platform]
+    E --> F[Evaluate policy]
+    F -->|Pass| G[Push/publish artifact]
+    F -->|Fail| H[Fix or time-bound exception]
     H --> C
-    G --> I[Sign và lưu provenance]
-    I --> J[Deploy theo digest]
-    J --> K[Rescan định kỳ khi database thay đổi]
+    G --> I[Sign and store provenance]
+    I --> J[Deploy by digest]
+    J --> K[Rescan periodically as database updates]
 ~~~
 
-Các bước nên lưu:
+Artifacts and records to retain:
 
 - Commit/source revision.
-- Dockerfile và build configuration.
-- Image digest, tag và platform.
-- Scanner name/version và database timestamp.
-- SBOM và scan report.
-- Policy threshold và exception đã được phê duyệt.
-- Kết quả remediation và release.
+- Dockerfile and build configuration.
+- Image digest, tag, and platform.
+- Scanner name/version and database timestamp.
+- SBOM and scan reports.
+- Policy thresholds and approved exceptions.
+- Remediation and release outcomes.
 
-Không chỉ quét một lần khi build. CVE mới có thể được công bố sau ngày image đã phát hành; cần quét lại registry hoặc inventory image đang triển khai theo lịch và khi có advisory quan trọng.
+Do not scan only once at build time. New CVEs can be disclosed after an image is published; rescan the registry or deployed image inventory on a schedule and upon major advisories.
 
-## 16. Xây dựng policy chặn phát hành
+## 16. Building Release-Gating Policies
 
-Policy scan cần xác định điều kiện chặn pipeline. Ví dụ:
+Scan policies must define pipeline blocking criteria. Example:
 
-| Điều kiện | Hành động gợi ý |
+| Condition | Recommended Action |
 |---|---|
-| Critical có exploit đã biết và image phơi lộ | Chặn release, ưu tiên remediation khẩn |
-| Critical/High có fixed version | Chặn theo policy hoặc yêu cầu xử lý trước release |
-| High chưa có bản vá | Đánh giá exposure, giảm thiểu và exception có thời hạn |
-| Medium/Low | Ghi nhận, theo dõi và xử lý theo SLA |
-| Finding nghi false positive | Yêu cầu bằng chứng và review exception |
-| OS đã hết vòng đời | Nâng base image hoặc lập kế hoạch chuyển nền tảng |
+| Critical with known exploit and exposed image | Block release, prioritize emergency remediation |
+| Critical/High with fixed version | Block per policy or require fix before release |
+| High without a patch | Evaluate exposure, mitigate, and grant time-bound exception |
+| Medium/Low | Record, track, and address per SLA |
+| Suspected false positive | Require evidence and exception review |
+| End-of-life OS | Upgrade base image or plan platform migration |
 
-Đây là mẫu để thiết kế policy, không phải ngưỡng áp dụng chung. Mức chặn cần xét loại workload, dữ liệu, exposure, SLO, khả năng vá và quy định tổ chức.
+This is a policy design template, not a universal threshold. Blocking thresholds must factor in workload type, data sensitivity, exposure, SLOs, patchability, and organizational rules.
 
-Exception cần có:
+Exceptions must include:
 
-- Vulnerability/package cụ thể.
-- Image digest hoặc release bị ảnh hưởng.
-- Lý do chấp nhận tạm thời và bằng chứng.
-- Biện pháp giảm thiểu.
-- Người chịu trách nhiệm phê duyệt.
-- Ngày hết hạn và điều kiện đóng exception.
+- Specific vulnerability/package.
+- Affected image digest or release.
+- Justification for temporary acceptance and supporting evidence.
+- Mitigating controls.
+- Approving owner.
+- Expiration date and closure criteria.
 
-Không dùng file ignore không thời hạn để làm sạch dashboard. Exception phải được xem xét lại khi có fixed version, exploit mới hoặc image được build lại.
+Never use permanent ignore files just to turn dashboards green. Exceptions must be revisited when fixed versions arrive, new exploits surface, or images are rebuilt.
 
-## 17. Giới hạn khi đánh giá severity và exploitability
+## 17. Limits of Evaluating Severity and Exploitability
 
-CVSS mô tả mức độ nghiêm trọng theo các thuộc tính kỹ thuật của lỗ hổng. Nó không luôn phản ánh exposure thực tế. Ví dụ:
+CVSS describes severity based on technical properties of a vulnerability. It does not always reflect actual exposure. For example:
 
-- Một thư viện có CVSS cao nhưng chỉ được dùng ở build stage, không có trong runtime image.
-- Một package High nằm trong API public có đường gọi tới chức năng bị ảnh hưởng.
-- Một CVE có exploit công khai nhưng container không bật tính năng liên quan.
-- Một lỗ hổng cần local access nhưng container chạy privileged hoặc mount host path nhạy cảm, làm điều kiện khai thác thay đổi.
+- A library with high CVSS used only in the build stage and absent from the runtime image.
+- A High package sitting inside a public API with a call path to the vulnerable function.
+- A CVE with a public exploit where the container does not enable the affected feature.
+- A flaw requiring local access where the container runs privileged or mounts sensitive host paths, changing exploitation conditions.
 
-Khi ưu tiên, kết hợp CVSS với KEV/EPSS, network exposure, privilege, package reachability, runtime configuration và dữ liệu mà workload xử lý.
+When prioritizing, combine CVSS with KEV/EPSS, network exposure, privileges, package reachability, runtime configuration, and processed data sensitivity.
 
-Không tự khẳng định một package “không reachable” chỉ vì tìm kiếm mã nguồn không thấy tên package. Dependency có thể được load gián tiếp, plugin, reflection hoặc gọi từ binary khác. Reachability analysis cần công cụ và bằng chứng phù hợp với ecosystem.
+Never claim a package is "unreachable" merely because searching source code does not show its name. Dependencies can load indirectly via plugins, reflection, or calls from other binaries. Reachability analysis requires ecosystem-appropriate tooling and evidence.
 
-## 18. Scanner không thay thế kiểm tra cấu hình và runtime
+## 18. Scanners Do Not Replace Configuration and Runtime Checks
 
-Image vulnerability scan không đánh giá đầy đủ:
+Image vulnerability scans do not fully evaluate:
 
-- Container chạy root hay non-root.
-- Có bật `privileged` hoặc capabilities quá rộng không.
-- Root filesystem có read-only không.
-- Docker socket hoặc host path nhạy cảm có bị mount không.
-- Secret có bị đưa vào image hoặc environment không.
-- Network policy và port publishing có phù hợp không.
-- Runtime có đang dùng image digest đã scan không.
-- Host kernel, runtime và orchestration layer có được vá không.
+- Whether containers run as root or non-root.
+- Whether `privileged` mode or overly broad capabilities are enabled.
+- Whether the root filesystem is read-only.
+- Whether the Docker socket or sensitive host paths are mounted.
+- Whether secrets are baked into the image or environment variables.
+- Whether network policies and port publishing are appropriate.
+- Whether runtime actually executes the scanned image digest.
+- Whether the host kernel, container runtime, and orchestration layer are patched.
 
-Nên kết hợp:
+Combine checks:
 
-| Kiểm tra | Phạm vi |
+| Check | Scope |
 |---|---|
-| Image vulnerability scan | Package và dependency đã biết có CVE |
-| SBOM | Thành phần phần mềm có trong artifact |
-| Secret scan | Credential/token bị lộ trong source hoặc artifact |
-| Misconfiguration scan | Dockerfile, Compose, Kubernetes và cấu hình liên quan |
-| Malware/integrity scan | Dấu hiệu mã độc hoặc thay đổi không mong muốn theo khả năng công cụ |
-| Runtime monitoring | Hành vi process, network, file và drift khi container chạy |
-| Host/platform patching | Kernel, Docker Engine, containerd và hệ điều hành host |
+| Image vulnerability scan | Known CVEs in packages and dependencies |
+| SBOM | Software components contained in an artifact |
+| Secret scan | Exposed credentials/tokens in source or artifacts |
+| Misconfiguration scan | Dockerfiles, Compose, Kubernetes, and related configs |
+| Malware/integrity scan | Indicators of malware or unexpected changes per tool capability |
+| Runtime monitoring | Process, network, file behavior, and drift while running |
+| Host/platform patching | Kernel, Docker Engine, `containerd`, and host OS |
 
-## 19. Xử lý một finding từ đầu đến cuối
+## 19. Handling a Finding End-to-End
 
-Giả sử scanner báo một CVE High trong package OpenSSL của image API:
+Suppose a scanner reports a High CVE in the OpenSSL package of an API image:
 
-1. Ghi lại image digest, platform, package name, installed version và advisory.
-2. Kiểm tra package thuộc OS hay được ứng dụng bundle.
-3. Đọc advisory của distro/vendor để xác định release đã được vá chưa.
-4. Xem fixed version và khả năng tương thích của ứng dụng.
-5. Cập nhật base image hoặc package trong Dockerfile.
-6. Build lại image từ source đã kiểm soát.
-7. Tạo SBOM và quét lại đúng digest/platform.
-8. So sánh report trước/sau; xác nhận finding đã biến mất hoặc giải thích vì sao còn.
-9. Chạy test chức năng và security checks khác.
-10. Publish artifact theo digest, lưu report và provenance.
+1. Record the image digest, platform, package name, installed version, and advisory.
+2. Check whether the package comes from the OS or is bundled by the application.
+3. Read the distro/vendor advisory to determine if a patched release exists.
+4. Review the fixed version and application compatibility.
+5. Update the base image or package in the Dockerfile.
+6. Rebuild the image from controlled sources.
+7. Generate an SBOM and rescan the exact digest/platform.
+8. Compare before/after reports; confirm the finding disappeared or explain why it remains.
+9. Run functional tests and other security checks.
+10. Publish the artifact by digest, storing reports and provenance.
 
-Nếu không có fixed version, ghi nhận exception, giảm exposure và theo dõi advisory. Không sửa package trực tiếp trong container production đang chạy vì thay đổi đó không được thể hiện trong image artifact và có thể biến mất ở lần recreate.
+If no fixed version exists, document an exception, reduce exposure, and monitor advisories. Never patch packages directly inside a running production container because those changes are absent from the image artifact and disappear on container recreate.
 
-## 20. Các lệnh hỗ trợ điều tra image
+## 20. Useful Commands for Image Investigation
 
-Xem image và digest:
+Inspect image and digest:
 
 ~~~bash
 docker image inspect --format '{{.Id}} {{json .RepoDigests}}' payments-api:local
 ~~~
 
-Xem lịch sử layer:
+Inspect layer history:
 
 ~~~bash
 docker history --no-trunc payments-api:local
 ~~~
 
-Kiểm tra OS metadata trong container nếu image có shell và package metadata:
+Check OS metadata inside a container if the image has a shell and package metadata:
 
 ~~~bash
 docker run --rm --entrypoint sh payments-api:local -c 'cat /etc/os-release'
 ~~~
 
-Image distroless hoặc scratch có thể không có shell và package manager. Khi đó, dùng scanner/SBOM tool đọc image trực tiếp hoặc kiểm tra metadata từ build pipeline; không kết luận image không có package chỉ vì không thể chạy `sh`.
+Distroless or `scratch` images may lack shells and package managers. In those cases, use scanners/SBOM tools that read the image directly or inspect build pipeline metadata; do not conclude an image has no packages simply because `sh` cannot run.
 
-Đối với image đã push, dùng digest thay vì tag mutable khi cần bằng chứng scan gắn với artifact chính xác:
+For pushed images, use digests instead of mutable tags when scan evidence must tie to an exact artifact:
 
 ~~~text
 registry.example.com/team/api@sha256:<digest>
 ~~~
 
-Tag có thể được trỏ sang digest khác sau lần scan. Nếu triển khai theo tag mà không xác minh digest, workload thực tế có thể không phải artifact đã được quét.
+Tags can move to another digest after a scan. Deploying by tag without digest verification risks running a different artifact than the one scanned.
 
 ## 21. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Scanner báo không tìm thấy package database | Image tối giản hoặc không có metadata package manager | Dùng catalog từ binary/SBOM và xác minh thành phần thủ công |
-| Hai scanner cho số CVE khác nhau | Database, advisory mapping hoặc package detection khác nhau | So sánh package/version/source và thời điểm DB |
-| Package version cũ nhưng vendor nói đã vá | Backport hoặc revision riêng của distro | Đối chiếu advisory/changelog của vendor |
-| Không có fixed version | Vendor chưa phát hành bản vá hoặc package EOL | Giảm exposure, thay nền tảng hoặc exception có hạn |
-| Image tag scan ra platform khác mong muốn | Scanner chọn platform theo host hoặc tag/index | Xác định child manifest digest và quét từng platform |
-| Scan sạch nhưng runtime vẫn bị khai thác | CVE chưa biết, lỗi logic, config hoặc runtime exposure | Kết hợp source, config, secret và runtime checks |
-| Finding biến mất sau khi xóa package ở layer sau | Scanner chỉ catalog filesystem cuối hoặc không báo layer cũ | Kiểm tra layer/history và tránh để dữ liệu nhạy cảm trong layer |
-| Scan report không tái hiện | Scanner/DB đã thay đổi hoặc image tag đã trỏ digest mới | Lưu scanner version, DB timestamp và image digest |
+| Scanner reports no package database found | Minimal image or stripped package manager metadata | Use binary/SBOM cataloging and verify components manually |
+| Two scanners report different CVE counts | Different databases, advisory mappings, or package detectors | Compare packages/versions/sources and DB timestamps |
+| Old package version yet vendor states patched | Distro backport or custom revision | Cross-check vendor advisories and changelogs |
+| No fixed version available | Vendor has not released patch or package is EOL | Reduce exposure, change platform, or issue time-bound exception |
+| Tag scan checked unexpected platform | Scanner picked host platform or default index entry | Identify child manifest digests and scan each platform |
+| Clean scan yet runtime still exploited | Unknown CVE, logic bug, misconfiguration, or runtime exposure | Combine source, config, secret, and runtime checks |
+| Finding disappeared after deleting package in later layer | Scanner catalogs final filesystem or skips old layers | Inspect layers/history and keep sensitive data out of layers |
+| Scan report not reproducible | Scanner/DB updated or tag moved to new digest | Save scanner version, DB timestamp, and image digest |
 
-## 22. Checklist trước khi phát hành image
+## 22. Pre-Release Image Checklist
 
-- [ ] Xác định image digest và tất cả platform được phát hành.
-- [ ] Cập nhật vulnerability database và ghi thời điểm scan.
-- [ ] Quét OS packages và application dependencies.
-- [ ] Lưu SBOM và scan report.
-- [ ] Đánh giá Critical/High theo exposure, exploitability và fixed version.
-- [ ] Đối chiếu advisory của vendor khi nghi backport/false positive.
-- [ ] Kiểm tra package không được nhận diện hoặc thành phần được bundle thủ công.
-- [ ] Quét mọi child manifest/platform cần hỗ trợ.
-- [ ] Xử lý finding có fixed version bằng rebuild image.
-- [ ] Ghi exception có chủ sở hữu, lý do và ngày hết hạn cho finding chưa thể sửa.
-- [ ] Kết hợp secret, misconfiguration và runtime checks.
-- [ ] Triển khai đúng digest đã scan và ký/ghi provenance theo quy trình.
-- [ ] Lập lịch rescan image đang dùng khi database/advisory thay đổi.
+- [ ] Identify image digest and all target release platforms.
+- [ ] Update vulnerability database and record scan timestamp.
+- [ ] Scan OS packages and application dependencies.
+- [ ] Store SBOM and scan reports.
+- [ ] Evaluate Critical/High findings by exposure, exploitability, and fixed version.
+- [ ] Cross-check vendor advisories when suspecting backports/false positives.
+- [ ] Inspect unrecognized packages or manually bundled components.
+- [ ] Scan every supported child manifest/platform.
+- [ ] Resolve findings with fixed versions by rebuilding the image.
+- [ ] Record exceptions with owner, reason, and expiration date for unfixable findings.
+- [ ] Combine secret, misconfiguration, and runtime checks.
+- [ ] Deploy the exact scanned digest and sign/record provenance per workflow.
+- [ ] Schedule periodic rescans of active images as databases/advisories update.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- Image scanner nhận diện package/dependency và đối chiếu với cơ sở dữ liệu CVE/advisory.
-- Kết quả phụ thuộc scanner, database, distro metadata, package detection và thời điểm quét.
-- Backport của vendor có thể khiến so sánh version đơn giản tạo false positive.
-- Binary không có metadata, dependency bundle hoặc platform không được quét có thể tạo false negative.
-- Severity không đồng nghĩa với khả năng khai thác trong môi trường cụ thể; cần xét exposure, reachability, KEV/EPSS và fixed version.
-- Scanner thường phân tích image artifact; source, build context, runtime và host cần các kiểm tra riêng.
-- Multi-platform image có child manifest khác nhau; phải xác định và quét đúng từng platform.
-- SBOM giúp biết thành phần nhưng không chứng minh image an toàn.
-- Lưu report cùng image digest, scanner version và database timestamp để có thể truy vết.
-- Rebuild image từ nguồn đã kiểm soát sau khi vá; không xem sửa container đang chạy là remediation bền vững.
-- Rescan định kỳ vì advisory mới có thể xuất hiện sau khi image đã phát hành.
+- Image scanners identify packages/dependencies and match them against CVE/advisory databases.
+- Results depend on scanner, database, distro metadata, package detection, and scan timing.
+- Vendor backports can cause simple version comparisons to yield false positives.
+- Metadata-less binaries, bundled dependencies, or unscanned platforms can cause false negatives.
+- Severity does not equal exploitability in a specific environment; factor in exposure, reachability, KEV/EPSS, and fixed versions.
+- Scanners typically inspect image artifacts; source code, build contexts, runtimes, and hosts need separate checks.
+- Multi-platform images hold distinct child manifests; identify and scan each platform accurately.
+- SBOMs reveal components yet do not prove an image is secure.
+- Store reports alongside image digest, scanner version, and database timestamp for traceability.
+- Rebuild images from controlled sources after patching; never treat live container edits as durable remediation.
+- Rescan periodically because new advisories can emerge after an image has been released.
 
-Quét image là một nguồn bằng chứng quan trọng trong chuỗi cung ứng phần mềm, nhưng kết quả chỉ phản ánh những thành phần scanner nhận diện được và dữ liệu có tại thời điểm kiểm tra. Khi gắn report với digest, đánh giá theo ngữ cảnh, xử lý ngoại lệ có thời hạn và kết hợp các lớp kiểm tra khác, nhóm vận hành có thể đưa ra quyết định phát hành dựa trên rủi ro thực tế hơn.
+Image scanning is a critical source of evidence in the software supply chain, yet results reflect only the components a scanner can detect and data available at scan time. By binding reports to digests, assessing findings in context, managing time-bound exceptions, and combining complementary security layers, operations teams can make better risk-informed release decisions.

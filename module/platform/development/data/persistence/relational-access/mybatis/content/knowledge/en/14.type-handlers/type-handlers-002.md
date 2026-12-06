@@ -1,168 +1,168 @@
-# Các kiểu Java và JDBC cần đối chiếu
+# Java and JDBC Types to Reconcile
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách ánh xạ tham số, kết quả về đối tượng Java. Một giá trị đi từ Java xuống cơ sở dữ liệu hoặc đi theo chiều ngược lại sẽ qua JDBC driver. Vì vậy, việc chọn đúng tên cột chưa đủ: kiểu Java, kiểu JDBC và kiểu cột vật lý phải cùng biểu diễn được giá trị và ý nghĩa mà ứng dụng cần.
+In MYBATIS, the application proactively writes SQL and declares how parameters and results are mapped to Java objects. A value moving from Java down to the database or in the opposite direction passes through the JDBC driver. Therefore, choosing the right column name is not enough: the Java type, JDBC type, and physical column type must all be able to represent the value and meaning the application needs.
 
-Bài học thuộc chương **TypeHandler**, tập trung vào những nhóm kiểu cần đối chiếu trước khi viết hoặc lựa chọn bộ chuyển đổi. Nội dung kết nối Mapper, placeholder, resultMap, giá trị null và kiểm thử tích hợp; các nguyên tắc này vẫn cần được giữ khi dùng SqlSession trực tiếp hoặc tích hợp Spring Boot.
+This lesson belongs to the **TypeHandler** chapter and focuses on the type groups to reconcile before writing or choosing a converter. The content connects Mappers, placeholders, `resultMap`, null values, and integration testing; these principles must still be upheld when using `SqlSession` directly or integrating with Spring Boot.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểu Java, `JdbcType` và kiểu cột của hệ quản trị.
-- Nhận diện những cặp kiểu thường dùng và những giới hạn cần kiểm tra.
-- Giải thích vai trò của TypeHandler khi ghi tham số và đọc kết quả.
-- Xử lý null mà không nhầm với 0, false hoặc giá trị mặc định.
-- Đánh giá độ chính xác số, thời gian, chuỗi, boolean và dữ liệu nhị phân.
-- Thiết kế kiểm thử ghi–đọc lại với các giá trị biên phù hợp.
+- Distinguish Java types, `JdbcType`, and database column types.
+- Recognize commonly used type pairs and limits that require verification.
+- Explain the role of TypeHandler when writing parameters and reading results.
+- Handle null without confusing it with 0, false, or a default value.
+- Evaluate precision for numbers, temporal values, strings, booleans, and binary data.
+- Design write–read-back tests with appropriate boundary values.
 
-## 2. Có ba lớp kiểu cần giữ nhất quán
+## 2. Three Type Layers Must Stay Consistent
 
-Xét một thuộc tính tiền:
+Consider a monetary property:
 
 ```text
-Java:        BigDecimal
-JDBC:        DECIMAL hoặc NUMERIC theo hợp đồng truy cập
-Cơ sở dữ liệu: DECIMAL(12, 2)
+Java:     BigDecimal
+JDBC:     DECIMAL or NUMERIC per access contract
+Database: DECIMAL(12, 2)
 ```
 
-Ba lớp có vai trò khác nhau:
+The three layers have different roles:
 
-| Lớp | Ví dụ | Định nghĩa điều gì? |
+| Layer | Example | What Does It Define? |
 | --- | --- | --- |
-| Kiểu Java | `Long`, `BigDecimal`, `LocalDate` | Cách biểu diễn và xử lý giá trị trong ứng dụng |
-| Kiểu JDBC | `BIGINT`, `DECIMAL`, `DATE` | Hợp đồng kiểu ở ranh giới Java–driver |
-| Kiểu cột DB | `BIGINT`, `DECIMAL(12,2)`, kiểu đặc thù | Miền dữ liệu, precision, scale và cách lưu theo hệ quản trị |
+| Java type | `Long`, `BigDecimal`, `LocalDate` | How the value is represented and processed in the application |
+| JDBC type | `BIGINT`, `DECIMAL`, `DATE` | Type contract at the Java–driver boundary |
+| DB column type | `BIGINT`, `DECIMAL(12,2)`, vendor-specific types | Domain, precision, scale, and storage method per DBMS |
 
-Tên kiểu có thể giống nhau nhưng không có nghĩa mọi thuộc tính của cột đã được khai báo ở JDBC. Ví dụ `JdbcType.DECIMAL` không chứa precision 12 hoặc scale 2 của schema.
+Type names can look alike, yet that does not mean all column attributes are declared at the JDBC level. For instance, `JdbcType.DECIMAL` does not carry the precision 12 or scale 2 of the schema.
 
-Trong XML MyBatis, viết:
+In MyBatis XML, write:
 
 ```xml
 #{amount,jdbcType=DECIMAL}
 ```
 
-không phải:
+not:
 
 ```xml
 #{amount,jdbcType=DECIMAL(12,2)}
 ```
 
-`jdbcType` dùng tên trong tập `JdbcType` của MyBatis. Precision/scale thuộc schema và quy tắc dữ liệu của ứng dụng, không phải một tên enum JDBC có tham số.
+`jdbcType` uses names from MyBatis's `JdbcType` set. Precision/scale belong to the schema and the application's data rules, not a parameterized JDBC enum name.
 
-## 3. TypeHandler đứng ở hai chiều chuyển đổi
+## 3. TypeHandler Sits on Both Conversion Directions
 
 ```text
-Ghi:
-    Thuộc tính Java
+Write:
+    Java property
         → TypeHandler
         → PreparedStatement / JDBC
-        → cột cơ sở dữ liệu
+        → database column
 
-Đọc:
-    Cột trong ResultSet
+Read:
+    Column in ResultSet
         → JDBC / TypeHandler
-        → thuộc tính Java
+        → Java property
 ```
 
-MyBatis có các TypeHandler cho nhiều kiểu thông dụng. Với một JavaBean có kiểu thuộc tính rõ và các kiểu JDBC được hỗ trợ, thường không cần tự viết handler cho mọi cột.
+MyBatis provides TypeHandlers for many common types. With a JavaBean that has clear property types and supported JDBC types, you usually do not need to write a custom handler for every column.
 
-Những thông tin có thể tham gia việc chọn/xử lý handler gồm kiểu Java, kiểu JDBC được khai báo hoặc nhận diện, cấu hình đăng ký và handler chỉ định trực tiếp tại ánh xạ.
+Information that can participate in handler selection/handling includes the Java type, the declared or detected JDBC type, registry configuration, and a handler specified directly on the mapping.
 
-Không nên suy luận rằng chỉ cần Java cho phép ép kiểu thì MyBatis/driver sẽ thực hiện đúng theo mong muốn. Một chuyển đổi có thể bị từ chối, làm mất độ chính xác hoặc thay đổi ý nghĩa dù truy vấn vẫn chạy.
+Do not assume that simply because Java allows a cast, MyBatis or the driver will perform it as desired. A conversion can be rejected, lose precision, or change meaning even when the query still runs.
 
-## 4. Bảng đối chiếu các nhóm kiểu thường gặp
+## 4. Reference Table of Common Type Groups
 
-Bảng sau là định hướng thiết kế, không phải lời hứa rằng mọi hệ quản trị và driver có cách chuyển đổi giống nhau.
+The following table is a design guide, not a guarantee that every DBMS and driver handles conversions identically.
 
-| Kiểu Java | Nhóm kiểu JDBC thường tương ứng | Những điểm cần đối chiếu |
+| Java Type | Typical Corresponding JDBC Type Group | Points to Reconcile |
 | --- | --- | --- |
-| `String` | `VARCHAR`, `CHAR`, các kiểu văn bản | Độ dài, Unicode, padding, collation |
-| `Integer` / `int` | `INTEGER` | Miền số, null với primitive |
-| `Long` / `long` | `BIGINT` | Miền số, khóa lớn hơn phạm vi int |
-| `Short` / `short` | `SMALLINT` | Giới hạn giá trị và chuyển kiểu |
-| `Byte` / `byte` | `TINYINT` khi driver/schema phù hợp | Signed/unsigned và ý nghĩa cột theo DB |
-| `BigDecimal` | `DECIMAL`, `NUMERIC` | Precision, scale, quy tắc làm tròn |
-| `Float`, `Double` | `REAL`, `FLOAT`, `DOUBLE` theo hệ kiểu hỗ trợ | Số gần đúng, không mặc nhiên tương đương số tiền |
-| `Boolean` / `boolean` | `BOOLEAN`, `BIT` hoặc cách biểu diễn khác | Quy tắc true/false, null, nhiều bit hay một cờ |
-| `LocalDate` | `DATE` | Chỉ ngày, không mang giờ hoặc múi giờ |
-| `LocalTime` | `TIME` | Giờ trong ngày, độ chính xác phần lẻ |
-| `LocalDateTime` | `TIMESTAMP` không mang offset theo hợp đồng phù hợp | Không tự đại diện một thời điểm toàn cầu |
-| `OffsetDateTime` | `TIMESTAMP_WITH_TIMEZONE` hoặc cơ chế driver tương ứng | Khả năng JDBC và ý nghĩa lưu/trả offset của DB |
-| `java.sql.Date` | `DATE` | Kiểu JDBC cũ chỉ nên dùng đúng mục đích |
-| `java.sql.Time` | `TIME` | Kiểu JDBC cũ cho giờ |
-| `java.sql.Timestamp` | `TIMESTAMP` | Phần lẻ giây và tương tác quy ước thời gian |
-| `byte[]` | `BINARY`, `VARBINARY`, `BLOB` theo handler | Kích thước, bộ nhớ, cách driver đọc dữ liệu |
-| Enum | Thường là chuỗi hoặc số theo handler đã chọn | Hợp đồng lưu tên, mã hoặc thứ tự |
+| `String` | `VARCHAR`, `CHAR`, text types | Length, Unicode, padding, collation |
+| `Integer` / `int` | `INTEGER` | Numeric range, null vs. primitive |
+| `Long` / `long` | `BIGINT` | Numeric range, keys exceeding int range |
+| `Short` / `short` | `SMALLINT` | Value limits and type conversion |
+| `Byte` / `byte` | `TINYINT` when driver/schema match | Signed/unsigned and column semantics per DB |
+| `BigDecimal` | `DECIMAL`, `NUMERIC` | Precision, scale, rounding rules |
+| `Float`, `Double` | `REAL`, `FLOAT`, `DOUBLE` per supported type system | Approximate numbers, not automatically equivalent to money |
+| `Boolean` / `boolean` | `BOOLEAN`, `BIT`, or other representations | True/false rules, null, multi-bit vs. single flag |
+| `LocalDate` | `DATE` | Calendar date only, carrying no time or time zone |
+| `LocalTime` | `TIME` | Time of day, fractional second precision |
+| `LocalDateTime` | `TIMESTAMP` without offset per appropriate contract | Does not by itself represent a global instant |
+| `OffsetDateTime` | `TIMESTAMP_WITH_TIMEZONE` or corresponding driver mechanism | JDBC capability and DB offset storage/return semantics |
+| `java.sql.Date` | `DATE` | Legacy JDBC type, use only for its intended purpose |
+| `java.sql.Time` | `TIME` | Legacy JDBC type for time |
+| `java.sql.Timestamp` | `TIMESTAMP` | Fractional seconds and interaction with time conventions |
+| `byte[]` | `BINARY`, `VARBINARY`, `BLOB` depending on handler | Size, memory, how the driver reads data |
+| Enum | Typically string or number depending on chosen handler | Contract for storing name, code, or ordinal |
 
-`java.util.Date` cũng có thể được xử lý với các handler ngày/giờ phù hợp, nhưng bản thân nó không công bố rõ hợp đồng “ngày”, “giờ địa phương” hay “thời điểm lưu theo quy ước nào” chỉ bằng tên lớp. Với mã mới, các kiểu `java.time` phù hợp mục đích thường giúp diễn đạt ý nghĩa rõ hơn; vẫn cần đối chiếu handler và driver thực tế.
+`java.util.Date` can also be handled by appropriate date/time handlers, but by itself it does not clearly declare a contract of "calendar date", "local time", or "instant stored under which convention" from the class name alone. For new code, purpose-specific `java.time` types usually express meaning more clearly; actual handler and driver behavior must still be reconciled.
 
-## 5. Kiểu số nguyên: chú ý miền giá trị và null
+## 5. Integer Types: Watch Value Ranges and Null
 
-### 5.1. BIGINT không nên mặc định nhận bằng Integer
+### 5.1. BIGINT should not default to Integer on the receiving side
 
-Một khóa có giá trị:
+A key with value:
 
 ```text
 3,000,000,000
 ```
 
-vượt phạm vi của `Integer`, trong khi `Long` biểu diễn được. Một ca thử chỉ dùng id từ 1 đến 100 có thể không làm lộ lỗi chọn kiểu quá hẹp.
+exceeds the range of `Integer`, whereas `Long` can represent it. A test case using only IDs from 1 to 100 may fail to expose a too-narrow type choice.
 
-Nếu schema có số nguyên không dấu hoặc kiểu số có miền lớn hơn Java primitive tương ứng, cần xem xét đầy đủ giới hạn. Tên cột giống `BIGINT` chưa bảo đảm mọi giá trị mà DB cho phép đều nằm trong miền `Long` có dấu.
+If the schema has unsigned integers or numeric types with a larger range than the corresponding Java primitive, examine the full bounds. A column named like `BIGINT` does not guarantee every value permitted by the DB fits in a signed `Long`.
 
-### 5.2. Primitive không biểu diễn SQL NULL
+### 5.2. Primitives cannot represent SQL NULL
 
 ```java
 private int retryCount;
 ```
 
-có giá trị ban đầu 0. Nếu kết quả có thể null, `Integer` giúp biểu diễn được trạng thái đó:
+has an initial value of 0. If the result can be null, `Integer` can represent that state:
 
 ```java
 private Integer retryCount;
 ```
 
-Không mặc định một thuộc tính primitive bằng 0 chứng minh cơ sở dữ liệu thật sự trả 0. Nó còn có thể là giá trị khởi tạo hoặc hậu quả một trường không được điền.
+Do not assume a primitive property equal to 0 proves the database actually returned 0. It could also be the initial value or the result of an unpopulated field.
 
-Lựa chọn wrapper không thay cho ràng buộc NOT NULL. Một field `Long` có thể null trong Java dù schema cấm; validation cần giữ hợp đồng trước khi ghi.
+Choosing a wrapper does not replace a `NOT NULL` constraint. A `Long` field can be null in Java even if the schema forbids it; validation must enforce the contract before writing.
 
-## 6. DECIMAL/NUMERIC và BigDecimal
+## 6. DECIMAL/NUMERIC and BigDecimal
 
-### 6.1. Precision và scale thuộc hợp đồng dữ liệu
+### 6.1. Precision and scale belong to the data contract
 
-Với:
+With:
 
 ```sql
 amount DECIMAL(12, 2)
 ```
 
-schema quy định tối đa 12 chữ số tổng cộng, trong đó 2 chữ số sau dấu thập phân. Theo dạng thập phân này, phần nguyên có tối đa 10 chữ số.
+the schema specifies at most 12 digits in total, of which 2 digits follow the decimal point. Under this decimal form, the integer part has at most 10 digits.
 
-Các giá trị để kiểm tra:
+Values to test:
 
 ```text
 0.00
 1234.56
 9999999999.99
-10000000000.00  ← vượt số chữ số phần nguyên của ví dụ
-1.234          ← nhiều chữ số phần lẻ hơn scale dự kiến
+10000000000.00  ← exceeds the integer digit count in the example
+1.234           ← more fractional digits than expected scale
 ```
 
-Cách DB làm tròn hoặc từ chối một giá trị không phù hợp còn phụ thuộc hệ quản trị và cấu hình. Không dựa vào việc driver sẽ âm thầm làm đúng quy tắc nghiệp vụ.
+How the DB rounds or rejects an incompatible value also depends on the DBMS and configuration. Do not rely on the driver silently applying the right business rule.
 
-### 6.2. Không tạo BigDecimal từ double cho dữ liệu tiền có yêu cầu chính xác
+### 6.2. Do not construct BigDecimal from double for exact monetary data
 
-Nên chuẩn bị giá trị thập phân từ chuỗi hoặc nguồn thập phân phù hợp:
+Prepare decimal values from a string or an appropriate decimal source:
 
 ```java
 BigDecimal amount = new BigDecimal("1234.56");
 ```
 
-Việc đưa dữ liệu qua `double` có thể mang theo sai số biểu diễn nhị phân trước khi TypeHandler nhận giá trị. Khai báo `jdbcType=DECIMAL` không phục hồi một giá trị đã bị làm mất ý nghĩa từ bước trước.
+Passing data through `double` can introduce binary representation error before TypeHandler even receives the value. Declaring `jdbcType=DECIMAL` will not recover a value whose meaning was already lost in an earlier step.
 
-### 6.3. Quy tắc làm tròn cần rõ ràng
+### 6.3. Rounding rules must be explicit
 
-Nếu nghiệp vụ yêu cầu tối đa hai chữ số thập phân và không chấp nhận làm tròn ngầm, một bước kiểm tra có thể là:
+If business rules require at most two decimal places and forbid implicit rounding, a validation step could be:
 
 ```java
 BigDecimal normalized = amount.setScale(
@@ -171,93 +171,93 @@ BigDecimal normalized = amount.setScale(
 );
 
 if (normalized.precision() > 12) {
-    throw new IllegalArgumentException("Số tiền vượt miền lưu trữ");
+    throw new IllegalArgumentException("Amount exceeds storage range");
 }
 ```
 
-Đoạn này giả định amount không null và chính sách cụ thể của cột trong ví dụ. `UNNECESSARY` yêu cầu không cần làm tròn; nếu số có phần lẻ không thể giữ đúng ở scale 2, thao tác báo lỗi.
+This snippet assumes `amount` is non-null and follows the specific column policy in the example. `UNNECESSARY` requires no rounding to be needed; if the number has fractional digits that cannot be kept exactly at scale 2, the operation throws an error.
 
-Nếu nghiệp vụ cho phép làm tròn, chọn chế độ phù hợp và kiểm tra kết quả trước khi ghi, thay vì để mỗi driver hoặc câu lệnh áp dụng một hành vi khác nhau.
+If business logic permits rounding, pick the appropriate mode and check the result before writing, rather than letting each driver or statement apply a different behavior.
 
-## 7. Chuỗi: kiểu đúng chưa đủ cho hợp đồng văn bản
+## 7. Strings: Right Type Alone Is Not Enough for a Text Contract
 
-`String` và `VARCHAR` thường ghép được, nhưng vẫn cần xem:
+`String` and `VARCHAR` usually pair well, but you still need to examine:
 
-- Cột cho bao nhiêu ký tự hoặc byte theo quy tắc DB?
-- Encoding từ ứng dụng, kết nối và cơ sở dữ liệu có giữ Unicode không?
-- CHAR có padding và quy tắc so sánh khác VARCHAR trong môi trường đó không?
-- Collation có phân biệt chữ hoa/thường, dấu và những quy tắc ngôn ngữ cần thiết không?
-- Chuỗi rỗng và SQL NULL có được xử lý giống nhau ở mọi hệ quản trị không?
+- How many characters or bytes does the column allow under DB rules?
+- Does encoding from application, connection, and database preserve Unicode?
+- Does `CHAR` have padding and comparison rules that differ from `VARCHAR` in that environment?
+- Does collation distinguish case, accents, and required language rules?
+- Are empty string and SQL NULL treated identically across all DBMSs?
 
-Một giá trị tiếng Việt có thể là ca kiểm thử phù hợp để phát hiện vấn đề encoding. Một chuỗi đúng giới hạn và một chuỗi vượt giới hạn giúp kiểm tra schema/validation, thay vì chỉ dùng vài ký tự ASCII ngắn.
+A Vietnamese string can be an appropriate test case to detect encoding issues. A string at the exact length limit and one exceeding the limit help test schema/validation rather than using only a few short ASCII characters.
 
-Các kiểu `NCHAR`, `NVARCHAR`, `NCLOB` có mục đích liên quan văn bản quốc gia theo JDBC và hệ quản trị. Không thay mọi cột thành NVARCHAR hoặc chọn một handler chỉ theo tên “Unicode” mà chưa xem cách DB/driver biểu diễn chuỗi.
+The `NCHAR`, `NVARCHAR`, and `NCLOB` types serve national text purposes under JDBC and the DBMS. Do not turn every column into `NVARCHAR` or pick a handler solely by the name "Unicode" without checking how the DB/driver represents strings.
 
-Với văn bản lớn, cần xét handler, kích thước dữ liệu và bộ nhớ. Một DTO danh sách không nên vô tình tải cả cột lớn chỉ vì dùng SELECT *.
+For large text, consider the handler, data size, and memory. A list DTO should not accidentally load a huge column simply because `SELECT *` was used.
 
-## 8. Boolean và các cách lưu cờ
+## 8. Booleans and Ways to Store Flags
 
-Một cờ có thể được lưu dưới dạng:
+A flag can be stored as:
 
 ```text
 BOOLEAN
-một bit
-số 0/1
-ký tự Y/N
-chuỗi ACTIVE/INACTIVE theo một mô hình khác
+single bit
+0/1 number
+Y/N character
+ACTIVE/INACTIVE string under another model
 ```
 
-Những cách biểu diễn này không phải một hợp đồng giống hệt chỉ vì ứng dụng muốn dùng `Boolean`.
+These representations are not the same contract just because the application wants to use `Boolean`.
 
-Với BOOLEAN được driver hỗ trợ phù hợp, có thể dùng `Boolean`. Với Y/N hoặc mã đặc thù, cần một ánh xạ/chuyển đổi rõ; một TypeHandler riêng có thể phù hợp nếu quy tắc ổn định và được kiểm tra.
+With `BOOLEAN` properly supported by the driver, `Boolean` can be used directly. With `Y/N` or custom codes, an explicit mapping/conversion is needed; a custom TypeHandler can be appropriate if the rule is stable and tested.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-true  → giá trị đúng
-false → giá trị sai
-null  → không có giá trị hoặc trạng thái tùy chọn theo mô hình
+true  → true value
+false → false value
+null  → no value or optional state per model
 ```
 
-Không biến null thành false nếu nghiệp vụ cần giữ trạng thái chưa xác định. Ngược lại, nếu schema cấm null, lựa chọn wrapper trong Java vẫn cần được kiểm tra trước khi ghi.
+Do not turn `null` into `false` if business logic must preserve an undetermined state. Conversely, if the schema forbids null, choosing a wrapper in Java must still be validated before writing.
 
-Cột BIT nhiều bit cũng không mặc nhiên là một cờ boolean. Phải đối chiếu cả độ rộng và cách driver cung cấp dữ liệu.
+A multi-bit `BIT` column is not automatically a boolean flag either. Reconcile both width and how the driver supplies the data.
 
-## 9. Ngày giờ: đối chiếu cả ý nghĩa, không chỉ kiểu lớp
+## 9. Date and Time: Reconcile Semantics, Not Just Class Types
 
-### 9.1. Ngày và giờ địa phương
+### 9.1. Local dates and times
 
-`LocalDate` biểu diễn ngày theo lịch, không có giờ hoặc offset. `LocalTime` biểu diễn giờ trong ngày. `LocalDateTime` biểu diễn một ngày–giờ địa phương, không tự chỉ ra múi giờ.
+`LocalDate` represents a calendar date without time or offset. `LocalTime` represents time of day. `LocalDateTime` represents a local date–time and does not itself indicate a time zone.
 
-Các kiểu này phù hợp khi đó là đúng ý nghĩa nghiệp vụ, chẳng hạn ngày hạch toán hoặc giờ hẹn địa phương đã có ngữ cảnh riêng.
+These types fit when that matches the business meaning, such as an accounting date or a local appointment time that already has its own context.
 
-Không đổi một `LocalDateTime` thành một thời điểm toàn cầu chỉ bằng cách đặt `jdbcType=TIMESTAMP`.
+Do not turn a `LocalDateTime` into a global instant merely by setting `jdbcType=TIMESTAMP`.
 
-### 9.2. Thời điểm và offset
+### 9.2. Instants and offsets
 
-Với `Instant` hoặc `OffsetDateTime`, cần xác định chiến lược lưu/đọc thời điểm, kiểu cột và handler cụ thể. Tên kiểu vật lý “có múi giờ” ở các DB không tự bảo đảm giữ nguyên offset hoặc tên vùng ban đầu theo cùng cách.
+With `Instant` or `OffsetDateTime`, define the storage/read strategy for instants, the column type, and the specific handler. A physical type name saying "with time zone" across DBs does not automatically guarantee preserving the original offset or zone name in the same way.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Có cần giữ thời điểm tuyệt đối, giờ địa phương hay cả thông tin vùng ban đầu?
-2. Cột DB lưu và trả lại những gì?
-3. Driver sử dụng những phép chuyển đổi nào?
-4. Múi giờ của kết nối/session hoặc môi trường Java có tham gia không?
-5. Độ chính xác phần lẻ giây có bị rút ngắn không?
+1. Is it necessary to keep the absolute instant, local time, or also the original zone information?
+2. What does the DB column actually store and return?
+3. What conversions does the driver perform?
+4. Do the connection/session time zone or Java environment participate?
+5. Is fractional second precision truncated?
 
-Một hệ thống có thể lưu thời điểm chuẩn hóa và lưu zone id riêng nếu cần giữ vùng nghiệp vụ. TypeHandler cần thực hiện đúng chiến lược đã chọn, không tự phát minh chính sách đó.
+A system can store a normalized instant and store the zone id separately if keeping the business zone is required. TypeHandler must execute the chosen strategy, not invent that policy itself.
 
-### 9.3. Độ chính xác thời gian
+### 9.3. Time precision
 
-Java có thể giữ phần lẻ giây tới mức nhỏ hơn độ chính xác của một cột TIMESTAMP cụ thể. Khi ghi–đọc lại, nanosecond có thể không còn giống nguyên giá trị nếu cột/driver chỉ giữ ít chữ số hơn.
+Java can hold fractional seconds down to a finer resolution than the precision of a specific `TIMESTAMP` column. On write–read-back, nanoseconds may no longer match the exact input value if the column/driver keeps fewer digits.
 
-Cần chọn fixture đúng độ chính xác đã hỗ trợ và có thêm ca vượt độ chính xác để xác nhận chính sách. Một phép so sánh thời gian khác nhau không nhất thiết do sai tên cột; có thể là hợp đồng precision chưa được thống nhất.
+Choose test fixtures matching supported precision plus cases exceeding precision to confirm policy. A mismatching time comparison is not necessarily a wrong column name; it may be an unaligned precision contract.
 
-## 10. Ví dụ hoàn chỉnh: bản ghi thanh toán có nhiều nhóm kiểu
+## 10. Complete Example: Payment Record with Multiple Type Groups
 
 ### 10.1. Schema
 
-DDL sau dùng cú pháp PostgreSQL để minh họa kiểu boolean và timestamp có sáu chữ số phần lẻ:
+The DDL below uses PostgreSQL syntax to illustrate boolean and timestamp with six fractional digits:
 
 ```sql
 CREATE TABLE payment_record (
@@ -271,7 +271,7 @@ CREATE TABLE payment_record (
 );
 ```
 
-`business_date` là ngày nghiệp vụ. `recorded_at` trong ví dụ là ngày–giờ địa phương theo hợp đồng đã chọn, không phải một minh họa hoàn chỉnh cho thời điểm toàn cầu.
+`business_date` is the business date. `recorded_at` in the example is a local date–time under the chosen contract, not a complete illustration for a global instant.
 
 ### 10.2. JavaBean
 
@@ -332,7 +332,7 @@ public interface PaymentMapper {
 }
 ```
 
-Id do phía gọi cung cấp trong ví dụ; bài này không cấu hình sinh khóa.
+IDs are supplied by the caller in the example; this lesson does not configure key generation.
 
 ### 10.4. Mapper XML
 
@@ -405,90 +405,90 @@ Id do phía gọi cung cấp trong ví dụ; bài này không cấu hình sinh k
 </mapper>
 ```
 
-Ví dụ khai báo nhiều kiểu để dễ đối chiếu. Không có nghĩa mọi Mapper phải viết đủ `javaType` và `jdbcType` cho từng field thông thường. Với JavaBean cụ thể, nhiều kiểu Java có thể được suy ra từ thuộc tính.
+The example declares multiple types for easy comparison. That does not mean every Mapper must spell out both `javaType` and `jdbcType` for every ordinary field. On a concrete JavaBean, many Java types can be inferred from the property.
 
-`javaType`/`jdbcType` trong resultMap là thông tin ánh xạ, không phải phép CAST trong SQL và không thay đổi schema của cột.
+`javaType`/`jdbcType` in a `resultMap` are mapping metadata, not a SQL CAST and do not change the column's schema.
 
-## 11. Giá trị null và kiểu JDBC khi ghi
+## 11. Null Values and JDBC Types When Writing
 
-Khi một giá trị khác null, đối tượng Java thường cung cấp thêm thông tin kiểu. Với null, driver vẫn có thể cần biết kiểu SQL đang được đặt null.
+When a value is non-null, the Java object generally provides additional type information. With null, the driver may still need to know the SQL type being set to null.
 
-Ví dụ:
+For example:
 
 ```xml
 #{memo,jdbcType=VARCHAR}
 ```
 
-công bố rõ kiểu của tham số nullable. Nếu không có `jdbcType` tại chỗ, cách MyBatis chọn kiểu để gọi JDBC với null còn phụ thuộc cấu hình như `jdbcTypeForNull` và cách driver chấp nhận kiểu đó.
+explicitly declares the type of a nullable parameter. When `jdbcType` is absent locally, how MyBatis chooses a type for calling JDBC with null also depends on settings such as `jdbcTypeForNull` and what types the driver accepts.
 
-Không đổi toàn cục `jdbcTypeForNull` chỉ để sửa một cột mà chưa xem các Mapper khác. Khai báo đúng kiểu nullable tại điểm cần thiết thường làm vấn đề dễ đối chiếu hơn.
+Do not change `jdbcTypeForNull` globally just to fix a single column without checking other Mappers. Declaring the right nullable type where needed usually keeps issues easier to trace.
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-| SQL được tạo | Ý nghĩa |
+| Generated SQL | Meaning |
 | --- | --- |
-| Không có cột đó trong INSERT | DB áp dụng quy tắc cho cột bị bỏ, có thể gồm default |
-| Có cột và giá trị liên kết null | Yêu cầu ghi SQL NULL theo hợp đồng |
-| UPDATE động bỏ phép gán | Giữ giá trị cũ, không phải ghi NULL |
+| Column omitted from INSERT | DB applies the rule for omitted columns, which may include default |
+| Column included and bound value is null | Requests writing SQL NULL per contract |
+| Dynamic UPDATE omits assignment | Keeps existing value, does not write NULL |
 
-TypeHandler không tự chọn một trong ba ý nghĩa này. Cấu trúc statement và mô hình đầu vào quyết định.
+TypeHandler does not choose among these three meanings on its own. Statement structure and the input model decide.
 
-Khai báo kiểu null đúng cũng không vượt qua ràng buộc NOT NULL. Nếu amount bắt buộc nhưng Java truyền null, driver có thể truyền null hợp lệ về mặt kỹ thuật, còn DB vẫn phải từ chối dữ liệu theo schema.
+Declaring the right null type also does not bypass a `NOT NULL` constraint. If `amount` is required yet Java passes null, the driver may transmit null validly at a technical level, while the DB must still reject the data per schema.
 
-## 12. Enum, dữ liệu nhị phân và kiểu đặc thù
+## 12. Enums, Binary Data, and Vendor-Specific Types
 
-### 12.1. Enum cần một hợp đồng lưu ổn định
+### 12.1. Enums need a stable storage contract
 
-MyBatis có các cách xử lý enum, gồm lưu tên enum hoặc thứ tự theo handler được chọn. Một mã nghiệp vụ riêng như `P`, `S`, `C` có thể cần handler riêng thay vì mặc định coi tên Java là hợp đồng DB.
+MyBatis has ways of handling enums, including storing the enum name or ordinal depending on the selected handler. A dedicated business code like `P`, `S`, `C` may need a custom handler rather than defaulting to treating the Java name as the DB contract.
 
-Các quyết định cần rõ:
+Decisions to clarify:
 
-- DB lưu `PAID`, mã `P` hay số thứ tự?
-- Đổi tên hoặc đổi thứ tự enum có tác động dữ liệu cũ thế nào?
-- Mã không nhận diện được sẽ báo lỗi hay có giá trị dự phòng?
-- Null được phép không?
+- Does the DB store `PAID`, code `P`, or an ordinal number?
+- How does renaming or reordering enum constants affect legacy data?
+- Should an unrecognized code raise an error or use a fallback value?
+- Is null allowed?
 
-Không chọn ordinal chỉ vì đó là một số nhỏ dễ lưu; thay đổi thứ tự khai báo có thể làm ý nghĩa dữ liệu cũ thay đổi nếu hợp đồng dựa vào vị trí.
+Do not pick ordinal simply because it is a small number easy to store; changing declaration order can alter the meaning of old data if the contract relies on position.
 
-### 12.2. Nhị phân không phải chuỗi văn bản
+### 12.2. Binary is not text
 
-`byte[]` cần kiểu cột nhị phân hoặc chiến lược encoding có chủ đích. Không tự chuyển sang String bằng charset mặc định để lưu dữ liệu tùy ý.
+`byte[]` needs a binary column type or an intentional encoding strategy. Do not arbitrarily convert to `String` using the default charset to store arbitrary data.
 
-Với dữ liệu lớn, cách dùng BLOB/stream và vòng đời tài nguyên cần được thiết kế. Việc ánh xạ thành một mảng byte có thể làm nạp toàn bộ dữ liệu vào bộ nhớ; đây là một phần của hợp đồng truy vấn, không chỉ tên kiểu.
+For large data, BLOB/stream usage and resource lifecycle must be designed. Mapping to a byte array can load the entire payload into memory; this is part of the query contract, not just the type name.
 
-### 12.3. UUID, JSON, ARRAY và kiểu của nhà cung cấp
+### 12.3. UUID, JSON, ARRAY, and vendor types
 
-Những kiểu này cần đối chiếu riêng giữa mô hình Java, kiểu cột, driver và handler. Một cột JSON không mặc nhiên có nghĩa MyBatis sẽ biến mọi Map Java thành JSON đúng schema; một List cũng không tự thành SQL ARRAY chỉ vì cột nhận dữ liệu tập hợp.
+These types require separate reconciliation across Java model, column type, driver, and handler. A JSON column does not automatically mean MyBatis turns any Java `Map` into schema-compliant JSON; a `List` does not automatically become a SQL `ARRAY` just because the column accepts collection data.
 
-Nếu giá trị JDBC đặc thù đi qua dạng Object hoặc lớp của driver, cần làm rõ cách chuyển đổi trước khi đưa vào mô hình nghiệp vụ.
+If a vendor-specific JDBC value travels as `Object` or a driver-specific class, clarify the conversion before bringing it into the business model.
 
-Không dùng `Object` như một cách bỏ qua việc chọn hợp đồng kiểu. Nó có thể làm lỗi xuất hiện muộn hơn ở lớp gọi khi ép kiểu.
+Do not use `Object` as a way to skip picking a type contract. It can cause errors to surface later in the caller layer when casting.
 
-## 13. Map kết quả và kiểu do driver cung cấp
+## 13. Map Results and Driver-Supplied Types
 
-Khi dùng:
+When using:
 
 ```java
 List<Map<String, Object>> findRows();
 ```
 
-kiểu `Object` không hứa rằng một cột số luôn là `Long`, `Integer` hay `BigDecimal` theo mong muốn của phía gọi. Kiểu trả về còn liên quan metadata, driver và cách ánh xạ của statement.
+type `Object` does not promise that a numeric column will always be `Long`, `Integer`, or `BigDecimal` as the caller expects. The returned type also relates to metadata, the driver, and how the statement maps results.
 
-Ví dụ ép kiểu trực tiếp:
+For instance, direct casting:
 
 ```java
 Long id = (Long) row.get("id");
 ```
 
-cần dựa trên hợp đồng đã được kiểm chứng, không chỉ tên cột trong SQL.
+must rely on a verified contract, not just the column name in SQL.
 
-Một DTO có `Long id` và `BigDecimal amount` giúp công bố kỳ vọng rõ hơn. Nếu dùng Map cho dữ liệu linh hoạt, cần kiểm tra kiểu, khả năng null và quy tắc chuyển đổi ở ranh giới trước khi xử lý nghiệp vụ.
+A DTO with `Long id` and `BigDecimal amount` declares expectations more clearly. If using `Map` for flexible data, check types, nullability, and conversion rules at the boundary before business processing.
 
-## 14. Kiểm thử ghi–đọc lại theo từng nhóm kiểu
+## 14. Write–Read-Back Testing by Type Group
 
-Các đoạn dưới đây là hướng dẫn thực hành, giả định schema, Mapper, driver và framework kiểm thử đã được chuẩn bị.
+The snippets below are practical guidelines, assuming schema, Mapper, driver, and test framework are already prepared.
 
-### 14.1. Một bản ghi có giá trị phân biệt được
+### 14.1. A record with distinguishable values
 
 ```java
 PaymentRecord input = new PaymentRecord();
@@ -515,83 +515,83 @@ assertEquals(Boolean.FALSE, actual.getSettled());
 assertEquals("Thanh toán tiếng Việt", actual.getMemo());
 ```
 
-Id vượt phạm vi Integer làm lộ kiểu số quá hẹp. Thời gian có sáu chữ số phần lẻ phù hợp cột mẫu. Boolean false và chuỗi tiếng Việt kiểm tra những trường hợp mà dữ liệu true/ASCII đơn giản chưa làm rõ.
+An ID exceeding the `Integer` range exposes an overly narrow integer type. A timestamp with six fractional digits matches the sample column. Boolean `false` and a Vietnamese string test cases that simple `true`/ASCII data fails to reveal.
 
-So sánh BigDecimal bằng `compareTo` ở đây xác nhận giá trị số. Nếu scale cũng là yêu cầu của hợp đồng, kiểm tra scale riêng; `equals` của BigDecimal còn xét scale nên không có cùng ý nghĩa với chỉ so sánh giá trị số.
+Comparing `BigDecimal` via `compareTo` here verifies numeric value. If scale is also part of the contract, check scale separately; `BigDecimal.equals` also inspects scale and therefore does not have the same meaning as comparing numeric value alone.
 
-Khi muốn xác nhận thực sự qua bước đọc JDBC, dùng vòng đời session/cache phù hợp, chẳng hạn đọc ở session xác minh sau commit. Không chỉ nhìn lại đối tượng input còn nguyên giá trị trong bộ nhớ.
+To confirm an actual JDBC read step occurred, use an appropriate session/cache lifecycle, such as reading in a verification session after commit, rather than merely looking back at the `input` object still sitting in memory.
 
-### 14.2. Ca nullable
+### 14.2. Nullable case
 
-Tạo một bản ghi khác có `settled = null`, `memo = null`, đọc lại và xác nhận đúng null theo mô hình. Đồng thời có ca settled false để không nhập nhằng null với false.
+Create another record with `settled = null`, `memo = null`, read it back, and verify exact `null` per the model. Also include a `settled = false` case so `null` and `false` are not conflated.
 
-### 14.3. Ma trận giá trị biên
+### 14.3. Boundary value matrix
 
-| Nhóm | Các ca nên chọn theo hợp đồng |
+| Group | Cases to Choose per Contract |
 | --- | --- |
-| Số nguyên | 0, âm nếu được phép, vượt phạm vi int, biên schema |
-| Decimal | 0, phần lẻ hợp lệ, tối đa precision, vượt scale/precision |
-| Chuỗi | Unicode, rỗng nếu hợp lệ, độ dài biên, vượt giới hạn |
-| Boolean | true, false, null nếu được phép |
-| Ngày | Ngày cuối tháng, năm nhuận, chỉ ngày không giờ |
-| Thời gian | Độ chính xác phần lẻ, quy ước zone/offset nếu có |
-| Nhị phân | Rỗng, dữ liệu không phải văn bản, kích thước đại diện |
-| Enum/mã | Mọi mã hợp lệ, mã không nhận diện, null |
-| Kiểu đặc thù | Giá trị được driver hỗ trợ và trường hợp không phù hợp |
+| Integer | 0, negative if allowed, beyond int range, schema boundaries |
+| Decimal | 0, valid fractional part, max precision, exceeding scale/precision |
+| String | Unicode, empty if valid, boundary length, exceeding limit |
+| Boolean | true, false, null if allowed |
+| Date | Month end, leap year, date-only without time |
+| Time | Fractional precision, zone/offset conventions if any |
+| Binary | Empty, non-text bytes, representative size |
+| Enum/code | Every valid code, unrecognized code, null |
+| Vendor-specific types | Driver-supported values and invalid cases |
 
-Mock Mapper không kiểm tra khả năng driver chuyển kiểu hoặc schema giữ dữ liệu. Cần kiểm thử tích hợp với hệ quản trị/driver tương thích với nơi ứng dụng chạy; một cơ sở dữ liệu thay thế có thể có cách nhận và trả kiểu khác.
+Mocking a Mapper does not test the driver's type conversion or the schema's data retention. Integration tests against a DBMS/driver compatible with the deployment environment are required; a substitute database may accept and return types differently.
 
-## 15. Quy trình chẩn đoán lỗi kiểu
+## 15. Type Error Diagnosis Workflow
 
-Khi gặp lỗi ràng buộc hoặc giá trị đọc lại không đúng:
+When encountering constraint errors or unexpected read-back values:
 
-1. Xác định thuộc tính Java, kiểu khai báo và giá trị thực tế, gồm cả null.
-2. Xác định kiểu cột thật, precision/scale, nullable và ràng buộc.
-3. Xem placeholder hoặc resultMap đang khai báo `javaType`, `jdbcType`, `typeHandler` gì.
-4. Xác định handler đã được chọn và driver đang sử dụng.
-5. Kiểm tra biểu thức SQL có CAST, tổng hợp, COALESCE hoặc phép tính làm đổi kiểu kết quả không.
-6. Dùng một ca ghi–đọc lại nhỏ có giá trị làm lộ khác biệt.
-7. Giữ chính sách chuyển đổi ở một nơi có hợp đồng rõ, thay vì thêm các phép ép kiểu rải rác.
+1. Identify the Java property, declared type, and actual value, including null.
+2. Identify the actual column type, precision/scale, nullability, and constraints.
+3. Inspect what `javaType`, `jdbcType`, and `typeHandler` the placeholder or `resultMap` declares.
+4. Identify the selected handler and the driver in use.
+5. Check whether SQL expressions contain `CAST`, aggregates, `COALESCE`, or arithmetic that changes the result type.
+6. Use a small write–read-back case with values that expose the discrepancy.
+7. Keep the conversion policy in one place with a clear contract, rather than scattering ad-hoc casts.
 
-Một số triệu chứng thường gặp:
+Common symptoms:
 
-| Hiện tượng | Điểm cần đối chiếu |
+| Symptom | What to Reconcile |
 | --- | --- |
-| Id nhỏ chạy, id lớn lỗi | Miền Java số nguyên và kiểu DB |
-| Số tiền sai phần lẻ | Nguồn double, scale, rounding, phép tính SQL |
-| Null gây lỗi ở driver | jdbcType tại placeholder, jdbcTypeForNull, schema |
-| Đọc null thành trạng thái mặc định | Primitive, DTO khởi tạo sẵn, cách ánh xạ |
-| Thời gian lệch hoặc mất phần lẻ | Ý nghĩa zone/offset, kiểu cột, driver, precision |
-| Chuỗi bị cắt hoặc mất dấu | Độ dài cột, encoding, cấu hình kết nối |
-| Enum đọc ra sai ý nghĩa | Chiến lược tên/mã/ordinal và dữ liệu cũ |
-| Map có giá trị không ép được kiểu | Kiểu thực driver trả và hợp đồng phía gọi |
+| Small IDs work, large IDs fail | Java integer range and DB type |
+| Monetary amount loses fractional accuracy | `double` source, scale, rounding, SQL arithmetic |
+| Null causes driver error | Placeholder `jdbcType`, `jdbcTypeForNull`, schema |
+| Reading null produces a default state | Primitive, pre-initialized DTO, mapping behavior |
+| Time shifted or fractional part lost | Zone/offset semantics, column type, driver, precision |
+| String truncated or accents lost | Column length, encoding, connection configuration |
+| Enum reads back with wrong meaning | Name/code/ordinal strategy and legacy data |
+| Map contains an uncastable value | Actual type returned by driver and caller contract |
 
-Không sửa một lỗi dữ liệu bằng cách chỉ đổi `jdbcType` cho đến khi exception biến mất. Cần biết giá trị sau chuyển đổi còn đúng miền và đúng ý nghĩa nghiệp vụ hay không.
+Do not fix a data bug by merely changing `jdbcType` until the exception disappears. You must verify whether the converted value still preserves the right range and business meaning.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1: lập bảng hợp đồng kiểu
+### Exercise 1: Build a type contract table
 
-Cho bảng hóa đơn có id BIGINT, tổng tiền DECIMAL(14,2), ngày phát hành DATE, ghi chú nullable và cờ đã gửi. Chọn kiểu Java, nhóm JDBC và giá trị biên cần kiểm thử cho từng cột.
+Given an invoice table with `id` `BIGINT`, total amount `DECIMAL(14,2)`, issue date `DATE`, nullable notes, and a sent flag. Choose Java types, JDBC groups, and boundary values to test for each column.
 
-### Bài tập 2: decimal và dữ liệu nguồn
+### Exercise 2: Decimal and source data
 
-So sánh cách tạo số tiền từ một chuỗi thập phân với việc đi qua double. Thiết kế quy tắc scale/rounding và kiểm thử giá trị có ba chữ số phần lẻ khi cột chỉ lưu hai.
+Compare constructing an amount from a decimal string versus going through `double`. Design a scale/rounding rule and test a value with three fractional digits when the column stores only two.
 
-### Bài tập 3: phân biệt null
+### Exercise 3: Distinguish null
 
-Một cột số lượng có thể null và một cột cờ có thể null. Chọn wrapper/primitive phù hợp, rồi viết các kỳ vọng phân biệt null với 0 và false khi đọc kết quả.
+A nullable quantity column and a nullable flag column. Pick appropriate wrapper/primitive types, then write expectations distinguishing `null` from `0` and `false` on read.
 
-### Bài tập 4: ý nghĩa thời gian
+### Exercise 4: Temporal semantics
 
-Ứng dụng cần lưu ngày sinh, giờ mở cửa và thời điểm thanh toán toàn cầu. Chọn mô hình Java và chiến lược DB cho ba nhu cầu riêng, chỉ ra nơi cần thông tin zone/offset và độ chính xác.
+An application needs to store birth date, opening hours, and global payment timestamp. Choose Java models and DB strategies for the three separate needs, indicating where zone/offset info and precision are needed.
 
-### Bài tập 5: kiểu đặc thù
+### Exercise 5: Special types
 
-Một cột lưu mã trạng thái Y/N hoặc dữ liệu JSON. Hãy mô tả hợp đồng chuyển đổi, null và giá trị không hợp lệ trước khi quyết định dùng TypeHandler có sẵn hay viết handler riêng.
+A column stores status codes `Y/N` or JSON data. Describe the conversion, null, and invalid-value contract before deciding whether to use a built-in TypeHandler or write a custom handler.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Một ánh xạ kiểu đúng cần thống nhất Java, JDBC và schema về miền giá trị, độ chính xác, null và ý nghĩa nghiệp vụ. Tên kiểu tương ứng chỉ là điểm bắt đầu, không thay thế việc kiểm tra các giới hạn và cách driver xử lý dữ liệu.
+A correct type mapping must align Java, JDBC, and the schema on value range, precision, nullability, and business meaning. Matching type names are only a starting point, not a substitute for checking limits and how the driver handles data.
 
-Dùng các handler có sẵn khi hợp đồng phù hợp, khai báo kiểu ở nơi cần làm rõ và chỉ bổ sung chuyển đổi riêng khi có quy tắc cụ thể. Kiểm thử ghi–đọc lại với giá trị biên giúp xác nhận dữ liệu được giữ đúng qua toàn bộ đường đi.
+Use built-in handlers when the contract fits, declare types where clarification is needed, and only add custom conversions when there is a concrete rule. Write–read-back tests with boundary values confirm that data is preserved accurately along the entire path.

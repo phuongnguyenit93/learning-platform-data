@@ -1,127 +1,127 @@
-# TLS, mTLS, keystore, truststore và kiểm tra danh tính máy chủ
+# TLS, mTLS, Keystores, Truststores, and Server Identity Verification
 
-## 1. Mục tiêu bảo mật của một kết nối JMS
+## 1. Security Goals of a JMS Connection
 
-Một Java producer gửi **OrderPaid** tới ActiveMQ Artemis qua mạng. Không có TLS, lưu lượng TCP có thể bị đọc hoặc thay đổi trên đường truyền; nếu client kết nối nhầm broker do DNS/proxy sai, dữ liệu nghiệp vụ có thể bị gửi đến đích không đáng tin. Bật TLS là cần thiết nhưng chưa đủ: client phải **xác thực chứng chỉ máy chủ và tên đích**, còn broker phải áp dụng **quyền JMS destination** đúng cho kết nối đã xác thực.
+A Java producer sends **OrderPaid** to ActiveMQ Artemis over the network. Without TLS, TCP traffic can be read or altered in transit; if the client connects to the wrong broker due to misconfigured DNS or a proxy, business data can be delivered to an untrusted endpoint. Enabling TLS is necessary but insufficient: the client must **verify the server certificate and target name**, and the broker must enforce the right **JMS destination permissions** for the authenticated connection.
 
-Ba câu hỏi độc lập:
+Three independent questions:
 
-1. **Mã hóa và toàn vẹn**: các byte trao đổi giữa Java client và broker có được bảo vệ bằng TLS không?
-2. **Danh tính đầu xa**: client có thực sự đang nói chuyện với broker mang tên trong URL, với chứng chỉ do CA đáng tin cấp không? Khi dùng mTLS, broker có xác thực chứng chỉ client không?
-3. **Quyền nghiệp vụ**: principal đã xác thực có quyền **send** vào queue, **consume** từ queue/topic hoặc tạo address/queue hay không?
+1. **Encryption and integrity**: are bytes exchanged between the Java client and broker protected by TLS?
+2. **Remote identity**: is the client truly talking to the broker named in the URL, presenting a certificate issued by a trusted CA? With mTLS, does the broker also verify the client certificate?
+3. **Business permissions**: does the authenticated principal have permission to **send** to the queue, **consume** from the queue/topic, or create addresses/queues?
 
 ~~~mermaid
 sequenceDiagram
     participant C as Java JMS client
     participant B as ActiveMQ broker
     participant PKI as CA / Trust anchor
-    C->>B: TLS ClientHello (SNI nếu phù hợp)
+    C->>B: TLS ClientHello (SNI if applicable)
     B-->>C: Server certificate + chain
-    C->>PKI: Kiểm tra CA, validity, EKU, SAN/hostname
-    Note over C: Server identity sai: dừng handshake
+    C->>PKI: Verify CA, validity, EKU, SAN/hostname
+    Note over C: Server identity mismatch: abort handshake
     opt mTLS
-        B->>C: Yêu cầu client certificate
-        C-->>B: Client certificate và proof of private key
-        B->>B: Xác minh chain/clientAuth
+        B->>C: Request client certificate
+        C-->>B: Client certificate and proof of private key
+        B->>B: Verify chain/clientAuth
     end
-    C->>B: JMS protocol và thông tin authentication
-    B->>B: Authorization theo address/queue/role
-    B-->>C: Chấp nhận hoặc từ chối thao tác JMS
+    C->>B: JMS protocol and authentication credentials
+    B->>B: Authorization by address/queue/role
+    B-->>C: Allow or deny JMS operation
 ~~~
 
-Bài thuộc chương **Bảo mật** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Trọng tâm là cách triển khai và kiểm chứng **TLS/mTLS trên ActiveMQ Artemis và Classic**, sử dụng đúng **keystore/truststore**, **hostname verification**, và ngăn những cấu hình làm TLS chỉ còn là mã hóa mà không xác minh danh tính.
+This lesson belongs to the **Security** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. It focuses on configuring and verifying **TLS/mTLS on ActiveMQ Artemis and Classic**, properly using **keystores/truststores**, **hostname verification**, and preventing configurations that reduce TLS to encryption without identity verification.
 
-## 2. TLS một chiều và mTLS: ai chứng minh danh tính cho ai?
+## 2. One-Way TLS and mTLS: Who Proves Identity to Whom?
 
-| Cơ chế | Client kiểm tra broker | Broker kiểm tra chứng chỉ client | Có tự cấp quyền gửi/nhận JMS? |
+| Mechanism | Client Verifies Broker | Broker Verifies Client Certificate | Automatically Grants JMS Send/Receive Rights? |
 | --- | --- | --- | --- |
-| TCP không TLS | Không | Không | Không; có thể còn JMS authentication nhưng đường truyền không mã hóa |
-| **TLS một chiều** | Có: chain CA, SAN, validity, EKU | Không yêu cầu client certificate | **Không** |
-| **mTLS** | Có: server certificate và SAN | Có: chain CA và mục đích **clientAuth** | **Không tự động**; cần ánh xạ identity và authorization |
-| TLS qua proxy/LB | Phụ thuộc termination và kiểm tra từng hop | Phụ thuộc proxy/backend | Vẫn phải quản lý quyền broker |
+| TCP without TLS | No | No | No; JMS auth may still exist, but transport is unencrypted |
+| **One-way TLS** | Yes: CA chain, SAN, validity, EKU | Does not require client certificate | **No** |
+| **mTLS** | Yes: server certificate and SAN | Yes: CA chain and **clientAuth** purpose | **Not automatically**; requires identity mapping and authorization |
+| TLS via proxy/LB | Depends on termination and per-hop checks | Depends on proxy/backend | Still must manage broker permissions |
 
-**TLS một chiều**: broker có **private key + certificate chain**; client có **trust anchor** để kiểm tra certificate broker. Client vẫn có thể gửi **username/password** trong JMS authentication, nhưng chỉ qua kênh TLS đã được xác minh.
+**One-way TLS**: the broker holds a **private key + certificate chain**; the client holds **trust anchors** to verify the broker's certificate. The client can still send **username/password** during JMS authentication, but only over a verified TLS channel.
 
-**mTLS**: ngoài những điều trên, client có **private key + client certificate**, còn broker có **truststore** tin CA ký client certificate và bật yêu cầu client authentication. Client chứng minh sở hữu private key trong handshake; private key không được gửi qua TCP.
+**mTLS**: in addition to the above, the client holds a **private key + client certificate**, and the broker holds a **truststore** trusting the CA that signed the client certificate while requiring client authentication. The client proves possession of the private key during the handshake; the private key itself is never sent over TCP.
 
-**Không đồng nhất mTLS với JMS authorization.** Artemis bật **needClientAuth=true** giúp yêu cầu chứng chỉ TLS client, nhưng cách ánh xạ subject DN/cert identity thành user/role phụ thuộc cơ chế authentication/JAAS/security manager của broker. Vẫn yêu cầu JMS username/password cùng mTLS là một lựa chọn hợp lệ khi chính sách yêu cầu hai lớp.
+**Do not equate mTLS with JMS authorization.** Setting **needClientAuth=true** on Artemis requires a client TLS certificate, but how the subject DN/cert identity maps to a user/role depends on the broker's authentication/JAAS/security manager configuration. Still requiring JMS username/password alongside mTLS is a valid option when policy demands two layers.
 
-## 3. Keystore, truststore và private key: tránh đảo vai trò
+## 3. Keystores, Truststores, and Private Keys: Avoid Swapping Roles
 
-**Keystore** chứa private key cùng certificate/chain để một endpoint **chứng minh danh tính của chính nó**. **Truststore** chứa certificate CA hoặc trust anchors dùng để **xác minh đầu xa**, không chứa private key của đầu xa.
+A **keystore** contains a private key and certificate/chain so an endpoint can **prove its own identity**. A **truststore** contains CA certificates or trust anchors used to **verify the remote peer**, never the remote peer's private key.
 
-| Thành phần | TLS một chiều | mTLS |
+| Component | One-Way TLS | mTLS |
 | --- | --- | --- |
-| Broker keystore | Broker private key + server cert + chain | **Giống TLS một chiều** |
-| Broker truststore | Không bắt buộc cho client certificate | CA/trust anchors của **client certificates** |
-| Client keystore | Không cần client certificate | Client private key + client cert + chain |
-| Client truststore | CA/trust anchors của **server certificate** | **Giống TLS một chiều** |
-| JMS username/password | Theo policy authentication của broker | Theo policy auth và certificate mapping |
-| Authorization role | Phải xét riêng | Phải xét riêng |
+| Broker keystore | Broker private key + server cert + chain | **Same as one-way TLS** |
+| Broker truststore | Not required for client certificates | CA/trust anchors for **client certificates** |
+| Client keystore | No client certificate needed | Client private key + client cert + chain |
+| Client truststore | CA/trust anchors for **server certificate** | **Same as one-way TLS** |
+| JMS username/password | Per broker authentication policy | Per auth policy and certificate mapping |
+| Authorization role | Must be evaluated separately | Must be evaluated separately |
 
-Định dạng phổ biến: **PKCS#12 (.p12/.pfx)** và **JKS (.jks)**. PKCS#12 là lựa chọn thuận tiện trong lab Java hiện đại khi ghi rõ **keyStoreType=PKCS12** và **trustStoreType=PKCS12**; đuôi file không thay việc xác minh type thực tế.
+Common formats: **PKCS#12 (.p12/.pfx)** and **JKS (.jks)**. PKCS#12 is a convenient choice in modern Java labs when explicitly setting **keyStoreType=PKCS12** and **trustStoreType=PKCS12**; file extensions do not replace verifying the actual store type.
 
-**Không nên làm những việc sau:**
+**Avoid doing the following:**
 
-- Đặt **CA private key** vào broker/client runtime. CA private key chỉ dùng trong quy trình cấp chứng chỉ bảo mật.
-- Chép private key của broker vào client truststore để “tin broker”.
-- Bật trust-all hoặc tắt hostname verification để khắc phục lỗi kết nối.
-- Commit keystore, password, private key hoặc secret thật lên Git.
-- Dùng một client certificate chung cho mọi service nếu cần truy vết, thu hồi và phân quyền riêng.
+- Placing the **CA private key** into a broker/client runtime. The CA private key belongs strictly inside a secured certificate issuance workflow.
+- Copying the broker's private key into the client truststore to "trust the broker."
+- Enabling trust-all or disabling hostname verification to work around connection errors.
+- Committing keystores, passwords, private keys, or real secrets to Git.
+- Sharing a single client certificate across all services when separate tracking, revocation, and permissions are needed.
 
-### Chuỗi chứng chỉ
+### Certificate Chain
 
 ~~~text
-Root CA (trust anchor trong client truststore)
-   └── Intermediate CA (nếu PKI có trung gian)
+Root CA (trust anchor in client truststore)
+   └── Intermediate CA (if PKI uses intermediates)
         └── Broker leaf certificate
              SAN: DNS broker.example.internal / localhost
              EKU: serverAuth
-             Private key: chỉ broker giữ
+             Private key: held only by broker
 ~~~
 
-Client xác minh chữ ký theo chain về CA đáng tin, thời hạn và các ràng buộc certificate liên quan. Trong PKI có intermediate CA, server thường phải trình bày chain thích hợp; thiếu intermediate thường làm handshake thất bại dù client có root CA.
+The client verifies signatures up the chain to a trusted CA, validity periods, and relevant certificate constraints. In PKIs with an intermediate CA, the server normally must present the appropriate chain; missing intermediates frequently cause handshakes to fail even when the client has the root CA.
 
-## 4. Kiểm tra danh tính máy chủ: CA hợp lệ vẫn có thể sai broker
+## 4. Server Identity Verification: A Valid CA Can Still Be the Wrong Broker
 
-Ví dụ:
+Example:
 
 ~~~text
 JMS URL: tcp://orders-broker.example.internal:61617
-Certificate do CA tin cậy cấp cho:
+Certificate issued by a trusted CA for:
     SAN = DNS:payments-broker.example.internal
 ~~~
 
-Certificate có chữ ký CA hợp lệ nhưng **không đại diện cho orders-broker**. Client phải từ chối nếu hostname verification được thực thi đúng.
+The certificate carries a valid CA signature yet **does not represent orders-broker**. The client must reject it when hostname verification is properly enforced.
 
-Cần kiểm tra:
+Things to check:
 
-1. **Đúng SAN DNS/IP** với hostname/IP trong URL. Không chỉ xem Subject CN.
-2. **Đúng certificate chain** tới trust anchor được phép.
-3. Certificate còn hạn, thuật toán và key usage/EKU phù hợp **serverAuth**.
-4. **DNS alias/load balancer/failover hostname** phải khớp SAN của certificate endpoint thực sự trình bày.
-5. **SNI, DNS resolution và proxy termination** phù hợp khi nhiều endpoint dùng một listener TLS.
+1. **Matching SAN DNS/IP** against the hostname/IP in the URL. Do not check Subject CN alone.
+2. **Valid certificate chain** to an authorized trust anchor.
+3. Unexpired certificate, appropriate algorithms, and key usage/EKU matching **serverAuth**.
+4. **DNS aliases/load balancers/failover hostnames** must match the SAN on the certificate actually presented by the endpoint.
+5. **SNI, DNS resolution, and proxy termination** align when multiple endpoints share a TLS listener.
 
-Với URL **tcp://127.0.0.1:61617**, certificate cần **IP:127.0.0.1** trong SAN để kiểm tra theo IP. Chỉ có **DNS:localhost** không đủ cho kết nối IP literal. Với URL **tcp://localhost:61617**, cần **DNS:localhost**.
+For URL **tcp://127.0.0.1:61617**, the certificate needs **IP:127.0.0.1** in its SAN for IP literal checking. Having only **DNS:localhost** is insufficient for literal IP connections. For URL **tcp://localhost:61617**, **DNS:localhost** is required.
 
-### Trust-all và verifyHost=false là nguy hiểm
+### Trust-All and verifyHost=false Are Dangerous
 
-Chỉ xác nhận certificate được một CA đáng tin cấp **không đủ để biết đang kết nối đúng broker**. Nếu bỏ kiểm tra tên, certificate hợp lệ cấp cho dịch vụ khác trong cùng CA có thể bị dùng để giả mạo endpoint trong một đường tấn công phù hợp.
+Confirming that a certificate was signed by a trusted CA **is not enough to know you are connecting to the right broker**. Without name verification, a valid certificate issued to another service under the same CA could be used to impersonate the endpoint under an appropriate attack path.
 
-- Bật **hostname verification ở client** và kiểm chứng bằng negative test.
-- Không dùng **TrustManager** chấp nhận mọi certificate hoặc **HostnameVerifier** luôn true.
-- Không dùng **verifyHost=false** trong production.
-- Khi gặp **PKIX path building failed**, sửa chain/truststore/CA, không tắt verification.
-- Khi gặp **No subject alternative names matching**, sửa URL DNS/IP hoặc cấp lại certificate đúng SAN.
+- Enable **hostname verification on the client** and prove it with negative tests.
+- Never use a **TrustManager** that accepts every certificate or a **HostnameVerifier** that always returns true.
+- Never use **verifyHost=false** in production.
+- When seeing **PKIX path building failed**, fix the chain/truststore/CA; never disable verification.
+- When seeing **No subject alternative names matching**, fix the DNS/IP URL or reissue the certificate with the right SAN.
 
-Trong Artemis Netty connector, **verifyHost=true** giúp yêu cầu kiểm tra tên broker. Client Classic có cấu hình hostname verification theo transport/phiên bản khác nhau; phải xác minh hành vi thực tế, không mặc định chỉ có **ssl://** là tự kiểm tra SAN đúng trên mọi release.
+In Artemis Netty connectors, **verifyHost=true** enforces broker name verification. Classic clients configure hostname verification differently depending on transport/version; verify actual behavior rather than assuming **ssl://** automatically checks SANs on every release.
 
 
-## 5. Lab PKI: tạo CA, server certificate và client certificate
+## 5. PKI Lab: Creating a CA, Server Certificate, and Client Certificate
 
-Thực hành dùng **PowerShell**, **OpenSSL 1.1.1+/3.x** và **JDK keytool**. Các file chỉ dành cho **lab cục bộ**, không dùng CA này để cấp certificate production.
+Practice uses **PowerShell**, **OpenSSL 1.1.1+/3.x**, and **JDK keytool**. Generated files are strictly for **local labs**; never use this CA to issue production certificates.
 
-### 5.1. Tạo CA cho lab
+### 5.1. Create a Lab CA
 
 ~~~powershell
 New-Item -ItemType Directory -Force ".\tls-lab" | Out-Null
@@ -131,9 +131,9 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out ca.key
 openssl req -x509 -new -sha256 -days 365 -key ca.key -subj "/CN=Messaging Lab CA" -out ca.crt -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
 ~~~
 
-**ca.key là private key quan trọng nhất của lab**. Không copy nó vào broker image hoặc commit repository. CA production cần PKI/HSM và quy trình phát hành, rotation, thu hồi riêng.
+**`ca.key` is the most sensitive private key in the lab**. Never copy it into broker images or commit it to repositories. Production CAs require PKI/HSM infrastructure and dedicated issuance, rotation, and revocation processes.
 
-### 5.2. Certificate broker với SAN và serverAuth
+### 5.2. Broker Certificate with SAN and serverAuth
 
 ~~~powershell
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out broker.key
@@ -149,9 +149,9 @@ subjectAltName=DNS:broker.example.internal,DNS:localhost,IP:127.0.0.1
 openssl x509 -req -in broker.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out broker.crt -days 30 -sha256 -extfile broker.ext
 ~~~
 
-Trong lab, SAN có cả **DNS:localhost** và **IP:127.0.0.1** để thử hai URL. Trong production, SAN chỉ chứa các tên endpoint cần thiết và được quản lý; không thêm SAN rộng vì tiện. Dùng certificate riêng khi các broker cần danh tính độc lập.
+In the lab, the SAN includes both **DNS:localhost** and **IP:127.0.0.1** to test both URLs. In production, SANs should include only managed, required endpoint names; never add broad SANs out of convenience. Use separate certificates when brokers require independent identities.
 
-### 5.3. Client certificate cho mTLS với clientAuth
+### 5.3. Client Certificate for mTLS with clientAuth
 
 ~~~powershell
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out client.key
@@ -167,11 +167,11 @@ subjectAltName=DNS:inventory-worker
 openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out client.crt -days 30 -sha256 -extfile client.ext
 ~~~
 
-Client certificate dùng **clientAuth**, không cần SAN khớp broker. **CN=inventory-worker** chưa tự tạo role JMS; phải có certificate-auth mapping/security manager hoặc kết hợp JMS authentication theo chính sách.
+The client certificate uses **clientAuth** and does not need a SAN matching the broker. **CN=inventory-worker** does not automatically create JMS roles; certificate-auth mapping/security manager configuration or combined JMS authentication is required per policy.
 
-### 5.4. Xuất PKCS#12 và tạo truststores
+### 5.4. Export PKCS#12 and Create Truststores
 
-Password chỉ phục vụ lab; không dùng giá trị ví dụ cho môi trường thật:
+Passwords are for lab use only; never use these example values in real environments:
 
 ~~~powershell
 $env:BROKER_KEYSTORE_PASS = "lab-only-broker-pass"
@@ -185,18 +185,18 @@ keytool -importcert -noprompt -alias lab-ca -file ca.crt -keystore broker-trusts
 keytool -importcert -noprompt -alias lab-ca -file ca.crt -keystore client-truststore.p12 -storetype PKCS12 -storepass "$env:TLS_TRUSTSTORE_PASS"
 ~~~
 
-| File | Nơi dùng | Nội dung |
+| File | Where Used | Contents |
 | --- | --- | --- |
-| **broker-keystore.p12** | Broker TLS acceptor | Broker private key và server certificate chain |
-| **broker-truststore.p12** | Broker khi mTLS | CA chấp nhận client certificate |
-| **client-keystore.p12** | Java client khi mTLS | Client private key và client cert chain |
-| **client-truststore.p12** | Java client cả TLS/mTLS | CA chấp nhận broker certificate |
-| **ca.crt** | Verify/trust distribution | Public CA certificate |
-| **ca.key**, **broker.key**, **client.key** | Nơi cấp certificate có bảo vệ | Private keys; không đưa vào image/Git |
+| **broker-keystore.p12** | Broker TLS acceptor | Broker private key and server certificate chain |
+| **broker-truststore.p12** | Broker when using mTLS | CAs accepted for client certificates |
+| **client-keystore.p12** | Java client when using mTLS | Client private key and client cert chain |
+| **client-truststore.p12** | Java client for both TLS/mTLS | CAs accepted for broker certificates |
+| **ca.crt** | Verification/trust distribution | Public CA certificate |
+| **ca.key**, **broker.key**, **client.key** | Secured issuance location | Private keys; never put in images/Git |
 
-**Trong Docker**, keystore/truststore path ở broker.xml phải tồn tại **bên trong container broker**. Đường dẫn trên máy host không tự biến thành container path. Mount secrets theo quyền tối thiểu; client ở container khác phải được mount truststore/keystore tương ứng riêng. Không đặt CA private key lên broker.
+**In Docker**, keystore/truststore paths in `broker.xml` must exist **inside the broker container**. Host machine paths do not automatically become container paths. Mount secrets with minimal permissions; clients in other containers must mount their own corresponding truststores/keystores. Never place the CA private key on the broker.
 
-### 5.5. Kiểm tra certificate/keystore
+### 5.5. Inspecting Certificates and Keystores
 
 ~~~powershell
 openssl verify -CAfile ca.crt -purpose sslserver -verify_hostname broker.example.internal broker.crt
@@ -210,98 +210,98 @@ keytool -list -v -keystore broker-keystore.p12 -storetype PKCS12 -storepass "$en
 keytool -list -v -keystore client-truststore.p12 -storetype PKCS12 -storepass "$env:TLS_TRUSTSTORE_PASS"
 ~~~
 
-Các lệnh verify phải thành công với cert phù hợp. Xem **Subject Alternative Name, Extended Key Usage, Not Before/Not After, issuer**, và kiểm tra broker-keystore có **PrivateKeyEntry**, truststore có **trustedCertEntry**.
+Verification commands should succeed for matching certs. Inspect **Subject Alternative Name, Extended Key Usage, Not Before/Not After, issuer**, and confirm `broker-keystore` contains a **PrivateKeyEntry** while the truststore contains a **trustedCertEntry**.
 
-Negative test certificate:
+Negative certificate test:
 
 ~~~powershell
 openssl verify -CAfile ca.crt -purpose sslserver -verify_hostname wrong.example.internal broker.crt
 ~~~
 
-Lệnh này phải thất bại vì hostname mismatch. Tuy nhiên, phép verify offline **chưa chứng minh JMS client đang bật hostname verification**; cần negative test kết nối trực tiếp ở mục sau.
+This command must fail due to hostname mismatch. However, offline verification **does not prove the JMS client has hostname verification enabled**; run direct connection negative tests in the following sections.
 
-### 5.6. Trust anchor, chain và thu hồi
+### 5.6. Trust Anchors, Chains, and Revocation
 
-Một truststore chứa CA public certificate giúp xây chain. Nó không tự bảo đảm Java/provider đã bật revocation check **CRL/OCSP**; phải thiết kế và kiểm chứng theo PKI/tầng TLS cụ thể.
+A truststore containing CA public certificates helps build chains. It does not automatically guarantee Java/the provider has **CRL/OCSP** revocation checking enabled; this must be designed and verified per PKI/TLS layer.
 
-Khi certificate client bị lộ:
+When a client certificate is compromised:
 
-- Thu hồi/đổi client certificate và private key theo quy trình PKI.
-- Nếu broker tin cả CA ký nhiều clients, gỡ một user ở authorization mapping có thể cần thiết; xóa toàn CA ảnh hưởng mọi client dùng CA đó.
-- Không chỉ thay JMS password nếu key/certificate vẫn còn quyền truy cập theo mô hình cert-based auth.
-- Theo dõi expiry và rotation trước hạn để tránh outage đồng loạt.
+- Revoke/replace the client certificate and private key per PKI procedures.
+- If the broker trusts a CA that signed multiple clients, removing a specific user in authorization mappings may be necessary; removing the entire CA impacts every client under that CA.
+- Never rotate only the JMS password if the key/certificate still retains access under cert-based auth.
+- Monitor expiry and rotate ahead of time to avoid widespread outages.
 
 
-## 6. Cấu hình TLS một chiều và mTLS ở Artemis broker
+## 6. Configuring One-Way TLS and mTLS on the Artemis Broker
 
-Artemis dùng **Netty acceptor** để lắng nghe các kết nối JMS/Core/AMQP tùy cấu hình. Trong **broker.xml**, tùy chọn **sslEnabled=true** bật TLS trên acceptor; broker cần **keyStorePath**, **keyStorePassword** và đúng **keyStoreType**.
+Artemis uses **Netty acceptors** to listen for JMS/Core/AMQP connections per configuration. In **`broker.xml`**, **`sslEnabled=true`** enables TLS on an acceptor; the broker needs **`keyStorePath`**, **`keyStorePassword`**, and the right **`keyStoreType`**.
 
-### 6.1. Acceptor TLS một chiều
+### 6.1. One-Way TLS Acceptor
 
-Đoạn sau nằm bên trong phần **acceptors** của broker.xml hiện có, không phải toàn bộ file:
+The snippet below sits inside the **`acceptors`** section of an existing `broker.xml`, not as a full file:
 
 ~~~xml
 <acceptor name="secure-oneway">tcp://0.0.0.0:61617?sslEnabled=true;keyStorePath=/run/secrets/mq/broker-keystore.p12;keyStorePassword=lab-only-broker-pass;keyStoreType=PKCS12</acceptor>
 ~~~
 
-Đây là **giá trị mật khẩu lab được viết trực tiếp để minh họa**, tuyệt đối không làm vậy ở production. Dùng secret injection/credential store, quyền OS và cơ chế cấu hình hỗ trợ của release thực tế. Nếu nhận chứng chỉ từ PKI production, path trong ví dụ phải được thay bằng file certificate đúng của broker.
+This uses **inline lab password values solely for illustration**; never do this in production. Use secret injection/credential stores, OS permissions, and supported mechanisms for your actual release. When receiving certificates from production PKI, replace the example paths with the broker's actual certificate files.
 
-Ý nghĩa:
+Meaning:
 
-- **0.0.0.0** là địa chỉ bind server, **không phải tên mà client dùng để xác minh danh tính**.
-- **61617** là cổng TLS của lab; dùng cổng tùy quy hoạch, firewall và container port mapping.
-- **sslEnabled=true** yêu cầu handshake TLS thay vì protocol JMS plaintext.
-- **keyStorePath** trỏ tới file PKCS#12 **có private key** của broker.
-- **keyStoreType=PKCS12** khai báo type; password phải mở được store/key theo cấu hình.
-- Không cấu hình **needClientAuth=true** trong acceptor này, nên nó **không bắt buộc** client certificate.
+- **0.0.0.0** is the server bind address, **not the name the client uses to verify identity**.
+- **61617** is the lab TLS port; choose ports per network plan, firewalls, and container port mappings.
+- **sslEnabled=true** requires a TLS handshake instead of plaintext JMS protocol.
+- **keyStorePath** points to the PKCS#12 file **holding the broker's private key**.
+- **keyStoreType=PKCS12** specifies the store type; the password must unlock the store/key as configured.
+- **needClientAuth=true** is omitted on this acceptor, so it **does not require** client certificates.
 
-**TLS ở đây không thay thế JMS authentication**. Broker vẫn phải xác thực user và thực thi permission gửi/nhận theo security manager/JAAS/các role của hệ thống.
+**TLS here does not replace JMS authentication.** The broker still authenticates users and enforces send/receive permissions via its security manager/JAAS/roles.
 
-### 6.2. Acceptor mTLS
+### 6.2. mTLS Acceptor
 
-Bật yêu cầu client certificate và truststore ở broker:
+Enable client certificate requirement and a broker truststore:
 
 ~~~xml
 <acceptor name="secure-mtls">tcp://0.0.0.0:61618?sslEnabled=true;keyStorePath=/run/secrets/mq/broker-keystore.p12;keyStorePassword=lab-only-broker-pass;keyStoreType=PKCS12;trustStorePath=/run/secrets/mq/broker-truststore.p12;trustStorePassword=lab-only-trust-pass;trustStoreType=PKCS12;needClientAuth=true</acceptor>
 ~~~
 
-**needClientAuth=true** yêu cầu client gửi certificate hợp lệ được broker trust. Nếu client không có cert hoặc không chứng minh được chain, kết nối TLS phải thất bại; **wantClientAuth=true** chỉ yêu cầu nếu có nhưng không bảo đảm bắt buộc nên không thay cho cấu hình mTLS bắt buộc.
+**needClientAuth=true** requires clients to present a valid certificate trusted by the broker. If a client lacks a cert or fails chain proof, the TLS connection must fail; **wantClientAuth=true** only requests a cert if available without enforcing it, so it cannot substitute for mandatory mTLS.
 
-Với certificate client có **clientAuth**, broker truststore tin CA ký client cert và xác minh chain theo TLS stack. **Tên CN/SAN của client không tự động trở thành quyền send/consume**. Để certificate xác định principal trong Artemis cần cấu hình authentication/certificate DN mapping cụ thể trong security subsystem; với lab này vẫn dùng JMS user/password để có một lớp authentication rõ ràng bên trên mTLS.
+For client certificates with **clientAuth**, the broker truststore trusts the issuing CA and verifies the chain via the TLS stack. **The client's CN/SAN does not automatically turn into send/consume rights.** To derive the principal from the certificate in Artemis, explicit certificate DN/authentication mapping must be configured in the security subsystem; in this lab, JMS user/password is kept on top of mTLS as an explicit authentication layer.
 
-### 6.3. Tránh cấu hình TLS “nửa chừng”
+### 6.3. Avoiding "Half-Baked" TLS Configurations
 
-| Sai sót | Hệ quả | Sửa thế nào |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đặt **sslEnabled=true**, không có broker private key | Handshake không tạo được server identity | Broker keystore chứa PrivateKeyEntry và chain |
-| Truststore client chứa CA sai | Client không tin server | Import đúng issuing CA/trust anchor |
-| Bật needClientAuth nhưng không cấu hình truststore broker | Không xác minh được client theo policy hoặc dùng default trust ngoài ý muốn | Truststore broker cụ thể chứa CA client được phép |
-| Dùng wantClientAuth thay vì needClientAuth | Client không cert vẫn có thể nối | Dùng needClientAuth=true nếu bắt buộc |
-| Expose cả cổng TLS và plaintext cho toàn mạng | Ứng dụng có thể đi đường không TLS | Giới hạn plaintext vào môi trường/đường quản trị được phép, ưu tiên TLS cho mọi truy cập mạng |
-| Đặt private key trong container image | Mất bí mật khóa, khó rotation | Mount secrets chỉ đọc, bảo vệ OS permissions |
-| Cho mọi cert do CA ký vào cùng role admin | Một client cert bị lộ có quá nhiều quyền | Principal mapping và least-privilege JMS authorization |
+| Setting only **sslEnabled=true** without a broker private key | Handshake cannot establish server identity | Broker keystore must contain a PrivateKeyEntry and chain |
+| Client truststore holds the wrong CA | Client does not trust the server | Import the correct issuing CA/trust anchor |
+| Enabling needClientAuth without configuring a broker truststore | Cannot verify clients per policy or falls back to unwanted defaults | Dedicated broker truststore containing allowed client CAs |
+| Using wantClientAuth instead of needClientAuth | Clients without certs can still connect | Use needClientAuth=true when mandatory |
+| Exposing both TLS and plaintext ports across the network | Apps may fall back to unencrypted paths | Restrict plaintext to authorized environments/admin paths; prefer TLS across networks |
+| Baking private keys into container images | Key leakage, hard rotation | Mount secrets read-only, protect OS permissions |
+| Mapping all CA-signed certs to the same admin role | One compromised client cert gets excessive power | Principal mapping and least-privilege JMS authorization |
 
-Một TLS listener có thể cấu hình thêm **TLS protocols/cipher suites** theo phiên bản Artemis/JDK. Ưu tiên **TLS 1.2/1.3** và bộ mã hiện đại theo chuẩn tổ chức; không sao chép cứng một cipher list từ máy khác vì JDK/provider có tập cipher khác và có thể làm tất cả handshake thất bại. Không mở **TLS 1.0/1.1** để chữa lỗi client quá cũ; nâng client.
+A TLS listener can also configure **TLS protocols/cipher suites** depending on Artemis/JDK version. Prefer **TLS 1.2/1.3** and modern suites per organizational standards; never hardcode a cipher list copied from another machine, because JDKs/providers differ and can break all handshakes. Never re-enable **TLS 1.0/1.1** to fix an outdated client; upgrade the client.
 
-### 6.4. Đường đi qua load balancer hoặc proxy
+### 6.4. Traffic Through a Load Balancer or Proxy
 
 ~~~text
-Client ──TLS──> Proxy/LB ──TCP hoặc TLS──> Artemis broker
+Client ──TLS──> Proxy/LB ──TCP or TLS──> Artemis broker
 ~~~
 
-Nếu proxy **terminate TLS**, nó là endpoint trình bày certificate mà client kiểm tra. Giữa proxy và broker phải có policy rõ: mạng tin cậy riêng hay TLS riêng (nên mã hóa và xác minh danh tính từng hop với dữ liệu nhạy cảm). **mTLS ở client–proxy không tự trở thành mTLS ở proxy–broker**. Nếu cần broker biết identity client, phải có thiết kế delegation/certificate forwarding đáng tin cậy, không tin bừa một header do client gửi.
+If a proxy **terminates TLS**, it is the endpoint presenting the certificate verified by the client. Between proxy and broker, maintain an explicit policy: isolated trusted network or another TLS hop (encrypt and verify identity per hop for sensitive data). **mTLS on client–proxy does not automatically become mTLS on proxy–broker.** If the broker must know the client's identity, use a trusted delegation/certificate-forwarding design—never blindly trust a client-supplied header.
 
-Với nhiều broker sau LB, certificate của **mọi endpoint mà client có thể kết nối trực tiếp khi failover** phải hợp lệ cho hostname dùng trong URI tương ứng. Nếu URL dùng DNS alias LB, endpoint được TLS kiểm tra phải trình bày certificate có SAN hợp lệ cho alias đó.
+With multiple brokers behind an LB, certificates on **every endpoint a client might connect to directly during failover** must be valid for the hostname used in the corresponding URI. If the URL uses an LB DNS alias, the TLS-terminating endpoint must present a certificate with a valid SAN for that alias.
 
-## 7. Java/JMS Artemis: bật verifyHost và truststore trước khi kết nối
+## 7. Java/JMS Artemis: Enabling verifyHost and Truststore Before Connecting
 
-Ví dụ dùng **JDK 17+**, **Jakarta Messaging**, dependency **org.apache.activemq:artemis-jakarta-client** tương thích broker. Thực hành trên cổng **61617 cho TLS một chiều** hoặc **61618 cho mTLS**. Client cần:
+Example uses **JDK 17+**, **Jakarta Messaging**, and **org.apache.activemq:artemis-jakarta-client** compatible with the broker. Practice on port **61617 for one-way TLS** or **61618 for mTLS**. The client needs:
 
-- **TLS một chiều**: client truststore để tin CA broker, **verifyHost=true**.
-- **mTLS**: thêm client keystore và private key; broker cũng cần needClientAuth=true + broker truststore.
-- **JMS authentication**: user/password nếu broker yêu cầu. Certificate validation không tự xác nhận quyền gửi JMS.
+- **One-way TLS**: client truststore trusting the broker CA, **verifyHost=true**.
+- **mTLS**: add client keystore and private key; broker also needs `needClientAuth=true` + broker truststore.
+- **JMS authentication**: user/password if required by the broker. Certificate validation does not implicitly confirm JMS send permissions.
 
-### 7.1. Maven tối giản
+### 7.1. Minimal Maven
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -340,13 +340,13 @@ Ví dụ dùng **JDK 17+**, **Jakarta Messaging**, dependency **org.apache.activ
 </project>
 ~~~
 
-Bản client dùng để minh họa API; khi đưa vào hệ thống cần chọn một bản Artemis/JDK có tương thích và hỗ trợ bảo mật. Đừng gắn client **javax.jms** của ActiveMQ Classic 5.x vào project đang import **jakarta.jms**.
+The client version illustrates the API; in production systems, select a compatible and security-supported Artemis/JDK release. Never mix ActiveMQ Classic 5.x **`javax.jms`** clients into a project importing **`jakarta.jms`**.
 
-### 7.2. Cấu hình JSSE default SSLContext an toàn
+### 7.2. Configuring the Default JSSE SSLContext Safely
 
-Để tránh nhúng **truststorePassword/keyStorePassword** trực tiếp vào URI được log, ví dụ này đặt JVM JSSE properties **trước khi TLS context được khởi tạo**, rồi chọn **useDefaultSslContext=true** trên Artemis connector. Tên host/cổng được lấy từ **BROKER_HOST/BROKER_PORT**; mTLS bật qua **TLS_MODE=mtls**.
+To avoid embedding **truststorePassword/keyStorePassword** directly in a loggable URI, this example sets JVM JSSE properties **before the TLS context is initialized**, then sets **useDefaultSslContext=true** on the Artemis connector. Host/port come from **BROKER_HOST/BROKER_PORT**; mTLS is enabled via **TLS_MODE=mtls**.
 
-Tạo **src/main/java/SecureJmsProbe.java**:
+Create **src/main/java/SecureJmsProbe.java**:
 
 ~~~java
 import jakarta.jms.JMSContext;
@@ -371,7 +371,7 @@ public final class SecureJmsProbe {
                     "TLS_MODE must be tls or mtls");
         }
 
-        // Set trước khi JSSE default SSLContext được init.
+        // Set before JSSE default SSLContext is initialized.
         System.setProperty("javax.net.ssl.trustStore",
                 required("TLS_TRUSTSTORE"));
         System.setProperty("javax.net.ssl.trustStorePassword",
@@ -386,7 +386,7 @@ public final class SecureJmsProbe {
             System.setProperty("javax.net.ssl.keyStoreType", "PKCS12");
         }
 
-        // Semicolon-separated Netty connector parameters của Artemis.
+        // Semicolon-separated Artemis Netty connector parameters.
         String url = "tcp://" + host + ":" + port
                 + "?sslEnabled=true"
                 + ";verifyHost=true"
@@ -419,21 +419,21 @@ public final class SecureJmsProbe {
 }
 ~~~
 
-**Ý nghĩa các tham số:**
+**Parameter meanings:**
 
-- **sslEnabled=true** yêu cầu Artemis client bắt tay TLS trên kết nối.
-- **verifyHost=true** yêu cầu kiểm tra hostname/IP server theo endpoint đã cấu hình.
-- **useDefaultSslContext=true** cho phép Netty connector dùng **SSLContext.getDefault()**, trong đó JSSE properties vừa được thiết lập cung cấp truststore và, khi mTLS, client keystore.
-- **TLS_MODE=tls** không thiết lập client keystore. Broker acceptor TLS một chiều phải **không yêu cầu client certificate**.
-- **TLS_MODE=mtls** cấu hình cả client keystore. Broker acceptor mTLS phải bật **needClientAuth=true** và trust CA client.
+- **sslEnabled=true** requires the Artemis client to perform a TLS handshake.
+- **verifyHost=true** enforces server hostname/IP verification against the configured endpoint.
+- **useDefaultSslContext=true** lets the Netty connector use **`SSLContext.getDefault()`**, where the JSSE properties set above supply the truststore and, for mTLS, the client keystore.
+- **TLS_MODE=tls** does not set a client keystore. The one-way TLS broker acceptor must **not require a client certificate**.
+- **TLS_MODE=mtls** configures the client keystore as well. The mTLS broker acceptor must enable **needClientAuth=true** and trust the client CA.
 
-**Lưu ý quan trọng:** JSSE default context có thể được cache ngay từ lần sử dụng đầu tiên trong JVM. Ví dụ là một **CLI process riêng** và đặt system properties trước khi xây factory; trong Spring Boot hoặc JVM sống lâu, nên thiết lập từ startup/secret configuration trước khi SSLContext được dùng, hoặc tạo SSLContext riêng theo API client phù hợp. **Không thay JSSE system properties giữa chừng trong JVM có nhiều JMS consumers rồi mong mọi connection cập nhật tự động.**
+**Important note:** The JSSE default context may be cached on first use in a JVM. This example is a **separate CLI process** setting system properties before constructing the factory; in Spring Boot or long-lived JVMs, set them during startup/secret configuration before any `SSLContext` is used, or construct a dedicated `SSLContext` via appropriate client APIs. **Never mutate JSSE system properties mid-flight in a JVM running multiple JMS consumers expecting existing/new connections to update automatically.**
 
-Bài demo dùng JMS username/password để tách **TLS identity** khỏi **JMS principal**. Nếu broker đã được cấu hình certificate-only authentication thật sự, logic tạo context và mapping phải được điều chỉnh tương ứng; không tự suy certificate là đủ quyền khi security manager vẫn đang yêu cầu credentials.
+This demo uses JMS username/password to separate **TLS identity** from **JMS principal**. If a broker is configured for true certificate-only authentication, adjust context creation and mappings accordingly; never assume a certificate suffices when the security manager still expects credentials.
 
-### 7.3. Chạy thử TLS một chiều
+### 7.3. Testing One-Way TLS
 
-Sau khi broker acceptor **61617** đang hoạt động, copy/trỏ client-truststore.p12 đến vị trí Java process đọc được. Trên PowerShell trong Maven project:
+With broker acceptor **61617** running, copy/point `client-truststore.p12` to a path readable by the Java process. In PowerShell inside the Maven project:
 
 ~~~powershell
 $env:BROKER_HOST = "localhost"
@@ -447,13 +447,13 @@ $env:TLS_TRUSTSTORE_PASS = "lab-only-trust-pass"
 mvn -q compile exec:java "-Dexec.mainClass=SecureJmsProbe"
 ~~~
 
-Đây là đường dẫn file **ví dụ**: nếu theo mục 5 tạo trong thư mục **tls-lab**, hãy dùng **đường dẫn tuyệt đối thực tế** tới file đó. Không cần client-keystore ở chế độ TLS một chiều.
+These are **example** file paths: if you generated files under **tls-lab** per Section 5, use the **actual absolute path** to that file. No client keystore is needed in one-way TLS mode.
 
-Kỳ vọng: TLS handshake thành công vì **SAN có DNS:localhost** và client trust CA; sau đó **JMS send** chỉ thành công nếu user có quyền send vào queue **lab.secure.orders** và queue đã tồn tại hoặc broker cho phép tạo. Một lỗi authorization sau TLS **không có nghĩa TLS handshake thất bại**.
+Expected outcome: the TLS handshake succeeds because **SAN contains DNS:localhost** and the client trusts the CA; then **JMS send** succeeds only if the user has send permission on `lab.secure.orders` and the queue exists or the broker allows creation. An authorization error after TLS **does not mean the TLS handshake failed**.
 
-### 7.4. Chạy mTLS
+### 7.4. Testing mTLS
 
-Đổi sang cổng acceptor mTLS **61618**, thêm client-keystore và password:
+Switch to mTLS acceptor port **61618** and add client keystore and password:
 
 ~~~powershell
 $env:BROKER_PORT = "61618"
@@ -464,11 +464,11 @@ $env:TLS_KEYSTORE_PASS = "lab-only-client-pass"
 mvn -q compile exec:java "-Dexec.mainClass=SecureJmsProbe"
 ~~~
 
-Nếu broker cần client cert và trust đúng CA, kết nối mTLS có thể thành công. Tuy nhiên **broker JMS authorization vẫn phải cấp đúng quyền** cho principal. Khi thử client mTLS thiếu keystore, phải khởi tạo **một tiến trình Java mới** (không giữ SSLContext cũ) để chắc chắn test đúng việc thiếu certificate.
+If the broker requires a client cert and trusts the right CA, mTLS can succeed. Still, **broker JMS authorization must grant the right permissions** to the principal. When testing an mTLS client missing its keystore, launch **a fresh Java process** (without retaining an old SSLContext) to ensure missing-certificate handling is genuinely tested.
 
-### 7.5. Spring Boot JMS dùng cùng nguyên tắc
+### 7.5. Spring Boot JMS Follows the Same Principles
 
-Spring Boot với Artemis có thể đặt broker URL TLS trong cấu hình ứng dụng:
+Spring Boot with Artemis can configure the TLS broker URL in application config:
 
 ~~~yaml
 spring:
@@ -477,18 +477,18 @@ spring:
     broker-url: "tcp://localhost:61617?sslEnabled=true;verifyHost=true;useDefaultSslContext=true"
 ~~~
 
-Ví dụ chỉ mô tả phần URL; user/password dùng environment hoặc secret theo quy ước Spring Boot. Nếu chạy trong container, **localhost** sẽ là container đó chứ không phải broker khác. Hostname thực tế phải khớp SAN của endpoint.
+This example only shows the URL portion; user/password come from environment variables or secrets per Spring Boot conventions. When running in a container, **localhost** refers to that container itself, not a separate broker. The actual hostname must match the endpoint's SAN.
 
-Với Spring JMS **@JmsListener**, connection factory được Spring quản lý, nhưng TLS verification vẫn thuộc **JMS provider/JSSE**. **@JmsListener không tự bật mTLS**, và trạng thái container **isRunning()** không chứng minh TLS handshake đã thành công; cần kiểm tra log handshake và consumer count tại broker.
+With Spring JMS **`@JmsListener`**, Spring manages the connection factory, yet TLS verification still belongs to the **JMS provider/JSSE**. **`@JmsListener` does not automatically enable mTLS**, and container **`isRunning()`** status does not prove TLS handshakes succeeded; verify handshake logs and broker consumer counts.
 
 
-## 8. ActiveMQ Classic: SSL Transport khác Netty TLS của Artemis
+## 8. ActiveMQ Classic: SSL Transport Differs from Artemis Netty TLS
 
-ActiveMQ Classic 5.x sử dụng **SSL Transport** với URL thường có dạng **ssl://**, trong khi Artemis ở ví dụ dùng **tcp://** cộng Netty option **sslEnabled=true**. Không hoán đổi hai URI hoặc thuộc tính SSL của hai broker.
+ActiveMQ Classic 5.x uses **SSL Transport** with URLs typically prefixed **`ssl://`**, whereas the Artemis example uses **`tcp://`** plus Netty option **`sslEnabled=true`**. Never swap the two URI formats or SSL attributes between brokers.
 
-### 8.1. Broker Classic: sslContext và SSL connector
+### 8.1. Classic Broker: sslContext and SSL Connector
 
-Các đoạn sau đặt **trong broker element của activemq.xml hiện hữu**, không phải file cấu hình hoàn chỉnh. Classic thường dùng Spring/XBean SSL context:
+The snippets below go **inside the `<broker>` element of an existing `activemq.xml`**, not as a standalone config file. Classic typically uses a Spring/XBean SSL context:
 
 ~~~xml
 <sslContext>
@@ -502,20 +502,20 @@ Các đoạn sau đặt **trong broker element của activemq.xml hiện hữu**
 </sslContext>
 ~~~
 
-Định nghĩa connector trong **transportConnectors**:
+Define the connector inside **`transportConnectors`**:
 
 ~~~xml
 <transportConnector name="ssl-mtls"
     uri="ssl://0.0.0.0:61619?needClientAuth=true"/>
 ~~~
 
-**Giá trị mật khẩu chỉ dành cho lab.** Đường dẫn kiểu **file:** và cú pháp **sslContext** thuộc cấu hình Classic/XBean, không giống **keyStorePath** trong Artemis Netty URI. Chọn đúng phiên bản schema/Classic; nếu broker cũ không hỗ trợ store type hoặc thuật toán PKCS#12 tạo ra, cần nâng phiên bản hoặc tạo store tương thích, không tắt TLS verification.
+**Password values are for lab use only.** Paths prefixed with **`file:`** and **`sslContext`** syntax belong to Classic/XBean configuration, unlike **`keyStorePath`** in Artemis Netty URIs. Choose compatible schema/Classic versions; if an older broker cannot read the generated store type or PKCS#12 algorithm, upgrade or generate a compatible store rather than disabling TLS verification.
 
-Với TLS một chiều, dùng connector SSL không bắt buộc client certificate. Với mTLS, **needClientAuth=true** yêu cầu cert client mà server trust; **wantClientAuth** không thay thế được chính sách bắt buộc.
+For one-way TLS, use an SSL connector without requiring client certificates. For mTLS, **`needClientAuth=true`** requires a client certificate trusted by the server; **`wantClientAuth`** cannot substitute for mandatory enforcement.
 
-### 8.2. Client Classic với javax.jms
+### 8.2. Classic Client with javax.jms
 
-Ví dụ đoạn method trong một project Classic 5.x dùng **ActiveMQSslConnectionFactory** và **javax.jms**; code dùng **try/finally** để tương thích JMS API cũ:
+Example method snippet in a Classic 5.x project using **`ActiveMQSslConnectionFactory`** and **`javax.jms`**; uses **`try/finally`** for compatibility with the older JMS API:
 
 ~~~java
 import javax.jms.Connection;
@@ -535,7 +535,7 @@ public void sendClassicTls(
     factory.setTrustStore(trustStore);
     factory.setTrustStorePassword(trustStorePass);
 
-    // Bỏ qua client keystore nếu server chỉ yêu cầu TLS một chiều.
+    // Skip client keystore if server only requires one-way TLS.
     if (keyStore != null) {
         factory.setKeyStore(keyStore);
         factory.setKeyStorePassword(keyStorePass);
@@ -565,53 +565,53 @@ public void sendClassicTls(
 }
 ~~~
 
-Keystore type, JSSE defaults và endpoint verification cần được xác minh **trên đúng Classic client/JDK release**. Đoạn trên minh họa cấu hình truststore/keyStore, **không tự chứng minh hostname verification đã bật**.
+Keystore types, JSSE defaults, and endpoint verification must be verified **on your exact Classic client/JDK release**. The snippet above demonstrates truststore/keyStore setup and **does not prove hostname verification is enabled**.
 
-### 8.3. Hostname verification của Classic là tiêu chí bắt buộc
+### 8.3. Classic Hostname Verification Is Mandatory
 
-Không suy từ URI **ssl://** rằng client Classic đã so khớp SAN ở mọi phiên bản:
+Never assume from an **`ssl://`** URI that a Classic client checks SANs in every version:
 
-1. Kiểm tra tùy chọn **hostname verification/endpoint identification** của transport đúng bản đang dùng.
-2. Bật cơ chế đó qua cấu hình được client hỗ trợ.
-3. Tạo negative test với hostname **không có trong SAN** nhưng vẫn resolve tới đúng IP broker.
-4. Xác minh JMS client **từ chối** kết nối do sai danh tính.
-5. Nếu bản client không thể kiểm tra hostname đáng tin cậy, nâng client/transport hoặc dùng tầng TLS có endpoint verification được kiểm chứng; không chấp nhận bỏ qua SAN trong production.
+1. Check the **hostname verification/endpoint identification** option for the transport in your exact release.
+2. Enable that mechanism via client-supported configuration.
+3. Run a negative test with a hostname **absent from the SAN** that still resolves to the broker's IP.
+4. Confirm the JMS client **rejects** the connection due to identity mismatch.
+5. If your client version cannot reliably verify hostnames, upgrade the client/transport or use a TLS layer with verified endpoint verification; never accept bypassing SAN checks in production.
 
-SSL context của **broker** chứng minh broker có private key và certificate. **Chỉ client** có thông tin hostname mà nó định kết nối, nên broker không thể thay client thực hiện phép so khớp server hostname.
+The **broker's** SSL context proves the broker holds its private key and certificate. **Only the client** knows which hostname it intended to reach, so the broker cannot verify server hostnames on the client's behalf.
 
-## 9. Phép thử thực tế: TLS handshake khác quyền JMS
+## 9. Practical Tests: TLS Handshake Differs from JMS Permissions
 
-OpenSSL giúp xác minh một số tính chất handshake; sau đó phải kiểm tra bằng **chính JMS client**. Trên broker Artemis một chiều cổng 61617:
+OpenSSL helps verify several handshake properties; afterward, verify with the **JMS client itself**. On the one-way Artemis broker port 61617:
 
 ~~~powershell
 "" | openssl s_client -connect 127.0.0.1:61617 -servername localhost -CAfile ca.crt -verify_hostname localhost -verify_return_error -brief
 "" | openssl s_client -connect 127.0.0.1:61617 -CAfile ca.crt -verify_ip 127.0.0.1 -verify_return_error -brief
 ~~~
 
-Trên acceptor mTLS cổng 61618:
+On mTLS acceptor port 61618:
 
 ~~~powershell
 "" | openssl s_client -connect 127.0.0.1:61618 -servername localhost -cert client.crt -key client.key -CAfile ca.crt -verify_hostname localhost -verify_return_error -brief
 ~~~
 
-Các phép thử này chỉ kiểm tra TLS, **không phải JMS authentication hoặc authorization**. Vì OpenSSL s_client không nói giao thức JMS, server có thể đóng kết nối sau handshake; hãy xem kết quả TLS verification và broker log. Với một số TLS phiên bản, lỗi thiếu client cert có thể xuất hiện muộn trong luồng trao đổi; kiểm tra thêm bằng JMS client ở mục 7.
+These tests only verify TLS, **not JMS authentication or authorization**. Because OpenSSL `s_client` does not speak the JMS protocol, the server may close the connection after the handshake; examine TLS verification output and broker logs. In some TLS versions, missing-client-cert errors appear later in the exchange; verify additionally with the JMS client from Section 7.
 
-### Ma trận test cần chạy
+### Test Matrix to Execute
 
-| Test | Cách gây lỗi có kiểm soát | Kết quả bắt buộc |
+| Test | Controlled Failure Injection | Required Outcome |
 | --- | --- | --- |
-| CA tin cậy, SAN đúng | Client dùng đúng truststore/hostname | TLS handshake thành công |
-| CA không tin cậy | Truststore không có CA ký broker | Lỗi PKIX/unknown CA, không gửi JMS |
-| **SAN sai** | URL host khác SAN, nhưng DNS vẫn trỏ tới IP broker | **Client từ chối do hostname mismatch** |
-| Broker cert hết hạn | Dùng leaf đã hết validity trong lab | TLS từ chối theo validation |
-| Không có client cert tới mTLS port | TLS_MODE=tls vào 61618 | Kết nối phải thất bại |
-| Client cert do CA khác ký | Broker không trust CA đó | Handshake client-auth thất bại |
-| Client cert chỉ có serverAuth | Sai EKU đối với clientAuth | Bị từ chối theo validation policy |
-| TLS mTLS đúng, user không được send | JMS role không cho destination | TLS thành công nhưng JMS send bị từ chối |
-| TLS đúng, password JMS sai | Broker auth từ chối user | Lỗi authentication **sau TLS** |
-| Client plaintext vào TLS port | Không bật SSL ở client | Handshake/protocol thất bại |
+| Trusted CA, matching SAN | Client uses right truststore/hostname | TLS handshake succeeds |
+| Untrusted CA | Truststore lacks broker's issuing CA | PKIX/unknown CA error, no JMS send |
+| **Wrong SAN** | URL host differs from SAN, yet DNS still points to broker IP | **Client rejects due to hostname mismatch** |
+| Expired broker cert | Use expired leaf cert in lab | TLS rejects per validation |
+| No client cert to mTLS port | `TLS_MODE=tls` to 61618 | Connection must fail |
+| Client cert signed by other CA | Broker does not trust that CA | Client-auth handshake fails |
+| Client cert has serverAuth only | Wrong EKU for clientAuth | Rejected per validation policy |
+| Valid mTLS, user cannot send | JMS role denies destination | TLS succeeds, but JMS send is denied |
+| Valid TLS, wrong JMS password | Broker auth rejects user | Authentication error **after TLS** |
+| Plaintext client to TLS port | SSL disabled on client | Handshake/protocol failure |
 
-**Cách test SAN sai cho có giá trị:** trong lab, tạo DNS/hosts mapping **wrong.example.internal → 127.0.0.1**, sau đó dùng **BROKER_HOST=wrong.example.internal** với Java **SecureJmsProbe**. DNS phải resolve và TCP phải tới đúng broker; nếu DNS không resolve thì chưa kiểm chứng được hostname verification.
+**How to run a meaningful wrong-SAN test:** in the lab, create a DNS/hosts mapping **wrong.example.internal -> 127.0.0.1**, then run Java **`SecureJmsProbe`** with **BROKER_HOST=wrong.example.internal**. DNS must resolve and TCP must reach the broker; if DNS fails to resolve, hostname verification was never tested.
 
 ~~~powershell
 $env:BROKER_HOST = "wrong.example.internal"
@@ -620,175 +620,175 @@ $env:TLS_MODE = "tls"
 mvn -q compile exec:java "-Dexec.mainClass=SecureJmsProbe"
 ~~~
 
-**PASS của negative test** nghĩa là JMS client bị từ chối **vì SAN mismatch**, không phải “không có message” hay “hostname không resolve”. Không chuyển **verifyHost=true** thành false để “sửa” bài test.
+**PASS for this negative test** means the JMS client is rejected **because of SAN mismatch**, not "no message" or "hostname did not resolve." Never flip **`verifyHost=true`** to false to "fix" the test.
 
-### Phân loại lỗi theo tầng
+### Error Classification by Layer
 
-| Biểu hiện | Tầng | Kiểm tra |
+| Symptom | Layer | Check |
 | --- | --- | --- |
 | Connection refused/timeout | TCP | Host/port, firewall, broker bind, Docker mapping |
-| Connection closed/packet lỗi ngay | Protocol | Plaintext vào TLS port hoặc ngược lại |
+| Connection closed/immediate malformed packet | Protocol | Plaintext hitting TLS port or vice versa |
 | PKIX path building failed | Trust | CA, intermediate chain, truststore, default JSSE context |
-| No subject alternative names matching | Identity | Host trong URL so với DNS/IP SAN |
-| Certificate expired/not yet valid | PKI | Certificate rotation, đồng hồ hai đầu |
-| Certificate required / bad certificate | mTLS | Client keystore, EKU clientAuth, broker truststore |
+| No subject alternative names matching | Identity | Host in URL vs. DNS/IP SAN |
+| Certificate expired/not yet valid | PKI | Certificate rotation, clock skew on either side |
+| Certificate required / bad certificate | mTLS | Client keystore, `clientAuth` EKU, broker truststore |
 | Keystore password incorrect | Local file | File, type, password, PrivateKeyEntry |
-| JMS user not authorized | JMS authorization | User/role/destination permission |
-| Lỗi sau failover | Recovery | Reconnect, SSLContext cache, transaction outcome |
+| JMS user not authorized | JMS authorization | User/role/destination permissions |
+| Failure after failover | Recovery | Reconnect, SSLContext cache, transaction outcome |
 
-Để debug sâu trên JVM, **javax.net.debug=ssl,handshake,trustmanager** có thể ghi handshake; **java.security.debug=certpath** cung cấp thêm chi tiết kiểm tra chain trong môi trường hỗ trợ. Chỉ bật tại lab hoặc tạm thời theo quy trình bảo mật, vì log có thể lộ metadata nhạy cảm và tạo lượng dữ liệu lớn.
+For deep JVM debugging, **`javax.net.debug=ssl,handshake,trustmanager`** logs handshakes; **`java.security.debug=certpath`** adds chain validation details in supported environments. Enable only in labs or temporarily under security procedures, as logs can expose sensitive metadata and generate high volume.
 
-## 10. Luân chuyển chứng chỉ và SSLContext đang chạy
+## 10. Certificate Rotation and Running SSLContexts
 
-Thay file keystore/truststore trên đĩa **không đồng nghĩa một JVM sống lâu sẽ tự reload nó**. JSSE default SSLContext hoặc custom context có thể đã cache KeyManager/TrustManager, và JMS Connection/Session có thể dùng TLS session cũ.
+Replacing keystore/truststore files on disk **does not mean a long-lived JVM reloads them automatically**. The JSSE default `SSLContext` or a custom context may cache `KeyManager`/`TrustManager`, and JMS Connections/Sessions may hold existing TLS sessions.
 
 ~~~text
 JVM SSLContext
-    └── KeyManager / TrustManager từ file cũ
-         └── TLS sockets hiện hữu
+    └── KeyManager / TrustManager from old files
+         └── Existing TLS sockets
               └── JMS Connection / Session / Consumer
 ~~~
 
-DMLC của Spring có thể tự reconnect, nhưng nếu ConnectionFactory còn dùng SSLContext chứa key material cũ, reconnect **vẫn có thể thất bại sau rotation**.
+Spring's DMLC can reconnect automatically, yet if the `ConnectionFactory` still uses an `SSLContext` holding old key material, reconnects **can still fail after rotation**.
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. Cấp certificate mới với SAN/EKU đúng, private key mới khi cần.
-2. Nếu đổi CA, phân phối truststore tin **cả CA cũ và mới** trong cửa sổ chuyển đổi có kiểm soát.
-3. Mount secrets mới tại broker/client, kiểm tra file permissions và certificate chain.
-4. Reload hoặc restart **đúng tài nguyên SSLContext/acceptor/connection factory** theo khả năng đã kiểm chứng của release; không giả định thay file tự có hiệu lực.
-5. Canary kết nối mới: kiểm tra TLS, mTLS, hostname mismatch, JMS send/consume.
-6. Sau khi tất cả endpoint đã chuyển, loại trust anchor cũ theo chính sách; tránh tin CA cũ mãi.
-7. Quan sát consumer count, reconnect failures, expiry dates, queue backlog và TLS errors.
+1. Issue new certificates with accurate SAN/EKU and a new private key when needed.
+2. If changing CAs, distribute truststores trusting **both old and new CAs** during a controlled transition window.
+3. Mount new secrets on broker/client, check file permissions and certificate chains.
+4. Reload or restart the **exact SSLContext/acceptor/connection factory resources** using capabilities verified for your release; never assume replacing files takes effect on its own.
+5. Canary new connections: verify TLS, mTLS, hostname mismatch, and JMS send/consume.
+6. Once all endpoints have migrated, remove the old trust anchor per policy; avoid trusting retired CAs indefinitely.
+7. Watch consumer counts, reconnect failures, expiry dates, queue backlogs, and TLS errors.
 
-**Không xoay CA/keystore của mọi broker và consumer đồng thời** nếu deployment cần rolling restart. Thiếu giai đoạn overlap trust có thể gây outage toàn cụm. Đồng thời, nếu private key bị nghi lộ, rotation có thể cần thu hồi khẩn, tách identity và hạn chế quyền chứ không chỉ đợi ngày hết hạn.
+**Never rotate CAs/keystores across all brokers and consumers simultaneously** if the deployment requires rolling restarts. Skipping a trust-overlap phase can cause a cluster-wide outage. Meanwhile, if a private key is suspected compromised, rotation may require emergency revocation, separating identities, and restricting permissions rather than waiting for expiry.
 
 
-## 11. Quyền JMS và danh tính certificate phải được ràng buộc đúng
+## 11. JMS Permissions and Certificate Identities Must Be Bound Correctly
 
-Một certificate được CA tin cậy cấp chứng minh một số thuộc tính identity của đầu kết nối. **Nó không tự cho phép đọc queue bất kỳ**. Artemis và Classic vẫn có security policy kiểm tra identity/principal và permissions đối với mỗi destination.
+A certificate issued by a trusted CA proves certain identity attributes of the connecting peer. **It does not inherently allow reading any queue.** Artemis and Classic still enforce security policies checking identities/principals and permissions for each destination.
 
-### Ba tầng phân quyền
+### Three Authorization Layers
 
 ~~~text
 TLS server identity:
-    Client kiểm tra broker SAN + trust chain
+    Client checks broker SAN + trust chain
 
 mTLS client identity:
-    Broker kiểm tra client cert + clientAuth + trust chain
+    Broker checks client cert + clientAuth + trust chain
 
 JMS security identity:
-    Broker chọn principal rồi kiểm tra role:
+    Broker resolves principal and checks roles:
       send / consume / createDurableQueue / createAddress / manage ...
 ~~~
 
-Với Artemis, security manager và cơ chế authentication (ví dụ JAAS module phù hợp để nhận certificate identity) phải được cấu hình **tường minh** nếu muốn certificate subject DN xác định user/role. Nếu vẫn bật JMS username/password, bạn đang có **hai thông tin danh tính** cần được quản lý nhất quán.
+In Artemis, the security manager and authentication mechanism (e.g., an appropriate JAAS module accepting certificate identities) must be **explicitly** configured if you want the certificate subject DN to determine the user/role. If JMS username/password remains enabled, you have **two identity credentials** that must be managed consistently.
 
-Ví dụ:
+Example:
 
-| Client | Certificate identity | Role mong muốn | Quyền |
+| Client | Certificate Identity | Intended Role | Permissions |
 | --- | --- | --- | --- |
-| order-producer | CN=order-producer | order-publisher | Send đến **orders.in**, không consume |
-| inventory-worker | CN=inventory-worker | inventory-consumer | Consume **orders.in**, không quản trị broker |
-| audit-consumer | CN=audit-consumer | audit-reader | Chỉ consume queue/subscription Audit |
-| broker-operator | Certificate/admin identity được quản lý riêng | broker-admin | Quản trị có audit, không dùng cho worker bình thường |
+| order-producer | CN=order-producer | order-publisher | Send to **orders.in**, no consume |
+| inventory-worker | CN=inventory-worker | inventory-consumer | Consume **orders.in**, no broker management |
+| audit-consumer | CN=audit-consumer | audit-reader | Consume only the Audit queue/subscription |
+| broker-operator | Separately managed admin cert/identity | broker-admin | Audited admin, never used by normal workers |
 
-Đây là **thiết kế vai trò minh họa**, không phải XML configuration đầy đủ cho Artemis security manager. Cấu hình actual principal/certificate DN mapping tùy release và hệ thống xác thực. **Đừng dùng một CA truststore rất rộng rồi coi mọi chứng chỉ do CA đó ký là user admin.**
+This is an **illustrative role design**, not a complete XML configuration for the Artemis security manager. Actual principal/certificate DN mapping depends on release and authentication system. **Never trust a broad CA and treat every certificate signed by that CA as an admin user.**
 
-### TLS principal không đồng nghĩa application tenant
+### TLS Principal Does Not Equal Application Tenant
 
-Một client được broker chứng thực mTLS có thể vẫn gửi message với property **tenantId** sai. Không dựa vào certificate handshake để khẳng định payload/tenant authorization đã chính xác. Dùng destination permissions, tách queue/address khi cần và kiểm tra tenant/business domain tại ứng dụng.
+A client authenticated via mTLS by the broker can still send messages with an incorrect **`tenantId`** property. Do not rely on the certificate handshake to assume payload/tenant authorization is valid. Use destination permissions, separate queues/addresses when needed, and validate tenant/business domain rights in the application.
 
-### Chứng chỉ riêng cho mỗi service
+### Dedicated Certificates per Service
 
-Mỗi service nên có certificate/key riêng khi cần quản lý quyền và rotation riêng. Không dùng chung **inventory-worker.p12** cho tất cả replica thuộc những hệ thống nghiệp vụ khác nhau chỉ để tiết kiệm thao tác: khi một key lộ, mọi service dùng key đó đều bị ảnh hưởng.
+Each service should have its own certificate/key when independent permission management and rotation are required. Never share **`inventory-worker.p12`** across all replicas of different business systems just to save effort: if one key leaks, every service sharing it is compromised.
 
-## 12. Vận hành TLS và mTLS trong cluster, Docker, Spring JMS
+## 12. Operating TLS and mTLS in Clusters, Docker, and Spring JMS
 
-### 12.1. Tên kết nối và danh tính broker trong HA/failover
+### 12.1. Connection Names and Broker Identities in HA/Failover
 
-Với cụm Artemis/Classic có nhiều broker, client có thể thử kết nối các endpoint khác nhau. Mỗi địa chỉ mà client dùng để kết nối phải được xét SAN theo danh tính đã cấu hình:
+In an Artemis/Classic cluster with multiple brokers, clients may attempt to connect to different endpoints. Every address a client connects to must be evaluated for SANs matching the configured identity:
 
 ~~~text
-tcp://broker-a.internal:61617 → cert có DNS:broker-a.internal
-tcp://broker-b.internal:61617 → cert có DNS:broker-b.internal
-tcp://mq.service.internal:61617 → endpoint TLS có DNS:mq.service.internal
+tcp://broker-a.internal:61617 -> cert has DNS:broker-a.internal
+tcp://broker-b.internal:61617 -> cert has DNS:broker-b.internal
+tcp://mq.service.internal:61617 -> TLS endpoint has DNS:mq.service.internal
 ~~~
 
-Nếu traffic qua LB terminate TLS, client kiểm tra cert của LB. Nếu transport đi thẳng từng broker sau failover, client phải kiểm tra cert của **broker đó** chứ không tái sử dụng kết quả tin cậy của endpoint trước. Không bỏ hostname verification chỉ vì chuyển sang HA.
+If traffic terminates TLS at an LB, the client verifies the LB's certificate. If transport connects directly to individual brokers upon failover, the client must verify **that broker's** certificate rather than reusing trust from the previous endpoint. Never disable hostname verification just for HA.
 
-Broker-to-broker connectors cũng cần CA/truststore, server identity verification và mTLS theo threat model; đừng chỉ mã hóa client-to-broker rồi để replication/cluster traffic plaintext qua mạng không tin cậy.
+Broker-to-broker connectors also need CAs/truststores, server identity verification, and mTLS per threat model; never encrypt only client-to-broker traffic while leaving replication/cluster traffic plaintext over untrusted networks.
 
-### 12.2. Secret và file-system access
+### 12.2. Secrets and File-System Access
 
-- Keystore chứa private key: mount **read-only**, quyền OS chỉ cho user/container có nhu cầu.
-- Truststore chứa CA public cert: vẫn quản lý integrity, vì sửa truststore có thể thay đổi ai được tin cậy.
-- Không build keystore/keys vào Docker image hoặc lưu mật khẩu trong Git.
-- Không ghi password vào URL log hoặc exception trace. Artemis URI có thể chứa SSL passwords nếu truyền trực tiếp; ví dụ Java ưu tiên JSSE property/secret thay vì đưa password vào URL.
-- Với Kubernetes, dùng secret volume/CSI hoặc secret manager theo policy, kết hợp restart/reload được kiểm chứng.
-- Bảo vệ **client-keystore.p12** của worker tương tự bảo vệ một credential có thể kết nối broker.
-- Không đặt **TLS_TRUSTSTORE_PASS** của lab vào production, và không để private key sinh bằng OpenSSL lab không mã hóa trên thư mục shared.
+- Keystores holding private keys: mount **read-only**, OS permissions restricted strictly to the required user/container.
+- Truststores holding CA public certs: still protect integrity, since altering a truststore changes who is trusted.
+- Never bake keystores/keys into Docker images or commit passwords to Git.
+- Never log passwords in URL logs or exception traces. Artemis URIs can carry SSL passwords if supplied inline; the Java example prefers JSSE properties/secrets over embedding passwords in URIs.
+- In Kubernetes, use secret volumes/CSI or a secret manager per policy, paired with verified restarts/reloads.
+- Protect a worker's **`client-keystore.p12`** just as carefully as any credential capable of connecting to the broker.
+- Never use the lab **`TLS_TRUSTSTORE_PASS`** in production, and never leave unencrypted lab OpenSSL private keys on shared directories.
 
-**System.setProperty("javax.net.ssl.*")** trong Java ví dụ có phạm vi **toàn JVM**. Một app dùng nhiều TLS destinations có thể vô tình tác động HTTP clients/DB/LDAP khác nếu đổi default truststore. Với service lớn, ưu tiên cấu hình SSLContext riêng hoặc cơ chế TLS settings của ConnectionFactory có phạm vi rõ, cùng secret lifecycle chuẩn; không đổi system properties sau khi SSLContext đã được tạo.
+**`System.setProperty("javax.net.ssl.*")`** in the Java example has **JVM-wide** scope. An app talking to multiple TLS destinations can unintentionally impact HTTP/DB/LDAP clients if it alters the default truststore. For larger services, prefer scoped `SSLContext` instances or `ConnectionFactory` TLS settings with a clean secret lifecycle; never mutate system properties after `SSLContext` creation.
 
-### 12.3. Bảo mật giao thức và hiệu năng
+### 12.3. Protocol Security and Performance
 
-TLS handshake tiêu thụ CPU, nhưng vẫn phải bảo vệ đường truyền. Tối ưu bằng connection reuse/pooling phù hợp và đo throughput thực tế, **không tắt verification**. Với JVM hiện đại, chọn TLS 1.2/1.3, thuật toán/cipher suite theo policy và cập nhật bản vá JDK/broker.
+TLS handshakes consume CPU, yet transport protection remains mandatory. Optimize with appropriate connection reuse/pooling and measure real throughput—**never disable verification**. On modern JVMs, choose TLS 1.2/1.3, policy-compliant algorithms/cipher suites, and keep JDK/broker patches current.
 
-**Không dùng STARTTLS/HTTP HTTPS như phép thay thế không phù hợp** cho cổng JMS Core/OpenWire/AMQP TLS: protocol application sau TLS vẫn phải đúng client và acceptor tương ứng. OpenSSL s_client chỉ kiểm tra handshake, không thể gửi message JMS chỉ vì TLS thành công.
+**Never treat STARTTLS/HTTPS as an inappropriate substitute** for JMS Core/OpenWire/AMQP TLS ports: the application protocol inside TLS must still match the corresponding client and acceptor. OpenSSL `s_client` only verifies the handshake; it cannot send JMS messages merely because TLS succeeded.
 
-## 13. Thực hành kiểm chứng và câu hỏi phân tích
+## 13. Verification Labs and Analysis Questions
 
-### Thực hành A — TLS một chiều với broker identity hợp lệ
+### Lab A — One-Way TLS with Valid Broker Identity
 
-Cấu hình Artemis acceptor **61617**; dùng broker keystore và Java client truststore. Chạy **SecureJmsProbe** với **BROKER_HOST=localhost**, **TLS_MODE=tls**. Xác nhận:
+Configure Artemis acceptor **61617**; use the broker keystore and Java client truststore. Run **`SecureJmsProbe`** with **`BROKER_HOST=localhost`**, **`TLS_MODE=tls`**. Confirm:
 
-- TLS handshake có server certificate đúng SAN.
-- Client validate chain tới CA đã tin.
-- JMS send được chấp nhận **chỉ khi** user được cấp quyền destination.
-- Không cần client keystore nếu broker không yêu cầu mTLS.
+- TLS handshake returns a server certificate with matching SAN.
+- Client validates the chain to the trusted CA.
+- JMS send succeeds **only when** the user holds destination permissions.
+- No client keystore is needed when the broker does not require mTLS.
 
-### Thực hành B — mTLS bắt buộc
+### Lab B — Mandatory mTLS
 
-Cấu hình acceptor **61618** và **needClientAuth=true**, broker truststore chứa CA ký client cert. Chạy Java với **TLS_MODE=mtls**, client-keystore đúng. Sau đó chạy **TLS_MODE=tls** vào chính port 61618.
+Configure acceptor **61618** with **`needClientAuth=true`** and broker truststore containing the client cert's CA. Run Java with **`TLS_MODE=mtls`** and the right client keystore. Then run **`TLS_MODE=tls`** against the same port 61618.
 
-**PASS**: trường hợp có cert hợp lệ tiếp tục đến JMS auth/authorization; trường hợp thiếu cert không được kết nối thành công.
+**PASS**: with a valid cert, execution proceeds to JMS auth/authorization; without a cert, the connection cannot succeed.
 
-### Thực hành C — Đúng CA nhưng sai tên broker
+### Lab C — Valid CA, Wrong Broker Name
 
-Dùng DNS alias **wrong.example.internal** trỏ tới cùng IP broker lab, trong khi SAN chỉ có **broker.example.internal, localhost, 127.0.0.1**. Chạy client với **verifyHost=true**. Ghi lại lỗi hostname mismatch; không cho phép dùng verifyHost=false.
+Point DNS alias **`wrong.example.internal`** to the lab broker IP while the SAN only lists **`broker.example.internal, localhost, 127.0.0.1`**. Run the client with **`verifyHost=true`**. Record the hostname mismatch error; switching `verifyHost=false` is forbidden.
 
-**Điểm cần lý giải:** certificate chain đúng **không đủ** để xác minh broker identity; SAN phải khớp endpoint trong URL.
+**Key point to explain:** a valid certificate chain **is not enough** to verify broker identity; the SAN must match the endpoint in the URL.
 
-### Thực hành D — Đúng TLS nhưng sai quyền JMS
+### Lab D — Valid TLS, Missing JMS Permissions
 
-Dùng mTLS và JMS user hợp lệ nhưng thiếu quyền send **lab.secure.orders**. Chứng minh TLS có thể handshake thành công, còn thao tác JMS gửi bị broker từ chối. Kiểm tra broker security logs mà không ghi private key/password vào output.
+Use valid mTLS and a valid JMS user lacking send permission on **`lab.secure.orders`**. Demonstrate that the TLS handshake succeeds while the JMS send operation is rejected by the broker. Inspect broker security logs without printing private keys/passwords.
 
-### Thực hành E — Đổi client certificate và truststore khi hệ thống đang chạy
+### Lab E — Rotating Client Certificates and Truststores Live
 
-Tạo certificate mới có EKU clientAuth và một CA thử nghiệm khác. Dùng kế hoạch rotation có hai trust anchors trong cửa sổ chuyển đổi, restart/reload đúng SSLContext/acceptor. Kiểm chứng certificate cũ/mới trong giai đoạn overlap và sự từ chối sau khi gỡ trust CA cũ. Không thử trên production hoặc xóa keys/volumes của broker dữ liệu thật.
+Generate a new certificate with EKU `clientAuth` and a different test CA. Execute a rotation plan keeping both trust anchors during the transition window, restarting/reloading the proper SSLContext/acceptor. Verify both old/new certificates during overlap and rejection after removing the old CA. Never test on production or delete keys/volumes of real data brokers.
 
-### Thực hành F — Failover không được tắt xác minh danh tính
+### Lab F — Failover Must Not Disable Identity Verification
 
-Chuẩn bị hai broker/endpoints test với SAN riêng, có thể dùng CA chung. Cho client chuyển endpoint khi một broker mất kết nối. Ghi nhận mỗi lần TLS handshake kiểm tra hostname tương ứng, không dùng một certificate không đúng SAN chỉ vì các broker chung cluster.
+Prepare two test brokers/endpoints with distinct SANs, optionally sharing a CA. Have the client fail over when one broker goes down. Observe each TLS handshake checking the corresponding hostname—never use a single certificate with an invalid SAN merely because brokers share a cluster.
 
-## 14. Checklist nghiệm thu cấu hình TLS/mTLS cho ActiveMQ
+## 14. TLS/mTLS Acceptance Checklist for ActiveMQ
 
-| Câu hỏi | Kết quả bắt buộc |
+| Question | Required Outcome |
 | --- | --- |
-| Broker có private key và certificate chain đúng? | Broker keystore chứa PrivateKeyEntry, EKU serverAuth |
-| Client tin đúng CA của broker? | Truststore chọn lọc CA, chain kiểm chứng thành công |
-| URL host có khớp SAN? | **Hostname verification được bật và negative test SAN sai thất bại** |
-| Kết nối bằng IP literal có đúng? | Chứng chỉ có IP SAN tương ứng; không chỉ DNS SAN |
-| mTLS có bắt buộc client cert? | needClientAuth=true; test thiếu cert thất bại |
-| Broker tin đúng issuing CA client? | Broker truststore phù hợp, client cert có clientAuth |
-| Cert có tự cho quyền JMS không? | Không; principal mapping + authorization vẫn được kiểm tra |
-| Keystore/truststore type có đúng? | PKCS12/JKS và password được kiểm chứng |
-| TLS endpoint sau LB/failover có được xác minh? | Cert SAN phù hợp endpoint thực tế ở từng hop |
-| Còn listener plaintext không mong muốn? | Firewall và cấu hình loại trừ đường bypass |
-| Secret có an toàn? | Key/password không nằm trong Git, image, logs |
-| Rotation có test reload hay restart? | SSLContext/ConnectionFactory dùng material mới, có overlap trust |
-| Classic/Artemis có bị lẫn config? | ssl:// Classic khác tcp://...?sslEnabled=true của Artemis |
-| Có kiểm thử trước khi triển khai? | Cả positive và negative tests TLS, mTLS, hostname và JMS role |
+| Does the broker have a valid private key and certificate chain? | Broker keystore holds a PrivateKeyEntry, EKU `serverAuth` |
+| Does the client trust the right broker CA? | Curated CA truststore, chain validation succeeds |
+| Does the URL host match the SAN? | **Hostname verification enabled and wrong-SAN negative test fails** |
+| Do literal IP connections verify correctly? | Certificate contains the matching IP SAN; not only DNS SANs |
+| Does mTLS enforce client certificates? | `needClientAuth=true`; missing-cert test fails |
+| Does the broker trust the right client issuing CA? | Appropriate broker truststore, client cert has `clientAuth` |
+| Do certs grant JMS rights automatically? | No; principal mapping + authorization are still enforced |
+| Are keystore/truststore types accurate? | PKCS12/JKS and passwords verified |
+| Are TLS endpoints behind LBs/failover verified? | Cert SAN matches the actual endpoint at each hop |
+| Are unwanted plaintext listeners left open? | Firewalls and config eliminate bypass paths |
+| Are secrets protected? | Keys/passwords absent from Git, images, logs |
+| Was rotation tested with reload or restart? | SSLContext/ConnectionFactory picks up new material with trust overlap |
+| Are Classic/Artemis configs kept distinct? | Classic `ssl://` separated from Artemis `tcp://...?sslEnabled=true` |
+| Tested prior to deployment? | Both positive and negative tests for TLS, mTLS, hostname, and JMS roles |
 
-**Kết luận:** TLS chỉ đáng tin khi client **xác minh được đúng broker**, không chỉ mã hóa kết nối. **Keystore** chứa danh tính và private key của chính endpoint; **truststore** chứa CA/trust anchors để kiểm tra bên kia; **mTLS** bổ sung xác thực chứng chỉ client nhưng **không tự tạo quyền JMS**. Trên ActiveMQ Artemis và Classic, cần triển khai đúng SSL transport, bật/kiểm chứng hostname verification, cấp SAN/EKU chuẩn, giữ secrets an toàn và thử các trường hợp sai CA, sai SAN, thiếu client cert. Một kết nối JMS bảo mật phải **chấp nhận đúng endpoint, từ chối endpoint giả và chỉ cho phép các thao tác đã được phân quyền**.
+**Conclusion:** TLS is only trustworthy when the client **verifies the exact broker**, rather than merely encrypting the socket. **Keystores** hold an endpoint's own identity and private key; **truststores** hold CAs/trust anchors to verify peers; **mTLS** adds client certificate authentication but **does not create JMS permissions**. On ActiveMQ Artemis and Classic, configure the right SSL transport, enable/verify hostname checking, issue proper SANs/EKUs, keep secrets safe, and test wrong CAs, wrong SANs, and missing client certs. A secure JMS connection must **accept legitimate endpoints, reject spoofed endpoints, and permit only authorized operations**.

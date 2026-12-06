@@ -1,20 +1,20 @@
-# Gọi selectList, selectMap và lựa chọn hình dạng kết quả
+# Calling selectList, selectMap, and Choosing Result Shapes
 
-`SqlSession.selectList` trả một danh sách các đối tượng kết quả. `SqlSession.selectMap` lấy các đối tượng đó rồi tạo một map được đánh chỉ mục theo một thuộc tính được chọn, chẳng hạn mã sản phẩm.
+`SqlSession.selectList` returns a list of result objects. `SqlSession.selectMap` takes those objects and builds a map indexed by a chosen property, such as a product ID.
 
-Chọn đúng hình dạng giúp mã gọi dễ sử dụng, nhưng phải xác định rõ số lượng kết quả, tính duy nhất của khóa và nhu cầu giữ thứ tự. Một map không tự biểu diễn được nhiều giá trị độc lập cho cùng một khóa, và `selectMap` không phải phép `GROUP BY` của SQL.
+Choosing the right shape makes calling code easier to use, but you must clearly establish the expected result count, key uniqueness, and ordering requirements. A map cannot naturally represent multiple independent values for the same key, and `selectMap` is not SQL's `GROUP BY`.
 
-## 1. List và Map trả lời những nhu cầu khác nhau
+## 1. List and Map answer different needs
 
-Giả sử truy vấn trả ba sản phẩm:
+Suppose a query returns three products:
 
 | id | category_id | display_name | unit_price |
 | --- | --- | --- | --- |
-| 101 | 10 | Bàn phím | 300000 |
-| 102 | 10 | Chuột | 150000 |
-| 103 | 10 | Tai nghe | 500000 |
+| 101 | 10 | Keyboard | 300000 |
+| 102 | 10 | Mouse | 150000 |
+| 103 | 10 | Headphones | 500000 |
 
-`selectList` tạo hình dạng:
+`selectList` produces the shape:
 
 ```text
 [
@@ -24,7 +24,7 @@ Giả sử truy vấn trả ba sản phẩm:
 ]
 ```
 
-`selectMap` với `mapKey = "id"` tạo hình dạng:
+`selectMap` with `mapKey = "id"` produces the shape:
 
 ```text
 {
@@ -34,9 +34,9 @@ Giả sử truy vấn trả ba sản phẩm:
 }
 ```
 
-Giá trị của map là toàn bộ đối tượng kết quả, không chỉ tên hoặc giá. Lựa chọn `mapKey` xác định khóa để tra cứu, không thay projection SQL thành hai cột khóa và giá trị.
+The map value is the entire result object, not just the name or price. Choosing `mapKey` specifies the lookup key; it does not change the SQL projection into two key-and-value columns.
 
-## 2. Mô hình và result map dùng trong ví dụ
+## 2. Model and result map used in the example
 
 ```java
 package example.model;
@@ -86,7 +86,7 @@ public class ProductView {
 }
 ```
 
-XML mapper đã được đăng ký trong cấu hình MyBatis:
+XML mapper registered in the MyBatis configuration:
 
 ```xml
 <mapper namespace="example.persistence.ProductMapper">
@@ -108,17 +108,17 @@ XML mapper đã được đăng ký trong cấu hình MyBatis:
 </mapper>
 ```
 
-Định danh statement đầy đủ là:
+The full statement identifier is:
 
 ```text
 example.persistence.ProductMapper.findByCategoryId
 ```
 
-Đây là định danh câu lệnh trong MyBatis, không phải đường dẫn file XML. Result map quy định một dòng được chuyển thành `ProductView` ra sao; `selectList` hoặc `selectMap` quyết định cách tổ chức các đối tượng trả về cho người gọi.
+This is the statement identifier in MyBatis, not an XML file path. The result map defines how a row is converted into `ProductView`; `selectList` or `selectMap` determines how the returned objects are organized for the caller.
 
-## 3. Gọi selectList
+## 3. Calling selectList
 
-Khi đã có `SqlSession`:
+Once you have a `SqlSession`:
 
 ```java
 String statementId = "example.persistence.ProductMapper.findByCategoryId";
@@ -128,9 +128,9 @@ java.util.List<example.model.ProductView> products =
         session.selectList(statementId, parameters);
 ```
 
-Ví dụ sử dụng `Map.of`, có từ Java 9. Map này chứa tham số đầu vào `categoryId`; nó không phải map kết quả của truy vấn. Nếu cần đưa giá trị null vào map đầu vào, dùng cấu trúc cho phép null như `HashMap`, vì `Map.of` không chấp nhận giá trị null.
+The example uses `Map.of`, available since Java 9. This map holds the input parameter `categoryId`; it is not the query's result map. If you need to pass a null value into the input map, use a structure that permits nulls such as `HashMap`, because `Map.of` does not accept null values.
 
-Các overload thường gặp:
+Common overloads:
 
 ```java
 session.selectList(statementId);
@@ -138,27 +138,27 @@ session.selectList(statementId, parameter);
 session.selectList(statementId, parameter, rowBounds);
 ```
 
-Với ánh xạ phẳng thông thường, mỗi dòng SQL trở thành một phần tử danh sách. Nếu không có dòng phù hợp, kết quả thông thường là một danh sách rỗng.
+With standard flat mapping, each SQL row becomes a list element. If there are no matching rows, the standard result is an empty list.
 
-Với result map lồng nhau có collection, MyBatis có thể tổ chức nhiều dòng join thành một đồ thị đối tượng. Khi đó số phần tử gốc trong danh sách không nhất thiết bằng số dòng vật lý của `ResultSet`; cần hiểu cấu trúc result map đang dùng.
+With nested result maps containing collections, MyBatis can organize multiple joined rows into an object graph. In that case, the number of root elements in the list does not necessarily equal the physical row count of the `ResultSet`; you need to understand the result map structure in use.
 
-## 4. Thứ tự danh sách đến từ truy vấn
+## 4. List ordering comes from the query
 
-`selectList` không tự thêm `ORDER BY`. Nếu API cần thứ tự xác định, SQL phải khai báo thứ tự phù hợp.
+`selectList` does not automatically add `ORDER BY`. If the API needs a deterministic order, SQL must declare the appropriate ordering.
 
-Trong ví dụ, `ORDER BY id` cho thứ tự theo mã. Nếu sắp theo giá, có thể cần mã làm tiêu chí phụ:
+In the example, `ORDER BY id` gives ID order. If sorting by price, you may need ID as a tie-breaker:
 
 ```sql
 ORDER BY unit_price, id
 ```
 
-Nếu không có tiêu chí phân định khi nhiều dòng cùng giá, thứ tự giữa những dòng đó có thể không ổn định. Điều này đặc biệt quan trọng khi phân trang hoặc khi giao diện cần thứ tự lặp lại được.
+Without a tie-breaker when multiple rows share the same price, the order among those rows may be unstable. This is especially important when paginating or when a UI requires repeatable ordering.
 
-List phù hợp khi người gọi cần duyệt theo thứ tự, giữ mọi phần tử hoặc xử lý nhiều dòng có cùng một thuộc tính không duy nhất.
+A List is suitable when the caller needs to iterate in order, keep every element, or handle multiple rows sharing a non-unique property.
 
-## 5. Gọi selectMap với thuộc tính khóa
+## 5. Calling selectMap with a key property
 
-Dùng chính statement và tham số ở phần trước:
+Using the same statement and parameters from the previous section:
 
 ```java
 java.util.Map<Long, example.model.ProductView> byId =
@@ -167,7 +167,7 @@ java.util.Map<Long, example.model.ProductView> byId =
 example.model.ProductView product = byId.get(102L);
 ```
 
-Các overload thường gặp:
+Common overloads:
 
 ```java
 session.selectMap(statementId, mapKey);
@@ -175,42 +175,42 @@ session.selectMap(statementId, parameter, mapKey);
 session.selectMap(statementId, parameter, mapKey, rowBounds);
 ```
 
-`mapKey = "id"` chỉ thuộc tính trên đối tượng kết quả. Với `ProductView`, MyBatis lấy giá trị `id` của từng đối tượng để tạo khóa.
+`mapKey = "id"` refers to the property on the result object. For `ProductView`, MyBatis takes the `id` value of each object to form the key.
 
-Không truyền `"product.id"` chỉ vì bảng có alias `product`, và không truyền `"category_id"` nếu thuộc tính Java thực sự tên là `categoryId`.
+Do not pass `"product.id"` just because the table has alias `product`, and do not pass `"category_id"` if the Java property is actually named `categoryId`.
 
 ```text
-Cột SQL category_id
-    -> resultMap ánh xạ sang ProductView.categoryId
-    -> selectMap dùng mapKey = "categoryId" nếu muốn lấy thuộc tính đó làm khóa
+SQL column category_id
+    -> resultMap maps to ProductView.categoryId
+    -> selectMap uses mapKey = "categoryId" if you want that property as the key
 ```
 
-Tuy nhiên, chọn `categoryId` làm khóa có thể làm mất sản phẩm vì nhiều sản phẩm cùng nhóm. Tên đúng về mặt kỹ thuật vẫn cần đúng về tính duy nhất của dữ liệu.
+However, choosing `categoryId` as the key can lose products because multiple products belong to the same category. A technically valid property name still needs to be valid regarding data uniqueness.
 
-## 6. Khóa trùng không được tự gom thành danh sách
+## 6. Duplicate keys are not automatically grouped into a list
 
-Nếu ba sản phẩm trong ví dụ cùng `categoryId = 10`, lời gọi:
+If the three products in the example all have `categoryId = 10`, the call:
 
 ```java
 java.util.Map<Long, example.model.ProductView> byCategory =
         session.selectMap(statementId, parameters, "categoryId");
 ```
 
-không tạo:
+does not produce:
 
 ```text
 10 -> [Product 101, Product 102, Product 103]
 ```
 
-Map có một giá trị cho mỗi khóa. Trong cách thu thập thông thường của `selectMap`, một giá trị gặp sau được đặt vào cùng khóa sẽ ghi đè giá trị trước.
+A map has one value per key. In the standard collection behavior of `selectMap`, a later value placed under the same key overwrites the earlier value.
 
-Vì vậy, map có thể chỉ còn một sản phẩm cho khóa `10`. Không nên dựa vào việc “dòng cuối thắng” như một cách chọn sản phẩm mới nhất nếu truy vấn và hợp đồng chưa định nghĩa rõ điều đó.
+Thus, the map may end up with only one product for key `10`. Do not rely on "last row wins" as a way to pick the latest product if the query and contract have not clearly defined that.
 
-Nếu query join tạo nhiều dòng cùng mã sản phẩm, `selectMap` cũng không tự biến các dòng đó thành một collection con. Cần một result map mô tả collection phù hợp hoặc một bước nhóm dữ liệu rõ ràng từ danh sách.
+If a join query produces multiple rows with the same product ID, `selectMap` also does not automatically turn those rows into a child collection. You need a result map describing the appropriate collection or an explicit grouping step from the list.
 
-### Muốn nhóm nhiều giá trị theo khóa
+### When you want to group multiple values by key
 
-Khi một danh sách chứa sản phẩm của nhiều nhóm, có thể nhóm trong Java:
+When a list contains products from multiple categories, you can group in Java:
 
 ```java
 java.util.Map<Long, java.util.List<example.model.ProductView>> byCategory =
@@ -221,17 +221,17 @@ java.util.Map<Long, java.util.List<example.model.ProductView>> byCategory =
                         java.util.stream.Collectors.toList()));
 ```
 
-Đoạn này giả định `categoryId` có giá trị hợp lệ và danh sách đã có thứ tự mong muốn. Nó tạo `Map<Long, List<ProductView>>`, một hợp đồng khác với `Map<Long, ProductView>`.
+This snippet assumes `categoryId` has a valid value and the list already has the desired order. It produces `Map<Long, List<ProductView>>`, a different contract from `Map<Long, ProductView>`.
 
-Với statement lọc một nhóm ở ví dụ đầu, chỉ có một khóa nhóm; nếu muốn nhóm nhiều nhóm thì truy vấn đầu vào phải trả tập sản phẩm tương ứng.
+With the statement filtering a single category in the earlier example, there is only one category key; if you want to group multiple categories, the input query must return the corresponding set of products.
 
-## 7. Khóa null và kiểu khóa cần được kiểm tra
+## 7. Null keys and key types must be checked
 
-Một thuộc tính được dùng làm khóa nên có giá trị khác null và có tính duy nhất theo hợp đồng truy vấn.
+A property used as a key should be non-null and unique according to the query contract.
 
-Nếu projection bỏ cột `id`, mapping sai hoặc `id` thật sự thiếu, đối tượng có thể không có khóa phù hợp. Một map cho phép khóa null có thể nhận và ghi đè các đối tượng tại cùng khóa null thay vì đưa ra lỗi mà nghiệp vụ mong muốn.
+If the projection omits the `id` column, the mapping is wrong, or `id` is actually missing, the object may lack a valid key. A map permitting null keys can accept and overwrite objects at the same null key instead of raising the error the business logic expects.
 
-Không xem việc `selectMap` trả map là bằng chứng khóa đã hợp lệ. Nếu yêu cầu kiểm tra nghiêm ngặt khóa null hoặc trùng, lấy list rồi chủ động dựng map với quy tắc từ chối:
+Do not treat `selectMap` returning a map as proof that keys are valid. If strict checking of null or duplicate keys is required, fetch a list and build the map explicitly with rejection rules:
 
 ```java
 java.util.Map<Long, example.model.ProductView> checked =
@@ -246,30 +246,30 @@ for (example.model.ProductView item : products) {
 }
 ```
 
-Generic ở điểm gọi cũng phải khớp kiểu thực tế. `id` của `ProductView` trong bài là `Long`, nên dùng `Map<Long, ProductView>` và `get(102L)`. `Integer.valueOf(102)` và `Long.valueOf(102)` không phải cùng một khóa theo `equals`.
+Generics at the call site must also match the actual type. `ProductView`'s `id` in this article is `Long`, so use `Map<Long, ProductView>` and `get(102L)`. `Integer.valueOf(102)` and `Long.valueOf(102)` are not the same key according to `equals`.
 
-Khai báo generic sai không chuyển kiểu dữ liệu bên trong map. Cần đối chiếu kiểu khóa từ mô hình hoặc TypeHandler thực tế.
+Declaring wrong generics does not convert the data types inside the map. Cross-check the key type from the model or actual `TypeHandler`.
 
-## 8. selectMap không cam kết thứ tự duyệt map
+## 8. selectMap does not promise map iteration order
 
-SQL có `ORDER BY` không đồng nghĩa map trả về có thứ tự duyệt tương ứng. Implementation map mặc định không phải một cam kết về insertion order cho API của ứng dụng; object factory hoặc cấu hình tùy chỉnh cũng có thể ảnh hưởng loại map.
+SQL having `ORDER BY` does not mean the returned map has a corresponding iteration order. The default map implementation is not a guarantee of insertion order for the application's API; an object factory or custom configuration can also affect the map type.
 
-Nếu cần duyệt theo thứ tự truy vấn và đồng thời tra cứu theo khóa, cách rõ ràng là dùng list đã sắp xếp rồi dựng `LinkedHashMap` như ví dụ kiểm tra khóa ở trên.
+If you need both query-order iteration and key lookup, the clear approach is to fetch a sorted list and build a `LinkedHashMap` as in the key-checking example above.
 
-Nếu cần thứ tự theo khóa, có thể dùng `TreeMap` với một hợp đồng khóa phù hợp. Không nên đổi cấu trúc chỉ vì tình cờ thấy một lần chạy `selectMap` có thứ tự giống SQL.
+If you need key ordering, you can use a `TreeMap` with an appropriate key contract. Do not change structures just because a single run of `selectMap` happened to preserve SQL order.
 
-Các đối tượng giá trị trong map không tự được sao chép thành snapshot độc lập. MyBatis có thể tái sử dụng đối tượng từ local cache; list và map tạo từ cùng dữ liệu có thể cùng tham chiếu tới các đối tượng mutable. Nếu người gọi cần một bản sao độc lập hoặc bất biến, phải thiết kế bước chuyển đổi tương ứng.
+Value objects in the map are not automatically copied into independent snapshots. MyBatis may reuse objects from the local cache; a list and a map built from the same data can reference the same mutable objects. If the caller needs an independent or immutable copy, design the corresponding transformation step.
 
-## 9. Phân biệt map chỉ mục với map của một dòng
+## 9. Distinguish an index map from a single-row map
 
-Có hai hình dạng khác nhau:
+There are two different shapes:
 
-| Hình dạng | Ý nghĩa |
+| Shape | Meaning |
 | --- | --- |
-| `Map<Long, ProductView>` | Nhiều đối tượng được đánh chỉ mục theo mã |
-| `Map<String, Object>` | Một dòng được biểu diễn bằng các nhãn cột và giá trị |
+| `Map<Long, ProductView>` | Multiple objects indexed by ID |
+| `Map<String, Object>` | A single row represented by column labels and values |
 
-Ví dụ XML mở rộng:
+Extended XML example:
 
 ```xml
 <select id="findProductRow" resultType="map">
@@ -279,7 +279,7 @@ Ví dụ XML mở rộng:
 </select>
 ```
 
-Gọi một dòng dưới dạng map:
+Fetching a single row as a map:
 
 ```java
 java.util.Map<String, Object> row = session.selectOne(
@@ -287,15 +287,15 @@ java.util.Map<String, Object> row = session.selectOne(
         java.util.Map.of("id", 102L));
 ```
 
-Map `row` chứa các khóa gắn với nhãn cột theo kết quả JDBC và cấu hình ánh xạ. Cần kiểm tra quy tắc viết hoa/thường và kiểu giá trị thực tế của driver nếu phụ thuộc vào các khóa đó.
+The `row` map contains keys tied to column labels per JDBC results and mapping configuration. Check driver casing rules and actual value types if you depend on those keys.
 
-Đây không phải lời gọi `selectMap(..., "id")`. `selectMap` có thể đánh chỉ mục cả những dòng đã được ánh xạ thành map nếu dùng đúng thuộc tính/khóa, nhưng lúc đó hình dạng sẽ là một map bên ngoài chứa các map dòng bên trong.
+This is not a `selectMap(..., "id")` call. `selectMap` can also index rows that were mapped to maps if given the proper property/key, but in that case the shape will be an outer map containing inner row maps.
 
-Không chỉ nhìn từ khóa `Map` trong kiểu Java; hãy xác định mỗi tầng map đại diện cho dòng, cột hay một chỉ mục nhiều đối tượng.
+Do not look only at the `Map` keyword in the Java type; determine whether each map layer represents a row, columns, or a multi-object index.
 
-## 10. Dùng mapper interface với @MapKey
+## 10. Using a mapper interface with @MapKey
 
-Nếu muốn cung cấp hợp đồng map qua mapper interface, có thể dùng `@MapKey`:
+If you want to expose a map contract through a mapper interface, you can use `@MapKey`:
 
 ```java
 package example.persistence;
@@ -324,26 +324,26 @@ public interface IndexedProductMapper {
 }
 ```
 
-`@MapKey("id")` thể hiện rõ map cần được tạo theo thuộc tính định danh. Các giới hạn khóa trùng, khóa null và thứ tự duyệt vẫn cần được hiểu như khi dùng `SqlSession.selectMap` trực tiếp.
+`@MapKey("id")` explicitly states that the map should be built by the identifier property. Limitations regarding duplicate keys, null keys, and iteration order still apply just as when using `SqlSession.selectMap` directly.
 
-Một method trả `Map` nhưng không có `@MapKey` không mặc nhiên có nghĩa là thu thập nhiều đối tượng theo khóa. Trong cơ chế mapper thông thường, nó có thể được hiểu là lấy một kết quả dạng map, với ngữ nghĩa số dòng khác. Vì vậy, annotation này là một phần quan trọng của hợp đồng map chỉ mục.
+A method returning `Map` without `@MapKey` does not automatically mean collecting multiple objects by key. In the standard mapper mechanism, it can be interpreted as fetching a single map-shaped result, with different row-count semantics. Therefore, this annotation is an important part of the index-map contract.
 
-## 11. So sánh nhanh với selectOne
+## 11. Quick comparison with selectOne
 
-| Nhu cầu | API phù hợp điển hình | Khi không có dòng |
+| Need | Typical suitable API | When there are no rows |
 | --- | --- | --- |
-| Lấy tối đa một đối tượng | `selectOne` | `null` |
-| Duyệt nhiều đối tượng | `selectList` | List rỗng |
-| Tra cứu nhiều đối tượng theo khóa duy nhất | `selectMap` | Map rỗng |
-| Nhóm nhiều đối tượng theo một thuộc tính | `selectList` rồi nhóm hoặc một thiết kế mapping phù hợp | Theo cấu trúc nhóm đã chọn |
+| Fetch at most one object | `selectOne` | `null` |
+| Iterate multiple objects | `selectList` | Empty list |
+| Look up multiple objects by unique key | `selectMap` | Empty map |
+| Group multiple objects by a property | `selectList` then group, or a suitable mapping design | Per chosen group structure |
 
-`selectOne` không tự thêm giới hạn một dòng. Nếu câu truy vấn trả nhiều kết quả gốc, MyBatis có thể báo `TooManyResultsException`.
+`selectOne` does not automatically add a one-row limit. If the query returns multiple root results, MyBatis may throw `TooManyResultsException`.
 
-`selectMap` cũng không tự tạo tính duy nhất ở SQL. Nó chỉ tổ chức kết quả theo khóa và có thể che dữ liệu trùng bằng ghi đè nếu người gọi chọn khóa sai.
+`selectMap` also does not enforce uniqueness in SQL. It only organizes results by key and can hide duplicate data through overwriting if the caller chooses the wrong key.
 
-## 12. RowBounds và phân trang
+## 12. RowBounds and pagination
 
-Có thể truyền `RowBounds`:
+You can pass `RowBounds`:
 
 ```java
 org.apache.ibatis.session.RowBounds bounds =
@@ -353,54 +353,54 @@ java.util.List<example.model.ProductView> page =
         session.selectList(statementId, parameters, bounds);
 ```
 
-Hoặc:
+Or:
 
 ```java
 java.util.Map<Long, example.model.ProductView> pageById =
         session.selectMap(statementId, parameters, "id", bounds);
 ```
 
-Trong MyBatis core, `RowBounds` không tự biến SQL thành cú pháp phân trang vật lý của từng cơ sở dữ liệu. Tùy driver và cách thực thi, có thể vẫn đọc/bỏ qua nhiều dòng hơn số phần tử cuối cùng người gọi nhận được. Plugin phân trang có thể thay đổi cơ chế này nếu được cấu hình riêng.
+In MyBatis core, `RowBounds` does not automatically rewrite SQL into database-specific physical pagination syntax. Depending on the driver and execution path, it may still read/skip more rows than the number of elements the caller ultimately receives. A pagination plugin can alter this behavior if configured separately.
 
-Với dữ liệu lớn, cần SQL phân trang hoặc cơ chế truy vấn phù hợp và một `ORDER BY` xác định. Khi dùng map với khóa trùng, số khóa nhận được còn có thể nhỏ hơn số kết quả đã lấy để tạo map.
+For large datasets, use SQL pagination or an appropriate query mechanism along with a deterministic `ORDER BY`. When using a map with duplicate keys, the number of keys received may also be smaller than the number of results fetched to build the map.
 
-## 13. Bộ nhớ và vòng đời session
+## 13. Memory and session lifecycle
 
-`selectList` thông thường vật chất hóa danh sách trước khi trả về. `selectMap` cũng không phải một API streaming: cơ chế thông thường lấy list rồi thu thập các phần tử vào map, nên có thể đồng thời phát sinh chi phí của list, map và các đối tượng kết quả.
+`selectList` normally materializes the list before returning. `selectMap` is not a streaming API either: the standard mechanism fetches a list and collects the elements into a map, so it can simultaneously incur the cost of the list, the map, and the result objects.
 
-Không dùng `selectMap` để tải toàn bộ một bảng lớn chỉ vì tra cứu map ở tầng Java thuận tiện. Nếu chỉ cần một số mã, hãy lọc ở SQL. Nếu cần xử lý lượng lớn theo luồng, cân nhắc `Cursor`, `ResultHandler` hoặc chia trang với hợp đồng vòng đời tài nguyên tương ứng.
+Do not use `selectMap` to load an entire large table just because Java-layer map lookup is convenient. If you only need certain IDs, filter in SQL. If you need to process large volumes as a stream, consider `Cursor`, `ResultHandler`, or pagination with an appropriate resource lifecycle contract.
 
-Một handler tự tạo map vẫn phải giữ các giá trị trong map nếu cần trả toàn bộ map; nó không làm biến mất chi phí lưu tập kết quả cuối cùng.
+A handler that builds a map itself must still retain the values in the map if it needs to return the entire map; it does not eliminate the memory cost of holding the final result set.
 
-Với MyBatis trực tiếp, đóng session sau đơn vị công việc:
+With direct MyBatis, close the session after the unit of work:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session = factory.openSession()) {
     java.util.List<example.model.ProductView> products =
             session.selectList(statementId, parameters);
-    // Sử dụng dữ liệu phù hợp với hợp đồng đã chọn.
+    // Use the data according to the chosen contract.
 }
 ```
 
-Các ví dụ phẳng trong bài không cần giữ session mở để đọc những thuộc tính đã tải. Nếu result map có lazy loading hoặc đối tượng còn phụ thuộc tài nguyên, cần kiểm tra hợp đồng đó riêng.
+The flat examples in this article do not require keeping the session open to read already-loaded properties. If a result map uses lazy loading or objects still depend on resources, inspect that contract separately.
 
-## 14. Những kiểm thử nên có
+## 14. Recommended tests
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Không có dòng | List/map rỗng theo API |
-| Nhiều dòng hợp lệ | Đúng số phần tử list và đúng giá trị từng trường |
-| Map theo mã duy nhất | Khóa đúng kiểu, tra cứu được đúng đối tượng |
-| Map theo thuộc tính trùng | Phát hiện chính sách ghi đè hoặc chủ động từ chối |
-| Thuộc tính khóa thiếu | Không âm thầm coi kết quả là chỉ mục hợp lệ |
-| Cần thứ tự | List theo SQL hoặc map có cấu trúc giữ thứ tự được dựng rõ ràng |
-| Mapper dùng `@MapKey` | Thực sự nhận map nhiều đối tượng, không nhầm map một dòng |
-| Phân trang | Kết quả và phạm vi đọc phù hợp với cơ chế phân trang thực tế |
+| No rows | Empty list/map per API |
+| Multiple valid rows | Correct list element count and field values |
+| Map by unique ID | Key has right type; lookup returns the exact object |
+| Map by duplicate property | Overwrite behavior is exposed or explicitly rejected |
+| Missing key property | Not silently treated as a valid index |
+| Ordering required | List per SQL or explicitly constructed order-preserving map |
+| Mapper using `@MapKey` | Actually receives a multi-object map, not confused with a single-row map |
+| Pagination | Results and read scope match the actual pagination mechanism |
 
-Đặc biệt, nên có một trường hợp hai đối tượng cùng khóa để xác nhận API của ứng dụng không vô tình làm mất dữ liệu. Một bộ dữ liệu chỉ có khóa duy nhất sẽ không phát hiện được việc chọn `categoryId` thay vì `id`.
+In particular, include a case where two objects share the same key to verify that the application API does not accidentally drop data. A dataset with only unique keys will not detect choosing `categoryId` instead of `id`.
 
-## 15. Chọn hình dạng theo hợp đồng sử dụng
+## 15. Choosing shape by usage contract
 
-Dùng list khi cần giữ mọi phần tử và thứ tự; dùng map chỉ mục khi có khóa duy nhất, khác null và người gọi cần tra cứu theo khóa. Khi một khóa có nhiều giá trị, chọn cấu trúc `Map<K, List<V>>` hoặc một mô hình quan hệ phù hợp thay vì mong `selectMap` tự nhóm.
+Use a list when you need to preserve every element and order; use an index map when there is a unique, non-null key and the caller needs key-based lookup. When one key has multiple values, choose a `Map<K, List<V>>` structure or a suitable relational model instead of expecting `selectMap` to group automatically.
 
-Hình dạng kết quả là một phần của hợp đồng dữ liệu. Việc xác định rõ kiểu khóa, tính duy nhất, thứ tự và kích thước tập kết quả giúp các lời gọi `selectList` và `selectMap` ngắn gọn mà vẫn giữ được thông tin ứng dụng cần.
+Result shape is part of the data contract. Clearly defining key type, uniqueness, ordering, and result-set size keeps `selectList` and `selectMap` calls concise while preserving the information the application needs.

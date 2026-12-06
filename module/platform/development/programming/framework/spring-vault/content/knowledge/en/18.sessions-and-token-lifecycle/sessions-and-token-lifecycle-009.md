@@ -1,56 +1,56 @@
-# Đồng bộ nhiều yêu cầu cùng cần một token mới trong Spring Vault
+# Synchronizing Multiple Requests That Need a New Token in Spring Vault
 
-## 1. Bài toán khi nhiều yêu cầu đến cùng lúc
+## 1. The problem when many requests arrive simultaneously
 
-Một ứng dụng Java dùng **Spring Vault** thường xử lý nhiều HTTP request bằng các thread khác nhau. Mỗi request có thể gọi `VaultTemplate` để đọc KV secrets, thực hiện Transit encryption hoặc xin chứng thư PKI. Những thao tác này đều cần một **Vault token** hợp lệ để Vault kiểm tra ACL policy.
+A Java application using **Spring Vault** typically processes multiple HTTP requests on different threads. Each request may call `VaultTemplate` to read KV secrets, perform Transit encryption, or request PKI certificates. All of these operations need a valid **Vault token** so Vault can evaluate ACL policies.
 
-Điều gì xảy ra khi ứng dụng vừa khởi động, chưa có Vault token, nhưng **20 request đồng thời** đều cần đọc secret? Hoặc một token đã hết hạn và 20 request kế tiếp cùng lúc phát hiện phải lấy token mới?
+What happens right after startup when the application has no Vault token yet, yet **20 concurrent requests** all need to read a secret? Or when a token has expired and the next 20 requests simultaneously discover they need a new token?
 
-Nếu mỗi request tự gọi auth endpoint, ứng dụng có thể tạo ra 20 lượt đăng nhập AppRole, Kubernetes hoặc cloud auth trong cùng một thời điểm. Hậu quả có thể gồm tăng độ trễ, quá tải auth backend, phát sinh nhiều token/lease và tạo một **login storm**. Nhiều luồng chờ cùng một tài nguyên chung còn có thể gây lỗi khó tái hiện nếu mã cache token không an toàn.
+If each request calls the auth endpoint on its own, the application can trigger 20 simultaneous AppRole, Kubernetes, or cloud auth logins. Consequences include higher latency, auth backend overload, spawning excessive tokens/leases, and creating a **login storm**. Multiple threads waiting on shared state can also trigger hard-to-reproduce bugs if token caching code is not thread-safe.
 
-Trong chương **Phiên và vòng đời token** của module **SPRING_VAULT**, cơ chế cốt lõi để xử lý tình huống này là **`SessionManager`**. Bài học giúp bạn:
+In the **Sessions and Token Lifecycle** chapter of the **SPRING_VAULT** module, the core mechanism addressing this is **`SessionManager`**. This lesson helps you:
 
-1. Hiểu cách các thread cùng dùng một `SessionManager` lấy và tái sử dụng token.
-2. Phân biệt đồng bộ lượt **login** với việc thực thi các **request Vault** độc lập.
-3. Nắm vai trò của `SimpleSessionManager` và `LifecycleAwareSessionManager` khi token chưa có, đang được renew, hết hạn hoặc bị thu hồi.
-4. Hiểu phạm vi bảo đảm: **một session manager trong một JVM**, không tự động bao trùm nhiều bean, pod hay process.
-5. Viết kiểm thử đồng thời và theo dõi login/renew bằng tín hiệu có thể quan sát mà không tiết lộ credential.
+1. Understand how threads sharing one `SessionManager` obtain and reuse tokens.
+2. Distinguish synchronizing **login** from executing independent **Vault requests**.
+3. Understand the roles of `SimpleSessionManager` and `LifecycleAwareSessionManager` when a token is absent, renewing, expired, or revoked.
+4. Understand the guarantee boundary: **one session manager within one JVM**, not automatically spanning multiple beans, pods, or processes.
+5. Write concurrency tests and monitor login/renewal with observable signals without leaking credentials.
 
-**Tình huống xuyên suốt:** `orders-service` là workload Java có quyền `read` trên `secret/data/orders`, quyền `update` trên `transit/encrypt/orders` và có thể xin chứng thư tại một PKI role được cấp phép. Các request nghiệp vụ có thể khác nhau, nhưng cùng sử dụng **danh tính và Vault token của workload** nếu cấu hình một session manager dùng chung.
+**Running scenario:** `orders-service` is a Java workload with `read` permission on `secret/data/orders`, `update` permission on `transit/encrypt/orders`, and permission to request certificates from an authorized PKI role. Business requests vary, yet they share **the workload's identity and Vault token** when configured with a shared session manager.
 
-## 2. Phân biệt các thành phần và các loại thao tác
+## 2. Distinguishing components and operation types
 
-| Thành phần | Trách nhiệm | Có nên được tạo mới trên mỗi HTTP request? |
+| Component | Responsibility | Should it be created per HTTP request? |
 | --- | --- | --- |
-| `ClientAuthentication` | Lấy Vault token bằng AppRole/Kubernetes/AWS/Azure/certificate auth, hoặc trả về token tĩnh | Không; thường là cấu hình theo workload |
-| `SessionManager` | Cấp token cho các lời gọi Vault, tái sử dụng và điều phối việc lấy token; tùy implementation quản lý renew | **Không**; chia sẻ theo phạm vi danh tính |
-| `VaultTemplate` / `VaultOperations` | Dùng token đã cấp để gọi KV/Transit/PKI; Vault kiểm tra ACL mỗi lần | Không; thông thường dùng bean có phạm vi ứng dụng |
-| Vault auth method | Xác thực credential và phát hành Vault token mới | Chỉ gọi khi cần login, không phải mỗi lần đọc secret |
-| Vault KV / Transit / PKI API | Xử lý nghiệp vụ dưới Vault token hiện hành | Mỗi yêu cầu nghiệp vụ có thể thực hiện request riêng |
+| `ClientAuthentication` | Obtains a Vault token via AppRole/Kubernetes/AWS/Azure/certificate auth, or returns a static token | No; usually configured per workload |
+| `SessionManager` | Supplies tokens to Vault calls, reuses and coordinates token acquisition; manages renewal depending on implementation | **No**; shared per identity scope |
+| `VaultTemplate` / `VaultOperations` | Uses the supplied token to call KV/Transit/PKI; Vault checks ACLs on every call | No; typically an application-scoped bean |
+| Vault auth method | Authenticates credentials and issues a new Vault token | Called only when login is needed, not on every secret read |
+| Vault KV / Transit / PKI API | Executes business operations under the current Vault token | Each business request may execute its own call |
 
-Ba thao tác sau khác bản chất:
+The following three operations are fundamentally different:
 
-- **Login:** gửi credential ban đầu đến `auth/<method>/login` và nhận **Vault token mới** với TTL, policies và tính renewable theo auth method/role. Ví dụ `POST /v1/auth/approle/login`.
-- **Renew:** gửi yêu cầu như `auth/token/renew-self` để **gia hạn token hiện tại** nếu Vault cho phép. Renew thành công không đồng nghĩa token ID đổi.
-- **Request nghiệp vụ:** dùng Vault token trong `X-Vault-Token` để đọc `secret/data/orders` hoặc gọi Transit/PKI. Đây không phải thao tác login.
+- **Login:** submits initial credentials to `auth/<method>/login` and receives a **new Vault token** with TTL, policies, and renewability per auth method/role. For example, `POST /v1/auth/approle/login`.
+- **Renew:** sends a request such as `auth/token/renew-self` to **extend the current token** if Vault permits. Successful renewal does not imply the token ID changes.
+- **Business request:** sends the Vault token in `X-Vault-Token` to read `secret/data/orders` or call Transit/PKI. This is not a login operation.
 
-Một lần `getSessionToken()` không nhất thiết tạo HTTP login: nếu phiên đã có token hợp lệ, session manager có thể trả về token hiện tại. Đặc biệt, `TokenAuthentication` chỉ cung cấp **token đã được tạo từ trước**; dù Java gọi phương thức `login()`, nó không tự phát hành token mới bằng AppRole/Kubernetes endpoint.
+Calling `getSessionToken()` does not necessarily trigger an HTTP login: if the session already holds a valid token, the session manager can return the current token. In particular, `TokenAuthentication` simply provides a **pre-created token**; even if Java invokes its `login()` method, it does not mint a new token via an AppRole/Kubernetes endpoint.
 
-## 3. Hiện tượng "thundering herd" khi phiên chưa có token
+## 3. The "thundering herd" problem when the session has no token yet
 
-Giả sử 4 thread trong cùng một process đi qua code nghiệp vụ gần như đồng thời:
+Suppose 4 threads inside the same process hit business code almost simultaneously:
 
 ```text
 t = 00 ms   Thread A → VaultTemplate.read(...)
 t = 01 ms   Thread B → VaultTemplate.read(...)
 t = 02 ms   Thread C → VaultTemplate.read(...)
 t = 03 ms   Thread D → VaultTemplate.read(...)
-             Cả bốn đều cần một Vault token
+             All four need a Vault token
 ```
 
-**Cách cài đặt có lỗi:** mỗi request tự kiểm tra `cachedToken == null`, sau đó tất cả cùng gửi login vì chưa thread nào kịp lưu token. Với 20 request, có thể có 20 token mới. Nếu mã dùng một biến mutable chung không có đồng bộ/visibility, các thread thậm chí có thể thấy trạng thái cũ hoặc trạng thái đang cập nhật.
+**Buggy implementation:** each request checks `cachedToken == null`, and all of them send login calls because no thread has stored a token yet. With 20 requests, 20 new tokens might be minted. If the code uses an unsynchronized mutable field without proper visibility, threads may even observe stale or partially initialized state.
 
-**Cách Spring Vault cung cấp:** các request dùng **cùng `SessionManager`**. Khi token chưa được lấy, session manager đồng bộ hóa thao tác nhận phiên để những thread cạnh tranh không cùng khởi tạo phiên độc lập. Sau khi một lượt lấy token thành công, những thread khác được cấp token từ trạng thái phiên vừa thiết lập, rồi tiếp tục thực hiện **request KV/Transit/PKI riêng của chúng**.
+**What Spring Vault provides:** requests share **the same `SessionManager`**. When no token has been acquired yet, the session manager synchronizes session acquisition so competing threads do not each initialize separate sessions independently. Once one acquisition succeeds, waiting threads receive the token from the newly established session state and proceed with their **own independent KV/Transit/PKI requests**.
 
 ```mermaid
 sequenceDiagram
@@ -58,59 +58,59 @@ sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant C as Request C
-    participant SM as SessionManager chung
+    participant SM as Shared SessionManager
     participant Auth as Vault auth backend
     participant API as Vault KV/Transit/PKI
 
-    par Gọi gần như đồng thời
+    par Nearly simultaneous calls
         A->>SM: getSessionToken()
     and
         B->>SM: getSessionToken()
     and
         C->>SM: getSessionToken()
     end
-    Note over SM: Chưa có token; điều phối truy cập cạnh tranh
-    SM->>Auth: Một lượt login thành công
+    Note over SM: No token yet; coordinates concurrent access
+    SM->>Auth: One successful login
     Auth-->>SM: Vault token T1 + TTL + policies
     SM-->>A: T1
     SM-->>B: T1
     SM-->>C: T1
-    par Request nghiệp vụ độc lập
+    par Independent business requests
         A->>API: KV read, token T1
     and
         B->>API: Transit encrypt, token T1
     and
         C->>API: PKI issue, token T1
     end
-    API-->>A: Kết quả theo ACL
-    API-->>B: Kết quả theo ACL
-    API-->>C: Kết quả theo ACL
+    API-->>A: Result per ACL
+    API-->>B: Result per ACL
+    API-->>C: Result per ACL
 ```
 
-Sơ đồ minh họa **một lần đăng nhập thành công trong một session manager** khi cả ba thread cạnh tranh cho phiên đầu tiên. Nó không hứa mọi trường hợp đều đúng một HTTP call: một auth method có thể cần thêm request chuẩn bị, kiểm tra token hoặc lookup; nếu đăng nhập thất bại, các lần thử sau có thể tiếp tục và phát sinh thêm lượt login.
+The diagram illustrates **one successful login within a single session manager** when three threads race for the initial session. It does not promise every scenario makes strictly one HTTP call: an auth method might need extra preparation, token validation, or lookup requests; if login fails, subsequent attempts can retry and trigger additional logins.
 
-**Quan trọng:** session manager đồng bộ **việc lấy/thiết lập token**, không khóa nối tiếp toàn bộ các thao tác đọc KV, Transit, PKI. Các request tới Vault có thể chạy song song sau khi nhận token; vì vậy một Vault token dùng chung không tự động làm ứng dụng thành đơn luồng.
+**Important:** the session manager synchronizes **acquiring/establishing the token**, not serializing all KV, Transit, and PKI operations. Vault data requests run concurrently after receiving the token; therefore, sharing a single Vault token does not make the application single-threaded.
 
-## 4. `SimpleSessionManager`: đồng bộ lần lấy token đầu tiên
+## 4. `SimpleSessionManager`: synchronizing initial token acquisition
 
-`SimpleSessionManager` là implementation cơ bản của `SessionManager`. Theo Javadoc Spring Vault, nó dùng **synchronized login** để lấy Vault token và tái sử dụng token đó suốt thời gian sống của session manager.
+`SimpleSessionManager` is the basic `SessionManager` implementation. Per Spring Vault's Javadoc, it uses **synchronized login** to obtain a Vault token and reuses that token for the lifetime of the session manager.
 
-### 4.1. Hành vi điển hình
+### 4.1. Typical behavior
 
-| Trạng thái | `SimpleSessionManager.getSessionToken()` |
+| State | `SimpleSessionManager.getSessionToken()` |
 | --- | --- |
-| Chưa có token | Gọi `ClientAuthentication.login()` và lưu token |
-| Nhiều thread cùng cần token lúc đầu | Đồng bộ lượt login; khi thành công, dùng lại token đã lưu |
-| Đã có token | Trả về token đã lưu, không đăng nhập lại mỗi lần |
-| Token sắp hết TTL | **Không chủ động gia hạn** |
-| Token hết hạn/bị revoke bên ngoài | **Không có cơ chế refresh hoặc re-login theo lifecycle**; có thể tiếp tục trả token cũ |
-| Shutdown | Không có vòng đời renew/revoke như `LifecycleAwareSessionManager` |
+| No token yet | Calls `ClientAuthentication.login()` and caches the token |
+| Many threads need a token initially | Synchronizes the login call; once successful, reuses the cached token |
+| Token already cached | Returns the cached token without logging in again each time |
+| Token nearing TTL expiry | **Does not proactively renew** |
+| Token expired / revoked externally | **No lifecycle refresh or re-login mechanism**; may keep returning the old token |
+| Shutdown | No renew/revoke lifecycle like `LifecycleAwareSessionManager` |
 
-Cơ chế đồng bộ hữu ích nhưng **không đủ** cho một workload chạy dài hạn với token ngắn hạn. Nếu token đã bị revoke, việc có cùng một token trên nhiều thread chỉ khiến nhiều request cùng bị Vault từ chối. Đồng bộ tốt không khắc phục được một token đã vô hiệu.
+Synchronization is helpful yet **insufficient** for a long-running workload with short-lived tokens. If the token has been revoked, sharing that same token across threads simply causes many requests to be rejected by Vault together. Good synchronization cannot rescue an invalidated token.
 
-### 4.2. Ví dụ Java: một đợt login khi 24 thread cùng bắt đầu
+### 4.2. Java example: one login batch when 24 threads start together
 
-Đoạn kiểm thử JUnit 5 bên dưới **không cần Vault thật**. Nó tạo một `ClientAuthentication` giả có bộ đếm; sleep ngắn trong fake login chỉ để tăng khả năng các thread cạnh tranh. Đây là kiểm thử hành vi đồng thời, không phải ví dụ xác thực production.
+The JUnit 5 test below **needs no real Vault**. It creates a fake `ClientAuthentication` with a counter; the short sleep inside fake login simply widens the window for thread contention. This tests concurrency behavior, not production authentication.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -139,7 +139,7 @@ class SessionManagerConcurrencyTest {
         ClientAuthentication authentication = () -> {
             loginCalls.incrementAndGet();
             try {
-                Thread.sleep(80); // chỉ làm chậm fake auth trong test
+                Thread.sleep(80); // only slows down fake auth in test
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(ex);
@@ -176,73 +176,73 @@ class SessionManagerConcurrencyTest {
 }
 ```
 
-**Điều kiểm thử chứng minh:** với một `SimpleSessionManager` dùng chung và `ClientAuthentication` trả token thành công, 24 lần đồng thời gọi `getSessionToken()` chỉ làm fake `login()` chạy một lần.
+**What this test proves:** with a shared `SimpleSessionManager` and a `ClientAuthentication` that succeeds, 24 concurrent `getSessionToken()` calls invoke fake `login()` only once.
 
-**Điều kiểm thử chưa chứng minh:** token từ Vault thật có policy phù hợp, khả năng renew, xử lý 403, hoạt động của 24 pod hoặc tác động của lỗi mạng. Đây là một test xác nhận tính đồng bộ **trong một instance session manager**.
+**What this test does not prove:** that a real Vault token has proper policies, renewal capability, 403 handling, behavior across 24 pods, or impact of network errors. This test verifies synchronization **within a single session manager instance**.
 
-## 5. `LifecycleAwareSessionManager`: đồng bộ login và quản lý vòng đời
+## 5. `LifecycleAwareSessionManager`: synchronizing login and managing lifecycle
 
-`LifecycleAwareSessionManager` cũng đồng bộ các thread cùng lúc yêu cầu phiên, đồng thời bổ sung khả năng **theo dõi thời hạn token, renew bất đồng bộ và lấy token mới khi cần**. Nó được dùng theo mặc định khi cấu hình Spring Vault qua `AbstractVaultConfiguration`.
+`LifecycleAwareSessionManager` also synchronizes concurrent threads requesting a session while adding **token lifetime tracking, asynchronous renewal, and acquiring a new token when needed**. It is used by default when configuring Spring Vault via `AbstractVaultConfiguration`.
 
-Theo Javadoc Spring Vault, implementation này:
+Per Spring Vault's Javadoc, this implementation:
 
-- Đồng bộ các thread khi cần lấy token từ `ClientAuthentication`.
-- Lên lịch **renew bất đồng bộ** cho token có thông tin lease duration/renewability. Javadoc hiện tại mô tả mốc làm mới mặc định khoảng **5 giây trước khi hết hạn**; đây là chi tiết implementation theo phiên bản, không phải SLA rằng mọi token luôn được renew đúng lúc.
-- Nếu renew gặp lỗi phía client cho thấy token không còn hiệu lực/không thể renew, có thể **bỏ trạng thái token cũ** để lần cần token tiếp theo dẫn tới một lượt login mới.
-- Công bố sự kiện xác thực qua `AuthenticationListener` và `AuthenticationErrorListener`, giúp ghi nhận việc login/renew hoặc lỗi ở mức phiên.
-- Khi vòng đời kết thúc, có thể revoke **service `LoginToken`** do login-based authentication cấp, tùy token type và hợp đồng implementation.
+- Synchronizes threads when acquiring a token from `ClientAuthentication`.
+- Schedules **asynchronous renewal** for tokens carrying lease duration/renewability metadata. Current Javadoc describes a default refresh lead time of roughly **5 seconds before expiration**; this is a version-specific implementation detail, not an SLA guaranteeing every token always renews on time.
+- If renewal hits a client-side error indicating the token is no longer valid/renewable, it can **discard the old token state** so the next token lookup triggers a fresh login.
+- Publishes authentication events via `AuthenticationListener` and `AuthenticationErrorListener`, making logins, renewals, and session-level errors observable.
+- At lifecycle shutdown, it can revoke a **service `LoginToken`** issued by login-based authentication, depending on token type and implementation contract.
 
-### 5.1. Tình huống sát thời điểm hết hạn
+### 5.1. Behavior near expiration
 
-Giả sử Vault cấp token `T1` lúc 10:00, TTL 30 phút. Tại 10:29:55, session manager cố renew trước khi token hết hạn.
+Suppose Vault issues token `T1` at 10:00 with a 30-minute TTL. At 10:29:55, the session manager attempts renewal before the token expires.
 
-**Trường hợp A — Renew thành công:** Vault trả TTL mới; token `T1` vẫn được sử dụng. Các request đồng thời tiếp tục lấy token được quản lý, không cần re-login.
+**Case A — Renewal succeeds:** Vault returns a new TTL; token `T1` stays in use. Concurrent requests keep obtaining the managed token without re-logging in.
 
-**Trường hợp B — Renew không được phép hoặc thất bại:** session manager có thể loại bỏ trạng thái `T1`. Khi một request cần phiên mới, nó thực hiện login lấy `T2`, các request còn lại trong cùng manager có thể dùng `T2` sau khi login thành công.
+**Case B — Renewal disallowed or fails:** the session manager can clear `T1`'s state. When a request needs a fresh session, it logs in to acquire `T2`, and remaining requests sharing the manager use `T2` once login succeeds.
 
-**Trường hợp C — Token bị revoke đột ngột:** Vault có thể từ chối một request đã cầm `T1` ngay cả khi ở phía Java token vừa được xem là usable. Không có bộ nhớ đệm nào bảo đảm token không bị revoke **sau khi** được trả về. Cần chẩn đoán lỗi auth/token và áp dụng retry có kiểm soát.
+**Case C — Token revoked abruptly:** Vault can reject a request already holding `T1` even though Java considered the token usable moments earlier. No cache guarantees a token cannot be revoked **after** being returned. Diagnose auth/token errors and apply controlled retries.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> NoToken: Khởi tạo session manager
-    NoToken --> LoggingIn: Có request cần phiên
-    LoggingIn --> UsableToken: Login thành công
-    LoggingIn --> NoToken: Login thất bại
-    UsableToken --> UsableToken: Nhiều request sử dụng lại
-    UsableToken --> Renewing: Đến lịch renew
-    Renewing --> UsableToken: Renew thành công
-    Renewing --> NoToken: Token không còn sử dụng được
-    NoToken --> LoggingIn: Request kế tiếp
-    UsableToken --> Shutdown: Kết thúc workload
+    [*] --> NoToken: Initialize session manager
+    NoToken --> LoggingIn: Request needs session
+    LoggingIn --> UsableToken: Login succeeds
+    LoggingIn --> NoToken: Login fails
+    UsableToken --> UsableToken: Multiple requests reuse token
+    UsableToken --> Renewing: Renewal schedule reached
+    Renewing --> UsableToken: Renew succeeds
+    Renewing --> NoToken: Token no longer usable
+    NoToken --> LoggingIn: Next request
+    UsableToken --> Shutdown: Workload stops
     Shutdown --> [*]
 ```
 
-Sơ đồ là **mô hình khái niệm**; không phải mô tả bytecode hoặc toàn bộ state machine nội bộ Spring Vault. Lịch renew, sự kiện và trạng thái thực tế cần đối chiếu phiên bản thư viện đang dùng.
+This diagram is a **conceptual model**, not a description of bytecode or the complete internal Spring Vault state machine. Verify exact renewal schedules, events, and states against your library version.
 
-### 5.2. Phân biệt `VaultToken` với `LoginToken`
+### 5.2. Distinguishing `VaultToken` from `LoginToken`
 
-- `LoginToken` là token có thông tin TTL/renewability từ một phương thức **login-based** như AppRole/Kubernetes. Nó giúp session manager lên lịch renew và có thể được revoke khi bean bị dispose, nếu là token type phù hợp.
-- `VaultToken` chung, ví dụ từ `TokenAuthentication`, không tự chứa metadata lease. `LifecycleAwareSessionManager` có thể gọi `auth/token/lookup-self` để biết TTL và tính renewable rồi renew nếu phù hợp. Token tĩnh kiểu `VaultToken` **không bị session manager tự revoke khi shutdown**.
-- Đừng nghĩ `TokenAuthentication.login()` tạo ra giá trị token mới: nó trả lại giá trị token bạn đã cấu hình. Nếu token bị revoke và nguồn cấu hình không được thay, tái gọi `login()` vẫn có thể trả **cùng token cũ**.
+- `LoginToken` carries TTL/renewability metadata from a **login-based** method such as AppRole/Kubernetes. It enables the session manager to schedule renewal and can be revoked when the bean is disposed if it is an eligible token type.
+- A plain `VaultToken`, such as from `TokenAuthentication`, does not carry lease metadata on its own. `LifecycleAwareSessionManager` can call `auth/token/lookup-self` to inspect TTL and renewability and renew if appropriate. Static `VaultToken` instances **are not automatically revoked by the session manager on shutdown**.
+- Never assume `TokenAuthentication.login()` generates a new token value: it returns the token value you configured. If that token is revoked and the configuration source is unchanged, calling `login()` again still returns **the same old token**.
 
-### 5.3. Giới hạn của bảo đảm đồng bộ
+### 5.3. Limits of synchronization guarantees
 
-| Tình huống | Điều có thể kỳ vọng | Điều không nên kỳ vọng |
+| Scenario | What you can expect | What you should not expect |
 | --- | --- | --- |
-| 30 thread cùng manager, lần login đầu thành công | Có điều phối login trong cùng instance | 30 request KV bị buộc chạy tuần tự |
-| 30 thread cùng manager, login thất bại | Lỗi được trả/báo; có thể retry ở các lần yêu cầu sau | Chắc chắn chỉ có đúng một HTTP login **trong mọi tình huống lỗi** |
-| Token renew thành công | Duy trì token đang dùng với TTL mới | Luôn nhận token ID mới |
-| Token bị revoke giữa hai thời điểm | Lần kiểm tra tiếp theo có thể phát hiện và tổ chức login lại | Không bao giờ có request bị 403 hoặc dùng token stale |
-| 10 session managers trong cùng JVM | Mỗi manager có vùng trạng thái riêng | Tự động gộp 10 manager thành một phiên |
-| 10 pod Kubernetes | Mỗi process quản lý token riêng | Một lock Java điều phối được cả 10 pod |
+| 30 threads share a manager, first login succeeds | Login is coordinated within that single instance | All 30 KV requests forced to run sequentially |
+| 30 threads share a manager, login fails | Error is returned/reported; subsequent calls may retry | Strictly one single HTTP login **across every failure scenario** |
+| Token renewal succeeds | Retains the active token with a new TTL | Always receiving a new token ID |
+| Token revoked between checks | Next check can detect it and arrange re-login | Zero `403` errors or stale-token requests ever occurring |
+| 10 session managers in one JVM | Each manager maintains its own state | Automatically merging 10 managers into one session |
+| 10 Kubernetes pods | Each process manages its own token | One Java lock coordinating all 10 pods |
 
-Đồng bộ là giải pháp cho **tranh chấp tại nguồn cấp token**. Vẫn cần TTL hợp lý, bảo vệ credential ban đầu, giới hạn request, monitoring và policy chính xác.
+Synchronization solves **contention at the token provider**. You still need reasonable TTLs, protection of initial credentials, request limits, monitoring, and accurate policies.
 
-## 6. Cấu hình Spring Vault để các request thực sự chia sẻ session
+## 6. Configuring Spring Vault so requests truly share a session
 
-### 6.1. Bean `VaultTemplate` được quản lý chung
+### 6.1. Shared managed `VaultTemplate` bean
 
-Với Spring Vault core, kế thừa `AbstractVaultConfiguration` giúp tạo thành phần Vault theo cơ chế Spring, có session manager quản lý vòng đời mặc định.
+With Spring Vault core, extending `AbstractVaultConfiguration` creates Spring-managed Vault components with a lifecycle-aware session manager by default.
 
 ```java
 import java.net.URI;
@@ -273,11 +273,11 @@ public class VaultConfig extends AbstractVaultConfiguration {
 }
 ```
 
-**Giới hạn ví dụ:** `TokenAuthentication` chỉ lấy token tĩnh để minh họa phạm vi cấu hình. Nó không gửi HTTP login AppRole/Kubernetes. Trong production, workload chạy lâu nên cân nhắc identity-based auth (Kubernetes/AppRole/cloud auth phù hợp hạ tầng) và token lifecycle đúng yêu cầu. Nếu dùng token tĩnh phải có chính sách rotate và thu hồi tại nguồn, cùng khả năng cập nhật session an toàn.
+**Example limitation:** `TokenAuthentication` only reads a static token to illustrate configuration scope. It does not send AppRole/Kubernetes HTTP logins. In production, long-running workloads should consider identity-based auth (Kubernetes/AppRole/cloud auth fitting the platform) with proper token lifecycles. If using a static token, enforce rotation and revocation policies at the source alongside safe session updates.
 
-Khi cấu hình login-based auth, vai trò của session manager vẫn giống nhau: nhận token từ `ClientAuthentication` một lần khi cần phiên, giữ dùng chung và quản lý renew/re-login theo thời hạn.
+When configuring login-based auth, the session manager's role stays the same: acquire a token from `ClientAuthentication` once when a session is needed, share it, and manage renewal/re-login based on lifetime.
 
-### 6.2. Nhiều service gọi cùng một `VaultOperations`
+### 6.2. Multiple services calling the same `VaultOperations`
 
 ```java
 import org.springframework.stereotype.Service;
@@ -304,37 +304,37 @@ public class OrdersSecretService {
 }
 ```
 
-Controller A, background job B và event consumer C đều có thể inject `OrdersSecretService` hoặc một `VaultOperations` bean chung. Spring Vault cung cấp token từ session manager liên kết với client. Chúng không cần tự gọi `ClientAuthentication.login()` trước mỗi thao tác.
+Controller A, background job B, and event consumer C can all inject `OrdersSecretService` or a shared `VaultOperations` bean. Spring Vault supplies the token from the client's associated session manager. They never need to call `ClientAuthentication.login()` manually before each operation.
 
-**Không** tạo `new SimpleSessionManager(...)` trong mỗi lần gọi `readOrders()`, không tạo `VaultTemplate` mới trong filter/interceptor cho từng request, và không tự lưu token trong static variable. Các cách đó có thể phá vỡ phạm vi chia sẻ, làm trùng login và khó quản lý vòng đời.
+**Never** call `new SimpleSessionManager(...)` inside every `readOrders()` invocation, create a new `VaultTemplate` per request in a filter/interceptor, or store tokens in static variables yourself. Those patterns break sharing, duplicate logins, and complicate lifecycle management.
 
-### 6.3. Scope phải cùng với danh tính
+### 6.3. Scope must align with identity
 
-Một session manager dùng chung hợp lý khi các request của workload **cùng danh tính, cùng Vault namespace và cùng phạm vi chính sách**.
+A single shared session manager makes sense when a workload's requests **share the same identity, Vault namespace, and policy scope**.
 
-Nếu ứng dụng có người dùng/tenant thật sự khác danh tính hoặc Vault policy, dùng một token quyền rộng rồi chia sẻ tùy tiện có thể gây leo thang quyền. Khi đó cần thiết kế phiên độc lập theo principal/tenant và khả năng revoke riêng. **Số lượng session manager hợp lý phụ thuộc mô hình identity**, không đơn thuần phụ thuộc số lượng endpoint.
+If an application has end users/tenants with genuinely distinct identities or Vault policies, sharing one broad-privileged token recklessly can cause privilege escalation. Instead, design independent sessions per principal/tenant with separate revocation capability. **The right number of session managers depends on your identity model**, not merely the number of endpoints.
 
-## 7. Timeline minh họa: 100 request và một lần lấy token
+## 7. Illustrative timeline: 100 requests and one token acquisition
 
-Tưởng tượng `orders-service` có thread pool 100 thread; tất cả bắt đầu đọc KV sau khi triển khai:
+Imagine `orders-service` has a 100-thread pool, and all threads start reading KV right after deployment:
 
-| Thời điểm minh họa | Sự kiện | Kết quả với cùng `SessionManager` |
+| Illustrative time | Event | Outcome with a single `SessionManager` |
 | --- | --- | --- |
-| 09:00:00.000 | Worker A vào `getSessionToken()`; chưa có token | Bắt đầu lấy phiên/login |
-| 09:00:00.002 | B–Z cũng vào `getSessionToken()` | Chờ/điều phối theo trạng thái phiên |
-| 09:00:00.080 | Login thành công, nhận token `T1` | Lưu token cho phiên |
-| 09:00:00.081 | Các thread tiếp tục lấy phiên | Sử dụng token `T1` |
-| 09:00:00.082+ | Hàng chục request KV/Transit/PKI chạy | Vault thực thi và kiểm tra policy từng request |
-| 09:25 | Token còn hạn nhưng đến lịch renew giả định | Gia hạn `T1` nếu renewable và Vault cho phép |
-| 09:31 | Có request tiếp theo | Dùng token hiện hành theo trạng thái quản lý |
+| 09:00:00.000 | Worker A enters `getSessionToken()`; no token yet | Begins session acquisition/login |
+| 09:00:00.002 | B–Z also enter `getSessionToken()` | Wait/coordinate on session state |
+| 09:00:00.080 | Login succeeds, receives token `T1` | Stores token for the session |
+| 09:00:00.081 | Remaining threads obtain session token | Use token `T1` |
+| 09:00:00.082+ | Dozens of KV/Transit/PKI requests execute | Vault executes and enforces policy per request |
+| 09:25 | Token still valid, hits hypothetical renewal schedule | Renews `T1` if renewable and allowed by Vault |
+| 09:31 | Subsequent requests arrive | Use the current managed token |
 
-Các thời điểm chỉ là **giả định để giải thích**; Spring Vault không cam kết 80 ms login, không có bảo đảm 100% request cùng T1 trong mọi trường hợp có rotation/revoke, và Vault có thể limit request độc lập với session.
+Timestamps are **hypothetical for explanation only**; Spring Vault does not promise 80 ms logins, does not guarantee 100% of requests use `T1` across rotations/revocations, and Vault may rate-limit requests independently of sessions.
 
-Từ góc nhìn hiệu năng, đồng bộ login làm **request đầu tiên ở trạng thái cold session chịu chi phí login**, còn các request kế tiếp trong cùng phiên tránh chi phí login lặp lại. Nếu auth backend chậm, các thread chờ token đầu tiên có thể tắc nghẽn; vẫn phải cấu hình timeout, capacity và thông báo lỗi rõ ràng. Đừng tăng thread pool vô hạn để "giải" thời gian đăng nhập.
+From a performance standpoint, login synchronization makes **the first request on a cold session pay the login cost**, while subsequent requests in that session avoid repeated logins. If the auth backend is slow, threads waiting on the initial token can pile up; still configure timeouts, capacity bounds, and clear error reporting. Never grow thread pools unboundedly to "solve" login latency.
 
-## 8. Vì sao đồng bộ trong một process chưa đủ cho cả cụm?
+## 8. Why single-process synchronization is not enough for an entire cluster
 
-Một ứng dụng có thể có 8 pod sau Kubernetes rolling deployment. Mỗi pod là một process Java với `SessionManager`, memory và lock riêng. Khi 8 pod khởi động cùng lúc:
+An application might run 8 pods after a Kubernetes rolling deployment. Each pod is a separate Java process with its own `SessionManager`, memory, and locks. When 8 pods start simultaneously:
 
 ```mermaid
 flowchart LR
@@ -342,71 +342,71 @@ flowchart LR
     B[Pod B: SessionManager B] --> VA
     C[Pod C: SessionManager C] --> VA
     D[Pod D: SessionManager D] --> VA
-    VA --> V[Vault tokens cho từng workload instance]
+    VA --> V[Vault tokens per workload instance]
 ```
 
-Khả năng xuất hiện **8 login** ở cấp cụm là bình thường, dù trong mỗi pod có hàng chục thread được đồng bộ về một lần lấy phiên. Không có lock JVM nào tự động điều phối tất cả process.
+Seeing **8 logins** cluster-wide is normal, even though dozens of threads inside each pod synchronize down to one session acquisition. No JVM lock automatically coordinates across all processes.
 
-Một số lựa chọn giảm tải auth backend khi scale lớn:
+Ways to reduce auth backend load at large scale:
 
-- Chia đều nhịp khởi động pod bằng chiến lược rollout, startup probes, readiness và giới hạn mức độ song song; tránh đồng thời tạo hàng nghìn process mới.
-- Cấu hình Vault auth role/policy và TTL phù hợp. Tối ưu renew để hạn chế số lần phải re-login, nhưng tuân thủ max TTL và đặc tính identity.
-- Dùng backoff có jitter cho lỗi mạng, quá tải hoặc tạm thời không sẵn sàng. Tránh retry vô hạn, đặc biệt với lỗi 400/403 do cấu hình/permission.
-- Phân tích auth request rate theo **pod** và theo **Vault auth mount**, không chỉ tính tổng số `VaultTemplate.read(...)`.
-- Khi cần HA, giám sát Vault backend, storage, quotas và dependencies của auth provider (Kubernetes TokenReview/cloud identity endpoints).
+- Stagger pod startup using rollout strategies, startup probes, readiness gates, and concurrency limits; avoid launching thousands of new processes simultaneously.
+- Configure appropriate Vault auth roles/policies and TTLs. Tune renewal to minimize re-logins while respecting max TTL and identity characteristics.
+- Use jittered backoff for network errors, overload, or transient unavailability. Avoid infinite retries, especially on `400`/`403` config/permission errors.
+- Analyze auth request rates per **pod** and per **Vault auth mount**, not just total `VaultTemplate.read(...)` throughput.
+- When HA is needed, monitor the Vault backend, storage, quotas, and auth provider dependencies (Kubernetes TokenReview / cloud identity endpoints).
 
-**Không nên giải quyết bằng cách phát một Vault token chung qua file chung, log hoặc cache phân tán cho mọi pod.** Cách này có thể đánh mất phân đoạn danh tính, truy vết và khả năng thu hồi theo workload. Nếu một kiến trúc chủ đích cần token dùng chung, phải đánh giá riêng trust boundary, vòng đời và quyền truy cập, không xem đây là mặc định.
+**Do not solve this by distributing one shared raw Vault token across all pods via a shared file, log, or distributed cache.** That destroys identity isolation, audit traceability, and per-workload revocation. If an architecture intentionally requires a shared token, evaluate trust boundaries, lifecycles, and access control explicitly rather than making it the default.
 
-## 9. Những điều xảy ra khi login thất bại
+## 9. What happens when login fails?
 
-### 9.1. Nhiều thread gặp cùng một lỗi
+### 9.1. Multiple threads observe the same failure
 
-Giả sử lần đầu login AppRole bị 403 do `role_id` hoặc `secret_id` không hợp lệ. Các thread chờ session manager có thể cùng quan sát lỗi hoặc trigger các lần thử tiếp theo theo thời điểm và trạng thái; **không có bảo đảm toàn cục chỉ một lần thử login bất kể thất bại**.
+Suppose the first AppRole login returns `403` due to an invalid `role_id` or `secret_id`. Threads waiting on the session manager may all observe the failure or trigger subsequent attempts depending on timing and state; **there is no global guarantee of only one HTTP login attempt across failure scenarios**.
 
-Không nên áp dụng một vòng retry vô hạn ở từng HTTP request:
+Never wrap every HTTP request in an infinite retry loop:
 
 ```text
-N request đến → không có token
+N requests arrive → no token
       ↓
 Auth 403 / Vault unavailable
       ↓
-N request tự retry ngay lập tức × K lần
+N requests immediately self-retry × K times
       ↓
-Tăng tải, làm che nguyên nhân và kéo dài outage
+Amplifies load, hides root cause, and prolongs outage
 ```
 
-Hướng xử lý là nhận dạng lỗi theo loại, giới hạn retry và bảo đảm fail-fast ở lỗi cấu hình. Một request cần token mới không có nghĩa auth provider sẽ luôn cấp được token.
+The right approach is classifying errors by type, bounding retries, and failing fast on configuration errors. A request needing a new token does not mean the auth provider can always issue one.
 
-### 9.2. Phân loại lỗi để có hành động phù hợp
+### 9.2. Classifying errors for appropriate action
 
-| Triệu chứng | Phân tích trước | Hành động |
+| Symptom | Analyze first | Action |
 | --- | --- | --- |
-| Login HTTP 400 | Sai payload, role, mount, credential format | Sửa cấu hình/role; không retry mù |
-| Login HTTP 403 | Credential/identity không được phép hoặc auth role policy sai | Kiểm tra auth mount, policy, identity, audit log |
-| Login 429 / backend throttling | Giới hạn tốc độ, thiếu năng lực xử lý | Backoff + jitter + giới hạn concurrency; rà soát capacity |
-| Vault 5xx, TCP timeout, DNS/TLS lỗi | Vault/network/provider chưa sẵn sàng | Retry có giới hạn nếu phù hợp, đo timeout riêng |
-| Login thành công, KV trả 403 | Token có thể hợp lệ nhưng ACL thiếu `read`, sai mount/path | Kiểm tra Vault policy; đăng nhập lại cùng role không tự thêm quyền |
-| Token bị revoke sau khi trả cho thread | Race giữa phát hành và request API | Chấp nhận lỗi có thể xảy ra; quan sát, xử lý lại có kiểm soát nếu thao tác an toàn |
-| Renew thất bại liên tục | TTL/max TTL, renewable, provider, policy, network | Đo các lần renew/re-login; xác định credential ban đầu còn dùng được không |
-| Lỗi chỉ khi nhiều thread | Manager/HTTP client bị tạo mỗi request hoặc cache token tự viết | Kiểm tra bean scope, session manager identity và concurrency test |
+| Login HTTP 400 | Bad payload, role, mount, or credential format | Fix configuration/role; never retry blindly |
+| Login HTTP 403 | Credential/identity rejected or wrong auth role policy | Check auth mount, policies, identity, audit logs |
+| Login 429 / backend throttling | Rate limits or insufficient capacity | Backoff + jitter + concurrency cap; review capacity |
+| Vault 5xx, TCP timeout, DNS/TLS error | Vault/network/provider unavailable | Bounded retry if appropriate; measure timeouts separately |
+| Login succeeds, KV returns 403 | Token may be valid, yet ACL lacks `read` or wrong mount/path | Check Vault policy; re-logging in with the same role adds no permissions |
+| Token revoked right after handed to thread | Race between issuance and API request | Accept errors can happen; observe and handle with controlled retry if safe |
+| Repeated renewal failures | TTL/max TTL, renewable, provider, policy, network | Measure renew/re-login attempts; verify whether initial credentials remain valid |
+| Errors only under multithreading | Manager/HTTP client created per request or custom token cache | Check bean scope, session manager identity, and run concurrency tests |
 
-Cẩn trọng khi retry **Transit encrypt** hay **PKI issuance**: có thể tạo kết quả mới hoặc cấp certificate mới; không nên tự lặp những thao tác có side effects nếu không có hợp đồng idempotency và kiểm soát tác động.
+Be cautious when retrying **Transit encrypt** or **PKI issuance**: retries can generate new ciphertexts or mint extra certificates; never auto-repeat side-effecting operations without an idempotency contract and impact controls.
 
-### 9.3. Timeout và backpressure
+### 9.3. Timeouts and backpressure
 
-Một đăng nhập kéo dài 10 giây có thể khiến nhiều request đợi token, dẫn đến timeout ở lớp HTTP và hàng đợi tăng nhanh. Nên:
+A 10-second login stall can pile up many threads waiting for a token, causing HTTP-layer timeouts and rapid queue growth. Therefore:
 
-1. Đặt connect/read timeout hợp lý cho Vault client và provider auth.
-2. Giới hạn lượng công việc đồng thời đòi token trong cold start; ưu tiên readiness rõ ràng.
-3. Dùng bounded retry và backoff có jitter cho lỗi tạm thời.
-4. Trả trạng thái lỗi phù hợp cho upstream; không làm request chờ vô hạn.
-5. Theo dõi thời gian `getSessionToken()` trong tình huống cold session và thời gian thực hiện KV/Transit/PKI **riêng biệt**.
+1. Configure sensible connect/read timeouts on both the Vault client and auth provider calls.
+2. Bound concurrent work demanding a token on cold start; favor explicit readiness checks.
+3. Use bounded retries with jittered backoff for transient errors.
+4. Return appropriate error statuses upstream; never let requests hang indefinitely.
+5. Track `getSessionToken()` cold-session latency **separately** from KV/Transit/PKI execution latency.
 
-**Tránh log credential**: token, role secret ID, JWT, private key và dữ liệu secret không được ghi trong stacktrace mở rộng, header dump, trace span hoặc metric label.
+**Never log credentials:** tokens, role secret IDs, JWTs, private keys, and secret data must never appear in expanded stack traces, header dumps, trace spans, or metric labels.
 
-## 10. "Tự khóa" ở lớp nghiệp vụ có cần thiết không?
+## 10. Is "manual locking" in the business layer necessary?
 
-Một thiết kế dễ thấy là:
+A common pattern people reach for is:
 
 ```java
 synchronized (lock) {
@@ -414,13 +414,13 @@ synchronized (lock) {
 }
 ```
 
-Trong workload dùng session manager đúng cách, đoạn này thường **không giúp giảm login** vì Spring Vault đã chịu trách nhiệm điều phối việc lấy token. Ngược lại, nó ép **mọi request KV** chạy lần lượt, tạo điểm nghẽn không cần thiết. Nếu còn logic khác cần khóa (ví dụ cập nhật trạng thái nghiệp vụ chung), khóa phải được thiết kế theo tính nhất quán của **dữ liệu nghiệp vụ**, không gắn tùy tiện vào yêu cầu lấy token.
+In a workload using a session manager properly, this usually **does not reduce logins** because Spring Vault already coordinates token acquisition. On the contrary, it forces **every KV request** to run sequentially, creating an unnecessary bottleneck. If other logic genuinely requires locking (such as updating shared business state), design locks around **business data** consistency rather than slapping them onto token requests.
 
-Một đoạn pseudo-code diễn đạt **ý tưởng single-flight**, không phải source code Spring Vault:
+A pseudo-code snippet illustrating the **single-flight idea**, not Spring Vault's source code:
 
 ```java
-// PSEUDO-CODE: KHÔNG copy thành SessionManager production.
-// Bỏ qua TTL, renew, revoke, error handling và nhiều chi tiết cạnh tranh.
+// PSEUDO-CODE: DO NOT copy as a production SessionManager.
+// Omits TTL, renewal, revocation, error handling, and many concurrency details.
 VaultToken obtainToken() {
     VaultToken current = cachedToken;
     if (current != null) {
@@ -436,98 +436,98 @@ VaultToken obtainToken() {
 }
 ```
 
-Bản phác thảo chỉ minh họa hai nguyên lý: **kiểm tra lại trạng thái sau khi vào vùng đồng bộ** và **chia sẻ kết quả** cho nhiều luồng. Một session manager dùng thật còn phải xử lý thứ tự bộ nhớ Java, an toàn publication, renew, TTL, scheduling, lỗi, shutdown và nhiều trạng thái token khác. Hãy dùng implementation có sẵn của Spring Vault thay vì tự viết cache theo pseudo-code.
+This sketch only illustrates two principles: **re-checking state after entering the synchronized block** and **sharing the result** across threads. A real session manager must also handle Java memory ordering, safe publication, renewal, TTLs, scheduling, errors, shutdown, and multiple token states. Use Spring Vault's built-in implementations rather than writing a custom cache from pseudo-code.
 
-## 11. Kiểm thử tích hợp với Vault thật
+## 11. Integration testing against a real Vault
 
-Kiểm thử chỉ đếm `ClientAuthentication.login()` cho biết logic điều phối trong JVM, nhưng chưa kiểm chứng auth method và Vault policy thực sự. Nên có một bài integration test với Vault thử nghiệm và danh tính riêng.
+Tests that merely count `ClientAuthentication.login()` calls verify in-JVM coordination logic, but do not verify real auth methods or Vault policies. Maintain an integration test suite against a test Vault with a dedicated identity.
 
-### 11.1. Chuẩn bị
+### 11.1. Setup
 
-- Vault test cô lập có `AppRole` hoặc Kubernetes auth và role/policy chỉ cho phép hoạt động test.
-- KV v2 ở mount `secret`, key `orders` đã có dữ liệu giả.
-- `orders-service` chạy một `VaultTemplate`/`SessionManager` có scope rõ ràng, có thể bật metrics và Vault audit log đã che thông tin nhạy cảm.
-- Token TTL ngắn nhưng đủ thời gian cho đợt concurrency; không dùng root token và không can thiệp token production.
+- Isolated test Vault with `AppRole` or Kubernetes auth and a role/policy scoped strictly to test operations.
+- KV v2 at mount `secret`, key `orders` populated with dummy data.
+- `orders-service` running a clearly scoped `VaultTemplate`/`SessionManager`, optionally with metrics and sanitized Vault audit logs enabled.
+- Short token TTL that still gives enough time for the concurrency burst; never use a root token or touch production tokens.
 
-### 11.2. Các ca kiểm thử có giá trị
+### 11.2. Valuable test cases
 
-| Ca | Thiết lập | Quan sát kỳ vọng |
+| Case | Setup | Expected observation |
 | --- | --- | --- |
-| Cold start | 30 thread đồng thời đọc KV bằng một manager | Auth login được điều phối trong một instance; nhiều request KV có thể cùng dùng Vault token đầu tiên |
-| Warm session | Lặp 30 request ngay sau đợt đầu | Không có login mới cho từng request; số KV read tăng |
-| Hai manager độc lập | Tạo hai bean manager riêng có cùng credential test | Mỗi manager có phiên riêng; đồng bộ của manager A không bảo vệ manager B |
-| Token gần hết TTL | Dùng `LifecycleAwareSessionManager`, TTL test có thể renew | Quan sát `renew-self` hoặc re-login theo policy Vault |
-| Token bị revoke | Operator revoke **chỉ token test** | Một số request có thể thất bại; phiên được xử lý theo lỗi lifecycle, cần login lại nếu auth còn hợp lệ |
-| Auth backend không sẵn sàng | Giả lập lỗi mạng/HTTP tại test environment | Không có retry vô hạn, timeout có giới hạn, lỗi được báo rõ |
-| ACL thiếu quyền | Đổi policy test để cấm `read` | Login có thể thành công nhưng KV trả `403`; không tự động được thêm quyền |
-| Multi-instance | Khởi động 3 JVM/pod thử nghiệm | Có thể có ba login độc lập; xác minh không có kỳ vọng khóa toàn cụm |
+| Cold start | 30 concurrent threads reading KV via one manager | Auth login is coordinated within the single instance; many KV requests can share the first Vault token |
+| Warm session | Repeat 30 requests right after the first wave | No fresh login per request; KV read count increases |
+| Two independent managers | Create two separate manager beans with the same test credentials | Each manager holds its own session; manager A's lock does not protect manager B |
+| Token near TTL expiry | Use `LifecycleAwareSessionManager` with a renewable test TTL | Observe `renew-self` or re-login per Vault policy |
+| Revoked token | Operator revokes **only the test token** | Some requests may fail; session handles lifecycle failure and re-logs in if auth remains valid |
+| Auth backend unavailable | Simulate network/HTTP outage in test environment | No infinite retries, bounded timeouts, errors reported clearly |
+| Missing ACL permission | Change test policy to deny `read` | Login may succeed while KV returns `403`; permissions are not elevated automatically |
+| Multi-instance | Start 3 test JVMs/pods | Up to three independent logins may occur; confirm no expectation of cluster-wide locking |
 
-**Cách đọc audit log:** phân biệt `auth/approle/login`, `auth/token/lookup-self`, `auth/token/renew-self` với `secret/data/orders`. Không so sánh tổng request Vault rồi suy ra tổng số login; token lookup/renew là endpoint quản lý phiên riêng.
+**How to read audit logs:** distinguish `auth/approle/login`, `auth/token/lookup-self`, and `auth/token/renew-self` from `secret/data/orders`. Never take total Vault request count as total login count; token lookup/renew are separate session-management endpoints.
 
-### 11.3. Phép đo nên lưu
+### 11.3. Measurements to capture
 
-Ghi tổng số request, số manager, số lần login bắt đầu/thành công, số lần renew, số request gặp 403/429/5xx, p50/p95/p99 của **lần lấy token đầu tiên** và của API nghiệp vụ. Khi dùng trường token để phân nhóm ở test, chỉ dùng **token accessor hoặc identifier đã được ẩn/giới hạn theo chuẩn bảo mật**, không ghi raw Vault token ra log.
+Record total requests, manager count, started/succeeded logins, renewals, `403/429/5xx` counts, and p50/p95/p99 latencies for **initial token acquisition** as well as business APIs. When grouping by token in tests, use only **the token accessor or a security-compliant masked identifier**, never writing raw Vault tokens to logs.
 
-Đo bằng `AuthenticationListener` / `AuthenticationErrorListener` nếu phiên bản Spring Vault của dự án hỗ trợ, hoặc dùng telemetry an toàn ở tầng HTTP và Vault audit log. Sự kiện có thể được phát từ **request thread** hoặc **background renewal thread**, nên consumer của listener phải thread-safe và không thực hiện tác vụ blocking nặng.
+Measure via `AuthenticationListener` / `AuthenticationErrorListener` if supported by your project's Spring Vault version, or use safe HTTP-layer telemetry and Vault audit logs. Events may fire from **request threads** or **background renewal threads**, so listener consumers must be thread-safe and avoid heavy blocking work.
 
-## 12. Lưu ý riêng cho Spring Cloud Vault và reactive client
+## 12. Special notes for Spring Cloud Vault and reactive clients
 
-Nếu dùng **Spring Cloud Vault** để nạp ConfigData, session token có thể được lấy ở **bước khởi động cấu hình** trước khi endpoint ứng dụng nhận request. Khi đó bạn không thấy request nghiệp vụ đầu tiên là request gây login, nhưng bài toán điều phối concurrent token vẫn tồn tại trong lớp quản lý phiên. Có thể dùng session lifecycle do Spring Cloud Vault cung cấp; kiểm tra giá trị cấu hình `spring.cloud.vault.session.lifecycle.enabled` cho version dự án. Không tạo session manager độc lập mỗi nơi chỉ vì có nhiều property sources.
+If using **Spring Cloud Vault** to load ConfigData, the session token may be acquired during the **configuration bootstrap step** before application endpoints accept traffic. In that case you will not see the first business request trigger login, yet concurrent token coordination still matters inside the session layer. You can rely on Spring Cloud Vault's session lifecycle; verify `spring.cloud.vault.session.lifecycle.enabled` for your project version. Never create independent session managers in every place merely because there are multiple property sources.
 
-Nếu dùng **reactive API**, Spring Vault có `ReactiveLifecycleAwareSessionManager` để quản lý phiên reactive. Không copy `synchronized`/`Thread.sleep` vào Netty event loop hoặc chặn một `Mono` không cần thiết. Dùng thành phần session manager reactive được thiết kế cho concurrency và cancellation; các bảo đảm cụ thể của imperative manager không nên được suy diễn trực tiếp cho custom reactive pipeline. Với các publisher tạo mới `ClientAuthentication`/client khi subscribe, cần đánh giá scope và việc chia sẻ kết quả.
+If using **reactive APIs**, Spring Vault provides `ReactiveLifecycleAwareSessionManager` to manage reactive sessions. Never copy `synchronized`/`Thread.sleep` onto the Netty event loop or block a `Mono` unnecessarily. Use reactive session manager components designed for concurrency and cancellation; specific guarantees of imperative managers should not be extrapolated directly to custom reactive pipelines. For publishers creating a fresh `ClientAuthentication`/client upon subscription, evaluate scope and result sharing carefully.
 
-## 13. Những sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hệ quả | Cách đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Tạo `VaultTemplate` và `SessionManager` trong từng request handler | Mỗi request có thể tạo phiên/login riêng | Inject bean dùng chung theo workload |
-| Dùng `SimpleSessionManager` cho token ngắn hạn rồi cho rằng đã xử lý TTL | Token stale, request bị 403 sau expiry | Dùng cơ chế lifecycle phù hợp; theo dõi renew/re-login |
-| Cho rằng renew thành công sẽ nhận token mới | Nhầm số token/logins và không hiểu TTL | Phân biệt renew **T1** với login lấy **T2** |
-| Mỗi pod dùng chung raw Vault token trên cache toàn cụm | Rủi ro rò rỉ, thu hồi/truy vết khó | Quản lý danh tính và token theo instance |
-| Thêm `synchronized` bao quanh toàn bộ `VaultTemplate.read` | Biến Vault I/O thành điểm nghẽn tuần tự | Để session manager điều phối token; chỉ khóa dữ liệu nghiệp vụ cần khóa |
-| Retry 403 vô hạn | Tạo login storm; lỗi policy không biến mất | Chẩn đoán auth/ACL và retry có điều kiện |
-| Ghi token vào log để chứng minh reuse | Lộ credential cho người đọc log | Đếm login/renew và dùng metadata an toàn |
-| Tự viết cache token không quan tâm revoke/TTL | Race condition, token stale, không có renew lifecycle | Dùng implementation session manager có sẵn |
+| Creating `VaultTemplate` and `SessionManager` inside every request handler | Every request can spin up its own session/login | Inject shared beans scoped per workload |
+| Using `SimpleSessionManager` for short-lived tokens assuming TTL is handled | Stale tokens, requests fail with 403 after expiry | Use an appropriate lifecycle manager; track renew/re-login |
+| Assuming successful renewal returns a new token | Miscounts tokens/logins and misunderstands TTL | Distinguish renewing **T1** from logging in for **T2** |
+| Sharing one raw Vault token across all pods via cluster-wide cache | Exposure risk, difficult revocation and tracing | Manage identity and tokens per instance |
+| Wrapping all `VaultTemplate.read` calls in `synchronized` | Turns Vault I/O into a serial bottleneck | Let session manager coordinate tokens; lock only business data needing locks |
+| Retrying 403 infinitely | Triggers login storms; policy errors never heal | Diagnose auth/ACL and retry conditionally |
+| Logging tokens to prove reuse | Leaks credentials to anyone reading logs | Count logins/renewals and use safe metadata |
+| Writing a custom token cache ignoring revocation/TTL | Race conditions, stale tokens, no renewal lifecycle | Use Spring Vault's built-in session manager implementations |
 
-## 14. Checklist trước khi đưa lên môi trường thật
+## 14. Pre-production checklist
 
-- [ ] Mỗi phạm vi identity/workload có `SessionManager` và `VaultTemplate` hợp lý, không tạo mới theo HTTP request.
-- [ ] Biết auth method cấp `LoginToken` hay token tĩnh; biết cách nhận token mới khi token cũ không còn hiệu lực.
-- [ ] Chọn lifecycle manager có khả năng renew/re-login cho workload dài hạn, hiểu giới hạn TTL, renewable và max TTL.
-- [ ] Phân biệt thời điểm login, renew, lookup-self và request KV/Transit/PKI trên audit/metrics.
-- [ ] Có timeout, retry giới hạn, backoff có jitter cho sự cố tạm thời và alert khi login/renew liên tục lỗi.
-- [ ] Không đánh đồng JVM lock với điều phối token trên nhiều pod, không chia sẻ raw token ngoài trust boundary.
-- [ ] Đã kiểm thử cold session concurrency, warm reuse, renewal/revoke và một lỗi network/auth.
-- [ ] Vault policies cấp quyền tối thiểu cho từng mount/path; kiểm tra trường hợp login thành công nhưng nghiệp vụ nhận `permission denied`.
-- [ ] Không log Vault token, JWT, SecretId hoặc KV secrets; audit log/metrics được phân quyền phù hợp.
+- [ ] Each identity/workload scope has a well-scoped `SessionManager` and `VaultTemplate`, never instantiated per HTTP request.
+- [ ] Know whether the auth method issues a `LoginToken` or static token, and how a new token is obtained once the old one becomes invalid.
+- [ ] Choose a lifecycle manager supporting renew/re-login for long-running workloads, understanding TTL, renewability, and max TTL bounds.
+- [ ] Distinguish login, renewal, lookup-self, and KV/Transit/PKI requests in audit logs and metrics.
+- [ ] Enforce timeouts, bounded retries, jittered backoff for transient failures, and alerts on sustained login/renew errors.
+- [ ] Do not confuse a JVM lock with multi-pod token coordination, and never share raw tokens across trust boundaries.
+- [ ] Tested cold-session concurrency, warm reuse, renewal/revocation, and a network/auth failure scenario.
+- [ ] Vault policies grant least privilege per mount/path; tested the case where login succeeds yet business calls receive `permission denied`.
+- [ ] Never log Vault tokens, JWTs, SecretIDs, or KV secrets; restrict access to audit logs and metrics appropriately.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao 100 lời gọi `VaultTemplate.read(...)` không nên tạo 100 HTTP login?
-2. Vai trò của `ClientAuthentication` khác `SessionManager` ở điểm nào?
-3. `SimpleSessionManager` đồng bộ được điều gì và thiếu gì khi token đã bị revoke?
-4. Khi `LifecycleAwareSessionManager` renew thành công, có bắt buộc phải thay token ID không?
-5. Vì sao một pod dùng 50 thread có thể chỉ cần một lượt lấy token đầu tiên, trong khi 5 pod vẫn có thể tạo 5 lượt login?
-6. Khi login đầu tiên thất bại, vì sao không nên tuyên bố rằng Spring Vault bảo đảm toàn hệ thống chỉ có một lần HTTP login?
-7. Nếu login thành công nhưng tất cả KV reads trả `403`, nên kiểm tra session manager hay Vault ACL policy trước?
-8. Tại sao không nên `synchronized` toàn bộ thao tác Transit/PKI chỉ để hạn chế login?
-9. Làm thế nào để test đồng thời mà không cần ghi raw token vào log hoặc dùng Vault production?
-10. Khi nào retry request nghiệp vụ cần thận trọng với tính idempotent, đặc biệt ở Transit và PKI?
+1. Why shouldn't 100 calls to `VaultTemplate.read(...)` trigger 100 HTTP logins?
+2. How does the role of `ClientAuthentication` differ from `SessionManager`?
+3. What does `SimpleSessionManager` synchronize, and what is missing when a token is revoked?
+4. When `LifecycleAwareSessionManager` successfully renews a token, must the token ID change?
+5. Why might one pod with 50 threads need only one initial token acquisition, while 5 pods can still produce 5 logins?
+6. When the initial login fails, why shouldn't you claim Spring Vault guarantees strictly one system-wide HTTP login?
+7. If login succeeds yet all KV reads return `403`, should you inspect the session manager or the Vault ACL policy first?
+8. Why shouldn't you put `synchronized` around all Transit/PKI operations just to limit logins?
+9. How can you test concurrency without logging raw tokens or using a production Vault?
+10. When must retrying business requests be especially cautious about idempotency, particularly with Transit and PKI?
 
-## 16. Ghi nhớ và tài liệu tham khảo
+## 16. Takeaways and references
 
-- **`SessionManager` là nơi điều phối việc lấy Vault token cho các lời gọi Spring Vault.** Cùng một manager giúp các thread dùng chung phiên, tránh nhân số lượt login chỉ vì nhiều request đến đồng thời.
-- **`SimpleSessionManager` đồng bộ login lần đầu nhưng không quản lý refresh.** Với workload chạy lâu, `LifecycleAwareSessionManager` bổ sung renew và lấy phiên mới khi cần.
-- Renew token, re-login và request nghiệp vụ là các hành động khác nhau. Không có bảo đảm rằng token vẫn hợp lệ sau khi thread cầm token, vì Vault có thể revoke token bất cứ lúc nào.
-- Bảo đảm đồng bộ theo phạm vi **session manager trong một process**. Nhiều manager, pod hoặc VM vẫn có thể nhận các token riêng.
-- Giữ cấu hình identity, TTL, Vault policy, timeout và telemetry đúng để xử lý các đợt concurrency một cách an toàn.
+- **`SessionManager` coordinates Vault token acquisition for Spring Vault calls.** A single shared manager lets threads share a session, avoiding multiplying logins solely because requests arrive concurrently.
+- **`SimpleSessionManager` synchronizes the initial login but does not manage refreshes.** For long-running workloads, `LifecycleAwareSessionManager` adds renewal and fresh session acquisition when needed.
+- Token renewal, re-login, and business requests are distinct actions. There is no guarantee a token stays valid after a thread receives it, since Vault can revoke tokens at any moment.
+- Synchronization guarantees are scoped to **a single session manager within one process**. Separate managers, pods, or VMs can still acquire distinct tokens.
+- Keep identity configuration, TTLs, Vault policies, timeouts, and telemetry accurate to handle concurrency bursts safely.
 
-Nguồn kiểm tra thêm theo phiên bản Spring Vault đang sử dụng:
+Additional version-specific references:
 
-- [Spring Vault — Authentication Methods và Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
+- [Spring Vault — Authentication Methods and Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault API — SessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/SessionManager.html)
 - [Spring Vault API — SimpleSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/SimpleSessionManager.html)
 - [Spring Vault API — LifecycleAwareSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html)
 - [Spring Vault API — ReactiveLifecycleAwareSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/ReactiveLifecycleAwareSessionManager.html)
-- [HashiCorp Vault — Tokens và token types](https://developer.hashicorp.com/vault/docs/concepts/tokens)
-- [HashiCorp Vault — Lease, Renew và Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)
+- [HashiCorp Vault — Tokens and token types](https://developer.hashicorp.com/vault/docs/concepts/tokens)
+- [HashiCorp Vault — Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease)

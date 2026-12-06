@@ -1,37 +1,37 @@
-# Xử lý entity trong bộ nhớ sau khi rollback
+# Handling In-Memory Entities After Rollback
 
-Khi một giao dịch thất bại trong JPA, lập trình viên thường gọi `rollback()` và kỳ vọng mọi thứ trở lại trạng thái ban đầu. **Database có thể hoàn tác các thao tác ghi thuộc transaction, nhưng Java object không tự động quay ngược những setter, method nghiệp vụ hoặc thay đổi collection đã chạy trong bộ nhớ.**
+When a transaction fails in JPA, developers often call `rollback()` and expect everything to revert to its original state. **The database can undo write operations belonging to the transaction, yet Java objects do not automatically revert setters, business methods, or in-memory collection edits.**
 
-Đây là điểm cốt lõi của bài **“Xử lý entity trong bộ nhớ sau khi rollback”**, thuộc chương **Giao dịch** của chủ đề **Data Persistence Relational Access ORM JPA**.
+This is the core takeaway of **"Handling In-Memory Entities After Rollback"**, part of the **Transactions** chapter under the **Data Persistence Relational Access ORM JPA** topic.
 
-Giả sử một giao dịch thay đổi tên sách:
+Suppose a transaction changes a book's title:
 
 ```java
 Book book = entityManager.find(Book.class, 42L);
-book.rename("JPA nâng cao");
+book.rename("Advanced JPA");
 entityManager.getTransaction().rollback();
 ```
 
-Sau rollback, hàng database có thể vẫn giữ tên cũ, nhưng biến Java `book` có thể vẫn trả về `"JPA nâng cao"`. Thậm chí object có thể giữ một ID mới sinh, một version đã thay đổi hoặc một collection đã được bổ sung phần tử, dù các thay đổi tương ứng không được commit.
+After rollback, the database row still keeps the old title, yet the Java variable `book` may still return `"Advanced JPA"`. The object can even still hold a newly generated ID, a changed version, or an appended collection element, even though the corresponding changes never committed.
 
-Vì thế, xử lý rollback đúng đòi hỏi phân biệt rõ **bốn lớp trạng thái**:
+Therefore, handling rollback properly requires separating **four layers of state**:
 
-1. **Trạng thái Java object**: field, tham chiếu, collection, cờ và dữ liệu đang nằm trong heap.
-2. **Persistence context**: các entity nào còn được quản lý, những thay đổi nào đã được theo dõi hoặc chờ flush.
-3. **Database transaction**: câu SQL nào đã được thực thi và có được commit hay đã rollback.
-4. **Tác động bên ngoài database**: email, message, HTTP call, file, cache và những side effect không nhất thiết chịu sự điều khiển của cùng transaction.
+1. **Java object state**: fields, references, collections, flags, and data sitting in the heap.
+2. **Persistence context**: which entities remain managed, and which changes were tracked or queued for flush.
+3. **Database transaction**: which SQL statements executed and whether they committed or rolled back.
+4. **Effects outside the database**: emails, messages, HTTP calls, files, caches, and side effects not necessarily governed by the same transaction.
 
-Bài viết sẽ đi từ ví dụ cơ bản đến cách tổ chức transaction, xử lý entity mới/đã sửa/chờ xóa, vấn đề ID và version, retry, Spring/Jakarta EE, và bài tập để nhận biết những lỗi thường gặp.
+This article progresses from basic examples to transaction structuring, handling new/modified/scheduled-for-removal entities, ID and version issues, retries, Spring/Jakarta EE, and exercises to spot common pitfalls.
 
-## 1. Rollback thực sự hoàn tác điều gì?
+## 1. What Does Rollback Actually Undo?
 
-Một transaction quan hệ có thể gồm:
+A relational transaction might consist of:
 
 ```sql
 BEGIN;
 
 UPDATE books
-SET title = 'JPA nâng cao'
+SET title = 'Advanced JPA'
 WHERE id = 42;
 
 INSERT INTO audit_logs(entity_id, action)
@@ -40,60 +40,60 @@ VALUES (42, 'RENAME_BOOK');
 ROLLBACK;
 ```
 
-Khi rollback thành công, các thay đổi SQL **thuộc transaction đó** được hoàn tác theo ngữ nghĩa của hệ quản trị dữ liệu. Tuy nhiên, rollback không tương đương với việc ứng dụng tự gọi lại:
+When rollback succeeds, SQL changes **belonging to that transaction** are undone per DBMS semantics. However, rollback is not equivalent to the application automatically calling:
 
 ```java
 book.rename(oldTitle);
 auditLogs.remove(newAuditLog);
 ```
 
-JPA và database không thể tự đảo ngược tùy ý mọi thao tác Java đã chạy:
+JPA and the database cannot arbitrarily reverse every Java operation that executed:
 
-- Setter có thể đã thay đổi field.
-- Collection có thể đã thêm/xóa phần tử.
-- Object mới có thể đã được tạo và giữ bởi những biến khác.
-- Một ID hoặc sequence value có thể đã được cấp.
-- Event trong bộ nhớ có thể đã được phát.
-- Email hoặc HTTP request gửi ra bên ngoài có thể đã hoàn tất.
+- Setters may have altered fields.
+- Collections may have had elements added or removed.
+- New objects may have been instantiated and referenced by other variables.
+- An ID or sequence value may have been allocated.
+- In-memory events may have been published.
+- Emails or HTTP requests sent externally may have already completed.
 
-Hình dung:
+Visualize it:
 
 ```text
-                    Giao dịch trước lỗi
-                           │
-          ┌────────────────┼───────────────────┐
-          ▼                ▼                   ▼
-     Java heap       Persistence context    Database
- book.title="Mới"    Book dirty             title="Cũ"
-          │                │                   │
-          │                └── flush ─────────►│ title="Mới"
-          │                                    │ (chưa commit)
-          └──────────────────── rollback ─────►│
-          │                                    │ title="Cũ"
-          ▼                                    ▼
- Java object có thể                        DB đã hoàn tác
- vẫn title="Mới"                           transaction
+                    Transaction before failure
+                               │
+          ┌────────────────────┼───────────────────┐
+          ▼                    ▼                   ▼
+      Java heap       Persistence context       Database
+ book.title="New"      Book dirty             title="Old"
+          │                    │                   │
+          │                    └── flush ─────────►│ title="New"
+          │                                        │ (uncommitted)
+          └─────────────────────── rollback ──────►│
+          │                                        │ title="Old"
+          ▼                                        ▼
+  Java object may still                        DB undid the
+  have title="New"                             transaction
 ```
 
-**Rollback database không phải một chức năng “undo object graph” trong JVM.**
+**Database rollback is not an "undo object graph" feature inside the JVM.**
 
-### Không đồng nhất các mốc thời gian
+### Do Not Equate Milestones
 
-| Sự kiện | Điều chắc chắn nên hiểu |
+| Event | What You Should Reliably Know |
 | --- | --- |
-| Gọi setter trên managed entity | State Java đã đổi; SQL chưa chắc đã chạy |
-| Gọi `persist()` | Entity được đưa vào vòng đời persistence; INSERT có thể được hoãn hoặc xảy ra sớm |
-| Gọi `flush()` | Provider đồng bộ thay đổi xuống database trong transaction phù hợp; chưa commit |
-| Query kích hoạt auto-flush | Một số SQL ghi có thể đã chạy trước SELECT; chưa commit |
-| Gọi `commit()` thành công | Database transaction được xác nhận theo quy tắc DB |
-| Gọi `rollback()` thành công | SQL thuộc transaction được hoàn tác; object Java không tự phục hồi |
-| Có lỗi khi commit | Không được mặc định transaction đã commit; cần dựa vào contract và xử lý tình huống kết quả không chắc chắn |
+| Calling setter on managed entity | Java state changed; SQL may not have run yet |
+| Calling `persist()` | Entity enters persistence lifecycle; INSERT may be deferred or run early |
+| Calling `flush()` | Provider syncs changes to DB in appropriate transaction; not committed yet |
+| Query triggering auto-flush | Some write SQL may have run prior to SELECT; not committed yet |
+| Calling `commit()` successfully | Database transaction confirmed per DB rules |
+| Calling `rollback()` successfully | Transaction's SQL undone; Java objects do not auto-revert |
+| Error during commit | Do not assume transaction committed; rely on contract and handle uncertain outcome |
 
-Cần biết **transaction đã thực sự rollback thành công** trước khi tin trạng thái database được hoàn tác. Với sự cố mạng hoặc lỗi kết nối khi commit, ứng dụng đôi khi không thể xác định ngay kết quả cuối cùng; khi đó cần cơ chế kiểm tra hoặc idempotency thay vì tự kết luận chắc chắn.
+Verify **the transaction actually rolled back cleanly** before trusting database state reverted. With network incidents or connection loss at commit, the application sometimes cannot immediately know the final outcome; in such cases use verification mechanisms or idempotency instead of jumping to certainty.
 
-## 2. Entity minh họa
+## 2. Illustrative Entity
 
-Ta dùng entity `Book` với các field title, price và version:
+We use a `Book` entity with title, price, and version fields:
 
 ```java
 import jakarta.persistence.Column;
@@ -124,7 +124,7 @@ public class Book {
     private BigDecimal price;
 
     protected Book() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public Book(String title, BigDecimal price) {
@@ -165,7 +165,7 @@ public class Book {
 }
 ```
 
-Cấu trúc database minh họa:
+Illustrative database structure:
 
 ```sql
 CREATE TABLE books (
@@ -176,17 +176,17 @@ CREATE TABLE books (
 );
 ```
 
-Ví dụ giả định hàng đang có:
+Assume an existing row:
 
 | id | version | title | price |
 | ---: | ---: | --- | ---: |
-| 42 | 3 | JPA cơ bản | 180000.00 |
+| 42 | 3 | Basic JPA | 180000.00 |
 
-Một transaction có thể nạp `Book #42`, đổi title/price và sau đó rollback vì bất kỳ nguyên nhân nào: lỗi unique constraint, foreign key, optimistic locking, exception nghiệp vụ hoặc lỗi tại commit.
+A transaction may load `Book #42`, change title/price, and then roll back for any reason: unique constraint error, foreign key error, optimistic locking, business exception, or failure at commit.
 
-## 3. Entity managed sau rollback: object không tự phục hồi
+## 3. Managed Entities After Rollback: Objects Do Not Self-Restore
 
-Xét đoạn code resource-local JPA:
+Consider this resource-local JPA code:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -196,10 +196,10 @@ try {
     em.getTransaction().begin();
 
     book = em.find(Book.class, 42L);
-    book.rename("JPA nâng cao");
+    book.rename("Advanced JPA");
     book.changePrice(new BigDecimal("250000.00"));
 
-    em.flush(); // SQL có thể đã thực thi trong transaction.
+    em.flush(); // SQL may have executed inside transaction.
 
     em.getTransaction().rollback();
 } finally {
@@ -207,37 +207,37 @@ try {
 }
 ```
 
-Database không lưu thay đổi vừa rollback. Nhưng object Java `book` không có cơ chế tổng quát khiến:
+The database does not save the rolled-back changes. Yet the Java object `book` has no general mechanism making:
 
 ```java
 book.getTitle()
 ```
 
-tự động trả lại giá trị cũ `"JPA cơ bản"`. Trong tình huống thông thường, field đã được setter thay đổi vẫn là `"JPA nâng cao"`.
+automatically return the old value `"Basic JPA"`. Normally, the field changed by the setter remains `"Advanced JPA"`.
 
-Phân biệt:
+Distinguish:
 
 ```text
-Sau rollback thành công:
+After successful rollback:
 
 Database:
   books.id = 42
-  title = "JPA cơ bản"
+  title = "Basic JPA"
   price = 180000.00
 
 Java variable book:
   id = 42
-  title = "JPA nâng cao"       ← giá trị từng gán
-  price = 250000.00           ← giá trị từng gán
+  title = "Advanced JPA"        <- previously assigned value
+  price = 250000.00             <- previously assigned value
 ```
 
-**Object Java không phải là bằng chứng trạng thái database sau rollback.**
+**Java objects are not proof of database state after rollback.**
 
-### Vì sao không có cơ chế tự đảo setter?
+### Why Is There No Automatic Setter Reversal?
 
-Provider có thể giữ snapshot phục vụ dirty checking hoặc optimistic locking, nhưng những snapshot đó không phải contract rằng sau rollback provider sẽ hồi phục mọi field, every collection, transient reference, domain event hoặc giá trị được tính bằng business method.
+Providers may hold snapshots for dirty checking or optimistic locking, yet those snapshots are not a contract promising that after rollback the provider will restore every field, every collection, transient reference, domain event, or value computed by business methods.
 
-Một setter có thể có tác dụng phụ:
+A setter can have side effects:
 
 ```java
 public void rename(String newName) {
@@ -247,93 +247,93 @@ public void rename(String newName) {
 }
 ```
 
-Dù database rollback, JPA không có nghĩa vụ tự chạy một thuật toán đảo tất cả các thay đổi trong Java object graph. Cách xử lý an toàn là **không tiếp tục xem object đó như nguồn sự thật đã được đồng bộ**.
+Even when the database rolls back, JPA has no obligation to run an algorithm reversing all mutations across the Java object graph. The safe approach is **never continuing to treat that object as a synchronized source of truth**.
 
-## 4. Persistence context sau rollback có thể sử dụng tiếp không?
+## 4. Can the Persistence Context Still Be Used After Rollback?
 
-Sau một transaction rollback, cần phân biệt **entity instance**, **persistence context** và **EntityManager handle**.
+After a transaction rolls back, distinguish **entity instances**, **persistence context**, and **EntityManager handle**.
 
-Với các persistence context gắn với transaction, khi transaction kết thúc bằng rollback, context tương ứng cũng kết thúc; những entity từng được nó quản lý trở thành detached. Với các dạng context mở rộng hoặc application-managed, quy tắc rollback có các chi tiết lifecycle riêng; nói chung không nên giả định context tiếp tục giữ được trạng thái managed nhất quán của transaction vừa lỗi.
+With transaction-scoped persistence contexts, when the transaction ends in rollback, the corresponding context also ends; entities it previously managed become detached. With extended or application-managed contexts, rollback rules have specific lifecycle details; generally, do not assume the context keeps a consistent managed state from the failed transaction.
 
-Một điểm thực dụng:
+A practical rule:
 
-> **Sau rollback hoặc lỗi persistence khiến transaction thất bại, đừng tiếp tục dùng object graph đang sửa như thể nó vẫn managed và nhất quán với database.**
+> **After a rollback or persistence error causing transaction failure, stop using the modified object graph as if it remained managed and consistent with the database.**
 
-Với resource-local `EntityManager`, handle có thể vẫn ở trạng thái mở sau rollback trong một số tình huống. Tuy nhiên, “`em.isOpen() == true`” **không phải bằng chứng rằng persistence context giữ một trạng thái an toàn để tiếp tục transaction cũ**.
+With a resource-local `EntityManager`, the handle may still report open after rollback in some cases. However, `em.isOpen() == true` **is not proof that the persistence context holds safe state to resume the old transaction**.
 
-Đặc biệt sau lỗi database/ORM, lựa chọn rõ ràng và an toàn thường là:
+Especially after a DB/ORM error, the clear and safe choice is usually:
 
-1. Rollback nếu transaction đang active và rollback còn thực hiện được.
-2. Đóng `EntityManager` của đơn vị công việc thất bại.
-3. Bỏ những entity đang giữ state liên quan transaction đó.
-4. Mở một `EntityManager`/transaction mới.
-5. Đọc lại entity từ DB và áp dụng lại **ý định nghiệp vụ hợp lệ**, không sao chép vô điều kiện object cũ.
+1. Roll back if the transaction is active and rollback can still execute.
+2. Close the `EntityManager` of the failed unit of work.
+3. Discard entities holding state from that transaction.
+4. Open a fresh `EntityManager`/transaction.
+5. Re-read entities from the DB and reapply the **valid business intent**, never blindly copying old objects.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Transaction thất bại
+Transaction fails
         │
         ▼
 rollback()
         │
         ▼
-Kết thúc đơn vị công việc và đóng/bỏ context
+End unit of work and close/discard context
         │
-        ├── Không dùng tiếp entity cũ như managed
+        ├── Do not keep using old entities as managed
         │
-        └── Khi cần retry/đọc lại:
+        └── When needing retry / re-read:
                     │
                     ▼
-             EntityManager mới
+             New EntityManager
                     │
                     ▼
-             find(id) từ DB
+             find(id) from DB
                     │
                     ▼
-             Áp dụng lại command
+             Reapply command
                     │
                     ▼
-             Transaction mới
+             New transaction
 ```
 
-Không nên dùng `clear()` hoặc `refresh()` như thao tác “hồi sinh” một transaction đã lỗi và bỏ qua rollback. Chúng có ý nghĩa riêng và cần context/trạng thái phù hợp.
+Do not use `clear()` or `refresh()` as a way to "revive" a failed transaction and skip rollback. They have their own meanings and require valid contexts/states.
 
-## 5. `em.contains(entity)` sau rollback có nói được hàng còn tồn tại không?
+## 5. Does `em.contains(entity)` After Rollback Tell Whether the Row Still Exists?
 
-Không. `EntityManager.contains(entity)` kiểm tra **instance có được quản lý trong persistence context hiện tại hay không**, không kiểm tra database có hàng hay không.
+No. `EntityManager.contains(entity)` checks **whether the instance is managed in the current persistence context**, not whether the database has a row.
 
-Trước rollback:
+Before rollback:
 
 ```java
 Book book = em.find(Book.class, 42L);
-System.out.println(em.contains(book)); // true nếu tìm thấy và managed
+System.out.println(em.contains(book)); // true if found and managed
 ```
 
-Sau rollback, kết quả `contains` còn phụ thuộc lifecycle context/EntityManager. Dù trả `false`, điều đó **không có nghĩa hàng Book #42 đã bị xóa**. Object có thể detached trong khi hàng database vẫn tồn tại.
+After rollback, `contains` depends on context/EntityManager lifecycle. Even if it returns `false`, that **does not mean row Book #42 was deleted**. The object can be detached while the database row still exists.
 
-Tương tự:
+Similarly:
 
 ```java
 book.getId() != null
 ```
 
-không chứng minh object đang managed hoặc database còn hàng tương ứng.
+proves neither that the object is managed nor that the corresponding row exists in the database.
 
-| Dấu hiệu | Điều nó biểu thị | Điều không thể suy ra |
+| Indicator | What It Indicates | What Cannot Be Inferred |
 | --- | --- | --- |
-| `book.getId() != null` | Java object có giá trị ID | Hàng đã commit/tồn tại/managed |
-| `em.contains(book) == false` | Object không managed trong context đó | Hàng đã bị xóa hoặc chưa từng có |
-| `em.isOpen() == true` | EntityManager handle chưa đóng | Context sau lỗi đáng tin và có thể retry an toàn |
-| `book.getTitle()` | State hiện tại của Java object | Giá trị đang commit trong database |
-| `rollback()` thành công | Transaction DB đã hoàn tác thay đổi của nó | Các field/collection Java đã quay lại |
-| `em.find(Book.class, id)` trong context mới | Managed instance tương ứng DB state mà query nhìn thấy | Mọi vấn đề concurrency đã được giải quyết |
+| `book.getId() != null` | Java object holds an ID value | Row committed / exists / is managed |
+| `em.contains(book) == false` | Object is not managed in that context | Row was deleted or never existed |
+| `em.isOpen() == true` | EntityManager handle is not closed | Context post-error is reliable and safe for retry |
+| `book.getTitle()` | Current Java object state | Committed value in database |
+| `rollback()` succeeded | DB transaction undid its changes | Java fields/collections reverted |
+| `em.find(Book.class, id)` in new context | Managed instance matching DB state seen by query | All concurrency issues are solved |
 
-**Đừng dùng trạng thái một biến Java sau rollback để dự đoán kết quả transaction.**
+**Never use a Java variable's state after rollback to predict transaction outcome.**
 
-## 6. Ví dụ an toàn: rollback rồi đọc lại bằng EntityManager mới
+## 6. Safe Example: Roll Back Then Re-Read with a New EntityManager
 
-Một cách triển khai đơn giản cho thao tác cập nhật:
+A simple implementation for an update operation:
 
 ```java
 public void renameBook(
@@ -363,7 +363,7 @@ public void renameBook(
 }
 ```
 
-Trong phương thức trên, không trả entity `book` sau lỗi. Nếu caller cần trạng thái hiện tại sau khi transaction thất bại, hãy truy vấn trong một đơn vị công việc khác:
+In the method above, `book` is not returned after an error. If the caller needs current state after a failed transaction, query in another unit of work:
 
 ```java
 public BookSnapshot loadBookSnapshot(
@@ -395,17 +395,17 @@ public record BookSnapshot(
 ) {}
 ```
 
-DTO `BookSnapshot` diễn đạt dữ liệu đọc được ở thời điểm truy vấn; không phơi bày một managed entity kéo dài vòng đời ngoài context.
+The DTO `BookSnapshot` represents data read at query time; it does not expose a managed entity outliving its context.
 
-### Vì sao lại dùng context mới?
+### Why Use a Fresh Context?
 
-Nếu tái sử dụng object cũ, không thể biết chắc field hiện tại là trạng thái đã commit hay trạng thái do transaction thất bại để lại. Với context mới, ứng dụng có một ngữ cảnh rõ ràng để nạp lại hàng database theo isolation/locking hiện tại.
+If reusing an old object, you cannot be sure whether current fields reflect committed state or leftovers from a failed transaction. With a fresh context, the application has a clean scope to reload database rows under current isolation/locking.
 
-Cũng cần hiểu rằng nếu transaction khác đã commit sau khi transaction của ta rollback, trạng thái mới đọc được **không nhất thiết bằng đúng bản snapshot trước khi ta bắt đầu**. Nó là dữ liệu đang nhìn thấy theo transaction isolation của lần đọc mới.
+Also understand that if another transaction committed after ours rolled back, the newly read state **does not necessarily equal the exact snapshot before we started**. It is data visible under the transaction isolation of the new read.
 
-## 7. Entity mới `persist()` rồi rollback: ID không chứng minh dữ liệu đã lưu
+## 7. New Entity `persist()` Then Rollback: ID Does Not Prove Data Saved
 
-Đây là tình huống gây lỗi phổ biến.
+This is a common source of bugs.
 
 ```java
 Book book = new Book(
@@ -416,7 +416,7 @@ Book book = new Book(
 em.getTransaction().begin();
 em.persist(book);
 
-// Có thể ID đã được cấp ở đây hoặc sau flush.
+// ID may already be allocated here or after flush.
 em.flush();
 
 Long generatedId = book.getId();
@@ -424,35 +424,35 @@ Long generatedId = book.getId();
 em.getTransaction().rollback();
 ```
 
-Sau rollback:
+After rollback:
 
-- Hàng Book mới không được commit trong transaction vừa rollback.
-- Java object `book` vẫn tồn tại.
-- `book.getId()` **có thể vẫn mang giá trị vừa được cấp**.
-- Giá trị sequence/identity đã tiêu thụ không nhất thiết được lấy lại.
-- Không thể dùng `generatedId != null` làm bằng chứng một bản ghi Book tồn tại.
+- The new Book row is not committed in the rolled-back transaction.
+- The Java object `book` still exists.
+- `book.getId()` **may still hold the allocated value**.
+- The consumed sequence/identity value is not necessarily reclaimed.
+- `generatedId != null` cannot be used as proof a Book record exists.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Book mới:
+New Book:
   id = null
   title = "Java Persistence"
 
 persist/flush:
-  id = 123              ← giá trị có thể được cấp
-  INSERT id=123         ← thuộc transaction chưa commit
+  id = 123              <- value may be allocated
+  INSERT id=123         <- belongs to uncommitted transaction
 
 rollback:
-  DB không còn hàng do transaction tạo
-  Java Book có thể vẫn id=123
+  DB no longer has the row created by transaction
+  Java Book may still have id=123
 ```
 
-Không nên “retry” bằng cách gọi `persist(book)` nguyên object cũ trong một context mới mà không suy xét state/ID strategy. Với khóa sinh tự động, object có ID có thể bị provider phân loại khác với một entity mới, dẫn đến lỗi về detached entity, identity hoặc duplicate key tùy mapping.
+Do not "retry" by calling `persist(book)` on the exact same old object inside a new context without considering state/ID strategy. With auto-generated keys, an object with an ID may be classified differently from a new entity by the provider, leading to detached-entity, identity, or duplicate-key errors depending on mapping.
 
-### Cách retry dễ kiểm soát hơn
+### More Controllable Retry Approach
 
-Thay vì tái sử dụng entity đã tham gia transaction lỗi, giữ một **command/DTO thuần dữ liệu**:
+Instead of reusing an entity from a failed transaction, keep a **pure data command/DTO**:
 
 ```java
 public record CreateBookCommand(
@@ -461,7 +461,7 @@ public record CreateBookCommand(
 ) {}
 ```
 
-Mỗi attempt tạo một entity mới và transaction mới:
+Each attempt creates a new entity and a new transaction:
 
 ```java
 public Long createBookOnce(
@@ -492,17 +492,17 @@ public Long createBookOnce(
 }
 ```
 
-Nếu có chính sách retry, mỗi attempt có thể gọi lại method trên với **cùng command bất biến** nhưng tạo `Book` mới. Cần kết hợp idempotency key/natural key nếu việc lặp request có nguy cơ tạo nhiều bản ghi hoặc kết quả commit trước đó không chắc chắn.
+With a retry policy, each attempt can invoke the method with the **same immutable command** while constructing a fresh `Book`. Combine with an idempotency key/natural key if repeated requests risk creating duplicate records or when a prior commit outcome is uncertain.
 
-### Vì sao sequence có thể bị “nhảy số”?
+### Why Can Sequences "Skip Numbers"?
 
-Nhiều cơ chế cấp số sequence/identity không rollback bộ đếm cùng với các DML của transaction. Sau rollback, ID 123 có thể không được tái sử dụng và lần tạo tiếp theo nhận 124 hoặc số khác.
+Many sequence/identity generators do not roll back their counters alongside transaction DML. After rollback, ID 123 may not be reused and the next creation receives 124 or another number.
 
-**Khoảng trống ID không phải tự nó là bằng chứng mất dữ liệu**. Đừng thiết kế logic nghiệp vụ phụ thuộc ID phải liên tục.
+**ID gaps by themselves are not proof of data loss.** Never design business logic relying on IDs being contiguous.
 
-## 8. Entity bị sửa rồi rollback: tránh merge object stale
+## 8. Entity Modified Then Rolled Back: Avoid Merging Stale Objects
 
-Giả sử transaction tải `Book #42`, sửa giá rồi rollback:
+Suppose a transaction loads `Book #42`, edits its price, and rolls back:
 
 ```java
 Book detachedAfterFailure = ...;
@@ -511,33 +511,33 @@ detachedAfterFailure.changePrice(
 );
 ```
 
-Nếu sau đó mở transaction mới và gọi:
+If code later opens a new transaction and calls:
 
 ```java
 Book managed = newEm.merge(detachedAfterFailure);
 ```
 
-thì `merge()` có thể **sao chép state của object cũ vào managed entity**, bao gồm giá `999999.00` vốn là thay đổi đã bị rollback và đáng lẽ không còn được áp dụng.
+then `merge()` can **copy the old object's state into the managed entity**, including price `999999.00`—which was a rolled-back change that should never have been applied.
 
-Đây là một lỗi logic nghiêm trọng: ứng dụng vô tình **ghi lại thay đổi của transaction đã thất bại**.
+This is a severe logic bug: the application accidentally **persists changes from a failed transaction**.
 
-### `merge()` không có nghĩa “phục hồi từ DB”
+### `merge()` Does Not Mean "Recover from DB"
 
-`EntityManager.merge(detached)` dùng để hợp nhất state của một entity detached vào managed instance tương ứng. Nó **không phải** lệnh bỏ thay đổi local rồi đọc dữ liệu mới nhất từ database.
+`EntityManager.merge(detached)` merges state from a detached entity into the corresponding managed instance. It **is not** a command to discard local changes and read latest data from the database.
 
-| Mục tiêu | Cách tiếp cận thường phù hợp |
+| Goal | Usually Suitable Approach |
 | --- | --- |
-| Bỏ thay đổi từ transaction lỗi | Bỏ object/graph cũ, nạp lại entity trong context mới |
-| Cập nhật một vài field hợp lệ từ request | Nạp managed entity mới rồi gọi domain methods cho field được phép |
-| Đồng bộ detached graph có chủ đích | Dùng `merge()`, quản lý version/cascade và kết quả trả về |
-| Lấy lại state DB cho một entity managed hợp lệ | Dùng `refresh()` khi contract/trạng thái cho phép |
-| Retry một thao tác nghiệp vụ | Chạy lại command trong transaction mới, không tái dùng graph lỗi |
+| Discard changes from failed transaction | Discard old object/graph, reload entity in new context |
+| Update a few valid fields from request | Load fresh managed entity then call domain methods for permitted fields |
+| Intentionally sync detached graph | Use `merge()`, manage version/cascade and returned result |
+| Refresh DB state for a valid managed entity | Use `refresh()` when contract/state permits |
+| Retry a business operation | Rerun command in new transaction, never reuse broken graph |
 
-Nếu nghiệp vụ cần một phần thay đổi được phép giữ sau rollback, hãy **trích xuất ý định** sang command có validation, chứ không âm thầm merge toàn bộ object đã stale.
+If business logic needs some valid changes retained after rollback, **extract the intent** into a validated command rather than silently merging the entire stale object.
 
-## 9. Entity chờ xóa `remove()` rồi rollback
+## 9. Entity Marked for Removal `remove()` Then Rolled Back
 
-Với entity đã tồn tại:
+For an existing entity:
 
 ```java
 em.getTransaction().begin();
@@ -545,40 +545,40 @@ em.getTransaction().begin();
 Book book = em.find(Book.class, 42L);
 em.remove(book);
 
-em.flush(); // DELETE có thể đã chạy, nhưng chưa commit.
+em.flush(); // DELETE may have run, yet uncommitted.
 
 em.getTransaction().rollback();
 ```
 
-Sau rollback thành công:
+After successful rollback:
 
-- Hàng Book #42 có thể vẫn tồn tại trong database, vì DELETE thuộc transaction bị hoàn tác.
-- Java object `book` vẫn tồn tại trong heap.
-- Không nên coi object đó đã “khôi phục trạng thái managed bình thường” để tiếp tục sửa/commit ở một context bất kỳ.
-- Để xử lý tiếp, nên đọc Book #42 vào một transaction/context mới.
+- Row Book #42 can still exist in the database, because DELETE belonged to the undone transaction.
+- Java object `book` still exists on the heap.
+- Never treat that object as having "returned to normal managed state" to continue editing/committing in some context.
+- To proceed, read Book #42 into a fresh transaction/context.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Trước:
-  DB: Book #42 tồn tại
+Before:
+  DB: Book #42 exists
   Context: Book #42 managed
 
 remove():
   Context: Book #42 marked for removal
 
 flush():
-  DB transaction: DELETE #42 đã thực thi
-  Chưa commit
+  DB transaction: DELETE #42 executed
+  Uncommitted
 
 rollback():
-  DB: hoàn tác DELETE, Book #42 còn tồn tại
-  Java object: không tự trở thành managed trong context mới
+  DB: undoes DELETE, Book #42 still exists
+  Java object: does not auto-become managed in new context
 ```
 
-### Nếu object bị xóa còn liên kết với entity khác?
+### What If the Deleted Object Was Linked to Other Entities?
 
-`Book` có thể thuộc `Author.books` hoặc `Order.items`. Sau khi ứng dụng gọi helper xóa liên kết và `remove(book)`, các collection Java có thể đã bị sửa:
+`Book` might belong to `Author.books` or `Order.items`. After application code calls a helper removing the link and `remove(book)`, Java collections may have been modified:
 
 ```java
 author.getBooks().remove(book);
@@ -586,20 +586,20 @@ em.remove(book);
 em.getTransaction().rollback();
 ```
 
-Database rollback các DML, nhưng collection `author.getBooks()` trong object graph cũ **không tự được thêm lại `book`**. Nếu tiếp tục dùng collection ấy, nghiệp vụ có thể tưởng quan hệ đã được gỡ thành công.
+The database rolls back the DML, yet the `author.getBooks()` collection in the old object graph **does not automatically re-add `book`**. Continuing to use that collection could trick business logic into thinking the association was removed.
 
-Vì thế, khi rollback một graph có nhiều association, hãy **bỏ cả graph có liên quan**, không chỉ object được gọi `remove()`.
+Therefore, when rolling back a graph with associations, **discard the entire related graph**, not just the object passed to `remove()`.
 
-## 10. Collection và quan hệ hai hướng không tự đồng bộ ngược
+## 10. Collections and Bidirectional Relationships Do Not Auto-Sync Back
 
-Một graph JPA có thể chứa:
+A JPA graph might contain:
 
 ```java
 @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Và phía `OrderLine`:
+And on the `OrderLine` side:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -607,103 +607,103 @@ Và phía `OrderLine`:
 private PurchaseOrder order;
 ```
 
-Giả sử giao dịch thêm một dòng hàng mới:
+Suppose a transaction adds a new order line:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 OrderLine line = new OrderLine(...);
 
-order.addLine(line);  // Cập nhật order.lines và line.order.
+order.addLine(line);  // Updates order.lines and line.order.
 em.flush();
 
 em.getTransaction().rollback();
 ```
 
-Sau rollback:
+After rollback:
 
-- Hàng `OrderLine` mới không được commit.
-- `order.lines` trong object graph cũ có thể vẫn chứa `line`.
-- `line.order` có thể vẫn trỏ tới `order`.
-- `line.id` có thể đã được cấp.
-- Các collection wrapper/proxy từ context lỗi không nên được dùng để tạo transaction mới một cách tùy tiện.
+- The new `OrderLine` row is not committed.
+- `order.lines` in the old object graph may still contain `line`.
+- `line.order` may still point to `order`.
+- `line.id` may already have been allocated.
+- Collection wrappers/proxies from the failed context should not be reused arbitrarily to start a new transaction.
 
-Một kiểu thao tác rất nguy hiểm là:
+A very dangerous operation is:
 
 ```java
 newEm.merge(orderFromRolledBackTransaction);
 ```
 
-Nếu mapping cascade MERGE/ALL và graph chứa `line` không còn tồn tại trong database, provider có thể cố hợp nhất những state đã rollback vào dữ liệu mới. Kết quả phụ thuộc mapping và versioning, có thể gây lỗi hoặc đưa thay đổi không mong muốn trở lại database.
+If mappings cascade MERGE/ALL and the graph contains `line` which no longer exists in the database, the provider may try merging rolled-back state into fresh data. Results depend on mapping and versioning, potentially failing or pushing unwanted changes back into the database.
 
-**Đối với rollback trên aggregate, bỏ graph cũ và tải lại aggregate trong context mới** là quy tắc an toàn hơn việc cố “vá từng collection”.
+**For rollbacks on aggregates, discarding the old graph and reloading the aggregate in a fresh context** is a far safer rule than trying to "patch collections piece by piece."
 
-## 11. Rollback sau flush hoặc query vẫn phải xử lý như rollback bình thường
+## 11. Rollback After Flush or Query Must Still Be Handled Normally
 
-`flush()` có thể xảy ra tại nhiều thời điểm:
+`flush()` can happen at many points:
 
-- Khi ứng dụng gọi `em.flush()`.
-- Trong quá trình commit.
-- Trước một JPQL/Criteria query khi `FlushModeType.AUTO` yêu cầu kết quả phản ánh thay đổi pending.
-- Do provider phải tạo ID hoặc tuân thủ ràng buộc/mapping cụ thể.
+- When the application calls `em.flush()`.
+- During commit.
+- Before a JPQL/Criteria query when `FlushModeType.AUTO` requires results to reflect pending changes.
+- Because the provider must generate an ID or satisfy specific constraints/mappings.
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("Tên đã sửa");
+book.rename("Edited Title");
 
 Long count = em.createQuery(
     "SELECT COUNT(b) FROM Book b WHERE b.title = :title",
     Long.class
-).setParameter("title", "Tên đã sửa")
+).setParameter("title", "Edited Title")
  .getSingleResult();
 
-// Query ở AUTO có thể đã kích hoạt flush.
+// Query in AUTO mode may have triggered flush.
 em.getTransaction().rollback();
 ```
 
-Ngay cả nếu SQL `UPDATE` đã chạy trước SELECT, rollback vẫn hoàn tác UPDATE thuộc transaction. Nhưng object Java có thể vẫn mang tên vừa sửa.
+Even if SQL `UPDATE` executed before SELECT, rollback still undoes the transaction's UPDATE. Still, the Java object may retain the edited title.
 
-### Exception xuất hiện ở getResultList không có nghĩa lỗi SELECT
+### An Exception at getResultList Does Not Mean a SELECT Error
 
-Giả sử một thay đổi pending vi phạm unique constraint. Nếu query ở AUTO kích hoạt flush, exception có thể ném tại:
+Suppose a pending change violates a unique constraint. If an AUTO-mode query triggers flush, the exception may be thrown at:
 
 ```java
 query.getResultList();
 ```
 
-thay vì tại:
+instead of at:
 
 ```java
 em.getTransaction().commit();
 ```
 
-Sau lỗi đó, không nên cố dùng persistence context cũ để sửa vài field rồi “thử query lại” nếu transaction đã bị đánh dấu rollback-only hoặc provider báo trạng thái không hợp lệ. Phải xử lý transaction thất bại và tạo đơn vị công việc mới.
+After such an error, do not try to use the old persistence context to tweak a few fields and "re-run the query" if the transaction was marked rollback-only or the provider reports invalid state. Handle the failed transaction and create a new unit of work.
 
-Đây là lý do cần bao phủ **cả thao tác query và commit** bằng quy trình xử lý lỗi giao dịch thích hợp, không chỉ bọc `commit()`.
+This is why **both query operations and commit** must be covered by proper transaction error handling, rather than wrapping only `commit()`.
 
-## 12. `@Version` và optimistic locking sau rollback
+## 12. `@Version` and Optimistic Locking After Rollback
 
-Một entity có:
+An entity having:
 
 ```java
 @Version
 private Long version;
 ```
 
-giúp phát hiện xung đột khi hai transaction cùng cập nhật entity theo cơ chế optimistic locking.
+helps detect conflicts when two transactions update the same entity under optimistic locking.
 
-Giả sử `Book #42` ở DB có version 3. Trong transaction A:
+Suppose `Book #42` in the DB has version 3. In transaction A:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Tên do A thay đổi");
+book.rename("Title changed by A");
 em.flush();
 ```
 
-Provider có thể phát SQL kiểu:
+The provider may emit SQL like:
 
 ```sql
 UPDATE books
@@ -711,55 +711,55 @@ SET title = ?, version = 4
 WHERE id = 42 AND version = 3;
 ```
 
-Nhưng nếu A rollback sau đó, version trong database có thể trở về 3 nếu không có transaction khác được commit liên quan. Java object `book` có thể đang giữ version 4 hoặc một trạng thái nội bộ khác do provider quyết định.
+Yet if A rolls back afterwards, the version in the database remains 3 if no other transaction committed on it. The Java object `book` might hold version 4 or another internal state determined by the provider.
 
-**Đừng kết luận version ở Java object sau rollback là version đã commit trong DB.**
+**Never conclude the Java object's version after rollback is the committed version in the DB.**
 
-### Khi có xung đột optimistic lock
+### When an Optimistic Lock Conflict Occurs
 
-Giả sử transaction B đã commit thay đổi version 4, còn transaction A vẫn dựa trên version 3. Khi flush hoặc commit, A có thể nhận `OptimisticLockException`.
+Suppose transaction B committed version 4 while transaction A still held version 3. At flush or commit, A can receive `OptimisticLockException`.
 
-Khi gặp exception:
+When hitting that exception:
 
-1. Rollback transaction A theo contract.
-2. Bỏ context và các entity state cũ.
-3. Mở transaction mới.
-4. Đọc lại entity/version mới từ DB.
-5. Quyết định nghiệp vụ: thông báo conflict, cho người dùng cập nhật lại, hoặc retry có điều kiện.
-6. Nếu retry, dùng command và kiểm tra invariant trên dữ liệu mới.
+1. Roll back transaction A per contract.
+2. Discard the old context and entity state.
+3. Open a new transaction.
+4. Read the fresh entity/version from the DB.
+5. Make a business decision: notify conflict, ask user to resubmit, or conditionally retry.
+6. If retrying, use a command and re-check invariants on fresh data.
 
-Không nên tự đặt `book.version = 4` trên object stale rồi merge để vượt kiểm tra optimistic locking. Làm vậy có thể che giấu mất cập nhật.
+Never manually overwrite `book.version = 4` on a stale object and merge to bypass optimistic locking checks. Doing so can silently lose updates.
 
-### Version có thể được cập nhật lúc nào?
+### When Can Version Be Updated?
 
-Provider có thể cập nhật version ở flush hoặc thời điểm khác theo quy tắc và chiến lược của mình. Khi có rollback, trạng thái version ở Java không nên được dùng làm nguồn tin cậy. Cách đúng là **đọc version của hàng đang tồn tại trong context/transaction mới**.
+The provider may update version at flush or another time according to its rules and strategies. On rollback, the Java-side version state must not be trusted. The right approach is **reading the existing row's version in a fresh context/transaction**.
 
-## 13. Cache cấp một và cấp hai sau rollback
+## 13. First-Level and Second-Level Caches After Rollback
 
-JPA thường có hai tầng quản lý dữ liệu:
+JPA typically has two data-management levels:
 
-- **First-level cache / identity map**: gắn với persistence context, quản lý từng instance entity và dirty state.
-- **Second-level cache / shared cache**: tùy provider và cấu hình; có thể lưu state được chia sẻ giữa nhiều context.
+- **First-level cache / identity map**: tied to the persistence context, managing individual entity instances and dirty state.
+- **Second-level cache / shared cache**: provider- and configuration-dependent; may store state shared across contexts.
 
-Rollback có thể khiến những entity từng managed trở thành detached hoặc context không còn phù hợp để tiếp tục sử dụng. Điều đó khác với việc xóa/cập nhật dữ liệu cache dùng chung.
+Rollback can detach previously managed entities or render the context unsuitable for continued use. That is distinct from evicting/updating shared cache data.
 
-### Không tái sử dụng first-level state của transaction đã lỗi
+### Never Reuse First-Level State of a Failed Transaction
 
-Một managed entity cũ có thể chứa giá trị không được commit. Tốt nhất là kết thúc context đó và dùng context mới cho nghiệp vụ mới.
+An old managed entity may hold uncommitted values. It is best to end that context and use a new context for new business work.
 
-### Cache cấp hai có luôn phản ánh đúng database không?
+### Does the Second-Level Cache Always Reflect the Database Accurately?
 
-Một provider phù hợp có cơ chế riêng để xử lý cache và transaction. Tuy vậy, nếu hệ thống dùng native SQL ngoài ORM, nhiều tiến trình, cache tùy biến hoặc cấu hình provider-specific, cần hiểu chính sách cache invalidation khi giao dịch rollback/cập nhật.
+A compliant provider has mechanisms to coordinate caching and transactions. Still, if a system uses native SQL outside the ORM, multiple processes, custom caches, or provider-specific settings, understand cache invalidation policies when transactions roll back or update.
 
-Không nên tự suy rằng việc gọi rollback sẽ cập nhật mọi cache Java tùy biến do ứng dụng tạo. Nếu application có cache riêng, chỉ publish/cache kết quả sau khi transaction commit thành công hoặc có quy trình rollback/invalidation tương ứng.
+Never assume calling rollback updates every custom application-created Java cache. If the application maintains its own cache, publish/cache results only after transaction commit succeeds, or implement corresponding rollback/invalidation flows.
 
-### Không “sửa” rollback bằng cách evict toàn bộ cache
+### Do Not "Fix" Rollback by Evicting the Entire Cache
 
-Evict cache có thể hữu ích khi xác định cache stale, nhưng nó **không phục hồi các object Java đã được giữ bên ngoài cache**. Đồng thời evict toàn bộ cache có thể ảnh hưởng hiệu năng hệ thống. Cần xác định nguồn state sai và scope của thao tác trước.
+Evicting cache entries can help when stale cache state is identified, yet it **does not restore Java objects held outside the cache**. Moreover, evicting the entire cache can degrade system performance. Identify the source of stale state and the scope of operations first.
 
-## 14. Tác động ngoài database: email và event không tự rollback
+## 14. Effects Outside the Database: Emails and Events Do Not Auto-Rollback
 
-Giả sử service xử lý đăng ký:
+Suppose a registration service runs:
 
 ```java
 em.getTransaction().begin();
@@ -767,31 +767,31 @@ em.getTransaction().begin();
 Enrollment enrollment = new Enrollment(student, course);
 em.persist(enrollment);
 
-emailService.sendWelcomeMessage(student); // Side effect bên ngoài DB.
+emailService.sendWelcomeMessage(student); // Side effect outside DB.
 
 em.getTransaction().rollback();
 ```
 
-Database không giữ enrollment mới, nhưng email có thể đã được gửi. Rollback không gọi “thu hồi email”.
+The database does not keep the new enrollment, yet the email may already have been sent. Rollback cannot call "unsend email."
 
-Tương tự với:
+Same for:
 
-- HTTP request tới hệ thống thanh toán.
-- Gửi Kafka/RabbitMQ message ngoài transaction phù hợp.
-- Ghi file hoặc upload object storage.
-- Cập nhật Redis hoặc cache không tham gia cùng transaction.
-- Gửi notification, WebSocket message.
-- Gọi API bên thứ ba.
+- HTTP requests to payment systems.
+- Publishing Kafka/RabbitMQ messages outside an appropriate transaction.
+- Writing files or uploading to object storage.
+- Updating Redis or caches not participating in the same transaction.
+- Sending push notifications or WebSocket messages.
+- Calling third-party APIs.
 
-Vì vậy, xử lý entity trong bộ nhớ sau rollback chỉ là **một phần** của bài toán nhất quán toàn hệ thống.
+Thus, handling in-memory entities after rollback is only **one part** of system-wide consistency.
 
-### Phát event sau commit
+### Emitting Events After Commit
 
-Một lựa chọn là đăng ký callback/hook **sau khi transaction commit thành công** để gửi thông báo. Trong môi trường Spring, có thể sử dụng cơ chế sự kiện theo pha transaction; trong Jakarta EE có các cơ chế synchronization/event tương ứng.
+One option is registering a callback/hook **after the transaction commits successfully** to send notifications. In Spring, transaction-phase event mechanisms exist; in Jakarta EE, corresponding synchronization/event mechanisms exist.
 
-Tuy nhiên, nếu quy trình cần độ tin cậy cao, gửi event ngay sau commit vẫn có cửa sổ lỗi (DB đã commit nhưng tiến trình chết trước khi gửi). **Transactional outbox** thường giải quyết tốt hơn bằng cách ghi bản ghi outbox trong cùng transaction DB, rồi worker độc lập gửi message một cách idempotent.
+However, if high reliability is required, sending events right after commit still has a failure window (DB committed yet process crashes before sending). **Transactional outbox** usually solves this better by writing an outbox record inside the same DB transaction, then having an independent worker send messages idempotently.
 
-### Transactional outbox minh họa
+### Transactional Outbox Illustration
 
 ```text
 Transaction:
@@ -800,22 +800,22 @@ Transaction:
   COMMIT
        │
        ▼
-Worker đọc outbox đã commit
+Worker reads committed outbox
        │
        ▼
-Gửi notification / message
+Sends notification / message
        │
        ▼
-Đánh dấu event đã xử lý
+Marks event processed
 ```
 
-Nếu transaction rollback, cả enrollment và outbox record không được commit. Worker không có event mới để gửi.
+If the transaction rolls back, neither the enrollment nor the outbox record commits. The worker sees no new event to send.
 
-Điểm chính là **chỉ đặt những side effect thật sự thuộc transaction vào lời hứa “rollback sẽ hoàn tác”**.
+The key is **only placing side effects that truly belong to the transaction under the promise "rollback will undo it."**
 
-## 15. Quy trình xử lý exception an toàn với resource-local EntityManager
+## 15. Safe Exception-Handling Flow with a Resource-Local EntityManager
 
-Một mẫu triển khai thông thường:
+A standard implementation pattern:
 
 ```java
 public void updatePrice(
@@ -835,7 +835,7 @@ public void updatePrice(
 
         book.changePrice(newPrice);
 
-        // Query hoặc flush có thể phát hiện lỗi trước commit.
+        // Query or flush may detect errors before commit.
         em.getTransaction().commit();
     } catch (RuntimeException originalFailure) {
         if (em.getTransaction().isActive()) {
@@ -853,33 +853,33 @@ public void updatePrice(
 }
 ```
 
-Ưu điểm:
+Benefits:
 
-- Một EntityManager phục vụ một đơn vị công việc.
-- Có transaction boundary rõ ràng.
-- Exception từ thao tác entity, query, flush hoặc commit đều được xử lý.
-- Rollback được thử khi transaction còn active.
-- Không tiếp tục sử dụng các entity sau khi đơn vị công việc thất bại.
-- Đóng context trong `finally`.
-- Nếu rollback cũng lỗi, exception rollback được ghi kèm, không che mất nguyên nhân chính.
+- One EntityManager serves one unit of work.
+- Clear transaction boundary.
+- Exceptions from entity operations, queries, flush, or commit are all handled.
+- Rollback is attempted while the transaction remains active.
+- Entities are not reused after the unit of work fails.
+- Context closes in `finally`.
+- If rollback also fails, the rollback exception is attached without masking the root cause.
 
-Đây là mẫu **resource-local**. Trong container-managed JTA hoặc Spring, việc tự begin/rollback bằng `em.getTransaction()` không nhất thiết hợp lệ; cần dùng cách quản lý transaction của môi trường tương ứng.
+This is a **resource-local** pattern. In container-managed JTA or Spring, manually calling begin/rollback via `em.getTransaction()` is not necessarily valid; use your environment's transaction management approach.
 
-### Lưu ý khi commit ném exception
+### Note When commit Throws an Exception
 
-Không phải mọi lỗi `commit()` đều có tình trạng kết quả hoàn toàn rõ ràng. Ví dụ lỗi mạng xảy ra khi client mất kết nối sau khi DB đã commit có thể tạo trạng thái “kết quả không chắc chắn” ở tầng ứng dụng. Trong trường hợp đó, **retry không điều kiện** có thể làm thao tác tạo mới thực hiện hai lần.
+Not every `commit()` error has a completely clear outcome. For instance, a network failure losing client connectivity after the DB already committed can leave an "indeterminate outcome" at the application layer. In that case, **unconditional retry** can cause a create operation to execute twice.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Rollback được xác nhận:** các thay đổi của transaction bị hoàn tác.
-- **Transaction được đánh dấu rollback-only và kết thúc rollback:** không có commit thành công.
-- **Kết quả commit không chắc chắn do sự cố truyền thông:** cần kiểm tra bằng khóa nghiệp vụ/idempotency mechanism hoặc quy trình reconciliation.
+- **Confirmed rollback:** transaction changes were undone.
+- **Transaction marked rollback-only and ended in rollback:** no successful commit occurred.
+- **Indeterminate commit outcome due to communication failure:** must check using a business key/idempotency mechanism or reconciliation workflow.
 
-Không nên đơn giản coi mọi exception từ commit là bằng chứng không có gì được ghi.
+Do not simply treat every commit exception as proof nothing was written.
 
-## 16. Xử lý rollback trong Spring `@Transactional`
+## 16. Handling Rollback in Spring `@Transactional`
 
-Với Spring, transaction thường được quản lý qua `@Transactional`:
+In Spring, transactions are typically managed via `@Transactional`:
 
 ```java
 @Service
@@ -900,49 +900,49 @@ public class BookService {
 
         book.rename(newTitle);
 
-        // Spring/JPA đồng bộ khi phù hợp trong transaction.
+        // Spring/JPA syncs appropriately inside transaction.
     }
 }
 ```
 
-Nếu method ném exception khiến transaction rollback theo cấu hình, database changes thuộc transaction không được commit. Nhưng **object Java đã bị sửa không tự được gán lại state ban đầu**.
+If the method throws an exception triggering rollback per configuration, transaction database changes do not commit. Still, **modified Java objects are not automatically reset to their initial state**.
 
-### Cẩn trọng khi catch rồi nuốt exception trong transaction
+### Be Careful When Catching and Swallowing Exceptions Inside a Transaction
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
 public void dangerousOperation(Long id) {
     Book book = bookRepository.findById(id).orElseThrow();
-    book.rename("Tên mới");
+    book.rename("New Title");
 
     try {
-        bookRepository.flush(); // Có thể phát hiện constraint failure.
+        bookRepository.flush(); // May detect constraint failure.
     } catch (RuntimeException ex) {
         log.warn("Flush failed", ex);
-        // Nuốt exception, rồi tiếp tục xử lý.
+        // Swallow exception, then keep processing.
     }
 
-    // Transaction có thể đã bị đánh dấu rollback-only.
+    // Transaction may already be marked rollback-only.
 }
 ```
 
-Nếu transaction đã bị đánh dấu rollback-only, việc nuốt exception không làm nó trở lại bình thường. Khi method kết thúc, Spring có thể ném `UnexpectedRollbackException` hoặc exception khác vì transaction không thể commit như mong đợi.
+If the transaction was marked rollback-only, swallowing the exception does not restore it to normal. When the method finishes, Spring may throw `UnexpectedRollbackException` or another exception because the transaction cannot commit as expected.
 
-Sau lỗi persistence nghiêm trọng, không nên tiếp tục thực hiện truy vấn/ghi trên cùng persistence context với kỳ vọng “sửa field rồi commit lại” là đủ.
+After a serious persistence error, do not continue running queries/writes on the same persistence context assuming "fixing a field and committing again" suffices.
 
-### Rule rollback trong Spring không phải quy tắc toàn bộ JPA
+### Spring Rollback Rules Are Not Universal JPA Rules
 
-Theo cấu hình mặc định thông dụng của Spring `@Transactional`, runtime exceptions và errors kích hoạt rollback; checked exceptions cần được cấu hình thêm nếu muốn rollback theo kiểu đó. Có thể dùng `rollbackFor` hoặc transaction rules khác tùy dự án.
+Under common Spring `@Transactional` defaults, runtime exceptions and errors trigger rollback; checked exceptions require extra configuration if rollback is wanted for them. You can use `rollbackFor` or other transaction rules depending on the project.
 
-Điều này là **chính sách Spring**, không phải quy tắc chung rằng mọi checked exception tự động rollback JPA transaction.
+This is a **Spring policy**, not a universal rule that every checked exception automatically rolls back JPA transactions.
 
-Nếu method bắt exception và không ném ra ngoài, Spring có thể không biết cần rollback trừ khi transaction đã bị đánh dấu rollback-only hoặc code đánh dấu rollback theo API Spring.
+If a method catches an exception and does not rethrow it, Spring may not know rollback is needed unless the transaction was already marked rollback-only or code marks rollback via Spring's API.
 
-### Retry cần transaction mới
+### Retries Require a New Transaction
 
-Không nên retry bằng vòng lặp ngay bên trong một `@Transactional` đã bị rollback-only:
+Do not retry in a loop inside a `@Transactional` that is already rollback-only:
 
 ```java
 @Transactional
@@ -952,21 +952,21 @@ public void problematicRetry() {
             doDatabaseWork();
             return;
         } catch (RuntimeException ex) {
-            // Cùng transaction có thể đã hỏng.
+            // Same transaction may already be broken.
         }
     }
 }
 ```
 
-Retry đúng thường phải nằm **bên ngoài** transaction thất bại, để mỗi attempt chạy với transaction/persistence context mới. Có thể dùng service riêng, cơ chế retry của framework hoặc transaction template phù hợp.
+Proper retry must sit **outside** the failed transaction so each attempt runs with a fresh transaction/persistence context. Use a separate service, framework retry mechanism, or an appropriate transaction template.
 
-Một lưu ý Spring: gọi `@Transactional` method qua `this.someMethod()` trong cùng class có thể không đi qua transaction proxy theo cấu hình proxy mặc định, nên không tự tạo một transaction mới chỉ vì method được annotation. Phải hiểu proxy/weaving và transaction boundary thực tế.
+One Spring reminder: calling a `@Transactional` method via `this.someMethod()` inside the same class may bypass the transaction proxy under default proxy mode, thus not creating a new transaction just because the method is annotated. Understand proxying/weaving and real transaction boundaries.
 
-## 17. Bối cảnh Jakarta EE/JTA
+## 17. Jakarta EE / JTA Context
 
-Trong Jakarta EE, `EntityManager` có thể là container-managed và transaction do JTA điều phối. Khi lỗi xảy ra, service có thể cần đánh dấu transaction rollback-only bằng cơ chế phù hợp, thay vì gọi `em.getTransaction().rollback()` như resource-local.
+In Jakarta EE, `EntityManager` may be container-managed and transactions coordinated by JTA. When errors occur, a service may need to mark the transaction rollback-only via the appropriate mechanism instead of calling `em.getTransaction().rollback()` as in resource-local.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Stateless
@@ -982,32 +982,32 @@ public class BookService {
         }
 
         book.rename(title);
-        // Container quyết định transaction commit/rollback.
+        // Container decides transaction commit/rollback.
     }
 }
 ```
 
-Trong môi trường container:
+In a container environment:
 
-- Không tự đóng container-managed `EntityManager`.
-- Không dùng `getTransaction()` cho một JTA EntityManager theo cách của resource-local.
-- Phạm vi managed/detached phụ thuộc transaction-scoped hay extended persistence context.
-- Sau transaction rollback, không giữ reference tới entity cũ rồi mặc định chúng sẽ được quản lý trong một transaction mới.
+- Do not close a container-managed `EntityManager` yourself.
+- Do not use `getTransaction()` on a JTA EntityManager in resource-local fashion.
+- Managed/detached scope depends on transaction-scoped vs extended persistence context.
+- After transaction rollback, do not hold references to old entities assuming they will remain managed in a new transaction.
 
-Mục tiêu nghiệp vụ giống nhau ở cả Spring và Jakarta EE: **mỗi đơn vị công việc có transaction boundary rõ ràng; khi thất bại, bỏ state không còn đáng tin và xử lý lại trong một ngữ cảnh thích hợp**.
+The business goal is identical in both Spring and Jakarta EE: **each unit of work has a clear transaction boundary; upon failure, discard unreliable state and reprocess in a suitable context**.
 
-## 18. Vì sao `refresh()` không phải phương thuốc tổng quát?
+## 18. Why Is `refresh()` Not a Cure-All?
 
-`EntityManager.refresh(entity)` yêu cầu tải lại state của **managed entity** từ database theo ngữ nghĩa JPA.
+`EntityManager.refresh(entity)` requests reloading a **managed entity's** state from the database per JPA semantics.
 
-Trước khi giao dịch thất bại, nếu cần bỏ thay đổi local trong một tình huống còn hợp lệ, refresh có thể có tác dụng thích hợp. Nhưng sau rollback:
+Before a transaction fails, if you need to discard local changes in a still-valid situation, refresh can be helpful. Yet after rollback:
 
-- Entity cũ có thể đã detached.
-- Persistence context cũ có thể đã kết thúc hoặc không phù hợp dùng tiếp.
-- Transaction có thể bị rollback-only hoặc `EntityManager` đã đóng.
-- Refresh trên entity không managed có thể ném `IllegalArgumentException`.
+- The old entity may already be detached.
+- The old persistence context may have ended or become unfit for continued use.
+- The transaction may be rollback-only or the `EntityManager` closed.
+- Calling refresh on a non-managed entity can throw `IllegalArgumentException`.
 
-Ví dụ không nên viết:
+Code you should not write:
 
 ```java
 try {
@@ -1015,82 +1015,82 @@ try {
 } catch (RuntimeException ex) {
     em.getTransaction().rollback();
 
-    em.refresh(book); // Không phải cách xử lý rollback an toàn chung.
+    em.refresh(book); // Not a general safe way to handle rollback.
 }
 ```
 
-Một cách rõ ràng hơn sau rollback là tạo context mới và tìm lại:
+A clearer approach after rollback is creating a new context and finding again:
 
 ```java
 EntityManager freshEm = emf.createEntityManager();
 
 try {
     Book fresh = freshEm.find(Book.class, bookId);
-    // Dùng fresh để xây DTO/trả dữ liệu đọc được.
+    // Use fresh to build a DTO / return read data.
 } finally {
     freshEm.close();
 }
 ```
 
-Nếu cần refresh trong một context mới, phải gọi trên **managed instance của context mới**, không trên object detached từ transaction cũ.
+If refresh is needed inside a fresh context, call it on a **managed instance of the fresh context**, not on a detached object from the old transaction.
 
-## 19. Vì sao `clear()` cũng không phải rollback?
+## 19. Why Is `clear()` Also Not a Rollback?
 
-`em.clear()` tách các managed entities khỏi persistence context. Nó **không rollback database transaction** và cũng không đảm bảo phục hồi state của những Java objects đã sửa.
+`em.clear()` detaches managed entities from the persistence context. It **does not roll back the database transaction** and does not guarantee restoring fields of modified Java objects.
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("Tên mới");
+book.rename("New Title");
 
-em.clear(); // Book bị detach, pending changes có thể bị bỏ.
+em.clear(); // Book becomes detached; pending changes may be dropped.
 em.getTransaction().commit();
 ```
 
-`clear()` không gửi lệnh SQL đảo thay đổi đã flush, cũng không bắt buộc reset `book.title` về tên cũ. Nếu transaction cần rollback, phải gọi rollback qua cơ chế transaction phù hợp.
+`clear()` does not send SQL to undo already flushed changes, nor does it force-reset `book.title` to the old title. If the transaction needs rolling back, invoke rollback through the proper transaction mechanism.
 
-Phân biệt:
+Distinguish:
 
-| API | Tác dụng chính | Không có nghĩa |
+| API | Main Effect | Does Not Mean |
 | --- | --- | --- |
-| `em.flush()` | Đồng bộ pending changes xuống DB trong transaction | Commit |
-| `em.clear()` | Tách toàn bộ managed instances khỏi context | Rollback hoặc reset field Java |
-| `em.detach(entity)` | Tách một instance khỏi context | Xóa hàng DB |
-| `em.refresh(managed)` | Tải lại state của managed entity theo quy tắc | Phục hồi transaction đã lỗi |
-| `em.merge(detached)` | Copy state detached vào managed representative | Hủy thay đổi đã rollback |
-| `rollback()` | Hoàn tác DB transaction khi thành công | Undo mọi Java object và side effect |
-| `em.close()` | Kết thúc application-managed EntityManager | Đảo ngược mọi setter |
+| `em.flush()` | Syncs pending changes to DB inside transaction | Commit |
+| `em.clear()` | Detaches all managed instances from context | Rollback or reset Java fields |
+| `em.detach(entity)` | Detaches one instance from context | Delete DB row |
+| `em.refresh(managed)` | Reloads state of managed entity per rules | Recover failed transaction |
+| `em.merge(detached)` | Copies detached state into managed representative | Undo rolled-back changes |
+| `rollback()` | Undoes DB transaction when successful | Undo all Java objects and side effects |
+| `em.close()` | Ends application-managed EntityManager | Reverse all setters |
 
-Không chọn nhầm một thao tác chỉ vì kết quả có vẻ “giống như làm sạch” ở tầng bộ nhớ.
+Do not pick the wrong operation simply because its effect looks "like cleaning up" in memory.
 
-## 20. Retry như thế nào để không tái áp dụng trạng thái lỗi?
+## 20. How to Retry Without Reapplying Failed State?
 
-Retry có vẻ đơn giản:
+Retrying looks simple:
 
 ```java
 try {
     save(entity);
 } catch (RuntimeException ex) {
-    save(entity); // Retry ngay với chính entity cũ?
+    save(entity); // Retry immediately with the exact same old entity?
 }
 ```
 
-Nhưng cùng object `entity` có thể đã:
+Yet that same `entity` object may have already:
 
-- Nhận ID do DB/provider cấp.
-- Tăng version hoặc thay đổi timestamp/audit field.
-- Có collection thêm entity con.
-- Giữ reference tới removed entity.
-- Chứa giá trị do transaction lỗi tính ra.
-- Là detached object có state stale.
-- Tác động đến hệ thống bên ngoài.
+- Received a DB/provider-allocated ID.
+- Incremented its version or modified timestamp/audit fields.
+- Had child entities added to collections.
+- Held references to removed entities.
+- Contained values computed by the failed transaction.
+- Become a detached object with stale state.
+- Triggered external side effects.
 
-Do đó, retry một object graph sau rollback có thể khác hoàn toàn retry **ý định nghiệp vụ** ban đầu.
+Thus, retrying an object graph after rollback can be completely different from retrying the original **business intent**.
 
-### Mô hình retry bằng command
+### Command-Based Retry Pattern
 
 ```java
 public record ChangeBookPriceCommand(
@@ -1099,7 +1099,7 @@ public record ChangeBookPriceCommand(
 ) {}
 ```
 
-Mỗi attempt nhận command và tự tải entity managed mới:
+Each attempt receives the command and loads fresh managed entities itself:
 
 ```java
 public void changePriceOnce(ChangeBookPriceCommand command) {
@@ -1127,7 +1127,7 @@ public void changePriceOnce(ChangeBookPriceCommand command) {
 }
 ```
 
-Bộ điều phối retry ở bên ngoài:
+Outer retry coordinator:
 
 ```java
 public void changePriceWithRetry(ChangeBookPriceCommand command) {
@@ -1139,7 +1139,7 @@ public void changePriceWithRetry(ChangeBookPriceCommand command) {
             return;
         } catch (TransientConcurrencyException ex) {
             last = ex;
-            // Có thể backoff theo chính sách hệ thống.
+            // Can apply backoff per system policy.
         }
     }
 
@@ -1147,31 +1147,31 @@ public void changePriceWithRetry(ChangeBookPriceCommand command) {
 }
 ```
 
-`TransientConcurrencyException` ở đây là **kiểu exception phân loại do ứng dụng tự định nghĩa hoặc chuyển đổi**, không phải class chuẩn của Jakarta Persistence. Cần chỉ retry các lỗi được xác định là tạm thời và an toàn; không retry vô điều kiện mọi `RuntimeException`.
+`TransientConcurrencyException` here is an **application-defined or translated classification exception**, not a standard Jakarta Persistence class. Retry only errors classified as transient and safe; never blindly retry every `RuntimeException`.
 
-### Các điều kiện retry an toàn
+### Conditions for Safe Retries
 
-1. **Mỗi attempt có transaction/context mới.**
-2. **Đầu vào là command/DTO độc lập với managed graph cũ.**
-3. **Tải lại dữ liệu đã commit ở attempt mới.**
-4. **Kiểm tra lại invariant nghiệp vụ** vì dữ liệu có thể đã đổi.
-5. **Xử lý optimistic locking/concurrency** theo chính sách.
-6. **Có idempotency** cho thao tác tạo mới hoặc side effect ngoài DB.
-7. **Số lần retry và backoff có giới hạn.**
-8. **Không retry lỗi validation/unique nghiệp vụ cố định** như thể nó sẽ tự hết.
+1. **Each attempt gets a new transaction/context.**
+2. **Input is a command/DTO independent of the old managed graph.**
+3. **Reload committed data in the new attempt.**
+4. **Re-check business invariants** because data may have changed.
+5. **Handle optimistic locking/concurrency** per policy.
+6. **Ensure idempotency** for creation or external side effects.
+7. **Cap retry attempts and use bounded backoff.**
+8. **Do not retry fixed validation/business-uniqueness errors** as though they will resolve themselves.
 
-Không nên bỏ qua trường hợp kết quả commit không xác định. Retry thao tác tạo mới không có idempotency key có thể làm tạo hai bản ghi nếu attempt trước đã commit nhưng client không nhận được phản hồi.
+Never ignore indeterminate commit outcomes. Retrying a creation operation without an idempotency key can create two records if the previous attempt committed yet the client missed the response.
 
-## 21. Giữ ý định nghiệp vụ mà không giữ stale entity
+## 21. Keeping Business Intent Without Keeping Stale Entities
 
-Khi rollback, có hai loại dữ liệu:
+On rollback, there are two kinds of data:
 
-- **Intent (ý định):** người dùng muốn đổi giá sách sang 250000, thêm khóa học X hoặc hủy đơn Y.
-- **Derived/persistent state:** trạng thái entity đã được tải, thay đổi qua helper, generated ID, version, association collection và các field phụ.
+- **Intent:** the user wanted to change book price to 250000, add course X, or cancel order Y.
+- **Derived/persistent state:** loaded entity state, changes made by helpers, generated IDs, versions, association collections, and auxiliary fields.
 
-Ta thường muốn giữ **intent hợp lệ**, nhưng phải bỏ **persistent state không còn chắc chắn** của transaction lỗi.
+We usually want to retain **valid intent**, while discarding **uncertain persistent state** from the failed transaction.
 
-Ví dụ:
+Example:
 
 ```java
 public record AddCourseCommand(
@@ -1180,7 +1180,7 @@ public record AddCourseCommand(
 ) {}
 ```
 
-Trong attempt mới:
+In the fresh attempt:
 
 ```java
 Student student = em.find(Student.class, command.studentId());
@@ -1193,13 +1193,13 @@ if (student == null || course == null) {
 student.enroll(course);
 ```
 
-Mỗi attempt tạo object graph managed mới từ DB và áp dụng lại ý định đăng ký. Nếu transaction trước rollback, collection của student trong attempt mới không mang những phần tử transient từng được thêm ở attempt lỗi.
+Each attempt builds a fresh managed object graph from the DB and reapplies the enrollment intent. If the previous transaction rolled back, the student's collection in the fresh attempt will not carry transient elements added during the failed attempt.
 
-Đối với thao tác xóa, command chỉ cần entity ID và lý do xóa, thay vì chuyển một removed entity instance đã tham gia transaction thất bại.
+For deletions, the command only needs the entity ID and deletion reason rather than passing a removed entity instance from a failed transaction.
 
-## 22. Xóa mềm và trạng thái nghiệp vụ sau rollback
+## 22. Soft Deletes and Business State After Rollback
 
-Nhiều ứng dụng dùng **soft delete**:
+Many applications use **soft deletes**:
 
 ```java
 @Column(name = "deleted", nullable = false)
@@ -1210,18 +1210,18 @@ public void markDeleted() {
 }
 ```
 
-Nếu transaction gọi:
+If a transaction calls:
 
 ```java
 book.markDeleted();
 em.getTransaction().rollback();
 ```
 
-database có thể vẫn giữ `deleted = false`, nhưng Java object có thể có `deleted == true`.
+the database keeps `deleted = false`, yet the Java object may have `deleted == true`.
 
-Vấn đề giống như đổi title, dù không gọi `em.remove()`. Điều này cho thấy **rollback không chỉ liên quan đến trạng thái removed của JPA**; mọi persistent field, enum status và state machine nghiệp vụ đều có thể lệch giữa heap và DB.
+The problem is identical to changing a title, even without calling `em.remove()`. This demonstrates that **rollback does not only affect JPA's removed state**; every persistent field, status enum, and business state machine can diverge between heap and DB.
 
-Ví dụ một đơn hàng có thể đã chạy:
+For example, an order might have run:
 
 ```java
 order.markPaid();
@@ -1229,11 +1229,11 @@ order.reserveInventory();
 order.addPaymentAttempt(attempt);
 ```
 
-Nếu transaction rollback, không nên tiếp tục dùng `order.getStatus() == PAID` của graph cũ để quyết định giao hàng. Hãy dùng dữ liệu đã commit mới nhất và thiết kế event/outbox phù hợp.
+If the transaction rolls back, do not continue using `order.getStatus() == PAID` from the old graph to decide shipping. Use the latest committed data and proper event/outbox designs.
 
-## 23. Domain event trong bộ nhớ có cần dọn không?
+## 23. Do In-Memory Domain Events Need Cleanup?
 
-Một số aggregate giữ domain events trong collection:
+Some aggregates store domain events in a collection:
 
 ```java
 private final List<DomainEvent> pendingEvents = new ArrayList<>();
@@ -1244,120 +1244,120 @@ public void approve() {
 }
 ```
 
-Nếu transaction rollback, `pendingEvents` trong object cũ có thể vẫn chứa `OrderApproved`. Nếu code tiếp tục dùng chính aggregate đó rồi publish tất cả events, hệ thống có thể phát sự kiện về một thay đổi chưa được commit.
+If the transaction rolls back, `pendingEvents` in the old object may still hold `OrderApproved`. If code reuses that same aggregate and publishes all events, the system might emit events for an uncommitted change.
 
-Cần chọn cơ chế rõ ràng:
+Choose a clear mechanism:
 
-- Aggregate chỉ sống trong transaction và bị bỏ khi transaction thất bại.
-- Events chỉ được publish sau commit thành công.
-- Hoặc dùng transactional outbox để gắn event với transaction DB.
-- Nếu có một event buffer sống ngoài transaction, phải có quy tắc xóa/đánh dấu abort đáng tin cậy.
+- Aggregates live only inside the transaction and are discarded when the transaction fails.
+- Events are published only after commit succeeds.
+- Or use a transactional outbox to bind events to the DB transaction.
+- If an event buffer lives outside transactions, enforce a reliable clear/abort rule.
 
-Không nên tự assume entity lifecycle và event lifecycle được JPA đồng bộ với nhau. `@PostPersist` hoặc `@PostUpdate` cũng không đồng nghĩa transaction đã commit thành công; callback có thể xảy ra trước rollback.
+Never assume entity lifecycle and event lifecycle are kept in sync by JPA. `@PostPersist` or `@PostUpdate` also does not mean the transaction committed successfully; callbacks can run prior to rollback.
 
-## 24. Nhiều transaction cùng làm việc: rollback không đưa dữ liệu về “lúc đầu”
+## 24. Concurrent Transactions: Rollback Does Not Rewind Data "Back to the Beginning"
 
-Giả sử ban đầu:
+Suppose initially:
 
 ```text
 Book #42.price = 180000
 ```
 
-Hai transaction cùng chạy:
+Two transactions run concurrently:
 
 ```text
 Transaction A                   Transaction B
-đọc price=180000                đọc price=180000
-đổi price=200000                đổi price=220000
-                               commit thành công
-A thất bại và rollback
+reads price=180000              reads price=180000
+sets price=200000               sets price=220000
+                                commits successfully
+A fails and rolls back
 ```
 
-Tùy isolation và locking, diễn biến thực tế có thể có chờ khóa hoặc conflict. Điều cần hiểu là: sau A rollback, **database có thể giữ 220000 của B**, không phải nhất thiết là 180000 của thời điểm A bắt đầu.
+Depending on isolation and locking, actual execution may involve lock waits or conflicts. What matters is: after A rolls back, **the database can hold B's 220000**, not necessarily the 180000 from when A began.
 
-Vậy nên không được “phục hồi” bằng cách tự gán lại state cũ:
+Therefore, never "restore" by manually assigning the old state back:
 
 ```java
 book.changePrice(new BigDecimal("180000.00"));
 newTransaction.merge(book);
 ```
 
-Hành động đó có thể **ghi đè cập nhật hợp lệ của B**.
+That action could **overwrite B's valid update**.
 
-Nếu cần xử lý tiếp:
+To proceed properly:
 
-1. Mở transaction/context mới.
-2. Đọc price và version đang có trong DB.
-3. So sánh ý định nghiệp vụ của A với dữ liệu mới.
-4. Quyết định áp dụng lại, từ chối conflict hoặc yêu cầu người dùng xác nhận.
-5. Ghi bằng cơ chế locking/version phù hợp.
+1. Open a new transaction/context.
+2. Read the current price and version in the DB.
+3. Compare A's business intent against fresh data.
+4. Decide whether to reapply, reject conflict, or prompt user confirmation.
+5. Write using appropriate locking/versioning.
 
-**Rollback bảo vệ tính nguyên tử của A; nó không đóng băng hoặc hoàn tác transaction hợp lệ của B.**
+**Rollback protects A's atomicity; it does not freeze or undo B's valid transaction.**
 
-## 25. Snapshot trước transaction có đủ để phục hồi object Java không?
+## 25. Is a Pre-Transaction Snapshot Enough to Restore Java Objects?
 
-Có thể có ý tưởng lưu:
+One might consider saving:
 
 ```java
 String oldTitle = book.getTitle();
 BigDecimal oldPrice = book.getPrice();
 ```
 
-rồi khi lỗi:
+and on error:
 
 ```java
 book.rename(oldTitle);
 book.changePrice(oldPrice);
 ```
 
-Cách này đôi khi hữu ích cho **UI model thuần Java** hoặc view state đơn giản. Nhưng với JPA entity graph, nó không phải giải pháp tổng quát:
+This can occasionally be helpful for **pure Java UI models** or simple view state. Yet for JPA entity graphs, it is not a general solution:
 
-- Có thể quên một field đã đổi.
-- Embedded object có thể bị mutate bên trong.
-- Collection đã thêm/xóa phần tử.
-- Association hai hướng có tham chiếu cần đồng bộ.
-- Generated ID/version có thể thay đổi.
-- Lifecycle callback có thể cập nhật timestamp.
-- Entity con có thể đã được persist/remove.
-- Transaction khác có thể đã commit một giá trị mới sau snapshot.
-- Provider có snapshot nội bộ và context lifecycle riêng.
+- Modified fields can be missed.
+- Embedded objects may have been mutated internally.
+- Collections had items added/removed.
+- Bidirectional associations hold references needing sync.
+- Generated IDs/versions may have changed.
+- Lifecycle callbacks may have updated timestamps.
+- Child entities may have been persisted/removed.
+- Another transaction may have committed a new value after the snapshot.
+- The provider has its own internal snapshots and context lifecycles.
 
-Vì vậy, dù có thể khôi phục một vài field trên object cho mục đích hiển thị, **không được dùng thao tác đảo setter như một cách thay thế rollback database hoặc làm entity cũ trở lại managed an toàn**.
+Therefore, even if restoring a couple of display fields on an object works for UI rendering, **never use reversing setters as a replacement for database rollback or to make an old entity safely managed again**.
 
-Nếu giao diện cần giữ dữ liệu người dùng nhập sau lỗi, hãy lưu vào **form DTO/view model**, không dùng JPA entity từ transaction thất bại làm nơi giữ form state.
+If the UI needs to preserve user input after an error, keep it in a **form DTO/view model**, not in a JPA entity from a failed transaction.
 
-## 26. Khi nào cần `refresh()` trên entity đang managed?
+## 26. When Is `refresh()` on a Managed Entity Appropriate?
 
-Trước một rollback, nếu transaction còn hợp lệ và muốn bỏ thay đổi local có chủ đích, `refresh(managedEntity)` có thể tải state database trở lại. Nhưng phải xét:
+Before a rollback, while a transaction is still valid and you intentionally want to discard local edits, `refresh(managedEntity)` can reload database state. Still consider:
 
-- Transaction isolation và kết quả SQL đã flush.
-- Entity có đang managed không?
-- Có cascade REFRESH không?
-- Có đang giữ pending changes muốn giữ ở các entity khác không?
-- State DB có bị transaction khác sửa không?
+- Transaction isolation and flushed SQL results.
+- Is the entity managed?
+- Is there cascade REFRESH?
+- Are there pending changes on other entities you still want to keep?
+- Did another transaction modify the DB state?
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("Thay đổi nháp");
+book.rename("Draft edit");
 
-// Nếu phù hợp với nghiệp vụ/context:
+// If appropriate for business logic/context:
 em.refresh(book);
 
-// book được đọc lại từ DB theo quy tắc refresh.
+// book is re-read from DB per refresh rules.
 em.getTransaction().commit();
 ```
 
-Đây là thao tác quản lý **một entity managed trong một transaction còn hợp lệ**, không phải lời khuyên “sau rollback thì gọi refresh trên mọi object”.
+This manages **one managed entity inside a still-valid transaction**, not advice to "call refresh on every object after rollback."
 
-Sau rollback, cách an toàn nhất thường là **mở context mới rồi find lại**.
+After rollback, the safest path is usually **opening a fresh context and finding again**.
 
-## 27. Savepoint và “nested transaction” có làm object tự phục hồi?
+## 27. Do Savepoints and "Nested Transactions" Make Objects Self-Restore?
 
-Một số hệ quản trị hỗ trợ SQL savepoint:
+Some DBMSs support SQL savepoints:
 
 ```sql
 SAVEPOINT before_step;
@@ -1365,23 +1365,23 @@ UPDATE books SET price = 250000 WHERE id = 42;
 ROLLBACK TO SAVEPOINT before_step;
 ```
 
-Nhưng rollback đến savepoint ở database **không tự động quay ngược state của những Java entity mà JPA đã thay đổi**. Đồng thời, JPA không cung cấp một API chuẩn tổng quát để đồng bộ identity map/snapshots theo mọi savepoint JDBC do ứng dụng tự quản lý.
+However, rolling back to a database savepoint **does not automatically revert the state of Java entities modified by JPA**. Moreover, JPA provides no general standard API to resynchronize identity maps/snapshots with arbitrary application-managed JDBC savepoints.
 
-Nếu framework dùng “nested transaction” dựa trên savepoint, cần kiểm tra:
+If a framework uses "nested transactions" backed by savepoints, check:
 
-- Persistence context có được chia sẻ với outer transaction không?
-- Những entity đã sửa có còn managed với state cũ/dirty không?
-- Provider có biết savepoint đã rollback không?
-- Flush nào đã xảy ra trước/sau savepoint?
-- Có thể cần clear/refresh hoặc tạo transaction mới thay vì tiếp tục graph cũ không?
+- Is the persistence context shared with the outer transaction?
+- Do modified entities stay managed with stale/dirty state?
+- Is the provider aware the savepoint rolled back?
+- Which flushes ran before/after the savepoint?
+- Is clearing/refreshing or creating a new transaction needed instead of continuing the old graph?
 
-**Savepoint là công cụ của transaction database, không mặc nhiên là cơ chế undo Java object graph.** Đừng dựa vào sự tương đương này nếu chưa có hợp đồng và integration test cụ thể cho provider/framework đang dùng.
+**Savepoints are a database transaction tool, not automatically a Java object graph undo mechanism.** Do not rely on equivalence without an explicit contract and integration tests for your provider/framework.
 
-## 28. Phân biệt rollback-only với transaction đã rollback
+## 28. Distinguishing Rollback-Only from Already Rolled-Back Transactions
 
-Một transaction có thể bị đánh dấu **rollback-only** trước khi thực sự kết thúc.
+A transaction can be marked **rollback-only** before actually terminating.
 
-Ví dụ trong Spring, một thao tác nội bộ thất bại và framework đánh dấu transaction rollback-only. Caller bắt exception rồi tiếp tục xử lý:
+For example, in Spring, an inner operation fails and the framework marks the transaction rollback-only. The caller catches the exception and continues:
 
 ```java
 @Transactional
@@ -1391,25 +1391,25 @@ public void process() {
     try {
         doStepThatMarksRollbackOnly();
     } catch (RuntimeException ex) {
-        // Thử tiếp tục, nhưng transaction có thể đã rollback-only.
+        // Tries to continue, yet transaction may already be rollback-only.
     }
 
     doFinalStep();
 }
 ```
 
-Các method sau có thể vẫn sửa Java object, nhưng cuối cùng transaction không thể commit thành công. Code phải hiểu:
+Later methods can keep modifying Java objects, yet ultimately the transaction cannot commit. Code must understand:
 
-- **Rollback-only:** quyết định rằng transaction không được commit; chưa chắc transaction đã kết thúc.
-- **Rollback completed:** transaction đã được hoàn tác và kết thúc.
-- **Entity state:** Java field có thể tiếp tục bị sửa trong cả hai giai đoạn.
-- **Persistence context:** có thể còn tồn tại tới lúc transaction kết thúc, nhưng không nên tiếp tục thao tác như một transaction khỏe mạnh nếu đã hỏng.
+- **Rollback-only:** decision that the transaction must not commit; transaction has not necessarily ended yet.
+- **Rollback completed:** transaction has been undone and finished.
+- **Entity state:** Java fields can continue being edited during both phases.
+- **Persistence context:** may survive until transaction end, yet should not continue being operated on like a healthy transaction once broken.
 
-Khi transaction được xác định không thể commit, nên dừng luồng nghiệp vụ đó và để transaction manager hoàn tất rollback, thay vì tạo thêm thay đổi khó giải thích.
+Once a transaction is known to be uncommittable, halt that business flow and let the transaction manager finish rolling back instead of making further hard-to-explain edits.
 
-## 29. Kiểm thử rollback đúng cách
+## 29. Testing Rollback Properly
 
-Một lỗi thường gặp là kiểm thử như sau:
+A common mistake is writing tests like:
 
 ```java
 Book book = em.find(Book.class, 42L);
@@ -1420,12 +1420,12 @@ em.getTransaction().rollback();
 assertEquals(
     new BigDecimal("180000.00"),
     book.getPrice()
-); // Sai về giả định rollback tự hồi phục object.
+); // Wrong assumption that rollback restores the object.
 ```
 
-Assertion này đặt kỳ vọng sai lên object Java. Điều cần kiểm thử là **database đã hoàn tác transaction**, bằng cách đọc trong một context mới.
+This assertion places the wrong expectation on the Java object. What needs testing is that **the database undid the transaction**, by reading in a fresh context.
 
-### Mẫu integration test
+### Integration Test Pattern
 
 ```java
 @Test
@@ -1463,98 +1463,98 @@ void rollbackDoesNotCommitBookPrice() {
 }
 ```
 
-Test giả định fixture `Book #existingBookId` ban đầu có giá `180000.00` và không có transaction khác can thiệp. Việc sử dụng `compareTo` trong assertion tránh nhầm lẫn do `BigDecimal.equals()` phân biệt scale.
+The test assumes fixture `Book #existingBookId` initially has price `180000.00` with no interfering transaction. Using `compareTo` avoids issues with `BigDecimal.equals()` comparing scale.
 
-Một test khác có thể chủ động xác minh object cũ **không được tin làm state DB**, nhưng không nên viết expectation cứng về toàn bộ lifecycle nội bộ sau rollback trên mọi provider. Điều portable cần xác nhận là kết quả DB và hợp đồng transaction.
+Another test can verify that the old object **must not be trusted as DB state**, though avoid hardcoding rigid expectations about all internal lifecycle details across providers. What is portable to assert is the DB outcome and transaction contract.
 
-### Các kịch bản test nên có
+### Test Scenarios to Include
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to Verify |
 | --- | --- |
-| Đổi scalar field rồi rollback | Database giữ giá trị đã commit trước đó |
-| `persist` entity mới rồi rollback | Không có hàng mới được commit |
-| `remove` entity rồi rollback | Hàng cũ vẫn tồn tại nếu không có transaction khác thay đổi |
-| Thêm entity con/association rồi rollback | Không có hàng liên kết hoặc entity con mới được commit |
-| Flush trước rollback | SQL có thể chạy nhưng không được commit |
-| Query AUTO gây flush rồi rollback | DB vẫn hoàn tác thay đổi |
-| Optimistic lock conflict | Lỗi được xử lý, không merge graph stale để ghi đè |
-| Retry | Mỗi attempt dùng context mới và không tạo bản ghi trùng |
-| Event/email | Không phát side effect phản ánh dữ liệu chưa commit |
-| Exception tại commit | Xử lý tình huống kết quả không chắc chắn/idempotency nếu có |
+| Edit scalar field then rollback | Database keeps previously committed value |
+| `persist` new entity then rollback | No new row committed |
+| `remove` entity then rollback | Old row still exists if untouched by other tx |
+| Add child entity/association then rollback | No new link or child row committed |
+| Flush before rollback | SQL may run yet does not commit |
+| AUTO query triggers flush then rollback | DB still undoes changes |
+| Optimistic lock conflict | Error handled, stale graph never merged to overwrite |
+| Retry | Each attempt uses fresh context and creates no duplicates |
+| Events/emails | No side effects emitted reflecting uncommitted data |
+| Exception at commit | Handle indeterminate outcome/idempotency if applicable |
 
-Không cần kiểm thử rằng SQL chưa từng chạy. Mục tiêu là kiểm tra **kết quả transaction** và quy trình xử lý state sau khi thất bại.
+You do not need to assert SQL never ran. The goal is verifying **transaction outcomes** and post-failure state handling.
 
-## 30. Những lỗi thường gặp khi xử lý rollback
+## 30. Common Mistakes When Handling Rollback
 
-### Lỗi 1: Tin rằng field tự về giá trị cũ
+### Mistake 1: Believing Fields Revert to Old Values
 
 ```java
-book.rename("Tên mới");
+book.rename("New Title");
 rollback();
 System.out.println(book.getTitle());
 ```
 
-Giá trị Java có thể vẫn là `"Tên mới"`. Đọc lại từ context mới nếu cần dữ liệu đã commit.
+Java value may still be `"New Title"`. Re-read from a new context when committed data is needed.
 
-### Lỗi 2: Tái sử dụng entity mới đã rollback vì thấy ID khác null
+### Mistake 2: Reusing a Rolled-Back New Entity Because Its ID Is Non-Null
 
-ID có thể đã được cấp trước rollback. Không suy ra hàng tồn tại từ ID. Retry bằng command với entity mới trong transaction mới.
+An ID may have been allocated before rollback. Do not infer row existence from the ID. Retry via a command with a new entity in a new transaction.
 
-### Lỗi 3: Merge toàn bộ detached graph sau rollback
+### Mistake 3: Merging an Entire Detached Graph After Rollback
 
-`merge` có thể ghi lại state đáng lẽ đã bị loại bỏ. Chỉ áp dụng lại những thay đổi nghiệp vụ hợp lệ lên managed graph mới.
+`merge` can write back state that should have been discarded. Reapply only valid business changes onto a fresh managed graph.
 
-### Lỗi 4: Gọi `refresh()` ngay trên detached entity sau rollback
+### Mistake 4: Calling `refresh()` Directly on a Detached Entity After Rollback
 
-`refresh` cần managed entity theo quy tắc; dùng context mới và `find()` an toàn hơn sau transaction thất bại.
+`refresh` requires a managed entity per rules; using a fresh context and `find()` is safer after a failed transaction.
 
-### Lỗi 5: Dùng `clear()` như lệnh rollback
+### Mistake 5: Using `clear()` as a Rollback Command
 
-`clear()` chỉ detach entity, không thay thế rollback DB và không tự hồi phục field.
+`clear()` only detaches entities; it neither replaces DB rollback nor resets fields.
 
-### Lỗi 6: Giữ association collection đã sửa trong object graph cũ
+### Mistake 6: Keeping Modified Association Collections in the Old Object Graph
 
-Rollback không tự thêm lại phần tử vừa xóa, cũng không tự loại bỏ object con đã thêm trong collection Java. Bỏ graph cũ khi tiếp tục nghiệp vụ.
+Rollback does not re-add removed items nor remove added child objects in Java collections. Discard the old graph when continuing business logic.
 
-### Lỗi 7: Nuốt exception rồi tiếp tục cùng transaction rollback-only
+### Mistake 7: Swallowing Exceptions and Continuing the Same Rollback-Only Transaction
 
-Transaction có thể không thể commit. Hãy để nó kết thúc rollback rồi tạo transaction mới nếu cần.
+The transaction cannot commit. Let it finish rolling back and start a new transaction if needed.
 
-### Lỗi 8: Phát event trước commit
+### Mistake 8: Emitting Events Before Commit
 
-Database rollback nhưng email/message đã gửi. Dùng after-commit hook hoặc outbox theo yêu cầu tin cậy.
+Database rolls back yet email/message already went out. Use after-commit hooks or outbox depending on reliability requirements.
 
-### Lỗi 9: Cố gán lại snapshot cũ vào database
+### Mistake 9: Trying to Write an Old Snapshot Back to the Database
 
-Một transaction khác có thể đã cập nhật hợp lệ. Nạp lại state mới và xử lý conflict, không tự ghi đè bằng giá trị trước transaction thất bại.
+Another transaction may have validly updated it. Reload fresh state and handle conflicts instead of overwriting with pre-failure values.
 
-### Lỗi 10: Cho rằng lỗi ở `getResultList()` chỉ liên quan đến query
+### Mistake 10: Thinking an Error in `getResultList()` Only Involves the Query
 
-Ở AUTO, query có thể kích hoạt flush của pending changes và gặp constraint violation. Đây là lỗi của transaction đang ghi, cần rollback/context mới.
+In AUTO mode, queries can trigger flushing pending changes and hit constraint violations. This is a write-transaction error requiring rollback/new context.
 
-### Lỗi 11: Retry mọi exception
+### Mistake 11: Retrying Every Exception
 
-Validation error, duplicate business key và constraint cố định không tự hết khi retry. Chỉ retry những lỗi đã phân loại tạm thời; có giới hạn attempt/backoff.
+Validation errors, duplicate business keys, and permanent constraints do not vanish on retry. Retry only errors classified as transient, with attempt/backoff limits.
 
-### Lỗi 12: Xem `EntityManager.isOpen()` là dấu hiệu transaction an toàn
+### Mistake 12: Treating `EntityManager.isOpen()` as a Sign of a Safe Transaction
 
-Handle còn mở không bảo đảm context sau lỗi có state sạch. Kiểm soát đơn vị công việc và không tái dùng graph thất bại.
+An open handle does not guarantee a clean context post-error. Control units of work and avoid reusing failed graphs.
 
-## 31. Bài tập vận dụng
+## 31. Applied Exercises
 
-### Bài 1: Giá trị field sau rollback
+### Exercise 1: Field Value After Rollback
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("JPA nâng cao");
+book.rename("Advanced JPA");
 em.getTransaction().rollback();
 ```
 
-**Câu hỏi:** Có bảo đảm `book.getTitle()` tự trở về tên cũ không?
+**Question:** Is `book.getTitle()` guaranteed to revert to the old title?
 
-**Đáp án:** Không. Rollback hoàn tác DB transaction; các setter trên Java object không tự bị đảo ngược. Cần nạp lại Book trong context mới để biết state DB.
+**Answer:** No. Rollback undoes the DB transaction; setters on Java objects are not automatically reversed. Reload Book in a new context to inspect DB state.
 
-### Bài 2: ID đã được cấp
+### Exercise 2: Already Allocated ID
 
 ```java
 Book book = new Book("A", new BigDecimal("100.00"));
@@ -1564,11 +1564,11 @@ Long id = book.getId();
 em.getTransaction().rollback();
 ```
 
-**Câu hỏi:** Có thể khẳng định hàng ID đó đã được lưu vì `id != null` không?
+**Question:** Can you conclude that row ID was saved because `id != null`?
 
-**Đáp án:** Không. ID có thể được cấp trước rollback; hàng INSERT chưa commit đã bị hoàn tác. Không dùng lại object cũ như entity mới mà không xét lifecycle.
+**Answer:** No. The ID could be allocated before rollback; the uncommitted INSERT was undone. Do not reuse the old object as a new entity without accounting for lifecycle.
 
-### Bài 3: Xóa rồi rollback
+### Exercise 3: Delete Then Rollback
 
 ```java
 Book book = em.find(Book.class, 42L);
@@ -1577,11 +1577,11 @@ em.flush();
 em.getTransaction().rollback();
 ```
 
-**Câu hỏi:** DB có thể vẫn còn hàng 42 không?
+**Question:** Can the DB still contain row 42?
 
-**Đáp án:** Có. DELETE thuộc transaction đã rollback không được commit. Muốn tiếp tục xử lý, hãy nạp lại entity trong context mới.
+**Answer:** Yes. DELETE in the rolled-back transaction did not commit. To continue processing, reload the entity in a new context.
 
-### Bài 4: Collection không được hoàn tác
+### Exercise 4: Undone Collection
 
 ```java
 order.addLine(newLine);
@@ -1589,86 +1589,86 @@ em.flush();
 em.getTransaction().rollback();
 ```
 
-**Câu hỏi:** `order.getLines()` có chắc tự xóa `newLine` không?
+**Question:** Does `order.getLines()` automatically remove `newLine`?
 
-**Đáp án:** Không. Object graph Java có thể vẫn chứa dòng hàng vừa thêm, dù DB không commit bản ghi tương ứng. Không merge nguyên graph đó vô điều kiện.
+**Answer:** No. The Java object graph may still contain the added line even though the DB did not commit the corresponding record. Never unconditionally merge that graph.
 
-### Bài 5: Merge sau rollback
+### Exercise 5: Merge After Rollback
 
-Một object `Book` đã rollback vẫn có `price = 999999`. Ứng dụng mở transaction mới và gọi `merge(book)`.
+A rolled-back `Book` object still has `price = 999999`. The application opens a new transaction and calls `merge(book)`.
 
-**Câu hỏi:** Vì sao nguy hiểm?
+**Question:** Why is this dangerous?
 
-**Đáp án:** Merge có thể copy giá đã bị rollback vào managed Book và ghi lại xuống DB. Nên tải Book mới rồi áp dụng command được phép.
+**Answer:** Merge can copy the rolled-back price into the managed Book and write it to the DB. Load a fresh Book and apply the permitted command instead.
 
-### Bài 6: Concurrent update
+### Exercise 6: Concurrent Update
 
-A đọc price 100, B commit price 120, A rollback sau khi thử đặt price 110.
+A reads price 100, B commits price 120, A rolls back after trying to set price 110.
 
-**Câu hỏi:** Nên tự ghi price 100 để “phục hồi” không?
+**Question:** Should A write price 100 itself to "restore"?
 
-**Đáp án:** Không. Đó có thể là ghi đè cập nhật hợp lệ của B. Đọc lại price/version trong transaction mới và xử lý xung đột.
+**Answer:** No. That would overwrite B's valid update. Re-read price/version in a new transaction and handle the conflict.
 
-### Bài 7: Event bên ngoài
+### Exercise 7: External Event
 
-Service persist enrollment, gửi email và sau đó rollback.
+A service persists an enrollment, sends an email, and then rolls back.
 
-**Câu hỏi:** Email có tự thu hồi không?
+**Question:** Does the email automatically recall itself?
 
-**Đáp án:** Không. Cần trì hoãn phát event tới sau commit hoặc dùng outbox phù hợp.
+**Answer:** No. Defer event publishing until after commit or use an appropriate outbox.
 
-### Bài 8: Spring rollback-only
+### Exercise 8: Spring Rollback-Only
 
-Method `@Transactional` bắt exception từ một thao tác repository, log rồi chạy tiếp.
+A `@Transactional` method catches an exception from a repository call, logs it, and continues running.
 
-**Câu hỏi:** Có thể chắc chắn transaction vẫn commit không?
+**Question:** Can you be sure the transaction still commits?
 
-**Đáp án:** Không. Transaction có thể đã được đánh dấu rollback-only; Spring có thể ném `UnexpectedRollbackException` khi hoàn tất. Không tiếp tục dùng cùng context như một transaction khỏe mạnh.
+**Answer:** No. The transaction may have been marked rollback-only; Spring may throw `UnexpectedRollbackException` upon completion. Never keep using the same context as a healthy transaction.
 
-### Bài 9: Test kết quả DB
+### Exercise 9: Testing DB Outcomes
 
-Sau rollback, một test assert trên `book.getTitle()` trong object cũ.
+After rollback, a test asserts on `book.getTitle()` on the old object.
 
-**Câu hỏi:** Vì sao chưa chứng minh rollback đúng?
+**Question:** Why does this not prove rollback worked?
 
-**Đáp án:** Vì object cũ có thể mang state đã sửa. Phải nạp lại dữ liệu bằng context mới và assert trên trạng thái DB được quan sát.
+**Answer:** Because the old object can retain edited state. Reload data in a fresh context and assert on observed DB state.
 
-### Bài 10: Lỗi tại query
+### Exercise 10: Query Error
 
-Sau khi sửa Book, `getResultList()` ném unique constraint error.
+After editing Book, `getResultList()` throws a unique constraint error.
 
-**Câu hỏi:** Có thể query gây flush không, và cần làm gì?
+**Question:** Can a query cause a flush, and what should be done?
 
-**Đáp án:** Có, đặc biệt với AUTO. Cần coi transaction đã lỗi, rollback, bỏ context/graph cũ và sửa root cause của thay đổi không hợp lệ.
+**Answer:** Yes, especially with AUTO. Treat the transaction as failed, roll back, discard the old context/graph, and fix the root cause of the invalid change.
 
-## 32. Quy trình phản ứng sau rollback trong ứng dụng thực tế
+## 32. Reaction Workflow After Rollback in Real Applications
 
-Khi một thao tác JPA bị thất bại, có thể theo quy trình:
+When a JPA operation fails, follow this workflow:
 
-1. **Nhận diện lỗi:** validation, constraint, optimistic lock, deadlock, connection failure hay lỗi nghiệp vụ?
-2. **Xác định kết quả transaction:** rollback đã thành công hay commit outcome còn không chắc chắn?
-3. **Đảm bảo transaction kết thúc:** rollback nếu còn active và contract cho phép, hoặc để container/framework thực hiện.
-4. **Kết thúc context của đơn vị công việc thất bại:** không tiếp tục dùng các managed/detached objects cũ như trạng thái tin cậy.
-5. **Không cố đảo setters trên entity JPA** như cách duy nhất để phục hồi.
-6. **Giữ lại command/input hợp lệ**, không giữ toàn bộ graph dirty.
-7. **Mở context/transaction mới khi cần:** dùng `find()` và đọc state hiện tại.
-8. **Kiểm tra invariant và version một lần nữa**, vì transaction khác có thể đã commit.
-9. **Retry có điều kiện:** chỉ với lỗi tạm thời, giới hạn attempts, có idempotency.
-10. **Không phát side effect trước commit:** dùng after-commit/outbox theo yêu cầu.
-11. **Kiểm tra cache/event buffer:** không dùng kết quả của transaction bị rollback để cập nhật state chia sẻ.
-12. **Test với database thật:** xác minh DB state sau rollback bằng context mới.
-13. **Ghi log thông tin chẩn đoán phù hợp:** transaction ID/correlation ID, lỗi chính, lỗi rollback kèm theo; tránh log thông tin nhạy cảm.
-14. **Đưa thông báo phù hợp cho caller:** conflict, validation error, retryable failure hoặc kết quả không chắc chắn.
-15. **Đừng trộn API quản lý transaction:** resource-local, JTA và Spring transaction manager có hợp đồng khác nhau.
+1. **Identify the error:** validation, constraint, optimistic lock, deadlock, connection failure, or business error?
+2. **Determine transaction outcome:** did rollback succeed or is the commit outcome indeterminate?
+3. **Ensure the transaction ends:** roll back if active and contract permits, or let the container/framework handle it.
+4. **End the failed unit of work's context:** stop treating old managed/detached objects as trusted state.
+5. **Do not try reversing setters on JPA entities** as the sole recovery mechanism.
+6. **Keep valid commands/inputs**, not the entire dirty graph.
+7. **Open a fresh context/transaction when needed:** use `find()` and read current state.
+8. **Re-check invariants and versions**, as another transaction may have committed.
+9. **Conditional retry:** only for transient errors, with attempt limits and idempotency.
+10. **Do not emit side effects before commit:** use after-commit/outbox per requirements.
+11. **Check caches/event buffers:** never use rolled-back transaction results to update shared state.
+12. **Test against a real database:** verify DB state after rollback using a fresh context.
+13. **Log proper diagnostic info:** transaction ID/correlation ID, primary error, suppressed rollback errors; avoid logging sensitive data.
+14. **Return accurate feedback to caller:** conflict, validation error, retryable failure, or indeterminate outcome.
+15. **Never mix transaction management APIs:** resource-local, JTA, and Spring transaction managers have distinct contracts.
 
-Quy trình này giúp giảm nguy cơ “rollback xong vẫn ghi lại dữ liệu lỗi” — một vấn đề khó phát hiện hơn cả exception ban đầu.
+This workflow minimizes the risk of "writing failed data back after rollback"—a bug even harder to spot than the original exception.
 
-## Kết luận
+## Conclusion
 
-**Rollback hoàn tác các thay đổi thuộc database transaction; nó không tự phục hồi mọi Java object trong heap.** Một entity managed vừa đổi field có thể giữ giá trị mới sau rollback. Một entity `persist()` rồi rollback có thể giữ ID dù hàng chưa được commit. Một entity `remove()` rồi rollback có thể còn hàng trong DB, trong khi object graph đã bị thay đổi. Collection, version, event và các side effect bên ngoài càng cần xử lý riêng.
+**Rollback undoes changes belonging to the database transaction; it does not automatically restore every Java object on the heap.** A managed entity whose fields were edited can retain the new values after rollback. A `persist()`ed then rolled-back entity can retain an ID even though no row committed. A `remove()`d then rolled-back entity can still exist in the DB while the object graph was altered. Collections, versions, events, and external side effects require even more deliberate handling.
 
-Nguyên tắc an toàn nhất sau một transaction JPA thất bại là **kết thúc đơn vị công việc, không tái sử dụng entity graph đáng ngờ, mở persistence context mới để đọc state đã commit, rồi áp dụng lại ý định nghiệp vụ qua một transaction mới nếu cần**. `merge()`, `refresh()` và `clear()` không phải những câu lệnh thay thế rollback hoặc phép “undo” toàn bộ trạng thái Java.
+The safest principle after a failed JPA transaction is to **end the unit of work, stop reusing the suspect entity graph, open a fresh persistence context to read committed state, and reapply the business intent via a new transaction if needed**. `merge()`, `refresh()`, and `clear()` are not substitutes for rollback or a universal "undo" for all Java state.
 
-Khi cần retry, hãy retry **command**, không retry vô điều kiện **managed/detached object từ giao dịch lỗi**. Khi cần gửi thông báo, hãy gắn việc phát event với kết quả commit thật sự. Và khi cần xác minh rollback, hãy kiểm tra database bằng một persistence context mới thay vì dựa vào các getter của entity cũ.
+When retrying, retry **commands**, never unconditionally retry **managed/detached objects from a failed transaction**. When sending notifications, tie event publishing to actual commit outcomes. And when verifying rollbacks, inspect the database via a fresh persistence context instead of trusting getters on old entities.
 
-Câu hỏi cuối cùng phải luôn được đặt ra là: **“Database đã rollback điều gì, Java object vẫn giữ điều gì, context nào còn đáng tin và nghiệp vụ nào được phép thực hiện lại?”**. Trả lời chính xác bốn câu hỏi ấy là nền tảng để xử lý rollback trong JPA an toàn và nhất quán.
+The final question to always ask is: **"What did the database roll back, what do Java objects still hold, which context remains trustworthy, and which business actions are safe to re-execute?"** Answering those four questions accurately is the foundation for handling JPA rollbacks safely and consistently.

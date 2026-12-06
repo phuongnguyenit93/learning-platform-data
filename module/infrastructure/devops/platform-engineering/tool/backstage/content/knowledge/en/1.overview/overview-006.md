@@ -1,121 +1,121 @@
-# Vai trò của nhóm nền tảng, nhóm ứng dụng và người quản trị trong Backstage
+# Roles of Platform Teams, Application Teams, and Administrators in Backstage
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trách nhiệm của **nhóm nền tảng (platform team)**, **nhóm ứng dụng (application team)** và **người quản trị (administrator)** khi tổ chức sử dụng Backstage.
-- Xác định ai tạo và vận hành portal, ai sở hữu thông tin của một dịch vụ, ai quyết định chính sách danh tính và quyền truy cập.
-- Áp dụng cách phân công trách nhiệm vào **Software Catalog**, **Software Templates**, **TechDocs**, plugin và các tích hợp DevOps.
-- Thiết kế quy trình tự phục vụ có điểm kiểm soát rõ ràng, tránh tình trạng portal trở thành một danh sách dịch vụ lỗi thời hoặc một công cụ chỉ nhóm nền tảng mới sử dụng được.
+- Distinguish the responsibilities of the **platform team**, **application teams**, and **administrators** when an organization uses Backstage.
+- Identify who builds and operates the portal, who owns a service's information, and who defines identity and access control policies.
+- Apply responsibility assignments across the **Software Catalog**, **Software Templates**, **TechDocs**, plugins, and DevOps integrations.
+- Design self-service workflows with clear control points, preventing the portal from becoming a stale service directory or a tool only the platform team can use.
 
-## 1. Ba vai trò trong một cổng thông tin lập trình viên
+## 1. Three Roles in a Developer Portal
 
-**Backstage** là nền tảng mã nguồn mở để xây dựng cổng thông tin dành cho lập trình viên (*developer portal*). Một triển khai Backstage có thể tập hợp danh mục phần mềm (**Software Catalog**), các quy trình tạo dự án qua **Software Templates**, tài liệu kỹ thuật qua **TechDocs** và các plugin kết nối công cụ DevOps. Mục tiêu là giúp đội phát triển tìm thông tin, khởi tạo thành phần mới và thực hiện các tác vụ thường gặp từ một trải nghiệm thống nhất.
+**Backstage** is an open-source platform for building a *developer portal*. A Backstage deployment can bring together a software directory (**Software Catalog**), project creation workflows via **Software Templates**, technical documentation via **TechDocs**, and plugins connecting DevOps tools. The goal is to help development teams find information, scaffold new components, and perform routine tasks from a unified experience.
 
-Backstage cung cấp nền tảng kỹ thuật; việc portal thực sự hữu ích phụ thuộc vào cách tổ chức chia quyền quyết định và trách nhiệm duy trì dữ liệu. Có thể nhìn hệ sinh thái qua ba câu hỏi:
+Backstage provides the technical foundation; whether the portal actually delivers value depends on how the organization divides decision-making authority and data maintenance duties. You can view the ecosystem through three questions:
 
-| Vai trò | Câu hỏi họ chịu trách nhiệm chính | Kết quả kỳ vọng |
+| Role | Primary Question They Own | Expected Outcome |
 | --- | --- | --- |
-| **Nhóm nền tảng** | Làm thế nào để mọi nhóm phát triển có một con đường tự phục vụ thuận tiện, đáng tin cậy? | Portal, plugin, mẫu khởi tạo và tích hợp được duy trì như một sản phẩm nội bộ. |
-| **Nhóm ứng dụng** | Dịch vụ của chúng tôi là gì, ai sở hữu và làm thế nào để phát triển/vận hành nó? | Mã nguồn, metadata, tài liệu và vòng đời dịch vụ chính xác. |
-| **Người quản trị** | Ai được truy cập, được thực hiện hành động nào và những quy định nào phải được áp dụng? | Danh tính, phân quyền, cấu hình quản trị và cơ chế kiểm soát phù hợp. |
+| **Platform team** | How do all development teams get a convenient, reliable self-service path? | Portal, plugins, starter templates, and integrations maintained like an internal product. |
+| **Application teams** | What is our service, who owns it, and how do we develop/operate it? | Accurate source code, metadata, documentation, and service lifecycle. |
+| **Administrators** | Who gets access, which actions are allowed, and which rules must be enforced? | Appropriate identity, authorization, governance configuration, and controls. |
 
-Đây là **các vai trò chức năng**, không bắt buộc tương ứng với ba phòng ban độc lập. Một tổ chức nhỏ có thể để cùng một nhóm đảm nhiệm nhiều vai trò, nhưng vẫn cần xác định người chịu trách nhiệm cuối cùng cho từng quyết định.
+These are **functional roles**, not necessarily three separate departments. A small organization might assign multiple roles to the same team, yet it still needs to identify the final accountable owner for each decision.
 
 ```mermaid
 flowchart TB
-    AD[Người quản trị\nDanh tính, quyền, chính sách]
-    PL[Nhóm nền tảng\nPortal, templates, plugin, tích hợp]
-    AP[Nhóm ứng dụng\nDịch vụ, metadata, TechDocs]
+    AD[Administrators\nIdentity, permissions, policies]
+    PL[Platform team\nPortal, templates, plugins, integrations]
+    AP[Application teams\nServices, metadata, TechDocs]
     BS[(Backstage developer portal)]
-    TO[Kho mã nguồn, CI/CD, cloud, monitoring]
+    TO[Source repos, CI/CD, cloud, monitoring]
 
-    AD -->|Thiết lập quy tắc và quyền| BS
-    PL -->|Xây dựng và vận hành| BS
-    AP -->|Đăng ký, cập nhật, sử dụng| BS
-    BS <-->|Plugin và tích hợp| TO
-    AP -->|Phát triển và vận hành dịch vụ| TO
+    AD -->|Set rules and permissions| BS
+    PL -->|Build and operate| BS
+    AP -->|Register, update, use| BS
+    BS <-->|Plugins and integrations| TO
+    AP -->|Develop and operate services| TO
 ```
 
-Trong sơ đồ, Backstage là **điểm truy cập và điều phối thông tin**. Các hệ thống như Git, CI/CD, hệ thống giám sát hoặc nền tảng triển khai vẫn có cơ chế phân quyền và vòng đời riêng. Một hành động hiển thị trên Backstage không mặc nhiên được phép thực hiện ở hệ thống bên ngoài.
+In the diagram, Backstage is the **entry point and information hub**. Systems like Git, CI/CD, monitoring, or deployment platforms still maintain their own authorization mechanisms and lifecycles. An action shown in Backstage is not automatically permitted in external systems.
 
-## 2. Nhóm nền tảng: cung cấp Backstage như một sản phẩm nội bộ
+## 2. Platform Team: Delivering Backstage as an Internal Product
 
-Nhóm nền tảng thiết kế và vận hành môi trường chung để các nhóm ứng dụng có thể tự phục vụ. Họ là bên xây dựng trải nghiệm của Backstage, đồng thời là khách hàng của phản hồi từ lập trình viên.
+The platform team designs and operates the shared environment so application teams can self-serve. They build the Backstage experience while also acting on feedback from developers.
 
-### 2.1. Trách nhiệm chính
+### 2.1. Core Responsibilities
 
-**Thiết kế và vận hành portal**
+**Designing and operating the portal**
 
-- Khởi tạo ứng dụng Backstage, cấu hình frontend/backend, môi trường triển khai, sao lưu, giám sát, logging và quá trình nâng cấp.
-- Thiết lập các tích hợp được tổ chức sử dụng: kho mã nguồn, CI/CD, hệ thống issue, hạ tầng đám mây, monitoring, dịch vụ danh tính và tài liệu.
-- Bảo đảm đường dẫn, plugin, tính sẵn sàng và hiệu năng đáp ứng nhu cầu nội bộ.
+- Initialize the Backstage app, configure frontend/backend, deployment environments, backups, monitoring, logging, and upgrades.
+- Set up integrations used across the organization: source code repositories, CI/CD, issue trackers, cloud infrastructure, monitoring, identity services, and docs.
+- Ensure routing, plugins, availability, and performance meet internal needs.
 
-**Xây dựng “con đường chuẩn” (*golden path*)**
+**Building "golden paths"**
 
-- Phát triển, kiểm thử và duy trì **Software Templates** để tạo repository, cấu trúc dự án, pipeline, tệp khai báo Catalog và tài liệu ban đầu.
-- Đóng gói các thực hành đã được tổ chức chấp thuận, chẳng hạn kiểm tra mã, quy trình review, quy ước logging hay cách tích hợp observability.
-- Làm cho luồng khởi tạo dễ dùng và có khả năng phản hồi lỗi; hạn chế buộc nhóm ứng dụng phải hiểu toàn bộ hạ tầng bên dưới.
+- Develop, test, and maintain **Software Templates** to generate repositories, project structure, pipelines, Catalog descriptors, and starter docs.
+- Package organization-approved practices such as code checks, review processes, logging conventions, or observability instrumentation.
+- Make scaffolding flows easy to use with clear error feedback; avoid forcing application teams to understand all underlying infrastructure.
 
-**Xây dựng và quản lý phần mở rộng**
+**Building and managing extensions**
 
-- Đánh giá và phát triển plugin hoặc các thành phần tùy biến có nhu cầu sử dụng rộng.
-- Quản lý tương thích khi nâng cấp Backstage hoặc tích hợp; kiểm tra phạm vi dữ liệu và quyền cần thiết của plugin.
-- Tạo cơ chế hỗ trợ, hướng dẫn sử dụng và kênh thu thập phản hồi.
+- Evaluate and build plugins or custom components with broad demand.
+- Manage compatibility across Backstage and integration upgrades; audit data scopes and permissions required by plugins.
+- Establish support channels, user guides, and feedback loops.
 
-**Định nghĩa hợp đồng kỹ thuật cho Catalog và TechDocs**
+**Defining technical contracts for Catalog and TechDocs**
 
-- Công bố các quy ước như cách đặt tên entity, namespace, giá trị `spec.type`, vòng đời, cách dẫn tới repository và tài liệu.
-- Thiết lập phương thức nhập Catalog (ví dụ đăng ký vị trí tệp YAML trong Git hoặc qua cơ chế đồng bộ phù hợp).
-- Cung cấp hạ tầng xây dựng, lưu trữ và hiển thị TechDocs; hướng dẫn nhóm ứng dụng viết và phát hành tài liệu.
+- Publish conventions such as entity naming, namespaces, `spec.type` values, lifecycles, and how to link repositories and documentation.
+- Set up Catalog ingestion methods (e.g., registering YAML file locations in Git or via appropriate sync mechanisms).
+- Provide infrastructure to build, store, and serve TechDocs; guide application teams on writing and publishing docs.
 
-Nhóm nền tảng **không nên tự nhận là chủ sở hữu nghiệp vụ của mọi dịch vụ** chỉ vì họ vận hành Backstage. Họ sở hữu khả năng dùng chung; từng nhóm ứng dụng chịu trách nhiệm về thành phần phần mềm của mình.
+The platform team **must not claim business ownership of every service** simply because they operate Backstage. They own shared capabilities; each application team remains accountable for its own software components.
 
-### 2.2. Sản phẩm bàn giao và cách đánh giá
+### 2.2. Deliverables and Evaluation
 
-Một số sản phẩm đầu ra là portal chạy ổn định, bộ template có phiên bản, tài liệu hướng dẫn tích hợp, plugin được hỗ trợ, cơ chế quan sát và quy trình hỗ trợ sự cố. Đánh giá nhóm nền tảng có thể dựa trên tỷ lệ dịch vụ được đưa vào Catalog, thời gian tạo dịch vụ mới, mức sử dụng template, mức hài lòng của người dùng và độ tin cậy của portal. Các chỉ số này chỉ có ý nghĩa khi đồng thời xét chất lượng metadata và trải nghiệm thực tế.
+Deliverables include a stable portal, versioned templates, integration guides, supported plugins, observability, and incident support procedures. Evaluating the platform team can look at Catalog onboarding coverage, time to create new services, template adoption, user satisfaction, and portal reliability. These metrics are only meaningful alongside metadata quality and actual user experience.
 
-## 3. Nhóm ứng dụng: sở hữu sản phẩm và sự chính xác của Catalog
+## 3. Application Teams: Owning Products and Catalog Accuracy
 
-Nhóm ứng dụng trực tiếp phát triển, triển khai và vận hành các thành phần phần mềm. Họ sử dụng Backstage để khám phá hệ thống, bắt đầu dự án, xem tài liệu, theo dõi kết quả tích hợp và thực hiện những thao tác được cấp quyền.
+Application teams directly build, deploy, and operate software components. They use Backstage to explore systems, kick off projects, read docs, track integration results, and perform authorized actions.
 
-### 3.1. Trách nhiệm chính
+### 3.1. Core Responsibilities
 
-**Duy trì metadata của thành phần mình sở hữu**
+**Maintaining metadata for owned components**
 
-- Thêm hoặc cập nhật mô tả dịch vụ, loại thành phần, vòng đời, nhóm sở hữu, hệ thống liên quan và API phụ thuộc khi có thay đổi.
-- Bảo đảm đường dẫn tới mã nguồn, API, dashboard, tài liệu hoặc runbook hợp lệ.
-- Chủ động điều chỉnh `spec.owner` khi chuyển giao trách nhiệm giữa các nhóm.
-- Phản hồi các kiểm tra chất lượng Catalog, chẳng hạn entity thiếu chủ sở hữu hoặc thông tin ngừng phát triển đã lỗi thời.
+- Add or update service descriptions, component types, lifecycles, owning teams, related systems, and API dependencies whenever changes occur.
+- Keep links to source code, APIs, dashboards, docs, or runbooks valid.
+- Proactively update `spec.owner` when transferring responsibility between teams.
+- Respond to Catalog quality checks, such as entities missing owners or stale decommissioned entries.
 
-**Duy trì tài liệu kỹ thuật**
+**Maintaining technical documentation**
 
-- Viết TechDocs về kiến trúc, chạy dự án tại máy phát triển, quy trình triển khai, xử lý sự cố, yêu cầu vận hành và các quyết định quan trọng.
-- Review tài liệu cùng với thay đổi mã nguồn hoặc cấu hình liên quan.
-- Thông báo các điều kiện tiên quyết và rủi ro mà người dùng dịch vụ cần biết.
+- Write TechDocs covering architecture, local development setup, deployment procedures, incident troubleshooting, operational requirements, and key decisions.
+- Review documentation alongside related code or configuration changes.
+- Communicate prerequisites and risks that service consumers need to know.
 
-**Sử dụng luồng tự phục vụ có trách nhiệm**
+**Using self-service flows responsibly**
 
-- Chọn Software Template phù hợp và cung cấp đầu vào đúng, như tên hệ thống, repository, nhóm sở hữu và thông số môi trường.
-- Kiểm tra kết quả được sinh ra thay vì giả định mọi thành phần do template tạo đều sẵn sàng cho production.
-- Tuân thủ chính sách review, CI/CD, quyền triển khai, bảo mật và vòng đời dịch vụ đã được tổ chức thống nhất.
+- Choose appropriate Software Templates and provide accurate inputs, such as system name, repository, owning team, and environment parameters.
+- Verify generated outputs instead of assuming everything created by a template is immediately production-ready.
+- Follow agreed policies for reviews, CI/CD, deployment permissions, security, and service lifecycle.
 
-**Đóng góp ngược cho nền tảng**
+**Contributing back to the platform**
 
-- Báo lỗi template, plugin hoặc tích hợp, đưa ví dụ tái hiện và đề xuất nhu cầu mới.
-- Có thể đóng góp mã cho plugin/template theo quy trình review của nhóm nền tảng.
+- Report bugs in templates, plugins, or integrations with reproducible examples, and propose new requirements.
+- Contribute code to plugins/templates through the platform team's review process when appropriate.
 
-### 3.2. Ví dụ: nhóm Orders đăng ký một dịch vụ
+### 3.2. Example: The Orders Team Registers a Service
 
-Giả sử tổ chức có nhóm `team-orders` sở hữu dịch vụ `orders-api`. Dữ liệu dưới đây minh họa hai entity trong **Software Catalog**: một `Group` mô tả nhóm và một `Component` mô tả dịch vụ.
+Suppose the organization has a team `team-orders` that owns the `orders-api` service. The snippet below illustrates two entities in the **Software Catalog**: a `Group` describing the team and a `Component` describing the service.
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: team-orders
-  description: Nhóm phát triển và vận hành nghiệp vụ đơn hàng
+  description: Team developing and operating order business logic
 spec:
   type: team
   children: []
@@ -124,7 +124,7 @@ apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: orders-api
-  description: API quản lý đơn hàng
+  description: Order management API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -134,202 +134,202 @@ spec:
   system: ordering
 ```
 
-Ở đây:
+Here:
 
-- `kind: Group` mô tả nhóm phát triển; tùy cách tổ chức đồng bộ danh tính, `Group` có thể được quản lý thông qua nguồn tổ chức hoặc cấu hình Catalog khác. **Không tạo bản khai báo trùng lặp** nếu nhóm đã được đồng bộ từ nguồn chính.
-- `kind: Component` biểu diễn một thành phần phần mềm. `spec.owner` trỏ tới nhóm chịu trách nhiệm; cú pháp `group:default/team-orders` chỉ rõ loại entity và namespace.
-- `spec.lifecycle: production` mô tả trạng thái vòng đời được khai báo trong Catalog, **không** phải bằng chứng hệ thống đang được triển khai hoặc khỏe mạnh.
-- `spec.system: ordering` biểu thị hệ thống chứa dịch vụ; trong triển khai thực tế cần có entity `System` tương ứng nếu tổ chức muốn sử dụng quan hệ này đầy đủ.
-- `backstage.io/techdocs-ref: dir:.` chỉ vị trí nguồn tài liệu tương đối với tệp mô tả entity. TechDocs còn cần cấu hình build/publish và file tài liệu phù hợp để hiển thị.
+- `kind: Group` describes the development team; depending on how the organization syncs identity, `Group` may be managed via an organizational directory or another Catalog config. **Do not create duplicate declarations** if groups are already synced from an authoritative source.
+- `kind: Component` represents a software component. `spec.owner` points to the accountable team; the `group:default/team-orders` syntax specifies both entity kind and namespace.
+- `spec.lifecycle: production` indicates the lifecycle stage declared in the Catalog, **not** proof that the system is currently deployed or healthy.
+- `spec.system: ordering` indicates the parent system; in real deployments, a corresponding `System` entity should exist if the organization wants to use this relation fully.
+- `backstage.io/techdocs-ref: dir:.` specifies the documentation source path relative to the entity descriptor file. TechDocs still requires build/publish configuration and valid documentation files to render.
 
-Ví dụ trên trình bày cấu trúc metadata; việc đưa entity vào Catalog vẫn cần một phương thức đăng ký/đồng bộ được nhóm nền tảng cấu hình. Nhóm ứng dụng phải cập nhật nguồn dữ liệu khi tên nhóm, hệ thống hay trạng thái dịch vụ thay đổi.
+This example illustrates metadata structure; getting entities into the Catalog still requires a registration/sync method configured by the platform team. Application teams must update source data whenever team names, systems, or service statuses change.
 
-**Phân biệt quan trọng:** `spec.owner` cho biết *ai chịu trách nhiệm đối với entity*; nó **không tự động cấp quyền sửa repository, chạy pipeline hoặc triển khai production**. Các quyền đó được quyết định bởi chính sách Backstage, các plugin/tích hợp và hệ thống đích.
+**Crucial distinction:** `spec.owner` states *who is accountable for the entity*; it **does not automatically grant permission to edit repositories, run pipelines, or deploy to production**. Those permissions are governed by Backstage policies, plugins/integrations, and target systems.
 
-## 4. Người quản trị: danh tính, quyền và quy tắc vận hành
+## 4. Administrators: Identity, Permissions, and Operational Rules
 
-Người quản trị là vai trò chịu trách nhiệm về **quy tắc truy cập và quản trị tổ chức** đối với portal. Trong một số doanh nghiệp, vai trò này thuộc IAM/Security, IT Operations hoặc một nhóm quản trị Backstage riêng; nhóm nền tảng có thể trực tiếp thực thi cấu hình theo chính sách do người có thẩm quyền phê duyệt.
+Administrators own **access rules and organizational governance** for the portal. In some enterprises, this role sits with IAM/Security, IT Operations, or a dedicated Backstage governance team; the platform team may apply configurations directly according to policies approved by authorized stakeholders.
 
-### 4.1. Trách nhiệm chính
+### 4.1. Core Responsibilities
 
-**Danh tính và nhóm người dùng**
+**Identity and user groups**
 
-- Quyết định phương thức đăng nhập (ví dụ nhà cung cấp danh tính doanh nghiệp phù hợp) và quy trình cấp/ngừng quyền truy cập.
-- Xác định nguồn dữ liệu chuẩn cho người dùng, nhóm và quan hệ thành viên; thiết lập quy trình xử lý khi nhân viên chuyển nhóm hoặc rời tổ chức.
-- Phối hợp nhóm nền tảng cấu hình tích hợp đăng nhập và cơ chế đồng bộ thực tế.
+- Decide the sign-in method (such as an appropriate enterprise identity provider) and onboarding/offboarding access workflows.
+- Define the authoritative data source for users, groups, and group memberships; establish procedures for when employees switch teams or leave the organization.
+- Coordinate with the platform team to configure sign-in integration and actual sync mechanisms.
 
-**Phân quyền cho hành động và dữ liệu**
+**Authorizing actions and data**
 
-- Xác định vai trò nào được xem thông tin, đăng ký/sửa vị trí Catalog, thực thi template, xem dữ liệu nhạy cảm hoặc dùng các hành động quản trị.
-- Xem xét chính sách cấp quyền theo nguyên tắc đặc quyền tối thiểu; kiểm soát các thao tác có tác động lớn như tạo repository, cấu hình hạ tầng hoặc thực thi hành động triển khai.
-- Bảo đảm quyền cấp trong Backstage tương thích với quyền ở Git, cloud, CI/CD và các hệ thống tích hợp.
+- Determine which roles may view information, register/edit Catalog locations, execute templates, view sensitive data, or run administrative actions.
+- Review permission policies using least privilege; gate high-impact actions such as creating repositories, configuring infrastructure, or triggering deployments.
+- Ensure permissions granted in Backstage align with permissions in Git, cloud, CI/CD, and integrated systems.
 
-**Quản trị và kiểm soát thay đổi**
+**Governance and change control**
 
-- Phê duyệt hoặc ủy quyền phê duyệt các quy tắc tổ chức: chuẩn phân loại Catalog, yêu cầu về owner, quy trình chuyển giao dịch vụ và điều kiện cho phép xuất bản template/plugin.
-- Theo dõi việc áp dụng chính sách, phối hợp xử lý sự cố truy cập, bảo mật hoặc dữ liệu không còn hợp lệ.
-- Quy định cách xử lý secret, credential, nhật ký kiểm toán và thời gian lưu dữ liệu theo yêu cầu nội bộ.
+- Approve or delegate approval for organizational rules: Catalog classification standards, owner requirements, service handover workflows, and criteria for publishing templates/plugins.
+- Monitor policy enforcement and coordinate responses to access, security, or stale-data incidents.
+- Specify handling of secrets, credentials, audit logs, and data retention periods per internal requirements.
 
-### 4.2. Ba khái niệm dễ bị nhầm lẫn
+### 4.2. Three Easily Confused Concepts
 
-| Khái niệm | Nó trả lời câu hỏi gì? | Ví dụ |
+| Concept | Question It Answers | Example |
 | --- | --- | --- |
-| **Authentication (xác thực)** | Người đăng nhập là ai? | Người dùng đăng nhập thông qua nhà cung cấp danh tính của tổ chức. |
-| **Ownership (sở hữu)** | Nhóm nào chịu trách nhiệm về entity? | `orders-api` có `spec.owner: group:default/team-orders`. |
-| **Authorization (cấp quyền)** | Danh tính này được phép thực hiện hành động nào? | Người dùng có được phép thực thi template tạo repository hay không. |
+| **Authentication** | Who is signing in? | A user logs in via the organization's identity provider. |
+| **Ownership** | Which team is accountable for the entity? | `orders-api` has `spec.owner: group:default/team-orders`. |
+| **Authorization** | Which actions is this identity allowed to perform? | Whether the user is permitted to execute a template that creates a repository. |
 
-Không thể suy ra quyền quản trị chỉ từ tên `Group` có chữ `admin` hoặc từ `spec.owner`. Backstage có cơ chế permission để ứng dụng và plugin có thể thực thi chính sách, nhưng **quyền cụ thể phụ thuộc cấu hình triển khai, chính sách và phần tích hợp**; không nên giả định Backstage tự có sẵn một bộ vai trò RBAC đáp ứng mọi tổ chức. Việc ẩn nút trên giao diện cũng không thay cho kiểm tra quyền ở backend và ở hệ thống đích.
+Administrative privileges cannot be inferred merely from a `Group` name containing `admin` or from `spec.owner`. Backstage provides a permission framework so apps and plugins can enforce policies, yet **concrete permissions depend on deployment configuration, policies, and integrations**; never assume Backstage ships with a prebuilt RBAC role set fitting every organization. Hiding UI buttons also does not replace backend and target-system authorization checks.
 
-## 5. Bảng phân chia trách nhiệm theo các năng lực của Backstage
+## 5. Responsibility Breakdown Across Backstage Capabilities
 
-Có thể dùng ma trận **RACI** để làm rõ người thực hiện và người chịu trách nhiệm cuối cùng:
+A **RACI** matrix helps clarify who executes work and who holds final accountability:
 
-- **R — Responsible:** người trực tiếp thực hiện.
-- **A — Accountable:** người chịu trách nhiệm cuối cùng và quyết định/phê duyệt; mỗi công việc nên có một bên A rõ ràng.
-- **C — Consulted:** bên cần được hỏi ý kiến.
-- **I — Informed:** bên cần được thông báo.
+- **R — Responsible:** Those who directly perform the work.
+- **A — Accountable:** The single final decision-maker/approver; each task should have one clear A.
+- **C — Consulted:** Stakeholders whose input is sought.
+- **I — Informed:** Stakeholders kept updated.
 
-Ma trận dưới đây là **mẫu tham khảo để thảo luận**, không phải một cấu hình hay quy tắc mặc định do Backstage bắt buộc. Nếu tổ chức có bộ phận Security/IAM riêng, có thể chuyển vai trò A tương ứng cho bộ phận đó.
+The matrix below is a **reference template for discussion**, not a mandatory rule or default configuration enforced by Backstage. If an organization has a separate Security/IAM department, corresponding **A** roles can be assigned there.
 
-| Công việc | Nhóm nền tảng | Nhóm ứng dụng | Người quản trị |
+| Task | Platform Team | Application Teams | Administrators |
 | --- | :---: | :---: | :---: |
-| Thiết kế và vận hành ứng dụng Backstage | **A/R** | I | C |
-| Xây dựng, nâng cấp plugin và tích hợp DevOps | **A/R** | C | C |
-| Thiết kế và bảo trì Software Templates | **A/R** | C | C |
-| Tạo dịch vụ từ template và phát triển mã nguồn | C | **A/R** | I |
-| Khai báo, cập nhật metadata và `spec.owner` của dịch vụ | C | **A/R** | I |
-| Viết và cập nhật nội dung TechDocs của dịch vụ | C | **A/R** | I |
-| Vận hành hạ tầng xuất bản/hiển thị TechDocs | **A/R** | C | I |
-| Xác lập chính sách danh tính, cấp quyền và kiểm soát quản trị | R | C | **A** |
-| Định nghĩa quy ước tổ chức đối với nhóm và ownership | R | C | **A** |
-| Kiểm tra tuân thủ metadata trên toàn tổ chức | R | R | **A** |
+| Design and operate the Backstage application | **A/R** | I | C |
+| Build and upgrade plugins and DevOps integrations | **A/R** | C | C |
+| Design and maintain Software Templates | **A/R** | C | C |
+| Create services from templates and develop source code | C | **A/R** | I |
+| Declare and update service metadata and `spec.owner` | C | **A/R** | I |
+| Write and update service TechDocs content | C | **A/R** | I |
+| Operate TechDocs publishing/serving infrastructure | **A/R** | C | I |
+| Establish identity, authorization, and governance policies | R | C | **A** |
+| Define organizational conventions for groups and ownership | R | C | **A** |
+| Audit metadata compliance across the organization | R | R | **A** |
 
-Hai điểm cần làm rõ khi áp dụng bảng:
+Two points to clarify when applying the table:
 
-1. **Một dịch vụ có owner không có nghĩa là nhóm sở hữu có thể tự cấp mọi quyền.** Nhóm ứng dụng được quyền thay đổi theo phạm vi được cấp; người quản trị đặt giới hạn, nhóm nền tảng triển khai cơ chế thực thi.
-2. **Platform cung cấp khả năng, nhóm ứng dụng sở hữu nội dung.** Ví dụ platform làm cho TechDocs hoạt động; nhóm ứng dụng chịu trách nhiệm hướng dẫn triển khai và runbook của chính `orders-api`.
+1. **Having a service owner does not mean the owning team can grant itself all permissions.** Application teams get modification rights within their granted scope; administrators set boundaries, and the platform team implements enforcement mechanisms.
+2. **Platform provides the capability; application teams own the content.** For example, platform keeps TechDocs working; application teams own deployment guides and runbooks for `orders-api` itself.
 
-## 6. Cách ba vai trò phối hợp trong vòng đời dịch vụ
+## 6. How the Three Roles Collaborate Across the Service Lifecycle
 
-Xét luồng đưa một dịch vụ mới lên portal và duy trì nó từ lúc bắt đầu đến khi ngừng hoạt động.
+Consider the lifecycle of onboarding a new service to the portal and maintaining it from launch to retirement.
 
 ```mermaid
 sequenceDiagram
-    participant A as Quản trị
-    participant P as Nhóm nền tảng
-    participant D as Nhóm ứng dụng
+    participant A as Administrators
+    participant P as Platform team
+    participant D as Application team
     participant B as Backstage
-    participant E as Git / CI-CD / Hệ thống đích
+    participant E as Git / CI-CD / Target systems
 
-    A->>P: Thống nhất quy tắc identity, owner, quyền
-    P->>B: Cung cấp template, Catalog, TechDocs, plugin
-    D->>B: Chọn Software Template và nhập thông tin
-    B->>E: Gọi hành động tạo dự án theo quyền được cấu hình
-    E-->>D: Repository và pipeline mới
-    D->>E: Review mã nguồn, metadata, tài liệu
-    E-->>B: Catalog/TechDocs nhận bản cập nhật qua tích hợp
-    D->>B: Tra cứu entity, tài liệu, liên kết vận hành
-    A->>P: Đánh giá quyền và chính sách theo chu kỳ
+    A->>P: Align on identity, owner, and permission rules
+    P->>B: Provide templates, Catalog, TechDocs, plugins
+    D->>B: Select Software Template and enter details
+    B->>E: Invoke project creation action under configured permissions
+    E-->>D: New repository and pipeline
+    D->>E: Review source code, metadata, documentation
+    E-->>B: Catalog/TechDocs receive updates via integration
+    D->>B: Look up entity, docs, operational links
+    A->>P: Review permissions and policies periodically
 ```
 
-### Bước 1 — Thiết lập quy tắc và nền tảng
+### Step 1 — Establishing Rules and Platform Foundations
 
-Người quản trị xác định cách đăng nhập, cơ chế cấp quyền, nhóm được phép tạo dịch vụ và điều kiện bắt buộc khi khai báo owner. Nhóm nền tảng hiện thực các điều kiện tương ứng trong Backstage, thiết lập plugin và chuẩn bị template có thể dùng lại. Nhóm ứng dụng được hướng dẫn cách cung cấp dữ liệu đầu vào.
+Administrators define login methods, authorization mechanisms, which groups may create services, and mandatory owner rules. The platform team implements those rules in Backstage, configures plugins, and prepares reusable templates. Application teams are guided on how to provide required inputs.
 
-### Bước 2 — Khởi tạo dịch vụ
+### Step 2 — Initializing a Service
 
-Nhóm ứng dụng chọn template, ví dụ một template dành cho ứng dụng Spring Boot. Template có thể tạo repository, tệp `catalog-info.yaml`, bộ khung tài liệu và pipeline CI. Các hành động thực tế phụ thuộc vào template và quyền tích hợp được cấu hình; **không phải mọi template đều mặc nhiên tạo các tài nguyên này**. Nhóm ứng dụng chịu trách nhiệm review kết quả, thiết lập biến môi trường và đưa mã nguồn qua quy trình kiểm thử trước khi triển khai.
+An application team selects a template, such as a Spring Boot application template. The template can create a repository, `catalog-info.yaml`, documentation skeleton, and CI pipeline. Actual actions depend on the template and configured integration permissions; **not every template creates all of these resources by default**. The application team is responsible for reviewing generated output, setting environment variables, and running code through tests before deployment.
 
-### Bước 3 — Đăng ký Catalog và phát hành tài liệu
+### Step 3 — Catalog Registration and Documentation Publishing
 
-Nhóm ứng dụng kiểm tra entity mới có đúng `kind`, `metadata.name`, `spec.owner` và các quan hệ hay không; bổ sung tài liệu vận hành. Nhóm nền tảng bảo đảm cơ chế đăng ký hoặc đồng bộ nhận được tệp nguồn, đồng thời duy trì hệ thống TechDocs. Nếu Catalog thiếu entity hoặc quan hệ không khớp, nhóm ứng dụng và nhóm nền tảng phân tích theo ranh giới dữ liệu nguồn và cơ chế ingest.
+The application team verifies the new entity has the right `kind`, `metadata.name`, `spec.owner`, and relationships, and fills out operational docs. The platform team ensures the registration or sync mechanism picks up the source files and maintains the TechDocs system. If the Catalog misses an entity or relationships mismatch, application and platform teams troubleshoot along the boundary between source data and ingestion.
 
-### Bước 4 — Vận hành và thay đổi
+### Step 4 — Operations and Change
 
-Khi dịch vụ thay đổi API, người phụ trách hoặc trạng thái vòng đời, nhóm ứng dụng sửa metadata và tài liệu cùng nhịp phát hành. Nhóm nền tảng duy trì tích hợp theo dõi CI/CD, giám sát và các đường dẫn vận hành. Người quản trị kiểm tra quyền truy cập khi có thay đổi về nhân sự, môi trường hay chính sách.
+When a service changes APIs, maintainers, or lifecycle stage, the application team updates metadata and docs alongside releases. The platform team maintains CI/CD, monitoring, and operational link integrations. Administrators review access permissions when staff, environments, or policies change.
 
-### Bước 5 — Chuyển giao hoặc ngừng hoạt động
+### Step 5 — Handover or Decommissioning
 
-Nếu `orders-api` được chuyển sang nhóm khác, cần đồng thời xác nhận nhóm tiếp nhận, cập nhật `spec.owner`, bàn giao runbook và thay đổi quyền ở repository, CI/CD, cloud theo quy trình của tổ chức. Khi ngừng dịch vụ, nhóm ứng dụng cập nhật trạng thái phù hợp và xử lý dữ liệu liên quan; quản trị viên phối hợp thu hồi quyền không còn cần thiết. **Đổi giá trị `lifecycle` trong Catalog tự nó không tắt deployment hoặc thu hồi credential.**
+If `orders-api` transfers to another team, simultaneously confirm the receiving team, update `spec.owner`, hand over runbooks, and adjust permissions across repositories, CI/CD, and cloud following organizational procedures. When retiring a service, the application team updates its status and handles related data; administrators coordinate revoking unneeded access. **Changing the `lifecycle` value in the Catalog alone does not shut down deployments or revoke credentials.**
 
-## 7. Tình huống thực hành: ai xử lý khi portal có vấn đề?
+## 7. Practical Scenario: Who Handles Issues When the Portal Breaks?
 
-Giả sử `orders-api` đã có trang Catalog nhưng tài liệu không hiển thị, tên owner cũ và nút chạy template bị từ chối quyền. Cả ba vấn đề xuất hiện trong cùng một portal nhưng cần phân công khác nhau.
+Suppose `orders-api` already has a Catalog page, yet docs do not appear, the owner name is outdated, and the template execution button returns a permission error. All three issues surface in the same portal, yet require different owners to resolve.
 
-| Hiện tượng | Bên xử lý chính | Cách xác minh và phối hợp |
+| Symptom | Primary Handler | Verification and Coordination |
 | --- | --- | --- |
-| `spec.owner` vẫn trỏ tới nhóm cũ | **Nhóm ứng dụng** | Sửa metadata tại nguồn; phối hợp quản trị để xác nhận nhóm tiếp nhận và cập nhật quyền thực ở các hệ thống liên quan. |
-| TechDocs của một dịch vụ thiếu file `mkdocs.yml` hoặc nội dung | **Nhóm ứng dụng** | Bổ sung nguồn tài liệu; nhờ platform hỗ trợ nếu chưa rõ chuẩn cấu trúc. |
-| Nhiều dịch vụ đều lỗi build/publish TechDocs | **Nhóm nền tảng** | Kiểm tra pipeline tạo tài liệu, cấu hình TechDocs, nơi lưu trữ và plugin. |
-| Template báo lỗi khi gọi API hệ thống bên ngoài | **Nhóm nền tảng** | Kiểm tra template, action, tích hợp, giới hạn quyền của credential; tham vấn quản trị nếu chính sách cấp quyền cần thay đổi. |
-| Người dùng đủ điều kiện nhưng bị từ chối thực thi template | **Người quản trị** (quyết định chính sách), **nhóm nền tảng** (điều tra kỹ thuật) | Đối chiếu danh tính, nhóm, quy tắc permission và quyền hệ thống đích; tránh cấp quyền rộng chỉ để vượt lỗi. |
-| Repository của dịch vụ không có pipeline phù hợp | **Nhóm ứng dụng**; **nhóm nền tảng** nếu template sinh cấu hình lỗi chung | Phân biệt cấu hình riêng của dự án với lỗi xuất hiện trên mọi dự án tạo từ cùng template. |
+| `spec.owner` still points to the old team | **Application team** | Update source metadata; coordinate with administrators to confirm the receiving team and update real permissions in linked systems. |
+| TechDocs for one service lacks `mkdocs.yml` or content | **Application team** | Add documentation sources; consult platform if structural standards are unclear. |
+| Multiple services fail TechDocs build/publish | **Platform team** | Check docs build pipeline, TechDocs config, storage, and plugin. |
+| Template errors when calling an external system API | **Platform team** | Check template, action, integration, and credential permission scopes; consult administrators if permission policies need changes. |
+| Eligible user is denied running a template | **Administrators** (policy decision), **platform team** (technical investigation) | Cross-check identity, groups, permission rules, and target system rights; avoid granting overly broad permissions just to bypass an error. |
+| Service repository lacks a proper pipeline | **Application team**; **platform team** if template generates broken config for all projects | Separate project-specific config from defects affecting every project created from the same template. |
 
-Không nhất thiết mọi sự cố đều do một nhóm giải quyết độc lập. Điểm quan trọng là **xác định bên sở hữu dữ liệu, bên sở hữu cơ chế và bên có thẩm quyền thay đổi chính sách** trước khi sửa.
+Not every incident is solved by one team alone. The key is **identifying who owns the data, who owns the mechanism, and who holds authority to change policy** before making fixes.
 
-## 8. Nguyên tắc thiết kế quy trình tự phục vụ an toàn
+## 8. Principles for Designing Secure Self-Service Workflows
 
-### 8.1. Ownership cần có khả năng kiểm chứng
+### 8.1. Ownership Must Be Verifiable
 
-Mỗi thành phần quan trọng nên có nhóm chịu trách nhiệm rõ ràng, đầu mối hỗ trợ và quy trình chuyển giao. Nhóm nền tảng có thể cung cấp báo cáo entity thiếu owner hoặc owner không tồn tại. Nhóm ứng dụng xử lý dữ liệu nguồn; quản trị viên quy định cách giải quyết khi không tìm được nhóm sở hữu.
+Every critical component should have a clear accountable team, support contact, and handover procedure. The platform team can surface reports of entities missing owners or referencing nonexistent owners. Application teams fix source data; administrators define escalation rules when no owning team can be found.
 
-Catalog là **bản mô tả do tổ chức quản lý**, có thể trễ hơn hệ thống thực tế. Metadata cần được cập nhật và kiểm tra định kỳ; việc hiển thị trên portal không tự chứng minh rằng dịch vụ còn được duy trì.
+The Catalog is an **organization-managed directory** that can lag behind live systems. Metadata needs periodic updates and audits; merely appearing in the portal does not prove a service is actively maintained.
 
-### 8.2. Tự phục vụ phải đi cùng ranh giới quyền rõ ràng
+### 8.2. Self-Service Requires Clear Permission Boundaries
 
-Software Templates giúp người dùng không cần gửi yêu cầu thủ công cho từng dự án. Tuy nhiên, action có thể tác động tới repository, tài nguyên cloud hoặc pipeline. Vì vậy cần xác định ai được thực thi từng loại hành động, credential dùng phạm vi nào và hệ thống đích kiểm tra quyền ra sao. Giao diện Backstage, backend permission và quyền API của hệ thống đích phải phối hợp thống nhất.
+Software Templates eliminate manual ticket requests for new projects. However, actions can modify repositories, cloud resources, or pipelines. Therefore, define who may execute each action type, what scope credentials hold, and how target systems check authorization. Backstage UI, backend permissions, and target system API permissions must align consistently.
 
-Không đưa token, mật khẩu hoặc secret vào `catalog-info.yaml`, TechDocs hay ví dụ dùng chung. Các giá trị nhạy cảm cần được quản lý bằng cơ chế secret phù hợp và được cấu hình tại môi trường thực thi tương ứng.
+Never put tokens, passwords, or secrets inside `catalog-info.yaml`, TechDocs, or shared examples. Sensitive values must be managed through an appropriate secret store and configured in the respective execution environments.
 
-### 8.3. Chuẩn hóa mà vẫn cho phép mở rộng
+### 8.3. Standardize While Allowing Extensibility
 
-Template chung nên thể hiện các yêu cầu lặp lại được nhiều nhóm chấp nhận; không nên ép mọi đội vào một kiến trúc không phù hợp. Nhóm nền tảng công bố điểm mở rộng, phiên bản template và quy trình đề xuất thay đổi. Nhóm ứng dụng cung cấp phản hồi có thể kiểm chứng; người quản trị tham gia khi thay đổi ảnh hưởng chính sách hoặc quyền.
+Shared templates should capture recurring needs accepted across teams; avoid forcing every team into an ill-fitting architecture. The platform team publishes extension points, template versions, and change proposal workflows. Application teams provide verifiable feedback; administrators participate when changes affect policies or permissions.
 
-### 8.4. Quy trình thay đổi phải có nguồn sự thật
+### 8.4. Change Workflows Must Have a Source of Truth
 
-Các tệp catalog và TechDocs thường nên được version control cùng mã nguồn hoặc một repository quản lý tập trung, tùy kiến trúc tổ chức. Mọi thay đổi quan trọng nên có lịch sử, review và người chịu trách nhiệm. Nếu dữ liệu nhóm được đồng bộ từ nhà cung cấp danh tính, không tạo thêm bản sao thủ công thiếu cơ chế đồng bộ. Nếu metadata được tổng hợp từ nhiều nơi, cần quy định nguồn nào được ưu tiên khi thông tin mâu thuẫn.
+Catalog and TechDocs files should usually be version-controlled alongside source code or in a centralized management repository, depending on organizational architecture. All significant changes should have history, reviews, and an accountable owner. If group data syncs from an identity provider, do not create manual copies lacking sync mechanisms. If metadata aggregates from multiple sources, define which source takes precedence on conflicts.
 
-## 9. Các sai lầm thường gặp
+## 9. Common Mistakes
 
-1. **Gán owner là `platform` cho mọi thành phần.** Catalog trông có người phụ trách nhưng không chỉ ra ai thực sự sửa lỗi hoặc quyết định thay đổi nghiệp vụ. Cần đưa ownership về đúng nhóm ứng dụng.
-2. **Cho rằng tạo entity đồng nghĩa với cấp quyền.** `Group` và `spec.owner` giúp mô tả tổ chức; quyền chạy action và truy cập hệ thống đích cần được cấu hình, thực thi và kiểm thử riêng.
-3. **Coi TechDocs là việc riêng của nhóm nền tảng.** Platform vận hành công cụ hiển thị, nhưng tác giả và reviewer nội dung chuyên môn phải là nhóm sở hữu thành phần.
-4. **Phát triển template mà không có nhóm ứng dụng tham gia.** Template dễ sinh cấu trúc không phù hợp hoặc buộc người dùng sửa nhiều bằng tay. Cần thử nghiệm với nhóm sử dụng thật và duy trì phản hồi.
-5. **Đưa thông tin nhạy cảm vào metadata.** Catalog và tài liệu có thể được nhiều người nhìn thấy; không dùng chúng để lưu secret.
-6. **Không quản lý vòng đời entity.** Dịch vụ chuyển nhóm, đổi tên, bị thay thế hoặc ngừng vận hành nhưng thông tin trong Catalog vẫn giữ nguyên, làm giảm độ tin cậy của portal.
-7. **Chỉ kiểm soát quyền ở giao diện.** Việc ẩn chức năng không bảo vệ API hoặc action backend; cần thực thi quyền tại các lớp có thể tạo tác động thực tế.
+1. **Assigning `platform` as the owner of every component.** The Catalog looks populated with owners, yet fails to identify who actually fixes bugs or approves business changes. Route ownership back to the right application teams.
+2. **Assuming creating an entity equals granting permissions.** `Group` and `spec.owner` model the organization; permissions to run actions and access target systems must be configured, enforced, and tested separately.
+3. **Treating TechDocs as solely the platform team's job.** Platform runs the display tooling, while technical authors and reviewers must be the teams owning each component.
+4. **Building templates without application team involvement.** Templates easily produce awkward structures or force heavy manual edits afterward. Pilot with real users and keep feedback flowing.
+5. **Putting sensitive data into metadata.** Catalog and docs may be visible to many users; never use them to store secrets.
+6. **Neglecting entity lifecycle management.** Services switch teams, get renamed, are replaced, or retire while Catalog records remain unchanged, eroding trust in the portal.
+7. **Enforcing permissions only in the UI.** Hiding features in the frontend does not protect backend APIs or actions; enforce permissions at every layer capable of real side effects.
 
-## 10. Danh sách kiểm tra khi đưa Backstage vào tổ chức
+## 10. Organizational Onboarding Checklist for Backstage
 
-**Đối với nhóm nền tảng**
+**For the platform team**
 
-- [ ] Portal có chủ sở hữu vận hành, cơ chế giám sát và quy trình hỗ trợ rõ ràng.
-- [ ] Catalog có quy ước đặt tên, owner, vòng đời và cách đăng ký/đồng bộ được tài liệu hóa.
-- [ ] Template được kiểm thử, có phiên bản, có hướng dẫn và có đầu mối tiếp nhận phản hồi.
-- [ ] TechDocs và các plugin tích hợp có cách xây dựng, cấp quyền và xử lý lỗi được xác định.
+- [ ] The portal has a clear operational owner, monitoring, and support process.
+- [ ] Catalog naming conventions, owners, lifecycles, and registration/sync mechanisms are documented.
+- [ ] Templates are tested, versioned, documented, and have a feedback channel.
+- [ ] TechDocs and integrated plugins have defined build, authorization, and error-handling models.
 
-**Đối với nhóm ứng dụng**
+**For application teams**
 
-- [ ] Các dịch vụ do nhóm sở hữu được khai báo đúng `owner` và liên kết tới nguồn cần thiết.
-- [ ] Tài liệu khởi chạy, triển khai và xử lý sự cố đủ để đồng đội sử dụng.
-- [ ] Metadata và TechDocs được cập nhật khi code, kiến trúc hoặc nhân sự thay đổi.
-- [ ] Dự án được tạo từ template đã trải qua review, kiểm thử và áp dụng quyền theo quy định.
+- [ ] Team-owned services declare valid `owner` values and link to required sources.
+- [ ] Local setup, deployment, and troubleshooting docs are sufficient for teammates to use.
+- [ ] Metadata and TechDocs are updated when code, architecture, or staffing changes.
+- [ ] Projects scaffolded from templates go through review, testing, and required permission setups.
 
-**Đối với người quản trị**
+**For administrators**
 
-- [ ] Nguồn danh tính, quy trình vào/ra tổ chức và thành viên nhóm được xác định.
-- [ ] Có quy tắc rõ cho hành động nhạy cảm trên Backstage và các hệ thống tích hợp.
-- [ ] Quyền được rà soát khi chuyển vai trò; không cấp quyền rộng để giải quyết lỗi tạm thời.
-- [ ] Có cơ chế xem xét entity không có owner, dữ liệu không còn hợp lệ và thay đổi quan trọng.
+- [ ] Identity sources, joiner/leaver processes, and group memberships are defined.
+- [ ] Clear rules exist for sensitive actions in Backstage and integrated systems.
+- [ ] Permissions are reviewed on role changes; overly broad permissions are not granted as quick workarounds.
+- [ ] Processes exist to review unowned entities, stale data, and high-impact changes.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Tình huống A:** Một nhóm ứng dụng muốn bổ sung dashboard monitoring vào trang `orders-api`. Ai chịu trách nhiệm? Nhóm ứng dụng cung cấp dashboard và bảo đảm đường dẫn/dữ liệu đúng; nhóm nền tảng cung cấp hoặc bảo trì plugin hiển thị và kết nối; quản trị viên tham gia nếu quyền truy cập dữ liệu monitoring cần được thay đổi.
+**Scenario A:** An application team wants to add a monitoring dashboard to the `orders-api` page. Who is responsible? The application team provides the dashboard and ensures links/data are accurate; the platform team supplies or maintains the display plugin and connectivity; administrators step in if access permissions to monitoring data must change.
 
-**Tình huống B:** Một kỹ sư được chuyển từ `team-orders` sang nhóm khác. Chỉ sửa `spec.owner` của dịch vụ có đủ không? Không. Cần xác định quyền sở hữu dịch vụ có đổi hay không, cập nhật dữ liệu thành viên nhóm từ nguồn chuẩn và điều chỉnh các quyền liên quan ở Backstage cũng như hệ thống bên ngoài theo quy trình của tổ chức.
+**Scenario B:** An engineer transfers from `team-orders` to another team. Is editing the service's `spec.owner` enough? No. Determine whether service ownership actually changed, update group membership data in the authoritative source, and adjust related permissions in Backstage and external systems following organizational procedures.
 
-**Tình huống C:** Mẫu tạo dịch vụ mới sinh được repository nhưng mọi yêu cầu publish đều thất bại. Ai điều tra đầu tiên? Nhóm nền tảng kiểm tra action của template, tích hợp và quyền của credential; nhóm ứng dụng cung cấp thông tin đầu vào/lỗi; người quản trị xử lý khi phát hiện yêu cầu cấp quyền cần được phê duyệt.
+**Scenario C:** A new-service template generates a repository, yet every publish request fails. Who investigates first? The platform team checks the template action, integration, and credential scopes; the application team supplies input/error details; administrators step in if a required permission approval is missing.
 
-## Kết luận
+## Conclusion
 
-Backstage hiệu quả khi có **phân công rõ ràng và sự phối hợp liên tục**: nhóm nền tảng xây dựng khả năng tự phục vụ, nhóm ứng dụng duy trì phần mềm cùng metadata và tài liệu, còn người quản trị xác định danh tính, quyền và các quy tắc vận hành. Software Catalog cho biết ai chịu trách nhiệm; Software Templates chuẩn hóa cách bắt đầu; TechDocs giúp chia sẻ kiến thức; plugin kết nối trải nghiệm với hệ thống DevOps hiện có. Cả ba vai trò cùng giữ cho portal hữu ích, an toàn và đáng tin cậy trong suốt vòng đời dịch vụ.
+Backstage succeeds through **clear role division and continuous collaboration**: the platform team builds self-service capabilities, application teams maintain software alongside its metadata and docs, and administrators define identity, permissions, and operational rules. Software Catalog shows who is accountable; Software Templates standardize how teams get started; TechDocs shares knowledge; plugins connect the experience to existing DevOps systems. Together, all three roles keep the portal useful, secure, and trustworthy throughout the service lifecycle.

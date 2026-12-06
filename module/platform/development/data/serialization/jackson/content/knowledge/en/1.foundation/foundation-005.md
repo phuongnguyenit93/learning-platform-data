@@ -1,8 +1,8 @@
-# Ba cách xử lý: ánh xạ đối tượng, cây dữ liệu và luồng token
+# Three Processing Approaches: Data Binding, Tree Model, and Streaming
 
-Jackson cung cấp ba cách làm việc với JSON ở ba mức trừu tượng khác nhau: **ánh xạ đối tượng (data binding)**, **mô hình cây (tree model)** và **xử lý luồng token (streaming)**. Cả ba đều có thể đọc và ghi JSON, nhưng chúng khác nhau ở cách biểu diễn dữ liệu trong Java, lượng dữ liệu cần giữ trong bộ nhớ và mức độ kiểm soát mà chương trình có được.
+Jackson offers three ways to work with JSON at three different levels of abstraction: **data binding**, **tree model**, and **streaming**. All three can read and write JSON, but they differ in how data is represented in Java, how much data must be kept in memory, and how much control the program has.
 
-Ví dụ, với JSON sau:
+For example, given the following JSON:
 
 ```json
 {
@@ -13,20 +13,20 @@ Ví dụ, với JSON sau:
 }
 ```
 
-Ta có thể ánh xạ trực tiếp JSON thành một đối tượng `User`, duyệt các nút như `id` và `roles` trong một cây `JsonNode`, hoặc đọc lần lượt từng token như `START_OBJECT`, `FIELD_NAME`, `VALUE_NUMBER_INT` và `END_OBJECT`. Việc chọn cách nào phụ thuộc chủ yếu vào mức độ ổn định của cấu trúc JSON và quy mô dữ liệu cần xử lý.
+We can map the JSON directly to a `User` object, traverse nodes such as `id` and `roles` in a `JsonNode` tree, or read tokens sequentially such as `START_OBJECT`, `FIELD_NAME`, `VALUE_NUMBER_INT`, and `END_OBJECT`. Which approach to choose depends mainly on how stable the JSON structure is and the scale of data to be processed.
 
-## 1. Ánh xạ đối tượng (Data Binding)
+## 1. Data Binding
 
-Data binding chuyển dữ liệu JSON thành các đối tượng Java và chuyển đối tượng Java thành JSON. Đây là cách tiếp cận thuận tiện nhất khi cấu trúc dữ liệu đã biết và tương ứng rõ ràng với các lớp trong ứng dụng.
+Data binding converts JSON data into Java objects and Java objects into JSON. This is the most convenient approach when the data structure is known and corresponds clearly to classes in the application.
 
-Trong Jackson Databind, `ObjectMapper` là lớp thường dùng để thực hiện hai chiều chuyển đổi:
+In Jackson Databind, `ObjectMapper` is the class commonly used to perform both conversion directions:
 
-- **Serialize:** đối tượng Java → chuỗi hoặc luồng JSON.
-- **Deserialize:** JSON → đối tượng Java.
+- **Serialize:** Java object → JSON string or stream.
+- **Deserialize:** JSON → Java object.
 
-### 1.1. Đọc và ghi một đối tượng
+### 1.1. Reading and writing an object
 
-Giả sử ứng dụng có lớp `User`:
+Suppose the application has a `User` class:
 
 ```java
 public class User {
@@ -69,7 +69,7 @@ public class User {
 }
 ```
 
-Có thể đọc JSON và ghi đối tượng như sau:
+You can read JSON and write the object as follows:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -82,22 +82,22 @@ String json = """
     }
     """;
 
-// Deserialize: JSON thành đối tượng Java
+// Deserialize: JSON into Java object
 User user = mapper.readValue(json, User.class);
 
-// Truy cập dữ liệu bằng API của lớp Java
+// Access data using the Java class API
 System.out.println(user.getName());
 
-// Serialize: đối tượng Java thành JSON
+// Serialize: Java object into JSON
 String output = mapper.writeValueAsString(user);
 System.out.println(output);
 ```
 
-Jackson đối chiếu các thuộc tính JSON với thuộc tính mà nó có thể truy cập trên lớp Java. Cách ánh xạ cụ thể phụ thuộc vào constructor, getter, setter, field, annotation và cấu hình của mapper. Vì vậy, lớp Java cần cung cấp một cách tạo và gán giá trị phù hợp với cấu trúc dữ liệu đầu vào.
+Jackson matches JSON properties against properties it can access on the Java class. The exact mapping depends on constructors, getters, setters, fields, annotations, and mapper configuration. Therefore, the Java class needs to provide a way to instantiate and assign values that suits the input data structure.
 
-### 1.2. Điều chỉnh tên và quy tắc ánh xạ
+### 1.2. Customizing names and mapping rules
 
-Tên thuộc tính JSON có thể khác tên field Java. Annotation giúp khai báo rõ quy tắc ánh xạ:
+JSON property names may differ from Java field names. Annotations let you declare mapping rules explicitly:
 
 ```java
 public class Account {
@@ -110,23 +110,23 @@ public class Account {
     @JsonIgnore
     private String internalNote;
 
-    // Constructor, getter và setter phù hợp
+    // Appropriate constructor, getters, and setters
 }
 ```
 
-Trong ví dụ này, JSON dùng `account_id` và `display_name`, trong khi mã Java dùng `id` và `displayName`. `@JsonIgnore` loại thuộc tính `internalNote` khỏi quá trình ánh xạ theo quy tắc của annotation.
+In this example, JSON uses `account_id` and `display_name`, while Java code uses `id` and `displayName`. `@JsonIgnore` excludes `internalNote` from mapping according to the annotation's rules.
 
-Một số annotation thường gặp:
+Some common annotations:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| `@JsonProperty` | Khai báo tên thuộc tính JSON hoặc chỉ định thuộc tính cần ánh xạ. |
-| `@JsonIgnore` | Bỏ qua thuộc tính trong quá trình serialize hoặc deserialize. |
-| `@JsonInclude` | Quy định khi nào thuộc tính được đưa vào JSON, chẳng hạn bỏ giá trị `null`. |
-| `@JsonCreator` | Đánh dấu constructor hoặc factory method dùng để tạo đối tượng khi deserialize. |
-| `@JsonIgnoreProperties` | Bỏ qua một số thuộc tính được chỉ định; có thể dùng `ignoreUnknown = true` để bỏ qua thuộc tính JSON không được mô hình Java khai báo. |
+| `@JsonProperty` | Declares the JSON property name or marks a property to be mapped. |
+| `@JsonIgnore` | Ignores a property during serialization or deserialization. |
+| `@JsonInclude` | Specifies when a property is included in JSON, such as omitting `null` values. |
+| `@JsonCreator` | Marks a constructor or factory method used to create the object during deserialization. |
+| `@JsonIgnoreProperties` | Ignores specified properties; `ignoreUnknown = true` can be used to ignore JSON properties not declared in the Java model. |
 
-Ví dụ, nếu API có thể bổ sung field mà ứng dụng hiện tại chưa sử dụng, lớp DTO có thể khai báo:
+For example, if an API may add fields that the current application does not yet use, the DTO class can declare:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -134,15 +134,15 @@ public class User {
     private long id;
     private String name;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ```
 
-Khi đó, các field JSON không có thuộc tính tương ứng sẽ được bỏ qua đối với lớp này. Nếu không bật cơ chế bỏ qua, hành vi với thuộc tính không nhận diện còn phụ thuộc cấu hình Jackson; cấu hình mặc định thường báo lỗi khi gặp thuộc tính không biết trong quá trình deserialize.
+Then JSON fields without corresponding properties are ignored for this class. Without enabling this ignore mechanism, behavior for unrecognized fields depends on Jackson configuration; the default configuration typically throws an error when encountering unknown properties during deserialization.
 
-### 1.3. Deserialize collection và kiểu generic
+### 1.3. Deserializing collections and generic types
 
-Với kiểu cụ thể như `User.class`, ta có thể truyền trực tiếp `Class<T>`. Nhưng Java xóa thông tin generic ở runtime, nên `List<User>.class` không phải một class literal hợp lệ. Jackson cung cấp `TypeReference` để giữ mô tả kiểu generic:
+For a concrete type like `User.class`, you can pass `Class<T>` directly. However, Java erases generic type information at runtime, so `List<User>.class` is not a valid class literal. Jackson provides `TypeReference` to preserve generic type descriptions:
 
 ```java
 String json = """
@@ -158,7 +158,7 @@ List<User> users = mapper.readValue(
 );
 ```
 
-Với kiểu generic được xác định lúc chạy, có thể tạo `JavaType` thông qua `TypeFactory`:
+For generic types determined at runtime, you can construct a `JavaType` via `TypeFactory`:
 
 ```java
 JavaType userListType = mapper.getTypeFactory()
@@ -167,26 +167,26 @@ JavaType userListType = mapper.getTypeFactory()
 List<User> users = mapper.readValue(json, userListType);
 ```
 
-### 1.4. Khi nào nên dùng data binding?
+### 1.4. When should you use data binding?
 
-Data binding phù hợp khi:
+Data binding is suitable when:
 
-- Cấu trúc JSON đã được mô tả bằng DTO, model hoặc record trong ứng dụng.
-- Phần lớn field cần được sử dụng như thuộc tính Java có kiểu rõ ràng.
-- Muốn tận dụng compiler, IDE, kiểu dữ liệu và các API nghiệp vụ của Java.
-- Muốn giảm mã xử lý thủ công cho từng field JSON.
+- The JSON structure is already modeled using DTOs, models, or records in the application.
+- Most fields need to be used as strongly typed Java properties.
+- You want to leverage the compiler, IDE, data types, and Java business APIs.
+- You want to reduce manual handling code for individual JSON fields.
 
-Đổi lại, cấu trúc Java cần theo kịp hợp đồng dữ liệu. Khi JSON thay đổi thường xuyên hoặc có nhiều field không thể dự đoán trước, việc ánh xạ toàn bộ vào một lớp cố định có thể kém linh hoạt.
+On the other hand, Java structures need to keep pace with the data contract. When JSON changes frequently or has many unpredictable fields, mapping everything into a fixed class can be less flexible.
 
-## 2. Mô hình cây (Tree Model)
+## 2. Tree Model
 
-Tree model biểu diễn JSON thành một cây các node. Mỗi object JSON trở thành một object node, mỗi array trở thành một array node, còn string, number, boolean và null trở thành các node giá trị tương ứng.
+The tree model represents JSON as a tree of nodes. Each JSON object becomes an object node, each array becomes an array node, and string, number, boolean, and null become corresponding value nodes.
 
-Kiểu nền tảng để đọc cây là `JsonNode`. Với node object có thể dùng `ObjectNode`; với node array có thể dùng `ArrayNode`. Ta không cần tạo một lớp Java riêng cho toàn bộ cấu trúc JSON trước khi đọc dữ liệu.
+The base type for reading a tree is `JsonNode`. For object nodes you can use `ObjectNode`; for array nodes you can use `ArrayNode`. You do not need to create a separate Java class for the entire JSON structure before reading data.
 
-### 2.1. Đọc JSON thành cây
+### 2.1. Reading JSON into a tree
 
-`ObjectMapper.readTree()` đọc JSON và trả về node gốc:
+`ObjectMapper.readTree()` reads JSON and returns the root node:
 
 ```java
 String json = """
@@ -211,9 +211,9 @@ String firstRole = root.path("roles")
                       .asText();
 ```
 
-`path()` cho phép đi sâu qua object hoặc array. Nếu đường dẫn không tồn tại, nó trả về một `MissingNode` thay vì `null`, nhờ đó có thể tiếp tục gọi `path()` trên kết quả mà không phải kiểm tra null ở từng cấp.
+`path()` allows traversing through objects or arrays. If a path does not exist, it returns a `MissingNode` instead of `null`, making it possible to chain `path()` calls on the result without null-checking at every level.
 
-`get()` có hành vi khác: nếu field hoặc index không tồn tại, nó trả về `null`. Vì vậy, khi dùng `get()`, cần kiểm tra kết quả trước khi gọi phương thức trên node:
+`get()` behaves differently: if a field or index does not exist, it returns `null`. Therefore, when using `get()`, check the result before calling methods on the node:
 
 ```java
 JsonNode profile = root.get("profile");
@@ -222,17 +222,17 @@ if (profile != null && profile.hasNonNull("name")) {
 }
 ```
 
-Nên phân biệt ba tình huống:
+Three situations should be distinguished:
 
-- Field không tồn tại: `get()` trả về `null`; `path()` trả về `MissingNode`.
-- Field tồn tại với JSON `null`: node là `NullNode`.
-- Field tồn tại với giá trị cụ thể: node có kiểu tương ứng, chẳng hạn text, number, object hoặc array.
+- Field does not exist: `get()` returns `null`; `path()` returns `MissingNode`.
+- Field exists with JSON `null`: the node is `NullNode`.
+- Field exists with a concrete value: the node has the corresponding type, such as text, number, object, or array.
 
-Các phương thức như `isMissingNode()`, `isNull()`, `isTextual()`, `isNumber()`, `isObject()` và `isArray()` giúp kiểm tra kiểu node trước khi chuyển đổi giá trị.
+Methods like `isMissingNode()`, `isNull()`, `isTextual()`, `isNumber()`, `isObject()`, and `isArray()` help inspect node types before converting values.
 
-### 2.2. Duyệt object và array
+### 2.2. Traversing objects and arrays
 
-Có thể duyệt các field của một object bằng `fields()` và các phần tử của array bằng cách lặp qua node:
+You can traverse an object's fields with `fields()` and an array's elements by iterating over the node:
 
 ```java
 JsonNode profile = root.path("profile");
@@ -252,11 +252,11 @@ if (roles.isArray()) {
 }
 ```
 
-Cách duyệt này hữu ích khi tên field chỉ được biết lúc chạy, hoặc khi cần xử lý một tập thuộc tính có thể thay đổi theo từng bản ghi.
+This traversal style is useful when field names are only known at runtime, or when processing a set of properties that may vary from record to record.
 
-### 2.3. Tạo và thay đổi cây JSON
+### 2.3. Creating and modifying a JSON tree
 
-`ObjectMapper` có thể tạo node mà không cần đọc JSON đầu vào:
+`ObjectMapper` can create nodes without reading input JSON:
 
 ```java
 ObjectNode userNode = mapper.createObjectNode();
@@ -271,9 +271,9 @@ roles.add("editor");
 String json = mapper.writeValueAsString(userNode);
 ```
 
-`ObjectNode` hỗ trợ thêm, thay thế hoặc xóa field bằng các phương thức như `put()`, `set()`, `replace()` và `remove()`. `ArrayNode` hỗ trợ thêm phần tử bằng `add()` và các biến thể tương ứng.
+`ObjectNode` supports adding, replacing, or removing fields with methods such as `put()`, `set()`, `replace()`, and `remove()`. `ArrayNode` supports adding elements with `add()` and its corresponding variants.
 
-Ví dụ, cập nhật tên trong cây đã đọc:
+For example, updating the name in a parsed tree:
 
 ```java
 JsonNode node = mapper.readTree(json);
@@ -286,50 +286,50 @@ if (node.isObject()) {
 String updatedJson = mapper.writeValueAsString(node);
 ```
 
-`JsonNode` là kiểu API chung để đọc và duyệt. Khi cần thay đổi cấu trúc, hãy xác nhận node là object hoặc array rồi chuyển sang `ObjectNode` hoặc `ArrayNode` tương ứng.
+`JsonNode` is the general API type for reading and traversing. When structural modifications are needed, verify that the node is an object or array and cast to `ObjectNode` or `ArrayNode` accordingly.
 
-### 2.4. Chuyển đổi giữa cây và đối tượng Java
+### 2.4. Converting between trees and Java objects
 
-Tree model có thể kết hợp với data binding. Khi đã tìm được một nhánh có cấu trúc phù hợp với DTO, có thể chuyển nhánh đó thành đối tượng:
+The tree model can be combined with data binding. Once you locate a branch whose structure matches a DTO, you can convert that branch into an object:
 
 ```java
 JsonNode userNode = root.path("user");
 User user = mapper.treeToValue(userNode, User.class);
 ```
 
-Theo chiều ngược lại, có thể chuyển một đối tượng Java thành cây:
+In the reverse direction, you can convert a Java object into a tree:
 
 ```java
 User user = new User(25, "An", true);
 JsonNode userNode = mapper.valueToTree(user);
 ```
 
-`treeToValue()` và `valueToTree()` hữu ích khi ứng dụng cần kết hợp phần dữ liệu có schema rõ ràng với phần JSON linh hoạt. Chúng cũng tránh việc phải tự nối chuỗi JSON để ghép dữ liệu.
+`treeToValue()` and `valueToTree()` are useful when an application needs to combine schema-defined data with flexible JSON sections. They also avoid having to manually concatenate JSON strings to merge data.
 
-### 2.5. Khi nào nên dùng tree model?
+### 2.5. When should you use the tree model?
 
-Tree model phù hợp khi:
+The tree model is suitable when:
 
-- Cấu trúc JSON chỉ biết một phần hoặc thay đổi theo loại thông điệp.
-- Chỉ cần đọc một số field hoặc một nhánh trong tài liệu.
-- Cần giữ lại field chưa biết để chuyển tiếp hoặc cập nhật JSON.
-- Cần thêm, sửa, xóa field trước khi serialize lại.
-- Muốn đọc dữ liệu linh hoạt rồi mới quyết định DTO đích.
+- The JSON structure is only partially known or varies by message type.
+- Only a few fields or a single branch of the document need to be read.
+- Unknown fields must be preserved for forwarding or updating JSON.
+- Fields need to be added, edited, or deleted before re-serializing.
+- You want to inspect data flexibly before deciding the target DTO.
 
-Đổi lại, cây giữ biểu diễn node của tài liệu trong bộ nhớ. Với JSON rất lớn, việc tạo toàn bộ cây có thể tốn nhiều bộ nhớ hơn cách đọc tuần tự. Các thao tác lấy giá trị cũng thường cần kiểm tra kiểu node và chuyển đổi tường minh hơn so với truy cập thuộc tính Java.
+In return, the tree holds a node representation of the document in memory. For very large JSON, building the entire tree can consume more memory than sequential reading. Retrieving values also typically requires more explicit node type checks and conversions than accessing Java properties.
 
-## 3. Xử lý luồng token (Streaming API)
+## 3. Token Stream Processing (Streaming API)
 
-Streaming API là mức xử lý thấp và trực tiếp nhất trong ba cách. Thay vì tạo cả đối tượng Java hoặc cây node, Jackson đọc JSON thành một chuỗi token theo thứ tự xuất hiện. Khi ghi, chương trình phát các token để tạo ra JSON.
+The Streaming API is the lowest-level and most direct of the three approaches. Rather than creating whole Java objects or node trees, Jackson reads JSON as a sequence of tokens in the order they appear. When writing, the program emits tokens to produce JSON.
 
-API này thuộc Jackson Core. Hai lớp quan trọng là:
+This API belongs to Jackson Core. Two key classes are:
 
-- `JsonParser`: đọc JSON và cung cấp token hiện tại.
-- `JsonGenerator`: ghi token để tạo JSON.
+- `JsonParser`: reads JSON and provides the current token.
+- `JsonGenerator`: writes tokens to generate JSON.
 
-### 3.1. Hiểu chuỗi token
+### 3.1. Understanding the token sequence
 
-Với JSON:
+Given the JSON:
 
 ```json
 {
@@ -339,23 +339,23 @@ Với JSON:
 }
 ```
 
-Parser lần lượt gặp các token có ý nghĩa như sau:
+The parser encounters tokens with meanings as follows:
 
-| Thành phần JSON | Token tiêu biểu |
+| JSON Element | Typical Token |
 |---|---|
-| Bắt đầu object `{` | `START_OBJECT` |
-| Tên field `id` | `FIELD_NAME` |
-| Giá trị số `25` | `VALUE_NUMBER_INT` |
-| Giá trị chuỗi `"An"` | `VALUE_STRING` |
-| Bắt đầu array `[` | `START_ARRAY` |
-| Kết thúc array `]` | `END_ARRAY` |
-| Kết thúc object `}` | `END_OBJECT` |
+| Object start `{` | `START_OBJECT` |
+| Field name `id` | `FIELD_NAME` |
+| Numeric value `25` | `VALUE_NUMBER_INT` |
+| String value `"An"` | `VALUE_STRING` |
+| Array start `[` | `START_ARRAY` |
+| Array end `]` | `END_ARRAY` |
+| Object end `}` | `END_OBJECT` |
 
-Parser duy trì vị trí hiện tại trong tài liệu. Mỗi lần gọi `nextToken()`, parser tiến đến token tiếp theo và trả về loại token đó. Chương trình quyết định field nào cần đọc, field nào cần bỏ qua và khi nào kết thúc xử lý.
+The parser maintains its current position in the document. Each call to `nextToken()` advances the parser to the next token and returns that token type. The program decides which fields to read, which fields to skip, and when to stop processing.
 
-### 3.2. Đọc JSON bằng JsonParser
+### 3.2. Reading JSON with JsonParser
 
-Ví dụ sau đọc một object, lấy hai field `id` và `name`, đồng thời bỏ qua các field còn lại:
+The following example reads an object, extracts the two fields `id` and `name`, and skips all remaining fields:
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(json)) {
@@ -378,7 +378,7 @@ try (JsonParser parser = mapper.getFactory().createParser(json)) {
                 && valueToken == JsonToken.VALUE_STRING) {
             name = parser.getText();
         } else {
-            // Bỏ qua cả giá trị lồng nhau nếu field là object hoặc array.
+            // Skip nested values as well if the field is an object or array.
             parser.skipChildren();
         }
     }
@@ -387,21 +387,21 @@ try (JsonParser parser = mapper.getFactory().createParser(json)) {
 }
 ```
 
-Điểm cần chú ý là parser đang đứng ở đâu:
+The key point is tracking where the parser is currently positioned:
 
-1. `nextToken()` đầu tiên đưa parser đến token mở object.
-2. Trong vòng lặp, lần gọi `nextToken()` đầu tiên đưa parser đến tên field.
-3. `currentName()` lấy tên field hiện tại.
-4. Lần gọi `nextToken()` tiếp theo đưa parser đến token biểu diễn giá trị của field đó.
-5. Nếu giá trị là object hoặc array không cần xử lý, `skipChildren()` bỏ qua toàn bộ nội dung lồng nhau.
+1. The first `nextToken()` moves the parser to the object-opening token.
+2. Inside the loop, the first `nextToken()` moves the parser to the field name.
+3. `currentName()` retrieves the current field name.
+4. The subsequent `nextToken()` moves the parser to the token representing that field's value.
+5. If the value is an object or array that does not need processing, `skipChildren()` skips the entire nested content.
 
-`skipChildren()` đặc biệt hữu ích khi JSON có nhiều field phức tạp nhưng chương trình chỉ cần một vài field. Với token scalar, phương thức này không phải duyệt một cấu trúc con.
+`skipChildren()` is especially useful when JSON has many complex fields and the program only needs a few. For scalar tokens, this method does not have to traverse a child structure.
 
-Ví dụ trên tìm field ở cấp object gốc. Nếu JSON có nhiều object lồng nhau và cùng tên field, cần theo dõi cấp lồng nhau hoặc cấu trúc cha để tránh xử lý nhầm field cùng tên ở một nhánh khác.
+The example above looks up fields at the root object level. If JSON contains multiple nested objects sharing the same field names, you must track nesting depth or parent structure to avoid mistakenly processing a field with the same name in a different branch.
 
-### 3.3. Ghi JSON bằng JsonGenerator
+### 3.3. Writing JSON with JsonGenerator
 
-`JsonGenerator` phát các token theo đúng thứ tự. Jackson chịu trách nhiệm xử lý dấu ngoặc, dấu phẩy, dấu nháy và escape ký tự cho giá trị chuỗi:
+`JsonGenerator` emits tokens in the proper order. Jackson handles braces, commas, quotes, and character escaping for string values:
 
 ```java
 StringWriter output = new StringWriter();
@@ -424,24 +424,24 @@ String json = output.toString();
 System.out.println(json);
 ```
 
-Một số phương thức thường dùng:
+Some commonly used methods:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `writeStartObject()` / `writeEndObject()` | Bắt đầu / kết thúc JSON object. |
-| `writeStartArray()` / `writeEndArray()` | Bắt đầu / kết thúc JSON array. |
-| `writeFieldName()` | Ghi tên field tiếp theo trong object. |
-| `writeString()` / `writeNumber()` / `writeBoolean()` | Ghi giá trị scalar. |
-| `writeNull()` | Ghi giá trị JSON `null`. |
-| `writeObject()` | Ghi một giá trị Java qua cơ chế codec được cấu hình cho generator. |
+| `writeStartObject()` / `writeEndObject()` | Begins / ends a JSON object. |
+| `writeStartArray()` / `writeEndArray()` | Begins / ends a JSON array. |
+| `writeFieldName()` | Writes the next field name in an object. |
+| `writeString()` / `writeNumber()` / `writeBoolean()` | Writes scalar values. |
+| `writeNull()` | Writes the JSON `null` value. |
+| `writeObject()` | Writes a Java value through the codec configured on the generator. |
 
-Generator giúp tạo JSON tuần tự mà không phải dựng một cây `JsonNode` hoặc một object graph hoàn chỉnh trước. Việc ghép chuỗi JSON bằng tay dễ tạo lỗi dấu phẩy, escape và ký tự đặc biệt; generator xử lý các quy tắc cú pháp này.
+The generator builds JSON sequentially without needing to construct a `JsonNode` tree or a complete object graph beforehand. Concatenating JSON strings by hand easily introduces errors with commas, escaping, and special characters; the generator enforces these syntax rules.
 
-### 3.4. Xử lý dữ liệu lớn theo từng phần
+### 3.4. Processing large data incrementally
 
-Lợi thế rõ nhất của streaming xuất hiện khi đọc từ `InputStream` hoặc `Reader`, thay vì nạp toàn bộ nội dung vào một `String` trước. Parser có thể xử lý từng phần của nguồn dữ liệu và chương trình chỉ giữ những giá trị cần thiết tại thời điểm hiện tại.
+Streaming's clearest advantage appears when reading from an `InputStream` or `Reader`, rather than loading the entire content into a `String` first. The parser can process portions of the data source, and the program keeps only the values needed at the moment.
 
-Ví dụ, một file JSON chứa array gồm nhiều user có thể được đọc từng object:
+For example, a JSON file containing an array of many users can be read one object at a time:
 
 ```java
 try (InputStream input = Files.newInputStream(Path.of("users.json"));
@@ -458,47 +458,47 @@ try (InputStream input = Files.newInputStream(Path.of("users.json"));
 }
 ```
 
-Đoạn mã kết hợp streaming với data binding: parser điều hướng qua từng phần tử của array, còn `ObjectMapper` ánh xạ từng object hiện tại thành một `User`. Chương trình có thể xử lý xong một user rồi giải phóng tham chiếu trước khi chuyển sang phần tử tiếp theo.
+The snippet combines streaming with data binding: the parser navigates through each array element, while `ObjectMapper` maps each current object into a `User`. The program can finish processing one user and release the reference before moving to the next element.
 
-Lưu ý: nếu tạo parser từ một chuỗi `String` lớn, chuỗi đó vẫn đã nằm trong bộ nhớ. Muốn tận dụng việc đọc tuần tự từ nguồn dữ liệu lớn, hãy tạo parser trực tiếp từ `InputStream`, `Reader` hoặc nguồn phù hợp khác.
+Note: if you create a parser from a large `String`, that string is already in memory. To benefit from sequential reading of large data sources, create the parser directly from an `InputStream`, `Reader`, or another appropriate source.
 
-### 3.5. Khi nào nên dùng streaming?
+### 3.5. When should you use streaming?
 
-Streaming phù hợp khi:
+Streaming is suitable when:
 
-- File hoặc thông điệp JSON rất lớn, đặc biệt là array có nhiều phần tử.
-- Chỉ cần trích xuất một số field và có thể bỏ qua phần còn lại.
-- Cần ghi kết quả tuần tự ra file, network stream hoặc writer.
-- Muốn kiểm soát thứ tự đọc, ghi và xử lý từng token.
-- Bộ nhớ cần được giữ ổn định khi kích thước dữ liệu tăng.
+- The JSON file or message is very large, especially arrays with many elements.
+- Only certain fields need to be extracted and the rest can be skipped.
+- Output must be written sequentially to a file, network stream, or writer.
+- You want control over the order of reading, writing, and token-by-token processing.
+- Memory consumption must remain stable as data size grows.
 
-Đổi lại, mã streaming thường dài và dễ sai hơn vì chương trình phải quản lý vị trí parser, token hiện tại, cấp lồng nhau và ranh giới giữa các object. Đây là mức API phù hợp khi lợi ích về khả năng kiểm soát hoặc bộ nhớ đủ lớn để bù cho độ phức tạp đó.
+On the other hand, streaming code is usually longer and more error-prone because the program must manage parser position, current tokens, nesting levels, and object boundaries. This API level is appropriate when the benefits in control or memory outweigh that complexity.
 
-## 4. So sánh ba cách xử lý
+## 4. Comparing the Three Approaches
 
-| Tiêu chí | Data binding | Tree model | Streaming |
+| Criterion | Data binding | Tree model | Streaming |
 |---|---|---|---|
-| Biểu diễn trong Java | DTO, model, record hoặc collection | Các node `JsonNode` | Token hiện tại và trạng thái parser/generator |
-| Cấu trúc JSON | Phù hợp với schema đã biết | Linh hoạt, có thể chưa biết đầy đủ | Không cần dựng toàn bộ cấu trúc |
-| Cách truy cập | Qua thuộc tính Java | Qua tên field, index và node | Đọc tuần tự từng token |
-| Thay đổi dữ liệu | Thay đổi object Java | Thêm, sửa, xóa node | Phát token mới hoặc xử lý khi đọc |
-| Bộ nhớ | Thường giữ object graph được ánh xạ | Giữ cây node của tài liệu | Có thể xử lý tăng dần, giữ ít dữ liệu hơn |
-| Độ phức tạp mã | Thường thấp với schema ổn định | Trung bình | Thường cao hơn vì phải quản lý token |
-| Trường hợp tiêu biểu | DTO cho request/response API | JSON linh hoạt, sửa một vài field | File lớn, array dài, xử lý chọn lọc |
+| Representation in Java | DTO, model, record, or collection | `JsonNode` nodes | Current token and parser/generator state |
+| JSON structure | Fits a known schema | Flexible, may not be fully known | No need to build the full structure |
+| Access method | Via Java properties | Via field names, indices, and nodes | Sequential reading token by token |
+| Modifying data | Modify Java objects | Add, edit, remove nodes | Emit new tokens or process while reading |
+| Memory | Usually holds the mapped object graph | Holds the document's node tree | Can process incrementally, holding less data |
+| Code complexity | Typically low for stable schemas | Moderate | Typically higher due to token management |
+| Typical use cases | DTOs for API requests/responses | Flexible JSON, modifying a few fields | Large files, long arrays, selective processing |
 
-Không có cách nào luôn tốt nhất cho mọi trường hợp. Data binding tối ưu sự thuận tiện khi làm việc với model Java. Tree model cân bằng giữa sự linh hoạt và khả năng thao tác có cấu trúc. Streaming cho quyền kiểm soát trực tiếp và khả năng xử lý tăng dần.
+No single approach is always best for every case. Data binding optimizes convenience when working with Java models. The tree model balances flexibility with structured manipulation. Streaming provides direct control and incremental processing.
 
-## 5. Kết hợp các cách xử lý
+## 5. Combining the Approaches
 
-Ba cách xử lý không loại trừ lẫn nhau. Một luồng công việc có thể dùng mỗi cách ở phần mà nó phù hợp nhất.
+The three approaches are not mutually exclusive. A workflow can use each approach where it fits best.
 
-### 5.1. Streaming để chia nhỏ, data binding để ánh xạ từng phần tử
+### 5.1. Streaming to split, data binding to map each item
 
-Khi một file chứa hàng triệu object, có thể dùng `JsonParser` để đi qua array và dùng `ObjectMapper.readValue()` để chuyển từng object thành DTO. Cách này giữ phần xử lý nghiệp vụ ở dạng Java có kiểu, trong khi parser kiểm soát việc đọc theo từng phần.
+When a file contains millions of objects, you can use `JsonParser` to iterate through the array and `ObjectMapper.readValue()` to convert each object into a DTO. This keeps business processing strongly typed in Java while the parser controls incremental reading.
 
-### 5.2. Tree model để kiểm tra cấu trúc, data binding để tạo DTO
+### 5.2. Tree model to inspect structure, data binding to create DTOs
 
-Một thông điệp có thể chứa metadata linh hoạt cùng một phần payload có schema ổn định. Chương trình có thể đọc thông điệp thành `JsonNode`, kiểm tra loại sự kiện hoặc phiên bản trong metadata, sau đó chuyển riêng payload thành lớp Java tương ứng:
+A message might contain flexible metadata alongside a payload with a stable schema. The program can read the message into a `JsonNode`, check the event type or version in metadata, and then convert just the payload into the corresponding Java class:
 
 ```java
 JsonNode message = mapper.readTree(json);
@@ -507,13 +507,13 @@ JsonNode payload = message.path("payload");
 
 if ("user-created".equals(eventType)) {
     User user = mapper.treeToValue(payload, User.class);
-    // Xử lý user
+    // Process user
 }
 ```
 
-### 5.3. Data binding để tạo dữ liệu, tree model để bổ sung field
+### 5.3. Data binding to build data, tree model to add fields
 
-Nếu phần lớn dữ liệu thuộc một DTO nhưng cần thêm một vài field động trước khi trả về, có thể chuyển DTO thành cây, cập nhật node rồi serialize:
+If most of the data belongs to a DTO but a few dynamic fields need to be added before returning it, you can convert the DTO into a tree, update nodes, and then serialize:
 
 ```java
 User user = new User(25, "An", true);
@@ -523,44 +523,44 @@ response.put("source", "import");
 String json = mapper.writeValueAsString(response);
 ```
 
-Các cách kết hợp này giúp giữ phần code nghiệp vụ dễ đọc mà vẫn xử lý được những trường hợp JSON linh hoạt hoặc có kích thước lớn.
+These combinations keep business code readable while still handling flexible or large JSON payloads.
 
-## 6. Chọn cách tiếp cận cho từng tình huống
+## 6. Choosing an Approach per Situation
 
-Có thể dùng các câu hỏi sau để quyết định:
+You can use the following questions to decide:
 
-1. **Đã có lớp Java đại diện cho dữ liệu chưa?** Nếu có và phần lớn cấu trúc đã ổn định, bắt đầu với data binding.
-2. **Cần thao tác với field không cố định hoặc chỉ biết một phần cấu trúc?** Dùng tree model để truy cập và thay đổi node linh hoạt.
-3. **Dữ liệu lớn đến mức không nên giữ toàn bộ object graph hoặc cây trong bộ nhớ?** Dùng streaming và xử lý theo từng phần.
-4. **Cần cả xử lý tuần tự lẫn DTO có kiểu?** Kết hợp streaming với data binding cho từng object.
-5. **Cần kiểm tra metadata linh hoạt rồi ánh xạ payload?** Kết hợp tree model với data binding.
+1. **Do you already have Java classes representing the data?** If yes and most of the structure is stable, start with data binding.
+2. **Do you need to work with unfixed fields or only partially known structures?** Use the tree model to access and modify nodes flexibly.
+3. **Is the data too large to hold the entire object graph or tree in memory?** Use streaming and process incrementally.
+4. **Do you need both sequential processing and typed DTOs?** Combine streaming with data binding per object.
+5. **Do you need to inspect flexible metadata before mapping the payload?** Combine the tree model with data binding.
 
-Một quy tắc thực tế là chọn API có mức trừu tượng cao nhất vẫn đáp ứng được yêu cầu. Nếu DTO giải quyết được bài toán, data binding thường dễ duy trì hơn. Khi cần sự linh hoạt về cấu trúc, chuyển sang tree model. Khi quy mô hoặc yêu cầu kiểm soát luồng dữ liệu đòi hỏi, dùng streaming cho phần tương ứng.
+A practical rule is to pick the highest-level API that still meets requirements. If DTOs solve the problem, data binding is usually easier to maintain. When structural flexibility is needed, move to the tree model. When data scale or stream-control demands require it, use streaming for that part.
 
-## 7. Một số điểm cần lưu ý khi sử dụng
+## 7. Practical Notes When Using Jackson
 
-### Cấu hình ObjectMapper trước khi dùng chung
+### Configure ObjectMapper before sharing
 
-`ObjectMapper` được thiết kế để tái sử dụng và an toàn khi nhiều thread cùng sử dụng sau khi cấu hình hoàn tất. Hãy đăng ký module và thiết lập các feature cần thiết trước khi chia sẻ mapper cho nhiều luồng. Tránh thay đổi cấu hình trong khi ứng dụng đang serialize hoặc deserialize.
+`ObjectMapper` is designed to be reused and is thread-safe once configuration is complete. Register modules and configure required features before sharing the mapper across threads. Avoid changing configuration while the application is actively serializing or deserializing.
 
-Nếu cần cấu hình riêng cho từng loại thao tác, `ObjectReader` và `ObjectWriter` là các đối tượng đọc/ghi có cấu hình chuyên biệt và có thể tái sử dụng.
+If per-operation configuration is needed, `ObjectReader` and `ObjectWriter` are specialized, reusable reader/writer instances.
 
-### Phân biệt field thiếu và field có giá trị null
+### Distinguish missing fields from null fields
 
-Trong tree model, field không tồn tại và field có JSON `null` là hai trường hợp khác nhau. Trong data binding, cách xử lý field thiếu hoặc null còn liên quan đến kiểu Java, constructor, setter và cấu hình. Với dữ liệu đầu vào quan trọng, hãy xác định rõ ứng dụng cần phân biệt hai trường hợp này hay không.
+In the tree model, a nonexistent field and a field with JSON `null` are two distinct cases. In data binding, how missing or null fields are handled also depends on Java types, constructors, setters, and configuration. For critical input data, clarify whether the application needs to distinguish these two cases.
 
-### Xử lý lỗi theo nguồn dữ liệu
+### Handle errors according to data source
 
-Các thao tác đọc/ghi có thể phát sinh lỗi do JSON sai cú pháp, kiểu giá trị không phù hợp, field bắt buộc không hợp lệ hoặc lỗi I/O. Hãy xử lý exception tại ranh giới phù hợp của ứng dụng và cung cấp đủ ngữ cảnh để xác định nguồn dữ liệu gây lỗi. Không nên âm thầm chuyển mọi lỗi deserialize thành một đối tượng mặc định nếu điều đó có thể làm sai dữ liệu nghiệp vụ.
+Read/write operations can fail due to invalid JSON syntax, incompatible value types, invalid required fields, or I/O errors. Handle exceptions at an appropriate application boundary and provide sufficient context to identify the offending data source. Do not silently turn every deserialization failure into a default object if doing so could corrupt business data.
 
-### Quản lý tài nguyên
+### Manage resources
 
-Khi chương trình tự tạo `JsonParser`, `JsonGenerator`, `InputStream`, `Reader` hoặc `Writer`, hãy đóng tài nguyên đúng cách, thường bằng `try-with-resources`. Với stream do thành phần khác quản lý, cần hiểu rõ quyền sở hữu tài nguyên và cấu hình đóng stream trước khi chuyển nó cho Jackson.
+When the program creates `JsonParser`, `JsonGenerator`, `InputStream`, `Reader`, or `Writer`, close resources properly, typically using `try-with-resources`. For streams managed by another component, understand resource ownership and stream-closing configuration before passing them to Jackson.
 
-### Không tự ghép JSON bằng chuỗi
+### Do not build JSON by string concatenation
 
-Không nên tạo JSON bằng cách nối chuỗi thủ công từ dữ liệu người dùng. Các ký tự như dấu nháy kép, dấu gạch chéo ngược và ký tự điều khiển cần được escape đúng quy tắc. Hãy để `ObjectMapper`, `ObjectNode` hoặc `JsonGenerator` đảm nhiệm việc serialize.
+Do not construct JSON by manually concatenating strings from user data. Characters such as double quotes, backslashes, and control characters must be escaped according to specification. Let `ObjectMapper`, `ObjectNode`, or `JsonGenerator` handle serialization.
 
-## Kết luận
+## Conclusion
 
-Data binding phù hợp với dữ liệu có model Java rõ ràng; tree model phù hợp với cấu trúc JSON linh hoạt cần được duyệt hoặc chỉnh sửa; streaming phù hợp với xử lý tuần tự, chọn lọc và dữ liệu lớn. Khi hiểu sự khác nhau về mức trừu tượng, biểu diễn và bộ nhớ, ta có thể chọn đúng API của Jackson hoặc kết hợp chúng để vừa giữ code dễ bảo trì vừa đáp ứng yêu cầu xử lý dữ liệu.
+Data binding fits data with clear Java models; the tree model fits flexible JSON structures that need traversal or editing; streaming fits sequential, selective processing and large datasets. Understanding the differences in abstraction level, representation, and memory helps you select the right Jackson API or combine them to keep code maintainable while meeting data-processing requirements.

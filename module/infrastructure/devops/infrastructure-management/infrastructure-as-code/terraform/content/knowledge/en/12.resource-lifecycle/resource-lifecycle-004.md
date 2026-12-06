@@ -1,83 +1,83 @@
-# Sử dụng ignore_changes trong mô hình có thành phần quản lý bên ngoài
+# Using ignore_changes in Models with External Management Components
 
-Trong một hệ thống thực tế, Terraform có thể cùng tồn tại với các công cụ hoặc controller khác đang điều chỉnh một phần cấu hình của cùng tài nguyên. Ví dụ, Terraform tạo Auto Scaling Group nhưng bộ autoscaler thay đổi số instance đang chạy; Terraform tạo máy chủ nhưng công cụ vá lỗi cập nhật một tag vận hành; hoặc Terraform khai báo workload Kubernetes trong khi Horizontal Pod Autoscaler điều chỉnh số replica. Nếu Terraform cố khôi phục mọi thuộc tính về đúng giá trị trong file HCL ở mỗi lần plan, hai hệ thống có thể liên tục ghi đè thay đổi của nhau.
+In real-world systems, Terraform often coexists with other tools or controllers that adjust parts of the same resource's configuration. For example, Terraform creates an Auto Scaling Group while an autoscaler changes the number of running instances; Terraform provisions a server while a patching tool updates an operational tag; or Terraform declares a Kubernetes workload while a Horizontal Pod Autoscaler adjusts the replica count. If Terraform attempts to restore every attribute to the exact value in the HCL file on every plan, two systems may continuously overwrite each other's changes.
 
-`lifecycle.ignore_changes` cho phép chỉ định những thuộc tính Terraform không nên cố đồng bộ lại trong các lần cập nhật. Cơ chế này hữu ích khi quyền quản lý một số thuộc tính được giao rõ ràng cho thành phần bên ngoài. Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học cần biết cách phân chia quyền sở hữu, chọn đúng thuộc tính cần bỏ qua và đánh giá rủi ro khi Terraform không còn chủ động sửa sai lệch ở những thuộc tính đó.
+`lifecycle.ignore_changes` lets you specify attributes that Terraform should not attempt to re-synchronize during updates. This mechanism is useful when ownership of certain attributes is explicitly delegated to an external component. In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners need to understand how to divide ownership, choose the exact attributes to ignore, and evaluate the risks when Terraform no longer actively corrects drift on those attributes.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích xung đột có thể xảy ra khi Terraform và một controller bên ngoài cùng thay đổi tài nguyên.
-- Sử dụng `ignore_changes` cho một thuộc tính hoặc một phần tử lồng cụ thể.
-- Phân biệt bỏ qua thay đổi của một thuộc tính với bỏ qua toàn bộ cập nhật bằng `all`.
-- Hiểu cách `ignore_changes` tương tác với create, refresh, update và destroy.
-- Đánh giá ảnh hưởng tới drift, bảo mật, khả năng quan sát và trách nhiệm vận hành.
-- Thiết kế quy trình phối hợp giữa Terraform và hệ thống quản lý bên ngoài.
+- Explain the conflicts that can arise when Terraform and an external controller modify the same resource.
+- Use `ignore_changes` for a specific attribute or nested element.
+- Distinguish between ignoring changes to a specific attribute and ignoring all updates with `all`.
+- Understand how `ignore_changes` interacts with create, refresh, update, and destroy.
+- Assess impacts on drift, security, observability, and operational responsibility.
+- Design a coordination workflow between Terraform and external management systems.
 
-## 1. Vấn đề khi nhiều hệ thống cùng quản lý một tài nguyên
+## 1. The Problem When Multiple Systems Manage One Resource
 
-Terraform hoạt động dựa trên cấu hình mong muốn. Trong một lần plan thông thường, Terraform đọc cấu hình, làm mới thông tin tài nguyên từ provider và so sánh trạng thái thực tế với cấu hình. Nếu một thuộc tính đã bị thay đổi bên ngoài, Terraform có thể đề xuất đưa thuộc tính đó trở lại giá trị trong HCL.
+Terraform operates based on desired configuration. During a standard plan, Terraform reads configuration, refreshes resource information from the provider, and compares actual state against configuration. If an attribute has been modified externally, Terraform may propose reverting that attribute back to the value in HCL.
 
-Điều này gây xung đột nếu thay đổi bên ngoài là có chủ đích. Ví dụ:
+This creates conflict when the external change is intentional. For example:
 
-- Terraform khai báo `desired_capacity = 3`, nhưng autoscaler tăng số instance lên `5` khi lưu lượng tăng.
-- Terraform khai báo một bộ tags ban đầu, nhưng hệ thống quản lý bản vá thêm tag `LastPatchedBy` sau mỗi lần vá.
-- Terraform tạo workload Kubernetes với `replicas = 2`, nhưng Horizontal Pod Autoscaler thay đổi replica theo tải.
-- Terraform tạo tài nguyên mạng, còn hệ thống quản trị mạng cập nhật một trường metadata hoặc trạng thái được phép thay đổi độc lập.
+- Terraform declares `desired_capacity = 3`, but the autoscaler raises the instance count to `5` as traffic increases.
+- Terraform declares an initial set of tags, but the patch management system adds a `LastPatchedBy` tag after each patching run.
+- Terraform creates a Kubernetes workload with `replicas = 2`, while a Horizontal Pod Autoscaler scales replicas according to load.
+- Terraform creates a network resource, while a network management system updates a metadata field or independently mutable state.
 
-Nếu Terraform tiếp tục áp đặt giá trị cũ, hai hệ thống có thể tạo ra vòng lặp ghi đè. Autoscaler tăng capacity rồi Terraform giảm lại; lần sau autoscaler lại tăng. Hệ thống bản vá thêm tag rồi Terraform xóa; lần tiếp theo công cụ bản vá lại thêm. Kết quả là plan liên tục xuất hiện thay đổi và hành vi vận hành khó dự đoán.
+If Terraform keeps enforcing the old value, the two systems can enter an overwrite loop. The autoscaler increases capacity and Terraform scales it back down; next time the autoscaler scales up again. The patching tool adds a tag and Terraform deletes it; next run the patching tool adds it again. The result is constant plan diffs and unpredictable operational behavior.
 
-## 2. Xác định quyền sở hữu trước khi dùng ignore_changes
+## 2. Defining Ownership Before Using ignore_changes
 
-`ignore_changes` chỉ nên được dùng sau khi xác định rõ ai là nguồn có thẩm quyền đối với từng thuộc tính. Với một tài nguyên có nhiều thành phần tham gia quản lý, hãy chia trách nhiệm theo thuộc tính thay vì để nhiều hệ thống cùng ghi một giá trị.
+`ignore_changes` should only be used after clearly defining who is the authoritative source for each attribute. For a resource managed by multiple components, split responsibility by attribute rather than letting multiple systems write the same value.
 
-Ví dụ phân chia quyền sở hữu cho một Auto Scaling Group:
+Example ownership split for an Auto Scaling Group:
 
-| Thuộc tính | Thành phần quản lý | Lý do |
+| Attribute | Managing Component | Rationale |
 | --- | --- | --- |
-| `min_size` | Terraform | Giới hạn dưới là quyết định kiến trúc và chi phí do cấu hình hạ tầng quản lý. |
-| `max_size` | Terraform | Giới hạn trên phải tuân theo quota và chính sách capacity đã duyệt. |
-| `desired_capacity` | Autoscaler | Bộ autoscaler điều chỉnh số instance theo tải thực tế. |
-| Launch template và IAM role | Terraform | Đây là cấu hình nền tảng cần review và quản lý phiên bản. |
+| `min_size` | Terraform | Lower bound is an architectural and cost decision managed by infrastructure configuration. |
+| `max_size` | Terraform | Upper bound must comply with approved quotas and capacity policies. |
+| `desired_capacity` | Autoscaler | The autoscaler adjusts instance count according to actual load. |
+| Launch template and IAM role | Terraform | Foundational configuration requiring review and version control. |
 
-Trước khi bỏ qua một thuộc tính, cần trả lời:
+Before ignoring an attribute, answer:
 
-1. Thành phần bên ngoài nào sẽ thay đổi thuộc tính đó?
-2. Thay đổi có được phép thực hiện tự động hay phải qua phê duyệt?
-3. Ai chịu trách nhiệm phát hiện giá trị vượt giới hạn hoặc thay đổi sai?
-4. Terraform còn cần quản lý những thuộc tính nào của cùng tài nguyên?
-5. Khi thành phần bên ngoài ngừng hoạt động, ai sẽ tiếp quản thuộc tính?
+1. Which external component will modify that attribute?
+2. Are those changes allowed automatically, or must they go through approval?
+3. Who is responsible for detecting out-of-bounds values or misconfigurations?
+4. Which attributes of the same resource must Terraform continue to manage?
+5. If the external component stops operating, who takes over the attribute?
 
-Một thuộc tính chỉ nên có một nguồn có thẩm quyền tại một thời điểm. Nếu hai hệ thống cùng có quyền ghi mà không có quy tắc ưu tiên, `ignore_changes` chỉ che bớt xung đột trong plan chứ không giải quyết được xung đột quyền sở hữu.
+An attribute should only have one authoritative source at a time. If two systems both write to it without clear precedence rules, `ignore_changes` merely masks the conflict in plans instead of resolving ownership conflicts.
 
-## 3. ignore_changes hoạt động như thế nào?
+## 3. How Does ignore_changes Work?
 
-`ignore_changes` là một lifecycle meta-argument đặt bên trong khối `lifecycle` của resource. Nó chỉ định những thuộc tính mà Terraform không dùng giá trị cấu hình để đề xuất cập nhật trong các lần update tiếp theo.
+`ignore_changes` is a lifecycle meta-argument placed inside a resource's `lifecycle` block. It specifies attributes whose configuration values Terraform should not use to propose updates in subsequent update plans.
 
-Điểm quan trọng là hành vi khác nhau giữa lúc tạo và lúc cập nhật:
+Crucially, behavior differs between creation and update:
 
-- **Create:** Terraform vẫn dùng cấu hình HCL để tạo resource. Giá trị khai báo ban đầu của thuộc tính bị ignore vẫn được dùng khi tạo, trừ khi thuộc tính đó có hành vi riêng theo schema provider.
-- **Refresh:** Terraform vẫn gọi provider để đọc trạng thái thực tế. Giá trị hiện tại từ hệ thống đích vẫn có thể được ghi nhận trong state.
-- **Update:** Terraform bỏ qua khác biệt ở những thuộc tính được chỉ định và không cố đưa chúng trở lại giá trị cấu hình chỉ vì chúng đã thay đổi bên ngoài.
-- **Destroy:** `ignore_changes` không ngăn Terraform xóa resource khi cấu hình hoặc state yêu cầu destroy.
+- **Create:** Terraform still uses the HCL configuration to create the resource. The initial declared value of an ignored attribute is still used during creation, unless the attribute has special behavior per the provider schema.
+- **Refresh:** Terraform still calls the provider to read actual state. The current value from the target system can still be recorded in state.
+- **Update:** Terraform ignores differences in the specified attributes and does not try to revert them back to configuration values solely because they changed externally.
+- **Destroy:** `ignore_changes` does not stop Terraform from deleting the resource when configuration or state requires a destroy.
 
 ```mermaid
 flowchart TD
-    A[Terraform đọc HCL và state] --> B[Provider refresh trạng thái thực tế]
-    B --> C[So sánh với cấu hình]
-    C --> D{Thuộc tính có nằm trong ignore_changes?}
-    D -->|Không| E[Plan update nếu có khác biệt cần sửa]
-    D -->|Có| F[Không đề xuất đồng bộ thuộc tính đó]
-    E --> G[Review plan và apply]
+    A[Terraform reads HCL and state] --> B[Provider refreshes actual state]
+    B --> C[Compare against configuration]
+    C --> D{Is attribute in ignore_changes?}
+    D -->|No| E[Plan update if a difference needs fixing]
+    D -->|Yes| F[Do not propose syncing that attribute]
+    E --> G[Review plan and apply]
     F --> G
 ```
 
-Vì vậy, `ignore_changes` không tắt provider, không ngăn refresh và cũng không làm thuộc tính biến mất khỏi state. Nó điều chỉnh cách Terraform xử lý khác biệt khi lập kế hoạch cập nhật.
+Therefore, `ignore_changes` does not disable the provider, does not prevent refresh, and does not remove the attribute from state. It adjusts how Terraform handles differences when planning updates.
 
-## 4. Cú pháp ignore_changes cho một thuộc tính
+## 4. Syntax for Ignoring a Single Attribute
 
-Ví dụ sau minh họa một máy chủ AWS có tag `LastPatchedBy` được công cụ quản lý bản vá cập nhật sau khi tạo:
+The following example illustrates an AWS server with a `LastPatchedBy` tag updated by a patch management tool after creation:
 
 ```hcl
 variable "ami_id" {
@@ -113,15 +113,15 @@ resource "aws_instance" "application" {
 }
 ```
 
-Terraform vẫn quản lý `Name`, `Environment`, `ManagedBy`, `ami`, `instance_type` và `subnet_id`. Công cụ bản vá được phép cập nhật riêng tag `LastPatchedBy`. Nếu công cụ bên ngoài thay đổi `Name`, Terraform vẫn có thể phát hiện và đề xuất khôi phục tên theo cấu hình.
+Terraform continues to manage `Name`, `Environment`, `ManagedBy`, `ami`, `instance_type`, and `subnet_id`. The patching tool is permitted to update only the `LastPatchedBy` tag. If an external tool changes `Name`, Terraform can still detect it and propose restoring the name according to configuration.
 
-Đường dẫn thuộc tính trong `ignore_changes` được viết như tham chiếu thuộc tính HCL, không đặt trong chuỗi. Có thể bỏ qua toàn bộ một thuộc tính cấp cao như `tags`, hoặc chỉ một phần tử map như `tags["LastPatchedBy"]`. Cách chọn phạm vi càng hẹp thì Terraform càng giữ được quyền quản lý các thuộc tính còn lại.
+Attribute paths in `ignore_changes` are written as HCL attribute references, not quoted strings. You can ignore an entire top-level attribute such as `tags`, or just a single map element such as `tags["LastPatchedBy"]`. The narrower the scope selected, the more control Terraform retains over the remaining attributes.
 
-## 5. Bỏ qua thuộc tính lồng nhau
+## 5. Ignoring Nested Attributes
 
-Resource có thể chứa nested block hoặc cấu trúc map/list. Khi chỉ một trường con do controller bên ngoài quản lý, hãy chỉ rõ đường dẫn tới trường đó nếu schema provider cho phép truy cập theo đường dẫn.
+Resources can contain nested blocks or map/list structures. When only one child field is managed by an external controller, specify the path to that field if the provider schema supports path-level access.
 
-Ví dụ minh họa cho một workload Kubernetes dùng Horizontal Pod Autoscaler điều chỉnh số replica:
+Example illustrating a Kubernetes workload whose replica count is adjusted by a Horizontal Pod Autoscaler:
 
 ```hcl
 resource "kubernetes_deployment_v1" "application" {
@@ -162,13 +162,13 @@ resource "kubernetes_deployment_v1" "application" {
 }
 ```
 
-Trong ví dụ, Terraform vẫn khai báo workload và các thuộc tính khác. Horizontal Pod Autoscaler có thể điều chỉnh `spec.replicas`; Terraform không cố đưa replica về số ban đầu trong các lần update. Cú pháp đường dẫn phải khớp schema của đúng resource và phiên bản provider đang sử dụng. Hãy kiểm tra tài liệu provider trước khi áp dụng cho nested block thực tế.
+In this example, Terraform still declares the workload and its other attributes. The Horizontal Pod Autoscaler can adjust `spec.replicas`; Terraform will not try to reset replicas to the initial count on subsequent updates. Path syntax must match the schema of the specific resource and provider version in use. Check provider documentation before applying to real nested blocks.
 
-Không dùng một đường dẫn rộng nếu chỉ một trường con cần được giao cho controller. Ví dụ bỏ qua toàn bộ `spec` sẽ khiến Terraform mất khả năng quản lý nhiều thuộc tính khác trong workload.
+Do not use a broad path if only a single child field needs to be delegated to a controller. For instance, ignoring the entire `spec` block would cause Terraform to lose control over many other attributes in the workload.
 
-## 6. Bỏ qua toàn bộ thuộc tính với all
+## 6. Ignoring All Attributes with all
 
-Terraform hỗ trợ giá trị đặc biệt `all`:
+Terraform supports the special keyword `all`:
 
 ```hcl
 resource "example_external_object" "managed_elsewhere" {
@@ -180,13 +180,13 @@ resource "example_external_object" "managed_elsewhere" {
 }
 ```
 
-Với `ignore_changes = all`, Terraform có thể tạo và xóa resource nhưng không đề xuất cập nhật resource đó. Cách này có nghĩa quyền quản lý các thay đổi sau khi tạo gần như được giao hoàn toàn cho hệ thống bên ngoài.
+With `ignore_changes = all`, Terraform can create and delete the resource but will not propose updates to it. This effectively hands over nearly complete control of post-creation changes to an external system.
 
-Chỉ dùng `all` khi có chủ đích rõ ràng rằng Terraform chịu trách nhiệm tạo/xóa, còn mọi thay đổi trong suốt vòng đời do một hệ thống khác quản lý. Đây là phạm vi rất rộng và có thể che giấu thay đổi quan trọng như cấu hình bảo mật, network hoặc encryption. Trong hầu hết trường hợp chia sẻ quyền sở hữu, danh sách thuộc tính cụ thể an toàn và dễ review hơn.
+Use `all` only when it is explicitly intended that Terraform handles creation/deletion while another system manages all changes throughout the lifecycle. This is a very broad scope and can mask critical changes such as security, networking, or encryption settings. In most shared-ownership cases, listing specific attributes is safer and easier to review.
 
-## 7. Điều gì xảy ra khi giá trị bên ngoài thay đổi?
+## 7. What Happens When an External Value Changes?
 
-Giả sử Terraform tạo một máy chủ với tags:
+Suppose Terraform creates a server with tags:
 
 ```hcl
 tags = {
@@ -195,142 +195,142 @@ tags = {
 }
 ```
 
-Sau đó công cụ bản vá thêm tag `LastPatchedBy = "patch-agent"`. Ở lần plan tiếp theo:
+Later, the patching tool adds the tag `LastPatchedBy = "patch-agent"`. On the next plan:
 
-- Provider đọc tags hiện tại từ API.
-- Terraform nhận biết tag mới trong trạng thái thực tế.
-- Vì đường dẫn `tags["LastPatchedBy"]` nằm trong `ignore_changes`, Terraform không đề xuất xóa tag đó chỉ vì nó không có trong cấu hình HCL.
-- Nếu `Environment` bị đổi ngoài dự kiến, Terraform vẫn có thể đề xuất đưa nó về giá trị đã khai báo.
+- The provider reads current tags from the API.
+- Terraform recognizes the new tag in actual state.
+- Because `tags["LastPatchedBy"]` is in `ignore_changes`, Terraform does not propose removing that tag just because it is absent from HCL configuration.
+- If `Environment` is changed unexpectedly, Terraform can still propose restoring it to the declared value.
 
-Nếu công cụ bên ngoài thay đổi một thuộc tính bị ignore, state sau refresh có thể phản ánh giá trị mới. Cấu hình HCL vẫn thể hiện giá trị khởi tạo hoặc ý định ban đầu, còn Terraform không dùng khác biệt của thuộc tính đó để đề xuất update. Điều này cần được hiểu rõ khi đọc state và plan: giá trị trong state có thể không giống literal trong file cấu hình đối với thuộc tính được bỏ qua.
+When an external tool changes an ignored attribute, refreshed state may reflect the new value. The HCL configuration continues to express the initial value or original intent, while Terraform does not use that attribute's difference to propose an update. Keep this in mind when reading state and plans: the value in state may not match the literal in the configuration file for an ignored attribute.
 
-`ignore_changes` không tự xác minh thay đổi bên ngoài có hợp lệ hay không. Nếu controller ghi một giá trị sai, Terraform sẽ không tự sửa thuộc tính đó qua plan thông thường. Hệ thống bên ngoài và quy trình giám sát phải chịu trách nhiệm kiểm tra giới hạn, chính sách và tính đúng đắn của giá trị.
+`ignore_changes` does not verify whether an external change is valid. If a controller writes an incorrect value, Terraform will not automatically fix that attribute via a normal plan. The external system and monitoring processes must be responsible for checking bounds, policies, and value correctness.
 
-## 8. Phân biệt ignore_changes với các cơ chế lifecycle khác
+## 8. Distinguishing ignore_changes from Other Lifecycle Mechanisms
 
-Các lifecycle meta-arguments giải quyết những vấn đề khác nhau:
+Lifecycle meta-arguments solve different problems:
 
-| Cơ chế | Tác dụng | Không có tác dụng |
+| Mechanism | Effect | What It Does Not Do |
 | --- | --- | --- |
-| `ignore_changes` | Bỏ qua khác biệt update ở thuộc tính được chỉ định. | Không ngăn create/destroy và không xác thực giá trị do hệ thống ngoài ghi. |
-| `prevent_destroy` | Làm plan lỗi nếu Terraform định destroy resource trong khi rule còn áp dụng. | Không ngăn người dùng xóa trực tiếp qua API hoặc xóa resource block khỏi cấu hình. |
-| `create_before_destroy` | Tạo resource mới trước khi xóa resource cũ trong replacement khi có thể. | Không biến thuộc tính bất biến thành thuộc tính update in-place. |
-| `replace_triggered_by` | Kích hoạt replacement khi resource hoặc thuộc tính được tham chiếu thay đổi. | Không phải cơ chế bỏ qua drift. |
+| `ignore_changes` | Ignores update diffs on specified attributes. | Does not prevent create/destroy and does not validate externally written values. |
+| `prevent_destroy` | Causes plan to fail if Terraform plans to destroy the resource while the rule applies. | Does not stop users from deleting directly via API or deleting the resource block from configuration. |
+| `create_before_destroy` | Creates a new resource before deleting the old one during replacement when possible. | Does not turn an immutable attribute into an in-place updatable attribute. |
+| `replace_triggered_by` | Triggers replacement when a referenced resource or attribute changes. | Not a mechanism for ignoring drift. |
 
-Không dùng `ignore_changes` để thay thế `prevent_destroy` khi cần bảo vệ resource khỏi xóa. Cũng không dùng `ignore_changes` để giải quyết một thuộc tính buộc replacement nếu thay đổi đó vẫn có thể xảy ra do thuộc tính khác.
+Do not use `ignore_changes` in place of `prevent_destroy` when a resource needs protection against deletion. Likewise, do not use `ignore_changes` to work around an attribute that forces replacement if that change can still occur due to another attribute.
 
-## 9. Chọn phạm vi ignore_changes phù hợp
+## 9. Choosing the Right Scope for ignore_changes
 
-Phạm vi bỏ qua cần phản ánh chính xác ranh giới quản lý:
+The ignored scope should accurately mirror management boundaries:
 
-| Phạm vi | Ví dụ | Khi phù hợp |
+| Scope | Example | When Appropriate |
 | --- | --- | --- |
-| Một thuộc tính | `desired_capacity` | Autoscaler quản lý capacity, Terraform quản lý min/max. |
-| Một phần tử map | `tags["LastPatchedBy"]` | Công cụ khác chỉ cập nhật một tag. |
-| Một trường nested | `spec[0].replicas` | HPA quản lý replica trong khi Terraform quản lý các trường khác. |
-| Toàn bộ thuộc tính map/block | `tags` hoặc một block được hỗ trợ | Hệ thống ngoài sở hữu toàn bộ nhóm thuộc tính đó. |
-| Tất cả cập nhật | `all` | Terraform chỉ chịu trách nhiệm tạo và xóa; hệ thống khác quản lý mọi thay đổi sau tạo. |
+| Single attribute | `desired_capacity` | Autoscaler manages capacity while Terraform manages min/max. |
+| Single map element | `tags["LastPatchedBy"]` | Another tool updates only one specific tag. |
+| Single nested field | `spec[0].replicas` | HPA manages replicas while Terraform manages other fields. |
+| Entire map/block attribute | `tags` or a supported block | External system owns that entire group of attributes. |
+| All updates | `all` | Terraform only creates and deletes; another system manages all post-creation changes. |
 
-Nguyên tắc là bắt đầu từ phạm vi nhỏ nhất đáp ứng nhu cầu. Nếu chỉ một key trong map do controller khác quản lý, không bỏ qua toàn bộ map. Nếu controller chỉ điều chỉnh replica, không bỏ qua cả cấu hình workload.
+The guiding principle is to start with the smallest scope that meets the requirement. If another controller only manages one key in a map, do not ignore the entire map. If a controller only adjusts replicas, do not ignore the entire workload specification.
 
-## 10. Drift và khả năng quan sát khi dùng ignore_changes
+## 10. Drift and Observability When Using ignore_changes
 
-Drift là khác biệt giữa trạng thái thực tế của tài nguyên và cấu hình mong muốn hoặc trạng thái Terraform đang quản lý. Khi dùng `ignore_changes`, Terraform vẫn refresh dữ liệu, nhưng plan thông thường không đề xuất sửa những khác biệt ở thuộc tính đã bỏ qua. Do đó, một phần drift được chấp nhận có chủ đích và không xuất hiện như một hành động update cần thực hiện.
+Drift is the difference between a resource's actual state and the desired configuration or Terraform-managed state. When using `ignore_changes`, Terraform still refreshes data, but a normal plan does not propose fixing differences in ignored attributes. Thus, some drift is intentionally accepted and does not appear as a pending update action.
 
-Điều này tạo ra một yêu cầu vận hành: phải có cách quan sát thuộc tính mà Terraform không còn chủ động đồng bộ.
+This creates an operational requirement: there must be a way to observe attributes that Terraform no longer actively reconciles.
 
-Một số cách thực hiện:
+Ways to achieve this:
 
-- Dùng API hoặc CLI của hệ thống đích để đọc giá trị thực tế.
-- Dùng monitoring hoặc audit log để biết controller nào thay đổi thuộc tính và vào thời điểm nào.
-- Dùng policy của controller để giới hạn miền giá trị hợp lệ.
-- Review state sau refresh và sử dụng refresh-only plan khi cần đánh giá cập nhật state mà không thay đổi hạ tầng.
-- Ghi rõ thuộc tính nào được ignore, hệ thống nào sở hữu và cách kiểm tra giá trị.
+- Use the target system's API or CLI to inspect actual values.
+- Use monitoring or audit logs to track which controller modified an attribute and when.
+- Use controller policies to constrain valid value ranges.
+- Review refreshed state and use refresh-only plans when assessing state updates without modifying infrastructure.
+- Document which attributes are ignored, which system owns them, and how values are checked.
 
-Ví dụ lệnh xem thay đổi refresh-only:
+Example command to inspect refresh-only changes:
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Refresh-only plan tập trung vào việc cập nhật state theo trạng thái thực tế được provider đọc về, không lập kế hoạch sửa hạ tầng. Hãy đọc kết quả theo đúng mục đích: nó hỗ trợ xem trạng thái được refresh, không thay thế dashboard hoặc audit log của hệ thống ngoài.
+A refresh-only plan focuses on updating state to match actual state read by the provider without planning infrastructure edits. Interpret its output accordingly: it helps inspect refreshed state, not replace dashboards or audit logs of external systems.
 
-## 11. Rủi ro khi bỏ qua quá nhiều thuộc tính
+## 11. Risks of Ignoring Too Many Attributes
 
-`ignore_changes` làm giảm khả năng Terraform phát hiện và sửa sai lệch ở các thuộc tính được chỉ định. Nếu phạm vi quá rộng, những thay đổi nguy hiểm có thể tồn tại lâu mà không được thể hiện thành hành động trong plan.
+`ignore_changes` reduces Terraform's ability to detect and remediate discrepancies on the specified attributes. If the scope is too broad, risky changes can persist long-term without showing up as actions in plans.
 
-Các rủi ro thường gặp:
+Common risks include:
 
-- **Drift không được xử lý:** cấu hình thực tế có thể lệch khỏi chính sách mà nhóm nghĩ Terraform đang bảo đảm.
-- **Mất dấu nguồn thay đổi:** reviewer không biết controller, người vận hành hay một thao tác thủ công đã sửa thuộc tính.
-- **Khó chuyển giao quyền sở hữu:** khi controller bị gỡ, Terraform vẫn không khôi phục giá trị cho tới khi bỏ ignore và xử lý state/plan phù hợp.
-- **Ảnh hưởng bảo mật:** các trường như ingress rule, IAM policy, encryption hoặc public access có thể bị thay đổi mà Terraform không sửa lại.
-- **Khó debug:** state phản ánh giá trị đã refresh nhưng cấu hình có giá trị khác; người đọc có thể nhầm rằng Terraform đang kiểm soát giá trị đó.
+- **Unhandled drift:** actual configuration may diverge from policies the team assumes Terraform enforces.
+- **Loss of change attribution:** reviewers cannot tell whether a controller, an operator, or a manual edit changed the attribute.
+- **Difficult ownership handoff:** when a controller is removed, Terraform still will not restore values until the ignore rule is removed and state/plan are reconciled.
+- **Security impact:** fields such as ingress rules, IAM policies, encryption, or public access can be altered without Terraform fixing them.
+- **Harder debugging:** state reflects refreshed values while configuration shows different values; readers may mistakenly assume Terraform controls those values.
 
-Không ignore thuộc tính chỉ vì plan thường xuyên báo thay đổi hoặc vì muốn plan trông sạch hơn. Hãy xác định nguyên nhân drift, chủ sở hữu hợp lệ và biện pháp kiểm soát trước khi bỏ qua.
+Do not ignore an attribute merely because plans frequently show diffs or because you want cleaner plan output. Identify the cause of drift, the legitimate owner, and the controls in place before ignoring it.
 
-## 12. Khi nào không nên dùng ignore_changes?
+## 12. When Should ignore_changes Not Be Used?
 
-Tránh dùng `ignore_changes` trong các tình huống sau:
+Avoid using `ignore_changes` in the following situations:
 
-- Không xác định được hệ thống nào chịu trách nhiệm thay đổi thuộc tính.
-- Thành phần bên ngoài không có policy hoặc giới hạn để bảo đảm giá trị an toàn.
-- Thuộc tính liên quan trực tiếp đến quyền truy cập, firewall, encryption hoặc public exposure mà không có kiểm soát thay thế.
-- Nhóm vẫn kỳ vọng Terraform phát hiện và sửa drift ở thuộc tính đó.
-- Thay đổi bên ngoài chỉ là thao tác thủ công tạm thời, không phải một mô hình quản lý được phê duyệt.
-- Phạm vi `all` được dùng chỉ để che mọi khác biệt do cấu hình đang không ổn định.
+- You cannot identify which system is responsible for changing the attribute.
+- The external component lacks policies or bounds to ensure safe values.
+- The attribute directly governs access permissions, firewalls, encryption, or public exposure without compensating controls.
+- The team still expects Terraform to detect and fix drift on that attribute.
+- The external change was only a temporary manual edit rather than an approved management model.
+- `all` scope is used merely to hide diffs from an unstable configuration.
 
-Nếu hai hệ thống thật sự cần điều chỉnh cùng một giá trị, hãy thiết kế một nguồn điều phối duy nhất hoặc một cơ chế đồng bộ có quy tắc ưu tiên rõ ràng. `ignore_changes` không phải công cụ giải quyết xung đột ghi đồng thời.
+If two systems genuinely need to adjust the same value, design a single orchestrating source or a synchronization mechanism with clear precedence rules. `ignore_changes` is not a concurrency conflict resolution tool.
 
-## 13. Quy trình đưa ignore_changes vào module
+## 13. Process for Introducing ignore_changes into a Module
 
-Trước khi thêm lifecycle rule, thực hiện quy trình sau:
+Before adding the lifecycle rule, follow this workflow:
 
-1. **Xác định controller:** ghi tên hệ thống bên ngoài, chức năng và phạm vi resource nó quản lý.
-2. **Lập bảng ownership:** liệt kê thuộc tính do Terraform quản lý và thuộc tính do controller quản lý.
-3. **Xác minh schema:** kiểm tra thuộc tính và đường dẫn nested theo đúng phiên bản provider.
-4. **Chọn phạm vi hẹp:** ignore đúng thuộc tính hoặc key cần thiết, tránh dùng `all` nếu không có lý do rõ ràng.
-5. **Kiểm tra lần tạo:** xác nhận giá trị ban đầu trong HCL vẫn được dùng khi resource được tạo.
-6. **Thử thay đổi bên ngoài:** cập nhật thuộc tính trong môi trường lab, chạy plan và xác nhận Terraform không cố ghi đè thuộc tính đó.
-7. **Thử thay đổi thuộc tính khác:** xác nhận Terraform vẫn quản lý các thuộc tính ngoài danh sách ignore.
-8. **Thiết lập quan sát:** xác định cách theo dõi giá trị thực tế, nguồn thay đổi và giới hạn cho controller.
-9. **Ghi tài liệu:** mô tả lý do ignore, chủ sở hữu, người chịu trách nhiệm và điều kiện gỡ bỏ.
+1. **Identify the controller:** record the external system's name, function, and resource scope it manages.
+2. **Create an ownership table:** list attributes managed by Terraform and attributes managed by the controller.
+3. **Verify schema:** check attribute names and nested paths against the exact provider version.
+4. **Select a narrow scope:** ignore only the necessary attribute or key, avoiding `all` without explicit justification.
+5. **Test creation:** confirm initial values in HCL are still applied when the resource is created.
+6. **Test external change:** update the attribute in a lab environment, run plan, and confirm Terraform does not try to overwrite it.
+7. **Test other attributes:** confirm Terraform still manages attributes outside the ignore list.
+8. **Establish observability:** define how actual values, change sources, and controller bounds are monitored.
+9. **Document:** record the reason for ignoring, the owner, the accountable person, and criteria for removal.
 
-Trong review, plan cần được kiểm tra cả những thay đổi bị bỏ qua về mặt ownership. Không chỉ xác nhận rằng plan không còn update; phải xác nhận controller thực sự đang quản lý giá trị đó và có cơ chế giám sát phù hợp.
+During review, plans should be checked for ownership boundaries of ignored changes as well. Do not just confirm that the plan has no pending updates; confirm that the controller actually manages that value and proper monitoring is in place.
 
-## 14. Thay đổi hoặc gỡ bỏ ignore_changes
+## 14. Modifying or Removing ignore_changes
 
-Quyền sở hữu thuộc tính có thể thay đổi theo thời gian. Ví dụ, nhóm ngừng dùng autoscaler và muốn Terraform quản lý lại `desired_capacity`. Khi đó, không nên chỉ xóa lifecycle rule mà không kiểm tra giá trị hiện tại.
+Attribute ownership can change over time. For instance, a team stops using an autoscaler and wants Terraform to manage `desired_capacity` again. When doing so, do not simply delete the lifecycle rule without checking the current value.
 
-Quy trình chuyển quyền sở hữu:
+Ownership transfer procedure:
 
-1. Xác nhận controller bên ngoài đã ngừng ghi thuộc tính.
-2. Đọc giá trị hiện tại từ hệ thống đích và state sau refresh.
-3. Quyết định giá trị mục tiêu mà Terraform sẽ quản lý.
-4. Cập nhật HCL và xóa đúng đường dẫn khỏi `ignore_changes`.
-5. Chạy plan để xem Terraform có đề xuất thay đổi giá trị hay replacement không.
-6. Review và apply theo quy trình môi trường.
-7. Xác minh controller không tiếp tục ghi đè sau khi Terraform tiếp quản.
+1. Confirm the external controller has stopped writing to the attribute.
+2. Read the current value from the target system and refreshed state.
+3. Decide the target value Terraform will manage.
+4. Update HCL and remove the exact path from `ignore_changes`.
+5. Run plan to see whether Terraform proposes a value update or replacement.
+6. Review and apply following the environment's workflow.
+7. Verify the controller does not resume overwriting after Terraform takes over.
 
-Nếu không muốn thay đổi giá trị ngay khi tiếp quản, hãy điều chỉnh cấu hình Terraform cho khớp trạng thái đã được phê duyệt trước khi bỏ ignore. Như vậy lần plan đầu tiên sau chuyển giao không tạo ra thay đổi ngoài ý muốn.
+If you do not want to change the value immediately upon takeover, align Terraform configuration with the approved current state before removing the ignore rule. That way, the first plan after handoff does not introduce unintended changes.
 
-## 15. Lỗi thường gặp và cách xử lý
+## 15. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Terraform vẫn đề xuất sửa thuộc tính | Đường dẫn ignore sai, không đúng schema hoặc đang bỏ qua thuộc tính khác | Kiểm tra tên thuộc tính, key map và nested block theo tài liệu provider. |
-| Plan không còn hiện thay đổi quan trọng | Phạm vi ignore quá rộng | Thu hẹp danh sách và kiểm tra ownership của từng thuộc tính. |
-| Giá trị HCL không xuất hiện trên resource sau lần tạo | Nhầm rằng ignore_changes chỉ bỏ qua từ lần update đầu tiên | Kiểm tra cấu hình create và schema provider; ignore không thay thế giá trị khởi tạo. |
-| Controller và Terraform tiếp tục ghi đè nhau | Cả hai vẫn cùng có quyền quản lý một thuộc tính | Chọn một nguồn có thẩm quyền và phân chia thuộc tính rõ ràng. |
-| State có giá trị khác file HCL | Thuộc tính được refresh từ bên ngoài và bị ignore trong update | Kiểm tra ownership, state và giá trị thực tế qua API. |
-| Xóa resource nhưng nghĩ ignore sẽ giữ lại | ignore_changes không chặn destroy | Dùng cơ chế bảo vệ phù hợp như `prevent_destroy` nếu cần ngăn Terraform destroy. |
-| Gỡ ignore làm plan xuất hiện nhiều thay đổi | Giá trị thực tế đã khác cấu hình trong thời gian dài | Đồng bộ HCL với giá trị mục tiêu đã duyệt trước khi tiếp quản lại. |
+| Terraform still proposes modifying the attribute | Wrong ignore path, schema mismatch, or a different attribute is ignored | Verify attribute names, map keys, and nested blocks in provider documentation. |
+| Plan no longer shows important changes | Ignore scope is too broad | Narrow the list and review ownership of each attribute. |
+| HCL value does not appear after initial creation | Mistakenly assuming ignore_changes only ignores after the first update | Check creation config and provider schema; ignoring does not override initial values. |
+| Controller and Terraform keep overwriting each other | Both still retain management over the same attribute | Choose one authoritative source and partition attributes clearly. |
+| State holds a different value than HCL | Attribute was refreshed externally and ignored during updates | Check ownership, state, and actual value via API. |
+| Deleted resource thinking ignore would keep it | ignore_changes does not block destroy | Use an appropriate protection mechanism such as `prevent_destroy` to block Terraform destroy. |
+| Removing ignore causes many plan diffs | Actual value diverged from configuration over a long period | Align HCL with the approved target value before resuming management. |
 
-## 16. Bài thực hành
+## 16. Lab Exercise
 
-Mục tiêu là mô phỏng tình huống Terraform tạo một tài nguyên và công cụ bên ngoài cập nhật một tag vận hành. Có thể dùng tài khoản AWS lab nếu đã được cấp; không thực hiện trên máy chủ production.
+The objective is to simulate a scenario where Terraform creates a resource and an external tool updates an operational tag. You may use an AWS lab account if provisioned; do not run this on production servers.
 
-Khai báo resource minh họa:
+Illustrative resource declaration:
 
 ```hcl
 variable "ami_id" {
@@ -364,26 +364,26 @@ resource "aws_instance" "lab" {
 }
 ```
 
-Thực hiện các yêu cầu:
+Complete the following steps:
 
-1. Cấp `ami_id` và `subnet_id` từ môi trường lab, chạy `terraform init`, `terraform validate` và `terraform plan`.
-2. Review plan và tạo resource theo quy trình lab.
-3. Dùng AWS Console hoặc API có quyền phù hợp để thêm tag `LastPatchedBy = "patch-agent"` vào instance.
-4. Chạy lại `terraform plan`; xác nhận Terraform không đề xuất xóa tag được ignore.
-5. Thay đổi tag `Environment` ngoài AWS Console; chạy plan và xác nhận Terraform vẫn đề xuất khôi phục tag do Terraform quản lý.
-6. Thử đổi `ignore_changes` từ một key sang toàn bộ `tags`, so sánh phạm vi thay đổi bị bỏ qua.
-7. Xóa rule ignore trong môi trường lab, chạy plan và giải thích tác động khi Terraform tiếp quản tag `LastPatchedBy`.
-8. Dọn tài nguyên sau khi hoàn thành và xác minh không còn instance thử nghiệm.
+1. Provide `ami_id` and `subnet_id` from the lab environment, then run `terraform init`, `terraform validate`, and `terraform plan`.
+2. Review the plan and create the resource following the lab workflow.
+3. Use the AWS Console or an API with appropriate permissions to add the tag `LastPatchedBy = "patch-agent"` to the instance.
+4. Re-run `terraform plan`; verify Terraform does not propose removing the ignored tag.
+5. Modify the `Environment` tag outside Terraform in the AWS Console; run plan and verify Terraform still proposes restoring the Terraform-managed tag.
+6. Try changing `ignore_changes` from a single key to the entire `tags` map and compare the scope of ignored changes.
+7. Remove the ignore rule in the lab environment, run plan, and explain the impact when Terraform takes over the `LastPatchedBy` tag.
+8. Clean up resources after completion and verify no test instances remain.
 
-Nếu không có tài khoản AWS, hãy mô tả quy trình trên bằng một provider/resource lab tương đương và giải thích rõ thuộc tính nào do hệ thống ngoài quản lý. Trọng tâm là hiểu ownership và kết quả plan, không phải tạo hạ tầng thật.
+If you do not have an AWS account, describe the workflow above using an equivalent lab provider/resource and clearly explain which attribute is managed by an external system. The focus is on understanding ownership and plan results rather than provisioning real cloud infrastructure.
 
-## Tự kiểm tra
+## Self-Check
 
-- Vì sao Terraform và một controller bên ngoài có thể ghi đè thay đổi của nhau?
-- `ignore_changes` tác động thế nào ở giai đoạn create, refresh, update và destroy?
-- Vì sao nên ignore một key trong map thay vì toàn bộ map?
-- `ignore_changes = all` cho phép Terraform thực hiện những hành động nào?
-- Thuộc tính bị ignore có còn được refresh và lưu trong state không?
-- Vì sao ignore_changes không phải công cụ phát hiện hoặc sửa drift?
-- Những loại thuộc tính nào cần đặc biệt thận trọng trước khi bỏ qua?
-- Cần thực hiện những bước nào khi chuyển quyền sở hữu thuộc tính từ controller về Terraform?
+- Why can Terraform and an external controller overwrite each other's changes?
+- How does `ignore_changes` behave during create, refresh, update, and destroy phases?
+- Why should you ignore a single map key rather than the entire map?
+- Which actions does `ignore_changes = all` still allow Terraform to perform?
+- Is an ignored attribute still refreshed and stored in state?
+- Why is `ignore_changes` not a tool for detecting or remediating drift?
+- Which categories of attributes require special caution before ignoring?
+- What steps should be taken when transferring attribute ownership from a controller back to Terraform?

@@ -1,70 +1,70 @@
-# Đặt ngưỡng theo dõi và cảnh báo dung lượng
+# Setting Storage Monitoring Thresholds and Alerts
 
-> **Chương:** Lưu trữ
-> **Học phần:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`
-> **Bối cảnh:** Sonatype Nexus Repository lưu trữ và phân phối artifact Maven, npm, Docker trong chuỗi build, release và triển khai. Ngưỡng dung lượng cần phản ánh không chỉ ổ đĩa chứa artifact mà cả database, dữ liệu tạm, log, blob store bên ngoài và tốc độ tăng theo lịch CI/CD.
+> **Chapter:** Storage  
+> **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
+> **Context:** Sonatype Nexus Repository stores and distributes Maven, npm, and Docker artifacts across build, release, and deployment pipelines. Capacity thresholds must reflect not only artifact disks, but also databases, temporary data, logs, external blob stores, and growth rates driven by CI/CD schedules.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Lập bản đồ những vị trí Nexus dùng để lưu trữ và xác định **đơn vị tài nguyên thực sự có thể đầy**.
-2. Phân biệt số liệu **đã sử dụng**, **có thể ghi thêm**, **inode**, **dung lượng logic của blob store**, **quota** và **chi phí lưu trữ**.
-3. Thiết kế ít nhất ba lớp cảnh báo: **ngưỡng tuyệt đối**, **ngưỡng phần trăm** và **dự báo thời gian tới giới hạn**.
-4. Tạo các ví dụ kiểm tra thủ công và cảnh báo bằng hệ thống giám sát như Prometheus/Alertmanager, Kubernetes hoặc nền tảng tương đương.
-5. Xây dựng runbook khi có cảnh báo warning/critical, sử dụng cleanup và compact đúng thứ tự, giữ artifact phục vụ phát hành và rollback.
-6. Kiểm thử cảnh báo, người nhận, quy trình escalation và khả năng phục hồi mà không phải đợi sự cố đầy đĩa thật.
+1. Map every storage location Nexus uses and identify the **actual resource units that can fill up**.
+2. Distinguish **used space**, **writable available space**, **inodes**, **logical blob store size**, **quotas**, and **storage cost**.
+3. Design at least three alerting tiers: **absolute floor**, **percentage threshold**, and **time-to-limit forecast**.
+4. Build manual checks and alert examples using monitoring systems such as Prometheus/Alertmanager, Kubernetes, or equivalents.
+5. Build a warning/critical alert runbook executing cleanup and compaction in the proper order while preserving release and rollback artifacts.
+6. Test alerts, recipients, escalation paths, and recovery without waiting for a real disk-full outage.
 
-> **Nguyên tắc:** Cảnh báo đủ sớm để còn thời gian hành động. Nếu chỉ báo động ở mức 99% đã sử dụng, thao tác dọn dẹp, snapshot, tăng volume hoặc khôi phục dịch vụ có thể không còn đủ thời gian thực hiện.
+> **Principle:** Alert early enough to leave time to act. If alerts only fire at 99% used, there may not be enough time left to run cleanup, take snapshots, expand volumes, or recover the service.
 
-## 2. Vì sao Nexus cần theo dõi dung lượng chủ động?
+## 2. Why Does Nexus Need Proactive Storage Monitoring?
 
-Trong một Nexus Repository đang phục vụ nhiều pipeline, dung lượng có thể tăng từ các nguồn rất khác nhau:
+In a Nexus Repository serving multiple pipelines, storage can grow from very different sources:
 
-- Maven hosted giữ các bản `.jar`, `.pom` và metadata của sản phẩm nội bộ; các bản release cũ có thể còn được giữ để rollback.
-- Maven/npm proxy cache những dependency mà nhiều build tải từ upstream; cache tăng khi các dự án chuyển version hoặc thêm công cụ.
-- Docker hosted/proxy giữ manifests, layers và những image tag; cùng một tag không đồng nghĩa chỉ có một tệp.
-- Database hoặc metadata store có thể tăng theo số component/asset, task, cấu hình và lịch sử vận hành.
-- File log, GC log, heap dump khi JVM gặp lỗi, tệp tải lên chưa hoàn thành, dữ liệu tạm và backup tại chỗ cũng chiếm storage.
-- Snapshot hệ thống tệp hoặc cơ chế retention ở object storage có thể giữ dữ liệu sau khi Nexus đánh dấu xóa.
+- Maven hosted holds `.jar`, `.pom`, and metadata for internal products; older releases may be retained for rollbacks.
+- Maven/npm proxies cache dependencies pulled by builds from upstream; caches expand as projects upgrade versions or add tools.
+- Docker hosted/proxy holds manifests, layers, and image tags; multiple tags do not equal single isolated files.
+- Databases or metadata stores grow with components/assets, tasks, configurations, and operational history.
+- Log files, GC logs, JVM heap dumps on crash, incomplete uploads, temporary data, and local backups also consume storage.
+- Filesystem snapshots or object storage retention policies can retain bytes even after Nexus marks items deleted.
 
-**Hậu quả khi storage đầy** có thể gồm thất bại upload/publish, lỗi đọc/ghi metadata, task cleanup không chạy được, dịch vụ chậm hoặc không khởi động. Tài liệu yêu cầu hệ thống của Sonatype nêu rằng Nexus phải có **ít nhất 4 GB dung lượng đĩa khả dụng**; khi còn dưới mức này, database có thể chuyển sang chế độ chỉ đọc. Ngưỡng 4 GB là **mức sàn cần kiểm tra theo phiên bản**, không phải ngưỡng vận hành an toàn cho một instance có hàng trăm gigabyte hoặc terabyte artifact.
+**Consequences of full storage** include failed uploads/publishes, metadata read/write failures, stalled cleanup tasks, degraded performance, or startup failure. Sonatype's system requirements state that Nexus must have **at least 4 GB of available disk space**; below that level, the database may switch to read-only mode. The 4 GB floor is a **version-dependent minimum to verify**, not a safe operating threshold for an instance holding hundreds of gigabytes or terabytes of artifacts.
 
-### Ví dụ tác động đến CI/CD
+### Example CI/CD Impact
 
-Giả sử nhóm phát triển đã được cấp quyền push image tới `docker-hosted`. Build và kiểm thử đều thành công, nhưng lúc `docker push` Nexus hết dung lượng blob store. CI báo lỗi upload; quá trình release bị dừng và pipeline khác có thể gặp lỗi tương tự. Nếu alert warning đã xuất hiện từ trước vài ngày, đội vận hành có thể mở rộng storage hoặc xử lý retention đúng chính sách trong cửa sổ bảo trì.
+Suppose a dev team has permission to push images to `docker-hosted`. Builds and tests succeed, yet during `docker push` Nexus runs out of blob store space. CI fails the upload; releases stall and other pipelines begin failing similarly. Had a warning alert fired days earlier, operations could have expanded storage or enforced retention cleanly inside a maintenance window.
 
-## 3. Phải biết nơi nào có thể đầy
+## 3. Know Exactly What Can Fill Up
 
-Một ngưỡng trên `/` (root filesystem) của VM có thể hoàn toàn bỏ sót việc `/srv/nexus-blobs` được mount trên volume riêng. Trên Kubernetes, node còn nhiều dung lượng không có nghĩa PVC của Nexus còn trống. Với blob store dùng object storage, dung lượng logic, quota, số object hoặc ngân sách chi phí có thể nằm ngoài filesystem của pod.
+A threshold on `/` (the root filesystem) of a VM can completely miss `/srv/nexus-blobs` mounted on a separate volume. On Kubernetes, free space on a node does not mean the Nexus PVC has space left. For object storage blob stores, logical capacity, quotas, object counts, or budget caps live outside the pod filesystem altogether.
 
-| Lớp lưu trữ | Ví dụ vị trí | Chỉ số cần giám sát | Rủi ro khi bỏ qua |
+| Storage Layer | Example Location | Metrics to Monitor | Risk If Ignored |
 | --- | --- | --- | --- |
-| **Data directory** | `$NEXUS_DATA`, `/nexus-data` | Available bytes, used %, inode, tốc độ tăng, I/O | Database/metadata/log không ghi được |
-| **File blob store** | `/nexus-data/blobs` hoặc volume riêng | Available bytes trên filesystem thực, inode, dung lượng blob được Nexus báo, trạng thái blob store | Build không publish/download được artifact |
-| **Embedded database** | Dữ liệu cục bộ trong data directory tùy phiên bản | Disk free, write latency, DB errors, file growth | Mất khả năng ghi metadata, read-only |
-| **Database ngoài** | PostgreSQL tự quản lý hoặc dịch vụ managed | Free storage/quota, tăng trưởng DB/WAL, IOPS, connection health | Nexus không thể cập nhật metadata |
-| **Object blob store ngoài** | Bucket hoặc dịch vụ object storage được edition hỗ trợ | Dung lượng/bytes, object count, quota/cost, request errors, lifecycle status | Chi phí vượt hạn mức hoặc lỗi object API |
-| **Log/tmp/heap dump** | `$NEXUS_DATA/log`, thư mục tạm JVM | Free bytes, log growth, dump size, inode | Log/dump làm đầy filesystem chia sẻ |
-| **Filesystem chứa backup/snapshot** | Volume hoặc bucket backup riêng | Backup capacity, retention, snapshot age, thành công/thất bại | Không giữ đủ bản sao hoặc ảnh hưởng dữ liệu đang chạy |
-| **Container/host/Kubernetes** | Docker volume, PVC/PV, node ephemeral storage | PVC usable bytes, volume expansion, node ephemeral storage | Pod bị evict, OOM/I/O errors hoặc mount read-only |
+| **Data directory** | `$NEXUS_DATA`, `/nexus-data` | Available bytes, used %, inodes, growth rate, I/O | Database/metadata/logs cannot write |
+| **File blob store** | `/nexus-data/blobs` or separate volume | Real filesystem available bytes, inodes, Nexus-reported blob size, store status | Builds cannot publish/download artifacts |
+| **Embedded database** | Local data inside data dir depending on version | Free disk, write latency, DB errors, file growth | Metadata writes fail, read-only mode |
+| **External database** | Self-managed or managed PostgreSQL | Free storage/quota, DB/WAL growth, IOPS, connection health | Nexus cannot update metadata |
+| **External object blob store** | Supported bucket or object storage service | Bytes used, object count, quota/cost, request errors, lifecycle state | Budget overruns or object API errors |
+| **Logs/tmp/heap dumps** | `$NEXUS_DATA/log`, JVM temp dir | Free bytes, log growth, dump size, inodes | Logs/dumps fill shared filesystem |
+| **Backup/snapshot filesystem** | Dedicated backup volume or bucket | Backup capacity, retention, snapshot age, job success/failure | Insufficient copies or impact on live data |
+| **Container/host/Kubernetes** | Docker volume, PVC/PV, node ephemeral storage | PVC usable bytes, volume expansion, node ephemeral storage | Pod eviction, OOM/I/O errors, or read-only mounts |
 
-### 3.1. Phân biệt repository và blob store
+### 3.1. Distinguish Repository from Blob Store
 
-Một **repository** là nơi client Maven/npm/Docker tải hoặc publish theo endpoint logic; **blob store** giữ dữ liệu nhị phân và các file liên quan phía storage. Nhiều repository có thể cùng sử dụng **một blob store**, và nhiều blob store có thể cùng nằm trên **một filesystem**.
+A **repository** is the logical endpoint where Maven/npm/Docker clients publish or download; a **blob store** holds the binary data and related files at the storage layer. Multiple repositories can share **one blob store**, and multiple blob stores can reside on **one filesystem**.
 
-Do đó:
+Therefore:
 
-- Không cộng `Available Space` của hai blob store cùng dùng một ổ đĩa để suy ra tổng dung lượng còn lại.
-- Không chỉ tạo một alert theo tên repository; phải biết **backend dùng chung** của hosted/proxy và nơi có khả năng hết dung lượng.
-- Group repository là endpoint kết hợp các member cùng format; nó không tự mang ý nghĩa có thêm một bản sao vật lý của mọi artifact.
-- File blob store và object blob store có metric/chi phí khác nhau; không mặc định `df` của pod cho biết dung lượng còn lại của bucket.
+- Never sum `Available Space` across two blob stores sharing a single disk to estimate total remaining capacity.
+- Never alert only by repository name; know the **shared backend** behind hosted/proxy repos and where exhaustion can happen.
+- A group repository is an endpoint combining same-format members; it does not imply an extra physical copy of every artifact.
+- File blob stores and object blob stores use different metrics/costs; never assume pod `df` shows remaining bucket capacity.
 
-### 3.2. Xác nhận đường dẫn và quyền
+### 3.2. Verify Paths and Permissions
 
-Trước khi đặt alert, xác định chính xác data directory của tiến trình và các đường dẫn blob store được cấu hình trong Nexus. Tham khảo **Settings → Repositories → Blob Stores** ở giao diện Classic, hoặc đường dẫn tương đương của phiên bản hiện tại. Ghi rõ blob store nào thuộc filesystem/PVC nào, database nằm ở đâu, và có backend ngoài hay không.
+Before setting alerts, confirm the process's exact data directory and configured blob store paths in Nexus. Check **Settings → Repositories → Blob Stores** in the Classic UI, or the equivalent path in your running version. Document which blob store maps to which filesystem/PVC, where the database lives, and whether external backends exist.
 
-Sơ đồ kiểm kê mẫu:
+Sample inventory diagram:
 
 ```mermaid
 flowchart TB
@@ -73,31 +73,31 @@ flowchart TB
     NX --> PROXY["Proxy repositories"]
     HOST --> STORE_A["Blob store A: PVC /nexus-data"]
     PROXY --> STORE_A
-    NX --> DB["Metadata/database: volume hoặc DB ngoài"]
-    NX --> LOG["Log, tmp, heap dump"]
-    NX --> STORE_B["Blob store B: object storage tùy edition"]
-    MON["Metrics, log, quota, alerts"] --> STORE_A
+    NX --> DB["Metadata/database: volume or external DB"]
+    NX --> LOG["Logs, tmp, heap dumps"]
+    NX --> STORE_B["Blob store B: object storage per edition"]
+    MON["Metrics, logs, quotas, alerts"] --> STORE_A
     MON --> DB
     MON --> LOG
     MON --> STORE_B
 ```
 
-Đây là ví dụ mô hình, không khẳng định mọi triển khai Nexus có object storage hay database ngoài.
+This is an example model, not a claim that every Nexus deployment uses object storage or an external database.
 
-## 4. Chọn đúng chỉ số và đơn vị
+## 4. Choosing the Right Metrics and Units
 
-### 4.1. Dung lượng trống hữu dụng
+### 4.1. Usable Free Capacity
 
-Với filesystem, bộ chỉ số thường dùng gồm:
+For filesystems, common metrics include:
 
-- **Total / size (GiB hoặc bytes):** tổng dung lượng filesystem.
-- **Available (GiB hoặc bytes):** dung lượng tiến trình không đặc quyền còn có thể sử dụng, có thể thấp hơn `free` vì reserved blocks hoặc quota.
-- **Used percentage (%):** phần trăm đã sử dụng được hệ thống giám sát tính nhất quán theo filesystem; nên ghi rõ cách tính.
-- **Inodes free (%):** số lượng file có thể tạo thêm; có thể hết inode trước khi hết bytes.
-- **Growth rate (GiB/ngày):** mức thay đổi dung lượng hữu dụng hoặc mức sử dụng qua thời gian.
-- **Days to safety limit (ngày):** số ngày dự đoán tới ngưỡng cần hành động, có tính tới vùng dự phòng.
+- **Total / size (GiB or bytes):** total filesystem capacity.
+- **Available (GiB or bytes):** capacity still writable by unprivileged processes—may be lower than `free` due to reserved blocks or quotas.
+- **Used percentage (%):** percentage consumed, calculated consistently by your monitoring system; document the formula.
+- **Inodes free (%):** number of new files that can still be created; inodes can exhaust before bytes.
+- **Growth rate (GiB/day):** rate of change in usable/used space over time.
+- **Days to safety limit (days):** projected days until hitting the action threshold including safety reserve.
 
-Một công thức phù hợp khi lấy dữ liệu từ exporter filesystem:
+An appropriate formula using filesystem exporter metrics:
 
 \[
 \text{AvailablePct}=100\times\frac{\text{AvailableBytes}}{\text{SizeBytes}}
@@ -107,194 +107,194 @@ Một công thức phù hợp khi lấy dữ liệu từ exporter filesystem:
 \text{UsedOrUnavailablePct}=100-\text{AvailablePct}
 \]
 
-Chỉ số thứ hai **bao gồm phần không khả dụng cho tiến trình**, có thể khác `Used%` hiển thị trong một số công cụ. Nên ưu tiên alert theo **available bytes** khi lo Nexus hết khả năng ghi, bởi đây là tài nguyên thực tế mà tiến trình cần.
+The second metric **includes space unavailable to unprivileged processes**, which may differ from `Used%` in some tools. Prefer alerting on **available bytes** when concerned about Nexus losing write capability, since that is the actual resource the process needs.
 
-**Đơn vị:** 1 GiB = \(2^{30}\) bytes; 1 GB = \(10^9\) bytes. Sonatype có trường soft quota nhập đơn vị MB; phải kiểm tra đơn vị hiển thị khi quy đổi để tránh đặt sai ngưỡng.
+**Units:** 1 GiB = \(2^{30}\) bytes; 1 GB = \(10^9\) bytes. Sonatype's soft quota input uses MB; check displayed units when converting to avoid misconfigured thresholds.
 
-### 4.2. Inode và số lượng object
+### 4.2. Inodes and Object Counts
 
-File blob store có thể chứa rất nhiều file nhỏ, metadata và cấu trúc thư mục. Nếu filesystem hết inode, upload vẫn có thể lỗi dù hiển thị còn hàng chục gigabyte. Vì vậy cần cảnh báo `inodes_free / inodes_total` nếu backend/OS hỗ trợ.
+File blob stores can hold huge numbers of small files, metadata, and directory entries. If the filesystem runs out of inodes, uploads can fail even when tens of gigabytes appear free. Alert on `inodes_free / inodes_total` wherever the backend/OS exposes it.
 
-Đối với S3/object storage, không có phép ánh xạ trực tiếp sang inode hay `df -h`. Cần đo số object, số bytes, tỷ lệ lỗi, chi phí, quota/cấp dịch vụ và kiểm tra trạng thái backend từ provider và Nexus.
+For S3/object storage, there is no direct equivalent to inodes or `df -h`. Track object counts, bytes, error rates, costs, service quotas, and backend health from both the provider and Nexus.
 
-### 4.3. Soft quota của Nexus khác giới hạn vật lý
+### 4.3. Nexus Soft Quotas Differ from Physical Limits
 
-**Soft quota** trong cấu hình blob store có thể được đặt theo:
+**Soft quota** in blob store settings can be configured as:
 
-- **Space Used:** cảnh báo khi số bytes đã dùng vượt ngưỡng đã đặt.
-- **Space Remaining:** cảnh báo khi dung lượng còn lại giảm xuống dưới ngưỡng.
+- **Space Used:** warns when used bytes exceed the threshold.
+- **Space Remaining:** warns when remaining space falls below the threshold.
 
-Theo tài liệu Sonatype, vi phạm soft quota được ghi thành cảnh báo trong log, hiển thị trong trạng thái Blob Stores và có thể lấy qua API được hỗ trợ. **Soft quota không chặn thao tác đọc/ghi.** Vì thế phải bổ sung cảnh báo từ host/PVC/provider và quy trình tiếp nhận cảnh báo thay vì coi soft quota là cơ chế hard limit.
+Per Sonatype documentation, soft quota violations are logged as warnings, shown in Blob Stores status, and exposed via supported APIs. **Soft quota does not block reads or writes.** Therefore, pair it with host/PVC/provider alerts and an incident intake workflow rather than treating soft quota as a hard cap.
 
-Ngoài ra, trạng thái/usage trên giao diện blob store không nhất thiết cập nhật theo thời gian thực: dữ liệu hiển thị có thể mang tính xấp xỉ hoặc được cập nhật theo cơ chế của phiên bản. Với tình huống mất kết nối sau startup, chỉ nhìn một biểu tượng trạng thái xanh có thể không đủ; cần quan sát lỗi thực tế và metric backend.
+Also, UI status/usage values do not necessarily update in real time: displayed metrics can be approximate or updated on version-specific schedules. If connectivity drops after startup, a green UI icon alone is insufficient; monitor real errors and backend metrics.
 
-## 5. Thiết kế ngưỡng warning, critical và ngưỡng tuyệt đối
+## 5. Designing Warning, Critical, and Absolute Thresholds
 
-Không có một tỷ lệ an toàn chung cho mọi Nexus. Volume 100 GiB và volume 100 TiB không nên có chung một cách phản ứng chỉ dựa trên `80%`; tốc độ tăng theo ngày và thời gian mở rộng storage có thể khác rất lớn.
+No single percentage fits every Nexus instance. A 100 GiB volume and a 100 TiB volume should not share the same response solely at `80%`; daily growth and storage provisioning lead times can differ dramatically.
 
-Bảng sau là **đề xuất khởi đầu cho môi trường học tập hoặc hệ thống mới chưa có dữ liệu baseline**; phải hiệu chỉnh sau khi theo dõi workload và xác nhận tài liệu phiên bản:
+The table below gives a **starting baseline for learning environments or new systems without historical baselines**; tune after observing workloads and checking version docs:
 
-| Điều kiện giám sát | Warning / cần xử lý có kế hoạch | Critical / cần phản ứng ưu tiên | Ghi chú |
+| Monitored Condition | Warning / Planned Action | Critical / Priority Response | Notes |
 | --- | --- | --- | --- |
-| Filesystem/PVC **dung lượng còn có thể ghi** | ≤ **20%** | ≤ **10%** | Đồng thời xét **GiB tuyệt đối**, không chỉ % |
-| Filesystem/PVC **inode còn lại** | ≤ **15%** | ≤ **5%** | Áp dụng nơi có inode metric |
-| Dự báo thời gian tới **ngưỡng dự phòng** | ≤ **14 ngày** | ≤ **7 ngày** | Cần dữ liệu tăng trưởng đủ tin cậy |
-| Dung lượng trống tuyệt đối | Dưới **mức dự phòng vận hành** do đội đặt | Dưới mức tối thiểu được version hỗ trợ hoặc ngưỡng còn đủ cho tác vụ khẩn cấp | Tài liệu Sonatype nêu sàn 4 GB; không chọn 4 GB làm ngưỡng warning duy nhất |
-| Blob store soft quota | Tiệm cận/vi phạm quota đã phê duyệt | Tiếp tục tăng nhanh, hoặc backend không thể ghi | Soft quota bản thân chỉ cảnh báo |
-| Disk/volume hoặc backend **không truy cập được** | Cảnh báo ngay khi lặp lại có xác nhận | Không thể ghi/upload hoặc DB bị read-only | Alert lỗi khả dụng cần độc lập với alert % |
-| Tốc độ tăng bất thường | Tăng vượt baseline tại giờ/ngày phát hành | Có thể vượt ngưỡng trước khi đội vận hành can thiệp | Bắt event build lại hàng loạt/Docker image burst |
+| Filesystem/PVC **writable space left** | ≤ **20%** | ≤ **10%** | Also evaluate **absolute GiB**, not % alone |
+| Filesystem/PVC **free inodes** | ≤ **15%** | ≤ **5%** | Apply where inode metrics exist |
+| Forecast time to **safety reserve** | ≤ **14 days** | ≤ **7 days** | Requires reliable growth data |
+| Absolute free space | Below **operational reserve** set by team | Below version-supported floor or emergency task buffer | Sonatype notes a 4 GB floor; do not use 4 GB as your sole warning |
+| Blob store soft quota | Approaching/breaching approved quota | Growing rapidly, or backend write failures | Soft quota itself only warns |
+| Disk/volume or backend **unreachable** | Alert immediately on confirmed repeat | Writes/uploads failing or DB read-only | Availability alerts must be independent of % alerts |
+| Abnormal growth rate | Exceeds baseline during release windows | Will breach threshold before ops intervention | Catches bulk rebuilds / Docker image bursts |
 
-### 5.1. Dùng kết hợp hai ngưỡng: % và GiB
+### 5.1. Combining Two Thresholds: % and GiB
 
-Ví dụ:
+Examples:
 
-- Volume nhỏ còn 8 GiB nhưng tỷ lệ free 12%: vẫn phải cảnh báo khẩn nếu phần dự phòng cần 15 GiB.
-- Volume lớn còn 500 GiB với free 8%: phần trăm đã critical nhưng 500 GiB có thể còn đủ nhiều ngày; vẫn điều tra để xác định tốc độ tăng và giới hạn mở rộng.
-- File metadata/DB nằm trên ổ riêng còn 6 GiB: nguy hiểm hơn con số free của blob volume dù repository UI vẫn mở bình thường.
+- A small volume has 8 GiB left at 12% free: must still alert urgently if the required reserve is 15 GiB.
+- A large volume has 500 GiB left at 8% free: percentage is critical, yet 500 GiB may last many days; investigate growth rate and expansion limits.
+- Metadata/DB files on a separate disk have 6 GiB free: far riskier than the blob volume's free space even if the repository UI still opens normally.
 
-Nên có cảnh báo **mức phần trăm**, **mức tuyệt đối dự phòng** và **sự kiện không thể ghi** cho từng tài nguyên quan trọng. Đối với database cục bộ, luôn kiểm tra sàn dung lượng tối thiểu mà Sonatype yêu cầu cho phiên bản đang dùng.
+Set **percentage**, **absolute reserve**, and **write-failure** alerts for each critical resource. For local databases, always verify the minimum disk floor required by Sonatype for your running version.
 
-### 5.2. Tính tới thời gian xử lý thật
+### 5.2. Accounting for Real Action Lead Time
 
-Ngưỡng warning phải đến trước tổng thời gian:
-
-\[
-T_{\text{hành động}}=T_{\text{phát hiện}}+T_{\text{phân tích}}+T_{\text{phê duyệt}}+T_{\text{mở rộng/dọn}}+T_{\text{dự phòng}}
-\]
-
-Ví dụ môi trường production cần 2 ngày phê duyệt mở rộng storage, 1 ngày triển khai và 2 ngày dự phòng khi gặp sự cố. Một ngưỡng dự báo warning trước 3 ngày là **quá muộn**; mục tiêu 14 ngày sẽ hợp lý hơn để khởi động quy trình trước.
-
-### 5.3. Tránh cảnh báo liên tục
-
-Không alert từng giây khi biểu đồ dao động quanh 20%:
-
-- Dùng điều kiện duy trì trong **10–15 phút** với warning thông thường.
-- Dùng thời gian ngắn hơn cho critical nếu tính năng/độ tin cậy của backend yêu cầu.
-- Dùng hysteresis trong chính sách: sau khi warning free ≤20%, chỉ xác nhận khôi phục khi free phục hồi ổn định, ví dụ >23%.
-- Dedupe khi cùng một filesystem vừa vi phạm ngưỡng warning vừa critical: gửi severity cao nhất; nhóm cùng resource để không spam.
-- Nếu metric ngừng cập nhật, cần alert **no data/exporter down** riêng; không mặc định “không có metric = storage ổn”.
-
-## 6. Dự báo dung lượng thay vì chỉ nhìn phần trăm
-
-### 6.1. Công thức thời gian còn lại
-
-Cho:
-
-- \(C\): tổng dung lượng có thể dùng của volume.
-- \(U\): mức đang sử dụng.
-- \(F=C-U\): dung lượng còn có thể ghi, nếu hệ thống có reserved blocks/quota thì lấy số đo `AvailableBytes` thực tế làm \(F\).
-- \(R\): lượng dự phòng phải giữ theo chính sách.
-- \(G\): tốc độ tăng dung lượng dùng mỗi ngày (GiB/ngày), tính trên dữ liệu đã lọc nhiễu.
-
-Nếu \(G>0\):
+A warning must fire ahead of total lead time:
 
 \[
-T_{\text{tới dự phòng}}=\frac{\max(F-R,0)}{G}
+T_{\text{action}}=T_{\text{detect}}+T_{\text{analyze}}+T_{\text{approve}}+T_{\text{expand/clean}}+T_{\text{buffer}}
 \]
 
-Nếu \(G\le0\), **không dùng công thức chia** và không kết luận “không bao giờ đầy”; cần quan sát nhu cầu tăng đột biến theo lịch release và giới hạn quota khác.
+For instance, if production needs 2 days for storage expansion approval, 1 day to provision, and 2 days of incident buffer, a 3-day forecast warning is **too late**; targeting 14 days gives ample runway to kick off the process.
 
-### 6.2. Ví dụ tính toán
+### 5.3. Preventing Alert Flap
 
-Giả sử blob filesystem có dung lượng có thể dùng 1.000 GiB. Đầu tuần đã dùng 600 GiB; sau 7 ngày là 660 GiB. Hiện còn 340 GiB. Đội vận hành muốn luôn giữ dự phòng 150 GiB.
+Do not alert every second as usage oscillates around 20%:
 
-Tốc độ tăng trung bình:
+- Use a sustained condition of **10–15 minutes** for normal warnings.
+- Use shorter windows for critical alerts where backend reliability demands it.
+- Use hysteresis in policy: after warning at free ≤20%, only clear once free stabilizes, e.g., >23%.
+- Deduplicate/inhibit when one filesystem breaches both warning and critical: route the highest severity and group by resource to avoid spam.
+- If metrics stop updating, trigger a separate **no data/exporter down** alert; never assume "no metric = storage is fine."
+
+## 6. Capacity Forecasting Instead of Watching Percentages Alone
+
+### 6.1. Time-Remaining Formula
+
+Let:
+
+- \(C\): total usable volume capacity.
+- \(U\): current usage.
+- \(F=C-U\): remaining writable capacity; if reserved blocks or quotas apply, use measured `AvailableBytes` directly as \(F\).
+- \(R\): policy-mandated safety reserve.
+- \(G\): daily usage growth rate (GiB/day), computed over noise-filtered data.
+
+If \(G>0\):
 
 \[
-G=(660-600)/7\approx8{,}57\;\text{GiB/ngày}
+T_{\text{to reserve}}=\frac{\max(F-R,0)}{G}
 \]
 
-Thời gian tới mức dự phòng:
+If \(G\le0\), **do not divide** and do not conclude "it will never fill"; watch for release-driven bursts and other quota limits.
+
+### 6.2. Calculation Example
+
+Suppose a blob filesystem has 1,000 GiB usable capacity. At the start of the week, 600 GiB was used; 7 days later, 660 GiB is used, leaving 340 GiB. Operations requires keeping a 150 GiB reserve.
+
+Average growth rate:
 
 \[
-T=(340-150)/8{,}57\approx22{,}2\;\text{ngày}
+G=(660-600)/7\approx8.57\;\text{GiB/day}
 \]
 
-Ở mức tăng này, chưa vi phạm ngưỡng dự báo warning **14 ngày**. Nhưng nếu tuần release kế tiếp tăng tới **30 GiB/ngày**:
+Time until hitting the reserve:
 
 \[
-T=(340-150)/30\approx6{,}3\;\text{ngày}
+T=(340-150)/8.57\approx22.2\;\text{days}
 \]
 
-Dù dung lượng hiện mới dùng 66%, quy tắc **critical khi dự báo ≤7 ngày** đã có ý nghĩa. Chỉ dựa trên quy tắc “used ≥90%” sẽ phát hiện muộn.
+At this rate, the **14-day** warning forecast has not tripped. Yet if the next release week jumps to **30 GiB/day**:
 
-### 6.3. Chọn khoảng đo đúng với workload
+\[
+T=(340-150)/30\approx6.3\;\text{days}
+\]
 
-- **Cửa sổ 24 giờ:** nhạy với burst, hữu ích nhận diện release lớn nhưng dễ báo nhầm do cleanup hoặc backup.
-- **Cửa sổ 7 ngày:** phản ánh nhịp công việc trong tuần và nhiều job CI định kỳ.
-- **Cửa sổ 30 ngày:** quan sát xu hướng dài hạn, hỗ trợ mua thêm storage/quy hoạch ngân sách.
+Even at only 66% used, a **critical alert at ≤7 days forecast** proves its worth. Relying solely on "used ≥90%" would detect the risk too late.
 
-Nên hiển thị ít nhất hai cửa sổ, kèm những mốc deploy hoặc cleanup lớn để giải thích đồ thị. Nếu cleanup vừa chạy làm usage giảm mạnh, phép ngoại suy tuyến tính thuần túy có thể dự báo quá lạc quan; khi đó kiểm tra tốc độ nạp artifact trước cleanup và lịch phát hành tương lai.
+### 6.3. Choosing Windows Matching Your Workload
 
-### 6.4. Cần chú ý đến bản sao và snapshot
+- **24-hour window:** sensitive to bursts; great for catching major releases, but prone to false triggers from cleanups or backups.
+- **7-day window:** captures weekly cadences and periodic CI jobs.
+- **30-day window:** shows long-term trends for procurement and budget planning.
 
-Nếu storage hỗ trợ snapshot/backup cùng volume hoặc object versioning, dùng được bao nhiêu dung lượng còn tùy vùng dành cho snapshot và chính sách của provider. Việc xóa một artifact khỏi UI Nexus chưa chắc làm bytes trên backend giảm ngay. Đồ thị dự báo nên bám **số available của nơi thực sự có thể đầy**, đồng thời theo dõi số blob đã soft-delete, chi phí backup và cơ chế thu hồi phù hợp.
+Display at least two windows alongside major deploy or cleanup markers to interpret graphs accurately. If a recent cleanup dropped usage sharply, naive linear extrapolation can look overly optimistic; inspect pre-cleanup ingestion rates and upcoming release calendars.
 
-## 7. Quan sát trên Linux/VM
+### 6.4. Accounting for Replicas and Snapshots
 
-### 7.1. Kiểm tra nhanh đường dẫn và dung lượng
+If storage enables snapshots/backups on the same volume or object versioning, actual usable space depends on snapshot overhead and provider policies. Removing an artifact from the Nexus UI may not immediately lower backend bytes. Forecast charts should track **available space on the layer that can actually fill**, while separately tracking soft-deleted blobs, backup footprints, and reclamation tasks.
 
-Các câu lệnh dưới đây chỉ đọc, với ví dụ volume Nexus tại `/srv/nexus-data`. Thay đường dẫn theo cài đặt thực tế.
+## 7. Observing on Linux/VMs
+
+### 7.1. Quick Path and Capacity Checks
+
+These read-only commands assume a Nexus volume at `/srv/nexus-data`. Substitute your actual paths.
 
 ```bash
-# Kiểm tra mount point, tổng và dung lượng có thể dùng.
+# Check mount point, total, and available capacity.
 df -h /srv/nexus-data
 
-# Kiểm tra inode trên cùng filesystem.
+# Check inodes on the same filesystem.
 df -i /srv/nexus-data
 
-# Xác nhận filesystem thực tế của đường dẫn.
+# Confirm the actual filesystem backing the path.
 findmnt -T /srv/nexus-data
 
-# Kiểm tra trạng thái dữ liệu/log: chỉ đọc, không xóa.
+# Read-only inspection of data/log paths; do not delete.
 ls -ld /srv/nexus-data /srv/nexus-data/log
 ```
 
-Nếu hệ thống là Docker, lấy đường dẫn volume thực từ `docker inspect` trước khi dùng `df` trên host. Nếu dữ liệu có file blob store ngoài data dir, phải đo **từng mount thực tế**.
+For Docker setups, inspect the real volume path via `docker inspect` before running `df` on the host. If file blob stores reside outside the data directory, measure **every real mount**.
 
-Lệnh `du -sh` có thể giúp ước lượng dung lượng thư mục nhưng có thể tạo I/O lớn trên blob store chứa hàng triệu file; không dùng vòng quét đệ quy liên tục làm metric production. Thông thường, metric filesystem lấy từ OS/exporter hiệu quả hơn.
+`du -sh` helps estimate folder sizes, yet scanning millions of files creates heavy I/O; never run recursive `du` loops continuously for production metrics. OS/exporter filesystem metrics are normally much more efficient.
 
-### 7.2. Kiểm tra từ Nexus
+### 7.2. Checking from Inside Nexus
 
-Ở phần quản trị Blob Stores:
+In Blob Stores administration:
 
-1. Ghi tên từng blob store và repository nào dùng nó.
-2. Ghi **type**, **path**, **used size**, **available space** và **soft quota** nếu UI/phiên bản hiển thị.
-3. Xác nhận các blob store cùng thiết bị hay khác thiết bị, có nhóm blob store hoặc cloud backend.
-4. Quan sát log warning soft quota và lỗi I/O bên cạnh metric OS.
-5. Ghi timestamp của số liệu; không mặc định UI phản ánh ngay mọi lỗi runtime.
+1. Record every blob store name and which repositories use it.
+2. Record **type**, **path**, **used size**, **available space**, and **soft quota** if shown by your UI/version.
+3. Confirm whether blob stores share a device or sit on separate devices, blob store groups, or cloud backends.
+4. Watch soft quota warnings and I/O errors in logs alongside OS metrics.
+5. Record timestamps; do not assume the UI reflects every runtime fault instantaneously.
 
-Nexus có thể phát hành metric/API khác nhau theo phiên bản và edition; kiểm tra tài liệu hiện hành trước khi viết exporter tự động, tránh hardcode endpoint không tồn tại.
+Nexus may expose different metrics/APIs across versions and editions; check current documentation before writing custom exporters so you don't hardcode nonexistent endpoints.
 
-## 8. Theo dõi trong Docker và Kubernetes
+## 8. Monitoring in Docker and Kubernetes
 
-### 8.1. Docker named volume hoặc bind mount
+### 8.1. Docker Named Volumes or Bind Mounts
 
-Nếu Docker container được khởi chạy với `--mount source=nexus-data,target=/nexus-data`, dữ liệu nằm trên Docker volume của host. Để quan sát nguồn:
+If the container runs with `--mount source=nexus-data,target=/nexus-data`, data lives in a host Docker volume. To inspect the source:
 
 ```bash
-# Đọc mount thật của container, không dump toàn bộ env/secret.
+# Read actual container mounts without dumping env vars/secrets.
 docker inspect nexus \
   --format '{{range .Mounts}}{{println .Source " -> " .Destination}}{{end}}'
 
-# Đọc dung lượng và inode bên trong container nếu image có tiện ích df.
+# Read capacity and inodes inside the container if df is available in the image.
 docker exec nexus sh -c 'df -h /nexus-data; df -i /nexus-data'
 ```
 
-Cũng cần theo dõi filesystem của host chứa Docker volume. Một volume có thể nằm trên thiết bị riêng; kiểm tra metadata của volume và mountpoint. Đừng suy ra overlay filesystem của container chính là nơi blob data được lưu.
+Also monitor the host filesystem storing Docker volumes. A volume can sit on a dedicated device; inspect volume metadata and mountpoints. Do not assume the container overlay filesystem is where blob data lives.
 
-### 8.2. Kubernetes PVC
+### 8.2. Kubernetes PVCs
 
-Khi Nexus chạy trong pod, có thể đo qua kubelet metrics (nếu CSI driver/kubelet/exporter hỗ trợ):
+When Nexus runs in a Pod, kubelet metrics (if supported by your CSI driver/kubelet/exporter) expose:
 
-- `kubelet_volume_stats_capacity_bytes`: tổng dung lượng PVC.
-- `kubelet_volume_stats_available_bytes`: dung lượng còn có thể ghi.
-- `kubelet_volume_stats_used_bytes`: số bytes đã sử dụng.
-- `kubelet_volume_stats_inodes_free` / `kubelet_volume_stats_inodes`: inode nếu backend cung cấp.
+- `kubelet_volume_stats_capacity_bytes`: total PVC capacity.
+- `kubelet_volume_stats_available_bytes`: writable space remaining.
+- `kubelet_volume_stats_used_bytes`: bytes used.
+- `kubelet_volume_stats_inodes_free` / `kubelet_volume_stats_inodes`: inodes if provided by backend.
 
-Các metric trên không phải lúc nào cũng có: một số CSI driver hoặc object storage plugin không công bố, hoặc cấu hình scrape kubelet chưa bật. Khi thiếu, dùng exporter backend, metric của cloud provider hoặc giải pháp tương đương. Cần theo dõi thêm `PersistentVolumeClaim` status, node ephemeral storage và events như `FailedMount` hay `Evicted`.
+These metrics are not always present: some CSI drivers or object storage plugins omit them, or kubelet scraping may be disabled. Where missing, use backend exporters, cloud provider metrics, or equivalents. Also track `PersistentVolumeClaim` status, node ephemeral storage, and events like `FailedMount` or `Evicted`.
 
-Lệnh quan sát cơ bản:
+Basic inspection commands:
 
 ```bash
 kubectl -n artifacts get pvc
@@ -302,13 +302,13 @@ kubectl -n artifacts describe pod nexus-0
 kubectl -n artifacts logs nexus-0 --tail=100
 ```
 
-`artifacts` và `nexus-0` là placeholder. PVC `Bound` không bảo đảm còn đủ dung lượng; node khỏe không chứng minh blob bucket còn trong quota.
+`artifacts` and `nexus-0` are placeholders. A `Bound` PVC does not guarantee free space; a healthy node does not prove a blob bucket is within quota.
 
-## 9. Ví dụ cảnh báo với Prometheus và Alertmanager
+## 9. Alert Examples with Prometheus and Alertmanager
 
-Ví dụ này giả định đã triển khai **node_exporter** trên Linux và Prometheus đã scrape metric của filesystem Nexus. Đường dẫn `/srv/nexus-data` chỉ minh họa; với nhiều host hoặc nhiều filesystem, phải thêm bộ lọc `instance`/`job`/label thích hợp.
+These examples assume **node_exporter** is deployed on Linux and Prometheus scrapes Nexus filesystem metrics. `/srv/nexus-data` is illustrative; with multiple hosts or filesystems, add `instance`/`job`/label filters appropriately.
 
-### 9.1. Query phần trăm dung lượng còn có thể ghi
+### 9.1. Available Space Percentage Query
 
 ```promql
 100 * (
@@ -318,9 +318,9 @@ Ví dụ này giả định đã triển khai **node_exporter** trên Linux và 
 )
 ```
 
-Query này trả về **% available**; mức 20 nghĩa là còn 20%, tương đương 80% không khả dụng cho tiến trình. Tránh đặt tên dashboard là `used_percent` nếu bản chất biểu đồ đang là available.
+This returns **% available**; `20` means 20% left, i.e., 80% unavailable to the process. Avoid naming a dashboard panel `used_percent` if the query actually computes available percentage.
 
-### 9.2. Ví dụ recording/alert rules
+### 9.2. Example Recording/Alert Rules
 
 ```yaml
 groups:
@@ -338,8 +338,8 @@ groups:
           severity: warning
           service: nexus
         annotations:
-          summary: "Volume dữ liệu Nexus còn dưới 20%"
-          description: "Kiểm tra dung lượng trống và tốc độ tăng trên volume Nexus."
+          summary: "Nexus data volume below 20% available"
+          description: "Check free space and growth rate on the Nexus volume."
 
       - alert: NexusStorageLowCritical
         expr: |
@@ -353,8 +353,8 @@ groups:
           severity: critical
           service: nexus
         annotations:
-          summary: "Volume dữ liệu Nexus còn dưới 10%"
-          description: "Kích hoạt runbook mở rộng storage hoặc giảm ghi."
+          summary: "Nexus data volume below 10% available"
+          description: "Trigger storage expansion or write-reduction runbook."
 
       - alert: NexusStorageBelowAbsoluteFloor
         expr: |
@@ -365,8 +365,8 @@ groups:
           severity: critical
           service: nexus
         annotations:
-          summary: "Volume dữ liệu Nexus còn dưới 4 GiB"
-          description: "Rà soát yêu cầu dung lượng tối thiểu theo phiên bản, kiểm tra DB read-only."
+          summary: "Nexus data volume below 4 GiB available"
+          description: "Review version minimum disk requirements and check for read-only DB."
 
       - alert: NexusStorageInodesLow
         expr: |
@@ -380,17 +380,17 @@ groups:
           severity: warning
           service: nexus
         annotations:
-          summary: "Volume dữ liệu Nexus thiếu inode"
-          description: "Kiểm tra số inode còn lại và tốc độ tạo file."
+          summary: "Nexus data volume low on inodes"
+          description: "Check remaining inodes and file creation rate."
 ```
 
-Đây là **mẫu cảnh báo tối thiểu**, cần điều chỉnh theo filesystem thực tế, lượng dữ liệu, phiên bản node_exporter, nhãn metric và quy trình cảnh báo của tổ chức. Ngưỡng tuyệt đối 4 GiB chỉ minh họa **mức sàn từ tài liệu yêu cầu hệ thống**, không phải kế hoạch đủ an toàn; nên đặt thêm ngưỡng dự phòng thực tế cao hơn.
+These are **minimal alert templates**; adapt them to real filesystems, data volume, node_exporter versions, metric labels, and organizational alerting workflows. The 4 GiB absolute threshold only illustrates **the system requirements floor**, not a safe operating plan; add a higher practical safety reserve alert.
 
-Trong Alertmanager cần thiết lập routing theo severity, nhóm cảnh báo theo `instance`/`mountpoint` hoặc nhãn tài nguyên, dedup và escalation đúng đội trực. Mẫu trên chưa có route/receiver; riêng việc viết rule **không tự gửi được thông báo**.
+In Alertmanager, configure severity-based routing, grouping by `instance`/`mountpoint` or resource label, deduplication, and escalation to the right on-call team. The rules above omit routes/receivers; writing rules alone **will not dispatch notifications**.
 
-### 9.3. Cảnh báo dự báo gần đầy
+### 9.3. Near-Full Forecast Alert
 
-Prometheus có hàm `predict_linear` dự đoán giá trị của chuỗi thời gian theo hồi quy tuyến tính. Ví dụ dự báo available bytes sau 7 ngày từ dữ liệu 7 ngày trước:
+Prometheus offers `predict_linear` for linear-regression forecasting of time series. Example forecasting available bytes 7 days ahead from the past 7 days:
 
 ```promql
 predict_linear(
@@ -399,13 +399,13 @@ predict_linear(
 ) < 0
 ```
 
-Điều kiện này cảnh báo nếu mô hình dự đoán available dưới 0 trong vòng 7 ngày. **Nó khác mô hình dự báo tới vùng dự phòng** đã nêu ở phần 6. Muốn dự báo tới vùng dự phòng 150 GiB, thay `0` bằng `150 * 1024 * 1024 * 1024`, nhưng phải cấu hình chuẩn giá trị đó cho volume đang xét.
+This alerts if linear regression predicts available space drops below 0 within 7 days. **It differs from forecasting to the safety reserve** in Section 6. To forecast to a 150 GiB reserve, replace `0` with `150 * 1024 * 1024 * 1024`, calibrated per volume.
 
-Chỉ dùng forecast khi Prometheus thực sự có lịch sử đủ 7 ngày, chuỗi không bị reset hoặc thay đổi mount không mong muốn. Xem lại tác động của các đợt cleanup lớn, tăng volume, Docker tag churn và giờ cao điểm; coi forecast là **tín hiệu quyết định**, không phải tiên đoán chắc chắn.
+Only enable forecasts when Prometheus holds a full 7 days of clean history without counter resets or mount changes. Account for large cleanups, volume expansions, Docker tag churn, and peak hours; treat forecasts as a **decision signal**, not a deterministic prediction.
 
-### 9.4. Quy tắc alert trên PVC
+### 9.4. PVC Alert Rule
 
-Nếu kubelet đã công bố metric PVC và nhãn `namespace`, `persistentvolumeclaim` khớp với môi trường:
+Where kubelet publishes PVC metrics and `namespace`/`persistentvolumeclaim` labels match your environment:
 
 ```promql
 100 * (
@@ -421,231 +421,231 @@ Nếu kubelet đã công bố metric PVC và nhãn `namespace`, `persistentvolum
 ) < 20
 ```
 
-Thêm `for` và routing tương tự node-exporter trong `PrometheusRule` (nếu dùng Prometheus Operator). Nếu PVC được mở rộng, metric capacity mới chỉ xuất hiện sau khi hệ thống lưu trữ và filesystem hoàn tất quá trình mở rộng. Không coi PVC có quota lớn là đã mở rộng thành công cho tới khi `available` thực tế tăng.
+Add `for` clauses and routing similarly to node-exporter in a `PrometheusRule` (if using Prometheus Operator). After expanding a PVC, the new capacity metric only reflects the change once both storage backend and filesystem resize complete. Do not treat a resized PVC spec as successful until `available` actually rises.
 
-## 10. Phối hợp alert giữa Nexus và monitoring ngoài
+## 10. Coordinating Nexus Alerts with External Monitoring
 
-Một bộ giám sát đáng tin cậy nên có **hai nguồn tín hiệu độc lập**:
+Reliable monitoring combines **two independent signal sources**:
 
-1. **Nexus-level:** soft quota violation, blob store health, lỗi publish/download, task cleanup/compaction, log cảnh báo read/write hoặc disk.
-2. **Storage/backend-level:** filesystem free, inode, PVC, database free/quota, cloud object storage errors, volume I/O và các metric container/host.
+1. **Nexus-level:** soft quota violations, blob store health, publish/download errors, cleanup/compaction tasks, and read/write or disk warnings in logs.
+2. **Storage/backend-level:** free filesystem space, inodes, PVCs, database free space/quotas, cloud object storage errors, volume I/O, and host/container metrics.
 
-Hai nguồn bổ sung cho nhau. Nếu Nexus tê liệt vì hết disk, bản thân API Nexus có thể không trả lời; alert chỉ dựa vào API Nexus có thể mất tín hiệu. Ngược lại, host còn dung lượng nhưng blob store S3 bị từ chối ghi do quyền/quota sẽ không được phát hiện bằng `df`.
+Both complement one another. If Nexus freezes due to a full disk, the Nexus API itself may stop responding, blinding API-only alerts. Conversely, a host with plenty of disk will not reveal S3 blob store write rejections caused by permissions/quotas via `df`.
 
-### 10.1. Đặt soft quota thực dụng
+### 10.1. Setting Practical Soft Quotas
 
-Giả sử có blob store `docker-internal` đang sử dụng 600 GiB trên storage dự kiến cấp 900 GiB. Quy trình đặt soft quota:
+Suppose `docker-internal` currently uses 600 GiB on storage provisioned for 900 GiB. Workflow to set a soft quota:
 
-1. Xác định backend, dung lượng thực dùng và dung lượng khả dụng.
-2. Tính ngưỡng warning theo kế hoạch tăng trưởng và dự phòng, ví dụ **Space Used = 720 GiB** để bắt đầu xử lý.
-3. Khi nhập trên UI, đổi sang đúng **MB** mà form/phiên bản yêu cầu; lưu lại đơn vị đã dùng.
-4. Kiểm tra log WARN, status và API cảnh báo hoạt động, đồng thời thiết lập cảnh báo free bytes từ filesystem/PVC.
-5. Theo dõi khi đổi quota hoặc mở rộng storage; tránh để quota cũ phát cảnh báo sai hoặc tạo cảm giác yên tâm giả.
+1. Confirm backend, actual usage, and available capacity.
+2. Pick a warning threshold matching growth and reserve plans, e.g., **Space Used = 720 GiB** to initiate action.
+3. When entering it in the UI, convert carefully to **MB** as required by the form/version; document the unit used.
+4. Verify `WARN` logs, status indicators, and alert APIs work, while pairing with filesystem/PVC free-byte alerts.
+5. Update quotas whenever expanding storage; avoid stale quotas firing false alarms or creating a false sense of security.
 
-Soft quota chỉ phát hiện vượt ngưỡng cấu hình, **không phải hard cap** và không đảm bảo quota phản ánh chính xác free bytes của ổ đĩa dùng chung.
+Soft quota only detects crossing the configured number; it is **not a hard cap** and does not ensure it tracks free space on a shared disk.
 
-### 10.2. Khả năng mất metric cũng cần cảnh báo
+### 10.2. Alert on Missing Metrics Too
 
-Nếu pod Nexus hoặc node_exporter mất kết nối, grafana có thể chỉ hiển thị khoảng trống không dữ liệu. Một chiến lược giám sát đầy đủ cần phân biệt:
+If the Nexus pod or `node_exporter` disconnects, Grafana may simply show blank gaps. Complete monitoring distinguishes:
 
-- **Volume thực sự còn nhiều dung lượng**.
-- **Storage báo đầy**.
-- **Hệ thống không thu được metric**.
-- **Storage backend không truy cập được**.
+- **Volume genuinely has plenty of space**.
+- **Storage reports full**.
+- **Telemetry is missing**.
+- **Storage backend is unreachable**.
 
-Sử dụng alert `up == 0` với exporter liên quan, alert thiếu chuỗi metric hoặc kiểm tra trực tiếp hệ thống lưu trữ nếu phù hợp. Gán người xử lý theo trách nhiệm hạ tầng và Nexus để tránh cảnh báo bị bỏ qua.
+Use `up == 0` alerts on exporters, missing-series alerts, or direct storage checks where appropriate. Assign clear owners across infrastructure and Nexus teams so alerts are never dropped.
 
-## 11. Cleanup, compaction và khả năng thu hồi dung lượng
+## 11. Cleanup, Compaction, and Space Reclamation
 
-Khi alert xuất hiện, phản ứng an toàn phụ thuộc vào việc hiểu **xóa logic** khác với **thu hồi bytes**. Trong Nexus, các cleanup policy thường xác định component đủ điều kiện xóa; các task sau đó đánh dấu dữ liệu không còn được dùng. Dung lượng vật lý có thể chỉ giảm sau tác vụ **Admin - Compact blob store** hoặc cơ chế lifecycle/garbage collection của backend.
+When an alert fires, a safe response depends on distinguishing **logical deletion** from **reclaiming bytes**. In Nexus, cleanup policies typically select eligible components; tasks then mark unused items. Physical disk space may only drop after **`Admin - Compact blob store`** or backend lifecycle/garbage collection runs.
 
 ```mermaid
 flowchart LR
-    POL["Cleanup policy: chọn thành phần"] --> TASK["Cleanup task"]
-    TASK --> SOFT["Đánh dấu xóa / soft delete"]
-    SOFT --> COMPACT["Compact blob store hoặc cơ chế backend hỗ trợ"]
-    COMPACT --> FREE["Thu hồi dung lượng vật lý"]
-    FREE --> METRIC["Quan sát available bytes thực tế"]
+    POL["Cleanup policy: select components"] --> TASK["Cleanup task"]
+    TASK --> SOFT["Mark deleted / soft delete"]
+    SOFT --> COMPACT["Compact blob store or supported backend mechanism"]
+    COMPACT --> FREE["Reclaim physical space"]
+    FREE --> METRIC["Observe actual available bytes"]
 ```
 
-### 11.1. Ưu tiên bảo vệ bản release
+### 11.1. Prioritize Protecting Releases
 
-| Dữ liệu | Chiến lược gợi ý | Rủi ro nếu dọn sai |
+| Data | Recommended Strategy | Risk If Cleaned Incorrectly |
 | --- | --- | --- |
-| Hosted release Maven/npm | Giữ theo quy định release, audit và rollback | Mất bản có thể đang được triển khai |
-| Hosted snapshot | Có thể giữ ngắn hơn dựa trên số phiên bản/tuổi | Mất môi trường phát triển cần tái hiện |
-| Docker image production | Bảo vệ digest/manifest/layer đang được deploy hoặc cần rollback | Rollback thất bại dù tag trông còn tồn tại |
-| Proxy cache Maven/npm | Giữ các dependency quan trọng; cleanup cache ít dùng theo nhu cầu | Phải tải lại từ upstream, mất tính sẵn sàng nếu upstream lỗi |
-| Docker proxy layers/manifests | Phân tích quan hệ layer/tag/digest và task riêng của Docker | Xóa nhầm layer/manifest được image khác dùng |
-| Log và heap dump | Rotation/retention ngoài cơ chế cleanup artifact | Mất log điều tra hoặc làm đầy disk |
+| Hosted Maven/npm releases | Retain per release, audit, and rollback policy | Loss of actively deployed versions |
+| Hosted snapshots | Shorter retention by version count/age | Loss of reproducible dev builds |
+| Production Docker images | Protect deployed and rollback digests/manifests/layers | Rollbacks fail even if tags appear present |
+| Maven/npm proxy cache | Keep critical dependencies; clean stale cache as needed | Forced upstream re-fetches, outage if upstream fails |
+| Docker proxy layers/manifests | Analyze layer/tag/digest links and Docker-specific tasks | Deleting layers/manifests shared by other images |
+| Logs and heap dumps | Rotate/retain outside artifact cleanup mechanisms | Loss of diagnostic logs or disk exhaustion |
 
-**Đặc thù Docker:** manifest tham chiếu bằng digest có thể không có tag. Sonatype có cảnh báo riêng về tác vụ dọn Docker manifest/image không sử dụng: cần thận trọng để không xóa nội dung mà CD vẫn pull theo digest. Trước khi làm cleanup diện rộng, đối chiếu danh sách image đang chạy, manifest/digest và yêu cầu rollback.
+**Docker specifics:** manifests pulled by **digest** may lack tags. Sonatype specifically warns about Docker unused manifest/image cleanup tasks: take care not to purge content CD still pulls by digest. Before broad cleanup, inventory running images, manifests/digests, and rollback needs.
 
-### 11.2. Không “dọn nhanh” bằng cách xóa file trong blob store
+### 11.2. Never "Quick-Clean" by Deleting Files in the Blob Store
 
-Nexus quản lý mapping giữa metadata và blobs, đồng thời áp dụng trạng thái soft-delete. Xóa trực tiếp các file trong `blobs/` hoặc sửa database bằng tay có thể làm xuất hiện metadata chỉ tới blob không tồn tại. Những tác vụ repair/compaction phải thực hiện theo tài liệu phiên bản/edition và trong điều kiện được hỗ trợ.
+Nexus manages metadata-to-blob mappings and soft-delete state. Deleting files directly under `blobs/` or manually editing the database can leave metadata pointing to missing blobs. Repair/compaction tasks must follow version/edition docs under supported conditions.
 
-Nếu hệ thống đã gần đầy:
+If the system is already nearly full:
 
-1. Xác nhận **tài nguyên nào** đầy: root, data, blob store, DB, tmp/log, PVC, object backend.
-2. Kiểm tra chính sách đang có và trạng thái scheduled task, ưu tiên phương án mở rộng storage nếu có thể.
-3. Nếu cleanup được phép, đánh giá artifact bị tác động và yêu cầu rollback; thực hiện qua UI/API/task được hỗ trợ.
-4. Theo dõi soft-delete và thời điểm compaction/lifecycle giải phóng bytes; không kết luận thành công khi UI chỉ báo component đã biến mất.
-5. Xác minh Maven/npm download và Docker pull/push trên một artifact đã biết sau thay đổi.
+1. Identify **which resource** is full: root, data, blob store, DB, tmp/logs, PVC, or object backend.
+2. Check active policies and scheduled task states; favor expanding storage if feasible.
+3. If cleanup is authorized, evaluate impacted artifacts and rollback needs; run only via supported UI/API/tasks.
+4. Track soft deletes and when compaction/lifecycle actually frees bytes; never declare success merely because UI components vanished.
+5. Verify Maven/npm downloads and Docker pull/push on known artifacts afterward.
 
-Tài liệu Sonatype lưu ý cleanup policy và compact phải được lên lịch/cấu hình phù hợp; việc xóa thành phần theo policy không tự đảm bảo hệ thống thu hồi disk ngay. Tùy object backend và phiên bản, thời gian hard-delete có thể khác nhau.
+Sonatype notes cleanup policies and compaction must be scheduled/configured properly; policy deletion alone does not guarantee immediate disk reclamation. Hard-delete timing also varies across object backends and versions.
 
-## 12. Runbook khi nhận cảnh báo
+## 12. Alert Response Runbooks
 
-### 12.1. Severity: warning
+### 12.1. Severity: Warning
 
-**Ví dụ điều kiện:** available ≤20% hoặc dự báo còn ≤14 ngày trước khi chạm mức dự phòng.
+**Example trigger:** available ≤20% or forecast ≤14 days to safety reserve.
 
-Người trực:
+On-call responder:
 
-1. Xác nhận alert thuộc **instance/mount/PVC/blob store nào**, metric mới nhất và có đang nhận dữ liệu hay không.
-2. Ghi lại used/free GiB, free %, inode %, growth rate 1/7/30 ngày và thay đổi gần đây.
-3. Khoanh vùng loại dữ liệu tăng: hosted release, proxy cache, Docker tag/layer, log, tmp, database, backup/snapshot.
-4. Xem kế hoạch phát hành CI/CD, lộ trình mở rộng volume và thời gian mua/cấp storage.
-5. Xác nhận cleanup/retention hiện hành cùng đội sở hữu artifact; lập công việc có deadline trước khi critical.
-6. Ghi kết quả phân tích vào incident/capacity ticket, kèm biểu đồ và người nhận bước tiếp theo.
+1. Confirm which **instance/mount/PVC/blob store** triggered, latest metric value, and whether telemetry is fresh.
+2. Record used/free GiB, free %, inode %, 1/7/30-day growth rates, and recent changes.
+3. Isolate what grew: hosted releases, proxy cache, Docker tags/layers, logs, tmp, database, backups/snapshots.
+4. Check CI/CD release calendars, volume expansion plans, and storage procurement lead times.
+5. Verify active cleanup/retention policies with artifact owners; schedule remediation before reaching critical.
+6. Log findings in the capacity/incident ticket with graphs and next-step owner.
 
-### 12.2. Severity: critical
+### 12.2. Severity: Critical
 
-**Ví dụ điều kiện:** available ≤10%, dự báo ≤7 ngày hoặc dung lượng tuyệt đối thấp dưới mức an toàn đã phê duyệt.
+**Example trigger:** available ≤10%, forecast ≤7 days, or absolute free space below approved safety reserve.
 
-Người trực:
+On-call responder:
 
-1. Xác minh tình trạng đọc/ghi Nexus, database và blob store; phân biệt cảnh báo capacity với lỗi không truy cập được backend.
-2. Thông báo đầu mối vận hành Nexus, storage/platform và nhóm release; đưa ra tác động với CI/CD.
-3. Nếu write path đang lỗi, cân nhắc **tạm ngừng các pipeline publish/upload không thiết yếu** theo quy trình thay đổi/sự cố để giảm áp lực; giữ khả năng đọc/triển khai khi có thể.
-4. Ưu tiên mở rộng storage hoặc xử lý nguồn tăng trưởng rõ ràng; chỉ cleanup sau khi kiểm tra retention, bản rollback và trạng thái backup.
-5. Theo dõi thời gian cần để compaction/garbage collection trả dung lượng thật; tránh chạy nhiều task đòi I/O cao cùng thời điểm trên storage đang quá tải.
-6. Xác minh lại health, publish/download Maven/npm/Docker và mức free sau thay đổi; đóng sự cố khi alert đã phục hồi ổn định.
+1. Verify read/write health of Nexus, database, and blob stores; distinguish capacity alerts from backend reachability failures.
+2. Notify Nexus operations, storage/platform, and release teams; communicate CI/CD impact.
+3. If the write path is failing, consider **pausing non-essential publish/upload pipelines** via change/incident procedures to relieve pressure while preserving reads/deployments if possible.
+4. Prioritize expanding storage or halting clear growth drivers; only run cleanup after verifying retention, rollback artifacts, and backups.
+5. Monitor how long compaction/garbage collection takes to free space; avoid stacking heavy I/O tasks simultaneously on overloaded storage.
+6. Verify health, Maven/npm/Docker publish/download, and free space afterward; close the incident once alerts recover stably.
 
-### 12.3. Nếu đã hết disk hoặc Nexus chuyển read-only
+### 12.3. If Disk Is Already Full or Nexus Went Read-Only
 
-Không dùng câu lệnh `rm -rf` trên blob/database và không sửa metadata thủ công. Tập trung xác định filesystem/backend đầy, thu thập log/metric trước khi mất, đánh giá backup nhất quán, và dùng quy trình khẩn cấp của Sonatype cho database/blob store out-of-space theo phiên bản đang dùng. Trong một số tình huống, phải tăng dung lượng trước để Nexus và các task phục hồi có thể hoạt động.
+Never run `rm -rf` on blobs/databases and never edit metadata manually. Focus on identifying the full filesystem/backend, preserving logs/metrics before loss, checking consistent backups, and following Sonatype's emergency out-of-space procedures for the database/blob store in your version. In some cases, capacity must be expanded first before Nexus and recovery tasks can run.
 
-**Lưu ý:** vừa tăng PVC hoặc ổ đĩa ở tầng hạ tầng chưa chắc filesystem bên trong đã mở rộng; cần xác nhận cả volume và filesystem resize hoàn tất rồi mới cho phép pipeline publish trở lại.
+**Note:** Expanding a PVC or disk at the infrastructure layer does not guarantee the inner filesystem has grown; confirm both volume and filesystem resize complete before reopening publish pipelines.
 
-## 13. Bảng phân loại sự cố theo triệu chứng
+## 13. Symptom-Based Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ưu tiên | Hành động an toàn |
+| Symptom | Possible Cause | Priority Check | Safe Action |
 | --- | --- | --- | --- |
-| Nexus UI mở nhưng Maven publish báo lỗi | Blob store hết chỗ, permission, DB read-only | Lỗi HTTP/log, filesystem, blob state, database | Mở rộng hoặc xử lý backend, thử publish lại sau kiểm tra |
-| Docker push layer lớn thất bại | Blob volume nhỏ, temp upload tăng, reverse proxy size/timeout | Disk + temp, quota, proxy logs, task trạng thái | Tách lỗi storage với HTTP `413`/`502` trước khi chỉnh |
-| Disk free thấp nhưng `Blob Store Used Size` không lớn | Log/heap dump, DB, backup, snapshot hoặc mount khác cùng filesystem | `df`, thư mục được phép quan sát, backup/snapshot inventory | Dọn theo chính sách tương ứng, không xóa blob thô |
-| UI blob store báo còn nhiều space nhưng OS gần đầy | Một ổ bị nhiều blob store/thành phần dùng chung, số liệu UI chậm cập nhật | Map backend, mount, metric OS và timestamp | Chuyển alert chính sang resource vật lý và kiểm tra UI |
-| `df` còn nhiều bytes nhưng upload lỗi `No space left` | Hết inode, quota hoặc filesystem read-only | `df -i`, quota, mount status, kernel logs | Xử lý inode/quota/FS theo runbook |
-| PVC `Bound` nhưng upload lỗi | PVC hết chỗ, mount read-only, CSI/backend lỗi | kubelet stats, pod events, CSI logs | Kiểm tra backend, mở rộng/khôi phục phù hợp |
-| Đã chạy cleanup nhưng free bytes không tăng | Soft-delete chưa compact, object lifecycle còn giữ | Task history, backend metrics, storage recovery | Theo dõi compact/GC theo phiên bản |
-| DB ngoài thiếu dung lượng | Database/WAL/backup tăng, plan DB nhỏ | DB disk/quota, transaction/log, backend events | Mở rộng database, phối hợp DBA; không xóa WAL thủ công |
-| Alert mất đột ngột lúc Nexus lỗi | Exporter down, thiếu metric, rule chọn sai label | `up`, scrape errors, status pod/host | Khôi phục observability, không coi mất alert là bình thường |
-| Volume vừa được mở rộng nhưng alert còn | File system chưa resize, metric cache/label sai | `df`, PVC capacity/available, scrape timestamp | Xác minh resize, cập nhật rule/label và dữ liệu |
-| Chi phí object storage tăng dù local disk ổn | Blob ngoài, versioning, multipart uploads/lifecycle | Provider bytes/object count, billing, lifecycle | Điều chỉnh chính sách backend được hỗ trợ và forecast cost |
+| Nexus UI works, Maven publish fails | Blob store full, permissions, DB read-only | HTTP/error logs, filesystem, blob state, database | Expand or fix backend, retest publish after verification |
+| Large Docker layer push fails | Small blob volume, temp upload growth, reverse proxy size/timeout | Disk + temp, quotas, proxy logs, task status | Separate storage errors from HTTP `413`/`502` before tuning |
+| Low disk free yet `Blob Store Used Size` is small | Logs/heap dumps, DB, backups, snapshots, or another mount sharing FS | `df`, permitted dirs, backup/snapshot inventory | Clean per corresponding policy; never delete raw blobs |
+| UI blob store shows ample space yet OS is nearly full | Shared disk across stores/components, delayed UI metrics | Backend map, mounts, OS metrics, and timestamps | Alert primarily on physical resource and verify UI |
+| `df` shows bytes free yet uploads fail with `No space left` | Exhausted inodes, quotas, or read-only filesystem | `df -i`, quotas, mount status, kernel logs | Resolve inodes/quotas/FS per runbook |
+| PVC `Bound` yet uploads fail | PVC full, read-only mount, CSI/backend fault | kubelet stats, pod events, CSI logs | Inspect backend, expand/recover properly |
+| Cleanup ran yet free bytes did not rise | Soft-deleted blobs not compacted, object lifecycle retaining data | Task history, backend metrics, storage recovery | Track compact/GC per version |
+| External DB short on space | DB/WAL/backup growth, undersized DB plan | DB disk/quotas, transactions/logs, backend events | Expand database with DBA; never delete WAL manually |
+| Alert disappears abruptly during Nexus outage | Exporter down, missing metrics, wrong label selector | `up`, scrape errors, pod/host status | Restore observability; never treat silent alerts as healthy |
+| Volume expanded yet alert persists | Filesystem not resized, stale metric/label mismatch | `df`, PVC capacity/available, scrape timestamp | Verify resize, update rules/labels and data |
+| Object storage cost rises while local disk stays flat | External blobs, versioning, multipart uploads/lifecycle | Provider bytes/object count, billing, lifecycle | Adjust supported backend policies and cost forecast |
 
-## 14. Đoạn thực hành xây dựng cảnh báo
+## 14. Practical Exercise: Building Alerts
 
-**Bối cảnh lab:** Một Nexus self-hosted có hosted Maven, npm proxy và Docker hosted cùng dùng blob store dạng file trên `/srv/nexus-data`. Hệ thống có thể cung cấp metric filesystem qua node_exporter hoặc công cụ tương đương. Không thực hiện thao tác gây đầy đĩa production.
+**Lab context:** A self-hosted Nexus running Maven hosted, npm proxy, and Docker hosted sharing a file blob store on `/srv/nexus-data`. Filesystem metrics are exposed via `node_exporter` or an equivalent tool. Never run actions that fill a production disk.
 
-### Phần A — Kiểm kê
+### Part A — Inventory
 
-Tạo bảng cho môi trường lab:
+Fill in a table for your lab environment:
 
-| Tài nguyên | Mount/PVC/backend | Tổng GiB | Available GiB | Free % | Inode free % | Chủ sở hữu |
+| Resource | Mount/PVC/Backend | Total GiB | Available GiB | Free % | Inode Free % | Owner |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Data/metadata | Điền từ thực tế | ... | ... | ... | ... | ... |
-| File blob store | Điền từ thực tế | ... | ... | ... | ... | ... |
-| Database ngoài (nếu có) | Điền từ thực tế | ... | ... | ... | N/A | ... |
-| Object blob store (nếu có) | Điền từ provider | ... | ... | ... | N/A | ... |
+| Data/metadata | Fill from actual | ... | ... | ... | ... | ... |
+| File blob store | Fill from actual | ... | ... | ... | ... | ... |
+| External DB (if any) | Fill from actual | ... | ... | ... | N/A | ... |
+| Object blob store (if any) | Fill from provider | ... | ... | ... | N/A | ... |
 
-Ghi chú những tài nguyên **cùng một filesystem** để tránh đếm hai lần và xác định rule có label trỏ đúng resource.
+Note resources **sharing the same filesystem** to avoid double counting and confirm rule labels target the exact resource.
 
-### Phần B — Xây dựng quy tắc
+### Part B — Defining Rules
 
-Đặt warning free ≤20%, critical free ≤10%, inode warning ≤15% và forecast warning ≤14 ngày, critical ≤7 ngày. Bổ sung ngưỡng **GiB dự phòng** do đội chịu trách nhiệm chọn từ nhu cầu write path và thời gian mở rộng storage.
+Configure warning free ≤20%, critical free ≤10%, inode warning ≤15%, forecast warning ≤14 days, and critical ≤7 days. Add a **safety reserve GiB** threshold chosen by the responsible team from write-path needs and storage expansion lead time.
 
-Ghi rõ từng rule: tên metric, đơn vị, cửa sổ quan sát, `for`, nhóm nhận cảnh báo và hành động mong đợi. Nếu công cụ không có một metric, ghi **N/A kèm nguồn thay thế** thay vì giả định giá trị bằng 0.
+Document every rule: metric name, unit, observation window, `for`, recipient group, and expected action. If tooling lacks a metric, record **N/A with an alternate source** rather than assuming 0.
 
-### Phần C — Kiểm thử không gây hại dữ liệu
+### Part C — Non-Destructive Testing
 
-- **Kiểm thử rule:** dùng kiểm thử đơn vị cho alert rule, dữ liệu giả lập hoặc sửa ngưỡng tạm thời trên môi trường lab để tạo notification, sau đó khôi phục ngưỡng đúng.
-- **Kiểm thử route:** kiểm tra cảnh báo đến đúng đội qua kênh đã thiết lập, có link dashboard/runbook và resource ID.
-- **Kiểm thử forecast:** cung cấp dữ liệu tăng đều và dữ liệu có cleanup đột ngột để xem cảnh báo có bị nhiễu.
-- **Kiểm thử no data:** giả lập mất một nguồn metric trong môi trường lab, xác minh hệ thống báo mất giám sát.
-- **Kiểm thử phục hồi:** khi chỉ số trở về trạng thái an toàn đủ lâu, kiểm tra thông báo resolved và ticket.
+- **Rule test:** use alert rule unit tests, synthetic data, or temporary threshold overrides in the lab to trigger notifications, then restore real thresholds.
+- **Route test:** verify alerts reach the right team on configured channels with dashboard/runbook links and resource IDs.
+- **Forecast test:** feed steady growth and abrupt post-cleanup data to check for noisy false positives.
+- **No-data test:** simulate losing a metric source in the lab and verify a missing-monitoring alert fires.
+- **Recovery test:** once metrics return to safe levels long enough, confirm resolved notifications and ticket updates.
 
-Không tăng dữ liệu bằng cách liên tục tạo artifact giả hàng trăm gigabyte trên production. Không xóa file trực tiếp trong blob store để “kiểm thử cleanup”.
+Never test capacity alerts by generating hundreds of gigabytes of dummy artifacts on production. Never delete files directly in the blob store to "test cleanup."
 
-### Phần D — Báo cáo kết quả
+### Part D — Result Report
 
-Một báo cáo lab đạt yêu cầu trả lời được:
+A complete lab report answers:
 
-1. Những filesystem/PVC/bucket nào thực sự chứa state của Nexus?
-2. Blob store nào dùng chung ổ đĩa, và tổng dung lượng có bị tính trùng không?
-3. Alert warning và critical đã đến đúng người, đúng resource, trong bao lâu?
-4. Khi ngừng nhận metric, có cảnh báo riêng không?
-5. Khi disk đầy giả lập, runbook ưu tiên bước nào trước để bảo vệ artifact release/rollback?
+1. Which filesystems/PVCs/buckets actually hold Nexus state?
+2. Which blob stores share a disk, and is total capacity double-counted anywhere?
+3. Did warning and critical alerts reach the right owners and resources, and how quickly?
+4. When metrics stop arriving, does a separate alert fire?
+5. Under simulated disk exhaustion, which runbook steps take priority to protect release/rollback artifacts?
 
-## 15. Tình huống thực tế
+## 15. Real-World Scenarios
 
-### Tình huống 1: Dung lượng còn 30% nhưng chuẩn bị đầy trong ba ngày
+### Scenario 1: 30% Space Left Yet Full in Three Days
 
-Nexus Docker hosted có free 30% nhưng CI đang tái build nhiều image lớn, mỗi ngày tăng 120 GiB. Năng lực mở rộng volume cần 5 ngày. Ngưỡng phần trăm warning là 20%.
+Nexus Docker hosted has 30% free space, but CI is rebuilding large images, adding 120 GiB/day. Volume expansion takes 5 days. The percentage warning threshold is 20%.
 
-**Phân tích:** chỉ alert ở 20% có thể quá chậm. Cần tính days-to-safety-limit, tạo alert khi số ngày ≤lead time + dự phòng. Đội trực ưu tiên kiểm tra release burst, retention image và mở rộng storage sớm. Phải bảo vệ digest bản production và rollback trước khi cleanup.
+**Analysis:** Alerting only at 20% is too late. Compute days-to-safety-limit and alert when days ≤ lead time + buffer. On-call prioritizes checking release bursts, image retention, and early storage expansion. Protect production and rollback digests before running cleanup.
 
-### Tình huống 2: Hai blob store cùng nằm trên một volume
+### Scenario 2: Two Blob Stores on One Volume
 
-Blob store `maven-cache` và `docker-images` báo available 100 GiB và 100 GiB. Nhóm vận hành cộng lại thành 200 GiB, đặt ngưỡng báo động ở mức 30 GiB và dự đoán còn đủ một tháng.
+Blob stores `maven-cache` and `docker-images` report 100 GiB and 100 GiB available. The ops team sums them to 200 GiB, sets an alarm at 30 GiB, and assumes a month of runway.
 
-**Phân tích:** nếu hai blob store cùng một filesystem, 100 GiB là **dung lượng trống của cùng tài nguyên**, không phải hai phần độc lập. Phải map nguồn backend và đặt alert theo một filesystem để không cộng trùng; có thể thêm chỉ số sử dụng per blob store để quy trách nhiệm tiêu thụ.
+**Analysis:** If both blob stores share one filesystem, 100 GiB is **the free space of the same resource**, not two independent pools. Map underlying backends and alert per filesystem to avoid double counting; add per-blob-store usage metrics for consumption attribution.
 
-### Tình huống 3: Cleanup đã chạy nhưng cảnh báo vẫn critical
+### Scenario 3: Cleanup Ran Yet Alert Remains Critical
 
-Quản trị viên áp cleanup policy xóa nhiều bản snapshot và Docker tag cũ. UI không còn hiển thị component, nhưng `df` chỉ tăng 1 GiB, vẫn dưới 10% free.
+An admin applies a cleanup policy deleting many old snapshots and Docker tags. Components vanish from the UI, yet `df` rises by only 1 GiB, remaining under 10% free.
 
-**Phân tích:** cleanup có thể chỉ soft-delete. Phải kiểm tra task history và khả năng compact blob store/garbage collection theo backend, đồng thời xem Docker manifest/layer còn được tham chiếu và storage provider có giữ objects theo lifecycle hay không. Không tự xóa tệp blob để ép free bytes.
+**Analysis:** Cleanup may only perform soft deletes. Check task history and blob store compaction/garbage collection per backend, along with remaining referenced Docker manifests/layers and storage provider lifecycle retention. Never delete blob files manually to force free bytes.
 
-### Tình huống 4: Metadata database chuyển read-only
+### Scenario 4: Metadata Database Switches to Read-Only
 
-File blob store đặt trên volume 3 TiB mới dùng 40%, nhưng data directory chứa database nằm trên volume 30 GiB và còn 2 GiB. Build Maven gặp lỗi metadata, sau đó Nexus không ghi được.
+The file blob store sits on a 3 TiB volume at 40% used, yet the data directory holding the database sits on a 30 GiB volume with 2 GiB left. Maven builds hit metadata errors, and then Nexus stops accepting writes.
 
-**Phân tích:** dashboard chỉ theo dõi blob volume đã bỏ sót database/data filesystem. Cần có alert tuyệt đối và dự báo riêng cho từng tài nguyên, kể cả volume nhỏ. Xác định DB lỗi, bảo vệ backup, mở rộng storage phù hợp và làm theo runbook của Sonatype cho sự cố out-of-disk.
+**Analysis:** Dashboards watching only the blob volume missed the database/data filesystem. Maintain dedicated absolute and forecast alerts for every resource, including small volumes. Identify the failing DB, secure backups, expand appropriate storage, and follow Sonatype's out-of-disk runbook.
 
-## 16. Checklist vận hành
+## 16. Operations Checklist
 
-- [ ] Đã ghi lại đường dẫn `NEXUS_DATA`, blob store file/object, database nội bộ/bên ngoài, log/tmp và vị trí backup.
-- [ ] Mỗi filesystem/PVC/backend có owner, giám sát available bytes và dữ liệu lịch sử có timestamp.
-- [ ] Có cảnh báo inode với backend có inode; có cảnh báo quota/errors cho object storage và DB ngoài.
-- [ ] Có cả ngưỡng **phần trăm**, **GiB tuyệt đối** và **ngày tới ngưỡng dự phòng**; phù hợp thời gian khắc phục.
-- [ ] Không cộng trùng available space khi nhiều blob store dùng cùng một filesystem.
-- [ ] Có cảnh báo độc lập cho storage write failure và mất metric/exporter.
-- [ ] Các cảnh báo warning/critical được định tuyến, dedupe và escalation tới đúng đội trực.
-- [ ] Soft quota Nexus được cấu hình và kiểm tra log/API; hiểu rõ quota **không chặn ghi**.
-- [ ] Đã lập retention cho Maven/npm, snapshot, Docker tags/manifests và bản release/rollback.
-- [ ] Cleanup và compact/lifecycle được dùng đúng thứ tự, kiểm chứng **bytes thực tế được thu hồi**.
-- [ ] Không xóa trực tiếp metadata/database/blob và không dùng `rm -rf` trên data store khi có cảnh báo.
-- [ ] Đã kiểm thử alert, route, resolved, no-data và runbook trong môi trường lab.
-- [ ] Có kế hoạch nâng dung lượng, snapshot/backup nhất quán và thử restore artifact mẫu.
+- [ ] Documented paths for `NEXUS_DATA`, file/object blob stores, internal/external databases, logs/tmp, and backup locations.
+- [ ] Every filesystem/PVC/backend has an owner, available-byte monitoring, and timestamped historical metrics.
+- [ ] Inode alerts configured for inode-based backends; quota/error alerts configured for object storage and external DBs.
+- [ ] Combined **percentage**, **absolute GiB**, and **days-to-reserve** thresholds matched to remediation lead time.
+- [ ] No double counting of available space when multiple blob stores share one filesystem.
+- [ ] Independent alerts for storage write failures and missing metrics/exporters.
+- [ ] Warning/critical alerts routed, deduplicated, and escalated to the right on-call team.
+- [ ] Nexus soft quotas configured and verified in logs/APIs, understanding quotas **do not block writes**.
+- [ ] Retention policies defined for Maven/npm, snapshots, Docker tags/manifests, and release/rollback builds.
+- [ ] Cleanup and compaction/lifecycle run in proper order, verifying **actual reclaimed bytes**.
+- [ ] Never directly delete metadata/databases/blobs or run `rm -rf` on data stores when alerted.
+- [ ] Tested alerts, routing, resolution, no-data, and runbooks in a lab environment.
+- [ ] Have a capacity expansion plan, consistent backups/snapshots, and tested sample artifact restores.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-Đối chiếu các nguồn chính thức theo **phiên bản Nexus Repository và edition thực tế** trước khi thay đổi cấu hình production:
+Cross-check official sources for your **actual Nexus Repository version and edition** before changing production settings:
 
-1. [Sonatype — System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): yêu cầu dung lượng tối thiểu và vai trò của data/application directory.
-2. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html): blob store path, used/available, trạng thái và soft quota (Space Used/Space Remaining).
-3. [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): file/object blob store và quan hệ giữa repository với blob store.
-4. [Sonatype — Storage Planning](https://help.sonatype.com/en/storage-planning.html): dự trù kích thước, overhead per component, các blob store chia sẻ backend.
-5. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): cleanup, soft-delete, compaction và lưu ý Docker.
-6. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): tác vụ cleanup unused blobs, compact và các tác vụ bảo trì.
-7. [Sonatype — Keeping Disk Usage Low](https://help.sonatype.com/en/keeping-disk-usage-low.html): hướng xử lý khi storage dùng nhiều và truy vấn thành phần có thể dọn.
+1. [Sonatype — System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): minimum disk requirements and roles of data/application directories.
+2. [Sonatype — Blob Stores](https://help.sonatype.com/en/blob-stores.html): blob store paths, used/available, status, and soft quotas (Space Used/Space Remaining).
+3. [Sonatype — Storage Guide](https://help.sonatype.com/en/storage-guide.html): file/object blob stores and repository-to-blob-store relationships.
+4. [Sonatype — Storage Planning](https://help.sonatype.com/en/storage-planning.html): sizing, per-component overhead, and shared-backend blob stores.
+5. [Sonatype — Cleanup Policies](https://help.sonatype.com/en/cleanup-policies.html): cleanup, soft delete, compaction, and Docker notes.
+6. [Sonatype — Tasks](https://help.sonatype.com/en/tasks.html): cleanup unused blobs, compact, and maintenance tasks.
+7. [Sonatype — Keeping Disk Usage Low](https://help.sonatype.com/en/keeping-disk-usage-low.html): handling high storage usage and querying cleanable components.
 8. [Prometheus — Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `predict_linear`; [Prometheus alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/).
-9. [Kubernetes — Metrics for Kubernetes System Components](https://kubernetes.io/docs/concepts/cluster-administration/system-metrics/): số liệu kubelet/PVC tùy driver và monitoring stack.
+9. [Kubernetes — Metrics for Kubernetes System Components](https://kubernetes.io/docs/concepts/cluster-administration/system-metrics/): kubelet/PVC metrics depending on driver and monitoring stack.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Đặt ngưỡng dung lượng cho Nexus cần dựa trên **tài nguyên vật lý và backend đang phục vụ dữ liệu**, không chỉ một con số phần trăm trên màn hình repository. Theo dõi filesystem/PVC, inode, database và object storage riêng; kết hợp ngưỡng available %, GiB dự phòng và dự báo tốc độ tăng. Thiết kế alert đến đúng người, có ngưỡng tránh nhiễu, có nguồn metric dự phòng và runbook xử lý an toàn.
+Nexus capacity thresholds must be anchored to the **physical resources and backends actually serving data**, not just a single percentage on a repository screen. Monitor filesystems/PVCs, inodes, databases, and object storage individually; combine available %, reserve GiB, and growth forecasts. Route alerts to the right owners with anti-flap hysteresis, backup metric monitoring, and safe runbooks.
 
-Trong chuỗi CI/CD, thời gian hành động còn lại quan trọng hơn việc storage đã “đầy bao nhiêu phần trăm”. Cảnh báo sớm giúp chủ động mở rộng storage, bảo vệ artifact đã được duyệt, duy trì khả năng tải dependency và rollback, đồng thời tránh phải xử lý sự cố bằng thao tác xóa dữ liệu thiếu kiểm soát.
+In CI/CD pipelines, remaining time to act matters far more than how "percent full" storage looks. Early warnings allow proactive storage expansion, protect approved artifacts, preserve dependency downloads and rollbacks, and prevent emergency incidents driven by uncontrolled deletions.

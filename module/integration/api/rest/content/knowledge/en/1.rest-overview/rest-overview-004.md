@@ -1,26 +1,26 @@
-# RESTful API, HTTP API và API theo kiểu RPC
+# RESTful API, HTTP API, and RPC-Style API
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Tổng quan** của module **INTEGRATION_API_REST**, bài học này giúp bạn phân biệt ba cách gọi thường bị dùng lẫn lộn: HTTP API, RESTful API và API theo kiểu RPC. Sau bài học, bạn có thể đọc một hợp đồng API, nhận ra cách API mô hình hóa nghiệp vụ và giải thích vì sao việc dùng HTTP hoặc JSON chưa đủ để kết luận API đó tuân theo REST.
+In the **Overview** chapter of the **INTEGRATION_API_REST** module, this lesson helps you distinguish three terms that are often conflated: HTTP API, RESTful API, and RPC-style API. After this lesson, you will be able to read an API contract, recognize how the API models business logic, and explain why using HTTP or JSON is not enough to conclude that an API follows REST.
 
-Phạm vi của module là thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP, với hợp đồng dữ liệu rõ ràng. Bài này xây dựng nền tảng để học tiếp phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương. Các chủ đề đó chỉ xuất hiện ở mức cần thiết để so sánh ba khái niệm.
+The scope of the module is designing REST APIs based on resources, URIs, HTTP methods, and status codes, with clear data contracts. This lesson builds the foundation for learning pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing using Java/Spring or equivalent technologies. Those topics appear only to the extent needed to compare the three concepts.
 
-## 1. Ba khái niệm trả lời những câu hỏi khác nhau
+## 1. Three concepts answer different questions
 
-**HTTP API** là API mà client và server giao tiếp thông qua HTTP. Khái niệm này cho biết giao thức trao đổi; nó chưa quy định nghiệp vụ phải được biểu diễn bằng tài nguyên hay bằng lời gọi thao tác.
+An **HTTP API** is an API where client and server communicate over HTTP. This concept identifies the exchange protocol; it does not prescribe whether business logic must be modeled as resources or operation calls.
 
-**REST** — Representational State Transfer — là một phong cách kiến trúc cho hệ thống phân tán, với một tập các ràng buộc. Khi áp dụng REST trên HTTP, thiết kế thường đặt tài nguyên ở trung tâm và tận dụng ngữ nghĩa chung của HTTP. **RESTful API** là cách gọi API được thiết kế theo các ràng buộc đó. Trong thực tế, mức độ tuân thủ của các API mang nhãn RESTful có thể khác nhau.
+**REST** — Representational State Transfer — is an architectural style for distributed systems, comprising a set of constraints. When applying REST over HTTP, designs usually center around resources and leverage shared HTTP semantics. A **RESTful API** is a term for an API designed according to those constraints. In practice, the degree of conformance among APIs labeled RESTful can vary.
 
-**RPC** — Remote Procedure Call — là mô hình tương tác trong đó client yêu cầu phía xa thực hiện một thủ tục hoặc phương thức. Hợp đồng thường tập trung vào tên thao tác, tham số đầu vào và kết quả trả về. RPC có thể chạy trên HTTP hoặc trên cơ chế truyền thông khác.
+**RPC** — Remote Procedure Call — is an interaction model in which a client requests a remote party to execute a procedure or method. The contract typically focuses on operation names, input parameters, and return results. RPC can run over HTTP or over another transport mechanism.
 
-| Khái niệm | Câu hỏi chính | Điều khái niệm đó chưa bảo đảm |
+| Concept | Core question | What the concept does not guarantee |
 | --- | --- | --- |
-| HTTP API | Hai phía trao đổi bằng giao thức nào? | Chưa bảo đảm thiết kế theo REST, chưa quy định định dạng body |
-| RESTful API | Hệ thống tổ chức tài nguyên và tương tác theo những ràng buộc nào? | Chưa thể kết luận chỉ từ một đường dẫn có danh từ |
-| API kiểu RPC | Client yêu cầu thực hiện thao tác phía xa nào? | Chưa cho biết có dùng HTTP, JSON hay một giao thức RPC cụ thể |
+| HTTP API | Which protocol do both sides exchange over? | Does not guarantee REST design, nor specify body format |
+| RESTful API | Under which constraints does the system organize resources and interactions? | Cannot be concluded solely from a path containing nouns |
+| RPC-style API | Which remote operation does the client ask to execute? | Does not indicate whether HTTP, JSON, or a specific RPC protocol is used |
 
-Ví dụ, cả hai request sau đều thuộc HTTP API:
+For example, both requests below belong to HTTP APIs:
 
 ```http
 GET /orders/ord-123 HTTP/1.1
@@ -36,23 +36,23 @@ Content-Type: application/json
 {"method":"getOrder","params":{"orderId":"ord-123"}}
 ```
 
-Request thứ nhất thể hiện cách tiếp cận tài nguyên: lấy biểu diễn của đơn hàng có định danh `ord-123`. Request thứ hai thể hiện lời gọi thao tác: thực thi `getOrder` với tham số tương ứng. Ví dụ thứ hai là một hợp đồng RPC tự định nghĩa, chưa phải thông điệp JSON-RPC 2.0 hoàn chỉnh.
+The first request reflects the resource approach: retrieving a representation of the order identified by `ord-123`. The second request reflects an operation call: executing `getOrder` with corresponding parameters. The second example is a custom RPC contract, not a complete JSON-RPC 2.0 message.
 
-Hai request đủ để minh họa sự khác nhau về mô hình tương tác, nhưng chưa đủ để chứng minh toàn bộ API thứ nhất tuân thủ REST.
+The two requests suffice to illustrate the difference in interaction models, though not enough to prove the entire first API conforms to REST.
 
-## 2. HTTP API: giao thức chung, nhiều cách thiết kế
+## 2. HTTP API: shared protocol, multiple design styles
 
-HTTP cung cấp các thành phần dùng chung giữa client, server và hạ tầng trung gian:
+HTTP provides components shared among clients, servers, and intermediary infrastructure:
 
-- URI xác định đích của request.
-- Phương thức như `GET`, `POST`, `PUT`, `PATCH`, `DELETE` diễn đạt ngữ nghĩa của request.
-- Header mang metadata như định dạng mong muốn, điều kiện truy cập cache hoặc thông tin xác thực.
-- Mã trạng thái cho biết kết quả xử lý ở lớp HTTP.
-- Body có thể mang biểu diễn tài nguyên, dữ liệu đầu vào hoặc kết quả của một thao tác.
+- URIs identify the target of a request.
+- Methods such as `GET`, `POST`, `PUT`, `PATCH`, `DELETE` express the semantics of the request.
+- Headers carry metadata such as desired format, cache access conditions, or authentication credentials.
+- Status codes indicate processing outcomes at the HTTP layer.
+- Bodies can carry resource representations, input data, or operation results.
 
-Body của HTTP API có thể là JSON, XML, văn bản, dữ liệu nhị phân hoặc định dạng khác. Một response thành công cũng có thể không có body, chẳng hạn `204 No Content`.
+An HTTP API body can be JSON, XML, plain text, binary data, or other formats. A successful response can also have no body, such as `204 No Content`.
 
-### 2.1. HTTP API không đồng nghĩa với JSON API
+### 2.1. HTTP API is not synonymous with JSON API
 
 ```http
 GET /documents/doc-123/content HTTP/1.1
@@ -60,13 +60,13 @@ Host: api.example.test
 Accept: application/pdf
 ```
 
-Một API tải tài liệu có thể trả về `Content-Type: application/pdf`. Nó vẫn là HTTP API dù payload không phải JSON.
+A document-download API can return `Content-Type: application/pdf`. It is still an HTTP API even though the payload is not JSON.
 
-Ngược lại, JSON có thể được truyền qua một kênh không phải HTTP. Vì vậy, định dạng dữ liệu và giao thức truyền thông là hai quyết định riêng.
+Conversely, JSON can be transmitted over a non-HTTP channel. Therefore, data format and communication protocol are two separate decisions.
 
-### 2.2. Dùng HTTP không tự động đồng nghĩa với dùng đúng ngữ nghĩa HTTP
+### 2.2. Using HTTP does not automatically mean using HTTP semantics properly
 
-Một hệ thống có thể công bố các endpoint như:
+A system might expose endpoints like:
 
 ```http
 POST /getOrder
@@ -74,26 +74,26 @@ POST /createOrder
 POST /cancelOrder
 ```
 
-Đây là HTTP API theo kiểu RPC qua các endpoint riêng. Nó không trở thành REST chỉ vì request và response dùng JSON.
+This is an RPC-style HTTP API via separate endpoints. It does not become REST simply because requests and responses use JSON.
 
-Dùng `POST` để gửi lời gọi RPC không tự thân là sai. Tuy nhiên, các tên thao tác nằm trong URI hoặc body, nên client phải hiểu hợp đồng thao tác để biết lời gọi nào đọc dữ liệu, lời gọi nào thay đổi dữ liệu và lời gọi nào có thể gửi lại.
+Using `POST` to send RPC calls is not inherently wrong. However, because operation names live in the URI or body, the client must understand the operation contract to know which calls read data, which mutate data, and which can be retried.
 
-Ngược lại, dùng `GET /deleteOrder?id=ord-123` để xóa đơn hàng vi phạm ngữ nghĩa an toàn của `GET`. Trình duyệt, bộ thu thập dữ liệu hoặc hạ tầng có thể chủ động lấy một URI mà không mong đợi thay đổi nghiệp vụ. Sai lầm ở đây là chọn phương thức không phù hợp, không đơn thuần là đặt tên URI có động từ.
+Conversely, using `GET /deleteOrder?id=ord-123` to delete an order violates the safe semantics of `GET`. Browsers, crawlers, or infrastructure may proactively fetch a URI without expecting business mutations. The mistake here is choosing an inappropriate method, not merely putting a verb in the URI.
 
-## 3. RESTful API: tài nguyên, biểu diễn và giao diện thống nhất
+## 3. RESTful API: resources, representations, and uniform interface
 
-### 3.1. Resource không đồng nghĩa với bảng cơ sở dữ liệu
+### 3.1. Resource is not synonymous with database table
 
-**Resource**, hay tài nguyên, là một khái niệm mà API định danh và cho phép tương tác. Nó có thể là:
+A **resource** is a concept identified and exposed for interaction by an API. It can be:
 
-- Một đơn hàng: `/orders/ord-123`.
-- Một tập đơn hàng: `/orders`.
-- Một lần hủy đơn hàng: `/orders/ord-123/cancellations/can-456`.
-- Một tác vụ xuất báo cáo: `/report-jobs/job-789`.
+- An order: `/orders/ord-123`.
+- A collection of orders: `/orders`.
+- An order cancellation: `/orders/ord-123/cancellations/can-456`.
+- A report export job: `/report-jobs/job-789`.
 
-Resource không bắt buộc ánh xạ trực tiếp tới một bảng hoặc một entity trong Java. Một tác vụ tính toán, một kết quả tổng hợp hoặc một quy trình nghiệp vụ cũng có thể được mô hình hóa thành tài nguyên nếu có định danh, trạng thái và vòng đời có ý nghĩa.
+A resource does not have to map directly to a table or a Java entity. A computation task, an aggregated result, or a business workflow can also be modeled as a resource if it has a meaningful identifier, state, and lifecycle.
 
-**Representation**, hay biểu diễn, là dữ liệu mô tả trạng thái của tài nguyên tại thời điểm trao đổi. JSON sau là một biểu diễn của đơn hàng, không phải chính đối tượng Java hoặc bản ghi database:
+A **representation** is data describing the state of a resource at the moment of exchange. The JSON below is a representation of an order, not the Java object or database record itself:
 
 ```json
 {
@@ -105,35 +105,35 @@ Resource không bắt buộc ánh xạ trực tiếp tới một bảng hoặc m
 }
 ```
 
-Hợp đồng cần làm rõ ý nghĩa của `status`, các field bắt buộc, các giá trị hợp lệ và những điều client được phép thực hiện. Tên field đẹp chưa đủ tạo nên một hợp đồng rõ ràng.
+The contract must clarify the meaning of `status`, required fields, valid values, and what the client is allowed to do. Nice field names alone do not make a clear contract.
 
-### 3.2. Các ràng buộc kiến trúc của REST
+### 3.2. Architectural constraints of REST
 
-| Ràng buộc | Ý nghĩa trong thiết kế API |
+| Constraint | Meaning in API design |
 | --- | --- |
-| Client–server | Tách trách nhiệm giao diện sử dụng và trách nhiệm cung cấp dữ liệu, dịch vụ |
-| Stateless | Mỗi request mang đủ ngữ cảnh cần thiết để server hiểu yêu cầu, không phụ thuộc trạng thái phiên hội thoại đã giữ lại từ các request trước |
-| Cache | Response cho biết khả năng được lưu và tái sử dụng theo ngữ nghĩa cache áp dụng |
-| Uniform interface | Các bên tương tác qua một giao diện thống nhất, thay vì mỗi tài nguyên có một bộ quy tắc hoàn toàn riêng |
-| Layered system | Client không cần biết nó đang kết nối trực tiếp đến server cuối hay đi qua các lớp trung gian |
-| Code on demand, tùy chọn | Server có thể cung cấp mã thực thi để mở rộng khả năng của client; không phải yêu cầu bắt buộc |
+| Client–server | Separates user-interface responsibilities from data- and service-providing responsibilities |
+| Stateless | Each request carries all context needed for the server to understand it, without relying on conversational session state retained from previous requests |
+| Cache | Responses indicate whether they can be stored and reused under applicable caching semantics |
+| Uniform interface | Parties interact through a unified interface instead of each resource having completely custom rules |
+| Layered system | The client does not need to know whether it connects directly to the origin server or passes through intermediary layers |
+| Code on demand, optional | The server can supply executable code to extend client capabilities; not mandatory |
 
-Stateless không có nghĩa server không được lưu dữ liệu. Server vẫn lưu đơn hàng, tài khoản, trạng thái xử lý tác vụ hoặc dữ liệu phân quyền. Điều cần tránh là phụ thuộc vào một trạng thái hội thoại ngầm, chẳng hạn bắt buộc client đã gọi `selectCurrentOrder` trước thì một request `confirmCurrentOrder` thiếu định danh mới được hiểu đúng.
+Stateless does not mean the server cannot store data. The server still persists orders, accounts, job processing states, or authorization data. What must be avoided is depending on implicit conversational state, such as requiring the client to have called `selectCurrentOrder` beforehand for an identifier-less `confirmCurrentOrder` request to be understood correctly.
 
-REST cũng không bắt buộc mọi response đều được cache công khai. Một response có thể không cho lưu cache; một response khác có thể chỉ được lưu trong cache riêng của client. Điểm cốt lõi là khả năng tái sử dụng phải được xác định phù hợp với dữ liệu và giao thức.
+REST also does not force every response to be publicly cached. One response might forbid caching; another might only be cacheable in a client's private cache. The core point is that reusability must be defined appropriately for the data and protocol.
 
-Uniform interface thường được giải thích qua bốn khía cạnh:
+Uniform interface is commonly explained through four aspects:
 
-1. Định danh tài nguyên.
-2. Thao tác tài nguyên thông qua các biểu diễn.
-3. Thông điệp có đủ thông tin mô tả cách diễn giải, kết hợp với chuẩn giao thức và media type.
-4. Hypermedia dẫn dắt các bước tương tác tiếp theo của ứng dụng.
+1. Resource identification.
+2. Resource manipulation through representations.
+3. Messages containing enough information to describe how to interpret them, combined with protocol standards and media types.
+4. Hypermedia guiding the next interaction steps of the application.
 
-Trên HTTP, URI, phương thức, mã trạng thái, header và media type cùng góp phần tạo giao diện thống nhất. Chỉ đổi `/getOrder` thành `/orders/ord-123` mới giải quyết một phần nhỏ.
+Over HTTP, URIs, methods, status codes, headers, and media types work together to create a uniform interface. Merely renaming `/getOrder` to `/orders/ord-123` solves only a small part.
 
-### 3.3. Hypermedia và cách dùng từ RESTful trong thực tế
+### 3.3. Hypermedia and practical usage of the term RESTful
 
-Một response có thể cung cấp liên kết đến chính tài nguyên và những bước tương tác có liên quan. Ví dụ minh họa sau dùng cấu trúc `_links` do API tự quy định:
+A response can provide links to the resource itself and related interaction steps. The illustrative example below uses an API-defined `_links` structure:
 
 ```json
 {
@@ -146,13 +146,13 @@ Một response có thể cung cấp liên kết đến chính tài nguyên và n
 }
 ```
 
-Client vẫn cần hiểu quan hệ liên kết, media type và quy tắc sử dụng do hợp đồng quy định. Chỉ thêm `_links` hoặc một URL ngẫu nhiên chưa đủ đáp ứng toàn bộ yêu cầu hypermedia. Tên `_links` ở đây cũng không có nghĩa response tự động tuân thủ một chuẩn hypermedia cụ thể.
+The client still needs to understand link relations, media types, and usage rules specified by the contract. Simply adding `_links` or an arbitrary URL does not fulfill all hypermedia requirements. Nor does the name `_links` here mean the response automatically conforms to a specific hypermedia standard.
 
-Nhiều API trong thực tế được gọi là RESTful vì chúng thiết kế theo tài nguyên và tận dụng HTTP, dù chưa áp dụng đầy đủ hypermedia. Khi đánh giá, hãy nói cụ thể: API đã có định danh tài nguyên và ngữ nghĩa HTTP rõ ràng, còn mức độ áp dụng các ràng buộc REST khác cần xem xét thêm. Nhãn RESTful không phải chứng chỉ chất lượng.
+Many APIs in practice are called RESTful because they are designed around resources and leverage HTTP, even without fully applying hypermedia. When evaluating, be specific: the API has clear resource identification and HTTP semantics, while the degree of conformance to other REST constraints needs further review. The RESTful label is not a quality certificate.
 
-## 4. RPC: thao tác nghiệp vụ là trung tâm của hợp đồng
+## 4. RPC: business operations at the center of the contract
 
-Với RPC, client thường nghĩ theo dạng:
+With RPC, clients typically think in forms like:
 
 ```text
 getOrder(orderId)
@@ -161,13 +161,13 @@ cancelOrder(orderId, reason)
 calculateShipping(orderId, destination)
 ```
 
-Hợp đồng định nghĩa tên thao tác, tham số, kiểu kết quả và mô hình lỗi. Một client SDK có thể trình bày các lời gọi này như phương thức cục bộ, nhưng việc thực thi vẫn qua mạng và có thể gặp timeout, mất kết nối hoặc lỗi từ server.
+The contract defines operation names, parameters, result types, and error models. A client SDK may present these calls as local methods, yet execution still occurs over a network and can encounter timeouts, dropped connections, or server errors.
 
-### 4.1. RPC qua một endpoint HTTP
+### 4.1. RPC over a single HTTP endpoint
 
-JSON-RPC 2.0 là một ví dụ về giao thức RPC dùng JSON. HTTP có thể được chọn làm cơ chế vận chuyển, nhưng bản thân JSON-RPC không chỉ dành riêng cho HTTP.
+JSON-RPC 2.0 is an example of an RPC protocol using JSON. HTTP can be chosen as the transport, though JSON-RPC itself is not exclusive to HTTP.
 
-Request JSON-RPC 2.0 có định danh lời gọi:
+A JSON-RPC 2.0 request carries a call identifier:
 
 ```http
 POST /rpc HTTP/1.1
@@ -182,7 +182,7 @@ Content-Type: application/json
 }
 ```
 
-Response thành công tương ứng:
+Corresponding success response:
 
 ```http
 HTTP/1.1 200 OK
@@ -198,32 +198,32 @@ Content-Type: application/json
 }
 ```
 
-`id` giúp ghép response với request; nó không phải khóa idempotency. Lặp lại một request tạo đơn hàng với cùng `id` không tự động bảo đảm server chỉ tạo một đơn.
+`id` correlates the response with the request; it is not an idempotency key. Repeating an order-creation request with the same `id` does not automatically ensure the server creates only one order.
 
-Một JSON-RPC response lỗi dùng `error` thay cho `result`. Cách ánh xạ lỗi RPC sang mã trạng thái HTTP phụ thuộc hợp đồng vận chuyển; không thể suy ra tất cả API kiểu RPC đều trả `200` cho mọi tình huống.
+A JSON-RPC error response uses `error` instead of `result`. How RPC errors map to HTTP status codes depends on the transport contract; you cannot assume all RPC-style APIs return `200` for every situation.
 
-### 4.2. RPC qua nhiều endpoint và RPC có kiểu dữ liệu
+### 4.2. Multi-endpoint RPC and typed RPC
 
-RPC không bắt buộc có một URL `/rpc`. API như `POST /orders/cancel` nhận `{ "orderId": "ord-123" }` cũng có thể mang mô hình RPC vì hợp đồng xoay quanh lời gọi thao tác.
+RPC does not require a single `/rpc` URL. An API like `POST /orders/cancel` accepting `{ "orderId": "ord-123" }` can also embody an RPC model because the contract revolves around invoking an operation.
 
-gRPC là một ví dụ khác: hợp đồng mô tả service và các phương thức, thường dùng Protocol Buffers và HTTP/2. Từ ví dụ đó không nên suy ra mọi RPC đều dùng Protocol Buffers, mọi HTTP/2 API đều là gRPC hoặc mọi RPC đều có hiệu năng giống nhau.
+gRPC is another example: the contract describes services and methods, typically using Protocol Buffers and HTTP/2. From that example, do not infer that all RPC uses Protocol Buffers, all HTTP/2 APIs are gRPC, or all RPC systems have identical performance.
 
-RPC có thể phù hợp khi nghiệp vụ được diễn đạt tự nhiên bằng các lệnh như tính giá, tối ưu lịch giao hoặc chạy một thuật toán. Nó vẫn cần hợp đồng dữ liệu, kiểm soát lỗi, xác thực, phân quyền và chiến lược xử lý retry.
+RPC can fit well when business logic is naturally expressed as commands like pricing calculation, delivery route optimization, or running an algorithm. It still requires a data contract, error handling, authentication, authorization, and a retry strategy.
 
-## 5. Cùng một nghiệp vụ, hai cách xây dựng hợp đồng
+## 5. Same business domain, two ways to build the contract
 
-Xét một hệ thống đặt hàng cần tạo đơn, đọc đơn, tìm đơn và hủy đơn. Các endpoint sau là ví dụ thiết kế, không phải quy tắc bắt buộc cho mọi hệ thống.
+Consider an ordering system that needs to create, read, search, and cancel orders. The endpoints below are design examples, not mandatory rules for every system.
 
-| Nghiệp vụ | Cách tiếp cận tài nguyên trên HTTP | Cách tiếp cận RPC trên HTTP |
+| Business capability | Resource approach over HTTP | RPC approach over HTTP |
 | --- | --- | --- |
-| Đọc đơn | `GET /orders/ord-123` | `POST /rpc` gọi `orders.get` |
-| Tạo đơn | `POST /orders` | `POST /rpc` gọi `orders.create` |
-| Tìm đơn chờ xử lý | `GET /orders?status=PENDING` | `POST /rpc` gọi `orders.search` |
-| Ghi nhận yêu cầu hủy | `POST /orders/ord-123/cancellations` | `POST /rpc` gọi `orders.cancel` |
+| Read order | `GET /orders/ord-123` | `POST /rpc` calling `orders.get` |
+| Create order | `POST /orders` | `POST /rpc` calling `orders.create` |
+| Find pending orders | `GET /orders?status=PENDING` | `POST /rpc` calling `orders.search` |
+| Record cancellation request | `POST /orders/ord-123/cancellations` | `POST /rpc` calling `orders.cancel` |
 
-Bảng chỉ so sánh cách biểu đạt. Hệ thống có thể triển khai bất đồng bộ, phân quyền hoặc lưu trữ rất khác nhau dù có endpoint giống nhau.
+The table only compares expression styles. Systems can implement asynchronous processing, authorization, or storage very differently despite having identical endpoints.
 
-### 5.1. Tạo đơn theo cách tiếp cận tài nguyên
+### 5.1. Creating an order via the resource approach
 
 ```http
 POST /orders HTTP/1.1
@@ -238,7 +238,7 @@ Accept: application/json
 }
 ```
 
-Nếu đơn hàng đã được tạo thành công, server có thể trả:
+If the order was created successfully, the server can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -254,9 +254,9 @@ Content-Type: application/json
 }
 ```
 
-Ở đây, `POST /orders` yêu cầu collection xử lý việc tạo thành viên mới; `Location` chỉ tới tài nguyên đã tạo. Trạng thái `PENDING` là trạng thái nghiệp vụ của đơn hàng. Nó không mâu thuẫn với `201`: đơn hàng đã tồn tại dù quy trình giao hàng chưa hoàn tất.
+Here, `POST /orders` asks the collection to handle creating a new member; `Location` points to the created resource. The `PENDING` status is the order's business state. It does not conflict with `201`: the order already exists even though fulfillment has not completed.
 
-### 5.2. Tạo đơn theo kiểu RPC
+### 5.2. Creating an order via RPC style
 
 ```http
 POST /rpc HTTP/1.1
@@ -289,71 +289,71 @@ Content-Type: application/json
 }
 ```
 
-Client gọi `orders.create` và đọc kết quả của thao tác. Việc endpoint HTTP trả `200` trong ví dụ này không có nghĩa API không tạo dữ liệu; kết quả nghiệp vụ nằm trong hợp đồng RPC. Nếu cần khả năng khám phá tài nguyên qua HTTP, hợp đồng vẫn có thể bổ sung URI của đơn hàng trong kết quả.
+The client calls `orders.create` and reads the operation result. That the HTTP endpoint returns `200` in this example does not mean the API created no data; the business outcome resides in the RPC contract. If HTTP resource discoverability is needed, the contract can still include the order's URI in the result.
 
-### 5.3. Hủy đơn: hiểu nghiệp vụ trước khi chọn phương thức
+### 5.3. Canceling an order: understand the domain before choosing a method
 
-Có ít nhất ba cách biểu đạt một yêu cầu hủy:
+There are at least three ways to express a cancellation request:
 
-- `POST /orders/ord-123/cancellations`: tạo một bản ghi hoặc yêu cầu hủy, có thể có lý do, người yêu cầu và trạng thái xử lý riêng.
-- `PATCH /orders/ord-123`: thay đổi trạng thái đơn hàng bằng một định dạng patch đã được định nghĩa, nếu quy tắc nghiệp vụ cho phép.
-- Lời gọi RPC `orders.cancel`: yêu cầu thực hiện một thao tác hủy được mô tả rõ bằng tham số và kết quả.
+- `POST /orders/ord-123/cancellations`: creates a cancellation record or request, which can have its own reason, requester, and processing status.
+- `PATCH /orders/ord-123`: changes the order's status using a defined patch format, if business rules permit.
+- RPC call `orders.cancel`: requests executing a cancellation operation clearly described by parameters and results.
 
-Không nên chọn `DELETE /orders/ord-123` chỉ vì muốn đơn hàng “biến mất khỏi màn hình”. `DELETE` diễn đạt việc loại bỏ mối liên hệ giữa URI đích và chức năng hiện có của tài nguyên; nó không bắt buộc phải xóa vật lý mọi dữ liệu. Trong nhiều miền nghiệp vụ, một đơn bị hủy vẫn phải tra cứu được, nên thao tác hủy và thao tác xóa là hai khái niệm khác nhau.
+Do not pick `DELETE /orders/ord-123` merely because you want the order to "disappear from the screen." `DELETE` expresses removing the association between the target URI and the resource's current functionality; it does not mandate physically erasing all data. In many business domains, a canceled order must remain queryable, so canceling and deleting are two different concepts.
 
-Việc tạo tài nguyên `cancellation` chỉ có ý nghĩa khi nó phản ánh một khái niệm trong hợp đồng. Bọc mọi động từ bằng một danh từ mới mà không xác định định danh, trạng thái và vòng đời sẽ không tự làm API tốt hơn.
+Creating a `cancellation` resource only makes sense when it reflects a concept in the contract. Wrapping every verb in a new noun without defining an identifier, state, and lifecycle will not automatically improve an API.
 
-## 6. Những khác biệt ảnh hưởng tới client và hạ tầng
+## 6. Differences affecting clients and infrastructure
 
-### 6.1. An toàn và idempotency
+### 6.1. Safety and idempotency
 
-**Safe**, hay an toàn theo ngữ nghĩa HTTP, nghĩa là client không yêu cầu thay đổi trạng thái ứng dụng khi thực hiện phương thức đó. **Idempotent**, hay lũy đẳng, nghĩa là gửi lặp lại cùng một request có cùng tác động dự định lên server như gửi một lần.
+**Safe**, under HTTP semantics, means the client does not request any application state change when invoking that method. **Idempotent** means sending the same request repeatedly has the same intended effect on the server as sending it once.
 
-| Phương thức | Safe theo ngữ nghĩa HTTP | Idempotent theo ngữ nghĩa HTTP | Lưu ý |
+| Method | Safe per HTTP semantics | Idempotent per HTTP semantics | Notes |
 | --- | --- | --- | --- |
-| `GET` | Có | Có | Dùng để đọc; không dùng để đặt hàng hoặc hủy đơn |
-| `PUT` | Không | Có | Tạo hoặc thay thế trạng thái tại URI đã biết theo hợp đồng |
-| `DELETE` | Không | Có | Các lần gọi có thể trả mã khác nhau nhưng tác động dự định vẫn lũy đẳng |
-| `POST` | Không | Không được bảo đảm | API có thể bổ sung cơ chế để một thao tác cụ thể có thể gửi lại an toàn |
-| `PATCH` | Không | Không được bảo đảm | Tùy thao tác patch: gán giá trị và tăng bộ đếm có tính chất khác nhau |
+| `GET` | Yes | Yes | Used for reading; do not use to place or cancel orders |
+| `PUT` | No | Yes | Creates or replaces state at a known URI per contract |
+| `DELETE` | No | Yes | Calls may return different codes, yet the intended effect remains idempotent |
+| `POST` | No | Not guaranteed | An API can add a mechanism so a specific operation can be safely retried |
+| `PATCH` | No | Not guaranteed | Depends on the patch operation: setting a value and incrementing a counter have different properties |
 
-Idempotency không yêu cầu mọi response giống hệt nhau. Lần `DELETE` đầu có thể trả `204`, lần sau trả `404`, trong khi trạng thái cuối cùng vẫn là không còn tài nguyên đích.
+Idempotency does not require every response to be identical. The first `DELETE` may return `204` and the next `404`, while the final state remains that the target resource is no longer present.
 
-Với RPC qua `POST /rpc`, khả năng retry không thể suy ra chỉ từ tên endpoint hoặc request ID. Hợp đồng phải xác định thao tác nào có tác động phụ và cơ chế chống thực thi lặp nếu cần.
+With RPC over `POST /rpc`, retryability cannot be inferred solely from the endpoint name or request ID. The contract must specify which operations have side effects and provide duplicate-execution protection where needed.
 
-Ngay cả với API theo tài nguyên, timeout sau `POST /orders` vẫn tạo ra sự không chắc chắn: server có thể đã tạo đơn nhưng response bị mất. Phong cách REST không tự giải quyết vấn đề này; cần một hợp đồng idempotency riêng cho thao tác tạo đơn nếu muốn retry mà không tạo trùng.
+Even in a resource-based API, a timeout after `POST /orders` still creates uncertainty: the server may have created the order while the response was lost. The REST style does not solve this automatically; a dedicated idempotency contract for order creation is needed if retrying without duplicate creation is desired.
 
-### 6.2. Cache và quan sát hệ thống
+### 6.2. Caching and system observability
 
-`GET /orders/ord-123` có URI và phương thức giúp client, gateway và công cụ giám sát nhận biết đây là request đọc một tài nguyên. Việc thực sự cache response còn phụ thuộc header, quyền truy cập và chính sách của dữ liệu.
+`GET /orders/ord-123` has a URI and method that help clients, gateways, and monitoring tools recognize this as a read request for a resource. Actually caching the response still depends on headers, access permissions, and data policies.
 
-Một endpoint RPC chung có thể đưa mọi thao tác vào `POST /rpc`; khi đó log chỉ chứa phương thức và đường dẫn sẽ khó phân biệt `orders.get` với `orders.cancel`. Hệ thống có thể bổ sung metadata về tên thao tác vào tracing và metrics theo hợp đồng.
+A shared RPC endpoint may funnel every operation into `POST /rpc`; logs containing only method and path will then struggle to distinguish `orders.get` from `orders.cancel`. The system can add operation-name metadata to tracing and metrics per contract.
 
-Không nên kết luận RPC không thể cache. Client RPC vẫn có thể cache ở cấp ứng dụng hoặc dùng cơ chế chuyên biệt. Khác biệt là mức độ có thể tận dụng ngữ nghĩa và hạ tầng HTTP sẵn có; bản thân `POST` cũng không đồng nghĩa tuyệt đối với cấm cache.
+Do not conclude that RPC cannot be cached. RPC clients can still cache at the application level or use specialized mechanisms. The difference lies in the extent to which built-in HTTP semantics and infrastructure can be leveraged; `POST` itself is not an absolute synonym for uncacheable.
 
-### 6.3. Mã trạng thái và lỗi
+### 6.3. Status codes and errors
 
-Trong API hướng tài nguyên dùng HTTP, các mã thường gặp gồm:
+In a resource-oriented API over HTTP, common codes include:
 
-| Mã | Ý nghĩa phù hợp trong ví dụ |
+| Code | Appropriate meaning in the example |
 | --- | --- |
-| `200 OK` | Đọc đơn thành công hoặc trả kết quả xử lý đồng bộ |
-| `201 Created` | Đã tạo tài nguyên; cung cấp `Location` khi cần chỉ URI tài nguyên mới |
-| `202 Accepted` | Đã chấp nhận xử lý nhưng chưa hoàn tất; hợp đồng cần mô tả cách theo dõi kết quả |
-| `204 No Content` | Thành công và không có response body |
-| `400 Bad Request` | Request không hợp lệ theo cú pháp hoặc quy tắc đầu vào mà API đã công bố |
-| `404 Not Found` | Không tìm thấy tài nguyên đích theo ngữ nghĩa API |
-| `409 Conflict` | Yêu cầu xung đột với trạng thái hiện tại, chẳng hạn đơn đã giao không thể hủy |
+| `200 OK` | Order read succeeded or synchronous processing result returned |
+| `201 Created` | Resource created; provide `Location` when the new resource URI is needed |
+| `202 Accepted` | Accepted for processing but not yet completed; the contract must describe how to track results |
+| `204 No Content` | Succeeded with no response body |
+| `400 Bad Request` | Request invalid under syntax or input rules published by the API |
+| `404 Not Found` | Target resource not found according to API semantics |
+| `409 Conflict` | Request conflicts with current state, e.g., a shipped order cannot be canceled |
 
-Đây là tập ví dụ, không phải danh mục đầy đủ hoặc ánh xạ duy nhất cho mọi lỗi validation. Điểm quan trọng là mã HTTP và body lỗi phải nhất quán với hợp đồng.
+This is a sample set, not an exhaustive catalog or a single mapping for every validation error. The key point is that HTTP codes and error bodies must stay consistent with the contract.
 
-RPC có thể có thêm mã lỗi nghiệp vụ trong payload hoặc cơ chế trạng thái riêng. Không được đồng nhất “HTTP trao đổi thành công” với “thao tác nghiệp vụ thành công”. Ngược lại, cũng không nên bỏ qua mã HTTP chỉ vì body có field `error`.
+RPC may include additional business error codes in payloads or its own status mechanisms. Do not equate "HTTP exchange succeeded" with "business operation succeeded." Conversely, do not ignore HTTP status codes simply because the body contains an `error` field.
 
-## 7. Minh họa ranh giới trong Java/Spring
+## 7. Illustrating the boundary in Java/Spring
 
-Spring có thể triển khai cả API theo tài nguyên lẫn RPC qua HTTP. Annotation `@RestController` cho biết controller trả dữ liệu trực tiếp qua response theo cơ chế của Spring; nó không kiểm chứng các ràng buộc REST cho bạn.
+Spring can implement both resource-oriented APIs and RPC over HTTP. The `@RestController` annotation indicates the controller returns data directly in the response via Spring's mechanism; it does not verify REST constraints for you.
 
-Các đoạn dưới chỉ minh họa cách ánh xạ endpoint, không phải ứng dụng hoàn chỉnh. Import, cấu hình bean, triển khai service, validation và xử lý lỗi được lược bỏ. `OrderService` đại diện cho cùng một năng lực nghiệp vụ; `getRequired` phải được triển khai để lỗi không tìm thấy được ánh xạ phù hợp.
+The snippets below only illustrate endpoint mapping, not a complete application. Imports, bean configuration, service implementation, validation, and error handling are omitted. `OrderService` represents the same business capability; `getRequired` must be implemented so not-found errors map appropriately.
 
 ```java
 public record OrderView(String id, String status) {}
@@ -365,7 +365,7 @@ public interface OrderService {
 }
 ```
 
-Controller theo tài nguyên:
+Resource-oriented controller:
 
 ```java
 @RestController
@@ -384,7 +384,7 @@ public class OrderResourceController {
 }
 ```
 
-Controller kiểu RPC qua một endpoint thao tác:
+RPC-style controller via an operation endpoint:
 
 ```java
 @RestController
@@ -403,57 +403,57 @@ public class OrderRpcController {
 }
 ```
 
-Các kiểu `public` trong ví dụ cần nằm trong các file Java tương ứng; cú pháp `record` yêu cầu Java 16 trở lên. Controller RPC này dùng hợp đồng JSON tự định nghĩa, không triển khai envelope JSON-RPC 2.0 ở phần trước.
+The `public` types in the example must reside in their respective Java files; `record` syntax requires Java 16 or higher. This RPC controller uses a custom JSON contract rather than implementing the JSON-RPC 2.0 envelope shown earlier.
 
-Cả hai controller có thể gọi cùng service và cùng trả JSON. Sự khác biệt nằm ở hợp đồng HTTP mà client nhìn thấy: một bên dùng định danh tài nguyên kết hợp `GET`, bên kia gửi tham số cho thao tác `get` bằng `POST`.
+Both controllers can call the same service and return JSON. The difference lies in the HTTP contract the client sees: one uses a resource identifier combined with `GET`, while the other sends parameters for a `get` operation via `POST`.
 
-Việc truy xuất một đơn hàng phải kiểm tra quyền của người gọi đối với đơn đó trong cả hai thiết kế. Đặt dữ liệu trong path hay body không thay thế kiểm soát truy cập.
+Retrieving an order must verify the caller's permissions on that order in both designs. Putting data in the path or body does not replace access control.
 
-## 8. Chọn cách tiếp cận dựa trên nhu cầu sử dụng
+## 8. Choosing an approach based on usage needs
 
-| Bối cảnh | Cách tiếp cận đáng cân nhắc | Câu hỏi cần làm rõ |
+| Context | Approach worth considering | Questions to clarify |
 | --- | --- | --- |
-| API cho nhiều bên tích hợp, có các thực thể và vòng đời rõ ràng | Tài nguyên trên HTTP | Có tận dụng được phương thức, mã trạng thái, liên kết và cache nhất quán không? |
-| Nghiệp vụ chủ yếu là các thao tác tính toán hoặc lệnh chuyên biệt | RPC | Tham số, kiểu kết quả, lỗi và hành vi khi retry đã rõ chưa? |
-| Giao tiếp nội bộ cần code generation và hợp đồng có kiểu | RPC có schema, chẳng hạn gRPC | Công cụ, môi trường triển khai và nhu cầu streaming có phù hợp không? |
-| Tác vụ dài cần theo dõi tiến độ | Tài nguyên tác vụ, hoặc RPC kèm cơ chế theo dõi | Client lấy trạng thái, kết quả và lỗi cuối cùng bằng cách nào? |
+| API for multiple integrators, with clear entities and lifecycles | Resources over HTTP | Can methods, status codes, links, and caching be leveraged consistently? |
+| Domain consists primarily of calculations or specialized commands | RPC | Are parameters, result types, errors, and retry behavior clear? |
+| Internal communication requiring code generation and typed contracts | Schema-driven RPC, such as gRPC | Do tooling, deployment environment, and streaming needs align? |
+| Long-running jobs requiring progress tracking | Job resource, or RPC with tracking mechanism | How does the client fetch status, results, and final errors? |
 
-Đây là các gợi ý suy luận từ đặc điểm hợp đồng, không phải quy tắc “API bên ngoài luôn REST, API nội bộ luôn RPC”. Quyết định còn phụ thuộc người dùng API, hệ sinh thái client, yêu cầu vận hành và chi phí duy trì.
+These are reasoning prompts derived from contract characteristics, not a rule that "external APIs are always REST, internal APIs are always RPC." Decisions also depend on API consumers, client ecosystems, operational requirements, and maintenance costs.
 
-Với một thao tác như xuất báo cáo, thiết kế theo tài nguyên có thể tạo `POST /report-jobs`, sau đó đọc `GET /report-jobs/job-789`. Khi tạo tài nguyên tác vụ đã hoàn tất, server có thể trả `201` dù báo cáo đang chạy; khi chỉ chấp nhận yêu cầu để xử lý sau, `202` có thể phù hợp. Hợp đồng phải nói rõ điều gì đã hoàn thành và cách theo dõi kết quả.
+For an operation like exporting a report, a resource-oriented design could create `POST /report-jobs`, then read `GET /report-jobs/job-789`. When creating the job resource completes, the server can return `201` even while the report is running; when it only accepts the request for later processing, `202` may be appropriate. The contract must state clearly what has completed and how to track outcomes.
 
-Một API có thể kết hợp nhiều cách tiếp cận. Ví dụ, tài nguyên đơn hàng dùng HTTP theo hướng REST, còn một service tính toán nội bộ dùng RPC. Nếu kết hợp trong cùng API công khai, cần quy ước nhất quán để client hiểu sự khác nhau; không thể dựa vào một nhãn chung để giải thích mọi endpoint.
+An API can combine multiple approaches. For example, order resources use REST-oriented HTTP, while an internal pricing service uses RPC. When combining styles in the same public API, consistent conventions are needed so clients understand the differences; a single blanket label cannot explain every endpoint.
 
-OpenAPI mô tả được nhiều hợp đồng HTTP, bao gồm API hướng tài nguyên và API HTTP mang kiểu RPC. Có tài liệu OpenAPI hoặc giao diện Swagger không phải bằng chứng API đã tuân thủ REST.
+OpenAPI can describe many HTTP contracts, including both resource-oriented APIs and RPC-style HTTP APIs. Having an OpenAPI document or Swagger UI is not proof that an API complies with REST.
 
-## 9. Những ngộ nhận cần tránh
+## 9. Misconceptions to avoid
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| “Trả JSON là REST.” | JSON là định dạng biểu diễn; REST là phong cách kiến trúc. |
-| “HTTP API và RESTful API là hai loại loại trừ nhau.” | Trong phạm vi bài học, RESTful API trên HTTP cũng là HTTP API. |
-| “Đường dẫn có danh từ thì chắc chắn RESTful.” | Còn phải xem ngữ nghĩa phương thức, stateless, cache, giao diện thống nhất và các ràng buộc khác. |
-| “RPC chỉ là dùng POST.” | RPC tập trung vào lời gọi thao tác; `POST` cũng được dùng hợp lệ trong API theo tài nguyên. |
-| “REST chỉ làm CRUD.” | Resource có thể biểu diễn tác vụ, quy trình và kết quả tính toán, không chỉ bản ghi dữ liệu. |
-| “Stateless nghĩa là server không được có trạng thái.” | Server có thể giữ trạng thái tài nguyên; request không được phụ thuộc ngữ cảnh hội thoại ngầm đã giữ từ request trước. |
-| “REST luôn chậm hơn RPC.” | Độ trễ còn phụ thuộc payload, số lượt trao đổi, cache, xử lý nghiệp vụ và triển khai; nhãn kiến trúc chưa đủ để kết luận. |
-| “RPC làm client không cần hiểu lỗi mạng.” | Lời gọi từ xa vẫn có timeout, lỗi vận chuyển và kết quả không chắc chắn sau mất kết nối. |
-| “Đổi tên endpoint là hoàn tất chuyển RPC sang REST.” | Cần xem lại mô hình tài nguyên, hợp đồng, ngữ nghĩa HTTP và cách client đi qua các trạng thái nghiệp vụ. |
+| "Returning JSON is REST." | JSON is a representation format; REST is an architectural style. |
+| "HTTP API and RESTful API are mutually exclusive." | Within this lesson's scope, a RESTful API over HTTP is also an HTTP API. |
+| "A path with nouns is definitely RESTful." | You must also examine method semantics, statelessness, caching, uniform interface, and other constraints. |
+| "RPC just means using POST." | RPC focuses on operation calls; `POST` is also used validly in resource-based APIs. |
+| "REST only does CRUD." | Resources can represent jobs, workflows, and computed results, not just data records. |
+| "Stateless means the server cannot have state." | The server can hold resource state; requests must not depend on implicit conversational context retained from previous requests. |
+| "REST is always slower than RPC." | Latency also depends on payloads, round trips, caching, business processing, and implementation; an architectural label alone is insufficient to conclude. |
+| "RPC frees clients from understanding network errors." | Remote calls still face timeouts, transport failures, and uncertain outcomes after connection loss. |
+| "Renaming endpoints completes converting RPC to REST." | You must revisit the resource model, contract, HTTP semantics, and how clients navigate business states. |
 
-## 10. Tự phân loại một hợp đồng API
+## 10. Classifying an API contract yourself
 
-Khi gặp một API mới, hãy đọc theo thứ tự:
+When encountering a new API, inspect it in order:
 
-1. **Giao thức:** API có trao đổi bằng HTTP không? Nếu có, có thể gọi nó là HTTP API.
-2. **Đơn vị tương tác:** Client làm việc với tài nguyên được định danh, hay gửi tên thao tác và tham số?
-3. **Ngữ nghĩa HTTP:** Phương thức, mã trạng thái và header có diễn đạt đúng kết quả không?
-4. **Hợp đồng:** Field, lỗi, tác động phụ và điều kiện gửi lại request có rõ không?
-5. **Ràng buộc kiến trúc:** Có bằng chứng về stateless, cache, giao diện thống nhất, hypermedia và khả năng đi qua các lớp trung gian không?
+1. **Protocol:** Does the API communicate over HTTP? If so, it can be called an HTTP API.
+2. **Unit of interaction:** Does the client work with identified resources, or send operation names and parameters?
+3. **HTTP semantics:** Do methods, status codes, and headers accurately express outcomes?
+4. **Contract:** Are fields, errors, side effects, and retry conditions clear?
+5. **Architectural constraints:** Is there evidence of statelessness, caching, uniform interface, hypermedia, and traversing intermediary layers?
 
-Thử xét ba mô tả:
+Consider three descriptions:
 
-- `GET /products/prd-10` chỉ đọc sản phẩm, có response và header cache rõ ràng: biểu hiện thiết kế tài nguyên tốt, nhưng vẫn cần xem toàn bộ API trước khi kết luận tuân thủ REST đầy đủ.
-- `POST /rpc` với `method: "products.get"`: HTTP API theo kiểu RPC, dù kết quả cũng là một sản phẩm.
-- `GET /orders/ord-123?cancel=true` làm hủy đơn: URI có danh từ nhưng dùng sai ngữ nghĩa `GET`.
+- `GET /products/prd-10` only reads a product, with clear responses and cache headers: exhibits good resource design, though the entire API still needs review before concluding full REST compliance.
+- `POST /rpc` with `method: "products.get"`: an RPC-style HTTP API, even though the result is also a product.
+- `GET /orders/ord-123?cancel=true` cancels an order: the URI has a noun, yet misuses `GET` semantics.
 
-Kết quả phân loại hữu ích phải giải thích được API đang tổ chức tương tác như thế nào và hệ quả đối với client. Một kết luận như “HTTP API hướng tài nguyên, dùng đúng phương thức nhưng chưa có bằng chứng về hypermedia” có giá trị hơn việc gắn nhãn RESTful chỉ từ hình thức URL.
+A useful classification must explain how the API organizes interactions and the implications for clients. A conclusion such as "resource-oriented HTTP API, uses methods properly, but lacks evidence of hypermedia" is far more valuable than slapping on a RESTful label based solely on URL appearance.

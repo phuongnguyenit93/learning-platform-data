@@ -1,163 +1,163 @@
-# Kiểm tra backup và quyền sở hữu dữ liệu trước khi xóa volume
+# Verifying Backups and Data Ownership Before Deleting Volumes
 
-Xóa Docker volume có thể làm mất dữ liệu lâu dài của ứng dụng. Trước khi thực hiện, cần xác định volume chứa dữ liệu gì, service nào đang hoặc từng sử dụng nó, ai chịu trách nhiệm về dữ liệu, backup có nhất quán và phục hồi được hay không, cùng các yêu cầu lưu trữ và retention. Một volume không còn được container sử dụng chưa chắc đã là dữ liệu rác; container đã dừng vẫn có thể tham chiếu volume, và một volume không còn tham chiếu có thể vẫn chứa dữ liệu cần giữ để audit, rollback hoặc khôi phục.
+Deleting a Docker volume can permanently destroy long-lived application data. Before proceeding, determine what data the volume holds, which services currently use or previously used it, who is responsible for the data, whether backups are consistent and restorable, and any storage and retention requirements. A volume no longer used by containers is not necessarily junk data; stopped containers may still reference the volume, and an unreferenced volume may still contain data required for auditing, rollback, or recovery.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này trình bày cách kiểm kê volume, xác định quyền sở hữu dữ liệu, tạo và xác minh backup, thử phục hồi, rồi mới quyết định xóa volume theo phạm vi đã xác nhận.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, while practicing building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. This lesson covers how to inventory volumes, determine data ownership, create and verify backups, test restoration, and only then delete volumes within a confirmed scope.
 
-## 1. Vì sao phải kiểm tra trước khi xóa volume?
+## 1. Why Inspect Before Deleting Volumes?
 
-Container có thể được tạo lại từ image, nhưng dữ liệu trong volume thường tồn tại độc lập với vòng đời container. Database files, uploaded documents, queue state, application state, certificates hoặc dữ liệu người dùng có thể nằm trong volume.
+Containers can be recreated from images, but volume data typically persists independently of container lifecycles. Database files, uploaded documents, queue states, application states, certificates, or user data may reside inside volumes.
 
-Các thao tác có thể gây mất dữ liệu:
+Operations that can cause data loss:
 
-- Xóa named volume bằng docker volume rm.
-- Xóa container kèm anonymous volume bằng docker rm -v.
-- Dùng docker compose down -v để xóa các volume được Compose quản lý trong project.
-- Dùng docker volume prune để xóa volume không được container tham chiếu.
-- Xóa thủ công thư mục host được bind mount.
-- Xóa volume trên storage backend hoặc volume plugin.
+- Deleting a named volume with `docker volume rm`.
+- Deleting a container along with anonymous volumes via `docker rm -v`.
+- Using `docker compose down -v` to delete Compose-managed volumes in a project.
+- Using `docker volume prune` to delete unreferenced volumes.
+- Manually deleting a bind-mounted host directory.
+- Deleting volumes on a storage backend or volume plugin.
 
-Không thể dựa vào tên volume, tuổi volume hoặc việc container hiện không chạy để kết luận dữ liệu có thể xóa. Trước hết phải xác định mục đích, chủ sở hữu và khả năng khôi phục.
+You cannot rely on volume name, volume age, or the fact that a container is not currently running to conclude data can be deleted. First establish purpose, ownership, and recoverability.
 
-## 2. Phân biệt container lifecycle và volume lifecycle
+## 2. Distinguishing Container Lifecycle and Volume Lifecycle
 
-Container và volume có lifecycle khác nhau:
+Containers and volumes have different lifecycles:
 
-- Container là instance được tạo từ image, có writable layer và cấu hình runtime.
-- Named volume có vòng đời riêng do Docker quản lý hoặc do volume driver bên ngoài quản lý.
-- Anonymous volume được tạo mà không có tên do người dùng chọn; nó vẫn có thể tồn tại sau khi container bị xóa.
-- Bind mount ánh xạ trực tiếp một đường dẫn host; dữ liệu nằm trên filesystem host chứ không phải Docker-managed volume.
-- tmpfs là vùng lưu trữ tạm trong memory, không có mục đích giữ dữ liệu bền vững qua vòng đời host.
+- A container is an instance created from an image, with a writable layer and runtime configuration.
+- A named volume has its own lifecycle managed by Docker or an external volume driver.
+- An anonymous volume is created without a user-chosen name; it can still persist after the container is deleted.
+- A bind mount directly maps a host path; data lives on the host filesystem rather than a Docker-managed volume.
+- `tmpfs` is temporary in-memory storage not intended to persist data across host lifecycles.
 
-Xóa container không đồng nghĩa xóa named volume. Ngược lại, một số lệnh có tùy chọn xóa volume có thể làm mất dữ liệu ngay cả khi người vận hành chỉ định dọn project.
+Deleting a container does not automatically delete named volumes. Conversely, certain commands include volume-deletion flags that can destroy data even when the operator intends only to clean up a project.
 
-## 3. Các loại mount và phạm vi xóa
+## 3. Mount Types and Deletion Scope
 
-| Loại mount | Dữ liệu nằm ở đâu | Cách quản lý/xóa |
+| Mount Type | Where Data Resides | How Managed/Deleted |
 |---|---|---|
-| Named volume | Docker volume store hoặc storage driver | Kiểm kê và xóa bằng Docker volume command hoặc driver |
-| Anonymous volume | Docker volume store, tên do Docker tạo | Có thể bị xóa qua docker rm -v hoặc prune tùy trạng thái |
-| Bind mount | Đường dẫn cụ thể trên host | Docker volume rm không xóa; cần quản lý file trên host |
-| tmpfs | Memory của host | Biến mất khi mount/container kết thúc; không dùng như backup bền vững |
-| Volume plugin | Storage bên ngoài như NFS hoặc hệ thống chuyên dụng | Tuân theo lifecycle và snapshot policy của driver/backend |
+| Named volume | Docker volume store or storage driver | Inventoried and deleted via Docker volume commands or driver |
+| Anonymous volume | Docker volume store, Docker-generated name | Can be deleted via `docker rm -v` or prune depending on state |
+| Bind mount | Specific path on the host | `docker volume rm` does not delete it; files managed on host |
+| `tmpfs` | Host memory | Vanishes when mount/container ends; never use as durable backup |
+| Volume plugin | External storage such as NFS or dedicated systems | Follows driver/backend lifecycle and snapshot policies |
 
-Trước khi thao tác, xác định đúng loại mount. Không dùng lệnh xóa volume cho bind mount và không xóa thư mục host chỉ vì nó có tên giống volume.
+Before acting, identify the exact mount type. Do not run volume deletion commands for bind mounts, and do not delete host directories simply because they share a volume's name.
 
-## 4. Kiểm kê volume trước khi quyết định
+## 4. Inventorying Volumes Before Deciding
 
-Liệt kê volume:
+List volumes:
 
 ~~~bash
 docker volume ls
 ~~~
 
-Xem chi tiết một volume:
+View details of a volume:
 
 ~~~bash
 docker volume inspect app-data
 ~~~
 
-Thông tin cần xem:
+Information to check:
 
-- Name: tên volume.
-- Driver: local hoặc volume driver khác.
-- Mountpoint: vị trí mount do Docker/driver cung cấp nếu có.
-- Scope: phạm vi local hoặc global tùy driver.
-- Labels: metadata do Compose, pipeline hoặc người vận hành gắn.
-- Options: tùy chọn cấu hình driver.
+- `Name`: volume name.
+- `Driver`: `local` or another volume driver.
+- `Mountpoint`: mount path provided by Docker/driver if available.
+- `Scope`: `local` or `global` depending on driver.
+- `Labels`: metadata applied by Compose, pipelines, or operators.
+- `Options`: driver configuration options.
 
-Có thể in một số trường:
+Print selected fields:
 
 ~~~bash
 docker volume inspect --format 'name={{.Name}} driver={{.Driver}} scope={{.Scope}} mountpoint={{.Mountpoint}} labels={{json .Labels}}' app-data
 ~~~
 
-Mountpoint có thể không có ý nghĩa hoặc không được hiển thị với volume plugin từ xa. Không truy cập hoặc sửa trực tiếp thư mục nội bộ của Docker data root để thay thế giao diện quản lý volume.
+`Mountpoint` may be meaningless or omitted for remote volume plugins. Never directly access or modify internal directories inside Docker's data root as a substitute for volume management interfaces.
 
-## 5. Tìm container đang hoặc đã sử dụng volume
+## 5. Finding Containers Currently or Previously Using a Volume
 
-Container ở trạng thái stopped vẫn có thể giữ tham chiếu tới volume. Vì vậy, phải kiểm tra cả container đang chạy lẫn container đã dừng.
+Containers in a stopped state can still hold references to volumes. Therefore, inspect both running and stopped containers.
 
 ~~~bash
 docker ps -a --filter volume=app-data
 ~~~
 
-Xem danh sách container:
+View container list:
 
 ~~~bash
 docker ps -a
 ~~~
 
-Kiểm tra mount của một container:
+Inspect mounts on a container:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 ~~~
 
-Hoặc đọc toàn bộ cấu hình:
+Or read the full configuration:
 
 ~~~bash
 docker inspect api
 ~~~
 
-Ghi lại container name/ID, service, project, mount source, mount destination, read/write mode và thời điểm hoạt động gần nhất. Không xóa container trước khi biết volume nào đang được gắn và dữ liệu nào nằm trong writable layer của container.
+Record container name/ID, service, project, mount source, mount destination, read/write mode, and last active time. Do not delete containers before knowing which volumes are attached and which data resides in the container's writable layer.
 
-## 6. Nhận diện volume do Docker Compose quản lý
+## 6. Identifying Volumes Managed by Docker Compose
 
-Compose thường gắn nhãn để nhận diện project và resource. Xem container:
+Compose usually attaches labels to identify projects and resources. Check the container:
 
 ~~~bash
 docker inspect --format '{{json .Config.Labels}}' api
 ~~~
 
-Xem labels của volume:
+Check the volume's labels:
 
 ~~~bash
 docker volume inspect --format '{{json .Labels}}' app-data
 ~~~
 
-Các label thường gặp có thể chứa project name, volume key hoặc Compose version. Tên volume có thể được Compose tạo bằng cách ghép project name và logical volume name.
+Common labels may hold project name, volume key, or Compose version. Volume names may be generated by combining project name and logical volume name.
 
-Không suy ra volume thuộc project nào chỉ từ tiền tố tên. Kiểm tra labels, Compose configuration và container mounts để xác nhận.
+Do not infer which project owns a volume solely from a name prefix. Verify labels, Compose configuration, and container mounts to be certain.
 
-Liệt kê project Compose:
+List Compose projects:
 
 ~~~bash
 docker compose ls
 ~~~
 
-Nếu có file cấu hình của project, render cấu hình trước khi thao tác:
+If the project's config file is available, render the configuration before acting:
 
 ~~~bash
 docker compose config
 ~~~
 
-Không chạy down -v chỉ để xem project còn hoạt động hay không. Lệnh đó có thể xóa dữ liệu.
+Never run `down -v` merely to see whether a project is still active. That command can delete data.
 
-## 7. Xác định quyền sở hữu dữ liệu
+## 7. Determining Data Ownership
 
-Quyền sở hữu dữ liệu có ít nhất hai nghĩa cần phân biệt:
+Data ownership has at least two meanings to distinguish:
 
-1. **Data ownership về nghiệp vụ:** team/service hoặc người chịu trách nhiệm về nội dung, retention, quyền truy cập và quyết định xóa.
-2. **Filesystem ownership:** UID/GID, Windows SID/ACL hoặc identity mà hệ điều hành dùng để kiểm soát truy cập file.
+1. **Business data ownership:** the team/service or person responsible for content, retention, access rights, and deletion decisions.
+2. **Filesystem ownership:** UID/GID, Windows SID/ACL, or the OS identity used to control file access.
 
-Hai loại ownership này không thay thế nhau. Một thư mục có owner UID 10001 không chứng minh team nào được quyền xóa dữ liệu. Ngược lại, team sở hữu ứng dụng có thể không có quyền đọc file nếu filesystem permission không cho phép.
+These two types of ownership do not replace one another. A directory owned by UID 10001 does not prove which team has authority to delete the data. Conversely, the team owning the application may lack permission to read files if filesystem permissions disallow it.
 
-Trước khi xóa, xác định:
+Before deleting, determine:
 
-- Ứng dụng hoặc service tạo dữ liệu.
-- Team chịu trách nhiệm dữ liệu.
-- Data owner hoặc người có thẩm quyền phê duyệt retention/deletion.
-- Loại dữ liệu và mức độ nhạy cảm.
-- Môi trường: development, test, staging hay production.
-- Backup owner và nơi lưu backup.
-- Yêu cầu pháp lý, audit, retention hoặc legal hold nếu có.
+- Application or service that produced the data.
+- Team responsible for the data.
+- Data owner or person authorized to approve retention/deletion.
+- Data type and sensitivity level.
+- Environment: development, test, staging, or production.
+- Backup owner and where backups are stored.
+- Legal, audit, retention, or legal hold requirements if any.
 
-Nếu không xác định được chủ sở hữu nghiệp vụ, coi volume là chưa đủ điều kiện xóa và chuyển cho người phụ trách xác minh.
+If business ownership cannot be determined, treat the volume as ineligible for deletion and escalate for verification.
 
-## 8. Kiểm tra filesystem ownership và permission
+## 8. Checking Filesystem Ownership and Permissions
 
-Với local volume trên Linux host, có thể xem metadata thông qua container helper được kiểm soát:
+For local volumes on a Linux host, inspect metadata using a controlled helper container:
 
 ~~~bash
 docker run --rm \
@@ -166,69 +166,69 @@ docker run --rm \
   sh -c 'ls -lan /data; stat -c "%u:%g %a %n" /data'
 ~~~
 
-UID/GID số quan trọng hơn username hiển thị vì tên user trong host và container có thể khác nhau. Nếu cần kiểm tra file con, dùng find/stat phù hợp với kích thước dữ liệu và không thực hiện thao tác ghi.
+Numeric UID/GID values matter more than displayed usernames because user names on the host and inside containers can differ. If inspecting subdirectories, use `find`/`stat` appropriately for the dataset size and perform no writes.
 
-Với volume driver từ xa, helper container có thể không phản ánh đầy đủ ACL hoặc metadata phía storage server. Cần dùng công cụ quản trị của backend.
+With remote volume drivers, helper containers may not fully reflect ACLs or metadata on the storage server. Use the backend's administration tools.
 
-Trên Windows host, kiểm tra ACL bằng:
+On a Windows host, inspect ACLs with:
 
 ~~~powershell
 Get-Acl C:\data\app | Format-List
 icacls C:\data\app
 ~~~
 
-Không đổi owner hoặc ACL trong bước kiểm kê. Chỉ thu thập thông tin và ghi nhận identity cần thiết để restore có thể khôi phục quyền truy cập.
+Do not change owners or ACLs during the inventory step. Simply gather details and record identities needed so restoration can recover access permissions.
 
-## 9. Xác định dữ liệu nào cần backup
+## 9. Identifying Which Data Needs Backup
 
-Không phải mọi volume đều có cùng giá trị. Phân loại trước:
+Not every volume holds the same value. Classify first:
 
-| Nhóm dữ liệu | Ví dụ | Cách bảo vệ thường dùng |
+| Data Group | Examples | Common Protection Method |
 |---|---|---|
-| Database | PostgreSQL, MySQL, SQL Server data | Backup native của database hoặc physical backup được hỗ trợ |
-| File người dùng | Upload, document, media | File backup, snapshot hoặc object storage replication |
-| Application state | Index, queue, cache bền vững | Theo khả năng tái tạo và yêu cầu mất dữ liệu |
-| Configuration | Config, certificate, key | Backup có mã hóa và access control chặt |
-| Temporary/cache | Cache có thể tái tạo | Xác nhận có thể tạo lại và không chứa state duy nhất |
-| Audit/log | Audit trail, event archive | Tuân thủ retention và immutability nếu yêu cầu |
+| Database | PostgreSQL, MySQL, SQL Server data | Database-native backup or supported physical backup |
+| User files | Uploads, documents, media | File backup, snapshot, or object storage replication |
+| Application state | Indexes, queues, durable caches | Based on rebuildability and data loss tolerance |
+| Configuration | Configs, certificates, keys | Encrypted backup with strict access control |
+| Temporary/cache | Regenerable caches | Confirm regenerability and absence of unique state |
+| Audit/logs | Audit trails, event archives | Comply with retention and immutability if required |
 
-Một volume có thể chứa nhiều loại dữ liệu. Không xóa toàn bộ volume chỉ vì một phần là cache.
+A single volume may hold multiple data types. Do not delete an entire volume simply because part of it is cache.
 
-## 10. Kiểm tra chính sách backup và retention
+## 10. Reviewing Backup and Retention Policies
 
-Trước khi tạo backup, xác nhận:
+Before creating backups, confirm:
 
-- RPO: lượng dữ liệu tối đa có thể chấp nhận mất.
-- RTO: thời gian mục tiêu để khôi phục.
-- Tần suất backup và thời điểm backup thành công gần nhất.
-- Retention period và các bản backup phải giữ.
-- Mã hóa khi truyền và khi lưu.
-- Quyền đọc/restore backup.
-- Backup có nằm ở failure domain khác với volume nguồn không.
-- Có bản sao off-host/off-site hoặc immutable nếu yêu cầu không.
-- Ai chịu trách nhiệm kiểm tra và restore.
+- RPO: maximum tolerable data loss.
+- RTO: target recovery time.
+- Backup frequency and timestamp of last successful backup.
+- Retention period and required backup copies to keep.
+- Encryption in transit and at rest.
+- Backup read/restore permissions.
+- Whether backups reside in a different failure domain from the source volume.
+- Whether off-host/off-site or immutable copies are required.
+- Who is responsible for testing and restoring.
 
-Backup lưu cùng filesystem hoặc cùng host với volume nguồn không bảo vệ được khi host/storage bị hỏng hoặc bị xóa nhầm. Chọn đích backup độc lập theo chính sách của tổ chức.
+Backups stored on the same filesystem or host as the source volume do not protect against host/storage failure or accidental deletion. Choose an independent backup destination per organizational policy.
 
-Không suy ra backup tồn tại chỉ từ việc có một file archive mang tên giống volume. Phải kiểm tra metadata, checksum, thời điểm, nguồn và khả năng restore.
+Do not assume a valid backup exists merely because an archive file has a similar name to the volume. Verify metadata, checksums, timestamps, source, and restore capability.
 
-## 11. Tính nhất quán của backup
+## 11. Backup Consistency
 
-Backup file-level đơn giản có thể tạo archive trong lúc ứng dụng vẫn ghi dữ liệu. Với dữ liệu đang thay đổi, bản backup có thể chứa trạng thái không nhất quán.
+Simple file-level backups can create archives while the application is still writing data. For actively changing data, the backup may capture an inconsistent state.
 
-Các cách tạo backup:
+Ways to create backups:
 
-- **Cold backup:** dừng ứng dụng một cách có kiểm soát rồi sao lưu dữ liệu khi không còn ghi.
-- **Quiesced backup:** yêu cầu ứng dụng flush hoặc tạm ngừng ghi trước khi snapshot/copy.
-- **Application-native backup:** dùng công cụ backup của database hoặc ứng dụng để tạo bản sao nhất quán.
-- **Storage snapshot:** snapshot ở tầng storage với cơ chế consistency được nhà cung cấp hỗ trợ.
-- **Filesystem copy nóng:** chỉ dùng khi ứng dụng/filesystem đảm bảo cách copy đó an toàn.
+- **Cold backup:** stop the application in a controlled manner, then back up data while no writes occur.
+- **Quiesced backup:** instruct the application to flush or pause writes before taking a snapshot/copy.
+- **Application-native backup:** use the database or application's backup tool to produce a consistent copy.
+- **Storage snapshot:** snapshot at the storage layer using vendor-supported consistency mechanisms.
+- **Hot filesystem copy:** use only when the application/filesystem guarantees that copy method is safe.
 
-Docker không tự làm cho file copy từ một volume đang được ghi trở thành backup nhất quán. Việc mount volume read-only trong helper container chỉ ngăn helper ghi vào volume; nó không dừng writer khác.
+Docker does not automatically make copying files from an actively written volume consistent. Mounting a volume read-only inside a helper container only prevents the helper from writing to the volume; it does not stop other writers.
 
-## 12. Backup database bằng công cụ native
+## 12. Backing Up Databases with Native Tools
 
-Với database, ưu tiên phương pháp backup được database engine hỗ trợ. Ví dụ PostgreSQL logical backup:
+For databases, prefer backup methods supported by the database engine. Example PostgreSQL logical backup:
 
 ~~~bash
 mkdir -p backups
@@ -237,19 +237,19 @@ docker exec postgres \
   > backups/appdb.dump
 ~~~
 
-Lệnh ví dụ cần điều chỉnh user/database và authentication theo môi trường. Không dùng TTY cho output archive nhị phân vì TTY có thể làm biến đổi luồng dữ liệu. Bảo vệ file backup vì nó có thể chứa toàn bộ dữ liệu ứng dụng.
+Adjust user/database and authentication in this example to match your environment. Do not allocate a TTY for binary archive output because a TTY can corrupt the data stream. Protect the backup file as it may contain the entire application dataset.
 
-Với PostgreSQL, cần phân biệt logical dump và physical backup. Physical backup/WAL có yêu cầu riêng về phiên bản, checkpoint, consistency và quy trình restore.
+For PostgreSQL, distinguish logical dumps from physical backups. Physical backups/WAL have specific requirements regarding versions, checkpoints, consistency, and restore procedures.
 
-Với MySQL/MariaDB, chọn mysqldump hoặc công cụ physical backup phù hợp engine, storage engine và yêu cầu consistency. Với SQL Server, dùng backup command/tool được hỗ trợ. Không copy trực tiếp thư mục data đang hoạt động như thể đó là một backup native hợp lệ.
+For MySQL/MariaDB, choose `mysqldump` or a physical backup tool suited to the engine, storage engine, and consistency needs. For SQL Server, use supported backup commands/tools. Never copy a live database data directory directly as if it were a valid native backup.
 
-Sau backup, kiểm tra exit code, kích thước file, log của công cụ và khả năng restore vào database test.
+After backing up, verify the exit code, file size, tool logs, and restore capability into a test database.
 
-## 13. Backup file volume bằng helper container
+## 13. Backing Up File Volumes with a Helper Container
 
-Với dữ liệu file không có cơ chế native riêng, có thể dùng helper container để đọc named volume và ghi archive ra một thư mục backup trên host.
+For file data without a dedicated native mechanism, a helper container can read a named volume and write an archive to a backup directory on the host.
 
-Ví dụ trên Linux host, với thư mục backup đã được tạo và có đủ dung lượng:
+Example on a Linux host, with a prepared backup directory having sufficient disk space:
 
 ~~~bash
 mkdir -p backups
@@ -261,21 +261,21 @@ docker run --rm --user 0:0 \
   sh -ceu 'tar --numeric-owner --acls --xattrs --sparse -czpf /backup/app-data-2026-12-01.tar.gz -C /source .'
 ~~~
 
-Ví dụ dùng GNU tar trong Debian để giữ numeric owner, ACL, extended attributes và sparse file khi filesystem/công cụ hỗ trợ. Trong môi trường thực tế, nên pin helper image bằng digest và lấy từ registry tin cậy.
+This example uses GNU `tar` in Debian to preserve numeric ownership, ACLs, extended attributes, and sparse files where supported by filesystem/tools. In real environments, pin the helper image by digest from a trusted registry.
 
-Lệnh chạy helper bằng UID 0 bên trong container để đọc được các file bị hạn chế quyền. Nếu Docker dùng rootless mode hoặc user namespace remapping, UID 0 trong container không nhất thiết là root host và quyền đọc có thể khác. Không bật privileged chỉ để backup; xử lý quyền theo mô hình runtime và storage.
+The command runs the helper as UID 0 inside the container to read permission-restricted files. If Docker uses rootless mode or user namespace remapping, UID 0 inside the container is not necessarily host root and read permissions may differ. Do not enable `--privileged` just to back up; handle permissions according to the runtime and storage model.
 
-Với volume rất lớn, cân nhắc snapshot hoặc công cụ backup chuyên dụng để tránh tạo archive quá lớn, thời gian đọc kéo dài hoặc ảnh hưởng I/O của ứng dụng.
+For very large volumes, consider snapshots or dedicated backup tools to avoid huge archives, prolonged read times, or application I/O impact.
 
-## 14. Backup bind mount
+## 14. Backing Up Bind Mounts
 
-Bind mount là một đường dẫn host, không phải named volume. Trước tiên xác định đúng source path từ container inspect:
+A bind mount is a host path, not a named volume. First identify the exact source path from container inspect:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 ~~~
 
-Sau đó dùng công cụ backup của host hoặc storage platform. Ví dụ archive thư mục trên Linux:
+Then use host or storage-platform backup tools. Example archiving a directory on Linux:
 
 ~~~bash
 tar --numeric-owner --acls --xattrs --sparse \
@@ -283,80 +283,80 @@ tar --numeric-owner --acls --xattrs --sparse \
   -C /srv/app config
 ~~~
 
-Lệnh phải chạy trên host có source path thật. Với remote Docker context, path ở máy chạy CLI có thể không phải source path trên daemon host.
+The command must run on the host containing the real source path. With a remote Docker context, paths on the CLI client machine may not correspond to source paths on the daemon host.
 
-Không xóa thư mục bind mount bằng docker volume rm. Docker không quản lý lifecycle của thư mục host đó.
+Never delete a bind-mounted directory using `docker volume rm`. Docker does not manage the lifecycle of that host directory.
 
-## 15. Lưu metadata ownership cùng backup
+## 15. Saving Ownership Metadata Alongside Backups
 
-Một backup chỉ chứa nội dung file có thể chưa đủ để khôi phục ứng dụng. Cần giữ metadata liên quan:
+A backup containing only file contents may be insufficient to restore an application. Retain associated metadata:
 
-- UID/GID số của file và thư mục.
+- Numeric UID/GID of files and directories.
 - Mode bits.
-- ACL.
+- ACLs.
 - Extended attributes.
-- SELinux labels nếu cần và công cụ backup hỗ trợ.
-- Symbolic links và hard links.
-- Sparse file metadata nếu có.
-- Volume name, driver và options.
-- Source application/version và thời điểm backup.
+- SELinux labels if required and supported by the backup tool.
+- Symbolic links and hard links.
+- Sparse file metadata if applicable.
+- Volume name, driver, and options.
+- Source application/version and backup timestamp.
 
-Đối với Windows volume, lưu ACL/SID và metadata theo khả năng của công cụ backup Windows/storage. Không chuyển đổi ACL thành POSIX mode bits một cách tùy tiện.
+For Windows volumes, preserve ACLs/SIDs and metadata using Windows/storage backup tools. Do not arbitrarily convert ACLs into POSIX mode bits.
 
-Tạo manifest backup ghi rõ:
+Create a backup manifest recording:
 
-| Trường | Ví dụ nội dung |
+| Field | Example Content |
 |---|---|
-| Backup ID | mã định danh duy nhất |
-| Source volume | app-data |
-| Volume driver | local hoặc tên driver |
-| Application | service và version |
-| Source image | repository@digest |
-| Backup method | native dump, tar, snapshot |
-| Consistency | cold, quiesced, native, crash-consistent |
-| Created at | timestamp và timezone |
-| Data owner | team/service chịu trách nhiệm |
-| Filesystem owner | UID/GID hoặc ACL/SID |
-| Checksum | SHA-256 hoặc checksum theo policy |
-| Encryption | thuật toán/key reference theo policy |
-| Retention | ngày hết hạn hoặc chính sách giữ |
+| Backup ID | unique identifier |
+| Source volume | `app-data` |
+| Volume driver | `local` or driver name |
+| Application | service and version |
+| Source image | `repository@digest` |
+| Backup method | `native dump`, `tar`, `snapshot` |
+| Consistency | `cold`, `quiesced`, `native`, `crash-consistent` |
+| Created at | timestamp and timezone |
+| Data owner | responsible team/service |
+| Filesystem owner | UID/GID or ACL/SID |
+| Checksum | SHA-256 or policy-mandated checksum |
+| Encryption | algorithm/key reference per policy |
+| Retention | expiration date or retention policy |
 
-Không ghi secret, private key hoặc nội dung nhạy cảm vào manifest.
+Do not record secrets, private keys, or sensitive content in the manifest.
 
-## 16. Kiểm tra checksum và tính toàn vẹn
+## 16. Verifying Checksums and Integrity
 
-Sau khi tạo archive, tạo checksum:
+After creating an archive, generate a checksum:
 
 ~~~bash
 sha256sum backups/app-data-2026-12-01.tar.gz \
   > backups/app-data-2026-12-01.tar.gz.sha256
 ~~~
 
-Kiểm tra lại:
+Verify it:
 
 ~~~bash
 sha256sum -c backups/app-data-2026-12-01.tar.gz.sha256
 ~~~
 
-Checksum giúp phát hiện thay đổi hoặc hỏng dữ liệu trong quá trình lưu/chuyển. Nó không chứng minh backup có thể phục hồi thành công hoặc dữ liệu ứng dụng nhất quán.
+Checksums detect tampering or corruption during storage/transfer. They do not prove the backup can be restored successfully or that application data is consistent.
 
-Kiểm tra cấu trúc archive:
+Inspect archive structure:
 
 ~~~bash
 tar -tzf backups/app-data-2026-12-01.tar.gz
 ~~~
 
-Đối chiếu kích thước, số file, log backup và manifest với kỳ vọng. Nếu backup mã hóa, xác nhận key có thể truy cập theo quy trình khôi phục và không lưu key cạnh archive theo cách làm mất tác dụng mã hóa.
+Compare sizes, file counts, backup logs, and the manifest against expectations. If backups are encrypted, confirm decryption keys are accessible via recovery procedures and are not stored next to archives in a way that defeats encryption.
 
-## 17. Kiểm thử restore trước khi xóa nguồn
+## 17. Testing Restoration Before Deleting the Source
 
-Một backup chỉ được xem là có thể sử dụng khi đã kiểm tra khả năng phục hồi. Tạo volume thử nghiệm riêng:
+A backup is considered usable only after recovery has been tested. Create a dedicated test volume:
 
 ~~~bash
 docker volume create app-data-restore-test
 ~~~
 
-Khôi phục archive vào volume mới:
+Restore the archive into the new volume:
 
 ~~~bash
 docker run --rm --user 0:0 \
@@ -366,289 +366,289 @@ docker run --rm --user 0:0 \
   sh -ceu 'tar --numeric-owner --same-owner --acls --xattrs -xzpf /backup/app-data-2026-12-01.tar.gz -C /restore'
 ~~~
 
-Việc giữ numeric ownership phụ thuộc filesystem, user namespace, quyền helper và hỗ trợ của tar. Nếu restore chạy không phải root hoặc qua user namespace, owner có thể được ánh xạ khác; cần kiểm tra kết quả và điều chỉnh theo runtime target.
+Preserving numeric ownership depends on the filesystem, user namespaces, helper permissions, and `tar` support. If restoring as non-root or through user namespaces, owners may be mapped differently; verify results and adjust for the target runtime.
 
-Không restore thử đè lên volume production. Dùng volume mới hoặc môi trường cô lập có cùng phiên bản ứng dụng/database.
+Never test-restore over a production volume. Use a new volume or an isolated environment running the same application/database version.
 
-## 18. Kiểm tra dữ liệu sau restore
+## 18. Verifying Data After Restoration
 
-Sau khi giải nén:
+After extraction:
 
-- So sánh checksum file hoặc manifest nếu có.
-- Kiểm tra số lượng file và tổng dung lượng.
-- Kiểm tra UID/GID, mode, ACL và xattrs.
-- Kiểm tra symbolic link và cấu trúc thư mục.
-- Khởi chạy ứng dụng thử trong network cô lập.
-- Chạy database integrity check hoặc query kiểm chứng.
-- Kiểm tra khả năng đọc/ghi theo đúng user của ứng dụng.
-- Xác nhận dữ liệu nghiệp vụ quan trọng hiện diện.
+- Compare file checksums or manifest if available.
+- Check file counts and total size.
+- Check UID/GID, modes, ACLs, and xattrs.
+- Check symbolic links and directory structure.
+- Start the test application inside an isolated network.
+- Run database integrity checks or verification queries.
+- Test read/write capability under the application's actual user.
+- Confirm critical business data is present.
 
-Restore thành công ở mức tar exit code chưa chứng minh ứng dụng có thể sử dụng dữ liệu. Phải có test theo loại workload. Với database, chạy restore bằng database engine đúng version và xác minh truy vấn/consistency.
+A successful `tar` exit code does not prove the application can use the data. Run workload-appropriate tests. For databases, restore using the matching database engine version and verify queries/consistency.
 
-## 19. Xác minh backup ở nơi lưu độc lập
+## 19. Verifying Backups in an Independent Location
 
-Trước khi xóa volume nguồn, xác nhận backup:
+Before deleting the source volume, confirm the backup:
 
-- Đã được upload tới đích lưu trữ đã phê duyệt.
-- Không chỉ nằm trong cùng Docker host hoặc cùng filesystem.
-- Có mã hóa và quyền truy cập phù hợp.
-- Có checksum sau upload.
-- Có retention/immutability nếu yêu cầu.
-- Có người/team chịu trách nhiệm restore.
-- Có key hoặc credential cần thiết để giải mã.
-- Có bản restore test hoặc bằng chứng restore gần đây phù hợp.
+- Has been uploaded to an approved storage destination.
+- Does not reside solely on the same Docker host or filesystem.
+- Has proper encryption and access permissions.
+- Has a post-upload checksum.
+- Has retention/immutability if required.
+- Has an assigned team/person responsible for restoration.
+- Has accessible decryption keys or credentials.
+- Has a recent restore test or restore evidence meeting policy.
 
-Nếu volume thuộc production hoặc chứa dữ liệu không thể tái tạo, cần có bản backup đã kiểm chứng theo chính sách. Nếu chưa có, dừng bước xóa.
+If the volume belongs to production or holds irreplaceable data, a policy-compliant verified backup is mandatory. If missing, halt deletion.
 
-## 20. Kiểm tra container đang sử dụng volume
+## 20. Checking Containers Using the Volume
 
-Docker thường từ chối xóa volume còn được container tham chiếu. Dù vậy, không nên dựa vào lỗi đó làm biện pháp kiểm soát duy nhất.
+Docker normally refuses to delete a volume still referenced by a container. Even so, do not rely on that error as your sole control.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker ps -a --filter volume=app-data
 ~~~
 
-Nếu có kết quả, xác định container/service còn cần volume hay không. Một container exited có thể được giữ để điều tra hoặc khởi động lại.
+If results appear, determine whether the container/service still needs the volume. An exited container may be retained for investigation or restarting.
 
-Kiểm tra tất cả mount của container:
+Inspect all mounts of a container:
 
 ~~~bash
 docker inspect --format '{{.Name}} {{json .Mounts}}' api
 ~~~
 
-Với Compose, kiểm tra service và project đang tham chiếu volume trước khi dùng lệnh down. Với volume plugin, kiểm tra consumer trên các host hoặc cluster khác theo khả năng của driver; phạm vi tham chiếu có thể vượt ra ngoài Docker daemon hiện tại.
+With Compose, check services and projects referencing the volume before running `down`. With volume plugins, check consumers on other hosts or clusters per driver capabilities; references may extend beyond the current Docker daemon.
 
-## 21. Phân biệt unused với disposable
+## 21. Distinguishing Unused from Disposable
 
-Volume unused nghĩa là Docker không thấy container hiện tại tham chiếu nó theo phạm vi mà daemon quản lý. Disposable nghĩa là chủ sở hữu dữ liệu đã xác nhận có thể xóa.
+"Unused" means Docker sees no current container referencing the volume within the daemon's management scope. "Disposable" means the data owner has confirmed it can be deleted.
 
-Hai khái niệm không giống nhau:
+These two concepts are not identical:
 
-- Volume của container đã xóa có thể là dữ liệu cần restore.
-- Volume thuộc ứng dụng tạm thời có thể vẫn cần giữ theo retention.
-- Volume orphan sau migration có thể là bản rollback.
-- Volume không được mount trong daemon hiện tại có thể đang được quản lý bởi storage backend hoặc host khác.
-- Volume mang label cũ có thể vẫn chứa dữ liệu audit.
+- A volume from a deleted container may hold data needed for recovery.
+- A volume from a temporary app may still need to be kept under retention rules.
+- An orphaned volume after migration may be the rollback copy.
+- A volume unmounted in the current daemon may be managed by another storage backend or host.
+- A volume carrying old labels may still contain audit data.
 
-Không dùng docker volume prune làm cách xác định dữ liệu rác. Prune là thao tác xóa, không phải công cụ phân loại ownership.
+Never use `docker volume prune` to identify junk data. Pruning is a deletion action, not an ownership classification tool.
 
-## 22. Xóa named volume có kiểm soát
+## 22. Deleting a Named Volume in a Controlled Manner
 
-Chỉ sau khi xác minh data owner, backup, restore, retention và consumer, mới xóa đúng volume:
+Only after verifying data owner, backups, restoration, retention, and consumers should you delete the exact volume:
 
 ~~~bash
 docker volume rm app-data
 ~~~
 
-Nếu volume còn được sử dụng, Docker có thể từ chối. Không cố vượt qua bằng cách xóa thư mục nội bộ trong Docker Root Dir.
+If the volume is still in use, Docker may reject the request. Do not bypass this by deleting internal directories inside `Docker Root Dir`.
 
-Sau lệnh xóa, kiểm tra:
+After deletion, check:
 
 ~~~bash
 docker volume inspect app-data
 ~~~
 
-Lệnh inspect sẽ báo không tìm thấy nếu volume đã bị xóa. Đồng thời ghi nhận thời điểm, người thực hiện, volume name/driver, backup ID và lý do xóa theo quy trình vận hành.
+`inspect` will report not found once the volume is deleted. Simultaneously record timestamp, operator, volume name/driver, backup ID, and deletion reason per operational procedures.
 
-Không dùng wildcard hoặc lệnh xóa hàng loạt khi mục tiêu chỉ là một volume.
+Do not use wildcards or bulk deletion commands when the target is a single volume.
 
-## 23. Hiểu tác động của docker rm và docker rm -v
+## 23. Understanding the Impact of `docker rm` and `docker rm -v`
 
-Xóa container:
+Deleting a container:
 
 ~~~bash
 docker rm api
 ~~~
 
-Lệnh này xóa container đã dừng; named volume được mount vào container không tự động bị xóa.
+This deletes the stopped container; named volumes mounted into the container are not automatically deleted.
 
-Xóa container cùng anonymous volume gắn với nó:
+Deleting a container along with attached anonymous volumes:
 
 ~~~bash
 docker rm -v api
 ~~~
 
-Tùy chọn -v loại bỏ anonymous volume được gắn với container. Named volume không bị xóa theo cách này.
+The `-v` flag removes anonymous volumes attached to the container. Named volumes are not deleted this way.
 
-Trước khi xóa container, kiểm tra:
+Before deleting a container, check:
 
-- Container có đang dừng không.
-- Writable layer có dữ liệu chưa được đưa vào volume không.
-- Anonymous volume có dữ liệu cần giữ không.
-- Named volume nào được mount.
-- Logs/inspect cần lưu cho audit hoặc troubleshooting.
+- Whether the container is stopped.
+- Whether the writable layer holds data not yet placed into a volume.
+- Whether anonymous volumes hold data that must be kept.
+- Which named volumes are mounted.
+- Whether logs/inspect must be saved for auditing or troubleshooting.
 
-Nếu cần giữ anonymous volume, chuyển dữ liệu sang named volume hoặc backup trước khi xóa container.
+If an anonymous volume must be kept, copy/move its data to a named volume or back it up before deleting the container.
 
-## 24. Hiểu tác động của docker compose down -v
+## 24. Understanding the Impact of `docker compose down -v`
 
-Lệnh:
+The command:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-có thể xóa named volumes được khai báo trong Compose project và anonymous volumes gắn với container của project. External volumes không bị xóa bởi Compose down -v, nhưng vẫn phải xác minh external volume thực tế và backend policy.
+can delete named volumes declared in the Compose project and anonymous volumes attached to project containers. External volumes are not deleted by `Compose down -v`, though you must still verify actual external volumes and backend policies.
 
-Lệnh down không phải chỉ là dừng service. Thêm -v thay đổi dữ liệu bền vững và có thể làm mất database hoặc file người dùng.
+`down` does not merely stop services. Adding `-v` modifies persistent data and can erase databases or user files.
 
-Trước khi chạy:
+Before running:
 
-1. Xác định project name và đúng file Compose.
-2. Render cấu hình với đúng override/profile.
-3. Kiểm tra danh sách volume được khai báo và volume thực tế.
-4. Kiểm tra external volumes và named volumes.
-5. Xác nhận backup/restore và retention.
-6. Chỉ dùng -v khi mục tiêu thật sự là xóa các volume thuộc project.
+1. Confirm project name and the right Compose file.
+2. Render configuration with the right overrides/profiles.
+3. Review declared volumes and actual volumes.
+4. Check external volumes and named volumes.
+5. Verify backups/restore capability and retention.
+6. Use `-v` only when the explicit goal is to delete project-owned volumes.
 
-Nếu chỉ cần dừng và xóa container/network nhưng giữ volume, dùng docker compose down không kèm -v.
+If you only need to stop and delete containers/networks while keeping volumes, run `docker compose down` without `-v`.
 
-## 25. Rủi ro của docker volume prune
+## 25. Risks of `docker volume prune`
 
-Lệnh prune xóa volume không được container tham chiếu theo phạm vi của daemon:
+The prune command deletes volumes not referenced by containers within the daemon's scope:
 
 ~~~bash
 docker volume prune
 ~~~
 
-Trên các phiên bản Docker hỗ trợ tùy chọn all, lệnh:
+On Docker versions supporting the `--all` option:
 
 ~~~bash
 docker volume prune -a
 ~~~
 
-có thể xóa tất cả volume không được container sử dụng, bao gồm cả named volume. Cần kiểm tra phiên bản Docker và semantics của lệnh trước khi vận hành.
+can delete all volumes not used by containers, including named volumes. Verify Docker version and command semantics before operating.
 
-Prune không biết data owner, retention, backup status hay mục đích rollback của volume. Một volume production orphan có thể bị xóa dù vẫn cần giữ.
+Prune knows nothing about data owners, retention, backup status, or volume rollback purposes. An orphaned production volume can be deleted even when still needed.
 
-Không chạy prune trong quy trình xóa một volume cụ thể. Kiểm kê và xóa đúng volume sau khi có bằng chứng.
+Do not run prune in a workflow intended to delete a specific volume. Inventory and delete the exact volume after gathering evidence.
 
-## 26. Bind mount không được quản lý bằng docker volume rm
+## 26. Bind Mounts Are Not Managed by `docker volume rm`
 
-Với bind mount, source là path trên host. Docker volume ls không liệt kê nó như named volume và docker volume rm không xóa dữ liệu source.
+For bind mounts, the source is a host path. `docker volume ls` does not list it as a named volume, and `docker volume rm` does not delete source data.
 
-Kiểm tra source:
+Check the source:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 ~~~
 
-Sau đó xác minh path trên đúng host Docker daemon:
+Then verify the path on the actual Docker daemon host:
 
 ~~~bash
 stat -c '%u:%g %a %n' /srv/app/data
 findmnt -T /srv/app/data
 ~~~
 
-Nếu cần xóa bind mount, thao tác file trên host phải tuân theo quy trình data deletion riêng. Không chạy rm -rf chỉ vì container đã bị xóa. Xác minh path canonical, filesystem, symlink, mountpoint và owner trước khi thực hiện.
+If a bind mount must be deleted, host file operations must follow a separate data deletion procedure. Do not run `rm -rf` simply because the container was deleted. Verify the canonical path, filesystem, symlinks, mountpoints, and owner before executing.
 
-## 27. Volume driver và storage bên ngoài
+## 27. Volume Drivers and External Storage
 
-Với NFS, CIFS, cloud disk hoặc volume plugin:
+With NFS, CIFS, cloud disks, or volume plugins:
 
-- Docker volume inspect có thể chỉ cung cấp một phần metadata.
-- Volume có thể được mount từ storage server dùng chung nhiều host.
-- Snapshot/backup thường do storage backend quản lý.
-- Xóa volume object có thể khác với xóa dữ liệu trên backend.
-- Driver có thể có semantics riêng về detach, delete, retain hoặc snapshot.
+- `docker volume inspect` may provide only partial metadata.
+- Volumes may be mounted from a storage server shared across multiple hosts.
+- Snapshots/backups are often managed by the storage backend.
+- Deleting the volume object may differ from deleting data on the backend.
+- Drivers may have distinct semantics for detach, delete, retain, or snapshot.
 
-Trước khi xóa, kiểm tra tài liệu và policy của driver. Xác nhận volume không được host/container khác sử dụng. Đừng giả định Docker daemon local biết mọi consumer trên storage cluster.
+Before deleting, review driver documentation and policies. Confirm the volume is not used by other hosts/containers. Do not assume the local Docker daemon knows every consumer across a storage cluster.
 
-Với storage quan trọng, tạo snapshot/backup qua API hoặc công cụ được nhà cung cấp hỗ trợ, sau đó kiểm tra restore trên một volume mới.
+For critical storage, take snapshots/backups via vendor-supported APIs or tools, then test restoration on a new volume.
 
-## 28. Kiểm tra backup có cùng phiên bản ứng dụng/database
+## 28. Verifying Backups Match Application/Database Versions
 
-Khả năng restore phụ thuộc tương thích phiên bản:
+Restorability depends on version compatibility:
 
 - Database major version.
 - Schema migration level.
 - Application version.
-- Extension/plugin.
-- Encoding, collation và locale.
+- Extensions/plugins.
+- Encoding, collation, and locale.
 - Encryption key version.
-- Format của backup tool.
+- Backup tool format.
 
-Ghi các phiên bản này vào backup manifest. Nếu restore cần image cũ, lưu image digest hoặc tài liệu cách lấy image đó.
+Record these versions in the backup manifest. If restoration requires an old image, save the image digest or document how to retrieve it.
 
-Không chỉ giữ file backup mà bỏ mất key giải mã, credential hoặc phiên bản phần mềm cần để phục hồi. Backup phải đi cùng hướng dẫn khôi phục.
+Do not keep only the backup file while losing decryption keys, credentials, or the software version required to recover. Backups must be accompanied by recovery instructions.
 
-## 29. Mã hóa và bảo vệ backup
+## 29. Encrypting and Protecting Backups
 
-Backup có thể chứa dữ liệu nhạy cảm tương đương dữ liệu production. Bảo vệ:
+Backups can contain sensitive data equivalent to production data. Protect them with:
 
-- Mã hóa khi truyền và khi lưu.
-- Quyền đọc/ghi tối thiểu cho backup operator.
-- Key management độc lập với archive.
-- Audit access và restore.
-- Immutable/WORM retention nếu cần chống xóa/sửa.
-- Phân tách môi trường và tenant.
-- Không ghi secret vào tên file, command log hoặc manifest.
+- Encryption in transit and at rest.
+- Least-privilege read/write permissions for backup operators.
+- Key management independent of archives.
+- Access and restoration auditing.
+- Immutable/WORM retention where deletion/tampering protection is required.
+- Environment and tenant isolation.
+- Never placing secrets in filenames, command logs, or manifests.
 
-Không tự đặt mật khẩu đơn giản cho archive rồi coi đó là cơ chế mã hóa đủ mạnh. Dùng giải pháp mã hóa được tổ chức quản lý, có quy trình rotate và recovery key.
+Do not set a simple archive password and treat it as sufficient encryption. Use an organization-managed encryption solution with key rotation and key recovery procedures.
 
-## 30. Lập kế hoạch rollback trước khi xóa
+## 30. Planning Rollback Before Deletion
 
-Volume có thể là điểm rollback khi nâng phiên bản ứng dụng hoặc database. Trước khi xóa, xác định:
+Volumes can serve as rollback points during application or database upgrades. Before deleting, determine:
 
-- Bản release mới đã hoạt động ổn định chưa.
-- Có cần quay lại image/schema cũ không.
-- Backup có tương thích với version cũ không.
-- Migration có khả năng downgrade hay cần restore.
-- Thời gian giữ bản dữ liệu cũ.
-- Ai quyết định kết thúc thời gian rollback.
+- Whether the new release has been operating stably.
+- Whether rolling back to the old image/schema might be necessary.
+- Whether the backup is compatible with the old version.
+- Whether migrations can be downgraded or require restore.
+- Retention period for old data copies.
+- Who decides when the rollback window closes.
 
-Không xóa volume cũ ngay sau deploy chỉ vì service mới healthy. Hãy tuân thủ thời gian quan sát và retention đã định.
+Do not delete old volumes immediately after deployment merely because the new service reports healthy. Adhere to defined observation windows and retention periods.
 
-## 31. Quy trình end-to-end trước khi xóa volume
+## 31. End-to-End Workflow Before Deleting a Volume
 
 ~~~text
-Xác định volume cần xem xét
+Identify volume under review
           |
           v
-Kiểm tra driver, labels, mounts
+Check driver, labels, mounts
           |
           v
-Tìm mọi container/service consumer
+Find all container/service consumers
           |
           v
-Xác định data owner và retention
+Identify data owner and retention
           |
           v
-Phân loại dữ liệu và consistency need
+Classify data and consistency needs
           |
           v
-Tạo backup/snapshot phù hợp
+Create appropriate backup/snapshot
           |
           v
-Kiểm tra checksum và metadata
+Verify checksum and metadata
           |
           v
-Restore thử trên volume riêng
+Test-restore into a separate volume
           |
           v
-Data owner xác nhận có thể xóa
+Data owner confirms deletion is allowed
           |
           v
-Xóa đúng volume hoặc giữ lại
+Delete exact volume or retain
           |
           v
-Ghi nhận kết quả và backup reference
+Record outcome and backup reference
 ~~~
 
-Nếu một bước quan trọng không đạt, giữ volume và chuyển vấn đề cho owner xử lý.
+If any critical step fails, keep the volume and escalate the issue to the owner.
 
-## 32. Ví dụ: backup, xác minh và xóa named volume
+## 32. Example: Backing Up, Verifying, and Deleting a Named Volume
 
-Giả sử volume app-data được dùng cho file upload. Trước tiên kiểm tra:
+Suppose volume `app-data` stores uploaded files. First inspect:
 
 ~~~bash
 docker volume inspect app-data
 docker ps -a --filter volume=app-data
 ~~~
 
-Sau khi xác nhận ứng dụng đã dừng ghi và backup policy cho phép, tạo archive:
+After confirming the application has stopped writing and backup policy permits, create an archive:
 
 ~~~bash
 mkdir -p backups
@@ -659,7 +659,7 @@ docker run --rm --user 0:0 \
   sh -ceu 'tar --numeric-owner --acls --xattrs --sparse -czpf /backup/app-data.tar.gz -C /source .'
 ~~~
 
-Tạo và kiểm tra checksum:
+Generate and verify checksums:
 
 ~~~bash
 sha256sum backups/app-data.tar.gz > backups/app-data.tar.gz.sha256
@@ -667,7 +667,7 @@ sha256sum -c backups/app-data.tar.gz.sha256
 tar -tzf backups/app-data.tar.gz
 ~~~
 
-Tạo volume restore riêng và kiểm tra khả năng giải nén:
+Create a dedicated restore volume and test extraction:
 
 ~~~bash
 docker volume create app-data-restore-test
@@ -678,88 +678,88 @@ docker run --rm --user 0:0 \
   sh -ceu 'tar --numeric-owner --same-owner --acls --xattrs -xzpf /backup/app-data.tar.gz -C /restore'
 ~~~
 
-Chạy ứng dụng test với volume restore, xác nhận file và quyền. Sau khi data owner xác nhận retention và backup, kiểm tra lại consumer:
+Run a test application against the restored volume, verifying files and permissions. Once the data owner confirms retention and backup, re-check consumers:
 
 ~~~bash
 docker ps -a --filter volume=app-data
 ~~~
 
-Nếu không còn consumer và đủ điều kiện xóa:
+If no consumers remain and deletion criteria are met:
 
 ~~~bash
 docker volume rm app-data
 ~~~
 
-Ví dụ không thay thế backup native cho database đang hoạt động. Với database, tạo backup theo công cụ của database và thực hiện restore test phù hợp.
+This example does not replace native backups for live databases. For databases, back up using database tools and run appropriate restore tests.
 
-## 33. Những tình huống cần dừng thao tác xóa
+## 33. Situations Requiring Deletion to Halt
 
-Dừng và giữ volume khi:
+Stop and retain the volume when:
 
-- Không xác định được data owner hoặc service tạo dữ liệu.
-- Volume còn consumer hoặc có container stopped cần giữ.
-- Backup chưa hoàn tất hoặc checksum không khớp.
-- Chưa thử restore trong khi dữ liệu quan trọng cần bảo toàn.
-- Backup nằm cùng failure domain với nguồn.
-- Thiếu encryption key hoặc credential restore.
-- Backup không nhất quán với database/application.
-- Có retention, audit hoặc legal hold chưa hết hạn.
-- Storage driver chưa xác nhận semantics xóa.
-- Volume có thể là điểm rollback cho migration/deployment.
-- Không xác định được path thật của bind mount.
+- Data owner or data-producing service cannot be identified.
+- The volume still has consumers or stopped containers that must be kept.
+- Backups are incomplete or checksums mismatch.
+- Restoration has not been tested when critical data must be preserved.
+- Backups reside in the same failure domain as the source.
+- Encryption keys or restoration credentials are missing.
+- Backups are inconsistent with the database/application.
+- Unexpired retention, audit, or legal hold exists.
+- Storage driver deletion semantics are unconfirmed.
+- The volume may serve as a rollback point for a migration/deployment.
+- The actual path of a bind mount cannot be confirmed.
 
-Không dùng thao tác xóa để thử xem Docker có cho phép hay không. Khả năng xóa về mặt kỹ thuật không chứng minh quyết định xóa đúng về mặt dữ liệu.
+Never use a deletion command to test whether Docker permits it. Technical ability to delete does not prove deletion is valid from a data standpoint.
 
-## 34. Ghi nhận sau khi xóa
+## 34. Recording After Deletion
 
-Sau khi volume được xóa hợp lệ, lưu:
+After a volume is legitimately deleted, record:
 
-- Volume name và driver.
-- Labels/project/service liên quan.
-- Data owner và người xác nhận.
-- Lý do và thời điểm xóa.
-- Backup ID, vị trí lưu và checksum.
-- Kết quả restore test.
-- Retention đã kiểm tra.
-- Lệnh hoặc ticket thực hiện.
-- Trạng thái volume sau thao tác.
+- Volume name and driver.
+- Associated labels/project/service.
+- Data owner and approver.
+- Deletion reason and timestamp.
+- Backup ID, storage location, and checksum.
+- Restore test results.
+- Verified retention policy.
+- Executed command or ticket.
+- Post-operation volume status.
 
-Không lưu nội dung nhạy cảm trong audit record. Chỉ giữ metadata đủ để truy vết và khôi phục.
+Do not store sensitive contents in audit records. Keep only enough metadata for traceability and recovery.
 
-## 35. Checklist trước khi xóa volume
+## 35. Checklist Before Deleting a Volume
 
-### Nhận diện và ownership
+### Identification and Ownership
 
-- Đã xác định đúng loại mount.
-- Đã kiểm tra volume inspect, driver, labels và options.
-- Đã tìm container đang chạy và đã dừng có tham chiếu.
-- Đã xác định project/service sử dụng volume.
-- Đã xác định data owner về nghiệp vụ.
-- Đã ghi nhận UID/GID hoặc Windows ACL cần cho restore.
-- Đã kiểm tra retention, audit và legal hold.
+- Identified the exact mount type.
+- Inspected volume details, driver, labels, and options.
+- Found both running and stopped referencing containers.
+- Identified the project/service using the volume.
+- Identified the business data owner.
+- Recorded UID/GID or Windows ACLs needed for restoration.
+- Checked retention, audit, and legal holds.
 
-### Backup và restore
+### Backup and Restoration
 
-- Đã chọn backup method phù hợp với loại dữ liệu.
-- Ứng dụng/database đã được quiesce hoặc dùng native backup khi cần.
-- Backup lưu ở failure domain độc lập.
-- Archive/snapshot có checksum hoặc integrity evidence.
-- Metadata ownership/ACL/xattrs được giữ theo yêu cầu.
-- Encryption key và credential restore còn khả dụng.
-- Đã thử restore vào volume/môi trường riêng.
-- Ứng dụng/database đọc được dữ liệu sau restore.
-- Backup ID, version và retention được ghi nhận.
+- Selected a backup method suited to the data type.
+- Quiesced the application/database or used native backups when needed.
+- Stored backups in an independent failure domain.
+- Archives/snapshots have checksums or integrity evidence.
+- Ownership/ACL/xattrs metadata preserved per requirements.
+- Encryption keys and restoration credentials remain available.
+- Test-restored into a separate volume/environment.
+- Verified application/database can read restored data.
+- Recorded backup ID, versions, and retention.
 
-### Xóa và hậu kiểm
+### Deletion and Post-Check
 
-- Data owner xác nhận dữ liệu được phép xóa theo policy.
-- Không còn consumer cần volume.
-- Lệnh xóa đúng đối tượng, không dùng prune rộng.
-- Hiểu rõ tác động của docker rm -v hoặc compose down -v nếu dùng.
-- Bind mount được xử lý theo quy trình host path riêng.
-- Volume driver/backend đã xác nhận semantics xóa.
-- Đã ghi audit record và backup reference.
+- Data owner confirmed data is eligible for deletion per policy.
+- No remaining consumers need the volume.
+- Targeted exact object for deletion; avoided broad pruning.
+- Understood impact of `docker rm -v` or `compose down -v` if used.
+- Handled bind mounts via separate host-path procedures.
+- Confirmed volume driver/backend deletion semantics.
+- Recorded audit entry and backup reference.
 
-## Kết luận
+## Conclusion
 
-Trước khi xóa Docker volume, phải xác định đúng mount type, volume driver, consumer, data owner và filesystem ownership; sau đó chọn backup method phù hợp, bảo đảm consistency, lưu metadata quyền truy cập, kiểm tra checksum và thử restore trên một volume riêng. Named volume, anonymous volume, bind mount và volume plugin có lifecycle khác nhau; docker rm -v, compose down -v và volume prune có phạm vi xóa khác nhau. Chỉ xóa đúng volume sau khi dữ liệu được xác nhận có thể loại bỏ, backup có thể phục hồi và retention đã được đáp ứng. Một volume unused chưa chắc là disposable.
+Before deleting a Docker volume, identify the exact mount type, volume driver, consumers, business data owner, and filesystem ownership; then select an appropriate backup method, ensure consistency, save access permission metadata, verify checksums, and test-restore into a separate volume. Named volumes, anonymous volumes, bind mounts, and volume plugins have distinct lifecycles; `docker rm -v`, `compose down -v`, and `volume prune` have different deletion scopes. Delete only the exact volume after data is confirmed disposable, backups are restorable, and retention requirements are satisfied. An unused volume is not necessarily disposable.

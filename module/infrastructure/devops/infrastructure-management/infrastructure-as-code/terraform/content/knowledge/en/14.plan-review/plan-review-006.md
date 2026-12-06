@@ -1,67 +1,67 @@
-# Đánh giá tác động tới tên, địa chỉ mạng, dữ liệu và quyền truy cập
+# Assessing Impact on Names, Network Addresses, Data, and Access Permissions
 
-Một Terraform plan có thể hiển thị rất nhiều thay đổi, nhưng số lượng resource không cho biết đầy đủ mức độ rủi ro. Một thay đổi tên có thể làm mất liên kết với hệ thống giám sát; thay đổi CIDR hoặc route có thể làm dịch vụ mất kết nối; thay thế database có thể gây gián đoạn hoặc mất dữ liệu; mở rộng IAM policy có thể cấp quyền vượt nhu cầu. Vì vậy, review plan cần đánh giá tác động thực tế của từng thay đổi đối với hệ thống đang vận hành.
+A Terraform plan may show a large number of changes, yet resource count alone does not convey the full level of risk. A name change can break links to monitoring systems; a CIDR or route change can disconnect services; a database replacement can cause downtime or data loss; expanding an IAM policy can grant permissions beyond what is needed. Therefore, plan review must assess the practical impact of each change on running systems.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, việc review plan kết nối cấu hình resource, state, dependency graph và quy trình `plan/apply`. Bài thuộc chương **Đọc và duyệt kế hoạch**, hướng dẫn đánh giá thay đổi theo bốn nhóm: tên và định danh, địa chỉ mạng, dữ liệu và quyền truy cập. Mục tiêu là xác định điều gì thay đổi, thành phần nào chịu ảnh hưởng, mức độ rủi ro và điều kiện cần có trước khi phê duyệt.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, plan review connects resource configuration, state, the dependency graph, and the `plan/apply` workflow. This lesson, part of the **Plan Review** chapter, guides evaluating changes across four categories: names and identifiers, network addresses, data, and access permissions. The goal is to identify what changes, which components are affected, the level of risk, and the prerequisites required before approval.
 
-## 1. Đọc plan theo tác động, không chỉ theo số lượng resource
+## 1. Read a Plan by Impact, Not Just Resource Count
 
-Terraform plan so sánh cấu hình mong muốn với state và thông tin đọc từ provider để đề xuất hành động. Khi review, cần xác định cả hành động trực tiếp lẫn hệ quả đối với những thành phần phụ thuộc.
+A Terraform plan compares the desired configuration against state and information read from the provider to propose actions. During review, identify both direct actions and downstream consequences for dependent components.
 
-Các ký hiệu phổ biến trong plan dạng văn bản:
+Common symbols in text plan output:
 
-| Ký hiệu | Hành động | Câu hỏi cần đặt ra |
+| Symbol | Action | Questions to Ask |
 |---|---|---|
-| `+` | Tạo resource | Tài nguyên mới có tên, vị trí mạng, dữ liệu và quyền phù hợp không? |
-| `~` | Cập nhật tại chỗ | Thay đổi thuộc tính có ảnh hưởng đến kết nối, khả năng tương thích hoặc bảo mật không? |
-| `-` | Xóa resource | Có dữ liệu, workload hoặc dịch vụ nào đang phụ thuộc không? |
-| `-/+` | Phá hủy rồi tạo lại | Có downtime, mất dữ liệu hoặc thay đổi định danh/IP không? |
-| `+/-` | Tạo mới rồi phá hủy cũ, thường do `create_before_destroy` | Có thể tồn tại đồng thời hai đối tượng không; tên, quota và giới hạn dịch vụ có cho phép không? |
+| `+` | Create resource | Are the new resource's name, network placement, data, and permissions appropriate? |
+| `~` | Update in-place | Do attribute changes affect connectivity, compatibility, or security? |
+| `-` | Destroy resource | Do any data, workloads, or services depend on it? |
+| `-/+` | Destroy then create | Is there downtime, data loss, or an ID/IP change? |
+| `+/-` | Create then destroy, typically due to `create_before_destroy` | Can two objects coexist simultaneously; do names, quotas, and service limits allow it? |
 
-Một plan có ít dòng thay đổi vẫn có thể có rủi ro cao. Ví dụ, mở một security group từ CIDR nội bộ sang `0.0.0.0/0` chỉ là thay đổi một thuộc tính nhưng có thể làm dịch vụ lộ ra Internet. Ngược lại, hàng chục thay đổi tag có thể có tác động vận hành thấp nếu các tag đó không được dùng làm khóa định tuyến, phân quyền hoặc tính phí.
+A plan with only a few changed lines can still carry high risk. For example, opening a security group from an internal CIDR to `0.0.0.0/0` is a single-attribute change, yet it can expose a service to the Internet. Conversely, dozens of tag changes may carry low operational impact if those tags are not used as keys for routing, authorization, or billing.
 
-Khi đọc từng resource, hãy xác định:
+When reading each resource, determine:
 
-- Địa chỉ Terraform và môi trường mà resource thuộc về.
-- Thuộc tính nào thay đổi và nguyên nhân thay đổi.
-- Provider sẽ cập nhật tại chỗ hay thay thế resource.
-- Resource nào phụ thuộc vào nó.
-- Tác động tới người dùng, dữ liệu, kết nối và quyền truy cập.
-- Có thể rollback hay cần kế hoạch migration riêng.
+- The Terraform address and environment to which the resource belongs.
+- Which attributes change and why.
+- Whether the provider will update in-place or replace the resource.
+- Which resources depend on it.
+- Impact on users, data, connectivity, and access permissions.
+- Whether it can be rolled back or requires a dedicated migration plan.
 
-## 2. Đánh giá tên và định danh tài nguyên
+## 2. Assessing Resource Names and Identifiers
 
-Tên thường được dùng để nhận diện tài nguyên trong cloud console, log, monitoring, DNS, inventory và quy trình vận hành. Khi plan thay đổi tên, cần phân biệt tên hiển thị với định danh mà nền tảng dùng để quản lý đối tượng.
+Names are commonly used to identify resources in cloud consoles, logs, monitoring, DNS, inventory, and operational workflows. When a plan changes a name, distinguish display names from identifiers the platform uses to manage the object.
 
-### 2.1. Phân biệt địa chỉ Terraform, tên tài nguyên và định danh từ provider
+### 2.1. Distinguishing Terraform Addresses, Resource Names, and Provider Identifiers
 
-Có ba loại định danh thường gặp:
+Three types of identifiers commonly appear:
 
-| Loại | Ví dụ | Vai trò |
+| Type | Example | Role |
 |---|---|---|
-| Địa chỉ Terraform | `aws_instance.app`, `module.network.aws_vpc.main` | Xác định resource trong cấu hình và state |
-| Tên hoặc tag hiển thị | `Name = "payments-api"` | Giúp con người, công cụ inventory và monitoring nhận diện |
-| Định danh của provider | Instance ID, VPC ID, ARN, bucket name | Định danh đối tượng trên nền tảng đích |
+| Terraform address | `aws_instance.app`, `module.network.aws_vpc.main` | Identifies the resource in configuration and state |
+| Display name or tag | `Name = "payments-api"` | Helps humans, inventory tools, and monitoring identify it |
+| Provider identifier | Instance ID, VPC ID, ARN, bucket name | Identifies the object on the target platform |
 
-Đổi tên resource trong mã Terraform, ví dụ từ `aws_instance.app` thành `aws_instance.application`, làm thay đổi địa chỉ Terraform. Nếu không có chỉ dẫn di chuyển địa chỉ phù hợp, Terraform có thể xem địa chỉ cũ là resource không còn trong cấu hình và địa chỉ mới là resource cần tạo. Điều này có thể dẫn tới destroy/create dù ý định chỉ là đổi tên trong mã.
+Renaming a resource in Terraform code—for example, from `aws_instance.app` to `aws_instance.application`—changes the Terraform address. Without an appropriate address-move instruction, Terraform may treat the old address as removed from configuration and the new address as a resource to create. This can lead to a destroy/create even though the intent was merely renaming in code.
 
-Nếu chỉ đổi một tag hiển thị, provider có thể cập nhật tại chỗ. Tuy nhiên, thay đổi thuộc tính định danh như tên bucket hoặc tên một số dịch vụ có thể không được hỗ trợ tại chỗ và buộc thay thế. Hành vi cụ thể phụ thuộc resource schema và provider version; hãy dựa vào plan để xác nhận.
+If only a display tag changes, the provider can usually update in-place. However, changing an identifying attribute such as a bucket name or certain service names may not be supported in-place and may force replacement. Exact behavior depends on the resource schema and provider version; rely on the plan to confirm.
 
-### 2.2. Các câu hỏi khi review thay đổi tên
+### 2.2. Questions When Reviewing Name Changes
 
-- Tên mới có tuân theo quy ước đặt tên của dự án, môi trường và region không?
-- Tên có duy nhất trong phạm vi yêu cầu của dịch vụ đích không?
-- Hệ thống monitoring, alert, backup, inventory hoặc CMDB có truy vấn theo tên cũ không?
-- DNS record, URL, certificate, allowlist hoặc policy có tham chiếu tên cũ không?
-- Tên có được dùng trong IAM policy, tag condition, automation hoặc quy tắc billing không?
-- Việc đổi tên có làm thay thế resource hoặc thay đổi ID/ARN không?
-- Nếu tên được dùng bởi hệ thống bên ngoài, thời điểm cập nhật các liên kết đó đã được xác định chưa?
+- Does the new name follow naming conventions for the project, environment, and region?
+- Is the name unique within the scope required by the target service?
+- Do monitoring, alerting, backup, inventory, or CMDB systems query by the old name?
+- Do DNS records, URLs, certificates, allowlists, or policies reference the old name?
+- Is the name used in IAM policies, tag conditions, automation, or billing rules?
+- Does the rename cause resource replacement or change an ID/ARN?
+- If the name is used by external systems, has the timing for updating those references been determined?
 
-Ví dụ, đổi tag `Name` từ `orders-api` thành `order-service` có thể chỉ ảnh hưởng cách hiển thị. Nhưng đổi tên một bucket hoặc một endpoint có thể ảnh hưởng ứng dụng, pipeline, DNS và quyền truy cập. Không đánh giá hai trường hợp này như nhau chỉ vì cả hai đều được gọi là “đổi tên”.
+For example, changing a `Name` tag from `orders-api` to `order-service` might only affect display. However, renaming a bucket or an endpoint can affect applications, pipelines, DNS, and access permissions. Do not evaluate these two cases identically just because both are called "renaming."
 
-### 2.3. Đổi địa chỉ resource trong Terraform
+### 2.3. Changing Resource Addresses in Terraform
 
-Khi chỉ muốn đổi tên định danh resource trong cấu hình mà vẫn quản lý cùng một đối tượng từ xa, có thể dùng `moved` block để thông báo việc chuyển địa chỉ:
+When you only want to rename a resource identifier in configuration while continuing to manage the same remote object, you can use a `moved` block to declare the address transition:
 
 ```hcl
 moved {
@@ -75,30 +75,30 @@ resource "aws_instance" "application" {
 }
 ```
 
-`moved` block giúp Terraform chuyển địa chỉ được quản lý trong state theo thay đổi cấu trúc cấu hình. Nó không đổi tên hoặc thay thế đối tượng từ xa. Khi review plan, cần xác nhận Terraform nhận diện đây là thao tác di chuyển địa chỉ thay vì đề xuất tạo mới và xóa resource.
+The `moved` block instructs Terraform to move the managed address in state alongside the configuration refactoring. It does not rename or replace the remote object. During plan review, verify that Terraform recognizes this as an address move rather than proposing creating a new resource and destroying the old one.
 
-Nếu resource đang được quản lý qua module hoặc có `count`/`for_each`, địa chỉ nguồn và đích cần bao gồm đúng module path, key hoặc index. Không tự sửa state để che đi một plan chưa được hiểu rõ.
+If the resource is managed inside a module or uses `count`/`for_each`, source and target addresses must include the exact module path, key, or index. Do not manually edit state to mask an unexplained plan.
 
-## 3. Đánh giá địa chỉ mạng và khả năng kết nối
+## 3. Assessing Network Addresses and Connectivity
 
-Thay đổi mạng có thể tác động tới nhiều workload cùng lúc. Một CIDR, route hoặc security group rule thay đổi có thể làm dịch vụ mất kết nối, mở rộng phạm vi truy cập hoặc tạo ra xung đột địa chỉ.
+Network changes can affect many workloads simultaneously. A changed CIDR, route, or security group rule can disconnect services, broaden access scope, or introduce address conflicts.
 
-### 3.1. Kiểm tra CIDR và vùng địa chỉ
+### 3.1. Inspecting CIDRs and Address Ranges
 
-Khi plan thay đổi VPC, subnet hoặc dải IP, cần kiểm tra:
+When a plan modifies a VPC, subnet, or IP range, check:
 
-- CIDR mới có nằm trong dải mạng được tổ chức phân bổ không?
-- Có chồng lấn với VPC, subnet, mạng on-premises, VPN hoặc dải kết nối peering không?
-- Subnet có đủ địa chỉ cho workload, load balancer, endpoint và nhu cầu mở rộng không?
-- Thay đổi có ảnh hưởng tới địa chỉ IP tĩnh, allowlist, firewall hoặc DNS record không?
-- Provider có hỗ trợ thay đổi CIDR tại chỗ hay yêu cầu tạo lại resource?
-- Hệ thống có cần giai đoạn chuyển tiếp để chạy song song dải cũ và mới không?
+- Does the new CIDR fall within the network range allocated by the organization?
+- Does it overlap with other VPCs, subnets, on-premises networks, VPNs, or peering ranges?
+- Does the subnet have enough addresses for workloads, load balancers, endpoints, and growth?
+- Does the change affect static IP addresses, allowlists, firewalls, or DNS records?
+- Does the provider support changing the CIDR in-place or require recreating the resource?
+- Does the system need a transition phase running old and new ranges in parallel?
 
-Ví dụ, thay đổi CIDR subnet từ `10.20.1.0/24` sang `10.20.2.0/24` có thể buộc thay thế subnet tùy nền tảng và resource type. Khi subnet được thay thế, các máy ảo, network interface, load balancer hoặc endpoint phụ thuộc có thể cần điều chỉnh theo. Không chỉ xem subnet là một resource riêng lẻ.
+For example, changing a subnet CIDR from `10.20.1.0/24` to `10.20.2.0/24` may force replacing the subnet depending on the platform and resource type. When a subnet is replaced, dependent VMs, network interfaces, load balancers, or endpoints may need adjustment. Do not view a subnet solely as an isolated resource.
 
-### 3.2. Kiểm tra route và đường đi của lưu lượng
+### 3.2. Inspecting Routes and Traffic Paths
 
-Khi plan thay đổi route table, gateway, NAT, VPN hoặc peering, hãy lần theo đường đi của lưu lượng:
+When a plan changes a route table, gateway, NAT, VPN, or peering, trace the traffic path:
 
 ```mermaid
 flowchart LR
@@ -112,23 +112,23 @@ flowchart LR
     TARGET --> LOCAL["Local VPC route"]
 ```
 
-Các điểm cần review:
+Key review points:
 
-- Route `0.0.0.0/0` hoặc `::/0` có thay đổi đích không?
-- Subnet nào được gắn route table sau thay đổi?
-- Workload private có bị chuyển sang đường đi Internet trực tiếp không?
-- NAT gateway, VPN, transit gateway hoặc peering có còn đúng trạng thái không?
-- Có route cụ thể nào bị xóa và làm mất kết nối tới dịch vụ nội bộ không?
-- DNS resolver, private hosted zone và endpoint có bị ảnh hưởng không?
-- Route mới có tạo đường truy cập vượt qua phân đoạn mạng hiện tại không?
+- Does the `0.0.0.0/0` or `::/0` route change target?
+- Which subnets are associated with the route table after the change?
+- Are private workloads shifted onto a direct Internet path?
+- Do NAT gateways, VPNs, transit gateways, or peering connections remain in the right state?
+- Are any specific routes removed, breaking connectivity to internal services?
+- Are DNS resolvers, private hosted zones, and endpoints affected?
+- Does a new route create a path bypassing existing network segmentation?
 
-Không thể kết luận một subnet là private chỉ từ tên hoặc tag. Cần xem route table, public IP assignment, gateway và các cơ chế truy cập thực tế.
+You cannot conclude a subnet is private solely from its name or tags. Inspect the route table, public IP assignment, gateways, and actual access mechanisms.
 
-### 3.3. Kiểm tra security group và firewall rule
+### 3.3. Inspecting Security Groups and Firewall Rules
 
-Security group, network ACL và firewall rule quyết định ai có thể kết nối tới dịch vụ. Khi plan thêm, sửa hoặc xóa rule, đánh giá cả nguồn, đích, giao thức và cổng.
+Security groups, network ACLs, and firewall rules determine who can connect to a service. When a plan adds, edits, or removes rules, evaluate source, destination, protocol, and ports.
 
-Ví dụ minh họa thay đổi ingress:
+Illustrative ingress change example:
 
 ```hcl
 resource "aws_vpc_security_group_ingress_rule" "https_from_office" {
@@ -141,94 +141,94 @@ resource "aws_vpc_security_group_ingress_rule" "https_from_office" {
 }
 ```
 
-Một thay đổi từ CIDR nội bộ sang `0.0.0.0/0` mở rộng nguồn truy cập tới toàn bộ IPv4. Khi review, cần hỏi:
+A change from an internal CIDR to `0.0.0.0/0` widens the access source to all of IPv4. During review, ask:
 
-- Rule mới có giới hạn nguồn theo CIDR hoặc security group phù hợp không?
-- Cổng và giao thức có đúng yêu cầu dịch vụ không?
-- Rule egress có mở quyền truy cập ra ngoài quá rộng không?
-- Có rule cũ bị xóa khiến kết nối hợp lệ bị gián đoạn không?
-- Có cổng quản trị như SSH hoặc RDP bị mở cho nguồn công cộng không?
-- Thay đổi có ảnh hưởng nhiều workload cùng gắn security group không?
+- Does the new rule restrict the source using an appropriate CIDR or security group?
+- Do ports and protocols match service requirements?
+- Do egress rules open outbound access too broadly?
+- Is an existing rule removed, disrupting legitimate connections?
+- Are administrative ports such as SSH or RDP opened to public sources?
+- Does the change affect multiple workloads sharing the same security group?
 
-Đánh giá rule theo hiệu lực tổng hợp. Một rule mới có thể không nguy hiểm nếu đã có rule tương đương, nhưng cũng có thể vô hiệu hóa phân đoạn mạng nếu nó mở nguồn truy cập rộng hơn các rule hiện tại.
+Evaluate rules by their combined effective behavior. A new rule might be harmless if an equivalent rule already exists, or it might bypass network segmentation if it opens a broader source than existing rules.
 
-### 3.4. Địa chỉ IP và DNS có thể thay đổi sau replacement
+### 3.4. IP Addresses and DNS May Change After Replacement
 
-Public IP, private IP, địa chỉ network interface và DNS name có thể là giá trị do provider cấp. Khi resource bị thay thế, các giá trị này có thể đổi. Nếu ứng dụng hoặc hệ thống ngoài Terraform lưu cứng các địa chỉ đó, việc replacement có thể gây gián đoạn.
+Public IPs, private IPs, network interface addresses, and DNS names may be assigned by the provider. When a resource is replaced, those values may change. If applications or systems outside Terraform hardcode those addresses, replacement can cause outages.
 
-Hãy kiểm tra:
+Check:
 
-- Có dùng Elastic IP hoặc địa chỉ tĩnh cần giữ không?
-- DNS record có tự cập nhật theo output mới không?
-- Allowlist của đối tác hoặc firewall bên ngoài có cần cập nhật không?
-- Client có cache DNS hoặc kết nối dài hạn không?
-- Các dịch vụ phụ thuộc có dùng IP trực tiếp thay vì DNS/service discovery không?
+- Is an Elastic IP or static address used that must be preserved?
+- Do DNS records automatically update from the new output?
+- Do partner allowlists or external firewalls need updating?
+- Do clients cache DNS or hold long-lived connections?
+- Do dependent services use raw IPs instead of DNS/service discovery?
 
-Không giả định output có tên `public_ip` sẽ giữ nguyên sau replacement. Nếu cần địa chỉ ổn định, hãy thiết kế bằng cơ chế IP tĩnh, DNS hoặc service discovery phù hợp với provider.
+Do not assume an output named `public_ip` remains unchanged after replacement. If a stable address is required, design with static IPs, DNS, or service discovery appropriate to the provider.
 
-## 4. Đánh giá tác động tới dữ liệu và lưu trữ
+## 4. Assessing Impact on Data and Storage
 
-Rủi ro dữ liệu thường xuất hiện khi plan xóa hoặc thay thế database, bucket, volume, file share, snapshot hoặc resource lưu trữ khác. Một thao tác destroy có thể xóa dữ liệu hoặc làm mất khả năng truy cập dữ liệu ngay cả khi bản sao lưu vẫn tồn tại.
+Data risks commonly arise when a plan deletes or replaces databases, buckets, volumes, file shares, snapshots, or other storage resources. A destroy operation can delete data or render data inaccessible even if backups still exist.
 
-### 4.1. Phân loại tài nguyên chứa dữ liệu
+### 4.1. Classifying Resources That Hold Data
 
-| Nhóm tài nguyên | Tác động cần xem xét |
+| Resource Category | Impact to Consider |
 |---|---|
-| Database instance/cluster | Mất dữ liệu, downtime, endpoint thay đổi, replica và failover |
-| Object storage bucket | Xóa object, version, lifecycle, policy, endpoint hoặc quyền truy cập |
-| Block volume | Mất volume, detach khỏi máy chủ, filesystem không còn truy cập |
-| File storage | Mất share, mount target, đường dẫn và quyền truy cập |
-| Snapshot/backup | Mất điểm khôi phục hoặc thay đổi retention |
-| KMS key | Dữ liệu mã hóa có thể không giải mã được nếu key bị xóa hoặc vô hiệu hóa |
+| Database instance/cluster | Data loss, downtime, endpoint changes, replicas, and failover |
+| Object storage bucket | Deletion of objects, versions, lifecycles, policies, endpoints, or access permissions |
+| Block volume | Volume loss, detachment from servers, filesystem becoming inaccessible |
+| File storage | Loss of shares, mount targets, paths, and access permissions |
+| Snapshot/backup | Loss of restore points or retention changes |
+| KMS key | Encrypted data may become undecryptable if the key is deleted or disabled |
 
-Trước khi duyệt thao tác destroy hoặc replacement, xác định resource có chứa dữ liệu lâu dài hay chỉ chứa dữ liệu có thể tái tạo. Phân loại theo vai trò nghiệp vụ, không chỉ theo tên resource.
+Before approving a destroy or replacement operation, determine whether the resource stores persistent data or only reproducible data. Classify by business role, not merely by resource name.
 
-### 4.2. Xác định hành động thực tế đối với dữ liệu
+### 4.2. Identifying the Actual Effect on Data
 
-Khi đọc plan, phân biệt:
+When reading a plan, distinguish:
 
-- Xóa resource quản lý nhưng dữ liệu bên ngoài có thể vẫn tồn tại.
-- Xóa resource và xóa luôn dữ liệu được lưu bên trong.
-- Thay thế resource bằng đối tượng mới nhưng không tự động di chuyển dữ liệu.
-- Detach một volume khỏi compute instance nhưng giữ volume.
-- Xóa backup hoặc snapshot làm giảm khả năng khôi phục.
-- Thay đổi encryption key hoặc policy khiến dữ liệu không còn truy cập được.
+- Deleting the managed resource while external data may remain intact.
+- Deleting the resource along with all data stored inside it.
+- Replacing the resource with a new object without automatically migrating data.
+- Detaching a volume from a compute instance while keeping the volume.
+- Deleting backups or snapshots, reducing recoverability.
+- Changing encryption keys or policies, rendering data inaccessible.
 
-Hành vi phụ thuộc provider và thuộc tính resource. Ví dụ, database có thể có deletion protection hoặc final snapshot option; bucket có thể có versioning và object lock; volume có thuộc tính quyết định có xóa cùng instance hay không. Hãy kiểm tra schema và tài liệu provider cho đúng resource đang thay đổi.
+Behavior depends on the provider and resource attributes. For instance, databases may have deletion protection or final snapshot options; buckets may have versioning and object lock; volumes have attributes controlling whether they are deleted with an instance. Check the schema and provider documentation for the exact resource changing.
 
-### 4.3. Kiểm tra backup và phương án phục hồi
+### 4.3. Verifying Backups and Recovery Plans
 
-Trước khi phê duyệt plan ảnh hưởng dữ liệu, xác nhận:
+Before approving a plan affecting data, confirm:
 
-- Backup gần nhất có hoàn tất và nằm ngoài phạm vi xóa không?
-- Có thể restore backup trong thời gian đáp ứng RTO/RPO không?
-- Snapshot có nhất quán ứng dụng hay chỉ là bản sao ở mức block?
-- Database migration có cần chuyển schema hoặc đồng bộ dữ liệu không?
-- Có kế hoạch giữ resource cũ trong giai đoạn chuyển tiếp không?
-- Người chịu trách nhiệm kiểm tra dữ liệu sau migration đã được xác định chưa?
-- Có cần cửa sổ bảo trì hoặc thông báo người dùng không?
+- Has the latest backup completed, and is it outside the scope of deletion?
+- Can the backup be restored within RTO/RPO targets?
+- Is the snapshot application-consistent or only block-level?
+- Does a database migration require schema conversion or data synchronization?
+- Is there a plan to retain the old resource during a transition period?
+- Has someone been assigned to verify data after migration?
+- Is a maintenance window or user notification needed?
 
-Backup chỉ có giá trị khi có thể khôi phục. Một plan xóa database production không nên được duyệt chỉ vì “đã bật backup”; cần biết bản backup nào sẽ được dùng, thời gian khôi phục và cách xác minh dữ liệu.
+A backup is only valuable if it can be restored. A plan deleting a production database must not be approved just because "backups are enabled"; you need to know which backup will be used, recovery time, and how data will be verified.
 
-### 4.4. Kiểm tra encryption và quyền truy cập dữ liệu
+### 4.4. Inspecting Encryption and Data Access Permissions
 
-Thay đổi KMS key, key policy, bucket policy, database parameter hoặc secret reference có thể khiến ứng dụng không đọc được dữ liệu. Đánh giá cả việc mã hóa dữ liệu hiện có, khả năng decrypt, quyền của workload và vòng đời key.
+Changes to KMS keys, key policies, bucket policies, database parameters, or secret references can prevent applications from reading data. Evaluate encryption of existing data, decryption capability, workload permissions, and key lifecycle.
 
-Một thay đổi key có thể không xóa dữ liệu nhưng vẫn làm dữ liệu không thể sử dụng. Vì vậy, cần kiểm tra quan hệ giữa key, principal, policy, role và resource đang dùng key đó.
+A key change might not delete data yet still make the data unusable. Therefore, inspect relationships among keys, principals, policies, roles, and resources using that key.
 
-## 5. Đánh giá quyền truy cập và phạm vi đặc quyền
+## 5. Assessing Access Permissions and Privilege Scope
 
-Plan có thể thay đổi IAM policy, role, trust policy, permission boundary, resource policy, security group hoặc quyền truy cập dữ liệu. Cần xem quyền mới được cấp cho ai, đối với tài nguyên nào và trong điều kiện nào.
+A plan can alter IAM policies, roles, trust policies, permission boundaries, resource policies, security groups, or data access permissions. Check who receives new permissions, for which resources, and under what conditions.
 
-### 5.1. Đọc quyền theo principal, action và resource
+### 5.1. Reading Permissions by Principal, Action, and Resource
 
-Một IAM policy thường cần được đánh giá theo ba thành phần:
+An IAM policy generally needs evaluation across three components:
 
-- **Principal:** danh tính hoặc dịch vụ nhận quyền, ví dụ user, role hoặc service principal.
-- **Action:** hành động được cho phép hoặc từ chối, ví dụ đọc object, ghi log, tạo instance hoặc giải mã dữ liệu.
-- **Resource:** tài nguyên mà hành động có thể tác động.
+- **Principal:** the identity or service receiving permissions, such as a user, role, or service principal.
+- **Action:** operations allowed or denied, such as reading objects, writing logs, creating instances, or decrypting data.
+- **Resource:** the resources on which actions can act.
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ```json
 {
@@ -243,51 +243,51 @@ Ví dụ policy minh họa:
 }
 ```
 
-Khi plan thay policy, hãy kiểm tra:
+When a plan changes a policy, check:
 
-- Có thêm action nhạy cảm như `Delete`, `Put`, `PassRole`, `AssumeRole` hoặc quyền quản trị không?
-- Resource có bị mở rộng từ ARN cụ thể sang wildcard `*` không?
-- Principal có bị mở rộng sang nhiều user, role hoặc account không?
-- Condition giới hạn nguồn, tag, region hoặc thời điểm có bị xóa không?
-- Policy mới có xung đột với permission boundary hoặc explicit deny không?
-- Trust relationship có cho phép một account hoặc service khác assume role không?
+- Are sensitive actions added, such as `Delete`, `Put`, `PassRole`, `AssumeRole`, or administrative permissions?
+- Is `Resource` broadened from specific ARNs to wildcard `*`?
+- Is `Principal` broadened to more users, roles, or accounts?
+- Are `Condition` clauses restricting source, tags, regions, or time removed?
+- Does the new policy conflict with permission boundaries or explicit denies?
+- Does a trust relationship allow another account or service to assume the role?
 
-Không đánh giá policy chỉ dựa trên số dòng. Một wildcard có thể mở rộng quyền rất lớn dù plan chỉ thay đổi một chuỗi.
+Do not judge a policy solely by line count. A single wildcard can grant vast permissions even though the plan only changed one string.
 
-### 5.2. Đánh giá quyền của role và service account
+### 5.2. Assessing Role and Service Account Permissions
 
-Khi role được gắn vào compute instance, function hoặc workload identity, kiểm tra cả role policy lẫn trust policy. Thay đổi trust policy có thể cho phép một principal mới nhận role; thay đổi attached policy có thể tăng quyền của principal vốn đã được phép assume role.
+When a role is attached to a compute instance, function, or workload identity, inspect both role policies and trust policies. A trust policy change can allow a new principal to assume the role; an attached policy change can escalate permissions for principals already permitted to assume it.
 
-Các câu hỏi cần đặt ra:
+Questions to ask:
 
-- Workload nào đang sử dụng role này?
-- Role có được dùng chung bởi nhiều dịch vụ không?
-- Quyền mới có thực sự cần cho chức năng được triển khai không?
-- Có thể giới hạn quyền theo resource ARN hoặc condition không?
-- Có cấp quyền quản trị hoặc quyền chuyển tiếp role ngoài ý định không?
-- Có thay đổi nào làm mất quyền đọc secret, ghi log hoặc truy cập KMS khiến dịch vụ ngừng hoạt động không?
+- Which workloads use this role?
+- Is the role shared across multiple services?
+- Are the new permissions genuinely needed for the deployed functionality?
+- Can permissions be scoped down by resource ARN or condition?
+- Are administrative permissions or unintended role-passing permissions granted?
+- Does any change revoke secret-reading, log-writing, or KMS access permissions, causing service outages?
 
-Review cả quyền được thêm và quyền bị thu hồi. Thu hẹp quyền quá mức cũng có thể làm ứng dụng lỗi, pipeline không triển khai được hoặc tác vụ backup không còn quyền thực hiện.
+Review both granted permissions and revoked permissions. Over-restricting permissions can also break applications, block pipeline deployments, or prevent backup jobs from running.
 
-### 5.3. Đánh giá quyền mạng và quyền truy cập dữ liệu
+### 5.3. Assessing Network Permissions and Data Access Permissions
 
-Quyền truy cập không chỉ nằm trong IAM. Security group, network ACL, firewall rule, bucket policy, database grants, key policy và endpoint policy đều có thể quyết định ai truy cập được dịch vụ.
+Access control does not live solely in IAM. Security groups, network ACLs, firewall rules, bucket policies, database grants, key policies, and endpoint policies can all govern who reaches a service.
 
-Đối với mỗi thay đổi, xác định:
+For each change, identify:
 
-- Nguồn truy cập: user, role, account, CIDR, VPC hoặc service.
-- Đích truy cập: API, database, bucket, endpoint hoặc network segment.
-- Hành động: read, write, delete, connect, administer hoặc decrypt.
-- Phạm vi: một resource, một nhóm resource hay toàn bộ account.
-- Điều kiện: tag, region, network path, encryption context hoặc session.
+- Access source: user, role, account, CIDR, VPC, or service.
+- Access target: API, database, bucket, endpoint, or network segment.
+- Action: read, write, delete, connect, administer, or decrypt.
+- Scope: one resource, a group of resources, or an entire account.
+- Conditions: tags, region, network path, encryption context, or session.
 
-Đặc biệt chú ý các thay đổi đồng thời ở IAM và network. Một role có quyền đọc database nhưng không có đường mạng có thể không truy cập được; ngược lại, mở đường mạng không có nghĩa ứng dụng đã được cấp quyền dữ liệu đúng cách.
+Pay special attention to simultaneous IAM and network changes. A role with database read permission but no network path cannot reach it; conversely, opening a network path does not mean the application has proper data permissions.
 
-## 6. Đánh giá tác động dây chuyền và thứ tự thay đổi
+## 6. Assessing Cascading Impact and Order of Changes
 
-Một resource thường là một phần của dependency graph. Khi resource bị thay thế hoặc xóa, các resource phụ thuộc có thể bị cập nhật theo, hoặc dịch vụ có thể tạm thời mất kết nối.
+A resource is usually part of a dependency graph. When a resource is replaced or deleted, dependent resources may be updated alongside it, or services may temporarily lose connectivity.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
@@ -302,123 +302,123 @@ flowchart TD
     APP --> DATA
 ```
 
-Khi plan thay đổi một node nền tảng, hãy lần theo các phụ thuộc và dịch vụ tiêu thụ nó. Ví dụ:
+When a plan changes a foundational node, trace dependent resources and consuming services. For example:
 
-- Thay subnet có thể ảnh hưởng network interface và compute instance.
-- Thay security group có thể làm workload mất kết nối.
-- Thay role policy có thể làm ứng dụng mất quyền truy cập secret hoặc storage.
-- Thay KMS key policy có thể làm workload không decrypt được dữ liệu.
-- Thay DNS record có thể khiến client kết nối sai endpoint.
-- Thay database endpoint có thể cần cập nhật secret, config và client connection pool.
+- Changing a subnet can affect network interfaces and compute instances.
+- Changing a security group can disconnect workloads.
+- Changing a role policy can cause applications to lose access to secrets or storage.
+- Changing a KMS key policy can prevent workloads from decrypting data.
+- Changing a DNS record can direct clients to the wrong endpoint.
+- Changing a database endpoint may require updating secrets, configs, and client connection pools.
 
-Xem xét thứ tự create/destroy. `create_before_destroy` có thể giúp tạo resource mới trước khi xóa resource cũ, nhưng không đảm bảo migration dữ liệu hoặc chuyển traffic tự động. Một số dịch vụ không cho phép hai đối tượng cùng tên hoặc có giới hạn quota, nên replacement vẫn có thể thất bại.
+Consider the create/destroy order. `create_before_destroy` can create the new resource before deleting the old one, yet it does not guarantee automatic data migration or traffic shifting. Some services prohibit two objects with the same name or have quota limits, so replacement can still fail.
 
-## 7. Đọc plan và ghi nhận tác động theo từng nhóm
+## 7. Reading a Plan and Recording Impact by Category
 
-Có thể xem plan đã lưu bằng:
+You can inspect a saved plan with:
 
 ```shell
 terraform show -no-color tfplan
 ```
 
-Nếu cần phân tích tự động hoặc tích hợp policy, có thể xuất JSON:
+If automated analysis or policy integration is needed, export JSON:
 
 ```shell
 terraform show -json tfplan
 ```
 
-JSON plan có thể chứa giá trị nhạy cảm ở dạng rõ. Chỉ xử lý nó trong môi trường có quyền truy cập phù hợp và tránh ghi toàn bộ nội dung vào log hoặc artifact công khai.
+A JSON plan can contain sensitive values in plaintext. Process it only in an environment with appropriate access permissions and avoid writing full contents to public logs or artifacts.
 
-Một bảng review theo bốn nhóm giúp người duyệt không bỏ sót tác động:
+A four-category review table helps reviewers avoid missing impacts:
 
-| Nhóm | Nội dung cần ghi nhận | Ví dụ rủi ro |
+| Category | Details to Record | Example Risks |
 |---|---|---|
-| Tên và định danh | Địa chỉ Terraform, tên hiển thị, ID/ARN, DNS và liên kết bên ngoài | Đổi tên gây replacement hoặc làm mất liên kết monitoring |
-| Địa chỉ mạng | CIDR, subnet, route, IP, DNS, firewall và security group | Chồng lấn CIDR, mất kết nối, mở dịch vụ ra Internet |
-| Dữ liệu | Database, bucket, volume, snapshot, backup, encryption và retention | Mất dữ liệu, downtime, không thể restore hoặc decrypt |
-| Quyền truy cập | Principal, action, resource, trust, condition, network/data policy | Mở rộng đặc quyền hoặc thu hồi quyền cần thiết |
+| Names and identifiers | Terraform address, display name, ID/ARN, DNS, and external links | Renaming triggers replacement or breaks monitoring links |
+| Network addresses | CIDR, subnet, route, IP, DNS, firewall, and security group | CIDR overlap, connectivity loss, exposing service to Internet |
+| Data | Database, bucket, volume, snapshot, backup, encryption, and retention | Data loss, downtime, inability to restore or decrypt |
+| Access permissions | Principal, action, resource, trust, condition, network/data policy | Privilege escalation or revocation of required permissions |
 
-### 7.1. Ví dụ review một plan có nhiều nhóm thay đổi
+### 7.1. Example of Reviewing a Plan Across Multiple Impact Categories
 
-Giả sử một plan đề xuất:
+Suppose a plan proposes:
 
-1. Đổi tag `Name` của compute instance.
-2. Thay CIDR được phép truy cập HTTPS từ mạng văn phòng sang `0.0.0.0/0`.
-3. Thay thế một database instance do thay đổi thuộc tính không hỗ trợ update tại chỗ.
-4. Thêm quyền `s3:DeleteObject` cho role ứng dụng.
+1. Changing the `Name` tag of a compute instance.
+2. Changing the CIDR allowed for HTTPS access from the office network to `0.0.0.0/0`.
+3. Replacing a database instance due to modifying an attribute that does not support in-place updates.
+4. Adding `s3:DeleteObject` permission to an application role.
 
-Có thể ghi nhận như sau:
+This can be recorded as:
 
-| Thay đổi | Tác động cần đánh giá | Điều kiện trước khi duyệt |
+| Change | Impact to Assess | Conditions Before Approval |
 |---|---|---|
-| Đổi tag `Name` | Monitoring, inventory, cost report hoặc automation có thể tìm theo tag cũ | Xác nhận hệ thống phụ thuộc tag và quy ước tên mới |
-| Mở ingress HTTPS toàn Internet | Bất kỳ nguồn IPv4 nào có thể thử kết nối tới cổng 443 | Xác nhận dịch vụ được thiết kế public, có kiểm soát ở lớp ứng dụng và được phê duyệt |
-| Replacement database | Có thể downtime, đổi endpoint và ảnh hưởng dữ liệu | Có backup đã kiểm tra, kế hoạch migration, cutover và rollback |
-| Thêm quyền xóa object | Ứng dụng có thể xóa dữ liệu trong phạm vi ARN được cấp | Giới hạn resource, condition và action theo nhu cầu tối thiểu |
+| Change `Name` tag | Monitoring, inventory, cost reports, or automation may query by old tag | Confirm tag-dependent systems and new naming convention |
+| Open HTTPS ingress to full Internet | Any IPv4 source can attempt connections to port 443 | Confirm service is designed to be public, has app-layer controls, and is approved |
+| Database replacement | Possible downtime, endpoint change, and data impact | Verified backup, migration plan, cutover, and rollback |
+| Add object deletion permission | Application can delete data within granted ARN scope | Restrict resource, conditions, and actions to minimum need |
 
-Không nên phê duyệt cả plan chỉ vì một thay đổi nhỏ đã được xác nhận. Mỗi nhóm rủi ro cần có người chịu trách nhiệm và điều kiện chấp nhận rõ ràng.
+Do not approve an entire plan just because one small change has been verified. Each risk category requires clear ownership and acceptance criteria.
 
-## 8. Phân loại mức độ rủi ro và quyết định review
+## 8. Classifying Risk Levels and Review Decisions
 
-Có thể dùng ma trận đơn giản để phân loại tác động. Mức độ thực tế phải căn cứ vào môi trường, dữ liệu và chính sách của tổ chức.
+A simple matrix can categorize impact. Actual severity must reflect the environment, data, and organizational policy.
 
-| Mức | Dấu hiệu | Cách xử lý |
+| Level | Signs | How to Handle |
 |---|---|---|
-| Thấp | Thay đổi tag hoặc metadata không được hệ thống khác dùng làm định danh | Review thông thường, xác nhận không ảnh hưởng automation |
-| Trung bình | Thay đổi cấu hình có thể ảnh hưởng kết nối hoặc hành vi dịch vụ nhưng có phương án rollback rõ | Review kỹ dependency, kiểm thử và thời điểm triển khai |
-| Cao | Replacement, xóa dữ liệu, đổi CIDR/route, thay DNS/IP quan trọng hoặc mở rộng quyền truy cập | Cần chủ sở hữu hệ thống, kế hoạch migration/rollback và phê duyệt bổ sung |
-| Nghiêm trọng | Có nguy cơ mất dữ liệu không thể phục hồi, mở quyền quản trị rộng, phá vỡ phân đoạn mạng trọng yếu hoặc tác động nhiều môi trường | Dừng phê duyệt cho tới khi rủi ro được xử lý và có phương án được chấp thuận |
+| Low | Tag or metadata changes not used by other systems as identifiers | Standard review; confirm no impact on automation |
+| Medium | Configuration changes affecting connectivity or service behavior with clear rollback | Thoroughly review dependencies, testing, and deployment timing |
+| High | Replacement, data deletion, CIDR/route changes, critical DNS/IP changes, or expanded access permissions | Require system owner, migration/rollback plan, and additional approval |
+| Critical | Risk of unrecoverable data loss, broad admin privilege exposure, breaking core network segmentation, or multi-environment impact | Block approval until risk is mitigated and an approved plan exists |
 
-Không gán mức rủi ro chỉ từ ký hiệu `+`, `~` hoặc `-`. Một update tại chỗ có thể có mức rủi ro nghiêm trọng nếu mở quyền truy cập rộng hoặc thay đổi chính sách mã hóa.
+Do not assign risk solely from `+`, `~`, or `-` symbols. An in-place update can carry critical risk if it opens broad access permissions or alters encryption policies.
 
-## 9. Quy trình review trước khi apply
+## 9. Review Workflow Before Apply
 
-Một quy trình thực tế có thể thực hiện theo thứ tự:
+A practical workflow can follow this sequence:
 
-1. **Xác nhận phạm vi:** đúng repository, commit, root module, workspace, backend và môi trường.
-2. **Đọc toàn bộ plan:** xác định resource được tạo, cập nhật, thay thế và xóa.
-3. **Đánh giá tên và định danh:** xem địa chỉ Terraform, tên hiển thị, ID, ARN, DNS và hệ thống phụ thuộc.
-4. **Đánh giá mạng:** kiểm tra CIDR, subnet, route, IP, DNS, firewall và security group.
-5. **Đánh giá dữ liệu:** xác định database, storage, volume, backup, snapshot, encryption và retention.
-6. **Đánh giá quyền:** kiểm tra principal, action, resource, trust policy, condition và phạm vi mạng.
-7. **Đánh giá dependency:** xác định tác động dây chuyền, replacement order, downtime và quota.
-8. **Xác định biện pháp:** backup, migration, test, rollback, maintenance window và người chịu trách nhiệm.
-9. **Ghi nhận quyết định:** approve, reject hoặc yêu cầu cập nhật plan; gắn quyết định với đúng artifact.
-10. **Apply đúng plan đã duyệt:** nếu cấu hình, input hoặc state thay đổi làm plan không còn hợp lệ, tạo và review plan mới.
+1. **Confirm scope:** correct repository, commit, root module, workspace, backend, and environment.
+2. **Read the entire plan:** identify created, updated, replaced, and destroyed resources.
+3. **Assess names and identifiers:** check Terraform addresses, display names, IDs, ARNs, DNS, and dependent systems.
+4. **Assess networking:** inspect CIDRs, subnets, routes, IPs, DNS, firewalls, and security groups.
+5. **Assess data:** identify databases, storage, volumes, backups, snapshots, encryption, and retention.
+6. **Assess permissions:** check principals, actions, resources, trust policies, conditions, and network scope.
+7. **Assess dependencies:** determine cascading impact, replacement order, downtime, and quotas.
+8. **Define mitigations:** backups, migration, tests, rollback, maintenance window, and accountable owners.
+9. **Record decision:** approve, reject, or request plan updates; bind the decision to the exact artifact.
+10. **Apply exact approved plan:** if configuration, inputs, or state change and invalidate the plan, generate and review a new plan.
 
-Quy trình này có thể được tích hợp vào pull request hoặc CI/CD. Người review cần xem đúng saved plan artifact của commit và môi trường đang được phê duyệt; không dùng kết quả plan mới được tạo ở bước apply thay cho artifact đã review.
+This workflow can be integrated into pull requests or CI/CD. Reviewers must examine the exact saved plan artifact for the commit and environment being approved; do not let a fresh plan generated at apply time substitute for the reviewed artifact.
 
-## 10. Lỗi thường gặp khi đánh giá tác động
+## 10. Common Mistakes When Assessing Impact
 
-| Lỗi review | Vì sao nguy hiểm | Cách khắc phục |
+| Review Mistake | Why It Is Dangerous | How to Fix |
 |---|---|---|
-| Chỉ nhìn số resource thay đổi | Bỏ qua một thuộc tính có tác động lớn | Đọc từng diff và đánh giá theo bốn nhóm rủi ro |
-| Xem tag và tên định danh là một | Có thể bỏ sót replacement hoặc liên kết bên ngoài bị hỏng | Phân biệt tag, resource address và provider ID |
-| Chỉ kiểm tra CIDR mới có hợp lệ về cú pháp | CIDR vẫn có thể chồng lấn hoặc phá vỡ định tuyến | Đối chiếu IPAM, VPC, VPN, peering và mạng on-premises |
-| Nghĩ rằng thay security group chỉ ảnh hưởng một máy | Nhiều workload có thể dùng chung security group | Tìm tất cả resource và dịch vụ gắn với nhóm đó |
-| Thấy backup là duyệt thao tác xóa | Backup có thể lỗi, cũ hoặc không đáp ứng thời gian phục hồi | Xác minh restore test, RPO/RTO và trách nhiệm khôi phục |
-| Chỉ đọc IAM Action mà bỏ qua Resource và Condition | Quyền có thể áp dụng rộng hơn dự kiến | Đánh giá đủ principal, action, resource và condition |
-| Bỏ qua giá trị unknown trong plan | IP, ID hoặc endpoint cuối cùng có thể chưa biết | Xác định nguồn giá trị và cách kiểm tra sau apply |
-| Phê duyệt plan rồi để pipeline tạo plan khác | Artifact được áp dụng không còn là artifact đã review | Gắn approval với đúng plan file và apply chính file đó |
+| Looking only at changed resource count | Overlooks a single attribute with major impact | Read every diff and assess across all four risk categories |
+| Treating tags and identifying names as identical | May miss replacements or broken external links | Distinguish tags, resource addresses, and provider IDs |
+| Checking only whether a new CIDR is syntactically valid | CIDR can still overlap or break routing | Cross-check IPAM, VPCs, VPNs, peering, and on-premises networks |
+| Assuming a security group change affects only one machine | Many workloads may share the same security group | Find all resources and services attached to that group |
+| Approving deletion simply because backups exist | Backups may be broken, stale, or fail recovery time goals | Verify restore tests, RPO/RTO, and recovery ownership |
+| Reading only IAM Actions while ignoring Resource and Condition | Permissions may apply much more broadly than expected | Evaluate principal, action, resource, and condition together |
+| Ignoring unknown values in a plan | Final IP, ID, or endpoint may still be undetermined | Identify value sources and how to verify post-apply |
+| Approving a plan then letting the pipeline generate another plan | The applied artifact is no longer the reviewed artifact | Bind approval to the exact plan file and apply that file |
 
 ## Checklist
 
-- [ ] Đã xác nhận đúng commit, môi trường, workspace và backend.
-- [ ] Đã đọc toàn bộ resource action trong plan, gồm create, update, replace và delete.
-- [ ] Đã phân biệt Terraform address, tên hiển thị và provider identifier.
-- [ ] Đã xác định hệ thống bên ngoài phụ thuộc tên, ID, ARN hoặc DNS.
-- [ ] Đã kiểm tra CIDR, subnet, route, IP, DNS và security group.
-- [ ] Đã đánh giá khả năng mất kết nối hoặc mở rộng phạm vi mạng.
-- [ ] Đã xác định resource có chứa dữ liệu và tác động khi destroy/replace.
-- [ ] Đã kiểm tra backup, restore, retention, snapshot và encryption.
-- [ ] Đã đánh giá principal, action, resource, trust policy và condition.
-- [ ] Đã xem xét quyền mạng và quyền dữ liệu cùng với IAM.
-- [ ] Đã lần theo dependency graph và tác động dây chuyền.
-- [ ] Đã xác định downtime, migration, rollback và người chịu trách nhiệm.
-- [ ] Plan artifact được review chính là artifact sẽ được apply.
-- [ ] Các rủi ro cao đã có điều kiện xử lý và phê duyệt phù hợp.
+- [ ] Confirmed correct commit, environment, workspace, and backend.
+- [ ] Read all resource actions in the plan, including create, update, replace, and delete.
+- [ ] Distinguished Terraform addresses, display names, and provider identifiers.
+- [ ] Identified external systems depending on names, IDs, ARNs, or DNS.
+- [ ] Checked CIDRs, subnets, routes, IPs, DNS, and security groups.
+- [ ] Assessed potential connectivity loss or expanded network exposure.
+- [ ] Identified resources holding data and impact of destroy/replace.
+- [ ] Verified backups, restore capability, retention, snapshots, and encryption.
+- [ ] Evaluated principals, actions, resources, trust policies, and conditions.
+- [ ] Reviewed network permissions and data permissions alongside IAM.
+- [ ] Traced the dependency graph and cascading impacts.
+- [ ] Identified downtime, migration, rollback, and accountable owners.
+- [ ] Confirmed the reviewed plan artifact is the exact artifact to be applied.
+- [ ] High risks have mitigation conditions and appropriate approvals.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform CLI: plan](https://developer.hashicorp.com/terraform/cli/commands/plan)
 - [Terraform CLI: show](https://developer.hashicorp.com/terraform/cli/commands/show)

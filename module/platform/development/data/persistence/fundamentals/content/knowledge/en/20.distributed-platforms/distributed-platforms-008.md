@@ -1,14 +1,14 @@
-# Đọc và ghi theo quorum cùng các giới hạn cần kiểm chứng
+# Quorum Reads and Writes and the Limits That Must Be Verified
 
-Trong chương **Nền tảng phân tán** của module **DATA_PERSISTENCE_FUNDAMENTALS**, một câu hỏi nền tảng là: **khi dữ liệu được sao chép lên nhiều nút, cần bao nhiêu nút xác nhận một lần ghi và bao nhiêu nút tham gia một lần đọc để hệ thống đáp ứng yêu cầu nhất quán?**
+In the **Distributed Foundations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a foundational question is: **when data is replicated across multiple nodes, how many nodes must acknowledge a write and how many must participate in a read for the system to meet consistency requirements?**
 
-Một số hệ thống cho phép ứng dụng lựa chọn mức xác nhận dựa trên **quorum**: thao tác hoàn tất khi nhận phản hồi hợp lệ từ một số replica đủ lớn. Mô hình `N`, `R`, `W` rất hữu ích để giải thích các đánh đổi giữa độ trễ, tính sẵn sàng và khả năng nhìn thấy dữ liệu mới. Tuy nhiên, **điều kiện giao tập quorum không phải lời bảo đảm độc lập rằng dữ liệu đọc ra luôn mới nhất hoặc mọi phép ghi đều nguyên tử**. Kết luận còn phụ thuộc cách xác định nhóm replica, thứ tự phiên bản, xử lý ghi đồng thời, timeout, failover, hệ thống có sử dụng consensus hay không và chính sách của sản phẩm cụ thể.
+Some systems let applications choose acknowledgment thresholds based on **quorum**: an operation completes once valid responses arrive from a sufficiently large subset of replicas. The `N`, `R`, `W` model is very helpful for explaining trade-offs among latency, availability, and visibility of fresh data. However, **quorum set intersection is not an independent guarantee that read data is always the latest or that every write is atomic**. Outcomes also depend on how the replica group is defined, version ordering, concurrent write handling, timeouts, failover, whether the system uses consensus, and the specific product's policies.
 
-Đối với tầng persistence Java, hiểu quorum giúp lựa chọn consistency level phù hợp cho đọc/ghi, đánh giá retry sau lỗi không rõ kết quả, giới hạn sử dụng cache/replica đọc, và xây dựng bài kiểm thử mô phỏng sự cố. Bài này trình bày trước **mô hình quorum điều chỉnh được kiểu Dynamo**, rồi phân biệt với **majority quorum trong giao thức đồng thuận** như Raft. Những ví dụ số học là mô hình học thuật; khi triển khai phải đối chiếu hợp đồng của database và driver thực tế.
+For the Java persistence layer, understanding quorum helps choose suitable consistency levels for reads and writes, evaluate retries after indeterminate errors, bound the use of read caches/replicas, and build fault-simulation tests. This lesson first introduces **Dynamo-style tunable quorums**, then contrasts them with **majority quorums in consensus protocols** such as Raft. Numeric examples are conceptual models; in implementation, always verify against the actual database and driver contract.
 
-## 1. Dữ liệu có nhiều replica nghĩa là gì?
+## 1. What Does Having Multiple Replicas Mean?
 
-Giả sử hệ thống lưu trạng thái đơn hàng `order-101` trên ba nút:
+Suppose the system stores order status for `order-101` on three nodes:
 
 ```text
             Key: order-101
@@ -19,45 +19,45 @@ Giả sử hệ thống lưu trạng thái đơn hàng `order-101` trên ba nút
        └─────────────────────┘
 ```
 
-Một request muốn đổi trạng thái đơn thành `CONFIRMED`. Nếu coordinator chỉ cần nút A chấp nhận bản ghi, phản hồi có thể nhanh, nhưng B và C chưa chắc nhận được thay đổi khi client đọc ngay sau đó. Nếu coordinator đợi nhiều replica hơn, xác suất một lần đọc sau đó gặp bản đã ghi có thể tốt hơn, nhưng thao tác có thể chậm hoặc lỗi khi các replica cần thiết không phản hồi.
+A request wants to change the order status to `CONFIRMED`. If the coordinator only needs node A to accept the record, the response may be quick, yet B and C may not yet have the update when a client reads right after. If the coordinator waits for more replicas, the chance a subsequent read hits the written copy improves, yet operations can slow down or fail when required replicas do not respond.
 
-Đầu tiên phải xác định **replica nào là chủ sở hữu hợp lệ của key**. Với hệ thống phân vùng dữ liệu, mỗi key có thể thuộc một nhóm replica khác nhau; ba máy trong sơ đồ là nhóm của **một key**, không có nghĩa toàn bộ cluster chỉ có ba máy.
+First determine **which replicas validly own the key**. In partitioned systems, each key can belong to a different replica group; the three machines in the diagram represent the group for **one key**, not necessarily a three-node limit for the whole cluster.
 
-### 1.1. Thuật ngữ cơ bản
+### 1.1. Core Terminology
 
-| Thuật ngữ | Ý nghĩa | Điều không nên đánh đồng |
+| Term | Meaning | What not to equate it with |
 | --- | --- | --- |
-| **Replication factor `N`** | Số replica dự kiến giữ bản sao của một key hoặc một phân vùng theo cấu hình | Tổng số máy của cluster |
-| **Read quorum `R`** | Số phản hồi replica hợp lệ cần có để hoàn thành một phép đọc theo chính sách | Chỉ số lần gửi request đọc |
-| **Write quorum `W`** | Số replica cần xác nhận ghi theo chính sách trước khi trả thành công | Số bản đã được mọi replica lưu vĩnh viễn |
-| **Coordinator** | Nút hoặc thành phần điều phối yêu cầu qua các replica | Luôn là leader được bầu bởi consensus |
-| **Consistency level** | Chính sách điều kiện xác nhận đọc/ghi | Đương nhiên là tính nhất quán tuyến tính |
-| **Replica lag** | Mức chậm của bản sao so với các thay đổi được xác nhận ở nguồn | Chỉ xảy ra trong read replica của SQL |
-| **Quorum intersection** | Hai tập replica đủ lớn có ít nhất một thành viên chung | Bản được trả về chắc chắn là phiên bản đúng |
+| **Replication factor `N`** | Number of replicas configured to hold copies of a key or partition | Total machines in the cluster |
+| **Read quorum `R`** | Number of valid replica responses required to complete a read per policy | Merely the number of read requests sent |
+| **Write quorum `W`** | Number of replicas that must acknowledge a write per policy before returning success | Number of copies permanently persisted on every replica |
+| **Coordinator** | Node or component routing requests across replicas | Always a consensus-elected leader |
+| **Consistency level** | Policy governing read/write acknowledgment conditions | Automatically linearizable consistency |
+| **Replica lag** | Delay of a replica behind source-confirmed changes | Something unique to SQL read replicas |
+| **Quorum intersection** | Two sufficiently large replica subsets sharing at least one common member | Guarantee that the returned copy is necessarily the right version |
 
-Trong các hệ thống thực tế, ý nghĩa của “ACK” cần đọc kỹ: xác nhận đã nhận vào bộ nhớ, đã ghi log bền vững, đã áp dụng vào trạng thái máy hay đã commit trong một giao thức consensus **không phải cùng một cam kết**.
+In real systems, read "ACK" carefully: confirming receipt in memory, durable log append, state-machine application, or consensus commit **are not the same promise**.
 
-## 2. Toán học của quorum đọc và ghi
+## 2. The Mathematics of Read and Write Quorums
 
-Với một key có **cùng tập `N` replica hợp lệ và ổn định**, nếu thao tác ghi lấy xác nhận của một tập `W` replica, còn một lần đọc lấy phản hồi từ một tập `R` replica, thì:
+For a key with **the same fixed and valid set of `N` replicas**, if a write gathers confirmations from a set of `W` replicas and a read gathers responses from a set of `R` replicas, then:
 
 \[
 R + W > N
 \]
 
-đảm bảo **hai tập có ít nhất một thành viên chung**, theo nguyên lý cộng kích thước tập hợp. Đây là tính chất giao tập, không phụ thuộc các replica nào cụ thể trả lời nhanh nhất.
+guarantees **the two sets share at least one common member**, by set-size addition. This is an intersection property independent of which specific replicas respond fastest.
 
-### 2.1. Vì sao điều kiện này đúng về tập hợp?
+### 2.1. Why Does This Set Condition Hold?
 
-Gọi \(S_W\) là tập replica đã xác nhận ghi, \(S_R\) là tập replica trả lời đọc, cả hai đều là tập con của \(S\), \(|S| = N\). Khi đó:
+Let \(S_W\) be the replica set acknowledging the write and \(S_R\) be the replica set answering the read, both subsets of \(S\) where \(|S| = N\). Then:
 
 \[
 |S_W \cap S_R| \geq |S_W| + |S_R| - N = W + R - N.
 \]
 
-Nếu \(W + R > N\) thì vế phải ít nhất bằng 1, nên không thể chọn hai tập hoàn toàn rời nhau. Nếu \(W + R \leq N\), vẫn **có thể** giao nhau, nhưng không được bảo đảm giao nhau theo kích thước tập.
+If \(W + R > N\), the right side is at least 1, so two completely disjoint sets cannot be chosen. If \(W + R \leq N\), they still **can** overlap, yet intersection is not guaranteed by set size alone.
 
-Ví dụ `N=3`, `W=2`, `R=2`:
+Example `N=3`, `W=2`, `R=2`:
 
 ```text
 Replica:       A      B      C
@@ -66,242 +66,242 @@ Read ACK:      -      ✓      ✓
 Intersection:         B
 ```
 
-Đọc và ghi có ít nhất replica B chung **nếu cả hai lần đều dùng cùng nhóm A/B/C** và phản hồi thuộc đúng các thế hệ dữ liệu đang xét.
+Read and write share at least replica B **if both use the same A/B/C group** and responses correspond to the relevant data generations.
 
 ```mermaid
 flowchart LR
-    W["Write quorum W={A,B}"] --> I["Giao điểm B"]
+    W["Write quorum W={A,B}"] --> I["Intersection B"]
     R["Read quorum R={B,C}"] --> I
-    I --> V["Cơ hội quan sát thông tin từ lần ghi"]
-    V --> C["Còn cần quy tắc chọn phiên bản / xử lý xung đột"]
+    I --> V["Opportunity to observe info from the write"]
+    V --> C["Still requires version-selection / conflict rules"]
 ```
 
-### 2.2. Còn điều kiện `W + W > N`?
+### 2.2. What About `W + W > N`?
 
-Khi muốn **hai quorum ghi bất kỳ cũng giao nhau**, điều kiện tương ứng là:
+When wanting **any two write quorums to intersect**, the matching condition is:
 
 \[
 2W > N.
 \]
 
-Với `N=3, W=2`, hai nhóm ghi có hai thành viên đều không thể rời nhau. Nhưng giao tập ghi **không tự động biến hai update đồng thời thành một thao tác read-modify-write nguyên tử**. Muốn ngăn lost update hoặc kiểm soát xung đột, hệ thống còn phải dùng cơ chế serial ordering, compare-and-set, khóa phù hợp, hoặc giao thức đồng thuận tùy loại dữ liệu.
+With `N=3, W=2`, any two two-member write sets cannot be disjoint. However, write intersection **does not automatically turn two concurrent updates into an atomic read-modify-write**. To prevent lost updates or control conflicts, the system still needs serial ordering, compare-and-set, proper locking, or consensus protocols depending on data needs.
 
-### 2.3. Các cấu hình mẫu
+### 2.3. Sample Configurations
 
-| `N` | `R` | `W` | `R+W>N`? | Đặc điểm chính |
+| `N` | `R` | `W` | `R+W>N`? | Key characteristics |
 | ---: | ---: | ---: | :---: | --- |
-| 3 | 1 | 1 | Không | Đọc/ghi phản hồi ít replica; nguy cơ trả bản cũ nếu không có bảo đảm bổ sung |
-| 3 | 2 | 2 | Có | Hai tập đọc/ghi giao nhau; thường được gọi quorum cân bằng |
-| 3 | 3 | 1 | Có | Ghi có thể dễ hoàn thành hơn; đọc đòi tất cả replica |
-| 3 | 1 | 3 | Có | Đọc có thể nhanh hơn; ghi đòi tất cả replica |
-| 5 | 3 | 3 | Có | Giao tập với hai quorum kích thước 3 trong nhóm 5 |
-| 5 | 2 | 3 | Không | Hai tập có thể không giao nhau |
-| 5 | 4 | 2 | Có | Đọc đòi nhiều phản hồi; ghi cần ít hơn |
+| 3 | 1 | 1 | No | Read/write wait on few replicas; risk of returning stale copies without extra guarantees |
+| 3 | 2 | 2 | Yes | Read/write sets intersect; often called a balanced quorum |
+| 3 | 3 | 1 | Yes | Writes complete more easily; reads require all replicas |
+| 3 | 1 | 3 | Yes | Reads can be faster; writes require all replicas |
+| 5 | 3 | 3 | Yes | Size-3 quorums intersect within a 5-node group |
+| 5 | 2 | 3 | No | Two sets may be disjoint |
+| 5 | 4 | 2 | Yes | Reads require more responses; writes require fewer |
 
-Các dòng này chỉ mô tả điều kiện tập hợp **khi replica set cố định**. Chúng không dự báo trực tiếp độ trễ p99, tình trạng failover, độ bền sau mất điện hoặc hành vi của một database cụ thể.
+These rows describe set conditions **under a fixed replica set**. They do not directly predict p99 latency, failover behavior, power-loss durability, or a specific database's behavior.
 
-## 3. Quorum có thể bảo đảm điều gì, và chưa đủ bảo đảm điều gì?
+## 3. What Quorum Can Guarantee, and What It Cannot Guarantee Alone
 
-Giả sử transaction ghi `x = 20` đã được coordinator báo thành công sau khi W replica xác nhận. Một lần đọc theo R replica xuất hiện **sau** thời điểm đó. Khi `R+W>N`, có một replica đã tham gia cả hai lần. Điều này cung cấp cơ sở để cơ chế đọc **nhìn thấy hoặc suy ra** bản ghi mới nhất của lần ghi ấy.
+Suppose a write `x = 20` is reported successful by the coordinator after `W` replicas confirm. A read across `R` replicas starts **after** that point. When `R+W>N`, one replica participated in both. This provides a basis for the read mechanism to **observe or deduce** the latest written record.
 
-Để biến giao tập thành kết quả đúng, còn cần ít nhất các giả định:
+To turn intersection into a correct result, at least these assumptions must hold:
 
-1. **Cùng tập replica có ý nghĩa cho cùng key:** không có thay đổi membership làm hai quorum vô tình lấy từ hai nhóm không giao nhau.
-2. **ACK ghi tương ứng với một phiên bản hợp lệ:** replica đã ghi/giữ thông tin cần thiết và không báo thành công trước mức bền vững mà ứng dụng đang mong đợi.
-3. **Read coordinator lấy/giải quyết đúng metadata phiên bản:** không bỏ qua bản mới chỉ vì replica cũ trả lời nhanh hơn.
-4. **Ghi đồng thời có quy tắc phân xử rõ ràng:** hệ thống có thể giữ nhiều phiên bản xung đột, dùng timestamp hoặc yêu cầu client giải quyết; không thể chỉ lấy “bản lớn nhất” nếu định nghĩa version sai.
-5. **Không có lỗi ngoài mô hình chưa được bảo vệ:** ví dụ disk không tôn trọng flush, timestamp không đáng tin, partition hoặc sự kiện reconfiguration không được điều phối an toàn.
-6. **Phạm vi nhất quán được xác định:** một key, nhiều key, một transaction hay một thao tác điều kiện; không mở rộng bảo đảm của một key thành atomicity toàn hệ thống.
+1. **Same meaningful replica set for the key:** no membership change causes the two quorums to draw from disjoint groups.
+2. **Write ACK corresponds to a valid version:** replicas saved/retained required data without confirming before the durability level the application expects.
+3. **Read coordinator retrieves and resolves version metadata properly:** does not discard the newer version merely because a stale replica answered faster.
+4. **Concurrent writes have clear arbitration rules:** the system may preserve conflicting versions, use timestamps, or ask clients to resolve; simply picking "largest version" fails if version definition is flawed.
+5. **No unprotected out-of-model faults:** e.g., disks ignoring flush, untrusted clocks, partitions, or uncoordinated reconfiguration events.
+6. **Consistency scope is well defined:** single key, multi-key, transaction, or conditional operation; never extrapolate single-key guarantees to cluster-wide atomicity.
 
-**Phát biểu an toàn:** `R+W>N` là **điều kiện giao tập hữu ích**. Nó không phải bằng chứng đầy đủ về **linearizability**, **serializability**, **read-your-writes** hay **exactly-once**, nếu hệ thống chưa chứng minh cơ chế thực thi các bảo đảm ấy.
+**Safe statement:** `R+W>N` is a **useful intersection condition**. It is not complete proof of **linearizability**, **serializability**, **read-your-writes**, or **exactly-once** unless the system proves mechanisms enforcing those guarantees.
 
-### 3.1. Giao nhau nhưng vẫn đọc sai phiên bản
+### 3.1. Intersecting Yet Reading the Wrong Version
 
-Giả sử hai writer cập nhật cùng key gần như đồng thời:
+Suppose two writers update the same key nearly concurrently:
 
 ```text
 Writer A: x = 10
 Writer B: x = 20
 ```
 
-Nếu hệ thống giải quyết xung đột theo *last-write-wins* (LWW) bằng timestamp của máy gửi, lệch đồng hồ có thể làm bản **cũ hơn về thứ tự nghiệp vụ** mang timestamp lớn hơn và thắng. Dù quorum đọc gặp replica chứa cả hai ứng viên, việc chọn LWW vẫn có thể gây mất cập nhật theo ý định nghiệp vụ.
+If conflict resolution uses *last-write-wins* (LWW) with sender machine timestamps, clock skew can make the **business-older** write carry a larger timestamp and win. Even though the read quorum hits a replica holding both candidates, LWW still loses an intended business update.
 
-Nếu hệ thống sử dụng vector clock/version vector và trả lại **siblings**, client phải hợp nhất hoặc báo conflict theo ngữ nghĩa domain. Nếu nó chỉ trả bản được chọn theo thứ tự không phù hợp, “giao nhau” chưa chắc là “đọc ra ý định ghi cuối cùng mà client mong muốn”.
+If the system uses vector clocks/version vectors and returns **siblings**, the client must merge or flag conflicts per domain semantics. If it picks one by an unsuitable order, "intersecting" does not guarantee "reading the client's intended final write."
 
-### 3.2. Giao nhau nhưng không có transaction nhiều key
+### 3.2. Intersecting Without Multi-Key Transactions
 
-`orders:101` có thể được ghi trên nhóm replica riêng với `inventory:101`. Ngay cả khi cả hai key dùng `R=2/W=2/N=3`, một reader vẫn có thể thấy trạng thái đơn mới và tồn kho cũ nếu các cập nhật không được đặt trong một giao thức transaction nhiều key phù hợp.
+`orders:101` may live on a different replica set than `inventory:101`. Even if both keys use `R=2/W=2/N=3`, a reader can still observe the new order status alongside old inventory unless updates sit inside an appropriate multi-key transaction protocol.
 
-**Quorum trên từng key không tự cung cấp ACID transaction giữa nhiều key.** Muốn cùng commit hoặc rollback, cần kiểm tra DB có hỗ trợ transaction nhiều bản ghi/phân vùng với isolation nào, chi phí ra sao và ranh giới coordinator ở đâu.
+**Per-key quorums do not automatically provide multi-key ACID transactions.** To commit or roll back together, verify which multi-record/cross-partition transactions and isolation levels the DB supports, at what cost, and where coordination boundaries lie.
 
-## 4. Strict quorum và sloppy quorum: cùng một con số, bảo đảm khác nhau
+## 4. Strict Quorum vs. Sloppy Quorum: Same Numbers, Different Guarantees
 
-Trong lập luận toán học ở mục 2, `N` là một **tập replica đã xác định** cho key. Một **strict quorum** chỉ tính các xác nhận từ những thành viên hợp lệ của tập đó. Một số hệ thống theo họ Dynamo còn cho phép **sloppy quorum** để nâng khả năng ghi khi replica dự kiến không sẵn sàng: coordinator tạm gửi dữ liệu tới một nút khác ngoài nhóm chủ sở hữu ưu tiên, đôi khi kèm **hinted handoff** để chuyển bản sao về đúng nút khi nó phục hồi.
+In Section 2's mathematical argument, `N` is a **designated replica set** for the key. A **strict quorum** counts confirmations only from valid members of that set. Some Dynamo-family systems also permit a **sloppy quorum** to raise write availability when intended replicas are unreachable: the coordinator temporarily writes to another node outside the preferred owner group, sometimes paired with **hinted handoff** to forward the copy when the home node recovers.
 
-Hai mô hình này không được đánh đồng.
+These two models must never be conflated.
 
-### 4.1. Phản ví dụ giao tập bị phá bởi replica thay thế
+### 4.1. Counterexample: Intersection Broken by Substitute Replicas
 
-Giả sử home replicas của key là `A`, `B`, `C`, với `N=3`, `W=2`, `R=2`.
+Suppose home replicas for a key are `A`, `B`, `C`, with `N=3`, `W=2`, `R=2`.
 
 ```text
 Home replicas:       A     B     C
 Fallback replica:                      D
 
-Thời điểm ghi:       A     -     -     D
+At write time:       A     -     -     D
                      ✓                 ✓
 
-Thời điểm đọc:       -     B     C     -
+At read time:        -     B     C     -
                            ✓     ✓
 ```
 
-Nếu hệ thống cho phép tính cả D vào hai ACK ghi, nhưng lần đọc tiếp theo chỉ lấy B và C, **tập W={A,D} và tập R={B,C} không giao nhau**, mặc dù về mặt số học `R+W=4>3`. Lý do là phép chứng minh đã áp dụng sai giả định: tập thành viên dùng cho W **không còn là tập con của cùng ba home replicas**.
+If the system counts D toward the two write ACKs while a subsequent read hits only B and C, **write set W={A,D} and read set R={B,C} do not intersect**, even though arithmetically `R+W=4>3`. The proof failed because its assumption broke: the set used for W **is no longer a subset of the same three home replicas**.
 
 ```mermaid
 flowchart TB
-    K["Key K: home replicas A, B, C"] --> WA["Ghi được A + D"]
-    K --> RB["Đọc được B + C"]
-    WA --> P["Sloppy quorum tính D ngoài home set"]
+    K["Key K: home replicas A, B, C"] --> WA["Writes to A + D"]
+    K --> RB["Reads from B + C"]
+    WA --> P["Sloppy quorum counts D outside home set"]
     RB --> P
-    P --> X["Không bảo đảm giao tập W và R"]
-    X --> H["Hinted handoff / read repair có thể giúp hội tụ về sau"]
+    P --> X["No guaranteed W and R intersection"]
+    X --> H["Hinted handoff / read repair may converge later"]
 ```
 
-Không phải mọi hệ thống cấu hình mức “QUORUM” đều dùng sloppy quorum và không phải mọi hệ thống có hinted handoff đều tính hinted replica giống nhau. Cần đọc hợp đồng cụ thể: **những replica nào được tính ACK**, trong trường hợp nút chết có cho dùng nút thay thế không, và đọc có biết đến những bản thay thế đó không.
+Not every system configured with "QUORUM" uses sloppy quorums, and not every system with hinted handoff counts hinted replicas the same way. Read the exact contract: **which replicas count toward ACK**, whether substitutes are allowed when nodes are down, and whether reads consult those substitutes.
 
-### 4.2. Hinted handoff là cơ chế phục hồi, không phải phép màu nhất quán
+### 4.2. Hinted Handoff Is a Recovery Mechanism, Not Consistency Magic
 
-Một **hint** thường ghi nhận việc một replica dự kiến tạm không nhận được update để chuyển lại sau. Nó có thể giúp hệ thống hội tụ khi nút trở lại, nhưng cần kiểm chứng:
+A **hint** typically records an update missed by a temporarily down replica to replay later. It helps convergence once the node returns, yet verify:
 
-- Hint có được lưu bền vững không, tồn tại bao lâu và nằm trên những nút nào?
-- Khi replica nhận lại, hint có được replay theo thứ tự và phát hiện lỗi/duplicate không?
-- Nếu nút giữ hint chết trước khi handoff thì dữ liệu được sửa chữa qua cơ chế nào khác?
-- Hệ thống có **anti-entropy repair** hoặc đọc sửa chữa (read repair) để phát hiện bản sao lệch lâu dài không?
-- Nếu một replica bị mất quá thời hạn giữ hint/tombstone thì hệ thống dựng lại nó ra sao?
+- Are hints persisted durably, for how long, and on which nodes?
+- When the replica recovers, are hints replayed in order with error/duplicate detection?
+- If the hint-holding node dies before handoff, what other mechanism repairs data?
+- Does the system run **anti-entropy repair** or read repair to catch long-lived divergence?
+- If a replica stays down past hint/tombstone retention, how is it rebuilt?
 
-Một hệ thống chỉ “thường xuyên đồng bộ lại” không cung cấp cùng bảo đảm với một hệ thống đã định nghĩa đầy đủ về **durability, recovery và convergence**.
+A system that merely "periodically re-syncs" does not offer the same guarantees as one with fully specified **durability, recovery, and convergence**.
 
-### 4.3. Membership thay đổi cũng cần giao nhau qua thời gian
+### 4.3. Membership Changes Also Require Intersection Over Time
 
-Ngay cả khi không có sloppy quorum, việc di chuyển shard, thay đổi replication factor, thêm/xóa node hoặc failover có thể đổi nhóm replica. Ví dụ lúc ghi key thuộc `{A,B,C}`, nhưng lúc đọc lại cấu hình đã chuyển sang `{D,E,F}`. Nếu không có giao thức chuyển dữ liệu và điều phối membership phù hợp, phép tính `R+W>N` trên từng nhóm không đủ bảo đảm dữ liệu đã được chuyển đến nhóm mới.
+Even without sloppy quorums, shard moves, replication-factor edits, adding/removing nodes, or failovers can shift the replica group. For example, at write time the key belonged to `{A,B,C}`, yet at read time configuration shifted to `{D,E,F}`. Without proper data migration and membership coordination, `R+W>N` within each group cannot guarantee data moved to the new group.
 
-**Đặc biệt quan trọng:** khả năng duy trì giao tập cần được xem xét **giữa các cấu hình liên tiếp**, không chỉ trong một cấu hình tĩnh. Các hệ thống dùng consensus thường có quy trình thay đổi membership riêng (ví dụ joint consensus hoặc quy tắc quorum chuyển cấu hình); các hệ thống kiểu Dynamo dùng chiến lược di chuyển dữ liệu/repair khác. Không suy diễn rằng cơ chế nào cũng giống nhau.
+**Crucially:** intersection must be evaluated **across consecutive configurations**, not just within a static one. Consensus systems have dedicated membership change protocols (such as joint consensus or configuration-transition quorum rules); Dynamo-style systems use different migration/repair strategies. Never assume they behave alike.
 
-## 5. Đọc quorum phải quyết định chọn phiên bản như thế nào?
+## 5. How Must Quorum Reads Pick Versions?
 
-Giả sử `R=2`, reader nhận:
+Suppose `R=2` and the reader receives:
 
 ```text
 Replica A: value=PENDING, version=v7
 Replica B: value=CONFIRMED, version=v8
 ```
 
-Nếu `v8` là phiên bản mới hơn **theo cơ chế thứ tự được DB bảo đảm**, reader có thể trả bản `v8` và lên lịch sửa replica A. Nhưng câu “chọn version lớn hơn” chỉ chính xác khi định nghĩa **version** được chứng minh:
+If `v8` is newer **under a DB-guaranteed ordering mechanism**, the reader can return `v8` and schedule repair for replica A. Yet "pick the higher version" holds only when the **version** definition is proven:
 
-| Cách theo dõi phiên bản | Có thể làm được gì? | Giới hạn |
+| Versioning approach | What it achieves | Limits |
 | --- | --- | --- |
-| Sequence tăng bởi một leader / log chung | Xác lập thứ tự trên một luồng thao tác mà leader điều phối | Cần xử lý thay leader, term và commit index đúng giao thức |
-| Version tăng có điều kiện trên một key | Phát hiện xung đột ghi với version cũ theo hợp đồng | Nếu nhiều writer không phối hợp, có thể cùng chọn version |
-| Lamport timestamp | Cung cấp thứ tự logic phù hợp quan hệ nhân quả đã được theo dõi | Không tự tạo tổng thứ tự tương ứng “ghi cuối cùng” ngoài mô hình |
-| Vector clock/version vector | Có thể phát hiện các phiên bản **đồng thời** không có quan hệ tổ tiên | Cần chính sách merge/sibling resolution; metadata tăng theo số tác nhân |
-| Timestamp đồng hồ vật lý, LWW | Đơn giản cho loại dữ liệu chấp nhận chính sách ghi đè | Clock skew, cập nhật đồng thời và mất ý định ghi |
-| CRDT với phép hợp nhất phù hợp | Một số loại dữ liệu hội tụ dù cập nhật đến khác thứ tự | Chỉ đúng cho cấu trúc/operation có tính chất CRDT; không áp dụng tùy tiện cho chuyển tiền |
+| Leader-incremented sequence / shared log | Establishes order on a leader-coordinated stream | Must handle leader changes, terms, and commit indexes per protocol |
+| Conditional incrementing version per key | Detects write conflicts against stale versions per contract | Without writer coordination, concurrent writers may pick colliding versions |
+| Lamport timestamp | Provides logical order respecting tracked causality | Does not automatically establish real-time "last write" total order outside the model |
+| Vector clock / version vector | Detects **concurrent** versions lacking causal ancestry | Requires merge/sibling resolution policy; metadata grows with actor count |
+| Physical clock timestamp, LWW | Simple for overwrite-tolerant data | Clock skew, concurrent updates, and lost write intents |
+| CRDT with valid merge | Certain data types converge regardless of arrival order | Valid only for structures/operations with CRDT properties; never apply arbitrarily to money transfers |
 
-### 5.1. LWW có thể làm mất cập nhật hợp lệ
+### 5.1. LWW Can Lose Valid Updates
 
-Giả sử máy A có đồng hồ chạy nhanh hơn máy B một phút:
+Suppose host A's clock runs one minute ahead of host B's:
 
 ```text
-Thời gian thực T1: A ghi trạng thái PENDING với timestamp 10:01
-Thời gian thực T2: B (sau T1) ghi CONFIRMED với timestamp 10:00
+Real time T1: A writes status PENDING with timestamp 10:01
+Real time T2: B (after T1) writes CONFIRMED with timestamp 10:00
 ```
 
-Nếu hệ thống chọn bản lớn nhất theo timestamp do các máy cung cấp, bản `PENDING` ở T1 có thể thắng bản `CONFIRMED` ở T2, trái với thứ tự thực tế. Một số database sử dụng timestamp do coordinator tạo, logical clock hoặc giao thức khác để giảm rủi ro, nhưng phải kiểm tra **thứ tự nào** thực sự được bảo đảm.
+If the system picks the highest host-supplied timestamp, `PENDING` from T1 beats `CONFIRMED` from T2, reversing reality. Some databases use coordinator timestamps, logical clocks, or other protocols to curb risk; always inspect **which order** is truly guaranteed.
 
-Một quy tắc domain như `PENDING → CONFIRMED → SHIPPED` có thể không chấp nhận quay ngược trạng thái. Chỉ đọc theo quorum rồi chọn timestamp mới nhất chưa đủ; cần **conditional update/CAS hoặc state machine có kiểm soát xung đột**, tùy API database.
+A domain rule like `PENDING → CONFIRMED → SHIPPED` may disallow backward transitions. Quorum reads picking the highest timestamp are insufficient; you need **conditional updates/CAS or conflict-controlled state machines**, depending on the database API.
 
-### 5.2. Read repair và anti-entropy không đồng nghĩa đọc luôn mới
+### 5.2. Read Repair and Anti-Entropy Do Not Mean Reads Are Always Fresh
 
-Một hệ thống có thể phát hiện A đang giữ `v7` trong khi B giữ `v8`, rồi sửa A trong hoặc sau quá trình đọc. Cần kiểm tra:
+A system can detect A holding `v7` while B holds `v8` and repair A during or after the read. Verify:
 
-- Read repair chạy đồng bộ trước phản hồi hay bất đồng bộ sau đó?
-- Một lần đọc chỉ lấy `R` replica hay có thêm background reads từ những replica khác?
-- Nếu một bản mới nằm trên replica không tham gia R, thuật toán có cách phát hiện nó không?
-- Repair có bảo vệ tombstone/xóa dữ liệu, xử lý xung đột và version không?
-- Nếu repair thất bại liên tục, hệ thống có anti-entropy định kỳ và metric backlog không?
+- Does read repair run synchronously before responding or asynchronously afterward?
+- Does a read touch only `R` replicas, or also run background checks on others?
+- If a newer version sits on a replica outside `R`, can the algorithm discover it?
+- Does repair preserve tombstones/deletes, handle conflicts, and maintain versions?
+- If repair repeatedly fails, is there periodic anti-entropy and a backlog metric?
 
-**Một phép đọc quorum thành công** có thể chỉ nói rằng đủ replica đã trả lời theo chính sách; nó không chứng minh toàn bộ `N` replica đã hội tụ trước khi client nhận giá trị.
+**A successful quorum read** may only mean enough replicas answered per policy; it does not prove all `N` replicas converged before the client received the value.
 
-### 5.3. Xóa dữ liệu cần tombstone và quy tắc thu gom
+### 5.3. Deletes Require Tombstones and Garbage-Collection Rules
 
-Trong hệ thống sao chép bất đồng bộ, xóa một key ở một replica rồi loại bỏ mọi dấu vết ngay có thể nguy hiểm: một replica offline trở lại với giá trị cũ và hệ thống có thể **hồi sinh dữ liệu đã xóa**.
+In asynchronously replicated systems, deleting a key on one replica and erasing all traces immediately is dangerous: an offline replica returning with the old value can **resurrect deleted data**.
 
-Nhiều thiết kế sử dụng **tombstone**: dấu xóa có version/timestamp, được lan truyền và giữ đủ lâu để các replica cũ học được việc xóa. Các câu hỏi quan trọng:
+Many designs use **tombstones**: versioned/timestamped deletion markers propagated and retained long enough for lagging replicas to learn of the delete. Key questions:
 
-- Tombstone được quorum ghi/đọc và merge ra sao?
-- Thời gian giữ tombstone có dài hơn giai đoạn cho phép replica offline không?
-- Repair nào cần hoàn tất trước khi xóa dấu tombstone?
-- Có cơ chế rebuild/reset replica đã offline quá lâu hay không?
+- How are tombstones quorum-written, read, and merged?
+- Is tombstone retention longer than the maximum allowed replica offline window?
+- What repair must complete before purging tombstones?
+- Is there a rebuild/reset mechanism for replicas offline too long?
 
-Không được tự sửa giới hạn tombstone/GC chỉ vì thấy lưu trữ tăng mà không hiểu nguy cơ **deleted-data resurrection**.
+Never shorten tombstone/GC retention merely because storage grows without understanding **deleted-data resurrection** risk.
 
-## 6. Đổi `R` và `W` tác động tới độ trễ, khả dụng và tải
+## 6. Changing `R` and `W` Affects Latency, Availability, and Load
 
-Một thao tác theo quorum phải chờ đủ phản hồi theo chính sách, nên độ trễ thường bị ảnh hưởng bởi **phản hồi chậm nhất trong số đủ R/W phản hồi được chọn**, network path và hoạt động lưu trữ của replica.
+A quorum operation waits for enough policy-compliant responses, so latency is typically governed by the **slowest among the fastest R/W responses required**, network paths, and replica storage performance.
 
-Tăng `W` có thể tăng chi phí/độ trễ ghi và làm ghi dễ thất bại hơn khi replica chậm. Tăng `R` có thể tăng độ trễ đọc và lượng công việc đọc, nhất là khi phải hợp nhất phiên bản. Nhưng không nên suy ra một quan hệ tuyến tính đơn giản: coordinator có thể gửi yêu cầu song song, early return khi đủ ACK, dùng speculative reads hoặc kỹ thuật riêng.
+Raising `W` can increase write cost/latency and make writes fail more readily when replicas lag. Raising `R` can raise read latency and read work, especially when merging versions. Do not assume a simple linear relationship: coordinators may fan out in parallel, return early upon enough ACKs, use speculative reads, or apply other optimizations.
 
-### 6.1. Điều gì xảy ra khi một replica chết?
+### 6.1. What Happens When a Replica Dies?
 
-Với **strict quorum** trên cùng `N=3` home replicas:
+Under **strict quorum** on the same `N=3` home replicas:
 
-| Cấu hình | Nếu 1 replica không khả dụng | Nếu chỉ còn 1 replica |
+| Configuration | If 1 replica is unavailable | If only 1 replica remains |
 | --- | --- | --- |
-| `R=1`, `W=1` | Có thể đọc và ghi từ replica còn lại, theo điều kiện của DB | Có thể hoàn thành số lượng ACK; tính mới/durability cần đánh giá |
-| `R=2`, `W=2` | Vẫn có thể hoàn thành trên 2 replica còn lại | Không đạt quorum đọc/ghi |
-| `R=3`, `W=1` | Ghi có thể xong, đọc đòi 3 replica nên không đạt | Chỉ ghi có thể đáp ứng mức ACK |
-| `R=1`, `W=3` | Đọc có thể xong, ghi không đủ 3 ACK | Chỉ đọc có thể đáp ứng mức ACK |
+| `R=1`, `W=1` | Reads and writes can succeed on remaining replicas per DB rules | ACK counts can succeed; freshness/durability must be assessed |
+| `R=2`, `W=2` | Still completes across the 2 remaining replicas | Neither read nor write quorum met |
+| `R=3`, `W=1` | Writes can succeed; reads need 3 replicas and fail | Only writes meet ACK count |
+| `R=1`, `W=3` | Reads can succeed; writes miss 3 ACKs | Only reads meet ACK count |
 
-Đây là đánh giá về **khả năng đủ số phản hồi**, không bảo đảm mọi request thành công: hệ thống còn có thể từ chối do leader/metadata unavailable, timeout, lock, giới hạn tải hoặc việc mất quorum ở tầng consensus.
+This evaluates **response-count sufficiency**, not a guarantee every request succeeds: requests may still fail from leader/metadata unavailability, timeouts, locks, load limits, or lost consensus quorum.
 
-### 6.2. Phân hoạch mạng
+### 6.2. Network Partitions
 
-Giả sử cluster 3 replica chia thành hai phía: `{A,B}` và `{C}`.
+Suppose a 3-replica cluster splits into `{A,B}` and `{C}`:
 
 ```mermaid
 flowchart LR
-    subgraph P1["Phía có 2 replica"]
+    subgraph P1["Side with 2 replicas"]
         A["A"]
         B["B"]
     end
-    subgraph P2["Phía có 1 replica"]
+    subgraph P2["Side with 1 replica"]
         C["C"]
     end
     A <--> B
 ```
 
-Với strict `R=2/W=2`, phía `{A,B}` có thể đủ phản hồi cho cả đọc và ghi, còn phía `{C}` không đủ. Với `R=1/W=1`, cả hai phía có thể chấp nhận các thao tác **nếu hệ thống cho phép hoạt động độc lập**, dẫn tới xung đột phải hòa giải khi mạng hồi phục.
+With strict `R=2/W=2`, `{A,B}` can gather enough responses for both reads and writes, whereas `{C}` cannot. With `R=1/W=1`, both sides can accept operations **if the system allows independent operation**, creating conflicts to reconcile once the network heals.
 
-Không nên khẳng định “chỉ cần chọn quorum là đã giải xong CAP”. Trong phân hoạch mạng, hệ thống phải quyết định **từ chối/bị chặn thao tác nào**, có được phép nhận ghi tách biệt không, có sử dụng leader/consensus để rào fencing không và sẽ xử lý dữ liệu hội tụ thế nào.
+Never claim "picking a quorum solves CAP." Under a network partition, the system must decide **which operations block/reject**, whether isolated writes are allowed, whether leaders/consensus fence old writers, and how data converges.
 
-### 6.3. Chọn quorum theo failure domain
+### 6.3. Choosing Quorums by Failure Domain
 
-Nếu hai replica được đặt trên cùng một rack hoặc zone, nhận đủ `W=2` chưa chắc chịu được sự cố làm mất cả zone đó. Cần kiểm tra:
+If two replicas sit on the same rack or zone, receiving `W=2` may not survive losing that entire zone. Verify:
 
-- Replica được đặt ở những **failure domain** nào: node, rack, zone, region.
-- Số ACK từ các zone khác nhau có được yêu cầu bằng **policy riêng** không.
-- Ghi `LOCAL_QUORUM` có đủ cho yêu cầu phục hồi khi **mất cả region** không.
-- Chính sách read/write có tự fallback sang region khác hay không, và đánh đổi độ trễ.
+- Across which **failure domains** replicas are placed: node, rack, zone, region.
+- Whether ACKs from distinct zones are enforced by **explicit policy**.
+- Whether `LOCAL_QUORUM` writes suffice for recovery when **an entire region is lost**.
+- Whether read/write policies auto-failover to another region and the latency trade-off.
 
-**Số replica xác nhận là một phần của chiến lược độ bền**, nhưng xác nhận từ nhiều node cùng chung nguồn điện/đường mạng không tương đương xác nhận từ nhiều failure domain độc lập.
+**Confirmations from multiple replicas are part of durability**, yet confirmations from nodes sharing power or network links do not equal confirmations across independent failure domains.
 
-## 7. Majority quorum trong consensus khác `R/W` kiểu Dynamo
+## 7. Consensus Majority Quorums Differ from Dynamo-Style `R/W`
 
-Từ “quorum” cũng được dùng trong các giao thức đồng thuận như **Paxos** hoặc **Raft**, nhưng không thể chuyển nguyên logic `R+W>N` của một mô hình key-value sang mọi database dùng consensus.
+The word "quorum" also appears in consensus protocols like **Paxos** or **Raft**, yet `R+W>N` logic from a key-value model cannot be copied verbatim to every consensus database.
 
-### 7.1. Raft: quorum tham gia quyết định thứ tự log
+### 7.1. Raft: Quorums Decide Log Order
 
-Ở mức khái niệm, một **nhóm Raft** có leader, follower và nhật ký các entry được đánh số theo thứ tự. Leader nhận đề xuất ghi, sao chép entry qua các thành viên; theo các quy tắc của Raft, một entry trong nhiệm kỳ hiện tại được xác nhận committed khi nó đạt đa số thích hợp, từ đó các entry trước nó cũng được commit theo luật giao thức. Thành viên leader phải tuân thủ **term, log matching, election restriction và commit rule**; chỉ đếm ACK mà không bảo vệ các quy tắc này là chưa đủ.
+Conceptually, a **Raft group** has a leader, followers, and an ordered log of numbered entries. The leader accepts write proposals and replicates entries across members; under Raft rules, an entry from the current term is committed once it reaches the appropriate majority, which by protocol rule also commits preceding entries. Leaders must obey **terms, log matching, election restrictions, and commit rules**; merely counting ACKs without enforcing these rules is insufficient.
 
 ```mermaid
 sequenceDiagram
@@ -313,160 +313,160 @@ sequenceDiagram
     Leader->>B: AppendEntries(index=42, term=t)
     Leader->>C: AppendEntries(index=42, term=t)
     B-->>Leader: ACK append
-    Note over Leader,B: A và B tạo majority 2/3
-    Leader->>Leader: Entry đạt điều kiện commit theo Raft
+    Note over Leader,B: A and B form 2/3 majority
+    Leader->>Leader: Entry meets Raft commit rule
     Leader-->>Client: Commit acknowledged
-    Note over C: C có thể bắt kịp sau
+    Note over C: C can catch up later
 ```
 
-Đây là sơ đồ đơn giản hóa: `ACK append` chưa đồng nghĩa `commit` nếu không xét quy tắc **term/commit index** của Raft. Hợp đồng độ bền cũng phụ thuộc cách implementation lưu và đồng bộ log, không chỉ replication count.
+This is simplified: `ACK append` does not equal `commit` without Raft's **term/commit index** rules. Durability promises also depend on how the implementation persists and syncs logs, not just replication counts.
 
-Với nhóm ba thành viên Raft, **majority = 2**. Hai majority bất kỳ giao nhau, giúp bảo vệ các bất biến chọn leader và thứ tự log khi thay thế leader, miễn giao thức được tuân thủ đầy đủ. Giao điểm này tham gia **một hệ thống quy tắc đồng thuận**; nó không chỉ là “đọc 2 node, ghi 2 node, chọn giá trị mới nhất”.
+With a three-member Raft group, **majority = 2**. Any two majorities intersect, helping protect leader election and log ordering invariants across leader transitions provided the full protocol is obeyed. That intersection participates in **a complete consensus rule set**, not just "read 2 nodes, write 2 nodes, pick the newest value."
 
-### 7.2. Đọc linearizable từ một hệ thống consensus
+### 7.2. Linearizable Reads from a Consensus System
 
-Một lần ghi được commit qua majority **không mặc nhiên khiến mọi follower luôn trả kết quả mới nhất**. Follower có thể chậm áp dụng log hoặc chưa biết commit index mới.
+A write committed by majority **does not automatically make every follower return the latest result**. Followers can lag in applying logs or learning the new commit index.
 
-Để cung cấp **linearizable read**, implementation thường cần một cơ chế chứng minh leader còn hợp lệ và đã biết các ghi committed có thể ảnh hưởng lần đọc, chẳng hạn:
+To provide **linearizable reads**, implementations typically verify the leader is still valid and knows all committed writes affecting the read, such as:
 
-- Leader xác minh quyền lãnh đạo bằng quorum/read-index tương ứng và đọc sau khi state machine áp dụng đủ commit index.
-- Một cơ chế leader lease được chứng minh an toàn với các giả định về thời gian/đồng hồ mà hệ thống thực sự đáp ứng.
-- Giao thức read barrier hoặc quy tắc đồng thuận chuyên biệt của database.
+- The leader confirming leadership via quorum/read-index and reading once its state machine applies up to the commit index.
+- A leader lease proven safe under timing/clock assumptions the system genuinely satisfies.
+- Read barriers or database-specific consensus read protocols.
 
-Đọc trực tiếp từ follower mà không kiểm tra freshness có thể cho **stale read**, dù writer trước đó đã nhận thành công từ majority. Không suy ra rằng “Raft dùng quorum nên mọi node đều tuyến tính hóa lượt đọc”.
+Reading directly from a follower without freshness checks can yield **stale reads**, even though prior writers got majority success. Never infer that "Raft uses quorum so every node linearizes reads."
 
-### 7.3. Bảng phân biệt
+### 7.3. Comparison Table
 
-| Khía cạnh | Quorum đọc/ghi kiểu Dynamo (mô hình điều chỉnh được) | Majority quorum trong Raft/Paxos |
+| Aspect | Dynamo-style read/write quorum (tunable model) | Majority quorum in Raft/Paxos |
 | --- | --- | --- |
-| Đơn vị phối hợp chính | Replica của một key/phân vùng; tùy kiến trúc | Một nhóm thành viên tham gia giao thức đồng thuận |
-| Mục tiêu điển hình | Điều chỉnh xác nhận đọc/ghi, khả dụng và hội tụ | Chọn thứ tự/quyết định được các thành viên thống nhất |
-| Lập luận giao tập | `R+W>N` khi cùng replica set | Quorum vote/accept/commit phải giao nhau theo quy tắc giao thức |
-| Xử lý concurrent writes | Có thể giữ siblings, LWW, merge, CRDT hoặc CAS riêng | Log/ballot/term và state machine quyết định thứ tự ở nhóm |
-| Đọc mới nhất | Phụ thuộc phiên bản, coordinator, topology, read repair và API | Phụ thuộc triển khai đường linearizable read/read-index/lease |
-| Thay membership | Di chuyển replica, repair, phối hợp phiên bản | Quy trình reconfiguration tuân thủ giao tập giữa các cấu hình |
-| Bảo đảm nhiều key | Không tự có | Một log có thứ tự trong một nhóm, nhưng transaction **qua nhiều shard** vẫn cần cơ chế riêng |
+| Primary coordination unit | Replicas of a key/partition, per architecture | A group of members executing a consensus protocol |
+| Typical goal | Tune read/write ACKs, availability, and convergence | Agree on one ordered log/decision across members |
+| Intersection reasoning | `R+W>N` on the same replica set | Vote/accept/commit quorums must intersect per protocol rules |
+| Concurrent writes | May keep siblings, LWW, merges, CRDTs, or separate CAS | Log/ballot/term and state machine decide group order |
+| Latest reads | Depends on versions, coordinator, topology, read repair, API | Depends on linearizable read / read-index / lease implementation |
+| Membership changes | Replica migration, repair, version coordination | Reconfiguration protocol enforcing intersection across configs |
+| Multi-key guarantees | Not built in | One ordered log within a group; **cross-shard** transactions still need extra protocols |
 
-Không phải hệ thống nào cũng nằm trọn một cột. Có database kết hợp replication kiểu quorum với **lightweight transaction / Paxos** cho các thao tác điều kiện; có database xây trên nhiều nhóm Raft và bổ sung tầng transaction. Cần xác định **API nào sử dụng cơ chế nào** trước khi phát biểu về nhất quán.
+Not every system falls cleanly into one column. Some databases combine quorum replication with **lightweight transactions / Paxos** for conditional operations; others layer distributed transactions over multiple Raft groups. Identify **which API uses which mechanism** before claiming consistency properties.
 
-### 7.4. Điều kiện `R+W>N` không thay thế CAS
+### 7.4. `R+W>N` Does Not Replace CAS
 
-Giả sử số dư đang là 100. Hai writer đồng thời đọc 100 rồi mỗi bên tính “số dư mới 70” cho thao tác trừ 30. Cả hai có thể ghi `70` và được quorum xác nhận, nhưng kết quả đúng của **hai giao dịch trừ 30 độc lập** phải là 40. Giao tập replica không tự sửa lỗi nghiệp vụ:
+Suppose balance is 100. Two writers concurrently read 100, each computes "new balance 70" for a 30 deduction. Both write `70` and receive quorum ACKs, yet the right result of **two independent 30 deductions** is 40. Replica intersection does not fix business races:
 
 ```text
 Client A: READ balance=100 → WRITE balance=70
 Client B: READ balance=100 → WRITE balance=70
-Kết quả: 70, một lần trừ đã bị mất
+Result: 70, one deduction was lost
 ```
 
-Để tránh, cần thao tác **conditional/atomic update** ở nguồn dữ liệu authoritative:
+To prevent this, use a **conditional/atomic update** at the authoritative data source:
 
 ```sql
--- Ví dụ SQL trong DB có transaction/atomic update phù hợp:
+-- SQL example in a DB with suitable transactions/atomic updates:
 UPDATE accounts
    SET balance = balance - 30
  WHERE id = 101
    AND balance >= 30;
 ```
 
-Với distributed key-value database không hỗ trợ SQL kiểu trên, cần kiểm tra API **compare-and-set/conditional write/transaction** của nó và nhất quán đi kèm. Không thay thế kiểm soát đồng thời bằng việc chỉ đổi consistency level từ `ONE` lên `QUORUM`.
+For distributed key-value databases without SQL like this, inspect their **compare-and-set / conditional write / transaction** APIs and accompanying consistency guarantees. Never substitute raising consistency level from `ONE` to `QUORUM` for concurrency control.
 
-## 8. Những bảo đảm phiên đọc cần nói rõ
+## 8. Read Session Guarantees to State Explicitly
 
-Các thuật ngữ nhất quán khác nhau thường bị gom thành “strong consistency”, khiến người học tưởng chọn quorum là xong.
+Different consistency terms are frequently lumped into "strong consistency," leading learners to think picking a quorum finishes the job.
 
 ### 8.1. Linearizability
 
-**Linearizability** yêu cầu mỗi thao tác có thể được xem như xảy ra tại một điểm tức thời giữa thời điểm bắt đầu và kết thúc, đồng thời tôn trọng **thứ tự thực tế**: nếu ghi A đã hoàn tất trước khi đọc B bắt đầu, B không được trả kết quả trước A trong lịch tuần tự hợp lệ cho đối tượng đó.
+**Linearizability** requires every operation to appear to occur atomically at one point between its start and end, respecting **real-time order**: if write A completed before read B started, B cannot return a pre-A result in a valid sequential history for that object.
 
-Đây là tính chất của **lịch sử thao tác và giao thức**, không chỉ kích thước tập phản hồi. `R+W>N` có thể là một thành phần xây dựng một triển khai tuyến tính hóa trong mô hình đủ chặt, nhưng không mặc nhiên biến hệ thống có LWW/sloppy quorum thành linearizable.
+This is a property of **operation histories and protocols**, not just response set sizes. `R+W>N` can be a building block in a sufficiently strict linearizable design, yet does not magically make an LWW/sloppy-quorum store linearizable.
 
-### 8.2. Read-your-writes
+### 8.2. Read-Your-Writes
 
-Sau khi một client nhận xác nhận ghi `order.status=CONFIRMED`, lượt đọc sau của chính client đó cần không bị quay về `PENDING`, nếu sản phẩm hứa **read-your-writes**. Một số hệ thống cung cấp session token, monotonic version hoặc cách đợi replica bắt kịp; số khác yêu cầu đọc từ leader/primary.
+After a client receives confirmation of writing `order.status=CONFIRMED`, subsequent reads by that same client must not revert to `PENDING` if the product promises **read-your-writes**. Some systems provide session tokens, monotonic versions, or replica catch-up waits; others require reading from leader/primary.
 
-Ngay cả với một lựa chọn quorum theo toán học, read-your-writes có thể không đạt nếu:
+Even with mathematically intersecting quorums, read-your-writes can fail if:
 
-- Lần ghi thực tế là sloppy quorum ngoài nhóm replica đọc.
-- Quá trình failover/reconfiguration đưa request tới nhóm chưa hội tụ.
-- Đường đọc dùng consistency level thấp hơn hoặc bản local cache/replica không nằm trong bảo đảm.
-- Resolver chọn phiên bản cũ do timestamp/conflict semantics.
+- The write actually used a sloppy quorum outside the reading replicas.
+- Failover/reconfiguration routed requests to an unconverged group.
+- Reads used a lower consistency level or local caches/replicas outside the guarantee.
+- The resolver picked an older version due to timestamp/conflict semantics.
 
-### 8.3. Monotonic reads
+### 8.3. Monotonic Reads
 
-Nếu client đã thấy phiên bản `v8` tại T1, nó không nên nhận `v7` ở T2 trong một session **có yêu cầu monotonic reads**. Điều này không tự đạt khi load balancer luân phiên các node có replication lag khác nhau.
+If a client saw version `v8` at T1, it should not see `v7` at T2 in a session **requiring monotonic reads**. This does not hold automatically when a load balancer alternates across nodes with varying replication lag.
 
-Một kỹ thuật là client giữ **minimum observed version** và yêu cầu lần đọc sau thỏa tối thiểu mốc đó; nếu replica chưa bắt kịp thì đợi, chuyển sang nguồn phù hợp hoặc trả lỗi có kiểm soát, **không âm thầm trả v7**.
+One technique is having the client carry a **minimum observed version** and requiring subsequent reads to satisfy at least that floor; if a replica lags, wait, switch to a qualified source, or fail cleanly—**never silently return `v7`**.
 
-### 8.4. Consistent prefix, causal consistency và eventual consistency
+### 8.4. Consistent Prefix, Causal Consistency, and Eventual Consistency
 
-- **Consistent prefix:** không thấy một chuỗi event bỏ qua các tiền nhiệm bắt buộc trong thứ tự đã được định nghĩa.
-- **Causal consistency:** nếu thao tác B phụ thuộc nhân quả vào A, observer không được thấy B mà chưa thấy A theo hợp đồng tương ứng.
-- **Eventual consistency:** nếu ngừng cập nhật và cơ chế đồng bộ hoạt động theo giả định của hệ thống, các bản sao cuối cùng hội tụ; không có một thời gian tối đa xác định chỉ từ định nghĩa.
+- **Consistent prefix:** never observe an event sequence that omits required predecessors in a defined order.
+- **Causal consistency:** if operation B causally depends on A, observers cannot see B without A under the contract.
+- **Eventual consistency:** once updates stop and synchronization runs per system assumptions, copies eventually converge; no fixed upper time bound follows from the definition alone.
 
-`R/W` là **tham số xác nhận**, còn các khái niệm trên là **hợp đồng hành vi**. Không thể suy rằng chọn `LOCAL_QUORUM` trong một region đồng nghĩa read-your-writes mạnh qua mọi region, hoặc rằng eventual consistency cho phép bỏ qua dữ liệu mãi mãi khi hệ thống ổn định.
+`R/W` are **acknowledgment parameters**, while the terms above are **behavioral contracts**. Never assume picking `LOCAL_QUORUM` in one region implies cross-region read-your-writes, or that eventual consistency excuses permanently missing data in a steady cluster.
 
-### 8.5. Phân biệt consistency với durability
+### 8.5. Distinguishing Consistency from Durability
 
-Một ghi có thể được nhiều replica ACK nhưng vẫn mất nếu các ACK chỉ xác nhận dữ liệu đã vào RAM và các replica cùng mất nguồn trước khi ghi bền vững. Ngược lại, dữ liệu có thể đã bền vững trên một replica nhưng reader từ replica khác chưa nhìn thấy.
+A write can be ACKed by multiple replicas and still be lost if ACKs only confirmed RAM writes and all replicas lost power before durable flushing. Conversely, data may be durable on one replica while readers on another cannot see it yet.
 
-| Tính chất | Câu hỏi riêng cần xác minh |
+| Property | Specific question to verify |
 | --- | --- |
-| **Durability** | Sau các kiểu sự cố đã hứa, ghi được xác nhận có còn khôi phục được không? |
-| **Visibility** | Khi nào đọc ở node/region khác có thể thấy ghi đó? |
-| **Ordering** | Ghi/đọc đồng thời được sắp thứ tự thế nào? |
-| **Atomicity** | Bao nhiêu key/bảng/tài nguyên cùng commit hoặc rollback? |
-| **Session guarantees** | Một client có thấy kết quả ghi của chính mình và không đi lùi không? |
-| **Availability** | Trong những kiểu lỗi nào, hệ thống tiếp tục trả lời thao tác nào? |
+| **Durability** | After promised failure modes, can acknowledged writes still be recovered? |
+| **Visibility** | When can reads on other nodes/regions observe the write? |
+| **Ordering** | How are concurrent reads and writes ordered? |
+| **Atomicity** | How many keys/tables/resources commit or roll back together? |
+| **Session guarantees** | Does a client see its own writes without going backward? |
+| **Availability** | Under which failure types does the system keep answering which operations? |
 
-Những tính chất này liên quan nhưng cần test và tài liệu **riêng**.
+These properties are related yet require **separate** tests and documentation.
 
-## 9. Đọc và ghi theo quorum trong nhiều vùng dữ liệu
+## 9. Quorum Reads and Writes Across Multiple Data Regions
 
-Trong hệ thống đa vùng (multi-datacenter/multi-region), một consistency level có thể chỉ yêu cầu quorum **trong vùng hiện tại**, còn dữ liệu sang vùng khác được đồng bộ **bất đồng bộ**.
+In multi-datacenter/multi-region systems, a consistency level may require quorum only **within the current region**, while cross-region replication proceeds **asynchronously**.
 
-Ví dụ mô hình:
+Example model:
 
 ```text
 Region A: A1 A2 A3        Region B: B1 B2 B3
           local quorum              local quorum
 
-Client A WRITE LOCAL_QUORUM ở Region A → A1, A2 đã xác nhận
-Replication sang Region B chưa hoàn tất
-Client B READ LOCAL_QUORUM ở Region B → có thể thấy phiên bản cũ
+Client A WRITE LOCAL_QUORUM in Region A → A1, A2 confirmed
+Replication to Region B not yet complete
+Client B READ LOCAL_QUORUM in Region B → may see stale version
 ```
 
-Nếu muốn cam kết nhìn thấy dữ liệu **xuyên vùng**, cần hiểu consistency level ở phạm vi toàn cluster/region, chi phí network WAN và cách hệ thống điều phối xung đột. Không phải cứ chọn “quorum” theo **mỗi** region là tạo giao điểm giữa một quorum ở Region A và một quorum ở Region B.
+For **cross-region** visibility guarantees, understand cluster/region-wide consistency levels, WAN network costs, and conflict coordination. Choosing "quorum" per **individual** region does not force an intersection between a quorum in Region A and a quorum in Region B.
 
-### 9.1. Ranh giới sản phẩm cần kiểm chứng
+### 9.1. Product Boundaries to Verify
 
-Tên cấu hình như `ONE`, `QUORUM`, `LOCAL_QUORUM`, `ALL`, `LINEARIZABLE` không phải API thống nhất của mọi database. Hệ thống có thể:
+Names like `ONE`, `QUORUM`, `LOCAL_QUORUM`, `ALL`, and `LINEARIZABLE` are not a standardized API across all databases. A system may:
 
-- Có consistency level riêng cho read và write.
-- Chỉ cho phép lựa chọn trên từng operation/table/transaction hoặc ấn định cố định.
-- Quy định quorum trên nhóm replica trong một region thay vì toàn hệ thống.
-- Dùng follower reads có giới hạn độ trễ hoặc yêu cầu read timestamp.
-- Dùng leader commit qua consensus, không cho client chọn R/W như mô hình Dynamo.
+- Expose separate consistency levels for reads and writes.
+- Allow selection only per operation/table/transaction, or fix them globally.
+- Scope quorums to replicas within one region rather than the entire cluster.
+- Use bounded-staleness follower reads or require read timestamps.
+- Commit via consensus leader without exposing Dynamo-style R/W knobs to clients.
 
-**Không dùng string cấu hình từ một sản phẩm để suy ra cùng bảo đảm ở sản phẩm khác.** Trong nội dung giáo trình, phép tính `N/R/W` giúp người học hỏi đúng câu hỏi; hợp đồng triển khai vẫn là nguồn quyết định.
+**Never take a configuration string from one product and assume identical guarantees in another.** In this curriculum, `N/R/W` math helps learners ask the right questions; the implementation's contract remains decisive.
 
-## 10. Thiết kế ranh giới persistence Java: policy rõ ràng, không rò rỉ chi tiết driver
+## 10. Designing Java Persistence Boundaries: Clear Policies Without Leaking Driver Details
 
-Một repository trong Java nên thể hiện **mục đích nhất quán của use case** thay vì để tầng nghiệp vụ đoán xem tên consistency level của driver có ý nghĩa gì. Hai API đọc khác nhau có thể có yêu cầu khác nhau:
+A Java repository should express **the use case's consistency intent** rather than forcing business layers to guess what a driver's consistency enum means. Different read APIs have different requirements:
 
 ```text
 GET /catalog/items:
-    chấp nhận dữ liệu cũ trong SLA rõ ràng
+    tolerates stale data within a clear SLA
 
-GET /orders/{id}/status sau khi POST chuyển trạng thái:
-    cần ít nhất phiên bản vừa ghi được xác nhận
+GET /orders/{id}/status after status-change POST:
+    needs at least the just-acknowledged written version
 
 POST /accounts/{id}/withdraw:
-    cần conditional write và bất biến số dư;
-    không được quyết định chỉ dựa trên cache hoặc quorum read
+    needs conditional write and balance invariants;
+    must never decide solely from cache or quorum read
 ```
 
-Một thiết kế adapter dùng các kiểu nội bộ minh họa:
+Illustrative adapter design using internal domain types:
 
 ```java
 import java.util.Optional;
@@ -511,17 +511,17 @@ public interface ReplicatedOrderStore {
 }
 ```
 
-Đây là **hợp đồng ứng dụng mang tính minh họa**, không phải JDBC/NoSQL driver API có sẵn. Adapter phải làm rõ:
+This is an **illustrative application contract**, not a built-in JDBC/NoSQL driver API. The adapter must clarify:
 
-- `QUORUM` được map tới cơ chế nào trong backend; có hỗ trợ ở tất cả topology không?
-- `VERIFIED_FRESH` có thật sự kiểm chứng độ mới ở một leader/primary hay dùng token/version với hợp đồng tương ứng không? **Không được âm thầm map nó thành read `ONE`.**
-- `compareAndSet` có thực sự nguyên tử tại nguồn dữ liệu authoritative, hay chỉ thực hiện READ rồi WRITE riêng?
-- `UNKNOWN` được trả khi client chưa thể xác định kết quả và **không được hiểu là rollback**.
-- `findResultByRequestId` có dựa trên **bản ghi idempotency bền vững** được tạo nguyên tử cùng thay đổi hay không? Nếu backend không hỗ trợ, phải thiết kế một workflow với mức bảo đảm được công bố.
+- Which backend mechanism `QUORUM` maps to; is it supported across all topologies?
+- Does `VERIFIED_FRESH` actually verify freshness on a leader/primary or via a contractual token/version? **Never silently map it to a `ONE` read.**
+- Is `compareAndSet` genuinely atomic at the authoritative store, or just a separate `READ` followed by `WRITE`?
+- `UNKNOWN` is returned when the client cannot determine the outcome and **must never be treated as a rollback**.
+- Is `findResultByRequestId` backed by a **durable idempotency record** created atomically with the change? If the backend lacks this, design a workflow with documented guarantees.
 
-### 10.1. Đọc không được đi lùi sau một lần ghi
+### 10.1. Reads Must Not Regress After a Write
 
-Nếu service nhận phiên bản `v17` từ một phép ghi được xác nhận, nó có thể yêu cầu lần đọc tiếp theo thỏa tối thiểu mốc đó:
+If a service receives version `v17` from an acknowledged write, it can require subsequent reads to meet at least that floor:
 
 ```java
 public final class OrderQueries {
@@ -555,25 +555,25 @@ public final class OrderQueries {
 }
 ```
 
-Mã trên giả định `version` **tăng theo thứ tự đã commit của cùng order**, và backend **thực sự có đường VERIFIED_FRESH**. Nếu không, adapter phải công khai việc không hỗ trợ hoặc trả lỗi tạm thời; **không tự trả bản cũ để đạt availability bằng mọi giá** khi use case yêu cầu read-your-writes.
+This code assumes `version` **increases monotonically with commits on the same order**, and the backend **truly provides a `VERIFIED_FRESH` path**. Otherwise the adapter must fail explicitly or throw a transient error; **never silently return stale data to chase availability at all costs** when read-your-writes is required.
 
-Mô hình trên không thay thế authorization/tenant isolation. Một bản ghi đúng phiên bản nhưng thuộc tenant khác vẫn không được trả. Nếu dùng cache phía trước adapter, cache phải tôn trọng `minVersion` và không làm mất bảo đảm freshness.
+This model does not replace authorization/tenant isolation. A record at the right version belonging to another tenant must still be denied. If a cache sits in front of the adapter, the cache must honor `minVersion` and preserve freshness guarantees.
 
-### 10.2. Ghi theo điều kiện cần hơn một `QUORUM` tùy chọn
+### 10.2. Conditional Writes Need More Than an Optional `QUORUM`
 
-Để chuyển đơn từ `PENDING` sang `CONFIRMED`, logic nghiệp vụ có thể:
+To transition an order from `PENDING` to `CONFIRMED`, business logic can:
 
-1. Đọc bản hiện tại tại nguồn đủ tin cậy cho thao tác.
-2. Kiểm tra điều kiện chuyển trạng thái.
-3. Gửi **conditional write** với `expectedVersion` hoặc điều kiện trạng thái.
-4. Nhận kết quả `APPLIED`, `VERSION_CONFLICT` hoặc `UNKNOWN` theo hợp đồng.
-5. Nếu conflict, tải lại và quyết định theo domain; nếu unknown, **đối chiếu request ID** trước khi retry.
+1. Read the current record from a source reliable enough for the action.
+2. Validate transition conditions.
+3. Send a **conditional write** with `expectedVersion` or status predicate.
+4. Handle `APPLIED`, `VERSION_CONFLICT`, or `UNKNOWN` per contract.
+5. On conflict, reload and decide per domain; on unknown, **reconcile by request ID** before retrying.
 
-Nếu backend không hỗ trợ thao tác CAS nguyên tử, việc đóng gói hai lần gọi READ/WRITE vào một phương thức Java tên `compareAndSet` **không tạo CAS**. Chỉ triển khai API này sau khi có bằng chứng cụ thể về bảo đảm từ database hoặc coordinator.
+If the backend lacks atomic CAS, wrapping two `READ`/`WRITE` calls inside a Java method named `compareAndSet` **does not create CAS**. Only implement this API with concrete proof from the database or coordinator guarantees.
 
-### 10.3. `@Transactional` không gom nhiều quorum write thành một transaction
+### 10.3. `@Transactional` Does Not Merge Multiple Quorum Writes into One Transaction
 
-Trong Spring/JDBC, `@Transactional` có tác dụng với các resource được transaction manager điều phối. Nó không tự biến:
+In Spring/JDBC, `@Transactional` governs resources coordinated by a transaction manager. It does not turn:
 
 ```java
 @Transactional
@@ -583,26 +583,26 @@ public void placeOrder() {
 }
 ```
 
-thành một transaction nguyên tử trên hai cluster hoặc hai cơ chế lưu trữ khác nhau. Mỗi gateway có thể xác nhận quorum riêng và thất bại độc lập. Nếu yêu cầu cross-system atomicity, cần một cơ chế transaction phân tán có hỗ trợ thực sự hoặc workflow/saga + compensation/idempotency. Không lấy `R+W>N` để chứng minh commit đồng thời của hai hệ thống.
+into an atomic transaction spanning two clusters or storage engines. Each gateway acknowledges its own quorum and fails independently. For cross-system atomicity, use a genuinely supported distributed transaction mechanism or a workflow/saga with compensation and idempotency. Never invoke `R+W>N` to argue two separate systems commit atomically.
 
-### 10.4. Timeout là một phần của hợp đồng API
+### 10.4. Timeouts Are Part of the API Contract
 
-Thay vì để adapter tự retry vô hạn, cần quy định:
+Instead of letting adapters retry infinitely, specify:
 
-| Giới hạn | Câu hỏi cần trả lời |
+| Bound | Question to answer |
 | --- | --- |
-| Connect timeout | Bao lâu để thiết lập kết nối trước khi bỏ cuộc? |
-| Per-attempt timeout | Mỗi request tới replica/coordinator có giới hạn bao lâu? |
-| Overall deadline | Toàn bộ use case phải trả kết quả trong bao lâu? |
-| Retry budget | Được lặp bao nhiêu lần, với backoff/jitter nào? |
-| Hedge/speculative read | Có tạo thêm tải hay làm đọc tới replica cũ không? |
-| Quorum unavailability | Trả lỗi tạm thời, chuyển vùng hay giảm mức consistency được phép? |
+| Connect timeout | How long to wait to establish a connection before giving up? |
+| Per-attempt timeout | What is the limit for each attempt to a replica/coordinator? |
+| Overall deadline | How fast must the entire use case respond? |
+| Retry budget | How many attempts, with what backoff/jitter? |
+| Hedge/speculative reads | Do they amplify load or hit stale replicas? |
+| Quorum unavailability | Return transient error, fail over regions, or allow consistency downgrade? |
 
-Hạ consistency level từ `QUORUM` xuống `ONE` để “cứ trả về cho kịp” là **thay đổi hợp đồng nghiệp vụ**, không đơn thuần là tối ưu timeout. Chỉ cho phép khi endpoint đã công bố mức stale tương ứng.
+Dropping consistency from `QUORUM` to `ONE` just to "return in time" **alters the business contract**, not merely a timeout tweak. Only allow it on endpoints whose contract explicitly permits that staleness.
 
-## 11. Timeout và ACK bị mất: chưa chắc ghi đã thất bại
+## 11. Timeouts and Lost ACKs: A Write May Not Have Failed
 
-Giả sử ứng dụng Java gửi lệnh thay đổi trạng thái đơn qua coordinator:
+Suppose the Java application sends an order status update through a coordinator:
 
 ```mermaid
 sequenceDiagram
@@ -615,126 +615,126 @@ sequenceDiagram
     Coord->>B: Replicate update
     A-->>Coord: ACK
     B-->>Coord: ACK
-    Note over Coord: Đã đạt W=2 theo policy
-    Coord--xClient: ACK response bị mất
-    Note over Client: Timeout; kết quả không chắc chắn
+    Note over Coord: Reached W=2 per policy
+    Coord--xClient: ACK response lost
+    Note over Client: Timeout; outcome uncertain
 ```
 
-Phía client thấy timeout nhưng coordinator có thể đã đạt quorum, và có thể đã xác nhận ghi theo chính sách trước khi kết nối đứt. Ngược lại, coordinator có thể chưa bao giờ đạt quorum. Do đó:
+The client sees a timeout, yet the coordinator may have met quorum and confirmed the write per policy before the connection broke. Conversely, the coordinator may never have reached quorum. Therefore:
 
-> **Timeout không phải bằng chứng ghi chưa diễn ra.** Trạng thái cần được xác minh bằng một cơ chế authoritative/operation ID bền vững, chứ không chỉ dựa trên loại exception.
+> **A timeout is not proof the write did not happen.** State must be verified via an authoritative mechanism and durable operation ID, not inferred from exception type alone.
 
-### 11.1. Vì sao retry có thể làm thao tác xảy ra hai lần?
+### 11.1. Why Can Retries Execute an Operation Twice?
 
-Với một phép `PUT key=value` theo semantics tuyệt đối, gửi lại có thể là idempotent **ở giá trị chính**, nhưng chưa chắc mọi side effect (version, event, timestamp, audit, TTL) cũng idempotent.
+For a pure `PUT key=value`, resending can be idempotent **for the primary value**, yet not necessarily for all side effects (versions, events, timestamps, audits, TTLs).
 
-Với lệnh `INCREMENT balance + 100`, `DECREMENT stock - 1`, chuyển tiền hoặc phát event, retry có thể thực hiện thêm một lần. Cần kiểm tra backend hỗ trợ idempotency token, transaction ID hoặc conditional write **được ghi bền vững cùng thay đổi** ở phạm vi nào. Nếu không có hỗ trợ sẵn, ứng dụng phải thiết kế deduplication hoặc workflow trạng thái.
+For `INCREMENT balance + 100`, `DECREMENT stock - 1`, money transfers, or event publishing, retries can execute a second time. Check what scope of idempotency tokens, transaction IDs, or conditional writes **durably persisted with the change** the backend supports. Without native support, the application must implement deduplication or state workflows.
 
 ```text
-Client gửi operation_id=op-123: trừ 1 sản phẩm
-Coordinator xử lý thành công nhưng ACK mất
-Client retry lại với operation_id=op-123
-Hệ thống kiểm tra operation_id bền vững:
-    đã xử lý → trả kết quả đã lưu
-    chưa xử lý và đủ điều kiện → thực hiện một lần
+Client sends operation_id=op-123: deduct 1 item
+Coordinator processes successfully, then ACK drops
+Client retries with operation_id=op-123
+System checks durable operation_id:
+    already processed → return saved result
+    unprocessed and eligible → execute once
 ```
 
-Điều kiện quan trọng: việc **ghi marker đã xử lý** và **thao tác trừ kho** phải có ranh giới nguyên tử hoặc giao thức chặn xử lý lặp phù hợp. Chỉ tạo UUID ở client không tự ngăn duplicate nếu hai request cùng UUID vẫn được phép ghi đồng thời.
+Key requirement: **persisting the processed marker** and **deducting inventory** must share an atomic boundary or duplicate-blocking protocol. Simply generating a UUID on the client does not prevent duplicates if two requests with the same UUID can write concurrently.
 
-### 11.2. Quorum timeout và commit uncertainty khác nhau thế nào?
+### 11.2. How Quorum Timeouts Differ from Commit Uncertainty
 
-Một hệ thống có thể định nghĩa thao tác chỉ được **acknowledged** sau khi đạt quorum; nhưng nếu request thất bại ở coordinator do timeout, có thể vẫn còn thay đổi đã đến một số replica. Sau khi coordinator hoặc worker thử lại, trạng thái có thể tiếp tục hội tụ.
+A system may define an operation as **acknowledged** only after quorum, yet if the request times out at the coordinator, changes may still have reached some replicas. Later, as coordinators or repairs run, state may continue converging.
 
-Với hệ thống consensus, một entry có thể đã đạt quorum và commit nhưng client mất ACK; hoặc có entry đang được chấp nhận nhưng chưa commit mà sau failover được xử lý theo quy tắc log. Với hệ thống Dynamo-style, một số replica có thể giữ dữ liệu ngay cả khi coordinator báo write timeout.
+In consensus systems, an entry may have reached quorum and committed while the client lost the ACK; or an entry may be accepted though uncommitted and later resolved across failover by log rules. In Dynamo-style systems, some replicas may retain data even when the coordinator reports a write timeout.
 
-**Điều cần xác minh:** một write timeout có nghĩa “không đạt mức ACK mà client yêu cầu trong thời gian chờ”, “đã rollback” hay “hoàn toàn không tạo dữ liệu nào”? Phần lớn API lưu trữ phân tán **không bảo đảm rollback mọi bản sao chỉ vì coordinator hết thời gian chờ**, nhưng quyết định cuối cùng phải dựa vào tài liệu và test của database cụ thể.
+**What to verify:** does a write timeout mean "failed to collect required ACKs in time," "rolled back," or "no data written anywhere"? Most distributed storage APIs **do not guarantee rolling back every replica merely because the coordinator timed out**; verify against the specific database's documentation and tests.
 
-### 11.3. Retry không được tạo bão truy vấn
+### 11.3. Retries Must Not Cause Query Storms
 
-Một DB đang quá tải có thể chậm phản hồi, làm hàng nghìn client timeout rồi đồng loạt retry. Các lần retry tạo thêm tải, khiến DB càng chậm:
+An overloaded DB responds slowly, timing out thousands of clients that immediately retry together. Those retries add load, slowing the DB further:
 
 ```text
-Slow replicas → timeout → nhiều retry cùng lúc
+Slow replicas → timeouts → many concurrent retries
        ↑                         |
-       └──── tăng tải replica ──┘
+       └── increases replica load ┘
 ```
 
-Giải pháp gồm **giới hạn tổng số lần thử**, exponential backoff với jitter, deadline trên toàn request, circuit breaker/bulkhead khi phù hợp và giám sát tỉ lệ retry. Một tầng gateway và một tầng Java driver cùng tự retry có thể vô tình nhân số lần gọi; phải tính **retry budget xuyên các tầng**.
+Mitigations include **total attempt caps**, exponential backoff with jitter, whole-request deadlines, circuit breakers/bulkheads where suitable, and retry-rate monitoring. A gateway and a Java driver both retrying independently can multiply calls; budget **retries across all layers**.
 
-Không tự động retry ghi có side effect khi kết quả chưa rõ nếu chưa có idempotency/đối chiếu. Nếu một lần đọc yêu cầu freshness nhưng quorum không đạt, chuyển sang `ONE` chỉ hợp lệ khi caller **đã cho phép hạ consistency**.
+Never auto-retry writes with side effects on unknown outcomes without idempotency/reconciliation. If a read requires freshness and misses quorum, downgrading to `ONE` is valid only when callers **explicitly accept lower consistency**.
 
-## 12. Kiểm chứng quorum bằng sự cố thực tế
+## 12. Verifying Quorums with Real Failure Scenarios
 
-Phép tính `R+W>N` kiểm tra được bằng toán học, nhưng **bảo đảm của một hệ thống đang chạy** còn cần các kiểm thử sử dụng đúng backend, cấu hình driver, topology và kiểu lỗi đã giả định. Một test chỉ gửi một ghi và một đọc khi mọi node khỏe mạnh gần như không cho thấy được những giới hạn của quorum.
+The math `R+W>N` can be checked on paper, yet **guarantees of a live system** require tests using the real backend, driver configuration, topology, and assumed fault classes. A test running one write and one read while all nodes are healthy reveals almost none of a quorum's limits.
 
-### 12.1. Xác định hợp đồng trước khi test
+### 12.1. Define the Contract Before Testing
 
-Trước khi chạy thử, ghi rõ:
+Before running tests, record:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Property | Questions to answer |
 | --- | --- |
-| Phạm vi key | Một key, một partition, nhiều key hay một transaction cross-shard? |
-| Replica set | `N` được tính từ home replicas nào, có thay đổi khi failover không? |
-| Policy | `R` và `W` là số cố định, đa số hay mức `LOCAL_*` trong region? |
-| ACK | Replica đã lưu vào đâu và độ bền nào được hứa khi gửi ACK? |
-| Reader | Coordinator lấy từ replica nào, dùng phiên bản/cơ chế merge nào? |
-| Đọc mới nhất | Hợp đồng là eventual, read-your-writes, monotonic hay linearizable? |
-| Concurrent writes | Có CAS/LWT, siblings, LWW, conflict handler hay không? |
-| Network partition | Phía thiếu quorum bị từ chối ra sao, có fallback/sloppy quorum không? |
-| Repair | Hinted handoff, read repair và anti-entropy có deadline hay chỉ best-effort? |
-| Failover | Replica membership thay đổi, leader cũ có bị fencing trước khi leader mới ghi không? |
-| Timeout | Write/read timeout trả lỗi gì, có suy ra trạng thái write không? |
+| Key scope | Single key, one partition, multi-key, or cross-shard transaction? |
+| Replica set | Which home replicas make up `N`, and does membership change on failover? |
+| Policy | Are `R` and `W` fixed counts, majorities, or intra-region `LOCAL_*`? |
+| ACK | Where did the replica save data, and what durability is promised on ACK? |
+| Reader | Which replicas does the coordinator read from, using what version/merge rule? |
+| Freshness | Is the contract eventual, read-your-writes, monotonic, or linearizable? |
+| Concurrent writes | Are CAS/LWT, siblings, LWW, or conflict handlers used? |
+| Network partition | How is the non-quorum side rejected; are fallbacks/sloppy quorums used? |
+| Repair | Do hinted handoff, read repair, and anti-entropy have deadlines or only best-effort? |
+| Failover | Can replica membership change; is the old leader fenced before the new leader writes? |
+| Timeouts | What errors do read/write timeouts return; can write state be inferred? |
 
-**Một yêu cầu như “N=3, R=2, W=2” là chưa đủ để ký SLA** nếu không trả lời các câu trên.
+**A specification like "N=3, R=2, W=2" is insufficient to sign an SLA** without answering these questions.
 
-### 12.2. Ma trận fault injection
+### 12.2. Fault-Injection Matrix
 
-| Kịch bản | Cách gây lỗi trong môi trường cô lập | Điều cần quan sát |
+| Scenario | How to inject fault in isolated environment | What to observe |
 | --- | --- | --- |
-| Một replica không phản hồi | Ngắt một node khỏi nhóm ba | Strict `R=2/W=2` có thể hoạt động qua hai node còn lại; đo latency |
-| Chỉ còn một replica | Ngắt hai trong ba node | Quorum 2 không đạt; có bị từ chối thật hay dùng sloppy/fallback? |
-| Mạng chia 2–1 | Chặn traffic giữa hai phía | Những phía nào cho phép ghi và đọc, có phát sinh hai giá trị cạnh tranh không? |
-| ACK client bị mất | Drop response sau khi server đã nhận đủ ACK | Client có lặp ghi ngoài ý muốn không; kết quả có thể được đối chiếu không? |
-| Ghi đồng thời vào một key | Dùng hai writer với barrier | CAS/version conflict có được phát hiện, hay LWW làm mất cập nhật? |
-| Reader chậm / stale | Delay phản hồi replica có bản mới hoặc cũ | Read coordinator chọn phiên bản như thế nào, có trả sớm sai hợp đồng? |
-| Sloppy quorum | Cho home replica mất kết nối, cho fallback nhận ghi | Sau write success, read quorum trên home set có nhìn thấy ghi không? |
-| Thay replica set | Migrate shard trong lúc đang ghi | Có mất giao điểm phiên bản, cần repair/chuyển tiếp ra sao? |
-| Leader failover | Ngắt leader ngay trước/sau majority commit | Leader mới có thể xác nhận thứ tự log đúng và fencing leader cũ không? |
-| Region lag | Chặn replication liên vùng sau LOCAL_QUORUM write | Client vùng khác có stale read không; độ trễ hội tụ bao nhiêu? |
-| Replica offline lâu | Dừng replica quá thời hạn hint/tombstone | Có bị dữ liệu xóa hồi sinh khi replica trở lại không? |
-| Storage crash | Dừng node không sạch sau ACK | Giá trị đã xác nhận có phục hồi theo durability contract không? |
+| One replica unresponsive | Disconnect one node from a group of three | Strict `R=2/W=2` keeps running across the remaining two; measure latency |
+| Only one replica left | Disconnect two of three nodes | Quorum 2 cannot be reached; cleanly rejected or sloppy/fallback used? |
+| 2–1 network split | Block traffic between the two sides | Which sides permit reads and writes; do two competing values arise? |
+| Client ACK lost | Drop response after server gathers enough ACKs | Does client inadvertently duplicate writes; can outcome be reconciled? |
+| Concurrent writes to one key | Two writers synchronized by a barrier | Are CAS/version conflicts caught, or does LWW lose updates? |
+| Slow / stale reader | Delay responses from replicas with new vs. old copies | How does the read coordinator choose versions; does it return early against contract? |
+| Sloppy quorum | Disconnect a home replica, allow fallback write | After write success, does a read quorum on home set observe the write? |
+| Changing replica set | Migrate shard mid-write | Are version intersections preserved; how do repair/handoffs behave? |
+| Leader failover | Kill leader right before/after majority commit | Does the new leader preserve log order and fence the old leader? |
+| Region lag | Block cross-region replication after `LOCAL_QUORUM` write | Do clients in other regions hit stale reads; what is convergence lag? |
+| Long-offline replica | Stop a replica longer than hint/tombstone TTL | Does deleted data resurrect when the replica rejoins? |
+| Storage crash | Crash node uncleanly right after ACK | Do acknowledged values recover per durability contract? |
 
-Đối với kết quả mỗi ca, cần ghi lại **thời điểm bắt đầu/kết thúc**, operation ID, consistency level, topology, tập node đã phản hồi, version được trả và trạng thái cuối cùng sau khi mạng hồi phục. Kết quả chỉ từ một lần chạy có thể ngẫu nhiên đúng; các lịch chạy cạnh tranh cần **lặp nhiều lần**, có điều khiển và thu thập lịch sử đủ để phân tích.
+For every test run, log **start/end timestamps**, operation ID, consistency level, topology, responding nodes, returned version, and final post-recovery state. Passing once can be luck; concurrent schedules must **repeat multiple times**, controlled and logged for history analysis.
 
-### 12.3. Tái hiện tình huống lost update
+### 12.3. Reproducing a Lost Update
 
-Một bài test Java tích hợp có thể chạy hai writer độc lập, đồng bộ ở điểm ngay **sau đọc nhưng trước ghi**, rồi cùng gửi thay đổi:
+A Java integration test can run two independent writers synchronized **after reading and before writing**, then submit updates together:
 
 ```text
-Khởi tạo balance=100, version=7
+Initial balance=100, version=7
 
 Writer A: READ balance=100/version=7
 Writer B: READ balance=100/version=7
-Barrier: cho cả hai tiếp tục đồng thời
+Barrier: release both concurrently
 
-A: muốn trừ 30 → đề xuất balance=70/version dự kiến 8
-B: muốn trừ 30 → đề xuất balance=70/version dự kiến 8
+A: wants to deduct 30 → proposes balance=70/expected version 8
+B: wants to deduct 30 → proposes balance=70/expected version 8
 
-Nếu có atomic CAS:
-  một writer thành công từ version 7 sang 8
-  writer còn lại nhận conflict, đọc lại version 8 và thử lại
-  nếu đủ tiền, kết quả sau hai lần trừ hợp lệ phải là balance=40
+With atomic CAS:
+  one writer succeeds from version 7 to 8
+  the other gets a conflict, reloads version 8, and retries
+  if funds suffice, final balance after two valid deductions must be 40
 
-Nếu không có atomic CAS:
-  hai thao tác có thể cùng ghi balance=70
-  mất một lần trừ dù mỗi ghi đều đạt W ACK
+Without atomic CAS:
+  both operations may overwrite balance=70
+  one deduction is lost even though both writes got W ACKs
 ```
 
-Test phải xác nhận **kết quả nghiệp vụ** và trạng thái ghi tương ứng, không chỉ kiểm tra có hai response “thành công”. Nếu backend không hỗ trợ atomic CAS hoặc cơ chế transaction phù hợp, testcase là bằng chứng cần **thay thiết kế dữ liệu**, không phải chỉ tăng quorum.
+Tests must assert **business outcomes** and persisted write state, not just two "success" responses. If the backend lacks atomic CAS or suitable transactions, the test proves **data design must change**, not just raising quorum counts.
 
-### 12.4. Đo linearizability cần lịch sử thao tác
+### 12.4. Measuring Linearizability Needs Operation Histories
 
-Một cách kiểm tra linearizability của một key là thu thập:
+One way to check single-key linearizability collects:
 
 ```text
 operation_id, type(READ/WRITE), input,
@@ -742,199 +742,194 @@ invoke_time, return_time, result/status,
 node/coordinator, consistency_level
 ```
 
-Sau đó dùng bộ kiểm tra lịch sử có khả năng tìm một thứ tự tuần tự hợp lệ **tôn trọng thứ tự thực tế** của những thao tác không chồng lấn. Ví dụ, nếu một `WRITE x=20` đã được xác nhận ở T1, mọi `READ` bắt đầu sau T1 mà trả `x=10` (và không có ghi hợp lệ chen vào) là dấu hiệu vi phạm read-after-write/linearizability theo hợp đồng đó.
+Then run a history checker searching for a valid sequential ordering **respecting real-time order** of non-overlapping operations. For example, if `WRITE x=20` finished at T1, any `READ` starting after T1 that returns `x=10` (with no valid intervening write) violates read-after-write/linearizability under that contract.
 
-Tuy nhiên, việc kiểm chứng kết quả khi write timeout/unknown phức tạp hơn: không được coi mọi timed-out write chắc chắn thất bại. Phân tích lịch sử phải xem các operation có trạng thái chưa rõ **có thể đã xảy ra** để tránh kết luận sai.
+Validating histories with timed-out/unknown writes is subtler: never assume every timed-out write failed. History analysis must treat operations with uncertain outcomes as **possibly having occurred** to avoid false results.
 
-Một số kỹ thuật test hệ thống phân tán dùng fault injection với bộ kiểm tra linearizability, nhưng không nên khẳng định “pass một lượt test” là **chứng minh hình thức** giao thức an toàn với mọi lịch chạy hoặc mọi lỗi phần cứng.
+Distributed systems testing combines fault injection with linearizability checkers, yet never claim "passing one test suite" is a **formal proof** of protocol safety across every schedule or hardware fault.
 
-## 13. Bộ chỉ số vận hành cần xem cùng consistency level
+## 13. Operational Metrics to Watch Alongside Consistency Levels
 
-Một hệ thống đặt mức quorum có thể đáp ứng dữ liệu đúng nhưng quá chậm, hoặc trả nhanh trong lúc repair backlog tăng khiến các bản sao lệch lâu hơn kỳ vọng. Do vậy cần quan sát đồng thời **độ mới, độ bền, độ trễ, khả dụng và tình trạng repair**.
+A system using quorums can return accurate data too slowly, or respond quickly while repair backlogs grow and copies stay diverged longer than expected. Therefore monitor **freshness, durability, latency, availability, and repair health** together.
 
-| Nhóm metric | Tín hiệu cần quan sát | Cách diễn giải thận trọng |
+| Metric group | Signals to observe | Cautious interpretation |
 | --- | --- | --- |
-| Quorum success/timeout | Tỷ lệ đạt R/W ACK theo key/region | Thành công về số ACK không tự chứng minh linearizable |
-| Per-replica latency | Phân bố độ trễ từng node và coordinator | Tail latency có thể chi phối R/W completion |
-| Write outcome unknown | Timeout sau khi đã gửi thao tác/commit | Có nguy cơ retry duplicate, cần idempotency/reconciliation |
-| Replica divergence | Tỷ lệ read thấy các version khác nhau | Bản sao còn lệch, có thể cần repair hoặc kiểm tra conflict |
-| Read repair / anti-entropy | Backlog, lỗi, thời gian hội tụ | Repair chậm làm stale kéo dài, kể cả khi thao tác quorum vẫn đáp ứng |
-| Hinted handoff | Số hint, tuổi hint, số hint thất bại/hết hạn | Cần biết home replica đã nhận đủ thay đổi chưa |
-| Membership changes | Số lần chuyển shard, leader change, election | Có rủi ro độ trễ, unavailable hoặc mất bảo đảm qua cấu hình |
-| Follower/region lag | Version/index/position chậm nhất đã áp dụng | Read từ node chậm có thể stale, tùy hợp đồng |
-| CAS conflict rate | Số write điều kiện bị từ chối | Có thể có contention cao hoặc retry từ snapshot cũ |
-| Storage durability errors | Flush/sync failures, log corruption | Replication count không thay thế bảo vệ phần cứng |
-| Tombstone/GC/repair age | Bản xóa tồn tại bao lâu, replica offline bao lâu | Tránh xóa dấu vết quá sớm khiến dữ liệu xóa hồi sinh |
+| Quorum success/timeouts | R/W ACK rate per key/region | ACK count success alone does not prove linearizability |
+| Per-replica latency | Latency distribution per node and coordinator | Tail latency can dominate R/W completion |
+| Write outcome unknown | Timeouts after sending operation/commit | Risk of retry duplicates; needs idempotency/reconciliation |
+| Replica divergence | Rate of reads observing differing versions | Replicas diverge; may need repair or conflict inspection |
+| Read repair / anti-entropy | Backlog, failures, convergence duration | Slow repair extends staleness even while quorum ops succeed |
+| Hinted handoff | Hint count, age, expired/failed hints | Shows whether home replicas received all missed updates |
+| Membership changes | Shard moves, leader changes, elections | Risk of latency spikes, unavailability, or lost cross-config guarantees |
+| Follower/region lag | Oldest applied version/index/position | Reads from slow nodes can be stale per contract |
+| CAS conflict rate | Count of rejected conditional writes | Signals high contention or retries from stale snapshots |
+| Storage durability errors | Flush/sync failures, log corruption | Replication count never substitutes for hardware protection |
+| Tombstone/GC/repair age | Tombstone lifetime, replica offline duration | Avoid purging deletes early and resurrecting data |
 
-Không đặt key người dùng hoặc operation ID có cardinality rất cao vào **metric label**. Dùng nhóm operation/region/consistency level để thống kê; log chi tiết phải có quyền truy cập, retention và che dữ liệu nhạy cảm phù hợp. Nếu một nhà cung cấp chỉ cho metric tổng quát, cần hiểu phần **không thể xác minh** bằng telemetry hiện có và bổ sung test định kỳ.
+Never put high-cardinality user keys or operation IDs into **metric labels**. Group stats by operation/region/consistency level; enforce access control, retention, and sensitive-data masking on detailed logs. Where a vendor exposes only coarse metrics, recognize what **cannot be verified** via telemetry and cover it with scheduled tests.
 
-### 13.1. P99 latency và availability không phải hậu quả của công thức đơn lẻ
+### 13.1. P99 Latency and Availability Do Not Follow from One Formula Alone
 
-Ví dụ chọn `R=2/W=2` trên ba replica có thể làm write/read phụ thuộc vào phản hồi thứ hai nhanh nhất, nhưng độ trễ thực còn chịu ảnh hưởng:
+Picking `R=2/W=2` across three replicas may tie completion to the second-fastest response, yet real latency also depends on:
 
-- Coordinator có gửi song song hay tuần tự?
-- Replica có flush WAL trước ACK hay chỉ đưa vào buffer?
-- Ghi đi qua nhiều vùng địa lý hay cùng một zone?
-- Có compaction, GC, repair, read-repair đồng bộ hoặc tranh chấp tài nguyên không?
-- Driver có speculative retry hoặc chuyển coordinator sang node khác không?
-- Thời gian tạo connection, xác thực, queue và deadline ở tầng Java có được tính không?
+- Does the coordinator send sequentially or in parallel?
+- Do replicas flush WAL before ACKing or buffer in memory?
+- Do writes span multiple geographic regions or stay in one zone?
+- Are compaction, GC, repair, synchronous read-repair, or resource contention running?
+- Does the driver issue speculative retries or switch coordinators?
+- Are Java connection setup, auth, queuing, and deadlines counted?
 
-Đo hệ thống bằng workload thực tế, gồm burst traffic, key nóng, dữ liệu lớn, đồng thời ghi, sự cố node và thời gian hội tụ sau khi phục hồi. **Đừng biến điều kiện quorum thành lời hứa về một con số latency cụ thể**.
+Measure under realistic workloads—bursts, hot keys, large payloads, concurrent writes, node faults, and post-recovery convergence. **Never turn a quorum condition into a promise of a specific latency number.**
 
-## 14. Chọn mức đọc/ghi theo mức rủi ro nghiệp vụ
+## 14. Choosing Read/Write Levels by Business Risk
 
-Không phải mọi query đều yêu cầu linearizability. Vấn đề là **biết chính xác nơi nào được phép cũ và nơi nào không**:
+Not every query needs linearizability. The point is **knowing exactly where staleness is acceptable and where it is not**:
 
-| Use case | Yêu cầu thường gặp | Lựa chọn cần nghiên cứu | Điều phải kiểm chứng |
+| Use case | Common requirement | Options to examine | What must be verified |
 | --- | --- | --- | --- |
-| Danh mục sản phẩm công khai | Có thể stale trong một khoảng SLA | Read eventual/local, cache/TTL, repair | Độ trễ đồng bộ, thời gian stale tối đa chấp nhận |
-| Màn hình trạng thái đơn vừa xác nhận | Read-your-writes, không đi lùi phiên bản | Đọc leader/nguồn verified fresh, session token/version | Client vừa ghi có thể thấy đúng version từ mọi đường read được phép |
-| Ghi log sự kiện độc lập, chấp nhận giao trùng | Durability theo RPO, event ID ổn định | Quorum write + dedup/outbox tùy backend | ACK đã bền vững ở đâu, retry có tạo duplicate không |
-| Cập nhật tồn kho | Không bán vượt số lượng được phép | Conditional write/transaction trên nguồn authoritative | Atomicity của thay đổi, concurrent write conflict, failover |
-| Chuyển tiền | Bất biến số dư và ledger, idempotent operation | Transaction/consensus phù hợp + yêu cầu xác nhận rõ | Commit uncertainty, serializability theo phạm vi tài khoản, audit/reconciliation |
-| Thông tin phân quyền | Thu hồi quyền theo SLA bảo mật | Đường đọc authoritative / versioned policy | Không trả stale grant vượt giới hạn cho phép |
-| Báo cáo tổng hợp | Có thể trễ, nhưng không sai tổng vô giải thích | Projection/read replica eventual | Phạm vi snapshot, watermark, xử lý out-of-order |
-| Đồng bộ giữa hai region | RPO/RTO và read freshness xuyên vùng | Global policy hoặc workflow phù hợp | Local quorum có đủ không, hành vi khi mất region |
+| Public product catalog | May lag within an SLA window | Eventual/local reads, cache/TTL, repair | Sync latency, maximum acceptable staleness |
+| Just-confirmed order status screen | Read-your-writes, no version regression | Leader/verified-fresh read, session token/version | Writer sees exact committed version across all permitted read paths |
+| Independent event logging, duplicates tolerated | Durability per RPO, stable event ID | Quorum write + dedup/outbox per backend | Where ACKs are durable; whether retries duplicate |
+| Inventory updates | Never oversell allowed quantity | Conditional write/transaction on authoritative source | Atomicity of update, concurrent conflict handling, failover |
+| Money transfers | Balance and ledger invariants, idempotent operations | Suitable transaction/consensus + explicit confirmations | Commit uncertainty, account-scoped serializability, audit/reconciliation |
+| Authorization data | Revoke privileges within security SLA | Authoritative read path / versioned policy | Never honor stale grants past allowed limit |
+| Aggregated reports | May lag, yet never silently miscalculate totals | Eventual projections/read replicas | Snapshot scope, watermarks, out-of-order handling |
+| Cross-region sync | Cross-region RPO/RTO and read freshness | Global policy or suitable workflow | Is local quorum enough; behavior if a region fails |
 
-### 14.1. Không phải lúc nào `R=W=majority` cũng tối ưu
+### 14.1. `R=W=majority` Is Not Always Optimal
 
-Nếu nghiệp vụ chỉ đọc catalogue, yêu cầu majority để đọc mọi key có thể tăng độ trễ/lượng công việc mà không đem lại giá trị người dùng tương xứng. Ngược lại, với cập nhật số dư, **majority read/write vẫn có thể không đủ** vì nghiệp vụ đòi thao tác điều kiện nguyên tử và transaction scope phù hợp.
+If a flow only reads a catalog, forcing majority reads on every key raises latency and load without proportional user value. Conversely, for balance updates, **majority reads/writes can still fall short** because the domain requires atomic conditional updates and proper transaction scope.
 
-Đánh đổi nên được quyết định từ:
+Base trade-offs on:
 
-1. **Rủi ro khi đọc stale:** hiển thị chậm hay vi phạm bất biến/ủy quyền?
-2. **Rủi ro khi ghi chưa bền vững:** có cho phép mất dữ liệu đã xác nhận trong loại sự cố nào?
-3. **Khả năng chịu lỗi mong muốn:** mất node, rack, zone hay cả region?
-4. **Độ trễ tối đa:** user request hay async worker; có cross-region RTT không?
-5. **Hợp đồng concurrency:** CAS, single-writer, transaction, conflict resolution có sẵn không?
-6. **Vận hành:** repair, reconfiguration, monitoring và phục hồi thử nghiệm có khả thi không?
+1. **Stale-read risk:** slower UI update, or broken invariants/authorization?
+2. **Non-durable-write risk:** can acknowledged data be lost under any fault class?
+3. **Desired fault tolerance:** survive losing a node, rack, zone, or entire region?
+4. **Max latency:** user-facing request or async worker; cross-region RTT involved?
+5. **Concurrency contract:** are CAS, single-writer, transactions, or conflict resolution available?
+6. **Operations:** are repair, reconfiguration, monitoring, and drilled recovery feasible?
 
-### 14.2. Một quyết định cần ghi vào tài liệu kiến trúc
+### 14.2. Documenting Decisions in Architecture Specs
 
-Một bản mô tả ngắn cho một use case có thể là:
+A short contract note for a use case can look like:
 
 ```text
-Use case: xác nhận đơn hàng
-Data authority: order service / dữ liệu authoritative của order
-Replication: 3 replica ở 3 failure domains hợp lệ
-Write contract: conditional version update + ACK policy đã kiểm chứng
-Read contract: read-your-writes theo version đã trả cho client
-Cross-region: eventual, trừ endpoint cần đọc authoritative
-Commit unknown: truy vấn request_id bền vững trước khi retry
-Conflict: từ chối expectedVersion cũ, không dùng LWW
-Recovery: giám sát lag, repair và rebuild replica đã lỗi
-Evidence: test concurrent writes, node failure, region failover, ACK lost
+Use case: order confirmation
+Data authority: order service / authoritative order store
+Replication: 3 replicas across 3 valid failure domains
+Write contract: conditional version update + verified ACK policy
+Read contract: read-your-writes by version returned to client
+Cross-region: eventual, except endpoints requiring authoritative reads
+Commit unknown: query durable request_id before retrying
+Conflict: reject stale expectedVersion; do not use LWW
+Recovery: monitor lag, repair, and rebuild failed replicas
+Evidence: tests for concurrent writes, node loss, region failover, lost ACK
 ```
 
-Đây là **mẫu hợp đồng**, không khẳng định một sản phẩm cụ thể đáp ứng được tất cả mục trên. Nếu backend không hỗ trợ một thuộc tính, tài liệu phải nói rõ hạn chế và thay đổi thiết kế use case tương ứng.
+This is a **contract template**, not an assertion that a specific product satisfies every line. If the backend lacks a property, document the limitation and adjust the use-case design accordingly.
 
-## 15. Các ngộ nhận phổ biến
+## 15. Common Misconceptions
 
-### 15.1. “`R + W > N` nghĩa là đọc luôn trả bản mới nhất”
+### 15.1. "`R + W > N` means reads always return the latest version"
 
-Sai nếu kết luận được nói mà không có điều kiện. Công thức chứng minh **giao tập** với cùng home replicas. Chưa có bằng chứng rằng read resolver chọn bản đúng, rằng write có thứ tự, membership không đổi hoặc rằng hệ thống không dùng sloppy quorum. Đối với linearizable read, cần chứng minh **giao thức và lịch sử thực thi**, không chỉ một bất đẳng thức.
+False if stated unconditionally. The formula proves **intersection** over fixed home replicas. It does not prove the read resolver selects the right version, writes are ordered, membership stayed static, or sloppy quorums were unused. For linearizable reads, verify the **protocol and execution history**, not one inequality.
 
-### 15.2. “Quorum write thành công nghĩa là mọi replica đã đồng bộ”
+### 15.2. "A successful quorum write means all replicas are synced"
 
-Sai. Với `N=3/W=2`, replica thứ ba có thể chưa nhận thay đổi, đang offline hoặc chờ replay. **Đã đạt W ACK** không đồng nghĩa mọi `N` replica đã lưu/áp dụng xong.
+False. With `N=3/W=2`, the third replica might not have received the change, could be offline, or is waiting to replay. **Reaching `W` ACKs** does not mean all `N` replicas persisted/applied the write.
 
-### 15.3. “Một replica phản hồi nhanh là đủ, vì replica đó có dữ liệu đúng”
+### 15.3. "One fast-responding replica suffices because it has right data"
 
-Không thể suy như vậy nếu hợp đồng chỉ bảo đảm eventual consistency. Replica phản hồi nhanh có thể là nút đang trễ. Nếu endpoint yêu cầu freshness, phải đọc theo đường API có bảo đảm đúng hoặc kiểm tra version tối thiểu.
+Untrue when the contract only promises eventual consistency. The fastest responder may be a lagging node. If an endpoint requires freshness, route via a guaranteed API path or enforce a minimum version.
 
-### 15.4. “Dùng quorum đọc và ghi cho mọi key là có transaction ACID nhiều key”
+### 15.4. "Using quorum reads and writes on every key yields multi-key ACID transactions"
 
-Không. Thực hiện hai thao tác riêng trên hai partition có thể xảy ra partial success, kể cả mỗi thao tác có quorum riêng. Cần transaction nhiều key thực sự được backend hỗ trợ hoặc workflow xử lý trạng thái trung gian.
+No. Executing two separate operations across two partitions can result in partial success even when each achieves its own quorum. You need genuine backend-supported multi-key transactions or workflows handling intermediate states.
 
-### 15.5. “LWW giải quyết mọi conflict đúng nghiệp vụ”
+### 15.5. "LWW resolves all conflicts business-correctly"
 
-LWW có thể giúp replica hội tụ về **một giá trị**, nhưng có thể mất ý định ghi hợp lệ do skew hoặc cập nhật đồng thời. Một trạng thái nghiệp vụ không được đi lùi cần quy tắc chuyển trạng thái/CAS thay vì chọn timestamp lớn nhất tùy ý.
+LWW helps replicas converge to **one value**, yet can drop valid write intents under clock skew or concurrency. Business states that must not regress need state-transition/CAS rules rather than arbitrarily picking the largest timestamp.
 
-### 15.6. “Đã có hinted handoff thì khỏi cần repair”
+### 15.6. "Having hinted handoff eliminates the need for repair"
 
-Hint có giới hạn thời gian và độ bền; nút giữ hint cũng có thể lỗi. Các hệ thống cần cơ chế anti-entropy/rebuild và điều kiện bảo toàn tombstone phù hợp với failure model.
+Hints have bounded lifetimes and durability; hint-holding nodes can fail too. Systems need anti-entropy/rebuild mechanisms and tombstone retention aligned with the failure model.
 
-### 15.7. “Write timeout tức là không có dữ liệu nào được ghi”
+### 15.7. "Write timeout means no data was written"
 
-Sai. Một số replica có thể đã giữ giá trị, coordinator có thể đã đủ ACK nhưng response mất; thao tác có thể cần reconciliation. Retry mù quáng nguy hiểm với counter, thanh toán, tồn kho và tạo event.
+False. Some replicas may hold the value, or the coordinator collected ACKs before the response dropped; reconciliation may be needed. Blind retries are dangerous for counters, payments, inventory, and event creation.
 
-### 15.8. “Quorum trong Raft giống việc lấy đa số các giá trị rồi chọn mới nhất”
+### 15.8. "Raft quorum is the same as taking a majority of values and picking the newest"
 
-Không. Raft dùng term, log matching, leader election và commit rule để đồng thuận thứ tự log; linearizable reads còn có quy trình riêng. Đếm giá trị trả về từ follower không thay thế quy tắc giao thức.
+No. Raft uses terms, log matching, leader election, and commit rules to agree on log order; linearizable reads also follow specific rules. Counting follower values does not replace protocol rules.
 
-### 15.9. “Quorum xuyên region được bảo đảm vì mỗi region có local quorum”
+### 15.9. "Cross-region quorum is guaranteed because each region has local quorum"
 
-Không. Local quorum ở A và local quorum ở B có thể là hai tập **hoàn toàn khác nhau**. Nếu replication bất đồng bộ giữa vùng, đọc từ B ngay sau ghi A có thể stale.
+No. Local quorum in A and local quorum in B can be **completely disjoint sets**. If cross-region replication is async, reading in B right after writing in A can be stale.
 
-### 15.10. “Chọn consistency level là đủ, không cần đo”
+### 15.10. "Picking a consistency level is enough, no measurement needed"
 
-Không. Cần kiểm chứng kiểu ACK, quorum thực sự được tính từ đâu, failover, repair, khả dụng khi mất vùng và chi phí latency. Một cấu hình trông mạnh trên giấy có thể làm hệ thống không đạt SLA hoặc không bảo vệ được lỗi nằm ngoài giả định.
+No. Verify ACK meanings, which replicas actually count toward quorums, failover, repair, availability under region loss, and latency costs. A setting that looks strong on paper can miss SLAs or leave unassumed faults unprotected.
 
-## 16. Checklist kiểm chứng một nền tảng phân tán
+## 16. Distributed Platform Verification Checklist
 
-Khi đánh giá database mới hoặc review một repository Java dùng tính năng quorum, hãy trả lời lần lượt:
+When evaluating a new database or reviewing a Java repository using quorum features, answer in order:
 
-1. **Phạm vi replication là gì?** Cụ thể `N` theo key/partition, region và failure domain nào?
-2. **Ai được tính vào W và R?** Chỉ home replicas hay có nút fallback/sloppy/hints?
-3. **ACK có ý nghĩa gì?** Ghi vào RAM, WAL durable, log replicated, state machine applied hay transaction committed?
-4. **Tập quorum có giao nhau qua failover/membership change không?** Có protocol chuyển cấu hình hoặc repair bảo đảm không?
-5. **Read resolution dựa vào đâu?** LWW timestamp, vector version, causal information, consensus log hay CAS?
-6. **Có thể ghi đồng thời không?** Backend từ chối conflict, merge siblings, hay chọn một bản thắng? Có bảo đảm tránh lost update không?
-7. **Đọc sau ghi được bảo đảm đến đâu?** Một client, một region, một cluster, một key hay nhiều key?
-8. **Tác vụ nhiều key cần transaction không?** Có atomic commit/isolation thực sự hay phải dùng saga/outbox?
-9. **Khi mất ACK, ai biết kết quả?** Có idempotency key hoặc cách đối chiếu trạng thái đáng tin không?
-10. **Khi mất node/zone/region, phép đọc và ghi nào còn thành công?** Có tự động hạ consistency không?
-11. **Repair và tombstone vận hành ra sao?** Có backlog, hết hạn hint, nguy cơ xóa dữ liệu hồi sinh không?
-12. **Độ trễ tại R/W yêu cầu có đạt SLA không?** Bao gồm p99, khi tải cao và lúc recovery.
-13. **Chính sách cache/read replica có phá hợp đồng không?** Có min-version/read-your-writes routing không?
-14. **Có bằng chứng từ fault injection chưa?** Node down, partition, skew, ACK lost, reconfiguration, concurrent updates.
-15. **Đã công bố giới hạn chưa?** Những hành vi chưa kiểm chứng phải ghi là rủi ro, không coi mặc nhiên bảo đảm.
+1. **What is the replication scope?** Exact `N` per key/partition, across which regions and failure domains?
+2. **Who counts toward W and R?** Home replicas only, or fallback/sloppy/hinted nodes?
+3. **What does ACK mean?** RAM write, durable WAL, replicated log, state machine applied, or transaction committed?
+4. **Do quorums intersect across failover/membership changes?** Is there a reconfiguration protocol or repair guarantee?
+5. **How are reads resolved?** LWW timestamps, vector versions, causal metadata, consensus log, or CAS?
+6. **Can writes occur concurrently?** Does the backend reject conflicts, merge siblings, or pick a winner? Are lost updates prevented?
+7. **How far do post-write reads hold?** Single client, single region, cluster-wide, single key, or multi-key?
+8. **Do multi-key operations need transactions?** Is there genuine atomic commit/isolation, or must saga/outbox be used?
+9. **When an ACK drops, who knows the outcome?** Are there idempotency keys or reliable status lookups?
+10. **When a node/zone/region fails, which reads and writes still succeed?** Is consistency silently downgraded?
+11. **How do repair and tombstones work?** Are there backlogs, hint expirations, or deleted-data resurrection risks?
+12. **Does latency at required R/W meet SLA?** Including p99, high load, and recovery periods.
+13. **Do caches/read replicas violate contracts?** Are there min-version or read-your-writes routes?
+14. **Is there fault-injection evidence?** Node down, partitions, clock skew, lost ACKs, reconfiguration, concurrent updates.
+15. **Are limits explicitly documented?** Unverified behaviors must be logged as risks, never assumed guaranteed.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** `N=3`, `W=2`, `R=2`. Tại sao hai tập phản hồi phải giao nhau trong mô hình strict với nhóm replica cố định?
+**Question 1.** `N=3`, `W=2`, `R=2`. Why must the two response sets intersect in a strict model with a fixed replica group?
 
-**Gợi ý:** Vì \(|W \cap R| \geq W+R-N = 1\). Hai tập con có tổng kích thước 4 không thể rời nhau trong một tập chỉ có 3 phần tử.
+**Hint:** Because \(|W \cap R| \geq W+R-N = 1\). Two subsets summing to size 4 cannot be disjoint inside a 3-element set.
 
-**Câu 2.** Vì sao kết luận “`R+W>N` nên luôn linearizable” là quá mạnh?
+**Question 2.** Why is concluding "`R+W>N` so it is always linearizable" too strong?
 
-**Gợi ý:** Cần thêm điều kiện về membership, độ bền của ACK, cách chọn phiên bản, xử lý write concurrency và cơ chế read/commit thực tế; sloppy quorum hoặc LWW có thể phá kỳ vọng đọc mới nhất.
+**Hint:** Additional conditions are needed for membership, ACK durability, version selection, write concurrency, and actual read/commit mechanisms; sloppy quorums or LWW can break fresh-read expectations.
 
-**Câu 3.** Với home replicas `{A,B,C}`, một sloppy write lấy ACK `{A,D}` còn read lấy `{B,C}`. Tại sao `2+2>3` không cứu được lần đọc?
+**Question 3.** With home replicas `{A,B,C}`, a sloppy write gets ACKs `{A,D}` while a read gets `{B,C}`. Why doesn't `2+2>3` save the read?
 
-**Gợi ý:** Hai tập không nằm trong cùng tập ba home replicas; W sử dụng D ngoài nhóm nên phép chứng minh giao tập không áp dụng.
+**Hint:** Both sets are not within the same three home replicas; W used external node D, so the intersection proof does not apply.
 
-**Câu 4.** Hai client cùng đọc balance=100 rồi cùng ghi balance=70 theo quorum. Vì sao vẫn có lost update?
+**Question 4.** Two clients both read `balance=100` and then both write `balance=70` with quorum. Why does a lost update still happen?
 
-**Gợi ý:** Quorum không làm phép READ–COMPUTE–WRITE thành nguyên tử. Phải dùng conditional update/CAS hoặc transaction phù hợp.
+**Hint:** Quorums do not make READ–COMPUTE–WRITE atomic. Use conditional updates/CAS or suitable transactions.
 
-**Câu 5.** Một ghi đạt majority trong Raft. Có được phép đọc follower bất kỳ và kết luận dữ liệu luôn mới nhất không?
+**Question 5.** A write achieves majority in Raft. Can you read any follower and conclude data is always the latest?
 
-**Gợi ý:** Không. Follower có thể lag; linearizable read cần cơ chế kiểm chứng leader/read-index/lease phù hợp và state machine áp dụng đủ commit index.
+**Hint:** No. Followers can lag; linearizable reads require leader/read-index/lease verification and state-machine application through commit index.
 
-**Câu 6.** `LOCAL_QUORUM` write ở Region A và `LOCAL_QUORUM` read ở Region B có chắc giao nhau không?
+**Question 6.** Are `LOCAL_QUORUM` writes in Region A and `LOCAL_QUORUM` reads in Region B guaranteed to intersect?
 
-**Gợi ý:** Không. Hai region có tập replica khác nhau, replication xuyên vùng có thể bất đồng bộ.
+**Hint:** No. The two regions have distinct replica sets, and cross-region replication may be asynchronous.
 
-**Câu 7.** Client nhận write timeout nhưng replica đã xác nhận một số bản ghi. Có nên retry lệnh trừ hàng với operation ID mới không?
+**Question 7.** A client hits a write timeout while some replicas accepted records. Should it retry the deduction command with a new operation ID?
 
-**Gợi ý:** Không nên khi chưa biết kết quả. Cần operation ID ổn định, idempotency/conditional write và đối chiếu trạng thái; timeout không chứng minh rollback.
+**Hint:** Not while the outcome is unknown. Use a stable operation ID, idempotency/conditional writes, and status reconciliation; timeouts do not prove rollback.
 
-**Câu 8.** Nếu `N=3/R=3/W=1`, bạn ưu tiên loại thao tác nào hoàn thành khi mất một replica?
+**Question 8.** With `N=3/R=3/W=1`, which operation type is prioritized to succeed when one replica is lost?
 
-**Gợi ý:** W chỉ yêu cầu một ACK nên về mặt số phản hồi ghi có thể tiếp tục, nhưng đọc R=3 không đạt. Các giới hạn coordinator/leader và durability vẫn phải được kiểm chứng.
+**Hint:** `W` needs only one ACK, so writes can meet response counts, whereas `R=3` reads fail. Coordinator/leader limits and durability still require verification.
 
-**Câu 9.** Hai writer gửi `PENDING` rồi `CONFIRMED`, nhưng đồng hồ của writer sau chạy chậm. LWW có thể trả `PENDING` không?
+**Question 9.** Two writers send `PENDING` then `CONFIRMED`, yet the second writer's clock runs slow. Can LWW return `PENDING`?
 
-**Gợi ý:** Có thể, nếu resolver chọn timestamp vật lý lớn nhất mà clock skew làm bản ghi cũ có timestamp lớn hơn. Cần quy tắc version/order phù hợp nghiệp vụ.
+**Hint:** Yes, if the resolver picks the largest physical timestamp and clock skew gave the older write a higher timestamp. Use domain-appropriate versioning/ordering rules.
 
-**Câu 10.** Vì sao xóa hết tombstone khi thấy DB chiếm nhiều dung lượng có thể nguy hiểm?
+**Question 10.** Why can aggressively purging all tombstones when DB storage grows be dangerous?
 
-**Gợi ý:** Replica offline với bản cũ có thể quay lại và khiến dữ liệu đã xóa được hồi sinh nếu không còn metadata xóa để repair đúng.
+**Hint:** An offline replica holding an old value can return and resurrect deleted data if deletion markers are gone before repair completes.
 
-**Điểm cần ghi nhớ:** **`R+W>N` là một chứng minh giao tập trên cùng nhóm replica, không phải chứng nhận độc lập về linearizability hoặc transaction nhiều key.** Để chọn quorum an toàn trong Java persistence, phải xác định những replica nào được tính ACK, cơ chế phân xử phiên bản, phạm vi đồng thuận/transaction, khả năng chịu lỗi và đường đọc sau ghi; cuối cùng phải **kiểm chứng bằng lịch sử thao tác và thử nghiệm sự cố**, không chỉ dựa vào tên consistency level.
-
-
-
-
-
+**Key takeaway:** **`R+W>N` proves set intersection within a fixed replica group, not an independent certificate of linearizability or multi-key transactions.** To choose quorums safely in Java persistence, verify which replicas count toward ACKs, version-arbitration rules, consensus/transaction scope, fault tolerance, and post-write read paths—and finally **verify with operation histories and fault tests**, not consistency-level names alone.

@@ -1,165 +1,165 @@
-# Cô lập thành phần lỗi và giới hạn phạm vi ảnh hưởng
+# Isolating Failing Components and Limiting Blast Radius
 
-Khi một thành phần của hệ thống gặp lỗi, mục tiêu ứng cứu không chỉ là làm thành phần đó hoạt động trở lại mà còn phải **ngăn lỗi lan sang những phần còn khỏe**. Một dịch vụ gợi ý sản phẩm ngừng đáp ứng không nên khiến thanh toán ngừng hoạt động; một hàng đợi chứa thông điệp lỗi không nên làm toàn bộ worker không xử lý được; một vùng hạ tầng bất ổn không nên kéo sập các vùng còn lại.
+When a system component fails, the response goal is not only to bring that component back online, but also to **prevent the failure from spreading to healthy parts**. An unresponsive product recommendation service should not take down checkout; a queue containing bad messages should not stop all workers from processing; an unstable infrastructure region should not pull down the remaining regions.
 
-Trong chương **Giảm thiểu tác động** của module `DEVOPS_INCIDENT_MANAGEMENT`, kỹ năng cô lập là một phần của chu trình từ phát hiện, đánh giá mức độ nghiêm trọng và Incident Command đến giảm thiểu, xác nhận khôi phục, truyền thông, điều tra và cải tiến runbook. Đội ứng trực cần hành động trong lúc nguyên nhân gốc có thể chưa được làm rõ. **Cô lập đúng giúp giới hạn thiệt hại; cô lập sai có thể đẩy sự cố sang nơi khác hoặc làm mất dữ liệu.**
+In the **Impact Mitigation** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module, isolation is part of a lifecycle running from detection, severity classification, and Incident Command to mitigation, recovery verification, communication, investigation, and runbook improvement. On-call teams must act while the root cause may still be unclear. **Proper isolation limits damage; improper isolation can shift the incident elsewhere or cause data loss.**
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích *blast radius*, *failure domain*, cô lập, suy giảm có kiểm soát và khôi phục.
-2. Xác định ranh giới lỗi dựa trên luồng yêu cầu, phụ thuộc, tài nguyên dùng chung và trạng thái dữ liệu.
-3. Chọn biện pháp phù hợp: tách lưu lượng, loại instance khỏi tuyến, bulkhead, circuit breaker, rate limit, tạm dừng consumer, cô lập vùng hoặc tenant.
-4. Chuẩn bị ngưỡng an toàn, kế hoạch quay lui, điều kiện xác minh và truyền thông trong Incident Command.
-5. Mở lại đường xử lý từng bước sau khi đã khống chế sự cố, đồng thời theo dõi rủi ro tái phát.
+1. Explain *blast radius*, *failure domain*, containment, graceful degradation, and recovery.
+2. Identify failure boundaries based on request flows, dependencies, shared resources, and data state.
+3. Select appropriate measures: traffic splitting, removing instances from routes, bulkheads, circuit breakers, rate limits, pausing consumers, and isolating regions or tenants.
+4. Prepare safety thresholds, backout plans, verification criteria, and communications within Incident Command.
+5. Reopen processing paths step by step after containing the incident while monitoring for recurrence risk.
 
-## 1. Ba khái niệm cốt lõi
+## 1. Three Core Concepts
 
-### Blast radius — phạm vi chịu ảnh hưởng
+### Blast Radius — Scope of Impact
 
-*Blast radius* là tập người dùng, giao dịch, chức năng, dịch vụ hoặc vùng hệ thống chịu hậu quả trực tiếp hay gián tiếp từ một sự cố. Trong vận hành, không nên đo nó bằng một con số đơn giản duy nhất: **5% người dùng bị thanh toán trùng** có thể nghiêm trọng hơn **50% người dùng không thấy ảnh minh họa**.
+*Blast radius* is the set of users, transactions, features, services, or system regions suffering direct or indirect consequences from an incident. In operations, do not measure it by a single simple number: **5% of users getting double-charged** can be far more severe than **50% of users not seeing thumbnail illustrations**.
 
-Ví dụ, một lỗi trong dịch vụ đề xuất sản phẩm có thể lan theo chuỗi:
+For example, a failure in a product recommendation service can propagate along a chain:
 
 ```mermaid
 flowchart LR
-    A["Recommendation API chậm"] --> B["Request chờ và retry"]
-    B --> C["Cạn connection/thread pool dùng chung"]
-    C --> D["Product API chậm"]
-    C --> E["Checkout API chậm"]
-    D --> F["Người dùng không xem được sản phẩm"]
-    E --> G["Người dùng không hoàn tất thanh toán"]
+    A["Recommendation API slow"] --> B["Requests wait and retry"]
+    B --> C["Shared connection/thread pool exhausted"]
+    C --> D["Product API slow"]
+    C --> E["Checkout API slow"]
+    D --> F["Users cannot view products"]
+    E --> G["Users cannot complete checkout"]
 ```
 
-Thành phần lỗi ban đầu chỉ là recommendation; **phạm vi ảnh hưởng thực tế** lại bao gồm cả product và checkout vì có tài nguyên dùng chung. Nếu chỉ restart recommendation mà không giải quyết các request chờ và vòng retry, lỗi có thể nhanh chóng quay lại.
+The initial failing component was only recommendation; the **actual blast radius** includes both product and checkout because of shared resources. Simply restarting recommendation without addressing waiting requests and retry loops can let the failure return quickly.
 
-### Failure domain — ranh giới mà lỗi có thể lan truyền
+### Failure Domain — Boundary Within Which Failures Propagate
 
-*Failure domain* là một phần hệ thống có khả năng cùng thất bại do chia sẻ phụ thuộc hoặc tài nguyên. Nó có thể là:
+A *failure domain* is a part of the system likely to fail together because it shares dependencies or resources. It can be:
 
-- Một instance/pod dùng cùng process và bộ nhớ.
-- Một nhóm worker dùng chung connection pool hoặc hàng đợi.
-- Một tenant có dữ liệu hoặc workload bất thường.
-- Một shard/partition, node database hoặc cụm cache.
-- Một availability zone, region hoặc nhà cung cấp hạ tầng.
-- Nhiều dịch vụ dùng cùng DNS, cơ sở dữ liệu, giới hạn API hoặc hệ thống xác thực.
+- An instance/pod sharing a process and memory.
+- A group of workers sharing a connection pool or queue.
+- A tenant with abnormal data or workload.
+- A shard/partition, database node, or cache cluster.
+- An availability zone, region, or infrastructure provider.
+- Multiple services sharing DNS, a database, API limits, or an authentication system.
 
-**Đặt tên thành phần theo sơ đồ kiến trúc không đủ để xác định failure domain.** Hai microservice triển khai độc lập vẫn có thể cùng hỏng nếu dùng một database đang quá tải. Ngược lại, cùng một dịch vụ có thể được chia thành nhiều *cell* để lỗi của một nhóm người dùng không lan sang nhóm khác.
+**Naming components on an architecture diagram is not enough to identify a failure domain.** Two independently deployed microservices can still fail together if they share an overloaded database. Conversely, a single service can be partitioned into multiple *cells* so that one user group's failure does not spread to others.
 
-### Containment, degraded service và recovery
+### Containment, Degraded Service, and Recovery
 
-| Trạng thái | Ý nghĩa | Bằng chứng điển hình |
+| State | Meaning | Typical Evidence |
 |---|---|---|
-| **Containment — đã khoanh vùng** | Đường lan truyền lỗi được chặn hoặc thu hẹp; thành phần lỗi có thể vẫn hỏng | Lời gọi sang phụ thuộc lỗi giảm, tài nguyên dùng chung ổn định, nhóm không bị ảnh hưởng tiếp tục phục vụ |
-| **Degraded service — dịch vụ suy giảm có chủ đích** | Một chức năng bị tắt/giới hạn để bảo vệ chức năng ưu tiên cao hơn | Gợi ý bị tắt nhưng đặt hàng hoạt động; báo cáo chạy chậm nhưng giao dịch chính ổn định |
-| **Recovery — khôi phục** | Dịch vụ và dữ liệu trở về trạng thái chấp nhận được theo mục tiêu vận hành | Luồng chính thành công, tồn đọng được xử lý hoặc có kế hoạch kiểm soát, metric ổn định |
-| **Permanent fix — sửa lỗi lâu dài** | Cơ chế lỗi và yếu tố góp phần đã được xử lý/kiểm soát, thay đổi đã kiểm chứng | Bản sửa qua thử nghiệm, rollout, quan sát; biện pháp tình thế được gỡ khi an toàn |
+| **Containment** | Failure propagation path is blocked or narrowed; failing component may still be broken | Calls to failing dependency drop, shared resources stabilize, unaffected cohorts keep being served |
+| **Degraded service** | A feature is intentionally disabled/limited to protect higher-priority functions | Recommendations disabled while ordering works; reporting runs slower while core transactions stay stable |
+| **Recovery** | Service and data return to acceptable state per operational targets | Core flows succeed, backlog is processed or under a controlled plan, metrics stabilize |
+| **Permanent fix** | Failure mechanism and contributing factors are resolved/controlled, change verified | Fix passes testing, rollout, observation; stopgap measures removed when safe |
 
-**Khoanh vùng thành công không đồng nghĩa toàn bộ sự cố đã kết thúc.** Có thể ngăn một vùng lỗi làm hỏng vùng khác nhưng người dùng ở vùng đó vẫn chịu gián đoạn; cần công bố tác động còn lại và tiếp tục khôi phục.
+**Successful containment does not mean the entire incident is over.** You may stop a failing region from breaking other regions while users in that region still suffer disruption; remaining impact must be announced and recovery continued.
 
-## 2. Tìm ranh giới cô lập bằng bản đồ tác động và phụ thuộc
+## 2. Finding Isolation Boundaries via Impact and Dependency Mapping
 
-Trước khi thay đổi routing hoặc tắt thành phần, cần trả lời:
+Before changing routing or disabling components, answer:
 
-1. **Ai đang bị ảnh hưởng?** Tenant, vùng, chức năng, phiên bản client, endpoint, loại công việc nền nào có lỗi?
-2. **Thành phần nào phát lỗi đầu tiên, thành phần nào chỉ là nạn nhân?** Xem log, trace, các metric độ trễ, tỉ lệ lỗi, saturation và thời điểm thay đổi.
-3. **Những gì được dùng chung?** CPU, RAM, thread pool, connection pool, queue, network, cache, database, token API, quota và khu vực hạ tầng.
-4. **Lỗi truyền qua cơ chế nào?** Chờ đồng bộ, retry không giới hạn, queue backlog, deadlock, resource exhaustion, dữ liệu lỗi, cache poisoning, traffic failover.
-5. **Đường cắt an toàn nằm ở đâu?** Có thể bỏ qua tính năng tùy chọn, dừng xử lý một loại tác vụ, từ chối sớm ở ingress hoặc chuyển một tenant mà không phá trạng thái không?
+1. **Who is affected?** Which tenants, regions, features, client versions, endpoints, or background job types have errors?
+2. **Which component failed first, and which are merely victims?** Check logs, traces, latency metrics, error rates, saturation, and change timestamps.
+3. **What is shared?** CPU, RAM, thread pools, connection pools, queues, network, caches, databases, API tokens, quotas, and infrastructure zones.
+4. **Through what mechanism does the failure propagate?** Synchronous waiting, unbounded retries, queue backlog, deadlocks, resource exhaustion, corrupted data, cache poisoning, traffic failover.
+5. **Where is a safe cut line?** Can we skip an optional feature, stop a specific task type, reject early at ingress, or shift a single tenant without corrupting state?
 
-Một bảng nhanh trong incident channel giúp thống nhất giả thuyết:
+A quick table in the incident channel helps align hypotheses:
 
-| Phần hệ thống | Tình trạng | Phụ thuộc liên quan | Dấu hiệu | Có thể cô lập? |
+| System Part | Condition | Related Dependencies | Symptoms | Isolatable? |
 |---|---|---|---|---|
-| Recommendation | Timeout cao | Cache và downstream model API | 40% request vượt ngưỡng độ trễ | Có thể ngừng gọi nếu chỉ là chức năng phụ |
-| Product | p95 tăng | Recommendation đồng bộ | Request chờ nhiều, backlog tăng | Có thể cho phép fallback không gợi ý |
-| Checkout | Lỗi kết nối tăng | Dùng chung pool với Product | Pool cạn, giao dịch thất bại | Phải bảo vệ bằng tài nguyên độc lập hoặc giới hạn tải |
-| Database | CPU và kết nối gần trần | Nhiều service dùng chung | Query chậm, mở connection tăng | Không tùy tiện chuyển/khởi động lại khi chưa đánh giá toàn bộ người dùng |
+| Recommendation | High timeouts | Cache and downstream model API | 40% of requests exceed latency threshold | Calls can be skipped if only a secondary feature |
+| Product | Rising p95 | Synchronous Recommendation call | Many waiting requests, growing backlog | Can allow fallback without recommendations |
+| Checkout | Rising connection errors | Shares pool with Product | Pool exhausted, transactions failing | Must be protected with separate resources or load limits |
+| Database | CPU and connections near ceiling | Shared by many services | Slow queries, rising open connections | Do not arbitrarily switch/restart without assessing all users |
 
-Các số liệu trong bảng chỉ để minh họa. **Xác định nguyên nhân cần bằng chứng**; việc Recommendation và Checkout chậm cùng lúc chưa đủ chứng minh đường truyền lỗi nếu chưa kiểm tra phụ thuộc hoặc tài nguyên chung.
+The figures in the table are illustrative only. **Determining cause requires evidence**; Recommendation and Checkout slowing down at the same time is not enough to prove the failure path without checking shared dependencies or resources.
 
-### Đo phạm vi bằng các lát cắt có ý nghĩa
+### Measuring Scope Along Meaningful Slices
 
-Chỉ số toàn cục thường che khuất nhóm bị ảnh hưởng nghiêm trọng. Nên chia theo **region, availability zone, tenant, API, phiên bản triển khai và loại giao dịch**; đồng thời giữ mức cardinality hợp lý để tránh làm nghẽn chính hệ thống quan sát. Đối với mỗi lát cắt, quan tâm cả:
+Global metrics often hide severely impacted groups. Break down by **region, availability zone, tenant, API, deployment version, and transaction type**, while keeping cardinality reasonable to avoid overloading the observability system itself. For each slice, track:
 
-- **Tác động người dùng:** tỉ lệ hoàn tất giao dịch, lỗi, độ trễ, số phiên bị ảnh hưởng.
-- **Ranh giới tài nguyên:** mức dùng pool, queue depth/age, số yêu cầu đang xử lý, tỷ lệ retry và lỗi của downstream.
-- **Tính đúng đắn:** giao dịch ghi trùng, thiếu, thay đổi thứ tự, trạng thái chưa rõ.
-- **Độ lan rộng:** số cell/tenant/vùng mới xuất hiện lỗi theo thời gian.
+- **User impact:** transaction completion rate, errors, latency, number of affected sessions.
+- **Resource boundaries:** pool usage, queue depth/age, in-flight requests, retry rate, and downstream errors.
+- **Correctness:** duplicate writes, missing records, ordering changes, unknown states.
+- **Spread:** number of new cells/tenants/regions developing errors over time.
 
-Trong sự cố đang phát triển, IC cần cập nhật nhận định *blast radius* khi bằng chứng mới xuất hiện. Không nên giữ mức tác động ban đầu nếu lỗi đã lan sang luồng quan trọng hơn.
+During an evolving incident, the IC should update the *blast radius* assessment as new evidence arrives. Do not stick to the initial impact estimate if the failure has spread to more critical flows.
 
-## 3. Những biện pháp cô lập phổ biến
+## 3. Common Isolation Techniques
 
-| Kỹ thuật | Cắt đường lan truyền nào? | Khi phù hợp | Rủi ro và điều kiện cần |
+| Technique | Which Propagation Path It Cuts | When Appropriate | Risks and Prerequisites |
 |---|---|---|---|
-| **Loại endpoint lỗi khỏi load balancer / traffic drain** | Ngừng đưa request mới vào instance lỗi | Một nhóm instance không khỏe, bản phát hành lỗi khu trú | Kiểm tra sức chứa nhóm còn lại, session, request đang xử lý, readiness và khả năng drain |
-| **Feature flag / kill switch** | Không gọi nhánh tính năng gây hại | Tính năng tùy chọn có đường OFF đã kiểm thử | Frontend OFF chưa chắc backend/job đã dừng; dữ liệu sinh trước đó không tự hoàn tác |
-| **Circuit breaker** | Ngừng gọi phụ thuộc đang thất bại liên tục | Đồng bộ phụ thuộc có lỗi/timeout, hỗ trợ fallback an toàn | Cần ngưỡng, thời gian mở, thử hồi phục và tránh bật/tắt dao động |
-| **Timeout, retry budget, backpressure** | Tránh request mắc kẹt hoặc retry làm tải tăng cấp số | Độ trễ downstream và số request chờ tăng | Timeout quá ngắn tạo lỗi giả; retry thao tác ghi có thể trùng nếu thiếu idempotency |
-| **Bulkhead / pool và quota riêng** | Không cho một chức năng hoặc tenant ăn hết tài nguyên chung | Tranh chấp connection/thread/concurrency | Phải xác định tổng quota phù hợp và nguy cơ nghẽn phần dùng chung |
-| **Rate limit / load shedding** | Từ chối sớm yêu cầu vượt năng lực hệ thống | Tải đột biến hoặc phụ thuộc không chịu nổi | Có thể từ chối người dùng hợp lệ; client retry có thể làm nặng hơn |
-| **Pause consumer / cô lập partition** | Dừng tác vụ gây lỗi hoặc dữ liệu đầu vào độc hại | Poison message, một loại job, một queue quá tải | Backlog tăng, TTL hết hạn, nguy cơ mất/nhân đôi tác vụ khi chạy lại |
-| **Cell/tenant/shard isolation** | Giữ lỗi khu trú trong một nhóm dữ liệu và tài nguyên | Kiến trúc có phân vùng thực và kiểm soát routing | Tài nguyên dùng chung, ánh xạ tenant và cân bằng tải có thể phá ranh giới |
-| **Zone/region failover** | Tránh hạ tầng không khả dụng | Vùng dự phòng có sức chứa và trạng thái dữ liệu đã xác minh | Replication lag, split-brain, session, DNS và tăng tải vùng nhận |
+| **Remove failing endpoints from load balancer / traffic drain** | Stops sending new requests to unhealthy instances | A subset of instances is unhealthy, localized buggy release | Check remaining group capacity, sessions, in-flight requests, readiness, and drain support |
+| **Feature flag / kill switch** | Skips calling harmful feature branch | Optional feature with tested OFF path | Frontend OFF does not guarantee backend/jobs stopped; prior data does not auto-revert |
+| **Circuit breaker** | Stops calling consistently failing dependencies | Synchronous dependency with errors/timeouts supporting safe fallback | Needs thresholds, open duration, recovery probes, and anti-flapping |
+| **Timeouts, retry budgets, backpressure** | Prevents stuck requests or exponential retry amplification | Downstream latency and waiting requests rising | Too-short timeouts create false errors; retrying writes can duplicate without idempotency |
+| **Bulkheads / separate pools and quotas** | Prevents one feature or tenant from consuming all shared resources | Connection/thread/concurrency contention | Must size total quotas appropriately and check shared bottleneck risk |
+| **Rate limiting / load shedding** | Rejects requests exceeding capacity early | Traffic spike or dependency cannot sustain load | May reject legitimate users; client retries can worsen load |
+| **Pause consumers / isolate partitions** | Stops failing tasks or toxic inputs | Poison messages, one job type, overloaded queue | Growing backlog, TTL expiration, risk of dropped/duplicate tasks on resume |
+| **Cell/tenant/shard isolation** | Keeps failure localized to one group's data and resources | Architecture with real partitioning and routing control | Shared resources, tenant mapping, and load balancing can break boundaries |
+| **Zone/region failover** | Avoids unavailable infrastructure | Standby region has verified capacity and data state | Replication lag, split-brain, sessions, DNS, and added load on target region |
 
-Các kỹ thuật này có thể phối hợp. Ví dụ dùng circuit breaker để giảm lời gọi tới phụ thuộc lỗi, đồng thời giới hạn concurrency để không làm cạn tài nguyên còn lại. Nhưng nhiều thay đổi cùng lúc khiến khó kết luận biện pháp nào có hiệu quả; cần **điều phối và ghi mốc thời gian**.
+These techniques can be combined. For example, use a circuit breaker to reduce calls to a failing dependency while limiting concurrency to preserve remaining resources. However, making many changes at once makes it hard to tell which measure worked; **coordinate and record timestamps**.
 
-## 4. Cô lập bằng timeout, circuit breaker và bulkhead
+## 4. Isolating with Timeouts, Circuit Breakers, and Bulkheads
 
-### Timeout: giải phóng tài nguyên đang chờ
+### Timeouts: Releasing Waiting Resources
 
-Khi gọi một phụ thuộc, yêu cầu cần **giới hạn thời gian chờ** phù hợp với ngân sách độ trễ của luồng người dùng. Nếu các yêu cầu chờ vô thời hạn, thread, connection hoặc slot xử lý có thể bị giữ lại ngay cả khi máy chủ chính không lỗi.
+When calling a dependency, requests need **wait time limits** aligned with the user flow's latency budget. If requests wait indefinitely, threads, connections, or worker slots remain held even when the main server itself has no bugs.
 
-Giới hạn thời gian cần xét:
+Time limits to consider:
 
-- **Connect timeout:** thời gian thiết lập kết nối.
-- **Request/response timeout:** thời gian chờ kết quả; hiểu rõ timeout của cả client, proxy và server.
-- **End-to-end deadline:** tổng ngân sách còn lại qua nhiều hop, thay vì mỗi hop tự chờ tối đa một khoảng dài.
+- **Connect timeout:** time to establish a connection.
+- **Request/response timeout:** time waiting for results or between reads, depending on library semantics.
+- **End-to-end deadline:** total remaining budget across hops, rather than each hop waiting up to a long maximum independently.
 
-Hết thời gian ở client **không bảo đảm** tác vụ phía server đã bị hủy. Với giao dịch có tác dụng phụ, cần cơ chế truy vấn trạng thái, idempotency và xử lý các kết quả không xác định trước khi retry.
+Timing out on the client **does not guarantee** the server-side work was canceled. For operations with side effects, you need status lookup, idempotency, and handling for indeterminate outcomes before retrying.
 
-### Circuit breaker: ngừng gọi một đường đang hỏng
+### Circuit Breaker: Stopping Calls to a Broken Path
 
-Một *circuit breaker* có các trạng thái khái niệm:
+A *circuit breaker* has conceptual states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Open: Lỗi/timeout vượt ngưỡng trong cửa sổ quan sát
-    Open --> HalfOpen: Hết thời gian chờ thăm dò
-    HalfOpen --> Closed: Thử giới hạn thành công và ổn định
-    HalfOpen --> Open: Thử thất bại
+    Closed --> Open: Errors/timeouts exceed threshold in observation window
+    Open --> HalfOpen: Probe wait time expires
+    HalfOpen --> Closed: Limited probes succeed and stabilize
+    HalfOpen --> Open: Probes fail
 ```
 
-- **Closed:** cho phép lời gọi bình thường, đo tỷ lệ lỗi và độ trễ.
-- **Open:** từ chối/đi fallback sớm, tránh làm phụ thuộc quá tải và giải phóng slot chờ.
-- **Half-open:** gửi số ít yêu cầu thăm dò có giới hạn để kiểm tra phục hồi.
+- **Closed:** allows calls normally, measures error rate and latency.
+- **Open:** rejects or falls back early, avoiding overloading the dependency and freeing waiting slots.
+- **Half-open:** sends a small, bounded number of probe requests to test recovery.
 
-Ngưỡng mở nên dựa trên lượng mẫu phù hợp và tính chất lỗi; không cấu hình kiểu “một request lỗi thì cắt toàn bộ” nếu điều đó gây dao động. Khi phụ thuộc khỏe lại, tăng lưu lượng từ từ để tránh dồn tải đột biến.
+Trip thresholds should be based on sufficient sample size and error nature; avoid "one failed request trips everything" if that causes flapping. When the dependency recovers, ramp traffic gradually to prevent a sudden load spike.
 
-### Bulkhead: giới hạn tài nguyên bị một đường lỗi chiếm
+### Bulkhead: Limiting Resources Claimed by a Failing Path
 
-*Bulkhead* mượn ý tưởng các khoang kín trên tàu: nước vào một khoang không làm chìm toàn bộ. Trong dịch vụ, đó có thể là pool riêng, giới hạn số request đồng thời, hàng đợi tách biệt hoặc quota theo tenant/tính năng.
+*Bulkhead* borrows the idea of watertight compartments on a ship: flooding one compartment does not sink the whole vessel. In a service, this can be separate pools, concurrency limits, isolated queues, or per-tenant/feature quotas.
 
-Ví dụ giả định: một API sản phẩm có tổng 100 slot xử lý; nếu toàn bộ cùng dùng chung, 100 lời gọi recommendation bị treo sẽ chặn luôn checkout. Tách ngân sách, chẳng hạn tối đa 15 slot cho recommendation và dành phần còn lại cho đường cốt lõi, có thể giới hạn mức lan truyền. **Các con số chỉ minh họa**: phải kiểm thử theo năng lực thật của process, database và downstream; “dành” slot ứng dụng cũng không đủ nếu cả hai vẫn dùng chung pool database đã cạn.
+Hypothetical example: a product API has 100 total processing slots; if all share one pool, 100 hanging recommendation calls will block checkout. Partitioning budgets—say at most 15 slots for recommendations and reserving the rest for the core path—limits propagation. **The numbers are illustrative only**: test against actual process, database, and downstream capacity; "reserving" app slots is insufficient if both still share an exhausted database pool.
 
-### Mã giả kết hợp các lớp bảo vệ
+### Pseudocode Combining Protection Layers
 
-Đoạn dưới mô tả nguyên tắc cho một **tính năng chỉ đọc, không thiết yếu**. `try_acquire`, `breaker` và `metrics` là các thành phần giả định; đây không phải mã dùng trực tiếp cho hệ thống sản xuất.
+The snippet below illustrates principles for a **read-only, non-essential feature**. `try_acquire`, `breaker`, and `metrics` are hypothetical components; this is not production-ready code.
 
 ```python
 async def product_response(request):
     product = await catalog.get(request.product_id)
     recommendations = []
 
-    # Nhánh tùy chọn không được tiêu hết thời gian hoặc concurrency.
+    # Optional branch must not consume all time or concurrency.
     if feature_flag("recommendations_enabled") and breaker.allows_request():
         slot = await recommendation_budget.try_acquire(timeout_ms=5)
         if slot is not None:
             try:
                 recommendations = await recommender.get(
                     product.id,
-                    timeout_ms=100,  # Ví dụ; cần phù hợp latency budget thật.
+                    timeout_ms=100,  # Example; must fit actual latency budget.
                 )
                 breaker.record_success()
             except (TimeoutError, RecommendationUnavailable):
@@ -170,174 +170,174 @@ async def product_response(request):
         else:
             metrics.increment("recommendation_bulkhead_rejected")
 
-    # Product vẫn trả về, kể cả khi gợi ý không khả dụng.
+    # Product is still returned even when recommendations are unavailable.
     return {"product": product, "recommendations": recommendations}
 ```
 
-Đây chỉ là **mẫu tư duy**. Logic production phải xử lý cancellation, giới hạn request toàn tuyến, định nghĩa chính xác lỗi nào được fallback, số mẫu cho breaker, an toàn concurrency, tracing và hành vi khi flag service không khả dụng. **Không** áp dụng kiểu “nuốt lỗi và trả thành công” cho thanh toán, phân quyền hoặc một thao tác bắt buộc thành công mới được xác nhận với người dùng.
+This is only a **mental model**. Production logic must handle cancellation, end-to-end request limits, exact error classification for fallback, breaker sample counts, concurrency safety, tracing, and behavior when the flag service is unavailable. **Do not** apply "swallow errors and return success" to payments, authorization, or operations that must succeed before being confirmed to users.
 
-## 5. Cô lập ở tầng routing và hạ tầng
+## 5. Isolation at the Routing and Infrastructure Layers
 
-Khi một số instance hoặc một zone không khỏe, có thể tạm ngừng điều phối yêu cầu mới tới chúng. Tuy nhiên:
+When some instances or a zone are unhealthy, you can temporarily stop routing new requests to them. However:
 
-1. **Xác nhận lỗi có thật ở nhóm đích.** Nếu upstream shared database đang hỏng, chuyển toàn bộ lưu lượng sang instance khỏe về mặt HTTP có thể không khắc phục được gì.
-2. **Kiểm tra sức chứa nơi nhận.** Một nhóm instance từng chịu 50% tải có thể không xử lý nổi 100% tải sau cô lập.
-3. **Tách request mới khỏi request đang xử lý.** *Drain* cho phép các request hiện hữu hoàn thành khi có thể; với WebSocket, stream hoặc job dài, cần kế hoạch đóng/di chuyển có kiểm soát.
-4. **Xét state/session và dữ liệu.** Sticky session, cache cục bộ, khóa phân tán hoặc ghi dữ liệu có thể ảnh hưởng tới việc chuyển đường.
-5. **Theo dõi vòng lặp health check.** Probe quá nhạy có thể khiến instance bị đưa ra/vào tuyến liên tục, gây thêm tải khởi động.
+1. **Confirm the failure is actually in the target group.** If a shared upstream database is broken, shifting all traffic to HTTP-healthy instances may fix nothing.
+2. **Verify receiving capacity.** An instance group that handled 50% of load may not handle 100% after isolation.
+3. **Separate new requests from in-flight requests.** *Draining* allows existing requests to finish when feasible; for WebSockets, streams, or long jobs, plan controlled closing or migration.
+4. **Account for state/sessions and data.** Sticky sessions, local caches, distributed locks, or data writes affect traffic shifting.
+5. **Watch for health-check oscillation.** Overly sensitive probes can cause instances to flap in and out of rotation, adding startup load.
 
-### Cô lập theo cell, tenant và vùng
+### Isolation by Cell, Tenant, and Region
 
-*Cell-based architecture* chia hệ thống thành các đơn vị tương đối độc lập, thường gồm tài nguyên, dữ liệu hoặc quota dành riêng cho một tập người dùng. Khi một cell hỏng, chỉ nhóm gắn với cell đó bị ảnh hưởng **nếu các phụ thuộc quan trọng thật sự được tách**.
+*Cell-based architecture* divides a system into relatively independent units, typically with dedicated resources, data, or quotas for a subset of users. When a cell fails, only the cohort bound to that cell is affected **if critical dependencies are truly separated**.
 
 ```mermaid
 flowchart TD
-    U["Ingress / Traffic Router"] --> C1["Cell A: tenant nhóm A"]
-    U --> C2["Cell B: tenant nhóm B"]
-    U --> C3["Cell C: tenant nhóm C"]
+    U["Ingress / Traffic Router"] --> C1["Cell A: tenant group A"]
+    U --> C2["Cell B: tenant group B"]
+    U --> C3["Cell C: tenant group C"]
     C1 --> D1[("DB / quota A")]
     C2 --> D2[("DB / quota B")]
     C3 --> D3[("DB / quota C")]
-    X["Lỗi Cell B"] -.-> C2
+    X["Cell B Failure"] -.-> C2
 ```
 
-Sơ đồ là kiến trúc lý tưởng hóa: nếu ba cell vẫn dùng chung một database ghi, một hệ thống cấu hình hoặc quota cloud nhỏ, lỗi tại tài nguyên chung vẫn có thể ảnh hưởng cả ba. Đội ứng trực cần hiểu **failure domain thực tế**, không suy rằng có ba deployment thì đã cô lập hoàn toàn.
+The diagram shows an idealized architecture: if all three cells still share a single write database, config system, or small cloud quota, a failure in the shared resource can still affect all three. On-call responders must understand the **actual failure domain**, rather than assuming three deployments mean complete isolation.
 
-Khi chuyển tenant hoặc vùng, phải xem xét **định tuyến ổn định, dữ liệu và tính nhất quán, quyền truy cập, năng lực đích và khả năng quay lui**. Đặc biệt với cơ sở dữ liệu có ghi, không tự chuyển sang một bản sao đọc hoặc cho hai nơi cùng ghi nếu chưa có thiết kế tránh *split-brain*. Quyết định failover cần theo runbook đã kiểm thử, chú ý mục tiêu RTO/RPO thực tế.
+When shifting tenants or regions, examine **stable routing, data and consistency, access rights, target capacity, and backout capability**. Especially for writable databases, never fail over to a read replica or allow two writers simultaneously without *split-brain* prevention. Failover decisions must follow tested runbooks, paying attention to realistic RTO/RPO targets.
 
-## 6. Cô lập trong hệ thống hàng đợi và xử lý bất đồng bộ
+## 6. Isolation in Queues and Asynchronous Processing
 
-Một thông điệp lỗi (*poison message*) có thể khiến worker thất bại và retry liên tục, chiếm hết tài nguyên, làm các tác vụ hợp lệ không được xử lý. Cô lập ở hệ thống queue cần cân bằng **ngăn tác động lan rộng** với **bảo toàn công việc tồn**.
+A single bad message (*poison message*) can cause workers to fail and retry endlessly, consuming all resources and starving valid tasks. Queue isolation must balance **preventing spread** against **preserving pending work**.
 
-Các cách phổ biến:
+Common approaches:
 
-- **Tạm dừng một consumer group hoặc một loại job:** khi lỗi gắn với nhánh xử lý cụ thể, giữ lại message để điều tra. Cần biết producer có tiếp tục đẩy vào queue không và tốc độ backlog đang tăng.
-- **Giới hạn concurrency hoặc tốc độ tiêu thụ:** giảm tải lên database và API hạ nguồn mà không xóa công việc.
-- **Chuyển thông điệp lỗi sang dead-letter queue/quarantine:** chỉ theo quy tắc retry và tiêu chí được kiểm chứng; giữ payload/metadata cần thiết, bảo vệ dữ liệu nhạy cảm và có đường replay an toàn.
-- **Cô lập partition/shard gặp lỗi:** khả thi khi hệ thống bảo đảm partition khác tiếp tục hoạt động; vẫn phải đánh giá thứ tự và khóa phân vùng.
-- **Áp dụng backpressure cho nguồn phát:** tránh queue đầy, hết hạn lưu giữ, tăng chi phí hoặc làm nghẽn consumer khác.
+- **Pause a consumer group or job type:** when errors tie to a specific processing branch, hold messages for investigation. Know whether producers keep pushing to the queue and how fast backlog grows.
+- **Limit concurrency or consumption rate:** relieve load on databases and downstream APIs without deleting work.
+- **Move failing messages to a dead-letter queue/quarantine:** only under verified retry rules and criteria; preserve needed payload/metadata, protect sensitive data, and maintain a safe replay path.
+- **Isolate failing partitions/shards:** viable when other partitions can keep operating; still evaluate ordering and partition locks.
+- **Apply backpressure to producers:** prevent full queues, retention expiration, rising costs, or starving other consumers.
 
-**Tuyệt đối không xem “clear queue” như thao tác giảm thiểu mặc định.** Nó có thể làm mất yêu cầu hợp lệ, làm hỏng thứ tự hoặc khiến các giao dịch chưa hoàn thành không thể đối soát. Khi replay, xác minh **idempotency, at-least-once delivery, thứ tự và trạng thái phụ thuộc**, vì xử lý lại có thể tạo tác dụng phụ trùng.
+**Never treat "clear queue" as a default mitigation.** It can lose valid requests, break ordering, or leave incomplete transactions impossible to reconcile. When replaying, verify **idempotency, at-least-once delivery, ordering, and dependency states**, since reprocessing can trigger duplicate side effects.
 
-### Tín hiệu cần quan sát
+### Signals to Observe
 
-| Chỉ số | Điều cần kết luận |
+| Metric | What to Conclude |
 |---|---|
-| Backlog depth và **tuổi message lâu nhất** | Công việc có đang tích tụ và sắp hết hạn không? |
-| Tốc độ enqueue/dequeue | Hệ thống có thể tiêu backlog trước giới hạn lưu giữ/SLO không? |
-| Retry rate, DLQ rate | Có vòng lặp lỗi hoặc poison message không? |
-| Lỗi downstream và concurrency | Consumer có đang đẩy quá nhiều request vào thành phần yếu? |
-| Tỉ lệ xử lý thành công và tính đúng đắn | Số tác vụ hoàn thành có đúng nghiệp vụ, không trùng/thiếu không? |
+| Backlog depth and **oldest message age** | Is work piling up and nearing expiration? |
+| Enqueue/dequeue rates | Can the system drain backlog before retention/SLO limits? |
+| Retry rate, DLQ rate | Is there a failure loop or poison message? |
+| Downstream errors and concurrency | Are consumers pushing too many requests into a weak component? |
+| Processing success rate and correctness | Are completed tasks business-accurate without duplicates/drops? |
 
-“Queue giảm” không luôn là dấu hiệu tốt: queue có thể giảm vì message bị xóa hoặc chuyển DLQ hàng loạt. Cần kiểm tra kết quả nghiệp vụ, số lượng được thừa nhận và khả năng replay.
+"Queue shrinking" is not always good news: queues can shrink because messages are deleted or bulk-moved to a DLQ. Check business outcomes, acknowledged counts, and replay capability.
 
-## 7. Điều phối cô lập trong Incident Command
+## 7. Coordinating Isolation in Incident Command
 
-Một quy trình ứng cứu thực tế nên làm rõ người quyết định, phạm vi thay đổi, tác dụng phụ và bằng chứng cần kiểm tra.
+A practical response flow clarifies the decision-maker, change scope, side effects, and verification evidence.
 
 ```mermaid
 flowchart TD
-    A["Cảnh báo và xác minh tác động"] --> B["Phân nhóm lỗi, phác bản đồ phụ thuộc"]
-    B --> C["Chọn điểm cô lập nhỏ nhất đủ hiệu quả"]
-    C --> D{"Rủi ro dữ liệu và năng lực đích chấp nhận được?"}
-    D -->|Chưa rõ / Không| E["Bổ sung kiểm tra, cô lập an toàn hơn hoặc escalation"]
+    A["Alert and verify impact"] --> B["Segment errors, sketch dependency map"]
+    B --> C["Choose smallest effective isolation point"]
+    C --> D{"Are data risk and target capacity acceptable?"}
+    D -->|Unclear / No| E["Add checks, isolate more safely, or escalate"]
     E --> C
-    D -->|Có| F["IC chốt owner, phạm vi, ngưỡng dừng, cách quay lui"]
-    F --> G["Thực hiện thay đổi có ghi nhật ký"]
-    G --> H["Đo lỗi, tài nguyên, dữ liệu và vùng còn khỏe"]
-    H --> I{"Lỗi đã được khoanh và không phát sinh hậu quả mới?"}
-    I -->|Không| J["Dừng/hoàn tác khi an toàn, đổi phương án"]
+    D -->|Yes| F["IC locks owner, scope, stop thresholds, backout path"]
+    F --> G["Execute change with logging"]
+    G --> H["Measure errors, resources, data, and healthy regions"]
+    H --> I{"Is failure contained without new consequences?"}
+    I -->|No| J["Stop/revert when safe, switch approach"]
     J --> C
-    I -->|Có| K["Duy trì quan sát và cập nhật truyền thông"]
-    K --> L["Khôi phục dần, kiểm tra backlog, sửa lỗi lâu dài"]
+    I -->|Yes| K["Continue monitoring and update communications"]
+    K --> L["Recover gradually, check backlog, fix permanently"]
 ```
 
-### Bước 1 — Đánh giá và phân cấp mức nghiêm trọng
+### Step 1 — Assess and Classify Severity
 
-Xác định ảnh hưởng hiện tại và xu hướng lan truyền: tỷ lệ giao dịch lỗi, số người dùng, nguy cơ sai dữ liệu, doanh thu hoặc nghĩa vụ vận hành, độ kéo dài. Dùng thang SEV của tổ chức. Nếu nghiêm trọng mà dữ kiện chưa đầy đủ, cần nêu giả thuyết và thời điểm xem xét lại thay vì trì hoãn mọi hành động.
+Identify current impact and spread trend: failed transaction rate, user count, data corruption risk, revenue or operational obligations, and duration. Use the organization's SEV scale. If severe yet facts are incomplete, state hypotheses and a re-evaluation time instead of delaying all action.
 
-### Bước 2 — Chọn một điểm cô lập có bằng chứng
+### Step 2 — Choose an Evidence-Backed Isolation Point
 
-Ưu tiên vị trí làm giảm đường lan truyền **mà không làm hại luồng cốt lõi**: ví dụ ngừng gọi dịch vụ phụ trước khi đề xuất chuyển cả vùng. Với thành phần có tác dụng phụ như thanh toán, việc chặn ghi có chủ đích có thể an toàn hơn phục vụ sai, nhưng phải phối hợp với nghiệp vụ và quy trình đối soát.
+Prefer spots that cut the propagation path **without harming core flows**: e.g., stop calling a secondary service before proposing a full-region failover. For side-effecting components like payments, intentionally blocking writes may be safer than serving corrupted operations, but coordinate with business and reconciliation workflows.
 
-Đối với mỗi phương án, hỏi:
+For each option, ask:
 
-- Đường lỗi nào bị cắt và có còn đường khác gây tải không?
-- Bao nhiêu người dùng/tenant bị ảnh hưởng **do chính thao tác cô lập**?
-- Lưu lượng hoặc công việc được chuyển đi đâu? Nơi nhận có đủ tài nguyên không?
-- Thay đổi có thể hoàn tác không? Hậu quả dữ liệu có đảo ngược được không?
-- Mốc nào xác nhận thành công và ngưỡng nào buộc dừng?
+- Which error path is cut, and do other load-generating paths remain?
+- How many users/tenants are affected **by the isolation action itself**?
+- Where does the traffic or work go? Does the destination have enough resources?
+- Is the change reversible? Are data consequences reversible?
+- Which checkpoint confirms success, and which threshold forces stopping?
 
-### Bước 3 — Giao vai trò và ghi kế hoạch
+### Step 3 — Assign Roles and Record the Plan
 
-**Incident Commander** giữ bức tranh tổng thể, quyết định ưu tiên, giải quyết xung đột và đặt mốc cập nhật. **Technical lead/on-call** xác nhận phụ thuộc, đánh giá khả năng đảo ngược và thực hiện thao tác. **Communications lead** thông báo chức năng/vùng đang suy giảm và cập nhật mức khôi phục. Khi có nguy cơ ghi sai hoặc mất dữ liệu, huy động người chịu trách nhiệm dữ liệu và nghiệp vụ; nếu liên quan sự cố an ninh, phối hợp nhóm bảo mật theo quy trình riêng.
+The **Incident Commander** holds the big picture, sets priorities, resolves conflicts, and sets update checkpoints. The **Technical lead/on-call** verifies dependencies, evaluates reversibility, and executes the operation. The **Communications lead** announces degraded features/regions and recovery updates. When writes may be corrupted or data lost, involve data and business owners; for security incidents, coordinate with the security team per dedicated process.
 
-Không để nhiều người tự thay đổi routing, replica, flag hoặc queue đồng thời nếu chưa có điều phối. Mỗi hành động cần ghi thời gian, owner, trạng thái ban đầu và kỳ vọng quan sát để có thể xác minh và hoàn tác.
+Do not let multiple people change routing, replicas, flags, or queues simultaneously without coordination. Every action needs a timestamp, owner, initial state, and expected observation so it can be verified and reverted.
 
-### Bước 4 — Thực hiện có giới hạn và quan sát
+### Step 4 — Execute in Bounded Scope and Observe
 
-Nếu có thể, bắt đầu bằng phạm vi nhỏ hoặc biện pháp rủi ro thấp, quan sát trước khi mở rộng. Tuy nhiên, khi dữ liệu đang bị phá hỏng, **ngăn nguồn gây hại ngay ở phạm vi đủ lớn** có thể cần thiết; canary nhỏ không thể bảo vệ những người dùng đang bị ghi sai.
+When feasible, start with a narrow scope or low-risk measure and observe before expanding. However, when data is actively being corrupted, **stopping the harm source immediately at a large enough scope** may be required; a small canary cannot protect users currently getting corrupted writes.
 
-Theo dõi cả:
+Monitor all of:
 
-1. **Đường bị chặn:** lượng gọi tới thành phần lỗi, connection chờ, retry, số job lỗi.
-2. **Đường được bảo vệ:** giao dịch chính, độ trễ/tỉ lệ lỗi, tài nguyên dùng chung.
-3. **Nơi nhận tải:** CPU, memory, DB connection, quota, hàng đợi, khả năng đáp ứng.
-4. **Hậu quả tồn dư:** công việc chưa hoàn tất, dữ liệu sai/thiếu/trùng, session và request đang xử lý.
+1. **Blocked path:** calls to failing component, waiting connections, retries, failed jobs.
+2. **Protected path:** primary transactions, latency/error rates, shared resources.
+3. **Load destination:** CPU, memory, DB connections, quotas, queues, responsiveness.
+4. **Residual consequences:** incomplete work, corrupted/missing/duplicate data, in-flight sessions and requests.
 
-Nếu người dùng chính chưa phục hồi hoặc tải chuyển sang nơi khác gây lỗi mới, xem lại giả thuyết và chuyển phương án. **Giảm một metric không đủ nếu blast radius đã tăng.**
+If primary users have not recovered or load shifted elsewhere causes new failures, revisit the hypothesis and switch options. **Lowering one metric is insufficient if the blast radius grew.**
 
-### Bước 5 — Bàn giao và phục hồi theo giai đoạn
+### Step 5 — Hand Off and Recover in Stages
 
-Sau khi đã khoanh vùng, ghi rõ phần dịch vụ **vẫn** bị hạn chế. Khi thành phần lỗi phục hồi hoặc đã có bản sửa, tái kích hoạt theo bước nhỏ, kiểm tra tải và tính đúng đắn giữa các bước; chủ động xử lý backlog. Chỉ gỡ biện pháp cô lập khi nguy cơ tái phát được kiểm soát và các hệ thống hạ nguồn đủ sức chịu tải.
+Once contained, clearly note which parts of the service **remain** restricted. When the failing component recovers or a fix is ready, re-enable in small increments, checking load and correctness between steps; proactively drain backlog. Only remove isolation measures once recurrence risk is controlled and downstream systems have sufficient capacity.
 
-## 8. Tình huống xuyên suốt: recommendation làm nghẽn checkout
+## 8. End-to-End Scenario: Recommendations Bottlenecking Checkout
 
-Giả sử hệ thống bán hàng có Product API, Checkout API và Recommendation API. Một bản phát hành mới làm Recommendation trả lời chậm. Product đợi Recommendation đồng bộ; Product và Checkout lại chia sẻ một pool kết nối đến cơ sở dữ liệu. Khi retry tăng, nhiều request chờ giữ kết nối quá lâu, Checkout bắt đầu trả 5xx.
+Suppose an e-commerce system has Product API, Checkout API, and Recommendation API. A new release slows down Recommendation responses. Product waits on Recommendation synchronously; Product and Checkout share a database connection pool. As retries rise, waiting requests hold connections too long, and Checkout starts returning 5xx.
 
-Số liệu dưới đây **chỉ để học cách suy luận**, không phải ngưỡng vận hành mặc định.
+Numbers below are **for learning reasoning only**, not default operational thresholds.
 
-| Mốc | Dữ kiện quan sát | Quyết định |
+| Time | Observed Data | Decision |
 |---|---|---|
-| 11:02 | Recommendation p95 ~6 giây; Product p95 ~4 giây; Checkout 5xx tăng lên 9% | IC mở sự cố, phân công kiểm tra trace và tài nguyên dùng chung |
-| 11:06 | Trace cho thấy Product chờ Recommendation; pool DB gần giới hạn; retry đến Recommendation tăng | Giả thuyết lỗi lan từ chức năng phụ sang chức năng cốt lõi qua tài nguyên chung |
-| 11:09 | Nhánh OFF của gợi ý đã được kiểm thử; đội kỹ thuật tắt feature flag để backend bỏ qua Recommendation | Cô lập nhanh đường gọi gây chờ; ghi trạng thái cũ và người thực hiện |
-| 11:11 | Lưu lượng gọi Recommendation giảm mạnh, nhưng pool DB còn sát giới hạn vì request cũ chưa kết thúc | Tiếp tục theo dõi in-flight, giới hạn concurrency an toàn và kiểm tra timeout |
-| 11:16 | Checkout 5xx giảm còn 0,4%; p95 gần mức nền; Product trả về không kèm gợi ý | Xác minh luồng cốt lõi đã phục hồi **có suy giảm tính năng phụ** |
-| Sau ổn định | Đối soát đơn đang treo, số retry và trạng thái giao dịch; không có ghi trùng theo kết quả kiểm tra | Giảm nguy cơ còn sót, tiếp tục theo dõi qua ca trực |
-| Sau điều tra | Nhóm sửa timeout, retry budget, pool isolation và bổ sung test tải; bật lại bằng canary | Xử lý cơ chế lan truyền và cải thiện runbook |
+| 11:02 | Recommendation p95 ~6s; Product p95 ~4s; Checkout 5xx rises to 9% | IC opens incident, assigns trace and shared-resource checks |
+| 11:06 | Traces show Product waiting on Recommendation; DB pool near limit; retries to Recommendation rising | Hypothesis: failure propagates from secondary to core feature via shared resource |
+| 11:09 | Recommendation OFF branch is tested; engineers disable feature flag so backend skips Recommendation | Quickly isolates blocking call path; records prior state and operator |
+| 11:11 | Call traffic to Recommendation drops sharply, but DB pool stays near limit due to older in-flight requests | Continues monitoring in-flight, applies safe concurrency limits, checks timeouts |
+| 11:16 | Checkout 5xx drops to 0.4%; p95 near baseline; Product returns without recommendations | Confirms core flow recovered **with secondary feature degraded** |
+| Post-stabilization | Reconciles stuck orders, retry counts, and transaction states; zero duplicate writes found | Reduces remaining risk, continues monitoring across shift |
+| Post-investigation | Team fixes timeouts, retry budgets, pool isolation, and adds load tests; re-enables via canary | Addresses propagation mechanism and improves runbook |
 
-### Vì sao không chỉ tăng số instance?
+### Why Not Just Scale Up Instances?
 
-Tăng Product/Checkout replica có thể khiến hệ thống mở **nhiều kết nối DB hơn**, trong khi lỗi lan truyền chưa được chặn. Nếu cùng dùng quota hoặc database đã cạn, thêm instance thậm chí làm nặng thêm tình hình. Cô lập **lời gọi không thiết yếu** và **ngân sách tài nguyên** xử lý trực tiếp cơ chế lan truyền hơn; vẫn cần đo trước/sau và tính đến tài nguyên hạ nguồn.
+Adding Product/Checkout replicas can open **even more DB connections** while the propagation bug remains unblocked. If shared quotas or the database are already exhausted, adding instances can even worsen the situation. Isolating **non-essential calls** and **resource budgets** addresses the propagation mechanism more directly; still measure before/after and account for downstream resources.
 
-### Vì sao không chỉ khởi động lại Recommendation?
+### Why Not Just Restart Recommendation?
 
-Restart có thể xóa một trạng thái treo nhưng không sửa timeout hoặc retry storm, và có thể làm mất dấu vết điều tra. Nếu yêu cầu mới lại đổ tới, hệ thống nhanh chóng quay về trạng thái quá tải. Trong một số trường hợp restart là biện pháp tạm thời hợp lý, nhưng không nên coi là đã cô lập nếu đường truyền lỗi vẫn mở.
+Restarting may clear a hung state, but it does not fix timeouts or retry storms and can wipe investigation evidence. As new requests arrive, the system quickly returns to overload. In some cases restarting is a reasonable temporary step, but do not consider the failure isolated if the propagation path stays open.
 
-### Kết quả còn lại cần công bố
+### Remaining Outcomes to Announce
 
-Đội có thể báo “checkout đã hồi phục, tính năng gợi ý tạm thời bị vô hiệu hóa; tiếp tục kiểm tra giao dịch tồn và theo dõi độ ổn định”. Chưa nên nói “toàn bộ dịch vụ đã khắc phục triệt để” vì Recommendation vẫn hỏng và giới hạn tài nguyên còn là biện pháp tạm thời.
+The team can report "checkout has recovered; product recommendations remain temporarily disabled; continuing to verify pending transactions and monitor stability." Do not say "entire service is completely fixed" while Recommendation is still broken and resource limits remain temporary.
 
-## 9. Tình huống đặc biệt: cô lập thành phần có dữ liệu trạng thái
+## 9. Special Cases: Isolating Stateful Components
 
-Không thể bê nguyên cách cô lập dịch vụ stateless sang cơ sở dữ liệu hoặc hệ thống giao dịch.
+You cannot copy-paste stateless service isolation patterns onto databases or transactional systems.
 
-### Database shard lỗi
+### Failing Database Shard
 
-Nếu một shard chứa giao dịch của một nhóm tenant bị lỗi, từ chối **có chủ đích** yêu cầu ghi vào shard đó có thể ngăn ghi sai. Tuy nhiên, chuyển tenant sang shard khác cần bảo đảm dữ liệu đã được sao chép đầy đủ, ánh xạ khóa định tuyến chính xác, tính nhất quán và **chỉ có một nguồn ghi được quyền hoạt động**. Không được chuyển dữ liệu/đổi ownership tùy tiện trong sự cố vì có nguy cơ split-brain hoặc mất ghi hợp lệ.
+If a shard holding transactions for a tenant cohort fails, **intentionally** rejecting writes to that shard can prevent corrupted writes. However, moving tenants to another shard requires ensuring full data replication, accurate routing-key mapping, consistency, and **only one active write authority**. Never migrate data or flip ownership ad hoc during an incident due to split-brain or lost-write risks.
 
-### Nhà cung cấp thanh toán bất ổn
+### Unstable Payment Provider
 
-Có thể tạm giới hạn các thao tác gọi nhà cung cấp đang lỗi, hoặc chuyển sang nhà cung cấp dự phòng **đã kiểm thử với trạng thái giao dịch**. Nhưng một timeout không chứng minh thanh toán thất bại: yêu cầu có thể đã được xử lý. Cần idempotency key, truy vấn trạng thái và đối soát trước khi thử lại hoặc failover; nếu không, cô lập một phụ thuộc có thể tạo **giao dịch trùng**.
+You can temporarily limit calls to a failing provider, or switch to a backup provider **tested with transaction state**. However, a timeout does not prove payment failed: the request may have succeeded. You need idempotency keys, status lookups, and reconciliation before retrying or failing over; otherwise, isolating one dependency can create **duplicate transactions**.
 
-### Một tenant phát lưu lượng bất thường
+### One Tenant Generating Abnormal Traffic
 
-Áp dụng quota hoặc rate limit theo tenant có thể bảo vệ các tenant khác nếu chung pool. Tuy nhiên, cần đánh giá quota có thật sự cô lập downstream hay chỉ chuyển lỗi sang một tài nguyên chia sẻ khác. Tránh khóa nhầm toàn bộ khách hàng do chỉ số tổng hợp sai; cần có tiêu chí dừng và kênh truyền thông phù hợp.
+Applying per-tenant quotas or rate limits can protect other tenants sharing a pool. However, verify whether the quota truly isolates downstream or merely shifts errors to another shared resource. Avoid accidentally locking out all customers due to misconfigured aggregate keys; define stop criteria and appropriate communication channels.
 
-## 10. Mẫu runbook cô lập thành phần lỗi
+## 10. Sample Runbook for Isolating a Failing Component
 
-Đây là **bản ghi minh họa** cho người trực, không phải cấu hình tự thực thi. Thông số giới hạn thực tế cần dựa trên tải, năng lực và yêu cầu nghiệp vụ của hệ thống.
+This is an **illustrative record** for on-call use, not an automatically executable configuration. Real limit values must be based on actual load, capacity, and business requirements.
 
 ```yaml
 incident_id: "INC-EXAMPLE-204"
@@ -345,118 +345,118 @@ service: "product-and-checkout"
 action: "isolate_optional_dependency"
 suspected_component: "recommendation-api"
 observed_impact:
-  - "Product p95 tăng và Checkout 5xx tăng"
-  - "Pool DB dùng chung gần cạn, retry tăng"
+  - "Product p95 rising and Checkout 5xx rising"
+  - "Shared DB pool near exhaustion, retries rising"
 failure_boundary:
   entrypoint: "Product API -> Recommendation API"
-  shared_resources: "DB connection pool và request concurrency"
+  shared_resources: "DB connection pool and request concurrency"
 decision:
   owner: "Incident Commander"
   technical_owner: "On-call Product/Checkout"
   communications_owner: "Communications lead"
-  rationale: "Bỏ lời gọi tùy chọn để bảo vệ checkout"
-  scope: "Production - toàn bộ request Product"
+  rationale: "Skip optional call to protect checkout"
+  scope: "Production - all Product requests"
   old_state: "Feature flag recommendation enabled"
   new_state: "Feature flag recommendation disabled"
 prerequisites:
-  - "Nhánh OFF đã được kiểm thử với ứng dụng hiện tại"
-  - "Checkout không phụ thuộc dữ liệu gợi ý"
-  - "Có thể quan sát lời gọi còn sót và trạng thái giao dịch"
+  - "OFF branch tested with current application"
+  - "Checkout does not depend on recommendation data"
+  - "Can observe remaining calls and transaction states"
 expected_results:
-  - "Request vào Recommendation giảm theo phạm vi flag"
-  - "Pool DB và in-flight requests hạ xuống"
-  - "Checkout 5xx/latency về mức chấp nhận"
+  - "Requests to Recommendation drop per flag scope"
+  - "DB pool and in-flight requests decrease"
+  - "Checkout 5xx/latency return to acceptable levels"
 stop_conditions:
-  - "Checkout tiếp tục xấu đi hoặc dữ liệu sai"
-  - "Tải chuyển sang database/region khác làm vượt giới hạn"
-failure_response: "Dừng thay đổi bổ sung; đánh giá hoàn tác hoặc cô lập sâu hơn"
+  - "Checkout worsens further or data errors appear"
+  - "Load shifts to another database/region and breaches limits"
+failure_response: "Stop additional changes; assess backout or deeper isolation"
 validation:
-  - "So sánh metric theo endpoint, vùng, tenant"
-  - "Kiểm tra end-to-end đặt hàng và thanh toán"
-  - "Đối soát giao dịch chờ, trùng, thiếu"
-  - "Quan sát độ ổn định và tải downstream"
+  - "Compare metrics by endpoint, region, tenant"
+  - "Test end-to-end ordering and payment"
+  - "Reconcile pending, duplicate, and missing transactions"
+  - "Observe stability and downstream load"
 remaining_risk:
-  - "Tính năng gợi ý vẫn không khả dụng"
-  - "Request cũ và backlog có thể chưa xử lý hết"
-review: "Theo mốc IC đặt và tại bàn giao ca trực"
+  - "Recommendation feature remains unavailable"
+  - "Old requests and backlog may still be draining"
+review: "At IC-set checkpoints and shift handoff"
 long_term_follow_up:
-  - "Timeout/circuit breaker và giới hạn retry"
-  - "Tách pool và kiểm thử suy giảm phụ thuộc"
-  - "Bổ sung diễn tập và cập nhật runbook"
+  - "Timeouts/circuit breaker and retry limits"
+  - "Separate pools and test dependency degradation"
+  - "Add drills and update runbook"
 ```
 
-Trong hệ thống thật, runbook cần chỉ đến dashboard, giao diện điều khiển flag/routing, quy trình rollback, quyền truy cập và người phê duyệt phù hợp. Không ghi thông tin xác thực hoặc token trực tiếp vào runbook.
+In a real system, the runbook should link to dashboards, flag/routing control UIs, rollback procedures, access permissions, and appropriate approvers. Never write credentials or tokens directly into runbooks.
 
-## 11. Xác minh cô lập có thực sự giới hạn blast radius không?
+## 11. Verifying Whether Isolation Actually Limits Blast Radius
 
-Kiểm chứng theo **trước → trong → sau** với cùng cách phân nhóm; không chỉ nhìn một đồ thị tổng. Cần trả lời bốn nhóm câu hỏi:
+Verify along **before → during → after** with the same grouping; do not look at a single aggregate chart. Answer four groups of questions:
 
-| Nhóm | Bằng chứng cần có | Dấu hiệu cảnh báo |
+| Group | Required Evidence | Warning Signs |
 |---|---|---|
-| **Đường lỗi đã bị cắt?** | Request sang thành phần lỗi giảm; số request chờ/timeout giảm | Cấu hình đã đổi nhưng client cũ hoặc job nền vẫn gọi |
-| **Phần khỏe còn khỏe?** | Lưu lượng giao dịch chính thành công, pool/CPU/queue bình thường | Failover hoặc load shedding làm vùng khác quá tải |
-| **Người dùng được bảo vệ?** | Giảm số người dùng/tác vụ lỗi, chức năng cốt lõi hoạt động | Metric 5xx giảm nhưng giao dịch vẫn chờ hoặc bị từ chối |
-| **Dữ liệu và công việc tồn an toàn?** | Đối soát đúng, queue có khả năng tiêu, không nhân đôi hoặc mất giao dịch | DLQ/queue tăng, bản ghi thiếu/trùng, retry chưa được xử lý |
+| **Is the failing path cut?** | Requests to failing component drop; waiting/timeout requests drop | Config changed, yet old clients or background jobs still call it |
+| **Are healthy parts still healthy?** | Core transaction traffic succeeds; pools/CPU/queues normal | Failover or load shedding overloads another region |
+| **Are users protected?** | Failing users/tasks drop; core functions work | 5xx drops, yet transactions stay pending or rejected |
+| **Are data and backlog safe?** | Reconciliation passes, queue can drain, no duplicates/losses | DLQ/queue grows, missing/duplicate records, unhandled retries |
 
-Một cách ghi nhận tác động dễ hiểu là so sánh **số lượng nhóm người dùng còn bị lỗi sau cô lập** với trước đó; tuy nhiên, phải giữ nguyên mẫu đo, khoảng thời gian và chức năng được so sánh. Nếu chỉ loại yêu cầu lỗi khỏi thống kê, tỷ lệ thành công có thể đẹp hơn dù người dùng vẫn không dùng được dịch vụ.
+An intuitive way to capture impact is comparing the **count of user cohorts still hitting errors after isolation** against before; however, keep the measurement denominator, window, and compared functionality consistent. If you simply exclude failed requests from statistics, the success rate can look better even though users still cannot use the service.
 
-### Điều kiện dừng và điều kiện quay lại
+### Stop Conditions and Re-entry Conditions
 
-**Dừng thay đổi / đánh giá lại** khi mở rộng lỗi sang vùng mới, tải downstream vượt ngưỡng đã xác định, xuất hiện sai lệch dữ liệu, hoặc phương án không mang lại cải thiện quan sát được. Không tự động bật lại cấu hình cũ khi **chính cấu hình đó** có thể tiếp tục gây hại; chọn đường quay lui an toàn dựa trên tình trạng hiện tại.
+**Stop changes / re-evaluate** when failures spread to a new region, downstream load breaches defined limits, data discrepancies appear, or the option yields no observable improvement. Do not automatically re-enable the old configuration when **that configuration itself** can continue causing harm; pick a safe backout path based on current state.
 
-**Chỉ tái mở đường đã cô lập** khi nguồn lỗi đã phục hồi hoặc có giải pháp bảo vệ đủ tin cậy, hạ nguồn còn capacity, dữ liệu và trạng thái đang xử lý được kiểm tra. Tăng dần traffic/concurrency/consumer, theo dõi các cửa sổ tải đại diện, giữ quyền dừng nhanh. Với lỗi xuất hiện khi đầy queue hoặc sau hàng giờ tích lũy, một vài phút xanh chưa đủ bằng chứng.
+**Only reopen the isolated path** when the error source has recovered or reliable protections exist, downstream has capacity, and data and in-flight states have been checked. Ramp traffic/concurrency/consumers gradually, monitor representative load windows, and retain a fast kill switch. For bugs that appear when queues fill or after hours of accumulation, a few green minutes are not enough proof.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-| Nhận định sai | Vì sao nguy hiểm | Cách làm phù hợp |
+| Misconception | Why It Is Dangerous | Appropriate Approach |
 |---|---|---|
-| “Một microservice lỗi sẽ không làm hỏng dịch vụ khác.” | Có thể chung DB, retry, network và quota. | Vẽ dependency/failure-domain thực, đo tài nguyên dùng chung. |
-| “Loại pod lỗi là đủ.” | Nút còn lại quá tải; request đang xử lý bị cắt giữa chừng. | Kiểm tra năng lực, session, drain và tải hạ nguồn. |
-| “Cứ failover sang vùng khỏe.” | Vùng đích có thể thiếu capacity hoặc dữ liệu chưa đồng bộ. | Kiểm tra replication, RPO/RTO, khả năng failback và quyền ghi. |
-| “Tắt nhánh UI là đã cô lập.” | API và worker vẫn phát sinh lời gọi, ghi hoặc retry. | Đặt điểm chặn đúng đường server/giao dịch và xác minh hiệu lực. |
-| “Queue rỗng nghĩa là xử lý xong.” | Có thể dữ liệu đã bị xóa, chuyển DLQ hoặc hết TTL. | Đối soát số lượng, trạng thái nghiệp vụ và khả năng replay. |
-| “Timeout là hủy được giao dịch.” | Server có thể đã ghi thành công dù client hết giờ. | Truy vấn trạng thái, dùng idempotency và xử lý kết quả không xác định. |
-| “Đã khoanh vùng thì không cần thông báo.” | Nhóm bị cô lập vẫn chịu lỗi/suy giảm. | Truyền thông phạm vi, mức độ khôi phục và mốc cập nhật. |
-| “Biện pháp cô lập cứ giữ mãi.” | Gây nợ vận hành, giảm năng lực, che nguyên nhân gốc. | Giao owner, tiêu chí gỡ, sửa lỗi và diễn tập. |
+| "One failing microservice won't break others." | They may share DBs, retries, networks, and quotas. | Map real dependencies/failure domains; measure shared resources. |
+| "Removing failing pods is enough." | Remaining nodes overload; in-flight requests get cut mid-way. | Check capacity, sessions, draining, and downstream load. |
+| "Just fail over to the healthy region." | Target region may lack capacity or synced data. | Check replication, RPO/RTO, failback capability, and write authority. |
+| "Turning off a UI branch isolates it." | APIs and workers still issue calls, writes, or retries. | Place blocks on server/transaction paths and verify effect. |
+| "Empty queue means processing finished." | Data may have been deleted, moved to DLQ, or expired TTL. | Reconcile counts, business state, and replay capability. |
+| "Timeout cancels the transaction." | Server may have committed despite client timing out. | Query status, use idempotency, and handle unknown outcomes. |
+| "Once contained, no need to communicate." | Isolated cohorts still experience errors/degradation. | Communicate recovered vs. degraded scope and update checkpoints. |
+| "Just leave isolation measures forever." | Creates operational debt, reduces capacity, masks root cause. | Assign owner, removal criteria, fix bug, and rehearse. |
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-**Tình huống A — Lựa chọn ranh giới cô lập.** Dịch vụ upload có một worker đọc file định dạng cũ, lỗi lặp lại rồi retry liên tục. Các worker khác cùng tiêu thụ queue và dịch vụ báo cáo bị chậm do CPU tăng. Bạn sẽ restart toàn bộ cụm worker, xóa queue hay cô lập loại job lỗi?
+**Scenario A — Choosing the isolation boundary.** An upload service has a worker reading an older file format that fails repeatedly and retries endlessly. Other workers consume the same queue, and the reporting service slows down from rising CPU. Will you restart the entire worker cluster, purge the queue, or isolate the failing job type?
 
-*Gợi ý:* Nên ưu tiên nhận diện nhóm message/job gây lỗi, giới hạn retry và đưa vào quarantine/DLQ có khả năng replay theo cơ chế đã kiểm chứng; bảo toàn message hợp lệ. Kiểm tra mức chia sẻ CPU và giới hạn concurrency. Không xóa queue để làm giảm backlog giả tạo.
+*Hint:* Prioritize identifying the failing message/job group, bounding retries, and routing them to a quarantine/DLQ with verified replay capability while preserving valid messages. Check CPU sharing and limit concurrency. Never purge the queue to create a fake backlog drop.
 
-**Tình huống B — Chuyển tải có an toàn?** Region A chịu 60% lưu lượng, region B 40% và gần 75% mức sử dụng tài nguyên theo phép đo hiện tại. Region A bị lỗi cục bộ. Một thành viên đề nghị chuyển ngay toàn bộ tải sang B.
+**Scenario B — Is shifting load safe?** Region A carries 60% of traffic, region B carries 40% and is currently measured at ~75% resource utilization. Region A hits a localized failure. A team member proposes shifting all traffic to B immediately.
 
-*Gợi ý:* B có thể không chịu được 100% lưu lượng; cần đánh giá capacity, phụ thuộc chung và dữ liệu trước failover. Có thể kết hợp load shedding cho chức năng ít quan trọng hoặc khôi phục/giảm tải A theo runbook. Không suy năng lực dự phòng chỉ từ tên “region B khỏe”.
+*Hint:* B may not handle 100% of traffic; evaluate capacity, shared dependencies, and data before failing over. Consider combining load shedding for low-priority features or recovering/offloading A per runbook. Never infer spare capacity merely from the label "region B is healthy."
 
-**Tình huống C — Metrics xanh nhưng người dùng vẫn lỗi.** Đội trực bật circuit breaker ở Payment Gateway; 5xx trên service checkout giảm vì hệ thống trả trạng thái “đang xử lý”, nhưng khách hàng không biết đơn đã được thanh toán hay chưa.
+**Scenario C — Green metrics while users still fail.** On-call turns on a circuit breaker at the Payment Gateway; 5xx on the checkout service drops because the system returns "processing," yet customers do not know whether their order was paid.
 
-*Gợi ý:* Cô lập đường lỗi mới chỉ làm giảm lỗi kỹ thuật. Cần xử lý trạng thái giao dịch không chắc chắn, idempotency, đối soát và thông báo rõ ràng; không báo “đã khôi phục thanh toán” nếu luồng nghiệp vụ chưa hoàn tất.
+*Hint:* Isolating the error path only reduced technical errors. Handle uncertain transaction states, idempotency, reconciliation, and clear messaging; do not report "payments recovered" if the business flow is incomplete.
 
-**Tình huống D — Một tenant làm nghẽn pool.** Tenant X chạy nhiều job báo cáo, ăn gần hết kết nối database chung; các tenant còn lại bắt đầu timeout. Bạn có thể đưa giới hạn số job đồng thời cho tenant X.
+**Scenario D — One tenant congesting the pool.** Tenant X runs heavy reporting jobs consuming nearly all shared database connections; remaining tenants start timing out. You can place a concurrent-job limit on tenant X.
 
-*Gợi ý:* Rate/concurrency limit theo tenant có thể khoanh lỗi, nhưng cần đo hiệu quả trên DB và đánh giá quota thật sự. Kiểm tra backlog và thời hạn dữ liệu tenant X. Nếu một nhóm tenant khác cũng dùng chung pool không có giới hạn, cần cải tiến bulkhead và phân bổ tài nguyên lâu dài.
+*Hint:* Per-tenant rate/concurrency limits can contain the failure, but measure DB effectiveness and evaluate true quotas. Check tenant X's backlog and data deadlines. If other tenant cohorts also share an unbounded pool, improve bulkheads and long-term resource allocation.
 
-## 14. Checklist ngắn cho ca trực
+## 14. Brief On-Call Shift Checklist
 
-Trước khi cô lập:
+Before isolating:
 
-- [ ] Xác định ảnh hưởng người dùng, tính đúng đắn dữ liệu và xu hướng lan rộng.
-- [ ] Chỉ ra thành phần nghi lỗi, đường truyền tác động và tài nguyên dùng chung.
-- [ ] Chọn điểm chặn có phạm vi rõ, đánh giá tải sẽ đi đâu và người dùng nào bị suy giảm.
-- [ ] Xác minh thao tác có đường quay lui, rủi ro state/queue/schema và điều kiện an toàn.
-- [ ] IC chỉ định người quyết định, người thực hiện, ngưỡng dừng và mốc truyền thông.
+- [ ] Determine user impact, data correctness, and spread trend.
+- [ ] Pinpoint suspected failing component, propagation path, and shared resources.
+- [ ] Pick a block point with clear scope; assess where load goes and which users degrade.
+- [ ] Verify the operation has a backout path, state/queue/schema risks, and safety conditions.
+- [ ] IC assigns decision-maker, operator, stop thresholds, and communication checkpoints.
 
-Sau khi cô lập:
+After isolating:
 
-- [ ] Ghi lệnh/quy tắc/flag, giá trị trước–sau, phạm vi, thời gian và owner.
-- [ ] Đo đường lỗi đã ngừng, chức năng chính phục hồi, vùng/tenant khác không bị quá tải.
-- [ ] Kiểm tra backlog, giao dịch chờ, thiếu, trùng và ảnh hưởng của việc giảm chức năng.
-- [ ] Công bố trạng thái *containment* và phần tác động còn tồn; tiếp tục cập nhật.
-- [ ] Mở công việc sửa nguyên nhân, theo dõi workaround và điều kiện khôi phục dần.
+- [ ] Record command/rule/flag, before–after values, scope, timestamp, and owner.
+- [ ] Measure that the error path stopped, core functions recovered, and other regions/tenants did not overload.
+- [ ] Check backlog, pending/missing/duplicate transactions, and impact of reduced functionality.
+- [ ] Announce *containment* status and remaining impact; continue updates.
+- [ ] Open root-cause remediation work, track the workaround, and define staged recovery criteria.
 
-## Ghi nhớ
+## Takeaways
 
-**Cô lập thành phần lỗi** là đặt ranh giới để một lỗi không cuốn theo toàn bộ hệ thống. Ranh giới có thể nằm ở lời gọi dịch vụ, giới hạn concurrency, hàng đợi, tenant, database shard hoặc vùng hạ tầng; nó chỉ hữu ích khi đã hiểu **đường lan truyền thực và tài nguyên dùng chung**. Một lần cô lập thành công cần được xác nhận bằng **giảm tác động người dùng, bảo vệ phần hệ thống khỏe, không gây mất/sai dữ liệu và theo dõi rủi ro còn lại**.
+**Isolating failing components** means setting boundaries so one failure does not drag down the whole system. Boundaries can sit at service calls, concurrency limits, queues, tenants, database shards, or infrastructure regions; they only help once you understand the **actual propagation paths and shared resources**. Successful isolation must be confirmed by **reduced user impact, protected healthy system parts, zero data loss/corruption, and tracking of residual risks**.
 
-Trong Incident Command, hãy khoanh vùng an toàn, giao tiếp minh bạch, khôi phục theo giai đoạn và đưa những lỗ hổng về timeout, retry, bulkhead, ranh giới dữ liệu và runbook vào postmortem không đổ lỗi và diễn tập tiếp theo.
+In Incident Command, contain safely, communicate transparently, recover in stages, and fold gaps in timeouts, retries, bulkheads, data boundaries, and runbooks into blameless postmortems and follow-up drills.

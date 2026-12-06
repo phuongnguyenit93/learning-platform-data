@@ -1,22 +1,22 @@
-# Kiểm thử ràng buộc, giá trị biên và dữ liệu không hợp lệ
+# Testing Constraints, Boundary Values, and Invalid Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt kiểm thử validation ở Java, kiểm thử repository/JDBC và kiểm thử **ràng buộc thực thi trong database**.
-2. Thiết kế ca kiểm thử cho khóa chính, UNIQUE, khóa ngoại, NOT NULL, CHECK, kiểu dữ liệu, giới hạn độ dài, độ chính xác số và quan hệ giữa nhiều cột.
-3. Tìm đúng **điểm biên**: ngay dưới ngưỡng, tại ngưỡng, ngay trên ngưỡng; phân biệt giá trị NULL với chuỗi rỗng, số không và giá trị không tồn tại.
-4. Kiểm tra SQLSTATE, trạng thái transaction và dữ liệu sau rollback thay vì chỉ khẳng định “có exception”.
-5. Sử dụng Java 17, JDBC, JUnit 5 và một PostgreSQL Testcontainers dành riêng cho integration test.
-6. Phát hiện những lỗi khó thấy khi nhiều transaction đồng thời ghi cùng khóa, sử dụng lại request key hoặc truy cập chéo tenant.
-7. Đưa bộ kiểm thử vào migration/CI mà không rò dữ liệu thật hoặc phụ thuộc kết quả tình cờ từ một DBMS khác.
+1. Distinguish Java validation tests, repository/JDBC tests, and **database-enforced constraint tests**.
+2. Design test cases for primary keys, UNIQUE, foreign keys, NOT NULL, CHECK, data types, length limits, numeric precision, and multi-column relationships.
+3. Identify **boundary points** accurately: just below, at, and just above the threshold; distinguish NULL from empty strings, zero, and missing records.
+4. Inspect SQLSTATEs, transaction states, and post-rollback data instead of merely asserting “an exception was thrown”.
+5. Use Java 17, JDBC, JUnit 5, and a dedicated PostgreSQL Testcontainers instance for integration tests.
+6. Catch subtle bugs when multiple concurrent transactions write the same key, reuse request keys, or access across tenants.
+7. Integrate the test suite into migrations/CI without leaking real data or relying on coincidental behavior from a different DBMS.
 
-Bài nằm trong chương **Kiểm thử lưu trữ** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module đề cập toàn bộ vòng đời persistence của Java: mô hình dữ liệu, schema, truy vấn, chỉ mục, transaction, isolation, kiểm soát đồng thời, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Ở đây mục tiêu là chứng minh **dữ liệu hợp lệ được chấp nhận, dữ liệu không hợp lệ bị từ chối và trạng thái bền vững không bị phá vỡ khi một thao tác thất bại**.
+This lesson is in the **Persistence Testing** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module covers the full Java persistence lifecycle: data modeling, schemas, queries, indexes, transactions, isolation, concurrency control, connection errors, schema evolution, security, backups, and performance. Here the goal is proving **valid data is accepted, invalid data is rejected, and durable state is preserved when an operation fails**.
 
-## 1. Kiểm thử persistence khác gì kiểm thử một hàm Java?
+## 1. How Persistence Testing Differs from Testing a Java Function
 
-Giả sử service tạo đơn hàng có điều kiện:
+Suppose the order creation service has the check:
 
 ~~~java
 if (quantity <= 0) {
@@ -24,37 +24,37 @@ if (quantity <= 0) {
 }
 ~~~
 
-Một unit test có thể chứng minh Java không gọi repository nếu `quantity = 0`. Nhưng điều đó **không chứng minh** database chặn được một script SQL, batch job, phiên bản ứng dụng cũ hoặc một đường ghi khác bỏ qua validation này.
+A unit test can prove Java does not call the repository if `quantity = 0`. Yet that **does not prove** the database blocks an SQL script, batch job, legacy app version, or another write path bypassing this validation.
 
-Ngược lại, một database có `CHECK (quantity > 0)` có thể bảo vệ hàng dữ liệu, nhưng không tự đưa ra phản hồi API thân thiện hoặc kiểm tra quyền người dùng trước khi truy vấn.
+Conversely, a database with `CHECK (quantity > 0)` protects the row, yet cannot produce a friendly API response or verify user permissions prior to querying.
 
-| Tầng kiểm thử | Điều cần bảo đảm | Điều không tự chứng minh |
+| Test Layer | What Needs Assurance | What It Does Not Automatically Prove |
 | --- | --- | --- |
-| Unit test domain/service | Quy tắc nghiệp vụ và ánh xạ kết quả lỗi ở Java | PostgreSQL constraint có tồn tại/thực thi đúng |
-| Test repository với mock | Service gọi repository đúng nhánh | JDBC SQL, constraint, transaction, isolation thực |
-| Integration test với DB thật | SQL thực, kiểu dữ liệu, SQLSTATE, FK/UNIQUE/CHECK và rollback | Toàn bộ đường HTTP, xác thực, queue hoặc cache |
-| API/component test | Validation, authorization, response 4xx/5xx, transaction orchestration | Khả năng khôi phục sau mất điện hoặc lỗi toàn vùng |
-| Concurrency/fault test | Race, deadlock, kết quả commit không rõ, retry/idempotency | Mọi lịch thực thi và mọi sự cố ngoài mô hình test |
+| Domain/service unit test | Business rules and error mapping in Java | That PostgreSQL constraints exist or work properly |
+| Repository test with mocks | Service calls repository on right branches | Real JDBC SQL, constraints, transactions, isolation |
+| Integration test with real DB | Real SQL, data types, SQLSTATE, FK/UNIQUE/CHECK, and rollback | Full HTTP path, authentication, queues, or caches |
+| API/component test | Validation, authorization, 4xx/5xx responses, transaction orchestration | Recovery from power loss or regional outage |
+| Concurrency/fault test | Races, deadlocks, unknown commit outcomes, retry/idempotency | All possible execution schedules and external incidents |
 
-**Nguyên tắc:** kiểm tra cùng một bất biến ở các lớp cần thiết, nhưng không xem một lớp là vật thay thế cho lớp còn lại. Ví dụ “không cho đặt quantity âm” nên có validation ở API **và** ràng buộc ở DB nếu đó là bất biến lưu trữ bắt buộc.
+**Principle:** test the same invariant across all necessary layers, without treating one layer as a replacement for another. For example, “forbid negative quantity” should have API validation **and** a DB constraint if it is a mandatory storage invariant.
 
-### 1.1. Điều cần xác nhận trong một test âm tính
+### 1.1. What to verify in a negative test
 
-Một test tốt cho input không hợp lệ không chỉ cần “có lỗi”:
+A good invalid-input test needs more than “an error happened”:
 
-1. Lỗi phát sinh **ở tầng mong đợi**: validation, DB constraint hay authorization.
-2. Có **loại lỗi ổn định** để định danh, ví dụ SQLSTATE và constraint name khi thích hợp.
-3. **Không có hàng sai** được commit.
-4. Các thay đổi trước đó trong cùng transaction **không bị commit một phần** khi nghiệp vụ yêu cầu nguyên tử.
-5. Connection/transaction được rollback, đóng hoặc trả pool đúng cách.
-6. API không làm lộ SQL, dữ liệu tenant khác, stack trace, secret hay thông tin nhạy cảm.
-7. Retry không biến một lỗi dữ liệu xác định thành vòng lặp hoặc tạo side effect trùng.
+1. The error originates **at the expected layer**: validation, DB constraint, or authorization.
+2. There is a **stable error type** to identify it, such as SQLSTATE and constraint name when appropriate.
+3. **No invalid row** is committed.
+4. Prior changes in the same transaction **are not partially committed** when atomicity is required.
+5. The connection/transaction is properly rolled back, closed, or returned to the pool.
+6. The API does not leak SQL, other tenants' data, stack traces, secrets, or sensitive details.
+7. Retries do not turn a deterministic data error into a loop or duplicate side effects.
 
-Kiểm thử phải nói rõ dữ liệu đầu vào, hành động, kết quả mong đợi và bằng chứng trạng thái DB cuối cùng.
+Tests must clearly specify input data, action, expected outcome, and final DB state evidence.
 
-## 2. Lược đồ ví dụ: đơn hàng nhiều tenant
+## 2. Example Schema: Multi-Tenant Orders
 
-Dùng PostgreSQL để kiểm chứng nhất quán một mô hình cụ thể. Ví dụ bên dưới chỉ dành cho **database test độc lập**:
+Use PostgreSQL to consistently verify a concrete model. The example below is strictly for an **isolated test database**:
 
 ~~~sql
 CREATE TABLE tenants (
@@ -98,19 +98,19 @@ CREATE TABLE order_items (
 );
 ~~~
 
-Lược đồ này cố ý chứa nhiều kiểu ràng buộc:
+This schema intentionally includes multiple constraint types:
 
-- `PRIMARY KEY (tenant_id, order_id)` nhận diện đơn trong phạm vi tenant.
-- `UNIQUE (tenant_id, request_key)` chống tạo trùng yêu cầu **trong cùng tenant**.
-- `FOREIGN KEY (tenant_id, customer_id)` yêu cầu khách hàng và đơn cùng tenant.
-- `quantity BETWEEN 1 AND 1000` cho phép hai đầu biên, loại ngoài biên.
-- `NUMERIC(12,2)` giới hạn độ chính xác và scale của giá.
-- `status IN ('NEW','PAID')` giới hạn tập trạng thái.
-- `paid_requires_time` áp dụng quy tắc liên cột: đơn PAID phải có `paid_at`.
-- `delivery_note` được phép NULL nên test không được đồng nhất NULL với chuỗi rỗng.
-- `created_at` có DEFAULT tại DB khi omitted; gửi NULL một cách tường minh vẫn không phải “dùng DEFAULT”.
+- `PRIMARY KEY (tenant_id, order_id)` identifies orders within a tenant scope.
+- `UNIQUE (tenant_id, request_key)` prevents duplicate request creation **within the same tenant**.
+- `FOREIGN KEY (tenant_id, customer_id)` requires the customer and order to belong to the same tenant.
+- `quantity BETWEEN 1 AND 1000` allows both endpoints and rejects outside values.
+- `NUMERIC(12,2)` bounds price precision and scale.
+- `status IN ('NEW','PAID')` restricts the allowed statuses.
+- `paid_requires_time` enforces a cross-column rule: PAID orders must have `paid_at`.
+- `delivery_note` is nullable, so tests must not equate NULL with empty string.
+- `created_at` has a DB DEFAULT when omitted; explicitly passing NULL is still not “using DEFAULT”.
 
-Dữ liệu fixture:
+Fixture data:
 
 ~~~sql
 INSERT INTO tenants (tenant_id, name)
@@ -122,48 +122,48 @@ VALUES
     (77, 10, 'b@example.invalid');
 ~~~
 
-Hai tenant có **cùng `customer_id = 10`** có chủ đích. Test phải chứng minh khóa ghép ngăn gán nhầm khách giữa các tenant; dùng một bộ dữ liệu luôn có ID toàn cục khác nhau có thể bỏ lỡ lỗi join/FK thiếu tenant.
+Both tenants intentionally share **`customer_id = 10`**. Tests must prove composite keys prevent linking the wrong tenant's customer; using a dataset with globally unique IDs can miss missing-tenant bugs in joins/FKs.
 
-## 3. Bảng quyết định kiểm thử theo ràng buộc
+## 3. Constraint-Driven Test Decision Table
 
-| Bất biến | Hợp lệ điển hình | Không hợp lệ hoặc giá trị biên | Kỳ vọng |
+| Invariant | Typical Valid | Invalid or Boundary Value | Expectation |
 | --- | --- | --- | --- |
-| PK đơn hàng | `(42, 1)` khác `(77, 1)` | Hai hàng trùng `(42, 1)` | SQLSTATE `23505` |
-| Unique request | Tenant A/B cùng `req-1` | Tenant A gửi `req-1` lần hai | `23505` hoặc xử lý idempotent ở service |
-| Customer FK | Order tenant 42, customer 10 của tenant 42 | Order tenant 42, customer 99 không có | `23503` |
-| Item FK ghép | Item (42, order của 42) | Item tenant 77 trỏ order chỉ có ở 42 | `23503` |
-| Quantity | 1 và 1000 | 0, −1, 1001 | `23514` |
-| Giá | 0.00 và số dương hợp lệ | −0.01 | `23514` |
-| Phạm vi NUMERIC(12,2) | 9999999999.99 | 10000000000.00 | `22003` |
-| Trường NOT NULL | `request_key='r1'` | `request_key=NULL` | `23502` |
-| Độ dài VARCHAR(64) | 64 ký tự | 65 ký tự khác khoảng trắng | `22001` |
+| Order PK | `(42, 1)` differs from `(77, 1)` | Two rows with duplicate `(42, 1)` | SQLSTATE `23505` |
+| Unique request | Tenant A/B both use `req-1` | Tenant A sends `req-1` twice | `23505` or idempotent service handling |
+| Customer FK | Tenant 42 order, tenant 42 customer 10 | Tenant 42 order, missing customer 99 | `23503` |
+| Composite item FK | Item (42, order in 42) | Tenant 77 item referencing order existing only in 42 | `23503` |
+| Quantity | 1 and 1000 | 0, −1, 1001 | `23514` |
+| Price | 0.00 and valid positive | −0.01 | `23514` |
+| NUMERIC(12,2) range | 9999999999.99 | 10000000000.00 | `22003` |
+| NOT NULL field | `request_key='r1'` | `request_key=NULL` | `23502` |
+| VARCHAR(64) length | 64 chars | 65 non-space chars | `22001` |
 | Status | `NEW`, `PAID` | `DELETED` | `23514` |
-| Điều kiện liên cột | `PAID + paid_at` | `PAID + paid_at=NULL` | `23514` |
-| Note nullable | NULL hoặc chuỗi rỗng | Không mặc nhiên coi chúng giống nhau | Cả hai hợp lệ nhưng khác nghĩa |
-| Default timestamp | Không truyền created_at | Truyền created_at=NULL | Default **không** thay NULL tường minh; `23502` |
-| Kiểu dữ liệu | BIGINT hợp lệ | `'abc'::BIGINT` | Thường `22P02` |
+| Multi-column rule | `PAID + paid_at` | `PAID + paid_at=NULL` | `23514` |
+| Nullable note | NULL or empty string | Do not treat them identically by default | Both valid with distinct meanings |
+| Default timestamp | Omit created_at | Pass created_at=NULL | Default does **not** replace explicit NULL; `23502` |
+| Data type | Valid BIGINT | `'abc'::BIGINT` | Typically `22P02` |
 
-Các mã SQLSTATE trên là hướng dẫn cho **PostgreSQL với lược đồ đã nêu**. Mã ở API hoặc exception subclass JDBC có thể khác theo driver, ORM và nơi lỗi được phát hiện.
+These SQLSTATE codes serve as a guide for **PostgreSQL with the stated schema**. API codes or JDBC exception subclasses can vary by driver, ORM, and where the error is detected.
 
-### 3.1. Tránh test chỉ có một giá trị “sai hiển nhiên”
+### 3.1. Avoid testing only an “obviously wrong” value
 
-Ví dụ quantity:
+For quantity:
 
 ~~~text
-Phân vùng không hợp lệ dưới:  ... -1, 0
-Biên dưới hợp lệ:                     1
-Bên trong hợp lệ:                  2..999
-Biên trên hợp lệ:                   1000
-Phân vùng không hợp lệ trên:        1001, 2000, ...
+Lower invalid partition:  ... -1, 0
+Lower valid boundary:             1
+Valid interior:               2..999
+Upper valid boundary:          1000
+Upper invalid partition:       1001, 2000, ...
 ~~~
 
-Một test chỉ dùng `quantity = -999` chứng minh quá ít: lỗi off-by-one thường xuất hiện ở `0, 1, 1000, 1001`. Tương tự, test độ dài nên dùng `63, 64, 65` ký tự, không chỉ một chuỗi 10.000 ký tự.
+A test using only `quantity = -999` proves too little: off-by-one bugs usually happen at `0, 1, 1000, 1001`. Similarly, length tests should use `63, 64, 65` characters rather than only a 10,000-character string.
 
-## 4. Kiểm thử NULL, CHECK và ba giá trị logic
+## 4. Testing NULL, CHECK, and Three-Valued Logic
 
-Trong SQL, `NULL` không đồng nghĩa với 0, chuỗi rỗng hay false. Kết quả của biểu thức liên quan NULL có thể là **UNKNOWN**.
+In SQL, `NULL` is not synonymous with 0, empty string, or false. Expressions involving NULL can evaluate to **UNKNOWN**.
 
-Ở PostgreSQL, một `CHECK` thất bại khi biểu thức đánh giá thành **FALSE**, còn TRUE hoặc UNKNOWN không bị CHECK từ chối. Vì vậy:
+In PostgreSQL, a `CHECK` fails when the expression evaluates to **FALSE**, while TRUE or UNKNOWN is not rejected by CHECK. Therefore:
 
 ~~~sql
 CREATE TABLE price_example (
@@ -171,7 +171,7 @@ CREATE TABLE price_example (
 );
 ~~~
 
-Lệnh `INSERT INTO price_example(amount) VALUES (NULL)` có thể được chấp nhận dù có CHECK. Nếu nghiệp vụ bắt buộc giá, cần:
+`INSERT INTO price_example(amount) VALUES (NULL)` can be accepted despite the CHECK. If business rules require a price, you need:
 
 ~~~sql
 CREATE TABLE price_example_strict (
@@ -179,21 +179,21 @@ CREATE TABLE price_example_strict (
 );
 ~~~
 
-**Bộ test cần tách hai trường hợp:** giá âm bị CHECK từ chối; NULL bị NOT NULL từ chối. Không nói “CHECK amount >= 0 đã bảo vệ không-null”.
+**Test suites must separate both cases:** negative price rejected by CHECK; NULL rejected by NOT NULL. Never say “CHECK amount >= 0 already protects non-null”.
 
-### 4.1. NULL và chuỗi rỗng
+### 4.1. NULL and empty strings
 
 ~~~sql
 SELECT NULL IS NULL;     -- TRUE
 SELECT '' IS NULL;       -- FALSE
-SELECT NULL = NULL;      -- UNKNOWN, không phải TRUE
+SELECT NULL = NULL;      -- UNKNOWN, not TRUE
 ~~~
 
-Với `delivery_note TEXT`, NULL có thể nghĩa “chưa cung cấp”, còn chuỗi rỗng nghĩa “đã cung cấp nhưng không có nội dung”. Nếu nghiệp vụ coi chúng tương đương, hãy chuẩn hóa ở ranh giới được xác định và kiểm thử việc chuẩn hóa. Đừng tình cờ thay đổi ngữ nghĩa khi migration Java/JPA.
+For `delivery_note TEXT`, NULL might mean “not provided”, while an empty string means “provided with empty content”. If business rules treat them identically, normalize at a defined boundary and test that normalization. Do not accidentally change semantics during Java/JPA migrations.
 
-### 4.2. UNIQUE và NULL
+### 4.2. UNIQUE and NULL
 
-PostgreSQL mặc định cho phép **nhiều giá trị NULL** trong một cột có UNIQUE vì các NULL được xem là khác nhau theo ngữ nghĩa ràng buộc mặc định.
+PostgreSQL by default allows **multiple NULL values** in a UNIQUE column because NULLs are treated as distinct under default constraint semantics.
 
 ~~~sql
 CREATE TABLE optional_codes (
@@ -202,45 +202,45 @@ CREATE TABLE optional_codes (
 );
 
 INSERT INTO optional_codes (id, code)
-VALUES (1, NULL), (2, NULL); -- Thường hợp lệ trên PostgreSQL
+VALUES (1, NULL), (2, NULL); -- Normally valid in PostgreSQL
 ~~~
 
-Từ PostgreSQL 15 có hỗ trợ khai báo unique với `NULLS NOT DISTINCT` khi muốn đối xử NULL như không phân biệt. Đây là lựa chọn schema có chủ đích; đừng áp dụng mặc định từ một DBMS sang DBMS khác.
+Since PostgreSQL 15, unique declarations support `NULLS NOT DISTINCT` when NULLs should be treated as indistinct. That is an intentional schema choice; do not carry defaults blindly from one DBMS to another.
 
-### 4.3. Quy tắc nhiều cột và các tổ hợp
+### 4.3. Multi-column rules and combinations
 
-Với `paid_requires_time`, nên thử ma trận:
+For `paid_requires_time`, test the matrix:
 
-| status | paid_at | Kỳ vọng |
+| status | paid_at | Expectation |
 | --- | --- | --- |
-| NEW | NULL | Hợp lệ |
-| NEW | Giá trị thời điểm hợp lệ | Hợp lệ theo CHECK hiện tại, dù nghiệp vụ có thể muốn cấm |
+| NEW | NULL | Valid |
+| NEW | Valid timestamp | Valid under current CHECK, even if business logic might wish to forbid it |
 | PAID | NULL | `23514` |
-| PAID | Thời điểm hợp lệ | Hợp lệ |
-| NULL | Bất kỳ | `23502` vì status NOT NULL |
-| UNKNOWN | Bất kỳ | `23514` vì status CHECK |
+| PAID | Valid timestamp | Valid |
+| NULL | Any | `23502` due to status NOT NULL |
+| UNKNOWN | Any | `23514` due to status CHECK |
 
-Nếu nghiệp vụ muốn “NEW phải có paid_at NULL”, schema hiện tại **chưa áp quy tắc đó**. Test nên làm lộ khoảng trống và dẫn đến quyết định sửa constraint, không viết assertion theo điều hệ thống *đáng lẽ* làm rồi giả vờ đã có ràng buộc.
+If business logic intends “NEW must have paid_at NULL”, the current schema **does not enforce that rule**. Tests should expose the gap and drive a decision to update the constraint, rather than asserting what the system *ought* to do and pretending a constraint already exists.
 
-## 5. Biên số: INTEGER, BIGINT, NUMERIC và làm tròn
+## 5. Numeric Boundaries: INTEGER, BIGINT, NUMERIC, and Rounding
 
-Một kiểu dữ liệu có hai loại giới hạn: **phạm vi biểu diễn** và **phạm vi nghiệp vụ**.
+A data type has two kinds of limits: **representation range** and **business range**.
 
-- `INTEGER` PostgreSQL lưu số nguyên 32-bit có dấu. Một giá trị ngoài phạm vi có thể gây `22003` trước khi tới CHECK.
-- `BIGINT` lưu số nguyên 64-bit có dấu; Java `long` khớp về phạm vi số nguyên, nhưng vẫn cần kiểm tra parse, overflow khi tính và giá trị âm không hợp lệ.
-- `NUMERIC(12,2)` có tối đa 12 chữ số tổng cộng, trong đó 2 chữ số sau dấu thập phân; giá trị tối đa dương nằm dưới 10^10.
-- `CHECK (quantity BETWEEN 1 AND 1000)` hẹp hơn miền kiểu INTEGER.
+- PostgreSQL `INTEGER` stores signed 32-bit integers. Out-of-range values can trigger `22003` before reaching CHECK.
+- `BIGINT` stores signed 64-bit integers; Java `long` matches the integer range, yet parsing, arithmetic overflow, and invalid negative values still require testing.
+- `NUMERIC(12,2)` holds up to 12 total digits, with 2 digits after the decimal point; the maximum positive value is below $10^{10}$.
+- `CHECK (quantity BETWEEN 1 AND 1000)` is narrower than INTEGER's domain.
 
-### 5.1. Độ chính xác tiền và phép làm tròn
+### 5.1. Money precision and rounding
 
 ~~~sql
-SELECT 0.001::NUMERIC(12, 2); -- Có thể thành 0.00
-SELECT 1.235::NUMERIC(12, 2); -- Làm tròn theo quy tắc NUMERIC
+SELECT 0.001::NUMERIC(12, 2); -- Can become 0.00
+SELECT 1.235::NUMERIC(12, 2); -- Rounded per NUMERIC rules
 ~~~
 
-Với PostgreSQL, ép `NUMERIC` về scale nhỏ hơn có thể làm tròn; **không mặc nhiên ném lỗi vì người gọi gửi quá hai chữ số thập phân**. Do vậy, nếu hợp đồng API muốn **từ chối** giá `1.234` thay vì âm thầm làm tròn, cần validation ở Java hoặc constraint kiểm tra độ chính xác đầu vào trước khi ép vào cột mất thông tin.
+In PostgreSQL, casting `NUMERIC` to a smaller scale can round; **it does not automatically throw an error when callers send more than two decimal places**. Thus, if the API contract wants to **reject** `1.234` instead of silently rounding, Java validation or a precision-checking constraint is needed before casting into a lossy column.
 
-Java nên dùng `BigDecimal` cho giá tiền, kiểm tra scale theo nghiệp vụ:
+Java should use `BigDecimal` for money and verify scale per business rules:
 
 ~~~java
 import java.math.BigDecimal;
@@ -256,129 +256,129 @@ public final class MoneyValidation {
             throw new IllegalArgumentException("Amount is negative");
         }
 
-        // UNNECESSARY từ chối nếu cần thay đổi giá trị để đạt scale 2.
+        // UNNECESSARY rejects if changing the value is required to reach scale 2.
         return input.setScale(2, RoundingMode.UNNECESSARY);
     }
 }
 ~~~
 
-`new BigDecimal("1.230")` được chấp nhận vì có thể biểu diễn chính xác thành 1.23; `new BigDecimal("1.234")` bị từ chối. Không tạo `BigDecimal` từ số thực nhị phân `double` để biểu diễn số tiền nhập văn bản.
+`new BigDecimal("1.230")` is accepted because it can be represented exactly as 1.23; `new BigDecimal("1.234")` is rejected. Do not construct `BigDecimal` from binary floating-point `double` to represent text-entered money.
 
-### 5.2. Biên ngày giờ
+### 5.2. Date and time boundaries
 
-Với `TIMESTAMPTZ`, kiểm thử:
+For `TIMESTAMPTZ`, test:
 
-- Thời điểm có offset khác nhau nhưng cùng instant có được lưu/truy vấn nhất quán không?
-- UTC và múi giờ hiển thị có bị nhầm, nhất là quanh đổi giờ mùa hè ở hệ thống có DST?
-- Giá trị thiếu timezone khi chuyển từ `LocalDateTime` sang `Instant` được diễn dịch theo timezone nào?
-- Giá trị quá xa, định dạng sai hoặc NULL có bị xử lý theo hợp đồng đúng không?
-- Giá trị `created_at` mặc định chỉ được tạo khi **omitted** chứ không phải khi client truyền NULL.
-- `paid_at` có phải sau `created_at` không? Schema hiện tại **chưa kiểm tra** quan hệ này.
+- Are timestamps with different offsets representing the same instant stored/queried consistently?
+- Are UTC and display timezones confused, especially around DST transitions in systems with DST?
+- When converting a zone-less `LocalDateTime` to `Instant`, which timezone is assumed?
+- Are extreme dates, malformed formats, or NULL handled per contract?
+- Is default `created_at` generated only when **omitted**, not when the client passes NULL?
+- Must `paid_at` be after `created_at`? The current schema **does not check** this relationship.
 
-Ở Java, `Instant` hoặc `OffsetDateTime` thường phù hợp với các mốc thời gian tuyệt đối. Dùng dữ liệu giờ giả lập rõ ràng thay vì `LocalDateTime.now()` không được kiểm soát trong unit test.
+In Java, `Instant` or `OffsetDateTime` usually fits absolute instants. Use explicit mocked clock values rather than uncontrolled `LocalDateTime.now()` in unit tests.
 
-### 5.3. Unicode, VARCHAR và số ký tự
+### 5.3. Unicode, VARCHAR, and character counts
 
-`VARCHAR(64)` trong PostgreSQL giới hạn theo **ký tự**, không đơn giản là số byte UTF-8. Java `String.length()` trả độ dài theo **UTF-16 code unit**, nên một emoji có thể chiếm hai code unit dù ứng dụng người dùng nhìn một ký tự.
+`VARCHAR(64)` in PostgreSQL limits by **characters**, not simply UTF-8 byte count. Java `String.length()` returns length in **UTF-16 code units**, so an emoji can occupy two code units even though users see one character.
 
-Các ca nên có:
+Cases to include:
 
-- 64 ký tự ASCII và 65 ký tự ASCII.
-- Dữ liệu tiếng Việt có dấu và Unicode tổ hợp.
-- Emoji và ký tự nằm ngoài Basic Multilingual Plane.
-- Chuỗi rỗng, khoảng trắng đầu/cuối, tab và ký tự xuống dòng.
-- Chuỗi rất dài để kiểm tra từ chối có kiểm soát, không gây phình bộ nhớ/log.
+- 64 ASCII characters and 65 ASCII characters.
+- Vietnamese diacritics and combining Unicode characters.
+- Emoji and characters outside the Basic Multilingual Plane.
+- Empty strings, leading/trailing spaces, tabs, and newlines.
+- Very long strings to verify controlled rejection without bloating memory/logs.
 
-**Không suy rằng số byte, Java `length()`, số code point và số grapheme hiển thị là một đại lượng.** Hợp đồng nghiệp vụ nên chọn rõ cách đo, rồi kiểm tra cả validation Java và giới hạn thực của DB.
+**Do not assume byte count, Java `length()`, code point count, and visible grapheme count are the same quantity.** The business contract should define the unit clearly, then test both Java validation and actual DB limits.
 
-## 6. Khóa ngoại, composite key và bất biến nhiều bảng
+## 6. Foreign Keys, Composite Keys, and Multi-Table Invariants
 
-Một lỗi phổ biến trong SaaS là các bảng đều có `tenant_id` nhưng khóa ngoại lại chỉ dựa trên một ID không mang tenant.
+A common SaaS mistake is putting `tenant_id` on every table while defining foreign keys on a non-tenant ID alone.
 
-Ví dụ không an toàn nếu `order_id` chỉ duy nhất **trong từng tenant**:
+Unsafe example if `order_id` is only unique **per tenant**:
 
 ~~~sql
--- Không đủ để bảo vệ quan hệ theo tenant:
+-- Insufficient to protect tenant-scoped relationships:
 FOREIGN KEY (order_id) REFERENCES orders (order_id)
 ~~~
 
-Ngoài việc có thể không tạo được nếu `orders(order_id)` không có unique key phù hợp, ý tưởng này bỏ qua ranh giới tenant. Trong lược đồ ví dụ:
+Besides failing to create if `orders(order_id)` lacks an appropriate unique key, this design bypasses tenant boundaries. In the example schema:
 
 ~~~sql
 FOREIGN KEY (tenant_id, order_id)
 REFERENCES orders (tenant_id, order_id)
 ~~~
 
-Test âm tính cần thực sự tạo hai tenant có các ID trùng nhau; nếu mọi fixture ID đều khác nhau, test có thể không phát hiện sự nhầm phạm vi.
+Negative tests must actually create two tenants with overlapping IDs; if every fixture ID is globally distinct, tests may fail to detect missing tenant scoping in joins/FKs.
 
-### 6.1. Dữ liệu fixture phải tạo điều kiện kích hoạt lỗi
+### 6.1. Fixture data must create conditions to trigger failures
 
-Giả sử chỉ có order `(tenant_id=42, order_id=101)`. Hãy cố tạo:
+Suppose only order `(tenant_id=42, order_id=101)` exists. Try creating:
 
 ~~~sql
 INSERT INTO order_items (tenant_id, order_id, line_no)
 VALUES (77, 101, 1);
 ~~~
 
-Nếu Tenant B **không** có order 101, FK ghép phải báo `23503`. Nếu cả hai tenant đều có order 101, câu INSERT đó là quan hệ hợp lệ tới order B; test không được suy rằng “cùng order_id với A là lỗi” khi B có hàng cha tương ứng.
+If Tenant B does **not** have order 101, the composite FK must report `23503`. If both tenants have order 101, that INSERT is a valid relationship to B's order; tests must not assume “same order_id as A is an error” when B has a corresponding parent row.
 
-### 6.2. Kiểm thử FK chưa đủ cho authorization
+### 6.2. Testing FKs is not enough for authorization
 
-Ràng buộc FK ngăn quan hệ dữ liệu không hợp lệ, **không tự ngăn SELECT hoặc UPDATE chéo tenant** bởi một role có quyền toàn bảng. Một test bảo mật cần:
+FK constraints prevent invalid data relationships, **not cross-tenant SELECTs or UPDATEs** by a table-wide privileged role. Security tests must:
 
-- Dùng database role runtime giống production.
-- Kiểm tra RLS nếu có, với tenant context đã đặt đúng.
-- Xác minh query JOIN mang đủ tenant scope.
-- Dùng request/token thuộc Tenant A cố đọc/sửa tài nguyên B.
-- Kiểm tra cache, export và queue cũng phân vùng theo tenant.
+- Use a production-like runtime database role.
+- Test RLS if present, with tenant context properly set.
+- Verify JOIN queries carry full tenant scoping.
+- Use Tenant A's request/token to attempt reading/modifying B's resources.
+- Verify caches, exports, and queues are also tenant-partitioned.
 
-Test constraint và test authorization có mục tiêu khác nhau; một bài test có `23503` không thể đại diện cho tất cả bảo đảm multi-tenancy.
+Constraint tests and authorization tests serve different goals; a `23503` test cannot stand in for all multi-tenancy guarantees.
 
-## 7. SQLSTATE: khẳng định đúng loại lỗi thay vì dựa vào thông báo
+## 7. SQLSTATE: Asserting Error Categories Instead of Relying on Messages
 
-Với PostgreSQL/JDBC:
+For PostgreSQL/JDBC:
 
-| SQLSTATE | Ý nghĩa | Trường hợp điển hình |
+| SQLSTATE | Meaning | Typical Case |
 | --- | --- | --- |
-| `23505` | unique_violation | Trùng PK hoặc UNIQUE |
-| `23503` | foreign_key_violation | Tham chiếu hàng cha không tồn tại |
-| `23502` | not_null_violation | NULL cho cột NOT NULL |
-| `23514` | check_violation | Quantity âm, status sai, PAID thiếu paid_at |
-| `22001` | string_data_right_truncation | Chuỗi vượt giới hạn VARCHAR |
-| `22003` | numeric_value_out_of_range | Số vượt phạm vi NUMERIC/INTEGER |
-| `22P02` | invalid_text_representation | Chuỗi không chuyển được sang kiểu mục tiêu |
-| `25P02` | in_failed_sql_transaction | Transaction đã lỗi nhưng vẫn cố chạy SQL |
-| `40001` | serialization_failure | Xung đột isolation SERIALIZABLE |
-| `40P01` | deadlock_detected | Deadlock giữa các transaction |
+| `23505` | unique_violation | Duplicate PK or UNIQUE |
+| `23503` | foreign_key_violation | Referencing non-existent parent row |
+| `23502` | not_null_violation | NULL in a NOT NULL column |
+| `23514` | check_violation | Negative quantity, invalid status, PAID missing paid_at |
+| `22001` | string_data_right_truncation | String exceeds VARCHAR limit |
+| `22003` | numeric_value_out_of_range | Number exceeds NUMERIC/INTEGER range |
+| `22P02` | invalid_text_representation | String cannot cast to target type |
+| `25P02` | in_failed_sql_transaction | Transaction already errored yet still tries to run SQL |
+| `40001` | serialization_failure | SERIALIZABLE isolation conflict |
+| `40P01` | deadlock_detected | Deadlock between transactions |
 
-Ở Java:
+In Java:
 
 ~~~java
 try {
-    // Gửi lệnh SQL có thể vi phạm constraint.
+    // Send SQL that may violate a constraint.
 } catch (java.sql.SQLException error) {
     String sqlState = error.getSQLState();
     int vendorCode = error.getErrorCode();
 
-    // Assertion test có thể dùng SQLSTATE và kiểm tra trạng thái DB.
-    // Không phân loại bằng việc chứa một chuỗi tiếng Anh trong message.
+    // Test assertions can use SQLSTATE and inspect DB state.
+    // Do not classify by substring matching an English message.
     throw error;
 }
 ~~~
 
-**Vì sao không assert message?** Thông báo có thể thay đổi theo driver, DBMS, phiên bản hoặc localization. SQLSTATE ổn định hơn với PostgreSQL, nhưng vẫn cần hiểu **ngữ cảnh operation**: một `23505` ở idempotency key có thể nghĩa yêu cầu đã xử lý, không phải luôn là lỗi 500.
+**Why not assert messages?** Messages can change across drivers, DBMS, versions, or localization. SQLSTATE is more stable for PostgreSQL, yet still requires understanding **operation context**: a `23505` on an idempotency key might mean the request was already processed, not always a 500 error.
 
-Lỗi có thể xuất hiện ở `executeUpdate()`, `flush()` hoặc **`COMMIT`**, nhất là constraint được cấu hình deferrable. Test cần xét đúng thời điểm mà database thật thực thi ràng buộc.
+Errors can appear at `executeUpdate()`, `flush()`, or **`COMMIT`**, especially for constraints configured as deferrable. Tests must consider the exact point where the real database evaluates the constraint.
 
-## 8. Integration test thực với JUnit 5, Testcontainers và JDBC
+## 8. Real Integration Testing with JUnit 5, Testcontainers, and JDBC
 
-Đối với constraint PostgreSQL, một database nhúng khác SQL dialect có thể cho kết quả không tương đương. Dùng một **PostgreSQL riêng cho test**, ví dụ Testcontainers, giúp chạy đúng cú pháp và SQLSTATE. Ví dụ dưới đây giả định project đã cấu hình JUnit Jupiter, Testcontainers PostgreSQL module và driver JDBC PostgreSQL tương thích với Java 17.
+For PostgreSQL constraints, an embedded database with a different SQL dialect can yield non-equivalent results. Using a **dedicated PostgreSQL instance for tests**, such as Testcontainers, runs real syntax and SQLSTATEs. The example below assumes the project configures JUnit Jupiter, Testcontainers PostgreSQL module, and a PostgreSQL JDBC driver compatible with Java 17.
 
-**Không chạy bộ fixture này trên database production hoặc database có dữ liệu cần giữ**: `TRUNCATE ... CASCADE` cố ý xóa dữ liệu của container thử nghiệm.
+**Do not run this fixture against a production database or any database holding data to keep**: `TRUNCATE ... CASCADE` intentionally wipes data in the test container.
 
-### 8.1. Bộ test cơ bản
+### 8.1. Basic test suite
 
-Ví dụ Java dưới đây thiết lập database riêng, mỗi test reset dữ liệu, và luôn kiểm tra SQLSTATE **với kết nối thật**:
+The Java example below sets up a dedicated database, resets data per test, and always verifies SQLSTATE **with real connections**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -415,7 +415,7 @@ class OrderConstraintIntegrationTest {
 
     @BeforeAll
     static void createSchema() throws SQLException {
-        // Ví dụ rút gọn từ schema ở phần 2; giữ cùng constraints.
+        // Condensed example from section 2 schema; preserves constraints.
         try (Connection c = open();
              Statement s = c.createStatement()) {
             s.executeUpdate("""
@@ -458,7 +458,7 @@ class OrderConstraintIntegrationTest {
 
     @BeforeEach
     void seed() throws SQLException {
-        // Chỉ sử dụng trong container test dành riêng cho class này.
+        // Use only inside the dedicated test container for this class.
         try (Connection c = open();
              Statement s = c.createStatement()) {
             s.executeUpdate(
@@ -621,27 +621,27 @@ class OrderConstraintIntegrationTest {
 }
 ~~~
 
-Bộ test trên **minh họa các ca tiêu biểu**, không phải toàn bộ ma trận. Nó không kiểm tra `order_items`, `created_at` hoặc `delivery_note` vì schema class được rút gọn; hãy mở rộng fixture theo schema production hoặc chạy migration thật của ứng dụng khi phát triển bộ test đầy đủ.
+This suite **illustrates typical cases**, not the full matrix. It does not check `order_items`, `created_at`, or `delivery_note` because the class schema was condensed; expand fixtures to match production schemas or run the application's real migrations when building a full suite.
 
-Lưu ý về Testcontainers: image PostgreSQL, tên package và cấu hình phụ thuộc các phiên bản dependency thực tế. Không cần bắt chước nguyên xi hình thức tích hợp Docker nếu CI đã có một PostgreSQL cô lập tương đương. Điều không được đánh đổi là **test trên engine và phiên bản tương thích production** đối với những semantics đang kiểm chứng.
+Note on Testcontainers: PostgreSQL image, package names, and configuration depend on actual dependency versions. There is no need to copy the Docker integration format verbatim if CI already provides an equivalent isolated PostgreSQL. What must not be traded away is **testing on an engine and version compatible with production** for the semantics under verification.
 
-### 8.2. Tránh chạy test phá dữ liệu lên DB không dành cho test
+### 8.2. Avoid running destructive tests against non-test DBs
 
-Có thể áp các nguyên tắc:
+You can apply these rules:
 
-- Không cho test reset schema khi database URL trỏ tới môi trường không được phê duyệt.
-- Dùng database/user riêng, quyền tối thiểu và tên schema riêng cho test.
-- Không cần mang dữ liệu khách hàng production vào container.
-- Không sử dụng secret production trong CI test.
-- Không chạy các test dùng chung fixture và `TRUNCATE` song song nếu không có isolation test phù hợp.
+- Prevent schema-reset tests from running when the database URL points to an unapproved environment.
+- Use a dedicated database/user, least privilege, and dedicated schema name for tests.
+- Never load production customer data into test containers.
+- Never use production secrets in CI tests.
+- Do not run tests sharing fixtures and `TRUNCATE` in parallel without proper test isolation.
 
-Test rollback được diễn ra trên transaction thật; bản thân test framework có thể cũng mở transaction rồi rollback sau mỗi test. Cần phân biệt việc framework cleanup với **rollback do ràng buộc bị từ chối**.
+Transaction rollbacks run on real transactions; the test framework itself may also open a transaction and roll back after each test. Distinguish framework cleanup from **rollback caused by a rejected constraint**.
 
-## 9. Kiểm thử transaction: sau lỗi database ở trạng thái gì?
+## 9. Transaction Testing: What State Is the Database In After an Error?
 
-PostgreSQL có hành vi quan trọng: khi một statement trong transaction gặp lỗi, transaction thường chuyển sang trạng thái **aborted**. Các câu SQL sau bị trả `25P02` cho đến khi `ROLLBACK` hoặc rollback tới savepoint thích hợp.
+PostgreSQL has an important behavior: when a statement in a transaction encounters an error, the transaction usually enters an **aborted** state. Subsequent SQL statements return `25P02` until `ROLLBACK` or rolling back to an appropriate savepoint.
 
-Ví dụ:
+For example:
 
 ~~~sql
 BEGIN;
@@ -651,39 +651,39 @@ INSERT INTO orders
      quantity, unit_price, status)
 VALUES (42, 10, 'req-1', 1, 10.00, 'NEW');
 
--- Trùng UNIQUE (tenant_id, request_key), sẽ lỗi:
+-- Violates UNIQUE (tenant_id, request_key), will fail:
 INSERT INTO orders
     (tenant_id, customer_id, request_key,
      quantity, unit_price, status)
 VALUES (42, 10, 'req-1', 1, 10.00, 'NEW');
 
--- Nếu vẫn ở transaction aborted, SELECT sau cũng có thể lỗi 25P02.
+-- While still in the aborted transaction, a subsequent SELECT can fail with 25P02.
 ROLLBACK;
 ~~~
 
-Test phải kiểm tra cả **không có hàng `req-1` đã commit** sau rollback, không chỉ exception của INSERT thứ hai. Một thiết kế “catch SQLException rồi vẫn commit phần đầu” có thể phá tính nguyên tử nếu không tuân thủ transaction boundary.
+Tests must verify **no `req-1` row was committed** after rollback, not only the exception from the second INSERT. A design that “catches SQLException and commits the first part anyway” can break atomicity if it ignores transaction boundaries.
 
-### 9.1. Savepoint là công cụ có điều kiện
+### 9.1. Savepoints are conditional tools
 
-Một transaction có thể tạo savepoint, thử một statement rồi rollback tới savepoint khi lỗi để tiếp tục phần hợp lệ:
+A transaction can create a savepoint, attempt a statement, and roll back to the savepoint on error to continue with the valid part:
 
 ~~~sql
 BEGIN;
 SAVEPOINT before_optional_insert;
 
--- Thử INSERT có thể vi phạm UNIQUE.
--- Nếu thất bại:
+-- Try INSERT that may violate UNIQUE.
+-- If it fails:
 ROLLBACK TO SAVEPOINT before_optional_insert;
 
--- Tiếp tục transaction nếu nghiệp vụ cho phép.
+-- Continue transaction if business logic allows.
 COMMIT;
 ~~~
 
-Đây là cơ chế transaction, **không phải lý do bỏ qua lỗi dữ liệu**. Phải xác định một bước thất bại có thực sự là tùy chọn hay toàn nghiệp vụ phải rollback. Trong Java/JDBC, có API `Connection.setSavepoint()` và `rollback(savepoint)` khi driver hỗ trợ.
+This is a transaction mechanism, **not a reason to ignore data errors**. Determine whether a failed step is truly optional or whether the entire business operation must roll back. In Java/JDBC, `Connection.setSavepoint()` and `rollback(savepoint)` exist when supported by the driver.
 
-### 9.2. Constraint DEFERRABLE có thể lỗi ở COMMIT
+### 9.2. DEFERRABLE constraints can fail at COMMIT
 
-Một số ràng buộc như foreign key và unique hỗ trợ kiểm tra deferred trong PostgreSQL nếu được khai báo thích hợp; không phải mọi loại CHECK/NOT NULL đều defer theo cùng cách.
+Certain constraints like foreign keys and unique constraints support deferred checking in PostgreSQL if declared accordingly; not all CHECK/NOT NULL constraints defer in the same way.
 
 ~~~sql
 CREATE TABLE parent_deferred (
@@ -699,250 +699,250 @@ CREATE TABLE child_deferred (
 );
 ~~~
 
-Hai transaction case đáng thử:
+Two transaction cases worth testing:
 
-**Case hợp lệ:** trong một transaction, INSERT child tham chiếu parent chưa có, sau đó INSERT parent trước COMMIT. Kết quả cuối hợp lệ nên commit có thể thành công.
+**Valid case:** inside one transaction, INSERT a child referencing a missing parent, then INSERT the parent before COMMIT. The final state is valid so commit succeeds.
 
-**Case không hợp lệ:** chỉ INSERT child thiếu parent rồi COMMIT; lỗi FK có thể xuất hiện tại **COMMIT**, không phải khi INSERT ban đầu được gửi.
+**Invalid case:** only INSERT the child without a parent and COMMIT; the FK failure can surface at **COMMIT**, not when the initial INSERT is sent.
 
-Một test chỉ gọi `entityManager.flush()` hoặc `executeUpdate()` rồi không bao giờ commit có thể bỏ sót lỗi deferred. Test phải thực sự commit trong môi trường cô lập và kiểm tra trạng thái sau thất bại.
+A test that only calls `entityManager.flush()` or `executeUpdate()` without ever committing can miss deferred errors. Tests must actually commit in an isolated environment and inspect post-failure state.
 
-## 10. Dữ liệu bị từ chối có thể ảnh hưởng sequence và audit không?
+## 10. Can Rejected Data Affect Sequences and Audits?
 
-Đừng kỳ vọng một INSERT lỗi sẽ không tạo ra **bất kỳ side effect kỹ thuật** nào:
+Do not expect a failed INSERT to produce **zero technical side effects**:
 
-- PostgreSQL sequence/identity thường **không rollback giá trị đã cấp** khi transaction rollback hoặc INSERT thất bại.
-- Do đó khóa sinh tự động có thể có **khoảng trống**; test không được khẳng định IDs luôn liên tục.
-- Một trigger nằm trong transaction có thể bị rollback cùng hàng nếu nó ghi DB trong cùng transaction, nhưng một tác dụng phụ bên ngoài DB (email, HTTP call) không tự rollback.
-- Log hệ thống có thể ghi nhận lệnh thử không hợp lệ ngay cả khi database từ chối.
-- Thông báo lỗi có thể chứa giá trị constraint hoặc thông tin schema; không gửi nguyên văn cho API client.
+- PostgreSQL sequences/identities normally **do not roll back allocated values** when a transaction rolls back or an INSERT fails.
+- Hence auto-generated keys can have **gaps**; tests must not assert that IDs are always contiguous.
+- A trigger inside the transaction rolls back with the row if it writes to the DB within that same transaction, yet an external side effect (email, HTTP call) does not auto-roll back.
+- System logs can record invalid attempts even when the database rejects them.
+- Error messages can contain constraint values or schema details; never forward them verbatim to API clients.
 
-**Tiêu chí đúng:** các bất biến nghiệp vụ và trạng thái commit phải được giữ, không phải “không có một byte nào đổi trên hệ thống”.
+**Right criterion:** business invariants and committed state must be preserved, not “not a single byte changed anywhere on the system”.
 
-## 11. Concurrency: UNIQUE phải thắng cả khi hai request đến đồng thời
+## 11. Concurrency: UNIQUE Must Win Even When Two Requests Arrive Simultaneously
 
-Hai request cùng tạo order với `tenant_id=42, request_key='checkout-17'`:
+Two requests both creating an order with `tenant_id=42, request_key='checkout-17'`:
 
 ~~~text
 Request A                  PostgreSQL                 Request B
     |                          |                         |
-    | INSERT cùng key          |             INSERT key  |
+    | INSERT same key          |             INSERT key  |
     |------------------------->|<------------------------|
     |                          |                         |
-    |   Một transaction có thể commit thành công          |
-    |   Transaction còn lại phải chờ/conflict/được        |
-    |   xử lý theo cơ chế UNIQUE và isolation             |
+    |   One transaction can commit successfully          |
+    |   The other must wait/conflict/be handled          |
+    |   per UNIQUE and isolation mechanisms              |
     |                          |                         |
 ~~~
 
-Một test “đã SELECT không tồn tại rồi INSERT” chạy tuần tự **không phát hiện** race:
+A sequential “SELECT does not exist then INSERT” test **does not detect** the race:
 
 ~~~java
-// Không an toàn nếu thiếu constraint ở DB.
+// Unsafe without a DB constraint.
 if (!repository.existsByRequestKey(tenantId, requestKey)) {
     repository.insertOrder(...);
 }
 ~~~
 
-Hai request có thể cùng thấy `false` trước khi bất kỳ bên nào INSERT. Cần UNIQUE ở DB hoặc một cơ chế tương đương giữ invariant, và xử lý idempotency ở tầng service.
+Both requests can observe `false` before either INSERTs. A DB UNIQUE or equivalent invariant-preserving mechanism is needed, along with service-layer idempotency handling.
 
-### 11.1. Cách tổ chức concurrency test
+### 11.1. Organizing a concurrency test
 
-1. Hai connection/transaction **độc lập**, mỗi cái có một request dùng cùng tenant và key.
-2. Dùng `CountDownLatch` hoặc barrier để cho cả hai bắt đầu gần nhau.
-3. Không giả định thread A thắng; kết quả hợp lệ là **chính xác một yêu cầu logic được tạo thành công**.
-4. Khi cạnh tranh, một phía có thể chờ rồi nhận `23505`, hoặc service có thể dùng `ON CONFLICT` và trả kết quả cũ theo hợp đồng.
-5. Đọc database bằng connection thứ ba và xác nhận chỉ có **một hàng** với khóa đó.
-6. Kiểm tra mọi side effect ngoài DB được deduplicate nếu tồn tại.
-7. Ghi nhận timeout/deadlock hoặc retry nếu test có thêm thao tác nhiều bảng; không chấp nhận mất bất biến chỉ vì kết quả race khó dự đoán.
+1. Two **independent** connections/transactions, each carrying a request with the same tenant and key.
+2. Use a `CountDownLatch` or barrier so both start close together.
+3. Do not assume thread A wins; the valid outcome is **exactly one logical request created successfully**.
+4. Under contention, one side may wait and receive `23505`, or the service can use `ON CONFLICT` and return the prior result per contract.
+5. Read the database with a third connection and verify only **one row** exists for that key.
+6. Verify any external side effects are deduplicated if present.
+7. Handle timeouts/deadlocks or retries if the test touches multiple tables; never accept broken invariants just because race outcomes are unpredictable.
 
-Đừng cố dùng `Thread.sleep(20)` thay cho barrier và tuyên bố test chứng minh lịch đồng thời cần thiết. Với những transaction có thay đổi nhiều bảng, nên kiểm tra tính nguyên tử dưới deadlock và serialization failure.
+Do not try to use `Thread.sleep(20)` instead of a barrier and claim the test proves the required concurrent schedule. For multi-table mutations, also test atomicity under deadlocks and serialization failures.
 
-### 11.2. Idempotency key trùng nhưng payload khác
+### 11.2. Duplicate idempotency key with different payload
 
-Một constraint UNIQUE trên `(tenant_id, request_key)` không tự xác định người gọi đã gửi **cùng nội dung**:
+A UNIQUE constraint on `(tenant_id, request_key)` does not automatically verify the caller sent **the same content**:
 
 ~~~text
-Lần 1: key=checkout-17, quantity=1 -> tạo đơn thành công
-Lần 2: key=checkout-17, quantity=9 -> trùng key
+Attempt 1: key=checkout-17, quantity=1 -> creates order successfully
+Attempt 2: key=checkout-17, quantity=9 -> duplicate key
 ~~~
 
-Service phải kiểm tra định danh và fingerprint/payload của yêu cầu đã lưu rồi **từ chối xung đột** khi nội dung khác; không được trả kết quả cũ như thể hai yêu cầu tương đương. Thử lại một giao dịch mất ACK/COMMIT phải dùng cùng key, có đối soát và giới hạn phạm vi tenant.
+The service must check the stored request identifier and payload/fingerprint and **reject with conflict** when content differs; never return the old result as though the two requests were equivalent. Retrying a transaction with lost ACK/COMMIT must reuse the same key, reconcile, and stay scoped to the tenant.
 
-## 12. Validation và cách ánh xạ lỗi tại API
+## 12. Validation and Mapping Errors at the API
 
-Một lỗi SQLSTATE không phải một HTTP status mặc định:
+An SQLSTATE error is not a one-to-one default HTTP status:
 
-| Tình huống | Kiểm tra ở đâu | Kết quả API có thể phù hợp |
+| Scenario | Where to Check | Possible Appropriate API Outcome |
 | --- | --- | --- |
-| quantity ngoài miền | Java Bean Validation/domain + CHECK DB | 400/422 theo hợp đồng |
-| request key trùng cùng payload | UNIQUE DB + tra cứu kết quả cũ | Trả lại kết quả logic đã có |
-| request key trùng khác payload | UNIQUE DB + so khớp request | 409 Conflict |
-| FK customer không tồn tại | Service kiểm tra quyền/quan hệ + FK DB | 400/404/409 tùy nghiệp vụ |
-| Thao tác tới tài nguyên tenant khác | Authorization + tenant-aware query/RLS | 403/404 theo chính sách chống lộ tồn tại |
-| DB schema chưa tương thích | Migration/deploy issue | Lỗi hệ thống, không đổ cho input client |
-| Serialization failure/deadlock | Transaction boundary và classifier | Retry toàn transaction nếu an toàn, có budget |
-| Mất phản hồi COMMIT | Idempotency và đối soát | Trạng thái chưa xác định/tra cứu, không tạo yêu cầu mới |
+| quantity out of domain | Java Bean Validation/domain + DB CHECK | 400/422 per contract |
+| duplicate request key, same payload | DB UNIQUE + lookup old result | Return existing logical result |
+| duplicate request key, different payload | DB UNIQUE + match request | 409 Conflict |
+| non-existent customer FK | Service permission/relation check + DB FK | 400/404/409 depending on business logic |
+| operation on another tenant's resource | Authorization + tenant-aware query/RLS | 403/404 per anti-enumeration policy |
+| incompatible DB schema | Migration/deploy issue | System error, do not blame client input |
+| serialization failure/deadlock | Transaction boundary and classifier | Retry whole transaction if safe, with budget |
+| lost COMMIT response | Idempotency and reconciliation | Unknown status/lookup, do not create new request |
 
-Trên JPA/Spring, exception có thể được wrap vào `PersistenceException` hoặc `DataIntegrityViolationException`. Chỉ assert subclass framework nếu đó là hợp đồng test cần kiểm chứng; integration test DB nên giữ khả năng tìm nguyên nhân SQLSTATE theo provider/driver.
+In JPA/Spring, exceptions can be wrapped in `PersistenceException` or `DataIntegrityViolationException`. Assert framework subclasses only if that is the contract under test; DB integration tests should retain the ability to inspect underlying SQLSTATEs across providers/drivers.
 
-**Không gửi SQL, stack trace, tham số nhạy cảm hay constraint chứa PII trong body lỗi công khai.** Logging cũng cần cẩn trọng với request_key, email và nội dung ghi chú.
+**Never send SQL, stack traces, sensitive parameters, or PII-bearing constraints in public error bodies.** Logging also requires care with request_key, emails, and note contents.
 
-## 13. Property-based testing và tạo dữ liệu biên
+## 13. Property-Based Testing and Boundary Data Generation
 
-Các ca ví dụ thủ công vẫn có thể bỏ sót tổ hợp hiếm. Có thể bổ sung property-based testing với generator tạo dữ liệu hợp lệ/không hợp lệ.
+Manual example cases can still miss rare combinations. Property-based testing with generators producing valid/invalid data can supplement them.
 
-### 13.1. Property thay vì chỉ ví dụ
+### 13.1. Properties instead of examples alone
 
-Một số property đáng kiểm chứng:
+Properties worth verifying:
 
-- Với mọi `quantity` trong [1, 1000], nếu các trường còn lại hợp lệ và key mới, INSERT không vi phạm quantity CHECK.
-- Với mọi `quantity <= 0` hoặc `quantity > 1000` trong phạm vi INTEGER, INSERT bị từ chối bằng ràng buộc quantity.
-- Hai lần INSERT có cùng `tenant_id + request_key` không thể cùng tạo hai hàng đã commit.
-- Không có `order_items` đã commit tham chiếu `orders` ở tenant khác.
-- Mọi hàng `status='PAID'` đã commit đều có `paid_at IS NOT NULL`.
-- Sau rollback transaction thất bại, không còn những hàng chỉ được tạo trong transaction đó.
-- Không có request thuộc Tenant A đọc được dữ liệu của Tenant B khi dùng runtime role/policy.
+- For all `quantity` in [1, 1000], if remaining fields are valid and the key is new, INSERT never violates the quantity CHECK.
+- For all `quantity <= 0` or `quantity > 1000` within INTEGER range, INSERT is rejected by the quantity constraint.
+- Two INSERTs with the same `tenant_id + request_key` can never both produce two committed rows.
+- No committed `order_items` row references an `orders` row in another tenant.
+- Every committed `status='PAID'` row has `paid_at IS NOT NULL`.
+- After a failed transaction rolls back, no rows created solely in that transaction remain.
+- No Tenant A request can read Tenant B data under runtime roles/policies.
 
-Cần **sinh đủ các trường hợp có ý nghĩa**. Generator hoàn toàn ngẫu nhiên có thể hầu như không chạm tới 0, 1, 1000 và 1001; nên dùng bias vào biên, giá trị đặc biệt và chuỗi dài.
+**Generate enough meaningful cases.** Purely random generators might almost never hit 0, 1, 1000, and 1001; bias generators toward boundaries, special values, and long strings.
 
-### 13.2. Co giãn, thu nhỏ và tái hiện lỗi
+### 13.2. Scaling, shrinking, and reproducing failures
 
-Nếu dùng property-based library như jqwik, cần lưu **seed** khi test thất bại để chạy lại, và ưu tiên shrinking nhằm tìm input nhỏ nhất gây lỗi. Ví dụ một chuỗi Unicode dài bất thường có thể được thu nhỏ về tổ hợp ký tự gây sai lệch giữa Java length và PostgreSQL length.
+If using a property-based library like jqwik, record the **seed** on test failure for replay, and leverage shrinking to find the minimal failing input. For example, an unusually long Unicode string can shrink to the exact character combination exposing a mismatch between Java length and PostgreSQL length.
 
-Giữ test **deterministic trong khả năng có thể**: container DB version cố định, timezone rõ, cấu hình collation được biết, seed được ghi lại và database được dọn bằng fixture phù hợp.
+Keep tests **as deterministic as possible**: pinned container DB version, explicit timezone, known collation, logged seeds, and clean database fixtures.
 
-## 14. Migration có thể khiến constraint đang được tin tưởng thay đổi
+## 14. Migrations Can Alter Trusted Constraints
 
-Một release mới có thể:
+A new release might:
 
-- Thêm cột NOT NULL khi hàng cũ còn NULL.
-- Đổi `VARCHAR(64)` thành `VARCHAR(32)` khi dữ liệu hiện có dài hơn.
-- Thêm UNIQUE trong khi dữ liệu đã trùng.
-- Thêm FOREIGN KEY nhưng các hàng con có tham chiếu mồ côi.
-- Thay CHECK cho `status` nhưng ứng dụng cũ vẫn ghi trạng thái cũ.
-- Tách tenant từ khóa ID cũ khiến composite FK bị sai.
+- Add a NOT NULL column while old rows contain NULL.
+- Narrow `VARCHAR(64)` to `VARCHAR(32)` while existing data is longer.
+- Add UNIQUE while existing data contains duplicates.
+- Add a FOREIGN KEY while child rows have orphan references.
+- Change the `status` CHECK while legacy apps still write the old status.
+- Separate tenant from an old ID key, breaking composite FKs.
 
-### 14.1. Test schema evolution bằng ma trận
+### 14.1. Testing schema evolution with a matrix
 
-| Pha schema | Code cũ | Code mới | Điều cần kiểm |
+| Schema Phase | Old Code | New Code | What to Check |
 | --- | --- | --- | --- |
-| Trước expand | Hoạt động | Chưa chắc hoạt động | Baseline bất biến |
-| Sau expand | Vẫn hoạt động | Có thể dùng trường mới | Không phá INSERT/SELECT cũ |
-| Trong backfill | Cùng chạy được theo protocol | Cùng chạy được | Không ghi đè cập nhật mới |
-| Read/write cutover | Cần kiểm tra trạng thái tương thích | Hoạt động | Cả dữ liệu cũ lẫn mới đúng |
-| Sau contract | Có thể không tương thích | Hoạt động | Không còn consumer hoặc rollback cũ |
+| Before expand | Works | Not necessarily compatible | Baseline invariants |
+| After expand | Still works | Can use new fields | Does not break old INSERT/SELECT |
+| During backfill | Compatible per protocol | Compatible | Does not overwrite newer updates |
+| Read/write cutover | Check compatibility state | Works | Both legacy and new data are accurate |
+| After contract | May be incompatible | Works | No remaining legacy consumers or old rollbacks |
 
-Không chỉ test “migration script trả exit 0”. Sau migration, dùng **ứng dụng thật hoặc repository thật** chạy bộ test constraint trên schema đã được migration tạo ra. Nếu migration được chạy trong transaction test rồi rollback tự động, cần bảo đảm test đã thực sự quan sát trạng thái schema sau commit theo quy trình production.
+Do not just test “migration script exits 0”. After migrations, run **the real application or real repository** constraint test suite on the migrated schema. If migrations run inside a test transaction that auto-rolls back, verify the test actually observed post-commit schema state following the production process.
 
-### 14.2. Constraint chưa VALIDATE không phải toàn bộ bằng chứng
+### 14.2. Un-VALIDATEd constraints are not complete proof
 
-PostgreSQL hỗ trợ thêm một số FOREIGN KEY/CHECK constraint dưới dạng `NOT VALID` rồi `VALIDATE CONSTRAINT` sau đó. Constraint mới có thể được áp dụng cho thay đổi mới, nhưng hàng lịch sử có thể chưa được xác minh khi validation chưa chạy.
+PostgreSQL supports adding certain FOREIGN KEY/CHECK constraints as `NOT VALID` and running `VALIDATE CONSTRAINT` afterward. The new constraint applies to new changes, yet historical rows may remain unverified until validation runs.
 
-Test cần phân biệt:
+Tests must distinguish:
 
-1. Dữ liệu mới không hợp lệ bị từ chối.
-2. Dữ liệu cũ đã qua kiểm tra/clean-up.
-3. Bước validate được thực thi thành công.
-4. Không có phiên bản ứng dụng cũ tiếp tục tạo dữ liệu vi phạm sau cutover.
+1. New invalid data is rejected.
+2. Legacy data has been checked/cleaned up.
+3. The validation step executes successfully.
+4. No older application version continues writing violating data after cutover.
 
-Không phải mọi loại constraint đều hỗ trợ `NOT VALID` giống nhau; không suy rộng sang UNIQUE hay NOT NULL mà chưa kiểm tra engine/version.
+Not all constraint types support `NOT VALID` identically; do not generalize to UNIQUE or NOT NULL without checking the engine/version.
 
-## 15. Hiệu năng và an toàn khi chạy bộ test âm tính
+## 15. Performance and Safety When Running Negative Test Suites
 
-Một test constraint có thể rất nhẹ, nhưng test concurrency và bộ dữ liệu lớn có thể tăng CPU, WAL, lock contention và ảnh hưởng pool. Trong CI:
+A single constraint test is very light, whereas concurrency tests and large datasets increase CPU, WAL, lock contention, and pool pressure. In CI:
 
-- Dùng PostgreSQL có phiên bản/extension/collation đủ gần production.
-- Cô lập database mỗi suite hoặc có chiến lược reset tránh test ảnh hưởng nhau.
-- Kiểm soát thread, connection count và timeout; dừng khi test treo.
-- Không làm fault injection hay gọi `TRUNCATE CASCADE` trên môi trường có dữ liệu cần giữ.
-- Dùng fixture tổng hợp không chứa PII khách hàng.
-- Kiểm tra rollback và dọn container/connection ngay cả khi assertion thất bại.
-- Chạy test race nhiều lịch có chủ đích, không chỉ tăng vòng lặp mù.
-- Lưu SQLSTATE, test case ID và SQL operation, nhưng lọc tham số nhạy cảm.
-- Với những index hoặc constraint mới, đo cả thời gian ghi và tác động đến insert/update thay vì chỉ đo read query.
+- Use a PostgreSQL version/extensions/collation close to production.
+- Isolate databases per suite or use a reset strategy preventing cross-test interference.
+- Bound threads, connection counts, and timeouts; fail fast if tests hang.
+- Never run fault injection or `TRUNCATE CASCADE` on environments holding data to keep.
+- Use synthetic fixtures without customer PII.
+- Verify rollbacks and clean up containers/connections even when assertions fail.
+- Run race tests across multiple intentional schedules rather than blindly cranking loop counts.
+- Log SQLSTATE, test case ID, and SQL operation, filtering sensitive parameters.
+- For new indexes or constraints, measure write latency and insert/update impact rather than read queries alone.
 
-**Test pass không có nghĩa schema sẽ tự bảo vệ mọi đường bên ngoài phạm vi được mô phỏng.** Cần kết hợp review migration, authorization, quan sát production và kế hoạch phục hồi dữ liệu.
+**Passing tests do not mean the schema protects every path outside the simulated scope.** Combine with migration reviews, authorization checks, production observability, and data recovery plans.
 
-## 16. Bộ ca kiểm thử tối thiểu để đưa vào CI
+## 16. Minimum Test Case Suite for CI
 
-Có thể dùng checklist sau như definition of done cho một bảng mới:
+Use the following checklist as a definition of done for a new table:
 
-| Nhóm | Những ca bắt buộc |
+| Group | Mandatory Cases |
 | --- | --- |
-| PK/UNIQUE | Thêm hợp lệ, trùng khóa, trùng request cùng tenant, cùng key khác tenant |
-| FK | Cha tồn tại, cha thiếu, tham chiếu chéo tenant, thao tác xóa/sửa cha có con |
-| NOT NULL/DEFAULT | Omitted, explicit NULL, chuỗi rỗng và giá trị mặc định |
-| CHECK | Biên dưới/trên, vượt biên, tổ hợp nhiều cột, NULL/UNKNOWN |
+| PK/UNIQUE | Valid insert, duplicate key, duplicate request within tenant, same key across tenants |
+| FK | Existing parent, missing parent, cross-tenant reference, parent delete/update with children |
+| NOT NULL/DEFAULT | Omitted, explicit NULL, empty string, and default value |
+| CHECK | Lower/upper bounds, out-of-bounds, multi-column combinations, NULL/UNKNOWN |
 | Type/precision | INTEGER overflow, NUMERIC overflow, fractional scale, invalid cast |
-| String/Unicode | 63/64/65 ký tự, emoji, tiếng Việt, khoảng trắng và chuỗi dài |
-| Date/time | UTC, offset, DST khi phù hợp, missing timestamp, ranh giới nghiệp vụ |
-| Transaction | Lỗi trong transaction, rollback toàn bộ, savepoint và commit-deferred |
-| Concurrency | Hai INSERT cùng unique key, optimistic version, deadlock/serialization nếu có |
-| Multi-tenant | Query/JOIN/FK đúng scope, quyền và connection context được reset |
-| Recovery | Timeout/commit chưa rõ, idempotency, retry không tạo hàng/side effect trùng |
-| Migration | Schema trước/sau migration, dữ liệu cũ, rolling compatibility, validation |
-| Security | SQL injection bị ngăn bằng bind, không rò dữ liệu qua lỗi/log |
-| Observability | SQLSTATE phân loại đúng, không retry lỗi dữ liệu, cleanup tài nguyên |
+| String/Unicode | 63/64/65 chars, emoji, Vietnamese, whitespace, and long strings |
+| Date/time | UTC, offsets, DST where relevant, missing timestamps, business boundaries |
+| Transaction | In-transaction failure, full rollback, savepoints, and commit-deferred |
+| Concurrency | Two INSERTs on same unique key, optimistic versions, deadlocks/serialization if applicable |
+| Multi-tenant | Scoped queries/JOINs/FKs, privileges, and reset connection contexts |
+| Recovery | Timeout/unknown commit, idempotency, retries without duplicate rows/side effects |
+| Migration | Pre/post-migration schemas, legacy data, rolling compatibility, validation |
+| Security | SQL injection blocked by binds, no data leaks via errors/logs |
+| Observability | Proper SQLSTATE classification, no retrying data errors, resource cleanup |
 
-Một test suite tốt còn kiểm tra **đường thành công**, không chỉ đường lỗi. Nếu tất cả INSERT đều thất bại nhưng bộ test chỉ đo rằng input sai bị chặn, schema có thể đang chặn luôn dữ liệu hợp lệ.
+A good suite also tests **happy paths**, not only error paths. If all INSERTs fail while tests only verify invalid inputs are blocked, the schema might be blocking valid data as well.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-**“Đã có `@NotNull` trong DTO nên DB không cần NOT NULL.”** Validation có thể bị bypass bởi batch, script, job hoặc phiên bản cũ.
+**“The DTO already has `@NotNull`, so the DB doesn't need NOT NULL.”** Validation can be bypassed by batches, scripts, jobs, or older versions.
 
-**“Mock repository ném `DataIntegrityViolationException` đủ để test DB.”** Mock không chứng minh constraint và SQLSTATE thực.
+**“Mocking the repository to throw `DataIntegrityViolationException` is enough to test the DB.”** Mocks prove neither real constraints nor SQLSTATEs.
 
-**“CHECK amount >= 0 ngăn cả NULL.”** SQL CHECK cho UNKNOWN đi qua; phải có NOT NULL khi nghiệp vụ bắt buộc.
+**“CHECK amount >= 0 also prevents NULL.”** SQL CHECK lets UNKNOWN pass; NOT NULL is required when business logic mandates a value.
 
-**“UNIQUE luôn coi hai NULL là trùng nhau.”** PostgreSQL mặc định cho phép nhiều NULL; có cú pháp khác khi cần NULLS NOT DISTINCT.
+**“UNIQUE always treats two NULLs as duplicates.”** PostgreSQL defaults to allowing multiple NULLs; distinct syntax exists when `NULLS NOT DISTINCT` is needed.
 
-**“`NUMERIC(12,2)` sẽ tự từ chối mọi input có ba chữ số thập phân.”** PostgreSQL có thể làm tròn; nếu cần reject, validation phải diễn đạt rõ.
+**“`NUMERIC(12,2)` will automatically reject any input with three decimal places.”** PostgreSQL can round; if rejection is needed, validation must state it explicitly.
 
-**“Chỉ cần test giá trị −100 và 999999.”** Off-by-one ở đúng biên 0/1/1000/1001 dễ bị bỏ sót.
+**“Only testing −100 and 999999 is enough.”** Off-by-one bugs right at boundaries 0/1/1000/1001 are easily missed.
 
-**“`String.length()` luôn bằng số ký tự mà PostgreSQL giới hạn.”** UTF-16 code unit, Unicode code point và grapheme khác nhau.
+**“`String.length()` always equals PostgreSQL's character limit.”** UTF-16 code units, Unicode code points, and graphemes differ.
 
-**“Foreign key bất kỳ đã đủ cho multi-tenant.”** FK không mang tenant có thể tham chiếu sai phạm vi.
+**“Any foreign key is enough for multi-tenancy.”** A tenant-less FK can reference across tenant boundaries.
 
-**“Test SQL lỗi là đủ; không cần đọc DB sau rollback.”** Có thể có thay đổi commit một phần ở những transaction khác hoặc side effect ngoài DB.
+**“Testing the SQL error is enough; no need to read the DB after rollback.”** Partial commits in other transactions or external side effects may exist.
 
-**“Lỗi chỉ xuất hiện ở INSERT.”** DEFERRABLE constraint có thể phát hiện tại COMMIT.
+**“Errors only happen on INSERT.”** DEFERRABLE constraints can trigger at COMMIT.
 
-**“Sequence bị nhảy số là lỗi transaction.”** Sequence không rollback theo cách thông thường; khoảng trống là hợp lệ.
+**“Sequence gaps are a transaction bug.”** Sequences normally do not roll back; gaps are valid.
 
-**“Hai request cùng check exists trước INSERT sẽ không trùng.”** Race yêu cầu UNIQUE/transaction hoặc cơ chế authority phù hợp.
+**“Two requests checking exists before INSERT won't duplicate.”** Races require DB UNIQUE/transactions or an appropriate authoritative mechanism.
 
-**“SQLSTATE 23505 lúc nào cũng là HTTP 409.”** Trùng idempotency key cùng payload có thể trả kết quả cũ thay vì lỗi.
+**“SQLSTATE 23505 is always HTTP 409.”** Duplicate idempotency keys with matching payloads may return the prior result instead of an error.
 
-**“`@Transactional` test rollback sau mỗi method đã chứng minh commit thực.”** Test rollback tự động có thể bỏ qua lỗi deferred tại commit; cần test commit ở DB cô lập.
+**“`@Transactional` tests rolling back after each method prove real commits.”** Auto-rolling-back tests can skip deferred commit-time errors; test commits in an isolated DB.
 
-**“Testcontainers pass thì mọi database đều hành xử giống vậy.”** Cú pháp và semantics khác theo DBMS/version; bài này chủ động kiểm PostgreSQL.
+**“Testcontainers passing means every database behaves the same.”** Syntax and semantics differ across DBMS/versions; this lesson specifically tests PostgreSQL.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — ma trận giá trị biên.** Với `quantity BETWEEN 1 AND 1000`, viết ca ở −1, 0, 1, 2, 999, 1000, 1001; phân loại hợp lệ/không hợp lệ, SQLSTATE, trạng thái DB cuối.
+**Exercise 1 — boundary value matrix.** For `quantity BETWEEN 1 AND 1000`, write cases at −1, 0, 1, 2, 999, 1000, 1001; classify valid/invalid, SQLSTATE, and final DB state.
 
-**Bài 2 — NULL và CHECK.** Tạo hai bảng, một có `CHECK (amount >= 0)`, bảng còn lại thêm `NOT NULL`. Thử NULL, −0.01, 0, 1.00. Giải thích vì sao câu trả lời khác nhau.
+**Exercise 2 — NULL and CHECK.** Create two tables, one with `CHECK (amount >= 0)` and the other adding `NOT NULL`. Try NULL, −0.01, 0, 1.00. Explain why outcomes differ.
 
-**Bài 3 — tiền và rounding.** Gửi `BigDecimal("1.235")` và `BigDecimal("1.234")` vào `NUMERIC(12,2)`; so sánh kết quả DB với validation Java dùng `RoundingMode.UNNECESSARY`. Viết hợp đồng API nếu muốn từ chối giá có độ chính xác quá hai chữ số.
+**Exercise 3 — money and rounding.** Send `BigDecimal("1.235")` and `BigDecimal("1.234")` into `NUMERIC(12,2)`; compare DB results with Java validation using `RoundingMode.UNNECESSARY`. Write the API contract if prices with more than two decimals must be rejected.
 
-**Bài 4 — ràng buộc tenant.** Hai tenant đều có `customer_id=10`. Hãy chứng minh một FK chỉ dùng ID không đảm bảo ownership và viết composite FK đúng. Tạo test âm tính khi Tenant B tham chiếu order chỉ có ở Tenant A.
+**Exercise 4 — tenant constraints.** Two tenants both have `customer_id=10`. Prove an ID-only FK fails to guarantee ownership and write the proper composite FK. Create a negative test where Tenant B references an order belonging only to Tenant A.
 
-**Bài 5 — deferred FK.** Tạo constraint `DEFERRABLE INITIALLY DEFERRED`. Chạy một transaction INSERT child trước parent rồi COMMIT; chạy transaction chỉ INSERT child rồi COMMIT. Lỗi xuất hiện ở bước nào và vì sao?
+**Exercise 5 — deferred FK.** Create a `DEFERRABLE INITIALLY DEFERRED` constraint. Run a transaction inserting child before parent then COMMIT; run a transaction inserting only child then COMMIT. At which step does the error appear and why?
 
-**Bài 6 — transaction rollback.** Trong một transaction, INSERT order hợp lệ rồi INSERT trùng request key. Sau khi bắt `23505`, thử SELECT trong cùng transaction rồi rollback. Xác nhận `25P02` và không có hàng mới commit.
+**Exercise 6 — transaction rollback.** In one transaction, INSERT a valid order then INSERT a duplicate request key. After catching `23505`, try a SELECT in the same transaction before rolling back. Verify `25P02` and that no new row committed.
 
-**Bài 7 — concurrency.** Hai connection cùng INSERT `(tenant_id=42, request_key='same')`. Dùng latch và thời hạn chờ, kiểm tra chỉ một hàng được commit. Nếu tầng service bắt lỗi duplicate để trả kết quả cũ, cần kiểm tra điều kiện payload gì?
+**Exercise 7 — concurrency.** Two connections concurrently INSERT `(tenant_id=42, request_key='same')`. Using a latch and timeout, verify only one row commits. If the service catches duplicate errors to return the prior outcome, what payload checks are required?
 
-**Bài 8 — Unicode.** Tạo các chuỗi 64/65 ASCII, chữ tiếng Việt tổ hợp và emoji. So sánh Java `String.length()`, số code point và PostgreSQL `char_length()`; giải thích cách chọn giới hạn phù hợp UI/API/DB.
+**Exercise 8 — Unicode.** Create strings of 64/65 ASCII characters, combining Vietnamese letters, and emoji. Compare Java `String.length()`, code point counts, and PostgreSQL `char_length()`; explain how to align UI/API/DB limits.
 
-**Bài 9 — schema migration.** Một migration cần siết status từ ba giá trị xuống hai giá trị khi code cũ vẫn ghi giá trị thứ ba. Đề xuất expand–contract và bộ test tương thích V1/V2 trước, trong và sau rollout.
+**Exercise 9 — schema migration.** A migration needs to tighten `status` from three values down to two while legacy code still writes the third value. Propose an expand–contract plan and V1/V2 compatibility test suite before, during, and after rollout.
 
-**Bài 10 — thiết kế lỗi API.** Với các lỗi `23502`, `23503`, `23505`, `23514`, `40001` và timeout khi COMMIT, hãy lập bảng cách phân loại, retry, rollback, idempotency và HTTP response mà không làm lộ cấu trúc DB.
+**Exercise 10 — API error design.** For errors `23502`, `23503`, `23505`, `23514`, `40001`, and a timeout at COMMIT, build a table detailing classification, retries, rollbacks, idempotency, and HTTP responses without exposing DB structure.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm thử ràng buộc phải chứng minh database thực sự bảo vệ bất biến, không chỉ chứng minh Java đã gọi đúng nhánh.** Dùng dữ liệu hợp lệ và không hợp lệ sát biên, kiểm tra NULL/UNKNOWN, khóa ghép theo tenant, phạm vi NUMERIC/VARCHAR, quy tắc liên cột và SQLSTATE thực từ PostgreSQL. Sau lỗi, phải xác minh transaction rollback/commit và trạng thái dữ liệu đã lưu.
+**Constraint testing must prove the database truly protects invariants, not merely that Java took the right branch.** Use valid and invalid boundary data, check NULL/UNKNOWN, tenant-scoped composite keys, NUMERIC/VARCHAR ranges, multi-column rules, and real SQLSTATEs from PostgreSQL. After errors, verify transaction rollback/commit and persisted data state.
 
-Đối với ứng dụng Java, JUnit 5/Testcontainers/JDBC giúp kiểm tra lược đồ thật trong môi trường cô lập; concurrency test phát hiện race mà test tuần tự bỏ sót; migration test bảo đảm constraint mới không phá phiên bản ứng dụng cũ. Một bộ test persistence đáng tin phải kết hợp **tính đúng đắn, an toàn dữ liệu, thông tin lỗi và khả năng phục hồi**, thay vì chỉ khẳng định exception được ném ra.
+For Java applications, JUnit 5/Testcontainers/JDBC test real schemas in isolation; concurrency tests catch races missed by sequential tests; migration tests ensure new constraints do not break legacy application versions. A trustworthy persistence test suite combines **correctness, data safety, error diagnostics, and recoverability**, rather than merely asserting an exception was thrown.

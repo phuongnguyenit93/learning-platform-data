@@ -1,8 +1,8 @@
-# Phản hồi HTTP/1.1 kết thúc theo việc đóng kết nối
+# HTTP/1.1 Responses Delimited by Closing the Connection
 
-## 1. Bài toán: response không có độ dài thì client biết body kết thúc ở đâu?
+## 1. The problem: when a response has no length, how does the client know where the body ends?
 
-Một HTTP client gửi yêu cầu lấy báo cáo:
+An HTTP client sends a request to fetch a report:
 
 ```http
 GET /v1/reports/R-42 HTTP/1.1
@@ -11,7 +11,7 @@ Accept: text/plain
 
 ```
 
-Server trả response HTTP/1.1 minh họa:
+The server returns an illustrative HTTP/1.1 response:
 
 ```http
 HTTP/1.1 200 OK
@@ -22,29 +22,29 @@ Bao cao thang 11
 Tong don: 25
 ```
 
-Response này **không có `Content-Length` hoặc `Transfer-Encoding`**. Sau dòng trống kết thúc headers, client không có con số N để đếm và không có last chunk `0` để chờ. Với một **response thông thường thuộc trường hợp close-delimited** của HTTP/1.1, client tiếp tục nhận body **cho đến khi kết nối được đóng**.
+This response has **no `Content-Length` or `Transfer-Encoding`**. After the empty line terminating headers, the client has no number N to count and no `0` last chunk to wait for. For an **ordinary response falling under HTTP/1.1 close-delimited rules**, the client continues reading the body **until the connection is closed**.
 
-Nếu server đóng kết nối sau hai dòng dữ liệu, client kết thúc việc đọc body ở đó. Nhưng một tình huống khác cũng có thể tạo cùng biểu hiện: server định gửi thêm 20 dòng, song tiến trình chết hoặc đường truyền bị ngắt trước khi gửi xong. **Đóng kết nối cho biết điểm kết thúc byte stream mà client quan sát được; tự nó không chứng minh nội dung nghiệp vụ đầy đủ.**
+If the server closes the connection after two lines of data, the client finishes reading the body there. However, another scenario produces the exact same symptom: the server intended to send 20 more lines, yet the process crashed or the link dropped before finishing. **Closing the connection indicates the end of the byte stream observed by the client; by itself it does not prove business content is complete.**
 
-> **Trọng tâm:** close-delimited response là phản hồi HTTP/1.1 có độ dài body được xác định bởi **việc đóng kết nối**, khi không có framing khác áp dụng và không thuộc nhóm response đặc biệt không có content. Đây là cách framing có thật, nhưng kém khả năng phát hiện dữ liệu bị cắt cụt hơn `Content-Length` hoặc `Transfer-Encoding: chunked`.
+> **Key point:** a close-delimited response is an HTTP/1.1 response whose body length is determined by **closing the connection**, when no other framing applies and it does not belong to the special no-content response group. This is a real framing mechanism, though less capable of detecting truncated data than `Content-Length` or `Transfer-Encoding: chunked`.
 
-Bài thuộc chương **Truyền nội dung**, trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu chung của module là hiểu hành trình request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành đọc thông điệp, cache, redirect, content negotiation và lỗi truyền tải theo đúng ngữ nghĩa.
+This lesson belongs to the **Content Transfer** chapter, in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The overall goal of the module is to understand the request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; practicing semantic reading of messages, caching, redirects, content negotiation, and transport errors.
 
-### Kết quả cần đạt
+### Intended learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Nhận diện **HTTP/1.1 response close-delimited** khi đọc headers và trace.
-2. Phân biệt **EOF của kết nối**, `Connection: close`, `Content-Length` và **last chunk**.
-3. Nêu đúng thứ tự ưu tiên framing với response của `HEAD`, `1xx`, `204`, `304`, `CONNECT 2xx`, transfer coding và Content-Length.
-4. Giải thích vì sao request không khai báo độ dài **không** được mặc định đọc đến EOF.
-5. Biết khi nào không thể xác minh body bị cắt cụt chỉ bằng framing.
-6. So sánh HTTP/1.1 với HTTP/2/3 và phân biệt lỗi socket với HTTP status.
-7. Thực hành quan sát một close-delimited response trên localhost bằng Java và `curl`.
+1. Recognize an **HTTP/1.1 close-delimited response** when reading headers and traces.
+2. Distinguish **connection EOF**, `Connection: close`, `Content-Length`, and **last chunk**.
+3. State the exact framing precedence order for responses to `HEAD`, `1xx`, `204`, `304`, `CONNECT 2xx`, transfer coding, and Content-Length.
+4. Explain why requests without a declared length are **not** read until EOF by default.
+5. Know when a truncated body cannot be detected from framing alone.
+6. Compare HTTP/1.1 with HTTP/2/3 and distinguish socket errors from HTTP statuses.
+7. Practice observing a close-delimited response on localhost using Java and `curl`.
 
-## 2. Vì sao HTTP/1.1 cần một quy tắc xác định ranh giới?
+## 2. Why does HTTP/1.1 need a boundary-determination rule?
 
-Trong HTTP/1.1, request line hoặc status line và các header fields được ngăn bởi **CRLF**, còn dòng trống CRLF kết thúc phần headers:
+In HTTP/1.1, the request line or status line and header fields are separated by **CRLF**, and an empty CRLF line ends the header section:
 
 ```text
 status-line CRLF
@@ -52,39 +52,39 @@ header-field CRLF
 header-field CRLF
 ...
 CRLF
-[response body nếu có]
+[response body if present]
 ```
 
-**Dòng trống chỉ nói “headers đã hết”, không tự nói “body dài bao nhiêu”.** Sau đó client cần một quy tắc xác định body length.
+**The empty line only says "headers have ended," not "how long the body is."** Afterward, the client needs a rule to determine body length.
 
-TCP là **luồng byte theo thứ tự**. Một lần gọi `read()` có thể nhận nửa header, toàn body hoặc chỉ vài byte. Ranh giới TCP segment/lần đọc không khớp ranh giới HTTP response. Kết nối HTTP/1.1 còn có thể **tái sử dụng** cho nhiều lời gọi, do đó không thể tự suy rằng “không thấy byte trong một khoảng ngắn” nghĩa là đã xong message.
+TCP is an **ordered byte stream**. A single `read()` call may receive half a header, the entire body, or just a few bytes. TCP segment/read boundaries do not align with HTTP response boundaries. An HTTP/1.1 connection can also be **reused** across multiple calls, so you cannot simply assume "no bytes seen for a short interval" means the message is finished.
 
 ```mermaid
 flowchart TD
-    A["Client nhận byte qua TCP"] --> B["Đọc status line và headers tới CRLF CRLF"]
-    B --> C["Áp dụng thứ tự ưu tiên HTTP/1.1 message framing"]
-    C --> D{"Response phải không có content?"}
-    D -- "Có" --> E["Kết thúc tại dòng trống sau headers"]
-    D -- "Không" --> F{"Có quy tắc CL/chunked áp dụng?"}
-    F -- "Có" --> G["Đọc đủ số byte hoặc last chunk"]
-    F -- "Không: response close-delimited" --> H["Đọc tới khi connection đóng"]
-    G --> I["Response hoàn tất theo framing"]
-    H --> J["Response kết thúc theo EOF; kiểm tra độ đầy đủ ở tầng khác"]
+    A["Client receives bytes over TCP"] --> B["Read status line and headers until CRLF CRLF"]
+    B --> C["Apply HTTP/1.1 message framing precedence order"]
+    C --> D{"Must response have no content?"}
+    D -- "Yes" --> E["Ends at empty line after headers"]
+    D -- "No" --> F{"Applicable CL/chunked rule present?"}
+    F -- "Yes" --> G["Read exact byte count or last chunk"]
+    F -- "No: close-delimited response" --> H["Read until connection closes"]
+    G --> I["Response complete per framing"]
+    H --> J["Response ends at EOF; check completeness at another layer"]
 ```
 
-**Trong HTTP/1.1, framing được quyết định ở tầng HTTP**, trước khi ứng dụng parse JSON, CSV, HTML hoặc tệp nhị phân. Dấu `}` cuối một JSON object, dấu xuống dòng của CSV hay boundary multipart **không được dùng thay thế** quy tắc framing của HTTP.
+**In HTTP/1.1, framing is decided at the HTTP layer**, before the application parses JSON, CSV, HTML, or binary files. A closing `}` at the end of a JSON object, a CSV newline, or a multipart boundary **must not replace** HTTP framing rules.
 
-## 3. Ba cách phổ biến xác định độ dài response HTTP/1.1
+## 3. Three common ways HTTP/1.1 response length is determined
 
-| Cách framing | Tín hiệu kết thúc | Có thể tái sử dụng cùng connection sau body? | Có thể phát hiện thiếu byte từ framing? |
+| Framing method | Termination signal | Can the same connection be reused after body? | Can missing bytes be detected from framing? |
 |---|---|---|---|
-| **`Content-Length: N`** hợp lệ và áp dụng | Đọc đúng N byte content | **Có**, nếu connection và message đáp ứng các điều kiện khác | **Có**, nếu EOF đến khi chưa nhận đủ N byte |
-| **`Transfer-Encoding: chunked`** hợp lệ | Đọc last chunk kích thước 0 và trailer section kết thúc | **Có**, nếu điều kiện cho phép | **Có**, nếu không nhận đủ chunk/last chunk |
-| **Close-delimited response** | Connection đóng sau body | **Không** thể tái sử dụng chính connection đã đóng | **Không có cách xác minh đầy đủ chỉ từ framing**, vì EOF cũng có thể do sự cố |
+| Valid, applicable **`Content-Length: N`** | Read exact N content bytes | **Yes**, if connection and message meet other conditions | **Yes**, if EOF arrives before N bytes are received |
+| Valid **`Transfer-Encoding: chunked`** | Read zero-sized last chunk and trailer termination | **Yes**, if conditions permit | **Yes**, if chunk/last chunk is missing |
+| **Close-delimited response** | Connection closes after body | **No**, cannot reuse an already-closed connection | **No reliable verification from framing alone**, since EOF may result from failure |
 
-Một response có thể được gửi theo **một trong các cách** tùy ngữ cảnh; không phải server “lựa chọn đại” giữa các cơ chế. Thứ tự ưu tiên của HTTP/1.1 và các trường hợp đặc biệt quyết định bên nhận diễn giải thế nào.
+A response can be sent using **one of these methods** depending on context; the server does not "pick randomly" among them. HTTP/1.1 precedence and special cases govern how the receiver interprets it.
 
-### Ví dụ 1: kích thước rõ ràng
+### Example 1: explicit size
 
 ```http
 HTTP/1.1 200 OK
@@ -94,9 +94,9 @@ Content-Length: 5
 hello
 ```
 
-Body đúng 5 byte ASCII `hello`. Client **không chờ server đóng kết nối** mới biết body kết thúc.
+The body is exactly 5 ASCII bytes `hello`. The client **does not wait for the server to close the connection** to know the body has ended.
 
-### Ví dụ 2: chunked
+### Example 2: chunked
 
 ```http
 HTTP/1.1 200 OK
@@ -109,9 +109,9 @@ hello
 
 ```
 
-Client giải mã chunk `5`, nhận 5 byte `hello` và nhận last chunk `0`. **Chunk `0` chứ không phải EOF là dấu kết thúc thông điệp**.
+The client decodes chunk `5`, reads the 5 bytes `hello`, and receives last chunk `0`. **Chunk `0`, not EOF, is the message end marker**.
 
-### Ví dụ 3: đóng kết nối
+### Example 3: connection close
 
 ```http
 HTTP/1.1 200 OK
@@ -121,11 +121,11 @@ Connection: close
 hello
 ```
 
-Nếu không có `Content-Length` hoặc `Transfer-Encoding` áp dụng, client đọc tới EOF. **`Connection: close` thể hiện ý định đóng kết nối; tín hiệu thực tế hoàn tất body là kết nối đã đóng**, không phải giá trị header đơn lẻ.
+When neither `Content-Length` nor `Transfer-Encoding` applies, the client reads until EOF. **`Connection: close` expresses the intent to close the connection; the actual completion signal for the body is that the connection has closed**, not the header value alone.
 
-## 4. Theo dõi một response close-delimited từ đầu tới cuối
+## 4. Following a close-delimited response from start to finish
 
-Hãy quan sát chuỗi sự kiện sau trên một kết nối HTTP/1.1:
+Observe the following sequence on an HTTP/1.1 connection:
 
 ```mermaid
 sequenceDiagram
@@ -133,39 +133,39 @@ sequenceDiagram
     participant C as Client
     participant S as HTTP/1.1 server
     C->>S: GET /v1/reports/R-42
-    S-->>C: HTTP/1.1 200 OK + headers, không CL/TE
-    Note over C: Headers kết thúc; body length chưa biết
+    S-->>C: HTTP/1.1 200 OK + headers, no CL/TE
+    Note over C: Headers end; body length unknown
     S-->>C: "Bao cao thang 11" + LF
     S-->>C: "Tong don: 25" + LF
-    Note over C: Chưa có dấu kết thúc message
-    S-->>C: Đóng kết nối sau khi gửi xong
-    Note over C: EOF: response kết thúc theo close-delimited framing
+    Note over C: No message end marker yet
+    S-->>C: Closes connection after finishing send
+    Note over C: EOF: response ends per close-delimited framing
 ```
 
-Với loại response này, điều kiện để ứng dụng kết thúc đọc là **thấy EOF ở connection**. Tình huống server gửi chậm và tạm không có byte **không giống EOF**; client chỉ biết phải tiếp tục đợi hoặc áp dụng timeout/hủy.
+For this kind of response, the condition for the application to stop reading is **observing EOF on the connection**. A slow server pausing with no bytes **is not the same as EOF**; the client can only keep waiting or enforce a timeout/cancellation.
 
-### Thứ tự diễn giải đúng
+### Proper interpretation order
 
-1. Đã nhận **status line và header section** hợp lệ.
-2. Kiểm tra response có thuộc trường hợp **không có body** không.
-3. Kiểm tra có **`Transfer-Encoding`** hợp lệ và áp dụng không.
-4. Nếu không, kiểm tra có **`Content-Length`** hợp lệ và áp dụng không.
-5. Nếu là **response thông thường** và vẫn chưa có quy tắc độ dài rõ ràng, áp dụng **close-delimited**.
-6. Đọc content bytes tới khi kết nối kết thúc; **không** tự đoán message end từ format dữ liệu.
+1. Received a valid **status line and header section**.
+2. Check whether the response falls under a **no-body** case.
+3. Check whether a valid and applicable **`Transfer-Encoding`** is present.
+4. Otherwise, check whether a valid and applicable **`Content-Length`** is present.
+5. If it is an **ordinary response** and still has no explicit length rule, apply **close-delimited**.
+6. Read content bytes until the connection ends; **do not** guess message end from data formats.
 
-Lưu ý: nếu response thiếu byte do sender/ngắt mạng, việc nhìn thấy EOF **không giúp client xác định số byte “đáng lẽ” còn thiếu** nếu không có thông tin kiểm chứng độc lập.
+Note: if the response is missing bytes due to the sender or a dropped link, seeing EOF **does not tell the client how many bytes "should" still be left** without independent verification metadata.
 
-## 5. “Connection: close” và “body kết thúc nhờ close” không phải cùng một điều
+## 5. "`Connection: close`" and "body ends on close" are not the same thing
 
-Header:
+The header:
 
 ```http
 Connection: close
 ```
 
-là tín hiệu về **quản lý kết nối**: sender thông báo kết nối sẽ không được giữ để dùng cho các message tiếp theo sau khi hoàn tất exchange. Nó **không phải một trường chỉ độ dài content**.
+is a **connection management** signal: the sender announces the connection will not be kept open for subsequent messages after completing the exchange. It is **not a content-length indicator field**.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -176,9 +176,9 @@ Connection: close
 hello
 ```
 
-Ở đây response **được phân định bằng `Content-Length: 5`**, dù connection cũng đóng sau đó. Nếu server gửi bốn byte `hell` rồi đóng, response **thiếu một byte** theo CL; không được lấy EOF để hợp thức hóa dữ liệu chưa đủ.
+Here the response is **delimited by `Content-Length: 5`**, even though the connection also closes afterward. If the server sends four bytes `hell` and closes, the response is **missing one byte** per CL; EOF must not be used to validate incomplete data.
 
-Ngược lại:
+Conversely:
 
 ```http
 HTTP/1.1 200 OK
@@ -187,27 +187,27 @@ Content-Type: text/plain
 hello
 ```
 
-Nếu đây là một response thông thường không có CL/TE, **connection close vẫn là dấu kết thúc theo framing**, ngay cả khi header `Connection: close` bị thiếu. Nhưng sender HTTP/1.1 cần quản lý/present kết nối hợp lệ; việc giữ kết nối mở mãi không cho phép client xác định response đã xong.
+If this is an ordinary response without CL/TE, **connection close is still the framing end marker**, even if the `Connection: close` header was omitted. However, HTTP/1.1 senders should manage and advertise connections properly; keeping the connection open forever prevents the client from knowing the response finished.
 
-**Kết luận:**
+**Conclusion:**
 
-- `Connection: close`: hướng dẫn lifecycle của connection.
-- `Content-Length`: biết số octet của body khi quy tắc đó áp dụng.
-- `Transfer-Encoding: chunked`: biết điểm kết thúc qua last chunk.
-- **Close-delimited**: quy tắc độ dài dùng EOF **khi không có framing khác áp dụng**.
+- `Connection: close`: connection lifecycle instruction.
+- `Content-Length`: tells body octet count when that rule applies.
+- `Transfer-Encoding: chunked`: tells the endpoint via the last chunk.
+- **Close-delimited**: length rule using EOF **when no other framing applies**.
 
-## 6. Đóng kết nối chính xác nghĩa là gì: EOF, TCP FIN, RST và TLS?
+## 6. What does closing the connection mean exactly: EOF, TCP FIN, RST, and TLS?
 
-Đối với một kết nối TCP thông thường, việc phía gửi **đóng chiều gửi** một cách có trật tự có thể khiến phía nhận đọc được **EOF** sau khi toàn bộ byte đã được vận chuyển và tiêu thụ. Trong thực tế:
+For a normal TCP connection, the sender's **orderly shutdown of the sending half** can cause the receiver to read **EOF** once all bytes have been transported and consumed. In practice:
 
-- **TCP FIN / đóng chiều gửi có trật tự:** phía nhận có thể đọc các byte trước FIN rồi nhận EOF. Đây là dấu hiệu close-delimited body kết thúc ở mức luồng byte.
-- **TCP RST / lỗi kết nối:** có thể khiến thao tác đọc báo lỗi thay vì EOF bình thường; client phải xử lý đây là lỗi mạng, không tự coi như kết thúc dữ liệu hợp lệ.
-- **Timeout:** client chưa thấy EOF trong deadline. Timeout không phải một dấu kết thúc body hợp lệ; phải xử lý failure/hủy.
-- **HTTPS/TLS:** HTTP/1.1 chạy trên kênh TLS; lớp TLS có cơ chế kết thúc phiên như `close_notify`. Cách TLS kết thúc và lỗi truncation cần được HTTP/TLS stack xử lý, không được coi byte TLS ciphertext hoặc ngắt kết nối tùy ý là bằng chứng content đã hoàn chỉnh.
+- **TCP FIN / orderly send-side close:** the receiver can read all bytes preceding FIN and then get EOF. This is the byte-stream signal that a close-delimited body ended.
+- **TCP RST / connection error:** may cause read operations to throw an error instead of clean EOF; the client must treat this as a network error rather than valid data completion.
+- **Timeout:** the client has not seen EOF before the deadline. Timeout is not a valid body-end marker; handle as failure/cancellation.
+- **HTTPS/TLS:** HTTP/1.1 runs over a TLS channel; the TLS layer has session-termination mechanisms such as `close_notify`. TLS termination and truncation errors must be handled by the HTTP/TLS stack; TLS ciphertext bytes or arbitrary disconnects must not be taken as proof of complete content.
 
-### EOF không mang theo “số byte đáng lẽ phải có”
+### EOF carries no "expected byte count"
 
-Giả sử server định trả:
+Suppose the server intends to return:
 
 ```text
 Don O-501: paid
@@ -215,99 +215,99 @@ Don O-502: paid
 Don O-503: pending
 ```
 
-nhưng chỉ gửi hai dòng đầu rồi connection đóng. Nếu không có độ dài, checksum, cấu trúc nội dung hoàn chỉnh hoặc cam kết số bản ghi từ hợp đồng, HTTP framing **không thể tự suy ra còn thiếu dòng thứ ba**.
+yet only sends the first two lines before the connection closes. Without length, checksum, complete content structure, or a record count promise from the contract, HTTP framing **cannot deduce on its own that the third line is missing**.
 
-Một TCP FIN có thể xác nhận phía gửi đóng chiều gửi một cách có trật tự ở tầng transport, nhưng **không xác nhận chương trình server đã gửi đầy đủ báo cáo mà nghiệp vụ mong đợi**. Đừng đánh đồng “EOF hợp lệ ở transport” với “báo cáo đã đầy đủ”.
+A TCP FIN can confirm the sender orderly closed its write side at the transport layer, yet **does not confirm the server program sent the complete report expected by business logic**. Do not equate "valid transport EOF" with "complete report."
 
-## 7. Vì sao close-delimited khiến connection không thể được tái sử dụng?
+## 7. Why does close-delimited prevent the connection from being reused?
 
-HTTP/1.1 có **persistent connections**: sau response A, client và server có thể trao đổi request B qua chính kết nối nếu không có điều kiện bắt buộc đóng.
+HTTP/1.1 supports **persistent connections**: after response A, the client and server can exchange request B over the same connection unless a mandatory close condition applies.
 
-Với `Content-Length`:
+With `Content-Length`:
 
 ```text
-TCP connection đang mở
-[response A headers] [body A đúng N byte] [các byte của response kế tiếp nếu có]
-                   ^ parser biết chính xác ranh giới A
+Open TCP connection
+[response A headers] [body A exact N bytes] [bytes of next response if any]
+                                        ^ parser knows exact boundary of A
 ```
 
-Với close-delimited:
+With close-delimited:
 
 ```text
 TCP connection
-[response A headers] [body A kéo dài tới EOF]
-                                     ^ connection đóng: không thể dùng tiếp
+[response A headers] [body A extends to EOF]
+                                      ^ connection closed: cannot continue using it
 ```
 
-Nếu sender gửi response A không CL/TE, giữ connection mở và bắt đầu response B, client không có cách xác định byte nào thuộc A và byte nào mở đầu B theo quy tắc close-delimited; byte của B sẽ bị diễn giải như tiếp nối body A. Vì thế **close-delimited body không tương thích với việc tiếp tục tái sử dụng cùng connection sau response đó**.
+If the sender sent response A without CL/TE, kept the connection open, and started response B, the client would have no way under close-delimited rules to tell which bytes belong to A and which start B; bytes of B would be interpreted as continuing body A. Therefore **close-delimited bodies are incompatible with continuing to reuse the same connection after that response**.
 
-### So sánh chi phí
+### Cost comparison
 
-| Tiêu chí | Framing rõ ràng (CL/chunked) | Close-delimited |
+| Criterion | Explicit framing (CL/chunked) | Close-delimited |
 |---|---|---|
-| Bên nhận biết end khi kết nối vẫn mở? | Có | Không |
-| Có thể dùng lại connection sau body? | Thường có, nếu các điều kiện khác phù hợp | Không |
-| Chi phí kết nối tiếp theo | Có thể tránh thiết lập mới | Phải thiết lập/chọn connection khác |
-| Phát hiện body thiếu do EOF? | CL/chunked có dấu kết thúc độc lập | Không thể biết chắc chỉ từ framing |
-| Phù hợp streaming? | Chunked thường tốt hơn trong HTTP/1.1 | Có thể truyền từng phần nhưng phải đóng connection để kết thúc |
+| Does receiver know end while connection stays open? | Yes | No |
+| Can connection be reused after body? | Usually yes, if other conditions fit | No |
+| Cost for next exchange | Can avoid new setup | Must establish/select another connection |
+| Detects missing body on EOF? | CL/chunked has independent end marker | Cannot verify reliably from framing alone |
+| Suitable for streaming? | Chunked is usually better in HTTP/1.1 | Can send incrementally, yet must close connection to end |
 
-Không phải close-delimited lúc nào cũng “không hợp lệ”. Vấn đề là nó có **giới hạn thực tế**, đặc biệt khi client cần kiểm tra toàn vẹn dữ liệu hoặc hệ thống mong muốn giữ kết nối.
+Close-delimited is not always "invalid." The issue is that it has **practical limitations**, particularly when clients need data integrity verification or when systems want connection reuse.
 
-## 8. HTTP/1.0 và lịch sử kết thúc response bằng close
+## 8. HTTP/1.0 and the history of ending responses on close
 
-Trong nhiều mô hình HTTP/1.0 cổ điển, kết nối thường kết thúc sau một lượt request–response; vì vậy **đóng kết nối** trở thành tín hiệu tự nhiên cho response body end nếu không có độ dài khác.
+In many classic HTTP/1.0 models, connections typically closed after a single request–response turn; thus **closing the connection** became the natural signal for response body end when no other length was provided.
 
-HTTP/1.1 đặt trọng tâm lớn hơn vào **tái sử dụng kết nối** và có thêm cơ chế `Transfer-Encoding: chunked`, nên response close-delimited tuy vẫn được hỗ trợ nhưng thường **kém phù hợp hơn** với thiết kế API hiện đại.
+HTTP/1.1 places greater emphasis on **connection reuse** and added `Transfer-Encoding: chunked`, so close-delimited responses, while still supported, are usually **less suitable** for modern API design.
 
-| Điều muốn hiểu | Điểm cần nhớ |
+| What to understand | Point to remember |
 |---|---|
-| HTTP/1.0 thường đóng sau response | Là hành vi lịch sử/phổ biến, không phải câu khẳng định mọi HTTP/1.0 response đều không có CL |
-| HTTP/1.1 thường giữ kết nối lâu | Là mặc định theo những điều kiện cho phép, không phải bảo đảm mọi connection sẽ được giữ |
-| HTTP/1.1 có chunked | Có thể kết thúc một body chưa biết tổng kích thước mà không cần đóng connection |
-| Server vẫn có thể gửi close-delimited ở HTTP/1.1 | Có, theo quy tắc framing của response |
+| HTTP/1.0 often closed after response | Historical/common behavior, not an assertion that every HTTP/1.0 response lacks CL |
+| HTTP/1.1 often keeps connections open | Default under permitted conditions, not a guarantee every connection is kept alive |
+| HTTP/1.1 has chunked | Can terminate an unknown-length body without closing the connection |
+| Servers can still send close-delimited in HTTP/1.1 | Yes, per response framing rules |
 
-**Không suy ra từ version duy nhất.** Cần xem **status/method, `Transfer-Encoding`, `Content-Length` và hành vi kết nối** của message cụ thể.
+**Do not infer from version alone.** Inspect the **status/method, `Transfer-Encoding`, `Content-Length`, and connection behavior** of the specific message.
 
-## 9. Thứ tự ưu tiên framing: không phải cứ thiếu Content-Length là đọc đến EOF
+## 9. Framing precedence order: missing Content-Length does not automatically mean read to EOF
 
-HTTP/1.1 có thứ tự quyết định message body length. Khi nhận một response, phải xét **các ngoại lệ trước khi xét EOF**.
+HTTP/1.1 has a precedence order for determining message body length. When receiving a response, **check exceptions before considering EOF**.
 
 ```mermaid
 flowchart TD
-    A["Đọc xong status/method tương ứng và header section"] --> B{"Response cho HEAD hoặc status 1xx/204/304?"}
-    B -- "Có" --> Z["Không có body: kết thúc ở header section"]
-    B -- "Không" --> C{"Response 2xx của CONNECT?"}
-    C -- "Có" --> T["Chuyển sang tunnel, không phải HTTP response body"]
-    C -- "Không" --> D{"Có Transfer-Encoding?"}
-    D -- "Có" --> E{"Transfer coding cuối là chunked?"}
-    E -- "Có" --> F["Đọc chunked tới last chunk/trailers"]
-    E -- "Không, là response" --> G["Close-delimited theo quy tắc"]
-    D -- "Không" --> H{"Content-Length hợp lệ?"}
-    H -- "Có" --> I["Đọc đúng N byte"]
-    H -- "Không có field" --> J["Close-delimited response"]
-    H -- "Sai hoặc mâu thuẫn" --> K["Framing error, không đoán EOF"]
+    A["Read corresponding status/method and header section"] --> B{"Response to HEAD or status 1xx/204/304?"}
+    B -- "Yes" --> Z["No body: ends at header section"]
+    B -- "No" --> C{"2xx response to CONNECT?"}
+    C -- "Yes" --> T["Switch to tunnel, not an HTTP response body"]
+    C -- "No" --> D{"Transfer-Encoding present?"}
+    D -- "Yes" --> E{"Final transfer coding is chunked?"}
+    E -- "Yes" --> F["Read chunked until last chunk/trailers"]
+    E -- "No, is response" --> G["Close-delimited per rules"]
+    D -- "No" --> H{"Valid Content-Length?"}
+    H -- "Yes" --> I["Read exact N bytes"]
+    H -- "No field" --> J["Close-delimited response"]
+    H -- "Invalid or conflicting" --> K["Framing error; do not guess EOF"]
 ```
 
-Đây là sơ đồ **định hướng học tập**, không phải mã HTTP parser hoàn chỉnh. Với input mâu thuẫn (đặc biệt `Transfer-Encoding` và `Content-Length` cùng xuất hiện), triển khai phải tuân thủ quy tắc bảo mật/ưu tiên và có thể từ chối message thay vì đoán.
+This diagram is for **learning guidance**, not a complete HTTP parser implementation. For conflicting inputs (especially `Transfer-Encoding` and `Content-Length` appearing together), implementations must follow security/precedence rules and may reject the message rather than guessing.
 
-### Bảng các trường hợp quyết định
+### Decision table
 
-| Điều kiện | Cách hiểu message body |
+| Condition | How to interpret message body |
 |---|---|
-| Response cho `HEAD` | **Không có body**, ngay cả khi có CL mô tả GET tương ứng |
-| Response có status `1xx`, `204` hoặc `304` | **Không có body** |
-| Response thành công `2xx` cho `CONNECT` thông thường ở H1 | Sau headers chuyển sang tunnel |
-| `Transfer-Encoding` hợp lệ, coding cuối là `chunked` | Chunked framing |
-| `Transfer-Encoding` hợp lệ, coding cuối **không** là `chunked`, và là response | Đến khi connection close |
-| Không TE, có `Content-Length: N` hợp lệ | Đúng N byte |
-| Response thông thường không TE và không CL | Đến khi connection close |
-| CL sai hoặc nhiều CL mâu thuẫn | Framing error, không tự “sửa” bằng cách đọc đến EOF |
+| Response to `HEAD` | **No body**, even if CL describes corresponding GET |
+| Response with status `1xx`, `204`, or `304` | **No body** |
+| Successful `2xx` response to traditional `CONNECT` in H1 | Switches to tunnel after headers |
+| Valid `Transfer-Encoding`, final coding is `chunked` | Chunked framing |
+| Valid `Transfer-Encoding`, final coding is **not** `chunked`, and is response | Until connection close |
+| No TE, valid `Content-Length: N` | Exact N bytes |
+| Ordinary response with neither TE nor CL | Until connection close |
+| Invalid CL or multiple conflicting CLs | Framing error; do not "fix" by reading to EOF |
 
-**Thứ tự này quan trọng:** việc không thấy CL trong response `204` hoặc `304` **không** có nghĩa nó là một close-delimited response. Hai status đó **không có body**, nên message kết thúc ngay sau headers.
+**This ordering matters:** not seeing CL in a `204` or `304` response does **not** make it a close-delimited response. Those two statuses **have no body**, so the message ends right after headers.
 
-## 10. Trường hợp đặc biệt 1: response của HEAD
+## 10. Special case 1: HEAD responses
 
-`HEAD` yêu cầu metadata tương tự `GET` nhưng **không nhận response content**.
+`HEAD` requests metadata similar to `GET` yet **receives no response content**.
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -323,17 +323,17 @@ ETag: "p42-v9"
 
 ```
 
-Ở đây client **không đọc tiếp 120 byte body**. `Content-Length: 120`, khi được dùng đúng chuẩn trên HEAD, chỉ mô tả độ dài content của một response `GET` tương ứng mà server có thể đã gửi.
+Here the client **does not read 120 body bytes**. `Content-Length: 120`, when used properly on HEAD, only describes the content length of a corresponding `GET` response that the server could have sent.
 
-Ngay cả nếu HEAD response không có `Content-Length` và không có `Transfer-Encoding`, nó vẫn **không chuyển sang close-delimited**: response kết thúc ngay sau header section.
+Even if a HEAD response has no `Content-Length` and no `Transfer-Encoding`, it still **does not fall back to close-delimited**: the response ends immediately after the header section.
 
-**Bài học:** ranh giới phụ thuộc **method của request gốc** và response status, không chỉ dựa vào hai header length.
+**Lesson:** boundaries depend on the **original request method** and response status, not solely on the two length headers.
 
-## 11. Trường hợp đặc biệt 2: 1xx, 204, 304 và 205
+## 11. Special case 2: 1xx, 204, 304, and 205
 
 ### `1xx Informational`
 
-Response `1xx` cung cấp thông tin tạm; nó **không có message body**. Ví dụ `100 Continue` có thể xuất hiện trước response cuối. Không được đọc byte của response tiếp theo như body của `100`.
+A `1xx` response provides provisional information; it **has no message body**. For instance, `100 Continue` may appear before the final response. Do not read bytes of the next response as the body of `100`.
 
 ### `204 No Content`
 
@@ -343,7 +343,7 @@ Cache-Control: no-store
 
 ```
 
-`204` biểu thị thành công nhưng không có response content. Message kết thúc ở header section, **không** chờ EOF hoặc chunk `0`.
+`204` indicates success with no response content. The message ends at the header section, **without** waiting for EOF or chunk `0`.
 
 ### `304 Not Modified`
 
@@ -354,19 +354,19 @@ Cache-Control: private, max-age=30
 
 ```
 
-`304` là phản hồi xác thực cache; nó không mang body mới. Cache có thể dùng lại representation đã lưu, không đợi server đóng connection để kết thúc “body `304`”.
+`304` is a cache validation response; it carries no new body. The cache can reuse the stored representation rather than waiting for the server to close the connection to finish a "`304` body."
 
 ### `205 Reset Content`
 
-`205` cũng có ngữ nghĩa **không được tạo content**, nhưng cách biểu thị body length có các yêu cầu/biện pháp riêng và **không nên đánh đồng máy móc** với toàn bộ nhóm ngoại lệ framing `HEAD/1xx/204/304`. Khi tự triển khai server, hãy dùng framework gửi response không content theo đúng quy tắc; client không được mặc định mọi `2xx` đều có JSON body.
+`205` also has the semantic **must not generate content**, yet expressing body length has specific requirements/mechanisms and **must not be mechanically lumped** into the entire `HEAD/1xx/204/304` framing exception group. When implementing a server, use the framework to send no-content responses per rules; clients must not assume every `2xx` has a JSON body.
 
-### Câu hỏi kiểm tra
+### Check question
 
-Server trả `HTTP/1.1 304 Not Modified`, không có CL/TE và **giữ TCP connection mở**. Client có phải đợi connection đóng mới kết thúc response? **Không.** `304` kết thúc ở header section; đóng kết nối không tham gia quyết định độ dài body ở trường hợp này.
+The server returns `HTTP/1.1 304 Not Modified`, with no CL/TE, and **keeps the TCP connection open**. Must the client wait for the connection to close to finish the response? **No.** `304` ends at the header section; connection close plays no part in determining body length in this case.
 
-## 12. Trường hợp đặc biệt 3: CONNECT thành công chuyển sang tunnel
+## 12. Special case 3: successful CONNECT switches to a tunnel
 
-Với `CONNECT` truyền thống qua HTTP/1.1:
+With traditional `CONNECT` over HTTP/1.1:
 
 ```http
 CONNECT example.org:443 HTTP/1.1
@@ -374,24 +374,24 @@ Host: example.org:443
 
 ```
 
-Nếu proxy chấp nhận và trả:
+If the proxy accepts and returns:
 
 ```http
 HTTP/1.1 200 Connection Established
 
 ```
 
-thì sau header section, kết nối chuyển sang **tunnel byte stream** giữa client và đích. Các byte kế tiếp **không phải HTTP response body close-delimited** theo logic response GET thông thường.
+then after the header section, the connection switches to a **tunnel byte stream** between client and target. Subsequent bytes **are not a close-delimited HTTP response body** under normal GET response logic.
 
-Trong trường hợp này server không được gửi các field framing `Content-Length`/`Transfer-Encoding` theo quy tắc của response CONNECT 2xx; client cũng không được tin chúng nếu xuất hiện.
+In this case the server must not send `Content-Length`/`Transfer-Encoding` framing fields per `CONNECT 2xx` rules; the client must ignore them if present.
 
-**Đừng áp dụng máy móc luật HTTP/1.1 tunnel cho HTTP/2/3.** Những phiên bản đó có cơ chế CONNECT và stream framing tương ứng.
+**Do not mechanically apply HTTP/1.1 tunnel rules to HTTP/2/3.** Those versions have their own CONNECT mechanisms and stream framing.
 
-## 13. Transfer-Encoding tồn tại nhưng coding cuối không phải chunked
+## 13. Transfer-Encoding present yet final coding is not chunked
 
-Một trường hợp ít gặp nhưng quan trọng về lý thuyết HTTP/1.1: response dùng `Transfer-Encoding` mà **coding cuối không phải `chunked`**.
+A rare yet theoretically important HTTP/1.1 case: a response uses `Transfer-Encoding` where **the final coding is not `chunked`**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```http
 HTTP/1.1 200 OK
@@ -399,23 +399,23 @@ Content-Type: application/octet-stream
 Transfer-Encoding: gzip
 Connection: close
 
-[byte content đã áp dụng transfer coding gzip]
+[content bytes with transfer coding gzip applied]
 ```
 
-**Dòng trong ngoặc vuông chỉ là mô tả**, không phải gzip bytes thật. Với một response HTTP/1.1 hợp lệ thuộc trường hợp transfer coding cuối không phải chunked, **body length được xác định bằng việc connection close**, vì không có last chunk để chỉ ra end.
+**The line in square brackets is descriptive only**, not real gzip bytes. For a valid HTTP/1.1 response whose final transfer coding is not chunked, **body length is determined by connection close**, because there is no last chunk to indicate the end.
 
-Lưu ý:
+Note:
 
-- Ví dụ này là **minh họa quy tắc framing**, không phải lựa chọn thực tế phổ biến; tương thích với các HTTP client/proxy phải được xác minh.
-- `Transfer-Encoding: gzip` là **transfer coding**, **khác** `Content-Encoding: gzip` (content coding cho representation).
-- Request HTTP/1.1 có `Transfer-Encoding` nhưng coding cuối **không** phải chunked là trường hợp **không hợp lệ về framing**.
-- HTTP/2 và HTTP/3 **không cho phép chunked transfer coding**, có stream framing riêng.
+- This example **illustrates a framing rule**, not a common practical choice; compatibility with HTTP clients/proxies must be verified.
+- `Transfer-Encoding: gzip` is a **transfer coding**, **different** from `Content-Encoding: gzip` (content coding for a representation).
+- An HTTP/1.1 request with `Transfer-Encoding` whose final coding is **not** chunked is **invalid framing**.
+- HTTP/2 and HTTP/3 **do not allow chunked transfer coding** and have their own stream framing.
 
-Không nên tạo response kiểu này chỉ vì muốn “nén dữ liệu”. Với API thông thường, dùng `Content-Encoding: gzip` khi thích hợp và để HTTP stack chọn CL hoặc chunked framing hợp lệ.
+Do not create responses like this just to "compress data." For ordinary APIs, use `Content-Encoding: gzip` when appropriate and let the HTTP stack pick valid CL or chunked framing.
 
-## 14. Request HTTP/1.1 không được mặc định kết thúc bằng đóng kết nối
+## 14. HTTP/1.1 requests do not default to ending on connection close
 
-Đây là điểm cần học thuộc vì dễ lẫn với quy tắc response.
+This is a point to memorize because it is easily confused with the response rule.
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -424,63 +424,63 @@ Content-Type: application/json
 
 ```
 
-Trong HTTP/1.1, nếu request không có `Transfer-Encoding` và không có `Content-Length`, **request message body length được xác định bằng 0**. Server **không được** hiểu rằng client đang gửi body dài tùy ý cho đến khi client đóng connection.
+In HTTP/1.1, if a request has neither `Transfer-Encoding` nor `Content-Length`, **the request message body length is determined to be 0**. The server **must not** assume the client is sending an arbitrary-length body until the client closes the connection.
 
-Điều gì sẽ xảy ra nếu server tự đọc đến EOF?
+What happens if the server reads to EOF anyway?
 
-1. Client có thể đang giữ connection để chờ response.
-2. Server thì chờ client đóng connection.
-3. Hai bên có thể **đứng chờ nhau** cho đến timeout.
-4. Nếu có request kế tiếp trên cùng connection, parser có thể ăn nhầm byte của nó làm body request trước.
+1. The client may keep the connection open waiting for a response.
+2. The server waits for the client to close the connection.
+3. Both sides may **deadlock waiting on each other** until timeout.
+4. If there is a subsequent request on the same connection, the parser may mistakenly consume its bytes as the previous request's body.
 
-### Bảng đối chiếu
+### Comparison table
 
-| Message HTTP/1.1 | Không có CL và TE, không thuộc ngoại lệ | Độ dài mặc định |
+| HTTP/1.1 message | No CL and TE, not an exception | Default length |
 |---|---|---|
-| **Request** | Có | **0 byte body** |
-| **Response thông thường** | Có | **Tới khi connection close** |
-| **Response HEAD/1xx/204/304** | Thuộc ngoại lệ | **0 byte body; kết thúc tại headers** |
+| **Request** | Yes | **0 body bytes** |
+| **Ordinary response** | Yes | **Until connection close** |
+| **HEAD/1xx/204/304 response** | Exception | **0 body bytes; ends at headers** |
 
-Nếu cần gửi request body chưa biết trước độ dài trên HTTP/1.1, ứng dụng có thể dùng **chunked transfer coding** thông qua HTTP client library/hợp đồng được hỗ trợ, thay vì tự phát một request close-delimited.
+If you need to send a request body of unknown length over HTTP/1.1, the application can use **chunked transfer coding** via a supported HTTP client library/contract rather than trying to emit a close-delimited request.
 
-## 15. Streaming: có thể gửi dần nhưng EOF vẫn là dấu kết thúc
+## 15. Streaming: incremental sending is possible yet EOF remains the end marker
 
-Close-delimited response không bắt buộc server buffer toàn bộ content trước khi gửi. Nó có thể gửi từng phần rồi đóng kết nối:
+A close-delimited response does not require the server to buffer all content before sending. It can send incrementally and then close the connection:
 
 ```mermaid
 sequenceDiagram
     participant S as Server
     participant P as HTTP/TCP/TLS/proxy
     participant C as Client
-    S->>P: Headers 200, không CL/TE
+    S->>P: 200 headers, no CL/TE
     P->>C: Headers
-    S->>P: Phần dữ liệu A
+    S->>P: Data part A
     P->>C: Content A
-    S->>P: Phần dữ liệu B
+    S->>P: Data part B
     P->>C: Content B
-    S->>P: Đóng chiều gửi/kết nối
+    S->>P: Close write side/connection
     P->>C: EOF
-    Note over C: Kết thúc close-delimited body
+    Note over C: Close-delimited body ends
 ```
 
-Tuy nhiên:
+However:
 
-- Một lần `write()` hoặc `flush()` **không** bảo đảm client nhận đúng một buffer tương ứng ngay lúc đó.
-- Proxy, compression, TLS và hệ điều hành có thể buffer hoặc gộp dữ liệu.
-- Nếu client đợi toàn bộ body trước khi parse JSON, lợi ích streaming có thể giảm.
-- Nếu server chỉ gửi một phần báo cáo rồi đóng, HTTP framing close-delimited **không tự nhận ra thiếu bản ghi**.
+- A single `write()` or `flush()` **does not** guarantee the client immediately receives a matching buffer.
+- Proxies, compression, TLS, and the OS can buffer or coalesce data.
+- If the client waits for the whole body before parsing JSON, streaming benefits may diminish.
+- If the server only sends part of a report before closing, close-delimited HTTP framing **does not automatically detect missing records**.
 
-### SSE và response sống lâu
+### SSE and long-lived responses
 
-Server-Sent Events dùng `Content-Type: text/event-stream` và có thể giữ HTTP response mở rất lâu. SSE event được phân cách theo **cú pháp SSE**, chẳng hạn dòng trống giữa các events, **không phải dấu kết thúc HTTP response**.
+Server-Sent Events uses `Content-Type: text/event-stream` and can keep an HTTP response open for a long time. SSE events are separated per **SSE syntax**, such as blank lines between events, **not HTTP response end markers**.
 
-Trong HTTP/1.1, một luồng như vậy thường dùng chunked khi hạ tầng hỗ trợ. Một response close-delimited cũng có thể phát bytes theo thời gian rồi đóng, nhưng **không có ranh giới kết thúc body độc lập với EOF**; cần thiết kế reconnect, heartbeat và giới hạn tài nguyên.
+In HTTP/1.1, such a stream usually uses chunked when infrastructure supports it. A close-delimited response can also emit bytes over time and then close, yet **has no body-end boundary independent of EOF**; reconnects, heartbeats, and resource limits must be designed.
 
-**Đừng nhầm event end với message end:** nhận một SSE event hoàn chỉnh không nghĩa đã nhận xong HTTP response.
+**Do not confuse event end with message end:** receiving one complete SSE event does not mean the HTTP response has finished.
 
-## 16. Nhận status 200 khác nhận body hoàn chỉnh
+## 16. Receiving status 200 differs from receiving a complete body
 
-Một ứng dụng Java hoặc JavaScript có thể nhận status/header trước khi body được đọc xong.
+A Java or JavaScript application can receive status/headers before the body finishes being read.
 
 ```mermaid
 sequenceDiagram
@@ -488,22 +488,22 @@ sequenceDiagram
     participant S as Server
     C->>S: GET /v1/reports/R-42
     S-->>C: HTTP/1.1 200 OK + headers (no CL/TE)
-    Note over C: Biết status = 200
+    Note over C: Status = 200 known
     S-->>C: "Dong 1" + LF
     S-->>C: "Dong 2" + LF
-    S--xC: Server lỗi/đóng kết nối trước các dòng còn lại
-    Note over C: EOF hoặc lỗi; không biết đã nhận đủ báo cáo hay chưa chỉ từ framing
+    S--xC: Server errors/closes connection before remaining lines
+    Note over C: EOF or error; framing alone cannot tell if full report arrived
 ```
 
-Có **ba mức hoàn thành**:
+There are **three completion levels**:
 
-| Mức | Điều thực sự đã biết |
+| Level | What is actually known |
 |---|---|
-| **Headers hoàn tất** | Biết response status, media type và quy tắc framing |
-| **HTTP body kết thúc theo framing** | Thấy N byte, last chunk hoặc EOF hợp lệ tùy framing |
-| **Nghiệp vụ hoàn tất** | Đã xác minh nội dung đủ theo schema, số dòng, checksum, trailer/chữ ký hoặc hợp đồng |
+| **Headers complete** | Response status, media type, and framing rule known |
+| **HTTP body ended per framing** | Seen N bytes, last chunk, or valid EOF depending on framing |
+| **Business logic complete** | Content verified sufficient by schema, line count, checksum, trailer/signature, or contract |
 
-Với close-delimited, mức 2 có thể xuất hiện ngay cả khi mức 3 chưa đúng. **Không dùng `response.status === 200` làm bằng chứng đã có toàn bộ file** khi body vẫn đang được đọc.
+With close-delimited, level 2 can occur even when level 3 is false. **Never use `response.status === 200` as proof you have the entire file** while the body is still being read.
 
 ### JavaScript `fetch()`
 
@@ -515,92 +515,92 @@ async function readReport() {
 
   if (!response.ok) throw new Error("HTTP " + response.status);
 
-  // Response headers đã có; bước tiếp theo đọc body tới end/error.
+  // Response headers arrived; next step reads body until end/error.
   const content = await response.text();
-  console.log("Đã nhận text:", content.length, "UTF-16 code units");
+  console.log("Received text:", content.length, "UTF-16 code units");
   return content;
 }
 ```
 
-Browser tự xử lý HTTP framing. JavaScript không cần và không nên đoán xem origin có dùng close-delimited không từ `content.length`. Dù `response.text()` hoàn tất thành công ở cấp HTTP, nếu server chủ động đóng sớm trong close-delimited response, text **vẫn có thể thiếu phần nghiệp vụ** mà tầng HTTP không phát hiện.
+The browser handles HTTP framing automatically. JavaScript does not need and should not guess whether the origin used close-delimited from `content.length`. Even if `response.text()` succeeds at the HTTP layer, if the server closed early in a close-delimited response, the text **may still be missing business portions** undetected by the HTTP layer.
 
-## 17. Phát hiện truncation: CL/chunked và close-delimited khác nhau thế nào?
+## 17. Truncation detection: how do CL/chunked and close-delimited differ?
 
-Hãy giả sử server dự kiến gửi **1.000 byte**.
+Suppose the server expects to send **1,000 bytes**.
 
-| Framing | Server mới gửi 600 byte rồi đóng | Bên nhận biết được gì? |
+| Framing | Server sends only 600 bytes then closes | What can the receiver tell? |
 |---|---|---|
-| `Content-Length: 1000` | EOF khi còn thiếu 400 byte | **Phát hiện thiếu 400 byte** theo framing |
-| `Transfer-Encoding: chunked` | Chưa có last chunk `0` | **Phát hiện body chưa hoàn chỉnh** |
-| **Close-delimited** | EOF sau 600 byte | **Không biết từ framing** rằng đáng lẽ còn 400 byte |
+| `Content-Length: 1000` | EOF with 400 bytes missing | **Detects 400 missing bytes** per framing |
+| `Transfer-Encoding: chunked` | Missing last chunk `0` | **Detects incomplete body** |
+| **Close-delimited** | EOF after 600 bytes | **Cannot tell from framing** that 400 more bytes were expected |
 
-Điểm này không nói rằng mọi close-delimited response **chắc chắn sai**, mà nói **bên nhận không có một tín hiệu hoàn tất độc lập với việc đóng connection để kiểm chứng đủ byte**.
+This does not say every close-delimited response is **definitely wrong**, rather that **the receiver lacks a completion signal independent of connection close to verify enough bytes arrived**.
 
-### Vậy ứng dụng có thể kiểm tra bằng cách nào?
+### So how can the application verify?
 
-- **Định dạng có end marker hợp lệ:** JSON document có thể cần dấu đóng và parser kiểm tra cấu trúc; nhưng JSON hợp lệ **không bảo đảm** số business records mong đợi đã đủ.
-- **Khai báo số record trong metadata độc lập:** sau khi parse, kiểm tra count khớp kỳ vọng.
-- **Checksum/digest/chữ ký:** xác minh toàn vẹn khi có giá trị kỳ vọng được nhận qua một kênh/hợp đồng đủ tin cậy.
-- **Resource identifier + validator:** tải lại với ETag/phiên bản để đối chiếu nội dung.
-- **API dùng framing rõ ràng:** `Content-Length` hoặc `chunked` khi có thể, giúp kiểm tra kết thúc truyền tải tốt hơn.
+- **Formats with valid end markers:** a JSON document may require closing braces checked by the parser; yet valid JSON **does not guarantee** all expected business records arrived.
+- **Declaring record counts in independent metadata:** after parsing, check that the count matches expectations.
+- **Checksums/digests/signatures:** verify integrity when an expected value is obtained through a trusted channel/contract.
+- **Resource identifier + validator:** re-fetch with ETag/version to compare content.
+- **APIs using explicit framing:** `Content-Length` or `chunked` whenever possible, enabling better transfer-end verification.
 
-Ví dụ `{"orders":[...]}` có thể là JSON hợp lệ dù thiếu những đơn mà server chưa kịp đưa vào array; JSON parser chỉ kiểm tra **cú pháp**, không biết đầy đủ dữ liệu nghiệp vụ.
+For example, `{"orders":[...]}` can be valid JSON even if it omits orders the server failed to append to the array; the JSON parser only checks **syntax**, not business data completeness.
 
-## 18. Các lỗi thường thấy: EOF, timeout, reset, gateway error
+## 18. Common errors: EOF, timeout, reset, gateway error
 
-| Quan sát ở client | Có HTTP response/status? | Cách hiểu |
+| Observation at client | HTTP response/status present? | Interpretation |
 |---|---|---|
-| `200 OK` rồi EOF trên close-delimited response | **Có** | Framing kết thúc do close; cần kiểm tra tính đầy đủ nghiệp vụ |
-| `200 OK` + CL=1000, EOF sau 600 byte | **Có**, nhưng body lỗi | Message bị cắt cụt theo CL |
-| `200 OK` + chunked thiếu last chunk | **Có**, nhưng body lỗi | Chunked message chưa hoàn chỉnh |
-| DNS/TLS handshake thất bại trước headers | **Chưa chắc có** | Lỗi truyền tải, không tự gọi là HTTP `500` |
-| TCP reset giữa body | Có thể đã nhận headers | Có thể báo I/O error; không coi là EOF thành công |
-| Client timeout trong lúc chờ EOF | Có thể đã nhận headers | Timeout/hủy, không phải thông điệp hoàn tất |
-| Gateway trả `502 Bad Gateway` | **Có** | Gateway báo lỗi khi trao đổi với upstream |
-| Gateway trả `504 Gateway Timeout` | **Có** | Gateway chờ upstream quá lâu |
+| `200 OK` then EOF on close-delimited response | **Yes** | Framing ended via close; must check business completeness |
+| `200 OK` + CL=1000, EOF after 600 bytes | **Yes**, yet body errored | Message truncated per CL |
+| `200 OK` + chunked missing last chunk | **Yes**, yet body errored | Incomplete chunked message |
+| DNS/TLS handshake failed before headers | **Not necessarily** | Transport error; do not automatically call it HTTP `500` |
+| TCP reset mid-body | May have received headers | May report I/O error; do not treat as successful EOF |
+| Client timeout while waiting for EOF | May have received headers | Timeout/cancellation, not a complete message |
+| Gateway returns `502 Bad Gateway` | **Yes** | Gateway reports error communicating with upstream |
+| Gateway returns `504 Gateway Timeout` | **Yes** | Gateway waited too long for upstream |
 
-**`504 Gateway Timeout` khác client timeout.** `504` là status thực sự do gateway gửi; client timeout có thể không có HTTP status nào. Tương tự, TCP RST hoặc TLS failure không tự sinh ra `500 Internal Server Error`.
+**`504 Gateway Timeout` differs from client timeout.** `504` is an actual status sent by a gateway; a client timeout may have no HTTP status at all. Likewise, TCP RST or TLS failure does not automatically produce `500 Internal Server Error`.
 
-### Khi server lỗi sau khi đã gửi headers?
+### What if the server fails after already sending headers?
 
-Nếu server đã gửi `200 OK` và một phần close-delimited body, nó thường **không thể đổi status line thành `500`** ở giữa cùng response. Nó có thể đóng connection, báo lỗi trong log hoặc dùng một quy ước nội dung/stream khác nếu được thiết kế trước.
+If the server already sent `200 OK` and part of a close-delimited body, it normally **cannot change the status line to `500`** mid-way through the same response. It may close the connection, log the error, or use another content/stream convention if designed upfront.
 
-Điều này làm close-delimited trở nên khó quan sát: client thấy `200` rồi EOF, trong khi server đã lỗi. Nên log tình trạng generation, số byte đã phát, trace ID và trạng thái tác vụ nghiệp vụ.
+This makes close-delimited hard to observe: the client sees `200` then EOF, while the server errored. Log generation state, emitted byte counts, trace IDs, and business task status.
 
-## 19. Gateway và reverse proxy: có thể thay đổi framing giữa các chặng
+## 19. Gateways and reverse proxies: framing can change between hops
 
-Trong hệ thống nhiều tầng:
+In a multi-tier system:
 
 ```mermaid
 flowchart LR
     C["HTTP client"] --> G["Reverse proxy / gateway"]
     G --> O["Origin server"]
-    O -->|"Response close-delimited trên upstream"| G
-    G -->|"Có thể buffer, đổi sang CL/chunked hoặc đóng downstream"| C
+    O -->|"Close-delimited response on upstream"| G
+    G -->|"May buffer, convert to CL/chunked, or close downstream"| C
 ```
 
-Origin có thể gửi response close-delimited; gateway đọc nó đến khi upstream đóng, rồi **chọn cách đóng khung response downstream**. Gateway có thể:
+The origin may send a close-delimited response; the gateway reads it until the upstream closes, and then **chooses how to frame the downstream response**. The gateway can:
 
-1. **Buffer đầy đủ** rồi gửi `Content-Length` tính theo byte content (và biến thể/encoding cuối cùng).
-2. **Stream** ra client bằng `Transfer-Encoding: chunked` nếu đang dùng HTTP/1.1.
-3. **Tiếp tục close-delimited** downstream và đóng connection để kết thúc.
-4. Giao tiếp HTTP/2 hoặc HTTP/3 với client, dùng stream framing theo phiên bản thay vì chunked.
+1. **Buffer completely** and send `Content-Length` calculated over the final content bytes (and variant/encoding).
+2. **Stream** to the client using `Transfer-Encoding: chunked` if speaking HTTP/1.1.
+3. **Continue close-delimited** downstream and close the connection to finish.
+4. Speak HTTP/2 or HTTP/3 with the client, using version-specific stream framing instead of chunked.
 
-**Các lựa chọn đó phụ thuộc cấu hình/hạ tầng**, không phải cứ upstream close-delimited thì downstream chắc chắn close-delimited. Khi debug, phải biết HTTP version và headers **trên chặng đang quan sát**.
+**Those choices depend on configuration and infrastructure**, not an automatic rule that close-delimited upstream implies close-delimited downstream. When debugging, know the HTTP version and headers **on the exact hop being observed**.
 
-### Proxy phải xử lý upstream lỗi an toàn
+### Proxies must handle upstream failures safely
 
-Nếu upstream đóng sớm, gateway cần phân biệt lỗi I/O rõ ràng với EOF bình thường và không tự cam kết body đầy đủ khi chưa có cơ sở. Với close-delimited, **proxy cũng có thể thiếu thông tin để biết server đã gửi đủ dữ liệu nghiệp vụ hay chưa**. Không nên tự thêm `Content-Length` dựa trên kích thước mong đợi chưa được kiểm chứng.
+If the upstream closes early, the gateway needs to distinguish explicit I/O errors from normal EOF and avoid committing to a complete body without basis. With close-delimited, **the proxy may also lack information to know whether the server sent all business data**. Never add `Content-Length` based on an unverified expected size.
 
-Một HTTP intermediary không được để `Content-Length` hoặc `Transfer-Encoding` mâu thuẫn khi chuyển framing giữa các hop; sai lệch này có thể dẫn đến lỗi request/response desynchronization hoặc nguy cơ request smuggling.
+An HTTP intermediary must never leave conflicting `Content-Length` or `Transfer-Encoding` when translating framing across hops; such mismatches can cause request/response desynchronization or request smuggling risks.
 
-## 20. Cache: có thể lưu response close-delimited không?
+## 20. Caching: can a close-delimited response be cached?
 
-Cache HTTP cần xem **status, headers, khả năng lưu, độ mới, validator và tính hoàn chỉnh của representation**. Không được chỉ thấy `200 OK` là lưu ngay tất cả bytes đã đọc.
+HTTP caches must consider **status, headers, cacheability, freshness, validators, and representation completeness**. Never simply see `200 OK` and immediately store all bytes read.
 
-Với close-delimited response, cache chỉ có thể xét phần content đã nhận là kết thúc ở tầng framing khi có **đóng connection tương ứng**. Nhưng ngay cả như vậy, cache **không được suy diễn** rằng dữ liệu nghiệp vụ “không thiếu bản ghi” nếu server đã đóng sớm trước khi tạo xong report.
+With a close-delimited response, a cache can only regard the received content as ended at the framing layer when a **corresponding connection close** occurs. Even then, the cache **must not infer** that business data is "missing no records" if the server closed early before finishing report generation.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -612,9 +612,9 @@ Connection: close
 {"id":"P-42","price":120000}
 ```
 
-Nếu response thật sự close-delimited, EOF hoàn tất việc đọc message ở tầng framing. Quy tắc cache còn phải xem `private`, freshness và validator; **không mặc định cache luôn lưu** hay browser nhất thiết truy cập origin mỗi lần.
+If the response truly is close-delimited, EOF completes reading the message at the framing layer. Caching rules also evaluate `private`, freshness, and validators; **never assume caches always store** or that the browser always hits the origin every time.
 
-### Khi xác thực lại cache
+### When revalidating cache
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -630,13 +630,13 @@ Cache-Control: private, max-age=30
 
 ```
 
-`304` **không có body**. Nó kết thúc sau headers dù connection vẫn có thể mở. **Không được** áp dụng “thiếu CL và TE thì chờ EOF” cho `304`.
+`304` **has no body**. It ends after headers even while the connection may remain open. **Do not** apply "missing CL and TE means wait for EOF" to `304`.
 
-**`no-cache` không giống `no-store`**: `no-cache` cho phép lưu nhưng yêu cầu xác thực lại trước khi dùng, còn `no-store` yêu cầu không lưu. Hai chỉ thị này không phải cơ chế xác định body end.
+**`no-cache` is not `no-store`**: `no-cache` allows storing yet requires revalidation before use, whereas `no-store` forbids storing. Neither directive determines body end.
 
-## 21. Redirect và content negotiation: mỗi response có ranh giới riêng
+## 21. Redirects and content negotiation: each response has its own boundary
 
-### Redirect tạo một lượt response rồi có thể thêm request
+### Redirect produces one response turn and potentially another request
 
 ```http
 HTTP/1.1 307 Temporary Redirect
@@ -645,11 +645,11 @@ Content-Length: 0
 
 ```
 
-Response `307` trong ví dụ **có CL=0** nên không cần connection close để đánh dấu một body rỗng. Nếu client quyết định theo `Location`, nó gửi **một request mới**. `307` giữ method và body khi client theo chuyển hướng; `303` thường hướng dùng `GET`. `304` không phải redirect.
+The `307` response in the example **has CL=0**, so it does not need connection close to mark an empty body. If the client decides to follow `Location`, it sends **a new request**. `307` preserves method and body when following the redirect; `303` typically directs using `GET`. `304` is not a redirect.
 
-Một response redirect cũng có thể có body giải thích; khi đó **framing của chính response redirect** vẫn phải được xử lý đúng trước khi tái sử dụng connection.
+A redirect response may also carry an explanatory body; in that case, **the framing of the redirect response itself** must be handled properly before reusing the connection.
 
-### Content negotiation có thể đổi kích thước body
+### Content negotiation can change body size
 
 ```http
 GET /v1/reports/R-42 HTTP/1.1
@@ -659,21 +659,21 @@ Accept-Encoding: gzip
 
 ```
 
-Server có thể chọn CSV và `Content-Encoding: gzip`. Nếu response close-delimited, nó gửi **byte content đã áp dụng gzip** cho tới EOF. Ứng dụng giải nén để đọc CSV sau khi HTTP stack xử lý framing.
+The server may select CSV and `Content-Encoding: gzip`. If the response is close-delimited, it sends **gzip-encoded content bytes** until EOF. The application decompresses to read CSV after the HTTP stack handles framing.
 
-| Header/cơ chế | Nó trả lời câu hỏi gì? | Không phải... |
+| Header/mechanism | What question does it answer? | Is not... |
 |---|---|---|
-| `Content-Type` | Body là JSON, CSV, HTML...? | Tín hiệu kết thúc body |
-| `Content-Encoding` | Content đã được gzip/br...? | Cơ chế chunk/EOF |
-| `Accept` / `Accept-Encoding` | Client muốn nhận kiểu/encoding nào? | Số byte response |
-| `Vary` | Header request nào ảnh hưởng lựa chọn representation để cache phân biệt? | Header độ dài |
-| `Content-Length` / chunked / close | Ranh giới body theo HTTP/1.1 | Format nghiệp vụ |
+| `Content-Type` | Is the body JSON, CSV, HTML...? | A body-end signal |
+| `Content-Encoding` | Was content gzip/br-encoded...? | A chunk/EOF mechanism |
+| `Accept` / `Accept-Encoding` | Which type/encoding does the client want? | Response byte count |
+| `Vary` | Which request headers affect representation selection for cache keying? | A length header |
+| `Content-Length` / chunked / close | Body boundary per HTTP/1.1 | Business format |
 
-**Không dùng việc parse CSV xong một dòng để kết thúc close-delimited response.** Dấu xuống dòng CSV là content; kết thúc HTTP response do framing quyết định.
+**Do not use finishing parsing one CSV row to end a close-delimited response.** CSV newlines are content; HTTP response end is decided by framing.
 
-## 22. Range request, kiểm tra toàn vẹn và tải tiếp
+## 22. Range requests, integrity checking, and resuming downloads
 
-Với tệp lớn, client có thể muốn tải một phần bằng `Range`:
+For large files, clients may want to download partially using `Range`:
 
 ```http
 GET /v1/files/F-42 HTTP/1.1
@@ -682,24 +682,24 @@ Range: bytes=100-199
 
 ```
 
-Response `206 Partial Content` có thể chứa `Content-Range: bytes 100-199/1000`. Hợp đồng cho biết **vị trí byte trong representation**, độc lập với việc HTTP message hiện tại dùng `Content-Length`, chunked hay close-delimited.
+A `206 Partial Content` response may contain `Content-Range: bytes 100-199/1000`. The contract indicates the **byte positions within the representation**, independently of whether the current HTTP message uses `Content-Length`, chunked, or close-delimited.
 
-**Điểm quan trọng:** nếu một response close-delimited bị đóng sớm, client **không tự biết đã nhận hết dải mong muốn**, trừ khi kiểm tra được số byte mong đợi từ thông tin Range/Content-Range/hợp đồng hoặc giá trị kiểm chứng tương ứng.
+**Important point:** if a close-delimited response closes early, the client **does not automatically know whether it received the entire requested range**, unless it can verify the expected byte count from Range/Content-Range/contract metadata or corresponding verification values.
 
-Với tải tiếp (resume):
+For resuming downloads:
 
-- Lưu **offset byte chính xác** đã xác minh, không dựa vào số ký tự đã decode.
-- Kiểm tra validator đủ mạnh như ETag khi sử dụng `If-Range` theo hợp đồng.
-- Không ghép những dải thuộc **hai phiên bản khác nhau** của tài nguyên.
-- Kiểm tra tài nguyên thực sự hỗ trợ range và response có status/Content-Range phù hợp; nếu server trả `200` thay `206`, không ghép mù vào file cũ.
+- Persist the **exact verified byte offset**, not decoded character counts.
+- Verify a sufficiently strong validator such as ETag when using `If-Range` per contract.
+- Never stitch ranges belonging to **two different versions** of a resource.
+- Check that the resource actually supports ranges and that the response has matching status/Content-Range; if the server returns `200` instead of `206`, do not blindly append to the old file.
 
-Close-delimited framing không cấm tải range, nhưng đòi ứng dụng cẩn thận hơn trong việc xác định **đủ byte** và **cùng phiên bản dữ liệu**.
+Close-delimited framing does not forbid range downloads, yet requires greater care in verifying **full byte count** and **same data version**.
 
-## 23. Thực hành Java: tạo một close-delimited response trên loopback
+## 23. Java practice: producing a close-delimited response on loopback
 
-Để kiểm chứng mà không phụ thuộc mạng bên ngoài, ta tạo một HTTP/1.1 server **một lượt gọi** trên `127.0.0.1`. Ví dụ chủ động gửi status và headers **không có `Content-Length`, không có `Transfer-Encoding`**, rồi ghi content và **đóng socket**.
+To verify without external network dependencies, we create a **single-turn** HTTP/1.1 server on `127.0.0.1`. The example intentionally sends status and headers **without `Content-Length` and without `Transfer-Encoding`**, writes content, and **closes the socket**.
 
-Đây là **mã thực hành dùng Java standard library**, không phải HTTP server production. Không đặt nó ra Internet; không tự viết HTTP parser tương tự để xử lý dữ liệu không tin cậy.
+This is **practice code using the Java standard library**, not a production HTTP server. Do not expose it to the Internet; do not write similar HTTP parsers to handle untrusted input.
 
 ```java
 import java.io.EOFException;
@@ -716,25 +716,25 @@ public class CloseDelimitedDemoServer {
                 8090, 1, InetAddress.getByName("127.0.0.1"))) {
             System.out.println("Listening on http://127.0.0.1:8090/report");
 
-            // Chỉ phục vụ một request GET đơn giản để quan sát framing.
+            // Serve only one simple GET request to observe framing.
             try (Socket socket = server.accept()) {
                 socket.setSoTimeout(5000);
                 InputStream in = socket.getInputStream();
 
-                // Bỏ qua request headers của ví dụ test tới CRLF CRLF.
-                // Không dùng logic này làm HTTP parser production.
+                // Skip test example request headers until CRLF CRLF.
+                // Do not use this logic as a production HTTP parser.
                 int[] marker = {13, 10, 13, 10};
                 int matched = 0;
                 int count = 0;
                 while (matched < 4 && count < 16384) {
                     int b = in.read();
-                    if (b == -1) throw new EOFException("Request bị ngắt");
+                    if (b == -1) throw new EOFException("Request interrupted");
                     matched = (b == marker[matched]) ? matched + 1
                         : (b == marker[0] ? 1 : 0);
                     count++;
                 }
                 if (matched != 4) {
-                    throw new IllegalArgumentException("Request headers quá dài");
+                    throw new IllegalArgumentException("Request headers too long");
                 }
 
                 String headers =
@@ -748,42 +748,42 @@ public class CloseDelimitedDemoServer {
                 out.write("Dong 1\n".getBytes(StandardCharsets.UTF_8));
                 out.write("Dong 2\n".getBytes(StandardCharsets.UTF_8));
                 out.flush();
-            } // Close Socket: server kết thúc close-delimited response.
+            } // Closing Socket: server ends close-delimited response.
         }
     }
 }
 ```
 
-### Vì sao ví dụ này là close-delimited?
+### Why is this example close-delimited?
 
-- Response bắt đầu bằng `HTTP/1.1 200 OK`.
-- Header section kết thúc bằng `\r\n\r\n`.
-- Không có `Content-Length` và `Transfer-Encoding`.
-- Đây là response `200` thông thường cho `GET`, không thuộc nhóm no-body đặc biệt.
-- Sau khi ghi `Dong 1\nDong 2\n`, server đóng socket, client thấy EOF.
+- The response starts with `HTTP/1.1 200 OK`.
+- The header section ends with `\r\n\r\n`.
+- There is no `Content-Length` and no `Transfer-Encoding`.
+- This is an ordinary `200` response to `GET`, not part of the special no-body group.
+- After writing `Dong 1\nDong 2\n`, the server closes the socket and the client sees EOF.
 
-**Hai lần `out.write()` không tạo hai HTTP messages, hai chunks hay hai business records theo giao thức.** Ở đây chỉ có **một response**, content là một chuỗi text. Không có chunk-size `0` nào được tạo.
+**Two `out.write()` calls do not create two HTTP messages, two chunks, or two business records under the protocol.** Here there is only **one response**, whose content is a text string. No `0` chunk-size is generated.
 
-### Cách chạy trong môi trường học thử
+### How to run in a learning test environment
 
-Lưu thành `CloseDelimitedDemoServer.java` trong môi trường test riêng rồi chạy:
+Save as `CloseDelimitedDemoServer.java` in a dedicated test environment and run:
 
 ```bash
 javac CloseDelimitedDemoServer.java
 java CloseDelimitedDemoServer
 ```
 
-Server xử lý một kết nối rồi kết thúc. Muốn chạy lệnh curl thứ hai, **khởi động lại server**. Những lệnh này chỉ được trình bày như bài thực hành; không cần chạy chúng khi soạn tài liệu.
+The server handles one connection and exits. To run a second curl command, **restart the server**. These commands are presented solely as practice steps; do not run them while authoring docs.
 
-## 24. Quan sát response bằng curl
+## 24. Observing the response with curl
 
-Khi server loopback ở mục trước đang chạy, gọi:
+While the loopback server from the previous section is running, call:
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8090/report
 ```
 
-Kỳ vọng thấy:
+Expected output:
 
 ```http
 HTTP/1.1 200 OK
@@ -795,25 +795,25 @@ Dong 1
 Dong 2
 ```
 
-Chạy lại server rồi dùng:
+Restart the server and run:
 
 ```bash
 curl --http1.1 -v http://127.0.0.1:8090/report
 ```
 
-`-v` giúp xem request/response metadata và thông tin kết nối. Phần body trên stdout không tự nói đây là CL, chunked hay close-delimited; **phải xem headers và hành vi EOF**.
+`-v` lets you see request/response metadata and connection information. The body on stdout alone does not say whether it was CL, chunked, or close-delimited; **you must inspect headers and EOF behavior**.
 
-Với Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`. Nếu bạn muốn dùng tiện ích curl đã cài, chọn:
+With Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`. If you want the installed curl utility, use:
 
 ```powershell
 curl.exe --http1.1 -i http://127.0.0.1:8090/report
 ```
 
-**Lưu ý:** ví dụ là HTTP loopback không có dữ liệu nhạy cảm. Đừng gửi credential thật qua HTTP không mã hóa; với HTTPS, `curl -v` có thể in headers chứa token/cookie và cần che trước khi chia sẻ log.
+**Note:** the example is unencrypted loopback HTTP with no sensitive data. Never send real credentials over unencrypted HTTP; with HTTPS, `curl -v` may print headers containing tokens/cookies that must be redacted before sharing logs.
 
-## 25. Java HttpClient: đọc body tới khi kết thúc nhưng không biết nội dung nghiệp vụ đủ hay chưa
+## 25. Java HttpClient: reads the body until end, yet cannot know if business content is complete
 
-Java 11+ có thể gọi server học thử bằng `java.net.http.HttpClient`:
+Java 11+ can call the practice server using `java.net.http.HttpClient`:
 
 ```java
 import java.net.URI;
@@ -844,18 +844,18 @@ public class CloseDelimitedDemoClient {
 }
 ```
 
-Chạy server rồi gọi client một lần:
+Run the server then invoke the client once:
 
 ```bash
 javac CloseDelimitedDemoClient.java
 java CloseDelimitedDemoClient
 ```
 
-`BodyHandlers.ofString()` thu nhận body rồi trả cho ứng dụng dạng text. Với response close-delimited, HTTP library đọc tới khi nhận được tín hiệu kết thúc kết nối/stream phù hợp.
+`BodyHandlers.ofString()` collects the body and returns it to the application as text. For a close-delimited response, the HTTP library reads until it receives the appropriate connection/stream termination signal.
 
-### Nếu dùng `ofInputStream()`?
+### What if using `ofInputStream()`?
 
-`HttpResponse<InputStream>` cho phép mã ứng dụng đọc body dần. Việc nhận được `HttpResponse` **có thể xảy ra trước khi đã đọc xong body**; cần đọc và đóng stream, xử lý IOException/timeout và giới hạn dữ liệu:
+`HttpResponse<InputStream>` lets application code read the body incrementally. Receiving `HttpResponse` **can happen before the body has finished being read**; you must read and close the stream, handle IOException/timeout, and cap data size:
 
 ```java
 HttpResponse<java.io.InputStream> response = client.send(
@@ -865,195 +865,195 @@ try (java.io.InputStream body = response.body()) {
     byte[] buffer = new byte[4096];
     int n;
     while ((n = body.read(buffer)) != -1) {
-        // Xử lý đúng n byte vừa nhận; không coi một lần read là một record.
+        // Process exact n bytes just received; do not treat one read as one record.
         System.out.println("Received bytes: " + n);
     }
 }
 ```
 
-Đây là mảnh code minh họa, giả sử `client` và `request` đã được khai báo. **Vòng đọc gặp EOF trong close-delimited response chỉ xác nhận ranh giới mà HTTP parser quan sát được.** Nó không thể tự xác minh phía server định gửi bao nhiêu dòng báo cáo.
+This is an illustrative snippet assuming `client` and `request` are already declared. **The read loop hitting EOF in a close-delimited response only confirms the boundary observed by the HTTP parser.** It cannot verify how many report lines the server intended to send.
 
-## 26. Bảo mật, request smuggling và giới hạn tài nguyên
+## 26. Security, request smuggling, and resource limits
 
-Close-delimited framing có liên quan đến độ an toàn của parser, proxy và connection:
+Close-delimited framing interacts with parser, proxy, and connection safety:
 
-| Rủi ro | Điều cần làm |
+| Risk | What must be done |
 |---|---|
-| Client chờ EOF mãi do server giữ connection mở | Timeout, deadline và hủy request đúng cách |
-| Response không CL/TE nhưng server muốn dùng lại connection | Không dùng lại connection khi body chỉ biết kết thúc bằng close |
-| Response CL khai 1.000 nhưng server đóng sau 600 byte | Báo incomplete body, không coi EOF thay CL |
-| Response chunked thiếu last chunk | Báo truncation, không coi EOF thay `0` |
-| Header `Content-Length` mâu thuẫn hoặc cùng `Transfer-Encoding` | HTTP stack tuân thủ precedence/an toàn, không đoán một độ dài |
-| Proxy và origin hiểu khác ranh giới HTTP message | Cập nhật parser, từ chối input mơ hồ; tránh request/response desynchronization |
-| Response body quá lớn hoặc stream không dứt | Giới hạn byte/buffer, tốc độ, timeout, memory |
-| Nội dung nén sau khi giải mã quá lớn | Giới hạn cả byte nhận và dữ liệu sau decompression |
-| Lưu nhầm response chưa đầy đủ | Cache/download phải kiểm tra completeness và chính sách |
+| Client waits forever for EOF because server keeps connection open | Proper timeouts, deadlines, and request cancellation |
+| Response lacks CL/TE yet server wants to reuse connection | Never reuse a connection when the body only ended by close |
+| CL response declares 1,000 yet server closes after 600 bytes | Report incomplete body; never substitute EOF for CL |
+| Chunked response lacks last chunk | Report truncation; never substitute EOF for `0` |
+| Conflicting `Content-Length` headers or paired with `Transfer-Encoding` | HTTP stack enforces precedence/safety, never guesses a length |
+| Proxy and origin disagree on HTTP message boundaries | Update parsers, reject ambiguous inputs; prevent request/response desynchronization |
+| Response body oversized or unbounded stream | Limit bytes/buffers, rate, timeouts, memory |
+| Compressed content expands too large after decoding | Limit both received bytes and post-decompression data |
+| Caching an incomplete response mistakenly | Caches/downloads must enforce completeness and policy |
 
-### Request smuggling khác close-delimited đúng chuẩn
+### Request smuggling differs from valid close-delimited responses
 
-**HTTP request smuggling** thường liên quan đến các thành phần diễn giải **request framing** không giống nhau, chẳng hạn header `Content-Length`/`Transfer-Encoding` mâu thuẫn. Điều đó **không có nghĩa** mọi close-delimited response đều là tấn công.
+**HTTP request smuggling** generally involves components interpreting **request framing** differently, such as conflicting `Content-Length`/`Transfer-Encoding` headers. That **does not mean** every close-delimited response is an attack.
 
-Ngược lại, nếu ai đó tự viết parser xem **request** không có CL/TE là “đọc tới EOF”, họ đã áp dụng sai quy tắc response sang request, dẫn tới nguy cơ chờ vô hạn hoặc nhầm ranh giới. Đây là lý do cần dùng HTTP parser chuẩn, nhất quán qua các hop.
+Conversely, if someone writes a custom parser treating a **request** without CL/TE as "read to EOF," they have misapplied a response rule to requests, risking infinite waits or boundary confusion. That is why standard HTTP parsers, consistent across all hops, are necessary.
 
-Không tạo/kiểm thử thông điệp framing mơ hồ trên hệ thống sản xuất hoặc mạng không được phép.
+Do not generate or test ambiguous framing messages on production systems or unauthorized networks.
 
-## 27. HTTP/2 và HTTP/3: đóng connection không phải cách bình thường để kết thúc response
+## 27. HTTP/2 and HTTP/3: closing the connection is not the normal way to end a response
 
-HTTP/2 và HTTP/3 vẫn giữ ngữ nghĩa request, response, method, status, header và body nhưng có **stream framing** khác HTTP/1.1.
+HTTP/2 and HTTP/3 preserve request, response, method, status, header, and body semantics, yet have **stream framing** distinct from HTTP/1.1.
 
-| Câu hỏi | HTTP/1.1 close-delimited | HTTP/2 | HTTP/3 |
+| Question | HTTP/1.1 close-delimited | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Đơn vị mang content | Byte stream của connection HTTP/1.1 | DATA frames trên một HTTP/2 stream | DATA frames trên QUIC request stream |
-| Response end thông thường | **EOF của connection** khi không có framing khác | `END_STREAM` trên stream | Kết thúc QUIC stream hợp lệ |
-| Có cần đóng toàn bộ connection để kết thúc một response? | **Có** với close-delimited H1 | **Không** | **Không** |
-| Có dùng `Transfer-Encoding: chunked`? | Không ở close-delimited; H1 có thể dùng chunked thay thế | **Không** | **Không** |
-| Nhiều stream đồng thời trên một connection? | Không có multiplexing theo H2/H3 | Có | Có |
-| Connection bị ngắt bất thường | Có thể trông như EOF trong close-delimited hoặc báo I/O error | Có thể làm nhiều stream lỗi, không phải end bình thường | Có thể làm nhiều QUIC streams lỗi, không phải end bình thường |
+| Content carrier | HTTP/1.1 connection byte stream | DATA frames on an HTTP/2 stream | DATA frames on a QUIC request stream |
+| Normal response end | **Connection EOF** when no other framing applies | `END_STREAM` on the stream | Valid QUIC stream termination |
+| Must close whole connection to end one response? | **Yes** for H1 close-delimited | **No** | **No** |
+| Uses `Transfer-Encoding: chunked`? | Not in close-delimited; H1 can use chunked instead | **No** | **No** |
+| Multiple concurrent streams on one connection? | No H2/H3-style multiplexing | Yes | Yes |
+| Connection dropped abnormally | May look like EOF in close-delimited or report I/O error | Can fail multiple streams, not a normal end | Can fail multiple QUIC streams, not a normal end |
 
 ```mermaid
 sequenceDiagram
-    participant C as Client HTTP/2
-    participant S as Server HTTP/2
+    participant C as HTTP/2 client
+    participant S as HTTP/2 server
     C->>S: HEADERS: GET /v1/reports/R-42, END_STREAM
     S-->>C: HEADERS: :status=200
     S-->>C: DATA frame: part A
     S-->>C: DATA frame: part B + END_STREAM
-    Note over C: Response stream kết thúc; connection vẫn có thể mở
+    Note over C: Response stream ends; connection can remain open
 ```
 
-Trong HTTP/2, `END_STREAM` hoàn thành một chiều stream mà không cần đóng TCP. Trong HTTP/3, QUIC cung cấp kết thúc stream theo giao thức, không phải đóng toàn bộ QUIC connection để đánh dấu body end. Vì vậy **không chuyển quy tắc close-delimited H1 thành quy tắc phân định trên H2/H3**.
+In HTTP/2, `END_STREAM` completes one direction of a stream without closing TCP. In HTTP/3, QUIC provides protocol-level stream termination rather than closing the entire QUIC connection to signal body end. Therefore **do not carry H1 close-delimited rules over into H2/H3 delimitation rules**.
 
-`Content-Length` vẫn có thể xuất hiện trên H2/H3 với quy tắc nhất quán của content length, nhưng **không thay thế stream framing**. Khi gateway chuyển HTTP/2–3 sang HTTP/1.1, nó phải chọn framing H1 hợp lệ và xử lý byte content chính xác.
+`Content-Length` can still appear in H2/H3 with content-length consistency rules, yet **does not replace stream framing**. When a gateway translates HTTP/2–3 to HTTP/1.1, it must choose valid H1 framing and handle content bytes accurately.
 
-## 28. Các sai lầm thường gặp
+## 28. Common mistakes
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 |---|---|---|
-| “Response HTTP/1.1 không có CL thì luôn đọc đến EOF.” | **Sai** | Phải kiểm tra HEAD/1xx/204/304/CONNECT và TE trước |
-| “`Connection: close` chính là Content-Length.” | **Sai** | Nó mô tả lifecycle connection, không đếm byte |
-| “Nếu có CL và Connection: close, EOF ưu tiên hơn CL.” | **Sai** | CL hợp lệ và áp dụng quyết định body length |
-| “Chunked response kết thúc khi connection đóng.” | **Sai** | Kết thúc hợp lệ bằng last chunk và trailers |
-| “Close-delimited response luôn không hợp lệ.” | **Sai** | HTTP/1.1 có quy tắc framing này |
-| “Close-delimited phát hiện được nội dung thiếu vì có EOF.” | **Sai** | EOF không cho biết server định gửi thêm bao nhiêu byte |
-| “HTTP 200 có nghĩa báo cáo đã truyền đủ.” | **Sai** | Body có thể bị cắt/thiếu dữ liệu |
-| “Request không có CL/TE đọc tới EOF giống response.” | **Sai** | Request body mặc định 0 byte |
-| “Server có thể gửi response kế trên connection close-delimited.” | **Sai** | Client không thể tách ranh giới mà không có close |
-| “Response HEAD không có CL/TE thì chờ đóng kết nối.” | **Sai** | HEAD không có response content |
-| “304 là redirect tới tài nguyên mới.” | **Sai** | `304` là cache validation, không có body |
-| “JavaScript có thể xác định framing từ text.length.” | **Sai** | Độ dài chuỗi không cho biết framing/bytes trên mạng |
-| “EOF luôn là lỗi kết nối.” | **Sai** | EOF có thể là ranh giới được dùng hợp lệ trong close-delimited response |
-| “Một lần socket read luôn trả một message.” | **Sai** | TCP và HTTP parser có các ranh giới riêng |
-| “HTTP/2 cũng dùng EOF TCP để kết thúc mỗi response.” | **Sai** | HTTP/2 dùng END_STREAM |
+| "An HTTP/1.1 response without CL always reads until EOF." | **False** | Must check HEAD/1xx/204/304/CONNECT and TE first |
+| "`Connection: close` is itself Content-Length." | **False** | It describes connection lifecycle, does not count bytes |
+| "If CL and `Connection: close` are present, EOF overrides CL." | **False** | Valid, applicable CL determines body length |
+| "A chunked response ends when the connection closes." | **False** | Validly ends at last chunk and trailers |
+| "A close-delimited response is always invalid." | **False** | HTTP/1.1 defines this framing rule |
+| "Close-delimited detects missing content because it has EOF." | **False** | EOF does not reveal how many more bytes the server meant to send |
+| "HTTP 200 means the report delivered completely." | **False** | Body can be truncated or missing data |
+| "A request without CL/TE reads to EOF just like a response." | **False** | Request body defaults to 0 bytes |
+| "Server can send a next response on a close-delimited connection." | **False** | Client cannot separate boundaries without closing |
+| "A HEAD response without CL/TE waits for connection close." | **False** | HEAD has no response content |
+| "304 is a redirect to a new resource." | **False** | `304` is cache validation with no body |
+| "JavaScript can determine framing from `text.length`." | **False** | String length does not tell wire framing or bytes |
+| "EOF is always a connection error." | **False** | EOF can be a valid boundary in close-delimited responses |
+| "One socket read always returns one message." | **False** | TCP and HTTP parsers have separate boundaries |
+| "HTTP/2 also uses TCP EOF to end each response." | **False** | HTTP/2 uses END_STREAM |
 
-## 29. Bài tập tình huống và đáp án gợi ý
+## 29. Scenario exercises and suggested answers
 
-### Bài 1 — response close-delimited cơ bản
+### Exercise 1 — basic close-delimited response
 
-Server trả `HTTP/1.1 200 OK`, `Content-Type: text/plain`, không CL/TE, rồi gửi `hello` và đóng connection. Client biết body đã kết thúc nhờ đâu?
+The server returns `HTTP/1.1 200 OK`, `Content-Type: text/plain`, no CL/TE, sends `hello`, and closes the connection. How does the client know the body ended?
 
-**Đáp án:** EOF/connection close theo quy tắc close-delimited response.
+**Answer:** EOF/connection close per close-delimited response rules.
 
-### Bài 2 — Connection: close kèm CL
+### Exercise 2 — `Connection: close` with CL
 
-Response có `Content-Length: 5` và `Connection: close`. Server chỉ gửi `hell` rồi đóng. Có hoàn chỉnh không?
+A response has `Content-Length: 5` and `Connection: close`. The server sends only `hell` and closes. Is it complete?
 
-**Đáp án:** Không. CL yêu cầu 5 byte, mới nhận 4 byte; EOF không thay thế CL.
+**Answer:** No. CL requires 5 bytes, only 4 bytes arrived; EOF does not replace CL.
 
-### Bài 3 — Connection còn mở
+### Exercise 3 — connection remains open
 
-Server trả `200 OK` không CL/TE, gửi `hello` rồi giữ connection mở mãi. Client có biết body đã hết không?
+The server returns `200 OK` without CL/TE, sends `hello`, and keeps the connection open indefinitely. Does the client know the body has ended?
 
-**Đáp án:** Không. Với close-delimited response, client cần EOF, hoặc phải timeout/hủy nếu server không đóng.
+**Answer:** No. For a close-delimited response, the client needs EOF, or must timeout/cancel if the server never closes.
 
-### Bài 4 — HEAD
+### Exercise 4 — HEAD
 
-Response cho `HEAD` không CL/TE. Client có đợi EOF không?
+A response to `HEAD` has no CL/TE. Does the client wait for EOF?
 
-**Đáp án:** Không. HEAD response không có body và kết thúc ở header section.
+**Answer:** No. A HEAD response has no body and ends at the header section.
 
-### Bài 5 — 204
+### Exercise 5 — 204
 
-Response `204 No Content` không CL/TE nhưng server vẫn giữ connection để tái sử dụng. Nó có bị thiếu body không?
+A `204 No Content` response has no CL/TE, yet the server keeps the connection open for reuse. Is it missing a body?
 
-**Đáp án:** Không. `204` theo ngữ nghĩa không có content; nó hoàn tất ngay sau headers.
+**Answer:** No. `204` semantically has no content; it finishes right after headers.
 
-### Bài 6 — 304
+### Exercise 6 — 304
 
-Server trả `304 Not Modified` và `ETag`, connection không đóng. Cache có cần đợi một JSON body đến EOF không?
+The server returns `304 Not Modified` and `ETag`, and the connection does not close. Must the cache wait for a JSON body until EOF?
 
-**Đáp án:** Không. `304` không có body; cache dùng representation đã lưu theo quy tắc.
+**Answer:** No. `304` has no body; the cache reuses the stored representation per rules.
 
-### Bài 7 — CONNECT 200
+### Exercise 7 — CONNECT 200
 
-Proxy trả `200 Connection Established` cho request `CONNECT`. Byte sau headers là gì?
+A proxy returns `200 Connection Established` to a `CONNECT` request. What are the bytes after headers?
 
-**Đáp án:** Byte của tunnel, không phải body close-delimited của response HTTP.
+**Answer:** Tunnel bytes, not a close-delimited body of an HTTP response.
 
-### Bài 8 — request không CL/TE
+### Exercise 8 — request without CL/TE
 
-Một HTTP/1.1 `POST` không có CL hoặc TE, phần headers đã kết thúc. Server có nên chờ client đóng socket để lấy JSON body?
+An HTTP/1.1 `POST` has neither CL nor TE, and headers have ended. Should the server wait for the client to close the socket to read a JSON body?
 
-**Đáp án:** Không. Request body length mặc định là 0; nếu nghiệp vụ cần JSON thì request chưa cung cấp content theo framing hợp lệ.
+**Answer:** No. Default request body length is 0; if business logic needs JSON, the request failed to provide content under valid framing.
 
-### Bài 9 — chunked thiếu last chunk
+### Exercise 9 — chunked missing last chunk
 
-Response chunked nhận đủ chunk data `hello` nhưng connection đóng trước `0\r\n\r\n`. Có thể coi hoàn tất giống close-delimited không?
+A chunked response received all chunk data `hello`, yet the connection closes before `0\r\n\r\n`. Can it be treated as complete like close-delimited?
 
-**Đáp án:** Không. Khi chunked framing áp dụng, thiếu last chunk có nghĩa message không hoàn chỉnh.
+**Answer:** No. When chunked framing applies, missing the last chunk means the message is incomplete.
 
-### Bài 10 — close-delimited bị cắt giữa báo cáo
+### Exercise 10 — close-delimited cut mid-report
 
-Server định gửi 100 dòng, mới gửi 60 dòng rồi đóng bình thường. Client chỉ có HTTP headers không CL/TE và các dòng text; có chứng minh thiếu 40 dòng được không?
+The server meant to send 100 lines, sent 60 lines, and closed normally. The client has only HTTP headers without CL/TE and the text lines; can it prove 40 lines are missing?
 
-**Đáp án:** Không chỉ bằng HTTP framing. Nếu hợp đồng có tổng số dòng hoặc checksum/marker cuối đủ tin cậy, ứng dụng mới có thể phát hiện.
+**Answer:** Not from HTTP framing alone. Only if the contract has a reliable line count, checksum, or end marker can the application detect it.
 
-### Bài 11 — HTTP/2
+### Exercise 11 — HTTP/2
 
-HTTP/2 server gửi DATA rồi `END_STREAM` nhưng vẫn giữ TCP connection mở. Response đã kết thúc chưa?
+An HTTP/2 server sends DATA and `END_STREAM` yet keeps the TCP connection open. Has the response ended?
 
-**Đáp án:** Có, nếu stream kết thúc hợp lệ. HTTP/2 dùng stream framing, không đợi đóng connection.
+**Answer:** Yes, if the stream ended validly. HTTP/2 uses stream framing and does not wait for connection close.
 
-### Bài 12 — gateway
+### Exercise 12 — gateway
 
-Origin gửi close-delimited tới gateway; gateway buffer đủ content rồi gửi CL tới client. Client cuối có đang đọc một close-delimited response không?
+The origin sends close-delimited to a gateway; the gateway buffers full content and sends CL to the client. Is the final client reading a close-delimited response?
 
-**Đáp án:** Không nhất thiết. Trên chặng client–gateway, response đã được đóng khung bằng CL; framing là đặc tính của từng chặng.
+**Answer:** Not necessarily. On the client–gateway hop, the response was framed with CL; framing is a per-hop property.
 
-### Bài 13 — TLS
+### Exercise 13 — TLS
 
-Client đang đọc HTTPS response close-delimited nhưng gặp lỗi TLS/ngắt kết nối bất thường trước khi xác định end hợp lệ. Có thể nói nội dung đã đủ chỉ vì socket không còn byte?
+A client reading a close-delimited HTTPS response hits a TLS error / abnormal disconnect before a valid end is confirmed. Can the content be called complete just because no more bytes are on the socket?
 
-**Đáp án:** Không. Cần tuân thủ kết quả của TLS/HTTP library, đánh giá lỗi/truncation và kiểm chứng nội dung nếu nghiệp vụ yêu cầu.
+**Answer:** No. Follow the TLS/HTTP library result, treat it as error/truncation, and verify content if business logic requires.
 
-### Bài 14 — POST timeout
+### Exercise 14 — POST timeout
 
-Client gửi `POST /orders`, server đã tạo đơn nhưng response close-delimited bị ngắt trước khi gửi hết. Client có nên gửi lại ngay bằng một idempotency key mới?
+A client sends `POST /orders`, the server creates the order, yet the close-delimited response drops before finishing. Should the client immediately resend with a new idempotency key?
 
-**Đáp án:** Không. Phải tra cứu trạng thái hoặc gửi lại theo cơ chế idempotency được API hỗ trợ; đổi key có thể dẫn tới tạo đơn trùng.
+**Answer:** No. Must query status or retry under an API-supported idempotency mechanism; changing the key risks creating a duplicate order.
 
-### Bài 15 — cache và redirect
+### Exercise 15 — cache and redirect
 
-Một browser thấy response `304` và sau đó response `200` từ request khác. Có thể coi hai response thành một close-delimited body không?
+A browser receives a `304` response and later a `200` response from another request. Can the two responses be treated as one close-delimited body?
 
-**Đáp án:** Không. Mỗi HTTP response có framing và status riêng; `304` không có body, `200` của request tiếp theo là exchange khác.
+**Answer:** No. Each HTTP response has its own framing and status; `304` has no body, and `200` on the next request is a separate exchange.
 
-## 30. Checklist thực hành khi điều tra response kết thúc bằng close
+## 30. Practical checklist when investigating close-delimited responses
 
-1. **Phiên bản:** đang quan sát HTTP/1.1 hay HTTP/2/3? Có gateway chuyển giao thức không?
-2. **Method/status:** response cho HEAD, 1xx, 204, 304 hay CONNECT 2xx không?
-3. **Headers:** có `Transfer-Encoding` hoặc `Content-Length` hợp lệ đang áp dụng không?
-4. **Framing precedence:** đã xét đúng ngoại lệ trước khi suy là close-delimited?
-5. **Connection:** có thực sự đóng sau body, hay client chỉ chưa nhận byte mới?
-6. **`Connection: close`:** đã phân biệt chỉ thị lifecycle với quy tắc message length chưa?
-7. **Lỗi TCP/TLS:** EOF hợp lệ, timeout, RST hoặc TLS error khác nhau thế nào?
-8. **Body completeness:** có cách kiểm chứng dung lượng, checksum, schema hoặc tổng số bản ghi không?
-9. **Streaming:** ứng dụng đọc đến EOF hay bỏ đợi vì timeout/cancellation; có backpressure không?
-10. **Reuse:** có vô tình dùng lại connection sau một close-delimited response không?
-11. **Proxy/gateway:** đang xem headers và framing trên hop nào; upstream/downstream có thể khác nhau không?
-12. **Cache:** response đã nhận đủ và được phép cache chưa; `304` có bị đọc nhầm như body không?
-13. **Redirect:** từng response 3xx có được kết thúc đúng trước khi request kế tiếp không?
-14. **Nén/charset:** có nhầm `Content-Encoding`/`Content-Type` với cơ chế xác định message end không?
-15. **Retry:** nếu response của POST bị mất, có nguy cơ server đã commit và cần tra cứu/idempotency không?
-16. **Quan sát:** log server, request ID, byte count, timing và mã lỗi có hỗ trợ phân biệt EOF hợp lệ với lỗi không?
+1. **Version:** Are you observing HTTP/1.1 or HTTP/2/3? Is there a gateway translating protocols?
+2. **Method/status:** Is the response for HEAD, 1xx, 204, 304, or CONNECT 2xx?
+3. **Headers:** Is a valid, applicable `Transfer-Encoding` or `Content-Length` present?
+4. **Framing precedence:** Were exceptions evaluated before concluding close-delimited?
+5. **Connection:** Did it actually close after the body, or has the client simply not received new bytes yet?
+6. **`Connection: close`:** Did you distinguish the lifecycle directive from message length rules?
+7. **TCP/TLS errors:** How do valid EOF, timeout, RST, and TLS errors differ?
+8. **Body completeness:** Is there a way to verify total size, checksum, schema, or record count?
+9. **Streaming:** Does the app read to EOF or abandon waiting on timeout/cancellation; is there backpressure?
+10. **Reuse:** Was a connection accidentally reused after a close-delimited response?
+11. **Proxy/gateway:** Which hop's headers and framing are you viewing; can upstream and downstream differ?
+12. **Cache:** Was the response fully received and cacheable; was `304` mistakenly read as having a body?
+13. **Redirect:** Was each `3xx` response properly terminated before the next request?
+14. **Compression/charset:** Did you confuse `Content-Encoding`/`Content-Type` with message-end mechanisms?
+15. **Retry:** If a POST response was lost, might the server have committed and require lookup/idempotency?
+16. **Observability:** Do server logs, request IDs, byte counts, timings, and error codes help separate valid EOF from errors?
 
-**Điểm cần ghi nhớ:** ở **HTTP/1.1**, một **response thông thường** không có `Transfer-Encoding` hoặc `Content-Length` áp dụng có thể dùng **đóng kết nối** để báo kết thúc body. Nhưng **không được áp dụng quy tắc đó cho mọi response thiếu CL/TE**: HEAD, 1xx, 204, 304 và CONNECT 2xx có xử lý riêng. `Connection: close` mô tả vòng đời kết nối, không thay `Content-Length` hoặc last chunk. Close-delimited framing không cho phép tiếp tục tái sử dụng chính connection và **khó phát hiện nội dung bị cắt cụt chỉ bằng HTTP**. Khi thiết kế API, ưu tiên framing rõ ràng khi có thể, kiểm tra dữ liệu nghiệp vụ độc lập và xử lý lỗi mạng/retry đúng ngữ nghĩa.
+**Key takeaway:** in **HTTP/1.1**, an **ordinary response** with neither `Transfer-Encoding` nor `Content-Length` applicable can use **connection close** to signal body end. However, **never apply that rule to every response missing CL/TE**: HEAD, 1xx, 204, 304, and CONNECT 2xx have their own handling. `Connection: close` describes connection lifecycle, not replacing `Content-Length` or a last chunk. Close-delimited framing does not allow reusing the same connection afterward and **makes detecting truncated content hard at the HTTP layer alone**. When designing APIs, prefer explicit framing when possible, verify business data independently, and handle network errors and retries semantically.

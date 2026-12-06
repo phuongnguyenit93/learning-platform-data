@@ -1,78 +1,78 @@
-# Quy tắc làm tròn và thời điểm áp dụng
+# Rounding Rules and When to Apply Them
 
-Giả sử hệ thống thu phí **2,5%** trên mỗi giao dịch thanh toán. Ba giao dịch, mỗi giao dịch **101 VND**, có phí chính xác trước khi làm tròn là **2,525 VND**. Nếu làm tròn từng giao dịch đến VND nguyên theo quy tắc `HALF_UP`, mỗi phí thành **3 VND** và tổng phí đã ghi là **9 VND**. Nếu cộng các khoản phí chưa làm tròn trước rồi mới làm tròn tổng nhóm, ta nhận **7,575 → 8 VND**. Cả hai phép tính đều dùng cùng tỷ lệ và cùng cách làm tròn, nhưng **khác thời điểm áp dụng**, dẫn đến **chênh lệch 1 VND**.
+Suppose a system charges a **2.5%** fee on each payment transaction. Three transactions of **101 VND** each have an exact fee before rounding of **2.525 VND**. If each transaction is rounded to whole VND using `HALF_UP`, each fee becomes **3 VND** and the total recorded fee is **9 VND**. If the unrounded fees are summed first and the group total is rounded once, we get **7.575 → 8 VND**. Both calculations use the exact same rate and the same rounding mode, yet they **apply rounding at different points**, producing a **1 VND discrepancy**.
 
-Vì vậy, câu hỏi trong pipeline dữ liệu không chỉ là **“làm tròn theo cách nào?”**, mà còn là **“làm tròn đại lượng nào, đến mức chính xác nào, tại bước nào, và kết quả nào có giá trị pháp lý/nghiệp vụ?”**. Nếu chọn sai thời điểm, phép chuẩn hóa, biến đổi, join, gom nhóm và tổng hợp có thể làm sai doanh thu, phí, thuế, tỷ giá hoặc thống kê dù chương trình không báo lỗi.
+Therefore, the question in a data pipeline is not just **"how do we round?"**, but also **"which quantity is rounded, to what precision, at which step, and which result has legal/business authority?"**. Choosing the wrong point can cause normalization, transformation, joining, grouping, and aggregation to skew revenue, fees, taxes, exchange rates, or statistics even when the program throws no errors.
 
-Bài thuộc chương **Số và thời gian** của module **DATA_PROCESSING**. Ta sẽ dùng Java 17, Java Collections và Stream API để thiết kế quy tắc làm tròn và đối soát trên batch; sau đó xem xét streaming, xử lý phân tán, cửa sổ thời gian, trạng thái, backpressure, lỗi và tính đúng khi phát lại dữ liệu.
+This lesson belongs to the **Numbers and Time** chapter of the **DATA_PROCESSING** module. We will use Java 17, Java Collections, and the Stream API to design rounding rules and batch reconciliation; then examine streaming, distributed processing, time windows, state, backpressure, failures, and correctness under replay.
 
-## 1. Làm tròn là một quyết định nghiệp vụ, không chỉ là định dạng
+## 1. Rounding Is a Business Decision, Not Mere Formatting
 
-**Làm tròn** (*rounding*) là ánh xạ một giá trị có độ chính xác cao sang một giá trị thuộc miền độ chính xác được phép, theo một quy tắc chọn phần giữ lại. Ví dụ:
+**Rounding** maps a higher-precision value into an allowed precision domain according to a rule for choosing the retained digits. For example:
 
 ```text
-Giá trị chính xác:  2.525 VND
-Đơn vị đầu ra:     1 VND
-Quy tắc:           HALF_UP
-Giá trị sau round: 3 VND
+Exact value:       2.525 VND
+Output unit:       1 VND
+Rule:              HALF_UP
+Value after round: 3 VND
 ```
 
-Ngược lại, hiển thị `2.525` thành chuỗi `"2,53"` trên giao diện **chỉ là phép định dạng** nếu giá trị dùng tính toán vẫn là `2.525`. Khi chuỗi hiển thị được ghi ngược vào dữ liệu hoặc dùng làm đầu vào của phép cộng tiếp theo, việc “chỉ để hiển thị” đã trở thành **một lần mất độ chính xác thật sự**.
+Conversely, rendering `2.525` as `"2,53"` in a UI is **only formatting** as long as calculations continue using `2.525`. Once the display string is written back into data or used as input to a subsequent addition, "display-only" becomes **a genuine loss of precision**.
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Giá trị chính xác nội bộ** | `2.525` | Dùng tính toán theo công thức và độ chính xác đã xác định |
-| **Đơn vị đo** | `VND`, `USD`, giây, mili giây | Xác định **đại lượng** trước khi áp quy tắc độ chính xác |
-| **Scale** | Hai chữ số sau dấu thập phân: `12.34` | Số chữ số ở phần thập phân của `BigDecimal` |
-| **Precision** | `123.45` có 5 chữ số có nghĩa | Tổng số chữ số có nghĩa của `BigDecimal` |
-| **Rounding mode** | `HALF_UP`, `HALF_EVEN`, `DOWN` | Cách chọn giá trị ở hai phía của ngưỡng |
-| **Rounding point** | Sau từng dòng phí hoặc sau tổng nhóm | **Thời điểm áp dụng** làm tròn trong pipeline |
-| **Giá trị đã được chốt** | Phí trên hóa đơn 3 VND | Có thể là đầu vào ràng buộc cho các bước tiếp theo |
+| **Internal exact value** | `2.525` | Used for calculations per defined formula and precision |
+| **Measurement unit** | `VND`, `USD`, seconds, milliseconds | Identifies the **quantity** before applying precision rules |
+| **Scale** | Two digits after decimal point: `12.34` | Number of fractional digits in `BigDecimal` |
+| **Precision** | `123.45` has 5 significant digits | Total significant digits in `BigDecimal` |
+| **Rounding mode** | `HALF_UP`, `HALF_EVEN`, `DOWN` | Rule for choosing between the two sides of a threshold |
+| **Rounding point** | After each fee line or after group total | **When** rounding is applied in the pipeline |
+| **Posted/settled value** | Fee on invoice: 3 VND | May act as a binding input for downstream steps |
 
-**Không có một cách làm tròn đúng cho mọi lĩnh vực.** Thuế, thanh toán, ngân hàng, kế toán, đối soát thanh toán, chỉ số phân tích và hiển thị có thể yêu cầu các quy tắc khác nhau. Quy tắc phải được định nghĩa trong hợp đồng và thống nhất với nghiệp vụ, không tự suy từ tên field hoặc mặc định của thư viện.
+**No single rounding method is right for every domain.** Taxes, payments, banking, accounting, settlement reconciliation, analytics metrics, and display UIs may all mandate different rules. Rules must be defined in the contract and aligned with the business, never inferred from field names or library defaults.
 
-### 1.1. Làm tròn, cắt phần thập phân và làm tròn xuống không giống nhau
+### 1.1. Rounding, Truncating, and Flooring Are Not the Same
 
-Trong Java:
+In Java:
 
-- `RoundingMode.DOWN` là **hướng về 0**, không phải “xuống âm vô cùng”.
-- `RoundingMode.FLOOR` là **hướng âm vô cùng**.
-- `RoundingMode.CEILING` là **hướng dương vô cùng**.
-- `RoundingMode.UP` là **ra xa 0**.
+- `RoundingMode.DOWN` moves **toward 0**, not "toward negative infinity."
+- `RoundingMode.FLOOR` moves **toward negative infinity**.
+- `RoundingMode.CEILING` moves **toward positive infinity**.
+- `RoundingMode.UP` moves **away from 0**.
 
-Sự khác biệt đặc biệt quan trọng đối với **giá trị âm** như hoàn tiền hoặc điều chỉnh số dư. Chẳng hạn `-2.9` làm tròn đến số nguyên cho kết quả `-2` với `DOWN`, nhưng `-3` với `FLOOR`.
+This distinction is especially critical for **negative values** such as refunds or balance adjustments. For instance, `-2.9` rounded to an integer yields `-2` with `DOWN`, but `-3` with `FLOOR`.
 
-### 1.2. Thời điểm làm tròn phải đi cùng đơn vị
+### 1.2. Rounding Point Must Accompany Units
 
-`amountVnd=1500` là số tiền VND; `rate=0.025` là tỷ lệ 2,5%; `feeExact=37.500 VND` là đại lượng tiền sau nhân. Làm tròn `rate` về hai chữ số thập phân trước khi nhân (`0.025 → 0.03`) **khác** làm tròn `feeExact` về VND nguyên sau khi nhân.
+`amountVnd=1500` is an amount in VND; `rate=0.025` is a 2.5% rate; `feeExact=37.500 VND` is the resulting monetary fee after multiplication. Rounding `rate` to two decimal places before multiplying (`0.025 → 0.03`) **differs from** rounding `feeExact` to whole VND after multiplying.
 
-Hợp đồng phải xác định:
+The contract must specify:
 
-1. Đơn vị và miền giá trị của **đầu vào**;
-2. Công thức **trung gian** và độ chính xác được giữ;
-3. Đơn vị/scale của **đầu ra có ràng buộc nghiệp vụ**;
+1. Units and value domain of **inputs**;
+2. **Intermediate** formulas and retained precision;
+3. Unit/scale of **business-binding outputs**;
 4. Rounding mode;
-5. Điểm làm tròn (dòng, nhóm, hóa đơn, ngày, lúc ghi sổ hay lúc hiển thị);
-6. Quy tắc phân bổ chênh lệch sau làm tròn và cách đối soát.
+5. Rounding point (line, group, invoice, day, posting time, or display time);
+6. Allocation rules for rounding differences and how reconciliation works.
 
-## 2. Các chế độ làm tròn của `RoundingMode`
+## 2. Rounding Modes of `RoundingMode`
 
-Java cung cấp `java.math.RoundingMode`. Bảng dưới minh họa **làm tròn về số nguyên**:
+Java provides `java.math.RoundingMode`. The table below illustrates **rounding to integers**:
 
-| Mode | Ý nghĩa | `+2.5` | `-2.5` | `+2.9` | `-2.9` |
+| Mode | Meaning | `+2.5` | `-2.5` | `+2.9` | `-2.9` |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `UP` | Luôn ra xa 0 khi phải bỏ phần lẻ | 3 | -3 | 3 | -3 |
-| `DOWN` | Luôn hướng về 0 | 2 | -2 | 2 | -2 |
-| `CEILING` | Hướng dương vô cùng | 3 | -2 | 3 | -2 |
-| `FLOOR` | Hướng âm vô cùng | 2 | -3 | 2 | -3 |
-| `HALF_UP` | Gần nhất; khi đúng nửa, ra xa 0 | 3 | -3 | 3 | -3 |
-| `HALF_DOWN` | Gần nhất; khi đúng nửa, hướng về 0 | 2 | -2 | 3 | -3 |
-| `HALF_EVEN` | Gần nhất; đúng nửa, chọn chữ số giữ lại chẵn | 2 | -2 | 3 | -3 |
-| `UNNECESSARY` | Cấm làm tròn nếu có phần phải bỏ khác 0 | Lỗi | Lỗi | Lỗi | Lỗi |
+| `UP` | Always away from 0 when discarding nonzero fraction | 3 | -3 | 3 | -3 |
+| `DOWN` | Always toward 0 | 2 | -2 | 2 | -2 |
+| `CEILING` | Toward positive infinity | 3 | -2 | 3 | -2 |
+| `FLOOR` | Toward negative infinity | 2 | -3 | 2 | -3 |
+| `HALF_UP` | Nearest; on exact tie, away from 0 | 3 | -3 | 3 | -3 |
+| `HALF_DOWN` | Nearest; on exact tie, toward 0 | 2 | -2 | 3 | -3 |
+| `HALF_EVEN` | Nearest; on exact tie, pick even retained digit | 2 | -2 | 3 | -3 |
+| `UNNECESSARY` | Forbid rounding if any discarded digit is nonzero | Error | Error | Error | Error |
 
-`HALF_EVEN` còn gọi là *banker's rounding*, nhưng tên gọi này **không có nghĩa mọi ngân hàng đều bắt buộc dùng nó**. Ví dụ `2.5 → 2` và `3.5 → 4` với `HALF_EVEN`, vì khi đúng nửa, nó chọn số nguyên chẵn gần nhất. `HALF_UP` cho `2.5 → 3` và `3.5 → 4`.
+`HALF_EVEN` is also known as *banker's rounding*, though the name **does not imply every bank is required to use it**. For example, `2.5 → 2` and `3.5 → 4` with `HALF_EVEN`, because on an exact half it chooses the nearest even integer. `HALF_UP` gives `2.5 → 3` and `3.5 → 4`.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ```java
 import java.math.BigDecimal;
@@ -89,32 +89,32 @@ System.out.println(new BigDecimal("-2.9")
     .setScale(0, RoundingMode.FLOOR));                      // -3
 ```
 
-Đúng nửa là khái niệm **theo đơn vị của chữ số cần giữ lại**, không chỉ khi phần thập phân bằng `.5`. Làm tròn đến **hai chữ số sau dấu thập phân**:
+"Exact half" is relative **to the unit of the retained digit**, not merely `.5`. Rounding to **two decimal places**:
 
 ```text
-Giá trị  Mode        Kết quả
+Value    Mode        Result
 1.005    HALF_UP     1.01
 1.005    HALF_EVEN   1.00
 1.015    HALF_EVEN   1.02
 -1.005   HALF_UP    -1.01
--1.005   HALF_EVEN  -1.00  (giá trị số bằng -1)
+-1.005   HALF_EVEN  -1.00  (numeric value equals -1)
 ```
 
-Chọn mode là một phần của hợp đồng; tránh những lệnh không chỉ định mode khi phép chia không có biểu diễn thập phân hữu hạn.
+Mode selection is part of the contract; avoid calls without an explicit mode when division has no finite decimal representation.
 
-## 3. Số trong Java: `double`, `long` và `BigDecimal`
+## 3. Numbers in Java: `double`, `long`, and `BigDecimal`
 
-### 3.1. `double` không biểu diễn chính xác hầu hết số thập phân
+### 3.1. `double` Does Not Exactly Represent Most Decimals
 
-Số dấu phẩy động nhị phân như `double` thường không biểu diễn chính xác `0.1` hay `0.2`:
+Binary floating-point numbers like `double` typically cannot represent `0.1` or `0.2` exactly:
 
 ```java
 System.out.println(0.1 + 0.2); // 0.30000000000000004
 ```
 
-Đây là tính chất biểu diễn của chuẩn dấu phẩy động, **không phải lỗi Java**. `double` phù hợp với nhiều thống kê khoa học, đo lường và tính toán chấp nhận sai số, nhưng không nên mặc định dùng cho tiền có yêu cầu đối soát chính xác từng đơn vị.
+This is a property of floating-point representation, **not a Java bug**. `double` works well for many scientific statistics, measurements, and error-tolerant computations, but should not be used by default for money requiring exact per-unit reconciliation.
 
-Đối với dữ liệu thập phân từ nguồn, ưu tiên:
+For decimal data from sources, prefer:
 
 ```java
 BigDecimal a = new BigDecimal("0.1");
@@ -123,27 +123,27 @@ BigDecimal exact = a.add(b);
 System.out.println(exact); // 0.3
 ```
 
-**Không dùng `new BigDecimal(0.1)` để diễn đạt chính xác 0,1 thập phân:** constructor từ `double` nhận đúng giá trị nhị phân đã xấp xỉ. `BigDecimal.valueOf(0.1)` thường cho biểu diễn thập phân quen thuộc dựa trên `Double.toString`, nhưng tốt nhất vẫn **parse chuỗi gốc theo hợp đồng** để không đánh mất thông tin từ trước.
+**Do not use `new BigDecimal(0.1)` to represent exact decimal 0.1:** the `double` constructor captures the approximated binary value. `BigDecimal.valueOf(0.1)` usually produces the expected decimal representation via `Double.toString`, yet it is still best to **parse the original string per contract** so no prior information is lost.
 
-### 3.2. Số nguyên của đơn vị nhỏ nhất
+### 3.2. Integers in the Minor Unit
 
-Nếu hệ thống chỉ chấp nhận VND nguyên, `long amountVnd` có thể đơn giản và chính xác **trong phạm vi không tràn**. Nếu quản lý USD với hai chữ số thập phân, có thể dùng số nguyên cent. Tuy nhiên:
+If the system accepts only whole VND, `long amountVnd` can be simple and exact **within non-overflow bounds**. If managing USD with two decimal digits, integer cents can be used. However:
 
-- Phép nhân tỷ lệ phí, thuế hoặc đổi tiền có thể sinh ra **phần nhỏ hơn một đơn vị**.
-- `long` có giới hạn; cộng/tích lớn có thể tràn. Java có `Math.addExact`, `Math.multiplyExact` để phát hiện tràn.
-- Nếu cần các đại lượng trung gian thập phân lớn hoặc tỷ lệ chính xác, dùng `BigDecimal` và chính sách scale/rounding.
+- Multiplying by fee rates, taxes, or exchange rates can produce **sub-unit fractions**.
+- `long` is bounded; large sums or products can overflow. Java provides `Math.addExact` and `Math.multiplyExact` to detect overflow.
+- When large intermediate decimals or exact rates are needed, use `BigDecimal` with scale/rounding policies.
 
-**Không trộn các đơn vị**: 100 cent và 100 USD không thể cộng trực tiếp chỉ vì đều là số nguyên. Cần giữ `currency` và `unit` trong model, group key hoặc schema.
+**Do not mix units**: 100 cents and 100 USD cannot be summed directly just because both are integers. Keep `currency` and `unit` in models, group keys, or schemas.
 
-### 3.3. `scale` khác `precision`
+### 3.3. `scale` Differs from `precision`
 
 ```java
 BigDecimal n = new BigDecimal("123.4500");
-System.out.println(n.scale());     // 4: bốn chữ số sau dấu chấm
-System.out.println(n.precision()); // 7: bảy chữ số có nghĩa
+System.out.println(n.scale());     // 4: four digits after decimal point
+System.out.println(n.precision()); // 7: seven significant digits
 ```
 
-`setScale(2, mode)` quy định **số chữ số thập phân**. `MathContext(4, mode)` quy định **tối đa bốn chữ số có nghĩa** cho phép toán dùng context, không phải “giữ bốn chữ số sau dấu chấm”. Hai cách này giải quyết những yêu cầu khác nhau.
+`setScale(2, mode)` sets **the number of decimal places**. `MathContext(4, mode)` sets **at most four significant digits** for operations using that context, not "keep four digits after the decimal point." They solve different requirements.
 
 ```java
 import java.math.MathContext;
@@ -155,131 +155,131 @@ System.out.println(x.round(
     new MathContext(4, RoundingMode.HALF_UP)));            // 123.5
 ```
 
-`BigDecimal.equals` xét cả scale: `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` là `false`, trong khi `compareTo(...) == 0` là `true`. Khi so giá trị tiền ở hai scale tương đương, hãy cân nhắc `compareTo`; khi so **biểu diễn dữ liệu** hoặc kiểm tra schema scale cố định, `equals` có thể là điều cần thiết.
+`BigDecimal.equals` checks scale as well: `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` is `false`, whereas `compareTo(...) == 0` is `true`. When comparing monetary values across equivalent scales, consider `compareTo`; when comparing **data representations** or enforcing fixed-scale schemas, `equals` may be required.
 
-## 4. Làm tròn lúc nào trong pipeline?
+## 4. When in the Pipeline Should Rounding Happen?
 
-Xét một pipeline có nguồn thanh toán, bảng tỷ lệ phí, phép join và báo cáo ngày:
+Consider a pipeline with payment sources, a fee rate table, joins, and daily reports:
 
 ```mermaid
 flowchart LR
-    A["Raw amount, rate, eventTime"] --> B["Parse + validate, không đoán số"]
-    B --> C["Chuẩn hóa đơn vị, timestamp"]
-    C --> D["Join tỷ lệ và định nghĩa nghiệp vụ"]
-    D --> E["Tính giá trị chính xác"]
-    E --> F{"Hợp đồng chốt ở mức nào?"}
-    F -->|"Theo dòng"| G["Round line; lưu khoản đã chốt"]
-    F -->|"Theo nhóm"| H["Giữ precision; group/sum; round group"]
-    G --> I["Đối soát + ghi kết quả"]
+    A["Raw amount, rate, eventTime"] --> B["Parse + validate, do not guess numbers"]
+    B --> C["Normalize units, timestamp"]
+    C --> D["Join rates and business rules"]
+    D --> E["Compute exact value"]
+    E --> F{"At which level does contract finalize?"}
+    F -->|"Per line"| G["Round line; store settled fee"]
+    F -->|"Per group"| H["Keep precision; group/sum; round group"]
+    G --> I["Reconcile + write output"]
     H --> I
-    I --> J["Định dạng hiển thị riêng"]
+    I --> J["Separate display formatting"]
 ```
 
-| Điểm xử lý | Có nên làm tròn? | Ví dụ/quyết định |
+| Processing Stage | Should You Round? | Example / Decision |
 | --- | --- | --- |
-| **Đọc dữ liệu nguồn** | Không tự ý | `"2.525"` không được âm thầm đổi `"3"` trước khi validation |
-| **Parse và chuẩn hóa kiểu** | Chỉ theo schema/hợp đồng nguồn | Đơn vị VND nguyên: `"12.5"` có thể bị từ chối thay vì ép số |
-| **Đổi đơn vị** | Thường giữ chính xác trung gian | `kg → g`, `USD → VND`: cần giữ tỷ giá và phiên bản |
-| **Nhân tỷ lệ** | Giữ độ chính xác theo công thức | `101 × 0.025 = 2.525 VND` |
-| **Ghi khoản thu trên từng giao dịch/hóa đơn** | Có, nếu nghiệp vụ chốt theo dòng | Mỗi khoản phí là số VND nguyên, `2.525 → 3` |
-| **Gom nhóm và tổng hợp** | Tùy đại lượng đã chốt ở trước đó | Cộng các khoản đã chốt hoặc cộng raw phí rồi chốt nhóm |
-| **Tính trung bình** | Thường sau khi tổng `sum/count` | Không lấy trung bình các trung bình đã làm tròn |
-| **Ghi báo cáo/dữ liệu xuất** | Theo chuẩn đầu ra đã thỏa thuận | Lưu cả giá trị exact và rounded nếu có yêu cầu đối soát |
-| **Hiển thị** | Theo định dạng UI; không ghi ngược làm nguồn tính | `1,234.567` có thể hiển thị `1,234.57` nhưng vẫn tính từ bản exact |
+| **Reading source data** | Not arbitrarily | `"2.525"` must not silently become `"3"` before validation |
+| **Parsing and type normalization** | Only per source schema/contract | Whole VND unit: `"12.5"` may be rejected rather than coerced |
+| **Unit conversion** | Usually keep intermediate exactness | `kg → g`, `USD → VND`: retain exchange rate and version |
+| **Multiplying by rate** | Keep precision per formula | `101 × 0.025 = 2.525 VND` |
+| **Posting fee on each transaction/invoice** | Yes, if business finalizes per line | Each fee is whole VND, `2.525 → 3` |
+| **Grouping and aggregation** | Depends on previously finalized quantity | Sum posted fees or sum raw fees then finalize group |
+| **Computing averages** | Usually after summing `sum/count` | Do not average already-rounded averages |
+| **Writing reports/exports** | Per agreed output standard | Store both exact and rounded values if reconciliation needs both |
+| **Display** | Per UI formatting; do not write back as calculation source | `1,234.567` may display as `1,234.57` while calculations use exact |
 
-**Hai hợp đồng khác nhau:**
+**Two different contracts:**
 
-**Hợp đồng A — thu phí theo giao dịch.** Từng khoản phí phải là VND nguyên tại lúc ghi sổ. Khi đã chốt:
+**Contract A — per-transaction fee collection.** Each fee must be whole VND at posting time. Once settled:
 
 ```text
 feePosted_i = round(amount_i * rate_i)
 dailyPostedFee = sum(feePosted_i)
 ```
 
-Đây là cách đúng nếu từng **phí đã thu** là nguồn số liệu có giá trị ràng buộc. Không được thay tổng đã ghi sổ bằng `round(sum(amount_i * rate_i))` nếu khác.
+This is correct when each **collected fee** is the binding source of record. Never replace the posted total with `round(sum(amount_i * rate_i))` if they differ.
 
-**Hợp đồng B — phí tính một lần trên tổng nhóm.** Không thu từng phí riêng lẻ; hệ thống xác định phí theo tổng cơ sở:
+**Contract B — fee calculated once on the group total.** No individual fees are collected; the system determines the fee on the aggregate base:
 
 ```text
 groupExactFee = sum(amount_i * rate_i)
 groupFee = round(groupExactFee)
 ```
 
-Đây là cách đúng nếu phí được chốt ở **cấp nhóm/kỳ**, không phải từng giao dịch.
+This is correct when the fee is settled at the **group/period level**, not per transaction.
 
-Cùng dữ liệu, cùng `HALF_UP`, hai chỉ số **không bắt buộc bằng nhau**. Chênh lệch không luôn là “lỗi thuật toán”; nó có thể phản ánh hai hợp đồng khác nhau. Sai lầm là **không nói rõ hợp đồng nào đang được sử dụng**, hoặc đổi thời điểm làm tròn mà không đổi phiên bản chỉ số.
+With the same data and same `HALF_UP`, the two metrics **do not have to match**. A difference is not always an "algorithm bug"; it can reflect two distinct contracts. The real mistake is **not stating which contract is in use**, or changing the rounding point without changing the metric version.
 
-## 5. Ví dụ chênh lệch do làm tròn sớm
+## 5. Example of Discrepancy from Early Rounding
 
-Giả sử ba sự kiện hợp lệ, độc lập đều có số tiền `101 VND`, phí `2.5%`.
+Suppose three valid, independent events each have amount `101 VND` and a `2.5%` fee.
 
-| Sự kiện | Tiền gốc | Phí chưa round | Phí round tại dòng `HALF_UP` |
+| Event | Base Amount | Unrounded Fee | Line-Rounded Fee `HALF_UP` |
 | --- | ---: | ---: | ---: |
 | E1 | 101 | 2.525 | 3 |
 | E2 | 101 | 2.525 | 3 |
 | E3 | 101 | 2.525 | 3 |
-| **Tổng** | **303** | **7.575** | **9** |
+| **Total** | **303** | **7.575** | **9** |
 
-Nếu làm tròn **sau tổng nhóm**:
+If rounding **after group sum**:
 
 ```text
 round(2.525 + 2.525 + 2.525) = round(7.575) = 8 VND
 ```
 
-Nếu làm tròn **từng dòng trước tổng**:
+If rounding **per row before summing**:
 
 ```text
 round(2.525) + round(2.525) + round(2.525)
 = 3 + 3 + 3 = 9 VND
 ```
 
-Sự khác biệt có thể biểu diễn bằng:
+The discrepancy can be expressed as:
 
 \[
 \sum_{i=1}^n Q(x_i) \ne Q\left(\sum_{i=1}^n x_i\right)
 \]
 
-trong đó `Q` là thao tác làm tròn. Dấu `≠` có nghĩa **có thể không bằng**, không khẳng định luôn khác. Làm tròn **không phải phép biến đổi phân phối qua phép cộng**.
+where `Q` is the rounding operator. `≠` means **not guaranteed to be equal**, not that they always differ. Rounding **does not distribute over addition**.
 
-### 5.1. Làm tròn kép (*double rounding*)
+### 5.1. Double Rounding
 
-Ngay cả khi chỉ làm việc với **một giá trị**, làm tròn qua nhiều scale cũng có thể khác làm tròn trực tiếp:
+Even with **a single value**, rounding through multiple scales can differ from rounding directly:
 
 ```text
-Giá trị gốc: 2.45
+Original value: 2.45
 
-Trực tiếp đến số nguyên HALF_UP:
+Directly to integer HALF_UP:
     2.45 -> 2
 
-Qua một chữ số rồi đến số nguyên HALF_UP:
+To one decimal place then to integer HALF_UP:
     2.45 -> 2.5 -> 3
 ```
 
-Vì vậy, nếu kết quả bắt buộc là VND nguyên, **không tự làm tròn về một chữ số thập phân ở bước trung gian** trừ khi hợp đồng quy định chính xác bước đó. Với `BigDecimal`, các giá trị thực hiện được thao tác số học chính xác trong phạm vi thập phân hữu hạn của chúng, nhưng phép chia có thể buộc phải chọn mức chính xác.
+Therefore, if the required output is whole VND, **do not round to one decimal place at an intermediate step** unless the contract explicitly mandates that step. With `BigDecimal`, values support exact arithmetic within their finite decimal scope, though division may force choosing a precision level.
 
-### 5.2. Tổng các nhóm đã round có thể khác round tổng toàn cục
+### 5.2. Sum of Rounded Groups Can Differ from Rounding the Global Sum
 
-Giả sử hai nhóm có giá trị phí exact lần lượt `0.6` và `0.6` VND, làm tròn từng nhóm bằng `HALF_UP`:
+Suppose two groups have exact fee values of `0.6` and `0.6` VND, rounded per group using `HALF_UP`:
 
 ```text
 sum(round(groupFee)) = round(0.6) + round(0.6) = 1 + 1 = 2
 round(sum(groupFee)) = round(0.6 + 0.6) = round(1.2) = 1
 ```
 
-Nếu dashboard cần tổng bằng **tổng các khoản đã ghi sổ**, thì phải cộng các khoản đã chốt. Nếu dashboard trình bày phí được chốt toàn hệ thống một lần, thì phải tính phí ở cấp toàn hệ thống. Không thể kỳ vọng cả hai bằng nhau khi không có cơ chế **phân bổ phần chênh**.
+If a dashboard needs the total to equal **the sum of posted items**, it must sum the settled values. If a dashboard displays a single system-wide fee settled once, it must compute the fee at the system-wide level. Both cannot be expected to match without a **residual allocation** mechanism.
 
-## 6. Java 17: so sánh làm tròn theo giao dịch và theo nhóm
+## 6. Java 17: Comparing Per-Transaction Rounding and Per-Group Rounding
 
-Ví dụ hoàn chỉnh minh họa:
+Complete example illustrating:
 
-1. Kiểm tra và chuẩn hóa `eventId`, `customerId`, `status`, `amountVnd`, `eventTime`.
-2. Chống trùng cùng sự kiện trên một nguồn. Cùng `eventId` khác nội dung chuẩn hóa bị cách ly.
-3. Join với snapshot `customerId → segment`, tính ngày ở `Asia/Ho_Chi_Minh`.
-4. Chỉ nhận trạng thái `PAID`; `CANCELLED` là dữ liệu hợp lệ nhưng không thuộc chỉ số.
-5. Tính phí **exact** `amountVnd × 0.025`, tổng phí **đã round từng dòng**, và phí **round sau khi gom nhóm**.
-6. Đối soát lượt nhận, số nhóm, tiền gốc, phí exact và phần chênh giữa hai hợp đồng.
+1. Validating and normalizing `eventId`, `customerId`, `status`, `amountVnd`, and `eventTime`.
+2. Deduplicating identical events from a source. Same `eventId` with different normalized payload is quarantined.
+3. Joining with snapshot `customerId → segment`, computing calendar date in `Asia/Ho_Chi_Minh`.
+4. Accepting only `PAID` status; `CANCELLED` is valid data excluded from the metric.
+5. Computing **exact** fee `amountVnd × 0.025`, sum of **line-rounded** fees, and **group-rounded** fee after grouping.
+6. Reconciling received deliveries, group counts, base amounts, exact fees, and the delta between the two contracts.
 
-Trong ví dụ, **VND đầu vào là số nguyên**, nhưng **phí trung gian có thể có phần lẻ VND**. Đây là điểm phân biệt giữa dữ liệu nguồn hợp lệ và kết quả phép nhân cần làm tròn trước khi ghi vào một đơn vị thanh toán nguyên.
+In this example, **input VND is an integer**, while **intermediate fees can have fractional VND**. This distinguishes valid source data from multiplication results that must be rounded before posting to an integer settlement unit.
 
 ```java
 import java.math.BigDecimal;
@@ -321,7 +321,7 @@ public class RoundingPointDemo {
         DataProblem(String code) { super(code); }
     }
 
-    // Chính sách minh họa: tỷ lệ 2.5%, tiền thu chốt đến VND nguyên.
+    // Illustrative policy: 2.5% rate, settled fee rounded to whole VND.
     static final BigDecimal FEE_RATE = new BigDecimal("0.025");
     static final RoundingMode MODE = RoundingMode.HALF_UP;
     static final ZoneId REPORT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -364,7 +364,7 @@ public class RoundingPointDemo {
     }
 
     static BigDecimal exactFee(Event event) {
-        // Nhân BigDecimal không buộc làm tròn trước khi cộng.
+        // BigDecimal multiplication without forcing rounding before summing.
         return event.amountVnd().multiply(FEE_RATE);
     }
 
@@ -421,11 +421,11 @@ public class RoundingPointDemo {
             new RawEvent("orders#6", "E2", "C1", "PAID", "101",
                     "2026-11-28T17:10:00Z"), // duplicate
             new RawEvent("orders#7", "E6", "C2", "PAID", "12.5",
-                    "2026-11-29T00:40:00+07:00"), // input sai
+                    "2026-11-29T00:40:00+07:00"), // invalid input
             new RawEvent("orders#8", "E7", "C9", "PAID", "30",
-                    "2026-11-29T00:45:00+07:00"), // thiếu reference
+                    "2026-11-29T00:45:00+07:00"), // missing reference
             new RawEvent("orders#9", "E4", "C2", "PAID", "299",
-                    "2026-11-28T16:30:00Z") // cùng ID, khác tiền
+                    "2026-11-28T16:30:00Z") // same ID, different amount
         );
 
         Map<String, Event> uniqueById = new LinkedHashMap<>();
@@ -533,7 +533,7 @@ public class RoundingPointDemo {
 }
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ```text
 2026-11-28 | NEW | count=1 base=199 feeExact=4.975 feeAtLine=5 feeAtGroup=5 delta=0
@@ -541,59 +541,59 @@ public class RoundingPointDemo {
 received=9 accepted=5 duplicate=1 rejected=3 included=4 excluded=1 base=502 feeExact=12.550 lineTotal=14 groupRoundedTotal=13
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `E1`, `E2`, `E3` thuộc nhóm `2026-11-29/VIP`: cùng phí exact `2.525`. Cộng phí đã round từng dòng cho **9 VND**; cộng exact rồi round nhóm cho **8 VND**.
-- `E4` thuộc `2026-11-28/NEW`: tiền gốc 199 VND, phí exact `4.975`, round cả dòng và nhóm đều thành 5 VND.
-- `E5` hợp lệ nhưng `CANCELLED` nên không nằm trong chỉ số phí. `E2` gửi lại ở UTC tương đương thời điểm cũ nên là một lần `DUPLICATE`, không tăng tiền.
-- `E6` bị từ chối vì amount đầu vào có phần lẻ trái schema VND nguyên; `E7` không có khách trong snapshot; lần nhận thứ hai của `E4` xung đột ID và số tiền nên bị từ chối.
-- Có **9 lượt nhận = 5 sự kiện duy nhất + 1 lần nhận trùng + 3 lần từ chối**. Trong 5 sự kiện hợp lệ, **4 PAID + 1 CANCELLED**. Tổng tiền gốc của PAID là **502 VND**, phí exact **12.550 VND**, phí đã round theo dòng **14 VND**, tổng phí round theo hai nhóm **13 VND**.
+- `E1`, `E2`, `E3` belong to group `2026-11-29/VIP`: same exact fee `2.525`. Summing line-rounded fees gives **9 VND**; summing exact and rounding at group gives **8 VND**.
+- `E4` belongs to `2026-11-28/NEW`: base amount 199 VND, exact fee `4.975`, both line and group rounding give 5 VND.
+- `E5` is valid but `CANCELLED`, so it is excluded from fee metrics. `E2` is resent in UTC matching the earlier instant, so it is a `DUPLICATE` and does not increase money.
+- `E6` is rejected because input amount has decimals violating the whole-VND schema; `E7` has no customer in the snapshot; the second delivery of `E4` conflicts in ID and amount, so it is rejected.
+- There are **9 received deliveries = 5 unique events + 1 duplicate delivery + 3 rejections**. Among the 5 valid events, **4 PAID + 1 CANCELLED**. Total PAID base amount is **502 VND**, exact fee **12.550 VND**, line-rounded fee total **14 VND**, and sum of group-rounded fees **13 VND**.
 
-**Điểm quan trọng:** Chương trình **không khẳng định 14 sai và 13 đúng**. Nếu hệ thống đã ghi phí 3, 3, 3, 5 VND trên từng giao dịch thì 14 VND là tổng các khoản thu đã chốt. Nếu hợp đồng tính phí một lần trên mỗi `GroupKey`, 13 VND là kết quả theo nhóm. Bên tiêu thụ phải chọn đúng chỉ số, kèm `roundingPolicyVersion` và thời điểm chốt.
+**Key point:** The program **does not claim 14 is wrong and 13 is right**. If the system posted fees of 3, 3, 3, 5 VND per transaction, then 14 VND is the sum of posted charges. If the contract calculates fees once per `GroupKey`, 13 VND is the group result. Consumers must select the right metric, accompanied by `roundingPolicyVersion` and settlement point.
 
-### 6.1. Vì sao dùng `Collector` tùy biến?
+### 6.1. Why Use a Custom `Collector`?
 
-`FeeStats` giữ **ba loại thông tin**: tiền gốc, phí exact và tổng phí đã round từng dòng. Phương thức `add` cập nhật một sự kiện, còn `merge` kết hợp những kết quả từng phần. Từ `exactTotalFee`, ta có thể round ở cấp nhóm bất kỳ lúc nào.
+`FeeStats` retains **three pieces of information**: base amount, exact fee, and total line-rounded fee. `add` updates one event, while `merge` combines partial results. From `exactTotalFee`, we can round at the group level at any time.
 
-Nếu chỉ giữ `roundedLineTotal`, **không thể khôi phục chính xác `exactTotalFee`** để tính lại chính sách round nhóm. Nếu chỉ giữ `exactTotalFee`, **không thể tính đúng tổng các khoản đã chốt theo dòng** mà không có từng khoản phí đã round hoặc trạng thái tương đương. Vì vậy, state phải được thiết kế theo **hợp đồng số liệu cần xuất**, không chỉ chọn một kiểu số và một phép cộng.
+If you kept only `roundedLineTotal`, **you could not accurately recover `exactTotalFee`** to recompute the group rounding policy. If you kept only `exactTotalFee`, **you could not compute the exact sum of line-settled fees** without each rounded fee or equivalent state. Hence, state must be designed around the **output data contract**, not merely one numeric type and one addition operator.
 
-Trong bài, `Collector` dùng object mutable theo từng nhóm. Nó có thể được hợp nhất khi xử lý từng phần, nhưng không nên đặt side effect ghi sổ tiền thật ngay trong `add` hoặc `merge`: retry, parallelism và lỗi giữa chừng có thể khiến tác dụng phụ lặp lại.
+In the example, `Collector` uses a mutable object per group. It can merge partial results, but you should never place real ledger-posting side effects directly inside `add` or `merge`: retries, parallelism, and mid-run failures can repeat side effects.
 
-## 7. Làm tròn khi chia, nhân, phân bổ và tính trung bình
+## 7. Rounding During Division, Multiplication, Allocation, and Averaging
 
-### 7.1. Phép chia có thể không kết thúc ở hệ thập phân
+### 7.1. Division May Not Terminate in Base 10
 
 ```java
 BigDecimal one = BigDecimal.ONE;
 BigDecimal three = new BigDecimal("3");
 
-// one.divide(three) sẽ ném ArithmeticException
-// vì 1/3 không có biểu diễn thập phân hữu hạn chính xác.
+// one.divide(three) throws ArithmeticException
+// because 1/3 has no exact finite decimal representation.
 BigDecimal third = one.divide(
     three, 6, RoundingMode.HALF_EVEN
 ); // 0.333333
 ```
 
-Độ chính xác 6 chữ số sau dấu chấm ở đây là một **giả định tính toán**, không phải tự động phù hợp với mọi bài toán. Nếu phép chia cung cấp một **tỷ lệ trung gian**, việc round đến 6 chữ số rồi nhân với doanh thu lớn có thể phát sinh sai lệch đáng kể. Phải xác định độ chính xác trung gian bằng cách phân tích hợp đồng và mức sai số chấp nhận.
+Six decimal places here is a **computational assumption**, not automatically appropriate for every problem. If division produces an **intermediate ratio**, rounding to 6 digits and multiplying by large revenue can introduce substantial error. Intermediate precision must be determined by analyzing the contract and tolerable error.
 
-Nếu chính sách là “làm tròn đầu ra tiền nguyên”, nên tránh round tỷ lệ trung gian tùy tiện trước khi tính, đặc biệt khi có phương án sử dụng phép toán hữu tỉ/đơn vị nhỏ nhất hoặc `BigDecimal` đủ precision.
+If policy is "round final output to whole currency," avoid rounding intermediate ratios arbitrarily before computing, especially when rational arithmetic/minor units or high-precision `BigDecimal` can be used.
 
-### 7.2. Trung bình phải tính từ tổng và số lượng
+### 7.2. Averages Must Be Computed from Sum and Count
 
-Giả sử nhóm A có `count=2, sum=100 VND` và nhóm B có `count=8, sum=800 VND`. Trung bình toàn bộ là:
+Suppose group A has `count=2, sum=100 VND` and group B has `count=8, sum=800 VND`. The overall average is:
 
 ```text
 correctAvg = (100 + 800) / (2 + 8) = 90 VND
 wrongAvg   = (round(100/2) + round(800/8)) / 2 = 75 VND
 ```
 
-Phải giữ `(sum, count)` khi xử lý song song hoặc phân tán, rồi chia và round `average` **một lần ở ranh giới xuất chỉ số**. Nếu có mẫu số bằng 0, average là không xác định; đừng tự đưa `0` nếu nghiệp vụ chưa quy định.
+Retain `(sum, count)` during parallel or distributed processing, then divide and round `average` **once at the metric emission boundary**. When denominator is 0, the average is undefined; do not substitute `0` unless business rules explicitly state so.
 
-### 7.3. Phân bổ tiền cần bảo toàn tổng đã chốt
+### 7.3. Money Allocation Must Preserve the Settled Total
 
-Một tổng **100 VND** cần chia đều cho ba đối tượng. Chia thật cho mỗi bên là `33.333... VND`, không thể ghi một phần ba VND nếu sổ chỉ nhận VND nguyên. Nếu round `HALF_UP` từng phần độc lập, mỗi bên được 33 VND, tổng **99 VND** và **mất 1 VND**.
+A settled total of **100 VND** must be split equally among three parties. Exact division gives `33.333... VND` each, which cannot be posted as thirds if the ledger accepts only whole VND. If each share is rounded `HALF_UP` independently, each gets 33 VND, totaling **99 VND** and **losing 1 VND**.
 
-Một cách phân bổ hợp đồng có thể dùng là **chia phần nguyên trước, phân phần dư theo thứ tự ổn định**:
+One contract-compliant allocation method is **integer division first, distributing remainder in a deterministic order**:
 
 ```text
 total = 100 VND, people = 3
@@ -604,27 +604,27 @@ allocation = [34, 33, 33] VND
 sum(allocation) = 100 VND
 ```
 
-Với tỷ trọng khác nhau, có thể dùng phương pháp *largest remainder*: tính phần đóng góp exact, lấy phần nguyên theo chính sách, sau đó phân bổ các đơn vị dư theo **phần lẻ lớn nhất** với tie-break có thể tái lập. Phải xác định xử lý giá trị âm, tỷ trọng, chính sách đồng hạng và đơn vị tiền.
+With unequal weights, the *largest remainder* method can be used: compute exact shares, take integer parts per policy, then distribute remaining units by **largest fractional remainder** with a reproducible tie-breaker. Specify how negative values, weights, ties, and currency units are handled.
 
-**Không tự dùng thuật toán phân bổ này để sửa hóa đơn hoặc khoản phí đã chốt độc lập** nếu quy định nghiệp vụ yêu cầu cách khác. Phân bổ là một phần riêng của hợp đồng, không phải mẹo để mọi phép làm tròn đều “khớp”.
+**Never use this allocation algorithm to alter independently settled invoices or fees** if business regulations mandate otherwise. Allocation is a dedicated part of the contract, not a trick to force arbitrary roundings to "match."
 
-## 8. Dữ liệu thời gian cũng có “độ chính xác và thời điểm áp dụng”
+## 8. Time Data Also Has "Precision and Application Point"
 
-Múi giờ và làm tròn thời gian liên quan nhưng **không phải một phép toán**. `2026-11-28T17:05:00Z` và `2026-11-29T00:05:00+07:00` là **cùng `Instant`**; đổi offset về UTC không làm tròn hoặc làm thay đổi thời điểm.
+Timezones and time rounding are related but **not the same operation**. `2026-11-28T17:05:00Z` and `2026-11-29T00:05:00+07:00` are the **same `Instant`**; converting an offset to UTC neither rounds nor shifts the instant.
 
-Tuy nhiên, khi chuẩn hóa độ chính xác timestamp, cần phân biệt:
+However, when normalizing timestamp precision, distinguish:
 
-| Thao tác | Ý nghĩa | Rủi ro |
+| Operation | Meaning | Risk |
 | --- | --- | --- |
-| Parse timestamp có offset | Xác định `Instant` | Thiếu offset/zone có thể khiến dữ liệu mơ hồ |
-| `truncatedTo(SECONDS)` | Bỏ phần nhỏ hơn giây | Gộp các thời điểm khác nhau vào cùng một giây |
-| Làm tròn đến giây gần nhất | Đẩy về giây trước/sau theo quy tắc | Có thể chuyển qua ranh giới cửa sổ hoặc ngày |
-| Tạo `businessDay` theo `ZoneId` | Chọn ngày lịch nghiệp vụ | Nếu lấy ngày từ UTC thay vì zone quy định, nhóm bị sai |
-| Tạo `windowStart` bằng phép floor | Xác định cửa sổ theo biên half-open | Dùng nearest-round có thể đưa sự kiện qua cửa sổ kế tiếp |
+| Parse timestamp with offset | Determines `Instant` | Missing offset/zone makes instant ambiguous |
+| `truncatedTo(SECONDS)` | Drops sub-second fraction | Collapses distinct instants into the same second |
+| Round to nearest second | Moves to previous/next second per rule | Can push across window or day boundaries |
+| Compute `businessDay` via `ZoneId` | Picks business calendar date | Taking date from UTC instead of specified zone misgroups |
+| Compute `windowStart` via floor | Determines window with half-open bounds | Nearest-rounding can shift event into next window |
 
-Ví dụ: cửa sổ 5 phút `[10:00, 10:05)` theo **event time**. Sự kiện lúc `10:04:59.800` thuộc cửa sổ này. Nếu trước đó **làm tròn timestamp lên giây gần nhất**, nó thành `10:05:00` và có thể bị đưa sang `[10:05,10:10)` — làm sai nhóm dù chỉ chênh 200 mili giây.
+Example: 5-minute window `[10:00, 10:05)` by **event time**. An event at `10:04:59.800` belongs to this window. If you first **round the timestamp to the nearest second**, it becomes `10:05:00` and gets placed into `[10:05,10:10)` — misgrouping it over just 200 milliseconds.
 
-Thay vì làm tròn timestamp trước, hãy tạo khóa cửa sổ trực tiếp từ `Instant` gốc:
+Instead of rounding timestamps first, derive window keys directly from the original `Instant`:
 
 ```java
 import java.time.Instant;
@@ -638,159 +638,159 @@ static Instant fiveMinuteWindowStart(Instant when) {
 }
 ```
 
-Đoạn này dùng `floorDiv` để xử lý cả timestamp trước epoch 1970; không làm tròn đến cửa sổ gần nhất. Cửa sổ có dạng **`[start, end)`**, bao gồm `start`, loại trừ `end`. Với cửa sổ theo **ngày địa phương**, phải dùng `LocalDate` và `ZoneId` theo nghiệp vụ: ngày ở nơi có DST đôi khi không dài đúng 24 giờ thực.
+This snippet uses `floorDiv` to handle timestamps prior to the 1970 epoch as well; it does not round to the nearest window. Windows take the form **`[start, end)`**, including `start` and excluding `end`. For **local calendar day** windows, use `LocalDate` and the business `ZoneId`: days in DST zones are not always 24 real hours long.
 
-Nếu đầu vào là epoch milli giây hoặc nano giây, cần ghi đơn vị/độ chính xác rõ ràng; **cắt bớt độ chính xác** trước khi tính window phải có chính sách và kiểm thử các thời điểm sát biên.
+If inputs are epoch milliseconds or nanoseconds, state the unit/precision clearly; **truncating precision** before windowing requires explicit policy and testing near boundaries.
 
-## 9. Rounding trong batch, streaming và phân tán
+## 9. Rounding in Batch, Streaming, and Distributed Processing
 
-### 9.1. Batch: chốt tập dữ liệu và phiên bản công thức
+### 9.1. Batch: Locking Dataset Scope and Formula Version
 
-Batch hữu hạn có thể tính toán trên snapshot đầu vào đã chốt. Mỗi báo cáo cần gắn:
+Bounded batches compute over a locked input snapshot. Each report should record:
 
-- `inputSnapshot` hoặc phạm vi file/offset;
-- `schemaVersion`, đơn vị tiền, `rateVersion`, `roundingPolicyVersion`;
-- `roundingMode`, `scale` hoặc bước lượng tử hóa, cấp làm tròn (dòng/nhóm/toàn tập);
-- `referenceSnapshot` nếu tỷ lệ phí hoặc phân khúc lấy từ bảng tham chiếu;
-- `businessZone` và quy tắc chọn ngày/cửa sổ;
-- `outputVersion`, trạng thái công bố và kết quả đối soát.
+- `inputSnapshot` or file/offset range;
+- `schemaVersion`, currency unit, `rateVersion`, `roundingPolicyVersion`;
+- `roundingMode`, `scale` or quantization step, rounding level (line/group/global);
+- `referenceSnapshot` if fee rates or segments come from reference tables;
+- `businessZone` and date/window selection rules;
+- `outputVersion`, publication status, and reconciliation results.
 
-Nếu thay tỷ lệ từ `0.025` sang `0.030`, hoặc từ `HALF_UP` sang `HALF_EVEN`, **không âm thầm ghi đè kết quả lịch sử**: cần quy tắc tính lại, phiên bản mới, so sánh chênh lệch và sự chấp thuận theo nghiệp vụ.
+If a rate changes from `0.025` to `0.030`, or from `HALF_UP` to `HALF_EVEN`, **do not silently overwrite historical results**: establish recomputation rules, new versions, delta comparisons, and business approval.
 
-Một đợt chạy lại phải phân biệt **số liệu đã chốt** với **số liệu phân tích giả định theo chính sách mới**, đặc biệt khi mỗi dòng tiền là giao dịch thực đã ghi sổ.
+A rerun must distinguish **settled historical figures** from **what-if analytics under new policy**, especially when individual cash flows were posted transactions.
 
-### 9.2. Phân tán: round sau khi merge nếu hợp đồng round theo nhóm
+### 9.2. Distributed: Round After Merging When Contract Rounds by Group
 
-Giả sử hai worker tính cùng một `GroupKey` và mỗi worker có phí exact `1.6 VND`. Nếu mỗi worker round `HALF_UP` trước khi gửi partial result:
+Suppose two workers compute the same `GroupKey` and each worker has an exact fee of `1.6 VND`. If each worker rounds `HALF_UP` before sending partial results:
 
 ```text
 round(1.6) + round(1.6) = 2 + 2 = 4 VND
 ```
 
-Nhưng nếu hợp đồng round **một lần trên nhóm toàn cục**:
+Yet if the contract rounds **once at the global group level**:
 
 ```text
 round(1.6 + 1.6) = round(3.2) = 3 VND
 ```
 
-Vì vậy, khi phân tán:
+Therefore, in distributed processing:
 
-1. Chuẩn hóa đơn vị và định danh theo cùng một hợp đồng.
-2. Worker giữ **`BigDecimal exactSum`** hoặc trạng thái đủ để merge, thay vì chỉ gửi số đã round theo worker.
-3. Shuffle/merge theo khóa nhóm để có **tổng toàn cục**.
-4. Round **một lần tại điểm đã định** rồi ghi kết quả có phiên bản.
+1. Normalize units and identifiers under the same contract.
+2. Workers retain **`BigDecimal exactSum`** or sufficient mergeable state instead of sending worker-rounded numbers.
+3. Shuffle/merge by group key to get the **global sum**.
+4. Round **once at the designated point** and write versioned output.
 
-Nếu hợp đồng quy định phí đã chốt **theo từng giao dịch**, worker được cộng các khoản `lineRoundedFee` của từng giao dịch đã được ghi sổ; không được đổi sang round nhóm vì “giảm sai số”.
+If the contract settles fees **per transaction**, workers sum the posted `lineRoundedFee` amounts of each recorded transaction; never switch to group rounding just to "reduce rounding error."
 
 ```mermaid
 flowchart LR
-    S["Sự kiện hợp lệ, chống trùng"] --> A["Worker A: exact partial sum"]
+    S["Valid, deduplicated events"] --> A["Worker A: exact partial sum"]
     S --> B["Worker B: exact partial sum"]
-    A --> C["Merge theo GroupKey"]
+    A --> C["Merge by GroupKey"]
     B --> C
-    C --> D["Round đúng cấp group"]
-    D --> E["Ghi output + đối soát"]
+    C --> D["Round at group level"]
+    D --> E["Write output + reconcile"]
 ```
 
-Với `double`, thứ tự cộng khác nhau giữa các worker có thể thay đổi kết quả ở những chữ số cuối; ở gần ranh giới làm tròn, sai số nhỏ vẫn có thể đổi kết quả sau round. Dùng `BigDecimal`/số nguyên theo đơn vị phù hợp và tránh làm tròn ở partial aggregation để tăng tính tái lập. Phải thống nhất scale, precision, mode và phiên bản tỷ lệ trên tất cả worker.
+With `double`, different addition orders across workers can change trailing digits; near rounding thresholds, tiny errors can still flip the rounded result. Use `BigDecimal`/integers in appropriate units and avoid partial rounding to improve reproducibility. All workers must share identical scale, precision, mode, and rate version.
 
-### 9.3. Streaming: state và cập nhật kết quả đã round
+### 9.3. Streaming: State and Updating Rounded Results
 
-Với stream liên tục, tổng theo nhóm/cửa sổ được cập nhật dần. Nếu phí được round ở cấp **window 5 phút**, hãy giữ state **phí exact theo khóa window**, cộng khi có sự kiện đủ điều kiện và chỉ round khi phát snapshot kết quả. Sau sự kiện đến muộn, giá trị exact có thể thay đổi; cần **tính lại rounded result** rồi upsert theo `windowKey`.
+In continuous streams, group/window totals update incrementally. If fees are rounded at the **5-minute window** level, maintain state as **exact fee per window key**, add eligible events, and round only when emitting result snapshots. When a late event arrives, the exact value changes; **recompute the rounded result** and upsert by `windowKey`.
 
-Ví dụ:
+Example:
 
 ```text
-Window [10:00, 10:05), exactFee trước = 7.575, rounded = 8
-Sự kiện đến muộn:                    exactFee thêm = 2.525
-Window exactFee sau = 10.100, rounded = 10
+Window [10:00, 10:05), prior exactFee = 7.575, rounded = 8
+Late event arrives:         added exactFee = 2.525
+Window exactFee after = 10.100, rounded = 10
 ```
 
-Đây là **thay thế kết quả 8 bằng 10**, không phải “cộng khoản tăng sau round” một cách tùy tiện. Nếu người dùng cộng cả snapshot cũ 8 và snapshot mới 10, số liệu bị nhân đôi. Sink cần khóa và phiên bản cập nhật; consumer cần hiểu kết quả là **giá trị hiện hành** hay **sự kiện thay đổi (delta)**.
+This **replaces the result 8 with 10**, rather than arbitrarily "adding the rounded increment." If a consumer sums both the old snapshot 8 and new snapshot 10, numbers are doubled. Sinks need keys and update versions; consumers must know whether emissions are **current state** or **change deltas**.
 
-Nếu nguồn gửi correction/revision hoặc lệnh hủy, phải **rút đúng đóng góp cũ** và thêm giá trị mới. Với hợp đồng round theo dòng đã chốt, sửa một giao dịch có thể cần bút toán điều chỉnh thay vì ghi đè lịch sử; không thể áp dụng cùng cách của phép tổng analytics nếu chính sách sổ cái không cho phép.
+If a source sends a correction/revision or cancellation, **retract the exact prior contribution** and add the new value. Under per-line settled rounding contracts, amending a transaction may require an adjustment entry instead of overwriting history; you cannot simply apply analytics-style summation if ledger policy forbids it.
 
-**Watermark** là tín hiệu tiến độ theo event time, không chứng minh chắc chắn không còn dữ liệu cũ. Allowed lateness, retention state, thời điểm công bố `PRELIMINARY/FINAL` và chính sách tính lại phải rõ. Nếu event đến sau khi dọn state, cần batch backfill hoặc đường cách ly có kiểm soát.
+**Watermarks** signal event-time progress, not an absolute guarantee that no older data remains. Allowed lateness, state retention, `PRELIMINARY/FINAL` publication timing, and recomputation policies must be explicit. If an event arrives after state cleanup, controlled batch backfill or quarantine routing is needed.
 
-### 9.4. Checkpoint, backpressure và lỗi hạ tầng
+### 9.4. Checkpointing, Backpressure, and Infrastructure Failures
 
-Nếu worker cập nhật tổng phí rồi crash trước khi commit offset, cùng `eventId` có thể được phát lại; phải phối hợp định danh ổn định, state/checkpoint và sink idempotent/transactional để không cộng hai lần. Lỗi parse số và tỷ lệ không hợp lệ cần được cách ly với reason code; lỗi kết nối dữ liệu tham chiếu hoặc sink là lỗi hạ tầng, cần retry/dừng chứ không gán thành lỗi một giao dịch.
+If a worker updates a fee total and crashes before committing offsets, the same `eventId` may be replayed; coordinate stable identifiers, state/checkpoints, and idempotent/transactional sinks so events are not added twice. Numeric parse errors and invalid rates should be quarantined with reason codes; reference-store or sink connection errors are infrastructure failures that require retries/halting rather than blaming individual transactions.
 
-Tốc độ dữ liệu đến nhanh hơn khả năng xử lý làm tăng backlog. Dùng **backpressure**, buffer có giới hạn, spill/state store và mở rộng worker; **không cắt giảm độ chính xác hay bỏ sự kiện tài chính để tăng throughput** nếu không có sự đồng ý rõ ràng của hợp đồng.
+Incoming data arriving faster than processing capacity builds backlog. Use **backpressure**, bounded buffers, state-store spilling, and worker scaling; **never sacrifice precision or drop financial events for throughput** without explicit contract approval.
 
-## 10. Đối soát, dấu vết và các bất biến số học
+## 10. Reconciliation, Audit Trail, and Arithmetic Invariants
 
-Một pipeline có thể sử dụng `BigDecimal` đúng kiểu nhưng vẫn sai số liệu nếu mất bản ghi, join nhân đôi hoặc làm tròn sai bước. Cần kiểm tra:
+A pipeline can use `BigDecimal` with the right type yet still produce wrong metrics if records are dropped, joins duplicate rows, or rounding happens at the wrong step. Verify:
 
-| Bất biến | Cách kiểm chứng |
+| Invariant | How to Verify |
 | --- | --- |
-| **Số lượt nhận** | `received = acceptedUnique + duplicateDeliveries + rejected` nếu các nhánh loại trừ nhau |
-| **Điều kiện nghiệp vụ** | `acceptedUnique = includedByRule + excludedByRule` |
-| **Không nhân bản bởi join** | Mỗi event thuộc chỉ số khớp đúng bội số theo hợp đồng |
-| **Bảo toàn tiền gốc** | `sum(group.base) = sum(included.amount)` |
-| **Phí exact** | `sum(group.exactFee) = sum(included.amount × rate)` khi rate/version nhất quán |
-| **Phí chốt theo dòng** | `sum(group.lineRoundedFee) = sum(round(each line fee))` |
-| **Phí chốt theo nhóm** | `groupRoundedFee[g] = round(groupExactFee[g])` |
-| **Phần chênh có thể giải thích** | `roundingDelta[g] = lineRoundedFee[g] - groupRoundedFee[g]` |
-| **Không làm tròn hai lần ngoài hợp đồng** | Kiểm tra thứ tự scale/precision và version phép tính |
-| **Kết quả sau retry** | Cùng event ID không làm thay đổi số lần đóng góp sau replay |
+| **Received deliveries** | `received = acceptedUnique + duplicateDeliveries + rejected` when branches are mutually exclusive |
+| **Business filtering** | `acceptedUnique = includedByRule + excludedByRule` |
+| **No join duplication** | Each metric event matches expected multiplicity per contract |
+| **Base amount conservation** | `sum(group.base) = sum(included.amount)` |
+| **Exact fee** | `sum(group.exactFee) = sum(included.amount × rate)` when rate/version is consistent |
+| **Line-settled fee** | `sum(group.lineRoundedFee) = sum(round(each line fee))` |
+| **Group-settled fee** | `groupRoundedFee[g] = round(groupExactFee[g])` |
+| **Explainable delta** | `roundingDelta[g] = lineRoundedFee[g] - groupRoundedFee[g]` |
+| **No uncontracted double rounding** | Check scale/precision sequence and calculation version |
+| **Post-retry invariance** | Same event ID does not change contribution count after replay |
 
-**Không đặt một bất biến sai như** `sum(round(group exact)) = round(sum(all group exact))` nếu hợp đồng không có bước phân bổ/chỉnh tổng. Hai biểu thức có thể khác nhau một cách hợp lệ.
+**Do not assert a false invariant like** `sum(round(group exact)) = round(sum(all group exact))` when the contract has no allocation/adjustment step. Those two expressions can legitimately differ.
 
-Đối với tiền, `BigDecimal.compareTo(...) == 0` giúp so giá trị tại những scale có thể khác nhau; kiểm tra **scale chính thức** là điều riêng (ví dụ khoản đã chốt VND nguyên phải có scale 0 theo hợp đồng). Với tỷ giá/phí, lưu `sourceRef`, `formulaVersion`, `rateVersion`, `roundingMode`, cấp làm tròn, các giá trị exact/posted được phép lưu và `outputVersion` để truy ra khoản chênh.
+For money, `BigDecimal.compareTo(...) == 0` compares values across potentially different scales; checking **canonical scale** is separate (e.g., settled whole VND must have scale 0 per contract). For rates/fees, store `sourceRef`, `formulaVersion`, `rateVersion`, `roundingMode`, rounding level, allowed exact/posted values, and `outputVersion` to trace discrepancies.
 
-### Metric hữu ích khi vận hành
+### Useful Operational Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `rounding_delta_by_group` | Chênh lệch giữa hai cách round để theo dõi hoặc phân bổ theo hợp đồng |
-| `rounding_boundary_count` | Số phép tính nằm sát ngưỡng làm tròn, có thể nhạy với precision |
-| `invalid_amount_count` | Số bản ghi sai đơn vị/scale/số tiền |
-| `rate_version_mismatch_count` | Số sự kiện áp tỷ lệ phí không khớp phiên bản quy tắc |
-| `duplicate_count` | Số lần nhận lại, ngăn tổng phí tăng do retry |
-| `late_event_count` | Số sự kiện đến muộn làm thay đổi nhóm/window đã phát |
-| `checkpoint_lag`, `backlog` | Theo dõi độ trễ và trạng thái chưa hoàn tất, tránh công bố `FINAL` quá sớm |
+| `rounding_delta_by_group` | Difference between the two rounding methods for monitoring or contract allocation |
+| `rounding_boundary_count` | Calculations near rounding midpoints that may be precision-sensitive |
+| `invalid_amount_count` | Records with invalid unit/scale/amount |
+| `rate_version_mismatch_count` | Events applying fee rates inconsistent with rule version |
+| `duplicate_count` | Redeliveries prevented from inflating fee totals on retry |
+| `late_event_count` | Late events altering previously emitted groups/windows |
+| `checkpoint_lag`, `backlog` | Tracks lag and incomplete state to avoid premature `FINAL` publication |
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Sai lầm | Hậu quả | Giải pháp |
+| Mistake | Consequence | Solution |
 | --- | --- | --- |
-| Parse tiền bằng `double` rồi round theo dấu phẩy động nhị phân | Sai lệch gần ranh giới 0,5 đơn vị | Dùng `BigDecimal` parse từ chuỗi và mode tường minh |
-| Dùng `new BigDecimal(0.1)` | Mang sai số nhị phân vào model thập phân | `new BigDecimal("0.1")` hoặc parse từ nguồn |
-| Round tỷ lệ trước khi nhân | Mất chính xác tỷ lệ, sai số tăng theo số tiền lớn | Giữ rate với precision đã được phê duyệt |
-| Round mỗi partial worker dù hợp đồng round theo nhóm | Tổng phân tán phụ thuộc partition/worker | Merge exact rồi round tại group |
-| Round từng dòng khi phí chỉ chốt một lần trên hóa đơn | Tổng phí lệch hợp đồng hóa đơn | Chốt ở cấp hóa đơn hoặc phân bổ theo quy tắc |
-| Round tổng nhóm khi phí đã thu trên từng giao dịch | Không khớp sổ đã ghi | Cộng các khoản posted đã chốt theo dòng |
-| `MathContext` bị hiểu là số chữ số sau dấu chấm | Scale đầu ra không như dự kiến | Phân biệt significant digits và decimal places |
-| Lấy trung bình các trung bình đã round | Trung bình chung bị sai trọng số | Merge `sum/count`, chia/round cuối |
-| Đổi `HALF_UP` sang `HALF_EVEN` mà không version | Báo cáo lịch sử thay đổi không có dấu vết | Version hóa chính sách và tính lại có kiểm soát |
-| Round timestamp trước khi tạo window | Sự kiện sát biên rơi vào sai cửa sổ | Tạo khóa window từ event time gốc, dùng floor/ranh giới đúng |
-| Cộng bản cập nhật streaming như một giao dịch mới | Đếm trùng tổng đã phát | Upsert theo khóa kết quả hoặc phát delta rõ nghĩa |
-| Chuyển số tiền thiếu thành 0 | Che mất lỗi dữ liệu | Quarantine có reason, không tự bịa giá trị |
+| Parsing money as `double` then rounding via binary floating point | Drift near 0.5-unit midpoints | Parse `BigDecimal` from strings with explicit mode |
+| Using `new BigDecimal(0.1)` | Imports binary error into decimal model | `new BigDecimal("0.1")` or parse directly from source |
+| Rounding rates before multiplying | Loses rate precision; error scales with large amounts | Retain rate at approved precision |
+| Rounding each worker partial when contract rounds by group | Distributed sum depends on partition/worker count | Merge exact values then round at group |
+| Rounding each line when fee is settled once per invoice | Total fee diverges from invoice contract | Settle at invoice level or allocate per rules |
+| Rounding group sum when fees were collected per transaction | Fails to match posted ledger | Sum per-line settled posted amounts |
+| Treating `MathContext` as digits after decimal point | Output scale differs from expectation | Distinguish significant digits from decimal places |
+| Averaging already-rounded averages | Overall average loses proper weighting | Merge `sum/count`, divide/round at end |
+| Switching `HALF_UP` to `HALF_EVEN` without versioning | Historical reports change untraceably | Version policy and recompute in a controlled manner |
+| Rounding timestamps before creating windows | Boundary events fall into wrong window | Derive window keys from original event time using floor/bounds |
+| Adding streaming updates as new transactions | Double-counts emitted totals | Upsert by result key or emit explicit deltas |
+| Turning missing amounts into 0 | Hides data errors | Quarantine with reason; never fabricate values |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-**Bài 1 — Mode và dấu âm.** Làm tròn `2.5`, `3.5`, `-2.5`, `-2.9` đến số nguyên theo `HALF_UP`, `HALF_EVEN`, `DOWN` và `FLOOR`. Giải thích sự khác nhau giữa hướng về 0 và hướng âm vô cùng.
+**Exercise 1 — Modes and negative signs.** Round `2.5`, `3.5`, `-2.5`, `-2.9` to integers using `HALF_UP`, `HALF_EVEN`, `DOWN`, and `FLOOR`. Explain the difference between toward-zero and toward-negative-infinity.
 
-**Bài 2 — Chọn cấp làm tròn.** Ba giao dịch 101 VND chịu phí 2,5%, dùng `HALF_UP` đến VND nguyên. Hãy tính phí của từng giao dịch, tổng phí đã chốt theo dòng và phí nếu chỉ chốt một lần trên tổng ba giao dịch. Trường hợp nào đúng cho hóa đơn ghi ba khoản phí riêng?
+**Exercise 2 — Choosing rounding level.** Three transactions of 101 VND incur a 2.5% fee, using `HALF_UP` to whole VND. Compute each transaction's fee, the line-settled total fee, and the fee if settled once on the sum of all three transactions. Which is correct for an invoice itemizing three separate charges?
 
-**Bài 3 — Tránh làm tròn kép.** Với số `2.45`, hãy áp `HALF_UP` trực tiếp về số nguyên và so với `HALF_UP` đến một chữ số sau dấu chấm rồi mới về số nguyên. Làm sao tránh sai lệch này trong pipeline nhiều bước?
+**Exercise 3 — Avoiding double rounding.** For `2.45`, apply `HALF_UP` directly to an integer and compare against `HALF_UP` to one decimal place first and then to an integer. How do you prevent this drift in a multi-stage pipeline?
 
-**Bài 4 — Bình quân qua hai worker.** Worker A có `count=2, sum=100`, worker B `count=8, sum=800`. Tính trung bình chung chính xác trước khi làm tròn, rồi giải thích vì sao không được lấy trung bình của `avgA` và `avgB`.
+**Exercise 4 — Averaging across two workers.** Worker A has `count=2, sum=100`, worker B has `count=8, sum=800`. Compute the exact overall average before rounding, then explain why you must not average `avgA` and `avgB`.
 
-**Bài 5 — Phân bổ.** Một tổng phí đã chốt 100 VND được chia đều cho ba nhóm. Hãy đưa ra phân bổ theo VND nguyên sao cho tổng đúng 100, đồng thời nêu quy tắc ổn định khi nhiều nhóm có phần dư bằng nhau.
+**Exercise 5 — Allocation.** A settled total fee of 100 VND is divided equally among three groups. Provide an integer-VND allocation summing to exactly 100, and state a deterministic tie-breaking rule when multiple groups have equal remainders.
 
-**Bài 6 — Cửa sổ thời gian.** Sự kiện xảy ra `10:04:59.800` trong cửa sổ 5 phút `[10:00,10:05)`. Nếu làm tròn thời gian đến giây gần nhất trước khi nhóm, sự kiện có thể bị chuyển sang cửa sổ nào? Làm sao xác định khóa window đúng?
+**Exercise 6 — Time windows.** An event occurs at `10:04:59.800` in a 5-minute window `[10:00,10:05)`. If timestamps are rounded to the nearest second before grouping, which window could the event be shifted into? How should window keys be determined properly?
 
-**Bài 7 — Streaming và sửa phí.** Một cửa sổ có phí exact `7.575` VND, phí công bố `8` VND theo `HALF_UP`. Sự kiện đến muộn bổ sung exact `2.525`. Tính phí mới, xác định giá trị nên upsert, và giải thích vì sao không cộng snapshot cũ và mới.
+**Exercise 7 — Streaming and fee amendments.** A window has exact fee `7.575` VND and published fee `8` VND under `HALF_UP`. A late event adds exact fee `2.525`. Compute the new fee, specify the value to upsert, and explain why old and new snapshots must not be summed.
 
-**Gợi ý tự đối chiếu:** Bài 1 `HALF_UP(2.5)=3`, `HALF_EVEN(2.5)=2`, `HALF_EVEN(3.5)=4`, `DOWN(-2.9)=-2`, `FLOOR(-2.9)=-3`. Bài 2 tổng theo dòng **9 VND**, chốt nhóm **8 VND**; theo dòng là nguồn đúng nếu từng khoản đã thu/ghi riêng. Bài 3 trực tiếp **2**, qua một chữ số thành **3**. Bài 4 `900/10=90`, không phải 75. Bài 5 có thể là `[34,33,33]` với tie-break ổn định. Bài 6 làm tròn lên sẽ chuyển sang `[10:05,10:10)`, nhưng window đúng là `[10:00,10:05)`. Bài 7 exact mới `10.100`, phí upsert mới **10 VND**, thay cho 8 VND.
+**Self-check hints:** Ex 1 `HALF_UP(2.5)=3`, `HALF_EVEN(2.5)=2`, `HALF_EVEN(3.5)=4`, `DOWN(-2.9)=-2`, `FLOOR(-2.9)=-3`. Ex 2 line-based total **9 VND**, group-settled **8 VND**; line-based is authoritative if each charge was collected/posted individually. Ex 3 direct gives **2**, via one decimal place gives **3**. Ex 4 `900/10=90`, not 75. Ex 5 could be `[34,33,33]` with stable tie-breaking. Ex 6 rounding up shifts it to `[10:05,10:10)`, whereas true window is `[10:00,10:05)`. Ex 7 new exact `10.100`, new upserted fee **10 VND**, replacing 8 VND.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Rounding mode, scale, precision, đơn vị và thời điểm chốt** là những thành phần **độc lập** của hợp đồng; chỉ nói “làm tròn hai chữ số” chưa đủ.
-- **Làm tròn theo dòng** và **làm tròn sau tổng nhóm** có thể khác nhau. Chọn theo nghĩa nghiệp vụ của khoản đã chốt, không dựa trên cách nào cho số đẹp hơn.
-- Giữ giá trị **exact trung gian** khi hợp đồng yêu cầu round ở cấp nhóm; giữ **khoản đã round theo giao dịch** khi đó là số đã ghi sổ. Không đánh mất thông tin cần cho đối soát.
-- Java `BigDecimal` và `RoundingMode` giúp tính toán thập phân có kiểm soát; `MathContext.precision` không đồng nghĩa `scale`. `double` cần đánh giá sai số khi dùng cho nghiệp vụ tiền.
-- Với **thời gian**, tạo khóa ngày/cửa sổ từ `Instant` và `ZoneId` đúng quy tắc; đừng round timestamp tùy tiện rồi mới nhóm.
-- Trong batch, streaming và phân tán, cần phối hợp **phiên bản quy tắc, trạng thái, watermark, checkpoint, idempotency, backpressure và các bất biến đối soát** để những khác biệt do làm tròn được giải thích và không biến thành sai số tích lũy không kiểm soát.
+- **Rounding mode, scale, precision, units, and settlement point** are **independent** parts of a contract; saying only "round to two decimals" is never enough.
+- **Line-level rounding** and **group-sum rounding** can differ. Choose based on the business meaning of the settled figure, not whichever number looks nicer.
+- Keep **exact intermediate values** when the contract rounds at the group level; keep **per-transaction rounded charges** when those are the posted ledger amounts. Never discard information needed for reconciliation.
+- Java `BigDecimal` and `RoundingMode` enable controlled decimal arithmetic; `MathContext.precision` is not synonymous with `scale`. `double` requires error evaluation if used in monetary contexts.
+- For **time**, derive date/window keys from `Instant` and `ZoneId` per rules; never round timestamps arbitrarily before grouping.
+- Across batch, streaming, and distributed systems, coordinate **rule versions, state, watermarks, checkpoints, idempotency, backpressure, and reconciliation invariants** so rounding differences remain explainable and never become uncontrolled cumulative error.

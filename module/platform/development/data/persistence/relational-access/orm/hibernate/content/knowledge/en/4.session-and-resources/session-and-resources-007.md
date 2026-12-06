@@ -1,26 +1,26 @@
-# Session hiện tại và cơ chế liên kết với ngữ cảnh thực thi trong Hibernate
+# Current Session and Execution Context Binding in Hibernate
 
-Trong Hibernate ORM, một `Session` là nơi ứng dụng thực hiện các thao tác persistence như lưu, tìm, truy vấn, cập nhật hoặc xóa entity. Câu hỏi thường gặp là: **khi nhiều lớp cùng truy cập dữ liệu, làm sao chúng sử dụng đúng Session đang phục vụ một đơn vị công việc?**
+In Hibernate ORM, a `Session` is where the application performs persistence operations such as saving, finding, querying, updating, or deleting entities. A frequent question is: **when multiple classes access data together, how do they use the right Session serving the same unit of work?**
 
-Hibernate cung cấp phương thức:
+Hibernate provides the method:
 
 ```java
 Session session = sessionFactory.getCurrentSession();
 ```
 
-Tuy nhiên, “current Session” **không đơn giản là Session được tạo gần đây nhất**, không phải Session duy nhất trên toàn ứng dụng, và cũng không có nghĩa nó luôn tự xuất hiện ở bất kỳ thread nào. Hibernate cần một **cơ chế xác định ngữ cảnh thực thi** (*current-session context*) để biết Session nào là “hiện tại”.
+However, a "current Session" is **not simply the most recently created Session**, not a single global Session for the entire application, nor does it magically appear on any thread. Hibernate requires a **mechanism to determine the execution context** (*current-session context*) to know which Session is "current."
 
-Bài học làm rõ ý nghĩa của Session hiện tại, sự khác nhau giữa `getCurrentSession()` và `openSession()`, các cách liên kết Session với thread hoặc transaction, quyền sở hữu vòng đời tài nguyên và những bẫy khi dùng cơ chế này trong ứng dụng nhiều luồng.
+This lesson clarifies what current Session means, how `getCurrentSession()` differs from `openSession()`, ways to bind a Session to a thread or transaction, resource lifecycle ownership, and pitfalls when using this mechanism in multi-threaded applications.
 
-## 1. Session, SessionFactory và persistence context
+## 1. Session, SessionFactory, and Persistence Context
 
-Ba khái niệm có phạm vi khác nhau:
+Three concepts have distinct scopes:
 
-- **`SessionFactory`**: đối tượng tạo và quản lý các Session, chứa metadata mapping và các cấu hình dùng chung. Thường được xây dựng một lần cho một cấu hình persistence và chia sẻ an toàn giữa các luồng.
-- **`Session`**: đối tượng làm việc với persistence trong một khoảng thời gian hữu hạn, cho phép thao tác entity và truy vấn. Nó là API native của Hibernate, gần với vai trò `EntityManager` của Jakarta Persistence.
-- **Persistence context**: tập hợp entity đang được quản lý trong Session, kèm identity map và trạng thái thay đổi cần đồng bộ. Trong Hibernate ORM thông thường, một Session bao bọc một persistence context gắn với vòng đời Session đó.
+- **`SessionFactory`**: the object creating and managing Sessions, holding mapping metadata and shared configuration. Typically built once per persistence configuration and safely shared across threads.
+- **`Session`**: the object handling persistence for a bounded duration, enabling entity operations and queries. It is Hibernate's native API, closely matching the role of Jakarta Persistence's `EntityManager`.
+- **Persistence context**: the set of entities managed within a Session, along with an identity map and pending state changes needing synchronization. In standard Hibernate ORM, a Session wraps one persistence context bound to that Session's lifecycle.
 
-Ví dụ:
+Example:
 
 ```java
 import org.hibernate.Session;
@@ -40,20 +40,20 @@ public final class ProductReader {
 }
 ```
 
-Ví dụ giả định `Product` là entity đã mapping **và môi trường đã cấu hình current-session context thích hợp**. Chỉ gọi `getCurrentSession()` mà chưa cấu hình ngữ cảnh có thể thất bại; phần sau giải thích khi nào phương thức này hoạt động.
+This example assumes `Product` is a mapped entity **and the environment has configured an appropriate current-session context**. Simply calling `getCurrentSession()` without configuring a context can fail; later sections explain when this method works.
 
-Một điểm quan trọng: **Session không an toàn để chia sẻ đồng thời giữa các luồng**. Nhiều service có thể chia sẻ cùng một `SessionFactory`, nhưng mỗi đơn vị công việc nên sử dụng Session theo phạm vi và quản lý transaction phù hợp.
+One crucial point: **a Session is not safe to share concurrently across threads**. Multiple services can share one `SessionFactory`, yet each unit of work should use a scoped Session and proper transaction management.
 
-## 2. “Session hiện tại” nghĩa là gì?
+## 2. What Does "Current Session" Mean?
 
-`SessionFactory.getCurrentSession()` yêu cầu Hibernate tìm Session thuộc **ngữ cảnh hiện hành**. Ngữ cảnh có thể được xác định bằng:
+`SessionFactory.getCurrentSession()` asks Hibernate to look up the Session belonging to the **active context**. The context can be determined by:
 
-- Transaction JTA đang chạy;
-- Thread đang thực thi, theo chiến lược `thread`;
-- Một Session được ứng dụng hoặc framework chủ động gắn vào context, theo chiến lược `managed`;
-- Cơ chế tùy biến thông qua một implementation `CurrentSessionContext`.
+- An active JTA transaction;
+- The executing thread, under the `thread` strategy;
+- A Session explicitly bound to the context by the application or framework, under the `managed` strategy;
+- A custom mechanism via a `CurrentSessionContext` implementation.
 
-Mô hình tư duy:
+Mental model:
 
 ```text
                 SessionFactory
@@ -63,13 +63,13 @@ Mô hình tư duy:
                      v
              CurrentSessionContext
                      |
-          tìm theo ngữ cảnh hiện hành
+          lookup by active context
                /      |       \
              JTA    Thread   Managed
                \      |       /
                      |
                      v
-          Session thuộc đơn vị công việc
+          Session for unit of work
                      |
                      v
              Persistence context
@@ -78,45 +78,45 @@ Mô hình tư duy:
                  JDBC / DB
 ```
 
-Nếu hai lời gọi diễn ra trong **cùng ngữ cảnh được cấu hình** và Session vẫn còn hợp lệ, chúng thường nhận cùng Session được quản lý cho ngữ cảnh đó:
+If two calls happen within **the same configured context** and the Session remains valid, they typically receive the same Session managed for that context:
 
 ```java
 Session first = sessionFactory.getCurrentSession();
 Session second = sessionFactory.getCurrentSession();
 
-// Trong cùng một context còn hoạt động:
-boolean same = first == second; // thông thường true
+// Within the same active context:
+boolean same = first == second; // normally true
 ```
 
-Điều đó **không có nghĩa** mọi nơi gọi `getCurrentSession()` đều nhận cùng Session. Các transaction, thread hoặc ngữ cảnh được bind khác nhau có thể có các Session khác nhau.
+That **does not mean** every call to `getCurrentSession()` everywhere gets the same Session. Different transactions, threads, or bound contexts can hold different Sessions.
 
-Ví dụ hai request độc lập:
+Example of two independent requests:
 
 ```text
 Request A / Transaction A -> Session A -> persistence context A
 Request B / Transaction B -> Session B -> persistence context B
                                ^
                                |
-                       chung SessionFactory
+                       shared SessionFactory
 ```
 
-Session A và Session B có thể cùng đọc một hàng dữ liệu nhưng giữ hai instance entity khác nhau trong hai persistence context. Identity map cấp Session không tự tạo ra một bộ nhớ entity dùng chung trên toàn ứng dụng.
+Session A and Session B may read the same data row yet hold two distinct entity instances in two persistence contexts. A Session-level identity map does not create a shared application-wide entity cache.
 
-## 3. `openSession()` khác gì `getCurrentSession()`?
+## 3. How Does `openSession()` Differ from `getCurrentSession()`?
 
-Hai phương thức dùng để nhận Session nhưng thể hiện **hai mô hình sở hữu** khác nhau.
+Both methods return a Session, yet represent **two different ownership models**.
 
-| Nội dung | `sessionFactory.openSession()` | `sessionFactory.getCurrentSession()` |
+| Aspect | `sessionFactory.openSession()` | `sessionFactory.getCurrentSession()` |
 |---|---|---|
-| Mục đích | Mở một Session mới | Lấy Session của ngữ cảnh hiện tại |
-| Quan hệ với context | Không tự đặt Session mới vào current-session context | Ủy quyền cho `CurrentSessionContext` |
-| Giá trị trả về giữa các lần gọi | Mỗi lần gọi tạo Session mới | Có thể cùng Session khi cùng context còn hiệu lực |
-| Cần cấu hình current-session context? | Không | Có, bằng cấu hình hoặc tích hợp tương đương |
-| Ai quản lý đóng Session? | Bên mở Session, trừ khi chuyển giao ownership rõ ràng | Tùy chiến lược context và framework quản lý |
-| Phù hợp | Tác vụ độc lập, tài nguyên do caller trực tiếp kiểm soát | Nhiều thành phần tham gia cùng một unit of work |
-| Rủi ro điển hình | Quên `close()`, tạo nhiều Session cho cùng luồng nghiệp vụ | Không có Session bound, cấu hình context sai, hiểu nhầm ai sẽ đóng |
+| Purpose | Opens a brand-new Session | Retrieves the Session of the current context |
+| Context relationship | Does not automatically place the new Session into the current-session context | Delegates to `CurrentSessionContext` |
+| Return value across calls | Each call creates a new Session | Can return the same Session while the same context remains valid |
+| Requires current-session context config? | No | Yes, via configuration or equivalent integration |
+| Who manages closing the Session? | Whoever opened it, unless ownership is explicitly transferred | Depends on the context strategy and managing framework |
+| Best suited for | Standalone tasks where resources are directly controlled by the caller | Multiple components participating in the same unit of work |
+| Typical risks | Forgetting `close()`, opening multiple Sessions for one business flow | No bound Session, misconfigured context, misunderstanding who closes it |
 
-Ví dụ tự mở và tự đóng Session:
+Example of manually opening and closing a Session:
 
 ```java
 import org.hibernate.Session;
@@ -139,48 +139,48 @@ public Product loadProduct(SessionFactory sessionFactory, Long id) {
 }
 ```
 
-Đây là một cách làm rõ quyền sở hữu: caller mở Session bằng `openSession()`, thực hiện transaction, sau đó đóng Session bằng `try-with-resources`. Mã trả về entity đã tách khỏi Session khi hàm kết thúc; truy cập quan hệ lazy chưa được tải lúc ấy có thể gây lỗi.
+This demonstrates clear ownership: the caller opens the Session with `openSession()`, runs the transaction, and closes the Session via `try-with-resources`. The method returns an entity detached from the Session once the function exits; accessing unloaded lazy associations at that point can throw an error.
 
-Nếu thay `openSession()` bằng `getCurrentSession()` trong ví dụ trên, **không nên máy móc giữ lại `try-with-resources`**. Session hiện tại có thể thuộc sở hữu của transaction manager hoặc môi trường tích hợp; tự đóng nó giữa transaction sẽ phá vỡ vòng đời đã được quản lý.
+If replacing `openSession()` with `getCurrentSession()` in the snippet above, **do not mechanically retain `try-with-resources`**. The current Session may belong to a transaction manager or integration layer; closing it mid-transaction would break the managed lifecycle.
 
-## 4. Điểm mở rộng cốt lõi: `CurrentSessionContext`
+## 4. Core Extension Point: `CurrentSessionContext`
 
-Hibernate sử dụng contract `org.hibernate.context.spi.CurrentSessionContext` để thực hiện cách chọn current Session cho một `SessionFactory`. Các chiến lược context tiêu biểu được cấu hình qua thuộc tính:
+Hibernate uses the `org.hibernate.context.spi.CurrentSessionContext` contract to implement how a current Session is resolved for a `SessionFactory`. Standard context strategies are configured via the property:
 
 ```properties
 hibernate.current_session_context_class=...
 ```
 
-Giá trị có thể là một strategy được Hibernate hỗ trợ, chẳng hạn `jta`, `thread`, `managed`, hoặc tên lớp implementation context thích hợp mà ứng dụng cung cấp.
+The value can be a Hibernate-supported strategy such as `jta`, `thread`, `managed`, or the class name of a suitable custom context implementation provided by the application.
 
-Ví dụ phân biệt:
+Comparison:
 
-| Context | Khóa liên kết logic | Ai gắn/tìm Session? | Điểm đáng nhớ |
+| Context | Logical binding key | Who binds/resolves the Session? | Key Notes |
 |---|---|---|---|
-| `jta` | Transaction JTA đang hoạt động | Hibernate dựa vào hạ tầng JTA và synchronization | Dùng trong môi trường có JTA thực sự |
-| `thread` | Thread hiện tại | `ThreadLocalSessionContext` | Hữu ích cho mô hình Session per thread/unit of work; không nên đánh đồng thread với request |
-| `managed` | Session được bind với thread hiện hành | `ManagedSessionContext` và code/framework gọi bind/unbind | Ứng dụng phải quản lý rõ việc mở, bind, unbind và close |
-| Custom context | Phụ thuộc implementation | `CurrentSessionContext` riêng | Cần hiểu lifecycle, concurrency và transaction integration |
+| `jta` | Active JTA transaction | Hibernate relies on JTA infrastructure and synchronization | Use in environments with genuine JTA |
+| `thread` | Current thread | `ThreadLocalSessionContext` | Useful for Session-per-thread/unit-of-work; never equate thread with request |
+| `managed` | Session bound to active thread | `ManagedSessionContext` and code/framework calling bind/unbind | Application must explicitly manage opening, binding, unbinding, and closing |
+| Custom context | Implementation-dependent | Custom `CurrentSessionContext` | Must understand lifecycle, concurrency, and transaction integration |
 
-Cần phân biệt hai khái niệm đôi khi được gọi giống nhau:
+Distinguish two concepts sometimes named similarly:
 
-- **Current-session context** quyết định *Session nào* gắn với ngữ cảnh.
-- **Transaction context** quyết định *transaction nào* bao bọc các lệnh SQL và khi nào commit/rollback.
+- **Current-session context** determines *which Session* binds to the context.
+- **Transaction context** determines *which transaction* wraps SQL statements and when commit/rollback occurs.
 
-Chúng thường đi cùng nhau, nhưng không đồng nhất. Một Session có thể tồn tại trước khi transaction bắt đầu hoặc trong một khoảng thời gian ngắn hơn transaction tùy mô hình tích hợp. Việc có current Session **không bảo đảm** đang có transaction hợp lệ.
+They often travel together, yet are not identical. A Session can exist before a transaction begins or for a shorter duration than a transaction depending on the integration model. Having a current Session **does not guarantee** a valid active transaction exists.
 
-### Lưu ý theo phiên bản Hibernate
+### Hibernate Version Considerations
 
-Tên property trên là cơ chế cấu hình quen thuộc của Hibernate ORM. Cách khởi tạo context, mặc định khi có hạ tầng JTA, tương tác với transaction manager và những chi tiết lifecycle có thể thay đổi theo phiên bản/framework. Trước khi chọn một strategy, cần đối chiếu tài liệu của **phiên bản Hibernate thực tế** và cơ chế transaction mà dự án dùng. Đặc biệt trong ứng dụng Spring Boot, cấu hình JPA chuẩn thường dựa vào transaction-scoped `EntityManager` thay vì yêu cầu ứng dụng tự cấu hình property này.
+The property name above is a familiar Hibernate ORM configuration mechanism. How contexts initialize, defaults when JTA infrastructure is present, interaction with transaction managers, and lifecycle details can vary across versions/frameworks. Before picking a strategy, consult documentation for the **exact Hibernate version** and transaction mechanism your project uses. Especially in Spring Boot applications, standard JPA setup usually relies on a transaction-scoped `EntityManager` rather than requiring applications to configure this property directly.
 
-## 5. Context `jta`: Session gắn với transaction JTA
+## 5. `jta` Context: Session Bound to a JTA Transaction
 
-JTA (*Jakarta Transactions*) cung cấp cơ chế điều phối transaction trong môi trường có transaction manager. Với context kiểu `jta`, Hibernate xác định Session liên quan đến transaction JTA hiện tại và dùng cơ chế đồng bộ phù hợp để gắn việc flush/cleanup vào vòng đời transaction.
+JTA (*Jakarta Transactions*) provides transaction coordination in environments with a transaction manager. With a `jta`-style context, Hibernate resolves the Session associated with the current JTA transaction and uses appropriate synchronization to tie flushing/cleanup into the transaction lifecycle.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
-Transaction manager bắt đầu JTA transaction T1
+Transaction manager starts JTA transaction T1
     |
     +--> Service A -> getCurrentSession() -> Session S1
     |
@@ -188,15 +188,15 @@ Transaction manager bắt đầu JTA transaction T1
     |
     +--> transaction commit / rollback
                          |
-                         +--> flush/cleanup theo integration
-                         +--> kết thúc phạm vi của S1
+                         +--> flush/cleanup per integration
+                         +--> end S1 scope
 ```
 
-Trong giao dịch JTA đang hoạt động, các thành phần tham gia cùng transaction có thể chia sẻ current Session ứng với transaction ấy. Khi transaction kết thúc, Session hiện tại của transaction đó không còn được xem là phiên làm việc đang hoạt động cho transaction kế tiếp.
+Within an active JTA transaction, participating components can share the current Session corresponding to that transaction. Once the transaction finishes, that transaction's current Session is no longer treated as an active session for the next transaction.
 
-**Không được suy ra** rằng Hibernate “tự tạo JTA transaction” khi gọi `getCurrentSession()`. JTA transaction cần được bắt đầu bởi hạ tầng như container, interceptor `@Transactional` hoặc mã quản lý transaction tương ứng.
+**Do not infer** that Hibernate "automatically creates a JTA transaction" when calling `getCurrentSession()`. A JTA transaction must be started by infrastructure such as a container, `@Transactional` interceptor, or equivalent transaction management code.
 
-Một hàm nghiệp vụ chạy trong môi trường JTA được cấu hình phù hợp có thể dùng:
+A business method running in a properly configured JTA environment might look like:
 
 ```java
 import jakarta.transaction.Transactional;
@@ -215,24 +215,24 @@ public final class InventoryService {
         Session session = sessionFactory.getCurrentSession();
         Product product = session.find(Product.class, id);
         product.rename(name);
-        // Transaction manager sẽ quyết định commit/rollback.
+        // The transaction manager decides commit/rollback.
     }
 }
 ```
 
-Đoạn ví dụ giả định `@Transactional` được một container/framework hỗ trợ thực sự xử lý, và Hibernate `SessionFactory` tham gia vào JTA transaction ấy. Annotation đặt trên một object Java thuần tự khởi tạo bằng `new` **không tự bật JTA** nếu không có hạ tầng interception.
+The example assumes `@Transactional` is actually processed by a supporting container/framework and that Hibernate `SessionFactory` participates in that JTA transaction. Placing the annotation on a plain Java object instantiated via `new` **does not enable JTA** without interception infrastructure.
 
-## 6. Context `thread`: Session theo luồng thực thi
+## 6. `thread` Context: Session per Execution Thread
 
-Strategy `thread` sử dụng `ThreadLocalSessionContext` để liên kết current Session với luồng gọi đến `getCurrentSession()`.
+The `thread` strategy uses `ThreadLocalSessionContext` to bind the current Session to the thread calling `getCurrentSession()`.
 
-Trong cấu hình Hibernate native thích hợp:
+In a suitable native Hibernate configuration:
 
 ```properties
 hibernate.current_session_context_class=thread
 ```
 
-Một pattern đơn giản của Hibernate-managed session-per-transaction có thể là:
+A simple Hibernate-managed session-per-transaction pattern can be:
 
 ```java
 Session session = sessionFactory.getCurrentSession();
@@ -240,7 +240,7 @@ Transaction tx = session.beginTransaction();
 
 try {
     Product product = session.find(Product.class, productId);
-    product.rename("Tên mới");
+    product.rename("New Name");
     tx.commit();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -250,42 +250,42 @@ try {
 }
 ```
 
-Với `ThreadLocalSessionContext`, Hibernate quản lý current Session theo thread và gắn xử lý vòng đời vào transaction theo cơ chế của context này. Cách xử lý đóng Session/cleanup cụ thể cần được hiểu theo version và tích hợp đang dùng. Ví dụ này minh họa **cách sử dụng trong môi trường chỉ định strategy `thread`**, không phải một quy tắc tổng quát rằng mọi lời gọi `getCurrentSession()` đều có quyền tự bắt đầu transaction và tự đóng Session.
+With `ThreadLocalSessionContext`, Hibernate manages the current Session per thread and ties lifecycle cleanup to the transaction per this context's mechanism. Exact Session closing/cleanup behavior must be checked against the active version and integration. This example illustrates **usage in an environment specifying the `thread` strategy**, not a general rule that every `getCurrentSession()` caller is entitled to start transactions and close Sessions itself.
 
-### Vì sao thread không đồng nghĩa request?
+### Why Thread Is Not Synonymous with Request
 
-Các server thường chạy trên thread pool:
+Servers typically run on thread pools:
 
 ```text
-Thread #12 -> Request A -> kết thúc
-Thread #12 -> Request B -> kết thúc
-Thread #12 -> Request C -> kết thúc
+Thread #12 -> Request A -> finishes
+Thread #12 -> Request B -> finishes
+Thread #12 -> Request C -> finishes
 ```
 
-Một thread có thể được tái sử dụng cho nhiều request. Ngược lại, một request có thể chuyển qua nhiều thread trong xử lý bất đồng bộ. Nếu tự viết ThreadLocal mà không dọn đúng thời điểm, dữ liệu phiên làm việc có thể rò rỉ sang request khác hoặc bị truy cập bởi thread không được phép.
+One thread can be reused across many requests. Conversely, one request can hop across multiple threads during asynchronous processing. If you write a custom ThreadLocal without cleaning it up at the right time, session data can leak into another request or be accessed by an unauthorized thread.
 
-Vì vậy:
+Therefore:
 
-- Đừng dùng `static ThreadLocal<Session>` tự phát chỉ để “có Session toàn cục theo thread”.
-- Phải xác định lúc kết thúc transaction/unit of work và cơ chế cleanup.
-- Với `CompletableFuture`, executor hoặc event loop, **đừng giả định** current Session theo thread tự đi theo công việc sang thread khác.
-- Không sử dụng cùng một Session đồng thời trong nhiều thread, kể cả khi các thread thuộc một request.
+- Do not write an ad-hoc `static ThreadLocal<Session>` just to have a "thread-global Session."
+- Always define when the transaction/unit of work ends and how cleanup occurs.
+- With `CompletableFuture`, executors, or event loops, **do not assume** a thread-bound current Session automatically follows work onto another thread.
+- Never use the same Session concurrently across multiple threads, even if those threads belong to one request.
 
-Context `thread` là một chiến lược cụ thể của Hibernate, không phải tiêu chuẩn chung cho mọi ứng dụng web hoặc reactive.
+The `thread` context is one specific Hibernate strategy, not a universal standard for every web or reactive application.
 
-## 7. Context `managed`: ứng dụng chủ động bind và unbind
+## 7. `managed` Context: Application Explicitly Binds and Unbinds
 
-Với `managed`, Hibernate không tùy ý lựa chọn một Session mới cho caller. Mã tích hợp chịu trách nhiệm **bind Session đang mở** vào context khi bước vào đơn vị công việc, rồi **unbind và đóng** sau khi kết thúc.
+With `managed`, Hibernate does not arbitrarily pick a new Session for the caller. Integration code is responsible for **binding an open Session** into the context upon entering the unit of work, then **unbinding and closing** upon completion.
 
-Cấu hình:
+Configuration:
 
 ```properties
 hibernate.current_session_context_class=managed
 ```
 
-Interface/utility thường dùng là `org.hibernate.context.internal.ManagedSessionContext`. Mặc dù package chứa chữ `internal`, đây là một cách điều khiển binding được Hibernate cung cấp cho context `managed` ở những phiên bản có class này; việc phụ thuộc cần được giới hạn ở lớp bootstrap/infrastructure và kiểm tra tài liệu phiên bản cụ thể.
+The utility/interface typically used is `org.hibernate.context.internal.ManagedSessionContext`. Although the package name contains `internal`, this is a binding control mechanism provided by Hibernate for the `managed` context in versions containing this class; limit direct coupling to bootstrap/infrastructure layers and check version-specific docs.
 
-Ví dụ minh họa một boundary chạy đồng bộ trên một thread:
+Illustrative example of a synchronous boundary on a single thread:
 
 ```java
 import org.hibernate.Session;
@@ -308,7 +308,7 @@ public final class HibernateUnitOfWork {
             ManagedSessionContext.bind(session);
             tx = session.beginTransaction();
 
-            work.run(); // Các repository có thể dùng getCurrentSession().
+            work.run(); // Repositories can use getCurrentSession().
 
             tx.commit();
         } catch (RuntimeException | Error ex) {
@@ -328,7 +328,7 @@ public final class HibernateUnitOfWork {
 }
 ```
 
-Repository dùng bên trong boundary:
+Repository used inside the boundary:
 
 ```java
 public final class ProductRepository {
@@ -348,35 +348,35 @@ public final class ProductRepository {
 }
 ```
 
-Và cách gọi:
+And usage:
 
 ```java
 unitOfWork.execute(() -> {
     Product product = repository.get(42L);
-    product.rename("Máy tính xách tay");
-    // Không cần truyền Session qua từng phương thức.
+    product.rename("Laptop");
+    // No need to pass Session through every method.
 });
 ```
 
-Ý nghĩa của ví dụ:
+Meaning of the example:
 
-1. `execute` là **chủ sở hữu vòng đời**: mở Session, bind, bắt đầu transaction, quyết định commit/rollback, unbind, đóng.
-2. Repository chỉ lấy Session hiện hành để truy vấn và thay đổi entity; nó không được tự đóng Session.
-3. Vì `managed` không tự xây dựng transaction, boundary phải chịu trách nhiệm điều phối transaction.
-4. Nếu gọi repository ngoài `execute` hoặc sau `unbind`, việc lấy current Session có thể thất bại.
-5. Ví dụ dùng callback đồng bộ. Không dùng chung một Session này cho nhiều tác vụ chạy song song.
+1. `execute` is the **lifecycle owner**: opens Session, binds, starts transaction, decides commit/rollback, unbinds, and closes.
+2. The repository only fetches the current Session to query and modify entities; it must not close the Session itself.
+3. Because `managed` does not create transactions automatically, the boundary must coordinate the transaction.
+4. Calling the repository outside `execute` or after `unbind` can fail to retrieve a current Session.
+5. The example uses a synchronous callback. Never share this single Session across parallel tasks.
 
-Một lưu ý kiến trúc: `ManagedSessionContext` là lựa chọn tích hợp thủ công để hiểu hoặc xây dựng boundary Hibernate native. Ứng dụng đã có Spring/JTA thường nên dùng transaction manager của framework, tránh triển khai song song hai cơ chế quản lý Session mà không có thiết kế rõ.
+An architectural note: `ManagedSessionContext` is a manual integration option for understanding or building native Hibernate boundaries. Applications already using Spring/JTA should normally rely on the framework's transaction manager, avoiding running two competing Session management mechanisms without clear design.
 
-### Khi nào cần lưu ý nested unit of work?
+### When to Watch Out for Nested Units of Work
 
-Nếu `execute` được gọi lồng nhau trên cùng một thread, boundary bên trong có thể bind Session khác, khiến logic nghiệp vụ bên ngoài không còn sử dụng Session như kỳ vọng. Ví dụ trình bày giả định **không lồng boundary**. Hệ thống thực tế phải quy định rõ chính sách: tham gia transaction hiện tại, mở transaction mới bằng cơ chế của framework, hay từ chối gọi lồng. Đây là lý do transaction manager có sẵn thường phù hợp hơn việc tự viết một abstraction quá đơn giản.
+If `execute` is called recursively on the same thread, the inner boundary could bind a different Session, leaving outer business logic without the Session it expects. The example assumes **non-nested boundaries**. Real systems must explicitly define a policy: join the active transaction, start a new one via framework mechanisms, or reject nested calls. That is why an established transaction manager is usually preferable to hand-rolling overly simple abstractions.
 
-## 8. Session hiện tại trong Spring và Jakarta Persistence
+## 8. Current Session in Spring and Jakarta Persistence
 
-Nhiều dự án dùng Spring Data JPA hoặc Spring Boot với Hibernate làm provider. Trong cấu hình JPA thông dụng, API được ứng dụng gọi trực tiếp là **`EntityManager`**, được Spring quản lý liên quan đến transaction và thực thể persistence context.
+Many projects use Spring Data JPA or Spring Boot with Hibernate as the provider. In standard JPA setups, the API called directly by application code is **`EntityManager`**, managed by Spring alongside transactions and persistence contexts.
 
-Ví dụ service với Spring:
+Service example with Spring:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -397,14 +397,14 @@ public class ProductService {
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- `@Transactional` tạo hoặc tham gia một transaction theo transaction manager được cấu hình.
-- `@PersistenceContext` cho phép sử dụng EntityManager gắn với ngữ cảnh persistence do Spring quản lý.
-- Các thay đổi entity managed được flush theo transaction.
-- Service không cần gọi `SessionFactory.getCurrentSession()` và cũng không tự `close()` EntityManager do container/framework quản lý.
+- `@Transactional` starts or joins a transaction according to the configured transaction manager.
+- `@PersistenceContext` provides access to an EntityManager tied to the Spring-managed persistence context.
+- Managed entity mutations are flushed with the transaction.
+- The service does not need `SessionFactory.getCurrentSession()` and must not manually call `close()` on a container/framework-managed EntityManager.
 
-Nếu cần native Hibernate API từ `EntityManager`:
+To access the native Hibernate API from `EntityManager`:
 
 ```java
 import org.hibernate.Session;
@@ -412,31 +412,31 @@ import org.hibernate.Session;
 Session hibernateSession = entityManager.unwrap(Session.class);
 ```
 
-Đây là cách truy cập `Session` tương ứng trong môi trường Hibernate provider. Nó không yêu cầu tự triển khai `ThreadLocal` hoặc gọi `ManagedSessionContext.bind`.
+This is the standard way to reach the underlying `Session` under a Hibernate provider. It requires neither writing custom `ThreadLocal`s nor calling `ManagedSessionContext.bind`.
 
-### Có thể dùng `SessionFactory.getCurrentSession()` trong Spring không?
+### Can `SessionFactory.getCurrentSession()` Be Used in Spring?
 
-Có, **khi SessionFactory và transaction manager được tích hợp theo cơ chế hỗ trợ current Session tương ứng**. Ví dụ các cấu hình Spring Hibernate native có thể tổ chức Session theo transaction. Tuy nhiên, không nên suy luận rằng bất kỳ bean `SessionFactory` nào được lấy từ JPA `EntityManagerFactory` cũng có thể gọi `getCurrentSession()` mà không cần cấu hình/tích hợp bổ sung.
+Yes, **when the SessionFactory and transaction manager are integrated with the corresponding current-Session mechanism**. For instance, native Spring Hibernate configurations can organize Sessions per transaction. However, do not assume any `SessionFactory` bean unwrapped from a JPA `EntityManagerFactory` supports calling `getCurrentSession()` without additional configuration/integration.
 
-Khi ứng dụng chủ yếu dùng Spring Data JPA, sử dụng transaction-scoped `EntityManager` là ranh giới dễ hiểu hơn. Khi ứng dụng chọn Spring Hibernate native, hãy cấu hình transaction manager và current-session context của Hibernate/Spring tương ứng, thay vì tự kết hợp hai vòng đời.
+When an application primarily uses Spring Data JPA, a transaction-scoped `EntityManager` offers a clearer boundary. When choosing native Spring Hibernate, configure Hibernate/Spring's transaction manager and current-session context consistently instead of mixing two lifecycles.
 
-### Lưu ý về proxy và `@Transactional`
+### Notes on Proxies and `@Transactional`
 
-Spring thường áp dụng transaction thông qua AOP proxy. Một phương thức được gọi trực tiếp từ phương thức khác trong **cùng object** (*self-invocation*) có thể không đi qua proxy transaction. Trong trường hợp đó, đặt `@Transactional` mà không có transaction thực sự có thể khiến code truy cập Session sai giả định. Tương tự, phương thức chạy bằng `new Thread(...)` hoặc executor khác không tự thừa hưởng transaction của thread gọi.
+Spring usually applies transactions via AOP proxies. Calling a method directly from another method in the **same object** (*self-invocation*) can bypass the transaction proxy. In that case, placing `@Transactional` without an actual active transaction can leave code accessing Sessions under false assumptions. Similarly, work spawned via `new Thread(...)` or another executor does not automatically inherit the caller thread's transaction.
 
-## 9. Quan hệ giữa Session hiện tại, transaction và JDBC connection
+## 9. Relationship Between Current Session, Transaction, and JDBC Connection
 
-Ba khái niệm thường bị nhập làm một:
+Three concepts are often lumped together:
 
 ```text
-Ngữ cảnh thực thi
+Execution context
     |
     v
 Current Session
     |
     +--> Persistence context (managed entities, dirty checking)
     |
-    +--> tham gia transaction khi được cấu hình/bắt đầu
+    +--> participates in transaction when configured/started
                     |
                     v
              JDBC connection(s)
@@ -445,16 +445,16 @@ Current Session
                  Database
 ```
 
-Session **không nhất thiết giữ một JDBC connection suốt từ lúc mở đến lúc đóng**. Hibernate có thể trì hoãn lấy connection cho đến khi cần SQL và có những chiến lược release connection phụ thuộc cấu hình và transaction. Bởi vậy:
+A Session **does not necessarily hold one JDBC connection from open until close**. Hibernate can delay acquiring connections until SQL is needed and uses connection release strategies governed by configuration and transactions. Accordingly:
 
-- “Đang có Session” không đồng nghĩa “đã mở connection vật lý”.
-- “Đang có Session” không đồng nghĩa “đã bắt đầu transaction”.
-- “Đã gọi `flush()`” không đồng nghĩa “đã `commit()`”.
-- Một EntityManager/Session khác vẫn có persistence context riêng, dù kết nối tới cùng database.
+- "Having a Session" does not mean "a physical connection is already open."
+- "Having a Session" does not mean "a transaction has started."
+- "Having called `flush()`" does not mean "having `commit()`ted."
+- A separate EntityManager/Session still has its own persistence context, even when connecting to the same database.
 
-Giao dịch vẫn cần thiết để bảo đảm tính nguyên tử khi cập nhật nhiều entity và kiểm soát việc ghi dữ liệu. Cố gắng dùng một Session quá lâu có thể khiến persistence context giữ nhiều entity, tăng bộ nhớ và làm việc flush tốn kém.
+Transactions remain essential for guaranteeing atomicity across multi-entity updates and controlling writes. Trying to keep one Session alive too long can cause the persistence context to retain many entities, increasing memory and making flushes costly.
 
-### Ví dụ cùng transaction, nhiều repository
+### Example: Same Transaction, Multiple Repositories
 
 ```text
 @Transactional placeOrder()
@@ -462,52 +462,52 @@ Giao dịch vẫn cần thiết để bảo đảm tính nguyên tử khi cập 
     +--> customerRepository.findById(...) --\
     |                                      |
     +--> orderRepository.persist(...) -----+--> Session/Persistence context
-    |                                      |    thuộc transaction hiện tại
+    |                                      |    for the current transaction
     +--> stockRepository.decrease(...) ----/
     |
-    +--> commit hoặc rollback
+    +--> commit or rollback
 ```
 
-Nếu các repository dùng cùng cơ chế persistence context đã được transaction manager tích hợp, chúng có thể làm việc trong cùng transaction và persistence context. Nếu repository A tự `openSession()` độc lập, nó có thể tạo Session khác và không tự động tham gia cùng mô hình transaction mong muốn.
+When repositories share the persistence context mechanism integrated with the transaction manager, they operate within the same transaction and persistence context. If repository A independently calls `openSession()`, it may create a separate Session and fail to participate in the intended transaction model.
 
-## 10. Ai chịu trách nhiệm đóng Session hiện tại?
+## 10. Who Is Responsible for Closing the Current Session?
 
-**Quy tắc quan trọng nhất là xác định owner của Session trước khi viết `close()`.**
+**The most important rule is identifying the Session's owner before writing `close()`.**
 
-| Cách lấy Session | Owner thường gặp | Đóng khi nào? |
+| How Session is obtained | Typical Owner | When closed? |
 |---|---|---|
-| `openSession()` do ứng dụng gọi | Chính code mở Session | Trong `finally` hoặc `try-with-resources` sau khi hoàn tất unit of work |
-| `getCurrentSession()` với JTA | Hibernate/transaction integration | Theo lifecycle transaction do integration quản lý |
-| `getCurrentSession()` với `thread` | Hibernate context cùng transaction lifecycle | Theo cơ chế của strategy; không tự đóng từ repository |
-| `getCurrentSession()` với `managed` | Code/framework đã bind Session | Unbind và close tại boundary tương ứng |
-| `@PersistenceContext EntityManager` trong Spring/Jakarta EE | Framework/container | Không tự đóng trong business service |
+| Application calls `openSession()` | The code opening the Session | In `finally` or `try-with-resources` after unit of work completes |
+| `getCurrentSession()` with JTA | Hibernate/transaction integration | Per transaction lifecycle managed by integration |
+| `getCurrentSession()` with `thread` | Hibernate context alongside transaction lifecycle | Per strategy mechanism; do not close manually from repository |
+| `getCurrentSession()` with `managed` | Code/framework that bound the Session | Unbound and closed at the corresponding boundary |
+| `@PersistenceContext EntityManager` in Spring/Jakarta EE | Framework/container | Never manually closed inside business services |
 
-Không nên đặt mã sau trong repository khi Session thuộc framework:
+Do not write the following inside a repository when the Session belongs to the framework:
 
 ```java
-// Sai trong mô hình current Session do framework quản lý:
+// Wrong in a framework-managed current Session model:
 try (Session session = sessionFactory.getCurrentSession()) {
     return session.find(Product.class, id);
 }
 ```
 
-Khi block kết thúc, `close()` có thể đóng Session mà những repository khác trong cùng transaction đang cần. Thay vào đó:
+When the block exits, `close()` can close the Session needed by other repositories in the same transaction. Instead:
 
 ```java
-// Tại repository, chỉ sử dụng current Session:
+// In the repository, simply use the current Session:
 Session session = sessionFactory.getCurrentSession();
 return session.find(Product.class, id);
 ```
 
-**Bên mở hoặc bind Session** chịu trách nhiệm hoàn thành vòng đời tại boundary thích hợp; repository không được giành quyền sở hữu tài nguyên của toàn transaction.
+**Whoever opens or binds the Session** is responsible for completing its lifecycle at the appropriate boundary; repositories must not seize ownership of transaction-wide resources.
 
-## 11. Ngữ cảnh thực thi khi có async, thread pool và reactive
+## 11. Execution Contexts with Async, Thread Pools, and Reactive
 
-Rất nhiều lỗi do giả định sai rằng “current” nghĩa là có thể dùng ở mọi thời điểm.
+Many bugs stem from falsely assuming "current" means usable anywhere at any time.
 
-### 11.1. Chuyển sang thread khác
+### 11.1. Switching to Another Thread
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -515,83 +515,83 @@ public void processProduct(Long id) {
     Product product = entityManager.find(Product.class, id);
 
     CompletableFuture.runAsync(() -> {
-        // Không sử dụng lại entityManager / Session hiện tại tại đây.
-        // Transaction của thread gọi không tự chuyển sang worker thread.
+        // Do not reuse the current entityManager / Session here.
+        // The calling thread's transaction does not move to the worker thread.
     });
 }
 ```
 
-Trong hạ tầng thông thường dùng transaction context theo thread, task bất đồng bộ chạy trên thread khác **không tự nhận được Session/transaction** của caller. Kể cả khi ứng dụng chủ động truyền Session vào callback, Session không được thiết kế cho truy cập đồng thời.
+In standard infrastructure using thread-bound transaction contexts, an async task executing on another thread **does not inherit the caller's Session/transaction**. Even if the application explicitly passes the Session into the callback, a Session is not designed for concurrent access.
 
-Giải pháp thường là để tác vụ async **tạo transaction và persistence context của riêng nó** thông qua transaction manager ở boundary của tác vụ. Truyền ID hoặc dữ liệu immutable cần thiết thay vì truyền Session hoặc entity managed đang có nhiều lazy association.
+The usual solution is letting the async task **create its own transaction and persistence context** via the transaction manager at the task boundary. Pass IDs or required immutable data rather than passing a Session or managed entities carrying lazy associations.
 
-### 11.2. Luồng HTTP request không phải lifecycle mặc định của Session
+### 11.2. HTTP Request Flow Is Not the Default Session Lifecycle
 
-Một request có thể gọi nhiều service nhưng một transaction thường chỉ bao phủ một phần request. Session được quản lý theo transaction nên có thể kết thúc trước lúc serialize response. Nếu serializer cố truy cập quan hệ `LAZY` chưa nạp sau đó, ứng dụng có thể gặp `LazyInitializationException`.
+One request may invoke multiple services, yet a transaction typically covers only part of the request. A transaction-scoped Session may therefore terminate before response serialization. If a serializer later attempts to access unloaded `LAZY` associations, the application can hit `LazyInitializationException`.
 
-Giải pháp là quyết định dữ liệu cần trả **ngay trong transaction**, ví dụ fetch join thích hợp hoặc projection DTO. Mở rộng Session đến cuối request bằng Open Session in View (OSIV) là một lựa chọn có đánh đổi, không phải cách tự động bảo đảm cấu trúc truy vấn hoặc transaction đúng.
+The solution is deciding what data to return **inside the transaction**, such as via appropriate fetch joins or DTO projections. Extending the Session to request end via Open Session in View (OSIV) is a choice with trade-offs, not an automatic guarantee of sound query structure or transaction semantics.
 
-### 11.3. Hibernate ORM truyền thống khác Hibernate Reactive
+### 11.3. Traditional Hibernate ORM Differs from Hibernate Reactive
 
-Hibernate ORM thông thường dựa trên API blocking và JDBC. Hibernate Reactive dùng cơ chế bất đồng bộ/non-blocking và cách gắn phiên làm việc với execution context phù hợp reactive. Không nên áp dụng nguyên xi `ThreadLocalSessionContext`, cách gọi blocking Session hoặc mô hình `@Transactional` truyền thống cho pipeline reactive.
+Traditional Hibernate ORM relies on blocking APIs and JDBC. Hibernate Reactive uses asynchronous/non-blocking mechanics and binds sessions to reactive-compatible execution contexts. Do not apply `ThreadLocalSessionContext`, blocking Session calls, or traditional `@Transactional` models verbatim to reactive pipelines.
 
-Điều cần nhớ là: **cơ chế context phải khớp với mô hình concurrency của runtime**.
+Remember: **the context mechanism must match the runtime's concurrency model**.
 
-## 12. Các lỗi thường gặp và cách xác định nguyên nhân
+## 12. Common Errors and How to Diagnose Causes
 
 ### 12.1. `No CurrentSessionContext configured`
 
-Triệu chứng điển hình: gọi `sessionFactory.getCurrentSession()` nhưng Hibernate không có context strategy được thiết lập phù hợp.
+Typical symptom: calling `sessionFactory.getCurrentSession()` when Hibernate lacks a configured context strategy.
 
-Nguyên nhân:
-- Dùng Hibernate native mà chưa cấu hình `hibernate.current_session_context_class`.
-- Đã chuyển cơ chế transaction/bootstrap nhưng chưa cập nhật cách lấy Session.
-- Dùng `getCurrentSession()` ở nơi chỉ có Session tạo bởi `openSession()` mà chưa bind.
+Causes:
+- Using native Hibernate without configuring `hibernate.current_session_context_class`.
+- Switching transaction/bootstrap mechanisms without updating how Sessions are obtained.
+- Calling `getCurrentSession()` where only `openSession()` Sessions exist without binding.
 
-Hướng xử lý: quyết định ownership/session pattern. Nếu caller mở/đóng Session thủ công thì dùng `openSession()`. Nếu cần current Session, chọn và cấu hình context thích hợp, đồng thời thiết lập transaction integration tương ứng.
+Resolution: decide ownership/session pattern. If callers manually open/close Sessions, use `openSession()`. If current Session is desired, choose and configure an appropriate context along with matching transaction integration.
 
 ### 12.2. `No session currently bound to execution context`
 
-Thường gặp khi dùng context `managed` nhưng code chưa bind Session hoặc đã unbind trước khi repository được gọi. Cũng có thể do gọi repository từ worker thread khác với thread đã bind.
+Often seen when using the `managed` context without binding a Session or after unbinding before a repository runs. Can also result from calling a repository from a worker thread different from the bound thread.
 
-Hướng xử lý: đặt boundary rõ ràng, kiểm tra nơi mở/bind/transaction và nơi unbind/close. Tránh lén mở một Session mới trong repository để che lỗi thiếu context, vì việc đó tạo unit of work khác ngoài dự kiến.
+Resolution: establish clear boundaries, verify where open/bind/transaction and unbind/close occur. Avoid secretly opening a new Session inside a repository to mask a missing context, as that silently creates an unintended unit of work.
 
-### 12.3. `Session is closed` hoặc lỗi lazy loading
+### 12.3. `Session is closed` or Lazy Loading Errors
 
-Có thể do:
-- Một repository tự đóng current Session.
-- Code giữ entity rồi truy cập lazy association sau khi Session kết thúc.
-- Đơn vị công việc bất đồng bộ sử dụng Session hoặc entity sau lifecycle ban đầu.
+Can occur because:
+- A repository manually closed the current Session.
+- Code retained an entity and accessed a lazy association after the Session ended.
+- An async unit of work used a Session or entity past its original lifecycle.
 
-Hướng xử lý: trả DTO đã có đủ dữ liệu, fetch đúng quan hệ trong transaction và để owner quản lý Session.
+Resolution: return populated DTOs, fetch needed associations within the transaction, and let the owner manage the Session.
 
-### 12.4. Transaction không tồn tại khi ghi dữ liệu
+### 12.4. No Active Transaction When Writing Data
 
-Có current Session nhưng chưa có transaction phù hợp; thao tác cập nhật có thể bị lỗi hoặc không mang semantics mà ứng dụng kỳ vọng. Các thao tác ghi quan trọng nên được đặt trong transaction rõ ràng.
+A current Session exists without an active transaction; update operations may fail or lack expected semantics. Important write operations should always reside inside an explicit transaction.
 
-Kiểm tra transaction manager và interception `@Transactional`, không chỉ kiểm tra `session.isOpen()`.
+Check the transaction manager and `@Transactional` interception, not just `session.isOpen()`.
 
-### 12.5. Rò rỉ connection hoặc persistence context giữ quá nhiều entity
+### 12.5. Connection Leaks or Persistence Context Retaining Too Many Entities
 
-Nếu sử dụng `openSession()` mà bỏ `close()`, hoặc dùng `managed` nhưng không unbind/close trong `finally`, Session có thể tồn tại lâu hơn cần thiết. Dữ liệu managed được giữ trong persistence context cũng có thể tích tụ khi xử lý batch quá lớn.
+Using `openSession()` without `close()`, or `managed` without unbinding/closing in `finally`, can keep Sessions alive longer than needed. Managed entities retained in the persistence context can also pile up during huge batches.
 
-Hướng xử lý: boundary đóng tài nguyên đáng tin cậy, transaction ngắn phù hợp; đối với batch lớn, phân lô và dùng cơ chế flush/clear thích hợp theo từng tác vụ.
+Resolution: reliable resource-closing boundaries, suitably short transactions; for large batches, chunk work and apply flush/clear per task.
 
-## 13. Cách lựa chọn cơ chế cho từng kiến trúc
+## 13. Choosing the Mechanism per Architecture
 
-| Môi trường | Hướng dùng Session thường hợp lý |
+| Environment | Usually Appropriate Session Usage |
 |---|---|
-| Ứng dụng đơn giản dùng Hibernate native, tác vụ độc lập | `openSession()` + transaction + `close()` do caller quản lý |
-| Hibernate native muốn nhiều repository chia sẻ unit of work đồng bộ | Current-session context được cấu hình, với boundary transaction rõ ràng |
-| Hạ tầng Jakarta EE/JTA | Transaction-scoped persistence và context tích hợp JTA |
-| Spring Boot + Spring Data JPA | `@Transactional` và `EntityManager` do Spring quản lý |
-| Spring + Hibernate native được cấu hình riêng | Dùng `getCurrentSession()` khi tích hợp SessionFactory/transaction manager hỗ trợ nó |
-| Worker async hoặc batch chạy song song | Mỗi task có transaction và Session riêng, không chia sẻ Session giữa các worker |
-| Ứng dụng reactive | Dùng API/session context được hỗ trợ bởi stack reactive tương ứng |
+| Simple app with native Hibernate, standalone tasks | Caller-managed `openSession()` + transaction + `close()` |
+| Native Hibernate needing multiple repositories in one synchronous unit of work | Configured current-session context with clear transaction boundaries |
+| Jakarta EE/JTA infrastructure | Transaction-scoped persistence and JTA-integrated context |
+| Spring Boot + Spring Data JPA | Spring-managed `@Transactional` and `EntityManager` |
+| Custom-configured Spring + native Hibernate | Use `getCurrentSession()` when SessionFactory/transaction manager integration supports it |
+| Async workers or parallel batches | Each task has its own transaction and Session; never share Sessions across workers |
+| Reactive applications | Use the API/session context supported by the reactive stack |
 
-### Khi nào nên truyền Session như tham số?
+### When Should Session Be Passed as a Parameter?
 
-Không phải mọi ứng dụng đều cần `getCurrentSession()`. Với những module nhỏ hoặc mã chuyên xử lý một truy vấn, một phương thức nhận trực tiếp `Session` là lựa chọn minh bạch:
+Not every application needs `getCurrentSession()`. For small modules or query-focused utilities, a method accepting `Session` directly is transparent:
 
 ```java
 public Product findProduct(Session session, Long id) {
@@ -599,23 +599,23 @@ public Product findProduct(Session session, Long id) {
 }
 ```
 
-Caller là owner của Session và transaction; repository không phải phụ thuộc vào current-session context. Cách này phù hợp khi muốn nhìn rõ ranh giới tài nguyên trong chữ ký hàm.
+The caller owns the Session and transaction; the repository does not depend on a current-session context. This fits well when resource boundaries should remain explicit in method signatures.
 
-Ngược lại, trong ứng dụng nhiều repository, việc truyền Session qua mọi lớp có thể gây bất tiện. Khi transaction manager và context đã quản lý đúng, `getCurrentSession()` hoặc injected `EntityManager` giúp các thành phần tham gia unit of work thống nhất.
+Conversely, in applications with many repositories, threading `Session` through every layer can be cumbersome. When a transaction manager and context are properly set up, `getCurrentSession()` or an injected `EntityManager` lets components join a unified unit of work.
 
-Không có một cách bắt buộc cho mọi hệ thống. Điều quan trọng là **nhất quán về ownership và lifecycle**.
+No single approach is mandatory for all systems. What matters is **consistency in ownership and lifecycle**.
 
-## 14. Tình huống tổng hợp: cùng một nghiệp vụ, hai kiểu quản lý
+## 14. Combined Scenario: Same Business Operation, Two Management Styles
 
-Giả sử thao tác *đổi tên sản phẩm* gồm:
+Suppose the *rename product* operation consists of:
 
-1. Bắt đầu transaction.
-2. Tìm sản phẩm.
-3. Đổi thuộc tính.
-4. Commit; rollback nếu lỗi.
-5. Đóng hoặc giải phóng tài nguyên.
+1. Starting a transaction.
+2. Finding the product.
+3. Updating the attribute.
+4. Committing; rolling back on error.
+5. Closing or releasing resources.
 
-**Cách A: code tự quản lý Session**
+**Approach A: Code Manages Session Directly**
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -633,9 +633,9 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Chính block này điều khiển transaction và Session; không có khái niệm “current” bên ngoài nó.
+This block directly controls the transaction and Session; there is no concept of "current" outside it.
 
-**Cách B: framework quản lý transaction**
+**Approach B: Framework Manages Transaction**
 
 ```java
 @Transactional
@@ -645,19 +645,19 @@ public void renameProduct(Long id, String newName) {
 }
 ```
 
-Ở cách B, hạ tầng Spring/JTA hợp lệ bao quanh method và cung cấp persistence context. Code nghiệp vụ không bắt đầu transaction, commit hay đóng EntityManager thủ công.
+In Approach B, valid Spring/JTA infrastructure wraps the method and supplies the persistence context. Business code does not manually begin transactions, commit, or close the EntityManager.
 
-Hai cách có cùng mục tiêu nghiệp vụ, nhưng **quyền sở hữu tài nguyên khác nhau**. Trộn lẫn hai mô hình mà không phân định rõ có thể gây ra lỗi Session bị đóng sớm, transaction không đồng bộ hoặc hai persistence context cho một nghiệp vụ.
+Both approaches share the same business goal, yet **resource ownership differs**. Mixing both models without clearly separating boundaries can lead to prematurely closed Sessions, unsynchronized transactions, or two persistence contexts for one business flow.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **`SessionFactory`** chia sẻ được; **`Session`** có vòng đời ngắn và không an toàn cho truy cập đồng thời giữa các thread.
-- **`openSession()`** tạo Session mới và đặt trách nhiệm đóng lên bên mở.
-- **`getCurrentSession()`** lấy Session theo `CurrentSessionContext` được cấu hình; “current” mang nghĩa *thuộc ngữ cảnh*, không phải một biến toàn cục.
-- Các context `jta`, `thread`, `managed` có cách xác định Session và trách nhiệm lifecycle khác nhau.
-- **Current Session, persistence context, transaction và JDBC connection là các khái niệm có quan hệ nhưng không đồng nghĩa.**
-- Repository sử dụng Session do framework/transaction manager quản lý thì không tự `close()`.
-- Khi có async, thread pool hoặc reactive, phải xét lại ngữ cảnh thực thi thay vì giả định Session được truyền ngầm.
-- Với Spring Data JPA thông thường, `@Transactional` cùng injected `EntityManager` là cách tích hợp dễ hiểu; chỉ dùng Hibernate native context khi kiến trúc thực sự cần.
+- **`SessionFactory`** is shareable; **`Session`** is short-lived and not safe for concurrent access across threads.
+- **`openSession()`** creates a new Session and places closing responsibility on the opener.
+- **`getCurrentSession()`** fetches a Session per the configured `CurrentSessionContext`; "current" means *context-bound*, not a global variable.
+- Contexts `jta`, `thread`, and `managed` differ in how they resolve Sessions and handle lifecycle responsibilities.
+- **Current Session, persistence context, transaction, and JDBC connection are related concepts but not synonymous.**
+- Repositories using a framework/transaction-manager-owned Session must never call `close()` themselves.
+- With async code, thread pools, or reactive stacks, re-evaluate execution contexts instead of assuming Sessions propagate implicitly.
+- With standard Spring Data JPA, `@Transactional` plus an injected `EntityManager` is the clearest integration; use native Hibernate context only when the architecture truly needs it.
 
-Điểm cốt lõi: **Session hiện tại là Session được xác định bởi một quy tắc liên kết với ngữ cảnh thực thi**. Muốn dùng nó an toàn, ứng dụng phải hiểu ngữ cảnh đó là transaction, thread hay binding thủ công; ai tạo Session, ai bắt đầu transaction và ai có trách nhiệm dọn tài nguyên khi công việc kết thúc.
+The core point: **a current Session is a Session resolved by a rule binding it to an execution context**. To use it safely, an application must understand whether that context is a transaction, a thread, or manual binding; who creates the Session; who starts the transaction; and who is responsible for cleaning up resources when work completes.

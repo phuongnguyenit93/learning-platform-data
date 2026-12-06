@@ -1,78 +1,78 @@
-# Hủy câu lệnh bằng `Statement.cancel()` và kiểm tra hỗ trợ trong JDBC
+# Canceling a statement with `Statement.cancel()` and checking support in JDBC
 
-Trong chương **Timeout và hủy**, đôi khi ứng dụng JDBC cần ngừng một câu SQL đang chạy quá lâu: người dùng đóng màn hình tìm kiếm, request HTTP hết hạn, truy vấn phân tích quét quá nhiều dữ liệu hoặc một `UPDATE` đang chờ khóa. Java không thể chỉ “ngừng đợi” rồi mặc định câu SQL đã dừng ở cơ sở dữ liệu. Để yêu cầu DBMS hủy thao tác đang thực thi, JDBC cung cấp **`Statement.cancel()`**.
+In the **Timeouts and Cancellation** chapter, a JDBC application sometimes needs to stop an SQL statement that has been running too long: the user closes the search screen, an HTTP request expires, an analytical query scans too much data, or an `UPDATE` is waiting for a lock. Java cannot simply "stop waiting" and assume the SQL statement stopped on the database. To ask the DBMS to cancel an executing operation, JDBC provides **`Statement.cancel()`**.
 
-Bài học này giải thích cách gọi `cancel()` trên `Statement` hoặc `PreparedStatement`, giới hạn của cơ chế hủy, cách kiểm tra driver/DBMS có thực sự hỗ trợ, và cách phối hợp với query timeout, network timeout, transaction và connection pool. Đây là một phần quan trọng khi làm chủ **JDBC** để ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua driver, `DataSource`, `PreparedStatement`, `ResultSet` và các API chuẩn cho CRUD, batching, xử lý lỗi và hiệu năng.
+This lesson explains how to call `cancel()` on a `Statement` or `PreparedStatement`, the limitations of cancellation, how to verify whether the driver/DBMS actually supports it, and how to coordinate it with query timeout, network timeout, transactions, and connection pools. This is an essential part of mastering **JDBC** so Java applications access relational databases via drivers, `DataSource`, `PreparedStatement`, `ResultSet`, and standard APIs for CRUD, batching, error handling, and performance.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **ngừng chờ ở Java** với **yêu cầu hủy câu lệnh tại DBMS**.
-- Gọi `Statement.cancel()` từ một luồng khác khi câu SQL đang chạy, không chia sẻ JDBC object bừa bãi giữa các luồng.
-- Hiểu tại sao `cancel()` là cơ chế **best effort**, không trả trạng thái xác nhận câu lệnh đã dừng.
-- Xây dựng phép thử tích hợp an toàn để đánh giá khả năng hủy của driver, thay vì đoán từ tên DBMS.
-- Chọn đúng `setQueryTimeout()`, `setNetworkTimeout()`, login timeout và deadline của ứng dụng.
-- Xử lý transaction/connection sau hủy và tránh retry gây tác dụng phụ ngoài ý muốn.
+- Distinguish **stopping waiting in Java** from **requesting statement cancellation at the DBMS**.
+- Call `Statement.cancel()` from another thread while an SQL statement is running, without sharing JDBC objects recklessly across threads.
+- Understand why `cancel()` is a **best-effort** mechanism that returns no confirmation status that the statement stopped.
+- Build a safe integration probe to evaluate driver cancellation capability, rather than guessing from the DBMS name.
+- Choose the right `setQueryTimeout()`, `setNetworkTimeout()`, login timeout, and application deadline.
+- Handle transactions/connections after cancellation and avoid retries that cause unintended side effects.
 
-## 1. `Statement.cancel()` thực sự làm gì?
+## 1. What does `Statement.cancel()` actually do?
 
-JDBC định nghĩa phương thức:
+JDBC defines the method:
 
 ~~~java
 void cancel() throws SQLException;
 ~~~
 
-Phương thức thuộc interface `java.sql.Statement`. Vì `PreparedStatement` và `CallableStatement` kế thừa `Statement`, chúng cũng có `cancel()`.
+This method belongs to the `java.sql.Statement` interface. Because `PreparedStatement` and `CallableStatement` extend `Statement`, they also have `cancel()`.
 
-Ý nghĩa: **Yêu cầu hủy câu lệnh SQL mà đối tượng Statement này đang thực thi**, nếu cả DBMS và JDBC driver hỗ trợ cơ chế hủy. JDBC cho phép **một luồng gọi `cancel()` trên statement đang được một luồng khác thực thi**.
+Meaning: **requests cancellation of the SQL statement currently being executed by this Statement object**, if both the DBMS and JDBC driver support cancellation. JDBC allows **one thread to call `cancel()` on a statement currently being executed by another thread**.
 
-Ví dụ ý tưởng:
+Conceptual illustration:
 
 ~~~text
-Luồng A (thực thi SQL)         Luồng B (theo dõi thời gian)
+Thread A (executes SQL)         Thread B (monitors time)
          |                                  |
          |--- executeQuery() ------------->| DBMS
          |                                  |
-         |       SQL còn chạy              |
+         |       SQL still running          |
          |                                  |--- timeout/deadline
          |                                  |--- statement.cancel()
-         |<----- kết quả hoặc lỗi ---------| DBMS/driver
+         |<----- result or error -----------| DBMS/driver
          |
-         |--- đóng ResultSet/Statement
+         |--- close ResultSet/Statement
 ~~~
 
-**`cancel()` không phải nút “kill” chắc chắn.** Một lời gọi trả về bình thường chỉ nói rằng phương thức không báo lỗi tại thời điểm đó; vì nó có kiểu trả về `void` nên **không có giá trị `true/false` xác nhận câu SQL đã thực sự dừng**.
+**`cancel()` is not a guaranteed "kill" button.** A normal return only means the method reported no error at that moment; because its return type is `void`, **there is no `true/false` value confirming that the SQL statement actually stopped**.
 
-Tình huống có thể gặp:
+Possible outcomes:
 
-1. Driver gửi yêu cầu hủy và DBMS dừng câu đang chạy; luồng thực thi thường nhận `SQLException` hoặc ngoại lệ liên quan.
-2. Câu SQL đã hoàn thành trước khi tín hiệu hủy tới; kết quả có thể trả về thành công.
-3. DBMS hoặc driver không hỗ trợ hủy, hoặc không thực hiện hủy đúng thời điểm.
-4. Kết nối mạng đang gặp sự cố nên tín hiệu hủy không tới server, đến chậm hoặc không biết đã được xử lý chưa.
-5. `cancel()` ném `SQLException` vì kết nối, statement đã đóng hoặc cơ chế hủy không được hỗ trợ.
+1. The driver sends the cancel request and the DBMS stops the running statement; the executing thread typically receives an `SQLException` or related exception.
+2. The SQL statement finished before the cancel signal arrived; results may return successfully.
+3. The DBMS or driver does not support cancellation, or fails to perform cancellation at the right point.
+4. The network connection is having issues, so the cancel signal does not reach the server, arrives late, or its processing status is unknown.
+5. `cancel()` throws `SQLException` because the connection or statement is closed, or cancellation is unsupported.
 
-**Không đồng nhất “đã gọi `cancel()`” với “đã rollback transaction”.** Hủy câu SQL, hủy transaction và đóng connection là ba hành động khác nhau.
+**Do not equate "called `cancel()`" with "rolled back the transaction".** Canceling an SQL statement, rolling back a transaction, and closing a connection are three distinct actions.
 
-## 2. Phân biệt năm loại giới hạn thời gian thường gặp
+## 2. Distinguishing five common time limits
 
-Ứng dụng có thể có nhiều lớp timeout. Chúng phục vụ các mục đích khác nhau:
+An application may have multiple timeout layers. They serve different purposes:
 
-| Cơ chế | Đơn vị / API | Tác động chính | Có bảo đảm ngừng SQL trên DBMS? |
+| Mechanism | Unit / API | Primary effect | Guarantees stopping SQL on the DBMS? |
 | --- | --- | --- | --- |
-| **`Statement.cancel()`** | Yêu cầu hủy không có timeout riêng trong tham số | Thử hủy câu lệnh đang chạy trên statement | **Không**, phụ thuộc driver/DBMS và trạng thái thực thi |
-| **Query timeout** | `Statement.setQueryTimeout(int seconds)` | Cho driver một giới hạn thời gian thực thi câu SQL | Không bảo đảm dừng tức thời; triển khai tùy driver |
-| **Network timeout** | `Connection.setNetworkTimeout(Executor, int milliseconds)` | Giới hạn thời gian chờ thao tác mạng của connection theo driver | Không tương đương query cancellation; có thể khiến connection bị đóng |
-| **Connection/login timeout** | `DataSource.setLoginTimeout(int seconds)` hoặc cấu hình driver/pool | Giới hạn khi thiết lập/lấy kết nối theo khả năng hỗ trợ | Không, xảy ra trước lúc query chạy |
-| **Deadline của tầng Java** | `Future.get(timeout, unit)`, HTTP deadline, scheduler | Giới hạn thời gian **người gọi chờ** | Không; câu SQL có thể vẫn chạy trên server |
+| **`Statement.cancel()`** | Cancel request without a timeout parameter | Attempts to cancel the statement currently running on the statement | **No**, depends on driver/DBMS and execution state |
+| **Query timeout** | `Statement.setQueryTimeout(int seconds)` | Gives the driver an execution time limit for the SQL statement | Does not guarantee immediate stop; implementation depends on driver |
+| **Network timeout** | `Connection.setNetworkTimeout(Executor, int milliseconds)` | Limits wait time for connection network operations per driver | Not equivalent to query cancellation; may cause the connection to be closed |
+| **Connection/login timeout** | `DataSource.setLoginTimeout(int seconds)` or driver/pool settings | Limits establishing/acquiring a connection per support | No, occurs before the query runs |
+| **Java-layer deadline** | `Future.get(timeout, unit)`, HTTP deadline, scheduler | Limits how long **the caller waits** | No; SQL may continue running on the server |
 
-Ngoài ra, DBMS thường có những cấu hình timeout riêng như thời gian chạy câu lệnh, chờ khóa hoặc thời gian giao dịch. Cú pháp và hành vi **không portable** giữa các hệ quản trị.
+In addition, DBMSs typically have their own timeout settings such as statement execution time, lock waiting, or transaction duration. Syntax and behavior are **not portable** across database systems.
 
-### `setQueryTimeout()` khác `cancel()`
+### `setQueryTimeout()` vs `cancel()`
 
 ~~~java
 try (PreparedStatement ps = conn.prepareStatement(
         "SELECT id, status FROM orders WHERE status = ?")) {
 
-    ps.setQueryTimeout(10); // giây, không phải mili giây.
+    ps.setQueryTimeout(10); // seconds, not milliseconds.
     ps.setString(1, "PENDING");
 
     try (ResultSet rs = ps.executeQuery()) {
@@ -83,50 +83,50 @@ try (PreparedStatement ps = conn.prepareStatement(
 }
 ~~~
 
-`setQueryTimeout(10)` yêu cầu driver giới hạn thời gian thực thi câu SQL theo giây. `0` nghĩa là không đặt giới hạn query timeout theo API này; không có nghĩa query sẽ không chịu timeout khác ở DBMS hoặc network.
+`setQueryTimeout(10)` asks the driver to limit SQL execution time in seconds. `0` means no query timeout limit is set via this API; it does not mean the query will not face other timeouts at the DBMS or network layer.
 
-Khi driver xác định query timeout bị vượt quá và đã ít nhất thử hủy câu lệnh đang chạy, JDBC có thể ném `SQLTimeoutException`. Một driver khác có thể báo `SQLException` theo cách riêng, hoặc không hỗ trợ timeout đúng như mong đợi. **Không coi mọi `SQLException` là query timeout.**
+When the driver determines query timeout is exceeded and has at least attempted to cancel the running statement, JDBC may throw `SQLTimeoutException`. Another driver may report a different `SQLException`, or not support timeouts as expected. **Do not treat every `SQLException` as a query timeout.**
 
-Lời gọi `cancel()` thì được kích hoạt **chủ động** từ code, ví dụ khi người dùng bấm “Hủy”. Có thể phối hợp cả hai: query timeout làm “hàng rào” phía JDBC, còn `cancel()` phản ứng với deadline hoặc thao tác người dùng.
+Calling `cancel()`, on the other hand, is triggered **actively** by code—for instance, when a user clicks "Cancel". Both can be combined: query timeout acts as a JDBC guardrail, while `cancel()` reacts to deadlines or user actions.
 
-### `Future.get(timeout)` không phải JDBC cancel
+### `Future.get(timeout)` is not JDBC cancel
 
 ~~~java
 Future<Integer> job = executor.submit(() -> slowDatabaseCall());
 int result = job.get(5, TimeUnit.SECONDS);
 ~~~
 
-Nếu `get(5, SECONDS)` ném `TimeoutException`, điều đó chỉ có nghĩa **luồng gọi không nhận kết quả đúng hạn**. Tác vụ trong executor **có thể vẫn chạy** và giữ connection, lock hoặc tài nguyên DBMS.
+If `get(5, SECONDS)` throws `TimeoutException`, it only means **the calling thread did not receive the result on time**. The task inside the executor **may still be running** and holding a connection, locks, or DBMS resources.
 
-Tương tự, `Future.cancel(true)` yêu cầu interrupt Java thread nếu tác vụ đang chạy, **không phải bảo đảm driver sẽ gửi lệnh hủy SQL tới DBMS**. Hãy chủ động gắn một cơ chế gọi `Statement.cancel()` và quản lý connection nếu cần hành vi đó.
+Similarly, `Future.cancel(true)` requests interrupting the Java thread if the task is running; **it does not guarantee the driver will send an SQL cancel command to the DBMS**. Actively wire a mechanism that calls `Statement.cancel()` and manages the connection if you need that behavior.
 
-## 3. Gọi `cancel()` từ luồng khác: mô hình thực thi đúng
+## 3. Calling `cancel()` from another thread: the right execution model
 
-Một luồng bị chặn trong `executeQuery()` có thể không có cơ hội tự gọi `cancel()`. Vì vậy, luồng giám sát thời gian hoặc nhận tín hiệu từ người dùng thường phải gọi `cancel()`.
+A thread blocked inside `executeQuery()` may have no opportunity to call `cancel()` itself. Therefore, a monitoring thread or a thread receiving a user signal often has to call `cancel()`.
 
-Cần **chỉ chia sẻ quyền hủy một statement đang chạy**, không biến `Connection` hoặc `PreparedStatement` thành đối tượng được nhiều luồng dùng SQL tùy ý.
+You must **share only the ability to cancel an active statement**, without turning `Connection` or `PreparedStatement` into objects used for arbitrary SQL across multiple threads.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Luồng điều khiển
-    participant W as Luồng JDBC
+    participant C as Coordinator thread
+    participant W as JDBC worker thread
     participant DB as DBMS
-    C->>W: Submit công việc đọc
+    C->>W: Submit read task
     W->>DB: executeQuery()
-    Note over W,DB: SQL đang thực thi hoặc chờ khóa
-    C->>C: Deadline hết hạn
-    C->>W: Lấy tham chiếu Statement đang hoạt động
-    C->>DB: statement.cancel() qua driver
-    DB-->>W: Kết quả / SQLException / có thể vẫn tiếp tục
-    W->>W: Đóng ResultSet, Statement, Connection khi kết thúc
-    Note over C,W: Cancel đã yêu cầu, không đồng nghĩa đã dừng thành công
+    Note over W,DB: SQL executing or waiting on locks
+    C->>C: Deadline expires
+    C->>W: Obtain active Statement reference
+    C->>DB: statement.cancel() via driver
+    DB-->>W: Result / SQLException / may still continue
+    W->>W: Close ResultSet, Statement, Connection on exit
+    Note over C,W: Cancel requested, does not mean stopped successfully
 ~~~
 
-Tham chiếu statement chia sẻ giữa hai luồng phải có **công bố an toàn về bộ nhớ** (*safe publication*), chẳng hạn `AtomicReference<PreparedStatement>`. Không dùng biến thường không có đồng bộ rồi giả định luồng điều khiển luôn nhìn thấy nó kịp thời.
+A statement reference shared between two threads must have **safe memory publication**, such as `AtomicReference<PreparedStatement>`. Do not use a plain unsynchronized field and assume the coordinator thread will always see it in time.
 
-### Ví dụ Java 17+: deadline bên Java và yêu cầu hủy có kiểm soát
+### Java 17+ example: Java-side deadline and controlled cancel request
 
-Ví dụ sau dùng **mỗi tác vụ một `Connection`, một `PreparedStatement`**, chạy câu `SELECT` chỉ đọc trong executor do ứng dụng quản lý. Luồng điều khiển gọi `cancel()` nếu chờ quá hạn.
+The following example uses **one `Connection` and one `PreparedStatement` per task**, executing a read-only `SELECT` inside an application-managed executor. The coordinator thread calls `cancel()` if waiting exceeds the limit.
 
 ~~~java
 import javax.sql.DataSource;
@@ -160,10 +160,10 @@ public final class CancelableQueryService {
         if (waitLimit == null || waitLimit.isZero()
                 || waitLimit.isNegative()) {
             throw new IllegalArgumentException(
-                "waitLimit phải lớn hơn 0");
+                "waitLimit must be greater than 0");
         }
 
-        // Tham chiếu này chỉ phục vụ cancel từ luồng điều khiển.
+        // This reference only serves cancel() from the coordinator thread.
         AtomicReference<PreparedStatement> active =
             new AtomicReference<>();
 
@@ -172,25 +172,25 @@ public final class CancelableQueryService {
                 SELECT COUNT(*) FROM orders WHERE status = ?
                 """;
 
-            // Luồng JDBC tự sở hữu và đóng các tài nguyên của mình.
+            // JDBC thread owns and closes its own resources.
             try (Connection conn = dataSource.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
 
                 ps.setString(1, "PENDING");
-                ps.setQueryTimeout(20); // Hàng rào phụ nếu hỗ trợ.
+                ps.setQueryTimeout(20); // Secondary guardrail if supported.
 
                 active.set(ps);
 
                 try (ResultSet rs = ps.executeQuery()) {
                     if (!rs.next()) {
                         throw new SQLException(
-                            "Truy vấn COUNT không trả hàng");
+                            "COUNT query returned no rows");
                     }
                     return rs.getLong(1);
 
                 } finally {
-                    // Không cho luồng điều khiển hủy statement
-                    // sau khi tác vụ đã rời pha thực thi truy vấn.
+                    // Prevent coordinator from canceling statement
+                    // after task has left query execution phase.
                     active.compareAndSet(ps, null);
                 }
             }
@@ -205,7 +205,7 @@ public final class CancelableQueryService {
 
             if (ps != null) {
                 try {
-                    ps.cancel(); // Gọi từ luồng khác.
+                    ps.cancel(); // Called from another thread.
                 } catch (SQLException cancelError) {
                     deadline.addSuppressed(cancelError);
                 }
@@ -215,14 +215,14 @@ public final class CancelableQueryService {
                 Thread.currentThread().interrupt();
             }
 
-            // Không khẳng định worker đã ngừng ở thời điểm này.
+            // Do not assert that the worker has stopped at this point.
             throw deadline;
         }
     }
 }
 ~~~
 
-Ví dụ gọi:
+Usage example:
 
 ~~~java
 ExecutorService workers = Executors.newFixedThreadPool(4);
@@ -233,44 +233,44 @@ CancelableQueryService service =
 try {
     long pending =
         service.countPending(Duration.ofSeconds(5));
-    System.out.println("Số đơn đang chờ: " + pending);
+    System.out.println("Pending orders: " + pending);
 
 } catch (TimeoutException timeout) {
     System.err.println(
-        "Đã yêu cầu hủy truy vấn quá hạn, trạng thái thực tế cần theo dõi"
+        "Requested cancellation of overdue query; actual status must be tracked"
     );
 }
 ~~~
 
-`workers` là executor do ứng dụng sở hữu; khi dừng ứng dụng, phải đóng/shutdown theo lifecycle phù hợp. Ví dụ là **mô hình giải thích cơ chế hủy**, chưa phải triển khai production đầy đủ về quota, graceful shutdown, hard timeout và giám sát các truy vấn không chịu hủy.
+`workers` is an executor owned by the application; when the application stops, it must be shut down according to an appropriate lifecycle. This example is a **model explaining cancellation mechanics**, not a full production implementation covering quotas, graceful shutdown, hard timeouts, and monitoring of uncancelable queries.
 
-**Những chi tiết quan trọng trong mã:**
+**Important details in the code:**
 
-1. `Future.get(...)` giới hạn thời gian **người gọi chờ**, còn `ps.cancel()` là một yêu cầu riêng tới JDBC driver.
-2. `AtomicReference` giúp luồng điều khiển có thể nhìn thấy statement đã tạo. Nó **không khóa** việc đóng statement; nếu query vừa kết thúc, `cancel()` có thể chạy đua với `close()` và ném `SQLException`. Đoạn mã ghi nhận lỗi thay vì tuyên bố đã hủy.
-3. Nếu deadline hết hạn khi công việc **chưa bắt đầu**, `active.get()` có thể bằng `null`; lúc ấy chưa có statement để hủy. Cần quản lý hàng đợi executor và deadline của toàn tác vụ ở tầng điều phối nếu muốn có giới hạn cứng.
-4. Nếu DBMS **phớt lờ cancellation**, worker vẫn có thể chạy sau khi phương thức `countPending()` đã ném `TimeoutException`. Không được tự ghi log “SQL đã hủy thành công” chỉ dựa vào timeout.
-5. Chỉ luồng worker đóng `ResultSet`, `Statement` và `Connection` của mình khi thoát. Luồng điều khiển **không** đồng thời dùng connection đó cho một câu SQL khác.
-6. Ví dụ chỉ chạy `SELECT COUNT(*)`, hạn chế nguy cơ tác dụng phụ nghiệp vụ nếu cancellation đến quá muộn. Với `UPDATE`/`INSERT`, cần chính sách transaction và đối soát riêng.
+1. `Future.get(...)` limits how long **the caller waits**, while `ps.cancel()` is a separate request to the JDBC driver.
+2. `AtomicReference` makes the created statement visible to the coordinator thread. It **does not lock** statement closing; if the query just finished, `cancel()` may race with `close()` and throw `SQLException`. The code records the error instead of claiming it was canceled.
+3. If the deadline expires while the task **has not started yet**, `active.get()` may be `null`; there is no statement to cancel yet. Manage the executor queue and task-wide deadline at the coordinator layer if hard bounds are needed.
+4. If the DBMS **ignores cancellation**, the worker can still continue running after `countPending()` has thrown `TimeoutException`. Do not log "SQL canceled successfully" based solely on the timeout.
+5. Only the worker thread closes its `ResultSet`, `Statement`, and `Connection` on exit. The coordinator thread **never** concurrently uses that connection for another SQL statement.
+6. The example only runs `SELECT COUNT(*)`, limiting the risk of business side effects if cancellation arrives too late. For `UPDATE`/`INSERT`, dedicated transaction and reconciliation policies are needed.
 
-Để hoàn thiện cho sản xuất, cần theo dõi tác vụ còn chạy sau cancel, giới hạn tổng số connection/task không phản hồi, cơ chế cưỡng chế ngắt kết nối theo driver/pool nếu cần và tránh tạo executor riêng cho từng request.
+To make this production-ready, track tasks still running after cancel, limit total unresponsive connections/tasks, enforce connection termination via driver/pool mechanisms if needed, and avoid creating a separate executor per request.
 
-## 4. Các cuộc đua thời gian (race) khi hủy
+## 4. Timing races during cancellation
 
-Một cơ chế cancel đáng tin phải chấp nhận nhiều thứ tự sự kiện:
+A reliable cancellation mechanism must tolerate multiple event orderings:
 
-| Tình huống | Điều có thể xảy ra | Cách ứng dụng phản ứng |
+| Scenario | What can happen | How the application should react |
 | --- | --- | --- |
-| Gọi `cancel()` **trước** `executeQuery()` | Statement chưa thực thi, lời gọi có thể không ảnh hưởng truy vấn về sau | Theo dõi trạng thái tác vụ; không dựa vào cancel sớm để chặn SQL sắp chạy |
-| Gọi `cancel()` đúng lúc query đang chạy | DBMS có thể dừng query hoặc từ chối hủy | Chờ worker trả về và quan sát kết quả/ngoại lệ |
-| Query hoàn thành **ngay trước** cancel | `executeQuery()` có thể thành công, cancel không còn gì để hủy | Kết quả thành công có thể đến sau deadline; áp dụng chính sách nghiệp vụ |
-| Query hoàn thành và statement bị đóng | `cancel()` có thể ném `SQLException` | Ghi nhận race, không coi SQL đã chạy lỗi |
-| Driver không truyền được tín hiệu hủy | Worker vẫn chờ hoặc network đang lỗi | Giới hạn thời gian, quản lý/loại kết nối lỗi |
-| Dùng lại Statement quá sớm | Lệnh cancel muộn có thể ảnh hưởng thao tác không mong muốn | Không tái sử dụng cùng statement cho một công việc khác khi kết quả cancel chưa rõ |
+| `cancel()` called **before** `executeQuery()` | Statement is not executing yet; the call may not affect the upcoming query | Track task state; do not rely on early cancel to block an SQL statement about to run |
+| `cancel()` called while query is running | DBMS may stop the query or decline cancellation | Wait for worker to return and inspect result/exception |
+| Query finishes **right before** cancel | `executeQuery()` may succeed; cancel has nothing left to stop | A successful result may arrive past the deadline; apply business policy |
+| Query finishes and statement closes | `cancel()` may throw `SQLException` | Record the race; do not treat the SQL execution as failed |
+| Driver fails to deliver cancel signal | Worker keeps waiting or network is broken | Bound wait time, manage/evict broken connections |
+| Reusing Statement too soon | A late cancel command may affect an unintended operation | Never reuse the same statement for another task while cancel outcome is uncertain |
 
-**Khuyến nghị:** Một statement đang chạy chỉ thuộc **một thao tác nghiệp vụ**, được tạo và đóng theo scope của thao tác đó. Không tạo shared statement dùng lại giữa các request; như vậy rủi ro cancel chéo giảm đáng kể.
+**Recommendation:** One running statement belongs to **one business operation**, created and closed within that operation's scope. Do not maintain a shared statement reused across requests; this drastically reduces cross-cancellation risk.
 
-Nếu một UI có nút “Hủy”, nên định nghĩa rõ ba trạng thái:
+If a UI has a "Cancel" button, clearly define three states:
 
 ~~~text
 RUNNING → CANCEL_REQUESTED → FINISHED
@@ -278,33 +278,33 @@ RUNNING → CANCEL_REQUESTED → FINISHED
                          ↘ STILL_RUNNING / UNKNOWN
 ~~~
 
-Trạng thái `CANCEL_REQUESTED` chỉ nghĩa ứng dụng đã thử gửi tín hiệu. Để đánh dấu đã thực sự dừng, phải quan sát **tác vụ JDBC đã thoát** và xử lý trạng thái transaction/connection. Nếu chưa có phản hồi, thể hiện đúng là `STILL_RUNNING` hoặc `UNKNOWN`.
+The `CANCEL_REQUESTED` state only means the application attempted to send the signal. To mark it truly stopped, you must observe **that the JDBC task exited** and handle transaction/connection state. If there is no response yet, accurately display `STILL_RUNNING` or `UNKNOWN`.
 
-## 5. Kiểm tra hỗ trợ `cancel()`: không có một cờ portable duy nhất
+## 5. Checking `cancel()` support: there is no single portable flag
 
-Đây là điểm dễ nhầm: trong API `java.sql.DatabaseMetaData` chuẩn, **không có một phương thức chung như `supportsStatementCancel()` hoặc `supportsCancel()`** để hỏi driver có thực sự hủy được mọi truy vấn hay không.
+This is an easily misunderstood point: in the standard `java.sql.DatabaseMetaData` API, **there is no universal method like `supportsStatementCancel()` or `supportsCancel()`** to ask whether the driver can actually cancel every query.
 
-Các phương thức metadata như `supportsTransactions()`, `supportsBatchUpdates()`, `supportsStatementPooling()` hoặc `supportsResultSetType()` mô tả những khả năng khác. Chúng **không chứng minh `Statement.cancel()` có hoạt động hay không**.
+Metadata methods like `supportsTransactions()`, `supportsBatchUpdates()`, `supportsStatementPooling()`, or `supportsResultSetType()` describe other capabilities. They **do not prove whether `Statement.cancel()` works**.
 
-Một chiến lược kiểm tra thực tế gồm ba lớp:
+A practical verification strategy has three layers:
 
-1. **Tài liệu chính thức** của đúng DBMS, phiên bản JDBC driver và phiên bản server; đọc giới hạn của `cancel()` đối với truy vấn đang chạy, chờ khóa, batch, thủ tục lưu trữ và network.
-2. **Thử nghiệm tích hợp** trên cơ sở dữ liệu thử nghiệm, với một thao tác được biết chắc đang chờ hoặc chạy lâu; gọi `cancel()` từ luồng khác rồi quan sát nó có kết thúc hay không.
-3. **Theo dõi hành vi production** bằng metric (cancellation requested, query stopped, duration, still-running, failures, connection evictions), không biến một lần thử nghiệm thành cam kết tuyệt đối.
+1. **Official documentation** for the exact DBMS, JDBC driver version, and server version; read limitations of `cancel()` for running queries, lock waits, batches, stored procedures, and network conditions.
+2. **Integration tests** on a test database, with an operation known for certain to be waiting or long-running; call `cancel()` from another thread and observe whether it terminates.
+3. **Production observability** via metrics (cancellation requested, query stopped, duration, still-running, failures, connection evictions), without turning a one-time test into an absolute guarantee.
 
-### `cancel()` trả về bình thường có nghĩa hỗ trợ không?
+### Does `cancel()` returning normally mean it is supported?
 
-**Chưa đủ.** Nó có thể trả về khi statement chưa chạy, query đã kết thúc hoặc driver gửi yêu cầu nhưng DBMS không kịp phản hồi. Phải **quan sát luồng thực thi SQL** để đánh giá hiệu quả.
+**Not enough.** It can return when the statement has not started, the query already finished, or the driver sent the request while the DBMS did not respond in time. You must **observe the SQL execution thread** to evaluate effectiveness.
 
-### Ném `SQLFeatureNotSupportedException` hoặc `SQLException` có nghĩa gì?
+### What does throwing `SQLFeatureNotSupportedException` or `SQLException` mean?
 
-Đó là tín hiệu cho thấy thao tác thất bại hoặc không được hỗ trợ trong tình huống này; đọc `SQLState`, mã lỗi và tài liệu driver. Tuy nhiên, một lần lỗi kết nối hoặc statement đã đóng **không đủ để kết luận mọi truy vấn đều không thể hủy**.
+It signals that the operation failed or is unsupported in this situation; inspect `SQLState`, error code, and driver docs. However, a single connection error or closed-statement error is **not enough to conclude all queries are uncancelable**.
 
-## 6. Kịch bản integration test an toàn bằng hai connection
+## 6. Safe integration test scenario using two connections
 
-SQL chuẩn không có một hàm “sleep” portable chung giữa mọi DBMS. Dựa trên cơ chế khóa của DBMS, ta có thể tạo một tình huống **chờ khóa có kiểm soát** để đánh giá cancel mà không cần truy vấn ngẫu nhiên tốn tài nguyên.
+Standard SQL has no universal portable "sleep" function across all DBMSs. Using the DBMS's locking mechanism, we can create a **controlled lock-wait** scenario to evaluate cancel without expensive random queries.
 
-Bảng thử nghiệm độc lập:
+Standalone test table:
 
 ~~~sql
 CREATE TABLE jdbc_cancel_probe (
@@ -316,98 +316,98 @@ INSERT INTO jdbc_cancel_probe (id, counter_value)
 VALUES (1, 0);
 ~~~
 
-Chỉ thực hiện trong **cơ sở dữ liệu test**. Không tạo lock wait trên dữ liệu sản xuất hoặc kết nối của người dùng thật.
+Execute only in a **test database**. Do not create lock waits on production data or real user connections.
 
-### Các bước kiểm thử
+### Test steps
 
-| Thứ tự | Connection A | Connection B / luồng khác |
+| Step | Connection A | Connection B / other thread |
 | --- | --- | --- |
 | 1 | `setAutoCommit(false)` | `setAutoCommit(false)` |
-| 2 | `UPDATE jdbc_cancel_probe SET counter_value = counter_value + 1 WHERE id = 1`, giữ transaction chưa commit | — |
-| 3 | Giữ khóa hàng `id = 1` | Chạy `UPDATE` cùng hàng; với DBMS hỗ trợ row locks, thao tác thường phải chờ A |
-| 4 | Giữ transaction mở trong giới hạn test | Sau khi xác nhận B đang chờ, luồng điều khiển gọi `statementB.cancel()` |
-| 5 | — | Ghi thời gian và xem `executeUpdate()` có kết thúc/throw exception không |
-| 6 | — | `rollback()` transaction B; kiểm tra connection có dùng lại an toàn không |
-| 7 | `rollback()` transaction A để nhả khóa | — |
-| 8 | Kiểm tra dữ liệu về trạng thái ban đầu, dọn bảng test | — |
+| 2 | `UPDATE jdbc_cancel_probe SET counter_value = counter_value + 1 WHERE id = 1`, keep transaction uncommitted | — |
+| 3 | Hold lock on row `id = 1` | Run `UPDATE` on the same row; on DBMSs supporting row locks, the operation typically waits on A |
+| 4 | Keep transaction open within test bounds | After confirming B is waiting, coordinator thread calls `statementB.cancel()` |
+| 5 | — | Record timing and see whether `executeUpdate()` finishes/throws an exception |
+| 6 | — | `rollback()` transaction B; verify whether the connection is safe to reuse |
+| 7 | `rollback()` transaction A to release the lock | — |
+| 8 | Verify data returned to initial state, clean up test table | — |
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Connection A
     participant B as Connection B (worker)
-    participant M as Luồng monitor
-    participant DB as DBMS thử nghiệm
-    A->>DB: UPDATE id=1 (giữ khóa)
-    B->>DB: UPDATE id=1 (chờ khóa A)
-    Note over B,DB: Cần xác nhận B thực sự đang chờ
+    participant M as Monitor thread
+    participant DB as Test DBMS
+    A->>DB: UPDATE id=1 (hold lock)
+    B->>DB: UPDATE id=1 (wait on A's lock)
+    Note over B,DB: Must confirm B is actually waiting
     M->>B: statementB.cancel()
-    DB-->>B: Có thể SQLException / kết thúc / chưa phản hồi
-    B->>DB: ROLLBACK khi đã thoát pha execute
-    A->>DB: ROLLBACK, nhả khóa
-    M->>DB: Kiểm tra giá trị, log và trạng thái connection
+    DB-->>B: May throw SQLException / finish / remain unresponsive
+    B->>DB: ROLLBACK after exiting execute phase
+    A->>DB: ROLLBACK, release lock
+    M->>DB: Verify values, logs, and connection state
 ~~~
 
-**Điều kiện đánh giá kết quả:**
+**Evaluation criteria:**
 
-- Phải có bằng chứng B thực sự đang chạy/chờ (từ server monitoring, log hoặc công cụ quan sát DBMS), không chỉ đoán sau một `Thread.sleep()`.
-- Test phải có **deadline và đường dọn tài nguyên** ngay cả khi driver không phản hồi. Có thể dùng network timeout, timeout phía server hoặc quy trình cưỡng chế đóng kết nối thử nghiệm phù hợp DBMS.
-- Nếu B tự hết lock timeout trước khi `cancel()` tới, bài thử **không chứng minh cancel hoạt động**.
-- Nếu A nhả khóa trước lúc thử hủy, B có thể tự hoàn thành: kết quả cũng **không đủ kết luận**.
-- Cơ chế lock và mức độ blocking của `UPDATE` phụ thuộc DBMS, storage engine, isolation và query plan. Nếu một DBMS không khóa theo cách trên, phải thiết kế tình huống tương đương đúng với DBMS đó.
-- Sau khi hủy, kiểm tra không còn transaction treo hoặc connection lỗi trong pool; không coi việc `cancel()` trả về là kết thúc test.
+- You must have evidence that B is actually running/waiting (from server monitoring, logs, or DBMS inspection tools), not merely guessing after a `Thread.sleep()`.
+- The test must have a **deadline and resource cleanup path** even if the driver stops responding. You can use network timeout, server-side timeout, or DBMS-appropriate forced session termination in tests.
+- If B hits a lock timeout on its own before `cancel()` arrives, the test **does not prove cancel works**.
+- If A releases the lock before the cancel attempt, B may complete normally: the result is also **inconclusive**.
+- Lock mechanics and how `UPDATE` blocks depend on the DBMS, storage engine, isolation level, and query plan. If a DBMS does not lock this way, design an equivalent scenario appropriate for that DBMS.
+- After canceling, verify there are no dangling transactions or broken connections in the pool; do not treat `cancel()` returning as the end of the test.
 
-### Ma trận thử nghiệm cần có
+### Required test matrix
 
-Một lần thử với `SELECT` không đại diện cho mọi thao tác. Hãy kiểm thử một số nhóm phù hợp workload:
+A single `SELECT` test does not represent all operations. Test groups relevant to your workload:
 
-| Nhóm | Câu hỏi cần trả lời |
+| Group | Question to answer |
 | --- | --- |
-| Truy vấn đọc dài | `cancel()` có làm query trả về sớm không? |
-| Câu `UPDATE` đang chờ khóa | Có dừng chờ và giải phóng tài nguyên liên quan không? |
-| Batch `executeBatch()` | Nếu hủy giữa chừng, update counts, transaction và rollback ra sao? |
-| `ResultSet` đang được đọc dở | Driver có phản ứng khi hủy lúc fetch/`next()` không? |
-| Lỗi mạng hoặc DBMS không phản hồi | Cancel có bị chặn hoặc không tới server không? |
-| Sau hủy | Statement/connection có tiếp tục sử dụng an toàn hay phải bỏ? |
+| Long read query | Does `cancel()` make the query return early? |
+| `UPDATE` waiting for a lock | Does it stop waiting and release related resources? |
+| Batch `executeBatch()` | If canceled mid-way, what happens to update counts, transaction, and rollback? |
+| `ResultSet` mid-read | Does the driver respond when canceled during fetch/`next()`? |
+| Network outage or unresponsive DBMS | Does cancel block or fail to reach the server? |
+| Post-cancel | Can the statement/connection continue to be used safely or must it be discarded? |
 
-Không tự viết test “chạy SQL vô hạn” mà không có hạn mức và quy trình dọn dẹp. Mục tiêu là **kiểm chứng có kiểm soát**, không tạo tải nguy hiểm.
+Do not write "infinite SQL" tests without bounds and cleanup procedures. The goal is **controlled verification**, not creating hazardous load.
 
-## 7. Sau `cancel()`, transaction đang ở trạng thái nào?
+## 7. After `cancel()`, what state is the transaction in?
 
-`Statement.cancel()` **không phải** `Connection.rollback()`. Khi ứng dụng đang ở chế độ `autoCommit = false`, sau khi một câu SQL bị hủy có thể xảy ra các tình huống:
+`Statement.cancel()` is **not** `Connection.rollback()`. When the application is in `autoCommit = false` mode, after an SQL statement is canceled, several outcomes are possible:
 
-- DBMS hủy riêng câu đang thực thi nhưng **giữ transaction đang mở**.
-- DBMS đánh dấu transaction **aborted/failed**, yêu cầu rollback trước khi tiếp tục.
-- Một loại lỗi nghiêm trọng khiến toàn transaction bị DBMS rollback.
-- Kết nối lỗi hoặc mất mạng, ứng dụng **không biết chắc** server đã thực hiện đến đâu.
+- The DBMS cancels only the executing statement while **keeping the transaction open**.
+- The DBMS marks the transaction **aborted/failed**, requiring a rollback before continuing.
+- A severe error causes the entire transaction to be rolled back by the DBMS.
+- The connection fails or loses network connectivity; the application **does not know for certain** how far the server progressed.
 
-Vì vậy, **không có quy tắc JDBC phổ quát rằng mọi cancellation tự rollback toàn transaction**.
+Therefore, **there is no universal JDBC rule that every cancellation rolls back the entire transaction**.
 
-### Ví dụ DBMS khác nhau
+### Different DBMS examples
 
-Với **PostgreSQL**, một câu bị hủy thường có thể báo `SQLSTATE 57014` (`query_canceled`). Trong transaction thủ công, sau lỗi câu lệnh transaction có thể chuyển vào trạng thái bị đánh dấu lỗi; các lệnh thông thường sau đó có thể nhận `25P02` cho tới khi rollback hoặc rollback tới savepoint hợp lệ trước lỗi.
+With **PostgreSQL**, a canceled statement commonly reports `SQLSTATE 57014` (`query_canceled`). Inside a manual transaction, after a statement error the transaction may enter a failed/aborted state; subsequent normal commands may receive `25P02` until rolled back or rolled back to a valid savepoint created before the error.
 
-Với **MySQL**, thông báo “Query execution was interrupted” thường gắn với mã nhà cung cấp `1317` và SQLSTATE như `70100` trong những tình huống/driver nhất định. Nhưng trạng thái transaction sau hủy phụ thuộc engine, loại lệnh, cấu hình và cách hủy; không mang quy tắc PostgreSQL áp nguyên sang MySQL.
+With **MySQL**, the message "Query execution was interrupted" often corresponds to vendor code `1317` and an SQLSTATE such as `70100` under certain conditions/drivers. However, post-cancel transaction state depends on the storage engine, statement type, configuration, and cancellation method; do not apply PostgreSQL rules verbatim to MySQL.
 
-**Không hard-code chính sách dựa vào một mã duy nhất cho mọi DBMS.** `SQLException.getSQLState()` và `getErrorCode()` giúp chẩn đoán, nhưng phải kết hợp đúng driver/DBMS.
+**Do not hard-code policy around a single code for all DBMSs.** `SQLException.getSQLState()` and `getErrorCode()` help diagnose, but must be paired with the exact driver/DBMS.
 
-### Chính sách an toàn cho thao tác ghi
+### Safe policy for write operations
 
-Nếu nghiệp vụ có nhiều bước bắt buộc và một `UPDATE`/`INSERT`/batch bị hủy:
+If a business operation has multiple required steps and an `UPDATE`/`INSERT`/batch is canceled:
 
-1. Dừng đơn vị nghiệp vụ và không gửi thêm SQL trên connection đó cho tới khi xác định trạng thái.
-2. Đợi **luồng đang thực thi** trả về hoặc thoát khỏi pha JDBC; tránh gọi rollback đồng thời từ luồng monitor nếu driver không hỗ trợ sử dụng connection đa luồng.
-3. Khi connection còn khả dụng, gọi `rollback()` toàn transaction nếu nghiệp vụ yêu cầu tất cả hoặc không có gì.
-4. Nếu rollback lỗi, ghi nhận cả lỗi gốc và lỗi rollback; xem connection là **không đáng tin** và xử lý theo cơ chế pool/driver.
-5. Chỉ retry trong transaction mới khi xác định được tình trạng kết quả và tính idempotent của thao tác.
+1. Stop the business unit of work and send no further SQL on that connection until state is determined.
+2. Wait for **the executing thread** to return or exit the JDBC phase; avoid calling rollback concurrently from the monitor thread if the driver does not support multi-threaded connection use.
+3. While the connection is still usable, call `rollback()` on the whole transaction if business logic requires all-or-nothing.
+4. If rollback fails, record both the primary error and rollback error; treat the connection as **untrustworthy** and handle per pool/driver policy.
+5. Only retry in a new transaction once outcome state and idempotency of the operation are verified.
 
-Đoạn xử lý thông thường trong **luồng sở hữu connection**:
+Typical handling inside the **connection-owning thread**:
 
 ~~~java
 conn.setAutoCommit(false);
 try {
-    // Thực thi câu SQL/batch có thể bị luồng khác cancel().
+    // Execute SQL/batch that another thread might cancel().
     runBusinessStatements(conn);
     conn.commit();
 
@@ -421,19 +421,19 @@ try {
 }
 ~~~
 
-Đây là mô hình đơn giản để thấy rollback thuộc trách nhiệm **transaction owner**. Mã hoàn chỉnh cần quản lý việc khôi phục `autoCommit`, vòng đời connection, lỗi commit không rõ kết quả và tương tác pool. Không đặt `conn.setAutoCommit(true)` vô điều kiện trước khi rollback thành công: thay đổi chế độ khi transaction còn mở có thể commit phần chưa mong muốn.
+This is a simple pattern showing that rollback belongs to the **transaction owner**. Complete code must manage restoring `autoCommit`, connection lifecycle, uncertain commit errors, and pool interactions. Do not unconditionally set `conn.setAutoCommit(true)` before rollback succeeds: switching mode while a transaction is open can commit unintended partial work.
 
-### Khi đang bật `autoCommit = true`
+### When `autoCommit = true` is enabled
 
-Mỗi câu lệnh có ranh giới commit tự động theo quy tắc JDBC. Nếu một câu SQL hoặc batch có một phần công việc đã commit trước khi cancellation đến, `rollback()` **không thể đảo ngược phần đã commit**. Đặc biệt, một thao tác “cancel request” **không thay thế cơ chế nghiệp vụ bù trừ**.
+Each statement has automatic commit boundaries per JDBC rules. If an SQL statement or batch had part of its work committed before cancellation arrived, `rollback()` **cannot undo the committed portion**. In particular, a "cancel request" **does not replace business compensation mechanisms**.
 
-Với các thao tác ghi quan trọng như thanh toán hoặc tạo đơn, cancellation đến sau deadline có thể xảy ra **khi DBMS đã commit nhưng Java chưa thấy kết quả**. Cần idempotency key, ràng buộc `UNIQUE` và đối soát bằng connection lành mạnh trước khi retry.
+For critical writes such as payments or order creation, cancellation after a deadline may occur **after the DBMS committed but before Java saw the result**. You need an idempotency key, `UNIQUE` constraints, and reconciliation via a healthy connection before retrying.
 
-## 8. `cancel()` khi đang đọc `ResultSet` hoặc xử lý batch
+## 8. `cancel()` while reading a `ResultSet` or processing a batch
 
-### 8.1. Đọc `ResultSet` lớn
+### 8.1. Reading a large `ResultSet`
 
-Một câu `SELECT` có thể kết thúc giai đoạn `executeQuery()` nhưng driver vẫn phải truyền dữ liệu khi ứng dụng liên tục gọi `rs.next()`. Nếu ứng dụng muốn hủy lúc đang fetch, hiệu quả của `Statement.cancel()` **phụ thuộc cách driver/server thực hiện fetch**:
+A `SELECT` may finish `executeQuery()`, yet the driver still transfers data as the application repeatedly calls `rs.next()`. If the application wants to cancel during fetch, the effectiveness of `Statement.cancel()` **depends on how the driver/server performs fetching**:
 
 ~~~java
 try (PreparedStatement ps = conn.prepareStatement(
@@ -449,15 +449,15 @@ try (PreparedStatement ps = conn.prepareStatement(
 }
 ~~~
 
-`setFetchSize(200)` chỉ là **gợi ý số hàng mỗi đợt fetch**, không phải timeout hoặc cơ chế hủy. Khi `consumeRow(...)` đang chạy mã Java riêng và không có JDBC I/O, gọi `cancel()` có thể không làm nó dừng. Cần bổ sung cờ hủy ở tầng xử lý ứng dụng, ví dụ `AtomicBoolean stopRequested`, và kiểm tra cờ giữa các hàng/chunk.
+`setFetchSize(200)` is only a **hint for row count per fetch batch**, not a timeout or cancellation mechanism. While `consumeRow(...)` is executing application Java code with no JDBC I/O, calling `cancel()` may not stop it. Add an application-layer cancellation flag, such as `AtomicBoolean stopRequested`, and check it between rows/chunks.
 
-**Dữ liệu đã gửi tới client hoặc đã xử lý bên ngoài DBMS không thể “rút lại” bằng `cancel()`.** Nếu đã ghi ra file, gọi API ngoài hoặc xử lý nửa báo cáo, phải thiết kế dọn dẹp/đánh dấu kết quả dở dang ở tầng ứng dụng.
+**Data already sent to the client or processed outside the DBMS cannot be "pulled back" via `cancel()`.** If you already wrote to a file, called an external API, or generated half a report, design cleanup or incomplete-result marking at the application layer.
 
-### 8.2. Hủy `executeBatch()`
+### 8.2. Canceling `executeBatch()`
 
-Khi chạy batch, `Statement.cancel()` có thể yêu cầu dừng câu SQL đang thực thi, nhưng **không bảo đảm toàn bộ batch đã bị hoàn tác**. Driver có thể đã chạy một số lệnh; kết quả có thể là `BatchUpdateException`, `SQLException`, timeout hoặc diễn biến khác.
+When running a batch, `Statement.cancel()` can request stopping the running SQL, but **does not guarantee the entire batch was undone**. The driver may already have executed some statements; the outcome may be `BatchUpdateException`, `SQLException`, timeout, or another state.
 
-Nếu nghiệp vụ yêu cầu batch nguyên tử:
+If the business operation requires an atomic batch:
 
 ~~~java
 conn.setAutoCommit(false);
@@ -471,11 +471,11 @@ try (PreparedStatement ps = conn.prepareStatement(
     }
 
     int[] counts = ps.executeBatch();
-    verifyCounts(counts); // Bắt lỗi nghiệp vụ nếu cần.
+    verifyCounts(counts); // Throw business error if needed.
     conn.commit();
 
 } catch (SQLException failure) {
-    // Mô hình: transaction owner rollback sau khi execute đã thoát.
+    // Pattern: transaction owner rolls back after execute has exited.
     try {
         conn.rollback();
     } catch (SQLException rollbackError) {
@@ -485,66 +485,66 @@ try (PreparedStatement ps = conn.prepareStatement(
 }
 ~~~
 
-`InventoryChange`, `changes` và `verifyCounts` là các thành phần minh họa của nghiệp vụ. Mục tiêu là thể hiện rằng **cancellation không thay thế kiểm tra kết quả batch và rollback**.
+`InventoryChange`, `changes`, and `verifyCounts` are illustrative business components. The point is to show that **cancellation does not replace checking batch results and rolling back**.
 
-Với `BatchUpdateException`, `getUpdateCounts()` có thể cho biết những câu đã thực thi/được thử, nhưng không chứng minh chúng đã commit. `Statement.SUCCESS_NO_INFO` không có nghĩa thất bại; `Statement.EXECUTE_FAILED` biểu thị lệnh lỗi trong một số chế độ driver tiếp tục batch.
+With `BatchUpdateException`, `getUpdateCounts()` can indicate which commands executed or were attempted, though it does not prove they committed. `Statement.SUCCESS_NO_INFO` does not mean failure; `Statement.EXECUTE_FAILED` indicates a failed statement in driver modes that continue through a batch.
 
-## 9. Khi `cancel()` không dừng được: bước leo thang
+## 9. When `cancel()` fails to stop it: escalation steps
 
-Trong môi trường production, cần chính sách cho trường hợp **cancel không có hiệu lực** hoặc mất quá nhiều thời gian:
+In production, you need a policy for when **cancel has no effect** or takes too long:
 
 ~~~mermaid
 flowchart TD
-    A["Deadline vượt ngưỡng"] --> B["Gửi Statement.cancel() một lần"]
-    B --> C{"Luồng JDBC đã thoát?"}
-    C -- "Có" --> D["Đọc kết quả/lỗi; xử lý transaction"]
-    C -- "Chưa" --> E["Theo dõi trong khoảng grace có giới hạn"]
-    E --> F{"Luồng đã thoát?"}
-    F -- "Có" --> D
-    F -- "Không" --> G["Đánh dấu connection không đáng tin"]
-    G --> H["Thực thi chính sách network timeout / abort / pool eviction"]
-    H --> I["Quan sát trạng thái server và đối soát nếu có ghi dữ liệu"]
+    A["Deadline exceeded"] --> B["Send Statement.cancel() once"]
+    B --> C{"Has JDBC thread exited?"}
+    C -- "Yes" --> D["Inspect result/error; handle transaction"]
+    C -- "No" --> E["Monitor for a bounded grace period"]
+    E --> F{"Has thread exited?"}
+    F -- "Yes" --> D
+    F -- "No" --> G["Mark connection untrustworthy"]
+    G --> H["Enforce network timeout / abort / pool eviction policy"]
+    H --> I["Check server state and reconcile if writes occurred"]
 ~~~
 
-Những công cụ có thể dùng:
+Available tools include:
 
-- **`Connection.setNetworkTimeout(Executor, milliseconds)`**: một cơ chế JDBC để giới hạn thao tác mạng theo hỗ trợ driver. Nó có thể dẫn đến việc đóng connection, **không phải một cách tương đương với cancel từng câu SQL**.
-- **`Connection.abort(Executor)`**: yêu cầu chấm dứt connection, một hành động mạnh hơn cancel statement. Cần hiểu tác động lên transaction đang chạy và khả năng driver hỗ trợ.
-- **Connection pool eviction** hoặc loại bỏ connection lỗi: phụ thuộc pool cụ thể, không có một lời gọi chung bằng JDBC chuẩn cho tất cả pool.
-- **Timeout/cancellation phía server**: ví dụ thiết lập giới hạn thực thi câu SQL/chờ khóa hoặc công cụ hủy session theo DBMS, cần kiểm soát quyền và phạm vi.
-- **Giới hạn concurrency và circuit breaker**: tránh mỗi request timeout vẫn để lại một query/server session đang chạy mãi.
+- **`Connection.setNetworkTimeout(Executor, milliseconds)`**: a JDBC mechanism to bound network operations per driver support. It may lead to closing the connection, **not an equivalent to canceling individual SQL statements**.
+- **`Connection.abort(Executor)`**: requests terminating the connection, stronger than statement cancellation. Understand its impact on running transactions and driver support.
+- **Connection pool eviction** or discarding broken connections: pool-specific; there is no universal standard JDBC call across all pools.
+- **Server-side timeout/cancellation**: such as setting SQL execution/lock-wait limits or DBMS session termination tools, with controlled permissions and scope.
+- **Concurrency limits and circuit breakers**: prevent every timed-out request from leaving a query/server session running indefinitely.
 
-**Không coi `Connection.close()` gọi từ một luồng khác như một cách hủy tức thời portable.** Tương tác đóng connection khi query đang chạy khác nhau giữa driver; một số thao tác có thể chờ, gây lỗi hoặc ảnh hưởng transaction. Việc chấm dứt cứng phải là chính sách riêng, được kiểm thử với môi trường thực tế.
+**Do not treat `Connection.close()` called from another thread as a portable immediate cancel.** Calling close while a query is running differs across drivers; some operations may block, error, or affect transactions. Hard termination must be a dedicated policy tested in the actual environment.
 
-Khi query không chịu cancel, không trả connection ấy về pool như một kết nối khỏe mạnh rồi cho request mới dùng ngay. Cần xử lý từ tầng sở hữu connection/pool theo khả năng driver và ghi nhận số connection cần loại bỏ.
+When a query refuses to cancel, do not return that connection to the pool as a healthy connection for the next request to reuse right away. Handle it from the connection/pool ownership layer according to driver capabilities and track connections needing eviction.
 
-### Tránh “retry storm” sau cancellation
+### Avoiding a "retry storm" after cancellation
 
-Nếu nhiều request đồng thời timeout vì DBMS đang quá tải, lập tức retry tất cả sẽ tạo thêm tải và làm tình trạng xấu hơn. Với các trường hợp được phép retry, cần:
+If many requests time out concurrently because the DBMS is overloaded, immediately retrying all of them adds more load and worsens the outage. Where retries are permitted, ensure:
 
-- Giới hạn số attempt và tổng thời gian.
-- Backoff có jitter và giới hạn số task JDBC đồng thời.
-- Chỉ retry khi thao tác là idempotent hoặc đã xác minh transaction trước không commit.
-- Phân biệt lỗi do người dùng hủy chủ động với lỗi hệ thống.
-- Không retry câu SQL không hợp lệ hoặc lỗi constraint có tính quyết định.
+- Cap attempt count and total duration.
+- Use backoff with jitter and limit concurrent JDBC tasks.
+- Retry only when the operation is idempotent or the previous transaction was verified not to have committed.
+- Distinguish user-initiated cancellations from system failures.
+- Do not retry invalid SQL or deterministic constraint violations.
 
-## 10. Giám sát và chẩn đoán trong ứng dụng
+## 10. Monitoring and diagnostics in the application
 
-Để biết `Statement.cancel()` hoạt động thực sự đến đâu, nên ghi nhận **hành động yêu cầu hủy** và **kết quả thực thi** là hai sự kiện khác nhau.
+To know how well `Statement.cancel()` actually works, record **requesting cancellation** and **execution outcome** as two separate events.
 
-| Metric/log | Mục đích |
+| Metric/log | Purpose |
 | --- | --- |
-| `query_started` | Tổng số tác vụ JDBC đã bắt đầu |
-| `cancel_requested` | Có bao nhiêu yêu cầu hủy đã được gửi |
-| `cancel_call_failed` | `cancel()` ném lỗi bao nhiêu lần |
-| `query_finished_after_cancel` | Worker đã thoát sau yêu cầu cancel |
-| `query_still_running_after_grace` | Query không phản hồi trong ngưỡng cho phép |
-| `query_timeout_count` | Số truy vấn hết hạn theo driver/server hoặc deadline ứng dụng, ghi rõ nguồn |
-| `transaction_rollback_failed` | Tình huống dọn trạng thái transaction không thành công |
-| `connection_evicted_after_cancel` | Số connection bị loại bỏ vì không còn đáng tin |
-| `time_to_stop_after_cancel` | Độ trễ từ yêu cầu hủy tới khi SQL thực sự kết thúc |
+| `query_started` | Total JDBC tasks started |
+| `cancel_requested` | How many cancellation requests were sent |
+| `cancel_call_failed` | How many times `cancel()` threw an error |
+| `query_finished_after_cancel` | Worker exited after cancel request |
+| `query_still_running_after_grace` | Query did not respond within the allowed grace period |
+| `query_timeout_count` | Queries expired by driver/server or application deadline, recording the source |
+| `transaction_rollback_failed` | Cases where cleaning up transaction state failed |
+| `connection_evicted_after_cancel` | Connections discarded because they were no longer trustworthy |
+| `time_to_stop_after_cancel` | Latency from cancel request until SQL actually finished |
 
-Các trường log hữu ích:
+Useful structured log fields:
 
 ~~~text
 operation=search_orders
@@ -561,78 +561,78 @@ vendor_code=...
 transaction_outcome=rolled_back|committed|unknown
 ~~~
 
-**Không ghi nguyên văn SQL kèm tham số nhạy cảm**. Với SQL tham số hóa, ưu tiên tên truy vấn, định danh nghiệp vụ không nhạy cảm, correlation ID và metadata phục vụ điều tra.
+**Do not log raw SQL with sensitive parameters.** With parameterized SQL, prefer query names, non-sensitive business identifiers, correlation IDs, and diagnostic metadata.
 
-Đừng đưa tất cả các trạng thái dưới nhãn duy nhất “timeout”: query bị hủy khi user bấm nút, driver query timeout, socket/network timeout, lock timeout ở DBMS và deadline ở Java có nguyên nhân/tác động khác nhau.
+Do not group all states under a single "timeout" label: user-canceled queries, driver query timeouts, socket/network timeouts, DBMS lock timeouts, and Java deadlines have different causes and impacts.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Cách làm sai | Hậu quả | Cách đúng |
+| Wrong practice | Consequence | Right practice |
 | --- | --- | --- |
-| Chỉ gọi `Future.get(timeout)` rồi cho rằng DB đã ngừng | SQL có thể vẫn chạy và giữ connection | Gửi `Statement.cancel()`, theo dõi worker và cleanup |
-| Chỉ gọi `Future.cancel(true)` để hủy JDBC | Interrupt thread không bảo đảm gửi cancel tới DBMS | Dùng cơ chế JDBC/driver đã kiểm thử |
-| Coi `cancel()` trả bình thường là hủy thành công | API trả `void`, query có thể đã xong hoặc vẫn chạy | Quan sát kết quả luồng thực thi |
-| Gọi `cancel()` trên statement dùng chung bởi nhiều request | Nguy cơ hủy nhầm thao tác khác | Mỗi công việc dùng statement riêng |
-| Cho nhiều luồng chạy SQL đồng thời trên cùng connection | Tranh chấp trạng thái, hành vi driver khó đoán | Một luồng sở hữu transaction, luồng khác chỉ yêu cầu cancel |
-| Gọi `rollback()` ngay từ luồng monitor khi worker còn dùng connection | Có thể gây race và lỗi không xác định | Đợi luồng thực thi thoát, rồi transaction owner rollback |
-| Coi cancel tự rollback transaction | Transaction có thể còn mở hoặc aborted | Kiểm tra và rollback theo quy tắc DBMS |
-| Đổi `autoCommit = true` khi rollback chưa thành công | Có nguy cơ commit phần dữ liệu chưa mong muốn | Kết thúc giao dịch an toàn trước khi khôi phục |
-| Không kiểm tra support, chỉ dựa tên driver | Hành vi khác theo phiên bản/query/DBMS | Đọc tài liệu và làm integration test |
-| Dùng `setQueryTimeout(5000)` với ý nghĩa 5 giây | Đơn vị là **giây**, không phải ms | Đặt 5 nếu muốn 5 giây |
-| Nhầm `setNetworkTimeout` với query timeout | Có thể đóng connection ngoài ý muốn | Chọn cơ chế đúng lớp timeout |
-| Dùng cancel như một cách chống SQL injection | Cancel không kiểm tra an toàn câu SQL | Dùng `PreparedStatement` tham số hóa |
-| Retry ngay sau cancel một lệnh ghi đã auto-commit | Có thể tạo dữ liệu trùng | Idempotency và đối soát trạng thái |
-| Dùng `Thread.sleep()` rồi kết luận cancel được hỗ trợ | Query có thể chưa bắt đầu hoặc đã tự kết thúc | Kiểm thử có quan sát trạng thái server |
-| Ghi log “CANCELLED” ngay khi gọi cancel | Gây hiểu nhầm trong giám sát | Phân biệt requested, stopped và unknown |
+| Only calling `Future.get(timeout)` and assuming the DB stopped | SQL may keep running and holding the connection | Send `Statement.cancel()`, monitor worker, and clean up |
+| Only calling `Future.cancel(true)` to cancel JDBC | Thread interrupt does not guarantee sending cancel to DBMS | Use tested JDBC/driver mechanisms |
+| Treating `cancel()` returning normally as successful cancellation | API returns `void`; query may already be done or still running | Observe execution thread outcome |
+| Calling `cancel()` on a statement shared across multiple requests | Risk of canceling another operation by mistake | Each task uses its own statement |
+| Running SQL concurrently on the same connection across threads | State contention, unpredictable driver behavior | One thread owns the transaction; another only requests cancel |
+| Calling `rollback()` immediately from the monitor thread while worker still uses connection | May cause races and undefined errors | Wait for executing thread to exit, then transaction owner rolls back |
+| Assuming cancel automatically rolls back the transaction | Transaction may stay open or aborted | Inspect and roll back per DBMS rules |
+| Setting `autoCommit = true` before rollback succeeds | Risks committing unwanted partial data | End the transaction safely before restoring |
+| Skipping support checks, relying only on driver name | Behavior differs by version/query/DBMS | Read documentation and run integration tests |
+| Using `setQueryTimeout(5000)` intending 5 seconds | Unit is **seconds**, not ms | Pass `5` if you want 5 seconds |
+| Confusing `setNetworkTimeout` with query timeout | May close the connection unexpectedly | Choose the mechanism for the right timeout layer |
+| Using cancel as SQL injection defense | Cancel does not validate SQL safety | Use parameterized `PreparedStatement` |
+| Retrying immediately after canceling an auto-commit write | May create duplicate data | Idempotency and state reconciliation |
+| Using `Thread.sleep()` and concluding cancel is supported | Query may not have started or finished on its own | Test while observing server state |
+| Logging "CANCELLED" right when calling cancel | Misleads monitoring | Distinguish requested, stopped, and unknown |
 
-## 12. Tình huống luyện tập
+## 12. Practice scenarios
 
-**Tình huống A.** Một `PreparedStatement.executeQuery()` đang chờ lâu. Luồng giao diện gọi `statement.cancel()` và không nhận ngoại lệ. Có thể lập tức hiển thị “SQL đã bị hủy chắc chắn” không?
+**Scenario A.** A `PreparedStatement.executeQuery()` has been waiting a long time. The UI thread calls `statement.cancel()` and receives no exception. Can it immediately show "SQL definitively canceled"?
 
-**Đáp án:** Không. `cancel()` không trả xác nhận hủy thành công. Phải theo dõi luồng thực thi SQL kết thúc, đọc kết quả hoặc ngoại lệ và kiểm tra tài nguyên.
+**Answer:** No. `cancel()` does not return confirmation of successful cancellation. You must wait for the SQL execution thread to finish, inspect the result or exception, and check resources.
 
-**Tình huống B.** `Future.get(3, SECONDS)` ném `TimeoutException` nhưng không gọi `Statement.cancel()`. Connection vẫn đang chạy query trên DBMS. Đây có phải hành vi trái với JDBC không?
+**Scenario B.** `Future.get(3, SECONDS)` throws `TimeoutException` without calling `Statement.cancel()`. The connection is still running the query on the DBMS. Does this violate JDBC?
 
-**Đáp án:** Không. Timeout của `Future.get` chỉ ngừng chờ ở phía Java, không tự hủy SQL tại server.
+**Answer:** No. `Future.get`'s timeout only stops waiting on the Java side; it does not automatically cancel SQL on the server.
 
-**Tình huống C.** `DatabaseMetaData.supportsBatchUpdates()` trả `true`. Có thể dựa vào đó kết luận `Statement.cancel()` hoạt động trên mọi batch không?
+**Scenario C.** `DatabaseMetaData.supportsBatchUpdates()` returns `true`. Can you rely on that to conclude `Statement.cancel()` works on every batch?
 
-**Đáp án:** Không. Hỗ trợ batch và khả năng hủy là hai tính năng khác nhau. JDBC metadata không có một cờ `supportsCancel()` portable chung; phải kiểm thử đúng driver/DBMS.
+**Answer:** No. Batch support and cancellation capability are two separate features. JDBC metadata has no universal portable `supportsCancel()` flag; test with the specific driver/DBMS.
 
-**Tình huống D.** Một `UPDATE` trong manual transaction bị hủy; PostgreSQL trả SQLSTATE `57014`. Luồng tiếp theo chạy `SELECT` trên cùng transaction và nhận `25P02`. Nên làm gì?
+**Scenario D.** An `UPDATE` inside a manual transaction is canceled; PostgreSQL returns SQLSTATE `57014`. The next flow runs `SELECT` on the same transaction and receives `25P02`. What should you do?
 
-**Đáp án:** Transaction đang ở trạng thái lỗi. Cần rollback toàn phần, hoặc rollback tới savepoint hợp lệ được lập trước lỗi nếu nghiệp vụ cho phép; không lặp lại SQL vô hạn trên transaction đã aborted.
+**Answer:** The transaction is in a failed state. Perform a full rollback, or roll back to a valid savepoint created before the error if business logic permits; do not loop SQL infinitely on an aborted transaction.
 
-**Tình huống E.** User bấm Hủy khi câu `INSERT` đã commit trước đó. `cancel()` có thể hoàn tác bản ghi đã lưu không?
+**Scenario E.** The user clicks Cancel after an `INSERT` has already committed earlier. Can `cancel()` undo the saved record?
 
-**Đáp án:** Không. Cancellation không phải rollback những transaction đã commit; phải dùng quy trình bù trừ hoặc thao tác nghiệp vụ có kiểm soát nếu cần.
+**Answer:** No. Cancellation does not roll back already-committed transactions; use a compensating process or controlled business action if needed.
 
-**Tình huống F.** Luồng worker vừa đóng statement, cùng lúc monitor giữ tham chiếu và gọi `cancel()`, nhận `SQLException`. Có nhất thiết truy vấn đã lỗi không?
+**Scenario F.** The worker thread just closed the statement at the same moment the monitor held the reference and called `cancel()`, receiving `SQLException`. Did the query necessarily fail?
 
-**Đáp án:** Không. Có thể là race khi statement đã kết thúc và đóng. Ghi nhận sự kiện và kiểm tra kết quả worker để xác định tình trạng truy vấn.
+**Answer:** No. It may be a race where the statement already finished and closed. Record the event and check the worker's result to determine the query's status.
 
-**Tình huống G.** Query timeout được đặt `ps.setQueryTimeout(5)` và phía ứng dụng đặt deadline 2 giây. Hai giới hạn giống nhau không?
+**Scenario G.** Query timeout is set to `ps.setQueryTimeout(5)` and the application sets a 2-second deadline. Are the two limits identical?
 
-**Đáp án:** Không. `setQueryTimeout(5)` là 5 giây theo API JDBC cho việc thực thi câu SQL, còn deadline 2 giây giới hạn việc người gọi chờ. Khi deadline hết, ứng dụng vẫn cần quyết định có gửi cancel và chờ cleanup không.
+**Answer:** No. `setQueryTimeout(5)` is 5 seconds under the JDBC API for SQL execution, whereas the 2-second deadline limits how long the caller waits. When the deadline expires, the application still needs to decide whether to send cancel and wait for cleanup.
 
-**Tình huống H.** Một câu `SELECT` đã trả về `ResultSet` nhưng ứng dụng còn xử lý dữ liệu trong `consumeRow()` rất lâu. `cancel()` có dừng ngay phần tính toán Java này không?
+**Scenario H.** A `SELECT` returned a `ResultSet`, yet the application spends a long time processing data in `consumeRow()`. Does `cancel()` immediately stop this Java computation?
 
-**Đáp án:** Không. Cancel nhằm vào hoạt động SQL/JDBC mà driver hỗ trợ, không hủy tùy ý mã Java đang xử lý. Cần thêm tín hiệu dừng ở vòng lặp ứng dụng.
+**Answer:** No. Cancel targets SQL/JDBC operations supported by the driver, not arbitrary Java processing code. Add a stop signal in the application loop.
 
-**Tình huống I.** Sau khi gọi `cancel()`, driver không phản hồi thêm 30 giây và connection vẫn bị giữ. Có nên trả connection đó cho pool để dùng lại?
+**Scenario I.** After calling `cancel()`, the driver does not respond for another 30 seconds and the connection stays held. Should you return that connection to the pool for reuse?
 
-**Đáp án:** Không. Phải theo dõi, áp dụng hard timeout/abort hoặc chính sách loại kết nối lỗi đã kiểm thử. Không tái sử dụng connection đang có thao tác chưa kết thúc.
+**Answer:** No. Monitor it, apply a hard timeout/abort or tested broken-connection eviction policy. Do not reuse a connection that still has an unfinished operation.
 
-**Tình huống J.** Một truy vấn đang chờ khóa ở kết nối B; bạn muốn chứng minh driver hỗ trợ cancel. Chỉ cần ngủ 100 ms rồi cancel được không?
+**Scenario J.** A query is waiting on a lock on connection B; you want to prove the driver supports cancel. Is sleeping 100 ms and calling cancel enough?
 
-**Đáp án:** Chưa đủ. Phải xác nhận B thực sự đang chờ, A vẫn giữ khóa, gọi cancel từ luồng khác, theo dõi thời điểm B thoát và cleanup cả hai transaction. Nếu truy vấn tự kết thúc thì test chưa kết luận được.
+**Answer:** Not enough. Confirm B is actually waiting while A still holds the lock, call cancel from another thread, track when B exits, and clean up both transactions. If the query finishes on its own, the test is inconclusive.
 
-## Ghi nhớ
+## Key takeaways
 
-- **`Statement.cancel()` là yêu cầu hủy câu SQL đang thực thi**, có thể gọi từ luồng khác; không phải cơ chế hủy transaction hay ngắt Java thread chắc chắn.
-- **Cancel là best effort:** API trả `void`; phải kiểm tra luồng thực thi SQL đã kết thúc, lỗi/kết quả trả về và trạng thái connection.
-- **Không có một `DatabaseMetaData.supportsCancel()` portable**. Hãy đọc tài liệu driver và kiểm thử tích hợp với truy vấn thực sự đang chạy/chờ khóa.
-- **`setQueryTimeout()` dùng giây, `setNetworkTimeout()` dùng mili giây**; `Future.get(timeout)` chỉ giới hạn thời gian chờ ở Java.
-- **Chia sẻ statement chỉ cho mục đích cancel có kiểm soát**, không chạy nhiều câu SQL đồng thời trên cùng statement/connection.
-- **Sau hủy thao tác ghi, transaction owner phải xử lý rollback và đối soát**. Không retry mù nếu không biết lệnh hoặc commit trước đó đã thành công hay chưa.
-- **Khi cancel không hiệu quả, cần đường leo thang có giới hạn**: quan sát, network timeout/abort/loại connection, giới hạn concurrency và ghi nhận kết quả thực tế.
+- **`Statement.cancel()` is a request to cancel an executing SQL statement**, callable from another thread; it is not a transaction rollback mechanism or a guaranteed Java thread interrupt.
+- **Cancel is best effort:** the API returns `void`; verify that the SQL execution thread exited, inspect returned error/result, and check connection state.
+- **There is no portable `DatabaseMetaData.supportsCancel()`**. Read driver docs and run integration tests with queries actually running/waiting on locks.
+- **`setQueryTimeout()` uses seconds, `setNetworkTimeout()` uses milliseconds**; `Future.get(timeout)` only bounds Java-side waiting.
+- **Share a statement only for controlled cancellation**, never run multiple SQL statements concurrently on the same statement/connection.
+- **After canceling a write operation, the transaction owner must handle rollback and reconciliation.** Do not retry blindly without knowing whether the prior command or commit succeeded.
+- **When cancel is ineffective, have a bounded escalation path**: observe, apply network timeout/abort/connection eviction, bound concurrency, and record actual outcomes.

@@ -1,8 +1,8 @@
-# Phân định độ dài thông điệp (message framing) và vì sao bên nhận cần biết điểm kết thúc
+# Message Framing and Why the Receiver Needs to Know Where a Message Ends
 
-## 1. Bài toán gốc: làm sao biết một HTTP message đã kết thúc?
+## 1. The core problem: how do we know an HTTP message has ended?
 
-Giả sử ứng dụng Java gửi yêu cầu tạo đơn:
+Suppose a Java application sends an order-creation request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -13,62 +13,62 @@ Content-Length: 27
 {"sku":"P-42","quantity":2}
 ```
 
-Server cần xác định **đâu là phần header**, **đâu là phần dữ liệu của request** và **byte cuối cùng của request nằm ở đâu**. Nếu đọc thiếu byte, server có thể parse JSON lỗi; nếu đọc quá số byte cho phép, dữ liệu thuộc request kế tiếp có thể bị hiểu nhầm là body của request hiện tại.
+The server needs to determine **where the header section is**, **where the request data section is**, and **where the last byte of the request is located**. If it reads too few bytes, the server may fail to parse the JSON; if it reads past the allowed byte count, data belonging to the next request may be misinterpreted as the body of the current request.
 
-Đó chính là bài toán **message framing** — xác định ranh giới của một thông điệp trên kết nối truyền tải. Trong HTTP/1.1, message framing đặc biệt quan trọng vì **một kết nối TCP có thể mang nhiều HTTP message nối tiếp nhau**. Trong HTTP/2 và HTTP/3, giao thức tổ chức thông điệp thành các frame trên stream và dùng tín hiệu kết thúc stream để xác định ranh giới.
+That is the problem of **message framing** — determining the boundaries of a message on a transport connection. In HTTP/1.1, message framing is especially important because **a single TCP connection can carry multiple consecutive HTTP messages**. In HTTP/2 and HTTP/3, the protocol organizes messages into frames on streams and uses stream-end signals to determine boundaries.
 
-> **Phân định thông điệp không phải phân tích nội dung JSON.** Dấu `}` của JSON không thể là quy tắc chung để kết thúc HTTP body: body có thể là ảnh, tệp ZIP, văn bản nhiều dòng, dữ liệu nén hoặc một luồng sự kiện. Bên nhận phải biết ranh giới theo **giao thức HTTP**, không được đoán từ cú pháp payload.
+> **Message framing is not parsing JSON content.** A JSON closing brace `}` cannot serve as a general rule for ending an HTTP body: the body might be an image, a ZIP file, multi-line text, compressed data, or an event stream. The receiver must determine boundaries according to the **HTTP protocol**, never by guessing from payload syntax.
 
-Bài thuộc chương **Truyền nội dung** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Nó nối kiến thức URL, method, status code, header, body, phiên bản HTTP và kết nối với những vấn đề thực tế như streaming, cache, redirect và lỗi truyền tải.
+This lesson belongs to the **Content Transfer** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. It connects knowledge of URLs, methods, status codes, headers, bodies, HTTP versions, and connections with practical concerns such as streaming, caching, redirects, and transport errors.
 
-### Sau bài này bạn cần làm được gì?
+### What should you be able to do after this lesson?
 
-- Đọc một thông điệp HTTP/1.1 và tìm ranh giới **header → body → thông điệp kế tiếp**.
-- Tính được độ dài body bằng **byte**, dùng `Content-Length` đúng nghĩa.
-- Giải thích cách `Transfer-Encoding: chunked` báo điểm kết thúc, khác việc kết nối bị đóng.
-- Nhận diện response **không có body theo ngữ nghĩa** như `HEAD`, `1xx`, `204`, `304` và tunnel sau `CONNECT 2xx`.
-- Phân biệt ranh giới trong **HTTP/1.1** với **HTTP/2** và **HTTP/3**.
-- Xác định hậu quả khi body thiếu byte, framing mơ hồ, timeout hoặc proxy hiểu sai độ dài.
+- Read an HTTP/1.1 message and identify the boundaries **header → body → next message**.
+- Calculate body length in **bytes**, using `Content-Length` with its true meaning.
+- Explain how `Transfer-Encoding: chunked` signals the end of a body, as distinct from closing the connection.
+- Recognize responses that **semantically have no body**, such as `HEAD`, `1xx`, `204`, `304`, and a tunnel after `CONNECT 2xx`.
+- Distinguish framing boundaries in **HTTP/1.1** from **HTTP/2** and **HTTP/3**.
+- Identify the consequences when a body is missing bytes, framing is ambiguous, a timeout occurs, or a proxy misinterprets the length.
 
-## 2. Vì sao TCP không tự chỉ ra ranh giới HTTP request?
+## 2. Why doesn't TCP itself indicate HTTP request boundaries?
 
-TCP cung cấp **luồng byte theo thứ tự**, không cung cấp thông điệp ứng dụng riêng biệt theo từng lần gọi `send()` hoặc `read()`. Bên gửi có thể viết 100 byte một lần, nhưng bên nhận có thể đọc được 40 byte rồi 60 byte; hoặc hai lần ghi của ứng dụng được nhận trong một lần đọc. Đây là tính chất bình thường của một byte stream.
+TCP provides an **ordered byte stream**, not separate application messages per `send()` or `read()` call. The sender may write 100 bytes in one call, while the receiver may read 40 bytes and then 60 bytes; or two application writes may be received in a single read. This is a normal property of a byte stream.
 
-Điều quan trọng: **TCP segment, lần gọi `read()` và HTTP message không phải cùng một đơn vị**.
+Importantly: **a TCP segment, a `read()` call, and an HTTP message are not the same unit**.
 
 ```mermaid
 flowchart TD
-    A["Client tạo request A và request B"] --> B["Dữ liệu được đưa vào luồng TCP"]
-    B --> C["Server đọc các byte theo từng đợt tùy mạng"]
-    C --> D["HTTP parser tìm ranh giới A và B theo framing"]
-    D --> E["Đưa đúng body của A đến handler A"]
-    D --> F["Đưa đúng body của B đến handler B"]
+    A["Client creates request A and request B"] --> B["Data is placed into the TCP stream"]
+    B --> C["Server reads bytes in chunks depending on network delivery"]
+    C --> D["HTTP parser finds boundaries of A and B using framing"]
+    D --> E["Delivers A's exact body to handler A"]
+    D --> F["Delivers B's exact body to handler B"]
 ```
 
-| Khái niệm | Ranh giới đến từ đâu? | Không được suy ra |
+| Concept | Where does the boundary come from? | What must not be assumed |
 |---|---|---|
-| **TCP segment** | Cơ chế phân đoạn và truyền tải TCP | Một segment = một request |
-| **Lần đọc socket** | Buffer có bao nhiêu byte sẵn ở thời điểm đọc | Đọc được một lần là đủ body |
-| **HTTP/1.1 message** | Cú pháp thông điệp và quy tắc xác định body length | Dùng dấu kết thúc JSON để ngắt message |
-| **HTTP/2/3 message** | Các frame và tín hiệu kết thúc stream theo phiên bản | Dùng TCP/QUIC packet làm điểm kết thúc request |
+| **TCP segment** | TCP segmentation and transport mechanism | One segment = one request |
+| **Socket read** | How many bytes are available in the buffer at read time | One read returns the entire body |
+| **HTTP/1.1 message** | Message syntax and body length rules | Using a JSON closing brace to delimit a message |
+| **HTTP/2/3 message** | Frames and stream-end signals per version | Using a TCP/QUIC packet as the end of a request |
 
-### Tại sao đóng kết nối sau mỗi message không phải lựa chọn mặc định?
+### Why isn't closing the connection after every message the default choice?
 
-HTTP/1.1 thường sử dụng **persistent connection**: một kết nối có thể phục vụ nhiều request và response. Đóng kết nối ngay sau mỗi response làm tăng chi phí thiết lập kết nối/TLS. Vì thế, HTTP cần quy tắc nhận ra **body đã hết** ngay cả khi kết nối vẫn còn mở.
+HTTP/1.1 typically uses **persistent connections**: one connection can serve multiple requests and responses. Closing the connection immediately after each response increases connection/TLS setup overhead. Therefore, HTTP needs rules to recognize when **the body has ended** even while the connection remains open.
 
-Mô hình đơn giản:
+Simple model:
 
 ```text
-Kết nối TCP còn mở
-   [HTTP response A: header | body A] [HTTP response B: header | body B]
-                           ^ bên nhận phải biết điểm kết thúc A
+Open TCP connection
+   [HTTP response A: headers | body A] [HTTP response B: headers | body B]
+                               ^ the receiver must know where A ends
 ```
 
-Trong thực tế HTTP/1.1, các request/response trên kết nối có quy tắc tương ứng và không thể tùy tiện xem byte kế tiếp là một message mới khi message hiện tại chưa kết thúc.
+In HTTP/1.1 practice, requests and responses on a connection follow corresponding rules, and subsequent bytes cannot arbitrarily be treated as a new message before the current message has finished.
 
-## 3. HTTP/1.1: ranh giới phần header được xác định thế nào?
+## 3. HTTP/1.1: how is the header section boundary determined?
 
-Một HTTP/1.1 request có dạng logic:
+An HTTP/1.1 request has the logical form:
 
 ```text
 request-line CRLF
@@ -76,22 +76,22 @@ header-field CRLF
 header-field CRLF
 ...
 CRLF
-[message body nếu có]
+[message body if present]
 ```
 
-Một HTTP/1.1 response có dạng tương tự, thay `request-line` bằng `status-line`:
+An HTTP/1.1 response has a similar form, replacing `request-line` with `status-line`:
 
 ```text
 status-line CRLF
 header-field CRLF
 ...
 CRLF
-[message body nếu có]
+[message body if present]
 ```
 
-Ký hiệu **CRLF** là cặp byte `\r\n`, và **dòng trống CRLF** sau dòng header cuối cùng kết thúc **header section**. Tuy nhiên, **dòng trống chỉ xác định điểm bắt đầu body**, không tự xác định **body dài bao nhiêu**.
+The symbol **CRLF** is the byte pair `\r\n`, and the **empty line CRLF** after the last header line ends the **header section**. However, **the empty line only marks where the body begins**; by itself it does not determine **how long the body is**.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -101,14 +101,14 @@ Content-Length: 5
 hello
 ```
 
-Trong ví dụ này, hai quy tắc làm việc cùng nhau:
+In this example, two rules work together:
 
-1. Dòng trống sau `Content-Length: 5` nói rằng header section đã hết.
-2. Giá trị `5` nói rằng body chứa **chính xác 5 octet (byte)**: `hello`.
+1. The empty line after `Content-Length: 5` states that the header section has ended.
+2. The value `5` states that the body contains **exactly 5 octets (bytes)**: `hello`.
 
-Việc body có xuống dòng, dấu ngoặc nhọn, dữ liệu nhị phân hoặc các ký tự trông giống header **không ảnh hưởng** tới ranh giới đã được framing xác lập.
+Whether the body contains newlines, curly braces, binary data, or characters that look like headers **does not affect** the boundary established by framing.
 
-### Một request không bắt buộc có body
+### A request is not required to have a body
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -117,13 +117,13 @@ Accept: application/json
 
 ```
 
-Với HTTP/1.1, nếu request không thuộc trường hợp đặc biệt và **không có `Transfer-Encoding` hay `Content-Length`**, độ dài body của request là **0 byte**. Không phải “đọc cho đến khi kết nối đóng”. Điều này giúp server có thể nhận request tiếp theo trên cùng kết nối.
+In HTTP/1.1, if a request is not a special case and has **neither `Transfer-Encoding` nor `Content-Length`**, the request body length is **0 bytes**. It is not "read until the connection closes." This allows the server to receive the next request on the same connection.
 
-## 4. `Content-Length`: nói chính xác số octet của content
+## 4. `Content-Length`: stating the exact number of content octets
 
-`Content-Length` là một trường HTTP có giá trị **số nguyên thập phân không âm**, thể hiện số byte của content theo ngữ nghĩa hiện hành. Trong HTTP/1.1 khi không bị một quy tắc ưu tiên khác chi phối, nó cho phép bên nhận biết **đọc đủ bao nhiêu byte** rồi dừng ở ranh giới message.
+`Content-Length` is an HTTP field whose value is a **non-negative decimal integer**, representing the number of content bytes according to the active semantics. In HTTP/1.1, when not overridden by a higher-precedence rule, it tells the receiver **how many bytes to read** before stopping at the message boundary.
 
-Ví dụ tạo đơn:
+Order creation example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -134,65 +134,65 @@ Content-Length: 27
 {"sku":"P-42","quantity":2}
 ```
 
-Body ASCII `{"sku":"P-42","quantity":2}` dài đúng **27 byte UTF-8**; vì tất cả ký tự đều ASCII, số byte bằng số ký tự trong ví dụ này.
+The ASCII body `{"sku":"P-42","quantity":2}` is exactly **27 UTF-8 bytes** long; because all characters are ASCII, the byte count equals the character count in this example.
 
-| Trường hợp | Ý nghĩa |
+| Case | Meaning |
 |---|---|
-| `Content-Length: 0` | Body có độ dài 0 byte khi áp dụng framing theo `Content-Length` |
-| `Content-Length: 27` | Cần nhận đủ 27 byte content rồi mới kết thúc body |
-| Header có `Content-Length` nhưng body thiếu byte | Message bị cắt cụt hoặc chưa hoàn tất; không được âm thầm xem là một message thành công |
-| Body dài hơn trị số đã khai báo | Byte dư **không thuộc body đã khai báo**; có thể khiến parser hiểu sai message tiếp theo |
-| Giá trị âm, không hợp lệ hoặc mâu thuẫn | Framing không hợp lệ, phải xử lý như lỗi giao thức thay vì đoán |
+| `Content-Length: 0` | Body has length 0 bytes when framing by `Content-Length` applies |
+| `Content-Length: 27` | Must receive all 27 content bytes before ending the body |
+| Header has `Content-Length` but body is missing bytes | Message is truncated or incomplete; must not silently be treated as a successful message |
+| Body is longer than declared value | Extra bytes **do not belong to the declared body**; can cause the parser to misinterpret the next message |
+| Negative, invalid, or conflicting values | Invalid framing; must be handled as a protocol error rather than guessed |
 
-**Đừng tự gán `Content-Length` bằng số ký tự trong chuỗi**. Với UTF-8, một ký tự tiếng Việt có dấu có thể chiếm nhiều byte; chuỗi sau nén `gzip` lại có số byte khác chuỗi ban đầu.
+**Do not manually set `Content-Length` to the character count of a string.** With UTF-8, a Vietnamese character with diacritics can occupy multiple bytes; a string compressed with `gzip` also has a different byte count from the original string.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Chuỗi ký tự: "á"           → 1 ký tự Unicode
-Mã hóa UTF-8 của á         → 2 byte
-Content-Length nếu body chỉ là á, không nén → 2
+Character string: "á"                  → 1 Unicode character
+UTF-8 encoding of á                    → 2 bytes
+Content-Length if body is only á, uncompressed → 2
 ```
 
-Trong ứng dụng Java hoặc JavaScript, **để HTTP client library tính framing** thường an toàn hơn tự viết trường độ dài bằng tay. Khi kiểm thử byte thật, phải xác định charset và content coding.
+In Java or JavaScript applications, **letting the HTTP client library compute framing** is usually safer than writing length fields manually. When testing actual bytes, you must determine the charset and content coding.
 
-### `Content-Length` không phải độ dài header hay dung lượng trên mạng
+### `Content-Length` is not the header length or network wire volume
 
-Trường này **không** đếm request/status line hoặc header fields. Nó cũng không bao gồm chi phí của TCP/TLS, frame, chunk metadata và các overhead khác. Với body đã áp dụng `Content-Encoding: gzip`, `Content-Length` của message có giá trị phù hợp với **số byte content đã mã hóa** được truyền, không phải kích thước văn bản JSON sau giải nén.
+This field does **not** count the request/status line or header fields. Nor does it include TCP/TLS overhead, frames, chunk metadata, or other framing overhead. For a body with `Content-Encoding: gzip`, the message's `Content-Length` matches the **number of encoded content bytes** transmitted, not the size of the decompressed JSON text.
 
-## 5. Bên nhận xử lý `Content-Length` ra sao?
+## 5. How does the receiver process `Content-Length`?
 
-Giả sử server đã parse header và xác định body length là 27:
+Suppose the server has parsed the headers and determined the body length is 27:
 
 ```mermaid
 flowchart TD
-    A["Nhận và parse HTTP/1.1 headers"] --> B["Xác định framing: Content-Length = 27"]
-    B --> C["Đếm số byte content đã nhận"]
-    C --> D{"Đã nhận đủ 27 byte?"}
-    D -- "Chưa" --> E["Tiếp tục đọc hoặc chờ theo timeout"]
+    A["Receive and parse HTTP/1.1 headers"] --> B["Determine framing: Content-Length = 27"]
+    B --> C["Count content bytes received"]
+    C --> D{"Received all 27 bytes?"}
+    D -- "No" --> E["Continue reading or wait subject to timeout"]
     E --> C
-    D -- "Đủ" --> F["Chuyển đúng 27 byte cho bộ xử lý body"]
-    F --> G["Byte tiếp theo thuộc message kế tiếp nếu có"]
+    D -- "Yes" --> F["Pass exact 27 bytes to body handler"]
+    F --> G["Next byte belongs to next message if any"]
 ```
 
-Khi thư viện HTTP trả dữ liệu cho ứng dụng, phần đếm byte này thường được xử lý bởi HTTP parser; code controller chỉ nhận body hoặc luồng body đã được phân định.
+When an HTTP library delivers data to the application, this byte counting is usually handled by the HTTP parser; controller code simply receives the framed body or body stream.
 
-**Các trường hợp lỗi quan trọng:**
+**Important error cases:**
 
-- **EOF khi còn thiếu byte:** kết nối đóng trước khi đọc đủ độ dài khai báo → nội dung chưa hoàn chỉnh.
-- **Timeout khi đang đợi:** server chưa nhận đủ dữ liệu trong thời hạn cho phép → không được coi phần body thiếu là request hợp lệ.
-- **Độ dài không phù hợp payload:** parser HTTP có thể nhận đủ số byte nhưng parser JSON báo lỗi, hoặc byte dư làm hỏng request kế tiếp.
-- **Độ dài quá lớn:** cần giới hạn request body và kích thước buffer để tránh tiêu thụ tài nguyên quá mức.
+- **EOF while bytes are still missing:** the connection closes before reading the full declared length → incomplete content.
+- **Timeout while waiting:** the server does not receive enough data within the allowed deadline → the partial body must not be treated as a valid request.
+- **Length does not match payload:** the HTTP parser may receive the declared number of bytes while the JSON parser reports an error, or extra bytes corrupt the next request.
+- **Excessively large length:** request body size and buffer limits must be enforced to prevent excessive resource consumption.
 
-Phải phân biệt **HTTP parsing** với **JSON parsing**: request có thể hợp lệ về framing nhưng JSON sai; hoặc JSON nhìn qua có vẻ đúng nhưng framing không hoàn chỉnh. Hai loại lỗi cần xử lý ở tầng tương ứng.
+You must distinguish **HTTP parsing** from **JSON parsing**: a request may have valid framing while having invalid JSON; or JSON may look valid at a glance while framing is incomplete. Both kinds of errors must be handled at their respective layers.
 
-## 6. Chunked transfer coding: khi chưa biết trước tổng độ dài
+## 6. Chunked transfer coding: when the total length is not known in advance
 
-Không phải lúc nào bên gửi cũng biết toàn bộ kích thước body trước khi bắt đầu truyền. Ví dụ server xuất dữ liệu theo từng phần hoặc client stream dữ liệu đang được tạo.
+The sender does not always know the total body size before starting transmission. For example, a server may emit data incrementally, or a client may stream data as it is generated.
 
-Trong **HTTP/1.1**, `Transfer-Encoding: chunked` cho phép chia content thành các chunk, mỗi chunk khai báo **kích thước của chính nó**. Chunk cuối có kích thước **0**, báo điểm kết thúc của dãy chunk; sau đó là phần trailer nếu có và dòng trống kết thúc.
+In **HTTP/1.1**, `Transfer-Encoding: chunked` allows content to be split into chunks, each declaring **its own size**. The final chunk has size **0**, marking the end of the chunk sequence; it is followed by an optional trailer section and a terminating empty line.
 
-Ví dụ body logic là `hello world`:
+Example with logical body `hello world`:
 
 ```http
 HTTP/1.1 200 OK
@@ -207,15 +207,15 @@ hello
 
 ```
 
-Để đọc đúng ví dụ trên:
+To read this example properly:
 
-1. `5` là số **hexadecimal** (cơ số 16), tương ứng 5 byte.
-2. Đọc 5 byte `hello`, rồi CRLF kết thúc chunk data.
-3. `6` nghĩa là chunk tiếp theo dài 6 byte: dấu cách và `world`.
-4. `0` là **last-chunk marker**; sau nó là trailer section có thể rỗng và CRLF cuối cùng.
-5. Content được khôi phục thành `hello world`, **không chứa các dòng `5`, `6`, `0` hoặc dấu CRLF của framing**.
+1. `5` is a **hexadecimal** (base-16) number, corresponding to 5 bytes.
+2. Read the 5 bytes `hello`, followed by the CRLF ending the chunk data.
+3. `6` means the next chunk is 6 bytes long: a space and `world`.
+4. `0` is the **last-chunk marker**; after it is an optionally empty trailer section and the final CRLF.
+5. The content is reconstructed as `hello world`, **without containing the lines `5`, `6`, `0`, or the framing CRLFs**.
 
-### Cấu trúc chunked ở mức byte
+### Byte-level structure of chunked encoding
 
 ```text
 chunk-size [chunk-extensions] CRLF
@@ -226,32 +226,32 @@ chunk-data CRLF
 [trailer fields] CRLF
 ```
 
-Chunk size được ghi ở **hệ thập lục phân**: ví dụ `A` tương ứng 10 byte, `10` tương ứng 16 byte. Không được hiểu chunk size là ký tự Unicode hoặc số phần tử JSON.
+Chunk size is written in **hexadecimal**: for example, `A` corresponds to 10 bytes, and `10` corresponds to 16 bytes. Never interpret chunk size as Unicode characters or a count of JSON elements.
 
-### Chunk không phải TCP packet
+### A chunk is not a TCP packet
 
-Một HTTP chunk có thể bị chia trên nhiều TCP segment; nhiều HTTP chunk cũng có thể xuất hiện trong một lần đọc socket. Bên nhận dựa trên **chunk syntax** để phân định, không dựa trên cách kernel trả từng buffer.
+One HTTP chunk can be split across multiple TCP segments; conversely, multiple HTTP chunks can arrive in a single socket read. The receiver uses **chunk syntax** to delimit chunks, not how the kernel returns individual buffers.
 
-### Khi nào dùng chunked?
+### When is chunked used?
 
-- Response được tạo dần và server chưa biết tổng kích thước content.
-- Server muốn stream dữ liệu mà vẫn giữ connection alive.
-- HTTP/1.1 cần một ranh giới body rõ ràng mà không phải đóng kết nối.
+- The response is generated incrementally and the server does not yet know the total content size.
+- The server wants to stream data while keeping the connection alive.
+- HTTP/1.1 needs a clear body boundary without closing the connection.
 
-Một server **không bắt buộc** dùng chunked cho mọi response động; nếu biết trước độ dài, `Content-Length` có thể thích hợp. HTTP/2 và HTTP/3 **không sử dụng chunked transfer coding để framing**.
+A server is **not required** to use chunked for every dynamic response; if the length is known beforehand, `Content-Length` may be appropriate. HTTP/2 and HTTP/3 **do not use chunked transfer coding for framing**.
 
-## 7. `Transfer-Encoding` khác `Content-Encoding` như thế nào?
+## 7. How does `Transfer-Encoding` differ from `Content-Encoding`?
 
-Hai tên này rất dễ nhầm:
+These two names are very easy to confuse:
 
-| Header | Tầng ý nghĩa | Ví dụ |
+| Header | Semantic layer | Example |
 |---|---|---|
-| **`Transfer-Encoding`** | Transfer coding dùng trong HTTP/1.1 để truyền và phân định message body | `Transfer-Encoding: chunked` |
-| **`Content-Encoding`** | Content coding áp dụng cho representation trước khi được truyền | `Content-Encoding: gzip` |
-| **`Content-Type`** | Media type của representation | `Content-Type: application/json` |
-| **`Accept-Encoding`** | Những content coding client sẵn sàng nhận | `Accept-Encoding: gzip, br` |
+| **`Transfer-Encoding`** | Transfer coding used in HTTP/1.1 to transmit and delimit the message body | `Transfer-Encoding: chunked` |
+| **`Content-Encoding`** | Content coding applied to the representation before transmission | `Content-Encoding: gzip` |
+| **`Content-Type`** | Media type of the representation | `Content-Type: application/json` |
+| **`Accept-Encoding`** | Content codings the client is willing to accept | `Accept-Encoding: gzip, br` |
 
-Ví dụ một response có JSON được nén rồi truyền theo chunk:
+Example of a response where JSON is compressed and then transmitted in chunks:
 
 ```http
 HTTP/1.1 200 OK
@@ -259,24 +259,24 @@ Content-Type: application/json
 Content-Encoding: gzip
 Transfer-Encoding: chunked
 
-[các chunk chứa byte gzip đã mã hóa, không phải JSON dễ đọc]
+[chunks containing encoded gzip bytes, not human-readable JSON]
 ```
 
-**Dòng body trong ngoặc vuông là ký hiệu giải thích**, không phải byte chunked hợp lệ để phát trực tiếp lên dây truyền. Trong một trace thật, sẽ có chunk-size, chunk-data, last chunk và trailer theo cú pháp ở mục trước.
+**The body line in square brackets is explanatory notation**, not valid chunked bytes to send directly on the wire. In a real trace, there will be chunk-size, chunk-data, last chunk, and trailer according to the syntax in the previous section.
 
-Trình tự khái niệm ở phía nhận:
+Conceptual sequence on the receiving side:
 
-1. **Gỡ chunked transfer coding** để khôi phục content bytes.
-2. **Giải mã `gzip`** theo `Content-Encoding` nếu client hỗ trợ.
-3. **Parse JSON** theo `Content-Type` và schema API.
+1. **Remove chunked transfer coding** to recover the content bytes.
+2. **Decode `gzip`** according to `Content-Encoding` if supported by the client.
+3. **Parse JSON** according to `Content-Type` and the API schema.
 
-Nếu thiếu bước 1, parser JSON có thể thấy cả các dòng kích thước chunk. Nếu thiếu bước 2, parser JSON nhận byte nén không đọc được. Framing phải đúng **trước** khi ứng dụng diễn giải body.
+If step 1 is skipped, the JSON parser may see the chunk-size lines. If step 2 is skipped, the JSON parser receives unreadable compressed bytes. Framing must be resolved **before** the application interprets the body.
 
-## 8. Không gửi `Content-Length` và `Transfer-Encoding` mâu thuẫn
+## 8. Do not send conflicting `Content-Length` and `Transfer-Encoding`
 
-Một HTTP/1.1 sender **không được gửi đồng thời** `Content-Length` và `Transfer-Encoding` trong cùng message theo quy tắc tạo thông điệp hợp lệ.
+An HTTP/1.1 sender **must not send both** `Content-Length` and `Transfer-Encoding` in the same message under valid message-generation rules.
 
-Ví dụ cấu hình **không hợp lệ**:
+Example of an **invalid** configuration:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -287,89 +287,89 @@ Transfer-Encoding: chunked
 [content]
 ```
 
-Không phải vì `Content-Length` và `chunked` hoàn toàn không thể xuất hiện trên mạng mà được phép kết hợp: đây là một kiểu thông điệp **mơ hồ/nguy hiểm**. Trong quy tắc xử lý HTTP/1.1, khi cả hai xuất hiện, `Transfer-Encoding` có độ ưu tiên framing; server có thể từ chối request, và proxy chuyển tiếp phải tránh giữ giá trị `Content-Length` gây mâu thuẫn.
+Just because `Content-Length` and `chunked` are not physically impossible to put on the wire does not make combining them valid: this produces an **ambiguous/dangerous** message. Under HTTP/1.1 processing rules, when both appear, `Transfer-Encoding` takes framing precedence; the server may reject the request, and a forwarding proxy must avoid retaining a conflicting `Content-Length` value.
 
-**Khuyến nghị ở mức triển khai:** từ chối input framing mơ hồ, dùng HTTP parser chuẩn đã cập nhật, bảo đảm proxy và origin hiểu thống nhất, và không “sửa đại” header theo cách khiến hai tầng diễn giải khác nhau.
+**Implementation recommendation:** reject ambiguous framing inputs, use a standard up-to-date HTTP parser, ensure proxies and origins share consistent interpretations, and do not "patch up" headers in ways that cause two layers to interpret them differently.
 
-### Duplicate hoặc malformed Content-Length
+### Duplicate or malformed Content-Length
 
-Nếu có nhiều trường `Content-Length` **khác nhau**, hoặc giá trị không phải số nguyên không âm hợp lệ, bên nhận không được đoán một giá trị tùy ý. Chuẩn HTTP/1.1 có quy tắc hẹp cho các giá trị lặp **giống hệt nhau** khi có thể chuẩn hóa, nhưng triển khai có thể từ chối để an toàn. Những giá trị khác nhau là framing không hợp lệ.
+If there are multiple **different** `Content-Length` fields, or the value is not a valid non-negative integer, the receiver must not pick an arbitrary value. The HTTP/1.1 specification has a narrow rule for **identical** duplicate values when they can be normalized, though implementations may reject them to stay safe. Different values constitute invalid framing.
 
-Lý do bảo mật sẽ được giải thích trong mục về request smuggling; điều cốt lõi là **không để hai thành phần trên một tuyến request đưa ra hai cách hiểu khác nhau về điểm kết thúc message**.
+The security rationale will be explained in the section on request smuggling; the core principle is **never allow two components along a request path to reach two different interpretations of where a message ends**.
 
-## 9. Đóng kết nối: ranh giới cuối cùng của một số response HTTP/1.1
+## 9. Connection close: the fallback boundary for certain HTTP/1.1 responses
 
-HTTP/1.1 còn một cơ chế xác định message body length cho **response**: trong một số trường hợp không có `Transfer-Encoding` hoặc `Content-Length` áp dụng, response body kéo dài **đến khi server đóng kết nối**.
+HTTP/1.1 has one more mechanism for determining message body length for **responses**: in certain cases where neither `Transfer-Encoding` nor `Content-Length` applies, the response body extends **until the server closes the connection**.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```http
 HTTP/1.1 200 OK
 Content-Type: text/plain
 Connection: close
 
-Nội dung trả về...
+Returned content...
 ```
 
-Với kiểu **close-delimited response**, EOF của kết nối là dấu kết thúc body. Điều này có mặt trái: nếu mạng bị đứt sớm, bên nhận có thể khó phân biệt “server cố ý kết thúc đúng lúc” với “truyền tải bị ngắt khi chưa đủ dữ liệu”.
+With a **close-delimited response**, connection EOF signals the end of the body. This has a downside: if the network drops prematurely, the receiver can find it hard to distinguish "the server intentionally ended at the right point" from "transmission was cut off before all data arrived."
 
-So sánh:
+Comparison:
 
-| Cách framing | Bên nhận biết body kết thúc nhờ đâu? | Khi connection bị mất sớm? |
+| Framing method | How does the receiver know the body ended? | When the connection drops early? |
 |---|---|---|
-| `Content-Length` | Đã nhận đúng số byte khai báo | Thiếu byte → phát hiện thông điệp chưa đủ |
-| `Transfer-Encoding: chunked` | Đã đọc chunk `0` và phần kết thúc chunked/trailers | Không thấy chunk cuối → phát hiện chunked chưa đủ |
-| **Close-delimited response** | Kết nối đã đóng | Khó xác định liệu nội dung bị cắt cụt hay đã hết hợp lệ |
+| `Content-Length` | Received the exact number of declared bytes | Missing bytes → detects incomplete message |
+| `Transfer-Encoding: chunked` | Read the `0` chunk and chunked/trailer termination | Last chunk missing → detects incomplete chunked body |
+| **Close-delimited response** | Connection closed | Hard to determine whether content was truncated or validly ended |
 
-**Request HTTP/1.1 không có Content-Length/Transfer-Encoding không được hiểu là body kéo dài đến EOF**. Quy tắc mặc định cho request không có các trường framing này là body length **0 byte**. Đây là khác biệt quan trọng giữa request và response.
+**An HTTP/1.1 request without Content-Length/Transfer-Encoding must not be interpreted as having a body lasting until EOF.** The default rule for a request without these framing fields is a body length of **0 bytes**. This is an important difference between requests and responses.
 
-Trong hệ thống mới, nếu biết độ dài, ưu tiên framing minh bạch thay vì phụ thuộc đóng kết nối khi không cần thiết. Điều này giúp phát hiện nội dung bị thiếu và tái sử dụng kết nối hiệu quả.
+In new systems, when the length is known, prefer explicit framing over relying unnecessarily on connection close. This makes it possible to detect missing content and reuse connections efficiently.
 
-## 10. Thứ tự quyết định framing trong HTTP/1.1
+## 10. Precedence order for determining framing in HTTP/1.1
 
-Khi nhận một message, parser không đơn giản nhìn xem có `Content-Length` hay không; nó phải tuân thủ **thứ tự ưu tiên** theo loại request/response và các trường hiện diện.
+When receiving a message, a parser does not simply check whether `Content-Length` is present; it must follow a **precedence order** based on the request/response type and the fields present.
 
-### Sơ đồ quyết định khái quát
+### General decision diagram
 
 ```mermaid
 flowchart TD
-    A["Đã đọc status/request line và header section"] --> B{"Response đặc biệt không có body?"}
-    B -- "HEAD, 1xx, 204, 304" --> Z["Kết thúc ở dòng trống sau header"]
-    B -- "Không" --> C{"Response 2xx cho CONNECT?"}
-    C -- "Có" --> T["Kết thúc phần HTTP response; chuyển thành tunnel"]
-    C -- "Không" --> D{"Có Transfer-Encoding?"}
-    D -- "Có" --> E{"Chunked là coding cuối?"}
-    E -- "Có" --> F["Đọc tới last chunk và trailer kết thúc"]
-    E -- "Không: response" --> G["Response body đến lúc đóng kết nối"]
-    E -- "Không: request" --> H["Framing request không hợp lệ"]
-    D -- "Không" --> I{"Content-Length hợp lệ?"}
-    I -- "Có" --> J["Đọc đúng N byte"]
-    I -- "Không: request không có field" --> K["Request body = 0 byte"]
-    I -- "Không: response không có field" --> L["Response body đến lúc đóng kết nối"]
-    I -- "Malformed / mâu thuẫn" --> M["Lỗi framing; từ chối / không tái sử dụng mơ hồ"]
+    A["Status/request line and header section read"] --> B{"Special no-body response?"}
+    B -- "HEAD, 1xx, 204, 304" --> Z["Ends at empty line after headers"]
+    B -- "No" --> C{"2xx response to CONNECT?"}
+    C -- "Yes" --> T["HTTP response ends; switch to tunnel"]
+    C -- "No" --> D{"Transfer-Encoding present?"}
+    D -- "Yes" --> E{"Chunked is final coding?"}
+    E -- "Yes" --> F["Read until last chunk and terminating trailer"]
+    E -- "No: response" --> G["Response body lasts until connection close"]
+    E -- "No: request" --> H["Invalid request framing"]
+    D -- "No" --> I{"Valid Content-Length?"}
+    I -- "Yes" --> J["Read exact N bytes"]
+    I -- "No: request without field" --> K["Request body = 0 bytes"]
+    I -- "No: response without field" --> L["Response body lasts until connection close"]
+    I -- "Malformed / conflicting" --> M["Framing error; reject / do not reuse ambiguous connection"]
 ```
 
-Sơ đồ giản lược phần validation: `Transfer-Encoding` và `Content-Length` đồng thời xuất hiện là thông điệp không hợp lệ do sender tạo ra; receiver có quy tắc ưu tiên và có thể từ chối. Parser production phải tuân thủ chi tiết của chuẩn và triển khai HTTP stack đáng tin cậy, không dùng sơ đồ làm mã parser hoàn chỉnh.
+The diagram simplifies validation: `Transfer-Encoding` and `Content-Length` appearing together is an invalid message produced by the sender; the receiver has precedence rules and may reject it. Production parsers must follow the full specification details and rely on a trusted HTTP stack rather than using the diagram as complete parser code.
 
-### Bảng kiểm nhớ nhanh
+### Quick-reference checklist table
 
-| Điều kiện | Kết quả phân định |
+| Condition | Framing outcome |
 |---|---|
-| Response cho `HEAD` hoặc status `1xx`/`204`/`304` | Không có message body, kết thúc ngay sau header |
-| Response thành công `2xx` cho `CONNECT` (HTTP/1.1 thông thường) | Chuyển sang tunnel sau header, không coi byte tiếp là HTTP response body |
-| `Transfer-Encoding` với `chunked` là transfer coding cuối | Chunked định ranh giới |
-| `Transfer-Encoding` không kết thúc bằng chunked, ở response | Đọc đến khi connection close |
-| `Transfer-Encoding` không kết thúc bằng chunked, ở request | Message không hợp lệ về framing |
-| Không có TE, có CL hợp lệ | Đọc đúng CL byte |
-| Request không có cả TE và CL | Body length = 0 |
-| Response thông thường không có cả TE và CL | Body close-delimited |
-| CL sai/mâu thuẫn | Framing error, không đoán độ dài |
+| Response to `HEAD` or status `1xx`/`204`/`304` | No message body; ends immediately after headers |
+| Successful `2xx` response to `CONNECT` (conventional HTTP/1.1) | Switches to tunnel after headers; subsequent bytes are not an HTTP response body |
+| `Transfer-Encoding` with `chunked` as the final transfer coding | Chunked defines the boundary |
+| `Transfer-Encoding` not ending with chunked, in a response | Read until connection close |
+| `Transfer-Encoding` not ending with chunked, in a request | Message has invalid framing |
+| No TE, valid CL present | Read exact CL bytes |
+| Request with neither TE nor CL | Body length = 0 |
+| Ordinary response with neither TE nor CL | Close-delimited body |
+| Invalid/conflicting CL | Framing error; do not guess the length |
 
-## 11. Các response đặc biệt: không có body dù header khiến bạn tưởng có
+## 11. Special responses: no body even when headers make you think there is one
 
-Một số response **không có body theo ngữ nghĩa HTTP**, dù người đọc nhìn thấy header mô tả representation.
+Some responses **have no body under HTTP semantics**, even though a reader sees headers describing a representation.
 
-### `HEAD`: hỏi về tài nguyên nhưng không lấy content
+### `HEAD`: asking about a resource without retrieving its content
 
 ```http
 HEAD /v1/products/P-42 HTTP/1.1
@@ -387,15 +387,15 @@ ETag: "p42-v8"
 
 ```
 
-`HEAD` không mang response content. Nếu có `Content-Length`, con số đó có thể mô tả độ dài representation mà một request `GET` tương ứng **đã có thể trả**, chứ không có nghĩa server phải phát 120 byte sau dòng trống ở response HEAD. Header trong ví dụ chỉ minh họa khi server có thể xác định đúng độ dài tương ứng.
+`HEAD` carries no response content. If `Content-Length` is present, that number can describe the representation length that a corresponding `GET` request **would have returned**, not that the server will transmit 120 bytes after the empty line in the HEAD response. The header in the example only illustrates when the server can determine the corresponding length.
 
-### `1xx`, `204` và `304`
+### `1xx`, `204`, and `304`
 
-- **`1xx Informational`:** response tạm thời, không có message body; sau đó có thể còn một response cuối. `101 Switching Protocols` có ngữ nghĩa chuyển giao thức, không phải một response JSON có content.
-- **`204 No Content`:** thành công nhưng không có response content.
-- **`304 Not Modified`:** chỉ ra có thể dùng lại selected representation đã cache khi điều kiện phù hợp; **không có response content**.
+- **`1xx Informational`:** provisional response with no message body; a final response may follow. `101 Switching Protocols` has protocol-switching semantics, not a JSON response with content.
+- **`204 No Content`:** succeeded with no response content.
+- **`304 Not Modified`:** indicates a cached selected representation can be reused when conditions match; **has no response content**.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -404,11 +404,11 @@ Cache-Control: private, max-age=30
 
 ```
 
-Đừng đọc byte của response kế tiếp như body của `304`. Nếu `Content-Length` xuất hiện trong response `304`, nó chỉ được phép thể hiện độ dài của representation tương ứng theo điều kiện chuẩn quy định, **không phải số byte body sẽ theo sau**.
+Do not read bytes from the next response as the body of `304`. If `Content-Length` appears in a `304` response, it is only permitted to reflect the length of the corresponding representation under the conditions defined by the standard, **not the number of body bytes that will follow**.
 
-### `CONNECT 2xx`: ranh giới chuyển sang tunnel
+### `CONNECT 2xx`: boundary switching to a tunnel
 
-Với cách dùng `CONNECT` truyền thống trên HTTP/1.1:
+With traditional `CONNECT` over HTTP/1.1:
 
 ```http
 CONNECT example.org:443 HTTP/1.1
@@ -416,21 +416,21 @@ Host: example.org:443
 
 ```
 
-Khi proxy trả response `2xx`, các byte **sau header response** là dữ liệu của **tunnel** kết nối tới đích, không được diễn giải như HTTP response content thông thường. Quy tắc này khác các response như `200 OK` của request `GET`. HTTP/2 và HTTP/3 có cơ chế `CONNECT` theo stream riêng; không nên dùng luật chuyển socket HTTP/1.1 một cách máy móc cho mọi phiên bản.
+When the proxy returns a `2xx` response, the bytes **after the response headers** belong to the **tunnel** connected to the destination and must not be interpreted as ordinary HTTP response content. This rule differs from responses like `200 OK` to a `GET` request. HTTP/2 and HTTP/3 have per-stream `CONNECT` mechanisms; the HTTP/1.1 socket-switching rule should not be applied mechanically across all versions.
 
 ### `205 Reset Content`
 
-Ngoài các trường hợp tiêu biểu trên, `205 Reset Content` cũng có ngữ nghĩa **không được tạo content** theo chuẩn HTTP. Khi thiết kế client, đừng mặc định cứ thuộc nhóm `2xx` là parse JSON body.
+Beyond the typical cases above, `205 Reset Content` also has the semantic **must not generate content** in the HTTP standard. When designing a client, do not assume every `2xx` status means parsing a JSON body.
 
-## 12. Response, streaming và thời điểm ứng dụng biết đã nhận đủ
+## 12. Responses, streaming, and when the application knows everything has been received
 
-Một HTTP client có thể báo “đã nhận status và headers” **trước khi toàn bộ body được đọc xong**, đặc biệt với handler streaming. Phân biệt ba thời điểm:
+An HTTP client can report "status and headers received" **before the entire body has finished being read**, especially with streaming handlers. Distinguish three moments:
 
-1. **Đã nhận headers:** client biết status code, một số metadata và cách framing.
-2. **Đang nhận body:** content có thể đến dần qua nhiều buffer/frame.
-3. **Body/message hoàn tất:** client thấy đủ số byte, last chunk hoặc tín hiệu kết thúc stream hợp lệ tùy phiên bản.
+1. **Headers received:** the client knows the status code, some metadata, and the framing method.
+2. **Receiving body:** content may arrive incrementally across multiple buffers/frames.
+3. **Body/message complete:** the client has seen the required byte count, last chunk, or valid stream-end signal depending on the version.
 
-Trong trình duyệt:
+In the browser:
 
 ```javascript
 const response = await fetch("/v1/products/P-42", {
@@ -441,24 +441,24 @@ if (!response.ok) {
   throw new Error("HTTP " + response.status);
 }
 
-// Việc có Response không đồng nghĩa body đã được đọc và parse xong.
+// Having a Response does not mean the body has been fully read and parsed.
 const product = await response.json();
 console.log(product.id);
 ```
 
-Ở đây:
+Here:
 
-- `await fetch(...)` thường hoàn tất khi có response headers theo hành vi Fetch API.
-- `await response.json()` đọc body và parse JSON; có thể thất bại nếu truyền tải bị ngắt, body rỗng hoặc không đúng định dạng.
-- HTTP cache hoặc redirect có thể được browser xử lý ở tầng dưới, nên kết quả mà mã JavaScript thấy không nhất thiết ánh xạ 1–1 với từng message trên kết nối origin.
+- `await fetch(...)` typically resolves once response headers arrive per Fetch API behavior.
+- `await response.json()` reads the body and parses JSON; it can fail if transport is interrupted, the body is empty, or the format is invalid.
+- HTTP caching or redirects may be handled at a lower layer by the browser, so what JavaScript sees does not necessarily map 1–1 to individual messages on the origin connection.
 
-Với nội dung lớn hoặc sự kiện stream, ứng dụng có thể xử lý **từng phần dữ liệu**; tuy vậy nó vẫn phải biết khi nào stream kết thúc thành công hoặc bị hỏng, thay vì hiểu “nhận được ít nhất một chunk” là toàn bộ message đã đủ.
+For large content or event streams, the application can process **data incrementally**; however, it must still know when the stream succeeded or broke, rather than treating "received at least one chunk" as the whole message being complete.
 
-## 13. HTTP/2: frame và END_STREAM thay cho chunked
+## 13. HTTP/2: frames and END_STREAM instead of chunked
 
-HTTP/2 **giữ ngữ nghĩa** của method, status, headers và content, nhưng thay cách truyền: mỗi stream mang các **frame** như `HEADERS`, `DATA` và có cờ `END_STREAM` để thể hiện phía gửi đã kết thúc stream.
+HTTP/2 **preserves the semantics** of methods, statuses, headers, and content, but changes how they are transmitted: each stream carries **frames** such as `HEADERS` and `DATA`, and uses the `END_STREAM` flag to indicate the sender has finished the stream.
 
-Sơ đồ khái quát response HTTP/2:
+Overview diagram of an HTTP/2 response:
 
 ```mermaid
 sequenceDiagram
@@ -466,74 +466,74 @@ sequenceDiagram
     participant S as Server
     C->>S: HEADERS :method=GET :path=/v1/products/P-42, END_STREAM
     S-->>C: HEADERS :status=200, content-type=application/json
-    S-->>C: DATA frame: phần body thứ nhất
-    S-->>C: DATA frame: phần body cuối + END_STREAM
-    Note over C: Response trên stream đã kết thúc
+    S-->>C: DATA frame: first part of body
+    S-->>C: DATA frame: final part of body + END_STREAM
+    Note over C: Response on the stream has ended
 ```
 
-Ở HTTP/2:
+In HTTP/2:
 
-- Không có request line `GET ... HTTP/1.1` hoặc status line văn bản trên dây truyền; dùng pseudo-header như `:method`, `:path` và `:status`.
-- **Mỗi DATA frame có độ dài do framing của HTTP/2 xác định**, nhưng một frame không bắt buộc là toàn bộ body.
-- **`END_STREAM`** đánh dấu bên gửi không còn nội dung trên stream đó; nó có thể xuất hiện trên HEADERS hoặc DATA thích hợp.
-- Có thể có **trailing HEADERS** cho trailers; cách kết thúc stream phải tuân thủ quy tắc HTTP/2.
-- **Không sử dụng `Transfer-Encoding: chunked`** để phân định body. Một HTTP/2 message có thể có `Content-Length`, nhưng khi có nó phải nhất quán với tổng content data đã truyền theo quy định.
+- There is no textual `GET ... HTTP/1.1` request line or textual status line on the wire; pseudo-headers such as `:method`, `:path`, and `:status` are used.
+- **Each DATA frame has a length defined by HTTP/2 framing**, though a single frame does not have to contain the entire body.
+- **`END_STREAM`** marks that the sender has no further content on that stream; it can appear on HEADERS or DATA as appropriate.
+- **Trailing HEADERS** can carry trailers; stream termination must follow HTTP/2 rules.
+- **`Transfer-Encoding: chunked` is not used** to delimit the body. An HTTP/2 message can carry `Content-Length`, and when present it must be consistent with the total content data transmitted per specification.
 
-**Không nhầm END_STREAM với đóng TCP connection.** Một kết nối HTTP/2 có thể chứa nhiều stream cùng hoạt động; kết thúc stream A không làm đóng stream B.
+**Do not confuse END_STREAM with closing the TCP connection.** One HTTP/2 connection can hold many active streams simultaneously; ending stream A does not close stream B.
 
-### Framing khác flow control
+### Framing vs. flow control
 
-HTTP/2 còn có cơ chế **flow control**. Flow control quyết định **được gửi thêm bao nhiêu dữ liệu khi bên nhận chưa sẵn sàng**, chứ không quyết định nội dung đã đủ hay chưa. Một stream có thể tạm dừng vì flow control dù chưa có END_STREAM.
+HTTP/2 also has a **flow control** mechanism. Flow control determines **how much more data may be sent when the receiver is not ready**, not whether the content is complete. A stream can pause due to flow control even before END_STREAM arrives.
 
-## 14. HTTP/3: QUIC stream và tín hiệu kết thúc
+## 14. HTTP/3: QUIC streams and end signals
 
-HTTP/3 truyền ngữ nghĩa HTTP qua QUIC. QUIC dùng các stream độc lập hơn trong việc phục hồi mất gói, và HTTP/3 định nghĩa các frame như `HEADERS` và `DATA` trong **QUIC stream** của request/response.
+HTTP/3 carries HTTP semantics over QUIC. QUIC uses streams that are more independent with respect to packet-loss recovery, and HTTP/3 defines frames such as `HEADERS` and `DATA` inside a request/response **QUIC stream**.
 
-Ở mức khái niệm:
+At a conceptual level:
 
 ```mermaid
 flowchart LR
     A["HTTP/3 HEADERS frame"] --> B["HTTP/3 DATA frame(s)"]
-    B --> C["Kết thúc QUIC stream theo quy tắc"]
-    C --> D["Bên nhận xác định message hoàn tất"]
+    B --> C["QUIC stream closes per rules"]
+    C --> D["Receiver determines message is complete"]
 ```
 
-Những điểm cần nhớ:
+Key points to remember:
 
-1. **Không có `Transfer-Encoding: chunked`** như HTTP/1.1.
-2. HTTP/3 frame cho biết giới hạn dữ liệu từng frame; kết thúc stream (QUIC stream FIN hoặc trạng thái hoàn tất phù hợp) cho biết không còn dữ liệu của message.
-3. `Content-Length` có thể xuất hiện như metadata mô tả content length. Nếu có, phải nhất quán với lượng dữ liệu content được truyền theo quy tắc HTTP/3, không dùng nó để thay cho mọi giới hạn frame/stream.
-4. Stream kết thúc bất thường do reset/lỗi không được tùy tiện xem là response content hoàn chỉnh.
+1. **There is no `Transfer-Encoding: chunked`** like in HTTP/1.1.
+2. HTTP/3 frames indicate the data boundaries of each frame; stream termination (QUIC stream FIN or appropriate completion state) indicates there is no more message data.
+3. `Content-Length` may appear as metadata describing content length. If present, it must match the amount of content data transmitted per HTTP/3 rules, rather than replacing all frame/stream boundaries.
+4. A stream terminated abnormally due to reset/error must not arbitrarily be treated as complete response content.
 
-**HTTP/3 dùng QUIC trên UDP và TLS 1.3 tích hợp; HTTPS không có nghĩa body là JSON hay tự đúng nghiệp vụ.** Framing chỉ giải quyết vấn đề byte thuộc message nào, còn `Content-Type`/schema mới giải quyết ý nghĩa của byte đó.
+**HTTP/3 uses QUIC over UDP with integrated TLS 1.3; HTTPS does not mean the body is JSON or business-valid.** Framing only solves which bytes belong to which message, whereas `Content-Type`/schema govern the meaning of those bytes.
 
-## 15. So sánh chính xác HTTP/1.1, HTTP/2 và HTTP/3
+## 15. Accurate comparison of HTTP/1.1, HTTP/2, and HTTP/3
 
-| Câu hỏi | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Question | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Tìm hết header bằng gì? | Dòng trống CRLF sau header section | Frame HEADERS và cờ/kích thước theo giao thức | Frame HEADERS theo HTTP/3 |
-| Xác định body end bằng gì? | Quy tắc đặc biệt, Content-Length, chunked hoặc connection close | Kết thúc stream qua cờ END_STREAM; frame DATA có độ dài | Kết thúc QUIC request stream; HTTP/3 DATA frame có độ dài |
-| Có `Transfer-Encoding: chunked`? | Có, trong những trường hợp hợp lệ | Không | Không |
-| Có thể dùng `Content-Length`? | Có; dùng cho framing trong trường hợp thích hợp | Có, kiểm tra tính nhất quán | Có, kiểm tra tính nhất quán |
-| Connection chứa nhiều lượt tương tác? | Có thể tái sử dụng tuần tự | Có thể multiplex nhiều stream | Có thể multiplex nhiều QUIC stream |
-| Đóng connection có phải luôn là body end? | Chỉ với các close-delimited response hợp lệ | Không; stream có ranh giới riêng | Không; stream có ranh giới riêng |
-| Dữ liệu bị ngắt giữa body | Phát hiện khi CL/chunk không đủ; close-delimited khó phân biệt | Stream reset/lỗi hoặc thiếu content theo framing | Stream reset/lỗi hoặc thiếu content theo framing |
+| How is the end of headers found? | Empty CRLF line after header section | HEADERS frame and protocol flags/length | HTTP/3 HEADERS frame |
+| How is the end of the body determined? | Special rules, Content-Length, chunked, or connection close | Stream end via END_STREAM flag; DATA frames carry lengths | QUIC request stream end; HTTP/3 DATA frames carry lengths |
+| Has `Transfer-Encoding: chunked`? | Yes, in valid cases | No | No |
+| Can `Content-Length` be used? | Yes; used for framing where applicable | Yes, checked for consistency | Yes, checked for consistency |
+| Connection carries multiple exchanges? | Reusable sequentially | Can multiplex multiple streams | Can multiplex multiple QUIC streams |
+| Is connection close always body end? | Only for valid close-delimited responses | No; streams have their own boundaries | No; streams have their own boundaries |
+| Data interrupted mid-body | Detected when CL/chunk is incomplete; close-delimited is hard to distinguish | Stream reset/error or missing content per framing | Stream reset/error or missing content per framing |
 
-Khác nhau về **framing** không làm thay đổi ngữ nghĩa `200 OK`, `201 Created`, `204 No Content`, `304 Not Modified`, `Content-Type` hay các hợp đồng API.
+Differences in **framing** do not change the semantics of `200 OK`, `201 Created`, `204 No Content`, `304 Not Modified`, `Content-Type`, or API contracts.
 
-## 16. Framing, content negotiation và cache liên quan ra sao?
+## 16. How do framing, content negotiation, and caching relate?
 
-Message framing trả lời **“bao nhiêu byte thuộc message?”**. Một số cơ chế HTTP khác trả lời câu hỏi riêng:
+Message framing answers **"how many bytes belong to the message?"** Other HTTP mechanisms answer separate questions:
 
-| Cơ chế | Câu hỏi nó trả lời | Liên hệ với framing |
+| Mechanism | Question it answers | Relation to framing |
 |---|---|---|
-| **Content negotiation** | Client muốn nhận JSON, HTML, ngôn ngữ hay encoding nào? | Representation được chọn có thể có độ dài khác nhau |
-| **`Content-Encoding: gzip`** | Content đang được nén bằng thuật toán nào? | Độ dài byte truyền khác sau giải nén |
-| **Cache/ETag** | Có thể tái dùng representation đã lưu không? | Response `304` không mang body mới |
-| **Redirect/Location** | Client nên gọi URI nào tiếp theo? | Một lượt redirect là response riêng, có thể dẫn đến request kế |
-| **Range request** | Chỉ lấy một phần representation? | Phần content được truyền có kích thước khác toàn bộ tài nguyên |
+| **Content negotiation** | Which JSON, HTML, language, or encoding does the client want? | The selected representation may have a different length |
+| **`Content-Encoding: gzip`** | Which algorithm compressed the content? | Transmitted byte length differs from decompressed length |
+| **Cache/ETag** | Can a stored representation be reused? | A `304` response carries no new body |
+| **Redirect/Location** | Which URI should the client call next? | A redirect turn is a separate response that may lead to a next request |
+| **Range request** | Fetch only part of a representation? | The transmitted content portion has a different size from the whole resource |
 
-### `304 Not Modified` không có body
+### `304 Not Modified` has no body
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -549,9 +549,9 @@ Cache-Control: private, max-age=30
 
 ```
 
-Client/cache dùng lại representation đã lưu; không được ngồi đợi một JSON body mới sau dòng trống response `304`.
+The client/cache reuses the stored representation; it must not wait for a new JSON body after the empty line of a `304` response.
 
-### Redirect thường là một response hoàn chỉnh rồi đến request khác
+### A redirect is typically one complete response followed by another request
 
 ```http
 HTTP/1.1 307 Temporary Redirect
@@ -560,15 +560,15 @@ Content-Length: 0
 
 ```
 
-Response `307` ở ví dụ này có body dài 0 byte. Nếu client chọn theo redirect, nó phát **một request mới** tới URL trong `Location`, giữ method/body theo quy tắc của `307`. `304` dù cũng thuộc nhóm `3xx` **không phải redirect**.
+The `307` response in this example has a 0-byte body. If the client chooses to follow the redirect, it sends **a new request** to the URL in `Location`, preserving method/body per `307` rules. Even though `304` is also in the `3xx` range, it is **not a redirect**.
 
-### Range và multipart boundary là tầng khác
+### Range and multipart boundaries belong to a different layer
 
-Với `Range`, response `206 Partial Content` có thể mang một dải byte hoặc nhiều phần theo `multipart/byteranges`. Boundary bên trong media type **phân tách các phần representation**, không thay thế framing của HTTP message. HTTP vẫn cần biết **message content kết thúc ở đâu** qua cơ chế của phiên bản giao thức.
+With `Range`, a `206 Partial Content` response can carry a byte range or multiple parts under `multipart/byteranges`. Boundaries inside the media type **separate representation parts**; they do not replace HTTP message framing. HTTP still needs to know **where the message content ends** via the protocol version's mechanism.
 
-## 17. Trailer fields: metadata cuối message, không phải dữ liệu JSON
+## 17. Trailer fields: end-of-message metadata, not JSON data
 
-Một HTTP/1.1 chunked message có thể có **trailer fields** sau last chunk:
+An HTTP/1.1 chunked message can include **trailer fields** after the last chunk:
 
 ```http
 HTTP/1.1 200 OK
@@ -583,86 +583,86 @@ Example-Checksum: abc123
 
 ```
 
-Các dòng `Example-Checksum` là **minh họa một field extension**, không phải tiêu chuẩn checksum được mọi client công nhận. Tên field và ý nghĩa của trailer phải theo hợp đồng, và một số trường nhạy cảm cho framing/routing **không được đưa vào trailers**.
+The `Example-Checksum` lines **illustrate an extension field**, not a checksum standard recognized by all clients. Trailer field names and meanings must follow a contract, and certain fields sensitive to framing/routing **must not be placed in trailers**.
 
-Đọc đúng:
+Reading it properly:
 
-1. Chunk data là `hello`.
-2. Chunk `0` mở đầu phần kết thúc content.
-3. Trailer field xuất hiện sau đó.
-4. Dòng trống cuối hoàn tất chunked body.
+1. The chunk data is `hello`.
+2. Chunk `0` begins the end-of-content section.
+3. The trailer field appears after that.
+4. The final empty line completes the chunked body.
 
-Những trailer này không phải chuỗi `hello`, không nằm trong JSON payload và không được phép làm thay đổi độ dài body đã được quyết định bằng framing. Với HTTP/2/3, trailers có thể được truyền bằng phần HEADERS cuối stream theo quy tắc phiên bản.
+These trailers are not part of the string `hello`, are not inside a JSON payload, and are not allowed to alter the body length already determined by framing. In HTTP/2 and HTTP/3, trailers can be transmitted via trailing HEADERS at the end of the stream per version rules.
 
-### Không phải mọi proxy/client đều dùng trailers
+### Not every proxy/client uses trailers
 
-Ứng dụng không nên giả định tất cả tầng trung gian đều giữ và xử lý mọi trailer extension. Với dữ liệu bắt buộc cho nghiệp vụ như ID đơn hoặc trạng thái giao dịch, nên đặt nó trong hợp đồng request/response rõ ràng thay vì dựa vào một trailer mà hạ tầng không hỗ trợ.
+Applications should not assume all intermediaries preserve and process every trailer extension. For business-required data such as an order ID or transaction status, place it in an explicit request/response contract rather than relying on a trailer that infrastructure may not support.
 
-## 18. Request smuggling: khi proxy và server hiểu khác nhau về ranh giới
+## 18. Request smuggling: when a proxy and server disagree on boundaries
 
-**HTTP request smuggling** là lớp rủi ro bảo mật liên quan đến **sự bất đồng về framing** giữa các thành phần: ví dụ proxy nghĩ request kết thúc ở một vị trí, còn origin server nghĩ ở vị trí khác. Byte dư có thể bị diễn giải sai là phần của request kế tiếp, dẫn đến nhầm lẫn ranh giới giữa người dùng hoặc request.
+**HTTP request smuggling** is a security risk class tied to **framing disagreement** between components: for example, a proxy thinks a request ends at one position while the origin server thinks it ends at another. Leftover bytes can be misinterpreted as part of the next request, leading to confusion across user or request boundaries.
 
 ```mermaid
 flowchart LR
-    C["Client gửi thông điệp mơ hồ"] --> P["Front proxy"]
-    P -->|"Cách hiểu ranh giới A"| O["Origin server"]
-    O -->|"Cách hiểu ranh giới B khác A"| X["Nguy cơ lệch request/response"]
+    C["Client sends ambiguous message"] --> P["Front proxy"]
+    P -->|"Boundary interpretation A"| O["Origin server"]
+    O -->|"Boundary interpretation B differs from A"| X["Risk of request/response desynchronization"]
 ```
 
-Các nguồn rủi ro gồm:
+Risk sources include:
 
-- Có đồng thời `Content-Length` và `Transfer-Encoding`.
-- Nhiều giá trị `Content-Length` mâu thuẫn hoặc cú pháp không hợp lệ.
-- Proxy và server khác nhau về cách xử lý header, whitespace và các giá trị bị chuẩn hóa.
-- Chuyển đổi HTTP/2 ↔ HTTP/1.1 không thống nhất về content length hoặc thông điệp bị hỏng.
-- Dùng parser tự viết chỉ tìm chuỗi `\r\n\r\n` rồi đoán body bằng dấu `}`.
+- Both `Content-Length` and `Transfer-Encoding` present simultaneously.
+- Multiple conflicting `Content-Length` values or invalid syntax.
+- Proxy and server differing on header parsing, whitespace, and normalized values.
+- Inconsistent HTTP/2 ↔ HTTP/1.1 translation regarding content length or malformed messages.
+- Custom-written parsers that merely search for `\r\n\r\n` and guess the body using `}`.
 
-**Nguyên tắc phòng ngừa:** dùng HTTP parser đã được kiểm thử và cập nhật; từ chối framing không rõ ràng; áp dụng giới hạn độ dài và timeout; cấu hình proxy/upstream nhất quán; không chuyển tiếp các header framing mâu thuẫn; kiểm thử đường chuyển giao phiên bản theo hướng an toàn.
+**Prevention principles:** use well-tested, up-to-date HTTP parsers; reject unclear framing; enforce length limits and timeouts; configure proxy/upstream consistently; never forward conflicting framing headers; and safely test version-translation paths.
 
-Bài này không yêu cầu tạo payload khai thác; điều người học cần hiểu là **ranh giới message là một phần của tính đúng đắn và an toàn hệ thống**, không chỉ là chi tiết tối ưu truyền tải.
+This lesson does not ask you to craft exploit payloads; what learners need to understand is that **message boundaries are part of system correctness and security**, not merely a transport optimization detail.
 
-## 19. Khi content bị cắt cụt hoặc chưa hoàn tất: xử lý thế nào?
+## 19. When content is truncated or incomplete: how to handle it?
 
-Ba tình huống dễ gặp:
+Three common scenarios:
 
-### Tình huống A — khai báo 100 byte nhưng kết nối đóng sau 70 byte
+### Scenario A — 100 bytes declared, but connection closes after 70 bytes
 
-Nếu response bình thường dùng `Content-Length: 100` mà chỉ nhận 70 byte, client **biết content chưa đủ**. Nó không nên parse như một representation hoàn chỉnh rồi lưu cache như response thành công.
+If an ordinary response uses `Content-Length: 100` and only 70 bytes are received, the client **knows the content is incomplete**. It must not parse it as a complete representation and cache it as a successful response.
 
-### Tình huống B — chunked chưa thấy last chunk
+### Scenario B — chunked without seeing the last chunk
 
-Nếu server gửi vài chunk rồi kết nối ngắt trước chunk `0` và kết thúc trailer, client không nhận đủ **chunked message**. Dù đã thấy một phần body, framing chưa xác nhận hoàn tất.
+If the server sends a few chunks and the connection drops before chunk `0` and trailer termination, the client did not receive the complete **chunked message**. Even if part of the body was seen, framing has not confirmed completion.
 
-### Tình huống C — close-delimited response bị ngắt bất ngờ
+### Scenario C — close-delimited response interrupted unexpectedly
 
-Nếu response chỉ được giới hạn bằng connection close, client có thể không thể phân biệt close hợp lệ với mất mạng giữa nội dung. Đây là lý do close-delimited framing khó xác minh đầy đủ và thường không phải lựa chọn tốt cho response quan trọng.
+If a response is delimited solely by connection close, the client may be unable to distinguish a valid close from a mid-content network drop. This is why close-delimited framing makes completeness hard to verify and is usually not a good choice for important responses.
 
-### HTTP status có thể đã đến, nhưng body vẫn lỗi
+### HTTP status may have arrived, yet the body still fails
 
-Client nhận `HTTP/1.1 200 OK` trước khi đọc hết body. Điều đó **không tự bảo đảm content hoàn chỉnh**. Nếu body bị cắt cụt:
+The client receives `HTTP/1.1 200 OK` before finishing reading the body. That **does not automatically guarantee complete content**. If the body is truncated:
 
-- Thư viện có thể báo lỗi trong lúc đọc body; mã status ban đầu vẫn đã đến.
-- Parser JSON có thể báo lỗi vì thiếu phần kết thúc.
-- Việc lưu cache và hiển thị nội dung phải xét body có hoàn chỉnh hay không.
-- Khi retry một request thay đổi trạng thái, phải phân biệt **response bị mất/cắt cụt** với **thao tác server chưa thực hiện**.
+- The library may throw an error while reading the body even though the initial status arrived.
+- The JSON parser may error because the closing portion is missing.
+- Caching and displaying content must check whether the body is complete.
+- When retrying a state-changing request, distinguish **a lost/truncated response** from **the server not having executed the operation**.
 
-Với `GET`, gửi lại để đọc representation thường hợp lý theo tính idempotent và chính sách lỗi. Với `POST` tạo đơn hàng, một response bị cắt cụt **không chứng minh** server chưa tạo đơn: cần tra cứu trạng thái hoặc cơ chế idempotency thực sự do API hỗ trợ.
+For `GET`, retrying to read the representation is usually reasonable given idempotency and error policies. For an order-creating `POST`, a truncated response **does not prove** the server did not create the order: you must look up status or use genuine API-supported idempotency mechanisms.
 
-## 20. Những lớp dữ liệu không được nhầm làm message framing
+## 20. Data layers that must not be confused with message framing
 
-| Lớp hay dấu phân cách | Thường xuất hiện ở đâu? | Vì sao không thay thế HTTP framing? |
+| Layer or delimiter | Where does it usually appear? | Why doesn't it replace HTTP framing? |
 |---|---|---|
-| Dấu `}` của JSON | Nội dung body `application/json` | Body có thể là array, string, nhiều kiểu media hoặc dữ liệu nhị phân; JSON parser chạy sau framing |
-| Chuỗi `\n` trong CSV | Dữ liệu văn bản | CSV có nhiều dòng; newline không phải HTTP message end |
-| Boundary của `multipart/form-data` | Bên trong representation/form upload | Phân tách các phần form, không định ranh giới HTTP message tổng |
-| Boundary của `multipart/byteranges` | Bên trong response 206 | Phân tách những range, không định message end |
-| TCP segment hoặc lần `read()` | Tầng socket | Không bảo đảm tương ứng một chunk/message |
-| HTTP/1.1 chunk size | Transfer coding | Là **một cách** framing HTTP/1.1, không phải format dữ liệu ứng dụng |
-| HTTP/2 DATA frame | Tầng HTTP/2 | Frame có length riêng nhưng message vẫn cần END_STREAM |
-| QUIC packet | Tầng transport HTTP/3 | Packet có thể chứa nhiều frame; message theo QUIC stream/HTTP/3 frame |
-| SSE dòng trống | Bên trong `text/event-stream` | Tách một sự kiện SSE, **không phải kết thúc HTTP response** |
+| JSON closing brace `}` | `application/json` body content | Body may be an array, string, other media type, or binary data; JSON parser runs after framing |
+| `\n` in CSV | Text data | CSV has multiple lines; newline is not HTTP message end |
+| `multipart/form-data` boundary | Inside form upload representation | Separates form parts; does not delimit the overall HTTP message |
+| `multipart/byteranges` boundary | Inside a 206 response | Separates ranges; does not define message end |
+| TCP segment or `read()` call | Socket layer | Not guaranteed to match one chunk or message |
+| HTTP/1.1 chunk size | Transfer coding | Is **one** HTTP/1.1 framing method, not an application data format |
+| HTTP/2 DATA frame | HTTP/2 layer | Frame has its own length, yet the message still needs END_STREAM |
+| QUIC packet | HTTP/3 transport layer | A packet can hold multiple frames; messages follow QUIC stream/HTTP/3 frames |
+| SSE blank line | Inside `text/event-stream` | Separates an SSE event, **does not end the HTTP response** |
 
-Ví dụ SSE có thể gửi nhiều event trên **một HTTP response kéo dài**:
+For example, SSE can deliver many events over **a single long-lived HTTP response**:
 
 ```http
 HTTP/1.1 200 OK
@@ -670,33 +670,33 @@ Content-Type: text/event-stream
 Cache-Control: no-cache
 Transfer-Encoding: chunked
 
-[nội dung event-stream được chunked encode trên HTTP/1.1]
+[event-stream content chunked-encoded over HTTP/1.1]
 ```
 
-Dòng trong ngoặc vuông là sơ đồ minh họa, không phải cú pháp chunked đầy đủ. Nếu server dùng HTTP/2/3 để stream SSE, không có `Transfer-Encoding: chunked`; việc tách **event SSE** vẫn diễn ra bên trong DATA của HTTP stream.
+The line in square brackets is an illustrative diagram, not full chunked syntax. If the server uses HTTP/2 or HTTP/3 to stream SSE, there is no `Transfer-Encoding: chunked`; separating **SSE events** still happens inside the DATA of the HTTP stream.
 
-## 21. Thực hành quan sát message framing bằng curl
+## 21. Practice: observing message framing with curl
 
-Các ví dụ dưới đây dùng host `api.shop.example` (miền tài liệu giả định). Muốn chạy thật, cần đổi thành API test được phép dùng; đừng cố gửi các payload framing không hợp lệ lên hệ thống sản xuất.
+The examples below use the host `api.shop.example` (a fictitious documentation domain). To run them against a real target, substitute an authorized test API; never send invalid framing payloads to production systems.
 
-### Xem response headers và lựa chọn phiên bản HTTP
+### Viewing response headers and HTTP version selection
 
 ```bash
 curl --http1.1 -i 'https://api.shop.example/v1/products/P-42' \
   -H 'Accept: application/json'
 ```
 
-`--http1.1` yêu cầu curl dùng HTTP/1.1 khi có thể; `-i` in status, headers và body. Hãy tìm `Content-Length`, `Transfer-Encoding`, hoặc xem hạ tầng có dùng close-delimited response không.
+`--http1.1` tells curl to use HTTP/1.1 when possible; `-i` prints status, headers, and body. Look for `Content-Length`, `Transfer-Encoding`, or see whether the infrastructure uses a close-delimited response.
 
-### Xem chi tiết request/response và kết nối
+### Viewing request/response and connection details
 
 ```bash
 curl --http1.1 -v 'https://api.shop.example/v1/products/P-42'
 ```
 
-`-v` hỗ trợ quan sát cách curl giao tiếp, nhưng output verbose **không đảm bảo hiển thị từng byte framing raw giống packet capture**; thư viện có thể tự giải mã transfer coding. Không chia sẻ log chứa token hoặc cookie thật.
+`-v` helps observe how curl communicates, though verbose output **is not guaranteed to show every raw framing byte like a packet capture**; the library may decode transfer coding automatically. Do not share logs containing real tokens or cookies.
 
-### Gửi JSON và để thư viện tính độ dài
+### Sending JSON and letting the library compute length
 
 ```bash
 curl --http1.1 -i 'https://api.shop.example/v1/orders' \
@@ -705,23 +705,23 @@ curl --http1.1 -i 'https://api.shop.example/v1/orders' \
   --data '{"sku":"P-42","quantity":2}'
 ```
 
-Với `--data`, curl dùng POST theo hành vi thông thường và tính framing khi gửi. Không tự thêm `Content-Length` bằng tay nếu không cần. Lời gọi tạo đơn có tác động nghiệp vụ; không thử trên production khi chưa hiểu quyền và tính idempotent.
+With `--data`, curl uses POST by default and handles framing when sending. Do not manually add `Content-Length` unless necessary. Order-creation calls have business side effects; do not run them against production without understanding permissions and idempotency.
 
-### Nếu đã có quyền truy cập môi trường kiểm thử
+### If you have access to a test environment
 
-Hãy so sánh:
+Compare:
 
-1. Response nhỏ có `Content-Length` được phát ra như thế nào.
-2. Response stream hoặc tạo dần có dùng chunked trên HTTP/1.1 không.
-3. Dùng HTTP/2 nếu curl và server hỗ trợ: response còn `Transfer-Encoding: chunked` không?
-4. Một `HEAD` có thể trả `Content-Length` nhưng **không có body**.
-5. Khi một kết nối ngắt giữa body, thư viện báo lỗi như thế nào.
+1. How a small response emits `Content-Length`.
+2. Whether a streamed or incrementally generated response uses chunked over HTTP/1.1.
+3. Using HTTP/2 if both curl and the server support it: does the response still contain `Transfer-Encoding: chunked`?
+4. A `HEAD` request can return `Content-Length` yet **have no body**.
+5. When a connection drops mid-body, how the library reports the error.
 
-Một bài thực hành tốt có **test server do bạn kiểm soát** và log parser, thay vì gửi các bản tin framing mâu thuẫn vào mạng không được phép.
+Good practice uses a **test server you control** and parser logs, rather than sending conflicting framing messages over unauthorized networks.
 
-## 22. Java HttpClient: đừng quản lý ranh giới HTTP bằng tay
+## 22. Java HttpClient: do not manage HTTP boundaries manually
 
-Java 11+ cung cấp `java.net.http.HttpClient`. Ví dụ:
+Java 11+ provides `java.net.http.HttpClient`. Example:
 
 ```java
 import java.net.URI;
@@ -745,7 +745,7 @@ public class FramingClientDemo {
                 "{\"sku\":\"P-42\",\"quantity\":2}"))
             .build();
 
-        // HTTP client tự quản lý request framing theo phiên bản thương lượng.
+        // The HTTP client manages request framing based on the negotiated version.
         HttpResponse<String> response = client.send(
             request, HttpResponse.BodyHandlers.ofString());
 
@@ -758,41 +758,41 @@ public class FramingClientDemo {
 }
 ```
 
-**Không cố tự đặt `Content-Length` hoặc `Transfer-Encoding` khi dùng HttpClient thông thường.** Java HttpClient quản lý những restricted headers và cách truyền body theo cơ chế riêng của thư viện và phiên bản giao thức. Ứng dụng chỉ nên cung cấp payload, media type và xử lý kết quả theo hợp đồng.
+**Do not try to manually set `Content-Length` or `Transfer-Encoding` when using standard HttpClient.** Java HttpClient manages those restricted headers and body transmission according to the library's mechanisms and protocol version. The application should only supply the payload, media type, and handle the result per contract.
 
-`BodyHandlers.ofString()` nhận body rồi chuyển thành chuỗi; nếu body bị cắt cụt, lời gọi có thể lỗi trước khi chương trình nhận một chuỗi hoàn chỉnh. Với dữ liệu lớn, có thể cân nhắc handler streaming như `ofInputStream()`, nhưng code phải **đọc và đóng luồng đúng cách**, giới hạn tài nguyên và xử lý lỗi giữa chừng.
+`BodyHandlers.ofString()` receives the body and converts it to a string; if the body is truncated, the call may fail before the program receives a complete string. For large data, consider a streaming handler such as `ofInputStream()`, while ensuring your code **properly reads and closes the stream**, enforces resource limits, and handles mid-stream errors.
 
-**Phân biệt lỗi HTTP với lỗi truyền tải:**
+**Distinguish HTTP errors from transport errors:**
 
-- Server trả `400` hoặc `500`: Java client thông thường nhận một `HttpResponse` có status đó.
-- DNS/TLS/ngắt kết nối/truncation: client có thể nhận exception hoặc lỗi khi đọc body, chứ không có một status HTTP mới tự sinh ra.
+- Server returns `400` or `500`: a typical Java client receives an `HttpResponse` with that status.
+- DNS/TLS/disconnect/truncation: the client may receive an exception or error while reading the body, without any new HTTP status being synthesized.
 
-Miền ví dụ không hoạt động; code minh họa kiến thức framing chứ không có dữ liệu thực để lấy về.
+The example domain is non-functional; the code illustrates framing concepts and has no live data to fetch.
 
-## 23. Những sai lầm thường gặp
+## 23. Common mistakes
 
-| Nhận định hoặc cách làm sai | Vấn đề | Cách hiểu đúng |
+| Incorrect claim or practice | Issue | Correct understanding |
 |---|---|---|
-| “Mỗi TCP packet là một request.” | TCP là byte stream. | HTTP parser phải dựa trên framing của phiên bản. |
-| “Đọc được dấu `}` là kết thúc HTTP message.” | Body có thể không phải JSON. | Dùng `Content-Length`, chunked hoặc stream end hợp lệ. |
-| “Dòng trống sau header cho biết luôn body dài bao nhiêu.” | Chỉ tách header khỏi body. | Cần quy tắc message body length. |
-| “`Content-Length` là số ký tự Unicode.” | UTF-8 có ký tự nhiều byte. | Đếm octet của content được gửi. |
-| “Chunk size là số thập phân.” | Chunk size HTTP/1.1 dùng hex. | `A` = 10 byte. |
-| “Chunk tương đương TCP segment.” | TCP có thể chia/gộp bất kỳ. | Chunk là đơn vị transfer coding HTTP/1.1. |
-| “HTTP/2 cũng dùng chunked.” | HTTP/2 có frame và END_STREAM. | Không gửi `Transfer-Encoding: chunked` ở H2/H3. |
-| “Không có CL thì mọi request đọc đến EOF.” | Dễ nuốt byte của request kế. | HTTP/1.1 request không có TE/CL có body length 0. |
-| “`HEAD 200` có CL thì phải đợi body.” | HEAD không có response content. | CL có thể mô tả GET tương ứng, không phải byte tiếp theo. |
-| “`304` có body JSON mới.” | 304 là cache validation. | Dùng representation đã lưu. |
-| “Nhận `200` nghĩa body chắc chắn đầy đủ.” | Body có thể bị cắt giữa chừng. | Phải đọc hết theo framing và kiểm tra lỗi. |
-| “`Content-Type: application/json` xác định message end.” | Chỉ mô tả media type. | Framing độc lập với JSON parser. |
-| “Đồng thời có CL và TE là bình thường.” | Mơ hồ; nguy cơ request smuggling. | Sender không được tạo, receiver cần xử lý an toàn. |
-| “Connection close luôn chứng minh body không bị thiếu.” | Close-delimited có thể bị cắt mà khó phát hiện. | Dùng framing rõ ràng khi có thể. |
+| "Each TCP packet is one request." | TCP is a byte stream. | The HTTP parser must rely on the version's framing. |
+| "Reading `}` ends the HTTP message." | The body may not be JSON. | Use `Content-Length`, chunked, or valid stream end. |
+| "The empty line after headers always tells you how long the body is." | It only separates headers from body. | Message body length rules are required. |
+| "`Content-Length` is the number of Unicode characters." | UTF-8 has multi-byte characters. | Count octets of the content being sent. |
+| "Chunk size is decimal." | HTTP/1.1 chunk size uses hex. | `A` = 10 bytes. |
+| "A chunk equals a TCP segment." | TCP can split or coalesce arbitrarily. | A chunk is an HTTP/1.1 transfer-coding unit. |
+| "HTTP/2 also uses chunked." | HTTP/2 uses frames and END_STREAM. | Do not send `Transfer-Encoding: chunked` in H2/H3. |
+| "Without CL, every request reads until EOF." | Risks consuming bytes of the next request. | An HTTP/1.1 request without TE/CL has body length 0. |
+| "`HEAD 200` with CL means wait for a body." | HEAD has no response content. | CL may describe the corresponding GET, not following bytes. |
+| "`304` has a new JSON body." | 304 is cache validation. | Reuse the stored representation. |
+| "Receiving `200` means the body is definitely complete." | The body can be truncated mid-transfer. | Must read completely per framing and check for errors. |
+| "`Content-Type: application/json` determines message end." | It only describes media type. | Framing is independent of the JSON parser. |
+| "Having both CL and TE is normal." | Ambiguous; request smuggling risk. | Senders must not generate it; receivers must handle safely. |
+| "Connection close always proves the body is not missing anything." | Close-delimited can truncate invisibly. | Use explicit framing whenever possible. |
 
-## 24. Bài tập tự kiểm tra và đáp án gợi ý
+## 24. Self-check exercises and suggested answers
 
-### Bài 1 — ranh giới header/body
+### Exercise 1 — header/body boundary
 
-Cho response:
+Given the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -802,89 +802,89 @@ Content-Length: 4
 test
 ```
 
-Hỏi dòng trống và con số `4` có nhiệm vụ gì?
+What are the roles of the empty line and the number `4`?
 
-**Đáp án:** dòng trống kết thúc header section; `4` chỉ số byte content; body đúng là 4 byte ASCII `test`.
+**Answer:** the empty line ends the header section; `4` specifies the number of content bytes; the body is exactly the 4 ASCII bytes `test`.
 
-### Bài 2 — UTF-8
+### Exercise 2 — UTF-8
 
-Body chỉ chứa ký tự `á` được mã hóa UTF-8, không nén. `Content-Length` nên là 1 hay 2?
+The body contains only the character `á` encoded in UTF-8, uncompressed. Should `Content-Length` be 1 or 2?
 
-**Đáp án:** 2 byte, không phải 1 ký tự. Nếu có mã hóa/nén khác, phải tính độ dài byte cuối cùng được gửi làm content.
+**Answer:** 2 bytes, not 1 character. If another encoding or compression is applied, calculate the final byte length sent as content.
 
-### Bài 3 — chunked
+### Exercise 3 — chunked
 
-Một body chunked có chunk `A`, tiếp theo chunk `0` và trailer kết thúc hợp lệ. Tổng data bytes của các chunk trước last chunk là bao nhiêu?
+A chunked body has chunk `A`, followed by chunk `0` and a valid trailer termination. How many total data bytes precede the last chunk?
 
-**Đáp án:** 10 byte, vì `A` là số hex. Chunk `0` báo không còn chunk data; trailer nếu có không phải data content.
+**Answer:** 10 bytes, because `A` is hexadecimal. Chunk `0` signals no more chunk data; trailers, if any, are not content data.
 
-### Bài 4 — response HEAD
+### Exercise 4 — HEAD response
 
-Server trả `HTTP/1.1 200 OK` cho request `HEAD` với `Content-Length: 150`. Client có nên đọc thêm 150 byte response body?
+The server returns `HTTP/1.1 200 OK` for a `HEAD` request with `Content-Length: 150`. Should the client read 150 bytes of response body?
 
-**Đáp án:** Không. HEAD response không có body; khi hợp lệ, CL mô tả kích thước representation của GET tương ứng.
+**Answer:** No. A HEAD response has no body; when valid, CL describes the representation size of the corresponding GET.
 
-### Bài 5 — request không có CL/TE
+### Exercise 5 — request without CL/TE
 
-Một request HTTP/1.1 kết thúc header mà không có `Content-Length` hay `Transfer-Encoding`. Server phải chờ đóng kết nối để kết thúc request body?
+An HTTP/1.1 request ends its headers without `Content-Length` or `Transfer-Encoding`. Must the server wait for the connection to close to finish the request body?
 
-**Đáp án:** Không. Độ dài body mặc định của request là 0 byte theo framing.
+**Answer:** No. The default request body length under framing is 0 bytes.
 
-### Bài 6 — HTTP/2
+### Exercise 6 — HTTP/2
 
-Response HTTP/2 có ba DATA frame và frame cuối mang `END_STREAM`. Có cần một chunk `0` như HTTP/1.1 không?
+An HTTP/2 response has three DATA frames and the final frame carries `END_STREAM`. Is a `0` chunk needed as in HTTP/1.1?
 
-**Đáp án:** Không. HTTP/2 dùng frame và tín hiệu kết thúc stream, không dùng chunked transfer coding.
+**Answer:** No. HTTP/2 uses frames and stream-end signals, not chunked transfer coding.
 
-### Bài 7 — body bị thiếu
+### Exercise 7 — missing body
 
-Response `Content-Length: 100` nhưng client chỉ nhận 80 byte rồi kết nối bị ngắt. Có thể coi 80 byte là body hoàn chỉnh vì đã thấy `200 OK`?
+A response declares `Content-Length: 100`, but the client receives only 80 bytes before the connection drops. Can the 80 bytes be treated as a complete body because `200 OK` was seen?
 
-**Đáp án:** Không. Body chưa đủ theo framing; `200` chỉ là status trong headers đã nhận, không bảo đảm truyền đủ content.
+**Answer:** No. The body is incomplete per framing; `200` is only the status in the received headers and does not guarantee full content delivery.
 
-### Bài 8 — close-delimited
+### Exercise 8 — close-delimited
 
-Response HTTP/1.1 không có CL/TE và kết thúc khi server đóng kết nối. Vì sao nó khó xác minh toàn vẹn?
+An HTTP/1.1 response has no CL/TE and ends when the server closes the connection. Why is it difficult to verify integrity?
 
-**Đáp án:** Kết thúc thành công và ngắt mạng đột ngột đều có thể tạo EOF, khó phân biệt bằng framing đơn thuần.
+**Answer:** Both a normal completion and an abrupt network drop can produce EOF, making them hard to distinguish from framing alone.
 
-### Bài 9 — mơ hồ qua proxy
+### Exercise 9 — ambiguity across a proxy
 
-Front proxy và origin server hiểu độ dài request khác nhau. Điều nguy hiểm là gì?
+A front proxy and an origin server interpret a request's length differently. What is the danger?
 
-**Đáp án:** Ranh giới request có thể bị lệch, dẫn đến xử lý byte nhầm sang request khác và nguy cơ request smuggling. Cần parser chuẩn và từ chối framing mơ hồ.
+**Answer:** Request boundaries can become misaligned, causing bytes to be processed as part of another request and creating a request smuggling risk. Standard parsers and rejection of ambiguous framing are required.
 
-### Bài 10 — 304 và cache
+### Exercise 10 — 304 and cache
 
-`304 Not Modified` có ETag hợp lệ nhưng không có body. Dữ liệu sản phẩm hiển thị đến từ đâu?
+`304 Not Modified` has a valid ETag and no body. Where does the displayed product data come from?
 
-**Đáp án:** từ representation đã lưu trong cache tương ứng, được xác thực lại bởi response `304`.
+**Answer:** from the corresponding representation already stored in the cache, revalidated by the `304` response.
 
-### Bài 11 — SSE
+### Exercise 11 — SSE
 
-Mỗi dòng trống phân cách một SSE event có đồng nghĩa toàn bộ HTTP response đã kết thúc?
+Does every blank line separating an SSE event mean the entire HTTP response has ended?
 
-**Đáp án:** Không. Một response `text/event-stream` có thể chứa nhiều SSE event và tồn tại lâu; HTTP framing quyết định stream kết thúc khi nào.
+**Answer:** No. A `text/event-stream` response can contain many SSE events and remain open for a long time; HTTP framing determines when the stream ends.
 
-### Bài 12 — retry POST
+### Exercise 12 — retrying POST
 
-Client gửi `POST` đặt hàng và nhận headers `201`, nhưng body JSON bị ngắt giữa chừng. Có nên gửi lại ngay `POST` với khóa mới?
+A client sends an order-creation `POST` and receives `201` headers, but the JSON body is interrupted mid-stream. Should it immediately resend `POST` with a new key?
 
-**Đáp án:** Không. Tài nguyên đơn có thể đã tạo; cần dùng `Location`/ID nếu có, tra cứu trạng thái hoặc idempotency key được server hỗ trợ, tránh tạo đơn trùng.
+**Answer:** No. The order resource may already have been created; use `Location`/ID if available, query status, or use a server-supported idempotency key to avoid duplicate orders.
 
-## 25. Checklist khi phát triển hoặc điều tra lỗi content transfer
+## 25. Checklist when developing or troubleshooting content transfer issues
 
-1. **Phiên bản HTTP:** đây là HTTP/1.1, HTTP/2 hay HTTP/3? Cơ chế framing tương ứng là gì?
-2. **Loại thông điệp:** request hay response? Có rơi vào HEAD, 1xx, 204, 304 hoặc CONNECT 2xx không?
-3. **Ranh giới headers:** parser đã đọc đúng hết header section chưa?
-4. **Độ dài body:** HTTP/1.1 dùng Content-Length, chunked, connection close hay request body length 0?
-5. **Tính hợp lệ:** có trường độ dài sai, trùng mâu thuẫn, TE/CL cùng xuất hiện, kích thước quá lớn không?
-6. **Số byte thực nhận:** đã đọc đủ theo framing chưa, hay mất kết nối/timeout giữa body?
-7. **Mã hóa:** phân biệt `Content-Type`, `Content-Encoding` với `Transfer-Encoding`; có đang tính byte trước/sau nén sai không?
-8. **Streaming:** ứng dụng cần đọc body hoàn chỉnh hay xử lý từng phần với backpressure và giới hạn bộ nhớ?
-9. **Proxy/gateway:** các chặng HTTP/1.1–2–3 có thống nhất ranh giới; có nguy cơ request smuggling khi chuyển phiên bản không?
-10. **Header/status:** `204`/`304` có bị ép đọc body; `HEAD` có bị hiểu sai Content-Length không?
-11. **Cache/redirect:** response đang xác thực cache, chuyển URL hay thực sự có representation mới?
-12. **An toàn retry:** message chưa đủ hoặc client timeout có thể xảy ra **sau khi server đã thực thi nghiệp vụ**; có cơ chế chống trùng và tra cứu trạng thái không?
+1. **HTTP version:** Is this HTTP/1.1, HTTP/2, or HTTP/3? What is the corresponding framing mechanism?
+2. **Message type:** Request or response? Does it fall under HEAD, 1xx, 204, 304, or CONNECT 2xx?
+3. **Header boundary:** Did the parser read the entire header section accurately?
+4. **Body length:** Does HTTP/1.1 use Content-Length, chunked, connection close, or 0-byte request body length?
+5. **Validity:** Are there malformed length fields, conflicting duplicates, co-occurring TE/CL, or oversized values?
+6. **Actual bytes received:** Were all bytes read per framing, or did the connection drop/timeout mid-body?
+7. **Encoding:** Distinguish `Content-Type`, `Content-Encoding`, and `Transfer-Encoding`; are pre- and post-compression byte counts confused?
+8. **Streaming:** Does the application need to read the complete body or process incrementally with backpressure and memory limits?
+9. **Proxy/gateway:** Do the HTTP/1.1–2–3 hops agree on boundaries; is there a request smuggling risk during version translation?
+10. **Header/status:** Is a body mistakenly read for `204`/`304`; is `HEAD` Content-Length misinterpreted?
+11. **Cache/redirect:** Is the response validating cache, redirecting URL, or actually delivering a new representation?
+12. **Retry safety:** Incomplete messages or client timeouts can occur **after the server has already executed business logic**; are deduplication and status lookup in place?
 
-**Điểm cần ghi nhớ:** muốn client–server trao đổi HTTP đúng, bên nhận phải biết **message bắt đầu ở đâu, headers hết ở đâu và content kết thúc tại byte nào**. Trong HTTP/1.1, điều đó phụ thuộc các trường hợp đặc biệt, `Content-Length`, `Transfer-Encoding: chunked` hoặc đôi khi việc đóng kết nối; còn HTTP/2 và HTTP/3 dùng frame cùng tín hiệu kết thúc stream. Message framing đúng giúp đọc body không thiếu/không dư, tái sử dụng kết nối, phát hiện dữ liệu bị cắt cụt và ngăn các lớp trung gian hiểu lệch ranh giới. **Status `200` hay JSON có dấu `}` không thể thay thế quy tắc framing của HTTP.**
+**Key takeaway:** for client–server HTTP communication to work properly, the receiver must know **where a message begins, where headers end, and at which byte content ends**. In HTTP/1.1, that depends on special exceptions, `Content-Length`, `Transfer-Encoding: chunked`, or occasionally connection close; HTTP/2 and HTTP/3 use frames with stream-end signals. Proper message framing ensures bodies are read without missing or leftover bytes, enables connection reuse, detects truncated data, and prevents intermediaries from disagreeing on boundaries. **A `200` status or a JSON `}` cannot replace HTTP framing rules.**

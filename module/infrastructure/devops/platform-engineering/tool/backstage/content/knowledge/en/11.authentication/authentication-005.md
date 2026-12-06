@@ -1,44 +1,44 @@
-# Quản lý phiên đăng nhập, token và thông tin người dùng
+# Managing Login Sessions, Tokens, and User Information
 
-## 1. Bức tranh xác thực trong Backstage
+## 1. The Authentication Picture in Backstage
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage là developer portal kết nối Software Catalog, Software Templates, TechDocs và các công cụ DevOps. Người dùng cần đăng nhập để có danh tính thống nhất trong portal; plugin cần xác định ai đang gọi API; một số tính năng còn cần truy cập GitHub, GitLab hoặc dịch vụ bên ngoài thay mặt người dùng.
+In the **DEVOPS_BACKSTAGE** module, Backstage serves as a developer portal connecting the Software Catalog, Software Templates, TechDocs, and DevOps tools. Users need to sign in to obtain a unified identity in the portal; plugins need to know who is calling APIs; and some features need to access GitHub, GitLab, or external services on behalf of users.
 
-Backstage authentication giải quyết hai nhu cầu liên quan nhưng khác nhau:
+Backstage authentication addresses two related yet distinct needs:
 
-1. **Sign-in và nhận diện người dùng:** xác thực với một Identity Provider (IdP), sau đó ánh xạ danh tính bên ngoài thành User identity trong Backstage.
-2. **Delegated access:** cấp quyền để plugin truy cập tài nguyên của hệ thống bên ngoài theo danh tính hoặc sự đồng ý của người dùng.
+1. **Sign-in and user identification:** authenticating with an Identity Provider (IdP), then mapping the external identity to a Backstage User identity.
+2. **Delegated access:** granting permission for plugins to access external system resources under the user's identity or consent.
 
-Sau khi đăng nhập, Backstage tạo danh tính nội bộ để các frontend/backend plugin có thể sử dụng. Token và phiên đăng nhập giúp duy trì danh tính đó qua các request. Tuy nhiên, mỗi loại token có mục đích, chủ thể và vòng đời khác nhau; không nên dùng một token cho mọi luồng.
+After sign-in, Backstage creates an internal identity that frontend/backend plugins can use. Tokens and login sessions maintain that identity across requests. However, each token type has a different purpose, principal, and lifecycle; you should not reuse one token across every flow.
 
-Trong bài học này, chúng ta sẽ làm rõ:
+In this lesson, we will clarify:
 
-- OAuth/OIDC sign-in và cách Backstage ánh xạ user identity.
-- Backstage identity, ownership references và User Info API.
-- Session, cookie, refresh và logout.
-- Các loại token: user token, provider access token, refresh token, service token và limited-access cookie.
-- Frontend Identity API và backend Auth/HttpAuth/User Info services.
-- Thu hồi session, quản lý thời hạn và bảo mật token.
+- OAuth/OIDC sign-in and how Backstage maps user identities.
+- Backstage identity, ownership references, and the User Info API.
+- Sessions, cookies, refresh, and logout.
+- Token types: user tokens, provider access tokens, refresh tokens, service tokens, and limited-access cookies.
+- Frontend Identity API and backend Auth/HttpAuth/User Info services.
+- Session revocation, lifetime management, and token security.
 
-## 2. Các lớp danh tính và thông tin người dùng
+## 2. Layers of Identity and User Information
 
-Một người dùng đi qua nhiều lớp thông tin:
+A user passes through multiple layers of identity information:
 
-| Lớp | Thành phần | Ví dụ |
+| Layer | Component | Example |
 | --- | --- | --- |
-| Danh tính bên ngoài | Identity Provider | GitHub account, Microsoft Entra ID, Google Workspace, Okta |
-| User identity trong Backstage | Entity reference | `user:default/jane-doe` |
-| Ownership references | Các entity mà user đại diện hoặc sở hữu | `group:default/team-platform`, `group:default/security-reviewers` |
-| User profile | Thông tin hiển thị | Tên, email, avatar |
-| Session | Trạng thái đăng nhập được duy trì | OAuth provider session, refresh token session |
-| Credentials | Bằng chứng xác thực cho một request | Backstage user token hoặc service token |
+| External identity | Identity Provider | GitHub account, Microsoft Entra ID, Google Workspace, Okta |
+| Backstage user identity | Entity reference | `user:default/jane-doe` |
+| Ownership references | Entities the user represents or owns | `group:default/team-platform`, `group:default/security-reviewers` |
+| User profile | Display information | Name, email, avatar |
+| Session | Persisted login state | OAuth provider session, refresh token session |
+| Credentials | Authentication proof for a request | Backstage user token or service token |
 
-Backstage identity thường gồm hai thành phần chính:
+A Backstage identity typically consists of two main components:
 
-- **User entity reference:** xác định người dùng trong Backstage, ví dụ `user:default/jane-doe`.
-- **Ownership references:** danh sách EntityRef thể hiện các nhóm hoặc thực thể mà người dùng đại diện, ví dụ chính User và các Group trực tiếp mà User là thành viên.
+- **User entity reference:** identifies the user in Backstage, e.g., `user:default/jane-doe`.
+- **Ownership references:** list of EntityRefs representing the groups or entities the user represents, such as the User themselves and direct Group memberships.
 
-Ví dụ Jane thuộc nhóm Platform Engineering:
+Example where Jane belongs to Platform Engineering:
 
 ~~~text
 User identity:
@@ -50,64 +50,64 @@ Ownership references:
   - group:default/security-reviewers
 ~~~
 
-Ownership references có thể được dùng trong permission policy và các plugin để xác định tài sản nào thuộc phạm vi người dùng. Chúng không tự động cấp quyền trên GitHub, Kubernetes hoặc cloud; mỗi hệ thống đích vẫn có cơ chế authorization riêng.
+Ownership references can be used in permission policies and plugins to determine which assets fall within a user's scope. They do not automatically grant permissions on GitHub, Kubernetes, or cloud platforms; each target system maintains its own authorization mechanism.
 
-### 2.1. User identity không nhất thiết đồng nhất với tài khoản IdP
+### 2.1. User Identity Need Not Match the IdP Account Name
 
-IdP có thể định danh người dùng bằng subject hoặc object ID bất biến. Backstage dùng EntityRef riêng. Sign-in resolver chịu trách nhiệm ánh xạ identity bên ngoài sang identity trong Backstage.
+An IdP may identify users by an immutable subject or object ID. Backstage uses its own EntityRef. The sign-in resolver is responsible for mapping external identity to Backstage identity.
 
-Nên dùng một định danh ổn định như immutable subject/object ID hoặc annotation được tổ chức quản lý. Email và display name có thể thay đổi hoặc được cấp lại, vì vậy không nên dùng chúng làm khóa duy nhất nếu nguồn không bảo đảm tính xác thực và ổn định.
+Use a stable identifier such as an immutable subject/object ID or an organization-managed annotation. Emails and display names can change or be reassigned, so avoid using them as the sole key unless the source guarantees authenticity and stability.
 
-User entity được khuyến nghị tồn tại trong Software Catalog để lưu profile, membership và ownership. Tuy nhiên, Backstage vẫn cho phép custom resolver tạo identity mà không tra Catalog; khi đó tổ chức phải tự giới hạn người được phép đăng nhập và tự xác định ownership references.
+Having a User entity in the Software Catalog is recommended to store profiles, memberships, and ownership. However, Backstage still permits a custom resolver to create an identity without querying the Catalog; in that case, the organization must enforce allowed users and compute ownership references itself.
 
-## 3. OAuth/OIDC sign-in và luồng tạo phiên
+## 3. OAuth/OIDC Sign-In and Session Creation Flow
 
-Backstage hỗ trợ nhiều authentication providers như GitHub, GitLab, Google, Microsoft/Azure, Okta, Auth0 và các provider cộng đồng. Thông thường, tổ chức chọn một provider làm phương thức sign-in chính; những provider khác có thể chỉ dùng để cấp quyền truy cập tài nguyên bên ngoài.
+Backstage supports many authentication providers such as GitHub, GitLab, Google, Microsoft/Azure, Okta, Auth0, and community providers. Typically, an organization chooses one provider as the primary sign-in method; other providers can be used solely to delegate access to external resources.
 
-Sign-in provider phải được cấu hình ở cả frontend và auth backend:
+A sign-in provider must be configured on both the frontend and the auth backend:
 
-- Frontend hiển thị Sign-In Page hoặc gọi provider đã được cấu hình.
-- Auth backend xử lý luồng OAuth/OIDC, callback, trao đổi authorization code và tạo Backstage identity.
-- Sign-in resolver ánh xạ kết quả IdP thành User EntityRef và ownership references.
+- Frontend displays the Sign-In Page or invokes the configured provider.
+- Auth backend handles the OAuth/OIDC flow, callback, authorization code exchange, and Backstage identity creation.
+- Sign-in resolver maps the IdP result into a User EntityRef and ownership references.
 
-### 3.1. Luồng OAuth Authorization Code
+### 3.1. OAuth Authorization Code Flow
 
-Luồng popup thường diễn ra như sau:
+The popup flow typically runs as follows:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng / Browser
+    participant U as User / Browser
     participant F as Backstage Frontend
     participant A as Auth Backend
     participant I as Identity Provider
     participant C as Software Catalog
-    U->>F: Chọn Sign in
+    U->>F: Select Sign in
     F->>A: /api/auth/{provider}/start
-    A->>I: Redirect tới authorization endpoint
-    I-->>U: Đăng nhập và consent
+    A->>I: Redirect to authorization endpoint
+    I-->>U: Sign-in and consent
     I->>A: Redirect callback /handler/frame
-    A->>I: Đổi authorization code lấy token
-    A->>C: Resolver tra User và membership (nếu cấu hình)
-    C-->>A: User EntityRef và ownership
-    A-->>F: Gửi kết quả qua postMessage
-    F->>A: Refresh/session khi cần
+    A->>I: Exchange authorization code for tokens
+    A->>C: Resolver looks up User and memberships (if configured)
+    C-->>A: User EntityRef and ownership
+    A-->>F: Send result via postMessage
+    F->>A: Refresh/session when needed
     A-->>F: Backstage identity/token
 ~~~
 
-Các endpoint auth backend thường có dạng:
+Auth backend endpoints typically follow this pattern:
 
-| Endpoint | Vai trò |
+| Endpoint | Role |
 | --- | --- |
-| `/api/auth/{provider}/start` | Bắt đầu đăng nhập hoặc delegated authorization |
-| `/api/auth/{provider}/handler/frame` | Nhận callback và trả kết quả về cửa sổ frontend |
-| `/api/auth/{provider}/refresh` | Kiểm tra/khôi phục phiên và làm mới thông tin xác thực khi provider hỗ trợ |
-| `/api/auth/{provider}/logout` | Kết thúc phiên của provider theo khả năng tích hợp |
+| `/api/auth/{provider}/start` | Starts sign-in or delegated authorization |
+| `/api/auth/{provider}/handler/frame` | Receives callback and returns result to frontend window |
+| `/api/auth/{provider}/refresh` | Checks/restores session and refreshes credentials when supported by provider |
+| `/api/auth/{provider}/logout` | Ends provider session per integration capability |
 
-Trong OAuth flow, auth backend tạo nonce và kiểm tra state/cookie để giảm nguy cơ login CSRF hoặc login bằng tài khoản do kẻ tấn công chọn. Callback được gửi về đúng origin frontend đã cấu hình; vì vậy `app.baseUrl` phải khớp origin người dùng truy cập.
+In the OAuth flow, the auth backend generates a nonce and validates state/cookies to mitigate login CSRF or attacker-chosen account logins. Callbacks are posted back to the configured frontend origin; therefore, `app.baseUrl` must match the origin accessed by users.
 
-### 3.2. Cấu hình sign-in provider
+### 3.2. Configuring a Sign-In Provider
 
-Ví dụ cấu hình GitHub:
+GitHub configuration example:
 
 ~~~yaml
 auth:
@@ -123,9 +123,9 @@ auth:
             - resolver: userIdMatchingUserEntityAnnotation
 ~~~
 
-Đây là ví dụ cấu trúc. `sessionDuration` là thời hạn phiên của GitHub provider; cú pháp duration được provider hỗ trợ. Resolver `userIdMatchingUserEntityAnnotation` dành cho GitHub provider và cần annotation `github.com/user-id` trong User entity, chứa GitHub numeric user ID bất biến. Các resolver khác nhau tùy auth provider; phải chọn resolver đúng với dữ liệu trả về và chính sách danh tính của tổ chức.
+This is a structural example. `sessionDuration` sets the GitHub provider session lifetime using duration syntax supported by the provider. The `userIdMatchingUserEntityAnnotation` resolver belongs to the GitHub provider and requires the `github.com/user-id` annotation on the User entity containing the immutable GitHub numeric user ID. Available resolvers vary by auth provider; choose a resolver matching the returned data and your organization's identity policy.
 
-Ví dụ User entity tương ứng:
+Corresponding User entity example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -141,26 +141,26 @@ spec:
     email: jane.doe@acme.example
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ cấu hình một sign-in resolver cho mỗi provider, trừ khi tổ chức chủ động hỗ trợ nhiều phương thức đăng nhập.
-- Nếu nhiều provider cùng cho một người đăng nhập, chúng phải ánh xạ về cùng một Backstage identity.
-- Email resolver chỉ an toàn khi provider cung cấp email đã xác minh hoặc bất biến từ nguồn đáng tin cậy.
-- Với resolver dùng local part của email làm User name, cần giới hạn `allowedDomains`.
-- Không dùng Guest provider trong production; Guest khiến nhiều người chia sẻ cùng một danh tính.
+- Configure only one sign-in resolver per provider unless the organization intentionally supports multiple login matching strategies.
+- If multiple providers allow the same person to sign in, they must map to the same Backstage identity.
+- Email resolvers are safe only when the provider supplies verified or immutable emails from a trusted source.
+- For resolvers using the email local-part as the User name, restrict `allowedDomains`.
+- Never use the Guest provider in production; Guest causes multiple users to share one identity.
 
-## 4. Backstage user token và ownership claims
+## 4. Backstage User Tokens and Ownership Claims
 
-Sau khi sign-in thành công, Backstage phát hành một user token để nhận diện người dùng trong các request nội bộ. Token này là JWT được Backstage ký và backend xác minh.
+After sign-in succeeds, Backstage issues a user token to identify the user in internal requests. This token is a JWT signed by Backstage and verified by the backend.
 
-Trong mô hình identity truyền thống:
+In the traditional identity model:
 
-| Claim | Ý nghĩa |
+| Claim | Meaning |
 | --- | --- |
-| `sub` | User EntityRef, ví dụ `user:default/jane-doe` |
-| `ent` | Ownership EntityRefs; thường chứa User và Group membership |
+| `sub` | User EntityRef, e.g., `user:default/jane-doe` |
+| `ent` | Ownership EntityRefs; typically contains User and Group memberships |
 
-Ví dụ payload minh họa:
+Illustrative payload example:
 
 ~~~json
 {
@@ -172,70 +172,70 @@ Ví dụ payload minh họa:
 }
 ~~~
 
-Tuy nhiên, ở backend system mới, ownership references được lấy qua User Info API của auth backend thay vì phụ thuộc vào claim `ent` trong JWT. Từ Backstage 1.50, `auth.omitIdentityTokenOwnershipClaim` mặc định là `true`; do đó không nên viết plugin mới bằng cách giải mã JWT rồi đọc `ent`.
+However, in the new backend system, ownership references are fetched via the auth backend's User Info API rather than relying on the `ent` claim inside the JWT. Starting with Backstage 1.50, `auth.omitIdentityTokenOwnershipClaim` defaults to `true`; therefore, new plugins should not decode JWTs manually to read `ent`.
 
-Hãy dùng frontend Identity API hoặc backend User Info Service để lấy danh tính và ownership. JWT là credential để xác thực request; không nên coi việc đọc payload token thủ công là API ổn định.
+Use the frontend Identity API or the backend User Info Service to obtain identity and ownership. The JWT is a credential for authenticating requests; do not treat manual token payload parsing as a stable API.
 
-### 4.1. EntityRef phải đầy đủ
+### 4.1. EntityRefs Must Be Fully Qualified
 
-User identity và ownership references nên dùng EntityRef đầy đủ:
+User identity and ownership references should use full EntityRefs:
 
 ~~~text
 user:default/jane-doe
 group:default/team-platform
 ~~~
 
-Tránh lưu dạng viết tắt như `jane-doe` hoặc `group:team-platform` ở ranh giới hệ thống, vì namespace mặc định có thể khác theo ngữ cảnh.
+Avoid storing shorthand forms like `jane-doe` or `group:team-platform` at system boundaries, because default namespaces can differ by context.
 
-### 4.2. Ownership không phải danh sách mọi Group cha
+### 4.2. Ownership Is Not All Ancestor Groups
 
-Resolver mặc định có thể tính ownership từ User và các Group có quan hệ `MEMBER_OF` trực tiếp. Không nên mặc định tất cả Group cha trong cấu trúc tổ chức đều xuất hiện trong ownership references. Nếu permission policy cần membership bắc cầu, hãy thiết kế và kiểm thử quy tắc đó rõ ràng.
+Default resolvers may compute ownership from the User and Groups with direct `MEMBER_OF` relations. Do not assume all ancestor Groups in the org hierarchy automatically appear in ownership references. If permission policies require transitive membership, design and test those rules explicitly.
 
-## 5. Các loại token trong Backstage
+## 5. Token Types in Backstage
 
-Không phải mọi token đều có cùng mục đích:
+Not every token serves the same purpose:
 
-| Loại | Ai phát hành? | Dùng để làm gì? |
+| Type | Issued By | Purpose |
 | --- | --- | --- |
-| Backstage user token | Auth backend | Nhận diện người dùng khi gọi backend plugin của Backstage |
-| OAuth access token của provider | GitHub, Google, GitLab hoặc IdP/resource provider | Truy cập API/tài nguyên bên ngoài theo quyền được cấp |
-| Refresh token | OAuth provider hoặc Auth backend trong offline access flow | Xin access token mới mà không cần đăng nhập lại |
-| Plugin-to-plugin token | Backstage Auth Service | Backend plugin gọi backend plugin khác với service/user principal |
-| Limited-access cookie token | Backstage backend framework | Một số route đặc biệt cần quyền truy cập giới hạn, ví dụ static resource |
+| Backstage user token | Auth backend | Identifies the user when calling Backstage backend plugins |
+| Provider OAuth access token | GitHub, Google, GitLab, or IdP/resource provider | Accesses external APIs/resources with granted permissions |
+| Refresh token | OAuth provider or Auth backend in offline access flows | Requests new access tokens without requiring re-login |
+| Plugin-to-plugin token | Backstage Auth Service | Backend plugin calling another backend plugin with service/user principal |
+| Limited-access cookie token | Backstage backend framework | Special routes needing scoped access, e.g., static resources |
 
-### 5.1. Backstage user token
+### 5.1. Backstage User Token
 
-Đây là token xác nhận user identity trong Backstage. Frontend dùng token này khi gọi backend plugin; backend xác minh token và tạo credentials object tương ứng.
+This token proves user identity within Backstage. The frontend sends this token when calling backend plugins; the backend verifies the token and constructs the corresponding credentials object.
 
-Backstage user token không phải GitHub token, Kubernetes bearer token hay cloud access key. Không gửi nó tới API bên ngoài trừ khi hệ thống đích được thiết kế để tin cậy Backstage token.
+A Backstage user token is not a GitHub token, Kubernetes bearer token, or cloud access key. Do not send it to external APIs unless the target system is explicitly designed to trust Backstage tokens.
 
-### 5.2. OAuth access token cho dịch vụ bên ngoài
+### 5.2. OAuth Access Token for External Services
 
-Khi plugin cần gọi GitHub API thay mặt người dùng, frontend có thể yêu cầu token ngắn hạn từ GitHub auth API. Các API như `githubAuthApiRef`, `gitlabAuthApiRef` hoặc SCM auth utility cung cấp abstraction phù hợp.
+When a plugin needs to call the GitHub API on behalf of the user, the frontend can request a short-lived token from the GitHub auth API. APIs such as `githubAuthApiRef`, `gitlabAuthApiRef`, or SCM auth utilities provide suitable abstractions.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~ts
 const token = await githubAuthApi.getAccessToken([
   'read:user',
 ]);
 
-// Dùng token cho GitHub API đọc profile người dùng.
+// Use the token for a GitHub API call reading the user's profile.
 ~~~
 
-Đoạn code minh họa; scope và phương thức cụ thể phụ thuộc provider/API. Với thao tác repository, workflow hoặc organization, hãy chọn scope/permission tương ứng theo tài liệu GitHub và plugin đang dùng; không yêu cầu scope rộng hơn nhu cầu thực tế. Với thao tác cần bí mật hoặc quyền hệ thống, có thể chuyển request qua backend plugin để giữ credential ở server.
+Illustrative snippet; exact scopes and methods depend on the provider/API. For repository, workflow, or organization operations, select scopes/permissions matching GitHub documentation and the active plugin; never request broader scopes than required. For operations needing privileged secrets or system permissions, route requests through a backend plugin to keep credentials server-side.
 
-### 5.3. Refresh token
+### 5.3. Refresh Token
 
-Refresh token dùng để xin access token mới mà không bắt người dùng đăng nhập lại. Nó có vòng đời dài hơn access token nên phải được bảo vệ chặt.
+Refresh tokens obtain new access tokens without forcing users to sign in again. Because they live longer than access tokens, they must be tightly protected.
 
-Trong OAuth provider flow của Backstage, nếu upstream provider hỗ trợ offline refresh, refresh token có thể được giữ trong HTTP-only cookie gắn với provider ở auth backend. Frontend gọi refresh endpoint để khôi phục phiên; không nên tự đọc cookie hoặc sao chép refresh token vào JavaScript storage.
+In Backstage's OAuth provider flow, if the upstream provider supports offline refresh, the refresh token can be kept in an HTTP-only cookie bound to the provider in the auth backend. The frontend calls the refresh endpoint to restore sessions; never read cookies manually or copy refresh tokens into JavaScript storage.
 
-### 5.4. Plugin-to-plugin service token
+### 5.4. Plugin-to-Plugin Service Token
 
-Backend plugin gọi backend plugin khác bằng Auth Service. Token được tạo theo target plugin và có thể đại diện cho chính service hoặc user ban đầu.
+Backend plugins call other backend plugins using the Auth Service. Tokens are scoped to the target plugin and can represent either the service itself or the originating user.
 
-Ví dụ:
+Example:
 
 ~~~ts
 const credentials = await httpAuth.credentials(req);
@@ -245,54 +245,54 @@ const { token } = await auth.getPluginRequestToken({
   targetPluginId: 'catalog',
 });
 
-// Gửi token ngay trong request tới Catalog backend.
+// Send the token immediately in the request to the Catalog backend.
 ~~~
 
-Nếu request được khởi tạo bởi chính plugin (không có người dùng ở request gốc), dùng `auth.getOwnServiceCredentials()` làm `onBehalfOf`. Không lưu và tái sử dụng token plugin-to-plugin; hãy tạo token ngay trước request để tránh dùng token hết hạn hoặc sai principal.
+If the request is initiated by the plugin itself (with no user on an incoming request), use `auth.getOwnServiceCredentials()` as `onBehalfOf`. Never store and reuse plugin-to-plugin tokens; generate a fresh token right before each request to avoid expired tokens or wrong principals.
 
-### 5.5. Limited-access cookie
+### 5.5. Limited-Access Cookie
 
-Một số route cần cho phép browser truy cập tài nguyên tĩnh bằng credential có quyền giới hạn. Đây là trường hợp đặc biệt, ví dụ một số luồng phục vụ TechDocs. Plugin thông thường không nên tự phát hoặc xử lý cookie loại này; hãy dùng cơ chế HTTP Auth và route policy của backend framework.
+Some routes must allow browsers to fetch static resources using a scoped credential. This is a special case, such as certain TechDocs serving flows. Ordinary plugins should not mint or handle such cookies themselves; use standard HTTP Auth and backend framework route policies.
 
-## 6. Quản lý session và refresh
+## 6. Session Management and Refresh
 
-Session là trạng thái cho phép người dùng tiếp tục làm việc mà không phải thực hiện lại toàn bộ OAuth flow cho mỗi request. Trong Backstage, session có thể được duy trì thông qua cookie/refresh mechanism của provider; access token được cấp lại khi cần.
+A session maintains state so users can continue working without repeating the full OAuth flow for every request. In Backstage, sessions can be maintained through provider cookies/refresh mechanisms; access tokens are reissued as needed.
 
-### 6.1. Session persistence trong trình duyệt
+### 6.1. Browser Session Persistence
 
-Sau khi đăng nhập, frontend có thể gọi:
+After sign-in, the frontend can call:
 
 ~~~http
 GET /api/auth/github/refresh
 ~~~
 
-Auth backend kiểm tra cookie/session của provider và trả thông tin xác thực nếu phiên còn hợp lệ. Nếu trang reload mà người dùng bị sign out, hãy kiểm tra request `/refresh` trong Network panel:
+The auth backend checks the provider's cookie/session and returns credentials if the session remains valid. If reloading the page signs the user out, inspect the `/refresh` request in the Network panel:
 
-- Cookie có được gửi tới backend không?
-- Domain, path, Secure và SameSite có phù hợp không?
-- Frontend và backend có cùng origin/cấu hình CORS mong muốn không?
-- Provider có refresh token và còn quyền refresh không?
-- Auth backend có log lỗi khi xác minh session hoặc đổi token không?
+- Is the cookie sent to the backend?
+- Are Domain, Path, Secure, and SameSite configured appropriately?
+- Do frontend and backend share the expected origin/CORS configuration?
+- Does the provider hold a refresh token and valid refresh permissions?
+- Does the auth backend log errors when verifying the session or exchanging tokens?
 
-Không phải mọi provider đều hỗ trợ refresh giống nhau. Có provider duy trì session qua cookie, có provider cần người dùng đăng nhập lại khi access token hết hạn hoặc consent bị thu hồi.
+Not all providers support refresh identically. Some maintain sessions via cookies, while others require users to re-authenticate when access tokens expire or consent is revoked.
 
-### 6.2. Session API ở frontend
+### 6.2. Frontend Session API
 
-Với auth provider có persistent session, `SessionApi` cung cấp các thao tác:
+For auth providers with persistent sessions, `SessionApi` exposes:
 
-| Method | Vai trò |
+| Method | Role |
 | --- | --- |
-| `sessionState$()` | Theo dõi trạng thái session qua Observable |
-| `signIn()` | Bắt đầu đăng nhập |
-| `signOut()` | Kết thúc session của provider; có thể reload trang |
+| `sessionState$()` | Observe session state via an Observable |
+| `signIn()` | Start sign-in |
+| `signOut()` | End provider session; may reload the page |
 
-Không phải provider nào cũng có persistent session API. Plugin nên dùng API abstraction được provider hỗ trợ thay vì tự gọi trực tiếp endpoint auth nội bộ.
+Not every provider implements a persistent session API. Plugins should use the provider-supported API abstractions rather than calling internal auth endpoints directly.
 
-### 6.3. Offline access cho CLI và MCP clients
+### 6.3. Offline Access for CLI and MCP Clients
 
-Backstage có cơ chế refresh token riêng cho client đăng nhập qua OAuth flow của auth backend, ví dụ Backstage CLI hoặc MCP client. Client có thể yêu cầu scope `offline_access`; refresh token được lưu trong database của auth backend và gắn với một offline session.
+Backstage has a dedicated refresh token mechanism for clients signing in via the auth backend's OAuth flow, such as the Backstage CLI or MCP clients. Clients can request the `offline_access` scope; refresh tokens are stored in the auth backend database and tied to an offline session.
 
-Tính năng này hiện được tài liệu hóa dưới cấu hình experimental và tắt mặc định:
+This feature is currently documented under experimental configuration and disabled by default:
 
 ~~~yaml
 auth:
@@ -300,28 +300,28 @@ auth:
     enabled: true
 ~~~
 
-Các giá trị mặc định trong tài liệu hiện hành:
+Defaults in current documentation:
 
-| Cấu hình | Mặc định | Ý nghĩa |
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| `tokenLifetime` | 30 ngày | Thời gian refresh token có hiệu lực nếu không được sử dụng; mỗi lần dùng sẽ rotate token |
-| `maxRotationLifetime` | 1 năm | Tuổi thọ tối đa của session dù refresh liên tục |
-| `maxTokensPerUser` | 20 | Số session tối đa mỗi user; khi vượt giới hạn, session ít dùng gần đây nhất bị loại |
-| `dangerouslyDisableCatalogPresenceCheck` | `false` | Có kiểm tra User còn tồn tại trong Catalog khi refresh hay không |
+| `tokenLifetime` | 30 days | How long a refresh token stays valid if unused; each use rotates the token |
+| `maxRotationLifetime` | 1 year | Maximum lifetime of a session even with continuous refreshes |
+| `maxTokensPerUser` | 20 | Maximum sessions per user; oldest least-recently-used session is evicted when exceeded |
+| `dangerouslyDisableCatalogPresenceCheck` | `false` | Whether to verify the User still exists in the Catalog during refresh |
 
-Đây là cấu hình experimental; cần kiểm tra tài liệu và phiên bản Backstage thực tế trước khi bật cho production. Không nên bật offline access chỉ vì muốn giữ phiên trình duyệt lâu hơn; hai cơ chế session này phục vụ các client/luồng khác nhau.
+Because this setting is experimental, verify documentation for your actual Backstage version before enabling it in production. Do not enable offline access simply to extend browser sessions; these two session mechanisms serve different clients/flows.
 
-### 6.4. Thu hồi session
+### 6.4. Session Revocation
 
-Client có thể thu hồi refresh token của chính nó qua endpoint:
+A client can revoke its own refresh token via:
 
 ~~~http
 POST /api/auth/v1/revoke
 ~~~
 
-Endpoint cần xác định client bằng `client_id`. Với client đăng ký động, có thể cần xác thực thêm bằng client secret.
+The endpoint requires identifying the client via `client_id`. Dynamically registered clients may also require authentication with a client secret.
 
-Một backend service được phép có thể thu hồi tất cả offline sessions của một User:
+An authorized backend service can revoke all offline sessions for a User:
 
 ~~~http
 POST /api/auth/v1/offline-sessions/revoke
@@ -332,24 +332,24 @@ Content-Type: application/json
 }
 ~~~
 
-Endpoint này chỉ chấp nhận service credentials; không cho người dùng tự gọi trực tiếp. Service gọi endpoint phải kiểm tra quyền của người yêu cầu, ví dụ chỉ cho admin thực hiện.
+This endpoint accepts service credentials only; do not allow users to invoke it directly. Any service calling it must verify the requester's permissions—for example, restricting it to admins.
 
-Thu hồi session ngăn client xin token mới. Những access token đã phát hành trước đó vẫn hợp lệ tới khi hết hạn; có thể giảm thời gian hiệu lực bằng `auth.backstageTokenExpiration`.
+Revoking a session prevents clients from obtaining new tokens. Previously issued access tokens remain valid until they expire; you can shorten their lifetime using `auth.backstageTokenExpiration`.
 
-## 7. Logout và tự động kết thúc phiên
+## 7. Logout and Automatic Session Termination
 
-Logout ở Backstage có thể gồm:
+Logout in Backstage typically involves:
 
-1. Frontend gọi `IdentityApi.signOut()` hoặc `SessionApi.signOut()`.
-2. Auth provider xử lý endpoint logout và xóa session/cookie của provider nếu hỗ trợ.
-3. Frontend loại bỏ identity hiện tại và quay lại Sign-In Page.
-4. Nếu IdP còn session riêng, lần đăng nhập sau có thể tự động đăng nhập lại mà không hỏi mật khẩu.
+1. Frontend calls `IdentityApi.signOut()` or `SessionApi.signOut()`.
+2. The auth provider handles the logout endpoint and clears provider sessions/cookies if supported.
+3. Frontend clears the current identity and returns to the Sign-In Page.
+4. If the IdP retains its own active session, subsequent sign-ins may re-authenticate automatically without prompting for a password.
 
-Vì vậy, **Backstage logout không nhất thiết là IdP global logout**. Nếu tổ chức cần single logout trên nhiều ứng dụng, phải cấu hình cơ chế logout tương ứng ở IdP/OIDC/SAML và kiểm thử end-to-end.
+Therefore, **Backstage logout is not necessarily IdP global logout**. If your organization requires single logout across multiple applications, configure the corresponding logout mechanism at the IdP/OIDC/SAML layer and test end-to-end.
 
-### 7.1. Auto Logout khi không hoạt động
+### 7.1. Auto Logout on Inactivity
 
-Backstage có component `AutoLogout` để kết thúc phiên sau một khoảng thời gian người dùng không tương tác. Ví dụ:
+Backstage provides an `AutoLogout` component to terminate sessions after a period of user inactivity. Example:
 
 ~~~tsx
 import { AutoLogout } from '@backstage/core-components';
@@ -367,7 +367,7 @@ export default app.createRoot(
 );
 ~~~
 
-Có thể cấu hình bằng app-config:
+It can also be configured via app-config:
 
 ~~~yaml
 auth:
@@ -378,11 +378,11 @@ auth:
     logoutIfDisconnected: true
 ~~~
 
-Auto Logout theo dõi hoạt động như mouse movement, click, key press và touch. Khi hết idle timeout, component kết thúc phiên và điều hướng người dùng tới trang đăng nhập. Cấu hình trong app-config có ưu tiên cao hơn props của component. Hãy chọn thời gian phù hợp chính sách tổ chức và trải nghiệm người dùng, đặc biệt với thiết bị dùng chung.
+Auto Logout monitors activity such as mouse movement, clicks, key presses, and touch events. When the idle timeout expires, it terminates the session and redirects the user to the sign-in page. Configuration in app-config takes precedence over component props. Pick timeouts suited to organizational policy and user experience, especially on shared workstations.
 
-## 8. Frontend: đọc identity và gọi backend an toàn
+## 8. Frontend: Reading Identity and Calling the Backend Safely
 
-Frontend plugin có thể dùng `IdentityApi` qua `identityApiRef` để lấy thông tin user:
+Frontend plugins can use `IdentityApi` via `identityApiRef` to retrieve user details:
 
 ~~~tsx
 import {
@@ -409,20 +409,20 @@ function CurrentUserPanel() {
 }
 ~~~
 
-Các method chính:
+Key methods:
 
-| Method | Kết quả |
+| Method | Result |
 | --- | --- |
-| `getBackstageIdentity()` | User EntityRef và ownership references trong Backstage |
-| `getProfileInfo()` | Profile nhẹ của người dùng |
-| `getCredentials()` | Token chứng minh identity của user; có thể `undefined` với demo/mock identity |
-| `signOut()` | Đăng xuất người dùng hiện tại |
+| `getBackstageIdentity()` | User EntityRef and ownership references in Backstage |
+| `getProfileInfo()` | Lightweight user profile |
+| `getCredentials()` | Token proving user identity; may be `undefined` for demo/mock identities |
+| `signOut()` | Signs out the current user |
 
-Ví dụ trên minh họa cách gọi API trong plugin; trong UI thật, hãy quản lý loading/error state và tránh gọi lặp lại mỗi lần render.
+The example illustrates calling the API inside a plugin; in real UIs, manage loading/error states and avoid re-invoking on every render.
 
-### 8.1. Ưu tiên FetchApi khi gọi backend plugin
+### 8.1. Prefer `FetchApi` When Calling Backend Plugins
 
-Khi frontend gọi Catalog hoặc backend plugin của Backstage, nên dùng `fetchApiRef`. FetchApi tự thêm Backstage token phù hợp vào request:
+When the frontend calls the Catalog or Backstage backend plugins, use `fetchApiRef`. `FetchApi` automatically attaches the appropriate Backstage token to requests:
 
 ~~~tsx
 import {
@@ -449,29 +449,29 @@ function useCatalogRequest() {
 }
 ~~~
 
-Điều này giảm việc plugin tự lấy token, tự gắn Authorization header và tự xử lý các chi tiết auth. Chỉ dùng `getCredentials()` khi thật sự cần truyền token cho một API hoặc thư viện không tích hợp FetchApi.
+This avoids plugins manually fetching tokens, attaching Authorization headers, and handling auth details. Use `getCredentials()` only when you genuinely need to pass a token to an API or library that does not integrate with `FetchApi`.
 
-### 8.2. Truy cập tài nguyên bên thứ ba
+### 8.2. Accessing Third-Party Resources
 
-Nếu plugin cần truy cập GitHub API, dùng GitHub auth API để lấy OAuth access token theo scope tối thiểu. Nếu thao tác đòi hỏi secret đặc quyền hoặc phải thực thi từ server, đưa request qua backend plugin và lưu credential ở secret manager/config backend.
+If a plugin needs to access the GitHub API, use the GitHub auth API to obtain an OAuth access token with minimal scopes. If an operation requires privileged secrets or server-side execution, route the request through a backend plugin and store credentials in a secret manager/backend config.
 
-Không gửi Backstage identity token tới GitHub, GitLab hoặc Kubernetes như thể nó là access token của các hệ thống đó. Cũng không lưu token tùy tiện trong localStorage, URL query string, log hoặc analytics event.
+Never send a Backstage identity token to GitHub, GitLab, or Kubernetes as though it were an access token for those systems. Likewise, never store tokens arbitrarily in `localStorage`, URL query strings, logs, or analytics events.
 
-## 9. Backend: Auth, HttpAuth và User Info services
+## 9. Backend: Auth, HttpAuth, and User Info Services
 
-Trong backend system mới, các core services được dùng để xử lý credential và danh tính:
+In the new backend system, core services handle credentials and identity:
 
-| Service | Trách nhiệm |
+| Service | Responsibility |
 | --- | --- |
-| `coreServices.auth` | Xác minh token, tạo credentials object, tạo token cho plugin/service khác |
-| `coreServices.httpAuth` | Trích xuất và kiểm tra credentials từ HTTP request/response |
-| `coreServices.userInfo` | Lấy User EntityRef và ownership references từ user credentials |
+| `coreServices.auth` | Verify tokens, create credentials objects, issue tokens for other plugins/services |
+| `coreServices.httpAuth` | Extract and validate credentials from HTTP requests/responses |
+| `coreServices.userInfo` | Retrieve User EntityRef and ownership references from user credentials |
 
-`coreServices.identity` và `coreServices.tokenManager` là các service cũ/deprecated trong backend system mới; plugin mới nên dùng Auth, HttpAuth và User Info services.
+`coreServices.identity` and `coreServices.tokenManager` are legacy/deprecated services in the new backend system; new plugins should use Auth, HttpAuth, and User Info services.
 
-### 9.1. Lấy user identity trong backend plugin
+### 9.1. Getting User Identity in a Backend Plugin
 
-Ví dụ backend plugin chỉ cho phép user principal gọi endpoint `/me`:
+Example backend plugin allowing only user principals to call `/me`:
 
 ~~~ts
 import {
@@ -513,19 +513,19 @@ export default createBackendPlugin({
 });
 ~~~
 
-Ở ví dụ:
+In this example:
 
-1. `httpAuth.credentials(req, { allow: ['user'] })` chỉ chấp nhận request có user principal.
-2. `userInfo.getUserInfo(credentials)` trả về `userEntityRef` và `ownershipEntityRefs`.
-3. Plugin trả thông tin cần thiết cho client, không cần tự giải mã JWT.
+1. `httpAuth.credentials(req, { allow: ['user'] })` accepts only requests with a user principal.
+2. `userInfo.getUserInfo(credentials)` returns `userEntityRef` and `ownershipEntityRefs`.
+3. The plugin returns the needed info to the client without decoding JWTs manually.
 
-Nếu endpoint chấp nhận cả user và service principal, hãy lấy credentials theo chính sách phù hợp rồi kiểm tra `auth.isPrincipal(credentials, 'user')` trước khi gọi User Info Service. User Info Service không xử lý service principal.
+If an endpoint accepts both user and service principals, extract credentials per the appropriate policy and check `auth.isPrincipal(credentials, 'user')` before calling the User Info Service. The User Info Service does not accept service principals.
 
-### 9.2. Xác minh request credentials
+### 9.2. Verifying Request Credentials
 
-Phần lớn plugin không cần thao tác trực tiếp với raw token. Backend framework áp dụng auth policy cho route trước khi code handler được gọi; khi handler cần biết principal là ai, dùng `httpAuth.credentials(req)`.
+Most plugins do not need to touch raw tokens directly. The backend framework enforces the route's auth policy before the handler runs; when the handler needs to know who the principal is, call `httpAuth.credentials(req)`.
 
-Ví dụ chỉ cho user:
+User-only example:
 
 ~~~ts
 const credentials = await httpAuth.credentials(req, {
@@ -533,11 +533,11 @@ const credentials = await httpAuth.credentials(req, {
 });
 ~~~
 
-Mặc định, HttpAuth chấp nhận user và service credentials, trừ limited-access credentials. Chỉ bật `allowLimitedAccess: true` khi route được thiết kế rõ ràng để nhận cookie có quyền giới hạn.
+By default, HttpAuth accepts user and service credentials, excluding limited-access credentials. Enable `allowLimitedAccess: true` only when a route is explicitly designed to accept limited-access cookies.
 
-### 9.3. Tạo token gọi plugin khác
+### 9.3. Minting Tokens to Call Other Plugins
 
-Khi một backend plugin gọi Catalog thay mặt user ban đầu:
+When a backend plugin calls the Catalog on behalf of the originating user:
 
 ~~~ts
 const credentials = await httpAuth.credentials(req);
@@ -557,7 +557,7 @@ const response = await fetch(
 );
 ~~~
 
-Nếu tác vụ do plugin tự khởi tạo, không có user request ban đầu:
+If the task is initiated by the plugin itself with no incoming user request:
 
 ~~~ts
 const { token } = await auth.getPluginRequestToken({
@@ -566,20 +566,20 @@ const { token } = await auth.getPluginRequestToken({
 });
 ~~~
 
-Token được tạo theo target plugin và principal. Không cache token rồi dùng lại lâu dài; hãy tạo ngay trước khi gọi. Với luồng on-behalf-of, giữ nguyên credentials ban đầu để permission và danh tính được truyền đúng qua chuỗi request.
+Tokens are issued per target plugin and principal. Never cache tokens for long-term reuse; generate them right before calling. For on-behalf-of flows, preserve the original credentials so permissions and identity propagate accurately down the call chain.
 
-## 10. Session, token và dữ liệu người dùng trong quy trình DEVOPS_BACKSTAGE
+## 10. Sessions, Tokens, and User Data in DEVOPS_BACKSTAGE Workflows
 
-Một ví dụ thực tế:
+A practical example:
 
-1. Jane mở Backstage và đăng nhập bằng GitHub Enterprise hoặc OIDC provider của công ty.
-2. Auth backend xác thực với IdP, sau đó resolver ánh xạ tài khoản thành `user:default/jane-doe`.
-3. Resolver tính ownership references từ User và membership trong Catalog.
-4. Backstage cấp user token để frontend gọi Catalog, Scaffolder và plugin nội bộ.
-5. Khi frontend gọi GitHub API, GitHub auth API cung cấp OAuth access token có scope phù hợp.
-6. Khi backend plugin gọi Catalog, Auth Service tạo service/plugin token đúng target.
-7. Khi Jane logout, frontend gọi signOut và auth provider kết thúc session theo khả năng hỗ trợ.
-8. Nếu Jane rời tổ chức, IdP khóa tài khoản; các session cần được revoke, credential ngoài Backstage bị thu hồi và Catalog cập nhật User/Group.
+1. Jane opens Backstage and signs in using GitHub Enterprise or the company's OIDC provider.
+2. The auth backend authenticates with the IdP, and the resolver maps the account to `user:default/jane-doe`.
+3. The resolver computes ownership references from the User and Catalog memberships.
+4. Backstage issues a user token so the frontend can call Catalog, Scaffolder, and internal plugins.
+5. When the frontend calls the GitHub API, the GitHub auth API supplies an OAuth access token with appropriate scopes.
+6. When a backend plugin calls Catalog, the Auth Service creates a service/plugin token scoped to the target.
+7. When Jane logs out, the frontend calls `signOut` and the auth provider closes the session as supported.
+8. If Jane leaves the organization, the IdP locks the account; sessions must be revoked, external credentials revoked, and Catalog Users/Groups updated.
 
 ~~~mermaid
 flowchart TD
@@ -601,34 +601,34 @@ flowchart TD
     SVC --> CAT
 ~~~
 
-Sơ đồ cho thấy các token khác nhau được sử dụng ở các ranh giới khác nhau. Ví dụ, token user của Backstage được dùng cho request nội bộ; token OAuth GitHub dùng cho GitHub API; service token dùng cho giao tiếp plugin-to-plugin.
+The diagram shows that different tokens are used across different boundaries. For instance, the Backstage user token serves internal requests; the GitHub OAuth token serves the GitHub API; service tokens serve plugin-to-plugin communication.
 
-## 11. Bảo mật phiên và token
+## 11. Session and Token Security
 
-### 11.1. Bảo vệ secret và token
+### 11.1. Protecting Secrets and Tokens
 
-- Lưu OAuth client secret, private key và provider credentials trong secret manager hoặc biến môi trường được quản lý.
-- Không commit token vào `app-config.yaml`, repository hoặc Software Template.
-- Không log Authorization header, cookie, refresh token, raw auth response hoặc toàn bộ JWT.
-- Không truyền token qua URL query string; URL có thể xuất hiện trong browser history, proxy log và analytics.
-- Dùng HTTPS cho frontend/backend và endpoint IdP.
-- Giới hạn OAuth scopes theo nguyên tắc least privilege.
-- Không tự lưu token vào localStorage hoặc IndexedDB nếu Backstage đã cung cấp API quản lý credential.
-- Với cookie, giữ cấu hình domain/path/Secure/HttpOnly/SameSite phù hợp với origin và kiến trúc reverse proxy.
+- Store OAuth client secrets, private keys, and provider credentials in a secret manager or managed environment variables.
+- Never commit tokens into `app-config.yaml`, repositories, or Software Templates.
+- Never log Authorization headers, cookies, refresh tokens, raw auth responses, or full JWTs.
+- Never pass tokens via URL query strings; URLs appear in browser history, proxy logs, and analytics.
+- Use HTTPS for frontend/backend and IdP endpoints.
+- Restrict OAuth scopes following the principle of least privilege.
+- Do not store tokens manually in `localStorage` or `IndexedDB` when Backstage already provides credential management APIs.
+- For cookies, keep `Domain`/`Path`/`Secure`/`HttpOnly`/`SameSite` attributes aligned with your origins and reverse proxy architecture.
 
-### 11.2. Bảo vệ resolver và identity mapping
+### 11.2. Protecting Resolvers and Identity Mapping
 
-Sign-in resolver là một phần của ranh giới bảo mật. Resolver yếu có thể ánh xạ nhầm tài khoản bên ngoài vào User nội bộ hoặc cho phép người ngoài tổ chức đăng nhập.
+The sign-in resolver is part of the security boundary. A weak resolver can map an external account to an internal User or allow outsiders into the portal.
 
-- Chỉ cho phép một resolver đáng tin cậy cho mỗi provider nếu không có nhu cầu đặc biệt.
-- Dùng immutable ID hoặc annotation đã được kiểm soát.
-- Nếu dùng email, phải xác minh email là authoritative và thuộc domain được phép.
-- Không bật sign-in không cần User Catalog nếu chưa có allow-list hoặc kiểm tra membership thay thế.
-- Nếu nhiều provider cùng cho đăng nhập, đảm bảo cùng một người luôn nhận cùng Backstage identity.
+- Permit only one trusted resolver per provider unless there is an explicit need.
+- Use immutable IDs or controlled annotations.
+- If using email, ensure it is authoritative and belongs to allowed domains.
+- Never enable sign-in without a Catalog User unless alternative allow-lists or membership checks exist.
+- If multiple providers support login, ensure the same individual always receives the same Backstage identity.
 
-### 11.3. Giữ auth policy mặc định của backend
+### 11.3. Preserve the Backend's Default Auth Policy
 
-Backend system mới có auth policy mặc định để xác minh request giữa các plugin. Không bật:
+The new backend system enforces a default auth policy verifying requests between plugins. Do not enable:
 
 ~~~yaml
 backend:
@@ -636,108 +636,108 @@ backend:
     dangerouslyDisableDefaultAuthPolicy: true
 ~~~
 
-trừ trường hợp đặc biệt đã đánh giá rủi ro và có lớp bảo vệ ingress phù hợp. Cấu hình này làm suy yếu hoặc tắt việc phát hành/xác minh token giữa các backend plugin, khiến endpoint có thể bị gọi mà không có xác thực cần thiết.
+except in extraordinary cases with an explicit risk assessment and compensating ingress protection. This setting weakens or disables token issuance/verification across backend plugins, leaving endpoints exposed without required authentication.
 
-### 11.4. Session expiration và revocation
+### 11.4. Session Expiration and Revocation
 
-Khi người dùng nghỉ việc hoặc credential bị lộ:
+When a user leaves or a credential is exposed:
 
-1. Disable tài khoản ở IdP.
-2. Thu hồi refresh token/session của provider.
-3. Thu hồi offline sessions của Backstage nếu tính năng đó được bật.
-4. Rút quyền và credential ở Git, CI/CD, cloud, Kubernetes và secret manager.
-5. Giảm thời hạn Backstage token nếu cần để giới hạn khoảng thời gian token đã phát hành còn hiệu lực.
-6. Kiểm tra các phiên còn hoạt động và audit event sau revocation.
+1. Disable the account in the IdP.
+2. Revoke provider refresh tokens/sessions.
+3. Revoke Backstage offline sessions if enabled.
+4. Revoke access and credentials in Git, CI/CD, cloud, Kubernetes, and secret managers.
+5. Shorten the Backstage token lifetime if necessary to limit the window in which issued tokens stay valid.
+6. Inspect active sessions and audit events after revocation.
 
-Thu hồi refresh session không tự làm mọi access token đã cấp biến mất ngay lập tức; token đang tồn tại có thể hợp lệ đến khi hết hạn. Vì vậy, thời hạn token và quy trình incident response phải được thiết kế đồng bộ.
+Revoking a refresh session does not immediately invalidate all previously issued access tokens; existing tokens may stay valid until expiry. Therefore, token lifetimes and incident response procedures must be designed together.
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Sign-in báo provider chưa hỗ trợ sign-in | Provider chỉ được cấu hình cho delegated access | Kiểm tra `signIn.resolvers` và frontend SignInPage |
-| Provider bị misconfigured | Thiếu client ID/secret, sai environment hoặc URL | Kiểm tra config, environment variables và backend logs |
-| Origin không được phép | `app.baseUrl` không khớp origin trình duyệt | Kiểm tra địa chỉ trên browser và cấu hình auth |
-| Báo User not found | Resolver yêu cầu User entity nhưng Catalog chưa có bản ghi phù hợp | Kiểm tra EntityRef, annotation và Catalog ingestion |
-| Reload trang bị sign out | Refresh endpoint lỗi hoặc cookie không được gửi | Network panel, lọc `/api/auth/{provider}/refresh` |
-| Token hết hạn khi gọi backend | Client dùng token cũ hoặc không dùng FetchApi | Dùng FetchApi hoặc lấy credentials mới |
-| Backend plugin từ chối service token | Sai target plugin ID, principal hoặc token hết hạn | Kiểm tra `getPluginRequestToken` và request target |
-| User Info không hoạt động | Credentials là service principal hoặc không phải user principal | Kiểm tra `httpAuth.credentials` và `auth.isPrincipal` |
-| User vẫn có ownership cũ | Membership Catalog chưa cập nhật hoặc identity chưa refresh | Kiểm tra User/Group relations và session refresh |
-| Logout xong tự đăng nhập lại | IdP còn session SSO riêng | Kiểm tra logout flow của IdP và Backstage provider |
-| Session bị thu hồi nhưng request vẫn chạy | Access token đã phát hành chưa hết hạn | Kiểm tra token expiration và policy ở backend |
+| Sign-in says provider does not support sign-in | Provider configured only for delegated access | Check `signIn.resolvers` and frontend `SignInPage` |
+| Provider misconfigured | Missing client ID/secret, wrong environment, or wrong URL | Check config, environment variables, and backend logs |
+| Origin not allowed | `app.baseUrl` does not match browser origin | Check browser address and auth configuration |
+| User not found error | Resolver requires User entity missing from Catalog | Check EntityRef, annotations, and Catalog ingestion |
+| Page reload signs user out | Refresh endpoint fails or cookie not sent | Network panel, filter `/api/auth/{provider}/refresh` |
+| Expired token calling backend | Client using stale token or bypassing `FetchApi` | Use `FetchApi` or obtain fresh credentials |
+| Backend plugin rejects service token | Wrong target plugin ID, principal, or expired token | Check `getPluginRequestToken` and target plugin |
+| User Info fails | Credentials are a service principal, not a user principal | Check `httpAuth.credentials` and `auth.isPrincipal` |
+| User still has old ownership | Catalog membership not updated or identity not refreshed | Check User/Group relations and session refresh |
+| Logging out signs right back in | IdP still holds an active SSO session | Check IdP and Backstage provider logout flows |
+| Session revoked but requests still succeed | Issued access token has not expired yet | Check token expiration and backend policy |
 
-### 12.1. Kiểm tra refresh
+### 12.1. Checking Refresh
 
-Nếu reload trang khiến người dùng bị đăng xuất:
+If reloading the page logs the user out:
 
-1. Mở Developer Tools → Network.
-2. Lọc request có `/refresh`.
-3. Tìm request tới `{backend.baseUrl}/api/auth/{provider}/refresh`.
-4. Kiểm tra status code, response và cookie request/response.
-5. Xem backend logs để xác định provider, refresh token hoặc origin bị lỗi.
+1. Open Developer Tools → Network.
+2. Filter requests containing `/refresh`.
+3. Locate requests to `{backend.baseUrl}/api/auth/{provider}/refresh`.
+4. Inspect status code, response body, and request/response cookies.
+5. Check backend logs to pinpoint provider, refresh token, or origin errors.
 
-Có thể có nhiều request refresh khi frontend kiểm tra các provider khác nhau. Tập trung vào provider dùng cho sign-in chính.
+Multiple refresh requests may appear as the frontend checks various providers. Focus on the primary sign-in provider.
 
-### 12.2. Kiểm tra identity và token
+### 12.2. Checking Identity and Tokens
 
-Nếu sign-in thành công nhưng plugin không nhận đúng user:
+If sign-in succeeds yet a plugin receives the wrong user:
 
-- Kiểm tra resolver đang dùng và kết quả User EntityRef.
-- Kiểm tra ownership references trong User Info API.
-- Xác nhận User/Group entity và quan hệ membership đã được Catalog xử lý.
-- Kiểm tra plugin có dùng Auth/HttpAuth/UserInfo services hay đang dựa vào service cũ.
-- Không debug bằng cách log raw token hoặc cookie; chỉ ghi thông tin principal đã được xác thực ở mức cần thiết.
+- Check the active resolver and resulting User EntityRef.
+- Check ownership references returned by the User Info API.
+- Confirm User/Group entities and membership relations were processed by the Catalog.
+- Verify the plugin uses Auth/HttpAuth/UserInfo services rather than legacy services.
+- Never debug by logging raw tokens or cookies; log only authenticated principal details as needed.
 
-## 13. Checklist triển khai authentication cho DEVOPS_BACKSTAGE
+## 13. Authentication Implementation Checklist for DEVOPS_BACKSTAGE
 
-### Trước production
+### Pre-Production
 
-- [ ] Chọn IdP/provider phù hợp với chính sách tổ chức.
-- [ ] Cấu hình auth backend và Sign-In Page ở frontend.
-- [ ] Chọn một sign-in resolver ổn định, ánh xạ đúng User EntityRef.
-- [ ] Đồng bộ User/Group vào Catalog nếu resolver và ownership cần dữ liệu này.
-- [ ] Xác minh profile email/subject và annotation identity.
-- [ ] Cấu hình secret qua secret manager/environment.
-- [ ] Bảo đảm `app.baseUrl`, `backend.baseUrl`, CORS và origin khớp.
-- [ ] Dùng FetchApi cho frontend gọi backend.
-- [ ] Dùng Auth/HttpAuth/UserInfo services trong backend plugin.
-- [ ] Giữ default backend auth policy.
-- [ ] Thiết lập session lifetime, logout và auto logout theo yêu cầu bảo mật.
-- [ ] Xác định cách revoke session khi user nghỉ việc hoặc credential bị lộ.
-- [ ] Kiểm tra log/audit không chứa token hoặc secret.
+- [ ] Select IdP/provider aligned with organizational policy.
+- [ ] Configure auth backend and frontend Sign-In Page.
+- [ ] Choose a stable sign-in resolver mapping accurately to User EntityRefs.
+- [ ] Sync Users/Groups into the Catalog if resolvers and ownership rely on this data.
+- [ ] Verify profile emails/subjects and identity annotations.
+- [ ] Supply secrets via secret manager/environment variables.
+- [ ] Ensure `app.baseUrl`, `backend.baseUrl`, CORS, and origins align.
+- [ ] Use `FetchApi` for frontend calls to the backend.
+- [ ] Use Auth/HttpAuth/UserInfo services in backend plugins.
+- [ ] Keep the default backend auth policy enabled.
+- [ ] Configure session lifetimes, logout, and auto logout per security requirements.
+- [ ] Define how sessions are revoked on offboarding or credential compromise.
+- [ ] Verify logs/audits contain no tokens or secrets.
 
-### Kiểm thử vận hành
+### Operational Testing
 
-- Đăng nhập bằng tài khoản hợp lệ.
-- Từ chối tài khoản không thuộc tổ chức hoặc không có User mapping hợp lệ.
-- Reload trang và xác minh refresh session.
-- Gọi Catalog API qua FetchApi.
-- Kiểm tra User Info và ownership references.
-- Logout và xác minh session bị kết thúc.
-- Thử token hết hạn hoặc bị revoke.
-- Kiểm tra permission sau khi membership thay đổi.
-- Thực hiện offboarding test và xác minh các hệ thống đích đã thu hồi quyền.
+- Sign in with a valid account.
+- Reject accounts outside the organization or lacking valid User mapping.
+- Reload the page and verify session refresh.
+- Call Catalog API via `FetchApi`.
+- Inspect User Info and ownership references.
+- Log out and confirm session termination.
+- Test expired or revoked tokens.
+- Verify permissions after membership changes.
+- Run an offboarding test and confirm target systems revoke access.
 
-## 14. Bài thực hành định hướng
+## 14. Guided Practice Exercise
 
-Hãy thiết kế authentication cho một Backstage portal của tổ chức Acme:
+Design authentication for Acme's Backstage portal:
 
-1. Dùng GitHub Enterprise hoặc OIDC provider của công ty làm sign-in chính.
-2. Cấu hình frontend Sign-In Page và auth backend provider.
-3. Chọn sign-in resolver ánh xạ external identity sang `user:default/<name>` bằng immutable identifier.
-4. Đồng bộ User/Group từ nguồn tổ chức để ownership references được tính đúng.
-5. Viết một frontend component đọc `IdentityApi` và hiển thị user profile.
-6. Dùng `FetchApi` gọi Catalog API, xác minh Backstage token được thêm tự động.
-7. Viết backend endpoint `/me` sử dụng `httpAuth.credentials` và `userInfo.getUserInfo`.
-8. Thực hiện một request plugin-to-plugin bằng `auth.getPluginRequestToken` với target là Catalog.
-9. Bật auto logout theo idle timeout 30 phút.
-10. Nếu bật offline access cho CLI/MCP, cấu hình session lifetime và thử revoke một session.
-11. Mô phỏng nhân viên nghỉ việc: disable ở IdP, revoke session, cập nhật Catalog membership và kiểm tra token cũ.
+1. Use GitHub Enterprise or the company's OIDC provider as primary sign-in.
+2. Configure the frontend Sign-In Page and auth backend provider.
+3. Choose a sign-in resolver mapping external identities to `user:default/<name>` via an immutable identifier.
+4. Sync Users/Groups from the organizational source so ownership references are computed accurately.
+5. Build a frontend component reading `IdentityApi` and displaying the user profile.
+6. Use `FetchApi` to call the Catalog API and verify the Backstage token is attached automatically.
+7. Write a backend `/me` endpoint using `httpAuth.credentials` and `userInfo.getUserInfo`.
+8. Make a plugin-to-plugin request using `auth.getPluginRequestToken` targeting Catalog.
+9. Enable auto logout with a 30-minute idle timeout.
+10. If enabling offline access for CLI/MCP, configure session lifetimes and test revoking a session.
+11. Simulate employee offboarding: disable in IdP, revoke sessions, update Catalog memberships, and test stale tokens.
 
-**Kết quả mong đợi:** người học phân biệt được session, Backstage user token, OAuth access token và service token; biết lấy identity ở frontend/backend bằng API chính thức; hiểu refresh/logout/revocation và thiết kế quy trình bảo vệ danh tính, phiên đăng nhập và quyền truy cập trong DEVOPS_BACKSTAGE.
+**Expected outcome:** learners distinguish sessions, Backstage user tokens, OAuth access tokens, and service tokens; retrieve identities in frontend/backend via official APIs; understand refresh/logout/revocation; and design workflows protecting identities, login sessions, and access rights in DEVOPS_BACKSTAGE.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Authentication in Backstage](https://backstage.io/docs/auth/)
 - [Backstage – Sign-in Identities and Resolvers](https://backstage.io/docs/auth/identity-resolver/)

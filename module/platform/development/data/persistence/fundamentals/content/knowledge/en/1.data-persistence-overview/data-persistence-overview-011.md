@@ -1,59 +1,59 @@
-# Lộ trình học từ thao tác lưu đơn giản đến xử lý lỗi và đồng thời
+# Learning Roadmap: From Simple Saves to Error Handling and Concurrency
 
-## 1. Vì sao cần một lộ trình học persistence?
+## 1. Why Follow a Structured Persistence Learning Path?
 
-Khi xây dựng ứng dụng Java, việc ghi một bản ghi xuống cơ sở dữ liệu thường khá dễ. Khó hơn là bảo đảm bản ghi **vẫn tồn tại sau khi ứng dụng khởi động lại**, **đúng với quy tắc nghiệp vụ**, **không bị ghi sai khi nhiều yêu cầu đến cùng lúc** và **có thể phục hồi khi hệ thống gặp lỗi**.
+When building a Java application, writing a single record to a database is usually easy. What is far harder is ensuring the record **survives application restarts**, **satisfies business rules**, **never corrupts under concurrent requests**, and **can be recovered when the system fails**.
 
-Persistence (lưu trữ bền vững) là năng lực đưa trạng thái cần giữ lâu dài ra khỏi bộ nhớ tạm của tiến trình, đọc lại trạng thái đó và duy trì tính đúng đắn của nó qua các lần chạy. Một lệnh `INSERT` thành công mới là điểm khởi đầu. Phần còn lại liên quan đến mô hình dữ liệu, lược đồ, truy vấn, chỉ mục, giao dịch, cô lập, kiểm soát đồng thời, kết nối, bảo mật, sao lưu và vận hành.
+Persistence is the capability to move state that must endure long-term out of transient process memory, read it back, and maintain its correctness across runs. A single successful `INSERT` is only the beginning. The rest involves data models, schemas, queries, indexes, transactions, isolation, concurrency control, connections, security, backups, and operations.
 
-Bài này là bản đồ học tập cho module `DATA_PERSISTENCE_FUNDAMENTALS`. Mục tiêu cuối cùng là thiết kế được ranh giới persistence cho ứng dụng Java, giải thích được các đánh đổi và xử lý những lỗi thực tế thay vì chỉ viết các thao tác CRUD.
+This lesson is the learning map for the `DATA_PERSISTENCE_FUNDAMENTALS` module. The ultimate goal is designing Java persistence boundaries, explaining tradeoffs, and handling production failure modes rather than merely writing CRUD operations.
 
-### Tình huống xuyên suốt
+### Running Scenario
 
-Xét một ứng dụng đăng ký workshop có số chỗ giới hạn. Người dùng chọn một sự kiện và nhấn **Đăng ký**. Hệ thống phải thỏa mãn ba quy tắc:
+Consider a workshop registration application with limited capacity. A user selects an event and clicks **Register**. The system must uphold three rules:
 
-1. Số chỗ còn lại không được âm; tổng số chỗ đã đăng ký không được vượt quá sức chứa.
-2. Với chính sách mỗi người một suất cho một sự kiện, một người không thể có hai bản đăng ký của cùng sự kiện.
-3. Khi đăng ký thành công, **việc giảm số chỗ** và **việc tạo bản đăng ký** phải cùng có hiệu lực; nếu một bước thất bại thì không được để hệ thống ở trạng thái nửa chừng.
+1. Remaining seats must never become negative; total registrations must never exceed capacity.
+2. Under a one-seat-per-person-per-event policy, one person cannot hold two registrations for the same event.
+3. On successful registration, **decrementing seats** and **creating the registration record** must take effect together; if either step fails, the system must not remain half-updated.
 
-Ba quy tắc này sẽ dẫn dắt từng chặng học. Khi hệ thống lớn lên, có thể thay quy tắc thứ hai bằng khóa chống lặp yêu cầu (idempotency key) nếu một người được đặt nhiều suất.
+These three rules guide every stage of learning. As the system grows, the second rule can later expand into request deduplication (idempotency keys) if one person is allowed to book multiple seats.
 
-## 2. Bản đồ các chặng học
+## 2. Roadmap of Learning Stages
 
-Hãy học theo thứ tự: tạo dữ liệu đúng, đọc đúng, cập nhật nhất quán, rồi mới xử lý lỗi và đồng thời. Có thể quay lại tối ưu từng chặng khi đã đo được vấn đề.
+Follow this sequence: create valid data first, read accurately, update consistently, and then tackle failures and concurrency. You can revisit and optimize earlier stages once real bottlenecks are measured.
 
-| Chặng | Câu hỏi cần trả lời | Sản phẩm thực hành | Dấu hiệu đã nắm vững |
+| Stage | Question to answer | Practice artifact | Mastery signal |
 | --- | --- | --- | --- |
-| 1. Lưu và đọc | Dữ liệu sống ở đâu sau khi tiến trình Java kết thúc? | Tạo, đọc, sửa, xóa một bản ghi | Khởi động lại ứng dụng và vẫn đọc được dữ liệu đã lưu |
-| 2. Mô hình và schema | Những ràng buộc nào phải đúng dù có nhiều đường ghi dữ liệu? | Lược đồ `events` và `reservations` | Khóa, quan hệ và ràng buộc chặn dữ liệu sai |
-| 3. Truy vấn và chỉ mục | Lấy đúng dữ liệu với chi phí chấp nhận được bằng cách nào? | Truy vấn theo sự kiện và người dùng | Giải thích được vì sao thêm hoặc bỏ một chỉ mục |
-| 4. Ranh giới Java | Đặt SQL, ánh xạ dữ liệu và lỗi cơ sở dữ liệu ở lớp nào? | Repository/gateway dùng `DataSource` | Mã nghiệp vụ không phụ thuộc vào chi tiết câu SQL |
-| 5. Giao dịch | Nhiều thay đổi liên quan phải thành công cùng nhau thế nào? | Một thao tác đăng ký có `commit`/`rollback` | Lỗi giữa chừng không làm mất đồng bộ số chỗ |
-| 6. Lỗi và khôi phục | Khi mất kết nối hoặc không biết `commit` đã thành công chưa thì sao? | Phân loại lỗi, chống lặp, thử lại có giới hạn | Không nhân đôi kết quả khi yêu cầu được gửi lại |
-| 7. Đồng thời và cô lập | Hai yêu cầu cùng tranh chỗ cuối cùng được giải quyết thế nào? | Thử nghiệm đăng ký song song | Không vượt sức chứa và hiểu được cách DB bảo vệ quy tắc |
-| 8. Tiến hóa và vận hành | Dữ liệu tiếp tục an toàn khi triển khai và chạy lâu dài ra sao? | Migration, kiểm soát quyền, phục hồi bản sao lưu | Thay đổi schema và phục hồi được kiểm chứng |
-| 9. Hiệu năng | Chỗ chậm nằm ở câu SQL, kết nối hay tranh chấp? | Đo độ trễ, kế hoạch truy vấn và tải đồng thời | Có số đo trước và sau mỗi thay đổi |
+| 1. Save and read | Where does data live after the Java process exits? | Create, read, update, and delete a record | Restart the app and still read back saved data |
+| 2. Model and schema | Which constraints must hold regardless of write path? | `events` and `reservations` schema | Keys, relationships, and constraints reject invalid data |
+| 3. Queries and indexes | How do we retrieve the right data at acceptable cost? | Queries by event and by user | Able to explain why to add or drop an index |
+| 4. Java boundaries | Where do SQL, mapping, and DB errors belong? | Repository/gateway using `DataSource` | Business code stays independent of raw SQL details |
+| 5. Transactions | How do multiple related changes succeed together? | Registration flow with `commit`/`rollback` | Mid-operation errors never desynchronize seat counts |
+| 6. Errors and recovery | What if connections drop or `commit` outcome is unknown? | Error classification, deduplication, bounded retries | Resubmitting a request never duplicates outcomes |
+| 7. Concurrency and isolation | How do two requests competing for the last seat resolve? | Concurrent registration tests | Never exceeds capacity; can explain how the DB enforces rules |
+| 8. Evolution and operations | How does data stay safe during deploys and long-term operation? | Migrations, access control, backup restores | Schema changes and restores are tested and verified |
+| 9. Performance | Is the slowdown in SQL, connections, or contention? | Measure latency, query plans, and concurrent load | Before-and-after metrics validate each change |
 
-## 3. Chặng 1 — Bắt đầu bằng một vòng ghi–đọc hoàn chỉnh
+## 3. Stage 1 — Start with a Complete Write–Read Cycle
 
-Trước khi học framework, hãy thực hiện một vòng đơn giản: mở kết nối, ghi một sự kiện, đọc lại bằng khóa định danh, cập nhật tiêu đề, rồi xóa một bản ghi thử nghiệm. Làm lại thao tác đọc sau khi tắt và khởi động lại ứng dụng.
+Before adopting frameworks, walk through a simple cycle: open a connection, insert an event, read it back by identifier, update its title, and delete a test record. Re-run the read after shutting down and restarting the application.
 
-Phân biệt các khái niệm ngay từ đầu:
+Distinguish these concepts from day one:
 
-- **Bộ nhớ Java:** đối tượng trong heap biến mất khi tiến trình kết thúc.
-- **Bộ nhớ đệm (cache):** giúp đọc nhanh nhưng không tự bảo đảm dữ liệu đã được lưu bền vững.
-- **Kho dữ liệu bền vững:** ví dụ cơ sở dữ liệu quan hệ; mức bảo đảm sau `commit` còn phụ thuộc cấu hình durability và cơ chế lưu trữ.
-- **Sao lưu:** bản sao dùng để khôi phục khi dữ liệu chính bị mất hoặc hỏng; ghi thành công xuống cơ sở dữ liệu không thay thế cho sao lưu.
+- **Java memory:** heap objects vanish when the process exits.
+- **Cache:** speeds up reads but does not inherently guarantee durable persistence.
+- **Durable data store:** for example, a relational database; post-`commit` guarantees still depend on durability settings and storage mechanics.
+- **Backups:** copies used to restore when primary data is lost or corrupted; writing successfully to a database does not replace backups.
 
-Một phép thử tối thiểu: ghi bản ghi, đóng kết nối, khởi động lại ứng dụng, đọc đúng bản ghi. Sau đó thử lưu một bản ghi không hợp lệ để xem lỗi được trả về ở đâu.
+A minimal check: insert a record, close the connection, restart the application, and read the exact record back. Then intentionally try saving an invalid record to observe where errors surface.
 
-**Bài tập:** tạo sự kiện có `id = 42`, tên “Workshop Java” và hai chỗ. Viết các hàm tạo và tra cứu sự kiện theo `id`; ghi nhận điều gì xảy ra khi `id` đã tồn tại.
+**Exercise:** create an event with `id = 42`, title “Java Workshop”, and capacity two. Implement create and lookup-by-`id` methods; observe what happens when `id` already exists.
 
-## 4. Chặng 2 — Chuyển quy tắc nghiệp vụ thành mô hình dữ liệu
+## 4. Stage 2 — Turning Business Rules into a Data Model
 
-Mỗi bảng nên đại diện cho một loại thực thể hoặc quan hệ có ý nghĩa. Mỗi bản ghi cần một định danh ổn định. Dùng khóa ngoại, khóa duy nhất, `NOT NULL` và `CHECK` để áp dụng các quy tắc có thể diễn đạt trực tiếp ở tầng dữ liệu; việc kiểm tra tại giao diện hoặc Java vẫn hữu ích nhưng không đủ khi có nhiều nguồn ghi.
+Each table should represent a meaningful entity or relationship. Every record needs a stable identifier. Use foreign keys, unique constraints, `NOT NULL`, and `CHECK` for rules expressible directly at the data layer; UI or Java checks remain helpful yet cannot protect integrity alone across multiple writers.
 
-Ví dụ sau dùng cú pháp gần PostgreSQL; cách khai báo cột tự tăng, thời gian và ràng buộc có thể khác ở hệ quản trị khác.
+The example below uses PostgreSQL-like syntax; auto-increment columns, timestamp types, and constraint syntax differ across DBMSs.
 
 ```sql
 CREATE TABLE events (
@@ -73,51 +73,51 @@ CREATE TABLE reservations (
 );
 
 INSERT INTO events (id, title, capacity, seats_remaining)
-VALUES (42, 'Workshop Java', 2, 2);
+VALUES (42, 'Java Workshop', 2, 2);
 ```
 
-Ở đây:
+Here:
 
-- `events.id` là khóa chính. Ứng dụng thực tế có thể chọn cơ chế tạo ID phù hợp; ví dụ dùng ID cố định để dễ thực hành.
-- `reservations.event_id` là khóa ngoại; không thể đăng ký vào một sự kiện không tồn tại.
-- `UNIQUE (event_id, user_id)` ngăn một người có hai bản đăng ký cho cùng sự kiện.
-- `CHECK` chặn `seats_remaining` âm hoặc lớn hơn `capacity`, nhưng **chưa tự bảo đảm** số chỗ còn lại khớp số bản đăng ký. Sự nhất quán giữa hai bảng cần giao dịch và quy tắc cập nhật thích hợp.
+- `events.id` is the primary key. Production apps can choose an appropriate ID generation strategy; a fixed ID keeps practice simple.
+- `reservations.event_id` is a foreign key; you cannot register for a non-existent event.
+- `UNIQUE (event_id, user_id)` prevents one user from holding two registrations for the same event.
+- `CHECK` rejects negative `seats_remaining` or values exceeding `capacity`, yet **does not by itself guarantee** `seats_remaining` matches the count of reservations. Cross-table consistency requires transactions and proper update logic.
 
-Hãy phân biệt **quy tắc của từng dòng** với **bất biến trải qua nhiều dòng/bảng**. Quy tắc “số chỗ không âm” có thể biểu diễn bằng `CHECK`; quy tắc “giảm chỗ và thêm đăng ký phải đi cùng nhau” cần giao dịch.
+Distinguish **single-row rules** from **multi-row/multi-table invariants**. “Seats are non-negative” fits a `CHECK` constraint; “decrementing seats and adding a reservation happen together” requires a transaction.
 
-**Bài tập:** thử thêm hai bản đăng ký có cùng cặp `event_id, user_id`, thử một `event_id` không tồn tại và thử đặt `seats_remaining = -1`. Giải thích vì sao mỗi thao tác bị từ chối.
+**Exercise:** try inserting two reservations with the same `(event_id, user_id)`, try a non-existent `event_id`, and try setting `seats_remaining = -1`. Explain why each fails.
 
-## 5. Chặng 3 — Đọc đúng trước khi tối ưu truy vấn
+## 5. Stage 3 — Read Correctly Before Optimizing Queries
 
-Một truy vấn có thể đúng kết quả nhưng chậm khi dữ liệu tăng lên. Bắt đầu bằng các nhu cầu đọc cụ thể:
+A query can return right results yet crawl as data grows. Start with concrete read requirements:
 
 ```sql
--- Lấy sự kiện theo khóa chính
+-- Fetch an event by primary key
 SELECT id, title, seats_remaining
 FROM events
 WHERE id = 42;
 
--- Liệt kê đăng ký của một người dùng
+-- List a user's registrations
 SELECT id, event_id, created_at
 FROM reservations
 WHERE user_id = ?;
 ```
 
-Khóa chính trên `events.id` đã có chỉ mục tương ứng trong đa số hệ quản trị quan hệ. Ràng buộc duy nhất trên `(event_id, user_id)` thường tạo cấu trúc chỉ mục phục vụ tìm kiếm theo `event_id` và theo cả cặp; không nên mặc định nó cũng tối ưu truy vấn chỉ lọc `user_id`. Với nhu cầu liệt kê đăng ký của người dùng, có thể cân nhắc:
+The primary key on `events.id` already has a supporting index in most relational DBMSs. The unique constraint on `(event_id, user_id)` generally creates an index accelerating lookups by `event_id` or the pair; never assume it equally optimizes queries filtering solely on `user_id`. To list registrations by user, consider:
 
 ```sql
 CREATE INDEX idx_reservations_user_id ON reservations(user_id);
 ```
 
-Quy trình quyết định chỉ mục: xác định truy vấn thực tế → đo thời gian và xem kế hoạch bằng công cụ như `EXPLAIN` → thêm chỉ mục nếu có lợi → đo lại. Chỉ mục chiếm dung lượng, làm tăng chi phí ghi và bảo trì; thêm cho mọi cột thường gây tác dụng ngược.
+Indexing workflow: identify actual queries → measure runtime and inspect execution plans via `EXPLAIN` → add an index if beneficial → re-measure. Indexes consume space and slow down writes and maintenance; indexing every column usually backfires.
 
-Cũng cần học phân trang và giới hạn kết quả. Một API liệt kê hàng triệu bản ghi mà không giới hạn vừa tốn bộ nhớ Java, vừa kéo dài kết nối DB.
+Also practice pagination and result limits. An API returning millions of rows unbounded exhausts Java heap and holds DB connections open needlessly.
 
-**Bài tập:** tạo đủ dữ liệu thử nghiệm để so sánh kế hoạch truy vấn danh sách đăng ký theo `user_id` trước và sau khi có chỉ mục. Ghi nhận điều kiện đo, không chỉ kết luận từ một lần chạy.
+**Exercise:** generate enough test rows to compare the query plan for listing registrations by `user_id` before and after adding the index. Document measurement conditions rather than drawing conclusions from a single run.
 
-## 6. Chặng 4 — Thiết kế ranh giới persistence trong Java
+## 6. Stage 4 — Designing Persistence Boundaries in Java
 
-Mã nghiệp vụ cần diễn đạt ý định, ví dụ “đăng ký một chỗ”, thay vì rải các câu `UPDATE` và `INSERT` khắp controller. Một cách tổ chức tối thiểu:
+Business code should express intent—such as “reserve a seat”—rather than scattering `UPDATE` and `INSERT` statements across controllers. A minimal structure:
 
 ```text
 HTTP/API
@@ -131,11 +131,11 @@ JDBC + DataSource + SQL
 Database
 ```
 
-`DataSource` cung cấp kết nối; `PreparedStatement` truyền tham số; repository chịu trách nhiệm ánh xạ dữ liệu và chi tiết truy cập DB. Lớp ứng dụng quyết định quy tắc nghiệp vụ và phạm vi giao dịch. Với thao tác trải qua nhiều repository, nên có một nơi điều phối **cùng một giao dịch**, tránh mở kết nối và `commit` riêng cho từng bước.
+`DataSource` provides connections; `PreparedStatement` binds parameters; repositories own data mapping and DB access details. The application layer governs business rules and transaction scopes. Operations spanning multiple repositories need one coordinator sharing **the same transaction**, rather than opening separate connections and committing each step independently.
 
-Có thể bắt đầu bằng JDBC thuần để nhìn thấy vòng đời kết nối và giao dịch. Sau khi hiểu cơ chế, mới chuyển sang JPA/Hibernate hoặc transaction manager của framework; lúc đó cần biết chúng đang giúp quản lý điều gì.
+Start with plain JDBC to see connection and transaction lifecycles clearly. Once you grasp those mechanics, move to JPA/Hibernate or framework transaction managers—knowing precisely what they manage for you.
 
-Ví dụ dưới đây minh họa một giao dịch bằng JDBC. Đây là ví dụ cơ sở học tập; hệ thống dùng Spring hoặc thư viện khác nên để transaction manager của chính framework quản lý giao dịch.
+The JDBC example below illustrates one transaction for learning purposes; production apps using Spring or similar frameworks should let the framework's transaction manager coordinate transactions.
 
 ```java
 import java.sql.Connection;
@@ -166,7 +166,7 @@ public final class ReservationService {
 
                 if (updated != 1) {
                     throw new IllegalStateException(
-                        "Sự kiện không tồn tại hoặc đã hết chỗ");
+                        "Event not found or sold out");
                 }
 
                 try (PreparedStatement statement = connection.prepareStatement(
@@ -191,140 +191,140 @@ public final class ReservationService {
 }
 ```
 
-Điểm cần quan sát:
+Things to observe:
 
-1. `PreparedStatement` gắn tham số riêng với cú pháp SQL, giúp tránh ghép chuỗi dữ liệu đầu vào vào câu lệnh.
-2. Cập nhật có điều kiện `seats_remaining > 0` là thao tác ở DB, thay vì Java đọc số chỗ rồi tính trừ trên bản sao có thể đã cũ.
-3. Hai câu lệnh chạy trên **cùng một kết nối và cùng một giao dịch**. Nếu chèn đăng ký vi phạm `UNIQUE`, rollback sẽ hoàn tác cả bước giảm chỗ.
-4. `try-with-resources` đóng statement và kết nối. Trong ứng dụng thật, cần dùng connection pool cấu hình đúng và theo dõi tình trạng kết nối.
-5. Lỗi tại `commit` có thể xảy ra sau khi DB đã xác nhận giao dịch ở phía máy chủ nhưng phản hồi bị mất; gọi `rollback` khi ấy không đủ để khẳng định giao dịch chưa thành công. Chặng xử lý lỗi sẽ giải quyết điểm này.
+1. `PreparedStatement` separates bound parameters from SQL syntax, avoiding raw input string concatenation.
+2. Conditional update `seats_remaining > 0` runs inside the DB rather than reading seats in Java and subtracting from a potentially stale copy.
+3. Both statements execute on **the same connection and same transaction**. If inserting the reservation violates `UNIQUE`, rollback undoes the seat decrement as well.
+4. `try-with-resources` closes statements and connections. Production apps need properly configured connection pools and health monitoring.
+5. An error during `commit` can happen after the DB already confirmed the transaction server-side yet dropped the response; calling `rollback` then does not undo a committed transaction. The error-handling stage addresses this.
 
-**Bài tập:** cố tình tạo một đăng ký trùng. Sau khi ứng dụng trả lỗi, kiểm tra số chỗ của sự kiện không bị giảm.
+**Exercise:** intentionally submit a duplicate registration. After the app throws an error, verify that the event's `seats_remaining` did not decrease.
 
-## 7. Chặng 5 — Hiểu giao dịch qua bất biến
+## 7. Stage 5 — Understanding Transactions Through Invariants
 
-Giao dịch là một đơn vị công việc gồm nhiều thay đổi cùng được chấp nhận hoặc cùng bị hủy. Với đăng ký workshop, giao dịch bao quanh hai câu lệnh: trừ số chỗ và tạo bản đăng ký.
+A transaction is a unit of work combining multiple changes that are either accepted together or canceled together. In workshop registration, the transaction wraps two statements: decrementing seats and inserting the registration.
 
-Một số thuộc tính thường được tóm tắt bằng ACID:
+Core properties are commonly summarized by ACID:
 
-| Thuộc tính | Ý nghĩa thực hành |
+| Property | Practical meaning |
 | --- | --- |
-| Atomicity | Không để tồn tại tình huống chỉ giảm chỗ hoặc chỉ tạo bản đăng ký sau khi giao dịch bị hủy |
-| Consistency | Giao dịch và các ràng buộc cùng đưa dữ liệu từ trạng thái hợp lệ này sang trạng thái hợp lệ khác |
-| Isolation | Xác định mức độ các giao dịch đồng thời có thể quan sát tác động của nhau |
-| Durability | Sau khi `commit` được xác nhận, DB cung cấp mức bền vững theo bảo đảm và cấu hình đã chọn |
+| Atomicity | Never end up with only seats decremented or only a registration inserted after rollback |
+| Consistency | Transactions and constraints jointly transition data from one valid state to another |
+| Isolation | Defines to what extent concurrent transactions can observe each other's effects |
+| Durability | Once `commit` is acknowledged, the DB provides durability per its guarantees and configuration |
 
-Đừng đồng nhất **transaction DB** với một luồng nghiệp vụ chứa mọi tác động bên ngoài. Ví dụ DB không thể rollback một email đã gửi hoặc một yêu cầu HTTP đã hoàn tất tại hệ thống khác. Khi cần phát sự kiện sau khi lưu dữ liệu, hãy tìm hiểu **transactional outbox**: ghi bản ghi sự kiện cần gửi vào cùng giao dịch DB, rồi có tiến trình gửi riêng xử lý và chống gửi lặp ở nơi nhận.
+Do not equate a **DB transaction** with a business flow involving external side effects. For example, a DB cannot roll back an already sent email or a completed HTTP request to another system. When you must publish events alongside saving data, study **transactional outbox**: persist outbound event records in the same DB transaction, then have a separate relay process them with idempotent consumers.
 
-**Bài tập:** thêm một lỗi chủ động ngay sau khi trừ chỗ nhưng trước khi chèn bản đăng ký. Sau khi rollback, đối chiếu cả `events` lẫn `reservations`.
+**Exercise:** inject a deliberate exception right after decrementing seats and before inserting the reservation. After rollback, inspect both `events` and `reservations`.
 
-## 8. Chặng 6 — Xử lý lỗi kết nối, thử lại và yêu cầu trùng
+## 8. Stage 6 — Handling Connection Errors, Retries, and Duplicate Requests
 
-Lỗi persistence không chỉ là “SQL chạy thất bại”. Hãy phân loại để chọn phản ứng phù hợp.
+Persistence errors go beyond “SQL failed”. Categorize them to pick the right response.
 
-| Tình huống | Cách phản ứng phù hợp | Điều cần tránh |
+| Scenario | Appropriate response | What to avoid |
 | --- | --- | --- |
-| Vi phạm khóa duy nhất hoặc khóa ngoại | Dịch thành lỗi nghiệp vụ có thể hiểu; giữ nguyên ràng buộc DB | Thử lại vô hạn một yêu cầu chắc chắn không hợp lệ |
-| Không lấy được kết nối hoặc DB tạm quá tải | Giới hạn thời gian chờ; thử lại có giới hạn, giãn cách và quan sát mức quá tải | Mở kết nối không giới hạn để “cứu” hệ thống |
-| Deadlock hoặc lỗi serialization | Rollback và có thể thử lại **toàn bộ giao dịch** nếu an toàn | Chỉ chạy lại một nửa chuỗi thao tác |
-| Mất mạng trước khi gửi yêu cầu | Có thể gửi lại khi xác định chưa có tác động, theo chính sách idempotency | Coi mọi timeout là cùng một loại lỗi |
-| Mất kết nối ngay lúc `commit` | Trạng thái có thể **chưa biết**; xác minh theo định danh yêu cầu hoặc bản ghi nghiệp vụ | Kết luận chắc chắn thất bại rồi trừ chỗ lần nữa |
+| Unique or foreign-key violation | Translate to clear business error; keep DB constraints intact | Retrying invalid requests forever |
+| Cannot acquire connection or DB temporarily overloaded | Set wait timeouts; retry with bounds, backoff, and overload visibility | Opening unlimited connections to “save” the system |
+| Deadlock or serialization failure | Roll back and safely retry the **entire transaction** | Re-running only half the sequence |
+| Network drops before sending request | Safe to resend once confirmed no effect occurred, per idempotency policy | Treating every timeout identically |
+| Connection drops right at `commit` | Outcome may be **unknown**; verify via request ID or business record | Assuming failure and deducting seats a second time |
 
-Một yêu cầu đăng ký có thể được gửi lại do người dùng nhấn hai lần, client retry hoặc proxy retry. Với chính sách mỗi người một chỗ, ràng buộc `UNIQUE(event_id, user_id)` giúp tránh thêm bản đăng ký trùng. Tuy nhiên, lỗi trả về cho client cần phân biệt “đã đăng ký trước đó” với “không còn chỗ” sau khi truy vấn trạng thái hiện tại.
+A registration request may be sent twice due to double-clicks, client retries, or proxy retries. Under a one-seat-per-user policy, `UNIQUE(event_id, user_id)` blocks duplicate rows. Still, error responses to clients must distinguish “already registered” from “sold out” after checking current state.
 
-Nếu một người được phép đặt nhiều chỗ, cần thêm **khóa chống lặp** do client gắn cho từng yêu cầu logic, ví dụ `request_id` duy nhất. Ghi khóa đó trong cùng giao dịch với kết quả nghiệp vụ; khi xử lý lại cùng khóa, trả kết quả đã lưu thay vì thực hiện thao tác lần hai. Đây là cách đạt hành vi idempotent cho nghiệp vụ, không phải lời hứa mạng sẽ gửi đúng một lần.
+If a user is allowed to book multiple seats, add a client-supplied **idempotency key** per logical request, such as a unique `request_id`. Save that key in the same transaction as the business outcome; on retries with the same key, return the stored result instead of executing twice. That gives business-level idempotency rather than relying on an impossible “exactly-once” network guarantee.
 
-Nhật ký cần có mã tương quan yêu cầu, loại lỗi, thời lượng truy vấn và thông tin truy vết thích hợp; tránh ghi mật khẩu, token hoặc dữ liệu cá nhân không cần thiết. Kết nối lỗi nên được đóng/loại bỏ theo cơ chế của driver và pool; không tiếp tục sử dụng một giao dịch có trạng thái không chắc chắn.
+Logs should include correlation IDs, error categories, query durations, and diagnostic context—never passwords, tokens, or unneeded personal data. Broken connections should be closed/evicted per driver and pool mechanics; never reuse a connection whose transaction state is uncertain.
 
-**Bài tập:** mô phỏng client gửi lặp một yêu cầu. Đảm bảo chỉ có một bản đăng ký và một lần trừ chỗ; sau đó thử ngắt kết nối quanh thời điểm `commit` và giải thích vì sao kết quả có thể chưa xác định chỉ từ phía client.
+**Exercise:** simulate a client resending the same request. Verify only one registration exists and seats decrement once; then simulate dropping the connection around `commit` and explain why the client alone cannot determine the outcome.
 
-## 9. Chặng 7 — Cô lập giao dịch và kiểm soát đồng thời
+## 9. Stage 7 — Transaction Isolation and Concurrency Control
 
-Giả sử chỉ còn **một** chỗ và hai người cùng đăng ký. Cách viết sau dễ phát sinh race condition:
+Suppose only **one** seat remains and two users register simultaneously. This pattern risks a race condition:
 
 ```text
-Yêu cầu A đọc seats_remaining = 1
-Yêu cầu B đọc seats_remaining = 1
-A quyết định có thể đặt
-B quyết định có thể đặt
-A ghi 0 và tạo đăng ký
-B ghi 0 và tạo đăng ký
-=> Có thể có hai đăng ký cho một chỗ
+Request A reads seats_remaining = 1
+Request B reads seats_remaining = 1
+A decides booking is allowed
+B decides booking is allowed
+A writes 0 and inserts registration
+B writes 0 and inserts registration
+=> Potentially two registrations for one seat
 ```
 
-Vấn đề là quyết định “còn chỗ” dựa trên một giá trị đọc trước đó, không được bảo vệ trong lúc ghi. Ví dụ JDBC phía trên dùng một câu `UPDATE ... WHERE seats_remaining > 0` và kiểm tra số dòng bị tác động. Trên các DB quan hệ hỗ trợ cập nhật có điều kiện nguyên tử và khóa ghi phù hợp, những yêu cầu tranh cùng một hàng sẽ được điều phối để không cùng trừ từ 1 xuống 0 thành công.
+The flaw is deciding “seat available” from an earlier read left unprotected during the write. The JDBC example above uses `UPDATE ... WHERE seats_remaining > 0` and checks the affected row count. On relational DBs supporting atomic conditional updates and row write locks, competing updates to that row serialize so both cannot decrement from 1 to 0 successfully.
 
-Các mức cô lập thường gặp là `READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE`; tên mức giống nhau không bảo đảm mọi DB triển khai giống hệt nhau. Cần hiểu các hiện tượng như dirty read, non-repeatable read, phantom read, lost update và write skew rồi đối chiếu tài liệu của DB đang dùng.
+Common isolation levels are `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE`; identical names do not guarantee identical implementations across DBMSs. Study anomalies such as dirty reads, non-repeatable reads, phantom reads, lost updates, and write skew against your target database's documentation.
 
-| Chiến lược | Khi nào xem xét | Đánh đổi |
+| Strategy | When to consider | Tradeoffs |
 | --- | --- | --- |
-| Cập nhật có điều kiện nguyên tử | Quy tắc nằm trên một hàng, như số chỗ còn lại | Đơn giản, nhưng chưa đủ cho mọi bất biến đa hàng |
-| Khóa bi quan (`SELECT ... FOR UPDATE`) | Cần giữ một tập hàng ổn định khi quyết định | Có thể tăng chờ khóa và deadlock |
-| Khóa lạc quan (`version`, cập nhật kèm phiên bản) | Va chạm không thường xuyên | Phải phát hiện xung đột và xử lý thử lại |
-| `SERIALIZABLE` | Bất biến phức tạp cần tương đương một thứ tự tuần tự | Chi phí/khả năng phải thử lại giao dịch có thể tăng |
+| Atomic conditional update | Rule lives on a single row, like remaining seats | Simple, yet insufficient for multi-row invariants |
+| Pessimistic locking (`SELECT ... FOR UPDATE`) | Need a stable set of rows while deciding | Increases lock waits and deadlock risk |
+| Optimistic locking (`version`, versioned updates) | Conflicts are relatively rare | Must detect conflicts and handle retries |
+| `SERIALIZABLE` | Complex invariants needing equivalence to serial execution | Higher abort/retry rate or execution cost |
 
-Một mức cô lập cao không thay thế cho thiết kế ràng buộc, thứ tự khóa nhất quán và kiểm tra kết quả cập nhật. Đối với quy tắc liên quan **nhiều hàng**, ví dụ giới hạn số đăng ký theo nhóm sự kiện, hãy đánh giá cụ thể nguy cơ write skew và chiến lược bảo vệ bất biến đó.
+High isolation does not replace constraints, consistent lock ordering, or checking update counts. For rules spanning **multiple rows**—like capping registrations across an event series—explicitly evaluate write skew risks and how to guard the invariant.
 
-Đo đồng thời bằng kết quả cuối, không bằng cảm giác “test không lỗi”. Với sự kiện có hai chỗ, chạy nhiều yêu cầu đặt song song của các người dùng khác nhau. Sau khi tất cả kết thúc, kiểm tra:
+Verify concurrency by final state, not “the test passed once”. With a 2-seat event, fire many parallel requests from distinct users. Once all finish, verify:
 
-- `seats_remaining = 0` nếu có ít nhất hai yêu cầu hợp lệ và DB hoạt động bình thường.
-- Đúng hai bản đăng ký thành công; các yêu cầu còn lại bị từ chối hoặc được xử lý theo chính sách chờ.
-- Không có bản đăng ký trùng và tổng số chỗ không vượt sức chứa.
-- Khi ép lỗi ở bước chèn, mọi phần của giao dịch đều được rollback.
+- `seats_remaining = 0` assuming at least two valid requests and normal DB operation.
+- Exactly two successful registrations; remaining requests rejected or queued per policy.
+- Zero duplicate registrations and total seats never exceed capacity.
+- Injecting a failure on insert rolls back every part of the transaction.
 
-Các phép thử song song có giá trị khi chạy trên **DB thật tương ứng môi trường triển khai**, vì hành vi khóa và cô lập có thể khác DB giả lập trong bộ nhớ.
+Concurrency tests matter most when run against the **real DB engine matching production**, because locking and isolation differ from in-memory test databases.
 
-## 10. Chặng 8 — Tiến hóa schema, bảo mật và khả năng phục hồi
+## 10. Stage 8 — Schema Evolution, Security, and Recoverability
 
-Ứng dụng đang chạy sẽ cần đổi schema, ví dụ thêm trạng thái đăng ký, thời điểm hủy hoặc khóa chống lặp. Hãy học quy trình migration có phiên bản; trong môi trường triển khai nhiều phiên bản ứng dụng cùng tồn tại, cân nhắc cách **mở rộng → chuyển dữ liệu → thu hẹp**:
+Live applications eventually need schema updates—adding registration status, cancellation timestamps, or idempotency keys. Learn versioned migrations; when multiple application versions coexist during rollout, use **expand → migrate → contract**:
 
-1. Thêm cột/bảng hoặc chỉ mục theo cách phiên bản ứng dụng cũ vẫn vận hành được.
-2. Triển khai ứng dụng ghi/đọc tương thích và backfill dữ liệu cũ theo lô nếu cần.
-3. Kiểm tra dữ liệu, chuyển lưu lượng/phiên bản, rồi mới bỏ cấu trúc cũ khi đã an toàn.
+1. Add columns, tables, or indexes in ways older running app versions still tolerate.
+2. Deploy app code reading/writing compatibly and backfill legacy rows in batches if needed.
+3. Verify data, finish switching traffic/versions, and only then drop legacy structures.
 
-Đọc kế hoạch migration, xem tác động khóa bảng, thời gian chạy và khả năng rollback trước khi triển khai. Không mặc định một thay đổi schema lớn là tức thời hoặc không ảnh hưởng đến thao tác ghi.
+Inspect migration plans for table locks, runtime duration, and rollback feasibility before running them. Never assume large schema changes are instantaneous or non-blocking to writes.
 
-Các yêu cầu nền tảng phải đi cùng:
+Foundational operational requirements alongside migrations:
 
-- **Bảo mật:** dùng truy vấn tham số hóa; cấp tài khoản ứng dụng quyền tối thiểu; quản lý bí mật ngoài mã nguồn; mã hóa đường truyền và dữ liệu nhạy cảm theo yêu cầu; kiểm soát truy cập dữ liệu theo người dùng.
-- **Sao lưu và khôi phục:** xác định RPO (mức dữ liệu có thể mất) và RTO (thời gian cần phục hồi); thử khôi phục từ bản sao lưu, không chỉ kiểm tra có file backup. Cân nhắc khả năng khôi phục theo thời điểm (point-in-time recovery) nếu DB hỗ trợ.
-- **Vận hành kết nối:** cấu hình connection pool, timeout, giới hạn số kết nối, giám sát lỗi và thời gian chờ; tránh giữ giao dịch mở trong lúc gọi dịch vụ bên ngoài hoặc thực hiện công việc tốn thời gian.
-- **Quan sát:** đo số giao dịch thành công/thất bại, truy vấn chậm, độ trễ lấy kết nối, khóa chờ và deadlock. Đặt cảnh báo dựa trên triệu chứng có ảnh hưởng đến người dùng.
+- **Security:** parameterize queries; grant least privilege to app accounts; keep secrets out of source code; encrypt connections and sensitive stored data as required; enforce per-user data authorization.
+- **Backups and recovery:** set RPO (tolerable data loss) and RTO (target recovery time); test actual backup restores rather than just checking backup file existence. Consider point-in-time recovery where supported.
+- **Connection management:** tune pools, timeouts, max connections, and error/wait monitoring; never hold transactions open across external API calls or slow tasks.
+- **Observability:** track committed/failed transactions, slow queries, connection wait times, lock waits, and deadlocks. Alert on user-impacting symptoms.
 
-**Bài tập:** bổ sung cột `status` cho `reservations` theo migration có phiên bản. Mô tả cách triển khai khi phiên bản Java cũ vẫn chạy trong lúc triển khai phiên bản mới. Sau đó thực hành khôi phục DB thử nghiệm từ bản sao lưu.
+**Exercise:** add a `status` column to `reservations` via a versioned migration. Describe how to deploy while the older Java version is still serving traffic. Then practice restoring a test DB from a backup.
 
-## 11. Chặng 9 — Tối ưu dựa trên bằng chứng
+## 11. Stage 9 — Evidence-Based Optimization
 
-Trước khi tối ưu, hãy biết hệ thống đang chậm ở đâu:
+Before optimizing, identify where time is actually going:
 
-- **Truy vấn:** xem execution plan, chỉ mục, lọc, sắp xếp, số hàng đọc và lượng dữ liệu trả về.
-- **Kết nối:** thời gian lấy connection, cấu hình pool, giới hạn phía DB và hành vi khi hết connection.
-- **Giao dịch:** thời gian giữ khóa, số lần retry, deadlock và thao tác bên ngoài làm kéo dài transaction.
-- **Mô hình truy cập:** tránh N+1 query, đọc quá nhiều cột hoặc trang kết quả quá lớn; cân nhắc batch/bulk operation khi đúng ngữ nghĩa.
-- **Môi trường:** dùng dữ liệu, khối lượng ghi và mức đồng thời gần thực tế; kiểm tra cả độ trễ phần trăm cao, không chỉ trung bình.
+- **Queries:** examine execution plans, indexes, filters, sorting, scanned rows, and returned payload size.
+- **Connections:** acquisition wait times, pool sizing, DB connection caps, and pool-exhaustion behavior.
+- **Transactions:** lock hold durations, retry counts, deadlocks, and external work lengthening transactions.
+- **Access patterns:** avoid N+1 queries, over-fetching columns, or unbounded pages; consider batch/bulk ops when semantically valid.
+- **Environment:** test with realistic data volumes, write rates, and concurrency; watch tail latency percentiles, not averages alone.
 
-Ví dụ, tạo thêm chỉ mục có thể tăng tốc danh sách đăng ký theo `user_id` nhưng làm chậm thao tác thêm đăng ký. Vì vậy, cần đo cả luồng đọc lẫn luồng ghi. Tối ưu chỉ được coi là có ích khi cải thiện mục tiêu đo được mà vẫn giữ đúng các bất biến ở phần đầu.
+For instance, adding an index accelerates `user_id` registration lookups yet adds overhead to inserting registrations. Measure both read and write paths. An optimization succeeds only when it improves measurable targets while preserving all invariants from stage one.
 
-## 12. Bài thực hành tổng hợp và tiêu chí hoàn thành
+## 12. Capstone Practice and Completion Criteria
 
-Xây dựng API đăng ký workshop bằng Java và cơ sở dữ liệu quan hệ. Giữ chức năng ở mức nhỏ để tập trung vào persistence:
+Build a workshop registration API using Java and a relational database. Keep features small to focus on persistence:
 
-1. Tạo sự kiện với sức chứa cụ thể; đọc chi tiết và danh sách đăng ký.
-2. Có migration tạo bảng, khóa, ràng buộc và các chỉ mục được chứng minh là cần thiết.
-3. Thao tác đăng ký giảm số chỗ và tạo bản ghi trong cùng giao dịch; lỗi giữa chừng trả dữ liệu về trạng thái ban đầu.
-4. Xử lý trường hợp đã đăng ký, hết chỗ, mất kết nối và yêu cầu gửi lặp theo những kết quả có thể giải thích.
-5. Chạy nhiều yêu cầu song song tranh chỗ cuối cùng; kiểm tra kết quả cuối và số lần rollback.
-6. Theo dõi truy vấn chậm, cấu hình timeout/pool, thử phục hồi một bản sao lưu và mô tả một migration tương thích.
+1. Create events with fixed capacity; read details and registration lists.
+2. Include migrations creating tables, keys, constraints, and justified indexes.
+3. Registration decrements seats and creates a record in one transaction; mid-flight errors revert all state cleanly.
+4. Handle already-registered, sold-out, dropped-connection, and duplicate-request cases with explainable outcomes.
+5. Run concurrent requests competing for the last seat; inspect final state and rollback counts.
+6. Monitor slow queries, configure timeouts/pool bounds, restore a test backup, and describe a compatible migration.
 
-**Tự đánh giá bằng các câu hỏi sau:**
+**Self-assessment questions:**
 
-- Dữ liệu có tồn tại sau khi ứng dụng khởi động lại không? Khi nào dữ liệu có thể mất dù vừa thấy phản hồi thành công?
-- Ràng buộc nào đặt ở DB, ràng buộc nào cần logic nghiệp vụ, và vì sao?
-- Nếu `INSERT reservations` thất bại sau `UPDATE events`, điều gì bảo vệ số chỗ còn lại?
-- Tại sao `SELECT` số chỗ rồi `UPDATE` ở hai bước có thể sai khi có nhiều yêu cầu?
-- Khi client không nhận được phản hồi `commit`, làm sao biết có thể thử lại?
-- Khi tăng mức cô lập, có hiện tượng nào giảm đi và chi phí nào có thể tăng?
-- Bản sao lưu gần nhất đã được **khôi phục thử** chưa, và thời gian phục hồi có đáp ứng mục tiêu không?
-- Số đo nào chứng minh một chỉ mục hoặc thay đổi pool thực sự cải thiện hệ thống?
+- Does data survive application restarts? When could data still be lost despite a prior success response?
+- Which rules belong as DB constraints, which in business logic, and why?
+- If `INSERT reservations` fails after `UPDATE events`, what protects `seats_remaining`?
+- Why can `SELECT`ing seats then `UPDATE`ing in two steps fail under concurrent requests?
+- When the client misses a `commit` response, how do we know whether retrying is safe?
+- As isolation increases, which anomalies diminish and what costs may rise?
+- Has the latest backup been **restore-tested**, and did restore time meet targets?
+- Which metrics prove an index or pool tweak genuinely improved the system?
 
-Hoàn thành lộ trình nghĩa là người học có thể nối kết **thiết kế dữ liệu → truy cập từ Java → giao dịch → xử lý lỗi → kiểm soát đồng thời → vận hành** thành một hành vi đáng tin cậy. Điểm quyết định không phải số câu SQL đã viết mà là khả năng **chỉ ra bất biến cần giữ, cơ chế giữ nó và phép thử chứng minh cơ chế hoạt động**.
+Completing this roadmap means you can connect **data design → Java access → transactions → error handling → concurrency control → operations** into reliable system behavior. What counts is not how much SQL you wrote, but your ability to **name the invariant, explain the mechanism protecting it, and demonstrate the test proving it works**.

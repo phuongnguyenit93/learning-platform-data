@@ -1,10 +1,10 @@
-# Proxy biểu diễn tham chiếu chưa được khởi tạo
+# A Proxy Represents an Uninitialized Reference
 
-## 1. Một tham chiếu entity không có nghĩa dữ liệu entity đã được tải
+## 1. An Entity Reference Does Not Mean Entity Data Has Been Loaded
 
-Trong Hibernate, một thuộc tính quan hệ có thể trỏ tới một **proxy** đại diện cho entity mà dữ liệu của nó chưa được đọc từ database. Proxy giữ đủ thông tin để nhận diện đối tượng, thường là identifier, và biết cách yêu cầu Hibernate tải trạng thái thật khi ứng dụng cần truy cập dữ liệu.
+In Hibernate, an association attribute can point to a **proxy** representing an entity whose data has not yet been read from the database. A proxy holds enough information to identify the object, usually its identifier, and knows how to ask Hibernate to load the real state when the application needs to access the data.
 
-Giả sử một bài viết tham chiếu tới tác giả:
+Suppose an article references an author:
 
 ```text
 Database
@@ -13,32 +13,32 @@ Database
   authors
     id=7, name="Lan", biography="..."
 
-Khi tải Article #42:
+When loading Article #42:
   Article #42 [MANAGED]
-      ├── title = "Lazy loading"       đã tải
-      └── author = Author proxy #7     chưa tải trạng thái
-                  ├── id = 7           đã biết
-                  └── name             chưa tải
+      ├── title = "Lazy loading"       loaded
+      └── author = Author proxy #7     state not loaded
+                  ├── id = 7           known
+                  └── name             not loaded
 
-Khi code cần author.getName():
-  Proxy yêu cầu Session tải Author #7
+When code needs author.getName():
+  Proxy asks Session to load Author #7
                   │
                   ▼
              SELECT authors ...
                   │
                   ▼
-           Proxy được khởi tạo
+           Proxy is initialized
 ```
 
-Điểm cốt lõi: một association có thể được biểu diễn bằng reference trước khi Hibernate đọc toàn bộ hàng liên quan. Nhờ vậy, query lấy Article không nhất thiết phải join và materialize tất cả Author, Category, Publisher hoặc những quan hệ khác.
+The key point: an association can be represented by a reference before Hibernate reads the entire related row. Because of this, a query fetching an Article does not necessarily have to join and materialize every Author, Category, Publisher, or other relationship.
 
-Proxy không phải một bản sao dữ liệu đầy đủ, cũng không phải một entity khác có identity riêng. Nó là đại diện lazy cho entity mục tiêu, gắn với cơ chế quản lý của Hibernate. Khi được khởi tạo, proxy cung cấp trạng thái của entity mà nó đại diện.
+A proxy is not a full data copy, nor is it a different entity with its own identity. It is a lazy representation for the target entity, tied to Hibernate's management mechanism. Once initialized, the proxy provides the state of the entity it represents.
 
-## 2. Proxy giải quyết vấn đề gì?
+## 2. What Problem Does a Proxy Solve?
 
-Một ứng dụng có thể tải hàng nghìn Order để hiển thị mã đơn và ngày tạo. Mỗi Order tham chiếu Customer, Address, Payments và OrderLines. Nếu mọi quan hệ đều được tải ngay, một màn hình chỉ cần hai cột có thể kéo theo rất nhiều SQL, object Java và dữ liệu không sử dụng.
+An application might load thousands of Orders to display the order number and creation date. Each Order references Customer, Address, Payments, and OrderLines. If every relationship were loaded immediately, a screen that only needs two columns could pull in a large amount of SQL, Java objects, and unused data.
 
-Lazy proxy cho phép Hibernate trì hoãn việc tải một entity liên quan tới thời điểm ứng dụng thực sự cần trạng thái của nó.
+Lazy proxies allow Hibernate to defer loading a related entity until the moment the application actually needs its state.
 
 ```java
 Order order = em.find(Order.class, 100L);
@@ -46,32 +46,32 @@ Order order = em.find(Order.class, 100L);
 System.out.println(order.getId());
 System.out.println(order.getOrderNumber());
 
-// Chỉ khi cần thông tin khách hàng:
+// Only when customer information is needed:
 String customerName = order.getCustomer().getName();
 ```
 
-Nếu `Order.customer` được ánh xạ lazy và proxy chưa khởi tạo, Hibernate có thể chỉ tải hàng Order trước. Lệnh gọi `getName()` mới kích hoạt SELECT cho Customer.
+If `Order.customer` is mapped as lazy and the proxy is not yet initialized, Hibernate can load only the Order row first. The `getName()` call triggers the SELECT for Customer.
 
-Lợi ích:
+Benefits:
 
-- Tránh tải dữ liệu quan hệ không cần dùng.
-- Giảm lượng dữ liệu truyền từ database khi query ban đầu.
-- Giảm số entity được materialize trong persistence context.
-- Cho phép mô hình object có quan hệ phong phú mà không buộc mọi association đều eager.
+- Avoids loading unused relationship data.
+- Reduces the amount of data transferred from the database during the initial query.
+- Reduces the number of entities materialized in the persistence context.
+- Allows an object model with rich relationships without forcing every association to be eager.
 
-Nhưng lazy loading không có nghĩa tự động nhanh hơn. Nếu ứng dụng truy cập một association cho từng hàng trong danh sách, nó có thể tạo N+1 queries. Muốn dùng proxy hiệu quả, cần thiết kế fetch plan phù hợp với từng use case.
+However, lazy loading does not automatically mean faster. If the application accesses an association for each row in a list, it can generate N+1 queries. To use proxies effectively, you need to design a fetch plan suited to each use case.
 
-## 3. Proxy entity và collection wrapper là hai cơ chế khác nhau
+## 3. Entity Proxy and Collection Wrapper Are Two Different Mechanisms
 
-Hibernate dùng nhiều dạng đại diện lazy:
+Hibernate uses several forms of lazy representation:
 
-| Thành phần | Ví dụ | Đại diện cho | Khi nào tải? |
+| Component | Example | Represents | When does it load? |
 |---|---|---|---|
-| Entity proxy | `Order.customer` | Một entity có identifier cụ thể | Khi truy cập state cần tải của entity |
-| Persistent collection | `Order.lines` | Tập hợp các phần tử quan hệ | Khi thao tác cần nội dung collection |
-| Enhanced lazy attribute | Một thuộc tính entity được bytecode enhancement hỗ trợ | Trạng thái thuộc tính cụ thể | Khi thuộc tính lazy được truy cập |
+| Entity proxy | `Order.customer` | An entity with a specific identifier | When accessing state of the entity that needs to be loaded |
+| Persistent collection | `Order.lines` | A collection of related elements | When an operation needs the collection's contents |
+| Enhanced lazy attribute | An entity attribute supported by bytecode enhancement | The state of a specific attribute | When the lazy attribute is accessed |
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -81,18 +81,18 @@ private Customer customer;
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-`customer` thường được biểu diễn bằng entity proxy. `lines` thường được biểu diễn bằng persistent collection wrapper của Hibernate. Collection wrapper có thể giữ trạng thái “chưa khởi tạo” và biết cách tải các phần tử khi ứng dụng duyệt hoặc gọi thao tác cần nội dung.
+`customer` is typically represented by an entity proxy. `lines` is typically represented by Hibernate's persistent collection wrapper. A collection wrapper can remain in an "uninitialized" state and knows how to load its elements when the application iterates over it or invokes an operation that needs its contents.
 
-Vì vậy, khi nói “proxy” trong bài này, trọng tâm là **proxy đại diện cho một entity tham chiếu chưa khởi tạo**. Đừng gọi mọi collection wrapper là entity proxy; cách Hibernate theo dõi và khởi tạo chúng có liên quan nhưng không hoàn toàn giống nhau.
+Therefore, when speaking of a "proxy" in this lesson, the focus is on **a proxy representing an uninitialized entity reference**. Do not call every collection wrapper an entity proxy; the ways Hibernate tracks and initializes them are related, but not completely identical.
 
-## 4. Proxy thường giữ những gì?
+## 4. What Does a Proxy Typically Hold?
 
-Một proxy entity thường có:
+An entity proxy typically has:
 
-- **Identifier:** khóa định danh của entity đích, đủ để biết proxy đại diện cho hàng nào.
-- **Thông tin khởi tạo:** cơ chế nội bộ để tải entity thật khi cần.
-- **Liên kết tới Session/Persistence Context:** khi còn gắn với session mở, proxy có thể yêu cầu Hibernate truy vấn database.
-- **Trạng thái initialized/uninitialized:** cho biết dữ liệu entity đã được tải hay chưa.
+- **Identifier:** the identity key of the target entity, sufficient to know which row the proxy represents.
+- **Initialization information:** the internal mechanism to load the real entity when needed.
+- **Link to the Session/Persistence Context:** while still attached to an open session, the proxy can ask Hibernate to query the database.
+- **Initialized/uninitialized state:** indicates whether the entity data has been loaded yet.
 
 ```text
 Customer proxy
@@ -103,7 +103,7 @@ Customer proxy
        │
        ├── getIdentifier() → 7
        │
-       └── cần getName()
+       └── needs getName()
                 │
                 ▼
           Session A.load(7)
@@ -116,35 +116,35 @@ Customer proxy
           name = "Lan"
 ```
 
-Đây là mô hình giải thích, không phải cấu trúc class công khai mà ứng dụng nên tự tạo. Chi tiết proxy và initializer là nội bộ Hibernate, có thể thay đổi theo phiên bản.
+This is an explanatory model, not a public class structure that an application should construct directly. Proxy and initializer details are internal to Hibernate and may change across versions.
 
-## 5. Tạo proxy bằng EntityManager.getReference()
+## 5. Creating a Proxy with EntityManager.getReference()
 
-Jakarta Persistence cung cấp:
+Jakarta Persistence provides:
 
 ```java
 Customer customer = em.getReference(Customer.class, 7L);
 ```
 
-Trong Hibernate, nếu entity chưa có trong persistence context và mapping cho phép proxy, lời gọi này thường trả về một proxy đại diện cho Customer #7 mà chưa cần đọc toàn bộ trạng thái Customer ngay lập tức.
+In Hibernate, if the entity is not yet in the persistence context and the mapping allows proxies, this call typically returns a proxy representing Customer #7 without immediately reading the entire Customer state.
 
-So sánh:
+Compare:
 
 ```java
 Customer loaded = em.find(Customer.class, 7L);
 Customer reference = em.getReference(Customer.class, 7L);
 ```
 
-| API | Mục đích | Hành vi thường gặp |
+| API | Purpose | Typical behavior |
 |---|---|---|
-| `em.find(Customer.class, id)` | Tìm và lấy entity state | SELECT để đọc entity nếu chưa có trong PC/cache phù hợp |
-| `em.getReference(Customer.class, id)` | Lấy reference tới entity theo ID | Có thể trả proxy chưa khởi tạo, trì hoãn SELECT |
+| `em.find(Customer.class, id)` | Find and retrieve entity state | Executes SELECT to read the entity if not already in the appropriate PC/cache |
+| `em.getReference(Customer.class, id)` | Obtain a reference to the entity by ID | May return an uninitialized proxy, deferring SELECT |
 
-JPA định nghĩa `getReference()` là cách lấy reference; provider có thể trì hoãn việc kiểm tra entity có tồn tại tới lúc trạng thái được truy cập. Hành vi SQL chính xác phụ thuộc provider và trạng thái persistence context. Không coi việc gọi `getReference()` là bằng chứng rằng hàng đó chắc chắn tồn tại.
+JPA defines `getReference()` as a way to obtain a reference; the provider may defer checking whether the entity exists until its state is accessed. Exact SQL behavior depends on the provider and the state of the persistence context. Do not treat calling `getReference()` as proof that the row definitely exists.
 
-### 5.1. Dùng getReference để thiết lập association
+### 5.1. Using getReference to Establish an Association
 
-Một tình huống phổ biến là tạo OrderLine và biết Order ID từ command:
+A common scenario is creating an OrderLine when knowing the Order ID from a command:
 
 ```java
 @Transactional
@@ -155,52 +155,52 @@ public void addLine(Long orderId, String sku, int quantity) {
 }
 ```
 
-Nếu constructor chỉ gán reference và code không đọc state của Order, Hibernate có thể dùng identifier của proxy để ghi FK mà không tải toàn bộ Order. Điều này hữu ích khi chỉ cần tham chiếu tới entity đã biết ID.
+If the constructor only assigns the reference and the code does not read the Order's state, Hibernate can use the proxy's identifier to write the FK without loading the entire Order. This is useful when only a reference to an entity with a known ID is needed.
 
-Tuy nhiên:
+However:
 
-- Nếu ID không tồn tại, lỗi có thể xuất hiện khi proxy được khởi tạo hoặc khi database kiểm tra FK lúc flush/commit.
-- Nếu domain phải xác nhận Order tồn tại, còn ở trạng thái DRAFT và thuộc đúng user, chỉ lấy reference là chưa đủ; phải query/load state cần kiểm tra.
-- Nếu persistence context đã có Order managed, `getReference()` có thể trả lại instance đã có thay vì tạo proxy mới.
-- Nếu association có cascade hoặc mapping đặc biệt, SQL và việc tải dữ liệu có thể khác ví dụ đơn giản.
+- If the ID does not exist, an error may surface when the proxy is initialized or when the database checks the FK during flush/commit.
+- If the domain must verify that the Order exists, is still in DRAFT status, and belongs to the right user, simply obtaining a reference is not enough; you must query/load the state that needs to be checked.
+- If the persistence context already holds a managed Order, `getReference()` may return the existing instance instead of creating a new proxy.
+- If the association has cascade or special mapping, SQL and data loading may differ from the simple example.
 
-### 5.2. Không dùng getReference để bỏ qua kiểm tra nghiệp vụ
+### 5.2. Do Not Use getReference to Bypass Business Checks
 
-Proxy chỉ cung cấp reference theo ID; nó không chứng minh mọi invariant đều đúng. Nếu nghiệp vụ yêu cầu Customer đang hoạt động, có quyền mua hàng và thuộc đúng tenant hiện tại, code phải kiểm tra những điều kiện đó bằng dữ liệu phù hợp trong transaction.
+A proxy only provides a reference by ID; it does not prove that every invariant holds. If business rules require the Customer to be active, authorized to purchase, and belonging to the current tenant, the code must check those conditions using the appropriate data within the transaction.
 
-## 6. Khởi tạo proxy: khi nào SELECT được thực hiện?
+## 6. Proxy Initialization: When Is SELECT Executed?
 
-Proxy được khởi tạo khi ứng dụng truy cập dữ liệu cần trạng thái thật của entity. Ví dụ:
+A proxy is initialized when the application accesses data that requires the real state of the entity. For example:
 
 ```java
 Customer customer = em.getReference(Customer.class, 7L);
 
-// Đọc identifier thường không cần khởi tạo proxy trong Hibernate:
+// Reading the identifier usually does not require initializing the proxy in Hibernate:
 Long customerId = customer.getId();
 
-// Truy cập thuộc tính cần trạng thái:
+// Accessing an attribute that needs state:
 String name = customer.getName();
 ```
 
-Trong Hibernate, đọc identifier qua getter tương ứng thường không cần khởi tạo proxy vì identifier đã nằm trong proxy. Nhưng đây là chi tiết cần kiểm chứng với mapping/access strategy và phiên bản cụ thể; không xây logic correctness dựa vào giả định mọi getter ID đều luôn miễn phí.
+In Hibernate, reading the identifier via its corresponding getter usually does not need to initialize the proxy because the identifier is already inside the proxy. However, this is a detail to verify against the specific mapping/access strategy and version; do not build correctness logic assuming every ID getter is always free.
 
-Khi gọi getter cho field khác, Hibernate cần trạng thái Customer. Nếu proxy còn gắn với Session đang mở, nó tải hàng tương ứng và chuyển sang initialized.
+When calling a getter for another field, Hibernate needs the Customer state. If the proxy is still attached to an open Session, it loads the corresponding row and transitions to initialized.
 
-### 6.1. Một proxy có thể được khởi tạo bởi nhiều cách
+### 6.1. A Proxy Can Be Initialized in Many Ways
 
-Không chỉ getter mới có thể kích hoạt tải:
+It is not only getters that can trigger loading:
 
-- Gọi method nghiệp vụ trên entity cần truy cập field chưa tải.
-- Truy cập một thuộc tính lazy khác.
-- Duyệt association lồng bên trong proxy sau khi proxy đã khởi tạo.
-- Gọi API Hibernate yêu cầu lấy entity thật/unproxy.
-- Serializer, debugger hoặc logging gọi getter/`toString()` một cách vô tình.
+- Calling a business method on the entity that accesses an unloaded field.
+- Accessing another lazy attribute.
+- Traversing a nested association inside the proxy after the proxy is initialized.
+- Calling a Hibernate API that requires obtaining the real/unproxied entity.
+- A serializer, debugger, or logging inadvertently calling a getter/`toString()`.
 
-Một câu log đơn giản có thể tạo SQL nếu `toString()` đọc field lazy. Hãy giới hạn nội dung log ở các field scalar an toàn.
+A simple log statement can trigger SQL if `toString()` reads a lazy field. Restrict logged content to safe scalar fields.
 
-### 6.2. Kiểm tra trạng thái proxy
+### 6.2. Checking Proxy State
 
-Hibernate cung cấp utility:
+Hibernate provides a utility:
 
 ```java
 import org.hibernate.Hibernate;
@@ -214,9 +214,9 @@ String name = customer.getName();
 boolean initializedAfter = Hibernate.isInitialized(customer);
 ```
 
-Nếu proxy ban đầu chưa được khởi tạo và thao tác getter thành công trong session, giá trị sau thường là true.
+If the proxy was initially uninitialized and the getter operation succeeds inside the session, the latter value is usually true.
 
-Đối với ứng dụng ưu tiên Jakarta Persistence, có thể kiểm tra trạng thái load qua:
+For applications preferring Jakarta Persistence, load state can be checked via:
 
 ```java
 PersistenceUnitUtil util =
@@ -226,27 +226,27 @@ boolean loaded = util.isLoaded(customer);
 boolean nameLoaded = util.isLoaded(customer, "name");
 ```
 
-Các API này dùng để quan sát trạng thái load, không nên biến thành điều kiện nghiệp vụ kiểu “nếu chưa loaded thì coi như khách hàng không tồn tại”.
+These APIs are for observing load state and should not be turned into business conditions like "if not loaded, treat the customer as nonexistent."
 
-## 7. Proxy và persistence context identity
+## 7. Proxies and Persistence Context Identity
 
-Trong một persistence context, Hibernate duy trì identity cho entity theo loại và identifier. Khi đã có một managed instance cho Customer #7, một lần tải/reference tiếp theo thường sử dụng cùng managed instance tương ứng:
+Within a persistence context, Hibernate maintains entity identity by type and identifier. When a managed instance for Customer #7 already exists, a subsequent load/reference typically uses the corresponding managed instance:
 
 ```java
 Customer first = em.getReference(Customer.class, 7L);
 Customer second = em.find(Customer.class, 7L);
 
-// Cùng persistence context có thể trả cùng managed reference.
+// The same persistence context can return the same managed reference.
 System.out.println(first == second);
 ```
 
-Kết quả cụ thể phụ thuộc thứ tự tải, trạng thái PC và cách proxy được khởi tạo, nhưng nguyên tắc identity map vẫn quan trọng: không tạo nhiều bản managed độc lập cho cùng một entity identity trong cùng PC.
+The exact result depends on loading order, PC state, and how the proxy is initialized, but the identity map principle remains important: do not create multiple independent managed copies for the same entity identity within the same PC.
 
-Proxy không phải một entity thứ hai trong database. Nó là cách Hibernate hiện thực reference lazy trong memory. Khi được khởi tạo, nó đại diện cho cùng entity ID, không tạo ra một row mới.
+A proxy is not a second entity in the database. It is how Hibernate implements a lazy reference in memory. Once initialized, it represents the same entity ID and does not create a new row.
 
-## 8. LazyInitializationException và ranh giới Session
+## 8. LazyInitializationException and Session Boundaries
 
-Hibernate thường ném `LazyInitializationException` khi ứng dụng cố khởi tạo proxy/collection lazy mà không có Session đang mở phù hợp.
+Hibernate typically throws `LazyInitializationException` when an application attempts to initialize a lazy proxy/collection without an appropriate open Session.
 
 ```java
 Order order;
@@ -255,15 +255,15 @@ try (Session session = sessionFactory.openSession()) {
     order = session.get(Order.class, 100L);
 }
 
-// Session đóng trước khi truy cập Customer proxy.
+// Session closed before accessing the Customer proxy.
 String customerName = order.getCustomer().getName();
 ```
 
-Lỗi không có nghĩa Order không tồn tại. Order đã được tải, nhưng proxy Customer chưa có trạng thái và không còn Session để tải nó.
+The error does not mean the Order does not exist. The Order has already been loaded, but the Customer proxy has no state yet and there is no longer a Session to load it.
 
-### 8.1. Giải pháp đúng: tải dữ liệu trong transaction/service boundary
+### 8.1. The Right Solution: Load Data Within the Transaction/Service Boundary
 
-Nếu use case cần tên khách hàng, hãy query/fetch đúng dữ liệu khi transaction còn mở:
+If the use case needs the customer's name, query/fetch the right data while the transaction is still open:
 
 ```java
 @Transactional(readOnly = true)
@@ -283,9 +283,9 @@ public OrderSummary getOrder(Long id) {
 }
 ```
 
-Ví dụ giả định `OrderSummary` là DTO phù hợp và transaction interceptor hoạt động. Query join fetch tải Customer cùng Order để method lấy đủ dữ liệu trước khi persistence context kết thúc.
+The example assumes `OrderSummary` is an appropriate DTO and the transaction interceptor is active. The join fetch query loads Customer alongside Order so the method retrieves all needed data before the persistence context ends.
 
-Một lựa chọn khác là constructor projection:
+Another option is constructor projection:
 
 ```java
 public record OrderSummary(
@@ -303,56 +303,56 @@ List<OrderSummary> rows = em.createQuery(
         .getResultList();
 ```
 
-DTO projection không giữ proxy entity trong response và thường là lựa chọn rõ ràng cho API read model.
+A DTO projection does not carry entity proxies in the response and is often a clean choice for API read models.
 
-### 8.2. Không mở Session toàn thời gian chỉ để che lỗi
+### 8.2. Do Not Keep the Session Open Full-Time Just to Hide Errors
 
-Open Session in View giữ persistence context mở tới tầng web/view, nên một số lazy access ngoài service có thể chạy được. Nhưng nó có thể che khuất N+1 queries, khiến serializer tự phát SQL và làm database access rải rác ngoài transaction nghiệp vụ.
+Open Session in View keeps the persistence context open into the web/view layer, so some lazy accesses outside the service can succeed. However, it can mask N+1 queries, cause serializers to emit SQL on their own, and scatter database access outside business transactions.
 
-Hãy ưu tiên xác định dữ liệu cần dùng và tải nó ở service/query boundary. Dùng Open Session in View chỉ khi kiến trúc chủ động chấp nhận semantics và chi phí của nó.
+Prefer determining the needed data and loading it at the service/query boundary. Use Open Session in View only when the architecture intentionally accepts its semantics and cost.
 
-## 9. Proxy khác với việc gọi find()
+## 9. How a Proxy Differs from Calling find()
 
-`find()` thường được dùng khi ứng dụng cần entity state ngay:
+`find()` is typically used when the application needs the entity state immediately:
 
 ```java
 Customer customer = em.find(Customer.class, customerId);
 String name = customer.getName();
 ```
 
-`getReference()` thường dùng khi chỉ cần một reference theo ID:
+`getReference()` is typically used when only a reference by ID is needed:
 
 ```java
 Customer customer = em.getReference(Customer.class, customerId);
 order.setCustomer(customer);
 ```
 
-| Nhu cầu | API thường phù hợp |
+| Need | Typically appropriate API |
 |---|---|
-| Hiển thị tên/email/field của Customer | `find()` hoặc query projection |
-| Kiểm tra trạng thái/tenant/quyền của Customer | Tải state cần thiết bằng query phù hợp |
-| Gán FK tới Customer đã biết ID và không cần đọc field | `getReference()` |
-| Chỉ muốn truyền identifier qua tầng API | Dùng ID trong command/DTO, không cần proxy |
-| Cần chắc chắn entity tồn tại ngay và xử lý not-found | `find()` và kiểm tra null |
-| Muốn trì hoãn việc kiểm tra existence tới lúc cần state | `getReference()` theo semantics provider |
+| Display Customer name/email/fields | `find()` or query projection |
+| Check Customer status/tenant/permissions | Load required state with an appropriate query |
+| Set FK to a Customer with a known ID without reading fields | `getReference()` |
+| Only pass the identifier across the API layer | Use the ID in a command/DTO; no proxy needed |
+| Need to be certain the entity exists immediately and handle not-found | `find()` and null check |
+| Want to defer existence check until state is needed | `getReference()` per provider semantics |
 
-### 9.1. Entity không tồn tại
+### 9.1. Nonexistent Entity
 
-Với:
+With:
 
 ```java
 Customer customer = em.getReference(Customer.class, 999999L);
 ```
 
-Hibernate có thể trả proxy trước mà chưa SELECT. Khi code truy cập field cần tải, provider có thể ném `EntityNotFoundException` nếu không tìm thấy row. Nếu code chỉ gán proxy vào association rồi flush, FK constraint của database có thể phát hiện reference không tồn tại.
+Hibernate can return a proxy first without executing a SELECT. When code accesses a field that needs loading, the provider may throw `EntityNotFoundException` if the row is not found. If code only assigns the proxy to an association and flushes, the database FK constraint may detect the nonexistent reference.
 
-Do đó, nếu nghiệp vụ cần phản hồi not-found ở đầu request, đừng chỉ tạo proxy và cho rằng đã xác nhận dữ liệu. Dùng `find()` hoặc query kiểm tra rõ ràng.
+Therefore, if business logic requires a not-found response at the start of the request, do not merely create a proxy and assume the data has been verified. Use `find()` or an explicit verification query.
 
-## 10. Proxy trong các association JPA
+## 10. Proxies in JPA Associations
 
 ### 10.1. @ManyToOne
 
-JPA mặc định `@ManyToOne` là EAGER. Để trì hoãn tải, khai báo:
+JPA defaults `@ManyToOne` to EAGER. To defer loading, declare:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -360,13 +360,13 @@ JPA mặc định `@ManyToOne` là EAGER. Để trì hoãn tải, khai báo:
 private Customer customer;
 ```
 
-Trong Hibernate, quan hệ này thường phù hợp với entity proxy: hàng Order có FK `customer_id`; Hibernate biết ID Customer và có thể tạo proxy thay vì tải Customer ngay.
+In Hibernate, this relationship typically fits an entity proxy: the Order row has the `customer_id` FK; Hibernate knows the Customer ID and can create a proxy instead of loading Customer immediately.
 
-Đây là lý do cần khai báo LAZY tường minh cho nhiều to-one associations nếu use case không luôn cần dữ liệu liên quan. Tuy nhiên, `FetchType.LAZY` trong JPA là hint; provider có thể có giới hạn và hành vi phụ thuộc mapping.
+This is why you should explicitly declare LAZY on many to-one associations if use cases do not always need the related data. However, `FetchType.LAZY` in JPA is a hint; providers may have limitations and behavior depends on the mapping.
 
 ### 10.2. @OneToOne
 
-One-to-one lazy phức tạp hơn, nhất là khi FK nằm ở phía inverse hoặc quan hệ optional. Hibernate có thể cần biết association có tồn tại hay không để quyết định trả null hay proxy; một số trường hợp cần bytecode enhancement để lazy loading hoạt động như mong muốn.
+Lazy one-to-one is more complex, especially when the FK is on the inverse side or the relationship is optional. Hibernate may need to know whether the association exists in order to decide whether to return null or a proxy; some cases require bytecode enhancement for lazy loading to work as desired.
 
 ```java
 @OneToOne(fetch = FetchType.LAZY)
@@ -374,11 +374,11 @@ One-to-one lazy phức tạp hơn, nhất là khi FK nằm ở phía inverse ho�
 private Profile profile;
 ```
 
-Không giả định mọi `@OneToOne(fetch=LAZY)` đều tạo proxy và không phát SQL ở thời điểm load owner. Hãy kiểm tra SQL trên phiên bản Hibernate và mapping thực tế.
+Do not assume every `@OneToOne(fetch=LAZY)` creates a proxy and emits no SQL when loading the owner. Check the SQL on your actual Hibernate version and mapping.
 
-### 10.3. @OneToMany và @ManyToMany
+### 10.3. @OneToMany and @ManyToMany
 
-Các quan hệ collection thường được biểu diễn bằng persistent collection wrapper, không phải một entity proxy duy nhất:
+Collection relationships are typically represented by a persistent collection wrapper, not a single entity proxy:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -388,11 +388,11 @@ private List<OrderLine> lines = new ArrayList<>();
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Khi gọi `order.getLines().size()` hoặc duyệt collection, Hibernate có thể tải các phần tử. Mỗi OrderLine có thể tiếp tục chứa proxy tới Product hoặc Order. Như vậy, một graph có thể kết hợp collection wrapper và nhiều entity proxy.
+When calling `order.getLines().size()` or iterating the collection, Hibernate can load the elements. Each OrderLine may in turn contain a proxy to Product or Order. Thus, a graph can combine a collection wrapper and multiple entity proxies.
 
 ### 10.4. @ElementCollection
 
-Với collection các giá trị như tag text hoặc phone numbers:
+For collections of values such as tag text or phone numbers:
 
 ```java
 @ElementCollection(fetch = FetchType.LAZY)
@@ -403,56 +403,56 @@ Với collection các giá trị như tag text hoặc phone numbers:
 private Set<String> phoneNumbers = new HashSet<>();
 ```
 
-Hibernate quản lý collection wrapper để tải các giá trị từ collection table. Phần tử String không phải entity proxy và không có identity riêng.
+Hibernate manages a collection wrapper to load values from the collection table. String elements are not entity proxies and do not have their own identity.
 
-## 11. Proxy và bytecode enhancement
+## 11. Proxies and Bytecode Enhancement
 
-Proxy entity là một cách Hibernate triển khai lazy reference, thường dựa trên subclass/proxy mechanism. Hibernate cũng hỗ trợ **bytecode enhancement** để thêm logic lazy loading/interception vào entity class.
+Entity proxies are one way Hibernate implements lazy references, typically based on a subclass/proxy mechanism. Hibernate also supports **bytecode enhancement** to add lazy loading/interception logic directly into entity classes.
 
-Hai cơ chế có liên hệ nhưng không đồng nhất:
+The two mechanisms are related but not identical:
 
 | Proxy-based lazy loading | Bytecode-enhanced lazy loading |
 |---|---|
-| Đại diện entity bằng proxy object | Thêm interception vào entity bytecode |
-| Thường tạo subclass proxy cho entity reference | Có thể trì hoãn tải từng thuộc tính/nhóm thuộc tính |
-| Có giới hạn liên quan class/method có thể override | Cần enhancement được cấu hình và chạy đúng |
-| Phù hợp cho nhiều to-one references | Hỗ trợ lazy attribute loading và một số mapping khó hơn |
+| Represents an entity with a proxy object | Adds interception into entity bytecode |
+| Typically generates a proxy subclass for an entity reference | Can defer loading of individual attributes/attribute groups |
+| Has limitations related to classes/methods that can be overridden | Requires enhancement to be configured and run properly |
+| Suited for many to-one references | Supports lazy attribute loading and some trickier mappings |
 
 ```text
 Proxy-based:
   Order.customer → CustomerProxy(id=7)
-  gọi getName() → initialize Customer
+  call getName() → initialize Customer
 
 Enhanced attribute loading:
-  Document được tạo instance có interceptor
+  Document instance is created with an interceptor
   document.getLargeBody()
-      → interceptor tải thuộc tính body khi cần
+      → interceptor loads the body attribute when needed
 ```
 
-Bytecode enhancement không tự biến mọi field thành lazy; phải khai báo mapping/fetch group phù hợp và bật enhancement theo build/runtime hướng dẫn của Hibernate version đang dùng.
+Bytecode enhancement does not automatically turn every field lazy; you must declare appropriate mappings/fetch groups and enable enhancement according to the build/runtime instructions of the Hibernate version in use.
 
-### 11.1. Không cần enhancement để hiểu mọi proxy
+### 11.1. Enhancement Is Not Needed to Understand All Proxies
 
-Những ví dụ `getReference()` và `@ManyToOne(fetch=LAZY)` trong bài mô tả proxy entity theo cách phổ biến. Khi dùng enhancement, một số chi tiết class/reference có thể khác. Code nghiệp vụ nên dựa vào API JPA/Hibernate được hỗ trợ như `Hibernate.isInitialized()`, `Hibernate.initialize()` hoặc persistence utility thay vì cast và thao tác trực tiếp vào class proxy nội bộ.
+The `getReference()` and `@ManyToOne(fetch=LAZY)` examples in this lesson describe entity proxies in the common way. When enhancement is used, some class/reference details may differ. Business code should rely on supported JPA/Hibernate APIs such as `Hibernate.isInitialized()`, `Hibernate.initialize()`, or persistence utilities rather than casting and manipulating internal proxy classes directly.
 
-## 12. Giới hạn proxy và các class entity
+## 12. Proxy Limitations and Entity Classes
 
-Proxy subclass phải có khả năng kế thừa và intercept các method phù hợp. Vì vậy, một số cấu trúc Java có thể gây hạn chế:
+A proxy subclass must be able to extend and intercept the appropriate methods. Therefore, certain Java constructs can cause restrictions:
 
-- Entity class `final` không thể được subclass proxy theo cách thông thường.
-- Method `final` không thể bị override/intercept bởi subclass proxy.
-- Constructor và access strategy phải tương thích với yêu cầu entity của JPA/Hibernate.
-- Các method không mở cho proxy interception có thể khiến lazy behavior không hoạt động như kỳ vọng.
+- A `final` entity class cannot be subclass-proxied in the usual way.
+- A `final` method cannot be overridden/intercepted by a proxy subclass.
+- Constructors and access strategies must be compatible with JPA/Hibernate entity requirements.
+- Methods not open to proxy interception may prevent lazy behavior from working as expected.
 
-Ví dụ:
+Example:
 
 ```java
 public final class Customer {
-    // Một entity final có thể gây trở ngại cho subclass proxy.
+    // A final entity can interfere with subclass proxies.
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
 public class Customer {
@@ -462,30 +462,30 @@ public class Customer {
 }
 ```
 
-Method final có thể ngăn proxy override getter để kích hoạt initialization. Chi tiết chính xác còn phụ thuộc enhancement, access strategy và Hibernate version; khi thiết kế entity cần tuân theo yêu cầu proxy/enhancement của provider.
+A final method can prevent the proxy from overriding the getter to trigger initialization. Exact details also depend on enhancement, access strategy, and Hibernate version; when designing entities, follow the provider's proxy/enhancement requirements.
 
-### 12.1. Không dùng class proxy như một loại nghiệp vụ
+### 12.1. Do Not Use the Proxy Class as a Business Type
 
-Một proxy có thể là subclass do Hibernate tạo. Vì thế, `customer.getClass() == Customer.class` có thể trả false dù object đại diện cho Customer. Không dùng kiểm tra class equality trực tiếp như cách xác định loại entity khi có proxy.
+A proxy may be a subclass generated by Hibernate. Thus, `customer.getClass() == Customer.class` may return false even though the object represents a Customer. Do not use direct class equality checks as a way to determine entity type when proxies are present.
 
-Hibernate có API:
+Hibernate has the API:
 
 ```java
 Class<?> entityType = Hibernate.getClass(customer);
 ```
 
-API này trả class entity thực tế; tùy proxy và mapping, việc xác định có thể khởi tạo proxy. Không gọi nó trong vòng lặp lớn nếu không hiểu SQL/initialization cost.
+This API returns the actual entity class; depending on the proxy and mapping, determining it may initialize the proxy. Do not call it in a large loop without understanding the SQL/initialization cost.
 
-## 13. Proxy và equals()/hashCode()
+## 13. Proxies and equals()/hashCode()
 
-Entity proxy làm cho việc so sánh object phức tạp hơn. Một method `equals()` được viết thiếu cẩn thận có thể:
+Entity proxies make object comparison more complex. A carelessly written `equals()` method can:
 
-- Gọi getter lazy và vô tình khởi tạo proxy.
-- So sánh `getClass()` rồi coi proxy và entity class là hai loại khác nhau.
-- Dùng generated ID chưa có ở transient entity làm hash code thay đổi sau persist.
-- Truy cập association trong `equals()/hashCode()`, gây N+1 hoặc LazyInitializationException.
+- Call a lazy getter and inadvertently initialize a proxy.
+- Compare `getClass()` and treat the proxy and entity class as two different types.
+- Use a generated ID absent on a transient entity, causing the hash code to change after persist.
+- Access associations in `equals()/hashCode()`, causing N+1 or LazyInitializationException.
 
-Ví dụ không tốt:
+Bad example:
 
 ```java
 @Override
@@ -501,23 +501,23 @@ public boolean equals(Object other) {
 }
 ```
 
-Code này có thể gặp cả vấn đề proxy class và lazy association. Một quy tắc thực dụng:
+This code can hit both the proxy class issue and lazy association loading. A pragmatic set of rules:
 
-- Không đưa association lazy vào equals/hashCode.
-- Chọn equality strategy nhất quán với lifecycle và identifier của entity.
-- Nếu dùng natural key, key phải ổn định và có uniqueness theo domain.
-- Nếu dùng generated ID, xử lý đúng transient entity chưa có ID và hash collection sau persist.
-- Nếu cần so sánh proxy/entity class, dùng chiến lược tương thích proxy/provider; không áp dụng một đoạn equals chung cho mọi domain mà chưa xác định semantics.
+- Do not include lazy associations in equals/hashCode.
+- Choose an equality strategy consistent with the entity's lifecycle and identifier.
+- If using a natural key, the key must be stable and unique within the domain.
+- If using a generated ID, properly handle transient entities without IDs and hash collections after persist.
+- If comparing proxy/entity classes is needed, use a proxy/provider-compatible strategy; do not apply one generic equals snippet to every domain without defining semantics.
 
-Không có một công thức equals/hashCode duy nhất phù hợp mọi entity. Điều quan trọng là không để equality method vô tình tải graph hoặc phá equality giữa proxy và entity đại diện cùng identity.
+There is no single equals/hashCode formula suited for every entity. What matters is not letting equality methods inadvertently load the graph or break equality between a proxy and an entity representing the same identity.
 
-### 13.1. toString() cũng cần cẩn thận
+### 13.1. Be Careful with toString() as Well
 
-Lombok `@Data` hoặc `@ToString` mặc định có thể đưa các association vào chuỗi. Logging một entity có thể truy cập proxy/collection và tạo nhiều SELECT. Với entity JPA, hãy giới hạn `toString()` ở các field scalar an toàn, thường là ID và một số giá trị đơn giản đã có.
+Lombok `@Data` or default `@ToString` can include associations in the string. Logging an entity can access proxies/collections and generate many SELECTs. For JPA entities, limit `toString()` to safe scalar fields, typically the ID and a few simple values already present.
 
-## 14. Proxy và quan hệ kế thừa entity
+## 14. Proxies and Entity Inheritance
 
-Khi entity dùng `@Inheritance`, proxy có thể đại diện cho một kiểu entity trong hierarchy. Việc xác định subtype cụ thể có thể cần thông tin discriminator hoặc query, đặc biệt khi code muốn biết chính xác runtime class.
+When an entity uses `@Inheritance`, a proxy may represent an entity type in the hierarchy. Determining the concrete subtype may require discriminator information or a query, especially when code wants to know the exact runtime class.
 
 ```java
 @Entity
@@ -535,63 +535,63 @@ public class CardPayment extends Payment {
 }
 ```
 
-Một association khai báo kiểu `Payment` có thể được Hibernate biểu diễn bằng proxy cho đến khi cần xác định/tải subtype state. Không nên dùng `payment.getClass()` để quyết định nghiệp vụ trước khi hiểu proxy và inheritance mapping.
+An association declared with type `Payment` can be represented by Hibernate as a proxy until subtype state needs to be determined/loaded. Do not use `payment.getClass()` to make business decisions before understanding proxies and inheritance mapping.
 
-Nếu nghiệp vụ cần dữ liệu subtype, hãy query với fetch plan hoặc JPQL phù hợp, ví dụ dùng `TREAT()` khi cần lọc theo subtype. Không tự ép cast một proxy thành subclass cụ thể khi chưa biết type thực tế.
+If business logic needs subtype data, query with an appropriate fetch plan or JPQL, for example using `TREAT()` when filtering by subtype. Do not blindly cast a proxy to a concrete subclass without knowing the actual type.
 
-## 15. Hibernate utility để kiểm soát proxy
+## 15. Hibernate Utilities for Controlling Proxies
 
-### 15.1. Kiểm tra initialized
+### 15.1. Checking Initialized State
 
 ```java
 boolean initialized = Hibernate.isInitialized(customer);
 ```
 
-Với collection:
+For a collection:
 
 ```java
 boolean linesLoaded = Hibernate.isInitialized(order.getLines());
 ```
 
-Utility này hữu ích trong code hạ tầng, logging hoặc integration tests. Không nên để logic nghiệp vụ thay đổi kết quả chỉ vì một association tình cờ đã được tải trước đó.
+This utility is useful in infrastructure code, logging, or integration tests. Business logic should not change its outcome just because an association happened to be loaded earlier.
 
-### 15.2. Initialize chủ động
+### 15.2. Proactive Initialization
 
 ```java
 Hibernate.initialize(order.getCustomer());
 Hibernate.initialize(order.getLines());
 ```
 
-Gọi khi Session còn mở. Với collection, initialize thường tải collection state; nó không tự bảo đảm mọi association bên trong từng phần tử cũng được khởi tạo.
+Call while the Session is still open. For collections, initialize typically loads the collection state; it does not automatically guarantee every association inside each element is also initialized.
 
 ```java
 Hibernate.initialize(order.getLines());
 
 for (OrderLine line : order.getLines()) {
-    // Product trên mỗi line có thể vẫn là proxy.
+    // Product on each line may still be a proxy.
     Hibernate.initialize(line.getProduct());
 }
 ```
 
-Không initialize đệ quy toàn bộ graph một cách máy móc. Với collection lớn, việc tải toàn bộ có thể gây tốn bộ nhớ và truy vấn. Hãy chọn fetch plan phù hợp.
+Do not recursively initialize the entire graph mechanically. With large collections, loading everything can cause memory and query overhead. Choose an appropriate fetch plan.
 
 ### 15.3. Unproxy
 
-Hibernate có utility để lấy object không còn là proxy wrapper:
+Hibernate has a utility to obtain the underlying object that is no longer a proxy wrapper:
 
 ```java
 Customer actual = Hibernate.unproxy(customer, Customer.class);
 ```
 
-Unproxy thường yêu cầu proxy được khởi tạo để lấy entity thực tế. Nếu Session đã đóng và proxy chưa khởi tạo, thao tác này không thể tải state như mong muốn. Dùng unproxy chỉ khi thực sự cần class/instance cụ thể; nhiều code chỉ cần gọi method entity thông thường và không cần biết proxy tồn tại.
+Unproxy generally requires the proxy to be initialized in order to retrieve the real entity. If the Session is already closed and the proxy is uninitialized, this operation cannot load the state as desired. Use unproxy only when a concrete class/instance is genuinely needed; most code only needs to call normal entity methods and does not need to know a proxy exists.
 
-### 15.4. Không cast sang HibernateProxy để truy cập nội bộ nếu không cần
+### 15.4. Do Not Cast to HibernateProxy for Internal Access Unless Necessary
 
-Hibernate có type như `org.hibernate.proxy.HibernateProxy` và lazy initializer, nhưng đây là chi tiết provider-specific. Code nghiệp vụ nên dùng JPA API hoặc utility Hibernate được công bố. Truy cập initializer nội bộ làm ứng dụng phụ thuộc mạnh vào implementation và có thể hỏng khi nâng version.
+Hibernate has types such as `org.hibernate.proxy.HibernateProxy` and lazy initializers, but these are provider-specific details. Business code should use JPA APIs or published Hibernate utilities. Accessing internal initializers tightly couples the application to the implementation and can break on version upgrades.
 
-## 16. Proxy và N+1 queries
+## 16. Proxies and N+1 Queries
 
-Proxy trì hoãn tải association, nhưng nếu code truy cập một association cho từng row, nó có thể tạo N+1:
+Proxies defer loading associations, but if code accesses an association for each row, it can produce N+1:
 
 ```java
 List<Order> orders = em.createQuery(
@@ -604,16 +604,16 @@ for (Order order : orders) {
 }
 ```
 
-Có thể tạo:
+This can produce:
 
-1. Một SELECT lấy N Orders.
-2. N SELECT riêng để khởi tạo Customer proxy (nếu mỗi order tham chiếu một customer chưa được tải).
+1. One SELECT fetching N Orders.
+2. N separate SELECTs to initialize Customer proxies (if each order references a customer not yet loaded).
 
-Nếu nhiều Order cùng Customer, identity map có thể tránh tải lặp cùng một entity trong cùng PC, nhưng số query vẫn có thể lớn tùy dữ liệu.
+If multiple Orders share the same Customer, the identity map can avoid repeatedly loading the same entity within the same PC, yet the query count can still be large depending on the data.
 
-### 16.1. Join fetch
+### 16.1. Join Fetch
 
-Nếu màn hình luôn cần Customer:
+If the screen always needs Customer:
 
 ```java
 List<Order> orders = em.createQuery(
@@ -624,11 +624,11 @@ List<Order> orders = em.createQuery(
         .getResultList();
 ```
 
-Hibernate tải Order và Customer trong một query join (tùy SQL dialect và mapping). Không dùng join fetch nhiều collection lớn một cách tùy tiện; kết quả join có thể nhân số row và tạo duplicate root rows. Một số kết hợp collection fetch với pagination không được hỗ trợ tốt hoặc làm phân trang trong memory.
+Hibernate loads Order and Customer in a single join query (depending on SQL dialect and mapping). Do not arbitrarily join fetch multiple large collections; the join result can multiply row counts and produce duplicate root rows. Certain combinations of collection fetch with pagination are poorly supported or cause in-memory pagination.
 
-### 16.2. Entity graph
+### 16.2. Entity Graph
 
-JPA EntityGraph biểu đạt fetch plan:
+JPA EntityGraph expresses a fetch plan:
 
 ```java
 EntityGraph<Order> graph = em.createEntityGraph(Order.class);
@@ -640,11 +640,11 @@ Order order = em.find(
         Map.of("jakarta.persistence.fetchgraph", graph));
 ```
 
-Fetch graph giúp chỉ định association cần tải cho use case. Chiến lược SQL thực tế phụ thuộc provider; kiểm tra SQL để hiểu số query và lượng dữ liệu.
+A fetch graph specifies the associations to load for a use case. The actual SQL strategy depends on the provider; inspect the SQL to understand query count and data volume.
 
-### 16.3. Batch fetching
+### 16.3. Batch Fetching
 
-Hibernate có thể batch initialize nhiều proxy cùng lúc để giảm N+1. Ví dụ annotation:
+Hibernate can batch initialize multiple proxies at once to reduce N+1. Annotation example:
 
 ```java
 import org.hibernate.annotations.BatchSize;
@@ -654,19 +654,19 @@ import org.hibernate.annotations.BatchSize;
 private Customer customer;
 ```
 
-Hoặc cấu hình default batch fetch size ở SessionFactory. Khi một proxy cần khởi tạo, Hibernate có thể tải thêm các proxy cùng loại đang chờ trong batch bằng một query dùng nhiều ID. Batch fetching giảm số round trips nhưng không thay thế fetch plan; nó không bảo đảm mọi trường hợp đều thành một query duy nhất.
+Or configure the default batch fetch size on the SessionFactory. When one proxy needs initialization, Hibernate can load additional pending proxies of the same type in the batch using a query with multiple IDs. Batch fetching reduces round trips but does not replace a fetch plan; it does not guarantee every case becomes a single query.
 
-## 17. Proxy, serialization và API boundary
+## 17. Proxies, Serialization, and the API Boundary
 
-Không nên mặc định serialize entity proxy trực tiếp thành JSON. Proxy có thể:
+Entity proxies should not be serialized directly to JSON by default. A proxy can:
 
-- Chứa initializer/session reference không phải dữ liệu API.
-- Bị serializer gọi getter và kích hoạt lazy loading.
-- Tạo vòng tham chiếu trong object graph hai chiều.
-- Gây LazyInitializationException sau khi transaction đóng.
-- Làm API phụ thuộc cấu trúc entity và mapping ORM.
+- Contain initializer/session references that are not API data.
+- Have getters invoked by the serializer, triggering lazy loading.
+- Create circular references in bidirectional object graphs.
+- Cause LazyInitializationException after the transaction closes.
+- Couple the API to the entity structure and ORM mapping.
 
-Thay vào đó, ánh xạ sang DTO trong transaction:
+Instead, map to a DTO within the transaction:
 
 ```java
 public record CustomerView(Long id, String name) {}
@@ -691,27 +691,27 @@ public OrderView getOrderView(Long id) {
 }
 ```
 
-DTO chứa dữ liệu cần thiết và không mang theo proxy/session. Nếu cần một danh sách lớn, dùng projection query trực tiếp để tránh materialize entity graph không cần thiết.
+The DTO contains the needed data and carries no proxy/session. If a large list is needed, use a projection query directly to avoid materializing an unnecessary entity graph.
 
-## 18. Proxy trong equals, logging và debugger
+## 18. Proxies in equals, Logging, and the Debugger
 
-Những hoạt động tưởng như vô hại có thể khởi tạo proxy:
+Seemingly harmless operations can initialize a proxy:
 
-| Hoạt động | Nguy cơ |
+| Operation | Risk |
 |---|---|
-| Gọi getter field không phải ID | SELECT để khởi tạo |
-| Gọi `toString()` có association | Tải proxy/collection ngoài dự kiến |
-| Gọi `equals()/hashCode()` truy cập quan hệ | N+1 hoặc lỗi ngoài Session |
-| JSON serialization | Serializer duyệt graph và gọi getter |
-| IDE debugger mở object | Có thể gọi getter tùy cấu hình debugger |
-| Logging toàn entity | Có thể khởi tạo proxy và collection |
-| Dùng `getClass()` so sánh entity | Nhận class proxy thay vì class entity |
+| Calling a non-ID field getter | SELECT to initialize |
+| Calling `toString()` containing associations | Unexpectedly loads proxies/collections |
+| Calling `equals()/hashCode()` that accesses relationships | N+1 or errors outside Session |
+| JSON serialization | Serializer traverses the graph and invokes getters |
+| IDE debugger inspecting the object | May invoke getters depending on debugger settings |
+| Logging the entire entity | May initialize proxies and collections |
+| Using `getClass()` to compare entities | Receives the proxy class instead of the entity class |
 
-Khi điều tra SQL phát sinh không rõ nguyên nhân, hãy xem stack trace và bật SQL logging có kiểm soát. Một getter bị gọi từ serializer hoặc debugger đôi khi là nguồn query.
+When investigating unexplained SQL generation, inspect the stack trace and enable controlled SQL logging. A getter invoked from a serializer or debugger is sometimes the source of the query.
 
-## 19. Proxy không thay thế validation và foreign key
+## 19. Proxies Do Not Replace Validation and Foreign Keys
 
-Một proxy theo ID không xác nhận mọi điều kiện nghiệp vụ. Ví dụ:
+A proxy by ID does not verify all business conditions. For example:
 
 ```java
 Product product = em.getReference(Product.class, productId);
@@ -719,18 +719,18 @@ line.setProduct(product);
 em.persist(line);
 ```
 
-Nếu Product không tồn tại, FK có thể làm flush thất bại. Nếu Product tồn tại nhưng đã ngừng kinh doanh, đã bị xóa mềm hoặc không thuộc tenant, proxy không tự kiểm tra những quy tắc đó.
+If the Product does not exist, the FK may cause flush to fail. If the Product exists but is discontinued, soft-deleted, or does not belong to the tenant, the proxy does not automatically check those rules.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Existence:** hàng có tồn tại hay không.
-- **Authorization:** người dùng hiện tại có được tham chiếu entity đó không.
-- **Business validity:** entity có trạng thái phù hợp với thao tác không.
-- **Referential integrity:** database có bảo đảm FK trỏ tới hàng tồn tại không.
+- **Existence:** whether the row exists or not.
+- **Authorization:** whether the current user is allowed to reference that entity.
+- **Business validity:** whether the entity is in a state valid for the operation.
+- **Referential integrity:** whether the database enforces that the FK points to an existing row.
 
-Proxy chỉ giải quyết biểu diễn reference lazy; không thay thế những lớp kiểm tra còn lại.
+A proxy only solves lazy reference representation; it does not replace these other verification layers.
 
-## 20. Một ví dụ đầy đủ: tạo Order mà không tải Customer state
+## 20. A Complete Example: Creating an Order Without Loading Customer State
 
 ```java
 @Entity
@@ -772,50 +772,50 @@ public Long createOrder(String number, Long customerId) {
 }
 ```
 
-Trong trường hợp mapping/generator cho phép và không có code nào truy cập field Customer, Hibernate có thể ghi FK `customer_id` mà không SELECT toàn bộ Customer. Tuy nhiên, với generated ID kiểu IDENTITY, Hibernate có thể INSERT sớm để lấy Order ID. Nếu cần kiểm tra Customer còn active, hãy tải trạng thái hoặc thực hiện query điều kiện thay vì chỉ dùng reference.
+When the mapping/generator allows and no code accesses Customer fields, Hibernate can write the `customer_id` FK without SELECTing the entire Customer. However, with an IDENTITY-style generated ID, Hibernate may INSERT early to obtain the Order ID. If you need to check whether the Customer is still active, load its state or execute a conditional query instead of only using a reference.
 
-SQL minh họa có thể chỉ là:
+Illustrative SQL may simply be:
 
 ```sql
 INSERT INTO orders(order_number, customer_id)
 VALUES ('ORD-2026-0042', 7);
 ```
 
-Nếu khóa ngoại trỏ tới Customer #7 không tồn tại, database từ chối INSERT tại thời điểm thực thi. Nếu FK được defer hoặc mapping có cơ chế khác, thời điểm lỗi có thể khác; transaction phải rollback khi lỗi.
+If the foreign key points to a nonexistent Customer #7, the database rejects the INSERT at execution time. If FKs are deferred or the mapping has another mechanism, the error timing may differ; the transaction must roll back on error.
 
-## 21. Khi nào nên dùng proxy reference?
+## 21. When Should You Use a Proxy Reference?
 
-| Tình huống | Cách dùng phù hợp |
+| Scenario | Appropriate usage |
 |---|---|
-| Chỉ cần gán association bằng ID đã biết | `getReference()` có thể tránh SELECT không cần thiết |
-| Cần đọc thuộc tính entity đích | Tải bằng `find()` hoặc query có fetch plan |
-| Cần kiểm tra trạng thái/authorization | Query state cần thiết trong transaction |
-| Cần trả API response | DTO/projection, không trả proxy |
-| Cần duyệt collection lớn | Query riêng có phân trang, không initialize toàn collection |
-| Cần bảo đảm tồn tại ngay | `find()` và xử lý null |
-| Chỉ cần identifier trong command | Truyền ID, tạo reference tại persistence boundary |
-| Entity sẽ được dùng sau khi Session đóng | Tải đủ dữ liệu cần thiết và map DTO trước khi rời transaction |
+| Only need to set an association with a known ID | `getReference()` can avoid an unnecessary SELECT |
+| Need to read attributes of the target entity | Load via `find()` or a query with a fetch plan |
+| Need to check status/authorization | Query the required state inside the transaction |
+| Need to return an API response | DTO/projection; do not return proxies |
+| Need to iterate a large collection | Separate paginated query; do not initialize the entire collection |
+| Need to guarantee existence immediately | `find()` and null check |
+| Only need the identifier in a command | Pass the ID; create the reference at the persistence boundary |
+| Entity will be used after the Session closes | Load all needed data and map to DTO before leaving the transaction |
 
-Proxy phù hợp nhất khi application có một reference hợp lệ theo identity nhưng chưa cần state của entity đích.
+Proxies are best suited when the application has a valid reference by identity but does not yet need the target entity's state.
 
-## 22. Lỗi thường gặp và cách xử lý
+## 22. Common Pitfalls and How to Handle Them
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `LazyInitializationException` khi gọi getter | Proxy chưa khởi tạo và Session đã đóng | Fetch trong service transaction hoặc dùng DTO |
-| Gọi `getReference()` nhưng không thấy SELECT | Bình thường nếu proxy chưa cần state | Không coi đó là lỗi; truy cập state khi Session còn mở |
-| Proxy tham chiếu ID không tồn tại | Existence được kiểm tra muộn hoặc FK phát hiện lúc flush | Dùng find/query nếu cần xác nhận sớm; xử lý FK error |
-| Query ban đầu ít, vòng lặp tạo nhiều SELECT | N+1 do khởi tạo proxy từng entity | Join fetch, entity graph, batch fetching hoặc projection |
-| `getClass()` không bằng class entity | Object là proxy subclass | Dùng type handling tương thích proxy; cân nhắc Hibernate.getClass() |
-| `equals()` tải database | Equality truy cập lazy field/association | Dùng identity/natural key ổn định, không truy cập association |
-| Log object gây SQL | `toString()` duyệt lazy fields | Giới hạn field trong toString/log DTO |
-| Serializer gây LazyInitializationException | Serialize entity ngoài Session | Map DTO trước khi kết thúc transaction |
-| One-to-one LAZY vẫn phát SQL sớm | Mapping optional/inverse hoặc provider limitation | Kiểm tra enhancement và SQL thực tế |
-| Dùng proxy để bỏ qua authorization | Reference theo ID không xác nhận quyền | Kiểm tra tenant/permission/business state |
-| Cast proxy sang subtype gây lỗi | Chưa biết runtime subtype hoặc proxy class khác | Query subtype/fetch state theo mapping |
-| Collection vẫn chưa load sau initialize một proxy khác | Initialization không đệ quy cả graph | Tải đúng association cần thiết bằng fetch plan |
+| `LazyInitializationException` when calling a getter | Proxy is uninitialized and the Session is closed | Fetch inside the service transaction or use a DTO |
+| Calling `getReference()` shows no SELECT | Normal if the proxy does not yet need state | Do not treat as an error; access state while the Session is open |
+| Proxy references a nonexistent ID | Existence is checked late or FK detects it at flush | Use find/query if early confirmation is needed; handle FK errors |
+| Initial query is small, loop generates many SELECTs | N+1 from initializing proxies per entity | Join fetch, entity graph, batch fetching, or projection |
+| `getClass()` does not equal the entity class | Object is a proxy subclass | Use proxy-compatible type handling; consider Hibernate.getClass() |
+| `equals()` queries the database | Equality accesses lazy fields/associations | Use stable identity/natural keys without accessing associations |
+| Logging the object causes SQL | `toString()` traverses lazy fields | Limit fields in toString / log DTOs |
+| Serializer causes LazyInitializationException | Serializing entities outside the Session | Map to DTOs before the transaction ends |
+| One-to-one LAZY still emits SQL early | Optional/inverse mapping or provider limitation | Check enhancement and actual SQL |
+| Using proxy to skip authorization | Reference by ID does not verify permissions | Check tenant/permission/business state |
+| Casting proxy to subtype fails | Runtime subtype unknown or proxy class differs | Query subtype/fetch state according to mapping |
+| Collection still unloaded after initializing another proxy | Initialization is not recursive across the graph | Load the exact needed associations via a fetch plan |
 
-## 23. Cách quan sát proxy trong thực tế
+## 23. How to Observe Proxies in Practice
 
 ```java
 import org.hibernate.Hibernate;
@@ -827,13 +827,13 @@ try (Session session = sessionFactory.openSession()) {
     System.out.println(
             "initialized=" + Hibernate.isInitialized(customer));
 
-    // Chỉ đọc identifier thường không cần khởi tạo proxy.
+    // Reading only the identifier usually does not require initializing the proxy.
     System.out.println("id=" + customer.getId());
 
     System.out.println(
             "initialized=" + Hibernate.isInitialized(customer));
 
-    // Truy cập field cần tải trạng thái entity.
+    // Accessing a field that needs the entity state loaded.
     System.out.println("name=" + customer.getName());
 
     System.out.println(
@@ -841,9 +841,9 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Khi bật SQL logging, quan sát xem SELECT Customer xuất hiện ở thời điểm nào. Không nên dùng test này để khẳng định mọi getter ID trong mọi access strategy đều miễn phí; hãy xác nhận hành vi với mapping và Hibernate version của ứng dụng.
+With SQL logging enabled, observe when the Customer SELECT appears. Do not use this test to assert that every ID getter in every access strategy is free; verify the behavior with your application's mapping and Hibernate version.
 
-Một test cho association:
+A test for associations:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -859,48 +859,48 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Test cho thấy proxy Customer và collection OrderLines có thể có trạng thái khởi tạo độc lập. Việc khởi tạo Customer không đồng nghĩa collection lines cũng được tải.
+The test shows that the Customer proxy and the OrderLines collection can have independent initialization states. Initializing Customer does not mean the lines collection is also loaded.
 
-## 24. Sơ đồ quyết định khi làm việc với proxy
+## 24. Decision Diagram When Working with Proxies
 
 ```text
-                 Có association tới entity khác
+                 Association to another entity exists
                               │
-                    Có cần state entity đích?
+                    Need target entity state?
                        ┌──────┴──────┐
-                      KHÔNG         CÓ
+                      NO            YES
                        │             │
                        ▼             ▼
-                Chỉ cần reference  Tải state trong Session?
-                theo ID?               │
-                  │               ┌────┴────┐
-             ┌────┴────┐         CÓ       KHÔNG
-            CÓ        KHÔNG       │         │
-             │          │         ▼         ▼
-             ▼          ▼      find()/   Mở transaction
-       getReference()  Truyền ID  fetch   mới rồi query
+                Only need reference  Load state inside Session?
+                by ID?                   │
+                  │               ┌──────┴──────┐
+             ┌────┴────┐         YES           NO
+            YES       NO          │             │
+             │         │          ▼             ▼
+             ▼         ▼       find()/     Open a new
+       getReference() Pass ID   fetch    transaction then query
              │                    │
              ▼                    ▼
-      Proxy có thể chưa       Dùng DTO nếu
-      khởi tạo                  rời tầng ORM
+      Proxy may be            Use DTO if
+      uninitialized           leaving ORM layer
              │
              ▼
-      Truy cập state?
+      Access state?
         ┌────┴─────┐
        Session    Session
-       còn mở     đã đóng
+       still open closed
          │          │
          ▼          ▼
-      SELECT và   LazyInitialization
-      initialize  Exception có thể xảy ra
+      SELECT and  LazyInitialization
+      initialize  Exception may occur
 ```
 
-## 25. Những nguyên tắc cần nhớ
+## 25. Key Principles to Remember
 
-Proxy là đại diện lazy cho một entity theo identifier. Nó cho phép Hibernate trì hoãn SELECT cho tới khi ứng dụng cần trạng thái thật của entity. `getReference()` thường tạo cơ hội lấy reference mà không tải ngay, trong khi `find()` thường lấy entity state khi cần.
+A proxy is a lazy representation for an entity by identifier. It allows Hibernate to defer a SELECT until the application needs the entity's actual state. `getReference()` generally creates an opportunity to obtain a reference without loading immediately, whereas `find()` generally retrieves the entity state when needed.
 
-Proxy vẫn gắn với persistence context và Session. Nếu Session đóng khi proxy chưa khởi tạo, truy cập state có thể gây `LazyInitializationException`. Entity proxy khác với persistent collection wrapper; mỗi loại có trạng thái và cách khởi tạo riêng. Bytecode enhancement có thể hỗ trợ lazy loading ở cấp thuộc tính nhưng không nên bị nhầm với mọi cơ chế proxy.
+A proxy remains tied to the persistence context and Session. If the Session closes while the proxy is uninitialized, accessing state can cause `LazyInitializationException`. An entity proxy is different from a persistent collection wrapper; each type has its own state and initialization mechanism. Bytecode enhancement can support attribute-level lazy loading, but should not be confused with all proxy mechanisms.
 
-Đừng để `equals()`, `hashCode()`, `toString()`, debugger hoặc JSON serializer vô tình truy cập lazy association. Hãy tải dữ liệu đúng use case bằng join fetch, entity graph, batch fetching hoặc projection. Khi chỉ cần ID để gán quan hệ, `getReference()` có thể tiết kiệm một SELECT; khi cần kiểm tra existence, authorization hoặc business state, hãy query dữ liệu cần thiết.
+Do not let `equals()`, `hashCode()`, `toString()`, a debugger, or a JSON serializer inadvertently access lazy associations. Load data tailored to each use case using join fetch, entity graph, batch fetching, or projection. When you only need an ID to assign a relationship, `getReference()` can save a SELECT; when you need to check existence, authorization, or business state, query the necessary data.
 
-**Một proxy không phải một entity “chưa có dữ liệu” theo nghĩa thiếu identity; nó là một reference có identity nhưng chưa có state được tải.** Hiểu ranh giới đó giúp ứng dụng tận dụng lazy loading mà vẫn kiểm soát SQL, Session lifecycle và tính đúng đắn của nghiệp vụ.
+**A proxy is not an entity "without data" in the sense of lacking identity; it is a reference with identity whose state has not yet been loaded.** Understanding that boundary helps the application leverage lazy loading while keeping SQL, Session lifecycle, and business correctness under control.

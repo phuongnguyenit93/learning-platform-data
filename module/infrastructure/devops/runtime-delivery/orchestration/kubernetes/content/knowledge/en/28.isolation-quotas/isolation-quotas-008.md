@@ -1,86 +1,86 @@
-# Đặt giới hạn cho môi trường preview, sandbox và workload ngoài kiểm soát trong Kubernetes
+# Setting Limits for Preview, Sandbox, and Unbounded Workloads in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Môi trường **preview** theo pull request, **sandbox** cho thực hành và các workload chưa được xác minh thường có vòng đời ngắn nhưng độ biến động cao. Một nhóm có thể tạo hàng chục Pod khi chạy load test; một Job retry liên tục; một PVC không được xóa; hoặc một Service kiểu LoadBalancer tạo chi phí ngoài dự tính. Nếu chỉ tạo Namespace rồi coi là đã cách ly, các môi trường tạm vẫn có thể cạnh tranh CPU, memory, storage, IP và ngân sách với ứng dụng quan trọng.
+Pull-request **preview** environments, practice **sandboxes**, and unverified workloads tend to be short-lived yet highly volatile. One team can spawn dozens of Pods during a load test; a failing Job can retry endlessly; a PVC can stay uncleaned; or a LoadBalancer Service can generate unexpected cloud charges. Simply creating a Namespace and assuming it is isolated still leaves temporary environments able to compete for CPU, memory, storage, IPs, and budgets against critical applications.
 
-Bài thuộc chương **Cách ly và hạn mức** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Kiến thức được đặt trong bối cảnh điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling, theo nguyên tắc **trạng thái mong muốn, quan sát được và vận hành an toàn**.
+This lesson belongs to the **Isolation and Quotas** chapter of the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. The knowledge sits within Pod, Deployment, Service, networking, storage, scheduling, RBAC, and autoscaling orchestration, following the principles of **desired state, observability, and safe operations**.
 
-Trọng tâm là **thiết kế giới hạn có nhiều lớp**: quota tổng ở namespace, giới hạn/default cho từng container, bảo mật và kết nối, quyền tạo/xóa tài nguyên, trần chi phí hạ tầng và quy trình dọn môi trường có owner. Một quota đơn lẻ không thể thực hiện hết các mục tiêu này.
+The core focus is **designing multi-layered limits**: aggregate namespace quotas, per-container defaults/bounds, security and network reachability, resource creation/deletion rights, infrastructure cost ceilings, and owner-backed cleanup workflows. No single quota can accomplish all of these goals.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Namespace, ResourceQuota, LimitRange, requests/limits, PriorityClass, NetworkPolicy, RBAC và Pod Security Admission** về khả năng cách ly thực tế.
-2. Thiết kế ngân sách CPU, memory, ephemeral storage, PVC và **số lượng API objects** cho preview/sandbox, bao gồm số Pod tối đa, Services, Jobs và PVCs.
-3. Hiểu cách ResourceQuota tính `used`/`hard`, tại sao request bị từ chối và vì sao quota không đồng nghĩa bảo đảm Pod sẽ schedule được.
-4. Áp `LimitRange` để đặt `defaultRequest`, `default`, `min`/`max` theo container và PVC, tránh container không có ngân sách rõ ràng.
-5. Thiết lập giới hạn mạng, đặc quyền và danh tính; nhận biết các đường lách như `hostNetwork`, ClusterRoleBinding, NodePort/LoadBalancer hoặc tài nguyên cluster-scoped.
-6. Kiểm soát HPA, Job/CronJob, PVC, namespace TTL, cleanup và rủi ro **workload ngoài kiểm soát**.
-7. Thực hành an toàn với namespace riêng, quota nhỏ, một Deployment 2 replica, negative test bằng server-side dry-run và một phép thử tăng replica **bị quota chặn đúng kỳ vọng**.
-8. Lập runbook phân biệt `exceeded quota`, `LimitRange`, `Forbidden` do RBAC/PSA, `FailedScheduling`, `OOMKilled`, CPU throttling và lỗi network policy.
+1. Distinguish **Namespace, ResourceQuota, LimitRange, requests/limits, PriorityClass, NetworkPolicy, RBAC, and Pod Security Admission** in terms of real isolation capability.
+2. Design CPU, memory, ephemeral-storage, PVC, and **API object-count** budgets for previews/sandboxes, including max Pods, Services, Jobs, and PVCs.
+3. Understand how ResourceQuota tracks `used`/`hard`, why requests are rejected, and why quota does not guarantee Pods will schedule.
+4. Apply `LimitRange` to set `defaultRequest`, `default`, and `min`/`max` per container and PVC, avoiding containers without clear budgets.
+5. Enforce network, privilege, and identity boundaries; recognize bypasses like `hostNetwork`, ClusterRoleBindings, NodePort/LoadBalancer Services, or cluster-scoped resources.
+6. Govern HPA, Jobs/CronJobs, PVCs, namespace TTLs, cleanup, and **unbounded workload** risks.
+7. Practice safely with a dedicated namespace, small quotas, a 2-replica Deployment, negative tests via server-side dry-run, and a replica scale-up **expected to be blocked by quota**.
+8. Build a runbook distinguishing `exceeded quota`, `LimitRange`, RBAC/PSA `Forbidden`, `FailedScheduling`, `OOMKilled`, CPU throttling, and network policy errors.
 
-## 1. Cách ly là nhiều ranh giới, không phải chỉ một Namespace
+## 1. Isolation Requires Multiple Boundaries, Not Just a Namespace
 
-### 1.1. Ba môi trường tạm có rủi ro khác nhau
+### 1.1. Three Temporary Environments Carry Different Risks
 
-| Môi trường | Mục đích | Rủi ro điển hình | Mức kiểm soát ưu tiên |
-|---|---|---|---|
-| **Preview** | Triển khai một phiên bản ứng dụng theo PR/branch để review | Sinh nhiều namespace/release, quên xóa, tạo LB/PVC, image chưa ổn định | Quota per preview, thời hạn, chủ PR, chỉ routing nội bộ, cleanup cả cloud resources. |
-| **Sandbox** | Thử YAML, viết Job, luyện Kubernetes hoặc test integration | Tự thay securityContext, loop tạo resource, tạo Pod không limits, cố truy cập node | RBAC tối thiểu, PSA Restricted/Baseline, ResourceQuota/LimitRange, NetworkPolicy, expiry. |
-| **Workload ngoài kiểm soát** | Job lỗi, controller tạo replica không ngừng, code không tin cậy, autoscaler cấu hình sai | Saturation node, tốn storage/egress, ảnh hưởng hàng xóm, API request flood | Budget cứng, concurrency caps, watchdog/alerts, admission policies, tách node hoặc cluster theo rủi ro. |
+| Environment | Purpose | Typical Risks | Priority Controls |
+| --- | --- | --- | --- |
+| **Preview** | Deploy an app version per PR/branch for review | Spawning many namespaces/releases, forgotten cleanup, creating LBs/PVCs, unstable images | Per-preview quota, expiration, PR owner, internal-only routing, cleanup including cloud resources. |
+| **Sandbox** | Testing YAML, writing Jobs, practicing Kubernetes, integration tests | Editing `securityContext`, resource-creation loops, Pods without limits, attempting node access | Minimal RBAC, PSA Restricted/Baseline, ResourceQuota/LimitRange, NetworkPolicy, expiry. |
+| **Unbounded workload** | Failing Jobs, runaway replica controllers, untrusted code, misconfigured autoscalers | Node saturation, storage/egress burn, noisy neighbors, API request floods | Hard budgets, concurrency caps, watchdogs/alerts, admission policies, separate nodes or clusters by risk. |
 
-**Không mặc định preview là đáng tin chỉ vì code đến từ pull request của nội bộ.** Fork/unreviewed code có thể chạy trong container và cố đọc Secrets, ServiceAccount token hoặc endpoints nội bộ. Với code thật sự không tin cậy, namespace là **ranh giới quản trị API**, không phải biên an ninh cứng tương đương máy ảo/cluster độc lập.
+**Do not assume a preview is trustworthy just because the code comes from an internal pull request.** Forked or unreviewed code can run inside containers and probe Secrets, ServiceAccount tokens, or internal endpoints. For truly untrusted code, a namespace is an **API administrative boundary**, not a hard security boundary equivalent to an isolated VM or cluster.
 
-### 1.2. Những ranh giới tách biệt
+### 1.2. Distinct Boundaries
 
 ~~~mermaid
 flowchart LR
-    User["Người dùng / CI preview"]
-    RBAC["RBAC / ServiceAccount<br/>ai được làm gì"]
-    NS["Namespace<br/>nhóm tài nguyên"]
-    RQ["ResourceQuota<br/>tổng ngân sách"]
-    LR["LimitRange<br/>giới hạn container/PVC"]
-    PSA["Pod Security Admission<br/>hạn chế đặc quyền"]
-    NP["NetworkPolicy<br/>luồng Pod network"]
-    Node["Scheduler + kubelet<br/>node resource thực"]
-    Cloud["Node pool / cloud quota<br/>ngân sách hạ tầng"]
+    User["User / preview CI"]
+    RBAC["RBAC / ServiceAccount<br/>who can do what"]
+    NS["Namespace<br/>resource grouping"]
+    RQ["ResourceQuota<br/>aggregate budget"]
+    LR["LimitRange<br/>container/PVC bounds"]
+    PSA["Pod Security Admission<br/>restrict privileges"]
+    NP["NetworkPolicy<br/>Pod network flows"]
+    Node["Scheduler + kubelet<br/>actual node resources"]
+    Cloud["Node pool / cloud quota<br/>infrastructure budget"]
     User --> RBAC --> NS
     NS --> RQ --> LR --> PSA --> Node
     NS --> NP
     Node --> Cloud
 ~~~
 
-Sơ đồ trên diễn tả **các lớp kiểm soát bổ sung cho nhau**, không phải thứ tự admission chính xác. Cụ thể:
+This diagram shows **complementary control layers**, not strict admission order. Specifically:
 
-- **Namespace:** phạm vi đặt tên và tài nguyên namespaced; không tự chặn lưu lượng mạng hoặc giới hạn CPU.
-- **ResourceQuota:** giới hạn **tổng** tài nguyên đã được yêu cầu hoặc số object trong một Namespace. Quota enforcement xảy ra khi các request API phù hợp được nhận.
-- **LimitRange:** kiểm tra `min`, `max` và một số defaults tại thời điểm tạo Pod/PVC; không là ngân sách tổng toàn namespace.
-- **CPU/memory requests:** scheduler dùng để quyết định Pod có đủ tài nguyên khai báo để đặt trên node không; HPA CPU utilization thường lấy requests làm mẫu số.
-- **CPU/memory limits:** kubelet/container runtime thi hành ở cấp container: CPU có thể bị throttling, memory quá giới hạn có thể OOMKilled.
-- **NetworkPolicy:** kiểm soát Pod ingress/egress theo CNI support; không tự sinh chính sách deny nếu chưa có rule chọn Pod.
-- **RBAC/PSA:** chặn thao tác API vượt quyền hoặc Pod spec có đặc quyền không phù hợp.
-- **Node pool/cloud limits:** giới hạn số node/VM, storage hoặc tài khoản cloud; ResourceQuota namespace không tự đặt giới hạn tiền tệ.
+- **Namespace:** naming scope for namespaced resources; does not block network traffic or cap CPU on its own.
+- **ResourceQuota:** caps **aggregate** requested resources or object counts inside one Namespace. Quota enforcement runs when eligible API requests are received.
+- **LimitRange:** validates `min`, `max`, and supplies defaults on Pod/PVC creation; it is not an aggregate namespace budget.
+- **CPU/memory requests:** used by the scheduler to decide whether a node has enough declared capacity to place a Pod; CPU HPA utilization normally divides by requests.
+- **CPU/memory limits:** enforced per container by kubelet/container runtime: CPU can be throttled, and exceeding memory can trigger `OOMKilled`.
+- **NetworkPolicy:** governs Pod ingress/egress where supported by the CNI; does not create a deny policy automatically without rules selecting Pods.
+- **RBAC/PSA:** blocks unauthorized API actions or Pod specs with disallowed privileges.
+- **Node pool/cloud limits:** cap nodes/VMs, storage, or cloud accounts; namespace ResourceQuotas do not set monetary ceilings.
 
-### 1.3. “Không làm hỏng hàng xóm” là một mục tiêu nhiều chiều
+### 1.3. “Do Not Break Neighbors” Is Multi-Dimensional
 
-| Tài nguyên cần bảo vệ | Kiểm soát chính | Điều chưa được bảo đảm |
-|---|---|---|
-| CPU/memory khai báo | ResourceQuota `requests.*` và `limits.*`, LimitRange | Node thực có đủ sức chứa hay không; độ trễ CPU khi throttle. |
-| Container memory thực | `resources.limits.memory`, cgroup/kubelet | Không tránh được mọi kiểu eviction/OOM; nhiều Pod nhỏ vẫn có thể gây I/O pressure. |
-| Ephemeral disk | Requests/limits ephemeral storage, quotas, kubelet eviction | Cơ chế theo dõi local storage phụ thuộc node/filesystem; không phải giới hạn egress/log backend. |
-| Persistent storage | PVC count và `requests.storage` quota; StorageClass/policy | Giá lưu trữ, IOPS, snapshot/backup và dữ liệu còn tồn tại sau cleanup. |
-| Số Kubernetes objects | Object count quota và admission policy | Mọi CRD/subresource hoặc nguồn tạo cloud resources ngoài cluster. |
-| Mạng | NetworkPolicy, Service exposure policy, egress gateway | CNI không hỗ trợ hoặc traffic ngoài phạm vi policy; chi phí truyền dữ liệu. |
-| Privilege/API access | RBAC, PSA, ServiceAccount/token controls | Zero-day runtime, image supply-chain hoặc rò rỉ credential ngoài Pod. |
-| Tổng chi phí | Namespace quota + node limits + cloud budgets + TTL | Hóa đơn chính xác không phải hàm trực tiếp của số Pods. |
+| Resource to Protect | Primary Control | Not Guaranteed |
+| --- | --- | --- |
+| Declared CPU/memory | ResourceQuota `requests.*` and `limits.*`, LimitRange | Whether real nodes have capacity; CPU latency under throttling. |
+| Actual container memory | `resources.limits.memory`, cgroups/kubelet | Cannot prevent all evictions/OOMs; many small Pods can still cause I/O pressure. |
+| Ephemeral disk | Ephemeral-storage requests/limits, quotas, kubelet eviction | Local storage tracking depends on node/filesystem; does not cap egress or log backends. |
+| Persistent storage | PVC count and `requests.storage` quota; StorageClass/policy | Storage pricing, IOPS, snapshots/backups, and data surviving cleanup. |
+| Kubernetes object counts | Object-count quotas and admission policies | Every CRD/subresource or external cloud resources provisioned outside the cluster. |
+| Networking | NetworkPolicy, Service exposure policy, egress gateway | Unenforcing CNIs or traffic outside policy scope; data transfer bills. |
+| Privileges / API access | RBAC, PSA, ServiceAccount/token controls | Zero-day runtime escapes, image supply chain, or leaked credentials outside Pods. |
+| Total cost | Namespace quota + node limits + cloud budgets + TTL | Exact billing is not a simple linear function of Pod count. |
 
-**Tiêu chí nghiệm thu:** giới hạn được áp ở lớp thích hợp, workload đúng nhu cầu vẫn chạy, workload vượt ngân sách bị chặn có thông báo rõ, và hệ thống vẫn có cơ chế dọn tài nguyên/hạ tầng sau khi preview hết hạn.
+**Acceptance criteria:** limits sit at the right layers, legitimate workloads still run, over-budget workloads are cleanly rejected with clear errors, and automated cleanup reclaims resources/infrastructure when previews expire.
 
-## 2. ResourceQuota: ngân sách cộng dồn của Namespace
+## 2. ResourceQuota: Cumulative Namespace Budget
 
-### 2.1. `hard` và `used` là gì?
+### 2.1. What Are `hard` and `used`?
 
-`ResourceQuota` là resource **namespaced**. Trường `spec.hard` mô tả ngưỡng tổng tài nguyên được phép; `status.hard`/`status.used` phản ánh thông tin do quota controller quản lý.
+`ResourceQuota` is a **namespaced** resource. `spec.hard` defines total permitted caps; `status.hard`/`status.used` report figures tracked by the quota controller.
 
 ~~~text
 Namespace preview-a
@@ -92,37 +92,37 @@ Namespace preview-a
   Pod 1: requests.cpu=100m, requests.memory=64Mi
   Pod 2: requests.cpu=100m, requests.memory=64Mi
 
-  used (minh họa):
+  used (illustrative):
     requests.cpu=200m
     requests.memory=128Mi
     pods=2
 ~~~
 
-Nếu cố tạo Pod thứ ba với `requests.cpu: 500m`, tổng request CPU thành 700m và vượt quota 600m, nên request Pod creation có thể **bị admission từ chối** dù Pod count còn chỗ. Quota là **nhiều giới hạn đồng thời**, không phải chỉ một điều kiện OR.
+Attempting to create a third Pod with `requests.cpu: 500m` pushes total CPU requests to 700m, exceeding the 600m cap, so Pod creation can be **rejected at admission** even though Pod count still has room. Quotas enforce **simultaneous AND limits**, not OR conditions.
 
-### 2.2. ResourceQuota quản lý những gì?
+### 2.2. What Does ResourceQuota Manage?
 
-| Resource quota | Ý nghĩa | Chú ý |
-|---|---|---|
-| `requests.cpu` | Tổng CPU requests được khai báo cho những Pods tính vào compute quota | Không bằng CPU usage thực tế. |
-| `limits.cpu` | Tổng CPU limits được khai báo | Không trực tiếp bảo đảm một Pod có thể chạy tốt nếu limit quá thấp. |
-| `requests.memory` | Tổng memory requests | Tham gia scheduling và quota accounting. |
-| `limits.memory` | Tổng memory limits | Per-container memory limit vẫn có thể gây OOM. |
-| `requests.ephemeral-storage` | Tổng yêu cầu ephemeral storage của những Pods tính quota | Cần khai báo theo container tương ứng. |
-| `limits.ephemeral-storage` | Tổng giới hạn ephemeral storage được khai báo | Kubelet eviction có thể xảy ra khi dùng local storage vượt giới hạn. |
-| `pods` | Số Pod **chưa terminal** thường được tính, như Pending/Running | Phân biệt với `count/pods` đếm object Pod. |
-| `services` | Số Service objects | Không phải tổng requests/s hay network bytes. |
-| `services.loadbalancers` | Số Service type LoadBalancer | Dùng 0 để chặn tạo loại Service này trong namespace; không bảo đảm chặn mọi cách tạo LB/cloud resource. |
-| `services.nodeports` | Số Service type NodePort | Hữu ích với sandbox, nhưng cần chặn các đường exposure khác. |
-| `configmaps`, `secrets` | Số objects theo resource | Không giới hạn dung lượng từng key hoặc quyền đọc nội dung. |
-| `persistentvolumeclaims` | Số PVC | Không bằng total storage capacity nếu không kèm `requests.storage`. |
-| `requests.storage` | Tổng storage requests của PVC | Không chặn mọi dạng snapshot, volume lifecycle hoặc cloud bill. |
-| `count/deployments.apps` | Số Deployment objects | Các loại count/ theo API resource hỗ trợ version/cluster. |
-| `count/jobs.batch` | Số Job objects | Job hoàn thành vẫn tồn tại cho tới khi bị xóa/TTL, có thể tiếp tục tính object count. |
+| Resource Quota Key | Meaning | Note |
+| --- | --- | --- |
+| `requests.cpu` | Total declared CPU requests for Pods counted under compute quota | Not equal to live CPU usage. |
+| `limits.cpu` | Total declared CPU limits | Does not guarantee a Pod runs smoothly if its limit is too low. |
+| `requests.memory` | Total memory requests | Participates in scheduling and quota accounting. |
+| `limits.memory` | Total memory limits | Per-container memory limits can still trigger OOMs. |
+| `requests.ephemeral-storage` | Total ephemeral-storage requests for quota-tracked Pods | Requires declaration on applicable containers. |
+| `limits.ephemeral-storage` | Total declared ephemeral-storage limits | Kubelet eviction can occur when local usage exceeds limits. |
+| `pods` | Count of **non-terminal** Pods typically tracked (e.g., Pending/Running) | Distinct from `count/pods`, which counts Pod objects. |
+| `services` | Number of Service objects | Not requests/s or network bytes. |
+| `services.loadbalancers` | Number of LoadBalancer Services | Set to `0` to block this Service type in the namespace; does not block every external LB/cloud path. |
+| `services.nodeports` | Number of NodePort Services | Useful for sandboxes, yet still block other exposure paths. |
+| `configmaps`, `secrets` | Object counts per resource | Does not cap individual key sizes or read permissions. |
+| `persistentvolumeclaims` | Number of PVCs | Does not cap capacity without `requests.storage`. |
+| `requests.storage` | Total PVC storage requests | Does not block snapshots, volume lifecycles, or cloud bills. |
+| `count/deployments.apps` | Number of Deployment objects | Supported `count/` keys depend on API version/cluster. |
+| `count/jobs.batch` | Number of Job objects | Completed Jobs persist until deleted/TTL'd and keep consuming object count. |
 
-Quota có thể áp trên nhiều nhóm tài nguyên khác như ephemeral storage, priority class scopes, storage class scopes và một số object count cho CRDs, tùy Kubernetes version và controllers. **Không chép một danh sách từ Internet rồi mặc định mọi quota key được hỗ trợ**; hãy server dry-run trên cluster đích và xem Events/status.
+Quotas can apply to additional categories such as ephemeral storage, PriorityClass scopes, StorageClass scopes, and certain CRD object counts depending on Kubernetes version and controllers. **Do not copy a list off the Internet assuming every quota key works everywhere**; verify via server dry-run on your target cluster and inspect Events/status.
 
-### 2.3. Một mẫu quota cho preview nhỏ
+### 2.3. Sample Quota for a Small Preview
 
 ~~~yaml
 apiVersion: v1
@@ -150,37 +150,37 @@ spec:
     count/jobs.batch: "2"
 ~~~
 
-Đây là quota **dành cho namespace lab**, không phải sizing chuẩn cho mọi ứng dụng. Các giới hạn được chọn để thấy sự kiện vượt quota với số Pod rất ít:
+This quota is **designed for the lab namespace**, not standard sizing for every app. Limits are chosen so quota-exceedance events appear with very few Pods:
 
-- Đặt `pods: "3"` cho phép quan sát khi Deployment cố scale từ 2 lên 4.
-- `requests.cpu` và `limits.cpu` giúp cả **tổng yêu cầu** lẫn **tổng giới hạn container** nằm trong budget.
-- `services.loadbalancers: "0"` và `services.nodeports: "0"` hạn chế hai loại Service công khai thường phát sinh chi phí/exposure.
-- `count/jobs.batch` chặn tích lũy Job objects; TTL/CronJob cleanup vẫn cần thiết.
-- `requests.storage` và `persistentvolumeclaims` tránh PVC bị tạo không kiểm soát, nhưng **không có PVC nào** được dùng trong lab.
+- `pods: "3"` lets us observe what happens when a Deployment scales from 2 to 4.
+- `requests.cpu` and `limits.cpu` keep both **total requests** and **total container limits** bounded.
+- `services.loadbalancers: "0"` and `services.nodeports: "0"` block two public Service types that commonly incur cost or exposure.
+- `count/jobs.batch` prevents accumulating Job objects; TTL/CronJob cleanup is still needed.
+- `requests.storage` and `persistentvolumeclaims` prevent unchecked PVC creation, though **no PVCs are created** in the lab.
 
-**Không áp manifest này vào namespace có workloads khác.** Quota có thể làm controller của họ không tạo được Pod sau rollout, scale-out hoặc node failure.
+**Never apply this manifest to a namespace hosting other workloads.** Tight caps can stop their controllers from replacing Pods after rollouts, scale-outs, or node failures.
 
-### 2.4. Quota áp dụng ở thời điểm tạo/cập nhật resource
+### 2.4. Quotas Apply at Object Creation/Update Time
 
-ResourceQuota không liên tục giảm số replicas hoặc terminate Pod đã chạy khi bạn đặt `hard` thấp hơn `used`. Những requests tạo/thay đổi sau đó có thể bị chặn cho tới khi usage hạ xuống dưới ngưỡng. Nên luôn thu thập baseline `used`/`hard` và thực hiện rollout theo owner.
+ResourceQuota does not continuously terminate running Pods or scale down replicas if you lower `hard` below `used`. Subsequent creation/update requests can be blocked until usage falls below the cap. Gather baseline `used`/`hard` and coordinate rollouts with owners.
 
-Khi một Deployment `spec.replicas=5` được API chấp nhận, **ReplicaSet** có thể không tạo nổi 5 Pods vì quota. Kết quả:
+When a Deployment with `spec.replicas=5` is admitted by the API, its **ReplicaSet** may fail to create all 5 Pods due to quota. Result:
 
 ~~~text
 Deployment desired replicas: 5
 ResourceQuota hard pods: 3
-Pods Running/Pending: tối đa 3 tính quota
+Running/Pending Pods: max 3 under quota
 ReplicaSet Events: FailedCreate / exceeded quota
-Deployment availableReplicas: có thể nhỏ hơn desired
+Deployment availableReplicas: may remain below desired
 ~~~
 
-Đây là biểu hiện **đúng của guardrail**, nhưng cũng là tín hiệu cần xử lý về reliability; không gọi quota hoạt động tốt là “ứng dụng đã scale được”.
+This shows the **guardrail working as intended**, yet also signals an availability issue to address; never equate a working quota with “the app scaled fine.”
 
-### 2.5. Một Namespace có thể có nhiều ResourceQuota
+### 2.5. One Namespace Can Have Multiple ResourceQuotas
 
-Các quotas cùng tồn tại trong một namespace được kiểm tra khi request liên quan; **mỗi quota matching** phải cho phép request. Một quota khác với trần thấp hơn có thể làm Pod creation bị chặn dù `preview-budget` còn dư.
+All quotas in a namespace are evaluated on matching requests; **every matching quota** must permit the request. Another quota with a lower cap can block Pod creation even while `preview-budget` has headroom.
 
-Vì vậy runbook phải kiểm tra **toàn bộ quotas**:
+Therefore, runbooks must inspect **all quotas**:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get resourcequota
@@ -188,37 +188,37 @@ kubectl -n TEN_NAMESPACE describe resourcequota
 kubectl -n TEN_NAMESPACE get resourcequota -o yaml
 ~~~
 
-Không chỉ đọc `ResourceQuota` mà Helm chart của bạn tạo. Quota có thể được platform/GitOps tự bổ sung bằng policy template hoặc namespace provisioning controller.
+Do not read only the `ResourceQuota` created by your Helm chart. Additional quotas may be injected by platform/GitOps policy templates or namespace provisioning controllers.
 
-### 2.6. Quota khác capacity thực của node
+### 2.6. Quotas Differ From Real Node Capacity
 
-Ví dụ quota cho phép `requests.cpu=600m`, nhưng node pool tạm đang hết allocatable CPU:
+Suppose quota allows `requests.cpu=600m`, while the node pool is temporarily out of allocatable CPU:
 
-- API server có thể nhận Pod request vì **quota còn chỗ**.
-- Scheduler đặt Pod ở `Pending` với Event `Insufficient cpu`.
-- Node autoscaler có thể tạo thêm node **nếu có cài, còn quota cloud và cấu hình node group cho phép**.
+- The API server can accept the Pod request because **quota has room**.
+- The scheduler leaves the Pod `Pending` with Event `Insufficient cpu`.
+- The node autoscaler can add a node **if installed, within cloud quotas, and allowed by node group config**.
 
-Ngược lại, node pool còn rất nhiều CPU nhưng `requests.cpu` quota đã hết: admission có thể từ chối Pod **trước khi scheduler có cơ hội chọn node**. Không xử lý sự cố quota bằng cách tăng số node, và không xử lý scheduling bằng cách nới quota khi hard chưa chạm.
+Conversely, the node pool may have abundant free CPU while `requests.cpu` quota is exhausted: admission rejects the Pod **before the scheduler ever sees it**. Never fix quota rejections by adding nodes, and never fix scheduling shortages by loosening quotas when `hard` hasn't been reached.
 
-## 3. LimitRange: đặt default và giới hạn cho từng container/PVC
+## 3. LimitRange: Defaults and Bounds per Container/PVC
 
-### 3.1. ResourceQuota cộng dồn, LimitRange kiểm soát đơn vị
+### 3.1. ResourceQuota Sums the Aggregate; LimitRange Controls the Unit
 
-Nếu chỉ có ResourceQuota `limits.cpu=1500m`, một container với CPU limit 1000m có thể tiêu thụ phần lớn ngân sách limit của cả namespace. Ngược lại, nếu có LimitRange max 500m/container nhưng không có ResourceQuota, người dùng có thể tạo **nhiều** container 500m, tổng cộng rất lớn.
+With only a `ResourceQuota` `limits.cpu=1500m`, a single container claiming a 1000m CPU limit can consume most of the namespace budget. Conversely, with a LimitRange capping each container at 500m and no ResourceQuota, a user can create **many** 500m containers with a huge aggregate footprint.
 
-**Hai loại tài nguyên cần đi cùng nhau:**
+**Both mechanisms belong together:**
 
 ~~~text
 ResourceQuota:
-  Tổng số Pod, tổng CPU/memory requests/limits,
-  storage requests, số object
+  Total Pods, total CPU/memory requests/limits,
+  storage requests, object counts
 
 LimitRange:
-  Mỗi Container/Pod/PVC được phép tối thiểu/tối đa bao nhiêu?
-  Nếu chưa khai báo resource, default nào được áp?
+  What are min/max bounds per Container/Pod/PVC?
+  If resources are omitted, what defaults apply?
 ~~~
 
-### 3.2. LimitRange mẫu cho namespace lab
+### 3.2. Sample LimitRange for the Lab Namespace
 
 ~~~yaml
 apiVersion: v1
@@ -248,66 +248,66 @@ spec:
         storage: 1Gi
 ~~~
 
-Giải thích:
+Explanation:
 
-- `min` và `max` áp vào trường tương ứng theo `type` để từ chối container/PVC yêu cầu nhỏ/lớn hơn mức cho phép.
-- `defaultRequest` dùng khi container không khai báo request CPU/memory; `default` dùng khi không khai báo limit CPU/memory trong trường hợp admission phù hợp.
-- Đây là **mặc định ở admission**, không tự thay request/limit trên Pod đã có từ trước.
-- `PersistentVolumeClaim` min/max giới hạn **size PVC được yêu cầu**, không quản lý dữ liệu thực đã viết trong filesystem.
-- Không nên dựa vào defaults để che việc image hoặc sidecar không có resource profile; workload production cần khai báo requests/limits rõ ràng.
+- `min` and `max` apply per `type` to reject containers/PVCs requesting less or more than permitted.
+- `defaultRequest` fills omitted CPU/memory requests; `default` fills omitted CPU/memory limits during applicable admission.
+- These are **admission-time defaults** and do not modify pre-existing Pods.
+- `PersistentVolumeClaim` min/max caps **requested PVC size**, not actual filesystem writes.
+- Never rely on defaults to hide missing resource profiles on images or sidecars; production workloads should declare explicit requests/limits.
 
-Nếu một container không có resource fields, một vài trường có thể được default theo LimitRange hoặc theo semantics API khi limits đã tồn tại. Hãy xem **Pod object sau admission** bằng `kubectl get pod -o yaml`; đừng suy mọi field từ manifest nguồn.
+When a container omits resource fields, fields may be defaulted by LimitRange or API limit-to-request semantics. Inspect the **post-admission Pod object** via `kubectl get pod -o yaml`; never assume every field from the source manifest.
 
-### 3.3. Vì sao defaults có thể gây lỗi không ngờ?
+### 3.3. Why Defaults Can Cause Unexpected Errors
 
-Một LimitRange có `default cpu=250m`, `defaultRequest cpu=100m`, còn ResourceQuota chỉ có chỗ cho 200m limits.cpu. Khi tạo Pod mới chưa khai báo CPU fields, admission có thể gắn limit 250m → vượt quota và **từ chối**.
+Suppose a LimitRange sets `default` cpu=250m and `defaultRequest` cpu=100m, while ResourceQuota has only 200m of `limits.cpu` left. Creating a new Pod without CPU fields injects a 250m limit → exceeds quota and **is rejected**.
 
-Với sidecars hoặc init containers, tổng resource budget cần tính đúng semantics Kubernetes:
+With sidecars or init containers, aggregate resource budgets follow Kubernetes semantics:
 
-- Với regular app containers, requests thường **cộng các containers** có thể chạy đồng thời.
-- Với init containers kiểu chạy đến hoàn tất, effective request có thể lấy **max giữa tổng app requests và request init container lớn nhất** (có các sắc thái với restartable init/sidecar và Pod overhead theo version).
-- Pod overhead nếu RuntimeClass hỗ trợ có thể thêm vào resource accounting.
-- Quota compute và scheduler dùng **resource Pod hiệu lực**, không đơn giản đếm số Pod nhân limit của container đầu tiên.
+- For regular app containers, requests normally **sum across concurrently running containers**.
+- For run-to-completion init containers, effective request typically takes the **maximum between the regular container sum and the largest init container** (with nuances for restartable init/sidecars and Pod overhead by version).
+- Pod overhead, if RuntimeClass defines it, adds to resource accounting.
+- Compute quotas and the scheduler evaluate **effective Pod resources**, not simply Pod count times the first container's limit.
 
-**Không** cấp một LimitRange default quá cao cho mọi container rồi kỳ vọng namespace quota còn nhiều chỗ.
+**Never** set excessively high LimitRange defaults for every container expecting namespace quota to retain plenty of room.
 
-### 3.4. QoS và behavior khi vượt giới hạn
+### 3.4. QoS and Runtime Behavior When Limits Are Hit
 
-| Trạng thái | Ý nghĩa | Đừng nhầm với |
-|---|---|---|
-| `Guaranteed` | Mỗi container có CPU và memory request=limit (theo semantics QoS) | Không bảo đảm latency hoặc chống node failure. |
-| `Burstable` | Có requests/limits nhưng không thỏa Guaranteed | Không phải được phép vượt namespace quota. |
-| `BestEffort` | Không có CPU/memory requests/limits | Không tự tốt cho sandbox; dễ bị eviction khi node pressure. |
-| CPU limit | Runtime có thể throttle container khi chạm limit | Không phải API admission denial. |
-| Memory limit | Container có thể OOMKilled khi vượt | Không phải ResourceQuota “tự kill vì usage”. |
-| Ephemeral storage limit | Kubelet có thể evict Pod khi usage vượt giới hạn | Không phải PVC quota, và không bảo đảm xóa external logs. |
+| State | Meaning | Do Not Confuse With |
+| --- | --- | --- |
+| `Guaranteed` | Every container has CPU and memory `request=limit` (per QoS semantics) | Does not guarantee latency or protect from node failure. |
+| `Burstable` | Has requests/limits without meeting Guaranteed | Does not allow bypassing namespace quotas. |
+| `BestEffort` | No CPU/memory requests/limits | Not inherently good for sandboxes; easily evicted under node pressure. |
+| CPU limit | Runtime can throttle container when reaching limit | Not an API admission denial. |
+| Memory limit | Container can be `OOMKilled` when exceeding | Not ResourceQuota “killing Pods for live usage.” |
+| Ephemeral-storage limit | Kubelet can evict Pod when usage exceeds limit | Not PVC quota, and does not purge external logs. |
 
-ResourceQuota tính **khai báo**; kubelet/runtime xử lý **usage thực**. Khi CPU limit quá thấp, thêm Pod hoặc tăng limit trong quota có thể cần thay ngân sách, nhưng phải đo throughput/latency và node capacity trước.
+ResourceQuota evaluates **declarations**; kubelet/runtime enforces **live usage**. When CPU limits are too tight, adding Pods or raising limits within quota may require budget updates—only after measuring throughput, latency, and node capacity.
 
-## 4. Cấu hình hạn mức theo loại môi trường
+## 4. Configuring Limits by Environment Type
 
-### 4.1. Thiết kế budget dựa trên nhu cầu, không copy một giá trị
+### 4.1. Base Budgets on Needs Rather Than Copying One Profile
 
-| Profile | Pods | Requests CPU/memory | Persistent storage | Nguy cơ chính |
-|---|---|---|---|---|
-| **Preview PR** | Nhỏ, theo một release | Đủ cho smoke test, không cho stress test | Ưu tiên ephemeral; PVC chỉ khi cần | Namespace/Service/Ingress tồn tại quá lâu sau khi merge. |
-| **Sandbox học tập** | Ít và capped | Requests thấp, max/container cứng | Storage hạn chế, không dùng cloud premium mặc định | Người dùng vô tình tạo resource lặp hoặc chạy root/host. |
-| **Integration test** | Tùy test suite | Phải đủ chạy test chính xác | Có thể cần PVC test, snapshots có cleanup | Test false negative nếu quota thấp hơn profile thật. |
-| **Batch không tin cậy** | Giới hạn parallelism/concurrency | Capped per Job/Pod và timeout | Scratch + output quota | Retry/batch data growth, CPU runaway và network abuse. |
-| **Performance test được duyệt** | Có kế hoạch tải và quota riêng | Có headroom nhưng có budget tối đa | Dữ liệu giả và có lifecycle | Có thể gây noisy neighbor dù requests phù hợp. |
+| Profile | Pods | CPU/Memory Requests | Persistent Storage | Main Risk |
+| --- | --- | --- | --- | --- |
+| **PR Preview** | Small, per release | Enough for smoke tests, not stress tests | Prefer ephemeral; PVC only if needed | Orphaned Namespaces/Services/Ingresses lingering after merge. |
+| **Learning sandbox** | Few and capped | Low requests, strict per-container max | Restricted storage; no premium cloud tier by default | Users accidentally looping creations or attempting root/host access. |
+| **Integration test** | Sized to test suite | Must suffice to run tests accurately | May need test PVCs, snapshots with cleanup | False-negative test failures if quota is tighter than real profile. |
+| **Untrusted batch** | Bounded parallelism/concurrency | Capped per Job/Pod with timeouts | Scratch + output quotas | Retries, batch data growth, CPU runaways, and network abuse. |
+| **Approved performance test** | Load-planned with separate quota | Headroom with hard ceiling | Synthetic data with lifecycle | Can create noisy neighbors even within valid requests. |
 
-Một preview quá nhỏ khiến container thường xuyên bị CPU throttling có thể làm **review sai hành vi ứng dụng**. Vì thế budget không chỉ “rẻ nhất”: phải đủ phục vụ mục tiêu test đã được thống nhất.
+An overly starved preview causing constant CPU throttling can **misrepresent application behavior during review**. Thus budgets should not simply be “as cheap as possible”—they must support the agreed test purpose.
 
-### 4.2. Tính tổng dự kiến trước khi chọn quota
+### 4.2. Calculate Projected Totals Before Choosing Quotas
 
-Giả sử preview có 2 Pods app, mỗi Pod:
+Suppose a preview runs 2 app Pods, each with:
 
 ~~~text
 requests: CPU 100m, memory 64Mi
 limits:   CPU 250m, memory 128Mi
 ~~~
 
-Khi chạy đủ hai Pod:
+With both Pods running:
 
 \[
 \text{CPU requests} = 2 \times 100m = 200m
@@ -317,37 +317,37 @@ Khi chạy đủ hai Pod:
 \text{Memory requests} = 2 \times 64Mi = 128Mi
 \]
 
-Trong quota ví dụ `600m requests.cpu`, còn 400m requests.cpu cho số Pod khác; nhưng `pods: 3` cho phép tối đa thêm **một Pod non-terminal** nếu không có Pod khác. Khi Deployment scale lên 4, quota Pod count có thể là rào chắn trước CPU/memory.
+With example quota `600m requests.cpu`, 400m CPU requests remain for other Pods; yet `pods: 3` allows at most **one additional non-terminal Pod** if no others exist. Scaling the Deployment to 4 hits the Pod-count cap before CPU/memory.
 
-**Lưu ý rollout:** Deployment có `maxSurge` có thể tạo Pod mới trong khi Pod cũ còn tồn tại, nên muốn rollout 2 replicas không gián đoạn có thể cần sức chứa **hơn 2 Pods**. Trần quota quá chặt có thể làm `RollingUpdate` kẹt, nhất là khi `maxUnavailable=0`. Đây là một trade-off quan trọng giữa chi phí và khả năng cập nhật an toàn.
+**Rollout note:** Deployments using `maxSurge` can spawn new Pods while old Pods still exist, so a zero-disruption rollout of 2 replicas may need capacity for **more than 2 Pods**. Overly tight quotas can stall `RollingUpdate`, especially with `maxUnavailable=0`. This is a core trade-off between cost and safe updatability.
 
-### 4.3. Budget phải có hai chiều: request và limit
+### 4.3. Budgets Need Both Request and Limit Dimensions
 
-- **Requests quota** giới hạn lượng capacity mà scheduler phải tính như đã dành cho namespace.
-- **Limits quota** giới hạn tổng giới hạn danh nghĩa của containers; nhưng CPU usage tổng còn phụ thuộc cách các Pods hoạt động và node resources.
-- Giới hạn **Pod count** ngăn hàng trăm Pod rất nhỏ ăn mòn control-plane/scheduling overhead.
-- Giới hạn **object count** chặn tạo quá nhiều ConfigMaps, Secrets, Jobs, PVCs, Services.
-- **Cloud budget/TTL** bảo vệ những chi phí không đi qua quota hoặc không giảm cùng số Pod.
+- **Requests quota** caps the capacity the scheduler treats as committed to the namespace.
+- **Limits quota** caps aggregate nominal container limits, though actual total CPU usage also depends on Pod activity and node resources.
+- **Pod count** limits prevent hundreds of tiny Pods from imposing control-plane and scheduling overhead.
+- **Object-count** limits stop runaway creation of ConfigMaps, Secrets, Jobs, PVCs, and Services.
+- **Cloud budgets/TTLs** cover costs that bypass quotas or persist regardless of Pod counts.
 
-Đừng chỉ dùng `requests.cpu` rồi để `limits.cpu` tùy ý; một Pod có request nhỏ nhưng CPU limit cao có thể gây tranh tài nguyên trên node vào thời điểm burst.
+Do not cap `requests.cpu` alone while leaving `limits.cpu` unbounded; a Pod with tiny requests and high CPU limits can cause node contention during bursts.
 
-## 5. Cách ly mạng và truy cập tài nguyên
+## 5. Network Isolation and Resource Access
 
-### 5.1. Namespace không tự cách ly network
+### 5.1. Namespaces Do Not Automatically Isolate Networking
 
-Trong nhiều cluster, Pod ở namespace A có thể gọi Pod/Service ở namespace B qua địa chỉ IP/DNS nếu không có chính sách mạng ngăn chặn. Namespace tổ chức tài nguyên API, **không phải một firewall**.
+In many clusters, a Pod in Namespace A can reach Pods/Services in Namespace B by IP or DNS unless blocked by network policies. Namespaces organize API objects; **they are not firewalls**.
 
-Đối với preview/sandbox:
+For previews and sandboxes:
 
-- Mặc định **không cho ingress từ workloads khác** nếu không có yêu cầu.
-- Mặc định **không cho egress tùy ý** tới Internet, metadata endpoints hoặc database production.
-- Chỉ mở DNS, API/service endpoints và upstreams cần thiết theo mục tiêu thử nghiệm.
-- Không expose public Service/Ingress/Gateway mặc định; nếu cần review URL, dùng ingress controller/route có xác thực và TTL phù hợp.
-- Không để sandbox dùng Secrets, credentials hoặc cloud IAM của production.
+- By default, **disallow ingress from other workloads** unless required.
+- By default, **disallow arbitrary egress** to the Internet, metadata endpoints, or production databases.
+- Open only DNS, API/service endpoints, and upstreams required for testing.
+- Do not expose public Services/Ingresses/Gateways by default; if review URLs are needed, use authenticated ingress/routes with TTLs.
+- Never allow sandboxes to access production Secrets, credentials, or cloud IAM roles.
 
-### 5.2. NetworkPolicy default-deny
+### 5.2. Default-Deny NetworkPolicy
 
-Manifest ví dụ, **chỉ áp vào namespace lab cô lập nếu CNI có hỗ trợ NetworkPolicy**:
+Example manifest—**apply only to an isolated lab namespace if the CNI enforces NetworkPolicy**:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -362,21 +362,21 @@ spec:
     - Egress
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. `podSelector: {}` chọn **mọi Pod trong namespace**.
-2. Không khai báo `ingress`/`egress` rules nhưng có `policyTypes` tương ứng → policy chọn Pod và không cho các connections ingress/egress thông thường theo semantics NetworkPolicy.
-3. Nếu cần app gọi DNS, database test hoặc service nội bộ, phải tạo **allow policies** cụ thể.
-4. Các NetworkPolicies áp vào cùng Pod được kết hợp theo **union của các allow rules**; một default-deny không thể phủ định một allow quá rộng do người khác tạo.
+1. `podSelector: {}` selects **all Pods in the namespace**.
+2. Including `policyTypes` with no `ingress`/`egress` rules isolates Pods and allows no normal ingress/egress under NetworkPolicy semantics.
+3. If the app needs DNS, a test database, or an internal service, add explicit **allow policies**.
+4. Multiple NetworkPolicies selecting the same Pod combine via the **union of allow rules**; a default-deny never overrides an overly broad allow policy created elsewhere.
 
-**Giới hạn:** policy chỉ có tác dụng khi CNI/network policy engine thực sự thi hành. Lưu một NetworkPolicy object **không chứng minh** gói tin bị chặn. Những tương tác với node, host networking, plugin khác hoặc đường traffic đặc thù cần kiểm tra riêng theo CNI.
+**Limitation:** policies only take effect when enforced by the CNI/network policy engine. Storing a NetworkPolicy object **does not prove** packets are dropped. Node interactions, host networking, plugin quirks, and special paths must be verified per CNI.
 
-### 5.3. Cho phép DNS phải kiểm chứng nhãn thực
+### 5.3. Allowing DNS Requires Verifying Actual Cluster Labels
 
-Nếu Pod cần resolve DNS, có thể cần một egress allow hướng tới CoreDNS/kube-dns trên TCP/UDP 53, nhưng labels của DNS Pods **không đồng nhất giữa mọi cluster**. Ví dụ khái niệm:
+If a Pod needs DNS resolution, an egress allow rule toward CoreDNS/`kube-dns` on TCP/UDP 53 may be needed, yet DNS Pod labels **vary across clusters**. Conceptual example:
 
 ~~~yaml
-# Trích đoạn egress; chỉ sử dụng nếu nhãn DNS thực khớp.
+# Egress excerpt; use only if actual DNS Pod labels match.
 egress:
   - to:
       - namespaceSelector:
@@ -392,11 +392,11 @@ egress:
         port: 53
 ~~~
 
-Đây **không phải NetworkPolicy đầy đủ** và nhãn `k8s-app: kube-dns` chỉ mang tính ví dụ; nhiều cluster sử dụng nhãn khác, DNS chạy trên node hoặc có dataplane đặc thù. Không mở egress 0.0.0.0/0 chỉ vì DNS bị chặn; phải xác nhận endpoints và policy engine đúng.
+This is **not a complete NetworkPolicy**, and `k8s-app: kube-dns` is illustrative only; many clusters use different labels, node-local DNS, or custom dataplanes. Never open `0.0.0.0/0` egress just because DNS failed; verify exact endpoints and your policy engine.
 
-### 5.4. Chặn exposure công khai có nhiều tầng
+### 5.4. Blocking Public Exposure Requires Multiple Layers
 
-ResourceQuota mẫu đặt:
+The sample ResourceQuota sets:
 
 ~~~yaml
 hard:
@@ -404,34 +404,34 @@ hard:
   services.nodeports: "0"
 ~~~
 
-Điều này giúp chặn Service loại LoadBalancer/NodePort **được tạo trong namespace** khi quota enforcement áp dụng. Nhưng vẫn cần:
+This blocks creating LoadBalancer/NodePort Services **inside the namespace** where quota enforces. Still add:
 
-- RBAC để chỉ controller/CI được duyệt có thể tạo Ingress/Gateway/HTTPRoute.
-- Admission policy kiểm tra hostnames, annotations, loadBalancerClass hoặc cách expose khác theo hạ tầng.
-- DNS và certificate automation chỉ cấp tên có quyền sở hữu/TTL.
-- NetworkPolicy để giới hạn Pod endpoints thực.
-- Cloud budgets để theo dõi LB, public IP, network egress và storage.
+- RBAC restricting Ingress/Gateway/HTTPRoute creation to approved controllers/CI.
+- Admission policies validating hostnames, annotations, `loadBalancerClass`, or infrastructure-specific exposure fields.
+- DNS and certificate automation issuing hostnames only with ownership and TTLs.
+- NetworkPolicies restricting actual Pod endpoints.
+- Cloud budgets tracking LBs, public IPs, network egress, and storage.
 
-**Không** coi quota Service là lời hứa “preview không thể ra Internet”. Một Pod có egress network vẫn có thể gửi dữ liệu ra ngoài; một tài nguyên ngoài namespace có thể route tới Service bên trong nếu platform cho phép.
+**Do not** treat a Service quota as a promise that “previews cannot reach the Internet.” Pods with open egress can still send data outbound, and external resources can route to internal Services if platform configuration allows.
 
-## 6. RBAC, Pod Security và ranh giới tin cậy của sandbox
+## 6. RBAC, Pod Security, and Sandbox Trust Boundaries
 
-### 6.1. Giảm quyền của danh tính trước khi cấp quota
+### 6.1. Reduce Identity Privileges Before Granting Quotas
 
-Một quota chỉ giới hạn **tài nguyên trong namespace**. Nếu ServiceAccount sandbox có ClusterRoleBinding `cluster-admin` hoặc quyền tạo namespaces/ClusterRoles/Nodes, nó có thể tạo tài nguyên ở nơi khác và bypass phạm vi quota.
+Quotas govern **resources inside a namespace**. If a sandbox ServiceAccount holds a `cluster-admin` ClusterRoleBinding or rights to create namespaces/ClusterRoles/Nodes, it can create resources elsewhere and bypass quota scope.
 
-Các nguyên tắc:
+Principles:
 
-- CI preview chỉ được create/update/delete các **namespaced resources** cần thiết trong namespace preview.
-- Việc tạo/xóa Namespace, ResourceQuota, LimitRange và thay chính sách bảo mật nên do platform provisioning workflow có owner kiểm soát.
-- Không cấp quyền `update namespaces` cho Pod/CI sandbox nếu điều đó cho phép đổi nhãn Pod Security Admission hoặc thay metadata bảo vệ.
-- Không dùng ClusterRoleBinding rộng, quyền `bind`/`escalate`/`impersonate` hoặc nhóm `system:serviceaccounts` chung khi chỉ cần thao tác namespace.
-- Tắt automount ServiceAccount token cho Pod không cần gọi Kubernetes API.
-- Với preview chạy untrusted PR code, **không cung cấp deploy credentials trong Pod**, không mount cloud admin tokens và kiểm soát egress.
+- Preview CI should create/update/delete only required **namespaced resources** in its preview namespace.
+- Creating/deleting Namespaces, ResourceQuotas, LimitRanges, and editing security policies belong to owner-controlled platform provisioning workflows.
+- Never grant `update namespaces` to sandbox Pods/CI if that lets them change Pod Security Admission labels or protective metadata.
+- Avoid broad ClusterRoleBindings, `bind`/`escalate`/`impersonate`, or broad `system:serviceaccounts` grants when namespace-only actions suffice.
+- Disable `automountServiceAccountToken` on Pods that do not call the Kubernetes API.
+- For previews running untrusted PR code, **never inject deploy credentials into Pods**, never mount cloud admin tokens, and restrict egress.
 
-### 6.2. Role quan sát nhỏ hơn quyền quản trị
+### 6.2. An Observer Role Is Smaller Than an Admin Role
 
-Ví dụ Role namespaced để xem trạng thái một preview:
+Example namespaced Role for viewing preview state:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -451,14 +451,14 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Đây là ví dụ **chỉ đọc, không tự áp trong lab**, vì tạo Role/RoleBinding không phải bước bắt buộc để học quota. Quyền đọc `pods/log` vẫn có thể lộ dữ liệu nhạy cảm nếu app ghi token/PII vào log; cần kiểm soát danh tính được bind Role.
+This is a **read-only example; do not apply it in the lab**, since creating Roles/RoleBindings is not required for the quota steps. Note that `pods/log` can expose sensitive data if apps log tokens or PII; control who is bound to the Role.
 
-### 6.3. Pod Security Admission cho preview
+### 6.3. Pod Security Admission for Previews
 
-Một namespace sandbox thông thường nên hướng tới **PSS Restricted** khi images hỗ trợ:
+A sandbox namespace should generally target **PSS Restricted** when images support it:
 
 ~~~bash
-# Chỉ namespace LAB do bạn sở hữu, không áp lên namespace chung.
+# Only on a LAB namespace you own; never apply to shared namespaces.
 kubectl label namespace preview-quota-lab \
   pod-security.kubernetes.io/enforce=restricted \
   pod-security.kubernetes.io/warn=restricted \
@@ -466,52 +466,52 @@ kubectl label namespace preview-quota-lab \
   --overwrite
 ~~~
 
-Ví dụ Pod Restricted Linux thường cần:
+For Linux Pods, Restricted commonly requires:
 
-- `runAsNonRoot: true` và không chạy UID 0.
-- `seccompProfile.type: RuntimeDefault` hoặc profile hợp lệ.
+- `runAsNonRoot: true` and non-zero UID.
+- `seccompProfile.type: RuntimeDefault` or another valid profile.
 - `allowPrivilegeEscalation: false`.
-- `capabilities.drop: ["ALL"]` ở container.
-- Không sử dụng `privileged`, `hostPath`, `hostNetwork` và những host namespaces bị PSS chặn.
+- `capabilities.drop: ["ALL"]` on containers.
+- No `privileged`, `hostPath`, `hostNetwork`, or PSS-prohibited host namespaces.
 
-**Không** áp Restricted lên namespace production mà chưa kiểm thử image/init/sidecar/Job/volume. Existing Pods có thể tiếp tục chạy nhưng Pod mới bị admission từ chối sau rollout hoặc HPA scale-out.
+**Never** enforce Restricted on a production namespace without testing images, init containers, sidecars, Jobs, and volumes first. Existing Pods keep running, yet new Pods get rejected after rollouts or HPA scale-outs.
 
-### 6.4. Namespace không phải biên an ninh cứng cho code không tin cậy
+### 6.4. A Namespace Is Not a Hard Security Boundary for Untrusted Code
 
-Khi chạy code từ fork PR của bên ngoài hoặc người dùng chưa tin cậy:
+When executing code from external fork PRs or untrusted users:
 
-- Có thể cần **node pool riêng**, RuntimeClass với sandboxed container runtime nếu nền tảng hỗ trợ, hoặc **cluster/virtual cluster riêng** theo threat model.
-- Không đặt workload với quyền kernel/host gần dữ liệu production hoặc workloads nhạy cảm nếu chỉ dựa trên Namespace.
-- Giới hạn privileged Pods, host mounts, Kube API token và cloud metadata access.
-- Có quota cho CPU/memory/disk nhưng cũng giới hạn egress bandwidth/destinations bằng hạ tầng mạng phù hợp.
-- Cân nhắc supply-chain checks, image signature, scanning và nguồn dependencies.
+- You may need a **dedicated node pool**, a RuntimeClass with a sandboxed container runtime if platform-supported, or a **dedicated cluster/virtual cluster** per threat model.
+- Do not co-locate workloads needing kernel/host privileges near production data or sensitive workloads relying solely on Namespaces.
+- Restrict privileged Pods, host mounts, Kube API tokens, and cloud metadata access.
+- Pair CPU/memory/disk quotas with network-layer egress bandwidth and destination controls.
+- Consider supply-chain checks, image signing, scanning, and dependency provenance.
 
-Kubernetes RBAC và ResourceQuota là công cụ quan trọng của **soft multi-tenancy**, nhưng không bảo đảm chống mọi container escape, DoS ở kernel/node hoặc traffic lách CNI.
+Kubernetes RBAC and ResourceQuota are key tools for **soft multi-tenancy**, yet do not protect against every container escape, kernel/node DoS, or CNI-bypassing traffic.
 
-### 6.5. Ai được sửa ResourceQuota và LimitRange?
+### 6.5. Who May Edit ResourceQuota and LimitRange?
 
-Nếu một workload có quyền tự `patch resourcequotas` hoặc `update limitranges` trong namespace, nó có thể làm thay guardrails nếu không bị admission policy khác kiểm soát. Vì thế:
+If a workload can self-`patch resourcequotas` or `update limitranges` inside its namespace, it can weaken guardrails unless blocked by another admission policy. Therefore:
 
-- Platform sở hữu các object budgets/guardrails hoặc reconcile chúng bằng controller GitOps đáng tin.
-- App team có quyền điều chỉnh Deployment/Job trong ngân sách, **không** tự nới quota.
-- Có kiểm tra drift và audit khi quota hard, PSA labels hoặc NetworkPolicies thay đổi.
-- Những trường hợp cần tăng budget phải có request, owner, thời hạn và chi phí dự kiến; không tăng trần vô hạn để giải quyết `exceeded quota`.
+- Platform owns budget/guardrail objects or reconciles them via a trusted GitOps controller.
+- App teams adjust Deployments/Jobs within budget, **never** raising quotas themselves.
+- Detect drift and audit changes to quota hard caps, PSA labels, and NetworkPolicies.
+- Budget increases require a request, owner, expiration, and projected cost; never raise ceilings indefinitely just to silence `exceeded quota`.
 
-## 7. Kiểm soát Job, HPA và controllers có thể sinh resource liên tục
+## 7. Controlling Jobs, HPA, and Controllers That Can Spawn Resources Continuously
 
-### 7.1. Pod count quota là phanh cuối, không thay chiến lược retry
+### 7.1. Pod-Count Quota Is an Emergency Brake, Not a Retry Strategy
 
-Ví dụ một Job lỗi do mã kết thúc không thành công. Nếu Job được cấu hình retry nhiều, controller có thể tạo Pod lặp lại; quota `pods` có thể giới hạn số Pod non-terminal đồng thời, nhưng **không** thay:
+Suppose a Job fails with a non-zero exit code. If configured with excessive retries, its controller repeatedly creates Pods; `pods` quota caps simultaneous non-terminal Pods, yet **does not replace**:
 
-- `backoffLimit` và `activeDeadlineSeconds` để giới hạn retry/thời gian.
-- `parallelism` và `completions` để giới hạn đồng thời và tổng công việc.
-- `ttlSecondsAfterFinished` để thu dọn Job object đã hoàn tất sau thời gian đặt.
-- Quan sát pod failures, retry count và business idempotency.
-- Giới hạn kích thước logs, output, external requests và số message xử lý.
+- `backoffLimit` and `activeDeadlineSeconds` to cap retries and runtime.
+- `parallelism` and `completions` to bound concurrency and total work.
+- `ttlSecondsAfterFinished` to clean up finished Job objects after a delay.
+- Tracking pod failures, retry counts, and business idempotency.
+- Bounding log size, outputs, external requests, and processed messages.
 
-Một Job tạo Pod mới sau Pod cũ đã terminal có thể tiếp tục retry trong ngân sách Pod count. Đặt `pods:3` không có nghĩa “Job chỉ chạy ba lần”.
+A Job creating a new Pod once the prior Pod becomes terminal can keep retrying within the Pod-count budget. Setting `pods: 3` does not mean “the Job runs at most three times.”
 
-### 7.2. Job mẫu có thời gian và đồng thời bị giới hạn
+### 7.2. Sample Job With Bounded Time and Concurrency
 
 ~~~yaml
 apiVersion: batch/v1
@@ -553,29 +553,29 @@ spec:
               ephemeral-storage: 64Mi
 ~~~
 
-Đây là **mẫu tham khảo**, không bắt buộc chạy trong lab ở mục 10 vì quota Pod 3 và Deployment 2 replicas có thể làm Job cạnh tranh capacity. `activeDeadlineSeconds` giới hạn thời gian Job, không tự giới hạn thời lượng của một request bên ngoài đã được gửi hoặc bảo đảm mọi hiệu ứng nghiệp vụ được rollback.
+This is a **reference example**, not required in the Section 10 lab because a Pod quota of 3 alongside a 2-replica Deployment leaves little capacity margin. `activeDeadlineSeconds` bounds Job execution time; it does not abort an external request already sent or guarantee business-level rollback.
 
-`ttlSecondsAfterFinished` chỉ áp cho Job được hỗ trợ bởi TTL controller, **không** đặt TTL cho toàn namespace hoặc PVC. Với CronJob, có thể quản lý `concurrencyPolicy`, `startingDeadlineSeconds` và history limits riêng, nhưng không nhầm `Forbid`/`Replace` với “exactly once execution”.
+`ttlSecondsAfterFinished` applies only to Jobs managed by the TTL controller—**not** to entire namespaces or PVCs. For CronJobs, manage `concurrencyPolicy`, `startingDeadlineSeconds`, and history limits independently, without mistaking `Forbid`/`Replace` for “exactly-once execution.”
 
-### 7.3. HPA scale-out có thể chạm quota
+### 7.3. HPA Scale-Out Can Hit Quota
 
 ~~~mermaid
 flowchart LR
-    Load["Tải tăng"]
-    HPA["HPA tăng desiredReplicas"]
-    Deploy["Deployment tăng replicas"]
-    RS["ReplicaSet tạo Pod"]
-    Quota{"ResourceQuota còn chỗ?"}
-    Ready["Pod được tạo và xét scheduling"]
+    Load["Load rises"]
+    HPA["HPA raises desiredReplicas"]
+    Deploy["Deployment raises replicas"]
+    RS["ReplicaSet creates Pod"]
+    Quota{"ResourceQuota has room?"}
+    Ready["Pod created and enters scheduling"]
     Deny["FailedCreate: exceeded quota"]
     Load --> HPA --> Deploy --> RS --> Quota
-    Quota -->|"Có"| Ready
-    Quota -->|"Không"| Deny
+    Quota -->|"Yes"| Ready
+    Quota -->|"No"| Deny
 ~~~
 
-HPA **không tự nới** ResourceQuota. Đặt `maxReplicas` cao hơn budget Pod/CPU trong namespace có thể khiến HPA cố tăng replica nhưng thiếu backend thực, làm latency/error rate xấu đi dưới tải.
+HPA **does not raise** ResourceQuota. Setting `maxReplicas` above the namespace Pod/CPU budget lets HPA ask for more replicas without actual backend capacity, worsening latency and error rates under load.
 
-Tính capacity headroom nên bao gồm:
+Capacity headroom math should include:
 
 ~~~text
 quota pod count >= baseline replicas
@@ -584,35 +584,35 @@ quota pod count >= baseline replicas
                  + operational reserve
 ~~~
 
-Điều này không phải công thức cố định cho mọi workload: StatefulSet, DaemonSet, Job và sidecars có đặc điểm khác nhau. Chọn trần sau khi thử **rollout dưới tải, scale-out và khôi phục sau node failure**.
+This is not a fixed formula for every workload: StatefulSets, DaemonSets, Jobs, and sidecars behave differently. Choose ceilings after testing **rollouts under load, scale-out, and recovery after node failures**.
 
-### 7.4. PriorityClass không phải giấy phép phá quota
+### 7.4. PriorityClass Is Not a License to Break Quotas
 
-PriorityClass/preemption ảnh hưởng scheduling khi node thiếu tài nguyên; nó không tự vượt ResourceQuota namespace. Một sandbox không nên tự chọn PriorityClass cao dành cho workloads production hoặc critical system components.
+PriorityClass/preemption affects scheduling when node resources run short; it does not bypass namespace ResourceQuotas. A sandbox must never pick high PriorityClasses reserved for production or critical system components.
 
-Có thể áp các ResourceQuota theo `scopeSelector` cho PriorityClass trong những thiết kế multi-tenant nâng cao, nhưng cần platform kiểm soát **quyền tạo/sử dụng PriorityClass**, policy admission, và xem các tác động tới scheduling/preemption.
+In advanced multi-tenant designs, ResourceQuotas using `scopeSelector` for `PriorityClass` can be added, provided the platform restricts **who can create/use PriorityClasses** via admission and evaluates scheduling/preemption side effects.
 
-Không cấp một PriorityClass cực cao cho preview chỉ để Pod hết Pending; cách đó có thể làm Pods ít ưu tiên hơn bị preempt và phá SLO của tenant khác.
+Never assign an ultra-high PriorityClass to a preview just to clear `Pending`; doing so can preempt lower-priority Pods and breach other tenants' SLOs.
 
-### 7.5. API object count và “churn” của controller
+### 7.5. API Object Count vs. Controller “Churn”
 
-Object-count quotas hạn chế số objects **cùng tồn tại**, nhưng một controller lỗi vẫn có thể liên tục tạo/xóa tài nguyên và tạo **API server churn** ngay khi count không vượt cao.
+Object-count quotas cap **simultaneously existing** objects, yet a buggy controller can rapidly create and delete objects, generating **API server churn** without exceeding concurrent counts.
 
-Giải pháp bổ sung:
+Additional defenses:
 
-- Backoff/retry budgets cho controller và Job.
-- API Priority and Fairness ở cấp cluster (do platform vận hành) để bảo vệ API server khỏi client quá tải.
-- Giới hạn concurrency/workers trong CI hoặc preview provisioner.
-- Quota objects, timeouts, namespace lifetime và alert trên create/delete rate.
-- Admission policy chọn resource kinds/operations nếu cần chặn mẫu lạm dụng cụ thể.
+- Controller and Job backoff/retry budgets.
+- Cluster-level API Priority and Fairness (platform-operated) to shield the API server from overloaded clients.
+- Concurrency/worker caps in CI or preview provisioners.
+- Object quotas, timeouts, namespace lifetimes, and alerts on create/delete rates.
+- Admission policies targeting specific resource kinds/operations to block known abuse patterns.
 
-Không tự chỉnh API Priority and Fairness cluster-scoped chỉ để xử lý một Job sai trong sandbox. Ưu tiên dừng/chỉnh workload và giới hạn chính xác ở nguồn tạo request.
+Never tune cluster-scoped API Priority and Fairness just to work around a misbehaving sandbox Job. Stop/fix the workload and throttle at the request source first.
 
-## 8. Vòng đời preview: tạo có ngân sách, xóa đúng hạn
+## 8. Preview Lifecycle: Create With a Budget, Delete on Time
 
-### 8.1. Mỗi môi trường phải có identity và thời điểm hết hạn
+### 8.1. Every Environment Needs an Identity and Expiration Timestamp
 
-Một preview được tạo bởi CI cần metadata để biết ai chịu trách nhiệm:
+A CI-provisioned preview needs metadata showing accountability:
 
 ~~~yaml
 apiVersion: v1
@@ -629,90 +629,90 @@ metadata:
     preview.example.com/expires-at: "2026-12-02T18:00:00Z"
 ~~~
 
-Đây là **manifest minh họa, không dùng để tạo namespace thật**. Annotation ngày hết hạn **không kích hoạt TTL controller của Kubernetes**. Hệ thống dọn dẹp riêng của platform hoặc workflow CI phải đọc thông tin và thực hiện cleanup theo quyền được cấp.
+This is an **illustrative manifest—do not use it to create a live namespace**. An expiration annotation **does not activate any built-in Kubernetes TTL controller**. A dedicated platform cleanup controller or CI workflow must read it and perform cleanup within granted permissions.
 
-Các metadata cần thiết:
+Essential metadata:
 
-- **Owner/team** để gửi cảnh báo trước khi hết hạn và phê duyệt gia hạn.
-- **Nguồn tạo** như PR/commit/release ID, tránh xóa nhầm namespace lâu dài.
-- **Ngày hết hạn** theo timezone/UTC rõ, không dựa vào tên branch để tính thời hạn.
-- **Policy tier** hoặc budget profile gắn với preview/test type.
-- **Managed-by** và source-of-truth để biết ai được phép sửa hoặc xóa.
+- **Owner/team** for pre-expiry warnings and renewal approvals.
+- **Creation source** such as PR/commit/release ID to avoid accidentally deleting long-lived namespaces.
+- **Expiration timestamp** in explicit UTC/timezone rather than inferring lifespan from branch names.
+- **Policy tier** or budget profile tied to the preview/test type.
+- **Managed-by** and source-of-truth tracking who may edit or delete.
 
-Nếu labels/annotations do người tạo untrusted PR tự chỉnh được, không dùng chúng làm cơ sở duy nhất cho xóa tài nguyên hoặc nới quota. Platform provisioning controller phải xác minh ownership qua hệ thống tin cậy.
+If untrusted PR authors can alter labels/annotations, never rely on those labels alone to drive deletion or expand quotas. The platform provisioning controller must verify ownership via a trusted upstream system.
 
-### 8.2. Quy trình lifecycle chuẩn
+### 8.2. Standard Lifecycle Workflow
 
 ~~~mermaid
 flowchart LR
-    Request["PR / yêu cầu sandbox"]
-    Validate["Xác thực owner<br/>budget + approvals"]
-    Create["Tạo namespace<br/>guardrails trước app"]
-    Deploy["Triển khai bounded workload"]
-    Monitor["Theo dõi quota + cost<br/>expiry warnings"]
-    Grace["Đóng truy cập / drain<br/>nếu cần"]
-    Cleanup["Xóa đúng scope<br/>và cloud resources"]
-    Verify["Kiểm chứng không còn<br/>tài nguyên/chí phí"]
+    Request["PR / sandbox request"]
+    Validate["Verify owner\nbudget + approvals"]
+    Create["Create namespace\nguardrails before app"]
+    Deploy["Deploy bounded workload"]
+    Monitor["Track quota + cost\nexpiry warnings"]
+    Grace["Disable access / drain\nif needed"]
+    Cleanup["Delete scoped objects\nand cloud resources"]
+    Verify["Verify zero lingering\nresources or spend"]
     Request --> Validate --> Create --> Deploy --> Monitor --> Grace --> Cleanup --> Verify
 ~~~
 
-Giai đoạn tạo phải **bootstrap guardrails** (ResourceQuota, LimitRange, PSA labels, RBAC, NetworkPolicy) trước khi cho CI ứng dụng có quyền tạo workload. Nếu cấp quyền deployment trước khi áp quotas, pipeline có thể tạo nhiều resource trong khoảng trống cấu hình.
+The creation phase must **bootstrap guardrails** (ResourceQuota, LimitRange, PSA labels, RBAC, NetworkPolicy) before granting app CI permission to deploy workloads. Granting deploy permissions before applying quotas leaves a race window where pipelines can create unbounded resources.
 
-### 8.3. Các loại “TTL” khác nhau
+### 8.3. Different Kinds of “TTL”
 
-| Cơ chế | Áp dụng cho | Không áp dụng cho |
-|---|---|---|
-| `Job.spec.ttlSecondsAfterFinished` | Job đã Complete/Failed khi TTL controller hỗ trợ | Namespace, PVC, Service, Deployment, CronJob. |
-| CronJob history limits | Số Jobs thành công/thất bại giữ theo lịch và controller | Không tự xóa tất cả dữ liệu/output/PVC. |
-| OwnerReferences / garbage collection | Tài nguyên có quan hệ owner hợp lệ | Không bảo đảm dọn external cloud resources hoặc đối tượng cluster-scoped tùy sở hữu. |
-| Namespace deletion | Các namespaced resources bị xóa theo vòng đời namespace | External buckets, cloud DB, PV retained, DNS/CI artifacts; finalizer có thể giữ namespace Terminating. |
-| Preview expiry controller/CI | Tùy hệ thống platform xây dựng, có thể xóa namespace/release sau hạn | **Không phải TTL built-in** của Namespace. |
+| Mechanism | Applies To | Does Not Apply To |
+| --- | --- | --- |
+| `Job.spec.ttlSecondsAfterFinished` | Complete/Failed Jobs when TTL controller supports | Namespaces, PVCs, Services, Deployments, CronJobs. |
+| CronJob history limits | Retained succeeded/failed Jobs per schedule and controller | Automatically deleting exported data, outputs, or PVCs. |
+| OwnerReferences / garbage collection | Resources with valid owner links | Cleaning up external cloud resources or cluster-scoped objects unless owned properly. |
+| Namespace deletion | Namespaced resources deleted with namespace lifecycle | External buckets, cloud DBs, retained PVs, DNS/CI artifacts; finalizers can hold namespace Terminating. |
+| Preview expiry controller/CI | Platform-built automation deleting expired namespaces/releases | **Not a built-in TTL** on Namespaces. |
 
-Một CronJob dọn môi trường chạy với quyền xóa Namespace là **tác vụ nhạy cảm cluster-wide**, không nên để token tương ứng trong sandbox. Cần controller được platform quản lý, owner validation, dry-run danh sách mục tiêu, approval/giới hạn và audit.
+A cleanup CronJob holding permission to delete Namespaces is a **cluster-wide sensitive task**—never expose its token inside sandboxes. Use a platform-managed controller with owner validation, target-list dry-runs, approvals/limits, and audit logs.
 
-### 8.4. Giữ an toàn cho dọn dẹp
+### 8.4. Keeping Cleanup Safe
 
-Một quy trình cleanup tốt:
+A sound cleanup workflow:
 
-1. Xác nhận namespace đúng **managed-by**, owner, PR ID, expiry và không thuộc danh sách protected.
-2. Đọc trạng thái hiện tại để xác định có workload/PVC/data cần giữ theo policy không.
-3. Gửi cảnh báo trước TTL hoặc cho cơ chế gia hạn có phê duyệt.
-4. Dừng pipeline tạo thêm resource; tránh race giữa deploy và delete.
-5. Xóa resource đúng owner/scope; kiểm tra các finalizers và cloud resources do controllers quản lý.
-6. Kiểm tra Namespace biến mất và những external resources được giải phóng.
-7. Ghi lại audit event, ai xóa và lý do; không lưu Secret/token vào log.
+1. Verify the namespace matches **`managed-by`**, owner, PR ID, expiry, and is not on a protected list.
+2. Inspect current state to confirm no workloads/PVCs/data must be preserved per policy.
+3. Send warnings prior to TTL or offer an approved renewal path.
+4. Halt deployment pipelines first to avoid races between deploy and delete.
+5. Delete within verified owner/scope; check finalizers and controller-managed cloud resources.
+6. Confirm the Namespace disappears and external resources are freed.
+7. Log an audit event recording who deleted and why, without logging Secrets or tokens.
 
-**Không** dùng script kiểu `kubectl delete namespace --all` hoặc chọn tên theo một prefix quá rộng trên cluster production. Cũng không xóa finalizer bằng tay để “giải phóng nhanh” nếu chưa hiểu hậu quả; có thể để lại LoadBalancer, volume hoặc cloud resource còn tính phí.
+**Never** run scripts like `kubectl delete namespace --all` or match broad prefixes on production clusters. And never manually strip finalizers just to “speed up deletion” without understanding the consequences; doing so can strand billed LoadBalancers, volumes, or cloud resources.
 
-### 8.5. PVC và storage cần chính sách riêng
+### 8.5. PVCs and Storage Need Dedicated Policies
 
-Một PVC trong preview có thể:
+A PVC in a preview can:
 
-- Sử dụng StorageClass có giá cao, IOPS/throughput được tính thêm.
-- Tạo PV có `persistentVolumeReclaimPolicy: Retain` khiến backend disk tiếp tục tồn tại sau khi xóa PVC/Namespace.
-- Sinh snapshots/backups không tự bị xóa theo Namespace.
-- Giữ dữ liệu của người dùng hoặc bản sao production nếu workflow test copy dữ liệu thật.
+- Use an expensive StorageClass with added IOPS/throughput charges.
+- Create a PV with `persistentVolumeReclaimPolicy: Retain`, leaving the backend disk alive after PVC/Namespace deletion.
+- Generate snapshots/backups that survive Namespace deletion.
+- Store user data or production copies if test workflows copy real data.
 
-Vì thế quota `requests.storage=1Gi` chỉ giới hạn **khai báo storage request** trong Namespace, không phải trần chi phí tuyệt đối. Thiết kế preview nên ưu tiên **dữ liệu giả**, storage tier hợp lý, snapshots có lifecycle, explicit cleanup và quy trình xử lý dữ liệu nhạy cảm.
+Thus, `requests.storage=1Gi` caps only **declared storage requests** in the Namespace, not total financial exposure. Preview designs should prefer **synthetic data**, economical storage tiers, lifecycle-managed snapshots, explicit cleanup, and sensitive-data governance.
 
-### 8.6. Trần chi phí cần bảo vệ ở cấp ngoài namespace
+### 8.6. Cost Ceilings Must Also Be Enforced Outside Namespaces
 
-Một nhóm tạo 100 namespace preview, mỗi namespace cho 3 Pod, tổng cộng **có thể tạo 300 Pod** dù mỗi namespace không vượt quota. Vì vậy hệ thống phải có:
+One team creating 100 preview namespaces with 3 Pods each **can reach 300 Pods** without a single namespace exceeding its quota. Therefore, platforms also need:
 
-- Số lượng preview đồng thời tối đa **per team/per repository/per environment**.
-- Budget tổng theo node pool, account/project cloud và billing alerts.
-- Node autoscaler min/max, scheduling placement và capacity reserved cho production.
-- Quota cloud APIs, external database, object storage, monitoring/logging và network egress.
-- Thời hạn preview và tự động dọn môi trường đã merge/close/expire.
-- Rate limits cho requests tới Kubernetes API và CI runners.
+- Maximum concurrent previews **per team, per repository, and per environment**.
+- Aggregate node-pool, cloud account/project budgets, and billing alerts.
+- Node autoscaler min/max, scheduling placement, and capacity reserved for production.
+- Quotas across cloud APIs, external databases, object storage, monitoring/logging, and network egress.
+- Preview expiration and automatic teardown on PR merge/close/expiry.
+- Rate limits on Kubernetes API requests and CI runners.
 
-Đây là bài toán **quota theo nhiều cấp**. ResourceQuota namespace bảo vệ một namespace không làm cạn toàn cluster, nhưng không tự cộng gộp ngân sách cho mọi Namespace của cùng tổ chức.
+This is a **multi-tier quota problem**. Namespace ResourceQuotas protect a single namespace from draining the cluster, yet cannot sum budgets across all Namespaces owned by one organization.
 
-## 9. Hạn mức liên quan chi phí và độ tin cậy
+## 9. Limits Linked to Cost and Reliability
 
-### 9.1. Quota không trực tiếp tính hóa đơn cloud
+### 9.1. Quotas Do Not Directly Compute Cloud Invoices
 
-Mô hình đơn giản:
+Simplified model:
 
 \[
 C_{\text{total}} =
@@ -720,81 +720,81 @@ C_{\text{nodes}} + C_{\text{volumes}} + C_{\text{network}} +
 C_{\text{LB}} + C_{\text{logs}} + C_{\text{managed services}}
 \]
 
-Trong đó:
+Where:
 
 \[
 C_{\text{nodes}} =
 \sum_{i=1}^{n} \text{node-hours}_i \times \text{unit-price}_i
 \]
 
-Số CPU limits của Pod không phải con số tiền phải trả. Nếu node pool đã có capacity, tạo thêm một Pod có thể chưa tăng node-hours; nhưng nếu requests lớn hoặc hard topology constraints, một Pod có thể buộc thêm node đắt tiền.
+Pod CPU limits do not map directly to dollars owed. If a node pool already has idle capacity, adding one Pod may not change node-hours immediately; yet large requests or rigid topology constraints can force provisioning an expensive new node.
 
-### 9.2. Right-size requests để tránh lãng phí và nghẽn
+### 9.2. Right-Size Requests to Avoid Both Waste and Contention
 
-Giả sử sandbox app chỉ dùng 50m CPU ở peak test nhưng khai báo `requests.cpu: 1000m`. Một Pod có thể chiếm budget tương đương nhiều Pod nhỏ trong scheduler, khiến:
+Suppose a sandbox app uses only 50m CPU at test peak yet declares `requests.cpu: 1000m`. Each Pod blocks as much scheduler budget as many smaller Pods, causing:
 
-- HPA CPU utilization thấp giả vì mẫu số request quá lớn.
-- Nodes bị coi là đầy theo requests dù usage thấp.
-- Cluster Autoscaler tạo thêm node nếu Pod không schedule được.
-- ResourceQuota chạm request cap nhanh.
+- Artificially low HPA CPU utilization due to the huge request denominator.
+- Nodes appearing full by requests even when live CPU usage is low.
+- Cluster Autoscaler launching extra nodes for unschedulable Pods.
+- ResourceQuota hitting request caps prematurely.
 
-Ngược lại, request quá thấp có thể làm Pod xếp quá dày, gặp CPU contention và memory pressure. Hãy dựa trên **số liệu quan sát, p95/p99 resource usage và SLO của bài test**, không chỉ đặt requests nhỏ nhất để giảm quota consumption.
+Conversely, setting requests too low packs Pods densely, causing CPU contention and memory pressure. Base numbers on **observed metrics, p95/p99 usage, and test SLOs**, rather than minimizing requests solely to squeeze under quota.
 
-### 9.3. Hạn mức quá chặt có thể chặn khả năng tự phục hồi
+### 9.3. Overly Tight Limits Can Break Self-Healing
 
-Một preview dành cho review UI có thể chấp nhận chỉ 1 Pod, nhưng một integration test cần kiểm chứng rolling update hoặc failover có thể cần ít nhất 2 replicas và headroom cho maxSurge.
+A UI-review preview may work fine with 1 Pod, yet an integration test verifying rolling updates or failover may need at least 2 replicas plus `maxSurge` headroom.
 
-Khi quota `pods:3`:
+With `pods: 3` quota:
 
-- Deployment 2 replicas + 1 surge Pod có thể rollout được tùy cách update.
-- Deployment 3 replicas + 1 surge Pod có thể bị chặn khi tạo Pod mới.
-- Một Job đang hoạt động có thể cạnh tranh Pod slot của rollout.
-- HPA muốn tăng replica nhưng thiếu quota sẽ không tạo được capacity cần cho SLO.
+- A 2-replica Deployment + 1 surge Pod can roll out depending on update settings.
+- A 3-replica Deployment + 1 surge Pod can be blocked creating the new Pod.
+- An active Job can compete for a rollout Pod slot.
+- HPA trying to scale up hits quota and fails to add SLO capacity.
 
-**Thiết kế quota theo test objective**, không dùng một profile rẻ nhất cho mọi workflow. Mục tiêu là giới hạn rủi ro, nhưng không bóp nghẹt khả năng kiểm chứng chức năng đúng của ứng dụng.
+**Tailor quotas to test objectives** rather than forcing one cheapest profile onto every workflow. The goal is bounding risk without crippling functional verification.
 
-### 9.4. Những chỉ số chứng minh môi trường được kiểm soát
+### 9.4. Metrics Proving Environments Are Under Control
 
-| Nhóm | Metric/quan sát | Mục tiêu |
-|---|---|---|
-| Quota | `used/hard` theo CPU/memory/PVC/object counts | Thấy áp lực trước khi hết budget. |
-| Scheduling | Pending Pods/`FailedScheduling` và node allocatable | Phân biệt quota với thiếu capacity. |
-| Runtime | CPU throttling, OOMKilled, ephemeral disk eviction | Phát hiện giới hạn đơn vị quá thấp. |
-| Controller | Desired/Ready replicas, ReplicaSet FailedCreate, Job retries | Nhận biết quota chặn hành vi cần thiết. |
-| Security | PSA denial, RBAC Forbidden, NetworkPolicy connectivity tests | Kiểm chứng isolation nhiều lớp. |
-| Cost | Node-hours, LB, PVC/PV, egress, logs | Biết chi phí thật ngoài Pod count. |
-| Lifecycle | Preview age, expires-at, cleanup failures, namespace Terminating | Ngăn tài nguyên mồ côi. |
+| Area | Metric / Observation | Goal |
+| --- | --- | --- |
+| Quota | `used/hard` for CPU/memory/PVCs/object counts | Spot budget pressure before hitting walls. |
+| Scheduling | Pending Pods/`FailedScheduling` and node allocatable | Separate quota limits from node capacity shortages. |
+| Runtime | CPU throttling, `OOMKilled`, ephemeral-disk evictions | Catch per-unit limits set too low. |
+| Controller | Desired/Ready replicas, ReplicaSet `FailedCreate`, Job retries | Detect quotas blocking required operations. |
+| Security | PSA denials, RBAC Forbidden, NetworkPolicy connectivity tests | Verify multi-layer isolation. |
+| Cost | Node-hours, LBs, PVCs/PVs, egress, logs | Track real spend beyond Pod count. |
+| Lifecycle | Preview age, `expires-at`, cleanup failures, `Terminating` namespaces | Prevent orphaned resources. |
 
-Thiết lập cảnh báo theo **ngưỡng phần trăm sử dụng quota + đà tăng** và theo sự kiện chặn request. Nhưng những threshold như 80%/90% chỉ là gợi ý vận hành, không phải giá trị mặc định của Kubernetes; cần dựa trên độ biến động và thời gian phản ứng của đội phụ trách.
+Alert based on **quota usage percentage + growth rate** as well as rejection events. Thresholds like 80% or 90% are operational suggestions, not Kubernetes defaults; calibrate them to workload volatility and team response times.
 
-## 10. Thực hành an toàn: quota và LimitRange chặn workload vượt ngân sách
+## 10. Safe Practice: Quota and LimitRange Blocking Over-Budget Workloads
 
-### 10.1. Bối cảnh và điều kiện dừng
+### 10.1. Context and Stop Conditions
 
-Lab triển khai **chỉ trong namespace `preview-quota-lab` do người học tạo riêng** trên một cluster thực hành đã được cho phép. Không tạo NodePort, LoadBalancer, PVC hoặc cấu hình cluster-scoped; không chạy load generator và không đụng tới production.
+This lab deploys **strictly inside a dedicated `preview-quota-lab` namespace created by the learner** on an approved practice cluster. Create no NodePorts, LoadBalancers, PVCs, or cluster-scoped configs; run no load generators; never touch production.
 
-Mục đích là xác minh:
+Goals to verify:
 
-1. Namespace có **ResourceQuota** và **LimitRange** trước khi app tạo Pod.
-2. Một Deployment 2 replica, mỗi container nhỏ và Restricted-compatible, tạo Pod thành công.
-3. Request có CPU limit vượt `LimitRange.max` bị từ chối trong **server-side dry-run**.
-4. Request có CPU request vượt quota namespace bị từ chối trong **server-side dry-run**.
-5. Tăng Deployment từ 2 lên 4 replicas: quota `pods:3` có thể cho Pod thứ ba nhưng chặn Pod tiếp theo. Quan sát `ReplicaSet FailedCreate` rồi **khôi phục 2 replicas ngay**.
-6. Thử Service kiểu LoadBalancer bằng **server-side dry-run**, không cấp phát LB thật.
-7. Dọn môi trường sau khi ghi kết quả, chỉ khi namespace hoàn toàn thuộc sở hữu lab.
+1. Namespace has **ResourceQuota** and **LimitRange** before any app creates Pods.
+2. A 2-replica Deployment with small, Restricted-compatible containers creates Pods cleanly.
+3. A request whose CPU limit exceeds `LimitRange.max` is rejected in **server-side dry-run**.
+4. A request whose CPU request exceeds namespace quota is rejected in **server-side dry-run**.
+5. Scaling the Deployment from 2 to 4 replicas: `pods: 3` quota allows the 3rd Pod yet blocks the 4th. Observe `ReplicaSet FailedCreate` and **immediately restore 2 replicas**.
+6. Test a LoadBalancer Service via **server-side dry-run** without provisioning a real LB.
+7. Clean up once results are recorded, only if the namespace is exclusively lab-owned.
 
-**Không làm trên cluster chung nếu platform chưa phê duyệt thử thay đổi quota/scale**, vì dù giới hạn nhỏ, mỗi Pod demo vẫn chiếm tài nguyên và tác động scheduler/registry.
+**Do not run on a shared cluster unless the platform team approved quota/scaling tests**, because even small demo Pods consume cluster resources and touch the scheduler/registry.
 
-### 10.2. Điều kiện tiên quyết
+### 10.2. Prerequisites
 
-- `kubectl` kết nối tới cluster lab, kubeconfig context đúng.
-- Có quyền tạo namespace, sửa nhãn namespace và tạo ResourceQuota, LimitRange, Deployment/Pod; nếu muốn thử network isolation thì thêm quyền tạo NetworkPolicy.
-- Có ít nhất đủ khả năng schedule **2–3 Pods nhỏ** với image `busybox:1.36`.
-- Pod Security Admission trong namespace chấp nhận cấu hình Restricted Linux minh họa, hoặc platform cung cấp mức tương đương.
-- Không có default policy/quotas bổ sung khiến ví dụ không đại diện; nếu có, phải ghi lại và diễn giải theo policy thực.
-- Không cài controller đặc biệt, không nâng RBAC, không mở port ngoài và không sử dụng dữ liệu nhạy cảm.
+- `kubectl` connected to a lab cluster with verified kubeconfig context.
+- Permission to create a namespace, label it, and create ResourceQuota, LimitRange, Deployment/Pods (plus NetworkPolicy if testing the optional network step).
+- Capacity to schedule **2–3 small Pods** running `busybox:1.36`.
+- Pod Security Admission in the namespace accepts the illustrative Restricted Linux configuration, or platform provides an equivalent tier.
+- No extra default policies/quotas skewing the examples; if present, record them and interpret against live policy.
+- Install no custom controllers, escalate no RBAC, expose no external ports, and use no sensitive data.
 
-### Bước 1 — Xác nhận context và quyền
+### Step 1 — Verify Context and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -802,7 +802,7 @@ kubectl cluster-info
 kubectl auth can-i create namespaces
 ~~~
 
-Chỉ khi context là **cluster sandbox được phép**:
+Only when context points to an **approved sandbox cluster**:
 
 ~~~bash
 kubectl create namespace preview-quota-lab
@@ -814,11 +814,11 @@ kubectl auth can-i update namespaces
 kubectl -n preview-quota-lab get quota,limitrange
 ~~~
 
-Nếu namespace đã tồn tại trước hoặc có tài nguyên do người khác sở hữu, **không tái sử dụng/xóa namespace đó**. Nếu thiếu quyền tạo guardrails, dừng và nhờ platform cấp namespace có quota/LimitRange tương đương thay vì cấp `cluster-admin` cho người học.
+If the namespace already exists or holds others' resources, **do not reuse or delete it**. If you lack permissions to create guardrails, stop and ask the platform team for a pre-configured namespace with equivalent quota/LimitRange instead of asking for `cluster-admin`.
 
-### Bước 2 — Áp Pod Security Restricted cho namespace riêng
+### Step 2 — Apply Pod Security Restricted to Your Dedicated Namespace
 
-Chỉ khi người học được phép sửa namespace lab **do mình vừa tạo**:
+Only when permitted to edit the lab namespace **you just created**:
 
 ~~~bash
 kubectl label namespace preview-quota-lab \
@@ -830,11 +830,11 @@ kubectl label namespace preview-quota-lab \
 kubectl get namespace preview-quota-lab --show-labels
 ~~~
 
-Trong production, nên kiểm tra và có thể pin `enforce-version` theo Kubernetes minor đã được review; ví dụ lab dùng mặc định của cluster để tránh giả định một version cố định. Nếu platform đang có admission policy khác, kết quả vẫn chịu các kiểm soát đó.
+In production, inspect and consider pinning `enforce-version` to a reviewed Kubernetes minor version; the lab uses cluster default to avoid assuming a fixed version. If the platform enforces other admission policies, results still reflect those controls.
 
-### Bước 3 — Cài LimitRange trước rồi ResourceQuota
+### Step 3 — Install LimitRange First, Then ResourceQuota
 
-Lưu thành `limitrange.yaml`, **sao chép nguyên manifest ở mục 3.2**; lưu thành `quota.yaml`, **sao chép nguyên manifest ở mục 2.3**. Cả hai đã chỉ rõ `namespace: preview-quota-lab`.
+Save `limitrange.yaml` by **copying the manifest from Section 3.2 verbatim**; save `quota.yaml` by **copying the manifest from Section 2.3 verbatim**. Both already specify `namespace: preview-quota-lab`.
 
 ~~~bash
 kubectl apply --dry-run=server -f limitrange.yaml
@@ -848,9 +848,9 @@ kubectl -n preview-quota-lab describe limitrange
 kubectl -n preview-quota-lab describe resourcequota
 ~~~
 
-**Vì sao phải trước Deployment?** Tạo workload trước guardrails có thể để Pod được nhận với requests/limits không đúng. Trên cluster dùng chung, platform nên bootstrap policy trước khi cấp quyền deploy cho người dùng sandbox.
+**Why before the Deployment?** Deploying workloads before guardrails allows Pods through with improper requests/limits. On shared clusters, platforms should bootstrap policies before granting deploy access to sandbox users.
 
-Xác nhận quota thực có:
+Confirm active quotas:
 
 ~~~text
 ResourceQuota preview-budget:
@@ -870,11 +870,11 @@ LimitRange preview-container-policy:
   default CPU 250m / memory 128Mi
 ~~~
 
-Đây là **tóm tắt mong đợi**, không phải output nguyên văn của `kubectl describe`. Các quotas/LimitRanges khác do platform thêm cũng có thể áp dụng; đọc tất cả chứ không chỉ hai tên lab.
+This is an **expected summary**, not verbatim output from `kubectl describe`. Platform-added quotas/LimitRanges may also apply; read all of them, not only the two lab names.
 
-### Bước 4 — Deployment nhỏ, non-root và resource fields rõ
+### Step 4 — Small Non-Root Deployment With Explicit Resource Fields
 
-Lưu thành `deployment.yaml`:
+Save `deployment.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -921,16 +921,16 @@ spec:
               ephemeral-storage: 128Mi
 ~~~
 
-Manifest có các điểm an toàn:
+Safety highlights of this manifest:
 
-- `replicas:2` và quota hard pods=3; không tạo hàng trăm Pod.
-- Không expose Service hoặc ingress, không gọi endpoint ngoài cluster.
-- `automountServiceAccountToken:false` vì app không cần Kubernetes API.
-- Linux non-root, seccomp RuntimeDefault, drop ALL capabilities và no privilege escalation, phù hợp các yêu cầu Restricted trọng tâm.
-- Có requests/limits CPU, memory và ephemeral-storage rõ ràng để quota accounting dự đoán được.
-- Không tạo PVC, hostPath hoặc writable volume; command chỉ ghi ra stdout và ngủ có thời hạn.
+- `replicas: 2` against `pods=3` hard cap; never spawns hundreds of Pods.
+- Exposes no Service or ingress and calls no external endpoints.
+- `automountServiceAccountToken: false` since the app needs no Kubernetes API access.
+- Linux non-root, seccomp `RuntimeDefault`, drops `ALL` capabilities, and blocks privilege escalation, aligning with core Restricted checks.
+- Explicit CPU, memory, and ephemeral-storage requests/limits for predictable quota accounting.
+- Creates no PVCs, `hostPath`, or writable volumes; prints once to stdout and sleeps with a finite command.
 
-Trong lab:
+In the lab:
 
 ~~~bash
 kubectl apply --dry-run=server -f deployment.yaml
@@ -942,11 +942,11 @@ kubectl -n preview-quota-lab describe quota preview-budget
 kubectl -n preview-quota-lab logs deployment/preview-sleeper -c sleeper
 ~~~
 
-Kỳ vọng **nếu image/runtime và node capacity phù hợp**: hai Pod Running/Ready. CPU requests tổng khoảng `200m`, memory requests `128Mi`, ephemeral requests `128Mi`; CPU limits tổng `500m`, memory limits `256Mi`. Kiểm tra `used` thật thay vì chỉ làm phép nhân, vì Pod overhead/mutation có thể làm resource accounting khác.
+Expected **if image/runtime and node capacity allow**: two Pods Running/Ready. Total CPU requests ~`200m`, memory requests `128Mi`, ephemeral requests `128Mi`; CPU limits ~`500m`, memory limits `256Mi`. Verify actual `used` rather than merely multiplying, since Pod overhead/mutations can alter accounting.
 
-### Bước 5 — Negative test: container vượt LimitRange max
+### Step 5 — Negative Test: Container Exceeding LimitRange Max
 
-Lưu `too-large-limit.yaml` (chỉ dry-run):
+Save `too-large-limit.yaml` (dry-run only):
 
 ~~~yaml
 apiVersion: v1
@@ -981,17 +981,17 @@ spec:
           ephemeral-storage: 128Mi
 ~~~
 
-`LimitRange.max.cpu` là `500m` mỗi container, còn manifest yêu cầu limit `750m`:
+`LimitRange.max.cpu` is `500m` per container, while the manifest asks for a `750m` limit:
 
 ~~~bash
 kubectl apply --dry-run=server -f too-large-limit.yaml
 ~~~
 
-**Kỳ vọng:** API từ chối với thông tin `LimitRange` và CPU vượt max, hoặc một admission error khác nếu cluster có policy bổ sung. Không tạo Pod thật; đây là phép thử cho guardrail, không phải lỗi cần “sửa” bằng cách nới LimitRange trong sandbox.
+**Expected:** API rejects citing `LimitRange` and CPU exceeding max, or another admission error if the cluster enforces additional policies. Do not create a real Pod; this tests the guardrail rather than being a bug to “fix” by loosening LimitRange in the sandbox.
 
-### Bước 6 — Negative test: request vượt ResourceQuota tổng
+### Step 6 — Negative Test: Request Exceeding Aggregate ResourceQuota
 
-Lưu `exceeds-quota.yaml`:
+Save `exceeds-quota.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1026,17 +1026,17 @@ spec:
           ephemeral-storage: 128Mi
 ~~~
 
-Pod mới **không vượt max CPU/container** vì limit 500m bằng max của LimitRange. Nhưng nếu hai Pod ban đầu vẫn hoạt động:
+The new Pod **stays within per-container CPU max** since its 500m limit equals LimitRange's max. However, with the two initial Pods active:
 
 ~~~text
-used CPU requests trước:       2 × 100m = 200m
-Pod test CPU request:                      500m
-Tổng nếu được nhận:                        700m
-ResourceQuota hard requests.cpu:          600m
-Kết quả dự kiến: từ chối vì vượt 100m
+Prior used CPU requests:           2 × 100m = 200m
+Test Pod CPU request:                         500m
+Projected total if admitted:                  700m
+ResourceQuota hard requests.cpu:              600m
+Expected outcome: rejected for exceeding by 100m
 ~~~
 
-Kiểm tra không tạo Pod:
+Test without creating a Pod:
 
 ~~~bash
 kubectl -n preview-quota-lab describe quota preview-budget
@@ -1044,19 +1044,19 @@ kubectl apply --dry-run=server -f exceeds-quota.yaml
 kubectl -n preview-quota-lab get pod exceeds-namespace-cpu
 ~~~
 
-`kubectl get pod` thường báo `NotFound` nếu chỉ dry-run, vì không có Pod được ghi vào API. Một số policy engine/cluster có thông báo validation khác; đọc **reason và quota hard/used** của namespace thật, không suy đoán từ một output mẫu.
+`kubectl get pod` normally returns `NotFound` after dry-run since no Pod was persisted to the API. Policy engines/clusters may word validation errors differently; read your actual namespace's **reason and quota `hard/used`** rather than guessing from sample output.
 
-**Điều kiện quan trọng:** hai Pod ban đầu phải đã được tạo và đang tính compute quota. Nếu Deployment còn Pending do Pod không tồn tại hoặc đã bị xóa, phép tính `used` có thể khác; hãy kiểm tra baseline trước negative test.
+**Important precondition:** both initial Pods must already exist and count toward compute quota. If the Deployment remained Pending without Pod objects or was deleted, `used` will differ; check baseline before the negative test.
 
-### Bước 7 — Thử scale-out có kiểm soát để thấy controller bị quota chặn
+### Step 7 — Controlled Scale-Out to Observe Controller Blocked by Quota
 
-Chỉ tiếp tục trên namespace lab riêng, khi hai Pod đã Running, quota `pods:3` và không có workload khác:
+Proceed only inside your own lab namespace when 2 Pods are Running, quota `pods: 3`, and no other workloads exist:
 
 ~~~bash
 kubectl -n preview-quota-lab get deployment preview-sleeper
 kubectl -n preview-quota-lab describe quota preview-budget
 
-# Tăng có kiểm soát: quota giới hạn tối đa 3 Pod non-terminal.
+# Controlled scale-out: quota caps non-terminal Pods at 3.
 kubectl -n preview-quota-lab scale \
   deployment/preview-sleeper --replicas=4
 
@@ -1066,9 +1066,9 @@ kubectl -n preview-quota-lab describe replicaset \
   -l app=preview-sleeper
 ~~~
 
-**Kết quả dự kiến:** Deployment mong muốn 4 replica; ReplicaSet có thể tạo thêm một Pod lên tổng 3, nhưng việc tạo thêm Pod thứ tư bị từ chối vì `pods:3`. Events có thể chứa `FailedCreate`, `exceeded quota` và thông tin `requested`/`used`/`limited` theo Kubernetes version.
+**Expected outcome:** Deployment desires 4 replicas; ReplicaSet creates a 3rd Pod yet is rejected creating the 4th due to `pods: 3`. Events may show `FailedCreate`, `exceeded quota`, and `requested`/`used`/`limited` per Kubernetes version.
 
-Chỉ quan sát ngắn rồi **khôi phục cấu hình**:
+Observe briefly, then **restore the configuration**:
 
 ~~~bash
 kubectl -n preview-quota-lab scale \
@@ -1079,13 +1079,13 @@ kubectl -n preview-quota-lab get deployment,pods
 kubectl -n preview-quota-lab describe quota preview-budget
 ~~~
 
-Nếu một Pod đã tồn tại với lỗi startup/Node issues, kết quả có thể khác; mục tiêu là nhận diện loại lỗi **quota** thay vì bắt buộc phải thấy ba Pod Ready. Không scale lên hàng chục replica để “thử cho chắc”, cũng không xóa Pod của người khác để tạo quota headroom.
+If an existing Pod hit startup/Node failures, outcomes may differ; the goal is recognizing the **quota error category** rather than insisting on 3 Ready Pods. Never scale to dozens of replicas “just to be sure,” and never delete someone else's Pods to make quota headroom.
 
-**Bài học:** controller vẫn muốn reconcile `spec.replicas=4`, nhưng admission ResourceQuota có thể chặn Pod creation. Đây là **điều kiện an toàn chi phí có thể làm rollout/scale chậm lại**, cần được thiết kế cùng capacity và SLO.
+**Lesson:** controllers continue reconciling `spec.replicas=4`, while ResourceQuota admission blocks Pod creation. This is a **cost-safety condition that can slow rollouts/scaling**, so design it alongside capacity and SLOs.
 
-### Bước 8 — Thử chặn Service công khai, chỉ server dry-run
+### Step 8 — Test Public Service Blocking via Server Dry-Run Only
 
-Lưu `forbidden-loadbalancer.yaml`:
+Save `forbidden-loadbalancer.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1104,27 +1104,27 @@ spec:
       protocol: TCP
 ~~~
 
-**KHÔNG apply tạo Service thật**; chỉ chạy:
+**DO NOT apply a real Service**; run only:
 
 ~~~bash
 kubectl apply --dry-run=server -f forbidden-loadbalancer.yaml
 kubectl -n preview-quota-lab get services
 ~~~
 
-Vì quota `services.loadbalancers: "0"`, yêu cầu Service LoadBalancer mới **dự kiến bị từ chối**. Đây là phép kiểm chứng API admission; nó không gọi cloud provider tạo LB thật do dùng server dry-run.
+Because `services.loadbalancers: "0"`, the new LoadBalancer Service request **is expected to be rejected**. This tests API admission without asking any cloud provider to create a real LB thanks to server dry-run.
 
-Không kết luận “mọi phương thức exposure bị chặn”, vì Ingress, Gateway, HTTPRoute và các controller bên ngoài có chính sách khác; cần RBAC/admission/network riêng.
+Do not conclude “all public exposure paths are blocked”—Ingress, Gateway, HTTPRoute, and external controllers follow separate policies requiring their own RBAC, admission, and network controls.
 
-### Bước 9 — Tùy chọn: NetworkPolicy default-deny
+### Step 9 — Optional: Default-Deny NetworkPolicy
 
-Chỉ khi CNI hỗ trợ NetworkPolicy và người học có quyền tạo policy trong namespace lab riêng:
+Only if your CNI supports NetworkPolicy and you have permission to create policies in your dedicated lab namespace:
 
 ~~~bash
 kubectl auth can-i create networkpolicies.networking.k8s.io \
   -n preview-quota-lab
 ~~~
 
-Lưu manifest ở mục 5.2 thành `deny-network.yaml` rồi:
+Save the manifest from Section 5.2 as `deny-network.yaml`, then run:
 
 ~~~bash
 kubectl apply --dry-run=server -f deny-network.yaml
@@ -1134,26 +1134,26 @@ kubectl -n preview-quota-lab describe networkpolicy \
   deny-all-ingress-egress
 ~~~
 
-Deployment trong lab chỉ `sleep` và in log, **không cần** Pod-to-Pod traffic nên default-deny không cản chức năng demo. Tuy nhiên, để tuyên bố network isolation hoạt động phải test network connectivity với một client được cấp phép và CNI thực; object tồn tại chưa đủ. Không mở egress Internet để bù cho việc DNS/test client không truy cập được.
+The lab Deployment only sleeps and logs, **needing no** Pod-to-Pod traffic, so default-deny does not break the demo. Still, claiming network isolation works requires testing connectivity with an authorized client and live CNI; the object's existence alone is insufficient. Never open Internet egress just to work around blocked DNS or test clients.
 
-Nếu CNI không hỗ trợ hoặc không đủ quyền, **bỏ qua bước này và ghi chú gap**. ResourceQuota/LimitRange vẫn có thể được học độc lập.
+If the CNI lacks support or you lack permissions, **skip this step and note the gap**. ResourceQuota and LimitRange can still be learned independently.
 
-### Bước 10 — Thu bằng chứng và dọn dẹp
+### Step 10 — Record Evidence and Clean Up
 
-Bảng ghi kết quả:
+Results log table:
 
-| Phép thử | Trạng thái kỳ vọng | Evidence cần lưu |
-|---|---|---|
-| LimitRange/ResourceQuota được tạo | `get/describe` thấy hard và defaults | YAML hoặc sanitized output. |
-| Deployment 2 replicas | Hai Pod tồn tại, đủ Ready nếu hạ tầng ổn | `get deployment/pods`, quota `used`. |
-| Pod limit CPU 750m | **Server dry-run Denied** do max 500m | API error, resource field liên quan. |
-| Pod requests CPU 500m với baseline 200m | **Server dry-run Denied** vì requests.cpu 700m > 600m | quota `used/hard` và API error. |
-| Scale Deployment lên 4 | Desired=4, Pod count không vượt quota=3 | ReplicaSet Events `FailedCreate` và Pod count. |
-| Khôi phục replicas về 2 | Desired/Ready hồi phục | Rollout status và quota used. |
-| Service type LoadBalancer dry-run | **Denied** theo `services.loadbalancers=0` | API error, không có LB mới. |
-| NetworkPolicy tùy chọn | Policy object tồn tại; enforcement phải test riêng | CNI/version/policy output. |
+| Test | Expected Status | Evidence to Save |
+| --- | --- | --- |
+| LimitRange/ResourceQuota created | `get/describe` shows hard caps and defaults | YAML or sanitized output. |
+| 2-replica Deployment | Two Pods exist and reach Ready if infra is healthy | `get deployment/pods`, quota `used`. |
+| 750m CPU limit Pod | **Server dry-run Denied** due to 500m max | API error and relevant resource field. |
+| 500m CPU request Pod against 200m baseline | **Server dry-run Denied** because 700m > 600m `requests.cpu` | Quota `used/hard` and API error. |
+| Scale Deployment to 4 | Desired=4, Pod count capped at quota=3 | ReplicaSet `FailedCreate` Events and Pod count. |
+| Restore replicas to 2 | Desired/Ready recover | Rollout status and quota `used`. |
+| LoadBalancer Service dry-run | **Denied** per `services.loadbalancers=0` | API error; no new LB created. |
+| Optional NetworkPolicy | Policy object exists; enforcement requires separate test | CNI/version/policy output. |
 
-Trước khi xóa:
+Before deleting:
 
 ~~~bash
 kubectl config current-context
@@ -1162,19 +1162,19 @@ kubectl -n preview-quota-lab get resourcequota,limitrange,networkpolicy
 kubectl -n preview-quota-lab get service,pvc,job
 ~~~
 
-**Chỉ khi namespace `preview-quota-lab` do bạn tạo riêng và không chứa dữ liệu của người khác:**
+**Only when you created `preview-quota-lab` exclusively and it contains no one else's data:**
 
 ~~~bash
 kubectl delete namespace preview-quota-lab
 ~~~
 
-Nếu namespace do platform cấp dùng chung, **không xóa Namespace**; chỉ gỡ đúng tài nguyên lab sau owner approval, và không thay quota/LimitRange chung. Đợi deletion hoàn tất và kiểm tra các external resources nếu trong môi trường có controller liên quan.
+If the namespace was platform-provisioned for shared use, **do not delete the Namespace**; remove only the lab's resources with owner approval and leave shared quotas/LimitRanges untouched. Wait for deletion to complete and verify external resources if controllers manage any.
 
-**Không tạo một thứ gì trên cluster thật chỉ để chứng minh các lệnh này**: lab là kế hoạch cho môi trường riêng, không phải yêu cầu thực thi trực tiếp trong bất kỳ production cluster nào.
+**Never create anything on a real cluster just to run these commands**: the lab is designed for an isolated environment, never direct execution in production clusters.
 
-## 11. Quan sát hạn mức và cảnh báo trước khi Pod bị chặn
+## 11. Observing Quotas and Alerting Before Pods Get Blocked
 
-### 11.1. Những lệnh quan sát cơ bản
+### 11.1. Basic Observation Commands
 
 ~~~bash
 kubectl config current-context
@@ -1187,17 +1187,17 @@ kubectl -n TEN_NAMESPACE get deployment,replicaset,pod,job,cronjob
 kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu có Metrics Server và RBAC:
+If Metrics Server and RBAC are available:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE top pods
 ~~~
 
-**Đừng nhầm `kubectl top` với quota accounting.** `top` đo CPU/memory usage gần hiện tại; `ResourceQuota.status.used` cho biết ngân sách đã được yêu cầu/đếm theo quota. Một Pod dùng 20m CPU nhưng request 300m vẫn tiêu 300m vào `requests.cpu` quota.
+**Do not confuse `kubectl top` with quota accounting.** `top` measures near-real-time CPU/memory usage; `ResourceQuota.status.used` reports requested/counted budget. A Pod using 20m CPU while requesting 300m still consumes 300m of `requests.cpu` quota.
 
-### 11.2. Đọc quota gần hết
+### 11.2. Reading Near-Exhausted Quotas
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 ResourceQuota preview-budget
@@ -1209,92 +1209,92 @@ limits.cpu                  750m     1500m
 limits.memory               384Mi    1536Mi
 ~~~
 
-**Bottleneck đầu tiên là Pod count**, dù CPU request quota còn một nửa. Tăng requests.cpu không giúp tạo Pod thứ tư; phải giảm số Pod phù hợp hoặc điều chỉnh Pod cap qua change control nếu bài test thật cần.
+**The first bottleneck is Pod count**, even though half the CPU request quota remains. Raising `requests.cpu` will not allow a fourth Pod; either reduce Pod counts or adjust the Pod cap via change control if the test genuinely needs it.
 
-Trái lại:
+Conversely:
 
 ~~~text
 pods                        2        3
 requests.cpu                590m     600m
 ~~~
 
-Pod count còn chỗ nhưng CPU requests budget chỉ còn 10m; một Pod mới request 100m sẽ bị từ chối nếu không có quota khác phù hợp.
+Pod count has a slot left, yet only 10m CPU request budget remains; a new Pod requesting 100m will be rejected absent another matching quota arrangement.
 
-### 11.3. Alert theo rủi ro thực
+### 11.3. Risk-Based Alerts
 
-| Alert | Ý nghĩa | Người xử lý |
-|---|---|---|
-| Quota requests CPU/memory gần hard | Sắp không tạo được Pod có requests phù hợp | Tenant owner/platform review sizing. |
-| Pod quota hard hit | Deployment/Job/HPA có thể bị FailedCreate | App owner xem desired/ready và job concurrency. |
-| PVC/storage quota tăng kéo dài | Dữ liệu preview chưa được cleanup | Storage/platform và owner của preview. |
-| Count Jobs/ConfigMaps/Secrets tăng không giảm | Controller/CI tạo object liên tục hoặc cleanup lỗi | CI/workload owner. |
-| Node CPU pressure/OOM/throttling | Runtime resource contention, có thể khác quota | App + platform theo metrics/Events. |
-| Preview quá hạn vẫn còn resource | TTL/provisioner/namespace deletion lỗi | Preview platform owner. |
-| Node-hours/egress/LB chi phí tăng | Ngoài quota Pod hay budget tổng các namespace | FinOps/platform. |
-| Quota/LimitRange bị sửa ngoài GitOps | Bị nới guardrails hoặc config drift | Security/platform audit. |
+| Alert | Meaning | Owner to Act |
+| --- | --- | --- |
+| CPU/memory requests quota near hard | Soon unable to admit Pods with typical requests | Tenant owner/platform reviews sizing. |
+| Pod quota hard limit hit | Deployments/Jobs/HPA may hit `FailedCreate` | App owner reviews desired/ready and job concurrency. |
+| PVC/storage quota elevated long-term | Preview data was never cleaned up | Storage/platform and preview owner. |
+| Jobs/ConfigMaps/Secrets counts rising monotonically | Controllers/CI leaking objects or broken cleanup | CI/workload owner. |
+| Node CPU pressure / OOM / throttling | Runtime contention, distinct from quota | App + platform via metrics/Events. |
+| Expired preview still holds resources | Broken TTL/provisioner/namespace deletion | Preview platform owner. |
+| Node-hours/egress/LB spend climbing | Spend outside Pod quotas or across namespaces | FinOps/platform. |
+| Quota/LimitRange edited outside GitOps | Weakened guardrails or config drift | Security/platform audit. |
 
-Không báo động theo một threshold cố định khi workload có traffic biến động mà chưa đo. Đặt ngưỡng theo capacity headroom cần cho rollout/recovery và thời gian hành động thực.
+Never alert solely on one static percentage for volatile workloads without measuring. Base thresholds on headroom needed for rollouts/recovery and realistic team response times.
 
-## 12. Runbook: phân biệt quota, scheduling, runtime và security
+## 12. Runbook: Distinguishing Quota, Scheduling, Runtime, and Security
 
-### 12.1. Bắt đầu từ thời điểm thất bại
+### 12.1. Start From the Point of Failure
 
 ~~~mermaid
 flowchart TD
-    A["Workload không phục vụ được"]
-    B{"Pod object được tạo chưa?"}
-    C["Xem API error hoặc<br/>ReplicaSet/Job FailedCreate"]
-    D{"Pod có Pending?"}
-    E["Xem FailedScheduling<br/>node/resources/taints"]
-    F{"Container chạy và Ready?"}
+    A["Workload fails to serve"]
+    B{"Was the Pod object created?"}
+    C["Inspect API error or<br/>ReplicaSet/Job FailedCreate"]
+    D{"Is Pod Pending?"}
+    E["Inspect FailedScheduling<br/>nodes/resources/taints"]
+    F{"Are containers Running and Ready?"}
     G["Image/mount/permissions,<br/>OOM/throttling, probes"]
-    H["Xem Service/NetworkPolicy,<br/>SLO và downstream"]
+    H["Inspect Service/NetworkPolicy,<br/>SLOs and downstream"]
     Q{"Admission reason?"}
     R["exceeded quota:<br/>ResourceQuota used/hard"]
-    L["LimitRange max/min/default:<br/>requests và limits"]
-    S["RBAC / PSA / admission:<br/>quyền và Pod security"]
+    L["LimitRange max/min/default:<br/>requests and limits"]
+    S["RBAC / PSA / admission:<br/>permissions and Pod security"]
     A --> B
-    B -->|"Chưa"| C --> Q
+    B -->|"No"| C --> Q
     Q -->|"Quota"| R
     Q -->|"LimitRange"| L
-    Q -->|"Khác"| S
-    B -->|"Có"| D
-    D -->|"Có"| E
-    D -->|"Không"| F
-    F -->|"Không"| G
-    F -->|"Có"| H
+    Q -->|"Other"| S
+    B -->|"Yes"| D
+    D -->|"Yes"| E
+    D -->|"No"| F
+    F -->|"No"| G
+    F -->|"Yes"| H
 ~~~
 
-Nếu Pod **không tồn tại** vì API từ chối tạo, không thể chẩn đoán bằng `kubectl logs TEN_POD`. Hãy xem **lỗi request** hoặc **Events của ReplicaSet/Job**. Nếu Pod đã tồn tại nhưng Pending, mới tập trung vào scheduler/node capacity.
+If the Pod **does not exist** because the API rejected creation, `kubectl logs TEN_POD` cannot diagnose it. Read the **request error** or **ReplicaSet/Job Events**. Only if the Pod exists and stays Pending should you focus on scheduler/node capacity.
 
-### 12.2. Bảng lỗi và hành động
+### 12.2. Error and Action Table
 
-| Triệu chứng | Nguyên nhân điển hình | Bước kiểm chứng |
-|---|---|---|
-| `exceeded quota: preview-budget` | Tổng `used + requested` vượt `hard` một resource | `describe quota`, xem resource nào đầy, replica/Pod budget. |
-| `must specify requests.cpu/limits.memory` | Namespace quota yêu cầu khai báo tài nguyên, LimitRange không default hoặc manifest thiếu | Đọc quota hard, LimitRange defaults và PodSpec sau admission. |
-| `maximum cpu usage per Container is ...` | CPU limit/request vượt `LimitRange.max` | `describe limitrange` và đúng container gây lỗi. |
-| `minimum memory usage per Container is ...` | Request/limit thấp hơn `min` | Kiểm tra requests/limits, không hạ min tùy tiện. |
-| Deployment apply thành công nhưng Pods thiếu | ReplicaSet `FailedCreate` do quota/PSA/admission | `describe replicaset`, Events và `quota used/hard`. |
-| `FailedScheduling: Insufficient cpu` | Node allocatable/constraints thiếu capacity | `describe pod`, scheduler Events, requests và node pool. |
-| Pod Pending do PVC | PVC chưa Bound, StorageClass/zone/accessMode | `describe pvc/pod`, StorageClass, quota storage và provisioner. |
-| `OOMKilled` | Container vượt memory limit hoặc process memory profile | Pod lastState/metrics và app logs; không nhầm quota admission. |
-| CPU throttling/latency cao | CPU limit thấp hoặc contention | CPU throttling metrics, `requests/limits` và workload load. |
-| Ephemeral storage eviction | Logs/emptyDir writable layer dùng quá nhiều | Kubelet Events, ephemeral usage, image/log retention. |
-| `Forbidden: cannot create pods` | RBAC/authorization | Danh tính User/SA, verbs, namespace RoleBinding. |
-| `violates PodSecurity restricted` | PSA chặn Pod đặc quyền/thiếu securityContext | Namespace labels/version, containers/init/ephemeral spec. |
-| Service LoadBalancer bị từ chối | `services.loadbalancers:0` hoặc policy cloud exposure | `describe quota`; không bỏ rào chắn để lấy public IP. |
-| NetworkPolicy tồn tại nhưng traffic vẫn đi | CNI không thi hành, allow policy khác, host/node path, selector sai | Inventory networkpolicies và test kết nối có kiểm soát. |
-| App không truy cập được DNS/API | Default-deny egress, thiếu allow rule hoặc cloud firewall | DNS endpoints thực, CNI policy, ServiceAccount/API access. |
-| HPA muốn 6 Pod, chỉ 3 Pod Running | Pod quota/CPU quota hoặc scheduling | `get hpa`, `describe replicaset`, quota và node Events. |
-| Job hoàn tất nhưng không tạo Job mới | Job object count quota đã đầy | `get jobs`, `count/jobs.batch`, TTL/history policies. |
-| Namespace ở `Terminating` lâu | Finalizer, APIService, storage/controller cleanup | `describe namespace` và finalizer owner; không gỡ bừa. |
-| PVC xóa nhưng cloud bill vẫn còn | PV reclaim Retain, snapshot/external volume | PV/backend inventory và storage ownership. |
-| Quota used không giảm ngay | Pod đang Terminating, controller chưa reconcile status, object còn tồn tại | Xem Pod phase, finalizers, quota status và đợi reconcile. |
+| Symptom | Typical Cause | Verification Step |
+| --- | --- | --- |
+| `exceeded quota: preview-budget` | `used + requested` exceeds `hard` for a resource | `describe quota`, identify full resource, check replica/Pod budget. |
+| `must specify requests.cpu/limits.memory` | Namespace quota requires declared resources; LimitRange didn't default or manifest omitted | Check quota hard, LimitRange defaults, and post-admission PodSpec. |
+| `maximum cpu usage per Container is ...` | CPU limit/request exceeds `LimitRange.max` | `describe limitrange` and pinpoint offending container. |
+| `minimum memory usage per Container is ...` | Request/limit below `min` | Inspect requests/limits; do not lower `min` arbitrarily. |
+| Deployment apply succeeds yet Pods missing | ReplicaSet `FailedCreate` via quota/PSA/admission | `describe replicaset`, Events, and `quota used/hard`. |
+| `FailedScheduling: Insufficient cpu` | Node allocatable/constraints lack capacity | `describe pod`, scheduler Events, requests, and node pool. |
+| Pod Pending due to PVC | PVC Unbound, StorageClass/zone/accessMode | `describe pvc/pod`, StorageClass, storage quota, and provisioner. |
+| `OOMKilled` | Container exceeded memory limit or app memory profile | Pod `lastState`/metrics and app logs; do not confuse with quota admission. |
+| CPU throttling / high latency | Low CPU limit or contention | CPU throttling metrics, `requests/limits`, and workload load. |
+| Ephemeral-storage eviction | Logs/`emptyDir`/writable layer used too much | Kubelet Events, ephemeral usage, image/log retention. |
+| `Forbidden: cannot create pods` | RBAC/authorization | User/SA identity, verbs, namespace RoleBinding. |
+| `violates PodSecurity restricted` | PSA blocked privileged Pod or missing `securityContext` | Namespace labels/version, containers/init/ephemeral specs. |
+| LoadBalancer Service rejected | `services.loadbalancers: 0` or cloud exposure policy | `describe quota`; do not drop guardrails to grab a public IP. |
+| NetworkPolicy exists yet traffic flows | CNI doesn't enforce, another allow rule, host/node path, wrong selector | Inventory networkpolicies and run controlled connectivity tests. |
+| App cannot reach DNS/API | Default-deny egress, missing allow rule, or cloud firewall | Actual DNS endpoints, CNI policy, ServiceAccount/API reachability. |
+| HPA wants 6 Pods, only 3 Running | Pod/CPU quota or scheduling | `get hpa`, `describe replicaset`, quota, and node Events. |
+| Jobs finish yet new Jobs aren't created | Job object-count quota full | `get jobs`, `count/jobs.batch`, TTL/history policies. |
+| Namespace stuck `Terminating` | Finalizers, APIService, storage/controller cleanup | `describe namespace` and finalizer owner; never strip blindly. |
+| PVC deleted yet cloud bill continues | PV reclaim `Retain`, snapshots/external volumes | PV/backend inventory and storage ownership. |
+| Quota `used` doesn't drop right away | Pod still Terminating, controller hasn't reconciled status, lingering objects | Check Pod phase, finalizers, quota status, and wait for reconciliation. |
 
-### 12.3. Khi một Pod bị từ chối vì ResourceQuota
+### 12.3. When a Pod Is Rejected by ResourceQuota
 
-Lệnh đọc trong đúng namespace:
+Read inside the right namespace:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get resourcequota
@@ -1305,20 +1305,20 @@ kubectl -n TEN_NAMESPACE get pods -o wide
 kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
 ~~~
 
-Xác định:
+Determine:
 
-1. **ResourceQuota nào** chặn? Một namespace có thể có nhiều quotas.
-2. Resource nào hết ngân sách? `pods`, `requests.cpu`, `limits.memory`, `requests.storage`, `count/jobs.batch`...?
-3. Resource `used` bao gồm những Pods/objects nào? Có những workload cũ chưa cleanup không?
-4. Một LimitRange có gắn requests/limits mặc định làm Pod lớn hơn manifest gốc không?
-5. Có Pod/Job đang Terminating/Completed nhưng object còn tồn tại làm count quota đầy không?
-6. Nếu cần mở budget, chủ sở hữu có phê duyệt chi phí và biết tác động của scale-out/rollout không?
+1. **Which ResourceQuota** blocked it? A namespace can hold multiple quotas.
+2. Which resource exhausted its budget? `pods`, `requests.cpu`, `limits.memory`, `requests.storage`, `count/jobs.batch`...?
+3. Which Pods/objects consume `used`? Are stale workloads waiting for cleanup?
+4. Did a LimitRange inject default requests/limits making the Pod larger than its source manifest?
+5. Are Terminating/Completed Pods or Jobs still occupying object-count quotas?
+6. If expanding the budget is necessary, does the owner approve the cost and understand scale-out/rollout impact?
 
-**Biện pháp ưu tiên:** dọn resource không còn cần; giảm concurrency/replicas hợp lý; right-size requests có số liệu; tăng quota **chỉ khi được phê duyệt** và cluster thực đủ capacity. Không xóa workloads khác hoặc gán PriorityClass cao để bypass budget.
+**Preferred actions:** clean up unneeded resources; tune concurrency/replicas sensibly; right-size requests with telemetry; raise quotas **only with approval** when the cluster truly has capacity. Never delete others' workloads or assign high PriorityClasses to bypass budgets.
 
-### 12.4. Khi ResourceQuota còn chỗ nhưng Pod Pending
+### 12.4. When ResourceQuota Has Room Yet Pods Stay Pending
 
-Đọc:
+Inspect:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get pod TEN_POD -o wide
@@ -1326,16 +1326,16 @@ kubectl -n TEN_NAMESPACE describe pod TEN_POD
 kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
 ~~~
 
-Ví dụ có `FailedScheduling` vì `Insufficient memory` hoặc node affinity:
+For example, `FailedScheduling` citing `Insufficient memory` or node affinity:
 
-- Scheduler không nhìn vào CPU usage trung bình mà quyết định dựa trên **requests và constraints**.
-- Đánh giá node allocatable, taints/tolerations, affinity, topology spread, PVC topology và PriorityClass.
-- Nếu node autoscaler được cài, kiểm tra giới hạn node pool/cloud quota/provisioning time với platform.
-- Không tăng ResourceQuota nếu quota không phải nguyên nhân.
+- The scheduler evaluates **requests and constraints**, not average live CPU usage.
+- Inspect node allocatable, taints/tolerations, affinity, topology spread, PVC topology, and PriorityClass.
+- If a node autoscaler is present, check node pool limits, cloud quotas, and provisioning times with platform.
+- Never raise ResourceQuota when quota is not the cause.
 
-### 12.5. Khi ứng dụng được tạo nhưng lỗi runtime
+### 12.5. When an App Is Created Yet Fails at Runtime
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 kubectl -n TEN_NAMESPACE describe pod TEN_POD
@@ -1343,325 +1343,325 @@ kubectl -n TEN_NAMESPACE logs TEN_POD -c TEN_CONTAINER
 kubectl -n TEN_NAMESPACE get pod TEN_POD -o yaml
 ~~~
 
-**Những lỗi khác với quota admission:**
+**Failures distinct from quota admission:**
 
-- OOMKilled vì memory limit chạm.
-- CPU throttling vì CPU limit quá thấp.
-- `Permission denied` khi non-root container ghi PVC.
-- `Read-only file system` khi app ghi path không có writable volume.
-- `ImagePullBackOff` vì registry/credentials/network node.
-- Startup/readiness probe thất bại.
+- `OOMKilled` from hitting memory limits.
+- CPU throttling from overly low CPU limits.
+- `Permission denied` when a non-root container writes to a PVC.
+- `Read-only file system` when an app writes to a path lacking a writable volume.
+- `ImagePullBackOff` from registry/credentials/node-networking issues.
+- Failed startup/readiness probes.
 
-Thay resource requests/limits cần dựa vào app metrics và storage semantics; không gỡ PSA Restricted hoặc mở quyền host chỉ để xử lý lỗi file permissions.
+Base request/limit edits on app metrics and storage semantics; never strip PSA Restricted or grant host privileges just to fix file permissions.
 
-### 12.6. Khi quota Pod chặn rolling update
+### 12.6. When Pod Quota Blocks a Rolling Update
 
-Giả sử Deployment 3 replicas, quota `pods:3`, chiến lược RollingUpdate có `maxSurge:1` và `maxUnavailable:0`:
+Suppose a 3-replica Deployment has `pods: 3` quota and RollingUpdate uses `maxSurge: 1` and `maxUnavailable: 0`:
 
 ~~~text
-ReplicaSet cũ: 3 Pods (quota đầy)
-Controller muốn tạo 1 Pod mới trước khi giảm Pod cũ
-ResourceQuota: từ chối Pod mới
-maxUnavailable=0: không được tự giảm Pod cũ trước
-Kết quả: rollout có thể không tiến triển
+Old ReplicaSet: 3 Pods (quota full)
+Controller tries creating 1 new Pod before terminating old Pods
+ResourceQuota: rejects new Pod
+maxUnavailable=0: cannot terminate old Pods first
+Result: rollout can stall
 ~~~
 
-Cách giải quyết có kiểm soát:
+Controlled resolutions:
 
-- Thiết kế quota có headroom cho **surge + batch Pod** từ đầu.
-- Nếu không thể tăng budget, xem lại `maxSurge`/`maxUnavailable` dựa trên SLO/HA và deployment behavior thực.
-- Tạm giảm replicas chỉ khi owner chấp thuận ảnh hưởng availability.
-- Kiểm tra quota CPU/memory tổng khi surge, không chỉ Pod count.
-- Không force-delete ngẫu nhiên Pod production để trống quota; Deployment có thể tự tạo lại Pod cũ.
+- Budget quota headroom for **surge + batch Pods** upfront.
+- If budget cannot grow, revisit `maxSurge`/`maxUnavailable` against SLOs/HA and actual deployment behavior.
+- Temporarily scale down replicas only if the owner approves the availability impact.
+- Check aggregate CPU/memory quotas during surge too, not just Pod count.
+- Never randomly force-delete production Pods to free quota; the Deployment will simply recreate old Pods.
 
-### 12.7. Khi NetworkPolicy cản thử nghiệm
+### 12.7. When NetworkPolicy Breaks Testing
 
-Một default-deny egress có thể làm ứng dụng không truy cập DNS, message broker hoặc API endpoints test. Để kiểm chứng:
+A default-deny egress policy can block access to DNS, message brokers, or test API endpoints. To verify:
 
-1. Xác định Pod labels/namespace mà policy chọn.
-2. Inventory **mọi** NetworkPolicies áp vào Pod; allow rules được hợp nhất.
-3. Kiểm tra CNI có thi hành network policy và các đường node/host đặc thù.
-4. Chỉ tạo allow rule cho DNS/upstream thật sự cần, theo namespace/podSelector/IPBlock phù hợp.
-5. Test từ một client được cấp phép trong sandbox, có thời lượng và không chứa credential.
-6. Không mở `0.0.0.0/0` để “fix nhanh” nếu mục tiêu ban đầu là ngăn egress.
+1. Check which Pod labels/namespaces the policy selects.
+2. Inventory **every** NetworkPolicy targeting the Pod; allow rules are unioned.
+3. Verify whether the CNI enforces network policies and check node/host path nuances.
+4. Add narrow allow rules strictly for required DNS/upstreams via matching namespace/`podSelector`/`IPBlock`.
+5. Test connectivity from a time-bounded, credential-free authorized sandbox client.
+6. Never open `0.0.0.0/0` as a “quick fix” when the goal is restricting egress.
 
-Khi thiếu NetworkPolicy engine hoặc dùng một CNI không hỗ trợ, hãy đánh dấu **chưa có bảo vệ mạng**, không coi `kubectl get networkpolicy` là bằng chứng security đầy đủ.
+If no NetworkPolicy engine exists or the CNI lacks support, record **no network enforcement** rather than citing `kubectl get networkpolicy` as security proof.
 
-### 12.8. Khi namespace không thể xóa
+### 12.8. When a Namespace Cannot Be Deleted
 
-Namespace deletion là bất đồng bộ và có thể bị chặn bởi finalizers/resources:
+Namespace deletion is asynchronous and can stall on finalizers/resources:
 
 ~~~bash
 kubectl get namespace TEN_NAMESPACE
 kubectl describe namespace TEN_NAMESPACE
 ~~~
 
-Chỉ platform owner mới nên điều tra sâu APIs/finalizers. Các bước gồm tìm resource/controller owner còn tồn tại, kiểm tra APIService/storage provisioner, các cloud resources phụ thuộc và retry reconciliation theo hướng dẫn. **Không gỡ `spec.finalizers` bằng tay** nếu chưa chứng minh cleanup an toàn, vì có thể bỏ sót PV, LoadBalancer hoặc dữ liệu còn tính phí.
+Only platform owners should investigate deep APIs/finalizers. Steps include identifying lingering resources/owning controllers, checking APIServices/storage provisioners and dependent cloud assets, and retrying reconciliation per guidance. **Never manually remove `spec.finalizers`** before confirming safe cleanup, as doing so can leave billed PVs, LoadBalancers, or data stranded.
 
-## 13. Các tình huống thiết kế và ra quyết định
+## 13. Design and Decision Scenarios
 
-### 13.1. Tình huống A — Mỗi PR tạo một namespace và không bao giờ dọn
+### 13.1. Scenario A — Every PR Creates a Namespace and Never Cleans Up
 
-Một repository tạo preview cho từng pull request, trung bình một preview có 2 Pod và 1 PVC. Một tuần có hàng chục PR được mở/đóng, nhưng CI cleanup chỉ chạy khi merge thành công. Những PR đóng không merge vẫn để Namespace/PVC tồn tại.
+A repository spawns a preview namespace per pull request averaging 2 Pods and 1 PVC. Dozens of PRs open and close weekly, yet CI cleanup only runs on merge. Closed-unmerged PRs leave Namespaces and PVCs running forever.
 
-**Vấn đề:** quota của từng namespace đều dưới ngưỡng, nhưng **tổng số preview** tăng không kiểm soát. Node-hours, log volume, PV retained, DNS và cloud resources có thể tăng dù không namespace nào báo exceeded quota.
+**Problem:** every individual namespace stays within its quota, yet **total preview count** grows unchecked. Node-hours, log volume, retained PVs, DNS, and cloud bills climb even though no namespace ever hits `exceeded quota`.
 
-**Thiết kế đúng hơn:**
+**Better design:**
 
-1. Đặt budget per preview bằng ResourceQuota/LimitRange.
-2. Đặt **số preview đồng thời tối đa** per repo/team ngoài namespace.
-3. Ghi owner, PR ID, createdAt, expiresAt từ hệ thống CI tin cậy.
-4. Cleanup khi close/merge/cancel và có scheduled reconciliation cho trường hợp webhook/CI thất bại.
-5. Xác minh PV/LB/snapshot/records đã được dọn theo storage/cloud lifecycle.
-6. Cảnh báo preview quá tuổi và kiểm tra bill node/storage thực.
+1. Enforce per-preview budgets with ResourceQuota/LimitRange.
+2. Cap **maximum concurrent previews** per repo/team outside namespaces.
+3. Stamp owner, PR ID, `createdAt`, and `expiresAt` from a trusted CI system.
+4. Clean up on PR close/merge/cancel plus run scheduled reconciliation for missed webhooks/CI failures.
+5. Verify PV/LB/snapshot/DNS records clean up across storage/cloud lifecycles.
+6. Alert on aged previews and audit actual node/storage bills.
 
-Kết luận: **quản lý lifecycle còn quan trọng như quotas** khi số namespaces có thể tăng.
+Conclusion: **lifecycle management matters just as much as quotas** when namespace counts can grow.
 
-### 13.2. Tình huống B — Quota có 3 Pod nhưng Deployment yêu cầu 4
+### 13.2. Scenario B — Quota Allows 3 Pods Yet Deployment Requests 4
 
-Deployment `replicas:4`, quota `pods:3`. API server có thể nhận Deployment object, nhưng ReplicaSet không tạo được Pod thứ tư.
+Deployment `replicas: 4`, quota `pods: 3`. The API server accepts the Deployment object, yet the ReplicaSet cannot create the 4th Pod.
 
-**Không** tăng PriorityClass hoặc scale NodePool trước khi hiểu lỗi. Kiểm tra:
+**Do not** raise PriorityClass or scale NodePools before understanding the failure. Check:
 
-- `kubectl describe replicaset` có `exceeded quota` không?
-- Quota `pods` đã đủ cho 4 replicas cộng maxSurge và Job khác chưa?
-- Tải thật có cần 4 replicas không, hay autoscaler target quá thấp?
-- Nếu cần thêm Pod, ngân sách CPU/memory/node cho Pod mới có được phê duyệt chưa?
-- SLO có bị ảnh hưởng do thiếu backend không?
+- Does `kubectl describe replicaset` show `exceeded quota`?
+- Does `pods` quota cover 4 replicas plus `maxSurge` and other Jobs?
+- Does real load need 4 replicas, or is an autoscaler target set too low?
+- If another Pod is truly needed, is CPU/memory/node budget approved for it?
+- Are SLOs degraded from missing backend capacity?
 
-Điều chỉnh quota nếu đúng yêu cầu và hạ tầng có capacity; nếu chỉ là preview UI, có thể đặt replica thấp hơn thay vì nới.
+Adjust quota if justified and infrastructure has capacity; for a simple UI preview, lowering replicas may be better than expanding budgets.
 
-### 13.3. Tình huống C — CPU limit mỗi Pod phù hợp nhưng toàn cluster bị quá tải
+### 13.3. Scenario C — Per-Pod CPU Limits Are Fine Yet the Whole Cluster Overloads
 
-100 Namespaces sandbox, mỗi Namespace có CPU limit tổng 1 core, mỗi Pod bị throttled đúng policy. Tuy nhiên tổng requests/limits và traffic có thể cao hơn năng lực node pool nếu không có giới hạn tổng.
+100 sandbox Namespaces each have a 1-core total CPU limit, and every Pod throttles per policy. Even so, aggregate requests/limits and traffic can outstrip node pool capacity without a global cap.
 
-Giải pháp:
+Solutions:
 
-- Quota **theo namespace** là lớp đầu.
-- Quota/preview count **theo team/account** ở platform provisioning service là lớp thứ hai.
-- Node pool sizing/max nodes, cluster capacity reservations và cloud budget là lớp thứ ba.
-- API Priority and Fairness, image registry rate limits và network egress controls là lớp bổ sung.
-- Nếu chạy untrusted code, tách node pool hoặc cluster theo threat model.
+- **Per-namespace** quotas form the first layer.
+- **Per-team/account** preview counts in the platform provisioning service form the second layer.
+- Node pool sizing/max nodes, cluster capacity reservations, and cloud budgets form the third layer.
+- API Priority and Fairness, image registry rate limits, and network egress controls form additional layers.
+- If running untrusted code, separate node pools or clusters per threat model.
 
-**Không** hy vọng CPU limits của từng namespace tự thay thế capacity planning toàn cluster.
+**Never** expect per-namespace CPU limits alone to replace cluster-wide capacity planning.
 
-### 13.4. Tình huống D — Không tạo được Pod vì LimitRange defaults
+### 13.4. Scenario D — Pods Fail to Create Due to LimitRange Defaults
 
-Ứng dụng có Pod 2 containers nhưng không khai báo resource fields. Platform đặt default `cpu limit=500m` cho mỗi container; quota `limits.cpu=800m`. Hai container sau default cần tổng limits 1000m → vượt quota.
+An application Pod has 2 containers without resource fields. The platform sets default `cpu limit=500m` per container while quota sets `limits.cpu=800m`. Two defaulted containers need 1000m total limits → exceeds quota and fails.
 
-Hướng giải quyết:
+Remediation:
 
-1. Xem PodSpec thực đã được default hoặc thông báo admission failure.
-2. Khai báo requests/limits **phù hợp mức dùng thật** cho từng container.
-3. Tính ngân sách Pod/namespace bao gồm sidecars/init và overhead.
-4. Đánh giá lại defaultLimit/Quota theo profile môi trường nếu policy đang không hợp lý.
-5. Không xóa LimitRange để “fix nhanh”; như vậy workload mới có thể không còn budget per container.
+1. Inspect the defaulted PodSpec or admission failure message.
+2. Declare explicit requests/limits **matched to actual usage** for each container.
+3. Calculate Pod/namespace budgets including sidecars, init containers, and overhead.
+4. Re-evaluate defaultLimit vs. Quota by environment profile if the policy itself is inconsistent.
+5. Never delete LimitRange as a “quick fix,” which strips per-container guardrails from new workloads.
 
-Điểm quan trọng là **default bảo vệ** và **quota tổng** phải được thiết kế cùng nhau, không đặt độc lập.
+Key point: **protective defaults** and **aggregate quotas** must be designed together, never in isolation.
 
-### 13.5. Tình huống E — Preview không cần Internet nhưng vẫn dùng cloud credentials
+### 13.5. Scenario E — Preview Needs No Internet Yet Holds Cloud Credentials
 
-Một unreviewed PR chạy build/test trong Namespace với ServiceAccount có token Kubernetes API và secret cloud production. ResourceQuota giới hạn 3 Pod nhưng không chặn hành vi đọc credential hoặc gửi dữ liệu tới endpoint ngoài.
+An unreviewed PR runs builds/tests in a Namespace using a ServiceAccount with a Kubernetes API token and a production cloud secret. ResourceQuota caps Pods at 3 yet does nothing to stop reading credentials or exfiltrating data outbound.
 
-**Nguy cơ bảo mật không nằm ở CPU quota.**
+**The security risk does not live in CPU quotas.**
 
-Giải pháp:
+Solutions:
 
-- Pod không cần Kubernetes API: `automountServiceAccountToken: false`.
-- CI không inject production credentials vào runtime preview.
-- RBAC namespaced và secrets riêng không chứa dữ liệu thật.
-- NetworkPolicy default-deny egress + egress gateway/firewall được platform kiểm chứng.
-- PSA Restricted, image/source provenance và node/runtime sandboxing phù hợp.
-- Nếu PR code không đáng tin, cân nhắc cluster/node pool cô lập.
+- Disable API tokens when Pods need no Kubernetes API: `automountServiceAccountToken: false`.
+- Never inject production credentials into preview runtimes via CI.
+- Keep RBAC namespaced and use isolated non-production secrets holding no real data.
+- Enforce default-deny egress NetworkPolicies + platform-verified egress gateways/firewalls.
+- Enforce PSA Restricted, image/source provenance, and proper node/runtime sandboxing.
+- If PR code is untrusted, consider isolated clusters or dedicated node pools.
 
-### 13.6. Tình huống F — PVC quota đủ nhưng cloud bill không giảm
+### 13.6. Scenario F — PVC Quota Fits Yet Cloud Bill Stays High
 
-Preview tạo PVC 1Gi, pod test bị xóa, Namespace cũng bị xóa. Nhưng PV có reclaim policy Retain và snapshot lưu ngoài namespace, nên backend disk/snapshot vẫn được tính phí.
+A preview creates a 1Gi PVC; the test Pod is deleted, and even the Namespace is deleted. Yet the PV had `reclaimPolicy: Retain` and external snapshots exist, so backend disks and snapshots keep billing.
 
-Phân biệt:
+Distinguish:
 
-- `persistentvolumeclaims: 1` giới hạn số PVC objects trong Namespace.
-- `requests.storage: 1Gi` giới hạn dung lượng **requested** của PVC.
-- `StorageClass` và PV reclaim policy quyết định lifecycle storage backend.
-- Snapshot/backup retention và storage class pricing có thể vượt phạm vi quota.
+- `persistentvolumeclaims: 1` caps PVC object count inside the Namespace.
+- `requests.storage: 1Gi` caps **requested** PVC size.
+- `StorageClass` and PV reclaim policies govern backend storage lifecycles.
+- Snapshot/backup retention and storage class pricing extend beyond quota scope.
 
-Xử lý qua storage owner, inventory PV/snapshots và xóa dữ liệu theo retention policy. Không chỉnh PV reclaim policy bừa hoặc xóa disk không backup để giảm bill.
+Coordinate with the storage owner to inventory PVs/snapshots and purge per retention policy. Never randomly alter PV reclaim policies or delete unbacked disks just to trim a bill.
 
-### 13.7. Tình huống G — CronJob lỗi và tạo Job objects liên tục
+### 13.7. Scenario G — Failing CronJob Spawns Job Objects Continuously
 
-CronJob chạy mỗi phút, mỗi lần tạo Job nhưng image không pull được. Một số Jobs/PODs còn Failed/Completed hoặc pending; count/jobs.batch quota đạt trần nên các schedule mới không tạo được Job.
+A CronJob runs every minute, creating Jobs whose images fail to pull. Several Failed/Completed or pending Jobs/Pods remain; `count/jobs.batch` hits its ceiling so new schedules stop spawning Jobs.
 
-**Tuyến xử lý:**
+**Resolution path:**
 
-1. Kiểm tra `kubectl get cronjob,job,pod` và Events của controller.
-2. Tìm nguyên nhân image pull hoặc app failure, không chỉ xóa Jobs để trống quota.
-3. Thiết lập `concurrencyPolicy`, lịch phù hợp, history limits và `ttlSecondsAfterFinished` cho Jobs nếu hợp với retention.
-4. Dùng `activeDeadlineSeconds` và `backoffLimit` để tránh retry vô hạn.
-5. Giám sát lag/failure rate và dọn tài nguyên đúng chính sách.
+1. Inspect `kubectl get cronjob,job,pod` and controller Events.
+2. Fix the image-pull or app failure rather than merely deleting Jobs to clear quota.
+3. Set `concurrencyPolicy`, sensible schedules, history limits, and Job `ttlSecondsAfterFinished` aligned with retention.
+4. Use `activeDeadlineSeconds` and `backoffLimit` to prevent endless retries.
+5. Monitor lag/failure rates and clean up resources per policy.
 
-Khi dọn Job đã Failed, cần xác định output, logs và nghiệp vụ đã được ghi nhận chưa; không xóa bằng wildcard trong production.
+Before deleting Failed Jobs, confirm outputs, logs, and business states have been captured; never wildcard-delete in production.
 
-### 13.8. Tình huống H — NetworkPolicy mặc định deny làm test thất bại
+### 13.8. Scenario H — Default-Deny NetworkPolicy Causes Tests to Fail
 
-Một sandbox vừa bật default-deny egress, trong khi app cần gọi một mocked payment service và DNS để resolve. Kết quả integration test timeout, nhưng CPU/memory khỏe và Pods Ready.
+A sandbox enables default-deny egress while the app must call a mocked payment service and DNS for name resolution. Integration tests time out even though CPU/memory are healthy and Pods are Ready.
 
-Lộ trình:
+Path forward:
 
-1. Xác định DNS/Service/mocked endpoints được phép.
-2. Xem selectors của Pod, namespace, các NetworkPolicies hiện hành.
-3. Thêm allow rule **hẹp tới DNS và payment mock** theo CNI, không mở toàn bộ Internet.
-4. Dùng client được phép trong sandbox để test connectivity.
-5. Giữ egress production và cloud metadata endpoint bị chặn theo policy.
+1. Identify allowed DNS, Services, and mocked endpoints.
+2. Inspect Pod/namespace labels and active NetworkPolicies.
+3. Add **narrow allow rules to DNS and the payment mock** per CNI rather than opening the entire Internet.
+4. Test connectivity from an authorized sandbox client.
+5. Keep production egress and cloud metadata endpoints blocked per policy.
 
-Kết luận: security guardrail cần **allowlist đúng nghiệp vụ**, không bật default deny rồi mặc định mọi traffic lỗi là lỗi của ứng dụng.
+Conclusion: security guardrails require **accurate business allowlists**—never enable default-deny and then blame every traffic failure on application bugs.
 
-## 14. Checklist triển khai preview/sandbox an toàn
+## 14. Safe Preview/Sandbox Implementation Checklist
 
-### 14.1. Identity và phạm vi
+### 14.1. Identity and Scope
 
-- [ ] Có owner/team/repository/PR ID và metadata expiry từ hệ thống tin cậy.
-- [ ] Preview được tạo trong đúng cluster/node pool có phép thử và mức tin cậy phù hợp.
-- [ ] Namespace riêng chỉ dùng cho đúng một preview hoặc nhóm được quản trị.
-- [ ] CI app team không thể tự nới ResourceQuota, LimitRange hoặc sửa policy labels.
-- [ ] ServiceAccount cho workloads có RBAC tối thiểu, không mặc định token khi không cần.
-- [ ] Không dùng ClusterRoleBinding quá rộng hoặc cloud production credentials trong sandbox.
-- [ ] Workloads không tin cậy được tách node pool/cluster hoặc dùng runtime sandboxing theo threat model.
+- [ ] Owner, team, repository, PR ID, and expiry metadata set from a trusted system.
+- [ ] Previews land in an approved cluster/node pool matched to trust level.
+- [ ] Dedicated namespace covers only a single preview or managed group.
+- [ ] App CI cannot self-expand ResourceQuota, LimitRange, or alter policy labels.
+- [ ] Workload ServiceAccounts hold minimal RBAC with tokens disabled unless needed.
+- [ ] No overly broad ClusterRoleBindings or production cloud credentials inside sandboxes.
+- [ ] Untrusted workloads isolated on dedicated node pools/clusters or sandboxed runtimes per threat model.
 
-### 14.2. Budget tài nguyên
+### 14.2. Resource Budgets
 
-- [ ] ResourceQuota có `pods`, CPU/memory `requests` và `limits`.
-- [ ] Có quota object counts cho các loại dễ tăng: Jobs, ConfigMaps, Secrets, Services.
-- [ ] Có quota PVC count và `requests.storage` khi cho phép storage bền vững.
-- [ ] Ephemeral storage được định mức bằng requests/limits và có monitoring.
-- [ ] LimitRange có defaults, min/max hợp lý cho containers và PVC.
-- [ ] Không lấy giá trị default làm lý do bỏ qua đo profile resource thực.
-- [ ] Đã tính init containers, sidecars, rollout surge, Pod overhead và HPA capacity.
-- [ ] Budget có headroom phù hợp mục tiêu test/khả năng khôi phục.
-- [ ] Không dựa vào quota namespace để thay trần số preview toàn team.
+- [ ] ResourceQuota covers `pods` plus CPU/memory `requests` and `limits`.
+- [ ] Object-count quotas cover fast-growing types: Jobs, ConfigMaps, Secrets, Services.
+- [ ] PVC count and `requests.storage` quotas enforced where persistent storage is allowed.
+- [ ] Ephemeral storage bounded via requests/limits and monitored.
+- [ ] LimitRange sets sensible defaults and min/max for containers and PVCs.
+- [ ] Defaults are never treated as an excuse to skip profiling real resource needs.
+- [ ] Accounted for init containers, sidecars, rollout surge, Pod overhead, and HPA capacity.
+- [ ] Budgets include headroom suited to test goals and recovery.
+- [ ] Namespace quotas are not relied upon to cap team-wide preview counts.
 
-### 14.3. Network và bảo mật
+### 14.3. Networking and Security
 
-- [ ] Có NetworkPolicy ingress/egress phù hợp và đã xác minh CNI thực thi.
-- [ ] Đã mở DNS/Service/upstream đúng nhu cầu thay vì egress rộng.
-- [ ] ResourceQuota hoặc policy chặn Service LoadBalancer/NodePort không được duyệt.
-- [ ] Ingress/Gateway/HTTPRoute và DNS exposure có RBAC/admission riêng.
-- [ ] PSA Restricted/Baseline đã được chọn theo image/volume/controller compatibility.
-- [ ] Không cho untrusted workload dùng hostPath, privileged, hostNetwork hoặc node APIs.
-- [ ] Không đưa dữ liệu production/Secrets nhạy cảm vào preview nếu không có chuẩn bảo vệ riêng.
+- [ ] Ingress/egress NetworkPolicies configured and verified enforced by the CNI.
+- [ ] DNS, Services, and upstreams opened narrowly instead of wide egress.
+- [ ] ResourceQuota or policy blocks unapproved LoadBalancer/NodePort Services.
+- [ ] Ingress/Gateway/HTTPRoute and DNS exposure have separate RBAC/admission controls.
+- [ ] PSA Restricted/Baseline selected per image/volume/controller compatibility.
+- [ ] Untrusted workloads blocked from `hostPath`, `privileged`, `hostNetwork`, or node APIs.
+- [ ] No production data or sensitive Secrets placed in previews without dedicated protections.
 
-### 14.4. Controllers và lifecycle
+### 14.4. Controllers and Lifecycle
 
-- [ ] Job có retry/deadline/concurrency budget; CronJob có lịch và cleanup policy.
-- [ ] HPA maxReplicas phù hợp với quota Pod/CPU/memory và node capacity.
-- [ ] Deployment rollout strategy đã được test khi quota gần đầy.
-- [ ] Preview có TTL/expiry workflow **riêng**, không ngộ nhận Namespace có TTL built-in.
-- [ ] Có cleanup cho Service/Ingress/DNS/PVC/PV/snapshots và external cloud resources.
-- [ ] Không gỡ finalizers thủ công khi chưa hiểu hậu quả và dữ liệu.
-- [ ] Có cảnh báo namespace Terminating quá lâu hoặc preview quá hạn.
-- [ ] Có rate limits/concurrency caps cho CI preview provisioner và API requests.
+- [ ] Jobs enforce retry/deadline/concurrency budgets; CronJobs define schedules and cleanup policies.
+- [ ] HPA `maxReplicas` fits Pod/CPU/memory quotas and node capacity.
+- [ ] Deployment rollout strategy tested near full quota.
+- [ ] Previews have a **dedicated** TTL/expiry workflow, without mistaking Namespace for having built-in TTL.
+- [ ] Cleanup covers Services, Ingresses, DNS, PVCs, PVs, snapshots, and external cloud resources.
+- [ ] Finalizers are never stripped manually without understanding consequences and data.
+- [ ] Alerts catch long-`Terminating` namespaces and expired previews.
+- [ ] CI preview provisioners and API requests have rate limits and concurrency caps.
 
-### 14.5. Kiểm thử và vận hành
+### 14.5. Testing and Operations
 
-- [ ] Test workload hợp lệ tạo được Pod/Deployment và đạt Ready.
-- [ ] Test container vượt LimitRange bằng server-side dry-run, xác minh denial.
-- [ ] Test vượt ResourceQuota bằng server-side dry-run, xác minh `hard/used`.
-- [ ] Test HPA/Deployment scale-out có kiểm soát và khôi phục desired state.
-- [ ] Test Service public exposure bị chặn theo policy, không thật sự cấp phát LB.
-- [ ] Biết đọc `kubectl describe resourcequota/limitrange` và ReplicaSet Events.
-- [ ] Có phân loại lỗi quota, scheduling, OOM/throttling, NetworkPolicy, PSA/RBAC.
-- [ ] Có billing/cost dashboard ngoài `kubectl top` và quota object count.
-- [ ] Có rollback/owner approval trước khi tăng ngân sách hoặc thay chính sách.
-- [ ] Dọn đúng namespace/tài nguyên do bài test sở hữu, không ảnh hưởng tenant khác.
+- [ ] Valid workloads create Pods/Deployments and reach Ready.
+- [ ] Container exceeding LimitRange tested via server-side dry-run and verified denied.
+- [ ] Request exceeding ResourceQuota tested via server-side dry-run and `hard/used` verified.
+- [ ] HPA/Deployment scale-out tested in a controlled manner and desired state restored.
+- [ ] Public Service exposure tested blocked by policy without provisioning real LBs.
+- [ ] Team knows how to read `kubectl describe resourcequota/limitrange` and ReplicaSet Events.
+- [ ] Errors clearly categorized across quota, scheduling, OOM/throttling, NetworkPolicy, and PSA/RBAC.
+- [ ] Billing/cost dashboards complement `kubectl top` and object counts.
+- [ ] Rollback and owner approval required before raising budgets or changing policies.
+- [ ] Only test-owned namespaces/resources are cleaned up without impacting other tenants.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
-|---|---|
-| “Tạo Namespace là đã cách ly CPU/memory.” | Namespace chỉ nhóm tài nguyên; cần ResourceQuota, requests/limits và node controls. |
-| “Namespace tự chặn kết nối giữa các Pod.” | Cần NetworkPolicy/CNI và kiểm chứng connectivity. |
-| “ResourceQuota tự đặt CPU limit cho từng container.” | ResourceQuota giới hạn tổng; LimitRange có thể đặt defaults/min/max. |
-| “LimitRange đủ để hạn chế tổng tài nguyên namespace.” | LimitRange kiểm soát đơn vị, không thay tổng quota. |
-| “Quota CPU 600m nghĩa ứng dụng không bao giờ dùng hơn 600m CPU thật.” | `requests.cpu`/`limits.cpu` quota là tổng khai báo; runtime enforcement ở container/node. |
-| “`requests.cpu` giống `kubectl top cpu`.” | Requests là cấu hình scheduler/quota; `top` là usage đo được. |
-| “CPU limit 100m sẽ báo `exceeded quota` khi process sử dụng 110m.” | CPU limit thường gây throttling, không phải admission denial theo usage. |
-| “Memory limit chạm thì ResourceQuota xóa Pod.” | Container có thể OOMKilled; quota không kill Pod vì usage thực. |
-| “Quota đầy nhưng node còn trống thì Pod phải chạy.” | Admission quota có thể từ chối Pod trước scheduling. |
-| “Quota còn chỗ thì Pod chắc chắn được schedule.” | Node allocatable, taints, affinity, storage topology vẫn có thể gây Pending. |
-| “`pods:3` nghĩa Job chỉ được retry tối đa 3 lần.” | Pod quota giới hạn số Pod non-terminal cùng lúc; retries phụ thuộc Job policy. |
-| “`pods` và `count/pods` luôn giống nhau.” | `pods` compute quota thường đếm non-terminal Pods; object count quota có semantics riêng. |
-| “Đặt quota nhỏ hơn used sẽ tự xóa Pods dư.” | Không; các request sau đó có thể bị chặn, existing Pods không tự bị xóa chỉ vì quota giảm. |
-| “Deployment `apply` thành công thì đã có đủ replica.” | ReplicaSet có thể bị ResourceQuota chặn Pod creation. |
-| “HPA sẽ tự nới quota khi traffic tăng.” | HPA thay desired replicas, quota vẫn là guardrail riêng. |
-| “Đặt maxReplicas lớn thì node autoscaler chắc chắn thêm node.” | Pod quota có thể chặn trước; node autoscaler phụ thuộc Pod Pending, node pool, cloud limits. |
-| “Quota 3 Pods luôn đủ cho rollout Deployment 3 replicas.” | RollingUpdate có thể cần Pod surge; quota chạm trần làm rollout kẹt. |
-| “LimitRange defaults không ảnh hưởng quota.” | Defaults có thể thêm requests/limits vào Pod và làm tăng quota accounting. |
-| “Sidecar/Init resources không ảnh hưởng tổng budget.” | Pod effective resource calculations tính các containers/overhead theo semantics Kubernetes. |
-| “Quota `services.loadbalancers:0` chặn mọi cách expose ra Internet.” | Chỉ chặn một loại Service trong scope; Ingress/Gateway/egress vẫn cần policy riêng. |
-| “NetworkPolicy object tồn tại thì traffic chắc chắn bị chặn.” | Cần CNI hỗ trợ và kiểm chứng đường traffic thực. |
-| “Default-deny luôn cấm mọi traffic kể cả trên node.” | NetworkPolicy có phạm vi/thành phần thực thi cụ thể, node/host traffic cần đánh giá riêng. |
-| “Không cấp Pod ServiceAccount token cũng không cần RBAC.” | Workload không dùng API nên nên tắt token; CI/operators vẫn cần RBAC phù hợp. |
-| “ResourceQuota ngăn được untrusted code đọc Secrets.” | Cần RBAC, credentials isolation, PSA, NetworkPolicy và runtime hardening. |
-| “Restricted Pod Security Admission là cách ly VM.” | PSA giảm đặc quyền Pod; không thay node/cluster isolation cho code có rủi ro cao. |
-| “`ttlSecondsAfterFinished` tự xóa cả Namespace preview.” | TTL controller này chỉ dùng cho Jobs đã hoàn tất, không phải Namespace. |
-| “Xóa Namespace bảo đảm không còn hóa đơn cloud.” | PV Retain, snapshots, external DB, DNS và cloud resources có thể còn. |
-| “Mọi preview đều dưới quota thì tổng cluster chắc chắn trong ngân sách.” | Hàng trăm namespaces nhỏ vẫn có thể cộng thành chi phí lớn; cần quota theo team/account và TTL. |
-| “Gỡ finalizer luôn là cách tốt nhất để xóa namespace kẹt.” | Có thể để lại resources/dữ liệu, phải điều tra finalizer owner và controller. |
-| “Khi `exceeded quota` chỉ cần tăng quota cho xong.” | Phải kiểm tra usage, lifecycle, requests, SLO, node capacity và phê duyệt ngân sách. |
+| Misconception | Correct Understanding |
+| --- | --- |
+| “Creating a Namespace isolates CPU/memory.” | Namespaces only group resources; you need ResourceQuotas, requests/limits, and node controls. |
+| “Namespaces automatically block Pod-to-Pod connections.” | Requires NetworkPolicy/CNI and connectivity verification. |
+| “ResourceQuota sets per-container CPU limits.” | ResourceQuota caps aggregate totals; LimitRange sets per-object defaults/min/max. |
+| “LimitRange alone caps total namespace resources.” | LimitRange governs individual units, not aggregate namespace quotas. |
+| “A 600m CPU quota means apps never use over 600m live CPU.” | `requests.cpu`/`limits.cpu` quotas sum declared values; runtime enforcement happens per container/node. |
+| “`requests.cpu` is the same as `kubectl top cpu`.” | Requests are scheduler/quota configs; `top` shows measured usage. |
+| “A 100m CPU limit throws `exceeded quota` when a process uses 110m.” | CPU limits normally cause throttling, not usage-based admission denials. |
+| “Hitting a memory limit makes ResourceQuota delete the Pod.” | The container can be `OOMKilled`; quota does not kill Pods for live usage. |
+| “When quota is full yet nodes have space, Pods should still run.” | Admission quota rejects Pods prior to scheduling. |
+| “When quota has room, Pods are guaranteed to schedule.” | Node allocatable, taints, affinity, and storage topology can still leave Pods Pending. |
+| “`pods: 3` means a Job can retry at most 3 times.” | Pod quota caps concurrent non-terminal Pods; retries follow Job policies. |
+| “`pods` and `count/pods` are always identical.” | `pods` compute quota normally counts non-terminal Pods; object-count quotas follow separate semantics. |
+| “Setting quota below `used` deletes excess Pods.” | No; subsequent requests are blocked while existing Pods remain running. |
+| “Deployment `apply` succeeding means all replicas exist.” | ReplicaSets can still be blocked from creating Pods by ResourceQuota. |
+| “HPA automatically raises quotas when traffic spikes.” | HPA changes desired replicas; quota remains an independent guardrail. |
+| “Setting a high `maxReplicas` forces the node autoscaler to add nodes.” | Pod quota may block first; node autoscaler relies on Pending Pods, node pools, and cloud caps. |
+| “A 3-Pod quota always suffices to roll out a 3-replica Deployment.” | RollingUpdates may need surge Pods; hitting the ceiling stalls rollouts. |
+| “LimitRange defaults do not affect quotas.” | Defaults populate Pod requests/limits and raise quota accounting. |
+| “Sidecar/Init resources do not affect aggregate budgets.” | Effective Pod resource calculations include containers/overhead per Kubernetes semantics. |
+| “`services.loadbalancers: 0` blocks all Internet exposure.” | Blocks only one Service type within scope; Ingress, Gateway, and egress still need separate policies. |
+| “If a NetworkPolicy object exists, traffic is definitely blocked.” | Requires CNI support and verification on live traffic paths. |
+| “Default-deny blocks all traffic including node-level traffic.” | NetworkPolicy covers specific scopes/components; node/host paths need separate review. |
+| “Disabling Pod ServiceAccount tokens means RBAC isn't needed.” | API-free workloads should disable tokens; CI and operators still need least-privilege RBAC. |
+| “ResourceQuota stops untrusted code from reading Secrets.” | Requires RBAC, credential isolation, PSA, NetworkPolicy, and runtime hardening. |
+| “Restricted Pod Security Admission equals VM isolation.” | PSA limits Pod privileges; it does not replace node/cluster isolation for high-risk code. |
+| “`ttlSecondsAfterFinished` deletes the entire preview Namespace.” | That TTL controller handles completed Jobs only, not Namespaces. |
+| “Deleting a Namespace guarantees zero remaining cloud bills.” | `Retain` PVs, snapshots, external DBs, DNS, and cloud assets may survive. |
+| “If every preview stays under quota, cluster spend stays in budget.” | Hundreds of small namespaces still sum into large bills; enforce per-team/account caps and TTLs. |
+| “Removing finalizers is always the best way to unstick a Namespace.” | Can strand cloud assets/data; inspect the finalizer owner and controller first. |
+| “On `exceeded quota`, just raise the quota.” | Check usage, lifecycles, requests, SLOs, node capacity, and budget approvals first. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao một Namespace riêng không tự cách ly CPU, memory và mạng?
-2. ResourceQuota và LimitRange khác nhau thế nào về phạm vi và tác dụng?
-3. `requests.cpu` và `limits.cpu` quota kiểm soát gì? Chúng có trực tiếp giới hạn CPU usage theo thời gian thực không?
-4. Với hai Pod mỗi Pod request 100m CPU, quota `requests.cpu=600m`, một Pod mới request 500m có qua quota không? Vì sao?
-5. Vì sao một container request thấp nhưng limit cao có thể gây tranh tài nguyên trên node?
-6. Hãy phân biệt `pods` quota với một object count quota cho Pod/Job.
-7. Vì sao phải đặt cả Pod count, CPU/memory budget và object count quota cho preview?
-8. `LimitRange.defaultRequest` và `default` khác nhau ở đâu?
-9. Một LimitRange max CPU500m có cho container limit750m đi qua không? Điều này có phụ thuộc tổng namespace CPU quota không?
-10. Vì sao default requests/limits từ LimitRange có thể làm Pod bị từ chối bởi ResourceQuota?
-11. Khi Pod có init container và sidecar, cách tính effective Pod requests đơn giản hóa có điểm nào cần chú ý?
-12. ResourceQuota có tự giảm replicas đang chạy khi giảm `hard.pods` xuống thấp hơn `used.pods` không?
-13. Quota còn chỗ nhưng Pod vẫn Pending. Những lý do scheduling/storage nào cần kiểm tra?
-14. Deployment `spec.replicas=4` trong namespace quota 3 Pod có thể nhận object Deployment không? Pod creation xảy ra thế nào?
-15. Vì sao HPA `maxReplicas` cần phối hợp với ResourceQuota, node capacity và downstream SLO?
-16. RollingUpdate `maxSurge=1` cần thêm bao nhiêu Pod slot nếu Deployment có 3 replicas và đang giữ đủ 3 Pods?
-17. Container bị OOMKilled hoặc CPU throttling là lỗi admission quota hay runtime? Nên kiểm tra bằng chứng gì?
-18. `requests.ephemeral-storage`, `limits.ephemeral-storage` và `requests.storage` khác nhau về loại storage nào?
-19. PVC có StorageClass với `Retain` có thể ảnh hưởng cleanup/billing preview thế nào?
-20. Quota `services.loadbalancers:0` có đủ để ngăn egress Internet hoặc HTTPRoute/Ingress không?
-21. Khi áp NetworkPolicy default-deny, vì sao DNS và mocked service trong sandbox có thể ngừng hoạt động?
-22. Cần kiểm tra gì để biết CNI thực sự áp NetworkPolicy thay vì chỉ lưu object?
-23. Vì sao untrusted PR code không nên có Kubernetes API token hoặc production cloud credentials?
-24. Khi nào nên tách preview sang node pool/cluster riêng thay vì chỉ dùng namespace?
-25. Một CronJob tạo Jobs liên tục có thể chạm `count/jobs.batch` như thế nào, và TTL/retention giải quyết phần nào?
-26. `ttlSecondsAfterFinished` có tự xóa namespace hay PVC của Job không?
-27. Một preview cần những labels/annotations/owner và thông tin expiry nào để cleanup an toàn?
-28. Vì sao chỉ có quota per namespace vẫn không kiểm soát được tổng số preview của một team?
-29. Khi API báo `exceeded quota`, bạn sẽ thu thập những thông tin nào trước khi xin tăng hard limit?
-30. Hãy thiết kế một profile ngân sách cho preview 2 replica có rolling update, một Job test ngắn và PVC test, gồm Pod headroom, CPU/memory, TTL và cách kiểm chứng.
+1. Why does a separate Namespace not automatically isolate CPU, memory, and networking?
+2. How do ResourceQuota and LimitRange differ in scope and purpose?
+3. What do `requests.cpu` and `limits.cpu` quotas control? Do they directly throttle real-time CPU usage?
+4. With two Pods each requesting 100m CPU under a `requests.cpu=600m` quota, will a new Pod requesting 500m pass quota? Why or why not?
+5. Why can a container with a low request and high limit cause node contention?
+6. Distinguish the `pods` quota from an object-count quota for Pods/Jobs.
+7. Why should previews enforce Pod count, CPU/memory budgets, and object-count quotas together?
+8. How do `LimitRange.defaultRequest` and `default` differ?
+9. Does a LimitRange with max CPU 500m let a container with a 750m limit pass? Does that depend on total namespace CPU quota?
+10. Why can defaults from LimitRange cause a Pod to be rejected by ResourceQuota?
+11. When a Pod includes an init container and a sidecar, what nuance affects simplified effective Pod request calculations?
+12. Does ResourceQuota automatically terminate running replicas if you lower `hard.pods` below `used.pods`?
+13. Quota has room left yet a Pod stays Pending. Which scheduling/storage reasons should you check?
+14. Can a Deployment with `spec.replicas=4` in a 3-Pod-quota namespace be accepted as a Deployment object? What happens during Pod creation?
+15. Why must HPA `maxReplicas` align with ResourceQuota, node capacity, and downstream SLOs?
+16. How many extra Pod slots does RollingUpdate `maxSurge=1` need when a 3-replica Deployment already has 3 running Pods?
+17. Are `OOMKilled` and CPU throttling quota admission errors or runtime issues? What evidence should you check?
+18. How do `requests.ephemeral-storage`, `limits.ephemeral-storage`, and `requests.storage` differ in storage type?
+19. How can a PVC backed by a `Retain` StorageClass affect preview cleanup and billing?
+20. Is `services.loadbalancers: 0` enough to block Internet egress or HTTPRoutes/Ingresses?
+21. When applying a default-deny NetworkPolicy, why can DNS and a mocked service inside a sandbox stop working?
+22. What must you verify to confirm the CNI actually enforces NetworkPolicies rather than merely storing objects?
+23. Why should untrusted PR code never receive Kubernetes API tokens or production cloud credentials?
+24. When should previews be isolated onto dedicated node pools or clusters instead of namespaces alone?
+25. How can a CronJob spawning Jobs repeatedly hit `count/jobs.batch`, and what part do TTL/retention policies solve?
+26. Does `ttlSecondsAfterFinished` automatically delete a Job's namespace or PVCs?
+27. Which labels, annotations, owner, and expiry metadata does a preview need for safe cleanup?
+28. Why do per-namespace quotas alone fail to cap a team's total preview footprint?
+29. When the API reports `exceeded quota`, what information should you gather before requesting a `hard` increase?
+30. Design a budget profile for a 2-replica preview with rolling updates, a short test Job, and a test PVC—covering Pod headroom, CPU/memory, TTL, and verification steps.
 
-## 17. Tài liệu tham khảo và lưu ý phiên bản
+## 17. References and Version Notes
 
-Các nguồn chính thức của Kubernetes để đối chiếu với phiên bản cluster:
+Official Kubernetes documentation to cross-check against your cluster version:
 
-1. [Kubernetes — Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/): quota compute/storage/object counts, `hard`/`used`, scopes và giới hạn.
-2. [Kubernetes — Limit Ranges](https://kubernetes.io/docs/concepts/policy/limit-range/): defaults, min/max, validation và phạm vi theo namespace.
-3. [Kubernetes — Manage Memory, CPU and API Resources](https://kubernetes.io/docs/tasks/administer-cluster/manage-resources/quota-memory-cpu-namespace/): các ví dụ quota cho namespace.
-4. [Kubernetes — Configure Default Memory Requests and Limits](https://kubernetes.io/docs/tasks/administer-cluster/manage-resources/memory-default-namespace/): cách LimitRange default resource fields.
-5. [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests/limits, resource accounting và runtime effects.
-6. [Kubernetes — Local Ephemeral Storage](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage): local storage limits/evictions và các lưu ý đo đạc.
-7. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): default-deny, namespace/podSelectors, policy union và CNI enforcement.
-8. [Kubernetes — Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/): enforce/warn/audit theo namespace.
-9. [Kubernetes — RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): quản trị quyền tạo workload/Namespace/ResourceQuota và ServiceAccount.
-10. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): replicas, RollingUpdate/maxSurge và controller reconciliation.
-11. [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): interactions với replica scale và resource requests.
-12. [Kubernetes — TTL-after-finished](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/): TTL controller cho Job, không phải Namespace.
-13. [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): PV/PVC lifecycle và reclaim policy.
-14. [Kubernetes — Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/): phạm vi tài nguyên và cách tổ chức môi trường.
-15. [Kubernetes — Pod Priority and Preemption](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/): PriorityClass và scheduling, không phải bypass quota.
-16. [Kubernetes — API Priority and Fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/): bảo vệ API server dưới tải nhiều clients.
+1. [Kubernetes — Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/): compute/storage/object-count quotas, `hard`/`used`, scopes, and limits.
+2. [Kubernetes — Limit Ranges](https://kubernetes.io/docs/concepts/policy/limit-range/): defaults, min/max, validation, and namespace scoping.
+3. [Kubernetes — Manage Memory, CPU and API Resources](https://kubernetes.io/docs/tasks/administer-cluster/manage-resources/quota-memory-cpu-namespace/): namespace quota examples.
+4. [Kubernetes — Configure Default Memory Requests and Limits](https://kubernetes.io/docs/tasks/administer-cluster/manage-resources/memory-default-namespace/): LimitRange resource-field defaulting.
+5. [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests/limits, resource accounting, and runtime effects.
+6. [Kubernetes — Local Ephemeral Storage](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage): local storage limits/evictions and accounting caveats.
+7. [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): default-deny, namespace/`podSelector`s, policy union, and CNI enforcement.
+8. [Kubernetes — Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/): enforce/warn/audit per namespace.
+9. [Kubernetes — RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): governing workload/Namespace/ResourceQuota creation and ServiceAccounts.
+10. [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): replicas, RollingUpdate/`maxSurge`, and controller reconciliation.
+11. [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): interactions with replica scaling and resource requests.
+12. [Kubernetes — TTL-after-finished](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/): TTL controller for Jobs, not Namespaces.
+13. [Kubernetes — Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/): PV/PVC lifecycle and reclaim policies.
+14. [Kubernetes — Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/): resource scoping and environment organization.
+15. [Kubernetes — Pod Priority and Preemption](https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/): PriorityClass and scheduling, not quota bypass.
+16. [Kubernetes — API Priority and Fairness](https://kubernetes.io/docs/concepts/cluster-administration/flow-control/): protecting the API server under multi-client load.
 
-**Giới hạn:** một số quota keys (object counts cho CRD, scopes theo PriorityClass/StorageClass, ephemeral storage accounting), defaults và tính năng per-Pod resource có thể khác theo **Kubernetes minor, admission configuration, API extensions, CNI/CSI và cloud provider**. Vì vậy cần server-side dry-run, kiểm tra `kubectl describe`/Events và chính sách cluster thực trước khi áp sản phẩm. Các manifests và lệnh trong bài là **kịch bản đào tạo dành cho namespace sandbox cô lập**, không phải cấu hình áp dụng trực tiếp cho production. Chưa thực hiện vòng Content QA chuyên môn riêng.
+**Limitations:** certain quota keys (CRD object counts, PriorityClass/StorageClass scopes, ephemeral-storage accounting), defaults, and per-Pod resource features vary across **Kubernetes minor versions, admission configurations, API extensions, CNI/CSI plugins, and cloud providers**. Always run server-side dry-runs, inspect `kubectl describe`/Events, and check live cluster policies before production rollout. Manifests and commands in this lesson are **training scenarios for isolated sandbox namespaces**, not drop-in production configs. No separate specialized Content QA pass has been performed.
 
-**Ghi nhớ:** muốn kiểm soát preview, sandbox và workload ngoài kiểm soát, hãy áp **nhiều lớp giới hạn**: ResourceQuota cho **tổng ngân sách** theo namespace; LimitRange và container requests/limits cho **từng đơn vị**; RBAC/Pod Security/NetworkPolicy cho **quyền và kết nối**; node pool/cloud budgets cho **năng lực và chi phí tổng**; và preview lifecycle/TTL workflow cho **dọn tài nguyên đúng hạn**. Thành công không chỉ là API báo `exceeded quota`, mà còn là workload hợp lệ vẫn rollout/scale được, workload lạm dụng không lan ảnh hưởng, và không để lại chi phí hoặc dữ liệu mồ côi khi môi trường tạm kết thúc.
+**Key takeaway:** controlling previews, sandboxes, and unbounded workloads requires **layered limits**: ResourceQuota for **aggregate namespace budgets**; LimitRange and container requests/limits for **per-unit bounds**; RBAC/Pod Security/NetworkPolicy for **permissions and connectivity**; node pool/cloud budgets for **aggregate capacity and spend**; and preview lifecycle/TTL workflows for **timely teardown**. Success is measured not merely by `exceeded quota` rejections, but by legitimate workloads rolling out and scaling cleanly, abusive workloads staying contained, and zero orphaned spend or data remaining after temporary environments end.

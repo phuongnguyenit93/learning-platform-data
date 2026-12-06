@@ -1,52 +1,52 @@
-# Kiểm tra Gradle hoặc Maven vẫn truy cập kho ngoài Nexus
+# Checking Why Gradle or Maven Still Accesses Repositories Outside Nexus
 
-Khi Sonatype Nexus Repository được chọn làm điểm truy cập artifact tập trung, các lệnh build Maven và Gradle cần lấy dependency, plugin và metadata thông qua repository nội bộ đã được phê duyệt. Nếu một build vẫn kết nối trực tiếp đến Maven Central, Gradle Plugin Portal hoặc một kho công cộng khác, nguyên nhân thường nằm ở một điểm khai báo repository chưa được chuyển, một cấu hình người dùng/CI ghi đè cấu hình chung, hoặc một luồng tải riêng như Gradle Wrapper.
+When Sonatype Nexus Repository is designated as the centralized artifact access point, Maven and Gradle builds must fetch dependencies, plugins, and metadata through approved internal repositories. If a build still connects directly to Maven Central, the Gradle Plugin Portal, or another public repository, the cause usually lies in an unmigrated repository declaration, a user/CI setting overriding shared config, or a separate download flow such as Gradle Wrapper.
 
-Việc kiểm tra cần phân biệt hai câu hỏi: công cụ build đang lấy dependency từ URL nào, và máy build có còn khả năng kết nối trực tiếp ra Internet hay không. Chỉ thay URL trong một file cấu hình không chứng minh rằng mọi luồng tải đã đi qua Nexus. Bài này trình bày cách truy vết Maven và Gradle, kiểm soát các điểm cấu hình thường bị bỏ sót và xác minh bằng một build sạch.
+Troubleshooting must separate two questions: which URL is the build tool fetching dependencies from, and can the build machine still connect directly to the Internet? Changing a URL in one config file does not prove every download flow routes through Nexus. This article presents how to trace Maven and Gradle, audit commonly overlooked config points, and verify with a clean build.
 
-## 1. Hiểu các luồng tải cần được kiểm soát
+## 1. Understand the Download Flows That Must Be Controlled
 
-Một build Java có thể tạo nhiều kết nối độc lập:
+A Java build can open several independent connections:
 
-- Maven tải dependency và metadata từ các mục `repositories`, tải plugin từ `pluginRepositories`, hoặc lấy repository từ POM cha và profile đang hoạt động.
-- Maven Deploy Plugin đẩy artifact đến URL khai báo trong `distributionManagement`. Đây là luồng publish riêng với luồng tải dependency.
-- Maven Wrapper có thể tải bản phân phối Maven theo `distributionUrl` trong `.mvn/wrapper/maven-wrapper.properties` trước khi Maven chạy.
-- Gradle tải plugin theo `pluginManagement.repositories`, plugin kiểu cũ qua `buildscript.repositories`, và dependency của project qua `repositories` hoặc `dependencyResolutionManagement.repositories`.
-- Gradle Wrapper tải bản phân phối Gradle theo `distributionUrl` trong `gradle/wrapper/gradle-wrapper.properties` trước khi chạy build.
-- Build script, plugin hoặc tác vụ tùy chỉnh có thể tự tải file qua HTTP client, `curl`, `wget` hay thư viện riêng.
+- Maven downloads dependencies and metadata from `repositories`, downloads plugins from `pluginRepositories`, or inherits repositories from a parent POM and active profiles.
+- Maven Deploy Plugin pushes artifacts to the URL declared in `distributionManagement`. This publish flow is separate from dependency resolution.
+- Maven Wrapper may download the Maven distribution via `distributionUrl` in `.mvn/wrapper/maven-wrapper.properties` before Maven runs.
+- Gradle downloads plugins via `pluginManagement.repositories`, legacy plugins via `buildscript.repositories`, and project dependencies via `repositories` or `dependencyResolutionManagement.repositories`.
+- Gradle Wrapper downloads the Gradle distribution via `distributionUrl` in `gradle/wrapper/gradle-wrapper.properties` before executing the build.
+- Custom build scripts, plugins, or tasks may download files independently using HTTP clients, `curl`, `wget`, or custom libraries.
 
-Do đó, một build có thể lấy dependency qua Nexus nhưng vẫn tải Gradle distribution từ Internet; hoặc plugin đã qua Nexus nhưng dependency của project vẫn lấy từ một repository khai báo trong `build.gradle`. Cần kiểm tra từng luồng thay vì chỉ tìm một URL trong project.
+Consequently, a build might resolve dependencies through Nexus while still downloading the Gradle distribution from the Internet; or plugins may route through Nexus while project dependencies still pull from a repository declared in `build.gradle`. Every flow must be checked rather than searching for just one URL in the project.
 
 ```mermaid
 flowchart TD
-    A[CI worker] --> B{Loại yêu cầu}
-    B --> C[Maven hoặc Gradle dependency/plugin]
-    B --> D[Maven hoặc Gradle Wrapper distribution]
-    B --> E[Script hoặc công cụ tải riêng]
-    C --> F[Repository URL hiệu lực]
+    A[CI worker] --> B{Request type}
+    B --> C[Maven or Gradle dependency/plugin]
+    B --> D[Maven or Gradle Wrapper distribution]
+    B --> E[Custom script or download tool]
+    C --> F[Effective repository URL]
     F --> G[Nexus group/proxy]
-    F -. cấu hình bỏ sót .-> H[Kho ngoài Nexus]
+    F -. overlooked config .-> H[External repo outside Nexus]
     D --> I[distributionUrl]
-    E --> J[URL do script/plugin quyết định]
+    E --> J[URL chosen by script/plugin]
 ```
 
-## 2. Kiểm tra Maven
+## 2. Checking Maven
 
-### Những nơi Maven lấy repository
+### Where Maven Gets Repositories
 
-Maven có thể nhận repository từ nhiều nguồn, theo cấu hình của project và môi trường chạy:
+Maven can obtain repositories from multiple sources depending on project configuration and runtime environment:
 
-1. `repositories` và `pluginRepositories` trong `pom.xml` của project.
-2. POM cha: repository được khai báo ở parent có thể được kế thừa và không xuất hiện trực tiếp trong file POM hiện tại. BOM được import bổ sung thông tin quản lý dependency, vì vậy vẫn cần kiểm tra repository nguồn ở các cấu hình khác.
-3. Profile trong POM hoặc trong `settings.xml`, kể cả profile được kích hoạt theo môi trường.
-4. Global settings của Maven (`${maven.home}/conf/settings.xml`) và user settings (`~/.m2/settings.xml`).
-5. Tham số dòng lệnh như `-s`, `-gs`, `-P`, cùng cấu hình được truyền từ job CI hoặc Maven Wrapper.
+1. `repositories` and `pluginRepositories` in the project's `pom.xml`.
+2. Parent POMs: repositories declared in a parent can be inherited without appearing directly in the current POM file. Imported BOMs supply dependency management metadata, so you still need to inspect repository sources in other configs.
+3. Profiles in a POM or `settings.xml`, including environment-activated profiles.
+4. Maven global settings (`${maven.home}/conf/settings.xml`) and user settings (`~/.m2/settings.xml`).
+5. CLI flags such as `-s`, `-gs`, `-P`, plus configuration passed by the CI job or Maven Wrapper.
 
-Kiểm tra file thực tế mà job sử dụng. Một máy developer có thể đọc `~/.m2/settings.xml`, trong khi CI truyền một file settings riêng qua `-s`. Cũng cần xem `MAVEN_HOME`, `M2_HOME`, `HOME`/profile người dùng và working directory của runner vì chúng quyết định các file cấu hình được nạp.
+Inspect the exact file used by the job. A developer workstation might read `~/.m2/settings.xml`, whereas CI passes a dedicated settings file via `-s`. Also inspect `MAVEN_HOME`, `M2_HOME`, `HOME`/user profile, and the runner working directory since they determine which config files are loaded.
 
-### Dùng mirror để chuyển mọi repository tải về Nexus
+### Using a Mirror to Redirect All Download Repositories to Nexus
 
-Trong môi trường cần tập trung toàn bộ yêu cầu repository từ xa, cấu hình một mirror có `mirrorOf` là `*` trong `settings.xml`. Ví dụ dưới đây đưa mọi repository từ xa mà Maven dùng để phân giải dependency và plugin về một Nexus group:
+In environments requiring all remote repository requests to be centralized, configure a mirror with `mirrorOf` set to `*` in `settings.xml`. The example below routes all remote repositories Maven uses for dependency and plugin resolution to one Nexus group:
 
 ```xml
 <settings>
@@ -69,17 +69,17 @@ Trong môi trường cần tập trung toàn bộ yêu cầu repository từ xa,
 </settings>
 ```
 
-Thay URL bằng endpoint group phù hợp với repository Maven đã được quản trị trên Nexus. `id` trong phần tử `server` phải khớp với `id` của mirror để Maven chọn đúng thông tin xác thực khi truy cập mirror. Cấp credential qua secret của CI và bảo vệ file settings; không lưu mật khẩu thật trong source control.
+Replace the URL with the appropriate Nexus-managed Maven group endpoint. The `id` in the `server` element must match the mirror `id` so Maven selects the right credentials when accessing the mirror. Supply credentials from CI secrets and protect the settings file; never store real passwords in source control.
 
-Một số điểm cần hiểu rõ:
+Key details to understand:
 
-- `mirrorOf=*` áp dụng cho repository từ xa dùng để tải, bao gồm repository khai báo trong POM và `pluginRepositories`. Đây là cách bắt các repository có tên khác nhau cùng đi qua một endpoint.
-- Maven chọn một mirror phù hợp cho mỗi repository. Mirror không hợp nhất nhiều URL thành một danh sách failover. Nếu cần nhiều nguồn, cấu hình các thành viên và hành vi phục vụ ở Nexus.
-- `mirrorOf=external:*` chỉ khớp các repository bên ngoài, loại trừ một số địa chỉ nội bộ như `localhost` và repository dùng `file:`. Chọn mẫu phù hợp với chính sách của tổ chức.
-- Nếu có nhiều mirror cùng khớp một repository, thứ tự khai báo và quy tắc chọn mirror có thể ảnh hưởng kết quả. Tránh cấu hình chồng lấn khó dự đoán.
-- `mirrorOf` không chuyển đích deploy của Maven. Publish vẫn dùng URL và `id` trong `distributionManagement`; cần kiểm tra đích hosted repository và quyền deploy riêng.
+- `mirrorOf=*` applies to remote download repositories, including repositories declared in POMs and `pluginRepositories`. This catches differently named repositories and funnels them through one endpoint.
+- Maven picks one matching mirror per repository. Mirrors do not merge multiple URLs into a failover list. If multiple upstreams are needed, configure members and serving behavior in Nexus.
+- `mirrorOf=external:*` matches only external repositories, excluding certain local addresses such as `localhost` and `file:` repositories. Choose the pattern matching organizational policy.
+- If multiple mirrors match the same repository, declaration order and mirror selection rules affect the result. Avoid overlapping, hard-to-predict mirror rules.
+- `mirrorOf` does not redirect Maven's deploy target. Publishing still uses the URL and `id` in `distributionManagement`; check the hosted repository target and deploy permissions separately.
 
-Nếu project dùng `distributionManagement`, ví dụ cấu hình publish có thể trông như sau:
+If the project uses `distributionManagement`, a publish configuration might look like:
 
 ```xml
 <distributionManagement>
@@ -94,44 +94,44 @@ Nếu project dùng `distributionManagement`, ví dụ cấu hình publish có t
 </distributionManagement>
 ```
 
-Trong trường hợp này, `settings.xml` cần các phần tử `server` có `id` lần lượt là `nexus-releases` và `nexus-snapshots` với quyền phù hợp. Không cấp quyền deploy trên group repository chỉ để sửa lỗi publish; đích deploy thường là hosted repository được chỉ định.
+In this case, `settings.xml` needs `server` entries with `id` values `nexus-releases` and `nexus-snapshots` with appropriate permissions. Never grant deploy permissions on a group repository just to work around a publish failure; the deploy target is normally a designated hosted repository.
 
-### Xác định URL Maven thực sự sử dụng
+### Determining the URL Maven Actually Uses
 
-Các lệnh sau giúp kiểm tra cấu hình hiệu lực:
+These commands inspect effective configuration:
 
 ```bash
 mvn help:effective-settings -Doutput=effective-settings.xml
 mvn help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Đọc kết quả để tìm profile đang hoạt động, mirror, repository và plugin repository. Hai goal trợ giúp cũng cần được tải và có thể bị ảnh hưởng bởi chính sự cố đang điều tra; nếu không chạy được, kiểm tra trực tiếp các file settings/POM và tham số của job.
+Inspect the output for active profiles, mirrors, repositories, and plugin repositories. Note that the `help` plugin goals themselves must be resolved and could be impacted by the very issue under investigation; if they fail to run, inspect settings/POM files and job arguments directly.
 
-Để xem Maven đang tải từ đâu, chạy lại đúng goal trong môi trường chẩn đoán với log chi tiết:
+To see where Maven is downloading from, rerun the exact goal in a diagnostic environment with verbose logging:
 
 ```bash
 mvn -X -U verify
 ```
 
-Tìm các dòng `Downloading from` và `Downloaded from`, rồi đối chiếu hostname với Nexus. `-U` yêu cầu Maven kiểm tra các bản phát hành còn thiếu và snapshot được cập nhật trên repository từ xa; chỉ dùng khi cần tái hiện hành vi kiểm tra từ xa, vì nó có thể tạo thêm request. Log debug và file effective settings có thể chứa đường dẫn nội bộ hoặc thông tin nhạy cảm; rà soát trước khi chia sẻ.
+Look for `Downloading from` and `Downloaded from` lines, and verify the hostname matches Nexus. `-U` tells Maven to check for missing releases and updated snapshots on remote repositories; use it only when reproducing remote resolution checks, as it generates extra requests. Debug logs and effective settings output may contain internal paths or sensitive information; review before sharing.
 
-Nếu Maven vẫn kết nối trực tiếp, kiểm tra mirror có thực sự nằm trong settings được nạp hay không, mirror ID có sai, job có truyền file settings khác, profile có kích hoạt repository riêng, hoặc một Maven invocation khác được gọi bên trong build script.
+If Maven still connects directly, check whether the mirror actually resides in the loaded settings file, whether the mirror ID is wrong, whether the job passes a different settings file, whether a profile activates a dedicated repository, or whether an inner Maven invocation is triggered inside a build script.
 
-## 3. Kiểm tra Gradle
+## 3. Checking Gradle
 
-Gradle có các nhóm repository riêng. Chuyển `repositories` trong `build.gradle` chưa đủ nếu plugin hoặc buildscript classpath vẫn dùng nguồn khác.
+Gradle has distinct repository blocks. Changing `repositories` in `build.gradle` is insufficient if plugins or the buildscript classpath still use another source.
 
-| Luồng | Nơi khai báo thường gặp | Mục đích |
+| Flow | Common Declaration Location | Purpose |
 |---|---|---|
-| Plugin DSL | `pluginManagement.repositories` trong `settings.gradle` hoặc `settings.gradle.kts` | Tìm plugin marker và artifact của plugin dùng trong khối `plugins {}`. |
-| Legacy buildscript | `buildscript.repositories` trong `build.gradle` hoặc `build.gradle.kts` | Tải classpath của build script và plugin kiểu cũ. |
-| Dependency của project | `repositories` trong project build file hoặc `dependencyResolutionManagement.repositories` trong settings | Tải thư viện mà source code và các configuration của project phụ thuộc. |
-| Repository được thêm tự động | Gradle init script, convention plugin hoặc plugin bên thứ ba | Có thể thêm repository khi build bắt đầu hoặc trong quá trình cấu hình. |
-| Gradle distribution | `distributionUrl` trong `gradle-wrapper.properties` | Tải bộ Gradle trước khi thực thi build. |
+| Plugin DSL | `pluginManagement.repositories` in `settings.gradle` or `settings.gradle.kts` | Resolves plugin markers and plugin artifacts used in `plugins {}`. |
+| Legacy buildscript | `buildscript.repositories` in `build.gradle` or `build.gradle.kts` | Resolves build script classpath and legacy plugins. |
+| Project dependencies | `repositories` in project build files or `dependencyResolutionManagement.repositories` in settings | Resolves libraries depended upon by source code and project configurations. |
+| Automatically injected repositories | Gradle init scripts, convention plugins, or third-party plugins | Can add repositories at build startup or during configuration. |
+| Gradle distribution | `distributionUrl` in `gradle-wrapper.properties` | Downloads the Gradle runtime before running the build. |
 
-### Tập trung repository dependency trong settings
+### Centralizing Dependency Repositories in Settings
 
-Với Gradle hỗ trợ dependency resolution management, có thể khai báo repository chung trong `settings.gradle.kts`:
+In Gradle versions supporting dependency resolution management, declare shared repositories in `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {
@@ -152,108 +152,108 @@ dependencyResolutionManagement {
 }
 ```
 
-Trong ví dụ này, `gradle-plugins` cần được cấu hình trên Nexus để proxy nguồn plugin được phê duyệt; `maven-public` là group phục vụ dependency Maven thông thường. Nếu dùng Groovy DSL (`settings.gradle`), cú pháp sẽ khác nhưng nguyên tắc cấu hình giống nhau.
+In this example, `gradle-plugins` must be configured in Nexus to proxy the approved plugin source; `maven-public` is a group serving standard Maven dependencies. With Groovy DSL (`settings.gradle`), syntax differs slightly while configuration principles remain identical.
 
-`RepositoriesMode.FAIL_ON_PROJECT_REPOS` làm build thất bại khi project hoặc plugin cố thêm repository cấp project ngoài danh sách được quản lý trong settings. Đây là cơ chế phát hiện cấu hình phân tán hữu ích trong môi trường cần quản trị tập trung. `pluginManagement.repositories` vẫn là cấu hình riêng cho việc phân giải plugin và phải được kiểm tra độc lập.
+`RepositoriesMode.FAIL_ON_PROJECT_REPOS` fails the build if a project or plugin tries to add project-level repositories outside the centrally managed list in settings. This is a useful guardrail to catch decentralized configuration in environments requiring central governance. `pluginManagement.repositories` remains a separate configuration for plugin resolution and must be checked independently.
 
-### Kiểm tra buildscript và init script
+### Checking Buildscript and Init Scripts
 
-Nếu log cho thấy Gradle vẫn truy cập một kho ngoài Nexus, tìm các khai báo:
+If logs show Gradle still reaching a repository outside Nexus, search for these declarations:
 
-- `mavenCentral()`, `gradlePluginPortal()`, `google()` hoặc `maven { url = ... }` trong tất cả `settings.gradle*` và `build.gradle*`.
-- `buildscript { repositories { ... } }` ở root project hoặc subproject.
-- `pluginManagement.repositories` và các plugin marker repository.
-- Init script trong `GRADLE_USER_HOME/init.gradle`, `init.gradle.kts` hoặc thư mục `init.d`; runner có thể đặt `GRADLE_USER_HOME` khác với tài khoản developer.
-- Convention plugin, plugin nội bộ hoặc script áp dụng động repository trong lúc cấu hình build.
+- `mavenCentral()`, `gradlePluginPortal()`, `google()`, or `maven { url = ... }` across all `settings.gradle*` and `build.gradle*` files.
+- `buildscript { repositories { ... } }` in the root project or subprojects.
+- `pluginManagement.repositories` and plugin marker repositories.
+- Init scripts under `GRADLE_USER_HOME/init.gradle`, `init.gradle.kts`, or the `init.d` directory; CI runners may set `GRADLE_USER_HOME` differently from developer accounts.
+- Convention plugins, internal plugins, or scripts that dynamically add repositories during build configuration.
 
-Không chỉ tìm trong repository mã nguồn. Một init script do image CI hoặc đội nền tảng cung cấp có thể chèn repository cho mọi build trên runner. Kiểm tra biến môi trường `GRADLE_USER_HOME`, tham số `-I/--init-script`, `-Dorg.gradle.project...` và lệnh Gradle thực tế trong job.
+Do not search only inside the source code repository. An init script baked into a CI image or provided by the platform team can inject repositories into every build on the runner. Check the `GRADLE_USER_HOME` environment variable, `-I/--init-script` flags, `-Dorg.gradle.project...` flags, and the exact Gradle command invoked by the job.
 
-Nếu cần quản lý cả dependency của `buildscript`, cấu hình repository tương ứng trong `buildscript.repositories` hoặc dùng init script được quản trị để áp dụng chính sách chung. Không giả định `dependencyResolutionManagement.repositories` tự động thay thế mọi repository handler khác.
+If you also need to govern `buildscript` dependencies, configure matching repositories inside `buildscript.repositories` or use a managed init script to enforce global policy. Never assume `dependencyResolutionManagement.repositories` automatically overrides every other repository handler.
 
-### Theo dõi repository Gradle được dùng
+### Tracing Repositories Used by Gradle
 
-Chạy lại task thất bại với log `--info`:
+Rerun the failing task with `--info` logging:
 
 ```bash
 ./gradlew --info build
 ```
 
-Trên Windows, dùng `gradlew.bat --info build`. Tìm URL hoặc hostname trong các dòng tải tài nguyên và đối chiếu với Nexus. Có thể kết hợp `--stacktrace` để tìm plugin hoặc task khởi tạo yêu cầu. Hạn chế dùng `--debug` trong log CI dùng chung vì log chi tiết có thể làm lộ thông tin nhạy cảm.
+On Windows, use `gradlew.bat --info build`. Look for URLs or hostnames in resource-download lines and verify they point to Nexus. You can combine `--stacktrace` to find which plugin or task triggered a request. Avoid `--debug` in shared CI logs because debug output can expose sensitive data.
 
-Khi cần tái hiện trên môi trường sạch, dùng một `GRADLE_USER_HOME` tạm thời để tránh cache cũ làm che khuất request. Lưu ý Gradle Wrapper có thể phải tải distribution vào vùng này; luồng đó được điều khiển bởi `distributionUrl`, không phải repository dependency.
+When reproducing in a clean environment, use a temporary `GRADLE_USER_HOME` to prevent stale caches from hiding requests. Note that Gradle Wrapper will also download its distribution into that directory; that flow is governed by `distributionUrl`, not dependency repositories.
 
-## 4. Kiểm tra Maven Wrapper và Gradle Wrapper
+## 4. Checking Maven Wrapper and Gradle Wrapper
 
-Wrapper tải chính bộ công cụ build trước khi các repository dependency được xử lý. Vì thế, build có thể thất bại hoặc đi ra Internet trước khi log Maven/Gradle xuất hiện.
+Wrappers download the build tool itself before dependency repositories are evaluated. Therefore, a build can fail or reach out to the Internet before any Maven/Gradle logs appear.
 
-Với Maven Wrapper, kiểm tra `.mvn/wrapper/maven-wrapper.properties`: `wrapperUrl` (nếu được cấu hình) có thể tải Maven Wrapper JAR, còn `distributionUrl` tải bản phân phối Maven. Kiểm tra cả checksum nếu cấu hình có dùng. Với Gradle Wrapper, kiểm tra `gradle/wrapper/gradle-wrapper.properties`, ví dụ:
+For Maven Wrapper, inspect `.mvn/wrapper/maven-wrapper.properties`: `wrapperUrl` (if configured) can download the Maven Wrapper JAR, while `distributionUrl` downloads the Maven distribution. Check checksums as well if configured. For Gradle Wrapper, inspect `gradle/wrapper/gradle-wrapper.properties`, for example:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.10.2-bin.zip
-distributionSha256Sum=<sha256-da-duoc-xac-minh>
+distributionSha256Sum=<verified-sha256>
 ```
 
-Thay giá trị placeholder bằng checksum SHA-256 thực tế lấy từ nguồn phát hành đáng tin cậy; không sao chép nguyên placeholder vào file cấu hình. Nếu chính sách yêu cầu worker chỉ tải qua Nexus, chuyển `distributionUrl` sang endpoint nội bộ đã được chuẩn bị để lưu trữ hoặc proxy đúng bản phân phối. Xác minh checksum của file phân phối và duy trì giá trị checksum trong cấu hình. Không bỏ kiểm tra checksum để xử lý lỗi kết nối.
+Replace the placeholder with the actual SHA-256 checksum from a trusted release source; never copy a placeholder literally into a config file. If policy requires workers to download exclusively via Nexus, change `distributionUrl` to an internal endpoint prepared to host or proxy the exact distribution. Verify the distribution's checksum and retain checksum verification in config. Never disable checksum verification to work around connection errors.
 
-Không nhầm `distributionUrl` với repository dependency. Maven mirror và Gradle dependency repositories không tự động thay URL của Wrapper. Cũng cần kiểm tra các bước cài đặt JDK, tải Node, tải Docker image hoặc công cụ phụ trợ trong pipeline vì chúng có thể tạo luồng Internet riêng.
+Do not confuse `distributionUrl` with dependency repositories. Maven mirrors and Gradle dependency repositories do not rewrite Wrapper URLs. Also inspect pipeline steps that install JDKs, download Node, pull Docker images, or fetch auxiliary tools, as each can initiate independent Internet traffic.
 
-## 5. Xác minh bằng mạng và log
+## 5. Verification via Network and Logs
 
-### Phân biệt truy cập qua Nexus với truy cập trực tiếp
+### Distinguish Nexus-Routed Access from Direct Access
 
-Thực hiện phép thử trong cùng runner, cùng user, cùng biến môi trường và cùng lệnh build gặp lỗi. So sánh:
+Run the test on the same runner, user, environment variables, and failing build command. Compare:
 
-1. URL xuất hiện trong log của Maven/Gradle.
-2. Request tương ứng trong request log của Nexus, gồm thời điểm, path và repository.
-3. Log proxy mạng, firewall hoặc DNS của CI để biết runner đã mở kết nối đến hostname bên ngoài nào.
-4. Log của Nexus khi Nexus truy cập upstream. Kết nối từ Nexus đến upstream là hành vi dự kiến của proxy repository; kết nối từ runner đến upstream có thể cho thấy client đang bỏ qua Nexus.
+1. URLs printed in Maven/Gradle logs.
+2. Corresponding entries in Nexus's request log, including timestamp, path, and repository.
+3. CI network proxy, firewall, or DNS logs to see which external hostnames the runner contacted.
+4. Nexus logs when Nexus contacts upstream. Connections from Nexus to upstream are expected proxy behavior; connections from the runner directly to upstream indicate the client bypassed Nexus.
 
-Nếu build log chỉ hiển thị URL Nexus nhưng firewall ghi nhận runner kết nối trực tiếp đến một domain khác trong cùng thời gian, kiểm tra Wrapper, script tùy chỉnh, plugin tải riêng và các bước khác trong pipeline. Không kết luận rằng Nexus đã proxy một request nếu request đó không xuất hiện trong log Nexus hoặc không có bằng chứng tương quan khác.
+If build logs show only Nexus URLs while the firewall records the runner connecting directly to an external domain at the same timestamp, check Wrappers, custom scripts, plugin-initiated downloads, and other pipeline steps. Never conclude Nexus proxied a request unless that request appears in Nexus logs or is supported by correlated evidence.
 
-### Dùng egress policy làm lớp kiểm soát cuối
+### Using Egress Policy as the Final Control Layer
 
-Khi mục tiêu là bảo đảm máy build không truy cập repository công cộng trực tiếp, cấu hình network policy/firewall để runner chỉ được kết nối đến Nexus và các dịch vụ hạ tầng được phê duyệt. Cho phép máy chủ Nexus truy cập các upstream cần thiết theo danh sách kiểm soát riêng. Hai luồng mạng này khác nhau:
+When the goal is ensuring build machines cannot reach public repositories directly, configure network policy/firewall rules so runners can connect only to Nexus and approved infrastructure services. Allow the Nexus server to reach required upstreams via a separate allowlist. These two network paths are distinct:
 
-- **CI worker → Nexus:** tải dependency và publish vào hosted repository được cấp quyền.
-- **Nexus → upstream:** proxy repository lấy nội dung từ nguồn từ xa.
+- **CI worker → Nexus:** resolves dependencies and publishes to authorized hosted repositories.
+- **Nexus → upstream:** proxy repositories fetch content from remote sources.
 
-Nếu chỉ thay cấu hình build mà runner vẫn có egress Internet không giới hạn, một project hoặc plugin mới có thể thêm repository ngoài Nexus. Ngược lại, nếu chặn egress trước khi chuẩn bị Nexus proxy và Wrapper distribution, build sẽ thất bại vì các tài nguyên chưa được cung cấp qua nguồn nội bộ.
+If you only edit build configs while runners retain unrestricted Internet egress, a new project or plugin can still introduce an external repository. Conversely, if you block egress before provisioning Nexus proxies and Wrapper distributions, builds will fail because required resources are not yet available internally.
 
-Áp dụng policy theo từng môi trường, thử trong staging, ghi nhận danh sách endpoint được phép và có quy trình cập nhật khi thêm upstream hợp lệ. Tránh chặn toàn bộ mạng mà không xác định các dịch vụ cần thiết như DNS, identity, source control hoặc hệ thống cấp secret.
+Roll out policies environment by environment, test in staging, maintain an approved endpoint inventory, and establish a change process when adding legitimate upstreams. Avoid blocking all network traffic without accounting for essential services such as DNS, identity, source control, or secret management.
 
-## 6. Quy trình điều tra khi phát hiện kết nối ngoài Nexus
+## 6. Investigation Workflow When Out-of-Nexus Connections Are Detected
 
-1. **Thu thập bằng chứng.** Lưu lệnh build, thời điểm, hostname, URL đầy đủ đã loại bỏ thông tin nhạy cảm, task/goal đang chạy và đoạn log liên quan.
-2. **Xác định loại request.** Phân loại là dependency, plugin, buildscript classpath, Wrapper distribution hay tải tùy chỉnh.
-3. **Tìm nguồn khai báo.** Với Maven, xem effective settings/POM, profile, file settings và tham số CI. Với Gradle, xem settings, project build files, init scripts, plugin và Wrapper properties.
-4. **Chọn repository Nexus phù hợp.** Xác minh proxy/group có đúng format, upstream, quyền đọc và nội dung cần thiết. Đối với publish, dùng hosted repository đích và quyền deploy riêng.
-5. **Sửa tại nguồn cấu hình.** Thay URL ngoài bằng Nexus endpoint được phê duyệt hoặc loại bỏ khai báo thừa; cập nhật Wrapper distribution riêng nếu đó là nguồn request.
-6. **Chạy lại với cache sạch.** Dùng local Maven repository hoặc `GRADLE_USER_HOME` tạm thời để buộc công cụ phân giải lại. Ví dụ Maven: `mvn -Dmaven.repo.local=/tmp/m2-nexus-check verify`; ví dụ Gradle trên shell POSIX: `GRADLE_USER_HOME=/tmp/gradle-nexus-check ./gradlew --info build`. Trên Windows, đặt biến môi trường theo cú pháp PowerShell hoặc tạo một user home tạm riêng cho tiến trình. Không dùng kết quả từ cache cũ làm bằng chứng duy nhất.
-7. **Đối chiếu log.** Xác nhận request tải dependency/plugin xuất hiện tại Nexus và runner không mở kết nối trực tiếp đến repository ngoài trong lúc build.
-8. **Bật kiểm soát egress phù hợp.** Sau khi mọi luồng hợp lệ đã có endpoint nội bộ, áp dụng network policy và xác minh lại pipeline.
+1. **Gather evidence.** Capture the build command, timestamp, hostname, sanitized full URL, running task/goal, and relevant log excerpt.
+2. **Classify the request.** Categorize as dependency, plugin, buildscript classpath, Wrapper distribution, or custom download.
+3. **Locate the source declaration.** For Maven, check effective settings/POM, profiles, settings files, and CI flags. For Gradle, check settings, project build files, init scripts, plugins, and Wrapper properties.
+4. **Select the right Nexus repository.** Verify the proxy/group has the right format, upstream, read permissions, and required content. For publishing, use a designated hosted repository and separate deploy permissions.
+5. **Fix at the source configuration.** Replace external URLs with approved Nexus endpoints or remove redundant declarations; update Wrapper distributions separately if that is the source.
+6. **Rerun with a clean cache.** Use a temporary local Maven repository or `GRADLE_USER_HOME` to force full re-resolution. Maven example: `mvn -Dmaven.repo.local=/tmp/m2-nexus-check verify`; Gradle example on POSIX shell: `GRADLE_USER_HOME=/tmp/gradle-nexus-check ./gradlew --info build`. On Windows, set the environment variable using PowerShell syntax or create a dedicated temporary user home for the process. Never rely solely on cached runs as proof.
+7. **Correlate logs.** Confirm dependency/plugin download requests appear in Nexus and that the runner opened no direct connections to external repositories during the build.
+8. **Enable appropriate egress controls.** Once all legitimate flows use internal endpoints, enforce network policy and re-verify pipelines.
 
-Khi dùng cache sạch, thực hiện trong workspace thử nghiệm và bảo đảm đủ dung lượng. Không xóa cache dùng chung của runner đang phục vụ các pipeline khác chỉ để kiểm tra một build.
+When testing with a clean cache, run in a test workspace with adequate disk space. Never delete shared caches on runners serving other active pipelines just to test one build.
 
-## 7. Các tình huống thường gặp
+## 7. Common Scenarios
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Maven tải dependency qua Nexus nhưng plugin đi đến Maven Central | Thiếu mirror, settings CI không được nạp hoặc cấu hình plugin repository khác | Kiểm tra `pluginRepositories`, effective settings và `mirrorOf`; xác minh mirror có áp dụng cho repository plugin. |
-| Gradle tải thư viện qua Nexus nhưng plugin DSL gọi Gradle Plugin Portal | `pluginManagement.repositories` vẫn dùng portal mặc định hoặc cấu hình ngoài Nexus | Khai báo plugin repository nội bộ proxy nguồn đã phê duyệt và kiểm tra plugin marker. |
-| Gradle vẫn dùng URL khai báo trong subproject | Project build file hoặc plugin thêm repository | Dùng repository tập trung và `FAIL_ON_PROJECT_REPOS`; kiểm tra plugin/init script thêm repository. |
-| Build truy cập Internet trước khi có log dependency | Wrapper tải distribution từ `distributionUrl` | Kiểm tra Maven/Gradle Wrapper properties và chuẩn bị distribution nội bộ có checksum. |
-| Máy developer đi qua Nexus nhưng CI đi trực tiếp | CI dùng settings/init script, user home hoặc biến môi trường khác | So sánh cấu hình và command line trong chính job CI; kiểm tra `-s`, `GRADLE_USER_HOME` và init script. |
-| Build cũ thành công, build trên worker mới thất bại | Cache cục bộ che giấu repository ngoài hoặc artifact chưa có trong Nexus | Chạy build trên cache sạch, xác định request thiếu và đưa nguồn về Nexus. |
+| Maven pulls dependencies via Nexus but plugins go to Maven Central | Missing mirror, CI settings not loaded, or different plugin repository config | Check `pluginRepositories`, effective settings, and `mirrorOf`; confirm the mirror applies to plugin repositories. |
+| Gradle pulls libraries via Nexus but plugin DSL hits Gradle Plugin Portal | `pluginManagement.repositories` still uses default portal or external config | Declare an internal plugin repository proxying the approved source and verify plugin markers. |
+| Gradle still uses URLs declared in a subproject | Project build file or plugin adds repositories | Use centralized repositories with `FAIL_ON_PROJECT_REPOS`; inspect plugins/init scripts adding repositories. |
+| Build hits the Internet before any dependency logs appear | Wrapper downloads distribution from `distributionUrl` | Inspect Maven/Gradle Wrapper properties and host an internal distribution with checksum verification. |
+| Developer machine uses Nexus while CI connects directly | CI uses different settings/init script, user home, or environment variables | Compare configuration and exact CLI flags in the CI job; check `-s`, `GRADLE_USER_HOME`, and init scripts. |
+| Old builds succeed while builds on a fresh worker fail | Local cache masked external repositories or missing artifacts in Nexus | Run a build with a clean cache, identify missing requests, and route sources through Nexus. |
 
-## 8. Tiêu chí xác nhận đã khắc phục
+## 8. Criteria to Confirm Remediation
 
-Chỉ kết luận build đã đi qua Nexus khi có đủ bằng chứng phù hợp:
+Only conclude that a build routes through Nexus when sufficient evidence is verified:
 
-- Maven/Gradle log cho thấy dependency và plugin được tải từ endpoint Nexus đã phê duyệt.
-- Request log của Nexus ghi nhận các request tương ứng trong cùng khoảng thời gian.
-- Wrapper distribution cũng được tải từ nguồn nội bộ nếu chính sách yêu cầu toàn bộ công cụ build đi qua Nexus.
-- Build trên cache sạch vẫn thành công, chứng minh kết quả không phụ thuộc vào cache cục bộ có sẵn.
-- Network log hoặc egress policy xác nhận runner không truy cập trực tiếp repository công cộng trong quá trình kiểm thử.
-- Luồng deploy dùng hosted repository được chỉ định, đúng credential và deployment policy.
+- Maven/Gradle logs show dependencies and plugins downloading from approved Nexus endpoints.
+- Nexus request logs record the corresponding requests in the same time window.
+- Wrapper distributions also download from internal sources if policy requires all build tooling to route through Nexus.
+- A clean-cache build succeeds, proving results do not depend on pre-existing local caches.
+- Network logs or egress policy confirm the runner did not contact public repositories directly during the test.
+- Deploy flows target designated hosted repositories with appropriate credentials and deployment policies.
 
-Ghi lại các URL hợp lệ, repository Nexus tương ứng, file cấu hình và phiên bản công cụ trong runbook của đội vận hành. Khi nâng cấp plugin, Maven/Gradle hoặc Wrapper, chạy lại bài kiểm chứng vì bản nâng cấp có thể thêm repository hoặc thay đổi cách phân giải plugin. Việc duy trì cấu hình tập trung cùng kiểm soát egress giúp Nexus thực sự trở thành điểm kiểm soát artifact của chuỗi build và phát hành.
+Document approved URLs, corresponding Nexus repositories, config files, and tool versions in the operations runbook. Whenever upgrading plugins, Maven/Gradle, or Wrappers, rerun the verification test because upgrades can introduce new repositories or alter plugin resolution. Combining centralized configuration with egress controls ensures Nexus truly serves as the artifact control point for your build and release pipeline.

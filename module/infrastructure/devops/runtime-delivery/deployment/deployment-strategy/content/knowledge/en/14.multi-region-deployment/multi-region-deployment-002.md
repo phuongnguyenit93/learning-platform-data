@@ -1,337 +1,337 @@
-# Thiết kế các đợt triển khai để giới hạn phạm vi ảnh hưởng
+# Designing Deployment Waves to Limit Blast Radius
 
-> **Chương: Triển khai đa vùng.** Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này hướng dẫn tổ chức release thành các đợt theo region để **một lỗi phát hành không đồng thời ảnh hưởng toàn bộ khu vực**, đồng thời giữ dữ liệu, định tuyến và khả năng phục hồi nhất quán giữa các vùng.
+> **Chapter: Multi-Region Deployment.** In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resource, and risk requirements; practice traffic shifting, health checking, release observation, ensuring data compatibility, and rolling back on Kubernetes or cloud platforms. This lesson guides organizing releases into regional waves so that **a release fault does not simultaneously impact all regions**, while keeping data, routing, and recovery capabilities consistent across regions.
 
-## 1. Triển khai đa vùng và phạm vi ảnh hưởng
+## 1. Multi-Region Deployment and Blast Radius
 
-Một hệ thống đa vùng (multi-region) có thể chạy workload tại nhiều region địa lý, ví dụ Singapore, Tokyo và Frankfurt. Mỗi region có thể có cluster Kubernetes, load balancer, database replica, cache, queue và các dependency riêng. Người dùng được định tuyến tới một region theo vị trí, độ trễ, chính sách dữ liệu hoặc cơ chế failover.
+A multi-region system can run workloads across multiple geographic regions, such as Singapore, Tokyo, and Frankfurt. Each region may have its own Kubernetes cluster, load balancer, database replica, cache, queue, and dependencies. Users are routed to a region based on location, latency, data policy, or failover mechanisms.
 
-Khi phát hành một phiên bản mới, có hai lựa chọn cơ bản:
+When releasing a new version, there are two basic options:
 
-- **Triển khai đồng thời:** đưa phiên bản mới tới tất cả region gần như cùng lúc.
-- **Triển khai theo đợt (regional waves):** lần lượt cập nhật một region hoặc một nhóm region, quan sát kết quả rồi mới mở rộng.
+- **Simultaneous deployment:** push the new version to all regions at nearly the same time.
+- **Wave-based deployment (regional waves):** sequentially update one region or a group of regions, observe the results, and then expand.
 
-Triển khai đồng thời rút ngắn thời gian hoàn tất nhưng có thể nhân rộng một lỗi cấu hình, image, migration hoặc dependency trên toàn hệ thống. Triển khai theo đợt tạo khoảng dừng để phát hiện vấn đề khi phạm vi ảnh hưởng còn giới hạn.
+Simultaneous deployment shortens total completion time, but can amplify a configuration, image, migration, or dependency bug across the entire system. Wave-based deployment creates pause points to detect issues while the impact scope is still limited.
 
-**Blast radius (phạm vi ảnh hưởng)** là quy mô người dùng, giao dịch, dữ liệu, workload hoặc khu vực có thể bị tác động bởi một lỗi. Chia đợt không tự làm blast radius nhỏ nếu các region cùng phụ thuộc một database, control plane, queue hoặc cấu hình toàn cục. Phải xác định ranh giới lỗi thực tế trước khi thiết kế thứ tự rollout.
+**Blast radius** is the scale of users, transactions, data, workloads, or regions that can be impacted by a failure. Splitting into waves does not automatically make the blast radius small if regions share a single database, control plane, queue, or global configuration. You must identify actual failure boundaries before designing the rollout order.
 
-Ví dụ:
+Example:
 
 ```text
 Release v5.2
     |
     v
-Wave 0: staging + region nội bộ
+Wave 0: staging + internal region
     |
     v
-Wave 1: region pilot (traffic thấp, đủ đại diện)
+Wave 1: pilot region (low traffic, sufficiently representative)
     |
     v
-Wave 2: nhóm region thứ hai
+Wave 2: second group of regions
     |
     v
-Wave 3: các region còn lại
+Wave 3: remaining regions
     |
     v
-Hoàn tất rollout toàn hệ thống
+System-wide rollout complete
 ```
 
-Mỗi wave có release gate riêng. Nếu wave hiện tại vi phạm ngưỡng, dừng promotion để điều tra; không tiếp tục cập nhật các region tiếp theo chỉ vì lịch phát hành đã tới.
+Each wave has its own release gate. If the current wave breaches a threshold, stop promotion to investigate; do not proceed to update the next regions simply because the release schedule has arrived.
 
-## 2. Hiểu topology trước khi chọn thứ tự triển khai
+## 2. Understanding Topology Before Choosing Rollout Order
 
-Không có một thứ tự region phù hợp cho mọi kiến trúc. Trước tiên cần xác định workload và dữ liệu được phân bố như thế nào.
+No single region order fits every architecture. First determine how workloads and data are distributed.
 
-### 2.1. Active-active
+### 2.1. Active-Active
 
-Trong active-active, nhiều region cùng nhận traffic và xử lý request. Một lỗi ở region đang triển khai có thể ảnh hưởng trực tiếp tới người dùng đang được định tuyến tới region đó. Traffic có thể được chuyển sang region khác, nhưng chỉ an toàn khi region còn lại đủ capacity và dữ liệu cần thiết đã được đồng bộ.
+In active-active, multiple regions concurrently receive traffic and process requests. A failure in a region currently deploying can directly affect users routed to that region. Traffic can be shifted to another region, but only safely when the remaining region has enough capacity and required data has been synchronized.
 
-Đặc điểm cần đánh giá:
+Characteristics to evaluate:
 
-- Mỗi region có thể phục vụ độc lập đến mức nào?
-- Dữ liệu được ghi tại một region hay nhiều region?
-- Có conflict khi hai vùng cập nhật cùng record không?
-- Load balancer có thể chuyển traffic trong bao lâu?
-- Region còn lại có đủ capacity nếu phải nhận thêm tải không?
+- To what extent can each region serve independently?
+- Is data written in one region or multiple regions?
+- Can conflicts occur when two regions update the same record?
+- How fast can the load balancer shift traffic?
+- Do remaining regions have enough capacity if they must absorb additional load?
 
-### 2.2. Active-passive
+### 2.2. Active-Passive
 
-Trong active-passive, một region chính phục vụ traffic, region dự phòng chờ tiếp quản hoặc chỉ xử lý một phần workload. Phát hành ở region passive có thể là cơ hội kiểm tra trước khi cập nhật region active, nhưng chỉ có ý nghĩa nếu passive có cấu hình, dữ liệu và dependency tương đương production.
+In active-passive, one primary region serves traffic while the backup region waits to take over or handles only part of the workload. Releasing in the passive region can be an opportunity to test before updating the active region, but only makes sense if passive has production-equivalent configuration, data, and dependencies.
 
-Không nên giả định region passive luôn có thể failover ngay. Có thể cần scale up, promote database replica, cập nhật DNS/routing hoặc mở quyền truy cập. Thời gian này phải được tính vào RTO và diễn tập.
+Do not assume the passive region can always fail over immediately. It may require scaling up, promoting a database replica, updating DNS/routing, or opening access permissions. This time must be factored into RTO and rehearsed.
 
-### 2.3. Regional sharding hoặc data residency
+### 2.3. Regional Sharding or Data Residency
 
-Một số hệ thống chia tenant/dữ liệu theo region. Khi đó region có thể là ranh giới dữ liệu và quyền lưu trữ. Không thể tùy tiện chuyển tenant sang region khác chỉ để tránh rollout lỗi; phải tuân thủ data residency, encryption, hợp đồng và quy định nội bộ.
+Some systems partition tenants/data by region. In that case, the region may be a data and storage boundary. You cannot arbitrarily shift tenants to another region just to bypass a failed rollout; you must comply with data residency, encryption, contracts, and internal policies.
 
-Với sharding, một migration có thể tác động tới một shard hoặc nhiều shard. Cần xác định release có thay đổi schema chung hay chỉ thay đổi một nhóm shard, và thứ tự triển khai có tương thích giữa các phiên bản hay không.
+With sharding, a migration may affect one shard or multiple shards. Determine whether the release changes a shared schema or only a group of shards, and whether the deployment order is compatible across versions.
 
-### 2.4. Shared control plane và shared dependencies
+### 2.4. Shared Control Plane and Shared Dependencies
 
-Nhiều hệ thống có data plane riêng theo region nhưng dùng chung control plane, identity provider, artifact registry, configuration service hoặc database toàn cục. Nếu một thay đổi ở control plane ảnh hưởng tất cả region, rollout theo region của data plane không giới hạn được blast radius.
+Many systems have per-region data planes but share a control plane, identity provider, artifact registry, configuration service, or global database. If a control plane change affects all regions, regional rollout of the data plane will not limit blast radius.
 
-Hãy phân loại:
+Classify components:
 
-| Thành phần | Phạm vi | Câu hỏi khi chia wave |
+| Component | Scope | Question when splitting waves |
 | --- | --- | --- |
-| Application/API | Theo region hoặc cluster | Có thể nâng cấp độc lập không? |
-| Database | Regional, replicated hoặc global | Schema và replication có tương thích chéo phiên bản không? |
-| Cache | Regional hoặc shared | Key/serialization mới có tương thích với vùng chưa nâng cấp không? |
-| Queue/event bus | Regional hoặc global | Consumer cũ có đọc message mới không? |
-| Identity/config/secret | Có thể dùng chung | Thay đổi policy/credential có ảnh hưởng mọi vùng không? |
-| Routing/DNS | Global hoặc regional | Có thể điều khiển traffic riêng theo region không? |
-| Observability | Centralized hoặc regional | Khi một vùng lỗi, có còn quan sát và điều khiển được không? |
+| Application/API | Per region or cluster | Can it be upgraded independently? |
+| Database | Regional, replicated, or global | Are schema and replication cross-version compatible? |
+| Cache | Regional or shared | Are new keys/serialization compatible with un-upgraded regions? |
+| Queue/event bus | Regional or global | Can old consumers read new messages? |
+| Identity/config/secret | Possibly shared | Do policy/credential changes affect all regions? |
+| Routing/DNS | Global or regional | Can traffic be controlled independently per region? |
+| Observability | Centralized or regional | When one region fails, can we still observe and control? |
 
-## 3. Xác định mục tiêu và giới hạn của mỗi wave
+## 3. Defining Objectives and Limits for Each Wave
 
-Một wave không chỉ là “cập nhật một region”. Nó cần định nghĩa rõ:
+A wave is not just "updating one region." It needs a clear definition of:
 
-1. **Phạm vi:** region, cluster, tenant, shard hoặc nhóm workload nào được cập nhật.
-2. **Mục tiêu:** kiểm tra startup, tương thích, capacity, dữ liệu, latency hay failover.
-3. **Traffic share:** bao nhiêu request hoặc user bị ảnh hưởng nếu bản mới lỗi.
-4. **Dependency:** những thành phần dùng chung có thể làm lỗi lan sang vùng khác.
-5. **Thời gian quan sát:** đủ bao phủ chu kỳ nghiệp vụ, batch và tải cao cần thiết.
-6. **Promotion gate:** metric và kiểm tra nào phải đạt.
-7. **Stop/rollback:** điều kiện dừng wave, rút traffic và phục hồi.
-8. **Owner:** ai chịu trách nhiệm quyết định tiếp tục hoặc dừng.
+1. **Scope:** which region, cluster, tenant, shard, or workload group is updated.
+2. **Objective:** validating startup, compatibility, capacity, data, latency, or failover.
+3. **Traffic share:** how many requests or users are impacted if the new version fails.
+4. **Dependencies:** shared components that could spread errors to other regions.
+5. **Observation window:** long enough to cover business cycles, batches, and necessary peak loads.
+6. **Promotion gate:** which metrics and checks must pass.
+7. **Stop/rollback:** conditions to halt the wave, drain traffic, and recover.
+8. **Owner:** who is responsible for deciding to continue or stop.
 
-### 3.1. Ví dụ kế hoạch wave
+### 3.1. Example Wave Plan
 
-Giả sử hệ thống có bốn region: `ap-southeast-1`, `ap-northeast-1`, `eu-central-1` và `us-east-1`.
+Suppose a system has four regions: `ap-southeast-1`, `ap-northeast-1`, `eu-central-1`, and `us-east-1`.
 
-| Wave | Phạm vi ví dụ | Mục tiêu | Điều kiện mở rộng |
+| Wave | Example scope | Objective | Expansion condition |
 | --- | --- | --- | --- |
-| 0 | Staging và workload nội bộ | Xác minh artifact, config, migration và quy trình | Smoke test, security gate và rollback test đạt |
-| 1 | Một region pilot | Kiểm tra end-to-end trên traffic production giới hạn | SLI vùng đạt, dữ liệu nhất quán, không có lỗi nghiêm trọng |
-| 2 | Một region khác với đặc tính tải/địa lý khác | Kiểm tra khả năng lặp lại ở môi trường khác | Metric vùng và global SLO ổn định |
-| 3 | Các region còn lại theo nhóm | Mở rộng có kiểm soát | Capacity, support, routing và replication đạt |
-| 4 | Hoàn tất và đóng rollback window | Xác nhận toàn fleet | Không còn blocker; dữ liệu và phiên bản tương thích |
+| 0 | Staging and internal workloads | Verify artifacts, config, migrations, and procedures | Smoke tests, security gate, and rollback test pass |
+| 1 | One pilot region | End-to-end validation on limited production traffic | Regional SLIs pass, data consistent, no critical errors |
+| 2 | Another region with different load/geographic traits | Verify repeatability in a different environment | Regional metrics and global SLOs stable |
+| 3 | Remaining regions in groups | Controlled expansion | Capacity, support, routing, and replication pass |
+| 4 | Completion and closing rollback window | Confirm entire fleet | No blockers remaining; data and versions compatible |
 
-Đây chỉ là cấu trúc minh họa. Không nhất thiết region đầu tiên phải là region ít traffic nhất. Một region ít traffic có thể không tạo đủ mẫu; một region quá lớn có thể có blast radius không chấp nhận được. Chọn pilot cân bằng giữa mức rủi ro, tính đại diện và khả năng quan sát.
+This is an illustrative structure only. The first region does not necessarily have to be the lowest-traffic region. A very low-traffic region may not generate enough sample size; a region that is too large may have an unacceptable blast radius. Choose a pilot that balances risk level, representativeness, and observability.
 
-### 3.2. Đo cả region share và traffic share
+### 3.2. Measuring Both Region Share and Traffic Share
 
-Một region chiếm 25% số region không nhất thiết chiếm 25% request. Một vùng có thể có 5% tenant nhưng 40% traffic do khách hàng lớn tập trung ở đó.
+A region representing 25% of region count does not necessarily represent 25% of requests. One region might hold 5% of tenants yet generate 40% of traffic because large customers are concentrated there.
 
-Theo dõi tối thiểu:
+Track at minimum:
 
-- Tỷ lệ request/user/tenant theo region.
-- Giao dịch nghiệp vụ và doanh thu theo region nếu phù hợp.
-- Số workload/Pod/device được cập nhật.
-- Mức sử dụng CPU, memory, database, queue và network.
-- Số người dùng bị ảnh hưởng nếu region phải rút traffic.
+- Proportion of requests/users/tenants per region.
+- Business transactions and revenue per region where appropriate.
+- Number of updated workloads/Pods/devices.
+- CPU, memory, database, queue, and network utilization.
+- Number of users affected if the region must drain traffic.
 
-Không chỉ dựa vào số region đã hoàn tất để báo cáo tiến độ. Hãy phân biệt tỷ lệ region, tỷ lệ workload, tỷ lệ traffic và tỷ lệ user thực sự đã chạy phiên bản mới.
+Do not rely solely on the number of completed regions to report progress. Distinguish region share, workload share, traffic share, and actual user share running the new version.
 
-## 4. Chọn thứ tự region theo rủi ro và tính đại diện
+## 4. Ordering Regions by Risk and Representativeness
 
-Thứ tự wave nên dựa trên bằng chứng về topology, tải, dữ liệu và khả năng phục hồi.
+Wave ordering should be based on evidence about topology, load, data, and recovery capability.
 
-### 4.1. Các yếu tố cần đánh giá
+### 4.1. Factors to Evaluate
 
-| Yếu tố | Câu hỏi | Ảnh hưởng tới thứ tự |
+| Factor | Question | Impact on ordering |
 | --- | --- | --- |
-| Traffic volume | Region xử lý bao nhiêu request/giao dịch? | Region lớn có blast radius lớn hơn |
-| Data criticality | Dữ liệu có nhạy cảm hoặc không thể tái tạo không? | Cần kiểm tra tương thích và phục hồi kỹ hơn |
-| Workload diversity | Có nhiều loại client, tenant, tích hợp hoặc job không? | Cần vùng đại diện cho các biến thể |
-| Infrastructure parity | Cluster, node, network và dependency có giống nhau không? | Khác biệt lớn cần được kiểm tra riêng |
-| Failure isolation | Region có thể hoạt động độc lập không? | Shared dependency làm giảm lợi ích của pilot |
-| Failover capacity | Vùng khác có thể nhận tải không? | Không rollout khi failover target thiếu capacity |
-| Data residency | Có giới hạn chuyển dữ liệu giữa vùng không? | Không dùng failover/replication trái chính sách |
-| Support coverage | Có người trực và quyền xử lý tại vùng không? | Chọn thời điểm phù hợp với khả năng ứng cứu |
+| Traffic volume | How many requests/transactions does the region handle? | Larger regions have a larger blast radius |
+| Data criticality | Is data sensitive or non-reproducible? | Requires stricter compatibility and recovery checks |
+| Workload diversity | Are there diverse clients, tenants, integrations, or jobs? | Need regions representative of variants |
+| Infrastructure parity | Are clusters, nodes, networks, and dependencies identical? | Major differences must be tested separately |
+| Failure isolation | Can the region operate independently? | Shared dependencies reduce the benefit of a pilot |
+| Failover capacity | Can other regions absorb the load? | Do not roll out when the failover target lacks capacity |
+| Data residency | Are there restrictions on moving data across regions? | Do not use failover/replication that violates policy |
+| Support coverage | Are on-call personnel and response permissions available in the region? | Choose timing aligned with incident response capacity |
 
-### 4.2. Tránh hai cách chọn cực đoan
+### 4.2. Avoiding Two Extremes
 
-- **Chọn vùng nhỏ nhất chỉ vì ít rủi ro:** có thể không đủ traffic để phát hiện lỗi và không đại diện cho topology khác.
-- **Chọn vùng lớn nhất để có nhiều mẫu:** có thể khiến blast radius quá lớn nếu release lỗi.
+- **Picking the smallest region solely for low risk:** may lack sufficient traffic to surface bugs and may not represent other topologies.
+- **Picking the largest region to get high sample volume:** can make blast radius too large if the release fails.
 
-Một pilot tốt có đủ traffic và đặc tính đại diện, nhưng vẫn có thể cô lập và phục hồi mà không ảnh hưởng quá nhiều người dùng.
+A good pilot has enough traffic and representative characteristics, while still being isolatable and recoverable without affecting too many users.
 
-### 4.3. Tránh selection bias khi chọn pilot
+### 4.3. Avoiding Selection Bias When Choosing a Pilot
 
-Selection bias xuất hiện khi region được chọn vào pilot khác có hệ thống so với các vùng còn lại. Ví dụ, chỉ chọn region có hạ tầng mới, ít tenant tích hợp hoặc traffic giờ hành chính; kết quả tốt ở đó có thể không dự báo được hành vi tại region có node cũ, workload lớn hoặc nhiều kết nối đối tác. Ghi lại tiêu chí chọn, so sánh đặc tính pilot với toàn bộ fleet và chủ động đưa các nhóm rủi ro khác nhau vào những wave đại diện tiếp theo.
+Selection bias occurs when the region chosen for the pilot differs systematically from the remaining regions. For example, picking only a region with newer infrastructure, few integrated tenants, or business-hours traffic; good results there may not predict behavior in regions with older nodes, heavy workloads, or numerous partner integrations. Record selection criteria, compare pilot characteristics against the entire fleet, and proactively include different risk groups in subsequent representative waves.
 
-### 4.3. Phân tầng wave
+### 4.3. Stratifying Waves
 
-Nếu các region có đặc tính khác nhau, có thể chia thành strata:
+If regions have different characteristics, they can be grouped into strata:
 
-- Region có traffic thấp/trung bình/cao.
-- Region có database local/global.
-- Region có loại node hoặc kiến trúc CPU khác nhau.
-- Region có yêu cầu compliance/data residency riêng.
-- Region có dependency bên ngoài khác nhau.
+- Low/medium/high traffic regions.
+- Regions with local/global databases.
+- Regions with different node types or CPU architectures.
+- Regions with specific compliance/data residency requirements.
+- Regions with different external dependencies.
 
-Mỗi tầng chọn ít nhất một đại diện để kiểm chứng. Sau khi từng tầng đạt, mới mở rộng toàn bộ nhóm còn lại trong tầng đó.
+Pick at least one representative from each stratum for verification. Only after each stratum passes should you expand to the remaining regions in that stratum.
 
-## 5. Kiểm soát traffic khi triển khai từng region
+## 5. Controlling Traffic During Per-Region Deployment
 
-Một region đang nâng cấp không nhất thiết phải ngừng phục vụ hoàn toàn. Có thể chọn:
+A region undergoing an upgrade does not necessarily have to stop serving completely. You can choose to:
 
-- Giữ traffic trong region và dùng Rolling Update/Canary ở cluster.
-- Rút dần traffic khỏi region, cập nhật, kiểm thử rồi đưa traffic trở lại.
-- Dùng Blue-Green trong region rồi cutover.
-- Chuyển một nhóm tenant hoặc cohort vào region pilot.
+- Keep traffic in the region and use Rolling Update/Canary at the cluster level.
+- Gradually drain traffic from the region, update, test, and then bring traffic back.
+- Use Blue-Green within the region and then cut over.
+- Route a group of tenants or a cohort into the pilot region.
 
-Lựa chọn phụ thuộc vào kiến trúc định tuyến và khả năng chuyển dữ liệu/session.
+The choice depends on routing architecture and the ability to shift data/sessions.
 
-### 5.1. Rút traffic khỏi region
+### 5.1. Draining Traffic From a Region
 
-Trước khi cập nhật:
+Before updating:
 
-1. Kiểm tra các region còn lại có đủ capacity nhận traffic bổ sung.
-2. Ngừng gán request mới tới region theo routing policy.
-3. Drain kết nối hiện tại và xử lý request/stream đang chạy.
-4. Chuyển worker/scheduler hoặc bảo đảm job không chạy trùng.
-5. Xác minh queue, replication và session state đã an toàn.
-6. Thực hiện rollout trong region.
-7. Chạy health check và synthetic transaction.
-8. Đưa traffic trở lại theo từng bước, quan sát SLI.
+1. Verify remaining regions have enough capacity to absorb additional traffic.
+2. Stop assigning new requests to the region per routing policy.
+3. Drain existing connections and finish in-flight requests/streams.
+4. Shift workers/schedulers or ensure jobs do not run in duplicate.
+5. Verify queues, replication, and session state are safe.
+6. Perform the rollout in the region.
+7. Run health checks and synthetic transactions.
+8. Gradually bring traffic back in steps while observing SLIs.
 
-Nếu các region khác không đủ capacity, rút traffic có thể gây quá tải lan truyền. Khi đó cần giảm traffic theo tỷ lệ, scale trước hoặc triển khai trong region mà vẫn giữ một phần workload phục vụ.
+If other regions lack capacity, draining traffic can trigger cascading overload. In that case, reduce traffic proportionally, pre-scale, or deploy within the region while keeping part of the workload serving.
 
-### 5.2. Không nhầm regional rollout với failover
+### 5.2. Do Not Confuse Regional Rollout With Failover
 
-Regional rollout là thay đổi phiên bản có kế hoạch. Failover là chuyển dịch vụ khỏi vùng lỗi sang vùng khác để duy trì hoạt động. Cả hai có thể dùng routing, nhưng mục tiêu và tiêu chí khác nhau:
+A regional rollout is a planned version change. Failover is shifting service out of a failed region to another region to maintain operations. Both may use routing, but their objectives and criteria differ:
 
 | | Regional rollout | Disaster failover |
 | --- | --- | --- |
-| Trigger | Kế hoạch phát hành | Sự cố hoặc mất khả năng phục vụ |
-| Mục tiêu | Đưa phiên bản mới vào một vùng an toàn | Khôi phục dịch vụ từ vùng khác |
-| Dữ liệu | Kiểm tra tương thích giữa phiên bản | Kiểm tra replication lag, RPO và tính nhất quán |
-| Traffic | Có thể chuyển dần theo wave | Có thể cần chuyển khẩn cấp |
-| Quyết định | Release gate/owner | Incident commander/on-call |
-| Kết thúc | Promotion sang wave tiếp | Failback hoặc tái đồng bộ sau sự cố |
+| Trigger | Release plan | Incident or loss of serving capability |
+| Objective | Introduce a new version into a region safely | Restore service from another region |
+| Data | Verify cross-version compatibility | Verify replication lag, RPO, and consistency |
+| Traffic | Can be shifted gradually by wave | May require emergency shifting |
+| Decision | Release gate/owner | Incident commander/on-call |
+| Completion | Promotion to next wave | Failback or resynchronization after incident |
 
-Không dùng thao tác failover khẩn cấp như một bước rollout thông thường nếu chưa hiểu tác động dữ liệu và routing.
+Do not use emergency failover operations as a routine rollout step without understanding data and routing impacts.
 
-## 6. Tương thích dữ liệu giữa region đang ở phiên bản khác nhau
+## 6. Data Compatibility Between Regions Running Different Versions
 
-Trong rollout theo wave, có thể tồn tại một khoảng thời gian:
+During wave rollouts, a period may exist where:
 
-- Region A chạy v5.2.
-- Region B vẫn chạy v5.1.
-- Region C chưa được cập nhật.
+- Region A runs v5.2.
+- Region B still runs v5.1.
+- Region C has not been updated yet.
 
-Nếu các vùng chia sẻ database, event bus hoặc API, hai phiên bản phải tương thích trong giai đoạn này. Nếu dữ liệu được replicate, thay đổi do v5.2 ghi ở một region có thể tới region v5.1 trước khi region đó được nâng cấp.
+If regions share a database, event bus, or API, the two versions must be compatible during this phase. If data is replicated, changes written by v5.2 in one region may reach a v5.1 region before that region is upgraded.
 
-### 6.1. Database schema
+### 6.1. Database Schema
 
-Dùng chiến lược expand-contract:
+Use the expand-contract strategy:
 
-1. Expand: thêm cột/bảng/index mới theo hướng phiên bản cũ vẫn hoạt động.
-2. Deploy code có thể đọc cả cấu trúc cũ và mới.
-3. Migrate/backfill dữ liệu theo batch và đối chiếu.
-4. Nâng cấp các region còn lại.
-5. Chỉ contract (xóa cột/field cũ) sau khi mọi region/consumer đã ngừng dùng cấu trúc cũ và rollback window kết thúc.
+1. Expand: add new columns/tables/indexes in a way where the old version still works.
+2. Deploy code capable of reading both old and new structures.
+3. Migrate/backfill data in batches and reconcile.
+4. Upgrade the remaining regions.
+5. Contract (drop old columns/fields) only after all regions/consumers have stopped using the old structure and the rollback window has ended.
 
-Không chạy migration phá hủy ở region đầu tiên nếu các region còn lại vẫn cần schema cũ. Với database global, migration có thể có hiệu lực trên toàn hệ thống ngay cả khi chỉ một region thực hiện lệnh.
+Do not run destructive migrations in the first region if remaining regions still need the old schema. With a global database, a migration may take effect system-wide even if executed from only one region.
 
-### 6.2. Event và queue
+### 6.2. Events and Queues
 
-Producer ở region mới có thể phát message mà consumer ở region cũ chưa hiểu. Cần:
+Producers in a new region may emit messages that consumers in an old region do not yet understand. Ensure:
 
-- Schema version và contract compatibility rõ.
-- Consumer cũ bỏ qua field mới một cách an toàn nếu hợp đồng cho phép.
-- Không thay đổi semantics hoặc enum theo cách consumer cũ xử lý sai.
-- Có chiến lược retry, dead-letter và idempotency.
-- Theo dõi queue lag và lỗi parse theo region/version.
+- Clear schema versioning and contract compatibility.
+- Old consumers safely ignore new fields if the contract permits.
+- No semantics or enum changes that cause old consumers to misprocess data.
+- Retry, dead-letter, and idempotency strategies are in place.
+- Monitoring of queue lag and parse errors by region/version.
 
-Nếu dùng event bus global, rollout theo region không cô lập được consumer; một producer mới có thể ảnh hưởng tất cả region ngay khi phát event.
+If using a global event bus, regional rollouts do not isolate consumers; a new producer can affect all regions as soon as it emits events.
 
-### 6.3. Replication và consistency
+### 6.3. Replication and Consistency
 
-Với dữ liệu replicate bất đồng bộ:
+For asynchronously replicated data:
 
-- Ghi nhận replication lag theo từng hướng.
-- Xác định vùng nào là writer/source of truth.
-- Kiểm tra conflict resolution và thứ tự cập nhật.
-- Không promotion nếu lag vượt ngưỡng khiến vùng khác chưa thấy dữ liệu cần thiết.
-- Kiểm tra RPO/RTO nếu phải failover trong lúc rollout.
+- Record replication lag in each direction.
+- Identify which region is the writer/source of truth.
+- Verify conflict resolution and update ordering.
+- Do not promote if lag exceeds thresholds where another region cannot see required data.
+- Check RPO/RTO in case failover is needed during rollout.
 
-Với active-active, hai vùng có thể ghi cùng record. Nếu bản mới thay đổi logic conflict resolution, key hoặc schema, cần kiểm thử tương thích giữa phiên bản cũ và mới trước khi mở rộng.
+With active-active, two regions may write the same record. If the new version changes conflict resolution logic, keys, or schemas, test compatibility between old and new versions before expanding.
 
-### 6.4. Cache, session và token
+### 6.4. Caches, Sessions, and Tokens
 
-Cache key, serialization, session format và token claim có thể thay đổi giữa phiên bản. Trong giai đoạn mixed-version:
+Cache keys, serialization, session formats, and token claims can change between versions. During the mixed-version period:
 
-- Giữ khả năng đọc format cũ/mới.
-- Version hóa cache key khi cần.
-- Không phụ thuộc session chỉ tồn tại trong memory của một region nếu traffic có thể chuyển vùng.
-- Giữ signing/verification key tương thích trong thời gian cần thiết.
-- Không thu hồi credential cũ trước khi các vùng và worker đã chuyển xong.
+- Maintain the ability to read both old and new formats.
+- Version cache keys when needed.
+- Do not rely on sessions stored solely in one region's memory if traffic can shift across regions.
+- Keep signing/verification keys compatible for the required duration.
+- Do not revoke old credentials before all regions and workers have finished transitioning.
 
-## 7. Quản lý capacity và dependency trong wave
+## 7. Managing Capacity and Dependencies During Waves
 
-Một đợt rollout có thể làm thay đổi phân bố tải giữa các region. Nếu rút traffic khỏi region A, vùng B/C có thể nhận thêm request, database global có thể tăng connection và cache hit rate có thể thay đổi.
+A rollout wave can alter load distribution across regions. Draining traffic from region A may send extra requests to regions B/C, increase connections on a global database, and change cache hit rates.
 
-Trước wave, tính:
+Before a wave, calculate:
 
-- Baseline traffic theo region và peak multiplier.
-- Capacity hiện có và headroom của các region nhận traffic.
-- CPU/memory/network của cluster và node pool.
-- Database connection, query throughput, replication lag.
-- Queue throughput, consumer concurrency và downstream quota.
-- Chi phí tăng thêm khi scale hoặc giữ Blue/Green song song.
+- Baseline traffic per region and peak multiplier.
+- Available capacity and headroom of traffic-receiving regions.
+- Cluster and node pool CPU/memory/network.
+- Database connections, query throughput, and replication lag.
+- Queue throughput, consumer concurrency, and downstream quotas.
+- Additional cost when scaling or running Blue/Green in parallel.
 
-### 7.1. Tránh failover storm
+### 7.1. Avoiding a Failover Storm
 
-Nếu nhiều region cùng rút traffic về một vùng, vùng đích có thể quá tải, rồi tiếp tục lỗi và gây chuyển traffic dây chuyền. Đây là failover storm.
+If multiple regions drain traffic toward a single region simultaneously, the target region can overload, then fail as well, triggering cascading traffic shifts. This is a failover storm.
 
-Biện pháp:
+Mitigations:
 
-- Chỉ rút một region hoặc một phần traffic trong mỗi wave.
-- Có giới hạn tải nhận thêm ở region đích.
-- Dùng load shedding, rate limit và priority cho luồng nghiệp vụ cốt lõi.
-- Scale trước khi promotion hoặc failover.
-- Kiểm tra autoscaler có đủ quota và thời gian khởi động.
-- Không để health check nhạy quá mức khiến traffic liên tục đổi vùng do dao động ngắn.
+- Drain only one region or a portion of traffic in each wave.
+- Cap the additional load a target region can accept.
+- Use load shedding, rate limiting, and prioritization for core business flows.
+- Pre-scale before promotion or failover.
+- Verify autoscalers have sufficient quota and startup time.
+- Avoid overly sensitive health checks that cause traffic to flap across regions over brief fluctuations.
 
-### 7.2. Region đích phải đủ khả năng nhận traffic
+### 7.2. Target Regions Must Be Capable of Absorbing Traffic
 
-Không chỉ kiểm tra CPU tổng. Hãy kiểm tra database connection pool, cache, queue, downstream API, network egress và giới hạn dịch vụ bên thứ ba. Một region có CPU còn dư nhưng database đã đạt connection limit vẫn không thể nhận thêm tải.
+Do not check only aggregate CPU. Inspect database connection pools, caches, queues, downstream APIs, network egress, and third-party service limits. A region with spare CPU whose database has already hit its connection limit still cannot accept additional load.
 
-## 8. Release gate cho từng region
+## 8. Release Gates per Region
 
-Mỗi wave nên có gate trước, trong và sau triển khai.
+Each wave should have pre-, during-, and post-deployment gates.
 
-### 8.1. Preflight trước wave
+### 8.1. Pre-Wave Preflight
 
-- Artifact digest và config revision đúng với release đã phê duyệt.
-- Region/cluster mục tiêu đang khỏe.
-- Database, queue, cache, secret và dependency sẵn sàng.
-- Migration tương thích với các region chưa nâng cấp.
-- Capacity của region mục tiêu và vùng failover đủ.
-- Routing, health check và rollback đã được kiểm tra.
-- Có người trực và quyền dừng wave.
+- Artifact digest and config revision match the approved release.
+- Target region/cluster is healthy.
+- Databases, queues, caches, secrets, and dependencies are ready.
+- Migrations are compatible with un-upgraded regions.
+- Capacity of target and failover regions is sufficient.
+- Routing, health checks, and rollback have been verified.
+- On-call personnel and authority to halt the wave are in place.
 
-### 8.2. Gate sau khi triển khai
+### 8.2. Post-Deployment Gate
 
-| Nhóm | Metric/kiểm tra | Điều kiện tiếp tục minh họa |
+| Category | Metrics/checks | Illustrative continuation condition |
 | --- | --- | --- |
-| Health | Pod Ready, restart, startup failure | Đủ replica Ready, không có crash loop bất thường |
-| Availability | 5xx, timeout, request success | Trong SLO và không xấu hơn baseline quá ngưỡng |
-| Performance | p95/p99, CPU, memory, throttling | Không vượt giới hạn đã định |
-| Data | Schema error, replication lag, invariant | Không có lỗi dữ liệu; lag trong ngưỡng |
-| Queue | Lag, retry, dead-letter | Không tăng kéo dài |
-| Business | Tỷ lệ giao dịch thành công | Luồng cốt lõi đạt tiêu chí |
-| Global impact | SLI tổng và metric các region khác | Không gây suy giảm ngoài vùng đang rollout |
-| Recovery | Routing back, rollback duration | Đã chứng minh khả năng phục hồi |
+| Health | Pod Ready, restarts, startup failures | Required replicas Ready, no abnormal crash loops |
+| Availability | 5xx, timeouts, request success | Within SLO and not degraded beyond threshold vs. baseline |
+| Performance | p95/p99, CPU, memory, throttling | Within defined limits |
+| Data | Schema errors, replication lag, invariants | No data errors; lag within threshold |
+| Queue | Lag, retries, dead-letter | No sustained growth |
+| Business | Transaction success rate | Core flows meet criteria |
+| Global impact | Aggregate SLIs and metrics of other regions | No degradation outside the rolling-out region |
+| Recovery | Routing back, rollback duration | Recovery capability demonstrated |
 
-Các ngưỡng phải được định nghĩa theo SLO và workload. Không dùng một giá trị 5xx/latency chung cho mọi region nếu baseline và đặc tính khác nhau.
+Thresholds must be defined per SLO and workload. Do not apply a single generic 5xx/latency value across all regions if baselines and characteristics differ.
 
 ### 8.3. Continue, Pause, Abort
 
-- **Continue:** preflight và post-deploy gate đạt, đủ mẫu và thời gian quan sát.
-- **Pause:** telemetry thiếu, metric chưa đủ mẫu, replication lag tăng hoặc có dấu hiệu bất thường cần xác minh.
-- **Abort:** lỗi nghiêm trọng, vi phạm dữ liệu/bảo mật, SLO bị đe dọa hoặc không thể đảm bảo vùng khác nhận tải.
+- **Continue:** preflight and post-deploy gates pass, with sufficient sample size and observation time.
+- **Pause:** missing telemetry, insufficient metric samples, rising replication lag, or anomalies requiring verification.
+- **Abort:** critical errors, data/security violations, threatened SLOs, or inability to guarantee other regions can absorb load.
 
-Một lỗi data integrity hoặc security có thể yêu cầu abort ngay, không đợi hai cửa sổ đo. Nếu metric thiếu, không coi đó là pass.
+A data integrity or security issue may require immediate abort without waiting for two measurement windows. Missing metrics must not be treated as a pass.
 
-## 9. Ví dụ triển khai theo wave trên Kubernetes/GitOps
+## 9. Example Wave Deployment on Kubernetes/GitOps
 
-Giả sử mỗi region có một Kubernetes cluster riêng và GitOps quản lý manifest. Cùng một image digest được promote qua các cluster; chỉ config overlay/region values khác nhau.
+Suppose each region has a separate Kubernetes cluster and GitOps manages manifests. The same image digest is promoted across clusters; only region overlay/values configs differ.
 
-### 9.1. Cấu trúc repository minh họa
+### 9.1. Illustrative Repository Structure
 
 ```text
 deploy/
@@ -356,7 +356,7 @@ deploy/
     orders-api-v5.2.0.yaml
 ```
 
-Release record có thể mô tả:
+A release record might describe:
 
 ```yaml
 release:
@@ -388,11 +388,11 @@ release:
     requireReplicationLagWithinSlo: true
 ```
 
-Đây là schema release minh họa, không phải API chuẩn của Kubernetes hoặc GitOps controller. Các giá trị thời gian/ngưỡng cần được xác định theo dịch vụ thực tế. Trong thực thi, nên có một promotion controller/pipeline kiểm tra gate và yêu cầu approval theo policy thay vì đọc YAML rồi tự suy diễn.
+This is an illustrative release schema, not a standard Kubernetes or GitOps controller API. Window durations and thresholds must be determined per actual service. In execution, a promotion controller/pipeline should evaluate gates and enforce policy-based approvals rather than having operators read YAML and infer manually.
 
-### 9.2. Kustomize overlay theo region
+### 9.2. Per-Region Kustomize Overlay
 
-Ví dụ overlay:
+Example overlay:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -413,25 +413,25 @@ generatorOptions:
   disableNameSuffixHash: false
 ```
 
-Mỗi region có overlay tương ứng. Dùng cùng image digest giúp đảm bảo artifact đã test không bị build lại khác nhau giữa các vùng; config revision vẫn được ghi riêng theo region.
+Each region has a corresponding overlay. Using the same image digest ensures the tested artifact is not rebuilt differently across regions; config revisions are still tracked independently per region.
 
-### 9.3. Promotion qua GitOps
+### 9.3. Promotion via GitOps
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. CI build và ký artifact một lần.
-2. Tạo release record với image digest, source commit, SBOM/provenance và test evidence.
-3. Cập nhật overlay của pilot region.
-4. GitOps controller reconcile cluster pilot.
-5. Pipeline chờ rollout, synthetic test và regional/global guardrail.
-6. Nếu đạt, tạo promotion commit/PR cho wave kế tiếp.
-7. Nếu không đạt, dừng promotion và revert config/image revision theo quy trình.
+1. CI builds and signs the artifact once.
+2. Create a release record with image digest, source commit, SBOM/provenance, and test evidence.
+3. Update the pilot region's overlay.
+4. GitOps controller reconciles the pilot cluster.
+5. Pipeline waits for rollout, synthetic tests, and regional/global guardrails.
+6. If passing, create a promotion commit/PR for the next wave.
+7. If failing, halt promotion and revert config/image revision per procedure.
 
-Không nên thay image tag `latest` riêng ở mỗi cluster. Ghi lại commit overlay và digest thực tế để có thể xác định region nào đang chạy release nào.
+Do not update a mutable `latest` image tag independently in each cluster. Record overlay commits and actual digests so you can determine which region is running which release.
 
-## 10. Ví dụ điều phối traffic và rollback một region
+## 10. Example Traffic Orchestration and Single-Region Rollback
 
-Giả sử `ap-southeast-1` đang rollout và cần rút traffic về các vùng khác. Trước khi đổi routing, kiểm tra capacity và dữ liệu. Một route policy minh họa có thể là:
+Suppose `ap-southeast-1` is rolling out and needs to drain traffic to other regions. Before changing routing, verify capacity and data. An illustrative route policy might look like:
 
 ```yaml
 regions:
@@ -449,163 +449,163 @@ regions:
     state: stable
 ```
 
-Nếu cần abort, không thể đơn giản chuyển 20% traffic của region A sang B/C mà chưa tính capacity, session và data locality. Có thể:
+If an abort is needed, you cannot simply shift region A's 20% traffic to B/C without accounting for capacity, sessions, and data locality. You can:
 
-1. Giảm traffic tới A theo các bước đã định.
-2. Chuyển các request mới sang region có capacity và dữ liệu cần thiết.
-3. Giữ session affinity hoặc chuyển session state theo thiết kế.
-4. Drain kết nối cũ ở A.
-5. Rollback A về image/config trước hoặc giữ region cô lập để điều tra.
-6. Kiểm tra replication lag và các write đã xác nhận trước khi mở lại thao tác ghi.
+1. Reduce traffic to A in defined steps.
+2. Route new requests to regions with capacity and required data.
+3. Maintain session affinity or migrate session state as designed.
+4. Drain existing connections in A.
+5. Roll back A to the previous image/config or keep the region isolated for investigation.
+6. Verify replication lag and committed writes before reopening write operations.
 
-Với tenant có data residency, chỉ chuyển traffic sang vùng được phép xử lý dữ liệu đó. Nếu không có vùng thay thế hợp lệ, cần chế độ degraded/maintenance cho nhóm tenant thay vì vi phạm chính sách lưu trữ.
+For tenants with data residency requirements, only route traffic to regions permitted to process that data. If no valid alternate region exists, enter a degraded/maintenance mode for that tenant group rather than violating residency policy.
 
-## 11. Rollback khi một wave thất bại
+## 11. Rollback When a Wave Fails
 
-Rollback đa vùng có nhiều cấp:
+Multi-region rollback has multiple levels:
 
-- **Regional rollback:** quay lại artifact/config cũ ở region vừa cập nhật, giữ các vùng khác ở phiên bản hiện tại.
-- **Global stop:** dừng mọi promotion để không mở rộng release.
-- **Global feature disable:** tắt chức năng mới bằng feature flag nếu code và dữ liệu cho phép.
-- **Traffic failover:** rút traffic khỏi region lỗi và chuyển tới vùng khác.
-- **Data recovery/forward-fix:** xử lý schema hoặc record không tương thích; đôi khi không thể rollback binary ngay.
+- **Regional rollback:** revert to the old artifact/config in the recently updated region, keeping other regions on their current versions.
+- **Global stop:** halt all promotions to stop expanding the release.
+- **Global feature disable:** turn off the new functionality via feature flag if code and data allow.
+- **Traffic failover:** drain traffic from the failing region and shift it to other regions.
+- **Data recovery/forward-fix:** handle incompatible schemas or records; sometimes binaries cannot simply be rolled back immediately.
 
-### 11.1. Trình tự xử lý
+### 11.1. Response Sequence
 
-1. Dừng promotion ở tất cả wave chưa bắt đầu.
-2. Xác định lỗi chỉ nằm ở region hay có shared dependency/global schema.
-3. Đánh giá phạm vi user, tenant, request và dữ liệu bị ảnh hưởng.
-4. Quyết định regional rollback, global feature disable hoặc failover.
-5. Xác nhận vùng nhận traffic đủ capacity và được phép xử lý dữ liệu.
-6. Thực hiện routing/draining và phục hồi artifact/config.
-7. Kiểm tra health, SLI, transaction, queue, session và replication.
-8. Nếu dữ liệu không tương thích, kích hoạt forward-fix/data recovery plan.
-9. Ghi release ID, region, thời gian phát hiện, thời gian phục hồi và quyết định.
+1. Halt promotion across all waves that have not started.
+2. Determine whether the fault is isolated to the region or involves a shared dependency/global schema.
+3. Assess the scope of affected users, tenants, requests, and data.
+4. Decide between regional rollback, global feature disable, or failover.
+5. Confirm traffic-receiving regions have enough capacity and are permitted to process the data.
+6. Execute routing/draining and restore artifact/config.
+7. Verify health, SLIs, transactions, queues, sessions, and replication.
+8. If data is incompatible, trigger the forward-fix/data recovery plan.
+9. Record the release ID, region, detection time, recovery time, and decision.
 
-### 11.2. Không mặc định rollback region là cô lập được lỗi
+### 11.2. Do Not Assume Regional Rollback Isolates Every Fault
 
-Nếu migration đã thay đổi database global, rollback code tại một region có thể khiến phiên bản cũ lỗi ngay. Nếu message schema mới đã được phát vào event bus global, consumer cũ ở các vùng chưa rollout có thể bị ảnh hưởng. Nếu secret hoặc config toàn cục bị thay đổi, mọi region có thể chịu tác động cùng lúc.
+If a migration has already modified a global database, rolling back code in one region may immediately break the old version. If new message schemas have already been emitted to a global event bus, old consumers in un-rolled-out regions may be impacted. If global secrets or configs were changed, all regions may be affected simultaneously.
 
-Trước release, hãy liệt kê các thay đổi có phạm vi global và thực hiện chúng theo cách tương thích ngược. Chia wave ở tầng application nhưng thay đổi phá hủy ở tầng global sẽ làm mất lợi ích của rollout theo vùng.
+Before release, list all changes with global scope and execute them in a backward-compatible manner. Splitting waves at the application layer while making breaking changes at the global layer negates the benefits of regional rollout.
 
-## 12. Theo dõi tiến độ toàn hệ thống
+## 12. Tracking System-Wide Progress
 
-Một dashboard multi-region nên hiển thị cả tiến độ release và sức khỏe dịch vụ.
+A multi-region dashboard should show both release progress and service health.
 
-| Nhóm thông tin | Trường nên hiển thị |
+| Information group | Fields to display |
 | --- | --- |
 | Release identity | Release ID, source commit, image digest, config revision |
 | Regional state | Region, cluster, wave, state, owner, timestamp |
-| Deployment | Desired/ready replicas, rollout revision, restart, failed Pod |
+| Deployment | Desired/ready replicas, rollout revision, restarts, failed Pods |
 | Traffic | Request/user/tenant share, routing weight, active connections |
-| Reliability | Error rate, timeout, availability, latency theo region |
-| Data | Schema version, migration status, replication lag, conflict/error |
-| Dependencies | Database, queue, cache, identity, external API |
+| Reliability | Error rate, timeouts, availability, latency per region |
+| Data | Schema version, migration status, replication lag, conflicts/errors |
+| Dependencies | Database, queue, cache, identity, external APIs |
 | Recovery | Rollback revision, failover target, RTO/RPO, last drill |
 | Decision | Continue/Pause/Abort, approval, reason, evidence link |
 
-Không gộp metric các vùng thành một con số duy nhất. SLI global có thể tốt trong khi một region đang lỗi nặng; ngược lại, một region ít traffic có thể có error rate cao nhưng tác động tổng nhỏ. Cần xem đồng thời global SLO, regional SLI và business outcome.
+Do not collapse regional metrics into a single aggregate number. Global SLIs can look healthy while one region is severely failing; conversely, a low-traffic region might have a high error rate with minimal aggregate impact. Inspect global SLOs, regional SLIs, and business outcomes together.
 
-### 12.1. Theo dõi trạng thái wave
+### 12.1. Tracking Wave States
 
-Mỗi region nên có một trạng thái có thể kiểm toán:
+Each region should have an auditable state:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| Planned | Nằm trong kế hoạch, chưa preflight |
-| Ready | Preflight đạt, chờ triển khai |
-| Deploying | Đang reconcile artifact/config |
-| Observing | Đã cập nhật, đang thu thập metric |
-| Paused | Promotion dừng để xác minh |
-| Approved | Đạt gate, được phép vào wave tiếp |
-| Aborted | Wave bị dừng do vi phạm gate |
-| Rolled back | Đã phục hồi phiên bản/config trước |
-| Completed | Đã hoàn tất và ghi bằng chứng |
+| Planned | In the plan, preflight not yet run |
+| Ready | Preflight passed, awaiting deployment |
+| Deploying | Reconciling artifact/config |
+| Observing | Updated, collecting metrics |
+| Paused | Promotion halted for verification |
+| Approved | Gate passed, permitted to enter next wave |
+| Aborted | Wave stopped due to gate violation |
+| Rolled back | Previous version/config restored |
+| Completed | Finished with evidence recorded |
 
-Trạng thái `Approved` phải gắn với thời gian quan sát, số mẫu, kết quả gate và người phê duyệt. Không chuyển trạng thái chỉ dựa vào việc pipeline kết thúc thành công.
+The `Approved` state must be tied to observation duration, sample size, gate results, and the approver. Do not transition states solely because a pipeline finished successfully.
 
-## 13. Những lỗi thường gặp khi triển khai đa vùng
+## 13. Common Mistakes in Multi-Region Deployment
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Cập nhật tất cả region cùng lúc | Lỗi release lan toàn hệ thống | Chia wave và có promotion gate |
-| Chọn pilot chỉ vì traffic thấp | Không đủ mẫu hoặc thiếu tính đại diện | Cân bằng blast radius và workload diversity |
-| Coi số region là tỷ lệ traffic | Ước lượng sai phạm vi ảnh hưởng | Đo request/user/tenant share |
-| Quên shared dependency | Lỗi global dù chỉ rollout một vùng | Lập dependency map và phân loại global/regional |
-| Migration phá hủy ở wave đầu | Region cũ không đọc được schema mới | Expand-contract và compatibility window |
-| Event mới tới consumer cũ | Queue backlog hoặc xử lý sai | Version schema và contract test |
-| Failover target thiếu capacity | Quá tải dây chuyền | Capacity test và headroom trước wave |
-| Không kiểm tra data residency | Chuyển dữ liệu sai vùng | Enforce routing/data policy |
-| Metric chỉ có global aggregate | Lỗi regional bị che khuất | Dashboard theo region/version |
-| Không có failback/rollback drill | RTO thực tế vượt cam kết | Diễn tập theo vùng và đo thời gian |
-| Rollback code nhưng bỏ qua dữ liệu | Ứng dụng cũ lỗi hoặc làm sai record | Data recovery/forward-fix plan |
+| Updating all regions simultaneously | Release faults spread system-wide | Split into waves with promotion gates |
+| Choosing a pilot solely for low traffic | Insufficient samples or lack of representativeness | Balance blast radius and workload diversity |
+| Treating region count as traffic share | Misjudging actual impact scope | Measure request/user/tenant share |
+| Forgetting shared dependencies | Global outage despite rolling out only one region | Build a dependency map and classify global/regional |
+| Destructive migration in early wave | Old regions cannot read new schema | Expand-contract and compatibility windows |
+| New events reaching old consumers | Queue backlogs or misprocessing | Version schemas and run contract tests |
+| Failover target lacking capacity | Cascading overload | Capacity testing and headroom before waves |
+| Not checking data residency | Routing data into restricted regions | Enforce routing/data policies |
+| Global-aggregate-only metrics | Regional failures are masked | Per-region/version dashboards |
+| No failback/rollback drills | Actual RTO exceeds commitments | Rehearse per region and measure timings |
+| Rolling back code while ignoring data | Old app crashes or corrupts records | Data recovery/forward-fix plans |
 
-## 14. Bài thực hành: thiết kế wave cho dịch vụ đa vùng
+## 14. Practice: Designing Waves for a Multi-Region Service
 
-### Bối cảnh
+### Context
 
-Một dịch vụ đặt hàng chạy tại bốn region. Hai vùng APAC active-active, một vùng EU có yêu cầu data residency, và một vùng US phục vụ tenant riêng. Release v7.1 thay đổi query database và thêm một event field. Các region hiện chưa chạy cùng phiên bản:
+An ordering service runs across four regions. Two APAC regions are active-active, one EU region has data residency requirements, and one US region serves dedicated tenants. Release v7.1 changes a database query and adds an event field. Regions are not currently running the same version:
 
-| Region | Phiên bản hiện tại | Traffic share | Đặc điểm |
+| Region | Current version | Traffic share | Characteristics |
 | --- | --- | ---: | --- |
-| APAC-1 | v7.0 | 35% | Active, traffic cao |
-| APAC-2 | v7.0 | 25% | Active, replica dữ liệu |
-| EU-1 | v6.9 | 20% | Data residency riêng |
-| US-1 | v7.0 | 20% | Tenant riêng, dependency khác |
+| APAC-1 | v7.0 | 35% | Active, high traffic |
+| APAC-2 | v7.0 | 25% | Active, data replica |
+| EU-1 | v6.9 | 20% | Dedicated data residency |
+| US-1 | v7.0 | 20% | Dedicated tenants, different dependencies |
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định shared dependency và failure domain.
-2. Chọn region pilot và giải thích thứ tự wave.
-3. Xác định migration/event compatibility cần có trước khi triển khai.
-4. Thiết kế release gate theo region và global SLO.
-5. Tính tình huống rút traffic APAC-1: vùng nào được nhận thêm traffic và cần kiểm tra capacity nào?
-6. Xác định điều kiện regional rollback và global stop.
-7. Giải thích vì sao EU-1 không thể failover tùy ý sang APAC.
+1. Identify shared dependencies and failure domains.
+2. Choose the pilot region and explain the wave ordering.
+3. Identify migration/event compatibility needed before deployment.
+4. Design release gates per region and global SLOs.
+5. Analyze draining APAC-1: which regions receive extra traffic and which capacities must be checked?
+6. Define conditions for regional rollback vs. global stop.
+7. Explain why EU-1 cannot arbitrarily fail over to APAC.
 
-### Gợi ý lời giải
+### Solution Hints
 
-Không nên chọn pilot chỉ theo traffic. Cần kiểm tra mức độ đại diện của workload, cluster, database và dependency. Có thể bắt đầu ở một vùng có đủ traffic để đo nhưng có blast radius chấp nhận được, sau đó kiểm tra một vùng có đặc tính khác. Trước mọi wave, migration phải additive và event field mới phải tương thích với consumer v6.9/v7.0 hoặc được phát theo schema version riêng.
+Do not pick the pilot based solely on traffic. Check representativeness of workloads, clusters, databases, and dependencies. You can start in a region with enough traffic to measure while maintaining an acceptable blast radius, then test a region with different traits. Before any wave, migrations must be additive and the new event field must be compatible with v6.9/v7.0 consumers or emitted under a separate schema version.
 
-Nếu rút APAC-1, APAC-2 và các vùng khác chỉ nhận thêm traffic khi có capacity ở application, database, queue, cache và downstream. Kiểm tra replication lag, session và data locality. EU-1 có data residency riêng nên không được chuyển tenant sang APAC nếu chính sách không cho phép. Nếu lỗi nằm ở schema global hoặc event bus global, dừng mọi wave và đánh giá toàn hệ thống, không chỉ rollback region vừa cập nhật.
+If draining APAC-1, APAC-2 and other regions can only absorb extra traffic if capacity exists across application, database, queue, cache, and downstream layers. Check replication lag, sessions, and data locality. EU-1 has strict data residency, so tenants cannot be shifted to APAC if policy prohibits it. If the fault lies in a global schema or global event bus, halt all waves and assess system-wide rather than only rolling back the recently updated region.
 
-## 15. Checklist trước khi mở wave tiếp theo
+## 15. Checklist Before Opening the Next Wave
 
-### Topology và phạm vi
+### Topology and Scope
 
-- [ ] Đã phân loại active-active, active-passive, sharded và shared dependency.
-- [ ] Đã xác định blast radius thực tế của region/wave.
-- [ ] Pilot đủ đại diện nhưng có phạm vi ảnh hưởng chấp nhận được.
-- [ ] Đã đo traffic share, user/tenant share và workload share.
-- [ ] Data residency và routing policy được tuân thủ.
+- [ ] Active-active, active-passive, sharded, and shared dependencies are classified.
+- [ ] Actual blast radius of the region/wave is determined.
+- [ ] Pilot is sufficiently representative with an acceptable impact scope.
+- [ ] Traffic share, user/tenant share, and workload share are measured.
+- [ ] Data residency and routing policies are enforced.
 
-### Artifact, cấu hình và dữ liệu
+### Artifacts, Configuration, and Data
 
-- [ ] Các region dùng đúng artifact digest đã kiểm thử.
-- [ ] Config revision riêng của từng region được ghi nhận.
-- [ ] Database schema tương thích với các region chưa nâng cấp.
-- [ ] Event/queue/API contract tương thích chéo phiên bản.
-- [ ] Replication lag, conflict và cache/session format trong ngưỡng.
-- [ ] Secret/certificate/identity policy không bị thay đổi gây ảnh hưởng toàn cục.
+- [ ] Regions use the exact tested artifact digest.
+- [ ] Per-region config revisions are recorded.
+- [ ] Database schemas are compatible with un-upgraded regions.
+- [ ] Event/queue/API contracts are cross-version compatible.
+- [ ] Replication lag, conflicts, and cache/session formats are within thresholds.
+- [ ] Secret/certificate/identity policies were not altered in a globally breaking way.
 
-### Capacity và phục hồi
+### Capacity and Recovery
 
-- [ ] Region nhận traffic có đủ headroom.
-- [ ] Database, queue, cache và downstream chịu được tải mới.
-- [ ] Không tạo failover storm khi rút một vùng.
-- [ ] RTO/RPO và failover target đã được kiểm chứng.
-- [ ] Có regional rollback, global stop và forward-fix plan.
+- [ ] Traffic-receiving regions have sufficient headroom.
+- [ ] Databases, queues, caches, and downstream services can handle new load.
+- [ ] Draining one region does not trigger a failover storm.
+- [ ] RTO/RPO and failover targets have been verified.
+- [ ] Regional rollback, global stop, and forward-fix plans exist.
 
-### Promotion gate
+### Promotion Gate
 
-- [ ] Health, availability, latency và business SLI đạt.
-- [ ] Không có lỗi dữ liệu hoặc bảo mật nghiêm trọng.
-- [ ] Đủ mẫu và thời gian quan sát phù hợp.
-- [ ] Metric theo region/version và global SLO đều được kiểm tra.
-- [ ] Owner/phê duyệt và promotion record được ghi lại.
+- [ ] Health, availability, latency, and business SLIs pass.
+- [ ] No critical data or security errors.
+- [ ] Sufficient sample size and appropriate observation window met.
+- [ ] Both per-region/version metrics and global SLOs are checked.
+- [ ] Owner/approvals and promotion records are logged.
 
-## Ghi nhớ
+## Key Takeaways
 
-Triển khai đa vùng theo wave giúp giới hạn blast radius khi một bản phát hành gặp lỗi, nhưng hiệu quả phụ thuộc vào failure domain thật sự. Hãy hiểu topology active-active/active-passive, shard và shared dependency; chọn pilot vừa đủ đại diện vừa có thể phục hồi; đo traffic thực thay vì đếm số region.
+Wave-based multi-region deployment limits blast radius when a release fails, but effectiveness depends on true failure domains. Understand active-active/active-passive topology, shards, and shared dependencies; choose a pilot that is both representative and recoverable; measure actual traffic instead of counting regions.
 
-Trong thời gian các vùng chạy phiên bản khác nhau, database, event, cache, session và API phải tương thích. Chỉ mở wave tiếp theo khi regional health, global SLO, capacity, replication và rollback đều đạt gate. Nếu thay đổi global hoặc dữ liệu không tương thích, dừng promotion toàn hệ thống và xử lý theo kế hoạch dữ liệu/forward-fix đã chuẩn bị.
+While regions run different versions, databases, events, caches, sessions, and APIs must remain compatible. Advance to the next wave only when regional health, global SLOs, capacity, replication, and rollback all pass their gates. If a global change or data incompatibility occurs, stop promotion system-wide and execute the prepared data/forward-fix recovery plan.

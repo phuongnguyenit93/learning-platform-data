@@ -1,12 +1,12 @@
-# Tùy biến ngôn ngữ SQL bằng LanguageDriver
+# Customizing the SQL Language with LanguageDriver
 
-MyBatis cho phép ứng dụng Java chủ động viết SQL, rồi dùng Mapper, `SqlSession`, `resultMap` và `TypeHandler` để thống nhất cách truyền tham số và đọc kết quả. Phần SQL thường được viết trong XML hoặc annotation, nhưng MyBatis không buộc mọi dự án phải sử dụng đúng một cú pháp kịch bản.
+MyBatis gives Java applications direct control over writing SQL, then uses Mappers, `SqlSession`, `resultMap`, and `TypeHandler` to unify parameter passing and result reading. SQL is usually written in XML or annotations, yet MyBatis does not force every project to use a single scripting syntax.
 
-`LanguageDriver` là điểm mở rộng để chuyển một dạng kịch bản SQL thành cách tạo câu lệnh mà MyBatis hiểu. Nó phù hợp khi dự án cần một ngôn ngữ template, một DSL có phạm vi rõ ràng hoặc một quy ước biểu diễn SQL dùng chung. Điểm mở rộng này nằm gần khâu xây dựng SQL, khác với interceptor can thiệp vào các bước thực thi đã diễn ra sau đó.
+`LanguageDriver` is the extension point that turns an SQL script format into statement-building behavior MyBatis understands. It fits when a project needs a template language, a tightly scoped DSL, or a shared SQL representation convention. This extension point sits near SQL construction, unlike interceptors that act on execution steps happening later.
 
-## 1. LanguageDriver thay đổi điều gì?
+## 1. What Does `LanguageDriver` Change?
 
-Giả sử SQL thông thường được viết như sau:
+Suppose ordinary SQL is written as:
 
 ```xml
 <select id="search" resultType="com.example.OrderSummary">
@@ -19,44 +19,44 @@ Giả sử SQL thông thường được viết như sau:
 </select>
 ```
 
-Driver XML mặc định hiểu các thẻ `<if>`, `<foreach>`, `<where>`, `<set>`, `<choose>` và các quy tắc tham số liên quan. Một driver tùy biến có thể nhận một dạng khác, chẳng hạn:
+The default XML driver understands tags like `<if>`, `<foreach>`, `<where>`, `<set>`, `<choose>`, and their parameter rules. A custom driver might accept another format, such as:
 
 ```text
 orders.search
 ```
 
-rồi chuyển tên đó thành một template SQL đã được kiểm soát. Driver cũng có thể tích hợp một template engine, nhưng phải duy trì đúng hợp đồng của MyBatis về tham số và kết quả SQL.
+and translate that name into a controlled SQL template. A driver can also integrate a template engine, provided it preserves the MyBatis contract for parameters and resulting SQL.
 
-`LanguageDriver` không tự thay ngôn ngữ mà cơ sở dữ liệu hỗ trợ. Nếu database không hiểu một cú pháp SQL, việc chọn driver mới không làm cú pháp đó trở nên hợp lệ. Driver chỉ có thể chuyển một đầu vào sang SQL đích thích hợp nếu chính nó có logic chuyển đổi đó.
+`LanguageDriver` does not change the SQL dialect supported by the database. If the database does not understand an SQL syntax, choosing a new driver will not make that syntax valid. A driver can only translate an input into valid target SQL if it explicitly implements that translation logic.
 
-## 2. Hai giai đoạn cần phân biệt
+## 2. Two Phases to Distinguish
 
 ```mermaid
 flowchart TD
-    A[XML mapper hoặc annotation] --> B[LanguageDriver.createSqlSource]
-    B --> C[SqlSource gắn với MappedStatement]
-    C --> D[SqlSource.getBoundSql với tham số của mỗi lần gọi]
-    D --> E[BoundSql: SQL, mapping, additional parameters]
-    E --> F[Executor tạo khóa và xử lý cache]
-    F --> G[Khi cần: ParameterHandler bind tham số]
-    G --> H[JDBC thực thi và ResultSetHandler ánh xạ]
+    A[XML mapper or annotation] --> B[LanguageDriver.createSqlSource]
+    B --> C[SqlSource attached to MappedStatement]
+    C --> D[SqlSource.getBoundSql with each call's parameters]
+    D --> E[BoundSql: SQL, mappings, additional parameters]
+    E --> F[Executor builds key and handles cache]
+    F --> G[When needed: ParameterHandler binds parameters]
+    G --> H[JDBC executes and ResultSetHandler maps]
 ```
 
-### Giai đoạn xây dựng statement
+### Statement Construction Phase
 
-Khi MyBatis phân tích Mapper, driver được chọn để tạo `SqlSource`. Nếu ngôn ngữ tùy biến cần phân tích template, kiểm tra cú pháp hoặc xây cây biểu diễn, đây thường là nơi phù hợp để thực hiện phần công việc có thể tái sử dụng.
+When MyBatis parses Mappers, the selected driver creates `SqlSource`. If a custom language needs to parse templates, validate syntax, or build an AST, this is normally the right place to perform reusable work.
 
-Một số lỗi cú pháp có thể xuất hiện ngay khi xây `SqlSessionFactory` hoặc khi mapper được phân tích, tùy cách ứng dụng khởi tạo mapper. Không nên khẳng định mọi lỗi đều chắc chắn được phát hiện lúc khởi động nếu cơ chế khởi tạo của ứng dụng còn trì hoãn một phần công việc.
+Some syntax errors may surface immediately while building `SqlSessionFactory` or parsing mappers, depending on how the application initializes mappers. Do not claim all errors are guaranteed to be caught at startup if application initialization defers part of the work.
 
-### Giai đoạn xử lý mỗi lời gọi
+### Per-Invocation Processing Phase
 
-`SqlSource.getBoundSql(parameterObject)` tạo `BoundSql` theo tham số của lần gọi. Với SQL động, hai lần gọi cùng Mapper có thể tạo SQL khác nhau hoặc số lượng tham số khác nhau.
+`SqlSource.getBoundSql(parameterObject)` produces `BoundSql` according to the current call's parameters. With dynamic SQL, two calls to the same Mapper can yield different SQL or different parameter counts.
 
-Vì vậy, `createSqlSource(...)` không phải callback để lấy tenant, người dùng hiện tại hay giá trị tham số của mọi request. Những dữ liệu theo request phải được đưa vào đúng luồng tạo `BoundSql` hoặc binding, không được đóng băng nhầm vào một `SqlSource` dùng chung.
+Therefore, `createSqlSource(...)` is not a callback for fetching the current tenant, current user, or per-request parameter values. Request-scoped data must flow through `BoundSql` construction or parameter binding, never frozen accidentally into a shared `SqlSource`.
 
-## 3. Hợp đồng của giao diện LanguageDriver
+## 3. Contract of the `LanguageDriver` Interface
 
-Ba phương thức chính của MyBatis 3 là:
+The three main methods in MyBatis 3 are:
 
 ```java
 public interface LanguageDriver {
@@ -80,36 +80,36 @@ public interface LanguageDriver {
 }
 ```
 
-| Phương thức | Vai trò |
+| Method | Role |
 |---|---|
-| `createSqlSource(..., XNode, ...)` | Nhận kịch bản đến từ cấu trúc XML mapper |
-| `createSqlSource(..., String, ...)` | Nhận kịch bản dạng chuỗi, thường gặp với annotation |
-| `createParameterHandler(...)` | Tạo bộ bind tham số cho `BoundSql` của lần thực thi |
+| `createSqlSource(..., XNode, ...)` | Receives scripts coming from XML mapper structures |
+| `createSqlSource(..., String, ...)` | Receives string scripts, typically from annotations |
+| `createParameterHandler(...)` | Creates the parameter binder for the execution's `BoundSql` |
 
-`parameterType` là thông tin kiểu mà quá trình xây statement cung cấp. Nó không phải đối tượng chứa giá trị tham số hiện tại và cũng không nên được xem là bằng chứng rằng mọi lời gọi sẽ chỉ nhận một POJO theo cùng cách đơn giản. `@Param`, nhiều tham số hoặc cấu hình mapper có thể khiến cấu trúc đầu vào là map.
+`parameterType` is type metadata supplied during statement construction. It is not the object holding current parameter values, nor should it be treated as proof that every call receives only a simple POJO. `@Param`, multiple parameters, or mapper settings can make the runtime input structure a map.
 
-### 3.1. SqlSource và BoundSql
+### 3.1. `SqlSource` and `BoundSql`
 
-`SqlSource` biểu diễn cách tạo truy vấn cho một mapped statement. `BoundSql` là sản phẩm cho một lần gọi cụ thể, gồm:
+`SqlSource` represents how queries are generated for a mapped statement. `BoundSql` is the artifact for one concrete call, containing:
 
-- SQL sau khi áp dụng logic động.
-- Danh sách `ParameterMapping` theo thứ tự bind.
-- Đối tượng tham số.
-- Additional parameters phục vụ SQL động và những giá trị bổ sung cần thiết.
+- SQL after applying dynamic logic.
+- The ordered `ParameterMapping` list for binding.
+- The parameter object.
+- Additional parameters supporting dynamic SQL and any extra required values.
 
-Nếu driver tự tạo `BoundSql`, nó phải giữ các thành phần này nhất quán. Tạo SQL có ba dấu `?` nhưng chỉ có hai mapping là lỗi của driver, dù câu SQL nhìn hợp lệ khi đọc bằng mắt.
+If a driver constructs `BoundSql` itself, it must keep these parts consistent. Generating SQL with three `?` placeholders and only two mappings is a driver bug, even if the SQL looks valid to the eye.
 
-### 3.2. ParameterHandler không nhất thiết phải tự viết lại
+### 3.2. `ParameterHandler` Does Not Always Need Rewriting
 
-Một ngôn ngữ tùy biến vẫn có thể chuyển đầu vào thành cú pháp MyBatis chuẩn và dùng `DefaultParameterHandler` thông qua driver XML. Đây thường là cách giảm phạm vi mã phải tự duy trì.
+A custom language can still translate input into standard MyBatis syntax and rely on `DefaultParameterHandler` via the XML driver. This usually reduces the amount of code you have to maintain.
 
-Chỉ cần tùy biến bộ bind nếu ngôn ngữ có ngữ nghĩa tham số mà cơ chế chuẩn không đáp ứng. Nếu yêu cầu chỉ là chuyển đổi một kiểu dữ liệu Java sang JDBC, `TypeHandler` thường thích hợp hơn việc viết lại cả `ParameterHandler`.
+Only customize parameter binding when the language has parameter semantics that standard mechanisms cannot satisfy. If the requirement is simply converting a Java type to JDBC, `TypeHandler` is generally better suited than rewriting `ParameterHandler`.
 
-## 4. Các driver có sẵn và cú pháp script
+## 4. Built-in Drivers and Script Syntax
 
-### XMLLanguageDriver
+### `XMLLanguageDriver`
 
-`XMLLanguageDriver` là driver quen thuộc khi dùng mapper XML và SQL động kiểu MyBatis. Khi dùng annotation, phần SQL động cần được biểu diễn thành script thích hợp:
+`XMLLanguageDriver` is the familiar driver when using XML mappers and MyBatis-style dynamic SQL. With annotations, dynamic SQL needs to be wrapped as a valid script:
 
 ```java
 @Select({
@@ -128,28 +128,28 @@ List<OrderSummary> search(
 );
 ```
 
-Các dấu so sánh và ký tự đặc biệt cần tuân theo quy tắc XML khi nằm trong script XML. Việc SQL nằm trong chuỗi Java không loại bỏ bước phân tích XML của nội dung `<script>`.
+Comparison operators and special characters must follow XML escaping rules when inside XML scripts. Placing SQL in Java strings does not skip XML parsing of `<script>` content.
 
-### RawLanguageDriver
+### `RawLanguageDriver`
 
-`RawLanguageDriver` dành cho cách xử lý không chấp nhận SQL động theo cơ chế kịch bản của driver XML. SQL tĩnh vẫn có thể có `#{...}` để bind giá trị. “Raw” ở đây không có nghĩa nên tự nối mọi giá trị vào chuỗi SQL.
+`RawLanguageDriver` is intended for setups that reject dynamic XML script tags. Static SQL can still use `#{...}` for value binding. “Raw” here does not mean concatenating arbitrary values directly into SQL strings.
 
-Nếu dự án chỉ cần SQL động tiêu chuẩn, hãy bắt đầu bằng `XMLLanguageDriver`. Một cú pháp mới chỉ có ích khi nó đem lại lợi ích cụ thể hơn chi phí học, kiểm thử và bảo trì.
+If a project only needs standard dynamic SQL, start with `XMLLanguageDriver`. A new syntax only pays off when it delivers concrete benefits outweighing learning, testing, and maintenance costs.
 
-## 5. Ví dụ: một DSL tên template có phạm vi cố định
+## 5. Example: A Strictly Scoped Template-Name DSL
 
-Ví dụ này xây một driver cho ngôn ngữ rất nhỏ: nội dung của statement là tên template `orders.search`. Tên được ánh xạ sang SQL do lập trình viên kiểm soát, có tenant bắt buộc, trạng thái bắt buộc và mức tổng tiền tối thiểu tùy chọn.
+This example builds a driver for a tiny language: the statement body is the template name `orders.search`. The name maps to developer-controlled SQL featuring a mandatory tenant, a mandatory status, and an optional minimum total amount.
 
-Thiết kế này có một số giới hạn có chủ ý:
+This design has several intentional constraints:
 
-- Không nhận SQL tùy ý từ người dùng.
-- Không phân tích mọi cú pháp SQL bằng phép thay chuỗi.
-- Không hỗ trợ đặt các thẻ XML động trực tiếp bên trong phần nội dung DSL.
-- Dùng lại driver XML cho SQL động và binding sau khi đã chọn template.
+- Does not accept arbitrary SQL from users.
+- Does not parse general SQL syntax via string replacement.
+- Does not support placing dynamic XML tags directly inside the DSL body.
+- Reuses the XML driver for dynamic SQL and binding once a template is selected.
 
-Việc giới hạn ngôn ngữ giúp ví dụ triển khai đầy đủ cả đường XML lẫn annotation mà không phải xây một bộ phân tích SQL tổng quát.
+Restricting the language lets the example cover both XML and annotation paths completely without building a general-purpose SQL parser.
 
-### 5.1. Driver Java
+### 5.1. Java Driver
 
 ```java
 package com.example.mybatis;
@@ -246,11 +246,11 @@ public final class NamedOrderLanguageDriver implements LanguageDriver {
 }
 ```
 
-Driver không lưu tenant hoặc tham số của lần gọi vào field. Template là hằng số và phần dựng SQL động được giao lại cho `XMLLanguageDriver`.
+The driver stores no per-call tenant or parameters in fields. Templates are constants, and dynamic SQL construction is delegated to `XMLLanguageDriver`.
 
-Khi `minTotal` bằng null, `SqlSource` được tạo từ template này sẽ sinh truy vấn không có điều kiện tổng tiền. Khi `minTotal` có giá trị, SQL có thêm điều kiện và mapping tương ứng. Không cần plugin sửa SQL sau khi khóa cache đã được tính.
+When `minTotal` is null, the `SqlSource` built from this template generates a query without the total-amount condition. When `minTotal` has a value, the SQL includes the condition and corresponding mapping. No plugin is needed to patch SQL after the cache key has already been computed.
 
-### 5.2. Dùng với annotation và @Lang
+### 5.2. Using with Annotations and `@Lang`
 
 ```java
 package com.example;
@@ -280,13 +280,13 @@ public interface OrderMapper {
 }
 ```
 
-`OrderSummary` trong ví dụ là DTO có các thuộc tính `id` và `totalAmount` với cách truy cập tương thích MyBatis. `@Results` vẫn xử lý ánh xạ kết quả như bình thường; driver chỉ thay cách diễn giải phần kịch bản SQL và cách tạo bộ bind theo hợp đồng của nó.
+In this example, `OrderSummary` is a DTO with `id` and `totalAmount` properties accessible in a MyBatis-compatible way. `@Results` still handles result mapping normally; the driver only changes how the SQL script is interpreted and how the parameter handler is created per its contract.
 
-`@Lang` được đặt trên phương thức mapper. Nó không phải cách khai báo toàn bộ SQL template thành một ngôn ngữ cho mọi mapper trong ứng dụng.
+`@Lang` is placed on the mapper method. It is not a mechanism for declaring all SQL templates across every mapper in the application as one language.
 
-### 5.3. Dùng với XML mapper
+### 5.3. Using with XML Mappers
 
-Đây là một cách sử dụng khác, dành cho một interface riêng, ví dụ `com.example.OrderXmlMapper` có phương thức `search(...)` với ba `@Param` giống trên:
+This is an alternative usage targeting a separate interface, for example `com.example.OrderXmlMapper` having a `search(...)` method with the same three `@Param`s above:
 
 ```xml
 <mapper namespace="com.example.OrderXmlMapper">
@@ -303,27 +303,27 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Không cần thêm `<script>` trong nội dung XML trên: driver tùy biến đang mong nhận tên template dạng text. Chính driver tạo script chuẩn để giao cho driver XML.
+Do not wrap the XML body above in `<script>`: the custom driver expects a plain-text template name. The driver itself builds the standard script to hand off to the XML driver.
 
-Không đồng thời khai báo hai statement trùng namespace và ID bằng cả XML lẫn annotation rồi kỳ vọng MyBatis tự chọn một bản. Trong ví dụ, hai mapper được đặt tên khác nhau để thể hiện hai lựa chọn độc lập.
+Do not simultaneously declare two statements with the same namespace and ID in both XML and annotations expecting MyBatis to pick one automatically. In the example, the two mappers are named differently to show two independent choices.
 
-## 6. Đăng ký và chọn phạm vi sử dụng
+## 6. Registering and Selecting Usage Scope
 
-Có ba cách chọn phạm vi phổ biến.
+There are three common ways to choose scope.
 
-### Chọn trên phương thức annotation
+### Selecting on Annotation Methods
 
-Dùng:
+Use:
 
 ```java
 @Lang(NamedOrderLanguageDriver.class)
 ```
 
-Đây là cách rõ ràng khi chỉ một số statement dùng ngôn ngữ mới.
+This is explicit when only a few statements use the new language.
 
-### Chọn trên statement XML
+### Selecting on XML Statements
 
-Dùng thuộc tính `lang` với tên lớp đầy đủ hoặc type alias đã đăng ký:
+Use the `lang` attribute with a fully qualified class name or a registered type alias:
 
 ```xml
 <typeAliases>
@@ -332,7 +332,7 @@ Dùng thuộc tính `lang` với tên lớp đầy đủ hoặc type alias đã 
 </typeAliases>
 ```
 
-Sau đó statement có thể dùng:
+Then the statement can use:
 
 ```xml
 <select id="search" lang="namedOrders" resultMap="orderSummary">
@@ -340,11 +340,11 @@ Sau đó statement có thể dùng:
 </select>
 ```
 
-`typeAliases` nằm trong cấu hình MyBatis, không đặt tùy ý bên trong mapper XML. Alias phải tồn tại trước khi mapper tham chiếu được phân tích.
+`typeAliases` belongs inside MyBatis configuration, not arbitrarily inside mapper XML files. The alias must exist before any mapper referencing it is parsed.
 
-### Đặt driver mặc định trong Configuration
+### Setting the Default Driver in `Configuration`
 
-Cấu hình MyBatis hỗ trợ:
+MyBatis configuration supports:
 
 ```xml
 <settings>
@@ -353,7 +353,7 @@ Cấu hình MyBatis hỗ trợ:
 </settings>
 ```
 
-Hoặc có thể cấu hình bằng Java:
+Or configure via Java:
 
 ```java
 configuration.setDefaultScriptingLanguage(
@@ -361,159 +361,159 @@ configuration.setDefaultScriptingLanguage(
 );
 ```
 
-Chỉ chọn một cách cấu hình phù hợp với cách ứng dụng tạo `Configuration`. Với Spring Boot, cấu hình phải được đưa vào đúng `SqlSessionFactory`; việc tạo một đối tượng `Configuration` không được factory sử dụng sẽ không tác động đến mapper thật.
+Choose only one configuration method fitting how the application creates `Configuration`. In Spring Boot, the setting must reach the right `SqlSessionFactory`; creating a standalone `Configuration` object unused by the factory will not affect real mappers.
 
-Driver ví dụ chỉ hiểu tên `orders.search`. Nếu đặt nó làm mặc định cho ứng dụng đang có các statement SQL thông thường, các statement đó sẽ bị từ chối. Đây là lý do nên bắt đầu bằng `@Lang` hoặc `lang` ở phạm vi nhỏ, rồi chỉ dùng mặc định khi ngôn ngữ mới thực sự là quy ước của toàn phạm vi cấu hình.
+The example driver only understands the name `orders.search`. Making it the default for an application containing standard SQL statements would cause those statements to be rejected. This is why you should start with `@Lang` or `lang` in a narrow scope, and only set it as default when the new language truly governs the entire configuration scope.
 
-Một lớp driver cần được MyBatis khởi tạo theo cơ chế đăng ký đang dùng. Với cách khai báo tên lớp trực tiếp như ví dụ, lớp công khai và constructor không tham số công khai do Java cung cấp là lựa chọn phù hợp. Không giả định chỉ thêm một Spring bean bất kỳ sẽ làm mọi cấu hình MyBatis tự chọn driver đó.
+A driver class must be instantiable by MyBatis under the active registration mechanism. When referencing the class name directly as in the example, a public class with a public no-arg constructor is appropriate. Do not assume simply registering an arbitrary Spring bean will make every MyBatis setup automatically select that driver.
 
-## 7. Ngữ nghĩa binding phải được giữ nguyên
+## 7. Binding Semantics Must Be Preserved
 
-Một driver chuyển template sang cú pháp chuẩn nên phân biệt rõ:
+A driver translating templates into standard syntax should clearly distinguish:
 
 ```text
-#{value} → tham số bind JDBC
-${value} → thay nội dung trực tiếp vào SQL theo ngữ cảnh xử lý
+#{value} → JDBC bound parameter
+${value} → direct text substitution into SQL per processing context
 ```
 
-### Giá trị dữ liệu dùng binding
+### Data Values Use Binding
 
-Ví dụ:
+Example:
 
 ```sql
 WHERE status = #{status}
 ```
 
-Driver XML sẽ tạo SQL chứa dấu `?` và `ParameterMapping` phù hợp. Giá trị không được ghép trực tiếp vào văn bản SQL.
+The XML driver produces SQL with `?` and a matching `ParameterMapping`. The value is never concatenated directly into SQL text.
 
-### Tên bảng, tên cột và từ khóa không bind như dữ liệu
+### Table Names, Column Names, and Keywords Are Not Bound Like Data
 
-Không thể dùng dấu `?` thay cho một tên cột trong mọi vị trí rồi kỳ vọng database coi đó là identifier. Nếu DSL hỗ trợ lựa chọn trường sắp xếp, hãy ánh xạ lựa chọn nghiệp vụ sang một danh sách identifier được phép:
+You cannot substitute `?` for a column name everywhere and expect the database to treat it as an identifier. If a DSL supports selectable sort fields, map business options onto an allowlist of permitted identifiers:
 
 ```text
 CREATED_AT → created_at
 TOTAL      → total_amount
 ```
 
-Sau đó chỉ dùng các chuỗi SQL cố định do lập trình viên kiểm soát. Không để một template engine chèn nguyên văn tham số người dùng thành tên cột, biểu thức hoặc mệnh đề SQL.
+Then use only fixed SQL strings controlled by developers. Never let a template engine insert raw user parameters as column names, expressions, or SQL clauses.
 
-### Không biến template engine thành bộ nối chuỗi giá trị
+### Do Not Turn a Template Engine into a Value String Concatenator
 
-Một engine có thể hỗ trợ biểu thức nội suy rất linh hoạt. Nếu driver render mọi giá trị thành SQL text, dự án mất lợi ích của parameter binding và có thể gặp lỗi escaping, khác biệt định dạng số/ngày hoặc SQL injection.
+A template engine may support very flexible interpolation expressions. If the driver renders every value into SQL text, the project loses parameter binding benefits and risks escaping bugs, number/date formatting mismatches, or SQL injection.
 
-Driver nên tạo cấu trúc SQL và metadata binding. Giá trị dữ liệu vẫn được chuyển qua cơ chế tham số phù hợp.
+The driver should produce SQL structure and binding metadata. Data values continue passing through the appropriate parameter mechanism.
 
-## 8. Quan hệ với cache và ngữ cảnh theo request
+## 8. Relationship to Cache and Per-Request Context
 
-Một lợi ích của việc tạo `BoundSql` qua `SqlSource` là SQL cuối và mapping có thể xuất hiện trước lúc executor tạo khóa cache theo luồng chuẩn. Tuy nhiên, điều này không có nghĩa mọi driver tùy biến tự nhiên an toàn với cache.
+One benefit of creating `BoundSql` through `SqlSource` is that final SQL and mappings can exist before the executor computes the cache key in the standard flow. However, this does not mean every custom driver is automatically cache-safe.
 
-Ví dụ sai:
+Incorrect example:
 
 ```text
-Driver lấy tenant hiện tại khi createSqlSource được gọi.
-Driver nhúng tenant đó vào một SqlSource dùng chung.
-Các request sau tái sử dụng SqlSource của tenant đầu tiên.
+Driver reads current tenant when createSqlSource is called.
+Driver embeds that tenant into a shared SqlSource.
+Subsequent requests reuse the first tenant's SqlSource.
 ```
 
-Một ví dụ sai khác là driver dùng trạng thái ngoài luồng để thay đổi giá trị JDBC ở bước binding, trong khi khóa cache đã được tạo từ giá trị đầu vào khác. SQL chạy khi cache miss có thể đúng, nhưng cache hit có thể trả kết quả không đúng ngữ cảnh.
+Another incorrect example is a driver reading out-of-band state to alter JDBC values during binding after the cache key was already built from different input values. SQL running on a cache miss may work, while a cache hit returns results from the wrong context.
 
-Trong driver ví dụ:
+In the example driver:
 
-- Tenant là tham số đầu vào tường minh.
-- SQL template luôn có điều kiện tenant.
-- Giá trị tenant tham gia binding và có thể được cơ chế tạo khóa chuẩn nhìn thấy theo mapping.
-- Không lấy tenant từ một field mutable trong driver.
+- Tenant is an explicit input parameter.
+- The SQL template always includes the tenant condition.
+- The tenant value participates in binding and is visible to standard key generation via mappings.
+- Tenant is never read from a mutable field inside the driver.
 
-Việc này giúp giữ SQL, tham số và khóa nhất quán. Ứng dụng vẫn phải lấy tenant từ nguồn đã xác thực và áp dụng đúng chính sách quyền truy cập. LanguageDriver không thay thế tầng phân quyền.
+This keeps SQL, parameters, and cache keys consistent. The application must still source the tenant from an authenticated origin and enforce authorization policies. `LanguageDriver` does not replace the authorization layer.
 
-Nếu tự tạo `SqlSource` động, cần bảo đảm mỗi lần gọi không làm thay đổi `BoundSql` hoặc danh sách mapping mà request khác đang dùng. Các đối tượng kết quả có trạng thái riêng cho mỗi lần thực thi; cấu trúc đã phân tích dùng chung cần bất biến hoặc được bảo vệ đúng cách.
+If building dynamic `SqlSource` implementations yourself, ensure each invocation never mutates `BoundSql` or mapping lists used by another request. Per-execution result objects own isolated state; shared parsed structures should be immutable or properly synchronized.
 
-## 9. Chọn LanguageDriver hay một điểm mở rộng khác?
+## 9. Choosing `LanguageDriver` or Another Extension Point?
 
-| Nhu cầu | Điểm mở rộng thường phù hợp |
+| Requirement | Usually suitable extension point |
 |---|---|
-| Viết một cú pháp template khác để tạo SQL | `LanguageDriver` |
-| Dùng SQL động chuẩn với if/foreach/where | `XMLLanguageDriver` sẵn có |
-| Dựng SQL bằng phương thức Java | SQL provider hoặc API dựng SQL phù hợp |
-| Chuyển enum, JSON hoặc kiểu định danh sang JDBC | `TypeHandler` |
-| Đo thời gian một tác vụ Mapper | Interceptor ở `Executor` |
-| Quan sát chuẩn bị hoặc thực thi JDBC statement | Interceptor ở `StatementHandler` |
-| Thay quy tắc ánh xạ kết quả của một truy vấn | `resultMap` hoặc cấu hình ánh xạ thích hợp |
-| Kiểm tra quyền nghiệp vụ | Tầng nghiệp vụ và chính sách truy cập dữ liệu |
+| Writing a different template syntax to generate SQL | `LanguageDriver` |
+| Using standard dynamic SQL with `if`/`foreach`/`where` | Built-in `XMLLanguageDriver` |
+| Building SQL via Java methods | SQL provider or suitable SQL builder API |
+| Converting enums, JSON, or identifier types to JDBC | `TypeHandler` |
+| Measuring Mapper operation duration | `Executor` interceptor |
+| Observing JDBC statement preparation or execution | `StatementHandler` interceptor |
+| Changing result mapping rules for a query | `resultMap` or appropriate mapping configuration |
+| Enforcing business authorization | Business layer and data-access policies |
 
-Không phải cứ thấy nhiều SQL lặp lại là cần tạo một ngôn ngữ mới. `<sql>`/`<include>`, SQL provider hoặc thiết kế mapper rõ ràng có thể đã đủ. LanguageDriver hợp lý khi dự án muốn thay cách biểu diễn và phân tích kịch bản SQL trên một phạm vi đáng kể.
+Repeated SQL does not automatically call for inventing a new language. `<sql>`/`<include>`, SQL providers, or cleaner mapper design may already suffice. `LanguageDriver` makes sense when a project intends to change how SQL scripts are expressed and parsed across a significant scope.
 
-Nếu chỉ có một phép chuyển đổi rất nhỏ, việc tạo DSL riêng có thể làm người bảo trì khó tìm SQL thật. Cần cân nhắc khả năng đọc, tìm kiếm, review và hỗ trợ IDE bên cạnh số dòng mã giảm được.
+If only a tiny transformation is needed, creating a custom DSL can make it harder for maintainers to find the real SQL. Weigh readability, searchability, code review, and IDE support against saved lines of code.
 
-## 10. Các lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-### Chỉ triển khai tốt một overload createSqlSource
+### Implementing Only One `createSqlSource` Overload Properly
 
-Driver có thể chạy với `@Select` nhưng thất bại khi được chọn trong XML, hoặc ngược lại. Hai overload nhận hai dạng đầu vào khác nhau. Cần hỗ trợ cả hai theo hợp đồng đã công bố hoặc từ chối rõ ràng dạng không hỗ trợ.
+A driver may work with `@Select` yet fail when selected in XML, or vice versa. The two overloads receive two different input forms. Support both per the published contract or explicitly reject unsupported forms.
 
-Driver ví dụ đưa cả đường text XML và chuỗi annotation về một cách xử lý; XML có thẻ con bị từ chối để tránh hiểu lầm rằng mọi SQL động XML đều dùng được trong DSL này.
+The example driver channels both XML text and annotation strings into one handler; XML containing child tags is rejected to prevent the misconception that all XML dynamic SQL works inside this DSL.
 
-### Dùng template ngoài như một nguồn có thể sửa tùy ý
+### Treating External Templates as Arbitrarily Mutable Sources
 
-Nếu SQL template nằm ngoài mã nguồn, phải xác định lúc nào đọc template, phiên bản nào gắn với `SqlSource` và cách đồng bộ giữa các instance ứng dụng. Thay file trên đĩa không tự làm mọi `MappedStatement` đã xây dựng được biên dịch lại.
+If SQL templates live outside source code, define when templates are read, which version attaches to `SqlSource`, and how synchronization works across application instances. Editing a file on disk does not automatically recompile already-built `MappedStatement`s.
 
-Hot reload template còn liên quan đến cache, khả năng tương thích tham số và cách hoàn tác khi template sai. Không bổ sung cơ chế nạp lại ngầm trong một driver dùng production mà không có hợp đồng vận hành.
+Hot-reloading templates also touches caching, parameter compatibility, and rollback when a template is broken. Do not add silent reload mechanisms to a production driver without an operational contract.
 
-### Lưu tham số hiện tại vào field
+### Storing Current Parameters in Fields
 
-Driver thường được tái sử dụng qua nhiều statement hoặc lời gọi tùy cấu hình. Field như `currentTenant`, `currentParameters` hoặc bộ đệm chuỗi mutable dùng chung có thể gây lẫn dữ liệu giữa các luồng.
+Drivers are often reused across many statements or calls depending on configuration. Fields such as `currentTenant`, `currentParameters`, or a shared mutable string buffer can leak data across threads.
 
-Giữ cấu hình bất biến và dùng dữ liệu riêng cho mỗi lần tạo `BoundSql` hoặc mỗi `ParameterHandler`.
+Keep configuration immutable and use isolated data for each `BoundSql` creation or each `ParameterHandler`.
 
-### Tự tạo mapping nhưng bỏ additional parameters
+### Creating Mappings Manually While Dropping Additional Parameters
 
-Nếu driver tạo SQL động và sinh các giá trị tạm phục vụ vòng lặp hoặc biểu thức, các mapping phải resolve được chúng. Dùng lại driver XML khi có thể giúp tránh việc tái triển khai các quy tắc nội bộ này.
+If a driver generates dynamic SQL and introduces temporary values for loops or expressions, mappings must be able to resolve them. Delegating to the XML driver where possible avoids re-implementing these internal rules.
 
-### Tùy biến ngôn ngữ nhưng âm thầm đổi kết quả
+### Customizing Language While Silently Changing Results
 
-Driver không nên khiến người gọi phải đoán các cột hoặc DTO sẽ thay đổi theo một trạng thái ngoài luồng. Kịch bản cần có hợp đồng rõ ràng về cột được chọn và kiểu kết quả; `resultMap` hoặc annotation mapping phải phù hợp với SQL được sinh.
+A driver should not force callers to guess whether columns or DTOs change based on out-of-band state. Scripts need a clear contract covering selected columns and result types; `resultMap` or annotation mappings must align with the generated SQL.
 
-## 11. Kiểm chứng một LanguageDriver
+## 11. Verifying a `LanguageDriver`
 
-Nên kiểm chứng ở ba tầng, với độ sâu phù hợp phạm vi ngôn ngữ.
+Verify at three layers, scaled appropriately to the language's scope.
 
-### 11.1. Tầng phân tích kịch bản
+### 11.1. Script Parsing Layer
 
-- Tên template hợp lệ và không hợp lệ.
-- Chuỗi rỗng, null và khoảng trắng.
-- Đường vào chuỗi và đường vào `XNode`.
-- Thẻ hoặc cấu trúc không hỗ trợ được từ chối đúng cách.
-- Tham số kiểu được truyền tiếp đúng cho driver được ủy quyền.
+- Valid and invalid template names.
+- Empty strings, null, and whitespace.
+- Both string input and `XNode` input paths.
+- Unsupported tags or constructs are rejected cleanly.
+- Type parameters are forwarded accurately to the delegated driver.
 
-Với driver ví dụ, `orders.search` phải được nhận, tên không có trong catalog phải bị từ chối, còn XML chứa `<if>` trực tiếp trong nội dung DSL phải bị từ chối.
+For the example driver, `orders.search` must be accepted, names absent from the catalog must be rejected, and XML containing `<if>` directly inside the DSL body must be rejected.
 
-### 11.2. Tầng BoundSql
+### 11.2. `BoundSql` Layer
 
-Lấy `SqlSource` rồi gọi `getBoundSql(...)` với các bộ tham số khác nhau. Kiểm tra:
+Obtain `SqlSource` and call `getBoundSql(...)` with varying parameter sets. Check:
 
-- `minTotal` null tạo SQL không có điều kiện tổng tiền.
-- `minTotal` có giá trị tạo mapping cho điều kiện đó.
-- Thứ tự mapping là tenant, status, rồi minTotal khi có.
-- Không có giá trị dữ liệu người dùng bị nối nguyên văn vào SQL.
-- Không có trạng thái của lần gọi trước làm thay đổi lần gọi sau.
+- Null `minTotal` generates SQL without the total-amount condition.
+- Non-null `minTotal` creates a mapping for that condition.
+- Mapping order is tenant, status, and then minTotal when present.
+- No user-data values are concatenated verbatim into SQL.
+- State from an earlier call never alters a subsequent call.
 
-Không cần so sánh mọi khoảng trắng nếu chúng không có ý nghĩa với hợp đồng. Tập trung vào cấu trúc SQL và mapping cần thiết.
+Do not compare insignificant whitespace if it carries no contract meaning. Focus on SQL structure and required mappings.
 
-### 11.3. Tầng tích hợp MyBatis và database
+### 11.3. MyBatis and Database Integration Layer
 
-Kiểm tra mapper thật qua `SqlSession` hoặc tầng Spring tích hợp:
+Test real mappers through `SqlSession` or the Spring integration layer:
 
-- Kết quả được ánh xạ đúng kiểu và đúng cột.
-- Giá trị null cùng JDBC type được xử lý đúng.
-- Các tham số có ký tự đặc biệt vẫn được bind đúng.
-- Hai tenant hoặc hai bộ lọc không nhận nhầm dữ liệu khi cache hoạt động.
-- Nhiều lời gọi đồng thời không dùng lẫn giá trị.
-- Driver thực sự được chọn trong `SqlSessionFactory` mà ứng dụng sử dụng.
+- Results map to the right types and columns.
+- Null values with JDBC types are handled properly.
+- Parameters containing special characters still bind cleanly.
+- Two tenants or two filters do not receive each other's data when caching is active.
+- Concurrent calls do not mix values.
+- The driver is actually selected in the `SqlSessionFactory` used by the application.
 
-Kiểm chứng một ngôn ngữ không nên chỉ dừng ở việc chuỗi SQL cuối “trông đúng”. Binding, cache và ánh xạ kết quả đều là một phần của hành vi hoàn chỉnh.
+Verification of a language should not stop at whether the final SQL string “looks right”. Binding, caching, and result mapping are all part of the complete behavior.
 
-## 12. Nguyên tắc áp dụng
+## 12. Application Principles
 
-`LanguageDriver` hữu ích khi cần thay cách mô tả hoặc biên dịch kịch bản SQL. Hợp đồng cốt lõi của nó là tạo `SqlSource` đúng và tạo bộ bind tham số phù hợp; SQL vẫn phải hợp lệ với database, còn `resultMap` và `TypeHandler` vẫn giữ vai trò riêng.
+`LanguageDriver` is helpful when you need to change how SQL scripts are described or compiled. Its core contract is producing accurate `SqlSource` instances and suitable parameter binders; SQL must still be valid for the database, while `resultMap` and `TypeHandler` keep their own roles.
 
-Bắt đầu từ một ngôn ngữ có phạm vi rõ ràng, ưu tiên dùng lại cơ chế SQL động và binding chuẩn khi có thể. Dữ liệu theo request cần đi qua tham số của lần gọi, còn cấu trúc dùng chung cần tránh trạng thái mutable. Một driver tốt làm cách tạo SQL dễ kiểm soát hơn và vẫn giữ được tính nhất quán giữa SQL, mapping, giá trị và cache.
+Start with a tightly scoped language, preferring to reuse standard dynamic SQL and binding mechanics wherever possible. Per-request data should flow through invocation parameters, while shared structures should avoid mutable state. A well-designed driver makes SQL generation easier to govern while keeping SQL, mappings, values, and cache consistent.

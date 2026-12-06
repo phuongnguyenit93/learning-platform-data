@@ -1,52 +1,52 @@
-# Dùng service_completed_successfully cho công việc khởi tạo một lần
+# Using `service_completed_successfully` for One-Shot Initialization Jobs
 
-> **Chương:** Phụ thuộc và thứ tự chạy  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Dependencies and Startup Order  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; building reproducible development or integration-testing stacks, handling dependencies, secrets, persistent data, and runtime failures.
 
-Trong một stack Compose có API, PostgreSQL và worker, có những công việc **phải hoàn thành trước khi ứng dụng phục vụ request**: tạo schema, chạy database migration, nạp dữ liệu mẫu, thiết lập quyền truy cập hoặc tạo cấu trúc thư mục ban đầu. Những công việc này không phải server chạy liên tục. Chúng thường là **job khởi tạo một lần trong một lượt triển khai** (*one-shot initialization job*): thực hiện xong thì **thoát với mã 0** nếu thành công, hoặc **mã khác 0** nếu thất bại.
+In a Compose stack with an API, PostgreSQL, and a worker, there are tasks that **must complete before the application serves requests**: creating schemas, running database migrations, loading seed data, configuring access permissions, or initializing directory structures. These tasks are not continuous servers. They are typically **one-shot initialization jobs** within a deployment run: once finished, they **exit with code 0** on success or a **non-zero code** on failure.
 
-Nếu chỉ viết `depends_on: [db]`, Compose sắp xếp thứ tự tạo/khởi động container, nhưng không bắt buộc database đã sẵn sàng, càng không yêu cầu migration đã thành công. Để mô tả đúng hợp đồng phụ thuộc, Compose có điều kiện **`depends_on.<service>.condition: service_completed_successfully`**. Service phía sau chỉ được khởi động sau khi service job phụ thuộc **chạy xong thành công** trong quá trình Compose giải quyết chuỗi phụ thuộc.
+If you only write `depends_on: [db]`, Compose orders container creation/startup, yet does not require the database to be ready, let alone require migrations to have succeeded. To express the right dependency contract, Compose provides **`depends_on.<service>.condition: service_completed_successfully`**. Downstream services only start after the dependent job service **finishes running successfully** while Compose resolves the dependency chain.
 
-Bài học này hướng dẫn sử dụng điều kiện đó một cách chính xác, kết hợp với `service_healthy` cho database, xử lý mã lỗi, vòng đời recreate và tính lặp lại an toàn. Một bài thực hành PostgreSQL tự chứa minh họa cả **luồng thành công** lẫn **luồng thất bại** mà không sử dụng dữ liệu hay credential thật.
+This lesson shows how to use that condition properly alongside `service_healthy` for databases, handle error exit codes, understand recreate lifecycles, and design safe repeatability. A self-contained PostgreSQL lab demonstrates both the **success path** and the **failure path** without using real data or credentials.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `service_started`, `service_healthy` và `service_completed_successfully` theo **tín hiệu điều kiện** mà Compose chờ.
-2. Thiết kế đồ thị `db → init → app`: database đạt healthcheck, job khởi tạo hoàn tất mã 0, rồi mới mở bước khởi chạy ứng dụng.
-3. Viết job chỉ chạy một công việc hữu hạn, trả **exit code tin cậy**, không lặng lẽ bỏ qua lỗi SQL/shell.
-4. Giải thích vì sao `service_completed_successfully` **không bảo đảm “exactly once”** trong mọi lần `up`, `down`, recreate, scale hoặc CI retry.
-5. Kiểm tra trạng thái `exited (0)`/`exited (nonzero)`, logs, container IDs và dependency graph; biết cách thử lại sau khi job lỗi.
-6. Lập kế hoạch idempotency, transaction/lock và rollback cho migration thực tế.
-7. Tránh nhầm lẫn giữa `depends_on`, healthcheck, restart policy, `docker compose run --rm` và cơ chế orchestrator khác.
+1. Distinguish `service_started`, `service_healthy`, and `service_completed_successfully` by the **condition signal** Compose waits on.
+2. Design a `db → init → app` graph: database passes its healthcheck, initialization job exits with code 0, and only then does application startup open.
+3. Write a job that executes one finite task, returns a **reliable exit code**, and does not silently ignore SQL/shell errors.
+4. Explain why `service_completed_successfully` **does not guarantee "exactly once"** across every `up`, `down`, recreate, scale, or CI retry.
+5. Inspect `exited (0)`/`exited (nonzero)` statuses, logs, container IDs, and the dependency graph; know how to retry after job failure.
+6. Plan idempotency, transactions/locks, and rollbacks for real-world migrations.
+7. Avoid confusing `depends_on`, healthchecks, restart policies, `docker compose run --rm`, and other orchestrator mechanisms.
 
-**Điều kiện chuẩn bị:** Docker Compose V2, Docker Engine hoặc Docker Desktop đang chạy và cho phép tải image Linux `postgres:16-alpine`:
+**Prerequisites:** Docker Compose V2, Docker Engine or Docker Desktop running and able to pull the Linux image `postgres:16-alpine`:
 
 ```bash
 docker compose version
 docker version
 ```
 
-Lệnh `docker compose version` xác nhận đang dùng Compose V2. Hãy kiểm tra hỗ trợ của bản Compose cụ thể với `docker compose config --quiet`; những phiên bản Compose/triển khai thay thế quá cũ có thể không hiểu điều kiện long syntax này.
+`docker compose version` confirms Compose V2 is active. Verify support in your exact Compose version using `docker compose config --quiet`; overly old Compose versions or alternative implementations may not recognize this long-syntax condition.
 
-## 2. Vấn đề: khởi động đúng thứ tự chưa đủ
+## 2. The Problem: Starting in Order Is Not Enough
 
-Giả sử một API cần bảng `accounts` do migration tạo trước khi tiếp nhận request:
+Suppose an API needs an `accounts` table created by a migration before handling requests:
 
 ```text
-Tình huống thiếu điều kiện:
+Missing condition scenario:
 
-db container được start -----> API start
+db container started -----> API starts
          |
-         +-- PostgreSQL còn khởi tạo dữ liệu/chưa accept TCP
+         +-- PostgreSQL still initializing data / not accepting TCP yet
          |
-         +-- Chưa ai chạy migration tạo bảng accounts
+         +-- Nobody has run the migration creating the accounts table yet
 
-Hệ quả: API có thể gặp lỗi kết nối hoặc "relation does not exist".
+Result: API may hit connection errors or "relation does not exist".
 ```
 
-`depends_on` dạng danh sách ngắn chỉ nêu quan hệ thứ tự giữa các service:
+Short-list `depends_on` only declares an ordering relationship between services:
 
 ```yaml
 services:
@@ -56,9 +56,9 @@ services:
       - db
 ```
 
-Compose đảm bảo container `db` được khởi động trước `app` trong luồng khởi động, **không** tự đợi PostgreSQL chấp nhận kết nối có xác thực hay schema đã được tạo. Đây là ví dụ giải thích cấu trúc, không phải stack có thể chạy vì image và service `db` chưa được khai báo đầy đủ.
+Compose ensures the `db` container starts before `app` during startup, **without** waiting for PostgreSQL to accept authenticated connections or for schemas to exist. This snippet explains structure only and is not a runnable stack because the image and `db` service are not fully declared.
 
-Việc thêm một service migration với chỉ thứ tự ngắn cũng chưa giải quyết được vấn đề:
+Adding a migration service with only short-form ordering still does not solve the problem:
 
 ```yaml
 services:
@@ -68,17 +68,17 @@ services:
       - init
 ```
 
-`init` có thể mới được *start* và vẫn đang chạy SQL trong khi `app` đã khởi động. Điều mà ứng dụng thật cần là: **init đã kết thúc thành công**, không phải chỉ “init đã bắt đầu chạy”.
+`init` might have just been *started* and still be executing SQL while `app` already launches. What the real application needs is: **init has finished successfully**, not merely "init has started running."
 
-## 3. Ba điều kiện của depends_on long syntax
+## 3. Three Conditions in `depends_on` Long Syntax
 
-| Điều kiện | Compose chờ gì trước khi khởi động service phụ thuộc? | Trường hợp phù hợp |
+| Condition | What Does Compose Wait For Before Starting the Dependent Service? | Suitable Use Cases |
 |---|---|---|
-| `service_started` | Service phụ thuộc đã được khởi động theo trình tự Compose; **không bảo đảm readiness** | Service không có tín hiệu readiness cần đợi, hoặc client có retry |
-| `service_healthy` | Container của service phụ thuộc đạt trạng thái **healthy** theo `healthcheck` | Database/cache/message broker cần sẵn sàng cho kết nối |
-| **`service_completed_successfully`** | Service phụ thuộc **chạy xong và exit code = 0** | Migration, bootstrap schema, seed/init job, job chuẩn bị dữ liệu |
+| `service_started` | Dependency service has been started in Compose order; **does not guarantee readiness** | Services with no readiness signal to wait on, or clients with retries |
+| `service_healthy` | Dependency service container reaches **healthy** per `healthcheck` | Databases, caches, message brokers needing connection readiness |
+| **`service_completed_successfully`** | Dependency service **finishes running with exit code = 0** | Migrations, schema bootstrap, seed/init jobs, data preparation jobs |
 
-Một đồ thị điển hình:
+A typical graph:
 
 ```text
                Docker Compose up
@@ -100,16 +100,16 @@ Một đồ thị điển hình:
             exit 0       exit != 0
                  |          |
                  v          v
-       service_completed   phụ thuộc không
-           successfully    đạt điều kiện
+       service_completed   condition not
+           successfully    satisfied
                  |          |
                  v          v
-              +------+    app không được
-              | app  |    mở gate khởi động
+              +------+    app gate stays
+              | app  |    closed on startup
               +------+
 ```
 
-Trong triển khai:
+In YAML:
 
 ```yaml
 services:
@@ -124,15 +124,15 @@ services:
         condition: service_completed_successfully
 ```
 
-Đây là **mô hình phụ thuộc**: `init` chỉ chạy khi `db` healthy, còn `app` chờ `init` hoàn tất thành công. Trong project thật, mỗi service còn cần image/build, command, environment, secrets, volume, network và healthcheck thích hợp.
+This is a **dependency pattern**: `init` runs only once `db` is healthy, and `app` waits for `init` to complete successfully. In real projects, each service still needs appropriate images/builds, commands, environment variables, secrets, volumes, networks, and healthchecks.
 
-### 3.1. `service_started` không thay thế readiness
+### 3.1. `service_started` Does Not Replace Readiness
 
-Container có thể ở trạng thái `running` trong lúc ứng dụng bên trong vẫn chuẩn bị certificate, load config, chạy recovery hoặc khởi tạo listener. Một `depends_on` ngắn hoặc `condition: service_started` không chứng minh rằng nó đã sẵn sàng cho request.
+A container can be `running` while the internal application is still preparing certificates, loading configuration, running recovery, or initializing listeners. A short `depends_on` or `condition: service_started` does not prove it is ready for requests.
 
-### 3.2. `service_healthy` chờ tín hiệu từ healthcheck
+### 3.2. `service_healthy` Waits for a Healthcheck Signal
 
-Ví dụ cho PostgreSQL:
+Example for PostgreSQL:
 
 ```yaml
 healthcheck:
@@ -143,22 +143,22 @@ healthcheck:
   start_period: 5s
 ```
 
-Ở đây kiểm tra qua **TCP localhost của container database**, giúp tránh nhầm với một PostgreSQL tạm chỉ lắng nghe Unix socket trong một số giai đoạn khởi tạo image. `pg_isready` chủ yếu xác nhận server đang chấp nhận kết nối, **không bảo đảm mật khẩu có quyền đầy đủ, migration đã chạy hay schema tồn tại**. Job init vẫn phải thực hiện phép thử SQL có xác thực và tự xử lý lỗi.
+Checking over **the database container's TCP localhost** avoids confusion with PostgreSQL temporarily listening only on a Unix socket during some image initialization stages. `pg_isready` primarily confirms the server accepts connections; **it does not guarantee the password has full privileges, migrations ran, or schemas exist**. The init job must still execute authenticated SQL checks and handle errors itself.
 
-### 3.3. `service_completed_successfully` là một “cổng kết thúc”, không phải healthcheck
+### 3.3. `service_completed_successfully` Is a "Completion Gate," Not a Healthcheck
 
-Job init nên:
+An init job should:
 
-- Có **điểm bắt đầu và điểm kết thúc rõ ràng**.
-- Hoàn tất tác vụ rồi **thoát 0**.
-- Khi thất bại, **thoát khác 0**, không giữ process sống bằng `sleep infinity` để né lỗi.
-- Không yêu cầu container job phải giữ trạng thái healthy mãi sau khi đã hoàn tất.
+- Have a **clear start and end**.
+- Finish its task and **exit 0**.
+- On failure, **exit non-zero**, rather than keeping the process alive with `sleep infinity` to hide errors.
+- Not require the job container to remain healthy forever after finishing.
 
-Một job được thiết kế như daemon chạy vô hạn **không phù hợp** với `service_completed_successfully` vì nó không có thời điểm thành công để mở gate.
+A job designed as an infinitely running daemon is **unsuitable** for `service_completed_successfully` because it never reaches a completion point to open the gate.
 
-## 4. Cách khai báo đúng long syntax
+## 4. Declaring Long Syntax Correctly
 
-Ví dụ chỉ rõ hợp đồng khởi động:
+An example specifying the startup contract clearly:
 
 ```yaml
 services:
@@ -172,7 +172,7 @@ services:
       db:
         condition: service_healthy
     restart: "no"
-    # command chạy SQL và kết thúc
+    # command that runs SQL and exits
 
   app:
     image: example/app:demo
@@ -183,17 +183,17 @@ services:
         condition: service_completed_successfully
 ```
 
-**Giải thích các vị trí YAML:**
+**Explaining YAML placement:**
 
-- `depends_on` nằm **trong service phụ thuộc**; ví dụ `app` phụ thuộc `init`, không phải viết ở `init` để chỉ app.
-- `condition` nằm **bên dưới tên service dependency** (ở đây `init`), không phải là thuộc tính cùng cấp với `depends_on`.
-- `restart: "no"` ở **cấp service `init`** là restart policy của container job. Nó không phải tùy chọn `depends_on.restart`.
-- `service_completed_successfully` là một chuỗi điều kiện của Compose Specification, không phải health status `healthy`/`unhealthy`.
-- Không đưa job init vào vòng lặp chờ vô hạn; nếu backend lỗi, job nên trả mã thất bại để người vận hành phát hiện.
+- `depends_on` belongs **inside the dependent service**; e.g., `app` depends on `init`, not placed under `init` pointing to `app`.
+- `condition` belongs **under the dependency service name** (here `init`), not as a sibling property of `depends_on`.
+- `restart: "no"` at the **`init` service level** is the job container's restart policy. It is not the `depends_on.restart` option.
+- `service_completed_successfully` is a Compose Specification condition string, not a `healthy`/`unhealthy` health status.
+- Do not put the init job in an infinite wait loop; if the backend fails, the job should return a failure code so operators notice.
 
-### 4.1. Hai thuộc tính khác dễ bị nhầm
+### 4.1. Two Other Easily Confused Properties
 
-Compose long syntax còn có các thuộc tính như:
+Compose long syntax also has properties such as:
 
 ```yaml
 services:
@@ -205,36 +205,36 @@ services:
         required: true
 ```
 
-**`depends_on.<name>.restart: true`** đề cập tới việc Compose chủ động restart dependent sau một số thao tác Compose cập nhật/restart dependency theo thiết kế hỗ trợ; nó **không có nghĩa** “bất cứ khi nào database crash và tự khởi động lại, Compose sẽ restart app”. Đây cũng **không** phải restart policy của job.
+**`depends_on.<name>.restart: true`** refers to Compose proactively restarting the dependent after supported Compose operations that update/restart the dependency; it **does not mean** "whenever the database crashes and auto-restarts, Compose will restart app." Nor is it the job's restart policy.
 
-**`required: false`** cho phép đánh dấu dependency không bắt buộc ở phiên bản Compose hỗ trợ, thường dành cho optional service. **Không sử dụng nó cho job migration mà app bắt buộc phải chờ**, vì sẽ phá ý nghĩa gate. `required: true` là mặc định cho dependency bắt buộc.
+**`required: false`** marks a dependency as optional in supporting Compose versions, usually for optional services. **Do not use it for a migration job that the app truly must wait on**, as that breaks the gate's purpose. `required: true` is the default for mandatory dependencies.
 
-Một số khóa long syntax được bổ sung ở các phiên bản Compose V2 khác nhau; nếu team dùng nhiều môi trường, hãy chốt phiên bản CLI đã kiểm tra và tránh suy diễn từ một bản Compose cũ.
+Some long-syntax keys were added across different Compose V2 versions; if your team uses multiple environments, standardize on a tested CLI version and avoid assuming behavior from older Compose releases.
 
-## 5. “Một lần” nghĩa là gì? Không phải exactly-once
+## 5. What Does "One-Shot" Mean? Not Exactly-Once
 
-Cụm “công việc khởi tạo một lần” thường được hiểu là **process kết thúc sau khi thực thi tác vụ**, thay vì chạy suốt vòng đời ứng dụng. Nó **không mặc nhiên** có nghĩa:
+The phrase "one-shot initialization job" means **the process terminates after executing its task**, rather than running for the lifetime of the application. It does **not automatically** mean:
 
-- Chỉ chạy một lần duy nhất trong lịch sử database.
-- Chỉ chạy một lần trên mọi máy, mọi project name hoặc CI job.
-- Không chạy lại sau khi container bị xóa, recreate hoặc image/config thay đổi.
-- Compose tự giữ một sổ cái “migration version này đã chạy” trong PostgreSQL.
-- Hai deployment độc lập cùng trỏ tới một DB sẽ được khóa tự động để không đụng nhau.
+- Runs only once in the entire history of the database.
+- Runs only once across all machines, project names, or CI jobs.
+- Will not re-run after containers are removed, recreated, or images/configs change.
+- Compose maintains a ledger of "this migration version already ran" inside PostgreSQL.
+- Two separate deployments pointing at the same DB are automatically locked against colliding.
 
-Các tình huống khiến job có thể thực thi lại:
+Situations where the job can execute again:
 
-| Tình huống | Tác động cần dự đoán |
+| Situation | Impact to Expect |
 |---|---|
-| Khởi tạo một Compose project mới | Job container mới được tạo và có thể chạy |
-| `docker compose down` rồi `up` | Các container đã bị xóa; job có thể chạy lại dù named volume DB còn |
-| `up --force-recreate` hoặc thay image/config job | Job container có thể bị tạo lại và command thực thi lại |
-| Xóa container job thủ công rồi chạy Compose | Không còn trạng thái thành công của container cũ để dựa vào |
-| CI retry hoặc runner khác chạy cùng project/backend | Có thể có các lần chạy job độc lập |
-| Người vận hành gọi `docker compose run --rm init` | Tạo **one-off container** riêng; không phải cam kết job trong dependency graph chỉ chạy một lần |
+| Initializing a new Compose project | A new job container is created and may run |
+| `docker compose down` followed by `up` | Containers were removed; job can run again even if DB named volume remains |
+| `up --force-recreate` or changing job image/config | Job container may be recreated and its command executed again |
+| Manually deleting the job container then running Compose | No old container completion status remains to rely on |
+| CI retry or another runner targeting the same project/backend | Independent job executions can occur |
+| Operator runs `docker compose run --rm init` | Creates a separate **one-off container**; does not promise the graph job runs only once |
 
-**Chốt nguyên tắc:** Hãy thiết kế init job theo **ít nhất một lần có thể thực thi** (*at-least-once possible*) và **idempotent** khi có thể: chạy lặp lại không tạo kết quả sai, trùng dữ liệu hoặc phá schema.
+**Core principle:** Design init jobs for **at-least-once possible execution** and **idempotency** wherever possible: running repeatedly does not produce wrong results, duplicate data, or broken schemas.
 
-### 5.1. Ví dụ idempotent ở mức đơn giản
+### 5.1. Simple Idempotency Example
 
 ```sql
 CREATE TABLE IF NOT EXISTS bootstrap_marker (
@@ -248,43 +248,43 @@ ON CONFLICT (id)
 DO UPDATE SET label = EXCLUDED.label;
 ```
 
-Chạy hai lần vẫn có **một dòng với `id = 1`** và giá trị mong muốn. Ví dụ này phù hợp lab, nhưng **không thay thế** hệ thống migration versioning của một ứng dụng thật.
+Running twice still leaves **one row with `id = 1`** and the desired value. This example fits the lab, yet **does not replace** a real application's migration versioning system.
 
-### 5.2. Vì sao migration thật cần thêm cơ chế bảo vệ?
+### 5.2. Why Real Migrations Need Extra Safeguards
 
-Migration có thể gồm nhiều bước thay đổi schema/dữ liệu và tác động giữa các phiên bản ứng dụng. Một migration “CREATE TABLE IF NOT EXISTS” có thể che giấu chuyện bảng tồn tại nhưng có cấu trúc sai. Trong production:
+Migrations can involve multi-step schema/data changes spanning application versions. A `CREATE TABLE IF NOT EXISTS` migration might hide an existing table with the wrong structure. In production:
 
-- Sử dụng công cụ migration có **schema history/version ledger** (tùy công nghệ).
-- Dùng **transaction** khi thao tác hỗ trợ; với bước không giao dịch được, thiết kế khả năng hồi phục khi fail giữa chừng.
-- Bảo vệ việc chạy đồng thời bằng **migration lock/advisory lock** hoặc cơ chế điều phối được kiểm chứng.
-- Quy hoạch thứ tự **schema migration → application rollout → data backfill** theo tính tương thích tiến/lùi.
-- Backup, thử restore và có kế hoạch rollback khi thay đổi dữ liệu phá vỡ tương thích.
+- Use a migration tool with a **schema history/version ledger** (depending on your stack).
+- Use **transactions** where supported; for non-transactional steps, design recovery for mid-flight failures.
+- Guard concurrent runs using a **migration lock/advisory lock** or a verified orchestration mechanism.
+- Plan the order **schema migration → application rollout → data backfill** for forward/backward compatibility.
+- Back up, test restores, and prepare rollback plans when data changes break compatibility.
 
-Compose không tự tạo database transaction hay distributed lock chỉ vì bạn khai báo `service_completed_successfully`.
+Compose does not create database transactions or distributed locks simply because you declare `service_completed_successfully`.
 
-## 6. Exit code là hợp đồng quan trọng nhất của init job
+## 6. Exit Code Is the Most Important Contract of an Init Job
 
-Compose dựa vào việc container job **kết thúc với mã thoát 0**. Một script ghi `echo "migration failed"` rồi vẫn `exit 0` sẽ khiến Compose hiểu sai là init thành công.
+Compose relies on the job container **exiting with code 0**. A script that logs `echo "migration failed"` and still runs `exit 0` tricks Compose into treating initialization as successful.
 
-### 6.1. Mẫu shell script nên dùng
+### 6.1. Recommended Shell Script Pattern
 
 ```sh
 #!/bin/sh
 set -eu
 
-# Làm việc thật: kiểm tra kết nối, chạy migration có kiểm soát.
+# Do real work: check connectivity, run controlled migrations.
 run_migrations
 
-# Nếu run_migrations thất bại và trả mã khác 0,
-# set -e giúp script kết thúc thay vì tiếp tục.
+# If run_migrations fails and returns non-zero,
+# set -e terminates the script instead of continuing.
 echo "INITIALIZATION_SUCCEEDED"
 ```
 
-Đây là **mẫu diễn giải**, hàm `run_migrations` phải có thật trong image/script khi triển khai. Trong nhiều shell, `set -e` có ngoại lệ ở các vị trí như điều kiện `if`, `&&`/`||` và pipeline; không xem nó là cơ chế chống nuốt lỗi tuyệt đối.
+This is an **illustrative pattern**; `run_migrations` must exist in the deployed image/script. In many shells, `set -e` has exceptions in places like `if` conditions, `&&`/`||`, and pipelines; do not treat it as an infallible guard against swallowing errors.
 
-### 6.2. PostgreSQL psql phải trả lỗi khi SQL thất bại
+### 6.2. PostgreSQL `psql` Must Fail on SQL Errors
 
-`psql` có tùy chọn `-v ON_ERROR_STOP=1`:
+`psql` has the `-v ON_ERROR_STOP=1` option:
 
 ```bash
 psql -h db -U lab -d labdb \
@@ -292,47 +292,47 @@ psql -h db -U lab -d labdb \
   -c "CREATE TABLE IF NOT EXISTS bootstrap_marker (id integer PRIMARY KEY, label text NOT NULL)"
 ```
 
-Khi SQL lỗi, tùy chọn giúp `psql` dừng và trả trạng thái lỗi theo cơ chế của client. Nếu chỉ log lỗi mà script chạy tiếp và command cuối thành công, shell có thể trả `0` dù migration đã hỏng.
+When SQL fails, this option makes `psql` stop and return the client's error status. If you only log errors while the script continues and the final command succeeds, the shell may exit `0` even though the migration broke.
 
-Không thực hiện những kiểu sau khi muốn gate thất bại chính xác:
+Avoid patterns like this when you want the gate to fail accurately:
 
 ```sh
-# Ví dụ SAI về mặt kiểm soát lỗi; không dùng cho migration thật:
+# WRONG example for error control; do not use in real migrations:
 psql -h db -U lab -d labdb -c "INVALID SQL" || true
 echo "done"
 ```
 
-`|| true` biến lỗi SQL thành thành công của biểu thức, khiến process dễ thoát mã 0. Tương tự, một command `; echo done` có thể che mã lỗi trước đó nếu script không xử lý đúng.
+`|| true` converts an SQL failure into expression success, letting the process exit 0. Similarly, a trailing `; echo done` can mask a prior exit code if the script fails to propagate errors properly.
 
-### 6.3. Không giấu lỗi bằng retry vô hạn
+### 6.3. Do Not Hide Failures with Infinite Retries
 
-Một init job có thể retry kết nối một số lần theo thời gian giới hạn, nhưng nếu backend không bao giờ sẵn sàng, job nên **kết thúc khác 0** và báo nguyên nhân đủ để chẩn đoán. Để job ngủ vô hạn hoặc restart vô hạn khiến `service_completed_successfully` không bao giờ mở gate, đồng thời làm automation/CI không có điểm dừng hữu ích.
+An init job can retry connecting a bounded number of times, but if the backend never becomes ready, the job should **exit non-zero** with enough diagnostic context. Letting the job sleep forever or restart indefinitely prevents `service_completed_successfully` from ever opening the gate while leaving automation/CI without a useful stopping point.
 
-## 7. Bài thực hành: db healthy → init exit 0 → app start
+## 7. Hands-On Lab: `db healthy → init exit 0 → app start`
 
-Lab dùng **ba service** trong một `compose.yaml` và một **named volume**. Không cần cài PostgreSQL trên máy host. Database và client đều là các container thuộc Compose project.
+The lab uses **three services** in a single `compose.yaml` and one **named volume**. No PostgreSQL installation on the host is needed. Both database and client are containers in the Compose project.
 
-Mục tiêu quan sát:
+Observation goals:
 
-1. PostgreSQL phải **healthy** trước khi `init` được chạy.
-2. `init` tạo bảng đánh dấu và **kết thúc mã 0**.
-3. `app` chỉ bắt đầu khi điều kiện `service_completed_successfully` của `init` đã đạt, rồi tự kiểm tra bảng.
-4. Nếu cố ý làm `init` trả mã 17, `app` **không được mở gate** trong lượt khởi động đó.
+1. PostgreSQL must be **healthy** before `init` runs.
+2. `init` creates a marker table and **exits with code 0**.
+3. `app` starts only after `init`'s `service_completed_successfully` condition is met, then verifies the table itself.
+4. If `init` is intentionally forced to return code 17, `app` **must not pass the gate** during that startup run.
 
-Tất cả tên và mật khẩu trong lab đều là **dữ liệu giả dùng cho học tập**. Không dùng chúng trong môi trường có dữ liệu thật.
+All names and passwords in this lab are **dummy data for learning**. Never use them in environments with real data.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
-Tạo thư mục riêng:
+Create a dedicated directory:
 
 ```text
 compose-one-shot-init-lab/
   compose.yaml
 ```
 
-Các dữ liệu PostgreSQL của lab sẽ nằm trên named volume `db_data` do Compose quản lý. Không cần file migration bên ngoài vì SQL nhỏ được nhúng trực tiếp trong command của service init.
+The lab's PostgreSQL data will reside on the Compose-managed `db_data` named volume. No external migration files are needed since the small SQL statements are embedded directly in the init service's command.
 
-### 7.2. Tạo `compose.yaml`
+### 7.2. Create `compose.yaml`
 
 ```yaml
 name: compose-one-shot-init-lab
@@ -400,38 +400,38 @@ volumes:
   db_data: {}
 ```
 
-**Vai trò của từng service:**
+**Role of each service:**
 
-| Service | Loại workload | Điều kiện cần chờ | Kết quả dự kiến |
+| Service | Workload Type | Condition Waited On | Expected Outcome |
 |---|---|---|---|
-| `db` | PostgreSQL long-running | Không phụ thuộc service nào | Sẵn sàng qua TCP healthcheck |
-| `init` | Job one-shot | `db: service_healthy` | Tạo/cập nhật bảng, in `INIT_SUCCEEDED` rồi **exited (0)** |
-| `app` | Ứng dụng mô phỏng long-running | `db: service_healthy` và `init: service_completed_successfully` | Kiểm tra marker bằng SQL, in `APP_STARTED_AFTER_INIT` rồi tiếp tục `sleep` |
+| `db` | Long-running PostgreSQL | None | Ready via TCP healthcheck |
+| `init` | One-shot job | `db: service_healthy` | Creates/updates table, prints `INIT_SUCCEEDED`, then **exited (0)** |
+| `app` | Simulated long-running app | `db: service_healthy` and `init: service_completed_successfully` | Verifies marker via SQL, prints `APP_STARTED_AFTER_INIT`, then sleeps |
 
-**Vì sao dùng cùng image PostgreSQL cho `db`, `init` và `app`?** Image `postgres:16-alpine` chứa công cụ `psql` để minh họa một dependency graph tự chứa, không cần viết Dockerfile hay cài thêm package. Trong dự án thật, image ứng dụng sẽ là image riêng và job migration có thể dùng cùng image release của ứng dụng để tránh lệch version.
+**Why use the same PostgreSQL image for `db`, `init`, and `app`?** `postgres:16-alpine` includes `psql`, demonstrating a self-contained dependency graph without needing a Dockerfile or installing extra packages. In real projects, the application uses its own image, and migration jobs may share the application's release image to prevent version drift.
 
-**Vì sao `db` có volume?** PostgreSQL vẫn giữ dữ liệu qua recreate container trong phạm vi cùng Compose project. Điều đó giúp kiểm tra việc job có thể chạy lại trên dữ liệu đã có. Đừng dùng `down -v` khi chưa chắc muốn xóa volume.
+**Why does `db` have a volume?** PostgreSQL preserves data across container recreates within the same Compose project. That lets us test re-running the job against existing data. Do not run `down -v` unless you mean to delete the volume.
 
-**Vì sao escape `$$LAB_INIT_FAIL`?** Trong giá trị `compose.yaml`, `$$` yêu cầu Compose giữ lại `$` để **shell trong container** xử lý `$LAB_INIT_FAIL`. Nếu viết `$LAB_INIT_FAIL` trực tiếp trong command YAML, Compose có thể nội suy từ môi trường **host**, khiến bài thử kiểm tra nhầm tầng.
+**Why escape `$$LAB_INIT_FAIL`?** Inside `compose.yaml` values, `$$` tells Compose to preserve a literal `$` so the **container shell** evaluates `$LAB_INIT_FAIL`. Writing `$LAB_INIT_FAIL` directly in the YAML command would make Compose interpolate it from the **host** environment, testing the wrong layer.
 
-**Vì sao dùng `restart: "no"`?** Job cần kết thúc và để lại exit code. Tránh restart tự động liên tục làm bạn không xác định được thất bại. Đây là chính sách restart của container init, không phải một lệnh bảo đảm exactly-once.
+**Why use `restart: "no"`?** The job needs to finish and leave an exit code behind. Avoid automatic continuous restarts that obscure failures. This is the init container's restart policy, not an exactly-once guarantee.
 
-### 7.3. Kiểm tra cấu hình trước khi chạy
+### 7.3. Validating Configuration Before Running
 
-Trong thư mục bài lab:
+In the lab directory:
 
 ```bash
 docker compose config --quiet
 docker compose config
 ```
 
-`config --quiet` phát hiện lỗi mô hình và YAML. `config` hiển thị mô hình sau nội suy để bạn kiểm tra các điều kiện `service_healthy`, `service_completed_successfully` và giá trị `LAB_INIT_FAIL`.
+`config --quiet` catches model and YAML errors. `config` displays the interpolated model so you can verify `service_healthy`, `service_completed_successfully`, and `LAB_INIT_FAIL`.
 
-**Chú ý:** Bài lab cố ý dùng mật khẩu giả hiển thị trong YAML. Với stack thật, `docker compose config` có thể phơi lộ bí mật từ `environment`, `env_file` hoặc nguồn nội suy; không đăng output nguyên trạng lên ticket/log công khai.
+**Attention:** The lab intentionally displays a dummy password in YAML. In real stacks, `docker compose config` can expose secrets from `environment`, `env_file`, or interpolation sources; never post raw output to public tickets or logs.
 
-Nếu Compose báo không hỗ trợ `service_completed_successfully`, hãy kiểm tra `docker compose version` và phiên bản Compose V2 phù hợp, không xóa điều kiện để “cho chạy qua” vì như vậy bạn sẽ mất hợp đồng chờ migration thành công.
+If Compose reports `service_completed_successfully` is unsupported, verify `docker compose version` and use a suitable Compose V2 version rather than removing the condition "just to get it running," which would lose the contract waiting on migration success.
 
-### 7.4. Khởi động toàn bộ stack
+### 7.4. Starting the Entire Stack
 
 ```bash
 docker compose up -d
@@ -439,14 +439,14 @@ docker compose ps -a
 docker compose logs --no-color db init app
 ```
 
-Lần đầu có thể cần Docker tải image và PostgreSQL khởi tạo database trong named volume. Compose sẽ xử lý graph phụ thuộc theo thứ tự:
+On the first run, Docker may pull the image and PostgreSQL initializes the database inside the named volume. Compose processes the dependency graph in order:
 
-1. Tạo/khởi động `db`.
-2. Đợi healthcheck `db` chuyển thành `healthy`.
-3. Chạy `init`. Nếu SQL thành công, init in `INIT_SUCCEEDED` và **kết thúc mã 0**.
-4. Khi điều kiện hoàn tất thành công được đáp ứng, khởi động `app`. App đọc bảng và in `APP_STARTED_AFTER_INIT`.
+1. Create/start `db`.
+2. Wait for `db`'s healthcheck to transition to `healthy`.
+3. Run `init`. If SQL succeeds, init prints `INIT_SUCCEEDED` and **exits with code 0**.
+4. Once successful completion is satisfied, start `app`. App reads the table and prints `APP_STARTED_AFTER_INIT`.
 
-Lệnh `docker compose ps -a` có thể cho thấy:
+`docker compose ps -a` should show something like:
 
 ```text
 db    running (healthy)
@@ -454,9 +454,9 @@ init  exited (0)
 app   running
 ```
 
-Đây là **mô tả trạng thái mong đợi**, không phải output Docker đầy đủ; tên container, thời điểm và cách hiển thị phụ thuộc phiên bản Compose.
+This is an **illustration of expected states**, not exact Docker output; container names, timestamps, and formatting vary by Compose version.
 
-### 7.5. Kiểm chứng init đã hoàn thành và app thấy dữ liệu
+### 7.5. Verifying Init Completed and App Sees the Data
 
 ```bash
 docker compose logs --no-color init
@@ -464,19 +464,19 @@ docker compose logs --no-color app
 docker compose ps -a init app
 ```
 
-Kiểm tra hai mốc:
+Check two milestones:
 
-- `init` có `INIT_SUCCEEDED`, kết thúc với **exit code 0**.
-- `app` có `APP_STARTED_AFTER_INIT`, nghĩa là trong bài lab nó đã đọc marker thành công.
+- `init` logged `INIT_SUCCEEDED` and terminated with **exit code 0**.
+- `app` logged `APP_STARTED_AFTER_INIT`, meaning in this lab it successfully read the marker.
 
-Có thể truy vấn database từ chính container `db` qua công cụ `psql`:
+You can query the database directly from the `db` container via `psql`:
 
 ```bash
 docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT id, label FROM bootstrap_marker"
 ```
 
-Kỳ vọng bảng chỉ có một dòng:
+Expect the table to contain one row:
 
 ```text
  id | label
@@ -484,11 +484,11 @@ Kỳ vọng bảng chỉ có một dòng:
   1 | ready
 ```
 
-Trong lab, truy vấn qua socket của container `db` sử dụng cơ chế xác thực local mà image PostgreSQL thiết lập. Với triển khai thật, phải kiểm tra phương thức xác thực và quyền truy vấn của môi trường cụ thể, không coi cách truy vấn này là phương án bảo mật chung.
+In the lab, querying via the `db` container's socket uses the local authentication setup configured by the PostgreSQL image. In real deployments, verify environment-specific authentication methods and query permissions instead of treating this query pattern as a general security practice.
 
-### 7.6. Thử thực thi lại và kiểm chứng idempotency
+### 7.6. Testing Re-Execution and Verifying Idempotency
 
-Trong một project lab không chứa dữ liệu thật, hãy dừng/xóa container nhưng **giữ named volume**:
+In a lab project containing no real data, stop/remove containers while **keeping the named volume**:
 
 ```bash
 docker compose down
@@ -498,23 +498,23 @@ docker compose exec -T db psql -U lab -d labdb \
   -c "SELECT count(*) FROM bootstrap_marker"
 ```
 
-Kết quả `count(*)` vẫn phải là `1`. Đó là nhờ SQL `ON CONFLICT` và `CREATE TABLE IF NOT EXISTS` trong job demo, **không phải vì Compose bảo đảm chỉ chạy một lần vĩnh viễn**.
+`count(*)` must still be `1`. That comes from SQL `ON CONFLICT` and `CREATE TABLE IF NOT EXISTS` in the demo job, **not because Compose guarantees once-forever execution**.
 
-Lưu ý: `docker compose down` mặc định giữ **named volume** `db_data`. Nếu bạn dùng `down -v`, dữ liệu DB của lab có thể bị xóa; đừng thêm tùy chọn đó khi chưa muốn xóa dữ liệu.
+Note: `docker compose down` preserves the `db_data` **named volume** by default. Using `down -v` deletes the lab's DB data; do not pass that flag unless you want to wipe data.
 
-## 8. Thử đường thất bại: init exit 17 thì app bị chặn
+## 8. Testing the Failure Path: `init` Exits 17 and Blocks `app`
 
-Để quan sát gate thất bại một cách có kiểm soát, bài lab có biến `LAB_INIT_FAIL`. Khi biến này bằng `true`, script `init` thoát mã `17` **trước khi chạy SQL**.
+To observe the failure gate cleanly, the lab provides `LAB_INIT_FAIL`. When set to `true`, the `init` script exits with code `17` **before running SQL**.
 
-### 8.1. Dừng stack cũ, giữ volume
+### 8.1. Stop the Old Stack, Preserving the Volume
 
 ```bash
 docker compose down
 ```
 
-Điều này đảm bảo container `app` cũ không còn chạy, tránh hiểu nhầm nó vẫn chạy dù lượt khởi động mới đang bị gate chặn.
+This ensures no leftover `app` container is still running, preventing the illusion that it ran even though the new startup run is blocked at the gate.
 
-### 8.2. Chạy bài thử trên Bash
+### 8.2. Running the Test on Bash
 
 ```bash
 LAB_INIT_FAIL=true docker compose up -d
@@ -522,9 +522,9 @@ docker compose ps -a
 docker compose logs --no-color init
 ```
 
-Lệnh `up` được kỳ vọng **báo không thể hoàn thành khởi động toàn bộ graph**, vì `init` kết thúc khác 0. Sau đó `ps -a` cho thấy `init` thất bại và `app` không được khởi động trong lượt này; các chi tiết output phụ thuộc phiên bản Compose.
+`up` is expected to **report it could not complete starting the entire graph**, because `init` exited non-zero. Afterward, `ps -a` shows `init` failed and `app` was not started in this run; exact output formatting varies by Compose version.
 
-### 8.3. Chạy bài thử tương đương trên PowerShell
+### 8.3. Equivalent Test on PowerShell
 
 ```powershell
 $env:LAB_INIT_FAIL = "true"
@@ -534,23 +534,23 @@ docker compose logs --no-color init
 Remove-Item Env:LAB_INIT_FAIL
 ```
 
-Lệnh cuối xóa biến thử nghiệm trong PowerShell. Nếu phiên shell trước đó đã có biến này với một giá trị quan trọng, hãy lưu và khôi phục giá trị cũ thay vì xóa.
+The final command clears the test variable in PowerShell. If your shell session previously held an important value for this variable, save and restore it rather than removing it.
 
-### 8.4. Diễn giải thất bại
+### 8.4. Interpreting the Failure
 
-`init` có thể in:
+`init` prints:
 
 ```text
 SIMULATED_INIT_FAILURE
 ```
 
-và kết thúc với mã `17`. Compose **không được xem điều kiện `service_completed_successfully` là đạt**, dù `db` vẫn healthy. Đây chính là tác dụng của gate: ngăn ứng dụng dựa trên một bước khởi tạo mà bạn biết là đã thất bại.
+and terminates with code `17`. Compose **cannot consider `service_completed_successfully` satisfied**, even though `db` remains healthy. That is the exact purpose of the gate: preventing the application from relying on an initialization step known to have failed.
 
-**Không suy rằng DB chưa có bảng:** named volume vẫn giữ `bootstrap_marker` từ lượt thành công trước đó. Gate kiểm tra **thành công của job trong luồng hiện tại**, không phải phép kiểm chứng toàn bộ lịch sử database.
+**Do not assume the DB lacks the table:** the named volume still holds `bootstrap_marker` from the earlier successful run. The gate checks **success of the job in the current flow**, not the entire historical state of the database.
 
-### 8.5. Khôi phục bài lab
+### 8.5. Restoring the Lab
 
-Sau khi quan sát, hãy bỏ biến mô phỏng lỗi, dọn container cũ và chạy lại:
+After observing, unset the simulated failure variable, clean up old containers, and run again:
 
 ```bash
 docker compose down
@@ -559,71 +559,71 @@ docker compose ps -a
 docker compose logs --no-color init app
 ```
 
-Kết quả mong đợi khi `LAB_INIT_FAIL` không còn được đặt là `init` kết thúc 0 rồi `app` khởi động. Nếu môi trường shell vẫn giữ `LAB_INIT_FAIL=true`, phải loại bỏ/đổi biến đó trước khi chạy, vì biến shell có ưu tiên cao trong nội suy Compose.
+Once `LAB_INIT_FAIL` is no longer set, `init` exits 0 and `app` starts. If your shell environment still has `LAB_INIT_FAIL=true`, clear or change it before running because shell variables take high precedence in Compose interpolation.
 
-**Với hệ thống thật:** trước khi retry, hãy kiểm tra job dừng ở đâu và đã tạo tác động gì. Không nên tự động retry một migration phá schema hoặc một bootstrap job gửi email/thanh toán nếu chưa thiết kế idempotency.
+**In real systems:** before retrying, check where the job stopped and what side effects occurred. Never blindly retry a destructive schema migration or a bootstrap job that sends emails/payments unless idempotency has been designed in.
 
-### 8.6. Dọn lab
+### 8.6. Cleaning Up the Lab
 
 ```bash
 docker compose down
 ```
 
-Lệnh này xóa container/network project nhưng để lại named volume `db_data` theo mặc định. Nếu muốn dọn volume **chỉ của bài lab**, xác nhận đúng project, dữ liệu không cần giữ, rồi dùng quy trình xóa volume đã được phê duyệt. Đừng lấy `docker compose down -v` làm mặc định cho stack có database thật.
+This removes project containers and networks while leaving the `db_data` named volume intact by default. To delete the **lab-only** volume, confirm the exact project and that no data needs keeping, then follow an approved volume cleanup procedure. Never make `docker compose down -v` a habit on stacks with real databases.
 
-## 9. Những ranh giới mà depends_on không tự xử lý
+## 9. Boundaries `depends_on` Does Not Handle Automatically
 
-### 9.1. Startup gating khác availability liên tục
+### 9.1. Startup Gating vs. Continuous Availability
 
-`depends_on` điều phối một phần **chuỗi tạo/khởi động service**. Khi `app` đã chạy:
+`depends_on` orchestrates part of the **service creation/startup chain**. Once `app` is running:
 
-- `db` có thể crash, restart, mất kết nối hoặc chuyển `unhealthy`.
-- Credential có thể hết hạn; secret file có thể được rotate.
-- Network có thể bị gián đoạn; DB có thể chuyển primary/failover.
-- Init job đã thành công trước đó **không chứng minh** trạng thái schema vẫn đúng sau thay đổi ngoài Compose.
+- `db` can crash, restart, lose connectivity, or become `unhealthy`.
+- Credentials can expire; secret files can be rotated.
+- Network disruptions can occur; the DB can fail over to a new primary.
+- A previously successful init job **does not prove** the schema remains valid after changes outside Compose.
 
-`service_completed_successfully` **không phải** cơ chế theo dõi liên tục “init vẫn thành công” hoặc “app sẽ tự restart khi DB không khỏe”. Ứng dụng vẫn cần timeout, retry có giới hạn, circuit breaker, graceful degradation và kiểm tra readiness phù hợp.
+`service_completed_successfully` **is not** continuous monitoring that "init is still valid" or "app will automatically restart if the DB turns unhealthy." Applications still need timeouts, bounded retries, circuit breakers, graceful degradation, and appropriate readiness checks.
 
-### 9.2. Healthcheck tốt phải đo đúng thứ ứng dụng cần
+### 9.2. Good Healthchecks Must Measure What the App Needs
 
-`pg_isready` trả trạng thái database nhận kết nối, không có nghĩa migration đã chạy. Ngược lại, `init` exited 0 không có nghĩa API đã lắng nghe HTTP hoặc worker đã bắt đầu xử lý queue.
+`pg_isready` reports whether the database accepts connections, not whether migrations ran. Conversely, `init` exiting 0 does not mean the API is listening on HTTP or a worker is consuming a queue.
 
-Một chuỗi kiểm tra có trách nhiệm:
+A responsible verification chain:
 
 ```text
-db healthcheck: server nhận kết nối
+db healthcheck: server accepts connections
           |
           v
-init SQL: schema/data bootstrap được xác minh
+init SQL: schema/data bootstrap verified
           |
           v
-app startup: app đọc được schema và khởi động
+app startup: app reads schema and starts
           |
           v
-app healthcheck: HTTP/readiness/queue connectivity tùy chức năng
+app healthcheck: HTTP/readiness/queue connectivity per function
 ```
 
-Các tầng này hỗ trợ nhau chứ không thay thế nhau.
+These layers complement one another rather than replacing one another.
 
-### 9.3. `--no-deps` có thể bỏ qua hợp đồng phụ thuộc
+### 9.3. `--no-deps` Can Bypass the Dependency Contract
 
-Một lệnh như:
+A command like:
 
 ```bash
 docker compose up -d --no-deps app
 ```
 
-được yêu cầu bỏ tự động khởi động các dependency. Đừng dùng nó để “sửa” lỗi init chưa đạt điều kiện trong một triển khai mới; khi đó app có thể chạy thiếu DB/schema hoặc ở trạng thái lỗi. Tùy chọn chỉ phù hợp khi người vận hành hiểu chắc các dependency đã được chuẩn bị độc lập và hệ thống có kiểm tra bổ sung.
+explicitly skips starting dependencies automatically. Do not use it to "work around" a failing init condition in a fresh deployment; `app` could end up running without a DB/schema or in a broken state. This flag is only appropriate when operators know for certain that dependencies were prepared independently and the system performs additional checks.
 
-### 9.4. `docker compose run --rm init` không phải job trong đồ thị `up`
+### 9.4. `docker compose run --rm init` Is Not the Job in the `up` Graph
 
-`docker compose run --rm init` tạo một container **one-off** để chạy service command. Nó có thể tự khởi động dependency theo hành vi Compose, nhưng **không nên xem nó là bằng chứng `init` của project đã hoàn tất thành công cho mọi lần `up` sau đó**.
+`docker compose run --rm init` creates a **one-off** container to execute the service command. It may start dependencies per Compose behavior, yet **it should not be treated as proof that the project's `init` succeeded for subsequent `up` runs**.
 
-Lệnh này có ích cho migration thủ công, nhưng phải ghi rõ ai có quyền thực thi, migration version nào đang chạy, backend nào được tác động và làm sao tránh chạy song song với deployment tự động. Tránh chạy lại một migration nguy hiểm chỉ để ép `app` start.
+This command is useful for manual migrations, provided you document who may run it, which migration version runs, which backend is affected, and how to prevent concurrent execution with automated deployments. Avoid re-running a risky migration just to force `app` to start.
 
-### 9.5. Restart policy không phải retry policy của migration
+### 9.5. Restart Policy Is Not a Migration Retry Policy
 
-Hai cấu hình:
+These two settings:
 
 ```yaml
 services:
@@ -637,46 +637,46 @@ services:
         restart: true
 ```
 
-không có cùng ý nghĩa. `init.restart` là restart policy của container. `app.depends_on.init.restart` liên quan tới phản ứng của Compose trước một số thao tác do Compose điều phối trên dependency. **Không cấu hình restart loop vô hạn để che một job liên tục fail**.
+do not mean the same thing. `init.restart` is the container's restart policy. `app.depends_on.init.restart` controls Compose's reaction to certain Compose-orchestrated operations on the dependency. **Never configure an infinite restart loop to mask a repeatedly failing job**.
 
-### 9.6. Không đồng nhất Compose với orchestrator phân tán
+### 9.6. Do Not Equate Compose with Distributed Orchestrators
 
-Compose chủ yếu điều phối các container gắn với một Docker Engine/project. Nó không tự cung cấp distributed lock hoặc cơ chế singleton job trên nhiều host/cluster. Khi chuyển kiến trúc sang Kubernetes, Swarm hoặc nền tảng khác, phải kiểm tra lại **job semantics, startup ordering, readiness, retries và ownership của migration** theo công cụ mới.
+Compose primarily orchestrates containers tied to a single Docker Engine/project. It does not automatically provide distributed locks or singleton job guarantees across multiple hosts/clusters. When moving an architecture to Kubernetes, Swarm, or another platform, re-verify **job semantics, startup ordering, readiness, retries, and migration ownership** for the new tool.
 
-## 10. Các mẫu khởi tạo một lần thường gặp
+## 10. Common One-Shot Initialization Patterns
 
-| Công việc | Vì sao phù hợp one-shot job? | Điều kiện thành công nên được chứng minh |
+| Task | Why Fit for a One-Shot Job? | Success Criteria to Prove |
 |---|---|---|
-| **Database migration** | Chạy các phiên bản schema cần có trước release | Migration framework hoàn tất, schema version đúng, không lỗi SQL |
-| **Seed dữ liệu tham chiếu** | Nạp roles/currencies/country codes/bảng tra cứu | Có ràng buộc unique, upsert hoặc ledger để không tạo bản ghi trùng |
-| **Tạo bucket/queue/topic** | Service phụ thuộc cần tài nguyên tồn tại | API trả thành công hoặc tài nguyên đã tồn tại với cấu hình tương thích |
-| **Chuẩn bị certificate hoặc key material được phép** | Ứng dụng cần file đúng quyền/định dạng | File tồn tại, định dạng hợp lệ, quyền đọc phù hợp; không in khóa |
-| **Đồng bộ cấu hình khởi tạo** | Cần config ở đúng version trước app startup | Đã publish version mong muốn; rollback/partial failure được xử lý |
-| **Chạy preflight môi trường test** | Test runner cần DB fixture và mock service đã sẵn sàng | Kết thúc mã 0 khi fixture nhất quán; lỗi trả khác 0 |
+| **Database migrations** | Applies required schema versions before release | Migration framework completes, schema version matches, no SQL errors |
+| **Reference data seeding** | Loads roles/currencies/country codes/lookup tables | Unique constraints, upserts, or ledgers prevent duplicate records |
+| **Creating buckets/queues/topics** | Dependent services need resources to exist | API returns success or resource already exists with compatible config |
+| **Preparing authorized certificates or key material** | App needs files with right permissions/format | Files exist, valid format, restricted read permissions; never print keys |
+| **Syncing initial configuration** | Config must be at the right version before app startup | Target version published; rollback/partial failures handled |
+| **Running test environment preflight** | Test runner needs DB fixtures and mocks ready | Exits 0 when fixtures are consistent; errors return non-zero |
 
-**Không phải mọi việc đều cần job riêng.** Một ứng dụng đơn giản có thể tự tạo schema lúc khởi động nếu quy trình đã được thiết kế và kiểm soát. Tuy nhiên, tách migration thành job riêng làm trạng thái thành công/thất bại và thứ tự triển khai dễ quan sát hơn.
+**Not every task needs a separate job.** Simple applications can initialize schemas at startup if the flow is well-designed and controlled. However, separating migrations into their own job makes success/failure status and deployment ordering easier to observe.
 
-### 10.1. Đừng lẫn với `/docker-entrypoint-initdb.d`
+### 10.1. Do Not Confuse with `/docker-entrypoint-initdb.d`
 
-Một số image database (ví dụ PostgreSQL official image) hỗ trợ các script khởi tạo chỉ khi **data directory còn trống** ở lần tạo database đầu. Đây là một cơ chế khác:
+Some database images (such as the official PostgreSQL image) execute initialization scripts only when the **data directory is empty** during initial database creation. That is a different mechanism:
 
-- Các script đó chạy trong quá trình **bootstrap DB lần đầu**.
-- Khi named volume đã có database, việc recreate container **không tự chạy lại** những script bootstrap đó.
-- Một service `init` với `service_completed_successfully` là job **riêng trong đồ thị Compose**, có thể chạy lại khi job container bị thay thế, tùy luồng triển khai.
+- Those scripts run during **first-time DB bootstrap**.
+- Once a named volume contains a database, recreating the container **does not re-run** those bootstrap scripts automatically.
+- An `init` service with `service_completed_successfully` is a **separate job in the Compose graph**, which may re-run whenever the job container is replaced depending on the deployment workflow.
 
-Vì vậy không thể lấy script chạy “lần đầu của volume” để thay thế hoàn toàn migration cần chạy theo version ứng dụng, và ngược lại cũng không nên cho init job chạy lại một bước bootstrap không idempotent.
+Therefore, "volume first-boot" scripts cannot replace versioned application migrations, and conversely a non-idempotent bootstrap step must not be placed in an init job that can run repeatedly.
 
-### 10.2. Tách schema migration và data backfill nếu thời lượng khác nhau
+### 10.2. Split Schema Migrations and Data Backfills When Durations Differ
 
-Một migration thêm cột có thể kết thúc nhanh; backfill nhiều triệu dòng có thể mất hàng giờ. Nếu app chỉ cần schema mới nhưng không bắt buộc đợi toàn bộ backfill, nên tách giai đoạn và thiết kế tương thích dữ liệu theo release, thay vì buộc `app` đứng chờ một job dài không cần thiết.
+Adding a column may finish quickly, while backfilling millions of rows can take hours. If the app only requires the new schema and does not strictly need to wait for the entire backfill, split the phases and design release-compatible data handling instead of forcing `app` to block on a long job unnecessarily.
 
-Nếu app thật sự cần hoàn tất backfill trước khi đọc, gate có thể hợp lý, nhưng phải tính timeout CI, tài nguyên, rollback, giám sát và tác động tới thời gian ngừng dịch vụ.
+If the app genuinely must wait for backfill completion before reading, gating can make sense, provided you account for CI timeouts, resources, rollbacks, monitoring, and downtime impact.
 
-## 11. Quy trình xử lý khi init job bị lỗi
+## 11. Workflow for Handling a Failed Init Job
 
-Đừng bắt đầu bằng việc xóa volume hoặc chạy `up --force-recreate` nhiều lần. Hãy xác định **lỗi ở đâu và có thể retry an toàn không**.
+Do not start by deleting volumes or running `up --force-recreate` repeatedly. Determine **where it failed and whether retrying is safe**.
 
-### 11.1. Bước chẩn đoán
+### 11.1. Diagnostic Steps
 
 ```bash
 docker compose config --quiet
@@ -684,72 +684,72 @@ docker compose ps -a
 docker compose logs --no-color --tail=100 db init app
 ```
 
-Kiểm tra:
+Check:
 
-1. `db` đã healthy chưa? Healthcheck có sai host/port, user/database hoặc thiếu binary không?
-2. `init` đã **bắt đầu** chưa hay đang chờ `db` healthy?
-3. `init` đã **exited (0)** hay exited với mã khác 0? Mã lỗi có phản ánh lỗi SQL/credential thật không?
-4. Script có dùng `set -e`, `psql -v ON_ERROR_STOP=1` và kiểm tra các bước quan trọng không?
-5. Job đã tạo một phần schema/dữ liệu chưa? Có lock/version ledger hoặc transaction không?
-6. `app` bị chặn bởi gate hay được start rồi fail vì lý do khác?
-7. Compose CLI version và project name có đúng với môi trường dự kiến không?
+1. Is `db` healthy? Could the healthcheck have the wrong host/port, user/database, or missing binary?
+2. Has `init` **started**, or is it still waiting on `db` healthy?
+3. Did `init` **exit (0)** or exit non-zero? Does the exit code reflect an actual SQL/credential error?
+4. Does the script use `set -e`, `psql -v ON_ERROR_STOP=1`, and verify critical steps?
+5. Did the job partially modify schemas or data? Is there a lock/version ledger or transaction?
+6. Was `app` blocked by the gate, or did it start and fail for another reason?
+7. Do the Compose CLI version and project name match the expected environment?
 
-### 11.2. Bảng lỗi thường gặp
+### 11.2. Common Failure Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Biện pháp |
+| Symptom | Possible Cause | Action |
 |---|---|---|
-| `app` start trước khi migration xong | Chỉ dùng `depends_on` ngắn hoặc `service_started` | Dùng `condition: service_completed_successfully` với dependency là job |
-| `init` bắt đầu khi DB chưa sẵn sàng | Chưa có `service_healthy` hoặc healthcheck DB chưa đo đúng | Thêm healthcheck và điều kiện cho `init` |
-| `init` chạy vô hạn, `app` không start | Job chứa daemon/sleep vô hạn hoặc retry loop không giới hạn | Tách job hữu hạn, đặt timeout/retry có giới hạn |
-| Log SQL có lỗi nhưng `init` exited 0 | Script nuốt lỗi (`|| true`), thiếu `ON_ERROR_STOP`, exit code sai | Sửa script để propagate mã lỗi |
-| `init` exited nonzero, `app` bị chặn | Đây là hành vi đúng của gate | Đọc log, sửa root cause, đánh giá tác động từng phần trước khi retry |
-| `db` healthy nhưng `psql` migration auth fail | `pg_isready` không chứng minh quyền/mật khẩu | Kiểm tra identity/credential, scope và kết nối SQL thật |
-| `down`/`up` khiến init chạy lại | Container job cũ bị xóa; Compose không giữ once-ledger vĩnh viễn | Làm job idempotent, dùng migration history/lock |
-| Seed tạo dữ liệu trùng khi retry | Không có unique key/upsert/transaction | Thiết kế upsert và ràng buộc dữ liệu |
-| Hai CI jobs cùng migration một DB | Không có distributed lock hoặc môi trường test riêng | Tách DB/project hoặc dùng migration locking được hỗ trợ |
-| `init` đọc secret cũ sau rotation | Container chưa recreate, mount/cache chưa cập nhật | Cấp lại secret có kiểm soát; kiểm tra bằng auth test không in giá trị |
-| Job exit 0 nhưng schema sai | Command chỉ echo success hoặc kiểm tra thiếu | Thêm phép kiểm tra schema/version làm exit code quyết định |
-| `docker compose run --rm init` đã chạy mà `up` vẫn xử lý init | One-off container và graph `up` không phải một lần thực thi duy nhất | Không dùng `run` làm ledger; kiểm soát migration ở backend |
-| Dùng `--no-deps app` nhưng app lỗi | Cố ý bỏ dependency startup | Chạy đúng graph hoặc xác minh dependency đã sẵn sàng ngoài Compose |
+| `app` starts before migrations finish | Used short `depends_on` or `service_started` | Use `condition: service_completed_successfully` on the job dependency |
+| `init` starts before DB is ready | Missing `service_healthy` or DB healthcheck doesn't measure properly | Add proper healthcheck and condition to `init` |
+| `init` runs forever, `app` never starts | Job runs a daemon/infinite sleep or unbounded retry loop | Make job finite with bounded retries/timeouts |
+| SQL log shows errors yet `init` exited 0 | Script swallowed error (`|| true`), missing `ON_ERROR_STOP`, wrong exit code | Fix script to propagate error codes |
+| `init` exited non-zero, `app` is blocked | Expected behavior of the gate | Read logs, fix root cause, assess partial side effects before retrying |
+| `db` healthy yet `psql` migration auth fails | `pg_isready` does not prove permissions/password | Check identity/credentials, scope, and real SQL connectivity |
+| `down`/`up` re-runs `init` | Old job container was removed; Compose keeps no permanent once-ledger | Make job idempotent, use migration history/locks |
+| Seed inserts duplicate rows on retry | Missing unique keys/upserts/transactions | Design upserts and data constraints |
+| Two CI jobs migrate the same DB concurrently | No distributed lock or isolated test environments | Separate DBs/projects or use supported migration locking |
+| `init` reads stale secret after rotation | Container not recreated, mount/cache not refreshed | Re-provide secret in a controlled way; verify with auth check without printing value |
+| Job exits 0 yet schema is wrong | Command simply echoed success or skipped verification | Add schema/version check driving the exit code |
+| `docker compose run --rm init` ran yet `up` still handles `init` | One-off container and `up` graph are not a single global execution | Do not use `run` as a ledger; track migrations in the backend |
+| Used `--no-deps app` and app failed | Intentionally skipped dependency startup | Run full graph or verify dependencies are ready outside Compose |
 
-### 11.3. Một chiến lược retry an toàn
+### 11.3. A Safe Retry Strategy
 
-Khi job fail:
+When a job fails:
 
-1. Dừng thao tác retry tự động nếu công việc có side effect khó đảo ngược.
-2. Đọc log và mã lỗi, xác định bước SQL nào thành công một phần.
-3. Xác nhận dữ liệu/volume/secret/network trước khi sửa.
-4. Sửa **nguồn lỗi thực sự**: migration script, quyền DB, thứ tự readiness hoặc cấu hình.
-5. Dùng migration ledger/transaction/lock để bảo đảm retry không tạo tác động nhân đôi.
-6. Recreate hoặc chạy lại **job có chủ đích**, rồi đợi exit 0 trước khi khởi động dependent.
-7. Chạy kiểm tra ứng dụng và xác nhận không còn trạng thái không nhất quán.
+1. Halt automatic retries if the task has hard-to-reverse side effects.
+2. Read logs and exit codes; identify which SQL steps partially succeeded.
+3. Verify data/volumes/secrets/networks before making changes.
+4. Fix the **actual root cause**: migration script, DB privileges, readiness ordering, or configuration.
+5. Use migration ledgers/transactions/locks so retries do not duplicate effects.
+6. Intentionally recreate or rerun the **job**, then wait for exit 0 before starting dependents.
+7. Run application checks and confirm no inconsistent state remains.
 
-Trong lab, có thể dùng `docker compose down` rồi `docker compose up -d` để tạo graph mới trên cùng named volume. Trong production, thao tác này cũng dừng database và app, nên không coi đây là cách sửa lỗi chung.
+In the lab, you can use `docker compose down` followed by `docker compose up -d` to build a fresh graph over the same named volume. In production, this also stops the database and app, so do not treat it as a general-purpose fix.
 
-## 12. Bảo mật, dữ liệu bền vững và khả năng tái tạo
+## 12. Security, Persistent Data, and Reproducibility
 
-### 12.1. Không đưa credential thật vào YAML hoặc log
+### 12.1. Never Put Real Credentials in YAML or Logs
 
-Password trong bài lab là chuỗi giả nhằm làm ví dụ tự chứa. Trong môi trường thật:
+Passwords in this lab are dummy strings to keep the example self-contained. In real environments:
 
-- Ưu tiên secret manager/Compose secrets và cơ chế đọc `*_FILE` khi image hỗ trợ.
-- Không hard-code token/password trong `compose.yaml`, `Dockerfile ARG/ENV`, script migration commit Git hoặc command CLI có thể bị ghi lịch sử.
-- Không bật `set -x` quanh câu lệnh dùng credential; không xuất connection string chứa password.
-- Không công khai `docker compose config` hay `docker inspect` nguyên trạng nếu cấu hình có giá trị nhạy cảm.
-- Không nhầm việc job container đã bị xóa với việc secret đã được revoke.
+- Prefer secret managers/Compose secrets and `*_FILE` mechanisms when supported by the image.
+- Never hardcode tokens/passwords in `compose.yaml`, `Dockerfile ARG/ENV`, Git-committed migration scripts, or CLI commands saved to shell history.
+- Never enable `set -x` around commands using credentials; never print connection strings containing passwords.
+- Never expose raw `docker compose config` or `docker inspect` output if configuration holds sensitive values.
+- Do not confuse deleting a job container with revoking a secret.
 
-### 12.2. Named volume giữ dữ liệu, không bảo đảm backup
+### 12.2. Named Volumes Persist Data; They Do Not Guarantee Backups
 
-Trong lab, `db_data` tồn tại độc lập với vòng đời job/app container. Điều này giúp kiểm tra idempotency sau `down`/`up`. Tuy nhiên, trong production:
+In the lab, `db_data` persists independently of job/app container lifecycles. This allows testing idempotency across `down`/`up`. In production, however:
 
-- Named volume không tự tạo backup/restore có thể kiểm chứng.
-- Một migration hỏng có thể ghi dữ liệu sai **vào chính volume bền vững**.
-- Không giải quyết migration fail bằng `docker compose down -v` trừ khi đó là môi trường test cô lập và bạn chủ động muốn xóa dữ liệu.
-- Thực hiện backup nhất quán và thử restore trước những migration rủi ro.
+- Named volumes do not automatically provide verifiable backup/restore.
+- A broken migration can write corrupted data **into the persistent volume itself**.
+- Do not solve a failed migration with `docker compose down -v` unless it is an isolated test environment and you intentionally want to wipe data.
+- Perform consistent backups and test restores prior to risky migrations.
 
-### 12.3. CI phải phân biệt khởi tạo và kiểm thử
+### 12.3. CI Must Separate Initialization from Testing
 
-Một pipeline test tích hợp thường có:
+An integration test pipeline typically looks like:
 
 ```text
 docker compose config --quiet
@@ -758,49 +758,49 @@ docker compose config --quiet
 docker compose up (db -> init -> app)
            |
            v
-Xác minh app healthy / integration tests
+Verify app healthy / integration tests
            |
            v
-Thu logs, test artifacts (không chứa secrets)
+Collect logs, test artifacts (no secrets)
            |
            v
-Cleanup container/network/volume đúng chính sách
+Clean up containers/networks/volumes per policy
 ```
 
-Phải quyết định rõ test data có cần giữ để điều tra lỗi không. Với CI job độc lập, dùng project name và volume tách biệt để tránh hai job ghi cùng database. Các job init **không tự được serialize xuyên qua nhiều project** chỉ vì cùng dùng `service_completed_successfully`.
+Decide explicitly whether test data should be preserved to investigate failures. For independent CI jobs, use isolated project names and volumes so two jobs never write to the same database. Init jobs **are not automatically serialized across multiple projects** simply by using `service_completed_successfully`.
 
-## 13. Checklist triển khai one-shot initialization
+## 13. Checklist for One-Shot Initialization Implementation
 
-- [ ] Công việc thật sự **hữu hạn**, không phải một daemon cần chạy liên tục.
-- [ ] Job được khai báo là **service** riêng, với `command` rõ ràng và exit code quyết định kết quả.
-- [ ] Database/broker dependency có `healthcheck` phù hợp và job dùng `condition: service_healthy` khi cần.
-- [ ] Ứng dụng phụ thuộc job với **`condition: service_completed_successfully`**, không chỉ `service_started`.
-- [ ] Script không nuốt lỗi, dùng cơ chế dừng khi SQL/command thất bại và trả mã khác 0.
-- [ ] Job có thể **chạy lại an toàn** hoặc có migration version ledger/lock để chống trùng tác động.
-- [ ] Tôi không kỳ vọng Compose bảo đảm exactly-once xuyên mọi lần recreate, CI runner hoặc daemon.
-- [ ] Tôi biết sửa job lỗi phải kiểm tra side effects trước khi retry/recreate.
-- [ ] `restart: "no"` của job và `depends_on.restart` được hiểu là hai khái niệm khác nhau.
-- [ ] Tôi không dùng `required: false` hoặc `--no-deps` để bỏ qua một migration bắt buộc.
-- [ ] App vẫn có retry/timeouts/readiness checks khi dependency bị lỗi **sau** lúc startup gate đã mở.
-- [ ] Image và công cụ migration phù hợp version/schema của ứng dụng, không trộn migration từ release khác.
-- [ ] Có backup/restore phù hợp trước migration tác động dữ liệu bền vững.
-- [ ] Không in mật khẩu/token trong Compose YAML production, log, CI hay build image.
-- [ ] Tôi đã chạy `docker compose config --quiet`, `ps -a`, đọc logs và quan sát exit code trước khi xác nhận triển khai thành công.
+- [ ] The task is genuinely **finite**, not a daemon meant to run continuously.
+- [ ] The job is declared as a dedicated **service**, with an explicit `command` and an authoritative exit code.
+- [ ] Database/broker dependencies have proper `healthcheck`s and the job uses `condition: service_healthy` where needed.
+- [ ] The application depends on the job with **`condition: service_completed_successfully`**, not merely `service_started`.
+- [ ] Scripts do not swallow errors, stop on SQL/command failures, and return non-zero exit codes.
+- [ ] The job can **re-run safely** or uses a migration version ledger/lock to prevent duplicate effects.
+- [ ] I do not expect Compose to guarantee exactly-once execution across recreates, CI runners, or daemons.
+- [ ] I know fixing a failed job requires checking side effects before retrying/recreating.
+- [ ] `restart: "no"` on the job and `depends_on.restart` are understood as two different concepts.
+- [ ] I do not use `required: false` or `--no-deps` to skip a mandatory migration.
+- [ ] The app still implements retries/timeouts/readiness checks if dependencies fail **after** the startup gate opens.
+- [ ] Images and migration tools match the application's version/schema, without mixing migrations from other releases.
+- [ ] Proper backup/restore exists before migrations touching persistent data.
+- [ ] No passwords/tokens are printed in production Compose YAML, logs, CI, or image builds.
+- [ ] I ran `docker compose config --quiet`, `ps -a`, read logs, and verified exit codes before confirming deployment success.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Điểm khác biệt giữa `service_started` và `service_completed_successfully` đối với một migration job là gì?
-2. Vì sao `init` phụ thuộc `db: service_healthy` nhưng `app` phụ thuộc `init: service_completed_successfully`?
-3. Một job chỉ ghi “Migration failed” rồi `exit 0` gây ra sai lệch nào trong graph Compose?
-4. Vì sao phải dùng `psql -v ON_ERROR_STOP=1` và truyền lỗi shell ra exit code?
-5. Nếu `init` đã exited (0), điều này có bảo đảm `db` vẫn khỏe ở mọi thời điểm sau đó không?
-6. Vì sao `docker compose down` rồi `up` có thể làm chạy lại job dù volume PostgreSQL vẫn giữ dữ liệu?
-7. `CREATE TABLE IF NOT EXISTS` có đủ để đảm bảo mọi migration production idempotent và chạy đồng thời an toàn không?
-8. Tác dụng của `restart: "no"` trên job khác gì `depends_on.init.restart: true`?
-9. Khi job init thất bại, tại sao không nên lập tức xóa named volume để thử lại?
-10. Vì sao `docker compose run --rm init` không tự tạo một ledger exactly-once cho các lần `docker compose up`?
+1. What is the difference between `service_started` and `service_completed_successfully` for a migration job?
+2. Why does `init` depend on `db: service_healthy`, while `app` depends on `init: service_completed_successfully`?
+3. What discrepancy in the Compose graph is caused by a job that prints "Migration failed" and then runs `exit 0`?
+4. Why must you use `psql -v ON_ERROR_STOP=1` and propagate shell errors to the exit code?
+5. If `init` exited (0), does that guarantee `db` remains healthy at every future moment?
+6. Why can `docker compose down` followed by `up` re-run the job even though PostgreSQL's volume preserved data?
+7. Is `CREATE TABLE IF NOT EXISTS` enough to make all production migrations idempotent and concurrency-safe?
+8. How does `restart: "no"` on a job differ from `depends_on.init.restart: true`?
+9. When an init job fails, why should you not immediately delete the named volume to retry?
+10. Why does `docker compose run --rm init` not create an exactly-once ledger for subsequent `docker compose up` runs?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Compose Specification — services: depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on)
 - [Docker Compose — Control startup and shutdown order](https://docs.docker.com/compose/how-tos/startup-order/)
@@ -814,4 +814,4 @@ Phải quyết định rõ test data có cần giữ để điều tra lỗi kh�
 - [PostgreSQL — psql documentation](https://www.postgresql.org/docs/current/app-psql.html)
 - [PostgreSQL — pg_isready documentation](https://www.postgresql.org/docs/current/app-pg-isready.html)
 
-**Ghi nhớ:** Dùng `service_completed_successfully` để biểu diễn đúng yêu cầu **“job khởi tạo phải chạy xong với exit code 0 trước khi app được start”**. Ghép `service_healthy` cho dependency cần readiness, viết job có exit code đáng tin và idempotent, rồi kiểm chứng bằng `docker compose ps -a`, logs và phép thử SQL/ứng dụng. **Compose điều phối thứ tự cho một lượt khởi động; nó không tự bảo đảm exactly-once, transaction, migration lock hoặc tính sẵn sàng liên tục sau đó.**
+**Key takeaway:** Use `service_completed_successfully` to accurately express **"the initialization job must finish with exit code 0 before the app starts"**. Pair `service_healthy` for dependencies requiring readiness, write jobs with reliable exit codes and idempotency, and verify via `docker compose ps -a`, logs, and SQL/application checks. **Compose orchestrates order for a startup run; it does not automatically guarantee exactly-once execution, transactions, migration locks, or continuous availability afterward.**

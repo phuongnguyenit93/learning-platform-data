@@ -1,206 +1,206 @@
-# Đọc trạng thái Healthy, Progressing, Degraded, Suspended, Missing và Unknown
+# Reading Healthy, Progressing, Degraded, Suspended, Missing, and Unknown Statuses
 
-Health trong Argo CD là kết quả đánh giá tài nguyên dựa trên logic health check và dữ liệu Kubernetes đang quan sát. Nó giúp trả lời tài nguyên có đạt trạng thái mong muốn về vận hành hay không, nhưng không thay thế việc kiểm tra diff, kết quả sync hoặc chức năng ứng dụng.
+Health in Argo CD is the evaluation result of a resource based on health check logic and the observed Kubernetes data. It helps answer whether a resource has reached its desired operational state, though it does not replace checking diffs, sync results, or application functionality.
 
-Bài học hướng dẫn đọc sáu health status, phân biệt trạng thái resource với Application và đi từ một nhãn tổng quát đến bằng chứng cụ thể. Bài thực hành dùng Job để quan sát những trạng thái có thể tạo có kiểm soát, không cần dựng một hệ thống nhiều thành phần.
+This lesson guides you through reading the six health statuses, distinguishing resource status from Application status, and tracing from a high-level label down to concrete evidence. The lab uses Jobs to observe statuses that can be created in a controlled manner without standing up a multi-component system.
 
-Các tên repository, namespace và image trong ví dụ là dữ liệu minh họa. Trước khi chạy lab, dùng image đã được môi trường cho phép và có công cụ được lệnh Job yêu cầu.
+Repository names, namespaces, and images in the examples are illustrative. Before running the lab, use an image approved by your environment that includes the tools required by the Job commands.
 
-## 1. Đọc health cùng sync và operation
+## 1. Reading health alongside sync and operation
 
-Một Application có ba câu hỏi độc lập:
+An Application answers three independent questions:
 
-| Trục | Câu hỏi | Ví dụ giá trị |
+| Axis | Question | Example values |
 | --- | --- | --- |
-| Sync status | Live configuration có khớp desired state theo phép so sánh không? | Synced, OutOfSync, Unknown |
-| Health status | Tài nguyên được health check đánh giá ra sao? | Healthy, Progressing, Degraded |
-| Operation state | Một thao tác triển khai đang ở giai đoạn nào và kết quả gì? | Running, Succeeded, Failed, Error |
+| Sync status | Does the live configuration match the desired state according to comparison rules? | Synced, OutOfSync, Unknown |
+| Health status | How is the resource evaluated by the health check? | Healthy, Progressing, Degraded |
+| Operation state | What stage is a deployment operation in, and what is its outcome? | Running, Succeeded, Failed, Error |
 
-Ví dụ một Deployment đã nhận đúng image và replica trong Git nhưng Pod chưa ready. Cấu hình có thể đã khớp trong khi health vẫn Progressing hoặc Degraded theo tình trạng rollout.
+For example, a Deployment may have received the exact image and replica count from Git while its Pods are not yet ready. Configuration may already match while health remains Progressing or Degraded depending on the rollout state.
 
-Ngược lại, một workload đang phục vụ tốt có thể Healthy nhưng OutOfSync vì Git vừa chọn image mới chưa triển khai. Healthy không có nghĩa phiên bản mới nhất trong nguồn đã chạy.
+Conversely, a workload serving traffic properly may be Healthy yet OutOfSync because Git just selected a new image that has not been deployed yet. Healthy does not mean the latest version in the source is already running.
 
-Operation Succeeded là bằng chứng về thao tác được ghi nhận tại thời điểm đó. Nó không bảo đảm workload sẽ luôn khỏe sau đó. Khi đọc operation cũ, đối chiếu revision và thời gian với trạng thái hiện tại.
+An Operation Succeeded state is evidence of an operation recorded at that point in time. It does not guarantee the workload will stay healthy afterward. When reading an old operation, cross-check its revision and timestamp against the current state.
 
-## 2. Ý nghĩa của sáu trạng thái
+## 2. Meaning of the six statuses
 
-| Health | Cách hiểu khi đọc | Bước kiểm tra đầu tiên |
+| Health | How to interpret when reading | First inspection step |
 | --- | --- | --- |
-| `Healthy` | Đạt điều kiện health check đang áp dụng | Xác nhận đúng revision và kiểm tra chức năng cần thiết |
-| `Progressing` | Chưa đạt điều kiện healthy, còn đang chờ hoặc chuyển tiếp | Đọc message và dấu hiệu tiến triển theo thời gian |
-| `Degraded` | Health check thấy điều kiện lỗi hoặc quá hạn theo logic của resource | Tìm condition, event, log và tác động workload |
-| `Suspended` | Resource đang pause hoặc suspend theo khả năng được health check nhận diện | Kiểm tra đó có phải trạng thái được chủ động yêu cầu không |
-| `Missing` | Resource mong đợi không hiện diện trong quan sát cluster | Xác nhận identity, namespace, apply và việc xóa |
-| `Unknown` | Chưa đánh giá health đáng tin cậy hoặc đánh giá bị lỗi | Đọc message, conditions, health logic và dữ liệu quan sát |
+| `Healthy` | Meets the applicable health check criteria | Confirm the correct revision and verify necessary functionality |
+| `Progressing` | Has not met healthy criteria yet; still waiting or transitioning | Read the message and look for signs of progress over time |
+| `Degraded` | Health check detected a failure condition or exceeded a deadline per resource logic | Look for conditions, events, logs, and workload impact |
+| `Suspended` | Resource is paused or suspended as recognized by the health check | Verify whether this state was intentionally requested |
+| `Missing` | Expected resource is not present in cluster observations | Verify identity, namespace, apply status, and deletion |
+| `Unknown` | Health could not be reliably evaluated, or evaluation failed | Read the message, conditions, health logic, and observed data |
 
-Các mã trạng thái được định nghĩa trong [health status của GitOps engine dùng trong Argo CD](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/health/health.go).
+These status codes are defined in [the GitOps engine health status used in Argo CD](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/health/health.go).
 
-Đây không phải một chuỗi bắt buộc mà mọi resource phải đi qua. Một resource mới có thể từ Missing sang Progressing rồi Healthy; một resource bị pause có thể chuyển Suspended; một health check lỗi có thể tạo Unknown mà không đi qua Degraded.
+This is not a mandatory sequence that every resource must pass through. A new resource may go from Missing to Progressing and then Healthy; a paused resource may transition to Suspended; a failing health check may produce Unknown without passing through Degraded.
 
-Đừng suy ra nguyên nhân chỉ từ nhãn. Hai resource cùng Progressing có thể đang chờ image, chờ volume hoặc chờ controller ghi observed generation — cần những bước xử lý khác nhau.
+Do not infer root cause from the label alone. Two resources both showing Progressing might be waiting on an image pull, waiting on a volume, or waiting for a controller to record observed generation — requiring different remediation steps.
 
-## 3. Healthy là đạt tiêu chí của health check
+## 3. Healthy means meeting the health check criteria
 
-Argo CD có health check cho nhiều resource Kubernetes chuẩn và hỗ trợ custom health check. Mỗi loại có điều kiện khác nhau. Xem [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
+Argo CD has health checks for many standard Kubernetes resources and supports custom health checks. Each kind has different criteria. See [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
 
-Với Deployment, logic có thể xét generation đã được controller quan sát, số replica cập nhật, số replica còn chờ kết thúc và số replica khả dụng. Với PVC, trạng thái Bound là một thông tin quan trọng. Với Job, thành công được đánh giá theo việc hoàn thành, không phải giữ một Pod chạy mãi.
+For a Deployment, the logic may consider the generation observed by the controller, updated replicas, replicas still pending termination, and available replicas. For a PVC, the Bound phase is key information. For a Job, success is evaluated by completion, not by keeping a Pod running indefinitely.
 
-Do đó, Healthy cần đọc thành: “resource đáp ứng logic kiểm tra hiện đang dùng”. Nó không tự xác nhận:
+Therefore, Healthy should be read as: "the resource meets the currently applied check logic." It does not by itself verify that:
 
-- Người dùng bên ngoài truy cập được mọi endpoint.
-- Dữ liệu trả về đúng nghiệp vụ.
-- Dịch vụ phụ thuộc bên ngoài sẵn sàng.
-- Mọi yêu cầu hiệu năng hoặc SLO đã đạt.
-- Không còn lỗi ở tài nguyên không thuộc phạm vi tổng hợp health.
+- External users can reach every endpoint.
+- Returned data is business-accurate.
+- External dependencies are available.
+- All performance requirements or SLOs are met.
+- No errors exist in resources outside the health aggregation scope.
 
-Một Deployment có readiness probe phù hợp cung cấp tín hiệu hữu ích hơn một container chỉ chạy nhưng chưa sẵn sàng phục vụ. Tuy vậy, readiness cũng cần được thiết kế theo mục tiêu ứng dụng, không tự trở thành một bài kiểm thử đầu cuối.
+A Deployment with a proper readiness probe provides a more useful signal than a container that is merely running but not ready to serve. Even so, readiness must be designed around the application's goals rather than becoming an end-to-end test itself.
 
-Khi cần xác nhận bản phát hành, kết hợp health với smoke test, metric và log được quy trình quy định.
+When release verification is needed, combine health with smoke tests, metrics, and logs as defined by your process.
 
-## 4. Progressing cần được đọc theo thời gian
+## 4. Progressing must be read over time
 
-Progressing có thể là trạng thái bình thường trong quá trình rollout:
+Progressing can be a normal state during a rollout:
 
 ~~~text
-Controller chưa quan sát generation mới
-    → Pod mới được tạo
-    → Container khởi động
-    → Readiness đạt
-    → Replica khả dụng
+Controller has not observed the new generation yet
+    → New Pod is created
+    → Container starts
+    → Readiness is met
+    → Replicas become available
     → Healthy
 ~~~
 
-Các điều kiện này không nhất thiết hoàn tất theo thời gian cố định. Tải image, gắn volume, startup probe và năng lực cluster đều ảnh hưởng.
+These conditions do not necessarily complete on a fixed schedule. Image pulls, volume attachments, startup probes, and cluster capacity all affect timing.
 
-Một message như “đang chờ replica cập nhật khả dụng” là chỉ dẫn điều tra. So sánh số replica, conditions và events ở hai thời điểm để biết có tiến triển hay đang mắc kẹt.
+A message like "waiting for updated replicas to be available" is a clue for investigation. Compare replica counts, conditions, and events at two points in time to tell whether progress is happening or the rollout is stuck.
 
-Progressing không có nghĩa Argo CD đang liên tục apply manifests. Kubernetes controller có thể đang làm việc sau một lần thay đổi spec. Lặp lại sync không nhất thiết tăng tốc rollout.
+Progressing does not mean Argo CD is continuously applying manifests. A Kubernetes controller may be working after a single spec change. Repeatedly syncing will not necessarily speed up the rollout.
 
-Cần phân biệt timeout của lệnh chờ với deadline của resource. Lệnh CLI hết thời gian chờ không tự đặt Deployment thành Degraded. Deployment có thể còn Progressing, hoặc đã có condition quá hạn theo logic Kubernetes.
+Distinguish between a wait command timeout and a resource deadline. A CLI command timing out does not automatically mark a Deployment as Degraded. The Deployment may still be Progressing, or it may already have an exceeded-deadline condition according to Kubernetes logic.
 
-## 5. Degraded chỉ ra thất bại theo logic resource
+## 5. Degraded indicates failure according to resource logic
 
-Với Deployment, khi condition rollout có reason `ProgressDeadlineExceeded`, health check có thể đánh giá Degraded. Trước khi đạt condition đó, cùng vấn đề thiếu Pod ready có thể vẫn được thể hiện là Progressing. Xem [Deployment health implementation](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/health/health_deployment.go).
+For a Deployment, when a rollout condition has reason `ProgressDeadlineExceeded`, the health check may evaluate it as Degraded. Before that condition is reached, the same issue of missing ready Pods may still be shown as Progressing. See [Deployment health implementation](https://github.com/argoproj/argo-cd/blob/master/gitops-engine/pkg/health/health_deployment.go).
 
-Các nguyên nhân điều tra thường gặp:
+Common causes to investigate:
 
-- Image không tải được hoặc container crash.
-- Readiness/startup không đạt.
-- Không đủ tài nguyên để schedule.
-- PVC hoặc dependency chưa sẵn sàng.
-- Job thất bại.
-- Controller vận hành resource ghi condition lỗi.
+- Image pull failure or container crash.
+- Readiness/startup probe failure.
+- Insufficient resources to schedule.
+- PVC or dependency not ready.
+- Job failure.
+- Resource controller recording an error condition.
 
-Nhãn Pod `ImagePullBackOff` không nhất thiết làm nhãn Deployment lập tức đổi thành Degraded trong cùng thời điểm. Deployment health được đánh giá từ Deployment; controller cần cập nhật trạng thái rollout tương ứng.
+A Pod label showing `ImagePullBackOff` does not necessarily flip the Deployment label to Degraded at the exact same instant. Deployment health is evaluated from the Deployment object; the controller must update the corresponding rollout status.
 
-Đừng chỉ tăng progress deadline để đổi thời gian chuyển nhãn nếu nguyên nhân là image sai. Cần xem điều kiện nào thật sự ngăn resource đạt mục tiêu.
+Do not simply increase the progress deadline just to delay the label transition when the root cause is a bad image. Examine which condition is actually preventing the resource from reaching its target.
 
-Tương tự, Deployment báo quá hạn không có nghĩa Kubernetes tự rollback toàn bộ ứng dụng. Quy trình khôi phục và quyết định chọn lại nguồn triển khai là phần việc riêng. Tham khảo [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment).
+Similarly, a Deployment reporting an exceeded deadline does not mean Kubernetes automatically rolls back the entire application. Recovery procedures and deciding to revert the deployment source are separate work. Refer to [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#failed-deployment).
 
-## 6. Suspended có thể là ý định vận hành
+## 6. Suspended may reflect operational intent
 
-Suspended thường liên quan một resource được pause hoặc suspend. Ví dụ Deployment có `spec.paused: true`; Job có `spec.suspend: true` và được controller ghi nhận trạng thái suspend theo phiên bản hỗ trợ.
+Suspended is typically associated with a paused or suspended resource. For example, a Deployment with `spec.paused: true`, or a Job with `spec.suspend: true` recorded as suspended by the controller in supported versions.
 
-Cần hỏi:
+Ask:
 
-1. Ai đã yêu cầu pause hoặc suspend?
-2. Yêu cầu nằm trong Git hay là thay đổi trực tiếp?
-3. Trạng thái này có thuộc kế hoạch triển khai hiện tại không?
-4. Điều kiện nào cho phép tiếp tục?
+1. Who requested the pause or suspension?
+2. Is the request in Git or a live direct change?
+3. Is this state part of the current deployment plan?
+4. What conditions allow resuming?
 
-Suspended không có nghĩa mọi Pod đã dừng hoặc không còn lưu lượng. Pause rollout của Deployment khác với scale số replica về 0. Suspend Job lại có ngữ nghĩa riêng của controller Job.
+Suspended does not mean all Pods have stopped or no traffic is being served. Pausing a Deployment rollout differs from scaling replicas to 0. Suspending a Job also has its own semantics defined by the Job controller.
 
-Đừng đồng nhất việc tắt auto-sync, sync window đang chặn hoặc annotation skip reconcile với resource health Suspended. Những cơ chế đó điều khiển việc Argo CD xử lý Application; chúng không tự thay đổi health của mọi workload thành Suspended.
+Do not equate disabling auto-sync, an active blocking sync window, or a skip-reconcile annotation with a resource health of Suspended. Those mechanisms control how Argo CD processes an Application; they do not automatically turn workload health into Suspended.
 
-Với Job, tên field cấu hình là `suspend`. Kiểm tra controller đã ghi nhận thay đổi, không chỉ nhìn một dòng spec vừa được sửa. Xem [Kubernetes Job suspension](https://kubernetes.io/docs/concepts/workloads/controllers/job/#suspending-a-job).
+For a Job, the configuration field name is `suspend`. Verify that the controller has recorded the change, rather than only looking at a newly edited line in spec. See [Kubernetes Job suspension](https://kubernetes.io/docs/concepts/workloads/controllers/job/#suspending-a-job).
 
-Nếu trạng thái pause là chủ đích, ghi rõ lý do và kế hoạch resume. Không đổi health check để gọi pause là Healthy chỉ để một dashboard trở thành màu xanh.
+If the paused state is intentional, document the reason and resume plan. Do not modify a health check to report a paused state as Healthy just to turn a dashboard green.
 
-## 7. Missing là tình trạng của một resource mong đợi
+## 7. Missing is the state of an expected resource
 
-Một resource có trong desired manifests nhưng chưa tồn tại ở live có thể được hiển thị Missing. Ví dụ Application mới được tạo nhưng chưa sync.
+A resource present in desired manifests that does not yet exist in live state may be shown as Missing. For example, a newly created Application that has not been synced yet.
 
-Các nguyên nhân cần phân biệt:
+Causes to distinguish:
 
-| Tình huống | Bằng chứng cần tìm |
+| Situation | Evidence to look for |
 | --- | --- |
-| Chưa triển khai lần đầu | Không có operation apply tương ứng |
-| Apply bị từ chối | Message lỗi validation, policy hoặc quyền |
-| Resource bị xóa ngoài quy trình | Event, audit hoặc lịch sử công cụ |
-| Sai namespace/cluster | Destination và identity live không trùng dự kiến |
-| Đã đổi tên trong nguồn | Desired tên mới; resource cũ có thể còn hoặc chờ prune |
-| Quan sát cluster chưa đầy đủ | Lỗi kết nối/cache/quyền đọc cần được điều tra |
+| Not yet deployed for the first time | No corresponding apply operation |
+| Apply rejected | Validation, policy, or permission error message |
+| Resource deleted out-of-band | Events, audit logs, or tool history |
+| Wrong namespace/cluster | Destination and live identity do not match expectations |
+| Renamed in source | Desired has the new name; old resource may remain or await pruning |
+| Incomplete cluster observation | Connection/cache/read-permission errors requiring investigation |
 
-Missing không đồng nghĩa Git thiếu file. Nó nói về quan hệ giữa resource mong đợi và quan sát live của resource đó.
+Missing is not synonymous with a missing file in Git. It describes the relationship between an expected resource and the live observation of that resource.
 
-Một Pod con bị mất cũng khác với Deployment trực tiếp trong source bị Missing. Deployment controller có thể tạo lại Pod; Application không cần chứa manifests Pod độc lập để quản lý Deployment.
+A missing child Pod also differs from a Deployment directly in the source being Missing. The Deployment controller can recreate the Pod; an Application does not need standalone Pod manifests to manage a Deployment.
 
-Resource Missing không bảo đảm Application tổng hợp sẽ luôn mang nhãn Missing. Việc tổng hợp còn có các ngoại lệ, resource được tính và thay đổi theo phiên bản. Đọc cả hàng resource, sync status và conditions thay vì dùng health tổng quát làm bằng chứng duy nhất về sự hiện diện.
+A Missing resource does not guarantee the aggregated Application will always carry the Missing label. Aggregation also involves exceptions, eligible resources, and version-specific behavior. Read the individual resource rows, sync status, and conditions rather than using overall health as the sole proof of presence.
 
-## 8. Unknown không phải tên gọi chung cho mọi resource lạ
+## 8. Unknown is not a catch-all name for every unfamiliar resource
 
-Unknown cho biết Argo CD chưa có kết quả health đáng tin cậy trong ngữ cảnh đang xét. Có thể liên quan lỗi chạy health check, dữ liệu resource không chuyển đổi được hoặc custom health logic chủ động trả Unknown.
+Unknown indicates Argo CD does not have a reliable health result in the current context. It may relate to a health check execution error, unparseable resource data, or custom health logic explicitly returning Unknown.
 
-Cần tách ba tình huống:
+Separate three situations:
 
-- Health check có kết quả Unknown và message giải thích.
-- Resource không có health assessment phù hợp, nên không có một giá trị health riêng.
-- Sync status Unknown do không so sánh được nguồn hoặc cluster.
+- A health check returned Unknown with an explanatory message.
+- The resource has no applicable health assessment, so it has no individual health value.
+- Sync status is Unknown because the source or cluster cannot be compared.
 
-Ba tình huống này không đồng nghĩa. Một CRD chưa có health check không nhất thiết tự trở thành resource Unknown. Nó có thể không đóng góp một health status như mong đợi trong phép tổng hợp.
+These three situations are not synonymous. A CRD without a health check does not necessarily become an Unknown resource. It may simply not contribute a health status in the way you might expect during aggregation.
 
-Nếu Application hiển thị một nhãn Unknown, kiểm tra chính xác trường nào là Unknown: `status.health.status` hay `status.sync.status`. Lỗi tải Git thường cần điều tra comparison/conditions; không nên tự gọi nó là lỗi runtime của ứng dụng.
+If an Application displays an Unknown label, check exactly which field is Unknown: `status.health.status` or `status.sync.status`. A Git fetch error typically requires investigating comparison/conditions; it should not be called an application runtime error.
 
-Không ép tất cả CRD thành Healthy khi chưa hiểu controller. Trước hết đọc status/conditions và tài liệu của resource, rồi xác định có cần health check tùy chỉnh hay không.
+Do not force every CRD to Healthy before understanding its controller. First read the resource's status/conditions and documentation, then determine whether a custom health check is needed.
 
-## 9. Application tổng hợp health từ phạm vi được tính
+## 9. Application aggregates health from its evaluated scope
 
-Tài liệu mô tả Application health được tổng hợp từ các resource trực tiếp thuộc Application, không phải lấy trạng thái mọi node trong cây UI rồi đếm trung bình. Thứ tự ưu tiên tổng quát được tài liệu trình bày là:
+The documentation describes Application health as being aggregated from resources directly belonging to the Application, rather than averaging every node shown in the UI tree. The general precedence order documented is:
 
 ~~~text
 Healthy → Suspended → Progressing → Missing → Degraded → Unknown
 ~~~
 
-Kết quả ưu tiên kém hơn trong những resource được xét ảnh hưởng health tổng hợp. Tuy nhiên có các ngoại lệ như hooks, annotation bỏ health check, resource chưa có health assessment và xử lý Missing của từng phiên bản. Xem [Health Checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#health-checks) và [controller tổng hợp health](https://github.com/argoproj/argo-cd/blob/master/controller/health.go).
+A worse-precedence result among evaluated resources affects the aggregated health. However, exceptions exist such as hooks, health-check skip annotations, resources without a health assessment, and version-specific Missing handling. See [Health Checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#health-checks) and [health aggregation controller](https://github.com/argoproj/argo-cd/blob/master/controller/health.go).
 
-Điểm quan trọng hơn việc học thuộc thứ tự là hiểu phạm vi:
+More important than memorizing the order is understanding the scope:
 
 ~~~text
 Application
-└── Deployment từ nguồn
-    ├── ReplicaSet hiện tại
-    │   └── Pod đang phục vụ
-    └── ReplicaSet cũ
-        └── Pod cũ đang lỗi
+└── Deployment from source
+    ├── Current ReplicaSet
+    │   └── Serving Pod
+    └── Old ReplicaSet
+        └── Failing old Pod
 ~~~
 
-Health của Deployment được tính từ dữ liệu Deployment. Nó không tự kế thừa đệ quy từng nhãn health của mọi ReplicaSet và Pod trên cây.
+A Deployment's health is computed from the Deployment's data. It does not recursively inherit the individual health labels of every ReplicaSet and Pod in the tree.
 
-Một Pod của rollout cũ lỗi không nhất thiết làm Deployment hiện tại không Healthy. Ngược lại, một CRD sinh resource con có thể bị đánh giá Healthy dù resource con lỗi nếu controller chưa phản ánh lỗi vào status hoặc health check chưa xét đúng dữ liệu.
+A failing Pod from an old rollout does not necessarily make the current Deployment unhealthy. Conversely, a CRD that spawns child resources might be evaluated as Healthy even when child resources fail if the controller has not reflected the error in status or the health check does not inspect the right data.
 
-Khi cần health con ảnh hưởng resource cha, controller phải cung cấp tín hiệu phù hợp trong status của cha và health check phải sử dụng đúng tín hiệu. Argo CD không tự suy luận mọi quan hệ nghiệp vụ từ ownerReferences.
+When child health needs to affect the parent resource, the controller must expose appropriate signals in the parent's status and the health check must consume those signals. Argo CD does not automatically infer arbitrary business relationships from ownerReferences.
 
-## 10. Một số loại tài nguyên cần đọc khác nhau
+## 10. Different resource types must be read differently
 
-| Resource | Tín hiệu health thường cần xem | Giới hạn cần nhớ |
+| Resource | Health signals typically checked | Limits to remember |
 | --- | --- | --- |
-| Deployment | observed generation, replicas, availability, condition rollout | Không phải kiểm tra HTTP từ bên ngoài |
-| Job | Complete, Failed, Suspended và message | Pod đang chạy chưa đồng nghĩa Job hoàn thành |
-| Service LoadBalancer | Địa chỉ trong status loadBalancer | Có địa chỉ chưa chứng minh lưu lượng thành công |
-| Ingress | Trạng thái địa chỉ theo health check | Một số controller có cách công bố status khác |
-| PVC | Phase và sự kiện binding | Bound chưa xác nhận ứng dụng đọc/ghi đúng dữ liệu |
-| Pod | Readiness, termination, restart policy và trạng thái container | Logic khác giữa Pod dài hạn và Pod chạy đến hoàn thành |
-| CRD | Health logic sẵn có hoặc tùy chỉnh theo controller | Không có một schema status chung cho mọi CRD |
+| Deployment | observed generation, replicas, availability, rollout conditions | Not an external HTTP check |
+| Job | Complete, Failed, Suspended, and message | A running Pod does not mean the Job is complete |
+| Service LoadBalancer | Address in status loadBalancer | Having an address does not prove traffic succeeds |
+| Ingress | Address status per health check | Some controllers publish status differently |
+| PVC | Phase and binding events | Bound does not confirm the app reads/writes data properly |
+| Pod | Readiness, termination, restart policy, and container state | Logic differs between long-lived Pods and run-to-completion Pods |
+| CRD | Built-in or custom health logic per controller | No universal status schema across all CRDs |
 
-Với Ingress hoặc Service LoadBalancer, một endpoint có thể hoạt động theo thiết kế môi trường nhưng health vẫn Progressing nếu controller không ghi status như check mong đợi. Điều tra integration trước khi kết luận lỗi mạng hoặc sửa thành Healthy tùy ý.
+For Ingress or LoadBalancer Services, an endpoint may work according to the environment design while health remains Progressing if the controller does not populate status as the check expects. Investigate the integration before concluding there is a network failure or overriding it to Healthy arbitrarily.
 
-Với Job, thành công thường là kết thúc công việc. Một Pod chạy `sleep` mãi không phải cách tạo Job Healthy.
+For a Job, success usually means finishing its work. A Pod running `sleep` forever is not how to make a Job Healthy.
 
-Những chi tiết này phụ thuộc phiên bản health implementation và các override của cài đặt. Khi nâng Argo CD, kiểm tra các health check có liên quan thay vì giả định mọi loại resource giữ nguyên hành vi mãi mãi.
+These details depend on the health implementation version and installation overrides. When upgrading Argo CD, review relevant health checks rather than assuming every resource type keeps identical behavior forever.
 
-## 11. Đọc trạng thái từ UI và CLI
+## 11. Reading status from the UI and CLI
 
-Một chuỗi quan sát:
+An observation sequence:
 
 ~~~powershell
 argocd app get orders-dev
@@ -208,11 +208,11 @@ argocd app get orders-dev --show-operation
 argocd app get orders-dev --output tree=detailed
 ~~~
 
-Trong UI, bắt đầu từ health tổng hợp rồi mở những resource có health bất thường, đọc message và trạng thái live. Cây resource giúp điều hướng quan hệ, nhưng không có nghĩa mọi resource con đều được tính trực tiếp vào health Application.
+In the UI, start from aggregated health, open resources with abnormal health, and read their messages and live state. The resource tree helps navigate relationships, but it does not mean every child resource directly counts toward Application health.
 
-Nếu project hoặc cấu hình hiển thị lọc một loại resource, bạn có thể không thấy mọi Pod/ReplicaSet trên cây. Dùng Kubernetes CLI trong namespace đúng để điều tra thêm, theo quyền được giao.
+If a project or display setting filters out a resource type, you may not see every Pod or ReplicaSet in the tree. Use the Kubernetes CLI in the proper namespace to investigate further, within your granted permissions.
 
-Có thể xem snapshot Application:
+You can inspect an Application snapshot:
 
 ~~~powershell
 $appSnapshot = kubectl -n argocd get application orders-dev -o json | ConvertFrom-Json
@@ -234,13 +234,13 @@ $appSnapshot.status.resources |
 $appSnapshot.status.conditions | Select-Object type, message
 ~~~
 
-Một số cài đặt không lưu toàn bộ resource health vào status theo cùng cách; khi thiếu trường, tiếp tục xem API/UI và cấu hình phiên bản. Không tự điền Healthy cho giá trị vắng mặt.
+Some installations do not store full per-resource health in status the same way; when fields are missing, check the API/UI and version configuration. Do not fill in Healthy for absent values.
 
-Các message có thể chứa tên hạ tầng hoặc chi tiết lỗi. Chỉ chia sẻ phần cần thiết sau khi loại bỏ thông tin nhạy cảm.
+Messages may contain infrastructure names or error details. Only share necessary portions after stripping sensitive information.
 
-## 12. Đi từ Deployment đến nguyên nhân Pod
+## 12. Tracing from Deployment to Pod root cause
 
-Khi Deployment Progressing hoặc Degraded:
+When a Deployment is Progressing or Degraded:
 
 ~~~powershell
 kubectl -n orders-dev get deployment orders-api -o yaml
@@ -249,39 +249,39 @@ kubectl -n orders-dev get replicasets,pods -l app.kubernetes.io/name=orders-api
 kubectl -n orders-dev get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Sau khi tìm đúng Pod, dùng describe và logs của Pod/container đó. Không lấy tên Pod cũ hoặc namespace khác chỉ vì cùng nhãn ứng dụng.
+Once you locate the right Pod, use describe and logs for that Pod/container. Do not pick an old Pod name or a different namespace just because they share the application label.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Deployment controller đã quan sát generation hiện tại chưa?
-2. Bao nhiêu replica được cập nhật và khả dụng?
-3. Pod mới đang Pending, kéo image, khởi động hay lỗi readiness?
-4. Event gần nhất liên quan tài nguyên nào?
-5. Image và cấu hình live có đúng revision mong muốn không?
+1. Has the Deployment controller observed the current generation yet?
+2. How many replicas are updated and available?
+3. Is the new Pod Pending, pulling an image, starting up, or failing readiness?
+4. Which resource does the latest event relate to?
+5. Do the live image and configuration match the desired revision?
 
-Nếu Pod chưa được tạo, tìm lỗi ReplicaSet, admission, quota hoặc service account. Nếu Pod tạo nhưng không schedule, kiểm tra scheduler events. Nếu container chạy nhưng không ready, kiểm tra probe và ứng dụng.
+If no Pod has been created yet, look for ReplicaSet, admission, quota, or service account errors. If the Pod is created but unscheduled, check scheduler events. If the container is running but not ready, inspect probes and the application.
 
-Refresh có thể cập nhật dữ liệu quan sát; nó không sửa quota, image, probe hoặc node capacity. Chỉ sync lại sau khi hiểu thay đổi nào cần áp dụng.
+Refreshing can update observed data; it does not fix quota, images, probes, or node capacity. Only sync again after understanding what change needs to be applied.
 
-## 13. Đợi theo điều kiện nhưng vẫn giữ thời gian chờ hữu hạn
+## 13. Waiting on conditions with bounded timeouts
 
-Ví dụ:
+Example:
 
 ~~~powershell
 argocd app wait orders-dev --sync --health --timeout 300
 ~~~
 
-Lệnh chờ các điều kiện được chọn, không tự quyết định sửa nguồn hoặc sync thay bạn. Các flag cho sync, health, operation, degraded hoặc suspended được mô tả trong [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
+The command waits for the selected conditions; it does not decide to fix the source or trigger sync on your behalf. Flags for sync, health, operation, degraded, or suspended are documented in [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/).
 
-Chọn timeout theo quy trình và hành vi workload. Khi timeout, lưu trạng thái resource, conditions và operation thay vì chỉ báo “deploy thất bại sau 300 giây”.
+Choose the timeout based on your workflow and workload behavior. On timeout, capture resource states, conditions, and operation state rather than merely reporting "deploy failed after 300 seconds."
 
-Nếu chờ riêng `--sync`, điều kiện đó không thay thế `--health`. Nếu chờ health đạt rồi Application có source mới, cần xác nhận revision bạn vừa kiểm tra là revision nào.
+Waiting solely on `--sync` does not replace `--health`. If health passes and then the Application receives a new source commit, verify which revision you actually checked.
 
-Trong automation, kiểm tra mã thoát và lấy bằng chứng lỗi phù hợp. Không coi một dòng log trước đó có chữ Healthy là bằng chứng cho bản phát hành đang chạy ở thời điểm hiện tại.
+In automation, check the exit code and collect proper failure evidence. Do not treat an earlier log line saying Healthy as proof for the release currently running now.
 
-## 14. Lab Job: quan sát Progressing, Healthy và Degraded
+## 14. Job Lab: observing Progressing, Healthy, and Degraded
 
-Chuẩn bị một repository lab với thư mục `health-lab`. Image cần có lệnh `sh` và `sleep`; thay placeholder bằng image nội bộ hoặc image đã được chấp nhận.
+Prepare a lab repository with a `health-lab` directory. The image needs `sh` and `sleep`; replace the placeholder with an internal or approved image.
 
 `health-lab/job-success.yaml`:
 
@@ -325,9 +325,9 @@ spec:
             - echo expected-lab-failure; exit 1
 ~~~
 
-Hai Job dùng tên khác nhau, không sửa template của cùng một Job đã tạo để chuyển kịch bản. Trường template của Job có giới hạn cập nhật; tạo từng tên riêng giúp tránh nhầm lỗi immutable với lỗi health.
+The two Jobs use different names; do not edit the template of an already created Job to switch scenarios. A Job's template fields have update restrictions; using separate names avoids confusing immutable field errors with health errors.
 
-Application mẫu:
+Sample Application:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -346,17 +346,17 @@ spec:
     namespace: health-lab
 ~~~
 
-Chuẩn bị namespace, project cho phép Job và quyền đọc repository. Application chưa bật auto-sync. Hai Job là resource thường, không khai báo hook.
+Prepare the namespace, a project allowing Jobs, and repository read access. Auto-sync is disabled on the Application. Both Jobs are regular resources, not hooks.
 
-Các bước:
+Steps:
 
-1. Xem desired trước sync; các Job chưa tồn tại có thể được hiển thị Missing ở mức resource.
-2. Sync trong môi trường lab đã chuẩn bị.
-3. Quan sát `health-success` khi đang chạy rồi hoàn thành.
-4. Đọc condition và logs của `health-failed`.
-5. Đối chiếu health từng Job với Application tổng hợp.
+1. Inspect desired state before sync; non-existent Jobs may appear as Missing at the resource level.
+2. Sync in the prepared lab environment.
+3. Observe `health-success` while running and after completion.
+4. Read conditions and logs of `health-failed`.
+5. Compare each Job's health against the aggregated Application health.
 
-Các lệnh đọc:
+Inspection commands:
 
 ~~~powershell
 argocd app get health-lab --show-operation
@@ -366,11 +366,11 @@ kubectl -n health-lab describe job health-failed
 kubectl -n health-lab logs job/health-failed
 ~~~
 
-Nếu image không kéo được, bài thử đang mắc ở lớp image/runtime; chưa phải bằng chứng Job đã thực thi `exit 1`. Kiểm tra events và image trước khi diễn giải kết quả.
+If the image fails to pull, the test is stuck at the image/runtime layer; that is not proof the Job executed `exit 1`. Check events and the image before interpreting results.
 
-## 15. Lab Suspended và cách quan sát Missing
+## 15. Lab on Suspended and observing Missing
 
-Thêm `health-lab/job-suspended.yaml`:
+Add `health-lab/job-suspended.yaml`:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -391,50 +391,50 @@ spec:
             - echo resumed; exit 0
 ~~~
 
-Commit và xem diff. Sau khi triển khai, chờ controller Job ghi nhận suspension rồi đọc health resource theo phiên bản Argo CD đang dùng.
+Commit and review the diff. After deploying, wait for the Job controller to record suspension, then read resource health according to your Argo CD version.
 
-Nếu Application còn Degraded vì `health-failed`, Job suspended vẫn có thể có nhãn Suspended riêng. Đây là minh họa rằng health Application không lần lượt đi qua mọi trạng thái resource.
+If the Application remains Degraded due to `health-failed`, the suspended Job can still carry its own Suspended label. This illustrates that Application health does not cycle sequentially through every resource state.
 
-Có thể resume Job lab bằng thay đổi `suspend: false` ở Git rồi sync theo quy trình. Không thao tác trực tiếp trong môi trường dùng chung chỉ để làm nhãn thay đổi.
+You can resume the lab Job by changing `suspend: false` in Git and syncing per workflow. Do not make direct live edits in a shared environment just to make a label change.
 
-Để quan sát Missing, ưu tiên trạng thái trước lần sync đầu hoặc thêm một resource mới vào nguồn rồi refresh khi auto-sync đang tắt. Không cần xóa tài nguyên đang phục vụ.
+To observe Missing, prefer checking state before the first sync or adding a new resource to the source and refreshing with auto-sync disabled. There is no need to delete serving resources.
 
-Nếu muốn thử xóa một Job lab đã hoàn thành, trước hết xác nhận Application không tự tạo lại theo policy ngoài ý định. Sau khi xóa, quan sát trạng thái resource và sync status; không áp đặt rằng health tổng hợp phải có một giá trị cố định trên mọi phiên bản.
+If you want to test deleting a completed lab Job, first confirm the Application will not recreate it unexpectedly via sync policy. After deleting, observe the resource status and sync status; do not assume aggregated health must hold one fixed value across all versions.
 
-Unknown có thể được nghiên cứu từ một tình huống thực đã có health message lỗi hoặc từ fixture phục vụ kiểm tra health logic. Không phá cấu hình Lua hệ thống hay làm mất quyền đọc cluster chỉ để ép tạo Unknown trong bài nhập môn.
+Unknown can be studied from an actual incident with a failing health message or from fixtures used to test health logic. Do not break system Lua configuration or revoke cluster read permissions just to force Unknown in an introductory lab.
 
-## 16. Health check cho CRD và custom override
+## 16. Health checks for CRDs and custom overrides
 
-CRD không có một định dạng status chung cho tất cả controller. Một loại có condition `Ready`, loại khác có phase, observed generation hoặc nhiều điều kiện phụ thuộc.
+CRDs do not share a universal status format across all controllers. One kind has a `Ready` condition, another has phases, observed generation, or multiple dependent conditions.
 
-Khi thêm custom health check, cần hiểu:
+When adding a custom health check, understand:
 
-- Dữ liệu nào nói controller đã xử lý spec mới.
-- Điều kiện thành công thật là gì.
-- Condition False thể hiện thất bại hay quá trình chờ.
-- Message nào giúp người vận hành xử lý.
-- Resource con có được phản ánh vào status cha không.
+- What data shows the controller has processed the new spec.
+- What true success criteria are.
+- Whether a False condition represents failure or waiting.
+- Which message helps operators troubleshoot.
+- Whether child resources are reflected in the parent's status.
 
-Một check chỉ kiểm tra “object tồn tại” rồi trả Healthy sẽ che mất nhiều tình trạng chưa sẵn sàng. Một check chỉ thấy condition Ready cũ mà không xét generation có thể đánh giá thành công của spec trước.
+A check that merely verifies "object exists" and returns Healthy masks many unready states. A check that sees an old Ready condition without checking generation may report success for the previous spec.
 
-Cũng cần kiểm tra override hiện có cho các loại chuẩn. Argo CD cho phép custom health thay thế logic built-in theo cấu hình. Vì vậy, cùng một Deployment ở hai cài đặt có thể được đánh giá khác nếu health override khác.
+Also check existing overrides for standard types. Argo CD allows custom health logic to replace built-in logic via configuration. As a result, the same Deployment on two installations may be evaluated differently if their health overrides differ.
 
-Không dùng annotation bỏ health check như cách sửa mọi resource Degraded. Bỏ một resource khỏi tổng hợp chỉ hợp lý khi đã hiểu vì sao nó không nên quyết định Application health và có cơ chế quan sát thay thế.
+Do not use health-check skip annotations as a fix for every Degraded resource. Excluding a resource from aggregation is only justified when you understand why it should not govern Application health and have an alternative observation mechanism.
 
-Các cơ chế tùy chỉnh và bỏ health của resource được mô tả trong [Custom Health Checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#custom-health-checks). Bài này tập trung đọc trạng thái, không yêu cầu thay health logic hệ thống.
+Customization mechanisms and excluding resource health are described in [Custom Health Checks](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#custom-health-checks). This lesson focuses on reading statuses and does not require changing system health logic.
 
-## 17. Mẫu xử lý theo trạng thái và bàn giao kết quả
+## 17. Response patterns by status and handing off results
 
-| Trạng thái | Điều cần tránh | Hành động có bằng chứng |
+| Status | What to avoid | Evidence-based action |
 | --- | --- | --- |
-| Healthy | Kết luận mọi chức năng/SLO đều đạt | Kiểm tra revision và validation ứng dụng cần thiết |
-| Progressing | Sync lặp lại mà chưa đọc message | So sánh tiến triển, replica, conditions và events |
-| Degraded | Chỉ đổi timeout hoặc force apply | Xác định nguyên nhân lỗi, tác động và thay đổi khôi phục |
-| Suspended | Resume mà không biết chủ ý pause | Kiểm tra nguồn, người chịu trách nhiệm và kế hoạch tiếp tục |
-| Missing | Tạo tay resource mà chưa xem ownership | Xác nhận desired identity, apply result và cluster đích |
-| Unknown | Ép Healthy để bỏ cảnh báo | Điều tra dữ liệu quan sát và logic health check |
+| Healthy | Concluding all functionality/SLOs are met | Verify revision and run required application validation |
+| Progressing | Repeatedly syncing without reading the message | Compare progress, replicas, conditions, and events |
+| Degraded | Only changing timeouts or force applying | Identify failure cause, impact, and corrective change |
+| Suspended | Resuming without knowing pause intent | Check source, owner, and resume plan |
+| Missing | Manually creating the resource without checking ownership | Verify desired identity, apply result, and target cluster |
+| Unknown | Forcing Healthy to clear alerts | Investigate observed data and health check logic |
 
-Hồ sơ điều tra ngắn:
+Brief investigation record:
 
 ~~~text
 Application and namespace:
@@ -451,4 +451,4 @@ Runtime validation:
 Next corrective change and owner:
 ~~~
 
-Bài thực hành đạt yêu cầu khi bạn phân biệt được ba trục sync/health/operation, đọc được lý do của từng resource và giải thích vì sao health tổng hợp có thể khác điều bạn đoán từ một Pod riêng lẻ.
+The lab is complete when you can distinguish the three axes of sync/health/operation, read each resource's reason, and explain why aggregated health can differ from what you might guess from a single Pod.

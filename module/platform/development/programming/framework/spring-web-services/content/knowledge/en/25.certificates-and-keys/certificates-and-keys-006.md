@@ -1,76 +1,76 @@
-# Quản lý mật khẩu kho khóa và tách bí mật khỏi mã nguồn
+# Managing Keystore Passwords and Separating Secrets from Source Code
 
-## 1. Bài toán: SOAP đúng hợp đồng nhưng khóa và mật khẩu đang ở đâu?
+## 1. The Problem: SOAP Contract Is Valid, Yet Where Do Keys and Passwords Live?
 
-Trong tích hợp SOAP doanh nghiệp, một dịch vụ **Spring Web Services (Spring-WS)** có thể cần nhiều loại bí mật cùng lúc: mật khẩu kho khóa PKCS#12, mật khẩu của private-key entry, tài khoản HTTP Basic, shared secret của WS-Security UsernameToken, thông tin truy cập secret manager và đôi khi PIN để sử dụng HSM.
+In enterprise SOAP integrations, a **Spring Web Services (Spring-WS)** service may require multiple kinds of secrets simultaneously: PKCS#12 keystore passwords, private-key entry passwords, HTTP Basic credentials, WS-Security `UsernameToken` shared secrets, secret-manager credentials, and sometimes HSM PINs.
 
-Ví dụ ứng dụng gửi yêu cầu `CreateShipment` qua HTTPS với **mutual TLS (mTLS)**, đồng thời ký SOAP Body bằng **WS-Security XML Signature**. Dịch vụ đối tác phải tin certificate phía client ở tầng TLS và kiểm chữ ký message ở tầng SOAP. Một cấu hình đơn giản nhưng nguy hiểm là:
+For example, the application sends a `CreateShipment` request over HTTPS with **mutual TLS (mTLS)** while also signing the SOAP Body with a **WS-Security XML Signature**. The partner service must trust the client certificate at the TLS layer and verify the message signature at the SOAP layer. A simple yet dangerous configuration looks like this:
 
 ```java
-// ANTI-PATTERN: minh họa cách KHÔNG triển khai production.
+// ANTI-PATTERN: illustrates how NOT to deploy to production.
 String storePassword = "real-password-in-source";
 String keyPassword = "another-real-password";
 ```
 
-Lỗi không chỉ là mật khẩu nằm trong Git. Nó có thể xuất hiện trong image/container layer, CI logs, lỗi exception, heap dump, terminal history hoặc cấu hình được copy giữa các môi trường. Đổi mật khẩu cũng đòi build/deploy code và có thể làm gián đoạn dịch vụ.
+The problem is not merely that passwords sit in Git. They can end up in container image layers, CI logs, exception messages, heap dumps, terminal history, or configuration copied across environments. Rotating a password also forces rebuilding/redeploying code and risks service disruption.
 
-Giải pháp là **tách secret material khỏi source code và khỏi metadata công khai**, rồi xác định đúng nơi mỗi loại mật khẩu được sử dụng. Việc nạp secret cần đi qua một nguồn được quản lý, có quyền tối thiểu, rotation, audit và vòng đời rõ ràng.
+The solution is to **separate secret material from source code and public metadata**, then map each password type precisely to where it is used. Secret loading must go through a managed source with least privilege, rotation, auditing, and an explicit lifecycle.
 
-Bài thuộc chương **Chứng chỉ và khóa** của module **SPRING_WEB_SERVICES**, đặt trong lộ trình phát triển SOAP **contract-first**, thiết kế XSD/WSDL, JAXB/OXM, xây dựng endpoint/client, xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích hệ thống doanh nghiệp.
+This lesson belongs to the **Certificates and Keys** chapter of the **SPRING_WEB_SERVICES** module, situated within the **contract-first** SOAP development path covering XSD/WSDL design, JAXB/OXM, endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **certificate**, public/private key, keystore, truststore và mật khẩu tương ứng.
-2. Giải thích tại sao **store password**, **key-entry password**, **HTTP password**, **UsernameToken shared secret** và **HSM PIN** không thể dùng thay thế cho nhau.
-3. Hiểu PKCS#12, JKS, PEM, PKCS#11 và các điểm khác nhau về lưu trữ/bảo vệ khóa.
-4. Đọc kho khóa Java bằng `KeyStore.load(...)` với `char[]` được lấy từ nguồn được quản lý.
-5. Cấu hình `KeyManagerFactory`, `TrustManagerFactory` và `SSLContext` mà không hardcode mật khẩu.
-6. Tách cấu hình TLS/mTLS của `WebServiceTemplate` khỏi cấu hình ký/mã hóa SOAP bằng WSS4J.
-7. Dùng `WSPasswordCallback` cho `SIGNATURE`/`DECRYPT` với alias và secret scope rõ.
-8. Thiết kế secret reference, workload identity, rotation, cache và fail-closed behavior.
-9. Nhận diện nguy cơ leak qua logs, môi trường chạy, image, commands và heap.
-10. Lập kiểm thử keystore, mTLS, WS-Security, certificate renewal và interoperability.
+1. Distinguish **certificates**, public/private keys, keystores, truststores, and their respective passwords.
+2. Explain why **store passwords**, **key-entry passwords**, **HTTP passwords**, **`UsernameToken` shared secrets**, and **HSM PINs** are not interchangeable.
+3. Understand PKCS#12, JKS, PEM, PKCS#11, and their differences in key storage and protection.
+4. Load Java keystores via `KeyStore.load(...)` using `char[]` obtained from a managed source.
+5. Configure `KeyManagerFactory`, `TrustManagerFactory`, and `SSLContext` without hard-coding passwords.
+6. Separate `WebServiceTemplate` TLS/mTLS settings from WSS4J SOAP signing/encryption settings.
+7. Use `WSPasswordCallback` for `SIGNATURE`/`DECRYPT` with explicit aliases and secret scoping.
+8. Design secret references, workload identities, rotation, caching, and fail-closed behavior.
+9. Identify leak risks across logs, runtime environments, images, CLI commands, and heap dumps.
+10. Design tests for keystores, mTLS, WS-Security, certificate renewal, and interoperability.
 
-## 2. Bản đồ thuật ngữ: vật liệu mật mã và nơi sử dụng
+## 2. Terminology Map: Cryptographic Material and Where It Is Used
 
-| Khái niệm | Bản chất | Có phải secret? | Dùng vào việc gì? |
+| Concept | Nature | Is It a Secret? | Used For |
 | --- | --- | --- | --- |
-| **Private key** | Khóa bí mật của cặp khóa bất đối xứng | **Có, rất nhạy cảm** | TLS client authentication, XML signing/decryption |
-| Public key | Khóa công khai tương ứng | Không | Kiểm chữ ký, mã hóa cho người nhận |
-| X.509 certificate | Public key kèm identity/issuer/validity và chữ ký CA | Bản thân chứng chỉ thường không bí mật | Xác minh chủ thể và chuỗi tin cậy |
-| Keystore | Kho chứa key entries và/hoặc certificates | **Có thể chứa private key** | Bảo vệ và truy cập material cần dùng |
-| Truststore | Kho certificates/CA anchors được tin | Thường không chứa private key; **cần bảo vệ tính toàn vẹn** | Xác minh certificate của peer |
-| Store password | Password được `KeyStore.load(...)` sử dụng tùy định dạng/provider | Có | Mở/kiểm tra toàn vẹn kho |
-| Key-entry password | Password bảo vệ một private-key entry | Có | Dùng `KeyManagerFactory` hoặc `KeyStore.getKey(...)` truy cập key |
-| Alias | Tên định danh entry trong keystore | Thường không, nhưng vẫn là metadata | Chọn key/certificate đúng |
-| HSM/KMS key handle | Reference đến key không xuất được | Handle không thay thế authorization | Ký/giải mã qua provider/service |
-| HTTP Basic password | Password cho origin/gateway | Có | HTTP `Authorization` |
-| UsernameToken shared secret | Secret của WS-Security UsernameToken | Có | Tạo/kiểm token theo profile |
-| Vault access token | Credential để lấy secrets | Có | Gọi secret manager |
+| **Private key** | Secret half of an asymmetric key pair | **Yes, highly sensitive** | TLS client authentication, XML signing/decryption |
+| Public key | Corresponding public half | No | Signature verification, encrypting for a recipient |
+| X.509 certificate | Public key plus identity/issuer/validity and CA signature | The certificate itself is usually not secret | Verifying subject and trust chain |
+| Keystore | Store holding key entries and/or certificates | **May hold private keys** | Protecting and accessing required material |
+| Truststore | Store holding trusted certificates/CA anchors | Usually holds no private keys; **integrity must be protected** | Verifying peer certificates |
+| Store password | Password passed to `KeyStore.load(...)` depending on format/provider | Yes | Opening / verifying store integrity |
+| Key-entry password | Password protecting a private-key entry | Yes | Used by `KeyManagerFactory` or `KeyStore.getKey(...)` to unlock key |
+| Alias | Entry identifier inside a keystore | Usually not, though still metadata | Selecting the right key/certificate |
+| HSM/KMS key handle | Reference to a non-exportable key | Handle does not replace authorization | Signing/decrypting via provider/service |
+| HTTP Basic password | Password for origin/gateway | Yes | HTTP `Authorization` |
+| `UsernameToken` shared secret | Secret for WS-Security `UsernameToken` | Yes | Creating/validating tokens per profile |
+| Vault access token | Credential for retrieving secrets | Yes | Calling the secret manager |
 
-**Mật khẩu keystore không phải private key.** Một keystore có thể chứa private key được mã hóa bảo vệ bằng password. Biết password không đồng nghĩa có được key nếu không có file/store hay quyền truy cập provider. Ngược lại, có file chứa private key không đồng nghĩa mở được entry nếu thiếu password.
+**A keystore password is not a private key.** A keystore may contain an encrypted private key protected by a password. Knowing the password does not yield the key without the file/store or provider access. Conversely, having a file containing a private key does not let you unlock the entry without the password.
 
-### 2.1. Những từ gần nhau nhưng khác mục đích
+### 2.1. Similar-Sounding Terms with Different Purposes
 
-- **Keystore password** không luôn bằng **key-entry password**.
-- **Truststore password** không phải “mật khẩu của CA”; nó được dùng theo định dạng/provider để đọc hoặc kiểm tra integrity của store.
-- **Client certificate** không phải **client private key**.
-- **mTLS signing operation** trong TLS handshake không giống **XML Signature** trên SOAP Body, dù có thể dùng cùng hệ PKI theo policy.
-- **Certificate chain** không tự là một danh sách trust anchors; server/client vẫn phải kiểm CA, hostname/identity và các ràng buộc khác.
+- **Keystore password** is not always equal to **key-entry password**.
+- **Truststore password** is not "the CA's password"; it is used per format/provider to read or check store integrity.
+- **Client certificate** is not **client private key**.
+- **mTLS signing operation** in the TLS handshake is not the same as **XML Signature** on the SOAP Body, even if both share the same PKI under policy.
+- **Certificate chain** is not automatically a list of trust anchors; the server/client still checks CAs, hostname/identity, and other constraints.
 
-## 3. Keystore và truststore trong Java
+## 3. Keystores and Truststores in Java
 
-`java.security.KeyStore` là abstraction lưu nhiều dạng entry. Một `KeyStore` có thể chứa:
+`java.security.KeyStore` is an abstraction storing multiple entry types. A `KeyStore` can contain:
 
-- `PrivateKeyEntry`: private key kèm certificate chain.
-- `TrustedCertificateEntry`: certificate được tin cậy.
-- `SecretKeyEntry` trong một số keystore types/providers.
+- `PrivateKeyEntry`: private key plus certificate chain.
+- `TrustedCertificateEntry`: trusted certificate.
+- `SecretKeyEntry` in certain keystore types/providers.
 
-Tên “keystore” và “truststore” thường chỉ **vai trò sử dụng**, không phải hai Java classes hoàn toàn khác nhau. Cả hai có thể được load bằng `KeyStore.getInstance(type)` và `load(...)`.
+The terms "keystore" and "truststore" usually denote **usage roles**, not two completely different Java classes. Both can be loaded via `KeyStore.getInstance(type)` and `load(...)`.
 
-### 3.1. Ví dụ cách phân chia theo mục đích
+### 3.1. Example Separation by Purpose
 
 ```text
 shipment-client-identity.p12
@@ -91,47 +91,47 @@ partner-trust.p12
     public CA certificates
 ```
 
-Đây là sơ đồ logic. Trong thực tế, certificate và private key cho mTLS và SOAP signing có thể cùng một store hoặc khác store, tùy chính sách. **Tách store, alias, quyền và vòng đời theo mục đích** thường làm rotation và least privilege dễ hơn. Không dùng một private key cho mọi protocol chỉ để bớt cấu hình nếu PKI/security policy không cho phép.
+This is a logical layout. In practice, mTLS and SOAP signing keys/certificates may share a store or live in separate stores depending on policy. **Separating stores, aliases, permissions, and lifecycles by purpose** generally simplifies rotation and least privilege. Never reuse one private key across every protocol just to cut down on config if PKI/security policy disallows it.
 
-### 3.2. Truststore vẫn cần bảo vệ
+### 3.2. Truststores Still Require Protection
 
-Certificate trong truststore thường công khai, nhưng nếu kẻ tấn công thay được trusted CA hoặc thêm root CA của họ, ứng dụng có thể tin một endpoint giả. Vì vậy cần:
+Certificates inside a truststore are typically public, yet if an attacker can replace a trusted CA or inject their own root CA, the application can be tricked into trusting a spoofed endpoint. Therefore enforce:
 
-- Filesystem permissions và image/artifact integrity.
-- Quy trình review/approval cho trust anchor changes.
-- Audit certificate fingerprints và truststore version.
-- Không tải truststore từ URL do SOAP client/Body chỉ định.
-- Kiểm certificate chain/hostname thực, không chỉ “file truststore đã load”.
+- Filesystem permissions and image/artifact integrity.
+- Review/approval workflows for trust anchor changes.
+- Auditing of certificate fingerprints and truststore versions.
+- Never loading a truststore from a URL specified in a SOAP client/Body.
+- Real certificate chain/hostname checks, not merely "the truststore file loaded".
 
-## 4. PKCS#12, JKS, PEM và PKCS#11
+## 4. PKCS#12, JKS, PEM, and PKCS#11
 
-| Lựa chọn | Ý nghĩa | Phù hợp khi | Cảnh báo |
+| Option | Meaning | Suitable When | Warning |
 | --- | --- | --- | --- |
-| **PKCS#12** (`.p12`/`.pfx`) | Container tiêu chuẩn chứa keys/certificates | Trao đổi keystore với Java và nhiều nền tảng | Store/key protection phụ thuộc provider; không giả định mọi file hỗ trợ password semantics y hệt |
-| **JKS** | Định dạng kho khóa Java truyền thống | Hệ thống Java cũ | Không phải lựa chọn mặc định tốt nhất cho tính tương tác mới |
-| **PEM** | Encoding văn bản của certificate/key material | TLS gateways, OpenSSL và nhiều cloud SDK | File PEM chứa private key là secret dù có dạng text |
-| **PKCS#11** | API/protocol truy cập cryptographic token/HSM | Yêu cầu private key không xuất ra ngoài | Cần provider, PIN/credentials, lifecycle và quyền thiết bị |
-| **KMS/HSM remote** | Service ký/giải mã hoặc quản lý key | Centralized audit/key isolation | API ký có thể không map trực tiếp sang `KeyStore.getKey` hoặc WSS4J Crypto mặc định |
+| **PKCS#12** (`.p12`/`.pfx`) | Standard container holding keys/certificates | Exchanging keystores across Java and many platforms | Store/key protection depends on provider; never assume identical password semantics across all files |
+| **JKS** | Traditional Java keystore format | Legacy Java systems | Not the best default for new cross-platform interoperability |
+| **PEM** | Text encoding of certificate/key material | TLS gateways, OpenSSL, and many cloud SDKs | A PEM file holding a private key is a strict secret despite being plain text |
+| **PKCS#11** | API/protocol accessing a cryptographic token/HSM | Private key must never leave hardware | Requires provider, PIN/credentials, lifecycle, and device permissions |
+| **Remote KMS/HSM** | Signing/decryption or key management service | Centralized audit and key isolation | Signing APIs may not map directly to `KeyStore.getKey` or default WSS4J `Crypto` |
 
-Với Java hiện đại, **PKCS#12 là lựa chọn phổ biến** cho file keystore. Tuy nhiên, không chuyển JKS→PKCS12 chỉ bằng cách đổi tên đuôi file; cần conversion có kiểm tra entries, certificate chain, algorithms, passwords và interoperability.
+In modern Java, **PKCS#12 is the common default** for file keystores. However, never convert JKS → PKCS#12 simply by renaming the file extension; perform an actual conversion and verify entries, certificate chains, algorithms, passwords, and interoperability.
 
-### 4.1. Tránh nhầm định dạng với bảo vệ truy cập
+### 4.1. Do Not Confuse File Format with Access Control
 
-- `.p12` được mã hóa/protected **không thay thế** access control của file và secret manager.
-- Certificate PEM dạng `-----BEGIN CERTIFICATE-----` thường không bí mật.
-- `-----BEGIN PRIVATE KEY-----` có thể là private key **không mã hóa**: phải bảo vệ như credential nhạy cảm nhất.
-- `-----BEGIN ENCRYPTED PRIVATE KEY-----` vẫn cần quản lý passphrase tách riêng.
-- HSM có thể không cho xuất key, nhưng ứng dụng vẫn phải bảo vệ quyền **sử dụng key**.
+- An encrypted/protected `.p12` **does not replace** file access controls and a secret manager.
+- A PEM certificate (`-----BEGIN CERTIFICATE-----`) is generally not secret.
+- `-----BEGIN PRIVATE KEY-----` can be an **unencrypted** private key: protect it like your highest-sensitivity credential.
+- `-----BEGIN ENCRYPTED PRIVATE KEY-----` still requires separate passphrase management.
+- An HSM may forbid exporting keys, yet the application must still restrict permission to **use the key**.
 
-## 5. Ranh giới TLS/mTLS và WS-Security trong Spring-WS
+## 5. Boundaries Between TLS/mTLS and WS-Security in Spring-WS
 
 ```mermaid
 flowchart TD
-    A[Application / WebServiceTemplate] --> B[SOAP Body từ JAXB/OXM]
+    A[Application / WebServiceTemplate] --> B[SOAP Body from JAXB/OXM]
     B --> C[WS-Security WSS4J interceptor]
     C --> D[XML Signature / Encryption]
     D --> E[WebServiceMessageSender]
-    E --> F[TLS / mTLS qua HTTPS]
+    E --> F[TLS / mTLS over HTTPS]
     F --> G[Partner endpoint]
     H[Managed secrets] --> I[Key password / Token provider]
     I --> C
@@ -141,19 +141,19 @@ flowchart TD
     K[Truststore] --> F
 ```
 
-Mỗi tầng sử dụng material khác nhau:
+Each layer consumes different material:
 
-- **mTLS sender** dùng `SSLContext`, client private key, certificate chain, trust anchors và handshake.
-- **WSS4J SOAP signing** dùng `Crypto`/JCA private-key handling, signing alias, XML Signature policy và key-entry password.
-- **WSS4J SOAP validation** dùng trust configuration/certificate validation, message references/algorithms và có thể callback để mở key giải mã.
-- **HTTP Basic/proxy** dùng HTTP credential provider; không nên đặt trong SOAP KeyStore.
-- **Authorization** kiểm principal/tenant/quyền sau khi security verification thành công.
+- **mTLS sender** uses `SSLContext`, client private key, certificate chain, trust anchors, and handshake.
+- **WSS4J SOAP signing** uses `Crypto`/JCA private-key handling, signing alias, XML Signature policy, and key-entry password.
+- **WSS4J SOAP validation** uses trust config/certificate validation, message references/algorithms, and optionally a callback to unlock decryption keys.
+- **HTTP Basic/proxy** uses an HTTP credential provider; keep it out of the SOAP `KeyStore`.
+- **Authorization** checks principal/tenant/permissions after security verification succeeds.
 
-**TLS bảo vệ kênh; XML Signature có thể bảo vệ thông điệp xuyên trung gian.** Một mTLS certificate hợp lệ không chứng minh SOAP Body đã được ký theo WSDL/security policy, và một SOAP signature hợp lệ không chứng minh HTTP peer được mTLS xác thực.
+**TLS protects the transport channel; XML Signature protects messages across intermediaries.** A valid mTLS certificate does not prove the SOAP Body was signed per WSDL/security policy, and a valid SOAP signature does not prove the HTTP peer was mTLS-authenticated.
 
-## 6. Vì sao không để mật khẩu kho khóa trong mã nguồn?
+## 6. Why Must Keystore Passwords Never Live in Source Code?
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 KeyStore store = KeyStore.getInstance("PKCS12");
@@ -163,67 +163,67 @@ try (InputStream in = Files.newInputStream(
 }
 ```
 
-Mật khẩu trên có thể xuất hiện trong:
+That password can surface in:
 
-1. Git history, forks, pull requests và code review snapshots.
-2. Build artifacts, compiled strings/constant pool, caches.
-3. Container image layers, config bundles và backup.
-4. Dependency/security scans, code search và debugging sessions.
-5. IDE autocomplete/indexing hoặc terminal snippets.
-6. Logs, stack traces hoặc memory dumps.
-7. Bản copy cấu hình gửi qua ticket/chat/email.
-8. Môi trường dev/test và production dùng chung secret.
+1. Git history, forks, pull requests, and code review snapshots.
+2. Build artifacts, compiled string constant pools, and caches.
+3. Container image layers, config bundles, and backups.
+4. Dependency/security scans, code search, and debugging sessions.
+5. IDE autocomplete/indexing or terminal snippets.
+6. Logs, stack traces, or memory dumps.
+7. Config copies pasted into tickets, chats, or emails.
+8. Shared secrets across dev/test and production.
 
-Việc xóa literal khỏi commit mới **không tự thu hồi bí mật đã lộ trong lịch sử**. Nếu secret thật từng bị commit, cần **rotate/revoke** theo kế hoạch, rà soát nơi phát tán và chính sách lưu trữ.
+Removing a literal in a new commit **does not revoke a secret already exposed in history**. If a real secret was ever committed, **rotate/revoke** it per plan, audit exposure, and check retention policies.
 
-### 6.1. “Mã hóa password trong file properties” có giải quyết triệt để?
+### 6.1. Does "Encrypting Passwords in Properties Files" Fully Solve It?
 
-Chỉ nếu **khóa giải mã không nằm cạnh dữ liệu và được quản lý bởi một trust boundary tốt hơn**. Nếu một chuỗi encrypted password và hardcoded decryption key cùng trong source, attacker có thể khôi phục secret; bạn chỉ làm mã khó đọc hơn chứ không tách quyền truy cập.
+Only if **the decryption key does not sit alongside the data and is governed by a stronger trust boundary**. If both the encrypted password string and a hard-coded decryption key live in source code, an attacker can recover the secret; you only obfuscated the code without separating access control.
 
-## 7. Phân loại thông tin cấu hình và secret material
+## 7. Classifying Configuration Metadata vs Secret Material
 
-Một cấu hình SOAP client nên tách hai nhóm rõ ràng.
+A SOAP client configuration should cleanly separate two categories.
 
-**Metadata và policy có thể lưu trong configuration được review:**
+**Metadata and policies suitable for reviewed configuration:**
 
 - Endpoint URI, proxy host/port, SOAP version.
 - Keystore/truststore resource references.
-- Kiểu `PKCS12` hoặc `JKS`.
-- Key alias như `client-mtls-v2` hoặc `signer-v3`.
-- Secret reference names như `secretref://prod/shipment/tls/store-password`.
-- Connection timeouts, retry policy, expected peer identity.
-- Allowed signature/encryption algorithms và certificate trust policy.
+- Store types such as `PKCS12` or `JKS`.
+- Key aliases such as `client-mtls-v2` or `signer-v3`.
+- Logical secret reference names such as `secretref://prod/shipment/tls/store-password`.
+- Connection timeouts, retry policies, expected peer identity.
+- Allowed signature/encryption algorithms and certificate trust policies.
 
-**Secret material phải đi qua kênh quản lý riêng:**
+**Secret material that must flow through a separate managed channel:**
 
-- Store password, key-entry password.
-- Private-key bytes hoặc HSM/KMS authentication PIN.
-- HTTP password/Bearer token.
-- WS-Security UsernameToken shared secret.
-- Client certificate bundle nếu kèm private key.
-- Secret manager API token/workload credentials.
+- Store passwords, key-entry passwords.
+- Private-key bytes or HSM/KMS authentication PINs.
+- HTTP passwords / Bearer tokens.
+- WS-Security `UsernameToken` shared secrets.
+- Client certificate bundles if they include a private key.
+- Secret manager API tokens / workload credentials.
 
-Một file config không có **giá trị secret** vẫn có thể tiết lộ topology/secret references. Bảo vệ truy cập metadata theo nhu cầu vận hành, nhưng mức bảo vệ phải đặc biệt nghiêm với secret values.
+A config file free of **secret values** can still reveal topology and secret references. Protect metadata access per operational need, and apply strict protection to secret values.
 
-## 8. Threat model: ai có thể đọc mật khẩu?
+## 8. Threat Model: Who Can Read Passwords?
 
-| Kịch bản | Rủi ro | Kiểm soát |
+| Scenario | Risk | Control |
 | --- | --- | --- |
-| Developer có read access repo | Lộ password trong source | Không commit secrets; scanning và rotation |
-| CI runner có log không được lọc | Password in ra stdout/stderr | Redaction, minimal CI permissions, isolated jobs |
-| Container registry bị đọc trái phép | Secret nằm trong image/layer | Không copy private key/secret vào build image |
-| Pod bị compromise | Đọc mounted secret hoặc heap | Least privilege, pod isolation, rotation |
-| Local file permissions quá rộng | User khác đọc PKCS#12/private key | ACL/permissions và volume policy |
-| SOAP client gọi URL tùy ý | SSRF hoặc credential leak cross-origin | Destination allowlist, scoped HTTP auth |
-| Log SOAP Header đầy đủ | Lộ UsernameToken/token/cert metadata | Mask/redact, không log raw payload |
-| Keystore/truststore bị sửa | Tráo khóa hoặc trust anchor | Artifact integrity, signed release, secure mounts |
-| Secret manager outage | TLS/WS-Security không khởi tạo được | Fail closed, bounded cache/TTL và runbook |
-| Certificate hết hạn | mTLS handshake/signature thất bại | Expiry monitoring, rollover sớm |
-| Secret được rotate không đồng bộ | Một số pods vẫn dùng password cũ | Controlled cutover, probes và instance audit |
+| Developer has repo read access | Password leaked in source | Never commit secrets; scanning and rotation |
+| CI runner with unfiltered logs | Password printed to stdout/stderr | Redaction, minimal CI permissions, isolated jobs |
+| Unauthorized container registry read | Secret baked into image/layer | Never copy private keys/secrets into build images |
+| Compromised pod | Reads mounted secret or heap | Least privilege, pod isolation, rotation |
+| Overly broad local file permissions | Another user reads PKCS#12/private key | ACLs/permissions and volume policies |
+| SOAP client calls arbitrary URLs | SSRF or cross-origin credential leak | Destination allowlists, scoped HTTP auth |
+| Full SOAP Header logged | Leaks `UsernameToken`/tokens/cert metadata | Mask/redact; never log raw payloads |
+| Keystore/truststore tampered with | Swapped keys or trust anchors | Artifact integrity, signed releases, secure mounts |
+| Secret manager outage | TLS/WS-Security fails to initialize | Fail closed, bounded cache/TTL, and runbooks |
+| Certificate expired | mTLS handshake/signature fails | Expiry monitoring, early rollover |
+| Unsynchronized secret rotation | Some pods still hold old passwords | Controlled cutover, probes, and instance audits |
 
-**Secret manager không làm rủi ro biến mất**: nó chuyển trách nhiệm sang identity, policy, network, audit và lifecycle của secret source. Mục tiêu là giảm phạm vi truy cập và tăng khả năng thu hồi thay vì hứa không còn nơi nào có thể đọc secret.
+**A secret manager does not eliminate risk**: it shifts trust to identity, policy, networking, auditing, and secret lifecycle controls. The goal is shrinking access scope and enabling rapid revocation, not promising nowhere can ever read a secret.
 
-## 9. Kiến trúc đưa secret vào ứng dụng
+## 9. Architecture for Injecting Secrets into Applications
 
 ```mermaid
 flowchart LR
@@ -240,9 +240,9 @@ flowchart LR
     I --> J[SOAP partner]
 ```
 
-**Không để SOAP Body, SOAP Header, HTTP input hoặc caller parameter tự chọn secret reference**. References phải xuất phát từ configuration thuộc quyền operator, đã được kiểm allowlist. Với nhiều đối tác, mapping `partner/alias → secretRef` phải là trusted mapping, không phải nối string từ username chưa được xác thực.
+**Never let a SOAP Body, SOAP Header, HTTP input, or caller parameter choose a secret reference.** References must come from operator-controlled configuration validated against an allowlist. With multiple partners, `partner/alias -> secretRef` must be a trusted mapping, never string concatenation from an unauthenticated username.
 
-### 9.1. Một lược đồ cấu hình không chứa secret
+### 9.1. A Secret-Free Configuration Schema
 
 ```yaml
 partner:
@@ -262,40 +262,40 @@ partner:
       signing-key-password-ref: secretref://prod/shipment/ws-signing/key-signer-v3
 ```
 
-Đây là **schema minh họa**, không phải các property tự động có của Spring Boot. Những paths/refs phải được provision đúng từ môi trường triển khai, không được lấy tùy ý từ request.
+This is an **illustrative schema**, not built-in Spring Boot auto-configuration properties. Paths and refs must be provisioned by the deployment environment, never taken arbitrarily from requests.
 
-### 9.2. Định danh secretRef không phải password
+### 9.2. A `secretRef` Identifier Is Not a Password
 
-`secretref://...` là identifier logic, không phải một URL mà XML parser hoặc client HTTP tự truy cập. Chỉ adapter được quản lý mới biết cách resolution. Nếu secret provider dùng remote API, quyền truy cập của ứng dụng phải giới hạn đúng tập references.
+`secretref://...` is a logical identifier, not a URL that an XML parser or HTTP client fetches directly. Only a governed adapter knows how to resolve it. If the secret provider uses a remote API, scope the application's access strictly to its required references.
 
-## 10. Một abstraction cho nguồn secret được quản lý
+## 10. An Abstraction for a Managed Secret Source
 
-Thay vì gọi trực tiếp một SDK Vault/AWS/GCP/Azure trong SOAP adapter, định nghĩa một port:
+Rather than calling a Vault/AWS/GCP/Azure SDK directly inside the SOAP adapter, define a port:
 
 ```java
 public interface ManagedSecretSource {
     /**
-     * logicalRef thuộc danh sách được cấu hình và phê duyệt.
-     * Trả về lease mới, không chia sẻ buffer giữa các requests.
+     * logicalRef belongs to an explicitly configured and approved list.
+     * Returns a fresh lease without sharing buffers across requests.
      */
     SecretLease open(String logicalRef)
             throws SecretMaterialUnavailableException;
 }
 ```
 
-`ManagedSecretSource` và `SecretMaterialUnavailableException` là **types do ứng dụng định nghĩa**, không phải Spring-WS built-in. Adapter thật có thể dùng:
+`ManagedSecretSource` and `SecretMaterialUnavailableException` are **application-defined types**, not built into Spring-WS. Real adapters might back onto:
 
 - Workload identity + cloud secrets manager.
-- Secret store nội bộ qua TLS và least privilege.
-- Một service cấp credential per environment.
-- Kubernetes mounted secret, với policy phù hợp.
-- PKCS#11/HSM PIN provider khi cần.
+- Internal secret store over TLS with least privilege.
+- A per-environment credential provisioning service.
+- Kubernetes mounted secrets under strict policy.
+- A PKCS#11/HSM PIN provider when needed.
 
-Điểm cần kiểm chứng là **secret source có thể fail**, credential có thể bị thu hồi và client phải phản ứng an toàn. Không fallback sang mật khẩu demo, mật khẩu môi trường cũ hoặc một secret hardcoded.
+What matters is testing that **the secret source can fail**, credentials can be revoked, and the client fails safely—never falling back to demo passwords, stale environment passwords, or hard-coded secrets.
 
-## 11. SecretLease: giới hạn vòng đời char[] có kiểm soát
+## 11. `SecretLease`: Controlled Lifetime for `char[]`
 
-Trong Java, `String` là immutable; không có API xóa nội dung khỏi heap. Các Java cryptographic APIs như `KeyStore.load(InputStream, char[])` và `KeyManagerFactory.init(KeyStore, char[])` hỗ trợ `char[]`, giúp caller **xóa buffer** sau khi sử dụng.
+In Java, `String` is immutable; there is no API to wipe its contents from the heap. Java cryptographic APIs such as `KeyStore.load(InputStream, char[])` and `KeyManagerFactory.init(KeyStore, char[])` accept `char[]`, allowing the caller to **zero out the buffer** after use.
 
 ```java
 import java.util.Arrays;
@@ -305,8 +305,8 @@ public final class SecretLease implements AutoCloseable {
     private char[] value;
 
     /**
-     * Nhận quyền sở hữu một char[] mới từ source.
-     * Caller cũ không tiếp tục dùng hoặc giữ tham chiếu để mutate.
+     * Takes ownership of a fresh char[] from the source.
+     * The caller must not retain or mutate the array afterward.
      */
     public SecretLease(char[] ownedValue) {
         this.value = Objects.requireNonNull(ownedValue);
@@ -329,20 +329,20 @@ public final class SecretLease implements AutoCloseable {
 }
 ```
 
-Mẫu này có **ownership contract**: `ManagedSecretSource.open(...)` phải cấp một `char[]` riêng cho mỗi lease, không trả trực tiếp array từ cache để bị caller xóa khi vẫn còn consumer khác. Một implementation khác có thể chọn defensive copies, nhưng khi đó cũng phải đảm bảo xóa **tất cả bản sao còn thuộc quyền quản lý**.
+This pattern establishes an **ownership contract**: `ManagedSecretSource.open(...)` must allocate a fresh `char[]` per lease, never returning a cached array directly where one caller closing it would wipe it for other consumers. Alternatively, an implementation may return defensive copies while ensuring **every managed copy** is wiped.
 
-### 11.1. Những giới hạn của char[]
+### 11.1. Limitations of `char[]`
 
-- `KeyStore`/JCA/provider có thể copy password nội bộ; việc xóa array caller **không bảo đảm** xóa mọi bản sao.
-- Một số Spring/WSS4J setters chỉ nhận `String`; lúc đó một String secret có thể tồn tại đến khi GC.
-- Heap dump của JVM có quyền cao vẫn có thể thấy material đã được load.
-- JIT/GC/OS memory paging có thể có bản sao mà ứng dụng không trực tiếp kiểm soát.
+- `KeyStore`/JCA/providers may copy passwords internally; wiping the caller's array **does not guarantee** all internal copies are wiped.
+- Some Spring/WSS4J setters accept only `String`, leaving a `String` secret on the heap until GC.
+- A privileged JVM heap dump can still expose loaded key material.
+- JIT/GC/OS memory paging may retain copies outside direct application control.
 
-Vì thế `char[]` là biện pháp **giảm exposure**, không phải bằng chứng “mật khẩu đã biến mất hoàn toàn khỏi memory”.
+Thus `char[]` is a **exposure-reduction measure**, not proof that "the password vanished completely from memory".
 
-## 12. Đọc PKCS#12 an toàn bằng KeyStore.load
+## 12. Safely Loading PKCS#12 via `KeyStore.load`
 
-Ví dụ helper sử dụng một file path từ **trusted configuration**, không cho SOAP caller chọn:
+Example helper taking a file path from **trusted configuration**, never chosen by SOAP callers:
 
 ```java
 import java.io.IOException;
@@ -373,19 +373,19 @@ public final class SecureKeyStores {
 }
 ```
 
-Lớp này **không lưu password vào field**, không log nó, và đóng `InputStream` sau khi load. Cần bảo vệ file, đường dẫn, mount và version của keystore; path vẫn có thể tiết lộ thông tin hạ tầng nên không trả chi tiết trực tiếp qua SOAP Fault.
+This class **never stores the password in a field**, never logs it, and closes the `InputStream` after loading. Still protect the file, path, mount, and keystore version; file paths can reveal infrastructure details and must never be returned directly in SOAP Faults.
 
-### 12.1. Một chi tiết quan trọng về store password
+### 12.1. An Important Detail About Store Passwords
 
-Với PKCS#12/JKS, `load(...)` dùng password tùy định dạng/provider để kiểm tra integrity hoặc giải mã protected data. Không nên tự giả định `null`, mảng rỗng và mảng có password giống nhau. Có các store hoặc provider cho phép chế độ đặc biệt, nhưng production nên có **một policy password/integrity rõ**, được test trên cùng JDK/provider thực tế.
+In PKCS#12/JKS, `load(...)` uses the password per format/provider to verify integrity or decrypt protected data. Never assume `null`, an empty array, and a populated password array behave identically. Some stores/providers support special modes, yet production should enforce an **explicit password/integrity policy** tested on the exact target JDK/provider.
 
-### 12.2. Không dùng KeyStore.getDefaultType() khi hợp đồng nói PKCS12
+### 12.2. Do Not Rely on `KeyStore.getDefaultType()` When the Contract Says PKCS12
 
-`KeyStore.getDefaultType()` có thể phụ thuộc JDK/security properties. Nếu artifact được provision là PKCS#12, hãy chỉ định `KeyStore.getInstance("PKCS12")`; nếu là JKS, chỉ định `"JKS"`. Đổi định dạng phải được review/kiểm entry/chain chứ không đoán theo phần mở rộng file.
+`KeyStore.getDefaultType()` can vary by JDK and security properties. If the provisioned artifact is PKCS#12, explicitly specify `KeyStore.getInstance("PKCS12")`; if JKS, specify `"JKS"`. Format changes require reviewing/testing entries and chains rather than guessing from file extensions.
 
-## 13. Đọc secret theo scope, không giữ char[] toàn cục
+## 13. Reading Secrets in Scope Without Holding Global `char[]`
 
-Kết hợp `ManagedSecretSource` và `SecureKeyStores`:
+Combining `ManagedSecretSource` and `SecureKeyStores`:
 
 ```java
 public final class IdentityStoreLoader {
@@ -409,17 +409,17 @@ public final class IdentityStoreLoader {
 }
 ```
 
-`trustedPasswordRef` phải đến từ **preconfigured allowlist**. Nếu nó được ghép từ một `tenantId` trong SOAP request, caller chưa xác thực có thể làm ứng dụng tìm secret ngoài ý muốn.
+`trustedPasswordRef` must come from a **preconfigured allowlist**. If it is built by interpolating a `tenantId` from a SOAP request, an unauthenticated caller could probe unintended secrets.
 
-### 13.1. Nạp secret theo từng request hay lúc khởi tạo?
+### 13.1. Load Secrets Per Request or at Initialization?
 
-Với mTLS keystore, việc tải file và xây `SSLContext` **cho mỗi SOAP request** thường rất tốn kém, có thể dẫn đến race/DoS. Thông thường xây một **client credential profile immutable** khi startup hoặc rotation. Secret chỉ cần dùng trong khâu load/init; HTTP client và key manager giữ material cần thiết để chạy.
+For mTLS keystores, loading files and building `SSLContext` **per SOAP request** is expensive and invites races or DoS. Typically you build an **immutable client credential profile** at startup or rotation. The secret is needed only during load/init; the HTTP client and key manager hold the runtime material needed to serve requests.
 
-Với UsernameToken secrets, có thể cần lookup theo caller ở inbound WSS4J callback. Trường hợp ấy phải có policy cho cache, concurrency, expiration và audit riêng. Không áp một cách lookup cho mọi loại secret.
+For `UsernameToken` secrets, inbound WSS4J callbacks may need per-caller lookups. In that case, define explicit policies for caching, concurrency, expiration, and auditing. Never force every secret type into one lookup pattern.
 
-## 14. Store password và key-entry password: hai bước khác nhau
+## 14. Store Password vs Key-Entry Password: Two Distinct Steps
 
-Ví dụ mTLS identity:
+mTLS identity example:
 
 ```java
 KeyStore identity = SecureKeyStores.loadPkcs12(
@@ -431,28 +431,28 @@ KeyManagerFactory kmf = KeyManagerFactory.getInstance(
 kmf.init(identity, keyEntryPassword);
 ```
 
-`KeyStore.load(...)` mở/kiểm store. `KeyManagerFactory.init(...)` dùng password để truy cập private-key entries mà manager cần. Hai password **có thể khác nhau về mặt khái niệm và trong một số store/providers**.
+`KeyStore.load(...)` opens and verifies the store. `KeyManagerFactory.init(...)` supplies the password to access the private-key entries needed by the manager. The two passwords **can differ conceptually and in specific stores/providers**.
 
-### 14.1. Vì sao nhiều ví dụ lại dùng cùng một mật khẩu?
+### 14.1. Why Do Many Examples Use the Same Password?
 
-Một số PKCS#12 toolchains hoặc keystore import workflows sử dụng cùng password cho store và private-key entry; một số provider có hạn chế với per-entry passwords. Điều đó **không làm hai khái niệm trở thành một**.
+Some PKCS#12 toolchains or keystore import workflows set the same password for both the store and private-key entries; some providers have constraints around per-entry passwords. That **does not merge the two concepts into one**.
 
-Cần kiểm:
+Verify:
 
-- Tool sinh `.p12` sử dụng store password và key password nào.
-- JDK/provider có hỗ trợ khác password hay không.
-- `KeyManagerFactory` có thể mở private key đúng alias không.
-- Có nhiều key entries với passwords khác nhau không.
+- Which store password and key password the `.p12` creation tool used.
+- Whether your JDK/provider supports distinct passwords.
+- Whether `KeyManagerFactory` can unlock the private key at the target alias.
+- Whether multiple key entries use different passwords.
 
-Nếu một keystore chứa các entries cần passwords khác nhau, `KeyManagerFactory.init(store, onePassword)` có thể không phù hợp. Có thể cần store tách riêng, `KeyStore.Builder`/provider-specific cơ chế hoặc custom key manager được review. Không giải quyết bằng cách chọn bừa password chung cho mọi key.
+If one keystore holds entries with different passwords, `KeyManagerFactory.init(store, onePassword)` may fail. You may need separate stores, `KeyStore.Builder`/provider-specific mechanisms, or a reviewed custom key manager—never blindly share one password across every key.
 
-### 14.2. Alias là thông tin định tuyến, không phải quyền truy cập
+### 14.2. An Alias Is a Lookup Label, Not Access Authorization
 
-`alias="client-mtls-v2"` chỉ giúp chọn entry. Nếu keystore bị thay hoặc alias trùng nhưng key khác, ứng dụng vẫn có thể dùng khóa sai. Nên verify expected certificate identity/fingerprint và loại entry khi khởi tạo, thay vì tin tên alias tuyệt đối.
+`alias="client-mtls-v2"` only selects an entry. If the keystore is swapped or another key shares that alias, the application can pick the wrong key. Verify the expected certificate identity/fingerprint and entry type at initialization rather than trusting alias names blindly.
 
-## 15. Tạo SSLContext cho Spring-WS client có mTLS
+## 15. Building `SSLContext` for an mTLS Spring-WS Client
 
-Ví dụ JDK chuẩn:
+Standard JDK example:
 
 ```java
 import java.nio.file.Path;
@@ -513,34 +513,34 @@ public final class PartnerTlsContextFactory {
 }
 ```
 
-Phần trên có trách nhiệm **khởi tạo TLS context**. Nó không tự thiết lập:
+This factory is responsible only for **initializing the TLS context**. It does not configure:
 
-- Hostname verification trong mọi HTTP/SSL socket use case.
-- Proxy/HTTP Basic authentication.
-- Timeout, connection pool hoặc redirect policy.
-- SOAP XML Signature và WS-Security.
-- Quyền trên vận đơn.
+- Hostname verification across all HTTP/SSL socket use cases.
+- Proxy or HTTP Basic authentication.
+- Timeouts, connection pooling, or redirect policies.
+- SOAP XML Signature and WS-Security.
+- Shipment-level authorization.
 
-### 15.1. Hostname verification không nằm trong KeyStore.load
+### 15.1. Hostname Verification Does Not Live in `KeyStore.load`
 
-`TrustManagerFactory` giúp xác minh certificate chain theo trust anchors/PKIX policy. **Hostname/SAN verification** là kiểm tra identity của HTTPS endpoint trong TLS client. `SSLContext` hợp lệ chưa đủ để khẳng định một raw `SSLSocket` hoặc custom HTTP client luôn bật đúng hostname verification.
+`TrustManagerFactory` verifies certificate chains against trust anchors/PKIX policy. **Hostname/SAN verification** checks the HTTPS endpoint identity in the TLS client. A valid `SSLContext` alone does not prove a raw `SSLSocket` or custom HTTP client has hostname verification enabled.
 
-Với Java `HttpClient` gọi HTTPS, giữ hostname verification mặc định của HTTPS stack và test với certificate sai SAN. **Không tắt hostname validation** để “sửa” một lỗi chứng chỉ.
+When using Java `HttpClient` over HTTPS, keep default HTTPS hostname verification enabled and test against a certificate with a mismatched SAN. **Never disable hostname validation** to "fix" a certificate error.
 
-### 15.2. Không thay trust manager bằng “trust all”
+### 15.2. Never Replace the TrustManager with "Trust All"
 
-Đoạn code sau là anti-pattern:
+The following is an anti-pattern:
 
 ```text
 X509TrustManager.checkServerTrusted(...) -> no-op
 HostnameVerifier -> always true
 ```
 
-Nó làm một kẻ ở giữa có thể giả làm SOAP partner, đọc HTTP Basic credentials/SOAP payload hoặc thay đổi response. Giải quyết bằng CA chain, SAN, truststore và certificate issuance chính xác.
+It allows a man-in-the-middle to impersonate the SOAP partner, capture HTTP Basic credentials or SOAP payloads, and tamper with responses. Fix the CA chain, SAN, truststore, and certificate issuance instead.
 
-## 16. Đưa SSLContext vào WebServiceTemplate
+## 16. Wiring `SSLContext` into `WebServiceTemplate`
 
-Spring-WS `WebServiceTemplate` gửi SOAP messages qua một `WebServiceMessageSender`. Ví dụ với Spring-WS 4.x và JDK `HttpClient`:
+Spring-WS `WebServiceTemplate` sends SOAP messages through a `WebServiceMessageSender`. Example with Spring-WS 4.x and JDK `HttpClient`:
 
 ```java
 import java.net.http.HttpClient;
@@ -576,11 +576,11 @@ public final class ShipmentSoapTransport {
 }
 ```
 
-Đây là bộ khung **HTTP/TLS sender**, chưa cấu hình JAXB marshaller/unmarshaller, SOAPAction, WSS4J interceptor, Fault resolver và application gateway. `trustedEndpointUri` phải xuất phát từ application configuration có allowlist, **không** nhận URL tùy ý từ request, để tránh SSRF và credential leakage.
+This is an **HTTP/TLS sender skeleton**, omitting JAXB marshaller/unmarshaller, `SOAPAction`, `Wss4jSecurityInterceptor`, Fault resolvers, and the application gateway. `trustedEndpointUri` must come from an allowlisted application configuration—**never** accept arbitrary URLs from requests—to prevent SSRF and credential leakage.
 
-### 16.1. Tại sao tạo client profile lúc startup/rotation?
+### 16.1. Why Build Client Profiles at Startup/Rotation?
 
-Một immutable profile có thể gói:
+An immutable profile can encapsulate:
 
 ```text
 PartnerSoapClientProfile
@@ -592,83 +592,83 @@ PartnerSoapClientProfile
   - operation/certificate version metadata
 ```
 
-Khi rotation, tạo profile mới, kiểm tra readiness, **hoán đổi theo cách được kiểm soát**, rồi cho requests cũ hoàn tất trước khi retire profile cũ. Tránh đổi keystore password hoặc signing alias trên một singleton đang xử lý requests đồng thời.
+During rotation, build the new profile, verify readiness, **swap it atomically**, and let in-flight requests on the old profile drain before retiring it. Avoid mutating keystore passwords or signing aliases on a live singleton handling concurrent requests.
 
-## 17. Truststore cho client và server: khác hướng nhưng cùng nguyên lý
+## 17. Client and Server Truststores: Opposite Directions, Same Principles
 
-**SOAP client outbound:**
+**Outbound SOAP client:**
 
-- Truststore giúp client xác minh server certificate của đối tác.
-- Khi mTLS được bật, keystore identity cung cấp client private key và certificate chain.
-- Cần kiểm SAN của hostname theo HTTPS stack và route/proxy policy.
+- Truststore lets the client verify the partner's server certificate.
+- When mTLS is enabled, the identity keystore provides the client private key and certificate chain.
+- Verify hostname SANs per HTTPS stack and route/proxy policy.
 
-**Spring-WS server inbound:**
+**Inbound Spring-WS server:**
 
-- TLS termination layer/container/gateway thường quản lý server certificate/private key.
-- Nếu yêu cầu client mTLS, tầng TLS dùng trust configuration để xác minh client certificate.
-- SOAP application phải nhận identity từ **kênh đáng tin** sau TLS termination và kiểm quyền.
+- The TLS termination layer/container/gateway typically manages the server certificate and private key.
+- If client mTLS is required, the TLS layer uses trust configuration to verify client certificates.
+- The SOAP application must receive verified identity over a **trusted channel** after TLS termination and enforce authorization.
 
-Không tự tin một HTTP Header như `X-Client-Cert` do caller gửi trực tiếp qua Internet. Nếu gateway chuyển tiếp identity, phải có trust boundary rõ (proxy chỉ được truy cập nội bộ, headers được gateway tạo/ghi đè, có authentication giữa gateway–backend).
+Never blindly trust an HTTP header such as `X-Client-Cert` sent by an Internet caller. If a gateway forwards identity, enforce a strict trust boundary (internal-only proxy access, gateway strips/overwrites headers, and gateway–backend authentication).
 
-### 17.1. Truststore rộng quá mức cũng nguy hiểm
+### 17.1. Overly Broad Truststores Are Also Dangerous
 
-“Nhét mọi CA vào truststore để khỏi lỗi handshake” có thể làm tăng bề mặt trust. Nên chọn trust anchors theo policy, kiểm certificate constraints và hạn chế certificate pinning thiếu kế hoạch rotation. Với partner có CA riêng, test các trường hợp new intermediate, expired certificate, hostname mismatch và trust root thay đổi.
+"Dumping every CA into the truststore to stop handshake errors" widens the trust surface unnecessarily. Select trust anchors per policy, verify certificate constraints, and avoid leaf pinning without a rotation plan. For partners with private CAs, test new intermediates, expired certs, hostname mismatches, and trust-root rollovers.
 
-## 18. Mật khẩu kho khóa trong WS-Security khác TLS
+## 18. Keystore Passwords in WS-Security Differ from TLS
 
-Khi SOAP client **ký XML** bằng WSS4J, engine thường cần:
+When a SOAP client **signs XML** with WSS4J, the engine typically needs:
 
-- `Crypto` trỏ tới key/cert store hoặc provider.
-- **Signing alias** được provision.
-- Mật khẩu để mở private-key entry nếu provider yêu cầu.
-- Các signature algorithms và **các phần tử SOAP cần ký**.
-- Ký trên nội dung đúng, tránh XML Signature Wrapping.
+- A `Crypto` pointing to the key/cert store or provider.
+- The provisioned **signing alias**.
+- A password to unlock the private-key entry when required by the provider.
+- Signature algorithms and **the exact SOAP elements to sign**.
+- Signing over the right nodes to prevent XML Signature Wrapping.
 
-Khi SOAP server **kiểm chữ ký**, nó thường cần trust/validation `Crypto` để xác minh signer certificate và signature references, **không nhất thiết cần private key password** chỉ để verify.
+When a SOAP server **verifies signatures**, it needs a trust/validation `Crypto` to validate the signer certificate and signature references—**it does not need a private key password** merely to verify.
 
-Khi SOAP server **giải mã**, nó lại cần decryption private key và có thể cần password tương ứng.
+When a SOAP server **decrypts**, it needs the decryption private key and potentially its entry password.
 
-### 18.1. Phân chia secret references
+### 18.1. Separating Secret References
 
-| WS-Security operation | Material | SecretRef riêng? |
+| WS-Security Operation | Material | Separate SecretRef? |
 | --- | --- | --- |
-| Securement signature | Signing private key + entry password | Nên có |
-| Validation signature | Trust/certificate policy | Truststore integrity cần bảo vệ, không phải always key password |
-| Validation decryption | Decryption private key + entry password | Nên có |
-| UsernameToken | Shared secret/password-equivalent | Có, tách khỏi signing password |
-| Symmetric encryption | Secret key | Có, theo key version/purpose |
-| KeyStore encrypted properties | Master decrypt password | Có, tách khỏi key-entry password |
+| Securement signature | Signing private key + entry password | Recommended |
+| Validation signature | Trust/certificate policy | Protect truststore integrity; not always a key password |
+| Validation decryption | Decryption private key + entry password | Recommended |
+| `UsernameToken` | Shared secret / password-equivalent | Yes, separate from signing password |
+| Symmetric encryption | Secret key | Yes, per key version/purpose |
+| KeyStore encrypted properties | Master decryption password | Yes, separate from key-entry password |
 
-Không dùng chung `SOAP_PASSWORD` cho mọi mục đích chỉ để cấu hình ít biến.
+Never share a single `SOAP_PASSWORD` across every purpose just to have fewer config variables.
 
-## 19. WSS4J Crypto: khóa nằm ở đâu?
+## 19. WSS4J Crypto: Where Do the Keys Live?
 
-Apache WSS4J có abstraction `org.apache.wss4j.common.crypto.Crypto` cho việc tìm keys, certificates và trust-related operations theo provider. Trong Spring-WS, `Wss4jSecurityInterceptor` có các setter như:
+Apache WSS4J defines `org.apache.wss4j.common.crypto.Crypto` for locating keys, certificates, and provider-specific trust operations. In Spring-WS, `Wss4jSecurityInterceptor` provides setters such as:
 
 - `setSecurementSignatureCrypto(...)`.
 - `setValidationSignatureCrypto(...)`.
 - `setValidationDecryptionCrypto(...)`.
 - `setSecurementSignatureUser(...)`.
-- Các options tương ứng security actions và algorithms.
+- Corresponding security action and algorithm options.
 
-Một số ví dụ Spring-WS dùng `CryptoFactoryBean` cùng keystore resource/password. **Không copy nguyên mật khẩu literal từ ví dụ thành production configuration.** Đối chiếu phiên bản Spring-WS/WSS4J thật: property names, constructor và khả năng nhận key material thay đổi theo major version/provider.
+Some Spring-WS examples use `CryptoFactoryBean` with a keystore resource and password. **Never copy literal passwords from examples into production config.** Check against your real Spring-WS/WSS4J versions: property names, constructors, and key-material handling vary across major versions and providers.
 
-### 19.1. Không đồng nhất Java SSLContext và WSS4J Crypto
+### 19.1. Do Not Equate Java `SSLContext` with WSS4J `Crypto`
 
-`SSLContext` tạo/bảo vệ TLS session. `Crypto` cung cấp material cho **XML Signature/Encryption**. Cả hai có thể đọc cùng PKCS#12 file theo policy, nhưng:
+`SSLContext` establishes and protects the TLS session. `Crypto` supplies material for **XML Signature/Encryption**. Both may read the same PKCS#12 file under policy, yet:
 
-- Sử dụng certificate/key cho mục đích khác.
-- Có algorithms và coverage rules khác.
-- Có life cycle, alias selection và validation khác.
-- Chữ ký SOAP cần kiểm rằng **SOAP Body thực được dùng** đã được ký.
+- They use certificates/keys for different purposes.
+- They have different algorithms and coverage rules.
+- They have different lifecycles, alias selection, and validation rules.
+- SOAP signatures must verify that the **actual SOAP Body consumed** was signed.
 
-Không chỉ gắn `SSLContext` rồi kết luận `wsse:Security` được thêm tự động vào SOAP Header.
+Wiring `SSLContext` alone does not add `wsse:Security` to the SOAP Header.
 
-## 20. CallbackHandler cho private-key entry password
+## 20. `CallbackHandler` for Private-Key Entry Passwords
 
-WSS4J có `WSPasswordCallback`, dùng `identifier` và `usage` để yêu cầu secret phù hợp. Với `SIGNATURE` và `DECRYPT`, identifier thường là **key alias** do security configuration chọn; callback có thể cung cấp mật khẩu mở entry.
+WSS4J uses `WSPasswordCallback` with `identifier` and `usage` to request the right secret. For `SIGNATURE` and `DECRYPT`, `identifier` is typically the **key alias** chosen by security config, and the callback returns the password unlocking that entry.
 
-Một abstraction giới hạn mục đích:
+A purpose-restricted abstraction:
 
 ```java
 import java.io.IOException;
@@ -682,16 +682,16 @@ public interface KeyEntryPasswordSource {
 }
 ```
 
-Source phải dùng trusted mapping:
+The source must enforce a trusted mapping:
 
 ```text
 signer-v3 -> secretref://prod/shipment/ws-sign/key-signer-v3
 decrypt-v2 -> secretref://prod/shipment/ws-decrypt/key-decrypt-v2
 ```
 
-Không ghép key alias từ SOAP Body hoặc một `wsse:Username` chưa được xác thực để đọc arbitrary secret path.
+Never concatenate a key alias from the SOAP Body or an unauthenticated `wsse:Username` to look up arbitrary secret paths.
 
-### 20.1. Java CallbackHandler minh họa
+### 20.1. Illustrative Java `CallbackHandler`
 
 ```java
 import java.io.IOException;
@@ -728,10 +728,10 @@ public final class ManagedKeyPasswordCallback
                             "Key material unavailable");
                 }
 
-                // WSS4J yêu cầu String ở đây; không log nó.
+                // WSS4J requires String here; never log it.
                 callback.setPassword(new String(lease.chars()));
             } catch (IOException problem) {
-                // Không lộ vault path/endpoint hoặc secret details.
+                // Never expose vault path/endpoint or secret details.
                 throw new IOException(
                         "Key material unavailable");
             }
@@ -757,26 +757,26 @@ public final class ManagedKeyPasswordCallback
 }
 ```
 
-`KeyEntryPasswordSource` phải thực thi **alias allowlist**, không chỉ đọc secret path ghép từ `getIdentifier()`. `SecretLease.close()` xóa char[]; tuy nhiên `new String(...)` vẫn tạo một immutable copy trong JVM do yêu cầu callback API. Không thể tuyên bố tất cả bytes đã được zeroize.
+`KeyEntryPasswordSource` must enforce an **alias allowlist**, not merely look up paths formed from `getIdentifier()`. `SecretLease.close()` zeroes the `char[]`; however, `new String(...)` still creates an immutable copy in the JVM because the callback API requires `String`. You cannot claim every byte was zeroized.
 
-### 20.2. Vì sao không viết một handler trả cùng password cho mọi usage?
+### 20.2. Why Not Write One Handler Returning the Same Password for Every Usage?
 
-`WSPasswordCallback.USERNAME_TOKEN` yêu cầu shared secret cho UsernameToken; `SIGNATURE`/`DECRYPT` dùng key-entry passwords; các usages như `SECRET_KEY` có thể yêu cầu `setKey(byte[])`. Một handler trả cùng `String` cho mọi usage làm sai policy, tăng blast radius và có thể khiến engine xử lý nhầm material.
+`WSPasswordCallback.USERNAME_TOKEN` requests the `UsernameToken` shared secret; `SIGNATURE`/`DECRYPT` use key-entry passwords; usages like `SECRET_KEY` may require `setKey(byte[])`. A handler returning the same `String` for every usage violates policy, widens blast radius, and can feed the wrong secret to the engine.
 
-### 20.3. Callback nào dùng ở inbound/outbound?
+### 20.3. Which Callback Runs Inbound vs Outbound?
 
-Không giả định mọi operation đều dùng cùng setter:
+Do not assume every operation uses the same setter:
 
-- Spring-WS `setValidationCallbackHandler(...)` dùng callback trong **validation/decryption flows** theo cấu hình.
-- Một số outbound securement flows dùng setters như `setSecurementPassword(...)` hoặc WSS4J-specific config/callback integration.
-- `SIGNATURE` trong callback thường liên quan việc mở key cho signing action; `DECRYPT` liên quan decryption action.
-- **Không bịa method `setSecurementCallbackHandler(...)`** nếu Spring-WS version không công bố API đó.
+- Spring-WS `setValidationCallbackHandler(...)` supplies callbacks during configured **validation/decryption flows**.
+- Some outbound securement flows use `setSecurementPassword(...)` or WSS4J-specific callback integration.
+- `SIGNATURE` usage in callbacks corresponds to unlocking a signing key; `DECRYPT` corresponds to decryption.
+- **Do not invent a `setSecurementCallbackHandler(...)` method** if your Spring-WS version does not publish that API.
 
-Cần test actual SOAP message security chain để chứng minh handler có được gọi đúng lúc. Với outbound password bị giữ trong interceptor singleton, cân nhắc **profile recreation khi rotation**, không mutate nóng thiếu đồng bộ.
+Test the actual SOAP message-security chain to verify the callback fires at the right stage. When outbound passwords are held in a singleton interceptor, favor **rebuilding profiles on rotation** rather than unsynchronized hot-mutation.
 
-## 21. Keystore password khác secret manager token
+## 21. Keystore Password vs Secret Manager Token
 
-Ứng dụng có thể cần một workload identity để gọi Vault:
+The application may use a workload identity to call Vault:
 
 ```mermaid
 flowchart TD
@@ -789,212 +789,212 @@ flowchart TD
     E --> F
 ```
 
-Workload identity **không phải** store password. Nó là một quyền để yêu cầu secret manager cấp giá trị được phép. Nếu cùng một credential có quyền đọc toàn bộ môi trường production, compromise một ứng dụng có thể lan sang các ứng dụng khác.
+The workload identity is **not** the store password. It is a credential authorizing the service to request allowed values from the secret manager. If a single credential can read every secret across production, compromising one service compromises all of them.
 
-### 21.1. Quyền tối thiểu
+### 21.1. Least Privilege
 
-- Chỉ cấp quyền `read` cho đúng refs cần thiết.
-- Không cho phép `list` toàn bộ tenants nếu không cần.
-- Phân chia production/staging/dev identities.
-- Audit theo secretRef/version, không log secret value.
-- Giới hạn network egress của ứng dụng đến secret manager.
-- Có chính sách revoke workload token khi ứng dụng bị compromise.
-- Nếu source hỗ trợ response encryption/attestation, dùng theo threat model.
+- Grant `read` only to the exact refs required.
+- Disallow `list` across tenants unless necessary.
+- Separate production, staging, and dev identities.
+- Audit by `secretRef`/version without logging secret values.
+- Restrict application network egress to the secret manager.
+- Maintain revocation policies for workload tokens upon compromise.
+- Enable response encryption/attestation from the secret source if required by threat model.
 
-**Không đưa URL Vault hoặc token client vào SOAP Fault công khai** nếu lookup gặp lỗi.
+**Never expose Vault URLs or client tokens in public SOAP Faults** when lookups fail.
 
-## 22. Secrets ở environment variables: có ưu điểm và giới hạn
+## 22. Secrets in Environment Variables: Pros and Limitations
 
-Environment variables thường dễ tích hợp nhưng có rủi ro:
+Environment variables are easy to wire yet carry risks:
 
-- Có thể lộ qua process inspection có quyền, diagnostic dumps hoặc debug tooling.
-- Có thể bị in trong CI env dumps hoặc startup logs.
-- Được lưu dạng String trong runtime; không xóa dễ dàng.
-- Biến môi trường lúc process khởi động **không tự refresh** khi secret manager rotate.
-- Một số orchestration/monitoring tools hiển thị env metadata cho người có quyền.
+- Exposed via privileged process inspection, diagnostic dumps, or debug tooling.
+- Easily printed in CI environment dumps or startup logs.
+- Stored as `String` in runtime memory; hard to wipe.
+- Variables set at process start **do not auto-refresh** when the secret manager rotates values.
+- Orchestration/monitoring dashboards may expose env metadata to authorized viewers.
 
-Do đó, biến môi trường **không tự biến mật khẩu thành an toàn**. Sử dụng workload identity/mounted secret/secret SDK theo security policy, hạn chế quyền truy cập và đảm bảo log redaction.
+Therefore, environment variables **do not make a password safe on their own**. Prefer workload identity, mounted secrets, or secret SDKs per security policy, lock down access, and ensure log redaction.
 
-### 22.1. Secret file mounts
+### 22.1. Secret File Mounts
 
-Với mounted secrets:
+For mounted secrets:
 
-- Mount với quyền đọc tối thiểu, path không nằm trong Git.
-- Giữ private-key material khỏi build image nếu có thể.
-- Tránh đồng bộ secret vào thư mục build artifacts hoặc shared volumes.
-- Đảm bảo ứng dụng không in nội dung file khi lỗi.
-- Thiết kế cách nhận version mới; file update không tự thay `SSLContext`/JCA objects đã load.
-- Kiểm cleanup/revoke sau pod termination và backup policy.
+- Mount with minimal read permissions at a path outside Git.
+- Keep private-key material out of container build images whenever possible.
+- Avoid syncing secrets into build artifact directories or shared volumes.
+- Ensure the application never prints file contents on error.
+- Plan how updates are picked up; swapping a mounted file does not auto-reload already loaded `SSLContext`/JCA objects.
+- Verify cleanup/revocation after pod termination and check backup policies.
 
-### 22.2. Kubernetes Secrets là gì?
+### 22.2. What Are Kubernetes Secrets?
 
-Kubernetes Secret lưu các giá trị được biểu diễn/đưa vào API theo cơ chế của cluster; trường `data` thường dùng **base64 encoding**, **không phải encryption bảo vệ dữ liệu khi ai đó đọc YAML**. Cần RBAC, encryption at rest/KMS theo cấu hình cluster, secret encryption/CSI/external store khi phù hợp, và hạn chế ai được đọc API/etcd.
+Kubernetes `Secret` objects store values submitted through the cluster API; the `data` field uses **base64 encoding**, which is **not encryption protecting data from anyone who can read the YAML**. Enforce RBAC, encryption at rest/KMS per cluster configuration, secret encryption/CSI/external stores where appropriate, and restrict API/etcd access.
 
-Không commit file Kubernetes Secret có giá trị production encoded base64 rồi nghĩ nó đã được bảo mật.
+Never commit a Kubernetes Secret manifest containing base64-encoded production values assuming it is encrypted.
 
-## 23. Tránh đưa password vào command-line arguments
+## 23. Avoid Passing Passwords via Command-Line Arguments
 
-Một anti-pattern vận hành:
+An operational anti-pattern:
 
 ```text
 java -Dkeystore.password=real-secret -jar shipment.jar
 ```
 
-Command-line args và JVM system properties có thể xuất hiện trong process listings, diagnostic tools, crash reports hoặc launcher logs tùy hệ điều hành và quyền.
+Command-line args and JVM system properties can appear in process listings, diagnostic tools, crash reports, or launcher logs depending on OS and privileges.
 
-Nếu cần chạy `keytool`/`openssl` cho một bài thực hành, dùng prompt tương tác hoặc cơ chế nhập secret được môi trường hỗ trợ an toàn, tránh paste plaintext password vào shell history. Không ghi private key hoặc password vào một câu lệnh được gửi qua chat/ticket.
+When running `keytool`/`openssl` manually, use interactive prompts or environment-supported secure input mechanisms rather than pasting plaintext passwords into shell history. Never include private keys or passwords inside commands shared in chats or tickets.
 
-### 23.1. Không xóa secret bằng cách đổi tên biến
+### 23.1. Renaming a Variable Does Not Remove a Secret
 
-Thay `KEYSTORE_PASSWORD` bằng `SECRET_ENCRYPTED_VALUE` nhưng vẫn để decryption key trong source không giải quyết được vấn đề. Security review cần nhìn **đường dữ liệu của secret**, không chỉ tên thuộc tính.
+Renaming `KEYSTORE_PASSWORD` to `SECRET_ENCRYPTED_VALUE` while leaving the decryption key in source code solves nothing. Security reviews trace **the secret's data flow**, not property names.
 
-## 24. Quy trình tạo và lưu PKCS#12 cho môi trường thử nghiệm
+## 24. Workflow for Creating and Storing PKCS#12 in Test Environments
 
-Một workflow học tập an toàn:
+A safe learning workflow:
 
-1. Tạo **test keypair/certificate** bằng công cụ PKI được phê duyệt.
-2. Xuất identity bundle PKCS#12 có private key và certificate chain đúng.
-3. Gán alias thể hiện purpose/version, ví dụ `client-mtls-test-v1`.
-4. Tạo truststore chỉ chứa test CA cần thiết.
-5. Đưa password vào test secret provider **không commit vào Git**.
-6. Chạy unit/integration tests và kiểm alias/chain.
-7. Xóa tệp tạm, log và secret test sau bài tập theo policy.
+1. Generate a **test keypair/certificate** using approved PKI tooling.
+2. Export a PKCS#12 identity bundle containing the private key and right certificate chain.
+3. Assign an alias expressing purpose and version, e.g., `client-mtls-test-v1`.
+4. Build a truststore containing only the required test CA.
+5. Store the password in a test secret provider **never committed to Git**.
+6. Run unit/integration tests and verify aliases and chains.
+7. Clean up temporary files, logs, and test secrets after the exercise per policy.
 
-### 24.1. Kiểm metadata bằng keytool
+### 24.1. Inspecting Metadata with `keytool`
 
-Ví dụ lệnh không chứa password:
+Example command without passwords:
 
 ```sh
 keytool -list -v -storetype PKCS12 -keystore client-identity.p12
 ```
 
-Công cụ sẽ hỏi store password hoặc dùng một kênh input do người vận hành cung cấp. Không đưa password thật vào dòng lệnh mẫu. Output có thể chứa subject, issuer, certificate fingerprints và alias; thông tin này không phải private key, nhưng vẫn cần xem xét mức công khai của hạ tầng.
+The tool prompts for the store password or reads from an operator-supplied channel. Never put real passwords into sample command lines. Output includes subject, issuer, certificate fingerprints, and aliases; while not private keys, consider infrastructure visibility before sharing.
 
-### 24.2. Không dùng test key trong production
+### 24.2. Never Use Test Keys in Production
 
-Một keypair được sinh để demo, certificate tự ký hoặc password dễ nhớ chỉ phù hợp sandbox. Production certificate phải có identity, key usage, validity, issuer/trust, thuật toán và quản lý vòng đời theo PKI policy.
+Demo keypairs, self-signed certificates, or memorable passwords belong strictly in sandboxes. Production certificates require verified identities, key usages, validity windows, trusted issuers, compliant algorithms, and lifecycle management under PKI policy.
 
-## 25. Rotation: phải xoay vòng đúng thứ cần thay
+## 25. Rotation: Rotate the Exact Thing That Needs Changing
 
-Có ít nhất bốn loại thay đổi:
+There are at least four distinct rotation types:
 
-| Thay đổi | Cái nào đổi? | Cái nào có thể giữ nguyên? |
+| Change | What Changes? | What May Stay the Same? |
 | --- | --- | --- |
-| **Store password rotation** | Password bảo vệ container | Private key/certificate có thể giữ nguyên |
-| **Key-entry password rotation** | Password bảo vệ một entry | Public certificate có thể giữ nguyên |
-| **Private key/certificate rotation** | Keypair/certificate/alias/chain | Một số config khác có thể không đổi |
-| **Trust anchor rotation** | CA/intermediate certificates hoặc trust policy | Client signing key có thể giữ nguyên |
+| **Store password rotation** | Password protecting the container | Private key/certificate may stay |
+| **Key-entry password rotation** | Password protecting an entry | Public certificate may stay |
+| **Private key/certificate rotation** | Key pair/certificate/alias/chain | Other configs may stay unchanged |
+| **Trust anchor rotation** | CA/intermediate certificates or trust policy | Client signing key may stay |
 
-Không xem “thay password keystore” là đã rotate certificate hoặc private key. Nếu private key bị lộ, chỉ đổi store password là **không đủ**: phải revoke/replace key/certificate theo PKI incident response policy.
+Never treat "changing the keystore password" as rotating the certificate or private key. If a private key is compromised, changing the store password alone is **insufficient**: revoke and replace the key/certificate per PKI incident response policy.
 
-### 25.1. Rollover certificate có thể cần hai chiều
+### 25.1. Certificate Rollover May Require Both Sides
 
-Nếu client mTLS certificate thay:
+When a client mTLS certificate changes:
 
-1. Partner phải tin certificate/issuer mới theo policy.
-2. Client phải có private key và chain mới.
-3. Alias selection cần chọn đúng identity.
-4. Deployment phải hỗ trợ chuyển tiếp không mất request đang chạy.
-5. Quan sát handshake failures, wrong issuer/SAN, revoked/expired certificate.
-6. Certificate cũ được thu hồi sau thời gian chuyển đổi đã thỏa thuận.
+1. Partner must trust the new certificate/issuer per policy.
+2. Client must hold the new private key and chain.
+3. Alias selection must pick the new identity.
+4. Deployment must transition without dropping in-flight requests.
+5. Monitor handshake failures, wrong issuer/SAN, and revoked/expired certificates.
+6. Revoke the old certificate after the agreed transition period.
 
-Nếu signing certificate trong SOAP Body thay, partner còn phải cập nhật **WS-Security trust configuration**, không chỉ TLS truststore.
+If the SOAP Body signing certificate changes, the partner must also update **WS-Security trust configuration**, not just the TLS truststore.
 
-## 26. Blue/green credential profiles và atomic cutover
+## 26. Blue/Green Credential Profiles and Atomic Cutover
 
-Một cách triển khai:
+One deployment pattern:
 
 ```mermaid
 flowchart TD
-    A[Profile v1 đang hoạt động] --> B[Nhận secret/key/cert v2]
-    B --> C[Khởi tạo KeyStore, TLS, WSS4J profile v2]
-    C --> D[Kiểm alias, certificate, handshake, signature]
-    D --> E{Profile v2 đạt kiểm tra?}
-    E -->|Không| F[Giữ v1, alert, không publish v2]
-    E -->|Có| G[Hoán đổi routing/client profile]
-    G --> H[Cho requests v1 hoàn tất]
-    H --> I[Đóng/thu hồi profile v1]
-    I --> J[Audit và dọn cache]
+    A[Profile v1 active] --> B[Fetch v2 secret/key/cert]
+    B --> C[Build KeyStore, TLS, WSS4J profile v2]
+    C --> D[Verify alias, certificate, handshake, signature]
+    D --> E{Profile v2 passes checks?}
+    E -->|No| F[Keep v1, alert, do not publish v2]
+    E -->|Yes| G[Atomically swap routing/client profile]
+    G --> H[Drain in-flight v1 requests]
+    H --> I[Close/retire profile v1]
+    I --> J[Audit and purge caches]
 ```
 
-Trong một dịch vụ nhiều instances, rollout/cutover có thể cần coordination, readiness check và compatibility window giữa hai phía.
+In multi-instance services, rollouts and cutovers require coordination, readiness probes, and compatibility windows between both parties.
 
-### 26.1. Vì sao không sửa mật khẩu trực tiếp trên singleton?
+### 26.1. Why Not Mutate Passwords Directly on a Singleton?
 
-Nếu hai threads cùng ký SOAP messages mà một thread đổi `securementPassword` hoặc alias giữa chừng, request có thể dùng **certificate v2 với password/alias v1**, dẫn đến lỗi hoặc identity sai. Profile immutable + atomic replacement giúp giảm nguy cơ.
+If two threads sign SOAP messages concurrently while one thread swaps `securementPassword` or the alias mid-flight, a request can pair **certificate v2 with password/alias v1**, causing errors or misattributed identity. Immutable profiles + atomic swaps prevent this race.
 
-### 26.2. SSLContext thường không tự đọc lại file
+### 26.2. `SSLContext` Usually Does Not Auto-Reload Files
 
-Đổi `client-identity.p12` trên disk không đồng nghĩa `SSLContext`/`KeyManager` đã khởi tạo sẽ tự nạp identity mới. Cần **rebuild** hoặc cơ chế reload được hỗ trợ và kiểm thử, đồng thời quản lý các existing TLS sessions/connections đang giữ identity cũ.
+Replacing `client-identity.p12` on disk does not reload an already initialized `SSLContext`/`KeyManager`. You need to **rebuild** or use a tested reload mechanism, while also managing existing pooled TLS connections holding the old identity.
 
-## 27. Rotation truststore và kiểm certificate validity
+## 27. Truststore Rotation and Checking Certificate Validity
 
-Truststore renewal phải có policy:
+Truststore renewal requires policy:
 
-- Cài CA/trust anchor mới theo quy trình phê duyệt.
-- Duy trì các anchors cũ trong overlap window khi được phép.
-- Kiểm certificate chain validation khi partner chuyển certificate.
-- Kiểm hostname/SAN matching và expected identity.
-- Thu hồi anchor cũ sau khi chắc không còn được sử dụng.
-- Audit mọi thay đổi thêm CA, vì thêm root CA là tăng phạm vi trust.
+- Install new CAs/trust anchors via an approved workflow.
+- Keep old anchors during the permitted overlap window.
+- Verify certificate chain validation as partners cut over certificates.
+- Check hostname/SAN matching and expected identity.
+- Remove old anchors once confirmed unused.
+- Audit every CA addition, since adding a root CA expands trust scope.
 
-### 27.1. Theo dõi hết hạn certificate
+### 27.1. Monitoring Certificate Expiration
 
-Certificate có `notBefore` và `notAfter`, nhưng chỉ đọc ngày hết hạn **không đủ**. Cần theo dõi:
+Certificates carry `notBefore` and `notAfter`, yet reading expiry dates alone is **not enough**. Track:
 
-- Expected hostname/SAN và key usage/extended key usage.
+- Expected hostname/SAN and key usage/extended key usage.
 - Chain completeness.
-- Thuật toán/key size theo policy.
-- Certificate revocation nếu môi trường yêu cầu.
-- Certificate active ở load balancer/gateway **thực tế**, không chỉ bản file trong repository.
-- Rotation lead time đủ cho partner phê duyệt.
+- Algorithms and key sizes per policy.
+- Certificate revocation if required by the environment.
+- Active certificates on **actual** load balancers/gateways, not just files in a repository.
+- Rotation lead time sufficient for partner approvals.
 
-Gắn cảnh báo theo **thời gian tương lai** có lead time hợp lý; không đợi production handshake thất bại mới phát hiện.
+Alert ahead of expiration with enough lead time; never wait for a production handshake outage to notice.
 
-## 28. Caching secret: hiệu năng không được đánh đổi việc thu hồi
+## 28. Secret Caching: Performance Must Not Defeat Revocation
 
-Nạp secrets qua remote service mỗi lần tạo SOAP request là cách tốn latency và có thể tạo DoS. Nhưng cache quá lâu khiến credential đã revoke vẫn còn dùng.
+Fetching secrets over the network on every SOAP request adds latency and risks DoS. Conversely, caching too long keeps revoked credentials active.
 
-Một **managed secret cache** nên có:
+A **managed secret cache** should have:
 
-- Keys theo trusted secretRef + version/purpose.
-- TTL giới hạn và cache size bound.
-- Invalidation khi rotation hoặc revoke.
-- Bản sao array khi trả secret cho consumer.
-- Thread-safe refresh, hạn chế đồng loạt truy vấn Vault.
-- Không lưu raw secrets vào disk dump hoặc JSON.
-- Audit hit/miss/refresh theo metadata, không secret value.
-- Fail-closed khi secret hết hạn và không thể refresh theo policy.
+- Keys scoped by trusted `secretRef` + version/purpose.
+- Bounded TTL and cache size limits.
+- Invalidation hooks upon rotation or revocation.
+- Fresh array copies returned to consumers.
+- Thread-safe refresh preventing thundering herds against Vault.
+- No raw secrets written to disk dumps or JSON.
+- Metadata-only hit/miss/refresh auditing without secret values.
+- Fail-closed behavior when a cached secret expires and cannot refresh per policy.
 
-Với TLS/WS-Security key material đã load vào active client profile, ngoài secret cache còn có **crypto object caches**. Một cache entry bị invalidated không tự phá mọi `SSLContext` hoặc WSS4J Crypto đang hoạt động.
+For TLS/WS-Security material loaded into active client profiles, **crypto object caches** also exist alongside secret caches. Invalidating a secret cache entry does not automatically tear down live `SSLContext` or WSS4J `Crypto` instances.
 
-### 28.1. Thế nào là fail closed?
+### 28.1. What Does Fail Closed Mean?
 
-Khi secret không có:
+When a secret is unavailable:
 
-- Không fallback sang mật khẩu mặc định.
-- Không bỏ mTLS hoặc tắt signature validation.
-- Không sử dụng keystore trống hoặc `TrustManager` trust-all.
-- Không tự gọi một insecure SOAP endpoint khác.
-- Không trả response nghiệp vụ thành công để che mất xác thực thất bại.
+- Never fall back to a default password.
+- Never drop mTLS or disable signature validation.
+- Never substitute an empty keystore or trust-all `TrustManager`.
+- Never silently call an insecure fallback SOAP endpoint.
+- Never return a successful business response masking an authentication failure.
 
-Báo lỗi an toàn và giữ hệ thống ở trạng thái không thực hiện operation mà policy yêu cầu bảo vệ.
+Fail safely and refuse operations that policy requires to be protected.
 
-## 29. Đa đối tác, nhiều tenant và nguy cơ lẫn khóa
+## 29. Multi-Partner, Multi-Tenant Risks and Key Mix-Ups
 
-Một ứng dụng tích hợp có thể gọi Partner A và Partner B, mỗi bên có endpoint, client cert, trust anchors và signing key riêng.
+An integration app may call Partner A and Partner B, each with its own endpoint, client cert, trust anchors, and signing key.
 
-Sai lầm:
+Anti-pattern:
 
 ```java
-// ANTI-PATTERN: shared mutable profile cho nhiều đối tác.
+// ANTI-PATTERN: shared mutable profile across multiple partners.
 sharedTemplate.setDefaultUri(partnerEndpointFromRequest);
 sharedSecurity.setSecurementSignatureUser(aliasFromRequest);
 ```
 
-Hai requests chạy đồng thời có thể khiến client gửi **credential của A đến endpoint B**. Điều này nghiêm trọng hơn một lỗi timeout thông thường.
+Two concurrent requests can cause the client to send **A's credentials to B's endpoint**. That is far worse than a transient timeout.
 
-### 29.1. Tạo profile theo đích đáng tin
+### 29.1. Isolate Profiles by Trusted Destination
 
 ```text
 Partner A
@@ -1012,11 +1012,11 @@ Partner B
   secret references B
 ```
 
-Identity của đối tác phải được chọn từ **configuration/validated routing**, không dựa vào XML Body fields do caller tự nhập. Nếu partner có nhiều tenants được phép chia sẻ một key, phải có authorization policy cụ thể; không suy việc dùng chung certificate là quyền truy cập mọi tenant.
+Partner identity must come from **configuration/validated routing**, never raw XML Body fields supplied by callers. If a partner shares one key across multiple tenants, enforce explicit tenant authorization—never equate sharing a certificate with access to every tenant.
 
-## 30. Kiểm tra keystore sau khi load
+## 30. Validating Keystores After Loading
 
-Load thành công chưa bảo đảm đúng identity. Nên kiểm tra entry và certificate metadata phù hợp với profile:
+Loading without exceptions does not prove the expected identity is present. Validate entry types and certificate metadata against the profile:
 
 ```java
 import java.security.KeyStore;
@@ -1048,48 +1048,48 @@ public final class KeyStoreChecks {
 }
 ```
 
-Đây là **kiểm tra tối thiểu**, chưa đầy đủ. Production có thể cần:
+This is a **minimal check**, not complete. Production may also require:
 
-- Key usage/EKU theo mTLS hoặc XML signing profile.
-- Subject/SAN phù hợp identity được provision.
-- Expected issuer/chain/public-key fingerprint theo policy.
-- Algorithm và key length.
+- Key usage/EKU matching mTLS or XML signing profiles.
+- Subject/SAN matching the provisioned identity.
+- Expected issuer/chain/public-key fingerprint per policy.
+- Algorithm and key length checks.
 - Certificate path/trust validation.
-- Certificate status/revocation khi được yêu cầu.
-- Chọn đúng alias trong key manager khi có nhiều entries.
+- Certificate status/revocation when required.
+- Ensuring the key manager picks the right alias when multiple entries exist.
 
-`checkValidity()` chỉ kiểm thời gian, **không chứng minh certificate đáng tin hoặc thuộc partner đúng**. Không log toàn bộ certificate/key khi thất bại; có thể ghi fingerprint/alias metadata an toàn theo runbook.
+`checkValidity()` checks dates only; **it does not prove the certificate is trusted or belongs to the right partner**. Never log full certificates/keys on failure; log only safe fingerprint/alias metadata per runbook.
 
-## 31. Sai mật khẩu nên trả lỗi gì?
+## 31. What Errors Should Be Returned on Wrong Passwords?
 
-Khi `KeyStore.load` hoặc `KeyManagerFactory.init` thất bại:
+When `KeyStore.load` or `KeyManagerFactory.init` fails:
 
-- `IOException` hoặc `GeneralSecurityException` có thể chứa chi tiết provider.
-- Không đưa message ấy trực tiếp vào SOAP Fault hoặc HTTP response.
-- Không coi nó là lỗi nghiệp vụ như `SHIPMENT_NOT_FOUND`.
-- Nếu xảy ra lúc startup/cutover, có thể đánh dấu application **not ready** và giữ profile cũ được phép.
-- Nếu xảy ra runtime và không có profile bảo mật hợp lệ, **không xử lý** request bằng cấu hình giảm bảo vệ.
+- `IOException` or `GeneralSecurityException` may contain provider-internal details.
+- Never place those raw messages directly into SOAP Faults or HTTP responses.
+- Never disguise them as business errors like `SHIPMENT_NOT_FOUND`.
+- If this occurs at startup/cutover, mark the application **not ready** and retain the valid prior profile if permitted.
+- If it occurs at runtime with no valid security profile, **never process** requests under degraded protection.
 
-### 31.1. Phân loại operational errors
+### 31.1. Classifying Operational Errors
 
-| Lỗi | Phân loại | Phản ứng |
+| Error | Classification | Response |
 | --- | --- | --- |
-| Password ref không tồn tại | Configuration/secret management | Fail closed, alert |
-| Secret manager 403 | Workload authorization | Kiểm service identity, không đẩy secretRef tới client |
-| PKCS#12 password không đúng | Key material/config | Không tạo TLS/WSS4J profile |
-| Alias sai | Configuration | Reject profile, không chọn key khác tùy tiện |
-| Certificate hết hạn | PKI lifecycle | Reject/rotate theo policy |
-| Partner certificate không trust | TLS hoặc XML Signature trust | Giữ verification, sửa trust path |
-| Private key/certificate không khớp | Key material integrity | Reject profile |
-| HTTP 401/407 | Origin/proxy authentication | Kiểm credential provider riêng |
-| WS-Security signature invalid | SOAP security | Từ chối trước use case |
-| Timeout sau khi SOAP command đã gửi | Transport/unknown outcome | Tra cứu trạng thái/idempotency |
+| Missing password ref | Configuration/secret management | Fail closed, alert |
+| Secret manager 403 | Workload authorization | Check service identity; never leak `secretRef` to client |
+| Wrong PKCS#12 password | Key material/config | Refuse to build TLS/WSS4J profile |
+| Wrong alias | Configuration | Reject profile; never fall back to another key |
+| Expired certificate | PKI lifecycle | Reject/rotate per policy |
+| Partner certificate untrusted | TLS or XML Signature trust | Keep verification enforced; fix trust path |
+| Private key/certificate mismatch | Key material integrity | Reject profile |
+| HTTP 401/407 | Origin/proxy authentication | Check separate HTTP credential provider |
+| Invalid WS-Security signature | SOAP security | Reject before use-case execution |
+| Timeout after SOAP command sent | Transport/unknown outcome | Query status / enforce idempotency |
 
-**Một lỗi keystore có thể xảy ra trước khi có SOAP Envelope**: ví dụ TLS handshake không khởi tạo được. Đừng hứa mọi lỗi chứng chỉ đều có typed SOAP Fault.
+**A keystore failure can occur before any SOAP Envelope exists**: for instance, when the TLS handshake fails to initialize. Never promise every certificate error produces a typed SOAP Fault.
 
-## 32. Observability và audit không làm lộ bí mật
+## 32. Observability and Auditing Without Leaking Secrets
 
-Một log sự kiện an toàn có thể như:
+A safe structured event log looks like:
 
 ```text
 partner=shipment-provider
@@ -1101,16 +1101,16 @@ correlationId=CFG-1042
 result=REJECTED
 ```
 
-Không ghi:
+Never log:
 
-- `storePassword`, `keyEntryPassword` hoặc `SecretLease.chars()`.
-- Toàn bộ `System.getenv()` hay properties khi debug.
-- Raw WS-Security UsernameToken hoặc SOAP signed payload nhạy cảm.
-- PEM private key, PKCS#12 bytes, Vault token.
-- Provider exception chứa URL/credential hoặc secret value.
-- KeyStore object dump/stack traces trong lỗi công khai.
+- `storePassword`, `keyEntryPassword`, or `SecretLease.chars()`.
+- Full `System.getenv()` or property dumps during debugging.
+- Raw WS-Security `UsernameToken` or sensitive signed SOAP payloads.
+- PEM private keys, PKCS#12 bytes, or Vault tokens.
+- Provider exceptions embedding URLs/credentials or secret values.
+- `KeyStore` object dumps or stack traces in public errors.
 
-### 32.1. Metrics ví dụ
+### 32.1. Example Metrics
 
 ```text
 soap_tls_handshake_failures_total{partner="shipment",cause="trust"}
@@ -1120,15 +1120,15 @@ soap_ws_signature_failures_total{partner="shipment"}
 soap_secret_lookup_errors_total{source="managed",reason="timeout"}
 ```
 
-Các tên trên là **mẫu thiết kế**, không phải metrics Spring-WS tự có. Tránh high-cardinality labels như request ID, token, username nguyên gốc hoặc secretRef chi tiết.
+These names are **design examples**, not built-in Spring-WS metrics. Avoid high-cardinality labels like request IDs, tokens, raw usernames, or detailed `secretRef`s.
 
-### 32.2. Heap dumps và debug tooling
+### 32.2. Heap Dumps and Debugging Tooling
 
-Nếu production incident cần heap dump, phải coi heap dump là **artifact nhạy cảm cao** vì JCA/WSS4J có thể giữ key material và password String. Dùng quyền truy cập hạn chế, mã hóa, thời gian lưu ngắn và quy trình xóa rõ; đừng attach heap dumps vào ticket công khai.
+If a production incident requires a heap dump, treat the heap dump as a **highly sensitive artifact** because JCA/WSS4J may retain key material and password `String`s. Enforce restricted access, encryption, short retention, and explicit deletion—never attach heap dumps to public tickets.
 
-## 33. Unit tests: password source, lease và key store
+## 33. Unit Tests: Password Sources, Leases, and Keystores
 
-### 33.1. SecretLease xóa char[]
+### 33.1. `SecretLease` Zeroizing `char[]`
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1155,9 +1155,9 @@ class SecretLeaseTest {
 }
 ```
 
-Đây là **test ownership/zeroization của array**, không phải bằng chứng JVM đã xóa mọi bản sao trong heap. Giá trị `TEST-ONLY` là fixture không nhạy cảm.
+This tests **array ownership and zeroization**, not proof that the JVM cleared every copy on the heap. `"TEST-ONLY"` is a non-sensitive fixture.
 
-### 33.2. Fake managed provider
+### 33.2. Fake Managed Provider
 
 ```java
 ManagedSecretSource fake = logicalRef -> {
@@ -1169,244 +1169,244 @@ ManagedSecretSource fake = logicalRef -> {
 };
 ```
 
-`SecretMaterialUnavailableException` là application exception cần định nghĩa. Test phải chứng minh:
+`SecretMaterialUnavailableException` is an application-defined exception. Tests must prove:
 
-- Đúng ref được cung cấp.
-- Ref khác bị từ chối.
-- Secret values không được log.
-- Lỗi provider không kích hoạt default password.
-- Mọi lease được đóng kể cả khi `KeyStore.load` ném exception.
+- Approved refs resolve properly.
+- Unapproved refs are rejected.
+- Secret values are never logged.
+- Provider errors never trigger a default password.
+- Every lease closes even if `KeyStore.load` throws an exception.
 
-### 33.3. Dùng PKCS#12 test artifact riêng
+### 33.3. Using Dedicated PKCS#12 Test Artifacts
 
-Với một keystore **test** được tạo/provision trong test fixture:
+With a **test-only** keystore fixture:
 
-1. Load với đúng password và kiểm alias.
-2. Load với sai store password và mong đợi failure.
-3. Init `KeyManagerFactory` với key password đúng/sai.
-4. Kiểm certificate validity và expected identity.
-5. Không mở test store bằng password production.
-6. Xóa file tạm và secrets sau test khi policy yêu cầu.
+1. Load with the right password and verify the alias.
+2. Load with a wrong store password and expect failure.
+3. Initialize `KeyManagerFactory` with valid and invalid key passwords.
+4. Check certificate validity and expected identity.
+5. Never open test stores with production passwords.
+6. Delete temporary files and test secrets after runs per policy.
 
-Test có thể tạo in-memory keystore; nhưng các providers hỗ trợ PKCS#12 và key entries khác nhau, nên integration test với **artifact/file thật** vẫn cần thiết.
+Tests can construct in-memory keystores; however, providers differ in PKCS#12 and key-entry support, so integration tests with **real files/artifacts** remain necessary.
 
-## 34. Integration tests: TLS, mTLS và SOAP Signature
+## 34. Integration Tests: TLS, mTLS, and SOAP Signatures
 
-### 34.1. mTLS test matrix
+### 34.1. mTLS Test Matrix
 
-| Kịch bản | Kết quả cần quan sát |
+| Scenario | Observed Outcome |
 | --- | --- |
-| Client certificate hợp lệ và đúng chain | TLS handshake thành công |
-| Client không có certificate nhưng server yêu cầu mTLS | Handshake/security rejection |
-| Certificate client hết hạn | Bị từ chối theo trust policy |
-| Certificate server sai hostname/SAN | HTTPS client từ chối |
-| Certificate server không thuộc CA tin cậy | Từ chối, không dùng trust-all workaround |
-| Identity keystore password sai | Client profile không được khởi tạo |
-| Key-entry password sai | Key manager không thể mở key |
-| Alias được provision không tồn tại | Profile bị từ chối trước traffic |
-| Certificate mới trong overlap window | Hoạt động đúng sau trust/update |
-| Truststore bị sửa trái phép | Artifact integrity/security check phát hiện |
+| Valid client certificate and right chain | TLS handshake succeeds |
+| Client lacks certificate when server requires mTLS | Handshake/security rejection |
+| Client certificate expired | Rejected per trust policy |
+| Server certificate hostname/SAN mismatch | HTTPS client rejects |
+| Server certificate outside trusted CAs | Rejected without trust-all workarounds |
+| Wrong identity keystore password | Client profile fails to initialize |
+| Wrong key-entry password | Key manager fails to unlock key |
+| Provisioned alias missing | Profile rejected prior to traffic |
+| New certificate during overlap window | Succeeds after trust/profile update |
+| Tampered truststore | Artifact integrity/security check catches it |
 
-### 34.2. SOAP WS-Security test matrix
+### 34.2. SOAP WS-Security Test Matrix
 
-- SOAP Body có chữ ký đúng của signing alias được cấp.
-- Chữ ký bị sửa một byte bị từ chối.
-- Truststore/validation crypto không tin certificate đối tác.
-- Chữ ký đúng nhưng thiếu phần SOAP Body bắt buộc phải ký: bị từ chối theo policy.
-- Callback `SIGNATURE`/`DECRYPT` nhận alias chưa được allowlist.
-- Private key/password rotation giữa hai requests không gây lẫn credential.
-- HTTP/mTLS thành công nhưng SOAP signature sai vẫn bị từ chối.
-- SOAP signature hợp lệ nhưng caller không có quyền trên shipment vẫn bị từ chối ở application authorization.
+- SOAP Body carries a valid signature from the provisioned signing alias.
+- Signature modified by even one byte is rejected.
+- Truststore/validation crypto rejects untrusted partner certificates.
+- Valid signature omitting a required SOAP Body part is rejected per policy.
+- `SIGNATURE`/`DECRYPT` callbacks reject non-allowlisted aliases.
+- Rotating private keys/passwords between requests causes no credential cross-talk.
+- Passing HTTP/mTLS yet failing SOAP signature is still rejected.
+- Valid SOAP signature from a caller unauthorized for the shipment is still rejected at application authorization.
 
-### 34.3. MockWebServiceServer chưa đủ
+### 34.3. `MockWebServiceServer` Is Not Enough
 
-Spring-WS mock client có thể kiểm SOAP XML/callback, nhưng **không tự chứng minh** TLS handshake, keystore load, proxy, certificate validation và mTLS qua mạng. Cần test với một **TLS server test fixture** có certificate test và một SOAP endpoint/interceptor thật. Với client Java và .NET/ESB của đối tác, cần kiểm interoperability của key identifiers, signature algorithms, canonicalization và trust policy.
+Spring-WS mock clients can test SOAP XML and callbacks, yet **do not verify** TLS handshakes, keystore loading, proxies, certificate validation, or network mTLS. Test against a **TLS test server fixture** with test certificates and a real SOAP endpoint/interceptor. For partner Java/.NET/ESB clients, verify interoperability across key identifiers, signature algorithms, canonicalization, and trust policies.
 
-### 34.4. Test unknown outcome khi connection đứt
+### 34.4. Test Unknown Outcomes on Connection Drops
 
-Một SOAP command có thể đã commit trước khi client thấy TLS reset/timeout. Không retry với requestId mới chỉ vì exception là kỹ thuật. Test idempotency, status query và transaction behavior song song với cấu hình chứng chỉ; rotation có thể làm connection reset vào thời điểm khó dự đoán.
+A SOAP command may commit on the server before the client sees a TLS reset/timeout. Never blindly retry with a new `requestId` simply because the exception looks technical. Test idempotency, status queries, and transaction behavior alongside certificate rotation, since rotations can drop connections unpredictably.
 
-## 35. Secrets trong CI/CD và triển khai
+## 35. Secrets in CI/CD and Deployment
 
-Đề xuất pipeline:
+Recommended pipeline:
 
-1. **Source**: không có password/private key artifacts.
-2. **Static scan**: kiểm secret patterns, credentials in Git history và dependencies.
-3. **Build**: không copy production keystore/private key vào image.
-4. **Deploy**: workload identity/mount từ secret store, policy riêng từng environment.
-5. **Startup**: load profile, kiểm aliases/certificates và fail readiness nếu thiếu.
-6. **Rotation**: nhận version mới, tạo profile mới, thử handshake/signature.
-7. **Observability**: theo dõi expiry, trust failures, secret lookup errors.
-8. **Incident**: revoke/rotate nếu secret lộ, xóa bản sao logs/artifacts theo policy.
+1. **Source**: zero passwords or private key artifacts.
+2. **Static scan**: scan for secret patterns, credentials in Git history, and dependencies.
+3. **Build**: never bake production keystores or private keys into images.
+4. **Deploy**: workload identity/mounts from secret stores with per-environment policies.
+5. **Startup**: load profiles, verify aliases/certificates, and fail readiness if missing.
+6. **Rotation**: pull new versions, build new profiles, verify handshakes/signatures.
+7. **Observability**: track expirations, trust failures, and secret lookup errors.
+8. **Incident**: revoke/rotate upon exposure and purge leaked copies from logs/artifacts per policy.
 
-### 35.1. Nếu mật khẩu đã bị commit trước đây
+### 35.1. If a Password Was Committed Previously
 
-Xóa literal trong commit hiện tại **không đủ**. Cần xem như bí mật đã có thể bị lộ:
+Deleting the literal in the latest commit is **not enough**. Treat the secret as exposed:
 
-- Thu hồi/rotate password hoặc key/certificate tùy loại compromise.
-- Kiểm ảnh hưởng đến đối tác, tài khoản và tenant.
-- Rà soát logs, CI artifacts, backups, copied repos.
-- Điều tra theo quy trình security incident.
-- Chỉ cân nhắc chỉnh Git history nếu tổ chức cho phép; vẫn giả định người khác có thể đã lấy được bản cũ.
+- Revoke/rotate passwords or keys/certificates depending on what leaked.
+- Assess partner, account, and tenant impact.
+- Audit logs, CI artifacts, backups, and repo mirrors.
+- Run the security incident response process.
+- Only rewrite Git history if organizational policy approves—and still assume someone may have cloned the earlier commit.
 
-### 35.2. Build không nên phụ thuộc secrets production
+### 35.2. Builds Should Not Depend on Production Secrets
 
-Unit/contract tests nên dùng test-only keys, fake secret provider hoặc isolated test vault. Nếu integration test cần PKI thật của sandbox, chỉ cấp runner quyền tối thiểu và không lưu secret dưới dạng artifact. Không yêu cầu mọi developer có quyền production secret chỉ để chạy Gradle/Maven build.
+Unit and contract tests should use test-only keys, fake secret providers, or isolated test vaults. If integration tests need real sandbox PKI, grant the CI runner minimal permissions and never persist secrets as build artifacts. Never require every developer to hold production secrets just to run a Gradle/Maven build.
 
-## 36. Những anti-pattern phổ biến
+## 36. Common Anti-Patterns
 
-### 36.1. Đặt store password trong `application.yml` commit lên Git
+### 36.1. Putting Store Passwords in Committed `application.yml`
 
-**Sửa:** giữ secret reference trong config; secret value được cấp ở runtime theo workload identity.
+**Fix:** store logical secret references in config; supply secret values at runtime via workload identity.
 
-### 36.2. Đặt private key và password vào cùng container image
+### 36.2. Baking Private Keys and Passwords into the Same Container Image
 
-**Sửa:** inject/mount qua cơ chế quản trị, giảm quyền file và khả năng trích xuất image.
+**Fix:** inject/mount via governed mechanisms, tighten file permissions, and keep secrets out of images.
 
-### 36.3. Nhầm password store và password private-key entry
+### 36.3. Confusing Store Passwords with Private-Key Entry Passwords
 
-**Sửa:** phân biệt `KeyStore.load` và `KeyManagerFactory.init`/`KeyStore.getKey`; kiểm provider và test cả hai.
+**Fix:** separate `KeyStore.load` from `KeyManagerFactory.init`/`KeyStore.getKey`; check provider semantics and test both.
 
-### 36.4. Dùng một secret cho TLS, WSS4J, HTTP Basic và proxy
+### 36.4. Sharing One Secret Across TLS, WSS4J, HTTP Basic, and Proxies
 
-**Sửa:** tách theo **purpose, environment, partner, lifecycle và quyền truy cập**.
+**Fix:** separate secrets by **purpose, environment, partner, lifecycle, and access boundary**.
 
-### 36.5. Cứ lỗi truststore thì bật trust-all
+### 36.5. Enabling Trust-All Whenever Truststores Fail
 
-**Sửa:** kiểm CA chain/SAN/trust anchor và certificate renewal; không tắt xác thực server.
+**Fix:** fix the CA chain, SAN, trust anchor, or certificate renewal; never disable server verification.
 
-### 36.6. Đọc secret manager path từ SOAP Header chưa xác thực
+### 36.6. Reading Secret Manager Paths from Unverified SOAP Headers
 
-**Sửa:** ánh xạ alias/user/partner bằng configuration đáng tin, kiểm identifier allowlist.
+**Fix:** map aliases/users/partners via trusted configuration and enforce an identifier allowlist.
 
-### 36.7. Log `KeyStore.load` exception nguyên văn vào SOAP Fault
+### 36.7. Dumping `KeyStore.load` Exceptions Verbatim into SOAP Faults
 
-**Sửa:** public error chung, internal diagnostics có kiểm soát, không lộ file path/password/source endpoint.
+**Fix:** return a generic public error, keep controlled internal diagnostics, and never leak file paths, passwords, or secret endpoints.
 
-### 36.8. Coi file PKCS#12 có password là đủ bảo vệ
+### 36.8. Assuming a Password-Protected PKCS#12 File Is Enough Protection
 
-**Sửa:** ACL, secret management, integrity, audit, rotation, không đưa file vào repo/artifacts.
+**Fix:** apply ACLs, secret management, integrity checks, auditing, and rotation; keep files out of repos and build artifacts.
 
-### 36.9. Đổi keystore file rồi nghĩ SSLContext tự reload
+### 36.9. Replacing a Keystore File and Assuming `SSLContext` Auto-Reloads
 
-**Sửa:** rebuild crypto/client profile hoặc dùng reload mechanism đã kiểm chứng.
+**Fix:** rebuild crypto/client profiles or use a verified reload mechanism.
 
-### 36.10. Coi xóa char[] là xóa hết secret
+### 36.10. Assuming Clearing `char[]` Erases Every Secret Copy
 
-**Sửa:** hiểu giới hạn JVM/callback String, giảm copies/lifetime, hạn chế heap dumps và sử dụng HSM khi cần.
+**Fix:** understand JVM/callback `String` limits, minimize copies and lifetimes, restrict heap dumps, and use HSMs when needed.
 
-### 36.11. Dùng cùng mutable WebServiceTemplate cho nhiều partners
+### 36.11. Sharing One Mutable `WebServiceTemplate` Across Multiple Partners
 
-**Sửa:** immutable/isolated credential profiles, approved routing và controlled cutover.
+**Fix:** use immutable, isolated credential profiles, approved routing, and controlled cutovers.
 
-### 36.12. Chỉ test JAXB SOAP request mà không test TLS/WS-Security
+### 36.12. Testing Only JAXB SOAP Requests Without Testing TLS/WS-Security
 
-**Sửa:** có integration tests cho certificate trust, key alias, signature, SOAP Fault và authorization.
+**Fix:** add integration tests for certificate trust, key aliases, signatures, SOAP Faults, and authorization.
 
-## 37. Quy trình triển khai từng bước
+## 37. Step-by-Step Implementation Workflow
 
-1. **Đọc WSDL/XSD và security policy**: có yêu cầu HTTPS, mTLS, UsernameToken, XML Signature/Encryption hay không?
-2. **Lập inventory secret material**: store passwords, key passwords, trust anchors, private keys, HSM PIN, HTTP/proxy credentials.
-3. **Gán purpose và owner**: origin/partner/environment, nơi dùng, thời hạn, rotation plan.
-4. **Chọn kho khóa**: PKCS12/JKS/PEM/PKCS11/KMS phù hợp stack và yêu cầu private key non-exportable.
-5. **Tạo artifacts/aliases tin cậy**: certificate chain, SAN/EKU và algorithms đúng policy.
-6. **Không commit secrets**: chỉ lưu logical references và cấu hình không nhạy cảm cần thiết.
-7. **Thiết kế ManagedSecretSource**: workload identity, allowlist, least privilege, timeout, audit và fail-closed.
-8. **Nạp Java KeyStore** bằng `char[]` tạm và xóa buffer sau khi tạo profile.
-9. **Tạo TLS profile**: KeyManagerFactory, TrustManagerFactory, SSLContext; test hostname/chain.
-10. **Tạo WS-Security profile**: Crypto, signing/decryption alias, callback và algorithm/reference policy.
-11. **Tạo WebServiceTemplate/HTTP sender** cho từng partner, không mutate global credentials.
-12. **Viết unit tests** cho secret lookup, zeroization, wrong password/alias.
-13. **Viết integration tests** cho mTLS handshake, XML Signature verification và SOAP response/Fault.
-14. **Kiểm CI/CD** không xuất secret/PKCS#12/private key vào image, logs hoặc artifacts.
-15. **Thiết lập rotation/expiry monitoring** và runbook cho partner certificate renewal.
-16. **Diễn tập sự cố**: vault outage, key leak, truststore tampering, certificate expired, partial rollout.
-17. **Kiểm interoperability** với Java/JAXB và .NET/ESB/sandbox đối tác dưới cùng security policy.
+1. **Read WSDL/XSD and security policy**: identify HTTPS, mTLS, `UsernameToken`, and XML Signature/Encryption requirements.
+2. **Inventory secret material**: store passwords, key passwords, trust anchors, private keys, HSM PINs, and HTTP/proxy credentials.
+3. **Assign purpose and owner**: origin/partner/environment, usage site, expiration, and rotation plan.
+4. **Choose key storage**: PKCS12/JKS/PEM/PKCS11/KMS matching your stack and non-exportability requirements.
+5. **Provision trusted artifacts/aliases**: compliant certificate chains, SAN/EKU, and algorithms.
+6. **Keep secrets out of Git**: store only logical references and non-sensitive config.
+7. **Build `ManagedSecretSource`**: workload identity, allowlist, least privilege, timeouts, auditing, and fail-closed behavior.
+8. **Load Java `KeyStore`** using scoped `char[]` buffers and wipe them once profiles are built.
+9. **Build TLS profile**: `KeyManagerFactory`, `TrustManagerFactory`, `SSLContext`; test hostname and chain validation.
+10. **Build WS-Security profile**: `Crypto`, signing/decryption aliases, callbacks, and algorithm/reference policies.
+11. **Build `WebServiceTemplate`/HTTP sender** per partner without mutating global credentials.
+12. **Write unit tests** for secret lookup, zeroization, wrong passwords, and missing aliases.
+13. **Write integration tests** for mTLS handshakes, XML Signature verification, and SOAP responses/Faults.
+14. **Audit CI/CD** so secrets, PKCS#12 files, and private keys never enter images, logs, or artifacts.
+15. **Set up rotation/expiry monitoring** and runbooks for partner certificate renewals.
+16. **Rehearse failures**: vault outages, key leaks, truststore tampering, expired certs, and partial rollouts.
+17. **Verify interoperability** with Java/JAXB and partner .NET/ESB sandboxes under the same security policy.
 
-## 38. Bài tập thực hành
+## 38. Hands-On Exercises
 
-### Bài tập 1 — Phân biệt các mật khẩu
+### Exercise 1 — Distinguish Password Types
 
-Cho một SOAP client mTLS + WS-Security signature với identity PKCS#12, signing PKCS#12 và truststore. Liệt kê rõ **store password, key-entry password, truststore password, HTTP password, UsernameToken secret**; cho biết Java/Spring-WS/WSS4J API nào dùng từng loại.
+Given an mTLS + WS-Security signed SOAP client with an identity PKCS#12, signing PKCS#12, and truststore, list **store password, key-entry password, truststore password, HTTP password, and `UsernameToken` secret**, specifying which Java/Spring-WS/WSS4J API consumes each.
 
-### Bài tập 2 — Dùng `ManagedSecretSource`
+### Exercise 2 — Implement `ManagedSecretSource`
 
-Tạo fake provider chỉ chấp nhận ba logical refs được provision. Dùng `SecretLease` trả `char[]` và kiểm after-close zeroization. Thử ref bất kỳ do request cung cấp và đảm bảo không truy cập provider.
+Build a fake provider accepting only three provisioned logical refs. Use `SecretLease` returning `char[]` and assert post-close zeroization. Pass an arbitrary ref supplied by a request and verify the provider is never invoked.
 
-### Bài tập 3 — Đọc PKCS#12
+### Exercise 3 — Read PKCS#12
 
-Tạo test PKCS#12 có alias `client-mtls-test-v1`. Đọc bằng `SecureKeyStores.loadPkcs12`, kiểm `isKeyEntry` và certificate validity. Thử sai store password, sai key-entry password. Không ghi password vào source production.
+Create a test PKCS#12 containing alias `client-mtls-test-v1`. Load it via `SecureKeyStores.loadPkcs12`, verify `isKeyEntry`, and check certificate validity. Test wrong store passwords and wrong key-entry passwords without putting passwords into production source.
 
-### Bài tập 4 — Kết nối mTLS
+### Exercise 4 — mTLS Connection
 
-Tạo local TLS test service yêu cầu client certificate. Gắn `SSLContext` ở `JdkHttpClientMessageSender` và gọi SOAP operation thử nghiệm. Thử đúng CA/alias, sai hostname, certificate hết hạn và truststore không đúng.
+Stand up a local TLS test service requiring client certificates. Wire `SSLContext` into `JdkHttpClientMessageSender` and call a test SOAP operation. Test valid CA/alias, wrong hostname, expired certificate, and mismatched truststore.
 
-### Bài tập 5 — Ký SOAP XML
+### Exercise 5 — Sign SOAP XML
 
-Dùng WSS4J ký SOAP Body bằng một signing alias test. Callback lấy key password từ managed source. Kiểm receiver chỉ chấp nhận message có chữ ký/certificate đúng trust policy; sửa Body rồi xác minh bị từ chối.
+Use WSS4J to sign the SOAP Body with a test signing alias whose key password comes from the managed source callback. Verify the receiver accepts only signatures/certificates matching trust policy; tamper with the Body and confirm rejection.
 
-### Bài tập 6 — Rotation song song
+### Exercise 6 — Concurrent Rotation
 
-Tạo profile v1/v2 và mô phỏng 50 requests đồng thời. Hoán đổi profile giữa các requests; bảo đảm mỗi request dùng một profile nhất quán, không trộn certificate/alias/password.
+Create v1/v2 profiles and simulate 50 concurrent requests while swapping profiles mid-run; confirm each request uses a consistent profile with no mixed certificates, aliases, or passwords.
 
-### Bài tập 7 — Vault outage
+### Exercise 7 — Vault Outage
 
-Mô phỏng secret source timeout/403. Đảm bảo fail closed, không tự dùng mật khẩu demo, log chỉ category/correlation ID và readiness phản ánh lỗi khởi tạo.
+Simulate secret-source timeouts and HTTP 403 errors. Verify fail-closed behavior, no fallback to demo passwords, logs containing only categories and correlation IDs, and readiness probes reflecting initialization failure.
 
-### Bài tập 8 — CI security audit
+### Exercise 8 — CI Security Audit
 
-Kiểm một repository sandbox có test credentials giả. Tạo quy trình quét secrets, xác minh image không chứa `.p12` có private key hoặc plaintext password, kiểm env/log redaction. Không sử dụng credential production trong bài tập.
+Inspect a sandbox repository containing dummy test credentials. Set up secret scanning, confirm container images hold no `.p12` files with private keys or plaintext passwords, and verify env/log redaction. Never use production credentials in exercises.
 
-## 39. Checklist review trước production
+## 39. Pre-Production Review Checklist
 
-- [ ] XSD/WSDL, SOAPAction và security policy nêu rõ TLS/mTLS/WS-Security requirements.
-- [ ] Phân biệt store password, key-entry password, truststore password, HTTP/UsernameToken secrets.
-- [ ] Không có password/private key production trong Git, source, build artifacts hay container image.
-- [ ] Mọi secret values được cung cấp bởi nguồn quản lý qua workload identity, access control và audit.
-- [ ] Chỉ lưu secret refs/alias trong cấu hình được review; không suy refs từ dữ liệu SOAP chưa xác thực.
-- [ ] KeyStore type và JDK/provider được chỉ định rõ; đã test PKCS12/JKS semantics.
-- [ ] Đường dẫn keystore/truststore thuộc trusted config, file permissions đủ chặt.
-- [ ] `KeyStore.load` và `KeyManagerFactory.init` dùng đúng secret theo mục đích.
-- [ ] SecretLease hoặc cơ chế tương đương giới hạn lifetime và zeroize caller arrays.
-- [ ] Nhận thức được String/JCA heap copies không thể xóa tuyệt đối.
-- [ ] TLS SSLContext được cấu hình trust chain, hostname validation, EKU/SAN policy phù hợp.
-- [ ] Không có trust-all manager hoặc hostname verifier luôn true.
-- [ ] mTLS identity và WS-Security signing identity có purpose/alias rõ.
-- [ ] WSS4J Crypto/callback dùng đúng key alias, key-entry password, SIGNATURE/DECRYPT usage.
-- [ ] Không nhầm CallbackHandler với việc verify signature/trust certificate hoặc domain authorization.
-- [ ] HTTP Basic/proxy credentials tách khỏi keystore và WS-Security secrets.
-- [ ] Có rotation riêng cho store password, key-entry password, keypair/certificate và truststore.
-- [ ] Profile mới được test trước cutover; existing connections và đồng thời được xử lý an toàn.
-- [ ] Cache có TTL/revocation và không trả shared mutable char[] cho nhiều callers.
-- [ ] Multi-partner profiles tách credential scope, endpoint routing và trust policy.
-- [ ] Certificate expiry, chain, key usage và active endpoint identity được theo dõi.
-- [ ] SOAP Fault/log không lộ password, private key, secretRef nhạy cảm hoặc stack traces.
-- [ ] CI/CD không đóng gói production key material; test dùng sandbox secrets.
-- [ ] Unit tests kiểm source lookup, wrong password, alias, zeroization và fail-closed.
-- [ ] Integration tests kiểm TLS/mTLS, SOAP Signature/Encryption, trust, partner interop.
-- [ ] Có runbook khi secret manager outage, certificate expired hoặc private key compromise.
+- [ ] XSD/WSDL, `SOAPAction`, and security policy explicitly define TLS/mTLS/WS-Security requirements.
+- [ ] Store passwords, key-entry passwords, truststore passwords, and HTTP/`UsernameToken` secrets are clearly separated.
+- [ ] Zero production passwords or private keys exist in Git, source code, build artifacts, or container images.
+- [ ] All secret values come from a managed source via workload identity, access control, and auditing.
+- [ ] Only secret refs and aliases live in reviewed config; refs are never derived from unauthenticated SOAP inputs.
+- [ ] `KeyStore` types and JDK/providers are explicitly configured; PKCS12/JKS semantics tested.
+- [ ] Keystore/truststore paths belong to trusted config with strict file permissions.
+- [ ] `KeyStore.load` and `KeyManagerFactory.init` receive the right secret for each role.
+- [ ] `SecretLease` or an equivalent mechanism scopes lifetimes and zeroizes caller arrays.
+- [ ] Team understands `String`/JCA heap copies cannot be completely erased.
+- [ ] TLS `SSLContext` enforces trust chains, hostname validation, and EKU/SAN policies.
+- [ ] No trust-all manager or always-true hostname verifier exists.
+- [ ] mTLS identity and WS-Security signing identity have explicit purposes and aliases.
+- [ ] WSS4J `Crypto`/callbacks use the right key aliases, key-entry passwords, and `SIGNATURE`/`DECRYPT` usages.
+- [ ] `CallbackHandler` is not mistaken for certificate trust verification or domain authorization.
+- [ ] HTTP Basic/proxy credentials are separated from keystores and WS-Security secrets.
+- [ ] Independent rotation plans exist for store passwords, key-entry passwords, key pairs/certificates, and truststores.
+- [ ] New profiles are verified prior to cutover; existing connections and concurrency are handled safely.
+- [ ] Caches enforce TTL/revocation and never hand shared mutable `char[]` buffers to multiple callers.
+- [ ] Multi-partner profiles isolate credential scopes, endpoint routing, and trust policies.
+- [ ] Certificate expirations, chains, key usages, and active endpoint identities are monitored.
+- [ ] SOAP Faults and logs never expose passwords, private keys, sensitive `secretRef`s, or stack traces.
+- [ ] CI/CD packages no production key material; tests use sandbox secrets.
+- [ ] Unit tests cover source lookups, wrong passwords, aliases, zeroization, and fail-closed behavior.
+- [ ] Integration tests cover TLS/mTLS, SOAP Signature/Encryption, trust, and partner interop.
+- [ ] Runbooks exist for secret manager outages, expired certificates, and private key compromises.
 
-## 40. Tài liệu tham khảo
+## 40. References
 
-- [Oracle Java — KeyStore API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyStore.html): `load`, entries, alias, protected keys và key store types.
-- [Oracle Java — KeyManagerFactory API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): cấp private keys/identities cho TLS.
-- [Oracle Java — TrustManagerFactory API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): xác minh TLS peer chains.
-- [Oracle Java — SSLContext API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLContext.html): tạo TLS context từ key/trust managers.
-- [Oracle Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): TLS/mTLS, keystores, key manager/trust manager và certificate verification.
-- [Spring Web Services — Reference](https://docs.spring.io/spring-ws/reference/): `WebServiceTemplate`, HTTP senders và WS-Security integration.
-- [Spring-WS — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/4.0.6/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): Crypto, signing aliases và validation configuration.
-- [Apache WSS4J — User Guide](https://ws.apache.org/wss4j/user_guide.html): security actions, Crypto, callback usages và signature/decryption.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): inventory, secret source, rotation và audit.
-- [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): certificate validation và TLS hardening.
-- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): access control, encoding và cung cấp secrets cho workloads.
-- [OASIS — WS-Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): message security, signature/encryption và token processing.
+- [Oracle Java — KeyStore API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyStore.html): `load`, entries, aliases, protected keys, and key store types.
+- [Oracle Java — KeyManagerFactory API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html): supplying private keys/identities to TLS.
+- [Oracle Java — TrustManagerFactory API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): verifying TLS peer chains.
+- [Oracle Java — SSLContext API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLContext.html): creating TLS contexts from key/trust managers.
+- [Oracle Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): TLS/mTLS, keystores, key/trust managers, and certificate verification.
+- [Spring Web Services — Reference](https://docs.spring.io/spring-ws/reference/): `WebServiceTemplate`, HTTP senders, and WS-Security integration.
+- [Spring-WS — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/4.0.6/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): `Crypto`, signing aliases, and validation configuration.
+- [Apache WSS4J — User Guide](https://ws.apache.org/wss4j/user_guide.html): security actions, `Crypto`, callback usages, and signature/decryption.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): inventory, secret sources, rotation, and auditing.
+- [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): certificate validation and TLS hardening.
+- [Kubernetes — Secrets](https://kubernetes.io/docs/concepts/configuration/secret/): access control, encoding, and supplying secrets to workloads.
+- [OASIS — WS-Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): message security, signature/encryption, and token processing.
 
-Các ví dụ Java dùng ngôn ngữ Java 17+, Spring-WS 4.x và WSS4J 2.x khi có liên quan. **Tham chiếu API cần được đối chiếu với đúng phiên bản Spring Framework, JDK, provider, HSM và security policy thực tế**; phần code là ví dụ kiến trúc/minh họa, không phải một ứng dụng hoàn chỉnh có thể deploy chỉ bằng copy-paste.
+Java examples target Java 17+, Spring-WS 4.x, and WSS4J 2.x where applicable. **API references must be verified against your actual Spring Framework, JDK, provider, HSM, and security policy**; code snippets are architectural illustrations, not copy-paste production applications.
 
-## 41. Tổng kết
+## 41. Summary
 
-**Quản lý mật khẩu kho khóa không chỉ là thay một chuỗi hardcoded bằng một biến môi trường.** Một SOAP integration an toàn phải phân biệt private key, certificate, store password, key-entry password, truststore, HSM PIN, HTTP credentials và UsernameToken shared secret; mỗi loại có purpose, quyền truy cập và vòng đời riêng.
+**Managing keystore passwords is not merely swapping a hard-coded string for an environment variable.** A secure SOAP integration distinguishes private keys, certificates, store passwords, key-entry passwords, truststores, HSM PINs, HTTP credentials, and `UsernameToken` shared secrets—each with its own purpose, access permissions, and lifecycle.
 
-Trong Java, `KeyStore.load(...)`, `KeyManagerFactory.init(...)`, `TrustManagerFactory.init(...)` và `SSLContext.init(...)` giúp xây TLS/mTLS profile từ material đã được cấp. Trong **Spring Web Services**, `WebServiceTemplate` dùng HTTP sender với profile TLS, còn WSS4J dùng `Crypto`, key alias và callback để ký/giải mã SOAP. Chúng không tự thay thế nhau.
+In Java, `KeyStore.load(...)`, `KeyManagerFactory.init(...)`, `TrustManagerFactory.init(...)`, and `SSLContext.init(...)` build TLS/mTLS profiles from provisioned material. In **Spring Web Services**, `WebServiceTemplate` runs an HTTP sender with that TLS profile, while WSS4J uses `Crypto`, key aliases, and callbacks to sign and decrypt SOAP messages. Neither replaces the other.
 
-Hãy đưa **secret values ra khỏi source/Git/images/logs**, nạp chúng qua một managed provider có allowlist và least privilege, dùng `char[]` có scope khi API hỗ trợ, hạn chế bản sao, bảo vệ certificate integrity, quản lý rotation bằng immutable client/security profiles và **fail closed** khi bí mật không khả dụng. Chỉ sau khi kiểm thử PKCS#12, TLS/mTLS, WS-Security, lỗi, concurrency và interoperability thực tế mới có thể coi một tích hợp **SPRING_WEB_SERVICES** ổn định và sẵn sàng vận hành.
+Keep **secret values out of source code, Git, images, and logs**, load them through an allowlisted least-privilege managed provider, use scoped `char[]` buffers where supported, minimize copies, protect certificate integrity, manage rotations with immutable client/security profiles, and **fail closed** when secrets are unavailable. Only after testing PKCS#12 loading, TLS/mTLS, WS-Security, failure paths, concurrency, and real interoperability is a **SPRING_WEB_SERVICES** integration stable and production-ready.

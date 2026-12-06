@@ -1,24 +1,24 @@
-# Xếp hạng và xử lý các giá trị bằng nhau
+# Ranking and Handling Tied Values
 
-> **Chương:** Sắp xếp và lựa chọn  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Sorting and Selection  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines across normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed execution while addressing state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **sắp xếp (sorting)**, **xếp hạng (ranking)**, **chọn Top-K (selection)** và **xử lý giá trị bằng nhau (ties)**.
-2. Tính đúng `ROW_NUMBER`, `RANK` và `DENSE_RANK` khi nhiều bản ghi có cùng giá trị xếp hạng.
-3. Thiết kế **khóa xếp hạng**, **khóa phá hòa**, chiều tăng/giảm, phạm vi nhóm và chính sách đồng hạng phù hợp hợp đồng nghiệp vụ.
-4. Phân biệt Top-K **đúng K dòng**, Top-K **gồm người bằng điểm ranh giới** và Top-K **gồm K mức điểm phân biệt**.
-5. Dùng Java 17, Collections/Stream API và SQL để tạo kết quả tái lập được, kiểm tra ID trùng, số không hợp lệ, giá trị null và dữ liệu cập nhật.
-6. Lựa chọn thuật toán phù hợp với batch, micro-batch, streaming và hệ thống phân tán có giới hạn bộ nhớ, trạng thái, cửa sổ thời gian và checkpoint.
+1. Distinguish **sorting**, **ranking**, **Top-K selection**, and **tie handling**.
+2. Compute `ROW_NUMBER`, `RANK`, and `DENSE_RANK` accurately when multiple records share the same ranking value.
+3. Design **ranking keys**, **tie-breaking keys**, sort directions, group scopes, and tie policies aligned with the business contract.
+4. Distinguish Top-K **exact K rows**, Top-K **including boundary ties**, and Top-K **covering K distinct score levels**.
+5. Use Java 17, Collections/Stream API, and SQL to produce reproducible outputs while validating duplicate IDs, invalid numbers, nulls, and updates.
+6. Select algorithms suited to batch, micro-batch, streaming, and distributed systems with bounded memory, state, time windows, and checkpoints.
 
-## 2. Bài toán: bảng xếp hạng có người đồng điểm
+## 2. The Problem: A Leaderboard with Tied Scores
 
-Một nền tảng học tập cần xếp hạng người học theo **số điểm đã được xác nhận** trong mỗi nhóm học. Giả sử nhóm `JAVA-A` có sáu người:
+A learning platform needs to rank learners by **confirmed score** within each study group. Suppose group `JAVA-A` has six learners:
 
-| Người học | Điểm | Thứ tự hiển thị sau khi sort |
+| Learner | Score | Display order after sort |
 | --- | ---: | ---: |
 | A01 | 500 | 1 |
 | A02 | 400 | 2 |
@@ -27,37 +27,37 @@ Một nền tảng học tập cần xếp hạng người học theo **số đi
 | A05 | 300 | 5 |
 | A06 | 100 | 6 |
 
-Điểm **400** có hai người, điểm **300** cũng có hai người. Khi hiển thị, ta chọn thứ tự `score DESC, learnerId ASC`: điểm cao trước; nếu bằng điểm thì mã người học tăng dần. Tuy nhiên, thứ tự hiển thị **không mặc nhiên là thứ hạng nghiệp vụ**.
+Two learners scored **400**, and two scored **300**. For display, we pick `score DESC, learnerId ASC`: highest score first; on ties, ascending learner ID. However, display order is **not automatically business rank**.
 
-Hợp đồng cần trả lời:
+The contract must answer:
 
-- Hai người cùng điểm có **đồng hạng** không?
-- Nếu cùng điểm, mã ID chỉ dùng **hiển thị ổn định** hay được phép là **tiêu chí phá hòa có ảnh hưởng tới phần thưởng**?
-- “Top 2” là chọn đúng **hai người**, hay chọn tất cả người **bằng điểm người ở vị trí thứ hai**?
-- Thứ hạng tính trên **toàn bộ dữ liệu**, **từng lớp** hay **từng cửa sổ thời gian**?
-- Điểm có phải số nguyên hợp lệ và **phiên bản hiện hành** sau khi loại các bản gửi lặp không?
+- Do two learners with equal scores **share the same rank**?
+- When scores tie, is the ID used solely for **stable display**, or is it an official **tie-breaker affecting awards**?
+- Does "Top 2" mean **two people**, or everyone **tied with the score in second place**?
+- Are ranks computed **across the entire dataset**, **per class**, or **per time window**?
+- Are scores valid integers representing the **current version** after deduplicating repeated submissions?
 
-Câu trả lời sẽ ảnh hưởng trực tiếp tới cách dùng comparator, SQL window function, Top-K và việc đối soát kết quả.
+Those answers dictate how comparators, SQL window functions, Top-K, and reconciliation are written.
 
-### 2.1. Sorting, ranking và selection khác nhau
+### 2.1. Sorting, Ranking, and Selection Differ
 
-| Phép xử lý | Câu hỏi trả lời | Ví dụ |
+| Operation | Question answered | Example |
 | --- | --- | --- |
-| **Sort** | Các bản ghi xuất hiện theo thứ tự nào? | 500, 400, 400, 300, 300, 100 |
-| **Rank** | Mỗi bản ghi có thứ hạng gì? | Hai người 400 điểm cùng hạng 2 |
-| **Select / Top-K** | Giữ bản ghi nào từ tập đã đánh giá? | Top 2 dòng hoặc Top 2 gồm đồng hạng |
-| **Group / partition** | Tập con nào được xếp hạng độc lập? | Mỗi lớp có bảng hạng riêng |
-| **Tie-break** | Làm sao xử lý người có điểm bằng nhau? | Giữ đồng hạng hoặc dùng tiêu chí phụ được công bố |
+| **Sort** | In what sequence do records appear? | 500, 400, 400, 300, 300, 100 |
+| **Rank** | What rank does each record receive? | Both 400-score learners share rank 2 |
+| **Select / Top-K** | Which records are kept from the evaluated set? | Top 2 rows or Top 2 with ties |
+| **Group / partition** | Which subsets are ranked independently? | Each class has its own leaderboard |
+| **Tie-break** | How are equal-value entries handled? | Share rank or apply a published secondary criterion |
 
-Sắp xếp **không tự sinh ra thứ hạng**, và `limit(K)` **không tự quyết định** có giữ các người đồng điểm ở ranh giới K.
+Sorting **does not assign ranks on its own**, and `limit(K)` **does not automatically decide** whether tied entries at the K boundary are kept.
 
-## 3. Ba kiểu đánh số thứ hạng
+## 3. Three Ways to Assign Rank Numbers
 
-### 3.1. ROW_NUMBER: mỗi dòng một số thứ tự
+### 3.1. `ROW_NUMBER`: One Sequential Number per Row
 
-`ROW_NUMBER` gán số `1, 2, 3, ...` cho từng dòng theo thứ tự đã chọn, bất kể có bằng điểm hay không:
+`ROW_NUMBER` assigns `1, 2, 3, ...` to each row in the chosen order, regardless of tied scores:
 
-| Người học | Điểm | ROW_NUMBER |
+| Learner | Score | ROW_NUMBER |
 | --- | ---: | ---: |
 | A01 | 500 | 1 |
 | A02 | 400 | 2 |
@@ -66,15 +66,15 @@ Sắp xếp **không tự sinh ra thứ hạng**, và `limit(K)` **không tự q
 | A05 | 300 | 5 |
 | A06 | 100 | 6 |
 
-Để dòng thứ hai luôn là A02, cần `ORDER BY score DESC, learnerId ASC`. Nếu chỉ dùng `score DESC`, hai người 400 điểm có thể đổi chỗ khi input order, index, partition hoặc kế hoạch truy vấn thay đổi.
+For row 2 to always be A02, you need `ORDER BY score DESC, learnerId ASC`. With `score DESC` alone, the two 400-score learners can swap places if input order, indexes, partitions, or query plans change.
 
-**Thứ tự toàn phần (total order)** là thứ tự có đủ khóa để phân biệt các dòng khác nhau trong phạm vi cần sắp. Một ID ổn định, duy nhất có thể làm khóa cuối để bảo đảm khả năng tái lập. Nếu ID không duy nhất, cần thêm khóa bản ghi hoặc giải quyết trùng dữ liệu trước.
+A **total order** has enough keys to distinguish distinct rows within the sorted scope. A stable, unique ID can serve as the final key to guarantee reproducibility. If IDs are not unique, add a record key or resolve duplicates first.
 
-### 3.2. RANK: đồng hạng, có khoảng trống
+### 3.2. `RANK`: Shared Rank with Gaps
 
-`RANK` gán cùng số hạng cho những người **đồng điểm**, nhưng hạng tiếp theo tính theo vị trí sau toàn bộ nhóm đồng hạng:
+`RANK` assigns the same rank to **tied** entries, while the next rank jumps to the position after the entire tied group:
 
-| Người học | Điểm | RANK |
+| Learner | Score | RANK |
 | --- | ---: | ---: |
 | A01 | 500 | 1 |
 | A02 | 400 | 2 |
@@ -83,20 +83,20 @@ Sắp xếp **không tự sinh ra thứ hạng**, và `limit(K)` **không tự q
 | A05 | 300 | 4 |
 | A06 | 100 | 6 |
 
-Công thức khi điểm càng cao càng tốt:
+Formula when higher scores are better:
 
 \[
 \operatorname{RANK}(x) =
 1 + \#\{y\mid score(y)>score(x)\}.
 \]
 
-A04 có ba người điểm cao hơn là A01, A02 và A03, nên nhận `RANK = 4`. Không có hạng 3 vì hai người chiếm đồng hạng 2.
+A04 has three higher-scoring learners—A01, A02, and A03—so A04 gets `RANK = 4`. There is no rank 3 because two learners occupy tied rank 2.
 
-### 3.3. DENSE_RANK: đồng hạng, không khoảng trống
+### 3.3. `DENSE_RANK`: Shared Rank Without Gaps
 
-`DENSE_RANK` cũng gán cùng hạng cho người đồng điểm nhưng không bỏ qua số hạng:
+`DENSE_RANK` also assigns the same rank to tied entries, without skipping rank numbers:
 
-| Người học | Điểm | DENSE_RANK |
+| Learner | Score | DENSE_RANK |
 | --- | ---: | ---: |
 | A01 | 500 | 1 |
 | A02 | 400 | 2 |
@@ -105,18 +105,18 @@ A04 có ba người điểm cao hơn là A01, A02 và A03, nên nhận `RANK = 4
 | A05 | 300 | 3 |
 | A06 | 100 | 4 |
 
-Công thức:
+Formula:
 
 \[
 \operatorname{DENSE\_RANK}(x) =
-1 + \#\{\text{mức điểm phân biệt lớn hơn }score(x)\}.
+1 + \#\{\text{distinct score levels greater than }score(x)\}.
 \]
 
-A04 có hai **mức điểm phân biệt** cao hơn là 500 và 400 nên nhận `DENSE_RANK = 3`.
+A04 has two **distinct score levels** above it (500 and 400), so A04 gets `DENSE_RANK = 3`.
 
-### 3.4. So sánh kết quả
+### 3.4. Comparing the Results
 
-| Người học | Điểm | ROW_NUMBER | RANK | DENSE_RANK |
+| Learner | Score | ROW_NUMBER | RANK | DENSE_RANK |
 | --- | ---: | ---: | ---: | ---: |
 | A01 | 500 | 1 | 1 | 1 |
 | A02 | 400 | 2 | 2 | 2 |
@@ -125,15 +125,15 @@ A04 có hai **mức điểm phân biệt** cao hơn là 500 và 400 nên nhận 
 | A05 | 300 | 5 | 4 | 3 |
 | A06 | 100 | 6 | 6 | 4 |
 
-`ROW_NUMBER` hợp khi cần một vị trí riêng cho từng dòng; `RANK` hợp khi cần hạng thi đấu có bỏ khoảng trống; `DENSE_RANK` hợp khi cần hạng liên tiếp cho các mức điểm.
+`ROW_NUMBER` fits when every row needs its own unique position; `RANK` fits competition-style rankings with gaps; `DENSE_RANK` fits consecutive tier numbers across score levels.
 
-**Lưu ý quan trọng:** đây là đồng hạng dựa **chỉ trên score**. Nếu nghiệp vụ sử dụng thêm thời gian hoàn thành làm tiêu chí xếp hạng, hai người đồng điểm nhưng khác thời gian **có thể không còn đồng hạng**. Phải xác định điều đó trong hợp đồng trước khi viết truy vấn.
+**Important note:** these ties are based **solely on `score`**. If business rules also include completion time as a ranking criterion, two learners with equal scores yet different completion times **may no longer tie**. Define that in the contract before writing queries.
 
-## 4. Khóa xếp hạng, khóa phá hòa và thứ tự ổn định
+## 4. Ranking Keys, Tie-Breaking Keys, and Stable Order
 
-### 4.1. Tách tiêu chí nghiệp vụ khỏi tiêu chí hiển thị
+### 4.1. Separate Business Criteria from Display Criteria
 
-Với ví dụ này, một thiết kế hợp lệ là:
+In this example, a clean design is:
 
 ~~~text
 businessRankKey = (score DESC)
@@ -141,25 +141,25 @@ displaySortKey  = (score DESC, learnerId ASC)
 scope           = groupId
 ~~~
 
-A02 và A03 cùng `score=400` nên **đồng hạng 2**. Mã người học chỉ giúp giao diện hiển thị A02 trước A03; nó **không cho A02 thành tích tốt hơn**.
+A02 and A03 both have `score=400`, so they **tie for rank 2**. The learner ID only ensures the UI displays A02 before A03; it **does not give A02 a better achievement**.
 
-Một chính sách khác có thể là “cùng điểm thì người hoàn thành sớm hơn đứng trước”. Nếu `completedAt` là tiêu chí được công bố để **quyết định hạng**, businessRankKey trở thành `(score DESC, completedAt ASC)`. Hai người bằng điểm nhưng khác thời gian hoàn thành không còn peer group. Đây là **thay đổi ngữ nghĩa của bảng hạng**, không phải đơn thuần đổi comparator kỹ thuật.
+Another policy might state "on equal score, whoever finished earlier ranks higher." If `completedAt` is officially published to **determine rank**, `businessRankKey` becomes `(score DESC, completedAt ASC)`. Two learners with the same score and different completion times are no longer in the same peer group. That is a **change in leaderboard semantics**, not just swapping a technical comparator.
 
-### 4.2. Quy tắc phá hòa phổ biến
+### 4.2. Common Tie-Breaking Policies
 
-| Chính sách | Kết quả với giá trị bằng nhau | Khi phù hợp |
+| Policy | Outcome on equal values | When appropriate |
 | --- | --- | --- |
-| **Giữ đồng hạng** | Cùng rank; sắp hiển thị theo ID ổn định | Thành tích hoặc mức điểm như nhau |
-| **Tiêu chí phụ chính thức** | Có thể phân được hạng khác nhau | Quy chế có tiêu chí phá hòa đã được phê duyệt |
-| **Khóa hiển thị ổn định** | Đúng thứ tự hiển thị, không đổi rank | API phân trang, dashboard, xuất báo cáo |
-| **Chấp nhận nhiều bản ghi ở Top-K** | Có thể >K dòng | Không loại người bằng điểm tại ngưỡng |
-| **Đúng K bản ghi** | Chọn theo thứ tự toàn phần | Giới hạn số suất và có chính sách lựa chọn minh bạch |
+| **Preserve ties** | Same rank; sort display by stable ID | Equal achievement or tier |
+| **Official secondary criterion** | Can separate ranks | Rules specify an approved tie-breaker |
+| **Stable display key** | Deterministic display order without altering rank | Paginated APIs, dashboards, report exports |
+| **Allow extra rows in Top-K** | May exceed K rows | Never drop someone tied at the cutoff |
+| **Exact K rows** | Select under a total order | Fixed number of slots with a transparent selection rule |
 
-Không dùng thứ tự đến broker, vị trí dòng trong file hay thứ tự hoàn thành thread làm **tiêu chí nghiệp vụ** nếu các yếu tố đó không thuộc hợp đồng. Chúng có thể đổi khi replay, chạy song song hay thay đổi hạ tầng.
+Never use broker arrival order, file line number, or thread completion order as a **business criterion** if those factors are outside the contract. They can shift on replay, parallel execution, or infrastructure changes.
 
-### 4.3. Comparator Java: tránh tràn số
+### 4.3. Java Comparator: Avoid Integer Overflow
 
-Nên dùng:
+Prefer:
 
 ~~~java
 Comparator<ScoreEntry> displayOrder =
@@ -168,52 +168,52 @@ Comparator<ScoreEntry> displayOrder =
         .thenComparing(ScoreEntry::learnerId);
 ~~~
 
-Tránh dùng `(a, b) -> (int)(b.score() - a.score())` vì phép trừ số nguyên có thể tràn, phép ép về `int` có thể mất thông tin và comparator có thể vi phạm tính bắc cầu. Đối với score dạng `long`, dùng `Long.compare` hoặc `comparingLong`.
+Avoid `(a, b) -> (int)(b.score() - a.score())` because integer subtraction can overflow, narrowing to `int` can lose bits, and the comparator can violate transitivity. For `long` scores, use `Long.compare` or `comparingLong`.
 
-Các bản ghi có cùng mọi tiêu chí comparator phải được **kiểm tra tính duy nhất** theo hợp đồng. Ở dữ liệu nguồn thực tế, hai dòng cùng người học có thể là bản gửi lặp, điểm mới có `revision` hoặc hai lần thi khác nhau; không tự chọn một dòng tùy tiện.
+Records matching across all comparator criteria must be **checked for uniqueness** per contract. In real source data, two rows for the same learner could be duplicate deliveries, updated scores with a `revision`, or two separate test attempts; never pick one arbitrarily.
 
-## 5. Top-K: có giữ mọi người bằng điểm ranh giới?
+## 5. Top-K: Keep Everyone Tied at the Boundary?
 
-“Top 2” có ít nhất ba cách hiểu:
+"Top 2" has at least three interpretations:
 
-| Chính sách | Điều kiện tương đương | Kết quả với ví dụ | Số dòng |
+| Policy | Equivalent condition | Result on example | Row count |
 | --- | --- | --- | ---: |
-| **Đúng 2 dòng** | `ROW_NUMBER <= 2` | A01, A02 | 2 |
-| **Hai vị trí đầu, gồm đồng điểm ranh giới** | `RANK <= 2` | A01, A02, A03 | 3 |
-| **Hai mức điểm cao nhất** | `DENSE_RANK <= 2` | A01, A02, A03 | 3 |
+| **Exactly 2 rows** | `ROW_NUMBER <= 2` | A01, A02 | 2 |
+| **Top 2 positions, including boundary ties** | `RANK <= 2` | A01, A02, A03 | 3 |
+| **Top 2 distinct score levels** | `DENSE_RANK <= 2` | A01, A02, A03 | 3 |
 
-Với “Top 3”, sự khác nhau rõ hơn:
+With "Top 3," the differences stand out more clearly:
 
 - `ROW_NUMBER <= 3`: A01, A02, A03.
-- `RANK <= 3`: A01, A02, A03 vì **không có hạng 3**.
-- `DENSE_RANK <= 3`: A01, A02, A03, A04, A05 — gồm cả ba mức điểm 500, 400 và 300.
+- `RANK <= 3`: A01, A02, A03 because **there is no rank 3**.
+- `DENSE_RANK <= 3`: A01, A02, A03, A04, A05 — spanning all three score levels 500, 400, and 300.
 
-**Top K dòng kèm hòa ranh giới** có nghĩa: tìm điểm của bản ghi ở vị trí K, rồi lấy tất cả những người có điểm **bằng hoặc cao hơn ngưỡng đó**, với các điều kiện đầu vào đã chuẩn hóa. `RANK <= K` là cách diễn đạt thuận tiện khi ranking theo đúng cùng khóa điểm.
+**Top K rows with boundary ties** means: find the score of the record at position K, then take everyone whose score is **equal to or higher than that threshold**, under normalized inputs. `RANK <= K` expresses this conveniently when ranking strictly by the same score key.
 
-**Top K mức điểm** là chính sách khác: lấy K giá trị score phân biệt cao nhất. Dùng `DENSE_RANK <= K` cho chính sách đó. Không được coi `DENSE_RANK <= K` là công thức chung cho “Top K người”.
+**Top K score levels** is a different policy: take the K highest distinct score values. Use `DENSE_RANK <= K` for that policy. Never treat `DENSE_RANK <= K` as a generic formula for "Top K people."
 
-### 5.1. Điều kiện biên phải được định nghĩa
+### 5.1. Boundary Conditions Must Be Defined
 
-Hợp đồng phải quy định:
+The contract must specify:
 
-1. K là số **người**, **vị trí thi đấu** hay **mức điểm**?
-2. K có thể bằng **0** hoặc lớn hơn số bản ghi không? Nếu có, kết quả là gì?
-3. K áp dụng **toàn hệ thống** hay **mỗi nhóm/cửa sổ**?
-4. Khi hòa ranh giới, output được phép có **nhiều hơn K** không?
-5. Nếu đúng K suất nhưng có đồng điểm, tiêu chí chọn ai được duyệt ra sao?
-6. Với dữ liệu đến muộn hoặc cập nhật điểm, đầu ra là bảng **tạm thời** hay **đã chốt**?
+1. Does K count **people**, **competition positions**, or **score levels**?
+2. Can K be **0** or exceed the number of records? If so, what is the result?
+3. Does K apply **system-wide** or **per group/window**?
+4. On boundary ties, can the output contain **more than K rows**?
+5. If there are strictly K slots despite ties, how is the tie broken fairly?
+6. For late data or score updates, is the output **provisional** or **finalized**?
 
-Một truy vấn dùng `LIMIT K` chỉ giải quyết số dòng, chưa trả lời được tính công bằng và ý nghĩa của đồng hạng.
+A query using `LIMIT K` only constrains row count; it does not answer fairness or tie semantics.
 
-### 5.2. Hòa điểm lớn có thể khiến đầu ra vượt K
+### 5.2. Large Ties Can Push Output Past K
 
-Một **min-heap kích thước K** có thể tìm đúng K dòng tốt nhất theo thứ tự toàn phần và giữ khoảng \(O(K)\) bản ghi. Nhưng nếu có một triệu người cùng điểm ở ngưỡng K và yêu cầu trả **tất cả người đồng điểm**, output có thể chứa một triệu dòng.
+A **K-sized min-heap** finds exactly the K best rows under a total order while buffering roughly \(O(K)\) records. Yet if a million people tie at the Kth threshold and the requirement is to return **all tied entries**, the output can contain a million rows.
 
-Không thể vừa cam kết **chỉ lưu tối đa K người** vừa cam kết **trả chính xác mọi người đồng điểm** trong mọi trường hợp mà không có nguồn phát lại hay nơi lưu trạng thái bổ sung. Có thể cần bước xác định ngưỡng trước, sau đó đọc lại/ghi tuần tự những người đạt ngưỡng, hoặc dùng kho trạng thái trên đĩa.
+You cannot simultaneously guarantee **storing at most K people** and **returning every tied entry accurately** in all cases without a replayable source or additional state storage. You may need a pass to determine the threshold first, followed by rescanning/streaming qualifying records or spilling state to disk.
 
-## 6. Java 17: tính ROW_NUMBER, RANK và DENSE_RANK
+## 6. Java 17: Computing `ROW_NUMBER`, `RANK`, and `DENSE_RANK`
 
-Ví dụ sau chạy trong một JVM với Java 17. Đầu vào là một nhóm đã được xác nhận, mỗi `learnerId` có đúng một score. Thứ tự hiển thị theo score giảm và ID tăng; **nhóm đồng hạng chỉ dựa trên score**.
+The example below runs in a single JVM on Java 17. Input is one validated group where each `learnerId` has exactly one score. Display order is descending score then ascending ID; **tied groups depend solely on `score`**.
 
 ~~~java
 import java.util.ArrayList;
@@ -278,8 +278,8 @@ public class RankingWithTiesExample {
 
             if (previousScore == null
                     || entry.score() != previousScore.longValue()) {
-                currentRank = rowNumber;  // Bỏ qua vị trí đã chiếm
-                currentDenseRank++;      // Tăng một khi gặp score mới
+                currentRank = rowNumber;  // Skip occupied positions
+                currentDenseRank++;      // Increment by 1 on each new score
                 previousScore = entry.score();
             }
 
@@ -335,7 +335,7 @@ public class RankingWithTiesExample {
 }
 ~~~
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
 id score row rank dense
@@ -350,28 +350,28 @@ Top 2 with ties: [A01, A02, A03]
 Top 2 distinct scores: [A01, A02, A03]
 ~~~
 
-### 6.1. Giải thích thuật toán
+### 6.1. Explaining the Algorithm
 
-- `ORDER` giúp hiển thị tái lập được, nhưng phép **so đồng hạng** chỉ kiểm tra `score`.
-- `rowNumber` tăng sau mỗi dòng; A02 và A03 có row number khác nhau.
-- Khi score mới xuất hiện, `currentRank = rowNumber`. Vì score 400 chiếm vị trí 2 và 3, score 300 bắt đầu ở **rank 4**.
-- `currentDenseRank++` chỉ tăng mỗi lần gặp **mức score mới**, nên score 300 nhận dense rank 3.
-- `HashSet` kiểm tra ID trùng trong **một nhóm đã xác định**. Với dữ liệu thực tế có nhiều phiên bản, bước chọn bản ghi hợp lệ cuối cùng theo business key/revision cần được thực hiện **trước** ranking.
-- `List.copyOf` trả danh sách không thể sửa từ ngoài; kết quả đã tính không bị đổi tình cờ do cập nhật list.
+- `ORDER` ensures reproducible display, while **tie comparison** checks only `score`.
+- `rowNumber` increments on every row; A02 and A03 have distinct row numbers.
+- When a new score appears, `currentRank = rowNumber`. Because score 400 occupies positions 2 and 3, score 300 starts at **rank 4**.
+- `currentDenseRank++` increments only when a **new score level** appears, so score 300 gets dense rank 3.
+- `HashSet` checks duplicate IDs within **one defined group**. With real multi-version data, picking the final valid record by business key/revision must happen **before** ranking.
+- `List.copyOf` returns an unmodifiable list; computed results cannot be altered accidentally via list mutations.
 
-Hàm `rankOneGroup` được thiết kế cho **một nhóm duy nhất**; nó từ chối dữ liệu trộn nhiều `groupId`. Khi cần “Top-K mỗi nhóm”, phải nhóm/partition trước rồi áp dụng logic riêng trong từng nhóm.
+`rankOneGroup` is designed for **a single group**; it rejects mixed `groupId` values. For "Top-K per group," group/partition first and apply the logic independently to each group.
 
-### 6.2. Độ phức tạp và phạm vi
+### 6.2. Complexity and Scope
 
-Phần sort trên `N` bản ghi cần khoảng \(O(N\log N)\) thời gian. Ví dụ giữ danh sách input, danh sách đã sort, tập ID và output nên bộ nhớ tăng \(O(N)\). Nó thích hợp học thuật và batch nhỏ/vừa, **không tự đáp ứng đầu vào lớn hơn RAM**.
+Sorting `N` records takes roughly \(O(N\log N)\) time. The example retains the input list, sorted list, ID set, and output, so memory grows as \(O(N)\). It fits educational and small/medium batches, **not inputs exceeding RAM**.
 
-Nếu input đã được **sắp theo khóa xếp hạng và khóa hiển thị**, có thể duyệt tuần tự, giữ score trước đó, rank hiện tại và dense rank hiện tại, rồi ghi kết quả tăng dần. Trạng thái đánh số có thể gần \(O(1)\) theo số dòng (ngoài buffer và record hiện tại), với điều kiện **thứ tự đầu vào được bảo đảm và kiểm chứng**.
+If input arrives already **sorted by ranking key and display key**, you can stream sequentially, track the previous score, current rank, and current dense rank, and emit incrementally. Numbering state stays near \(O(1)\) per row (beyond buffers and the current record), provided **input order is guaranteed and verified**.
 
-## 7. SQL: ba window function và cách chọn Top-K
+## 7. SQL: Three Window Functions and Top-K Selection
 
-### 7.1. Ranking theo từng nhóm
+### 7.1. Per-Group Ranking
 
-Giả sử bảng `learner_scores` đã có **một bản ghi hiện hành hợp lệ** cho mỗi `(group_id, learner_id)`:
+Assuming table `learner_scores` already holds **one valid current record** per `(group_id, learner_id)`:
 
 ~~~sql
 SELECT
@@ -394,18 +394,18 @@ FROM learner_scores
 WHERE score IS NOT NULL;
 ~~~
 
-**Vì sao ba window không dùng cùng ORDER BY?**
+**Why don't all three windows use the same `ORDER BY`?**
 
-Trong SQL, các bản ghi là **peer** nếu tất cả biểu thức trong `ORDER BY` của **window function đó** bằng nhau.
+In SQL, rows are **peers** if all expressions in **that window function's `ORDER BY`** are equal.
 
-- `ROW_NUMBER` dùng thêm `learner_id` để tạo thứ tự dòng có thể tái lập.
-- `RANK` và `DENSE_RANK` chỉ dùng `score` vì **đồng hạng được xác định theo điểm**.
+- `ROW_NUMBER` adds `learner_id` for reproducible row numbering.
+- `RANK` and `DENSE_RANK` use only `score` because **ties are defined by score**.
 
-Nếu viết `RANK() OVER (ORDER BY score DESC, learner_id ASC)`, A02 và A03 **không còn đồng hạng**, vì tuple `(400, A02)` khác `(400, A03)`. Đó là lỗi thường gặp khi cố dùng một bộ tiêu chí ORDER BY cho mọi kiểu ranking.
+Writing `RANK() OVER (ORDER BY score DESC, learner_id ASC)` causes A02 and A03 to **stop tying**, because tuple `(400, A02)` differs from `(400, A03)`. That is a common bug when trying to share one `ORDER BY` across every ranking style.
 
-`PARTITION BY group_id` đặt lại hạng từ 1 cho từng nhóm. Nếu bỏ nó, ranking có thể được tính **trên toàn bộ các lớp**.
+`PARTITION BY group_id` resets ranks from 1 for each group. Omitting it computes rankings **across all classes combined**.
 
-### 7.2. Top 2 gồm người đồng điểm
+### 7.2. Top 2 Including Tied Scorers
 
 ~~~sql
 WITH ranked AS (
@@ -426,37 +426,37 @@ WHERE rank_value <= 2
 ORDER BY group_id, score DESC, learner_id ASC;
 ~~~
 
-Kết quả của nhóm JAVA-A là A01, A02, A03. Muốn **đúng hai dòng**, lọc `ROW_NUMBER <= 2` theo thứ tự toàn phần; muốn **hai mức điểm**, lọc `DENSE_RANK <= 2`.
+Group JAVA-A outputs A01, A02, A03. For **exact two rows**, filter `ROW_NUMBER <= 2` under a total order; for **two score levels**, filter `DENSE_RANK <= 2`.
 
-Các hệ SQL có thể có cú pháp Top-K with ties riêng, nhưng phải kiểm tra **ý nghĩa hòa theo ORDER BY** của cơ sở dữ liệu. Nếu thêm ID vào danh sách sort của mệnh đề xử lý ties, các bản ghi có thể không còn được coi là đồng hạng theo score.
+Some SQL dialects provide dedicated Top-K with ties clauses, yet you must check **the database's peer-tie semantics for `ORDER BY`**. Adding an ID to that clause's sort list breaks score-level ties.
 
-### 7.3. Null, dữ liệu thập phân và phân trang
+### 7.3. Nulls, Decimal Data, and Pagination
 
-Thứ tự `NULL` mặc định có thể khác giữa các hệ quản trị. Ví dụ lọc `score IS NOT NULL` vì bảng xếp hạng chỉ dành cho người có điểm hợp lệ. Nếu nghiệp vụ cần xếp người chưa có điểm, phải mô tả rõ null có đứng cuối, được giữ ở danh sách riêng hay bị loại.
+Default `NULL` ordering varies across databases. Here we filter `score IS NOT NULL` because the leaderboard covers only scored learners. If unscored learners must be ranked, define explicitly whether nulls sit last, go to a separate list, or are excluded.
 
-Với `double` hoặc `float`, việc so điểm có thể bị ảnh hưởng bởi sai số dấu phẩy động, `NaN` hoặc vô cực. Nếu bài toán yêu cầu chính xác theo hai chữ số thập phân, cân nhắc **điểm nguyên theo đơn vị nhỏ** hoặc `BigDecimal` với quy tắc làm tròn và so sánh thống nhất. Không dùng một `epsilon` tùy tiện trong comparator nếu nó gây vi phạm tính bắc cầu của thứ tự.
+With `double` or `float`, score comparison can suffer from floating-point inaccuracy, `NaN`, or infinities. If two-decimal precision is required, consider **integer minor-unit scores** or `BigDecimal` with unified rounding and comparison rules. Never use an arbitrary `epsilon` inside a comparator if it breaks transitivity.
 
-Để phân trang, cần thứ tự toàn phần ở bước xuất dữ liệu. `LIMIT/OFFSET` trên dữ liệu thay đổi có thể làm dòng dịch giữa các trang; với yêu cầu nhất quán, dùng **snapshot/version** hoặc cursor/keyset theo khóa sort ổn định.
+Pagination requires a total order at output time. `LIMIT/OFFSET` on changing data can shift rows across pages; for consistency, use a **snapshot/version** or cursor/keyset pagination on stable sort keys.
 
-## 8. Bản gửi lại, bản cập nhật và xếp hạng trong streaming
+## 8. Redeliveries, Updates, and Streaming Ranking
 
-### 8.1. Loại trùng đúng loại khóa trước ranking
+### 8.1. Deduplicate by the Right Key Before Ranking
 
-Nếu một sự kiện “A02 đạt 400 điểm” được gửi lại sau lỗi mạng, đó không phải một người học thứ bảy. Cần tách:
+If an event "A02 scored 400" is redelivered after a network glitch, that is not a seventh learner. Separate:
 
-- **`eventId`:** định danh một lần phát sinh sự kiện, hỗ trợ xử lý delivery lặp.
-- **`(groupId, learnerId, assessmentId)`:** khóa nghiệp vụ cho điểm của người học trong một bài đánh giá.
-- **`revision`:** phiên bản cập nhật cùng một thực thể/điểm theo chính sách nguồn.
+- **`eventId`:** identifies a single event emission, supporting duplicate-delivery handling.
+- **`(groupId, learnerId, assessmentId)`:** business key for a learner's score on an assessment.
+- **`revision`:** update version of that entity/score per source policy.
 
-Nếu hai bản ghi cùng business key nhưng khác revision, có thể là **cập nhật hợp lệ**. Không loại revision mới chỉ vì learner ID đã xuất hiện. Nếu cùng key/revision nhưng điểm khác nhau, cần báo xung đột hoặc đối soát nguồn, không chọn ngẫu nhiên.
+Two records with the same business key and different revisions may be a **valid update**. Never drop a newer revision merely because the learner ID was already seen. If the same key and revision arrive with different scores, raise a conflict or reconcile with the source rather than picking randomly.
 
-Đối với bảng hạng hiện hành, nên xếp trên **snapshot trạng thái cuối hợp lệ** của từng người, thay vì xếp trực tiếp mọi event trong log.
+For a current leaderboard, rank over the **latest valid state snapshot** of each person rather than ranking raw log events directly.
 
-### 8.2. Một điểm cập nhật có thể làm nhiều người đổi hạng
+### 8.2. One Score Update Can Shift Many Ranks
 
-Giả sử A04 tăng từ 300 lên 450:
+Suppose A04 rises from 300 to 450:
 
-| Người học | Điểm sau cập nhật | RANK mới |
+| Learner | Updated score | New RANK |
 | --- | ---: | ---: |
 | A01 | 500 | 1 |
 | A04 | 450 | 2 |
@@ -465,13 +465,13 @@ Giả sử A04 tăng từ 300 lên 450:
 | A05 | 300 | 5 |
 | A06 | 100 | 6 |
 
-A04 đổi hạng, nhưng A02, A03 và A05 cũng đổi số hạng dù score không thay đổi. Nếu streaming chỉ phát update của A04 rồi giữ nguyên hạng các bản ghi khác, bảng sẽ **không nhất quán**.
+A04 changes rank, while A02, A03, and A05 also shift rank numbers even though their scores did not change. If streaming emits only A04's update and leaves others at stale ranks, the table becomes **inconsistent**.
 
-Có thể dùng cấu trúc duy trì thứ tự theo trạng thái, tính lại nhóm bị ảnh hưởng hoặc phát **snapshot ranking có phiên bản**. Phải mô tả consumer sẽ nhận **upsert, delete/retraction, snapshot replacement** hay thông báo hiệu chỉnh như thế nào.
+You can maintain stateful ordered structures, recompute affected groups, or emit **versioned ranking snapshots**. Document clearly whether consumers receive **upserts, deletes/retractions, snapshot replacements**, or correction notices.
 
-### 8.3. Event time, watermark và cửa sổ
+### 8.3. Event Time, Watermarks, and Windows
 
-Một yêu cầu khác: “Top 10 giao dịch theo số tiền trong **mỗi giờ phát sinh**”. Khóa nhóm và thứ tự lúc này là:
+Another requirement: "Top 10 transactions by amount within **each occurrence hour**." The grouping key and order are then:
 
 ~~~text
 windowKey = (accountId, eventTimeWindow)
@@ -479,148 +479,148 @@ rankKey   = (amountVnd DESC)
 display   = (amountVnd DESC, transactionId ASC)
 ~~~
 
-Giao dịch phát sinh lúc 10:59 nhưng đến lúc 11:03 vẫn thuộc cửa sổ **[10:00, 11:00)** theo **event time**, nếu chính sách dữ liệu muộn cho phép tiếp nhận. Xử lý theo **processing time** có thể gắn nhầm sang giờ 11:00.
+A transaction occurring at 10:59 yet arriving at 11:03 belongs to window **[10:00, 11:00)** under **event time**, if late-data policy permits admission. Processing by **processing time** misassigns it to the 11:00 hour.
 
-Trong streaming:
+In streaming:
 
-1. **Window definition:** tumbling/sliding/session, thời lượng và timezone.
-2. **Watermark:** ước lượng tiến triển event time để phát hoặc đóng cửa sổ theo quy tắc; không chứng minh chắc chắn mọi sự kiện cũ đã tới.
-3. **Allowed lateness:** khoảng chấp nhận/cập nhật dữ liệu muộn theo hợp đồng.
-4. **State retention:** thời điểm có thể loại khóa, kết quả tạm hoặc bản đã chốt.
-5. **Correction:** khi sự kiện muộn thay đổi Top-K, ghi bản hiệu chỉnh với version và xử lý các hạng cũ.
-6. **Replay:** cùng input snapshot, rule version và trạng thái phải tái lập kết quả.
+1. **Window definition:** tumbling/sliding/session, duration, and timezone.
+2. **Watermark:** estimates event-time progress to emit or close windows per rule; does not prove all older events have arrived.
+3. **Allowed lateness:** window within which late updates are accepted per contract.
+4. **State retention:** when keys, provisional results, or finalized records can be evicted.
+5. **Correction:** when late events change Top-K, write a versioned correction and handle prior ranks.
+6. **Replay:** identical input snapshot, rule version, and state must reproduce the exact output.
 
-Nếu bảng xếp hạng được dùng để trao giải, việc công bố “tạm thời” hay “đã chốt” là một quyết định **nghiệp vụ**, không chỉ là cấu hình watermark.
+If a leaderboard awards prizes, deciding whether an emission is "provisional" or "final" is a **business decision**, not purely a watermark setting.
 
-### 8.4. Top-K với update/delete khó hơn append-only
+### 8.4. Top-K with Updates/Deletes Is Harder Than Append-Only
 
-Heap kích thước K phù hợp với **Top-K append-only** khi mỗi bản ghi chỉ xuất hiện một lần và không thay đổi. Nếu người trong Top-K bị giảm điểm/xóa, người ngoài Top-K có thể cần được đưa vào. Nếu bộ xử lý chỉ giữ K người hiện tại và không có cách tra cứu các người ngoài K, nó không biết ai sẽ thay thế.
+A K-sized heap fits **append-only Top-K** where records appear once and never change. If an entry in Top-K drops in score or is deleted, someone outside Top-K may need to be promoted. If the processor retains only the current K entries with no way to look up outside candidates, it cannot tell who replaces the dropped entry.
 
-Vì vậy cần biết đầu vào là **append-only**, **upsert theo revision**, **delete/retraction** hay **cửa sổ trượt**. Các trường hợp cập nhật cần trạng thái bổ sung, index thứ tự, khả năng đọc lại nguồn hoặc tính lại nhóm/cửa sổ.
+Therefore, clarify whether inputs are **append-only**, **revision-based upserts**, **deletes/retractions**, or **sliding windows**. Mutable cases need extra state, ordered indexes, source replayability, or group/window recomputation.
 
-## 9. Chi phí bộ nhớ, xử lý phân tán và checkpoint
+## 9. Memory Cost, Distributed Execution, and Checkpoints
 
-### 9.1. So sánh thuật toán
+### 9.1. Comparing Algorithms
 
-| Bài toán | Cách tiếp cận | Bộ nhớ đặc trưng | Giới hạn |
+| Problem | Approach | Typical memory | Limitations |
 | --- | --- | --- | --- |
-| Sort toàn bộ N bản ghi | Sort trong bộ nhớ | \(O(N)\) | Dữ liệu vượt heap cần external sort |
-| Đúng Top-K append-only | Min-heap kích thước K | \(O(K)\) | Chỉ giữ đúng K theo comparator |
-| Rank dữ liệu đã được sort | Quét tuần tự và ghi ra sink | Gần \(O(1)\) trạng thái đánh số | Phải có thứ tự nguồn đã xác nhận |
-| Top-K bao gồm toàn bộ người hòa | Xác định ngưỡng, ghi mọi người đạt ngưỡng | Có thể cần nguồn phát lại hoặc spill | Output có thể vượt K rất nhiều |
-| Ranking nhiều nhóm | Partition theo groupId rồi rank | Theo nhóm/trạng thái đang giữ | Nhóm nóng gây lệch tải |
-| Ranking có update, delete, late event | State/index theo khóa và phiên bản | Theo cardinality và retention | Phải cập nhật những hạng bị ảnh hưởng |
+| Sort all N records | In-memory sort | \(O(N)\) | Data exceeding heap needs external sort |
+| Exact Top-K append-only | Min-heap of size K | \(O(K)\) | Keeps strictly K under comparator |
+| Rank pre-sorted data | Sequential scan and write to sink | Near \(O(1)\) numbering state | Requires verified source order |
+| Top-K including all ties | Determine threshold, emit all qualifying rows | May need source replay or spill | Output can far exceed K |
+| Multi-group ranking | Partition by `groupId` then rank | Scales with retained groups/state | Hot groups cause load skew |
+| Ranking with updates, deletes, late events | Keyed/versioned state or index | Scales with cardinality and retention | Must update affected ranks |
 
-Một min-heap kích thước K cho Top-K đúng K thường có thời gian \(O(N\log K)\) khi dữ liệu append-only và K nhỏ hơn N. Sort toàn tập có thời gian \(O(N\log N)\), còn rank trên tập đã sort có thể xử lý \(O(N)\) lượt quét.
+An exact-K min-heap typically takes \(O(N\log K)\) time on append-only data when K is smaller than N. Full sorting takes \(O(N\log N)\), while ranking a pre-sorted set takes an \(O(N)\) scan.
 
-Khi đầu vào lớn hơn RAM, dùng **external merge sort**: đọc chunk vừa bộ nhớ, sort từng chunk, ghi các run xuống đĩa, sau đó merge có giới hạn buffer/file descriptor và gán rank khi duyệt kết quả đã sắp. Không chuyển tất cả dữ liệu vào `List` rồi gọi `sorted` nếu bộ nhớ không đủ.
+When input exceeds RAM, use **external merge sort**: read memory-sized chunks, sort each chunk, write runs to disk, merge within bounded buffers/file descriptors, and assign ranks while streaming the sorted output. Never load everything into a `List` and call `sorted` if memory is insufficient.
 
-### 9.2. Rank phân tán và kết quả toàn cục
+### 9.2. Distributed Ranking and Global Results
 
-Nếu mỗi worker giữ một partition đầu vào, có thể chọn ứng viên **Top-K cục bộ** rồi hợp nhất thành Top-K toàn cục cho trường hợp **đúng K dòng theo comparator toàn phần**. Nhưng với **hòa ranh giới**, chỉ gửi đúng K bản ghi cục bộ có thể làm mất các ứng viên bằng điểm ngưỡng cần được đưa vào kết quả. Khi đó phải có cơ chế **truyền ngưỡng, đọc lại dữ liệu hoặc giữ thêm các tie candidates**.
+When workers hold input partitions, they can pick **local Top-K** candidates and merge into a global Top-K for **exact K rows under a total comparator**. Yet with **boundary ties**, sending strictly K local records can drop tied threshold candidates that belong in the final result. You then need **threshold broadcasting, data re-reads, or retaining extra tie candidates**.
 
-Với “Top-K mỗi lớp”, phân vùng theo `groupId` giúp nhóm các bản ghi liên quan trước khi xếp. Dẫu vậy, một lớp có hàng triệu người vẫn có thể quá tải một worker; cần xử lý theo nhiều bước, sort ngoài bộ nhớ hoặc chuyển một phần tính toán.
+For "Top-K per class," partitioning by `groupId` collocates related records before ranking. Still, a class with millions of learners can overload one worker; handle via multi-stage processing, external sort, or partial aggregation.
 
-Tất cả worker cần thống nhất **schema/contract version, quy tắc làm tròn, comparator, khóa định danh và thời gian hiệu lực**, nếu không kết quả hợp nhất có thể khác kết quả khi chạy một máy.
+All workers must align on **schema/contract version, rounding rules, comparator, identifier keys, and effective timestamps**; otherwise merged results diverge from single-machine execution.
 
-### 9.3. Backpressure, checkpoint và ghi đích
+### 9.3. Backpressure, Checkpoints, and Sink Writes
 
-Nếu nguồn cập nhật điểm với 20.000 sự kiện/giây nhưng pipeline chỉ xử lý 12.000 sự kiện/giây, backlog tăng **8.000 sự kiện/giây** nếu tốc độ duy trì. Hàng đợi không giới hạn RAM sẽ làm tăng áp lực bộ nhớ. Giải pháp có thể gồm **bounded queues, rate control, state backend/spill, partition lại và xử lý nhóm nóng**.
+If score updates arrive at 20,000 events/sec while the pipeline processes 12,000 events/sec, backlog grows by **8,000 events/sec** while the rate persists. Unbounded RAM queues escalate memory pressure. Mitigations include **bounded queues, rate control, disk-backed state backends, repartitioning, and hot-group mitigation**.
 
-Để đầu ra không bị nhân bản khi restart:
+To prevent duplicate outputs on restart:
 
-- Ghi theo **khóa ổn định**, ví dụ `(groupId, windowStart, learnerId)` và `rankingVersion` tương ứng với snapshot.
-- Dùng **upsert hoặc snapshot replacement** thay cho append vô điều kiện mỗi lần replay.
-- Bảo đảm **checkpoint/state và sink** nhất quán theo khả năng hệ thống; một engine báo exactly-once ở state nội bộ không tự bảo đảm API ngoài cũng đúng một lần.
-- Theo dõi **input/processing rate, lag, state size, số correction, checkpoint duration, số khóa/tie lớn, spill và lỗi sink**.
+- Write by **stable keys**, such as `(groupId, windowStart, learnerId)` plus a snapshot `rankingVersion`.
+- Use **upserts or snapshot replacement** instead of unconditional appends on every replay.
+- Align **checkpoints/state and sinks** per system capabilities; an engine claiming internal exactly-once state does not guarantee an external API is called exactly once.
+- Monitor **input/processing rates, lag, state size, correction counts, checkpoint duration, large-tie counts, spills, and sink errors**.
 
-Đối với ranking động, có thể cần phát **retraction** cho hạng cũ hoặc đánh dấu snapshot trước là đã hết hiệu lực. Đây là hợp đồng mà consumer phải biết để không trưng bày kết quả cũ lẫn kết quả mới.
+For dynamic rankings, you may need **retractions** for stale ranks or mark prior snapshots superseded. Consumers must know this contract so stale and fresh ranks are never mixed on screen.
 
-## 10. Kiểm thử và đối soát
+## 10. Testing and Reconciliation
 
-### 10.1. Ma trận tình huống
+### 10.1. Scenario Matrix
 
-| Tình huống | Kỳ vọng | Lỗi điển hình |
+| Scenario | Expectation | Typical bug |
 | --- | --- | --- |
-| Score [500,400,400,300,300,100] | RANK [1,2,2,4,4,6], DENSE [1,2,2,3,3,4] | Đánh số tiếp tục không đúng |
-| A02 và A03 cùng 400 | Đồng rank 2, khác row number | Đưa learnerId vào ORDER BY của RANK |
-| Top 2 đúng 2 người | A01, A02 theo display order | Kết quả đổi khi input đảo |
-| Top 2 gồm hòa ranh giới | A01, A02, A03 | `limit(2)` bỏ A03 |
-| Top 3 mức điểm | A01, A02, A03, A04, A05 | Nhầm DENSE_RANK với RANK |
-| Hai lớp có cùng điểm | Xếp hạng độc lập trong từng lớp | Quên `PARTITION BY groupId` |
-| Event bị gửi lặp | Không tạo người học mới | Xếp trực tiếp event log chưa dedup |
-| Một learner có revision mới | Chọn phiên bản hợp lệ, tính lại hạng | Giữ bản cũ hoặc cộng điểm đôi |
-| Revision trùng nhưng score xung đột | Báo lỗi và đối soát nguồn | Giữ bản đầu/đến sau tùy tiện |
-| Null, NaN hoặc điểm sai kiểu | Reject/loại theo hợp đồng | Thứ tự hoặc hạng không xác định |
-| A04 tăng 300 lên 450 | Cập nhật hạng của những người bị ảnh hưởng | Chỉ sửa hạng A04 |
-| Dữ liệu đến muộn sau khi công bố | Correction theo event-time policy | Xếp lại theo processing time |
-| Nhiều người hòa tại ngưỡng K | Output có thể >K | Heap K làm rơi người đồng hạng |
-| Crash sau khi ghi output | Replay không phát nhiều snapshot sai | Append lại không idempotent |
+| Scores [500,400,400,300,300,100] | RANK [1,2,2,4,4,6], DENSE [1,2,2,3,3,4] | Wrong next-rank numbering |
+| A02 and A03 both at 400 | Tied at rank 2, distinct row numbers | Putting `learnerId` in `RANK`'s `ORDER BY` |
+| Top 2 exact 2 people | A01, A02 per display order | Result flips when input reverses |
+| Top 2 with boundary ties | A01, A02, A03 | `limit(2)` drops A03 |
+| Top 3 score levels | A01, A02, A03, A04, A05 | Confusing `DENSE_RANK` with `RANK` |
+| Two classes sharing scores | Ranked independently per class | Forgetting `PARTITION BY groupId` |
+| Redelivered event | Does not create a new learner | Ranking raw un-deduplicated event log |
+| Learner gets new revision | Select valid version, recompute ranks | Keeping stale version or double-counting |
+| Same revision with conflicting score | Raise error and reconcile source | Arbitrarily taking first or last seen |
+| Null, NaN, or wrong score type | Reject/exclude per contract | Undefined order or rank |
+| A04 increases from 300 to 450 | Update ranks of everyone affected | Updating only A04's rank |
+| Late data after publish | Correction per event-time policy | Reassigning by processing time |
+| Many entries tied at K cutoff | Output may exceed K | K-heap drops tied entries |
+| Crash after writing output | Replay does not emit duplicate false snapshots | Non-idempotent append |
 
-### 10.2. Những bất biến nên kiểm tra
+### 10.2. Invariants to Assert
 
-**Bất biến 1 — Bảo toàn số dòng.** Bước sort/rank thuần túy không tự tạo hay xóa bản ghi. Với N đầu vào hợp lệ và không có lọc/dedup/explode, có N dòng đầu ra.
+**Invariant 1 — Row-count conservation.** Pure sorting/ranking neither creates nor drops records. Given N valid inputs with no filter/dedup/explode, output has N rows.
 
-**Bất biến 2 — Không tăng điểm theo thứ tự giảm.** Nếu đã sort giảm theo điểm, `score[i] >= score[i+1]` cho mọi cặp kề nhau.
+**Invariant 2 — Non-increasing score in descending order.** Once sorted descending by score, `score[i] >= score[i+1]` for every adjacent pair.
 
-**Bất biến 3 — ROW_NUMBER duy nhất.** Trong mỗi nhóm có N dòng thì row number là 1 đến N, mỗi số xuất hiện đúng một lần.
+**Invariant 3 — Unique `ROW_NUMBER`.** Within each group of N rows, row numbers run from 1 to N, each appearing exactly once.
 
-**Bất biến 4 — Đồng điểm đồng rank.** Hai bản ghi có cùng score trong cùng nhóm phải có `RANK` và `DENSE_RANK` bằng nhau nếu businessRankKey chỉ chứa score.
+**Invariant 4 — Equal scores share rank.** Two records with the same score in the same group must have identical `RANK` and `DENSE_RANK` if `businessRankKey` contains only score.
 
-**Bất biến 5 — Rank bỏ khoảng trống.** Nếu một nhóm score ở hạng r có m người, nhóm score thấp hơn tiếp theo bắt đầu với `RANK = r+m`; `DENSE_RANK` chỉ tăng thêm 1.
+**Invariant 5 — Gap-skipping rank.** If a score group at rank r contains m people, the next lower score group starts at `RANK = r+m`; `DENSE_RANK` increments by only 1.
 
-**Bất biến 6 — Tái lập được.** Cùng snapshot, contract version và tie policy phải tạo cùng thứ hạng, bất kể thứ tự đọc, partition hay số worker.
+**Invariant 6 — Reproducibility.** The same snapshot, contract version, and tie policy produce identical rankings regardless of read order, partitions, or worker count.
 
-**Bất biến 7 — Kết quả Top-K theo hợp đồng.** Đúng K dòng có không quá K dòng; Top-K with ties có thể vượt K; Top-K distinct levels không được bỏ một mức điểm cao hơn để lấy mức thấp hơn.
+**Invariant 7 — Top-K adheres to contract.** Exact K rows never exceeds K rows; Top-K with ties can exceed K; Top-K distinct levels never skips a higher score level to include a lower one.
 
-### 10.3. Đối soát tập ví dụ
+### 10.3. Reconciling the Example Set
 
 ~~~text
-Số người:                   6
-Tổng điểm:                  2000
-Các mức điểm phân biệt:     500, 400, 300, 100
+Learners:                  6
+Total score:               2000
+Distinct score levels:     500, 400, 300, 100
 
 ROW_NUMBER:                1, 2, 3, 4, 5, 6
 RANK:                      1, 2, 2, 4, 4, 6
 DENSE_RANK:                1, 2, 2, 3, 3, 4
 
-Top 2 dòng:                A01, A02
-Top 2 gồm đồng điểm:       A01, A02, A03
-Top 3 mức điểm:            A01, A02, A03, A04, A05
+Top 2 rows:                A01, A02
+Top 2 with ties:           A01, A02, A03
+Top 3 score levels:        A01, A02, A03, A04, A05
 ~~~
 
-Khi nghiệm thu, so sánh **ID + score + rank + version**, không chỉ so mảng rank. Nếu hai người bị tráo ID mà số điểm giống nhau, chỉ kiểm tra mảng rank sẽ không phát hiện lỗi hiển thị hoặc gắn nhầm kết quả.
+When validating, compare **ID + score + rank + version**, not just the rank array. If two learners swap IDs while sharing the same score, inspecting only rank numbers misses display or attribution bugs.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài 1 — Tính ba kiểu rank.** Cho điểm `[100,90,90,80,70,70]` đã sắp giảm. Tính ba dãy thứ hạng.
+**Exercise 1 — Computing Three Rank Types.** Given descending scores `[100,90,90,80,70,70]`, compute all three rank sequences.
 
-**Đáp án:** `ROW_NUMBER = [1,2,3,4,5,6]`; `RANK = [1,2,2,4,5,5]`; `DENSE_RANK = [1,2,2,3,4,4]`.
+**Answer:** `ROW_NUMBER = [1,2,3,4,5,6]`; `RANK = [1,2,2,4,5,5]`; `DENSE_RANK = [1,2,2,3,4,4]`.
 
-**Bài 2 — Top-K.** Có A=100, B=95, C=95, D=90. Top 2 **đúng hai người** và Top 2 **bao gồm hòa ranh giới** khác nhau thế nào?
+**Exercise 2 — Top-K.** Given A=100, B=95, C=95, D=90, how do Top 2 **exact two people** and Top 2 **including boundary ties** differ?
 
-**Đáp án:** Đúng hai người: A và B theo tie-break ID; gồm hòa ranh giới: A, B và C.
+**Answer:** Exact two people: A and B via ID tie-break; including boundary ties: A, B, and C.
 
-**Bài 3 — SQL.** Vì sao `RANK() OVER (ORDER BY score DESC, learner_id ASC)` có thể làm B và C khác hạng khi cùng 95 điểm?
+**Exercise 3 — SQL.** Why can `RANK() OVER (ORDER BY score DESC, learner_id ASC)` give B and C different ranks when both score 95?
 
-**Đáp án:** Vì `ORDER BY` của window so cả tuple `(score, learner_id)`; B và C khác ID nên không thuộc cùng peer group. Dùng `ORDER BY score DESC` cho phép tính rank theo điểm; dùng ID để sắp hiển thị hoặc để tính row number riêng.
+**Answer:** Because the window's `ORDER BY` compares the tuple `(score, learner_id)`; differing IDs exclude B and C from the same peer group. Use `ORDER BY score DESC` to rank by score; use ID to sort output display or compute `ROW_NUMBER` separately.
 
-**Bài 4 — Cập nhật trạng thái.** Một người tăng từ 70 lên 110 điểm. Có đủ để chỉ cập nhật hạng của họ không?
+**Exercise 4 — State Updates.** One learner rises from 70 to 110 points. Is updating only their rank sufficient?
 
-**Đáp án:** Không nhất thiết. Người khác có thể đổi hạng dù không đổi điểm. Cần tính lại các hạng bị ảnh hưởng hoặc phát snapshot có version mới.
+**Answer:** Not necessarily. Others can change rank without their scores changing. Recompute affected ranks or publish a newly versioned snapshot.
 
-**Bài 5 — Phân nhóm.** Muốn Top 5 từng lớp nhưng dữ liệu nằm trên nhiều worker, có thể lấy Top 5 toàn hệ thống rồi chia lớp không?
+**Exercise 5 — Grouping.** To find Top 5 per class across multiple workers, can you compute a system-wide Top 5 and split by class afterward?
 
-**Đáp án:** Không. Việc rút gọn toàn cục có thể loại hết ứng viên hợp lệ của một lớp. Phải tổ chức phép rank theo `groupId` hoặc tổng hợp ứng viên theo từng lớp.
+**Answer:** No. Global truncation can eliminate all valid candidates of a class. Partition ranking by `groupId` or aggregate candidates per class.
 
-**Bài 6 — Bộ nhớ.** Dùng min-heap K=10 nhưng cam kết trả mọi người cùng điểm với người thứ 10. Có thể chỉ giữ tối đa 10 phần tử mà vẫn luôn đầy đủ không?
+**Exercise 6 — Memory.** Using a min-heap with K=10 while promising to return everyone tied with the 10th person, can you always keep at most 10 items in memory and remain complete?
 
-**Đáp án:** Không trong mọi trường hợp. Số người hòa ngưỡng có thể lớn; cần đọc lại nguồn, spill, lưu thêm trạng thái hoặc cơ chế xuất tuần tự theo ngưỡng.
+**Answer:** Not in all cases. The number of threshold-tied entries can be large; you need source re-reads, spill, extra state, or threshold-based streaming emission.
 
-**Bài 7 — Streaming.** Bảng Top 10 theo event time đã phát, sau đó đến một sự kiện giá trị cao thuộc cửa sổ cũ. Cần thiết kế gì?
+**Exercise 7 — Streaming.** An event-time Top 10 leaderboard was emitted, and then a high-value event arrives belonging to that older window. What must the design cover?
 
-**Gợi ý:** Watermark/allowed lateness, trạng thái để tính lại ranking, output version hoặc retraction/upsert, tính idempotent khi replay và cơ chế consumer cập nhật bản đã công bố.
+**Hint:** Watermarks/allowed lateness, state to recompute rankings, output versioning or retractions/upserts, idempotency on replay, and consumer handling for updating published results.
 
 ---
 
-**Ghi nhớ:** Muốn xếp hạng đúng phải chốt **đơn vị điểm, phạm vi nhóm, ngữ nghĩa bằng nhau và chính sách phá hòa**. `ROW_NUMBER` đánh số từng dòng, `RANK` đồng hạng có khoảng trống, `DENSE_RANK` đồng hạng không khoảng trống. Top-K phải nói rõ có lấy mọi bản ghi bằng điểm ranh giới hay không. Trong DATA_PROCESSING, kết quả đáng tin còn phụ thuộc **dedup/revision, event time, tính xác định, quản lý trạng thái, bộ nhớ, checkpoint và khả năng đối soát**.
+**Key takeaway:** Accurate ranking requires pinning **score unit, group scope, equality semantics, and tie-breaking policy**. `ROW_NUMBER` numbers every row, `RANK` ties with gaps, and `DENSE_RANK` ties without gaps. Top-K must state explicitly whether boundary ties are kept. In DATA_PROCESSING, trustworthy outputs also rely on **deduplication/revisions, event time, determinism, state management, memory bounds, checkpoints, and reconciliation**.

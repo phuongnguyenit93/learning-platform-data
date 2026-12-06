@@ -1,19 +1,19 @@
-# JMSReplyTo, correlation và ghép yêu cầu với phản hồi
+# JMSReplyTo, Correlation, and Matching Requests to Responses
 
-Khi SOAP dùng **JMS làm transport**, request được gửi vào một destination và response là một JMS message riêng. Client cần cho responder biết nơi gửi reply và cần ghép reply tới đúng request đang chờ. Hai cơ chế chính là **`JMSReplyTo`** và **`JMSCorrelationID`**.
+When SOAP uses **JMS as a transport**, the request is sent to a destination and the response is a separate JMS message. The client needs to tell the responder where to send the reply and match the incoming reply to the exact waiting request. The two primary mechanisms are **`JMSReplyTo`** and **`JMSCorrelationID`**.
 
-- **`JMSReplyTo`** chỉ destination nhận phản hồi.
-- **`JMSCorrelationID`** nối reply với request/conversation.
-- **`JMSMessageID`** là định danh do JMS provider gán cho message.
-- **Business request key** định danh ý định nghiệp vụ và phục vụ idempotency; khác với JMS identifiers.
+- **`JMSReplyTo`** specifies the destination that receives the response.
+- **`JMSCorrelationID`** links the reply to the request/conversation.
+- **`JMSMessageID`** is an identifier assigned to a message by the JMS provider.
+- **Business request key** identifies business intent and serves idempotency; it is distinct from JMS identifiers.
 
-Trong **Spring Web Services (Spring-WS)**, SOAP Envelope, XSD/WSDL, JAXB, endpoint, SOAP Fault và WS-Security mô tả nội dung/chính sách SOAP. JMS vận chuyển message. Một request/reply design cần định nghĩa destination, correlation, timeout, concurrency, retry, redelivery, transaction và trạng thái nghiệp vụ.
+In **Spring Web Services (Spring-WS)**, the SOAP Envelope, XSD/WSDL, JAXB, endpoints, SOAP Faults, and WS-Security define SOAP content/policies. JMS transports the messages. A request/reply design must define destinations, correlation, timeouts, concurrency, retries, redelivery, transactions, and business state.
 
-> **Nguyên tắc:** `JMSReplyTo` trả lời “gửi response tới đâu?”; `JMSCorrelationID` trả lời “response này thuộc request nào?”. Không cơ chế nào tự chứng minh nghiệp vụ đã commit đúng một lần.
+> **Rule of thumb:** `JMSReplyTo` answers “where should the response go?”; `JMSCorrelationID` answers “which request does this response belong to?”. Neither mechanism proves that business logic committed exactly once.
 
-## 1. Luồng request/reply
+## 1. Request/Reply Flow
 
-Giả sử đối tác gửi SOAP `GetOrder` tới queue `orders.request`. Service nhận request, xử lý SOAP Body và gửi response tới destination trong `JMSReplyTo`.
+Suppose a partner sends a SOAP `GetOrder` request to the `orders.request` queue. The service receives the request, processes the SOAP Body, and sends the response to the destination in `JMSReplyTo`.
 
 ```mermaid
 sequenceDiagram
@@ -29,19 +29,19 @@ sequenceDiagram
     C->>C: Match reply with pending request
 ```
 
-Request và reply là hai JMS message riêng. Client có thể timeout sau khi broker nhận request; response có thể đến trễ; consumer có thể redeliver; responder có thể crash giữa business commit và reply send. Phải phân biệt **message lifecycle** với **business lifecycle**.
+Request and reply are two distinct JMS messages. A client may time out after the broker accepts the request; a response may arrive late; a consumer may redeliver; a responder may crash between business commit and reply send. **Message lifecycle** must be distinguished from **business lifecycle**.
 
-## 2. Bốn loại định danh
+## 2. Four Types of Identifiers
 
-| Giá trị | Nguồn tạo | Phạm vi | Mục đích |
+| Value | Creator | Scope | Purpose |
 | --- | --- | --- | --- |
-| `JMSMessageID` | JMS provider | Một JMS message | Nhận diện message |
-| `JMSCorrelationID` | Ứng dụng/pattern | Quan hệ message | Ghép reply với request |
-| `JMSReplyTo` | Producer | Reply destination | Định tuyến response |
-| WS-A `MessageID`/`RelatesTo` | SOAP sender/responder | SOAP message pair | Correlation tầng SOAP |
-| Business request key | Ứng dụng | Một ý định nghiệp vụ | Idempotency và tra trạng thái |
+| `JMSMessageID` | JMS provider | Single JMS message | Message identification |
+| `JMSCorrelationID` | Application/pattern | Message relationship | Pairing reply with request |
+| `JMSReplyTo` | Producer | Reply destination | Response routing |
+| WS-A `MessageID`/`RelatesTo` | SOAP sender/responder | SOAP message pair | SOAP-layer correlation |
+| Business request key | Application | Single business intent | Idempotency and status lookup |
 
-Ví dụ:
+Example:
 
 ```text
 Request:
@@ -55,11 +55,11 @@ Response:
   JMSCorrelationID   = ID:broker-123
 ```
 
-Nếu client retry cùng ý định nghiệp vụ, provider có thể cấp MessageID mới. Không dùng JMSMessageID/JMSCorrelationID làm idempotency key mặc định.
+If a client retries the same business intent, the provider may assign a new `MessageID`. Never use `JMSMessageID`/`JMSCorrelationID` as a default idempotency key.
 
-## 3. JMSReplyTo: nơi gửi phản hồi
+## 3. `JMSReplyTo`: Where to Send the Response
 
-`JMSReplyTo` là JMS header field kiểu Destination. Request producer có thể gắn queue/topic:
+`JMSReplyTo` is a JMS header field of type `Destination`. A request producer can attach a queue or topic:
 
 ```java
 // JMS API pseudocode
@@ -68,7 +68,7 @@ request.setJMSReplyTo(replyQueue);
 producer.send(request);
 ```
 
-Responder đọc destination:
+The responder reads the destination:
 
 ```java
 Destination replyTo = request.getJMSReplyTo();
@@ -78,19 +78,19 @@ if (replyTo != null) {
 }
 ```
 
-Đây là pseudocode, chưa phải cấu hình Spring-WS đầy đủ. Ứng dụng còn quản lý session, transaction, serialization, correlation và lỗi broker.
+This is pseudocode, not a complete Spring-WS configuration. The application must also manage sessions, transactions, serialization, correlation, and broker errors.
 
-Nếu `JMSReplyTo` thiếu, operation có thể là one-way. Với operation bắt buộc reply, phải reject hoặc xử lý lỗi theo contract. Responder không tự tạo destination tùy ý.
+If `JMSReplyTo` is missing, the operation may be one-way. For operations requiring a reply, reject or handle the error per contract. Responders should never invent destinations arbitrarily.
 
-### Rủi ro bảo mật
+### Security Risks
 
-Producer không đáng tin có thể chỉ định destination tùy ý và lợi dụng responder gửi dữ liệu nhạy cảm tới queue attacker kiểm soát. Cần xác thực producer, allowlist destination, broker ACL cho send/receive/create temporary destination và giới hạn dữ liệu trả về.
+An untrusted producer could specify an arbitrary destination and trick the responder into sending sensitive data to an attacker-controlled queue. Authenticate producers, enforce destination allowlists, configure broker ACLs for send/receive/create-temporary-destination, and limit returned data.
 
-**JMSReplyTo là routing metadata, không phải authorization policy.**
+**`JMSReplyTo` is routing metadata, not an authorization policy.**
 
-## 4. JMSCorrelationID: ghép reply
+## 4. `JMSCorrelationID`: Matching Replies
 
-Khi có nhiều request đang chờ, reply có thể đến đảo thứ tự:
+When multiple requests are in flight, replies can arrive out of order:
 
 ```text
 Pending:
@@ -104,13 +104,13 @@ Arrival:
   corr-B -> response for GetOrder(43)
 ```
 
-Client dùng pending registry như `correlationId → future` để hoàn tất đúng call. Correlation ID nên duy nhất trong scope, có format thống nhất, được dọn sau success/fault/timeout, không chứa secret và không được dùng như tenant identity.
+The client uses a pending registry such as `correlationId → future` to complete the right call. A correlation ID should be unique within scope, use a consistent format, be cleaned up after success/fault/timeout, contain no secrets, and never act as a tenant identity.
 
-## 5. Hai pattern correlation
+## 5. Two Correlation Patterns
 
-### Pattern A: echo request JMSCorrelationID
+### Pattern A: Echo Request `JMSCorrelationID`
 
-Client tạo ID trước khi gửi:
+The client generates an ID before sending:
 
 ```java
 String correlationId = UUID.randomUUID().toString();
@@ -119,18 +119,18 @@ request.setJMSReplyTo(replyQueue);
 producer.send(request);
 ```
 
-Responder echo ID:
+The responder echoes the ID:
 
 ```java
 response.setJMSCorrelationID(request.getJMSCorrelationID());
 replyProducer.send(request.getJMSReplyTo(), response);
 ```
 
-Client biết ID trước send nên có thể đăng ký pending future trước request.
+Since the client knows the ID before sending, it can register the pending future prior to the request.
 
-### Pattern B: request JMSMessageID
+### Pattern B: Request `JMSMessageID`
 
-Client gửi request và lấy ID provider cấp:
+The client sends the request and retrieves the provider-assigned ID:
 
 ```java
 request.setJMSReplyTo(replyQueue);
@@ -138,26 +138,26 @@ producer.send(request);
 String requestId = request.getJMSMessageID();
 ```
 
-Responder dùng request MessageID làm correlation của reply:
+The responder uses the request `MessageID` as the reply's correlation ID:
 
 ```java
 response.setJMSCorrelationID(request.getJMSMessageID());
 replyProducer.send(request.getJMSReplyTo(), response);
 ```
 
-| Tiêu chí | Pattern A | Pattern B |
+| Criterion | Pattern A | Pattern B |
 | --- | --- | --- |
-| ID tạo bởi | Client | JMS provider |
-| Biết trước send | Có | Thường không |
-| Reply correlation | Echo request correlation | Bằng request MessageID |
-| Điều kiện | Responder echo đúng | Provider tạo MessageID |
-| Idempotency nghiệp vụ | Cần key riêng | Cần key riêng |
+| Generated by | Client | JMS provider |
+| Known before send | Yes | Usually no |
+| Reply correlation | Echoes request correlation | Equals request `MessageID` |
+| Requirement | Responder echoes properly | Provider generates `MessageID` |
+| Business idempotency | Needs separate key | Needs separate key |
 
-**Chọn một pattern thống nhất.** Trong Pattern B, so reply JMSCorrelationID với request JMSMessageID, không so với request JMSCorrelationID. Nếu provider tắt MessageID generation, pattern B không hoạt động.
+**Choose one consistent pattern.** In Pattern B, compare the reply `JMSCorrelationID` against the request `JMSMessageID`, not the request `JMSCorrelationID`. If the provider disables `MessageID` generation, Pattern B will not work.
 
-## 6. Temporary và static reply queue
+## 6. Temporary vs. Static Reply Queues
 
-Temporary queue có thể được tạo theo lifecycle connection/session. Client nên tạo destination và đăng ký consumer trước khi gửi request:
+A temporary queue can be scoped to the connection/session lifecycle. The client should create the destination and register its consumer before sending the request:
 
 ```mermaid
 sequenceDiagram
@@ -171,13 +171,13 @@ sequenceDiagram
     B-->>C: Deliver reply
 ```
 
-Temporary destination thuận tiện cho call ngắn nhưng không phải durable inbox sau restart; cluster có thể hạn chế gửi cross-node. Với workflow dài, dùng durable named reply queue/inbox và lưu pending state bền vững.
+Temporary destinations are convenient for short-lived calls but do not act as durable inboxes across restarts; clusters may restrict cross-node delivery. For long-running workflows, use a durable named reply queue/inbox and persist pending state durably.
 
-Static reply queue có thể phục vụ nhiều request. Client cần dispatcher match theo correlation. Nếu nhiều process cùng consume nhưng pending registry nằm trong RAM riêng, một process có thể nhận reply của process khác rồi bỏ lạc. Cần queue riêng mỗi instance, dispatcher tập trung hoặc shared durable registry.
+A static reply queue can serve many requests. The client needs a dispatcher matching by correlation. If multiple processes consume the same queue while holding separate in-memory pending registries, one process can consume another process's reply and drop it. Use per-instance queues, a centralized dispatcher, or a shared durable registry.
 
-## 7. Selector và pending registry
+## 7. Selectors and Pending Registries
 
-JMS selector có thể lọc theo correlation:
+A JMS selector can filter by correlation:
 
 ```java
 String selector =
@@ -186,18 +186,18 @@ MessageConsumer consumer =
         session.createConsumer(replyQueue, selector);
 ```
 
-Không nối giá trị untrusted vào selector; escape dấu nháy theo cú pháp JMS và giới hạn format ID.
+Never concatenate untrusted values into selectors; escape quotes per JMS syntax and constrain ID formats.
 
-| Chiến lược | Ưu điểm | Đánh đổi |
+| Strategy | Advantage | Trade-off |
 | --- | --- | --- |
-| Consumer mỗi request | Dễ ghép | Nhiều consumer |
-| Một consumer + dispatcher | Ít consumer | Cần thread-safe pending map |
-| Queue riêng mỗi client | Cô lập | Nhiều destination |
-| Durable inbox | Phục hồi restart | Cần persistence/cleanup |
+| Consumer per request | Easy matching | Many consumers |
+| Single consumer + dispatcher | Few consumers | Requires thread-safe pending map |
+| Dedicated queue per client | Isolation | Many destinations |
+| Durable inbox | Restart recovery | Requires persistence/cleanup |
 
-Pending registry cần atomic registration, complete/fail một lần, timeout cleanup, late/duplicate handling và capacity limit.
+A pending registry needs atomic registration, single completion/failure, timeout cleanup, late/duplicate handling, and capacity bounds.
 
-## 8. Ví dụ pending registry
+## 8. Pending Registry Example
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -225,13 +225,13 @@ public final class PendingReplies<T> {
 }
 ```
 
-Đây là in-memory example, chưa có timeout scheduler, restart recovery hay persistence. Luồng là sinh ID, đăng ký pending trước send, gửi request, reply consumer lookup correlation, complete future và cleanup. Reply sau timeout là late reply; không giữ map vô hạn.
+This is an in-memory example without timeout scheduling, restart recovery, or persistence. The flow is: generate ID, register pending before sending, send request, reply consumer looks up correlation, complete future, and clean up. Replies arriving after timeout are late replies; never let the map grow unbounded.
 
-Trong Pattern B, pending key phụ thuộc MessageID lấy sau send; phải bảo đảm reply đến nhanh không bị bỏ lỡ thông qua dispatcher/sender phù hợp.
+In Pattern B, the pending key depends on the `MessageID` obtained after sending; ensure fast replies are not missed via an appropriate dispatcher/sender.
 
-## 9. Spring-WS JMS transport và version
+## 9. Spring-WS JMS Transport and Versions
 
-Spring-WS có hỗ trợ JMS transport trong các phiên bản/module tương ứng. Kiến trúc có thể gồm `WebServiceTemplate`, JAXB marshaller/unmarshaller, JMS message sender/receiver, connection factory và listener/container. Artifact/API cụ thể phụ thuộc Spring-WS, Spring Framework và JMS API namespace: `javax.jms` hoặc `jakarta.jms`.
+Spring-WS supports JMS transport in corresponding versions/modules. The architecture can include `WebServiceTemplate`, JAXB marshaller/unmarshaller, JMS message sender/receiver, connection factory, and listener/container. Exact artifacts/APIs depend on Spring-WS, Spring Framework, and the JMS API namespace: `javax.jms` or `jakarta.jms`.
 
 ```text
 SOAP client
@@ -251,7 +251,7 @@ SOAP service
   Application service + JMS reply
 ```
 
-Mô hình bean khái niệm:
+Conceptual bean wiring:
 
 ```java
 // Pseudocode: API depends on Spring-WS version.
@@ -267,13 +267,13 @@ WebServiceTemplate soapOverJmsTemplate(
 }
 ```
 
-JMS sender phải cấu hình destination, reply handling, timeout và correlation. Không giả định URL HTTP hay SoapActionCallback điều khiển JMS metadata.
+The JMS sender must configure destinations, reply handling, timeouts, and correlation. Do not assume HTTP URLs or `SoapActionCallback` govern JMS metadata automatically.
 
-Trước khi triển khai, xác minh: API javax/jakarta; JMS transport artifact; sender có tự tạo temporary queue không; pattern correlation; receiver có copy/echo ID không; timeout và transaction/ack semantics; cluster support với temporary destinations. Đối chiếu dependency/Javadoc và test broker thực tế.
+Before deploying, verify: `javax`/`jakarta` API; JMS transport artifact; whether the sender creates temporary queues automatically; correlation pattern; whether the receiver copies/echoes IDs; timeout and transaction/ack semantics; and cluster support for temporary destinations. Cross-check dependencies/Javadoc and test against a real broker.
 
-## 10. JMSReplyTo khác WS-Addressing ReplyTo
+## 10. `JMSReplyTo` Differs from WS-Addressing `ReplyTo`
 
-SOAP Header có thể chứa WS-Addressing ReplyTo:
+A SOAP Header may carry a WS-Addressing `ReplyTo`:
 
 ```xml
 <wsa:ReplyTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -281,19 +281,19 @@ SOAP Header có thể chứa WS-Addressing ReplyTo:
 </wsa:ReplyTo>
 ```
 
-| Tiêu chí | JMSReplyTo | WS-Addressing ReplyTo |
+| Criterion | `JMSReplyTo` | WS-Addressing `ReplyTo` |
 | --- | --- | --- |
-| Nằm ở | JMS header | SOAP Header |
-| Kiểu địa chỉ | JMS Destination | EndpointReference |
-| Xử lý bởi | JMS provider/adapter | WS-Addressing/SOAP |
-| Vai trò | JMS response destination | SOAP response/fault routing |
-| Correlation | JMSCorrelationID | MessageID/RelatesTo |
+| Location | JMS header | SOAP Header |
+| Address type | JMS `Destination` | `EndpointReference` |
+| Processed by | JMS provider/adapter | WS-Addressing/SOAP |
+| Role | JMS response destination | SOAP response/fault routing |
+| Correlation | `JMSCorrelationID` | `MessageID`/`RelatesTo` |
 
-Không tự động lấy URI WS-Addressing làm JMS destination hoặc ngược lại. Nếu dùng cả hai, contract phải quy định source of truth và consistency validation.
+Never automatically treat a WS-Addressing URI as a JMS destination or vice versa. If both are used, the contract must specify the source of truth and consistency validation.
 
-## 11. Timeout, late reply và unknown state
+## 11. Timeouts, Late Replies, and Unknown State
 
-Request đã vào broker có thể vẫn đang được xử lý khi caller timeout:
+A request already in the broker may still be processing when the caller times out:
 
 ```mermaid
 sequenceDiagram
@@ -309,30 +309,30 @@ sequenceDiagram
     B-->>B: Reply remains in destination
 ```
 
-Timeout không chứng minh request bị hủy; cancel future không rút message đã gửi. Hủy nghiệp vụ cần cancellation operation riêng có authorization và race handling.
+A timeout does not prove the request was canceled; canceling a future does not retract a sent message. Business cancellation requires a dedicated cancellation operation with authorization and race handling.
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Send timeout | Producer/broker chưa hoàn tất gửi |
-| Receive timeout | Chưa thấy reply trong cửa sổ chờ |
-| Message TTL hết hạn | Broker loại message theo policy |
-| Consumer xử lý lâu | Kiểm tra concurrency/redelivery |
-| Overall deadline | Caller hết thời gian chờ |
+| Send timeout | Producer/broker did not finish sending |
+| Receive timeout | No reply observed within the wait window |
+| Message TTL expired | Broker discarded message per policy |
+| Slow consumer processing | Check concurrency/redelivery |
+| Overall deadline | Caller ran out of wait time |
 
-Khi chưa biết business commit hay chưa, client giữ state `UNKNOWN` hoặc `PENDING`. Correlation rỗng/không tồn tại/duplicate phải reject hoặc quarantine; không ghép theo arrival order.
+When it is unknown whether the business transaction committed, the client should hold state `UNKNOWN` or `PENDING`. Empty, nonexistent, or duplicate correlations must be rejected or quarantined; never match by arrival order.
 
-## 12. Transaction và idempotency
+## 12. Transactions and Idempotency
 
-Listener có thể nhận JMS request, parse/verify SOAP, gọi application service, commit database, tạo reply rồi acknowledge JMS receive. DB commit và JMS reply send thường là **hai resource**, không mặc nhiên atomic.
+A listener may receive a JMS request, parse/verify SOAP, call an application service, commit the database, build a reply, and acknowledge the JMS receive. The DB commit and JMS reply send are typically **two separate resources**, not atomic by default.
 
-| Điểm crash | DB | Request | Reply | Hướng xử lý |
+| Crash point | DB | Request | Reply | Handling approach |
 | --- | --- | --- | --- | --- |
-| Trước xử lý | Chưa commit | Redeliver được | Chưa có | Retry có kiểm soát |
-| Sau DB commit, trước reply | Đã commit | Tùy ack | Chưa có | Idempotency/status |
-| Sau reply, trước ack | Đã commit | Có thể redeliver | Có thể đã có | Dedupe/recovery |
-| Sau ack, trước DB commit | Chưa commit | Đã ack | Không | Tránh ack sớm/durable work |
+| Before processing | Uncommitted | Can redeliver | None yet | Controlled retry |
+| After DB commit, before reply | Committed | Depends on ack | None yet | Idempotency/status |
+| After reply, before ack | Committed | May redeliver | May exist | Dedupe/recovery |
+| After ack, before DB commit | Uncommitted | Acked | None | Avoid early ack / durable work |
 
-JMS transaction không tự bao gồm database. XA/JTA có thể phối hợp resource nhưng thêm phức tạp; vẫn cần recovery và idempotency.
+A JMS transaction does not automatically cover the database. XA/JTA can coordinate resources at the cost of extra complexity; recovery and idempotency are still needed.
 
 ```sql
 CREATE TABLE soap_request_dedup (
@@ -350,168 +350,168 @@ CREATE TABLE soap_request_dedup (
 );
 ```
 
-Cùng key và fingerprint có thể trả result/status đã lưu; cùng key nhưng payload khác cần reject. Claim key phải atomic bằng unique constraint/transaction/locking. **Correlation không chống duplicate business effect.**
+Same key and fingerprint can return the stored result/status; same key with a different payload must be rejected. Claiming the key must be atomic via unique constraints/transactions/locking. **Correlation does not prevent duplicate business effects.**
 
-## 13. Retry, redelivery và DLQ
+## 13. Retries, Redelivery, and DLQs
 
-Phân biệt client retry gửi message mới; broker redelivery giao lại message; SOAP retry gửi lại envelope; business retry thử lại cùng intent với cùng key.
+Distinguish client retries (sending a new message); broker redelivery (re-delivering a message); SOAP retries (re-sending an envelope); and business retries (retrying the same intent with the same key).
 
-| Loại | Kích hoạt | Rủi ro |
+| Type | Trigger | Risk |
 | --- | --- | --- |
-| Broker redelivery | Provider/container | Endpoint chạy lại |
-| Client retry | SOAP client | Business effect trùng |
-| Downstream retry | Application | External side effect trùng |
-| DLQ redrive | Vận hành | Replay dữ liệu cũ |
+| Broker redelivery | Provider/container | Endpoint runs again |
+| Client retry | SOAP client | Duplicate business effect |
+| Downstream retry | Application | Duplicate external side effect |
+| DLQ redrive | Operations | Replaying stale data |
 
-Retry policy cần fault classification, backoff/jitter, budget, max delivery, DLQ, replay approval, idempotency và quy tắc giữ/thay correlation. Không retry mọi SOAP Fault.
+A retry policy needs fault classification, backoff/jitter, budgets, max delivery limits, DLQs, replay approvals, idempotency, and rules for keeping or rotating correlation IDs. Do not retry every SOAP Fault.
 
-## 14. Bảo mật destination và correlation
+## 14. Securing Destinations and Correlation
 
-JMS transport không tự an toàn vì broker nằm trong mạng nội bộ.
+JMS transport is not automatically safe simply because the broker sits on an internal network.
 
-| Principal | Quyền |
+| Principal | Permissions |
 | --- | --- |
-| SOAP client partner A | Send request được cấp; receive reply của A |
-| SOAP service | Consume request; send reply được phép |
-| Operations | Quản lý destination/DLQ theo quy trình |
-| Monitoring | Xem metrics, không cần đọc Body |
-| Other partner | Không consume reply queue của A |
+| SOAP client partner A | Send to assigned request queue; receive A's replies |
+| SOAP service | Consume requests; send to allowed replies |
+| Operations | Manage destinations/DLQs per procedure |
+| Monitoring | View metrics without needing to read Bodies |
+| Other partner | Cannot consume A's reply queue |
 
-Bảo vệ broker bằng TLS/mTLS hoặc authentication phù hợp, ACL queue/topic/temporary destination, service identity và persistence policy. Không log raw SOAP/token.
+Secure the broker with TLS/mTLS or appropriate authentication, ACLs on queues/topics/temporary destinations, service identities, and retention policies. Never log raw SOAP or tokens.
 
-Correlation bị đoán/giả có thể gây ghép nhầm trên shared queue. Cần ID duy nhất/khó đoán, pending registry theo partner/tenant/destination, ACL và kiểm tra source identity. **Correlation chỉ để ghép message; không xác thực nguồn gửi.**
+Guessable or spoofed correlations can cause mismatches on shared queues. Use unique, hard-to-guess IDs, scope pending registries by partner/tenant/destination, enforce ACLs, and validate source identity. **Correlation only pairs messages; it does not authenticate the sender.**
 
-## 15. SOAP Fault, message body và ordering
+## 15. SOAP Faults, Message Bodies, and Ordering
 
-SOAP Fault có thể được đóng gói trong JMS reply và giữ correlation. Client cần phân biệt SOAP Fault, JMS exception, timeout, malformed SOAP reply và correlation mismatch. Không đổi mọi lỗi broker thành SOAP `Receiver`; lỗi broker có thể không có SOAP Envelope.
+SOAP Faults can be wrapped in JMS replies while preserving correlation. Clients must distinguish SOAP Faults, JMS exceptions, timeouts, malformed SOAP replies, and correlation mismatches. Never convert every broker error into a SOAP `Receiver` fault; broker errors may lack a SOAP Envelope altogether.
 
-JMS hỗ trợ TextMessage, BytesMessage, ObjectMessage, MapMessage và StreamMessage. Body type Spring-WS adapter dùng phụ thuộc implementation/version. Chọn representation được transport và partner hỗ trợ; tránh native Java serialization cho message không tin cậy. XSD Body validation không tự validate JMS headers/properties hoặc attachments.
+JMS supports `TextMessage`, `BytesMessage`, `ObjectMessage`, `MapMessage`, and `StreamMessage`. Which body type the Spring-WS adapter uses depends on implementation/version. Choose a representation supported by both transport and partners; avoid native Java serialization for untrusted messages. XSD Body validation does not automatically validate JMS headers/properties or attachments.
 
-`JMSCorrelationID` **không bảo đảm ordering**. Nếu thứ tự nghiệp vụ quan trọng, dùng broker grouping/partition/order feature hoặc application sequencing; không dùng correlation làm sequence number.
+`JMSCorrelationID` **does not guarantee ordering**. When business ordering matters, use broker grouping/partition/ordering features or application sequencing; never use correlation IDs as sequence numbers.
 
-## 16. Kiểm thử và ma trận 40 ca
+## 16. Testing and 40-Case Matrix
 
-Mock session xác minh header được set nhưng **không chứng minh** temporary queue routing, selector, broker ACL, redelivery, DLQ, expiration hay cluster failover. Dùng broker integration test theo provider/version thực tế.
+Mock sessions verify headers are set, but **do not prove** temporary queue routing, selectors, broker ACLs, redelivery, DLQs, expiration, or cluster failover. Run broker integration tests against the actual provider/version.
 
-| Cấp độ | Kiểm thử | Chứng minh |
+| Level | Test | Proves |
 | --- | --- | --- |
-| JMS header unit | ReplyTo/CorrelationID/MessageID | Pattern đúng |
-| Pending registry | Concurrent calls, reply đảo thứ tự | Match đúng |
-| Responder | Echo/copy correlation | Reply ID đúng |
+| JMS header unit | `ReplyTo`/`CorrelationID`/`MessageID` | Pattern accuracy |
+| Pending registry | Concurrent calls, out-of-order replies | Accurate matching |
+| Responder | Echo/copy correlation | Right reply ID |
 | Temporary queue | Create/receive/close | Lifecycle |
-| Shared queue | Nhiều client/consumer | Không nhận nhầm process |
-| Timeout/late reply | Reply sau timeout | Cleanup/reconciliation |
+| Shared queue | Multiple clients/consumers | No cross-process misdelivery |
+| Timeout/late reply | Reply after timeout | Cleanup/reconciliation |
 | Redelivery/transaction | Crash injection | Idempotency/recovery |
-| SOAP contract | XSD/JAXB/QName/Fault | Đúng WSDL/XSD |
+| SOAP contract | XSD/JAXB/QName/Fault | WSDL/XSD compliance |
 | Security | Broker ACL/WS-Security | Destination isolation |
 | Cluster | Reconnect/failover | State recovery |
 
-| Mã | Tình huống | Kết quả cần xác minh |
+| Code | Scenario | Outcome to verify |
 | --- | --- | --- |
-| J01 | ReplyTo hợp lệ | Reply đúng destination |
-| J02 | Thiếu ReplyTo ở one-way | Theo contract |
-| J03 | Thiếu ReplyTo khi bắt buộc reply | Reject |
-| J04 | Destination không tồn tại | Phân loại lỗi |
-| J05 | Producer không có quyền destination | ACL từ chối |
-| J06 | Temporary queue | Reply đúng lifecycle |
-| J07 | Đóng connection trước reply | Late handling |
-| J08 | Temporary destination không cross-node | Test phát hiện |
-| J09 | Static queue nhiều pending | Dispatcher match |
-| J10 | Hai process dùng chung queue | Không bỏ lạc |
-| J11 | Pattern A | Echo correlation |
-| J12 | Pattern B | Correlation khớp MessageID |
-| J13 | Tắt MessageID generation | Fail fast |
-| J14 | So nhầm correlation ở Pattern B | Test phát hiện |
-| J15 | Reply đảo thứ tự | Future đúng |
-| J16 | Correlation trùng | Reject duplicate |
-| J17 | Correlation rỗng | Reject/quarantine |
-| J18 | Correlation không pending | Late/unknown metrics |
-| J19 | Reply duplicate | Không complete hai lần |
-| J20 | Reply sau timeout | Late policy |
-| J21 | Selector có quote | Escape an toàn |
-| J22 | Nhiều selector consumer | Provider behavior đúng |
-| J23 | Correlation chứa secret | Không nhận/không log |
-| J24 | Đoán ID client khác | ACL/scope ngăn ghép |
-| J25 | WS-A MessageID khác JMS ID | Không nhầm lớp |
-| J26 | WS-A RelatesTo đúng, JMS sai | Reject |
-| J27 | SOAP Fault reply | Correlate đúng |
-| J28 | XML reply malformed | Không success |
-| J29 | XSD/QName sai | Validation reject |
-| J30 | Broker redelivery sau rollback | Idempotency |
-| J31 | Retry cùng business key | Không trùng result |
-| J32 | Crash sau DB commit trước reply | Status/reconcile |
-| J33 | Crash sau reply trước ack | Recovery |
-| J34 | TTL hết hạn | Expired/timeout |
+| J01 | Valid `ReplyTo` | Reply goes to right destination |
+| J02 | Missing `ReplyTo` on one-way | Matches contract |
+| J03 | Missing `ReplyTo` when reply required | Rejected |
+| J04 | Nonexistent destination | Error classified |
+| J05 | Producer lacks destination permission | ACL denies |
+| J06 | Temporary queue | Reply follows lifecycle |
+| J07 | Connection closed before reply | Late-reply handling |
+| J08 | Temporary destination not cross-node | Test catches it |
+| J09 | Static queue with multiple pending | Dispatcher matches |
+| J10 | Two processes share queue | No dropped replies |
+| J11 | Pattern A | Correlation echoed |
+| J12 | Pattern B | Correlation matches `MessageID` |
+| J13 | `MessageID` generation disabled | Fails fast |
+| J14 | Wrong correlation compared in Pattern B | Test catches it |
+| J15 | Out-of-order replies | Right future completed |
+| J16 | Duplicate correlation | Duplicate rejected |
+| J17 | Empty correlation | Rejected/quarantined |
+| J18 | Unmatched correlation | Late/unknown metrics |
+| J19 | Duplicate reply | Not completed twice |
+| J20 | Reply after timeout | Late-reply policy |
+| J21 | Selector with quotes | Safely escaped |
+| J22 | Multiple selector consumers | Correct provider behavior |
+| J23 | Correlation contains secret | Rejected/not logged |
+| J24 | Guessing another client's ID | ACL/scope prevents match |
+| J25 | WS-A `MessageID` differs from JMS ID | No layer confusion |
+| J26 | WS-A `RelatesTo` valid, JMS wrong | Rejected |
+| J27 | SOAP Fault reply | Correlated properly |
+| J28 | Malformed XML reply | Not treated as success |
+| J29 | Wrong XSD/QName | Validation rejects |
+| J30 | Broker redelivery after rollback | Idempotent |
+| J31 | Retry with same business key | No duplicate result |
+| J32 | Crash after DB commit, before reply | Status/reconcile |
+| J33 | Crash after reply, before ack | Recovery |
+| J34 | TTL expired | Expired/timed out |
 | J35 | DLQ redrive | Replay audit/idempotency |
-| J36 | Broker failover | Destination/correlation đúng |
-| J37 | Cluster nhiều consumers | Pending state đúng node |
-| J38 | Shutdown còn pending | Cleanup |
-| J39 | Reply gửi tenant khác | ACL/auth ngăn rò |
-| J40 | Spring-WS + broker thực | Interoperability |
+| J36 | Broker failover | Destinations/correlation intact |
+| J37 | Multi-consumer cluster | Pending state on right node |
+| J38 | Shutdown with pending requests | Cleanup |
+| J39 | Reply sent to different tenant | ACL/auth prevents leak |
+| J40 | Spring-WS + real broker | Interoperability |
 
-Với replay/redrive/payment test, đo **số business effects đã commit**, không chỉ số listener invocation. Chỉ dùng dữ liệu giả trong môi trường cô lập.
+For replay/redrive/payment tests, measure **committed business effects**, not just listener invocation counts. Use synthetic data only in isolated environments.
 
-## 17. Chẩn đoán, bài tập và checklist
+## 17. Diagnostics, Exercise, and Checklist
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | Check |
 | --- | --- | --- |
-| Timeout nhưng service đã tạo đơn | Reply chậm/mất/temp queue đóng | Business key/status |
-| Reply tới queue nhưng call pending | Correlation mismatch | Pattern và các ID |
-| Reply không về | ReplyTo/ACL/destination lỗi | Header/broker log |
-| Process khác nhận reply | Shared queue thiếu ownership | Consumer/pending scope |
-| Concurrent calls lỗi | Duplicate ID/unsafe map | Atomic registration |
-| Reply đảo thứ tự làm sai dữ liệu | Ghép theo arrival | Match correlation |
-| Request xử lý nhiều lần | Redelivery/retry | Delivery count/idempotency |
-| Fault bị coi success | Không parse Fault | Fault mapping |
-| Temporary queue mất khi restart | Không durable | Inbox/operation state |
-| WS-A đúng, JMS sai | Nhầm hai lớp | Contract mapping |
+| Timeout, yet service created order | Slow/lost reply or closed temp queue | Business key/status |
+| Reply in queue, call still pending | Correlation mismatch | Pattern and IDs |
+| Reply never arrives | `ReplyTo`/ACL/destination error | Headers/broker logs |
+| Another process grabs reply | Shared queue lacking ownership | Consumer/pending scope |
+| Concurrent calls fail | Duplicate IDs/unsafe map | Atomic registration |
+| Out-of-order replies corrupt data | Matching by arrival order | Match correlation |
+| Request runs multiple times | Redelivery/retry | Delivery count/idempotency |
+| Fault treated as success | Fault not parsed | Fault mapping |
+| Temporary queue lost on restart | Non-durable | Inbox/operation state |
+| WS-A right, JMS wrong | Conflating two layers | Contract mapping |
 
-### Quy trình điều tra
+### Investigation Procedure
 
-1. Xác định producer đã gửi và broker đã nhận chưa.
-2. Ghi metadata đã lọc: destination, MessageID, correlation, reply destination, timestamp, delivery count.
-3. Xác nhận responder đọc đúng JMSReplyTo.
-4. Xác nhận Pattern A/B và giá trị reply.
-5. Kiểm consumer/selector/dispatcher/pending registry đúng process.
-6. Kiểm timeout, TTL, temporary destination và late reply.
-7. Kiểm SOAP Envelope/Fault/XSD sau khi correlation match.
-8. Tra business key và DB state.
-9. Kiểm ack/redelivery/DLQ/failover.
-10. Regression test với provider/version thực tế.
+1. Confirm the producer sent the message and the broker received it.
+2. Record sanitized metadata: destination, `MessageID`, correlation, reply destination, timestamp, delivery count.
+3. Confirm the responder read the right `JMSReplyTo`.
+4. Confirm Pattern A/B and the reply value.
+5. Check consumer/selector/dispatcher/pending registry in the right process.
+6. Check timeout, TTL, temporary destination, and late replies.
+7. Check SOAP Envelope/Fault/XSD after correlation matches.
+8. Look up business key and DB state.
+9. Check ack/redelivery/DLQ/failover.
+10. Run regression tests against the actual provider/version.
 
-### Bài tập: GetOrder với 500 request đồng thời
+### Exercise: `GetOrder` with 500 Concurrent Requests
 
-Client Spring-WS gửi 500 `GetOrderRequest` tới `orders.request`; client dùng static reply queue cho partner; mỗi request có độ trễ khác nhau và một số call timeout.
+A Spring-WS client sends 500 `GetOrderRequest` messages to `orders.request`; the client uses a static reply queue per partner; each request has variable latency and some calls time out.
 
-Thiết kế cần: reply queue giới hạn bằng ACL; chọn Pattern A hoặc B; mở consumer/dispatcher trước send; dispatcher tra pending map; timeout chuyển call sang UNKNOWN/TIMED_OUT; late reply có policy; business key riêng cho command có side effect; SOAP Fault được gửi như correlated reply; test concurrency, reply đảo thứ tự, duplicate/wrong correlation, timeout, redelivery, failover và tenant isolation.
+The design needs: reply queue restricted by ACL; explicit choice of Pattern A or B; consumer/dispatcher opened prior to send; dispatcher consulting a pending map; timeouts transitioning calls to `UNKNOWN`/`TIMED_OUT`; a late-reply policy; separate business keys for side-effecting commands; SOAP Faults sent as correlated replies; and tests for concurrency, out-of-order replies, duplicate/wrong correlation, timeouts, redelivery, failover, and tenant isolation.
 
-**Tiêu chí đạt:** mỗi pending call nhận đúng reply; reply lạ/trễ không complete nhầm; timeout không bị hiểu rollback; redelivery không tạo business effect trùng.
+**Acceptance criteria:** every pending call receives its exact reply; unknown/late replies never falsely complete calls; timeouts are never misread as rollbacks; redelivery never causes duplicate business effects.
 
 ### Checklist
 
-1. Chốt transport binding và JMS provider/version thực tế.
-2. Quy định JMSReplyTo: queue/topic, static/temporary, owner và ACL.
-3. Chọn một correlation pattern và document.
-4. Không trộn hai pattern nếu chưa có mapping contract.
-5. Tạo pending registry trước send.
-6. Match correlation, không match arrival order.
-7. Scope correlation theo partner/tenant/destination.
-8. Thiết kế temporary queue lifecycle; dùng durable inbox cho workflow dài.
-9. Bảo vệ shared reply queue bằng ACL/dispatcher ownership.
-10. Xác minh JMSReplyTo được phép.
-11. Giữ SOAP và JMS correlation riêng; map WS-A chỉ khi contract định nghĩa.
-12. Phân biệt MessageID, CorrelationID và business key.
-13. Xác định timeout, TTL, deadline, cancellation, late reply.
-14. Quyết định transaction boundary giữa JMS ack, DB commit, reply send.
-15. Có idempotency bền vững cho side effect.
-16. Phân loại retry/redelivery/DLQ; không retry mọi SOAP Fault.
-17. Bảo vệ broker/payload và không log secret/raw SOAP.
-18. Xử lý SOAP Fault như correlated reply, phân biệt JMS exception.
-19. Kiểm thread safety/capacity và cleanup.
-20. Test broker thật cho temporary destination, selector, redelivery, DLQ, failover.
-21. Kiểm thử Spring-WS version thực tế; không giả định API giữa các release.
-22. Đo pending count, reply latency, timeout, late correlation và DLQ depth.
-23. Kiểm client Java/.NET theo SOAP/WSDL/transport profile.
-24. Ghi giới hạn guarantee: correlated reply không đồng nghĩa exactly-once hoặc atomic transaction.
+1. Lock down the transport binding and actual JMS provider/version.
+2. Specify `JMSReplyTo`: queue/topic, static/temporary, owner, and ACLs.
+3. Choose one correlation pattern and document it.
+4. Never mix both patterns without a mapping contract.
+5. Create the pending registry before sending.
+6. Match by correlation, never by arrival order.
+7. Scope correlation by partner/tenant/destination.
+8. Design temporary queue lifecycles; use durable inboxes for long workflows.
+9. Protect shared reply queues with ACLs/dispatcher ownership.
+10. Validate `JMSReplyTo` is permitted.
+11. Keep SOAP and JMS correlation separate; map WS-A only when defined by contract.
+12. Distinguish `MessageID`, `CorrelationID`, and business keys.
+13. Define timeout, TTL, deadline, cancellation, and late-reply behavior.
+14. Decide transaction boundaries across JMS ack, DB commit, and reply send.
+15. Maintain durable idempotency for side effects.
+16. Classify retry/redelivery/DLQ policies; never retry every SOAP Fault.
+17. Secure brokers/payloads and never log secrets/raw SOAP.
+18. Handle SOAP Faults as correlated replies, separate from JMS exceptions.
+19. Verify thread safety, capacity, and cleanup.
+20. Test against a real broker for temporary destinations, selectors, redelivery, DLQs, and failover.
+21. Test on the actual Spring-WS version; never assume API parity across releases.
+22. Measure pending counts, reply latency, timeouts, late correlations, and DLQ depth.
+23. Verify Java/.NET clients against the SOAP/WSDL/transport profile.
+24. Document guarantee limits: a correlated reply does not mean exactly-once or atomic transactions.
 
-**Kết luận:** `JMSReplyTo` cho responder biết nơi gửi response; `JMSCorrelationID` giúp client ghép response với đúng request. Hai pattern phổ biến là echo correlation ID do client tạo và dùng request `JMSMessageID` làm correlation cho reply; hai bên phải chọn một cách thống nhất. Trong Spring-WS, SOAP contract và JMS transport có metadata riêng: WS-Addressing `MessageID/RelatesTo` không mặc định đồng nghĩa JMS correlation. Thiết kế enterprise còn phải quản lý reply destination, shared consumer, selector, timeout, late reply, transaction, redelivery, DLQ, security và business idempotency. Khi các ranh giới đó được định nghĩa và kiểm thử bằng broker/provider thực, request/reply mới vận hành ổn định dưới tải đồng thời và khi có sự cố phân tán.
+**Conclusion:** `JMSReplyTo` tells the responder where to send the response; `JMSCorrelationID` lets the client pair the response with the right request. Two common patterns are echoing a client-generated correlation ID and using the request's `JMSMessageID` as the reply's correlation ID; both sides must agree on one consistent approach. In Spring-WS, the SOAP contract and JMS transport carry distinct metadata: WS-Addressing `MessageID/RelatesTo` do not automatically equate to JMS correlation. Enterprise designs must also govern reply destinations, shared consumers, selectors, timeouts, late replies, transactions, redelivery, DLQs, security, and business idempotency. Once those boundaries are defined and tested against a real broker/provider, request/reply operates reliably under concurrent load and distributed failures.

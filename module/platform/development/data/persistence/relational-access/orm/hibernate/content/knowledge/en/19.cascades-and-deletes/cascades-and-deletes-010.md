@@ -1,44 +1,44 @@
-# Kiểm chứng tác động xóa bằng số hàng và SQL thực tế trong Hibernate
+# Verifying Deletion Impact with Row Counts and Actual SQL in Hibernate
 
-Khi một entity bị xóa trong Hibernate, một lời gọi `remove()` hoặc thao tác xóa collection có thể dẫn tới nhiều SQL khác nhau. Xóa một `PurchaseOrder` có thể xóa các `OrderLine` qua cascade, xóa row trong bảng nối, kích hoạt khóa ngoại `ON DELETE CASCADE` hoặc chỉ cập nhật cờ `deleted` nếu hệ thống dùng soft delete. Vì vậy, nhìn thấy một dòng `DELETE` trong log **chưa đủ để kết luận toàn bộ tác động dữ liệu**.
+When an entity is deleted in Hibernate, a single `remove()` call or collection removal operation can lead to very different SQL. Deleting a `PurchaseOrder` might delete `OrderLine`s via cascade, delete rows in a join table, trigger a foreign key `ON DELETE CASCADE`, or merely update a `deleted` flag if the system uses soft delete. Therefore, seeing a `DELETE` line in logs **is not enough to conclude the full data impact**.
 
-Muốn kiểm chứng chính xác, cần kết hợp ba loại bằng chứng:
+To verify accurately, combine three types of evidence:
 
-1. **Số lượng bản ghi theo từng bảng trước và sau thao tác** để biết dữ liệu thực sự còn lại.
-2. **SQL Hibernate/JDBC đã thực thi** để biết ORM gửi câu lệnh nào, điều kiện nào và tham số nào được bind.
-3. **Số hàng bị tác động và trạng thái transaction** để biết câu lệnh ảnh hưởng bao nhiêu hàng, có commit hay rollback, có xung đột optimistic locking hay không.
+1. **Per-table record counts before and after the operation** to know what data actually remains.
+2. **SQL executed by Hibernate/JDBC** to know which statements, predicates, and bound parameters the ORM sent.
+3. **Affected row counts and transaction status** to know how many rows a statement touched, whether it committed or rolled back, and whether optimistic locking conflicts occurred.
 
-Bài học hướng dẫn cách kiểm tra xóa entity, cascade, orphan removal, many-to-many, bulk JPQL/native SQL, database cascade và soft delete. Đồng thời, cần phân biệt số entity Hibernate xử lý với số row SQL thực sự bị database thay đổi, vì hai con số này không phải lúc nào cũng giống nhau.
+This lesson explains how to verify entity deletes, cascades, orphan removal, many-to-many links, bulk JPQL/native SQL, database cascades, and soft deletes. You must also distinguish the number of entities Hibernate processes from the number of SQL rows actually changed by the database, as those two numbers are not always identical.
 
-## 1. Trước tiên phải xác định “xóa” đang có nghĩa gì
+## 1. First Define What "Delete" Means
 
-Trong JPA/Hibernate, có nhiều cơ chế có thể làm dữ liệu biến mất khỏi kết quả truy vấn. Chúng có semantics và SQL khác nhau.
+In JPA/Hibernate, multiple mechanisms can make data vanish from query results. They have different semantics and SQL.
 
-| Cơ chế | Hành vi chính | SQL thường gặp |
+| Mechanism | Main behavior | Typical SQL |
 | --- | --- | --- |
-| `EntityManager.remove(entity)` | Đánh dấu entity managed để xóa theo lifecycle | `DELETE` khi flush |
-| `CascadeType.REMOVE` | Truyền thao tác remove sang entity liên quan theo mapping | Nhiều `DELETE` |
-| `orphanRemoval = true` | Xóa entity con khi nó bị loại khỏi quan hệ sở hữu | `DELETE` entity con |
-| Xóa liên kết many-to-many | Gỡ row trong bảng nối; entity dùng chung vẫn tồn tại | `DELETE` bảng nối |
-| Foreign key `ON DELETE CASCADE` | Database tự xóa row con khi row cha bị xóa | Có thể chỉ thấy `DELETE` cha |
-| JPQL bulk delete | Xóa hàng loạt trực tiếp qua bulk DML, bỏ qua lifecycle từng entity | Một hoặc nhiều SQL bulk |
-| Native SQL delete | Ứng dụng tự gửi SQL tới database | Câu SQL được viết |
-| Soft delete | Đánh dấu bản ghi đã xóa nhưng giữ row | Thường là `UPDATE` |
+| `EntityManager.remove(entity)` | Marks managed entity for deletion per lifecycle | `DELETE` on flush |
+| `CascadeType.REMOVE` | Propagates remove operation to related entities per mapping | Multiple `DELETE`s |
+| `orphanRemoval = true` | Deletes child entity when removed from owning relationship | `DELETE` child entity |
+| Deleting many-to-many link | Removes row in join table; shared entities remain | `DELETE` join table |
+| Foreign key `ON DELETE CASCADE` | Database auto-deletes child rows when parent row is deleted | May show only parent `DELETE` |
+| JPQL bulk delete | Bulk deletes directly via bulk DML, bypassing per-entity lifecycle | One or more bulk SQLs |
+| Native SQL delete | Application sends SQL directly to database | The written SQL statement |
+| Soft delete | Marks record deleted while retaining row | Usually `UPDATE` |
 
-Trước khi đo số hàng, hãy viết rõ kỳ vọng:
+Before measuring row counts, write down explicit expectations:
 
-- Xóa một đơn hàng có phải xóa tất cả dòng hàng không?
-- Xóa một bài viết có phải xóa các tag dùng chung không, hay chỉ xóa liên kết?
-- Xóa một task khỏi project có phải xóa task khỏi database không?
-- Hệ thống dùng hard delete hay soft delete?
-- Database có FK cascade hay Hibernate phát từng câu DELETE?
-- Có bảng audit/history cần giữ lại không?
+- Should deleting an order delete all order lines?
+- Should deleting an article delete shared tags, or only links?
+- Should removing a task from a project delete the task from the database?
+- Does the system use hard delete or soft delete?
+- Does the database have FK cascades or does Hibernate emit individual DELETEs?
+- Are there audit/history tables that must be preserved?
 
-Nếu không xác định đúng semantics, số hàng “đã xóa” sẽ không có tiêu chuẩn để đối chiếu.
+Without clear semantics, "deleted" row counts have no baseline for comparison.
 
-## 2. Phân biệt entity bị xóa, liên kết bị xóa và row bị xóa
+## 2. Distinguish Deleted Entities, Deleted Links, and Deleted Rows
 
-Xét mô hình đơn hàng:
+Consider an order model:
 
 ```text
 PurchaseOrder
@@ -49,7 +49,7 @@ PurchaseOrder
     +-- OrderLine #3
 ```
 
-Giả sử các bảng:
+Suppose the tables are:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -68,18 +68,18 @@ CREATE TABLE order_lines (
 );
 ```
 
-Nếu xóa `PurchaseOrder#100`, kết quả phụ thuộc mapping và constraint:
+When deleting `PurchaseOrder#100`, the outcome depends on mapping and constraints:
 
-- Không có cascade và không xóa child trước: database có thể từ chối vì FK.
-- Có `CascadeType.REMOVE`: Hibernate có thể xóa các `OrderLine` rồi mới xóa `PurchaseOrder`.
-- Có FK `ON DELETE CASCADE`: database có thể tự xóa row `order_lines` khi parent bị xóa.
-- Có soft delete: parent có thể chỉ được đánh dấu, còn child có thể được giữ hoặc xử lý theo policy riêng.
+- No cascade and children not deleted first: database may reject due to FK.
+- With `CascadeType.REMOVE`: Hibernate may delete `OrderLine`s and then delete `PurchaseOrder`.
+- With FK `ON DELETE CASCADE`: database may auto-delete `order_lines` rows when the parent is deleted.
+- With soft delete: parent may just be flagged, while children may be kept or handled per separate policy.
 
-**Không suy ra hành vi chỉ từ tên method trong service.** Hãy đọc mapping, DDL thực tế và SQL đã chạy.
+**Do not infer behavior solely from service method names.** Read mappings, actual DDL, and executed SQL.
 
-## 3. Lập baseline số hàng trước khi xóa
+## 3. Establish a Row-Count Baseline Before Deletion
 
-Cách kiểm chứng trực tiếp nhất là đếm dữ liệu liên quan trước và sau thao tác. Ví dụ, trước khi xóa đơn hàng 100:
+The most direct verification is counting related data before and after the operation. For example, before deleting order 100:
 
 ```sql
 SELECT COUNT(*) AS order_count
@@ -91,14 +91,14 @@ FROM order_lines
 WHERE purchase_order_id = 100;
 ```
 
-Kết quả giả định:
+Assumed result:
 
-| Bảng | Số hàng trước xóa |
+| Table | Rows before delete |
 | --- | ---: |
 | `purchase_orders` | 1 |
 | `order_lines` | 3 |
 
-Sau khi thực hiện thao tác xóa và transaction đã commit, chạy lại:
+After performing the deletion and transaction commit, rerun:
 
 ```sql
 SELECT COUNT(*) AS order_count
@@ -110,35 +110,35 @@ FROM order_lines
 WHERE purchase_order_id = 100;
 ```
 
-Nếu hard delete thành công và chính sách yêu cầu xóa cả dòng con, kỳ vọng là:
+If hard delete succeeded and policy requires deleting child lines too, the expectation is:
 
-| Bảng | Số hàng sau commit | Chênh lệch |
+| Table | Rows after commit | Difference |
 | --- | ---: | ---: |
 | `purchase_orders` | 0 | -1 |
 | `order_lines` | 0 | -3 |
 
-### Vì sao phải đếm theo từng bảng?
+### Why count per table?
 
-Một query chỉ đếm bảng cha có thể trả 0 trong khi các row con vẫn còn nếu mapping/constraint cho phép. Ngược lại, nếu child bị database cascade xóa, một câu DELETE cha có thể làm biến mất nhiều row ở bảng con mà log SQL không hiển thị từng câu DELETE con.
+A query counting only the parent table can return 0 while child rows remain if mapping/constraints permit. Conversely, if children are deleted by database cascade, one parent DELETE can remove many rows in child tables without SQL logs showing individual child DELETEs.
 
-Hãy liệt kê toàn bộ bảng thuộc phạm vi use case:
+List every table within the use case scope:
 
-- Bảng entity cha và entity con.
-- Bảng nối many-to-many.
-- Bảng `@ElementCollection`.
-- Bảng phụ do inheritance mapping hoặc `@SecondaryTable`.
-- Bảng audit/history/outbox nếu quy tắc xóa có tác động tới chúng.
-- Bảng soft-delete nếu dữ liệu chỉ được đánh dấu.
+- Parent entity and child entity tables.
+- Many-to-many join tables.
+- `@ElementCollection` tables.
+- Secondary tables from inheritance mappings or `@SecondaryTable`.
+- Audit/history/outbox tables if deletion rules touch them.
+- Soft-deleted tables if records are merely flagged.
 
-### Đếm theo khóa cụ thể, không chỉ đếm toàn bảng
+### Count by specific keys, not just full-table counts
 
-Đếm toàn bảng:
+A full-table count:
 
 ```sql
 SELECT COUNT(*) FROM order_lines;
 ```
 
-có thể bị các transaction khác thêm/xóa dòng làm sai lệch kết quả. Với kiểm tra một đơn hàng, hãy lọc theo khóa của aggregate:
+can be skewed by other transactions inserting/deleting rows concurrently. When checking one order, filter by the aggregate's key:
 
 ```sql
 SELECT COUNT(*)
@@ -146,7 +146,7 @@ FROM order_lines
 WHERE purchase_order_id = :order_id;
 ```
 
-Nếu dữ liệu có tenant, đưa tenant vào điều kiện theo mô hình:
+If data is multi-tenant, include tenant in the predicate per the model:
 
 ```sql
 SELECT COUNT(*)
@@ -155,15 +155,15 @@ WHERE tenant_id = :tenant_id
   AND purchase_order_id = :order_id;
 ```
 
-Điều này giúp kiểm tra đúng phạm vi dữ liệu và tránh trộn các bản ghi cùng local ID giữa tenant.
+This checks the exact data scope and avoids mixing records sharing local IDs across tenants.
 
-### Baseline phải được so sánh trong điều kiện nhất quán
+### Baselines must be compared under consistent conditions
 
-Nếu baseline và kết quả sau xóa được lấy ở hai thời điểm khác nhau, transaction khác có thể thay đổi dữ liệu xen giữa. Với kiểm thử integration, dùng fixture riêng và transaction boundaries rõ. Với production, dùng ID/tenant/correlation ID hoặc audit event để liên kết thao tác thay vì dựa vào tổng số row của toàn bảng.
+If baseline and post-delete counts are taken at two different times, other transactions can modify data in between. In integration tests, use isolated fixtures and clear transaction boundaries. In production, use ID/tenant/correlation IDs or audit events to correlate operations rather than relying on total table row counts.
 
-## 4. Xóa entity bằng `EntityManager.remove()`
+## 4. Deleting Entities with `EntityManager.remove()`
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import jakarta.persistence.CascadeType;
@@ -199,7 +199,7 @@ public class PurchaseOrder {
 }
 ```
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 @Transactional
@@ -217,9 +217,9 @@ public void deleteOrder(Long orderId) {
 }
 ```
 
-`remove` yêu cầu JPA chuyển entity managed sang trạng thái removed. SQL thường được thực hiện khi flush hoặc commit, không nhất thiết ngay ở dòng `em.remove(order)`.
+`remove` requests JPA to transition the managed entity to removed state. SQL is usually executed at flush or commit, not necessarily right on the `em.remove(order)` line.
 
-### Kiểm tra số hàng trước và sau trong một transaction
+### Checking row counts before and after within a transaction
 
 ```java
 @Transactional
@@ -260,19 +260,19 @@ public DeleteResult deleteOrderAndCount(Long orderId) {
 }
 ```
 
-Ví dụ giả định `DeleteResult` là DTO có constructor tương ứng. Cần lưu ý:
+The example assumes `DeleteResult` is a DTO with a matching constructor. Note:
 
-- `flush` gửi SQL pending xuống DB trong transaction hiện tại; **không commit**.
-- Query count sau flush quan sát trạng thái trong transaction theo isolation và database.
-- Nếu transaction rollback sau khi method trả kết quả, các thay đổi đã flush vẫn có thể bị hủy. DTO tính trước commit chưa phải bằng chứng cuối cùng về dữ liệu đã bền vững.
-- Nếu có FK cascade ở database, count query sau flush có thể thấy child đã bị xóa, dù Hibernate không phát từng câu DELETE child.
-- Nếu dùng soft delete, count query không có điều kiện active có thể vẫn đếm row; cần kiểm tra cột cờ/xóa theo semantics ứng dụng.
+- `flush` sends pending SQL to the DB inside the current transaction; **it does not commit**.
+- The count query after flush observes state within the transaction per isolation and database rules.
+- If the transaction rolls back after the method returns, flushed changes can still be undone. A DTO computed pre-commit is not final proof of durable data.
+- If a database FK cascade exists, the post-flush count query can see children already deleted, even though Hibernate did not emit individual child DELETEs.
+- If soft delete is used, a count query lacking an active predicate may still count the row; check flag/deletion columns per application semantics.
 
-Với kiểm thử xác nhận sau commit, nên mở transaction/context mới hoặc dùng truy vấn độc lập sau khi transaction xóa đã hoàn tất.
+For post-commit verification tests, open a new transaction/context or run an independent query after the delete transaction completes.
 
-## 5. Cascade REMOVE: kiểm chứng số entity con bị xóa
+## 5. Cascade REMOVE: Verifying Child Entity Delete Counts
 
-`CascadeType.REMOVE` truyền thao tác remove từ entity cha sang association được cấu hình cascade.
+`CascadeType.REMOVE` propagates remove from parent entity to cascade-configured associations.
 
 ```java
 @OneToMany(
@@ -282,7 +282,7 @@ Với kiểm thử xác nhận sau commit, nên mở transaction/context mới h
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Nếu đơn hàng có ba dòng, Hibernate có thể xóa các entity con rồi xóa entity cha. SQL minh họa:
+If an order has three lines, Hibernate can delete the child entities and then the parent entity. Illustrative SQL:
 
 ```sql
 DELETE FROM order_lines
@@ -298,11 +298,11 @@ DELETE FROM purchase_orders
 WHERE id = ?;
 ```
 
-Đây là một hình dạng có thể gặp khi Hibernate phát delete từng entity; SQL thực tế có thể được batch hoặc khác theo mapping/dialect.
+This is one shape you may observe when Hibernate emits per-entity deletes; real SQL may be batched or differ by mapping/dialect.
 
-### Cần xác minh cascade được cấu hình ở đúng association
+### Verify cascade is configured on the right association
 
-Nếu entity con có:
+If the child entity has:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -310,20 +310,20 @@ Nếu entity con có:
 private PurchaseOrder purchaseOrder;
 ```
 
-thì cascade REMOVE thường được đặt ở phía parent quản lý lifecycle con. Không nên đặt cascade REMOVE tùy tiện ở `@ManyToOne` vì xóa một child có thể lan ngược và xóa parent hoặc dữ liệu được chia sẻ.
+then REMOVE cascade is usually placed on the parent side managing child lifecycles. Do not carelessly put REMOVE cascade on `@ManyToOne`, because deleting one child could propagate upward and delete the parent or shared data.
 
-### Cascade REMOVE không đồng nghĩa database FK cascade
+### Cascade REMOVE does not mean database FK cascade
 
-Hai cơ chế độc lập:
+Two independent mechanisms:
 
-- `CascadeType.REMOVE` là lifecycle cascade ở tầng JPA/provider.
-- `ON DELETE CASCADE` là hành vi referential action ở database.
+- `CascadeType.REMOVE` is lifecycle cascade at the JPA/provider layer.
+- `ON DELETE CASCADE` is referential action behavior in the database.
 
-Một dự án có thể dùng một trong hai hoặc phối hợp chúng theo mapping/DDL. Khi đo SQL, phải biết cơ chế nào thực sự đang xử lý child rows.
+A project may use either one or combine them per mapping/DDL. When measuring SQL, know which mechanism is actually handling child rows.
 
-## 6. `orphanRemoval = true`: xóa con khi bị loại khỏi quan hệ
+## 6. `orphanRemoval = true`: Deleting Children When Removed from a Relationship
 
-Với quan hệ composition, entity con có thể không tồn tại độc lập khỏi parent. Ví dụ, một `OrderLine` bị xóa khỏi danh sách của đơn hàng cũng phải bị xóa khỏi database.
+With composition relationships, a child entity may not exist independently of the parent. For example, an `OrderLine` removed from an order's list must also be deleted from the database.
 
 ```java
 @OneToMany(
@@ -334,7 +334,7 @@ Với quan hệ composition, entity con có thể không tồn tại độc lậ
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Phương thức domain:
+Domain method:
 
 ```java
 public void removeLine(OrderLine line) {
@@ -343,7 +343,7 @@ public void removeLine(OrderLine line) {
 }
 ```
 
-Trong một transaction:
+Inside a transaction:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -353,11 +353,11 @@ order.removeLine(line);
 em.flush();
 ```
 
-Hibernate có thể phát DELETE cho entity con bị orphan. Việc xóa khỏi collection **không có nghĩa** entity con chỉ bị detach khỏi Persistence Context; với orphan removal, lifecycle semantics yêu cầu xóa nó.
+Hibernate can emit DELETE for the orphaned child entity. Removing from the collection **does not mean** the child entity is merely detached from the Persistence Context; with orphan removal, lifecycle semantics require deleting it.
 
-### Kiểm chứng đúng phạm vi
+### Verifying exact scope
 
-Trước khi xóa một dòng:
+Before deleting one line:
 
 ```sql
 SELECT COUNT(*)
@@ -366,7 +366,7 @@ WHERE id = :line_id
   AND purchase_order_id = :order_id;
 ```
 
-Sau flush/commit:
+After flush/commit:
 
 ```sql
 SELECT COUNT(*)
@@ -374,7 +374,7 @@ FROM order_lines
 WHERE id = :line_id;
 ```
 
-Kỳ vọng hard delete: 1 trước, 0 sau. Đồng thời xác nhận parent vẫn còn:
+Hard-delete expectation: 1 before, 0 after. Also confirm the parent still exists:
 
 ```sql
 SELECT COUNT(*)
@@ -382,15 +382,15 @@ FROM purchase_orders
 WHERE id = :order_id;
 ```
 
-Kỳ vọng: 1. Đây là cách kiểm tra thao tác loại bỏ child không vô tình xóa parent.
+Expected: 1. This verifies that removing a child did not accidentally delete the parent.
 
-### Đừng dùng orphan removal cho entity được chia sẻ
+### Do not use orphan removal for shared entities
 
-Nếu cùng một entity con được nhiều parent dùng chung, việc một parent bỏ liên kết không nên tự động xóa entity khỏi database. Orphan removal phù hợp khi child thuộc quyền sở hữu vòng đời của parent. Với dữ liệu shared, thường chỉ cần xóa liên kết.
+If the same child entity is shared by multiple parents, one parent removing the link should not automatically delete the entity from the database. Orphan removal fits when children fall under the parent's lifecycle ownership. For shared data, usually only the link should be deleted.
 
-## 7. Many-to-many: xóa liên kết, không nhất thiết xóa entity đích
+## 7. Many-to-Many: Deleting Links, Not Necessarily Target Entities
 
-Giả sử `Article` và `Tag` có quan hệ many-to-many:
+Suppose `Article` and `Tag` have a many-to-many relationship:
 
 ```java
 @ManyToMany
@@ -402,15 +402,15 @@ Giả sử `Article` và `Tag` có quan hệ many-to-many:
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Một tag có thể được nhiều article dùng chung. Khi xóa một tag khỏi article:
+One tag can be shared across many articles. When removing a tag from an article:
 
 ```java
 article.removeTag(tag);
 ```
 
-thông thường tác động mong muốn là xóa row trong bảng nối `article_tags`, không xóa entity `Tag`.
+usually the desired impact is deleting the row in join table `article_tags`, not deleting the `Tag` entity.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 DELETE FROM article_tags
@@ -418,23 +418,23 @@ WHERE article_id = ?
   AND tag_id = ?;
 ```
 
-Số hàng mong đợi:
+Expected row counts:
 
-| Bảng | Trước | Sau |
+| Table | Before | After |
 | --- | ---: | ---: |
 | `articles` | 1 | 1 |
 | `tags` | 1 | 1 |
-| `article_tags` cho cặp tương ứng | 1 | 0 |
+| `article_tags` for that pair | 1 | 0 |
 
-Nếu xóa article hoàn toàn, có thể xóa các row liên kết của article; nhưng tag dùng chung vẫn phải tồn tại nếu còn được article khác tham chiếu.
+If deleting the article entirely, its link rows can be deleted; yet shared tags must still exist if referenced by other articles.
 
-### Không cascade REMOVE qua entity shared một cách tùy tiện
+### Do not carelessly cascade REMOVE across shared entities
 
-`CascadeType.REMOVE` trên many-to-many có thể gây xóa entity đích đang được nhiều owner dùng. Thông thường, xóa liên kết là đủ. Chỉ xóa entity đích khi nghiệp vụ thực sự yêu cầu và đã xử lý tất cả tham chiếu.
+`CascadeType.REMOVE` on many-to-many can delete target entities used by multiple owners. Normally, deleting the link suffices. Only delete target entities when business rules genuinely require it and all references have been handled.
 
-### Đếm bảng nối riêng
+### Count the join table separately
 
-Đếm `tags` không cho biết số quan hệ đã bị xóa. Hãy kiểm tra bảng nối:
+Counting `tags` does not reveal how many associations were deleted. Query the join table:
 
 ```sql
 SELECT COUNT(*)
@@ -442,13 +442,13 @@ FROM article_tags
 WHERE article_id = :article_id;
 ```
 
-Nếu article có ba tag và chỉ gỡ một tag, số row bảng nối giảm từ 3 xuống 2; số row `tags` vẫn giữ nguyên.
+If an article has three tags and only one is removed, join table rows drop from 3 to 2; `tags` row count remains unchanged.
 
-## 8. `@ElementCollection`: xóa row giá trị phụ thuộc owner
+## 8. `@ElementCollection`: Deleting Value Rows Dependent on Owner
 
-`@ElementCollection` lưu các giá trị hoặc embeddable không có entity identity độc lập.
+`@ElementCollection` stores basic values or embeddables without independent entity identities.
 
-Ví dụ:
+Example:
 
 ```java
 @ElementCollection
@@ -460,9 +460,9 @@ Ví dụ:
 private Set<String> phoneNumbers = new HashSet<>();
 ```
 
-Khi xóa owner, các row trong collection table được xử lý theo mapping/lifecycle của collection. Khi gỡ một số điện thoại khỏi Set, Hibernate xóa row tương ứng.
+When deleting the owner, rows in the collection table are handled per collection mapping/lifecycle. When removing a phone number from the Set, Hibernate deletes the corresponding row.
 
-SQL có thể là:
+SQL may be:
 
 ```sql
 DELETE FROM user_phone_numbers
@@ -470,7 +470,7 @@ WHERE user_id = ?
   AND phone_number = ?;
 ```
 
-Kiểm tra:
+Verification:
 
 ```sql
 SELECT COUNT(*)
@@ -478,11 +478,11 @@ FROM user_phone_numbers
 WHERE user_id = :user_id;
 ```
 
-Đừng đếm entity phone number bằng JPA entity count vì giá trị collection không phải entity độc lập. Kiểm tra trực tiếp collection table hoặc truy vấn collection tương ứng.
+Do not count phone number entities via JPA entity counts because collection values are not independent entities. Query the collection table directly or query the corresponding collection.
 
-## 9. Database foreign key `ON DELETE CASCADE`
+## 9. Database Foreign Key `ON DELETE CASCADE`
 
-Database có thể tự động xóa child rows khi parent bị xóa:
+The database can automatically delete child rows when a parent is deleted:
 
 ```sql
 CREATE TABLE order_lines (
@@ -496,36 +496,36 @@ CREATE TABLE order_lines (
 );
 ```
 
-Ứng dụng chỉ gửi:
+The application sends only:
 
 ```sql
 DELETE FROM purchase_orders
 WHERE id = ?;
 ```
 
-Database tự xử lý các row con theo FK.
+The database handles child rows via the FK.
 
-### Vì sao SQL log không hiện DELETE cho từng child?
+### Why don't SQL logs show DELETEs for each child?
 
-Hibernate SQL logger thường ghi câu lệnh mà Hibernate gửi. Nếu database tự cascade, child DELETE diễn ra bên trong database engine, không phải từng câu SQL JDBC do Hibernate gửi. Vì vậy log có thể chỉ có một câu DELETE parent.
+Hibernate's SQL logger normally logs statements Hibernate sends. If the database cascades automatically, child DELETEs happen inside the database engine, not as individual JDBC SQL statements sent by Hibernate. Hence logs may show only one parent DELETE.
 
-Để xác minh tác động:
+To verify impact:
 
-1. Kiểm tra DDL/FK thực tế trong database, không chỉ annotation Java.
-2. Đếm child rows theo parent trước khi xóa.
-3. Thực hiện parent delete và commit.
-4. Đếm lại child rows trong context/transaction mới.
-5. Nếu cần xác nhận chi tiết, kiểm tra audit/trigger hoặc công cụ quan sát của DBMS.
+1. Check actual DDL/FKs in the database, not just Java annotations.
+2. Count child rows by parent before deletion.
+3. Perform parent deletion and commit.
+4. Recount child rows in a new context/transaction.
+5. If detailed confirmation is needed, inspect audits/triggers or DBMS observability tools.
 
-### JDBC update count có tính child rows do FK cascade không?
+### Does JDBC update count include child rows from FK cascade?
 
-Thông thường, số hàng trả về cho câu DELETE parent phản ánh hàng trực tiếp bị tác động bởi câu lệnh, **không nên coi đó là tổng số row bị xóa qua mọi FK cascade**. Chi tiết có thể phụ thuộc DBMS/driver, nhưng không được suy rằng `executeUpdate()` trả 4 chỉ vì parent và ba child bị xóa.
+Typically, the row count returned for a parent DELETE reflects rows directly affected by that statement; **do not treat it as total rows deleted across all FK cascades**. Details can vary by DBMS/driver, yet you must not assume `executeUpdate()` returns 4 simply because one parent and three children were deleted.
 
-Đây là lý do phải kết hợp row count của câu SQL với truy vấn xác minh từng bảng.
+This is why SQL statement row counts must be paired with per-table verification queries.
 
 ### Hibernate `@OnDelete`
 
-Hibernate có annotation riêng `org.hibernate.annotations.OnDelete` để khai báo ý định dùng hành vi cascade tại database cho association trong những mapping được hỗ trợ:
+Hibernate has its own annotation `org.hibernate.annotations.OnDelete` to declare intent for database-level cascade behavior on associations in supported mappings:
 
 ```java
 import org.hibernate.annotations.OnDelete;
@@ -536,11 +536,11 @@ import org.hibernate.annotations.OnDeleteAction;
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Annotation này là **Hibernate-specific**. Nó có thể ảnh hưởng DDL mà Hibernate sinh và cách provider xử lý association; nhưng không tự sửa schema production đã được quản lý bằng migration. Cần xác minh FK thực tế có `ON DELETE CASCADE`. Nếu constraint trong DB không có hành vi đó, chỉ thêm annotation không đủ để database xóa child.
+This annotation is **Hibernate-specific**. It can affect DDL generated by Hibernate and how the provider handles the association; however, it does not automatically fix production schemas managed by migrations. Verify the actual FK has `ON DELETE CASCADE`. If the DB constraint lacks that behavior, adding the annotation alone is not enough for the database to delete children.
 
-## 10. Bulk JPQL DELETE: số lượng entity và lifecycle khác nhau
+## 10. Bulk JPQL DELETE: Affected Entity Counts and Lifecycles Differ
 
-JPQL bulk delete tác động trực tiếp lên dữ liệu database:
+JPQL bulk delete acts directly on database data:
 
 ```java
 int affected = em.createQuery(
@@ -551,52 +551,52 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-`executeUpdate()` trả về số lượng entity bị ảnh hưởng theo semantics bulk operation của JPA. Con số này không nhất thiết là tổng physical rows bị thay đổi bởi trigger, FK cascade hoặc các chi tiết mapping nhiều bảng.
+`executeUpdate()` returns the number of affected entities per JPA bulk operation semantics. This number is not necessarily total physical rows modified by triggers, FK cascades, or multi-table mapping details.
 
-### Bulk delete không tương đương gọi remove từng entity
+### Bulk delete is not equivalent to calling remove per entity
 
 Bulk DML:
 
-- Không tải từng entity vào Persistence Context để gọi lifecycle remove.
-- Không thực thi cascade REMOVE JPA như thao tác `EntityManager.remove(entity)` trên từng instance.
-- Không gọi entity lifecycle callbacks theo cách remove từng entity.
-- Không tự đồng bộ những entity đã được tải trong L1.
-- Có thể bỏ qua business logic nằm trong helper của entity.
+- Does not load each entity into the Persistence Context to invoke remove lifecycle.
+- Does not execute JPA REMOVE cascade like `EntityManager.remove(entity)` on each instance.
+- Does not invoke entity lifecycle callbacks as per-entity removal does.
+- Does not auto-synchronize entities already loaded in L1.
+- Can bypass business logic living in entity helpers.
 
-Ví dụ, nếu `OrderLine` có `@PreRemove` để ghi logic audit, bulk delete không gọi callback đó cho từng entity như remove lifecycle thông thường.
+For instance, if `OrderLine` has `@PreRemove` recording audit logic, bulk delete does not invoke that callback per entity like normal remove lifecycles.
 
-### Cần xử lý Persistence Context
+### Persistence Context must be handled
 
-Giả sử đã tải:
+Suppose you already loaded:
 
 ```java
 OrderLine line = em.find(OrderLine.class, lineId);
 ```
 
-Sau đó bulk delete xóa row tương ứng. Object `line` vẫn có thể nằm trong L1 và không tự chuyển sang trạng thái đồng bộ với database.
+Then a bulk delete removes the corresponding row. The `line` object may remain in L1 without transitioning into sync with the database.
 
-Một mẫu có chủ ý:
+An intentional pattern:
 
 ```java
-em.flush(); // Gửi thay đổi pending trước bulk DML.
+em.flush(); // Send pending changes before bulk DML.
 int deleted = em.createQuery(
         "delete from OrderLine l " +
         "where l.purchaseOrder.id = :orderId")
     .setParameter("orderId", orderId)
     .executeUpdate();
 
-em.clear(); // Loại managed state có thể stale.
+em.clear(); // Discard potentially stale managed state.
 ```
 
-`clear` tác động toàn bộ Persistence Context hiện tại. Nếu caller còn entity managed cần sử dụng, phải tính tới việc chúng sẽ trở thành detached. Một lựa chọn khác là kết thúc unit of work hoặc refresh các entity cụ thể nếu thích hợp.
+`clear` affects the entire current Persistence Context. If callers still have managed entities to use, account for them becoming detached. Another option is ending the unit of work or refreshing specific entities where appropriate.
 
-### Bulk delete có thể vướng FK
+### Bulk delete can hit FKs
 
-Nếu `OrderLine` có entity con khác tham chiếu tới nó, câu bulk delete có thể bị database từ chối vì FK. Bulk DML không tự đi qua đồ thị cascade entity. Cần xóa theo thứ tự phù hợp, dùng database cascade nếu được thiết kế hoặc chọn remove lifecycle theo đúng yêu cầu.
+If `OrderLine` has another child entity referencing it, the bulk delete statement may be rejected by the database due to FKs. Bulk DML does not automatically walk entity cascade graphs. Delete in appropriate order, use designed database cascades, or choose remove lifecycles matching requirements.
 
-## 11. Spring Data JPA `@Modifying` và số hàng trả về
+## 11. Spring Data JPA `@Modifying` and Returned Row Counts
 
-Spring Data JPA có thể khai báo modifying query:
+Spring Data JPA can declare modifying queries:
 
 ```java
 public interface OrderLineRepository
@@ -614,28 +614,28 @@ public interface OrderLineRepository
 }
 ```
 
-`executeUpdate()` được phản ánh thành số lượng entity bị ảnh hưởng theo bulk query semantics. Các tùy chọn:
+`executeUpdate()` is reflected as the affected entity count per bulk query semantics. Options:
 
-- `flushAutomatically = true`: flush Persistence Context trước khi chạy modifying query.
-- `clearAutomatically = true`: clear Persistence Context sau query để giảm nguy cơ dùng entity stale.
+- `flushAutomatically = true`: flushes Persistence Context before running the modifying query.
+- `clearAutomatically = true`: clears Persistence Context after the query to reduce stale-entity risks.
 
-Cần một transaction phù hợp, thường đặt `@Transactional` ở application service hoặc cấu hình trên method repository theo policy. `clearAutomatically` có thể detach mọi entity đang managed trong context, không chỉ các OrderLine bị xóa.
+An appropriate transaction is required, typically `@Transactional` on the application service or configured on repository methods per policy. `clearAutomatically` can detach all managed entities in the context, not only the deleted OrderLines.
 
-Nếu method trả 3, điều đó thường có nghĩa bulk query ảnh hưởng ba entity `OrderLine` theo provider/JPA semantics. Không suy ra rằng:
+If the method returns 3, that usually means the bulk query affected three `OrderLine` entities per provider/JPA semantics. Do not infer that:
 
-- Database chỉ chạy đúng một physical SQL trên mọi mapping.
-- Không có trigger xóa thêm row.
-- Không có row nào khác bị cascade.
-- Persistence Context ở các request khác đã được cập nhật.
-- Transaction đã commit thành công chỉ vì query trả số 3.
+- The database ran only a single physical SQL statement across all mappings.
+- No triggers deleted extra rows.
+- No other rows were cascaded.
+- Persistence Contexts in other requests were updated.
+- The transaction already committed successfully just because the query returned 3.
 
-Commit vẫn có thể thất bại sau khi method repository trả về.
+Commit can still fail after the repository method returns.
 
-## 12. Native SQL DELETE và JDBC update count
+## 12. Native SQL DELETE and JDBC Update Counts
 
-Khi dùng native SQL hoặc JDBC thuần, ứng dụng chịu trách nhiệm về câu lệnh và ý nghĩa tham số.
+When using native SQL or plain JDBC, the application is responsible for the statements and parameter meanings.
 
-Ví dụ:
+Example:
 
 ```java
 int affected = em.createNativeQuery(
@@ -645,7 +645,7 @@ int affected = em.createNativeQuery(
 .executeUpdate();
 ```
 
-Ở JDBC thuần:
+In plain JDBC:
 
 ```java
 String sql =
@@ -661,31 +661,31 @@ try (PreparedStatement statement =
 }
 ```
 
-`executeUpdate()` trả về số row bị ảnh hưởng theo JDBC driver/database cho statement đó. Cần hiểu giới hạn:
+`executeUpdate()` returns the affected row count per the JDBC driver/database for that statement. Understand its limits:
 
-- Đây là số row của statement, không phải số entity Java đã từng được load.
-- FK cascade và trigger có thể tác động thêm row mà update count không phản ánh như tổng mọi bảng.
-- Semantics có thể là row matched hoặc changed tùy loại statement, DBMS và driver.
-- Với batch, kết quả từ `executeBatch()` có thể chứa `SUCCESS_NO_INFO` hoặc `EXECUTE_FAILED`, không phải lúc nào cũng là số nguyên chính xác cho từng lệnh.
-- Native SQL không tự áp dụng cascade REMOVE/orphanRemoval của JPA.
-- Entity đã managed trong L1 có thể stale sau khi SQL trực tiếp chạy.
+- This is the statement's row count, not the number of Java entities previously loaded.
+- FK cascades and triggers can affect extra rows not summed across all tables in the update count.
+- Semantics may be rows matched vs. changed depending on statement type, DBMS, and driver.
+- With batching, `executeBatch()` results can contain `SUCCESS_NO_INFO` or `EXECUTE_FAILED`, not always exact integers per command.
+- Native SQL does not automatically apply JPA REMOVE/orphanRemoval cascades.
+- Entities already managed in L1 can go stale after direct SQL runs.
 
-### Không tự suy diễn `affectedRows == 0` là một lỗi duy nhất
+### Do not assume `affectedRows == 0` has a single meaning
 
-`affectedRows == 0` có thể có nhiều nghĩa:
+`affectedRows == 0` can mean several things:
 
-- ID không tồn tại.
-- Điều kiện WHERE không khớp.
-- Entity đã bị xóa bởi transaction khác.
-- Optimistic version predicate không còn đúng.
-- Driver báo số row changed thay vì matched.
-- Câu SQL chỉ update khi giá trị khác.
+- The ID does not exist.
+- The WHERE predicate did not match.
+- The entity was already deleted by another transaction.
+- An optimistic version predicate no longer matched.
+- The driver reports rows changed instead of matched.
+- The SQL only updates when values differ.
 
-Phải xem predicate, version, DBMS và mục tiêu câu lệnh trước khi diễn giải.
+Inspect predicates, versions, DBMS, and statement intent before interpreting.
 
-## 13. Optimistic locking và số hàng DELETE bằng 0
+## 13. Optimistic Locking and a DELETE Count of 0
 
-Entity có `@Version` có thể được xóa bằng câu SQL kèm version cũ:
+An entity with `@Version` can be deleted using SQL carrying the old version:
 
 ```sql
 DELETE FROM products
@@ -693,9 +693,9 @@ WHERE id = ?
   AND version = ?;
 ```
 
-Nếu một transaction khác đã cập nhật version, predicate không còn khớp và database xóa 0 row. Hibernate dùng row count để nhận biết stale state/optimistic locking conflict theo cơ chế provider.
+If another transaction updated the version, the predicate no longer matches and the database deletes 0 rows. Hibernate uses the row count to detect stale state/optimistic locking conflicts per provider mechanisms.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 @Entity
@@ -709,26 +709,26 @@ public class Product {
 }
 ```
 
-Kịch bản:
+Scenario:
 
 ```text
-Transaction A đọc Product#10, version=4
-Transaction B đọc Product#10, version=4
-Transaction B cập nhật và commit, version=5
-Transaction A xóa theo id=10 AND version=4
-Database: 0 row bị xóa
-Hibernate: phát hiện stale/optimistic locking conflict
+Transaction A reads Product#10, version=4
+Transaction B reads Product#10, version=4
+Transaction B updates and commits, version=5
+Transaction A deletes by id=10 AND version=4
+Database: 0 rows deleted
+Hibernate: detects stale/optimistic locking conflict
 ```
 
-Vì vậy, DELETE ảnh hưởng 0 row không phải lúc nào cũng là “không có dữ liệu cần xóa”; nó có thể là dấu hiệu transaction đang thao tác trên snapshot cũ.
+Therefore, a DELETE affecting 0 rows does not always mean "no data to delete"; it can signal the transaction operated on an outdated snapshot.
 
-Không bắt exception rồi tiếp tục sử dụng cùng Persistence Context như chưa có lỗi. Hãy rollback unit of work và nếu use case có thể retry, tải lại state trong transaction mới.
+Do not catch the exception and keep using the same Persistence Context as if nothing failed. Roll back the unit of work and, if the use case supports retry, reload state in a new transaction.
 
-## 14. SQL log của Hibernate: xem câu lệnh thật
+## 14. Hibernate SQL Logs: Viewing Actual Statements
 
-Để hiểu Hibernate thực sự gửi SQL gì, có thể bật logging trong môi trường development.
+To see what SQL Hibernate actually sends, enable logging in development.
 
-### Hibernate 6 với Spring Boot
+### Hibernate 6 with Spring Boot
 
 ```properties
 spring.jpa.show-sql=false
@@ -736,22 +736,22 @@ logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-`org.hibernate.SQL` hiển thị SQL được sinh. Logger `org.hibernate.orm.jdbc.bind` của Hibernate 6 hiển thị tham số JDBC được bind.
+`org.hibernate.SQL` shows generated SQL. Hibernate 6's `org.hibernate.orm.jdbc.bind` logger shows bound JDBC parameters.
 
 ### Hibernate 5
 
-Logger bind thường dùng khác Hibernate 6, ví dụ:
+Commonly used bind loggers differ from Hibernate 6, for example:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.type.descriptor.sql.BasicBinder=TRACE
 ```
 
-Tên logger cụ thể phụ thuộc phiên bản. Hãy đối chiếu cấu hình logging của Hibernate đang dùng, không sao chép tên logger của phiên bản khác rồi kết luận logging bind bị lỗi.
+Exact logger names depend on version. Check logging configuration for your Hibernate version rather than copying another version's logger name and concluding bind logging is broken.
 
-### SQL minh họa
+### Illustrative SQL
 
-Khi xóa một đơn hàng với cascade entity, log có thể gần giống:
+When deleting an order with entity cascade, logs may resemble:
 
 ```sql
 delete from order_lines
@@ -761,32 +761,32 @@ delete from purchase_orders
 where id = ?;
 ```
 
-Bind parameters có thể cho thấy các ID được dùng. Nếu Hibernate batching, log có thể thể hiện lệnh chuẩn bị và tham số theo batch; nếu DB cascade, không nhất thiết thấy child DELETE.
+Bind parameters can show the IDs used. If Hibernate batches, logs can show the prepared statement and batched parameters; if DB cascades, child DELETEs will not necessarily appear.
 
-### SQL log cho biết gì và không cho biết gì?
+### What SQL logs tell you and what they do not
 
-| Có thể quan sát | Không thể kết luận chỉ từ SQL log |
+| Observable | Cannot conclude from SQL logs alone |
 | --- | --- |
-| Bảng nào được nhắc trong statement | Tổng row bị FK cascade xóa |
-| Điều kiện WHERE | Transaction cuối cùng đã commit |
-| Placeholder và tham số bind nếu bật logger | Mọi trigger đã thực thi |
-| Thứ tự statement Hibernate gửi | Toàn bộ side effect ở DB |
-| Có UPDATE soft delete hay DELETE hard delete | Dữ liệu có bị xóa ở cache ngoài ORM |
-| Câu lệnh bulk hay delete từng entity | Mọi managed entity ở session khác đã cập nhật |
+| Which tables are named in statements | Total rows deleted by FK cascade |
+| WHERE predicates | Whether the transaction ultimately committed |
+| Placeholders and bound parameters if logger enabled | All triggers that executed |
+| Statement order sent by Hibernate | All side effects in the DB |
+| Whether UPDATE soft delete or DELETE hard delete | Whether data was evicted in caches outside ORM |
+| Bulk statement vs. per-entity delete | Whether managed entities in other sessions updated |
 
-**Cẩn thận với bind logging:** tham số có thể chứa email, địa chỉ, ID khách hàng, thông tin thanh toán hoặc dữ liệu nhạy cảm. Chỉ bật TRACE trong môi trường được kiểm soát và tắt sau khi chẩn đoán.
+**Be careful with bind logging:** parameters can contain emails, addresses, customer IDs, payment info, or sensitive data. Only enable TRACE in controlled environments and disable it after diagnostics.
 
-## 15. Dùng Hibernate Statistics để đo hoạt động ORM
+## 15. Using Hibernate Statistics to Measure ORM Activity
 
-Hibernate có cơ chế Statistics để quan sát số hoạt động ORM ở cấp SessionFactory. Có thể bật:
+Hibernate has a Statistics mechanism to observe ORM activity counts at the SessionFactory level. It can be enabled:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Hoặc cấu hình tương ứng trong persistence unit/Hibernate properties.
+Or configured via equivalent persistence unit/Hibernate properties.
 
-Lấy statistics từ `SessionFactory`:
+Obtaining statistics from `SessionFactory`:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -799,7 +799,7 @@ Statistics statistics = sessionFactory.getStatistics();
 
 statistics.clear();
 
-// Thực hiện use case xóa ở đây.
+// Execute delete use case here.
 
 System.out.println(
     "Entity delete count = " +
@@ -817,27 +817,27 @@ System.out.println(
 );
 ```
 
-Các chỉ số hữu ích tùy phiên bản Hibernate gồm:
+Useful metrics depending on Hibernate version include:
 
-- `getEntityDeleteCount()`: số thao tác xóa entity mà Hibernate ghi nhận trong statistics.
-- `getCollectionRemoveCount()`: số thao tác remove collection được ghi nhận.
-- `getPrepareStatementCount()`: số prepared statements được chuẩn bị.
-- `getEntityInsertCount()`/`getEntityUpdateCount()`: hữu ích để phát hiện thao tác ngoài dự kiến.
-- Thống kê query/cache nếu được bật và provider hỗ trợ.
+- `getEntityDeleteCount()`: number of entity deletions Hibernate recorded in statistics.
+- `getCollectionRemoveCount()`: number of collection removals recorded.
+- `getPrepareStatementCount()`: number of prepared statements prepared.
+- `getEntityInsertCount()`/`getEntityUpdateCount()`: useful for spotting unexpected operations.
+- Query/cache statistics if enabled and supported by the provider.
 
-### Statistics không phải báo cáo row count vật lý
+### Statistics is not a physical row-count report
 
-Một entity có thể ánh xạ nhiều bảng; một câu SQL có thể tác động nhiều row; database cascade có thể xóa child rows mà Hibernate không phát lệnh xóa riêng; trigger có thể thay đổi bảng khác. Bulk DML cũng có semantics riêng.
+One entity can map to multiple tables; one SQL statement can affect multiple rows; database cascades can delete child rows without Hibernate issuing separate deletes; triggers can modify other tables. Bulk DML also has its own semantics.
 
-Do đó, `entityDeleteCount` **không đồng nghĩa tổng số row database bị xóa**. Dùng Statistics để quan sát hành vi ORM, và dùng SQL/JDBC/DB query để kiểm tra row count thật.
+Thus `entityDeleteCount` **is not synonymous with total database rows deleted**. Use Statistics to observe ORM behavior, and use SQL/JDBC/DB queries to verify real row counts.
 
-Statistics thường được chia sẻ ở phạm vi SessionFactory và có thể bao gồm hoạt động từ nhiều request/transaction đồng thời. Gọi `statistics.clear()` trong ứng dụng đang phục vụ traffic có thể xóa số liệu của luồng khác. Trong production, không dùng reset statistics toàn cục để đo riêng một request nếu không có kiểm soát. Trong integration test chạy tuần tự ở môi trường riêng, việc clear trước/sau test có thể hữu ích.
+Statistics are normally shared at SessionFactory scope and can aggregate activity across concurrent requests/transactions. Calling `statistics.clear()` in a live application serving traffic can wipe metrics from other threads. In production, do not reset global statistics to measure a single request without controls. In sequential integration tests in an isolated environment, clearing before/after tests can be useful.
 
-## 16. `StatementInspector`: quan sát SQL trước khi thực thi
+## 16. `StatementInspector`: Observing SQL Before Execution
 
-Hibernate cung cấp `org.hibernate.resource.jdbc.spi.StatementInspector` để kiểm tra hoặc biến đổi SQL statement trước khi JDBC thực thi, tùy cấu hình.
+Hibernate provides `org.hibernate.resource.jdbc.spi.StatementInspector` to inspect or transform SQL statements before JDBC execution, depending on configuration.
 
-Ví dụ chỉ quan sát:
+Observation-only example:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -848,38 +848,38 @@ public class LoggingStatementInspector
     @Override
     public String inspect(String sql) {
         System.out.println("Hibernate SQL: " + sql);
-        return sql; // Trả nguyên câu lệnh, không thay đổi.
+        return sql; // Return statement unchanged.
     }
 }
 ```
 
-Có thể cấu hình qua property tương ứng:
+Configurable via the corresponding property:
 
 ```properties
 hibernate.session_factory.statement_inspector=com.example.LoggingStatementInspector
 ```
 
-`StatementInspector` hữu ích để thu thập câu SQL Hibernate chuẩn bị, phân loại DELETE/UPDATE/SELECT và kiểm tra có câu SQL nào bất ngờ nhắm tới bảng khác không.
+`StatementInspector` is useful for collecting SQL statements Hibernate prepares, classifying DELETE/UPDATE/SELECT, and checking whether any unexpected SQL targets other tables.
 
-Nhưng inspector nhận **chuỗi SQL**, không phải JDBC update count sau khi statement thực thi. Nó không tự cho biết có bao nhiêu row bị xóa. Muốn đo affected rows, cần quan sát ở tầng JDBC/driver hoặc truy vấn database sau thao tác.
+However, the inspector receives **the SQL string**, not the post-execution JDBC update count. It cannot by itself tell how many rows were deleted. To measure affected rows, observe at the JDBC/driver layer or query the database afterward.
 
-Không chỉnh sửa SQL trong inspector chỉ để log. Việc thay statement có thể làm thay đổi semantics, parameter positions, caching hoặc tính đúng đắn ORM.
+Do not modify SQL inside an inspector merely for logging. Altering statements can break semantics, parameter positions, caching, or ORM correctness.
 
-## 17. Quan sát JDBC update count bằng proxy
+## 17. Observing JDBC Update Counts with a Proxy
 
-Nếu cần biết số row của từng statement, có thể dùng JDBC/DataSource proxy để quan sát lời gọi `executeUpdate`, `executeLargeUpdate` hoặc `executeBatch` và kết quả trả về. Các thư viện như datasource-proxy hoặc P6Spy có thể hỗ trợ logging/metrics tùy cấu hình.
+If you need per-statement row counts, use a JDBC/DataSource proxy to observe `executeUpdate`, `executeLargeUpdate`, or `executeBatch` calls and their return values. Libraries like datasource-proxy or P6Spy can support logging/metrics depending on configuration.
 
-Instrumentation có thể ghi lại:
+Instrumentation can record:
 
 ```text
 SQL statement
-Bind parameters (được che dữ liệu nhạy cảm)
+Bind parameters (sensitive data masked)
 Execution time
-Update count / batch result nếu driver cung cấp
+Update count / batch result if provided by driver
 Transaction/correlation context
 ```
 
-Một bản ghi log minh họa:
+Illustrative log entry:
 
 ```text
 statement = DELETE FROM order_lines WHERE id = ?
@@ -889,32 +889,32 @@ durationMs = 3
 transactionId = ...
 ```
 
-Khi dùng proxy, bảo đảm nó không thay đổi transaction semantics, không log plaintext nhạy cảm và không tạo overhead quá lớn.
+When using a proxy, ensure it does not alter transaction semantics, does not log sensitive plaintext, and does not introduce excessive overhead.
 
-### Batch result có thể không phải con số chính xác
+### Batch results may not be exact numbers
 
-JDBC `executeBatch()` trả mảng kết quả. Giá trị có thể là:
+JDBC `executeBatch()` returns an array of results. Values can be:
 
-- Số hàng bị ảnh hưởng.
-- `Statement.SUCCESS_NO_INFO`: lệnh thành công nhưng không có số hàng chính xác.
-- `Statement.EXECUTE_FAILED`: lệnh thất bại trong batch nếu driver tiếp tục thực thi.
+- Number of affected rows.
+- `Statement.SUCCESS_NO_INFO`: statement succeeded without an exact row count.
+- `Statement.EXECUTE_FAILED`: statement failed in the batch if the driver continued executing.
 
-Vì vậy, nếu Hibernate batching DELETE, một log chỉ có tổng số statement hoặc số batch không nhất thiết đủ để khẳng định từng entity row đã bị xóa bao nhiêu.
+Thus, if Hibernate batches DELETEs, a log showing only statement count or batch count is not necessarily enough to confirm how many individual entity rows were deleted.
 
-JDBC update count thường mô tả statement trực tiếp. FK cascade, trigger, stored procedure và thao tác phát sinh bên trong database có thể không được cộng vào con số đó theo cách mong muốn. Truy vấn lại các bảng liên quan là bước xác minh cần thiết.
+JDBC update counts normally describe direct statements. FK cascades, triggers, stored procedures, and operations occurring inside the database may not be added into that number as desired. Re-querying related tables is a necessary verification step.
 
-## 18. Kiểm chứng hard delete và soft delete
+## 18. Verifying Hard Delete and Soft Delete
 
 ### Hard delete
 
-Hard delete loại bỏ row vật lý:
+Hard delete physically removes the row:
 
 ```sql
 DELETE FROM products
 WHERE id = 10;
 ```
 
-Sau commit, truy vấn theo ID không còn trả row:
+After commit, querying by ID no longer returns the row:
 
 ```sql
 SELECT COUNT(*)
@@ -922,11 +922,11 @@ FROM products
 WHERE id = 10;
 ```
 
-Kỳ vọng: 0.
+Expected: 0.
 
 ### Soft delete
 
-Soft delete giữ row nhưng đánh dấu trạng thái:
+Soft delete keeps the row while marking status:
 
 ```sql
 UPDATE products
@@ -934,7 +934,7 @@ SET deleted = TRUE
 WHERE id = 10;
 ```
 
-Sau commit:
+After commit:
 
 ```sql
 SELECT COUNT(*)
@@ -942,7 +942,7 @@ FROM products
 WHERE id = 10;
 ```
 
-Kết quả vẫn là 1. Query active:
+The result is still 1. Active query:
 
 ```sql
 SELECT COUNT(*)
@@ -951,15 +951,15 @@ WHERE id = 10
   AND deleted = FALSE;
 ```
 
-Kết quả là 0.
+The result is 0.
 
-Do đó, câu hỏi “xóa được bao nhiêu row?” phải phân biệt số row bị xóa vật lý, số row được đánh dấu deleted, số row active giảm và số row audit/history vẫn được giữ.
+Therefore, the question "how many rows were deleted?" must distinguish physically deleted rows, rows marked deleted, active row reduction, and audit/history rows preserved.
 
-### Hibernate soft delete mapping
+### Hibernate soft-delete mappings
 
-Hibernate hỗ trợ nhiều cách triển khai soft delete tùy phiên bản, ví dụ custom SQL qua `@SQLDelete` kết hợp restriction/filter, hoặc annotation `@SoftDelete` trong các phiên bản mới hỗ trợ.
+Hibernate supports several ways to implement soft delete depending on version, such as custom SQL via `@SQLDelete` combined with restrictions/filters, or the `@SoftDelete` annotation in newer supported versions.
 
-Ví dụ khái niệm custom delete SQL:
+Conceptual custom delete SQL example:
 
 ```java
 @SQLDelete(
@@ -972,37 +972,37 @@ public class Product {
 }
 ```
 
-Đây là minh họa Hibernate-specific; SQL phải khớp schema và mapping thực tế, đặc biệt nếu entity dùng `@Version` vì delete SQL có thể cần version predicate. Cơ chế lọc bản ghi deleted khi đọc phải được cấu hình riêng; chỉ thay DELETE thành UPDATE không tự ẩn row khỏi mọi truy vấn.
+This is Hibernate-specific illustration; SQL must match actual schemas and mappings, especially if the entity uses `@Version` because delete SQL may need a version predicate. Filtering out deleted records on reads must be configured separately; merely replacing DELETE with UPDATE does not automatically hide rows from all queries.
 
-Khi đo soft delete, hãy tìm **UPDATE** trong SQL log và đếm cột cờ, không chờ thấy DELETE.
+When measuring soft delete, look for **UPDATE** in SQL logs and count flag columns, rather than expecting a DELETE.
 
-## 19. Kiểm tra trigger, audit và FK cascade ở database
+## 19. Checking Triggers, Audits, and FK Cascades in the Database
 
-Một câu DELETE có thể kích hoạt thêm hành động database:
+A DELETE statement can trigger additional database actions:
 
-- Trigger ghi lịch sử.
-- Trigger xóa dữ liệu phụ.
-- FK cascade xóa child.
-- FK set null cập nhật khóa ngoại.
-- Stored procedure thực hiện nhiều statement.
-- Rule hoặc cơ chế DBMS riêng.
+- Triggers recording history.
+- Triggers deleting secondary data.
+- FK cascade deleting children.
+- FK set null updating foreign keys.
+- Stored procedures executing multiple statements.
+- DBMS-specific rules or mechanisms.
 
-Ví dụ, trigger audit có thể chèn một row:
+For example, an audit trigger can insert a row:
 
 ```sql
 INSERT INTO product_delete_audit(product_id, deleted_at)
 VALUES (OLD.id, CURRENT_TIMESTAMP);
 ```
 
-Sau khi xóa một product, số row trong `products` giảm 1 nhưng số row trong `product_delete_audit` tăng 1. Đây là tác động có chủ đích, không phải lỗi đếm.
+After deleting a product, `products` row count drops by 1 while `product_delete_audit` row count increases by 1. That is an intentional impact, not a counting bug.
 
-Hibernate log câu statement gửi xuống DB; trigger chạy bên trong database engine. Nếu cần biết trigger đã chạy, xem định nghĩa trigger, audit table hoặc công cụ theo dõi của DBMS.
+Hibernate logs the statements it sends to the DB; triggers run inside the database engine. To know whether triggers fired, check trigger definitions, audit tables, or DBMS monitoring tools.
 
-Để xác minh kết quả, hãy đảm bảo transaction xóa đã commit; mở transaction/connection đọc mới theo routing phù hợp; truy vấn các bảng cha, con, bảng nối và audit. Nếu đọc replica, kiểm tra replication lag. Một truy vấn trong chính transaction xóa trước commit không chứng minh dữ liệu đã bền vững sau commit.
+To verify results, ensure the delete transaction committed; open a new read transaction/connection with appropriate routing; query parent, child, join, and audit tables. If reading from a replica, account for replication lag. A query inside the deleting transaction itself prior to commit does not prove data is durable after commit.
 
-## 20. Thứ tự SQL và khóa ngoại
+## 20. SQL Ordering and Foreign Keys
 
-Khi xóa parent có child FK mà không có cascade, database yêu cầu xử lý đúng thứ tự:
+When deleting a parent with child FKs without cascade, the database requires proper order:
 
 ```sql
 DELETE FROM order_lines
@@ -1012,24 +1012,24 @@ DELETE FROM purchase_orders
 WHERE id = 100;
 ```
 
-Nếu xóa parent trước, database có thể trả lỗi foreign key constraint vì child còn tham chiếu.
+If deleting parent first, the database can return a foreign key constraint error because children still reference it.
 
-Hibernate thường sắp xếp các action trong flush theo dependency và mapping, nhưng không nên phụ thuộc vào một thứ tự SQL cụ thể khi không cần. Nếu có nhiều association, vòng tham chiếu hoặc constraint deferred, hãy kiểm tra SQL thực tế và DDL.
+Hibernate normally orders actions during flush by dependencies and mappings, yet you should not rely on a specific SQL order unnecessarily. With multiple associations, circular references, or deferred constraints, inspect actual SQL and DDL.
 
-Ví dụ một use case có ba child rows bị xóa, một parent row bị xóa, ba join rows bị xóa và một audit row được tạo. Báo cáo nên ghi theo bảng và loại thao tác, không chỉ một tổng duy nhất.
+For example, one use case might have three child rows deleted, one parent row deleted, three join rows deleted, and one audit row inserted. Reports should record counts per table and operation type, not just one combined total.
 
-## 21. Kiểm thử integration: xác nhận cả dữ liệu và SQL
+## 21. Integration Testing: Verifying Both Data and SQL
 
-Một kiểm thử tốt cho delete cần xác minh:
+A thorough test for deletion should verify:
 
-1. Trạng thái dữ liệu trước thao tác.
-2. Thao tác xóa được gọi trong transaction đúng.
-3. Kết quả sau commit từ một context mới.
-4. Số row ở các bảng liên quan.
-5. SQL/log nếu test cần xác nhận chiến lược ORM cụ thể.
-6. Trường hợp lỗi/rollback nếu use case yêu cầu.
+1. Data state prior to the operation.
+2. Delete operation invoked inside the right transaction.
+3. Result after commit from a new context.
+4. Row counts in all related tables.
+5. SQL/logs if the test must confirm a specific ORM strategy.
+6. Error/rollback cases if the use case requires them.
 
-### Ví dụ kiểm thử bằng JPA
+### JPA test example
 
 ```java
 @Test
@@ -1041,21 +1041,21 @@ void deletingOrderRemovesItsLines() {
 
     deleteOrderInTransaction(orderId);
 
-    // Đọc trong context/transaction mới.
+    // Read in a new context/transaction.
     assertEquals(0L, countOrder(orderId));
     assertEquals(0L, countLines(orderId));
 }
 ```
 
-Đây là pseudo-test minh họa; helper `createOrderWithThreeLines`, `deleteOrderInTransaction` và count methods phải thực sự mở/commit các transaction tương ứng. Không dùng cùng một managed instance để kết luận dữ liệu DB đã bị xóa.
+This is an illustrative pseudo-test; helpers `createOrderWithThreeLines`, `deleteOrderInTransaction`, and count methods must actually open/commit their respective transactions. Do not use the same managed instance to conclude DB data was deleted.
 
-Nếu mục tiêu là xác minh Hibernate phát delete từng child hay dựa vào database cascade, có thể kết hợp SQL logger hoặc StatementInspector, Hibernate Statistics, JDBC proxy và truy vấn SQL sau commit.
+If the goal is verifying whether Hibernate emits per-child deletes or relies on database cascade, combine SQL loggers or `StatementInspector`, Hibernate Statistics, JDBC proxies, and post-commit SQL queries.
 
-Không nên khóa test vào đúng số câu SQL nếu batching, dialect hoặc Hibernate version có thể thay đổi mà semantics dữ liệu vẫn đúng. Chỉ assert SQL shape khi đó thực sự là yêu cầu kiến trúc/performance của hệ thống.
+Do not lock tests to exact SQL statement counts if batching, dialects, or Hibernate versions may change while data semantics remain right. Only assert exact SQL shapes when that is genuinely an architectural/performance requirement of the system.
 
-### Kiểm tra rollback
+### Verifying rollback
 
-Ví dụ một thao tác xóa child rồi gặp lỗi trước commit. Nếu transaction rollback, row phải còn:
+For example, an operation deletes children and then hits an error before commit. If the transaction rolls back, rows must remain:
 
 ```text
 Before: order_lines = 3
@@ -1064,9 +1064,9 @@ Rollback
 After in new transaction: order_lines = 3
 ```
 
-Đây là phép kiểm chứng atomicity. SQL DELETE có thể đã xuất hiện trong log trước rollback; điều đó **không có nghĩa dữ liệu đã bị xóa bền vững**.
+This verifies atomicity. SQL DELETEs may have appeared in logs before rollback; that **does not mean the data was durably deleted**.
 
-## 22. Đếm số hàng qua JPA query
+## 22. Counting Rows via JPA Queries
 
 JPQL count query:
 
@@ -1080,22 +1080,22 @@ long count = em.createQuery(
 .getSingleResult();
 ```
 
-Nếu dùng Spring Data repository:
+Using a Spring Data repository:
 
 ```java
 long countByPurchaseOrderId(Long orderId);
 ```
 
-Cần chú ý:
+Keep in mind:
 
-- `count(entity)` đếm entity theo query semantics, không phải mọi physical row trong tất cả bảng mapping.
-- Nếu entity dùng inheritance strategy nhiều bảng, một entity có thể tương ứng nhiều physical rows.
-- Nếu query có join làm nhân dòng, dùng `count(distinct ...)` khi mục tiêu là đếm entity duy nhất.
-- Nếu soft delete/filter được áp dụng, query có thể chỉ đếm active entities.
-- Nếu tenant filter được bật, count có thể chỉ thuộc tenant hiện tại.
-- Nếu cần kiểm tra physical rows, SQL trực tiếp vào từng bảng là bằng chứng rõ hơn.
+- `count(entity)` counts entities per query semantics, not all physical rows across all mapped tables.
+- If an entity uses multi-table inheritance, one entity can correspond to multiple physical rows.
+- If a query includes joins that multiply rows, use `count(distinct ...)` when aiming to count unique entities.
+- If soft delete/filters are active, the query may count only active entities.
+- If tenant filters are enabled, counts may include only the current tenant.
+- To verify physical rows, direct SQL against each table provides clearer evidence.
 
-Ví dụ join có thể nhân kết quả:
+Example where a join multiplies results:
 
 ```sql
 SELECT COUNT(DISTINCT o.id)
@@ -1103,11 +1103,11 @@ FROM purchase_orders o
 JOIN order_lines l ON l.purchase_order_id = o.id;
 ```
 
-Sử dụng count đúng mục tiêu, tránh nhầm số dòng kết quả join với số entity hoặc số row bảng gốc.
+Use counts appropriate to your goal, avoiding confusing joined result row counts with entity counts or root table row counts.
 
-## 23. Bulk delete trong Spring Data: flush và clear là một phần của kiểm chứng
+## 23. Bulk Delete in Spring Data: Flush and Clear Are Part of Verification
 
-Ví dụ repository:
+Repository example:
 
 ```java
 @Modifying(
@@ -1133,21 +1133,21 @@ public int removeLines(Long orderId) {
 }
 ```
 
-Trong ví dụ này, `clearAutomatically` có thể khiến entity khác đang managed trong cùng Persistence Context cũng bị detach. Ngoài ra, query count sau bulk delete vẫn chịu transaction isolation và query semantics. Nếu cần dùng các entity khác sau thao tác, hãy xem xét thiết kế service/transaction hoặc tránh clear toàn bộ context.
+In this example, `clearAutomatically` can cause other managed entities in the same Persistence Context to become detached as well. Furthermore, count queries after bulk delete remain subject to transaction isolation and query semantics. If other entities are needed afterward, review service/transaction design or avoid clearing the entire context.
 
-Không trả `before - after` như một “số row SQL chính xác” nếu query filter, concurrent writers hoặc DB cascade làm thay đổi phạm vi. Hãy nêu rõ đó là **chênh lệch entity được đếm theo JPQL**.
+Do not return `before - after` as an "exact SQL row count" if query filters, concurrent writers, or DB cascades change the scope. State clearly that it is **the entity count difference measured by JPQL**.
 
-## 24. Batching DELETE và cách đọc số liệu
+## 24. Batching DELETEs and Reading the Metrics
 
-Hibernate có thể gom nhiều câu DELETE vào JDBC batch nếu cấu hình batching và mapping cho phép. Khi đó:
+Hibernate can group multiple DELETEs into JDBC batches if batching config and mappings permit. Then:
 
-- SQL logger có thể cho thấy statement được chuẩn bị và bind nhiều bộ tham số.
-- JDBC driver trả kết quả batch.
-- Một số driver trả số hàng cụ thể, số khác có thể trả `SUCCESS_NO_INFO`.
-- Một lần flush có thể gửi nhiều batch.
-- Thứ tự batch chịu ảnh hưởng dependency giữa entity và FK.
+- SQL logs may show one prepared statement bound with multiple parameter sets.
+- The JDBC driver returns batch results.
+- Some drivers return exact row counts, while others may return `SUCCESS_NO_INFO`.
+- A single flush may send multiple batches.
+- Batch ordering is influenced by dependencies between entities and FKs.
 
-Ví dụ cấu hình Hibernate:
+Hibernate configuration example:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -1155,191 +1155,191 @@ hibernate.order_updates=true
 hibernate.order_inserts=true
 ```
 
-Các property này minh họa cấu hình batching/sắp xếp DML; khả năng batch DELETE cụ thể còn phụ thuộc Hibernate version, identifier strategy, driver và mapping. `order_updates` không phải lời bảo đảm mọi DELETE sẽ được sắp xếp theo ý muốn.
+These properties illustrate batching/DML ordering configuration; exact DELETE batching capability also depends on Hibernate version, identifier strategy, driver, and mapping. `order_updates` is not a guarantee that every DELETE will be ordered as desired.
 
-### Vì sao số statement khác số row?
+### Why does statement count differ from row count?
 
-Một batch có 50 executions có thể xóa 50 rows, nhưng cũng có thể có execution ảnh hưởng 0 hoặc nhiều row tùy câu lệnh. Ngược lại, một DELETE theo điều kiện có thể xóa hàng trăm row chỉ với một statement.
+One batch with 50 executions might delete 50 rows, yet an execution can also affect 0 or many rows depending on the statement. Conversely, a single conditional DELETE can remove hundreds of rows with one statement.
 
-Phân biệt:
+Distinguish:
 
-- Số SQL statement được gửi.
-- Số execution trong batch.
-- Số row được báo cáo bởi driver.
-- Số entity lifecycle delete Hibernate ghi nhận.
-- Số physical rows thực tế còn lại sau commit.
+- SQL statements sent.
+- Executions inside a batch.
+- Row counts reported by the driver.
+- Entity lifecycle deletes recorded by Hibernate.
+- Actual physical rows remaining after commit.
 
-## 25. Các trường hợp mapping đặc biệt
+## 25. Special Mapping Cases
 
 ### Inheritance
 
-Với `InheritanceType.JOINED`, một entity subclass có thể có dữ liệu trong bảng base và bảng subclass. Xóa một entity có thể cần xóa nhiều physical rows. Đếm entity bằng JPQL không nhất thiết bằng tổng số row SQL.
+With `InheritanceType.JOINED`, a subclass entity can have data in both base and subclass tables. Deleting one entity may require deleting multiple physical rows. Counting entities with JPQL does not necessarily equal total SQL rows.
 
-### Secondary table
+### Secondary tables
 
-Entity dùng `@SecondaryTable` có thể có dữ liệu ở nhiều bảng. Xóa một entity có thể tác động tới row của bảng chính và bảng phụ. Hãy đếm cả hai.
+Entities using `@SecondaryTable` can store data across multiple tables. Deleting one entity can affect rows in primary and secondary tables. Count both.
 
-### Collection table
+### Collection tables
 
-`@ElementCollection` lưu giá trị trong bảng riêng. Xóa owner hoặc clear collection có thể xóa các row đó. Kiểm tra collection table trực tiếp.
+`@ElementCollection` stores values in a separate table. Deleting the owner or clearing the collection can delete those rows. Check the collection table directly.
 
-### Many-to-many join table
+### Many-to-many join tables
 
-Xóa một association xóa row bảng nối; entity ở hai đầu có thể vẫn tồn tại. Đừng cộng số join rows thành số entity đã xóa.
+Deleting an association removes join table rows; entities at both ends may still exist. Do not add join row counts into deleted entity counts.
 
 ### Soft delete
 
-SQL có thể là UPDATE; row vật lý vẫn còn. Đếm active/deleted theo cột trạng thái.
+SQL may be an UPDATE; physical rows remain. Count active/deleted rows by status columns.
 
-### Database trigger và FK action
+### Database triggers and FK actions
 
-Các thay đổi phát sinh bên trong DB có thể không được hiển thị như statement JDBC riêng. Truy vấn bảng liên quan/audit để xác minh.
+Changes occurring inside the DB may not appear as separate JDBC statements. Query related/audit tables to verify.
 
-## 26. Những lỗi thường gặp khi kiểm chứng tác động xóa
+## 26. Common Mistakes When Verifying Deletion Impact
 
-### Lỗi 1: chỉ xem log có DELETE hay không
+### Mistake 1: only checking whether logs contain DELETE
 
-Có DELETE trong log không chứng minh transaction đã commit; không thấy child DELETE cũng không chứng minh child còn tồn tại nếu database cascade xử lý.
+Seeing DELETE in logs does not prove the transaction committed; not seeing child DELETEs does not prove children remain if database cascade handled them.
 
-**Cách sửa:** kiểm tra SQL, trạng thái commit và số row sau commit ở từng bảng.
+**Fix:** verify SQL, commit status, and post-commit row counts in each table.
 
-### Lỗi 2: chỉ đếm bảng cha
+### Mistake 2: only counting the parent table
 
-Parent count về 0 nhưng child/join/collection rows có thể còn hoặc đã được cascade theo cách không nhìn thấy.
+Parent count reaches 0 while child/join/collection rows may still remain or have been cascaded invisibly.
 
-**Cách sửa:** lập danh sách tất cả bảng liên quan và đếm theo foreign key/owner ID.
+**Fix:** list every related table and count by foreign key/owner ID.
 
-### Lỗi 3: nhầm cascade REMOVE với FK ON DELETE CASCADE
+### Mistake 3: confusing REMOVE cascade with FK ON DELETE CASCADE
 
-Một cơ chế do JPA/provider điều phối, một cơ chế do database thực thi.
+One is coordinated by JPA/provider, while the other is executed by the database.
 
-**Cách sửa:** kiểm tra cả annotation/mapping và DDL FK thật.
+**Fix:** inspect both Java annotations/mappings and actual FK DDL.
 
-### Lỗi 4: dùng bulk JPQL rồi mong callback chạy
+### Mistake 4: using bulk JPQL expecting callbacks to run
 
-Bulk DML không gọi lifecycle remove cho từng entity như `EntityManager.remove`.
+Bulk DML does not run per-entity remove lifecycles like `EntityManager.remove`.
 
-**Cách sửa:** nếu cần callback/cascade, dùng entity lifecycle hoặc triển khai bulk side effects tường minh.
+**Fix:** if callbacks/cascades are needed, use entity lifecycles or implement bulk side effects explicitly.
 
-### Lỗi 5: quên Persistence Context sau bulk delete
+### Mistake 5: forgetting the Persistence Context after bulk delete
 
-Entity đã tải trong L1 có thể vẫn giữ state cũ.
+Entities already loaded in L1 can still retain old state.
 
-**Cách sửa:** flush trước, clear/refresh hoặc kết thúc context theo phạm vi phù hợp.
+**Fix:** flush beforehand, clear/refresh or close context per appropriate scope.
 
-### Lỗi 6: coi `executeUpdate()` là tổng row của mọi bảng
+### Mistake 6: treating `executeUpdate()` as total rows across all tables
 
-JDBC update count và JPQL affected entity count không bao gồm chắc chắn mọi FK cascade/trigger.
+JDBC update counts and JPQL affected entity counts do not reliably include all FK cascades/triggers.
 
-**Cách sửa:** xác minh từng bảng bằng query hoặc audit.
+**Fix:** verify per table via queries or audits.
 
-### Lỗi 7: cho rằng DELETE log nghĩa là dữ liệu đã bị xóa vĩnh viễn
+### Mistake 7: thinking a DELETE log means data is permanently deleted
 
-Transaction có thể rollback sau khi DELETE đã chạy.
+Transactions can roll back after DELETE has executed.
 
-**Cách sửa:** xác nhận commit và truy vấn trong transaction mới.
+**Fix:** confirm commit and query in a new transaction.
 
-### Lỗi 8: kiểm tra trước/sau trong cùng Persistence Context rồi tin cache
+### Mistake 8: checking before/after in the same Persistence Context and trusting caches
 
-L1, query cache hoặc filter có thể ảnh hưởng kết quả; object managed có thể stale.
+L1, query caches, or filters can affect results; managed objects may be stale.
 
-**Cách sửa:** dùng truy vấn physical SQL hoặc EntityManager mới sau commit khi cần xác minh DB.
+**Fix:** use physical SQL queries or a new EntityManager after commit when verifying DB state.
 
-### Lỗi 9: đếm toàn bảng trong môi trường có traffic
+### Mistake 9: counting whole tables in live traffic
 
-Transaction khác có thể thêm/xóa dữ liệu trong lúc đo.
+Other transactions can insert/delete data during measurement.
 
-**Cách sửa:** lọc theo ID/tenant/business key và dùng fixture hoặc snapshot nhất quán.
+**Fix:** filter by ID/tenant/business key and use isolated fixtures or consistent snapshots.
 
-### Lỗi 10: nhầm xóa liên kết với xóa entity
+### Mistake 10: confusing link deletion with entity deletion
 
-Gỡ tag khỏi article chỉ xóa row bảng nối; tag vẫn tồn tại.
+Removing a tag from an article only deletes the join table row; the tag still exists.
 
-**Cách sửa:** đếm riêng bảng nối và bảng entity đích.
+**Fix:** count join tables and target entity tables separately.
 
-### Lỗi 11: soft delete nhưng truy vấn chỉ đếm row vật lý
+### Mistake 11: soft deleting while counting only physical rows
 
-Row vẫn còn nên count không giảm.
+Rows remain, so total counts do not drop.
 
-**Cách sửa:** đếm active/deleted theo cờ hoặc timestamp và xác nhận SQL là UPDATE.
+**Fix:** count active/deleted by flag or timestamp and verify SQL is UPDATE.
 
-### Lỗi 12: bỏ qua FK constraint khi bulk delete
+### Mistake 12: ignoring FK constraints during bulk delete
 
-Bulk DML không đi qua cascade entity, có thể bị FK từ chối.
+Bulk DML does not walk entity cascades and can be rejected by FKs.
 
-**Cách sửa:** xử lý child trước, dùng FK cascade đã cấu hình hoặc chọn entity lifecycle đúng.
+**Fix:** handle children first, use configured FK cascades, or pick the right entity lifecycle.
 
-### Lỗi 13: dùng Hibernate Statistics làm số row chính xác
+### Mistake 13: treating Hibernate Statistics as exact physical row counts
 
-Statistics phản ánh sự kiện/hoạt động ORM, không phải tổng physical row của DB.
+Statistics reflect ORM events/activity, not total physical DB rows.
 
-**Cách sửa:** kết hợp Statistics với JDBC row counts và DB queries.
+**Fix:** combine Statistics with JDBC row counts and DB queries.
 
-### Lỗi 14: log bind parameter nhạy cảm
+### Mistake 14: logging sensitive bind parameters
 
-TRACE có thể làm lộ dữ liệu cá nhân hoặc token.
+TRACE can expose personal data or tokens.
 
-**Cách sửa:** mask/ẩn parameter, chỉ bật log trong môi trường an toàn và tắt sau chẩn đoán.
+**Fix:** mask/redact parameters, enable only in safe environments, and disable after diagnostics.
 
-### Lỗi 15: nghĩ row count 0 chỉ có nghĩa không tồn tại
+### Mistake 15: thinking a row count of 0 only means nonexistent
 
-DELETE với `WHERE id=? AND version=?` có thể ảnh hưởng 0 row vì version đã đổi.
+A DELETE with `WHERE id=? AND version=?` can affect 0 rows because the version changed.
 
-**Cách sửa:** phân loại stale state/conflict thay vì luôn báo “không tồn tại”.
+**Fix:** classify stale state/conflicts instead of always reporting "not found."
 
-### Lỗi 16: giả định batch luôn trả số row cụ thể
+### Mistake 16: assuming batching always returns exact row counts
 
-Driver có thể trả `SUCCESS_NO_INFO` hoặc kết quả batch khác.
+Drivers can return `SUCCESS_NO_INFO` or other batch results.
 
-**Cách sửa:** diễn giải batch count theo JDBC driver; dùng kiểm tra dữ liệu sau commit làm bằng chứng cuối.
+**Fix:** interpret batch counts per JDBC driver; use post-commit data checks as final proof.
 
-## 27. Quy trình kiểm chứng một thao tác xóa từ đầu đến cuối
+## 27. End-to-End Verification Process for a Delete Operation
 
-Có thể áp dụng quy trình sau trong development hoặc integration test:
+You can apply the following workflow in development or integration tests:
 
-**Bước 1 — Viết rõ kỳ vọng nghiệp vụ**
+**Step 1 — State business expectations clearly**
 
-Ví dụ: xóa một PurchaseOrder phải xóa 1 parent, 3 OrderLine, 3 association rows; giữ nguyên các Product/Tag được chia sẻ.
+For example: deleting a `PurchaseOrder` must delete 1 parent, 3 `OrderLine`s, 3 association rows; leave shared `Product`/`Tag` entities untouched.
 
-**Bước 2 — Xác định mapping và DDL**
+**Step 2 — Inspect mappings and DDL**
 
-Kiểm tra `CascadeType.REMOVE`, `orphanRemoval`, owning side, join table, FK, `ON DELETE CASCADE` và soft-delete policy.
+Check `CascadeType.REMOVE`, `orphanRemoval`, owning sides, join tables, FKs, `ON DELETE CASCADE`, and soft-delete policies.
 
-**Bước 3 — Lấy baseline**
+**Step 3 — Capture baseline**
 
-Đếm theo ID/tenant ở từng bảng có liên quan, lưu kết quả.
+Count by ID/tenant across every related table and save results.
 
-**Bước 4 — Thực hiện trong transaction đúng**
+**Step 4 — Execute in the proper transaction**
 
-Gọi API JPA/Hibernate hoặc bulk/native SQL đúng với mục tiêu. Ghi correlation ID nếu cần liên kết log.
+Invoke the JPA/Hibernate API or bulk/native SQL matching the goal. Record correlation IDs if linking logs.
 
-**Bước 5 — Quan sát SQL**
+**Step 5 — Observe SQL**
 
-Bật SQL logging/StatementInspector hoặc JDBC proxy trong môi trường kiểm thử. Xem câu lệnh, predicate, tham số đã che dữ liệu nhạy cảm và batch behavior.
+Enable SQL logging/`StatementInspector` or a JDBC proxy in test environments. Inspect statements, predicates, redacted parameters, and batching behavior.
 
-**Bước 6 — Quan sát row/entity count**
+**Step 6 — Observe row/entity counts**
 
-Dùng Hibernate Statistics để biết ORM ghi nhận bao nhiêu entity/collection operation; dùng JDBC update count khi cần số row statement; không đánh đồng hai loại.
+Use Hibernate Statistics to see how many entity/collection operations the ORM recorded; use JDBC update counts for statement row counts; do not equate the two.
 
-**Bước 7 — Xác nhận transaction**
+**Step 7 — Confirm transaction**
 
-Đảm bảo commit thành công. Nếu rollback, dữ liệu có thể vẫn còn dù SQL DELETE đã xuất hiện trong log.
+Verify commit succeeded. If rolled back, data may remain even though SQL DELETE appeared in logs.
 
-**Bước 8 — Đọc lại từ DB**
+**Step 8 — Re-read from DB**
 
-Trong transaction/context mới, đếm từng bảng và kiểm tra row cha, con, bảng nối, collection table, audit/soft-delete.
+In a new transaction/context, count every table and check parent, child, join, collection, and audit/soft-delete rows.
 
-**Bước 9 — So sánh với kỳ vọng**
+**Step 9 — Compare against expectations**
 
-Ghi rõ chênh lệch theo bảng và giải thích row phát sinh do trigger/FK/soft delete nếu có.
+Record differences per table and explain extra rows from triggers/FKs/soft deletes if present.
 
-**Bước 10 — Kiểm tra lỗi và concurrency**
+**Step 10 — Test errors and concurrency**
 
-Thử rollback, FK violation, optimistic conflict và hai thao tác xóa đồng thời khi đó là rủi ro của use case.
+Test rollbacks, FK violations, optimistic conflicts, and two concurrent deletes when those are risks for the use case.
 
-## 28. Ví dụ báo cáo kết quả kiểm chứng
+## 28. Example Verification Report
 
-Một báo cáo kỹ thuật nên tách từng loại số liệu:
+A technical report should separate each metric type:
 
 ```text
 Use case: delete PurchaseOrder#100
@@ -1372,81 +1372,81 @@ Conclusion:
     Audit row was created.
 ```
 
-Các dấu ba chấm là chỗ điền số đo thực tế. Không tạo số giả để báo cáo. Nếu database FK cascade thực hiện child deletion, phần Observed SQL phải ghi rõ chỉ thấy parent DELETE trong JDBC log và child count được xác minh bằng truy vấn sau commit.
+Ellipses indicate where actual measured numbers belong. Do not fabricate numbers for reports. If a database FK cascade performed child deletion, Observed SQL must explicitly note that only the parent DELETE appeared in JDBC logs and child counts were verified by post-commit queries.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**1. Vì sao một câu DELETE trong SQL log chưa chứng minh toàn bộ entity graph đã bị xóa?**
+**1. Why doesn't a single DELETE statement in SQL logs prove the whole entity graph was deleted?**
 
-Vì child có thể còn, được xóa bởi FK cascade, bị giữ lại theo mapping hoặc transaction có thể rollback. Cần kiểm tra từng bảng và commit outcome.
+Because children might remain, might have been deleted by FK cascade, might be retained per mapping, or the transaction might roll back. Check each table and commit outcome.
 
-**2. `CascadeType.REMOVE` khác `ON DELETE CASCADE` thế nào?**
+**2. How does `CascadeType.REMOVE` differ from `ON DELETE CASCADE`?**
 
-Cascade REMOVE là lifecycle propagation ở tầng JPA/Hibernate; ON DELETE CASCADE là referential action ở database.
+Cascade REMOVE is lifecycle propagation at the JPA/Hibernate layer; `ON DELETE CASCADE` is a referential action in the database.
 
-**3. `orphanRemoval = true` có tác động gì khi xóa child khỏi collection?**
+**3. What effect does `orphanRemoval = true` have when removing a child from a collection?**
 
-Child bị orphan có thể được xóa khỏi database theo lifecycle semantics, thay vì chỉ bị gỡ khỏi collection trong bộ nhớ.
+The orphaned child can be deleted from the database per lifecycle semantics, rather than merely removed from the in-memory collection.
 
-**4. Gỡ một Tag khỏi Article many-to-many có cần xóa Tag entity không?**
+**4. Does removing a Tag from a many-to-many Article require deleting the Tag entity?**
 
-Thông thường không. Nó chỉ xóa row association trong bảng nối; Tag có thể được các Article khác dùng.
+Normally no. It only deletes the association row in the join table; the Tag may be used by other Articles.
 
-**5. `executeUpdate()` của bulk JPQL trả về điều gì?**
+**5. What does bulk JPQL `executeUpdate()` return?**
 
-Số entity bị ảnh hưởng theo semantics bulk operation của JPA/provider, không phải tổng mọi physical rows do trigger/FK cascade.
+The number of affected entities per JPA/provider bulk operation semantics, not the sum of all physical rows touched by triggers/FK cascades.
 
-**6. Bulk JPQL DELETE có gọi `@PreRemove` cho từng entity không?**
+**6. Does bulk JPQL DELETE invoke `@PreRemove` for each entity?**
 
-Không theo lifecycle remove từng entity. Bulk DML bỏ qua callback/cascade entity thông thường.
+No, not per entity removal lifecycle. Bulk DML bypasses normal entity callbacks/cascades.
 
-**7. Vì sao cần clear/refresh sau native hoặc bulk delete?**
+**7. Why is clear/refresh needed after native or bulk delete?**
 
-Entity đã tải trong Persistence Context có thể vẫn giữ state cũ sau khi database bị thay đổi trực tiếp.
+Entities already loaded in the Persistence Context can still hold stale state after the database was modified directly.
 
-**8. `em.flush()` có đồng nghĩa transaction đã commit không?**
+**8. Does `em.flush()` mean the transaction has committed?**
 
-Không. Flush gửi SQL pending trong transaction; rollback vẫn có thể hủy các thay đổi đó.
+No. Flush sends pending SQL inside the transaction; rollback can still undo those changes.
 
-**9. JDBC update count có chắc bao gồm child rows do FK cascade không?**
+**9. Does JDBC update count reliably include child rows deleted by FK cascade?**
 
-Không nên giả định vậy. Update count thường mô tả statement trực tiếp; hãy truy vấn từng bảng để xác minh.
+Do not assume so. Update counts usually describe the direct statement; query each table to verify.
 
-**10. Hibernate Statistics có phải tổng số physical rows bị xóa không?**
+**10. Is Hibernate Statistics the total number of physical rows deleted?**
 
-Không. Nó phản ánh hoạt động ORM, ví dụ entity delete/collection remove, không phải mọi row thay đổi ở database.
+No. It reflects ORM activity, such as entity deletes/collection removals, not every row changed in the database.
 
-**11. Nếu DELETE có `WHERE id=? AND version=?` trả 0 row thì có thể là gì?**
+**11. If a DELETE with `WHERE id=? AND version=?` returns 0 rows, what could it mean?**
 
-Có thể entity không tồn tại hoặc version đã đổi, gây optimistic locking conflict/stale state.
+The entity might not exist or its version changed, indicating an optimistic locking conflict/stale state.
 
-**12. Soft delete có làm row count vật lý giảm không?**
+**12. Does soft delete reduce physical row counts?**
 
-Không nhất thiết. Soft delete thường UPDATE cờ hoặc timestamp; row vẫn tồn tại nhưng không còn active.
+Not necessarily. Soft delete usually UPDATEs a flag or timestamp; the row remains, though no longer active.
 
-**13. Vì sao phải đọc lại trong transaction/context mới sau commit?**
+**13. Why must we re-read in a new transaction/context after commit?**
 
-Để tránh dựa vào managed state/cache của Persistence Context cũ và xác minh dữ liệu đã được commit thực sự.
+To avoid relying on managed state/caches of the old Persistence Context and verify data actually committed.
 
-**14. `StatementInspector` có cho biết số row bị xóa không?**
+**14. Does `StatementInspector` report how many rows were deleted?**
 
-Không. Nó quan sát/kiểm tra SQL trước khi thực thi; cần JDBC instrumentation hoặc truy vấn DB để biết affected rows.
+No. It observes/inspects SQL before execution; JDBC instrumentation or DB queries are needed for affected rows.
 
-**15. Vì sao số statement không bằng số row?**
+**15. Why does statement count not equal row count?**
 
-Một statement có thể xóa nhiều row, nhiều statement có thể xóa một row mỗi lần, và batching/trigger/FK cascade làm số liệu khác nhau.
+One statement can delete many rows, many statements can delete one row each, and batching/triggers/FK cascades make counts differ.
 
-## 30. Ghi nhớ
+## 30. Takeaways
 
-- **Xác định semantics xóa trước khi đo:** entity delete, cascade, orphan removal, unlink, database cascade, bulk delete và soft delete là các hành vi khác nhau.
-- **Đếm theo từng bảng và theo khóa cụ thể:** parent count không đại diện child, join table hoặc collection table.
-- **SQL log cho biết câu lệnh Hibernate gửi**, không chứng minh transaction đã commit hoặc tổng tác động bên trong database.
-- **Hibernate Statistics đo hoạt động ORM**, không phải tổng physical row count.
-- **JDBC update count đo kết quả statement/batch theo driver**, không mặc nhiên bao gồm mọi trigger/FK cascade.
-- **Bulk JPQL/native SQL bỏ qua lifecycle từng entity** và có thể làm Persistence Context stale; cần xử lý flush/clear/refresh có chủ đích.
-- **FK cascade và trigger phải được xác minh ở database**, không suy ra từ annotation.
-- **Optimistic version predicate có thể làm DELETE ảnh hưởng 0 row**, báo hiệu stale state thay vì chỉ đơn giản là không tồn tại.
-- **Flush khác commit:** SQL DELETE đã chạy vẫn có thể rollback.
-- **Bằng chứng cuối cùng cho dữ liệu đã xóa là trạng thái database sau commit**, được đọc lại trong context phù hợp.
+- **Define delete semantics before measuring:** entity delete, cascade, orphan removal, unlinking, database cascade, bulk delete, and soft delete are distinct behaviors.
+- **Count per table and by specific keys:** parent counts do not represent children, join tables, or collection tables.
+- **SQL logs show statements Hibernate sent**, without proving transaction commit or full internal database effects.
+- **Hibernate Statistics measures ORM activity**, not total physical row counts.
+- **JDBC update counts measure statement/batch results per driver**, not automatically including triggers/FK cascades.
+- **Bulk JPQL/native SQL bypasses per-entity lifecycles** and can leave the Persistence Context stale; handle flush/clear/refresh deliberately.
+- **FK cascades and triggers must be verified in the database**, not inferred from annotations.
+- **Optimistic version predicates can cause DELETE to affect 0 rows**, signaling stale state rather than simply nonexistence.
+- **Flush differs from commit:** executed SQL DELETEs can still roll back.
+- **The ultimate proof of deleted data is database state after commit**, re-read in an appropriate context.
 
-Muốn biết một thao tác xóa trong Hibernate có đúng hay không, hãy đối chiếu **ý nghĩa nghiệp vụ, mapping, SQL thực tế, số hàng và kết quả sau commit**. Không một chỉ số đơn lẻ nào mô tả đầy đủ toàn bộ tác động. Khi mỗi bảng có kỳ vọng rõ ràng và số liệu được đo đúng tầng, việc kiểm chứng cascade và delete trở nên minh bạch, có thể giải thích và tái hiện trong kiểm thử.
+To know whether a delete operation in Hibernate behaves accurately, cross-check **business intent, mappings, actual SQL, row counts, and post-commit results**. No single metric captures the full impact. When every table has clear expectations and metrics are measured at the right layer, verifying cascades and deletes becomes transparent, explainable, and reproducible in tests.

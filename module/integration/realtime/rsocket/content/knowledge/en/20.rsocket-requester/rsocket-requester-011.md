@@ -1,24 +1,24 @@
-# Đặt timeout, hủy đăng ký và xử lý lỗi trong chuỗi gọi
+# Setting Timeouts, Unsubscribing, and Handling Errors in the Call Chain
 
-Khi gọi RSocket bằng Spring `RSocketRequester`, mỗi tương tác trả về một publisher Reactor như `Mono<T>`, `Flux<T>` hoặc `Mono<Void>`. Nhờ vậy, client có thể đặt giới hạn thời gian, xử lý lỗi và hủy công việc bằng các toán tử reactive. Tuy nhiên, timeout, cancellation và lỗi kết nối là những tín hiệu khác nhau; nếu xử lý nhầm, ứng dụng có thể retry lệnh đã chạy, giữ stream không cần thiết hoặc che mất nguyên nhân sự cố.
+When calling RSocket with Spring `RSocketRequester`, each interaction returns a Reactor publisher such as `Mono<T>`, `Flux<T>`, or `Mono<Void>`. As a result, the client can apply time limits, handle errors, and cancel work using reactive operators. However, timeouts, cancellations, and connection errors are distinct signals; mishandling them can cause the application to retry already-executed commands, keep unnecessary streams alive, or obscure the root cause of failures.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, requester có thể khởi tạo Request-Response, Fire-and-Forget, Request-Stream và Request-Channel qua TCP hoặc WebSocket. Bài này tập trung vào việc quản lý vòng đời các publisher đó từ lúc kết nối, gửi request, nhận dữ liệu cho tới khi hoàn tất, timeout hoặc bị hủy.
+In the `INTEGRATION_REALTIME_RSOCKET` module, a requester can initiate Request-Response, Fire-and-Forget, Request-Stream, and Request-Channel over TCP or WebSocket. This lesson focuses on managing the lifecycle of those publishers from connecting, sending requests, and receiving data through completion, timeout, or cancellation.
 
-## 1. Ba loại thời gian chờ cần phân biệt
+## 1. Three Timeout Types to Distinguish
 
-Không có một timeout duy nhất điều khiển toàn bộ RSocket. Ứng dụng thường cần phân biệt ít nhất ba lớp:
+No single timeout controls all of RSocket. Applications typically need to distinguish at least three layers:
 
-| Loại timeout | Áp dụng cho | Câu hỏi được trả lời |
+| Timeout Type | Applies To | Question Answered |
 |---|---|---|
-| Connection timeout | Quá trình mở transport và thiết lập RSocket session | Mất bao lâu mà client vẫn chưa kết nối/SETUP thành công? |
-| Request timeout | Một Request-Response hoặc thao tác gửi cụ thể | Bao lâu mà tương tác này chưa hoàn tất? |
-| Stream idle timeout | Request-Stream hoặc Request-Channel | Bao lâu mà stream không phát thêm phần tử? |
+| Connection timeout | Transport opening and RSocket session setup | How long has the client been unable to connect / complete SETUP? |
+| Request timeout | A specific Request-Response or send operation | How long has this interaction gone without completing? |
+| Stream idle timeout | Request-Stream or Request-Channel | How long has the stream gone without emitting another element? |
 
-Ngoài ra còn có KEEPALIVE interval/Max Lifetime ở cấp kết nối, idle timeout của proxy/NAT và timeout của database hoặc dịch vụ downstream. Những giới hạn này giải quyết các vấn đề khác nhau và cần được cấu hình có chủ đích.
+In addition, there are connection-level KEEPALIVE interval/Max Lifetime, proxy/NAT idle timeouts, and database or downstream service timeouts. These limits solve different problems and must be configured deliberately.
 
-## 2. Timeout khi tạo kết nối
+## 2. Timeout When Creating a Connection
 
-`connectTcp(...)` và `connectWebSocket(...)` trả về `Mono<RSocketRequester>`. Có thể áp dụng Reactor `timeout` để giới hạn thời gian chờ kết nối và SETUP hoàn tất:
+`connectTcp(...)` and `connectWebSocket(...)` return `Mono<RSocketRequester>`. Reactor `timeout` can be applied to limit how long connection establishment and SETUP may take:
 
 ```java
 Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
@@ -26,7 +26,7 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .timeout(Duration.ofSeconds(5));
 ```
 
-Với WebSocket:
+With WebSocket:
 
 ```java
 Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
@@ -34,13 +34,13 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .timeout(Duration.ofSeconds(5));
 ```
 
-Nếu publisher kết nối không phát requester trước thời hạn, Reactor phát `TimeoutException` và hủy subscription upstream. Transport/connector sẽ được yêu cầu dừng quá trình thiết lập nếu nó còn đang chạy. Đây là giới hạn ở tầng ứng dụng; cấu hình connect timeout riêng của Netty/transport vẫn có thể cần thiết để kiểm soát quá trình mở socket.
+If the connection publisher does not emit a requester before the deadline, Reactor emits `TimeoutException` and cancels the upstream subscription. The transport/connector is asked to abort the setup process if still running. This is an application-layer limit; separate Netty/transport connect timeout settings may still be needed to control socket opening.
 
-Timeout khi kết nối không giống timeout của một request được gửi sau đó. Khi đã có requester, mỗi tương tác cần chính sách thời gian phù hợp với nghiệp vụ riêng.
+Connection timeout is not the same as the timeout of a request sent afterward. Once a requester exists, each interaction needs a timing policy tailored to its own business logic.
 
-## 3. Request-Response: giới hạn thời gian cho một kết quả
+## 3. Request-Response: Limiting Time for a Single Result
 
-Request-Response thường trả về `Mono<T>`. Dùng `.timeout(Duration)` để giới hạn thời gian chờ kết quả:
+Request-Response typically returns `Mono<T>`. Use `.timeout(Duration)` to cap the wait time for the result:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -50,11 +50,11 @@ Mono<DeviceStatus> status = requester
     .timeout(Duration.ofSeconds(3));
 ```
 
-Nếu server không trả kết quả trong ba giây, publisher kết thúc bằng `TimeoutException`. Reactor hủy subscription tới request đang chạy; khi stream RSocket đã được tạo, implementation có thể gửi frame `CANCEL` để server dừng công việc gắn với stream.
+If the server does not return a result within three seconds, the publisher terminates with `TimeoutException`. Reactor cancels the subscription to the active request; once an RSocket stream has been created, the implementation can send a `CANCEL` frame so the server stops work tied to that stream.
 
-### 3.1. Chuyển lỗi kỹ thuật thành lỗi miền nghiệp vụ
+### 3.1. Translating Technical Errors into Business Domain Errors
 
-Có thể dùng `onErrorMap` để chuyển timeout thành ngoại lệ mà tầng trên hiểu:
+Use `onErrorMap` to convert a timeout into an exception understood by upper layers:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -66,11 +66,11 @@ Mono<DeviceStatus> status = requester
         error -> new DeviceQueryTimeoutException(deviceId, error));
 ```
 
-`onErrorMap` giữ nguyên việc kết thúc bằng lỗi nhưng đổi loại lỗi. Tầng controller hoặc API boundary có thể ánh xạ `DeviceQueryTimeoutException` thành phản hồi phù hợp. Không nên chuyển mọi lỗi thành timeout; lỗi xác thực, route không tồn tại và lỗi nghiệp vụ cần giữ nguyên ý nghĩa.
+`onErrorMap` preserves termination with an error while changing the error type. Controllers or API boundaries can map `DeviceQueryTimeoutException` to an appropriate response. Do not turn every error into a timeout; authentication errors, nonexistent routes, and business errors must retain their original meaning.
 
-### 3.2. Dùng fallback có chủ đích
+### 3.2. Using Intentional Fallbacks
 
-`onErrorResume` thay publisher lỗi bằng một publisher khác. Ví dụ, nếu trạng thái realtime không phản hồi kịp, sản phẩm có thể cho phép đọc bản cache gần nhất:
+`onErrorResume` replaces an errored publisher with another publisher. For instance, if realtime status fails to respond in time, the product might permit reading the latest cached value:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -82,11 +82,11 @@ Mono<DeviceStatus> status = requester
         error -> statusCache.findLatest(deviceId));
 ```
 
-Fallback phải phù hợp với ý nghĩa dữ liệu. Nếu cache không có giá trị hoặc dữ liệu quá cũ, hãy trả lỗi rõ ràng hoặc kèm timestamp/staleness để caller không nhầm dữ liệu cũ là kết quả realtime mới nhất.
+Fallbacks must fit the semantics of the data. If the cache has no value or the data is too stale, return a clear error or attach a timestamp/staleness indicator so callers do not mistake stale data for the latest realtime result.
 
-## 4. Request-Stream: timeout giữa các phần tử
+## 4. Request-Stream: Timeout Between Elements
 
-Request-Stream trả `Flux<T>`. Khác với `Mono`, một stream có thể chạy lâu và phát nhiều phần tử. Khi gọi:
+Request-Stream returns `Flux<T>`. Unlike `Mono`, a stream can run for a long time and emit many elements. When calling:
 
 ```java
 Flux<TelemetryReading> readings = requester
@@ -96,15 +96,15 @@ Flux<TelemetryReading> readings = requester
     .timeout(Duration.ofSeconds(20));
 ```
 
-`timeout(Duration)` trên `Flux` là timeout theo khoảng im lặng: nó áp dụng khi chờ phần tử đầu tiên và được đặt lại sau mỗi phần tử tiếp theo. Nếu không có `onNext` trong 20 giây, stream phát `TimeoutException` và subscription upstream bị hủy.
+`timeout(Duration)` on a `Flux` is an inactivity timeout: it applies while waiting for the first element and resets after every subsequent element. If no `onNext` arrives within 20 seconds, the stream emits `TimeoutException` and the upstream subscription is cancelled.
 
-Đây là **idle timeout**, phù hợp khi server được kỳ vọng gửi dữ liệu hoặc heartbeat thường xuyên. Nếu thiết bị có thể không phát telemetry trong thời gian dài theo thiết kế, timeout 20 giây có thể tạo lỗi giả. Khi đó, hãy chọn thời hạn dựa trên nhịp dữ liệu thực tế hoặc dùng tín hiệu heartbeat ở tầng ứng dụng.
+This is an **idle timeout**, appropriate when the server is expected to send data or heartbeats regularly. If a device may legitimately emit no telemetry for long periods by design, a 20-second timeout can cause false errors. In that case, choose the deadline based on actual data cadence or use application-level heartbeat signals.
 
-### 4.1. Idle timeout khác giới hạn tổng thời gian stream
+### 4.1. Idle Timeout Differs from Total Stream Duration Limit
 
-`Flux.timeout(Duration)` không giới hạn tổng tuổi thọ của subscription. Nếu mỗi phần tử đều đến trong vòng 20 giây, stream có thể chạy nhiều giờ.
+`Flux.timeout(Duration)` does not cap the total lifetime of the subscription. As long as each element arrives within 20 seconds, the stream can run for hours.
 
-Nếu chỉ muốn một phiên theo dõi tồn tại tối đa 10 phút, có thể dùng:
+If a monitoring session should exist for at most 10 minutes, use:
 
 ```java
 Flux<TelemetryReading> readings = requester
@@ -114,11 +114,11 @@ Flux<TelemetryReading> readings = requester
     .take(Duration.ofMinutes(10));
 ```
 
-`take(Duration)` kết thúc stream bình thường khi hết thời lượng và hủy upstream. Nếu nghiệp vụ cần phân biệt “đã hết thời hạn phiên” với “server hoàn tất bình thường”, hãy phát một trạng thái kết thúc riêng hoặc dùng timer/timeout signal phù hợp; đừng mặc định `take` tạo `TimeoutException`.
+`take(Duration)` completes the stream normally when the duration elapses and cancels upstream. If business logic needs to distinguish "session duration expired" from "server completed normally", emit a dedicated completion status or use an appropriate timer/timeout signal; do not assume `take` produces `TimeoutException`.
 
-## 5. Fire-and-Forget: timeout không phải xác nhận xử lý
+## 5. Fire-and-Forget: Timeout Is Not Processing Confirmation
 
-Fire-and-Forget dùng `send()` và trả về `Mono<Void>`:
+Fire-and-Forget uses `send()` and returns `Mono<Void>`:
 
 ```java
 Mono<Void> send = requester
@@ -128,13 +128,13 @@ Mono<Void> send = requester
     .timeout(Duration.ofSeconds(2));
 ```
 
-Timeout giới hạn thời gian chờ thao tác gửi phía client hoàn tất theo API. `send()` hoàn tất không phải xác nhận rằng server đã xử lý event, lưu dữ liệu hay hoàn thành side effect. Ngược lại, timeout hoặc lỗi transport cũng không chứng minh server chưa nhận payload: server có thể đã nhận hoặc xử lý trước khi kết nối bị ngắt.
+Timeout limits how long the client waits for the send operation to finish per the API. `send()` completing is not confirmation that the server processed the event, persisted data, or completed side effects. Conversely, a timeout or transport error does not prove the server never received the payload: the server may have received or processed it before the connection dropped.
 
-Nếu sự kiện có thể gửi lại, hãy dùng `eventId` ổn định và handler idempotent. Với dữ liệu không được phép mất, lưu sự kiện vào outbox hoặc durable queue trước khi gửi, rồi theo dõi trạng thái bằng một tương tác xác nhận riêng. Không retry Fire-and-Forget vô điều kiện.
+If events can be resent, use a stable `eventId` and an idempotent handler. For data that must not be lost, persist events to an outbox or durable queue before sending, then track state via a separate confirmation interaction. Do not retry Fire-and-Forget unconditionally.
 
-## 6. Request-Channel: quản lý hai luồng và cancellation
+## 6. Request-Channel: Managing Two Streams and Cancellation
 
-Request-Channel nhận một publisher từ client và trả một luồng phản hồi. Ví dụ:
+Request-Channel takes a publisher from the client and returns a response stream. Example:
 
 ```java
 Flux<DeviceUpdate> updates = requester
@@ -146,23 +146,23 @@ Flux<DeviceUpdate> updates = requester
     .doFinally(signal -> metrics.recordChannelTermination(deviceId, signal));
 ```
 
-Ở đây, 30 giây là khoảng tối đa chờ một phần tử đầu ra tiếp theo. Nếu server có thể không gửi update trong thời gian đó dù vẫn nhận lệnh, timeout này không phù hợp; hãy định nghĩa heartbeat hoặc timeout theo giao thức ứng dụng.
+Here, 30 seconds is the maximum wait for the next output element. If the server might send no updates during that period while still receiving commands, this timeout is unsuitable; define heartbeats or timeouts per the application protocol.
 
-Khi subscriber hủy `updates`, cancellation được truyền tới tương tác channel. RSocket có thể gửi `CANCEL` để hủy toàn bộ channel; publisher `commands` cần được hủy theo vòng đời tương tác. Nếu chỉ muốn requester ngừng gửi lệnh nhưng vẫn nhận update cuối cùng, hoàn tất publisher đầu vào theo cách half-close phù hợp thay vì hủy toàn bộ subscription.
+When the subscriber cancels `updates`, cancellation propagates to the channel interaction. RSocket can send `CANCEL` to terminate the entire channel; the `commands` publisher must be cancelled alongside the interaction lifecycle. If the requester merely wants to stop sending commands while still receiving final updates, complete the input publisher as an appropriate half-close instead of cancelling the whole subscription.
 
-## 7. Cancellation không phải một error signal
+## 7. Cancellation Is Not an Error Signal
 
-Trong Reactive Streams, cancellation là tín hiệu điều khiển từ subscriber tới subscription. Nó không gọi `onError` và cũng không gọi `onComplete` cho subscriber.
+In Reactive Streams, cancellation is a control signal from the subscriber to the subscription. It invokes neither `onError` nor `onComplete` on the subscriber.
 
-| Toán tử | Khi nào chạy? | Dùng cho việc gì? |
+| Operator | When It Runs | What It Is For |
 |---|---|---|
-| `doOnError(...)` | Publisher phát lỗi | Ghi log/metric lỗi hoặc quan sát nguyên nhân. |
-| `onErrorMap(...)` | Publisher phát lỗi | Chuyển lỗi kỹ thuật thành lỗi miền nghiệp vụ. |
-| `onErrorResume(...)` | Publisher phát lỗi | Chọn fallback hoặc publisher thay thế. |
-| `doOnCancel(...)` | Subscriber hủy | Ghi nhận hoặc kích hoạt hành động ngắn khi hủy. |
-| `doFinally(...)` | Complete, error hoặc cancel | Thu thập trạng thái kết thúc và cleanup chung. |
+| `doOnError(...)` | Publisher emits error | Log/metric errors or inspect root cause. |
+| `onErrorMap(...)` | Publisher emits error | Convert technical error into business domain error. |
+| `onErrorResume(...)` | Publisher emits error | Choose a fallback or replacement publisher. |
+| `doOnCancel(...)` | Subscriber cancels | Record or trigger brief action upon cancellation. |
+| `doFinally(...)` | Complete, error, or cancel | Collect termination status and general cleanup. |
 
-Ví dụ ghi nhận cả lỗi lẫn lý do kết thúc:
+Example of recording both errors and termination reasons:
 
 ```java
 Flux<TelemetryReading> readings = requester
@@ -174,28 +174,28 @@ Flux<TelemetryReading> readings = requester
     .doFinally(signal -> log.info("Telemetry stream ended: {}", signal));
 ```
 
-`doFinally` nhận `SignalType` như `ON_COMPLETE`, `ON_ERROR` hoặc `CANCEL`. Callback nên ngắn và không blocking. Nếu cần giải phóng tài nguyên bất đồng bộ, hãy gắn cleanup vào publisher bằng cơ chế như `usingWhen`; không chỉ ghi log rồi để query/listener tiếp tục chạy.
+`doFinally` receives `SignalType` such as `ON_COMPLETE`, `ON_ERROR`, or `CANCEL`. The callback should be short and non-blocking. If asynchronous resource release is needed, bind cleanup to the publisher via a mechanism like `usingWhen`; do not merely log and leave queries/listeners running.
 
-`onErrorResume` không xử lý cancellation. Nếu client đã hủy, fallback không được chạy để tự mở một stream mới. Đây là điểm quan trọng để tránh vô tình tạo subscription mới sau khi người dùng rời màn hình.
+`onErrorResume` does not handle cancellation. When the client cancels, the fallback does not run to open a new stream automatically. This is crucial for avoiding accidentally spawning new subscriptions after a user leaves a screen.
 
-## 8. Xử lý lỗi theo interaction model
+## 8. Handling Errors by Interaction Model
 
-Mỗi interaction model có hình dạng lỗi khác nhau:
+Each interaction model has a different error shape:
 
-| Model | Kết quả bình thường | Lỗi thường gặp | Cách xử lý |
+| Model | Normal Outcome | Common Errors | How to Handle |
 |---|---|---|---|
-| Request-Response | Một giá trị hoặc empty completion | Application ERROR, timeout, transport đóng | `onErrorMap`/`onErrorResume`; retry chỉ khi an toàn. |
-| Fire-and-Forget | `Mono<Void>` hoàn tất gửi | Lỗi encode, gửi hoặc transport | Log/metric, outbox hoặc retry có idempotency; không coi send completion là ack nghiệp vụ. |
-| Request-Stream | Nhiều phần tử rồi complete | Lỗi giữa stream, idle timeout, disconnect | Quyết định kết thúc, fallback hoặc subscribe lại từ checkpoint. |
-| Request-Channel | Hai hướng trao đổi cùng lúc | Lỗi một phía, cancellation, disconnect | Hủy tài nguyên liên quan; khôi phục phiên bằng sequence/event ID nếu cần. |
+| Request-Response | Single value or empty completion | Application ERROR, timeout, closed transport | `onErrorMap`/`onErrorResume`; retry only when safe. |
+| Fire-and-Forget | `Mono<Void>` completes send | Encode, send, or transport error | Log/metric, outbox, or idempotent retry; never treat send completion as business ack. |
+| Request-Stream | Multiple elements then complete | Mid-stream error, idle timeout, disconnect | Decide whether to terminate, fall back, or resubscribe from checkpoint. |
+| Request-Channel | Concurrent bidirectional exchange | Error on one side, cancellation, disconnect | Cancel related resources; restore session using sequence/event ID if needed. |
 
-Lỗi ứng dụng từ peer, lỗi giao thức, lỗi transport và timeout ở client có thể được biểu diễn bằng các exception khác nhau tùy phiên bản Spring/RSocket Java. Nên phân loại theo loại lỗi và nguyên nhân gốc thay vì chỉ bắt `Exception` rồi trả một thông báo chung.
+Application errors from peers, protocol errors, transport errors, and client-side timeouts may be represented by different exceptions depending on the Spring/RSocket Java version. Classify by error type and root cause rather than catching `Exception` and returning a generic message.
 
-## 9. Retry: tạo lại subscription có thể gửi lại request
+## 9. Retry: Re-Subscribing Can Resend the Request
 
-`retryWhen` subscribe lại vào publisher khi có lỗi phù hợp. Với publisher xây dựng từ `RSocketRequester`, điều này có thể tạo một tương tác RSocket mới. Nếu server đã thực hiện side effect nhưng response bị mất, retry có thể khiến cùng một lệnh chạy lần thứ hai.
+`retryWhen` re-subscribes to the publisher on matching errors. With publishers built from `RSocketRequester`, this can create a new RSocket interaction. If the server already executed a side effect while the response was lost, retrying can cause the same command to execute a second time.
 
-Ví dụ retry có giới hạn cho một truy vấn idempotent:
+Example of bounded retry for an idempotent query:
 
 ```java
 Mono<DeviceStatus> status = requester
@@ -209,11 +209,11 @@ Mono<DeviceStatus> status = requester
         .filter(this::isTransientFailure));
 ```
 
-Retry ở ví dụ này chỉ nên dùng khi truy vấn có thể lặp an toàn và lỗi được phân loại là tạm thời. `isTransientFailure` là chính sách do ứng dụng định nghĩa; không nên retry lỗi validation, authorization hoặc lỗi nghiệp vụ không thể tự hết.
+Retry in this example should only be used when the query is safely repeatable and the error is classified as transient. `isTransientFailure` is an application-defined policy; do not retry validation errors, authorization errors, or business errors that cannot resolve on their own.
 
-### 9.1. Retry với thao tác thay đổi trạng thái
+### 9.1. Retrying State-Changing Operations
 
-Với lệnh điều khiển, thanh toán hoặc ghi dữ liệu, timeout không cho biết server đã thực hiện hay chưa. Nếu retry, hãy gửi cùng một idempotency key hoặc command ID để server nhận diện lần lặp:
+For control commands, payments, or data writes, a timeout does not reveal whether the server executed the operation or not. When retrying, send the same idempotency key or command ID so the server recognizes duplicates:
 
 ```java
 public record DeviceCommand(
@@ -223,29 +223,29 @@ public record DeviceCommand(
 ) {}
 ```
 
-Server lưu kết quả theo `commandId` hoặc bảo đảm handler idempotent. Khi client gửi lại cùng command ID, server trả/truyền trạng thái đã biết thay vì thực hiện side effect lần nữa.
+The server persists outcomes by `commandId` or ensures the handler is idempotent. When the client resends the same command ID, the server returns/forwards the known state instead of executing the side effect again.
 
-Với Request-Stream, retry có thể tạo subscription mới và phát lại dữ liệu từ đầu. Nếu cần tiếp tục từ vị trí trước đó, payload đăng ký cần có cursor/sequence number hoặc ứng dụng cần dùng cơ chế Resume đã cấu hình. Với Request-Channel, retry có thể gửi lại lệnh đã phát; cần sequence number, event ID và quy tắc khử trùng lặp.
+With Request-Stream, retrying can create a new subscription and replay data from the beginning. If resuming from a prior position is needed, the subscription payload must include a cursor/sequence number or the application must use configured Resume support. With Request-Channel, retrying can resend emitted commands; sequence numbers, event IDs, and deduplication rules are required.
 
-### 9.2. Retry request không phải reconnect policy
+### 9.2. Request Retry Is Not a Reconnect Policy
 
-Retry một request và tái kết nối RSocket session là hai hành vi khác nhau. `retryWhen` trên một lời gọi không tự định nghĩa cách tạo requester mới, khôi phục Resume, đăng ký lại stream hay khôi phục trạng thái ứng dụng.
+Retrying a request and reconnecting an RSocket session are two different behaviors. `retryWhen` on a single call does not define how to create a new requester, restore Resume, re-register streams, or recover application state.
 
-Một reconnect policy cần quyết định:
+A reconnect policy must decide:
 
-- Kết nối mới hay thử Resume session cũ.
-- Backoff, jitter và số lần thử tối đa.
-- Cách tạo lại subscription và cursor.
-- Cách chống lặp lệnh có side effect.
-- Hành vi khi quá thời gian reconnect hoặc session đã hết hạn.
+- New connection vs attempting to Resume the old session.
+- Backoff, jitter, and maximum attempt count.
+- How to recreate subscriptions and cursors.
+- How to prevent duplicate commands with side effects.
+- Behavior when reconnect time is exceeded or the session has expired.
 
-Không đặt retry vô hạn với khoảng cố định; nhiều client cùng retry có thể tạo retry storm khi server vừa phục hồi.
+Do not configure infinite retries with fixed intervals; many clients retrying simultaneously can trigger a retry storm as soon as the server recovers.
 
-## 10. Phối hợp timeout với KEEPALIVE và timeout hạ tầng
+## 10. Coordinating Timeouts with KEEPALIVE and Infrastructure Timeouts
 
-KEEPALIVE được dùng để kiểm tra peer còn phản hồi trên logical connection. `RSocketConnector.keepAlive(interval, maxLifetime)` cấu hình chu kỳ gửi và thời gian client chờ phản hồi KEEPALIVE theo semantics của giao thức. Nó không thay thế timeout của từng request.
+KEEPALIVE is used to check whether the peer is still responsive on the logical connection. `RSocketConnector.keepAlive(interval, maxLifetime)` configures the send interval and the time the client waits for KEEPALIVE responses per protocol semantics. It does not replace per-request timeouts.
 
-Ví dụ:
+Example:
 
 ```java
 RSocketRequester.Builder builder = RSocketRequester.builder()
@@ -255,19 +255,19 @@ RSocketRequester.Builder builder = RSocketRequester.builder()
     ));
 ```
 
-Một request có thể timeout sau 3 giây dù connection vẫn khỏe mạnh. Ngược lại, một stream có thể tồn tại lâu nếu vẫn nhận dữ liệu, trong khi transport có thể bị proxy đóng nếu idle timeout của proxy ngắn hơn khoảng không có frame. Hãy phối hợp:
+A request can time out after 3 seconds even when the connection is healthy. Conversely, a stream can stay alive for a long time while still receiving data, whereas the transport might be closed by a proxy if the proxy's idle timeout is shorter than a frame-free gap. Coordinate:
 
-- Request timeout theo SLA của thao tác.
-- Stream idle timeout theo nhịp dữ liệu dự kiến.
-- KEEPALIVE interval/Max Lifetime theo mục tiêu phát hiện peer lỗi.
-- TCP/NAT/proxy idle timeout theo hạ tầng.
-- Database/HTTP timeout theo dịch vụ downstream.
+- Request timeout per the operation's SLA.
+- Stream idle timeout per the expected data cadence.
+- KEEPALIVE interval/Max Lifetime per dead-peer detection goals.
+- TCP/NAT/proxy idle timeouts per infrastructure.
+- Database/HTTP timeouts per downstream services.
 
-Không nhất thiết đặt mọi giá trị bằng nhau. Cần xác định timeout nào có quyền kết thúc request, timeout nào đánh dấu connection chết và timeout nào chỉ đóng transport nhàn rỗi.
+Do not necessarily set all values equal. Define which timeout has authority to terminate a request, which timeout marks a connection dead, and which timeout only closes idle transports.
 
-## 11. Một chuỗi gọi hoàn chỉnh có timeout và xử lý lỗi
+## 11. A Complete Call Chain with Timeout and Error Handling
 
-Ví dụ sau đóng gói chính sách cho một truy vấn trạng thái:
+The following example encapsulates the policy for a status lookup:
 
 ```java
 Mono<DeviceStatus> getStatus(String deviceId) {
@@ -284,9 +284,9 @@ Mono<DeviceStatus> getStatus(String deviceId) {
 }
 ```
 
-Chuỗi này định tuyến request, chuyển DTO thành payload, nhận một response, áp dụng deadline ba giây, ghi nhận lỗi và chuyển timeout thành ngoại lệ miền. Nó không retry tự động; caller quyết định retry dựa trên loại thao tác và chính sách nghiệp vụ.
+This chain routes the request, converts the DTO to a payload, receives one response, applies a three-second deadline, logs errors, and maps timeouts to a domain exception. It does not retry automatically; the caller decides on retries based on operation type and business policy.
 
-Đối với một stream theo dõi:
+For a monitoring stream:
 
 ```java
 Flux<TelemetryReading> watch(String deviceId) {
@@ -300,38 +300,38 @@ Flux<TelemetryReading> watch(String deviceId) {
 }
 ```
 
-Đây là idle timeout 30 giây. Khi caller hủy subscription, `doOnCancel` ghi nhận việc rời stream; `doFinally` ghi nhận mọi loại kết thúc. Việc dừng publisher phía server phụ thuộc vào handler và nguồn dữ liệu có truyền cancellation đúng cách.
+This is a 30-second idle timeout. When the caller cancels the subscription, `doOnCancel` records leaving the stream; `doFinally` records every kind of termination. Stopping the server-side publisher depends on the handler and data source propagating cancellation properly.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-- **Dùng một timeout cho mọi tương tác:** truy vấn ngắn và stream realtime có nhịp dữ liệu khác nhau.
-- **Nhầm `Flux.timeout(Duration)` với tổng thời lượng stream:** toán tử này đo thời gian chờ phần tử kế tiếp, không giới hạn toàn bộ tuổi thọ stream.
-- **Cho rằng timeout chỉ báo lỗi:** timeout còn hủy subscription upstream và có thể kích hoạt `CANCEL` ở RSocket.
-- **Dùng `onErrorResume` để bắt cancellation:** cancellation không phải error signal nên fallback không chạy.
-- **Chỉ dùng `doOnComplete` để cleanup:** cancellation không phát `onComplete`; cần `doOnCancel`, `doFinally` hoặc resource operator phù hợp.
-- **Retry lệnh không idempotent:** server có thể đã thực hiện lệnh trước khi response bị mất.
-- **Coi `send()` là xác nhận nghiệp vụ:** Fire-and-Forget không trả response payload xác nhận server đã xử lý.
-- **Nhầm request retry với reconnect:** retry publisher không tự phục hồi session hoặc cursor của stream.
-- **Đặt stream idle timeout ngắn hơn khoảng dữ liệu hợp lệ:** stream bị hủy dù hệ thống vẫn hoạt động đúng.
+- **Using one timeout for every interaction:** short queries and realtime streams have different data cadences.
+- **Confusing `Flux.timeout(Duration)` with total stream duration:** this operator measures the wait for the next element, not the total lifetime of the stream.
+- **Assuming timeout only reports an error:** timeout also cancels the upstream subscription and can trigger RSocket `CANCEL`.
+- **Using `onErrorResume` to catch cancellation:** cancellation is not an error signal, so the fallback will not run.
+- **Using only `doOnComplete` for cleanup:** cancellation does not emit `onComplete`; use `doOnCancel`, `doFinally`, or appropriate resource operators.
+- **Retrying non-idempotent commands:** the server may have already executed the command before the response was lost.
+- **Treating `send()` as business confirmation:** Fire-and-Forget returns no response payload confirming server processing.
+- **Confusing request retry with reconnect:** retrying a publisher does not automatically restore a session or stream cursor.
+- **Setting stream idle timeout shorter than valid data intervals:** the stream gets cancelled even when the system is operating properly.
 
-## 13. Kiểm thử timeout, cancellation và lỗi
+## 13. Testing Timeouts, Cancellation, and Errors
 
-Các ca kiểm thử nên xác nhận cả kết quả phía client lẫn tác động phía server:
+Test cases should verify both client-side outcomes and server-side impact:
 
-1. Kết nối tới server không hoạt động; xác nhận connection timeout phát sinh đúng thời hạn.
-2. Request-Response phản hồi chậm; xác nhận `TimeoutException` và stream phía server nhận cancellation nếu request còn hoạt động.
-3. Request-Stream không phát phần tử đầu tiên hoặc ngừng phát giữa chừng; xác nhận idle timeout hoạt động.
-4. Request-Stream tiếp tục phát đều; xác nhận `timeout(Duration)` không giới hạn tổng tuổi thọ stream.
-5. Dùng `take(Duration)`; xác nhận stream hoàn tất bình thường và upstream bị hủy.
-6. Hủy subscriber thủ công; xác nhận `doOnCancel`/`doFinally(CANCEL)` chạy và `onErrorResume` không được gọi.
-7. Gây application error và transport error; xác nhận hai loại lỗi được phân loại khác nhau.
-8. Retry một request idempotent; xác nhận số lần thử có giới hạn và backoff được áp dụng.
-9. Retry command có cùng idempotency key; xác nhận server không thực hiện side effect trùng.
-10. Với Fire-and-Forget, xác nhận send completion không bị diễn giải thành server processing acknowledgment.
-11. Với Request-Channel, hủy output subscription và xác nhận publisher lệnh đầu vào cùng tài nguyên phía server được dọn.
+1. Connect to an inactive server; confirm connection timeout fires on schedule.
+2. Slow Request-Response; confirm `TimeoutException` and that the server-side stream receives cancellation if the request is still active.
+3. Request-Stream emits no first element or stalls mid-stream; confirm idle timeout triggers.
+4. Request-Stream emits steadily; confirm `timeout(Duration)` does not cap total stream lifetime.
+5. Use `take(Duration)`; confirm stream completes normally and upstream is cancelled.
+6. Manually cancel subscriber; confirm `doOnCancel`/`doFinally(CANCEL)` run and `onErrorResume` is not invoked.
+7. Trigger application error and transport error; confirm the two error types are classified differently.
+8. Retry an idempotent request; confirm bounded attempts and backoff are applied.
+9. Retry a command with the same idempotency key; confirm the server does not duplicate side effects.
+10. For Fire-and-Forget, confirm send completion is not interpreted as server processing acknowledgement.
+11. For Request-Channel, cancel the output subscription and confirm the input command publisher and server-side resources are cleaned up.
 
-Nên dùng `StepVerifier` để kiểm tra publisher ở cấp đơn vị và test tích hợp qua RSocket transport để xác nhận frame `CANCEL`, timeout thực tế, lỗi protocol và cleanup của nguồn dữ liệu.
+Use `StepVerifier` to test publishers at unit level and integration tests over an RSocket transport to verify `CANCEL` frames, actual timeouts, protocol errors, and data source cleanup.
 
-## 14. Kết luận
+## 14. Conclusion
 
-`timeout(Duration)` giới hạn thời gian chờ kết quả của `Mono` và khoảng im lặng giữa các phần tử của `Flux`; `take(Duration)` giới hạn thời lượng stream nhưng hoàn tất bình thường. Timeout hủy subscription upstream và có thể dẫn tới RSocket `CANCEL`. Cancellation không phải lỗi nên không đi qua `onErrorResume`; dùng `doOnCancel`/`doFinally` để quan sát và gắn cleanup vào publisher. Retry có thể tạo tương tác mới và gửi lại lệnh, vì vậy chỉ retry lỗi tạm thời với thao tác idempotent hoặc có event/command ID. Cuối cùng, giữ riêng timeout kết nối, request, stream, KEEPALIVE và hạ tầng để ứng dụng realtime có hành vi lỗi dễ dự đoán.
+`timeout(Duration)` limits waiting time for a `Mono` result and idle gaps between `Flux` elements; `take(Duration)` limits total stream duration while completing normally. Timeouts cancel upstream subscriptions and can lead to RSocket `CANCEL`. Cancellation is not an error and therefore bypasses `onErrorResume`; use `doOnCancel`/`doFinally` to observe and bind cleanup to the publisher. Retries can open new interactions and resend commands, so only retry transient errors on idempotent operations or operations with event/command IDs. Finally, keep connection, request, stream, KEEPALIVE, and infrastructure timeouts distinct so realtime applications exhibit predictable failure behavior.

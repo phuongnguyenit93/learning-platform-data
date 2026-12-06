@@ -1,134 +1,134 @@
-# Kiểm tra biến thực tế trong container mà không làm lộ bí mật
+# Inspecting Actual Container Variables Without Exposing Secrets
 
-> **Chương:** Biến môi trường container  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck và phụ thuộc; tạo stack phát triển hoặc kiểm thử tích hợp có thể tái tạo.
+> **Chapter:** Container Environment Variables  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, healthchecks, and dependencies; creating reproducible development or integration-testing stacks.
 
-Khi một API không kết nối được tới PostgreSQL, worker không nhận job, hoặc healthcheck liên tục thất bại, nguyên nhân thường liên quan đến **biến môi trường container**: tên biến sai, biến không được truyền, giá trị rỗng, container chưa được tạo lại sau khi sửa Compose, hay ứng dụng mong đợi secret dạng file nhưng chỉ nhận environment. Kiểm tra vội bằng `docker compose exec api env`, `printenv` hoặc `docker inspect` có thể in toàn bộ password, token, khóa API và thông tin nhạy cảm ra terminal, transcript hỗ trợ, log CI hoặc lịch sử sao chép.
+When an API cannot connect to PostgreSQL, a worker fails to pick up jobs, or a healthcheck keeps failing, the root cause often involves **container environment variables**: wrong variable names, unpassed variables, empty values, containers not recreated after editing Compose, or an application expecting a file-based secret while receiving only an environment variable. Hastily checking with `docker compose exec api env`, `printenv`, or `docker inspect` can dump every password, token, API key, and sensitive detail into terminal output, support transcripts, CI logs, or clipboard history.
 
-Bài học này trình bày cách kiểm chứng cấu hình **đúng container, đúng thời điểm và đúng process**, nhưng chỉ công bố **trạng thái cần thiết**, không công bố giá trị secret. Các ví dụ dùng dữ liệu giả, không sử dụng credential thật và có thể áp dụng làm quy trình kiểm thử trước khi chạy hoặc khi xử lý sự cố stack Compose.
+This lesson explains how to verify configuration **in the right container, at the right time, and in the right process**, reporting only **the necessary status** without revealing secret values. Examples use dummy data with no real credentials and can be adopted as a pre-flight or troubleshooting routine for Compose stacks.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt biến dùng để **nội suy `compose.yaml`** với biến được **cấp cho container** và biến được một process **thiết lập sau khi chạy**.
-2. Xác định nguồn có thể tạo biến runtime: `environment`, `env_file` của service, `ENV` của image và override cho lệnh `docker compose run`/`exec`.
-3. Dùng `docker compose exec -T` để kiểm tra biến **có tồn tại** hay **có khác rỗng** bằng thông báo trạng thái hoặc exit code, không in giá trị nhạy cảm.
-4. Nhận biết giới hạn của `docker compose config`, `docker inspect`, `printenv`, `/proc/.../environ` và `docker compose logs` trong điều tra an toàn.
-5. Kiểm tra secret được mount thành file mà không mở/in nội dung, đồng thời biết rằng kiểm tra quyền với một user chưa chắc mô phỏng đúng ứng dụng.
-6. Thực hành một service Compose có giá trị giả, mô phỏng biến vắng mặt, biến rỗng, biến có nội dung và cấu hình cũ sau khi thay tệp.
+1. Distinguish variables used to **interpolate `compose.yaml`** from variables **passed to the container** and variables **set by a process after startup**.
+2. Identify sources capable of producing runtime variables: `environment`, service `env_file`, image `ENV`, and overrides on `docker compose run`/`exec`.
+3. Use `docker compose exec -T` to check whether a variable is **present** or **non-empty** using status messages or exit codes, without printing sensitive values.
+4. Recognize the limitations of `docker compose config`, `docker inspect`, `printenv`, `/proc/.../environ`, and `docker compose logs` during safe diagnostics.
+5. Verify a file-mounted secret without opening or printing its contents, while understanding that checking permissions as one user does not necessarily simulate the application itself.
+6. Practice on a Compose service using dummy values to simulate absent variables, empty variables, populated variables, and stale configuration after file edits.
 
-**Điều kiện:** Docker Compose V2 và Docker Engine hoặc Docker Desktop đang hoạt động:
+**Prerequisites:** Docker Compose V2 and Docker Engine or Docker Desktop running:
 
 ```bash
 docker compose version
 docker version
 ```
 
-`docker version` phải thấy cả Client và Server khi muốn kiểm tra container. Nếu chưa kết nối được daemon hoặc thiếu quyền sử dụng Docker socket, cần xử lý riêng trước khi áp dụng hướng dẫn này.
+`docker version` must show both Client and Server when inspecting containers. If you cannot reach the daemon or lack permission to use the Docker socket, resolve that separately before following this guide.
 
-## 2. Cần kiểm tra điều gì, ở tầng nào?
+## 2. What Should You Check, and at Which Layer?
 
-Một biến có thể tồn tại trong nhiều không gian khác nhau. Tránh kết luận biến “có trong Docker” chỉ vì nhìn thấy nó trong một tệp hoặc một lệnh.
+A variable can exist in several different spaces. Avoid concluding a variable is "in Docker" just because you saw it in one file or one command.
 
 ```text
-Shell trên host / CI
+Host / CI shell
       |
-      +-- .env / --env-file (nguồn nội suy Compose)
+      +-- .env / --env-file (Compose interpolation sources)
       |          |
       |          v
-      +----> docker compose đọc compose.yaml
+      +----> docker compose reads compose.yaml
                    |
                    +-- services.api.environment
                    +-- services.api.env_file
-                   +-- Giá trị mặc định từ ENV của image
+                   +-- Defaults from image ENV
                    |
                    v
-             Docker Engine tạo container
+             Docker Engine creates container
                    |
-                   +-- Environment khi container được tạo
+                   +-- Environment at container creation
                    |       |
-                   |       +-- PID 1: ứng dụng có thể đọc hoặc sửa trạng thái riêng
-                   |       +-- docker compose exec: process mới
+                   |       +-- PID 1: app may read or modify its own state
+                   |       +-- docker compose exec: new process
                    |
-                   +-- Runtime secrets được mount thành file
-                           (không tự xuất hiện như biến môi trường)
+                   +-- Runtime secrets mounted as files
+                           (do not automatically appear as env vars)
 ```
 
-| Tầng | Ví dụ | Cần nhớ |
+| Layer | Example | What to Remember |
 |---|---|---|
-| Nguồn **nội suy** | `.env`, CLI `--env-file`, biến shell | Dùng khi Compose đọc các biểu thức `${VAR}`; không tự đưa mọi biến vào container |
-| Mô hình Compose | `services.api.environment`, `services.api.env_file` | Khai báo môi trường service nhưng chưa chứng minh container hiện tại đã được tạo lại |
-| Cấu hình container đã tạo | Docker Engine `Config.Env` | Có thể chứa giá trị thật; xem nguyên trạng dễ gây lộ |
-| Process trong container | `docker compose exec api COMMAND` | Process mới nhận môi trường container và override riêng; không nhất thiết đồng nhất với thay đổi riêng sau khởi động của PID 1 |
-| Secret file runtime | `/run/secrets/<ten>` hoặc đích mount được cấu hình | Là **file**, không phải biến environment; ứng dụng cần biết đường dẫn/cách đọc |
+| **Interpolation** sources | `.env`, CLI `--env-file`, shell variables | Used when Compose evaluates `${VAR}` expressions; does not automatically push all variables into containers |
+| Compose model | `services.api.environment`, `services.api.env_file` | Declares service environment, but does not prove the current container was recreated |
+| Created container config | Docker Engine `Config.Env` | May contain real values; viewing verbatim risks exposure |
+| Process inside container | `docker compose exec api COMMAND` | New process inherits container environment plus its own overrides; may not reflect post-startup mutations inside PID 1 |
+| Runtime secret file | `/run/secrets/<name>` or configured mount target | Is a **file**, not an environment variable; the app must know its path and how to read it |
 
-**Quy tắc điều tra:** Câu hỏi “`API_TOKEN` có được khai báo trong YAML?” khác với “container hiện tại có `API_TOKEN`?” và cũng khác với “ứng dụng thật đang dùng đúng credential và có quyền tới API đích?”. Cần xác nhận đúng câu hỏi, tránh thu thập giá trị bí mật khi chỉ cần biết trạng thái.
+**Diagnostic rule:** Asking "Is `API_TOKEN` declared in YAML?" differs from "Does the current container have `API_TOKEN`?" and also differs from "Is the real application using the right credential and authorized against the target API?" Confirm the exact question you are answering, and avoid collecting secret values when you only need status.
 
-## 3. Vì sao một số lệnh kiểm tra quen thuộc có rủi ro?
+## 3. Why Do Familiar Inspection Commands Carry Risk?
 
-| Lệnh/cách làm | Thông tin có thể hiển thị | Mức độ thận trọng |
+| Command / Approach | Information Potentially Exposed | Precaution Level |
 |---|---|---|
-| `docker compose exec api env` | Tất cả biến environment mà lệnh `env` nhìn thấy | **Không dùng** để chẩn đoán trên container có secret |
-| `docker compose exec api printenv API_TOKEN` | Giá trị đầy đủ của một biến | **Không dùng** cho token/mật khẩu |
-| `docker inspect <container>` | Metadata container, bao gồm `Config.Env` với giá trị | Output nguyên trạng có thể lộ secret |
-| `docker compose config` | Cấu hình đã nội suy, có thể gồm biến `environment`/`build.args` chứa giá trị nhạy cảm | Chỉ chia sẻ bản đã xử lý bảo mật; đừng dán nguyên trạng |
-| `docker compose config --environment` | Giá trị biến nguồn được Compose dùng cho nội suy | Có thể lộ secret từ host/CI |
-| `cat /proc/1/environ` hoặc giải mã dữ liệu này | Biến môi trường của process; có thể chứa secret | Không đọc/in nguyên trạng để debug |
-| `docker compose logs api` | Output ứng dụng; ứng dụng có thể vô tình log credential | Chỉ xem/chia sẻ trên kênh được bảo vệ; cần redaction |
-| `set -x`, `env`/`printenv` trong CI | Lệnh/và toàn bộ environment có thể ghi vào job log | Tránh bật trace quanh secret; không dump environment |
+| `docker compose exec api env` | All environment variables visible to `env` | **Do not use** for diagnostics on containers with secrets |
+| `docker compose exec api printenv API_TOKEN` | Full value of one variable | **Do not use** for tokens/passwords |
+| `docker inspect <container>` | Container metadata, including `Config.Env` with values | Verbatim output can leak secrets |
+| `docker compose config` | Interpolated config, potentially including `environment`/`build.args` with sensitive values | Share only redacted versions; never paste verbatim |
+| `docker compose config --environment` | Source variable values used by Compose for interpolation | Can expose secrets from host/CI |
+| `cat /proc/1/environ` or decoding it | Process environment variables; may hold secrets | Do not read/print verbatim for debugging |
+| `docker compose logs api` | Application output; the app might accidentally log credentials | View/share only over protected channels; apply redaction |
+| `set -x`, `env`/`printenv` in CI | Commands and entire environment may be written to job logs | Avoid tracing around secrets; never dump environment |
 
-**Thay bằng kiểm tra chỉ trả thông tin cần thiết**: `present/absent`, `non-empty/empty-or-missing`, exit code 0/1 hoặc trạng thái healthcheck. Những tín hiệu này vẫn có thể tiết lộ **sự tồn tại** của một secret, vì vậy chỉ chạy trên hệ thống bạn được phép điều tra và không đưa tên biến nhạy cảm vào báo cáo công khai nếu chính sách không cho phép.
+**Replace them with checks that return only needed information**: `present/absent`, `non-empty/empty-or-missing`, exit code `0`/`1`, or healthcheck status. Even these signals reveal **the existence** of a secret, so run them only on systems you are authorized to inspect and omit sensitive variable names from public reports if policy forbids it.
 
-### 3.1. Không nhầm Docker CLI với công cụ xem bí mật an toàn
+### 3.1. Do Not Mistake the Docker CLI for a Safe Secrets Viewer
 
-Người dùng có quyền truy cập Docker Engine thường có quyền rất mạnh đối với container và host. Việc ẩn giá trị trên terminal **không thay thế** kiểm soát truy cập Docker socket, RBAC của CI, mã hóa secrets hay giới hạn quyền truy cập registry/log. Quy trình kiểm tra dưới đây là để **giảm mức tiết lộ ngoài ý muốn**, không phải cơ chế cách ly đối với người đã có quyền quản trị daemon.
+Users with access to the Docker Engine typically hold powerful privileges over containers and the host. Hiding values on a terminal **does not replace** Docker socket access controls, CI RBAC, secrets encryption, or restricted access to registries/logs. The procedures below are meant to **reduce accidental exposure**, not to isolate someone who already holds daemon admin rights.
 
-### 3.2. Khi nào được in giá trị?
+### 3.2. When Is Printing Values Acceptable?
 
-Chỉ in giá trị **được xác nhận là không nhạy cảm** — chẳng hạn `APP_MODE=development`, cổng hoặc feature flag công khai — trong phạm vi phù hợp. Ngay cả biến có tên như `URL` có thể chứa user/password hoặc access token trong query string; không đánh giá độ nhạy chỉ qua tên biến.
+Print values **only when confirmed non-sensitive** — such as `APP_MODE=development`, ports, or public feature flags — within an appropriate scope. Even a variable named `URL` can embed a username/password or access token in a query string; never judge sensitivity by variable name alone.
 
-## 4. Kiểm tra biến có tồn tại mà không in nội dung
+## 4. Checking Variable Presence Without Printing Contents
 
-Các ví dụ dưới đây sử dụng `sh` có sẵn trong image Linux thông thường. Chúng chạy **bên trong container đang hoạt động**, không giả định `.env` của host chính là environment container.
+The examples below rely on `sh` available in typical Linux images. They execute **inside the running container**, without assuming the host's `.env` equals the container environment.
 
-### 4.1. Biến **có được đặt hay không?**
+### 4.1. Is the Variable **Set or Not?**
 
-Đối với Bash trên host (Linux/macOS/WSL), chạy:
+From Bash on the host (Linux/macOS/WSL), run:
 
 ```bash
 docker compose exec -T api sh -c 'if [ "${DB_PASSWORD+x}" = x ]; then echo "DB_PASSWORD: present"; else echo "DB_PASSWORD: absent"; fi'
 ```
 
-Thay `api` bằng tên service được phép kiểm tra. Ví dụ không in `DB_PASSWORD`; nó chỉ in một trong hai trạng thái:
+Replace `api` with the service name you are authorized to inspect. This example does not print `DB_PASSWORD`; it prints only one of two states:
 
 ```text
 DB_PASSWORD: present
 ```
 
-hoặc:
+or:
 
 ```text
 DB_PASSWORD: absent
 ```
 
-Giải thích:
+Explanation:
 
-- `${DB_PASSWORD+x}` là cú pháp **shell POSIX bên trong container**. Khi biến đã tồn tại (kể cả chuỗi rỗng), biểu thức trả `x`; nếu chưa đặt, biểu thức trả chuỗi rỗng.
-- Dấu nháy đơn của **shell trên host** bảo toàn ký tự `$` để script được `sh -c` xử lý trong container. Đây là một **lệnh CLI**, không phải nội dung trong `compose.yaml`, nên không có lớp nội suy Compose của tệp YAML.
-- `-T` tắt pseudo-TTY để output gọn và dùng được trong CI.
+- `${DB_PASSWORD+x}` is **POSIX shell syntax inside the container**. When the variable exists (even as an empty string), the expression yields `x`; if unset, it yields an empty string.
+- Single quotes in the **host shell** preserve `$` so the script is evaluated by `sh -c` inside the container. This is a **CLI command**, not content inside `compose.yaml`, so there is no Compose YAML interpolation layer.
+- `-T` disables pseudo-TTY allocation for clean output suitable for CI.
 
-Trên PowerShell, dấu nháy đơn cũng giữ nguyên ký tự `$` trong đoạn đối số trên. Trên `cmd.exe` của Windows, quy tắc quote khác; dùng PowerShell, Bash hoặc chuyển đoạn kiểm tra vào script trong image thay vì sao chép cú pháp nguyên xi.
+In PowerShell, single quotes also preserve `$` in that argument string. In Windows `cmd.exe`, quoting rules differ; use PowerShell, Bash, or place the check script inside the image instead of copying the syntax verbatim.
 
-### 4.2. Biến **không rỗng** hay rỗng/chưa đặt?
+### 4.2. Is the Variable **Non-Empty** or Empty/Unset?
 
 ```bash
 docker compose exec -T api sh -c 'if [ -n "${DB_PASSWORD:-}" ]; then echo "DB_PASSWORD: non-empty"; else echo "DB_PASSWORD: empty-or-absent"; fi'
 ```
 
-`-n` kiểm tra chuỗi có ít nhất một ký tự, nhưng **không** in chuỗi ra output. Biểu thức `${DB_PASSWORD:-}` cho chuỗi rỗng khi biến chưa đặt hoặc đã đặt rỗng, vì vậy phép thử này chỉ phân biệt **khác rỗng** với **rỗng/không tồn tại**.
+`-n` tests whether the string has at least one character, **without** printing the string. `${DB_PASSWORD:-}` yields an empty string when the variable is unset or set to empty, so this check distinguishes only **non-empty** from **empty/absent**.
 
-Nếu cần phân biệt cả ba trường hợp:
+To distinguish all three cases:
 
 ```bash
 docker compose exec -T api sh -c '
@@ -142,39 +142,39 @@ docker compose exec -T api sh -c '
 '
 ```
 
-Không dùng `echo "$DB_PASSWORD"`, `printf "%s" "$DB_PASSWORD"` hoặc `set` để “xác nhận lại giá trị” sau phép thử: việc in nội dung chính là điều cần tránh.
+Never use `echo "$DB_PASSWORD"`, `printf "%s" "$DB_PASSWORD"`, or `set` to "double-check the value" afterward: printing the contents is precisely what we want to avoid.
 
-### 4.3. Dùng exit code thay vì tên hoặc trạng thái trong log
+### 4.3. Use Exit Codes Instead of Names or Status Text in Logs
 
-Trong CI, đôi khi chỉ cần kết quả pass/fail. Ví dụ kiểm tra biến khác rỗng:
+In CI, sometimes only a pass/fail signal is needed. Example check for a non-empty variable:
 
 ```bash
 docker compose exec -T api sh -c 'test -n "${DB_PASSWORD:-}"'
 ```
 
-Lệnh trả exit code **0** khi biến có nội dung, **1** khi rỗng hoặc không tồn tại (cũng có thể có mã lỗi khác nếu không thể `exec`). Không có output giá trị secret. Nếu pipeline dùng `set -e`, exit code 1 có thể dừng job: đó là hành vi dự kiến khi biến là bắt buộc.
+The command returns exit code **0** when the variable has content, and **1** when empty or absent (it can also return another error code if `exec` itself fails). No secret value is printed. If a pipeline uses `set -e`, exit code 1 fails the job—expected behavior when the variable is required.
 
-Nếu cần xác định **chỉ tồn tại**:
+To check **presence only**:
 
 ```bash
 docker compose exec -T api sh -c 'test "${DB_PASSWORD+x}" = x'
 ```
 
-Hãy kiểm tra **trạng thái container trước** để không nhầm lệnh `exec` thất bại với biến absent. Chẳng hạn:
+Check **container status first** so a failed `exec` is not mistaken for an absent variable. For example:
 
 ```bash
 docker compose ps -a
 ```
 
-Nếu service đã dừng hoặc image không chứa `sh`, cần xử lý lỗi chạy command chứ không kết luận secret thiếu.
+If the service has stopped or the image lacks `sh`, handle the command execution error rather than concluding a secret is missing.
 
-### 4.4. Giới hạn của phép thử
+### 4.4. Limitations of the Check
 
-Kiểm tra `present`/`non-empty` không chứng minh secret **đúng giá trị, còn hiệu lực hay có quyền đối với tài nguyên bên ngoài**. Một token hết hạn vẫn là chuỗi non-empty. Khi cần xác minh ứng dụng có kết nối thành công, ưu tiên phép thử chức năng (ví dụ healthcheck xác thực DB connection) và chỉ ghi trạng thái **thành công/thất bại**, không ghi credential hoặc thông báo lỗi chứa thông tin nhạy cảm.
+Checking `present`/`non-empty` does not prove a secret has **the right value, is still valid, or has permission on external resources**. An expired token is still a non-empty string. When verifying that the application can connect successfully, prefer functional checks (such as a healthcheck verifying DB connectivity) and log only **success/failure** status, never credentials or error messages containing sensitive details.
 
-## 5. Biến thực tế đến từ đâu?
+## 5. Where Do Actual Variables Come From?
 
-### 5.1. `environment` trong Compose
+### 5.1. `environment` in Compose
 
 ```yaml
 services:
@@ -187,9 +187,9 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Các khóa dưới `environment` được truyền vào environment của container khi Docker tạo container. `OPTIONAL_FLAG` có tồn tại nhưng rỗng. Nên đặt giá trị chuỗi trong dấu nháy khi dễ bị YAML hiểu thành boolean/số.
+Keys under `environment` are passed into the container environment when Docker creates the container. `OPTIONAL_FLAG` exists but is empty. Quote string values whenever YAML might interpret them as booleans or numbers.
 
-### 5.2. `env_file` của service
+### 5.2. Service `env_file`
 
 ```yaml
 services:
@@ -202,13 +202,13 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Tệp `runtime.env` cấp biến **cho container**. Nó khác với `.env` mà CLI Compose dùng để nội suy `${VAR}`, và cũng khác tham số CLI `--env-file`. Nếu một biến có ở cả `env_file` lẫn `environment`, `environment` thường có ưu tiên hơn. Biến trùng tên từ `ENV` trong image có ưu tiên thấp hơn những cấu hình runtime tường minh của Compose.
+`runtime.env` supplies variables **to the container**. It differs from `.env` used by the Compose CLI to interpolate `${VAR}`, and also differs from the CLI `--env-file` parameter. If a variable appears in both `env_file` and `environment`, `environment` normally takes precedence. Matching variables from image `ENV` have lower precedence than explicit Compose runtime configuration.
 
-**Chú ý:** Tệp `env_file` có thể chứa dữ liệu nhạy cảm ở dạng plaintext. Không commit nó vào Git công khai hoặc in toàn bộ file trong log. Nếu ứng dụng hỗ trợ secret file, dùng Compose secrets hoặc secret store thích hợp thay cho environment chứa mật khẩu.
+**Note:** An `env_file` may hold sensitive data in plaintext. Do not commit it to public Git or print the entire file in logs. If the application supports secret files, use Compose secrets or an appropriate secret store instead of environment variables containing passwords.
 
-### 5.3. `.env`/`--env-file` cho nội suy Compose
+### 5.3. `.env`/`--env-file` for Compose Interpolation
 
-Ví dụ:
+Example:
 
 ```dotenv
 # .env
@@ -223,52 +223,52 @@ services:
       APP_MODE: "${APP_MODE:-development}"
 ```
 
-Compose lấy giá trị `APP_MODE` từ nguồn nội suy, sau đó đặt vào `environment.APP_MODE`. Nếu tệp `.env` có `DB_PASSWORD` mà service **không tham chiếu hoặc truyền** biến đó qua cơ chế runtime, container **không tự nhận** `DB_PASSWORD` chỉ vì file tồn tại trên host.
+Compose reads `APP_MODE` from the interpolation source and places it into `environment.APP_MODE`. If `.env` contains `DB_PASSWORD` but the service **never references or passes** it via a runtime mechanism, the container **does not automatically receive** `DB_PASSWORD` simply because the file exists on the host.
 
-### 5.4. `ENV` của image và override lúc chạy
+### 5.4. Image `ENV` and Runtime Overrides
 
-Dockerfile có thể khai báo `ENV APP_MODE=default`. Container nhận mặc định này nếu không bị runtime config ghi đè. Còn:
+A Dockerfile can declare `ENV APP_MODE=default`. The container inherits this default unless overridden by runtime config. Meanwhile:
 
 ```bash
 docker compose run --rm -e APP_MODE=one-off api printenv APP_MODE
 ```
 
-minh họa cách đặt biến cho **container one-off**. Lệnh `printenv` ở đây chỉ được dùng cho giá trị `one-off` không nhạy cảm. Nó không sửa container API hiện tại của service.
+illustrates setting a variable for a **one-off container**. `printenv` here is used solely for the non-sensitive `one-off` value. It does not modify the service's running API container.
 
-Tương tự, `docker compose exec -e APP_MODE=diagnostic api ...` truyền biến cho **process exec** mới, không thay environment của PID 1. Không dùng `-e SECRET=value` với secret thật trong câu lệnh nếu thông tin đó có thể xuất hiện trong shell history, danh sách process hoặc log.
+Similarly, `docker compose exec -e APP_MODE=diagnostic api ...` passes a variable to the **new exec process**, without changing PID 1's environment. Avoid `-e SECRET=value` with real secrets in commands if those arguments could end up in shell history, process listings, or logs.
 
-## 6. Container đang chạy có thể chứa cấu hình cũ
+## 6. A Running Container May Hold Stale Configuration
 
-Giả sử bạn sửa `APP_MODE` hoặc tệp `runtime.env`, rồi chạy:
+Suppose you edit `APP_MODE` or `runtime.env`, then run:
 
 ```bash
 docker compose config --quiet
 docker compose config
 ```
 
-`docker compose config` có thể hiển thị **mô hình Compose mới**, nhưng container đang chạy được tạo **trước** khi bạn sửa file. `docker compose exec` vào container cũ vẫn dùng môi trường/cấu hình container hiện tại, không tự cập nhật chỉ vì YAML đổi.
+`docker compose config` can show the **new Compose model**, yet the running container was created **before** you edited the files. Running `docker compose exec` into the old container still sees that container's existing environment/config—it does not update automatically when YAML changes.
 
-Để áp dụng thay đổi môi trường cho service, thường cần **recreate** container bằng:
+To apply environment changes to a service, you normally need to **recreate** the container with:
 
 ```bash
 docker compose up -d api
 ```
 
-Compose có thể recreate khi nhận thấy cấu hình hoặc image thay đổi. Nếu cần một lần recreate có chủ đích trong môi trường thử nghiệm, có thể dùng `docker compose up -d --force-recreate api` sau khi xem xét tác động. Không mặc định `docker compose restart api` sẽ áp dụng giá trị mới của `environment`/`env_file`.
+Compose can recreate it when it detects configuration or image changes. When an explicit recreation is needed in a test environment, you can use `docker compose up -d --force-recreate api` after assessing the impact. Do not assume `docker compose restart api` applies new `environment`/`env_file` values.
 
-**Cẩn trọng:** Việc recreate service có thể làm gián đoạn request/worker và làm mất dữ liệu trong writable layer không được mount. Trong stack database, cần bảo đảm volume/bind mount đúng và hiểu cách ứng dụng dừng sạch trước khi thao tác.
+**Caution:** Recreating a service can interrupt in-flight requests/workers and discard data stored in unmounted writable layers. In database stacks, ensure volumes/bind mounts are configured properly and understand clean shutdown behavior before acting.
 
-### 6.1. `exec` không nhất thiết mô tả toàn bộ môi trường của PID 1
+### 6.1. `exec` Does Not Necessarily Reflect All of PID 1's Environment
 
-Mỗi process có environment riêng. `docker compose exec` mở process mới dựa trên cấu hình môi trường container, cộng các override do `exec -e` cấp. Nếu ứng dụng PID 1 thay đổi trạng thái riêng của nó sau khởi động, process `exec` không nhất thiết kế thừa được những sửa đổi đó. Vì vậy, phép thử hiện diện qua `exec` hữu ích để xác nhận **cấu hình environment được cấp cho container**, nhưng chưa đủ để chứng minh mọi thư viện trong ứng dụng thật đang sử dụng một giá trị cụ thể.
+Every process has its own environment. `docker compose exec` starts a new process based on the container's environment config, plus any overrides from `exec -e`. If PID 1 alters its own internal state after startup, an `exec` process does not automatically inherit those runtime mutations. Thus, checking presence via `exec` confirms **the environment configuration supplied to the container**, but does not by itself prove every library inside the real app is actively using a particular value.
 
-Không khuyến khích đọc `/proc/1/environ` nguyên trạng để “so với PID 1”: dữ liệu đó có thể chứa credential; hơn nữa nội dung environment mà hệ điều hành phơi bày theo cách này có những giới hạn khi process tự sửa môi trường.
+Reading `/proc/1/environ` verbatim to "compare against PID 1" is discouraged: that data may contain credentials, and furthermore what the OS exposes there has caveats when a process modifies its own environment.
 
-## 7. Bí mật dạng file: kiểm tra mount mà không đọc nội dung
+## 7. File-Based Secrets: Checking Mounts Without Reading Contents
 
-Biến environment không phải cách duy nhất ứng dụng nhận secret. Docker Compose có cơ chế **secrets** để cấp thông tin nhạy cảm cho container dưới dạng file.
+Environment variables are not the only way applications receive secrets. Docker Compose provides a **secrets** mechanism to supply sensitive data to containers as files.
 
-Ví dụ minh họa (không dùng secret thật trong tài liệu):
+Illustrative example (never use real secrets in documentation):
 
 ```yaml
 services:
@@ -283,9 +283,9 @@ secrets:
     file: ./api-key.txt
 ```
 
-Khi chạy Compose trên Linux container, secret có tên `api_key` thường được mount tại `/run/secrets/api_key`, trừ khi cấu hình target khác. **Không tự động** tạo biến môi trường `API_KEY`. Ứng dụng cần biết cách đọc file đó, chẳng hạn qua tham số `--secret-file` hoặc một biến không nhạy cảm như `API_KEY_FILE=/run/secrets/api_key` nếu image hỗ trợ.
+When running Compose on a Linux container, a secret named `api_key` is normally mounted at `/run/secrets/api_key` unless a different target is configured. It **does not automatically** create an `API_KEY` environment variable. The application must know how to read that file, for instance via a `--secret-file` flag or a non-sensitive variable such as `API_KEY_FILE=/run/secrets/api_key` if supported by the image.
 
-### 7.1. Kiểm tra file tồn tại, đọc được và có nội dung
+### 7.1. Check File Existence, Readability, and Non-Empty Size
 
 ```bash
 docker compose exec -T api sh -c '
@@ -301,21 +301,21 @@ docker compose exec -T api sh -c '
 '
 ```
 
-Lệnh chỉ trả **trạng thái**, không `cat`, không `head` và không đưa secret vào shell history. `-e` kiểm tra đường dẫn tồn tại, `-r` kiểm tra khả năng đọc từ user đang chạy lệnh, `-s` kiểm tra file có kích thước lớn hơn 0. Không phải mọi shell và môi trường đều giống nhau; ví dụ giả định container có `/bin/sh` hỗ trợ các phép thử này.
+This command returns only **status**, never running `cat`, `head`, or placing secrets into shell history. `-e` tests path existence, `-r` tests readability for the user running the command, and `-s` tests whether file size is greater than zero. Not all shells and environments are identical; this example assumes the container has `/bin/sh` supporting those test flags.
 
-**Giới hạn:** User thực thi lệnh `exec` có thể khác user của ứng dụng, vì vậy trạng thái `readable` của process debug không bảo đảm ứng dụng có quyền đọc. Nếu cần chẩn đoán permission, xác định user của process ứng dụng và thực hiện phép thử theo quyền tương ứng, không tùy tiện dùng root để làm “thành công” một phép kiểm tra. Docker Compose ở chế độ local cũng có những khác biệt về cách mount secret từ file so với cơ chế quản lý secret của nền tảng orchestration.
+**Limitation:** The user executing `exec` may differ from the application's user, so `readable` in a debug process does not guarantee the application has read permission. If troubleshooting permissions, identify the application process's user and test under that user's permissions rather than arbitrarily using root to force a check to pass. Local Docker Compose also differs in how it mounts file secrets compared to orchestrator secret management platforms.
 
-### 7.2. Không dùng command debug làm rò đường dẫn và secret
+### 7.2. Do Not Leak Paths and Secrets Through Debug Commands
 
-Đường dẫn `/run/secrets/api_key` trong bài chỉ là **tên minh họa**. Trong một tổ chức, tên secret hoặc cấu trúc mount cũng có thể là thông tin cần giới hạn truy cập. Tránh in danh sách toàn bộ file trong `/run/secrets` lên ticket công khai; chỉ báo trạng thái của đúng secret đã được phép kiểm tra.
+The path `/run/secrets/api_key` in this lesson is merely **an illustrative name**. In an organization, secret names or mount layouts themselves may require restricted access. Avoid pasting directory listings of `/run/secrets` onto public tickets; report status only for the specific secret you are authorized to inspect.
 
-## 8. Bài thực hành an toàn: biến present, empty và absent
+## 8. Safe Practice Lab: Present, Empty, and Absent Variables
 
-Bài lab dưới đây chỉ dùng **giá trị giả, không phải credential thật**. Bạn sẽ tạo một container Alpine, kiểm tra trạng thái biến và thay cấu hình để thấy sự khác nhau giữa cấu hình mới với container cũ.
+The lab below uses **dummy values only, not real credentials**. You will start an Alpine container, check variable states, and update configuration to see the difference between new configuration and an old container.
 
-### 8.1. Chuẩn bị các file ví dụ
+### 8.1. Prepare the Example Files
 
-Tạo thư mục riêng `compose-safe-env-lab` với cấu trúc:
+Create a dedicated directory `compose-safe-env-lab` with this structure:
 
 ```text
 compose-safe-env-lab/
@@ -323,16 +323,16 @@ compose-safe-env-lab/
   runtime.env
 ```
 
-Tệp `runtime.env`:
+`runtime.env`:
 
 ```dotenv
 LAB_FAKE_SECRET=training-placeholder-only
 LAB_FROM_ENV_FILE=yes
 ```
 
-Giá trị `training-placeholder-only` cố ý là text vô hại, **không sử dụng token/mật khẩu thật**. Trong môi trường sản xuất, không lưu credential trong ví dụ hoặc source control.
+`training-placeholder-only` is intentionally harmless text—**never use real tokens/passwords**. In production environments, never store credentials in examples or source control.
 
-Tệp `compose.yaml`:
+`compose.yaml`:
 
 ```yaml
 name: compose-safe-env-lab
@@ -354,15 +354,15 @@ services:
       retries: 3
 ```
 
-Giải thích:
+Explanation:
 
-- `LAB_FAKE_SECRET` và `LAB_FROM_ENV_FILE` đến từ `env_file` của service.
-- `APP_MODE`, `LAB_EMPTY` và `LAB_DISABLED` đến từ `environment`.
-- `LAB_EMPTY` tồn tại nhưng là chuỗi rỗng; `LAB_NOT_DEFINED` cố ý **không được khai báo**.
-- Healthcheck chỉ xác nhận thư mục `/tmp` tồn tại, không phải readiness của một API thật.
-- Lệnh `sleep 3600` giữ container chạy để thực hành `exec`.
+- `LAB_FAKE_SECRET` and `LAB_FROM_ENV_FILE` come from the service's `env_file`.
+- `APP_MODE`, `LAB_EMPTY`, and `LAB_DISABLED` come from `environment`.
+- `LAB_EMPTY` exists as an empty string; `LAB_NOT_DEFINED` is intentionally **undeclared**.
+- The healthcheck merely checks that `/tmp` exists, not real API readiness.
+- `sleep 3600` keeps the container alive to practice `exec`.
 
-### 8.2. Khởi động và kiểm tra chỉ biến công khai
+### 8.2. Start Up and Inspect Only Public Variables
 
 ```bash
 docker compose config --quiet
@@ -371,9 +371,9 @@ docker compose ps
 docker compose exec -T app printenv APP_MODE
 ```
 
-`printenv APP_MODE` trong bài lab dự kiến trả `development`. Đây là **giá trị công khai** nên việc in để so sánh là phù hợp. Không thay `APP_MODE` bằng một biến mật khẩu thật khi sao chép lệnh.
+`printenv APP_MODE` in the lab is expected to return `development`. Because this is a **public value**, printing it for comparison is appropriate. Never substitute a real password variable for `APP_MODE` when reusing the command.
 
-### 8.3. Kiểm tra có/không có biến mà không in giá trị
+### 8.3. Check Variable Presence/Absence Without Printing Values
 
 ```bash
 docker compose exec -T app sh -c 'test "${LAB_FAKE_SECRET+x}" = x && echo "LAB_FAKE_SECRET: present"'
@@ -383,54 +383,54 @@ docker compose exec -T app sh -c 'test -z "${LAB_EMPTY:-}" && echo "LAB_EMPTY: e
 docker compose exec -T app sh -c 'test "${LAB_NOT_DEFINED+x}" != x && echo "LAB_NOT_DEFINED: absent"'
 ```
 
-Kỳ vọng tất cả năm lệnh đều in đúng **trạng thái** ở cuối dòng, không in `training-placeholder-only`. Nếu cần lấy exit code của một điều kiện, dùng riêng `test ...` mà không kèm `echo`.
+Expect all five commands to print the right **status** at the end of the line, without printing `training-placeholder-only`. When you only need the exit code of a condition, run `test ...` alone without `echo`.
 
-### 8.4. Chứng minh container cũ chưa tự nhận biến mới
+### 8.4. Demonstrate That the Old Container Does Not Pick Up New Variables Automatically
 
-Đổi trong `runtime.env` từ:
+In `runtime.env`, change:
 
 ```dotenv
 LAB_FROM_ENV_FILE=yes
 ```
 
-thành:
+to:
 
 ```dotenv
 LAB_FROM_ENV_FILE=updated
 ```
 
-Không chạy lại `up` ngay. Nếu bạn dùng:
+Do not run `up` right away. If you run:
 
 ```bash
 docker compose exec -T app printenv LAB_FROM_ENV_FILE
 ```
 
-container **đang chạy** thường vẫn in `yes`, vì biến được xác lập tại thời điểm container được tạo. Giá trị này không nhạy cảm nên được phép in trong bài lab.
+the **running** container typically still prints `yes`, because variables were fixed when the container was created. This value is non-sensitive, so printing it in the lab is safe.
 
-Sau đó recreate service:
+Then recreate the service:
 
 ```bash
 docker compose up -d --force-recreate app
 docker compose exec -T app printenv LAB_FROM_ENV_FILE
 ```
 
-Kết quả mới dự kiến là `updated`. Trên project thực, không dùng `--force-recreate` bừa bãi vì có thể gây gián đoạn hoặc ảnh hưởng dữ liệu không được mount.
+The new output is expected to be `updated`. In real projects, do not use `--force-recreate` indiscriminately, as it can cause downtime or affect unmounted data.
 
-### 8.5. Dọn tài nguyên
+### 8.5. Clean Up Resources
 
 ```bash
 docker compose down
 ```
 
-Lệnh này dừng/xóa container và network thuộc project lab; image có thể được cache. Bài lab không tạo named volume. Với stack chứa PostgreSQL và dữ liệu bền vững, không tự động thêm `--volumes` vào lệnh dọn dẹp.
+This stops and removes containers and networks belonging to the lab project; images may remain cached. The lab creates no named volumes. For stacks containing PostgreSQL and persistent data, do not automatically append `--volumes` to cleanup commands.
 
-## 9. Đọc log và dùng healthcheck mà không rò thông tin
+## 9. Reading Logs and Using Healthchecks Without Leaking Information
 
-### 9.1. Healthcheck chỉ nên trả trạng thái nghiệp vụ tối thiểu
+### 9.1. Healthchecks Should Return Only Minimal Operational Status
 
-Ứng dụng thực có thể kiểm tra kết nối database, queue hoặc dịch vụ phụ thuộc. Healthcheck nên dùng biến/secret **mà không in** chúng, trả exit code 0 khi thành công và khác 0 khi thất bại.
+Real applications may test connectivity to a database, queue, or dependent service. Healthchecks should consume variables/secrets **without printing** them, returning exit code 0 on success and nonzero on failure.
 
-Ví dụ minh họa chỉ kiểm tra một biến bắt buộc có giá trị:
+Illustrative example checking only that a required variable has a value:
 
 ```yaml
 services:
@@ -446,86 +446,86 @@ services:
       retries: 3
 ```
 
-`$$REQUIRED_SETTING` rất quan trọng: trong giá trị `compose.yaml`, `$$` giữ ký tự `$` để **shell trong container** mở rộng biến, thay vì Compose nội suy từ shell trên host. Lệnh `test` tự nó không in giá trị. **Tuy nhiên** tình trạng healthy ở ví dụ chỉ có nghĩa biến không rỗng; nó không chứng minh kết nối thực hoặc token hợp lệ.
+`$$REQUIRED_SETTING` is crucial: inside `compose.yaml`, `$$` preserves the `$` so **the container shell** expands the variable instead of Compose interpolating from the host shell. `test` itself prints nothing. **However**, healthy status in this example only means the variable is non-empty; it does not prove real connectivity or a valid token.
 
-Với healthcheck dùng thông tin xác thực, tránh cấu hình command chứa literal credential hoặc lệnh có thể in header, response body hay thông tin truy cập. Output healthcheck lỗi có thể được lưu trong metadata kiểm tra trạng thái và được người có quyền inspect nhìn thấy.
+For healthchecks using credentials, avoid commands containing literal credentials or commands that might print headers, response bodies, or access details. Failed healthcheck output can be stored in health-status metadata and viewed by anyone with inspect permissions.
 
-### 9.2. Log ứng dụng có thể chứa secret ngoài ý muốn
+### 9.2. Application Logs Can Accidentally Contain Secrets
 
-`docker compose logs` có thể trả thông tin do chính ứng dụng ghi ra. Nếu ứng dụng in URL chứa mật khẩu, toàn bộ environment hoặc exception có chứa token, log đã trở thành dữ liệu nhạy cảm. Do đó:
+`docker compose logs` surfaces whatever the application writes out. If an app logs a URL containing a password, dumps the entire environment, or prints an exception containing a token, logs become sensitive data. Therefore:
 
-- Không tự động dán log nguyên trạng vào issue công khai.
-- Giới hạn quyền truy cập log, cấu hình masking/redaction ở nguồn và trong hệ thống thu thập log.
-- Khi báo lỗi, ưu tiên mô tả loại lỗi, thời điểm, mã trạng thái, tên service và bước kiểm tra thay vì sao chép credential.
-- Nếu từng nghi secret đã bị log/push lên registry, thực hiện quy trình xử lý sự cố và rotate credential, không chỉ xóa dòng log mới.
+- Never paste raw logs automatically into public issues.
+- Restrict log access and configure masking/redaction at the source and in log collection pipelines.
+- When reporting errors, describe error types, timestamps, status codes, service names, and verification steps rather than copying credentials.
+- If you suspect a secret was ever logged or pushed to a registry, execute incident response and rotate the credential—do not merely clear recent logs.
 
-## 10. Những lầm tưởng và tình huống hay gặp
+## 10. Common Misconceptions and Frequent Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra an toàn |
+| Symptom | Possible Cause | Safe Check |
 |---|---|---|
-| `docker compose config` có biến nhưng container báo thiếu | Container cũ, biến chỉ dùng cho nội suy hoặc cấu hình runtime chưa cấp biến | Kiểm tra đúng service, `environment`/`env_file` và phép thử `present` trong container |
-| `.env` có `DB_PASSWORD` nhưng `exec` báo absent | `.env` chủ yếu cấp giá trị cho nội suy, không tự động inject mọi biến | Kiểm tra service có `environment: DB_PASSWORD: "${DB_PASSWORD}"` hay cơ chế runtime thích hợp chưa; tránh in giá trị |
-| Biến `LAB_EMPTY` được báo present nhưng non-empty fail | Biến tồn tại với chuỗi rỗng | Phân biệt `${VAR+x}` và `-n "${VAR:-}"` |
-| `exec -T api sh -c ...` báo service không chạy | Container PID 1 đã thoát, service chưa `up` hoặc đang restart | `docker compose ps -a`, xem log theo kênh bảo mật |
-| `sh: not found` | Image tối giản không có shell | Dùng binary/healthcheck có sẵn hoặc công cụ debug phù hợp, không ép cài shell tùy tiện lên production |
-| Sau đổi `runtime.env`, `exec` vẫn thấy cấu hình cũ | Container chưa recreate | `docker compose up -d` phù hợp; kiểm tra sau recreate |
-| Secret file tồn tại nhưng ứng dụng báo permission denied | User app khác user debug; quyền mount không đúng | Thử quyền đọc bằng user ứng dụng, không mở file |
-| `printenv APP_MODE` khác giá trị app thật dùng | Ứng dụng có thể thay trạng thái riêng hoặc đọc nguồn cấu hình khác | Kiểm tra logic ứng dụng, tham số khởi động và cơ chế cấu hình, không suy từ một process debug |
-| CI bị rò token qua log | Dump environment, `docker compose config --environment` hoặc shell trace | Dừng dump, redaction, đánh giá và rotate credential |
-| Healthcheck healthy nhưng DB login thất bại | Phép thử chỉ nhìn thấy biến hoặc kiểm tra TCP, chưa chứng minh xác thực | Dùng healthcheck phù hợp chức năng mà không in secret |
-| Biến tồn tại nhưng sai credential | Chuỗi khác rỗng không đồng nghĩa token hợp lệ | Kiểm chứng quyền/đăng nhập bằng thao tác ứng dụng chỉ trả mã trạng thái |
+| `docker compose config` shows the variable, yet container reports it missing | Stale container, variable only used for interpolation, or runtime config did not pass it | Check the exact service, `environment`/`env_file`, and `present` check in the container |
+| `.env` has `DB_PASSWORD`, yet `exec` reports absent | `.env` mainly supplies interpolation values, not automatic injection | Check if the service has `environment: DB_PASSWORD: "${DB_PASSWORD}"` or a proper runtime mechanism; avoid printing values |
+| `LAB_EMPTY` reports present, yet non-empty fails | Variable exists as an empty string | Distinguish `${VAR+x}` from `-n "${VAR:-}"` |
+| `exec -T api sh -c ...` says service is not running | Container PID 1 exited, service is not `up`, or is restarting | `docker compose ps -a`, inspect logs over a secure channel |
+| `sh: not found` | Minimal image has no shell | Use existing binaries/healthchecks or suitable debug tools; do not arbitrarily install shells in production |
+| After editing `runtime.env`, `exec` still sees old config | Container was not recreated | Run appropriate `docker compose up -d`; verify after recreate |
+| Secret file exists, yet app reports permission denied | App user differs from debug user; mount permissions wrong | Test readability as the application user without opening the file |
+| `printenv APP_MODE` differs from what the real app uses | App may mutate its own state or read a different config source | Inspect app logic, startup flags, and config mechanisms rather than inferring from one debug process |
+| CI leaks tokens in logs | Dumping environment, `docker compose config --environment`, or shell trace | Stop dumping, redact, assess and rotate credentials |
+| Healthcheck is healthy, yet DB login fails | Check only verified variable presence or TCP reachability, not authentication | Use functional healthchecks without printing secrets |
+| Variable exists, yet credentials fail | Non-empty string does not mean valid token | Verify auth/permissions via app operation returning only status codes |
 
-### 10.1. Sơ đồ quyết định ngắn
+### 10.1. Short Decision Tree
 
 ```text
-Ứng dụng báo thiếu/sai cấu hình?
+Application reports missing/wrong configuration?
    |
-   +-- Container có đang chạy? -- Không --> ps -a / logs, xử lý lỗi khởi động
+   +-- Is the container running? -- No --> ps -a / logs, troubleshoot startup error
    |
-   +-- Có --> Biến được cấp bằng environment hay secret file?
+   +-- Yes --> Is the variable supplied via environment or secret file?
                 |
-                +-- Environment --> kiểm tra present / empty / non-empty
+                +-- Environment --> check present / empty / non-empty
                 |                      |
-                |                      +-- Thiếu --> kiểm tra env_file,
-                |                      |              environment, nguồn nội suy,
-                |                      |              thời điểm recreate
+                |                      +-- Missing --> check env_file,
+                |                      |               environment, interpolation sources,
+                |                      |               recreate timing
                 |                      |
-                |                      +-- Có --> kiểm tra ứng dụng, quyền truy cập,
-                |                                     endpoint/credential có hiệu lực
+                |                      +-- Present --> check app, permissions,
+                |                                      valid endpoint/credential
                 |
-                +-- Secret file --> kiểm tra path/permission/non-empty
+                +-- Secret file --> check path/permission/non-empty
                                       |
-                                      +-- Hợp lệ ở mức file --> kiểm tra
-                                          app có được cấu hình đọc file đó không
+                                      +-- Valid at file level --> check
+                                          whether app is configured to read that file
 ```
 
-## 11. Kiểm tra bảo mật trước khi ghi log hoặc chia sẻ kết quả
+## 11. Security Checklist Before Logging or Sharing Results
 
-- [ ] Tôi biết chính xác **service/project/context** và container đang chạy mà mình được phép kiểm tra.
-- [ ] Tôi chỉ cần trạng thái `present`/`absent`/`non-empty` hoặc exit code, không cần đọc giá trị secret.
-- [ ] Tôi không chạy `env`, `printenv SECRET`, `docker inspect` nguyên trạng hoặc `docker compose config --environment` rồi công khai output.
-- [ ] Tôi đã phân biệt `.env` của nội suy, `env_file` của service, `environment` và `ENV` trong image.
-- [ ] Nếu biến mới được thêm hoặc tệp env đã đổi, tôi biết container có cần recreate hay không.
-- [ ] Tôi không nhầm environment của process `exec` với mọi thay đổi riêng của PID 1.
-- [ ] Nếu secret là file, tôi chỉ kiểm tra file tồn tại/đọc được/có nội dung, theo quyền thích hợp; không `cat` file.
-- [ ] Healthcheck không in credential và không nhúng literal token vào command.
-- [ ] Script CI không dump toàn bộ environment, không bật shell trace quanh secrets và không để giá trị lọt vào artifact.
-- [ ] Nếu secret đã lộ qua log/ảnh chụp/issue/image, tôi xử lý thu hồi hoặc rotate theo quy trình an ninh.
+- [ ] I know the exact **service/project/context** and running container I am authorized to inspect.
+- [ ] I only need `present`/`absent`/`non-empty` status or exit codes, never the secret value itself.
+- [ ] I do not run `env`, `printenv SECRET`, raw `docker inspect`, or `docker compose config --environment` and publish the output.
+- [ ] I distinguish interpolation `.env`, service `env_file`, `environment`, and image `ENV`.
+- [ ] When new variables are added or env files change, I know whether the container needs recreating.
+- [ ] I do not confuse an `exec` process's environment with every runtime change inside PID 1.
+- [ ] For file-based secrets, I verify only existence/readability/non-empty size under the right user, never `cat` the file.
+- [ ] Healthchecks never print credentials or embed literal tokens in commands.
+- [ ] CI scripts do not dump the full environment, enable shell tracing around secrets, or leak values into artifacts.
+- [ ] If a secret leaked via logs/screenshots/issues/images, I revoke or rotate it per security procedures.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao `docker compose exec api env` là cách kiểm tra nhiều rủi ro khi container chứa secrets?
-2. `${VAR+x}` và `${VAR:-}` khác nhau thế nào nếu `VAR` tồn tại nhưng có giá trị rỗng?
-3. Tại sao `.env` có mật khẩu chưa chắc làm container nhận biến mật khẩu?
-4. Vì sao `docker compose config` hiển thị môi trường mới nhưng một phiên `exec` trong container đang chạy vẫn thấy giá trị cũ?
-5. Tại sao `test -s /run/secrets/api_key` chưa chứng minh API key còn hiệu lực?
-6. Khi kiểm tra file secret, vì sao user chạy `exec` cần phù hợp với user của ứng dụng?
-7. Một lệnh `docker compose exec -e X=1 api ...` có đổi environment PID 1 không?
-8. Khi nào nên kiểm tra healthcheck chức năng thay vì chỉ kiểm tra biến hiện diện?
+1. Why is `docker compose exec api env` a risky check when a container holds secrets?
+2. How do `${VAR+x}` and `${VAR:-}` behave differently if `VAR` exists with an empty value?
+3. Why does having a password in `.env` not guarantee the container receives that password variable?
+4. Why can `docker compose config` display the new environment while an `exec` session in a running container still sees the old value?
+5. Why does `test -s /run/secrets/api_key` not prove that the API key is still valid?
+6. When checking a secret file, why should the user running `exec` match the application's user?
+7. Does `docker compose exec -e X=1 api ...` change PID 1's environment?
+8. When should you run a functional healthcheck instead of checking only variable presence?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Compose file reference — environment và env_file](https://docs.docker.com/reference/compose-file/services/#environment)
+- [Compose file reference — environment and env_file](https://docs.docker.com/reference/compose-file/services/#environment)
 - [Docker Compose — Set environment variables](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/)
 - [Docker Compose — Variable interpolation](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)
 - [Docker Compose — Environment variables precedence](https://docs.docker.com/compose/how-tos/environment-variables/envvars-precedence/)
@@ -535,4 +535,4 @@ Với healthcheck dùng thông tin xác thực, tránh cấu hình command chứ
 - [Docker CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/)
 - [Compose file reference — Healthcheck](https://docs.docker.com/reference/compose-file/services/#healthcheck)
 
-**Ghi nhớ:** Cần phân biệt **nguồn nội suy Compose**, **environment được cấp lúc tạo container**, **environment của process thực tế** và **secret file runtime**. Khi điều tra sự cố, ưu tiên kiểm tra bằng **trạng thái hoặc exit code**, không xuất toàn bộ biến môi trường hoặc giá trị credential. Sau khi xác nhận cấu hình được cấp đúng, mới kiểm tra hành vi ứng dụng và phụ thuộc với logging được bảo vệ.
+**Remember:** Distinguish **Compose interpolation sources**, **the environment supplied at container creation**, **actual process environments**, and **runtime secret files**. During troubleshooting, prefer **status or exit-code** checks, never dumping all environment variables or credential values. Only after confirming configuration delivery should you verify application behavior and dependencies with protected logging.

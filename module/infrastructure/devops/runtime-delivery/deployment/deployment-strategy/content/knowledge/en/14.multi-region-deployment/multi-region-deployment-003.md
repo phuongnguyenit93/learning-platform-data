@@ -1,302 +1,302 @@
-# Chọn thứ tự vùng theo lưu lượng, mức quan trọng và khả năng quan sát
+# Ordering Regions by Traffic, Criticality, and Observability
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, triển khai đa vùng (multi-region deployment) đưa phiên bản mới đến nhiều region theo một thứ tự có kiểm soát. Thứ tự này quyết định nhóm người dùng nào tiếp xúc với phiên bản mới trước, mức tải và phạm vi ảnh hưởng nếu có lỗi, cũng như khả năng phát hiện vấn đề trước khi mở rộng sang các region tiếp theo.
+In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, multi-region deployment delivers a new version to multiple regions in a controlled sequence. This sequence determines which group of users is exposed to the new version first, the level of load and impact scope if an error occurs, and the ability to detect issues before expanding to subsequent regions.
 
-Không nên chỉ chọn region có ít traffic nhất rồi lần lượt đi đến region lớn nhất. Region nhỏ có thể không đủ mẫu để phát hiện lỗi, không đại diện cho kiến trúc hoặc hành vi người dùng ở nơi khác. Ngược lại, đưa phiên bản mới vào region lớn hoặc có dịch vụ quan trọng ngay từ đầu có thể tạo blast radius rất lớn. Cần cân bằng ba nhóm tiêu chí chính: lưu lượng và tính đại diện, mức quan trọng của dịch vụ/người dùng, và khả năng quan sát cùng ứng phó tại từng region.
+You should not simply pick the lowest-traffic region first and progress strictly up to the largest region. A small region may lack sufficient sample size to detect bugs, and may not represent the architecture or user behavior elsewhere. Conversely, pushing a new version into a large or critical region right at the start can create a massive blast radius. You must balance three primary criteria groups: traffic and representativeness, service/user criticality, and observability together with response capability in each region.
 
-Bài học này giúp người học lập thứ tự rollout theo region, đánh giá rủi ro và năng lực quan sát, chọn pilot phù hợp, thiết kế checkpoint giữa các region, xử lý khác biệt dữ liệu và định tuyến toàn cầu, đồng thời xác định điều kiện tiếp tục, tạm dừng hoặc rollback trong môi trường Kubernetes hoặc cloud.
+This lesson helps learners establish a regional rollout order, assess risk and observability capacity, select a suitable pilot, design checkpoints between regions, handle data differences and global routing, and define conditions to continue, pause, or roll back in Kubernetes or cloud environments.
 
-## 1. Vì sao thứ tự region ảnh hưởng đến rủi ro phát hành?
+## 1. Why Does Region Ordering Affect Release Risk?
 
-Trong hệ thống đa vùng, các region có thể khác nhau về:
+In a multi-region system, regions can differ in:
 
-- Tỷ lệ traffic, số người dùng, số giao dịch và mức tải đỉnh.
-- Mức quan trọng của khách hàng, dịch vụ hoặc quy trình nghiệp vụ.
-- Loại workload, phiên bản dependency, cấu hình mạng và topology hạ tầng.
-- Độ trễ đến database, cache, message broker hoặc hệ thống dùng chung.
-- Quy định lưu trú dữ liệu, residency, yêu cầu bảo mật và cửa sổ vận hành.
-- Độ đầy đủ của metric, log, trace, alert và khả năng gọi người trực.
-- Cơ chế replication dữ liệu và khả năng failover sang region khác.
+- Traffic share, user count, transaction volume, and peak load levels.
+- Criticality of customers, services, or business workflows.
+- Workload types, dependency versions, network configurations, and infrastructure topologies.
+- Latency to databases, caches, message brokers, or shared systems.
+- Data residency rules, compliance, security requirements, and operational windows.
+- Completeness of metrics, logs, traces, alerts, and on-call paging capability.
+- Data replication mechanisms and failover capability to other regions.
 
-Một lỗi chỉ xuất hiện ở một region có thể bị che khuất nếu dashboard chỉ hiển thị metric toàn cầu. Một bản phát hành có thể hoạt động tốt ở region ít tải nhưng quá tải ở region có peak traffic cao. Một region có cấu hình mạng khác biệt có thể phát hiện lỗi kết nối mà các region còn lại không gặp. Vì vậy, thứ tự rollout cần tạo ra bằng chứng đại diện và tăng dần mức rủi ro có thể chấp nhận.
+An error that only manifests in one region can be masked if dashboards only show global metrics. A release may perform fine in a low-load region yet overload in a region with high peak traffic. A region with a distinct network configuration may surface connectivity bugs that other regions do not encounter. Therefore, the rollout order must generate representative evidence and incrementally increase acceptable risk.
 
-## 2. Ba tiêu chí chính để xếp thứ tự
+## 2. Three Primary Criteria for Ordering
 
-### 2.1. Lưu lượng và tính đại diện
+### 2.1. Traffic and Representativeness
 
-Đánh giá không chỉ tổng request mà cả loại traffic và phân bố tải:
+Evaluate not only total requests, but also traffic types and load distribution:
 
-- Request/giây trung bình và peak; concurrency; tỷ lệ request dài hoặc streaming.
-- Số người dùng, tenant, giao dịch và tỷ lệ các luồng nghiệp vụ quan trọng.
-- Phân bố theo API, phiên bản client, thiết bị, locale và loại dữ liệu.
-- Tính mùa vụ, giờ cao điểm và khác biệt ngày làm việc/cuối tuần.
-- Tỷ lệ traffic có thể chuyển hoặc giới hạn bằng global load balancer.
+- Average and peak requests/second; concurrency; ratio of long-running or streaming requests.
+- Number of users, tenants, transactions, and proportion of critical business flows.
+- Distribution by API, client version, device, locale, and data type.
+- Seasonality, peak hours, and weekday/weekend differences.
+- Proportion of traffic that can be shifted or capped via global load balancer.
 
-Region có traffic nhỏ thường giúp giới hạn blast radius ban đầu. Tuy nhiên, nếu chỉ có vài trăm request mỗi giờ hoặc chỉ phục vụ một loại client đặc biệt, nó có thể không tạo đủ mẫu để phát hiện lỗi hoặc không đại diện cho các region còn lại.
+A low-traffic region usually helps limit initial blast radius. However, if it receives only a few hundred requests per hour or serves only a specialized client type, it may not generate enough samples to detect bugs or represent the remaining regions.
 
-### 2.2. Mức quan trọng và blast radius
+### 2.2. Criticality and Blast Radius
 
-Mức quan trọng không chỉ là lượng traffic. Một region có traffic thấp vẫn có thể phục vụ khách hàng quan trọng, quy trình thanh toán, dữ liệu có yêu cầu residency hoặc dịch vụ mà downtime gây thiệt hại lớn.
+Criticality is not just traffic volume. A low-traffic region can still serve key customers, payment flows, data with residency mandates, or services where downtime causes severe damage.
 
-Đánh giá:
+Evaluate:
 
-- **Business criticality:** mức ảnh hưởng nếu region lỗi, bao gồm giao dịch, doanh thu, SLA và khách hàng quan trọng.
-- **Blast radius:** số user, tenant, request hoặc dependency bị ảnh hưởng khi rollout có lỗi.
-- **Failure domain:** region có dùng chung control plane, database, network hoặc dependency với region khác không?
-- **Recovery capability:** có thể chuyển traffic, failover, rollback và phục hồi dữ liệu trong thời gian mục tiêu không?
-- **Compliance constraints:** dữ liệu hoặc traffic có được phép chuyển sang region khác không?
+- **Business criticality:** impact if the region fails, including transactions, revenue, SLAs, and key customers.
+- **Blast radius:** number of users, tenants, requests, or dependencies affected when a rollout fails.
+- **Failure domain:** does the region share a control plane, database, network, or dependencies with other regions?
+- **Recovery capability:** can traffic shifting, failover, rollback, and data recovery execute within target times?
+- **Compliance constraints:** are data or traffic permitted to shift to another region?
 
-Region có mức quan trọng hoặc blast radius cao thường cần nhiều bằng chứng hơn trước khi rollout, nhưng không nhất thiết luôn phải để cuối. Nếu region đó có kiến trúc riêng hoặc là nơi duy nhất dùng một dependency mới, có thể cần kiểm tra sớm ở một tỷ lệ nhỏ để phát hiện vấn đề đặc thù.
+High-criticality or high-blast-radius regions generally require stronger evidence before rollout, though they do not always have to go last. If such a region has a unique architecture or is the only one using a new dependency, it may need early testing at a small fraction to catch region-specific issues.
 
-### 2.3. Khả năng quan sát và ứng phó
+### 2.3. Observability and Response Capability
 
-Một region chỉ phù hợp làm pilot khi nhóm có thể nhận biết và xử lý vấn đề ở đó. Kiểm tra:
+A region is only suitable as a pilot when the team can detect and handle issues there. Verify:
 
-- Dashboard phân biệt metric theo region, version và loại request.
-- Log/trace có thể truy vết request xuyên qua gateway, service và dependency.
-- Alert có ngưỡng và người nhận rõ ràng; on-call có thể phản hồi trong cửa sổ rollout.
-- Health check phản ánh khả năng phục vụ thật, không chỉ trạng thái VM/Pod đang chạy.
-- Có thể kiểm tra tỷ lệ traffic thực tế, endpoint và cấu hình routing.
-- Có thể dừng rollout tại region đó mà không ảnh hưởng các region đã ổn định.
-- Có runbook chuyển traffic hoặc rollback đã được diễn tập.
+- Dashboards differentiate metrics by region, version, and request type.
+- Logs/traces can trace requests across gateways, services, and dependencies.
+- Alerts have clear thresholds and recipients; on-call can respond within the rollout window.
+- Health checks reflect true serving capability, not just whether VMs/Pods are running.
+- Actual traffic ratios, endpoints, and routing configurations can be inspected.
+- Rollout can be halted in that region without affecting already-stable regions.
+- Traffic-shifting or rollback runbooks have been rehearsed.
 
-Nếu region thiếu telemetry hoặc không có người ứng phó, không nên chọn làm pilot chỉ vì traffic nhỏ. Trước tiên cần nâng mức quan sát hoặc chọn một region khác có khả năng tạo bằng chứng tương đương và có thể vận hành an toàn.
+If a region lacks telemetry or responders, do not pick it as a pilot simply because its traffic is small. First improve observability or choose another region capable of producing equivalent evidence and operating safely.
 
-## 3. Phân biệt region pilot, region mở rộng và region rủi ro cao
+## 3. Distinguishing Pilot, Expansion, and High-Risk Regions
 
-Có thể chia region thành ba nhóm để lập kế hoạch. Đây là cách phân loại theo mục đích rollout; một region có thể thay đổi nhóm khi lưu lượng hoặc mức quan trọng thay đổi.
+Regions can be divided into three groups for planning. This is a classification by rollout purpose; a region may change groups as traffic or criticality changes.
 
-| Nhóm | Đặc điểm | Vai trò trong thứ tự |
+| Group | Characteristics | Role in ordering |
 |---|---|---|
-| Pilot có kiểm soát | Blast radius thấp hoặc trung bình, đủ traffic đại diện, observability tốt, rollback rõ | Phát hành đầu tiên để xác minh phiên bản và quy trình |
-| Expansion | Traffic hoặc kiến trúc đại diện cho phần lớn hệ thống, rủi ro có thể kiểm soát | Mở rộng sau khi pilot đạt guardrail |
-| High criticality / high blast radius | Traffic lớn, khách hàng quan trọng, dependency phức tạp hoặc yêu cầu phục hồi nghiêm ngặt | Mở rộng khi đã có bằng chứng đủ mạnh và năng lực ứng phó cao |
+| Controlled pilot | Low or medium blast radius, sufficient representative traffic, good observability, clear rollback | Released first to validate the version and process |
+| Expansion | Traffic or architecture representative of most of the system, controllable risk | Expanded after the pilot passes guardrails |
+| High criticality / high blast radius | Large traffic, key customers, complex dependencies, or strict recovery requirements | Expanded once strong evidence and high response readiness are established |
 
-Không đồng nhất “pilot” với “region ít traffic nhất”. Một pilot tốt phải đủ traffic để tạo mẫu có ích, có luồng nghiệp vụ đại diện và có telemetry đáng tin. Nếu region ít traffic không đáp ứng các điều kiện này, có thể chọn region có traffic trung bình rồi giới hạn canary ở 1–5% traffic của chính region đó.
+Do not equate "pilot" with "least-traffic region." A good pilot must have enough traffic to create useful samples, have representative business flows, and have reliable telemetry. If the lowest-traffic region does not meet these conditions, you can pick a medium-traffic region and restrict the canary to 1–5% of traffic within that region itself.
 
-## 4. Ma trận đánh giá và xếp hạng region
+## 4. Region Evaluation and Ranking Matrix
 
-Trước rollout, lập bảng đánh giá cho từng region. Có thể chấm điểm từ 1 đến 5 cho từng tiêu chí, trong đó điểm cao thể hiện đặc tính thuận lợi hoặc mức rủi ro cao tùy cột. Nên ghi rõ chiều điểm để tránh hiểu ngược.
+Before rollout, build an evaluation table for each region. You can score criteria from 1 to 5, where higher scores represent favorable traits or high risk depending on the column. Clearly document the scoring direction to avoid misinterpretation.
 
-Một ma trận mẫu:
+A sample matrix:
 
-| Tiêu chí | Câu hỏi cần trả lời | Cách dùng khi chọn thứ tự |
+| Criterion | Question to answer | How to use in ordering |
 |---|---|---|
-| Traffic volume | Region chiếm bao nhiêu phần trăm request, user và giao dịch? | Traffic thấp giúp giảm blast radius; traffic quá thấp có thể không đủ mẫu |
-| Traffic representativeness | Region có đại diện cho API, client, tenant và luồng nghiệp vụ chính không? | Ưu tiên region tạo được bằng chứng có thể áp dụng cho nơi khác |
-| Business criticality | Mức thiệt hại nếu phát hành lỗi tại đây là gì? | Region quan trọng cao cần guardrail và phê duyệt chặt hơn |
-| Observability maturity | Có metric/log/trace/alert theo region và version không? | Chỉ rollout khi có thể phát hiện và chẩn đoán lỗi |
-| Recovery readiness | Có thể chuyển traffic, rollback và phục hồi dữ liệu không? | Khả năng phục hồi tốt làm giảm rủi ro vận hành |
-| Architecture difference | Region có dependency, topology hoặc cấu hình riêng không? | Region khác biệt có thể cần kiểm thử riêng, không suy diễn từ pilot khác |
-| Data constraints | Có replication lag, residency hoặc schema khác biệt không? | Xác minh tương thích và quyền chuyển dữ liệu trước rollout |
+| Traffic volume | What percentage of requests, users, and transactions does the region handle? | Low traffic reduces blast radius; too little traffic may lack sample size |
+| Traffic representativeness | Does the region represent primary APIs, clients, tenants, and business flows? | Prioritize regions producing evidence applicable elsewhere |
+| Business criticality | What is the damage if a release fails here? | High-criticality regions need stricter guardrails and approvals |
+| Observability maturity | Are metrics/logs/traces/alerts available per region and version? | Roll out only where errors can be detected and diagnosed |
+| Recovery readiness | Can traffic be shifted, rolled back, and data recovered? | Strong recovery capability lowers operational risk |
+| Architecture difference | Does the region have unique dependencies, topology, or config? | Distinct regions may need separate testing rather than inferring from another pilot |
+| Data constraints | Are there replication lag, residency, or schema differences? | Verify compatibility and data transfer permissions before rollout |
 
-Có thể dùng điểm tổng hợp để hỗ trợ thảo luận, nhưng không để điểm số tự động quyết định. Hard constraint như thiếu quyền residency, không có rollback hoặc không quan sát được lỗi phải chặn rollout dù tổng điểm có vẻ tốt.
+Composite scores can aid discussion, but do not let numbers decide automatically. Hard constraints such as lacking residency permission, lacking rollback, or inability to observe failures must block rollout even if the total score looks good.
 
-Ví dụ cách ghi thứ tự dự kiến:
+Example of recording the planned order:
 
-| Region | Traffic share | Criticality | Observability | Vai trò dự kiến | Lý do |
+| Region | Traffic share | Criticality | Observability | Planned role | Rationale |
 |---|---:|---|---|---|---|
-| Region A | 8% | Trung bình | Cao | Pilot | Traffic đủ tạo mẫu, phạm vi ảnh hưởng hạn chế, telemetry và rollback tốt |
-| Region B | 27% | Trung bình-cao | Cao | Expansion | Đại diện cho phần lớn API và loại client, có năng lực vận hành |
-| Region C | 65% | Cao | Cao | Mở rộng cuối | Traffic lớn và nghiệp vụ quan trọng, cần bằng chứng từ A/B cùng diễn tập rollback |
+| Region A | 8% | Medium | High | Pilot | Enough traffic for samples, bounded blast radius, strong telemetry and rollback |
+| Region B | 27% | Medium-high | High | Expansion | Represents most APIs and client types, strong operational readiness |
+| Region C | 65% | High | High | Final expansion | High traffic and critical business flows, needs evidence from A/B plus rehearsed rollback |
 
-Đây chỉ là ví dụ. Nếu Region A chỉ có traffic nội bộ hoặc không đại diện cho user thật, Region B có thể là pilot tốt hơn. Nếu Region C có dependency độc nhất, có thể cần một thử nghiệm giới hạn tại C trước khi mở rộng toàn vùng.
+This is just an example. If Region A only carries internal traffic or does not represent real users, Region B might be a better pilot. If Region C has a unique dependency, a limited test in C may be needed before region-wide expansion.
 
-## 5. Tính mức tiếp xúc theo cả tỷ lệ region và tỷ lệ canary
+## 5. Calculating Exposure From Both Region Share and Canary Share
 
-Tỷ lệ traffic toàn cầu đến phiên bản mới phụ thuộc vào traffic share của region và tỷ lệ canary bên trong region đó.
+The global share of traffic reaching the new version depends on the region's traffic share and the canary percentage inside that region.
 
 \[
 GlobalExposure=\sum_{r=1}^{k} TrafficShare_r\times CanaryShare_r
 \]
 
-Trong đó `TrafficShare_r` là tỷ trọng traffic toàn cầu của region `r`, còn `CanaryShare_r` là phần traffic của region đó được gửi đến phiên bản mới.
+Where `TrafficShare_r` is the global traffic weight of region `r`, and `CanaryShare_r` is the portion of that region's traffic sent to the new version.
 
-Ví dụ, Region A chiếm 8% traffic toàn cầu và canary nhận 10% traffic trong A:
+For example, Region A accounts for 8% of global traffic and the canary receives 10% of traffic within A:
 
 \[
 GlobalExposure_A=8\%\times10\%=0,8\%
 \]
 
-Nếu tiếp tục mở Region B chiếm 27% traffic với canary 10%, tổng exposure toàn cầu xấp xỉ 3,5% (0,8% + 2,7%), giả sử traffic share không đổi và hai vùng độc lập về định tuyến.
+If you continue opening Region B at 27% traffic with a 10% canary, total global exposure is roughly 3.5% (0.8% + 2.7%), assuming traffic shares remain constant and the two regions are routing-independent.
 
-Không nên chỉ theo dõi global exposure. Cần theo dõi tỷ lệ trong từng region vì lỗi có thể tập trung ở một vùng nhưng bị trung bình toàn cầu che khuất. Cũng cần đo request thực tế, user/session và các luồng nghiệp vụ thay vì chỉ suy ra từ weight hoặc số Pod.
+Do not monitor global exposure alone. Track ratios within each region because errors can concentrate in one region while being masked by global averages. Also measure actual requests, users/sessions, and business flows rather than inferring solely from weights or Pod counts.
 
-## 6. Trình tự rollout theo giai đoạn
+## 6. Phased Rollout Sequence
 
-Một quy trình điển hình có thể gồm:
+A typical workflow may include:
 
-1. **Preflight toàn hệ thống:** xác nhận artifact, config, schema, dependency, health check, dashboard, alert và runbook đã sẵn sàng ở tất cả region dự kiến.
-2. **Pilot một region:** chọn region đủ đại diện, blast radius kiểm soát được và có telemetry tốt; bắt đầu với tỷ lệ nhỏ.
-3. **Quan sát và đánh giá:** so sánh metric theo region và version, kiểm tra mẫu, error rate, latency, dependency và nghiệp vụ.
-4. **Expansion có kiểm soát:** tăng traffic trong pilot hoặc mở region tiếp theo theo checkpoint đã định.
-5. **Mở region có mức quan trọng cao:** chỉ thực hiện sau khi các region trước đạt điều kiện và phương án phục hồi đã được kiểm tra.
-6. **Hoàn tất và xác nhận:** kiểm tra mọi region đang chạy đúng version, cấu hình routing nhất quán, dữ liệu đồng bộ và không còn rollout treo.
+1. **System-wide preflight:** confirm artifacts, configs, schemas, dependencies, health checks, dashboards, alerts, and runbooks are ready across all planned regions.
+2. **Single-region pilot:** pick a region that is sufficiently representative, has controllable blast radius, and good telemetry; start with a small ratio.
+3. **Observation and evaluation:** compare metrics by region and version; inspect sample size, error rate, latency, dependencies, and business metrics.
+4. **Controlled expansion:** increase traffic in the pilot or open the next region per defined checkpoints.
+5. **Open high-criticality regions:** execute only after prior regions pass conditions and recovery plans are verified.
+6. **Completion and verification:** confirm all regions run the right version, routing configurations are consistent, data is synchronized, and no rollouts are stuck.
 
 ```mermaid
 flowchart TD
-    A[Preflight tất cả region] --> B[Chọn pilot theo traffic, criticality, observability]
-    B --> C[Canary nhỏ trong pilot]
-    C --> D{Guardrail và mẫu đạt?}
-    D -- Chưa --> E[Giữ, tạm dừng hoặc rollback pilot]
-    D -- Đạt --> F[Tăng tỷ lệ trong pilot]
-    F --> G{Pilot ổn định qua cửa sổ quan sát?}
-    G -- Chưa --> E
-    G -- Đạt --> H[Mở region expansion]
-    H --> I{Các region đạt guardrail?}
-    I -- Không --> J[Dừng mở rộng, xử lý region lỗi]
-    I -- Có --> K[Mở region criticality cao]
-    K --> L[Xác nhận toàn hệ thống]
+    A[Preflight all regions] --> B[Select pilot by traffic, criticality, observability]
+    B --> C[Small canary in pilot]
+    C --> D{Guardrails and sample met?}
+    D -- Not yet --> E[Hold, pause, or roll back pilot]
+    D -- Passed --> F[Increase ratio in pilot]
+    F --> G{Pilot stable over observation window?}
+    G -- Not yet --> E
+    G -- Passed --> H[Open expansion region]
+    H --> I{Regions meet guardrails?}
+    I -- No --> J[Stop expansion, handle failing region]
+    I -- Yes --> K[Open high-criticality region]
+    K --> L[Verify entire system]
 ```
 
-Không nhất thiết phải hoàn tất 100% traffic ở một region trước khi bắt đầu region tiếp theo. Với một số kiến trúc, có thể mở từng region ở tỷ lệ nhỏ để kiểm tra khác biệt topology. Tuy nhiên, không nên mở rộng quá nhiều region đồng thời vì khó xác định nguồn lỗi và làm tăng blast radius tổng thể.
+It is not mandatory to reach 100% traffic in one region before starting the next region. In some architectures, you can open multiple regions at a small ratio to test topology differences. However, avoid expanding too many regions simultaneously because it makes isolating error sources harder and increases total blast radius.
 
-## 7. Checkpoint và điều kiện giữa các region
+## 7. Checkpoints and Conditions Between Regions
 
-Mỗi region cần có checkpoint độc lập. Không nên dùng một kết quả toàn cầu để quyết định tiếp tục nếu một region đang có dấu hiệu suy giảm.
+Each region needs independent checkpoints. Do not use a single global result to decide whether to continue if one region is showing signs of degradation.
 
-### 7.1. Điều kiện trước khi bắt đầu một region
+### 7.1. Conditions Before Starting a Region
 
-- Region đã có đủ capacity và dependency khỏe.
-- Image, manifest, config, secret và policy đã được đồng bộ đúng phiên bản.
-- Data replication và schema tương thích với phiên bản mới và phiên bản có thể rollback.
-- Traffic routing có thể giới hạn tỷ lệ và xác minh backend thực tế.
-- Dashboard, alert và on-call đã sẵn sàng theo múi giờ của region.
-- Có thể dừng rollout riêng region đó và giữ các region ổn định tiếp tục phục vụ.
+- The region has sufficient capacity and healthy dependencies.
+- Images, manifests, configs, secrets, and policies are synchronized to the correct version.
+- Data replication and schemas are compatible with the new version and potential rollback version.
+- Traffic routing can cap ratios and verify actual backends.
+- Dashboards, alerts, and on-call are ready for the region's time zone.
+- Rollout can be halted for that specific region while keeping stable regions serving.
 
-### 7.2. Điều kiện tiếp tục mở rộng
+### 7.2. Conditions to Continue Expansion
 
-- Error rate, latency p95/p99 và saturation nằm trong ngưỡng đã định.
-- Chỉ số nghiệp vụ không suy giảm và không có dữ liệu sai.
-- Request sample đủ lớn và bao phủ các luồng quan trọng.
-- Không có cảnh báo nghiêm trọng hoặc replication lag vượt ngưỡng.
-- Region đã hoàn thành thời gian quan sát tối thiểu, bao gồm peak traffic nếu cần.
-- Người chịu trách nhiệm xác nhận Go/No-Go và phương án rollback còn khả dụng.
+- Error rate, p95/p99 latency, and saturation are within defined thresholds.
+- Business metrics do not degrade and no incorrect data is produced.
+- Request sample size is large enough and covers critical flows.
+- No critical alerts or replication lag breaches.
+- The region has completed the minimum observation window, including peak traffic if needed.
+- The accountable owner confirms Go/No-Go and rollback plans remain viable.
 
-### 7.3. Điều kiện dừng hoặc rollback
+### 7.3. Conditions to Stop or Roll Back
 
-Tạm dừng mở rộng nếu telemetry thiếu, dependency chung gặp sự cố hoặc kết quả giữa các nguồn mâu thuẫn. Rollback region hoặc đưa traffic khỏi phiên bản mới nếu hard guardrail bị vi phạm, dữ liệu sai, lỗi giao dịch hoặc latency ảnh hưởng SLO. Khi sự cố có khả năng lan qua dependency dùng chung, cần đánh giá toàn hệ thống thay vì chỉ rollback một region.
+Pause expansion if telemetry is missing, shared dependencies fail, or results conflict across sources. Roll back the region or shift traffic away from the new version if hard guardrails are breached, data is corrupted, transactions fail, or latency impacts SLOs. When a failure can propagate via shared dependencies, evaluate the entire system rather than only rolling back one region.
 
-## 8. Quan sát phải theo region, version và luồng nghiệp vụ
+## 8. Observability Must Be Split by Region, Version, and Business Flow
 
-Dashboard toàn cầu hữu ích để nhìn tổng quan nhưng không đủ cho quyết định rollout đa vùng. Tối thiểu cần phân tách theo:
+A global dashboard is useful for an overview, but insufficient for multi-region rollout decisions. At minimum, break down by:
 
-- Region, zone và cluster.
-- Service, version, deployment revision và canary cohort.
-- API/route, loại request và mã trạng thái.
-- Tenant hoặc phân khúc đã được phép theo dõi, tránh đưa định danh nhạy cảm vào metric label.
-- Dependency: database, cache, queue, object storage và API ngoài.
+- Region, zone, and cluster.
+- Service, version, deployment revision, and canary cohort.
+- API/route, request type, and status code.
+- Allowed-to-track tenants or segments, avoiding putting sensitive identifiers in metric labels.
+- Dependencies: databases, caches, queues, object storage, and external APIs.
 
-Các metric cần theo dõi:
+Metrics to monitor:
 
-| Nhóm | Metric | Mục tiêu |
+| Group | Metrics | Objective |
 |---|---|---|
-| Traffic | Request/giây, user/session, concurrency, tỷ lệ route đến version | Xác nhận exposure thực tế trong từng region |
-| Reliability | 4xx/5xx, timeout, retry, crash, error budget burn | Phát hiện lỗi và mức ảnh hưởng |
-| Performance | p50/p95/p99 latency, throughput | Phát hiện suy giảm tốc độ xử lý |
-| Saturation | CPU, memory, throttling, connection pool, queue lag | Phát hiện quá tải hoặc thiếu capacity |
-| Data | Replication lag, conflict, failed write, schema error | Bảo vệ tính đúng đắn và khả năng rollback |
-| Business | Thanh toán thành công, tạo đơn, login, job completion | Xác nhận luồng nghiệp vụ thực sự hoạt động |
-| Routing | Health check, endpoint count, target status, DNS/route convergence | Xác nhận traffic đi đúng region và backend |
+| Traffic | Requests/sec, users/sessions, concurrency, route ratio to version | Confirm actual exposure per region |
+| Reliability | 4xx/5xx, timeouts, retries, crashes, error budget burn | Detect errors and impact severity |
+| Performance | p50/p95/p99 latency, throughput | Detect processing speed degradation |
+| Saturation | CPU, memory, throttling, connection pools, queue lag | Detect overload or lack of capacity |
+| Data | Replication lag, conflicts, failed writes, schema errors | Protect correctness and rollback capability |
+| Business | Payment success, order creation, login, job completion | Confirm business flows actually work |
+| Routing | Health checks, endpoint counts, target status, DNS/route convergence | Confirm traffic reaches the right region and backends |
 
-So sánh canary với stable trong cùng region và cùng thời điểm để giảm ảnh hưởng của khác biệt múi giờ hoặc tải nền. Sau đó mới so sánh các region với nhau để tìm khác biệt cấu hình hoặc dependency.
+Compare canary against stable within the same region and at the same time to reduce noise from time-zone or baseline-load differences. Only afterward compare regions against each other to spot configuration or dependency differences.
 
-## 9. Dữ liệu và dependency đa vùng
+## 9. Multi-Region Data and Dependencies
 
-Triển khai ứng dụng đa vùng thường đi cùng database replication, cache, queue và các dịch vụ dùng chung. Một region có thể nhận traffic mới nhưng dữ liệu chưa được đồng bộ đủ nhanh, dẫn đến đọc cũ, ghi xung đột hoặc rollback không an toàn.
+Multi-region application deployment usually goes alongside database replication, caches, queues, and shared services. A region might receive new traffic while data is not synchronized fast enough, leading to stale reads, write conflicts, or unsafe rollbacks.
 
-Trước khi mở region:
+Before opening a region:
 
-- Xác định database là single-writer, multi-writer hay có leader theo region.
-- Đo replication lag và xác định ngưỡng chấp nhận cho luồng nghiệp vụ.
-- Kiểm tra schema tương thích giữa phiên bản cũ và mới trong tất cả region.
-- Xác định quyền ghi, thứ tự migration và cách xử lý conflict.
-- Kiểm tra queue/event có thể được xử lý ở nhiều region mà không tạo duplicate side effect.
-- Xác định cache invalidation, session affinity và key namespace có nhất quán không.
-- Đảm bảo backup/restore và kế hoạch phục hồi dữ liệu không phụ thuộc duy nhất vào region đang rollout.
+- Determine whether the database is single-writer, multi-writer, or has a regional leader.
+- Measure replication lag and define acceptable thresholds for business flows.
+- Check schema compatibility between old and new versions across all regions.
+- Define write authority, migration order, and conflict handling.
+- Check whether queues/events can be processed across regions without creating duplicate side effects.
+- Verify cache invalidation, session affinity, and key namespaces are consistent.
+- Ensure backup/restore and data recovery plans do not depend solely on the region currently rolling out.
 
-Với migration, ưu tiên cách mở rộng tương thích như Expand-Migrate-Contract: thêm cấu trúc mới, triển khai code đọc được dữ liệu cũ/mới, chuyển đổi dữ liệu, rồi chỉ xóa cấu trúc cũ sau khi hết thời gian rollback và không còn phiên bản cũ chạy ở bất kỳ region nào.
+For migrations, prefer backward-compatible approaches such as Expand-Migrate-Contract: add new structures, deploy code capable of reading old/new data, migrate data, and only drop old structures after the rollback window ends and no old version remains running in any region.
 
-Không giả định rollback ứng dụng ở một region sẽ đảo ngược các ghi dữ liệu mà phiên bản mới đã thực hiện. Nếu dữ liệu được replicate toàn cầu, side effect có thể đã lan sang các region khác. Runbook phải nêu rõ khi nào cần rollback toàn hệ thống, khi nào chỉ chuyển traffic và khi nào cần phục hồi dữ liệu riêng.
+Do not assume rolling back an application in one region reverses data writes already performed by the new version. If data is replicated globally, side effects may have already propagated to other regions. Runbooks must specify when a system-wide rollback is needed, when traffic shifting suffices, and when separate data recovery is required.
 
-## 10. Global traffic management và failover
+## 10. Global Traffic Management and Failover
 
-Global load balancer, DNS routing, Anycast hoặc traffic manager có thể phân phối người dùng đến các region. Khi rollout, cần biết cơ chế nào điều khiển traffic giữa region và cơ chế nào điều khiển traffic giữa các version bên trong region.
+Global load balancers, DNS routing, Anycast, or traffic managers can distribute users across regions. During rollout, know which mechanism controls traffic between regions and which controls traffic between versions inside a region.
 
-Hai lớp điều khiển này cần được tách rõ:
+These two control layers must be clearly separated:
 
-- **Global routing:** chọn region nhận request, có thể dựa trên latency, health, geography hoặc weight.
-- **Regional routing:** chọn stable/canary hoặc Blue/Green backend trong region đó.
+- **Global routing:** selects the region receiving requests, based on latency, health, geography, or weight.
+- **Regional routing:** selects stable/canary or Blue/Green backends inside that region.
 
-Đưa weight một region về 0 không nhất thiết ngắt ngay các kết nối đang mở. DNS cache, TTL, connection reuse và session affinity có thể làm traffic tiếp tục đến region cũ. Cần theo dõi request thực tế và connection draining.
+Setting a region's weight to 0 does not necessarily close existing open connections immediately. DNS caching, TTL, connection reuse, and session affinity can keep traffic flowing to the old region. Monitor actual requests and connection draining.
 
-Failover không phải lúc nào cũng là rollback. Nếu region A lỗi và traffic chuyển sang B, B có thể tăng tải đột biến. Cần xác minh capacity dự phòng, dữ liệu đã replicate, quyền residency và dependency ở B trước khi thực hiện. Nếu B đang chạy phiên bản mới, failover có thể làm nhiều người dùng tiếp xúc với phiên bản đó hơn dự kiến.
+Failover is not always rollback. If region A fails and traffic shifts to B, B can experience a sudden load spike. Verify reserve capacity, replicated data, residency permissions, and dependencies in B beforehand. If B is running the new version, failover can expose more users to that version than planned.
 
-## 11. Chọn chiến lược triển khai bên trong mỗi region
+## 11. Choosing a Deployment Strategy Inside Each Region
 
-Thứ tự region và chiến lược triển khai bên trong region là hai quyết định liên quan nhưng khác nhau.
+Region ordering and per-region deployment strategy are two related but distinct decisions.
 
-| Chiến lược | Cách dùng trong từng region | Lưu ý khi mở rộng đa vùng |
+| Strategy | Usage within each region | Multi-region expansion notes |
 |---|---|---|
-| Recreate | Thay workload trong cửa sổ bảo trì hoặc khi chỉ một phiên bản có thể chạy | Downtime có thể khác theo từng region; phải xác nhận failover và capacity nơi khác |
-| Rolling Update | Thay Pod/instance theo batch trong region | Cấu hình surge/unavailable và capacity phải phù hợp với tải vùng đó |
-| Blue-Green | Giữ hai môi trường trong region rồi chuyển route nội vùng | Tốn tài nguyên; phải xác nhận global routing trỏ đúng region và dữ liệu tương thích |
-| Canary | Tăng traffic đến phiên bản mới theo từng bước trong region | Đo traffic share thực tế theo region; không suy ra từ số Pod hoặc weight toàn cầu |
+| Recreate | Replaces workloads during maintenance windows or when only one version can run | Downtime can vary by region; must verify failover and capacity elsewhere |
+| Rolling Update | Replaces Pods/instances in batches within the region | Surge/unavailable settings and capacity must fit that region's load |
+| Blue-Green | Keeps two environments in the region then switches intra-region routing | Resource-intensive; must confirm global routing points to the right region and data is compatible |
+| Canary | Increases traffic to the new version in steps within the region | Measure actual traffic share per region; do not infer from Pod count or global weights |
 
-Ví dụ, nhóm có thể chọn Canary 5% trong pilot Region A, sau đó Rolling Update có kiểm soát ở Region B và Blue-Green ở Region C nếu yêu cầu chuyển đổi nhanh cùng năng lực tài nguyên phù hợp. Cần giữ cách đo và guardrail nhất quán để so sánh kết quả.
+For example, a team might pick a 5% Canary in pilot Region A, then a controlled Rolling Update in Region B, and Blue-Green in Region C if rapid switching and suitable resource capacity are required. Keep measurements and guardrails consistent to compare results.
 
-## 12. Ví dụ thực hành: chọn thứ tự cho ba region
+## 12. Practical Example: Ordering Three Regions
 
-Giả sử dịch vụ đặt hàng chạy ở ba region:
+Suppose an ordering service runs across three regions:
 
-| Region | Traffic share | Mức quan trọng | Observability | Đặc điểm |
+| Region | Traffic share | Criticality | Observability | Characteristics |
 |---|---:|---|---|---|
-| A | 8% | Trung bình | Cao | Có đủ luồng checkout và search; rollback đã diễn tập |
-| B | 27% | Trung bình-cao | Cao | Đại diện cho phần lớn client và có tải đỉnh rõ ràng |
-| C | 65% | Cao | Cao | Phục vụ phần lớn giao dịch; có dependency dữ liệu quan trọng |
+| A | 8% | Medium | High | Has full checkout and search flows; rollback rehearsed |
+| B | 27% | Medium-high | High | Represents most clients and has clear peak loads |
+| C | 65% | High | High | Serves most transactions; has critical data dependencies |
 
-**Bước 1 — Preflight.** Xác nhận cả ba region dùng schema tương thích, image/config đúng revision, replication lag nằm trong ngưỡng, dashboard theo region hoạt động và global routing có thể điều chỉnh độc lập.
+**Step 1 — Preflight.** Confirm all three regions use compatible schemas, matching image/config revisions, replication lag within thresholds, working per-region dashboards, and independently adjustable global routing.
 
-**Bước 2 — Pilot tại A.** Bắt đầu Canary 5% trong Region A. Theo dõi error rate, p95 latency, thanh toán thành công, queue lag và request share thực tế. Nếu traffic chưa đủ mẫu, giữ 5% lâu hơn hoặc chọn thêm một pilot có traffic đại diện; không kết luận chỉ từ số Pod.
+**Step 2 — Pilot in A.** Start a 5% Canary in Region A. Monitor error rate, p95 latency, payment success, queue lag, and actual request share. If traffic lacks sample size, hold at 5% longer or choose an additional pilot with representative traffic; do not conclude solely from Pod counts.
 
-**Bước 3 — Expansion tại B.** Sau khi A đạt guardrail và qua cửa sổ quan sát, mở B ở 1–5% trước rồi tăng dần. So sánh riêng các loại client và API để xác định khác biệt theo region.
+**Step 3 — Expansion in B.** After A passes guardrails and the observation window, open B at 1–5% first and then ramp up. Compare client types and APIs separately to spot per-region differences.
 
-**Bước 4 — Region C.** Trước khi mở vùng chiếm 65% traffic, kiểm tra capacity dự phòng, replication, failover, on-call và quy trình rollback. Có thể bắt đầu tỷ lệ nhỏ hơn hoặc giữ Blue-Green standby nếu cần chuyển nhanh. Chỉ mở rộng khi B ổn định và các điều kiện dữ liệu/khả năng phục hồi đạt.
+**Step 4 — Region C.** Before opening the region carrying 65% of traffic, check reserve capacity, replication, failover, on-call, and rollback procedures. You can start at a smaller percentage or keep Blue-Green standby if fast switching is needed. Expand only when B is stable and data/recovery conditions are met.
 
-**Bước 5 — Xác nhận toàn hệ thống.** Kiểm tra phiên bản, config, route, metric và dữ liệu ở cả ba region. Xác nhận không có region nào còn nhận traffic ngoài dự kiến hoặc đang chạy revision không đồng nhất.
+**Step 5 — System-wide verification.** Check versions, configs, routes, metrics, and data across all three regions. Confirm no region is still receiving unexpected traffic or running inconsistent revisions.
 
-Nếu trong lúc mở B phát hiện lỗi chỉ xảy ra ở B, dừng rollout tại B và giữ A ổn định. Cần đánh giá xem lỗi có đến từ phiên bản mới hay dependency riêng của B trước khi mở C. Nếu lỗi liên quan schema hoặc message đã replicate toàn cầu, có thể cần dừng rollout trên cả ba region và thực hiện phương án phục hồi dữ liệu chung.
+If opening B reveals a bug occurring only in B, stop rollout in B while keeping A stable. Assess whether the bug stems from the new version or a dependency unique to B before opening C. If the bug involves a globally replicated schema or message, it may be necessary to stop rollout across all three regions and execute a shared data recovery plan.
 
-## 13. Checklist chọn thứ tự region
+## 13. Region Ordering Checklist
 
-### Lưu lượng và đại diện
+### Traffic and Representativeness
 
-- [ ] Đã đo traffic share, peak request, concurrency và loại giao dịch theo region.
-- [ ] Pilot có đủ mẫu để phát hiện vấn đề và đại diện cho các luồng quan trọng.
-- [ ] Đã xem xét khác biệt user, tenant, client, API, locale và thời gian cao điểm.
-- [ ] Đã tính global exposure khi kết hợp traffic share vùng với canary share nội vùng.
+- [ ] Traffic share, peak requests, concurrency, and transaction types are measured per region.
+- [ ] Pilot has enough sample size to surface issues and represents critical flows.
+- [ ] Differences in users, tenants, clients, APIs, locales, and peak hours are accounted for.
+- [ ] Global exposure is calculated combining regional traffic share and intra-region canary share.
 
-### Mức quan trọng và phục hồi
+### Criticality and Recovery
 
-- [ ] Đã đánh giá business criticality, blast radius và failure domain của từng region.
-- [ ] Đã kiểm tra capacity dự phòng và khả năng nhận traffic failover.
-- [ ] Có thể dừng hoặc rollback một region độc lập khi kiến trúc cho phép.
-- [ ] Yêu cầu residency/compliance và quyền chuyển dữ liệu đã được xác nhận.
+- [ ] Business criticality, blast radius, and failure domains of each region are evaluated.
+- [ ] Reserve capacity and failover traffic absorption capability are verified.
+- [ ] One region can be halted or rolled back independently where architecture allows.
+- [ ] Residency/compliance requirements and data movement permissions are confirmed.
 
-### Observability và dữ liệu
+### Observability and Data
 
-- [ ] Dashboard phân biệt region, version, route và dependency.
-- [ ] Alert, on-call và runbook có người chịu trách nhiệm ở từng cửa sổ triển khai.
-- [ ] Health check và traffic routing được kiểm chứng bằng request thực tế.
-- [ ] Replication lag, schema, conflict và khả năng rollback dữ liệu đã được đánh giá.
-- [ ] Có checkpoint, cỡ mẫu và thời gian quan sát trước khi mở region kế tiếp.
+- [ ] Dashboards distinguish region, version, route, and dependency.
+- [ ] Alerts, on-call, and runbooks have assigned owners for each deployment window.
+- [ ] Health checks and traffic routing are verified with actual requests.
+- [ ] Replication lag, schemas, conflicts, and data rollback capability are assessed.
+- [ ] Checkpoints, sample sizes, and observation windows are defined before opening the next region.
 
-### Quyết định rollout
+### Rollout Decisions
 
-- [ ] Thứ tự region có lý do rõ ràng dựa trên traffic, criticality và observability.
-- [ ] Không mở quá nhiều region đồng thời khiến khó xác định nguồn lỗi.
-- [ ] Có điều kiện Hold, Continue, Pause và Abort cho từng region.
-- [ ] Đã xác định khi nào sự cố một region trở thành sự cố toàn hệ thống.
-- [ ] Sau rollout, đã xác nhận version, config, route và metric đồng nhất trên toàn bộ region.
+- [ ] Region ordering has a clear rationale based on traffic, criticality, and observability.
+- [ ] Not too many regions are opened simultaneously, avoiding difficulty isolating error sources.
+- [ ] Hold, Continue, Pause, and Abort conditions exist per region.
+- [ ] It is defined when a single-region incident becomes a system-wide incident.
+- [ ] Post-rollout, versions, configs, routes, and metrics are verified consistent across all regions.
 
-Thứ tự triển khai đa vùng tốt phải giới hạn blast radius ban đầu nhưng vẫn tạo đủ bằng chứng đại diện, mở rộng theo mức quan trọng và năng lực ứng phó, đồng thời duy trì quan sát độc lập ở từng region. Lưu lượng cho biết mức tiếp xúc, criticality cho biết hậu quả nếu lỗi xảy ra, còn observability quyết định nhóm có phát hiện và xử lý được lỗi trước khi mở rộng hay không.
+A good multi-region deployment order must limit initial blast radius while still generating representative evidence, expand according to criticality and response capacity, and maintain independent observability in each region. Traffic tells you exposure, criticality tells you the consequence if failure occurs, and observability determines whether the team can detect and handle errors before expanding.

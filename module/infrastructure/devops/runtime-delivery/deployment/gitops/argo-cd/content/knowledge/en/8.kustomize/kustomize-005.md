@@ -1,30 +1,30 @@
-# Quản lý ConfigMap hoặc Secret generator và tên có hậu tố hash
+# Managing ConfigMap and Secret Generators and Hash-Suffixed Names
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể tạo ConfigMap/Secret bằng Kustomize generator, giải thích tên có hậu tố hash và kiểm tra việc cập nhật reference trong workload. Bạn cũng sẽ phân biệt thay đổi desired, rollout Pod, prune tài nguyên cũ và quản lý dữ liệu bí mật trong quy trình GitOps.
+After this lesson, you will be able to generate ConfigMaps and Secrets using Kustomize generators, explain hash-suffixed names, and verify reference updates in workloads. You will also distinguish desired state changes, Pod rollouts, pruning of old resources, and managing secret data in a GitOps workflow.
 
-Bài thuộc chương **Kustomize** của module `DEVOPS_ARGO_CD`. Mọi credential xuất hiện trong ví dụ đều là dữ liệu giả để học cơ chế, không dùng cho hệ thống thật.
+This lesson belongs to the **Kustomize** chapter of the `DEVOPS_ARGO_CD` module. All credentials appearing in examples are dummy data for learning the mechanism and must not be used in real systems.
 
-## 1. Generator biến dữ liệu đầu vào thành tài nguyên Kubernetes
+## 1. Generators Transform Input Data into Kubernetes Resources
 
-Thay vì tự viết toàn bộ manifest ConfigMap hoặc Secret, bạn có thể khai báo dữ liệu trong Kustomization để công cụ sinh tài nguyên.
+Instead of writing full ConfigMap or Secret manifests by hand, you can declare data in a Kustomization so the tool generates the resources.
 
 ```text
 File / env file / literal
        → Kustomize generator
-         → ConfigMap hoặc Secret có tên được tính
-           → cập nhật các reference được công cụ nhận biết
-             → manifest mong muốn cho Argo CD
+         → ConfigMap or Secret with computed name
+           → updates tool-recognized references
+             → desired manifests for Argo CD
 ```
 
-Generator chạy ở bước build manifest. Nó không phải một controller trên cluster tự theo dõi file Git, cũng không tự quản lý toàn bộ lịch sử cấu hình hoặc vòng đời tài nguyên cũ.
+Generators run during the manifest build step. They are not cluster controllers watching Git files, nor do they manage full configuration history or the lifecycle of old resources.
 
-Argo CD lấy kết quả build làm desired state, rồi so sánh và sync theo policy. Cần hiểu cả hai phần: Kustomize tạo nội dung/định danh, Argo CD quản lý việc đưa tập tài nguyên đó vào cluster.
+Argo CD takes the build output as desired state, then compares and syncs according to policy. You need to understand both sides: Kustomize generates content and identities, while Argo CD manages delivering that resource set to the cluster.
 
-## 2. ConfigMap generator nhận dữ liệu theo nhiều dạng
+## 2. `configMapGenerator` Accepts Multiple Input Formats
 
-Một ví dụ Kustomization:
+An example Kustomization:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -36,42 +36,42 @@ configMapGenerator:
       - FEATURE_MODE=passive
 ```
 
-Các dạng đầu vào phổ biến:
+Common input forms:
 
-| Khai báo | Cách hiểu |
+| Declaration | Interpretation |
 | --- | --- |
-| literals | Các cặp key=value ghi trong cấu hình generator |
-| envs | Đọc các cặp key=value từ env file |
-| files | Đưa nội dung file vào giá trị của một key |
+| `literals` | `key=value` pairs written in the generator config |
+| `envs` | Reads `key=value` pairs from env files |
+| `files` | Places file contents into the value of a single key |
 
-Ví dụ env file có hai dòng có thể sinh hai key; một file cấu hình trong `files` thường trở thành một key mang toàn bộ nội dung file. Hai cách này không tự có cùng cấu trúc data. [configMapGenerator](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/configmapgenerator/).
+For example, a two-line env file can produce two keys; a config file under `files` typically becomes one key holding the entire file content. These two modes do not produce the same `data` structure. [configMapGenerator](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/configmapgenerator/).
 
-Hãy kiểm tra manifest sau build để xác nhận key và giá trị ứng dụng thực sự sẽ đọc. Không đổi từ files sang envs chỉ vì chúng cùng tham chiếu một file mà bỏ qua cấu trúc kết quả.
+Inspect built manifests to confirm the exact keys and values the application will read. Do not switch from `files` to `envs` simply because they reference the same file without checking the output structure.
 
-## 3. Vì sao tên được thêm hậu tố hash?
+## 3. Why Are Names Appended with a Hash Suffix?
 
-Kustomize mặc định có thể sinh tên dạng:
+By default, Kustomize can generate names like:
 
 ```text
 catalog-config-<hash>
 ```
 
-Khi dữ liệu generator thay đổi, tên sinh ra có thể đổi theo. Ví dụ sơ đồ:
+When generator data changes, the generated name can change accordingly. Illustrative diagram:
 
 ```text
 LOG_LEVEL=info   → catalog-config-H1
 LOG_LEVEL=debug  → catalog-config-H2
 ```
 
-`H1`, `H2` ở đây là ký hiệu minh họa, không phải hash thật để copy vào manifest. Hãy đọc tên được công cụ thực tế tạo ra; không dự đoán một chuỗi hash cụ thể từ ví dụ.
+`H1` and `H2` here are illustrative symbols, not real hashes to copy into manifests. Read the actual name generated by your tool; do not predict a specific hash string from an example.
 
-Cơ chế này giúp một phiên bản cấu hình có định danh khác, và công cụ có thể cập nhật những reference đã biết tới tên mới. [Kustomize generators và name suffix hash](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+This mechanism gives each configuration version a distinct identity, allowing the tool to update known references to the new name. [Kustomize generators and name suffix hash](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-Hậu tố không phải mật mã bảo vệ dữ liệu, cũng không phải một bản ghi lịch sử có chính sách giữ/xóa sẵn. Nó không làm giá trị ConfigMap trở thành bí mật và không tự chứng minh nguồn gốc Secret.
+The suffix is neither cryptographic protection for data nor a built-in history record with a retention/cleanup policy. It does not make ConfigMap values confidential, nor does it prove a Secret's provenance.
 
-## 4. Ghi tên logic trong workload, để Kustomize cập nhật reference
+## 4. Write the Logical Name in Workloads and Let Kustomize Update References
 
-Trong manifest đầu vào của Deployment, có thể tham chiếu tên logic:
+In the input Deployment manifest, you can reference the logical name:
 
 ```yaml
 spec:
@@ -85,38 +85,38 @@ spec:
                 name: catalog-config
 ```
 
-Khi generator và workload cùng tham gia build, Kustomize biết nhiều vị trí reference chuẩn và có thể thay tên logic bằng tên có hash tương ứng:
+When the generator and workload are part of the same build, Kustomize recognizes many standard reference locations and can rewrite the logical name to the hashed name:
 
 ```yaml
 configMapRef:
   name: catalog-config-H1
 ```
 
-Image và hash trên chỉ minh họa. Không ghi cứng hash đã nhìn thấy vào file nguồn rồi sửa thủ công mỗi lần dữ liệu đổi; điều đó làm mất lợi ích của việc công cụ liên kết tên.
+The image and hash above are illustrative. Do not hardcode an observed hash into source files and edit it manually every time data changes; doing so defeats the purpose of tool-managed name linking.
 
-Kustomize không thay mọi chuỗi giống tên trong mọi field. Với custom resource hoặc một tên nằm trong script/string tùy ý, cần cấu hình biến đổi hỗ trợ hoặc thiết kế reference phù hợp. Luôn đọc đầu ra để biết reference thực sự đã được cập nhật.
+Kustomize does not replace every matching string in every field. For custom resources or names embedded in arbitrary scripts or strings, configure supported transformers/replacements or design references accordingly. Always inspect the output to confirm references were actually updated.
 
-## 5. Tên mới có thể dẫn tới rollout, nhưng cần đủ chuỗi điều kiện
+## 5. A New Name Can Trigger a Rollout, Provided the Full Chain Holds
 
-Xét Deployment dùng ConfigMap trong Pod template:
+Consider a Deployment using a ConfigMap in its Pod template:
 
 ```mermaid
 flowchart TD
-    D[Dữ liệu generator thay đổi] --> H[ConfigMap có tên hash mới]
-    H --> R[Reference trong Pod template đổi]
-    R --> S[Argo CD đồng bộ Deployment mới]
-    S --> P[Deployment controller tạo rollout]
+    D[Generator data changes] --> H[ConfigMap gets new hash name]
+    H --> R[Reference in Pod template changes]
+    R --> S[Argo CD syncs updated Deployment]
+    S --> P[Deployment controller triggers rollout]
 ```
 
-Rollout đến từ Pod template thay đổi và được áp dụng, không phải vì mọi ConfigMap đổi đều tự restart Pod. Nếu Application chưa sync, cluster vẫn có thể chạy template cũ. Nếu field reference không được rewrite, template có thể không đổi như mong muốn.
+A rollout happens because the Pod template changes and is applied, not because every ConfigMap change automatically restarts Pods. If the Application has not synced, the cluster may still run the old template. If a reference field is not rewritten, the template may not change as expected.
 
-Với một ConfigMap tên cố định, dữ liệu dùng qua environment variable không tự cập nhật trong process đang chạy. Dữ liệu mount qua volume có cơ chế cập nhật khác và ứng dụng còn cần đọc lại; mount qua subPath có giới hạn riêng. [ConfigMaps và cách tiêu thụ](https://kubernetes.io/docs/concepts/configuration/configmap/).
+With a fixed-name ConfigMap, data consumed via environment variables does not update automatically in running processes. Data mounted as a volume follows different update mechanics and still requires the application to reload it; `subPath` mounts carry separate limitations. [ConfigMaps and consumption](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Vì vậy, hãy nối ba bằng chứng: ConfigMap/Secret mới, reference trong desired Pod template và rollout/live workload thực tế.
+Therefore, connect three pieces of evidence: the new ConfigMap/Secret, the reference in the desired Pod template, and the actual rollout/live workload.
 
-## 6. Secret generator tạo Secret, không mã hóa nguồn Git
+## 6. `secretGenerator` Creates a Secret, Not Git Encryption
 
-Ví dụ chỉ dùng credential giả:
+Example using dummy credentials only:
 
 ```yaml
 secretGenerator:
@@ -127,17 +127,17 @@ secretGenerator:
       - password=NOT_A_REAL_PASSWORD
 ```
 
-Kustomize tạo Secret từ dữ liệu tương ứng. Secret generator có các cách đọc dữ liệu tương tự ConfigMap generator. [secretGenerator](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/secretgenerator/).
+Kustomize creates a Secret from the provided data. Secret generators share similar input modes with ConfigMap generators. [secretGenerator](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/secretgenerator/).
 
-Giá trị trong trường data của Secret thường được biểu diễn base64. Base64 không phải mã hóa bảo mật. Dữ liệu rõ trong literals, env file hoặc file nguồn vẫn là dữ liệu nhạy cảm nếu bạn dùng credential thật. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Values in a Secret's `data` field are typically base64-encoded. Base64 is not security encryption. Plaintext data in `literals`, env files, or source files remains sensitive if real credentials are used. [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Một file bí mật chỉ có trên laptop và bị gitignore cũng không tự xuất hiện trong filesystem của repo-server. Nếu generator yêu cầu file ấy khi build, phải có cơ chế cung cấp được thiết kế rõ ràng; không thể vừa không cung cấp file vừa kỳ vọng Argo CD dựng được từ Git.
+A secret file existing only on a laptop and excluded by `.gitignore` will not magically appear in `repo-server`'s filesystem. If a generator requires that file at build time, an explicit provisioning mechanism must be designed; you cannot omit the file and expect Argo CD to build from Git.
 
-Với hệ thống thật, chọn cơ chế quản lý bí mật được hỗ trợ như tài nguyên mã hóa có bước xử lý phù hợp hoặc controller lấy bí mật từ kho bên ngoài. Đừng coi việc đổi sang secretGenerator là bước thay thế cho quản lý credential, quyền đọc và rotation.
+For real systems, choose a supported secret management mechanism such as encrypted resources with an appropriate decryption step or a controller fetching secrets from an external store. Do not treat switching to `secretGenerator` as a substitute for credential management, read permissions, and rotation.
 
-## 7. Một bài lab chỉ dùng dữ liệu không nhạy cảm
+## 7. A Lab Using Non-Sensitive Data Only
 
-Chuẩn bị trong repository thực hành:
+Prepare in your practice repository:
 
 ```text
 apps/catalog-generators/lab/
@@ -197,41 +197,41 @@ spec:
                   key: username
 ```
 
-Image là placeholder; bước render không cần kéo image. Nếu muốn sync và chạy workload, phải thay bằng image thật được phép dùng, còn tồn tại và tương thích với môi trường; chuẩn bị pull credential nếu cần. Không sử dụng credential giả trong bài để xác thực một dịch vụ thật.
+The image is a placeholder; rendering does not pull images. To sync and run the workload, replace it with a real, authorized, available image compatible with your environment, and prepare pull credentials if needed. Never use the dummy credentials in this lesson to authenticate against a real service.
 
-Password giả không được process trong ví dụ tham chiếu; nó chỉ minh họa nội dung Secret generator. Không in giá trị Secret ra log ứng dụng để xác nhận bài thực hành.
+The dummy password is not consumed by any process in this reference example; it only illustrates Secret generator content. Do not print Secret values to application logs to verify the lab.
 
-## 8. Build hai lần và theo dõi những field thay đổi
+## 8. Build Twice and Track Which Fields Change
 
-Từ root repository, dùng công cụ phù hợp:
+From the repository root, use the appropriate tool:
 
 ```bash
 kubectl kustomize apps/catalog-generators/lab
 ```
 
-Hoặc Kustomize CLI độc lập:
+Or standalone Kustomize CLI:
 
 ```bash
 kustomize build apps/catalog-generators/lab
 ```
 
-Đọc đầu ra và ghi nhận tên thực tế của ConfigMap, Secret, configMapRef và secretKeyRef. Hash trong reference phải khớp đúng tài nguyên được sinh cùng lần build.
+Inspect the output and note the actual names of the ConfigMap, Secret, `configMapRef`, and `secretKeyRef`. The hash in each reference must match the resource generated in the same build.
 
-Sau đó thay `LOG_LEVEL=info` thành `LOG_LEVEL=debug` và build lại. Dự kiến cần giải thích được:
+Next, change `LOG_LEVEL=info` to `LOG_LEVEL=debug` and rebuild. You should be able to explain:
 
-- Nội dung ConfigMap thay đổi.
-- Tên ConfigMap có hash mới theo cơ chế đang dùng.
-- configMapRef trong Pod template được cập nhật.
-- Secret không nhất thiết đổi nếu dữ liệu/đầu vào liên quan của nó giữ nguyên.
-- Tên Deployment vẫn giữ nguyên nếu không có phép biến đổi tên khác.
+- The ConfigMap content changes.
+- The ConfigMap name receives a new hash according to the active mechanism.
+- `configMapRef` in the Pod template is updated.
+- The Secret does not necessarily change if its data and related inputs stay unchanged.
+- The Deployment name stays unchanged if no other name transformations apply.
 
-Nếu lưu hai đầu ra để so, bảo vệ file theo mức nhạy cảm của manifest thực tế. Trong bài chỉ có dữ liệu giả; nguyên tắc này vẫn quan trọng khi áp dụng cùng thao tác cho ứng dụng thật.
+If saving both outputs to compare, protect the files according to the sensitivity of real manifests. This lesson uses dummy data only, yet the same principle matters when performing the workflow on real applications.
 
-Đây là bước quan sát local, chưa tạo Pod hoặc đổi cluster. Khi so với Argo CD, cần cùng revision, version công cụ và đầu vào build.
+This is a local inspection step that does not create Pods or alter the cluster. When comparing against Argo CD, match the revision, tool version, and build inputs.
 
-## 9. Đưa generator vào desired của Application
+## 9. Bring the Generator into an Application's Desired State
 
-Giả định repository thật có các file, namespace `catalog-lab` đã chuẩn bị và project cho phép nguồn/đích/tài nguyên cần dùng:
+Assume the real repository contains the files, namespace `catalog-lab` is prepared, and the project permits the required source, destination, and resources:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -251,7 +251,7 @@ spec:
     namespace: catalog-lab
 ```
 
-Thay URL giả định bằng nguồn thật và đưa các thay đổi vào revision được Application theo dõi. Ví dụ chưa bật automated sync hoặc tự chọn chính sách prune; người học kiểm tra diff trước khi đồng bộ.
+Replace the placeholder URL with a real source and commit the changes to the revision tracked by the Application. The example does not enable automated sync or pick a prune policy; learners inspect diffs before syncing.
 
 ```bash
 argocd app get catalog-generators-lab --refresh
@@ -259,30 +259,30 @@ argocd app manifests catalog-generators-lab
 argocd app diff catalog-generators-lab
 ```
 
-Đọc tên ConfigMap/Secret và reference trong manifest. Lưu ý command reference của app diff nêu Secret bị bỏ qua trong diff; không dùng việc không thấy Secret ở đây làm bằng chứng dữ liệu Secret không đổi. [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+Read the ConfigMap/Secret names and references in the manifests. Note that the `app diff` command reference states Secrets are skipped in diff output; do not treat the absence of a Secret here as proof that Secret data did not change. [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Chỉ sync workload khi image và các điều kiện chạy đã được chuẩn bị. Nếu mục tiêu là hiểu generator/hash, hoàn thành phần render và review manifest cũng đã cho thấy cơ chế mà không cần triển khai một image placeholder.
+Only sync the workload once a real image and runtime prerequisites are ready. If the goal is understanding generators and hashes, completing rendering and manifest review already demonstrates the mechanism without deploying a placeholder image.
 
-## 10. Hash mới nghĩa là tài nguyên mới trong desired
+## 10. A New Hash Means a New Resource in Desired State
 
-Sau thay đổi, có thể có:
+After a change, you may see:
 
 ```text
-Desired mới: catalog-config-H2 và Deployment tham chiếu H2
-Live cũ:    catalog-config-H1 và Deployment tham chiếu H1
+New desired: catalog-config-H2 and Deployment referencing H2
+Old live:    catalog-config-H1 and Deployment referencing H1
 ```
 
-Khi sync, hệ thống cần đưa ConfigMap mới cùng Pod template mới vào cluster. ConfigMap H1 có thể còn live nhưng không còn thuộc tập desired hiện tại.
+During sync, the system must deliver the new ConfigMap along with the new Pod template to the cluster. ConfigMap `H1` may remain live while no longer belonging to the current desired set.
 
-Tài nguyên cũ không tự được Kustomize xóa vì hash đã đổi. Argo CD xử lý theo tracking, policy sync/prune và những tùy chọn vòng đời có liên quan.
+Old resources are not automatically deleted by Kustomize just because the hash changed. Argo CD handles them according to tracking, sync/prune policy, and relevant lifecycle options.
 
-Giữ lại tài nguyên cũ có thể phục vụ một số nhu cầu vận hành, nhưng tạo tích lũy và cần chính sách dọn. Với Secret, bản cũ còn tồn tại cũng là một bản dữ liệu nhạy cảm phải được quản lý quyền/retention, không phải lịch sử miễn phí.
+Retaining old resources can serve certain operational needs, but it accumulates objects and requires a cleanup policy. For Secrets, leftover old versions are still copies of sensitive data requiring access and retention management, not free history.
 
-Xóa ngay tài nguyên cũ cũng cần cân nhắc consumer và khôi phục. Pod/template cũ khi được tạo lại có thể vẫn cần reference cũ. Không kết luận mọi consumer đã bỏ bản cũ chỉ vì một Deployment mới đã bắt đầu rollout.
+Immediate deletion of old resources also requires considering consumers and recovery. Recreated old Pods/templates might still need old references. Do not assume all consumers have stopped using the old version simply because a new Deployment rollout has started.
 
-## 11. IgnoreExtraneous xử lý trạng thái so sánh, không phải retention
+## 11. `IgnoreExtraneous` Handles Comparison Status, Not Retention
 
-Một cấu hình có thể dùng cho tài nguyên generator:
+A configuration sometimes used on generated resources:
 
 ```yaml
 generatorOptions:
@@ -290,23 +290,23 @@ generatorOptions:
     argocd.argoproj.io/compare-options: IgnoreExtraneous
 ```
 
-Annotation này loại ảnh hưởng của tài nguyên extraneous khỏi trạng thái sync tổng thể theo cơ chế Argo CD. Nó không tự giữ tài nguyên khỏi prune và không bỏ qua health bị degraded. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
+This annotation excludes the impact of extraneous resources from the overall sync status per Argo CD mechanics. It does not protect resources from pruning, nor does it ignore `Degraded` health. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
 
-generatorOptions dùng chung có thể đưa annotation vào cả ConfigMap lẫn Secret được sinh. Nếu cần phạm vi khác nhau, xem tùy chọn từng generator và kiểm tra metadata đầu ra thay vì giả định block chung chỉ tác động một loại.
+Shared `generatorOptions` can apply the annotation to both generated ConfigMaps and Secrets. If different scopes are needed, inspect per-generator options and verify output metadata rather than assuming a global block affects only one type.
 
-Ba câu hỏi phải được trả lời riêng:
+Three questions must be answered separately:
 
 ```text
-Tài nguyên cũ còn live có làm OutOfSync không?
-Tài nguyên cũ có được phép prune không?
-Khi xóa Application, tài nguyên được xử lý thế nào?
+Do leftover live resources cause OutOfSync?
+Are old resources allowed to be pruned?
+When the Application is deleted, how are resources handled?
 ```
 
-Một annotation giải quyết trạng thái hiển thị không đồng nghĩa đã giải quyết cả ba vấn đề. Không thêm IgnoreExtraneous chỉ để che một tập tài nguyên dư chưa hiểu nguồn gốc.
+An annotation that resolves display status does not solve all three questions. Do not add `IgnoreExtraneous` merely to hide a set of leftover resources whose origin you have not understood.
 
-## 12. Prune và giữ bản cũ cần quyết định có chủ đích
+## 12. Pruning vs. Retaining Old Versions Requires Intentional Decisions
 
-Nếu muốn tránh prune một tài nguyên, Argo CD có sync option tại resource:
+To prevent a resource from being pruned, Argo CD offers a resource-level sync option:
 
 ```yaml
 metadata:
@@ -314,48 +314,48 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false
 ```
 
-Có thể dùng generator options để đưa metadata tương ứng vào tài nguyên được sinh, nhưng khi đó cần chấp nhận và quản lý việc các bản cũ tiếp tục tồn tại. Prune=false không đồng nhất với Delete=false cho vòng đời xóa Application. [Resource Pruning và Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+You can use generator options to place this metadata on generated resources, provided you accept and manage the ongoing existence of old versions. `Prune=false` is not the same as `Delete=false` for Application deletion lifecycles. [Resource Pruning and Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Nếu chọn prune, xem xét thứ tự sync và thời điểm consumer chuyển sang reference mới. Argo CD có PruneLast để dời prune thành wave cuối sau những điều kiện được hỗ trợ; nó hỗ trợ thứ tự, không tự chứng minh mọi consumer bên ngoài hay mọi nhu cầu rollback đã an toàn.
+If choosing to prune, consider sync ordering and when consumers switch to the new reference. Argo CD provides `PruneLast` to defer pruning to a final wave once supported conditions are met; it helps ordering, not automatically proving every external consumer or rollback path is safe.
 
-Không đặt một chính sách giữ/xóa giống nhau cho mọi ứng dụng theo thói quen. Cần biết thời gian giữ, ai dọn, cách kiểm tra consumer và cách tái tạo bản cần khôi phục.
+Do not apply the same retain/delete policy to every application out of habit. Define retention duration, cleanup ownership, consumer verification, and how to recreate versions needed for recovery.
 
-## 13. disableNameSuffixHash đổi cách cập nhật và rollout
+## 13. `disableNameSuffixHash` Changes Update and Rollout Behavior
 
-Có thể tắt hậu tố hash bằng:
+You can disable the hash suffix using:
 
 ```yaml
 generatorOptions:
   disableNameSuffixHash: true
 ```
 
-Tùy chọn này điều khiển hash của generator, không đồng nghĩa bỏ mọi namePrefix/nameSuffix khác trong overlay. Các options cũng có thể bổ sung labels/annotations cho tài nguyên sinh ra. [generatorOptions](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/generatoroptions/).
+This option controls generator hashing; it does not disable other `namePrefix`/`nameSuffix` settings in the overlay. Generator options can also add labels/annotations to generated resources. [generatorOptions](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/generatoroptions/).
 
-Khi tên giữ cố định, dữ liệu mới có thể được áp dụng lên cùng ConfigMap/Secret. Nếu Pod template chỉ giữ cùng reference, dữ liệu đổi không tự làm template thay đổi để tạo rollout.
+When the name stays fixed, new data is applied to the same ConfigMap/Secret. If the Pod template keeps the exact same reference, changing data does not modify the template to trigger a rollout.
 
-Vì vậy, trước khi tắt hash để làm bớt tài nguyên cũ hoặc đáp ứng một consumer tên cố định, hãy thiết kế cách workload nhận cập nhật: restart/rollout được quản lý, reload có hỗ trợ hoặc cơ chế tiêu thụ khác phù hợp.
+Therefore, before disabling hashing to reduce old resources or satisfy a fixed-name consumer, design how the workload receives updates: managed restarts/rollouts, supported hot-reloading, or another suitable consumption mechanism.
 
-Tắt hash không sửa một secret workflow thiếu nguồn dữ liệu, không cấp quyền và không làm Secret trở thành encrypted. Nó chỉ thay một phần cơ chế định danh generator.
+Disabling hashing does not fix a secret workflow missing data sources, grant permissions, or encrypt Secrets. It only alters one part of generator naming.
 
-## 14. Generator trong base/overlay và reference đặc biệt
+## 14. Generators Across Base/Overlay and Special References
 
-Nếu base đã có generator cùng tên, overlay có thể cần hành vi merge hoặc replace tùy mục tiêu, thay vì tạo trùng một generator theo cách không hợp lệ. Cần review data cuối cùng và tên được sinh, không chỉ nhìn literal vừa thêm.
+If a base already defines a generator with the same name, an overlay may need `merge` or `replace` behavior depending on intent, rather than illegally duplicating a generator. Review the final data and generated name, not just the newly added literal.
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to Check |
 | --- | --- |
-| Gộp dữ liệu từ overlay | Key nào được thêm/ghi đè; hành vi generator đã đúng chưa? |
-| Thay toàn bộ dữ liệu | Có vô tình làm mất key consumer còn cần không? |
-| Prefix/suffix môi trường | Reference có trỏ đúng tên cuối cùng không? |
-| Custom resource chứa tên ConfigMap | Field đó có được name-reference transformer biết không? |
-| Script/string nhúng tên | Có cần thay cách truyền reference thay vì hardcode không? |
+| Merging data from an overlay | Which keys are added/overwritten; is generator behavior correct? |
+| Replacing all data | Did you accidentally drop keys consumers still need? |
+| Environment prefix/suffix | Do references point to the final name? |
+| Custom resource containing ConfigMap name | Does the name-reference transformer know that field? |
+| Script/string embedding a name | Should reference passing be redesigned instead of hardcoding? |
 
-Không viết tên hash thật vào custom resource theo kiểu sửa tay lâu dài. Xác định cơ chế rewrite/replacement/schema mà phiên bản Kustomize hỗ trợ, hoặc chọn thiết kế tên ổn định có chiến lược reload phù hợp.
+Do not hardcode real hash names into custom resources as a long-term manual edit. Identify rewrite/replacement/schema mechanisms supported by your Kustomize version, or choose a stable-name design paired with an appropriate reload strategy.
 
-Với nhiều controller, cũng xác định bên tạo/quản lý Secret cuối cùng. Nếu một external controller sinh Secret, đừng mặc định Kustomize generator đồng thời nên ghi cùng tài nguyên đó.
+With multiple controllers, also identify which party creates/manages the final Secret. If an external controller generates a Secret, do not assume a Kustomize generator should simultaneously write the same resource.
 
-## 15. Quan sát live và xử lý sự cố theo chuỗi reference
+## 15. Observe Live State and Troubleshoot Along the Reference Chain
 
-Sau một lần triển khai lab đã được phép và có image phù hợp, có thể quan sát tên tài nguyên và rollout:
+After an authorized lab deployment with a suitable image, you can inspect resource names and rollout status:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get configmaps
@@ -364,30 +364,30 @@ kubectl --context lab-cluster -n catalog-lab get deployment catalog-generator-de
 kubectl --context lab-cluster -n catalog-lab rollout status deployment/catalog-generator-demo
 ```
 
-Thay context thật; các lệnh liệt kê Secret chỉ cần để xem tên/type, không cần in hoặc giải mã nội dung credential thật cho bài học.
+Substitute your real context; listing Secrets is only to inspect names and types, with no need to print or decode real credential contents for this lesson.
 
-| Dấu hiệu | Kiểm tra ưu tiên |
+| Symptom | Priority Check |
 | --- | --- |
-| Generator không đọc được file | Path tại revision source và dữ liệu có trong môi trường build không? |
-| Tên đổi nhưng workload vẫn dùng tên cũ | Reference có thuộc field được rewrite và cùng build không? |
-| Desired đổi nhưng Pod chưa rollout | Sync đã thực hiện chưa; Pod template live có đổi không? |
-| Pod báo thiếu ConfigMap/Secret | Tên/namespace/key và tài nguyên referenced có tồn tại không? |
-| Có nhiều hash cũ | Tracking, prune/retention và nhu cầu consumer |
-| Secret không hiện trong app diff | Giới hạn hiển thị và kênh kiểm chứng được bảo vệ |
-| Tắt hash rồi cấu hình process không đổi | Cách ứng dụng tiêu thụ dữ liệu và cơ chế reload/rollout |
+| Generator cannot read file | Path at source revision and whether data exists in build environment |
+| Name changed but workload uses old name | Is reference in a rewritten field and part of the same build? |
+| Desired changed but Pods have not rolled out | Has sync run; did the live Pod template change? |
+| Pod reports missing ConfigMap/Secret | Do name, namespace, key, and referenced resource exist? |
+| Many old hashes accumulate | Tracking, prune/retention, and consumer needs |
+| Secret missing from `app diff` | Display limitations and protected verification channels |
+| Disabled hash and process config stayed stale | How application consumes data and reload/rollout mechanism |
 
-Hash không phải khả năng rollback độc lập. Khôi phục cần source/đầu vào cũ, artifact còn khả dụng, reference tương thích và chính sách vòng đời phù hợp. Secret cũ có thể đã hết hạn hoặc bị thu hồi nên không mặc định tái dùng được.
+Hashes are not an independent rollback feature. Recovery requires old source/inputs, available artifacts, compatible references, and appropriate lifecycle policies. Old Secrets may have expired or been revoked and cannot be assumed reusable.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Một đội dùng configMapGenerator, Deployment tham chiếu tên logic qua envFrom. Sau đổi dữ liệu, manifest có hash mới nhưng họ không bật prune. Để mất OutOfSync, đội thêm IgnoreExtraneous rồi cho rằng tài nguyên cũ đã được giữ an toàn mãi mãi. Sau đó họ tắt hash và chờ Pod tự restart.
+A team uses `configMapGenerator`, with a Deployment referencing the logical name via `envFrom`. After changing data, manifests show a new hash, yet they have not enabled pruning. To clear `OutOfSync`, the team adds `IgnoreExtraneous` and assumes old resources are now safely preserved forever. Later they disable hashing and wait for Pods to restart automatically.
 
-Hãy giải thích:
+Explain:
 
-1. Tên hash mới và reference thay đổi ở bước nào?
-2. Điều gì thực sự làm Deployment rollout?
-3. IgnoreExtraneous có quyết định prune hoặc retention không?
-4. Tắt hash ảnh hưởng Pod template như thế nào nếu reference giữ nguyên?
-5. Với Secret generator, vì sao base64 và gitignore không thay cho cơ chế quản lý bí mật?
+1. At which step do the new hash name and reference change?
+2. What actually causes the Deployment to roll out?
+3. Does `IgnoreExtraneous` control pruning or retention?
+4. How does disabling hashing affect the Pod template if the reference stays unchanged?
+5. With `secretGenerator`, why do base64 and `.gitignore` not replace a secret management mechanism?
 
-Hoàn thành bài khi bạn theo dõi được **dữ liệu đầu vào → tài nguyên có tên được sinh → reference trong consumer → sync/rollout → vòng đời bản cũ**. Khi đó hash trở thành cơ chế cấu hình có thể kiểm soát, thay vì một chuỗi tên khó hiểu.
+You have completed this lesson when you can trace **input data → generated named resource → consumer reference → sync/rollout → lifecycle of old versions**. At that point, hashing becomes a controllable configuration mechanism rather than a confusing name suffix.

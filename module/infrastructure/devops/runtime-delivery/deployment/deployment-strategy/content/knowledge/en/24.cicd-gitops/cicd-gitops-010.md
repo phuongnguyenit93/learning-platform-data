@@ -1,192 +1,192 @@
-# Phân định kiến thức chiến lược với cấu hình chuyên sâu của từng công cụ
+# Separating Strategy Knowledge from Tool-Specific Configuration
 
-## 1. Vì sao phải phân định?
+## 1. Why Must They Be Separated?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk; they practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-Chiến lược trả lời câu hỏi hệ thống cần hành xử như thế nào và vì sao. Cấu hình công cụ trả lời cần khai báo field, schema, quyền và tham số nào để công cụ thực hiện hành vi đó.
+Strategy answers how the system should behave and why. Tool configuration answers which fields, schemas, permissions, and parameters must be declared so a tool executes that behavior.
 
-Ví dụ, quyết định bắt đầu Canary ở 5%, quan sát guardrails rồi tăng dần là chiến lược. Khai báo route weight, analysis template, pause duration và abort action theo schema của một controller cụ thể là cấu hình công cụ.
+For example, deciding to start Canary at 5%, watch guardrails, and scale up gradually is strategy. Declaring route weights, analysis templates, pause durations, and abort actions in a specific controller's schema is tool configuration.
 
-## 2. Kết quả học tập
+## 2. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chiến lược, kiến trúc delivery và cấu hình công cụ.
-- Giải thích trách nhiệm CI, Continuous Delivery, Continuous Deployment và GitOps.
-- Chọn source of truth cho artifact và desired state.
-- Chuyển yêu cầu triển khai thành capability cần có.
-- Nhận diện cú pháp phụ thuộc công cụ và phiên bản.
-- Tổ chức tài liệu chiến lược, cấu hình và runbook riêng biệt.
+- Distinguish strategy, delivery architecture, and tool configuration.
+- Explain responsibilities of CI, Continuous Delivery, Continuous Deployment, and GitOps.
+- Select sources of truth for artifacts and desired state.
+- Translate deployment requirements into required capabilities.
+- Recognize tool- and version-dependent syntax.
+- Organize strategy, configuration, and runbook documentation separately.
 
-## 3. Ba lớp kiến thức cần tách biệt
+## 3. Three Layers of Knowledge to Separate
 
-Một cách tổ chức hữu ích là chia nội dung thành ba lớp. Mỗi lớp có câu hỏi, đầu ra và mức phụ thuộc công cụ khác nhau.
+A useful organization splits content into three layers. Each layer has different questions, outputs, and tool coupling.
 
-| Lớp | Câu hỏi chính | Đầu ra điển hình | Phụ thuộc công cụ |
+| Layer | Core Question | Typical Output | Tool Dependency |
 | --- | --- | --- | --- |
-| Chiến lược triển khai | Muốn giảm rủi ro, downtime và phạm vi ảnh hưởng như thế nào? | Quyết định Recreate/Rolling/Blue-Green/Canary, rollout stages, guardrails, rollback criteria | Thấp |
-| Kiến trúc và quy trình delivery | Các thành phần phối hợp và chuyển desired state ra sao? | Pipeline boundaries, artifact flow, GitOps ownership, promotion model, trust boundary | Trung bình |
-| Cấu hình công cụ | Cần khai báo gì để một công cụ thực hiện quy trình? | Workflow file, controller resource, values, policy, credentials, schema-specific parameters | Cao |
+| Deployment strategy | How should we minimize risk, downtime, and blast radius? | Choice of Recreate/Rolling/Blue-Green/Canary, rollout stages, guardrails, rollback criteria | Low |
+| Delivery architecture and workflow | How do components coordinate and transfer desired state? | Pipeline boundaries, artifact flow, GitOps ownership, promotion model, trust boundaries | Medium |
+| Tool configuration | What must be declared for a tool to execute the workflow? | Workflow files, controller resources, values, policies, credentials, schema-specific parameters | High |
 
-### 3.1. Lớp chiến lược
+### 3.1. Strategy Layer
 
-Lớp này mô tả mục tiêu và quyết định không gắn với cú pháp cụ thể. Ví dụ:
+This layer describes goals and decisions decoupled from specific syntax. For example:
 
-- Canary bắt đầu với một cohort nhỏ và chỉ tăng exposure khi guardrails đạt.
-- Blue-Green cần giữ môi trường cũ đủ khả năng nhận lại traffic trong rollback window.
-- Rolling Update cần bảo đảm mixed-version compatibility.
-- Migration phải tương thích với cả phiên bản ứng dụng cũ và mới trong giai đoạn overlap.
-- Release cần có tiêu chí dừng dựa trên lỗi, latency, business outcome và data integrity.
+- Canary starts with a small cohort and increases exposure only when guardrails pass.
+- Blue-Green must keep the old environment capable of receiving traffic again during the rollback window.
+- Rolling Update must guarantee mixed-version compatibility.
+- Migrations must remain compatible with both old and new application versions during overlap.
+- Releases need halt criteria based on errors, latency, business outcomes, and data integrity.
 
-Các quyết định này vẫn có ý nghĩa dù tổ chức đổi Jenkins sang GitHub Actions hoặc đổi Argo CD sang một delivery controller khác.
+These decisions remain meaningful even if an organization switches from Jenkins to GitHub Actions or from Argo CD to another delivery controller.
 
-### 3.2. Lớp kiến trúc và quy trình
+### 3.2. Architecture and Workflow Layer
 
-Lớp này mô tả pipeline, registry, repository, controller, cluster và các ranh giới tin cậy. Ví dụ:
+This layer describes pipelines, registries, repositories, controllers, clusters, and trust boundaries. For example:
 
-- CI build artifact bất biến và xuất digest.
-- Artifact được ký và có provenance.
-- Một repository lưu desired state cho môi trường production.
-- GitOps controller đọc repository và reconcile cluster.
-- Promotion tạo commit hoặc pull request thay đổi image digest.
-- Policy kiểm tra manifest trước khi controller áp dụng.
+- CI builds an immutable artifact and outputs its digest.
+- Artifacts are signed and carry provenance.
+- A repository stores desired state for production.
+- A GitOps controller reads the repository and reconciles the cluster.
+- Promotion creates a commit or pull request updating the image digest.
+- Policies inspect manifests before the controller applies them.
 
-Các ý tưởng này có thể thực hiện bằng nhiều công cụ, nhưng topology và cách phối hợp thành phần là lựa chọn kiến trúc của tổ chức.
+These ideas can be implemented with various tools, yet the topology and component coordination are organizational architecture choices.
 
-### 3.3. Lớp cấu hình công cụ
+### 3.3. Tool Configuration Layer
 
-Lớp này chứa chi tiết chỉ có ý nghĩa trong một công cụ hoặc phiên bản:
+This layer holds details meaningful only within a specific tool or version:
 
-- Tên field, enum, annotation, label và API version.
-- Cấu trúc workflow/job/step.
-- Cú pháp expression, template và variable interpolation.
-- Tên action/plugin/provider và cách tham chiếu version.
-- Cách cấu hình authentication, RBAC và secret.
-- Default value, timeout, retry và behavior đặc thù.
-- Cách khai báo analysis template hoặc traffic routing resource.
+- Field names, enums, annotations, labels, and API versions.
+- Workflow/job/step structures.
+- Expression, template, and variable interpolation syntax.
+- Action/plugin/provider names and version referencing.
+- Authentication, RBAC, and secret configuration.
+- Default values, timeouts, retries, and tool-specific behaviors.
+- How analysis templates or traffic routing resources are declared.
 
-Cấu hình phải được kiểm tra theo tài liệu và schema của đúng phiên bản. Không lấy ví dụ từ một công cụ rồi giả định công cụ khác có cùng field hoặc semantics.
+Configurations must be checked against documentation and schemas for the exact version used. Do not take an example from one tool and assume another shares the same fields or semantics.
 
-## 4. Phân biệt quyết định chiến lược với cấu hình công cụ
+## 4. Separating Strategic Decisions from Tool Configuration
 
-Cùng một mục tiêu có thể được hiện thực hóa bằng nhiều cách. Bảng sau cho thấy ranh giới:
+The same goal can be realized in multiple ways. The table below outlines the boundary:
 
-| Yêu cầu | Kiến thức chiến lược | Cấu hình chuyên sâu |
+| Requirement | Strategy Knowledge | Deep Configuration |
 | --- | --- | --- |
-| Canary | Bắt đầu với exposure nhỏ, quan sát guardrail, tăng theo stage | Weight, route object, step list, pause duration, analysis resource |
-| Blue-Green | Duy trì hai môi trường và có khả năng chuyển traffic trở lại | Service selector, ingress route, target group, deployment slot |
-| Rolling Update | Giới hạn số replica unavailable và kiểm soát overlap | maxSurge, maxUnavailable, readiness probe, termination grace period |
-| Rollback | Định nghĩa trigger, mục tiêu phục hồi, compatibility và verification | Revision selector, rollback command, Git revert, controller-specific action |
-| Health gate | Chỉ promote khi service và journey quan trọng đạt | Probe path, metric query, analysis template, threshold expression |
-| Promotion | Chuyển release qua môi trường theo approval và evidence | Environment rule, protected branch, manual job, promotion resource |
-| Artifact integrity | Dùng đúng artifact đã build/test và xác minh nguồn gốc | Digest field, signature policy, attestation verifier |
-| GitOps | Desired state được quản lý và review qua version control | Repository path, Kustomize/Helm source, sync policy, reconciliation settings |
+| Canary | Start with small exposure, watch guardrails, advance by stages | Weights, route objects, step lists, pause durations, analysis resources |
+| Blue-Green | Maintain two environments with ability to switch traffic back | Service selectors, ingress routes, target groups, deployment slots |
+| Rolling Update | Bound unavailable replicas and control overlap | `maxSurge`, `maxUnavailable`, readiness probes, termination grace period |
+| Rollback | Define triggers, recovery targets, compatibility, and verification | Revision selectors, rollback commands, Git revert, controller-specific actions |
+| Health gates | Promote only when service and critical journeys pass | Probe paths, metric queries, analysis templates, threshold expressions |
+| Promotion | Advance releases across environments via approvals and evidence | Environment rules, protected branches, manual jobs, promotion resources |
+| Artifact integrity | Use the exact built/tested artifact and verify origin | Digest fields, signature policies, attestation verifiers |
+| GitOps | Desired state managed and reviewed via version control | Repository paths, Kustomize/Helm sources, sync policies, reconciliation settings |
 
-Một quyết định chiến lược không nên chỉ ghi “đặt maxUnavailable bằng 0” mà không giải thích lý do và tác động. Ngược lại, tài liệu cấu hình không nên chỉ nói “dùng Rolling Update” mà thiếu tham số thực tế, version schema và cách kiểm thử.
+A strategic decision should not merely say "set `maxUnavailable` to 0" without explaining rationale and impact. Conversely, configuration documentation should not merely say "use Rolling Update" while omitting actual parameters, schema versions, and testing methods.
 
-## 5. Chiến lược triển khai là gì?
+## 5. What Is a Deployment Strategy?
 
-Chiến lược triển khai mô tả cách phiên bản mới được đưa vào phục vụ, cách traffic hoặc workload chuyển đổi, cách quan sát kết quả và cách phục hồi khi release không đạt.
+A deployment strategy describes how a new version enters service, how traffic or workloads transition, how outcomes are observed, and how recovery works if a release fails.
 
-Nó cần trả lời:
+It must answer:
 
-1. Phiên bản mới sẽ chạy song song hay thay thế phiên bản cũ?
-2. Traffic được chuyển toàn bộ, theo tỷ lệ hay theo cohort?
-3. Có thời gian overlap giữa các phiên bản không?
-4. Cần bao nhiêu tài nguyên trong giai đoạn chuyển tiếp?
-5. Điều kiện sức khỏe và business outcome nào phải đạt?
-6. Khi nào dừng, rollback hoặc roll-forward?
-7. Database, event, cache, session và client cũ có tương thích không?
-8. Ai có quyền promote và ai chịu trách nhiệm phục hồi?
+1. Will the new version run alongside or replace the old version?
+2. Is traffic shifted all at once, by percentage, or by cohort?
+3. Is there an overlap window between versions?
+4. How many resources are required during transition?
+5. Which health conditions and business outcomes must pass?
+6. When to pause, roll back, or roll forward?
+7. Are databases, events, caches, sessions, and older clients compatible?
+8. Who holds authority to promote and who owns recovery?
 
 ### 5.1. Recreate
 
-Dừng workload cũ rồi khởi chạy phiên bản mới. Cách này đơn giản và có thể phù hợp với workload chấp nhận downtime hoặc môi trường không thể chạy song song. Chiến lược cần tính thời gian không có instance phục vụ, startup, readiness, queue backlog và phương án khôi phục.
+Stops the old workload and starts the new version. This is simple and suits workloads that tolerate downtime or environments unable to run versions concurrently. Strategy must account for zero-instance duration, startup, readiness, queue backlogs, and recovery plans.
 
-Cấu hình công cụ sẽ xác định controller strategy, shutdown behavior, startup probe và timeout cụ thể.
+Tool configuration specifies the controller strategy, shutdown behavior, startup probes, and concrete timeouts.
 
 ### 5.2. Rolling Update
 
-Thay thế từng phần replica để duy trì capacity trong quá trình rollout. Chiến lược cần tính số replica tối thiểu phục vụ, mixed-version compatibility, drain, surge capacity và hành vi khi Pod mới không Ready.
+Replaces replicas incrementally to preserve capacity during rollout. Strategy must account for minimum serving replicas, mixed-version compatibility, draining, surge capacity, and behavior when new Pods fail to become Ready.
 
-Cấu hình công cụ sẽ thể hiện số replica, max surge/unavailable, readiness và termination grace period.
+Tool configuration expresses replica counts, max surge/unavailable, readiness, and termination grace periods.
 
 ### 5.3. Blue-Green
 
-Duy trì hai môi trường, kiểm tra môi trường mới rồi chuyển traffic. Chiến lược cần đảm bảo môi trường cũ còn khả năng phục vụ và dữ liệu được ghi bởi môi trường mới vẫn tương thích nếu quay lại.
+Maintains two environments, verifies the new environment, and switches traffic. Strategy must ensure the old environment remains capable of serving and data written by the new environment stays compatible upon fallback.
 
-Cấu hình công cụ sẽ xác định service/route/target group, selector, cutover và cách drain connection.
+Tool configuration identifies services/routes/target groups, selectors, cutover, and connection draining.
 
 ### 5.4. Canary
 
-Đưa phiên bản mới tới một phần traffic hoặc cohort nhỏ, quan sát rồi tăng dần exposure. Chiến lược cần chọn cách chia traffic, sample đủ lớn, metric đáng tin, guardrails và điều kiện rollback.
+Exposes the new version to a small traffic share or cohort, observes, and gradually increases exposure. Strategy must select traffic-splitting methods, sufficient sample sizes, reliable metrics, guardrails, and rollback conditions.
 
-Cấu hình công cụ sẽ thể hiện traffic weight, analysis query, pause, promotion và abort action.
+Tool configuration expresses traffic weights, analysis queries, pauses, promotion, and abort actions.
 
-Các khái niệm chiến lược trên cần được học độc lập với cú pháp của một controller. Tuy vậy, người vận hành vẫn phải xác minh controller có khả năng thực hiện chính xác hành vi đã chọn.
+These strategic concepts should be learned independently of any single controller's syntax. Nevertheless, operators must still verify that the controller can faithfully execute the chosen behavior.
 
-## 6. CI, Continuous Delivery, Continuous Deployment và GitOps
+## 6. CI, Continuous Delivery, Continuous Deployment, and GitOps
 
-Các thuật ngữ này thường bị dùng lẫn nhau. Hãy phân biệt theo trách nhiệm.
+These terms are often conflated. Distinguish them by responsibility.
 
-| Khái niệm | Mục tiêu | Hoạt động chính | Điểm kết thúc |
+| Concept | Goal | Key Activities | Endpoint |
 | --- | --- | --- | --- |
-| Continuous Integration (CI) | Tích hợp thay đổi thường xuyên với chất lượng có thể kiểm tra | Build, test, lint, scan, package | Artifact và bằng chứng build/test |
-| Continuous Delivery | Giữ phần mềm luôn ở trạng thái có thể phát hành | CI, đóng gói, kiểm tra, chuẩn bị promotion và release | Có thể deploy qua một quyết định/approval |
-| Continuous Deployment | Tự động đưa thay đổi đạt policy vào production | CI và delivery automation với policy tự động | Production được cập nhật khi mọi gate đạt |
-| GitOps | Quản lý desired state qua version control và reconciliation | Review change, commit desired state, controller pull và reconcile | Runtime hội tụ về trạng thái đã khai báo hoặc báo lỗi |
+| Continuous Integration (CI) | Integrate changes frequently with verifiable quality | Build, test, lint, scan, package | Artifact and build/test evidence |
+| Continuous Delivery | Keep software constantly in a releasable state | CI, packaging, verification, preparing promotions and releases | Ready to deploy via a decision/approval |
+| Continuous Deployment | Automatically move policy-compliant changes to production | CI and delivery automation with automated policies | Production updated when all gates pass |
+| GitOps | Manage desired state via version control and reconciliation | Review changes, commit desired state, controller pulls and reconciles | Runtime converges on declared state or reports error |
 
-GitOps không phải một chiến lược rollout duy nhất. Một tổ chức có thể dùng GitOps để quản lý Rolling Update, Blue-Green hoặc Canary. Tương tự, CI/CD không đồng nghĩa với việc mọi release phải tự động vào production mà không có approval.
+GitOps is not a single rollout strategy. An organization can use GitOps to manage Rolling Updates, Blue-Green, or Canary. Likewise, CI/CD does not mean every release must enter production automatically without approval.
 
-### 6.1. CI tạo artifact, không quyết định mọi thứ về production
+### 6.1. CI Produces Artifacts; It Does Not Decide Everything About Production
 
-CI thường chịu trách nhiệm build, test, kiểm tra bảo mật và tạo artifact bất biến. Nó cần xuất image digest, build metadata và provenance để bước sau biết chính xác artifact nào đã được kiểm tra.
+CI is typically responsible for building, testing, security checks, and producing immutable artifacts. It must output image digests, build metadata, and provenance so downstream steps know exactly which artifact was verified.
 
-Việc artifact có được promote, vào môi trường nào, dùng chiến lược nào và có cần approval hay không thuộc delivery/release policy.
+Whether an artifact is promoted, into which environment, using which strategy, and whether approval is required belong to delivery/release policy.
 
-### 6.2. Continuous Delivery có thể có approval
+### 6.2. Continuous Delivery Can Include Approval
 
-Continuous Delivery bảo đảm release sẵn sàng khi tổ chức quyết định phát hành. Approval thủ công hoặc release window không làm mất bản chất Continuous Delivery nếu artifact và quy trình đã sẵn sàng.
+Continuous Delivery ensures a release is ready whenever the organization decides to ship. Manual approvals or release windows do not negate Continuous Delivery if artifacts and workflows are ready.
 
-### 6.3. Continuous Deployment yêu cầu policy rõ
+### 6.3. Continuous Deployment Requires Clear Policies
 
-Nếu production deploy tự động, policy cần xác định test, security gate, canary analysis, business guardrail, rollback và quyền override. “Tự động” không có nghĩa bỏ qua kiểm soát.
+If production deploys automatically, policies must specify tests, security gates, canary analysis, business guardrails, rollbacks, and override authorities. "Automated" does not mean bypassing controls.
 
-### 6.4. GitOps là mô hình quản lý desired state
+### 6.4. GitOps Is a Desired-State Management Model
 
-Trong GitOps, thay đổi desired state thường được review và lưu trong Git. Controller quan sát repository hoặc artifact source rồi reconcile runtime. Pipeline có thể cập nhật repository thay vì dùng credential để sửa trực tiếp cluster.
+In GitOps, desired-state changes are typically reviewed and stored in Git. Controllers observe repositories or artifact sources and reconcile runtime. Pipelines can update repositories instead of using credentials to directly mutate clusters.
 
-## 7. Source of truth và luồng artifact
+## 7. Sources of Truth and Artifact Flow
 
-Một hệ thống delivery cần phân định nguồn sự thật cho source code, artifact và desired state.
+A delivery system must assign sources of truth for source code, artifacts, and desired state.
 
-| Dữ liệu | Source of truth thường dùng | Ví dụ |
+| Data | Typical Source of Truth | Example |
 | --- | --- | --- |
-| Source code | Source repository | Git repository của ứng dụng |
-| Build/test result | CI run và attestation | Commit, workflow run, test report |
-| Artifact | Container/package registry | Image digest hoặc package checksum |
-| Deployment desired state | Environment/config repository | Manifest, Helm values, Kustomize overlay |
-| Runtime observation | Monitoring/logging/tracing | Actual version, health, traffic, error |
-| Release decision | Change/release record | Approval, gate result, rollout evidence |
+| Source code | Source repository | Application's Git repository |
+| Build/test results | CI runs and attestations | Commit, workflow run, test report |
+| Artifacts | Container/package registry | Image digest or package checksum |
+| Deployment desired state | Environment/config repository | Manifests, Helm values, Kustomize overlays |
+| Runtime observations | Monitoring/logging/tracing | Actual versions, health, traffic, errors |
+| Release decisions | Change/release records | Approvals, gate results, rollout evidence |
 
-Không nên có nhiều nguồn cùng ghi desired state mà không có quy tắc ownership. Nếu pipeline vừa sửa Git, vừa chạy lệnh thay đổi cluster trực tiếp trong khi GitOps controller cũng reconcile, hai cơ chế có thể ghi đè nhau.
+Do not let multiple sources write desired state without ownership rules. If a pipeline edits Git while also running commands directly against the cluster while a GitOps controller reconciles, the two mechanisms can overwrite each other.
 
-### 7.1. Artifact bất biến
+### 7.1. Immutable Artifacts
 
-Build một artifact và promote chính artifact đó qua các môi trường. Dùng digest thay vì tag có thể bị ghi đè. Ví dụ, tag v42 có thể trỏ tới image khác vào ngày sau nếu registry cho phép mutable tag; digest xác định nội dung cụ thể.
+Build one artifact and promote that exact artifact across environments. Use digests instead of overwritable tags. For example, tag `v42` could point to a different image the next day if the registry allows mutable tags; digests identify exact content.
 
-### 7.2. Desired state được review
+### 7.2. Reviewed Desired State
 
-Environment repository nên chứa version hoặc digest được chọn, cấu hình môi trường và thông tin rollout có liên quan. Thay đổi production nên có review, policy và audit phù hợp.
+Environment repositories should hold chosen versions or digests, environment configuration, and relevant rollout metadata. Production changes need appropriate reviews, policies, and audits.
 
-### 7.3. Runtime state là bằng chứng, không phải source of truth
+### 7.3. Runtime State Is Evidence, Not Source of Truth
 
-Dashboard cho biết cluster đang chạy gì; Git cho biết tổ chức mong muốn cluster chạy gì. So sánh hai trạng thái giúp phát hiện drift. Không nên sửa dashboard hoặc ghi đè Git để che drift.
+Dashboards show what the cluster is currently running; Git shows what the organization intends the cluster to run. Comparing both states detects drift. Never alter dashboards or overwrite Git merely to hide drift.
 
-## 8. Ranh giới trách nhiệm giữa CI và GitOps controller
+## 8. Responsibility Boundaries Between CI and GitOps Controllers
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ~~~mermaid
 flowchart LR
@@ -202,121 +202,121 @@ flowchart LR
     J --> E
 ~~~
 
-### 8.1. CI pipeline
+### 8.1. CI Pipeline
 
-CI pipeline có thể:
+A CI pipeline can:
 
-- Build image/package.
-- Chạy unit, integration và contract tests.
-- Scan dependency, image và IaC.
-- Ký artifact và tạo provenance.
-- Publish artifact theo digest.
-- Tạo release metadata.
+- Build images/packages.
+- Run unit, integration, and contract tests.
+- Scan dependencies, images, and IaC.
+- Sign artifacts and produce provenance.
+- Publish artifacts by digest.
+- Generate release metadata.
 
-CI không nhất thiết phải có quyền production cluster. Giảm quyền deploy trực tiếp giúp tách build trust boundary khỏi runtime control.
+CI does not necessarily need production cluster permissions. Reducing direct deploy permissions separates build trust boundaries from runtime control.
 
-### 8.2. Promotion workflow
+### 8.2. Promotion Workflow
 
-Promotion workflow có thể:
+A promotion workflow can:
 
-- Chọn digest đã được kiểm tra.
-- Tạo pull request cập nhật environment repository.
-- Chạy policy check và manifest validation.
-- Yêu cầu approval theo môi trường.
-- Ghi release ID, change ID và lý do promotion.
+- Select verified digests.
+- Open pull requests updating the environment repository.
+- Run policy checks and manifest validation.
+- Require approvals per environment.
+- Record release ID, change ID, and promotion rationale.
 
-### 8.3. GitOps controller
+### 8.3. GitOps Controller
 
-Controller có thể:
+A controller can:
 
-- Theo dõi desired state.
-- Fetch repository/OCI artifact.
-- Render manifest qua toolchain đã cấu hình.
+- Watch desired state.
+- Fetch repositories/OCI artifacts.
+- Render manifests through configured toolchains.
 - Reconcile runtime.
-- Báo trạng thái sync/health/drift.
-- Phối hợp với rollout controller nếu có.
+- Report sync/health/drift status.
+- Coordinate with rollout controllers if present.
 
-Controller không tự biết business outcome nếu không được kết nối với metric hoặc analysis mechanism phù hợp. Cần thiết kế rõ ai đánh giá Canary và ai thực hiện hành động promote/abort.
+Controllers do not inherently know business outcomes without being connected to appropriate metrics or analysis mechanisms. Clearly design who evaluates Canaries and who triggers promote/abort actions.
 
-### 8.4. Observability và release decision
+### 8.4. Observability and Release Decisions
 
-Monitoring cung cấp metric, log, trace và synthetic result. Release policy/controller dùng bằng chứng này để quyết định tiếp tục, giữ stage hoặc rollback. Nếu telemetry thiếu, trạng thái phải là chưa đủ bằng chứng.
+Monitoring provides metrics, logs, traces, and synthetic results. Release policies/controllers use this evidence to decide whether to continue, hold stages, or roll back. If telemetry is missing, status must reflect insufficient evidence.
 
-## 9. Tổ chức kiến thức chiến lược và tài liệu công cụ
+## 9. Organizing Strategy Knowledge and Tool Documentation
 
-Tài liệu học nên giúp người học nắm nguyên tắc trước, sau đó tra cấu hình theo công cụ và phiên bản đang dùng.
+Learning materials should help learners grasp principles first, then look up configuration for the specific tool and version in use.
 
-| Tài liệu | Nội dung nên chứa | Nội dung nên tránh |
+| Document | Content to Include | Content to Avoid |
 | --- | --- | --- |
-| Deployment strategy | Mục tiêu, trade-off, lựa chọn, rollout stages, rollback criteria | Field schema riêng của controller |
-| CI/CD architecture | Artifact flow, trust boundary, ownership, promotion model | Hướng dẫn click từng màn hình của một sản phẩm |
-| GitOps principles | Desired state, reconciliation, drift, pull model, repo ownership | Giả định mọi controller dùng cùng annotation |
-| Tool configuration guide | Cú pháp, API version, fields, defaults, version pinning | Khẳng định cấu hình là chiến lược phổ quát |
-| Operational runbook | Triệu chứng, kiểm tra, thao tác và verification | Chỉ liệt kê command không có điều kiện/ý nghĩa |
-| Troubleshooting guide | Lỗi thường gặp theo version và cách chẩn đoán | Coi một lỗi của plugin là lỗi của mọi công cụ |
+| Deployment strategy | Goals, trade-offs, selection, rollout stages, rollback criteria | Controller-specific field schemas |
+| CI/CD architecture | Artifact flow, trust boundaries, ownership, promotion models | Screen-by-screen clickthroughs for one product |
+| GitOps principles | Desired state, reconciliation, drift, pull model, repo ownership | Assuming every controller uses identical annotations |
+| Tool configuration guide | Syntax, API versions, fields, defaults, version pinning | Claiming config equals universal strategy |
+| Operational runbook | Symptoms, checks, actions, and verification | Listing bare commands lacking conditions/intent |
+| Troubleshooting guide | Common version-specific failures and diagnostics | Treating a plugin bug as a universal tool flaw |
 
-Mỗi ví dụ cấu hình cần ghi công cụ, phiên bản, phạm vi, giả định và cách kiểm chứng. Ví dụ của Argo CD không nên được trình bày như cấu hình chung của GitOps; ví dụ GitHub Actions không phải cú pháp chung của CI.
+Every configuration example must document the tool, version, scope, assumptions, and verification method. An Argo CD example should not be presented as generic GitOps configuration; GitHub Actions syntax is not universal CI syntax.
 
-## 10. Dấu hiệu tài liệu đã trộn lẫn hai lớp
+## 10. Signs Documentation Has Mixed the Two Layers
 
-Một số dấu hiệu cho thấy nội dung chiến lược và cấu hình công cụ đang bị trộn:
+Indicators that strategic content and tool configuration are conflated:
 
-- Bài học định nghĩa Canary bằng tên field của một controller.
-- Một ví dụ Jenkinsfile được dùng để giải thích toàn bộ CI/CD.
-- Tài liệu GitOps chỉ nói cách bật auto-sync mà không giải thích desired state và drift.
-- Người học phải ghi nhớ annotation nhưng không biết nó tác động tới traffic hay Pod lifecycle.
-- Một tham số được gọi là bắt buộc dù chỉ bắt buộc trong một phiên bản công cụ.
-- Khi đổi công cụ, toàn bộ bài chiến lược phải viết lại vì nguyên tắc chưa được tách ra.
-- Runbook chỉ có lệnh, thiếu điều kiện thực thi, expected result và cách rollback nếu lệnh thất bại.
+- A lesson defines Canary using one controller's field names.
+- A single `Jenkinsfile` example is used to explain all of CI/CD.
+- GitOps docs only explain enabling auto-sync without explaining desired state and drift.
+- Learners must memorize annotations without understanding how they affect traffic or Pod lifecycles.
+- A parameter is called mandatory even though it is mandatory only in one tool version.
+- Changing tools forces rewriting the entire strategy guide because principles were never separated.
+- Runbooks list only commands, lacking execution conditions, expected results, and rollback if commands fail.
 
-Cách sửa là giữ phần chiến lược ở mức capability và behavior; chuyển cú pháp, schema, command và UI steps sang tài liệu công cụ riêng. Liên kết hai tài liệu bằng ví dụ có nhãn rõ ràng và một bảng mapping giữa yêu cầu với capability.
+The fix is keeping strategy at the capability and behavior level; move syntax, schemas, commands, and UI steps into separate tool documentation. Link the two documents via clearly labeled examples and a requirements-to-capabilities mapping table.
 
-## 11. Chọn công cụ theo capability, không theo tên sản phẩm
+## 11. Selecting Tools by Capability, Not Product Name
 
-Trước khi chọn CI/CD hoặc GitOps tool, chuyển yêu cầu chiến lược thành danh sách capability cần có. Sau đó mới so sánh sản phẩm, phiên bản, chi phí và mức vận hành.
+Before picking a CI/CD or GitOps tool, translate strategic requirements into a list of required capabilities. Only then compare products, versions, costs, and operational overhead.
 
-| Capability cần có | Câu hỏi đánh giá | Bằng chứng nên yêu cầu |
+| Required Capability | Evaluation Question | Evidence to Demand |
 | --- | --- | --- |
-| Artifact promotion | Có thể promote đúng digest đã build qua nhiều môi trường không? | Release record và digest không đổi |
-| Approval/policy | Có thể yêu cầu approval theo môi trường hoặc mức rủi ro không? | Audit log và policy evaluation |
-| Desired-state reconciliation | Controller có phát hiện và sửa drift không? | Sync status và drift report |
-| Progressive delivery | Có thể chia traffic theo weight/cohort hoặc ring không? | Traffic thực tế theo stage |
-| Health analysis | Có thể đánh giá metric, synthetic check và business guardrail không? | Analysis result có sample và timestamp |
-| Pause/abort | Có thể giữ rollout hoặc dừng tự động khi gate fail không? | Test case gate fail |
-| Rollback | Có thể chuyển về version ổn định và xác minh sau chuyển không? | Rehearsal record |
-| Secret/RBAC | Có thể giới hạn quyền pipeline và controller theo nguyên tắc least privilege không? | Permission review |
-| Audit/provenance | Có thể truy ngược artifact về commit và build không? | Signature, attestation, release metadata |
-| Multi-cluster/environment | Có thể phân quyền và quản lý nhiều cluster rõ ràng không? | Environment ownership và access test |
+| Artifact promotion | Can the exact built digest be promoted across environments? | Release record and unchanged digest |
+| Approval/policy | Can approvals be required by environment or risk level? | Audit logs and policy evaluations |
+| Desired-state reconciliation | Does the controller detect and fix drift? | Sync status and drift reports |
+| Progressive delivery | Can traffic be split by weight/cohort or ring? | Actual traffic per stage |
+| Health analysis | Can metrics, synthetic checks, and business guardrails be evaluated? | Analysis results with samples and timestamps |
+| Pause/abort | Can rollouts hold or halt automatically on gate failures? | Gate failure test cases |
+| Rollback | Can it return to a stable version and verify afterward? | Rehearsal records |
+| Secrets/RBAC | Can pipeline and controller permissions enforce least privilege? | Permission reviews |
+| Audit/provenance | Can artifacts trace back to commits and builds? | Signatures, attestations, release metadata |
+| Multi-cluster/environment | Can permissions and multiple clusters be managed cleanly? | Environment ownership and access tests |
 
-Một công cụ có nhiều tính năng chưa chắc phù hợp nếu tổ chức không thể vận hành nó an toàn. Đánh giá cả độ phức tạp, kỹ năng đội ngũ, upgrade cadence, support model, khả năng debug và chi phí.
+A feature-rich tool is unsuitable if the organization cannot operate it safely. Evaluate complexity, team skills, upgrade cadence, support model, debuggability, and cost.
 
-### 11.1. Phân biệt capability với implementation
+### 11.1. Distinguishing Capability from Implementation
 
-Capability là hành vi cần có, ví dụ “giữ rollout nếu p95 vượt ngưỡng”. Implementation là cách một sản phẩm biểu diễn hành vi đó, ví dụ metric query, analysis resource và pause step. Khi so sánh công cụ, hãy kiểm tra hành vi thực tế thay vì chỉ so tên field tương tự.
+Capability is required behavior—for example, "hold rollout if p95 exceeds threshold." Implementation is how a product expresses that behavior—for example, metric queries, analysis resources, and pause steps. When comparing tools, verify actual behavior rather than merely comparing similar field names.
 
-### 11.2. Không suy ra capability từ tên tính năng
+### 11.2. Do Not Infer Capabilities from Feature Names
 
-Một công cụ có tính năng progressive delivery không tự động hỗ trợ mọi loại routing, metric provider, multi-region hoặc rollback behavior. Xác minh giới hạn và integration cần thiết trong đúng phiên bản.
+A tool advertising progressive delivery does not automatically support every routing type, metric provider, multi-region setup, or rollback behavior. Verify limits and needed integrations for the exact version.
 
-## 12. Ánh xạ chiến lược sang capability
+## 12. Mapping Strategies to Capabilities
 
-Bảng này giúp bắt đầu thiết kế, không phải cấu hình bắt buộc cho một sản phẩm cụ thể.
+This table helps start designs, not prescribe mandatory configs for a specific product.
 
-| Chiến lược | Capability tối thiểu | Capability tăng cường | Điều cần kiểm chứng |
+| Strategy | Minimum Capabilities | Enhanced Capabilities | What to Verify |
 | --- | --- | --- | --- |
-| Recreate | Apply workload mới, readiness, rollback artifact | Maintenance window, drain và queue pause | Downtime thực tế, startup và data compatibility |
-| Rolling Update | Replica orchestration, readiness, surge/unavailable control | Automated rollout analysis, progressive pause | Mixed-version traffic, capacity và termination |
-| Blue-Green | Hai environment/pool, traffic switch | Automated smoke, weighted cutover, connection drain | Blue còn capacity và dữ liệu Green tương thích |
-| Canary | Traffic segmentation, version identity | Metric analysis, automatic pause/abort, staged promotion | Traffic share thật, sample đủ và blast radius |
-| Ring | Cohort assignment, version pinning | Ring-level gate, tenant-aware telemetry | Membership, traffic mix và rollback theo ring |
+| Recreate | Apply new workload, readiness, artifact rollback | Maintenance windows, draining, and queue pauses | Actual downtime, startup, and data compatibility |
+| Rolling Update | Replica orchestration, readiness, surge/unavailable control | Automated rollout analysis, progressive pauses | Mixed-version traffic, capacity, and termination |
+| Blue-Green | Two environments/pools, traffic switch | Automated smoke tests, weighted cutover, connection draining | Blue retains capacity and Green data compatibility |
+| Canary | Traffic segmentation, version identity | Metric analysis, auto pause/abort, staged promotion | Real traffic share, sufficient samples, and blast radius |
+| Ring | Cohort assignment, version pinning | Ring-level gates, tenant-aware telemetry | Membership, traffic mix, and per-ring rollback |
 
-Một deployment platform có thể cung cấp một phần capability; phần còn lại cần Gateway, service mesh, rollout controller, monitoring hoặc automation khác. Ghi rõ component owner và ranh giới vận hành để tránh nghĩ rằng một công cụ đơn lẻ tự xử lý toàn bộ release lifecycle.
+A deployment platform may provide part of these capabilities; the rest may come from Gateways, service meshes, rollout controllers, monitoring, or other automation. Document component owners and operational boundaries so nobody assumes a single tool handles the entire release lifecycle alone.
 
-## 13. Tách policy khái niệm khỏi cấu hình thực thi
+## 13. Separating Conceptual Policies from Execution Configuration
 
-Policy mô tả điều kiện và quyết định ở dạng dễ review. Cấu hình thực thi ánh xạ policy đó vào schema của công cụ.
+Policies describe conditions and decisions in a reviewable form. Execution configs map those policies into a tool's schema.
 
-Ví dụ policy khái niệm:
+Conceptual policy example:
 
 ~~~yaml
 release_policy:
@@ -339,202 +339,202 @@ release_policy:
   on_critical_guardrail_failure: abort
 ~~~
 
-Đây là ví dụ biểu diễn policy để thảo luận, không phải manifest hợp lệ của Argo Rollouts, Flagger, GitHub Actions, GitLab CI hay một controller cụ thể. Cần định nghĩa đơn vị, cửa sổ đo, denominator, nguồn metric, sample validity và ý nghĩa của abort trước khi chuyển policy thành cấu hình.
+This is an illustrative policy representation for discussion, not a valid manifest for Argo Rollouts, Flagger, GitHub Actions, GitLab CI, or any specific controller. Units, measurement windows, denominators, metric sources, sample validity, and abort semantics must be defined before translating policy into configuration.
 
-### 13.1. Policy phải có ngữ nghĩa rõ
+### 13.1. Policies Need Clear Semantics
 
-Một ngưỡng “error rate dưới 1%” chưa đủ nếu không nói:
-- Lỗi nào được tính: 5xx, timeout, business error hay tất cả?
-- Mẫu số là request nào?
-- Đo theo route, version, tenant hay toàn service?
-- Cửa sổ thời gian bao lâu?
-- Cần bao nhiêu request tối thiểu?
-- Thiếu metric hoặc scrape lỗi thì quyết định gì?
-- Có tín hiệu nào buộc dừng ngay dù sample chưa đủ?
+A threshold like "error rate under 1%" is incomplete without specifying:
+- Which errors count: 5xx, timeouts, business errors, or all?
+- What is the denominator of requests?
+- Measured per route, version, tenant, or whole service?
+- Over what time window?
+- How many minimum requests are required?
+- What is decided if metrics are missing or scraping fails?
+- Are there signals forcing immediate stops even before minimum samples?
 
-### 13.2. Cấu hình phải thể hiện đúng policy
+### 13.2. Configuration Must Faithfully Express Policy
 
-Khi chuyển policy thành config, review:
-- Field mapping có đúng schema và API version không?
-- Unit có khớp không: percent, fraction, seconds hay milliseconds?
-- Default có làm thay đổi behavior không?
-- Retry/pause có thể khiến rollout chờ vô hạn không?
-- Abort có thực sự đưa traffic về trạng thái an toàn không?
-- Có log/audit để biết vì sao controller quyết định không?
+When translating policies into configs, review:
+- Does the field mapping match schema and API version?
+- Do units match: percent, fraction, seconds, or milliseconds?
+- Do defaults alter behavior?
+- Could retries/pauses leave a rollout waiting indefinitely?
+- Does abort actually return traffic to a safe state?
+- Are there logs/audits explaining why the controller decided?
 
-### 13.3. Giữ một policy, nhiều adapter
+### 13.3. Keep One Policy, Multiple Adapters
 
-Nếu tổ chức hỗ trợ nhiều môi trường, có thể giữ policy trung lập trong tài liệu hoặc repository rồi ánh xạ sang config của từng controller. Tuy nhiên, không nên tạo một abstraction quá tổng quát khiến mất capability đặc thù. Adapter cần có test chứng minh behavior tương đương, không chỉ chuyển đổi tên field.
+If an organization supports multiple environments, neutral policies can live in docs or repositories and map to per-controller configs. However, avoid creating overly generic abstractions that hide tool-specific capabilities. Adapters need tests proving equivalent behavior, not just field-name translation.
 
-## 14. Ví dụ cách ghi nhãn cấu hình công cụ
+## 14. Example Metadata Labeling for Tool Configuration
 
-Mỗi ví dụ cấu hình cần có phần metadata đi kèm:
+Each configuration example should include metadata:
 
-| Trường mô tả | Nội dung cần ghi |
+| Description Field | Content to Record |
 | --- | --- |
-| Tool | Tên sản phẩm/controller/runner |
-| Version | Phiên bản tool và API/schema |
-| Scope | CI pipeline, cluster, namespace hay environment |
-| Purpose | Hành vi cần đạt |
-| Preconditions | Quyền, secret, CRD, provider và dependency |
-| Configuration | File/fragment có thể tái tạo |
-| Validation | Lệnh/schema/test xác minh |
-| Expected behavior | Điều sẽ xảy ra khi success/failure |
-| Rollback | Cách quay về trạng thái an toàn |
-| Limitations | Những capability chưa được hỗ trợ |
+| Tool | Product/controller/runner name |
+| Version | Tool and API/schema version |
+| Scope | CI pipeline, cluster, namespace, or environment |
+| Purpose | Behavior to achieve |
+| Preconditions | Permissions, secrets, CRDs, providers, and dependencies |
+| Configuration | Reproducible files/fragments |
+| Validation | Verification commands/schemas/tests |
+| Expected behavior | What happens on success/failure |
+| Rollback | How to return to a safe state |
+| Limitations | Unsupported capabilities |
 
-Ví dụ minh họa cho tài liệu công cụ:
+Illustrative example for tool documentation:
 
 ~~~text
-Tool: <tên công cụ>
-Tool version: <phiên bản đã kiểm tra>
-API/schema version: <phiên bản manifest>
-Scope: <environment hoặc namespace>
-Purpose: triển khai Canary 5% và giữ stage khi metric chưa đủ mẫu
-Files: <đường dẫn cấu hình>
-Validation: <schema validation và integration test>
-Expected result: <traffic và trạng thái quan sát>
-Rollback: <runbook và điều kiện xác minh>
+Tool: <tool name>
+Tool version: <verified version>
+API/schema version: <manifest version>
+Scope: <environment or namespace>
+Purpose: deploy 5% Canary and hold stage when metrics lack samples
+Files: <configuration paths>
+Validation: <schema validation and integration tests>
+Expected result: <observed traffic and states>
+Rollback: <runbook and verification criteria>
 ~~~
 
-Không ghi “dùng phiên bản mới nhất” làm version. Pin version cụ thể và ghi ngày kiểm tra vì schema, default và behavior có thể thay đổi.
+Do not write "use latest version" as the version. Pin a specific version and record the verification date because schemas, defaults, and behaviors change.
 
-## 15. Quản lý môi trường, promotion và quyền truy cập
+## 15. Managing Environments, Promotion, and Access Permissions
 
-Chiến lược promotion mô tả artifact đi qua các môi trường như thế nào và ai được phép thay đổi desired state. Cấu hình công cụ thể hiện cơ chế branch protection, environment rule, approval, RBAC và credential.
+Promotion strategy describes how artifacts move across environments and who may modify desired state. Tool configuration expresses branch protection, environment rules, approvals, RBAC, and credentials.
 
-### 15.1. Phân tách quyền
+### 15.1. Separating Permissions
 
-- CI cần quyền đọc source, build và publish artifact.
-- Promotion automation cần quyền tạo change hoặc pull request trong environment repository.
-- GitOps controller cần quyền đọc desired state và reconcile tài nguyên được phép.
-- Operator cần quyền can thiệp theo vai trò và audit.
-- Monitoring cần quyền đọc telemetry; không mặc định cần quyền sửa cluster.
+- CI needs rights to read source, build, and publish artifacts.
+- Promotion automation needs rights to create changes or pull requests in the environment repository.
+- GitOps controllers need rights to read desired state and reconcile permitted resources.
+- Operators need intervention rights per role and audit.
+- Monitoring needs telemetry read access; it does not by default need cluster edit rights.
 
-Không cấp một credential toàn quyền cho tất cả bước pipeline nếu có thể tách theo trách nhiệm.
+Do not grant one all-powerful credential across all pipeline steps when responsibilities can be separated.
 
-### 15.2. Secret và trust boundary
+### 15.2. Secrets and Trust Boundaries
 
-Secret không nên được commit vào repository dạng plaintext. Dùng secret manager hoặc cơ chế mã hóa phù hợp, giới hạn scope và rotation. Không để mã từ pull request không tin cậy truy cập secret production.
+Secrets should not be committed to repositories in plaintext. Use secret managers or appropriate encryption mechanisms, scoping access and rotation. Never allow code from untrusted pull requests to access production secrets.
 
-### 15.3. Promotion không thay đổi artifact
+### 15.3. Promotion Does Not Modify the Artifact
 
-Promotion nên thay đổi tham chiếu tới artifact đã kiểm tra, ví dụ image digest, cùng cấu hình môi trường cần thiết. Không build lại image riêng cho production rồi coi đó là cùng artifact đã qua test.
+Promotion should update references to verified artifacts—such as image digests—along with required environment configuration. Never rebuild a separate image for production and treat it as the same tested artifact.
 
-### 15.4. Approval và audit
+### 15.4. Approvals and Audits
 
-Approval cần gắn với release ID, artifact digest, environment, policy result và change record. Một nút “Approve” không đủ nếu người duyệt không biết đang promote artifact nào và các guardrail có đạt không.
+Approvals must bind to release IDs, artifact digests, environments, policy results, and change records. A bare "Approve" button is insufficient if the approver cannot see which artifact is being promoted and whether guardrails passed.
 
-## 16. Kiểm tra cấu hình ở nhiều lớp
+## 16. Multi-Layer Configuration Testing
 
-Cấu hình hợp lệ về cú pháp chưa chắc an toàn về hành vi. Cần kiểm tra từ tĩnh đến tích hợp và diễn tập.
+Syntactically valid configuration is not necessarily behaviorally safe. Test from static checks through integration and rehearsals.
 
-| Lớp kiểm tra | Mục tiêu | Ví dụ |
+| Test Layer | Goal | Example |
 | --- | --- | --- |
-| Syntax/schema | File hợp lệ theo parser/schema | YAML parser, JSON schema, CRD validation |
-| Static policy | Không vi phạm quy tắc tổ chức | Image digest bắt buộc, resource limit, no privileged container |
-| Unit/template test | Render template đúng đầu ra | Helm/Kustomize render và snapshot |
-| Integration | Các component phối hợp đúng | Pipeline publish digest, controller sync repository |
-| Staging rehearsal | Behavior gần production | Canary traffic, synthetic check, pause/abort |
-| Failure-path test | Xử lý đúng khi gate fail | Metric vượt ngưỡng, provider down, sync lỗi |
-| Rollback rehearsal | Quay về trạng thái an toàn | Traffic shift, app revision, data verification |
-| Upgrade test | Cấu hình cũ tương thích sau nâng cấp | CRD conversion, schema diff và canary upgrade |
+| Syntax/schema | Valid file per parser/schema | YAML parser, JSON schema, CRD validation |
+| Static policy | Complies with org rules | Mandatory image digest, resource limits, no privileged containers |
+| Unit/template tests | Templates render expected output | Helm/Kustomize rendering and snapshots |
+| Integration | Components cooperate accurately | Pipeline publishes digest, controller syncs repository |
+| Staging rehearsal | Production-like behavior | Canary traffic, synthetic checks, pause/abort |
+| Failure-path tests | Proper handling when gates fail | Metrics exceed thresholds, provider down, sync errors |
+| Rollback rehearsal | Return to a safe state | Traffic shift, app revision, data verification |
+| Upgrade tests | Old configs compatible post-upgrade | CRD conversions, schema diffs, and canary upgrades |
 
-Không dùng syntax validation làm bằng chứng duy nhất rằng một release an toàn. Một manifest có thể hợp lệ nhưng selector sai, route không match, service account thiếu quyền hoặc controller không có metric provider cần thiết.
+Do not treat syntax validation as sole proof a release is safe. A manifest can be valid yet have wrong selectors, unmatched routes, under-privileged service accounts, or a controller lacking the required metric provider.
 
-## 17. Quản lý phiên bản và nâng cấp công cụ
+## 17. Tool Versioning and Upgrades
 
-Cấu hình công cụ có vòng đời riêng. Tool upgrade có thể thay đổi API version, default, permission, plugin compatibility hoặc reconciliation behavior.
+Tool configuration has its own lifecycle. Tool upgrades can alter API versions, defaults, permissions, plugin compatibility, or reconciliation behavior.
 
-Trước khi nâng cấp:
+Before upgrading:
 
-1. Xác định tool version, controller version, CRD/API schema và plugin/provider version.
-2. Đọc release notes và deprecation/removal.
-3. Kiểm tra config đang dùng field nào sắp bị bỏ.
-4. Render/validate manifest bằng schema mục tiêu.
-5. Test trong môi trường không production.
-6. Diễn tập sync, pause, promote và rollback.
-7. Kiểm tra backup/restore cho controller state nếu cần.
-8. Nâng cấp theo phạm vi nhỏ và quan sát.
-9. Xác nhận GitOps reconciliation và drift sau nâng cấp.
-10. Ghi lại version mới và cập nhật tài liệu cấu hình.
+1. Identify tool version, controller version, CRD/API schemas, and plugin/provider versions.
+2. Read release notes and deprecations/removals.
+3. Check whether existing configs use fields slated for removal.
+4. Render/validate manifests against target schemas.
+5. Test in non-production environments.
+6. Rehearse sync, pause, promote, and rollback.
+7. Check controller state backup/restore if needed.
+8. Upgrade in small scopes and observe.
+9. Confirm GitOps reconciliation and drift post-upgrade.
+10. Record the new version and update configuration documentation.
 
-Không nâng cấp tool cùng lúc với thay đổi chiến lược lớn nếu chưa có lý do và kiểm soát phù hợp. Khi có lỗi, cần biết nguyên nhân đến từ release ứng dụng, thay đổi config hay thay đổi controller.
+Do not upgrade tools simultaneously with major strategy changes without justification and controls. When errors occur, you need to tell whether the root cause came from an app release, config change, or controller change.
 
-## 18. Troubleshooting theo đúng lớp
+## 18. Troubleshooting by Layer
 
-Khi rollout thất bại, phân loại trước khi sửa.
+When a rollout fails, classify the layer before fixing.
 
-| Triệu chứng | Lớp cần kiểm tra trước | Ví dụ câu hỏi |
+| Symptom | Layer to Check First | Example Questions |
 | --- | --- | --- |
-| Artifact không được publish | CI/build | Build/test/registry credential có lỗi không? |
-| Digest sai môi trường | Promotion/artifact flow | Có promote đúng artifact đã kiểm tra không? |
-| Git thay đổi nhưng cluster không sync | GitOps/controller | Repository path, permission, reconciliation status ra sao? |
-| Manifest bị reject | Tool configuration/schema | API version hoặc field có hợp lệ không? |
-| Pod chạy nhưng không nhận traffic | Runtime/service configuration | Selector, readiness, route và endpoint có khớp không? |
-| Canary không tăng stage | Release policy/analysis | Metric, sample, pause và gate có hợp lệ không? |
-| Rollback code thành công nhưng lỗi vẫn còn | Strategy/data/dependency | Schema, cache, queue, session hay side effect nào chưa phục hồi? |
-| Cluster liên tục bị sửa ngược | Ownership/source of truth | Có nhiều controller hoặc pipeline cùng quản lý resource không? |
+| Artifact not published | CI/build | Did build/tests/registry credentials fail? |
+| Wrong digest in environment | Promotion/artifact flow | Was the exact verified artifact promoted? |
+| Git changed yet cluster does not sync | GitOps/controller | What are repository path, permissions, and reconciliation status? |
+| Manifest rejected | Tool configuration/schema | Are API versions or fields valid? |
+| Pods running yet receive no traffic | Runtime/service configuration | Do selectors, readiness, routes, and endpoints match? |
+| Canary does not advance stage | Release policy/analysis | Are metrics, samples, pauses, and gates valid? |
+| Code rollback succeeds yet error persists | Strategy/data/dependencies | Which schema, cache, queue, session, or side effect was not restored? |
+| Cluster repeatedly reverted | Ownership/source of truth | Are multiple controllers or pipelines managing the resource? |
 
-Không chỉnh ngẫu nhiên nhiều field cùng lúc. Thu thập controller event, rendered manifest, actual runtime state, logs và release timeline để xác định lớp gây lỗi.
+Do not edit multiple fields randomly at once. Collect controller events, rendered manifests, actual runtime state, logs, and release timelines to isolate the failing layer.
 
-## 19. Bài thực hành: phân loại yêu cầu và tài liệu
+## 19. Hands-On Exercise: Classifying Requirements and Documentation
 
-Một nhóm triển khai service orders bằng GitOps. CI build image, chạy test và publish digest. Một repository khác lưu desired state production. GitOps controller sync manifest. Nhóm muốn dùng Canary 5% rồi tăng lên 20%, 50%, 100%, giữ stage nếu p95 vượt SLO hoặc metric không đủ mẫu và rollback khi xuất hiện duplicate order.
+A team deploys the `orders` service via GitOps. CI builds the image, runs tests, and publishes the digest. Another repository stores production desired state. A GitOps controller syncs manifests. The team wants Canary 5% stepping to 20%, 50%, 100%, holding stages if p95 exceeds SLO or metrics lack samples, and rolling back if duplicate orders appear.
 
-Hãy phân loại các mục sau vào ba lớp: chiến lược, kiến trúc/quy trình hoặc cấu hình công cụ.
+Classify the following items into three layers: strategy, architecture/workflow, or tool configuration.
 
-1. Canary bắt đầu ở 5% traffic.
-2. p95 vượt SLO thì giữ stage.
-3. Pipeline tạo image digest sau khi test.
-4. Promotion tạo pull request cập nhật repository production.
-5. Tên field dùng để cấu hình traffic weight.
-6. API version của custom resource.
-7. GitOps controller reconcile desired state.
-8. Consumer phải idempotent khi nhận lại event.
-9. Annotation đặc thù của ingress controller.
-10. Runbook xác minh duplicate order sau rollback.
+1. Canary starts at 5% traffic.
+2. Hold stage if p95 exceeds SLO.
+3. Pipeline outputs an image digest after tests.
+4. Promotion opens a pull request updating the production repository.
+5. Field name used to configure traffic weight.
+6. Custom resource API version.
+7. GitOps controller reconciles desired state.
+8. Consumers must be idempotent when re-receiving events.
+9. Ingress controller-specific annotations.
+10. Runbook verifying duplicate orders after rollback.
 
-### Hướng giải quyết tham khảo
+### Reference Solution Approach
 
-- Mục 1 và 2 thuộc chiến lược rollout và release policy.
-- Mục 3, 4 và 7 thuộc kiến trúc/quy trình CI/CD-GitOps.
-- Mục 5, 6 và 9 thuộc cấu hình công cụ.
-- Mục 8 là yêu cầu thiết kế dữ liệu/ứng dụng và là guardrail chiến lược; cách hiện thực inbox/dedup cụ thể thuộc lớp kỹ thuật của consumer.
-- Mục 10 thuộc runbook vận hành, liên kết với chiến lược rollback và cách kiểm chứng của hệ thống.
+- Items 1 and 2 belong to rollout strategy and release policy.
+- Items 3, 4, and 7 belong to CI/CD-GitOps architecture/workflow.
+- Items 5, 6, and 9 belong to tool configuration.
+- Item 8 is an application/data design requirement and a strategic guardrail; specific inbox/dedup implementation belongs to the consumer's engineering layer.
+- Item 10 belongs to operational runbooks, linked to rollback strategy and system verification methods.
 
-Có những mục nằm ở ranh giới nhiều lớp. Ví dụ “p95 vượt SLO thì giữ stage” là policy; query PromQL, metric provider và cách controller đọc kết quả là cấu hình. Khi phân loại, hãy xác định đang mô tả hành vi hay cách công cụ thực hiện hành vi.
+Some items sit on layer boundaries. For instance, "hold stage if p95 exceeds SLO" is policy; PromQL queries, metric providers, and how the controller reads results are configuration. When classifying, determine whether you are describing behavior or how a tool executes that behavior.
 
-### 19.1. Bài tập mở rộng
+### 19.1. Extension Exercise
 
-Chọn một công cụ CI và một công cụ GitOps mà nhóm đang sử dụng. Tạo hai tài liệu riêng:
+Choose a CI tool and a GitOps tool your team uses. Create two separate documents:
 
-- Tài liệu chiến lược: mô tả mục tiêu, lựa chọn rollout, guardrail, source of truth, promotion và rollback.
-- Tài liệu cấu hình: ghi phiên bản tool, schema, file, field, quyền, validation và expected behavior.
+- Strategy document: describes goals, rollout choices, guardrails, source of truth, promotion, and rollback.
+- Configuration document: records tool versions, schemas, files, fields, permissions, validation, and expected behavior.
 
-Sau đó thay một công cụ bằng lựa chọn khác và đánh giá phần nào của tài liệu chiến lược giữ nguyên, phần nào của cấu hình phải viết lại. Đây là cách kiểm tra liệu ranh giới tài liệu đã đủ rõ hay chưa.
+Then swap one tool for an alternative and evaluate which parts of the strategy document stay unchanged and which parts of the configuration must be rewritten. This tests whether documentation boundaries are sufficiently clear.
 
-## 20. Checklist và nguyên tắc vận hành
+## 20. Checklist and Operational Principles
 
-### Checklist phân định nội dung
+### Content Separation Checklist
 
-- [ ] Mục tiêu và trade-off của Recreate, Rolling Update, Blue-Green và Canary được giải thích độc lập với tool syntax.
-- [ ] Quyết định rollout có guardrail, sample, pause, promotion và rollback criteria.
-- [ ] CI, Continuous Delivery, Continuous Deployment và GitOps được phân biệt rõ.
-- [ ] Source of truth cho source, artifact, desired state và runtime observation được chỉ định.
-- [ ] Trách nhiệm CI, promotion workflow, GitOps controller và monitoring không chồng chéo.
-- [ ] Capability được mô tả trước khi so sánh tên sản phẩm.
-- [ ] Ví dụ cấu hình có tên công cụ, version, API/schema version và scope.
-- [ ] Policy khái niệm được phân biệt với file cấu hình thực thi.
-- [ ] Có syntax/schema, static, integration, failure-path và rollback tests.
-- [ ] Quyền pipeline/controller/operator theo least privilege.
-- [ ] Có kế hoạch nâng cấp tool và kiểm tra deprecation.
-- [ ] Runbook mô tả điều kiện, hành động, expected result và verification.
+- [ ] Goals and trade-offs of Recreate, Rolling Update, Blue-Green, and Canary are explained independently of tool syntax.
+- [ ] Rollout decisions include guardrails, samples, pauses, promotion, and rollback criteria.
+- [ ] CI, Continuous Delivery, Continuous Deployment, and GitOps are clearly distinguished.
+- [ ] Sources of truth for source, artifacts, desired state, and runtime observations are assigned.
+- [ ] Responsibilities of CI, promotion workflows, GitOps controllers, and monitoring do not overlap.
+- [ ] Capabilities are described before comparing product names.
+- [ ] Configuration examples include tool name, version, API/schema version, and scope.
+- [ ] Conceptual policies are separated from executable configuration files.
+- [ ] Syntax/schema, static, integration, failure-path, and rollback tests exist.
+- [ ] Pipeline/controller/operator permissions follow least privilege.
+- [ ] Tool upgrade plans and deprecation checks exist.
+- [ ] Runbooks describe conditions, actions, expected results, and verification.
 
-### Nguyên tắc vận hành
+### Operational Principles
 
-Học chiến lược trước để hiểu hành vi cần đạt, sau đó học kiến trúc để hiểu các thành phần phối hợp, cuối cùng mới đi vào cấu hình công cụ. Một chiến lược tốt phải giải thích trade-off, guardrail và điều kiện phục hồi. Một cấu hình tốt phải có version, schema, quyền, validation và bằng chứng behavior.
+Learn strategy first to understand the required behavior, then learn architecture to understand how components coordinate, and finally dive into tool configuration. A sound strategy explains trade-offs, guardrails, and recovery conditions. Sound configuration includes versions, schemas, permissions, validation, and behavioral evidence.
 
-CI tạo và kiểm tra artifact; delivery policy quyết định cách promote; GitOps quản lý desired state và reconcile runtime; monitoring cung cấp bằng chứng cho quyết định release. Các trách nhiệm có thể được tích hợp trong cùng nền tảng nhưng vẫn cần được phân định rõ.
+CI creates and verifies artifacts; delivery policies decide how to promote; GitOps manages desired state and reconciles runtime; monitoring provides evidence for release decisions. Responsibilities may be integrated within the same platform yet still require clear boundaries.
 
-Khi thay công cụ, giữ nguyên mục tiêu và policy đã được chứng minh, rồi ánh xạ chúng sang capability và schema mới bằng kiểm thử. Khi một cấu hình hợp lệ về cú pháp nhưng không tạo ra behavior mong muốn, hãy điều tra mapping giữa policy, controller và runtime. Đừng để cú pháp của một sản phẩm trở thành định nghĩa của chiến lược triển khai.
+When changing tools, preserve proven goals and policies, then map them onto new capabilities and schemas through testing. When a syntactically valid configuration fails to produce the desired behavior, investigate the mapping between policy, controller, and runtime. Never let one product's syntax become the definition of your deployment strategy.

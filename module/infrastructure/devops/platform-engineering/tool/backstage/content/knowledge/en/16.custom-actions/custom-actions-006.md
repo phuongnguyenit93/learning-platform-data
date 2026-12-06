@@ -1,95 +1,95 @@
-# Thiết kế hành vi lặp lại ổn định và chống tạo tài nguyên trùng
+# Designing Reliable Idempotent Behavior and Preventing Duplicate Resources
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Custom Scaffolder Action thường gọi API bên ngoài để tạo repository, project cloud, namespace Kubernetes, database, DNS record hoặc pipeline. Một workflow có thể bị chạy lại khi worker khởi động lại, task được recovery, người dùng chọn Start Over hoặc request từ hệ thống ngoài được gửi lặp. Nếu action luôn thực hiện lệnh create mà không kiểm tra kết quả trước đó, một lần thao tác logic có thể tạo nhiều tài nguyên, tính phí nhiều lần hoặc để lại trạng thái không nhất quán.
+Custom Scaffolder Actions frequently call external APIs to create repositories, cloud projects, Kubernetes namespaces, databases, DNS records, or pipelines. A workflow can be re-executed when a worker restarts, a task recovers, a user chooses Start Over, or an external system delivers duplicate requests. If an action blindly runs a create command without checking prior outcomes, a single logical operation can provision multiple resources, incur duplicate charges, or leave inconsistent state behind.
 
-Một action có hành vi **idempotent** khi thực hiện lại cùng một yêu cầu không làm phát sinh thêm hiệu ứng ngoài dự kiến. Với cùng một khóa thao tác và cùng dữ liệu đầu vào, các lần gọi lặp nên trả về cùng tài nguyên hoặc cùng kết quả logic. Muốn đạt điều đó, cần thiết kế định danh tài nguyên ổn định, phối hợp checkpoint của Scaffolder với cơ chế chống trùng ở hệ thống đích, xử lý đồng thời và kiểm thử cả trường hợp timeout sau khi API đã tạo tài nguyên.
+An action exhibits **idempotent** behavior when repeating the same request produces no unintended additional side effects. Given the same operation key and input data, repeated invocations should return the same resource or logical outcome. Achieving this requires designing stable resource identifiers, combining Scaffolder checkpoints with target-system deduplication, handling concurrency, and testing timeouts that occur after the API has already created the resource.
 
-Bài học thuộc chương **Custom actions** của module **DEVOPS_BACKSTAGE**. Module xây dựng cổng thông tin lập trình viên với Software Catalog, metadata sở hữu, Software Templates và TechDocs; custom action vì vậy thường là điểm nối từ workflow tự phục vụ sang Git provider, cloud, cluster và các hệ thống vận hành. Sau bài này, bạn có thể:
+This lesson belongs to the **Custom actions** chapter of the **DEVOPS_BACKSTAGE** module. The module builds a developer portal with Software Catalog, ownership metadata, Software Templates, and TechDocs; custom actions therefore bridge self-service workflows to Git providers, clouds, clusters, and operational systems. After this lesson, you will be able to:
 
-- Giải thích idempotency và các tình huống khiến Scaffolder action bị chạy lại.
-- Phân biệt task recovery, retry trong cùng task và Start Over tạo task mới.
-- Thiết kế idempotency key ổn định theo nghiệp vụ và phạm vi tài nguyên.
-- Dùng ctx.checkpoint để lưu kết quả thành công trong phạm vi một task.
-- Kết hợp checkpoint với idempotency key ở API hoặc database bên ngoài.
-- Xử lý xung đột tên, request đồng thời, timeout và phản hồi không rõ trạng thái.
-- Thiết kế create-or-get, upsert và quy tắc nhận diện tài nguyên đã tồn tại.
-- Viết custom action có input/output schema rõ ràng và kết quả nhất quán.
-- Thiết kế cleanup/compensation an toàn khi workflow thất bại.
-- Kiểm thử việc chạy lặp, recovery và nhiều task cùng yêu cầu một tài nguyên.
+- Explain idempotency and the scenarios that cause a Scaffolder action to run multiple times.
+- Distinguish task recovery, retries within the same task, and Start Over creating a new task.
+- Design stable idempotency keys scoped by business logic and resource boundaries.
+- Use `ctx.checkpoint` to persist successful results within a single task.
+- Combine checkpoints with idempotency keys in external APIs or databases.
+- Handle naming collisions, concurrent requests, timeouts, and ambiguous responses.
+- Design create-or-get, upsert, and rules for recognizing existing resources.
+- Write custom actions with clear input/output schemas and consistent outcomes.
+- Design safe cleanup/compensation when a workflow fails.
+- Test repeated runs, recovery, and multiple tasks requesting the same resource simultaneously.
 
-## 2. Vì sao custom action cần idempotency?
+## 2. Why Do Custom Actions Need Idempotency?
 
-### 2.1. Một workflow có thể được gọi lại
+### 2.1. A Workflow Can Be Invoked Again
 
-Giả sử template tạo service thực hiện các bước:
+Suppose a service-creation template executes the following steps:
 
-1. Tạo project cloud.
-2. Tạo namespace Kubernetes.
-3. Tạo repository.
-4. Đăng ký Component vào Catalog.
-5. Cấu hình pipeline.
+1. Create a cloud project.
+2. Create a Kubernetes namespace.
+3. Create a repository.
+4. Register the Component in the Catalog.
+5. Configure a pipeline.
 
-Nếu worker dừng sau khi project cloud được tạo nhưng trước khi Scaffolder ghi nhận step hoàn tất, action có thể được thực thi lại khi task recovery. Nếu lần gọi thứ hai tạo một project khác, workflow sẽ để lại tài nguyên trùng.
+If a worker stops after the cloud project is created but before Scaffolder records the step as completed, the action may execute again during task recovery. If the second call creates a different project, the workflow leaves duplicate resources behind.
 
-Các tình huống phổ biến:
+Common scenarios:
 
-| Tình huống | Vì sao action có thể chạy lại? | Rủi ro |
+| Scenario | Why the action may re-run | Risk |
 | --- | --- | --- |
-| Worker restart hoặc crash | Task recovery tiếp tục từ step chưa được ghi nhận hoàn tất | API create được gọi lần nữa |
-| Timeout mạng | Provider đã xử lý request nhưng response không về được backend | Backend tưởng request thất bại và retry |
-| Retry thủ công | Người vận hành hoặc hệ thống thử lại thao tác | Tạo thêm tài nguyên |
-| Start Over | Scaffolder tạo task mới với parameter cũ | Checkpoint cũ không áp dụng cho task mới |
-| Hai người chạy template cùng lúc | Hai request cùng tạo một service hoặc project | Race condition, tên trùng |
-| Webhook hoặc client gửi request lặp | Một sự kiện được giao nhiều lần | Xử lý cùng nghiệp vụ nhiều lần |
+| Worker restart or crash | Task recovery resumes from steps not yet recorded as complete | Create API is called a second time |
+| Network timeout | Provider processed the request, but the response failed to reach the backend | Backend assumes failure and retries |
+| Manual retry | Operator or system retries the operation | Additional resources are created |
+| Start Over | Scaffolder creates a new task with the same parameters | Old checkpoints do not apply to the new task |
+| Two users run the template simultaneously | Two requests attempt to create the same service or project | Race condition, name collision |
+| Webhook or client sends duplicate requests | A single event is delivered multiple times | Same business operation runs repeatedly |
 
-### 2.2. Idempotency không đồng nghĩa với chỉ chạy một lần
+### 2.2. Idempotency Does Not Mean Executing Only Once
 
-Trong hệ thống phân tán, backend không thể luôn biết API bên ngoài đã thực hiện thao tác hay chưa khi kết nối bị đứt. Ví dụ, cloud provider đã tạo project nhưng response bị mất; lần retry không thể chỉ dựa vào lỗi mạng để kết luận thao tác chưa xảy ra.
+In distributed systems, the backend cannot always know whether an external API completed an operation when a connection breaks. For example, a cloud provider may have created a project while the response was lost; a retry cannot conclude from a network error alone that the operation never happened.
 
-Mục tiêu thực tế là **cho phép request được gửi nhiều lần nhưng chỉ tạo một hiệu ứng nghiệp vụ**. Action có thể được thực thi nhiều lần; các lần thực thi phải nhận ra cùng một thao tác, truy vấn lại kết quả cũ hoặc yêu cầu hệ thống đích deduplicate.
+The practical goal is **allowing a request to be sent multiple times while producing only one business effect**. An action may run multiple times; subsequent executions must recognize the same operation, query the prior result, or rely on the target system to deduplicate.
 
-Không nên hứa “exactly once” chỉ vì đã thêm một lần kiểm tra trước khi gọi API. Giữa database của Backstage và hệ thống bên ngoài thường không có một transaction phân tán chung. Thiết kế đáng tin cậy thường kết hợp retry có kiểm soát, idempotency key, unique constraint và reconciliation.
+Do not promise "exactly once" just because you added a check before calling the API. Backstage's database and external systems rarely share a distributed transaction. Reliable designs typically combine controlled retries, idempotency keys, unique constraints, and reconciliation.
 
-### 2.3. Các lớp bảo vệ
+### 2.3. Layers of Protection
 
 ```mermaid
 flowchart TD
     T["Scaffolder task / retry / recovery"]
     A["Custom action"]
-    C["Checkpoint trong task"]
-    K["Idempotency key ổn định"]
-    D["Kho dedup hoặc API provider"]
-    R["Tìm tài nguyên đã tồn tại"]
-    X["Tạo hoặc cập nhật một lần"]
-    O["Trả cùng kết quả logic"]
+    C["Task-scoped checkpoint"]
+    K["Stable idempotency key"]
+    D["Dedup store or provider API"]
+    R["Find existing resource"]
+    X["Create or update once"]
+    O["Return same logical result"]
 
     T --> A --> C
-    C -->|"Đã có kết quả thành công"| O
-    C -->|"Chưa có kết quả"| K
+    C -->|"Successful result exists"| O
+    C -->|"No result yet"| K
     K --> D
-    D -->|"Đã xử lý key"| R --> O
-    D -->|"Key mới"| X --> D
+    D -->|"Key already processed"| R --> O
+    D -->|"New key"| X --> D
     X --> O
 ```
 
-Mỗi lớp giải quyết một phạm vi khác nhau:
+Each layer addresses a different scope:
 
-- Checkpoint giúp Scaffolder không gọi lại callback đã hoàn tất trong cùng task.
-- Idempotency key ở hệ thống đích chống trùng giữa các task hoặc client khác nhau.
-- Reconciliation kiểm tra trạng thái tài nguyên thật khi kết quả của request chưa rõ.
-- Unique constraint/lock ngăn hai request đồng thời cùng tạo một tài nguyên.
+- Checkpoints keep Scaffolder from re-running a completed callback within the same task.
+- Target-system idempotency keys deduplicate across separate tasks or clients.
+- Reconciliation checks actual resource state when a request's outcome is unknown.
+- Unique constraints/locks prevent two concurrent requests from creating the same resource.
 
-## 3. Hiểu task recovery và checkpoint của Scaffolder
+## 3. Understanding Scaffolder Task Recovery and Checkpoints
 
-### 3.1. Task recovery có thể thực thi lại action
+### 3.1. Task Recovery Can Re-execute Actions
 
-Scaffolder có cơ chế task recovery để khôi phục task khi worker restart hoặc crash. Khi recovery được bật, task đang xử lý nhưng heartbeat đã cũ có thể được đưa trở lại hàng đợi và tiếp tục từ step chưa hoàn tất. Những step đã được ghi nhận hoàn tất được bỏ qua và step output đã lưu được khôi phục.
+Scaffolder provides task recovery to restore tasks when workers restart or crash. When recovery is enabled, in-progress tasks with stale heartbeats can be re-queued and resumed from incomplete steps. Steps already recorded as completed are skipped and saved step outputs are restored.
 
-Tuy nhiên, có một cửa sổ lỗi quan trọng: action có thể đã hoàn tất side effect bên ngoài, nhưng task engine chưa kịp lưu trạng thái step là completed. Khi đó action vẫn có thể chạy lại. Vì vậy, tài liệu Backstage khuyến nghị action dùng trong task recovery phải idempotent hoặc sử dụng checkpoint.
+However, there is a critical failure window: an action may finish an external side effect, yet the task engine fails before persisting the step's completed state. In that case, the action can still run again. Therefore, Backstage documentation recommends that actions used with task recovery be idempotent or use checkpoints.
 
-Ví dụ cấu hình bật recovery:
+Example configuration enabling recovery:
 
 ```yaml
 scaffolder:
@@ -99,13 +99,13 @@ scaffolder:
       seconds: 30
 ```
 
-Task recovery là tính năng cần được cấu hình có chủ đích. Nếu workflow thao tác trên workspace file và cần khôi phục cả file sau restart, phải cài và cấu hình workspace provider riêng; chỉ bật task recovery không tự động lưu workspace filesystem.
+Task recovery must be enabled intentionally. If a workflow manipulates workspace files and needs those files restored after a restart, a separate workspace provider must be installed and configured; enabling task recovery alone does not automatically persist the workspace filesystem.
 
-### 3.2. Checkpoint lưu kết quả theo task
+### 3.2. Checkpoints Store Results per Task
 
-Context của custom action có phương thức checkpoint để thực hiện callback và lưu kết quả thành công. Nếu cùng checkpoint key đã hoàn tất trong lần chạy trước của task, Scaffolder bỏ qua callback và trả lại kết quả đã lưu.
+The custom action context provides a `checkpoint` method to run a callback and store its successful result. If the same checkpoint key already completed in an earlier run of that task, Scaffolder skips the callback and returns the saved result.
 
-Mẫu API hiện hành:
+Current API pattern:
 
 ```ts
 const result = await ctx.checkpoint?.({
@@ -118,70 +118,70 @@ const result = await ctx.checkpoint?.({
 });
 ```
 
-Ý nghĩa:
+Meaning:
 
-- key là định danh checkpoint trong phạm vi task Scaffolder.
-- fn chứa thao tác cần được ghi nhận kết quả.
-- Khi checkpoint thành công, giá trị trả về của fn được lưu.
-- Khi task recovery chạy lại và checkpoint đã có kết quả thành công, fn được bỏ qua và giá trị cũ được trả về.
+- `key` identifies the checkpoint within the Scaffolder task scope.
+- `fn` contains the operation whose outcome needs to be recorded.
+- When the checkpoint succeeds, the return value of `fn` is persisted.
+- When task recovery replays and the checkpoint already has a saved success result, `fn` is skipped and the prior value is returned.
 
-Checkpoint không phải một database khóa duy nhất cho toàn tổ chức. Nó không tự deduplicate hai task khác nhau cùng tạo project. Vì vậy vẫn cần idempotency key bên ngoài nếu muốn chống trùng giữa nhiều lần chạy template độc lập.
+A checkpoint is not an organization-wide uniqueness database. It does not automatically deduplicate two separate tasks attempting to create the same project. Therefore, external idempotency keys remain necessary to prevent duplicates across independent template runs.
 
-### 3.3. Chọn checkpoint key ổn định và duy nhất trong task
+### 3.3. Choosing Stable and Task-Unique Checkpoint Keys
 
-Checkpoint key cần:
+A checkpoint key must be:
 
-- Ổn định qua các lần recovery của cùng một task.
-- Khác nhau giữa các thao tác độc lập trong cùng task.
-- Có version khi cấu trúc kết quả hoặc ý nghĩa callback thay đổi.
-- Không chứa secret hoặc token.
-- Không tạo ngẫu nhiên ở mỗi lần thực thi.
+- Stable across recovery attempts of the same task.
+- Distinct across independent operations within the same task.
+- Versioned when the return structure or callback semantics change.
+- Free of secrets or tokens.
+- Never randomly generated on each execution.
 
-Ví dụ, một template có hai bước tạo project staging và production bằng cùng một action. Hai invocation phải có key riêng:
+For example, suppose a template has two steps creating a staging project and a production project using the same action. Both invocations must have distinct keys:
 
 ```yaml
 steps:
   - id: createStaging
-    name: Tạo project staging
+    name: Create staging project
     action: acme:project:create
     input:
       operationKey: create-staging-project
       projectName: payments-staging
 
   - id: createProduction
-    name: Tạo project production
+    name: Create production project
     action: acme:project:create
     input:
       operationKey: create-production-project
       projectName: payments-production
 ```
 
-Nếu cả hai invocation dùng cùng checkpoint key, lần gọi thứ hai có thể nhận kết quả của checkpoint đầu tiên trong cùng task. Hãy truyền một operation key ổn định theo từng step hoặc thiết kế action riêng cho các thao tác khác nhau.
+If both invocations shared the same checkpoint key, the second call could receive the first checkpoint's cached result within the same task. Pass a stable per-step operation key or design distinct actions for different operations.
 
-Khi đổi kiểu dữ liệu checkpoint trả về, hãy đổi version của key, ví dụ acme.project.create.v1 thành acme.project.create.v2. Nếu giữ key cũ nhưng thay return shape, task recovery có thể trả dữ liệu checkpoint cũ không tương thích với code mới.
+When changing the shape of data returned by a checkpoint, update the key version—for example, from `acme.project.create.v1` to `acme.project.create.v2`. Keeping the old key with a changed return shape can cause task recovery to return stale data incompatible with newer code.
 
-### 3.4. Checkpoint không thay thế idempotency của provider
+### 3.4. Checkpoints Do Not Replace Provider Idempotency
 
-Checkpoint chỉ giúp bỏ qua callback khi kết quả checkpoint đã được lưu. Vẫn có thể xảy ra tình huống:
+Checkpoints only skip the callback once the checkpoint result has been saved. A race still exists:
 
-1. Callback gọi provider và provider tạo tài nguyên thành công.
-2. Process bị dừng trước khi checkpoint kịp lưu kết quả.
-3. Task recovery gọi lại callback.
-4. Provider nhận một request create mới.
+1. The callback calls the provider and the provider creates the resource.
+2. The process terminates before the checkpoint saves the result.
+3. Task recovery invokes the callback again.
+4. The provider receives another create request.
 
-Trong tình huống đó, checkpoint chưa có kết quả để trả lại. Cách bảo vệ cuối cùng phải nằm ở API provider, database hoặc logic reconciliation của custom action.
+In this situation, the checkpoint has no saved result to return yet. Final protection must reside in the provider API, database, or the custom action's reconciliation logic.
 
-## 4. Thiết kế idempotency key theo nghiệp vụ
+## 4. Designing Business-Scoped Idempotency Keys
 
-### 4.1. Không dùng task ID làm business idempotency key
+### 4.1. Do Not Use Task ID as a Business Idempotency Key
 
-Task ID nhận diện một lần chạy Scaffolder. Khi người dùng chọn Start Over, task mới có ID mới dù parameter có thể giống task trước. Vì vậy:
+A Task ID identifies a single Scaffolder run. When a user selects Start Over, the new task receives a brand-new ID even if parameters match the previous task. Therefore:
 
-- Task ID phù hợp để truy vết execution.
-- Checkpoint key phù hợp để deduplicate trong một task.
-- Business idempotency key phù hợp để nhận diện cùng một yêu cầu tạo tài nguyên qua nhiều task.
+- Task ID is suited for tracing an execution.
+- Checkpoint key is suited for deduplication within a single task.
+- Business idempotency key is suited for identifying the same resource-creation request across multiple tasks.
 
-Ví dụ, service payments-api thuộc Group payments trong môi trường staging có thể có business key dựa trên tổ hợp:
+For example, the `payments-api` service owned by Group `payments` in `staging` might have a business key derived from:
 
 ```text
 tenant=acme
@@ -192,20 +192,20 @@ environment=staging
 version=v1
 ```
 
-Từ các trường đã chuẩn hóa, backend tạo một key ổn định. Cùng service, owner, environment và operation sẽ cho cùng key dù người dùng chạy template lại ở task khác.
+From normalized fields, the backend computes a deterministic key. The same service, owner, environment, and operation produce the exact same key even if a user reruns the template in a new task.
 
-### 4.2. Chuẩn hóa input trước khi tạo key
+### 4.2. Normalizing Inputs Before Generating Keys
 
-Các giá trị cần được chuẩn hóa theo quy tắc nghiệp vụ trước khi hash:
+Values should be normalized according to business rules before hashing:
 
-- Chuyển tên service về quy tắc chữ thường đã thống nhất.
-- Chuẩn hóa entity reference theo dạng đầy đủ, ví dụ group:default/payments.
-- Chuẩn hóa environment theo enum.
-- Sắp xếp key của object và phần tử array nếu thứ tự không mang ý nghĩa.
-- Phân biệt rõ trường không có, null và chuỗi rỗng.
-- Không đưa secret vào key hoặc request hash.
+- Convert service names to consistent lowercase rules.
+- Canonicalize entity references to full form, e.g., `group:default/payments`.
+- Normalize environment values via an enum.
+- Sort object keys and array elements when order is insignificant.
+- Distinguish missing fields, `null`, and empty strings clearly.
+- Never include secrets in keys or request hashes.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```ts
 import { createHash } from 'node:crypto';
@@ -231,42 +231,42 @@ export function createProvisionKey(input: ProvisionRequest): string {
 }
 ```
 
-Prefix service-provision:v1 phân biệt loại thao tác và version của key. Cùng tên tài nguyên nhưng khác tenant, owner hoặc environment phải được xem là yêu cầu khác nếu mô hình nghiệp vụ yêu cầu tách biệt.
+The `service-provision:v1` prefix distinguishes the operation type and key version. The same resource name in a different tenant, owner, or environment must be treated as a separate request if the business model separates them.
 
-### 4.3. Cùng key nhưng payload khác phải có quy tắc rõ
+### 4.3. Enforcing Clear Rules for Same Key with Different Payloads
 
-Idempotency key xác định một thao tác logic. Khi một key đã được dùng với payload khác, backend không nên âm thầm trả tài nguyên cũ như thể mọi thứ tương đương.
+An idempotency key identifies a single logical operation. If a key is reused with a different payload, the backend must not silently return the old resource as though the requests were equivalent.
 
-Nên lưu request hash cùng key:
+Store a request hash alongside the key:
 
-- Cùng key, cùng request hash, trạng thái thành công: trả lại kết quả đã lưu.
-- Cùng key, cùng request hash, đang xử lý: trả trạng thái in-progress hoặc chờ kết quả theo thiết kế.
-- Cùng key, request hash khác: trả conflict để caller quyết định có phải thao tác update hay không.
-- Key mới: bắt đầu thao tác.
+- Same key, same request hash, status succeeded: return the saved result.
+- Same key, same request hash, in progress: wait, return in-progress status, or allow client polling per design.
+- Same key, different request hash: return a conflict so the caller decides whether an update was intended.
+- New key: start the operation.
 
-Nếu người dùng muốn đổi cấu hình tài nguyên đã tạo, hãy định nghĩa operation update hoặc version/generation mới thay vì tái sử dụng key create với payload không tương thích.
+If users want to alter the configuration of an already-created resource, define an update operation or a new version/generation rather than reusing a create key with an incompatible payload.
 
-### 4.4. Key phải được scope đúng
+### 4.4. Keys Must Be Properly Scoped
 
-Một idempotency key toàn cục nhưng không có tenant/provider/project scope có thể làm hai tổ chức vô tình dùng chung kết quả. Phạm vi key nên bao gồm các định danh cần thiết:
+A global idempotency key lacking tenant/provider/project scope can cause two organizations to accidentally share results. Key scope should include all distinguishing identifiers:
 
-| Thành phần | Lý do |
+| Component | Reason |
 | --- | --- |
-| Tenant hoặc organization | Tách biệt khách hàng/đơn vị |
-| Provider/account/project | Cùng tên tài nguyên ở hai cloud account không phải một tài nguyên |
-| Operation | Tách create, update, delete hoặc publish |
-| Business resource identity | Nhận diện service/project cần xử lý |
-| Schema/version | Kiểm soát thay đổi semantics |
+| Tenant or organization | Isolates customers/business units |
+| Provider/account/project | Identical resource names in two cloud accounts are not the same resource |
+| Operation | Distinguishes create, update, delete, or publish |
+| Business resource identity | Identifies the target service/project |
+| Schema/version | Controls semantics changes |
 
-Không dùng token, password, private key hoặc dữ liệu nhạy cảm để tạo key.
+Never use tokens, passwords, private keys, or sensitive data to derive keys.
 
-## 5. Bảo vệ thao tác tạo ở hệ thống đích
+## 5. Protecting Creation Operations on the Target System
 
-### 5.1. Ưu tiên idempotency key do provider hỗ trợ
+### 5.1. Prefer Provider-Supported Idempotency Keys
 
-Nếu API bên ngoài hỗ trợ header hoặc field idempotency key, hãy gửi key ổn định trong mọi lần retry. Provider sẽ nhận ra request lặp và trả lại kết quả của thao tác trước theo hợp đồng của API.
+If the external API supports an idempotency key header or field, send the stable key on every retry. The provider recognizes duplicate requests and returns the previous operation's outcome per its API contract.
 
-Ví dụ khái quát:
+General example:
 
 ```ts
 const result = await cloudClient.createProject(
@@ -280,21 +280,21 @@ const result = await cloudClient.createProject(
 );
 ```
 
-Tên option trong ví dụ là minh họa; phải dùng đúng header/field và thời gian lưu key do provider quy định. Một số API chỉ lưu key trong khoảng thời gian nhất định hoặc chỉ hỗ trợ cho một số endpoint.
+Option names in the example are illustrative; use the exact header/field and key retention window specified by the provider. Some APIs retain keys only for a bounded duration or support them only on specific endpoints.
 
-### 5.2. Create-or-get theo định danh ổn định
+### 5.2. Create-or-Get Using Deterministic Identifiers
 
-Nếu provider không có idempotency key, action có thể dùng một resource ID xác định hoặc tên duy nhất theo nghiệp vụ:
+If the provider lacks native idempotency keys, the action can use a deterministic resource ID or business-unique name:
 
-1. Chuẩn hóa tên và scope tài nguyên.
-2. Tìm tài nguyên theo ID hoặc tên đã xác định.
-3. Nếu tồn tại, xác minh marker sở hữu và cấu hình.
-4. Nếu phù hợp, trả lại tài nguyên đó.
-5. Nếu chưa tồn tại, tạo tài nguyên bằng định danh ổn định.
-6. Nếu create trả conflict do request đồng thời, đọc lại tài nguyên và xác minh.
-7. Nếu tài nguyên thuộc một chủ thể khác hoặc cấu hình không tương thích, trả lỗi conflict.
+1. Normalize the resource name and scope.
+2. Look up the resource by deterministic ID or name.
+3. If it exists, verify ownership markers and configuration.
+4. If everything matches, return the existing resource.
+5. If it does not exist, create it using the deterministic identifier.
+6. If creation returns a conflict due to concurrent requests, re-read and verify the resource.
+7. If the resource belongs to another owner or has an incompatible configuration, return a conflict error.
 
-Ví dụ:
+Example:
 
 ```ts
 async function createOrGetNamespace(input: {
@@ -311,7 +311,7 @@ async function createOrGetNamespace(input: {
     const owner = existing.metadata?.labels?.['platform.example.com/owner'];
 
     if (owner !== input.owner) {
-      throw new Error('Namespace đã tồn tại và thuộc owner khác');
+      throw new Error('Namespace already exists and belongs to a different owner');
     }
 
     return { namespace: existing.metadata?.name, created: false };
@@ -344,7 +344,7 @@ async function createOrGetNamespace(input: {
     const owner = raced.metadata?.labels?.['platform.example.com/owner'];
 
     if (owner !== input.owner) {
-      throw new Error('Namespace vừa được tạo bởi owner khác');
+      throw new Error('Namespace was just created by a different owner');
     }
 
     return { namespace: raced.metadata?.name, created: false };
@@ -352,25 +352,25 @@ async function createOrGetNamespace(input: {
 }
 ```
 
-Ví dụ này minh họa create-or-get. Việc đọc trước khi tạo một mình không loại bỏ race condition: hai request có thể cùng thấy “chưa tồn tại”. Vì vậy phải xử lý lỗi AlreadyExists/Conflict hoặc dùng unique constraint/lock ở nơi lưu trạng thái.
+This example illustrates create-or-get. Reading before creating alone does not eliminate race conditions: two requests can both observe "does not exist." Thus, you must handle `AlreadyExists`/`Conflict` errors or enforce unique constraints/locks in the state store.
 
-### 5.3. Không tự nhận tài nguyên chỉ vì tên trùng
+### 5.3. Never Claim a Resource Based on Name Match Alone
 
-Một tài nguyên có cùng tên có thể đã được một team khác tạo ra. Trước khi dùng lại, kiểm tra các marker đáng tin cậy như:
+A resource with the same name may already have been created by another team. Before reusing it, verify trustworthy markers such as:
 
 - Tenant/account/project scope.
 - Owner entity reference.
-- Annotation/label do platform quản lý.
-- External resource ID đã lưu trong Catalog hoặc database.
-- Request hash hoặc operation record.
+- Platform-managed annotations/labels.
+- External resource ID persisted in the Catalog or database.
+- Request hash or operation record.
 
-Nếu tài nguyên có sẵn nhưng không chứng minh được nó thuộc thao tác hiện tại, hãy trả conflict và yêu cầu xử lý thủ công. Không ghi đè cấu hình hoặc xóa tài nguyên chỉ dựa trên việc tên trùng.
+If a resource exists without proof that it belongs to the current operation, return a conflict and require manual resolution. Never overwrite configurations or delete resources solely because their names match.
 
-## 6. Kết hợp checkpoint với idempotency key bên ngoài
+## 6. Combining Checkpoints with External Idempotency Keys
 
-### 6.1. Ví dụ custom action tạo project
+### 6.1. Example Custom Action Creating a Project
 
-Ví dụ sau sử dụng checkpoint trong task và business idempotency key ở client/provider. projectClient.createOrGetByIdempotencyKey đại diện cho adapter mà nhóm platform triển khai để thực hiện dedup ở hệ thống đích hoặc trong database của mình.
+The following example uses a task-scoped checkpoint alongside a business idempotency key in the client/provider. `projectClient.createOrGetByIdempotencyKey` represents an adapter implemented by the platform team to perform deduplication against the target system or an internal database.
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -393,7 +393,7 @@ export const createProjectAction = (deps: {
 }) =>
   createTemplateAction({
     id: 'acme:project:create',
-    description: 'Tạo hoặc lấy project theo idempotency key',
+    description: 'Create or retrieve a project using an idempotency key',
     schema: {
       input: {
         operationKey: z => z.string().min(1),
@@ -450,57 +450,57 @@ export const createProjectAction = (deps: {
   });
 ```
 
-Đoạn code giả định createProvisionKey và adapter projectClient đã được triển khai, đồng thời import schema helper z theo cách được cung cấp trong phiên bản createTemplateAction đang dùng. Trong code thực tế, kiểm tra thêm quyền, scope cloud account, request hash, timeout và xử lý lỗi từ provider.
+This code assumes `createProvisionKey` and the `projectClient` adapter are implemented, and that schema helper `z` matches the installed `createTemplateAction` version. In production code, add checks for permissions, cloud account scope, request hashes, timeouts, and provider errors.
 
-operationKey phải khác nhau giữa các invocation độc lập trong cùng task, ví dụ create-staging-project và create-production-project. Business key được tạo từ danh tính tài nguyên nên vẫn ổn định qua task mới nếu người dùng chạy lại cùng yêu cầu logic.
+`operationKey` must differ across independent invocations in the same task—for instance, `create-staging-project` and `create-production-project`. The business key is derived from the resource identity and therefore stays consistent across a new task if the user re-runs the same logical request.
 
-### 6.2. Template truyền operation key ổn định
+### 6.2. Template Passing a Stable Operation Key
 
 ```yaml
 steps:
   - id: createStaging
-    name: Tạo project staging
+    name: Create staging project
     action: acme:project:create
     input:
       operationKey: create-staging-project
       projectName: payments-staging
 
   - id: createProduction
-    name: Tạo project production
+    name: Create production project
     action: acme:project:create
     input:
       operationKey: create-production-project
       projectName: payments-production
 ```
 
-Không tạo operationKey ngẫu nhiên trong handler mỗi lần chạy. Nếu key thay đổi qua recovery, checkpoint sẽ không nhận ra thao tác cũ. Không dùng chung key giữa hai step khác nhau trong cùng task.
+Never generate a random `operationKey` inside the handler on every run. If the key changes across recovery, the checkpoint will fail to recognize the prior operation. Never reuse the same key across two distinct steps in one task.
 
-### 6.3. Xử lý trường hợp không có checkpoint
+### 6.3. Handling Missing Checkpoints
 
-Trong một số phiên bản hoặc context kiểm thử, ctx.checkpoint có thể không khả dụng. Có thể kiểm tra tồn tại để chạy callback trực tiếp khi không có checkpoint. Tuy nhiên, nhánh fallback vẫn phải gọi API create-or-get có idempotency key; không được bỏ qua lớp dedup bên ngoài.
+In certain versions or test contexts, `ctx.checkpoint` may be unavailable. You can check for its presence and run the callback directly when absent. However, the fallback path must still invoke the create-or-get API with the idempotency key; never skip the external deduplication layer.
 
-## 7. Chống request đồng thời và lưu trạng thái thao tác
+## 7. Preventing Concurrent Requests and Persisting Operation State
 
-### 7.1. Vì sao GET rồi CREATE vẫn chưa đủ?
+### 7.1. Why GET Then CREATE Is Still Not Enough
 
-Hai worker có thể cùng thực hiện:
+Two workers can simultaneously execute:
 
-1. Request A kiểm tra resource chưa tồn tại.
-2. Request B kiểm tra resource chưa tồn tại.
-3. A tạo resource thành công.
-4. B cũng gửi lệnh tạo resource.
+1. Request A checks and sees the resource does not exist.
+2. Request B checks and sees the resource does not exist.
+3. Request A creates the resource successfully.
+4. Request B also sends a create command.
 
-Đây là race condition. Cần cơ chế nguyên tử ở nơi có quyền quyết định duy nhất:
+This is a race condition. You need an atomic mechanism at a single authoritative decision point:
 
-- Provider hỗ trợ idempotency key.
-- Unique constraint trong database.
-- Lock theo resource key.
-- API create có điều kiện hoặc compare-and-set.
-- Xử lý conflict rồi đọc lại resource.
+- Provider supporting idempotency keys.
+- Unique constraint in a database.
+- Distributed lock keyed by resource identity.
+- Conditional create or compare-and-set API.
+- Handling conflict errors followed by re-reading the resource.
 
-### 7.2. Bảng lưu idempotency record
+### 7.2. Idempotency Record Table
 
-Nếu hệ thống đích không có cơ chế dedup phù hợp, có thể triển khai một bảng nghiệp vụ ở backend:
+If the target system lacks adequate deduplication, you can implement an operational table on the backend:
 
 ```sql
 CREATE TABLE action_idempotency (
@@ -516,140 +516,140 @@ CREATE TABLE action_idempotency (
 );
 ```
 
-Một flow transaction có thể:
+A transactional flow can:
 
-1. Thử insert record ở trạng thái IN_PROGRESS.
-2. Nếu insert thành công, request hiện tại sở hữu thao tác.
-3. Nếu unique conflict, đọc record hiện có.
-4. So sánh request hash.
-5. Nếu SUCCEEDED, trả response đã lưu.
-6. Nếu IN_PROGRESS, chờ, trả trạng thái đang xử lý hoặc cho client poll.
-7. Nếu FAILED_RETRYABLE, dùng lease/lock để một worker được retry.
-8. Khi tạo tài nguyên thành công, lưu resource ID và response cùng trạng thái SUCCEEDED.
+1. Attempt to insert a record in state `IN_PROGRESS`.
+2. If insert succeeds, the current request owns the operation.
+3. On unique conflict, read the existing record.
+4. Compare the request hash.
+5. If `SUCCEEDED`, return the stored response.
+6. If `IN_PROGRESS`, wait, return an in-progress status, or let the client poll.
+7. If `FAILED_RETRYABLE`, acquire a lease/lock so one worker can retry.
+8. Upon creating the resource successfully, persist the resource ID and response alongside state `SUCCEEDED`.
 
-Không giữ database transaction mở trong thời gian gọi API cloud dài. Có thể dùng lease, fencing token hoặc trạng thái processing có timeout để tránh một worker chết giữ lock vô thời hạn.
+Do not hold a database transaction open during long cloud API calls. Use leases, fencing tokens, or timed processing states so a crashed worker does not hold a lock indefinitely.
 
-### 7.3. Vòng đời của một idempotency record
+### 7.3. Lifecycle of an Idempotency Record
 
 ```mermaid
 stateDiagram-v2
-    [*] --> IN_PROGRESS: Claim key mới
-    IN_PROGRESS --> SUCCEEDED: Lưu resource ID và response
-    IN_PROGRESS --> FAILED_RETRYABLE: Lỗi tạm thời
-    IN_PROGRESS --> FAILED_FINAL: Input hoặc policy không hợp lệ
-    FAILED_RETRYABLE --> IN_PROGRESS: Retry lấy lease
-    SUCCEEDED --> SUCCEEDED: Request lặp, trả kết quả cũ
-    FAILED_FINAL --> FAILED_FINAL: Request lặp, giữ lỗi
+    [*] --> IN_PROGRESS: Claim new key
+    IN_PROGRESS --> SUCCEEDED: Save resource ID and response
+    IN_PROGRESS --> FAILED_RETRYABLE: Transient error
+    IN_PROGRESS --> FAILED_FINAL: Invalid input or policy violation
+    FAILED_RETRYABLE --> IN_PROGRESS: Retry acquires lease
+    SUCCEEDED --> SUCCEEDED: Duplicate request, return cached result
+    FAILED_FINAL --> FAILED_FINAL: Duplicate request, preserve error
 ```
 
-Quy tắc retry phải xác định rõ lỗi nào có thể thử lại. Lỗi validation, permission hoặc xung đột payload thường là lỗi cuối; lỗi rate limit hoặc kết nối có thể thử lại sau khi kiểm tra trạng thái thao tác.
+Retry rules must clearly specify which errors are retryable. Validation, permission, and payload-conflict errors are typically terminal; rate-limit or connectivity errors may be retried after verifying operation state.
 
-### 7.4. Thời hạn lưu key
+### 7.4. Key Retention Window
 
-Không xóa idempotency record quá sớm. Thời gian lưu cần dài hơn khoảng retry, recovery, thao tác Start Over và cửa sổ gửi lặp từ client/webhook. Với tài nguyên dài hạn, có thể giữ business mapping lâu dài hoặc lưu trong Catalog/database nghiệp vụ.
+Do not purge idempotency records too early. Retention must exceed the retry window, recovery window, Start Over actions, and duplicate delivery window from clients/webhooks. For long-lived resources, maintain business mappings long-term or store them in the Catalog/business database.
 
-Nếu provider chỉ giữ idempotency key trong thời gian ngắn, backend cần có record riêng để xử lý những lần retry xảy ra sau thời hạn đó.
+If a provider retains idempotency keys only briefly, the backend needs its own record to handle retries occurring after that expiration.
 
-## 8. Tạo mới, cập nhật và nhận tài nguyên có sẵn
+## 8. Create, Update, and Admitting Existing Resources
 
-### 8.1. Chọn semantics rõ ràng
+### 8.1. Choosing Clear Semantics
 
-Một action nên nói rõ nó thực hiện thao tác nào:
+An action should explicitly state which semantics it implements:
 
-| Kiểu hành vi | Khi tài nguyên đã tồn tại | Phù hợp khi |
+| Behavior type | When resource already exists | Best suited when |
 | --- | --- | --- |
-| Create-only | Trả conflict | Tạo tài nguyên mới, không được nhận tài nguyên cũ |
-| Create-or-get | Xác minh owner/scope rồi trả tài nguyên hiện có | Retry hoặc yêu cầu tạo lặp cùng tài nguyên |
-| Upsert | Cập nhật trạng thái theo desired state | Đồng bộ cấu hình theo khai báo |
-| Ensure-present | Tạo nếu thiếu, sửa phần drift được phép | Provisioning theo trạng thái mong muốn |
-| Delete-if-owned | Chỉ xóa nếu có marker thuộc thao tác | Cleanup/compensation |
+| Create-only | Return conflict | Creating a brand-new resource; must not adopt an old one |
+| Create-or-get | Verify owner/scope and return existing resource | Retries or repeated requests for the same resource |
+| Upsert | Update state to match desired state | Declarative configuration synchronization |
+| Ensure-present | Create if missing, reconcile permitted drift | Desired-state provisioning |
+| Delete-if-owned | Delete only if owned marker is present | Cleanup/compensation |
 
-Không dùng từ idempotent để che một action có semantics không rõ. Nếu action create-or-get thì phải xác định thế nào là cùng tài nguyên; nếu upsert thì phải nói rõ trường nào được phép thay đổi.
+Never use the word "idempotent" to mask ambiguous semantics. If an action is create-or-get, define what constitutes the same resource; if it is upsert, specify which fields may be modified.
 
-### 8.2. Phân biệt create với update
+### 8.2. Distinguishing Create from Update
 
-Ví dụ, lần đầu tạo namespace payments-staging với 2 replica. Sau đó người dùng đổi cấu hình lên 4 replica:
+Suppose a template first creates namespace `payments-staging` with 2 replicas, and a user later changes the configuration to 4 replicas:
 
-- Nếu action mang nghĩa create-only, payload mới phải conflict hoặc dùng tên tài nguyên khác.
-- Nếu action mang nghĩa ensure-state/upsert, action có thể cập nhật replicas theo desired state.
-- Nếu update cần phê duyệt, phải dùng operation và permission riêng.
+- If the action is create-only, the new payload must conflict or require a different resource name.
+- If the action is ensure-state/upsert, it may update replicas to the desired state.
+- If updates require approval, use a separate operation and permission.
 
-Không dùng cùng key create để âm thầm thay đổi cấu hình đã tạo. Cân nhắc version/generation của desired state để phân biệt yêu cầu mới với retry của yêu cầu cũ.
+Never reuse the same create key to silently mutate an already-created configuration. Consider desired-state versions/generations to separate new change requests from retries of an older request.
 
-### 8.3. Kiểm tra ownership trước khi reuse
+### 8.3. Verifying Ownership Before Reuse
 
-Một resource tồn tại với cùng tên không đủ để kết luận đó là kết quả của yêu cầu hiện tại. Hãy kiểm tra owner, tenant, project, cluster và marker do platform quản lý. Nếu không khớp, trả conflict thay vì tự nhận hoặc ghi đè tài nguyên.
+Finding an existing resource with the same name is insufficient to conclude it resulted from the current request. Verify owner, tenant, project, cluster, and platform-managed markers. On mismatch, return a conflict rather than adopting or overwriting the resource.
 
-## 9. Retry, timeout và xử lý lỗi
+## 9. Retries, Timeouts, and Error Handling
 
-### 9.1. Timeout không có nghĩa thao tác thất bại
+### 9.1. A Timeout Does Not Mean the Operation Failed
 
-Khi request tới provider timeout:
+When a provider request times out:
 
-- Không lập tức gửi create request mới với key khác.
-- Truy vấn trạng thái theo idempotency key hoặc resource ID xác định.
-- Nếu provider báo đã tạo, lấy resource và trả kết quả.
-- Nếu provider xác nhận chưa tạo, retry với cùng key.
-- Nếu không xác định được trạng thái, giữ operation ở trạng thái chờ reconciliation thay vì tạo tài nguyên thứ hai.
+- Do not immediately send a new create request with a different key.
+- Query status by the idempotency key or deterministic resource ID.
+- If the provider reports it was created, retrieve the resource and return the result.
+- If the provider confirms it was not created, retry with the same key.
+- If state cannot be determined, leave the operation awaiting reconciliation instead of creating a second resource.
 
-### 9.2. Retry có giới hạn
+### 9.2. Bounded Retries
 
-Với lỗi tạm thời như rate limit, lỗi mạng hoặc service unavailable:
+For transient errors like rate limits, network errors, or service unavailability:
 
-- Dùng exponential backoff có jitter.
-- Đặt số lần thử và tổng thời gian tối đa.
-- Tôn trọng Retry-After nếu provider cung cấp.
-- Dùng cùng idempotency key cho tất cả lần thử của cùng thao tác.
-- Log số lần thử và mã lỗi, không log credential.
+- Use exponential backoff with jitter.
+- Cap the retry count and total duration.
+- Honor `Retry-After` if supplied by the provider.
+- Reuse the exact same idempotency key across all attempts for that operation.
+- Log attempt counts and error codes, never credentials.
 
-Không retry vô hạn hoặc retry mọi loại lỗi. Lỗi permission, validation và request hash conflict cần được xử lý khác lỗi mạng.
+Never retry indefinitely or retry every error class. Permission, validation, and request-hash conflict errors must be handled differently from network errors.
 
-### 9.3. Reconciliation khi kết quả không rõ
+### 9.3. Reconciliation When Outcomes Are Unknown
 
-Có thể xây dựng một bước reconciliation:
+You can implement a reconciliation step:
 
-1. Đọc idempotency record.
-2. Truy vấn provider theo external resource ID hoặc deterministic name.
-3. So sánh owner marker và request hash.
-4. Nếu resource đã sẵn sàng, cập nhật record thành SUCCEEDED.
-5. Nếu resource chưa tồn tại, cho phép retry có kiểm soát.
-6. Nếu resource tồn tại nhưng cấu hình/owner không khớp, chuyển trạng thái conflict để người vận hành xử lý.
+1. Read the idempotency record.
+2. Query the provider by external resource ID or deterministic name.
+3. Compare owner markers and the request hash.
+4. If the resource is ready, update the record to `SUCCEEDED`.
+5. If the resource does not exist, permit a controlled retry.
+6. If the resource exists with a mismatched configuration or owner, transition to conflict for operator intervention.
 
-Reconciliation giúp phục hồi những tình huống provider đã tạo resource nhưng backend chưa kịp ghi nhận kết quả.
+Reconciliation recovers cases where the provider created the resource before the backend persisted the result.
 
-## 10. Cleanup và compensation khi workflow thất bại
+## 10. Cleanup and Compensation When a Workflow Fails
 
-### 10.1. Workflow nhiều bước không phải transaction phân tán
+### 10.1. Multi-Step Workflows Are Not Distributed Transactions
 
-Ví dụ, template đã tạo repository và namespace nhưng step publish pipeline thất bại. Scaffolder không thể tự rollback các hệ thống bên ngoài chỉ bằng cách đánh dấu task failed.
+For example, a template may have created a repository and namespace before the pipeline-creation step fails. Scaffolder cannot automatically roll back external systems simply by marking a task as failed.
 
-Có hai cách xử lý:
+Two options exist:
 
-- Giữ tài nguyên đã tạo và trả thông tin để người dùng tiếp tục/retry.
-- Chạy compensation để thu hồi những tài nguyên được tạo riêng cho thao tác thất bại.
+- Keep created resources and return details so the user can resume/retry.
+- Run compensation to reclaim resources created exclusively for the failed run.
 
-Quyết định phụ thuộc nghiệp vụ. Không phải mọi tài nguyên đã tạo đều nên bị xóa tự động; repository có thể đã chứa commit, namespace có thể đã được team sử dụng.
+The choice depends on business context. Not every created resource should be auto-deleted; a repository might already contain commits, or a namespace might already be in use by a team.
 
-### 10.2. Dùng failure() hoặc always() cho cleanup step
+### 10.2. Using failure() or always() for Cleanup Steps
 
-Scaffolder hỗ trợ status check functions trong if của step. Ví dụ cleanup chỉ chạy khi workflow trước đó thất bại:
+Scaffolder supports status check functions in step `if` conditions. For instance, running cleanup only when a preceding step fails:
 
 ```yaml
 steps:
   - id: createNamespace
-    name: Tạo namespace
+    name: Create namespace
     action: acme:kubernetes:ensureNamespace
     input:
       name: payments-staging
 
   - id: publishPipeline
-    name: Tạo pipeline
+    name: Create pipeline
     action: acme:pipeline:create
     input:
       service: payments-api
 
   - id: cleanupNamespace
-    name: Thu hồi namespace nếu workflow thất bại
+    name: Reclaim namespace if workflow fails
     if: ${{ failure() }}
     action: acme:kubernetes:deleteIfOwned
     input:
@@ -657,172 +657,172 @@ steps:
       owner: group:default/payments
 ```
 
-failure() cho phép step cleanup chạy sau khi một step trước đó thất bại. always() có thể dùng cho thao tác cần chạy bất kể trạng thái trước đó, ví dụ ghi audit hoặc giải phóng lock. Cleanup action cũng phải idempotent vì chính cleanup có thể bị chạy lại.
+`failure()` allows the cleanup step to run after an earlier step fails. `always()` can be used for tasks that must run regardless of prior status, such as writing audit logs or releasing locks. Cleanup actions must themselves be idempotent because cleanup itself can be retried.
 
-### 10.3. Chỉ cleanup tài nguyên do workflow sở hữu
+### 10.3. Only Clean Up Workflow-Owned Resources
 
-Trước khi xóa, action cleanup phải xác minh:
+Before deleting, a cleanup action must verify:
 
-- Resource marker chỉ ra nó được tạo bởi thao tác này hoặc service này.
-- Tenant/project/cluster đúng scope.
-- Resource chưa được chuyển giao hoặc sử dụng bởi workload khác.
-- Policy cho phép xóa.
-- Tài nguyên chưa được cleanup trước đó.
+- Resource markers indicate it was created by this operation or service.
+- Tenant/project/cluster matches the scope.
+- The resource has not been handed off or consumed by another workload.
+- Policy permits deletion.
+- The resource has not already been cleaned up.
 
-Nếu không xác minh được ownership, hãy giữ tài nguyên và trả lỗi cần xử lý thủ công. Một cleanup lặp lại nên trả thành công nếu tài nguyên đã được xóa hoặc không tồn tại trong scope mà action sở hữu.
+If ownership cannot be verified, preserve the resource and throw an error requiring manual handling. Repeated cleanup calls should succeed if the resource is already deleted or absent within the action's owned scope.
 
-### 10.4. Lưu kết quả từng side effect
+### 10.4. Recording Each Side Effect's Output
 
-Với workflow nhiều bước, mỗi action nên xuất resource ID và metadata cần thiết. Template có thể truyền các ID này sang compensation step. Tránh suy ra resource ID từ tên hiển thị nếu provider có thể chuẩn hóa hoặc thay đổi tên.
+In multi-step workflows, every action should output created resource IDs and necessary metadata. Templates can pass those IDs to compensation steps. Avoid deriving resource IDs from display names if providers normalize or alter names.
 
-## 11. Logging, bảo mật và quan sát
+## 11. Logging, Security, and Observability
 
-### 11.1. Log theo thao tác, không log bí mật
+### 11.1. Log by Operation, Never Log Secrets
 
-Log hữu ích nên bao gồm:
+Useful logs should include:
 
-- Operation name và version.
-- Business key đã hash hoặc dạng rút gọn không nhạy cảm.
-- Resource ID và provider scope nếu được phép.
-- Outcome: created, reused, updated, conflict hoặc retry.
-- Số lần thử và thời gian thực thi.
-- Mã lỗi và correlation ID có thể truy vết.
+- Operation name and version.
+- Hashed or non-sensitive abbreviated business key.
+- Resource ID and provider scope when permitted.
+- Outcome: `created`, `reused`, `updated`, `conflict`, or `retry`.
+- Attempt count and execution duration.
+- Error code and traceable correlation ID.
 
-Không log client secret, access token, refresh token, private key hoặc payload chứa dữ liệu nhạy cảm. Không đưa idempotency key thô vào log nếu nó có thể tiết lộ tenant/resource identity; có thể log hash rút gọn.
+Never log client secrets, access tokens, refresh tokens, private keys, or payloads containing sensitive data. Avoid logging raw idempotency keys if they could expose tenant/resource identities; log a truncated hash instead.
 
-### 11.2. Xác thực input và quyền trước side effect
+### 11.2. Validating Inputs and Permissions Before Side Effects
 
-Trước khi gọi provider, custom action cần:
+Before calling a provider, a custom action should:
 
-1. Validate input bằng Zod schema.
-2. Chuẩn hóa resource identity.
-3. Xác định tenant/project/cluster scope từ dữ liệu tin cậy.
-4. Kiểm tra permission của người dùng hoặc policy backend theo thiết kế.
-5. Kiểm tra credential và quyền của service account.
-6. Tính idempotency key và request hash.
-7. Thực hiện create-or-get hoặc upsert.
-8. Xác minh kết quả và xuất output.
+1. Validate inputs with its Zod schema.
+2. Normalize the resource identity.
+3. Resolve tenant/project/cluster scope from trusted data.
+4. Enforce user permissions or backend policies as designed.
+5. Verify service account credentials and permissions.
+6. Compute the idempotency key and request hash.
+7. Execute create-or-get or upsert.
+8. Verify the outcome and emit outputs.
 
-Không coi idempotency là cơ chế authorization. Một request lặp vẫn phải được kiểm tra người gọi có quyền đọc kết quả hoặc yêu cầu thao tác đó hay không.
+Do not treat idempotency as an authorization mechanism. A duplicate request must still verify that the caller is authorized to read the result or request that operation.
 
-### 11.3. Tách credential khỏi idempotency state
+### 11.3. Separating Credentials from Idempotency State
 
-Không lưu secret trong idempotency record hoặc output. Nếu cần tham chiếu credential, lưu identifier của secret/credential profile và lấy giá trị từ secret manager ở thời điểm thực thi. Kết quả checkpoint cũng không nên chứa token hoặc private data không cần thiết.
+Never store secrets inside idempotency records or outputs. If credential references are needed, store a secret/credential profile identifier and resolve the actual value from a secret manager at runtime. Checkpoint outputs should likewise omit tokens and unnecessary private data.
 
-## 12. Kiểm thử tính idempotent
+## 12. Testing Idempotency
 
-### 12.1. Các tình huống cần kiểm tra
+### 12.1. Scenarios to Test
 
-| Tình huống | Cách thử | Kết quả mong đợi |
+| Scenario | How to test | Expected outcome |
 | --- | --- | --- |
-| Gọi action hai lần cùng input | Gửi lại cùng business key | Chỉ có một resource, cùng resource ID |
-| Recovery sau callback thành công | Giả lập task restart sau side effect | Checkpoint hoặc provider trả kết quả cũ |
-| Timeout sau khi provider tạo resource | Giả lập mất response | Reconcile tìm thấy resource, không tạo bản thứ hai |
-| Start Over với cùng parameters | Chạy template mới | Business key bên ngoài deduplicate |
-| Hai task chạy đồng thời | Gửi hai request cùng key | Một request tạo, request kia nhận kết quả hoặc trạng thái in-progress |
-| Cùng key, payload khác | Thay owner hoặc environment | Trả conflict |
-| Tài nguyên trùng tên, owner khác | Tạo trước resource của team khác | Không nhận hoặc ghi đè tài nguyên |
-| Checkpoint key bị trùng giữa hai step | Gọi cùng action hai lần trong một task | Test phát hiện trả nhầm kết quả checkpoint |
-| Cleanup được gọi hai lần | Chạy lại deleteIfOwned | Không xóa nhầm hoặc báo lỗi giả |
-| Provider trả rate limit | Giả lập 429/Retry-After | Retry có giới hạn và giữ nguyên key |
-| Provider lỗi cuối | Giả lập permission/validation error | Không retry vô ích |
-| Output sau retry | So sánh output của hai lần gọi | Resource ID/URL ổn định và schema hợp lệ |
+| Call action twice with same input | Resend same business key | Only one resource exists, same resource ID |
+| Recovery after callback succeeds | Simulate task restart after side effect | Checkpoint or provider returns prior result |
+| Timeout after provider creates resource | Simulate lost response | Reconciliation finds resource, avoids creating a second |
+| Start Over with same parameters | Run a new template task | External business key deduplicates |
+| Two tasks run concurrently | Send two requests with same key | One creates, the other receives result or in-progress status |
+| Same key, different payload | Change owner or environment | Returns conflict |
+| Same name resource, different owner | Pre-create resource owned by another team | Does not adopt or overwrite resource |
+| Duplicate checkpoint key across two steps | Call same action twice in one task | Test catches accidental checkpoint collision |
+| Cleanup called twice | Re-run `deleteIfOwned` | Does not delete wrong resource or throw false error |
+| Provider returns rate limit | Simulate 429/`Retry-After` | Bounded retry preserving same key |
+| Provider terminal error | Simulate permission/validation error | Does not retry futilely |
+| Output after retry | Compare outputs from two calls | Stable resource ID/URL matching schema |
 
-### 12.2. Kiểm thử unit và integration
+### 12.2. Unit and Integration Testing
 
-Unit test nên mock provider client để kiểm tra:
+Unit tests should mock the provider client to verify:
 
-- Cùng key chỉ gọi create một lần.
-- Lần thứ hai trả kết quả đã lưu.
-- Cùng key với request hash khác trả conflict.
-- Checkpoint được gọi với key ổn định.
-- Callback checkpoint trả output đúng schema.
-- Error retryable và final được phân loại đúng.
+- Same key invokes create only once.
+- Second invocation returns the stored result.
+- Same key with a different request hash returns conflict.
+- Checkpoint is called with a stable key.
+- Checkpoint callback emits schema-valid outputs.
+- Retryable and terminal errors are classified properly.
 
-Integration test cần một provider sandbox hoặc database test có unique constraint để xác nhận hành vi khi có nhiều request đồng thời. Mock đơn thuần không chứng minh được tính nguyên tử của cơ chế dedup ở hệ thống đích.
+Integration tests require a provider sandbox or test database with unique constraints to prove behavior under concurrent requests. Mocks alone cannot verify the atomicity of deduplication on the target system.
 
-### 12.3. Đo lường trong vận hành
+### 12.3. Operational Metrics
 
-Theo dõi các chỉ số:
+Track metrics such as:
 
-- Số request tạo mới.
-- Số request được deduplicate/reused.
-- Số conflict do payload khác.
-- Số operation ở trạng thái IN_PROGRESS quá lâu.
-- Số lần reconciliation thành công/thất bại.
-- Số resource mồ côi sau workflow failure.
-- Thời gian xử lý và tỷ lệ retry theo provider.
+- Count of newly created requests.
+- Count of deduplicated/reused requests.
+- Count of payload-mismatch conflicts.
+- Count of operations stuck in `IN_PROGRESS` too long.
+- Count of successful/failed reconciliations.
+- Count of orphaned resources after workflow failures.
+- Processing latency and retry rate per provider.
 
-Tỷ lệ request được deduplicate tăng bất thường có thể chỉ ra client gửi lặp, worker recovery quá thường xuyên hoặc một template bị người dùng khởi chạy nhiều lần.
+An unusual spike in deduplicated requests can indicate duplicate client submissions, overly frequent worker recovery, or users repeatedly launching the same template.
 
-## 13. Bài thực hành: tạo namespace an toàn khi retry
+## 13. Lab Exercise: Creating a Retry-Safe Namespace Action
 
-### Bối cảnh
+### Context
 
-Nhóm platform cung cấp template tạo namespace cho service. Người dùng có thể chạy lại template khi task thất bại. Hai task độc lập cũng có thể cùng yêu cầu namespace payments-staging. Namespace phải thuộc đúng Group owner và không được tạo trùng.
+The platform team provides a template that creates namespaces for services. Users may re-run the template after a task failure. Two independent tasks may also request the `payments-staging` namespace simultaneously. Namespaces must belong to the correct owner Group and must never be duplicated.
 
-### Các bước thực hiện
+### Implementation Steps
 
-1. Xác định resource identity gồm cluster, namespace và owner entity reference.
-2. Viết hàm chuẩn hóa input và tạo business idempotency key ổn định.
-3. Xây dựng provider adapter createOrGetNamespace để đọc resource, xác minh owner marker và xử lý AlreadyExists.
-4. Nếu có database quản lý operation, lưu idempotency key cùng request hash và trạng thái.
-5. Tạo custom action acme:kubernetes:ensureNamespace với Zod input/output schema.
-6. Dùng ctx.checkpoint với key riêng cho invocation tạo namespace trong task.
-7. Gửi business key sang adapter/provider trong mọi lần retry.
-8. Trả namespace, cluster, created và resourceUrl nếu có.
-9. Thêm step tiếp theo tạo pipeline; nếu thất bại, chạy cleanup theo chính sách đã thống nhất.
-10. Cleanup chỉ xóa namespace nếu owner marker khớp và namespace do workflow này quản lý.
-11. Thử chạy template hai lần với cùng parameters ở hai task khác nhau.
-12. Thử hai task đồng thời cùng tạo namespace.
-13. Giả lập timeout sau khi Kubernetes API đã nhận create request.
-14. Giả lập namespace đã tồn tại nhưng thuộc Group khác.
-15. Xác nhận không có resource trùng, không xóa nhầm tài nguyên và output trả về ổn định.
+1. Define the resource identity comprising cluster, namespace, and owner entity reference.
+2. Write a function to normalize inputs and compute a stable business idempotency key.
+3. Build a `createOrGetNamespace` provider adapter that reads the resource, verifies the owner marker, and handles `AlreadyExists`.
+4. If an operations database exists, store the idempotency key alongside request hash and status.
+5. Create custom action `acme:kubernetes:ensureNamespace` with Zod input/output schemas.
+6. Use `ctx.checkpoint` with a unique key per namespace-creation invocation in the task.
+7. Forward the business key to the adapter/provider across all retries.
+8. Return `namespace`, `cluster`, `created`, and `resourceUrl` if available.
+9. Add a subsequent step to create a pipeline; if it fails, run cleanup per agreed policy.
+10. Cleanup must only delete the namespace if the owner marker matches and it is managed by this workflow.
+11. Test running the template twice with identical parameters in two separate tasks.
+12. Test two concurrent tasks attempting to create the same namespace.
+13. Simulate a timeout after the Kubernetes API has already accepted the create request.
+14. Simulate an existing namespace owned by a different Group.
+15. Verify zero duplicate resources, zero accidental deletions, and stable outputs.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Business idempotency key ổn định và có scope theo cluster/tenant/owner.
-- Checkpoint key riêng cho mỗi invocation trong cùng task.
-- Provider adapter có create-or-get và xử lý conflict/race condition.
-- Cùng key và cùng payload trả cùng resource ID.
-- Cùng key nhưng payload khác trả conflict.
-- Start Over ở task mới vẫn được deduplicate ở lớp bên ngoài.
-- Cleanup có thể chạy lại và chỉ xóa resource thuộc workflow.
-- Output schema rõ ràng, không chứa credential.
-- Unit test và integration test bao phủ retry, concurrency, timeout và resource có sẵn.
+- Business idempotency key is stable and scoped by cluster/tenant/owner.
+- Checkpoint key is unique for each invocation within the same task.
+- Provider adapter implements create-or-get and handles conflicts/race conditions.
+- Same key and payload return the same resource ID.
+- Same key with different payload returns a conflict.
+- Start Over in a new task is still deduplicated at the external layer.
+- Cleanup is repeatable and deletes only workflow-owned resources.
+- Output schema is clear and free of credentials.
+- Unit and integration tests cover retries, concurrency, timeouts, and pre-existing resources.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao task recovery có thể khiến action đã tạo resource chạy lại?
-2. ctx.checkpoint lưu kết quả trong phạm vi nào?
-3. Vì sao checkpoint không deduplicate được Start Over ở task mới?
-4. Business idempotency key cần chứa những scope nào?
-5. Điều gì xảy ra nếu cùng key được gửi với payload khác?
-6. Vì sao GET trước CREATE vẫn có race condition?
-7. Khi nào nên dùng create-or-get và khi nào nên dùng upsert?
-8. Vì sao timeout không đủ để kết luận provider chưa tạo tài nguyên?
-9. Cleanup action cần xác minh ownership trước khi xóa như thế nào?
-10. Vì sao test mock không đủ chứng minh dedup đồng thời?
+1. Why can task recovery cause an action that already created a resource to run again?
+2. Within what scope does `ctx.checkpoint` persist results?
+3. Why cannot checkpoints deduplicate a Start Over run in a new task?
+4. What scopes should a business idempotency key include?
+5. What happens if the same key is sent with a different payload?
+6. Why does GET before CREATE still suffer from race conditions?
+7. When should you use create-or-get versus upsert?
+8. Why is a timeout insufficient to conclude the provider failed to create the resource?
+9. How should a cleanup action verify ownership before deleting?
+10. Why are mock tests insufficient to prove concurrent deduplication?
 
-## 14. Nguyên tắc thiết kế action chống tạo trùng
+## 14. Design Principles for Duplicate-Safe Actions
 
-- Xem mọi thao tác gọi API bên ngoài là có khả năng được gửi lại.
-- Phân biệt task ID, checkpoint key và business idempotency key.
-- Giữ checkpoint key ổn định, riêng cho từng invocation trong task và version khi thay đổi output.
-- Dùng idempotency key do provider hỗ trợ hoặc lưu dedup state bằng unique constraint/lock.
-- Chuẩn hóa resource identity trước khi tính key.
-- Cùng key nhưng payload khác phải được xử lý thành conflict hoặc operation update riêng.
-- Xử lý timeout bằng reconciliation trước khi gửi create request mới.
-- Không nhận hoặc xóa resource chỉ dựa vào tên trùng; xác minh owner và scope.
-- Dùng retry có giới hạn, backoff và giữ nguyên key.
-- Thiết kế cleanup/compensation idempotent và chỉ tác động tài nguyên thuộc workflow.
-- Không đưa secret vào key, checkpoint output, database record hoặc log.
-- Kiểm thử recovery, Start Over, concurrency, timeout và partial failure.
+- Treat every external API call as potentially retried or re-sent.
+- Distinguish Task ID, checkpoint key, and business idempotency key.
+- Keep checkpoint keys stable, unique per invocation in a task, and versioned when output shapes change.
+- Use provider-supported idempotency keys or persist dedup state with unique constraints/locks.
+- Normalize resource identity before computing keys.
+- Handle same-key different-payload requests as conflicts or separate update operations.
+- Handle timeouts via reconciliation before issuing a new create request.
+- Never adopt or delete a resource on name match alone; verify owner and scope.
+- Use bounded retries with backoff while preserving the same key.
+- Make cleanup/compensation idempotent and restrict it to workflow-owned resources.
+- Never place secrets in keys, checkpoint outputs, database records, or logs.
+- Test recovery, Start Over, concurrency, timeouts, and partial failures.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): createTemplateAction, context, ctx.output và checkpoint.
-- [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/): task recovery, step recovery và workspace provider.
-- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): step conditions, failure() và always() cho cleanup.
-- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): task retry, Start Over, success, failure và cancellation.
-- [Backstage — Scaffolder Node Changelog](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-node/CHANGELOG.md): lịch sử checkpoint và task recovery trong scaffolder-node.
+- [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): `createTemplateAction`, context, `ctx.output`, and checkpoints.
+- [Backstage — Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/): task recovery, step recovery, and workspace providers.
+- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): step conditions, `failure()`, and `always()` for cleanup.
+- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): task retry, Start Over, success, failure, and cancellation.
+- [Backstage — Scaffolder Node Changelog](https://github.com/backstage/backstage/blob/master/plugins/scaffolder-node/CHANGELOG.md): history of checkpoints and task recovery in `scaffolder-node`.

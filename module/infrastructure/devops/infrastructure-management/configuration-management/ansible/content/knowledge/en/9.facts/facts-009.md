@@ -1,223 +1,223 @@
-# Xử lý thiếu facts, facts cũ và sự khác biệt khi tắt `gather_facts`
+# Handling Missing Facts, Stale Facts, and Differences When Disabling `gather_facts`
 
-## 1. Facts là gì và vì sao phải quan tâm đến tính mới của chúng?
+## 1. What Are Facts and Why Care About Their Freshness?
 
-Trong Ansible, **facts** là dữ liệu mô tả một máy hoặc môi trường được phát hiện trong quá trình thực thi: hệ điều hành, phiên bản bản phân phối, kiến trúc CPU, địa chỉ mạng, bộ nhớ và nhiều thuộc tính khác. Playbook có thể dựa vào các thông tin này để chọn module, dựng template Jinja2 hoặc quyết định có chạy một task hay không.
+In Ansible, **facts** are data describing a machine or environment discovered during execution: operating system, distribution version, CPU architecture, network addresses, memory, and many other attributes. Playbooks can rely on this information to pick modules, render Jinja2 templates, or decide whether a task should run.
 
-Ví dụ, cùng một role triển khai dịch vụ giám sát có thể chọn cách cài gói khác nhau tùy họ hệ điều hành:
+For example, a single role deploying a monitoring service can choose different package installation methods by OS family:
 
 ~~~yaml
-- name: Cài package trên họ Debian
+- name: Install package on Debian family
   ansible.builtin.apt:
     name: nginx
     state: present
   when: ansible_facts['os_family'] == 'Debian'
 ~~~
 
-Điều kiện trên chỉ đáng tin khi fact `os_family` **đã được thu thập** và đủ mới cho quyết định hiện tại. Nếu thiếu fact, Ansible có thể báo lỗi undefined. Nếu dữ liệu từ cache cũ hoặc từ một lượt thu thập trước khi máy được nâng cấp, playbook có thể chọn nhánh không còn phù hợp.
+This conditional is trustworthy only when the `os_family` fact **has been gathered** and is fresh enough for the current decision. If the fact is missing, Ansible can fail with an undefined error. If the data comes from a stale cache or an earlier gather before the machine was upgraded, the playbook may take the wrong branch.
 
-Do đó, có ba trạng thái cần phân biệt:
+Therefore, three states must be distinguished:
 
-1. **Facts chưa có:** Ansible không có dữ liệu cần đọc trong ngữ cảnh host hiện tại.
-2. **Facts đã có nhưng cũ:** dữ liệu tồn tại, nhưng không còn phản ánh trạng thái thực tế của máy.
-3. **Facts đã có và phù hợp:** dữ liệu đã được thu thập hoặc xác minh ở thời điểm đủ gần, bằng nguồn phù hợp với yêu cầu.
+1. **Facts are missing:** Ansible has no readable data in the current host context.
+2. **Facts exist but are stale:** data is present, yet no longer reflects the host's real state.
+3. **Facts exist and are valid:** data was gathered or verified recently enough, from a source matching requirements.
 
-Bài này tập trung vào cách phân biệt ba trạng thái đó, sử dụng `gather_facts`, `ansible.builtin.setup`, các module thu thập dữ liệu chuyên biệt và kiểm tra đầu vào để vận hành nhiều máy nhất quán.
+This lesson focuses on distinguishing those three states using `gather_facts`, `ansible.builtin.setup`, specialized fact-gathering modules, and input checks for consistent multi-host operations.
 
-## 2. Facts được tạo ra ở thời điểm nào?
+## 2. When Are Facts Created?
 
-Thông thường, Ansible thu thập facts ở **đầu mỗi play** khi `gather_facts` được bật. Trên máy POSIX thông dụng, cơ chế mặc định thường dùng module `ansible.builtin.setup`. Sau đó, các facts được gắn với host và có thể truy cập trong biểu thức Jinja2.
+Normally, Ansible gathers facts at the **start of each play** when `gather_facts` is enabled. On common POSIX hosts, the default mechanism typically uses `ansible.builtin.setup`. Facts are then attached to the host and accessible in Jinja2 expressions.
 
 ~~~yaml
 ---
-- name: Đọc thông tin hệ điều hành
+- name: Read operating system information
   hosts: web
   gather_facts: true
   tasks:
-    - name: Hiển thị hệ điều hành
+    - name: Display operating system
       ansible.builtin.debug:
         msg:
-          - "Họ OS: {{ ansible_facts['os_family'] }}"
-          - "Bản phân phối: {{ ansible_facts['distribution'] }}"
-          - "Phiên bản: {{ ansible_facts['distribution_version'] }}"
+          - "OS family: {{ ansible_facts['os_family'] }}"
+          - "Distribution: {{ ansible_facts['distribution'] }}"
+          - "Version: {{ ansible_facts['distribution_version'] }}"
 ~~~
 
-Với máy Ubuntu, `os_family` thường là `Debian` và `distribution` là `Ubuntu`; trên các bản phân phối khác, giá trị khác nhau. Đoạn code giả định máy đích đã kết nối được và hỗ trợ thu thập facts tương ứng.
+On Ubuntu machines, `os_family` is normally `Debian` and `distribution` is `Ubuntu`; on other distributions, values vary. The snippet assumes target hosts are reachable and support corresponding fact gathering.
 
-Trình tự điển hình:
+Typical sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Đọc inventory và chọn host cho play"] --> B{"gather_facts được bật?"}
-    B -->|"Có"| C["Thu thập hoặc lấy facts theo chính sách gathering/cache"]
-    B -->|"Không"| D["Bỏ qua bước thu thập facts tự động"]
-    C --> E["Chạy pre_tasks, roles, tasks"]
+    A["Read inventory and select hosts for play"] --> B{"Is gather_facts enabled?"}
+    B -->|"Yes"| C["Gather or load facts per gathering/cache policy"]
+    B -->|"No"| D["Skip automatic fact gathering step"]
+    C --> E["Run pre_tasks, roles, tasks"]
     D --> E
-    E --> F["Đánh giá when, template Jinja2, module"]
-    F --> G["Hậu kiểm dữ liệu và trạng thái thực tế"]
+    E --> F["Evaluate when, Jinja2 templates, modules"]
+    F --> G["Post-verify data and real host state"]
 ~~~
 
-**Cần phân biệt nguồn dữ liệu**. Những thông tin như `inventory_hostname`, `ansible_host`, `ansible_user` và biến trong `group_vars` hoặc `host_vars` đến từ inventory/cấu hình. Chúng không nhất thiết là dữ liệu thu thập từ máy. Tắt `gather_facts` không làm mất toàn bộ biến inventory.
+**Distinguish data sources.** Information like `inventory_hostname`, `ansible_host`, `ansible_user`, and variables in `group_vars` or `host_vars` come from inventory/configuration. They are not necessarily data gathered from the machine. Disabling `gather_facts` does not remove inventory variables.
 
-### Cách truy cập facts được khuyến nghị
+### Recommended Fact Access Syntax
 
-Nhiều fact có thể được truy cập theo hai kiểu:
+Many facts can be accessed in two ways:
 
 ~~~jinja2
 {{ ansible_facts['distribution'] }}
 {{ ansible_distribution }}
 ~~~
 
-Kiểu thứ nhất truy cập trực tiếp mapping `ansible_facts`. Kiểu thứ hai dựa vào cơ chế **đưa facts thành biến cấp cao** (fact injection), có thể bị tắt bằng cấu hình `INJECT_FACTS_AS_VARS`. Để code rõ nguồn và giảm phụ thuộc cấu hình injection, nên ưu tiên `ansible_facts['distribution']` khi truy cập thông tin máy.
+The first form accesses the `ansible_facts` mapping directly. The second relies on **fact injection into top-level variables**, which can be disabled via `INJECT_FACTS_AS_VARS`. To keep the data source explicit and reduce reliance on injection settings, prefer `ansible_facts['distribution']` when accessing machine information.
 
-Tên fact trong kết quả của module `setup` có thể mang tiền tố `ansible_`, chẳng hạn `ansible_distribution`. Khi dùng mapping `ansible_facts` trong playbook, các thuộc tính thu thập thông thường được truy cập bằng khóa rút gọn như `distribution`. Vì vậy cần phân biệt **tên trong output thu thập** với **đường dẫn trong biến của playbook**.
+Fact names in `setup` module output may carry the `ansible_` prefix, such as `ansible_distribution`. Inside the playbook's `ansible_facts` mapping, standard gathered attributes are accessed using short keys such as `distribution`. Therefore, distinguish **names in gather output** from **paths in playbook variables**.
 
-## 3. Sự khác biệt thực tế của `gather_facts: true` và `false`
+## 3. Practical Differences Between `gather_facts: true` and `false`
 
-Hai playbook sau có thể dùng cùng inventory, cùng host nhưng có đầu vào khác nhau.
+The two playbooks below can share the same inventory and hosts yet have different inputs.
 
-**Play A — tự thu thập facts:**
+**Play A — gathers facts automatically:**
 
 ~~~yaml
 ---
-- name: Play có thu thập facts tự động
+- name: Play with automatic fact gathering
   hosts: web
   gather_facts: true
   tasks:
-    - name: Hiển thị OS family
+    - name: Display OS family
       ansible.builtin.debug:
         msg: "{{ ansible_facts['os_family'] }}"
 ~~~
 
-**Play B — không tự thu thập facts:**
+**Play B — does not gather facts automatically:**
 
 ~~~yaml
 ---
-- name: Play bỏ qua bước thu thập tự động
+- name: Play skipping automatic gathering
   hosts: web
   gather_facts: false
   tasks:
-    - name: Hiển thị tên inventory
+    - name: Display inventory name
       ansible.builtin.debug:
-        msg: "Host được chọn: {{ inventory_hostname }}"
+        msg: "Selected host: {{ inventory_hostname }}"
 ~~~
 
-Play B hoạt động mà không cần OS facts vì `inventory_hostname` là biến đặc biệt có sẵn theo ngữ cảnh host. Trong trường hợp không có facts từ nguồn khác, việc truy cập `ansible_facts['os_family']` trong Play B có thể lỗi.
+Play B works without OS facts because `inventory_hostname` is a special variable available in the host context. Without facts from another source, accessing `ansible_facts['os_family']` in Play B can fail.
 
-| Câu hỏi | `gather_facts: true` | `gather_facts: false` |
+| Question | `gather_facts: true` | `gather_facts: false` |
 |---|---|---|
-| Có bước thu thập tự động ở đầu play? | Có, theo cấu hình gathering và cache | Không |
-| Có dùng được `inventory_hostname`, biến inventory, `group_vars`? | Có | Có |
-| Có chắc `os_family` hoặc địa chỉ IP hệ thống đã có? | Thường có nếu thu thập thành công và subset phù hợp; **không bảo đảm mọi fact** | Không; chỉ có nếu đã nạp/thu thập từ nguồn khác |
-| Có thể tự gọi `ansible.builtin.setup` trong tasks? | Có | Có |
-| Có thể dùng `set_fact` hoặc `register`? | Có | Có |
-| Có giúp giảm thời gian khởi đầu play? | Có chi phí gather tùy số host và cách cấu hình | Có thể nhanh hơn nếu các task không cần facts |
-| Có bảo đảm dữ liệu luôn mới? | Không tuyệt đối: cần xem chính sách cache, thời điểm và khả năng thu thập | Không |
+| Automatic gather step at start of play? | Yes, per gathering and cache configuration | No |
+| Can use `inventory_hostname`, inventory vars, `group_vars`? | Yes | Yes |
+| Guaranteed `os_family` or system IP is present? | Usually yes if gathering succeeds and subset matches; **not guaranteed for every fact** | No; only present if loaded/gathered from another source |
+| Can explicitly call `ansible.builtin.setup` in tasks? | Yes | Yes |
+| Can use `set_fact` or `register`? | Yes | Yes |
+| Reduces play startup time? | Incurs gather overhead depending on host count and config | Can be faster if tasks do not need facts |
+| Guarantees data is always fresh? | Not strictly: depends on cache policy, timing, and gathering success | No |
 
-**Tắt `gather_facts` không có nghĩa `ansible_facts` chắc chắn rỗng.** Facts có thể đã được thu thập ở một play trước trong cùng lượt chạy, đọc từ cache được cấu hình, được tạo bởi task `set_fact` hoặc bởi module thu thập dữ liệu chuyên biệt. Chính vì vậy, playbook không nên suy ra “facts mới” chỉ từ việc `ansible_facts` tồn tại.
+**Disabling `gather_facts` does not mean `ansible_facts` is guaranteed to be empty.** Facts might have been gathered in a previous play of the same run, loaded from a configured cache, created by `set_fact`, or populated by specialized gathering modules. Consequently, a playbook must never infer "fresh facts" merely from `ansible_facts` existing.
 
-Tương tự, bật `gather_facts` không hứa rằng **mọi** thuộc tính mong muốn đều được thu thập. Subset, hệ điều hành, khả năng truy cập, runtime phụ thuộc và cấu hình gathering ảnh hưởng đến những khóa thực sự xuất hiện.
+Similarly, enabling `gather_facts` does not promise that **every** desired attribute was collected. Subsets, OS, access permissions, runtime dependencies, and gathering configuration all affect which keys actually appear.
 
-## 4. Phân biệt ba loại lỗi khi “thiếu facts”
+## 4. Distinguishing Three Failure Modes Behind "Missing Facts"
 
-Khi gặp thông báo undefined, cần xác định **vì sao** fact vắng mặt:
+When encountering an undefined error, determine **why** the fact is absent:
 
-| Hiện tượng | Nguyên nhân có thể | Bước xác minh |
+| Symptom | Possible Cause | Verification Step |
 |---|---|---|
-| `ansible_facts['distribution']` undefined | Play tắt gather, facts chưa được thu thập hoặc cache không có dữ liệu | Xem `gather_facts` và thử gọi `setup` |
-| Chỉ một số facts không tồn tại | `gather_subset` giới hạn dữ liệu, fact phụ thuộc OS/network hoặc không thể phát hiện | Quan sát output `setup` và điều kiện của host |
-| `setup` thất bại | Sai SSH/WinRM/connection, host key, tài khoản, Python/interpreter hoặc quyền | Chẩn đoán kết nối và thông báo lỗi của module |
-| Có key nhưng giá trị là `null` hoặc rỗng | Fact được trả về nhưng máy không có dữ liệu phù hợp | Kiểm tra cả giá trị và điều kiện nghiệp vụ |
-| Đọc fact của host khác không thành công | Host đó chưa gather, chưa có cache, hoặc key truy cập sai | Kiểm tra `hostvars` và quy trình gather trên host nguồn |
-| Dữ liệu tồn tại nhưng sai trạng thái mới | Cache/thu thập trước khi hệ thống thay đổi | Thu thập lại và đối chiếu với nguồn thực tế |
+| `ansible_facts['distribution']` undefined | Play disabled gather, facts not collected yet, or cache has no entry | Check `gather_facts` and test calling `setup` |
+| Only certain facts missing | `gather_subset` limits data, fact is OS/network-dependent, or undetectable | Inspect `setup` output and host conditions |
+| `setup` fails | Wrong SSH/WinRM/connection, host key, user, Python/interpreter, or permissions | Diagnose connectivity and module error message |
+| Key exists yet value is `null` or empty | Fact returned, but host lacks matching data | Check both value and business conditions |
+| Reading another host's fact fails | Other host not gathered, not cached, or wrong key path | Inspect `hostvars` and gathering workflow on source host |
+| Data exists yet mismatches current state | Cached or gathered before system changed | Re-gather and compare with live source |
 
-Không nên xử lý mọi tình huống bằng `| default('unknown')`. Nếu giá trị chỉ dùng để **hiển thị chẩn đoán**, fallback là hợp lý. Nhưng nếu dùng để **chọn trình quản lý gói, phân quyền, IP bind hoặc điều kiện bảo mật**, trả về “unknown” rồi cho task chạy tiếp có thể che một lỗi nghiêm trọng.
+Do not handle every case with `| default('unknown')`. If a value is strictly for **diagnostic display**, a fallback is reasonable. However, if it drives **package manager choice, permissions, bind IPs, or security conditions**, returning "unknown" and letting tasks continue can mask a serious error.
 
-### 4.1. Dùng fallback có mục đích trong thông báo
+### 4.1. Using Purposeful Fallbacks in Informational Output
 
 ~~~yaml
-- name: Hiển thị OS khi dữ liệu tùy chọn
+- name: Display OS when data is optional
   ansible.builtin.debug:
     msg: >-
       OS family:
-      {{ (ansible_facts | default({})).get('os_family', 'chua_thu_thap') }}
+      {{ (ansible_facts | default({})).get('os_family', 'not_gathered') }}
 ~~~
 
-Biểu thức lấy giá trị dự phòng khi khóa thiếu trong mapping `ansible_facts`. Nó chỉ phù hợp cho báo cáo có thể chấp nhận “chưa thu thập”, không nên dùng để quyết định cài gói Debian/RedHat.
+This expression supplies a fallback when the key is missing from `ansible_facts`. It is suitable only for reporting where "not gathered" is acceptable, never for choosing between Debian and RedHat package installs.
 
-Nếu fact có giá trị `null` thì `get('os_family', 'chua_thu_thap')` sẽ trả về `null` vì khóa đã tồn tại. Điều đó khác tình huống khóa không có; kiểm tra kiểu và giá trị khi cần.
+If the fact exists with a `null` value, `get('os_family', 'not_gathered')` returns `null` because the key is present. That differs from a missing key; validate types and values when needed.
 
-### 4.2. Với dữ liệu bắt buộc: dừng sớm bằng `assert`
+### 4.2. For Mandatory Data: Fail Fast with `assert`
 
 ~~~yaml
-- name: Yêu cầu OS facts trước khi triển khai
+- name: Require OS facts before deploying
   ansible.builtin.assert:
     that:
       - "'os_family' in (ansible_facts | default({}))"
       - "ansible_facts['os_family'] is string"
       - "ansible_facts['os_family'] | length > 0"
-    fail_msg: "Thiếu os_family hợp lệ; kiểm tra việc thu thập facts trước khi tiếp tục"
+    fail_msg: "Missing valid os_family; check fact gathering before continuing"
 ~~~
 
-Đoạn này dùng cho host đã được hỗ trợ thu thập OS facts. Nếu task `assert` không đạt, Ansible dừng phần việc tiếp theo trên host theo cơ chế xử lý lỗi thông thường. Với một quy trình cần tính chắc chắn cao, nên tách kiểm tra **key tồn tại** ra khỏi kiểm tra **kiểu/giá trị** thành hai task để thông báo nguyên nhân rõ hơn và tránh truy cập khóa trước khi biết nó tồn tại:
+This snippet targets hosts that support OS fact gathering. If `assert` fails, Ansible stops subsequent tasks on that host via standard error handling. In workflows requiring high certainty, separate **key existence** checks from **type/value** checks into two tasks for clearer diagnostics and to avoid indexing a key before confirming it exists:
 
 ~~~yaml
-- name: Xác nhận đã có fact os_family
+- name: Confirm os_family fact exists
   ansible.builtin.assert:
     that:
       - "'os_family' in (ansible_facts | default({}))"
-    fail_msg: "Không có fact os_family"
+    fail_msg: "Missing os_family fact"
 
-- name: Xác nhận giá trị OS hợp lệ
+- name: Confirm valid OS value
   ansible.builtin.assert:
     that:
       - ansible_facts['os_family'] in ['Debian', 'RedHat']
-    fail_msg: "Host không thuộc nhóm hệ điều hành được hỗ trợ"
+    fail_msg: "Host is not in a supported OS family"
 ~~~
 
-Trong quy trình thật, cần mô tả rõ các hệ điều hành hỗ trợ. Điều kiện ở trên chỉ minh họa việc **fail-fast** khi OS chưa được nhận diện hoặc ngoài danh sách; không khẳng định mọi bản phân phối thuộc hai họ này đều dùng cùng tác vụ cấu hình.
+In real workflows, document supported operating systems clearly. The conditions above illustrate **failing fast** when an OS is unrecognized or unsupported; they do not imply every distribution in those two families shares identical configuration tasks.
 
-### 4.3. Vì sao “skip nếu không có fact” có thể nguy hiểm?
+### 4.3. Why "Skip If Fact Missing" Can Be Dangerous
 
 ~~~yaml
-- name: Cài gói chỉ trên Debian
+- name: Install package only on Debian
   ansible.builtin.apt:
     name: nginx
     state: present
   when: (ansible_facts | default({})).get('os_family') == 'Debian'
 ~~~
 
-Điều kiện có thể đánh giá false khi không có fact, khiến task bị **skipped** và playbook tiếp tục như thể không cần cài đặt. Nếu hệ thống bắt buộc phải nhận diện OS để chọn đúng module, cách an toàn hơn là **thu thập và xác minh** fact trước, rồi mới dùng `when`.
+The conditional evaluates to false when the fact is missing, causing the task to be **skipped** while the playbook continues as if no installation were needed. When a system requires OS detection to pick the right module, it is safer to **gather and verify** the fact first before evaluating `when`.
 
-## 5. Chủ động thu thập lại bằng `ansible.builtin.setup`
+## 5. Explicitly Re-Gathering with `ansible.builtin.setup`
 
-Khi tắt `gather_facts` vì muốn điều khiển chính xác thời điểm thu thập, có thể gọi `setup` một cách tường minh.
+When disabling `gather_facts` to control exact gathering timing, invoke `setup` explicitly.
 
 ~~~yaml
 ---
-- name: Thu thập OS facts khi thật sự cần
+- name: Gather OS facts only when needed
   hosts: web
   gather_facts: false
   tasks:
-    - name: Thu thập các facts cơ bản ngay trước khi cấu hình
+    - name: Gather basic facts right before configuring
       ansible.builtin.setup:
         gather_subset:
           - min
 
-    - name: Kiểm tra fact cần thiết
+    - name: Verify required fact
       ansible.builtin.assert:
         that:
           - "'os_family' in (ansible_facts | default({}))"
-        fail_msg: "Không thu thập được os_family"
+        fail_msg: "Failed to gather os_family"
 
-    - name: Chọn nhánh phù hợp
+    - name: Select matching branch
       ansible.builtin.debug:
         msg: "OS family: {{ ansible_facts['os_family'] }}"
 ~~~
 
-`gather_subset: [min]` chỉ thu thập tập facts cơ bản theo khả năng module; phù hợp khi chỉ cần thông tin phổ biến như hệ điều hành. Với địa chỉ mạng, ổ đĩa hoặc thông tin phần cứng chuyên sâu, cần chọn subset phù hợp hoặc thu thập rộng hơn. Đừng giả định fact `default_ipv4` tồn tại trên mọi máy: host thiếu route mặc định hoặc hệ thống mạng đặc biệt có thể không có giá trị đó.
+`gather_subset: [min]` gathers only the minimal baseline facts supported by the module; suitable when only common metadata like OS is needed. For network addresses, disks, or detailed hardware info, select appropriate subsets or gather more broadly. Never assume `default_ipv4` exists on every machine: hosts without a default route or with special networking may lack it.
 
-Thử ad hoc trên một host:
+Ad hoc test on a single host:
 
 ~~~bash
 ansible -i inventory.ini web01.example.internal \
@@ -225,65 +225,65 @@ ansible -i inventory.ini web01.example.internal \
   -a 'filter=ansible_distribution*'
 ~~~
 
-Ở đầu ra `setup`, filter `ansible_distribution*` dùng để lọc những tên fact phù hợp khi hiển thị/trả kết quả; đây không phải bảo đảm giảm toàn bộ chi phí thu thập. Nếu mục tiêu là rút ngắn thời gian gather, xem thêm `gather_subset` và các tùy chọn phù hợp phiên bản Ansible.
+In `setup` output, `filter=ansible_distribution*` filters which fact names are displayed/returned; it is not a guarantee of full gathering cost reduction. If your goal is shortening gather time, check `gather_subset` and options relevant to your Ansible version.
 
-### Thu thập vào đầu play hay đúng trước task quan trọng?
+### Gather at Play Start or Right Before Critical Tasks?
 
-Nếu role cần facts ngay từ đầu, `gather_facts: true` đơn giản và dễ đọc. Nếu chỉ một nhánh công việc cần facts, hoặc host mới cần bootstrap Python trước khi chạy `setup`, việc gọi `setup` ở một bước được kiểm soát có thể phù hợp hơn.
+If a role needs facts from the beginning, `gather_facts: true` is simple and readable. If only one workflow branch needs facts, or a fresh host must bootstrap Python before running `setup`, invoking `setup` at a controlled step may fit better.
 
-Ví dụ host Linux tối giản chưa có Python: nhiều module Ansible, bao gồm `setup`, có thể không chạy được. Khi đó cần xác minh kết nối, chọn phương án bootstrap được phép (chẳng hạn `ansible.builtin.raw` để cài Python qua trình quản lý gói phù hợp), rồi thu thập facts sau. Không nên suy diễn rằng tắt `gather_facts` tự giải quyết được vấn đề Python cho các task phía sau.
+For example, a minimal Linux host without Python yet: many Ansible modules, including `setup`, cannot run. Verify connectivity, choose an authorized bootstrap method (such as `ansible.builtin.raw` to install Python via the appropriate package manager), and gather facts afterward. Do not assume disabling `gather_facts` solves Python requirements for subsequent tasks.
 
-## 6. Facts cũ xuất hiện như thế nào?
+## 6. How Do Stale Facts Happen?
 
-Facts thường phản ánh **thời điểm chúng được thu thập**, không phải trạng thái liên tục của hệ thống.
+Facts normally reflect **the moment they were gathered**, not a live continuous stream of system state.
 
-Ví dụ trình tự:
+Example sequence:
 
-1. Ansible thu thập fact địa chỉ IP vào đầu play.
-2. Một task thay đổi cấu hình mạng hoặc tác động đến interface.
-3. Task tiếp theo vẫn đọc giá trị IP đã thu thập từ bước 1.
-4. Playbook dùng IP cũ để dựng cấu hình khác, dẫn đến kết quả sai.
+1. Ansible gathers the IP address fact at play start.
+2. A task changes network configuration or modifies interfaces.
+3. The next task still reads the IP captured in step 1.
+4. The playbook writes another config using the old IP, producing broken results.
 
-Trường hợp tương tự xảy ra sau nâng cấp bản phân phối, thay đổi mount, bật/tắt service hoặc thay phần cứng. **Việc biến đã được định nghĩa không nói lên độ mới của dữ liệu**.
+The same happens after distribution upgrades, mount changes, service starts/stops, or hardware changes. **A variable being defined says nothing about data freshness.**
 
-Các nguồn làm facts có khả năng cũ:
+Common sources of stale facts:
 
-- **Trong cùng play:** hệ thống đổi sau khi gather ban đầu; facts không tự cập nhật mọi lần có biến động.
-- **Giữa các play:** play sau tắt gather và dùng lại facts do play trước thu thập.
-- **Fact cache giữa các lần chạy:** cache lưu dữ liệu thu thập ở lượt trước và Ansible có thể dùng lại tùy cấu hình.
-- **Dữ liệu được ghi bằng `set_fact`:** giá trị tự đặt có thể được lưu trong ngữ cảnh hoặc cache, nhưng không tự tính lại khi điều kiện nguồn thay đổi.
-- **Dữ liệu của host khác:** `hostvars` có thể cho thấy một snapshot cũ của host mà play hiện tại chưa làm mới.
+- **Within the same play:** the system changed after initial gathering; facts do not auto-refresh on every change.
+- **Across plays:** a later play disables gathering and reuses facts collected by an earlier play.
+- **Fact caching across runs:** the cache holds data from an earlier run and Ansible reuses it depending on configuration.
+- **Data stored via `set_fact`:** manually assigned values may persist in context or cache, yet do not automatically recompute when source conditions change.
+- **Data from other hosts:** `hostvars` may show an outdated snapshot of a host that the current play has not refreshed.
 
-### Dấu hiệu thường gặp
+### Common Warning Signs
 
-| Dấu hiệu | Điều cần nghĩ đến | Cách xác minh |
+| Sign | What to Suspect | How to Verify |
 |---|---|---|
-| Template ghi IP cũ | Facts mạng được thu thập trước khi đổi route/IP | Thu thập lại phần facts mạng rồi đối chiếu kết nối hiện tại |
-| Nhánh theo phiên bản OS không phù hợp sau nâng cấp | Facts OS từ cache hoặc play trước | Chạy lại `setup` và kiểm tra trực tiếp phiên bản OS |
-| `gather_facts: false` vẫn đọc được `ansible_facts['os_family']` | Facts đã được nạp từ play trước hoặc cache | Xem lịch sử gather và cấu hình fact cache |
-| Sau `set_fact`, biến vẫn giữ giá trị cũ | Giá trị là bản chụp hoặc tính một lần | Tính lại dữ liệu tại điểm cần dùng |
-| `--check` báo ít thay đổi nhưng thực tế khác | Kết quả dự kiến dựa trên facts cũ hoặc module bị skip | Làm mới thông tin, xem giới hạn check mode và hậu kiểm |
+| Template writes old IP | Network facts gathered before route/IP change | Re-gather network facts and compare against live connection |
+| OS version branch mismatches after upgrade | OS facts from cache or earlier play | Re-run `setup` and check OS version directly |
+| `gather_facts: false` still reads `ansible_facts['os_family']` | Facts loaded from earlier play or cache | Inspect gather history and fact cache config |
+| Variable retains old value after `set_fact` | Value is a one-time snapshot or calculation | Recompute data right where needed |
+| `--check` reports few changes, yet real run differs | Predictions relied on stale facts or skipped modules | Refresh info, consider check-mode limits, and post-verify |
 
-### Làm mới dữ liệu ngay trước khi dùng
+### Refreshing Data Right Before Use
 
 ~~~yaml
-- name: Làm mới facts hệ thống sau tác vụ có thể thay đổi máy
+- name: Refresh system facts after host-modifying task
   ansible.builtin.setup:
     gather_subset:
       - min
 
-- name: Xác minh bản phân phối sau khi thu thập lại
+- name: Verify distribution after re-gathering
   ansible.builtin.assert:
     that:
       - "'distribution' in (ansible_facts | default({}))"
-    fail_msg: "Không xác định được distribution mới"
+    fail_msg: "Could not determine new distribution"
 ~~~
 
-Với facts mạng, chọn tập thu thập phù hợp thay vì chỉ dùng `min`. Với thay đổi lớn như đổi IP kết nối SSH, chính phiên SSH hiện tại có thể bị ngắt: cần thiết kế việc đổi mạng, chờ kết nối lại và thu thập lại **có kiểm soát**, không giả định một lần `setup` sau thay đổi chắc chắn truy cập được.
+For network facts, select an appropriate subset rather than just `min`. With major changes like changing the SSH management IP, the current SSH session itself may drop: design network changes, reconnection waits, and re-gathering **deliberately**, rather than assuming a post-change `setup` is guaranteed to connect.
 
-## 7. Fact cache: tăng hiệu năng nhưng phải quản lý thời hạn tin cậy
+## 7. Fact Caching: Boosting Performance While Managing Trust Windows
 
-Ansible có các cache plugin cho phép lưu facts ở phía điều khiển. Một cấu hình minh họa bằng `ansible.cfg`:
+Ansible provides cache plugins to store facts on the control side. An illustrative `ansible.cfg` configuration:
 
 ~~~ini
 [defaults]
@@ -292,17 +292,17 @@ fact_caching_connection = /var/cache/ansible/facts
 fact_caching_timeout = 3600
 ~~~
 
-Đây là ví dụ về plugin cache dùng file; đường dẫn cần tồn tại và được quản trị với quyền đọc/ghi phù hợp trên **control node**, không phải thư mục tương ứng trên mỗi managed node. `fact_caching_timeout = 3600` cấu hình thời hạn cache theo giây cho dữ liệu đã lưu theo hành vi plugin.
+This illustrates a file-based cache plugin; the path must exist and be managed with appropriate read/write permissions on the **control node**, not on each managed node. `fact_caching_timeout = 3600` sets the cache expiration in seconds according to plugin behavior.
 
-**Hết hạn cache khác với độ chính xác của dữ liệu.** Một fact IP có thể sai chỉ vài giây sau khi máy đổi mạng, dù TTL là một giờ. Ngược lại, một fact CPU có thể chưa đổi trong nhiều tháng. Vì thế TTL phải phản ánh yêu cầu của từng quy trình, không được xem là cam kết rằng mọi fact còn trong hạn đều chính xác.
+**Cache expiration differs from data accuracy.** An IP fact can become wrong seconds after a network change even with a one-hour TTL. Conversely, a CPU fact may stay unchanged for months. Therefore, TTL must reflect each workflow's requirements and never be treated as a guarantee that cached facts are accurate until expiration.
 
-Một khác biệt quan trọng về chính sách gathering:
+An important distinction in gathering policy:
 
-- Ở chế độ thu thập thông thường, Ansible có thể chạy gather lại theo đầu play.
-- Với cấu hình như `gathering = smart` cùng fact cache, Ansible có thể **bỏ qua việc thu thập lại** nếu cache cho thấy dữ liệu đã có; vì vậy `gather_facts: true` không luôn đồng nghĩa “vừa lấy dữ liệu mới”.
-- Khi độ mới là yêu cầu bắt buộc, hãy **chủ động gọi `ansible.builtin.setup`** hoặc áp dụng chiến lược vô hiệu hóa/làm mới cache phù hợp, thay vì suy đoán từ cờ `gather_facts`.
+- In normal gathering mode, Ansible may re-run gathering at play start.
+- With settings such as `gathering = smart` paired with a fact cache, Ansible may **skip re-gathering** if the cache indicates data exists; hence `gather_facts: true` does not always mean "just fetched fresh data."
+- When freshness is mandatory, **explicitly invoke `ansible.builtin.setup`** or apply an appropriate cache invalidation/refresh strategy rather than relying on the `gather_facts` flag.
 
-Ví dụ:
+Example:
 
 ~~~ini
 [defaults]
@@ -312,177 +312,177 @@ fact_caching_connection = /var/cache/ansible/facts
 fact_caching_timeout = 3600
 ~~~
 
-Với cấu hình này, người vận hành phải hiểu khi nào cache được sử dụng và quy trình nào yêu cầu thông tin mới. Đừng xóa toàn bộ cache bừa bãi trên môi trường dùng chung: điều đó có thể làm chậm các lần chạy khác hoặc thay đổi hành vi mong muốn của hệ thống.
+With this setup, operators must understand when the cache is used and which workflows demand fresh data. Do not blindly wipe the entire cache in shared environments: doing so can slow down other runs or alter expected system behavior.
 
-### Quyền truy cập và dữ liệu nhạy cảm
+### Access Permissions and Sensitive Data
 
-Facts có thể chứa địa chỉ IP, tên interface, thông tin hệ điều hành, mount point hoặc định danh phần cứng. Không nên log toàn bộ `ansible_facts` ra hệ thống công khai; file cache cần có quyền thích hợp và cơ chế lưu trữ được bảo vệ. Ansible Vault dùng để mã hóa dữ liệu bí mật do người vận hành quản lý, **không tự động mã hóa mọi nội dung fact cache**.
+Facts can hold IP addresses, interface names, OS details, mount points, or hardware identifiers. Avoid logging full `ansible_facts` to public channels; cache files require strict permissions and protected storage. Ansible Vault encrypts operator-managed secrets, **not all fact cache contents automatically**.
 
-## 8. Dùng module thu thập dữ liệu chuyên biệt khi phù hợp
+## 8. Using Specialized Gathering Modules When Appropriate
 
-`setup` thu thập facts hệ thống tổng quát. Một số quyết định nên dựa vào module kiểm tra tài nguyên ở thời điểm gần với tác vụ cần thực hiện.
+`setup` gathers general system facts. Some decisions should rely on resource-inspection modules invoked close to the task being executed.
 
-Ví dụ: kiểm tra package đã được cài:
+Example: checking whether a package is installed:
 
 ~~~yaml
 ---
-- name: Kiểm tra package trên máy Debian
+- name: Check package on Debian machine
   hosts: web
   gather_facts: false
   tasks:
-    - name: Thu thập thông tin package hiện tại
+    - name: Gather current package info
       ansible.builtin.package_facts:
         manager: auto
 
-    - name: Xác minh Nginx đã được cài
+    - name: Verify Nginx is installed
       ansible.builtin.assert:
         that:
           - "'nginx' in ansible_facts.packages"
-        fail_msg: "Không tìm thấy package nginx trong dữ liệu package đã thu thập"
+        fail_msg: "nginx package not found in gathered package data"
 ~~~
 
-Ví dụ giả định managed node hỗ trợ trình quản lý package và phụ thuộc Python mà module yêu cầu. `package_facts` cung cấp danh sách package theo khả năng của package manager, phù hợp để kiểm tra hiện trạng package; giá trị cũng là một **snapshot**, có thể cũ nếu package thay đổi sau đó.
+This example assumes the managed node supports a package manager and Python dependencies required by the module. `package_facts` provides a package list per package manager capabilities, well suited for inspecting current package state; its output is still a **snapshot** and can become stale if packages change afterward.
 
-Nếu cần xem trạng thái service trên máy dùng systemd:
+To inspect service status on a systemd machine:
 
 ~~~yaml
-- name: Thu thập thông tin dịch vụ hiện tại
+- name: Gather current service info
   ansible.builtin.service_facts:
 
-- name: Xác minh Nginx đang chạy
+- name: Verify Nginx is running
   ansible.builtin.assert:
     that:
       - "'nginx.service' in ansible_facts.services"
       - "ansible_facts.services['nginx.service']['state'] == 'running'"
-    fail_msg: "Nginx chưa được phát hiện ở trạng thái running"
+    fail_msg: "Nginx not detected in running state"
 ~~~
 
-Tên dịch vụ phụ thuộc nền tảng và hệ thống quản lý dịch vụ. Ví dụ trên dùng cách đặt tên của systemd và chỉ phù hợp khi `nginx.service` là unit thực tế. Với một hệ thống khác, tên khóa và giá trị có thể khác; cần xem kết quả service facts trước khi viết điều kiện.
+Service names depend on the platform and service manager. The example uses systemd naming and applies only when `nginx.service` is the actual unit name. On other systems, key names and values may differ; inspect `service_facts` output before writing conditionals.
 
-Để kiểm tra ứng dụng đã phục vụ đúng yêu cầu, trạng thái package/service vẫn **chưa đủ**. Có thể dùng module như `ansible.builtin.uri` để kiểm tra endpoint, hoặc kiểm thử hành vi ứng dụng phù hợp; kết quả phản ánh thời điểm kiểm tra, không thay thế giám sát liên tục.
+To verify an application is actually serving requests properly, package/service status alone is **not enough**. Use modules like `ansible.builtin.uri` to check endpoints or run appropriate application behavior tests; results reflect the check moment and do not replace continuous monitoring.
 
-## 9. Facts của host khác qua `hostvars`: những điểm dễ nhầm
+## 9. Other Hosts' Facts via `hostvars`: Common Pitfalls
 
-Trong kiến trúc nhiều máy, một host có thể cần dùng dữ liệu của máy khác, chẳng hạn ứng dụng cần địa chỉ của DB. Biểu thức `hostvars['db01.example.internal']` truy cập các biến được biết của host DB. Tuy nhiên, khi `gather_facts` chỉ chạy trên các host web, **facts động của DB chưa chắc đã tồn tại**.
+In multi-host architectures, one host may need data from another machine—for example, an app server needing a DB's address. `hostvars['db01.example.internal']` accesses known variables of the DB host. However, when `gather_facts` runs only on web hosts, **dynamic facts for the DB may not exist yet**.
 
-Ví dụ cần kiểm tra trước khi sử dụng:
+Example check before use:
 
 ~~~yaml
-- name: Kiểm tra có thông tin DB trong inventory
+- name: Check DB exists in inventory
   ansible.builtin.assert:
     that:
       - "'db01.example.internal' in hostvars"
-    fail_msg: "Chưa có host DB trong inventory"
+    fail_msg: "DB host missing from inventory"
 ~~~
 
-Nếu mục tiêu chỉ là biết IP quản trị của DB, có thể lưu địa chỉ từ inventory (ví dụ `db_service_host`) hoặc nguồn service discovery đáng tin cậy, thay vì ép host web phải dựa vào fact mạng được thu thập từ DB từ trước. Khi cần facts thực của DB, cần có **giai đoạn gather rõ ràng trên DB** hoặc một chính sách cache được xác minh về độ mới.
+If you only need the DB's management IP, store the address in inventory (e.g., `db_service_host`) or a reliable service-discovery source instead of forcing web hosts to depend on previously gathered DB network facts. When you genuinely need the DB's live facts, provide an **explicit gather phase on the DB** or a caching policy verified for freshness.
 
-Ví dụ hai play:
+Two-play example:
 
 ~~~yaml
 ---
-- name: Thu thập thông tin DB trước khi dùng ở web
+- name: Gather DB info before using on web
   hosts: db
   gather_facts: true
   tasks: []
 
-- name: Dùng thông tin đã thu thập trong cùng lượt chạy
+- name: Use gathered info in same run
   hosts: web
   gather_facts: false
   tasks:
-    - name: Bảo đảm facts của DB đã tồn tại
+    - name: Ensure DB facts exist
       ansible.builtin.assert:
         that:
           - "'db01.example.internal' in hostvars"
           - "'distribution' in (hostvars['db01.example.internal'].ansible_facts | default({}))"
-        fail_msg: "Thiếu distribution fact cho db01; cần gather DB trước"
+        fail_msg: "Missing distribution fact for db01; gather DB first"
 ~~~
 
-Ví dụ giả định inventory có nhóm `db` với `db01.example.internal` và play thứ nhất đã chọn, kết nối và thu thập thành công host đó. Nếu dùng `--limit web` cho cả playbook, play DB có thể **bị loại**; lúc ấy không nên dựa vào việc gather xảy ra. Đây là lý do phải xem `--list-hosts` cho từng play trước khi triển khai.
+This assumes the inventory has a `db` group containing `db01.example.internal` and the first play selected, connected to, and successfully gathered from that host. Running `--limit web` on the whole playbook may **exclude** the DB play; in that case, do not rely on DB gathering happening. That is why you should check `--list-hosts` for each play before deploying.
 
-## 10. Khi nào nên tắt `gather_facts`?
+## 10. When Should You Disable `gather_facts`?
 
-Tắt gather có ích nếu play **không dùng facts tự động** hoặc chủ động điều khiển thời điểm thu thập. Ví dụ play chỉ kiểm tra hostname từ inventory:
+Disabling gathering helps when a play **does not need automatic facts** or explicitly controls gathering timing. Example play that only checks inventory host names:
 
 ~~~yaml
 ---
-- name: Hiển thị host được chọn
+- name: Display selected hosts
   hosts: web
   gather_facts: false
   tasks:
-    - name: Thông báo inventory hostname
+    - name: Report inventory hostname
       ansible.builtin.debug:
         msg: "Host: {{ inventory_hostname }}"
 ~~~
 
-Không phải liên hệ SSH hay chạy `setup` để biết tên host trong inventory. Việc tắt gather có thể tiết kiệm thời gian khi playbook nhắm tới rất nhiều máy, nhất là khi chỉ chạy tác vụ đơn giản không cần thông tin hệ thống.
+You do not need SSH or `setup` to know a host's name from inventory. Skipping gathering saves time when targeting many machines, especially for simple tasks requiring no system info.
 
-Nhưng với role có điều kiện theo hệ điều hành, template phụ thuộc card mạng hoặc tác vụ cần xác minh dung lượng đĩa, cần:
+However, for roles with OS conditionals, templates relying on NICs, or tasks checking disk space:
 
-1. **Bật gather** cho play khi facts là đầu vào thường xuyên và chủ đạo.
-2. **Hoặc** tắt gather tự động nhưng gọi `setup`/module chuyên biệt tại điểm cần dùng.
-3. Xác minh **đủ khóa**, **đúng kiểu** và **đủ mới** trước khi thực hiện quyết định quan trọng.
+1. **Enable gather** on the play when facts are a frequent, primary input.
+2. **Or** disable automatic gather and invoke `setup`/specialized modules right where needed.
+3. Verify **required keys**, **expected types**, and **adequate freshness** before making critical decisions.
 
-Đừng tắt gather chỉ vì muốn làm log ngắn hơn rồi rải `default('unknown')` khắp role. Cách đó có thể khiến các task bị skip âm thầm và che việc cấu hình không nhất quán.
+Never disable gathering merely to shorten logs and then scatter `default('unknown')` throughout roles. That can silently skip tasks and hide inconsistent configurations.
 
-### Checklist lựa chọn
+### Selection Checklist
 
-| Trường hợp | Gợi ý |
+| Case | Recommendation |
 |---|---|
-| Chạy tác vụ chỉ dựa vào inventory và biến khai báo | Có thể dùng `gather_facts: false` |
-| Chọn module cài package theo OS ở nhiều task | Dùng `gather_facts: true` hoặc gather rõ ở đầu workflow |
-| Máy mới chưa có Python | Bỏ gather ban đầu, bootstrap có kiểm soát, gọi `setup` sau khi sẵn sàng |
-| Facts có khả năng thay đổi trong cùng play | Thu thập lại ngay trước quyết định quan trọng |
-| Có fact cache để tăng tốc | Thiết lập TTL và quy trình kiểm tra tính mới, xác định khi nào cần refresh |
-| Cần xác minh package/service lúc hiện tại | Dùng `package_facts`/`service_facts` rồi kiểm tra giá trị |
-| Dùng facts của host khác | Bảo đảm host đó được gather trong phạm vi thực thi hoặc có nguồn dữ liệu tin cậy |
+| Running tasks driven solely by inventory and declared variables | Can use `gather_facts: false` |
+| Choosing package modules by OS across many tasks | Use `gather_facts: true` or gather explicitly at workflow start |
+| New machine without Python yet | Skip initial gather, perform controlled bootstrap, call `setup` once ready |
+| Facts may change during the same play | Re-gather right before critical decisions |
+| Using fact cache for speed | Set TTL and freshness check rules; define when refresh is required |
+| Need current package/service state right now | Use `package_facts`/`service_facts` and validate values |
+| Using another host's facts | Ensure that host is gathered within execution scope or use a trusted data source |
 
-## 11. Quy trình vận hành và khắc phục sự cố
+## 11. Operational Workflow and Troubleshooting
 
-Một quy trình thực tế cho nhóm máy web:
+A practical workflow for a web host group:
 
-1. **Xác minh inventory và phạm vi:** dùng `ansible-inventory --graph` và `ansible-playbook ... --list-hosts` để biết đúng host nào được chọn.
-2. **Kiểm tra kết nối:** dùng `ansible.builtin.ping` trên host có Python hoặc phương pháp chẩn đoán phù hợp cho host tối giản; xử lý SSH host key và quyền trước.
-3. **Xác định facts cần thiết:** liệt kê những biến như `os_family`, `distribution` hoặc dữ liệu mạng mà role thật sự cần.
-4. **Thu thập hoặc làm mới:** bật `gather_facts` nếu phù hợp; gọi `setup` có `gather_subset` thích hợp khi cần dữ liệu mới.
-5. **Fail-fast khi dữ liệu bắt buộc thiếu:** dùng `assert` và thông báo rõ host/fact thiếu, tránh skip những bước thiết yếu.
-6. **Thực thi có kiểm soát:** thử `--check --diff` nếu module hỗ trợ, chạy trên canary rồi mới mở rộng.
-7. **Hậu kiểm:** quan sát `PLAY RECAP` và kiểm tra package, service, endpoint/đầu ra ứng dụng; không chỉ dựa vào `failed=0`.
+1. **Verify inventory and scope:** use `ansible-inventory --graph` and `ansible-playbook ... --list-hosts` to confirm exactly which hosts are targeted.
+2. **Test connectivity:** use `ansible.builtin.ping` on hosts with Python or suitable diagnostics for minimal hosts; resolve SSH host keys and permissions first.
+3. **Identify required facts:** list variables like `os_family`, `distribution`, or network details that roles actually need.
+4. **Gather or refresh:** enable `gather_facts` if appropriate; call `setup` with a suitable `gather_subset` when fresh data is required.
+5. **Fail fast when mandatory data is missing:** use `assert` with clear messages identifying the missing host/fact, avoiding skipping essential steps.
+6. **Execute safely:** test with `--check --diff` if modules support it, run on a canary host first, then expand.
+7. **Post-verify:** inspect `PLAY RECAP` and check packages, services, endpoints/application output; never rely solely on `failed=0`.
 
-Một số lệnh tham khảo:
+Reference commands:
 
 ~~~bash
-# Xem nhóm và host từ inventory
+# View groups and hosts from inventory
 ansible-inventory -i inventory.ini --graph
 
-# Xem host được chọn cho một playbook (không chạy task)
+# Preview hosts selected for a playbook (without running tasks)
 ansible-playbook -i inventory.ini deploy.yml \
   --limit web01.example.internal --list-hosts
 
-# Thu thập lại một số thông tin OS trên host được phép
+# Re-gather specific OS info on an authorized host
 ansible -i inventory.ini web01.example.internal \
   -m ansible.builtin.setup -a 'filter=ansible_distribution*'
 
-# Chạy trên phạm vi nhỏ sau khi xác minh đầu vào
+# Run on a narrow scope after validating inputs
 ansible-playbook -i inventory.ini deploy.yml \
   --limit web01.example.internal --check --diff
 ~~~
 
-Các lệnh minh họa giả định file `inventory.ini` và `deploy.yml` do người học tạo trong môi trường được phép. `--check` là đánh giá dự kiến, không bảo đảm mọi module mô phỏng được; lệnh này cũng không thay thế xác minh facts mới và kiểm tra trạng thái sau khi chạy thật.
+These illustrative commands assume `inventory.ini` and `deploy.yml` created by the learner in an authorized environment. `--check` provides projected evaluation and is not guaranteed to simulate all modules; nor does it replace verifying fresh facts and checking state after a real run.
 
-### Những sai lầm nên tránh
+### Mistakes to Avoid
 
-- Dùng `ansible_facts is defined` làm bằng chứng tất cả facts đã được thu thập: mapping có thể tồn tại nhưng thiếu khóa cần thiết.
-- Dùng `default('Debian')` cho `os_family` khi chưa gather: có thể chọn sai trình quản lý gói và che nguyên nhân lỗi.
-- Cho rằng `gather_facts: false` xóa facts đã có: dữ liệu từ cache hoặc play trước vẫn có thể hiện diện.
-- Cho rằng `gather_facts: true` luôn có dữ liệu **mới nhất**: chính sách cache và thời điểm thay đổi hệ thống vẫn quan trọng.
-- Dùng `hostvars` để đọc facts của DB khi DB không nằm trong tập host được gather.
-- In toàn bộ facts/cache/log mức verbose ra kênh công khai để chẩn đoán một khóa bị thiếu.
-- Nhìn `failed=0` trong PLAY RECAP rồi kết luận service đúng trạng thái khi task quan trọng bị skip do thiếu facts.
+- Treating `ansible_facts is defined` as proof that all facts were gathered: the mapping may exist while missing needed keys.
+- Using `default('Debian')` for `os_family` before gathering: can pick the wrong package manager and hide root errors.
+- Assuming `gather_facts: false` erases existing facts: data from cache or earlier plays may still be present.
+- Assuming `gather_facts: true` always yields the **latest** data: caching policies and host change timing still matter.
+- Using `hostvars` to read DB facts when the DB was outside the gathered host set.
+- Printing full facts/caches/verbose logs to public channels to debug a single missing key.
+- Looking at `failed=0` in `PLAY RECAP` and concluding a service is healthy when critical tasks were skipped due to missing facts.
 
-## 12. Câu hỏi và bài tập tình huống
+## 12. Scenario Questions and Exercises
 
-### Tình huống A — Tắt gather nhưng vẫn có inventory
+### Scenario A — Gathering Disabled, Inventory Still Available
 
 Playbook:
 
@@ -497,49 +497,49 @@ Playbook:
         msg: "{{ ansible_facts['distribution'] }}"
 ~~~
 
-**Câu hỏi:** Vì sao task đầu có thể chạy được, còn task thứ hai có thể lỗi? Task thứ hai có chắc chắn lỗi trong mọi trường hợp không?
+**Question:** Why can the first task succeed while the second may fail? Is the second task guaranteed to fail in every case?
 
-**Gợi ý:** `inventory_hostname` được tạo từ ngữ cảnh inventory. `distribution` cần facts; task thứ hai có thể lỗi nếu chưa gather và chưa có cache, nhưng cũng có thể đọc được dữ liệu đã tồn tại từ play trước hoặc cache. Đọc được không chứng minh dữ liệu còn mới.
+**Hint:** `inventory_hostname` is created from the inventory context. `distribution` requires facts; the second task can fail if ungathered and uncached, yet may succeed if reading data already populated by an earlier play or cache. Reading it successfully does not prove the data is fresh.
 
-### Tình huống B — Mặc định che lỗi quan trọng
+### Scenario B — Default Masking a Critical Error
 
 ~~~yaml
-- name: Chọn trình quản lý gói
+- name: Choose package manager
   ansible.builtin.debug:
     msg: "{{ ansible_facts['os_family'] | default('Debian') }}"
 ~~~
 
-**Câu hỏi:** Nếu host thực tế thuộc họ RedHat nhưng `os_family` không có, kết quả trên nguy hiểm ở đâu?
+**Question:** If the actual host belongs to the RedHat family yet `os_family` is missing, why is this dangerous?
 
-**Gợi ý:** Biểu thức có thể hiển thị `Debian` mà không có cơ sở; nếu dùng kết quả đó để cài package, playbook chọn module sai. Hãy thu thập `os_family`, kiểm tra key và từ chối hệ điều hành chưa được hỗ trợ thay vì đoán.
+**Hint:** The expression prints `Debian` without basis; if used to install packages, the playbook picks the wrong module. Gather `os_family`, verify the key, and reject unsupported operating systems instead of guessing.
 
-### Tình huống C — Dữ liệu IP không còn mới
+### Scenario C — Stale IP Data
 
-Playbook gather ở đầu play, đổi route mạng, rồi dùng `ansible_facts['default_ipv4']['address']` để viết cấu hình. Vì sao kết quả có thể sai dù Ansible không báo undefined? Cần làm gì trước khi dùng địa chỉ?
+A playbook gathers facts at play start, changes network routes, and then uses `ansible_facts['default_ipv4']['address']` to write configuration. Why can the result be wrong even though Ansible raises no undefined error? What should be done before using the address?
 
-**Gợi ý:** Fact là snapshot trước lúc đổi mạng; sau thay đổi cần bảo đảm kết nối và thu thập lại facts mạng, xác minh route/địa chỉ theo yêu cầu. Một số host có thể không có default IPv4.
+**Hint:** The fact is a snapshot taken prior to the network change; afterward, ensure connectivity, re-gather network facts, and verify routes/addresses as needed. Some hosts may lack a default IPv4 altogether.
 
-### Tình huống D — Cache và `gathering = smart`
+### Scenario D — Cache and `gathering = smart`
 
-Fact cache còn trong TTL, máy vừa được nâng cấp phiên bản OS. Playbook có `gather_facts: true`. Có thể tự tin rằng `distribution_version` mới được lấy từ host trong lần chạy này không?
+The fact cache is within TTL, and a host just underwent an OS version upgrade. A playbook has `gather_facts: true`. Can you be confident the new `distribution_version` was fetched from the host in this run?
 
-**Gợi ý:** Không. Khi chính sách gathering sử dụng cache, facts có thể được lấy lại từ cache. Cần hiểu cấu hình cache/gathering hoặc chủ động chạy `setup` để lấy dữ liệu mới trước quyết định quan trọng.
+**Hint:** No. When gathering policy uses the cache, facts may be served from cache. Understand cache/gathering settings or explicitly run `setup` to obtain fresh data before critical decisions.
 
-### Tình huống E — Facts của DB nằm ngoài `--limit`
+### Scenario E — DB Facts Outside `--limit`
 
-Playbook có play đầu gather trên `db`, play sau chạy trên `web` và đọc `hostvars['db01'].ansible_facts`. Nếu người vận hành chạy `--limit web`, điều gì xảy ra?
+A playbook has a first play gathering on `db`, and a second play running on `web` that reads `hostvars['db01'].ansible_facts`. If an operator runs with `--limit web`, what happens?
 
-**Gợi ý:** Play `db` không được chọn, nên không thể bảo đảm gather DB diễn ra. Task đọc facts DB có thể lỗi hoặc lấy từ cache cũ. Cần xác minh host của từng play, thiết kế nguồn DB endpoint tin cậy, hoặc thu thập DB trong phạm vi được phép.
+**Hint:** The `db` play is excluded, so DB gathering is not guaranteed to occur. Tasks reading DB facts may fail or read stale cached data. Verify targeted hosts for each play, design a reliable DB endpoint source, or gather DB within authorized scope.
 
-### Tự kiểm tra nhanh
+### Quick Self-Check
 
-1. Phân biệt `inventory_hostname` và `ansible_facts['distribution']` về nguồn dữ liệu.
-2. Vì sao `ansible_facts is defined` không đủ để xác minh một fact bắt buộc?
-3. Điểm khác nhau giữa “fact chưa được định nghĩa” và “fact đã định nghĩa nhưng cũ” là gì?
-4. `gather_facts: false` có ngăn việc gọi `ansible.builtin.setup` ở một task sau đó không?
-5. Khi nào nên dùng `package_facts` hoặc `service_facts` thay vì tin vào lần gather đầu play?
-6. Cache TTL 3600 giây có bảo đảm thông tin IP trong cache chính xác 3600 giây không?
+1. Distinguish `inventory_hostname` and `ansible_facts['distribution']` by data source.
+2. Why is `ansible_facts is defined` insufficient to verify a mandatory fact?
+3. What is the difference between "fact is undefined" and "fact is defined yet stale"?
+4. Does `gather_facts: false` prevent calling `ansible.builtin.setup` in a later task?
+5. When should you use `package_facts` or `service_facts` instead of trusting the initial play gather?
+6. Does a 3600-second cache TTL guarantee cached IP info stays accurate for 3600 seconds?
 
-**Đáp án gợi ý:** (1) Tên inventory đến từ tập host đã chọn, distribution là thông tin thu thập từ hệ thống. (2) Mapping có thể tồn tại nhưng thiếu key cụ thể. (3) Thiếu là không có dữ liệu để dùng; cũ là có dữ liệu nhưng không còn đúng. (4) Không; `setup` vẫn có thể chạy tường minh. (5) Khi cần hiện trạng package/service ở thời điểm gần quyết định. (6) Không, máy có thể thay đổi ngay sau khi thu thập.
+**Suggested answers:** (1) Inventory name comes from selected hosts; distribution is gathered from the system. (2) The mapping can exist while lacking a specific key. (3) Missing means no data to use; stale means data exists but is no longer accurate. (4) No; `setup` can still run explicitly. (5) When needing current package/service state right before a decision. (6) No, the machine can change immediately after gathering.
 
-**Ghi nhớ khi vận hành:** Đừng xem sự hiện diện của `ansible_facts` là bằng chứng rằng facts **đầy đủ** hoặc **mới**. Hãy xác định fact bắt buộc, thu thập đúng thời điểm, kiểm tra key và giá trị trước khi rẽ nhánh, sau đó hậu kiểm trạng thái hệ thống trên đúng các máy đã chọn.
+**Operational takeaway:** Never treat the presence of `ansible_facts` as proof that facts are **complete** or **fresh**. Identify mandatory facts, gather at the right time, validate keys and values before branching, and post-verify system state on the exact selected hosts.

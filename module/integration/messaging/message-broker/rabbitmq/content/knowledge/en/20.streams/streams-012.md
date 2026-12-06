@@ -1,35 +1,35 @@
-# Ranh giới giữa RabbitMQ Streams và một nền tảng Kafka
+# The Boundary Between RabbitMQ Streams and a Kafka Platform
 
-Một hệ thống có hàng triệu sự kiện `OrderCreated`, `OrderPaid`, `InventoryReserved` và `ShipmentDelivered` mỗi ngày có thể lưu nhật ký, phát lại dữ liệu và phục vụ nhiều nhóm đọc bằng **RabbitMQ Streams** hoặc **Apache Kafka**. Hai công nghệ ngày nay có nhiều điểm chung: append-only log, offsets, replication, batching, retention, replay, các consumer độc lập và xử lý theo partition. Chọn một trong hai chỉ bằng câu “RabbitMQ cho hàng đợi, Kafka cho streaming” là **không còn chính xác**.
+A system emitting millions of `OrderCreated`, `OrderPaid`, `InventoryReserved`, and `ShipmentDelivered` events per day can store logs, replay data, and serve multiple reader groups using **RabbitMQ Streams** or **Apache Kafka**. Today both technologies share many fundamentals: append-only logs, offsets, replication, batching, retention, replay, independent consumers, and partitioned processing. Choosing between them with a slogan like "RabbitMQ for queues, Kafka for streaming" is **no longer accurate**.
 
-Vấn đề kiến trúc thực sự là: **khi nào một RabbitMQ Stream đã đủ**, khi nào phải dùng **hệ sinh thái streaming của Kafka**, và khi nào nên **kết hợp RabbitMQ queues/streams với Kafka**? Câu trả lời phụ thuộc nhiều hơn vào **routing, retention, log compaction, tiered storage, xử lý trạng thái liên tục, CDC/connectors, giao thức tích hợp, vận hành và phạm vi bảo đảm giao dịch** hơn là bảng thông lượng quảng cáo.
+The real architectural question is: **when is a RabbitMQ Stream sufficient**, when do you need **Kafka's streaming ecosystem**, and when should you **combine RabbitMQ queues/streams with Kafka**? The answer hinges far more on **routing, retention, log compaction, tiered storage, continuous stateful processing, CDC/connectors, integration protocols, operations, and transaction boundaries** than on advertised throughput charts.
 
-Bài thuộc chương **Streams** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: xây dựng hệ thống nhắn tin bất đồng bộ qua exchange, queue, binding, routing và Java/Spring AMQP, cùng publisher confirms, consumer acknowledgement, retry, dead-letter, quorum queues, giới hạn tải, bảo mật, vận hành cluster. Chủ đề hẹp của bài là **ranh giới giữa RabbitMQ Streams và một nền tảng Kafka**; phần so sánh classic/quorum queue chỉ được dùng khi nó làm rõ quyết định.
+This lesson belongs to the **Streams** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: building asynchronous messaging via exchanges, queues, bindings, routing, and Java/Spring AMQP, along with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations. The narrow focus of this lesson is the **boundary between RabbitMQ Streams and a Kafka platform**; comparisons with classic/quorum queues appear only where they clarify the decision.
 
-> **Nguyên tắc chọn:** Bắt đầu từ **yêu cầu dữ liệu và workflow**: cần replay bao lâu, cần log compaction/tiered storage không, các reader phải join/window/stateful ở đâu, có cần broker-side routing hay không, muốn giữ một broker hay vận hành một platform mới, và sự cố nào phải chịu được. Đừng quyết định chỉ vì một bài benchmark hay vì mô hình kiến trúc đã phổ biến trong ngành.
+> **Selection principle:** Start from **data and workflow requirements**: how long replay is needed, whether log compaction or tiered storage is needed, where readers join/window/hold state, whether broker-side routing is needed, whether you want one broker or a new platform, and which failures must be tolerated. Never decide purely from a benchmark or an industry trend.
 
-## 1. Mục tiêu, phiên bản và giới hạn so sánh
+## 1. Objectives, Versions, and Comparison Scope
 
-Sau bài học, người đọc có thể:
+After this lesson, you will be able to:
 
-1. Ánh xạ **RabbitMQ stream/super stream** sang **Kafka partition/topic** mà không đồng nhất sai khái niệm.
-2. Giải thích những tính năng nền tảng **thực sự giống nhau**: append-only, offsets, replay, retention, replication, batching và page cache.
-3. Phân biệt **routing tại RabbitMQ exchange** với **Kafka topic + producer partitioning**.
-4. So sánh **age/byte retention, Kafka log compaction và tiered storage** với RabbitMQ Streams.
-5. Phân biệt **native RabbitMQ stream offset tracking, Single Active Consumer (SAC)** với **Kafka regular consumer groups** và **Kafka share groups**.
-6. Đánh giá **publisher confirms, replication, fsync, at-least-once và effectively/exactly-once** đúng phạm vi.
-7. Nhận biết khi nào **Kafka Streams, Kafka Connect, Flink, CDC connectors, schema registry** tạo giá trị mà một RabbitMQ stream log đơn thuần không cung cấp.
-8. Thiết kế **dual-publish/bridge/migration** giữa hai hệ thống mà không mất thứ tự, sự kiện hoặc nhân side effects.
-9. Đề xuất phương pháp benchmark công bằng và chọn SLO/độ bền phù hợp.
-10. Xây checklist, lab, runbook để giải thích/kiểm chứng một quyết định kiến trúc có thể vận hành được.
+1. Map **RabbitMQ streams/super streams** to **Kafka partitions/topics** without conflating distinct concepts.
+2. Explain which core capabilities are **genuinely similar**: append-only logs, offsets, replay, retention, replication, batching, and page cache.
+3. Distinguish **RabbitMQ exchange routing** from **Kafka topic + producer partitioning**.
+4. Compare **age/byte retention, Kafka log compaction, and tiered storage** against RabbitMQ Streams.
+5. Distinguish **native RabbitMQ stream offset tracking and Single Active Consumer (SAC)** from **Kafka regular consumer groups** and **Kafka share groups**.
+6. Assess **publisher confirms, replication, `fsync`, at-least-once, and effectively/exactly-once** within exact boundaries.
+7. Recognize when **Kafka Streams, Kafka Connect, Flink, CDC connectors, and schema registries** add value beyond what a plain RabbitMQ stream log provides.
+8. Design **dual-publish/bridge/migration** flows between the two systems without losing order, dropping events, or doubling side effects.
+9. Propose fair benchmarking methodology and pick appropriate SLOs and durability guarantees.
+10. Build checklists, labs, and runbooks to justify and validate an operable architectural choice.
 
-**Mốc tham chiếu (cuối năm 2026):** Tài liệu chính thức RabbitMQ 4.4 và Apache Kafka 4.4 được dùng để định hướng các khác biệt mới nhất. Kafka **share groups** đã được cung cấp ở các phiên bản Kafka hiện đại (đưa vào ở Kafka 4.2), nên kết luận “Kafka hoàn toàn không làm được work queue” là lỗi thời. Không mặc định một managed Kafka, bản Kafka cũ hoặc một RabbitMQ version cũ có mọi tính năng nêu ở bài. Các lựa chọn **cần kiểm version, license/edition, plugins, connector implementations và support matrix** khi triển khai thực tế.
+**Reference baseline (late 2026):** Official RabbitMQ 4.4 and Apache Kafka 4.4 documentation guide the latest distinctions. Kafka **share groups** are available in modern Kafka releases (introduced in Kafka 4.2), making the claim "Kafka cannot act as a work queue at all" outdated. Never assume an older managed Kafka, legacy Kafka release, or older RabbitMQ version includes every feature discussed here. Always verify **exact versions, licenses/editions, plugins, connector implementations, and support matrices** before deploying.
 
-**Chú ý tính khách quan:** Tài liệu so sánh do chính nhà phát triển RabbitMQ công bố hữu ích để hiểu RabbitMQ, nhưng có góc nhìn của sản phẩm. Các khác biệt về Kafka **log compaction, tiered storage, transaction, consumer groups, share groups** cần đối chiếu với tài liệu Apache Kafka độc lập. Phần cuối cung cấp nguồn tham khảo của cả hai.
+**Objectivity note:** Comparison articles published by RabbitMQ's maintainers are helpful for understanding RabbitMQ, yet carry a product perspective. Kafka capabilities such as **log compaction, tiered storage, transactions, consumer groups, and share groups** should be cross-checked against independent Apache Kafka documentation. References for both are provided at the end.
 
-## 2. Ranh giới cũ đã mờ: hai hệ đều xử lý được log và một phần queue
+## 2. The Old Boundary Blurred: Both Systems Handle Logs and Some Queueing
 
-Trong lịch sử:
+Historically:
 
 ```text
 RabbitMQ:
@@ -39,62 +39,62 @@ Kafka:
   topic / partition / append log / offset / retention / replay
 ```
 
-RabbitMQ bổ sung **Streams** từ 3.9 và **Super Streams** từ 3.11: append-only log bền vững, replicated, consumer non-destructive, offset, retention và partitioning. Kafka bổ sung **share groups** (KIP-932, các phiên bản Kafka 4.2+) với **per-record acquire/ack/release/reject/renew**, để nhiều share consumers chia việc mà không nhất thiết bị ràng buộc số consumer bằng số partition như regular consumer group.
+RabbitMQ added **Streams** in 3.9 and **Super Streams** in 3.11: durable, replicated append-only logs with non-destructive consumers, offsets, retention, and partitioning. Kafka added **share groups** (KIP-932, Kafka 4.2+) with **per-record acquire/ack/release/reject/renew**, letting multiple share consumers divide work without capping consumer count at partition count as regular consumer groups do.
 
-Vì thế:
+Consequently:
 
-| Câu khẳng định cũ | Thực tế hiện đại |
+| Old Claim | Modern Reality |
 | --- | --- |
-| “RabbitMQ chỉ có destructive queues” | Sai: RabbitMQ Streams giữ log và replay |
-| “Kafka không bao giờ có per-message acknowledgement” | Sai với Kafka share groups |
-| “Kafka mới có offset/partition” | Sai: RabbitMQ streams/super streams cũng có |
-| “RabbitMQ Stream là một Kafka topic hoàn toàn tương thích” | Sai: hai hệ dùng protocol, offset/group contract và feature sets khác |
-| “Kafka share group là RabbitMQ quorum queue y hệt” | Sai: share group chạy trên Kafka log, delivery state/retry/routing khác |
-| “Chọn Kafka vì nhất định nhanh hơn RabbitMQ Streams” | Không có quy luật phổ quát; phải benchmark workload đúng cấu hình |
-| “Chọn RabbitMQ vì chắc chắn tiết kiệm hơn Kafka” | Không có quy luật phổ quát; phải tính storage, operator, managed pricing, ecosystem |
+| "RabbitMQ only has destructive queues" | False: RabbitMQ Streams retain logs and replay |
+| "Kafka never has per-message acknowledgement" | False with Kafka share groups |
+| "Only Kafka has offsets and partitions" | False: RabbitMQ streams/super streams have them too |
+| "A RabbitMQ Stream is a drop-in Kafka topic" | False: protocols, offset/group contracts, and feature sets differ |
+| "A Kafka share group is identical to a RabbitMQ quorum queue" | False: share groups run over Kafka logs; delivery state, retries, and routing differ |
+| "Pick Kafka because it is always faster than RabbitMQ Streams" | No universal rule; benchmark your real workload and config |
+| "Pick RabbitMQ because it is always cheaper than Kafka" | No universal rule; include storage, operators, managed pricing, and ecosystem |
 
-### 2.1. Điểm chung thật sự
+### 2.1. Genuine Commonalities
 
-Cả RabbitMQ Streams và Kafka partitions đều dùng **append-only disk log**, **batch/chunk**, **replicas**, **offset-based reads**, **retention** và **OS page cache**; consumers có thể đọc lại dữ liệu còn giữ mà không xóa từng record. Điều này làm hai hệ **cùng thích hợp** cho nhiều workload event ingestion, log shipping và replay.
+Both RabbitMQ Streams and Kafka partitions rely on **append-only disk logs**, **batching/chunks**, **replicas**, **offset-based reads**, **retention**, and the **OS page cache**; consumers can re-read retained data without deleting individual records. That makes both **viable** for many event ingestion, log shipping, and replay workloads.
 
 ```mermaid
 flowchart LR
     P["Event Producer"] --> LOG["Replicated append-only log"]
-    LOG --> C1["Reader A<br/>offset riêng"]
-    LOG --> C2["Reader B<br/>offset riêng"]
-    LOG --> C3["Rebuild reader<br/>đọc history"]
+    LOG --> C1["Reader A<br/>own offset"]
+    LOG --> C2["Reader B<br/>own offset"]
+    LOG --> C3["Rebuild reader<br/>reads history"]
     POL["Age / size retention"] --> LOG
 ```
 
-### 2.2. Khác biệt thường xuất hiện ở các bước ngoài lưu log
+### 2.2. Differences Emerge Outside Basic Log Storage
 
-Ứng dụng hiếm khi chỉ cần “đưa byte vào log và lấy byte ra”. Hãy hỏi:
+Applications rarely only "append bytes to a log and read bytes back." Ask:
 
-- Ai quyết định event **đi tới đích nào**? Broker exchange/bindings, hay producer chọn topic/partition?
-- Có cần **giữ giá trị cuối theo key**, hay chỉ dọn dữ liệu theo age/bytes?
-- Dữ liệu nhiều tháng/năm sẽ ở **disk broker** hay **object storage**?
-- Có phải thực hiện **join/window/aggregate/state store** liên tục với fault recovery?
-- Các hệ nguồn/sink có connector được vận hành và hỗ trợ không?
-- Một message là **lịch sử sự kiện** hay một **công việc độc lập phải hoàn tất**?
-- Cần transaction giữa **read offsets và output records** hay chỉ idempotent business effect?
+- Who decides **where each event goes**? Broker exchanges/bindings, or the producer choosing topic/partition?
+- Do you need to **keep only the latest value per key**, or only prune by age/bytes?
+- Will months/years of data live on **broker disks** or **object storage**?
+- Must you compute continuous **joins, windows, aggregations, and state stores** with fault recovery?
+- Are production-supported **source/sink connectors** available for your systems?
+- Is a message **event history** or an **independent task that must complete**?
+- Do you need transactions coupling **read offsets with output records**, or merely idempotent business effects?
 
-Đây mới là những điểm tạo ranh giới kiến trúc đáng tin.
+These questions define the reliable architectural boundary.
 
-## 3. Mapping topology: RabbitMQ stream, super stream và Kafka topic/partition
+## 3. Topology Mapping: RabbitMQ Stream/Super Stream vs. Kafka Topic/Partition
 
-Hai công nghệ có đối tượng tương ứng, nhưng không phải ánh xạ 1–1 hoàn toàn:
+Both technologies have analogous concepts, yet not a strict 1-to-1 equivalence:
 
-| RabbitMQ | Kafka | Tương đồng | Điểm khác |
+| RabbitMQ | Kafka | Similarity | Difference |
 | --- | --- | --- | --- |
-| **Stream** | **Topic partition** | Một replicated append log với offsets | RabbitMQ stream là logical object **có tên riêng**, Kafka partition thuộc topic |
-| **Super stream** | **Partitioned topic** | Một logic stream chia nhiều partitions | Super stream xây từ các stream riêng và routing topology |
-| **Stream offset** | **Partition offset** | Vị trí trong log/partition | Namespace, cách truy xuất/checkpoint khác; **không chuyển số offset** nguyên vẹn giữa hệ |
-| Native stream **consumer name/SAC** | **Regular consumer group** | Đọc có tổ chức, tiếp nối xử lý theo partition | Không tương đương hoàn toàn về rebalance/ownership, checkpoint semantics |
-| RabbitMQ `messageId` / publishing ID | Kafka key / producer sequence | Giúp correlation/dedup khi dùng đúng | `messageId` là business/event property, Kafka key dùng partitioning/compaction, producer sequence là thứ khác |
-| RabbitMQ exchange + binding | Kafka topic/subscription/producer partitioning | Xác định record tới ai | Broker routing vs producer-side topic/partition choice |
-| RabbitMQ Management UI/vhost | Kafka cluster/topic ACL/quotas | Cô lập tài nguyên truy cập | Vhost là namespace broker rõ ràng; Kafka thường dùng naming/ACL/quota conventions |
+| **Stream** | **Topic partition** | One replicated append log with offsets | A RabbitMQ stream is a standalone **named** logical object; a Kafka partition belongs to a topic |
+| **Super stream** | **Partitioned topic** | One logical stream split into partitions | Built out of separate physical streams plus routing topology |
+| **Stream offset** | **Partition offset** | Position within log/partition | Different namespaces and checkpoint APIs; **never transfer raw offset numbers** across platforms |
+| Native stream **consumer name/SAC** | **Regular consumer group** | Coordinated reading, partition-level resume | Not identical in rebalance ownership or checkpoint semantics |
+| RabbitMQ `messageId` / publishing ID | Kafka key / producer sequence | Aid correlation/dedup when used properly | `messageId` is an event property; Kafka keys control partitioning/compaction; producer sequences are separate |
+| RabbitMQ exchange + binding | Kafka topic/subscription/producer partitioning | Determines which destination gets records | Broker-side routing vs. producer-side topic/partition selection |
+| RabbitMQ Management UI / vhost | Kafka cluster/topic ACLs/quotas | Resource access isolation | Vhosts are explicit broker namespaces; Kafka uses topic naming/ACL/quota conventions |
 
-### 3.1. Kiến trúc một dòng sự kiện ở RabbitMQ
+### 3.1. Event Flow Architecture in RabbitMQ
 
 ```mermaid
 flowchart TB
@@ -108,9 +108,9 @@ flowchart TB
     Q2 --> A
 ```
 
-**Lưu ý:** Khi publish qua native RabbitMQ Stream protocol, client có thể **ghi trực tiếp vào stream leader**, không cần đi qua exchange trên đường publish native đó. Exchange/bindings vẫn quan trọng khi các ứng dụng AMQP/MQTT/STOMP khác route cùng events tới stream. Super stream sử dụng topology routing của RabbitMQ, nhưng native client che phần chi tiết khi sử dụng abstraction của nó.
+**Note:** when publishing over the native RabbitMQ Stream protocol, clients can **write directly to the stream leader** without passing through an exchange on that native publish path. Exchanges and bindings still matter when AMQP/MQTT/STOMP apps route the same events into streams. Super streams rely on RabbitMQ routing topology, though the native client hides those details behind its abstraction.
 
-### 3.2. Kiến trúc một topic ở Kafka
+### 3.2. Topic Architecture in Kafka
 
 ```mermaid
 flowchart TB
@@ -123,11 +123,11 @@ flowchart TB
     P2 --> A
 ```
 
-Kafka producer partitioner chọn partition theo key hoặc policy; records trong một partition có thứ tự append. RabbitMQ super stream publisher cũng có thể dùng **partition key stable**. Hai hệ **không bảo đảm total ordering xuyên các partitions**.
+The Kafka producer partitioner selects a partition by key or policy; records inside one partition preserve append order. RabbitMQ super stream publishers likewise accept a **stable partition key**. Neither guarantees **total ordering across partitions**.
 
-### 3.3. Không chuyển offset số giữa hai nền tảng
+### 3.3. Never Carry Numeric Offsets Across Platforms
 
-Ví dụ một event `evt-42` nằm ở:
+Suppose event `evt-42` sits at:
 
 ```text
 RabbitMQ:
@@ -137,11 +137,11 @@ Kafka:
   topic orders.events, partition=3, offset=98172
 ```
 
-Hai offsets là **vị trí lưu trữ tại hai hệ khác nhau**, không phải domain event ID. Khi chuyển nền tảng, cần mapping/ledger theo **stable eventId** và source checkpoint, không cố dùng “RabbitMQ offset 251” làm Kafka offset 251.
+These two offsets are **storage coordinates inside two separate systems**, not domain event IDs. When migrating platforms, track progress via a mapping/ledger keyed by **stable `eventId`** and source checkpoints—never take "RabbitMQ offset 251" and pass it as Kafka offset 251.
 
-## 4. Điểm ranh giới số một: broker-side routing vs producer-side topic choice
+## 4. Boundary #1: Broker-Side Routing vs. Producer-Side Topic Choice
 
-RabbitMQ có lợi thế của mô hình **exchange/binding**: một producer publish một envelope và broker quyết định đích theo direct/topic/fanout/headers/filtering. Thêm một subscriber hoặc điều chỉnh binding có thể không cần producer đổi code.
+RabbitMQ excels at the **exchange/binding** model: a producer publishes one envelope and the broker routes to targets by direct/topic/fanout/headers/filtering rules. Adding a subscriber or tuning bindings often requires zero producer code changes.
 
 ```text
 RabbitMQ:
@@ -152,7 +152,7 @@ RabbitMQ:
      → marketing.events stream
 ```
 
-Với Kafka thường là:
+With Kafka, the typical flow is:
 
 ```text
 Kafka:
@@ -163,30 +163,30 @@ Kafka:
      → Marketing consumer group subscribes topic
 ```
 
-Kafka regular consumers có thể subscribe **topic names hoặc topic-name regex**, nhưng đó **không** là broker-side routing theo message headers hoặc RabbitMQ wildcard routing key. Nếu mỗi group chỉ cần 2% records trong một topic, client thường vẫn **fetch/filter** dữ liệu lớn hơn, hoặc dùng Kafka Streams/Flink xử lý thành **derived topic**. RabbitMQ Streams hỗ trợ **broker-side stream filtering** trên các versions/native interfaces phù hợp, có thể tiết kiệm network khi mỗi reader quan tâm một tập records nhỏ.
+Kafka regular consumers can subscribe to **topic names or topic-name regexes**, which is **not** broker-side routing by message headers or RabbitMQ wildcard routing keys. If each group only wants 2% of a topic's records, clients still typically **fetch and filter** larger streams or run Kafka Streams/Flink to emit **derived topics**. RabbitMQ Streams support **broker-side stream filtering** on compatible versions/native interfaces, saving network traffic when readers care about small subsets.
 
-### 4.1. Chi phí routing thay đổi theo workload
+### 4.1. Routing Cost Varies by Workload
 
-| Tình huống | RabbitMQ Streams + exchange | Kafka |
+| Scenario | RabbitMQ Streams + Exchange | Kafka |
 | --- | --- | --- |
-| Nhiều loại events, subscribers chỉ quan tâm subset nhỏ | Exchange bindings/broker-side filtering có thể hữu ích | Topic design/regex/filter stream processor có thể cần |
-| Producer chủ yếu ghi một event bus chung | Cả hai làm được | Cả hai làm được |
-| Cần deterministic partition by orderId | Super stream partition key | Topic partition key |
-| Cần thay đổi routing khi subscriber mới xuất hiện | Metadata binding có thể cập nhật | Subscriber thêm group/topic; derived topic khi cần selective routing |
-| Multi-protocol clients MQTT/AMQP/STOMP | RabbitMQ tích hợp gateway/protocols | Kafka cần clients/bridges/connectors ngoài lõi |
-| Mỗi message được xử lý theo priority/TTL/complex DLX | Dùng RabbitMQ **queues** thay vì stream | Kafka **share groups** hỗ trợ một phần queueing; không cung cấp toàn bộ RabbitMQ toolkit |
+| Many event types; subscribers want small subsets | Exchange bindings / broker-side filtering can help | Topic layout, regex, or filter stream processors needed |
+| Producers mainly write to one shared event bus | Both handle cleanly | Both handle cleanly |
+| Need deterministic partitioning by `orderId` | Super stream partition key | Topic partition key |
+| Need to change routing when a new subscriber arrives | Update binding metadata | Subscriber adds group/topic; derived topic if selective routing needed |
+| Multi-protocol clients (MQTT/AMQP/STOMP) | RabbitMQ provides native protocol gateways | Kafka needs external clients/bridges/connectors |
+| Per-message work priority / TTL / complex DLX | Use RabbitMQ **queues** instead of streams | Kafka **share groups** cover some queueing, not the full RabbitMQ toolkit |
 
-### 4.2. Đừng kết luận RabbitMQ luôn ít dữ liệu copy hơn
+### 4.2. Never Assume RabbitMQ Always Copies Less Data
 
-Nếu exchange route một event tới **ba streams khác nhau**, broker có thể lưu ba bản sao ở ba data structures. Nếu giữ **một stream chung**, nhiều consumers có thể đọc cùng log. Với Kafka, một topic chung cũng cho nhiều groups đọc cùng partition log. Chi phí phải tính **số đích thật, replicas, throughput đọc, khả năng lọc và retention**.
+If an exchange routes one event into **three distinct streams**, the broker stores three copies across three data structures. Keeping **one shared stream** lets multiple consumers read the same log. Likewise in Kafka, one shared topic lets multiple groups read the same partition logs. Compare **actual target count, replicas, read throughput, filtering, and retention**.
 
-### 4.3. Native stream protocol và giới hạn interoperability
+### 4.3. Native Stream Protocol and Interoperability Limits
 
-RabbitMQ hỗ trợ AMQP 0-9-1/AMQP 1.0/MQTT/STOMP và native Stream protocol; hệ thống có thể route messages từ nhiều protocols vào stream. Nhưng **không có nghĩa Kafka clients có thể kết nối trực tiếp vào RabbitMQ stream** bằng `bootstrap.servers`: RabbitMQ không cung cấp Kafka wire protocol như một broker Kafka-compatible mặc định. Khi chuyển ứng dụng dùng Kafka client sang RabbitMQ, phải dùng thư viện/protocol phù hợp hoặc bridge.
+RabbitMQ supports AMQP 0-9-1, AMQP 1.0, MQTT, STOMP, and the native Stream protocol, allowing messages from multiple protocols to route into streams. However, **Kafka clients cannot connect directly to a RabbitMQ stream** using `bootstrap.servers`: RabbitMQ does not speak the Kafka wire protocol out of the box. Migrating a Kafka-client app to RabbitMQ requires switching client libraries/protocols or deploying a bridge.
 
-## 5. Partitioning và ordering: đều phải thiết kế key
+## 5. Partitioning and Ordering: Both Require Key Design
 
-Một producer phát:
+A producer emits:
 
 ```text
 OrderCreated(orderId=42, version=1)
@@ -194,11 +194,11 @@ OrderPaid(orderId=42, version=2)
 OrderShipped(orderId=42, version=3)
 ```
 
-Muốn các events cùng order đi tới một log có thứ tự, hãy dùng **stable partitioning key `orderId`** ở Kafka và tương ứng ở RabbitMQ super stream. Không để request bất kỳ chọn random partition cho từng event của cùng order.
+To place all events for the same order in one ordered log, use a **stable partitioning key `orderId`** in Kafka and equivalently in a RabbitMQ super stream. Never let random selection pick a partition per event for the same order.
 
-### 5.1. Per-partition order không phải business commit order
+### 5.1. Per-Partition Order Is Not Business Commit Order
 
-Ngay cả khi offset order đúng:
+Even with valid log offsets:
 
 ```text
 offset 100: version 1
@@ -206,59 +206,59 @@ offset 101: version 2
 offset 102: version 3
 ```
 
-Consumer dùng thread pool có thể **commit version 3 trước version 2** nếu xử lý song song. Cần version gate/contiguous checkpoint, hoặc single-threaded xử lý mỗi partition khi order quan trọng.
+A consumer using a thread pool can **commit version 3 before version 2** when executing concurrently. Use version gates and contiguous checkpoints, or single-threaded processing per partition where order matters.
 
-### 5.2. Tăng partitions là quyết định migration
+### 5.2. Adding Partitions Is a Migration Decision
 
-Kafka và RabbitMQ super streams đều chịu ảnh hưởng khi thay số partitions:
+Both Kafka and RabbitMQ super streams feel the impact of changing partition counts:
 
-- Mapping `key → partition` có thể thay đổi.
-- Các events mới của cùng key có thể chuyển partition khác nếu policy thay.
-- **Ordering xuyên thời điểm reshard/repartition** cần thiết kế riêng.
-- Checkpoint và consumer group ownership thay đổi.
-- Rebalance/leader movement tạo pause/replay và có thể tăng duplicate side effects.
+- `key → partition` mappings can shift.
+- Newer events for the same key can land in a different partition if routing policy changes.
+- **Ordering across a reshard/repartition boundary** needs explicit handling.
+- Checkpoints and consumer-group ownership change.
+- Rebalances/leader moves cause pauses, replays, and potential duplicate side effects.
 
-**Không tăng partitions ngay giữa incident để “sửa ordering”** mà chưa đánh giá migration/partition key contract.
+**Never add partitions mid-incident to "fix ordering"** without evaluating migration and partition-key contracts.
 
-### 5.3. Consumer parallelism
+### 5.3. Consumer Parallelism
 
-Kafka **regular consumer group** thường có tối đa một active consumer owner cho mỗi partition tại thời điểm nhất định, nên xử lý cùng một group bị giới hạn bởi partition count (chưa tính async dispatch bên trong consumer). RabbitMQ super stream **SAC per partition** cung cấp mô hình single active consumer có tính liên tục; nhưng group semantics, offset tracking/rebalancing không phải API tương thích Kafka.
+A Kafka **regular consumer group** normally assigns at most one active consumer owner per partition at a time, bounding group parallelism to partition count (excluding internal async dispatch). RabbitMQ super stream **SAC per partition** provides single-active continuity per partition, though its group semantics, offset tracking, and rebalancing are not Kafka-protocol compatible.
 
-Kafka **share groups** có thể cho **nhiều consumers cùng chia records trong một partition** theo cơ chế record acquisition, đổi lại không cam kết xử lý một chuỗi record tuyệt đối tuần tự như regular consumer group. Đừng so sánh Kafka chỉ dựa trên regular groups rồi kết luận “không thể dùng 100 workers với 10 partitions” trong mọi chế độ.
+Kafka **share groups** let **multiple consumers share records within one partition** via record acquisition, trading away strict sequential per-partition processing offered by regular groups. Do not compare Kafka solely via regular groups and claim "you can never run 100 workers on 10 partitions" across all modes.
 
-## 6. Bảng tổng quan: chọn theo năng lực, không theo thương hiệu
+## 6. Overview Matrix: Choose by Capability, Not Brand
 
-| Tiêu chí | RabbitMQ Streams / Super Streams | Apache Kafka / hệ sinh thái |
+| Criterion | RabbitMQ Streams / Super Streams | Apache Kafka / Ecosystem |
 | --- | --- | --- |
-| Append-only log, replay, offsets | Có | Có |
-| Replicated log | Có | Có |
-| Retention age/bytes | Có | Có |
-| Multi-group fan-out | Có | Có |
+| Append-only log, replay, offsets | Yes | Yes |
+| Replicated log | Yes | Yes |
+| Age/byte retention | Yes | Yes |
+| Multi-group fan-out | Yes | Yes |
 | Partitioning | Super streams | Topic partitions |
-| Streaming native producer dedup | Named producer + monotonic publishing ID | Idempotent producer + producer ID/sequence |
-| Offset tracking | Named native consumer/broker offset store hoặc external | Consumer-group offsets hoặc external |
-| Per-key latest-value retention / log compaction | **Không có Kafka-style log compaction** | Có `cleanup.policy=compact` |
-| Tiered remote log storage | Không phải core stream retention vào remote object store | Có tiered storage **khi cấu hình backend hỗ trợ** |
-| Kafka Streams DSL/Processor API | Không có Kafka Streams tích hợp | Có library Kafka Streams |
-| Kafka Connect connector ecosystem | Cần connector/bridge bên ngoài, số lượng khác | Rộng, tùy connectors |
-| Stateful joins/window/materialized views | Ứng dụng/Spark/Flink/processor bổ sung | Kafka Streams/Flink/ksqlDB/other ecosystem |
-| Exchange wildcard/header routing | Có khi dùng RabbitMQ routing | Không có native exchange/binding |
-| AMQP/MQTT/STOMP ingress | Có | Cần gateways/bridges |
-| Queue-style per-message work/TTL/DLX | Dùng RabbitMQ classic/quorum queues | Kafka share groups làm một phần; không trùng tính năng |
-| Native Kafka protocol clients | Không | Có |
-| Kafka group rebalance API ecosystem | Không tương thích | Có |
-| Multi-tenant isolation | RabbitMQ vhost/user permissions + quotas | Topic/ACL/quotas, managed platform features |
-| Ops tooling | Management UI/HTTP API, RabbitMQ CLI/Prometheus | Kafka CLI, JMX/Prometheus exporters, third-party/managed UI |
-| Backups/DR | Cần thiết kế theo broker/edition | MirrorMaker 2, cluster linking/vendor offerings |
-| Throughput/latency “tốt hơn mặc định” | **Không thể kết luận** | **Không thể kết luận** |
+| Native streaming producer dedup | Named producer + monotonic publishing ID | Idempotent producer + producer ID/sequence |
+| Offset tracking | Named native consumer/broker store or external | Consumer-group offsets or external |
+| Per-key latest-value retention / log compaction | **No Kafka-style log compaction** | `cleanup.policy=compact` |
+| Tiered remote log storage | Not core stream retention into remote object store | Tiered storage **when backed by supported storage manager** |
+| Kafka Streams DSL / Processor API | No built-in Kafka Streams engine | Kafka Streams library |
+| Kafka Connect connector ecosystem | Needs external connectors/bridges; smaller catalog | Broad, depending on connectors |
+| Stateful joins / windows / materialized views | Application or external Spark/Flink processor | Kafka Streams / Flink / ksqlDB / ecosystem |
+| Exchange wildcard/header routing | Yes via RabbitMQ routing | No native exchange/binding model |
+| AMQP/MQTT/STOMP ingress | Built-in | Needs external gateways/bridges |
+| Queue-style per-message work / TTL / DLX | Use RabbitMQ classic/quorum queues | Kafka share groups cover part; different feature set |
+| Native Kafka protocol clients | No | Yes |
+| Kafka group rebalance API ecosystem | Not compatible | Yes |
+| Multi-tenant isolation | RabbitMQ vhosts/user permissions + quotas | Topic/ACL/quotas, managed platform controls |
+| Ops tooling | Management UI/HTTP API, RabbitMQ CLI/Prometheus | Kafka CLI, JMX/Prometheus exporters, third-party/managed UIs |
+| Backups/DR | Designed per broker/edition | MirrorMaker 2, cluster linking, vendor offerings |
+| "Faster by default" throughput/latency | **Cannot be claimed universally** | **Cannot be claimed universally** |
 
-**Đọc bảng đúng:** “Kafka có” không đồng nghĩa tính năng được bật mặc định hoặc miễn phí về vận hành; “RabbitMQ không có” có thể chỉ có nghĩa **không có trong core stream** nhưng ứng dụng vẫn tích hợp engine/connector bên ngoài để đạt mục tiêu. Phải kiểm **bản sản phẩm, connector, storage plugin và giấy phép** cho từng phương án.
+**Read the table fairly:** "Kafka has X" does not mean X is enabled by default or operationally free; "RabbitMQ lacks X" often means **absent from core streams** while achievable via external engines/connectors. Check **product editions, connectors, storage plugins, and licenses** for every option.
 
-## 7. Ranh giới lớn: Kafka log compaction khác RabbitMQ stream retention
+## 7. Major Boundary: Kafka Log Compaction vs. RabbitMQ Stream Retention
 
-Một stream của RabbitMQ giữ **các bản ghi append** cho tới khi bị loại theo **retention tuổi/dung lượng** trên các segments. Kafka cũng hỗ trợ delete retention, nhưng còn có **log compaction**: khi bật `cleanup.policy=compact`, hệ thống có thể giữ lại **giá trị mới nhất theo key** trong log, cho phép dựng lại một **keyed changelog** với dấu vết cuối cùng của từng key.
+A RabbitMQ stream keeps **appended records** until segments are pruned by **age/byte retention**. Kafka supports delete retention too, plus **log compaction**: with `cleanup.policy=compact`, Kafka retains **the latest value per key** in the log, enabling a **keyed changelog** preserving the latest state for each key.
 
-### 7.1. Hai retention models
+### 7.1. Two Retention Models
 
 ```text
 Input events:
@@ -269,43 +269,43 @@ Input events:
   (user-8, tombstone/null)
 
 RabbitMQ stream (age/bytes retention):
-  Giữ các records cho tới khi segments cũ bị loại.
-  Không tự xóa riêng bản (user-7,email=a) vì có bản mới.
+  Keeps records until old segments are pruned.
+  Does not individually remove (user-7,email=a) when a newer value arrives.
 
 Kafka compacted topic:
-  Có thể dọn bản cũ của user-7 và user-8 theo key,
-  giữ giá trị mới nhất cho user-7 và user-9,
-  xử lý tombstone theo thời hạn/chính sách phù hợp.
+  Log cleaner can drop older records for user-7 and user-8 by key,
+  keep the latest value for user-7 and user-9,
+  and handle tombstones per configured retention policy.
 ```
 
-Kafka compaction **không diễn ra tức thời mỗi lần append**, không phải một `UPDATE` trên topic, và các versions cũ có thể còn trong lúc cleaner chưa chạy. Tombstone cũng có retention riêng (`delete.retention.ms`), nên phải hiểu điều kiện replay và snapshot consistency khi compaction.
+Kafka compaction **does not run instantaneously on every append**, is not an in-place `UPDATE`, and old versions remain visible until cleaner passes run. Tombstones also have separate retention (`delete.retention.ms`), so replay and snapshot consistency must account for compaction rules.
 
-### 7.2. Tình huống thực sự cần compaction
+### 7.2. When Compaction Genuinely Matters
 
-- **CDC state changelog:** một bản ghi đại diện trạng thái mới nhất của `customerId`/`productId`/`inventorySku`.
-- **Rebuild cache/projection** từ các records cuối của từng key mà không giữ mọi intermediate event.
-- **Kafka Streams changelog topics** giúp phục hồi state store theo keyed updates.
-- **KTables/materialized views** từ keyed topic updates.
+- **CDC state changelogs:** one record representing the latest state of `customerId`/`productId`/`inventorySku`.
+- **Rebuilding caches/projections** from the latest record per key without retaining every intermediate update.
+- **Kafka Streams changelog topics** backing stateful store recovery.
+- **KTables / materialized views** built from keyed topic updates.
 
-Nếu yêu cầu là **audit bất biến đầy đủ**: ai thay đổi trường nào và khi nào, thì **compaction có thể là lựa chọn sai** vì xóa intermediate historical values. Cần event history đầy đủ hoặc audit archive riêng.
+If you need an **immutable full audit trail**—who changed which field and when—**compaction can be the wrong choice** because it removes intermediate values. Use full event history or a separate audit archive.
 
-### 7.3. RabbitMQ Streams có thể thay thế bằng cách nào?
+### 7.3. How Can RabbitMQ Streams Address Keyed State?
 
-Không có built-in Kafka-compatible compaction switch trên RabbitMQ Stream. Có các hướng:
+RabbitMQ Streams have no built-in Kafka-compatible compaction toggle. Alternatives:
 
-1. **Giữ event log trong stream**, consumer xây **PostgreSQL/Redis materialized projection** (upsert theo key), có snapshot/backup.
-2. **Giữ stream chỉ cho cửa sổ events**, chuyển full history sang object storage/data lake để về sau rebuild.
-3. **Viết job rút gọn** tạo một **stream mới** chứa snapshot/key-state, có version và atomic cutover cho consumer.
-4. Dùng Kafka compacted topic khi **compaction là primitive cốt lõi**, nhiều systems cần CDC changelog trong hệ Kafka.
+1. **Keep the event log in a stream**, while consumers build a **PostgreSQL/Redis materialized projection** (upserting by key) with snapshots/backups.
+2. **Use the stream for a recent event window** and export full history to object storage/data lakes for rebuilds.
+3. **Run a compaction/snapshot job** producing a **new stream** of keyed snapshots with versioning and atomic consumer cutover.
+4. Adopt a Kafka compacted topic when **compaction is a core primitive** shared by multiple consumers in a Kafka ecosystem.
 
-Không nên coi việc tạo snapshot mới bằng một scheduled job là **cùng ngữ nghĩa và chi phí** với log compaction được broker hỗ trợ sẵn. Nó có thêm ownership, storage, consistency/cutover và kiểm soát lỗi.
+Never equate running a scheduled snapshot job with broker-native log compaction in semantics or cost—it adds ownership, storage, cutover consistency, and error handling.
 
-### 7.4. Cấu hình minh họa
+### 7.4. Illustrative Configurations
 
 Kafka:
 
 ```properties
-# Topic-level: semantics minh họa, không phải file broker config.
+# Topic-level: illustrative semantics, not a complete broker config.
 cleanup.policy=compact
 min.cleanable.dirty.ratio=0.5
 delete.retention.ms=86400000
@@ -318,16 +318,16 @@ x-queue-type=stream
 x-max-age=7D
 x-max-length-bytes=50000000000
 
-# Không có x-cleanup-policy=compact tương đương.
+# No equivalent x-cleanup-policy=compact option.
 ```
 
-**Điểm ranh giới:** nếu nhiều consumers cần một changelog keyed compacted **với broker-native retention theo key**, Kafka đáng cân nhắc. Nếu chỉ cần **event history trong 7–30 ngày rồi downstream tự build projections**, RabbitMQ Streams có thể đủ.
+**Boundary takeaway:** if many consumers need a **broker-managed keyed compacted changelog**, Kafka stands out. If you need **7–30 days of event history and downstreams maintain their own projections**, RabbitMQ Streams can suffice.
 
-## 8. Ranh giới lớn: tiered storage và lịch sử lâu năm
+## 8. Major Boundary: Tiered Storage and Multi-Year History
 
-RabbitMQ stream retention hiện dựa vào **local broker storage**, theo age/bytes và segment cleanup. Apache Kafka có **tiered storage** (remote log storage): segments đã đóng có thể chuyển sang **remote object storage** qua một backend triển khai, trong khi local disk giữ một cửa sổ nóng. Đây là lợi thế đáng kể khi dữ liệu phải được replay **nhiều tháng hoặc nhiều năm** với chi phí lưu trữ/capacity của broker hợp lý.
+RabbitMQ stream retention currently relies on **local broker storage**, pruning closed segments by age or bytes. Apache Kafka supports **tiered storage** (remote log storage): closed segments can offload to **remote object storage** via a storage backend while local disks hold a hot window. This is a strong advantage when data must stay replayable for **months or years** at manageable broker disk cost.
 
-### 8.1. Kiến trúc tiered
+### 8.1. Tiered Architecture
 
 ```mermaid
 flowchart LR
@@ -338,20 +338,20 @@ flowchart LR
     C2 --> R
 ```
 
-Trong **Apache Kafka self-managed**, tiered storage **không được bật mặc định**, và tài liệu Apache Kafka 4.4 yêu cầu **RemoteStorageManager implementation** cung cấp bởi operator/vendor (không có backend object-store ready-made tích hợp out-of-the-box trong Apache Kafka core). Các managed Kafka platforms có thể cung cấp triển khai riêng với giá và semantics khác.
+In **self-managed Apache Kafka**, tiered storage is **disabled by default**, and Apache Kafka 4.4 docs require an operator/vendor-supplied **`RemoteStorageManager` implementation** (core Apache Kafka does not ship an out-of-the-box ready-made object-store backend). Managed Kafka platforms may provide built-in backends with their own pricing and semantics.
 
-### 8.2. Quy tắc lưu trữ cần tính
+### 8.2. Storage Rules to Account For
 
-Kafka (đại ý):
+Kafka (conceptual):
 
 ```text
-remote.log.storage.system.enable=true  # trên cluster, khi backend đã được provision
-remote.storage.enable=true             # trên topic phù hợp
-local.retention.ms                     # cửa sổ local hot
-retention.ms                           # cửa sổ retained tổng theo policy
+remote.log.storage.system.enable=true  # cluster-wide, once backend is provisioned
+remote.storage.enable=true             # per eligible topic
+local.retention.ms                     # local hot window
+retention.ms                           # total policy retention window
 ```
 
-Không bật các properties này trong production chỉ vì ví dụ: phải cấu hình remote store connector, metadata manager, credentials, encryption, lifecycle policies, version compatibility, error recovery và backup/DR.
+Never enable these flags in production blindly from an example: you must provision the remote store connector, metadata manager, credentials, encryption, lifecycle policies, version compatibility, error recovery, and backup/DR.
 
 RabbitMQ Streams:
 
@@ -360,11 +360,11 @@ retained segments → local disk of stream members
 oldest segments   → removed by age/bytes retention
 ```
 
-Nếu cần history lâu hơn retention broker, nên **archive events** sang object store/data lake ngoài RabbitMQ, rồi có cơ chế replay/rebuild riêng. Đây là kiến trúc hợp lệ, nhưng không tương đương hoàn toàn việc Kafka consumers fetch trực tiếp historical offsets từ remote tier.
+When history must outlive broker retention, **archive events** to object storage or a data lake outside RabbitMQ with a dedicated replay/rebuild mechanism. That is a valid pattern, though not identical to Kafka consumers fetching historical offsets seamlessly from a remote tier.
 
-### 8.3. Ví dụ sizing
+### 8.3. Sizing Example
 
-Giả sử:
+Suppose:
 
 ```text
 Ingress:   20,000 events/s
@@ -372,7 +372,7 @@ Average:   1,000 logical bytes/event
 Retention: 90 days
 ```
 
-Ước lượng logical bytes:
+Logical byte estimate:
 
 \[
 20,000 \times 1,000 \times 90 \times 86,400
@@ -380,86 +380,86 @@ Retention: 90 days
 \approx 155.5\ \mathrm{TB}
 \]
 
-Nếu replication factor 3, local replication footprint có thể tăng lên xấp xỉ **466.6 TB** trước khi tính compression, indexes, segment overhead, slack/operating capacity và peaks. Đây là **mô hình giả định**, không phải đặc điểm của RabbitMQ/Kafka. Dữ liệu có thể nén tốt hơn, nhiều producers có batch/compression khác; phải đo kích thước thực.
+At replication factor 3, local replicated footprint reaches roughly **466.6 TB** before compression, indexes, segment overhead, operating slack, and bursts. This is a **hypothetical calculation**, not a fixed property of RabbitMQ or Kafka. Real payloads may compress heavily, and producer batching/codecs vary; always measure real sizes.
 
-Khi cần giữ 90 ngày ở quy mô này, **lưu mọi replica 90 ngày trên disk brokers** có thể tốn hơn **hot tier + remote tier**; đây là lý do xem Kafka/tiered storage hoặc giải pháp archive. Ngược lại, workload **5 GB/ngày giữ 7 ngày** thường có thể dùng RabbitMQ Streams trên cluster đã có với vận hành đơn giản hơn so với đưa thêm một Kafka platform.
+Retaining 90 days at this scale across **three local broker disk copies** can cost much more than a **hot tier + remote object tier**—one reason teams turn to Kafka tiered storage or external archives. Conversely, **5 GB/day kept for 7 days** often runs cleanly on an existing RabbitMQ Streams cluster with far less operational overhead than introducing a second Kafka platform.
 
-### 8.4. Tiered storage cũng không phải archive vĩnh viễn
+### 8.4. Tiered Storage Is Not Permanent Archival Either
 
-- Retention tổng vẫn **xóa segments** khi quá age/size.
-- Remote object store có lifecycle, permission, outage và egress cost.
-- Backfill từ remote tier có thể chậm/đắt hơn đọc page cache local.
-- Schema/data contract/PII deletion/compliance không được Kafka tự xử lý.
-- Disaster recovery ngoài một cluster vẫn cần replication/backup/restore plan.
+- Total retention still **deletes segments** once total age/size expires.
+- Remote object stores have lifecycles, permissions, outages, and egress fees.
+- Backfills from the remote tier can be slower or costlier than local page-cache reads.
+- Schema governance, PII erasure, and compliance are not solved automatically by Kafka.
+- Disaster recovery across regions still requires replication/backup/restore plans.
 
-**Ranh giới:** Lịch sử dài hạn và nhiều nhóm cần replay qua **Kafka offsets** là tín hiệu mạnh cho Kafka + tiered. Lịch sử ngắn hạn/đã có archive pipeline có thể làm RabbitMQ Streams vẫn phù hợp.
+**Boundary:** long history replayed directly via **Kafka offsets** across many teams strongly favors Kafka + tiered storage. Short-term history or an existing external archive pipeline can keep RabbitMQ Streams suitable.
 
-## 9. Consumer model: native stream readers, Kafka consumer groups và share groups
+## 9. Consumer Models: Native Stream Readers, Kafka Consumer Groups, and Share Groups
 
-Đừng gộp mọi người đọc vào khái niệm “consumer group”. Cần phân biệt **ba chế độ**:
+Never lump every consumer model into one phrase "consumer group." Distinguish **three modes**:
 
-### 9.1. RabbitMQ native stream readers
+### 9.1. RabbitMQ Native Stream Readers
 
-- Một consumer có thể attach tại `first`, `last`, `next`, offset cụ thể hoặc timestamp/offset specification.
-- Consumers **đọc non-destructively**, mỗi consumer/group tự duy trì checkpoint.
-- Native client hỗ trợ **broker-side offset tracking** với stable consumer name, hoặc app lưu offset riêng.
-- **Single Active Consumer** (SAC) cho stream/partition có thể giúp **một active reader trong nhóm**, duy trì continuity khi instance thay đổi.
-- **Super streams** là tập nhiều partition streams; có consumer coordination trên native client nhưng **không phải Kafka group coordinator protocol**.
+- Attach at `first`, `last`, `next`, a specific offset, or a timestamp/offset spec.
+- Consumers **read non-destructively**; each consumer/group manages its own checkpoint.
+- Native client supports **broker-side offset tracking** via a stable consumer name, or external app offset stores.
+- **Single Active Consumer (SAC)** per stream/partition maintains **one active reader per group** for continuity across instance changes.
+- **Super streams** compose multiple partition streams with native client coordination, **not the Kafka group coordinator protocol**.
 
-### 9.2. Kafka regular consumer groups
+### 9.2. Kafka Regular Consumer Groups
 
-- Mỗi group có offset positions riêng cho từng `(topic, partition)`.
-- Một partition thường được **gán cho một consumer trong group** tại một thời điểm.
-- Khi member join/leave, rebalance và ownership/assignment thay đổi theo client/group protocol.
-- Consumer có thể commit offsets tự động hoặc thủ công; commit sớm gây mất processing, commit muộn gây replay.
-- Không dùng offset commit đơn lẻ làm bằng chứng external side effect đã hoàn tất.
+- Each group tracks offsets per `(topic, partition)`.
+- Each partition is normally **assigned to at most one consumer in the group** at a time.
+- When members join or leave, rebalances reassign partition ownership per group protocol.
+- Offsets can commit automatically or manually; committing early drops work, committing late replays.
+- Never treat an offset commit alone as proof an external side effect finished.
 
-### 9.3. Kafka share groups (phiên bản hỗ trợ)
+### 9.3. Kafka Share Groups (Supported Versions)
 
-Share groups đưa vào **record-level acquisition**:
+Share groups introduce **record-level acquisition**:
 
-1. Consumer `poll()` nhận available records, server cấp **time-limited acquisition lock**.
-2. Consumer có thể **ACK successful**, **RELEASE** để giao lại, **REJECT** terminal, hoặc **RENEW** lock nếu xử lý lâu.
-3. Những consumers trong cùng share group có thể **vượt số partitions**; không bị ràng buộc một consumer/partition như regular groups.
-4. Broker theo dõi **delivery attempts/record states**, nhưng records vẫn nằm trong Kafka partition log cho tới retention.
-5. Một record đang pending lâu có thể giữ giới hạn **in-flight acquisition window**; hệ thống vẫn có khả năng head-of-line pressure theo phiên bản/chính sách.
+1. Consumers `poll()` available records and receive a **time-limited acquisition lock**.
+2. Consumers can **ACK** success, **RELEASE** for redelivery, **REJECT** terminally, or **RENEW** locks on slow work.
+3. Consumers inside one share group can **exceed the partition count**, free of the one-consumer-per-partition cap of regular groups.
+4. The broker tracks **delivery attempts and record states**, while records still stay in the Kafka partition log until retention.
+5. A long-pending record can hold open the **in-flight acquisition window**, creating head-of-line pressure depending on version and settings.
 
-Share groups giúp Kafka phù hợp hơn với một số **work distribution**. Nhưng nó **không tạo RabbitMQ exchange/binding routing**, cũng không tự thêm **per-message TTL, broker-managed DLX routing, queue priorities/delayed delivery** tương đương toàn bộ RabbitMQ quorum queue toolkit.
+Share groups make Kafka far more capable for **work distribution**. Still, they **do not create RabbitMQ exchange/binding routing**, nor do they provide **per-message TTL, broker-managed DLX routing, queue priorities, or delayed delivery** matching the full RabbitMQ quorum-queue toolkit.
 
-### 9.4. Bảng lựa chọn group semantics
+### 9.4. Group Semantics Selection Table
 
-| Nhu cầu | RabbitMQ Stream | Kafka regular group | Kafka share group |
+| Need | RabbitMQ Stream | Kafka Regular Group | Kafka Share Group |
 | --- | --- | --- | --- |
-| Duy trì tiến độ theo offset | Có | Có | Theo record acquisition/progress state khác |
-| Đọc lại history | Có | Có | Cần hiểu share group state và topic retention |
-| Một active reader/partition để giữ order | SAC/config native | Có ownership theo partition | Không phải mục tiêu chính |
-| Nhiều workers chia record một partition | Không mặc định kiểu queue; dùng app/partitioning | Không theo partition ownership | **Có** |
-| ACK từng công việc độc lập | Không xóa record | Offset commit, không per-work item ACK | **Có** |
-| Hết hạn record khỏi log khi ACK | Không | Không | Không |
-| Broker chọn routing theo headers/keys | Có ở RabbitMQ exchanges/native filters phù hợp | Không qua consumer group | Không qua share group |
-| Chạy lại business effect khi replay | Có nguy cơ | Có nguy cơ | Có nguy cơ |
+| Track progress by offset | Yes | Yes | Uses record acquisition / progress state |
+| Replay history | Yes | Yes | Depends on share-group state and topic retention |
+| One active reader/partition for ordering | Native SAC/config | Partition ownership | Not the primary goal |
+| Multiple workers splitting one partition's records | Not queue-style by default; use app/partitioning | Not allowed by partition ownership | **Yes** |
+| Per-task independent ACK | Does not delete record | Offset commit, not per-item ACK | **Yes** |
+| Remove record from log on ACK | No | No | No |
+| Broker routing by headers/keys | Yes via RabbitMQ exchanges / native filters | Not via consumer group | Not via share group |
+| Re-running business effects on replay | Risk exists | Risk exists | Risk exists |
 
-**Không nên viết:** “Kafka không làm được queue” hay “SAC của RabbitMQ bằng Kafka share group”. Chúng giải quyết các bài toán **khác nhau** ở cấp phối hợp đọc.
+**Avoid false claims:** never write "Kafka cannot do queues" or "RabbitMQ SAC equals Kafka share groups." They solve **different coordination problems**.
 
-## 10. Retry, poison messages và ranh giới với RabbitMQ quorum queue
+## 10. Retries, Poison Messages, and the Boundary With RabbitMQ Quorum Queues
 
-RabbitMQ Stream và Kafka topic đều là **log**, không phải queue có message bị loại ngay khi ACK. Một command lỗi “hãy thử lại sau 5 phút” thường cần **durable retry state** ở tầng ứng dụng hoặc một work-queue lane.
+Both RabbitMQ Streams and Kafka topics are **logs**, not queues where messages vanish on ACK. A failed command needing "retry in 5 minutes" normally requires **durable retry state** in the app or a dedicated work-queue lane.
 
-### 10.1. Dùng RabbitMQ quorum queue khi…
+### 10.1. Use a RabbitMQ Quorum Queue When…
 
-- Một work item được **một worker** xử lý, ACK sau commit.
-- Có policy **retry/delay/TTL/priority/poison handling/DLX routing** theo message.
-- Muốn tách lệnh `CapturePayment` khỏi event history.
-- Muốn cơ chế per-message delivery state của queue và retention của message theo work lifecycle.
+- Each work item must be processed by **one worker** and ACKed after commit.
+- Per-message **retry/delay/TTL/priority/poison handling/DLX routing** policies are needed.
+- You want to separate `CapturePayment` commands from event history.
+- You want queue-style per-message delivery states and retention tied to job completion.
 
-Kafka share group có per-record ACK/release/reject nhưng vẫn giữ log theo retention, không tự biến thành toàn bộ RabbitMQ queue semantics. Với Kafka regular group, lỗi ở một record có thể gây tiến độ partition dừng hoặc phải xử lý error topic/side lane rồi commit offset có kiểm soát.
+Kafka share groups offer per-record ACK/release/reject while still aging logs by retention, not replicating the entire RabbitMQ queue feature set. With Kafka regular groups, one bad record can stall partition progress unless offloaded to an error topic/side lane before advancing the offset cleanly.
 
-### 10.2. Kiến trúc event log + work queue
+### 10.2. Event Log + Work Queue Architecture
 
 ```mermaid
 flowchart TD
     API["Orders API"] --> OUT["Transactional outbox"]
-    OUT --> EVENTS["Event log<br/>RabbitMQ Stream hoặc Kafka topic"]
+    OUT --> EVENTS["Event log<br/>RabbitMQ Stream or Kafka topic"]
     EVENTS --> REPORT["Analytics/Reporting"]
     EVENTS --> AUDIT["Audit"]
     EVENTS --> DISPATCH["Command dispatcher"]
@@ -467,11 +467,11 @@ flowchart TD
     WORK --> W["Workers: manual ACK<br/>retry/DLX + idempotency"]
 ```
 
-Nếu đã có Kafka platform lớn, dispatcher từ Kafka sang RabbitMQ có chi phí bridge và thêm một failure boundary. Nếu đã có RabbitMQ queues/streams và không cần Kafka-specific features, thêm Kafka chỉ để “đúng xu hướng streaming” cũng tăng gánh vận hành mà chưa có lợi ích chắc chắn.
+If you already operate a large Kafka platform, bridging from Kafka to RabbitMQ introduces bridge overhead and another failure boundary. Conversely, if you already run RabbitMQ queues/streams without needing Kafka-only features, adding Kafka purely to follow a "streaming trend" adds operational burden with uncertain payoff.
 
-### 10.3. Dead-letter logic phải định nghĩa ở cấp ứng dụng
+### 10.3. Dead-Letter Logic Must Be Defined at the Application Layer
 
-Với stream consumer gặp malformed event tại offset 500:
+When a stream consumer hits a malformed event at offset 500:
 
 ```text
 Read offset 500
@@ -484,27 +484,27 @@ Option B: publish error record to quarantine queue/topic with confirm
 Advance checkpoint according to approved skip/recovery policy
 ```
 
-Không `storeOffset(500)` **trước** durable handoff rồi đánh mất event; cũng không hot-loop vô hạn offset 500 khiến cả partition bị kẹt.
+Never call `storeOffset(500)` **before** durable handoff and silently drop the event; nor hot-loop forever at offset 500 stalling the whole partition.
 
-## 11. Data safety: replication ACK khác fsync và khác business commit
+## 11. Data Safety: Replication ACK Differs From `fsync` and Business Commit
 
-Một phép so sánh đúng cần đặt **RabbitMQ Streams**, **RabbitMQ quorum queues** và **Kafka topics** cạnh nhau:
+An accurate comparison places **RabbitMQ Streams**, **RabbitMQ quorum queues**, and **Kafka topics** side by side:
 
-| Cơ chế | Điểm bảo đảm | Điều không được suy ra |
+| Mechanism | What It Guarantees | What You Must NOT Infer |
 | --- | --- | --- |
-| RabbitMQ Stream publisher confirm | Record được broker xác nhận sau replication quorum theo stream semantics | Không có guarantee quorum fsync giống quorum queue |
-| RabbitMQ quorum queue publisher confirm | Quorum members đã ghi/flush theo quorum-queue durability semantics | Consumer đã hoàn thành business operation |
-| Kafka producer `acks=all` | Leader đợi tất cả **in-sync replicas (ISR)** theo config hiện hành, cùng ràng buộc `min.insync.replicas` | Không mặc định `fsync` trên physical disk của mọi ISR |
-| Kafka idempotent producer | Chống duplicate append do retry trong đúng producer/session/sequence contract | Chống duplicate business operations từ nhiều producers |
-| Kafka transaction / EOS | Atomic commit của Kafka output records và offsets trong phạm vi Kafka txn | Atomic với PostgreSQL/payment gateway/email nếu không có coordination riêng |
-| Business DB COMMIT | Business transaction nội bộ đã commit | RabbitMQ/Kafka publish hoặc external side effect tự hoàn tất |
+| RabbitMQ Stream publisher confirm | Record confirmed by broker after quorum replication per stream semantics | Does not have the same quorum `fsync` guarantee as quorum queues |
+| RabbitMQ quorum queue publisher confirm | Quorum members wrote/flushed per quorum-queue durability semantics | That a consumer completed the business operation |
+| Kafka producer `acks=all` | Leader waited for all **in-sync replicas (ISR)** per current config and `min.insync.replicas` | Does not mean `fsync` to physical disk on every ISR by default |
+| Kafka idempotent producer | Prevents duplicate appends on retry within one producer/session/sequence contract | Does not deduplicate business operations across multiple producers |
+| Kafka transactions / EOS | Atomic commit of Kafka output records and offsets within Kafka txn scope | Not atomic with PostgreSQL, payment gateways, or email without separate coordination |
+| Business DB COMMIT | Internal business transaction committed | Does not mean RabbitMQ/Kafka publish or external side effects completed |
 
-### 11.1. Vì sao `acks=all` chưa đủ nếu sai replication policy?
+### 11.1. Why `acks=all` Is Insufficient With Misconfigured Replication Policy
 
-Kafka thường dùng:
+Kafka commonly uses:
 
 ```properties
-# Topic/broker policy minh họa, cần triển khai với ISR monitoring
+# Illustrative topic/broker policy; deploy with ISR monitoring
 replication.factor=3
 min.insync.replicas=2
 
@@ -513,45 +513,45 @@ acks=all
 enable.idempotence=true
 ```
 
-Nếu `min.insync.replicas=1`, một partition với ISR giảm còn một có thể tiếp tục nhận writes theo policy nhưng **khả năng chịu lỗi đã suy giảm**. Kết quả “producer ACK” phải được đọc trong **ngữ cảnh ISR/minISR, leader election và cấu hình**. Không giả định `acks=all` luôn là một số majority cố định như RabbitMQ quorum 2/3. Ngược lại, thiếu ISR tối thiểu có thể khiến produces fail theo cấu hình.
+If `min.insync.replicas=1`, a partition whose ISR shrinks to one keeps accepting writes per policy while **fault tolerance has degraded**. Always interpret "producer ACK" in light of **ISR/`minISR`, leader election, and topic settings**—never assume `acks=all` means a fixed majority like RabbitMQ's 2-of-3 quorum. Conversely, dropping below `minISR` rejects produces as configured.
 
-### 11.2. RabbitMQ Stream và Kafka tương tự về page cache/disk tradeoff
+### 11.2. RabbitMQ Streams and Kafka Share Similar Page-Cache / Disk Trade-Offs
 
-Trong các cấu hình mặc định phổ biến, Kafka không fsync mỗi record trước ACK, dựa trên replication và OS page cache; RabbitMQ Streams cũng có **quorum-replication confirm nhưng không áp fsync-before-confirm kiểu quorum queue**. Vì vậy khi quyết định một event rất quan trọng phải chịu **power-loss đồng thời nhiều nodes**, phải đánh giá fault model và chọn durability requirement thay vì tuyên bố “có replicas nên không mất dữ liệu trong mọi tai nạn”.
+In common default configurations, Kafka does not `fsync` every record prior to ACK, relying on replication and the OS page cache; RabbitMQ Streams similarly provide **quorum-replication confirms without quorum-queue-style `fsync`-before-confirm**. If a critical event must survive **simultaneous multi-node power loss**, evaluate the fault model and durability settings carefully rather than claiming "replicas prevent all possible data loss."
 
-Quorum queue của RabbitMQ có bảo đảm fsync mạnh hơn với work items, nhưng **không cần chuyển mọi event history Kafka sang quorum queue**: queue lifecycle, replay requirement và throughput storage design khác.
+RabbitMQ quorum queues offer stronger `fsync` guarantees for work items, yet **you should not move all Kafka event history into quorum queues**: queue lifecycles, replay semantics, and storage/throughput profiles differ completely.
 
-### 11.3. Replication không thay backup/DR
+### 11.3. Replication Never Replaces Backups/DR
 
-- Một cluster bị xóa topic/stream hoặc retention quá ngắn vẫn mất lịch sử.
-- Application bug có thể publish payload sai; replica sao chép **lỗi** rất tốt.
-- Loss of entire region/site hoặc credential compromise cần DR/backup/restore.
-- Kafka có MirrorMaker 2/managed cluster replication; RabbitMQ có commercial/community strategies tùy edition, nhưng phải lập **RPO/RTO và ownership** rõ.
-- Không hứa “zero data loss” nếu chưa test failure domains và backup restore.
+- Deleting a topic/stream or setting overly short retention still wipes history cluster-wide.
+- Application bugs can publish corrupt payloads; replicas faithfully replicate **bad data**.
+- Full region/site outages or compromised credentials require DR, backups, and restores.
+- Kafka offers MirrorMaker 2 / managed cluster linking; RabbitMQ offers commercial/community strategies by edition, requiring explicit **RPO/RTO and ownership**.
+- Never promise "zero data loss" without testing failure domains and backup restores.
 
-## 12. Producer dedup và exactly/effectively-once: điểm giống và giới hạn
+## 12. Producer Dedup and Exactly/Effectively-Once: Similarities and Limits
 
-Hai hệ có cơ chế ngăn producer retry tạo **trùng bản ghi trên log**, nhưng điều kiện kích hoạt khác:
+Both systems prevent producer retries from writing **duplicate log records**, under distinct preconditions:
 
-### 12.1. RabbitMQ native Stream producer dedup
+### 12.1. RabbitMQ Native Stream Producer Dedup
 
 ```text
 stream=orders.events
 producerName=orders-relay-1
 publishingId=1001 → append
 publishingId=1002 → append
-replay publishingId=1002 → broker lọc duplicate
+replay publishingId=1002 → broker filters duplicate
 ```
 
-Phải dùng **native stream protocol** với named producer và **publishing ID đơn điệu tăng**. Không chỉ đặt AMQP `messageId` mà bật được broker dedup. Nếu gửi ID 5000 rồi 4500 chưa từng append dưới cùng producer name, broker **có thể lọc nhầm** vì nó giữ highest publishing ID. Producer name/sequence ownership và recovery là bài toán correctness.
+Requires the **native stream protocol** with a named producer and **strictly increasing publishing IDs**. Setting AMQP `messageId` alone does not turn on broker dedup. Sending ID 5000 and then a never-appended ID 4500 under the same producer name **causes the broker to drop 4500** because it compares against the highest publishing ID. Sequence ownership and recovery are strict correctness requirements.
 
-### 12.2. Kafka idempotent producer
+### 12.2. Kafka Idempotent Producer
 
-Kafka producer gắn producer ID/epoch, per-partition sequence; broker dùng chúng để lọc duplicates theo semantics idempotent producer. Client configuration và transactional ID/epoch fencing hỗ trợ retry/restart; **Kafka message key** không tự khiến broker bỏ duplicate records. Hai producers gửi cùng business event với hai identity khác nhau vẫn có thể tạo hai Kafka records.
+Kafka producers attach a producer ID/epoch and per-partition sequence; brokers filter retries under idempotent producer contracts. Client configs and transactional ID/epoch fencing handle retries and restarts; **Kafka message keys** do not cause brokers to deduplicate records. Two separate producers emitting the same business event under distinct identities still produce two Kafka records.
 
-### 12.3. Exactly-once read-process-write trong Kafka
+### 12.3. Exactly-Once Read-Process-Write in Kafka
 
-Kafka transactions có thể commit **output records + input offsets** trong cùng phạm vi transaction, nhờ đó một Kafka Streams topology cấu hình `processing.guarantee=exactly_once_v2` có thể bảo đảm kết quả stream-to-stream/state store được phản ánh một lần theo hợp đồng Kafka Streams. Điều đó không có nghĩa method xử lý chỉ **chạy đúng một lần**, hoặc external `chargeCustomer()` được Kafka rollback.
+Kafka transactions commit **output records + input offsets** atomically inside Kafka, allowing a Kafka Streams topology configured with `processing.guarantee=exactly_once_v2` to reflect stream-to-stream and state-store updates once under Kafka Streams contracts. That does not mean your processing method **executes strictly once**, nor can Kafka roll back an external `chargeCustomer()` call.
 
 ```mermaid
 flowchart LR
@@ -561,11 +561,11 @@ flowchart LR
     PROC -. "External API side effect" .-> EXT["Gateway/Email/DB"]
 ```
 
-Mũi tên nét đứt **không nằm trong Kafka transaction**. Side effect ngoài Kafka cần idempotency key, outbox/inbox hoặc reconciliation.
+The dashed arrow **lies outside the Kafka transaction**. External side effects still need idempotency keys, outbox/inbox tables, or reconciliation.
 
-### 12.4. Effectively-once read-process-write trong RabbitMQ Streams
+### 12.4. Effectively-Once Read-Process-Write in RabbitMQ Streams
 
-RabbitMQ hướng dẫn một mẫu **effectively-once**: gắn offset đầu vào với publishing ID đầu ra và dùng named native producer/broker dedup, kết hợp offset progress để việc replay không append một kết quả mới. Đây là một kỹ thuật có **điều kiện thứ tự/identity/state contract**, không phải mọi stream reader tự có distributed transaction.
+RabbitMQ documents an **effectively-once** pattern: derive the output publishing ID from the input offset using a named native producer/broker dedup paired with offset tracking so replays do not append duplicate output records. This technique depends on **strict ordering, identity, and state contracts**—it is not a general distributed transaction engine for every stream reader.
 
 ```text
 source stream offset=700
@@ -575,11 +575,11 @@ source stream offset=700
   → duplicate output publishing ID may be filtered
 ```
 
-Nếu một source record tạo **nhiều output records**, hoặc có multi-partition/multi-source join, mapping một `sourceOffset` → một publishing ID **không còn đủ**. Phải thiết kế state/sequence coordination và idempotency cho từng output, không gán kỹ thuật này thành transaction framework tương đương mọi Kafka Streams use case.
+If one source record produces **multiple output records**, or involves multi-partition/multi-source joins, mapping one `sourceOffset` → one publishing ID **is no longer enough**. You must build custom sequence/state coordination for each output rather than treating this pattern as equivalent to every Kafka Streams topology.
 
-### 12.5. “Exactly-once” không chữa bài toán payment
+### 12.5. "Exactly-Once" Does Not Solve Payment Side Effects
 
-Giả sử:
+Consider:
 
 ```text
 Read OrderPaid
@@ -587,49 +587,49 @@ Read OrderPaid
   → commit Kafka/RabbitMQ offset
 ```
 
-Process chết **sau external side effect trước checkpoint** → record được replay. Kafka transaction hoặc RabbitMQ producer dedup **không tự hoàn tiền, không hủy email đã gửi**. Cần business operation ID, external provider idempotency contract, `UNKNOWN`/reconciliation, durable outbox/inbox.
+If the process dies **after the external call and before checkpointing** → the record replays. Neither Kafka transactions nor RabbitMQ producer dedup **refund payments or unsend emails**. You need business operation IDs, provider idempotency contracts, `UNKNOWN` reconciliation, and durable outboxes/inboxes.
 
-**Ranh giới:** Kafka thường thuận tiện hơn khi cần **transactional stream-to-stream/stateful pipeline** trong hệ Kafka; RabbitMQ Streams vẫn phù hợp khi transform đơn giản, có outbox/dedup hoặc application controls. Không quyết định bằng khẩu hiệu “chỉ Kafka mới exactly-once” hay “RabbitMQ exactly-once cho mọi side effect”.
+**Boundary:** Kafka is usually more convenient for **transactional stream-to-stream/stateful pipelines** inside Kafka; RabbitMQ Streams work well for straightforward transforms, outbox/dedup flows, or app-managed controls. Never decide from slogans like "only Kafka has exactly-once" or "RabbitMQ gives exactly-once for all side effects."
 
-## 13. Ranh giới hệ sinh thái: Kafka Streams, Connect, Flink, SQL streaming
+## 13. Ecosystem Boundary: Kafka Streams, Connect, Flink, SQL Streaming
 
-Một **log broker** không tự là **stream processing engine**. Các hệ thống lớn thường phải tính toán theo thời gian và trạng thái:
+A **log broker** is not automatically a **stream processing engine**. Large systems often need stateful time-based computations:
 
 ```text
 Orders stream + Payments stream
-   → join theo orderId trong 15 phút
+   → join by orderId within a 15-minute window
    → windowed conversion rate
-   → cập nhật state store
-   → phát RevenueByRegion
-   → xuất sang data warehouse/lake
+   → update state store
+   → emit RevenueByRegion
+   → export to data warehouse/lake
 ```
 
-### 13.1. Kafka có một hệ xử lý dữ liệu bao quanh
+### 13.1. Kafka's Surrounding Data-Processing Ecosystem
 
-| Thành phần | Vai trò | Khi cần |
+| Component | Role | When Needed |
 | --- | --- | --- |
-| **Kafka Streams** (Java library) | Stateful stream processing, topology DSL, joins/windows, KStream/KTable, local state stores + changelog | Ứng dụng Java xử lý luồng liên tục, cần EOS trong Kafka pipeline |
+| **Kafka Streams** (Java library) | Stateful stream processing, topology DSL, joins/windows, KStream/KTable, local state stores + changelogs | Java apps doing continuous stateful processing needing Kafka-pipeline EOS |
 | **Kafka Connect** | Source/sink connectors, distributed tasks, offset/connector management | CDC, databases, warehouses, search, object storage, SaaS integrations |
-| **Apache Flink / SQL streaming** | Event-time windows, joins, watermarks, stateful compute, checkpoints | Complex event processing, event-time/out-of-order, multi-stream joins |
-| **ksqlDB** (hệ sinh thái vendor/community) | SQL-like stream processing phía ứng dụng/server | SQL workflows gần Kafka, cần xét product/license/version |
-| **Schema Registry** (vendor/community) | Schema versions, compatibility checks, governance | Nhiều teams/consumers và evolving Avro/Protobuf/JSON Schema |
-| **Tiered/managed Kafka** | Lưu history dài hạn/ops abstractions | Long retention, multi-team data platform |
+| **Apache Flink / SQL streaming** | Event-time windows, joins, watermarks, stateful compute, checkpoints | Complex event processing, event-time/out-of-order handling, multi-stream joins |
+| **ksqlDB** (vendor/community ecosystem) | SQL-like stream processing around Kafka | Kafka-centric SQL workflows; check product/license/version |
+| **Schema Registry** (vendor/community) | Schema versioning, compatibility checks, governance | Multiple teams/consumers evolving Avro/Protobuf/JSON Schema |
+| **Tiered/managed Kafka** | Long-term history / operational abstractions | Long retention, multi-team data platforms |
 
-**Chú ý:** Kafka Streams là Java library trong hệ Apache Kafka, còn **Kafka Connect** cũng là dự án của Kafka. **Flink và ksqlDB không phải chức năng “tự có sẵn trong mọi broker Kafka”**; chúng là engine/platform riêng cần deploy/quản lý hoặc managed offering.
+**Note:** Kafka Streams is a Java library within Apache Kafka, and **Kafka Connect** is also part of the Apache Kafka project. **Flink and ksqlDB are not "built into every Kafka broker"**—they are separate engines/platforms requiring deployment and management or a managed offering.
 
-### 13.2. RabbitMQ có thể phối hợp compute engines không?
+### 13.2. Can RabbitMQ Work With Compute Engines?
 
-Có. RabbitMQ Streams cung cấp event log để **ứng dụng Java/Spring, Flink/Spark thông qua connector phù hợp** hoặc custom workers xử lý. Nhưng một RabbitMQ stream **không tự tạo** engine tương đương Kafka Streams DSL, state-store changelog, SQL joins, rebalancing workers và connector catalog đầy đủ. Nếu tự xây:
+Yes. RabbitMQ Streams provide an event log that **Java/Spring apps, Flink/Spark via suitable connectors**, or custom workers can consume. Yet a RabbitMQ stream **does not provide** a built-in equivalent to Kafka Streams DSL, changelog-backed state stores, SQL joins, task rebalancing, or a large connector catalog. Building it yourself means writing:
 
-- Phải viết **windowing**, late-arrival handling và watermarks.
-- Thiết kế state store/checkpoint snapshot/restore.
-- Xử lý backpressure, replays, out-of-order events.
-- Chạy deployment, logging, metrics và schema compatibility cho code mới.
-- Đảm bảo idempotent downstream effects/transaction boundaries.
+- **Windowing**, late-arrival handling, and watermarks.
+- State-store checkpoints, snapshots, and restores.
+- Backpressure, replays, and out-of-order event buffering.
+- Deployment, logging, metrics, and schema compatibility checks for custom code.
+- Idempotent downstream effects and transaction boundaries.
 
-### 13.3. Ví dụ windowed join
+### 13.3. Windowed Join Example
 
-Yêu cầu: nhận `OrderPlaced(orderId=42)` và `PaymentCaptured(orderId=42)` trong **cửa sổ 15 phút**, không tính thanh toán đến muộn sai.
+Requirement: match `OrderPlaced(orderId=42)` and `PaymentCaptured(orderId=42)` within a **15-minute window** without miscounting late payments.
 
 ```mermaid
 flowchart LR
@@ -640,26 +640,26 @@ flowchart LR
     STATE["Checkpointed state store - event-time policy"] --> J
 ```
 
-Với Kafka + Kafka Streams/Flink, có building blocks rõ cho event-time, state stores và fault recovery. Với RabbitMQ Streams, vẫn **làm được** bằng app/service/engine tích hợp, nhưng **chi phí tự xây** phải được tính. Nếu pipeline chủ yếu là **filter/map** không có stateful joins, không nhất thiết cần thêm Kafka platform chỉ để biến đổi JSON.
+Kafka + Kafka Streams/Flink supplies ready-made primitives for event time, state stores, and fault recovery. With RabbitMQ Streams this is **still possible** using apps/services/engines, yet **custom engineering cost** must be weighed. If a pipeline merely performs stateless **filter/map** transforms on JSON, adding a Kafka platform is unnecessary.
 
-### 13.4. Khi Connect ecosystem tạo khác biệt lớn
+### 13.4. When the Connect Ecosystem Makes a Decisive Difference
 
-Một doanh nghiệp cần:
+An enterprise needs:
 
-- **Debezium CDC** từ hàng trăm database tables.
-- Nạp dữ liệu vào warehouse, lakehouse, search index và BI.
-- Quản schema theo domain, kiểm compatibility.
-- Kết nối nhiều đội ứng dụng thông qua managed connectors.
+- **Debezium CDC** across hundreds of database tables.
+- Ingestion into warehouses, lakehouses, search indexes, and BI tools.
+- Domain schema management with compatibility enforcement.
+- Connecting many app teams via managed connectors.
 
-Kafka Connect ecosystem có thể giảm đáng kể công sức tích hợp so với tự triển khai hàng trăm adapter. Nhưng **không phải mọi connector có cùng bảo đảm exactly-once**; source offsets, sink idempotency, error topics/DLQ và connector version vẫn phải test.
+The Kafka Connect ecosystem can drastically cut integration effort compared to maintaining hundreds of custom adapters. Still, **not every connector offers identical exactly-once guarantees**; source offsets, sink idempotency, error topics/DLQs, and connector versions still require testing.
 
-Nếu chỉ có 3–5 services sử dụng RabbitMQ, dữ liệu Kafka Connect không cần thiết, và event history retention ngắn, RabbitMQ Streams có thể **ít thành phần hơn** và đáp ứng đúng mục tiêu.
+If you only have 3–5 services on RabbitMQ, no need for Kafka Connect, and short retention windows, RabbitMQ Streams mean **fewer moving parts** while meeting your goals.
 
-## 14. Event schemas, versioning và contract governance
+## 14. Event Schemas, Versioning, and Contract Governance
 
-Kafka không bắt buộc Avro/Protobuf, cũng không tự có một Schema Registry trong broker OSS. RabbitMQ Streams cũng không bắt producer phải dùng một serialization duy nhất cho domain events. **Schema contract là bài toán kiến trúc độc lập**.
+Kafka does not mandate Avro/Protobuf, nor does OSS Kafka broker embed a Schema Registry. RabbitMQ Streams likewise do not enforce a single domain serialization format. **Schema contracts are an independent architectural concern.**
 
-### 14.1. Envelope trung lập nền tảng
+### 14.1. A Platform-Neutral Event Envelope
 
 ```json
 {
@@ -680,22 +680,22 @@ Kafka không bắt buộc Avro/Protobuf, cũng không tự có một Schema Regi
 }
 ```
 
-Các ID/domain fields nên giữ nghĩa **như nhau** dù đang ở RabbitMQ offset 100 hay Kafka partition-3 offset 5000. `eventId` **không** được thay bằng Kafka partition offset, RabbitMQ delivery tag hoặc native producer publishing ID.
+Domain IDs and fields should keep the **exact same meaning** whether at RabbitMQ offset 100 or Kafka partition-3 offset 5000. `eventId` must **never** be replaced by a Kafka partition offset, RabbitMQ delivery tag, or native producer publishing ID.
 
-### 14.2. Những khía cạnh cần governance
+### 14.2. Governance Areas Required
 
-1. **Stable event identity** qua publish retry/migration/bridge.
-2. **Schema evolution**: backward/forward compatibility và xử lý unknown versions.
-3. **Partition key**: giữ `aggregateId/orderId` ổn định qua hệ.
-4. **PII retention**: xóa/masking dữ liệu khi có yêu cầu, chú ý replicated logs/remote archives/compacted values.
-5. **Business timestamp** vs broker append timestamp, timezone và allowed lateness.
-6. **Schema registry ownership** nếu dùng, không đặt sự thành công của pipeline phụ thuộc service registry không có HA.
-7. **Cross-platform header mapping**: Kafka headers, RabbitMQ AMQP properties, message annotations không 1–1 mọi field.
-8. **Poison event strategy**: quarantine, replay, schema migration và audit.
+1. **Stable event identity** across publish retries, migrations, and bridges.
+2. **Schema evolution:** backward/forward compatibility and unknown-version handling.
+3. **Partition keys:** keep `aggregateId/orderId` consistent across platforms.
+4. **PII retention:** erasure/masking across replicated logs, remote tiers, and compacted records.
+5. **Business timestamps** vs. broker append timestamps, time zones, and allowed lateness.
+6. **Schema registry ownership** if adopted—never let pipeline availability hinge on a non-HA registry.
+7. **Cross-platform header mapping:** Kafka headers, RabbitMQ AMQP properties, and message annotations do not map 1:1.
+8. **Poison event strategy:** quarantine, replay, schema migration, and audit trails.
 
-### 14.3. Payload format vs wire protocol
+### 14.3. Payload Format vs. Wire Protocol
 
-Hai khái niệm dễ lẫn:
+Two frequently confused layers:
 
 ```text
 Domain payload:
@@ -706,47 +706,47 @@ Wire protocol:
   Kafka protocol
 ```
 
-Một JSON/Avro payload có thể được truyền qua cả RabbitMQ và Kafka. Điều đó **không** khiến Kafka client nói chuyện trực tiếp với RabbitMQ Stream listener, hoặc khiến AMQP headers được Kafka chuyển đổi tự động. Bridge phải định nghĩa mapping.
+A JSON or Avro payload can travel across both RabbitMQ and Kafka. That **does not** let a Kafka client speak directly to a RabbitMQ Stream listener, nor does it auto-translate AMQP headers into Kafka headers. Bridges must define explicit mappings.
 
-## 15. Multi-tenancy, bảo mật và chính sách dữ liệu
+## 15. Multi-Tenancy, Security, and Data Policies
 
-So sánh hệ thống event streaming trong production còn phụ thuộc tenancy, authentication/authorization và isolation.
+Production platform comparisons also hinge on tenancy, authentication/authorization, and isolation.
 
 ### 15.1. RabbitMQ
 
-- **Virtual hosts (vhosts)** tách namespace routing/queues/streams, permissions theo user.
-- RabbitMQ hỗ trợ TLS, authentication/authorization mechanisms và policies/quota/limits tùy cấu hình, plugins.
-- RabbitMQ Stream listener dùng một protocol/port khác AMQP 0-9-1, cần firewall, TLS, advertised hosts/metadata discovery.
-- Exchange/binding/queue permissions cần được phân tách giữa application và platform operator.
+- **Virtual hosts (vhosts)** isolate routing/queues/streams with per-user permissions.
+- Supports TLS, pluggable authn/authz, and policies/quotas/limits per configuration and plugins.
+- RabbitMQ Stream listeners use a distinct protocol/port from AMQP 0-9-1, requiring firewall, TLS, and advertised-host/metadata rules.
+- Exchange/binding/queue permissions should separate application developers from platform operators.
 
 ### 15.2. Apache Kafka
 
-- Topic-based ACLs/roles, client authentication bằng TLS/SASL/OAUTHBEARER theo cấu hình.
-- Principal/tenant isolation thường thiết kế bằng **topic naming, ACLs, quotas**, hoặc managed multi-tenancy abstraction.
-- Kafka Connect, Schema Registry, Flink/Kafka Streams cũng có **mỗi hệ quyền/tài khoản/secrets** riêng; không chỉ khóa broker port 9092.
-- Tiered remote storage cần encryption/IAM/access control và policy retention/PII deletion ngoài broker.
+- Topic-based ACLs/roles, with client authentication via TLS/SASL/OAUTHBEARER per setup.
+- Principal/tenant isolation typically relies on **topic naming, ACLs, quotas**, or managed multi-tenancy layers.
+- Kafka Connect, Schema Registry, and Flink/Kafka Streams each introduce **their own credentials, permissions, and secrets**—securing port 9092 alone is never enough.
+- Tiered remote storage requires encryption, IAM/access controls, and retention/PII deletion policies outside the broker.
 
-### 15.3. Cấu hình bảo mật không tự biến đổi qua migration
+### 15.3. Security Configs Do Not Auto-Translate During Migration
 
-| Yêu cầu | RabbitMQ | Kafka |
+| Requirement | RabbitMQ | Kafka |
 | --- | --- | --- |
-| Namespace | Vhost/queue/exchange/stream name | Topic prefixes, ACL resources, cluster/namespace conventions |
-| Authorization | `configure`/`write`/`read` permissions trên resources | Topic/group/transactional-ID ACLs và cluster permissions |
+| Namespace | Vhost / queue / exchange / stream name | Topic prefixes, ACL resources, cluster/namespace conventions |
+| Authorization | `configure`/`write`/`read` permissions on resources | Topic/group/transactional-ID ACLs and cluster permissions |
 | TLS | AMQP/Stream listeners | Kafka listener/client TLS |
-| Authentication | User, TLS/SASL/OAuth plugins tùy cấu hình | SASL mechanisms/client certs/OAuth |
-| Audit | Broker logs, Management/Prometheus, application events | Broker/client audits tùy deployment/vendor |
-| Quotas | Per-user/vhost/workload limits và app budgets | Client/user quotas, partitions/tasks limits, managed controls |
-| Schema privacy | Payload retention + header hygiene | Payload retention/compaction/remote tier + schema ACL |
+| Authentication | Users, TLS/SASL/OAuth plugins per config | SASL mechanisms, client certs, OAuth |
+| Audit | Broker logs, Management/Prometheus, app events | Broker/client audits per deployment/vendor |
+| Quotas | Per-user/vhost/workload limits and app budgets | Client/user quotas, partition/task caps, managed controls |
+| Schema privacy | Payload retention + header hygiene | Payload retention/compaction/remote tier + schema ACLs |
 
-**Không đặt `tenantId` trong message header rồi coi đó là quyền truy cập.** Consumer và bridge phải xác thực sender, scope tenant và business entity ownership bằng trust boundaries riêng.
+**Never place `tenantId` in a message header and treat it as authorization.** Consumers and bridges must authenticate senders and verify tenant/entity ownership at explicit trust boundaries.
 
-### 15.4. PII và “right to erasure”
+### 15.4. PII and the "Right to Erasure"
 
-Append-only logs và retention lâu có thể lưu PII ngoài ý muốn. Kafka compaction **không phải xóa bí mật tức thời**; RabbitMQ retention age/bytes cũng không đảm bảo xóa ngay mọi copies/backups. Có thể cần pseudonymization, payload encryption, external sensitive-data references, key revocation/erasure workflows và audit theo quy định áp dụng. Đây là tiêu chí để chọn kiến trúc lưu dữ liệu, không chỉ tối ưu throughput.
+Append-only logs with long retention can retain PII inadvertently. Kafka compaction **does not guarantee immediate erasure of sensitive records**; RabbitMQ age/byte retention likewise cannot guarantee instant erasure across all copies and backups. You may need pseudonymization, payload encryption, external sensitive-data references, key revocation/cryptographic erasure workflows, and compliance audits—making data governance a primary architecture criterion, not an afterthought.
 
-## 16. Vận hành: một RabbitMQ cluster hay thêm một Kafka platform?
+## 16. Operations: One RabbitMQ Cluster or Adding a Kafka Platform?
 
-Nếu đội đã vận hành RabbitMQ cho commands và queues:
+If your team already operates RabbitMQ for commands and queues:
 
 ```text
 RabbitMQ cluster
@@ -756,7 +756,7 @@ RabbitMQ cluster
   - existing auth/vhost/monitoring/alerts
 ```
 
-Thêm Kafka có nghĩa thêm một platform:
+Adding Kafka introduces a second full platform:
 
 ```text
 Kafka platform
@@ -769,91 +769,91 @@ Kafka platform
   - separate upgrade, DR, security, metrics, on-call ownership
 ```
 
-**Tuy nhiên:** managed Kafka có thể giảm gánh self-host, hoặc tổ chức đã có Kafka data platform với operators/connector teams sẵn. Trong trường hợp đó, **thêm RabbitMQ chỉ để stream đơn giản** cũng có thể tăng chi phí vô ích.
+**However:** managed Kafka can reduce self-hosting burden, or the organization may already run a Kafka data platform with SREs and connector teams. In that case, **adding RabbitMQ purely for simple event streams** can also add needless cost.
 
-### 16.1. Các câu hỏi chi phí vận hành
+### 16.1. Operational Cost Questions
 
-1. Bao nhiêu **clusters**, môi trường, tenancy và regions?
-2. Ai giữ on-call, security patches, schema upgrades, DR drills?
-3. Có connector hỗ trợ **và được vendor vận hành** cho nguồn/sink quan trọng không?
-4. Dữ liệu/ngày, retention, replicas, remote tier/egress, replays và fan-out read amplification?
-5. Số topics/partitions hoặc streams/super stream members, controller metadata/membership cost?
-6. Đội có skillset RabbitMQ BEAM/AMQP hay Kafka/KRaft/JVM/Connect nhiều hơn?
-7. Backup/restore/observability hiện tại đã đáp ứng SLO chưa?
-8. Tính cả **developer time, testing, migration, incident response, legal/compliance** chưa?
+1. How many **clusters**, environments, tenants, and regions?
+2. Who owns on-call, security patching, schema upgrades, and DR drills?
+3. Are required source/sink connectors **vendor-supported and operable**?
+4. Daily data volume, retention, replicas, remote tier/egress, replays, and fan-out read amplification?
+5. Number of topics/partitions or streams/super-stream members, controller metadata/membership cost?
+6. Does your team hold deeper skills in RabbitMQ BEAM/AMQP or Kafka/KRaft/JVM/Connect?
+7. Do existing backup/restore and observability tools already satisfy SLOs?
+8. Have you factored in **developer time, testing, migration, incident response, and legal/compliance**?
 
-### 16.2. Không dùng bảng “RabbitMQ nhẹ hơn Kafka” thiếu ngữ cảnh
+### 16.2. Avoid Context-Free "RabbitMQ Is Lighter Than Kafka" Claims
 
-RabbitMQ core Management UI/HTTP API và Prometheus integration thuận tiện; Kafka có broker CLI/JMX, các UI/exporters/managed dashboards phong phú. Việc chọn phải dựa trên **tooling tổ chức thực có**, không phải đánh giá BEAM “tốt hơn JVM” hoặc ngược lại một cách cảm tính.
+RabbitMQ's core Management UI/HTTP API and Prometheus integration are convenient; Kafka has broker CLIs, JMX, and rich UI/exporter/managed dashboards. Decide based on your **organization's actual operational tooling**, not gut reactions about BEAM vs. JVM.
 
-### 16.3. Upgrade/version compatibility là rủi ro thật
+### 16.3. Upgrade and Version Compatibility Are Real Risks
 
-- RabbitMQ Streams native client/plugin versions có thay đổi features/offset tracking/filtering.
-- Kafka các tính năng mới như **share groups**, KRaft-only environments, tiered storage, consumer protocols phụ thuộc version/support.
-- Client compatibility matrix, rolling upgrade, schema evolution và rollback phải thử trên staging.
-- Không thể đưa Kafka transactional consumer vào RabbitMQ bằng cách thay URL bootstrap server.
+- RabbitMQ Streams native client/plugin versions evolve features, offset tracking, and filtering.
+- Modern Kafka features such as **share groups**, KRaft-only setups, tiered storage, and consumer protocols depend on exact versions and support matrices.
+- Test client compatibility matrices, rolling upgrades, schema evolution, and rollbacks in staging.
+- You cannot move a Kafka transactional consumer onto RabbitMQ merely by swapping a bootstrap URL.
 
-## 17. Benchmark công bằng: không so Kafka đã batch với stream gửi từng message
+## 17. Fair Benchmarking: Never Compare Batched Kafka Against Unbatched Stream Sends
 
-Tuyên bố “Kafka nhanh gấp 10 lần RabbitMQ” hoặc “RabbitMQ Streams nhanh gấp 10 lần Kafka” **không có ý nghĩa** nếu không mô tả workload.
+Claims like "Kafka is 10x faster than RabbitMQ" or "RabbitMQ Streams are 10x faster than Kafka" are **meaningless** without defining the exact workload.
 
-### 17.1. Cần giữ cùng các biến
+### 17.1. Variables That Must Be Held Equal and Documented
 
-| Nhóm | Cấu hình phải ghi rõ |
+| Group | Settings to Record Explicitly |
 | --- | --- |
-| Payload | Bytes/message, JSON/Protobuf/binary, nén hay không |
-| Producer | Threads, batch size, linger, in-flight budget, confirms/acks |
-| Routing | RabbitMQ direct native stream hay AMQP exchange fan-out; Kafka topic/partition |
-| Replication | Replication factor, quorum/ISR, minISR, AZ placement |
-| Durability | Rabbit stream vs quorum queue; Kafka `acks`, flush/fsync policy |
-| Retention | Age/bytes, number of segments, active backlog/history |
-| Consumers | Số groups, đọc tail hay replay, processing cost |
-| Hardware | vCPU/RAM, disk NVMe/HDD, network RTT/bandwidth |
-| Security | TLS enabled hay không |
-| Storage | Compression, page cache warm/cold, remote tier on/off |
-| Failure | Leader loss, one replica loss, majority outage, backlog catch-up |
+| Payload | Bytes/message, JSON/Protobuf/binary, compressed or uncompressed |
+| Producer | Threads, batch size, linger/delay, in-flight budget, confirms/acks |
+| Routing | RabbitMQ direct native stream vs. AMQP exchange fan-out; Kafka topic/partition |
+| Replication | Replication factor, quorum/ISR, `minISR`, AZ placement |
+| Durability | Rabbit stream vs. quorum queue; Kafka `acks`, flush/`fsync` policy |
+| Retention | Age/bytes, segment count, active backlog/history |
+| Consumers | Group counts, tail reading vs. replay, processing cost |
+| Hardware | vCPU/RAM, NVMe/HDD disks, network RTT/bandwidth |
+| Security | TLS enabled or disabled |
+| Storage | Compression, warm/cold page cache, remote tier on/off |
+| Failures | Leader loss, single replica loss, majority outage, backlog catch-up |
 | Metrics | p50/p95/p99 publish confirm latency, throughput, disk/CPU, read lag, errors |
 
-### 17.2. Công thức sizing đọc/ghi
+### 17.2. Read/Write Sizing Formulas
 
 \[
 B_{\mathrm{ingress}} \approx r \times s
 \]
 
-- \(r\): records/s; \(s\): encoded average bytes/record.
-- Total local replicated storage roughly \(B_{\mathrm{ingress}}\times T \times RF\) trước compression và storage overhead.
-- Network read egress roughly \(B_{\mathrm{ingress}}\times N_{\mathrm{fullReaders}}\) nếu readers đều đọc toàn bộ.
+- \(r\): records/s; \(s\): average encoded bytes/record.
+- Total local replicated storage roughly \(B_{\mathrm{ingress}}\times T \times RF\) before compression and storage overhead.
+- Network read egress roughly \(B_{\mathrm{ingress}}\times N_{\mathrm{fullReaders}}\) when readers consume everything.
 
-Nếu 40 reader groups đều đọc tất cả sự kiện, chi phí đọc có thể rất lớn trên **cả RabbitMQ Streams và Kafka**. RabbitMQ broker-side filtering hoặc Kafka derived topics có thể thay bài toán, nhưng cần đo selectivity/CPU/storage overhead.
+If 40 reader groups all consume every event, read costs grow substantially on **both RabbitMQ Streams and Kafka**. RabbitMQ broker-side filtering or Kafka derived topics can alter the math, though selectivity, CPU, and storage overhead must still be measured.
 
-### 17.3. p99 quan trọng khi leader failover
+### 17.3. p99 Matters Most During Leader Failover
 
-Một benchmark bình thường có thể đạt 500k messages/s trong điều kiện giả lập, nhưng nếu một follower chậm hoặc leader chuyển node:
+A synthetic steady-state benchmark might hit 500k messages/s, yet when a follower lags or a leader moves:
 
-- Publisher confirmations tăng đột biến.
-- Consumers bị tạm dừng và phải re-attach/rebalance.
-- Pending buffers/outbox tăng.
-- Replay/burst traffic có thể gây retry storm.
-- Thời gian phục hồi và duplicate business effects quan trọng hơn peak throughput.
+- Publisher confirmation latency spikes.
+- Consumers pause and re-attach/rebalance.
+- Pending buffers and outboxes grow.
+- Replay/burst traffic can trigger retry storms.
+- Recovery duration and duplicate business effects matter more than peak steady-state throughput.
 
-Benchmark phải có **steady state, catch-up, failure và recovery**, ghi rõ SLO/SLI muốn chứng minh.
+Benchmarks must cover **steady state, catch-up, failure, and recovery**, tying directly to the SLOs/SLIs you need to prove.
 
-## 18. Khi RabbitMQ Streams đủ và là lựa chọn hợp lý
+## 18. When RabbitMQ Streams Are Sufficient and Sensible
 
-Một RabbitMQ cluster đã chạy ổn định, nhu cầu:
+An existing healthy RabbitMQ cluster with requirements such as:
 
-- Lưu sự kiện **7–30 ngày** cho audit/monitoring/rebuild đơn giản.
-- 5–30 nhóm đọc độc lập, consumer code tự quản persistence/checkpoint.
-- Topic exchange routing, broker-side selective fan-out.
-- Kết hợp trực tiếp với quorum queues cho commands/retry/DLX.
-- Hầu hết services viết Java/Spring AMQP hoặc đã có RabbitMQ integration.
-- Stateful processing chỉ là filter/map/upsert vào PostgreSQL, không có join/window phức tạp.
-- Throughput và disk retention **đã benchmark đạt SLO**.
-- Không cần Kafka Connect ecosystem hoặc remote log object tier.
+- Retaining events **7–30 days** for auditing, monitoring, or straightforward rebuilds.
+- 5–30 independent reader groups where consumers manage persistence/checkpoints.
+- Topic-exchange routing and broker-side selective fan-out.
+- Direct pairing with quorum queues for commands, retries, and DLX.
+- Most services already written in Java/Spring AMQP with RabbitMQ integration.
+- Stateless transforms or simple filter/map/upsert into PostgreSQL without complex windowed joins.
+- Throughput and disk retention **benchmarked within SLOs**.
+- No need for the Kafka Connect ecosystem or remote object-storage log tiers.
 
-Khi đó RabbitMQ Streams đáp ứng mục tiêu **mà không phải tạo một hệ thống phân tán thứ hai**. Lợi ích này có thật nếu đội hiện hữu đủ năng lực vận hành; không lấy “một broker” làm lý do bỏ qua stream replication, storage và replay SLO.
+In that case, RabbitMQ Streams satisfy the goal **without introducing a second distributed platform**. That advantage holds only if the team already operates RabbitMQ reliably; never use "single broker" as an excuse to skip stream replication, storage sizing, or replay SLOs.
 
-### Kiến trúc minh họa
+### Illustrative Architecture
 
 ```mermaid
 flowchart TB
@@ -866,37 +866,37 @@ flowchart TB
     R --> DB["PostgreSQL projection"]
 ```
 
-## 19. Khi một Kafka platform tạo giá trị rõ ràng
+## 19. When a Kafka Platform Delivers Clear Value
 
-Một đội Data Platform cần:
+A Data Platform team needs:
 
-- Keyed **log compaction** để state changelogs/rebuild từ latest values.
-- **Tiered storage** và object storage cho months/years replay ở quy mô lớn, với backend hỗ trợ.
-- **Kafka Streams** DSL/processor API, local state stores, joins/windows/EOS stream-to-stream.
-- **Kafka Connect** connectors được hỗ trợ cho CDC, warehouses, data lake, search và SaaS.
-- Nhiều nhóm data engineering chia sẻ topics và schema governance hiện có.
-- Flink/SQL streaming infrastructure đã chạy với Kafka connectors là “đường chuẩn”.
-- Kafka protocol ecosystem, vendor managed services và operational skills đã được chuẩn hóa.
-- Workload sizing/benchmark chứng minh Kafka đáp ứng tốt hơn SLO/cost với yêu cầu thật.
+- Keyed **log compaction** for state changelogs and rebuilding from latest values.
+- **Tiered storage** to object stores for large-scale multi-month or multi-year replay with a supported backend.
+- **Kafka Streams** DSL/Processor API, local state stores, windowed joins, and stream-to-stream EOS.
+- **Kafka Connect** supported connectors for CDC, data warehouses, data lakes, search, and SaaS.
+- Multiple data engineering teams sharing existing topics and schema governance.
+- Existing Flink/SQL streaming infrastructure standardized on Kafka connectors.
+- Standardized Kafka protocol ecosystem, vendor managed services, and operational expertise.
+- Sizing/benchmarks proving Kafka meets real SLOs and TCO better for the workload.
 
-Khi đó Kafka có thể là **nền tảng event data backbone**, còn RabbitMQ tiếp tục làm **operational messaging/work queues** nếu chúng còn giá trị. Không ép toàn bộ những lệnh `CapturePayment` vào Kafka chỉ vì event history ở Kafka.
+Here Kafka serves as the **event data backbone**, while RabbitMQ can continue handling **operational messaging and work queues** where they add value. Never force `CapturePayment` work commands into Kafka simply because event history lives in Kafka.
 
-### Ranh giới “cần Kafka” vs “muốn Kafka”
+### "Need Kafka" vs. "Want Kafka" Boundary
 
-| Lý do đưa ra | Mạnh/yếu | Kiểm chứng |
+| Stated Reason | Strong / Weak | Verification |
 | --- | --- | --- |
-| “Cần CDC connectors đã được vendor hỗ trợ cho 40 databases” | **Mạnh** | Có connector capability/support matrix và team sở hữu |
-| “Cần 12 tháng lịch sử, fetch bằng Kafka offsets từ remote tier” | **Mạnh nếu đúng contract** | Có remote backend, cost model, retention test |
-| “Cần stateful windows/joins và EOS trên Kafka topic outputs” | **Mạnh** | Kafka Streams/Flink POC |
-| “Kafka nổi tiếng nên chắc chắn nhanh hơn” | **Yếu** | Benchmark apples-to-apples |
-| “RabbitMQ không có replay” | **Sai** | RabbitMQ Streams replay |
-| “Kafka có DLQ tự động cho mọi record” | **Sai/thiếu điều kiện** | Kafka share groups, connector errors, DLQ frameworks khác |
-| “Đã có data platform Kafka với SRE/Connect” | **Có thể mạnh** | Tính operational marginal cost |
-| “Không muốn triển khai thêm broker thứ hai” | **Có thể mạnh với RabbitMQ** | Test stream SLO/retention/ops hiện tại |
+| "We need vendor-supported CDC connectors across 40 databases" | **Strong** | Verify connector compatibility/support matrix and owning team |
+| "We need 12 months of history fetched by Kafka offsets from a remote tier" | **Strong if contract matches** | Verify remote backend, cost model, and retention tests |
+| "We need stateful windows/joins and EOS across Kafka topic outputs" | **Strong** | Kafka Streams / Flink POC |
+| "Kafka is famous so it must be faster" | **Weak** | Apples-to-apples benchmark |
+| "RabbitMQ cannot replay" | **False** | RabbitMQ Streams support replay |
+| "Kafka automatically gives DLQs for every record" | **False / conditional** | Kafka share groups, connector errors, and DLQ frameworks differ |
+| "We already run a Kafka data platform with SREs and Connect" | **Potentially strong** | Evaluate marginal operational cost |
+| "We want to avoid deploying a second broker" | **Potentially strong for RabbitMQ** | Validate stream SLOs, retention, and current ops |
 
-## 20. Kiến trúc kết hợp: RabbitMQ operational messaging + Kafka data backbone
+## 20. Hybrid Architecture: RabbitMQ Operational Messaging + Kafka Data Backbone
 
-Không bắt buộc chỉ chọn **một** broker cho mọi hệ thống. Một kiến trúc thường thấy:
+You do not have to pick **one** broker for everything. A common architecture:
 
 ```mermaid
 flowchart TD
@@ -911,19 +911,19 @@ flowchart TD
     CDC --> DWH["Data warehouse/lake"]
 ```
 
-**Điều kiện thành công:** một business event có stable `eventId`; đảm bảo business DB/outbox phát dữ liệu tới các đích bằng cơ chế retry có chứng cứ; consumers có idempotency/offset tracking; và mỗi hệ có **SLO, owner, monitoring, DR** riêng.
+**Success conditions:** business events have a stable `eventId`; the business DB/outbox delivers to targets with evidence-backed retries; consumers enforce idempotency/offset tracking; and each broker has its own **SLOs, owners, monitoring, and DR**.
 
-### 20.1. Từ một event thành hai publishes không phải atomic transaction
+### 20.1. Publishing One Event to Two Targets Is Not an Atomic Transaction
 
 ```text
 DB COMMIT outbox(eventId=evt-42)
   ↓
 Publish RabbitMQ event/command   → ACK
   ↓
-Publish Kafka topic             → timeout
+Publish Kafka topic              → timeout
 ```
 
-Nếu process chết sau RabbitMQ ACK trước Kafka ACK, kết quả **không phải rollback cả hai**. Có thể RabbitMQ đã nhận, Kafka chưa; có thể Kafka đã nhận nhưng ACK bị mất. Cần **per-target delivery state**:
+If the process crashes after the RabbitMQ ACK and before the Kafka ACK, **it does not roll back both**. RabbitMQ may have persisted it while Kafka did not, or Kafka persisted it and the ACK was lost. Maintain **per-target delivery state**:
 
 ```sql
 CREATE TABLE outbox_delivery (
@@ -936,11 +936,11 @@ CREATE TABLE outbox_delivery (
 );
 ```
 
-Ví dụ `destination='rabbitmq-orders'`, `destination='kafka-analytics'` được theo dõi riêng. **Không** dùng một boolean `published=true` nếu business contract yêu cầu cả hai đích và hai publishes không nằm trong transaction chung.
+For instance, `destination='rabbitmq-orders'` and `destination='kafka-analytics'` are tracked independently. **Never** use a single boolean `published=true` if business contracts require both destinations without a shared transaction.
 
-### 20.2. Hai mẫu bridge khác nhau
+### 20.2. Two Distinct Bridge Patterns
 
-**Mẫu A – RabbitMQ stream → Kafka topic**
+**Pattern A – RabbitMQ stream → Kafka topic**
 
 ```mermaid
 flowchart LR
@@ -950,21 +950,21 @@ flowchart LR
     B --> STATE["Durable checkpoint map<br/>source offset → Kafka ack"]
 ```
 
-Bridge đọc RabbitMQ, publish Kafka, **chờ Kafka broker ACK**, rồi mới checkpoint RabbitMQ source progress. Nếu bridge crash **sau Kafka ACK trước checkpoint**, record bị đọc lại → Kafka có thể nhận duplicate; dùng stable event ID và consumer dedup hoặc Kafka transaction/adapter contract phù hợp.
+The bridge reads RabbitMQ, publishes to Kafka, **awaits the Kafka broker ACK**, and only then checkpoints RabbitMQ source progress. If the bridge crashes **after Kafka ACK and before checkpointing**, the record replays → Kafka can receive a duplicate; rely on stable event IDs and consumer dedup or compatible Kafka transaction/adapter contracts.
 
-**Mẫu B – Kafka topic → RabbitMQ stream/queue**
+**Pattern B – Kafka topic → RabbitMQ stream/queue**
 
 ```mermaid
 flowchart LR
     K["Kafka topic<br/>partition offsets"] --> B["Bridge consumer"]
-    B --> R["RabbitMQ stream hoặc quorum queue"]
+    B --> R["RabbitMQ stream or quorum queue"]
     B --> STATE["Committed Kafka offset"]
     R --> C["RabbitMQ consumers"]
 ```
 
-Bridge publish RabbitMQ **với confirm/return handling**, rồi commit Kafka offsets sau khi broker accepted. Nếu crash sau RabbitMQ ACK trước Kafka offset commit, retry sẽ publish duplicate, nên RabbitMQ consumer cần dedup.
+The bridge publishes to RabbitMQ **with confirm and `mandatory`/return handling**, committing Kafka offsets only after broker acceptance. Crashing after RabbitMQ ACK and before Kafka offset commit retries and produces a duplicate, so RabbitMQ consumers must deduplicate.
 
-### 20.3. Bridge không được sửa event identity
+### 20.3. Bridges Must Never Mutate Event Identity
 
 ```json
 {
@@ -976,98 +976,98 @@ Bridge publish RabbitMQ **với confirm/return handling**, rồi commit Kafka of
 }
 ```
 
-Giữ cùng `eventId`, `aggregateId`, `schemaVersion` và các business fields. **Kafka key** có thể là `aggregateId`, **RabbitMQ routing key** như `order.paid`; chúng là metadata routing, **không thay thế event ID**. Lưu thêm `sourceStream`, `sourceOffset`, `targetTopic`, `targetPartition`, `targetOffset` trong audit/bridge ledger nếu cần đối soát.
+Preserve the same `eventId`, `aggregateId`, `schemaVersion`, and business fields. The **Kafka key** can be `aggregateId` and the **RabbitMQ routing key** `order.paid`; both are routing metadata, **never replacements for `eventId`**. Record `sourceStream`, `sourceOffset`, `targetTopic`, `targetPartition`, and `targetOffset` in a bridge/audit ledger when traceability is needed.
 
-### 20.4. Bảo vệ partition order
+### 20.4. Protecting Partition Order
 
-Nếu một RabbitMQ stream có total log order nhưng Kafka topic có nhiều partitions, thứ tự **toàn bộ** stream không còn là total order sau khi fan-out. Chỉ có thể bảo vệ **per-key ordering** nếu bridge partition theo stable key và producer sequencing đúng. Nếu yêu cầu một total order trên mọi event, phải đánh đổi throughput (một partition/log) hoặc thêm sequencer/ordering contract riêng.
+If a single RabbitMQ stream carries total log order and a Kafka topic has multiple partitions, **global** stream order disappears on fan-out. You can preserve **per-key ordering** only if the bridge partitions on a stable key with ordered publishing. If total order across all events is required, you must trade throughput (one partition/log) or add a dedicated sequencer/ordering contract.
 
-### 20.5. Khi bridge cần dùng lại consumer groups
+### 20.5. When Consumers Move Across a Bridge
 
-RabbitMQ consumer checkpoint **không có cùng namespace/semantics** với Kafka committed offsets. Bridge mới phải có **offset map** và cutover logic riêng. Không lấy `rabbitOffset=700` gán Kafka committed offset 700; vị trí Kafka topic là do Kafka broker cấp.
+RabbitMQ consumer checkpoints **do not share namespaces or semantics** with Kafka committed offsets. Any migration or bridge needs an explicit **offset map** and cutover logic. Never take `rabbitOffset=700` and commit it as Kafka offset 700; Kafka partition offsets are assigned solely by Kafka brokers.
 
-## 21. Kế hoạch chuyển RabbitMQ Streams sang Kafka
+## 21. Plan for Migrating RabbitMQ Streams to Kafka
 
-Một migration an toàn cần xử lý **dữ liệu lịch sử**, **điểm bắt đầu dual-write**, **thứ tự**, **checkpoints**, **duplicate side effects** và **rollback**.
+A safe migration addresses **historical data**, **dual-write start points**, **ordering**, **checkpoints**, **duplicate side effects**, and **rollback**.
 
-### 21.1. Các giai đoạn
+### 21.1. Phases
 
-1. **Khóa contract**: `eventId`, schemaVersion, partition key, ordering, retention, consumer groups và business invariants.
-2. **Xác minh source**: RabbitMQ stream còn bao nhiêu history (`earliest/latest offset`), có retention gap không, cần archive nào.
-3. **Tạo Kafka topics**: partitions, replication factor, minISR, retention, compaction/tiered nếu có, ACL/quota/TLS.
-4. **Backfill**: bridge đọc RabbitMQ từ offset/source checkpoint rõ ràng, ghi Kafka với `key=aggregateId`, chờ ACK.
-5. **Đối soát**: đếm logical eventIds, duplicates, payload checksums, per-aggregate versions, missing ranges.
-6. **Dual-publish hoặc CDC/outbox fan-out**: nguồn sự thật tiếp tục phát events mới, tránh mất dữ liệu giữa backfill và cutover.
-7. **Shadow consumers**: chạy Kafka consumers trên database/projection **test riêng**, không gọi payment/email thật.
-8. **Canary cutover**: nhóm nhỏ business events dùng Kafka as primary; đo lag/error/side effects.
-9. **Chuyển nhóm đọc**: mỗi consumer group có **Kafka offset checkpoint** khởi tạo theo mapping, không reuse Rabbit offsets.
-10. **Rollback plan**: Rabbit stream còn chạy đủ retention, idempotency bảo vệ when switching consumers, có owner thay đổi.
+1. **Lock the contract:** `eventId`, `schemaVersion`, partition key, ordering, retention, consumer groups, and business invariants.
+2. **Audit the source:** how much history remains in the RabbitMQ stream (`earliest/latest offset`), are there retention gaps, and which archives are needed?
+3. **Provision Kafka topics:** partitions, replication factor, `minISR`, retention, compaction/tiered config, ACLs/quotas/TLS.
+4. **Backfill:** bridge reads RabbitMQ from an explicit offset/checkpoint, writes to Kafka with `key=aggregateId`, and awaits ACKs.
+5. **Reconcile:** verify logical `eventId` counts, duplicates, payload checksums, per-aggregate versions, and missing ranges.
+6. **Dual-publish or CDC/outbox fan-out:** source of truth emits new events to prevent gaps between backfill and cutover.
+7. **Shadow consumers:** run Kafka consumers against **isolated test** databases/projections without touching real payments or emails.
+8. **Canary cutover:** move a small slice of traffic to treat Kafka as primary; watch lag, errors, and side effects.
+9. **Migrate reader groups:** initialize each consumer group's **Kafka offset checkpoint** via mapping, never reusing raw Rabbit offsets.
+10. **Rollback plan:** keep the Rabbit stream alive within retention, rely on idempotency when switching consumers, and assign a cutover owner.
 
-### 21.2. Backfill và live events: nguy cơ gap/duplicate
+### 21.2. Backfill Plus Live Events: Gap and Ordering Risks
 
 ```text
-12:00:00 Backfill bridge bắt đầu từ Rabbit offset 100.
-12:00:05 Live publisher phát thêm events 1000..1020.
-12:00:06 Kafka live ingress đã nhận event 1020.
-12:00:10 Backfill đọc tới offset 900 rồi tiếp tục.
+12:00:00 Backfill bridge starts from Rabbit offset 100.
+12:00:05 Live publisher emits events 1000..1020.
+12:00:06 Kafka live ingress receives event 1020.
+12:00:10 Backfill reads offset 900 and continues.
 ```
 
-Kafka có thể nhận **live event 1020 trước backfill event 900**. Nếu downstream dựa vào global append order, migration gây lỗi. Phải chọn một trong các chính sách: **pause/live cutover barrier**, **per-key ordering checks**, **event-time/watermark buffers** hoặc **version-aware projection**. Chỉ “backfill + dual publish” không tự bảo đảm relative order.
+Kafka can receive **live event 1020 before backfilled event 900**. If downstreams assume global append order, migration corrupts state. Enforce one of: a **pause/live cutover barrier**, **per-key ordering checks**, **event-time/watermark buffers**, or **version-aware projections**. "Backfill + dual publish" alone does not preserve relative order.
 
-### 21.3. Phân loại kết quả migration
+### 21.3. Classifying Migration Outcomes
 
-| Trạng thái | Ý nghĩa | Hành động |
+| State | Meaning | Action |
 | --- | --- | --- |
-| Source event đã có target ACK | Kafka accepted | Đánh dấu bridge attempt confirmed |
-| Source event chưa publish | Cần retry | Giữ source checkpoint/durable outbox |
-| Publish Kafka timeout | Không biết accepted chưa | `PUBLISH_UNKNOWN`; stable eventId/dedup |
-| Target có duplicate eventId | Có thể retry/replay | Dedup theo consumer group/business key |
-| Source retention gap | Không đủ dữ liệu backfill | Archive/snapshot/reconciliation |
-| Kafka partition order khác source | Có thể hợp lệ hoặc nghiêm trọng | Kiểm per-key order contract |
-| Kafka target schema conflict | Không apply/commit bừa | Quarantine/reprocess |
-| Kafka consumer side effect trùng | Sự cố nghiệp vụ | Tạm dừng/đối soát, sửa idempotency |
+| Source event has target ACK | Kafka accepted | Mark bridge attempt confirmed |
+| Source event not yet published | Retry needed | Keep source checkpoint / durable outbox |
+| Kafka publish timed out | Acceptance unknown | `PUBLISH_UNKNOWN`; retry with stable `eventId`/dedup |
+| Target has duplicate `eventId` | Retry or replay occurred | Dedup by consumer group / business key |
+| Source retention gap | Insufficient history for backfill | Restore from archive/snapshot and reconcile |
+| Kafka partition order differs from source | May be valid or severe | Check per-key ordering contract |
+| Kafka target schema conflict | Do not apply/commit blindly | Quarantine and reprocess |
+| Duplicate Kafka consumer side effect | Business incident | Pause/reconcile and fix idempotency |
 
-### 21.4. Không tự thay RabbitMQ client bằng Kafka client
+### 21.4. Do Not Swap RabbitMQ Clients for Kafka Clients Through a Naive Wrapper
 
-RabbitMQ `DeliveryTag`, `x-stream-offset`, native `OffsetSpecification`, `publisher confirm` khác Kafka `ConsumerRecord.offset()`, `poll()`, `commitSync()`, `RecordMetadata`, transactional producer. Một lớp abstraction chung chỉ hữu ích khi **không che mất failure semantics**. Với code migration, ưu tiên adapter rõ ràng và kiểm state transitions.
+RabbitMQ `DeliveryTag`, `x-stream-offset`, native `OffsetSpecification`, and `publisher confirm` differ fundamentally from Kafka `ConsumerRecord.offset()`, `poll()`, `commitSync()`, `RecordMetadata`, and transactional producers. A shared abstraction helps only if it **does not hide failure semantics**. During migrations, prefer explicit per-broker adapters and test state transitions on each path.
 
-## 22. Kế hoạch chuyển Kafka sang RabbitMQ Streams
+## 22. Plan for Migrating Kafka to RabbitMQ Streams
 
-Một hệ thống đang dùng Kafka nhưng muốn chạy RabbitMQ Streams vì:
+Suppose a team running Kafka wants to move to RabbitMQ Streams because:
 
-- Các services dùng RabbitMQ queues/exchange và cần thêm event log ngắn hạn.
-- Muốn broker-side routing, multi-protocol ingress.
-- Không cần compaction/tiered/các connectors trọng yếu.
-- Đã có phương án archive khác và muốn giảm số hệ vận hành.
+- Services already rely on RabbitMQ queues/exchanges and only need short-term event logs.
+- They want broker-side routing and multi-protocol ingress.
+- Compaction, tiered storage, and specialized connectors are unneeded.
+- Archiving lives elsewhere and they want fewer operational platforms.
 
-### 22.1. Những khả năng phải kiểm trước khi chuyển
+### 22.1. Capabilities to Audit Before Switching
 
-1. Topic hiện tại có `cleanup.policy=compact`? Nếu có, **không thể tái tạo keyed latest state retention chỉ bằng stream max-age**.
-2. Có `remote.storage.enable=true`/long-history replay? Nếu có, RabbitMQ local disk/archiving capacity ra sao?
-3. Kafka Streams/Flink/Connect nào đang dựa vào topic? Chúng sẽ kết nối RabbitMQ bằng cách nào?
-4. Topic có 300 partitions? RabbitMQ super stream partition count/placement có phù hợp không?
-5. Offset/consumer group progress và compaction tombstones được map sang new model thế nào?
-6. Có Kafka EOS stream-to-stream transactions? Khi chuyển, tương đương business semantics được đảm bảo bằng cơ chế nào?
-7. Có share groups đang dùng per-record ACK? Đích RabbitMQ **stream** hay **quorum queue** phù hợp hơn cho work item?
+1. Does the topic use `cleanup.policy=compact`? If yes, **you cannot replicate keyed latest-state retention with stream `max-age` alone**.
+2. Does it use `remote.storage.enable=true` / long-history replay? If yes, verify RabbitMQ local disk and archiving capacity.
+3. Which Kafka Streams, Flink, or Connect pipelines depend on the topic, and how will they connect to RabbitMQ?
+4. Does the topic have 300 partitions? Verify whether RabbitMQ super-stream partition counts and placement fit.
+5. How will consumer-group progress and compaction tombstones map into the new model?
+6. Are Kafka EOS stream-to-stream transactions used? Which mechanism replaces those business semantics?
+7. Are Kafka share groups doing per-record ACKs? Would a RabbitMQ **stream** or a **quorum queue** fit those work items better?
 
-### 22.2. Chọn đúng đích khi migrate
+### 22.2. Choosing the Right Target When Migrating
 
 ```text
 Kafka source topic:
-  analytics/order events  → RabbitMQ stream/super stream
-  compacted customer state → DB projection + stream changelog (không equivalence tự động)
-  share group job items   → RabbitMQ quorum queue nếu cần TTL/DLX/retries
+  analytics/order events   → RabbitMQ stream / super stream
+  compacted customer state → DB projection + stream changelog (not automatic equivalence)
+  share-group job items    → RabbitMQ quorum queue if TTL/DLX/retries are needed
 ```
 
-Không mặc định tất cả Kafka topics đều phải chuyển sang **RabbitMQ Streams**, vì một share-group workload công việc sẽ cần work-queue semantics khác.
+Never migrate every Kafka topic blindly into **RabbitMQ Streams**, because share-group task workloads require work-queue semantics.
 
-### 22.3. Lựa chọn archive
+### 22.3. Archive Continuity
 
-Nếu Kafka tiered retention đang giữ 18 tháng lịch sử, mà RabbitMQ stream mới chỉ giữ 14 ngày, cần một **archive replay service** cung cấp lịch sử cũ cho downstream, hoặc chấp nhận thay đổi data-retention contract có phê duyệt. Đừng giảm retention rồi phát hiện sau 30 ngày không thể rebuild projection.
+If Kafka tiered storage held 18 months of history while the new RabbitMQ stream keeps 14 days, deploy an **archive replay service** to supply older history downstream, or get formal sign-off on changing the data-retention contract. Never shrink retention and discover 30 days later that projections can no longer rebuild.
 
-## 23. Thiết kế bridge chống duplicate và giữ checkpoint đúng thời điểm
+## 23. Designing a Bridge That Prevents Duplicates and Checkpoints at the Right Time
 
-Một bridge tối thiểu giữa hai brokers cần **mô hình trạng thái rõ ràng**:
+A minimal cross-broker bridge needs an **explicit state model**:
 
 ```mermaid
 stateDiagram-v2
@@ -1080,20 +1080,20 @@ stateDiagram-v2
     SOURCE_CHECKPOINTED --> [*]
 ```
 
-### 23.1. Cửa sổ crash
+### 23.1. Crash Windows
 
-| Thời điểm | Hiện tượng | Cách bảo vệ |
+| Moment | What Happens | Protection |
 | --- | --- | --- |
-| Crash trước publish target | Target chưa có hoặc chưa rõ | Resume từ source checkpoint |
-| Target ACK thành công rồi crash trước source checkpoint | Publish có thể được gửi lại | Stable eventId + dedup |
-| Target ACK bị mất | `TARGET_UNKNOWN` | Retry same event, idempotent target consumer |
-| Source checkpoint commit trước target ACK | **Nguy cơ mất event** | Không commit source progress trước durable target |
-| Multiple source partitions xử lý song song | Checkpoint có thể nhảy qua gap | Highest contiguous committed per partition |
-| Target accepted nhưng binding sai (RabbitMQ) | Event không đến intended stream/queue | Mandatory returns + topology contract |
-| Kafka producer transaction commit pending | Output/offset atomicity theo Kafka contract | Không suy transaction này bao trùm RabbitMQ |
-| Native Rabbit producer publishing ID sai thứ tự | Broker có thể lọc record chưa từng append | Unique ordered sequence owner |
+| Crash before target publish | Target does not have it or state unknown | Resume from source checkpoint |
+| Target ACK succeeds, crash before source checkpoint | Publish may be resent | Stable `eventId` + dedup |
+| Target ACK lost | `TARGET_UNKNOWN` | Retry same event; idempotent target consumer |
+| Source checkpoint committed before target ACK | **Risk of losing the event** | Never commit source progress before durable target confirmation |
+| Multiple source partitions processed in parallel | Checkpoints could jump over gaps | Track highest contiguous committed per partition |
+| Target ACKed but RabbitMQ binding wrong | Event never reached intended stream/queue | `mandatory` returns + topology contracts |
+| Kafka producer transaction commit pending | Output/offset atomicity within Kafka contract | Never assume that transaction covers RabbitMQ |
+| Native Rabbit producer publishing IDs out of order | Broker may filter never-appended records | Single ordered sequence owner |
 
-### 23.2. Mẫu bridge ledger PostgreSQL
+### 23.2. Example PostgreSQL Bridge Ledger
 
 ```sql
 CREATE TABLE bridge_delivery_state (
@@ -1114,9 +1114,9 @@ CREATE INDEX ix_bridge_event_id
   ON bridge_delivery_state(event_id, destination);
 ```
 
-Đây là **schema minh họa**, chưa có lease/generation, payload fingerprint, dedup uniqueness, backoff, indexes theo workload và retention. `source_partition` có thể là stream name ở RabbitMQ và `partition N` ở Kafka. Không dùng **chỉ offset số** làm global unique event ID.
+This is an **illustrative schema**, omitting leases/generations, payload fingerprints, dedup uniqueness, backoff, workload indexes, and retention cleanup. `source_partition` can be a stream name in RabbitMQ and `partition N` in Kafka. Never use **numeric offsets alone** as globally unique event IDs.
 
-### 23.3. Thứ tự commit checkpoint
+### 23.3. Checkpoint Commit Order
 
 ```text
 read source offset=N
@@ -1126,14 +1126,14 @@ read source offset=N
   → advance source checkpoint to highest contiguous confirmed offset
 ```
 
-Trên một producer nhiều messages in-flight, target ACK cho N+2 có thể tới trước N+1; **không checkpoint N+2** cho tới khi N+1 confirmed theo policy. Đôi khi phải tạo durable retry case cho N+1 để không chặn toàn stream/partition; đây là quyết định ứng dụng có audit, không được âm thầm bỏ record.
+With multiple in-flight messages on a producer, target ACK for `N+2` can arrive before `N+1`; **never checkpoint `N+2`** until `N+1` is confirmed per policy. Occasionally you must route `N+1` into a durable retry case to avoid blocking an entire partition; that must be an audited application decision, never a silent drop.
 
-## 24. Java: cùng một domain event, hai publish APIs khác nhau
+## 24. Java: Same Domain Event, Two Different Publish APIs
 
-Lập trình viên Java có thể dùng một DTO/envelope chung nhưng **hai client interfaces** khác:
+A Java developer can share one DTO/envelope across **two distinct client interfaces**:
 
 ```java
-// Java 17+ DTO; eventId lấy từ transactional outbox.
+// Java 17+ DTO; eventId originates from a transactional outbox.
 public record DomainEvent(
         String eventId,
         String aggregateId,
@@ -1141,9 +1141,9 @@ public record DomainEvent(
         byte[] payload) {}
 ```
 
-Không suy từ `RabbitMQ offset` hoặc `Kafka partition offset` để tạo `eventId`. Dưới đây là **hai đoạn chương trình độc lập**, chủ yếu minh họa broker confirmation. Các credentials, topic/stream đã tồn tại, TLS và error recovery được quản lý bên ngoài lab.
+Never synthesize `eventId` from a `RabbitMQ offset` or `Kafka partition offset`. Below are **two standalone snippets** mainly illustrating broker confirmations. Credentials, pre-provisioned topics/streams, TLS, and error recovery are managed outside the lab.
 
-### 24.1. RabbitMQ native Stream publisher
+### 24.1. RabbitMQ Native Stream Publisher
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -1181,15 +1181,15 @@ public final class RabbitStreamPublishDemo {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Đây là `com.rabbitmq.stream` sử dụng **RabbitMQ Stream protocol**, thường cổng 5552; không phải AMQP 0-9-1 `basicPublish`.
-- `orders.events.native` phải được provision trước và native stream plugin/listener reachable.
-- `CompletableFuture` chỉ là cách nối callback cho **một message trong lab**. Timeout là `PUBLISH_UNKNOWN` chứ không chứng minh append chưa xảy ra.
-- Nếu dùng native producer dedup, cần **named producer và publishing ID tăng đơn điệu** được quản lý từ một durable producer sequence; ví dụ trên **không bật dedup**.
-- Trong production, tránh `future.get` đồng bộ từng message nếu cần throughput cao; dùng bounded async confirmations và durable outbox.
+- Uses `com.rabbitmq.stream` over the **RabbitMQ Stream protocol**, typically port 5552; not AMQP 0-9-1 `basicPublish`.
+- `orders.events.native` must be pre-provisioned and the native stream plugin/listener reachable.
+- `CompletableFuture` bridges the callback for **one lab message**. A timeout is `PUBLISH_UNKNOWN`, not proof the append failed.
+- For native producer dedup, configure a **named producer and strictly increasing publishing IDs** backed by a durable sequence; this example **does not enable dedup**.
+- In production, avoid synchronous per-message `future.get` when high throughput is needed; use bounded async confirms and a durable outbox.
 
-### 24.2. Kafka Java idempotent producer
+### 24.2. Kafka Java Idempotent Producer
 
 ```java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -1235,29 +1235,29 @@ public final class KafkaPublishDemo {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `bootstrap.servers` trỏ Kafka brokers, không phải RabbitMQ. Topic `orders.events` phải có sẵn hoặc được provision theo policy.
-- `acks=all` cần đi với **topic replication/minISR policy** được kiểm tra, không tự bảo đảm fsync trên disk.
-- `enable.idempotence=true` giúp Kafka producer retries theo producer identity/sequence, **không tự dedup hai messages từ hai producer sessions với cùng `eventId`**.
-- `RecordMetadata.offset()` là Kafka **partition log position**, không phải RabbitMQ stream offset hoặc domain event ID.
-- `.get(10s)` chỉ để nhìn rõ confirmation trong lab; nếu timeout, outcome có thể chưa rõ. Production cần bounded callbacks, outbox/retry và metrics.
+- `bootstrap.servers` points to Kafka brokers, not RabbitMQ. Topic `orders.events` must exist or be auto-created per policy.
+- `acks=all` must be paired with an audited **topic replication/`minISR` policy** and does not guarantee disk `fsync`.
+- `enable.idempotence=true` protects retries within one Kafka producer identity/sequence, **without deduplicating two messages from two separate producer sessions sharing `eventId`**.
+- `RecordMetadata.offset()` is a Kafka **partition log position**, not a RabbitMQ stream offset or domain event ID.
+- `.get(10s)` shows confirmation synchronously for the lab; timeouts leave uncertain outcomes. Production needs bounded callbacks, outboxes/retries, and metrics.
 
-### 24.3. Ma trận hai ví dụ
+### 24.3. Comparison Matrix for the Two Examples
 
-| Câu hỏi | Rabbit native code | Kafka code |
+| Question | Rabbit Native Code | Kafka Code |
 | --- | --- | --- |
 | Broker endpoint | Stream listener | Kafka bootstrap |
-| Mốc success | `context.isConfirmed()` | `RecordMetadata` từ producer future |
-| Partitioning | Stream/super stream routing | Producer key/partition |
-| Producer dedup | Named producer + publishingId nếu bật | Kafka idempotent producer |
+| Success signal | `context.isConfirmed()` | `RecordMetadata` from producer future |
+| Partitioning | Stream / super-stream routing | Producer key/partition |
+| Producer dedup | Named producer + `publishingId` if enabled | Kafka idempotent producer |
 | Event identity | Payload/application property `eventId` | Payload/header `eventId` |
 | Timeout | Outcome unknown | Outcome unknown |
-| Consumer completed? | **Chưa** | **Chưa** |
+| Consumer completed? | **Not yet** | **Not yet** |
 
-## 25. Java: đọc và checkpoint khác nhau nhưng nguyên tắc transaction giống nhau
+## 25. Java: Reading and Checkpointing Differ, Yet Transaction Principles Match
 
-### 25.1. RabbitMQ native stream reader
+### 25.1. RabbitMQ Native Stream Reader
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -1284,21 +1284,21 @@ public final class RabbitStreamReadDemo {
                                  "Rabbit offset=%d body=%s%n",
                                  context.offset(), json);
 
-                         // Chỉ demo; production phải COMMIT business
-                         // và xử lý gap trước khi storeOffset().
+                         // Demo only; production must COMMIT business
+                         // and handle gaps before storeOffset().
                          context.storeOffset();
                      })
                      .build()) {
 
-            lifecycle.await(); // demo chạy tới khi bị dừng
+            lifecycle.await(); // demo runs until stopped
         }
     }
 }
 ```
 
-`first()` đọc lại mọi record **còn retention**, không phải resume checkpoint một cách kỳ diệu. `name("audit-reader-v1")` tạo scope nhận diện cho offset tracking; nếu production cần resume, phải dùng **lựa chọn điểm bắt đầu từ saved offset** theo client/strategy contract, không luôn cố định `first()`.
+`first()` re-reads all records **within retention**, rather than magically resuming checkpoints. `name("audit-reader-v1")` defines the tracking identity; in production, resume cleanly by **starting from saved offsets** per client/strategy semantics rather than hard-coding `first()` unconditionally.
 
-### 25.2. Kafka regular consumer (manual commit)
+### 25.2. Kafka Regular Consumer (Manual Commit)
 
 ```java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -1328,7 +1328,7 @@ public final class KafkaReadDemo {
                         consumer.poll(Duration.ofSeconds(1));
 
                 for (ConsumerRecord<String, byte[]> record : batch) {
-                    // Demo chỉ log: production cần commit DB effect.
+                    // Demo only logs: production must commit DB effects.
                     System.out.printf(
                             "Kafka %s-%d offset=%d key=%s%n",
                             record.topic(),
@@ -1345,60 +1345,60 @@ public final class KafkaReadDemo {
 }
 ```
 
-`auto.offset.reset=earliest` chỉ áp dụng khi **không có valid committed offset** cho group, không bắt một group có checkpoint cũ đọc lại từ đầu. `commitSync()` trong demo sau `println` chỉ chứng minh **offset API**, không chứng minh xử lý nghiệp vụ. Production phải chỉ commit offsets **sau durable business outcome**, không cần claim “một Kafka consumer `poll` = một Kafka transaction”.
+`auto.offset.reset=earliest` applies only when **no valid committed offset exists** for the group; it does not force an existing group back to the beginning. Calling `commitSync()` after `println` only demonstrates the **offset API**, not durable business completion. Production must commit offsets **only after durable business outcomes**, without falsely claiming "one Kafka consumer `poll` equals one Kafka transaction."
 
-### 25.3. Nguyên tắc chung: commit business trước tiến độ
+### 25.3. Shared Rule: Commit Business Work Before Progress
 
 ```text
-Read event from RabbitMQ offset N or Kafka (partition P,offset N)
+Read event from RabbitMQ offset N or Kafka (partition P, offset N)
   → validate schema/identity/authorization
   → DB transaction:
-       INSERT processed_events(consumerGroup,eventId) unique
+       INSERT processed_events(consumerGroup, eventId) unique
        APPLY business operation/projection
        COMMIT
   → advance source progress ONLY for contiguous completed events
 ```
 
-Nếu process chết sau DB commit nhưng trước stream checkpoint/Kafka offset commit, event có thể **đọc lại**. Unique event marker và business operation ID ngăn duplicate side effect. Nếu checkpoint trước DB commit, có thể **mất effect** dù log vẫn còn.
+If the process dies after DB commit and before stream checkpoint / Kafka offset commit, the event may **replay**. Unique event markers and business operation IDs block duplicate side effects. Checkpointing before DB commit risks **dropping effects** even while the log retains the record.
 
-### 25.4. Không biến code demo thành exactly-once
+### 25.4. Demo Snippets Do Not Equal Production Exactly-Once
 
-Các snippet trên **chưa** có:
+The snippets above **omit**:
 
-- Schema compatibility/auth/tenant validation.
-- PostgreSQL transaction + unique keys.
+- Schema compatibility, auth, and tenant checks.
+- PostgreSQL transactions and unique constraints.
 - External payment/email idempotency.
-- Concurrent consumers và partition assignment lifecycle.
-- Retention gap detection, out-of-order/gap barrier.
-- Retry budget/backoff/quarantine.
-- Graceful shutdown, recovery, bounded queues và SLO monitoring.
+- Concurrent consumers and partition-assignment lifecycles.
+- Retention-gap detection and out-of-order/gap barriers.
+- Retry budgets, backoff, and quarantine lanes.
+- Graceful shutdown, recovery, bounded queues, and SLO monitoring.
 
-Chúng minh họa **API boundaries**, không phải một ứng dụng production đã có bảo đảm giao dịch hoàn chỉnh.
+They illustrate **API boundaries**, not a complete transactionally guaranteed production application.
 
-## 26. Spring Java: RabbitStreamTemplate và KafkaTemplate ở hai transport
+## 26. Spring Java: `RabbitStreamTemplate` and `KafkaTemplate` on Two Transports
 
-Trong một ứng dụng Spring Boot, cùng `OrderPaid` domain event có thể được publish qua:
+In a Spring Boot application, the same `OrderPaid` domain event can be published over:
 
-- **Spring AMQP `spring-rabbit-stream`** với `RabbitStreamTemplate` và `StreamListenerContainer` (RabbitMQ native stream protocol).
-- **Spring for Apache Kafka** với `KafkaTemplate` và `@KafkaListener` (Kafka client protocol).
+- **Spring AMQP `spring-rabbit-stream`** using `RabbitStreamTemplate` and `StreamListenerContainer` (RabbitMQ native stream protocol).
+- **Spring for Apache Kafka** using `KafkaTemplate` and `@KafkaListener` (Kafka client protocol).
 
-### 26.1. Dependency và transport không thay bằng URL
+### 26.1. Dependencies and Transports Cannot Be Swapped via URL
 
 ```text
 RabbitMQ:
   spring-rabbit-stream / com.rabbitmq:stream-client
-  host=RabbitMQ stream listener, port thường 5552
+  host=RabbitMQ stream listener, port typically 5552
   RabbitStreamTemplate / StreamListenerContainer
 
 Kafka:
   spring-kafka / org.apache.kafka:kafka-clients
-  bootstrap.servers=Kafka broker:9092 (ví dụ lab)
+  bootstrap.servers=Kafka broker:9092 (lab example)
   KafkaTemplate / @KafkaListener container
 ```
 
-**Không** dùng `RabbitStreamTemplate` gửi vào Kafka broker hoặc `KafkaTemplate` gửi vào RabbitMQ Stream; binary protocols và metadata discovery khác nhau.
+**Never** point `RabbitStreamTemplate` at a Kafka broker or `KafkaTemplate` at a RabbitMQ Stream: wire protocols and metadata discovery differ completely.
 
-### 26.2. Spring Kafka producer illustration
+### 26.2. Spring Kafka Producer Illustration
 
 ```java
 import org.springframework.kafka.core.KafkaTemplate;
@@ -1419,9 +1419,9 @@ public class OrderKafkaPublisher {
 }
 ```
 
-Spring Kafka producer factory cần cấu hình **serializer, `acks`, idempotence, retries, TLS/ACL** và transaction ID khi dùng Kafka transactions. `CompletableFuture` ACK chỉ là **Kafka broker accepted**; business `OrderPaid` không đồng nghĩa consumer đã xử lý.
+The Spring Kafka producer factory needs configured **serializers, `acks`, idempotence, retries, TLS/ACLs**, and a transaction ID when using Kafka transactions. `CompletableFuture` completion means only **Kafka broker acceptance**, not consumer completion of `OrderPaid`.
 
-### 26.3. Spring Rabbit Stream producer illustration
+### 26.3. Spring Rabbit Stream Producer Illustration
 
 ```java
 import org.springframework.rabbit.stream.producer.RabbitStreamTemplate;
@@ -1440,9 +1440,9 @@ public class OrderRabbitStreamPublisher {
 }
 ```
 
-`RabbitStreamTemplate` cần bean `Environment`, stream topology và converter phù hợp phiên bản Spring AMQP. `true` nghĩa broker confirmed append **theo stream semantics**, không có transaction xuyên PostgreSQL/payment gateway; timeout vẫn có thể là unknown outcome.
+`RabbitStreamTemplate` needs an `Environment` bean, stream topology, and converters matching your Spring AMQP version. `true` means the broker confirmed the append **under stream semantics**, not an atomic transaction across PostgreSQL or payment gateways; timeouts remain unknown outcomes.
 
-### 26.4. Consumer ứng dụng phải giữ ranh giới rõ
+### 26.4. Application Consumers Must Keep Clear Boundaries
 
 ```text
 Rabbit native stream:
@@ -1458,11 +1458,11 @@ Kafka regular group:
     → acknowledge / commit offset
 ```
 
-Spring container acknowledgment, native stream tracking và Kafka group offsets có **contract khác nhau**; một abstract interface `commit()` có thể che mất khả năng replay/duplicate. **Quyết định làm việc với hai broker** nên kéo theo adapter rõ và integration tests cho mỗi path.
+Spring container acknowledgements, native stream tracking, and Kafka group offsets carry **different contracts**; hiding them behind a generic `commit()` interface obscures replay and duplicate semantics. **Supporting both brokers** demands explicit adapters and integration tests per transport.
 
-### 26.5. Kiến trúc Spring application không bị khóa broker
+### 26.5. Broker-Agnostic Spring Application Structure
 
-Tách:
+Separate:
 
 ```text
 Domain service:
@@ -1475,32 +1475,32 @@ Kafka adapter:
   read Kafka record → parse schema → Domain service
 
 Idempotency repository:
-  UNIQUE(consumerGroup,eventId) + business operation invariant
+  UNIQUE(consumerGroup, eventId) + business operation invariant
 ```
 
-Như vậy có thể migration transport mà không viết lại business domain. Nhưng **offset, transactions, retries** phải do adapter riêng xử lý; không mặc định hai transports giống nhau về mọi QoS.
+This lets you migrate transports without rewriting business domain code. However, **offsets, transactions, and retries** must still be handled explicitly by each adapter rather than assuming identical QoS across transports.
 
-## 27. Observability: Kafka consumer lag và RabbitMQ stream retention gap
+## 27. Observability: Kafka Consumer Lag and RabbitMQ Stream Retention Gaps
 
-Một điểm bất biến là mỗi reader có **latest append position** và **committed progress**. Nhưng cách đo/thu thập khác:
+One invariant holds everywhere: every reader has a **latest append position** and **committed progress**, though collection differs:
 
-| Đối tượng | RabbitMQ Streams | Kafka |
+| Dimension | RabbitMQ Streams | Kafka |
 | --- | --- | --- |
 | Append progress | Latest stream/partition offset | Topic-partition end offset |
-| Reader progress | Native tracked offset hoặc external DB | Consumer group committed offset |
-| Consumer lag | Approx end minus committed (theo stream/partition) | End offset minus group committed offset |
-| Group ownership | Native consumer names/SAC/superstream abstractions | Group coordinator/assignment/share group state |
-| Retention loss | Earliest retained stream offset vượt checkpoint | Log start offset vượt committed offset |
+| Reader progress | Native tracked offset or external DB | Consumer group committed offset |
+| Consumer lag | Approx. end minus committed (per stream/partition) | End offset minus group committed offset |
+| Group ownership | Native consumer names / SAC / super-stream abstractions | Group coordinator / assignment / share-group state |
+| Retention loss | Earliest retained stream offset passes checkpoint | Log start offset passes committed offset |
 | Publish outcome | Stream confirm ACK/NACK/UNKNOWN | Producer ACK/exception/UNKNOWN |
 | Disk/replication | Stream segment storage, member health | Partition logs, ISR, tiered store state |
 | Connector lag | Application bridge lag | Kafka Connect source/sink task lag |
-| Stream compute | Application processing status | Kafka Streams/Flink state/counters/changelog |
+| Stream compute | App processing status | Kafka Streams / Flink state/counters/changelogs |
 
-### 27.1. Đừng chỉ đếm retained messages
+### 27.1. Never Count Only Retained Messages
 
-RabbitMQ Stream đã giữ 20 triệu records nhưng Billing có thể đã ở tail trong khi Audit chậm hai ngày. Kafka topic có retention 30 ngày cũng vậy. Record còn lưu **không đồng nghĩa backlog công việc chưa xử lý**, cũng không tự nói một consumer nào đã xong.
+A RabbitMQ Stream holding 20 million records could have Billing right at the tail while Audit lags two days behind. The same holds for a Kafka topic with 30-day retention. Retained records **do not equal unprocessed work backlog**, nor do they reveal whether any consumer finished.
 
-### 27.2. Khoảng cách cần theo dõi
+### 27.2. Gaps to Monitor
 
 ```text
 Rabbit stream:
@@ -1516,9 +1516,9 @@ Kafka topic partition:
   Billing group committed = 2500
 ```
 
-Mỗi namespace tính độc lập. Đối với Rabbit Analytics, lag nhỏ; Billing có **retention headroom** rất thấp, nguy cơ checkpoint lọt khỏi earliest retained. Với Kafka cũng phải monitor log start offset, nhất là khi topic/remote retention thay đổi.
+Compute metrics per namespace. On RabbitMQ, Analytics has tiny lag while Billing has razor-thin **retention headroom**, risking its checkpoint falling behind `earliest retained`. On Kafka, monitor `log start offset` just as closely, especially when topic or remote retention changes.
 
-### 27.3. Các metric/SLO cần có
+### 27.3. Essential Metrics and SLOs
 
 ```text
 event_publish_confirm_latency_seconds{broker,stream_or_topic}
@@ -1535,63 +1535,63 @@ business_effect_duplicate_skipped_total{effect_type}
 business_effect_conflict_total{effect_type}
 ```
 
-Đây là **metrics ứng dụng đề xuất**, không phải tất cả đều là built-in names ở RabbitMQ/Kafka. Tránh high-cardinality labels như `eventId`, `orderId`, `customerEmail`. Giữ IDs trong structured logs/audit store có retention và RBAC.
+These are **suggested application metrics**, not all built-in RabbitMQ or Kafka metric names. Avoid high-cardinality labels like `eventId`, `orderId`, or `customerEmail`. Store IDs inside structured logs or audit stores with retention and RBAC.
 
-### 27.4. Dashboard decision review
+### 27.4. Pre-Cutover Dashboard Review
 
-Trước khi chuyển broker, snapshot:
+Before switching brokers, capture baselines for:
 
 - Current p95/p99 publish confirm latency.
-- Producer throughput, in-flight count/bytes và retry/timeout rates.
-- Consumer groups, lag p95/p99, max observed outage.
-- Retention time/bytes, storage/replica placement và network cost.
-- Duplicates/replay incidents và business side effect count.
-- Kafka Connect/Schema Registry/Flink operational availability nếu có.
-- Production incident response và rollback/RPO/RTO metrics.
+- Producer throughput, in-flight count/bytes, and retry/timeout rates.
+- Consumer groups, p95/p99 lag, and max observed outages.
+- Retention duration/bytes, storage/replica placement, and network cost.
+- Duplicate/replay incidents and business side-effect counts.
+- Kafka Connect/Schema Registry/Flink availability where used.
+- Production incident response and rollback/RPO/RTO metrics.
 
-Sau cutover, so sánh **cùng SLI**, không dùng một chart Kafka messages/s và một chart RabbitMQ consumer ACK/s để kết luận hệ nào nhanh hơn.
+After cutover, compare **identical SLIs**—never compare a Kafka `messages/s` chart against a RabbitMQ `consumer ACK/s` chart to declare a winner.
 
-## 28. Runbook: reader mất khả năng đọc lại dữ liệu sau khi thay retention
+## 28. Runbook: Reader Loses Ability to Replay After Retention Change
 
-**Dấu hiệu:** RabbitMQ reader muốn resume stream offset=700 nhưng earliest retained=950; hoặc Kafka group committed=8.000 nhưng topic log start=9.000.
+**Symptom:** RabbitMQ reader wants to resume stream offset=700 while earliest retained=950; or Kafka group committed=8,000 while topic log start=9,000.
 
-### Bước 1 — Kiểm chứng gap
+### Step 1 — Verify the Gap
 
-- Đúng broker/vhost/topic/stream/partition và consumer group?
-- Checkpoint là **last processed** hay **next to read**?
-- Retention age/bytes hoặc Kafka compaction/tiered policy có thay đổi?
-- Source eventId/payload có trong archive/remote tier hợp lệ không?
-- Có operator force-reset committed offset/consumer name mới không?
+- Correct broker, vhost, topic/stream, partition, and consumer group?
+- Does the checkpoint mean **last processed** or **next to read**?
+- Did retention age/bytes or Kafka compaction/tiered policies change?
+- Are source `eventId`/payloads present in a valid archive or remote tier?
+- Did an operator force-reset a committed offset or rename the consumer?
 
-### Bước 2 — Đừng auto-skip
+### Step 2 — Never Auto-Skip
 
-Nếu reader còn thiếu records, **không đặt offset vào latest rồi coi đã hoàn tất**. Đối với payment/ledger, missing events có thể làm dữ liệu sai nghiêm trọng; tạm dừng projection, đánh dấu `DEGRADED`, lưu incident and owner.
+If a reader missed records, **do not reset the offset to latest and report complete**. For payments or ledgers, missing events cause severe corruption; pause the projection, mark it `DEGRADED`, and log an incident with an owner.
 
-### Bước 3 — Chọn nguồn phục hồi
+### Step 3 — Pick the Recovery Source
 
-| Hệ | Nguồn khả thi |
+| System | Viable Sources |
 | --- | --- |
-| RabbitMQ stream, còn history | Replay từ earliest/offset hợp lệ |
-| RabbitMQ đã bị retention xóa | Archived events, source DB/outbox, snapshot và repair |
-| Kafka còn local log | Seek/offset reset đúng group/partition |
-| Kafka có remote tier | Đọc historical offsets từ remote tier nếu policy/backend còn data |
-| Kafka đã hết total retention | Archive/backup/source truth khác, không thể đòi broker trả record đã xóa |
+| RabbitMQ stream, history intact | Replay from earliest or valid offset |
+| RabbitMQ pruned by retention | Archived events, source DB/outbox, snapshots, and repair |
+| Kafka with local log intact | Seek/reset offset for the right group/partition |
+| Kafka with remote tier | Fetch historical offsets from remote tier if policy/backend still holds data |
+| Kafka past total retention | Separate archive/backup/source of truth; broker cannot restore pruned records |
 
-### Bước 4 — Repair có idempotency
+### Step 4 — Idempotent Repair
 
-Backfill vào **projection scope riêng** hoặc dùng unique `(group,eventId)` và business version checks. Nếu replay event `PaymentCaptured`, **không tự gọi lại gateway capture**. Khi gap đóng, đối soát event counts/checksums, business aggregates và committed offsets trước khi gỡ cảnh báo.
+Backfill into a **dedicated projection scope** or enforce unique `(group, eventId)` and business version checks. When replaying `PaymentCaptured`, **never re-call gateway capture**. Once the gap closes, reconcile event counts/checksums, business aggregates, and committed offsets before clearing alerts.
 
-### Bước 5 — Ngăn tái diễn
+### Step 5 — Prevent Recurrence
 
-Điều chỉnh retention SLO = `max downtime + catch-up + margin`, đặt byte sizing theo peak events, alert earliest-retained vs committed, kiểm policies thay đổi và duy trì archive owner.
+Set `retention SLO = max downtime + catch-up + margin`, size byte caps from peak rates, alert on earliest-retained vs. committed offsets, gate policy edits, and assign archive ownership.
 
-## 29. Runbook: bridge RabbitMQ ↔ Kafka bị mất confirm hoặc tăng duplicate
+## 29. Runbook: RabbitMQ ↔ Kafka Bridge Loses Confirms or Spikes Duplicates
 
-**Dấu hiệu:** Kafka sink ACK timeout, RabbitMQ confirms trễ, bridge replay cùng events, downstream invoice/revenue counters tăng bất thường.
+**Symptom:** Kafka sink ACK timeouts, delayed RabbitMQ confirms, bridge replaying identical events, downstream invoice/revenue counters climbing unexpectedly.
 
-### Bước 1 — Tách publish attempt khỏi business event
+### Step 1 — Separate Publish Attempts From Business Events
 
-Tra:
+Trace:
 
 ```text
 eventId=evt-42
@@ -1601,56 +1601,56 @@ bridgeAttempt=att-77
 destinationOutcome=PUBLISH_UNKNOWN
 ```
 
-Nếu có `RecordMetadata`/RabbitMQ ACK của attempt đúng và source checkpoint vẫn chưa commit, duplicate có thể do crash window **sau destination ACK, trước checkpoint**.
+If `RecordMetadata` or a RabbitMQ ACK exists for that attempt while the source checkpoint remains uncommitted, duplicates come from the crash window **after destination ACK and before checkpoint**.
 
-### Bước 2 — Kiểm kiểu duplicate
+### Step 2 — Classify the Duplicate Type
 
-| Dấu hiệu | Giải thích |
+| Symptom | Explanation |
 | --- | --- |
-| Cùng eventId có hai Kafka offsets | Producer replay sau unknown hoặc hai nguồn publish |
-| Hai eventIds khác nhưng cùng business operation | Idempotency key ở upstream bị đổi |
-| Cùng source offset được bridge gửi lại | Checkpoint chưa commit hoặc không đúng |
-| Kafka producer retry nhưng same record, không duplicate offsets | Idempotent producer có thể hoạt động |
-| Rabbit native producer publishing IDs không tăng | Broker có thể lọc record hợp lệ, nguy cơ **missing** hơn là duplicate |
-| Target RabbitMQ nhận ACK nhưng stream/queue sai | Routing/topology/mandatory return contract |
+| Same `eventId` at two Kafka offsets | Producer replay after `UNKNOWN` or dual publishers |
+| Two different `eventId`s for the same business operation | Upstream minted a new idempotency key |
+| Same source offset re-sent by the bridge | Checkpoint uncommitted or misconfigured |
+| Kafka producer retried same record without duplicate offsets | Idempotent producer worked as intended |
+| Rabbit native producer publishing IDs not strictly increasing | Broker may filter valid records—risk of **missing** rather than duplicates |
+| Target RabbitMQ ACKed yet wrong stream/queue | Routing, topology, or missing `mandatory` return contract |
 
-### Bước 3 — Bảo vệ hệ thống
+### Step 3 — Protect the System
 
-1. Giảm/pause bridge intake nếu pending in-flight/UNKNOWN vượt budget.
-2. Không xóa source events/offset state hoặc tự thay event IDs để “xóa duplicate”.
-3. Tạm dừng **external-effect worker** nếu có nguy cơ double charge.
-4. Query source and target eventId inventory, acknowledgements, checkpoints, business DB unique markers.
-5. Retry cùng eventId với backoff/jitter và exact target contract.
-6. Khi recover, dùng reconciliation report xác minh không có lost ranges.
+1. Throttle or pause bridge intake if pending in-flight/`UNKNOWN` exceeds budget.
+2. Never delete source events/offset state or mutate `eventId`s to "hide duplicates."
+3. Pause **external-effect workers** if double-charging is possible.
+4. Inventory source and target `eventId`s, acknowledgements, checkpoints, and business DB unique markers.
+5. Retry with the exact `eventId`, backoff/jitter, and verified target contract.
+6. Upon recovery, run a reconciliation report confirming zero lost ranges.
 
-### Bước 4 — Root cause/rollback
+### Step 4 — Root Cause and Rollback
 
-Xác định source retention, target replication/ISR/quorum, network/TLS, schema conflict, processor crashes, checkpoint race, broker throttling và bridge connector version. Nếu bridge mới chưa chứng minh correctness, rollback theo **barrier/cutover plan** đã thiết kế, không bật song song hai pipelines cùng tạo external effect khi chưa có idempotency.
+Inspect source retention, target replication/ISR/quorum, network/TLS, schema conflicts, processor crashes, checkpoint races, broker throttling, and bridge connector versions. If a new bridge has not proven correctness, roll back along the **designed barrier/cutover plan**—never leave two pipelines concurrently firing external side effects without idempotency.
 
-## 30. Case study: từ RabbitMQ Streams đủ dùng đến Kafka có giá trị rõ rệt
+## 30. Case Study: From "RabbitMQ Streams Are Enough" to "Kafka Adds Clear Value"
 
-Một công ty bán lẻ đang vận hành RabbitMQ cho Order, Billing, Fulfillment. Nhóm Analytics muốn thêm clickstream và xử lý dữ liệu nhiều đội. Có ba giai đoạn yêu cầu (toàn bộ con số là **giả định dùng để học**, không phải benchmark thực tế):
+A retail company runs RabbitMQ for Order, Billing, and Fulfillment. Analytics wants clickstream and cross-team data pipelines. There are three phases (all numbers are **hypothetical teaching examples**, not real benchmarks):
 
-### 30.1. Giai đoạn A — Nhu cầu event history ngắn hạn
+### 30.1. Phase A — Short-Term Event History Need
 
 ```text
-RabbitMQ hiện có: 3 nodes
-Order events:     500 events/s average
-Payload average:  1 KiB
-History:          7 days
-Readers:          Billing (projection), Audit, Reporting v1, Fraud
-Transform:        filter/map/upsert into PostgreSQL
-Commands:         payment/fulfillment retry bằng quorum queues
+Existing RabbitMQ: 3 nodes
+Order events:      500 events/s average
+Payload average:   1 KiB
+History:           7 days
+Readers:           Billing (projection), Audit, Reporting v1, Fraud
+Transforms:        filter/map/upsert into PostgreSQL
+Commands:          payment/fulfillment retries via quorum queues
 ```
 
-Ước lượng logical history:
+Estimated logical history:
 
 \[
 500 \times 1024 \times 7 \times 86,400
 \approx 309.7\,\mathrm{GB}
 \]
 
-Chưa tính replication/disk overhead; với 3 replicas cần capacity lớn hơn nhiều. Tuy vậy đây vẫn có thể là quy mô RabbitMQ Streams hợp lý **nếu disk, network và benchmarks đạt SLO**. Kafka chưa tạo lợi ích rõ chỉ vì bốn readers cần replay. Đội chọn:
+Before replication/disk overhead; 3 replicas need substantially more capacity. Still, this can fit RabbitMQ Streams comfortably **if disks, networks, and benchmarks meet SLOs**. Four readers wanting replay do not justify adding Kafka yet. The team chooses:
 
 ```mermaid
 flowchart LR
@@ -1662,19 +1662,19 @@ flowchart LR
     Q --> P["Payment worker"]
 ```
 
-**Lý do:** giữ một broker, reuse routing, consumer/backpressure/ops skills, thêm native stream reader và retention alerts. Không cần Kafka Connect, compaction, tiered storage hay stateful SQL streaming.
+**Rationale:** keep one broker, reuse routing, consumer/backpressure/ops skills, add native stream readers and retention alerts. No need for Kafka Connect, compaction, tiered storage, or stateful SQL streaming.
 
-### 30.2. Giai đoạn B — Data Platform thay đổi bài toán
+### 30.2. Phase B — Data Platform Changes the Problem
 
-Sau một năm, yêu cầu mới:
+A year later, new requirements arrive:
 
-- CDC từ **40 databases**, nhiều source/sink connectors được các đội data sử dụng.
-- Retention clickstream **12 tháng** và replay vào warehouse/lake.
-- Keyed customer/account **changelog** dùng compacted data.
-- Join orders/payments/returns với **event-time window** và state recovery.
-- Data Science và BI có nhiều nhóm khai thác tự phục vụ, cần schema governance.
+- CDC from **40 databases**, using many source/sink connectors across data teams.
+- **12-month** clickstream retention and warehouse/lake replay.
+- Keyed customer/account **changelogs** using compacted data.
+- Joining orders, payments, and returns with **event-time windows** and state recovery.
+- Multiple Data Science and BI teams needing self-serve access and schema governance.
 
-Lúc này RabbitMQ Streams vẫn có thể **lưu log**, nhưng nếu tự xây compaction/archive/CDC/window-state/metadata governance, chi phí phát triển và vận hành tăng rõ. Đội khảo sát Kafka platform:
+While RabbitMQ Streams could still **store logs**, building compaction, archiving, CDC, windowed state, and schema governance from scratch would inflate dev and ops cost. The team adopts a Kafka platform:
 
 ```mermaid
 flowchart TB
@@ -1689,597 +1689,597 @@ flowchart TB
     APP --> RAB["RabbitMQ quorum queues<br/>operational commands"]
 ```
 
-**Lựa chọn hợp lý:** Kafka cho data backbone/CDC/stateful compute/long history, RabbitMQ queues giữ payment/fulfillment work. Không phải “RabbitMQ quá chậm” hay “Kafka tốt hơn mọi thứ” mà **Kafka đáp ứng một bộ yêu cầu mới**.
+**Sound choice:** Kafka powers the data backbone, CDC, stateful compute, and long history, while RabbitMQ queues retain payment and fulfillment commands. Not because "RabbitMQ got too slow" or "Kafka beats everything," but because **Kafka fits the new requirement set**.
 
-### 30.3. Giai đoạn C — Migration phát sinh duplicate revenue
+### 30.3. Phase C — Migration Causes Duplicate Revenue
 
-Đội bật dual-publish nhưng không dùng stable event ID:
+The team enables dual-publishing without a stable event ID:
 
 ```text
 09:00:00  OrderPaid(order-42) → RabbitMQ stream eventId=evt-R-1.
-09:00:00  Cùng business event → Kafka eventId=evt-K-9 (UUID mới).
-09:00:01  Billing consumer RabbitMQ ghi revenue +125000.
-09:00:02  Kafka revenue projection mới ghi revenue +125000.
-09:00:03  Dashboard gộp hai projections mà không scope nguồn dữ liệu.
-09:00:04  Báo cáo bị nhân đôi.
+09:00:00  Same business event → Kafka eventId=evt-K-9 (new UUID).
+09:00:01  RabbitMQ billing consumer records revenue +125000.
+09:00:02  New Kafka revenue projection records revenue +125000.
+09:00:03  Dashboard sums both projections without scoping by source.
+09:00:04  Reported revenue is doubled.
 ```
 
-Ngay cả khi `evt-R-1` và `evt-K-9` chứa cùng payload, dedup theo eventId **không phát hiện cùng logical event**. Hơn nữa **hai projections có thể cùng đúng** nếu chúng được lưu trong namespaces riêng, nhưng một dashboard cộng cả hai như hai giao dịch thì sai. Cần xác định **source of truth và cutover boundary**, không chỉ sửa broker.
+Even when `evt-R-1` and `evt-K-9` carry identical payloads, deduplicating on `eventId` **fails to recognize the same logical event**. Moreover, **both projections can be valid independently** inside separate namespaces, whereas a dashboard adding both as two separate transactions is wrong. You need a defined **source of truth and cutover boundary**, not just broker tweaks.
 
-### 30.4. Các thay đổi để xử lý
+### 30.4. Required Fixes
 
-1. Tạo `eventId=evt-order-42-paid` một lần trong **transactional outbox**.
-2. Gửi cùng event identity tới RabbitMQ/Kafka; giữ `aggregateId=order-42` làm Kafka partition key.
-3. Mỗi destination có publish attempt/ACK state riêng, retry same ID.
-4. Shadow Kafka projection xây dữ liệu ở **database/table scope riêng**, không cộng ngay vào production financial dashboard.
-5. Reconcile event IDs/amounts/aggregate versions giữa hai paths; báo những gaps khác biệt.
-6. Cutover tại một barrier/event timestamp/source offset đã được audit, chọn **một source of truth** cho production reporting.
-7. Dùng unique business transaction key ở Billing/Revenue, không chỉ eventId, để chịu event IDs khác trong những batch cũ.
-8. Khi dự án Kafka chưa đủ SLO/connector/DR, giữ RabbitMQ stream path có khả năng rollback mà không chạy payment effects hai lần.
+1. Mint `eventId=evt-order-42-paid` once inside the **transactional outbox**.
+2. Send that exact identity to both RabbitMQ and Kafka; keep `aggregateId=order-42` as the Kafka partition key.
+3. Track publish attempts and ACKs separately per destination, retrying with the same ID.
+4. Build the shadow Kafka projection in an **isolated database/table scope** rather than feeding production financial dashboards immediately.
+5. Reconcile event IDs, amounts, and aggregate versions across both paths; report discrepancies.
+6. Cut over at an audited barrier (event timestamp or source offset), selecting **one source of truth** for production reporting.
+7. Enforce unique business transaction keys in Billing/Revenue—not just `eventId`—to absorb legacy batches with mismatched IDs.
+8. Until Kafka hits full SLO, connector, and DR readiness, keep the RabbitMQ stream path ready for rollback without re-running payments.
 
-### 30.5. Architectural Decision Record (ADR) mẫu
+### 30.5. Sample Architectural Decision Record (ADR)
 
-| Tiêu chí | Phương án RabbitMQ-only | Phương án Kafka-only | Phương án hybrid |
+| Criterion | RabbitMQ-Only Option | Kafka-Only Option | Hybrid Option |
 | --- | --- | --- | --- |
-| Operational work queues | Quorum queue tốt | Share group một số trường hợp, thiếu toàn RabbitMQ toolkit | RabbitMQ |
-| 7-day event replay | Stream tốt nếu SLO đạt | Kafka tốt | Cả hai/có migration |
-| Long remote retention | Cần archive riêng | Tiered với backend phù hợp | Kafka |
-| Compacted keyed changelog | Phải tự build projection/snapshot | Topic compaction có sẵn | Kafka |
-| CDC/Connect ecosystem | Phải tích hợp adapter/connectors khác | Kafka Connect mạnh | Kafka |
-| Stateful windows/joins | App/processor riêng | Kafka Streams/Flink | Kafka |
-| Additional ops complexity | Thấp nếu đã có RabbitMQ | Thấp nếu đã có Kafka | **Cao hơn**, cần owner cho bridge |
-| Time to value giai đoạn A | Có thể nhanh | Cần setup thêm | Không cần thiết ngay |
-| Time to value giai đoạn B | Nhiều custom work | Có thể hợp lý | Thường tốt nhất nếu giữ work queues |
+| Operational work queues | Strong with quorum queues | Share groups handle some cases; lacks full RabbitMQ toolkit | RabbitMQ |
+| 7-day event replay | Strong with Streams if SLO met | Strong | Both / during migration |
+| Long remote retention | Needs separate archive | Strong with supported tiered backend | Kafka |
+| Compacted keyed changelog | Must build custom projection/snapshot | Built-in topic compaction | Kafka |
+| CDC/Connect ecosystem | Needs external adapters/connectors | Strong with Kafka Connect | Kafka |
+| Stateful windows/joins | Custom app/external processor | Kafka Streams / Flink | Kafka |
+| Added ops complexity | Low if RabbitMQ already exists | Low if Kafka already exists | **Higher**; bridge needs an owner |
+| Time to value in Phase A | Fast | Extra platform setup needed | Unnecessary upfront |
+| Time to value in Phase B | Heavy custom engineering | Reasonable | Often best when keeping work queues |
 
-**Kết luận case:** Quyết định kiến trúc có thể **đổi theo thời điểm** mà không mâu thuẫn. RabbitMQ Streams đủ dùng ở giai đoạn A; Kafka tạo giá trị rõ ở giai đoạn B; hybrid chỉ có lợi khi **ranh giới trách nhiệm và dữ liệu rõ**, không phải khi dual-write thiếu kiểm soát.
+**Case conclusion:** architectural decisions can **evolve over time** without contradiction. RabbitMQ Streams were right in Phase A; Kafka added clear value in Phase B; hybrid wins only when **ownership and data boundaries stay sharp**, never via uncontrolled dual-writes.
 
-## 31. Bài thực hành đối chứng RabbitMQ Streams và Kafka
+## 31. Comparative Lab Exercises: RabbitMQ Streams vs. Kafka
 
-**Yêu cầu môi trường:** RabbitMQ Streams và Kafka là **hai brokers trong lab cô lập**, có vhost/topic test, broker clients Java tương ứng. Kafka share groups yêu cầu version hỗ trợ (4.2+); tiered storage yêu cầu backend triển khai, nếu lab không có thì **thiết kế trên giấy hoặc dùng mock**, không bật remote store vội. Không tác động production, không gửi payment/email thật, không phá disk/mất quorum trên shared cluster. Ghi **eventId, source/target offset, partition, consumer group, publish ACK/UNKNOWN và business effect count** sau mỗi bài.
+**Environment requirements:** RabbitMQ Streams and Kafka running as **two isolated lab brokers**, with test vhosts/topics and matching Java clients. Kafka share groups require a compatible version (4.2+); tiered storage requires a storage backend—if unavailable in the lab, **design on paper or mock it**, never enabling remote storage recklessly. Never touch production, send real payments/emails, fill disks, or break quorum on shared clusters. Record **`eventId`, source/target offsets, partitions, consumer groups, publish ACK/UNKNOWN, and business effect counts** after every exercise.
 
-### Bài 1 — Cùng một event được replay trên cả hai brokers
+### Exercise 1 — Same Event Replayed on Both Brokers
 
-1. Tạo RabbitMQ stream `orders.lab.stream` retention test, Kafka topic `orders.lab` hai partitions.
-2. Publish 10 events mang `eventId=evt-1..evt-10`, `orderId` làm key.
-3. Consumer A đọc từ đầu RabbitMQ stream; consumer B Kafka `auto.offset.reset=earliest` với group mới.
-4. Restart reader với điểm bắt đầu từ đầu còn retained.
-5. Xác minh cả hai đều có thể đọc lại event history.
+1. Create RabbitMQ stream `orders.lab.stream` with test retention and a two-partition Kafka topic `orders.lab`.
+2. Publish 10 events with `eventId=evt-1..evt-10` and `orderId` as key.
+3. Have RabbitMQ consumer A read from the beginning, and Kafka consumer B read with `auto.offset.reset=earliest` in a new group.
+4. Restart readers starting from the earliest retained position.
+5. Verify both can replay event history.
 
-**PASS:** replay có trên cả hai; business dedup chưa được bảo đảm chỉ vì broker cho replay.
+**PASS:** replay works on both; business dedup is not guaranteed just because brokers support replay.
 
-### Bài 2 — So sánh stream offset và Kafka partition offset
+### Exercise 2 — Comparing Stream Offsets and Kafka Partition Offsets
 
-1. Ghi Rabbit stream offset, Kafka `(topic, partition, offset)` của mỗi eventId.
-2. Sắp xếp theo `eventId`/`aggregateVersion` bên ngoài.
-3. Kiểm hai hệ cấp các offsets khác nhau và Kafka có nhiều partition namespaces.
-4. Tạo bảng mapping eventId → positions.
+1. Record the Rabbit stream offset and Kafka `(topic, partition, offset)` for every `eventId`.
+2. Sort externally by `eventId`/`aggregateVersion`.
+3. Observe that both systems assign independent offsets and Kafka namespaces per partition.
+4. Build an `eventId → positions` mapping table.
 
-**PASS:** không dùng Rabbit offset để commit Kafka group offset.
+**PASS:** never pass Rabbit offsets to commit Kafka group offsets.
 
-### Bài 3 — RabbitMQ exchange routing
+### Exercise 3 — RabbitMQ Exchange Routing
 
-1. Tạo `orders.events` topic exchange RabbitMQ.
-2. Bind `order.*` tới stream A, `order.paid` tới queue B.
-3. Publish `order.created`, `order.paid`, `payment.failed`.
-4. Kiểm chỉ targets có binding phù hợp nhận events.
-5. Thêm binding cho subscriber mới mà không sửa producer.
+1. Create a RabbitMQ topic exchange `orders.events`.
+2. Bind `order.*` to stream A and `order.paid` to queue B.
+3. Publish `order.created`, `order.paid`, and `payment.failed`.
+4. Verify only matching targets receive each event.
+5. Add a binding for a new subscriber without modifying the producer.
 
-**PASS:** broker-side routing là điểm mạnh riêng của RabbitMQ.
+**PASS:** broker-side routing is a distinct strength of RabbitMQ.
 
-### Bài 4 — Kafka producer partitioning theo key
+### Exercise 4 — Kafka Producer Key-Based Partitioning
 
-1. Tạo topic 3 partitions.
-2. Publish `OrderCreated/OrderPaid/OrderShipped` cùng key `order-42`.
-3. Kiểm events cùng key đi vào một partition trong cùng partitioning configuration.
-4. Thử các keys khác và quan sát phân phối.
-5. Ghi rõ version/key serialization để test không kết luận chung mọi partitioners.
+1. Create a 3-partition topic.
+2. Publish `OrderCreated/OrderPaid/OrderShipped` with the same key `order-42`.
+3. Verify all events with the same key land in one partition under constant partitioning config.
+4. Test other keys and observe distribution.
+5. Document exact client versions and key serialization so tests never overgeneralize across partitioners.
 
-**PASS:** Kafka partition routing theo producer key, không qua RabbitMQ exchange.
+**PASS:** Kafka routes partitions by producer key rather than RabbitMQ exchanges.
 
-### Bài 5 — RabbitMQ retention theo age/bytes
+### Exercise 5 — RabbitMQ Age/Byte Retention
 
-1. Cấu hình stream lab với small `max-length-bytes`.
-2. Publish records đủ lớn làm segment rotation.
-3. Ghi earliest retained offset và latest append offset.
-4. Consumer chậm đọc từ offset đã bị cleanup.
-5. Kiểm ứng dụng phát hiện **retention gap**, không âm thầm skip.
+1. Configure a lab stream with a small `max-length-bytes`.
+2. Publish records large enough to trigger segment rotation.
+3. Record earliest retained offset and latest appended offset.
+4. Have a slow consumer attempt to read from a pruned offset.
+5. Verify the app detects a **retention gap** rather than skipping silently.
 
-**PASS:** RabbitMQ retention theo segments, không chờ reader chậm.
+**PASS:** RabbitMQ retention operates per segment and never waits for slow readers.
 
-### Bài 6 — Kafka delete retention
+### Exercise 6 — Kafka Delete Retention
 
-1. Tạo topic lab `cleanup.policy=delete`, retention ngắn phù hợp môi trường.
-2. Publish records và quan sát log start offset sau segment cleanup.
-3. Consumer group cũ thử resume trước log start.
-4. Kiểm error/reset policy và lưu evidence về records đã mất.
+1. Create a lab topic with `cleanup.policy=delete` and short retention suitable for the lab.
+2. Publish records and observe `log start offset` advancing after segment cleanup.
+3. Have an older consumer group try resuming prior to log start.
+4. Check error/reset policies and capture evidence of lost records.
 
-**PASS:** Kafka cũng không giữ lịch sử vô hạn chỉ vì có offsets.
+**PASS:** Kafka likewise does not preserve history infinitely just because offsets exist.
 
-### Bài 7 — Kafka compaction khác RabbitMQ byte retention
+### Exercise 7 — Kafka Compaction vs. RabbitMQ Byte Retention
 
-1. Tạo Kafka compacted topic test với key `user-42`.
-2. Publish nhiều versions của cùng key, thêm `user-43`.
-3. Quan sát cleanup/compaction theo segment và schedule; không mong xóa tức thời.
-4. Tạo Rabbit stream với cùng data, quan sát không tự giữ latest value theo key.
-5. Thiết kế PostgreSQL projection nếu muốn Rabbit làm keyed latest state.
+1. Create a compacted test Kafka topic with key `user-42`.
+2. Publish multiple versions for that key plus `user-43`.
+3. Observe segment-based async compaction; do not expect instant removal.
+4. Publish the same data to a Rabbit stream and observe it does not retain only the latest value per key.
+5. Design a PostgreSQL projection to achieve keyed latest state with Rabbit.
 
-**PASS:** compaction là primitive riêng, không phải Rabbit `max-age`.
+**PASS:** compaction is a distinct primitive, not Rabbit `max-age`.
 
-### Bài 8 — Kafka tiered storage: review cấu hình an toàn
+### Exercise 8 — Kafka Tiered Storage: Safe Configuration Review
 
-1. Xem Apache Kafka 4.4 tiered storage docs.
-2. Xác nhận lab có `RemoteStorageManager` implementation hỗ trợ hay chưa.
-3. Nếu chưa có, mô phỏng config và sizing; **không** enable topic remote storage.
-4. Nếu có cluster staging đã cấp phép, test fetch historical segment qua remote tier.
-5. So sánh Rabbit local retention + external archive solution.
+1. Review Apache Kafka 4.4 tiered storage docs.
+2. Check whether the lab has a supported `RemoteStorageManager` implementation.
+3. If not, model the config and sizing on paper; **do not** turn on topic remote storage.
+4. If an authorized staging cluster has it, test fetching a historical segment from the remote tier.
+5. Compare with Rabbit local retention + external archive solution.
 
-**PASS:** không tuyên bố tiered storage chạy out-of-box khi thiếu backend.
+**PASS:** never claims tiered storage works out of the box without a backend.
 
-### Bài 9 — Nhiều consumer groups đọc độc lập
+### Exercise 9 — Multiple Independent Consumer Groups
 
-1. RabbitMQ stream: tạo `billing-reader` và `audit-reader`, mỗi name/checkpoint riêng.
-2. Kafka: tạo `billing-group` và `audit-group`, cùng topic nhưng offsets riêng.
-3. Cho Billing tiến tới tail, Audit dừng giữa history.
-4. Kiểm Billing không làm Audit skip hoặc mất retention một cách tự động.
-5. Giám sát lag/retention headroom của từng group.
+1. RabbitMQ stream: create `billing-reader` and `audit-reader` with separate names and checkpoints.
+2. Kafka: create `billing-group` and `audit-group` on the same topic with independent offsets.
+3. Advance Billing to the tail while pausing Audit mid-history.
+4. Verify Billing neither skips Audit forward nor forces early retention deletion.
+5. Monitor lag and retention headroom for each group.
 
-**PASS:** reader progress độc lập trong cả hai hệ.
+**PASS:** reader progress remains independent in both systems.
 
-### Bài 10 — Kafka regular group vs share group
+### Exercise 10 — Kafka Regular Group vs. Share Group
 
-1. Tạo Kafka topic 2 partitions.
-2. Với regular group, chạy 4 consumers, quan sát partition assignment/idle members.
-3. Trên Kafka version hỗ trợ share group, chạy **KafkaShareConsumer** lab với record-level acquisitions.
-4. Kiểm hơn 2 share consumers có thể nhận work và ACK/release theo API.
-5. Đối chiếu thời hạn lock/duplicate delivery khi consumer crash.
+1. Create a 2-partition Kafka topic.
+2. With a regular group, run 4 consumers and observe partition assignments and idle members.
+3. On a Kafka version supporting share groups, run a **`KafkaShareConsumer`** lab with record-level acquisitions.
+4. Verify more than 2 share consumers receive work and ACK/release per API.
+5. Inspect lock timeouts and redeliveries on consumer crash.
 
-**PASS:** share groups không bị giới hạn parallelism giống regular group, nhưng không có RabbitMQ DLX/TTL tương đương.
+**PASS:** share groups lift the regular-group parallelism cap, yet do not equal RabbitMQ DLX/TTL.
 
-### Bài 11 — Replay sau DB commit trước checkpoint
+### Exercise 11 — Replay After DB Commit Before Checkpoint
 
-1. Consumer Rabbit stream hoặc Kafka đọc `evt-11`.
-2. DB transaction insert unique processed marker và update projection.
-3. Inject crash trước khi commit offset.
-4. Restart, đọc lại `evt-11`.
-5. Kiểm business effect count vẫn 1.
+1. Have a Rabbit stream or Kafka consumer read `evt-11`.
+2. In a DB transaction, insert a unique processed marker and update a projection.
+3. Inject a crash before committing the offset.
+4. Restart and re-read `evt-11`.
+5. Verify the business effect count stays 1.
 
-**PASS:** broker replay không tương đương duplicate business effect khi có idempotency.
+**PASS:** broker replay causes zero duplicate business effects when idempotency is in place.
 
-### Bài 12 — RabbitMQ named producer dedup
+### Exercise 12 — RabbitMQ Named Producer Dedup
 
-1. Trên native stream lab, named producer `"bridge-lab-1"`.
-2. Publish IDs 1,2,3 theo thứ tự; retry ID 3.
-3. Quan sát broker có thể lọc repeated publishing ID.
-4. Tạo lab riêng thử publish ID 10 rồi ID 4 **chưa từng append**.
-5. Ghi nguy cơ event 4 bị lọc nhầm do high-watermark.
+1. On a native stream lab, create named producer `"bridge-lab-1"`.
+2. Publish IDs 1, 2, 3 in order; retry ID 3.
+3. Observe the broker filtering the repeated publishing ID.
+4. In a separate lab stream, publish ID 10 followed by never-appended ID 4.
+5. Document the risk of dropping event 4 due to the high-watermark filter.
 
-**PASS:** cần strict monotonic producer publishing IDs và durable sequence owner.
+**PASS:** requires strictly monotonic publishing IDs and a single durable sequence owner.
 
-### Bài 13 — Kafka idempotent producer không giải quyết duplicate business event
+### Exercise 13 — Kafka Idempotent Producer Does Not Prevent Duplicate Business Events
 
-1. Publish `evt-13` qua một Kafka producer có `enable.idempotence=true`, simulated retry cùng record.
-2. Quan sát producer/broker sequence protection trong lab.
-3. Tạo **hai separate Kafka producers** phát cùng logical `evt-13`.
-4. Kiểm Kafka vẫn có thể chứa hai records từ hai producers.
-5. Consumer dùng `(group,eventId)` marker để tránh business effect trùng.
+1. Publish `evt-13` via a Kafka producer with `enable.idempotence=true`, simulating a retry of the same record.
+2. Observe producer/broker sequence protection in the lab.
+3. Create **two separate Kafka producers** emitting the same logical `evt-13`.
+4. Verify Kafka can store both records from the two producers.
+5. Have consumers use a `(group, eventId)` marker to prevent duplicate business effects.
 
-**PASS:** idempotent producer bảo vệ đúng session/identity contract, không global event dedup.
+**PASS:** idempotent producers guard a single session/identity contract, not global event dedup.
 
-### Bài 14 — Mất destination confirm trong bridge Rabbit → Kafka
+### Exercise 14 — Lost Destination Confirm in Rabbit → Kafka Bridge
 
-1. Source Rabbit stream chứa `evt-14` ở offset 140.
-2. Bridge publish Kafka rồi mock mất ACK trước source checkpoint.
-3. Bridge restart, đọc lại source offset 140.
-4. Publish same `eventId=evt-14`; Kafka có thể có duplicate record.
-5. Kafka sink consumer idempotent xử lý chỉ một business operation.
+1. Source Rabbit stream holds `evt-14` at offset 140.
+2. Bridge publishes to Kafka and mocks a lost ACK before source checkpointing.
+3. Restart the bridge and re-read source offset 140.
+4. Republish with the same `eventId=evt-14`; Kafka may receive a duplicate record.
+5. Idempotent Kafka sink consumer executes only one business operation.
 
-**PASS:** không checkpoint source trước target confirmed; retry có stable eventId.
+**PASS:** never checkpoint source before target confirmation; retries keep stable `eventId`.
 
-### Bài 15 — Mất Rabbit publisher confirm trong bridge Kafka → Rabbit
+### Exercise 15 — Lost Rabbit Publisher Confirm in Kafka → Rabbit Bridge
 
-1. Kafka topic chứa `evt-15`.
-2. Bridge đọc Kafka, publish qua Rabbit AMQP với `mandatory=true` và confirm.
-3. Mock Rabbit ACK bị mất sau khi message đã route/accepted.
-4. Không commit Kafka offset tới khi biết outcome hoặc có durable recovery case.
-5. Re-publish cùng event ID; Rabbit consumer dùng inbox dedup.
+1. Kafka topic holds `evt-15`.
+2. Bridge reads Kafka and publishes via Rabbit AMQP with `mandatory=true` and confirms.
+3. Mock a lost Rabbit ACK after the message was routed/accepted.
+4. Hold off committing the Kafka offset until outcome is resolved or a durable recovery record exists.
+5. Republish with the same event ID; Rabbit consumer uses inbox dedup.
 
-**PASS:** không kết luận Rabbit message thất bại chỉ từ publisher timeout.
+**PASS:** never declare a Rabbit message failed solely on a publisher timeout.
 
-### Bài 16 — Kafka Streams exactly-once vs external side effect
+### Exercise 16 — Kafka Streams Exactly-Once vs. External Side Effects
 
-1. Tạo Kafka Streams topology đơn giản source `orders.lab` → output `orders.summary.lab`.
-2. Cấu hình `processing.guarantee=exactly_once_v2` trên Kafka staging hỗ trợ.
-3. Gây restart sau processing/transaction boundary; kiểm output/offset consistency.
-4. Thêm external email mock sau transform; inject timeout sau provider accepted.
-5. Chứng minh Kafka transaction **không rollback email mock**.
+1. Build a simple Kafka Streams topology from `orders.lab` → `orders.summary.lab`.
+2. Configure `processing.guarantee=exactly_once_v2` on a supported Kafka staging cluster.
+3. Restart mid-processing / across transaction boundaries and verify output/offset consistency.
+4. Add an external email mock after the transform; inject a timeout after provider acceptance.
+5. Prove the Kafka transaction **does not roll back the external email mock**.
 
-**PASS:** EOS Kafka read-process-write có giới hạn giao dịch rõ ràng.
+**PASS:** Kafka read-process-write EOS has clear transaction boundaries.
 
-### Bài 17 — Rabbit effectively-once transform
+### Exercise 17 — Rabbit Effectively-Once Transform
 
-1. Tạo source stream, output stream, named output producer.
-2. Lấy source offset làm publishing ID theo điều kiện **một input → một output**.
-3. Inject crash sau append output nhưng trước checkpoint source.
-4. Replay source offset và kiểm output duplicate có thể bị broker lọc.
-5. Thử one-to-many outputs, thảo luận vì sao cần mapping IDs/phối hợp phức tạp hơn.
+1. Create source stream, output stream, and a named output producer.
+2. Map source offset to output publishing ID under a **one-input → one-output** rule.
+3. Inject a crash after output append and before source checkpoint.
+4. Replay the source offset and verify duplicate output is filtered by the broker.
+5. Try one-to-many outputs and explain why custom ID mapping/coordination is needed.
 
-**PASS:** hiểu kỹ thuật effectively-once có điều kiện, không đồng nhất Kafka transactions.
+**PASS:** understands conditional effectively-once without equating it to Kafka transactions.
 
-### Bài 18 — Migration Rabbit → Kafka bị đảo thứ tự
+### Exercise 18 — Rabbit → Kafka Migration Out-of-Order Exposure
 
-1. Source stream có offsets 100–200 và đang live append.
-2. Backfill Kafka 100–150 trong khi live producer phát event 201 vào Kafka.
-3. Kiểm Kafka có thể nhận event 201 trước 151.
-4. Cài **cutover barrier** hoặc aggregate version gate.
-5. Đối soát `orderId`, `aggregateVersion`, `eventId`.
+1. Source stream holds offsets 100–200 and receives live appends.
+2. Backfill 100–150 into Kafka while a live producer writes event 201 to Kafka.
+3. Observe Kafka can receive event 201 before 151.
+4. Add a **cutover barrier** or aggregate version gate.
+5. Reconcile `orderId`, `aggregateVersion`, and `eventId`.
 
-**PASS:** dual-write/backfill không tự duy trì total order.
+**PASS:** dual-write/backfill does not preserve global order on its own.
 
-### Bài 19 — Migration Kafka → Rabbit giữ schema nhưng mất compaction
+### Exercise 19 — Kafka → Rabbit Migration Keeps Schema, Loses Compaction
 
-1. Kafka compacted topic chứa user state keyed updates.
-2. Bridge records sang Rabbit stream với `max-age`.
-3. Publish nhiều versions của cùng user.
-4. Kiểm Rabbit stream giữ versions trong cửa sổ retention, **không tự giữ only latest by key**.
-5. Thiết kế projection snapshot/DB state và retention policy mới.
+1. A compacted Kafka topic holds keyed user state updates.
+2. Bridge records into a Rabbit stream with `max-age`.
+3. Publish multiple versions for the same user.
+4. Observe the Rabbit stream keeps all versions inside retention rather than **only latest by key**.
+5. Add a DB state projection/snapshot and matching retention policy.
 
-**PASS:** không coi Rabbit age retention tương đương Kafka log compaction.
+**PASS:** never confuses Rabbit age retention with Kafka log compaction.
 
-### Bài 20 — Kafka share group không tự tạo DLX
+### Exercise 20 — Kafka Share Group Does Not Create a DLX
 
-1. Với Kafka share-group lab hỗ trợ, tạo một poison record.
-2. Share consumer phân loại lỗi và dùng `REJECT` theo API/chính sách phù hợp.
-3. Kiểm record bị terminal trong share group nhưng **không tự xuất hiện trong RabbitMQ DLQ**.
-4. Ghi durable error case hoặc publish quarantine topic với broker ACK.
-5. Đối chiếu RabbitMQ quorum queue reject/DLX policy trong lab riêng.
+1. On a supported Kafka share-group lab, publish a poison record.
+2. Have the share consumer classify the error and call `REJECT` per API/policy.
+3. Verify the record terminates in the share group without **automatically landing in a RabbitMQ-style DLQ**.
+4. Persist a durable error record or publish to a quarantine topic with broker ACK.
+5. Compare with RabbitMQ quorum queue reject/DLX behavior in a separate lab.
 
-**PASS:** hiểu record-level ACK không tương đương toàn bộ RabbitMQ work-queue toolkit.
+**PASS:** understands record-level ACK does not equal the full RabbitMQ work-queue toolkit.
 
-### Bài 21 — Benchmark throughput không thiên lệch
+### Exercise 21 — Unbiased Throughput Benchmark
 
-1. Tạo cùng payload size, data volume, replication factor, consumers và TLS cho hai hệ.
-2. Chạy Rabbit **native Stream protocol**, không so AMQP publish từng record với Kafka batched producer.
-3. Dùng Kafka producer batching/acks và Rabbit publisher confirmations tương ứng, ghi config.
-4. Đo p50/p95/p99 publish ACK, records/s, disk/network, reader lag.
-5. Chạy thêm catch-up/backlog test với readers chậm.
-6. Viết kết luận trong phạm vi **hardware/workload**, không khái quát mọi hệ thống.
+1. Match payload size, data volume, replication factor, consumers, and TLS across both systems.
+2. Run Rabbit **native Stream protocol**—never pit unbatched AMQP single-message publishes against a batched Kafka producer.
+3. Use matching Kafka producer batching/acks and Rabbit publisher confirms; record exact configs.
+4. Measure p50/p95/p99 publish ACK latency, records/s, disk/network, and reader lag.
+5. Run catch-up/backlog tests with slow readers.
+6. Frame conclusions strictly within the tested **hardware/workload**, without universal claims.
 
-**PASS:** benchmark có cấu hình và dữ liệu đủ để người khác tái lập.
+**PASS:** benchmark includes full configs and reproducible data.
 
-### Bài 22 — Retention và storage cost model
+### Exercise 22 — Retention and Storage Cost Modeling
 
-1. Chọn workload giả `10k records/s`, avg 500 bytes, retention 30 ngày.
-2. Tính logical bytes; ước lượng local replicated bytes cho RF=3.
-3. Xem Kafka hot/remote tier cost khi backend supported, bao gồm object store requests/egress.
-4. Xem Rabbit Streams local storage + archive pipeline cost.
-5. Thêm peak rate 3x, concurrent readers, compression giả định có căn cứ.
-6. Đánh giá metric/failure khi disk alarm và readers mất retention.
+1. Assume `10k records/s`, 500 bytes average, 30-day retention.
+2. Compute logical bytes and estimate local replicated bytes for RF=3.
+3. Model Kafka hot/remote tier costs with a supported backend, including object-store requests/egress.
+4. Model Rabbit Streams local storage + archive pipeline cost.
+5. Add 3x peak bursts, concurrent readers, and justified compression assumptions.
+6. Analyze failure behavior on disk alarms and readers falling behind retention.
 
-**PASS:** dự toán tổng chi phí, không chỉ giá disk lý thuyết.
+**PASS:** estimates total cost rather than raw single-copy disk pricing.
 
-### Bài 23 — Schema evolution liên nền tảng
+### Exercise 23 — Cross-Platform Schema Evolution
 
-1. Tạo event schema v1 `OrderPaid` có `amountMinor/currency`.
-2. Thêm schema v2 field `captureRequestId`, xác định default/compatibility.
-3. Publish một batch v1 và v2 qua bridge.
-4. Kiểm Java/Spring consumers đọc an toàn hoặc quarantine schema chưa hỗ trợ.
-5. Giữ same `eventId`, không randomize vì schema chuyển đổi.
+1. Define `OrderPaid` schema v1 with `amountMinor`/`currency`.
+2. Add v2 field `captureRequestId`, defining defaults/compatibility.
+3. Publish a mixed v1 and v2 batch across a bridge.
+4. Verify Java/Spring consumers read safely or quarantine unsupported versions.
+5. Preserve the same `eventId` instead of minting new IDs on schema translation.
 
-**PASS:** schema changes không tạo business operation mới hay làm rơi events.
+**PASS:** schema evolution neither creates phantom business operations nor drops events.
 
-### Bài 24 — Chọn kiến trúc bằng ADR có chứng cứ
+### Exercise 24 — Writing an Evidence-Backed ADR
 
-1. Viết một yêu cầu 10 ngày history/5 readers/filter-map/đã có RabbitMQ.
-2. Viết một yêu cầu 24 tháng replay/compaction/CDC/joins/40 source systems.
-3. Lập decision matrix Rabbit-only, Kafka-only, Hybrid.
-4. Gắn SLO, TCO, connector availability, schema governance, DR, migration risk.
-5. Đề xuất lựa chọn **cho từng giai đoạn**, không có một đáp án tuyệt đối.
-6. Chứng minh bằng POC và các failure injections cần thiết.
+1. Draft a spec needing 10-day history, 5 readers, filter/map, and an existing RabbitMQ cluster.
+2. Draft a spec needing 24-month replay, compaction, CDC, joins, and 40 source systems.
+3. Build a decision matrix for Rabbit-only, Kafka-only, and Hybrid.
+4. Score SLOs, TCO, connector availability, schema governance, DR, and migration risk.
+5. Recommend choices **per phase**, avoiding one-size-fits-all dogma.
+6. Back the ADR with POCs and required failure injections.
 
-**PASS:** chọn dựa trên requirements và operations, không dựa trên nhãn thương hiệu.
+**PASS:** selects based on requirements and operations, never brand labels.
 
-### Ma trận nghiệm thu lab
+### Lab Acceptance Matrix
 
-| Hạng mục | Bằng chứng |
+| Item | Evidence |
 | --- | --- |
-| Log/replay | Cả hai đọc lại dữ liệu còn retained |
-| Mapping | Offset Kafka/Rabbit được giữ namespace riêng |
-| Routing | Rabbit broker-side bindings, Kafka producer partition key |
-| Compaction | Kafka keyed clean-up, Rabbit retention không thay thế |
-| Long history | Tiered backend requirement và archive plan được kiểm |
-| Consumers | Regular groups/SAC/share groups đúng semantics |
-| Producer dedup | Named publishing IDs/ Kafka producer sequence có giới hạn |
-| EOS | Kafka transaction/Rabbit effectively-once có phạm vi rõ |
-| Bridge | Source checkpoint sau target ACK, duplicate được dedup |
-| Migration | Không tự làm mất per-key order hoặc old retained data |
+| Log/replay | Both systems replay retained history |
+| Mapping | Kafka and Rabbit offsets stay in separate namespaces |
+| Routing | Rabbit broker-side bindings vs. Kafka producer partition keys |
+| Compaction | Kafka keyed cleanup; Rabbit retention does not replace it |
+| Long history | Tiered backend preconditions and archive plans verified |
+| Consumers | Regular groups, SAC, and share groups match semantics |
+| Producer dedup | Named publishing IDs / Kafka producer sequences respect limits |
+| EOS | Kafka transactions / Rabbit effectively-once bounded accurately |
+| Bridge | Source checkpoints only after target ACKs; duplicates deduped |
+| Migration | Preserves per-key ordering and old retained history |
 | Monitoring | Lag, earliest retained, storage, p99 confirms |
-| ADR | Có SLO, TCO, ops owners, risks và benchmark |
+| ADR | Covers SLOs, TCO, ops owners, risks, and benchmarks |
 
-## 32. Câu hỏi ôn tập và bài tập phỏng vấn kiến trúc
+## 32. Review Questions and Architecture Interview Exercises
 
-1. Vì sao câu “RabbitMQ chỉ có queues, Kafka chỉ có logs” không còn chính xác?
-2. RabbitMQ stream khác quorum work queue ở điều gì khi consumer đã ACK?
-3. Kafka share groups được đưa vào để giải quyết giới hạn nào của regular consumer groups?
-4. Kafka 4.2+ share group có per-record acknowledgement không?
-5. Kafka share group có làm Kafka records biến mất khỏi disk ngay khi ACK không?
-6. Một RabbitMQ stream tương đương chính xác một Kafka topic hay một partition? Giới hạn của mapping này là gì?
-7. RabbitMQ super stream và Kafka partitioned topic giống và khác ở đâu?
-8. Có thể chuyển `RabbitMQ offset=700` thành `Kafka offset=700` mà vẫn giữ vị trí event không?
-9. RabbitMQ exchange/bindings khác Kafka producer partitioning thế nào?
-10. `mandatory=true` của AMQP có bắt thiếu một RabbitMQ stream đích khi một queue khác vẫn match không?
-11. Một event vào ba RabbitMQ streams có nhân storage tương tự ba copies không?
-12. RabbitMQ Streams và Kafka đều hỗ trợ replay trong điều kiện nào?
-13. Kafka log compaction có ý nghĩa gì đối với một keyed changelog?
-14. Kafka compaction có ngay lập tức giữ đúng một record/key không?
-15. Vì sao compaction có thể sai cho audit event history bất biến?
-16. RabbitMQ Stream `max-age=7D` có tương đương Kafka `cleanup.policy=compact` không?
-17. Khi nào nên dùng Rabbit stream + PostgreSQL projection thay vì Kafka compacted topic?
-18. Tiered storage Kafka giúp gì khi history nhiều tháng/năm?
-19. Apache Kafka OSS 4.4 có remote object-store implementation tự chạy out-of-box không?
-20. Kafka tiered storage có phải archival vĩnh viễn không?
-21. Nếu Kafka total retention đã xóa record, remote tier có chắc còn record ấy không?
-22. RabbitMQ stream chỉ giữ local segments muốn lưu 18 tháng nên thiết kế thêm gì?
-23. RabbitMQ native Stream clients dùng cùng Kafka wire protocol không?
-24. RabbitMQ Stream plugin khác việc AMQP 0-9-1 khai báo queue type stream ở điểm nào?
-25. Kafka Streams Java library khác Kafka broker ở điểm nào?
-26. Kafka Connect có thực sự là một phần của Apache Kafka ecosystem không? Connector nào cần được kiểm?
-27. Flink/ksqlDB có tự có trong mỗi Kafka broker không?
-28. Kafka Streams `exactly_once_v2` bảo đảm trong phạm vi nào?
-29. Kafka transaction có rollback một email đã gửi qua provider ngoài Kafka không?
-30. RabbitMQ effectively-once stream processing dùng quan hệ nào giữa source offset và output publishing ID?
-31. Vì sao one-input-many-output cần coordination/idempotency phức tạp hơn?
-32. Native RabbitMQ producer dedup theo những giá trị nào? Có bật mặc định bởi `messageId` không?
-33. Nếu named Rabbit publisher gửi ID 10 rồi ID 4 chưa từng append, rủi ro gì?
-34. Kafka idempotent producer có dedup hai events business từ hai producers độc lập không?
-35. Kafka producer `acks=all` nghĩa là fsync tất cả physical disks không?
-36. Kafka `min.insync.replicas` ảnh hưởng khả năng xác nhận thế nào?
-37. RabbitMQ quorum queue publisher confirm khác RabbitMQ stream confirm về disk flush như thế nào?
-38. Vì sao replicated logs ở cả hai không thay backup/DR?
-39. Trong regular Kafka group, parallel active members có bị giới hạn theo partition count không?
-40. Kafka share groups có giải quyết hoàn toàn TTL/delay/DLX/priority của RabbitMQ work queues không?
-41. Single Active Consumer của RabbitMQ stream có bảo đảm external side effect exactly-once không?
-42. Tại sao `orderId` nên dùng làm partition key khi cần per-order ordering?
-43. Có total order giữa các Kafka partitions hoặc các RabbitMQ super stream partitions không?
-44. Khi backfill Rabbit → Kafka trong lúc vẫn live publish, có thể xuất hiện out-of-order như thế nào?
-45. Tại sao checkpoint source bridge phải sau target ACK/confirm?
-46. Nếu bridge crash sau target ACK trước checkpoint, chuyện gì xảy ra?
-47. Vì sao schema registry và event envelope phải được thiết kế riêng với broker?
-48. Kafka consumer lag nhỏ có đủ chứng minh business operation completed không?
-49. Retention gap phát hiện thế nào ở mỗi broker, và nên phục hồi bằng gì?
-50. Nêu ba yêu cầu khiến Kafka tạo lợi ích rõ so với RabbitMQ Streams đã vận hành.
-51. Nêu ba yêu cầu khiến RabbitMQ Streams đủ dùng mà không cần thêm Kafka.
-52. Một topic có `cleanup.policy=compact` migrate thẳng sang Rabbit stream `max-age` có cùng semantics không?
-53. Vì sao routing bằng Kafka topic name regex không giống RabbitMQ headers exchange?
-54. Managed Kafka có luôn rẻ hơn self-managed RabbitMQ không? Cần tính những gì?
-55. Tại sao so benchmark Kafka producer batched với RabbitMQ AMQP per-message wait confirm là không công bằng?
-56. Khi nhiều consumers đọc cùng history, cần tính network read amplification nào?
-57. Kafka share group per-record ACK có nghĩa record đã bị xóa khỏi topic không?
-58. Một Kafka Streams join window phức tạp có thể làm trên Rabbit stream không, và ai sẽ sở hữu compute engine?
-59. Kafka offset consumer group cũ có thể được copy số nguyên vào RabbitMQ consumer offset store không?
-60. Trong ADR chọn broker, vì sao có thể đúng khi chọn Rabbit-only năm đầu và hybrid năm sau?
+1. Why is "RabbitMQ only has queues, Kafka only has logs" no longer accurate?
+2. How does a RabbitMQ stream differ from a quorum work queue once a consumer ACKs?
+3. Which limitation of regular consumer groups were Kafka share groups introduced to solve?
+4. Do Kafka 4.2+ share groups support per-record acknowledgement?
+5. Does a Kafka share-group ACK immediately erase records from disk?
+6. Does a RabbitMQ stream map precisely to a Kafka topic or a partition? What are the limits of this mapping?
+7. How are RabbitMQ super streams and Kafka partitioned topics similar and different?
+8. Can you convert `RabbitMQ offset=700` directly to `Kafka offset=700` and land on the same event?
+9. How do RabbitMQ exchanges/bindings differ from Kafka producer partitioning?
+10. Does AMQP `mandatory=true` catch a missing RabbitMQ stream binding if another queue matches?
+11. Does routing one event into three RabbitMQ streams multiply storage roughly threefold?
+12. Under what conditions do both RabbitMQ Streams and Kafka allow replay?
+13. What does Kafka log compaction do for a keyed changelog?
+14. Does Kafka compaction immediately keep strictly one record per key on every write?
+15. Why can compaction be wrong for immutable audit event histories?
+16. Is RabbitMQ Stream `max-age=7D` equivalent to Kafka `cleanup.policy=compact`?
+17. When should you use a Rabbit stream + PostgreSQL projection instead of a Kafka compacted topic?
+18. How does Kafka tiered storage help with multi-month or multi-year history?
+19. Does OSS Apache Kafka 4.4 ship a remote object-store implementation working out of the box?
+20. Is Kafka tiered storage permanent archival?
+21. Once Kafka total retention deletes a record, is it guaranteed to remain in the remote tier?
+22. When a RabbitMQ stream keeping only local segments needs 18 months of retention, what must you add?
+23. Do RabbitMQ native Stream clients speak the Kafka wire protocol?
+24. How does enabling the RabbitMQ Stream plugin differ from declaring a `stream` queue via AMQP 0-9-1?
+25. How does the Kafka Streams Java library differ from a Kafka broker?
+26. Is Kafka Connect part of the Apache Kafka ecosystem? Which checks apply to individual connectors?
+27. Are Flink and ksqlDB automatically bundled inside every Kafka broker?
+28. Within what boundary does Kafka Streams `exactly_once_v2` hold?
+29. Can a Kafka transaction roll back an email already sent via an external provider?
+30. How does RabbitMQ effectively-once stream processing relate source offsets to output publishing IDs?
+31. Why does one-input-to-many-outputs require more complex coordination and idempotency?
+32. Which fields drive native RabbitMQ producer dedup? Is it turned on automatically by `messageId`?
+33. If a named Rabbit publisher sends ID 10 and then a never-appended ID 4, what is the risk?
+34. Does a Kafka idempotent producer deduplicate two business events emitted by two independent producers?
+35. Does Kafka producer `acks=all` mean `fsync` on every physical disk?
+36. How does Kafka `min.insync.replicas` affect write confirmations?
+37. How do RabbitMQ quorum-queue publisher confirms differ from RabbitMQ stream confirms regarding disk flushing?
+38. Why don't replicated logs in either system replace backups and DR?
+39. In a regular Kafka consumer group, is active parallel membership capped by partition count?
+40. Do Kafka share groups completely replace RabbitMQ work-queue TTL, delays, DLX, and priority?
+41. Does RabbitMQ stream Single Active Consumer guarantee external side effects execute once?
+42. Why use `orderId` as a partition key when per-order ordering is required?
+43. Is there global total order across Kafka partitions or RabbitMQ super stream partitions?
+44. During a Rabbit → Kafka backfill while live publishing runs, how can out-of-order arrivals happen?
+45. Why must a bridge checkpoint the source only after target ACK/confirm?
+46. If a bridge crashes after target ACK and before source checkpointing, what happens?
+47. Why must schema registries and event envelopes be designed independently of brokers?
+48. Does low Kafka consumer lag prove business operations completed?
+49. How are retention gaps detected on each broker, and how should you recover?
+50. Name three requirements where Kafka adds clear value over an existing RabbitMQ Streams setup.
+51. Name three requirements where RabbitMQ Streams are enough without adding Kafka.
+52. Does migrating a `cleanup.policy=compact` topic directly to a Rabbit stream with `max-age` preserve semantics?
+53. Why is routing via Kafka topic-name regexes different from a RabbitMQ headers exchange?
+54. Is managed Kafka always cheaper than self-managed RabbitMQ? What costs must be included?
+55. Why is benchmarking a batched Kafka producer against AMQP per-message synchronous confirms unfair?
+56. When multiple consumers read the same history, what network read amplification occurs?
+57. Does a Kafka share-group per-record ACK delete the record from the topic?
+58. Can a complex Kafka Streams windowed join be implemented over a Rabbit stream, and who owns the compute engine?
+59. Can old Kafka consumer-group offsets be copied as raw integers into RabbitMQ's consumer offset store?
+60. In a broker ADR, why can it be right to pick RabbitMQ-only in year one and hybrid in year two?
 
-### Gợi ý trả lời trọng tâm
+### Concise Answer Guide
 
-| Câu | Đáp án ngắn |
+| Question | Short Answer |
 | --- | --- |
-| 1 | RabbitMQ có streams/super streams; Kafka có share groups |
-| 2 | Stream non-destructive, quorum work queue ACK hoàn tất work item |
-| 3 | Work sharing hơn số partitions, per-record acquisitions |
-| 4 | Có trong phiên bản hỗ trợ |
-| 5 | Không, topic retention quyết định disk lifetime |
-| 6 | Stream gần partition nhưng là object có tên riêng |
-| 7 | Đều partitioned log, topology/identity/protocol khác |
-| 8 | Không, offsets của hai brokers độc lập |
-| 9 | Broker-side selective routing vs producer topic/partition choice |
-| 10 | Không, mandatory chỉ hoàn toàn unroutable |
-| 11 | Có thể lưu nhiều logical copies, phải tính targets |
-| 12 | Khi record vẫn trong retention và reader chọn offset đúng |
-| 13 | Giữ latest value theo key qua log cleaner |
-| 14 | Không; compaction là asynchronous/segment-based |
-| 15 | Có thể mất intermediate historical updates |
-| 16 | Không; age retention khác keyed compaction |
-| 17 | Khi cần latest state đơn giản, không cần broker compaction |
-| 18 | Tách hot local disk và remote historical segments |
-| 19 | Không; cần RemoteStorageManager backend phù hợp |
-| 20 | Không; total retention/remote policy vẫn áp dụng |
-| 21 | Không; đã hết total retention không tự tồn tại ở remote |
-| 22 | Archive/object store/snapshot/replay service riêng |
-| 23 | Không; hai binary protocols khác |
-| 24 | Native plugin cho dedup/tracking/superstream interfaces |
-| 25 | Java stream-processing library, không phải broker |
-| 26 | Có; kiểm từng source/sink connector và support |
-| 27 | Không; compute engines/services riêng |
-| 28 | Kafka source offsets, outputs, state trong Kafka transaction |
-| 29 | Không; external side effects nằm ngoài Kafka transaction |
-| 30 | Source offset/ID ánh xạ output publishing ID và broker dedup |
-| 31 | Một offset không đủ ID nhiều outputs; cần sequence/state |
-| 32 | Stream + producerName + publishingId; không tự do messageId |
-| 33 | ID 4 có thể bị lọc dù chưa từng append |
-| 34 | Không; producer identity/sequence không business identity |
-| 35 | Không mặc định fsync all disks |
-| 36 | ISR dưới minISR có thể khiến acks=all fail |
-| 37 | Quorum queue fsync-before-confirm mạnh hơn stream confirm |
-| 38 | Không bảo vệ khỏi xóa nhầm, vùng mất, bad data hoặc retention |
-| 39 | Có với regular group partition assignment |
-| 40 | Không, toolkit và disk lifecycle khác |
-| 41 | Không; replay sau crash còn cần idempotency |
-| 42 | Stable aggregate key giúp cùng order vào partition |
-| 43 | Không, chỉ per-partition ordering |
-| 44 | Live event đến target trước backfill events cũ |
-| 45 | Tránh commit source progress khi target chưa durably accepted |
-| 46 | Replay có thể tạo duplicate ở target |
-| 47 | Serialization/version/schema governance là domain contract |
-| 48 | Không; offset advance khác external business completion |
-| 49 | Earliest retained/log start vượt checkpoint; archive/repair |
-| 50 | Compaction, tiered, Connect, stateful Kafka Streams là các ví dụ |
-| 51 | Short replay, few readers, Rabbit routing/work queues có sẵn |
-| 52 | Không; phải thêm projection/snapshot/compaction replacement |
-| 53 | Regex chọn topic names; Rabbit bind có thể chọn theo metadata |
-| 54 | Không; tính ops, storage, connector, egress, migration, DR |
-| 55 | Batching và ACK semantics/hardware không tương đương |
-| 56 | Ingress bytes × full-reader groups, trừ filtering/optimization |
-| 57 | Không, Kafka topic vẫn giữ tới retention |
-| 58 | Có thể với engine/app bổ sung, không có Kafka Streams DSL tự động |
-| 59 | Không, namespace/protocol/checkpoint contract khác |
-| 60 | Nhu cầu và platform capabilities thay đổi theo giai đoạn |
+| 1 | RabbitMQ has streams/super streams; Kafka has share groups |
+| 2 | Streams are non-destructive; quorum work queues complete/remove on ACK |
+| 3 | Scaling workers past partition count, per-record acquisition |
+| 4 | Yes in supported versions |
+| 5 | No; topic retention governs disk lifetime |
+| 6 | Streams resemble partitions yet are standalone named objects |
+| 7 | Both are partitioned logs; topology, identity, and protocols differ |
+| 8 | No; offsets belong to separate brokers |
+| 9 | Broker-side selective routing vs. producer topic/partition choice |
+| 10 | No; `mandatory` only catches completely unroutable messages |
+| 11 | Can store multiple logical copies; count each target |
+| 12 | While records stay in retention and readers pick valid offsets |
+| 13 | Retains latest value per key via log cleaner |
+| 14 | No; compaction is async and segment-based |
+| 15 | Can prune intermediate historical updates |
+| 16 | No; age retention differs from keyed compaction |
+| 17 | When simple latest state suffices without broker-level compaction |
+| 18 | Splits hot local disk from remote historical segments |
+| 19 | No; requires an appropriate `RemoteStorageManager` backend |
+| 20 | No; total retention/remote policies still expire data |
+| 21 | No; once total retention expires, it is not kept indefinitely remotely |
+| 22 | External archive / object store / snapshot / replay service |
+| 23 | No; two distinct binary protocols |
+| 24 | Native plugin unlocks dedup/tracking/super-stream interfaces |
+| 25 | Java stream-processing library, not a broker |
+| 26 | Yes; inspect each source/sink connector and support status |
+| 27 | No; separate compute engines/services |
+| 28 | Kafka source offsets, outputs, and state within Kafka transactions |
+| 29 | No; external side effects sit outside Kafka transactions |
+| 30 | Maps source offset/ID to output publishing ID + broker dedup |
+| 31 | One offset cannot identify multiple outputs; needs sequence/state |
+| 32 | Stream + `producerName` + `publishingId`; not auto-enabled by `messageId` |
+| 33 | ID 4 can be dropped even though it was never appended |
+| 34 | No; producer identity/sequence != business identity |
+| 35 | Not guaranteed `fsync` to all physical disks by default |
+| 36 | ISR dropping below `minISR` causes `acks=all` to fail |
+| 37 | Quorum queues have stronger `fsync`-before-confirm than stream confirms |
+| 38 | Neither guards against accidental deletion, region loss, bad data, or retention |
+| 39 | Yes under regular group partition assignment |
+| 40 | No; toolkits and disk lifecycles differ |
+| 41 | No; crash-window replays still require idempotency |
+| 42 | Stable aggregate keys keep the same order in one partition |
+| 43 | No; ordering is per partition only |
+| 44 | Live events hit target before older backfilled events |
+| 45 | Prevents advancing source progress before durable target acceptance |
+| 46 | Replay can write a duplicate at target |
+| 47 | Serialization/versioning/schema governance are domain contracts |
+| 48 | No; offset advancement differs from external business completion |
+| 49 | Earliest retained / log start passes checkpoint; recover from archive |
+| 50 | Compaction, tiered storage, Connect, stateful Kafka Streams are examples |
+| 51 | Short replay, moderate readers, existing Rabbit routing/work queues |
+| 52 | No; must add projection/snapshot/compaction replacement |
+| 53 | Regex matches topic names; Rabbit bindings can route on metadata |
+| 54 | No; tally ops, storage, connectors, egress, migrations, and DR |
+| 55 | Batching, ACK semantics, and hardware are non-equivalent |
+| 56 | Ingress bytes × full-reader groups, minus filtering/optimizations |
+| 57 | No; Kafka topics still retain until retention |
+| 58 | Possible with external engine/app, no automatic Kafka Streams DSL |
+| 59 | No; namespaces, protocols, and checkpoint contracts differ |
+| 60 | Requirements and platform capabilities evolve across phases |
 
-## 33. Những sai lầm thiết kế cần phát hiện trước khi chọn platform
+## 33. Design Mistakes to Catch Before Choosing a Platform
 
-| Nhầm lẫn | Hậu quả | Cách sửa |
+| Misconception | Consequence | Fix |
 | --- | --- | --- |
-| “RabbitMQ không replay được” | Thêm Kafka khi chưa có yêu cầu thật | Đánh giá RabbitMQ Streams/super streams |
-| “Kafka không có queueing” | Bỏ qua share groups phiên bản mới | Đánh giá Kafka 4.2+ feature matrix |
-| “Share group giống RabbitMQ quorum queue y hệt” | Kỳ vọng TTL/DLX/delay không được đáp ứng | Test per-record acquisition, retry, routing và retention |
-| “RabbitMQ stream = Kafka topic” | Sai partitioning/offset semantics | Mapping stream ~ partition, super stream ~ topic có giới hạn |
-| “Một số offset có thể chuyển broker” | Replay sai/mất event | EventId mapping, target offset riêng |
-| “Kafka key tự làm unique event” | Duplicate domain events lọt qua | Producer idempotence + consumer business dedup |
-| “Rabbit `messageId` bật producer dedup” | Duplicate appends | Native named producer + publishing ID hoặc app dedup |
-| “Rabbit named publisher có thể phát ID ngẫu nhiên” | Broker có thể lọc records hợp lệ | Strictly monotonic sequence |
-| “Kafka exactly_once_v2 bảo đảm gateway charge một lần” | Double charge | External idempotency + reconciliation |
-| “Rabbit effectively-once áp cho mọi multi-source pipeline” | Output thiếu/trùng | Hiểu mapping input→output và state coordination |
-| “Kafka `acks=all` luôn majority fsync” | Đánh giá sai data safety | ISR/minISR và disk-flush fault model |
-| “Rabbit Stream confirm giống quorum queue fsync confirm” | Overstate durability | Chọn queue type theo yêu cầu |
-| “Replication là backup” | Mất dữ liệu khi xóa nhầm/site failure | DR/backup/restore tests |
-| “Compaction = event history đầy đủ” | Mất intermediate state transitions | Audit log độc lập |
-| “Rabbit age retention = Kafka compaction” | Không có latest-per-key guarantee | DB projection hoặc Kafka compacted topic |
-| “Kafka tiered tự hoạt động khi bật flag” | Service không start/cấu hình lỗi | RemoteStorageManager backend/metadata tests |
-| “Tiered storage = lưu trữ vĩnh viễn” | Retention xóa records cũ | Total retention + archive controls |
-| “Schema Registry là Kafka broker built-in” | Thiếu component/schema ownership | Provision registry nếu cần |
-| “Flink/ksqlDB luôn đi kèm Kafka” | Dự toán thiếu compute infra | Tính engine riêng |
-| “RabbitMQ có Kafka wire protocol” | Client không connect được | Client adapter/bridge |
-| “Bridge exactly-once giữa hai brokers vì đều có ACK” | Mất/duplicate ở crash windows | Outbox, per-target state, idempotency |
-| “Dual publish có global atomic commit” | Một target có event, target khác không | Mỗi destination ack/status riêng |
-| “Live + backfill giữ order tự nhiên” | Event mới vượt event cũ | Barrier/per-key version/ordering |
-| “Một global processed(eventId) cho mọi groups” | Một service chặn service khác | Scope `(group,eventId)` |
-| “Checkpoint source trước target ACK” | Mất logical event khi crash | Target confirmed trước source progress |
-| “Consumer lag thấp = business success” | Thất lạc side effect bên ngoài | Business operation completion metrics |
-| “Benchmark records/s đo luôn khả năng chịu lỗi” | P99 outage/recovery kém | Failover/catch-up/DR testing |
-| “Một stream nhiều readers không có read cost” | Disk/network bão hòa | Batching/filtering/read capacity |
-| “Kafka nhiều partitions luôn tốt hơn” | Metadata, rebalances, tiny batches | Đo throughput và partition strategy |
-| “Bật SAC nghĩa xử lý chỉ một lần” | Replay tạo duplicate | Unique effect key/checkpoint |
-| “`mandatory=true` chứng minh đầy đủ mọi Rabbit routes” | Thiếu một binding nhưng ACK success | Topology contract tests |
-| “Work command nào cũng nên vào Kafka topic log” | Retry/TTL/DLX complexity tăng | RabbitMQ quorum queue hoặc Kafka share group với contract rõ |
-| “Bắt buộc chọn một broker cho mọi hệ” | Ép công nghệ không phù hợp | Hybrid khi lợi ích vượt ops/bridge cost |
+| "RabbitMQ cannot replay" | Adds Kafka without genuine need | Evaluate RabbitMQ Streams / super streams |
+| "Kafka cannot do queueing" | Overlooks share groups in modern releases | Review Kafka 4.2+ feature matrix |
+| "Share groups are identical to RabbitMQ quorum queues" | Unmet expectations around TTL/DLX/delays | Test per-record acquisition, retries, routing, and retention |
+| "RabbitMQ stream = Kafka topic" | Wrong partitioning/offset assumptions | Map stream ~ partition, super stream ~ topic with caveats |
+| "Raw offsets transfer across brokers" | Wrong replay / lost events | Map via `eventId` and per-target offsets |
+| "Kafka key makes events unique" | Duplicate domain events slip through | Producer idempotence + consumer business dedup |
+| "Rabbit `messageId` enables producer dedup" | Duplicate appends | Named native producer + `publishingId`, or app dedup |
+| "Rabbit named publishers can emit random IDs" | Broker filters valid records | Strictly monotonic sequences |
+| "Kafka `exactly_once_v2` guarantees one gateway charge" | Double charges | External idempotency + reconciliation |
+| "Rabbit effectively-once handles any multi-source pipeline" | Missing or duplicated outputs | Respect 1-to-1 mapping and state coordination limits |
+| "Kafka `acks=all` always means majority `fsync`" | Misjudged data safety | Audit `ISR`/`minISR` and disk-flush fault models |
+| "Rabbit Stream confirm matches quorum `fsync` confirm" | Overstated durability | Pick queue type by requirement |
+| "Replication is backup" | Data loss on accidental deletion or site loss | Test DR/backup/restore |
+| "Compaction = complete event history" | Lost intermediate state transitions | Maintain an independent audit log |
+| "Rabbit age retention = Kafka compaction" | Lacks latest-per-key guarantee | DB projection or Kafka compacted topic |
+| "Kafka tiered storage works just by flipping a flag" | Startup/config errors | Validate `RemoteStorageManager` backend and metadata |
+| "Tiered storage = forever archive" | Retention prunes old records | Manage total retention + external archive |
+| "Schema Registry is built into Kafka brokers" | Missing component and ownership | Provision and manage registry explicitly |
+| "Flink/ksqlDB always ship inside Kafka" | Under-scoped compute infra | Size and operate compute engines separately |
+| "RabbitMQ speaks Kafka wire protocol" | Clients fail to connect | Use matching clients/adapters or bridges |
+| "Cross-broker bridges are exactly-once because both ACK" | Loss/duplicates in crash windows | Outbox, per-target state, idempotency |
+| "Dual-publish commits atomically" | Event exists on one target and not the other | Separate per-destination ack/status tracking |
+| "Live + backfill naturally preserve order" | Newer events overtake older ones | Barriers / per-key versions / ordering guards |
+| "One global `processed(eventId)` fits all groups" | One service blocks another | Scope by `(group, eventId)` |
+| "Checkpoint source before target ACK" | Crash drops logical events | Commit source progress only after target confirms |
+| "Low consumer lag = business success" | Silent external side-effect failures | Track business operation completion metrics |
+| "Throughput records/s benchmarks measure fault tolerance" | Poor outage/recovery p99 | Test failovers, catch-up, and DR |
+| "One stream serving many readers has zero read cost" | Disk/network saturation | Account for batching, filtering, and read capacity |
+| "More Kafka partitions are always better" | Metadata bloat, rebalances, tiny batches | Measure throughput and partition strategy |
+| "Enabling SAC guarantees single execution" | Failover replays cause duplicates | Unique effect keys and safe checkpoints |
+| "`mandatory=true` validates every Rabbit route" | Missing binding silently passes when another matches | Add topology contract tests |
+| "Every work command belongs in a Kafka topic log" | Inflated retry/TTL/DLX complexity | Use RabbitMQ quorum queues or share groups with clear contracts |
+| "Must pick one broker for everything" | Forces awkward tech fits | Use hybrid when value outweighs ops/bridge cost |
 
-### Nguyên tắc review quyết định
+### Decision Review Rule
 
-Trước khi một kiến trúc sư đề nghị **thêm Kafka** hay **chuyển toàn bộ khỏi Kafka**, yêu cầu **cụ thể hóa tính năng mà phương án hiện tại không đáp ứng**, **bằng chứng benchmark/POC**, **mức độ khác biệt về độ bền và vận hành**, và **migration/rollback plan**. Thiếu một trong các phần ấy, quyết định dễ bị chi phối bởi xu hướng thay vì nhu cầu.
+Before any architect proposes **adding Kafka** or **migrating completely off Kafka**, require **naming the exact capability the current platform cannot reasonably meet**, **benchmark/POC evidence**, **durability and operational deltas**, and a **migration/rollback plan**. Without those four pieces, decisions easily follow hype rather than need.
 
-## 34. Checklist production: chọn và kết hợp RabbitMQ Streams với Kafka
+## 34. Production Checklist: Selecting and Combining RabbitMQ Streams With Kafka
 
-| Câu hỏi | Tiêu chí nghiệm thu |
+| Question | Acceptance Criterion |
 | --- | --- |
-| Đã ghi business goal và data contracts? | Có use case/replay/side-effect definitions |
-| Đã kiểm RabbitMQ version hỗ trợ stream/superstream/SAC? | Có version/support matrix |
-| Đã kiểm Kafka version nếu cần share groups? | Có Kafka 4.2+ và client compatibility |
-| Đã xác định workload là event history hay work item? | Có queue-vs-log design rationale |
-| Có stream retention SLA rõ theo thời gian? | Có downtime + catch-up + margin |
-| Có stream byte budget theo peak rate và replication? | Có sizing/alert |
-| Có yêu cầu keyed compaction thực sự? | Có compaction proof/use case |
-| Nếu dùng Rabbit cho keyed state, projection/snapshot owner là ai? | Có design và recovery |
-| Có nhu cầu remote tier nhiều tháng/năm? | Có total/local retention và cost model |
-| Kafka remote storage backend có được hỗ trợ/vận hành? | Có `RemoteStorageManager` vendor implementation |
-| Có tính object storage/egress/request/lifecycle cost? | Có total cost, không chỉ broker disk |
-| Có yêu cầu Kafka Streams/Flink stateful joins/window? | Có POC/stateful recovery tests |
-| Có Kafka Connect source/sink connectors được support? | Có matrix và data quality tests |
-| Có schema registry/compatibility policy nếu cần? | Có owner, HA và schema tests |
-| Có stable `eventId`, aggregateVersion, partition key? | Có domain contract |
-| Có phân biệt Rabbit offset và Kafka topic-partition offset? | Có namespace/mapping ledger |
-| Đã chọn partition count theo scaling và ordering? | Có POC và resharding plan |
-| Có kiểm key routing tới đúng partitions? | Có tests theo aggregateId |
-| Có phân biệt Rabbit exchange và Kafka topic subscription? | Có topology docs |
-| Có `mandatory` returns + binding contract cho Rabbit path? | Có, không coi partial route là success |
-| Có Rabbit native Stream protocol nếu cần producer dedup/filtering? | Có plugin/port/TLS/advertised hosts |
-| Rabbit producer publishing IDs tăng đúng và có owner? | Có monotonic sequence/recovery tests |
-| Kafka producer idempotence/acks/minISR được cấu hình? | Có topic broker policy và failover tests |
-| Có ghi đúng fsync/durability fault model? | Có Rabbit stream/quorum vs Kafka comparison |
-| Có backup/DR ngoài replication và retention? | Có restore drills, RPO/RTO |
-| Kafka regular/share consumer groups được chọn đúng? | Có acceptance tests |
-| Rabbit SAC/checkpoint behavior được hiểu đúng? | Có restart/replay tests |
-| Có offset checkpoint sau business commit? | Có crash-window integration tests |
-| Có contiguous offset barrier khi xử lý parallel? | Không skip gaps |
-| Consumer dedup theo group+eventId/business operation? | Có DB unique constraint |
-| Kafka EOS chỉ được tuyên bố trong phạm vi Kafka txn? | Có tài liệu giới hạn external effect |
-| Rabbit effectively-once có điều kiện input/output mapping? | Có test replay và dedup |
-| Có durable error lane cho poison events? | Có retries/quarantine/owners |
-| Có flow-control/in-flight budgets trên cả hai brokers? | Có capacity/rate controls |
-| Có monitoring consumer lag và retention headroom? | Có alerts theo group/partition |
-| Có theo dõi publisher confirmed/unknown/returns? | Có SLO và runbooks |
-| Có monitoring remote tier/compaction nếu Kafka dùng? | Có lag, failed uploads, cleaner alarms |
-| Có monitoring Rabbit stream member health/replica placement? | Có broker dashboards |
-| Có benchmark batches, TLS, RF, failure workload tương ứng? | Có report tái lập |
-| Có giải thích selected feature thiếu ở platform hiện tại? | Có ADR và tradeoff |
-| Có cân nhắc managed vendor cost và internal SRE skills? | Có TCO/ownership |
-| Có per-target outbox state khi dual-publish? | Có retry status Rabbit/Kafka riêng |
-| Bridge checkpoint source sau destination confirmation? | Có crash injection tests |
-| Bridge giữ stable eventId/schema key, không đổi theo retry? | Có payload integrity checks |
-| Có đối soát target event IDs và source ranges? | Có counts/checksums/gap metrics |
-| Có plan backfill/live event ordering barrier? | Có per-key ordering tests |
-| Có shadow consumers/projections trước cutover? | Có isolated datasets và metrics |
-| Có rollback/cutover owner, not both external effects? | Có reversible deployment plan |
-| Có PII/tenant security cho cả brokers và remote store? | Có ACL/TLS/IAM/retention review |
-| Có documentation “what success means”? | `BROKER_CONFIRMED` khác `BUSINESS_COMPLETED` |
+| Are business goals and data contracts documented? | Explicit use case, replay, and side-effect definitions |
+| Is the RabbitMQ version verified for stream/superstream/SAC? | Verified version/support matrix |
+| Is the Kafka version verified if share groups are needed? | Kafka 4.2+ and client compatibility |
+| Is each workload classified as event history vs. work item? | Written queue-vs-log design rationale |
+| Is there an explicit time-based stream retention SLA? | Covers downtime + catch-up + margin |
+| Is the stream byte budget sized for peak rate and replicas? | Sizing calculations and alerts |
+| Is keyed compaction genuinely required? | Proven compaction use case |
+| If Rabbit handles keyed state, who owns projections/snapshots? | Documented design and recovery |
+| Is multi-month/year remote storage required? | Total/local retention and cost model |
+| Is the Kafka remote storage backend supported and operable? | Verified vendor `RemoteStorageManager` implementation |
+| Are object-store/egress/request/lifecycle costs included? | Full TCO beyond broker disks |
+| Are Kafka Streams/Flink stateful joins/windows required? | POC and stateful recovery tests |
+| Are required Kafka Connect connectors supported? | Support matrix and data-quality tests |
+| Is schema registry / compatibility policy defined if needed? | Owner, HA, and schema tests |
+| Are `eventId`, `aggregateVersion`, and partition keys stable? | Documented domain contract |
+| Are Rabbit offsets and Kafka topic-partition offsets kept separate? | Namespace and mapping ledger |
+| Is partition count chosen for both scale and ordering? | POC and resharding plan |
+| Is key routing tested across partitions? | Tests per `aggregateId` |
+| Are Rabbit exchanges and Kafka topic subscriptions distinguished? | Topology docs |
+| Are `mandatory` returns + binding contracts tested on Rabbit? | Never treat partial routes as success |
+| Is Rabbit native Stream protocol configured if dedup/filtering is used? | Plugin/port/TLS/advertised hosts verified |
+| Do Rabbit producer publishing IDs increase monotonically with one owner? | Monotonic sequence/recovery tests |
+| Are Kafka producer idempotence/`acks`/`minISR` configured? | Topic/broker policies and failover tests |
+| Is the `fsync`/durability fault model documented accurately? | Explicit Rabbit stream/quorum vs. Kafka comparison |
+| Do backups/DR exist beyond replication and retention? | Restore drills, RPO/RTO |
+| Are Kafka regular vs. share consumer groups chosen intentionally? | Acceptance tests |
+| Are Rabbit SAC/checkpoint behaviors thoroughly understood? | Restart/replay tests |
+| Do offset checkpoints happen after business commit? | Crash-window integration tests |
+| Is there a contiguous offset barrier for parallel processing? | Never skips gaps |
+| Is consumer dedup keyed by `group+eventId`/business operation? | DB unique constraints |
+| Is Kafka EOS claimed strictly within Kafka transaction scope? | Documented limits on external effects |
+| Are Rabbit effectively-once 1-to-1 input/output limits verified? | Replay and dedup tests |
+| Does a durable error lane exist for poison events? | Retries, quarantine, and owners |
+| Are flow-control and in-flight budgets set on both brokers? | Capacity and rate controls |
+| Are consumer lag and retention headroom monitored? | Per-group/partition alerts |
+| Are publisher confirmed/`UNKNOWN`/returns monitored? | SLOs and runbooks |
+| Are remote tier / compaction monitored if Kafka is used? | Lag, upload failures, cleaner alarms |
+| Are Rabbit stream member health and replica placement monitored? | Broker dashboards |
+| Do benchmarks reflect real batching, TLS, RF, and failures? | Reproducible reports |
+| Does the ADR pinpoint gaps in the current platform? | Trade-offs documented |
+| Are managed vendor pricing and internal SRE skills factored in? | TCO and ownership |
+| Does dual-publishing track per-target outbox state? | Separate Rabbit/Kafka retry statuses |
+| Do bridges checkpoint sources only after target confirms? | Crash-injection tests |
+| Do bridges preserve stable `eventId` and schema keys on retry? | Payload integrity checks |
+| Are target event IDs reconciled against source ranges? | Counts, checksums, gap metrics |
+| Is there a backfill/live ordering barrier plan? | Per-key ordering tests |
+| Are shadow consumers/projections verified prior to cutover? | Isolated datasets and metrics |
+| Is there a rollback/cutover owner preventing double external effects? | Reversible deployment plan |
+| Is PII/tenant security reviewed across brokers and remote stores? | ACL, TLS, IAM, retention review |
+| Is "what success means" documented? | `BROKER_CONFIRMED` separated from `BUSINESS_COMPLETED` |
 
-### Pull request / ADR review ngắn
+### Short Pull-Request / ADR Review
 
-Hỏi mười câu:
+Ask ten questions:
 
-1. **Tính năng nào Kafka có mà RabbitMQ Streams không đáp ứng được hợp lý**, hoặc ngược lại?
-2. **Retention/compaction/tiered** có đúng data lifecycle cần thiết, đã tính dung lượng/chi phí chưa?
-3. **Source of truth** nằm ở đâu khi hai brokers cùng có event?
-4. **Event ID và partition key** ổn định qua retry/bridge/resharding không?
-5. **Nếu target ACK mất**, outbox và consumer dedup xử lý ra sao?
-6. **Nếu checkpoint sai**, có archive/snapshot/reconciliation không?
-7. **Exactly-once** tuyên bố trong phạm vi nào, external effects có lũy đẳng không?
-8. **Share group/SAC/regular group** có đúng ordering/work semantics không?
-9. **Kafka Connect/Streams/Schema Registry** có owner, version và failure monitoring thật không?
-10. **Rollback** có thể thực hiện mà không nhân payment/email/ledger effect không?
+1. **Which capability does Kafka provide that RabbitMQ Streams cannot reasonably meet**, or vice versa?
+2. **Do retention/compaction/tiered policies** match the required data lifecycle, with capacity and cost calculated?
+3. **Where does the source of truth live** when both brokers carry an event?
+4. **Do `eventId` and partition keys** stay stable across retries, bridges, and resharding?
+5. **If a target ACK is lost**, how do the outbox and consumer dedup handle it?
+6. **If a checkpoint is wrong**, do archives, snapshots, and reconciliation exist?
+7. **Within what scope is exactly-once claimed**, and are external effects idempotent?
+8. **Do share groups / SAC / regular groups** match ordering and work semantics?
+9. **Do Kafka Connect / Streams / Schema Registry** have real owners, versions, and failure monitoring?
+10. **Can rollback execute** without duplicating payment, email, or ledger effects?
 
-Khi mọi câu có bằng chứng từ POC, metrics và failure tests, quyết định mới đủ sức đứng vững trước sự cố production.
+Only when every answer is backed by POCs, metrics, and failure tests can a decision stand up to production incidents.
 
-## 35. Tổng kết: ranh giới là năng lực nền tảng và trách nhiệm vận hành
+## 35. Conclusion: The Boundary Is Platform Capability and Operational Ownership
 
-**RabbitMQ Streams và Kafka có phần lõi giống nhau hơn nhiều người nghĩ.** Cả hai đều có replicated append-only logs, partitions/offsets, replay, retention, batching, page cache và nhiều consumer groups đọc độc lập. RabbitMQ Streams không còn là “queue giả làm log”, và Kafka cũng không hoàn toàn thiếu work-queue semantics khi các phiên bản mới có share groups.
+**RabbitMQ Streams and Kafka share far more at their core than many assume.** Both provide replicated append-only logs, partitions/offsets, replay, retention, batching, page cache, and independent multi-group consumption. RabbitMQ Streams are no longer "queues pretending to be logs," and Kafka no longer completely lacks work-queue semantics now that modern releases include share groups.
 
-Ranh giới quan trọng nằm ở **các khả năng vượt ngoài append/read**:
+The decisive boundary lies in **capabilities beyond append and read**:
 
-- **RabbitMQ Streams có lợi thế trong một hệ đã dùng RabbitMQ**: broker-side exchanges/bindings/filtering, đa giao thức AMQP/MQTT/STOMP, fan-out/replay ngắn hoặc trung hạn, kết hợp dễ với quorum work queues có ACK, retry/DLX và operational routing.
-- **Kafka platform có lợi thế khi bài toán là data backbone**: keyed log compaction, tiered remote storage được hỗ trợ, Kafka Streams DSL và state stores, Kafka Connect ecosystem, long-history replay, stateful joins/windows và hệ thống data engineering nhiều đội.
-- **Kafka share groups** giúp phân phối work ở mức record, nhưng không tự thay thế đầy đủ RabbitMQ queues với message TTL/priority/delay/DLX và một số khả năng broker routing. **RabbitMQ stream SAC** cũng không tự tương đương toàn bộ Kafka consumer group/share group protocols.
-- **Kafka transactions và RabbitMQ effectively-once** có giá trị cho read-process-write trong các điều kiện của chúng, nhưng **không tự bảo đảm exactly-once với payment gateway, email/SMS, PostgreSQL khác transaction hoặc các external side effects**.
-- **Durability phải đọc theo fault model**: RabbitMQ Stream confirm và Kafka `acks=all` không đồng nghĩa quorum queue fsync-before-confirm; replication không là backup/DR.
+- **RabbitMQ Streams shine inside an existing RabbitMQ footprint:** broker-side exchanges/bindings/filtering, multi-protocol AMQP/MQTT/STOMP ingress, short-to-medium replay/fan-out, and natural pairing with quorum work queues offering ACKs, retries, DLX, and operational routing.
+- **Kafka platforms shine as a data backbone:** keyed log compaction, supported tiered remote storage, Kafka Streams DSL and state stores, the Kafka Connect ecosystem, long-history replay, stateful joins/windows, and multi-team data engineering platforms.
+- **Kafka share groups** enable record-level work distribution, yet do not fully replace RabbitMQ queues with message TTL, priority, delays, DLX, and rich broker routing. Likewise, **RabbitMQ stream SAC** is not a drop-in equivalent for all Kafka consumer-group/share-group protocols.
+- **Kafka transactions and RabbitMQ effectively-once** are valuable for read-process-write pipelines under their respective preconditions, yet **never guarantee exactly-once execution with payment gateways, email/SMS providers, separate PostgreSQL transactions, or external side effects**.
+- **Durability must be evaluated by fault model:** RabbitMQ Stream confirms and Kafka `acks=all` are not identical to quorum-queue `fsync`-before-confirm; replication is never a backup or DR plan.
 
-Chọn **RabbitMQ Streams** khi những yêu cầu replay/fan-out/retention/throughput thực tế có thể được đáp ứng bằng broker đã có với chi phí thấp và rủi ro vận hành chấp nhận được. Chọn **Kafka** khi log compaction, remote tier, connector catalog, xử lý trạng thái hay operational standard của tổ chức tạo ra giá trị đo được. Chọn **hybrid** khi cần cả event data backbone và operational work queues — nhưng phải trả chi phí **bridge, dual-publish, schema/identity mapping, checkpoint, đối soát và rollback**.
+Choose **RabbitMQ Streams** when real replay, fan-out, retention, and throughput needs are met by your existing broker at lower cost and acceptable operational risk. Choose **Kafka** when log compaction, remote tiers, connector catalogs, stateful stream processing, or organizational standards deliver measurable value. Choose **hybrid** when you genuinely need both an event data backbone and operational work queues—while paying the full engineering cost of **bridges, dual-publishing, schema/identity mapping, checkpointing, reconciliation, and rollback**.
 
-**Không có công nghệ nào tự “xóa” distributed failure windows.** Một kiến trúc đạt chuẩn production cần `eventId` ổn định, business idempotency, retention và offset contracts, publisher confirms, source checkpoint sau durable target acceptance, consumer lag/retention alert, có thể replay/rebuild an toàn, DR runbook và POC đo đúng workload.
+**No technology eliminates distributed failure windows by itself.** Production-grade architectures still require stable `eventId`s, business idempotency, retention and offset contracts, publisher confirms, source checkpoints after durable target acceptance, consumer lag/retention alerts, safe replay/rebuilds, DR runbooks, and POCs measured on your actual workload.
 
-### Tài liệu tham khảo chính thức và nguồn kiểm chứng
+### Official References and Verification Sources
 
 **RabbitMQ:**
 
-- [RabbitMQ – RabbitMQ vs Apache Kafka](https://www.rabbitmq.com/docs/compare/kafka): so sánh cập nhật về stream/queue, Kafka share groups, compaction, tiered storage, protocol, durability; đây là góc nhìn do RabbitMQ công bố nên cần đối chiếu tài liệu Kafka.
-- [RabbitMQ – Streams and Super Streams](https://www.rabbitmq.com/docs/streams): append-only log, offsets, retention, replication, super streams, SAC và các queue differences.
-- [RabbitMQ – Stream Core vs Stream Plugin](https://www.rabbitmq.com/docs/stream-core-plugin-comparison): khả năng native vs AMQP 0-9-1, broker offset tracking và producer dedup.
+- [RabbitMQ – RabbitMQ vs Apache Kafka](https://www.rabbitmq.com/docs/compare/kafka): up-to-date comparison of streams/queues, Kafka share groups, compaction, tiered storage, protocols, and durability; published from RabbitMQ's perspective, so cross-check with Kafka docs.
+- [RabbitMQ – Streams and Super Streams](https://www.rabbitmq.com/docs/streams): append-only logs, offsets, retention, replication, super streams, SAC, and queue differences.
+- [RabbitMQ – Stream Core vs Stream Plugin](https://www.rabbitmq.com/docs/stream-core-plugin-comparison): native vs. AMQP 0-9-1 capabilities, broker offset tracking, and producer dedup.
 - [RabbitMQ – Stream Plugin](https://www.rabbitmq.com/docs/stream): binary protocol, listeners, networking.
 - [RabbitMQ – Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): leader discovery, endpoint/connection metadata.
-- [RabbitMQ – Stream Filtering](https://www.rabbitmq.com/docs/stream-filtering): chunk Bloom filtering, AMQP filter expressions, phạm vi hỗ trợ.
-- [RabbitMQ – Effectively-Once Stream Processing](https://www.rabbitmq.com/docs/stream-effectively-once-processing): output publishing IDs gắn source offsets và giới hạn read-process-write pattern.
-- [RabbitMQ – Publisher Confirms and Consumer Acks](https://www.rabbitmq.com/docs/confirms): broker confirms khác business completion.
-- [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): work-queue replication, durability và ACK semantics.
-- [RabbitMQ – Monitoring](https://www.rabbitmq.com/docs/monitoring): monitoring/metrics/diagnostics.
-- [RabbitMQ – Java Stream Client](https://github.com/rabbitmq/rabbitmq-stream-java-client): native API source/Javadocs và examples.
+- [RabbitMQ – Stream Filtering](https://www.rabbitmq.com/docs/stream-filtering): chunk Bloom filtering, AMQP filter expressions, support scope.
+- [RabbitMQ – Effectively-Once Stream Processing](https://www.rabbitmq.com/docs/stream-effectively-once-processing): output publishing IDs tied to source offsets and read-process-write pattern limits.
+- [RabbitMQ – Publisher Confirms and Consumer Acks](https://www.rabbitmq.com/docs/confirms): broker confirms vs. business completion.
+- [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): work-queue replication, durability, and ACK semantics.
+- [RabbitMQ – Monitoring](https://www.rabbitmq.com/docs/monitoring): monitoring, metrics, diagnostics.
+- [RabbitMQ – Java Stream Client](https://github.com/rabbitmq/rabbitmq-stream-java-client): native API source, Javadocs, and examples.
 - [Spring AMQP – RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): Spring `RabbitStreamTemplate`, `StreamListenerContainer`.
 
 **Apache Kafka:**
 
 - [Apache Kafka 4.4 – Topic Configurations](https://kafka.apache.org/44/configuration/topic-configs/): `cleanup.policy`, compaction, retention, local/remote storage.
-- [Apache Kafka 4.4 – Tiered Storage](https://kafka.apache.org/44/operations/tiered-storage/): RemoteStorageManager requirements, hot/cold retention.
+- [Apache Kafka 4.4 – Tiered Storage](https://kafka.apache.org/44/operations/tiered-storage/): `RemoteStorageManager` requirements, hot/cold retention.
 - [Apache Kafka 4.4 – Kafka Streams Core Concepts](https://kafka.apache.org/44/streams/core-concepts/): record processing, windows/stateful computations, exactly-once semantics.
-- [Apache Kafka 4.4 – Kafka Streams Configuration](https://kafka.apache.org/44/streams/developer-guide/config-streams/): `processing.guarantee=exactly_once_v2` và operational settings.
+- [Apache Kafka 4.4 – Kafka Streams Configuration](https://kafka.apache.org/44/streams/developer-guide/config-streams/): `processing.guarantee=exactly_once_v2` and operational settings.
 - [Apache Kafka 4.4 – KafkaShareConsumer Java API](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/KafkaShareConsumer.html): share-group record acquisition, ACK/release/reject/renew.
-- [Apache Kafka 4.4 – ShareConsumer API](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/ShareConsumer.html): interface share consumption.
-- [Apache Kafka 4.4 – Broker Configurations](https://kafka.apache.org/44/configuration/broker-configs/): share group và replication-related broker limits.
-- [Apache Kafka 4.4 – Kafka Connect](https://kafka.apache.org/44/kafka-connect/overview/): connector framework; các connectors cụ thể cần kiểm support riêng.
-- [Apache Kafka – Documentation](https://kafka.apache.org/documentation/): Kafka protocol, client groups, transactions, security và operations.
+- [Apache Kafka 4.4 – ShareConsumer API](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/ShareConsumer.html): share consumption interface.
+- [Apache Kafka 4.4 – Broker Configurations](https://kafka.apache.org/44/configuration/broker-configs/): share group and replication-related broker limits.
+- [Apache Kafka 4.4 – Kafka Connect](https://kafka.apache.org/44/kafka-connect/overview/): connector framework; individual connectors require separate support verification.
+- [Apache Kafka – Documentation](https://kafka.apache.org/documentation/): Kafka protocol, client groups, transactions, security, and operations.
 
-**Nguyên tắc sử dụng nguồn:** đối chiếu **phiên bản broker/client/connector thực đang chạy** và tự kiểm chứng bằng POC; tài liệu chính thức có thể thay đổi sau thời điểm bài được soạn. Các khuyến nghị và benchmark minh họa trong bài không thay thế capacity planning và thử nghiệm fault/recovery thực tế.
+**Source verification principle:** always check the **actual running broker/client/connector versions** and verify via POC; official docs may change after writing. Illustrative recommendations and benchmarks in this lesson never replace real capacity planning and fault/recovery testing.

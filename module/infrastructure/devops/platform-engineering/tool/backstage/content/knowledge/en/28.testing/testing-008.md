@@ -1,60 +1,60 @@
-# Kiểm thử policy với trường hợp cho phép, từ chối và điều kiện
+# Testing Policies for Allow, Deny, and Conditional Cases
 
-> **Chương: Kiểm thử.** Trong **DEVOPS_BACKSTAGE**, permission policy có thể cho phép tạo deployment, từ chối thao tác của người không thuộc team Platform, hoặc trả về điều kiện để chỉ owner được trigger deployment trên resource của họ. Một bài test chỉ gọi PermissionPolicy.handle chưa chứng minh plugin đã bảo vệ API; một bài test chỉ gọi route với mock ALLOW cũng chưa chứng minh policy đưa ra quyết định đúng. Bài này xây dựng chiến lược kiểm thử từ policy, resource rules, Permission Framework đến backend route, với các trường hợp ALLOW, DENY và CONDITIONAL.
+> **Chapter: Testing.** In **DEVOPS_BACKSTAGE**, a permission policy may allow creating a deployment, deny operations from users outside the Platform team, or return a condition so only owners can trigger deployments on their own resources. A test that only invokes `PermissionPolicy.handle` does not prove the plugin enforces the API; a test that only calls a route with a mocked `ALLOW` does not prove the policy makes the right decision. This lesson constructs a testing strategy spanning policies, resource rules, the Permission Framework, and backend routes across `ALLOW`, `DENY`, and `CONDITIONAL` cases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt policy decision với enforcement ở backend plugin.
-2. Giải thích ý nghĩa của ALLOW, DENY và CONDITIONAL.
-3. Hiểu dữ liệu mà PermissionPolicy.handle nhận và trả về.
-4. Viết unit test cho policy theo user, group và permission.
-5. Kiểm thử anonymous caller, permission không nhận diện và lỗi identity lookup.
-6. Kiểm thử resource rule bằng apply và toQuery.
-7. Kiểm tra conditional decision gắn đúng plugin và resource type.
-8. Phân biệt PermissionsService.authorize với authorizeConditional.
-9. Kiểm thử getResources, resource không tồn tại và thứ tự resource.
-10. Dùng mockServices.permissions, mockCredentials và startTestBackend.
-11. Kiểm thử route để chắc chắn DENY không tạo side effect.
-12. Kiểm thử collection query để không lộ resource ngoài quyền.
-13. Xây dựng integration test kiểm tra policy module thực sự được nạp.
-14. Thiết kế ma trận kiểm thử và đưa các trường hợp bảo mật vào CI.
+1. Distinguish policy decisions from backend plugin enforcement.
+2. Explain the meanings of `ALLOW`, `DENY`, and `CONDITIONAL`.
+3. Understand the inputs and return values of `PermissionPolicy.handle`.
+4. Write unit tests for policies by user, group, and permission.
+5. Test anonymous callers, unrecognized permissions, and identity lookup failures.
+6. Test resource rules using `apply` and `toQuery`.
+7. Verify conditional decisions bind the right plugin and resource type.
+8. Distinguish `PermissionsService.authorize` from `authorizeConditional`.
+9. Test `getResources`, missing resources, and resource ordering.
+10. Use `mockServices.permissions`, `mockCredentials`, and `startTestBackend`.
+11. Test routes to guarantee `DENY` causes zero side effects.
+12. Test collection queries to prevent leaking unauthorized resources.
+13. Build integration tests confirming the real policy module is loaded.
+14. Design a test matrix and wire security cases into CI.
 
-## 2. Ba quyết định và ý nghĩa của chúng
+## 2. Three Decisions and Their Meanings
 
-Backstage Permission Framework có ba kết quả policy chính:
+The Backstage Permission Framework has three primary policy outcomes:
 
-| Kết quả | Ý nghĩa | Cách plugin xử lý |
+| Outcome | Meaning | How Plugins Handle It |
 |---|---|---|
-| ALLOW | Policy cho phép hành động | Có thể tiếp tục nếu các kiểm tra nghiệp vụ khác cũng hợp lệ |
-| DENY | Policy từ chối hành động | Chặn request; không thực hiện side effect |
-| CONDITIONAL | Policy cho phép nếu điều kiện trên resource được thỏa mãn | Plugin phải áp dụng điều kiện trên resource hoặc chuyển thành filter truy vấn |
+| `ALLOW` | Policy permits the action | May proceed if other business checks also pass |
+| `DENY` | Policy rejects the action | Block request; execute no side effects |
+| `CONDITIONAL` | Policy permits if conditions on the resource hold | Plugin must evaluate conditions on resources or translate them into query filters |
 
-CONDITIONAL chỉ dùng với resource permission. Basic permission không gắn với resource cụ thể nên policy phải trả ALLOW hoặc DENY.
+`CONDITIONAL` applies only to resource permissions. Basic permissions do not target a specific resource, so policies must return `ALLOW` or `DENY`.
 
-### 2.1 Policy decision không phải enforcement
+### 2.1 Policy Decisions Are Not Enforcement
 
-Permission policy quyết định ai được phép làm gì. Backend plugin chịu trách nhiệm enforce kết quả đó tại route hoặc service thực thi hành động.
+The permission policy decides who is permitted to do what. The backend plugin is responsible for enforcing that decision at the route or service executing the action.
 
-Ví dụ:
+For example:
 
-- Policy trả DENY cho deployment.trigger.
-- Route gọi permissions.authorize.
-- Permission service trả quyết định cuối cùng.
-- Route ném NotAllowedError và không gọi deploymentService.trigger.
+- Policy returns `DENY` for `deployment.trigger`.
+- Route calls `permissions.authorize`.
+- Permission service returns the final decision.
+- Route throws `NotAllowedError` and never calls `deploymentService.trigger`.
 
-Nếu route bỏ qua kết quả, policy đúng vẫn không bảo vệ được hành động. Nếu route được test bằng mock ALLOW nhưng policy thực tế luôn trả ALLOW, test route đó cũng chưa chứng minh policy an toàn.
+If the route ignores the decision, an accurate policy still fails to protect the action. If a route is tested using a mocked `ALLOW` while the real policy always returns `ALLOW`, that route test still does not prove the policy is secure.
 
-### 2.2 CONDITIONAL không có nghĩa là ALLOW toàn bộ
+### 2.2 `CONDITIONAL` Does Not Mean Unconditional `ALLOW`
 
-Giả sử policy trả điều kiện isDeploymentOwner(ownerRefs). Điều này có nghĩa resource chỉ được phép nếu ownerRef của nó thuộc danh sách owner claims của caller.
+Suppose the policy returns the condition `isDeploymentOwner(ownerRefs)`. This means a resource is permitted only if its `ownerRef` matches one of the caller's owner claims.
 
-Plugin phải áp dụng rule lên resource thật hoặc chuyển condition thành database filter. Nếu handler nhận CONDITIONAL rồi trả toàn bộ danh sách, hệ thống có thể lộ dữ liệu.
+The plugin must apply the rule to real resources or translate the condition into a database filter. If a handler receives `CONDITIONAL` and returns the entire list anyway, the system leaks data.
 
-## 3. Hiểu đúng contract của PermissionPolicy
+## 3. Understanding the `PermissionPolicy` Contract
 
-PermissionPolicy có phương thức:
+`PermissionPolicy` exposes the method:
 
 ```ts
 handle(
@@ -63,32 +63,32 @@ handle(
 ): Promise<PolicyDecision>;
 ```
 
-PolicyQuery chứa permission cần authorize. Nó không chứa resourceRef của một resource cụ thể. Resource loading và áp dụng rule thuộc trách nhiệm của plugin cùng Permission Framework.
+`PolicyQuery` carries the permission to authorize. It does not contain a specific `resourceRef`. Loading resources and evaluating rules belong to the plugin and the Permission Framework.
 
-PolicyQueryUser có thể không tồn tại, ví dụ anonymous principal. Trong API hiện hành, user context có credentials và info; info là trường deprecated. Khi cần user entity ref hoặc group ownership claims, ưu tiên dùng UserInfoService.getUserInfo(user.credentials) để lấy thông tin theo credentials.
+`PolicyQueryUser` may be absent, such as for an anonymous principal. In the current API, the user context contains `credentials` and `info`; `info` is deprecated. When retrieving user entity refs or group ownership claims, prefer calling `UserInfoService.getUserInfo(user.credentials)` using the credentials.
 
-### 3.1 Những điều policy cần kiểm tra
+### 3.1 What a Policy Needs to Check
 
-- Permission object có đúng là permission mà policy xử lý không?
-- Caller có tồn tại không?
-- User có thuộc group hoặc sở hữu entity cần thiết không?
-- Permission là basic hay resource permission?
-- Policy có trả conditional decision đúng resource type không?
-- Permission không nhận diện được xử lý thế nào?
-- Identity lookup lỗi thì hành vi có fail closed không?
+- Is the permission object one that the policy handles?
+- Is a caller present?
+- Does the user belong to the required group or own the entity?
+- Is the permission basic or a resource permission?
+- Does the policy return a conditional decision for the right resource type?
+- How are unrecognized permissions handled?
+- Does the policy fail closed if identity lookup fails?
 
-### 3.2 Những điều policy không tự kiểm tra
+### 3.2 What a Policy Does Not Do Automatically
 
-Policy không tự tải resource từ database và không tự thực hiện mutation. Với conditional permission, policy chỉ mô tả điều kiện. Plugin phải đăng ký resource type, rules, getResources và enforce kết quả trong route.
+Policies do not automatically fetch resources from databases or perform mutations. For conditional permissions, the policy merely describes the condition. The plugin must register its resource type, rules, and `getResources`, and enforce decisions inside routes.
 
-## 4. Xây dựng ví dụ kiểm thử cho DEVOPS_BACKSTAGE
+## 4. Building a Test Example for DEVOPS_BACKSTAGE
 
-Dùng plugin deployment với hai permission:
+Consider a `deployment` plugin with two permissions:
 
-- deployment.create: basic permission, chỉ nhóm group:default/platform-engineers được tạo deployment.
-- deployment.trigger: resource permission, chỉ owner của deployment được trigger.
+- `deployment.create`: basic permission; only `group:default/platform-engineers` may create deployments.
+- `deployment.trigger`: resource permission; only a deployment's owner may trigger it.
 
-Resource có cấu trúc đơn giản:
+The resource has a simple shape:
 
 ```ts
 export interface Deployment {
@@ -99,7 +99,7 @@ export interface Deployment {
 }
 ```
 
-Permission definitions được export từ package common:
+Permission definitions exported from the common package:
 
 ```ts
 import { createPermission } from '@backstage/plugin-permission-common';
@@ -118,13 +118,13 @@ export const deploymentTriggerPermission = createPermission({
 });
 ```
 
-Ví dụ này dùng group ownership claims mà identity resolver đưa vào Backstage user context. Trong production, phải bảo đảm resolver tạo đúng user entity ref và ownership refs.
+This example uses group ownership claims placed into the Backstage user context by the identity resolver. In production, verify the resolver emits accurate user entity refs and ownership refs.
 
-## 5. Viết policy có đủ ba nhánh ALLOW, DENY và CONDITIONAL
+## 5. Writing a Policy Covering `ALLOW`, `DENY`, and `CONDITIONAL`
 
-Rule owner nhận danh sách ownership refs của caller. Resource được phép nếu ownerRef của nó khớp một trong các refs đó.
+The owner rule accepts the caller's list of ownership refs. A resource is permitted if its `ownerRef` matches one of those refs.
 
-### 5.1 Resource rule
+### 5.1 Resource Rule
 
 ```ts
 import {
@@ -165,9 +165,9 @@ export const deploymentRules = {
 };
 ```
 
-apply đánh giá một resource đã được tải. toQuery biểu diễn cùng điều kiện thành filter để data layer truy vấn. Hai cách đánh giá phải có logic tương đương.
+`apply` evaluates a loaded resource in memory. `toQuery` translates the same condition into a data-layer query filter. Both evaluation paths must have equivalent logic.
 
-### 5.2 Export condition helpers
+### 5.2 Exporting Condition Helpers
 
 ```ts
 import { createConditionExports } from '@backstage/plugin-permission-node';
@@ -185,9 +185,9 @@ export const createDeploymentConditionalDecision =
   createConditionalDecision;
 ```
 
-Policy module sử dụng hai helper này để tạo conditional decision có đúng pluginId và resourceType.
+The policy module uses these two helpers to build conditional decisions bound to the exact `pluginId` and `resourceType`.
 
-### 5.3 Policy implementation
+### 5.3 Policy Implementation
 
 ```ts
 import type { UserInfoService } from '@backstage/backend-plugin-api';
@@ -255,20 +255,20 @@ export class DeploymentPermissionPolicy implements PermissionPolicy {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- deployment.create trả ALLOW cho Platform Engineers và DENY cho caller còn lại.
-- deployment.trigger trả DENY nếu không có user; nếu có user thì trả CONDITIONAL.
-- Permission không được policy nhận diện trả DENY.
-- Nếu UserInfoService lỗi, policy không tự chuyển thành ALLOW.
+- `deployment.create` returns `ALLOW` for Platform Engineers and `DENY` for all other callers.
+- `deployment.trigger` returns `DENY` when no user is present; otherwise it returns `CONDITIONAL`.
+- Permissions unrecognized by the policy return `DENY`.
+- If `UserInfoService` fails, the policy does not fall back to `ALLOW`.
 
-### 5.4 Vì sao dùng isPermission?
+### 5.4 Why Use `isPermission`?
 
-isPermission vừa kiểm tra permission object, vừa giúp TypeScript thu hẹp kiểu permission. Điều này quan trọng khi gọi createDeploymentConditionalDecision, vì helper chỉ chấp nhận resource permission tương thích với resource type.
+`isPermission` both matches the permission object and narrows its TypeScript type. This is critical when calling `createDeploymentConditionalDecision`, since the helper accepts only resource permissions compatible with the resource type.
 
-## 6. Lập test pyramid cho permission
+## 6. Establishing a Permission Test Pyramid
 
-Nên chia kiểm thử thành các lớp, mỗi lớp trả lời một câu hỏi khác nhau:
+Structure tests into layers where each layer answers a distinct question:
 
 ```mermaid
 flowchart TD
@@ -279,22 +279,22 @@ flowchart TD
   FULL --> E2E["E2E: user identity and real portal flow"]
 ```
 
-| Lớp test | Câu hỏi | Công cụ |
+| Test Layer | Question Answered | Tools |
 |---|---|---|
-| Policy unit | Policy có trả đúng decision theo permission và user không? | Jest, mockCredentials, mockServices.userInfo |
-| Rule unit | Rule có đúng với resource và query filter không? | Jest |
-| Framework/service | Condition có được đánh giá đúng trên resource không? | Permission service hoặc Permission Framework test harness |
-| Backend route | DENY có chặn side effect không? | startTestBackend, supertest, mockServices.permissions |
-| Full integration | Policy module, permission registry và backend có được wiring đúng không? | Test backend tích hợp Permission Framework |
-| E2E | User thật có thấy và thực hiện đúng thao tác trong portal không? | Browser E2E |
+| Policy unit | Does the policy return the right decision per permission and user? | Jest, `mockCredentials`, `mockServices.userInfo` |
+| Rule unit | Does the rule match resources and query filters accurately? | Jest |
+| Framework/service | Are conditions evaluated cleanly on resources? | Permission service or Permission Framework test harness |
+| Backend route | Does `DENY` block side effects? | `startTestBackend`, `supertest`, `mockServices.permissions` |
+| Full integration | Are policy module, permission registry, and backend wired properly? | Test backend with Permission Framework |
+| E2E | Do real users see and execute allowed actions in the portal? | Browser E2E |
 
-Không dùng một loại test để thay thế toàn bộ các lớp còn lại.
+Never use one layer to replace all the others.
 
-## 7. Unit test cho ALLOW và DENY
+## 7. Unit Testing `ALLOW` and `DENY`
 
-### 7.1 Chuẩn bị test user và policy
+### 7.1 Preparing Test Users and Policy
 
-Dùng mockCredentials và mockServices.userInfo thay vì tự tạo credentials giả tùy ý:
+Use `mockCredentials` and `mockServices.userInfo` instead of inventing ad-hoc mock credentials:
 
 ```ts
 import {
@@ -334,9 +334,9 @@ const platformUserInfo = mockServices.userInfo({
 const platformPolicy = new DeploymentPermissionPolicy(platformUserInfo);
 ```
 
-info trong fixture tồn tại để thỏa mãn kiểu PolicyQueryUser của một số phiên bản; policy ở ví dụ trên lấy ownership claims qua UserInfoService từ credentials. Kiểm tra kiểu hiện hành của package đang dùng nếu Backstage thay đổi contract này.
+`info` exists in the fixture to satisfy the `PolicyQueryUser` type in certain versions; the example policy resolves ownership claims via `UserInfoService` from `credentials`. Check the current types of your installed packages if Backstage updates this contract.
 
-### 7.2 ALLOW cho Platform Engineer
+### 7.2 `ALLOW` for Platform Engineers
 
 ```ts
 it('allows Platform Engineers to create deployments', async () => {
@@ -352,9 +352,9 @@ it('allows Platform Engineers to create deployments', async () => {
 });
 ```
 
-Test này chứng minh policy nhận đúng permission và đọc ownership claims của caller để cho phép thao tác.
+This test proves the policy recognizes the permission and inspects the caller's ownership claims to allow the action.
 
-### 7.3 DENY cho developer không thuộc Platform
+### 7.3 `DENY` for Developers Outside Platform
 
 ```ts
 it('denies deployment creation to users outside Platform', async () => {
@@ -384,7 +384,7 @@ it('denies deployment creation to users outside Platform', async () => {
 });
 ```
 
-### 7.4 DENY cho anonymous caller
+### 7.4 `DENY` for Anonymous Callers
 
 ```ts
 it('denies deployment creation without a user identity', async () => {
@@ -399,9 +399,9 @@ it('denies deployment creation without a user identity', async () => {
 });
 ```
 
-Không giả định user luôn tồn tại. Policy phải có hành vi rõ ràng cho anonymous principal.
+Never assume a user is always present. Policies must define explicit behavior for anonymous principals.
 
-### 7.5 DENY cho permission không nhận diện
+### 7.5 `DENY` for Unrecognized Permissions
 
 ```ts
 it('denies permissions that the policy does not handle', async () => {
@@ -421,13 +421,13 @@ it('denies permissions that the policy does not handle', async () => {
 });
 ```
 
-Test unknown permission giúp phát hiện nhánh fallback ALLOW nguy hiểm. Khi plugin bổ sung permission mới, policy không nên vô tình mở quyền đó cho mọi caller.
+Testing unknown permissions catches dangerous `ALLOW` fallbacks. When plugins introduce new permissions, policies must not accidentally grant them to everyone.
 
-## 8. Unit test cho CONDITIONAL
+## 8. Unit Testing `CONDITIONAL`
 
-### 8.1 Kiểm tra policy tạo conditional decision
+### 8.1 Checking That the Policy Emits a Conditional Decision
 
-CONDITIONAL là kết quả của policy, chưa phải kết luận rằng caller được trigger một deployment cụ thể.
+`CONDITIONAL` is a policy outcome, not yet proof that the caller can trigger a specific deployment.
 
 ```ts
 it('returns an owner condition for deployment trigger', async () => {
@@ -444,15 +444,15 @@ it('returns an owner condition for deployment trigger', async () => {
 });
 ```
 
-Không chỉ kiểm tra result. Hãy kiểm tra pluginId và resourceType để phát hiện condition được tạo cho sai resource type.
+Do not assert only `result`. Assert `pluginId` and `resourceType` as well to catch conditions emitted for the wrong resource type.
 
-### 8.2 Kiểm tra điều kiện được tạo từ ownership claims
+### 8.2 Checking Conditions Built from Ownership Claims
 
-Tạo thêm một policy user chỉ có quyền sở hữu một team khác. Policy phải tạo condition dựa trên claims trả về bởi UserInfoService, không lấy group từ một field do client tự gửi.
+Create another policy user belonging only to a different team. The policy must build conditions from claims returned by `UserInfoService`, never trusting a group field supplied by the client.
 
-Có thể kiểm tra rule trực tiếp ở lớp tiếp theo. Không cần phụ thuộc vào cấu trúc nội bộ đã serialize của PermissionCriteria nếu contract công khai chỉ yêu cầu result, pluginId, resourceType và condition tương thích.
+You can test the rule directly at the next layer. Avoid coupling tests to serialized internal structures of `PermissionCriteria` when the public contract only requires `result`, `pluginId`, `resourceType`, and compatible `conditions`.
 
-### 8.3 DENY khi không có user
+### 8.3 `DENY` When No User Is Present
 
 ```ts
 it('does not create an empty owner condition for anonymous callers', async () => {
@@ -467,11 +467,11 @@ it('does not create an empty owner condition for anonymous callers', async () =>
 });
 ```
 
-Không tạo conditional rule với danh sách owner rỗng cho anonymous user rồi dựa vào data layer để đoán hành vi. Trả DENY ngay khi không có principal hợp lệ sẽ rõ ràng và dễ kiểm thử hơn.
+Never emit a conditional rule with an empty owner list for anonymous users and rely on the data layer to guess behavior. Returning `DENY` immediately when no valid principal exists is clearer and easier to test.
 
-## 9. Kiểm thử lỗi identity và fail-closed
+## 9. Testing Identity Failures and Fail-Closed Behavior
 
-Policy có thể cần gọi UserInfoService hoặc một dịch vụ membership bên ngoài. Nếu dịch vụ đó lỗi, test phải xác nhận policy không tự mở quyền.
+A policy may need to call `UserInfoService` or an external membership service. If that service fails, tests must verify the policy does not open access by default.
 
 ```ts
 it('does not allow when user information lookup fails', async () => {
@@ -492,22 +492,22 @@ it('does not allow when user information lookup fails', async () => {
 });
 ```
 
-Có thể chuẩn hóa lỗi theo convention của policy module, nhưng không được bắt lỗi rồi trả ALLOW để giữ hệ thống hoạt động.
+Errors can be normalized per the policy module's conventions, but never catch errors and return `ALLOW` to keep the system running.
 
-Các trường hợp nên có test riêng:
+Add dedicated tests for:
 
-- Credentials không phải user principal.
-- UserInfo lookup timeout.
-- User không còn trong Catalog hoặc group membership chưa đồng bộ.
-- Ownership claims rỗng.
-- Identity resolver trả claims sai namespace.
-- User entity ref và ownership refs không nhất quán.
+- Credentials that are not a user principal.
+- `UserInfo` lookup timeouts.
+- Users removed from the Catalog or un-synced group memberships.
+- Empty ownership claims.
+- Identity resolvers returning claims in the wrong namespace.
+- Inconsistent user entity refs and ownership refs.
 
-## 10. Kiểm thử resource rules bằng apply và toQuery
+## 10. Testing Resource Rules with `apply` and `toQuery`
 
-Rule là nơi điều kiện được đánh giá trên dữ liệu. Cần kiểm tra cả đường in-memory và đường database query.
+Rules are where conditions are evaluated against data. Test both the in-memory and database-query paths.
 
-### 10.1 Test apply cho owner và non-owner
+### 10.1 Testing `apply` for Owners and Non-Owners
 
 ```ts
 describe('isDeploymentOwner rule', () => {
@@ -539,7 +539,7 @@ describe('isDeploymentOwner rule', () => {
 });
 ```
 
-### 10.2 Test toQuery
+### 10.2 Testing `toQuery`
 
 ```ts
 it('translates the owner condition into a database filter', () => {
@@ -560,35 +560,35 @@ it('translates the owner condition into a database filter', () => {
 });
 ```
 
-### 10.3 Kiểm tra tính tương đương
+### 10.3 Testing Equivalence
 
-Với một tập fixture deployments, chạy cùng bộ owner refs qua:
+Given a fixture dataset of deployments, evaluate the same set of owner refs via:
 
-1. apply trên từng deployment.
-2. toQuery trong repository/data layer.
-3. So sánh tập ID trả về từ hai cách.
+1. `apply` on each deployment.
+2. `toQuery` inside the repository/data layer.
+3. Compare the sets of IDs returned by both approaches.
 
-Ví dụ, nếu apply chỉ cho phép deployment do Platform sở hữu, query filter phải trả đúng tập deployment đó. Nếu hai kết quả khác nhau, người dùng có thể thấy kết quả khác nhau tùy endpoint đang tải resource trực tiếp hay truy vấn database.
+For example, if `apply` permits only deployments owned by Platform, the query filter must return that exact same subset. If both paths diverge, users see inconsistent results depending on whether an endpoint loads a resource directly or queries the database.
 
-Các edge cases cần kiểm tra:
+Edge cases to verify:
 
-- ownerRefs rỗng.
-- Resource không có ownerRef.
-- Owner là user entity.
-- Owner là group entity.
-- Có nhiều ownership claims.
-- Entity refs được canonicalize nhất quán.
-- Resource thuộc tenant hoặc namespace khác.
+- Empty `ownerRefs`.
+- Resources lacking `ownerRef`.
+- Owner is a user entity.
+- Owner is a group entity.
+- Multiple ownership claims.
+- Consistent canonicalization of entity refs.
+- Resources belonging to another tenant or namespace.
 
-## 11. Kiểm thử getResources và resource registration
+## 11. Testing `getResources` and Resource Registration
 
-Plugin đăng ký resource type qua permissionsRegistry.addResourceType. Framework dùng getResources để tải resource khi cần đánh giá conditional decision.
+Plugins register resource types via `permissionsRegistry.addResourceType`. The framework calls `getResources` to load resources when evaluating conditional decisions.
 
-### 11.1 Kiểm tra thứ tự resource refs
+### 11.1 Checking Resource Ref Ordering
 
-Nếu request gồm ba refs, getResources phải trả ba phần tử đúng thứ tự. Resource không tồn tại phải có giá trị undefined ở đúng vị trí.
+If a request supplies three refs, `getResources` must return three items in the same order. Missing resources must produce `undefined` at their corresponding positions.
 
-Tách callback tải resource thành helper để có thể kiểm thử thứ tự và lỗi not-found độc lập:
+Extract resource-loading callbacks into a helper so ordering and not-found handling can be unit-tested independently:
 
 ```ts
 import { NotFoundError } from '@backstage/errors';
@@ -636,69 +636,69 @@ it('loads resources in the same order as requested', async () => {
 });
 ```
 
-Chỉ chuyển lỗi not-found thành undefined. Không nuốt lỗi database, timeout hoặc lỗi hệ thống thành resource missing vì điều đó có thể làm sai kết quả authorization.
+Convert only `NotFoundError` into `undefined`. Never swallow database errors, timeouts, or system failures as missing resources, as doing so can distort authorization outcomes.
 
-### 11.2 Kiểm tra resource type và rules được đăng ký
+### 11.2 Verifying Resource Type and Rule Registration
 
-Trong plugin integration test, xác minh:
+In plugin integration tests, verify:
 
-- Resource ref có pluginId đúng.
-- resourceType trùng với permission definition.
-- deploymentTriggerPermission được đăng ký.
-- isDeploymentOwner nằm trong ruleset.
-- getResources trả đúng dữ liệu cho framework.
+- The resource ref has the right `pluginId`.
+- `resourceType` matches the permission definition.
+- `deploymentTriggerPermission` is registered.
+- `isDeploymentOwner` is included in the ruleset.
+- `getResources` returns accurate data to the framework.
 
-Nếu đăng ký sai resource type, conditional decision có thể không được áp dụng bởi plugin mà bạn mong đợi.
+Registering the wrong resource type can cause conditional decisions not to be applied by the expected plugin.
 
-## 12. Phân biệt authorize và authorizeConditional khi kiểm thử
+## 12. Distinguishing `authorize` and `authorizeConditional` in Tests
 
-Hai API này phục vụ hai tình huống khác nhau.
+These two APIs serve distinct use cases.
 
-| API | Đầu vào | Kết quả | Dùng để test |
+| API | Input | Result | Used to Test |
 |---|---|---|---|
-| authorize | Permission; resource permission có thể kèm resourceRef | Quyết định cuối cùng ALLOW/DENY | Một hành động trên một resource cụ thể |
-| authorizeConditional | Resource permission cho truy vấn hoặc tập resource | ALLOW, DENY hoặc CONDITIONAL | Collection endpoint và database filtering |
+| `authorize` | Permission; resource permissions may include `resourceRef` | Final decision `ALLOW`/`DENY` | A single action on a specific resource |
+| `authorizeConditional` | Resource permission for a query or set of resources | `ALLOW`, `DENY`, or `CONDITIONAL` | Collection endpoints and database filtering |
 
-### 12.1 authorize cho một resource
+### 12.1 `authorize` for a Single Resource
 
-Khi gọi authorize với resourceRef, framework tải resource và đánh giá conditional rule để trả quyết định cuối cùng cho handler.
+When calling `authorize` with `resourceRef`, the framework loads the resource and evaluates conditional rules to return a final decision to the handler.
 
-Test tối thiểu:
+Minimum tests:
 
-- Owner của payments-staging nhận ALLOW.
-- Non-owner nhận DENY.
-- Resource không tồn tại không được phép thực hiện mutation.
-- Resource ở production vẫn tuân theo điều kiện môi trường riêng nếu policy yêu cầu.
+- Owner of `payments-staging` receives `ALLOW`.
+- Non-owner receives `DENY`.
+- Non-existent resources cannot be mutated.
+- Production resources still obey environment-specific conditions if policy requires them.
 
-### 12.2 authorizeConditional cho collection
+### 12.2 `authorizeConditional` for Collections
 
-Khi endpoint trả nhiều deployment, policy có thể trả CONDITIONAL. Handler phải chuyển condition thành filter cho data layer.
+When an endpoint returns multiple deployments, the policy may return `CONDITIONAL`. The handler must translate conditions into a data-layer filter.
 
-Test cần chứng minh:
+Tests must prove:
 
-- Caller nhận đúng condition.
-- Query layer chỉ trả deployments phù hợp.
-- totalItems phản ánh tập dữ liệu được phép.
-- Pagination không bỏ qua hoặc đưa thêm resource ngoài quyền.
-- Sorting không làm rò rỉ dữ liệu qua metadata hoặc count.
-- Caller có ALLOW được xử lý theo đúng policy của endpoint.
-- Caller có DENY không nhận danh sách.
+- Callers receive the right conditions.
+- The query layer returns only permitted deployments.
+- `totalItems` reflects the permitted dataset.
+- Pagination neither skips nor leaks unauthorized resources.
+- Sorting does not leak data via metadata or counts.
+- Callers receiving `ALLOW` are handled per endpoint policy.
+- Callers receiving `DENY` receive no list.
 
-Không test chỉ bằng cách kiểm tra decision.result === CONDITIONAL; phải kiểm tra dữ liệu cuối cùng mà API trả về.
+Do not stop at asserting `decision.result === CONDITIONAL`; assert the final data returned by the API.
 
-## 13. Kiểm thử route với mockServices.permissions
+## 13. Testing Routes with `mockServices.permissions`
 
-@backstage/backend-test-utils cung cấp mockServices.permissions với các cách dùng khác nhau:
+`@backstage/backend-test-utils` provides `mockServices.permissions` with multiple forms:
 
-- mockServices.permissions({ result: 'ALLOW' }) hoặc DENY tạo functional mock trả một kết quả thống nhất.
-- mockServices.permissions.mock({...}) tạo Jest mock để cấu hình từng lần gọi và kiểm tra interaction.
-- mockServices.permissions.factory({...}) cung cấp service factory cho startTestBackend.
+- `mockServices.permissions({ result: 'ALLOW' })` or `DENY` creates a functional mock returning a uniform decision.
+- `mockServices.permissions.mock({...})` creates a Jest mock to stub individual calls and assert interactions.
+- `mockServices.permissions.factory({...})` supplies a service factory for `startTestBackend`.
 
-Dùng mock service để kiểm tra route enforcement. Lưu ý: mock permission service không chạy policy thật, vì vậy nó không thay thế policy unit tests.
+Use mock services to test route enforcement. Note: the mock permission service does not run the real policy, so it does not replace policy unit tests.
 
-### 13.1 DENY phải chặn side effect
+### 13.1 `DENY` Must Block Side Effects
 
-Ví dụ test backend route:
+Example backend route test:
 
 ```ts
 import {
@@ -738,9 +738,9 @@ it('does not trigger a deployment when authorization denies', async () => {
 });
 ```
 
-createMockDeploymentService và testDeploymentServiceFactory đại diện cho test double/factory của service mà plugin đang dùng. Hãy thay chúng bằng service ref và factory thực tế trong package của bạn.
+`createMockDeploymentService` and `testDeploymentServiceFactory` represent the test double/factory for the plugin's service. Replace them with your package's actual service ref and factory.
 
-### 13.2 ALLOW mới được gọi service
+### 13.2 Only `ALLOW` May Invoke the Service
 
 ```ts
 it('triggers a deployment after authorization allows', async () => {
@@ -772,9 +772,9 @@ it('triggers a deployment after authorization allows', async () => {
 });
 ```
 
-### 13.3 Kiểm tra permission service được gọi đúng
+### 13.3 Verifying the Permission Service Is Called Properly
 
-Ngoài status code, hãy kiểm tra route yêu cầu đúng permission và resource ref:
+Beyond status codes, assert the route requests the right permission and resource ref:
 
 ```ts
 expect(permissions.authorize).toHaveBeenCalledWith(
@@ -790,15 +790,15 @@ expect(permissions.authorize).toHaveBeenCalledWith(
 );
 ```
 
-Điều này giúp phát hiện route gọi nhầm permission, bỏ resource ref hoặc dùng credentials không đúng.
+This catches routes requesting the wrong permission, omitting `resourceRef`, or passing incorrect credentials.
 
-### 13.4 Test lỗi permission service
+### 13.4 Testing Permission Service Errors
 
-Nếu permissions.authorize throw/reject, route không được gọi deployment service. Kiểm tra lỗi được chuyển thành HTTP error phù hợp với error middleware của backend và không có side effect.
+If `permissions.authorize` throws/rejects, the route must never call the deployment service. Verify the error maps to an HTTP error matching the backend's error middleware with zero side effects.
 
-## 14. Kiểm thử collection endpoint và query filtering
+## 14. Testing Collection Endpoints and Query Filtering
 
-Với endpoint GET /deployments, sử dụng authorizeConditional:
+For `GET /deployments`, use `authorizeConditional`:
 
 ```ts
 const ownerCondition = deploymentConditions.isDeploymentOwner({
@@ -817,138 +817,138 @@ const permissions = mockServices.permissions.mock({
 });
 ```
 
-Sau đó test route với data layer có fixture:
+Then test the route against a data layer seeded with fixtures:
 
-| Deployment | Owner | Có được trả cho Alex? |
+| Deployment | Owner | Returned to Alex? |
 |---|---|---|
-| payments-staging | group:default/platform-engineers | Có |
-| orders-staging | group:default/platform-engineers | Có |
-| billing-production | group:default/billing | Không |
-| search-staging | user:default/sam | Không |
+| `payments-staging` | `group:default/platform-engineers` | Yes |
+| `orders-staging` | `group:default/platform-engineers` | Yes |
+| `billing-production` | `group:default/billing` | No |
+| `search-staging` | `user:default/sam` | No |
 
-Test không chỉ assert response có hai item. Hãy xác minh:
+Do not assert only that the response contains two items. Verify:
 
-- Không có resource bị từ chối trong response.
-- totalItems bằng số resource được phép.
-- Các trang tiếp theo tiếp tục áp dụng cùng filter.
-- Filter được kết hợp đúng với tenant/namespace constraints.
-- Không có query branch nào bỏ qua filter khi filter rỗng hoặc malformed.
+- No denied resources appear in the response.
+- `totalItems` equals the count of permitted resources.
+- Subsequent pages continue enforcing the same filter.
+- Filters compose properly with tenant/namespace constraints.
+- No query branch drops the filter when conditions are empty or malformed.
 
-## 15. Full integration test cho policy module
+## 15. Full Integration Testing for the Policy Module
 
-Unit test policy không chứng minh permission backend đã nạp đúng policy module. Route test dùng mock permission service cũng không chứng minh policy production đang được dùng.
+Policy unit tests do not prove the permission backend loaded the right policy module. Route tests using a mocked permission service likewise do not prove the production policy is active.
 
-Cần có một integration test hoặc test backend harness nạp các thành phần thực:
+Maintain an integration test or backend harness loading the real components:
 
 1. Permission backend.
 2. Custom permission policy module.
 3. Deployment backend plugin.
-4. Resource type và rules registration.
+4. Resource type and rule registrations.
 5. Identity resolver/test credentials.
-6. Permission enabled trong test configuration.
-7. Không cài allow-all policy module đồng thời với custom policy.
+6. Permissions enabled in test configuration.
+7. No allow-all policy module loaded alongside the custom policy.
 
-Sau khi backend khởi động:
+Once the backend starts:
 
-- Gửi request bằng Platform Engineer identity và xác minh ALLOW.
-- Gửi request bằng developer ngoài nhóm và xác minh DENY.
-- Gửi request bằng owner và non-owner cho cùng deployment.
-- Gọi collection endpoint và xác minh conditional filtering.
-- Gọi permission không nhận diện và xác minh deny-by-default.
+- Send a request as a Platform Engineer identity and verify `ALLOW`.
+- Send a request as an outside developer and verify `DENY`.
+- Send requests as owner and non-owner for the same deployment.
+- Call the collection endpoint and verify conditional filtering.
+- Check an unrecognized permission and verify deny-by-default.
 
-### 15.1 Test identity resolver và ownership claims
+### 15.1 Testing Identity Resolvers and Ownership Claims
 
-Policy theo group chỉ đúng khi sign-in resolver tạo ownership refs phù hợp. Tạo test identity có:
+Group-based policies work only when the sign-in resolver populates accurate ownership refs. Create test identities with:
 
-- User entity ref đúng.
-- Group membership chính xác.
-- User không thuộc group.
-- Group membership bị thiếu.
-- User đổi team hoặc bị remove khỏi group.
+- Accurate user entity ref.
+- Valid group membership.
+- User belonging to no groups.
+- Missing group membership.
+- User switching teams or removed from a group.
 
-Không chỉ mock PolicyQueryUser.info rồi kết luận identity resolver production hoạt động. Integration test cần xác minh claims được tạo từ auth flow hoặc user info service thực tế của test environment.
+Do not mock only `PolicyQueryUser.info` and conclude the production identity resolver works. Integration tests should verify claims generated by the test environment's actual auth flow or user info service.
 
-## 16. Ma trận test bắt buộc
+## 16. Required Test Matrix
 
-Dùng ma trận dưới đây làm baseline cho deployment.create và deployment.trigger.
+Use the matrix below as a baseline for `deployment.create` and `deployment.trigger`.
 
-| Caller | Permission | Resource | Kết quả policy/Framework | Side effect |
+| Caller | Permission | Resource | Policy/Framework Outcome | Side Effect |
 |---|---|---|---|---|
-| Platform Engineer | create | Chưa có resource | ALLOW | Được tạo |
-| Developer thường | create | Chưa có resource | DENY | Không tạo |
-| Anonymous | create | Chưa có resource | DENY | Không tạo |
-| Owner | trigger | Deployment staging của mình | CONDITIONAL → ALLOW | Được trigger |
-| Non-owner | trigger | Deployment staging của team khác | CONDITIONAL → DENY | Không trigger |
-| Anonymous | trigger | Bất kỳ deployment nào | DENY | Không trigger |
-| Owner | trigger | Resource không tồn tại | DENY/Not Found theo contract | Không trigger |
-| Caller bất kỳ | Permission không nhận diện | Bất kỳ | DENY | Không thực hiện |
-| Owner | trigger | Permission service lỗi | Không có quyết định hợp lệ | Không trigger |
-| Platform Engineer | list | Collection | CONDITIONAL + filter | Chỉ trả resource được phép |
-| Developer thường | list | Collection | CONDITIONAL + filter | Chỉ trả resource được phép |
+| Platform Engineer | `create` | No resource yet | `ALLOW` | Created |
+| Regular Developer | `create` | No resource yet | `DENY` | Not created |
+| Anonymous | `create` | No resource yet | `DENY` | Not created |
+| Owner | `trigger` | Own staging deployment | `CONDITIONAL` → `ALLOW` | Triggered |
+| Non-owner | `trigger` | Another team's staging deployment | `CONDITIONAL` → `DENY` | Not triggered |
+| Anonymous | `trigger` | Any deployment | `DENY` | Not triggered |
+| Owner | `trigger` | Non-existent resource | `DENY`/Not Found per contract | Not triggered |
+| Any caller | Unrecognized permission | Any | `DENY` | Not executed |
+| Owner | `trigger` | Permission service error | No valid decision | Not triggered |
+| Platform Engineer | `list` | Collection | `CONDITIONAL` + filter | Returns only permitted resources |
+| Regular Developer | `list` | Collection | `CONDITIONAL` + filter | Returns only permitted resources |
 
-Với resource permission, hãy phân biệt kết quả policy ban đầu (CONDITIONAL) và quyết định cuối cùng sau khi framework áp dụng rule (ALLOW hoặc DENY).
+For resource permissions, distinguish the initial policy decision (`CONDITIONAL`) from the final decision after the framework evaluates rules (`ALLOW` or `DENY`).
 
-## 17. Test các trường hợp biên và lỗi thường gặp
+## 17. Testing Edge Cases and Common Failures
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Unknown permission | Policy trả DENY |
-| Anonymous caller | Không tạo owner condition rỗng rồi cho phép |
-| UserInfoService lỗi | Không fallback ALLOW |
-| Group claim thiếu | Policy từ chối hoặc trả condition không khớp resource |
-| Resource không tồn tại | Không thực hiện side effect |
-| Resource type sai | Framework không đánh giá nhầm rule |
-| getResources sai thứ tự | Test phát hiện resource bị gán nhầm |
-| apply khác toQuery | In-memory và database trả kết quả khác nhau |
-| Collection pagination | Count và page chỉ tính resource được phép |
-| Nhiều permission trong một request | Kết quả trả về giữ đúng thứ tự request |
-| Permission service timeout | Route fail closed |
-| Retry request | Không tạo side effect trùng nếu nghiệp vụ cần idempotency |
-| User đổi owner/group | Quyết định phản ánh claims hiện hành theo policy cache/TTL |
+| Unknown permission | Policy returns `DENY` |
+| Anonymous caller | Does not build an empty owner condition and allow |
+| `UserInfoService` error | Does not fall back to `ALLOW` |
+| Missing group claim | Policy denies or returns conditions matching no resources |
+| Non-existent resource | Executes no side effects |
+| Wrong resource type | Framework does not mis-evaluate rules |
+| Wrong `getResources` order | Test detects mismatched resource assignment |
+| `apply` differs from `toQuery` | In-memory and database queries return inconsistent results |
+| Collection pagination | Counts and pages include only permitted resources |
+| Multiple permissions in one request | Returned decisions preserve request order |
+| Permission service timeout | Route fails closed |
+| Retried request | Does not create duplicate side effects where idempotency is required |
+| User changes owner/group | Decisions reflect current claims per policy cache/TTL |
 
-### 17.1 Đừng nuốt lỗi resource loading
+### 17.1 Do Not Swallow Resource Loading Errors
 
-Trong getResources, có thể trả undefined khi resource không tồn tại. Chỉ chuyển lỗi not-found thành undefined; các lỗi database hoặc network khác phải được phát hiện. Nếu mọi exception đều biến thành undefined, test có thể nhầm outage thành một loạt resource không tồn tại.
+In `getResources`, return `undefined` when a resource does not exist. Convert only not-found errors into `undefined`; database or network errors must surface. If every exception turns into `undefined`, tests may mistake an outage for missing resources.
 
-### 17.2 Không dùng mock để test logic mà mock đã bỏ qua
+### 17.2 Do Not Use Mocks to Test Logic Bypassed by Those Mocks
 
-- Mock permissions.authorize trả ALLOW chỉ kiểm tra route cho phép đi tiếp.
-- Mock permissions.authorize trả DENY chỉ kiểm tra route chặn side effect.
-- Hai test đó không kiểm tra PermissionPolicy.handle.
-- Unit test policy không kiểm tra route có enforce decision hay không.
-- Test rule không kiểm tra permission registry đã đăng ký rule.
-- E2E UI không chứng minh direct API request bị từ chối.
+- Mocking `permissions.authorize` to return `ALLOW` tests only that the route lets execution proceed.
+- Mocking `permissions.authorize` to return `DENY` tests only that the route blocks side effects.
+- Neither test exercises `PermissionPolicy.handle`.
+- Policy unit tests do not verify whether routes enforce decisions.
+- Rule tests do not verify whether the permission registry registered the rules.
+- UI E2E tests do not prove direct API requests are rejected.
 
-Mỗi lớp test phải có assertion đúng với trách nhiệm của lớp đó.
+Each test layer must assert the exact responsibilities owned by that layer.
 
-## 18. Chẩn đoán test thất bại
+## 18. Troubleshooting Failing Tests
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Policy luôn ALLOW | Có nhánh fallback ALLOW hoặc allow-all policy còn được nạp | Kiểm tra nhánh cuối và module đang cài |
-| Policy luôn DENY | Permission object không khớp hoặc identity claims thiếu | Dùng isPermission, kiểm tra user info |
-| Conditional decision không tạo được | Dùng basic permission hoặc sai resource type | Kiểm tra permission definition và type narrowing |
-| Conditional không thành ALLOW cho owner | apply, owner refs hoặc resource owner không khớp | Kiểm tra canonical entity refs và fixture |
-| Conditional không lọc collection | Handler bỏ qua conditions hoặc query adapter sai | Kiểm tra authorizeConditional và filter |
-| Test route DENY nhưng service vẫn chạy | Handler gọi service trước khi authorize hoặc bỏ qua decision | Đặt permission check trước side effect |
-| Test chỉ pass khi có frontend | Backend không enforce permission | Gọi route trực tiếp bằng HTTP test |
-| Test integration không dùng custom policy | Policy module không được nạp hoặc allow-all module còn tồn tại | Kiểm tra backend features và cấu hình |
-| Test flake theo thứ tự | Mock state dùng chung hoặc không reset | Tạo fixture mới mỗi test, reset mocks |
-| Test gọi provider thật | Chưa mock HTTP integration | Dùng MSW và reject unhandled requests |
-| Test pagination lộ item | Filter chỉ áp dụng cho page đầu hoặc count | Áp dụng filter trước pagination/count |
+| Policy always returns `ALLOW` | Fallback `ALLOW` branch or allow-all policy still loaded | Inspect final branch and loaded modules |
+| Policy always returns `DENY` | Mismatched permission object or missing identity claims | Use `isPermission`, inspect user info |
+| Unable to build conditional decision | Using basic permission or wrong resource type | Check permission definition and type narrowing |
+| Conditional never resolves to `ALLOW` for owner | Mismatched `apply`, owner refs, or resource owner | Check canonical entity refs and fixtures |
+| Conditional fails to filter collection | Handler ignores conditions or faulty query adapter | Inspect `authorizeConditional` and filter |
+| Route test returns `DENY` yet service still runs | Handler calls service before authorizing or ignores decision | Place permission check before side effects |
+| Test passes only with frontend | Backend does not enforce permissions | Call route directly via HTTP tests |
+| Integration test ignores custom policy | Policy module unloaded or allow-all module still active | Inspect backend features and config |
+| Order-dependent flaky tests | Shared mutable mock state or missing resets | Create fresh fixtures per test, reset mocks |
+| Test calls live provider | HTTP integration not mocked | Use MSW and reject unhandled requests |
+| Pagination test leaks items | Filter applied only to first page or post-count | Apply filters before pagination/count |
 
-## 19. Quy trình chạy test trong CI
+## 19. Running Tests in CI
 
-Một pipeline kiểm thử permission có thể chạy theo thứ tự:
+A permission test pipeline can execute in this order:
 
-1. Unit tests cho policy.
-2. Unit tests cho rules.
-3. Backend route tests với mock permission service.
-4. Framework integration tests với permission backend và policy module thật.
-5. Database tests cho toQuery, pagination và count.
-6. E2E smoke tests cho user được phép và bị từ chối.
+1. Policy unit tests.
+2. Rule unit tests.
+3. Backend route tests with mock permission service.
+4. Framework integration tests with real permission backend and policy module.
+5. Database tests for `toQuery`, pagination, and counts.
+6. E2E smoke tests for permitted and denied users.
 
-Ví dụ lệnh trong Backstage workspace:
+Example commands in a Backstage workspace:
 
 ```bash
 yarn backstage-cli package test
@@ -956,107 +956,107 @@ yarn lint
 yarn tsc
 ```
 
-Lệnh cụ thể có thể thay đổi theo script và package manager của repository. Hãy chạy test trong package chứa policy/plugin, sau đó chạy test tích hợp ở workspace/backend phù hợp.
+Exact commands depend on the repository's scripts and package manager. Run tests inside the policy/plugin packages, then run integration tests in the appropriate workspace/backend package.
 
-### 19.1 Test không được gọi hệ thống production
+### 19.1 Tests Must Not Call Production Systems
 
-Nếu plugin có HTTP integration:
+If the plugin performs HTTP integrations:
 
-- Dùng MSW để intercept request thật của client.
-- Khai báo mock response cho mọi request được phép.
-- Bật chế độ fail test khi có request không được mock.
-- Không dùng token production trong fixture.
-- Không gọi deployment provider thật chỉ để test permission.
+- Use MSW to intercept real client requests.
+- Register mock responses for all allowed requests.
+- Fail tests on unmocked requests.
+- Never place production tokens in fixtures.
+- Never call live deployment providers solely to test permissions.
 
-Backstage @backstage/backend-test-utils cung cấp registerMswTestHooks để thiết lập và dọn MSW hooks trong test lifecycle.
+`@backstage/backend-test-utils` provides `registerMswTestHooks` to wire MSW setup and teardown into the test lifecycle.
 
-## 20. Bài thực hành: kiểm thử policy Trigger Deployment
+## 20. Hands-On Exercise: Testing the Trigger Deployment Policy
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE có plugin deployment. Platform Engineer được tạo deployment. Service owner được trigger deployment staging cho resource mình sở hữu. Developer khác chỉ được xem deployment trong phạm vi team. Production deployment cần policy bổ sung.
+DEVOPS_BACKSTAGE includes a `deployment` plugin. Platform Engineers may create deployments. Service owners may trigger staging deployments for resources they own. Other developers may only view deployments within their team scope. Production deployments require additional policy checks.
 
-### Phần A — Chuẩn bị fixtures
+### Part A — Preparing Fixtures
 
-1. Tạo Platform Engineer user có group ownership claim.
-2. Tạo Developer user không thuộc Platform.
-3. Tạo deployment staging do Platform group sở hữu.
-4. Tạo deployment do team khác sở hữu.
-5. Tạo fixture resource không tồn tại.
-6. Tạo fixture permission không nhận diện.
+1. Create a Platform Engineer user with group ownership claims.
+2. Create a Developer user outside Platform.
+3. Create a staging deployment owned by the Platform group.
+4. Create a deployment owned by another team.
+5. Create a non-existent resource fixture.
+6. Create an unrecognized permission fixture.
 
-### Phần B — Policy unit tests
+### Part B — Policy Unit Tests
 
-1. Test deployment.create trả ALLOW cho Platform Engineer.
-2. Test deployment.create trả DENY cho Developer.
-3. Test anonymous caller nhận DENY.
-4. Test deployment.trigger trả CONDITIONAL cho user hợp lệ.
-5. Test conditional decision có đúng plugin ID và resource type.
-6. Test unknown permission nhận DENY.
-7. Test UserInfoService lỗi không fallback ALLOW.
+1. Test `deployment.create` returns `ALLOW` for Platform Engineer.
+2. Test `deployment.create` returns `DENY` for Developer.
+3. Test anonymous callers receive `DENY`.
+4. Test `deployment.trigger` returns `CONDITIONAL` for valid users.
+5. Test conditional decisions contain the right plugin ID and resource type.
+6. Test unknown permissions receive `DENY`.
+7. Test `UserInfoService` failures do not fall back to `ALLOW`.
 
-### Phần C — Resource rule tests
+### Part C — Resource Rule Tests
 
-1. Test apply trả true cho owner.
-2. Test apply trả false cho non-owner.
-3. Test toQuery tạo filter tương ứng.
-4. Test nhiều owner refs.
-5. Test owner refs rỗng.
-6. So sánh kết quả in-memory và database query trên cùng fixture.
+1. Test `apply` returns `true` for owners.
+2. Test `apply` returns `false` for non-owners.
+3. Test `toQuery` builds the matching filter.
+4. Test multiple owner refs.
+5. Test empty owner refs.
+6. Compare in-memory and database query outputs on the same fixtures.
 
-### Phần D — Framework và route tests
+### Part D — Framework and Route Tests
 
-1. Đăng ký resource type và rules.
-2. Test authorize cho owner và non-owner trên cùng resource.
-3. Test resource không tồn tại.
-4. Test authorizeConditional cho collection.
-5. Test filter loại bỏ resource ngoài quyền.
-6. Dùng mockServices.permissions để kiểm tra route DENY không gọi trigger.
-7. Dùng mockServices.permissions để kiểm tra route ALLOW gọi trigger đúng một lần.
-8. Test permission service lỗi không tạo side effect.
+1. Register the resource type and rules.
+2. Test `authorize` for owners and non-owners on the same resource.
+3. Test non-existent resources.
+4. Test `authorizeConditional` for collections.
+5. Test filters exclude unauthorized resources.
+6. Use `mockServices.permissions` to confirm `DENY` routes never call `trigger`.
+7. Use `mockServices.permissions` to confirm `ALLOW` routes call `trigger` once.
+8. Test permission service errors produce zero side effects.
 
-### Phần E — Integration tests
+### Part E — Integration Tests
 
-1. Nạp permission backend và custom policy module.
-2. Bật permission.enabled.
-3. Xác minh allow-all policy không được nạp.
-4. Gửi request bằng Platform Engineer identity.
-5. Gửi request bằng Developer identity.
-6. Gửi request bằng owner và non-owner.
-7. Kiểm tra direct API request, không phụ thuộc frontend.
-8. Chạy toàn bộ test trong CI.
+1. Load the permission backend and custom policy module.
+2. Enable `permission.enabled`.
+3. Verify the allow-all policy is not loaded.
+4. Send requests with Platform Engineer identity.
+5. Send requests with Developer identity.
+6. Send requests as owner and non-owner.
+7. Test direct API requests without relying on the frontend.
+8. Run all tests in CI.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Policy unit tests bao phủ ALLOW, DENY, CONDITIONAL.
-- Anonymous và unknown permission được xử lý rõ ràng.
-- Identity lookup failure không làm mở quyền.
-- Resource rule apply và toQuery tương đương.
-- Conditional decision có đúng plugin ID/resource type.
-- getResources giữ đúng thứ tự và xử lý not-found chính xác.
-- authorize trả quyết định cuối cùng cho resource cụ thể.
-- authorizeConditional được áp dụng thành filter cho collection.
-- DENY không tạo side effect.
-- Route tests gọi API trực tiếp.
-- Full integration test xác minh policy module thật đang hoạt động.
-- CI chạy test với mock provider, không gọi production.
+- Policy unit tests cover `ALLOW`, `DENY`, and `CONDITIONAL`.
+- Anonymous callers and unknown permissions are explicitly handled.
+- Identity lookup failures do not open access.
+- Resource rule `apply` and `toQuery` are equivalent.
+- Conditional decisions carry exact plugin ID and resource type.
+- `getResources` preserves order and handles not-found accurately.
+- `authorize` returns the final decision for specific resources.
+- `authorizeConditional` translates into collection filters.
+- `DENY` creates zero side effects.
+- Route tests hit APIs directly.
+- Full integration tests verify the real policy module is active.
+- CI runs tests with mocked providers without touching production.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. ALLOW, DENY và CONDITIONAL khác nhau thế nào?
-2. Vì sao CONDITIONAL không đồng nghĩa với ALLOW toàn bộ?
-3. PolicyQuery có chứa resourceRef không?
-4. Khi nào policy được phép trả CONDITIONAL?
-5. Vì sao dùng isPermission trước khi tạo conditional decision?
-6. Policy unit test cần mock UserInfoService như thế nào?
-7. Vì sao phải test anonymous caller và unknown permission?
-8. apply và toQuery phải tương đương ra sao?
-9. Khi nào dùng authorize và khi nào dùng authorizeConditional?
-10. Vì sao mock permissions.authorize không chứng minh policy thực tế đúng?
-11. Làm sao chứng minh DENY không tạo side effect?
-12. Cần kiểm tra gì để chắc chắn custom policy module được nạp trong backend?
+1. How do `ALLOW`, `DENY`, and `CONDITIONAL` differ?
+2. Why does `CONDITIONAL` not equate to full `ALLOW`?
+3. Does `PolicyQuery` contain `resourceRef`?
+4. When is a policy allowed to return `CONDITIONAL`?
+5. Why use `isPermission` before constructing a conditional decision?
+6. How should policy unit tests mock `UserInfoService`?
+7. Why test anonymous callers and unknown permissions?
+8. How must `apply` and `toQuery` remain equivalent?
+9. When do you use `authorize` vs. `authorizeConditional`?
+10. Why does mocking `permissions.authorize` not prove the real policy is correct?
+11. How do you prove `DENY` causes zero side effects?
+12. What must be checked to ensure the custom policy module is loaded in the backend?
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - [Backstage — Permission Concepts](https://backstage.io/docs/permissions/concepts/)
 - [Backstage — Writing a Permission Policy](https://backstage.io/docs/permissions/writing-a-policy/)
@@ -1069,5 +1069,4 @@ DEVOPS_BACKSTAGE có plugin deployment. Platform Engineer được tạo deploym
 - [Backstage — mockServices API](https://backstage.io/api/stable/interfaces/_backstage_backend-test-utils.index.MockServices.html)
 - [Backstage — Authorizing Access to Paginated Data](https://backstage.io/docs/permissions/plugin-authors/04-authorizing-access-to-paginated-data/)
 
-> **Lưu ý phiên bản:** PolicyQueryUser, Permission Framework và @backstage/backend-test-utils có thể thay đổi theo release. Đối chiếu package version đang cài, đặc biệt với các trường deprecated và các API được export từ subpath /alpha. Bài này tập trung vào thiết kế và kiểm thử policy; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** `PolicyQueryUser`, the Permission Framework, and `@backstage/backend-test-utils` may evolve across releases. Check your installed package versions, particularly for deprecated fields and APIs exported from `/alpha` subpaths. This lesson focuses on policy design and testing; dedicated Content QA review has not yet been performed.

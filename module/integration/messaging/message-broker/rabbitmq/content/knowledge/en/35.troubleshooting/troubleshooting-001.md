@@ -1,19 +1,19 @@
-# Kết nối bị từ chối: phân biệt DNS, TCP, cổng và broker chưa sẵn sàng
+# Connection Refused: Distinguishing DNS, TCP, Port, and Broker Not Ready
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** RabbitMQ dùng cho Java/Spring AMQP qua AMQP 0-9-1 (thường ở cổng TCP 5672/5671), chạy trên VM, container, Kubernetes hoặc sau load balancer. Bài tập trung vào lỗi kết nối trước và trong bắt tay AMQP; đồng thời phân biệt việc **kết nối đã thành công** với việc cluster/queue **đã sẵn sàng phục vụ nghiệp vụ**.
+> **Chapter:** Troubleshooting  
+> **Scope:** RabbitMQ used with Java/Spring AMQP over AMQP 0-9-1 (typically on TCP port 5672/5671), running on VMs, containers, Kubernetes, or behind a load balancer. This lesson focuses on connection errors before and during the AMQP handshake, while distinguishing **a successful connection** from a cluster/queue **being ready to serve business traffic**.
 >
-> **Quy tắc an toàn:** Chạy lệnh thăm dò từ **đúng môi trường có lỗi**, ưu tiên read-only, không in mật khẩu/URI chứa secret, không restart hoặc reset cả cụm chỉ vì một thông báo “connection refused”. Lệnh và đường dẫn minh họa phải đối chiếu với hệ điều hành, RabbitMQ và thư viện client đang dùng.
+> **Safety rules:** Run probing commands from **the exact environment experiencing the error**, prefer read-only checks, never print passwords/URIs containing secrets, and do not restart or reset an entire cluster just because of a "connection refused" message. Example commands and paths must be verified against your actual OS, RabbitMQ version, and client library.
 
-## 1. Tình huống mở đầu: cùng chữ “refused” nhưng ba sự cố khác nhau
+## 1. Opening Scenario: Same Word "Refused," Three Different Incidents
 
-Một nhóm phát triển có ba ứng dụng:
+A development team has three applications:
 
-- `order-api` dùng Spring `RabbitTemplate` gửi `orders.created`.
-- `order-worker` dùng `@RabbitListener` đọc `orders.created.q`.
-- Một ứng dụng quản trị truy cập Management UI.
+- `order-api` using Spring `RabbitTemplate` to send `orders.created`.
+- `order-worker` using `@RabbitListener` to read `orders.created.q`.
+- An administrative application accessing the Management UI.
 
-Đội vận hành nhận ba log gần thời điểm nhau:
+The operations team receives three logs around the same time:
 
 ```text
 A. java.net.ConnectException: Connection refused
@@ -25,36 +25,36 @@ C. ACCESS_REFUSED - Login was refused using authentication mechanism PLAIN
    target = rabbitmq.internal:5672
 ```
 
-Dù người dùng có thể gọi cả ba là “RabbitMQ từ chối kết nối”, đây là **ba tầng sự cố khác nhau**:
+Although users might call all three "RabbitMQ refused the connection," these are **three different incident layers**:
 
-| Dấu hiệu | Tầng trước tiên cần kiểm tra | Giả thuyết |
+| Symptom | First Layer to Check | Hypothesis |
 | --- | --- | --- |
-| `UnknownHostException` | DNS/name resolution | Tên sai, DNS không trả lời, search domain/split DNS |
-| `ConnectException: Connection refused` | TCP connect | Đã tới một IP nhưng port không có listener hoặc bị chủ động reject |
-| `ACCESS_REFUSED` khi login | AMQP authentication/authorization | TCP đã kết nối; broker từ chối credential/virtual host theo thông điệp |
-| `SocketTimeoutException: connect timed out` | TCP đường truyền | SYN không nhận phản hồi kịp, bị drop hoặc endpoint/path bị sự cố |
-| `SSLHandshakeException` | TLS | CA/SAN/cipher/protocol/mTLS/certificate chưa hợp lệ |
-| `AMQP handshake timeout` | Bắt tay AMQP, proxy hoặc broker bị kẹt | TCP có thể đã thông nhưng phía kia không hoàn thành protocol |
-| `connection.close` sau khi đã chạy | AMQP session, broker/client policy | Kiểm tra close reason, heartbeat, channel/connection limits |
+| `UnknownHostException` | DNS/name resolution | Wrong name, DNS not responding, search domain/split DNS |
+| `ConnectException: Connection refused` | TCP connect | Reached an IP, but the port has no listener or is actively rejected |
+| `ACCESS_REFUSED` on login | AMQP authentication/authorization | TCP is connected; broker rejected credentials/virtual host per message |
+| `SocketTimeoutException: connect timed out` | TCP network path | SYN received no timely reply, dropped, or endpoint/path issue |
+| `SSLHandshakeException` | TLS | Invalid CA/SAN/cipher/protocol/mTLS/certificate |
+| `AMQP handshake timeout` | AMQP handshake, proxy, or stuck broker | TCP may be open, but the peer did not complete the protocol |
+| `connection.close` after running | AMQP session, broker/client policy | Check close reason, heartbeat, channel/connection limits |
 
-**Bài học đầu tiên:** không sửa password để chữa `ECONNREFUSED`, không đổi cổng để chữa DNS `NXDOMAIN`, và không coi một `TCP connect success` là bằng chứng message đã được route/commit.
+**First lesson:** do not change passwords to fix `ECONNREFUSED`, do not change ports to fix DNS `NXDOMAIN`, and do not treat a `TCP connect success` as proof that messages are being routed/committed.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định điểm thất bại trong chuỗi DNS → TCP → TLS → AMQP authentication → vhost/queue.
-2. Phân biệt `ECONNREFUSED`, DNS failure, timeout, TLS handshake error và `ACCESS_REFUSED`.
-3. Chọn đúng cổng RabbitMQ, giao thức plaintext/TLS và endpoint thực tế.
-4. Kiểm tra listener, process readiness, startup logs, Erlang runtime và cluster.
-5. Chẩn đoán Kubernetes Service/Endpoints, Docker port publishing, LB/Ingress, firewall và DNS TTL.
-6. Sử dụng `nslookup`/`getent`/`nc`/`openssl`, PowerShell và RabbitMQ diagnostics mà không gây thay đổi dữ liệu.
-7. Phân tích nguyên nhân trong Java client và Spring AMQP, tránh retry storm.
-8. Phân biệt broker đang mở AMQP listener với quorum queue/consumer đang sẵn sàng.
-9. Viết runbook có thứ tự, điều kiện dừng, tiêu chí khôi phục và bằng chứng business SLO.
-10. Thử các lỗi điển hình trong môi trường lab, không inject fault vào production tùy tiện.
+1. Identify the failure point in the chain DNS → TCP → TLS → AMQP authentication → vhost/queue.
+2. Distinguish `ECONNREFUSED`, DNS failure, timeout, TLS handshake error, and `ACCESS_REFUSED`.
+3. Choose the right RabbitMQ port, plaintext/TLS protocol, and actual endpoint.
+4. Inspect listeners, process readiness, startup logs, Erlang runtime, and cluster state.
+5. Diagnose Kubernetes Service/Endpoints, Docker port publishing, LB/Ingress, firewall, and DNS TTL.
+6. Use `nslookup`/`getent`/`nc`/`openssl`, PowerShell, and RabbitMQ diagnostics without mutating data.
+7. Analyze causes in Java client and Spring AMQP while avoiding retry storms.
+8. Distinguish a broker with an open AMQP listener from an available quorum queue/consumer.
+9. Write a runbook with ordered steps, stop conditions, recovery criteria, and business SLO evidence.
+10. Reproduce typical errors in a lab environment without injecting faults arbitrarily into production.
 
-## 2. Mô hình nhiều tầng: tìm điểm hỏng sớm nhất
+## 2. Multi-Layer Model: Find the Earliest Failure Point
 
 ```mermaid
 flowchart TB
@@ -73,21 +73,21 @@ flowchart TB
     QUEUE -->|Yes| OK[Publish confirm + business commit/ACK]
 ```
 
-Luồng có nhiều lớp nhưng **thất bại ở lớp trước phải giải quyết trước**. Khi `newConnection()` thất bại vì tên DNS không có, việc kiểm tra DLQ hoặc consumer prefetch chỉ làm loãng điều tra.
+The flow has multiple layers, and **a failure at an earlier layer must be resolved first**. When `newConnection()` fails because a DNS name does not exist, inspecting the DLQ or consumer prefetch only dilutes the investigation.
 
-### Năm câu hỏi triage đầu tiên
+### First Five Triage Questions
 
-1. **Thông báo lỗi nguyên văn/cause sâu nhất là gì?** `ConnectException` khác AMQP `connection.close`.
-2. **Từ đâu đến đâu?** Pod/VM/container, hostname, resolved IP, port, TLS scheme, vhost, thời điểm.
-3. **Có lặp lại được từ chính máy/pod có lỗi không?** Khác biệt network namespace rất quan trọng.
-4. **Có bao nhiêu endpoint bị ảnh hưởng?** Một IP, một zone, toàn cluster hay chỉ một service?
-5. **Thay đổi gần nhất là gì?** DNS, Service selector, firewall, TLS rotation, secret, upgrade, storage, broker startup.
+1. **What is the verbatim error message / deepest cause?** `ConnectException` is different from AMQP `connection.close`.
+2. **From where to where?** Pod/VM/container, hostname, resolved IP, port, TLS scheme, vhost, timestamp.
+3. **Is it reproducible from the exact failing machine/pod?** Network namespace differences matter greatly.
+4. **How many endpoints are affected?** One IP, one zone, the whole cluster, or just one service?
+5. **What changed most recently?** DNS, Service selector, firewall, TLS rotation, secret, upgrade, storage, broker startup.
 
-## 3. Thuật ngữ “refused” phải đọc theo tầng giao thức
+## 3. Reading the Term "Refused" by Protocol Layer
 
 ### TCP `ECONNREFUSED`
 
-Ở tầng TCP, client gửi SYN; một host, proxy hoặc thiết bị trung gian có thể trả RST/active reject. OS báo “connection refused”. Điều đó **thường** xảy ra khi đích không có listener trên port đó, nhưng chưa chứng minh chính RabbitMQ chủ động từ chối: port mapping, local proxy, firewall `REJECT` hoặc load balancer cũng có thể tạo phản hồi.
+At the TCP layer, the client sends a SYN; a host, proxy, or intermediate device may return a RST/active reject. The OS reports "connection refused." This **usually** happens when the target has no listener on that port, but it does not prove RabbitMQ itself actively rejected it: port mapping, a local proxy, a firewall `REJECT`, or a load balancer can also generate that response.
 
 ```text
 Client                    Target / Middlebox
@@ -96,7 +96,7 @@ Client                    Target / Middlebox
   |  ECONNREFUSED         |
 ```
 
-### TCP timeout
+### TCP Timeout
 
 ```text
 Client                    Network / Target
@@ -107,11 +107,11 @@ Client                    Network / Target
   |  connect timed out    |
 ```
 
-Có thể do firewall `DROP`, route/NetworkPolicy, sai IP, target unavailable, network congestion. **Không được kết luận chắc chắn “firewall chặn” chỉ từ timeout.** Cần so sánh DNS answer, routes và nhiều endpoints.
+Possible causes include firewall `DROP`, route/NetworkPolicy, wrong IP, target unavailable, or network congestion. **Do not conclude with certainty "the firewall is blocking it" from a timeout alone.** Compare DNS answers, routes, and multiple endpoints.
 
 ### AMQP `ACCESS_REFUSED`
 
-TCP (và TLS nếu sử dụng) đã bắt tay xong; RabbitMQ nhận các frame của AMQP 0-9-1 và có thể từ chối username/password, cơ chế auth hoặc vhost access. Các lỗi có thể bọc trong `ShutdownSignalException`, `AuthenticationFailureException` hoặc `AmqpAuthenticationException` tùy client/framework.
+TCP (and TLS if used) has completed its handshake; RabbitMQ receives AMQP 0-9-1 frames and may reject the username/password, auth mechanism, or vhost access. Errors may be wrapped in `ShutdownSignalException`, `AuthenticationFailureException`, or `AmqpAuthenticationException` depending on the client/framework.
 
 ```text
 Client                          RabbitMQ
@@ -122,61 +122,61 @@ Client                          RabbitMQ
   | <--- connection.close ----- |  ACCESS_REFUSED
 ```
 
-**Đừng dùng cụm “broker từ chối kết nối” chung cho TCP RST và AMQP login close**. Hai nhóm khác nhau cả đội xử lý lẫn cách xác minh.
+**Do not use the generic phrase "the broker refused the connection" for both TCP RST and AMQP login close.** They belong to different teams and require different verification steps.
 
-## 4. Bảng phân biệt triệu chứng nhanh
+## 4. Quick Symptom Differentiation Table
 
-| Triệu chứng ứng dụng | Bằng chứng nên lấy | Nghi ngờ ban đầu | Không nên làm vội |
+| Application Symptom | Evidence to Collect | Initial Suspect | What Not to Do Hastily |
 | --- | --- | --- | --- |
-| `UnknownHostException` | DNS result, hostname runtime | Sai tên/DNS/search domain | Restart RabbitMQ |
-| `Name or service not known` | `getent`, `nslookup` | Không resolve được | Thay password |
-| `ECONNREFUSED` | Resolved IP, port, SYN/RST, listener | Sai port/host, listener chưa lên, active reject | Purge queue |
-| `Connect timed out` | Route, security group, NetworkPolicy, LB targets | Packet drop/path failure | Tăng vô hạn connect timeout |
-| TLS `wrong version number` | TLS/plaintext port pairing | AMQPS client chạm 5672 hoặc proxy plaintext | Tắt TLS verification |
-| `certificate_unknown`/`PKIX path building failed` | Certificate chain và truststore | CA chưa tin cậy | Bật `trust-all` |
-| `No subject alternative names matching` | SAN và hostname/SNI | DNS/cert mismatch | Tắt hostname verification |
-| AMQP `ACCESS_REFUSED` | Auth logs, username/vhost, secret version | Password/user/permissions | Mở tài khoản `guest` remote |
-| `PRECONDITION_FAILED` khi declare | Queue/exchange arguments | Topology mismatch | Xóa queue có messages |
-| `NOT_FOUND` khi consume | Vhost/queue/binding name | Resource thiếu | Xóa PVC |
-| Login OK nhưng publisher confirm timeout | Queue quorum, alarms, channel state | Broker/queue unavailable, network, backpressure | Retry với event ID mới |
-| Listener connect OK nhưng không nhận message | Binding, consumer state, prefetch, ACK | Application/topic/routing lỗi | Reset cluster |
-| `up=0` ở exporter nhưng AMQP OK | Metrics scrape plugin/network | Monitoring target lỗi | Tuyên bố toàn bộ broker down |
+| `UnknownHostException` | DNS result, runtime hostname | Wrong name/DNS/search domain | Restart RabbitMQ |
+| `Name or service not known` | `getent`, `nslookup` | Cannot resolve | Change password |
+| `ECONNREFUSED` | Resolved IP, port, SYN/RST, listener | Wrong port/host, listener not up, active reject | Purge queue |
+| `Connect timed out` | Route, security group, NetworkPolicy, LB targets | Packet drop/path failure | Increase connect timeout indefinitely |
+| TLS `wrong version number` | TLS/plaintext port pairing | AMQPS client hitting 5672 or plaintext proxy | Disable TLS verification |
+| `certificate_unknown`/`PKIX path building failed` | Certificate chain and truststore | Untrusted CA | Enable `trust-all` |
+| `No subject alternative names matching` | SAN and hostname/SNI | DNS/cert mismatch | Disable hostname verification |
+| AMQP `ACCESS_REFUSED` | Auth logs, username/vhost, secret version | Password/user/permissions | Enable remote `guest` account |
+| `PRECONDITION_FAILED` on declare | Queue/exchange arguments | Topology mismatch | Delete queue containing messages |
+| `NOT_FOUND` on consume | Vhost/queue/binding name | Missing resource | Delete PVC |
+| Login OK but publisher confirm timeout | Queue quorum, alarms, channel state | Broker/queue unavailable, network, backpressure | Retry with a new event ID |
+| Listener connect OK but no messages received | Binding, consumer state, prefetch, ACK | Application/topic/routing error | Reset cluster |
+| `up=0` in exporter but AMQP OK | Metrics scrape plugin/network | Monitoring target failure | Declare the entire broker down |
 
-**Nguyên tắc:** ghi **timestamp, resolved IP và port** cùng thông báo. “RabbitMQ lỗi lúc 10:02” thiếu dữ liệu để khoanh vùng.
+**Rule:** record **timestamp, resolved IP, and port** along with the error message. "RabbitMQ failed at 10:02" lacks the data needed to isolate the issue.
 
-## 5. Các cổng RabbitMQ dễ bị nhầm
+## 5. Commonly Confused RabbitMQ Ports
 
-| Cổng mặc định thường gặp | Giao thức/chức năng | Nên kiểm tra khi |
+| Common Default Port | Protocol / Function | When to Check |
 | --- | --- | --- |
-| **5672/TCP** | AMQP 0-9-1 plaintext | Java/Spring client không dùng TLS |
-| **5671/TCP** | AMQP over TLS (AMQPS) | Client đã bật TLS |
-| **15672/TCP** | Management HTTP UI/API | Truy cập UI hoặc `/api/*` |
-| **15671/TCP** | Management HTTPS khi được cấu hình | Quản trị có TLS |
-| **15692/TCP** | Prometheus plugin HTTP endpoint | Scrape metrics |
+| **5672/TCP** | AMQP 0-9-1 plaintext | Java/Spring client without TLS |
+| **5671/TCP** | AMQP over TLS (AMQPS) | Client with TLS enabled |
+| **15672/TCP** | Management HTTP UI/API | Accessing UI or `/api/*` |
+| **15671/TCP** | Management HTTPS when configured | Administration with TLS |
+| **15692/TCP** | Prometheus plugin HTTP endpoint | Scraping metrics |
 | **4369/TCP** | Erlang Port Mapper Daemon (EPMD) | Erlang distribution/cluster |
-| **25672/TCP** | Erlang distribution thường gặp | Cluster/CLI nodes kết nối |
-| **5552/TCP** | RabbitMQ Stream protocol mặc định khi bật | Stream client, **không phải AMQP 0-9-1** |
-| **1883/8883** | MQTT/TLS khi plugin và listeners được bật | MQTT clients, không phải RabbitTemplate |
-| **61613/61614** | STOMP/TLS nếu plugin/config bật | STOMP clients |
+| **25672/TCP** | Common Erlang distribution port | Cluster/CLI nodes connecting |
+| **5552/TCP** | Default RabbitMQ Stream protocol when enabled | Stream client, **not AMQP 0-9-1** |
+| **1883/8883** | MQTT/TLS when plugin and listeners are enabled | MQTT clients, not RabbitTemplate |
+| **61613/61614** | STOMP/TLS if plugin/config enabled | STOMP clients |
 
-**Các cổng là mặc định hoặc giá trị thường thấy, không phải chân lý cho mọi deployment.** NetworkPolicy, operator, load balancer và config có thể đổi. Phải lấy **effective listeners** và service port mapping hiện tại.
+**These ports are defaults or common values, not universal truth for every deployment.** NetworkPolicy, operators, load balancers, and config can change them. Always check **effective listeners** and current service port mappings.
 
-### Những kết nối sai thường gặp
+### Common Wrong Connections
 
-- Spring `addresses=rmq:15672` → HTTP Management port, **không phải AMQP**.
-- AMQPS client gửi TLS ClientHello tới 5672 plaintext → lỗi handshake/disconnect.
-- Plain AMQP client gửi protocol header tới 5671 TLS → TLS server không thể giải mã.
-- Chỉ mở 5672 giữa RabbitMQ nodes nhưng chặn EPMD/distribution → **clients có thể connect**, cluster node join thất bại.
-- Chỉ kiểm tra HTTP UI 15672 → không chứng minh AMQP listener 5672/5671 đang hoạt động.
-- `curl` vào 5672 như HTTP → output lỗi/malformed protocol; không phải kiểm tra AMQP đúng.
+- Spring `addresses=rmq:15672` → HTTP Management port, **not AMQP**.
+- AMQPS client sending TLS ClientHello to plaintext 5672 → handshake error/disconnect.
+- Plain AMQP client sending protocol header to TLS 5671 → TLS server cannot decode it.
+- Opening only 5672 between RabbitMQ nodes while blocking EPMD/distribution → **clients can connect**, cluster node join fails.
+- Checking only HTTP UI 15672 → does not prove AMQP listener 5672/5671 is working.
+- Running `curl` against 5672 as HTTP → error/malformed protocol output; not a valid AMQP check.
 
-### Phân biệt listener thực tế với Service port
+### Distinguishing Actual Listener from Service Port
 
-Trong Kubernetes, `service.port=5671` có thể map vào `targetPort=5671`, nhưng cũng có thể map sang cổng khác do proxy/TLS terminator. Không chỉ dựa vào giá trị hiển thị ở Service; kiểm tra cả Pod listener và mapping.
+In Kubernetes, `service.port=5671` may map to `targetPort=5671`, or it may map to a different port due to a proxy/TLS terminator. Do not rely solely on the value displayed on the Service; check both the Pod listener and the port mapping.
 
-## 6. Quy trình thu thập evidence tối thiểu
+## 6. Minimum Evidence Collection Procedure
 
-Không bắt đầu bằng đổi config. Thu thập cùng một timeline:
+Do not start by changing configuration. Collect all items on a single timeline:
 
 ```text
 Incident ID: INC-...
@@ -194,40 +194,40 @@ RabbitMQ pod/node: starting, listener absent at 09:14:12
 Change event: cert/config rollout at 09:13
 ```
 
-Đây là **minh họa cách ghi evidence**, không phải dữ liệu thực hay kết luận về một môi trường cụ thể.
+This is an **illustration of how to record evidence**, not real data or a conclusion about a specific environment.
 
-### Redaction bắt buộc
+### Mandatory Redaction
 
-Được phép lưu: hostname nội bộ khi policy cho phép, port, node/cluster alias, timestamp, error class, không gian tên/vhost đã được duyệt.
+Allowed to store: internal hostnames when permitted by policy, port, node/cluster alias, timestamp, error class, approved namespace/vhost.
 
-Không đưa vào public ticket/log:
+Do not put in public tickets/logs:
 
-- Mật khẩu, cookie Erlang, key TLS, bearer token.
-- Full AMQP URI chứa `user:password@host`.
-- Message payload, email khách hàng hoặc payment data.
-- Toàn bộ secret manifest hoặc definitions export có password hashes.
-- Headers chứa authentication hoặc PII.
+- Passwords, Erlang cookies, TLS keys, bearer tokens.
+- Full AMQP URIs containing `user:password@host`.
+- Message payloads, customer emails, or payment data.
+- Full secret manifests or definitions exports containing password hashes.
+- Headers containing authentication or PII.
 
-Với logs, giảm stack trace lặp và correlation ID cardinality. **Không dùng eventId/customerId làm Prometheus metric label.**
+In logs, reduce repeated stack traces and correlation ID cardinality. **Never use `eventId`/`customerId` as a Prometheus metric label.**
 
-## 7. Bước 1 — Xác minh DNS đúng nơi phát sinh lỗi
+## 7. Step 1 — Verify DNS at the Exact Origin of the Error
 
-Nếu ứng dụng chạy trong Pod, kiểm tra DNS **từ chính pod hoặc một pod debug trong cùng namespace/network policy**. Chạy `nslookup` ở laptop không chứng minh DNS trong Kubernetes hoạt động.
+If the application runs inside a Pod, test DNS **from that exact pod or a debug pod in the same namespace/network policy**. Running `nslookup` on a laptop does not prove DNS works inside Kubernetes.
 
-### Linux/container
+### Linux/Container
 
 ```bash
-# Ví dụ hostname chỉ là placeholder; không chứa credential.
+# Example hostname is a placeholder only; contains no credentials.
 getent ahosts rabbitmq.orders.svc.cluster.local
 getent hosts rabbitmq.orders.svc.cluster.local
 
-# Có thể không cài sẵn trong minimal container:
+# May not be preinstalled in minimal containers:
 nslookup rabbitmq.orders.svc.cluster.local
 dig +short A rabbitmq.orders.svc.cluster.local
 dig +short AAAA rabbitmq.orders.svc.cluster.local
 ```
 
-`getent` dựa vào NSS của OS và có thể phản ánh `/etc/hosts`, trong khi `dig` hỏi DNS theo resolver. Nếu kết quả khác nhau, kiểm tra NSS order, stub resolver và hosts file. Trong Kubernetes, `nslookup` và DNS search paths có thể khác kết quả resolver của JDK khi hostname không đủ FQDN.
+`getent` relies on the OS NSS and may reflect `/etc/hosts`, whereas `dig` queries DNS via the resolver. If results differ, check NSS order, stub resolver, and hosts file. In Kubernetes, `nslookup` and DNS search paths may differ from the JDK resolver result when the hostname is not a full FQDN.
 
 ### Windows/PowerShell
 
@@ -236,32 +236,32 @@ Resolve-DnsName rabbitmq.internal
 Resolve-DnsName rabbitmq.internal -Type A
 Resolve-DnsName rabbitmq.internal -Type AAAA
 
-# Dùng khi điều tra local resolver cache:
+# Use when investigating the local resolver cache:
 Get-DnsClientCache | Where-Object Entry -Like "*rabbitmq*"
 ```
 
-Không xóa cache DNS như phản xạ đầu tiên khi chưa ghi lại kết quả, vì mất evidence của bản ghi lỗi.
+Do not flush the DNS cache as a first reflex before recording results, because that destroys evidence of the bad record.
 
-### Kết quả DNS cần diễn giải
+### Interpreting DNS Results
 
-| Kết quả | Ý nghĩa có thể | Điều kiểm tra tiếp |
+| Result | Possible Meaning | Next Check |
 | --- | --- | --- |
-| `NXDOMAIN` | DNS trả lời tên không tồn tại | Typo, namespace, zone, record/Service |
-| `SERVFAIL` | Resolver/server không xử lý thành công | CoreDNS/forwarder/zone/loop |
-| DNS timeout | Resolver/network tới DNS có sự cố | /etc/resolv.conf, DNS service, policy |
-| Đúng tên nhưng IP cũ | Stale cache/TTL hoặc record không cập nhật | Pod IP/Service IP/rollout |
-| Trả nhiều IPs | LB hoặc DNS round-robin | Test từng IP/zone, một backend có thể lỗi |
-| Chỉ AAAA, app dùng IPv4 | Address family mismatch | IPv6 route/bind, resolver/JVM policy |
-| A+AAAA nhưng IPv6 fail | IPv6 path hoặc target listen mismatch | Test A/AAAA riêng, tránh kết luận DNS sai |
-| `127.0.0.1` trong container | Thường trỏ về **chính container** | Kiểm tra service hostname thay vì localhost |
+| `NXDOMAIN` | DNS reports the name does not exist | Typo, namespace, zone, record/Service |
+| `SERVFAIL` | Resolver/server failed to process query | CoreDNS/forwarder/zone/loop |
+| DNS timeout | Issue with resolver or network to DNS | `/etc/resolv.conf`, DNS service, policy |
+| Right name, old IP | Stale cache/TTL or un-updated record | Pod IP/Service IP/rollout |
+| Multiple IPs returned | LB or DNS round-robin | Test each IP/zone; one backend may be broken |
+| AAAA only, app uses IPv4 | Address family mismatch | IPv6 route/bind, resolver/JVM policy |
+| A+AAAA but IPv6 fails | IPv6 path or target listen mismatch | Test A/AAAA separately; avoid assuming DNS is wrong |
+| `127.0.0.1` inside container | Usually points to **the container itself** | Check service hostname instead of localhost |
 
-**Nếu DNS đã FAIL thì chưa cần kiểm tra RabbitMQ account permissions.** Nếu DNS PASS, lưu cả hostname và **từng IP** được trả về rồi sang TCP.
+**If DNS already FAILS, there is no need to check RabbitMQ account permissions yet.** If DNS PASSES, save both the hostname and **every returned IP**, then move to TCP.
 
-## 8. DNS cache và hostname nhiều địa chỉ
+## 8. DNS Cache and Multi-Address Hostnames
 
-Một hostname có thể trỏ tới nhiều A/AAAA records. Java client hoặc proxy chọn một IP trong số đó. Khi một backend cũ đã bị xóa, chỉ một phần traffic có thể gặp `Connection refused`.
+One hostname can point to multiple A/AAAA records. The Java client or proxy picks one IP from them. When an old backend has been removed, only part of the traffic may encounter `Connection refused`.
 
-Ví dụ:
+Example:
 
 ```text
 rabbitmq.internal:
@@ -273,31 +273,31 @@ Result:
   ~some connection attempts fail, others succeed.
 ```
 
-Đừng kiểm tra hostname đúng một lần rồi nói “DNS và broker OK”. Cần test **tất cả resolved endpoints**. Nếu dùng load balancer VIP, DNS chỉ trả VIP; phải kiểm tra backend target health ở LB.
+Do not test the hostname once and say "DNS and broker are OK." You must test **all resolved endpoints**. If using a load balancer VIP, DNS returns only the VIP; check backend target health on the LB.
 
-### DNS TTL trong Java
+### DNS TTL in Java
 
-JVM có cache DNS riêng với TTL phụ thuộc security properties và runtime/implementation. `networkaddress.cache.ttl` là một **Java security property**, không phải tùy ý một Spring Boot application property. Java client còn có connection/recovery address resolution behavior riêng.
+The JVM maintains its own DNS cache with a TTL depending on security properties and runtime/implementation. `networkaddress.cache.ttl` is a **Java security property**, not an arbitrary Spring Boot application property. The Java client also has its own connection/recovery address resolution behavior.
 
-- Kiểm tra effective JDK security settings và container resolver.
-- Đo thời điểm IP được resolve so với khi backend đổi.
-- Nếu app reconnect kéo dài vào địa chỉ đã chết, xem connection factory/address resolver và DNS refresh strategy.
-- Không ép TTL bằng 0 hoặc tắt cache vô điều kiện; có thể tăng DNS load và không sửa được LB target bị lỗi.
+- Check effective JDK security settings and container resolver.
+- Measure when the IP was resolved relative to when the backend changed.
+- If the app keeps reconnecting to a dead address, inspect the connection factory/address resolver and DNS refresh strategy.
+- Do not blindly force TTL to 0 or disable caching; it can increase DNS load and still will not fix a broken LB target.
 
-## 9. Bước 2 — Kiểm tra TCP từ đúng source tới đúng IP:port
+## 9. Step 2 — Check TCP from the Exact Source to the Exact IP:Port
 
-### Linux/macOS với Netcat
+### Linux/macOS with Netcat
 
 ```bash
-# Timeout ngắn giúp không treo thao tác.
+# Short timeout prevents the command from hanging.
 nc -vz -w 3 rabbitmq.internal 5672
 nc -vz -w 3 rabbitmq.internal 5671
 
-# Với IP cụ thể để tách DNS và backend:
+# With a specific IP to separate DNS from backend:
 nc -vz -w 3 10.10.2.13 5671
 ```
 
-Các biến thể Netcat có flags khác nhau (`-w`, `-G`, `-z`); xác minh `nc -h` trên image. `nc -vz` chỉ chứng minh **TCP handshake**, không xác minh AMQP protocol, credential, TLS chain hoặc quorum queue.
+Netcat variants have different flags (`-w`, `-G`, `-z`); verify `nc -h` in the image. `nc -vz` proves only the **TCP handshake**, not the AMQP protocol, credentials, TLS chain, or quorum queue.
 
 ### PowerShell/Windows
 
@@ -305,30 +305,30 @@ Các biến thể Netcat có flags khác nhau (`-w`, `-G`, `-z`); xác minh `nc 
 Test-NetConnection -ComputerName rabbitmq.internal -Port 5671
 Test-NetConnection -ComputerName rabbitmq.internal -Port 5672
 
-# Lấy DNS answer và thử từng IP nếu cần.
+# Get the DNS answer and test each IP if needed.
 Resolve-DnsName rabbitmq.internal
 ```
 
-`TcpTestSucceeded=True` không chứng minh AMQP login hoặc publish. `False` cần kiểm tra thông báo/timeouts và routing, không tự đồng nghĩa broker process đã chết.
+`TcpTestSucceeded=True` does not prove AMQP login or publish works. `False` requires checking the message/timeouts and routing—it does not automatically mean the broker process is dead.
 
-### Khi có TCP refusal
+### On TCP Refusal
 
-Chuỗi điều tra:
+Investigation sequence:
 
-1. Resolved IP có đúng endpoint đang được route traffic không?
-2. Port có đúng protocol? `5671` khác `5672`.
-3. RabbitMQ listener trên **đúng IP/interface** có hoạt động không?
-4. Container/Kubernetes/LB có ánh xạ service port sang targetPort đúng không?
-5. Local host firewall/security group trả active reject không?
-6. Listener đang ở trạng thái startup hoặc vừa bị restart?
-7. Có nhiều backend, chỉ một backend không có listener?
-8. Có sidecar/proxy tạo RST dù RabbitMQ phía sau vẫn chạy không?
+1. Is the resolved IP the intended endpoint receiving routed traffic?
+2. Does the port match the protocol? `5671` differs from `5672`.
+3. Is the RabbitMQ listener running on the **right IP/interface**?
+4. Does the container/Kubernetes/LB map service port to the right `targetPort`?
+5. Is a local host firewall/security group returning an active reject?
+6. Is the listener still starting up or was it just restarted?
+7. Are there multiple backends where only one lacks the listener?
+8. Is a sidecar/proxy generating RST even though RabbitMQ behind it is still running?
 
-**Không mở cổng ra Internet để “thử cho nhanh”.** Mọi thay đổi ingress/security group phải theo least-privilege và có review.
+**Never open ports to the Internet to "test quickly."** All ingress/security group changes must follow least-privilege and undergo review.
 
-## 10. Bước 3 — Kiểm tra listener thực tế trên RabbitMQ node
+## 10. Step 3 — Check the Actual Listener on the RabbitMQ Node
 
-Chạy trên node/pod broker **được cấp quyền**:
+Run on an **authorized** broker node/pod:
 
 ```bash
 rabbitmq-diagnostics -q ping
@@ -337,84 +337,84 @@ rabbitmq-diagnostics -q listeners
 rabbitmq-diagnostics -q alarms
 ```
 
-Các lệnh này giao tiếp qua Erlang CLI/distribution và yêu cầu cookie/node name thích hợp; CLI lỗi **không tự chứng minh** AMQP socket lỗi. `ping` chứng minh có thể liên hệ Erlang node, **không chứng minh queue quorum hoặc business flow**.
+These commands communicate via Erlang CLI/distribution and require the appropriate cookie/node name; a CLI error **does not automatically prove** the AMQP socket is broken. `ping` proves the Erlang node is reachable, **not that queue quorum or business flow works**.
 
-### Linux OS socket listeners
+### Linux OS Socket Listeners
 
 ```bash
-# Chạy trên broker node/container nếu có các tiện ích.
+# Run on the broker node/container if utilities are available.
 ss -ltnp
 
-# Tập trung vào cổng nếu cần:
+# Focus on a specific port if needed:
 ss -ltnp 'sport = :5672'
 ss -ltnp 'sport = :5671'
 ```
 
-Nếu RabbitMQ chạy trong container, process đang listen trên IP/container network namespace khác host. `ss` chạy trên host có thể không thấy listener trong container dù đã có Docker port publishing/NAT.
+If RabbitMQ runs in a container, the process listens on an IP/container network namespace separate from the host. `ss` run on the host may not see the container's listener even when Docker port publishing/NAT is active.
 
-### Phân biệt bound interface
+### Distinguishing Bound Interfaces
 
 ```text
-127.0.0.1:5672  -> chỉ local loopback trong namespace của broker
-0.0.0.0:5672    -> tất cả IPv4 interfaces khả dụng
-[::]:5672       -> IPv6 wildcard; dual-stack behavior tùy OS/config
-10.0.2.5:5671   -> chỉ địa chỉ cụ thể
+127.0.0.1:5672  -> local loopback only within the broker namespace
+0.0.0.0:5672    -> all available IPv4 interfaces
+[::]:5672       -> IPv6 wildcard; dual-stack behavior depends on OS/config
+10.0.2.5:5671   -> specific address only
 ```
 
-**Không suy ra 0.0.0.0 là an toàn**. Cần firewall/NetworkPolicy/TLS và giới hạn nguồn. Ngược lại, listener chỉ bind `127.0.0.1` có thể tạo `Connection refused` từ Pod khác hoặc VM khác.
+**Do not assume `0.0.0.0` is safe.** Firewall/NetworkPolicy/TLS and source restrictions are still required. Conversely, a listener bound only to `127.0.0.1` can produce `Connection refused` from another Pod or VM.
 
-### Một ví dụ cấu hình
+### Configuration Example
 
 ```ini
-# rabbitmq.conf — ví dụ AMQP plaintext chỉ cho mạng lab:
+# rabbitmq.conf — example AMQP plaintext for a lab network only:
 listeners.tcp.default = 5672
 
-# Production có thể tắt plaintext và dùng TLS:
+# Production may disable plaintext and use TLS:
 # listeners.tcp = none
 # listeners.ssl.default = 5671
 ```
 
-Các dòng comment không được kích hoạt cùng lúc vô ý. Nếu production đã cấu hình `listeners.tcp = none` thì app gửi `rabbitmq:5672` **đương nhiên có thể bị TCP refused**; sửa **app port + TLS setting** thường đúng hơn mở lại cổng plaintext.
+Commented lines must not be enabled simultaneously by accident. If production is configured with `listeners.tcp = none`, an app connecting to `rabbitmq:5672` **will naturally get TCP refused**; fixing the **app port + TLS setting** is usually the right choice rather than reopening the plaintext port.
 
-## 11. Không tìm thấy listener: phân biệt config, startup và process crash
+## 11. Listener Not Found: Distinguish Config, Startup, and Process Crash
 
-Khi `rabbitmq-diagnostics listeners` không có cổng mong đợi, hỏi:
+When `rabbitmq-diagnostics listeners` does not show the expected port, ask:
 
-- Broker process có đang chạy hay restart loop?
-- File config **effective** có nằm đúng vị trí? Có chồng nhiều files hoặc env overrides không?
-- Listener TCP đã bị tắt, chỉ SSL được bật?
-- TLS cert/key path có đọc được không, certificate format hợp lệ không?
-- Port đã được process khác chiếm?
-- Broker không thể mở data directory/PVC hoặc bị OS permission denied?
-- Erlang/OTP có đúng phiên bản tương thích RabbitMQ?
-- Erlang cookie, node name, cluster formation hoặc peer discovery có lỗi?
-- Khi node boot, đang chờ file sync/quorum reconciliation hoặc bị memory/disk pressure?
-- Container OOMKilled, thiếu CPU, disk full, startup probe quá gắt, restart storm?
+- Is the broker process running or in a restart loop?
+- Is the **effective** config file in the right location? Are multiple files or env overrides conflicting?
+- Was the TCP listener disabled with only SSL enabled?
+- Are TLS cert/key paths readable, and is the certificate format valid?
+- Is the port already occupied by another process?
+- Is the broker unable to open the data directory/PVC or getting OS permission denied?
+- Is the Erlang/OTP version compatible with RabbitMQ?
+- Are there errors in Erlang cookie, node name, cluster formation, or peer discovery?
+- During boot, is the node waiting for file sync/quorum reconciliation or experiencing memory/disk pressure?
+- Is the container OOMKilled, CPU-starved, disk full, hit by an overly aggressive startup probe, or in a restart storm?
 
-### Logs trên systemd
+### Logs on systemd
 
 ```bash
-# Chỉ khi RabbitMQ chạy dưới service tương ứng.
+# Only when RabbitMQ runs under the corresponding service.
 systemctl status rabbitmq-server
 journalctl -u rabbitmq-server -n 200 --no-pager
 ```
 
-### Logs trong Docker/Kubernetes
+### Logs in Docker/Kubernetes
 
 ```bash
-# Nếu bạn sở hữu deployment lab:
+# If you own the lab deployment:
 docker logs --tail 200 rabbitmq
 
-# Kubernetes (namespace và selector minh họa):
+# Kubernetes (namespace and selector are illustrative):
 kubectl -n messaging get pods -l app.kubernetes.io/name=rabbitmq -o wide
 kubectl -n messaging describe pod rabbitmq-server-0
 kubectl -n messaging logs rabbitmq-server-0 --tail=200
 kubectl -n messaging logs rabbitmq-server-0 --previous --tail=200
 ```
 
-Tên Pod/labels phụ thuộc operator và namespace thực tế. **Không chạy `kubectl delete pod` như bước đầu**; nó có thể gây replica churn, mất leader hoặc quorum nếu node này đang quorum-critical.
+Pod names/labels depend on the actual operator and namespace. **Do not run `kubectl delete pod` as a first step**; it can cause replica churn, leader loss, or loss of quorum if the node is quorum-critical.
 
-## 12. Broker có process không có nghĩa đã sẵn sàng
+## 12. Having a Process Does Not Mean the Broker Is Ready
 
 ```mermaid
 flowchart LR
@@ -426,74 +426,74 @@ flowchart LR
     F --> G[Publisher confirm + consumer business ACK]
 ```
 
-Các mốc không luôn tuần tự theo nghĩa mọi queue: listener có thể mở trong khi **một quorum queue cụ thể chưa có majority**, hoặc cluster đã healthy nhưng một app user chưa có permission. Sơ đồ nhằm chỉ ra **các điều kiện độc lập cần đo**.
+These milestones are not always strictly sequential across all queues: a listener may be open while **a specific quorum queue lacks majority**, or the cluster may be healthy while an app user lacks permissions. The diagram highlights **independent conditions that must be measured**.
 
-### Ý nghĩa của các kiểm tra
+### What Each Check Means
 
-| Kiểm tra | Kết luận có thể rút ra | Không được kết luận |
+| Check | Valid Conclusion | Invalid Conclusion |
 | --- | --- | --- |
-| Pod `Running` | Container process đang chạy | RabbitMQ application đã nhận AMQP |
-| Pod `Ready` | Đạt readiness probe đang cấu hình | Mọi queue/quorum/SLO đều đạt |
-| `rabbitmq-diagnostics ping` | CLI liên hệ được Erlang runtime | TCP 5671 mở từ app namespace |
-| `check_running` | RabbitMQ application running trên node | Cluster members và all queues healthy |
-| `listeners` | Các listener mà broker khai báo/đang hoạt động | Routing/auth của một vhost chính xác |
-| `nc` TCP thành công | Endpoint đã accept TCP | TLS/auth/quorum/business OK |
-| AMQP login thành công | Credentials/vhost được chấp nhận | Queue có binding và majority |
-| Publisher confirm ACK | Broker xác nhận publish theo semantics | Consumer đã COMMIT business transaction |
-| Consumer ACK | Broker có ACK delivery | Không có duplicate business effect |
+| Pod `Running` | Container process is running | RabbitMQ application is accepting AMQP |
+| Pod `Ready` | Configured readiness probe passed | All queues/quorums/SLOs are healthy |
+| `rabbitmq-diagnostics ping` | CLI can contact the Erlang runtime | TCP 5671 is open from the app namespace |
+| `check_running` | RabbitMQ application is running on the node | Cluster members and all queues are healthy |
+| `listeners` | Listeners declared/active on the broker | Routing/auth on a vhost is correct |
+| `nc` TCP succeeds | Endpoint accepted TCP | TLS/auth/quorum/business flow is OK |
+| AMQP login succeeds | Credentials/vhost accepted | Queue has bindings and majority |
+| Publisher confirm ACK | Broker confirmed publish per semantics | Consumer committed the business transaction |
+| Consumer ACK | Broker received delivery ACK | No duplicate business effects occurred |
 
-**Readiness**, **cluster health**, **queue availability** và **end-to-end processing SLO** phải được phân biệt.
+**Readiness**, **cluster health**, **queue availability**, and **end-to-end processing SLO** must be kept distinct.
 
-## 13. Broker startup: các giai đoạn lỗi và hướng đọc logs
+## 13. Broker Startup: Failure Stages and Log Reading
 
-Lần khởi động RabbitMQ có thể phải tải cấu hình, TLS files, plugins, metadata, quorum replicas, network listeners và cluster state. Những lỗi có thể làm listener chưa xuất hiện:
+A RabbitMQ startup may need to load configuration, TLS files, plugins, metadata, quorum replicas, network listeners, and cluster state. Errors that can prevent the listener from appearing:
 
-| Log/dấu hiệu | Kiểm tra ưu tiên |
+| Log / Symptom | Priority Check |
 | --- | --- |
 | `could not start listener` / `eaddrinuse` | Port bind conflict, IP interface |
-| `enoent` cert/key file | Secret volume/mount path hoặc file chưa đến |
-| `permission denied` đọc key | File owner/mode/Secret ACL |
-| `unsupported Erlang` hoặc boot failure | Compatibility matrix và exact image |
+| `enoent` cert/key file | Secret volume/mount path or file not yet present |
+| `permission denied` reading key | File owner/mode/Secret ACL |
+| `unsupported Erlang` or boot failure | Compatibility matrix and exact image |
 | `cannot access data dir` | PVC, permissions, storage driver, disk full |
-| Cookie mismatch/distribution refused | Node name, Erlang cookie, peer network |
+| Cookie mismatch / distribution refused | Node name, Erlang cookie, peer network |
 | Kubernetes `CrashLoopBackOff` | Exit code, `--previous` logs, probes |
-| Pod `Pending`/MountVolume failure | Storage/PVC/scheduler/AZ |
+| Pod `Pending` / MountVolume failure | Storage/PVC/scheduler/AZ |
 | `resource alarm` | Memory/disk pressure, publisher flow control |
-| Plugin boot failure | Enabled plugin và RabbitMQ/Erlang version |
+| Plugin boot failure | Enabled plugin and RabbitMQ/Erlang version |
 
-Nếu systemd nói service active nhưng listener chưa có, **đọc timestamp startup log và readiness**. Nếu listener biến mất sau vài phút, nghĩ đến process crash/OOM, rolling restart, certificate reload hoặc operator reconciliation.
+If systemd says the service is active while the listener is absent, **check startup log timestamps and readiness**. If the listener disappears after a few minutes, consider process crash/OOM, rolling restart, certificate reload, or operator reconciliation.
 
-### Không chữa startup bằng xóa dữ liệu
+### Do Not Fix Startup by Deleting Data
 
-**Không tự ý:**
+**Never arbitrarily:**
 
-- Xóa Mnesia/quorum data directory hoặc Kubernetes PVC.
-- Chạy `rabbitmqctl reset` hay `forget_cluster_node`.
-- Tắt TLS validation hoặc dùng `guest` remote.
-- Restart đồng thời ba nodes trong quorum cluster.
-- Purge queues để giải phóng dung lượng mà chưa có data owner/reconciliation.
+- Delete the Mnesia/quorum data directory or Kubernetes PVC.
+- Run `rabbitmqctl reset` or `forget_cluster_node`.
+- Disable TLS validation or enable remote `guest`.
+- Restart all three nodes simultaneously in a quorum cluster.
+- Purge queues to free space without the data owner/reconciliation.
 
-Đây là các thao tác có thể làm mất message, identity và khả năng đạt quorum. Chỉ sử dụng theo DR/runbook đã được phê duyệt.
+These operations can cause message loss, identity loss, and inability to reach quorum. Only use them under an approved DR/runbook.
 
-## 14. Bước 4 — Phân biệt TLS handshake với AMQP handshake
+## 14. Step 4 — Distinguish TLS Handshake from AMQP Handshake
 
-Nếu TCP đã connect nhưng Java báo `SSLHandshakeException` hoặc `SocketException` khi giao thức bắt đầu, kiểm tra **client scheme ↔ server listener**.
+If TCP connects but Java reports `SSLHandshakeException` or `SocketException` when the protocol starts, check **client scheme ↔ server listener**.
 
-| Client | Server listener | Kỳ vọng |
+| Client | Server Listener | Expected Behavior |
 | --- | --- | --- |
-| AMQP plaintext | `5672` plaintext | Có thể bắt tay AMQP |
-| AMQPS/TLS | `5671` TLS | Có thể TLS rồi AMQP |
-| AMQPS/TLS | `5672` plaintext | Thường TLS handshake error/reset |
-| AMQP plaintext | `5671` TLS | Server không hiểu protocol header |
-| AMQPS/TLS | LB terminate TLS rồi forward TCP plaintext | Chỉ đúng nếu kiến trúc/port mapping cố ý như vậy |
-| AMQPS/TLS | LB TCP passthrough tới broker TLS | Broker certificate cần khớp hostname client |
+| AMQP plaintext | `5672` plaintext | Can perform AMQP handshake |
+| AMQPS/TLS | `5671` TLS | Can perform TLS then AMQP |
+| AMQPS/TLS | `5672` plaintext | Usually TLS handshake error/reset |
+| AMQP plaintext | `5671` TLS | Server does not understand protocol header |
+| AMQPS/TLS | LB terminates TLS then forwards plaintext TCP | Only valid if architecture/port mapping intentionally does this |
+| AMQPS/TLS | LB TCP passthrough to TLS broker | Broker certificate must match client hostname |
 
-**Cổng không quyết định giao thức nếu proxy remap**; cần xác minh end-to-end TLS termination/passthrough. Nhưng trong direct RabbitMQ deployment, 5671/TLS và 5672/plaintext là mặc định thường gặp.
+**Port numbers do not dictate protocol when a proxy remaps them**; verify end-to-end TLS termination/passthrough. However, in direct RabbitMQ deployments, 5671/TLS and 5672/plaintext are the common defaults.
 
-### Kiểm tra với OpenSSL
+### Checking with OpenSSL
 
 ```bash
-# Chỉ kiểm tra TLS endpoint; không gửi AMQP user/password.
+# Checks TLS endpoint only; does not send AMQP user/password.
 openssl s_client \
   -connect rabbitmq.internal:5671 \
   -servername rabbitmq.internal \
@@ -501,77 +501,77 @@ openssl s_client \
   -verify_return_error </dev/null
 ```
 
-Kiểm tra certificate chain, expiry, SAN/hostname và verify result. `openssl s_client` kiểm tra certificate chain theo flags đã chỉ định; **không phải AMQP login test**. Với mTLS, cần client cert/key được cấp phép; không chép private key lên máy debug công cộng.
+Check the certificate chain, expiry, SAN/hostname, and verification result. `openssl s_client` checks the certificate chain per the specified flags; **it is not an AMQP login test**. For mTLS, an authorized client cert/key is required; never copy private keys onto shared debug machines.
 
-### Các lỗi TLS thường gặp
+### Common TLS Errors
 
-- `PKIX path building failed`: Java không tin CA/chain.
-- `No subject alternative names matching...`: hostname DNS không nằm trong SAN.
-- `certificate expired`: cert server/client hết hạn.
-- `handshake_failure`: không có cipher/protocol chung hoặc mTLS thiếu cert, cần đọc server logs.
-- `wrong version number`: nhiều trường hợp do TLS client chạm plaintext endpoint.
-- `connection reset` khi handshake: proxy, firewall, TLS incompatibility hoặc broker shutdown; cần packet/server logs để xác định.
+- `PKIX path building failed`: Java does not trust the CA/chain.
+- `No subject alternative names matching...`: DNS hostname is not in the SAN.
+- `certificate expired`: server/client cert has expired.
+- `handshake_failure`: no common cipher/protocol or mTLS missing cert; read server logs.
+- `wrong version number`: often caused by a TLS client hitting a plaintext endpoint.
+- `connection reset` during handshake: proxy, firewall, TLS incompatibility, or broker shutdown; requires packet/server logs to pinpoint.
 
-**Không chọn `trust-all`/disable hostname verification để đi tắt** trong production. Hãy sửa truststore, certificate, endpoint mapping và rotation plan.
+**Do not choose `trust-all` / disabling hostname verification as a shortcut** in production. Fix the truststore, certificate, endpoint mapping, and rotation plan instead.
 
-## 15. Bước 5 — AMQP authentication và vhost permission
+## 15. Step 5 — AMQP Authentication and Vhost Permissions
 
-Khi TLS đã xong và broker gửi lỗi login, network ít nhất đã đi qua các tầng trước. Xác minh:
+Once TLS succeeds and the broker returns a login error, the network has at least passed the earlier layers. Verify:
 
-1. Username/password từ **runtime secret reference**, không phải file mẫu trong Git.
-2. Host/port/protocol đã đúng cluster **production** hoặc staging, tránh gửi credential vào cluster khác.
-3. User tồn tại, không bị disabled, được phép authentication mechanism đang dùng.
-4. `virtual-host` có đúng (ví dụ `orders` khác `/`).
-5. User có quyền truy cập vhost và read/write/configure phù hợp.
-6. Auth backend LDAP/OAuth/x509 đang khỏe, token/certificate còn hiệu lực.
-7. Application có load secret version mới sau rotation hay vẫn dùng connection factory cũ?
-8. Broker user default `guest` bị giới hạn loopback mặc định; không mở remote guest để chữa lỗi.
+1. Username/password come from the **runtime secret reference**, not a sample file in Git.
+2. Host/port/protocol point to the right cluster (**production** vs staging), avoiding sending credentials to the wrong cluster.
+3. The user exists, is not disabled, and is allowed the authentication mechanism in use.
+4. `virtual-host` is correct (for example `orders` vs `/`).
+5. The user has access to the vhost and appropriate read/write/configure permissions.
+6. External auth backends (LDAP/OAuth/x509) are healthy and tokens/certificates are still valid.
+7. Has the application loaded the new secret version after rotation, or is it still using an old connection factory?
+8. The default broker user `guest` is restricted to loopback by default; do not enable remote `guest` to fix errors.
 
-### Lệnh kiểm tra theo quyền quản trị
+### Admin Inspection Commands
 
 ```bash
-# Read-only, dùng CLI identity trên broker.
+# Read-only, using CLI identity on the broker.
 rabbitmqctl list_users
 rabbitmqctl list_vhosts
 rabbitmqctl list_permissions -p orders
 
-# Kiểm tra user/vhost permission theo admin-approved process:
+# Inspect user/vhost permissions per admin-approved process:
 rabbitmqctl list_user_permissions orders_service
 ```
 
-CLI dùng Erlang cookie/cluster permissions, **không phải** cùng cơ chế login AMQP của Java app. Nếu CLI thành công nhưng app AMQP login fail, kiểm tra credentials/vhost/auth plugin của application.
+The CLI uses Erlang cookie/cluster permissions, **not** the Java app's AMQP login mechanism. If the CLI succeeds while the app's AMQP login fails, check the application's credentials/vhost/auth plugin.
 
-### Ba loại quyền cần phân biệt
+### Three Permission Types to Distinguish
 
-| Hành động | Quyền thường cần |
+| Action | Permission Usually Required |
 | --- | --- |
-| Publish vào exchange | `write` trên exchange |
-| Consume từ queue | `read` trên queue |
-| Declare exchange/queue/binding | `configure` (và các quyền đối tượng liên quan) |
-| Login vào vhost | User được cấp quyền trong vhost |
+| Publish to exchange | `write` on exchange |
+| Consume from queue | `read` on queue |
+| Declare exchange/queue/binding | `configure` (and related object permissions) |
+| Log in to vhost | User granted permissions in the vhost |
 
-Một Spring app dùng `RabbitAdmin` auto-declare queue với user chỉ có read/write có thể **login thành công** nhưng declare thất bại (`ACCESS_REFUSED` hoặc channel close). Đây **không phải TCP connection refused**.
+A Spring app using `RabbitAdmin` to auto-declare queues with a user that only has read/write permissions may **log in successfully** yet fail on declare (`ACCESS_REFUSED` or channel close). This is **not TCP connection refused**.
 
-### Một tình huống khác: sai vhost trong URI
+### Another Case: Wrong Vhost in URI
 
-AMQP URI có cách encode vhost đặc biệt; dấu `/` mặc định cần biểu diễn phù hợp theo URI syntax. Khi dùng `ConnectionFactory.setUri` hoặc Spring `addresses/virtual-host`, kiểm tra **effective vhost** và percent encoding, không đoán từ text URI có dấu gạch chéo.
+AMQP URIs encode vhosts specially; the default `/` must be represented appropriately per URI syntax. When using `ConnectionFactory.setUri` or Spring `addresses/virtual-host`, inspect the **effective vhost** and percent-encoding rather than guessing from a URI string containing slashes.
 
 
-## 16. Bước 6 — Broker nghe AMQP nhưng queue vẫn chưa phục vụ được
+## 16. Step 6 — Broker Listens on AMQP, Yet the Queue Still Cannot Serve
 
-Sau khi client đã đăng nhập, có thể gặp một sự cố ở **tầng message/queue** mà mọi phép thử DNS/TCP/TLS đều PASS:
+After the client logs in, a failure may occur at the **message/queue layer** even though every DNS/TCP/TLS check PASSES:
 
-- Quorum queue `orders.created.q` đang thiếu majority.
-- Exchange hoặc binding sai, message bị `basic.return`.
-- Consumer chưa đăng ký hoặc bị hủy do missing queue.
-- Message persistence chậm khi disk/memory alarm hoặc I/O bão hòa.
-- Producer confirm timeout tạo trạng thái `IN_DOUBT`.
-- Consumer có nhiều unacked messages vì DB/downstream bị nghẽn.
-- Lệnh passive declare đóng channel vì queue không tồn tại.
+- Quorum queue `orders.created.q` lacks majority.
+- Exchange or binding is wrong, causing messages to hit `basic.return`.
+- Consumer is not registered or was cancelled due to a missing queue.
+- Message persistence is slow during disk/memory alarms or I/O saturation.
+- Producer confirm timeouts produce `IN_DOUBT` state.
+- Consumer has many unacked messages because DB/downstream is congested.
+- A passive declare command closes the channel because the queue does not exist.
 
-### Quorum queue không phải TCP listener
+### Quorum Queue Is Not a TCP Listener
 
-Với quorum queue ba replicas:
+For a three-replica quorum queue:
 
 ```text
 3/3 online -> majority 2 of 3 exists, normal operation possible
@@ -579,38 +579,38 @@ Với quorum queue ba replicas:
 1/3 online -> majority missing; queue cannot operate normally
 ```
 
-Trong lúc đó, `rabbitmq.internal:5671` có thể vẫn accept TCP và AMQP login. Một publisher có thể tạo channel thành công nhưng không nhận confirms đúng deadline cho queue thiếu quorum.
+Meanwhile, `rabbitmq.internal:5671` may still accept TCP and AMQP logins. A publisher may open a channel successfully yet fail to receive confirms within the deadline for a queue lacking quorum.
 
 ```bash
-# Kiểm tra cluster và quorum queue (lệnh đọc).
+# Inspect cluster and quorum queue (read commands).
 rabbitmqctl cluster_status
 rabbitmq-diagnostics -q alarms
 
-# Cú pháp và dữ liệu trả về tùy RabbitMQ release.
+# Syntax and returned fields vary by RabbitMQ release.
 rabbitmq-queues quorum_status -p orders orders.created.q
 
-# Check trước bảo trì, không phải health/liveness restart trigger.
+# Pre-maintenance check, NOT a health/liveness restart trigger.
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-**Không reset, delete PVC hoặc restart node còn sống chỉ vì TCP endpoint có lỗi tạm thời.** Với quorum queue, ưu tiên khôi phục network/replicas/majority theo runbook đã được duyệt.
+**Do not reset, delete PVCs, or restart a surviving node just because the TCP endpoint had transient errors.** For quorum queues, prioritize restoring network/replicas/majority according to an approved runbook.
 
-### Vì sao cần publisher confirms và mandatory returns?
+### Why Are Publisher Confirms and Mandatory Returns Needed?
 
-Một TCP connect/AMQP login thành công mới chứng minh có phiên làm việc. Để biết message đã được broker tiếp nhận theo cơ chế publisher confirm, producer phải chờ confirm ACK/NACK. Để phát hiện message không route được vào queue nào, cần publish với `mandatory=true` và xử lý `basic.return`. Confirm ACK **không tự chứng minh consumer business COMMIT**.
+A successful TCP connect/AMQP login only proves a session exists. To know the broker accepted a publish under publisher confirm semantics, the producer must wait for confirm ACK/NACK. To detect messages that cannot be routed to any queue, publish with `mandatory=true` and handle `basic.return`. A confirm ACK **does not prove the consumer COMMITTED the business transaction**.
 
-## 17. Docker: `localhost` và port publishing dễ gây sai đích
+## 17. Docker: `localhost` and Port Publishing Easily Cause Misdirection
 
-Trong Docker Compose hoặc container network:
+In Docker Compose or container networks:
 
-- `localhost` trong app container là **chính container app**, không phải RabbitMQ container.
-- Các containers cùng Compose network thường truy cập broker bằng **service name** và container port, ví dụ `rabbitmq:5672`.
-- Host laptop truy cập qua **published port**, ví dụ `127.0.0.1:5672` nếu Compose map host port.
-- Một published host port khác container port, ví dụ `127.0.0.1:5673 → rabbitmq:5672`; app container khác dùng `rabbitmq:5672`, không phải `rabbitmq:5673`.
-- Container RabbitMQ có thể chạy nhưng plugin/listener vẫn booting.
-- Image bắt đầu bằng config TLS-only có thể không listen trên 5672.
+- `localhost` inside an app container is **the app container itself**, not the RabbitMQ container.
+- Containers on the same Compose network typically reach the broker by **service name** and container port, e.g., `rabbitmq:5672`.
+- The laptop host reaches it via the **published port**, e.g., `127.0.0.1:5672` if Compose maps a host port.
+- A published host port may differ from the container port, e.g., `127.0.0.1:5673 → rabbitmq:5672`; another app container uses `rabbitmq:5672`, not `rabbitmq:5673`.
+- The RabbitMQ container may be running while plugins/listeners are still booting.
+- An image started with a TLS-only config may not listen on 5672.
 
-### Ví dụ Compose dùng trong lab, không phải production template
+### Lab Compose Example, Not a Production Template
 
 ```yaml
 services:
@@ -638,26 +638,26 @@ volumes:
   rabbitmq_data:
 ```
 
-**Đây là ví dụ học tập**, không đầy đủ TLS/HA/monitoring/secrets. Image tag minh họa nên được pin exact version/digest trong production. Không commit file `.env` chứa mật khẩu vào repository. Khi dùng RabbitMQ 4.x trên image thực, kiểm tra image tag có tồn tại và đúng khả năng hỗ trợ trước khi deploy.
+**This is a learning example**, incomplete regarding TLS/HA/monitoring/secrets. Illustrative image tags should be pinned to an exact version/digest in production. Do not commit `.env` files containing passwords to the repository. When using RabbitMQ 4.x on a real image, verify the image tag exists and supports the required capabilities before deploying.
 
-### Chẩn đoán Docker
+### Docker Diagnostics
 
 ```bash
 docker compose ps
 docker compose logs --tail=150 rabbitmq
 
-# Trong container app, nếu có nc:
+# Inside the app container, if nc is available:
 docker compose exec worker sh -c 'nc -vz -w 3 rabbitmq 5672'
 
-# Từ host:
+# From the host:
 nc -vz -w 3 127.0.0.1 5672
 ```
 
-Nếu host connect OK còn worker connect FAIL, xem service discovery/internal network. Nếu worker connect OK nhưng host FAIL, xem host port publishing/firewall. **Không xóa `rabbitmq_data` volume** để sửa một lỗi name resolution.
+If the host connects OK while `worker` fails, inspect service discovery/internal network. If `worker` connects OK while the host fails, inspect host port publishing/firewall. **Do not delete the `rabbitmq_data` volume** to fix a name resolution error.
 
-## 18. Kubernetes: Pod Running, Service Ready và endpoint thật
+## 18. Kubernetes: Pod Running, Service Ready, and Actual Endpoint
 
-Kubernetes có nhiều lớp khiến lỗi kết nối giống nhau nhưng root cause khác:
+Kubernetes has multiple layers where connection errors look alike despite different root causes:
 
 ```mermaid
 flowchart TD
@@ -674,29 +674,29 @@ flowchart TD
     R3 --> Q
 ```
 
-### Kiểm tra Service và EndpointSlice
+### Checking Service and EndpointSlice
 
 ```bash
-# Tên namespace/Service là ví dụ.
+# Namespace/Service names are illustrative.
 kubectl -n messaging get svc
 kubectl -n messaging get svc rabbitmq -o yaml
 kubectl -n messaging get endpointslice \
   -l kubernetes.io/service-name=rabbitmq -o wide
 
-# Xem selector và trạng thái pods:
+# Inspect selector and pod states:
 kubectl -n messaging get pods -o wide
 kubectl -n messaging describe svc rabbitmq
 ```
 
-Không có EndpointSlice backend **ready** có thể khiến Service connection fail/timeout theo dataplane implementation. `Connection refused` đến từ Service VIP hay backend còn tùy kube-proxy, CNI, IPVS/eBPF, network policy và hệ điều hành; **không được kết luận duy nhất một nguyên nhân từ exception**.
+Having no **ready** EndpointSlice backends can cause Service connections to fail/timeout depending on the dataplane implementation. Whether `Connection refused` comes from the Service VIP or a backend depends on kube-proxy, CNI, IPVS/eBPF, network policy, and the OS; **never infer a single cause from the exception alone**.
 
-### Ba sai sót thường gặp
+### Three Common Mistakes
 
-1. **Sai selector:** Service chọn không đúng pods, EndpointSlices trống.
-2. **Sai targetPort:** Service 5672 nhưng target pod chỉ listen 5671 TLS hoặc named port không khớp.
-3. **Probe readiness sai:** Pod đang khởi động/không Ready nên bị loại khỏi Service, nhưng operator lại báo process Running.
+1. **Wrong selector:** The Service selects the wrong pods, leaving EndpointSlices empty.
+2. **Wrong targetPort:** Service is 5672, but the target pod only listens on TLS 5671 or the named port does not match.
+3. **Wrong readiness probe:** The pod is starting/not Ready and thus excluded from the Service, even though the operator reports the process Running.
 
-Một ví dụ Service fragment:
+An example Service fragment:
 
 ```yaml
 apiVersion: v1
@@ -714,38 +714,38 @@ spec:
       protocol: TCP
 ```
 
-Đây là fragment **chưa đủ** cho RabbitMQ Cluster Operator; selector thực tế do operator quản lý có thể khác. Không dùng nó để tạo Service mới chồng lên operator-managed Service mà không kiểm tra ownership.
+This fragment is **incomplete** for the RabbitMQ Cluster Operator; the actual selector managed by the operator may differ. Do not use it to create a new Service overlapping an operator-managed Service without checking ownership.
 
-### Tên DNS nào cần dùng?
+### Which DNS Name to Use?
 
-- `rabbitmq-amqps.messaging.svc.cluster.local`: Service FQDN minh họa.
-- `rabbitmq-amqps`: có thể resolve khi app pod nằm cùng namespace, tùy DNS search path.
-- `rabbitmq-amqps.messaging`: có thể resolve theo search domain.
-- Tên **headless service/pod FQDN**: thường dùng cho peer discovery/stable member identity, không mặc định là endpoint AMQP của applications.
+- `rabbitmq-amqps.messaging.svc.cluster.local`: illustrative Service FQDN.
+- `rabbitmq-amqps`: may resolve when the app pod is in the same namespace, depending on DNS search path.
+- `rabbitmq-amqps.messaging`: may resolve via search domain.
+- **Headless service/pod FQDN** names: typically used for peer discovery/stable member identity, not as the default AMQP endpoint for applications.
 
-Dùng FQDN từ một namespace khác để tránh shadowing hoặc nhầm Service cùng tên.
+Use the FQDN from another namespace to avoid shadowing or hitting a same-named Service.
 
-## 19. Kiểm tra trực tiếp trong Kubernetes mà không làm hỏng cluster
+## 19. Inspecting Directly in Kubernetes Without Breaking the Cluster
 
-### Bước A: xác nhận app config từ resource metadata
+### Step A: Confirm App Config from Resource Metadata
 
 ```bash
 kubectl -n orders get deployment order-worker -o yaml
 kubectl -n orders describe pod order-worker-xxxxx
 
-# Đọc event & endpoints, không đọc secret value:
+# Read events & endpoints; do not print secret values:
 kubectl -n messaging get events --sort-by=.lastTimestamp
 kubectl -n messaging get svc rabbitmq -o wide
 ```
 
-**Không paste toàn bộ Deployment/Pod YAML lên ticket công khai** nếu có environment variables chứa secrets. Chỉ ghi lại host, port, TLS flag, namespace và secret **key reference**, không in resolved value.
+**Do not paste full Deployment/Pod YAML into public tickets** if environment variables contain secrets. Record only host, port, TLS flag, namespace, and secret **key reference**, never resolved values.
 
-### Bước B: thăm dò từ cùng nguồn mạng
+### Step B: Probe from the Same Network Source
 
-Một container ứng dụng tối giản có thể không có `nslookup` hoặc `nc`. Có thể dùng ephemeral debug container/pod với approval và RBAC, **cùng namespace/NetworkPolicy** hoặc attached vào target pod theo quy trình bảo mật:
+A minimal application container might lack `nslookup` or `nc`. You can use an ephemeral debug container/pod with approval and RBAC, in the **same namespace/NetworkPolicy** or attached to the target pod per security process:
 
 ```bash
-# Ví dụ minh họa, image cần được approved; không deploy tùy ý.
+# Illustrative example; image must be approved; do not deploy arbitrarily.
 kubectl -n orders exec order-worker-xxxxx -- \
   getent hosts rabbitmq.messaging.svc.cluster.local
 
@@ -753,12 +753,12 @@ kubectl -n orders exec order-worker-xxxxx -- \
   sh -c 'nc -vz -w 3 rabbitmq.messaging.svc.cluster.local 5671'
 ```
 
-Nếu app image không có binary, **không coi thiếu `nc` là RabbitMQ lỗi**. Dùng debug pod có policy/identity tương đương; chú ý NetworkPolicy chọn theo Pod labels, nên debug pod khác labels có thể **không tái hiện** đúng path.
+If the app image lacks those binaries, **do not treat missing `nc` as a RabbitMQ error**. Use a debug pod with equivalent policy/identity; note that NetworkPolicy selects by Pod labels, so a debug pod with different labels may **fail to reproduce** the exact path.
 
-### Bước C: kiểm tra RabbitMQ từ chính broker pod
+### Step C: Inspect RabbitMQ from the Broker Pod Itself
 
 ```bash
-# Pod name là placeholder; dùng đúng pod mà operator tạo.
+# Pod name is a placeholder; use the actual pod created by the operator.
 kubectl -n messaging exec rabbitmq-server-0 -- \
   rabbitmq-diagnostics -q listeners
 
@@ -766,57 +766,57 @@ kubectl -n messaging exec rabbitmq-server-0 -- \
   rabbitmq-diagnostics -q status
 ```
 
-Nếu pod không Ready, xem logs, PVC/mounts, startup probes, Operator events và Node conditions. **Không bật liveness probe kiểm tra “quorum critical”**, vì restart pods để “chữa” quorum còn thiếu có thể làm tình hình tệ hơn.
+If a pod is not Ready, check logs, PVC/mounts, startup probes, Operator events, and Node conditions. **Do not enable a liveness probe that checks "quorum critical,"** because restarting pods to "fix" missing quorum can make the situation worse.
 
-## 20. NetworkPolicy, firewall và security groups
+## 20. NetworkPolicy, Firewall, and Security Groups
 
-Một lỗi TCP giữa Pod và RabbitMQ có thể xảy ra vì:
+A TCP error between a Pod and RabbitMQ can happen because:
 
-- NetworkPolicy chặn **egress** từ app namespace.
-- NetworkPolicy chặn **ingress** vào RabbitMQ pods.
-- CNI/host firewall chặn đường tới Pod/Node.
-- Cloud security group/NACL chặn cổng giữa node subnets/AZs.
-- Proxy/service mesh sidecar intercept kết nối, không hỗ trợ raw AMQP/TLS như mong đợi.
-- LB backend health sai hoặc target port không mở.
-- Inter-node Erlang distribution bị chặn gây cluster boot/join failure.
-- DNS tới CoreDNS hoặc upstream resolver bị chặn, làm lỗi trước TCP.
+- A NetworkPolicy blocks **egress** from the app namespace.
+- A NetworkPolicy blocks **ingress** to RabbitMQ pods.
+- CNI/host firewall blocks the path to the Pod/Node.
+- Cloud security groups/NACLs block ports between node subnets/AZs.
+- A proxy/service mesh sidecar intercepts connections and does not support raw AMQP/TLS as expected.
+- LB backend health is wrong or target port is not open.
+- Inter-node Erlang distribution is blocked, causing cluster boot/join failure.
+- DNS to CoreDNS or upstream resolver is blocked, failing before TCP.
 
-### Vì sao `Connection refused` và timeout đều có thể liên quan firewall?
+### Why Both `Connection refused` and Timeout Can Relate to Firewalls
 
-Firewall `REJECT` có thể trả active rejection, còn `DROP` không phản hồi. Tuy nhiên cách biểu hiện còn phụ thuộc CNI/OS/proxy; không được suy kết luận tuyệt đối. So sánh:
+A `REJECT` firewall rule can send back an active rejection, whereas `DROP` sends no reply. However, the observed behavior also depends on CNI/OS/proxy; do not draw absolute conclusions. Compare:
 
 1. DNS answer.
-2. `nc` tới IP/port.
-3. Listener status trên broker.
-4. Security policy đường đi.
-5. Packets/logs ở source/destination/LB (nếu được cấp phép).
-6. Có thay đổi policy gần thời điểm lỗi không?
+2. `nc` to IP/port.
+3. Listener status on the broker.
+4. Security policies along the path.
+5. Packets/logs at source/destination/LB (if authorized).
+6. Any policy changes near the time of the error?
 
-### Khi cần packet capture
+### When Packet Capture Is Needed
 
-Network team có thể dùng `tcpdump` hoặc flow logs trong môi trường được phép, lọc metadata SYN/SYN-ACK/RST, không thu payload chứa message/credential nếu không cần. Đây là phương án **sau** khi các kiểm tra ít xâm lấn chưa giải thích được lỗi.
+The network team can use `tcpdump` or flow logs in authorized environments, filtering SYN/SYN-ACK/RST metadata without capturing payloads containing messages/credentials unless necessary. This is a step **after** less-invasive checks have not explained the error.
 
-**Không mở `0.0.0.0/0` vào AMQP, Management hoặc Erlang distribution** để sửa timeout trong production.
+**Never open `0.0.0.0/0` to AMQP, Management, or Erlang distribution** to fix a timeout in production.
 
-## 21. Load balancer và DNS round-robin: một endpoint khỏe không đủ
+## 21. Load Balancers and DNS Round-Robin: One Healthy Endpoint Is Not Enough
 
-RabbitMQ clients thường hỗ trợ danh sách nhiều broker addresses hoặc một LB TCP endpoint. Các phương án:
+RabbitMQ clients typically support a list of multiple broker addresses or a single LB TCP endpoint. Options:
 
-| Mô hình | Ưu điểm | Rủi ro cần kiểm tra |
+| Model | Advantage | Risks to Check |
 | --- | --- | --- |
-| App → từng RabbitMQ node qua address list | Client có thể thử nhiều nodes | DNS, retry policy, endpoint health/version |
-| App → internal TCP LB → RabbitMQ | Endpoint ổn định | LB health check, target mapping, stickiness/idle timeout |
-| DNS round-robin nhiều A records | Không cần LB layer riêng | Stale DNS, một record lỗi, JVM caching |
+| App → each RabbitMQ node via address list | Client can try multiple nodes | DNS, retry policy, endpoint health/version |
+| App → internal TCP LB → RabbitMQ | Stable endpoint | LB health check, target mapping, stickiness/idle timeout |
+| DNS round-robin with multiple A records | No separate LB layer needed | Stale DNS, one bad record, JVM caching |
 | Service mesh proxy | Routing/observability | ALPN/TLS/SNI/AMQP byte stream, connection draining |
-| K8s Service ClusterIP | Service discovery đơn giản | EndpointSlices, selectors, probes, kube-proxy/CNI |
+| K8s Service ClusterIP | Simple service discovery | EndpointSlices, selectors, probes, kube-proxy/CNI |
 
-### TCP health check có thể cho false positive
+### TCP Health Checks Can Give False Positives
 
-Broker mở `5671` nhưng queue `orders.created.q` thiếu majority vẫn có thể accept TCP/TLS/AMQP. Ngược lại, LB health check có thể đánh dấu node down khi TLS handshake probe không phù hợp, dù broker vẫn hoạt động.
+A broker listening on `5671` while queue `orders.created.q` lacks majority can still accept TCP/TLS/AMQP. Conversely, an LB health check may mark a node down if a TLS handshake probe is incompatible, even though the broker is working.
 
-Một health check đáng tin cho mục đích routing clients phải hiểu giới hạn của nó. Đừng triển khai deep queue health vào **liveness** mà khiến LB loại toàn bộ nodes khi quorum một queue bị lỗi; dùng business SLO/synthetic alert riêng.
+A reliable health check for routing clients must understand its limits. Do not put deep queue health into **liveness**, which could cause the LB to pull all nodes out of service when one queue's quorum fails; use separate business SLO/synthetic alerts.
 
-### Thử từng backend
+### Testing Each Backend
 
 ```text
 Host=rmq.internal, port=5671
@@ -833,11 +833,11 @@ Action:
   do not reset RabbitMQ cluster or rotate app password.
 ```
 
-Nếu LB TLS terminates rồi kết nối plaintext tới broker, kiểm tra cấu hình TLS ở **hai hops**, certificate SAN/SNI, port translation và chính sách security. Không giả định `5671` luôn được terminate tại broker khi có proxy.
+If the LB terminates TLS and connects in plaintext to the broker, check TLS configuration across **both hops**, certificate SAN/SNI, port translation, and security policies. Do not assume `5671` is always terminated at the broker when a proxy sits in front.
 
-## 22. Java: exception và cause chain cần đọc đến đáy
+## 22. Java: Read the Exception and Cause Chain to the Bottom
 
-Java RabbitMQ client thường tạo connection bằng `ConnectionFactory.newConnection()`, còn Spring AMQP bọc nguyên nhân trong `AmqpConnectException` hoặc các exception thích hợp.
+The Java RabbitMQ client usually creates a connection via `ConnectionFactory.newConnection()`, while Spring AMQP wraps the cause in `AmqpConnectException` or an appropriate exception.
 
 ```text
 org.springframework.amqp.AmqpConnectException:
@@ -853,28 +853,28 @@ com.rabbitmq.client.AuthenticationFailureException:
   ACCESS_REFUSED - Login was refused ...
 ```
 
-**Tên exception ở framework có thể thay đổi theo phiên bản**; điểm quan trọng là root cause và thông báo từ AMQP `connection.close`.
+**Framework exception names can vary by version**; what matters is the root cause and the message from AMQP `connection.close`.
 
-### Bảng từ exception tới phép thử
+### Table from Exception to Next Test
 
-| Java exception/root cause | Phép thử kế tiếp |
+| Java Exception / Root Cause | Next Test |
 | --- | --- |
-| `UnknownHostException` | `getent`/`Resolve-DnsName` từ app runtime |
+| `UnknownHostException` | `getent`/`Resolve-DnsName` from app runtime |
 | `ConnectException: refused` | IP/port, `nc`, listener, LB/Service mapping |
 | `SocketTimeoutException: connect timed out` | Firewall/drop/route/LB/target availability |
 | `SSLHandshakeException` | `openssl s_client`, CA, SAN, cipher, mTLS |
 | `EOFException` / `SocketException: reset` | Protocol mismatch, proxy, broker logs, startup/close reason |
 | `AuthenticationFailureException` | Auth backend, secret version, vhost permission |
-| `ShutdownSignalException` | AMQP reply code + text; phân biệt connection vs channel close |
-| `TimeoutException` trên publisher confirm | Queue/quorum/flow control, không chứng minh message mất |
-| `AlreadyClosedException` | Channel/connection close reason trước đó, reconnection lifecycle |
-| `AmqpIOException` | Tìm `getCause()` hoặc nested exception, không chỉ wrapper |
+| `ShutdownSignalException` | AMQP reply code + text; distinguish connection vs channel close |
+| `TimeoutException` on publisher confirm | Queue/quorum/flow control; does not prove message loss |
+| `AlreadyClosedException` | Prior channel/connection close reason, reconnection lifecycle |
+| `AmqpIOException` | Inspect `getCause()` or nested exception, not just the wrapper |
 
-**Không bật DEBUG logging chứa password hoặc message headers** chỉ để lấy root cause. Chỉ bật phạm vi package/time window cần thiết và sanitize logs.
+**Do not enable DEBUG logging containing passwords or message headers** just to get the root cause. Enable only the necessary package/time window and sanitize logs.
 
-## 23. Java Socket probe nhỏ: tách DNS khỏi TCP
+## 23. Small Java Socket Probe: Separate DNS from TCP
 
-Một chương trình Java độc lập có thể thử từng resolved IP với thời gian chờ ngắn. Nó **không cần username/password** và không xác thực TLS/AMQP, nên phù hợp để tách tầng đầu tiên.
+A standalone Java program can test each resolved IP with a short timeout. It **needs no username/password** and does not validate TLS/AMQP, making it suitable for isolating the first layers.
 
 ```java
 package com.example.rabbitmq.diagnostics;
@@ -936,19 +936,19 @@ public final class TcpProbe {
 }
 ```
 
-### Giới hạn và cách hiểu
+### Limitations and Interpretation
 
-- Thử **mọi IP** cho hostname, hữu ích khi DNS trả nhiều địa chỉ.
-- `Socket.connect` chỉ kiểm tra TCP; `TCP OK` không chứng minh server nói AMQP.
-- Khi dùng IP trực tiếp, bài test **không kiểm tra TLS SNI/hostname verification**.
-- Trong mô hình LB chỉ trả VIP, chương trình không biết backend nào nhận.
-- Chương trình không cần và **không ghi** secret; không thêm credential vào argv.
-- Một TCP probe lặp liên tục có thể tạo connection churn; chỉ chạy tần suất thấp có kiểm soát.
-- Java exceptions có thể khác giữa OS/JDK: đo thêm source/destination/network evidence.
+- Tests **all IPs** for a hostname, useful when DNS returns multiple addresses.
+- `Socket.connect` checks TCP only; `TCP OK` does not prove the server speaks AMQP.
+- When connecting directly by IP, this test **does not check TLS SNI/hostname verification**.
+- In an LB model returning only a VIP, this program cannot tell which backend received the connection.
+- The program neither needs nor **logs** secrets; never pass credentials in argv.
+- Running a TCP probe repeatedly in a tight loop can cause connection churn; run only at a controlled low frequency.
+- Java exceptions can vary across OS/JDK: gather source/destination/network evidence too.
 
-## 24. Java RabbitMQ client: thử TLS và AMQP login đúng nghĩa
+## 24. Java RabbitMQ Client: Properly Testing TLS and AMQP Login
 
-Sau khi DNS/TCP PASS, dùng RabbitMQ Java client để thử **AMQP 0-9-1 handshake**. Ví dụ đặt secret trong environment/injection do hệ thống bảo mật quản lý.
+After DNS/TCP PASS, use the RabbitMQ Java client to test the **AMQP 0-9-1 handshake**. The example reads secrets from environment/injection managed by your security system.
 
 ```java
 package com.example.rabbitmq.diagnostics;
@@ -982,10 +982,10 @@ public final class AmqpLoginProbe {
 
         try (Connection connection = factory.newConnection("amqp-login-probe")) {
             System.out.println("AMQP LOGIN PASS; vhost authorized");
-            // Không suy ra queue có leader/majority hay business SLO đạt.
+            // Do not infer that queues have leader/majority or business SLO is met.
         } catch (Exception failure) {
-            // Chỉ log exception class; cần sanitize message/cause chain
-            // theo chính sách trước khi chuyển vào central logging.
+            // Log only exception class; sanitize message/cause chain
+            // per policy before forwarding to central logging.
             System.err.println(
                 "AMQP LOGIN FAILED: " + failure.getClass().getName());
             throw failure;
@@ -1005,19 +1005,19 @@ public final class AmqpLoginProbe {
 }
 ```
 
-### Bảo mật quan trọng
+### Key Security Notes
 
-- `useSslProtocol()` dùng TLS; cần cấu hình **CA/truststore** đúng theo JDK/deployment. Bật `enableHostnameVerification()` **không thay** việc cài truststore đúng.
-- Với mTLS, cần key/cert client được cấp hợp lệ; mẫu trên chỉ minh họa TLS server authentication.
-- Vhost phải tồn tại và user được cấp quyền.
-- Không in password, AMQP URI hoặc TLS private key ra log.
-- Disable auto recovery **chỉ trong one-shot diagnostic**, không phải khuyến nghị production.
-- `setConnectionTimeout` giới hạn bước TCP connect, còn `setHandshakeTimeout` cho quá trình AMQP handshake; chúng không tự rút ngắn DNS resolution hoặc mọi TLS operation trong tất cả runtime.
-- Nếu login thành công, vẫn phải test queue/binding/quorum và publisher confirms/consumer ACK riêng.
+- `useSslProtocol()` enables TLS; configure the proper **CA/truststore** for your JDK/deployment. Enabling `enableHostnameVerification()` **does not replace** configuring a valid truststore.
+- For mTLS, a properly provisioned client key/cert is needed; the sample illustrates TLS server authentication only.
+- The vhost must exist and the user must have permissions.
+- Never print passwords, AMQP URIs, or TLS private keys to logs.
+- Disabling auto recovery is **for one-shot diagnostics only**, not a production recommendation.
+- `setConnectionTimeout` bounds the TCP connect step, while `setHandshakeTimeout` bounds the AMQP handshake; they do not necessarily shorten DNS resolution or every TLS operation across all runtimes.
+- Even if login succeeds, queue/binding/quorum and publisher confirms/consumer ACK must still be tested separately.
 
-## 25. Spring Boot configuration: kiểm tra đúng effective host/port/TLS/vhost
+## 25. Spring Boot Configuration: Verify Effective Host/Port/TLS/Vhost
 
-Ví dụ application config cho AMQPS:
+Example application config for AMQPS:
 
 ```yaml
 spring:
@@ -1037,55 +1037,55 @@ spring:
       mandatory: true
 ```
 
-**Đây là cấu hình minh họa; kiểm tra property keys và semantics của phiên bản Spring Boot đang chạy.** Mật khẩu phải từ Secret Manager/Kubernetes Secret/approved provider, không commit `application-prod.yml` với giá trị thật.
+**This is an illustrative configuration; verify property keys and semantics for the Spring Boot version in use.** Passwords must come from Secret Manager/Kubernetes Secret/approved provider; never commit `application-prod.yml` with real credentials.
 
-### Các nguồn config dễ chồng lên nhau
+### Config Sources That Easily Overlap
 
-- `application.yml` và `application-prod.yml`.
-- Profiles Spring đang active.
+- `application.yml` and `application-prod.yml`.
+- Active Spring profiles.
 - Environment variables `SPRING_RABBITMQ_HOST`, `SPRING_RABBITMQ_PORT`, `SPRING_RABBITMQ_ADDRESSES`.
-- Config Server/Helm values/Kubernetes ConfigMap.
-- URL/URI được tự tạo bởi application code.
-- Tùy chỉnh `CachingConnectionFactory` hoặc `ConnectionFactoryCustomizer`.
-- Custom address resolver hoặc load balancer.
-- Secret mới được rotate nhưng app process chưa refresh.
+- Config Server / Helm values / Kubernetes ConfigMap.
+- URL/URI constructed directly in application code.
+- Custom `CachingConnectionFactory` or `ConnectionFactoryCustomizer`.
+- Custom address resolver or load balancer.
+- Newly rotated secret not yet refreshed by the app process.
 
-**`spring.rabbitmq.addresses` có thể quyết định endpoint được dùng thay vì cặp host/port đơn lẻ.** Nếu config cùng lúc có cả hai, đối chiếu effective runtime binding, không đoán dựa vào một dòng trong Git.
+**`spring.rabbitmq.addresses` can override the single host/port pair.** If both are present in config, verify the effective runtime binding rather than guessing from a single line in Git.
 
-### Rà soát lỗi phổ biến
+### Common Misconfiguration Review
 
-| Sai cấu hình | Triệu chứng | Hướng xử lý |
+| Misconfiguration | Symptom | Remediation |
 | --- | --- | --- |
-| `localhost` trong container | TCP refused từ app container | Dùng Service/Compose DNS name |
-| `addresses` trỏ 15672 | EOF/protocol mismatch | AMQP 5672 hoặc TLS 5671 |
-| `ssl.enabled=true`, port 5672 plaintext | TLS handshake fail | Chọn port TLS đúng |
-| `ssl.enabled=false`, port 5671 TLS | Reset/handshake fail | Bật TLS hoặc sửa endpoint |
-| Vhost `/` thay vì `orders` | Auth/vhost denied | Sửa vhost/permission |
-| Secret key sai | Empty/wrong password | Chỉnh secret reference, rotation |
-| DNS trỏ cluster staging | Login failure hoặc sai queue | Kiểm tra endpoint inventory |
-| Client truststore thiếu CA | PKIX error | Cài CA/chain đúng |
-| LB backend unhealthy | Intermittent refused/timeout | Kiểm tra target health và rollout |
-| Listener concurrency=0/sai queue | Login OK, không có consumer | Kiểm tra listener container |
-| App retry liên tục không giới hạn | Logs/connection storm | Backoff có giới hạn và alert |
+| `localhost` inside container | TCP refused from app container | Use Service/Compose DNS name |
+| `addresses` pointing to 15672 | EOF/protocol mismatch | AMQP 5672 or TLS 5671 |
+| `ssl.enabled=true`, plaintext port 5672 | TLS handshake fail | Select the right TLS port |
+| `ssl.enabled=false`, TLS port 5671 | Reset/handshake fail | Enable TLS or fix endpoint |
+| Vhost `/` instead of `orders` | Auth/vhost denied | Fix vhost/permissions |
+| Wrong secret key | Empty/wrong password | Fix secret reference, rotation |
+| DNS pointing to staging cluster | Login failure or wrong queue | Check endpoint inventory |
+| Client truststore missing CA | PKIX error | Install proper CA/chain |
+| Unhealthy LB backend | Intermittent refused/timeout | Check target health and rollout |
+| Listener `concurrency=0` / wrong queue | Login OK, no consumer | Check listener container |
+| App retries continuously without limit | Logs/connection storm | Bounded backoff and alerts |
 
-Không coi một dòng log “Attempting to connect to [hosts]” là bằng chứng client đã thực sự kết nối thành công; cần log connected/AMQP handshake result.
+Do not treat a log line like "Attempting to connect to [hosts]" as proof the client actually connected; log connected/AMQP handshake outcomes instead.
 
-## 26. Spring `@RabbitListener` có thể chưa khởi động dù app đã Ready
+## 26. Spring `@RabbitListener` May Not Be Started Even When App Is Ready
 
-Một ứng dụng Spring Boot mở HTTP port 8080 thành công nhưng listener chưa consume vì:
+A Spring Boot application may open HTTP port 8080 successfully while the listener is not consuming because:
 
-- Broker connection refused hoặc timeout khi listener container start.
-- Queue chưa được provision, passive declare/auto-declare fail.
-- App thiếu quyền `configure` để RabbitAdmin tạo topology.
-- Consumer `read` permission thiếu.
-- Queue type mismatch `PRECONDITION_FAILED` đóng channel.
-- Listener bean không được tạo do profile/conditional config.
-- App chạy ở namespace khác, không resolve Service.
-- Consumer đang bị auto recovery loop với backoff.
-- Vhost đúng nhưng queue name typo.
-- DB/downstream chưa sẵn sàng khiến listener xử lý lỗi ngay.
+- Broker connection refused or timed out when the listener container started.
+- Queue was not provisioned yet; passive declare/auto-declare failed.
+- App lacks `configure` permission for `RabbitAdmin` to create topology.
+- Consumer lacks `read` permission.
+- Queue type mismatch `PRECONDITION_FAILED` closed the channel.
+- Listener bean was not created due to profile/conditional config.
+- App runs in another namespace and cannot resolve the Service.
+- Consumer is stuck in an auto-recovery loop with backoff.
+- Vhost is correct, but queue name has a typo.
+- DB/downstream is not ready, causing the listener to fail immediately.
 
-### Phân biệt trạng thái application
+### Distinguishing Application States
 
 ```text
 HTTP readiness of order-worker = 200
@@ -1097,33 +1097,33 @@ does NOT necessarily imply:
   messages being ACKed after business COMMIT
 ```
 
-Đo **consumer registration count**, `messages_ready`/`unacked`, ACK rate, processing success và business pending age. Không làm app liveness fail chỉ vì RabbitMQ outage rồi tạo restart storm cho tất cả pods; readiness/availability và monitoring cần thiết kế theo vai trò service.
+Measure **consumer registration count**, `messages_ready`/`unacked`, ACK rate, processing success, and business pending age. Do not fail app liveness just because of a RabbitMQ outage and trigger a restart storm across all pods; design readiness/availability and monitoring according to the service's role.
 
-### Logs cần đối chiếu
+### Logs to Correlate
 
 - Bean/context startup exceptions.
 - Spring `SimpleMessageListenerContainer`/`DirectMessageListenerContainer` lifecycle.
-- `Cannot prepare queue for listener` và passive declaration errors.
+- `Cannot prepare queue for listener` and passive declaration errors.
 - `AmqpConnectException` root cause.
 - `AmqpAuthenticationException`.
 - `ShutdownSignalException` channel vs connection.
-- Recovery schedule và endpoint được thử.
-- Bản Spring Boot/Spring AMQP/Java client thực tế trong dependency tree.
+- Recovery schedule and attempted endpoints.
+- Exact Spring Boot / Spring AMQP / Java client versions in the dependency tree.
 
-## 27. Đừng tạo reconnect storm trong lúc broker khởi động
+## 27. Do Not Trigger a Reconnect Storm While the Broker Is Starting
 
-Khi RabbitMQ startup chưa xong, hàng trăm Java apps có thể đồng thời reconnect. Nếu tất cả retry liên tục mỗi vài mili giây, broker/proxy/DNS có thể chịu thêm áp lực lúc cần phục hồi.
+When RabbitMQ is still starting up, hundreds of Java apps may reconnect at once. If all of them retry every few milliseconds, the broker/proxy/DNS can suffer extra load right when it needs to recover.
 
-### Nguyên tắc retry ở tầng kết nối
+### Connection-Layer Retry Principles
 
-1. **Bounded backoff:** tăng khoảng chờ theo nấc, có giới hạn.
-2. **Jitter:** tránh tất cả pods retry đồng bộ.
-3. **Timeout hợp lý:** TCP connect, TLS/AMQP handshake và operation timeout phân biệt.
-4. **Không log stack trace mỗi lần retry** khi lỗi cùng loại; giữ số lượng và mẫu thống kê.
-5. **Không restart process hàng loạt** chỉ vì dependency tạm thời không reachable.
-6. **Không nhầm retry connection với retry business event:** outbox và message ID ổn định vẫn cần.
-7. **Reconnect đến nhiều broker endpoints** nếu cấu hình và cluster semantics cho phép.
-8. **Không dùng retry vô hạn không cảnh báo:** có thể backoff lâu nhưng phải có alert/SLO.
+1. **Bounded backoff:** increase wait intervals in steps up to a cap.
+2. **Jitter:** prevent all pods from retrying in lockstep.
+3. **Reasonable timeouts:** separate TCP connect, TLS/AMQP handshake, and operation timeouts.
+4. **Do not log full stack traces on every retry** for the same error; keep counts and summary samples.
+5. **Do not restart processes en masse** just because a dependency is temporarily unreachable.
+6. **Do not confuse connection retry with business event retry:** outbox and stable message IDs are still required.
+7. **Reconnect across multiple broker endpoints** if configuration and cluster semantics allow.
+8. **Avoid silent infinite retries without alerts:** backoff can continue long-term, but alerts/SLO must fire.
 
 ```mermaid
 flowchart LR
@@ -1136,51 +1136,51 @@ flowchart LR
     S -->|No| R
 ```
 
-**TLS/credential mismatch không nên bị “chữa” bằng tăng số lần retry**. Chỉ cần một instance thử lại thưa với alert cũng đủ để chứng minh sai cấu hình kéo dài, còn đội vận hành cần sửa secret/CA/endpoint.
+**TLS/credential mismatches should not be "fixed" by increasing retry counts.** A single instance retrying infrequently with an alert is enough to prove a persistent misconfiguration while operators fix the secret/CA/endpoint.
 
-## 28. Phân biệt heartbeat timeout và connection refused
+## 28. Distinguishing Heartbeat Timeout from Connection Refused
 
-AMQP heartbeat phát hiện **connection đã được thiết lập nhưng mất tiến triển/đứt**; nó không giúp client **mở TCP socket** khi port chưa listen.
+AMQP heartbeat detects **an already established connection that has stalled/dropped**; it does not help a client **open a TCP socket** when a port is not listening.
 
-| Hiện tượng | Xuất hiện khi | Cần kiểm tra |
+| Phenomenon | Occurs When | What to Check |
 | --- | --- | --- |
-| `ConnectException: refused` | Trước TCP establishment | Listener/port/IP/proxy |
-| `connect timed out` | TCP establishment chưa hoàn tất | Route/firewall/target |
-| `AMQP handshake timeout` | TCP established, AMQP handshake chưa xong | TLS/proxy/broker boot/auth |
-| Heartbeat timeout | Connection trước đó đã tồn tại | Network idle drop, process pause, blocked IO |
-| Idle LB timeout | Connection TCP bị proxy đóng sau idle | LB settings vs heartbeat |
-| Channel `PRECONDITION_FAILED` | Đã có AMQP connection/channel | Queue declaration arguments |
+| `ConnectException: refused` | Before TCP establishment | Listener/port/IP/proxy |
+| `connect timed out` | TCP establishment incomplete | Route/firewall/target |
+| `AMQP handshake timeout` | TCP established, AMQP handshake unfinished | TLS/proxy/broker boot/auth |
+| Heartbeat timeout | Connection previously existed | Network idle drop, process pause, blocked IO |
+| Idle LB timeout | TCP connection closed by proxy after idle | LB settings vs heartbeat |
+| Channel `PRECONDITION_FAILED` | AMQP connection/channel already open | Queue declaration arguments |
 
-### Heartbeat quá thấp có thể gây false positives
+### Too-Low Heartbeat Can Cause False Positives
 
-Nếu JVM có GC pause dài, network congested hoặc broker CPU bị stress, heartbeat timeout quá ngắn có thể làm reconnect storm. Ngược lại, heartbeat quá dài kéo dài thời gian phát hiện kết nối chết. Chọn mức theo network/LB và docs; không coi `requested-heartbeat=0` là cách sửa connection refused.
+If the JVM experiences long GC pauses, the network is congested, or broker CPU is stressed, an overly short heartbeat timeout can cause a reconnect storm. Conversely, a very long heartbeat delays dead-connection detection. Pick a value suited to network/LB and docs; never treat `requested-heartbeat=0` as a fix for connection refused.
 
-## 29. Các thay đổi gần nhất: dựng timeline thay vì suy đoán
+## 29. Most Recent Changes: Build a Timeline Instead of Guessing
 
-| Change gần thời điểm lỗi | Triệu chứng phổ biến | Đối chiếu |
+| Change Near Failure Time | Common Symptom | Correlate With |
 | --- | --- | --- |
-| RabbitMQ config chuyển sang TLS-only | TCP refused trên 5672 | `listeners` và app TLS config |
-| New Service/Helm chart | Một namespace không resolve | DNS, selector, EndpointSlice |
-| Cloud firewall/NetworkPolicy rollout | Timeout theo subnet/zone | Policy diff, flow logs |
+| RabbitMQ config switched to TLS-only | TCP refused on 5672 | `listeners` and app TLS config |
+| New Service/Helm chart | One namespace fails to resolve | DNS, selector, EndpointSlice |
+| Cloud firewall/NetworkPolicy rollout | Timeouts by subnet/zone | Policy diff, flow logs |
 | Certificate rotation | SSL handshake failure | SAN, CA overlap, secret propagation |
-| Password rotation | AMQP ACCESS_REFUSED | Secret version, app refresh |
-| Operator rolling restart | Refused trong vài giây trên một node | Pod readiness, LB backends |
-| Storage/PVC failure | Broker không boot/listen | Pod events, logs, mount |
-| RabbitMQ/Erlang upgrade | Process crash hoặc plugin không load | Version matrix/release notes |
+| Password rotation | AMQP `ACCESS_REFUSED` | Secret version, app refresh |
+| Operator rolling restart | Refused for a few seconds on one node | Pod readiness, LB backends |
+| Storage/PVC failure | Broker fails to boot/listen | Pod events, logs, mount |
+| RabbitMQ/Erlang upgrade | Process crash or plugin fails to load | Version matrix/release notes |
 | Queue type migration | AMQP channel `PRECONDITION_FAILED` | Actual queue args vs declaration |
-| DNS record change | Intermittent refused từ một IP cũ | Resolver cache/TTL/all A records |
-| Erlang cookie mismatch | Node không join cluster; CLI errors | Cluster logs, distribution ports |
-| Resource alarm | Publishing bị block, confirms chậm | `alarms`, disk/memory metrics |
-| Producer deployment mới | Sai vhost/port/profile | Effective config, release manifest |
+| DNS record change | Intermittent refused from an old IP | Resolver cache/TTL/all A records |
+| Erlang cookie mismatch | Node fails to join cluster; CLI errors | Cluster logs, distribution ports |
+| Resource alarm | Publishing blocked, slow confirms | `alarms`, disk/memory metrics |
+| New producer deployment | Wrong vhost/port/profile | Effective config, release manifest |
 
-**Root cause là một giả thuyết cho tới khi có bằng chứng trước/sau thay đổi.** Một network fault không phải lúc nào cũng do release gần nhất; nhưng timestamp và diff giúp khoanh vùng nhanh.
+**A root cause is only a hypothesis until you have before/after change evidence.** A network fault is not always caused by the latest release, though timestamps and diffs narrow down the search quickly.
 
 
-## 30. Runbook A — DNS không phân giải được hostname RabbitMQ
+## 30. Runbook A — Hostname Resolution Fails for RabbitMQ
 
-**Triệu chứng:** `UnknownHostException`, `Name or service not known`, `NXDOMAIN` hoặc DNS query timeout.
+**Symptoms:** `UnknownHostException`, `Name or service not known`, `NXDOMAIN`, or DNS query timeout.
 
-### Bước 1: Khoanh vùng đúng source
+### Step 1: Isolate from the Right Source
 
 ```text
 Application: order-worker
@@ -1191,46 +1191,46 @@ Root cause: UnknownHostException
 Timestamp: incident start
 ```
 
-Dùng `getent`/`nslookup` từ app Pod hoặc debug Pod có DNS policy và network tương đương.
+Use `getent`/`nslookup` from the app Pod or a debug Pod with equivalent DNS policy and network access.
 
-### Bước 2: Kiểm tra control plane
+### Step 2: Check the Control Plane
 
-- Service tên đúng trong namespace `messaging`?
-- CoreDNS có hoạt động và nhận đúng domain/search suffix?
-- Cluster DNS suffix có đúng `cluster.local` không (có thể tùy môi trường)?
-- App có truyền FQDN hay short service name bị shadow namespace?
-- DNS record A/AAAA có trả IP hợp lệ?
-- Pod `dnsPolicy` và `dnsConfig` có override ngoài dự kiến?
-- NetworkPolicy chặn traffic tới DNS pods/service?
-- DNS cache trong JVM/sidecar có stale records?
+- Does the Service name exist in namespace `messaging`?
+- Is CoreDNS running and configured with the right domain/search suffix?
+- Is the cluster DNS suffix actually `cluster.local` (can vary by environment)?
+- Is the app using an FQDN or a short service name shadowed by its namespace?
+- Do A/AAAA DNS records return valid IPs?
+- Do Pod `dnsPolicy` and `dnsConfig` have unexpected overrides?
+- Is a NetworkPolicy blocking traffic to DNS pods/service?
+- Is DNS caching in the JVM/sidecar holding stale records?
 
-### Bước 3: Thay đổi an toàn
+### Step 3: Safe Change
 
-Sửa host/namespace/zone record hoặc DNS service configuration theo owner. Không tạo `/etc/hosts` tạm trên mọi Pod để bypass Kubernetes service discovery lâu dài; một IP pod cố định có thể đổi sau reschedule.
+Fix the host/namespace/zone record or DNS service configuration through its owner. Do not permanently add `/etc/hosts` entries on every Pod to bypass Kubernetes service discovery; a fixed pod IP can change upon reschedule.
 
-### Bước 4: Tiêu chí phục hồi
+### Step 4: Recovery Criteria
 
-- Query DNS thành công từ app runtime, trả đúng Service/LB IP.
-- TCP tới **đúng port** có phản hồi.
-- TLS/AMQP login thành công, producer/consumer vận hành trở lại.
-- Business pending age/backlog giảm và events được đối soát.
+- DNS query succeeds from the app runtime, returning the right Service/LB IP.
+- TCP to the **right port** responds.
+- TLS/AMQP login succeeds; producers/consumers resume operating.
+- Business pending age/backlog decreases and events are reconciled.
 
-**Không kết thúc incident chỉ khi `nslookup` thành công.**
+**Do not close the incident merely because `nslookup` succeeds.**
 
-## 31. Runbook B — TCP connection refused ngay lập tức
+## 31. Runbook B — Immediate TCP Connection Refused
 
-**Triệu chứng:** `java.net.ConnectException: Connection refused`.
+**Symptom:** `java.net.ConnectException: Connection refused`.
 
-### Bước 1: Chụp evidence
+### Step 1: Capture Evidence
 
-- Host/port và protocol ứng dụng thực dùng.
-- Resolved IP và subnet/zone.
-- Error từ nhiều app instances hay một Pod?
-- Kết quả `nc -vz -w 3` từ cùng source.
-- Listener status và broker startup logs cùng timestamp.
-- LB/Service target mapping và health.
+- Host/port and protocol actually used by the app.
+- Resolved IP and subnet/zone.
+- Error occurring across multiple app instances or a single Pod?
+- Result of `nc -vz -w 3` from the same source.
+- Listener status and broker startup logs at the same timestamp.
+- LB/Service target mapping and health.
 
-### Bước 2: Cây quyết định
+### Step 2: Decision Tree
 
 ```mermaid
 flowchart TD
@@ -1251,59 +1251,59 @@ flowchart TD
     V --> TEST[Retest TCP then TLS then AMQP and SLO]
 ```
 
-### Bước 3: Hành động theo nguyên nhân
+### Step 3: Actions by Cause
 
-| Bằng chứng | Hành động ưu tiên |
+| Evidence | Priority Action |
 | --- | --- |
-| App dùng 5672, broker chỉ bật TLS 5671 | Sửa client endpoint/TLS; không tự bật plaintext |
-| Broker process crash trước listener | Sửa nguyên nhân boot; bảo vệ data directory |
-| Port 5671 đã bị process khác chiếm | Đối chiếu listener conflicts, không kill tùy tiện |
-| Service port map vào targetPort sai | Sửa manifest qua owner/operator |
-| 1/3 backend LB bị refused | Loại backend lỗi theo quy trình, điều tra riêng node đó |
-| Listener bind loopback | Sửa binding/interface trong mạng tin cậy + firewall |
-| Pod chưa Ready khi rolling | Khắc phục readiness/endpoint reconciliation |
-| Firewall REJECT trên đường đi | Sửa policy scoped, không mở Internet-wide |
+| App uses 5672, broker only enables TLS 5671 | Fix client endpoint/TLS; do not re-enable plaintext arbitrarily |
+| Broker process crashes before listener starts | Fix boot cause; protect data directory |
+| Port 5671 occupied by another process | Resolve listener conflict; do not kill processes arbitrarily |
+| Service port maps to wrong `targetPort` | Fix manifest via owner/operator |
+| 1/3 LB backend returns refused | Drain/remove bad backend per procedure, investigate that node separately |
+| Listener bound to loopback | Fix interface binding on trusted network + firewall |
+| Pod not Ready during rolling update | Fix readiness/endpoint reconciliation |
+| Firewall REJECT on the path | Fix scoped policy; do not open Internet-wide |
 
-### Bước 4: Điều kiện đóng
+### Step 4: Closure Criteria
 
-TCP connect thành công **ổn định trên các endpoints dự định**; AMQPS/AMQP auth thành công; worker consumers đăng ký; publisher confirms và consumer business commits đáp ứng SLO. Nếu vẫn có in-doubt events, cần xử lý trong outbox/ledger.
+TCP connect succeeds **consistently across intended endpoints**; AMQPS/AMQP auth succeeds; worker consumers register; publisher confirms and consumer business commits meet SLO. Any remaining in-doubt events must be reconciled in the outbox/ledger.
 
-## 32. Runbook C — TCP connect timed out
+## 32. Runbook C — TCP Connect Timed Out
 
-**Triệu chứng:** `java.net.SocketTimeoutException: connect timed out` hoặc Netcat không nhận phản hồi đúng thời hạn.
+**Symptom:** `java.net.SocketTimeoutException: connect timed out` or Netcat receives no reply within timeout.
 
-### Tìm khác biệt với refused
+### Spotting Differences from Refused
 
-- Refused thường là phản hồi chủ động/nhanh; timeout là **thiếu phản hồi kịp thời**.
-- Timeout không chứng minh service có listener hoặc không có listener.
-- Nếu ping/ICMP fail, chưa đủ chứng minh TCP fail vì nhiều mạng chặn ICMP.
-- Chỉ một region/AZ fail → xem route, NACL, security group hoặc LB target.
-- Mọi endpoints fail từ một app namespace → xem egress/NetworkPolicy/CNI.
-- Node dùng resource exhaustion có thể accept rất chậm; xem CPU/load, TCP backlog và alarms.
+- Refused is typically a fast/active rejection; timeout is a **lack of timely response**.
+- Timeout proves neither that a service has a listener nor that it lacks one.
+- If ping/ICMP fails, that does not prove TCP failed because many networks block ICMP.
+- Only one region/AZ fails → inspect route, NACL, security group, or LB target.
+- All endpoints fail from one app namespace → inspect egress/NetworkPolicy/CNI.
+- A resource-exhausted node can accept very slowly; check CPU/load, TCP backlog, and alarms.
 
-### Trình tự
+### Sequence
 
-1. Từ app runtime, lưu DNS A/AAAA và resolved IPs.
-2. Test `nc`/`Test-NetConnection` trên từng IP:port với timeout.
-3. So với một **known-good source** cùng network policy nếu có.
-4. Kiểm tra OS/LB/security-group flow logs và deny events.
-5. Kiểm tra listener ở target, network interfaces và route.
-6. Kiểm tra thay đổi cấu hình hoặc cloud maintenance gần đây.
-7. Sửa đúng hop bị drop và retest.
-8. Sau TCP PASS, tiếp tục TLS/AMQP/business tests.
+1. From the app runtime, record DNS A/AAAA and resolved IPs.
+2. Test `nc`/`Test-NetConnection` on each IP:port with a timeout.
+3. Compare against a **known-good source** under the same network policy if available.
+4. Check OS/LB/security-group flow logs and deny events.
+5. Check listeners on the target, network interfaces, and routes.
+6. Check recent configuration changes or cloud maintenance.
+7. Fix the exact hop dropping packets and retest.
+8. Once TCP PASSES, proceed to TLS/AMQP/business tests.
 
-### Không nên làm
+### What Not to Do
 
-- Tăng `connection-timeout` từ 5 giây lên 5 phút chỉ để che route lỗi.
-- Tạo vòng lặp reconnect hàng trăm lần/giây.
-- Đổi user/password khi TCP chưa connect.
-- Tắt NetworkPolicy hoặc security group toàn cụm vì một Pod không tới broker.
+- Increase `connection-timeout` from 5 seconds to 5 minutes just to mask a broken route.
+- Create a reconnect loop running hundreds of times per second.
+- Change username/password before TCP even connects.
+- Disable NetworkPolicy or security groups cluster-wide because one Pod cannot reach the broker.
 
-## 33. Runbook D — TLS thành công ở TCP nhưng AMQP không vào được
+## 33. Runbook D — TCP Succeeds but TLS Prevents AMQP Entry
 
-**Triệu chứng:** `SSLHandshakeException`, `PKIX path building failed`, `wrong version number`, handshake reset, cert hostname mismatch.
+**Symptoms:** `SSLHandshakeException`, `PKIX path building failed`, `wrong version number`, handshake reset, cert hostname mismatch.
 
-### Phân loại
+### Classification
 
 ```text
 TCP OK, TLS fail:
@@ -1321,7 +1321,7 @@ TCP OK, TLS OK, AMQP fail:
   -> stale route/backend/application limits
 ```
 
-### Test an toàn
+### Safe Test
 
 ```bash
 openssl s_client \
@@ -1330,98 +1330,98 @@ openssl s_client \
   -CAfile /etc/ssl/certs/rabbitmq-ca.pem \
   -verify_return_error </dev/null
 
-# Kiểm tra listener được broker khai báo:
+# Check listeners declared by the broker:
 rabbitmq-diagnostics -q listeners
 ```
 
-Không đưa private key vào issue tracker. Với mTLS, chạy test từ approved tool có credential client phù hợp, hạn chế sao chép key. Nếu Java báo `PKIX` còn OpenSSL thành công, hai bên có thể sử dụng **truststore khác nhau**; kiểm tra Java runtime truststore và configured CA path.
+Never put private keys in an issue tracker. For mTLS, run tests from an approved tool with appropriate client credentials while minimizing key copying. If Java reports `PKIX` while OpenSSL succeeds, the two may use **different truststores**; check the Java runtime truststore and configured CA path.
 
-### Kiểm chứng sau sửa
+### Post-Fix Verification
 
-1. TLS certificate hostname/CA verify PASS.
-2. AMQP 0-9-1 login PASS.
-3. Publisher confirms/mandatory returns và listener ACK hoạt động.
-4. Alert certificate expiration và rotation plan được cập nhật.
-5. Không còn clients tạm bật insecure trust-all.
+1. TLS certificate hostname/CA verification PASSES.
+2. AMQP 0-9-1 login PASSES.
+3. Publisher confirms/mandatory returns and listener ACK work.
+4. Certificate expiration alerts and rotation plan are updated.
+5. No clients are left temporarily running insecure `trust-all`.
 
-## 34. Runbook E — AMQP authentication hoặc vhost bị từ chối
+## 34. Runbook E — AMQP Authentication or Vhost Denied
 
-**Triệu chứng:** `ACCESS_REFUSED` trong AMQP startup, login không thành công dù TCP và TLS OK.
+**Symptom:** `ACCESS_REFUSED` during AMQP startup; login fails even though TCP and TLS are OK.
 
-### Kiểm tra theo thứ tự
+### Ordered Checks
 
-1. Ứng dụng đang kết nối **đúng môi trường** hay DNS trỏ nhầm staging?
-2. Vhost có tồn tại không, user có permission trong vhost?
-3. Secret manager đã cấp đúng username/password key và version?
-4. Ứng dụng đã load secret mới sau rotation chưa?
-5. RabbitMQ authentication backend có khỏe không?
-6. User có bị disabled hoặc bị thay authentication mechanism không?
-7. Nếu dùng OAuth/JWT, token expired/audience/scope đúng?
-8. Nếu dùng mTLS/x509 auth, SAN/identity mapping đúng policy không?
-9. Broker logs có auth failure cùng timestamp/client IP?
-10. Đã tới được AMQP connection stage hay lỗi chỉ là passive declare/channel permission?
+1. Is the app connecting to the **right environment**, or did DNS point to staging by mistake?
+2. Does the vhost exist, and does the user have permissions in that vhost?
+3. Did the secret manager provide the right username/password key and version?
+4. Has the app loaded the new secret after rotation?
+5. Is the RabbitMQ authentication backend healthy?
+6. Was the user disabled or its authentication mechanism changed?
+7. If using OAuth/JWT, are token expiration/audience/scopes valid?
+8. If using mTLS/x509 auth, do SAN/identity mappings match policy?
+9. Do broker logs show auth failures at the same timestamp/client IP?
+10. Did it pass AMQP connection stage and fail only on passive declare/channel permissions?
 
-### Phục hồi an toàn
+### Safe Recovery
 
-- Sửa secret reference/identity/vhost permissions đúng scope.
-- Nếu xoay password, dùng overlap/dual identity khi phù hợp để không gây disconnect đồng loạt.
-- Rollout Java/Spring apps theo nấc, đo login successes/denials.
-- Không vô hiệu remote guest restriction hoặc cấp administrator cho application.
-- Không đặt `.*` cho mọi configure/write/read chỉ để tránh lỗi.
-- Không đăng password/URI lên log để so sánh.
+- Fix secret reference/identity/vhost permissions within proper scope.
+- When rotating passwords, use overlap/dual identities where appropriate to avoid mass disconnects.
+- Roll out Java/Spring apps in stages and monitor login successes/denials.
+- Do not disable remote `guest` restriction or grant `administrator` to applications.
+- Do not set `.*` for all configure/write/read permissions just to bypass errors.
+- Do not print passwords/URIs into logs for comparison.
 
-### Khi login PASS nhưng declare FAIL
+### When Login PASSES but Declare FAILS
 
-Lỗi có thể là **channel-level** `ACCESS_REFUSED`/`PRECONDITION_FAILED` vì topology hoặc permission, khác `connection.close` tại login. Kiểm tra `RabbitAdmin`, queue arguments bất biến và owner của topology; không tạo queue mới cùng tên khác type để “chữa” nhanh.
+The error may be a **channel-level** `ACCESS_REFUSED`/`PRECONDITION_FAILED` due to topology or permissions, different from `connection.close` at login. Inspect `RabbitAdmin`, immutable queue arguments, and topology ownership; do not create a new queue with the same name and different type as a quick fix.
 
-## 35. Runbook F — Broker khởi động lại, cụm có nguy cơ mất quorum
+## 35. Runbook F — Broker Restarts, Cluster Risks Losing Quorum
 
-**Triệu chứng:** sau node restart, một số clients gặp refused hoặc timeout; các clients khác login OK nhưng publish confirm lag hoặc quorum queue unavailable.
+**Symptom:** after a node restart, some clients encounter refused or timeout; other clients log in OK, but publish confirms lag or quorum queues are unavailable.
 
-### Bước 1: kiểm tra tập lỗi
+### Step 1: Check the Failure Scope
 
-- Node nào đang boot, node nào đã online?
-- AMQP listeners nào đã mở?
-- Quorum queue target có bao nhiêu online members, leader ở node nào?
-- Node đang offline có giữ replica quan trọng không?
-- Cluster có partitions, memory/disk alarms không?
-- PVC/data dir/node name có giữ nguyên sau pod reschedule?
-- Có rolling upgrade/operator reconciliation diễn ra không?
+- Which nodes are booting, and which are online?
+- Which AMQP listeners have opened?
+- How many online members does the target quorum queue have, and which node holds the leader?
+- Is the offline node holding a critical replica?
+- Does the cluster have partitions or memory/disk alarms?
+- Were PVC/data dir/node name preserved after pod rescheduling?
+- Is a rolling upgrade/operator reconciliation underway?
 
-### Bước 2: chặn hành động làm tệ hơn
+### Step 2: Prevent Actions That Make Things Worse
 
-- **Dừng rolling restart** nếu critical queue còn 2/3 members, chưa chắc an toàn để dừng node tiếp.
-- Không sửa Erlang cookie trên một node tùy ý.
-- Không reset queue cluster membership hoặc xóa PVC.
-- Không purge queues backlog.
-- Giữ outbox producer và consumer idempotency trong thời gian reconnect.
-- Không lấy TCP listener làm phép đo duy nhất của quorum.
+- **Stop rolling restarts** if a critical queue has 2/3 members and it is unsafe to stop another node.
+- Do not arbitrarily edit the Erlang cookie on a single node.
+- Do not reset queue cluster membership or delete PVCs.
+- Do not purge backlogged queues.
+- Keep producer outbox and consumer idempotency active during reconnection.
+- Do not use TCP listener status as the sole measure of quorum.
 
-### Bước 3: khôi phục
+### Step 3: Recovery
 
-Khôi phục node/network/storage/quorum members theo runbook version cụ thể. Khi đa số members đã online, test publisher confirms, consumer ACK-after-business-COMMIT và backlog drain. Các attempt `IN_DOUBT` phải đối soát cùng stable logical event ID.
+Restore nodes/network/storage/quorum members per the version-specific runbook. Once a majority of members are online, test publisher confirms, consumer ACK-after-business-COMMIT, and backlog draining. Reconcile `IN_DOUBT` attempts using the stable logical event ID.
 
-### Bước 4: tiêu chí hoàn thành
+### Step 4: Completion Criteria
 
-Cluster stable, queue majority/leader online; các AMQP endpoints dự định phục vụ được; publisher returns/NACK/IN_DOUBT trở về baseline; consumers commit thành công và event ledger không có IDs chưa được giải thích.
+Cluster is stable, queue majority/leader is online; intended AMQP endpoints serve traffic; publisher returns/NACK/`IN_DOUBT` return to baseline; consumers commit successfully and the event ledger has no unexplained IDs.
 
-## 36. Một bảng điều phối giữa đội phát triển và vận hành
+## 36. Coordination Table Between Development and Operations Teams
 
-| Bước hỏng | Đội ưu tiên | Bằng chứng cần chuyển | Hành động không thuộc bước đó |
+| Failing Step | Primary Team | Evidence to Hand Off | Action Out of Scope for That Step |
 | --- | --- | --- | --- |
-| DNS | Platform/network/K8s owner | Source namespace, FQDN, DNS response, TTL | Không giao queue migration |
-| TCP refused | Broker platform + network/LB | Resolved IP, port, listener/Service mapping, RST | Không yêu cầu DBA sửa transaction |
-| TCP timeout | Network/security/CNI | Route, NetworkPolicy, flow logs, affected AZs | Không reset node/data dir |
-| TLS handshake | Platform/security/app | CA fingerprint, SAN, TLS version, redacted logs | Không tắt TLS toàn cục |
-| AMQP auth/vhost | IAM/platform/app owner | User alias, vhost, auth failure, secret version | Không mở `guest` remote |
-| Channel declare | Topology/platform/app | Queue type/args, vhost, permission, close reason | Không xóa queue chứa dữ liệu |
-| Queue quorum | RabbitMQ/SRE | Per-queue leader/members, node status | Không restart mọi node |
-| Publisher return | Application/topology | Exchange/key/mandatory return, event ID | Không coi TCP issue |
-| Consumer processing | Application/DB/downstream | ACK rate, ready/unacked, errors, ledger | Không purge backlog |
+| DNS | Platform/network/K8s owner | Source namespace, FQDN, DNS response, TTL | Do not assign queue migration |
+| TCP refused | Broker platform + network/LB | Resolved IP, port, listener/Service mapping, RST | Do not ask DBA to fix transactions |
+| TCP timeout | Network/security/CNI | Route, NetworkPolicy, flow logs, affected AZs | Do not reset node/data dir |
+| TLS handshake | Platform/security/app | CA fingerprint, SAN, TLS version, redacted logs | Do not disable TLS globally |
+| AMQP auth/vhost | IAM/platform/app owner | User alias, vhost, auth failure, secret version | Do not open `guest` remotely |
+| Channel declare | Topology/platform/app | Queue type/args, vhost, permission, close reason | Do not delete queue holding data |
+| Queue quorum | RabbitMQ/SRE | Per-queue leader/members, node status | Do not restart all nodes |
+| Publisher return | Application/topology | Exchange/key/mandatory return, event ID | Do not treat as a TCP issue |
+| Consumer processing | Application/DB/downstream | ACK rate, ready/unacked, errors, ledger | Do not purge backlog |
 
-**Escalation có thể cần nhiều đội**, nhưng luôn có một incident owner/timeline duy nhất. Hạn chế lặp các lệnh có thể thay đổi state trong lúc nhiều người cùng xử lý.
+**Escalation may involve multiple teams**, but there must always be a single incident owner/timeline. Avoid repeating state-mutating commands while multiple people are troubleshooting simultaneously.
 
-## 37. Sơ đồ quyết định một trang cho on-call
+## 37. One-Page Decision Flowchart for On-Call
 
 ```mermaid
 flowchart TD
@@ -1443,28 +1443,28 @@ flowchart TD
     RET --> DONE[Check consumer ACK after business COMMIT + SLO]
 ```
 
-Nếu người trực không biết root cause, không nên gắn nhãn “RabbitMQ refused” rồi restart. Ghi nguyên văn lỗi và loại nó vào một nhánh dựa trên evidence.
+If the on-call engineer does not know the root cause, do not label it "RabbitMQ refused" and restart. Record the exact error text and classify it into a branch based on evidence.
 
-## 38. Giám sát để phát hiện lỗi trước khi người dùng báo
+## 38. Monitoring to Detect Failures Before Users Report Them
 
-Giám sát đa tầng:
+Multi-layer monitoring:
 
-| Metric/quan sát | Nguồn | Ý nghĩa |
+| Metric / Observation | Source | Meaning |
 | --- | --- | --- |
-| DNS resolution time/error | App/client synthetic monitor | Hostname không resolve/chậm |
-| TCP connect failure by category | App-side telemetry | Refused vs timeout theo endpoint |
+| DNS resolution time/error | App/client synthetic monitor | Hostname fails to resolve / slow |
+| TCP connect failure by category | App-side telemetry | Refused vs timeout per endpoint |
 | TLS handshake failures | Java/Proxy/Broker logs | CA/cert/protocol/mTLS |
-| AMQP authentication failures | RabbitMQ logs/Management/API khi có | Sai user/vhost/token |
+| AMQP authentication failures | RabbitMQ logs/Management/API if available | Wrong user/vhost/token |
 | Connections opened/closed rate | RabbitMQ + app | Connection churn/reconnect storm |
-| Active AMQP listeners | RabbitMQ diagnostics/health | Cổng configured đang listen |
-| Node restarts/crashes | Systemd/K8s/operator | Startup hoặc rollout instability |
+| Active AMQP listeners | RabbitMQ diagnostics/health | Configured ports are listening |
+| Node restarts/crashes | Systemd/K8s/operator | Startup or rollout instability |
 | Queue ready/unacked, consumers | RabbitMQ queue metrics | Downstream throughput/backlog |
-| Per-queue quorum online members | RabbitMQ quorum health hoặc collector có kiểm soát | Data-plane queue availability |
+| Per-queue quorum online members | RabbitMQ quorum health or controlled collector | Data-plane queue availability |
 | Publisher confirm timeouts/returns | Producer metrics | Publish/routing reliability |
 | Consumer commit/ACK latency | App + broker metrics | End-to-end processing |
-| Prometheus `up` | Scrape target | **Metrics exporter reachable**, không chứng minh AMQP healthy |
+| Prometheus `up` | Scrape target | **Metrics exporter reachable**, does not prove AMQP healthy |
 
-### Mẫu custom application counter
+### Sample Custom Application Counters
 
 ```text
 app_rabbitmq_connection_attempts_total{
@@ -1479,9 +1479,9 @@ app_rabbitmq_publish_outcomes_total{
 }
 ```
 
-Các tên metric trên là **minh họa do ứng dụng tự instrument**, không phải RabbitMQ exporter có sẵn. Labels `stage`/`result` có tập giá trị nhỏ; **không gắn raw hostname chứa tenant ID, event ID, password hoặc exception message** làm label.
+These metric names are **illustrative application-instrumented examples**, not built-in RabbitMQ exporter series. Labels `stage`/`result` have small value sets; **never attach raw hostnames containing tenant IDs, event IDs, passwords, or exception messages** as labels.
 
-### Ví dụ PromQL theo tỷ lệ lỗi kết nối
+### PromQL Example for Connection Failure Ratio
 
 ```promql
 sum by (service, environment) (
@@ -1499,144 +1499,144 @@ clamp_min(
 > 0.05
 ```
 
-Đây là ngưỡng **minh họa 5%**; thêm minimum-traffic condition và `for` thích hợp với SLO để tránh noise khi chỉ có 1 attempt. Nếu mất scrape, series có thể biến mất; cần alert riêng cho telemetry targets.
+This is an **illustrative 5% threshold**; add a minimum-traffic condition and appropriate `for` window per SLO to avoid noise on a single attempt. If scraping fails, series may vanish; configure a separate alert for telemetry targets.
 
-### Không alert theo một tỷ lệ “TCP refused” mà bỏ qua business impact
+### Do Not Alert on a "TCP Refused" Ratio While Ignoring Business Impact
 
-Trong rolling restart có kiểm soát, một vài failed attempts có thể chấp nhận được nếu clients reconnect và business SLO vẫn đạt. Ngược lại, lỗi 1% trên luồng giao dịch rất quan trọng vẫn có thể đáng page. Kết hợp latency/error budget, unpublished outbox age và oldest pending event age để lựa chọn severity.
+During a controlled rolling restart, a few failed attempts may be acceptable if clients reconnect and the business SLO still holds. Conversely, a 1% error rate on a critical payment flow may still warrant paging. Combine latency/error budget, unpublished outbox age, and oldest pending event age to choose severity.
 
-## 39. Lệnh và phép thử thường gây nhầm kết quả
+## 39. Commands and Tests That Commonly Mislead Results
 
-| Lệnh/thao tác | Đúng khi dùng để | Kết luận sai cần tránh |
+| Command / Action | Appropriate Use | Misleading Conclusion to Avoid |
 | --- | --- | --- |
-| `ping rabbitmq.internal` | Kiểm tra ICMP/resolve tùy môi trường | “ICMP fail → TCP 5671 fail” |
-| `nslookup` | Kiểm tra DNS từ nguồn gọi | “DNS PASS → broker đã boot” |
-| `nc -z host 5671` | TCP connect handshake | “TCP PASS → auth/quorum OK” |
-| `openssl s_client` | TLS certificate/handshake | “TLS PASS → AMQP accepted” |
-| `curl http://host:15672` | HTTP Management endpoint | “HTTP PASS → AMQP 5672 OK” |
-| `rabbitmq-diagnostics ping` | Erlang node reachable cho CLI | “Java app từ namespace khác sẽ connect OK” |
-| `rabbitmq-diagnostics listeners` | Broker listener state | “LB mapping và network path đúng” |
-| `kubectl get pods` | Container/pod lifecycle | “Queue majority và consumer đã xử lý” |
-| `kubectl get svc` | Service mapping | “Service có ready endpoints” |
-| `kubectl get endpointslice` | Backend discovery | “Client TLS/AMQP handshake OK” |
-| `rabbitmqctl cluster_status` | Node membership/status | “Mọi queue có quorum members đầy đủ” |
-| `rabbitmq-queues quorum_status` | Quorum membership/leader của queue | “Không có producer in-doubt” |
-| Java `factory.newConnection()` | AMQP login/session | “Message đã đến queue đúng” |
-| Publisher confirm | Broker confirm theo contract | “Consumer business effect đã commit” |
+| `ping rabbitmq.internal` | Check ICMP/resolution depending on env | "ICMP fail → TCP 5671 fail" |
+| `nslookup` | Check DNS from the calling source | "DNS PASS → broker has booted" |
+| `nc -z host 5671` | TCP connect handshake | "TCP PASS → auth/quorum OK" |
+| `openssl s_client` | TLS certificate/handshake | "TLS PASS → AMQP accepted" |
+| `curl http://host:15672` | HTTP Management endpoint | "HTTP PASS → AMQP 5672 OK" |
+| `rabbitmq-diagnostics ping` | Erlang node reachable for CLI | "Java app from another namespace will connect OK" |
+| `rabbitmq-diagnostics listeners` | Broker listener state | "LB mapping and network path are right" |
+| `kubectl get pods` | Container/pod lifecycle | "Queue majority and consumer processing work" |
+| `kubectl get svc` | Service mapping | "Service has ready endpoints" |
+| `kubectl get endpointslice` | Backend discovery | "Client TLS/AMQP handshake is OK" |
+| `rabbitmqctl cluster_status` | Node membership/status | "All queues have full quorum members" |
+| `rabbitmq-queues quorum_status` | Queue quorum membership/leader | "No producer is in-doubt" |
+| Java `factory.newConnection()` | AMQP login/session | "Messages reached the right queue" |
+| Publisher confirm | Broker confirm per contract | "Consumer business effect committed" |
 
-**Đi từ phép thử rẻ/read-only tới phép thử sâu và có side effect**, thu evidence trước khi thay đổi config.
+**Progress from cheap/read-only checks to deeper checks with side effects**, collecting evidence before altering configuration.
 
-## 40. Thực hành có kiểm soát: tái tạo từng loại lỗi
+## 40. Controlled Hands-On Practice: Reproducing Each Error Type
 
-**Môi trường bắt buộc:** RabbitMQ **lab riêng**, vhost/queue chuyên dụng, application test không chứa dữ liệu thật. Không sử dụng tài khoản production, không sửa DNS/firewall/pod của cluster dùng chung và không làm chaos test trên production chưa được phê duyệt.
+**Mandatory environment:** A **dedicated RabbitMQ lab**, dedicated vhost/queues, and test applications without real data. Never use production accounts, modify DNS/firewall/pods on a shared cluster, or run unapproved chaos tests in production.
 
-### Chuẩn bị
+### Preparation
 
-- Một RabbitMQ broker lab có listener plaintext 5672 hoặc TLS 5671 theo cấu hình.
-- Một producer Java hoặc Spring Boot, một consumer test.
-- Một exchange `diag.events`, queue `diag.q`, binding key `diag.test`.
-- Hai hostname test: hostname đúng và hostname cố ý không tồn tại.
-- Công cụ `getent`/`nslookup`/`nc` hoặc PowerShell, RabbitMQ diagnostics và logs.
-- Message ID cố định theo logical event, consumer dedup ledger, publisher confirms và manual/Spring AUTO ACK.
-- Logging đã redacted, không có password/PII.
+- A lab RabbitMQ broker with plaintext listener 5672 or TLS 5671 configured.
+- A Java or Spring Boot producer and a test consumer.
+- An exchange `diag.events`, queue `diag.q`, binding key `diag.test`.
+- Two test hostnames: valid hostname and intentionally non-existent hostname.
+- Tools `getent`/`nslookup`/`nc` or PowerShell, RabbitMQ diagnostics, and logs.
+- Stable logical event message IDs, consumer dedup ledger, publisher confirms, and manual/Spring AUTO ACK.
+- Redacted logging with no passwords/PII.
 
-### Kịch bản 1 — DNS lỗi
+### Scenario 1 — DNS Failure
 
-1. Cấu hình hostname test không tồn tại, ví dụ `rmq-does-not-exist.invalid`.
-2. Chạy Java diagnostic một lần; ghi root cause.
-3. Xác minh `getent`/`nslookup` từ container.
-4. Sửa endpoint bằng hostname đúng; xác nhận chuyển từ DNS FAIL sang TCP test.
+1. Configure a non-existent test hostname, e.g., `rmq-does-not-exist.invalid`.
+2. Run the Java diagnostic once; record the root cause.
+3. Verify `getent`/`nslookup` from the container.
+4. Fix the endpoint with the real hostname; confirm transition from DNS FAIL to TCP test.
 
-**Kỳ vọng:** lỗi name resolution; không gửi AMQP frames. Không cần thay broker credentials.
+**Expected:** name resolution failure; no AMQP frames sent. No need to touch broker credentials.
 
-### Kịch bản 2 — TCP refused vì port không có listener
+### Scenario 2 — TCP Refused Because Port Has No Listener
 
-1. Chỉ ở lab, chọn port **không được broker listen**, ví dụ `rabbitmq.lab:5689`.
-2. Chạy `nc` và Java `Socket.connect`.
-3. Dùng `rabbitmq-diagnostics listeners` chứng minh không có 5689.
-4. Sửa port đúng, test TCP và AMQP lại.
+1. In the lab only, pick a port **not listened on by the broker**, e.g., `rabbitmq.lab:5689`.
+2. Run `nc` and Java `Socket.connect`.
+3. Use `rabbitmq-diagnostics listeners` to prove 5689 is absent.
+4. Fix the port and retest TCP and AMQP.
 
-**Kỳ vọng:** thường `Connection refused` (trường hợp firewall/hạ tầng có thể chuyển thành timeout); không phải `ACCESS_REFUSED`.
+**Expected:** usually `Connection refused` (firewalls/infrastructure may turn it into a timeout); not `ACCESS_REFUSED`.
 
-### Kịch bản 3 — TCP timeout
+### Scenario 3 — TCP Timeout
 
-1. Trong lab được phép, cấu hình NetworkPolicy/firewall **scoped** chặn riêng đường tới broker theo mode DROP.
-2. Ghi time-to-failure và so sánh với refused.
-3. Khôi phục policy; xác nhận route hoạt động.
-4. Không disable NetworkPolicy toàn cluster.
+1. In an authorized lab, configure a **scoped** NetworkPolicy/firewall blocking only the path to the broker in DROP mode.
+2. Record time-to-failure and compare against refused.
+3. Restore the policy; verify the route works.
+4. Never disable NetworkPolicy cluster-wide.
 
-**Kỳ vọng:** client connect timeout theo hạ tầng/OS; không suy rằng mọi network luôn trả cùng exception.
+**Expected:** client connect timeout per infra/OS; do not assume every network always returns the same exception.
 
-### Kịch bản 4 — TLS/plaintext mismatch
+### Scenario 4 — TLS/Plaintext Mismatch
 
-1. Dùng TLS client connect tới 5672 plaintext của lab.
-2. Ghi TLS error và server logs.
-3. Đổi sang 5671 TLS listener có certificate hợp lệ/truststore đúng.
-4. Xác minh `openssl s_client` rồi AMQP login.
+1. Connect with a TLS client to lab plaintext port 5672.
+2. Record the TLS error and server logs.
+3. Switch to TLS listener 5671 with a valid certificate/truststore.
+4. Verify with `openssl s_client` and then AMQP login.
 
-**Kỳ vọng:** TLS handshake error ở cấu hình sai; không được bật `trust-all` để che mismatch.
+**Expected:** TLS handshake error on the misconfigured port; never enable `trust-all` to hide a mismatch.
 
-### Kịch bản 5 — AMQP login bị từ chối
+### Scenario 5 — AMQP Login Denied
 
-1. Sử dụng user lab với password sai hoặc vhost không được cấp.
-2. Xác minh DNS/TCP/TLS vẫn PASS.
-3. Đọc AMQP auth failure log; không ghi password.
-4. Sửa user/permission đúng scope, test login và routing.
+1. Use a lab user with a wrong password or an unauthorized vhost.
+2. Verify DNS/TCP/TLS still PASS.
+3. Read AMQP auth failure logs without logging the password.
+4. Fix user/permissions within proper scope; retest login and routing.
 
-**Kỳ vọng:** lỗi auth/vhost **sau** khi TCP established; không phải connect refused.
+**Expected:** auth/vhost error **after** TCP is established; not connect refused.
 
-### Kịch bản 6 — Broker chưa sẵn sàng sau restart
+### Scenario 6 — Broker Not Ready After Restart
 
-1. Restart **broker lab đơn node** hoặc một node staging đã được phê duyệt.
-2. Quan sát process/container status, `listeners`, logs và TCP probe theo thời gian.
-3. Ghi thời gian từ process start tới first successful AMQP login.
-4. Kiểm tra producer recovery/backoff và consumer registration.
-5. Nếu cluster staging quorum, chỉ dừng node được chứng minh an toàn; không thực hiện nếu không có runbook.
+1. Restart a **single-node lab broker** or an approved staging node.
+2. Observe process/container status, `listeners`, logs, and TCP probes over time.
+3. Record the duration from process start to first successful AMQP login.
+4. Check producer recovery/backoff and consumer registration.
+5. For a staging quorum cluster, stop a node only if proven safe; never proceed without a runbook.
 
-**Kỳ vọng:** có thể thấy refusal/timeout tạm thời trước listener, sau đó recover; không đòi business SLA chỉ từ Pod Running.
+**Expected:** temporary refusals/timeouts before listener startup, followed by recovery; do not expect business SLA solely from Pod Running.
 
-### Kịch bản 7 — AMQP OK nhưng queue unavailable
+### Scenario 7 — AMQP OK but Queue Unavailable
 
-1. Chỉ trong cluster staging, ngừng đủ quorum members của queue test để mất majority **theo kế hoạch phục hồi đã duyệt**.
-2. Kiểm tra TCP/AMQP login vẫn có thể PASS ở một số nodes.
-3. Quan sát publisher confirm outcomes, queue/quorum status và consumer behavior.
-4. Phục hồi majority, đối soát messages/event IDs.
-5. Không reset/force recovery trong bài thực hành.
+1. In a staging cluster only, stop enough quorum members of the test queue to lose majority **under an approved recovery plan**.
+2. Verify TCP/AMQP login may still PASS on some nodes.
+3. Observe publisher confirm outcomes, queue/quorum status, and consumer behavior.
+4. Restore majority and reconcile messages/event IDs.
+5. Never run reset/force recovery in this exercise.
 
-**Kỳ vọng:** làm rõ sự khác biệt giữa broker listener và queue availability.
+**Expected:** clarifies the difference between broker listener availability and queue availability.
 
-### Kịch bản 8 — Kubernetes wrong Service targetPort
+### Scenario 8 — Kubernetes Wrong Service targetPort
 
-1. Trong namespace lab, tạo Service thử nghiệm với `targetPort` không có listener.
-2. Xem DNS/EndpointSlice và `nc`.
-3. Sửa targetPort theo listener; xác minh client.
-4. Không sửa operator-managed production Service.
+1. In a lab namespace, create a test Service with a `targetPort` that has no listener.
+2. Inspect DNS/EndpointSlice and `nc`.
+3. Fix `targetPort` to match the listener; verify the client.
+4. Never modify an operator-managed production Service.
 
-**Kỳ vọng:** DNS có thể PASS nhưng TCP FAIL vì mapping; nguyên nhân không nằm ở Java password.
+**Expected:** DNS may PASS while TCP FAILS due to mapping; the cause is not the Java password.
 
-## 41. Bảng nghiệm thu từng phép thử
+## 41. Acceptance Matrix for Each Test
 
-| Test | DNS | TCP | TLS | AMQP | Queue/business | Kỳ vọng |
+| Test | DNS | TCP | TLS | AMQP | Queue/Business | Expected |
 | --- | --- | --- | --- | --- | --- | --- |
-| Healthy plaintext lab | PASS | PASS | N/A | PASS | PASS | Publish/consume test thành công |
+| Healthy plaintext lab | PASS | PASS | N/A | PASS | PASS | Publish/consume test succeeds |
 | Unknown hostname | FAIL | Not reached | Not reached | Not reached | Not reached | `UnknownHostException` |
-| Wrong non-listening port | PASS | Refused hoặc hạ tầng timeout | Not reached | Not reached | Not reached | `ConnectException`/timeout |
-| Firewall DROP | PASS | Timeout thường gặp | Not reached | Not reached | Not reached | Chẩn đoán network |
+| Wrong non-listening port | PASS | Refused or infra timeout | Not reached | Not reached | Not reached | `ConnectException`/timeout |
+| Firewall DROP | PASS | Common timeout | Not reached | Not reached | Not reached | Network diagnosis |
 | TLS to plaintext port | PASS | PASS | FAIL | Not reached | Not reached | Handshake fail |
 | Untrusted server CA | PASS | PASS | FAIL | Not reached | Not reached | PKIX/verify fail |
-| Bad password | PASS | PASS | PASS nếu dùng | FAIL | Not reached | `ACCESS_REFUSED` |
-| Wrong vhost permission | PASS | PASS | PASS nếu dùng | FAIL | Not reached | Access denied |
-| Queue declaration mismatch | PASS | PASS | PASS nếu dùng | Login PASS | FAIL at channel | `PRECONDITION_FAILED` |
-| Missing quorum queue majority | PASS | PASS | PASS nếu dùng | Login có thể PASS | Queue unavailable | Confirms/processing failure |
-| Wrong binding with mandatory | PASS | PASS | PASS nếu dùng | PASS | Unroutable | `basic.return` |
-| Broker startup incomplete | PASS tùy DNS | Fail có thể | Not reached | Not reached | Not reached | Startup evidence |
+| Bad password | PASS | PASS | PASS if used | FAIL | Not reached | `ACCESS_REFUSED` |
+| Wrong vhost permission | PASS | PASS | PASS if used | FAIL | Not reached | Access denied |
+| Queue declaration mismatch | PASS | PASS | PASS if used | Login PASS | FAIL at channel | `PRECONDITION_FAILED` |
+| Missing quorum queue majority | PASS | PASS | PASS if used | Login may PASS | Queue unavailable | Confirms/processing failure |
+| Wrong binding with mandatory | PASS | PASS | PASS if used | PASS | Unroutable | `basic.return` |
+| Broker startup incomplete | PASS per DNS | May fail | Not reached | Not reached | Not reached | Startup evidence |
 | Stale DNS one backend | PASS, wrong/stale IP | Intermittent fail | Variable | Variable | Variable | Per-IP diff |
 
-Không ép mọi test dùng cùng exception tuyệt đối; network/CNI/runtime có thể tạo các kiểu từ chối kết nối khác nhau khi port chưa sẵn sàng. Kết luận dựa vào **tầng nào PASS và tầng nào FAIL**, không chỉ tên exception.
+Do not force every test to produce the exact same exception; network/CNI/runtime differences can cause different connection rejections when a port is not ready. Base conclusions on **which layer PASSES and which layer FAILS**, not solely on the exception name.
 
-## 42. Bài tập xử lý sự cố theo dấu vết
+## 42. Trace-Based Troubleshooting Exercises
 
-### Tình huống A
+### Scenario A
 
 ```text
 Application:
@@ -1653,9 +1653,9 @@ Broker:
   listeners -> AMQP TLS on 5671 only
 ```
 
-**Phân tích:** lỗi port/TLS scheme, không phải DNS hoặc password. Sửa app dùng AMQPS cổng 5671 và trust CA/hostname đúng. Sau đó phải kiểm tra AMQP login và business flow.
+**Analysis:** port/TLS scheme mismatch, not DNS or password. Fix the app to use AMQPS on port 5671 with proper CA trust/hostname verification. Then verify AMQP login and business flow.
 
-### Tình huống B
+### Scenario B
 
 ```text
 Application:
@@ -1673,9 +1673,9 @@ Change:
   App pod was not restarted/reloaded
 ```
 
-**Phân tích:** khả năng cao app còn credential cũ khi reconnect. Xác minh secret reference/version và auth logs, rollout từng pod theo overlap plan. Không mở Management port hoặc thay firewall.
+**Analysis:** the app likely still holds old credentials on reconnect. Verify secret reference/version and auth logs, then roll out pods sequentially per the overlap plan. Do not open the Management port or alter the firewall.
 
-### Tình huống C
+### Scenario C
 
 ```text
 Pods:
@@ -1692,9 +1692,9 @@ Spring:
   publish confirm times out
 ```
 
-**Phân tích:** không phải một TCP refusal tổng quát, mà queue thiếu majority và storage/node readiness cần khôi phục. Không restart B, không xóa PVC C. Khôi phục members/majority và đối soát events.
+**Analysis:** not a general TCP refusal, but a queue lacking majority where storage/node readiness needs restoration. Do not restart B or delete C's PVC. Restore members/majority and reconcile events.
 
-### Tình huống D
+### Scenario D
 
 ```text
 Windows laptop:
@@ -1704,9 +1704,9 @@ Production pod:
   UnknownHostException: rabbitmq.local
 ```
 
-**Phân tích:** laptop và pod có DNS/network khác nhau. Kiểm tra FQDN/namespace/resolver trong Pod; thành công trên laptop không chứng minh application cluster environment tương đương.
+**Analysis:** the laptop and pod have different DNS/networks. Inspect FQDN/namespace/resolver inside the Pod; succeeding from a laptop does not prove the application cluster environment is equivalent.
 
-### Tình huống E
+### Scenario E
 
 ```text
 AMQP login: PASS
@@ -1715,66 +1715,66 @@ Publisher confirm: ACK
 Mandatory publish: RETURNED
 ```
 
-**Phân tích:** vấn đề topology/routing, không phải DNS/TCP/TLS. Một message không route vào queue hợp lệ có thể được broker ACK publish nhưng returned theo mandatory contract. Sửa exchange/binding/queue và giữ outbox; không đánh dấu giao dịch business thành công trước khi có bằng chứng.
+**Analysis:** topology/routing issue, not DNS/TCP/TLS. A message that fails to route to a valid queue may still be publisher-confirmed ACK by the broker yet returned under the mandatory contract. Fix exchange/binding/queue and retain the outbox; do not mark the business transaction successful without proof.
 
-## 43. Câu hỏi tự kiểm tra
+## 43. Self-Check Questions
 
-1. Vì sao TCP `ECONNREFUSED` khác `ACCESS_REFUSED` của AMQP?
-2. `UnknownHostException` xảy ra ở tầng nào?
-3. Trong TCP SYN, RST và timeout có ý nghĩa gì?
-4. Vì sao một middlebox/LB có thể làm `Connection refused` dù RabbitMQ không phát RST trực tiếp?
-5. Tại sao kiểm tra DNS trên laptop không đủ cho application trong Kubernetes?
-6. Khác nhau giữa `getent` và `dig` khi `/etc/hosts` có mapping?
-7. A/AAAA records có thể gây lỗi ngắt quãng bằng cách nào?
-8. `localhost` trong Docker app container trỏ về đâu?
-9. Tại sao `rabbitmq:15672` không dùng làm AMQP endpoint?
-10. Port 5671 và 5672 khác gì?
-11. RabbitMQ Prometheus plugin thường dùng cổng nào?
-12. Vì sao `nc -vz` success không xác nhận AMQP user login?
-13. Vì sao `openssl s_client` success không xác nhận queue có majority?
-14. `listeners.tcp = none` có ảnh hưởng thế nào tới client còn dùng 5672?
-15. Listener chỉ bind `127.0.0.1` có nhận được kết nối từ VM khác không?
-16. Khi `rabbitmq-diagnostics ping` PASS, Java app từ Pod khác có chắc connect được không?
-17. Port đang bị process khác chiếm tạo dấu hiệu nào trong startup logs?
-18. Docker `ports` ánh xạ host:container khác service DNS thế nào?
-19. Service selector sai trong Kubernetes làm gì với EndpointSlice?
-20. Pod `Running` và `Ready` khác nhau thế nào?
-21. Vì sao NetworkPolicy có thể tạo timeout hoặc refused tùy implementation?
-22. Khi LB có ba targets mà một target lỗi, nên test ra sao?
-23. Vì sao `SSLHandshakeException` không giải quyết bằng thay AMQP password?
-24. Làm sao phân biệt trusted CA issue với SAN hostname mismatch?
-25. TLS terminate tại LB khác TCP passthrough ở điểm nào?
-26. Vì sao `guest` mặc định không thích hợp cho client remote?
-27. AMQP `connection.close` và `channel.close` khác gì về thời điểm/lỗi?
-28. RabbitAdmin auto-declare thiếu `configure` tạo lỗi ở tầng nào?
-29. Vì sao một quorum queue thiếu majority có thể xảy ra khi TCP listener vẫn mở?
-30. Publisher confirm ACK có chứng minh consumer COMMIT không?
-31. Vì sao cần `mandatory=true` và `basic.return` khi kiểm tra routing?
-32. Spring Boot `addresses` có thể làm cặp `host/port` trong file khác bị bỏ qua không?
-33. Spring `@RabbitListener` có thể chưa chạy dù HTTP actuator health trả 200 không?
-34. Tăng retry frequency vô hạn có giúp broker vừa restart phục hồi không?
-35. AMQP heartbeat dùng để phát hiện loại lỗi nào?
-36. Vì sao cần phân biệt connect timeout và AMQP handshake timeout?
-37. Khi certificate/credential rotation xảy ra, cần đối chiếu những artifact nào?
-38. Vì sao không được xóa PVC để “reset kết nối” RabbitMQ?
-39. Incident được đóng khi TCP connect OK hay khi business SLO và data reconciliation đã phục hồi?
-40. Những loại metric nào giúp phân loại DNS/TCP/TLS/AMQP failures?
+1. Why is TCP `ECONNREFUSED` different from AMQP `ACCESS_REFUSED`?
+2. At which layer does `UnknownHostException` occur?
+3. What do SYN, RST, and timeout signify in TCP?
+4. Why can a middlebox/LB cause `Connection refused` even when RabbitMQ did not emit RST directly?
+5. Why is testing DNS from a laptop insufficient for an application running in Kubernetes?
+6. What is the difference between `getent` and `dig` when `/etc/hosts` has a mapping?
+7. How can A/AAAA records cause intermittent failures?
+8. Where does `localhost` point inside a Docker app container?
+9. Why cannot `rabbitmq:15672` be used as an AMQP endpoint?
+10. How do port 5671 and port 5672 differ?
+11. Which port does the RabbitMQ Prometheus plugin typically use?
+12. Why does `nc -vz` success not confirm AMQP user login?
+13. Why does `openssl s_client` success not confirm a queue has majority?
+14. How does `listeners.tcp = none` affect a client still using 5672?
+15. Can a listener bound only to `127.0.0.1` accept connections from another VM?
+16. If `rabbitmq-diagnostics ping` PASSES, is a Java app from another Pod guaranteed to connect?
+17. What symptom appears in startup logs when a port is already occupied by another process?
+18. How does Docker `ports` host:container mapping differ from service DNS?
+19. What does a wrong Service selector in Kubernetes do to EndpointSlice?
+20. How do Pod `Running` and `Ready` differ?
+21. Why can a NetworkPolicy produce either a timeout or refused depending on implementation?
+22. When an LB has three targets and one fails, how should you test?
+23. Why cannot `SSLHandshakeException` be solved by changing the AMQP password?
+24. How do you distinguish a trusted CA issue from a SAN hostname mismatch?
+25. How does terminating TLS at the LB differ from TCP passthrough?
+26. Why is default `guest` unsuitable for remote clients?
+27. How do AMQP `connection.close` and `channel.close` differ in timing/error?
+28. At which layer does `RabbitAdmin` auto-declare lacking `configure` fail?
+29. Why can a quorum queue lose majority while the TCP listener remains open?
+30. Does a publisher confirm ACK prove the consumer COMMITTED?
+31. Why are `mandatory=true` and `basic.return` needed when verifying routing?
+32. Can Spring Boot `addresses` cause `host/port` in another file to be ignored?
+33. Can Spring `@RabbitListener` fail to run even when HTTP actuator health returns 200?
+34. Does increasing retry frequency infinitely help a restarting broker recover?
+35. What kind of failure is AMQP heartbeat designed to detect?
+36. Why must connect timeout and AMQP handshake timeout be distinguished?
+37. When certificate/credential rotation occurs, which artifacts should be compared?
+38. Why must a PVC never be deleted to "reset connections" in RabbitMQ?
+39. Should an incident be closed when TCP connect is OK or when business SLO and data reconciliation have recovered?
+40. Which metric categories help classify DNS/TCP/TLS/AMQP failures?
 
-## 44. Ghi nhớ
+## 44. Key Takeaways
 
-**“RabbitMQ kết nối bị từ chối” không phải một chẩn đoán đầy đủ.** Hãy xác định **tầng hỏng sớm nhất** và dùng phép thử phù hợp:
+**"RabbitMQ connection refused" is not a complete diagnosis.** Identify the **earliest failing layer** and use the appropriate probe:
 
-- **DNS:** hostname không phân giải hoặc trả IP sai/stale → `UnknownHostException`, `NXDOMAIN`, `SERVFAIL`.
-- **TCP:** đã có IP nhưng port không có listener/active reject → `ECONNREFUSED`; thiếu phản hồi kịp → `connect timed out`.
-- **Port/giao thức:** 5672 thường là AMQP plaintext, 5671 thường là AMQP over TLS; 15672 là HTTP Management, không phải AMQP.
-- **TLS:** TCP thành công nhưng handshake thất bại → kiểm tra CA/SAN/hostname, certificate expiry, mTLS, cipher và proxy termination.
-- **AMQP:** TCP/TLS thành công nhưng broker từ chối login/vhost hoặc channel declaration → kiểm tra user, permissions, credentials, queue type và close reason.
-- **Broker readiness:** container Running, TCP listener và AMQP login **không bảo đảm** quorum queue, routing, publisher confirm hay consumer business COMMIT đã đạt.
-- **Ứng dụng:** Java/Spring AMQP cần reconnect/backoff có kiểm soát, xử lý `IN_DOUBT`, publisher confirms/mandatory returns, ACK sau business COMMIT và idempotency.
+- **DNS:** hostname does not resolve or returns wrong/stale IP → `UnknownHostException`, `NXDOMAIN`, `SERVFAIL`.
+- **TCP:** IP exists but port has no listener/active reject → `ECONNREFUSED`; no timely reply → `connect timed out`.
+- **Port/protocol:** 5672 is typically AMQP plaintext, 5671 is typically AMQP over TLS; 15672 is HTTP Management, not AMQP.
+- **TLS:** TCP succeeds but handshake fails → check CA/SAN/hostname, certificate expiry, mTLS, cipher, and proxy termination.
+- **AMQP:** TCP/TLS succeeds but broker rejects login/vhost or channel declaration → check user, permissions, credentials, queue type, and close reason.
+- **Broker readiness:** container Running, TCP listener, and AMQP login **do not guarantee** quorum queue availability, routing, publisher confirms, or consumer business COMMIT.
+- **Application:** Java/Spring AMQP needs controlled reconnect/backoff, `IN_DOUBT` handling, publisher confirms/mandatory returns, ACK after business COMMIT, and idempotency.
 
-Thực hiện kiểm tra từ **cùng nguồn mạng với ứng dụng lỗi**, ghi hostname, resolved IP, port, protocol, timestamp và root exception; sau đó đối chiếu listeners, Pod/Service/EndpointSlice, LB/firewall, TLS và RabbitMQ logs. **Không reset cluster, purge queues, xóa PVC, mở guest remote hoặc tắt TLS verification** để làm một check chuyển xanh. Phục hồi chỉ hoàn tất khi **đường kết nối, luồng message và business SLO** đều được xác minh.
+Run checks from **the same network source as the failing application**, record hostname, resolved IP, port, protocol, timestamp, and root exception, then compare against listeners, Pod/Service/EndpointSlice, LB/firewall, TLS, and RabbitMQ logs. **Never reset the cluster, purge queues, delete PVCs, open `guest` remotely, or disable TLS verification** just to make a check turn green. Recovery is complete only when **connectivity, message flow, and business SLO** are all verified.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 ### RabbitMQ
 
@@ -1790,9 +1790,9 @@ Thực hiện kiểm tra từ **cùng nguồn mạng với ứng dụng lỗi**,
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
 - [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management)
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide)
+- [RabbitMQ — Java Client API Guide](https://rabbitmq.github.io/rabbitmq-java-client/api/current/)
 
-### Java, Spring và Kubernetes
+### Java, Spring, and Kubernetes
 
 - [Java SE — Socket API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/Socket.html)
 - [Java SE — InetAddress API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/InetAddress.html)

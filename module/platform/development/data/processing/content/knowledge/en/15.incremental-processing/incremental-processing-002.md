@@ -1,114 +1,114 @@
-# Xác định mốc tiến độ theo phiên bản, vị trí hoặc thời gian
+# Determining Progress Markers by Version, Position, or Time
 
-## 1. Xử lý tăng dần cần một mốc có ý nghĩa
+## 1. Incremental Processing Needs a Meaningful Marker
 
-Trong module **DATA_PROCESSING**, một pipeline đọc và chuẩn hóa dữ liệu, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc các nền tảng batch, streaming, phân tán. Khi dữ liệu liên tục bổ sung và cập nhật, không phải lúc nào cũng hợp lý để đọc lại toàn bộ nguồn. **Xử lý tăng dần (incremental processing)** tìm phần thay đổi kể từ lần xử lý đã được xác nhận, áp dụng chúng vào trạng thái/kết quả trước đó rồi lưu dấu tiến độ mới.
+In the **DATA_PROCESSING** module, a pipeline reads and normalizes data, filters, transforms, joins, groups, and aggregates using Java Collections, the Stream API, or batch, streaming, and distributed platforms. When data is continuously appended and updated, re-reading the entire source is not always practical. **Incremental processing** finds changes since the last confirmed run, applies them to prior state/results, and saves a new progress marker.
 
-Ví dụ, hệ thống đơn hàng có 2 triệu bản ghi. Sau đợt tính báo cáo tối qua, hôm nay có 500 đơn mới, 30 đơn sửa số tiền và 5 đơn bị hủy. Pipeline cần xử lý **535 thay đổi** này, không nhất thiết đọc lại 2 triệu dòng. Tuy nhiên, muốn kết quả đúng, cần trả lời:
+For example, an order system has 2 million records. After last night's report run, today sees 500 new orders, 30 amount edits, and 5 cancellations. The pipeline needs to process these **535 changes** without necessarily re-reading 2 million rows. However, to ensure correct results, you must answer:
 
-1. Thay đổi nào đã **được công bố an toàn** vào đầu ra?
-2. Thay đổi nào xuất hiện **sau mốc đã lưu** và cần đọc tiếp?
-3. Mốc là **phiên bản**, **vị trí** hay **thời gian**; ai cấp và bảo đảm thứ tự của nó?
-4. Nếu job lỗi, nguồn thay đổi tiếp, hoặc sự kiện tới muộn, mốc có làm bỏ sót hoặc xử lý trùng không?
-5. Nếu một đơn được sửa/hủy, pipeline **điều chỉnh kết quả cũ** hay chỉ cộng thêm một dòng?
+1. Which changes have been **safely published** to the output?
+2. Which changes appeared **after the saved marker** and need to be read next?
+3. Is the marker a **version**, **position**, or **time**; who assigns it and guarantees its order?
+4. If a job fails, the source keeps changing, or events arrive late, could the marker skip or double-process records?
+5. If an order is updated or cancelled, does the pipeline **adjust old results** or merely append another row?
 
-**Mốc tiến độ (progress marker)** không chỉ là một con số để log. Nó là một phần của **hợp đồng xử lý** giữa nguồn, bộ xử lý, trạng thái trung gian, sink và cơ chế khôi phục.
+A **progress marker** is not just a number to log. It is part of the **processing contract** among source, processor, intermediate state, sink, and recovery mechanisms.
 
-Bài này phân tích ba kiểu mốc thường gặp — **phiên bản, vị trí và thời gian** — và cách quyết định loại nào đủ tin cậy cho từng bài toán.
+This lesson analyzes three common marker types — **version, position, and time** — and how to decide which is reliable enough for each problem.
 
-## 2. Phân biệt mốc đọc, mốc xử lý và mốc đã cam kết
+## 2. Distinguishing Read Position, Processed Position, and Committed Progress
 
-Một sự kiện có thể được reader lấy khỏi nguồn nhưng còn ở queue; worker có thể biến đổi xong nhưng chưa ghi sink; sink có thể đã ghi thành công trong khi checkpoint vẫn ở mốc cũ.
+An event may be pulled from the source by a reader while still in a queue; a worker may finish transforming it before writing to the sink; the sink may succeed while the checkpoint still sits at the old marker.
 
-| Khái niệm | Ý nghĩa | Có nên dùng ngay để bỏ qua dữ liệu sau restart? |
+| Concept | Meaning | Safe to skip data immediately after restart? |
 | --- | --- | --- |
-| **Read position** | Vị trí gần nhất reader đã đọc hoặc đệm | **Không**; dữ liệu có thể chưa xử lý/ghi |
-| **Processed position** | Phần đã qua logic kiểm tra/biến đổi | **Chưa đủ** nếu output/state chưa bền vững |
-| **Committed progress** | Mốc nguồn đã được xác nhận theo hợp đồng cùng kết quả/state tương ứng | **Có điều kiện**: phải khôi phục nhất quán |
-| **Upper bound / high-water mark của đợt chạy** | Giới hạn trên của tập thay đổi sẽ xét trong một đợt | **Không đồng nghĩa** mốc đã xử lý xong |
-| **Checkpoint** | Bản ghi bền vững gồm mốc nguồn và state/metadata cần khôi phục | Chỉ đáng tin khi liên kết đúng với phiên bản nguồn và sink |
+| **Read position** | Most recent position read or buffered by the reader | **No**; data may not be processed/written yet |
+| **Processed position** | Portion that has passed validation/transformation logic | **Insufficient** if output/state is not durable |
+| **Committed progress** | Source marker confirmed per contract along with corresponding results/state | **Conditionally**: must restore consistently |
+| **Batch upper bound / high-water mark** | Upper limit of the change set considered in one run | **Not synonymous** with finished processing marker |
+| **Checkpoint** | Durable record containing source marker and state/metadata needed for recovery | Reliable only when properly linked to source and sink versions |
 
-Một quy ước đơn giản cho nguồn có sequence số nguyên tăng dần:
+A simple convention for a source with monotonically increasing integer sequences:
 
-> `lastCommittedSequence = 103` nghĩa là **mọi thay đổi có sequence ≤ 103 trong phạm vi nguồn đã được giải quyết và cam kết**, lần tiếp theo chỉ xét sequence **> 103**.
+> `lastCommittedSequence = 103` means **all changes with sequence ≤ 103 within the source scope have been resolved and committed**; the next run considers only sequences **> 103**.
 
-Một API khác có thể dùng `nextOffset = 104`, nghĩa là bản ghi 104 là bản **kế tiếp chưa được cam kết**. Cả hai quy ước đều dùng được, nhưng không được trộn **last processed** với **next to read**. Hãy ghi rõ tên trường, cận mở/đóng, phạm vi partition và nguồn tạo mốc.
+Another API might use `nextOffset = 104`, meaning record 104 is the **next uncommitted record**. Both conventions work, but never mix **last processed** with **next to read**. Document the field name, open/closed bounds, partition scope, and marker origin explicitly.
 
 ~~~mermaid
 flowchart LR
-    A["Checkpoint đã cam kết L"] --> B["Chốt giới hạn đọc H"]
-    B --> C["Đọc thay đổi (L, H]"]
+    A["Committed checkpoint L"] --> B["Pin read bound H"]
+    B --> C["Read changes (L, H]"]
     C --> D["Validate / normalize / dedup"]
-    D --> E["Áp thay đổi và ghi sink"]
-    E --> F["Commit checkpoint đến mốc đã hoàn tất"]
-    F --> G["Đọc batch kế tiếp"]
-    D --> X["Lỗi trước commit"]
+    D --> E["Apply changes and write sink"]
+    E --> F["Commit checkpoint up to completed marker"]
+    F --> G["Read next batch"]
+    D --> X["Failure before commit"]
     E --> X
     X --> A
 ~~~
 
-Khi một batch lỗi trước commit, có thể cần đọc lại. Để không tạo kết quả trùng hoặc làm lùi trạng thái, phải có **đầu ra idempotent**, **áp dụng phiên bản có điều kiện**, hoặc **transaction** giữa output và checkpoint theo phạm vi hệ thống thực sự hỗ trợ.
+When a batch fails before commit, it may need to be re-read. To avoid duplicate outputs or state regression, you must have **idempotent outputs**, **conditional versioned application**, or a **transaction** between output and checkpoint within the scope the system actually supports.
 
-## 3. Chọn mốc theo phiên bản
+## 3. Choosing Version-Based Markers
 
-**Version marker** thường là số thứ tự sửa đổi hoặc phiên bản được nguồn cấp. Nhưng cần phân biệt ít nhất ba loại:
+A **version marker** is usually a modification sequence number or version issued by the source. You must distinguish at least three types:
 
-| Loại phiên bản | Ví dụ | Phạm vi có thể dùng |
+| Version type | Example | Usable scope |
 | --- | --- | --- |
-| Phiên bản của **một thực thể** | `orderId=DH01, revision=7` | Chọn trạng thái mới nhất cho **chính DH01**; chưa chắc xác định tiến độ toàn nguồn |
-| Phiên bản của **dòng thay đổi / giao dịch** | `commitSequence=10583` hoặc LSN | Có thể dùng làm mốc tiến độ nguồn nếu có thứ tự, retention và ngữ nghĩa nhất quán |
-| Phiên bản **schema/quy tắc/snapshot** | `schema=v3`, `snapshot=2026-W47` | Định danh cách hiểu hoặc lát cắt dữ liệu, **không tự thay thế** mốc đọc từng thay đổi |
+| **Single-entity** version | `orderId=DH01, revision=7` | Select the latest state for **DH01 itself**; does not necessarily measure global source progress |
+| **Change stream / transaction** version | `commitSequence=10583` or LSN | Usable as a source progress marker if ordering, retention, and consistent semantics hold |
+| **Schema/rule/snapshot** version | `schema=v3`, `snapshot=2026-W47` | Identifies data interpretation or slice; **does not replace** per-change read markers |
 
-### 3.1. Phiên bản theo thực thể không phải mốc tiến độ chung
+### 3.1. Per-Entity Versions Are Not a Global Progress Marker
 
-Giả sử nguồn có các thay đổi:
+Suppose a source contains these changes:
 
-| Vị trí xuất hiện | Thực thể | Revision |
+| Appearance position | Entity | Revision |
 | ---: | --- | ---: |
 | 101 | DH01 | 10 |
 | 102 | DH02 | 1 |
 | 103 | DH01 | 11 |
 
-Nếu lưu `lastRevision = 10` cho **toàn hệ thống** và đợt sau truy vấn `revision > 10`, bản cập nhật `DH02 revision 1` có thể bị bỏ qua, dù nó mới hơn theo vị trí nguồn. Revision của các thực thể khác nhau thường **không so sánh như một đồng hồ toàn cục**.
+If you store `lastRevision = 10` for the **whole system** and next time query `revision > 10`, the update `DH02 revision 1` would be skipped even though it is newer in source position. Revisions of different entities generally **do not compare as a global clock**.
 
-Cách đúng có thể là:
+The right approach is:
 
-- Lưu `maxRevision` **theo từng orderId** để giải quyết sự kiện mới/cũ khi cập nhật trạng thái; và
-- Lưu **một cursor nguồn riêng** (ví dụ commit sequence, offset log) để biết đã đọc đến đâu.
+- Store `maxRevision` **per orderId** to resolve newer vs. older events when updating state; and
+- Store **a separate source cursor** (e.g., commit sequence, log offset) to track how far you have read.
 
-Một số nguồn phát **global commit sequence** đơn điệu; khi có hợp đồng đảm bảo, nó có thể làm mốc toàn cục. Cần xác nhận số đó thực sự phản ánh **thứ tự công bố giao dịch**, không chỉ là số được phát trước khi transaction commit rồi có thể xuất hiện trễ.
+Some sources emit a monotonic **global commit sequence**; when contractually guaranteed, it can act as a global marker. Verify that the number truly reflects **transaction publication order**, not merely a number allocated before commit that could appear late.
 
-### 3.2. Xử lý version cao, version bằng và version thấp
+### 3.2. Handling Higher, Equal, and Lower Versions
 
-Khi đã có trạng thái hiện hành `version = 7` cho DH01:
+Given current state `version = 7` for DH01:
 
-- Nhận `version = 8`: áp dụng bản mới (bao gồm sửa đổi hoặc tombstone nếu có).
-- Nhận lại `version = 7` cùng payload: có thể là **bản gửi lại**; giữ nguyên state.
-- Nhận `version = 7` nhưng payload khác: **xung đột cùng phiên bản**; cảnh báo/cách ly theo hợp đồng.
-- Nhận `version = 6`: sự kiện cũ đến trễ; không ghi đè version 7.
+- Receive `version = 8`: apply the new record (including edits or tombstones if present).
+- Receive `version = 7` with identical payload: likely a **redelivery**; keep existing state.
+- Receive `version = 7` with a different payload: **same-version conflict**; alert/quarantine per contract.
+- Receive `version = 6`: stale event arriving late; do not overwrite version 7.
 
-Điều này giúp **trạng thái không bị lùi** nếu dữ liệu đến đảo thứ tự, nhưng không đồng nghĩa reader đã đi qua hết các thay đổi ở nguồn. Để tiếp tục sau crash, vẫn cần mốc commit nguồn phù hợp.
+This prevents **state regression** when events arrive out of order, though it does not mean the reader has traversed all changes at the source. To resume after a crash, you still need an appropriate source commit marker.
 
-**Tombstone/xóa:** version cao nhất có thể biểu thị xóa thực thể. Nếu lọc bỏ tombstone trước khi chọn phiên bản, trạng thái cũ sẽ bị “phục sinh”. Với báo cáo hiện hành, chọn version có thẩm quyền rồi mới quyết định thực thể có được hiển thị/tính tổng hay không.
+**Tombstone/delete:** the highest version may represent deleting an entity. Filtering out tombstones before version selection causes old state to "resurrect." For current-state reports, select the authoritative version first, then decide whether the entity should be displayed/summed.
 
-## 4. Chọn mốc theo vị trí
+## 4. Choosing Position-Based Markers
 
-**Position marker** đại diện cho chỗ đã xử lý trong một nguồn có thứ tự. Nó thường phù hợp nhất khi nguồn có **nhật ký thay đổi bền vững**.
+A **position marker** represents where processing stands in an ordered source. It fits best when the source has a **durable change log**.
 
-| Nguồn | Dạng vị trí | Điều kiện cần kiểm tra |
+| Source | Position form | Conditions to verify |
 | --- | --- | --- |
-| Tệp bất biến | `fileVersion + byteOffset` hoặc record index | File không bị ghi đè, offset trỏ đúng ranh giới bản ghi/encoding |
-| Các tệp trong manifest | `manifestVersion, fileId, offset` | Danh sách tệp và thứ tự ổn định; file cũ còn truy cập được |
-| Kafka/log phân vùng | `topic, partition, nextOffset` | Mỗi partition có cursor riêng; offset chưa hết retention |
-| CDC từ database | `LSN / binlog position / resume token` | Nguồn giữ lịch sử thay đổi và ngữ nghĩa transaction |
-| API trả cursor | `nextPageToken` hoặc continuation token | Token còn hợp lệ; cùng filter, quyền và phiên bản lát cắt dữ liệu |
-| Append-only change table | `commitSequence` tăng dần | Không sinh bản ghi quá khứ sau khi mốc đã được chốt |
+| Immutable files | `fileVersion + byteOffset` or record index | File is never overwritten; offset aligns with record boundaries/encoding |
+| Files in a manifest | `manifestVersion, fileId, offset` | File list and ordering are stable; older files remain accessible |
+| Kafka/partitioned log | `topic, partition, nextOffset` | Each partition has its own cursor; offset has not expired retention |
+| Database CDC | `LSN / binlog position / resume token` | Source preserves change history and transaction semantics |
+| Cursor-based API | `nextPageToken` or continuation token | Token still valid; same filters, permissions, and data slice version |
+| Append-only change table | Increasing `commitSequence` | No backdated records generated behind the pinned marker |
 
-**Vị trí không có nghĩa là thời điểm nghiệp vụ.** Một bản sửa dữ liệu lúc 09:00 có thể được ghi vào log lúc 09:30, nên vị trí trong log sau một sự kiện xảy ra lúc 09:20. Nếu mục tiêu là nhận **mọi thay đổi** kể từ lần trước, vị trí commit của log thường đáng tin hơn thời gian sự kiện — với điều kiện retention và cơ chế phát thay đổi phù hợp.
+**Position does not mean business time.** A correction made at 09:00 might be written to the log at 09:30, placing it after an event that occurred at 09:20. If the goal is receiving **every change** since the last run, the log's commit position is usually more reliable than event time — provided retention and change emission mechanisms are sound.
 
-### 4.1. Không có một offset duy nhất cho nhiều partition
+### 4.1. No Single Offset Covers Multiple Partitions
 
-Kafka có offset **theo từng partition**. Ví dụ mốc đã cam kết:
+Kafka maintains offsets **per partition**. Example committed marker:
 
 ~~~yaml
 source: orders-events
@@ -119,34 +119,34 @@ next_offsets:
   partition_2: 206
 ~~~
 
-Điều đó nghĩa là partition 0 sẽ tiếp tục từ offset 120, partition 1 từ 87 và partition 2 từ 206 theo ngữ nghĩa Kafka. Không dùng `max(120,87,206)` làm offset cho tất cả partition. Việc rebalance, scale worker hoặc đổi số partition đòi quản lý quyền sở hữu và chuyển checkpoint tương ứng; không được áp cursor của partition này lên partition khác.
+This means partition 0 will resume from offset 120, partition 1 from 87, and partition 2 from 206 per Kafka semantics. Do not use `max(120,87,206)` as the offset for all partitions. Rebalancing, worker scaling, or changing partition counts requires managing ownership and migrating checkpoints appropriately; never apply one partition's cursor to another.
 
-### 4.2. Những sự cố phá vỡ tính hợp lệ của vị trí
+### 4.2. Failures That Invalidate a Position
 
-- **Offset hết retention:** log đã xóa đoạn chưa đọc; không được tự nhảy lên offset mới nhất rồi khẳng định xử lý đủ.
-- **Tệp bị truncate hoặc ghi đè:** cùng đường dẫn nhưng nội dung khác; offset cũ có thể trỏ vào dữ liệu khác.
-- **Nguồn được xây lại:** sequence có thể bắt đầu lại từ 1; cần định danh `sourceGeneration`/snapshot để không coi 1 là cũ hơn 500 của nguồn trước.
-- **Token API hết hạn:** phải có phương án tái lấy snapshot hoặc đồng bộ lại; không suy đoán token mới.
-- **Đọc batch bất đồng bộ:** nếu vị trí 105 chưa hoàn tất nhưng 106 đã xong, không được cam kết mốc bao phủ 105 trừ khi checkpoint chứa đủ trạng thái để xử lý phần thiếu theo hợp đồng.
+- **Expired offset retention:** the log deleted unread segments; never jump blindly to the latest offset and claim complete processing.
+- **Truncated or overwritten file:** same path, different content; old offsets point into different data.
+- **Rebuilt source:** sequences may restart at 1; you need a `sourceGeneration`/snapshot identifier so 1 is not treated as older than 500 from the previous generation.
+- **Expired API token:** you must have a plan to re-snapshot or re-sync; never guess a new token.
+- **Asynchronous batch reading:** if position 105 is unfinished while 106 finishes, do not commit a marker covering 105 unless the checkpoint holds enough state to resolve the missing item per contract.
 
-Vị trí cho phép **tiếp tục đọc**, còn **tính đầy đủ nghiệp vụ** phụ thuộc cả chất lượng nguồn, cách áp thay đổi và sự nhất quán của checkpoint.
+Position enables **resuming reads**, while **business completeness** depends on source quality, change application logic, and checkpoint consistency.
 
-## 5. Chọn mốc theo thời gian
+## 5. Choosing Time-Based Markers
 
-Thời gian là cách đánh dấu tiến độ quen thuộc khi không có change log hoặc API cursor đáng tin cậy, ví dụ truy vấn database theo `updated_at`. Nhưng một timestamp có thể mang nhiều ngữ nghĩa.
+Time is a familiar progress marker when no reliable change log or API cursor exists, such as querying a database by `updated_at`. However, a timestamp can carry many different meanings.
 
-| Trường thời gian | Thể hiện điều gì? | Có thích hợp làm cursor đồng bộ? |
+| Time field | What does it represent? | Suitable as a sync cursor? |
 | --- | --- | --- |
-| `event_time` | Thời điểm nghiệp vụ xảy ra | **Không tự đủ**: sự kiện có thể tới muộn |
-| `created_at` | Thời điểm tạo thực thể | Chỉ có thể tìm bản tạo mới; thường không bắt được cập nhật/xóa |
-| `updated_at` | Thời điểm hệ nguồn ghi nhận cập nhật | Có điều kiện: cần chính sách clock, commit, độ chính xác và cập nhật |
-| `ingested_at` | Thời điểm một hệ ingest nhận dữ liệu | Phù hợp trong phạm vi hệ ingest nếu được gán nhất quán và có thứ tự |
-| `processed_at` | Thời điểm job xử lý | Không xác định bản nào **đã thay đổi ở nguồn** |
-| **Event-time watermark** | Ước lượng tiến độ theo thời gian sự kiện trong streaming | Dùng cho cửa sổ/late event, **không thay** checkpoint nguồn |
+| `event_time` | When the business event occurred | **Not sufficient alone**: events can arrive late |
+| `created_at` | When the entity was created | Only finds newly created rows; usually misses updates/deletes |
+| `updated_at` | When the source recorded an update | Conditional: requires clock, commit, precision, and update policies |
+| `ingested_at` | When an ingestion system received the data | Suitable within the ingestion scope if assigned consistently and in order |
+| `processed_at` | When the job processed it | Does not identify which records **changed at the source** |
+| **Event-time watermark** | Estimated progress in event time in streaming | Used for windows/late events, **does not replace** source checkpoints |
 
-### 5.1. Chỉ lưu timestamp thường làm mất các bản ghi trùng mốc
+### 5.1. Saving Only a Timestamp Drops Tie-Timestamp Records
 
-Giả sử có ba bản ghi với `updated_at = 2026-11-29T09:00:00Z`:
+Suppose three records share `updated_at = 2026-11-29T09:00:00Z`:
 
 | updated_at (UTC) | orderId | amount |
 | --- | --- | ---: |
@@ -154,15 +154,15 @@ Giả sử có ba bản ghi với `updated_at = 2026-11-29T09:00:00Z`:
 | 09:00:00 | DH02 | 200 |
 | 09:00:00 | DH03 | 300 |
 
-Job chỉ kịp xử lý DH01 rồi lưu timestamp `09:00:00`, lần sau truy vấn `updated_at > '09:00:00'` sẽ **bỏ sót DH02 và DH03**. Đổi thành `>=` thì có thể đọc lại nhiều bản ghi, nhưng nếu không có dedup/idempotency sẽ tạo kết quả trùng; hơn nữa vẫn chưa giải quyết việc cùng timestamp có nhiều trang dữ liệu.
+If the job processes only DH01 and saves timestamp `09:00:00`, the next query `updated_at > '09:00:00'` will **miss DH02 and DH03**. Switching to `>=` re-reads records, which causes duplicate results without deduplication/idempotency; moreover, it still fails to paginate cleanly when many rows share the same timestamp.
 
-Khi nguồn phù hợp, một **cursor ghép có thứ tự** có thể dùng:
+When the source supports it, an **ordered composite cursor** can be used:
 
 \[
-K=(updatedAt,\ id)\quad\text{sắp tăng theo cả hai thành phần}
+K=(updatedAt,\ id)\quad\text{sorted ascending by both components}
 \]
 
-Sau khi hoàn thành `(09:00:00, DH01)`, đợt tiếp theo đọc các khóa **lớn hơn** nó theo thứ tự từ điển. Nếu cùng timestamp, DH02 và DH03 vẫn được xét.
+After finishing `(09:00:00, DH01)`, the next batch reads keys **greater** than it lexicographically. With the same timestamp, DH02 and DH03 are still picked up.
 
 ~~~sql
 SELECT order_id, updated_at, amount_dong
@@ -174,23 +174,23 @@ ORDER BY updated_at ASC, order_id ASC
 LIMIT 100;
 ~~~
 
-**Giới hạn thiết yếu:** cách này chỉ đúng nếu các lần thay đổi cần phát hiện **không được công bố muộn với một khóa sắp xếp nhỏ hơn hoặc bằng checkpoint**. Ví dụ transaction tạo DH00 với `updated_at = 09:00:00` nhưng commit **sau** khi job đã lưu `(09:00:00,DH01)`; lần sau truy vấn `K > checkpoint` sẽ không thấy DH00. Khóa ghép giải quyết **hòa timestamp trong thứ tự đã quan sát**, không tạo ra thứ tự commit toàn cục nếu nguồn không có bảo đảm đó.
+**Critical limitation:** this works only if changes that must be detected **cannot be published late with a sort key less than or equal to the checkpoint**. For instance, a transaction creates DH00 with `updated_at = 09:00:00` but commits **after** the job saved `(09:00:00,DH01)`; the next query `K > checkpoint` will miss DH00. A composite key resolves **timestamp ties within an observed order**; it does not establish global commit order if the source lacks that guarantee.
 
-Thêm nữa, `(updated_at, order_id)` trên một bảng **trạng thái hiện hành** thường không lưu mọi lần sửa. Nếu một đơn được cập nhật hai lần giữa hai đợt, job có thể chỉ thấy bản cuối. Điều đó có thể đủ cho **đồng bộ ảnh trạng thái cuối**, nhưng không đủ cho **đếm số lần đổi trạng thái** hay dựng lịch sử sự kiện.
+Furthermore, `(updated_at, order_id)` on a **current-state** table usually does not store every edit. If an order updates twice between runs, the job may see only the final version. That can suffice for **syncing latest-state snapshots**, but not for **counting state transitions** or reconstructing full event history.
 
-### 5.2. Giải pháp cho timestamp không đủ tin cậy
+### 5.2. Workarounds When Timestamps Are Insufficiently Reliable
 
-- **Ưu tiên CDC/change log** khi cần mọi thay đổi, delete và thứ tự commit có thẩm quyền.
-- **Dùng snapshot nhất quán** và giới hạn trên được chốt nếu hệ nguồn có khả năng tạo lát cắt không thay đổi trong lúc đọc.
-- **Dùng vùng chồng lặp (lookback/overlap)**, ví dụ đọc lại 10 phút gần nhất, kết hợp upsert/dedup; đây là **giảm rủi ro** khi mức trễ có giới hạn, không bảo đảm tuyệt đối nếu dữ liệu có thể tới muộn hơn vùng chồng lặp.
-- **Phát hiện gaps và đối soát định kỳ** với snapshot toàn phần để tìm dữ liệu bị bỏ sót hoặc sai lệch.
-- **Không dùng đồng hồ máy worker** làm mốc “đã nhận mọi thay đổi đến đây”, trừ khi nguồn đưa ra bảo đảm đồng bộ và thời điểm commit tương ứng.
+- **Prefer CDC/change logs** when you need every change, deletes, and authoritative commit order.
+- **Use consistent snapshots** and a pinned upper bound if the source can provide an immutable slice during reads.
+- **Use an overlap/lookback window**, e.g., re-reading the last 10 minutes combined with upsert/dedup; this **mitigates risk** when lag is bounded, not an absolute guarantee if data arrives later than the lookback.
+- **Detect gaps and reconcile periodically** against full snapshots to uncover missed or drifted data.
+- **Do not use worker machine clocks** as a marker of "received all changes up to here," unless the source guarantees synchronized clocks and corresponding commit times.
 
-### 5.3. Event-time watermark không phải checkpoint
+### 5.3. Event-Time Watermarks Are Not Checkpoints
 
-Trong streaming, watermark `W = 09:00` có thể dùng để đánh giá dữ liệu trước 09:00 là đã phần lớn tới, phục vụ chính sách **đóng cửa sổ** hoặc nhận sự kiện muộn. Watermark thường là **ước lượng tiến độ theo event time**, tùy engine và chính sách out-of-order, không khẳng định mọi sự kiện trước 09:00 đã được xử lý và ghi sink bền vững.
+In streaming, a watermark `W = 09:00` can judge that data before 09:00 has mostly arrived, serving **window closure** or late-event policies. Watermarks are usually an **estimate of event-time progress**, dependent on the engine and out-of-order policy, and do not guarantee every event before 09:00 has been durably processed and written to the sink.
 
-Một hệ thống có thể có:
+A system may simultaneously have:
 
 ~~~text
 Kafka committed next offset: 1230
@@ -198,70 +198,70 @@ Event-time watermark: 2026-11-29T09:00:00Z
 Processing time:       2026-11-29T09:07:15Z
 ~~~
 
-Ba giá trị trả lời **ba câu hỏi khác nhau**: đọc lại từ đâu, cửa sổ thời gian nào được xem là tiến triển, và máy đang chạy lúc nào. Không được dùng watermark thay offset sau restart.
+These three values answer **three different questions**: where to resume reading, which time windows are considered advancing, and what wall-clock time the machine is running at. Never use watermarks instead of offsets after restart.
 
-## 6. Chốt cận trên (high-water mark) cho một đợt tăng dần
+## 6. Pinning an Upper Bound (High-Water Mark) for an Incremental Batch
 
-Với nguồn thay đổi **append-only có commit sequence tăng và đã công bố**, một đợt batch có thể xử lý những thay đổi thỏa:
+With an **append-only source having increasing, published commit sequences**, a batch run can process changes satisfying:
 
 \[
 L < sequence \le H
 \]
 
-Trong đó:
+Where:
 
-- **L** là mốc bền vững cuối cùng đã cam kết ở đầu đợt.
-- **H** là **giới hạn trên đã chốt** tại thời điểm lấy một lát cắt nguồn nhất quán.
-- Mốc checkpoint được **nâng dần theo từng batch hoàn tất**, không nhảy thẳng đến H chỉ vì đã xác định H.
+- **L** is the last durably committed marker at the start of the run.
+- **H** is the **pinned upper bound** taken at a consistent source cut.
+- The checkpoint advances **gradually per completed batch**, rather than jumping straight to H merely because H was chosen.
 
-Ví dụ `L=100`, `H=108` và job xử lý thành ba batch:
+For example, `L=100`, `H=108`, and the job processes in three batches:
 
-| Batch | Thay đổi xử lý | Checkpoint trước | Checkpoint sau khi commit |
+| Batch | Changes processed | Checkpoint before | Checkpoint after commit |
 | --- | --- | ---: | ---: |
 | 1 | 101, 102, 103 | 100 | 103 |
 | 2 | 104, 105, 106 | 103 | 106 |
 | 3 | 107, 108 | 106 | 108 |
 
-Nếu job chết sau batch 1, khởi động lại từ `sequence > 103` (hoặc sau checkpoint phù hợp), nên **không bỏ** các thay đổi 104–108. Nếu batch 2 đã ghi sink nhưng chưa lưu checkpoint, các thay đổi 104–106 có thể được gửi lại; cần sink idempotent hoặc giao dịch.
+If the job crashes after batch 1, restarting from `sequence > 103` (or after the appropriate checkpoint) ensures changes 104–108 are **not skipped**. If batch 2 wrote to the sink without saving the checkpoint, changes 104–106 may be redelivered; an idempotent sink or transaction is required.
 
-### 6.1. Vì sao phải chốt H?
+### 6.1. Why Pin H?
 
-Nếu job liên tục truy vấn phần “mới nhất” trên nguồn đang thay đổi, đợt batch có thể không bao giờ kết thúc, khó đối soát phạm vi và khó phát hành báo cáo có cùng snapshot. Chốt H giúp xác định **đợt này nhận trách nhiệm với tập thay đổi nào**; các thay đổi mới sau H thuộc đợt sau.
+If a job continuously queries the "latest" edge of a mutating source, the batch may never terminate, making scope reconciliation difficult and preventing snapshot-consistent reports. Pinning H defines **which change set this run owns**; changes arriving after H belong to the next run.
 
-Một yêu cầu quan trọng: H cần đến từ **nguồn có tính nhất quán phù hợp**. Lấy `MAX(sequence)` tại một thời điểm rồi truy vấn bảng có thể cập nhật/xóa bản ghi hoặc transaction được công bố lệch thứ tự không tự bảo đảm toàn bộ thay đổi trong khoảng đã sẵn sàng. CDC commit position hoặc snapshot transaction với mức cô lập thích hợp thường đáng tin cậy hơn.
+One key requirement: H must come from a **source with appropriate consistency**. Reading `MAX(sequence)` at one moment and then querying a table that permits updates/deletes or out-of-order transaction commits does not automatically guarantee all changes in the range are visible. CDC commit positions or snapshot transactions with proper isolation levels are usually more dependable.
 
-### 6.2. Khi nào được chuyển checkpoint?
+### 6.2. When Can the Checkpoint Advance?
 
-Chỉ nâng mốc sau khi:
+Advance the marker only after:
 
-1. Mỗi sự kiện trong khoảng được **parse/validate**, xử lý hoặc đưa vào quarantine theo chính sách có dấu vết.
-2. Các phép biến đổi, join, cập nhật state hoặc đóng góp tổng hợp đã hoàn thành theo hợp đồng.
-3. Đầu ra tương ứng đã được ghi **an toàn**, hoặc cơ chế transaction/checkpoint của engine bảo đảm khôi phục nhất quán.
-4. Mốc mới và thông tin state/sink được cam kết theo thiết kế.
+1. Every event in the range is **parsed/validated**, processed, or routed to quarantine with an auditable trail.
+2. Transformations, joins, state updates, or aggregate contributions have completed per contract.
+3. Corresponding outputs have been written **safely**, or the engine's transaction/checkpoint mechanism guarantees consistent recovery.
+4. The new marker and state/sink info are committed as designed.
 
-**Không** nâng mốc chỉ vì reader đã đọc xong hoặc vì queue đã nhận đủ batch. Nếu một record không hợp lệ, hệ thống phải quyết định dừng ở đó hay ghi bền vững vào DLQ/quarantine rồi mới tiếp tục; không âm thầm bỏ qua và coi là đã xử lý.
+**Do not** advance the marker merely because the reader finished fetching or a queue accepted the batch. If a record is invalid, the system must either halt there or durably record it to a DLQ/quarantine before proceeding; never silently drop it and mark it processed.
 
-## 7. Ví dụ Java 17: tiến độ theo commit sequence và phiên bản thực thể
+## 7. Java 17 Example: Progress by Commit Sequence and Entity Version
 
-Ví dụ này minh họa một **change log bất biến** mà mỗi dòng có `sourceSequence` duy nhất, tăng dần theo thứ tự commit. Mỗi đơn cũng có `revision` tăng **riêng cho đơn đó**. Như vậy:
+This example illustrates an **immutable change log** where each row has a unique `sourceSequence` increasing in commit order. Each order also has a `revision` increasing **per order**. Thus:
 
-- `sourceSequence` là **mốc đọc tăng dần**, dùng để lấy thay đổi tiếp theo.
-- `revision` là **mốc lựa chọn trạng thái thực thể**, dùng để không bị bản cũ ghi đè.
-- `Checkpoint.lastSequence` là **vị trí cuối đã cam kết**, lần sau đọc bản có sequence lớn hơn.
-- `Store.commitBatch` phải gắn việc cập nhật trạng thái đơn và checkpoint trong **một giao dịch** theo hợp đồng. Phần cài đặt trong bộ nhớ bên dưới chỉ **mô phỏng** thao tác nguyên tử trong một JVM, chưa bền vững sau crash.
+- `sourceSequence` is the **incremental read marker**, used to fetch the next changes.
+- `revision` is the **entity state selection marker**, preventing stale updates from overwriting newer state.
+- `Checkpoint.lastSequence` is the **last committed position**; the next run reads records with higher sequences.
+- `Store.commitBatch` must bind order state updates and the checkpoint in **one transaction** per contract. The in-memory implementation below only **simulates** atomic operations inside one JVM and is not crash-durable.
 
-Dữ liệu minh họa:
+Sample data:
 
-| sourceSequence | orderId | revision | amountCents | deleted | Diễn giải |
+| sourceSequence | orderId | revision | amountCents | deleted | Description |
 | ---: | --- | ---: | ---: | --- | --- |
-| 101 | DH01 | 1 | 10000 | false | Tạo đơn |
-| 102 | DH02 | 1 | 20000 | false | Tạo đơn khác |
-| 103 | DH01 | 3 | 13000 | false | Cập nhật mới |
-| 104 | DH01 | 2 | 12000 | false | Cập nhật cũ đến muộn |
-| 105 | DH02 | 2 | 20000 | true | Xóa DH02 |
-| 106 | DH03 | 1 | 7000 | false | Tạo DH03 |
+| 101 | DH01 | 1 | 10000 | false | Create order |
+| 102 | DH02 | 1 | 20000 | false | Create another order |
+| 103 | DH01 | 3 | 13000 | false | Newer update |
+| 104 | DH01 | 2 | 12000 | false | Older update arriving late |
+| 105 | DH02 | 2 | 20000 | true | Delete DH02 |
+| 106 | DH03 | 1 | 7000 | false | Create DH03 |
 
-Đích sau khi áp đủ là **DH01 revision 3 = 13000**, **DH02 đã xóa**, **DH03 revision 1 = 7000**. Tổng trên các đơn còn hiệu lực là **20000 cents**, không phải tổng của sáu dòng change log.
+The final target state after applying all changes is **DH01 revision 3 = 13000**, **DH02 deleted**, **DH03 revision 1 = 7000**. The sum over active orders is **20000 cents**, not the sum of all six changelog lines.
 
 ~~~java
 import java.util.*;
@@ -282,14 +282,14 @@ public final class IncrementalProgressExample {
             long amountCents,
             boolean deleted) {}
 
-    // Quy ước: lastSequence là sequence cuối đã xử lý và commit.
+    // Convention: lastSequence is the last processed and committed sequence.
     public record Checkpoint(String sourceId, long lastSequence) {}
 
     public interface Store {
         Checkpoint load();
 
-        // Trong hệ thật: một transaction kiểm tra expected, áp batch
-        // vào bảng trạng thái rồi ghi next checkpoint cùng lần commit.
+        // In a real system: a single transaction checks expected, applies
+        // the batch to the state table, and writes next checkpoint together.
         void commitBatch(
                 Checkpoint expected,
                 Checkpoint next,
@@ -350,7 +350,7 @@ public final class IncrementalProgressExample {
                         throw new IllegalStateException(
                                 "Conflicting revision: " + key);
                     }
-                    return old; // Bản cũ hoặc retry cùng phiên bản.
+                    return old; // Stale or same-version retry.
                 });
             }
 
@@ -360,8 +360,8 @@ public final class IncrementalProgressExample {
                         "Checkpoint does not cover batch end");
             }
 
-            // Snapshot và checkpoint cùng đổi dưới khóa của một JVM;
-            // vẫn KHÔNG là durable transaction sau mất điện.
+            // Snapshot and checkpoint swap together under one JVM lock;
+            // still NOT a durable transaction across power loss.
             state = Map.copyOf(staged);
             checkpoint = next;
         }
@@ -407,7 +407,7 @@ public final class IncrementalProgressExample {
             throw new IllegalStateException("Source generation changed");
         }
 
-        // Giới hạn H của lát cắt bất biến, chốt một lần cho đợt này.
+        // Upper bound H of the immutable slice, pinned once for this run.
         long highWater = immutableSource.isEmpty()
                 ? current.lastSequence()
                 : immutableSource.get(immutableSource.size() - 1)
@@ -445,7 +445,7 @@ public final class IncrementalProgressExample {
         applyIncrementally(
                 "orders-log-generation-1", log, 2, store);
 
-        // Chạy lại cùng snapshot: không có thay đổi cần áp mới.
+        // Rerun same snapshot: no new changes to apply.
         applyIncrementally(
                 "orders-log-generation-1", log, 2, store);
 
@@ -463,25 +463,25 @@ public final class IncrementalProgressExample {
 }
 ~~~
 
-### 7.1. Điểm cần đọc đúng trong ví dụ
+### 7.1. Key Points to Read Carefully in the Example
 
-**Một là**, `sourceSequence` và `revision` **giải quyết hai vấn đề khác nhau**. Thay đổi có `sequence = 104` đến sau thay đổi `sequence = 103`, nhưng vì `revision = 2` thấp hơn revision 3 đang lưu, nó không thể ghi đè DH01.
+**First**, `sourceSequence` and `revision` **solve two distinct problems**. The change with `sequence = 104` arrives after `sequence = 103`, yet because its `revision = 2` is lower than the stored revision 3, it cannot overwrite DH01.
 
-**Hai là**, `batchSize = 2` chia nguồn thành ba lượt commit: sequence 101–102, 103–104, 105–106. Mốc chỉ tăng sau mỗi `commitBatch` thành công. Nếu một batch lỗi trước khi commit, checkpoint vẫn chỉ đến batch trước đó.
+**Second**, `batchSize = 2` splits the source into three commits: sequences 101–102, 103–104, and 105–106. The marker advances only after each successful `commitBatch`. If a batch fails before commit, the checkpoint remains at the prior batch.
 
-**Ba là**, `MemoryStore` dùng một khóa `synchronized` để staging và thay đồng thời map/checkpoint trong **bộ nhớ một tiến trình**. Điều này có ích để hiểu nguyên tử logic, **không** có bảo đảm khi hệ thống mất điện hoặc nhiều tiến trình sử dụng chung storage. Với production, cần transaction thực trên một kho bền vững, hoặc cơ chế sink idempotent + checkpoint/state của engine được hỗ trợ.
+**Third**, `MemoryStore` uses a `synchronized` lock to stage and swap the map/checkpoint simultaneously within **a single process's memory**. This illustrates logical atomicity, **not** durability across power loss or multiple processes sharing storage. Production requires real transactions on durable storage, or idempotent sinks + supported engine checkpoint/state.
 
-**Bốn là**, hàm ví dụ tìm batch bằng cách quét lại toàn bộ `List` trong mỗi vòng. Đó là lựa chọn để mã minh họa ngắn và rõ, **không** phải thuật toán truy xuất tối ưu cho nguồn lớn. Khi thực tế chạy trên change log hoặc database, nên truy cập bằng index/cursor và chỉ đọc trang tiếp theo.
+**Fourth**, the example method finds batches by scanning the entire `List` each iteration. That choice keeps the demo code short and clear, **not** an optimal access pattern for large sources. Against real change logs or databases, query via index/cursor and read only the next page.
 
-**Năm là**, dữ liệu minh họa không có nhiều tenant. Nếu `orderId` chỉ duy nhất trong từng tenant, khóa trạng thái phải chuyển thành `(tenantId, orderId)`; không tự gộp mọi DH01 từ các tenant vào một bản.
+**Fifth**, the sample data has no multi-tenancy. If `orderId` is unique only per tenant, the state key must become `(tenantId, orderId)`; never merge every tenant's DH01 into a single record.
 
-**Sáu là**, code giả định `sourceSequence` đại diện cho các thay đổi **đã công bố theo thứ tự có thẩm quyền**. Nếu sequence chỉ được cấp trước commit mà transaction cũ có thể xuất hiện muộn sau khi checkpoint đã vượt qua nó, nguồn không đáp ứng giả định; cần dùng CDC commit position hoặc snapshot thích hợp.
+**Sixth**, the code assumes `sourceSequence` represents changes **published in authoritative order**. If sequences are allocated before commit such that an older transaction can appear late after the checkpoint has passed it, the source fails that assumption; use a CDC commit position or an appropriate snapshot instead.
 
-## 8. SQL: đọc tăng dần từ change log hay bảng hiện hành?
+## 8. SQL: Reading Incrementally from a Change Log or Current Table?
 
-### 8.1. Append-only change log đáng tin hơn khi cần lịch sử
+### 8.1. An Append-Only Change Log Is More Reliable When History Matters
 
-Giả sử bảng `order_changes` chứa mọi thay đổi đã commit, với `commit_seq` tăng theo thứ tự công bố:
+Suppose table `order_changes` holds all committed changes with `commit_seq` increasing in publication order:
 
 ~~~sql
 SELECT commit_seq, order_id, revision, amount_cents, deleted
@@ -492,23 +492,23 @@ ORDER BY commit_seq ASC
 LIMIT :batch_size;
 ~~~
 
-Sau khi xử lý đủ số dòng trong batch, có thể lưu `last_committed_seq` bằng `commit_seq` của **dòng cuối đã hoàn thành**. Khi batch lọc bỏ bản ghi vì quy tắc nghiệp vụ, dòng đó vẫn phải được đánh dấu **đã giải quyết** trước khi mốc đi qua; không được để một bản ghi lỗi chưa xử lý bị che bởi mốc đã tăng.
+After processing the rows in the batch, you can store `last_committed_seq` as the `commit_seq` of the **last completed row**. When a batch filters out a record due to business rules, that row must still be marked **resolved** before the marker passes it; an unhandled failed record must never be hidden behind an advanced marker.
 
-Ở mức ý tưởng, nếu output/state và checkpoint cùng trong một database giao dịch:
+Conceptually, if output/state and checkpoint live in the same transactional database:
 
 ~~~text
 BEGIN TRANSACTION
-  Kiểm tra checkpoint hiện hành == expected
-  Áp INSERT/UPDATE/DELETE theo khóa và revision có thẩm quyền
-  Ghi mốc last_committed_seq = last_sequence_in_batch
+  Verify current checkpoint == expected
+  Apply INSERT/UPDATE/DELETE by authoritative key and revision
+  Write marker last_committed_seq = last_sequence_in_batch
 COMMIT TRANSACTION
 ~~~
 
-Khi source/sink ở hai hệ thống khác nhau, không có transaction chung một cách mặc định. Cần thiết kế output idempotent, transaction được engine hỗ trợ, outbox hoặc giao thức commit riêng phù hợp.
+When source and sink reside in separate systems, no shared transaction exists by default. You need idempotent outputs, engine-supported transactions, outbox patterns, or an appropriate custom commit protocol.
 
-### 8.2. Bảng hiện hành theo updated_at
+### 8.2. Current-State Table via `updated_at`
 
-Khi chỉ có bảng `orders` hiện hành, dùng `updated_at` có thể phù hợp để đồng bộ **trạng thái cuối cùng** với các giới hạn cụ thể:
+When only a current `orders` table exists, polling `updated_at` can sync **final state** under specific constraints:
 
 ~~~sql
 SELECT order_id, updated_at, amount_cents, status
@@ -519,81 +519,81 @@ ORDER BY updated_at ASC, order_id ASC
 LIMIT :batch_size;
 ~~~
 
-Hãy xác nhận:
+Verify that:
 
-- Mỗi cập nhật đều thay `updated_at` theo chính sách tin cậy, không cho sửa lùi thời gian mà vẫn kỳ vọng bắt được.
-- Có cơ chế snapshot/cận trên hoặc bảo đảm thứ tự công bố, để không xuất hiện một dòng mới với khóa sort **nhỏ hơn checkpoint** đã lưu.
-- **Xóa cứng** khỏi bảng sẽ không còn dòng để truy vấn; cần tombstone, soft delete hoặc change log.
-- Nếu cùng đơn bị sửa nhiều lần giữa hai lượt đọc, đây là **đồng bộ ảnh trạng thái**, không thể phục dựng tất cả sự kiện.
-- Khóa kết hợp `(updated_at, order_id)` chỉ có ý nghĩa trong cùng chuẩn timezone, precision và collation.
-- Nếu cursor bị mất/không hợp lệ, phải có phương án snapshot lại và đối soát, không tự chọn timestamp hiện tại.
+- Every update reliably advances `updated_at`, without backdating timestamps while expecting detection.
+- There is a snapshot/upper-bound mechanism or publication-order guarantee so no new row appears with a sort key **smaller than the saved checkpoint**.
+- **Hard deletes** leave no row to query; you need tombstones, soft deletes, or a change log.
+- If the same order changes multiple times between polls, this is **state-image synchronization** and cannot reconstruct all intermediate events.
+- The composite key `(updated_at, order_id)` is meaningful only under consistent timezone, precision, and collation.
+- If the cursor is lost/invalidated, you must re-snapshot and reconcile rather than arbitrarily picking the current timestamp.
 
-## 9. Batch, streaming và phân tán sử dụng mốc ra sao?
+## 9. How Batch, Streaming, and Distributed Systems Use Markers
 
-### 9.1. Batch định kỳ
+### 9.1. Scheduled Batch
 
-Một job chạy mỗi giờ thường có:
+An hourly job typically has:
 
-1. Mốc cam kết cũ `L` và định danh nguồn/snapshot.
-2. Cận trên `H` mới chốt từ nguồn.
-3. Tập thay đổi trong khoảng `(L, H]`.
-4. Trạng thái fact/dimension và kết quả đã tính từ các đợt trước.
-5. Bộ kiểm tra số dòng/số version/số lỗi trong đợt.
-6. Mốc cam kết mới sau khi sink hoàn tất.
+1. Previous committed marker `L` and source/snapshot identifier.
+2. Newly pinned upper bound `H` from the source.
+3. The change set in `(L, H]`.
+4. Fact/dimension state and results computed from prior runs.
+5. Row count, version count, and error checks for the run.
+6. New committed marker after the sink completes.
 
-Nếu nguồn đã có global change sequence, cách này cho từng đợt **khép kín và dễ đối soát**. Nếu truy vấn theo thời gian nhưng đồng hồ nguồn không ổn định, khoảng thời gian một giờ trên lịch **không tự** bảo đảm mọi cập nhật đều nằm trong đúng đợt. Cần dùng mốc nguồn có thẩm quyền hoặc cơ chế overlap/backfill.
+If the source provides a global change sequence, each run is **self-contained and easy to reconcile**. If querying by time while source clocks drift, a one-hour wall-clock schedule **does not automatically** ensure all updates land in the right batch. You need an authoritative source marker or overlap/backfill mechanisms.
 
-**Tránh đánh đồng thời gian lịch chạy với tiến độ:** job chạy lúc 10:00 không có nghĩa nó đã xử lý mọi thay đổi xảy ra trước 10:00, nhất là khi dữ liệu được truyền qua nhiều dịch vụ và có độ trễ.
+**Avoid conflating schedule run time with progress:** a job running at 10:00 does not imply it processed every change occurring before 10:00, especially when data crosses multiple services with latency.
 
-### 9.2. Streaming và cửa sổ thời gian
+### 9.2. Streaming and Time Windows
 
-Trong streaming, offset/LSN thường tiến liên tục; checkpoint kết hợp vị trí nguồn với:
+In streaming, offsets/LSNs advance continuously; checkpoints combine source position with:
 
-- Trạng thái khử trùng `eventId`.
-- Revision/state hiện hành theo `orderId`.
-- Tổng/số lượng theo `(region, window)`.
-- Dữ liệu join hai nguồn đang chờ khớp.
-- Watermark, phiên bản schema/quy tắc và kết quả đã phát.
+- `eventId` deduplication state.
+- Current revision/state per `orderId`.
+- Totals/counts per `(region, window)`.
+- Pending join data from two streams awaiting matches.
+- Watermarks, schema/rule versions, and emitted results.
 
-Sự kiện đến muộn theo **event time** vẫn có thể có offset nguồn **mới**. Pipeline đọc nó theo offset, rồi dùng timestamp và chính sách window để cập nhật, bỏ theo hợp đồng hoặc phát bản điều chỉnh. Không dùng watermark để “skip offset cũ”, và không dùng offset để suy đoán rằng mọi cửa sổ trước một thời điểm đã hoàn tất.
+An event arriving late in **event time** can still carry a **new source offset**. The pipeline reads it by offset, then uses its timestamp and window policy to update, drop per contract, or emit a correction. Do not use watermarks to "skip old offsets," and do not use offsets to infer that all windows before a timestamp are complete.
 
-Khi stream không có điểm kết thúc, thường không có **H cố định toàn đời**; mỗi checkpoint hoặc đợt micro-batch có giới hạn nguồn riêng, được engine quản lý.
+When a stream is unbounded, there is no **global lifetime H**; each checkpoint or micro-batch has its own engine-managed source boundary.
 
-### 9.3. Phân tán nhiều partition và nhiều nguồn
+### 9.3. Distributed Multi-Partition and Multi-Source
 
-Một checkpoint trong hệ phân tán thường là **vector vị trí**:
+A checkpoint in a distributed system is typically a **position vector**:
 
 \[
 P=(p_0,p_1,\dots,p_{n-1})
 \]
 
-Mỗi `p_i` là tiến độ của partition `i`. Cần lưu đúng **generation/epoch** khi rebalance, không để worker mất quyền ghi checkpoint mới hơn. Nếu có state join giữa hai luồng, phải khôi phục những nguồn và state ở một **lát cắt nhất quán**; ghép một checkpoint nguồn mới với state cũ có thể làm mất hoặc nhân đôi đóng góp.
+Each `p_i` tracks progress for partition `i`. You must record the right **generation/epoch** during rebalances so stale workers cannot overwrite newer checkpoints. If stateful joins span two streams, both sources and state must recover at a **consistent cut**; pairing a new source checkpoint with stale state can drop or duplicate contributions.
 
-Khi một số partition có event đến chậm, tiến độ event-time của toàn phép tổng hợp có thể phụ thuộc watermark của những nguồn/partition liên quan. Nhưng đó là **quy tắc tiến độ thời gian sự kiện**, khác với các source offset cần khôi phục.
+When some partitions lag in event time, overall event-time progress of an aggregation may depend on the watermarks of all relevant sources/partitions. However, that is an **event-time progress rule**, distinct from source offsets needed for recovery.
 
-### 9.4. Backpressure và lịch sử nguồn
+### 9.4. Backpressure and Source Retention
 
-Nếu downstream chậm hơn nguồn, backlog và source lag sẽ tăng. Mốc chỉ được nâng khi phần tương ứng đã được xử lý và commit; **tăng checkpoint để giảm lag trên dashboard** có thể làm mất dữ liệu. Cần giới hạn buffer/queue, điều chỉnh lượng đọc và bảo đảm **source retention đủ dài** cho thời gian trễ và replay dự kiến.
+If downstream lags behind the source, backlog and source lag grow. Markers must advance only when the corresponding data is processed and committed; **advancing checkpoints to make a lag dashboard look green** causes data loss. Bound buffers/queues, throttle reads, and ensure **source retention is long enough** for expected delays and replays.
 
-Nếu log hết retention trước khi job bắt kịp, không thể khôi phục chính xác chỉ từ checkpoint. Cần quy trình nạp snapshot mới, đối soát với kết quả hiện tại hoặc nguồn dự phòng.
+If log retention expires before the job catches up, exact recovery from the checkpoint alone is impossible. You need a procedure to reload a fresh snapshot and reconcile against current results or a backup source.
 
-## 10. Mốc tiến độ và phép tính tăng dần không giống nhau
+## 10. Progress Markers and Incremental Calculations Are Not the Same
 
-Có mốc đọc đúng chưa đủ để cập nhật kết quả. Ví dụ khi đơn DH01 được sửa số tiền từ 10000 lên 13000 cents:
+Having the right read marker is not enough to update results properly. Suppose order DH01's amount changes from 10000 to 13000 cents:
 
-- Nếu báo cáo là **doanh thu trạng thái hiện hành**, cần `sum = sum - 10000 + 13000`; số lượng đơn không đổi.
-- Nếu báo cáo là **tổng giá trị của các sự kiện giao dịch bất biến**, có thể cộng từng event một lần theo eventId; không tự rút lại.
-- Nếu DH01 bị xóa/hủy và không còn thuộc tập hợp lệ, phải **rút đóng góp** cũ khỏi nhóm.
-- Nếu DH01 đổi khu vực HCM sang HN, cần trừ ở HCM và cộng sang HN, giữ đúng grain và khóa nhóm.
-- Nếu một sự kiện được phát lại do lỗi trước checkpoint, cần tránh cộng thêm vào tổng một lần nữa.
+- If the report tracks **current-state revenue**, compute `sum = sum - 10000 + 13000`; order count stays unchanged.
+- If the report tracks the **sum of immutable transaction events**, add each event once by `eventId`; do not retract automatically.
+- If DH01 is deleted/cancelled and leaves the valid set, you must **retract** its old contribution from its group.
+- If DH01 changes region from HCM to HN, subtract from HCM and add to HN, preserving the exact grain and group key.
+- If an event replays due to a pre-checkpoint failure, avoid adding it to the total a second time.
 
-**Cursor xác định phần nguồn sẽ đọc**, còn **hợp đồng áp thay đổi** quyết định cách kết quả nghiệp vụ biến đổi. Việc đồng bộ trạng thái hiện hành, cộng log sự kiện và tổng hợp theo cửa sổ là ba bài toán khác nhau dù dùng cùng source position.
+**The cursor determines what source slice to read**, whereas the **change-application contract determines how business results transform**. Syncing current state, summing event logs, and window aggregation are three distinct problems even when sharing the same source position.
 
-Ngoài ra, một bước join với bảng tham chiếu có phiên bản có thể làm thay đổi kết quả khi chạy lại nếu dimension cập nhật. Cần chốt bảng tham chiếu theo thời điểm hiệu lực, source snapshot hoặc rule version phù hợp để bảo đảm điều kiện **kết quả tương đương**.
+Furthermore, joining a versioned reference table can alter rerun results if dimensions update. Pin reference tables by effective time, source snapshot, or appropriate rule version to guarantee **equivalent results**.
 
-## 11. Quan sát, lưu metadata và cảnh báo
+## 11. Observability, Metadata Storage, and Alerting
 
-Một bản checkpoint hữu ích có thể gồm:
+A useful checkpoint record might contain:
 
 ~~~yaml
 source:
@@ -614,67 +614,67 @@ processing:
   quarantined_changes: 0
 ~~~
 
-Đây là **ví dụ mô hình**, không phải định dạng bắt buộc của engine nào. `last_sequence = 106` có nghĩa **đã cam kết đến 106**; `batch_high_water = 108` chỉ là giới hạn kế hoạch của đợt đang làm, chưa có nghĩa 107–108 hoàn tất.
+This is a **conceptual example**, not a mandatory format for any engine. `last_sequence = 106` means **committed through 106**; `batch_high_water = 108` is merely the planned bound of the active run, not that 107–108 are done.
 
-Những metric và dấu vết nên theo dõi:
+Metrics and traces to track:
 
-| Metric | Câu hỏi trả lời |
+| Metric | Question answered |
 | --- | --- |
-| `committed_position` theo partition | Tiến độ an toàn thật sự đang ở đâu? |
-| `read_position` | Reader đã lấy đến đâu, có khoảng cách với commit không? |
-| `source_head_position` / `lag` | Còn bao nhiêu thay đổi chưa xử lý? |
-| `checkpoint_age` / `checkpoint_duration` | Lần cuối state được lưu bền vững là khi nào? |
-| `retry_count` / `replayed_count` | Có bao nhiêu lần xử lý lại? |
-| `duplicate_event_count` | Bao nhiêu bản gửi lại đã được phát hiện? |
-| `stale_version_count` / `version_conflict_count` | Có bản cũ hoặc xung đột revision không? |
-| `quarantine_count` | Bao nhiêu bản ghi lỗi đã được giải quyết theo chính sách? |
-| `source_generation_mismatch` | Checkpoint có thuộc phiên nguồn hiện tại không? |
-| `timestamp_lag` / `late_update_count` | Dữ liệu đến muộn có vượt thời gian overlap/retention không? |
-| `active_entity_count` / `aggregate_reconciliation` | Trạng thái đầu ra có khớp ảnh nguồn không? |
+| `committed_position` per partition | Where is true safe progress? |
+| `read_position` | How far has the reader fetched; is there a gap to commit? |
+| `source_head_position` / `lag` | How many changes remain unprocessed? |
+| `checkpoint_age` / `checkpoint_duration` | When was state last durably saved? |
+| `retry_count` / `replayed_count` | How many times has reprocessing occurred? |
+| `duplicate_event_count` | How many redeliveries were detected? |
+| `stale_version_count` / `version_conflict_count` | Are there stale events or revision conflicts? |
+| `quarantine_count` | How many bad records were handled per policy? |
+| `source_generation_mismatch` | Does the checkpoint belong to the current source generation? |
+| `timestamp_lag` / `late_update_count` | Does late data exceed overlap/retention windows? |
+| `active_entity_count` / `aggregate_reconciliation` | Does output state match the source snapshot? |
 
-Cần phân biệt **lag cao vì sink chậm** với **lỗi logic khiến bản ghi không được commit**. Nếu mốc nguồn không tiến trong khi reader vẫn đọc, kiểm tra batch lỗi, dead-letter queue, giao dịch checkpoint hoặc một partition bị kẹt; không tự dịch checkpoint để làm biểu đồ đẹp.
+Distinguish **high lag due to a slow sink** from **logic errors blocking commits**. If the source marker stalls while the reader keeps pulling, inspect failed batches, dead-letter queues, checkpoint transactions, or a stuck partition; never manually bump the checkpoint to make charts look healthy.
 
-## 12. Kiểm thử mốc tiến độ và điều kiện an toàn
+## 12. Testing Progress Markers and Safety Conditions
 
-### 12.1. Ma trận tình huống
+### 12.1. Scenario Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Đọc lại cùng source snapshot và checkpoint | Không có sự kiện mới; output không đổi |
-| Job chết trước khi ghi sink | Bắt đầu lại sau checkpoint cũ; không bỏ sót |
-| Sink ghi xong, checkpoint chưa lưu | Replay an toàn bằng upsert/idempotency hoặc transaction |
-| Chốt H=108, mới xử lý đến 103 | Checkpoint là 103, **không** phải 108 |
-| Nhiều event có cùng timestamp | Cursor ghép giải quyết tie khi nguồn bảo đảm thứ tự phù hợp |
-| Một transaction xuất hiện muộn với timestamp nhỏ | Phát hiện hạn chế của timestamp cursor; dùng CDC/snapshot/overlap phù hợp |
-| Revision theo từng đơn | Không dùng `maxRevision` làm checkpoint toàn nguồn |
-| Sự kiện revision thấp đến sau | Không ghi đè trạng thái revision cao |
-| Cùng revision nhưng payload khác | Báo xung đột thay vì chọn ngẫu nhiên |
-| Revision mới là tombstone | Xóa/ẩn thực thể theo hợp đồng; không phục sinh phiên bản cũ |
-| Offset mỗi partition khác nhau | Khôi phục từng offset, không gộp thành một giá trị |
-| Nguồn quay lại sequence từ 1 | Phát hiện generation mismatch; không áp checkpoint cũ |
-| Offset/token đã hết retention | Dừng và kích hoạt quy trình phục hồi/đối soát |
-| Worker đổi số partition | Output tương đương theo khóa và trạng thái |
-| Bản ghi không hợp lệ giữa batch | Không vượt mốc khi chưa xử lý lỗi theo hợp đồng |
-| Cùng dữ liệu nhưng chia batch khác nhau | Kết quả trạng thái và tiến độ cuối tương đương |
-| Source update tiền/hủy/đổi region | Tổng hợp cập nhật bằng rút đóng góp cũ + áp mới |
-| Timestamp của sự kiện cùng mốc nhưng ID khác | Không làm mất phần còn lại do lưu timestamp quá sớm |
+| Re-read same source snapshot and checkpoint | No new events; output unchanged |
+| Job dies before sink write | Restart after old checkpoint; nothing missed |
+| Sink written, checkpoint not saved | Safe replay via upsert/idempotency or transaction |
+| Pinned H=108, processed up to 103 | Checkpoint is 103, **not** 108 |
+| Multiple events with identical timestamp | Composite cursor breaks ties when source guarantees appropriate order |
+| Late transaction with small timestamp | Recognize timestamp cursor limits; use CDC/snapshot/overlap properly |
+| Per-order revision | Never use `maxRevision` as a global source checkpoint |
+| Lower-revision event arrives later | Does not overwrite higher-revision state |
+| Same revision, different payload | Report conflict rather than picking arbitrarily |
+| New revision is a tombstone | Delete/hide entity per contract; do not resurrect old version |
+| Different offsets per partition | Recover each offset individually, do not collapse to one value |
+| Source resets sequence from 1 | Detect generation mismatch; do not apply old checkpoint |
+| Offset/token expired retention | Stop and trigger recovery/reconciliation procedure |
+| Worker partition count changes | Equivalent output by key and state |
+| Invalid record mid-batch | Do not advance past marker until error is handled per contract |
+| Same data split into different batch sizes | Equivalent final state and progress |
+| Source updates amount/cancels/moves region | Aggregate updates by retracting old contribution + applying new |
+| Events share timestamp but differ in ID | Do not drop remainder due to saving timestamp too early |
 
-### 12.2. Các bất biến cần giữ
+### 12.2. Invariants to Maintain
 
-1. Mốc đã cam kết **không vượt** dữ liệu đã được xử lý và công bố an toàn; với source sequence duy nhất, mốc chỉ tăng trong cùng source generation.
-2. Mỗi phần thay đổi thuộc phạm vi nguồn đã chốt hoặc **được áp dụng**, hoặc **được giải quyết qua nhánh lỗi đã cam kết**; không bỏ im lặng.
-3. Khi có state theo khóa, sự kiện revision thấp **không** làm lùi revision hiện hành.
-4. Cùng một event được replay không làm xuất thêm hiệu ứng phụ khi hợp đồng yêu cầu duy nhất.
-5. Khi chạy lại cùng source cut, rule version và dimension version, kết quả theo khóa nghiệp vụ tương đương dù khác batch size hay worker count.
-6. Với nhiều partition, không trộn lẫn offset giữa các partition; checkpoint và state được khôi phục từ cùng lát cắt.
-7. Khi áp sửa đổi, tổng/số lượng của các nhóm sau cập nhật bằng giá trị trước **trừ đóng góp cũ và cộng đóng góp mới**.
-8. Mốc thời gian được lưu cùng timezone/precision và tie-breaker; watermark của cửa sổ không bị nhầm với source checkpoint.
-9. Tất cả metric tiến độ cần gắn với **định danh nguồn, generation, quy tắc và phiên bản checkpoint** để có thể kiểm toán.
+1. Committed marker **never exceeds** safely processed and published data; within a single source generation with unique sequences, markers only increase.
+2. Every change in the pinned source scope is either **applied** or **resolved via a committed error branch**; never silently dropped.
+3. With keyed state, a lower-revision event **never** regresses the current revision.
+4. Replaying the same event causes no extra side effects when uniqueness is contracted.
+5. Rerunning with the same source cut, rule version, and dimension version yields equivalent business-key results regardless of batch size or worker count.
+6. Across multiple partitions, never mix offsets between partitions; restore checkpoints and state from the same cut.
+7. When applying edits, post-update group sums/counts equal prior values **minus old contributions plus new contributions**.
+8. Time markers are stored with timezone/precision and tie-breakers; window watermarks are never confused with source checkpoints.
+9. All progress metrics tag **source ID, generation, rules, and checkpoint version** for auditability.
 
-### 12.3. Kiểm thử Java cho ví dụ
+### 12.3. Java Test for the Example
 
 ~~~java
-// Đặt trong phương thức test, với class IncrementalProgressExample.
+// Place inside a test method, alongside IncrementalProgressExample.
 var source = java.util.List.of(
         new IncrementalProgressExample.Change(101, "DH01", 1, 10000, false),
         new IncrementalProgressExample.Change(102, "DH02", 1, 20000, false),
@@ -702,11 +702,11 @@ if (!before.equals(store.snapshot())
 }
 ~~~
 
-Ví dụ test chỉ xác minh các thuộc tính ở **bộ mô phỏng trong RAM**. Trong dự án thật cần thêm test crash ở nhiều điểm, timeout sink, transaction rollback, đối soát log CDC, thay đổi source generation và phục hồi nhiều partition trên kho trạng thái bền vững. Không coi test đơn vị này là bằng chứng rằng một hệ phân tán đã có exactly-once từ đầu đến cuối.
+This example test verifies properties only in an **in-memory simulator**. Real projects also need tests for crashes at multiple points, sink timeouts, transaction rollbacks, CDC log reconciliation, source generation changes, and multi-partition recovery on durable state stores. Never treat this unit test as proof of end-to-end distributed exactly-once semantics.
 
-## 13. Bài thực hành: chọn đúng loại mốc và điểm cam kết
+## 13. Practice Exercise: Choosing the Right Marker Type and Commit Point
 
-Một dịch vụ đọc log cập nhật đơn theo `sourceSequence`. Nó có checkpoint `lastCommittedSequence = 200` và chốt `highWater = 205`. Dữ liệu mới:
+A service reads an order update log by `sourceSequence`. It has checkpoint `lastCommittedSequence = 200` and pins `highWater = 205`. New data:
 
 | sourceSequence | orderId | revision | amount |
 | ---: | --- | ---: | ---: |
@@ -716,18 +716,18 @@ Một dịch vụ đọc log cập nhật đơn theo `sourceSequence`. Nó có c
 | 204 | DH03 | 1 | 80 |
 | 205 | DH02 | 2 | 320 |
 
-Batch đầu chứa 201–202. Sink đã áp thành công batch này và checkpoint được commit đến **202**. Batch tiếp theo 203–204 bị lỗi trước khi commit.
+The first batch contains 201–202. The sink applies it successfully and the checkpoint commits up to **202**. The next batch 203–204 fails before commit.
 
-**Câu hỏi 1.** Restart đọc từ mốc nào? — **Sequence > 202**, không phải > 204 và cũng không phải > 205. Cận trên 205 chỉ xác định đợt đang xét.
+**Question 1.** From which marker should restart read? — **Sequence > 202**, not > 204 and not > 205. Upper bound 205 only scopes the active run.
 
-**Câu hỏi 2.** Sự kiện 203 có `revision = 4` thấp hơn revision 5 đã lưu của DH01. Có được ghi đè DH01 về 140 không? — **Không** nếu hợp đồng giữ revision cao nhất; sự kiện vẫn được ghi nhận là đã giải quyết để có thể tiến checkpoint qua nó.
+**Question 2.** Event 203 has `revision = 4`, lower than DH01's stored revision 5. Should DH01 be overwritten to 140? — **No** if the contract keeps the highest revision; the event is still marked resolved so the checkpoint can advance past it.
 
-**Câu hỏi 3.** Nếu sink đã áp 203–204 nhưng checkpoint không commit vì lỗi, làm sao không tạo trùng khi replay? — Dùng trạng thái theo khóa/revision, sink idempotent hoặc transaction gắn output với checkpoint; không dựa vào việc “đã đọc rồi” trong RAM.
+**Question 3.** If the sink applied 203–204 but the checkpoint failed to commit, how do we avoid duplicates on replay? — Use keyed/revisioned state, an idempotent sink, or a transaction binding output with checkpoint; never rely on an in-memory "already seen" flag.
 
-**Câu hỏi 4.** Một bảng khác chỉ có cột `updated_at`; nhiều bản ghi cùng giây. Có thể lưu duy nhất timestamp và dùng `>` để đọc tiếp không? — **Không an toàn** nếu có nhiều bản ghi cùng mốc. Cursor ghép với khóa phá hòa có thể giải quyết tie trong snapshot ổn định, nhưng vẫn cần bảo đảm không có cập nhật commit muộn với khóa nhỏ hơn cursor, hoặc dùng CDC/overlap/đối soát.
+**Question 4.** Another table has only an `updated_at` column; multiple records share the same second. Is storing only the timestamp and querying `>` safe for continuing reads? — **Not safe** when multiple records share a marker. A composite cursor with a tie-breaker key resolves ties within a stable snapshot, but you must still ensure no late-committed updates carry keys below the cursor, or use CDC/overlap/reconciliation.
 
-**Câu hỏi 5.** Version của DH01 đã là 5, DH02 mới có version 1. Có thể dùng `lastRevision = 5` cho toàn hệ thống không? — **Không**. Revision theo thực thể không phải thứ tự tiến độ toàn nguồn.
+**Question 5.** DH01's version is already 5 while DH02 is only at version 1. Can `lastRevision = 5` serve as a system-wide checkpoint? — **No**. Per-entity revisions do not establish global source progress order.
 
-**Câu hỏi 6.** Trong streaming, watermark chỉ 09:00 nhưng offset nguồn đã commit đến 2000. Hai mốc có mâu thuẫn không? — **Không**; offset cho biết phần log đã cam kết, watermark phục vụ tiến độ thời gian sự kiện. Sự kiện đến muộn có offset mới nhưng event time cũ vẫn có thể tồn tại và phải xử lý theo chính sách.
+**Question 6.** In streaming, the watermark reads 09:00 while committed source offsets stand at 2000. Do these two markers contradict each other? — **No**; offsets report committed log progress, while watermarks track event-time progress. Late events can have fresh offsets yet old event times and must be handled per policy.
 
-Trước khi triển khai **xử lý tăng dần**, hãy chốt **nguồn cấp mốc, phạm vi so sánh, quy tắc cận trên và cận dưới, cách giải quyết phiên bản cũ/xóa, độ bền checkpoint, retention và kế hoạch phục hồi khi mốc không còn hợp lệ**. Mốc theo phiên bản, vị trí hay thời gian chỉ đáng tin cậy khi những điều kiện này được kiểm chứng; khi đó pipeline batch, streaming và phân tán mới có thể tiếp tục mà không bỏ sót hoặc nhân đôi kết quả nghiệp vụ.
+Before deploying **incremental processing**, pin down **the marker issuer, comparison scope, upper/lower bound rules, stale/delete resolution, checkpoint durability, retention, and recovery plan when markers become invalid**. Markers by version, position, or time are reliable only once these conditions are verified; only then can batch, streaming, and distributed pipelines resume without dropping or duplicating business results.

@@ -1,45 +1,45 @@
-# Tổ chức tab, card và nội dung theo loại entity
+# Organizing Tabs, Cards, and Content by Entity Type
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cấu trúc của Catalog index page và entity page trong Backstage.
-- Phân biệt tab, tab group, entity card, entity content và entity context menu.
-- Tổ chức nội dung riêng cho Component, API, System, Domain, Resource, User, Group và Template.
-- Dùng entity predicate filter để chỉ hiển thị extension phù hợp với từng loại entity.
-- Sắp xếp nhóm tab, đổi tên, gắn icon và bố trí card theo mức độ ưu tiên.
-- Tạo entity card/content extension trong frontend system mới.
-- Đọc và tùy chỉnh `EntitySwitch`/`EntityLayout` trong ứng dụng legacy.
-- Thiết kế trang Catalog dễ quét, nhất quán và hữu ích cho quy trình phát triển, vận hành và tự phục vụ.
+- Explain the structure of the Catalog index page and entity page in Backstage.
+- Distinguish tabs, tab groups, entity cards, entity content, and entity context menu items.
+- Organize dedicated content for Component, API, System, Domain, Resource, User, Group, and Template.
+- Use entity predicate filters to show only extensions suitable for each entity type.
+- Order tab groups, rename them, attach icons, and arrange cards by priority.
+- Create entity card/content extensions in the new frontend system.
+- Read and customize `EntitySwitch`/`EntityLayout` in legacy applications.
+- Design Catalog pages that are scannable, consistent, and useful for development, operations, and self-service workflows.
 
-## 1. Catalog có hai cấp giao diện
+## 1. The Catalog Has Two Interface Levels
 
-Software Catalog không chỉ là bảng liệt kê phần mềm. Người dùng thường bắt đầu từ danh sách để tìm đúng entity, sau đó mở entity page để xem thông tin và thực hiện công việc liên quan.
+The Software Catalog is more than a table listing software. Users typically start from the list to find the right entity, then open the entity page to view information and perform related tasks.
 
-| Cấp giao diện | Câu hỏi người dùng cần trả lời | Thành phần thường gặp |
+| Interface Level | Questions the User Needs Answered | Common Components |
 | --- | --- | --- |
-| **Catalog index page** | Có những phần mềm/tài nguyên nào? Tôi tìm đúng dịch vụ bằng cách nào? | Search, filter, bảng entity, cột, row actions, pagination |
-| **Entity page** | Entity này là gì, ai sở hữu, liên quan tới gì và tôi có thể làm gì tiếp theo? | Header, tab, tab group, card, nội dung plugin, context menu |
+| **Catalog index page** | What software/resources exist? How do I find the right service? | Search, filters, entity table, columns, row actions, pagination |
+| **Entity page** | What is this entity, who owns it, what is it related to, and what can I do next? | Header, tabs, tab groups, cards, plugin content, context menu |
 
-Ví dụ, kỹ sư tìm `checkout-api` trong Catalog index page. Khi mở entity, họ cần biết owner, repository, API contract, trạng thái triển khai, tài liệu TechDocs và các dependency. Các nội dung này nên được chia thành những vùng dễ tìm thay vì dồn tất cả vào một trang dài.
+For example, an engineer searches for `checkout-api` in the Catalog index page. Upon opening the entity, they need to know its owner, repository, API contract, deployment status, TechDocs documentation, and dependencies. This content should be split into easy-to-find regions rather than crammed onto a single long page.
 
-Entity page thay đổi theo loại entity. Component là một phần mềm có thể build/deploy; API mô tả hợp đồng; System gom các thành phần hợp tác; Domain gom các System theo một lĩnh vực; Group và User mô tả tổ chức; Resource đại diện cho tài nguyên hạ tầng; Template mô tả quy trình tạo phần mềm. Một bố cục chung có thể giữ cách điều hướng nhất quán, nhưng nội dung cần phù hợp với ý nghĩa của từng loại.
+The entity page varies by entity type. A Component is buildable/deployable software; an API describes a contract; a System groups collaborating components; a Domain groups Systems within a business area; Group and User describe the organization; a Resource represents an infrastructure resource; and a Template describes a software creation workflow. A shared layout can maintain consistent navigation, while the content must match the meaning of each kind.
 
-## 2. Phân biệt tab, group, card và content
+## 2. Distinguishing Tabs, Groups, Cards, and Content
 
-Các thuật ngữ này có liên quan nhưng không đồng nghĩa:
+These terms are related but not synonymous:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Entity page** | Khung trang hiển thị một entity | Trang `component:default/checkout-api` |
-| **Tab** | Một vùng nội dung có route riêng trong entity page | Overview, Deployment, Docs |
-| **Tab group** | Nhóm các tab có chủ đề gần nhau; có thể hiển thị như một mục điều hướng | Operations chứa Deployments và Kubernetes |
-| **Entity content** | Nội dung dạng trang/tab do Catalog hoặc plugin cung cấp | API definition, Kubernetes resources, TechDocs |
-| **Entity card** | Một khối thông tin ngắn đặt trong layout của entity page | About, Links, Health, Recent builds |
-| **Entity context menu item** | Hành động ở menu ngữ cảnh của entity | Mở repository, tạo ticket, chạy một thao tác |
+| **Entity page** | Page frame displaying a single entity | The `component:default/checkout-api` page |
+| **Tab** | A content area with its own sub-route on the entity page | Overview, Deployment, Docs |
+| **Tab group** | A group of closely related tabs; can appear as one navigation item | Operations containing Deployments and Kubernetes |
+| **Entity content** | Page/tab-level content provided by the Catalog or a plugin | API definition, Kubernetes resources, TechDocs |
+| **Entity card** | A concise information block placed within the entity page layout | About, Links, Health, Recent builds |
+| **Entity context menu item** | Action in the entity's context menu | Open repository, create ticket, run an action |
 
-Một tab có thể chứa nhiều card. Một entity card thường tóm tắt thông tin hoặc cung cấp hành động nhanh; entity content phù hợp với chức năng cần nhiều không gian như biểu đồ, bảng dependency hoặc lịch sử deployment.
+A tab can contain multiple cards. An entity card usually summarizes information or offers quick actions; entity content suits features needing more space, such as charts, dependency tables, or deployment history.
 
 ~~~mermaid
 flowchart TD
@@ -57,28 +57,28 @@ flowchart TD
     E --> M[Entity Context Menu]
 ~~~
 
-## 3. Chọn nội dung theo loại entity
+## 3. Choosing Content by Entity Type
 
-Trước khi cấu hình tab và card, hãy xác định thông tin nào có ý nghĩa với từng kind. Không nên gắn một card triển khai vào mọi entity chỉ vì plugin có thể render card đó.
+Before configuring tabs and cards, determine what information makes sense for each kind. Do not attach a deployment card to every entity just because the plugin can render it.
 
-| Entity kind | Nội dung nên ưu tiên | Ví dụ tab/card |
+| Entity Kind | Content to Prioritize | Example Tabs/Cards |
 | --- | --- | --- |
-| **Component** | Mô tả dịch vụ, owner, repository, API, quan hệ, vận hành | Overview, About, Links, Dependencies, Deployments, Kubernetes, TechDocs |
-| **API** | Contract, version, provider, consumer và Component liên quan | Definition, Implementations, Consuming Components |
-| **System** | Các Component, API và Resource hợp thành System | Overview, Components, APIs, Resources, Ownership |
-| **Domain** | Mục đích nghiệp vụ, owner và các System thuộc Domain | Overview, Systems, Documentation |
-| **Resource** | Loại tài nguyên, hạ tầng liên quan, Component sử dụng | Overview, Consumed By, Infrastructure Details |
-| **Group** | Hồ sơ nhóm, thành viên và phần mềm nhóm sở hữu | Profile, Members, Owned Entities |
-| **User** | Hồ sơ người dùng, nhóm tham gia và phần mềm được sở hữu | Profile, Groups, Ownership |
-| **Template** | Mô tả template, input, quy trình tạo và quyền sử dụng | Overview, Template Details, Usage |
+| **Component** | Service description, owner, repository, APIs, relations, operations | Overview, About, Links, Dependencies, Deployments, Kubernetes, TechDocs |
+| **API** | Contract, version, providers, consumers, and related Components | Definition, Implementations, Consuming Components |
+| **System** | Components, APIs, and Resources making up the System | Overview, Components, APIs, Resources, Ownership |
+| **Domain** | Business purpose, owner, and Systems in the Domain | Overview, Systems, Documentation |
+| **Resource** | Resource type, related infrastructure, consuming Components | Overview, Consumed By, Infrastructure Details |
+| **Group** | Group profile, members, and software owned by the group | Profile, Members, Owned Entities |
+| **User** | User profile, group memberships, and owned software | Profile, Groups, Ownership |
+| **Template** | Template description, inputs, creation workflow, and usage permissions | Overview, Template Details, Usage |
 
-Một nguyên tắc hữu ích là đưa câu trả lời thường dùng lên Overview. Thông tin chuyên sâu hoặc có thao tác riêng nên nằm trong tab chuyên biệt. Ví dụ, trạng thái deployment mới nhất có thể là một card nhỏ ở Overview; lịch sử deployment, logs và rollback controls phù hợp với tab Operations.
+A useful principle is placing frequently needed answers on Overview. Deep-dive information or specialized actions belong in dedicated tabs. For example, latest deployment status can be a small card on Overview; deployment history, logs, and rollback controls belong in the Operations tab.
 
-## 4. Trang Catalog index: giúp người dùng tìm đúng entity
+## 4. Catalog Index Page: Helping Users Find the Right Entity
 
-Catalog index page mặc định có các bộ lọc như kind, type, owner, lifecycle, tag, namespace và processing status. Với Component, các cột thường hiển thị Name, System, Owner, Type, Lifecycle, Description, Tags và Actions.
+The Catalog index page includes default filters such as kind, type, owner, lifecycle, tag, namespace, and processing status. For Components, columns typically display Name, System, Owner, Type, Lifecycle, Description, Tags, and Actions.
 
-Ví dụ cấu hình initial filters trong frontend system mới:
+Example initial filter configuration in the new frontend system:
 
 ~~~yaml
 app:
@@ -96,9 +96,9 @@ app:
             limit: 20
 ~~~
 
-`initialFilter: component` giúp người dùng bắt đầu với Component; `all` hiển thị entity thuộc phạm vi quyền truy cập thay vì chỉ entity họ sở hữu. Hãy chọn giá trị mặc định phù hợp với công việc phổ biến của tổ chức.
+`initialFilter: component` starts users on Components; `all` displays entities within their access permissions rather than only entities they own. Choose defaults suited to your organization's common workflows.
 
-Có thể tắt filter mặc định không còn hữu ích:
+You can disable default filters that are no longer useful:
 
 ~~~yaml
 app:
@@ -108,13 +108,13 @@ app:
     - catalog-filter:catalog/processing-status: false
 ~~~
 
-Chỉ nên bỏ filter khi dữ liệu hoặc quy trình của portal không dùng đến nó. Ví dụ, nếu nhóm vận hành thường xuyên xử lý entity có processing error, filter Processing Status có giá trị chẩn đoán.
+Only remove filters when your portal's data or workflows do not use them. For example, if operations teams regularly troubleshoot entities with processing errors, the Processing Status filter has diagnostic value.
 
-### 4.1. Khi nào cần tùy chỉnh cột và action?
+### 4.1. When Should You Customize Columns and Actions?
 
-Nếu người dùng thường tìm dịch vụ theo System, Owner hoặc Lifecycle, hãy ưu tiên các cột đó. Nếu họ cần xem deployment state ngay từ danh sách, có thể bổ sung cột qua custom Catalog page hoặc extension phù hợp.
+If users frequently search for services by System, Owner, or Lifecycle, prioritize those columns. If they need to see deployment state directly in the list, you can add a column via a custom Catalog page or an appropriate extension.
 
-Trong frontend system mới, tùy chỉnh sâu columns, row actions và table options được thực hiện bằng cách override `page:catalog` qua frontend module. Trang tùy chỉnh có thể ghép `EntityListProvider`, `CatalogFilterLayout`, các picker và `CatalogTable`.
+In the new frontend system, deep customization of columns, row actions, and table options is done by overriding `page:catalog` via a frontend module. The custom page can compose `EntityListProvider`, `CatalogFilterLayout`, pickers, and `CatalogTable`.
 
 ~~~tsx
 import {
@@ -140,15 +140,15 @@ export default createFrontendModule({
 });
 ~~~
 
-Đây là khung override route. `CustomCatalogPage` sẽ chứa phần table, filter, columns và actions theo nhu cầu của ứng dụng. Khi tự dựng lại Catalog index page, cần theo dõi thay đổi của Catalog plugin để không bị lệch hành vi mặc định sau khi nâng cấp.
+This is a route override skeleton. `CustomCatalogPage` will contain the table, filters, columns, and actions suited to the app's needs. When rebuilding the Catalog index page yourself, monitor Catalog plugin changes so customizations do not drift from default behavior after upgrades.
 
-## 5. Entity predicate filter: quyết định extension xuất hiện ở đâu
+## 5. Entity Predicate Filters: Deciding Where Extensions Appear
 
-Trong frontend system mới, nhiều entity content và entity card extension hỗ trợ thuộc tính `filter`. Filter quyết định extension có được gắn vào entity page hiện tại hay không.
+In the new frontend system, many entity content and entity card extensions support a `filter` property. The filter decides whether an extension is attached to the current entity page.
 
-Một entity predicate query là biểu thức JSON/YAML tối giản. Các key dùng đường dẫn đầy đủ trong entity, ví dụ `kind`, `spec.type`, `metadata.namespace` hoặc `metadata.annotations.<key>`.
+An entity predicate query is a minimal JSON/YAML expression. Keys use full paths within the entity, such as `kind`, `spec.type`, `metadata.namespace`, or `metadata.annotations.<key>`.
 
-Filter cơ bản:
+Basic filter:
 
 ~~~yaml
 filter:
@@ -156,9 +156,9 @@ filter:
   spec.type: service
 ~~~
 
-Điều kiện trên chỉ khớp Component có `spec.type` là `service`.
+The condition above matches only Components whose `spec.type` is `service`.
 
-Dùng `$in` khi một extension phục vụ nhiều loại:
+Use `$in` when an extension serves multiple types:
 
 ~~~yaml
 filter:
@@ -167,7 +167,7 @@ filter:
     $in: [service, website]
 ~~~
 
-Dùng `$all` và `$any` để kết hợp logic:
+Use `$all` and `$any` to combine logic:
 
 ~~~yaml
 filter:
@@ -178,7 +178,7 @@ filter:
         - spec.type: website
 ~~~
 
-Một filter khác có thể kiểm tra annotation:
+Another filter can check annotations:
 
 ~~~yaml
 filter:
@@ -187,20 +187,20 @@ filter:
     $exists: true
 ~~~
 
-Các toán tử thường dùng:
+Common operators:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 | --- | --- | --- |
-| `$all` | Mọi biểu thức con đều phải đúng | kind là component và type là service |
-| `$any` | Chỉ cần một biểu thức con đúng | service hoặc website |
-| `$not` | Đảo kết quả biểu thức | Mọi kind trừ template |
-| `$exists` | Kiểm tra trường có tồn tại | Có annotation Kubernetes |
-| `$in` | Giá trị thuộc danh sách | type thuộc service/website |
-| `$contains` | Mảng chứa phần tử khớp biểu thức | relations có targetRef phù hợp |
+| `$all` | All sub-expressions must be true | kind is component and type is service |
+| `$any` | At least one sub-expression must be true | service or website |
+| `$not` | Negates an expression | Any kind except template |
+| `$exists` | Checks whether a field exists | Has Kubernetes annotation |
+| `$in` | Value belongs to a list | type is in service/website |
+| `$contains` | Array contains an element matching expression | relations has matching targetRef |
 
-Trong cấu hình, filter dùng entity predicate query. Khi định nghĩa extension bằng code, có thể dùng predicate function hoặc query. Nên ưu tiên filter ngắn, thể hiện rõ điều kiện nghiệp vụ và có thể kiểm thử.
+In configuration, filters use entity predicate queries. When defining extensions in code, you can use predicate functions or queries. Prefer short filters that clearly express business conditions and are testable.
 
-### 5.1. Ví dụ: chỉ hiển thị Kubernetes cho Component có annotation
+### 5.1. Example: Show Kubernetes Only for Annotated Components
 
 ~~~yaml
 app:
@@ -214,13 +214,13 @@ app:
               $exists: true
 ~~~
 
-Nhờ filter, tab Kubernetes chỉ xuất hiện với Component đã khai báo annotation định danh Kubernetes. Entity không dùng Kubernetes sẽ không có một tab trống hoặc lỗi không cần thiết.
+Thanks to the filter, the Kubernetes tab only appears for Components that declare the Kubernetes identifier annotation. Entities that do not use Kubernetes will not get an empty tab or unnecessary errors.
 
-## 6. Sắp xếp tab group trong frontend system mới
+## 6. Organizing Tab Groups in the New Frontend System
 
-Frontend system mới là mặc định trong các Backstage app mới. Entity page được cấu hình qua extension `page:catalog/entity` trong `app-config.yaml`.
+The new frontend system is the default in new Backstage apps. The entity page is configured via the `page:catalog/entity` extension in `app-config.yaml`.
 
-Ví dụ tổ chức Overview, Operations và Documentation:
+Example organizing Overview, Operations, and Documentation:
 
 ~~~yaml
 app:
@@ -231,13 +231,13 @@ app:
           defaultContentOrder: title
           groups:
             - overview:
-                title: Tổng quan
+                title: Overview
                 icon: dashboard
             - operations:
-                title: Vận hành
+                title: Operations
                 icon: verified
             - documentation:
-                title: Tài liệu
+                title: Documentation
                 icon: description
 
     - entity-content:catalog/overview:
@@ -253,16 +253,16 @@ app:
           group: documentation
 ~~~
 
-`groups` là danh sách có thứ tự. Khi khai báo danh sách group tùy chỉnh, danh sách đó thay thế các group mặc định; cần khai báo lại các group muốn giữ. `groups: []` tắt toàn bộ group mặc định. Một group chỉ có một tab có thể được hiển thị như tab thông thường.
+`groups` is an ordered list. When declaring a custom group list, it replaces the default groups; you must re-declare any groups you want to keep. `groups: []` disables all default groups. A group containing only one tab may be rendered as a regular tab.
 
-### 6.1. Thứ tự nội dung trong group
+### 6.1. Content Ordering Within a Group
 
-Mặc định, content item trong group được sắp xếp theo title không phân biệt chữ hoa/thường. `defaultContentOrder` hỗ trợ:
+By default, content items in a group are sorted case-insensitively by title. `defaultContentOrder` supports:
 
-- `title`: sắp xếp theo tiêu đề; đây là mặc định.
-- `natural`: giữ thứ tự discovery/registration tự nhiên của extension.
+- `title`: sort by title; this is the default.
+- `natural`: preserve the natural discovery/registration order of extensions.
 
-Có thể override theo từng group:
+You can override per group:
 
 ~~~yaml
 app:
@@ -272,15 +272,15 @@ app:
           defaultContentOrder: title
           groups:
             - operations:
-                title: Vận hành
+                title: Operations
                 contentOrder: natural
 ~~~
 
-Lựa chọn `natural` phù hợp khi thứ tự các tab phản ánh quy trình làm việc, ví dụ Deployments trước Kubernetes rồi mới tới Logs. Những tab không thuộc group vẫn giữ thứ tự tự nhiên.
+`natural` fits when tab order reflects a workflow, such as Deployments before Kubernetes and then Logs. Tabs outside any group retain their natural order.
 
-### 6.2. Di chuyển tab hoặc bỏ group
+### 6.2. Moving a Tab or Removing Its Group
 
-Một entity content extension có thể khai báo group mặc định trong code. Cấu hình ứng dụng có thể override group đó:
+An entity content extension can declare a default group in code. App configuration can override that group:
 
 ~~~yaml
 app:
@@ -294,7 +294,7 @@ app:
           group: false
 ~~~
 
-`group: false` đặt tab ở trạng thái độc lập, không gắn vào group. Có thể dùng `aliases` để đổi tên hoặc hợp nhất group mà không cần sửa từng extension:
+`group: false` makes the tab standalone without attaching it to a group. You can use `aliases` to rename or merge groups without editing individual extensions:
 
 ~~~yaml
 app:
@@ -303,28 +303,28 @@ app:
         config:
           groups:
             - develop:
-                title: Phát triển
+                title: Development
                 aliases:
                   - development
 ~~~
 
-Extension đang khai báo group ID `development` sẽ được đưa vào group `develop`.
+Extensions declaring group ID `development` will be placed into the `develop` group.
 
-### 6.3. Icon cho tab và group
+### 6.3. Icons for Tabs and Groups
 
-Có thể khai báo icon cho group hoặc entity content. Để icon hiển thị:
+You can declare icons for groups or entity content. For icons to appear:
 
-- Entity page phải bật `showNavItemIcons: true`.
-- Icon ID phải có trong icon bundles được ứng dụng cài đặt/đăng ký.
-- Các icon được resolve qua `IconsApi`.
+- The entity page must enable `showNavItemIcons: true`.
+- The icon ID must exist in the icon bundles installed/registered in the app.
+- Icons are resolved via `IconsApi`.
 
-Không nên dùng icon chỉ để trang trí. Chọn biểu tượng giúp người dùng nhận ra nhóm chức năng, ví dụ vận hành, chất lượng hoặc tài liệu.
+Do not use icons purely as decoration. Choose symbols that help users recognize functional areas, such as operations, quality, or documentation.
 
-## 7. Gắn card theo loại entity
+## 7. Attaching Cards by Entity Type
 
-Entity card là khối thông tin nhỏ trên entity page. Với frontend system mới, `EntityCardBlueprint` cho phép plugin tạo card và đặt filter theo entity.
+An entity card is a small information block on the entity page. In the new frontend system, `EntityCardBlueprint` lets plugins create cards and set entity filters.
 
-Ví dụ card thông tin triển khai chỉ xuất hiện trên Component:
+Example of a deployment info card appearing only on Components:
 
 ~~~tsx
 import React from 'react';
@@ -343,7 +343,7 @@ export const deploymentHealthCard = EntityCardBlueprint.make({
 });
 ~~~
 
-Có thể giới hạn thêm theo loại Component hoặc annotation. Ví dụ filter chỉ áp dụng cho Component có type service và đã khai báo Kubernetes ID:
+You can restrict further by Component type or annotation. For example, a filter applying only to Components of type service with a Kubernetes ID declared:
 
 ~~~yaml
 filter:
@@ -353,17 +353,17 @@ filter:
     $exists: true
 ~~~
 
-### 7.1. Ba loại card: info, peek và full
+### 7.1. Three Card Types: info, peek, and full
 
-Trong các phiên bản hỗ trợ card layout mới, entity card có ba loại:
+In versions supporting the new card layout, entity cards have three types:
 
-| Loại card | Vị trí trong layout mặc định | Nội dung phù hợp |
+| Card Type | Position in Default Layout | Suitable Content |
 | --- | --- | --- |
-| `info` | Vùng cố định bên phải | Metadata quan trọng, owner, links, hành động thường dùng |
-| `peek` | Phía trên vùng nội dung chính | Thông tin nhanh như health, deployment gần nhất, build status |
-| `full` | Vùng nội dung chính, dưới peek cards | Card giàu thông tin, biểu đồ hoặc bảng tóm tắt |
+| `info` | Fixed right-hand area | Important metadata, owner, links, frequently used actions |
+| `peek` | Above the main content area | Quick signals like health, latest deployment, build status |
+| `full` | Main content area, below peek cards | Information-rich cards, charts, or summary tables |
 
-Ví dụ đổi About card thành `info`:
+Example changing the About card to `info`:
 
 ~~~yaml
 app:
@@ -373,13 +373,13 @@ app:
           type: info
 ~~~
 
-Nếu không khai báo `type`, card giữ cách render mặc định của layout. Có thể đặt type khi tạo extension hoặc override qua app config.
+If `type` is not declared, the card keeps the layout's default rendering. You can set `type` when creating the extension or override it via app config.
 
-Chọn card type theo mức độ ưu tiên và lượng thông tin. Một card `peek` nên trả lời được một câu hỏi trong nháy mắt; nội dung dài, có nhiều bộ lọc hoặc thao tác chuyên sâu nên ở tab riêng.
+Choose the card type based on priority and information volume. A `peek` card should answer a single question at a glance; long content with multiple filters or deep actions belongs in its own tab.
 
-### 7.2. Bố cục Overview gợi ý cho Component
+### 7.2. Suggested Overview Layout for a Component
 
-Với một backend service, Overview có thể sắp xếp như sau:
+For a backend service, Overview can be arranged as follows:
 
 ~~~text
 +--------------------------------------------------------------+
@@ -393,19 +393,19 @@ Với một backend service, Overview có thể sắp xếp như sau:
 +--------------------------------------------------------------+
 ~~~
 
-Thông tin nhận diện và owner nên dễ thấy. Health/deployment là tín hiệu vận hành có giá trị cao nên có thể đặt ở vùng peek. Danh sách dependency hoặc lịch sử hoạt động dài hơn phù hợp với vùng full hoặc tab riêng.
+Identity and ownership information should be prominent. Health/deployment are high-value operational signals suited for the peek area. Dependency lists or longer activity histories fit the full area or a dedicated tab.
 
-## 8. Tạo entity content extension cho tab riêng
+## 8. Creating an Entity Content Extension for a Dedicated Tab
 
-Khi một plugin cần cung cấp một trang nội dung trên entity page, dùng `EntityContentBlueprint`. Extension có thể khai báo:
+When a plugin needs to provide a full content view on the entity page, use `EntityContentBlueprint`. The extension can declare:
 
-- `defaultPath`: route con của entity page.
-- `defaultTitle`: tiêu đề tab.
-- `defaultGroup`: group ID mặc định.
-- `filter`: loại entity được hỗ trợ.
-- `loader`: tải component hiển thị nội dung.
+- `defaultPath`: sub-route of the entity page.
+- `defaultTitle`: tab title.
+- `defaultGroup`: default group ID.
+- `filter`: supported entity types.
+- `loader`: loads the component rendering the content.
 
-Ví dụ tab Deployment cho Component:
+Example Deployment tab for Components:
 
 ~~~tsx
 import React from 'react';
@@ -426,7 +426,7 @@ export const deploymentContent = EntityContentBlueprint.make({
 });
 ~~~
 
-Đăng ký extension trong frontend module:
+Register the extension in a frontend module:
 
 ~~~tsx
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
@@ -438,11 +438,11 @@ export default createFrontendModule({
 });
 ~~~
 
-Entity content là nội dung trang được render bên trong entity page đã có router. Không cần tự thêm một page router thứ hai cho tab này. Nếu component phụ thuộc API hoặc context của plugin, hãy giữ logic đó trong component nội dung và để extension chịu trách nhiệm gắn nó vào Catalog.
+Entity content is page content rendered inside an entity page that already has a router. You do not need to add a second page router for this tab. If the component depends on plugin APIs or contexts, keep that logic inside the content component and let the extension handle attaching it to the Catalog.
 
-### 8.1. Một plugin, nhiều kind
+### 8.1. One Plugin, Multiple Kinds
 
-Plugin có thể cung cấp nhiều extension với filter riêng:
+A plugin can provide multiple extensions with separate filters:
 
 ~~~tsx
 export const apiDefinitionContent = EntityContentBlueprint.make({
@@ -476,33 +476,33 @@ export const componentConsumersContent = EntityContentBlueprint.make({
 });
 ~~~
 
-API Definition chỉ xuất hiện trên API entity; Consumers chỉ xuất hiện trên Component. Điều này giữ trang gọn và tránh nội dung không liên quan.
+API Definition appears only on API entities; Consumers appears only on Components. This keeps the page clean and avoids irrelevant content.
 
-## 9. Custom layout cho tab chứa nhiều card
+## 9. Custom Layouts for Tabs Containing Multiple Cards
 
-Layout mặc định phù hợp với nhiều ứng dụng. Khi một nhóm entity cần cấu trúc riêng, frontend system mới có `EntityContentLayoutBlueprint` trong `@backstage/plugin-catalog-react/alpha`.
+The default layout suits many applications. When a group of entities needs a dedicated structure, the new frontend system provides `EntityContentLayoutBlueprint` in `@backstage/plugin-catalog-react/alpha`.
 
-Custom layout nhận danh sách card, mỗi card có:
+A custom layout receives a list of cards, each having:
 
-- `element`: React element được render.
-- `type`: `info`, `peek`, `full` hoặc không khai báo.
+- `element`: React element to render.
+- `type`: `info`, `peek`, `full`, or unspecified.
 
-Ví dụ chiến lược bố cục:
+Example layout strategy:
 
-1. Tạo vùng bên phải cho `info` cards.
-2. Đặt `peek` cards ở đầu vùng nội dung chính.
-3. Đặt `full` cards phía dưới.
-4. Điều chỉnh responsive layout cho màn hình hẹp.
+1. Create a right-hand area for `info` cards.
+2. Place `peek` cards at the top of the main content area.
+3. Place `full` cards below.
+4. Adjust responsive layout for narrow screens.
 
-Custom layout có thể được giới hạn theo kind, ví dụ chỉ áp dụng cho Template hoặc Component. Chỉ nên tạo layout riêng khi cấu trúc mặc định không diễn đạt được nhu cầu. Nếu chỉ cần di chuyển một card, hãy đổi type hoặc group trước.
+Custom layouts can be scoped by kind, for instance applying only to Templates or Components. Only create a custom layout when the default structure cannot express your needs. If you only need to move a card, change its `type` or `group` first.
 
-Lưu ý phiên bản: các loại card `info`/`peek`/`full` và `EntityContentLayoutBlueprint` được giới thiệu trong dòng phát hành có `@backstage/plugin-catalog` 1.28. Hãy xác nhận package của ứng dụng hỗ trợ API này; các export trong `/alpha` có thể thay đổi trước khi ổn định.
+Version note: `info`/`peek`/`full` card types and `EntityContentLayoutBlueprint` were introduced in the release line containing `@backstage/plugin-catalog` 1.28. Confirm that your app's packages support this API; exports under `/alpha` may change before stabilizing.
 
-## 10. Tổ chức entity page theo kind trong frontend system legacy
+## 10. Organizing Entity Pages by Kind in the Legacy Frontend System
 
-Các ứng dụng dùng frontend system cũ thường xây dựng entity page trong `packages/app/src/components/catalog/EntityPage.tsx`. Cách phổ biến là dùng `EntitySwitch` để chọn page theo kind, sau đó dùng `EntityLayout` để khai báo tab bằng `EntityLayout.Route`.
+Apps using the old frontend system typically build entity pages in `packages/app/src/components/catalog/EntityPage.tsx`. The common pattern uses `EntitySwitch` to select a page by kind, then uses `EntityLayout` to declare tabs with `EntityLayout.Route`.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~tsx
 import {
@@ -574,24 +574,24 @@ export const entityPage = (
 );
 ~~~
 
-`EntitySwitch` chọn layout theo kind; `EntityLayout.Route` tạo tab và route con; Grid quyết định cách bố trí card. Có thể thêm các nhánh `api`, `domain`, `resource`, `group`, `user` hoặc `template` khi cần.
+`EntitySwitch` selects the layout by kind; `EntityLayout.Route` creates tabs and sub-routes; Grid determines card placement. You can add branches for `api`, `domain`, `resource`, `group`, `user`, or `template` as needed.
 
-Trong legacy frontend system, các plugin thường cung cấp component card để import trực tiếp vào `EntityPage.tsx`. Đây là cách mở rộng phổ biến của ứng dụng cũ. Với frontend system mới, ưu tiên các blueprint như `EntityCardBlueprint` và `EntityContentBlueprint` thay vì chuyển đổi extension mới bằng compatibility converter.
+In the legacy frontend system, plugins commonly export card components to import directly into `EntityPage.tsx`. That is the standard extension mechanism for legacy apps. In the new frontend system, prefer blueprints like `EntityCardBlueprint` and `EntityContentBlueprint` instead of converting new extensions via compatibility converters.
 
-## 11. Thiết kế nội dung theo hành trình người dùng
+## 11. Designing Content Around the User Journey
 
-Một entity page hữu ích nên hỗ trợ các câu hỏi theo thứ tự:
+A useful entity page should support questions in order:
 
-1. **Nhận diện:** Entity này là gì? Mô tả, kind, type và lifecycle ra sao?
-2. **Trách nhiệm:** Ai sở hữu và chịu trách nhiệm vận hành?
-3. **Kết nối:** Repository, API, System, dependency và Resource liên quan là gì?
-4. **Tình trạng:** Health, build, deployment hoặc processing status hiện tại ra sao?
-5. **Tài liệu:** Tôi cần đọc hướng dẫn nào để phát triển hoặc xử lý sự cố?
-6. **Hành động:** Tôi có thể tạo, cập nhật, triển khai hoặc yêu cầu hỗ trợ ở đâu?
+1. **Identity:** What is this entity? What are its description, kind, type, and lifecycle?
+2. **Responsibility:** Who owns and operates it?
+3. **Connections:** What are the related repository, APIs, System, dependencies, and Resources?
+4. **Status:** What is its current health, build, deployment, or processing status?
+5. **Documentation:** Which guides do I need to read to develop or troubleshoot incidents?
+6. **Actions:** Where can I create, update, deploy, or request support?
 
-Từ các câu hỏi này, có thể thiết kế một cấu trúc nhất quán:
+From these questions, a consistent structure can be designed:
 
-| Group | Nội dung thường đặt |
+| Group | Content Usually Placed Here |
 | --- | --- |
 | Overview | About, Owner, Links, Relations, API summary |
 | Development | Repository, API definition, source metadata, templates |
@@ -599,96 +599,96 @@ Từ các câu hỏi này, có thể thiết kế một cấu trúc nhất quán
 | Documentation | TechDocs, runbooks, architecture documents |
 | Governance | Ownership, lifecycle, compliance, security posture |
 
-Không phải entity nào cũng cần đủ các group. API có thể ưu tiên Definition và Consumers; Group ưu tiên Members và Ownership; Template ưu tiên Inputs và Usage. Filter giúp chỉ gắn những extension phù hợp.
+Not every entity needs every group. An API can prioritize Definition and Consumers; a Group prioritizes Members and Ownership; a Template prioritizes Inputs and Usage. Filters ensure only appropriate extensions are attached.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| Mọi kind đều có cùng card | Nhiều vùng trống hoặc thông tin không liên quan | Dùng filter theo kind/type |
-| Đưa quá nhiều card lên Overview | Người dùng phải cuộn lâu mới thấy thông tin quan trọng | Ưu tiên info/peek; chuyển nội dung sâu sang tab |
-| Group có tên không nhất quán giữa plugin | Tab bị phân tán hoặc xuất hiện thành tab riêng | Thống nhất group ID và dùng aliases khi đổi tên |
-| Không khai báo thứ tự group | Điều hướng khó dự đoán | Khai báo `groups` theo thứ tự hành trình |
-| Đổi `groups` nhưng quên group mặc định | Một số tab biến mất khỏi nhóm cũ | Nhớ danh sách tùy chỉnh thay thế mặc định |
-| Filter quá rộng | Card lỗi hoặc tab trống trên entity không hỗ trợ | Kiểm tra kind, type và annotation |
-| Filter quá hẹp | Nội dung cần thiết không xuất hiện | Kiểm tra dữ liệu entity và predicate |
-| Dùng card cho nội dung rất dài | Card khó đọc, trang Overview nặng | Dùng entity content/tab riêng |
-| Dùng tab cho một chỉ số ngắn | Người dùng phải mở nhiều trang để xem trạng thái | Dùng peek card |
-| Dùng icon không có trong bundle | Icon không hiển thị | Kiểm tra IconsApi và icon bundles |
-| Copy nguyên Catalog page để tùy chỉnh nhỏ | Dễ lệch khỏi thay đổi của plugin | Override tối thiểu và theo dõi changelog |
-| Dùng API /alpha mà không kiểm tra version | Build hỏng khi nâng cấp | Đối chiếu phiên bản và changelog |
+| Every kind has the same cards | Many empty areas or irrelevant info | Use filters by kind/type |
+| Too many cards placed on Overview | Users must scroll far to see key info | Prioritize info/peek; move deep content to tabs |
+| Inconsistent group names across plugins | Tabs scattered or appearing as standalone tabs | Standardize group IDs and use aliases when renaming |
+| Group order not declared | Unpredictable navigation | Declare `groups` in journey order |
+| Overriding `groups` and forgetting default groups | Some tabs disappear from old groups | Remember custom list replaces defaults |
+| Filter too broad | Broken cards or empty tabs on unsupported entities | Check kind, type, and annotations |
+| Filter too narrow | Needed content does not appear | Check entity data and predicates |
+| Using a card for very long content | Hard-to-read card, heavy Overview page | Use entity content / dedicated tab |
+| Using a tab for a single short metric | Users must open multiple pages to see status | Use a peek card |
+| Using an icon not in the bundle | Icon does not appear | Check IconsApi and icon bundles |
+| Copying entire Catalog page for minor tweaks | Easy to drift from plugin updates | Override minimally and follow changelog |
+| Using `/alpha` APIs without checking version | Build breaks on upgrade | Cross-check versions and changelogs |
 
-## 13. Quy trình triển khai
+## 13. Implementation Workflow
 
-### Bước 1 — Liệt kê kind và thông tin người dùng cần
+### Step 1 — List Kinds and Information Users Need
 
-Lập bảng các kind trong Catalog và câu hỏi quan trọng cho từng loại. Xác định thông tin nào là metadata chung, thông tin nào do plugin khác cung cấp.
+Create a table of kinds in the Catalog and key questions for each type. Identify which info is shared metadata and which info is provided by other plugins.
 
-### Bước 2 — Phác thảo group và tab
+### Step 2 — Sketch Groups and Tabs
 
-Chọn các nhóm Overview, Development, Operations, Documentation hoặc Governance theo hành trình thực tế. Đặt ID ổn định, title dễ hiểu và thứ tự ưu tiên.
+Select groups such as Overview, Development, Operations, Documentation, or Governance based on actual workflows. Assign stable IDs, clear titles, and priority ordering.
 
-### Bước 3 — Chọn card hay content
+### Step 3 — Choose Card vs. Content
 
-- Card cho dữ liệu ngắn, trạng thái nhanh hoặc hành động thường dùng.
-- Tab/content cho quy trình nhiều bước, bảng lớn, biểu đồ hoặc tài liệu chuyên sâu.
-- Context menu cho hành động gắn với entity.
+- Cards for short data, quick statuses, or frequent actions.
+- Tabs/content for multi-step workflows, large tables, charts, or deep documentation.
+- Context menu for entity-bound actions.
 
-### Bước 4 — Đặt filter theo entity
+### Step 4 — Set Filters by Entity
 
-Dùng `kind`, `spec.type`, annotation hoặc các thuộc tính khác để giới hạn extension. Thử với entity có và không có dữ liệu tương ứng.
+Use `kind`, `spec.type`, annotations, or other properties to scope extensions. Test with entities both having and lacking the corresponding data.
 
-### Bước 5 — Cấu hình thứ tự và bố cục
+### Step 5 — Configure Order and Layout
 
-Đặt group order, `defaultContentOrder`, icon và card type. Chỉ thêm custom layout khi bố cục mặc định không đáp ứng được.
+Set group order, `defaultContentOrder`, icons, and card types. Add a custom layout only when the default layout cannot meet requirements.
 
-### Bước 6 — Kiểm tra responsive và dữ liệu trống
+### Step 6 — Test Responsiveness and Empty Data
 
-Xem trang ở màn hình rộng và hẹp; kiểm tra trạng thái loading, lỗi API, entity thiếu annotation và entity không có relation. Tránh để card trống không có giải thích.
+Inspect the page on wide and narrow screens; verify loading states, API errors, entities missing annotations, and entities without relations. Avoid leaving blank cards without explanation.
 
-### Bước 7 — Kiểm tra quyền và hành động
+### Step 7 — Verify Permissions and Actions
 
-Ẩn/hiện hành động theo permission phù hợp, nhưng backend vẫn phải enforcement. Đảm bảo card không làm lộ thông tin nhạy cảm chỉ vì entity page có thể render nó.
+Show/hide actions according to appropriate permissions, while still enforcing them on the backend. Ensure cards do not leak sensitive data just because the entity page can render them.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập A — Thiết kế entity page cho Component
+### Exercise A — Design an Entity Page for a Component
 
-Một tổ chức có hàng trăm backend service. Mỗi Component có `owner`, `system`, `lifecycle`, Git repository, API reference và Kubernetes annotation.
+An organization has hundreds of backend services. Each Component has `owner`, `system`, `lifecycle`, a Git repository, API references, and a Kubernetes annotation.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn các card nên xuất hiện trên Overview.
-2. Chọn nội dung nên nằm trong Operations và Documentation.
-3. Viết filter chỉ hiển thị Kubernetes content khi annotation tồn tại.
-4. Quyết định card nào là `info`, `peek` hoặc `full`.
-5. Giải thích thông tin nào nên được đưa lên đầu trang để owner dễ xử lý.
+1. Select the cards that should appear on Overview.
+2. Select content that should reside in Operations and Documentation.
+3. Write a filter showing Kubernetes content only when the annotation exists.
+4. Decide which cards are `info`, `peek`, or `full`.
+5. Explain which information should be placed at the top of the page so owners can act quickly.
 
-### Bài tập B — Tổ chức tab cho nhiều kind
+### Exercise B — Organize Tabs Across Multiple Kinds
 
-Portal có Component, API, System, Group và User. Hãy lập ma trận tab/card cho từng kind:
+The portal has Component, API, System, Group, and User. Build a tab/card matrix for each kind:
 
-1. Component có Deployments và Dependencies.
-2. API có Definition và Consuming Components.
-3. System có Components, APIs và Resources.
-4. Group có Members và Ownership.
-5. User có Profile và Owned Entities.
+1. Component has Deployments and Dependencies.
+2. API has Definition and Consuming Components.
+3. System has Components, APIs, and Resources.
+4. Group has Members and Ownership.
+5. User has Profile and Owned Entities.
 
-Yêu cầu viết ít nhất ba entity predicate filters và xác định group nào được chia sẻ giữa các kind.
+Write at least three entity predicate filters and identify which groups are shared across kinds.
 
-### Bài tập C — Cấu hình group và thứ tự
+### Exercise C — Configure Groups and Ordering
 
-Tạo `app-config.yaml` để có ba group:
+Create an `app-config.yaml` configuration with three groups:
 
-- Overview đứng đầu.
-- Operations đứng thứ hai và dùng thứ tự tự nhiên.
-- Documentation đứng thứ ba.
+- Overview first.
+- Operations second, using natural order.
+- Documentation third.
 
-Bật icon cho tab/group. Chuyển Kubernetes content vào Operations và bỏ group cho một tab Debug riêng.
+Enable icons for tabs/groups. Move Kubernetes content into Operations and ungroup a dedicated Debug tab.
 
-### Bài tập D — Chuyển một tab legacy sang frontend system mới
+### Exercise D — Migrate a Legacy Tab to the New Frontend System
 
-Một ứng dụng legacy đang khai báo:
+A legacy app currently declares:
 
 ~~~tsx
 <EntityLayout.Route path="/deployments" title="Deployments">
@@ -696,21 +696,21 @@ Một ứng dụng legacy đang khai báo:
 </EntityLayout.Route>
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Chuyển nội dung thành `EntityContentBlueprint`.
-2. Chỉ hiển thị với Component.
-3. Đặt tab vào group Operations.
-4. Khai báo default path và title.
-5. Giải thích vì sao không cần tạo page router thứ hai cho entity content.
+1. Convert the content into an `EntityContentBlueprint`.
+2. Show it only for Components.
+3. Place the tab into the Operations group.
+4. Declare default path and title.
+5. Explain why a second page router is unnecessary for entity content.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-Entity page là nơi Catalog biến metadata thành trải nghiệm làm việc theo ngữ cảnh. **Tab/group** tổ chức các luồng nội dung; **card** tóm tắt thông tin quan trọng; **entity content** cung cấp trang chức năng chuyên sâu; **filter** bảo đảm từng extension chỉ xuất hiện với entity phù hợp.
+The entity page is where the Catalog turns metadata into a contextual working experience. **Tabs/groups** organize content flows; **cards** summarize key information; **entity content** provides deep functional views; **filters** ensure each extension appears only for suitable entities.
 
-Với frontend system mới, hãy dùng `page:catalog/entity`, `EntityCardBlueprint` và `EntityContentBlueprint` để cấu hình group, card và nội dung. Với ứng dụng legacy, `EntitySwitch` và `EntityLayout.Route` vẫn là mô hình quen thuộc. Dù dùng hệ thống nào, hãy bắt đầu từ kind và câu hỏi của người dùng, sau đó mới quyết định tab, card và vị trí hiển thị.
+In the new frontend system, use `page:catalog/entity`, `EntityCardBlueprint`, and `EntityContentBlueprint` to configure groups, cards, and content. In legacy apps, `EntitySwitch` and `EntityLayout.Route` remain the familiar model. Regardless of which system you use, start with the kind and user questions before deciding on tabs, cards, and placement.
 
-## Tài liệu chính thức để đối chiếu
+## Official Reference Documentation
 
 - [Catalog Customization](https://backstage.io/docs/features/software-catalog/catalog-customization/)
 - [Viewing the Catalog](https://backstage.io/docs/getting-started/viewing-catalog/)

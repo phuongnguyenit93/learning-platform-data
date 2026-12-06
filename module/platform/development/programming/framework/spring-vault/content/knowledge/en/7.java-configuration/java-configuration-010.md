@@ -1,73 +1,73 @@
-# Tạo nhiều client cho các đích hoặc danh tính riêng
+# Creating Multiple Clients for Distinct Targets or Identities
 
-Trong module **SPRING_VAULT**, một ứng dụng Java thường inject một `VaultTemplate` để gọi HashiCorp Vault. Tuy nhiên, một dịch vụ có thể phải đọc secret từ **hai cụm Vault**, hoặc dùng **hai danh tính có policy khác nhau trên cùng một cụm**. Khi đó, một bean `VaultTemplate` duy nhất không đủ để biểu diễn ranh giới truy cập.
+In the **SPRING_VAULT** module, a Java application typically injects a single `VaultTemplate` to call HashiCorp Vault. However, a service may need to read secrets from **two Vault clusters**, or use **two identities with different policies on the same cluster**. In that case, a single `VaultTemplate` bean is not enough to represent access boundaries.
 
-Bài học thuộc chương **Cấu hình Java** này hướng dẫn tạo **nhiều client Spring Vault** một cách rõ ràng, kiểm soát endpoint, authentication, session và quyền truy cập riêng cho từng client. Ví dụ thực hành dùng hai bean `VaultTemplate` với `@Qualifier` và đọc KV v2 ở hai Vault dev server. Sau đó, chúng ta mở rộng sang hai workload identity trên cùng Vault, vận hành token/lease, TLS, Transit/PKI và kiểm thử cách ly.
+This lesson in the **Java Configuration** chapter explains how to create **multiple Spring Vault clients** explicitly, managing separate endpoints, authentication, sessions, and permissions for each client. The hands-on example uses two `VaultTemplate` beans with `@Qualifier` to read KV v2 secrets from two Vault dev servers. We then extend this to two workload identities on the same Vault, token/lease operations, TLS, Transit/PKI, and isolation testing.
 
-**Mục tiêu:**
-- Phân biệt **nhiều Vault server** với **nhiều danh tính trên cùng Vault server**.
-- Khởi tạo hai `VaultTemplate` hoặc `VaultOperations` mà không gây lỗi ambiguous bean.
-- Chọn đúng client ở từng service bằng `@Qualifier`, không ngầm dùng một token cho mọi nghiệp vụ.
-- Thiết kế policy ít quyền nhất, session/token lifecycle và TLS độc lập.
-- Kiểm thử rằng không thể vô tình dùng client A để truy cập tài nguyên chỉ dành cho client B.
+**Goals:**
+- Distinguish **multiple Vault servers** from **multiple identities on the same Vault server**.
+- Instantiate two `VaultTemplate` or `VaultOperations` beans without triggering ambiguous bean errors.
+- Select the right client in each service with `@Qualifier`, avoiding implicitly reusing one token across every concern.
+- Design least-privilege policies, session/token lifecycles, and independent TLS configurations.
+- Test that client A cannot accidentally access resources intended only for client B.
 
-## 1. Hai tình huống cần nhiều client
+## 1. Two Scenarios Requiring Multiple Clients
 
-### Tình huống A: Hai đích Vault độc lập
+### Scenario A: Two Independent Vault Targets
 
-Giả sử một Java service có hai nhiệm vụ:
-1. Xử lý đơn hàng, lấy cấu hình từ **Vault Orders**.
-2. Tạo báo cáo, lấy cấu hình từ **Vault Reports**.
+Suppose a Java service has two responsibilities:
+1. Order processing, fetching configuration from **Vault Orders**.
+2. Report generation, fetching configuration from **Vault Reports**.
 
-Trong kiến trúc này, hai Vault có thể khác cluster, region, namespace, DNS, CA hoặc auth backend.
+In this architecture, the two Vault instances may differ in cluster, region, namespace, DNS, CA, or auth backend.
 
 ~~~mermaid
 flowchart LR
-    S["Ứng dụng Java"] --> O["ordersVaultTemplate"]
+    S["Java Application"] --> O["ordersVaultTemplate"]
     S --> R["reportsVaultTemplate"]
-    O --> OA["Endpoint Orders<br/>Token/identity Orders"]
-    R --> RA["Endpoint Reports<br/>Token/identity Reports"]
+    O --> OA["Orders Endpoint<br/>Orders token/identity"]
+    R --> RA["Reports Endpoint<br/>Reports token/identity"]
     OA --> OV["Vault Orders<br/>KV, Transit"]
     RA --> RV["Vault Reports<br/>KV, PKI"]
 ~~~
 
-Điểm quan trọng: **không chỉ có hai URL, mà còn có hai ngữ cảnh bảo mật**. Token của Vault Orders thường không có giá trị trên Vault Reports. Mỗi client cần được cấu hình đúng với đích và danh tính của nó.
+Key point: **there are not only two URLs, but also two security contexts**. A token for Vault Orders is usually invalid on Vault Reports. Each client must be configured properly for its own target and identity.
 
-### Tình huống B: Một Vault nhưng hai danh tính
+### Scenario B: One Vault with Two Identities
 
-Một ứng dụng cũng có thể dùng cùng endpoint `https://vault.internal:8200` nhưng tách danh tính:
+An application can also point to the same endpoint `https://vault.internal:8200` while separating identities:
 
-- **Orders identity:** chỉ có quyền `read` trên `secret/data/orders/*`.
-- **Reports identity:** chỉ có quyền `read` trên `secret/data/reports/*`.
+- **Orders identity:** has `read` permission only on `secret/data/orders/*`.
+- **Reports identity:** has `read` permission only on `secret/data/reports/*`.
 
 ~~~mermaid
 flowchart TD
-    A["Một HashiCorp Vault"] --> B["Auth role: orders-reader"]
+    A["Single HashiCorp Vault"] --> B["Auth role: orders-reader"]
     A --> C["Auth role: reports-reader"]
     B --> D["ordersVaultTemplate"]
     C --> E["reportsVaultTemplate"]
-    D --> F["Đọc secret/orders/..."]
-    E --> G["Đọc secret/reports/..."]
+    D --> F["Read secret/orders/..."]
+    E --> G["Read secret/reports/..."]
 ~~~
 
-Hai template có thể cùng `VaultEndpoint` nhưng phải giữ **`ClientAuthentication` và `SessionManager` riêng** nếu chúng đại diện cho hai danh tính khác nhau. Không nên thay token trên một client dùng chung trước mỗi request; cách đó có thể tạo race condition khi nhiều request chạy đồng thời.
+Two templates can share the same `VaultEndpoint`, yet must keep **separate `ClientAuthentication` and `SessionManager` instances** if they represent two distinct identities. Never swap the token on a shared client before each request; doing so can introduce race conditions under concurrent requests.
 
-### Bảng lựa chọn kiến trúc
+### Architecture Decision Matrix
 
-| Nhu cầu | Endpoint | Identity/session | Có nên tách client? |
+| Need | Endpoint | Identity/session | Should clients be separated? |
 | --- | --- | --- | --- |
-| Một workload đọc nhiều secret bằng cùng quyền | Giống nhau | Giống nhau | Thường **không cần** |
-| Hai cụm Vault khác nhau | Khác nhau | Thường khác nhau | **Có** |
-| Một cụm Vault, hai policy rạch ròi | Giống nhau | Khác nhau | **Có** |
-| Một cụm, hai namespace với binding khác nhau | Có thể giống nhau | Có thể khác | **Có** khi cần tách ngữ cảnh |
-| Một service cần thêm API Transit từ cùng identity | Giống nhau | Giống nhau | Thường tái sử dụng một `VaultOperations` |
-| Mỗi HTTP request mang một tenant bất kỳ | Phụ thuộc thiết kế | Phụ thuộc thiết kế | Cần registry có kiểm soát; không tạo tùy tiện mỗi request |
+| One workload reading multiple secrets with the same permissions | Same | Same | Usually **not needed** |
+| Two different Vault clusters | Different | Usually different | **Yes** |
+| One Vault cluster, two distinct policies | Same | Different | **Yes** |
+| One cluster, two namespaces with different bindings | Possibly same | Possibly different | **Yes** when context separation is needed |
+| A service also calling Transit API under the same identity | Same | Same | Usually reuse one `VaultOperations` |
+| Each HTTP request carries an arbitrary tenant | Design-dependent | Design-dependent | Needs a controlled registry; never create arbitrarily per request |
 
-Đừng tạo nhiều bean chỉ vì nhiều API nghiệp vụ: `VaultTemplate` hỗ trợ KV, Transit, PKI và các operations khác. Tách client khi cần phân định **đích kết nối hoặc ranh giới danh tính**.
+Do not create multiple beans solely for different business APIs: `VaultTemplate` supports KV, Transit, PKI, and other operations. Separate clients when you need to isolate **connection targets or identity boundaries**.
 
-## 2. Những đối tượng cần tách và có thể dùng chung
+## 2. Which Objects Must Be Separated vs. Shared
 
-Mỗi client có thể được biểu diễn bằng bộ phụ thuộc:
+Each client can be represented by a set of dependencies:
 
 ~~~text
 Client A = (VaultEndpoint A, ClientAuthentication A, SessionManager A,
@@ -77,29 +77,29 @@ Client B = (VaultEndpoint B, ClientAuthentication B, SessionManager B,
             HTTP client/TLS B, Namespace B, VaultTemplate B)
 ~~~
 
-| Đối tượng | Có thể dùng chung? | Khuyến nghị |
+| Object | Can it be shared? | Recommendation |
 | --- | --- | --- |
-| `VaultEndpoint` | Có, nếu cùng server | Có thể là một instance bất biến hoặc hai instance cùng giá trị |
-| `ClientAuthentication` | Chỉ nếu thật sự là cùng danh tính | Tách khi policy/role/token khác nhau |
-| `SessionManager` | Thường **không** khi identity khác | Mỗi identity có phiên token riêng |
-| `VaultTemplate` / `VaultOperations` | Có nếu cùng ngữ cảnh quyền và đích | Đặt tên riêng khi cần cách ly |
-| HTTP request factory/trust store | Có nếu yêu cầu TLS/proxy trùng nhau | Tách nếu CA, mTLS, timeout hay proxy khác |
-| `TaskScheduler` | Có thể dùng chung hạ tầng thread pool | Tránh renew token/lease của một client làm đói client khác |
-| Vault namespace | Phụ thuộc topology | Cấu hình tường minh, không ngầm chuyển namespace bằng chuỗi path |
-| Secret path/KV mount | Có thể trùng tên trên hai cụm | Luôn đi cùng đúng client và policy |
+| `VaultEndpoint` | Yes, if pointing to the same server | Can be an immutable instance or two equal instances |
+| `ClientAuthentication` | Only if truly the same identity | Separate whenever policies/roles/tokens differ |
+| `SessionManager` | Usually **no** when identities differ | Each identity maintains its own token session |
+| `VaultTemplate` / `VaultOperations` | Yes if sharing target and permission context | Give distinct names when isolation is required |
+| HTTP request factory / trust store | Yes if TLS/proxy requirements match | Separate if CA, mTLS, timeouts, or proxies differ |
+| `TaskScheduler` | Thread pool infrastructure can be shared | Prevent token/lease renewals of one client from starving the other |
+| Vault namespace | Topology-dependent | Configure explicitly; never implicitly switch namespaces via path strings |
+| Secret path / KV mount | May share identical names across two clusters | Always pair with the right client and policy |
 
-**Không đồng nhất endpoint với identity.** Một `VaultEndpoint` chỉ chứa địa chỉ; policy được Vault áp lên token của request. Cùng đường dẫn `secret/orders/app` có thể trả dữ liệu khác nhau trên hai Vault hoặc bị chặn với các token khác nhau.
+**Never equate endpoint with identity.** A `VaultEndpoint` only holds the address; Vault enforces policies on the request's token. The same path `secret/orders/app` can return different data on two Vaults or be denied for different tokens.
 
-## 3. Cấu hình thuộc tính riêng cho hai client
+## 3. Configuring Separate Properties for Two Clients
 
-Ví dụ dùng Spring Boot với hai Vault server tại local:
+Example using Spring Boot with two local Vault servers:
 
 - Vault Orders: `http://127.0.0.1:8200`.
 - Vault Reports: `http://127.0.0.1:8300`.
 
-Các port này là **giá trị lab**; staging/production phải dùng endpoint HTTPS và chính sách mạng phù hợp.
+These ports are **lab values**; staging/production must use HTTPS endpoints and appropriate network policies.
 
-Trong `src/main/resources/application.yml`, yêu cầu biến môi trường có sẵn:
+In `src/main/resources/application.yml`, require environment variables to be present:
 
 ~~~yaml
 app:
@@ -112,7 +112,7 @@ app:
       token: ${REPORTS_VAULT_TOKEN}
 ~~~
 
-Trong `src/main/resources/application-local.yml`, chỉ cấu hình **fallback endpoint local**:
+In `src/main/resources/application-local.yml`, configure only **local endpoint fallbacks**:
 
 ~~~yaml
 app:
@@ -123,19 +123,19 @@ app:
       uri: ${REPORTS_VAULT_ADDR:http://127.0.0.1:8300}
 ~~~
 
-Không đặt root token demo vào file YAML. Ở môi trường thật, tách nguồn credential và thay `TokenAuthentication` bằng auth theo workload.
+Never put demo root tokens in YAML files. In real environments, separate credential sources and replace `TokenAuthentication` with workload-based auth.
 
-**Lưu ý:** `app.vault.orders.*` và `app.vault.reports.*` là các khóa **do ví dụ này tự định nghĩa**. Chúng không được `EnvironmentVaultConfiguration` mặc định hiểu là hai cấu hình Vault độc lập. `EnvironmentVaultConfiguration` dùng nhóm `vault.*` cho một bộ cấu hình chuẩn; bài này cố ý tự xây bean để có hai bộ phụ thuộc không xung đột.
+**Note:** `app.vault.orders.*` and `app.vault.reports.*` are keys **defined by this example**. `EnvironmentVaultConfiguration` does not automatically interpret them as two independent Vault configurations. `EnvironmentVaultConfiguration` uses the `vault.*` group for a single standard configuration; this lesson builds beans manually to maintain two non-conflicting dependency sets.
 
-### Phân biệt với Spring Cloud Vault
+### Distinguishing from Spring Cloud Vault
 
-Nếu dự án đã sử dụng Spring Cloud Vault Config và `spring.cloud.vault.*`, starter có thể tự đăng ký hạ tầng Vault. Khi đó cần xác định rõ client nào thuộc auto-configuration, client nào do ứng dụng tự tạo. Không import thêm `AbstractVaultConfiguration` hoặc `EnvironmentVaultConfiguration` cho cùng một client rồi tiếp tục khai báo `@Bean VaultTemplate` nếu chưa kiểm tra bean definitions. Cách đơn giản cho bài học là **không bật một cơ chế khác tự tạo VaultTemplate**.
+If the project already uses Spring Cloud Vault Config and `spring.cloud.vault.*`, the starter may register Vault infrastructure automatically. Clearly identify which client belongs to auto-configuration and which is manually created by the application. Do not also import `AbstractVaultConfiguration` or `EnvironmentVaultConfiguration` for the same client while declaring `@Bean VaultTemplate` without checking existing bean definitions. The simplest rule for this lesson is **do not enable another mechanism that auto-creates `VaultTemplate`**.
 
-## 4. Cấu hình Java hoàn chỉnh: hai bean VaultTemplate riêng
+## 4. Complete Java Configuration: Two Separate VaultTemplate Beans
 
-Chúng ta chọn constructor phổ biến `VaultTemplate(VaultEndpoint, ClientAuthentication)`, dùng được trên những nhánh Spring Vault thông dụng (3.2, 4.0, 4.1), để tập trung vào **nhiều đích và nhiều danh tính**.
+We use the common `VaultTemplate(VaultEndpoint, ClientAuthentication)` constructor, available across common Spring Vault branches (3.2, 4.0, 4.1), to focus on **multiple targets and multiple identities**.
 
-Dependency Maven (dự án cần BOM hoặc `dependencyManagement` tương thích):
+Maven dependency (the project needs a compatible BOM or `dependencyManagement`):
 
 ~~~xml
 <dependency>
@@ -144,7 +144,7 @@ Dependency Maven (dự án cần BOM hoặc `dependencyManagement` tương thíc
 </dependency>
 ~~~
 
-Ví dụ Java 17+, Spring Boot. Tạo `MultiVaultConfiguration.java`:
+Java 17+ and Spring Boot example. Create `MultiVaultConfiguration.java`:
 
 ~~~java
 package com.example.vault;
@@ -184,11 +184,11 @@ public class MultiVaultConfiguration {
 
         if (address == null || address.isBlank()) {
             throw new IllegalArgumentException(
-                    "Vault endpoint không được rỗng");
+                    "Vault endpoint must not be blank");
         }
         if (token == null || token.isBlank()) {
             throw new IllegalArgumentException(
-                    "Vault token không được rỗng");
+                    "Vault token must not be blank");
         }
 
         URI uri = URI.create(address.trim());
@@ -204,7 +204,7 @@ public class MultiVaultConfiguration {
                     && !uri.getRawPath().isEmpty()
                     && !"/".equals(uri.getRawPath()))) {
             throw new IllegalArgumentException(
-                    "Vault endpoint phải là base URL http(s)://host[:port]");
+                    "Vault endpoint must be an http(s)://host[:port] base URL");
         }
 
         int port = uri.getPort();
@@ -213,7 +213,7 @@ public class MultiVaultConfiguration {
         }
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException(
-                    "Cổng kết nối Vault không hợp lệ");
+                    "Invalid Vault connection port");
         }
 
         VaultEndpoint endpoint = VaultEndpoint.create(
@@ -228,27 +228,27 @@ public class MultiVaultConfiguration {
 }
 ~~~
 
-**Những điểm cần hiểu:**
+**Key points to understand:**
 
-1. `@Bean("ordersVaultTemplate")` và `@Bean("reportsVaultTemplate")` tạo **hai bean khác tên** nhưng cùng kiểu `VaultTemplate`.
-2. Hai method nhận **hai bộ property riêng**. Không có fallback tự động từ Reports token sang Orders token khi cấu hình thiếu.
-3. `createTemplate(...)` dùng helper chung để tránh lặp logic; helper tạo **một endpoint và authentication mới cho mỗi client**.
-4. `@Configuration(proxyBeanMethods = false)` phù hợp vì các `@Bean` method ở đây không tự gọi chéo lẫn nhau.
-5. Validation kiểm tra URL gốc, không cho path, userinfo, query, fragment. Nó chỉ kiểm tra cú pháp: TLS, DNS và policy vẫn cần được thử bằng request thật.
-6. Không định nghĩa `@Primary` trong ví dụ. Việc bắt buộc chọn `@Qualifier` giúp phát hiện dependency injection mơ hồ, thay vì ngầm dùng client không đúng.
-7. `TokenAuthentication` **chỉ dành cho lab**. Nó sử dụng token có sẵn; không tự đăng nhập lại khi token hết hạn hoặc bị revoke.
+1. `@Bean("ordersVaultTemplate")` and `@Bean("reportsVaultTemplate")` create **two differently named beans** of the same `VaultTemplate` type.
+2. Both methods read **two separate property sets**. There is no automatic fallback from the Reports token to the Orders token if configuration is missing.
+3. `createTemplate(...)` uses a shared helper to avoid code duplication; the helper creates **a new endpoint and authentication per client**.
+4. `@Configuration(proxyBeanMethods = false)` is appropriate because the `@Bean` methods here do not cross-call each other.
+5. Validation checks the root URL, disallowing paths, userinfo, queries, and fragments. This only validates syntax: TLS, DNS, and policies must still be verified with real requests.
+6. `@Primary` is intentionally omitted in this example. Requiring `@Qualifier` catches ambiguous dependency injection early instead of silently picking the wrong client.
+7. `TokenAuthentication` is **strictly for labs**. It uses a pre-supplied token and does not automatically re-login when the token expires or is revoked.
 
-**Chú ý security:** validation trên chưa áp chính sách “HTTPS bắt buộc ngoài local”. Trong staging/prod, bổ sung kiểm tra scheme hoặc kiểm soát cấu hình triển khai, dùng HTTPS với trust store đúng và không vô hiệu hóa hostname verification.
+**Security note:** the validation above does not yet enforce "HTTPS required outside local." In staging/prod, add scheme checks or enforce deployment configuration, use HTTPS with a proper trust store, and never disable hostname verification.
 
-### Vì sao không khai báo một bean VaultEndpoint duy nhất?
+### Why Not Declare a Single VaultEndpoint Bean?
 
-Hai đích Vault có endpoint khác nhau. Nếu cả hai `VaultTemplate` đều inject một bean `VaultEndpoint` không tên, rất dễ dùng nhầm. Bài này dựng endpoint tại helper để tránh ambiguous injection. Trong hệ thống lớn, bạn có thể khai báo `ordersVaultEndpoint` và `reportsVaultEndpoint` riêng, cùng `@Qualifier` ở mọi điểm sử dụng.
+The two Vault targets have different endpoints. If both `VaultTemplate` beans injected an unnamed `VaultEndpoint` bean, mixing them up would be very easy. This lesson constructs the endpoint inside the helper to avoid ambiguous injection. In larger systems, you can declare separate `ordersVaultEndpoint` and `reportsVaultEndpoint` beans and use `@Qualifier` at every injection point.
 
-**Không tạo `VaultTemplate` mới ở mỗi HTTP request.** Nó là client hạ tầng, nên được tạo và quản lý cùng Spring context. Tạo mới liên tục làm tăng overhead, khó quản lý session/connection và có nguy cơ cấp phát token không cần thiết.
+**Do not create a new `VaultTemplate` on every HTTP request.** It is an infrastructure client and should be created and managed with the Spring context. Repeatedly creating new instances adds overhead, complicates session/connection management, and risks unnecessary token issuance.
 
-## 5. Tiêu thụ đúng client bằng @Qualifier
+## 5. Consuming the Right Client with @Qualifier
 
-Giả sử một service cần kiểm tra sự tồn tại của hai secret nhưng không được xuất nội dung ra log. Tạo `MultiVaultSecretReader.java`:
+Suppose a service needs to verify the existence of both secrets without printing their contents to logs. Create `MultiVaultSecretReader.java`:
 
 ~~~java
 package com.example.vault;
@@ -304,36 +304,36 @@ public class MultiVaultSecretReader {
 }
 ~~~
 
-`VaultTemplate` triển khai `VaultOperations`, nên service có thể khai báo kiểu interface. Nhưng vì có **hai bean cùng triển khai interface**, constructor phải có `@Qualifier` để Spring biết đối tượng nào dành cho Orders và đối tượng nào dành cho Reports.
+`VaultTemplate` implements `VaultOperations`, so the service can declare the interface type. However, because **two beans implement the same interface**, the constructor needs `@Qualifier` so Spring knows which instance serves Orders and which serves Reports.
 
-Khi gọi:
+When calling:
 
 ~~~java
 reader.ordersSecretPresent();
 reader.reportsSecretPresent();
 ~~~
 
-mỗi operation sẽ dùng đúng token và endpoint của client mà field tham chiếu. `secret` là mount KV, `orders/app` hoặc `reports/app` là đường dẫn **tương đối trong mount**. Đối với KV v2, API đọc là `GET /v1/secret/data/orders/app` hoặc `GET /v1/secret/data/reports/app`; không chèn `data/` vào `get(...)`.
+each operation uses the exact token and endpoint of the client referenced by that field. `secret` is the KV mount, and `orders/app` or `reports/app` is the **relative path inside the mount**. For KV v2, the HTTP read path is `GET /v1/secret/data/orders/app` or `GET /v1/secret/data/reports/app`; do not insert `data/` into `get(...)`.
 
-### Hệ quả nếu bỏ @Qualifier
+### Consequence of Omitting @Qualifier
 
-Nếu viết:
+If you write:
 
 ~~~java
 public MultiVaultSecretReader(VaultOperations vault) {
-    // Có hai bean VaultOperations, Spring không biết chọn cái nào.
+    // Two VaultOperations beans exist; Spring does not know which to pick.
 }
 ~~~
 
-ứng dụng thường báo `NoUniqueBeanDefinitionException` khi tạo service (nếu không có `@Primary` hoặc cơ chế phân giải khác). Đây là một lỗi hữu ích vì tránh chọn nhầm Vault trong ngữ cảnh security-sensitive.
+the application typically throws `NoUniqueBeanDefinitionException` when constructing the service (unless `@Primary` or another disambiguation mechanism is configured). This is a helpful error because it prevents selecting the wrong Vault in a security-sensitive context.
 
-Có thể dùng `@Primary` cho một default client, nhưng trong bài toán **phân quyền rõ ràng** nên cân nhắc tránh nó. Nếu dùng `@Primary`, mọi dependency injection không có qualifier có thể âm thầm dùng cùng một Vault, làm mất khả năng cách ly.
+You could mark a default client with `@Primary`, yet in a **strict authorization boundary** problem you should avoid it. With `@Primary`, any unqualified injection can silently point to the same Vault, breaking isolation.
 
-## 6. Chạy thử với hai Vault dev server
+## 6. Testing with Two Vault Dev Servers
 
-### 6.1. Tạo hai server độc lập
+### 6.1. Starting Two Independent Servers
 
-Mở terminal 1 cho Vault Orders:
+Open terminal 1 for Vault Orders:
 
 ~~~bash
 vault server -dev \
@@ -341,7 +341,7 @@ vault server -dev \
   -dev-root-token-id=orders-dev-token
 ~~~
 
-Mở terminal 2 cho Vault Reports:
+Open terminal 2 for Vault Reports:
 
 ~~~bash
 vault server -dev \
@@ -349,11 +349,11 @@ vault server -dev \
   -dev-root-token-id=reports-dev-token
 ~~~
 
-Hai server hoạt động trong bộ nhớ để thực hành và có thể có dữ liệu hoàn toàn riêng. **Không sử dụng dev root token hoặc HTTP localhost ở production.**
+Both servers run in memory for practice and maintain completely separate data. **Never use dev root tokens or localhost HTTP in production.**
 
-### 6.2. Ghi secret tại đúng server
+### 6.2. Writing Secrets to the Right Server
 
-Trong Bash, có thể đặt biến cho từng lệnh:
+In Bash, you can scope variables per command:
 
 ~~~bash
 VAULT_ADDR=http://127.0.0.1:8200 \
@@ -365,7 +365,7 @@ VAULT_TOKEN=reports-dev-token \
 vault kv put secret/reports/app apiKey=reports-demo-key
 ~~~
 
-Trong PowerShell, đặt biến lần lượt trước mỗi nhóm lệnh:
+In PowerShell, set the variables before each group of commands:
 
 ~~~powershell
 $env:VAULT_ADDR = "http://127.0.0.1:8200"
@@ -377,11 +377,11 @@ $env:VAULT_TOKEN = "reports-dev-token"
 vault kv put secret/reports/app apiKey=reports-demo-key
 ~~~
 
-Vault dev server thường có KV v2 ở mount `secret`. Nếu cấu hình khác, dùng `vault secrets list -detailed` trên từng server để kiểm tra engine version. Một secret được tạo ở server này **không tự xuất hiện** trên server kia.
+Vault dev servers normally have KV v2 mounted at `secret`. If configured differently, run `vault secrets list -detailed` on each server to check the engine version. A secret created on one server **does not automatically appear** on the other.
 
-### 6.3. Cấp cấu hình cho ứng dụng Java
+### 6.3. Supplying Configuration to the Java Application
 
-Trước khi chạy Spring Boot với profile `local`, đặt bốn biến:
+Before running Spring Boot with the `local` profile, set the environment variables:
 
 ~~~bash
 export SPRING_PROFILES_ACTIVE=local
@@ -391,7 +391,7 @@ export REPORTS_VAULT_ADDR=http://127.0.0.1:8300
 export REPORTS_VAULT_TOKEN=reports-dev-token
 ~~~
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
@@ -401,11 +401,11 @@ $env:REPORTS_VAULT_ADDR = "http://127.0.0.1:8300"
 $env:REPORTS_VAULT_TOKEN = "reports-dev-token"
 ~~~
 
-Biến môi trường phải được cấp trong **process Java**. Biến đã đặt ở một terminal khác không nhất thiết được truyền cho tiến trình khởi chạy ứng dụng.
+Environment variables must be provided to the **Java process**. Variables set in another terminal are not inherited by the process launching the application.
 
-### 6.4. Kiểm tra sau khi Spring context sẵn sàng
+### 6.4. Verifying Once the Spring Context Is Ready
 
-Trong lớp `@SpringBootApplication`, thêm method bean:
+In the `@SpringBootApplication` class, add a bean method:
 
 ~~~java
 @Bean
@@ -414,28 +414,28 @@ CommandLineRunner verifyBothVaults(MultiVaultSecretReader reader) {
         if (!reader.ordersSecretPresent()
                 || !reader.reportsSecretPresent()) {
             throw new IllegalStateException(
-                    "Chưa đọc được secret của cả hai Vault");
+                    "Unable to read secrets from both Vaults");
         }
-        System.out.println("Orders và Reports Vault: kết nối OK");
+        System.out.println("Orders and Reports Vaults: connection OK");
     };
 }
 ~~~
 
-Đây là phương thức **đặt bên trong một lớp Spring configuration**, không phải file Java riêng. Cần import `org.springframework.boot.CommandLineRunner` và `org.springframework.context.annotation.Bean`.
+This is a method **placed inside a Spring configuration class**, not a separate Java file. Requires importing `org.springframework.boot.CommandLineRunner` and `org.springframework.context.annotation.Bean`.
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
-Orders và Reports Vault: kết nối OK
+Orders and Reports Vaults: connection OK
 ~~~
 
-Chỉ in **trạng thái**, không in nội dung `apiKey`, token, `VaultResponse` hoặc connection details nhạy cảm. Trong production, việc bắt buộc cả hai Vault đều sẵn sàng lúc startup là một quyết định kiến trúc: service có thể cần startup fail-fast, hoặc chấp nhận suy giảm chức năng một phần khi một đích đang unavailable.
+Print only **status**, never `apiKey` values, tokens, `VaultResponse`, or sensitive connection details. In production, requiring both Vaults to be available at startup is an architectural choice: a service may fail fast at startup, or tolerate partial degradation when one target is temporarily unavailable.
 
-## 7. Cùng một Vault, hai danh tính và policy khác nhau
+## 7. Same Vault, Two Identities and Different Policies
 
-Trong hệ thống thật, bạn có thể dùng một endpoint chung mà vẫn cần hai template riêng để thực thi nguyên tắc **least privilege**.
+In real systems, you may share a single endpoint while still needing two separate templates to enforce **least privilege**.
 
-Ví dụ cùng endpoint:
+Example sharing an endpoint:
 
 ~~~yaml
 app:
@@ -448,9 +448,9 @@ app:
       token: ${REPORTS_VAULT_TOKEN}
 ~~~
 
-Cấu hình Java và service ở mục 4–5 **không đổi**. Điều khác nhau là `ORDERS_VAULT_TOKEN` và `REPORTS_VAULT_TOKEN` phải đại diện cho **hai token/identity khác nhau**, được Vault gán policy riêng.
+The Java configuration and service in sections 4–5 remain **unchanged**. What differs is that `ORDERS_VAULT_TOKEN` and `REPORTS_VAULT_TOKEN` must represent **two distinct tokens/identities**, each assigned its own policy by Vault.
 
-Ví dụ policy HCL cho Orders:
+Example HCL policy for Orders:
 
 ~~~hcl
 path "secret/data/orders/*" {
@@ -458,7 +458,7 @@ path "secret/data/orders/*" {
 }
 ~~~
 
-Policy HCL cho Reports:
+HCL policy for Reports:
 
 ~~~hcl
 path "secret/data/reports/*" {
@@ -466,128 +466,128 @@ path "secret/data/reports/*" {
 }
 ~~~
 
-Trong KV v2, policy `read` dùng đường dẫn API `secret/data/...`, không phải `secret/orders/...` của kiểu KV v1. Chỉ cấp quyền cần thiết cho từng vai trò; với thao tác `list`, `metadata` hoặc `write` phải cấp riêng theo path và khả năng thực tế, không mở rộng `*` một cách tùy tiện.
+In KV v2, the `read` policy uses the API path `secret/data/...`, not KV v1's `secret/orders/...`. Grant only the permissions needed for each role; `list`, `metadata`, or `write` operations must be granted explicitly by path and actual need without arbitrarily widening `*`.
 
-### Cần kiểm tra phép thử âm tính
+### Negative Tests Are Essential
 
-Đừng chỉ kiểm tra:
+Do not test only:
 
-- Orders token đọc `orders/app` thành công.
-- Reports token đọc `reports/app` thành công.
+- Orders token reads `orders/app` successfully.
+- Reports token reads `reports/app` successfully.
 
-Hãy kiểm tra **truy cập chéo thất bại**:
+Test **cross-access failure**:
 
-- Orders token không được `read` trên `secret/data/reports/app`.
-- Reports token không được `read` trên `secret/data/orders/app`.
+- Orders token cannot `read` `secret/data/reports/app`.
+- Reports token cannot `read` `secret/data/orders/app`.
 
-Chính phép thử âm tính chứng minh ranh giới quyền được cấu hình như mong muốn. Trong dev server, dùng **root token** sẽ che giấu lỗi policy vì token này có quyền rộng. Phải tạo token gắn policy thực tế để kiểm chứng.
+Negative tests prove the permission boundary is configured as intended. On a dev server, using a **root token** masks policy mistakes because of its broad privileges. Create tokens bound to real policies to verify.
 
-### Tránh trộn danh tính trong code
+### Avoid Mixing Identities in Code
 
-Không nên viết một helper singleton có biến mutable `currentToken` rồi thay giá trị trước mỗi request:
+Do not write a singleton helper with a mutable `currentToken` field swapped before each request:
 
 ~~~java
-// Không nên thiết kế một shared mutable token như thế này:
+// Do not design a shared mutable token like this:
 sharedVaultClient.setCurrentToken(ordersToken);
 callOrders();
 sharedVaultClient.setCurrentToken(reportsToken);
 callReports();
 ~~~
 
-Đoạn trên minh họa **anti-pattern**, không phải API của `VaultTemplate`. Nếu có hai luồng chạy đồng thời, request có thể dùng sai token. Thiết kế đúng là **mỗi identity có provider/session/template riêng** hoặc một registry cố định có kiểm soát và không thay danh tính giữa các request.
+This snippet illustrates an **anti-pattern**, not an API of `VaultTemplate`. With two concurrent threads, requests can pick up the wrong token. The right design is **one dedicated provider/session/template per identity** or a controlled immutable registry that never mutates identity between requests.
 
-## 8. Vòng đời token: nhiều client cần nhiều SessionManager phù hợp
+## 8. Token Lifecycle: Multiple Clients Need Appropriate SessionManagers
 
-Ở các ví dụ local, constructor `new VaultTemplate(endpoint, authentication)` dùng `TokenAuthentication` để cung cấp token có sẵn, **không phải giải pháp quản lý token dài hạn đầy đủ**. Trong production:
+In the local examples, `new VaultTemplate(endpoint, authentication)` uses `TokenAuthentication` to supply an existing token, which is **not a complete long-term token management solution**. In production:
 
-- Client Orders có thể login bằng **Kubernetes auth role orders-reader**.
-- Client Reports có thể login bằng **AppRole reports-reader** hoặc danh tính cloud phù hợp.
-- Mỗi client cần token và policy riêng.
-- Việc renew, login lại và revoke token phải được xét **cho từng identity**, không chia sẻ manager khi identity khác nhau.
+- The Orders client might log in using **Kubernetes auth role orders-reader**.
+- The Reports client might log in using **AppRole reports-reader** or a matching cloud identity.
+- Each client needs its own token and policies.
+- Token renewal, re-login, and revocation must be evaluated **per identity**, never sharing a manager across distinct identities.
 
-Bảng trách nhiệm:
+Responsibility table:
 
-| Vấn đề | Orders client | Reports client |
+| Concern | Orders client | Reports client |
 | --- | --- | --- |
-| Auth method | Ví dụ Kubernetes | Ví dụ AppRole |
-| Credential nguồn | JWT của Orders ServiceAccount | RoleID/SecretID của Reports workload |
-| Vault token | Token cấp cho Orders | Token cấp cho Reports |
-| `SessionManager` | Instance riêng | Instance riêng |
-| TTL/renew/revoke | Theo auth role Orders | Theo auth role Reports |
-| Policy | Orders KV/Transit theo nhu cầu | Reports KV/PKI theo nhu cầu |
+| Auth method | e.g., Kubernetes | e.g., AppRole |
+| Source credential | Orders ServiceAccount JWT | Reports workload RoleID/SecretID |
+| Vault token | Token issued for Orders | Token issued for Reports |
+| `SessionManager` | Separate instance | Separate instance |
+| TTL/renew/revoke | Per Orders auth role | Per Reports auth role |
+| Policy | Orders KV/Transit as needed | Reports KV/PKI as needed |
 
-`SessionManager` là abstraction cung cấp Vault token cho request. `LifecycleAwareSessionManager` có thể quản lý refresh/renew trong điều kiện token và auth method cho phép; `SimpleSessionManager` đơn giản hơn và không tự gia hạn token. Đối với hai identity, cần các manager/renewal state **riêng**, dù scheduler thread pool có thể được chia sẻ với cơ chế lifecycle rõ ràng.
+`SessionManager` is the abstraction that supplies Vault tokens for requests. `LifecycleAwareSessionManager` can manage refresh/renewal when token and auth method allow; `SimpleSessionManager` is simpler and does not auto-renew tokens. For two identities, keep **separate** managers/renewal states, even if the scheduler thread pool is shared with clear lifecycle management.
 
-### Tùy biến constructor khi cần SessionManager
+### Customizing Constructors When SessionManager Is Needed
 
-Ở Spring Vault 3.2/4.0, một overload thường dùng là:
+In Spring Vault 3.2/4.0, a common overload is:
 
 ~~~java
 new VaultTemplate(endpoint, requestFactory, sessionManager);
 ~~~
 
-Trong đó `requestFactory` là `ClientHttpRequestFactory`, và `sessionManager` được tạo cho identity cụ thể. Từ Spring Vault 4.1 có thể dùng:
+where `requestFactory` is a `ClientHttpRequestFactory`, and `sessionManager` is built for the specific identity. Starting in Spring Vault 4.1, you can use:
 
 ~~~java
 VaultClient client = VaultClient.create(endpoint);
 VaultTemplate template = new VaultTemplate(client, sessionManager);
 ~~~
 
-`VaultClient` ở đây thuộc Spring Vault **4.1 trở lên**. Hai đoạn chỉ minh họa **constructor hợp lệ trong phiên bản tương ứng**, không phải code hoàn chỉnh để copy vào cùng một dự án. Không dùng `VaultClient` trong nhánh Spring Vault chưa hỗ trợ.
+`VaultClient` here belongs to Spring Vault **4.1 or later**. These two snippets illustrate **valid constructors in their respective versions**, not complete code to copy into the same project. Do not use `VaultClient` in an older Spring Vault branch that lacks it.
 
-Nếu dùng Spring Vault 4.1+ với hai đích cần timeout, trust store hoặc proxy khác nhau, tạo **hai `VaultClient`** qua builder và truyền đúng `SessionManager` tương ứng. Nếu sử dụng 3.x, tạo hai HTTP request factory khi cấu hình TLS khác biệt, thay vì bắt cả hai template dùng một factory sai CA.
+On Spring Vault 4.1+ with two targets needing different timeouts, trust stores, or proxies, build **two `VaultClient` instances** via the builder and pass each its matching `SessionManager`. On 3.x, create two HTTP request factories whenever TLS configs differ, rather than forcing both templates onto a factory with the wrong CA.
 
-### Token và secret lease là hai vòng đời khác nhau
+### Tokens and Secret Leases Are Two Separate Lifecycles
 
-- Token có TTL/policy và quyết định **request được phép làm gì**.
-- Dynamic database credential có thể có `lease_id`, `lease_duration` và cần renew/revoke riêng.
-- Một lần đọc **KV tĩnh** thường không sinh secret lease riêng.
-- `SecretLeaseContainer` hoặc cơ chế quản lý lease của ứng dụng theo dõi các secret động được đăng ký, không tự động phân quyền chúng theo tên bean `VaultTemplate`.
+- A token carries TTL/policies and determines **what requests are allowed to do**.
+- Dynamic database credentials may carry `lease_id` and `lease_duration` and require separate renew/revoke management.
+- A **static KV** read normally does not produce its own secret lease.
+- `SecretLeaseContainer` or application lease-tracking logic monitors registered dynamic secrets, and does not automatically authorize them based on `VaultTemplate` bean names.
 
-Nếu cả Orders và Reports dùng dynamic secrets, cần bảo đảm lease container/logic của mỗi nhóm sử dụng đúng client, session và callback rotation. Không được dùng một token để gia hạn lease thuộc ranh giới mà token đó không được cấp quyền.
+If both Orders and Reports use dynamic secrets, ensure each group's lease container/logic uses the right client, session, and rotation callbacks. Never use one token to renew a lease belonging to a boundary that token is not authorized for.
 
-## 9. TLS, namespace và Vault HA theo từng đích
+## 9. TLS, Namespaces, and Vault HA per Target
 
-Với nhiều Vault server, không chỉ địa chỉ mà cả hạ tầng HTTP có thể khác nhau:
+With multiple Vault servers, not only the addresses but also the HTTP infrastructure can differ:
 
-| Khía cạnh | Orders | Reports | Rủi ro nếu dùng chung sai |
+| Aspect | Orders | Reports | Risk if wrongly shared |
 | --- | --- | --- | --- |
-| URI | `https://vault-orders.internal:8200` | `https://vault-reports.internal:8200` | Gửi request tới sai cụm |
-| CA/trust store | CA Orders | CA Reports | TLS handshake lỗi |
-| mTLS | Chứng chỉ client Orders nếu cần | Chứng chỉ client Reports nếu cần | Xác thực bằng certificate sai |
-| Auth mount/role | Role Orders | Role Reports | Login không hợp lệ |
-| Namespace | Ví dụ `orders` | Ví dụ `reports` | Tìm mount sai hoặc áp nhầm policy |
-| Timeout/proxy | Theo SLO Orders | Theo SLO Reports | Gây chậm hoặc failover sai |
-| HA routing | LB/Service Orders | LB/Service Reports | Mất kết nối khi active node thay đổi |
+| URI | `https://vault-orders.internal:8200` | `https://vault-reports.internal:8200` | Requests sent to the wrong cluster |
+| CA/trust store | Orders CA | Reports CA | TLS handshake fails |
+| mTLS | Orders client cert if required | Reports client cert if required | Authenticating with wrong certificate |
+| Auth mount/role | Orders role | Reports role | Invalid login |
+| Namespace | e.g., `orders` | e.g., `reports` | Looking up wrong mount or applying wrong policy |
+| Timeout/proxy | Per Orders SLO | Per Reports SLO | Slowdowns or broken failover |
+| HA routing | Orders LB/Service | Reports LB/Service | Connection drops on active node switch |
 
-Ở staging/production, dùng HTTPS và **không tắt xác minh hostname/certificate**. `VaultEndpoint` không tự chứa CA trust store, mTLS certificate hoặc proxy. Những thành phần này nằm ở HTTP client/request factory và cấu hình triển khai.
+In staging/production, use HTTPS and **never disable hostname/certificate verification**. `VaultEndpoint` does not itself hold CA trust stores, mTLS certificates, or proxies. Those belong in the HTTP client/request factory and deployment config.
 
-Với Vault Enterprise namespace, namespace là ngữ cảnh request, **không phải phần secret path tự nối vào endpoint**. Khi tạo hai client cho hai namespace, thiết kế namespace và role gắn với policy tương ứng, đồng thời kiểm thử path thật.
+With Vault Enterprise namespaces, a namespace is request context, **not a secret path segment appended to the endpoint**. When creating two clients for two namespaces, design each namespace and policy-bound role independently and verify real paths.
 
-Trong Kubernetes/Docker, `127.0.0.1` thường chỉ chính container hoặc Pod, không đại diện cho một Vault Service khác. Dùng DNS Service/ingress/load balancer phù hợp với hạ tầng và chứng chỉ TLS. Đối với Vault HA, tránh hardcode IP node active; lựa chọn điểm truy cập ổn định và cơ chế failover đã được vận hành.
+In Kubernetes/Docker, `127.0.0.1` usually refers to the container or Pod itself, not another Vault Service. Use a DNS Service/ingress/load balancer matching your infrastructure and TLS certificates. For Vault HA, avoid hardcoding an active node IP; choose a stable access point and well-operated failover handling.
 
-## 10. Nếu dùng AbstractVaultConfiguration hoặc EnvironmentVaultConfiguration?
+## 10. What About AbstractVaultConfiguration or EnvironmentVaultConfiguration?
 
-`AbstractVaultConfiguration` và `EnvironmentVaultConfiguration` tiện lợi khi tạo **một bộ hạ tầng Vault chính**. Nhưng với hai client/danh tính khác nhau, việc tạo hai subclass `AbstractVaultConfiguration` mà không xem xét các tên bean mặc định có thể gây xung đột `vaultTemplate`, `sessionManager`, scheduler hoặc các bean infrastructure khác.
+`AbstractVaultConfiguration` and `EnvironmentVaultConfiguration` are convenient when creating **one primary Vault infrastructure stack**. With two different clients/identities, creating two `AbstractVaultConfiguration` subclasses without carefully handling default bean names can cause conflicts across `vaultTemplate`, `sessionManager`, schedulers, or other infrastructure beans.
 
-Lựa chọn:
+Choices:
 
-| Kiến trúc | Cách làm phù hợp |
+| Architecture | Recommended approach |
 | --- | --- |
-| Một đích/danh tính đơn giản | Dùng `AbstractVaultConfiguration` hoặc `EnvironmentVaultConfiguration` |
-| Hai đích độc lập | Định nghĩa `@Bean VaultTemplate` có tên rõ như ví dụ |
-| Một đích, hai identity/policy | Hai bean template + auth/session riêng, cùng endpoint nếu cần |
-| Cần properties riêng theo target | Prefix `app.vault.orders.*`, `app.vault.reports.*` do ứng dụng định nghĩa |
-| Nhiều đích có lifecycle phức tạp | Quản lý từng cấu hình hạ tầng, bean names, qualifiers, scheduler/session và teardown rõ |
-| Có Spring Cloud Vault Config | Đối chiếu auto-config đang có, tránh đăng ký bean chồng chéo |
+| Single simple target/identity | Use `AbstractVaultConfiguration` or `EnvironmentVaultConfiguration` |
+| Two independent targets | Define explicitly named `@Bean VaultTemplate` beans as in the example |
+| One target, two identities/policies | Two template beans + separate auth/session, sharing endpoint if desired |
+| Separate properties per target | Application-defined prefixes like `app.vault.orders.*`, `app.vault.reports.*` |
+| Multiple targets with complex lifecycles | Explicitly manage each infrastructure config, bean names, qualifiers, schedulers/sessions, and teardown |
+| Spring Cloud Vault Config present | Inspect existing auto-config to avoid overlapping bean registrations |
 
-**Không giả định** `@Import(EnvironmentVaultConfiguration.class)` hai lần cùng cấu hình khác nhau sẽ tự tạo hai template độc lập. Lớp đó đọc một nhóm `vault.*` trong `Environment`; nếu cần nhiều bộ properties, cấu hình bean riêng hoặc thiết kế factory rõ ràng sẽ dễ kiểm soát hơn.
+**Do not assume** importing `@Import(EnvironmentVaultConfiguration.class)` twice with different configs will automatically create two independent templates. That class reads one `vault.*` group from `Environment`; when multiple property sets are needed, explicit bean definitions or a clear factory design is easier to control.
 
-Trong Spring Boot, một module chung có thể cung cấp factory `VaultTemplate` để tái sử dụng, nhưng mọi consumer phải khai báo danh tính/target cần dùng; đừng thêm `@Primary` chỉ để “chữa” injection ambiguous mà không xác định ranh giới quyền.
+In Spring Boot, a shared module can provide a reusable `VaultTemplate` factory, yet every consumer must declare the identity/target it needs; never add `@Primary` merely to "silence" ambiguous injection without defining permission boundaries.
 
-## 11. Kiểm thử khởi tạo hai bean mà không cần Vault thật
+## 11. Testing Initialization of Two Beans Without a Live Vault
 
-`ApplicationContextRunner` từ `spring-boot-test` có thể xác minh hai bean được tạo đúng tên và không phải cùng một instance. Đây là test **cấu hình Spring context**, chưa chứng minh Vault thực tế có quyền.
+`ApplicationContextRunner` from `spring-boot-test` can verify both beans are created with the right names and are not the same instance. This tests **Spring context configuration**, not actual Vault permissions.
 
 ~~~java
 package com.example.vault;
@@ -635,109 +635,108 @@ class MultiVaultConfigurationTest {
 }
 ~~~
 
-Ở đây `ApplicationContextRunner` nạp cấu hình với token giả. Vì test không gửi request mạng, nó xác minh **số lượng, tên và lifecycle khởi tạo bean**, không chứng minh endpoint đang nghe, TLS hay policy hoạt động.
+Here `ApplicationContextRunner` loads the configuration with dummy tokens. Because the test makes no network calls, it verifies **bean count, names, and initialization lifecycle**, not that endpoints are listening, TLS works, or policies are valid.
 
-### Test qualifier của service
+### Testing Service Qualifiers
 
-Một test context khác nên nạp thêm `MultiVaultSecretReader` và xác nhận service được khởi tạo với cả hai dependency. Nếu bỏ `@Qualifier` khỏi constructor, phải quan sát context bị lỗi ambiguous bean trong cấu hình không có `@Primary`. Với request thực, cần kiểm tra mỗi phương thức đọc đúng Vault.
+Another context test should also register `MultiVaultSecretReader` and confirm the service starts with both dependencies. If `@Qualifier` is removed from the constructor, observe that the context fails with an ambiguous bean error when no `@Primary` is present. With live requests, verify each method reads from its intended Vault.
 
-## 12. Kiểm thử tích hợp: thành công và cách ly thất bại
+## 12. Integration Testing: Success and Failure Isolation
 
-Với hai Vault test instance hoặc Testcontainers, hãy thiết kế ma trận:
+With two Vault test instances or Testcontainers, design a verification matrix:
 
-| Kịch bản | Kết quả cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Orders client -> Orders Vault -> `secret/orders/app` | Đọc thành công bằng identity Orders |
-| Reports client -> Reports Vault -> `secret/reports/app` | Đọc thành công bằng identity Reports |
-| Đổi sai endpoint trong property Orders | Startup/request thất bại rõ, không tự fallback sang Reports |
-| Đổi sai token Reports | Chỉ đường Reports thất bại; Orders không bị thay token |
-| Server Reports tạm ngừng | Đánh giá tình huống degraded mode, timeout và retry có giới hạn |
-| URI có `/v1/secret` | Validation của bean từ chối |
-| Thiếu `ORDERS_VAULT_TOKEN` hoặc `REPORTS_VAULT_TOKEN` | Cấu hình thất bại sớm, không tạo root token mặc định |
-| Cùng Vault, identity Orders đọc secret Reports | **403/permission denied**, chứng minh policy isolation |
-| Cùng Vault, identity Reports đọc secret Orders | **403/permission denied** |
-| KV v1/v2 không khớp | Lỗi path/404/null, không tự coi là secret rỗng hợp lệ |
-| Token hết TTL/bị revoke | Manager xử lý theo auth method/lifecycle, không đổi token của client kia |
-| HTTPS với CA sai của một Vault | Client tương ứng lỗi TLS; không hạ xuống HTTP |
-| Hai client có session/lease riêng | Renew/revoke/rotation không trộn state hoặc credential |
-| App shutdown | Scheduler/session/HTTP resources của cả hai client được đóng phù hợp |
+| Orders client -> Orders Vault -> `secret/orders/app` | Read succeeds using Orders identity |
+| Reports client -> Reports Vault -> `secret/reports/app` | Read succeeds using Reports identity |
+| Invalid endpoint in Orders property | Startup/request fails clearly; does not fall back to Reports |
+| Invalid Reports token | Only Reports path fails; Orders token stays unaffected |
+| Reports server temporarily down | Evaluate degraded mode, timeouts, and bounded retries |
+| URI contains `/v1/secret` | Bean validation rejects it |
+| Missing `ORDERS_VAULT_TOKEN` or `REPORTS_VAULT_TOKEN` | Config fails early; does not create a default root token |
+| Same Vault, Orders identity reads Reports secret | **403/permission denied**, proving policy isolation |
+| Same Vault, Reports identity reads Orders secret | **403/permission denied** |
+| KV v1/v2 mismatch | Path/404/null error; not treated as a valid empty secret |
+| Token hits TTL / revoked | Manager handles per auth method/lifecycle without swapping the other client's token |
+| HTTPS with wrong CA on one Vault | Only the corresponding client fails TLS; never downgrade to HTTP |
+| Two clients with separate sessions/leases | Renew/revoke/rotation never mixes state or credentials |
+| App shutdown | Schedulers/sessions/HTTP resources for both clients close cleanly |
 
-Để kiểm tra policy, **không sử dụng root token**: root token thường có quyền đủ rộng và làm phép thử “truy cập chéo phải bị chặn” mất giá trị. Có thể tạo token có policy giới hạn hoặc dùng workload auth role của từng nhóm.
+To verify policies, **never use a root token**: root tokens typically have broad privileges and invalidate "cross-access must be denied" tests. Create tokens with scoped policies or use each group's workload auth role.
 
-### Tình huống ít được chú ý: cùng tên secret, khác Vault
+### Subtle Case: Same Secret Name on Different Vaults
 
-Nếu cả hai server có `secret/config/app` nhưng chứa **giá trị khác nhau**, bạn cần chắc chắn client A nhận kết quả A và client B nhận kết quả B. Chỉ kiểm tra dữ liệu “không rỗng” chưa chứng minh không lẫn endpoint. Test tích hợp nên dùng dữ liệu mẫu **khác nhau, không nhạy cảm**, rồi assert đúng giá trị từ từng đích.
+If both servers store `secret/config/app` with **different values**, confirm client A receives value A and client B receives value B. Merely checking "non-empty" does not prove endpoints were not swapped. Integration tests should use **distinct, non-sensitive** sample values and assert the exact value from each target.
 
-## 13. Lỗi thường gặp khi có nhiều VaultTemplate
+## 13. Common Errors with Multiple VaultTemplates
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách xử lý |
+| Symptom | Likely cause | Resolution |
 | --- | --- | --- |
-| `NoUniqueBeanDefinitionException` cho `VaultTemplate`/`VaultOperations` | Hai bean cùng kiểu, injection thiếu qualifier | Thêm `@Qualifier` đúng tên hoặc thiết kế interface riêng |
-| Một service đọc nhầm Vault | Qualifier bị gán sai hoặc code dùng default bean | Kiểm tra bean names và test dữ liệu cách ly |
-| Reports dùng token Orders | Dùng chung auth/session hoặc nhầm property | Mỗi identity cần credential/session độc lập |
-| Lỗi thiếu property khi khởi động | Một `ORDERS_*`/`REPORTS_*` chưa được cấp | Kiểm tra env vars process và profile |
-| HTTP 401/403 | Token sai, hết hạn hoặc policy không đủ | Xác minh identity thật và path policy |
-| HTTP 404/null | Sai mount, KV version, secret path hoặc namespace | Kiểm tra từng target và engine cụ thể |
-| `SSLHandshakeException` chỉ ở một client | CA/trust store hoặc hostname của target đó khác | Cấu hình TLS riêng, không tắt validation |
-| Timeout chỉ ở một target | Network/proxy/Vault node của target đó không sẵn sàng | Quan sát SLO và timeout theo client |
-| Failover làm một client mất kết nối | Endpoint node tĩnh hoặc LB/HTTP stack chưa phù hợp | Dùng DNS/LB ổn định, kiểm tra HA |
-| Token Orders bị revoke làm cả hai client lỗi | Có thể đang dùng chung token/session sai | Tách identity và kiểm thử revoke độc lập |
-| Tạo quá nhiều bean/scheduler lúc runtime | Tạo client mỗi request/tenant không giới hạn | Dùng registry bounded và lifecycle rõ |
-| Trùng bean `vaultTemplate` | Kết hợp config thủ công với auto-config không kiểm soát | Chọn một nguồn hạ tầng hoặc qualifier |
-| Token rotation không có tác dụng | `TokenAuthentication` giữ token cũ | Sử dụng auth/session lifecycle hoặc redeploy có kiểm soát |
+| `NoUniqueBeanDefinitionException` for `VaultTemplate`/`VaultOperations` | Two beans of the same type; injection lacks qualifier | Add matching `@Qualifier` or design separate wrapper interfaces |
+| Service reads the wrong Vault | Wrong qualifier or code fell back to a default bean | Check bean names and test data isolation |
+| Reports uses the Orders token | Shared auth/session or miswired property | Keep credentials/sessions independent per identity |
+| Missing property error at startup | One of `ORDERS_*`/`REPORTS_*` not supplied | Check process env vars and active profiles |
+| HTTP 401/403 | Wrong/expired token or insufficient policy | Verify actual identity and path policies |
+| HTTP 404/null | Wrong mount, KV version, secret path, or namespace | Check each target and engine explicitly |
+| `SSLHandshakeException` on only one client | That target has a different CA/trust store or hostname | Configure separate TLS settings; never disable validation |
+| Timeouts on only one target | That target's network/proxy/Vault node is unhealthy | Monitor per-client SLOs and timeouts |
+| Failover breaks one client | Static node endpoint or improper LB/HTTP stack | Use stable DNS/LB and verify HA |
+| Revoking Orders token breaks both clients | Likely sharing the wrong token/session | Separate identities and test independent revocation |
+| Too many beans/schedulers created at runtime | Unbounded client creation per request/tenant | Use a bounded registry with clear lifecycle |
+| Duplicate `vaultTemplate` bean | Mixing manual config with uncontrolled auto-config | Pick one infrastructure source or explicit qualifiers |
+| Token rotation has no effect | `TokenAuthentication` holds a stale static token | Use auth/session lifecycle or controlled redeploy |
 
-**Khoanh vùng theo từng client.** Sự cố phía Reports không nhất thiết nghĩa là endpoint Orders sai; log, metric và traces nên có tên client **không nhạy cảm** (ví dụ `orders` hoặc `reports`), nhưng không chứa token, SecretID, JWT hay nội dung secret.
+**Isolate metrics and logs per client.** A Reports-side outage does not imply Orders' endpoint is wrong; logs, metrics, and traces should include a **non-sensitive** client label (such as `orders` or `reports`), while never exposing tokens, SecretIDs, JWTs, or secret contents.
 
-## 14. Vận hành, giám sát và an toàn khi có nhiều client
+## 14. Operations, Observability, and Safety with Multiple Clients
 
-Trong production, mỗi client nên có bảng thông tin cấu hình và trách nhiệm riêng:
+In production, maintain an ownership and configuration checklist for each client:
 
-| Nội dung | Điều cần quyết định |
+| Item | What to decide |
 | --- | --- |
-| Nguồn cấu hình | URI và auth method của từng đích được cấp từ đâu? |
-| Danh tính workload | Kubernetes/AppRole/cloud identity nào thực hiện login? |
-| Vault policy | API/path nào được cấp `read`, `write`, Transit hoặc PKI? |
-| Token lifecycle | Ai renew/login lại, TTL tối đa là bao nhiêu, khi nào revoke? |
-| Lease lifecycle | Dynamic secret nào cần theo dõi, cập nhật credential ở đâu? |
-| HTTP & TLS | Trust store, mTLS, proxy, timeout và retry của từng client |
-| Failure isolation | Một Vault bị gián đoạn có làm dừng toàn service không? |
-| Giám sát | Latency, tỷ lệ lỗi 4xx/5xx, auth failures, token renew errors |
-| Security logging | Có vô tình xuất secret, token hoặc thông tin nhạy cảm không? |
+| Config source | Where are each target's URI and auth method supplied from? |
+| Workload identity | Which Kubernetes/AppRole/cloud identity performs login? |
+| Vault policy | Which APIs/paths get `read`, `write`, Transit, or PKI permissions? |
+| Token lifecycle | What renews/re-logins, what is max TTL, and when is it revoked? |
+| Lease lifecycle | Which dynamic secrets need tracking, and where are credentials updated? |
+| HTTP & TLS | Trust store, mTLS, proxy, timeout, and retry settings per client |
+| Failure isolation | Should one Vault outage bring down the entire service? |
+| Observability | Latency, 4xx/5xx error rates, auth failures, token renewal errors |
+| Security logging | Could secrets, tokens, or sensitive details leak accidentally? |
 
-Nên quan sát riêng từng đích: số lần request thành công, lỗi network/TLS, 401/403, thời gian login/renew và sự kiện failover. Khi giám sát, có thể dùng nhãn `target=orders` hoặc `target=reports` nhưng tránh gắn secret path đầy đủ nếu nó nhạy cảm; tuyệt đối không đưa Vault token, private key PKI, Transit key material hay dữ liệu KV vào metric labels hoặc log.
+Observe each target independently: request success counts, network/TLS errors, 401/403 counts, login/renewal duration, and failover events. For monitoring, labels like `target=orders` or `target=reports` are useful, but avoid attaching full secret paths if sensitive; never put Vault tokens, PKI private keys, Transit key material, or KV data into metric labels or logs.
 
-**Không dùng một danh tính “siêu quyền” chỉ để tránh phải tạo hai client.** Hệ thống hai client đúng cách có thể giảm phạm vi ảnh hưởng khi một workload token bị lộ hoặc một chức năng gặp lỗi.
+**Never create one "super-privileged" identity just to avoid configuring two clients.** A properly isolated two-client design limits blast radius if one workload token is compromised or one subsystem fails.
 
-### Nhiều tenant có nên tạo một VaultTemplate mỗi request?
+### Multi-Tenant Apps: Should You Create a VaultTemplate per Request?
 
-Không nên mặc định làm vậy. Với tenant động, cần registry theo định danh tenant được whitelist/authorize, giới hạn số client tồn tại, timeout và cơ chế đóng tài nguyên. User input không được trực tiếp quyết định URL Vault, namespace hoặc token để tạo kết nối tùy ý. Nếu cần client theo tenant, phải quản lý **cache key, lifecycle, policy và isolation** rõ ràng, tránh rò rỉ token giữa tenant hoặc nguy cơ SSRF do endpoint tùy ý.
+Not by default. For dynamic tenants, use a registry keyed by allowlisted/authorized tenant identifiers, cap active client counts, enforce timeouts, and manage resource teardown. User input must never directly supply arbitrary Vault URLs, namespaces, or tokens to open connections. If per-tenant clients are required, explicitly govern **cache keys, lifecycle, policies, and isolation** to prevent cross-tenant token leaks or SSRF from arbitrary endpoints.
 
-## 15. Tổng kết và câu hỏi tự luyện
+## 15. Summary and Practice Questions
 
-Một ứng dụng Spring Vault có thể có **nhiều bean `VaultTemplate`**, miễn mỗi bean biểu diễn một đích hoặc danh tính có tên rõ ràng. Sử dụng `@Qualifier` tại điểm inject để không nhầm ngữ cảnh. Với xác thực theo workload và token có TTL, mỗi identity còn cần session/renewal logic phù hợp; việc tạo thêm bean không tự giải quyết token lifecycle.
+A Spring Vault application can maintain **multiple `VaultTemplate` beans**, provided each bean represents a clearly named target or identity. Use `@Qualifier` at injection sites so contexts never mix. With workload authentication and TTL-bound tokens, each identity also needs appropriate session/renewal logic; adding more beans alone does not solve token lifecycle.
 
-Hãy tự trả lời:
+Try answering:
 
-1. Khi nào nên có hai `VaultTemplate`, khi nào một template đã đủ dùng cho KV, Transit và PKI?
-2. Hai bean cùng kiểu `VaultOperations` nhưng không có `@Qualifier` sẽ gây vấn đề gì?
-3. Vì sao `@Primary` không phải lúc nào cũng an toàn trong một kiến trúc có nhiều identity?
-4. Cùng một Vault endpoint nhưng hai policy khác nhau có cần hai `ClientAuthentication` riêng không?
-5. Nếu Reports token bị revoke, vì sao Orders client không nên bị đổi token theo?
-6. Với KV v2, policy Orders nên cấp trên `secret/orders/*` hay `secret/data/orders/*`?
-7. Tại sao test bằng root token chưa đủ để xác minh policy isolation?
-8. Khi dùng Spring Vault 4.1, `VaultClient` có thể giúp tùy chỉnh HTTP client của từng đích như thế nào?
-9. `SessionManager` và `SecretLeaseContainer` quản lý hai vòng đời nào khác nhau?
-10. Có nên khởi tạo một `VaultTemplate` mới cho mỗi HTTP request dựa trên URL do người dùng gửi không? Vì sao?
-11. Cần theo dõi chỉ số gì để biết chỉ Vault Reports đang bị timeout mà Vault Orders vẫn bình thường?
-12. Vì sao cùng tên secret trên hai Vault cần test dữ liệu khác nhau để phát hiện nhầm endpoint?
+1. When should you have two `VaultTemplate` beans, and when is one template sufficient across KV, Transit, and PKI?
+2. What happens if two `VaultOperations` beans exist without `@Qualifier`?
+3. Why is `@Primary` not always safe in a multi-identity architecture?
+4. Do two different policies on the same Vault endpoint still require two separate `ClientAuthentication` instances?
+5. If the Reports token is revoked, why should the Orders client's token remain unaffected?
+6. For KV v2, should the Orders policy be granted on `secret/orders/*` or `secret/data/orders/*`?
+7. Why is testing with a root token insufficient to verify policy isolation?
+8. In Spring Vault 4.1, how can `VaultClient` help customize the HTTP client per target?
+9. Which two distinct lifecycles do `SessionManager` and `SecretLeaseContainer` manage?
+10. Should you instantiate a new `VaultTemplate` on every HTTP request based on a user-supplied URL? Why or why not?
+11. Which metrics tell you only Vault Reports is timing out while Vault Orders remains healthy?
+12. Why should the same secret name across two Vaults hold different test data to catch swapped endpoints?
 
-**Kết quả mong đợi:** bạn tạo được **hai `VaultTemplate` độc lập**, inject chúng qua `@Qualifier`, xác minh đọc KV v2 ở đúng đích, và chứng minh quyền truy cập chéo bị chặn khi hai danh tính dùng chung Vault. Từ nền tảng này, bạn có thể triển khai ranh giới auth và policy phù hợp cho các tác vụ Transit encryption, PKI, quản lý token/lease, xử lý lỗi, giám sát và kiểm thử tích hợp trong **SPRING_VAULT**.
+**Expected outcome:** you can create **two independent `VaultTemplate` beans**, inject them via `@Qualifier`, verify KV v2 reads against the right targets, and prove cross-access is denied when two identities share a Vault. From this foundation, you can establish proper auth and policy boundaries for Transit encryption, PKI, token/lease management, error handling, observability, and integration testing in **SPRING_VAULT**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Vault Reference: VaultTemplate và VaultOperations](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
+- [Spring Vault Reference: VaultTemplate and VaultOperations](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
 - [Spring Vault Reference: Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault Javadoc: VaultTemplate](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultTemplate.html)
 - [Spring Framework: Using @Qualifier](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/autowired-qualifiers.html)
 - [HashiCorp Vault: KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
-

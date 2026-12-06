@@ -1,12 +1,12 @@
-# Dùng ResultHandler để xử lý kết quả theo nhu cầu
+# Using ResultHandler to Process Results on Demand
 
-`ResultHandler` cho phép application code xử lý kết quả trong lúc MyBatis đang đọc và ánh xạ `ResultSet`, thay vì yêu cầu MyBatis tạo một `List` đầy đủ rồi mới bắt đầu xử lý. Nó phù hợp với các tác vụ như xuất dữ liệu, tổng hợp hoặc chuyển từng bản ghi sang một thành phần tiêu thụ có giới hạn bộ nhớ.
+`ResultHandler` lets application code process results as MyBatis reads and maps the `ResultSet`, rather than requiring MyBatis to build a full `List` before processing begins. It fits tasks like data export, aggregation, or forwarding each record to a memory-bounded consumer.
 
-Tuy nhiên, có callback không đồng nghĩa toàn bộ truy vấn đã trở thành streaming ở mọi tầng. Driver JDBC có thể buffer dữ liệu; result map có thể giữ object graph; chính handler cũng có thể tích lũy kết quả. Cần thiết kế cả đường đọc, cách xử lý và vòng đời tài nguyên.
+However, having a callback does not mean the entire query is streaming at every layer. The JDBC driver may buffer results; the result map may retain an object graph; the handler itself may accumulate results. The reading path, processing logic, and resource lifecycle must all be designed together.
 
-## 1. Hợp đồng của ResultHandler và ResultContext
+## 1. Contract of ResultHandler and ResultContext
 
-API cốt lõi:
+Core API:
 
 ```java
 public interface ResultHandler<T> {
@@ -14,22 +14,22 @@ public interface ResultHandler<T> {
 }
 ```
 
-`ResultContext` cung cấp:
+`ResultContext` provides:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `getResultObject()` | Đối tượng kết quả đang được cung cấp cho callback |
-| `getResultCount()` | Số kết quả đã đi đến vị trí callback hiện tại; lần đầu là 1 |
-| `stop()` | Yêu cầu MyBatis dừng xử lý thêm kết quả |
-| `isStopped()` | Cho biết đã có yêu cầu dừng hay chưa |
+| `getResultObject()` | The result object currently supplied to the callback |
+| `getResultCount()` | Number of results delivered up to the current callback invocation; starts at 1 |
+| `stop()` | Requests MyBatis to stop processing further results |
+| `isStopped()` | Indicates whether a stop has been requested |
 
-Trong cách dùng thông thường, callback chạy đồng bộ trên luồng đang thực thi mapper. Phương thức mapper chỉ trả về sau khi MyBatis xử lý xong, bị dừng hoặc gặp lỗi.
+In standard usage, the callback executes synchronously on the thread running the mapper. The mapper method returns only after MyBatis finishes processing, is stopped, or encounters an error.
 
-`ResultHandler` không tự tạo một worker nền và không tự chuyển giao dịch sang luồng khác.
+`ResultHandler` does not automatically spawn a background worker and does not automatically propagate transactions to another thread.
 
-## 2. Mapper trả void và nhận handler
+## 2. Mapper returning void and accepting a handler
 
-Ví dụ quét các sản phẩm đang hoạt động:
+Example scanning active products:
 
 ```java
 package com.example.catalog.persistence;
@@ -42,7 +42,7 @@ public interface ProductMapper {
 }
 ```
 
-DTO đơn giản:
+Simple DTO:
 
 ```java
 package com.example.catalog.model;
@@ -81,15 +81,15 @@ XML:
 </mapper>
 ```
 
-SQL dùng điều kiện boolean theo kiểu PostgreSQL; cần điều chỉnh nếu schema hoặc hệ quản trị dùng cách biểu diễn khác. Số fetch size 500 chỉ là gợi ý minh họa.
+The SQL uses a PostgreSQL-style boolean predicate; adjust if the schema or database system uses a different representation. A fetch size of 500 is merely an illustrative hint.
 
-`ResultHandler` là tham số đặc biệt mà MyBatis nhận diện. Nó không phải giá trị để bind bằng `#{handler}` trong SQL. Nếu cần bộ lọc, khai báo thêm tham số nghiệp vụ với `@Param` như các mapper thông thường.
+`ResultHandler` is a special parameter recognized by MyBatis. It is not a value to bind with `#{handler}` in SQL. If filters are needed, declare additional business parameters with `@Param` as in regular mappers.
 
-## 3. Vì sao phải chỉ rõ kiểu kết quả?
+## 3. Why must the result type be specified explicitly?
 
-Phương thức `scanActive` trả `void`, nên MyBatis không thể suy ra kiểu kết quả từ một `List<ProductRow>` trả về. XML phải có `resultMap` hoặc `resultType` phù hợp.
+The `scanActive` method returns `void`, so MyBatis cannot infer the result type from a `List<ProductRow>` return type. XML must specify an appropriate `resultMap` or `resultType`.
 
-Với annotation, cần biểu đạt kiểu hoặc result map rõ ràng, ví dụ:
+With annotations, declare the type or result map explicitly, for example:
 
 ```java
 @org.apache.ibatis.annotations.Select("""
@@ -107,13 +107,13 @@ Với annotation, cần biểu đạt kiểu hoặc result map rõ ràng, ví d�
 void scanActive(org.apache.ibatis.session.ResultHandler<ProductRow> handler);
 ```
 
-Ví dụ text block yêu cầu mức Java hỗ trợ. `@ResultMap` cũng là lựa chọn khi cần ánh xạ phức tạp đã định nghĩa.
+Text block syntax requires a supporting Java version. `@ResultMap` is also an option when referencing a complex defined mapping.
 
-Không coi generic `ResultHandler<ProductRow>` là thay thế cho metadata result mapping của mapped statement. Nếu thiếu metadata cần thiết, mapper void dùng handler có thể bị từ chối khi thực thi.
+Do not treat the generic `ResultHandler<ProductRow>` as a substitute for mapped statement result metadata. Without the required metadata, a void mapper using a handler may be rejected at execution time.
 
-## 4. Một handler chỉ giữ trạng thái cần thiết
+## 4. A handler retains only necessary state
 
-Ví dụ handler chuyển từng bản ghi đến một `Consumer` và đếm số bản ghi đã chuyển thành công:
+Example handler forwarding each record to a `Consumer` and counting successfully forwarded records:
 
 ```java
 package com.example.catalog.export;
@@ -143,9 +143,9 @@ public class ProductExportHandler implements ResultHandler<ProductRow> {
 }
 ```
 
-Handler không giữ một list toàn bộ kết quả. Nó chỉ giữ bộ đếm và tham chiếu đến nơi tiêu thụ.
+The handler does not retain a list of all results. It only holds a counter and a reference to the consumer.
 
-Service Spring:
+Spring service:
 
 ```java
 @org.springframework.stereotype.Service
@@ -165,35 +165,35 @@ public class ProductExportService {
 }
 ```
 
-Các import được bổ sung theo package dự án. Phương thức cần được gọi qua bean Spring để annotation giao dịch có hiệu lực trong mô hình proxy thông thường.
+Imports are added per project packages. The method must be invoked through a Spring bean so the transaction annotation takes effect under standard proxy semantics.
 
-Mỗi lần export tạo handler riêng vì handler có trạng thái `processed`. Không đăng ký một handler như trên thành singleton dùng chung cho nhiều lượt export mà không thay đổi thiết kế trạng thái.
+Create a separate handler per export because the handler holds `processed` state. Do not register a stateful handler like this as a shared singleton across concurrent exports without redesigning its state handling.
 
-## 5. Không tạo lại List lớn bên trong callback
+## 5. Do not rebuild a large List inside the callback
 
-Mẫu sau bỏ mất phần lớn lợi ích của handler:
+The following pattern forfeits most of the handler's benefits:
 
 ```java
 List<ProductRow> all = new java.util.ArrayList<>();
 mapper.scanActive(context -> all.add(context.getResultObject()));
 ```
 
-Ứng dụng vẫn giữ toàn bộ đối tượng trong `all`, chỉ thay nơi tạo danh sách từ MyBatis sang code của mình.
+The application still retains every object in `all`, merely moving list creation from MyBatis into application code.
 
-Cũng cần xem nơi tiêu thụ có tích lũy dữ liệu hay không. Một `Consumer` đưa mọi bản ghi vào hàng đợi không giới hạn, hoặc một bộ ghi giữ toàn bộ nội dung trong `StringBuilder`, vẫn có thể làm bộ nhớ tăng theo tổng kết quả.
+Also check whether the downstream consumer accumulates data. A `Consumer` pushing every record into an unbounded queue, or a writer buffering all output in a `StringBuilder`, can still grow memory proportionally to total results.
 
-Để giữ tài nguyên có giới hạn, cần kiểm soát:
+To keep resources bounded, control:
 
-- Số bản ghi được handler giữ lại.
-- Dung lượng hàng đợi hoặc buffer downstream.
-- Kích thước từng đối tượng và dữ liệu lớn trong mỗi dòng.
-- Bộ nhớ mà driver và result mapping sử dụng.
+- The number of records retained by the handler.
+- Downstream queue or buffer capacity.
+- Individual object size and large fields per row.
+- Memory consumed by the driver and result mapping.
 
-Không có `List` lớn ở service chỉ là một phần của bức tranh.
+Not holding a big `List` in the service is only one piece of the picture.
 
-## 6. Xử lý theo lô nhỏ khi nơi tiêu thụ cần batch
+## 6. Batching in small chunks when the consumer expects batches
 
-Nếu sink nhận từng lô, giữ một buffer có mức tối đa rõ ràng:
+If the sink accepts batches, maintain a buffer with an explicit maximum size:
 
 ```java
 List<ProductRow> buffer = new java.util.ArrayList<>(200);
@@ -212,15 +212,15 @@ if (!buffer.isEmpty()) {
 }
 ```
 
-`batchSink` trong ví dụ có kiểu `Consumer<List<ProductRow>>`. Bản sao list tránh việc sink giữ chính buffer rồi thấy nó bị `clear()`; đây là bản sao collection, không phải bản sao sâu các `ProductRow`.
+`batchSink` in the example has type `Consumer<List<ProductRow>>`. Copying the list prevents the sink from holding onto `buffer` itself and seeing it mutated by `clear()`; this is a shallow collection copy, not a deep copy of `ProductRow` instances.
 
-Nếu sink xử lý bất đồng bộ và giữ nhiều batch, tổng bộ nhớ vẫn có thể tăng. Cần cơ chế giới hạn số batch đang chờ và truyền lỗi từ sink về tác vụ đọc.
+If the sink processes asynchronously and queues multiple batches, total memory can still grow. Enforce bounds on pending batches and propagate errors from the sink back to the reading task.
 
-Nếu `batchSink.accept` ném exception, phần buffer sau điểm lỗi không được coi là đã xử lý thành công. Hợp đồng tiến độ và chạy lại phải dựa trên lô đã được sink xác nhận, không chỉ số callback đã nhận.
+If `batchSink.accept` throws an exception, buffered items past the failure point must not be considered successfully processed. Progress and retry contracts must rely on batches acknowledged by the sink, not merely callbacks received.
 
-## 7. Dừng sớm bằng ResultContext.stop()
+## 7. Stopping early with ResultContext.stop()
 
-Ví dụ chỉ xử lý tối đa 1.000 kết quả:
+Example processing at most 1,000 results:
 
 ```java
 mapper.scanActive(context -> {
@@ -233,85 +233,85 @@ mapper.scanActive(context -> {
 });
 ```
 
-Dòng thứ 1.000 đã được cung cấp cho callback và xử lý trước khi dừng. MyBatis sẽ không tiếp tục vòng xử lý kết quả như khi chưa có yêu cầu stop.
+The 1,000th row has already been delivered to the callback and processed before stopping. MyBatis will not continue the result-processing loop as it would without a stop request.
 
-`stop()` không:
+`stop()` does not:
 
-- Thêm LIMIT vào SQL đã gửi.
-- Bảo đảm cơ sở dữ liệu chỉ làm việc với 1.000 dòng.
-- Rollback giao dịch.
-- Hoàn tác file hoặc thông điệp đã được sink tạo.
-- Đại diện cho một lỗi nghiệp vụ.
+- Add LIMIT to the sent SQL.
+- Guarantee the database only processed 1,000 rows.
+- Roll back the transaction.
+- Undo files or messages already produced by the sink.
+- Represent a business failure.
 
-Nếu tác vụ dừng bình thường, phương thức có thể kết thúc bình thường và giao dịch hoàn tất theo chính sách đang có. Nếu cần hủy giao dịch do thất bại, dùng exception hoặc API transaction phù hợp.
+If stopping is normal, the method can complete normally and the transaction finishes per current policy. If the transaction must roll back on failure, throw an exception or use appropriate transaction APIs.
 
-Khi biết ngay từ đầu chỉ cần N dòng, giới hạn trong SQL thường biểu đạt mục tiêu tốt hơn việc chỉ dừng ở callback. `stop()` hữu ích khi điều kiện dừng phụ thuộc quá trình xử lý hoặc yêu cầu hủy tác vụ.
+When you know upfront that only N rows are needed, limiting in SQL usually expresses the intent better than stopping inside a callback. `stop()` is useful when the stop condition depends on runtime processing or cancellation.
 
-## 8. Handler không bảo đảm driver đọc theo dòng
+## 8. Handler does not guarantee row-by-row driver reads
 
-Để giảm bộ nhớ thực sự, driver phải cung cấp kết quả theo cách phù hợp. Các điều kiện có thể liên quan đến:
+To genuinely reduce memory, the driver must deliver results suitably. Relevant conditions may include:
 
-| Yếu tố | Điều cần xác minh |
+| Factor | What to verify |
 |---|---|
-| `fetchSize` | Driver có dùng gợi ý này không, ý nghĩa cụ thể là gì? |
-| ResultSet type | Có phù hợp với việc duyệt tiến một chiều không? |
-| Auto-commit và transaction | Driver có yêu cầu transaction để dùng cursor/fetch theo đợt không? |
-| Tham số kết nối | Có chế độ buffer hoặc cursor đặc biệt cần bật không? |
-| Kích thước dòng | Một dòng có thể chứa BLOB hoặc nội dung rất lớn không? |
+| `fetchSize` | Does the driver honor this hint, and what does it specifically mean? |
+| ResultSet type | Is it suited for unidirectional forward traversal? |
+| Auto-commit and transaction | Does the driver require an active transaction for cursor/batched fetching? |
+| Connection parameters | Are special buffering or cursor flags required? |
+| Row size | Can individual rows contain BLOBs or very large content? |
 
-Không có một giá trị fetch size dùng chung bảo đảm streaming cho mọi driver. Cũng không coi `FORWARD_ONLY` tự động đồng nghĩa với không buffer toàn bộ.
+No single fetch size guarantees streaming across all drivers. Nor does `FORWARD_ONLY` automatically mean zero full buffering.
 
-Ví dụ, một cấu hình cursor JDBC có thể cần giao dịch đang mở trong suốt quá trình đọc. Giao dịch Spring trong service minh họa giúp quản lý vòng đời, nhưng vẫn phải kiểm tra driver và cơ sở dữ liệu mục tiêu.
+For instance, a JDBC cursor setup may require an open transaction throughout reading. A Spring transaction in the service helps manage lifecycle, yet must still be verified against the target driver and database.
 
-Khi đánh giá bộ nhớ, dùng dữ liệu gần thực tế và quan sát cả heap lẫn hành vi fetch, không chỉ số phần tử mà handler giữ.
+When evaluating memory, use realistic data and observe both heap usage and fetch behavior—not solely the number of items retained by the handler.
 
-## 9. Vòng đời tài nguyên bao trùm quá trình callback
+## 9. Resource lifecycle spans callback execution
 
-Trong lần gọi mapper đồng bộ, statement/result set còn phục vụ quá trình handler chạy. Connection có thể được giữ đến khi session hoặc giao dịch hoàn tất theo cơ chế quản lý đang dùng.
+During a synchronous mapper call, the statement and result set remain active while the handler runs. The connection can stay held until the session or transaction finishes under the active management mechanism.
 
-Với Spring, callback phải được tiêu thụ trong ranh giới service đã thiết kế. Không đóng session, template hoặc connection từ bên trong callback.
+With Spring, consume the callback within the designed service boundary. Do not close the session, template, or connection from inside the callback.
 
-Nếu sink là một `Writer`, stream hoặc client do bên gọi sở hữu, cần quy định ai đóng nó. MyBatis không tự đóng mọi tài nguyên mà handler tham chiếu.
+If the sink is a caller-owned `Writer`, stream, or client, define who closes it. MyBatis does not automatically close resources referenced by the handler.
 
-Một sink chậm có thể kéo dài thời gian giữ connection và transaction. Ví dụ, gọi HTTP chậm cho từng dòng làm tốc độ quét phụ thuộc mạng, trong khi tài nguyên JDBC vẫn được giữ.
+A slow sink can prolong connection and transaction hold times. For example, making slow HTTP calls per row ties scan speed to network latency while JDBC resources stay held.
 
-Khi không thể giữ một transaction dài, có thể chia tác vụ thành các lô SQL theo khóa/cursor với transaction ngắn hơn. Cách đó cần thiết kế checkpoint và chính sách nhất quán; nó khác với một truy vấn duy nhất có handler chạy liên tục.
+When holding a long transaction is unacceptable, split the work into keyset/cursor SQL batches using shorter transactions. That requires checkpoint design and consistency policies; it differs from one continuous query with a handler.
 
-## 10. Exception và tác dụng phụ đã thực hiện
+## 10. Exceptions and side effects already performed
 
-`handleResult` không khai báo checked exception trong chữ ký. Nếu thao tác ghi output có thể ném `IOException`, application code cần chuyển đổi theo hợp đồng thích hợp, ví dụ `UncheckedIOException`, rồi để thất bại truyền ra ngoài.
+`handleResult` declares no checked exceptions in its signature. If writing output can throw `IOException`, application code should wrap it per contract—for example as `UncheckedIOException`—and let the failure propagate out.
 
-Không bắt lỗi ghi rồi bỏ qua để tác vụ vẫn báo thành công. Điều đó làm số dòng đọc và số dòng thực sự xuất thành công không còn khớp.
+Do not catch and swallow write errors so the task still reports success. Doing so causes read counts and successfully exported counts to diverge.
 
-Trong transaction Spring, exception runtime truyền ra có thể làm rollback giao dịch JDBC theo quy tắc mặc định. Nhưng rollback không xóa các byte đã ghi vào file, không thu hồi HTTP request và không hoàn tác mọi thông điệp mà sink đã gửi.
+In a Spring transaction, a propagating runtime exception can trigger JDBC transaction rollback under default rules. However, rollback does not delete bytes already written to a file, retract HTTP requests, or undo messages already sent by the sink.
 
-Đối với tác vụ có thể chạy lại, cần xác định:
+For retryable tasks, define:
 
-1. Bản ghi/lô nào đã được xử lý thành công.
-2. Có thể phát lại mà không tạo trùng hay không.
-3. Checkpoint được lưu khi nào.
-4. Output dở dang được nhận diện hoặc loại bỏ thế nào.
+1. Which records or batches succeeded.
+2. Whether replay is possible without creating duplicates.
+3. When checkpoints are persisted.
+4. How partial outputs are identified or discarded.
 
-Một handler chỉ cung cấp cơ chế tiêu thụ kết quả; nó không tự tạo một hệ thống xử lý exactly-once.
+A handler only provides a result-consumption hook; it does not build an exactly-once processing system on its own.
 
-## 11. Không giữ ResultContext để xử lý sau
+## 11. Do not retain ResultContext for deferred processing
 
-`ResultContext` là ngữ cảnh callback do MyBatis quản lý. Không đưa chính đối tượng context vào một task bất đồng bộ rồi đọc nó sau:
+`ResultContext` is a MyBatis-managed callback context. Do not pass the context object itself to an asynchronous task to read later:
 
 ```java
-// Không giữ context để dùng sau callback.
+// Do not retain context for use after the callback returns.
 executor.submit(() -> process(context.getResultObject()));
 ```
 
-Ngữ cảnh có thể được tái sử dụng hoặc thay đổi khi MyBatis chuyển sang kết quả tiếp theo. Ngoài ra, transaction của luồng đọc không tự truyền sang task.
+The context can be reused or mutated as MyBatis advances to the next result. Moreover, the reading thread's transaction does not automatically propagate to the task.
 
-Nếu thực sự cần tách xử lý, hãy lấy dữ liệu cần thiết ngay trong callback và chuyển một DTO có quyền sở hữu rõ ràng vào một hàng đợi có giới hạn. Đảm bảo có cơ chế chờ hoàn tất, truyền lỗi, hủy và quản lý việc giữ connection khi hàng đợi đầy.
+If decoupling processing is truly required, extract the needed data immediately inside the callback and pass a DTO with clear ownership into a bounded queue. Ensure mechanisms exist for awaiting completion, propagating errors, cancellation, and managing connection hold times when the queue fills.
 
-Việc copy tham chiếu sang biến cục bộ chỉ tránh giữ context; nó không tự tạo bản sao sâu của DTO hoặc giải quyết toàn bộ vấn đề thread safety.
+Copying references to local variables only avoids retaining `context`; it does not deep-copy the DTO or solve all thread-safety concerns.
 
-## 12. Tránh truy vấn phụ hoặc ghi dữ liệu tùy tiện trong handler
+## 12. Avoid arbitrary secondary queries or writes inside the handler
 
-Một callback như sau có thể tạo N+1:
+A callback like this can trigger N+1 queries:
 
 ```java
 mapper.scanActive(context -> {
@@ -321,55 +321,55 @@ mapper.scanActive(context -> {
 });
 ```
 
-Ngoài số SQL tăng, một truy vấn mới trong khi result set đang được đọc có thể không phù hợp với chế độ streaming của driver trên cùng connection. Một số driver/cấu hình không cho thực thi statement khác khi kết quả streaming còn mở, hoặc thay đổi hành vi buffer.
+Beyond increasing SQL count, issuing a new query while a result set is being read may be incompatible with driver streaming modes on the same connection. Some drivers or configurations disallow running another statement while a streaming result is open, or alter buffering behavior.
 
-Ghi batch trong callback cũng không nên được coi là an toàn mặc định. Nó có thể gây tương tác với flush, khóa và connection đang phục vụ truy vấn đọc.
+Batch writes inside a callback should also not be assumed safe by default. They can interact with flushes, locks, and the connection serving the read query.
 
-Nếu cần dữ liệu bổ sung, cân nhắc projection phù hợp, truy vấn theo nhóm hoặc một quy trình theo lô có ranh giới rõ ràng. Cần đo số truy vấn và kiểm thử trên driver thực tế.
+If extra data is needed, consider an adequate projection, grouped queries, or a clearly bounded batch workflow. Measure query counts and test on the actual driver.
 
-## 13. Nested result map có thể chưa hoàn chỉnh tại callback
+## 13. Nested result maps may be incomplete at callback time
 
-Một đối tượng cha có collection con có thể cần nhiều dòng SQL để được dựng đầy đủ. Callback không nên mặc định mỗi lần nhận một đối tượng là mọi association/collection đã hoàn tất trong mọi cấu hình.
+A parent object with child collections can span multiple SQL rows before being fully assembled. Callbacks should not assume that every time an object arrives, all associations and collections are complete across all configurations.
 
-MyBatis có kiểm tra an toàn liên quan đến custom handler và nested result mapping. Nếu statement thực sự trả dữ liệu được nhóm đúng theo đối tượng cha, `resultOrdered=true` có thể giúp mô tả điều kiện đó cho cơ chế xử lý. Nhưng thuộc tính này không tự sắp xếp dữ liệu; SQL phải có ORDER BY phù hợp và các nhóm cha không được xuất hiện rời rạc.
+MyBatis enforces safety checks involving custom handlers and nested result mapping. If the statement genuinely returns rows grouped properly by parent object, `resultOrdered=true` helps declare that condition to the result processor. Yet this attribute does not sort data itself; the SQL must have a matching ORDER BY, and parent groups must not be scattered.
 
-Không tắt kiểm tra an toàn chỉ để bỏ lỗi mà chưa xác minh tính đầy đủ của object graph.
+Do not disable safety checks merely to silence errors without verifying object graph completeness.
 
-Với export hoặc quét lớn, một DTO phẳng cho mỗi dòng thường dễ kiểm soát hơn nested collection lớn. Nếu cần N đối tượng cha đầy đủ, có thể chia tập cha theo lô rồi lấy dữ liệu con có chủ đích.
+For exports or large scans, a flat DTO per row is usually far easier to manage than large nested collections. If N complete parent objects are needed, fetch parents in batches and load child data intentionally.
 
-## 14. Cache và ResultHandler
+## 14. Caching and ResultHandler
 
-Không trông chờ một lời gọi có custom handler sẽ làm nóng hoặc tái sử dụng cache kết quả như một mapper trả `List` thông thường. Cơ chế cache truy vấn phải xét sự hiện diện của handler và không cung cấp cùng hợp đồng tái sử dụng kết quả cho luồng callback.
+Do not expect a call with a custom handler to warm or reuse the query result cache like a regular mapper returning `List`. The query caching mechanism accounts for handler presence and does not offer the same result reuse contract for callback flows.
 
-Đặt `useCache=false` trong statement quét giúp biểu đạt rõ ý định không dùng cache cấp hai cho đường đọc này. Nó không phải cấu hình để driver streaming và cũng không thay thế việc kiểm soát local cache của những truy vấn khác trong cùng session.
+Setting `useCache=false` on scan statements explicitly communicates the intent not to use the second-level cache on this read path. It is not a switch for driver streaming, nor does it replace controlling the local cache for other queries in the same session.
 
-Nếu handler thực hiện nhiều truy vấn phụ, các truy vấn đó có thể tạo trạng thái cache riêng và làm bộ nhớ tăng. Đây là thêm một lý do cần giữ đường quét đơn giản.
+If a handler runs many nested queries, those queries can still create their own cache entries and increase memory. This is another reason to keep the scan path simple.
 
-## 15. So sánh với List và Cursor
+## 15. Comparison with List and Cursor
 
-| Cách nhận kết quả | Mô hình tiêu thụ | Điểm cần quản lý |
+| Result delivery | Consumption model | What to manage |
 |---|---|---|
-| `List<T>` | Nhận một danh sách sau khi truy vấn/ánh xạ hoàn tất | Bộ nhớ theo số kết quả được giữ |
-| `ResultHandler<T>` | MyBatis gọi callback đồng bộ trong lúc xử lý | Sink, lỗi callback, thời gian giữ tài nguyên |
-| `Cursor<T>` | Bên gọi chủ động lặp và kéo dữ liệu | Vòng đời cursor/session và việc đóng tài nguyên |
+| `List<T>` | Receive a list after query/mapping completes | Memory proportional to retained results |
+| `ResultHandler<T>` | MyBatis invokes synchronous callback during processing | Sink, callback errors, resource hold duration |
+| `Cursor<T>` | Caller actively iterates and pulls data | Cursor/session lifecycle and resource closing |
 
-`ResultHandler` thuận tiện khi toàn bộ xử lý có thể diễn ra trong một lời gọi service, còn `Cursor` phù hợp khi muốn biểu đạt cách duyệt theo API lặp. Cả hai vẫn phụ thuộc driver và cách mapping để đạt mục tiêu bộ nhớ.
+`ResultHandler` is convenient when all processing fits within one service call, whereas `Cursor` fits when expressing traversal via an iteration API is preferred. Both still depend on driver behavior and mapping design to achieve memory goals.
 
-Nếu chỉ cần một trang nhỏ, SQL LIMIT với `List` có giới hạn có thể đơn giản hơn. Handler không phải lựa chọn bắt buộc cho mọi truy vấn danh sách.
+If only a small page is needed, SQL LIMIT with a bounded `List` can be simpler. A handler is not mandatory for every list query.
 
-## 16. Kiểm thử đúng điều mà handler cần bảo đảm
+## 16. Testing what the handler actually needs to guarantee
 
-Một bộ kiểm thử nên bao gồm:
+A test suite should cover:
 
-- Mỗi bản ghi phẳng được xử lý đúng một lần theo thứ tự SQL đã định nghĩa.
-- `getResultCount()` và bộ đếm thành công được hiểu đúng.
-- `stop()` dừng sau điều kiện mong muốn, không được hiểu là rollback.
-- Exception từ sink được truyền ra và tác vụ không báo thành công giả.
-- Buffer hoặc hàng đợi không tăng không giới hạn.
-- Driver không buffer toàn bộ ngoài dự kiến với dữ liệu gần thực tế.
-- Tài nguyên được giải phóng khi kết thúc, dừng sớm hoặc gặp lỗi.
-- Nested mapping, nếu có, trả object graph đầy đủ theo hợp đồng.
+- Every flat record is processed exactly once in the SQL-defined order.
+- `getResultCount()` and success counters are interpreted accurately.
+- `stop()` halts after the desired condition and is not treated as rollback.
+- Exceptions from the sink propagate out so the task does not report false success.
+- Buffers or queues do not grow unbounded.
+- The driver does not unexpectedly buffer the full dataset on realistic data.
+- Resources are released on completion, early stop, and error.
+- Nested mappings, if used, produce complete object graphs per contract.
 
-Không chỉ mock mapper rồi gọi callback thủ công để kết luận đã streaming. Unit test có thể kiểm tra logic buffer hoặc sink, nhưng khả năng fetch và vòng đời JDBC cần kiểm thử tích hợp.
+Do not merely mock the mapper and invoke the callback manually to claim streaming works. Unit tests can verify buffer or sink logic, but fetch behavior and JDBC lifecycle require integration tests.
 
-Một thiết kế ResultHandler tốt giữ việc xử lý gần với lúc dữ liệu được đọc, không giữ lại phần dữ liệu đã dùng xong và có hợp đồng rõ ràng khi dừng hoặc lỗi. Khi kết hợp điều đó với SQL phù hợp, driver được kiểm chứng và transaction có giới hạn hợp lý, handler mới giúp xử lý truy vấn lớn một cách có thể dự đoán.
+A solid ResultHandler design keeps processing close to where data is read, drops references once items are handled, and defines clear contracts for stopping and errors. Combined with appropriate SQL, a verified driver configuration, and reasonably scoped transactions, a handler makes large-query processing predictable.

@@ -1,12 +1,12 @@
-# Mô hình bất đồng bộ, hàng đợi và giao tiếp dựa trên sự kiện
+# Asynchronous Models, Queues, and Event-Driven Communication
 
-## 1. Khi API không thể trả kết quả ngay
+## 1. When an API Cannot Return the Final Result Immediately
 
-Một ứng dụng thương mại điện tử nhận yêu cầu tạo đơn hàng. Sau khi nhận dữ liệu, hệ thống còn phải kiểm tra hàng tồn, giữ hàng, thực hiện thanh toán, phát hành hóa đơn và gửi thông báo. Nếu API cố hoàn thành mọi bước trước khi trả lời HTTP, thời gian chờ có thể dài, một dịch vụ phụ thuộc bị chậm sẽ kéo chậm toàn bộ yêu cầu, và việc thử lại có thể gây thao tác trùng.
+An e-commerce application receives a request to create an order. After receiving the payload, the system still needs to check inventory, reserve stock, process payment, issue an invoice, and send notifications. If the API tries to finish every step before sending the HTTP response, wait times can grow long, one slow dependency will stall the entire request, and retries can trigger duplicate operations.
 
-**Bất đồng bộ (asynchronous)** cho phép bên gửi và bên xử lý **không nhất thiết chờ nhau hoàn tất công việc trong cùng một lần gọi**. Yêu cầu có thể được tiếp nhận, lưu lại để xử lý và trả kết quả sau qua truy vấn trạng thái, thông báo đẩy, webhook hoặc sự kiện. Đó là một lựa chọn **mô hình tương tác** trong thiết kế API, không phải một kiểu định dạng dữ liệu.
+**Asynchronous** communication allows the sender and the processor **not to wait for each other to finish the work within the same call**. A request can be accepted, persisted for processing, and have its outcome delivered later via status polling, push notifications, webhooks, or events. It is a choice of **interaction model** in API design, not a data format.
 
-Ví dụ mức khái niệm:
+Conceptual example:
 
 ```mermaid
 sequenceDiagram
@@ -16,44 +16,44 @@ sequenceDiagram
     participant W as Worker
     participant DB as Database
     C->>API: POST /v1/order-requests
-    API->>DB: Ghi nhận yêu cầu + trạng thái
-    API->>Q: Công bố lệnh xử lý (theo cơ chế tin cậy)
+    API->>DB: Persist request + status
+    API->>Q: Publish processing command (reliably)
     API-->>C: 202 Accepted + requestId/Location
-    Q->>W: Giao message
-    W->>DB: Xử lý nghiệp vụ và lưu kết quả
-    W-->>Q: Ack sau khi xử lý bền vững
+    Q->>W: Deliver message
+    W->>DB: Process business logic and store result
+    W-->>Q: Ack after durable processing
     C->>API: GET /v1/order-requests/{requestId}
     API-->>C: completed / failed / processing
 ```
 
-Mô hình minh họa trên **chỉ an toàn** khi bước ghi nhận yêu cầu và bước công bố message có cơ chế chống mất dữ liệu giữa chừng, chẳng hạn *transactional outbox*. Việc đặt hai mũi tên cạnh nhau trong sơ đồ không tự làm chúng nguyên tử.
+The illustrated model is **only safe** when recording the request and publishing the message use a mechanism that prevents data loss in between, such as a *transactional outbox*. Placing two arrows next to each other in a diagram does not automatically make them atomic.
 
-Trong module `INTEGRATION_API_FUNDAMENTALS`, mục tiêu không chỉ là biết dùng một message broker: người thiết kế API phải công bố một **hợp đồng giao tiếp** đủ rõ về thời điểm chấp nhận yêu cầu, kết quả cuối cùng, lỗi, khả năng gửi lặp, thứ tự, bảo mật, hiệu năng và trách nhiệm các bên.
+In the `INTEGRATION_API_FUNDAMENTALS` module, the goal is not merely knowing how to use a message broker: an API designer must publish a **communication contract** that clearly states when a request is accepted, final outcomes, errors, redelivery behavior, ordering, security, performance, and each side's responsibilities.
 
-## 2. Phân biệt đồng bộ, bất đồng bộ và dựa trên sự kiện
+## 2. Distinguishing Synchronous, Asynchronous, and Event-Driven
 
-Ba thuật ngữ thường bị trộn lẫn:
+Three terms are frequently conflated:
 
-| Khái niệm | Điều cốt lõi | Ví dụ | Điều cần lưu ý |
+| Concept | Core Idea | Example | Key Caveat |
 | --- | --- | --- | --- |
-| **Request–response đồng bộ** | Client chờ phản hồi cho thao tác trong cùng cuộc gọi. | `GET /products/42` trả `200` và JSON. | Có thể bị ảnh hưởng bởi latency/timeout của phụ thuộc. |
-| **Xử lý tác vụ bất đồng bộ** | Client gửi yêu cầu, nhận mã theo dõi rồi nhận kết quả hoàn tất sau. | `POST /exports` trả `202` và `Location` để tra tiến trình. | `202` không đồng nghĩa “thành công nghiệp vụ”. |
-| **Giao tiếp dựa trên sự kiện (event-driven)** | Producer công bố thông tin về một việc đã xảy ra; subscriber phản ứng theo hợp đồng. | `OrderPaid` làm dịch vụ giao vận bắt đầu chuẩn bị. | Event có thể đến muộn, lặp hoặc sai thứ tự tùy hạ tầng. |
+| **Synchronous request–response** | Client waits for the operation's outcome within the same call. | `GET /products/42` returns `200` and JSON. | Exposed to dependency latency and timeouts. |
+| **Asynchronous task processing** | Client submits a request, gets a tracking ID, and retrieves the outcome later. | `POST /exports` returns `202` and `Location` to check progress. | `202` does not mean "business success." |
+| **Event-driven communication** | Producer publishes information about something that already happened; subscribers react per contract. | `OrderPaid` triggers the shipping service to begin fulfillment. | Events may arrive late, duplicated, or out of order depending on infrastructure. |
 
-Hai chiều phân loại có thể **kết hợp**. Hệ thống có thể dùng HTTP đồng bộ để tiếp nhận lệnh, queue bất đồng bộ để thực hiện và event để thông báo kết quả. Một HTTP endpoint trả `202` không bắt buộc phải sử dụng message broker; ứng dụng có thể dùng job scheduler hoặc database, miễn các cam kết được đáp ứng. Ngược lại, một event consumer có thể gọi HTTP đồng bộ để bổ sung thông tin trong quá trình xử lý.
+These dimensions can be **combined**. A system can use synchronous HTTP to accept a command, an asynchronous queue to execute it, and events to announce the outcome. An HTTP endpoint returning `202` does not have to use a message broker; the application may use a job scheduler or database as long as commitments are met. Conversely, an event consumer might make synchronous HTTP calls to enrich data during processing.
 
-Điểm phân biệt quan trọng: **bất đồng bộ nói về mối quan hệ thời gian và việc chờ kết quả**; **event-driven nói về việc kích hoạt xử lý khi nhận được thông tin đã xảy ra**. Một hệ thống event-driven thường dùng bất đồng bộ nhưng đây là hai khía cạnh thiết kế khác nhau.
+An important distinction: **asynchronous describes the timing relationship and waiting for a result**; **event-driven describes triggering work upon receiving notification of something that happened**. Event-driven systems often operate asynchronously, but these are two distinct design axes.
 
-### 2.1. Khi nào dùng mỗi mô hình?
+### 2.1. When to Use Each Model
 
-- **Phản hồi nhanh, dữ liệu cần ngay:** đọc thông tin sản phẩm, kiểm tra biểu mẫu đơn giản → request–response thường dễ hiểu.
-- **Tác vụ lâu hoặc tốn tài nguyên:** xuất báo cáo, xử lý ảnh, đồng bộ hàng nghìn bản ghi → job bất đồng bộ và API trạng thái.
-- **Một sự kiện cần nhiều hệ thống phản ứng độc lập:** thanh toán hoàn tất để kho, hóa đơn, thông báo cập nhật → publish/subscribe.
-- **Cần tiếp nhận lưu lượng đột biến:** đệm tác vụ trong queue, worker xử lý theo năng lực, có kiểm soát backlog.
+- **Fast response, data needed right away:** reading product details, simple form validation → request–response is usually easiest to understand.
+- **Long-running or resource-heavy tasks:** exporting reports, image processing, syncing thousands of records → asynchronous jobs and a status API.
+- **One occurrence requiring independent reactions from multiple systems:** payment completion triggering inventory, invoicing, and notifications → publish/subscribe.
+- **Need to absorb traffic bursts:** buffer tasks in a queue so workers process within capacity while controlling backlog.
 
-Không nên tự động chuyển mọi API sang bất đồng bộ: người dùng có thể cần xác nhận ngay, độ phức tạp retry/deduplication tăng và **tính nhất quán tức thời khó bảo đảm**.
+Do not convert every API to asynchronous by default: users may need immediate confirmation, retry/deduplication complexity increases, and **immediate consistency becomes harder to guarantee**.
 
-## 3. Những thành phần cơ bản của hệ thống message
+## 3. Core Components of a Messaging System
 
 ```mermaid
 flowchart LR
@@ -64,17 +64,17 @@ flowchart LR
     W2 --> D
 ```
 
-- **Producer:** tạo và gửi message đại diện cho yêu cầu hoặc sự kiện. Producer nên tuân theo schema, gắn định danh và chỉ báo công bố thành công khi broker thật sự xác nhận theo mức durability cần thiết.
-- **Message:** đơn vị trao đổi gồm payload và metadata như `messageId`, `eventType`, `occurredAt`, `correlationId`, `schemaVersion`. Tên và cấu trúc do contract quy định.
-- **Broker:** hạ tầng tiếp nhận, lưu/định tuyến và chuyển giao message. “Queue” hoặc “topic” có ý nghĩa cụ thể tùy sản phẩm; không giả định mọi broker có semantics giống nhau.
-- **Consumer/worker:** nhận message, kiểm tra điều kiện, xử lý nghiệp vụ, lưu tác động và xác nhận (`ack`) khi đạt điều kiện an toàn.
-- **Dead-letter queue/topic (DLQ):** nơi giữ message không thể xử lý thành công sau chính sách retry hoặc do lỗi cố định, hỗ trợ điều tra và xử lý lại có kiểm soát.
+- **Producer:** constructs and sends messages representing requests or events. The producer should follow the schema, attach identifiers, and report publication success only once the broker has confirmed at the required durability level.
+- **Message:** the unit of exchange consisting of a payload and metadata such as `messageId`, `eventType`, `occurredAt`, `correlationId`, and `schemaVersion`. Field names and structure are defined by the contract.
+- **Broker:** infrastructure that accepts, stores/routes, and delivers messages. "Queue" or "topic" has product-specific semantics; never assume all brokers behave identically.
+- **Consumer/worker:** receives messages, checks preconditions, executes business logic, persists side effects, and acknowledges (`ack`) once safe conditions are met.
+- **Dead-letter queue/topic (DLQ):** holds messages that could not be processed successfully after retry policies or due to permanent errors, supporting investigation and controlled reprocessing.
 
-Một broker có thể dùng **push delivery** (đẩy đến consumer) hoặc **pull delivery** (consumer chủ động nhận). Một số broker hỗ trợ message retention và replay bằng offset; broker khác xóa message sau ack hoặc sau thời hạn. Bản chất các cam kết như ack, durability, ordering, redelivery, retention phải lấy từ công nghệ triển khai và cấu hình thực tế.
+A broker may use **push delivery** (pushing to consumers) or **pull delivery** (consumers actively fetching). Some brokers support message retention and replay via offsets; others delete messages after acknowledgment or expiration. Exact guarantees regarding ack, durability, ordering, redelivery, and retention must come from the chosen technology and its actual configuration.
 
-### 3.1. Queue và pub/sub phục vụ mục đích khác nhau
+### 3.1. Queues and Pub/Sub Serve Different Purposes
 
-**Queue với các consumer cạnh tranh** thường hướng đến xử lý mỗi đơn vị công việc bởi một worker thuộc nhóm tại một thời điểm:
+A **queue with competing consumers** typically aims to have each unit of work processed by one worker from a pool at a time:
 
 ```text
 Producer -> [Queue: generate-report]
@@ -83,9 +83,9 @@ Producer -> [Queue: generate-report]
                  |-> Worker C: report 003
 ```
 
-Worker A/B/C chia tải. Nếu một worker không ack và broker có chính sách phát lại, message có thể được giao lại cho worker khác; **không có nghĩa mỗi công việc sẽ chỉ chạy một lần**.
+Workers A/B/C share the load. If a worker fails to ack and the broker supports redelivery, the message may be delivered to another worker; **this does not guarantee each task runs only once**.
 
-**Publish/subscribe (pub/sub)** cho phép nhiều bên nhận cùng một loại sự kiện theo subscription độc lập:
+**Publish/subscribe (pub/sub)** allows multiple parties to receive the same event stream via independent subscriptions:
 
 ```mermaid
 flowchart TB
@@ -95,36 +95,36 @@ flowchart TB
     T --> S3["Notification Subscriber"]
 ```
 
-Ở đây, mỗi subscriber có tác động nghiệp vụ riêng. Nếu mỗi dịch vụ có một subscription hoặc consumer group riêng phù hợp cấu hình, cả ba có thể xử lý `OrderPaid`. Nếu cả ba worker cùng nằm trong **một nhóm cạnh tranh**, message thường chỉ được giao cho một thành viên của nhóm đó tại một thời điểm — không đạt fan-out mong muốn.
+Here, each subscriber performs its own business action. If each service has a separate subscription or appropriately configured consumer group, all three can process `OrderPaid`. If all three workers share **one competing consumer group**, each message is typically delivered to only one member of that group at a time—failing to achieve the desired fan-out.
 
-**Queue**, **topic**, **stream**, **partition** và **consumer group** là những khái niệm liên quan nhưng không phải từ đồng nghĩa. Khi chọn RabbitMQ, Kafka, dịch vụ queue đám mây hay broker khác, cần xác nhận chính xác đường đi message, cách replay và semantics của sản phẩm đã chọn.
+**Queue**, **topic**, **stream**, **partition**, and **consumer group** are related concepts, not synonyms. When choosing RabbitMQ, Kafka, cloud queue services, or another broker, verify the exact message path, replay behavior, and semantics of the selected product.
 
-## 4. Command, event và notification: khác nhau về ý nghĩa
+## 4. Command, Event, and Notification: Different Meanings
 
-Một message có thể đại diện cho **yêu cầu thực hiện việc gì** hoặc **thông báo việc đã xảy ra**.
+A message can represent either a **request to do something** or a **notice that something happened**.
 
-| Loại | Ý nghĩa | Tên ví dụ | Câu hỏi mà consumer đặt ra |
+| Kind | Meaning | Example Name | Question the Consumer Asks |
 | --- | --- | --- | --- |
-| **Command** | Đề nghị một bên có trách nhiệm thực hiện một hành động. | `ReserveInventory` | “Tôi có phải thực hiện lệnh này không; nếu thất bại phản hồi cách nào?” |
-| **Event** | Sự kiện nghiệp vụ đã xảy ra theo nhận định của producer. | `InventoryReserved` | “Sự kiện này ảnh hưởng gì đến trạng thái hoặc quy trình của tôi?” |
-| **Notification** | Thông báo hoặc tín hiệu để bên khác biết có thay đổi; có thể chứa ít dữ liệu. | `OrderChanged` | “Tôi có cần tải chi tiết trạng thái mới không?” |
+| **Command** | Requests a responsible party to perform an action. | `ReserveInventory` | "Must I execute this command; if it fails, how do I report back?" |
+| **Event** | A business occurrence that happened according to the producer. | `InventoryReserved` | "How does this event affect my state or workflow?" |
+| **Notification** | A notice or signal letting another party know something changed; may carry minimal data. | `OrderChanged` | "Do I need to fetch the latest state details?" |
 
-`ReserveInventory` là **ý định** và có thể bị từ chối. `InventoryReserved` là **sự kiện kết quả** đã thành công. Không nên đặt tên `InventoryReserved` cho message được phát *trước* khi việc giữ hàng được ghi nhận bền vững.
+`ReserveInventory` expresses **intent** and can be rejected. `InventoryReserved` is a **result event** confirming success. Never emit `InventoryReserved` *before* the reservation has been durably recorded.
 
-Thiết kế event tốt:
+Good event design:
 
-- Tên mô tả hành động đã xảy ra ở thời quá khứ, ví dụ `OrderPaid`, `InvoiceIssued`.
-- Payload có định danh thực thể, định danh sự kiện và dữ liệu cần thiết theo ngữ nghĩa của contract.
-- Không buộc consumer biết bảng nội bộ, lớp ORM hoặc trạng thái tạm nội bộ.
-- Không gắn consumer cụ thể vào tên event kiểu `SendEmailNow` khi ý định thực sự là thông báo `OrderPaid`.
+- Names describe an action that already happened in the past tense, such as `OrderPaid` or `InvoiceIssued`.
+- Payloads include entity IDs, an event ID, and necessary data per contract semantics.
+- Avoid forcing consumers to know internal tables, ORM classes, or temporary internal states.
+- Avoid naming an event after a specific consumer, such as `SendEmailNow`, when the real fact is `OrderPaid`.
 
-Event có thể mang dữ liệu đầy đủ để subscriber không phải gọi lại producer (*event-carried state transfer*), hoặc chỉ có ID và yêu cầu subscriber truy vấn (*event notification*). Chọn theo cân bằng giữa độc lập, độ mới dữ liệu, kích thước message, quyền truy cập và nguy cơ dữ liệu nhạy cảm.
+An event can carry full state so subscribers need not call the producer back (*event-carried state transfer*), or carry only IDs requiring subscribers to query (*event notification*). Choose by balancing autonomy, freshness, message size, access permissions, and sensitive-data exposure.
 
-## 5. Xây API bất đồng bộ có thể theo dõi kết quả
+## 5. Building a Trackable Asynchronous API
 
-Giả sử đối tác gửi yêu cầu xuất báo cáo, mất 2–5 phút xử lý. Một hợp đồng HTTP dễ tích hợp có thể là:
+Suppose a partner submits a report-export request taking 2–5 minutes. An integration-friendly HTTP contract could look like:
 
-**1. Gửi yêu cầu:**
+**1. Submit the request:**
 
 ```http
 POST /v1/report-jobs HTTP/1.1
@@ -138,7 +138,7 @@ Idempotency-Key: export-tenant17-20261127-01
 }
 ```
 
-**2. API xác nhận đã chấp nhận, chưa hoàn thành:**
+**2. API confirms acceptance, not completion:**
 
 ```http
 HTTP/1.1 202 Accepted
@@ -153,9 +153,9 @@ Retry-After: 5
 }
 ```
 
-Theo ngữ nghĩa HTTP, `202 Accepted` là **đã tiếp nhận để xử lý** và yêu cầu có thể cuối cùng không được thực hiện. Header `Location` trong ví dụ là quy ước API để trỏ đến tài nguyên trạng thái; `Retry-After` là gợi ý thời gian trước lần yêu cầu tiếp theo, cần công bố ý nghĩa trong hợp đồng (không có nghĩa sẽ xử lý xong trong 5 giây). HTTP không tự bảo đảm một `202` sẽ tạo message bền vững: đó là trách nhiệm triển khai.
+Under HTTP semantics, `202 Accepted` means **accepted for processing** and the request might ultimately not be carried out. The `Location` header in the example is an API convention pointing to the status resource; `Retry-After` suggests when to check next, and its meaning should be documented in the contract (it does not promise completion in 5 seconds). HTTP itself does not guarantee that a `202` creates a durable message: that is an implementation responsibility.
 
-**3. Client theo dõi:**
+**3. Client tracks progress:**
 
 ```http
 GET /v1/report-jobs/JOB-817 HTTP/1.1
@@ -174,92 +174,92 @@ Content-Type: application/json
 }
 ```
 
-Nếu xử lý thất bại, API trạng thái có thể trả `status: "failed"` cùng mã lỗi nghiệp vụ và khả năng thử lại. **HTTP `200` khi GET job status chỉ nói lần truy vấn thành công**; nó không có nghĩa job thành công. Client phải đọc trường trạng thái.
+If processing fails, the status API can return `status: "failed"` with a business error code and retry guidance. **HTTP `200` on GET job status only means the status query succeeded**; it does not mean the job succeeded. Clients must inspect the status field.
 
-Một state machine đơn giản:
+A simple state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> queued
     queued --> processing
     processing --> completed
-    processing --> retrying: lỗi tạm thời
-    retrying --> processing: thử lại
-    processing --> failed: lỗi không thể phục hồi
-    retrying --> failed: hết giới hạn
-    queued --> cancelled: hủy theo hợp đồng
-    processing --> cancelled: chỉ nếu hỗ trợ an toàn
+    processing --> retrying: transient error
+    retrying --> processing: retry
+    processing --> failed: unrecoverable error
+    retrying --> failed: limit reached
+    queued --> cancelled: cancelled per contract
+    processing --> cancelled: only if safely supported
     completed --> [*]
     failed --> [*]
     cancelled --> [*]
 ```
 
-Đây là **mẫu trạng thái**, không phải chuẩn bắt buộc. API cần định nghĩa những chuyển đổi hợp lệ, quyền hủy, cách nhận kết quả, thời gian lưu job, thời điểm xóa kết quả và phản hồi khi `jobId` đã hết hạn.
+This is a **sample state pattern**, not a mandatory standard. The API must define valid transitions, cancellation permissions, result retrieval, job retention period, result deletion timing, and what is returned once a `jobId` expires.
 
-### 5.1. Client nhận kết quả bằng cách nào?
+### 5.1. How Does the Client Receive the Result?
 
-| Cách | Ưu điểm | Giới hạn |
+| Method | Strengths | Limitations |
 | --- | --- | --- |
-| **Polling GET status** | Dễ tích hợp khi client chỉ kết nối outbound HTTP. | Gây request lặp; cần interval, backoff và giới hạn. |
-| **Webhook callback** | Producer chủ động thông báo khi có kết quả. | Bên nhận phải có endpoint công khai và kiểm tra chữ ký; cần retry/deduplication. |
-| **SSE/WebSocket** | Thích hợp cập nhật giao diện gần thời gian thực. | Quản lý kết nối dài, resume, authentication và mất kết nối. |
-| **Message/event subscription** | Phù hợp các backend đã dùng broker; ít phụ thuộc trực tiếp. | Bên nhận cần hạ tầng consumer và quản lý schema/offset. |
+| **Polling GET status** | Easy to integrate when clients only support outbound HTTP. | Generates repeated requests; needs intervals, backoff, and rate limits. |
+| **Webhook callback** | Producer actively notifies when results are ready. | Receiver needs a public endpoint and signature verification; requires retry/deduplication. |
+| **SSE/WebSocket** | Well suited for near-real-time UI updates. | Requires managing long-lived connections, resume, authentication, and disconnects. |
+| **Message/event subscription** | Fits backends already using brokers; reduces direct coupling. | Receiver needs consumer infrastructure and schema/offset management. |
 
-Chọn kênh phù hợp năng lực đối tác; không giả định webhook sẽ đến đúng một lần hoặc đến trước khi client tự truy vấn kết quả.
+Choose the channel matching partner capabilities; never assume a webhook arrives exactly once or arrives before the client queries the result itself.
 
-## 6. Delivery semantics: ack không đồng nghĩa xử lý đúng một lần
+## 6. Delivery Semantics: Ack Does Not Mean Exactly-Once Processing
 
-Ba nhóm khái niệm phổ biến:
+Three common concepts:
 
-| Mức giao nhận | Mô tả đơn giản | Hệ quả đối với consumer |
+| Delivery Level | Simple Description | Consequence for Consumer |
 | --- | --- | --- |
-| **At-most-once** | Broker/cơ chế chuyển giao không tự gửi lại message sau một số loại lỗi. | Có thể mất xử lý; thường giảm duplicate. |
-| **At-least-once** | Message được thử chuyển giao lại cho đến khi đạt điều kiện ack/chính sách xử lý. | Consumer phải chịu được message lặp; có thể bị duplicate. |
-| **Exactly-once** | Một số hệ thống cung cấp bảo đảm xử lý/ghi kết quả đúng một lần trong **phạm vi rất cụ thể**. | Không được mặc định bao phủ database, email, thanh toán hoặc HTTP ngoài broker. |
+| **At-most-once** | The broker/delivery mechanism does not automatically resend after certain failures. | Processing may be lost; typically reduces duplicates. |
+| **At-least-once** | Messages are redelivered until ack conditions or retry limits are reached. | Consumers must tolerate duplicate messages; duplicates can occur. |
+| **Exactly-once** | Some systems provide single processing/recording guarantees within a **very specific scope**. | Never assume it automatically covers external databases, email, payments, or HTTP calls outside the broker. |
 
-Ví dụ quan trọng với at-least-once:
+An important example with at-least-once:
 
 ```text
-1. Broker giao message M-100 cho worker.
-2. Worker ghi trạng thái "đã thanh toán" vào database.
-3. Worker gặp sự cố trước khi gửi ack.
-4. Broker giao lại M-100.
-5. Nếu không kiểm tra trùng, worker có thể chạy tác động nghiệp vụ lần hai.
+1. Broker delivers message M-100 to worker.
+2. Worker writes "paid" status to database.
+3. Worker crashes before sending ack.
+4. Broker redelivers M-100.
+5. Without duplicate checks, worker may execute the business effect a second time.
 ```
 
-Đó là lý do **ack sau khi tác động bền vững** giúp giảm nguy cơ mất việc, nhưng đồng thời tạo khả năng xử lý lặp. Nếu ack **trước** khi xử lý bền vững, worker có thể chết và message bị coi là hoàn tất dù chưa có kết quả. Thứ tự ack phải được thiết kế cùng tính bền vững dữ liệu.
+That is why **acking after durable side effects** reduces the risk of losing work, while simultaneously introducing the possibility of duplicate processing. If you ack **before** durable processing, a worker crash marks the message complete even though no outcome exists. Ack ordering must be designed alongside data durability.
 
-Một hệ thống broker có thể quảng bá “exactly-once processing” cho một pipeline giao dịch trong broker; nếu trong handler còn gọi dịch vụ thanh toán bên ngoài, bảo đảm ấy **không tự mở rộng** đến cổng thanh toán. Thiết kế tích hợp phải xác định rõ phạm vi transaction và cơ chế chống lặp ở tác động bên ngoài.
+A broker may advertise "exactly-once processing" for an internal transactional pipeline; if the handler also calls an external payment gateway, that guarantee **does not automatically extend** to the payment gateway. Integration design must explicitly define transaction boundaries and duplicate protection for external effects.
 
-### 6.1. Idempotency: chìa khóa để xử lý giao nhận lặp
+### 6.1. Idempotency: The Key to Handling Redeliveries
 
-Một thao tác **idempotent** là thao tác được áp dụng nhiều lần có **hiệu ứng nghiệp vụ cuối cùng tương đương một lần**, trong phạm vi được hợp đồng xác định. Ví dụ “đặt trạng thái đơn thành paid” có thể idempotent; “tăng số điểm khách hàng thêm 100” không idempotent nếu cứ gửi lại là cộng thêm.
+An **idempotent** operation is one that, when applied multiple times, produces the **same final business effect as applying it once**, within the scope defined by the contract. For instance, "set order status to paid" can be idempotent; "add 100 loyalty points" is not idempotent if every retry adds another 100.
 
-Ví dụ SQL khái niệm về bảng chống trùng:
+Conceptual SQL example of a deduplication table:
 
 ```sql
 BEGIN;
 
--- event_id có UNIQUE constraint.
+-- event_id has a UNIQUE constraint.
 INSERT INTO processed_messages (consumer_name, event_id)
 VALUES ('loyalty-service', 'EVT-100')
 ON CONFLICT DO NOTHING;
 
--- Chỉ cộng điểm NẾU câu INSERT thực sự tạo bản ghi mới.
--- Thực hiện cộng điểm và ghi processed_messages trong cùng transaction.
+-- Award points ONLY IF the INSERT actually created a new row.
+-- Update points and insert into processed_messages in the same transaction.
 
 COMMIT;
 ```
 
-Điều kiện `UNIQUE (consumer_name, event_id)` cùng transaction là phần quan trọng. Ví dụ trên minh họa cơ chế, chưa bao gồm câu cập nhật điểm cụ thể; một triển khai không được cộng điểm khi `INSERT` không tạo bản ghi mới. Nếu side effect là gửi email hoặc gọi cổng thanh toán, cần cơ chế khác phù hợp, ví dụ **idempotency key được dịch vụ đích hỗ trợ**, hoặc một workflow theo dõi tác động đã hoàn thành.
+The `UNIQUE (consumer_name, event_id)` constraint within the same transaction is the critical part. The snippet illustrates the mechanism without showing the specific point-update query; an implementation must not award points if the `INSERT` created no new row. If the side effect is sending email or calling a payment gateway, use another appropriate mechanism, such as an **idempotency key supported by the target service** or a workflow tracking completed effects.
 
-**Phân biệt hai khóa:** `messageId` dùng phát hiện một message bị giao lại, còn `businessOperationId` hoặc `Idempotency-Key` có thể gộp các **yêu cầu nghiệp vụ tương đương** được gửi dưới message ID khác nhau. Dùng khóa đúng theo phạm vi deduplication.
+**Distinguish two keys:** `messageId` detects redelivery of the same message, whereas `businessOperationId` or `Idempotency-Key` can deduplicate **equivalent business requests** sent under different message IDs. Pick the key matching the deduplication scope.
 
-## 7. Thứ tự, phân vùng và tính nhất quán cuối cùng
+## 7. Ordering, Partitioning, and Eventual Consistency
 
-Giao tiếp qua queue thường làm hệ thống trở thành **eventually consistent**: bên tạo sự kiện đã xác nhận thay đổi, nhưng các projection hoặc subscriber khác sẽ cập nhật sau. Điều này không có nghĩa dữ liệu “tùy ý sai”; cần có giới hạn và cách xử lý phù hợp quy trình.
+Queue-based communication typically makes a system **eventually consistent**: the event producer has confirmed a change, while other projections or subscribers update later. This does not mean data can be "arbitrarily wrong"; bounds and workflow-appropriate handling are required.
 
-Ví dụ order lifecycle:
+Order lifecycle example:
 
 ```text
 OrderCreated(orderId=O-19, version=1)
@@ -267,34 +267,34 @@ OrderPaid(orderId=O-19, version=2)
 OrderCancelled(orderId=O-19, version=3)
 ```
 
-Nếu `OrderCancelled` đến trước `OrderPaid` ở consumer, việc chỉ cập nhật state theo thứ tự nhận có thể làm đơn bị “thanh toán” sau khi đã hủy. Một số broker hỗ trợ bảo đảm thứ tự **trong một partition hoặc theo message group**, nhưng không tự bảo đảm thứ tự trên toàn hệ thống.
+If `OrderCancelled` reaches a consumer before `OrderPaid`, blindly updating state in arrival order can leave the order marked "paid" after cancellation. Some brokers preserve ordering **within a partition or message group**, but do not automatically guarantee global ordering across the whole system.
 
-Các cách xử lý:
+Ways to handle this:
 
-- Chọn **partition/message-group key theo aggregate ID** như `orderId` khi cần thứ tự trên từng đơn và broker hỗ trợ cơ chế này.
-- Đưa `aggregateVersion` hoặc số thứ tự nghiệp vụ vào event để consumer nhận biết event cũ, trùng hoặc thiếu.
-- Cập nhật projection bằng điều kiện version; nếu nhận `v3` khi thiếu `v2`, có chính sách chờ, truy vấn snapshot hoặc đưa vào hàng xử lý lại.
-- Thiết kế operation có điều kiện tiền trạng thái. Không mặc định event luôn đến đúng thứ tự hoặc đúng thời điểm.
+- Choose a **partition/message-group key by aggregate ID**, such as `orderId`, when per-order ordering is needed and the broker supports it.
+- Include `aggregateVersion` or a business sequence number in events so consumers can detect stale, duplicate, or missing events.
+- Apply conditional version updates on projections; if `v3` arrives while `v2` is missing, apply a wait policy, query a snapshot, or route to retry.
+- Design operations with state preconditions. Never assume events always arrive in order or on time.
 
-**Ví dụ:** nếu một projection chỉ cho phép cập nhật từ version (n) lên (n+1), event có version nhỏ hơn hoặc bằng version hiện tại có thể được bỏ qua sau khi xác minh tính hợp lệ; event nhảy vượt version cần cơ chế lấp khoảng trống thay vì ghi đè tùy tiện.
+**Example:** if a projection only transitions from version `n` to `n+1`, an event with version less than or equal to the current version can be ignored after validation; a version gap requires a gap-filling strategy rather than overwriting blindly.
 
-### 7.1. Replay không giống xử lý lần đầu
+### 7.1. Replaying Is Not the Same as First-Time Processing
 
-Một hệ thống stream có thể replay sự kiện cũ để dựng lại trạng thái. **Không được tự động gửi lại email, trừ tiền hoặc kích hoạt webhook bên ngoài khi replay**, trừ khi có cơ chế kiểm soát rõ ràng. Hãy phân biệt handler dùng cho **xây dựng projection từ event** và handler gây **tác động không thể đảo ngược**. Retention, offset, snapshot và quản lý phiên bản event ảnh hưởng khả năng replay về lâu dài.
+A streaming system can replay historical events to rebuild state. **Never automatically re-send emails, re-charge payments, or trigger external webhooks during a replay**, unless explicit controls are in place. Separate handlers used to **build projections from events** from handlers performing **irreversible side effects**. Retention, offsets, snapshots, and event versioning all govern long-term replayability.
 
-## 8. Giảm rủi ro mất message bằng transactional outbox
+## 8. Reducing Message Loss with a Transactional Outbox
 
-Một lỗi phổ biến khi sản xuất event:
+A common mistake when producing events:
 
 ```text
-1. Ghi đơn hàng vào database -> COMMIT thành công.
-2. Publish OrderCreated lên broker -> lỗi mạng.
-3. Đơn tồn tại nhưng hệ thống khác không hề biết có đơn mới.
+1. Write order to database -> COMMIT succeeds.
+2. Publish OrderCreated to broker -> network failure.
+3. Order exists, yet other systems have no idea a new order was created.
 ```
 
-Đảo thứ tự không giải quyết hoàn toàn: publish trước, database commit sau mà commit thất bại có thể tạo event cho một đơn chưa tồn tại. Hai hệ thống lưu trữ độc lập **không trở thành một transaction chỉ nhờ gọi tuần tự**.
+Reversing the order does not fully solve it: publishing first and committing afterward—if the commit fails—can emit an event for an order that never existed. Two independent storage systems **do not become one transaction merely by calling them sequentially**.
 
-**Transactional outbox** ghi thay đổi nghiệp vụ và bản ghi sự kiện vào **cùng transaction của một database**; một relay/CDC sau đó công bố event từ outbox lên broker:
+The **transactional outbox** pattern writes the business change and an event record in the **same single-database transaction**; a relay or CDC process later publishes events from the outbox to the broker:
 
 ```mermaid
 flowchart LR
@@ -302,10 +302,10 @@ flowchart LR
     TX --> DB[("Orders DB / Outbox")]
     DB --> RELAY["Outbox Relay / CDC"]
     RELAY --> BROKER["Event Broker"]
-    BROKER --> C["Consumer idempotent"]
+    BROKER --> C["Idempotent consumer"]
 ```
 
-Ví dụ SQL khái niệm:
+Conceptual SQL example:
 
 ```sql
 BEGIN;
@@ -324,73 +324,73 @@ VALUES (
 COMMIT;
 ```
 
-Relay công bố `EVT-19`, rồi đánh dấu đã phát sau khi broker xác nhận. Relay có thể chết sau khi publish nhưng trước khi ghi trạng thái “đã phát”, dẫn đến **publish lại**. Vì vậy outbox giảm mất sự kiện nhưng **consumer vẫn cần idempotency**. Đồng thời phải thiết kế retry relay, monitoring backlog, dọn bản ghi cũ và thứ tự phát với cùng aggregate khi cần.
+The relay publishes `EVT-19`, then marks it published after broker confirmation. The relay can crash after publishing but before marking it published, resulting in **re-publication**. Therefore, an outbox reduces lost events, but **consumers still need idempotency**. You must also design relay retries, backlog monitoring, cleanup of old records, and per-aggregate publish ordering where needed.
 
-Một cách bổ sung ở consumer là **inbox/deduplication table** ghi message đã xử lý cùng transaction nghiệp vụ của consumer. Outbox ở producer và inbox/idempotency ở consumer giải quyết hai mặt khác nhau của độ tin cậy.
+A complementary consumer-side pattern is an **inbox/deduplication table** recording processed messages inside the consumer's business transaction. Outbox on the producer and inbox/idempotency on the consumer address two different sides of reliability.
 
-## 9. Retry, backoff, DLQ và chống quá tải
+## 9. Retries, Backoff, DLQs, and Overload Protection
 
-Broker có thể giao lại message do lỗi mạng, consumer crash, timeout hoặc lỗi tạm thời ở hệ thống phụ thuộc. Consumer cần **phân loại lỗi** trước khi thử lại.
+Brokers may redeliver messages due to network errors, consumer crashes, timeouts, or transient errors in downstream dependencies. Consumers must **classify errors** before retrying.
 
-| Lỗi | Ví dụ | Hướng xử lý |
+| Error | Example | Handling Approach |
 | --- | --- | --- |
-| **Tạm thời** | Database timeout, dịch vụ phụ thuộc trả `503`. | Retry có giới hạn, exponential backoff và jitter. |
-| **Giới hạn tải** | Downstream trả `429`. | Giảm concurrency, tuân thủ `Retry-After` nếu có, áp dụng backpressure. |
-| **Dữ liệu/hợp đồng không hợp lệ** | Message thiếu trường bắt buộc hoặc schema sai. | Không lặp vô hạn; đưa vào kênh lỗi, cảnh báo và khắc phục dữ liệu hoặc consumer. |
-| **Xung đột nghiệp vụ có thể là kết quả cuối** | Không đủ hàng, thanh toán bị từ chối hợp lệ. | Lưu trạng thái thất bại nghiệp vụ; không xem là lỗi hệ thống để retry vô hạn. |
-| **Lỗi chưa rõ nguyên nhân** | Handler bug sau khi triển khai. | Giới hạn retry, DLQ/alert, điều tra; chỉ reprocess khi an toàn. |
+| **Transient** | Database timeout, dependency returns `503`. | Bounded retries with exponential backoff and jitter. |
+| **Rate limit** | Downstream returns `429`. | Reduce concurrency, honor `Retry-After` if present, apply backpressure. |
+| **Invalid data/contract** | Message missing required fields or malformed schema. | Do not retry endlessly; route to an error channel, alert, and fix data or consumer. |
+| **Business conflict as final outcome** | Insufficient stock, legitimate payment decline. | Persist business failure state; do not treat as a system error to retry forever. |
+| **Unknown error** | Handler bug introduced after deployment. | Cap retries, route to DLQ/alert, investigate; reprocess only when safe. |
 
-**Exponential backoff** là chờ lâu dần sau các lần thử, ví dụ 1 giây, 2 giây, 4 giây, 8 giây (có giới hạn tối đa), kết hợp **jitter** để nhiều worker không thử lại cùng lúc. Những con số trên chỉ minh họa, không phải cấu hình áp dụng cho mọi hệ thống.
+**Exponential backoff** increases wait time between attempts—for example 1s, 2s, 4s, 8s (up to a cap)—combined with **jitter** so multiple workers do not retry at the exact same instant. These numbers are purely illustrative, not universal defaults.
 
-Các bẫy cần tránh:
+Pitfalls to avoid:
 
-- **Poison message:** cùng một message luôn lỗi; retry tức thì vô hạn khiến queue bị nghẽn.
-- **Retry storm:** downstream đang quá tải lại nhận thêm các lần gọi lặp từ nhiều consumer.
-- **DLQ như “thùng rác” không ai xem:** message bị chuyển sang DLQ nhưng không có người phụ trách, cảnh báo, quy trình phân loại và replay.
-- **Replay thiếu idempotency:** sửa xong lỗi rồi phát lại DLQ có thể làm tác động nghiệp vụ trùng.
-- **Bỏ qua quá hạn:** công việc đặt hàng đã hết hạn vẫn được worker thực hiện sau nhiều giờ nếu không kiểm tra deadline/business validity.
+- **Poison message:** the same message always fails; immediate infinite retries clog the queue.
+- **Retry storm:** an overloaded downstream receives waves of repeated calls from many consumers.
+- **DLQ as an unmonitored "trash bin":** messages land in the DLQ with no owner, alerts, triage process, or replay plan.
+- **Replay without idempotency:** fixing a bug and replaying the DLQ causes duplicate business effects.
+- **Ignoring expiration:** an expired order task still gets executed by a worker hours later if deadlines/business validity are not checked.
 
-### 9.1. Backpressure và mở rộng consumer
+### 9.1. Backpressure and Scaling Consumers
 
-Nếu producer gửi 10.000 message/phút nhưng worker chỉ xử lý 2.000 message/phút, backlog sẽ tăng đều. Queue có thể làm **đệm tạm thời** nhưng không tạo ra năng lực xử lý vô hạn. Cần xác định:
+If producers emit 10,000 messages/minute while workers process 2,000 messages/minute, the backlog will grow steadily. A queue provides a **temporary buffer**, not infinite processing capacity. Monitor and define:
 
-- Tốc độ message vào/ra, backlog count và **oldest message age**.
-- Concurrency tối đa, số worker, số partition, connection pool và tải downstream.
-- Retry rate, tỷ lệ DLQ, giới hạn message size và retention.
-- Chính sách admission control/rate limit khi hệ thống đã đầy.
+- Ingress/egress rates, backlog depth, and **oldest message age**.
+- Max concurrency, worker count, partition count, connection pools, and downstream load.
+- Retry rate, DLQ rate, message size limits, and retention.
+- Admission control/rate-limiting policies when the system is saturated.
 
-Tăng worker không luôn tăng throughput: có thể chỉ tạo thêm cạnh tranh tài nguyên hoặc vượt giới hạn của đối tác. Nếu mức vào thường xuyên vượt mức xử lý, phải tăng năng lực thực hoặc giảm/cắt lưu lượng theo chính sách.
+Adding workers does not always increase throughput: it may simply increase resource contention or exceed a partner's rate limit. If sustained inflow exceeds capacity, you must increase real processing capacity or shed/throttle traffic per policy.
 
-## 10. Saga: phối hợp nhiều bước mà không có transaction toàn cục
+## 10. Sagas: Coordinating Multi-Step Workflows Without a Global Transaction
 
-Khi quy trình đi qua nhiều dịch vụ độc lập, không nên giả định có thể bọc mọi thao tác bằng một transaction database chung. **Saga** tổ chức các bước nghiệp vụ và **hành động bù (compensation)** khi bước sau thất bại.
+When a workflow spans multiple independent services, do not assume all operations can be wrapped in a single shared database transaction. A **saga** coordinates business steps and **compensating actions** when a later step fails.
 
-Ví dụ luồng đặt hàng:
+Example order flow:
 
 ```mermaid
 flowchart TD
-    A["Tạo đơn Pending"] --> B["Giữ hàng"]
-    B --> C{"Giữ hàng thành công?"}
-    C -->|Không| D["Đơn Failed / hết hàng"]
-    C -->|Có| E["Thực hiện thanh toán"]
-    E --> F{"Thanh toán thành công?"}
-    F -->|Có| G["Đơn Confirmed"]
-    F -->|Không| H["Phát lệnh hoàn trả giữ hàng"]
-    H --> I["Đơn Failed / cần đối soát nếu bù lỗi"]
+    A["Create Pending order"] --> B["Reserve inventory"]
+    B --> C{"Reservation succeeded?"}
+    C -->|No| D["Order Failed / out of stock"]
+    C -->|Yes| E["Process payment"]
+    E --> F{"Payment succeeded?"}
+    F -->|Yes| G["Order Confirmed"]
+    F -->|No| H["Issue release-reservation command"]
+    H --> I["Order Failed / reconcile if compensation fails"]
 ```
 
-Có hai hướng phối hợp:
+Two coordination styles exist:
 
-- **Choreography:** mỗi dịch vụ phản ứng với event và phát event mới; giảm bộ điều phối trung tâm nhưng luồng dài khó quan sát.
-- **Orchestration:** một thành phần điều phối quyết định bước tiếp, timeout, retry và compensation; dễ nhìn toàn bộ tiến trình nhưng phải bảo vệ độ tin cậy của orchestrator.
+- **Choreography:** each service reacts to events and emits new events; eliminates a central coordinator, though long flows become harder to observe.
+- **Orchestration:** a coordinator decides the next step, timeouts, retries, and compensations; makes overall progress easier to see, though orchestrator reliability must be protected.
 
-Compensation **không phải rollback ACID**. Ví dụ đã gửi email không thể “thu hồi” một cách chắc chắn; đã capture payment có thể cần refund, kéo theo độ trễ và chính sách nghiệp vụ riêng. Mọi bước có thể được gọi lại nên cần định danh transaction, trạng thái, idempotency và nhật ký đối soát.
+Compensation **is not an ACID rollback**. For example, a sent email cannot be reliably "unsent"; a captured payment may require a refund with its own delay and business rules. Any step can be re-invoked, so transaction IDs, state tracking, idempotency, and reconciliation logs are essential.
 
-Saga phù hợp khi **một giao dịch nghiệp vụ trải qua nhiều dịch vụ**; không phải mọi hệ thống dùng queue đều cần saga.
+Sagas fit when **a single business transaction spans multiple services**; not every queue-based system needs a saga.
 
-## 11. Hợp đồng event: schema, phiên bản và khả năng tương thích
+## 11. Event Contracts: Schemas, Versioning, and Compatibility
 
-Mỗi event được phát là một phần giao diện tích hợp có thể sống lâu hơn code của producer. Ví dụ envelope JSON mang thông tin sự kiện:
+Every published event is part of an integration interface that can outlive the producer's current code. Example JSON envelope carrying event details:
 
 ```json
 {
@@ -410,144 +410,144 @@ Mỗi event được phát là một phần giao diện tích hợp có thể s�
 }
 ```
 
-Đây là **schema minh họa do ứng dụng tự định nghĩa**. Nó không mặc nhiên tuân thủ CloudEvents. Nếu chọn [CloudEvents](https://cloudevents.io/), cần sử dụng đúng các attribute được chuẩn hóa như `id`, `source`, `specversion`, `type`, `time` và các ràng buộc định dạng/transport tương ứng. Tài liệu **AsyncAPI** có thể mô tả channels, messages, operations và schemas của giao tiếp bất đồng bộ.
+This is an **illustrative application-defined schema**. It does not automatically conform to CloudEvents. If you choose [CloudEvents](https://cloudevents.io/), use its standardized attributes such as `id`, `source`, `specversion`, `type`, `time`, and the corresponding format/transport bindings. **AsyncAPI** specifications can document channels, messages, operations, and schemas for asynchronous communication.
 
-Hợp đồng event cần quy định:
+An event contract must specify:
 
-| Nhóm | Cần làm rõ |
+| Category | What to Clarify |
 | --- | --- |
-| **Danh tính và ngữ nghĩa** | Event type, `eventId`, `aggregateId`, ý nghĩa “đã xảy ra” và ranh giới phát sự kiện. |
-| **Thời gian** | `occurredAt` là thời điểm sự kiện nghiệp vụ hay lúc producer publish; đồng hồ có thể lệch. |
-| **Schema** | Trường bắt buộc/tùy chọn, enum, nullable, đơn vị đo, định dạng ngày và quy tắc mở rộng. |
-| **Giao nhận** | Nơi subscribe, delivery guarantee, ordering scope, retention, replay, thời gian tối đa chờ theo cam kết. |
-| **Thất bại** | Retry, DLQ, poison messages, cách sửa lỗi và khả năng xử lý lại. |
-| **Bảo mật** | Quyền publish/consume, mã hóa, tính xác thực, phân loại dữ liệu nhạy cảm và retention. |
-| **Phiên bản** | Ai sở hữu schema, thay đổi nào tương thích, thời gian hỗ trợ reader cũ. |
+| **Identity and semantics** | Event type, `eventId`, `aggregateId`, what "happened" means, and emission boundary. |
+| **Timing** | Whether `occurredAt` is business event time or producer publish time; clocks may skew. |
+| **Schema** | Required/optional fields, enums, nullability, units, date formats, and extension rules. |
+| **Delivery** | Where to subscribe, delivery guarantee, ordering scope, retention, replay, and expected maximum lag. |
+| **Failures** | Retries, DLQs, poison messages, remediation, and reprocessing support. |
+| **Security** | Publish/consume permissions, encryption, authenticity, sensitive-data classification, and retention. |
+| **Versioning** | Who owns the schema, which changes are compatible, and how long old readers are supported. |
 
-### 11.1. Thay đổi tương thích không chỉ là thêm trường
+### 11.1. Compatible Changes Are More Than Adding Fields
 
-Thêm trường tùy chọn thường **dễ tương thích hơn** nếu các consumer bỏ qua trường không biết. Nhưng một consumer đang dùng schema validator strict vẫn có thể bị lỗi. Đổi kiểu `paidAmount` từ integer sang string, đổi đơn vị tiền tệ, xóa event type, đổi ý nghĩa “paid” từ *authorized* thành *captured* đều có thể phá vỡ hệ thống dù JSON còn parse được.
+Adding an optional field is usually **more compatible** if consumers ignore unknown fields. However, a consumer using a strict schema validator may still fail. Changing `paidAmount` from integer to string, changing currency units, removing an event type, or shifting the meaning of "paid" from *authorized* to *captured* can all break systems even when JSON still parses.
 
-Các hướng triển khai: thiết kế schema evolution rule, kiểm tra compatibility trong CI, chạy consumer-driven contract test, thêm version event mới khi thay đổi lớn, hỗ trợ chuyển tiếp trong một khoảng thời gian. **Không để consumer đọc trực tiếp định dạng bảng CDC nội bộ** như thể nó là API ổn định, trừ khi đã thỏa thuận rõ đây chính là contract.
+Practical practices: define schema-evolution rules, check compatibility in CI, run consumer-driven contract tests, introduce a new event version for major changes, and maintain a transition window. **Do not let consumers depend directly on internal CDC table layouts** as if they were a stable API, unless explicitly agreed as the contract.
 
-### 11.2. Tên event và ranh giới domain
+### 11.2. Event Naming and Domain Boundaries
 
-Event công bố ra ngoài miền nghiệp vụ (integration event) thường cần tính ổn định cao hơn sự kiện nội bộ của một service. Nên phát event sau khi dữ liệu nghiệp vụ đã commit hoặc qua outbox. Tránh phát từng thay đổi cột database như `CustomerPhoneColumnChanged` rồi khiến subscriber phải hiểu cấu trúc lưu trữ.
+Events published outside a business domain (integration events) generally need higher stability than a service's internal events. Emit events after business data commits or via an outbox. Avoid emitting raw database column-change events like `CustomerPhoneColumnChanged` that force subscribers to understand internal storage structure.
 
-## 12. Bảo mật cho queue, event và webhook
+## 12. Security for Queues, Events, and Webhooks
 
-Mô hình bất đồng bộ không miễn trừ các yêu cầu bảo mật của API:
+Asynchronous models are not exempt from API security requirements:
 
-1. **Xác thực và phân quyền:** producer có quyền publish topic nào, consumer được subscribe loại event nào, webhook receiver có kiểm tra danh tính người gửi không?
-2. **Bảo vệ payload:** dùng transport encryption khi cần, mã hóa dữ liệu nhạy cảm tại nơi lưu, giới hạn thông tin cá nhân và token xuất hiện trong message.
-3. **Chữ ký webhook:** xác minh chữ ký trên bytes/payload theo định dạng đã cam kết, kiểm tra timestamp và chống replay bằng event ID hoặc nonce với thời gian lưu phù hợp.
-4. **Giới hạn dữ liệu và thời gian lưu:** broker, DLQ, log, trace và bản sao event đều có thể lưu dữ liệu lâu hơn dự tính; cần retention và quyền truy cập tương ứng.
-5. **Không tin dữ liệu bên ngoài:** validate schema, kiểm tra kích thước, định dạng, quyền nghiệp vụ; không biến payload thành câu lệnh hay URL tải dữ liệu không kiểm soát.
-6. **Quản lý secret:** credential kết nối broker, khóa ký webhook và token cần cơ chế lưu trữ/luân chuyển phù hợp, không nhúng vào event hoặc log.
+1. **Authentication and authorization:** which topics can a producer publish to, which event types can a consumer subscribe to, and does a webhook receiver verify sender identity?
+2. **Payload protection:** use transport encryption as required, encrypt sensitive data at rest, and minimize personal data and tokens in messages.
+3. **Webhook signatures:** verify signatures over exact bytes/payload per agreed format, check timestamps, and prevent replay using event IDs or nonces with appropriate retention.
+4. **Data minimization and retention:** brokers, DLQs, logs, traces, and event copies can retain data longer than intended; enforce matching retention and access controls.
+5. **Never trust external input:** validate schemas, sizes, formats, and business permissions; never turn payloads into unvalidated commands or uncontrolled fetch URLs.
+6. **Secret management:** broker credentials, webhook signing keys, and tokens need secure storage/rotation and must never appear in events or logs.
 
-Ví dụ webhook receiver có thể trả `2xx` **chỉ sau khi đã lưu bền vững** event hoặc một công việc xử lý nó (tùy contract). Nếu receiver trả `2xx` trước khi bảo đảm message được giữ, nhà cung cấp sẽ coi là đã giao dù phía nhận có thể mất event. Nếu trả lỗi sau khi đã xử lý nhưng trước khi response về producer, producer có thể retry: cần idempotency.
+For example, a webhook receiver should return `2xx` **only after durably persisting** the event or a job to process it (per contract). If the receiver returns `2xx` before ensuring the message is saved, the provider considers it delivered even if the receiver crashes and loses it. If it returns an error after processing but before the response reaches the producer, the producer may retry—requiring idempotency.
 
-## 13. Vận hành, quan sát và đo chất lượng giao tiếp
+## 13. Operations, Observability, and Communication Quality
 
-Trong hệ thống đồng bộ, trace một request thường đi qua các service gần nhau về thời gian. Với queue và event, xử lý bị tách thành nhiều tiến trình và có thể kéo dài nhiều phút. Vì thế phải nối được các bước qua **correlation ID** và thông tin message.
+In synchronous systems, a request trace crosses services close together in time. With queues and events, execution spans multiple processes and may take minutes. Steps must therefore be linked via **correlation IDs** and message metadata.
 
-| Tín hiệu quan sát | Ý nghĩa vận hành |
+| Observability Signal | Operational Meaning |
 | --- | --- |
-| Publish success/failure | Producer có thực sự ghi message vào broker theo cam kết không? |
-| Queue depth / lag / oldest age | Việc tồn đọng đang lớn đến mức nào và chậm bao lâu? |
-| Processing time, end-to-end latency | Từ lúc nhận yêu cầu đến khi hoàn tất mất bao lâu? |
-| Retry/redelivery count | Có lỗi tạm thời hoặc lỗi handler dẫn đến xử lý lặp không? |
-| DLQ count và tuổi message | Có việc tồn đọng cần can thiệp không? |
-| Consumer throughput và error rate | Năng lực xử lý so với tải vào và tỷ lệ thất bại. |
-| Outbox lag, relay failures | Có sự kiện đã commit nhưng chưa đến broker không? |
-| Idempotency conflict / duplicate count | Message lặp có được chặn đúng theo hợp đồng không? |
+| Publish success/failure | Did the producer actually write the message to the broker as committed? |
+| Queue depth / lag / oldest age | How large is the backlog and how delayed is processing? |
+| Processing time, end-to-end latency | How long from request receipt to completion? |
+| Retry/redelivery count | Are transient errors or handler bugs causing repeated processing? |
+| DLQ count and message age | Is there stuck work requiring intervention? |
+| Consumer throughput and error rate | Processing capacity relative to ingress load and failure rate. |
+| Outbox lag, relay failures | Are committed events stuck waiting to reach the broker? |
+| Idempotency conflict / duplicate count | Are duplicate messages being blocked according to contract? |
 
-Một bản trace có thể liên kết `requestId=REQ-817`, `jobId=JOB-817`, `eventId=EVT-...` và `correlationId=REQ-817`. Không dùng một id cho mọi mục đích nếu ý nghĩa khác nhau; giữ mối liên hệ để điều tra được nguồn gốc và kết quả.
+A trace can link `requestId=REQ-817`, `jobId=JOB-817`, `eventId=EVT-...`, and `correlationId=REQ-817`. Do not reuse a single ID for unrelated concepts if their meanings differ; preserve relationships so you can trace root cause and outcome.
 
-Cam kết hiệu năng nên nói về **độ trễ đầu cuối** và mức bách phân vị như p95/p99, thay vì chỉ độ trễ gửi broker. Ví dụ định nghĩa mục tiêu nội bộ “95% báo cáo loại nhỏ hoàn thành trong 2 phút kể từ lúc được tiếp nhận, với tải tới N jobs/phút” có thể đo được; con số thật phải dựa vào năng lực hệ thống và nhu cầu nghiệp vụ, không được suy từ việc đã có queue.
+Performance commitments should state **end-to-end latency** at percentiles such as p95/p99, rather than just broker-publish latency. For example, an internal objective such as "95% of small reports complete within 2 minutes of acceptance at up to N jobs/minute" is measurable; actual numbers must come from system capacity and business needs, not assumed simply because a queue exists.
 
-Độ tin cậy còn gồm quy trình **đối soát**: định kỳ phát hiện đơn được nhận nhưng job không chuyển trạng thái, event trong outbox chưa phát, DLQ chưa xử lý và việc đã phát nhưng không có subscriber hoàn thành. Đừng chỉ dựa vào hệ thống báo “message đã gửi thành công”.
+Reliability also requires **reconciliation**: periodically detecting orders accepted whose jobs never transitioned, outbox events never published, unhandled DLQ items, and published jobs that no subscriber completed. Never rely solely on "the message was sent successfully."
 
-## 14. Thiết kế một tích hợp bất đồng bộ từ đầu đến cuối
+## 14. Designing an End-to-End Asynchronous Integration
 
-### 14.1. Tình huống: tiếp nhận đơn qua API
+### 14.1. Scenario: Accepting Orders via API
 
-Đối tác cần gửi đơn, hệ thống xử lý tồn kho và thanh toán, gửi trạng thái cuối. Đề xuất contract:
+Partners submit orders; the system handles inventory and payment and delivers final status. Proposed contract:
 
 ```text
 POST /v1/order-requests                 -> 202 + requestId
 GET  /v1/order-requests/{requestId}     -> queued | processing | completed | failed
-GET  /v1/orders/{orderId}               -> đơn đã tạo thành công
-Event OrderConfirmed                    -> subscriber nhận kết quả thành công
-Event OrderRejected                     -> subscriber nhận kết quả từ chối
+GET  /v1/orders/{orderId}               -> successfully created order
+Event OrderConfirmed                    -> subscribers receive success outcome
+Event OrderRejected                     -> subscribers receive rejection outcome
 ```
 
-Các quyết định cần thống nhất trước khi code:
+Decisions to align on before coding:
 
-1. **Tiếp nhận:** validate cơ bản trước khi trả `202`, lưu yêu cầu bền vững, chống gửi lặp theo `Idempotency-Key` hoặc định danh nghiệp vụ.
-2. **Xử lý:** dùng job record và queue/relay tin cậy; xác định ai là owner của trạng thái, retry, deadline, giới hạn concurrency.
-3. **Nghiệp vụ:** nếu hết hàng, ghi `failed` có `reasonCode=OUT_OF_STOCK`; nếu lỗi hạ tầng, retry theo chính sách và ghi trạng thái minh bạch.
-4. **Phát event:** chỉ phát `OrderConfirmed` sau khi trạng thái xác nhận được ghi bền vững; dùng outbox nếu transaction và broker độc lập.
-5. **Nhận thông báo:** subscriber idempotent theo event ID/operation ID; cần quy tắc xử lý duplicate và thứ tự nếu một đơn có nhiều event.
-6. **Phục hồi:** có DLQ, cảnh báo backlog, đối soát và khả năng xử lý lại an toàn.
-7. **Tương thích:** version schema và tài liệu API, công bố các trạng thái cuối, thời hạn lưu trạng thái, bảo mật và giới hạn tải.
+1. **Ingestion:** run basic validation before returning `202`, persist the request durably, and prevent duplicates via `Idempotency-Key` or business ID.
+2. **Processing:** use a job record and reliable queue/relay; define the state owner, retries, deadlines, and concurrency limits.
+3. **Business logic:** if out of stock, record `failed` with `reasonCode=OUT_OF_STOCK`; for infrastructure errors, retry per policy and expose transparent status.
+4. **Event emission:** emit `OrderConfirmed` only after the confirmed state is durably persisted; use an outbox if database transactions and the broker are separate.
+5. **Notifications:** subscribers must be idempotent by event ID/operation ID; define rules for duplicates and ordering when one order emits multiple events.
+6. **Recovery:** implement DLQs, backlog alerts, reconciliation, and safe reprocessing.
+7. **Compatibility:** version schemas and API docs; publish terminal states, status retention windows, security, and rate limits.
 
-**Không nhất thiết** phải triển khai mọi thành phần ngay từ ngày đầu. Với một số lượng nhỏ báo cáo nội bộ, job table + background worker + polling có thể đủ. Với dòng sự kiện mà nhiều hệ thống cần nhận độc lập, pub/sub và schema registry/AsyncAPI có thể có ích. Chọn mức độ phức tạp phù hợp với tải và cam kết.
+**You do not need** every component on day one. For a low volume of internal reports, a job table + background worker + polling may suffice. For event streams consumed independently by many systems, pub/sub and a schema registry/AsyncAPI add real value. Match complexity to load and commitments.
 
-### 14.2. Bảng lựa chọn mô hình tương tác
+### 14.2. Interaction Model Selection Table
 
-| Yêu cầu chính | Mẫu thường phù hợp | Câu hỏi quyết định |
+| Primary Requirement | Typical Pattern | Key Decision Question |
 | --- | --- | --- |
-| Cần dữ liệu ngay để hiển thị | HTTP đồng bộ | Có đáp ứng được timeout và SLO không? |
-| Tác vụ lâu, trả kết quả sau | HTTP `202` + job status | Ai lưu trạng thái và client nhận kết quả thế nào? |
-| Chia đều nhiều công việc độc lập | Queue + competing consumers | Mỗi việc có idempotent không; backlog được kiểm soát không? |
-| Nhiều bên phản ứng cùng sự kiện | Pub/sub hoặc event stream | Mỗi subscriber có subscription độc lập không? |
-| Xây lại projection từ lịch sử | Event log có retention/replay phù hợp | Schema/offset/version và side effect khi replay thế nào? |
-| Quy trình nhiều service có compensation | Saga | Ai điều phối, khi lỗi thì bù và đối soát ra sao? |
+| Need data immediately to display | Synchronous HTTP | Can it meet timeouts and SLOs? |
+| Long task, result returned later | HTTP `202` + job status | Who stores state and how does the client fetch the result? |
+| Distribute independent work evenly | Queue + competing consumers | Is each job idempotent and is backlog controlled? |
+| Multiple parties react to the same event | Pub/sub or event stream | Does each subscriber have an independent subscription? |
+| Rebuild projections from history | Event log with suitable retention/replay | How are schemas, offsets, versions, and replay side effects handled? |
+| Multi-service workflow with compensation | Saga | Who coordinates, how is compensation handled on failure, and how is it reconciled? |
 
-## 15. Bài tập vận dụng và đáp án
+## 15. Practice Exercises and Answers
 
-**Bài 1 – Đồng bộ hay bất đồng bộ?** API tạo video cần vài phút để render. Người dùng đóng trình duyệt rồi mở lại vẫn phải thấy trạng thái. Hãy đề xuất hai endpoint HTTP, status trả khi nhận và cách xác định kết quả cuối.
+**Exercise 1 – Synchronous or asynchronous?** A video-creation API takes several minutes to render. Users who close and reopen their browser must still see status. Propose two HTTP endpoints, the acceptance status, and how to determine the final result.
 
-**Bài 2 – Queue hay pub/sub?** Có ba worker xử lý ảnh với cùng logic, và ba dịch vụ độc lập (billing, analytics, notification) cùng cần biết `InvoicePaid`. Mỗi tình huống nên dùng mô hình nào? Vì sao?
+**Exercise 2 – Queue or pub/sub?** Three image-processing workers share the same logic, while three independent services (billing, analytics, notification) all need to know about `InvoicePaid`. Which model should each scenario use, and why?
 
-**Bài 3 – Ack và gửi lặp.** Consumer trừ 100 điểm tài khoản rồi chết trước khi ack. Broker phát lại cùng event. Làm sao tránh trừ 200 điểm? Điều gì sẽ xảy ra nếu ack trước khi trừ điểm?
+**Exercise 3 – Ack and redelivery.** A consumer deducts 100 points from an account and crashes before acking. The broker redelivers the same event. How do you prevent deducting 200 points? What happens if you ack before deducting points?
 
-**Bài 4 – Ghi DB và publish.** Service cập nhật đơn hàng vào DB thành công nhưng broker không truy cập được. Nếu code chỉ gọi `commit()` rồi `publish()`, có rủi ro gì? Hãy đề xuất một cơ chế bù đắp khoảng hở này.
+**Exercise 4 – DB write and publish.** A service updates an order in the DB successfully, but the broker is unreachable. If the code simply calls `commit()` then `publish()`, what is the risk? Propose a mechanism to close this gap.
 
-**Bài 5 – Thứ tự event.** Consumer nhận `OrderCancelled(version=3)` trước `OrderPaid(version=2)`. Có nên cập nhật thẳng state theo event nhận sau cùng không? Nêu điều kiện để xử lý chính xác.
+**Exercise 5 – Event ordering.** A consumer receives `OrderCancelled(version=3)` before `OrderPaid(version=2)`. Should it overwrite state blindly in arrival order? State conditions for handling this accurately.
 
-**Bài 6 – Thay schema.** Producer đổi `paidAmount` từ số nguyên VND thành chuỗi biểu diễn USD nhưng vẫn dùng event type và version cũ. Vì sao nguy hiểm ngay cả khi JSON hợp lệ?
+**Exercise 6 – Schema change.** A producer changes `paidAmount` from an integer in VND to a string representing USD while keeping the same event type and schema version. Why is this dangerous even though the JSON remains valid?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. `POST /v1/video-jobs` trả `202 Accepted` kèm `jobId` và `Location`; `GET /v1/video-jobs/{jobId}` trả `queued/processing/completed/failed`. Kết quả video chỉ sẵn sàng khi trạng thái `completed`, với URL và thời hạn truy cập theo contract.
-2. Ba worker làm cùng một loại việc → queue với competing consumers để chia tải. Ba dịch vụ độc lập cùng cần `InvoicePaid` → pub/sub với subscription hoặc consumer group độc lập cho từng dịch vụ.
-3. Đặt unique constraint cho event ID theo consumer và ghi bản ghi đã xử lý cùng transaction trừ điểm; nếu đã xử lý thì ack nhưng không trừ lại. Ack trước khi transaction thành công có thể làm mất việc nếu worker chết.
-4. Đơn đã commit nhưng event chưa phát khiến các subscriber bỏ lỡ. Dùng transactional outbox ghi cùng transaction với đơn, relay phát sau; consumer idempotent vì relay có thể phát lại.
-5. Không nên cập nhật tùy thứ tự nhận. Cần định nghĩa state machine, version/ordering scope, chặn event cũ, xử lý khoảng trống version hoặc rebuild từ nguồn tin cậy. Tính chính xác còn phụ thuộc semantics hủy và thanh toán.
-6. Cùng field nhưng khác kiểu, đơn vị và ý nghĩa sẽ gây lỗi parse hoặc tính sai tiền. Cần quản trị schema/version, migration, kiểm thử consumer và event contract rõ ràng.
+1. `POST /v1/video-jobs` returns `202 Accepted` with `jobId` and `Location`; `GET /v1/video-jobs/{jobId}` returns `queued/processing/completed/failed`. The video result is only ready when status is `completed`, providing a download URL and access expiration per contract.
+2. Three workers performing the same kind of task → queue with competing consumers to share load. Three independent services all needing `InvoicePaid` → pub/sub with an independent subscription or consumer group per service.
+3. Enforce a unique constraint on `(consumer, event_id)` and record the processed entry in the same transaction as deducting points; if already processed, ack without deducting again. Acking before the transaction commits risks losing work if the worker crashes.
+4. The order commits while the event goes unpublished, causing subscribers to miss it. Use a transactional outbox written in the same transaction as the order and published later by a relay; consumers stay idempotent because the relay may redeliver.
+5. Never update blindly in arrival order. Define a state machine, version/ordering scope, reject or ignore older events, handle version gaps, or rebuild from the authoritative source. Correctness also depends on cancellation vs. payment semantics.
+6. Keeping the same field name while changing type, unit, and meaning causes parsing failures or wrong financial calculations. Manage schemas/versions, migrations, consumer tests, and explicit event contracts.
 
 </details>
 
-## 16. Ghi nhớ và tài liệu tham khảo
+## 16. Takeaways and References
 
-Những nguyên tắc nên giữ xuyên suốt thiết kế API tích hợp:
+Principles to uphold throughout integration API design:
 
-- **Bất đồng bộ tách thời điểm tiếp nhận và hoàn thành.** Trả `202` không phải lời cam kết nghiệp vụ đã thành công.
-- **Queue giúp phân phối công việc, pub/sub giúp fan-out sự kiện.** Phải cấu hình subscription/consumer group đúng mục tiêu.
-- **Thông điệp có thể bị gửi lặp, trễ và không đúng thứ tự.** Thiết kế idempotency, ordering scope, deadline và replay ngay từ hợp đồng.
-- **Outbox xử lý khoảng hở DB–broker; inbox/dedup bảo vệ consumer.** Không hiểu nhầm broker ack là một transaction trải dài mọi hệ thống.
-- **Độ tin cậy là kết quả đầu cuối.** Đo backlog, latency, retry, DLQ, đối soát và tình trạng xử lý nghiệp vụ.
-- **Event cũng là API contract.** Cần schema, version, ngữ nghĩa, chính sách bảo mật và tương thích như API HTTP.
+- **Asynchronous separates acceptance time from completion time.** Returning `202` is not a guarantee of business success.
+- **Queues distribute work; pub/sub fans out events.** Configure subscriptions/consumer groups to match your goal.
+- **Messages can be duplicated, delayed, and reordered.** Design idempotency, ordering scope, deadlines, and replay into the contract from the start.
+- **Outbox bridges the DB–broker gap; inbox/dedup protects the consumer.** Never mistake broker ack for a transaction spanning multiple systems.
+- **Reliability is an end-to-end outcome.** Measure backlog, latency, retries, DLQs, reconciliation, and business processing state.
+- **Events are also API contracts.** They require schemas, versioning, semantics, security policies, and compatibility just like HTTP APIs.
 
-Tài liệu tra cứu:
+Reference materials:
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): ngữ nghĩa HTTP, `202 Accepted`, `429`, `503` và `Retry-After`.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): cách biểu diễn lỗi có cấu trúc cho API HTTP.
-- [CloudEvents Specification](https://github.com/cloudevents/spec): schema/event context chuẩn hóa cho khả năng liên thông sự kiện.
-- [AsyncAPI Specification](https://www.asyncapi.com/docs/reference/specification/latest): mô tả contract cho event, message, channel và hoạt động bất đồng bộ.
-- [Enterprise Integration Patterns](https://www.enterpriseintegrationpatterns.com/): các mẫu Message Channel, Publish–Subscribe Channel, Dead Letter Channel, Idempotent Receiver và Process Manager.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): HTTP semantics, `202 Accepted`, `429`, `503`, and `Retry-After`.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error representation for HTTP APIs.
+- [CloudEvents Specification](https://github.com/cloudevents/spec): standardized event context/schema for interoperability.
+- [AsyncAPI Specification](https://www.asyncapi.com/docs/reference/specification/latest): contract specification for events, messages, channels, and asynchronous operations.
+- [Enterprise Integration Patterns](https://www.enterpriseintegrationpatterns.com/): patterns including Message Channel, Publish–Subscribe Channel, Dead Letter Channel, Idempotent Receiver, and Process Manager.
 
-**Câu hỏi kết thúc:** Nếu cùng một message đến hai lần, đến sau hai giờ hoặc đến lệch thứ tự, hệ thống có còn tạo **đúng một kết quả nghiệp vụ hợp lệ**, báo trạng thái rõ ràng và khôi phục được không? Câu trả lời cho biết mô hình bất đồng bộ của bạn đã đủ vững để tích hợp thực tế hay chưa.
+**Closing question:** If the same message arrives twice, arrives two hours late, or arrives out of order, does your system still produce **exactly one valid business outcome**, report status clearly, and recover cleanly? The answer tells you whether your asynchronous model is ready for real integration.

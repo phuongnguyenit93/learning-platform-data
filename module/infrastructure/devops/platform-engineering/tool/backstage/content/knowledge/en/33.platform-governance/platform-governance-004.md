@@ -1,55 +1,55 @@
-# Quy định chủ sở hữu cho entity, template, plugin và tài liệu
+# Defining Ownership for Entities, Templates, Plugins, and Documentation
 
-## 1. Vì sao cần quy định ownership trong Backstage?
+## 1. Why Must Ownership Be Defined in Backstage?
 
-Backstage Software Catalog tập hợp thông tin về service, API, resource, system, team và các thành phần nền tảng. Software Templates giúp lập trình viên tự phục vụ; plugin kết nối portal với công cụ DevOps; TechDocs đưa tài liệu kỹ thuật tới đúng nơi làm việc. Khi các đối tượng này không có chủ sở hữu rõ ràng, tổ chức khó biết ai chịu trách nhiệm vận hành, xử lý lỗ hổng, duyệt thay đổi, cập nhật tài liệu hoặc tiếp nhận sự cố.
+The Backstage Software Catalog aggregates information about services, APIs, resources, systems, teams, and platform components. Software Templates enable developer self-service; plugins connect the portal to DevOps tools; TechDocs brings technical documentation directly to where engineers work. When these assets lack clear owners, the organization struggles to know who is responsible for operations, vulnerability remediation, change approvals, documentation updates, or incident response.
 
-Ownership trong Backstage cần được quản trị như một hợp đồng vận hành. Mỗi entity, template, plugin và bộ tài liệu cần có một đội chịu trách nhiệm lâu dài, kênh liên hệ, quy trình chuyển giao và bằng chứng kiểm tra định kỳ.
+Ownership in Backstage must be governed like an operational contract. Every entity, template, plugin, and documentation set needs a long-term accountable team, contact channels, handover procedures, and evidence of periodic review.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Thiết kế mô hình ownership dựa trên User và Group trong Software Catalog.
-- Dùng **spec.owner** và các relation do Catalog tạo để thể hiện quyền sở hữu.
-- Đặt owner cho Component, API, Resource, System, Domain và Template theo schema của từng loại entity.
-- Biểu diễn ownership của plugin một cách nhất quán trong Catalog.
-- Gắn tài liệu TechDocs với entity và đội sở hữu entity đó.
-- Phân biệt ownership metadata với authorization và approval.
-- Xây dựng quy tắc kiểm tra owner trong CI và quy trình Catalog.
-- Xử lý entity mồ côi, owner không còn hoạt động, chuyển giao team và offboarding.
-- Thiết lập RACI, audit, SLA và quy trình xem xét ownership định kỳ.
+- Design an ownership model based on Users and Groups in the Software Catalog.
+- Use **spec.owner** and Catalog-generated relations to represent ownership.
+- Assign owners to Components, APIs, Resources, Systems, Domains, and Templates according to each entity kind's schema.
+- Consistently represent plugin ownership in the Catalog.
+- Link TechDocs to entities and their owning teams.
+- Distinguish ownership metadata from authorization and approval.
+- Establish owner validation rules in CI and Catalog workflows.
+- Handle orphaned entities, inactive owners, team handovers, and offboarding.
+- Set up RACI, audits, SLAs, and periodic ownership reviews.
 
-## 2. Những khái niệm cần phân biệt
+## 2. Concepts That Must Be Distinguished
 
-Các vai trò dưới đây có thể do cùng một người hoặc nhiều đội đảm nhiệm, nhưng không nên gộp thành một khái niệm:
+The roles below may be held by the same person or across multiple teams, but should not be conflated into a single concept:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| Accountable owner | Đội chịu trách nhiệm cuối cùng về vòng đời và kết quả của tài sản | group:default/payments-team |
-| Maintainer | Người trực tiếp duy trì code, cấu hình hoặc nội dung | Thành viên trong payments-team |
-| Technical contact | Kênh nhận câu hỏi kỹ thuật | Slack/Teams channel hoặc issue tracker |
-| Business owner | Đơn vị chịu trách nhiệm về mục tiêu nghiệp vụ | Product group |
-| Approver | Người có thẩm quyền phê duyệt một hành động cụ thể | Release approver |
-| Operator/on-call | Người hoặc đội xử lý cảnh báo và sự cố | On-call rotation |
-| Requester | Người tạo yêu cầu hoặc khởi chạy template | Developer sử dụng portal |
+| Concept | Meaning | Example |
+|---|---|---|
+| Accountable owner | Team ultimately accountable for the asset's lifecycle and outcomes | group:default/payments-team |
+| Maintainer | Person directly maintaining code, config, or content | Member of payments-team |
+| Technical contact | Channel for technical questions | Slack/Teams channel or issue tracker |
+| Business owner | Unit accountable for business objectives | Product group |
+| Approver | Person authorized to approve a specific action | Release approver |
+| Operator/on-call | Person or team handling alerts and incidents | On-call rotation |
+| Requester | Person creating a request or running a template | Developer using the portal |
 
-Một người khởi chạy Software Template không mặc nhiên là owner của Component mới. Người tạo tài liệu cũng không mặc nhiên là người chịu trách nhiệm duy trì nội dung sau khi họ chuyển nhóm.
+The person running a Software Template is not automatically the owner of the resulting Component. Similarly, the author of documentation is not automatically responsible for maintaining it after transferring teams.
 
-## 3. Mô hình ownership trong Software Catalog
+## 3. Ownership Model in the Software Catalog
 
-### 3.1. User và Group
+### 3.1. Users and Groups
 
-Backstage Catalog biểu diễn người dùng và nhóm bằng entity:
+The Backstage Catalog represents people and teams as entities:
 
 - User: **user:default/alex**.
 - Group: **group:default/platform-engineering**.
 
-Group thường đại diện cho một đội hoặc đơn vị có trách nhiệm lâu dài. User đại diện cho cá nhân. Đối với tài sản production, nên dùng Group làm accountable owner để ownership không mất đi khi một cá nhân nghỉ việc hoặc chuyển nhóm.
+A Group typically represents a team or unit with enduring accountability. A User represents an individual. For production assets, use a Group as the accountable owner so ownership is not lost when an individual leaves or changes teams.
 
-Group có thể có quan hệ cha/con và danh sách thành viên. Nguồn dữ liệu User/Group thường đến từ identity provider hoặc catalog provider được tổ chức cấu hình. Không nên duy trì một danh sách thành viên thủ công trong nhiều nơi nếu identity provider đã là nguồn sự thật.
+Groups can have parent/child relationships and membership lists. User/Group data sources usually come from an identity provider or a configured catalog provider. Avoid maintaining manual membership lists in multiple places when an identity provider is already the source of truth.
 
-### 3.2. Entity reference
+### 3.2. Entity References
 
-Entity reference xác định duy nhất một entity bằng kind, namespace và name:
+An entity reference uniquely identifies an entity by kind, namespace, and name:
 
 ~~~text
 group:default/platform-engineering
@@ -57,61 +57,61 @@ component:default/payments-api
 template:default/create-service
 ~~~
 
-Khi điền owner, dùng entity reference đầy đủ hoặc dạng rút gọn được schema/namespace mặc định hỗ trợ. Trong metadata dùng chung giữa nhiều namespace, reference đầy đủ giúp tránh nhầm lẫn.
+When specifying an owner, use the full entity reference or a shorthand supported by the default schema/namespace. In metadata shared across multiple namespaces, full references prevent ambiguity.
 
-### 3.3. Trường spec.owner
+### 3.3. The spec.owner Field
 
-Với các loại entity có hỗ trợ trường owner trong schema của chúng, spec.owner xác định entity chịu trách nhiệm. Catalog có thể tạo các relation như:
+For entity kinds whose schemas support an owner field, `spec.owner` identifies the accountable entity. The Catalog can generate relations such as:
 
-- ownedBy: entity hiện tại được sở hữu bởi entity owner.
-- ownerOf: owner có quyền sở hữu entity tương ứng.
+- `ownedBy`: the current entity is owned by the owner entity.
+- `ownerOf`: the owner owns the corresponding entity.
 
-Relation được tạo từ dữ liệu entity và processor của Catalog. Có thể truy vấn relation để xem các tài sản của một Group hoặc owner của một Component.
+Relations are generated from entity data and Catalog processors. You can query relations to view all assets belonging to a Group or the owner of a Component.
 
-Không tự thêm spec.owner vào mọi loại entity nếu schema không định nghĩa field đó. Hãy kiểm tra schema của kind và phiên bản Backstage đang chạy. Ownership chính nên dùng field chuẩn khi có; custom annotation chỉ bổ sung các vai trò hoặc thông tin mà schema chuẩn không biểu diễn.
+Do not arbitrarily add `spec.owner` to entity kinds whose schemas do not define that field. Check the schema for the kind and running Backstage version. Primary ownership should use standard fields where available; custom annotations only supplement roles or metadata not represented by the standard schema.
 
-### 3.4. Ownership không đồng nghĩa quyền truy cập
+### 3.4. Ownership Does Not Equal Access Permissions
 
-spec.owner là metadata trách nhiệm. Nó không tự cấp quyền sửa repository, đọc secret, tạo deployment hoặc phê duyệt production. Authorization cần được thực thi bởi Backstage Permission Framework, API đích, SCM, CI/CD và hệ thống IAM.
+`spec.owner` is accountability metadata. It does not automatically grant permission to edit repositories, read secrets, trigger deployments, or approve production releases. Authorization must be enforced by the Backstage Permission Framework, target APIs, SCM, CI/CD, and IAM systems.
 
-Ví dụ:
+For example:
 
-- payments-team là owner của payments-api.
-- Developer có thể đọc trang Catalog của payments-api.
-- Chỉ một số thành viên hoặc service identity được phép tạo release.
-- Production deployment vẫn cần approval theo change policy.
+- `payments-team` owns `payments-api`.
+- Developers may read the Catalog page for `payments-api`.
+- Only designated members or service identities are permitted to create releases.
+- Production deployments still require approvals per change policy.
 
-Không dùng quan hệ owner như một ACL duy nhất nếu hệ thống có yêu cầu bảo mật hoặc phân tách nhiệm vụ.
+Do not treat owner relationships as a sole ACL when systems have security or separation-of-duties requirements.
 
-## 4. Chuẩn hóa ownership cho từng loại tài sản
+## 4. Standardizing Ownership by Asset Type
 
-| Tài sản | Cách biểu diễn | Owner chịu trách nhiệm |
-| --- | --- | --- |
-| Component/service | Catalog Component với owner | Code, runtime, SLO và lifecycle |
-| API | Catalog API với owner nếu schema hỗ trợ | Contract, versioning, compatibility |
-| Resource | Catalog Resource với owner nếu schema hỗ trợ | Hạ tầng hoặc tài nguyên được quản lý |
-| System | Catalog System với owner | Ranh giới hệ thống và phối hợp các component |
-| Domain | Catalog Domain với owner | Nhóm năng lực nghiệp vụ |
-| Software Template | Template entity với owner | Chất lượng template, action, policy và hỗ trợ |
-| Backstage plugin | Đại diện plugin bằng Component hoặc mô hình catalog đã chuẩn hóa | Code, release, permission, dependency và hỗ trợ |
-| TechDocs | Tài liệu gắn với Catalog entity | Nội dung, độ chính xác và lịch cập nhật của entity owner |
+| Asset | Representation | Accountable owner responsibilities |
+|---|---|---|
+| Component/service | Catalog Component with owner | Code, runtime, SLOs, and lifecycle |
+| API | Catalog API with owner if supported by schema | Contract, versioning, compatibility |
+| Resource | Catalog Resource with owner if supported by schema | Infrastructure or managed resources |
+| System | Catalog System with owner | System boundaries and component coordination |
+| Domain | Catalog Domain with owner | Business capability grouping |
+| Software Template | Template entity with owner | Template quality, actions, policies, and support |
+| Backstage plugin | Represent plugin as a Component or standardized catalog model | Code, releases, permissions, dependencies, and support |
+| TechDocs | Documentation attached to a Catalog entity | Content, accuracy, and update schedule of the entity owner |
 
-Không phải mọi loại tài sản đều có một kind riêng trong Catalog. Đặc biệt, Backstage core không cung cấp một kind Plugin phổ quát để đại diện mọi plugin đã cài. Tổ chức có thể đại diện một plugin như Component, dùng custom kind có schema được quản lý, hoặc dùng metadata liên kết với một Component sở hữu package.
+Not every asset type has its own built-in kind in the Catalog. Specifically, Backstage core does not provide a universal `Plugin` kind to represent every installed plugin. Organizations can represent a plugin as a Component, use a custom kind with a governed schema, or attach metadata to the Component owning the package.
 
-## 5. Quy định ownership cho Group và User
+## 5. Defining Ownership for Groups and Users
 
-### 5.1. Group phải có owner và cấu trúc rõ ràng
+### 5.1. Groups Must Have Clear Owners and Structure
 
-Một Group cần có:
+A Group needs:
 
-- Entity reference ổn định.
-- Display name và mô tả trách nhiệm.
-- Type phù hợp, ví dụ team hoặc department.
-- Thành viên và quan hệ cha/con được đồng bộ.
-- Kênh liên hệ hoặc link tới trang team nếu có.
-- Quy trình tiếp nhận ownership khi nhóm đổi tên hoặc giải thể.
+- A stable entity reference.
+- A display name and description of responsibilities.
+- An appropriate type, such as `team` or `department`.
+- Synchronized members and parent/child relationships.
+- A contact channel or link to a team page if available.
+- A process to transfer ownership when the group is renamed or disbanded.
 
-Ví dụ Group:
+Example Group:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -120,7 +120,7 @@ metadata:
   name: payments-team
   namespace: default
   title: Payments Team
-  description: Đội chịu trách nhiệm các dịch vụ thanh toán
+  description: Team responsible for payment services
   links:
     - url: https://intranet.example.test/teams/payments
       title: Team handbook
@@ -136,31 +136,31 @@ spec:
     - sam
 ~~~
 
-Đây là ví dụ catalog descriptor. Trong hệ thống thực tế, danh sách thành viên nên đến từ nguồn identity/Group provider được chọn. Không tạo một bản sao thủ công nếu provider sẽ ghi đè dữ liệu đó ở lần refresh tiếp theo.
+This is an example catalog descriptor. In production systems, membership lists should come from the chosen identity/Group provider. Do not create a manual copy if the provider will overwrite it on the next refresh.
 
-### 5.2. User entity không nên là owner duy nhất của tài sản quan trọng
+### 5.2. User Entities Should Not Be the Sole Owner of Critical Assets
 
-User có thể làm maintainer hoặc technical contact. Với service production, Group thường phù hợp hơn làm owner chính. Nếu một tài sản chỉ có một người duy trì, cần kế hoạch bổ sung người thay thế và chuyển giao.
+A User can act as a maintainer or technical contact. For production services, a Group is usually more suitable as the primary owner. If an asset has only a single maintainer, create a backup and handover plan.
 
-### 5.3. Group membership phải đồng bộ với identity provider
+### 5.3. Group Membership Must Sync with the Identity Provider
 
-Kiểm tra:
+Verify:
 
-- User được resolve thành entity đúng.
-- Group membership cập nhật khi nhân sự chuyển team.
-- Group entity không giữ thành viên đã offboard.
-- Nested group/parent-child relationship được xử lý theo policy.
-- Entity reference trong owner vẫn trỏ tới Group đang tồn tại.
+- Users resolve to the right entity.
+- Group membership updates when personnel change teams.
+- Group entities do not retain offboarded members.
+- Nested group/parent-child relationships follow policy.
+- Entity references in `owner` still point to existing Groups.
 
-Không dùng email làm entity reference. Email có thể đổi; entity name/reference nên ổn định và có quy trình migration nếu phải đổi.
+Do not use email addresses as entity references. Emails can change; entity names/references should remain stable and have a migration process if renaming is unavoidable.
 
-## 6. Ownership cho Component, API, Resource, System và Domain
+## 6. Ownership for Components, APIs, Resources, Systems, and Domains
 
-### 6.1. Component/service
+### 6.1. Component/Service
 
-Component thường là đơn vị quan trọng nhất đối với developer portal. Owner chịu trách nhiệm về repository, build, deploy, dependency, SLO, on-call, security findings và vòng đời service.
+Components are typically the most critical unit in a developer portal. The owner is accountable for the repository, builds, deployments, dependencies, SLOs, on-call, security findings, and service lifecycle.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -169,7 +169,7 @@ metadata:
   name: payments-api
   namespace: default
   title: Payments API
-  description: API xử lý giao dịch thanh toán
+  description: API for processing payment transactions
   annotations:
     backstage.io/techdocs-ref: dir:.
     platform.example.com/support-channel: '#team-payments'
@@ -187,37 +187,37 @@ spec:
     - resource:default/payments-database
 ~~~
 
-Các annotation ví dụ thuộc namespace platform.example.com minh họa quy ước riêng của tổ chức. Chỉ sử dụng domain mà tổ chức kiểm soát; không dùng namespace của bên thứ ba. spec.owner vẫn là ownership chính; annotation cung cấp kênh hỗ trợ, on-call và ngày review.
+The example annotations under the `platform.example.com` namespace illustrate organization-specific conventions. Only use domains controlled by your organization; never use third-party namespaces. `spec.owner` remains the primary ownership field; annotations provide support channels, on-call details, and review dates.
 
 ### 6.2. API
 
-API có thể được sở hữu bởi đội cung cấp contract. Consumer có thể thuộc các đội khác. Owner cần duy trì:
+An API can be owned by the team providing the contract. Consumers may belong to other teams. The owner must maintain:
 
-- Schema và tài liệu contract.
-- Versioning/deprecation policy.
+- Schema and contract documentation.
+- Versioning/deprecation policies.
 - Compatibility tests.
 - Authentication/authorization requirements.
-- SLA/SLO và liên hệ khi có breaking change.
+- SLAs/SLOs and contacts for breaking changes.
 
-Nếu API schema của phiên bản Backstage đang dùng hỗ trợ owner, điền owner theo entity reference. Nếu không, liên kết API với Component/System owner và ghi rõ quy ước của tổ chức; không tự mở rộng schema core một cách tùy tiện.
+If the API schema of your Backstage version supports `owner`, populate it with an entity reference. Otherwise, link the API to the Component/System owner and document the organizational convention; do not arbitrarily extend core schemas.
 
 ### 6.3. Resource
 
-Resource đại diện hạ tầng hoặc tài nguyên phụ thuộc như database, bucket, queue, cluster hoặc managed service. Owner chịu trách nhiệm về:
+Resources represent infrastructure or dependencies such as databases, buckets, queues, clusters, or managed services. The owner is accountable for:
 
-- Capacity, backup và recovery.
-- Access policy và secret rotation.
+- Capacity, backups, and recovery.
+- Access policies and secret rotation.
 - Cost allocation.
-- Lifecycle và decommission.
-- Security patch và incident response.
+- Lifecycle and decommissioning.
+- Security patching and incident response.
 
-Với tài nguyên do một service sử dụng nhưng Platform team vận hành, phân biệt platform operator và workload owner bằng metadata/quan hệ rõ ràng. Không gán tất cả resource cho một đội chỉ vì đội đó quản trị cloud account.
+For resources used by a service but operated by the Platform team, distinguish the platform operator from the workload owner via clear metadata/relations. Do not assign every resource to one team merely because they administer the cloud account.
 
-### 6.4. System và Domain
+### 6.4. System and Domain
 
-System nhóm các Component/API/Resource có liên hệ về chức năng. Domain mô tả nhóm năng lực nghiệp vụ rộng hơn. Owner của System/Domain chịu trách nhiệm về ranh giới và phối hợp, nhưng không nhất thiết thay thế owner vận hành của từng Component.
+A System groups related Components, APIs, and Resources around a functional area. A Domain describes a broader business capability area. System/Domain owners are accountable for boundaries and coordination, though they do not necessarily replace the operational owners of individual Components.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -230,32 +230,32 @@ spec:
   domain: commerce
 ~~~
 
-Nếu một System gồm nhiều đội, chọn một accountable owner duy nhất và ghi các đội contributor/support trong metadata hoặc tài liệu governance. Tránh gán nhiều owner chính không có quy tắc phân xử.
+If a System spans multiple teams, designate a single accountable owner and list contributing/support teams in metadata or governance docs. Avoid assigning multiple primary owners without tie-breaking rules.
 
-## 7. Quy định owner cho Software Template
+## 7. Defining Owners for Software Templates
 
-Software Template là một tài sản nền tảng có thể tạo ra nhiều repository và service. Owner của template chịu trách nhiệm về:
+A Software Template is a platform asset capable of generating many repositories and services. The template owner is accountable for:
 
-- Mục tiêu và nhóm người dùng được hỗ trợ.
-- Input schema và validation.
-- Built-in/custom action được gọi.
-- Security boundary và permission.
-- Repository skeleton, default config và dependency.
-- Documentation, versioning và deprecation.
-- Test template và kiểm tra tương thích Backstage.
-- Hỗ trợ người dùng khi task thất bại.
+- Purpose and supported user groups.
+- Input schema and validation.
+- Built-in/custom actions invoked.
+- Security boundaries and permissions.
+- Repository skeleton, default configs, and dependencies.
+- Documentation, versioning, and deprecation.
+- Template testing and Backstage compatibility checks.
+- User support when tasks fail.
 
-### 7.1. Trường owner trong Template entity
+### 7.1. The owner Field in a Template Entity
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: create-service
-  title: Tạo service theo chuẩn nền tảng
-  description: Khởi tạo repository và đăng ký Catalog
+  title: Create platform-standardized service
+  description: Initialize repository and register in Catalog
   tags:
     - service
     - platform
@@ -279,39 +279,39 @@ spec:
         message: 'Creating ${{ parameters.name }}'
 ~~~
 
-Schema và version API cần khớp với Backstage release line của tổ chức. Owner metadata giúp người dùng biết đội chịu trách nhiệm cho template; nó không cấp quyền chạy template hoặc action.
+Schemas and API versions must match the organization's Backstage release line. Owner metadata tells users which team maintains the template; it does not grant permission to run the template or its actions.
 
-### 7.2. Phân biệt template owner và generated component owner
+### 7.2. Distinguishing Template Owner from Generated Component Owner
 
-Template owner là đội duy trì quy trình tạo service. Owner của Component mới là đội sẽ vận hành service được tạo. Hai đội có thể khác nhau.
+The template owner is the team maintaining the creation workflow. The owner of the new Component is the team that will operate the generated service. These two teams may differ.
 
-Không hard-code mọi service mới thành platform-engineering chỉ vì template thuộc Platform team. Hãy yêu cầu requester chọn owner trong danh sách Group được phép hoặc xác định owner qua quy tắc onboarding đã phê duyệt.
+Never hard-code all new services to `platform-engineering` just because the Platform team owns the template. Require requesters to choose an owner from an approved list of Groups or determine ownership via approved onboarding rules.
 
-### 7.3. Kiểm soát template thay đổi quyền
+### 7.3. Controlling Permission-Changing Template Updates
 
-Thay đổi template có thể làm action tạo repository, cấp quyền hoặc gửi deployment request. Cần:
+Changes to a template can cause actions to create repositories, grant permissions, or send deployment requests. Require:
 
-- Code review bởi template owner.
-- Security review khi thay đổi quyền/credential hoặc side effect.
-- Test schema và action contract.
-- Kiểm tra owner của generated entity.
-- Kiểm tra policy cho production hoặc tài nguyên nhạy cảm.
-- Version/deprecation notice khi thay đổi breaking.
+- Code review by the template owner.
+- Security review when altering permissions, credentials, or side effects.
+- Schema and action contract tests.
+- Verification of the generated entity's owner.
+- Policy checks for production or sensitive resources.
+- Versioning/deprecation notices for breaking changes.
 
-## 8. Quy định ownership cho Backstage plugin
+## 8. Defining Ownership for Backstage Plugins
 
-### 8.1. Plugin không mặc nhiên là Catalog kind
+### 8.1. Plugins Are Not a Default Catalog Kind
 
-Backstage plugin thường là package frontend, backend hoặc module. Software Catalog không mặc định có một kind Plugin chung cho mọi package. Để quản trị ownership, chọn một cách biểu diễn thống nhất:
+Backstage plugins are typically frontend packages, backend plugins, or modules. The Software Catalog does not provide a default `Plugin` kind for all packages. To govern ownership, choose one consistent representation:
 
-1. Đại diện plugin/package bằng một Component entity.
-2. Ghi package name, repository, runtime và plugin type bằng annotation.
-3. Liên kết Component plugin với System của developer portal.
-4. Dùng custom entity kind chỉ khi tổ chức có schema, processor, permission và tooling duy trì nó.
+1. Represent each plugin/package with a Component entity.
+2. Record package name, repository, runtime, and plugin type via annotations.
+3. Link plugin Components to the developer portal's System.
+4. Use a custom entity kind only if the organization has the schema, processors, permissions, and tooling to maintain it.
 
-Đối với phần lớn đội Platform Engineering, dùng Component là cách dễ tích hợp với Catalog, relation và TechDocs nhất.
+For most Platform Engineering teams, using Component is the easiest way to integrate with Catalog relations and TechDocs.
 
-### 8.2. Ví dụ Component đại diện plugin
+### 8.2. Example Component Representing a Plugin
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -320,7 +320,7 @@ metadata:
   name: scaffolder-deployment-plugin
   namespace: default
   title: Scaffolder Deployment Integration
-  description: Tích hợp deployment request vào Software Templates
+  description: Integrates deployment requests into Software Templates
   annotations:
     platform.example.com/package-name: '@company/backstage-plugin-scaffolder-deployment'
     platform.example.com/plugin-kind: backend-module
@@ -336,30 +336,30 @@ spec:
   system: developer-portal
 ~~~
 
-Tên spec.type là taxonomy do tổ chức lựa chọn; nó không phải một kind Plugin mới. Annotation phải được định nghĩa và dùng nhất quán trong policy, dashboard và CI.
+`spec.type` uses an organization-selected taxonomy; it is not a new `Plugin` kind. Annotations must be defined and applied consistently across policies, dashboards, and CI.
 
-### 8.3. Frontend và backend package có thể có owner khác nhau
+### 8.3. Frontend and Backend Packages May Have Different Owners
 
-Một plugin có thể gồm frontend package, backend plugin/module, API client và infrastructure. Nếu các thành phần do các đội khác nhau duy trì, hãy tạo Component riêng hoặc ghi contributor/support rõ ràng. Vẫn cần một accountable owner cho tích hợp tổng thể để điều phối compatibility và release.
+A plugin may consist of a frontend package, backend plugin/module, API client, and infrastructure. If different teams maintain separate parts, create distinct Components or document contributors/support clearly. There must still be one accountable owner for the overall integration to coordinate compatibility and releases.
 
-### 8.4. Trách nhiệm của plugin owner
+### 8.4. Plugin Owner Responsibilities
 
-- Theo dõi Backstage compatibility và package dependencies.
-- Quản lý release, changelog và security advisories.
-- Duy trì permissions và backend routes.
-- Quản lý credential/integration config ở backend.
-- Test frontend/backend contract.
-- Duy trì docs, examples và migration guide.
-- Theo dõi usage, errors và deprecation.
-- Xử lý incident phát sinh từ plugin.
+- Track Backstage compatibility and package dependencies.
+- Manage releases, changelogs, and security advisories.
+- Maintain permissions and backend routes.
+- Manage backend credentials/integration configs.
+- Test frontend/backend contracts.
+- Maintain docs, examples, and migration guides.
+- Monitor usage, errors, and deprecation.
+- Handle incidents originating from the plugin.
 
-Không coi đội cài package là owner nếu họ không có khả năng sửa code hoặc xử lý sự cố của package.
+Do not designate the team that installs the package as its owner if they lack the ability to fix the package's code or resolve its incidents.
 
-## 9. Quy định ownership cho TechDocs và tài liệu kỹ thuật
+## 9. Defining Ownership for TechDocs and Technical Documentation
 
-### 9.1. Tài liệu gắn với Catalog entity
+### 9.1. Documentation Attached to Catalog Entities
 
-TechDocs tạo và hiển thị tài liệu gắn với entity trong Software Catalog. Entity thường khai báo annotation:
+TechDocs builds and displays documentation tied to entities in the Software Catalog. Entities typically declare the annotation:
 
 ~~~yaml
 metadata:
@@ -367,93 +367,93 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-Tài liệu thuộc repository/source của entity. Vì vậy, ownership chính thường kế thừa từ owner của Component/API/System hoặc entity liên quan. TechDocs không cần một owner độc lập chỉ để hiển thị trang tài liệu.
+Documentation belongs to the entity's repository/source. Therefore, primary ownership generally inherits from the owner of the associated Component, API, or System. TechDocs does not require a separate standalone owner merely to render doc pages.
 
-Nếu một bộ tài liệu phục vụ nhiều Component, xác định một entity tài liệu/chủ thể sở hữu phù hợp hoặc một owner accountable. Không để tài liệu dùng chung trở thành tài sản vô chủ vì mỗi đội nghĩ đội khác đang quản lý.
+If a documentation set serves multiple Components, designate an appropriate owning documentation entity or one accountable owner. Never leave shared documentation unowned because each team assumes another is managing it.
 
-### 9.2. Trách nhiệm của documentation owner
+### 9.2. Documentation Owner Responsibilities
 
-- Tính chính xác của kiến trúc và runbook.
-- Hướng dẫn onboarding và local development.
-- SLO, alert, recovery và incident procedure.
-- API usage, dependency và compatibility.
-- Data classification và xử lý thông tin nhạy cảm.
-- Phiên bản tài liệu và thời điểm rà soát.
-- Broken links, build warnings và TechDocs publish failures.
+- Accuracy of architecture docs and runbooks.
+- Onboarding and local development guides.
+- SLOs, alerts, recovery, and incident procedures.
+- API usage, dependencies, and compatibility.
+- Data classification and handling of sensitive information.
+- Documentation versions and review schedules.
+- Broken links, build warnings, and TechDocs publish failures.
 
-### 9.3. Không nhầm tài liệu công khai với tài liệu được phép truy cập
+### 9.3. Do Not Confuse Public Docs with Authorized Access
 
-spec.owner hoặc TechDocs annotation không tự bảo vệ nội dung nhạy cảm. Nếu docs chứa thông tin nội bộ, kiến trúc bảo mật hoặc hướng dẫn vận hành hạn chế, cần kiểm soát access ở portal, storage, reverse proxy hoặc hệ thống xác thực tương ứng.
+`spec.owner` or TechDocs annotations do not automatically protect sensitive content. If docs contain internal architecture details, security designs, or restricted operational procedures, enforce access controls in the portal, storage, reverse proxy, or corresponding auth system.
 
-Không đưa secret, private key, token, dữ liệu khách hàng hoặc cấu hình production nhạy cảm vào docs source. Permission trên Catalog entity không nên được giả định là đã bảo vệ mọi file trong object storage.
+Never put secrets, private keys, tokens, customer data, or sensitive production configurations into docs sources. Do not assume permissions on a Catalog entity protect every raw file stored in object storage.
 
-### 9.4. Tài liệu không có Catalog entity
+### 9.4. Documentation Without a Catalog Entity
 
-Nếu một bộ tài liệu độc lập chưa gắn với Component, tạo một entity đại diện phù hợp theo taxonomy của tổ chức hoặc đưa nó vào entity đang sở hữu. Ghi owner, source location, repository và review date. Tránh quản lý ownership chỉ bằng một dòng trong README không thể truy vấn tập trung.
+If a standalone documentation set is not yet attached to a Component, create a representative entity following organizational taxonomy or fold it into an owned entity. Record the owner, source location, repository, and review date. Avoid tracking ownership solely as a line in a README that cannot be queried centrally.
 
-## 10. Chuẩn hóa custom annotations
+## 10. Standardizing Custom Annotations
 
-Dùng field chuẩn như spec.owner khi có. Custom annotations chỉ bổ sung thông tin mà Catalog schema không biểu diễn trực tiếp.
+Use standard fields like `spec.owner` wherever available. Custom annotations only supplement metadata that the Catalog schema does not directly express.
 
-Ví dụ quy ước:
+Example conventions:
 
-| Annotation | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| platform.example.com/support-channel | Kênh hỗ trợ | #team-payments |
-| platform.example.com/on-call | Rotation hoặc service route | payments-primary |
-| platform.example.com/business-owner | Entity reference của business owner | group:default/commerce-product |
-| platform.example.com/security-contact | Kênh liên hệ security | #security-platform |
-| platform.example.com/ownership-review | Ngày review gần nhất | 2026-12-01 |
-| platform.example.com/source-repository | Repository nguồn | URL repo |
-| platform.example.com/data-classification | Nhãn phân loại dữ liệu | confidential |
+| Annotation | Meaning | Example |
+|---|---|---|
+| platform.example.com/support-channel | Support channel | #team-payments |
+| platform.example.com/on-call | Rotation or service route | payments-primary |
+| platform.example.com/business-owner | Entity reference of business owner | group:default/commerce-product |
+| platform.example.com/security-contact | Security contact channel | #security-platform |
+| platform.example.com/ownership-review | Most recent review date | 2026-12-01 |
+| platform.example.com/source-repository | Source repository | Repo URL |
+| platform.example.com/data-classification | Data classification label | confidential |
 
-Annotation values là chuỗi. Nếu cần dữ liệu có kiểu phức tạp, dùng field/extension được schema hỗ trợ hoặc một tài liệu governance chuyên biệt thay vì nhét JSON tùy ý vào annotation.
+Annotation values are strings. If strongly typed complex data is needed, use schema-supported fields/extensions or a dedicated governance record instead of stuffing arbitrary JSON into annotations.
 
-Quy tắc đặt tên:
+Naming rules:
 
-- Dùng domain namespace mà tổ chức sở hữu.
-- Định nghĩa ý nghĩa và allowed values.
-- Duy trì một dictionary dùng chung.
-- Tránh tạo nhiều annotation gần nghĩa.
-- Có owner của schema/metadata convention.
-- Version và deprecate annotation cũ có kế hoạch.
+- Use a domain namespace owned by the organization.
+- Define meanings and allowed values.
+- Maintain a shared metadata dictionary.
+- Avoid creating near-duplicate annotations.
+- Assign an owner for schemas/metadata conventions.
+- Version and deprecate old annotations deliberately.
 
-## 11. Mô hình RACI cho ownership
+## 11. RACI Model for Ownership
 
-RACI giúp phân biệt người thực hiện, người chịu trách nhiệm cuối cùng, người được tham vấn và người được thông báo.
+RACI helps distinguish who executes, who is ultimately accountable, who is consulted, and who is informed.
 
-| Hoạt động | Asset owner | Platform team | Security | Developer/requester |
-| --- | --- | --- | --- | --- |
-| Đăng ký Component owner | A/R | C | I | R |
-| Duy trì Catalog schema/convention | C | A/R | C | I |
-| Duy trì Software Template | C | A/R | C | I |
-| Duy trì plugin platform-wide | C | A/R | C | I |
-| Cập nhật service TechDocs | A/R | C | C | R |
-| Duyệt production access policy | C | R | A | I |
-| Chuyển giao owner | A/R | C | I | R |
+| Activity | Asset owner | Platform team | Security | Developer/requester |
+|---|---|---|---|---|
+| Register Component owner | A/R | C | I | R |
+| Maintain Catalog schema/conventions | C | A/R | C | I |
+| Maintain Software Templates | C | A/R | C | I |
+| Maintain platform-wide plugins | C | A/R | C | I |
+| Update service TechDocs | A/R | C | C | R |
+| Approve production access policy | C | R | A | I |
+| Transfer owner | A/R | C | I | R |
 | Audit owner coverage | R | A | C | I |
 
-RACI này là ví dụ. Mỗi tổ chức cần chỉ định đúng một accountable role cho từng quyết định và thống nhất khi một tài sản có nhiều contributor.
+This RACI is an example. Each organization must assign exactly one accountable role per decision and agree on rules when an asset has multiple contributors.
 
-## 12. Quy trình tạo mới và gán owner
+## 12. Asset Creation and Owner Assignment Workflow
 
-Một quy trình onboarding tài sản có thể gồm:
+An asset onboarding workflow may consist of:
 
-1. Developer tạo service bằng Software Template.
-2. Template yêu cầu owner Group từ danh sách được phép.
-3. Backend kiểm tra Group tồn tại và người yêu cầu có quyền đề xuất ownership.
-4. Template tạo repository và Catalog descriptor.
-5. CI validate entity schema, owner reference và metadata bắt buộc.
-6. Catalog ingest entity và tạo ownership relation.
-7. Owner Group nhận thông báo hoặc task xác nhận trách nhiệm.
-8. TechDocs được build/publish và liên kết với entity.
-9. Dashboard ownership hiển thị tài sản mới.
+1. Developer creates a service via a Software Template.
+2. Template requests an owner Group from an approved list.
+3. Backend verifies the Group exists and the requester is permitted to propose ownership.
+4. Template creates the repository and Catalog descriptor.
+5. CI validates the entity schema, owner reference, and required metadata.
+6. Catalog ingests the entity and creates ownership relations.
+7. Owner Group receives a notification or task to confirm accountability.
+8. TechDocs is built/published and linked to the entity.
+9. Ownership dashboard displays the new asset.
 
-Không cho phép người dùng gửi một string bất kỳ làm owner mà không kiểm tra entity tồn tại. Cũng không nên để template tự chọn Group admin làm owner mặc định cho tất cả service.
+Never allow users to submit an arbitrary string as an owner without checking entity existence. Likewise, never default templates to assign an admin Group as owner for every service.
 
-### 12.1. Owner selection trong template
+### 12.1. Owner Selection in Templates
 
-Form có thể hiển thị danh sách Group hợp lệ hoặc dùng bước backend lookup. Chỉ cho phép Group thuộc taxonomy đã duyệt:
+Forms can display valid Groups or perform backend lookups. Allow only Groups within approved taxonomy:
 
 ~~~yaml
 parameters:
@@ -462,33 +462,33 @@ parameters:
       - owner
     properties:
       owner:
-        title: Đội chịu trách nhiệm
+        title: Accountable Team
         type: string
-        description: Chọn Group sẽ vận hành service sau khi tạo
+        description: Select the Group that will operate the service after creation
         ui:field: OwnerPicker
 ~~~
 
-OwnerPicker trong ví dụ là custom field extension nếu dự án có triển khai; không phải mặc định được cài ở mọi Backstage. Có thể dùng select field được populate từ Catalog API hoặc custom field validator.
+`OwnerPicker` in this example is a custom field extension if implemented by the project; it is not installed by default in every Backstage instance. You can use a select field populated from the Catalog API or a custom field validator.
 
-Backend phải kiểm tra lại owner trước khi tạo tài nguyên. Không tin giá trị form vì task input có thể được gửi trực tiếp hoặc bị thay đổi.
+The backend must re-verify the owner before creating resources. Never trust form inputs alone, as task payloads can be submitted directly or tampered with.
 
-## 13. Ownership validation trong CI
+## 13. Ownership Validation in CI
 
-CI có thể chặn descriptor thiếu owner hoặc trỏ tới Group không hợp lệ trước khi merge.
+CI can block descriptors with missing owners or references to invalid Groups before merge.
 
-Các kiểm tra gợi ý:
+Suggested checks:
 
-- YAML parse và Catalog entity schema validation.
-- Entity reference của owner đúng format.
-- Owner Group tồn tại trong Catalog snapshot hoặc registry được CI truy cập.
-- Group có type hợp lệ và không bị archived.
-- Component production có support/on-call metadata bắt buộc.
-- Template có owner và tài liệu hỗ trợ.
-- Plugin package có source repository và accountable owner.
-- TechDocs source tồn tại và build thành công.
-- Custom annotation thuộc dictionary được duyệt.
+- YAML parsing and Catalog entity schema validation.
+- Properly formatted owner entity reference.
+- Owner Group exists in the Catalog snapshot or registry accessible by CI.
+- Group has a valid type and is not archived.
+- Production Components include required support/on-call metadata.
+- Templates have owners and support documentation.
+- Plugin packages have source repositories and accountable owners.
+- TechDocs sources exist and build cleanly.
+- Custom annotations belong to the approved dictionary.
 
-Ví dụ logic kiểm tra (pseudocode):
+Example validation logic (pseudocode):
 
 ~~~typescript
 type OwnershipRecord = {
@@ -505,207 +505,207 @@ function validateOwnership(
   const errors: string[] = [];
 
   if (!entity.ownerRef) {
-    errors.push(`${entity.entityRef}: thiếu owner`);
+    errors.push(`${entity.entityRef}: missing owner`);
   } else if (!knownGroups.has(entity.ownerRef)) {
-    errors.push(`${entity.entityRef}: owner không tồn tại trong Catalog`);
+    errors.push(`${entity.entityRef}: owner does not exist in Catalog`);
   }
 
   if (
     entity.lifecycle === 'production' &&
     !entity.ownerRef
   ) {
-    errors.push(`${entity.entityRef}: production entity phải có owner`);
+    errors.push(`${entity.entityRef}: production entity must have an owner`);
   }
 
   return errors;
 }
 ~~~
 
-Đây là pseudocode để minh họa quy tắc. Trong implementation thật, đọc owner từ đúng vị trí schema của từng kind, chuẩn hóa entity reference bằng Backstage utilities và lấy Group data từ nguồn đáng tin cậy. Không giả định mọi kind có cùng một cấu trúc spec.owner.
+This is pseudocode illustrating the rule. In a real implementation, read the owner from each kind's schema location, normalize entity references using Backstage utilities, and fetch Group data from a trusted source. Do not assume all kinds share the exact same `spec.owner` structure.
 
-### 13.1. Không biến CI thành nguồn sự thật thứ hai
+### 13.1. Do Not Turn CI into a Second Source of Truth
 
-CI chỉ kiểm tra descriptor so với Catalog/identity snapshot. Nguồn sự thật của Group membership vẫn là identity provider hoặc catalog provider được chọn. Nếu CI dùng snapshot cũ, cần hiển thị thời điểm đồng bộ và tránh false negative.
+CI checks descriptors against a Catalog/identity snapshot. The source of truth for Group membership remains the chosen identity provider or catalog provider. If CI uses an older snapshot, display the sync timestamp and avoid false negatives.
 
-## 14. Enforcement trong Catalog và Permission Framework
+## 14. Enforcement in Catalog and Permission Framework
 
-### 14.1. Validation và processing
+### 14.1. Validation and Processing
 
-Catalog entity được kiểm tra theo schema và xử lý qua processor/provider. Có thể mở rộng quy trình ingest hoặc CI để phát hiện metadata không hợp lệ. Không nên giả định Catalog core tự thực thi mọi quy tắc ownership riêng của tổ chức.
+Catalog entities are validated against schemas and processed via processors/providers. Ingestion or CI flows can be extended to catch invalid metadata. Do not assume Catalog core enforces all organization-specific ownership rules out of the box.
 
-### 14.2. Permission policy
+### 14.2. Permission Policy
 
-Backstage Permission Framework cho phép ứng dụng và plugin đánh giá quyền. Chính sách có thể dựa trên user/group, entity ownership, resource và action. Tuy nhiên:
+The Backstage Permission Framework allows apps and plugins to evaluate permissions. Policies can use users/groups, entity ownership, resources, and actions. However:
 
-- Quy tắc phải được triển khai trong permission policy và plugin tương ứng.
-- Một số endpoint/API cần enforcement riêng.
-- UI ẩn nút không thay thế kiểm tra quyền ở backend.
-- spec.owner chỉ là input cho policy, không phải policy tự động.
-- External API phải kiểm tra credential/service identity và approval của chính nó.
+- Rules must be implemented in the permission policy and corresponding plugins.
+- Some endpoints/APIs require separate enforcement.
+- Hiding UI buttons does not replace backend authorization checks.
+- `spec.owner` is only an input to policies, not an automatic policy itself.
+- External APIs must still verify their own credentials/service identities and approvals.
 
-Ví dụ: policy có thể cho thành viên payments-team cập nhật metadata của payments-api; nhưng không nên vì vậy cho phép mọi thành viên tạo production deployment hoặc đọc mọi secret của service.
+For example, a policy might allow `payments-team` members to update `payments-api` metadata, yet should not automatically permit every member to trigger production deployments or read all service secrets.
 
-### 14.3. Tách ownership và approval
+### 14.3. Separating Ownership and Approval
 
-Owner có thể là người đề xuất hoặc reviewer, nhưng một số hành động cần approver độc lập. Ví dụ:
+An owner may be a requester or reviewer, while certain actions require an independent approver. Examples:
 
-- Thay đổi owner của chính mình.
-- Chuyển service production sang Group khác.
-- Thay permission của plugin.
-- Cấp quyền truy cập tài nguyên nhạy cảm.
-- Phê duyệt release production.
+- Changing their own ownership.
+- Transferring a production service to another Group.
+- Altering plugin permissions.
+- Granting access to sensitive resources.
+- Approving production releases.
 
-Định nghĩa separation of duties theo risk policy. Không mặc định mọi owner đều có quyền admin trên mọi hệ thống liên quan.
+Define separation of duties according to risk policy. Never assume every owner holds admin privileges across all connected systems.
 
-## 15. Chuyển giao ownership
+## 15. Ownership Handovers
 
-Ownership thay đổi khi service chuyển đội, sản phẩm tái cấu trúc, plugin được platform team tiếp quản hoặc tài liệu chuyển sang một đơn vị khác.
+Ownership changes when services transfer teams, products reorganize, the platform team assumes maintenance of a plugin, or documentation moves to another unit.
 
-Quy trình handover:
+Handover process:
 
-1. Xác định tài sản và toàn bộ dependency liên quan.
-2. Xác nhận Group nhận ownership tồn tại và có thành viên active.
-3. Đội cũ và đội mới thống nhất phạm vi trách nhiệm.
-4. Bàn giao repository, pipeline, alert, dashboard, runbook, secrets references và access.
-5. Kiểm tra đội mới có quyền vận hành và xử lý incident.
-6. Cập nhật spec.owner và custom ownership metadata trong source of truth.
-7. Review/merge theo policy và chờ Catalog ingest.
-8. Xác minh relation ownedBy/ownerOf mới.
-9. Cập nhật TechDocs, support channel và on-call routing.
-10. Thu hồi quyền của đội cũ khi không còn cần thiết.
-11. Ghi audit record và ngày hiệu lực.
+1. Identify the asset and all related dependencies.
+2. Confirm the receiving Group exists and has active members.
+3. Old and new teams align on scope of responsibilities.
+4. Hand over repositories, pipelines, alerts, dashboards, runbooks, secret references, and access.
+5. Verify the new team has permissions to operate and respond to incidents.
+6. Update `spec.owner` and custom ownership metadata in the source of truth.
+7. Review/merge per policy and wait for Catalog ingestion.
+8. Verify the new `ownedBy`/`ownerOf` relations.
+9. Update TechDocs, support channels, and on-call routing.
+10. Revoke the previous team's permissions when no longer needed.
+11. Record an audit entry and effective date.
 
-Không chỉ đổi spec.owner mà bỏ quên alert routing, repository permission hoặc tài liệu vận hành. Ownership metadata và quyền thực tế cần được đồng bộ.
+Do not merely update `spec.owner` while forgetting alert routing, repository permissions, or operational docs. Ownership metadata and actual operational access must remain synchronized.
 
-## 16. Offboarding, giải thể Group và owner không còn hoạt động
+## 16. Offboarding, Group Dissolution, and Inactive Owners
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Group bị xóa hoặc đổi tên.
-- Team không còn thành viên active.
-- Owner user đã offboard.
-- Team giải thể sau tái cấu trúc.
-- Plugin/package không còn maintainer.
-- Template vẫn được dùng nhưng đội tạo template đã chuyển trách nhiệm.
+- A Group is deleted or renamed.
+- A team has no active members left.
+- A User owner has offboarded.
+- A team disbands after restructuring.
+- A plugin/package loses its maintainer.
+- A template remains in use after its authoring team transfers responsibilities.
 
-Quy trình xử lý:
+Resolution process:
 
-1. Phát hiện owner reference không còn resolve hoặc Group không còn thành viên.
-2. Tạo danh sách tài sản chịu ảnh hưởng.
-3. Xác định accountable Group thay thế.
-4. Đánh giá incident/on-call và security impact trong thời gian chuyển tiếp.
-5. Chuyển quyền repository, pipeline, cloud resource và docs.
-6. Cập nhật owner trong source of truth.
-7. Refresh Catalog và xác minh relation.
-8. Thu hồi identity/credential không còn cần.
-9. Ghi exception nếu chưa tìm được owner mới và đặt expiry rõ ràng.
+1. Detect unresolved owner references or Groups lacking members.
+2. Compile a list of affected assets.
+3. Identify a replacement accountable Group.
+4. Assess incident/on-call and security impacts during the transition.
+5. Transfer repository, pipeline, cloud resource, and docs permissions.
+6. Update ownership in the source of truth.
+7. Refresh the Catalog and verify relations.
+8. Revoke obsolete identities/credentials.
+9. Log an exception with an explicit expiry if a new owner has not yet been assigned.
 
-Không gán hàng loạt tài sản về một Group mặc định chỉ để xóa cảnh báo orphan. Nếu chưa có owner, đánh dấu trạng thái cần remediation và escalate tới platform governance.
+Do not bulk-reassign assets to a catch-all default Group just to clear orphan alerts. When unowned, flag the status as needing remediation and escalate to platform governance.
 
-## 17. Orphaned entity và ownership health
+## 17. Orphaned Entities and Ownership Health
 
-Một entity được coi là orphan hoặc cần review khi:
+An entity is considered orphaned or needing review when:
 
-- Không có owner trong schema.
-- Owner reference không resolve.
-- Owner Group không còn active.
-- Group không có thành viên phù hợp.
-- Support channel hoặc on-call không tồn tại.
-- Review date quá hạn.
-- Repository không còn hoạt động nhưng lifecycle vẫn production.
-- TechDocs source không tồn tại hoặc build liên tục thất bại.
+- It lacks an owner in the schema.
+- The owner reference fails to resolve.
+- The owner Group is no longer active.
+- The Group lacks appropriate members.
+- The support channel or on-call rotation does not exist.
+- The review date is overdue.
+- The repository is inactive while lifecycle remains `production`.
+- The TechDocs source is missing or builds fail repeatedly.
 
-### 17.1. Ownership health score
+### 17.1. Ownership Health Score
 
-Có thể xây dashboard với các chỉ số:
+You can build a dashboard with these metrics:
 
-| Chỉ số | Ý nghĩa |
-| --- | --- |
-| Owner coverage | Tỷ lệ entity bắt buộc có owner |
-| Owner resolution | Tỷ lệ owner reference resolve được |
-| Active group coverage | Tỷ lệ owner Group có thành viên active |
-| Contact coverage | Tỷ lệ production entity có support/on-call |
-| Review freshness | Tỷ lệ ownership được review đúng hạn |
-| Handover completeness | Tỷ lệ chuyển giao có đủ evidence |
-| TechDocs freshness | Tỷ lệ tài liệu build được và chưa quá hạn review |
+| Metric | Meaning |
+|---|---|
+| Owner coverage | Percentage of required entities with an owner |
+| Owner resolution | Percentage of owner references that resolve |
+| Active group coverage | Percentage of owner Groups with active members |
+| Contact coverage | Percentage of production entities with support/on-call |
+| Review freshness | Percentage of ownership reviewed on schedule |
+| Handover completeness | Percentage of transfers with complete evidence |
+| TechDocs freshness | Percentage of docs building cleanly and within review window |
 
-Không nên chỉ dùng một điểm tổng. Dashboard cần hiển thị tài sản cụ thể, mức độ rủi ro, owner hiện tại và hành động cần thực hiện.
+Do not rely solely on one aggregate score. Dashboards should list specific assets, risk levels, current owners, and required actions.
 
-### 17.2. SLA remediation
+### 17.2. Remediation SLAs
 
-Ví dụ policy:
+Example policy:
 
-- Production entity không có owner: xử lý ưu tiên cao trong một ngày làm việc.
-- Owner Group không resolve: triage trong hai ngày làm việc.
-- TechDocs runbook production quá hạn: owner xác nhận lịch cập nhật.
-- Plugin không có maintainer: không nhận thêm integration mới cho tới khi có owner.
+- Production entity missing an owner: high priority, resolve within one business day.
+- Unresolved owner Group: triage within two business days.
+- Overdue production TechDocs runbook: owner confirms update schedule.
+- Plugin lacking a maintainer: freeze new integrations until an owner is assigned.
 
-Các con số phải được tổ chức phê duyệt theo khả năng vận hành; đây là gợi ý để xây policy, không phải mặc định Backstage.
+Exact numbers must be approved by the organization based on operational capacity; these are policy suggestions, not Backstage defaults.
 
-## 18. Governance cho plugin và integration
+## 18. Governance for Plugins and Integrations
 
-Plugin có thể truy cập Catalog, SCM, CI/CD, cloud, secrets hoặc deployment API. Ownership cần gắn với quyền và rủi ro:
+Plugins may access the Catalog, SCM, CI/CD, cloud, secrets, or deployment APIs. Tie ownership to permissions and risks:
 
-- Owner chịu trách nhiệm package, dependency và release.
-- Security reviewer đánh giá quyền, input, output và data exposure.
-- Platform team chịu trách nhiệm compatibility với Backstage runtime.
-- Integration owner chịu trách nhiệm credential, quota và external API contract.
-- On-call route xác định người xử lý plugin/backend failures.
+- Owners are responsible for packages, dependencies, and releases.
+- Security reviewers evaluate permissions, inputs, outputs, and data exposure.
+- The Platform team owns compatibility with the Backstage runtime.
+- Integration owners manage credentials, quotas, and external API contracts.
+- On-call routes identify who handles plugin/backend failures.
 
-Trước khi cài hoặc nâng cấp plugin:
+Before installing or upgrading a plugin:
 
-1. Xác định source repository và maintainer.
-2. Xác minh package provenance và release cadence.
-3. Kiểm tra permission scopes và secret handling.
-4. Kiểm tra frontend/backend compatibility.
-5. Xác định owner và escalation contact.
-6. Ghi plugin Component hoặc metadata registry theo convention.
-7. Thêm tài liệu vận hành và rollback.
+1. Identify the source repository and maintainers.
+2. Verify package provenance and release cadence.
+3. Review permission scopes and secret handling.
+4. Check frontend/backend compatibility.
+5. Assign an owner and escalation contact.
+6. Record the plugin Component or metadata registry entry per convention.
+7. Add operational and rollback documentation.
 
-Không dùng một owner chung cho toàn bộ plugin ecosystem nếu trách nhiệm từng plugin khác nhau. Nhưng phải có một Platform Portal owner điều phối compatibility tổng thể.
+Do not use one generic owner for the entire plugin ecosystem when responsibilities differ per plugin. However, a Platform Portal owner must coordinate overall compatibility.
 
-## 19. Governance cho TechDocs
+## 19. Governance for TechDocs
 
-Tài liệu phải có owner chịu trách nhiệm nội dung, không chỉ owner chịu trách nhiệm build pipeline.
+Documentation needs an owner accountable for its content, not just an owner for the build pipeline.
 
-| Loại tài liệu | Owner chính | Review trigger |
-| --- | --- | --- |
-| Service overview | Component owner | Kiến trúc hoặc capability đổi |
-| API reference | API provider/owner | Contract/version thay đổi |
-| Runbook | Service on-call owner | Alert, recovery hoặc dependency đổi |
-| Plugin integration guide | Plugin owner | Package/API/config đổi |
-| Template guide | Template owner | Input/action/output thay đổi |
-| Security procedure | Security owner phối hợp asset owner | Policy/threat model đổi |
+| Documentation type | Primary owner | Review trigger |
+|---|---|---|
+| Service overview | Component owner | Architecture or capability changes |
+| API reference | API provider/owner | Contract/version changes |
+| Runbook | Service on-call owner | Alert, recovery, or dependency changes |
+| Plugin integration guide | Plugin owner | Package/API/config changes |
+| Template guide | Template owner | Input/action/output changes |
+| Security procedure | Security owner with asset owner | Policy/threat model changes |
 
-CI có thể kiểm tra:
+CI can check:
 
-- mkdocs.yml tồn tại và cấu hình hợp lệ.
-- TechDocs source annotation trỏ đúng vị trí.
-- Build không lỗi.
-- Link nội bộ và ảnh tồn tại.
-- Không chứa secret hoặc credential.
-- Có owner/review metadata theo convention.
-- Runbook quan trọng có review date.
+- `mkdocs.yml` exists and is valid.
+- TechDocs source annotation points to the right location.
+- Build completes without errors.
+- Internal links and images exist.
+- No secrets or credentials are present.
+- Owner/review metadata complies with conventions.
+- Critical runbooks include a review date.
 
-TechDocs build thành công không chứng minh nội dung đúng. Owner vẫn phải xác nhận accuracy và freshness.
+A passing TechDocs build does not prove content accuracy. Owners must still confirm accuracy and freshness.
 
-## 20. Audit và bằng chứng ownership
+## 20. Audits and Ownership Evidence
 
-Mỗi thay đổi owner cần có:
+Every ownership change should record:
 
 - Entity reference.
-- Owner cũ và owner mới.
+- Previous and new owner.
 - Change/PR ID.
-- Người đề xuất và reviewer/approver.
-- Lý do chuyển giao.
-- Thời điểm có hiệu lực.
+- Requester and reviewer/approver.
+- Reason for transfer.
+- Effective timestamp.
 - Catalog refresh result.
-- Quyền repository/integration đã bàn giao.
-- On-call/support channel mới.
+- Transferred repository/integration permissions.
+- New on-call/support channels.
 
-Không chỉ dựa vào Catalog hiện tại để điều tra lịch sử. Giữ Git history, PR review, audit event và change record theo retention policy.
+Do not rely solely on current Catalog state to investigate history. Retain Git history, PR reviews, audit events, and change records per retention policy.
 
-Ví dụ change record:
+Example change record:
 
 ~~~yaml
 changeId: GOV-2026-0042
@@ -723,13 +723,13 @@ verification:
   techDocsReviewed: true
 ~~~
 
-Đây là cấu trúc minh họa cho change record, không phải Catalog entity schema. Lưu record trong hệ thống change management/Git phù hợp với quy trình của tổ chức.
+This is an illustrative change record structure, not a Catalog entity schema. Store records in your organization's change management system or Git workflow.
 
-## 21. Ví dụ truy vấn và kiểm tra ownership
+## 21. Querying and Checking Ownership
 
-Có thể dùng Catalog UI hoặc Catalog API/Client để tìm entity và relation.
+You can use the Catalog UI or the Catalog API/Client to inspect entities and relations.
 
-Ví dụ trong code dùng Catalog API client:
+Example using the Catalog API client:
 
 ~~~typescript
 const entities = await catalogApi.getEntities({
@@ -744,150 +744,150 @@ const missingOwner = entities.items.filter(entity => {
 });
 ~~~
 
-Đoạn code chỉ minh họa kiểm tra Component. Trong production, cần xét schema của từng kind, chuẩn hóa owner reference, xử lý pagination và phân biệt entity không bắt buộc owner với entity thiếu metadata. Không quét toàn bộ Catalog bằng một request nếu dữ liệu lớn.
+This snippet only illustrates checking Components. In production, account for each kind's schema, normalize owner references, handle pagination, and distinguish entities where owner is optional from those missing required metadata. Never fetch the entire Catalog in a single request when datasets are large.
 
-Để kiểm tra Group cụ thể, tìm entity theo reference và xác nhận:
+To inspect a specific Group, fetch the entity by reference and confirm:
 
-- Group tồn tại.
-- Entity status/processing không có lỗi.
-- Thành viên được đồng bộ.
-- Các entity sở hữu có relation phù hợp.
-- Support channel và on-call còn hoạt động.
+- The Group exists.
+- Entity status/processing shows no errors.
+- Membership is synced.
+- Owned entities display matching relations.
+- Support channels and on-call rotations remain active.
 
-## 22. Bài thực hành: xây dựng ownership policy cho developer portal
+## 22. Lab Exercise: Building an Ownership Policy for a Developer Portal
 
-### Bối cảnh
+### Scenario
 
-Portal có:
+The portal contains:
 
-- 12 Components production.
+- 12 production Components.
 - 4 APIs.
 - 3 Systems.
 - 2 Software Templates.
 - 5 Backstage plugins/integrations.
-- TechDocs cho từng Component.
+- TechDocs for each Component.
 
-Một số entity đang thiếu owner; plugin deployment có owner cá nhân đã nghỉ nhóm; template tạo service mới đang gán mọi Component cho platform team; một số runbook đã quá hạn review.
+Several entities lack owners; a deployment plugin has an individual owner who left the team; a service creation template assigns all new Components to the platform team; and several runbooks are overdue for review.
 
-### Phần A — Kiểm kê và phân loại
+### Part A — Inventory and Classification
 
-1. Export danh sách entity từ Catalog.
-2. Nhóm theo Component/API/System/Template và plugin Component.
-3. Ghi owner reference, lifecycle, support channel và review date.
-4. Xác định orphan, unresolved owner và Group không active.
-5. Lập danh sách TechDocs chưa có source hoặc owner rõ ràng.
+1. Export the entity list from the Catalog.
+2. Group by Component/API/System/Template and plugin Components.
+3. Record owner reference, lifecycle, support channel, and review date.
+4. Identify orphans, unresolved owners, and inactive Groups.
+5. List TechDocs lacking clear sources or owners.
 
-**Deliverable:** ownership inventory và risk list.
+**Deliverable:** ownership inventory and risk list.
 
-### Phần B — Chuẩn hóa owner
+### Part B — Standardize Owners
 
-1. Chọn accountable Group cho từng tài sản.
-2. Kiểm tra Group entity và membership.
-3. Xác định business owner, maintainer, approver và on-call contact.
-4. Đề xuất custom annotation cho thông tin bổ sung.
-5. Không dùng annotation thay thế spec.owner khi schema hỗ trợ.
+1. Select an accountable Group for each asset.
+2. Verify Group entities and memberships.
+3. Identify business owners, maintainers, approvers, and on-call contacts.
+4. Propose custom annotations for supplemental metadata.
+5. Do not use annotations instead of `spec.owner` where supported by the schema.
 
-**Deliverable:** ownership matrix và metadata dictionary.
+**Deliverable:** ownership matrix and metadata dictionary.
 
-### Phần C — Cập nhật template/plugin/docs
+### Part C — Update Templates/Plugins/Docs
 
-1. Sửa template để yêu cầu owner của generated Component.
-2. Xác minh backend kiểm tra owner reference.
-3. Đại diện plugin bằng Component hoặc convention đã duyệt.
-4. Gắn TechDocs với entity qua source annotation.
-5. Xác minh tài liệu có owner, support contact và review date.
+1. Update the template to require the generated Component's owner.
+2. Verify the backend validates owner references.
+3. Represent plugins as Components or via an approved convention.
+4. Attach TechDocs to entities via source annotations.
+5. Confirm documentation includes owners, support contacts, and review dates.
 
-**Deliverable:** catalog descriptors và template change proposal.
+**Deliverable:** catalog descriptors and template change proposal.
 
-### Phần D — Kiểm tra và enforcement
+### Part D — Validation and Enforcement
 
-1. Viết CI check phát hiện owner thiếu hoặc không resolve.
-2. Test permission policy với user thuộc và không thuộc owner Group.
-3. Xác minh owner không tự động có quyền production.
-4. Kiểm tra template không cho phép requester tự gán Group tùy ý.
-5. Tạo dashboard owner coverage và review freshness.
+1. Write a CI check detecting missing or unresolved owners.
+2. Test permission policies with users inside and outside the owner Group.
+3. Verify owners do not automatically receive production permissions.
+4. Verify the template prevents requesters from assigning arbitrary Groups.
+5. Design an owner coverage and review freshness dashboard.
 
-**Deliverable:** validation report, policy test results và dashboard specification.
+**Deliverable:** validation report, policy test results, and dashboard specification.
 
-### Phần E — Chuyển giao và audit
+### Part E — Handover and Audit
 
-1. Chuyển plugin owner từ cá nhân đã offboard sang Group mới.
-2. Bàn giao repository, credential references, on-call và docs.
-3. Cập nhật Catalog source và chờ ingestion.
-4. Xác minh relation mới và thu hồi quyền cũ.
-5. Ghi change record có approver và evidence.
+1. Transfer plugin ownership from an offboarded individual to a new Group.
+2. Hand over repositories, credential references, on-call, and docs.
+3. Update the Catalog source and wait for ingestion.
+4. Verify updated relations and revoke old permissions.
+5. Log a change record with approvers and evidence.
 
-**Deliverable:** handover record và audit trail.
+**Deliverable:** handover record and audit trail.
 
-## 23. Mẫu ownership inventory
+## 23. Sample Ownership Inventory
 
 | Entity reference | Kind | Owner | Owner active? | Support/on-call | Docs | Review date | Action |
-| --- | --- | --- | --- | --- | --- | --- | --- |
+|---|---|---|---|---|---|---|---|
 | component:default/payments-api | Component | group:default/payments-team | Yes | payments-primary | TechDocs | 2026-12-01 | Keep |
 | template:default/create-service | Template | group:default/platform-engineering | Yes | platform-help | Guide | 2026-11-15 | Review |
 | component:default/deployment-plugin | Component | user:default/former-maintainer | No | Missing | TechDocs | 2026-06-01 | Transfer |
 
-Các hàng là dữ liệu ví dụ. Inventory thực tế phải lấy từ Catalog và nguồn identity hiện hành.
+Rows are sample data. Real inventories must be pulled from the active Catalog and identity sources.
 
-## 24. Tiêu chí đánh giá
+## 24. Evaluation Criteria
 
-| Tiêu chí | Điểm | Bằng chứng |
-| --- | ---: | --- |
-| Mô hình User/Group và entity reference chính xác | 10 | Group/User descriptors |
-| Ownership cho Component/API/Resource/System/Domain | 15 | Catalog metadata và relation |
-| Ownership cho Software Template và generated Component | 15 | Template descriptor và policy |
-| Biểu diễn ownership của plugin đúng mô hình | 10 | Plugin Component/metadata convention |
-| TechDocs gắn entity và có owner duy trì | 10 | Source annotation, docs review |
-| CI validation và permission enforcement | 15 | Test results và validation report |
-| Handover/offboarding/orphan remediation | 15 | Handover record và audit |
-| Inventory/dashboard/checklist | 10 | Báo cáo ownership health |
-| **Tổng** | **100** | |
+| Criterion | Points | Evidence |
+|---|---:|---|
+| Accurate User/Group model and entity references | 10 | Group/User descriptors |
+| Ownership for Components/APIs/Resources/Systems/Domains | 15 | Catalog metadata and relations |
+| Ownership for Software Templates and generated Components | 15 | Template descriptors and policies |
+| Proper plugin ownership modeling | 10 | Plugin Component/metadata conventions |
+| TechDocs linked to entities with active owners | 10 | Source annotations, docs reviews |
+| CI validation and permission enforcement | 15 | Test results and validation reports |
+| Handover/offboarding/orphan remediation | 15 | Handover records and audits |
+| Inventory/dashboard/checklist | 10 | Ownership health report |
+| **Total** | **100** | |
 
-**Điều kiện không đạt:** dùng owner cá nhân làm owner duy nhất cho toàn bộ production assets mà không có kế hoạch dự phòng; nhầm owner metadata với authorization; giả định Plugin là kind core có sẵn; hoặc cho rằng TechDocs annotation tự bảo vệ tài liệu nhạy cảm.
+**Failure conditions:** using an individual user as the sole owner for all production assets without a backup plan; confusing owner metadata with authorization; assuming `Plugin` is a built-in core kind; or assuming a TechDocs annotation automatically protects sensitive documentation.
 
-## 25. Checklist quản trị ownership
+## 25. Ownership Governance Checklist
 
-### Catalog entity
+### Catalog Entities
 
-- [ ] Entity có owner theo schema của kind.
-- [ ] Owner reference resolve tới User/Group hợp lệ.
-- [ ] Production asset có accountable Group.
-- [ ] Group membership được đồng bộ từ nguồn identity.
-- [ ] Support channel/on-call được cập nhật.
-- [ ] System/Domain relation phản ánh cấu trúc trách nhiệm.
+- [ ] Entities specify owners per their kind schema.
+- [ ] Owner references resolve to valid Users/Groups.
+- [ ] Production assets have accountable Groups.
+- [ ] Group memberships sync from the identity source.
+- [ ] Support channels/on-call info are up to date.
+- [ ] System/Domain relations reflect accountability structure.
 
-### Software Template
+### Software Templates
 
-- [ ] Template có owner là Group chịu trách nhiệm duy trì.
-- [ ] Template owner khác generated component owner được phân biệt.
-- [ ] Owner input được kiểm tra ở backend.
-- [ ] Action/permission/security policy có reviewer phù hợp.
-- [ ] Có tài liệu, test và quy trình deprecation.
+- [ ] Template has an owning Group responsible for maintenance.
+- [ ] Template owner is distinguished from generated component owner.
+- [ ] Owner inputs are validated in the backend.
+- [ ] Actions/permissions/security policies have appropriate reviewers.
+- [ ] Documentation, tests, and deprecation processes exist.
 
-### Plugin
+### Plugins
 
-- [ ] Plugin được biểu diễn theo convention đã duyệt.
-- [ ] Có accountable owner và maintainer.
-- [ ] Package/repository/version được truy vết.
-- [ ] Permission, credential và integration được review.
-- [ ] Có compatibility, support và rollback guide.
+- [ ] Plugins are represented per approved conventions.
+- [ ] Accountable owners and maintainers are assigned.
+- [ ] Packages/repositories/versions are traceable.
+- [ ] Permissions, credentials, and integrations are reviewed.
+- [ ] Compatibility, support, and rollback guides exist.
 
 ### TechDocs
 
-- [ ] Docs gắn với Catalog entity phù hợp.
-- [ ] Source annotation trỏ đúng repository/path.
-- [ ] Entity owner chịu trách nhiệm nội dung.
-- [ ] Runbook và security docs có review date.
-- [ ] Không chứa secret hoặc dữ liệu nhạy cảm.
-- [ ] Access control được thực thi ở hệ thống phù hợp.
+- [ ] Docs are linked to appropriate Catalog entities.
+- [ ] Source annotations point to the right repositories/paths.
+- [ ] Entity owners are accountable for content.
+- [ ] Runbooks and security docs have review dates.
+- [ ] No secrets or sensitive data are included.
+- [ ] Access control is enforced at the appropriate system layer.
 
-### Governance lifecycle
+### Governance Lifecycle
 
-- [ ] Có quy trình onboarding, handover và offboarding.
-- [ ] Orphan/unresolved owner được phát hiện.
-- [ ] Exception có owner tạm thời và expiry.
-- [ ] Ownership changes có review và audit.
-- [ ] Dashboard theo dõi coverage và freshness.
-- [ ] Có SLA và escalation cho tài sản production.
+- [ ] Onboarding, handover, and offboarding processes exist.
+- [ ] Orphaned/unresolved owners are detected.
+- [ ] Exceptions have temporary owners and expiries.
+- [ ] Ownership changes are reviewed and audited.
+- [ ] Dashboards track coverage and freshness.
+- [ ] SLAs and escalations are defined for production assets.
 
-**Ghi nhớ:** Mỗi tài sản cần một đội chịu trách nhiệm rõ ràng và có thể liên hệ được. Dùng Group làm accountable owner, Catalog field/relation để biểu diễn ownership, custom annotation cho thông tin bổ sung, và CI/permission policy để thực thi quy định. Template, plugin và TechDocs cần owner phù hợp với vòng đời riêng; mọi lần chuyển giao phải cập nhật metadata, quyền vận hành, tài liệu và audit evidence.
+**Key takeaway:** Every asset needs a clearly accountable, reachable team. Use Groups as accountable owners, Catalog fields/relations to represent ownership, custom annotations for supplemental data, and CI/permission policies for enforcement. Templates, plugins, and TechDocs require owners aligned with their respective lifecycles; every handover must update metadata, operational permissions, documentation, and audit evidence.

@@ -1,98 +1,98 @@
-# Vai trò của Driver và DriverManager
+# Role of Driver and DriverManager
 
-Trong **JDBC (Java Database Connectivity)** — API Java để truy cập cơ sở dữ liệu quan hệ — ứng dụng viết mã bằng các giao diện chung như `Connection`, `PreparedStatement` và `ResultSet`, còn một **JDBC driver** triển khai cách giao tiếp với cơ sở dữ liệu cụ thể. **`DriverManager`** là thành phần thuộc JDK giúp tìm driver phù hợp và yêu cầu driver tạo kết nối.
+In **JDBC (Java Database Connectivity)** — the Java API for accessing relational databases — applications are written against common interfaces such as `Connection`, `PreparedStatement`, and `ResultSet`, while a **JDBC driver** implements communication with a specific database. **`DriverManager`** is the JDK component that finds a suitable driver and asks it to create a connection.
 
-Bài học thuộc chương **Kiến trúc JDBC**. Mục tiêu là hiểu chính xác ai chịu trách nhiệm về việc gì, một lời gọi `DriverManager.getConnection(...)` được xử lý ra sao, cách driver được phát hiện, khi nào cần nạp driver thủ công, và vì sao ứng dụng máy chủ thường dùng `DataSource` thay cho lời gọi `DriverManager` trực tiếp.
+This lesson belongs to the **JDBC Architecture** chapter. The goal is to understand accurately who is responsible for what, how a `DriverManager.getConnection(...)` call is processed, how drivers are discovered, when manual driver loading is needed, and why server applications typically use `DataSource` instead of direct `DriverManager` calls.
 
-## 1. Vị trí của Driver và DriverManager trong kiến trúc JDBC
+## 1. Position of Driver and DriverManager in JDBC Architecture
 
 ~~~text
-                  ỨNG DỤNG JAVA
+                  JAVA APPLICATION
                   ┌───────────────────────────────┐
                   │ DAO / Repository / Service    │
-                  │ Dùng java.sql.*               │
+                  │ Uses java.sql.*               │
                   └───────────────┬───────────────┘
                                   │ getConnection(url, ...)
                                   ▼
                       ┌───────────────────────┐
                       │ java.sql.DriverManager│
-                      │ Tìm driver phù hợp    │
+                      │ Finds matching driver │
                       └────────────┬──────────┘
-                                   │ gọi Driver.connect(...)
+                                   │ calls Driver.connect(...)
                 ┌──────────────────┼──────────────────┐
                 ▼                  ▼                  ▼
        ┌────────────────┐ ┌────────────────┐ ┌────────────────┐
        │ JDBC Driver A  │ │ JDBC Driver B  │ │ JDBC Driver C  │
-       │ do nhà cung cấp│ │ do nhà cung cấp│ │ do nhà cung cấp│
-       │ DB triển khai  │ │ DB triển khai  │ │ DB triển khai  │
+       │ implemented by │ │ implemented by │ │ implemented by │
+       │ DB vendor      │ │ DB vendor      │ │ DB vendor      │
        └────────┬───────┘ └────────┬───────┘ └────────┬───────┘
                 │                  │                  │
                 ▼                  ▼                  ▼
              Database A         Database B         Database C
 
-Sau khi có Connection:
-Ứng dụng → Connection → PreparedStatement → ResultSet
-                   (driver triển khai giao thức với DB)
+After obtaining a Connection:
+Application → Connection → PreparedStatement → ResultSet
+                   (driver implements DB protocol)
 ~~~
 
-Ba vai trò cần phân biệt:
+Three roles to distinguish:
 
-- **JDBC API**: các hợp đồng chuẩn trong `java.sql` và `javax.sql`, chẳng hạn `Connection` và `Driver`. Nhờ hợp đồng chung, mã truy vấn cơ bản có thể ít phụ thuộc vào nhà cung cấp DB.
-- **Driver**: mã thư viện của nhà cung cấp cơ sở dữ liệu (hoặc bên thứ ba) triển khai `java.sql.Driver` và các đối tượng JDBC liên quan. Nó hiểu URL/giao thức riêng, thiết lập kết nối và trao đổi với DB.
-- **DriverManager**: lớp tiện ích có các phương thức tĩnh để quản lý các driver đã đăng ký/khả dụng và chọn driver khi ứng dụng yêu cầu kết nối. Nó **không phải** chính driver, cũng không trực tiếp thực thi SQL.
+- **JDBC API**: standard contracts in `java.sql` and `javax.sql`, such as `Connection` and `Driver`. Through common contracts, basic query code can have less dependency on the DB vendor.
+- **Driver**: library code from the database vendor (or a third party) implementing `java.sql.Driver` and related JDBC objects. It understands proprietary URLs/protocols, establishes connections, and communicates with the DB.
+- **DriverManager**: utility class with static methods to manage registered/available drivers and select a driver when the application requests a connection. It is **not** the driver itself, nor does it directly execute SQL.
 
-Ví dụ, lời gọi `statement.executeQuery(...)` được thực hiện trên một `Statement` do driver cung cấp thông qua `Connection`. `DriverManager` không xuất hiện trong đường gọi thực thi câu SQL đó.
+For example, a call to `statement.executeQuery(...)` is performed on a `Statement` provided by the driver through `Connection`. `DriverManager` does not appear on that SQL execution call path.
 
-## 2. Driver là gì? Hợp đồng `java.sql.Driver`
+## 2. What Is a Driver? The `java.sql.Driver` Contract
 
-`java.sql.Driver` là **interface**. Một JDBC driver thực tế thường nằm trong thư viện JAR riêng, được thêm vào runtime classpath hoặc module path của ứng dụng.
+`java.sql.Driver` is an **interface**. An actual JDBC driver usually resides in a separate JAR library added to the application's runtime classpath or module path.
 
-Các phương thức đáng chú ý:
+Notable methods:
 
-| Phương thức của `Driver` | Ý nghĩa |
+| `Driver` Method | Meaning |
 | --- | --- |
-| `connect(String url, Properties info)` | Thử thiết lập `Connection` theo URL và thuộc tính được cung cấp; có thể trả `null` nếu driver không nhận URL |
-| `acceptsURL(String url)` | Kiểm tra driver có nhận diện kiểu JDBC URL đó hay không |
-| `getPropertyInfo(String url, Properties info)` | Mô tả các thuộc tính cấu hình kết nối driver hỗ trợ |
-| `getMajorVersion()` / `getMinorVersion()` | Thông tin phiên bản của driver |
-| `jdbcCompliant()` | Cho biết driver tự báo có tuân thủ các yêu cầu JDBC compliance tương ứng hay không |
-| `getParentLogger()` | Lấy logger cha theo hợp đồng JDBC, hoặc báo không hỗ trợ tính năng này |
+| `connect(String url, Properties info)` | Attempts to establish a `Connection` using the provided URL and properties; may return `null` if the driver does not recognize the URL |
+| `acceptsURL(String url)` | Checks whether the driver recognizes that JDBC URL type |
+| `getPropertyInfo(String url, Properties info)` | Describes connection configuration properties supported by the driver |
+| `getMajorVersion()` / `getMinorVersion()` | Version information of the driver |
+| `jdbcCompliant()` | Indicates whether the driver self-reports compliance with corresponding JDBC compliance requirements |
+| `getParentLogger()` | Gets the parent logger per the JDBC contract, or reports that this feature is unsupported |
 
-Điểm quan trọng trong `Driver.connect(...)`: nếu URL **không thuộc loại driver xử lý**, driver phải trả về `null` để bộ quản lý có thể thử driver khác. Nếu URL thuộc loại được nhận diện nhưng quá trình kết nối thất bại, driver có thể ném `SQLException`. Không nên hiểu mọi giá trị `null` hoặc mọi `SQLException` là lỗi “thiếu driver” giống nhau.
+An important point in `Driver.connect(...)`: if the URL **is not of a type handled by the driver**, the driver must return `null` so the manager can try another driver. If the URL is of a recognized type but connecting fails, the driver may throw `SQLException`. Do not treat every `null` return or every `SQLException` as the same "missing driver" error.
 
-Driver còn cung cấp các lớp triển khai cụ thể của `Connection`, `Statement`, `ResultSet` và các thành phần khác. Ứng dụng thường chỉ giữ biến theo các **giao diện JDBC chuẩn** để tránh phụ thuộc vào tên lớp triển khai của driver.
+The driver also provides concrete implementation classes for `Connection`, `Statement`, `ResultSet`, and other components. Applications usually hold variables using only **standard JDBC interfaces** to avoid depending on the driver's implementation class names.
 
-### Một hệ thống có thể có nhiều driver
+### A System Can Have Multiple Drivers
 
-Ứng dụng có thể đưa nhiều JDBC driver vào runtime, ví dụ một driver cho PostgreSQL và một driver cho MySQL. Cả hai cùng thực thi `java.sql.Driver` nhưng nhận diện kiểu URL khác nhau:
+An application can include multiple JDBC drivers at runtime, for example one driver for PostgreSQL and one driver for MySQL. Both implement `java.sql.Driver` but recognize different URL formats:
 
 ~~~text
 jdbc:postgresql://localhost:5432/shop
 jdbc:mysql://localhost:3306/shop
 ~~~
 
-Các URL trên chỉ để minh họa; máy chủ, cơ sở dữ liệu, thư viện driver, tài khoản và mạng phải phù hợp thì mới kết nối được. Chuỗi bắt đầu bằng `jdbc:`, sau đó có phần giao thức do driver quy định. **JDBC không áp đặt một cú pháp URL đầy đủ duy nhất cho mọi nhà cung cấp.**
+The URLs above are illustrative only; the server, database, driver library, credentials, and network must match for a connection to succeed. The string starts with `jdbc:`, followed by a subprotocol defined by the driver. **JDBC does not impose a single full URL syntax across all vendors.**
 
-## 3. DriverManager là gì? Những gì lớp này làm
+## 3. What Is DriverManager? What This Class Does
 
-`java.sql.DriverManager` là lớp của Java SE, cung cấp chủ yếu các **phương thức tĩnh**. Các thao tác thường gặp:
+`java.sql.DriverManager` is a Java SE class providing mainly **static methods**. Common operations:
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `DriverManager.getConnection(url)` | Tìm driver phù hợp và yêu cầu mở kết nối bằng thông tin từ URL |
-| `DriverManager.getConnection(url, user, password)` | Tương tự, kèm tên đăng nhập và mật khẩu |
-| `DriverManager.getConnection(url, properties)` | Chuyển các thuộc tính kết nối cho driver |
-| `DriverManager.getDriver(url)` | Tìm driver đã đăng ký có thể nhận diện URL theo khả năng hiển thị với caller |
-| `DriverManager.getDrivers()` | Liệt kê các driver đã đăng ký mà caller có thể truy cập |
-| `DriverManager.registerDriver(driver)` | Đăng ký một đối tượng driver với `DriverManager` |
-| `DriverManager.deregisterDriver(driver)` | Bỏ đăng ký driver; cần thiết trong một số tình huống quản lý vòng đời class loader |
-| `DriverManager.setLoginTimeout(seconds)` | Cấu hình giới hạn thời gian chờ khi cố thiết lập kết nối theo cơ chế DriverManager |
+| `DriverManager.getConnection(url)` | Finds a matching driver and requests opening a connection using info from the URL |
+| `DriverManager.getConnection(url, user, password)` | Same, accompanied by username and password |
+| `DriverManager.getConnection(url, properties)` | Passes connection properties to the driver |
+| `DriverManager.getDriver(url)` | Finds a registered driver that recognizes the URL according to caller visibility |
+| `DriverManager.getDrivers()` | Lists registered drivers accessible to the caller |
+| `DriverManager.registerDriver(driver)` | Registers a driver instance with `DriverManager` |
+| `DriverManager.deregisterDriver(driver)` | Deregisters a driver; needed in certain class loader lifecycle management scenarios |
+| `DriverManager.setLoginTimeout(seconds)` | Configures the wait timeout limit when attempting to establish a connection via DriverManager |
 
-`DriverManager` **không** làm connection pool theo hợp đồng của nó. Mỗi lời gọi `getConnection(...)` yêu cầu tạo/lấy kết nối thông qua driver; không có cơ chế pool chuẩn tự động chỉ vì dùng `DriverManager`. Tương tự, `DriverManager` không quyết định schema SQL, không ánh xạ bản ghi thành đối tượng nghiệp vụ và không quản lý transaction của ứng dụng sau khi đã trả về `Connection`.
+`DriverManager` **does not** perform connection pooling under its contract. Each `getConnection(...)` call requests creating/obtaining a connection through a driver; there is no automatic standard pooling just by using `DriverManager`. Likewise, `DriverManager` does not dictate SQL schemas, map records to business objects, or manage application transactions after returning a `Connection`.
 
-## 4. Điều gì xảy ra khi gọi `DriverManager.getConnection`?
+## 4. What Happens When Calling `DriverManager.getConnection`?
 
-Giả sử ứng dụng gọi:
+Suppose the application calls:
 
 ~~~java
 Connection connection = DriverManager.getConnection(
@@ -102,88 +102,88 @@ Connection connection = DriverManager.getConnection(
 );
 ~~~
 
-Về mặt khái niệm, đường đi là:
+Conceptually, the path is:
 
-1. `DriverManager` xem những driver đã đăng ký và **được phép hiển thị** cho mã gọi, theo cơ chế class loader của Java.
-2. Nó thử lần lượt những driver phù hợp thông qua cơ chế kết nối của `Driver`.
-3. Một driver không nhận diện URL có thể trả `null` từ `connect(...)`; bộ quản lý tiếp tục thử driver khác.
-4. Khi một driver trả về `Connection` không null, `DriverManager` trả kết nối đó cho ứng dụng.
-5. Nếu không có driver nào tạo được kết nối, hoặc xảy ra lỗi kết nối, `getConnection(...)` ném `SQLException`. Thông điệp và SQLState cụ thể phụ thuộc trường hợp/driver.
+1. `DriverManager` inspects registered drivers that are **permitted to be visible** to the calling code, according to Java's class loader rules.
+2. It tries candidate drivers in turn through `Driver`'s connection mechanism.
+3. A driver that does not recognize the URL may return `null` from `connect(...)`; the manager continues trying other drivers.
+4. When a driver returns a non-null `Connection`, `DriverManager` returns that connection to the application.
+5. If no driver creates a connection, or a connection error occurs, `getConnection(...)` throws `SQLException`. The specific message and SQLState depend on the case/driver.
 
-Đây là **mô tả luồng chọn driver**, không phải cam kết rằng `DriverManager` nhất thiết gọi `acceptsURL(...)` trước mỗi lần gọi `connect(...)`. `acceptsURL(...)` là một API riêng để hỏi khả năng nhận URL; việc chọn kết nối của `DriverManager` dựa trên hợp đồng `Driver.connect(...)`.
+This is a **conceptual driver selection flow**, not a guarantee that `DriverManager` necessarily calls `acceptsURL(...)` before every `connect(...)` call. `acceptsURL(...)` is a separate API for querying URL recognition; `DriverManager`'s connection selection relies on the `Driver.connect(...)` contract.
 
 ~~~text
 DriverManager.getConnection(url, props)
     │
-    ├── thử Driver A.connect(url, props)
-    │       └── trả null nếu không nhận URL
+    ├── tries Driver A.connect(url, props)
+    │       └── returns null if URL not recognized
     │
-    ├── thử Driver B.connect(url, props)
-    │       └── trả Connection nếu kết nối thành công
+    ├── tries Driver B.connect(url, props)
+    │       └── returns Connection if connection succeeds
     │
-    └── trả Connection cho ứng dụng
+    └── returns Connection to application
              │
              ├── connection.prepareStatement(...)
              ├── statement.executeQuery()
              └── connection.close()
 ~~~
 
-Nếu nhiều driver cùng nhận một loại URL, driver được thử trước có thể ảnh hưởng kết quả. Vì vậy, các hệ thống hỗ trợ nhiều nguồn dữ liệu nên quản lý cấu hình/driver rõ ràng thay vì dựa vào thứ tự đăng ký tình cờ.
+If multiple drivers recognize the same URL type, whichever driver is tried first can affect the outcome. Therefore, systems supporting multiple data sources should manage configuration/drivers explicitly rather than relying on incidental registration order.
 
-## 5. Java phát hiện driver bằng cách nào?
+## 5. How Does Java Discover Drivers?
 
-### 5.1. Cơ chế tự phát hiện từ JDBC 4.0 (Java 6 trở lên)
+### 5.1. Auto-Discovery Mechanism Since JDBC 4.0 (Java 6 and Later)
 
-Trong môi trường Java hiện đại, JDBC driver thường công bố một **service provider** để Java có thể phát hiện mà không cần gọi `Class.forName(...)` trong mã ứng dụng.
+In modern Java environments, a JDBC driver normally declares a **service provider** so Java can discover it without calling `Class.forName(...)` in application code.
 
-Ở cách đóng gói JAR truyền thống, nhà phát triển driver có thể cung cấp tệp:
+In traditional JAR packaging, the driver vendor can provide the file:
 
 ~~~text
 META-INF/services/java.sql.Driver
 ~~~
 
-Nội dung là tên đầy đủ của lớp triển khai `Driver`, ví dụ:
+Its content is the fully qualified name of the `Driver` implementation class, for example:
 
 ~~~text
 org.postgresql.Driver
 ~~~
 
-Khi driver JAR thực sự có mặt và hiển thị ở runtime, hệ thống phát hiện service của Java/JDBC có thể nạp driver để `DriverManager` sử dụng. Các driver được đóng gói thành module có thể khai báo provider theo cơ chế Java Platform Module System tương ứng.
+When the driver JAR is actually present and visible at runtime, Java/JDBC's service discovery system can load the driver for `DriverManager` to use. Drivers packaged as modules can declare providers using the corresponding Java Platform Module System mechanism.
 
-Điều kiện thực tế là **thư viện driver phải có trong môi trường chạy**. Việc chỉ khai báo import `java.sql.*` hoặc biên dịch thành công không tự đem mã driver của PostgreSQL, MySQL hay một DB cụ thể vào ứng dụng.
+The practical prerequisite is that **the driver library must be present in the runtime environment**. Simply importing `java.sql.*` or compiling successfully does not bring PostgreSQL, MySQL, or a specific DB's driver code into the application.
 
-### 5.2. Vì sao các tài liệu cũ dùng `Class.forName`?
+### 5.2. Why Do Older Documents Use `Class.forName`?
 
-Bạn có thể gặp:
+You may encounter:
 
 ~~~java
-// Kiểu nạp driver thủ công thường thấy trong ví dụ JDBC cũ:
+// Manual driver loading style commonly seen in older JDBC examples:
 Class.forName("org.postgresql.Driver");
 ~~~
 
-Trước thời kỳ tự phát hiện driver phổ biến, việc nạp lớp driver có thể kích hoạt mã khởi tạo của nó để tự đăng ký với `DriverManager`. Với driver JDBC hiện đại được đóng gói đúng, **thường không cần** dòng này.
+Before driver auto-discovery became widespread, loading the driver class triggered its static initializer to register itself with `DriverManager`. With properly packaged modern JDBC drivers, this line **is usually unnecessary**.
 
-`Class.forName(...)` vẫn có thể hữu ích cho trường hợp legacy, driver không có provider metadata hoặc môi trường class loader đặc biệt. Tuy nhiên, nó **không sửa được** tình trạng thiếu driver JAR ở runtime, và không nên được thêm như một “phép thử” thay cho kiểm tra dependency.
+`Class.forName(...)` can still be useful for legacy cases, drivers lacking provider metadata, or special class loader environments. However, it **cannot fix** a missing driver JAR at runtime, and should not be added as a "trial fix" instead of checking dependencies.
 
-> **Phân biệt:** “JDBC driver được tự phát hiện” chỉ nói rằng ứng dụng không phải chủ động gọi tên lớp driver trong trường hợp thông dụng. Nó không có nghĩa Java SE đã tích hợp sẵn driver cho tất cả hệ quản trị cơ sở dữ liệu.
+> **Distinction:** "The JDBC driver is auto-discovered" only means the application does not have to explicitly invoke the driver class name in common cases. It does not mean Java SE ships built-in drivers for every database management system.
 
-### 5.3. Đăng ký và bỏ đăng ký
+### 5.3. Registering and Deregistering
 
-Một số driver hoặc thành phần hạ tầng có thể sử dụng:
+Some drivers or infrastructure components may use:
 
 ~~~java
 DriverManager.registerDriver(myDriver);
-// ... sau đó, khi chủ sở hữu driver kết thúc vòng đời:
+// ... later, when the driver owner's lifecycle ends:
 DriverManager.deregisterDriver(myDriver);
 ~~~
 
-Trong ví dụ, `myDriver` là một đối tượng đã triển khai `java.sql.Driver`. Đăng ký thủ công thường là công việc của thư viện/driver hoặc môi trường tích hợp, **không phải** thao tác mỗi repository cần làm khi khởi tạo.
+In the example, `myDriver` is an instance implementing `java.sql.Driver`. Manual registration is usually the job of a library/driver or integration environment, **not** an operation every repository should perform on initialization.
 
-Trong máy chủ ứng dụng có nhiều class loader và hỗ trợ triển khai lại module (redeploy), một driver vẫn được đăng ký sau khi module hết vòng đời có thể góp phần giữ tham chiếu đến class loader cũ. Việc hủy đăng ký đúng lúc đôi khi cần thiết, nhưng phải thuộc trách nhiệm của thành phần sở hữu driver/class loader, không tùy tiện hủy driver dùng chung bởi thành phần khác.
+In application servers with multiple class loaders supporting module redeployment, a driver left registered after a module's lifecycle ends can keep references to the old class loader. Deregistering at the right time is sometimes necessary, but it must be the responsibility of the component owning the driver/class loader, not arbitrarily deregistering a driver shared by other components.
 
-## 6. Ví dụ dùng DriverManager để truy vấn an toàn
+## 6. Example Using DriverManager for Safe Queries
 
-Ví dụ sau dùng JDBC chuẩn; giả định đã cấu hình driver, cơ sở dữ liệu và bảng `products(id, name)`. Chạy ứng dụng với các biến môi trường `JDBC_URL`, `DB_USER`, `DB_PASSWORD` phù hợp.
+The following example uses standard JDBC; it assumes the driver, database, and `products(id, name)` table are configured. Run the application with appropriate `JDBC_URL`, `DB_USER`, and `DB_PASSWORD` environment variables.
 
 ~~~java
 import java.sql.Connection;
@@ -201,16 +201,16 @@ public class JdbcDriverManagerDemo {
 
         String sql = "SELECT id, name FROM products WHERE id = ?";
 
-        // DriverManager chọn driver; driver tạo đối tượng Connection.
+        // DriverManager selects driver; driver creates Connection object.
         try (Connection connection =
                      DriverManager.getConnection(url, user, password);
              PreparedStatement statement =
                      connection.prepareStatement(sql)) {
 
-            // Dùng tham số, không nối trực tiếp đầu vào vào SQL.
+            // Use parameters, do not concatenate input directly into SQL.
             statement.setLong(1, 42L);
 
-            // Statement của driver trả về ResultSet của driver.
+            // Driver's Statement returns driver's ResultSet.
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
                     long id = rows.getLong("id");
@@ -218,7 +218,7 @@ public class JdbcDriverManagerDemo {
                     System.out.println(id + " - " + name);
                 }
             }
-        } // Đóng ResultSet, PreparedStatement, rồi Connection.
+        } // Closes ResultSet, PreparedStatement, then Connection.
     }
 
     private static String requiredEnv(String name) {
@@ -232,20 +232,20 @@ public class JdbcDriverManagerDemo {
 }
 ~~~
 
-*Ví dụ dùng `String.isBlank()` (Java 11 trở lên), và bảng `products` chỉ là minh họa. Không cần import lớp driver cụ thể trong mã trên; driver tương thích vẫn phải được cung cấp ở runtime.*
+*The example uses `String.isBlank()` (Java 11 or later), and the `products` table is illustrative only. No specific driver class needs to be imported in the code above; a compatible driver must still be provided at runtime.*
 
-Ở đây, mỗi thành phần thực hiện đúng trách nhiệm:
+Here, each component fulfills its proper responsibility:
 
-- **Ứng dụng** chọn URL, SQL, tham số, cách duyệt kết quả và thời điểm đóng tài nguyên.
-- **`DriverManager`** tìm driver phù hợp cho URL và yêu cầu kết nối.
-- **Driver** thiết lập giao tiếp với DB, tạo `Connection` và các đối tượng JDBC phục vụ thực thi SQL.
-- **`try-with-resources`** đóng tài nguyên theo thứ tự ngược lúc khai báo, kể cả khi phát sinh `SQLException`. Mã nguồn không cần tự gọi `DriverManager.deregisterDriver(...)` sau mỗi kết nối.
+- **The application** chooses the URL, SQL, parameters, how to iterate results, and when to close resources.
+- **`DriverManager`** finds a matching driver for the URL and requests a connection.
+- **The driver** establishes communication with the DB and creates `Connection` and the JDBC objects used to execute SQL.
+- **`try-with-resources`** closes resources in reverse declaration order, even when `SQLException` occurs. Application source code does not need to call `DriverManager.deregisterDriver(...)` after every connection.
 
-Khi chuyển sang hệ quản trị khác, phần dùng `Connection`, `PreparedStatement` và `ResultSet` có thể giữ cách viết tương tự. Tuy nhiên, JDBC **không bảo đảm SQL dialect, kiểu dữ liệu, tính năng sinh khóa hay hành vi transaction hoàn toàn giống nhau** giữa mọi DB; cần kiểm tra và điều chỉnh khi chuyển hệ.
+When switching to another DBMS, the code using `Connection`, `PreparedStatement`, and `ResultSet` can keep a similar style. However, JDBC **does not guarantee identical SQL dialects, data types, key generation features, or transaction behaviors** across all DBs; verify and adjust when migrating systems.
 
-## 7. Dùng Properties khi cần truyền thuộc tính driver
+## 7. Using Properties When Passing Driver Properties
 
-Ngoài overload dùng username/password, có thể truyền các thuộc tính kết nối qua `Properties`:
+Besides the username/password overload, connection properties can be passed via `Properties`:
 
 ~~~java
 import java.sql.Connection;
@@ -253,7 +253,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.Properties;
 
-// url, username, password được lấy từ cấu hình an toàn.
+// url, username, password are obtained from secure configuration.
 Properties properties = new Properties();
 properties.setProperty("user", username);
 properties.setProperty("password", password);
@@ -264,13 +264,13 @@ try (Connection connection =
 }
 ~~~
 
-Các khóa `user` và `password` là quy ước thông dụng. Những khóa như cấu hình SSL, connect timeout, socket timeout, application name, encoding... **phụ thuộc driver và tài liệu nhà cung cấp**. Không giả định rằng một thuộc tính đặt được qua driver A sẽ có cùng tên/đơn vị/hành vi với driver B.
+The keys `user` and `password` are common conventions. Keys for SSL configuration, connect timeout, socket timeout, application name, encoding, etc. **depend on the driver and vendor documentation**. Do not assume a property accepted by driver A has the same name, unit, or behavior in driver B.
 
-Tránh in toàn bộ `Properties` hoặc JDBC URL khi chúng có thể chứa mật khẩu/token. `Properties` không tự che dữ liệu bí mật trong log.
+Avoid printing the entire `Properties` or JDBC URL when they may contain passwords/tokens. `Properties` does not automatically mask sensitive data in logs.
 
-## 8. Kiểm tra driver nào đang khả dụng
+## 8. Checking Which Drivers Are Available
 
-Khi debug lỗi “không tìm thấy driver”, có thể liệt kê các driver mà `DriverManager` nhìn thấy từ mã đang chạy:
+When debugging a "no suitable driver" error, you can list the drivers visible to `DriverManager` from the running code:
 
 ~~~java
 import java.sql.Driver;
@@ -292,9 +292,9 @@ while (drivers.hasMoreElements()) {
 }
 ~~~
 
-`getDrivers()` liệt kê các driver **đã đăng ký và được phép hiển thị cho caller**. Do vậy, nếu thiếu driver trong danh sách, nguyên nhân có thể là thiếu dependency runtime, sai cấu hình provider hoặc giới hạn class loader. Đây là thông tin chẩn đoán; không nên sử dụng việc liệt kê driver ở mỗi request nghiệp vụ.
+`getDrivers()` lists drivers that are **registered and permitted to be visible to the caller**. Thus, if a driver is missing from the list, the cause may be a missing runtime dependency, misconfigured provider metadata, or class loader isolation. This is diagnostic information; do not enumerate drivers on every business request.
 
-Có thể kiểm tra driver nhận URL:
+You can check which driver accepts a URL:
 
 ~~~java
 import java.sql.Driver;
@@ -311,22 +311,22 @@ try {
 }
 ~~~
 
-Tìm được một driver nhận URL **không chứng minh** DB đã hoạt động, tài khoản hợp lệ hay mạng thông suốt. `getDriver(url)` kiểm tra khả năng nhận diện URL chứ không mở một kết nối.
+Finding a driver that accepts the URL **does not prove** the DB is running, credentials are valid, or the network is reachable. `getDriver(url)` checks URL recognition without opening a connection.
 
-## 9. So sánh DriverManager và DataSource
+## 9. Comparing DriverManager and DataSource
 
-`DriverManager` là một cách trực tiếp để lấy `Connection`. Trong ứng dụng chạy lâu, nhất là server có nhiều yêu cầu đồng thời, thông thường dùng **`javax.sql.DataSource`**.
+`DriverManager` is a direct way to obtain a `Connection`. In long-running applications, especially servers handling many concurrent requests, **`javax.sql.DataSource`** is normally used.
 
-| Tiêu chí | `DriverManager` | `DataSource` |
+| Criterion | `DriverManager` | `DataSource` |
 | --- | --- | --- |
-| Lấy kết nối | Gọi phương thức tĩnh `getConnection(...)` | Gọi `dataSource.getConnection()` trên đối tượng cấu hình/inject |
-| Nguồn cấu hình | Truyền URL, credentials và properties mỗi lần hoặc qua lớp tiện ích | Cấu hình tập trung trong một đối tượng |
-| Connection pool | Không cung cấp pool theo hợp đồng chuẩn | Có thể được triển khai bằng pool, ví dụ HikariCP; interface `DataSource` tự nó không bắt buộc pooling |
-| Dùng trong thử nghiệm/CLI nhỏ | Dễ bắt đầu | Có thể không cần |
-| Dùng trong ứng dụng server | Cần tự quản lý cấu hình và vòng đời | Thường thuận tiện hơn cho DI, pool, quan sát hoạt động và vận hành |
-| Thực thi SQL | Trả `Connection` để dùng JDBC API | Cũng trả `Connection` để dùng JDBC API |
+| Obtaining a connection | Call static `getConnection(...)` | Call `dataSource.getConnection()` on a configured/injected object |
+| Configuration source | Pass URL, credentials, and properties each time or via a utility class | Centralized configuration in one object |
+| Connection pool | Does not provide pooling under standard contract | Can be backed by a pool, e.g., HikariCP; the `DataSource` interface itself does not mandate pooling |
+| Use in experiments/small CLIs | Easy to start | May not be needed |
+| Use in server applications | Requires manual configuration and lifecycle management | Usually better suited for DI, pooling, observability, and operations |
+| Executing SQL | Returns `Connection` to use JDBC API | Also returns `Connection` to use JDBC API |
 
-Ví dụ ở lớp repository nhận sẵn một `DataSource`:
+Example in a repository class receiving an existing `DataSource`:
 
 ~~~java
 import java.sql.Connection;
@@ -359,24 +359,24 @@ public final class ProductRepository {
 }
 ~~~
 
-`ProductRepository` không cần biết driver được tìm bằng cách nào hoặc pool được tạo ra sao. Tầng cấu hình ứng dụng cung cấp một `DataSource` phù hợp; repository chỉ sử dụng `Connection`. Với `DataSource` có pool, gọi `connection.close()` thường trả kết nối logic về pool; ứng dụng vẫn cần **đóng kết nối** tại ranh giới sở hữu của mỗi thao tác.
+`ProductRepository` does not need to know how the driver is located or how the pool is created. The application's configuration layer supplies a suitable `DataSource`; the repository just uses `Connection`. With a pooled `DataSource`, calling `connection.close()` normally returns the logical connection to the pool; the application still needs to **close the connection** at the ownership boundary of each operation.
 
-Không nhầm `DriverManager` với `DataSource`: cả hai đều dẫn đến `Connection`, nhưng chúng là **hai API khởi tạo/lấy kết nối khác nhau**. Một `DataSource` do driver cung cấp có thể tạo kết nối trực tiếp, còn một pool `DataSource` dùng driver/hạ tầng kết nối phía dưới để quản lý tái sử dụng.
+Do not confuse `DriverManager` with `DataSource`: both lead to a `Connection`, but they are **two different connection initialization/acquisition APIs**. A driver-provided `DataSource` may create connections directly, whereas a pooled `DataSource` uses an underlying driver/connection infrastructure to manage reuse.
 
-## 10. Phân biệt ba nhóm lỗi phổ biến
+## 10. Distinguishing Three Common Error Groups
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Causes | How to Check |
 | --- | --- | --- |
-| `No suitable driver found for jdbc:...` | Thiếu driver ở runtime, URL không đúng loại, provider không được phát hiện, driver bị ẩn bởi class loader | Kiểm tra dependency, tên URL, `DriverManager.getDrivers()`, cách đóng gói/chạy ứng dụng |
-| Driver phù hợp nhưng `getConnection(...)` lỗi | DB không chạy, DNS/mạng, sai tài khoản, sai tên database, TLS, timeout... | Xem `SQLException`, SQLState, vendor code, log driver/DB và kết nối mạng |
-| Đã có `Connection` nhưng SQL thất bại | SQL sai, bảng/cột không tồn tại, thiếu quyền, vi phạm ràng buộc, deadlock, timeout truy vấn | Kiểm tra câu SQL, quyền/schema, transaction và lỗi trả từ driver |
+| `No suitable driver found for jdbc:...` | Missing driver at runtime, wrong URL scheme, provider not discovered, driver hidden by class loader | Check dependencies, URL syntax, `DriverManager.getDrivers()`, packaging/execution setup |
+| Driver matches but `getConnection(...)` fails | DB down, DNS/network, wrong credentials, wrong database name, TLS, timeout... | Inspect `SQLException`, SQLState, vendor code, driver/DB logs, and network connectivity |
+| `Connection` obtained but SQL fails | Invalid SQL, missing table/column, insufficient privileges, constraint violation, deadlock, query timeout | Inspect SQL statement, privileges/schema, transaction, and error returned by driver |
 
-Ví dụ xử lý và ghi thông tin lỗi có cấu trúc:
+Example of structured error handling and logging:
 
 ~~~java
 try (Connection connection =
              DriverManager.getConnection(url, user, password)) {
-    // Sử dụng connection.
+    // Use connection.
 } catch (SQLException error) {
     System.err.println("SQLState: " + error.getSQLState());
     System.err.println("Vendor error code: " + error.getErrorCode());
@@ -384,36 +384,36 @@ try (Connection connection =
 }
 ~~~
 
-Thông điệp `SQLException` có thể chứa thông tin hạ tầng; khi đưa vào log tập trung cần tránh lộ dữ liệu kết nối nhạy cảm. `DriverManager.setLoginTimeout(...)` quản lý giới hạn của giai đoạn mở kết nối qua DriverManager, **không** tương đương với `Statement.setQueryTimeout(...)`, vốn giới hạn thời gian thực thi câu lệnh. Trong hệ thống pool, timeout **mượn connection** thường còn là một giới hạn riêng.
+`SQLException` messages may contain infrastructure details; when forwarding to centralized logs, avoid exposing sensitive connection data. `DriverManager.setLoginTimeout(...)` governs the timeout limit for opening a connection via DriverManager, which is **not** equivalent to `Statement.setQueryTimeout(...)`, which limits statement execution time. In pooled systems, **connection borrow** timeout is also typically a separate limit.
 
-### Những sai lầm hay gặp
+### Common Mistakes
 
-- Gọi `Class.forName(...)` rồi tin rằng đã đủ cấu hình: JAR vẫn phải có trong runtime, URL và thông tin kết nối phải chính xác.
-- Cho rằng `DriverManager` tự quản lý pool hoặc tự đóng `Connection` sau một câu lệnh: ứng dụng phải đóng đúng vòng đời, tốt nhất qua `try-with-resources`.
-- Nối chuỗi đầu vào người dùng vào SQL: dùng `PreparedStatement` và tham số `?`, không dựa vào DriverManager để ngăn SQL injection.
-- Giữ một `Connection` toàn cục rồi chia sẻ cho nhiều luồng: vòng đời, transaction và hỗ trợ concurrent access phải được thiết kế rõ; trong server, nên cho từng thao tác mượn kết nối từ `DataSource`.
-- Nhầm lỗi thiếu driver với lỗi DB không phản hồi: lần lượt kiểm tra driver hiện diện, URL được nhận diện và việc thiết lập kết nối vật lý.
+- Calling `Class.forName(...)` and believing configuration is complete: the JAR must still exist at runtime, and the URL and connection details must be accurate.
+- Assuming `DriverManager` manages a pool automatically or closes `Connection` after one statement: the application must close its lifecycle properly, ideally via `try-with-resources`.
+- Concatenating user input into SQL strings: use `PreparedStatement` and `?` parameters; do not rely on DriverManager to prevent SQL injection.
+- Keeping a global `Connection` and sharing it across multiple threads: lifecycle, transactions, and concurrent access support must be explicitly designed; in servers, let each operation borrow a connection from `DataSource`.
+- Confusing a missing driver error with an unresponsive DB error: check driver presence, URL recognition, and physical connection establishment in order.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Vì sao cùng đoạn Java dùng `Connection` và `PreparedStatement` có thể chạy với nhiều hệ quản trị?
+**Question 1.** Why can the same Java code using `Connection` and `PreparedStatement` run against multiple DBMSs?
 
-Vì ứng dụng lập trình theo **giao diện JDBC chung**. Mỗi driver triển khai cách giao tiếp với DB của mình. Dù vậy, SQL dialect và các tính năng vendor-specific vẫn có thể cần thay đổi.
+Because the application programs against **common JDBC interfaces**. Each driver implements communication with its own DB. Even so, SQL dialects and vendor-specific features may still require adjustments.
 
-**Câu 2.** `DriverManager.getConnection(...)` có chạy SQL để trả một `ResultSet` không?
+**Question 2.** Does `DriverManager.getConnection(...)` execute SQL to return a `ResultSet`?
 
-Không. Nó tìm driver và yêu cầu một `Connection`. Ứng dụng tạo `Statement` hoặc `PreparedStatement` từ kết nối rồi thực thi SQL.
+No. It finds a driver and requests a `Connection`. The application creates `Statement` or `PreparedStatement` from the connection and then executes SQL.
 
-**Câu 3.** Trong Java hiện đại, bắt buộc gọi `Class.forName("...Driver")` trước khi kết nối?
+**Question 3.** In modern Java, is calling `Class.forName("...Driver")` mandatory before connecting?
 
-Không, nếu JDBC driver được đóng gói và phát hiện đúng qua cơ chế service provider. Vẫn phải có thư viện driver ở runtime; một số môi trường legacy/class loader đặc biệt có thể cần xử lý riêng.
+No, if the JDBC driver is packaged and discovered properly via the service provider mechanism. The driver library must still be present at runtime; certain legacy/special class loader environments may require special handling.
 
-**Câu 4.** Vì sao `getDriver(url)` thành công mà `getConnection(url, ...)` vẫn thất bại?
+**Question 4.** Why can `getDriver(url)` succeed while `getConnection(url, ...)` still fails?
 
-Vì nhận diện URL khác với thiết lập kết nối thực tế. Máy chủ DB, mạng, credentials, TLS hoặc cấu hình có thể sai.
+Because recognizing a URL is different from establishing an actual connection. The DB server, network, credentials, TLS, or configuration may be wrong.
 
-**Câu 5.** Dùng `DataSource` có đồng nghĩa chắc chắn có connection pool?
+**Question 5.** Does using `DataSource` guarantee there is a connection pool?
 
-Không. `DataSource` là interface cho việc lấy kết nối; chỉ một số triển khai có cơ chế pooling. HikariCP là ví dụ của thư viện cung cấp pool.
+No. `DataSource` is an interface for obtaining connections; only some implementations provide pooling. HikariCP is an example of a library providing a pool.
 
-**Điểm cần nhớ:** `Driver` triển khai giao thức làm việc với hệ quản trị cơ sở dữ liệu; `DriverManager` tìm driver thích hợp và xin `Connection`; ứng dụng sử dụng các giao diện JDBC để thực thi SQL và đóng tài nguyên. Với Java hiện đại, driver thường được phát hiện tự động nếu JAR và metadata được đóng gói đúng; trong ứng dụng server, `DataSource` là điểm cấu hình kết nối thường phù hợp hơn.
+**Key takeaway:** `Driver` implements the protocol for working with a database management system; `DriverManager` finds an appropriate driver and requests a `Connection`; the application uses JDBC interfaces to execute SQL and close resources. In modern Java, drivers are usually auto-discovered if the JAR and metadata are packaged properly; in server applications, `DataSource` is generally the better connection configuration entry point.

@@ -1,26 +1,26 @@
-# Truyền Map và xác định tên khóa được sử dụng
+# Passing a Map and Determining Which Key Names Are Used
 
-## 1. Map là một hợp đồng đầu vào của Mapper
+## 1. A Map Is an Input Contract for the Mapper
 
-Trong module **MYBATIS**, ứng dụng Java chủ động viết SQL và dùng MyBatis để bind tham số, ánh xạ kết quả về đối tượng một cách nhất quán. Khi truyền `Map` vào Mapper, mỗi khóa là một phần của hợp đồng giữa mã Java và biểu thức tham số trong SQL.
+In the **MYBATIS** module, Java applications write SQL directly and use MyBatis to bind parameters and map results back to objects consistently. When passing a `Map` into a Mapper, every key is part of the contract between Java code and parameter expressions in SQL.
 
-Bài học thuộc chương **Tham số**, tập trung vào câu hỏi: biểu thức như `#{tenantId}`, `#{filters.status}` hoặc `#{filters.customer.id}` thực sự tìm giá trị ở đâu?
+This lesson belongs to the **Parameters** chapter and focuses on the question: where do expressions such as `#{tenantId}`, `#{filters.status}`, or `#{filters.customer.id}` actually look up their values?
 
-Map thuận tiện khi có tập bộ lọc linh hoạt hoặc đầu vào được xây dựng theo điều kiện. Tuy nhiên, nó không có cùng khả năng kiểm tra tên field và kiểu dữ liệu ở thời điểm biên dịch như một lớp tham số chuyên biệt. Đặt sai khóa có thể gây lỗi, tạo giá trị `null` hoặc khiến điều kiện SQL động không được sinh ra.
+A `Map` is convenient when you have a flexible set of filters or inputs built conditionally. However, it does not offer the same compile-time checking for field names and data types as a dedicated parameter class. Misspelling a key can cause errors, produce `null` values, or prevent a dynamic SQL condition from being generated.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Phân biệt Map truyền trực tiếp và Map được đặt tên bằng `@Param`.
-- Viết biểu thức tham số khớp chính xác cấu trúc đầu vào.
-- Phân biệt khóa không tồn tại, giá trị `null` và chuỗi rỗng.
-- Kiểm tra kiểu giá trị, tham số bắt buộc và phạm vi dữ liệu trước khi gọi Mapper.
-- Giữ an toàn khi Map được dùng cùng SQL động, danh sách và cập nhật từng phần.
+- Distinguish between a `Map` passed directly and a `Map` named with `@Param`.
+- Write parameter expressions that match the exact input structure.
+- Distinguish between a missing key, a `null` value, and an empty string.
+- Validate value types, required parameters, and data ranges before calling the Mapper.
+- Stay safe when using a `Map` with dynamic SQL, lists, and partial updates.
 
-Các nguyên tắc này tiếp tục áp dụng khi có TypeHandler, giao dịch, cache, batch hoặc tích hợp Spring Boot; những thành phần đó không tự sửa một hợp đồng khóa Map sai.
+These principles still apply when using `TypeHandler`s, transactions, caching, batching, or Spring Boot integration; none of those components automatically fix an incorrect `Map` key contract.
 
-## 2. Quy tắc tên quan trọng nhất
+## 2. The Most Important Naming Rule
 
-Xét một Map:
+Consider a `Map`:
 
 ```java
 Map<String, Object> filters = new HashMap<>();
@@ -28,23 +28,23 @@ filters.put("tenantId", 10L);
 filters.put("status", "PAID");
 ```
 
-Tên biến Java là `filters`, nhưng tên biến không tự trở thành tiền tố trong mọi trường hợp. Cần đọc chữ ký Mapper để biết ngữ cảnh tham số:
+The Java variable name is `filters`, but a variable name does not automatically become a prefix in every case. You must read the Mapper signature to know the parameter context:
 
-| Chữ ký Mapper | Biểu thức điển hình |
+| Mapper Signature | Typical Expressions |
 | --- | --- |
 | `findIds(Map<String, Object> filters)` | `#{tenantId}`, `#{status}` |
 | `findIds(@Param("filters") Map<String, Object> filters)` | `#{filters.tenantId}`, `#{filters.status}` |
-| `findIds(@Param("tenantId") long tenantId, @Param("filters") Map<String, Object> filters)` | `#{tenantId}` và `#{filters.status}` |
+| `findIds(@Param("tenantId") long tenantId, @Param("filters") Map<String, Object> filters)` | `#{tenantId}` and `#{filters.status}` |
 
-Bảng xét Mapper gọi theo cơ chế thông thường với Map đầu vào như trên. Không lấy các tên tự sinh như `param1` làm hợp đồng chính nếu có thể khai báo tên tường minh bằng `@Param`.
+The table covers Mappers invoked in the standard way with the `Map` input above. Do not rely on auto-generated names such as `param1` as your primary contract when you can declare explicit names with `@Param`.
 
-Một câu hỏi hiệu quả khi gặp lỗi bind là:
+An effective question to ask when hitting a binding error is:
 
-> Ở gốc của ngữ cảnh tham số, ta đang có chính Map đầu vào hay một cấu trúc chứa Map đó dưới tên đã khai báo?
+> At the root of the parameter context, do we have the input `Map` itself, or a structure holding that `Map` under a declared name?
 
-## 3. Một Map duy nhất không có @Param
+## 3. A Single Map Without @Param
 
-### 3.1. Mapper interface
+### 3.1. Mapper Interface
 
 ```java
 public interface RawOrderMapper {
@@ -52,9 +52,9 @@ public interface RawOrderMapper {
 }
 ```
 
-Các kiểu `List`, `Map` thuộc `java.util`. Giả sử namespace XML khớp tên đầy đủ của interface và Mapper đã được đăng ký.
+`List` and `Map` belong to `java.util`. Assume the XML namespace matches the fully qualified interface name and the Mapper is registered.
 
-### 3.2. Giá trị đầu vào
+### 3.2. Input Values
 
 ```java
 Map<String, Object> parameters = new HashMap<>();
@@ -63,7 +63,7 @@ parameters.put("status", "PAID");
 List<Long> ids = mapper.findIds(parameters);
 ```
 
-### 3.3. SQL tương ứng
+### 3.3. Corresponding SQL
 
 ```xml
 <select id="findIds" resultType="long">
@@ -75,15 +75,15 @@ List<Long> ids = mapper.findIds(parameters);
 </select>
 ```
 
-Map được dùng làm đối tượng tham số trực tiếp. Biểu thức `#{status}` tìm giá trị dưới khóa `status`.
+The `Map` is used directly as the parameter object. The expression `#{status}` looks up the value under the key `status`.
 
-Không viết `#{parameters.status}` chỉ vì biến trong interface có tên `parameters`. Trong trường hợp một Map không có `@Param` này, tên biến Java không tự tạo một lớp bao tên `parameters` quanh các entry.
+Do not write `#{parameters.status}` just because the interface parameter is named `parameters`. In this single-Map case without `@Param`, the Java variable name does not wrap the entries in an extra `parameters` layer.
 
-Các thiết lập giữ tên tham số của trình biên dịch hoặc `useActualParamName` không phải lý do để bỏ qua quy tắc cấu trúc đầu vào cụ thể. Khi muốn có tiền tố rõ ràng, khai báo `@Param` và dùng đúng tiền tố đó.
+Compiler settings that retain parameter names or `useActualParamName` are no reason to ignore the rules of the concrete input structure. When you want an explicit prefix, declare `@Param` and use that exact prefix.
 
-## 4. Map được đặt tên bằng @Param
+## 4. A Map Named with @Param
 
-### 4.1. Mapper interface
+### 4.1. Mapper Interface
 
 ```java
 package example.mybatis;
@@ -97,18 +97,18 @@ public interface OrderSearchMapper {
 }
 ```
 
-### 4.2. Cấu trúc cần hình dung
+### 4.2. Structure to Visualize
 
 ```text
-Ngữ cảnh tham số Mapper
+Mapper parameter context
   └─ filters
       ├─ tenantId → 10L
       └─ status   → "PAID"
 ```
 
-Tên `filters` đến từ `@Param("filters")`, không phải một khóa bạn bắt buộc tự thêm vào Map đầu vào.
+The name `filters` comes from `@Param("filters")`, not a key you are forced to insert inside the input `Map`.
 
-### 4.3. SQL phải dùng đường dẫn có tiền tố
+### 4.3. SQL Must Use the Prefixed Path
 
 ```xml
 <select id="searchIds" resultType="long">
@@ -120,7 +120,7 @@ Tên `filters` đến từ `@Param("filters")`, không phải một khóa bạn 
 </select>
 ```
 
-Caller vẫn truyền trực tiếp Map có các entry `tenantId` và `status`:
+The caller still passes the `Map` containing `tenantId` and `status` entries directly:
 
 ```java
 Map<String, Object> filters = new HashMap<>();
@@ -129,13 +129,13 @@ filters.put("status", "PAID");
 List<Long> ids = mapper.searchIds(filters);
 ```
 
-Không thêm một entry `filters` chứa chính Map đó chỉ để bắt chước tiền tố. Nếu tự tạo thêm một tầng bao, cấu trúc dữ liệu sẽ khác và đường dẫn SQL cũng phải khác theo.
+Do not add an extra `filters` entry containing the `Map` itself just to mimic the prefix. If you add an extra wrapping layer manually, the data structure changes and the SQL path would have to change with it.
 
-Nếu đổi annotation thành `@Param("criteria")`, phải đổi các biểu thức thành `#{criteria.tenantId}`, `#{criteria.status}` và các biểu thức SQL động tương ứng. Không chỉ đổi phần `#{...}` mà quên phần `test` của `<if>`.
+If you change the annotation to `@Param("criteria")`, you must change the expressions to `#{criteria.tenantId}`, `#{criteria.status}`, and update the corresponding dynamic SQL expressions. Do not update only `#{...}` while forgetting the `test` attributes of `<if>` tags.
 
-## 5. Nhiều tham số và một Map
+## 5. Multiple Parameters and a Map
 
-Ví dụ đưa tenant bắt buộc ra ngoài Map:
+Example moving the required tenant outside the `Map`:
 
 ```java
 List<Long> searchIds(
@@ -157,20 +157,20 @@ SQL:
 </select>
 ```
 
-Các entry của `filters` không tự được nhập chung vào gốc ngữ cảnh. Nếu Map cũng có một entry tên `tenantId`, thì:
+The entries of `filters` are not merged into the root context. If the `Map` also contains an entry named `tenantId`, then:
 
 ```text
-#{tenantId}          → tham số tenantId bên ngoài
-#{filters.tenantId}  → entry tenantId bên trong Map
+#{tenantId}          → the outer tenantId parameter
+#{filters.tenantId}  → the tenantId entry inside the Map
 ```
 
-Đây là hai đường dẫn khác nhau. Tránh giữ hai bản của cùng một dữ liệu bắt buộc nếu không có mục đích rõ ràng, vì chúng có thể mâu thuẫn.
+These are two different paths. Avoid keeping two copies of the same required piece of data without a clear purpose, as they can contradict each other.
 
-Tách tenant khỏi Map bộ lọc cũng giúp thể hiện rằng tenant là đầu vào bắt buộc. Tuy nhiên, giá trị đó vẫn phải đến từ ngữ cảnh và quy tắc truy cập phù hợp, không mặc định tin mọi dữ liệu client gửi lên.
+Separating `tenantId` from the filter `Map` also makes it clear that `tenantId` is a required input. Still, that value must come from an authorized context and access rules, rather than blindly trusting whatever a client sends.
 
-## 6. Tên khóa phải khớp, không được tự chuẩn hóa
+## 6. Key Names Must Match Exactly and Are Not Normalized Automatically
 
-Với `HashMap<String, Object>` thông thường, các khóa sau khác nhau:
+With a standard `HashMap<String, Object>`, the following keys are all distinct:
 
 ```text
 status
@@ -180,28 +180,28 @@ orderStatus
 order_status
 ```
 
-Nếu Java dùng:
+If Java code does:
 
 ```java
 filters.put("order_status", "PAID");
 ```
 
-thì biểu thức theo cấu trúc đó phải tham chiếu đúng khóa, chẳng hạn `#{filters.order_status}`. Viết `#{filters.orderStatus}` không tự chuyển khóa snake_case sang camelCase.
+then expressions for that structure must reference the exact key, such as `#{filters.order_status}`. Writing `#{filters.orderStatus}` does not automatically convert a `snake_case` key to `camelCase`.
 
-Thiết lập như `mapUnderscoreToCamelCase` liên quan đến ánh xạ kết quả theo cơ chế của MyBatis, không phải một bộ đổi tên tự động cho mọi entry của Map đầu vào.
+Settings such as `mapUnderscoreToCamelCase` relate to MyBatis result mapping mechanisms, not an automatic key renamer for every entry in an input `Map`.
 
-Quy ước thực hành thuận tiện:
+Practical naming conventions:
 
-- Dùng khóa String có tên đơn giản, nhất quán, chẳng hạn `tenantId`, `minTotal`, `customer`.
-- Không dùng khoảng trắng, dấu chấm hoặc dấu ngoặc trong tên khóa nếu không có yêu cầu đặc biệt.
-- Dành dấu chấm cho đường dẫn cấu trúc lồng nhau.
-- Với hợp đồng được dùng nhiều nơi, cân nhắc hằng số tên khóa hoặc một lớp tham số chuyên biệt.
+- Use simple, consistent `String` key names such as `tenantId`, `minTotal`, and `customer`.
+- Avoid spaces, dots, or brackets in key names unless there is a special requirement.
+- Reserve dots for nested structural paths.
+- For contracts reused in multiple places, consider key-name constants or a dedicated parameter class.
 
-Không đặt tên khóa phụ thuộc vào thứ tự `put`. MyBatis không quyết định giá trị của `#{status}` bằng entry thứ hai hay thứ ba trong Map.
+Do not rely on `put` insertion order for key naming. MyBatis does not resolve `#{status}` by picking the second or third entry in the `Map`.
 
-## 7. Map lồng nhau và đường dẫn thuộc tính
+## 7. Nested Maps and Property Paths
 
-Tạo đầu vào:
+Creating the input:
 
 ```java
 Map<String, Object> customer = new HashMap<>();
@@ -212,27 +212,27 @@ filters.put("tenantId", 10L);
 filters.put("customer", customer);
 ```
 
-Với chữ ký có `@Param("filters")`, đường dẫn:
+With a signature having `@Param("filters")`, the path:
 
 ```xml
 #{filters.customer.id}
 ```
 
-được hiểu theo cấu trúc:
+is interpreted structurally as:
 
 ```text
-filters → entry customer → entry id → 901L
+filters → customer entry → id entry → 901L
 ```
 
-Không tương đương với việc tạo một entry phẳng:
+It is not equivalent to creating a flat entry:
 
 ```java
 filters.put("customer.id", 901L);
 ```
 
-Biểu thức có dấu chấm thường thể hiện điều hướng qua cấu trúc; không nên dùng tên khóa phẳng có dấu chấm rồi kỳ vọng mọi cơ chế truy cập sẽ hiểu nó như một khóa literal.
+Dotted expressions normally represent navigation through nested structures; do not use flat keys containing dots and expect every access mechanism to treat them as literal keys.
 
-Nếu `customer` có thể vắng mặt, điều kiện động cần phản ánh điều đó:
+If `customer` may be absent, dynamic conditions must reflect that:
 
 ```xml
 <if test="filters.customer != null and filters.customer.id != null">
@@ -240,63 +240,63 @@ Nếu `customer` có thể vắng mặt, điều kiện động cần phản án
 </if>
 ```
 
-Không giả định mọi đường dẫn lồng nhau với phần tử trung gian null đều được xử lý giống nhau trong mọi biểu thức. Kiểm tra cấu trúc và hợp đồng null ngay ở ranh giới đầu vào giúp giảm các tình huống khó đoán.
+Do not assume every nested path with a `null` intermediate element is handled identically across all expressions. Checking structure and null contracts at the input boundary reduces surprises.
 
-## 8. Khóa thiếu, null và chuỗi rỗng là ba trạng thái
+## 8. Missing Key, Null, and Empty String Are Three Different States
 
 ```java
 Map<String, Object> values = new HashMap<>();
-// Không có entry phone.
+// No phone entry.
 
 values.put("phone", null);
-// Có entry phone, giá trị null.
+// Has phone entry with null value.
 
 values.put("phone", "");
-// Có entry phone, giá trị chuỗi rỗng.
+// Has phone entry with empty string value.
 ```
 
-Với Java Map:
+With a Java `Map`:
 
 ```java
 values.get("phone");
 values.containsKey("phone");
 ```
 
-`get` có thể trả `null` cho cả trường hợp khóa thiếu và trường hợp khóa tồn tại với giá trị null. `containsKey` giúp phân biệt hai trạng thái đó.
+`get` returns `null` for both a missing key and a key present with a `null` value. `containsKey` distinguishes those two states.
 
-### 8.1. Không phải khóa thiếu nào cũng gây Parameter not found
+### 8.1. Not Every Missing Key Causes "Parameter Not Found"
 
-Cần phân biệt hai tầng:
+Distinguish two layers:
 
-- Một `HashMap` đầu vào thông thường có thể trả `null` khi truy cập khóa không tồn tại. Khi bind, giá trị có thể thành `NULL` hoặc gây lỗi kiểu theo cấu hình/driver.
-- Cấu trúc tham số do MyBatis tạo để quản lý các tên như `@Param` có thể báo lỗi khi tên ở tầng đó không tồn tại.
+- An ordinary input `HashMap` may simply return `null` when an absent key is accessed. When bound, the value may become `NULL` or raise a type error depending on configuration and driver.
+- The parameter structure MyBatis builds to manage `@Param` names may throw an error when a top-level name does not exist.
 
-Ví dụ với `@Param("filters")`:
+For example, with `@Param("filters")`:
 
 ```text
-#{status}          → sai tầng nếu chỉ có tên filters ở gốc
-#{filters.status}  → đúng tầng; entry status vẫn có thể thiếu
+#{status}          → wrong layer if only the name filters exists at root
+#{filters.status}  → right layer; the status entry inside can still be missing
 ```
 
-Sai tiền tố có thể gây lỗi rõ ràng, trong khi sai một khóa bên trong Map lại có thể thành null hoặc khiến nhánh `<if>` bị bỏ qua. Không dùng việc “không thấy ngoại lệ” để kết luận tất cả khóa đã đúng.
+A wrong prefix may produce a clear error, while a wrong key inside the `Map` may silently evaluate to `null` or cause an `<if>` branch to be skipped. Never conclude all keys are right just because no exception was thrown.
 
-### 8.2. NULL trong SQL không phải phép so sánh thông thường
+### 8.2. NULL in SQL Is Not an Ordinary Comparison
 
 ```xml
 AND status = #{filters.status,jdbcType=VARCHAR}
 ```
 
-Nếu giá trị là null, bind đúng kiểu JDBC không biến điều kiện trên thành `status IS NULL`. SQL có ngữ nghĩa riêng cho NULL.
+If the value is `null`, binding with the proper JDBC type does not turn the condition into `status IS NULL`. SQL has distinct semantics for `NULL`.
 
-Nếu nghiệp vụ cần tìm các dòng có cột NULL, phải thể hiện nhánh `IS NULL` một cách có chủ đích. Nếu null có nghĩa “bỏ bộ lọc”, dùng điều kiện động để bỏ cả mệnh đề đó.
+If business logic needs rows where the column is `NULL`, write an intentional `IS NULL` branch. If `null` means "omit the filter," use dynamic SQL to omit the entire clause.
 
-### 8.3. Chuỗi rỗng cần hợp đồng riêng
+### 8.3. Empty Strings Need Their Own Contract
 
-Quy định rõ chuỗi rỗng có bị từ chối, được chuẩn hóa thành không lọc hay là một giá trị cần tìm. Không để mỗi Mapper tự xử lý một cách khác nhau chỉ vì Map cho phép mọi giá trị.
+Specify explicitly whether an empty string should be rejected, normalized to "no filter," or treated as a literal value to search for. Do not let each Mapper handle it differently just because a `Map` accepts arbitrary values.
 
-## 9. Ví dụ đầy đủ: Map bộ lọc tìm mã đơn hàng
+## 9. Complete Example: Filter Map for Finding Order IDs
 
-Ví dụ dùng PostgreSQL và một bảng `orders` có các cột:
+This example uses PostgreSQL and an `orders` table with columns:
 
 ```text
 id            BIGINT
@@ -306,22 +306,22 @@ id            BIGINT
  total_amount NUMERIC
 ```
 
-Các tên cột biểu diễn lược đồ cần có trong dự án thực hành; cấu hình kết nối, dữ liệu thử và đăng ký Mapper phải được chuẩn bị trước. Phần dưới tập trung vào hợp đồng Map, không xây dựng lại toàn bộ ứng dụng.
+The column names represent the schema needed in a practice project; connection configuration, test data, and Mapper registration must be prepared beforehand. The following focuses on the `Map` contract rather than building an entire application.
 
-### 9.1. Hợp đồng khóa
+### 9.1. Key Contract
 
-| Khóa dưới filters | Kiểu Java dự kiến | Bắt buộc | Ý nghĩa |
+| Key Under `filters` | Expected Java Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `tenantId` | `Long` | Có | Giới hạn phạm vi tenant |
-| `limit` | `Integer` | Có | Giới hạn số dòng của một lần đọc |
-| `status` | `String` | Không | Một trạng thái được hỗ trợ |
-| `minTotal` | `BigDecimal` | Không | Tổng tiền tối thiểu, không âm |
-| `customer` | `Map<String, Object>` | Không | Nhóm thông tin khách hàng |
-| `customer.id` | `Long` trong Map customer | Khi có customer | Mã khách hàng dương |
+| `tenantId` | `Long` | Yes | Restricts tenant scope |
+| `limit` | `Integer` | Yes | Maximum rows in a single read |
+| `status` | `String` | No | A supported order status |
+| `minTotal` | `BigDecimal` | No | Minimum total amount, non-negative |
+| `customer` | `Map<String, Object>` | No | Customer information group |
+| `customer.id` | `Long` inside `customer` Map | When `customer` is present | Positive customer ID |
 
-Dòng `customer.id` mô tả đường dẫn, không phải một khóa phẳng chứa dấu chấm.
+The row `customer.id` describes a path, not a flat key containing a dot.
 
-### 9.2. Tạo Map qua một hàm có kiểm tra
+### 9.2. Creating the Map via a Validating Factory
 
 ```java
 package example.mybatis;
@@ -341,16 +341,16 @@ public final class OrderFilterFactory {
             BigDecimal minTotal,
             Long customerId) {
         if (tenantId <= 0) {
-            throw new IllegalArgumentException("tenantId phải dương");
+            throw new IllegalArgumentException("tenantId must be positive");
         }
         if (limit < 1 || limit > 200) {
-            throw new IllegalArgumentException("limit phải nằm trong 1..200");
+            throw new IllegalArgumentException("limit must be between 1 and 200");
         }
         if (minTotal != null && minTotal.signum() < 0) {
-            throw new IllegalArgumentException("minTotal không được âm");
+            throw new IllegalArgumentException("minTotal cannot be negative");
         }
         if (customerId != null && customerId <= 0) {
-            throw new IllegalArgumentException("customerId phải dương");
+            throw new IllegalArgumentException("customerId must be positive");
         }
 
         Map<String, Object> filters = new HashMap<>();
@@ -361,7 +361,7 @@ public final class OrderFilterFactory {
             if (!"NEW".equals(normalizedStatus)
                     && !"PAID".equals(normalizedStatus)
                     && !"CANCELLED".equals(normalizedStatus)) {
-                throw new IllegalArgumentException("Trạng thái không hợp lệ");
+                throw new IllegalArgumentException("Invalid status");
             }
             filters.put("status", normalizedStatus);
         }
@@ -378,13 +378,13 @@ public final class OrderFilterFactory {
 }
 ```
 
-Giới hạn `200` là quy ước của bài thực hành, không phải giới hạn mặc định MyBatis. Quy tắc trạng thái cũng thuộc ứng dụng, không phải tính năng tự suy luận từ tên khóa.
+The limit of `200` is a convention of this exercise, not a MyBatis default. Status rules also belong to the application, not an automatic inference from key names.
 
-Hàm này tạo Map đọc cho truy vấn. Nếu cho các caller khác truyền Map tùy ý vào cùng Mapper, cần giữ các quy tắc kiểm tra tương đương; chỉ có kiểu `Map<String, Object>` không ngăn họ bỏ `tenantId` hoặc thay kiểu giá trị.
+This method builds a read-filter `Map` for the query. If other callers are allowed to pass arbitrary `Map`s into the same Mapper, equivalent validation rules must be maintained; the type `Map<String, Object>` alone does not prevent them from omitting `tenantId` or changing value types.
 
 ### 9.3. Mapper XML
 
-Dùng interface `OrderSearchMapper` có `@Param("filters")` đã khai báo ở phần trước:
+Use the `OrderSearchMapper` interface with `@Param("filters")` declared earlier:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -411,9 +411,9 @@ Dùng interface `OrderSearchMapper` có `@Param("filters")` đã khai báo ở p
 </mapper>
 ```
 
-Điều kiện tenant luôn có trong SQL, không đặt nó trong một `<if>` tự bỏ lọc khi thiếu đầu vào. Đồng thời vẫn phải từ chối Map không hợp lệ trước khi gọi, thay vì coi bind null là một cơ chế kiểm tra nghiệp vụ.
+The tenant condition is always present in SQL rather than wrapped in an `<if>` that silently drops the filter when input is missing. At the same time, invalid `Map`s must still be rejected before the call instead of treating `null` binding as a business validation mechanism.
 
-### 9.4. Gọi trong phạm vi phiên
+### 9.4. Calling Within a Session Scope
 
 ```java
 Map<String, Object> filters = OrderFilterFactory.create(
@@ -426,11 +426,11 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Các kiểu `Map`, `List` thuộc `java.util`; `BigDecimal` thuộc `java.math`; `SqlSession` thuộc `org.apache.ibatis.session`. Giả định factory đã được dựng và Mapper XML đã được đăng ký với namespace chính xác.
+`Map` and `List` belong to `java.util`; `BigDecimal` belongs to `java.math`; `SqlSession` belongs to `org.apache.ibatis.session`. Assume `factory` is already built and the Mapper XML is registered under the exact namespace.
 
-### 9.5. Thứ tự bind đến từ SQL
+### 9.5. Binding Order Comes from SQL
 
-SQL sau xử lý phần động có ý nghĩa:
+The SQL after processing dynamic parts is conceptually:
 
 ```sql
 SELECT id
@@ -443,7 +443,7 @@ ORDER BY id
 LIMIT ?
 ```
 
-| Vị trí JDBC | Đường dẫn | Giá trị ví dụ |
+| JDBC Position | Path | Example Value |
 | --- | --- | --- |
 | 1 | `filters.tenantId` | `10L` |
 | 2 | `filters.status` | `PAID` |
@@ -451,13 +451,13 @@ LIMIT ?
 | 4 | `filters.customer.id` | `901L` |
 | 5 | `filters.limit` | `50` |
 
-Dù Java thêm `limit` vào Map từ sớm, nó vẫn được bind ở vị trí cuối theo SQL. `HashMap` không cần giữ thứ tự entry để ví dụ này hoạt động đúng. Chuyển sang `LinkedHashMap` có thể giúp đọc log dễ hơn nhưng không thay quy tắc thứ tự tham số.
+Even though Java inserted `limit` into the `Map` early on, it is still bound at the final position according to the SQL. `HashMap` does not need to preserve entry order for this example to work properly. Switching to `LinkedHashMap` can make logs easier to read, but it does not change parameter ordering rules.
 
-## 10. Kiểu giá trị trong Map và TypeHandler
+## 10. Value Types in a Map and TypeHandler
 
-`Map<String, Object>` cho phép nhiều kiểu Java khác nhau, nhưng đồng thời làm mất khả năng ràng buộc kiểu cho từng khóa ở compile time.
+`Map<String, Object>` permits mixed Java types, which removes compile-time type enforcement per key.
 
-Ví dụ nên tạo:
+For example, create:
 
 ```java
 filters.put("tenantId", 10L);
@@ -465,34 +465,34 @@ filters.put("minTotal", new BigDecimal("100000"));
 filters.put("limit", 50);
 ```
 
-Không mặc định rằng các chuỗi sau sẽ luôn được driver chuyển đúng:
+Do not assume strings like these will always be converted properly by the driver:
 
 ```java
 filters.put("tenantId", "10");
 filters.put("minTotal", "100000");
 ```
 
-MyBatis chọn cách chuyển dữ liệu dựa trên thông tin kiểu và TypeHandler thích hợp. Chuỗi và số Java không tự có cùng hợp đồng JDBC trên mọi cơ sở dữ liệu.
+MyBatis selects conversion logic based on type metadata and an appropriate `TypeHandler`. Java strings and numbers do not automatically share the same JDBC contract across all databases.
 
-Các điểm cần giữ rõ:
+Points to keep clear:
 
-- Parse và kiểm tra dữ liệu ở ranh giới nhập trước khi tạo Map dùng cho truy vấn.
-- Với số tiền, dùng kiểu biểu diễn phù hợp như BigDecimal.
-- Với enum hoặc kiểu nghiệp vụ riêng, dùng TypeHandler đã được thiết kế cho hợp đồng lưu trữ.
-- `jdbcType` mô tả kiểu JDBC liên quan, đặc biệt hữu ích cho một số trường hợp null; không phải bộ xác thực tất cả dữ liệu đầu vào.
-- `parameterType="map"`, nếu khai báo trong XML, không liệt kê hoặc bắt buộc các khóa của Map và không tự biến chuỗi thành mọi kiểu mong muốn.
+- Parse and validate data at the input boundary before building the `Map` used for querying.
+- For money, use an appropriate representation such as `BigDecimal`.
+- For enums or custom domain types, use a `TypeHandler` designed for the storage contract.
+- `jdbcType` describes the associated JDBC type, especially helpful for certain `null` cases; it is not a validator for all input data.
+- `parameterType="map"`, if declared in XML, does not enumerate or enforce `Map` keys and does not automatically turn strings into arbitrary target types.
 
-Khi cấu hình chuyển kiểu tường minh, phải bảo đảm `javaType`, `jdbcType`, TypeHandler và giá trị thật tương thích. Không thêm thuộc tính tùy ý chỉ để che một lỗi đầu vào sai kiểu.
+When configuring explicit type conversions, ensure `javaType`, `jdbcType`, `TypeHandler`, and the actual runtime value are compatible. Do not add attributes at random just to mask a wrong-type input bug.
 
-## 11. Danh sách trong Map và foreach
+## 11. Lists Inside a Map and foreach
 
-Map có thể chứa một danh sách:
+A `Map` can hold a list:
 
 ```java
 filters.put("ids", java.util.Arrays.asList(1001L, 1002L));
 ```
 
-Với Map được đặt tên `filters`, SQL có thể dùng `collection="filters.ids"`:
+With a `Map` named `filters`, SQL can use `collection="filters.ids"`:
 
 ```xml
 <choose>
@@ -510,25 +510,25 @@ Với Map được đặt tên `filters`, SQL có thể dùng `collection="filte
 </choose>
 ```
 
-Đây là đoạn điều kiện cho một thao tác có hợp đồng **chỉ tìm trong tập id được cung cấp**. Danh sách null/rỗng trả không có dòng thay vì bỏ điều kiện và đọc phạm vi rộng hơn.
+This conditional snippet expresses the contract **match only within the provided ID set**. A `null` or empty list returns no rows rather than dropping the condition and scanning a wider scope.
 
-Nếu nghiệp vụ định nghĩa “không gửi danh sách nghĩa là không lọc”, cần thiết kế một hợp đồng khác và kiểm thử rõ trạng thái thiếu/null/rỗng. Không dùng chung ngẫu nhiên hai nghĩa đó.
+If business rules define "no list sent means no ID filter," design a different contract and test missing/`null`/empty states explicitly. Do not casually mix those two meanings.
 
-`orderId` là biến phần tử do `<foreach>` tạo trong ngữ cảnh SQL động, không phải một entry caller cần tự thêm vào Map. Không truyền chuỗi `"1001,1002"` rồi kỳ vọng `#{filters.ids}` tự mở rộng thành nhiều tham số trong `IN`.
+`orderId` is the element variable created by `<foreach>` in the dynamic SQL context, not an entry the caller adds to the `Map`. Do not pass the string `"1001,1002"` and expect `#{filters.ids}` to expand into multiple `IN` parameters.
 
-Cũng cần giới hạn số phần tử và kiểm tra kiểu từng id theo yêu cầu của hệ quản trị, driver và chức năng.
+You also need to limit the number of elements and validate each ID's type according to your database, driver, and feature requirements.
 
-## 12. Cập nhật từng phần: khi nào cần containsKey?
+## 12. Partial Updates: When Do You Need containsKey?
 
-Trong một lệnh cập nhật hồ sơ, có thể quy định:
+In a profile-update command, you might specify:
 
-| Trạng thái khóa phone | Ý nghĩa nghiệp vụ |
+| `phone` Key State | Business Meaning |
 | --- | --- |
-| Không có khóa | Không sửa số điện thoại |
-| Có khóa, giá trị null | Xóa giá trị số điện thoại |
-| Có khóa, giá trị chuỗi | Đặt giá trị mới đã được kiểm tra |
+| Key absent | Do not modify the phone number |
+| Key present, value `null` | Clear the phone number (`NULL`) |
+| Key present, string value | Set the new validated value |
 
-Chỉ kiểm tra `changes.phone != null` sẽ bỏ qua yêu cầu xóa bằng null. Với Map được đặt tên `changes`, có thể biểu diễn sự hiện diện bằng:
+Checking only `changes.phone != null` ignores a request to clear the value with `null`. With a `Map` named `changes`, presence can be expressed as:
 
 ```xml
 <if test="changes.containsKey('phone')">
@@ -536,36 +536,36 @@ Chỉ kiểm tra `changes.phone != null` sẽ bỏ qua yêu cầu xóa bằng nu
 </if>
 ```
 
-Đặt đoạn trên trong `<set>` của statement cập nhật phù hợp. Ngoài ra phải kiểm tra:
+Place that inside `<set>` of the appropriate update statement. You must also verify:
 
-- Có ít nhất một trường được phép cập nhật, tránh tạo SET rỗng.
-- `id` và điều kiện phạm vi dữ liệu bắt buộc có mặt và hợp lệ.
-- Tên khóa không thuộc danh sách cho phép bị từ chối hoặc xử lý theo hợp đồng.
-- Chuỗi mới đáp ứng quy tắc dữ liệu, không chỉ có kiểu String.
+- At least one permitted field is updated, avoiding an empty `SET`.
+- `id` and required data-scope conditions are present and valid.
+- Key names outside an allowlist are rejected or handled according to contract.
+- The new string satisfies data rules, not merely being of type `String`.
 
-Không dùng Map đầu vào của client làm danh sách cột SQL để tự động cập nhật mọi entry. Tên field được phép sửa phải do ứng dụng xác định.
+Do not use a client-supplied input `Map` as a dynamic list of SQL columns to update every entry automatically. Permitted field names must be controlled by the application.
 
-## 13. An toàn SQL khi Map chứa dữ liệu động
+## 13. SQL Safety When a Map Holds Dynamic Data
 
-Dùng bind cho giá trị:
+Use binding for values:
 
 ```xml
 WHERE status = #{filters.status}
 ```
 
-Không nối giá trị người dùng thành cú pháp:
+Do not interpolate user-supplied values as syntax:
 
 ```xml
 WHERE status = '${filters.status}'
 ```
 
-Cũng không đặt dấu nháy quanh placeholder bind như một string literal:
+And do not wrap a binding placeholder in quotes as a string literal:
 
 ```xml
 WHERE status = '#{filters.status}'
 ```
 
-Nếu cần chọn cột hoặc hướng sắp xếp, không phải mọi vị trí cú pháp đều bind bằng `#{...}` được theo ý nghĩa tên cột. Chọn từ các nhánh SQL cố định, chẳng hạn:
+When you need to choose a sort column or direction, not every syntactic position can be bound with `#{...}` as a column name. Select from fixed SQL branches instead, for example:
 
 ```xml
 <choose>
@@ -578,95 +578,95 @@ Nếu cần chọn cột hoặc hướng sắp xếp, không phải mọi vị t
 </choose>
 ```
 
-Ở tầng đầu vào, kiểm tra sort thuộc tập giá trị được hỗ trợ và quy định rõ giá trị mặc định. Không sử dụng trực tiếp `${filters.sort}` cho một đoạn SQL do client tùy ý gửi.
+At the input layer, check that `sort` belongs to the supported set and define an explicit default. Do not pass arbitrary client strings directly into `${filters.sort}` as raw SQL text.
 
-## 14. Map đầu vào khác Map kết quả
+## 14. Input Map vs. Result Map
 
-Hai ý tưởng độc lập:
+These are two independent concepts:
 
 ```text
-Tham số Map
-    → cách cung cấp giá trị cho SQL
+Map parameter
+    → how values are supplied to SQL
 
-resultType="map" hoặc kết quả có cấu trúc Map
-    → cách biểu diễn dữ liệu được đọc về
+resultType="map" or Map-structured results
+    → how retrieved data is represented
 ```
 
-Thay `resultType` không sửa được khóa tham số đầu vào. Tương tự, `@MapKey` liên quan đến tổ chức Map kết quả theo khóa được lựa chọn, không phải cách đặt tên cho Map tham số.
+Changing `resultType` does not fix input parameter keys. Likewise, `@MapKey` controls organizing a result `Map` by a chosen key, not naming a parameter `Map`.
 
-Một phương thức nhận Map và trả List đối tượng vẫn hoàn toàn bình thường; một phương thức nhận DTO và trả Map cũng là một thiết kế riêng. Không dùng cùng tên gọi “Map” để suy ra cùng cấu trúc ở hai phía.
+A method that accepts a `Map` and returns a `List` of objects is completely normal; a method that accepts a DTO and returns a `Map` is also a distinct design. Do not infer identical structure on both sides just because both use the word "Map."
 
-## 15. Vòng đời, thay đổi dữ liệu và tích hợp Spring
+## 15. Lifecycle, Mutation, and Spring Integration
 
-Không chia sẻ một Map đang bị sửa đồng thời giữa các request hoặc giữa nhiều tác vụ. MyBatis cần đọc các giá trị đầu vào theo cấu trúc nhất quán trong lần thực thi.
+Do not share a `Map` that is being mutated concurrently across requests or tasks. MyBatis needs to read input values from a consistent structure during execution.
 
-Với bộ lọc đọc, có thể tạo Map mới cho từng công việc hoặc dùng bản sao phù hợp. Nếu muốn dùng Map không thể sửa, cần xét cách sử dụng cụ thể: một số thao tác như gán khóa sinh hoặc xử lý tham số đầu ra có thể cần ghi ngược vào đối tượng tham số.
+For read filters, create a fresh `Map` per operation or use an appropriate copy. If you want to use an unmodifiable `Map`, check your exact usage: some operations, such as populating generated keys or handling output parameters, may need to write back into the parameter object.
 
-Không mặc định rằng đổi một Map sau khi truyền vào batch sẽ tạo một bản ghi độc lập đúng ý cho mỗi lần gọi trong mọi khía cạnh. Cần hiểu thời điểm bind, dữ liệu được giữ lại và việc gán kết quả như khóa sinh; thiết kế các đối tượng đầu vào độc lập khi cần.
+Do not assume that mutating a `Map` after passing it to a batch creates an independent snapshot for each call in every respect. Understand binding timing, retained data, and result assignment such as generated keys; build independent input objects when needed.
 
-Khi Mapper được Spring inject, việc quản lý phiên thay đổi theo cơ chế tích hợp, nhưng quy tắc `@Param` và tên khóa vẫn phải khớp SQL. Giao dịch Spring không biến `filters.order_status` thành `filters.orderStatus` hoặc tự bổ sung khóa tenant còn thiếu.
+When a Mapper is injected by Spring, session management follows the integration mechanism, but `@Param` rules and key names must still match the SQL. Spring transactions do not turn `filters.order_status` into `filters.orderStatus` or add a missing `tenantId` key.
 
-## 16. Chẩn đoán và kiểm thử
+## 16. Diagnostics and Testing
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First Check |
 | --- | --- |
-| Không tìm thấy tham số status | Có `@Param("filters")` nhưng SQL dùng `#{status}` không? |
-| Bộ lọc không tác dụng | Khóa trong Map có khớp test của `<if>` không? |
-| Điều kiện với null không trả dòng | Đang dùng `= NULL` theo bind thay vì nhánh `IS NULL` có chủ đích? |
-| Sai kiểu khi bind | Giá trị thật trong Map là String, Long hay BigDecimal? |
-| Đường dẫn customer.id không hoạt động | customer là Map/đối tượng lồng nhau hay chỉ có khóa phẳng chứa dấu chấm? |
-| Truy vấn trả phạm vi quá rộng | Điều kiện bắt buộc có bị đặt trong nhánh tùy chọn không? |
-| Danh sách rỗng sinh SQL lỗi | Hợp đồng rỗng và nhánh foreach đã được xử lý chưa? |
-| Yêu cầu xóa giá trị bị bỏ qua | Có dùng containsKey để phân biệt vắng mặt với null không? |
+| Parameter `status` not found | Is `@Param("filters")` present while SQL uses `#{status}`? |
+| Filter has no effect | Does the `Map` key match the `<if>` test expression? |
+| Condition with `null` returns no rows | Is bound `= NULL` being used instead of an intentional `IS NULL` branch? |
+| Type error during binding | Is the actual value in the `Map` a `String`, `Long`, or `BigDecimal`? |
+| `customer.id` path does not work | Is `customer` a nested `Map`/object, or a flat key with a dot? |
+| Query returns too broad a scope | Was a required condition placed inside an optional branch? |
+| Empty list produces invalid SQL | Are the empty contract and `foreach` branch handled? |
+| Clear-value request ignored | Is `containsKey` used to distinguish absence from `null`? |
 
-Ma trận kiểm thử tối thiểu cho ví dụ tìm đơn:
+Minimum test matrix for the order-search example:
 
-- Chỉ có tenantId và limit hợp lệ.
-- Có từng bộ lọc riêng và tổ hợp bộ lọc.
-- Có customer lồng nhau đúng cấu trúc.
-- Khóa viết sai, thiếu khóa bắt buộc hoặc giá trị sai kiểu phải bị phát hiện ở ranh giới kiểm tra.
-- Chuỗi trạng thái rỗng hoặc ngoài tập cho phép bị xử lý đúng hợp đồng.
-- Tenant khác không đọc được dữ liệu ngoài phạm vi truy vấn đã quy định.
-- Kết quả không có dòng là danh sách rỗng theo hợp đồng truy vấn danh sách thông thường.
-- Với chức năng danh sách id hoặc cập nhật từng phần, kiểm tra riêng thiếu/null/rỗng và khóa hiện diện với giá trị null.
+- Valid `tenantId` and `limit` only.
+- Each individual filter and combinations of filters.
+- Properly structured nested `customer` Map.
+- Misspelled key, missing required key, or wrong-type value caught at the validation boundary.
+- Empty status string or value outside the allowed set handled per contract.
+- Another tenant cannot read data outside the specified query scope.
+- No matching rows returns an empty list according to the standard list-query contract.
+- For ID-list or partial-update features, test missing/`null`/empty and key-present-with-`null` separately.
 
-Mock Mapper không chứng minh tên khóa trong XML đúng. Cần một kiểm thử tích hợp qua MyBatis với dữ liệu thử để xác minh bind và kết quả cụ thể.
+Mocking the Mapper does not prove the key names in XML are correct. You need an integration test through MyBatis with test data to verify actual binding and results.
 
-Khi quan sát log, che dữ liệu nhạy cảm và ghi thông tin đủ để đối chiếu tên khóa, kiểu cùng điều kiện thực thi. Không cần ghi toàn bộ Map chứa dữ liệu người dùng để chẩn đoán một lỗi tên tham số.
+When inspecting logs, mask sensitive data and log enough information to verify key names, types, and execution conditions. You do not need to dump an entire `Map` containing user data to diagnose a parameter-name bug.
 
-## 17. Khi nào nên đổi Map thành lớp tham số?
+## 17. When Should You Replace a Map with a Parameter Class?
 
-Map phù hợp khi tập dữ liệu có tính linh hoạt thực sự và được kiểm soát rõ. Khi hợp đồng ổn định hoặc được nhiều caller dùng lại, một lớp như `OrderSearchCriteria` thường giúp:
+A `Map` fits when the data set truly needs flexibility and is tightly controlled. Once the contract stabilizes or is reused by many callers, a dedicated class such as `OrderSearchCriteria` typically helps:
 
-- Công khai các field và kiểu dữ liệu bằng Java.
-- Đưa quy tắc khởi tạo hoặc validation về một nơi.
-- Refactor tên thuộc tính có hỗ trợ từ công cụ.
-- Giảm các chuỗi tên khóa rải rác.
+- Expose fields and data types in Java.
+- Centralize initialization or validation rules in one place.
+- Support IDE refactoring of property names.
+- Reduce scattered string key literals.
 
-Lớp tham số vẫn cần khớp biểu thức SQL và vẫn phải kiểm thử tích hợp. Nó làm hợp đồng rõ hơn, không tự bảo đảm SQL đúng nghiệp vụ.
+A parameter class still needs to match SQL expressions and still requires integration testing. It makes the contract clearer; it does not guarantee the SQL itself is business-correct.
 
-Nếu tiếp tục dùng Map, duy trì bảng khóa, một nơi xây dựng/kiểm tra đầu vào và quy tắc rõ cho từng trạng thái null. Đừng để Map trở thành nơi mỗi caller tự phát minh một tên khóa mới cho cùng một ý nghĩa.
+If you continue using a `Map`, maintain a key table, a single factory/validation entry point, and clear rules for each `null` state. Do not let a `Map` turn into a place where every caller invents a new key name for the same concept.
 
-## 18. Bài thực hành và câu hỏi tự kiểm tra
+## 18. Practice Exercises and Self-Check Questions
 
-Trong dự án thử:
+In a practice project:
 
-1. Viết một phương thức nhận Map trực tiếp và xác minh SQL dùng khóa ở gốc.
-2. Chuyển sang `@Param("filters")`, sửa cả placeholder và biểu thức test theo tiền tố.
-3. Thử khóa sai chính tả và so sánh lỗi ở tầng alias với khóa thiếu bên trong Map.
-4. Thêm Map customer lồng nhau, dùng `filters.customer.id`.
-5. Thêm danh sách id có hợp đồng null/rỗng rõ ràng.
-6. Với cập nhật thử, phân biệt không có khóa phone và có phone bằng null.
+1. Write a method accepting a `Map` directly and verify SQL accesses keys at the root.
+2. Switch to `@Param("filters")`, updating both placeholders and `test` expressions with the prefix.
+3. Try a misspelled key and compare an alias-level error with a missing key inside the `Map`.
+4. Add a nested `customer` Map and use `filters.customer.id`.
+5. Add an ID list with an explicit `null`/empty contract.
+6. For a sample update, distinguish an absent `phone` key from `phone` set to `null`.
 
-Trước khi hoàn tất, cần trả lời được:
+Before finishing, make sure you can answer:
 
-- Vì sao tên biến Java không luôn trở thành tiền tố SQL?
-- `#{tenantId}` khác `#{filters.tenantId}` ở cấu trúc nào?
-- Vì sao Map thiếu khóa có thể không gây ngoại lệ ngay?
-- Thứ tự bind phụ thuộc SQL hay thứ tự entry của Map?
-- `jdbcType` có làm điều kiện bằng null trở thành IS NULL không?
-- `parameterType="map"` có bắt buộc các khóa phải hiện diện không?
-- Khi nào containsKey quan trọng hơn kiểm tra giá trị khác null?
-- Quy tắc đầu vào nào nên chuyển sang lớp tham số khi hợp đồng lớn dần?
+- Why does a Java variable name not always become a SQL prefix?
+- How does `#{tenantId}` differ structurally from `#{filters.tenantId}`?
+- Why might a `Map` missing a key not throw an exception immediately?
+- Does binding order depend on the SQL or on `Map` entry order?
+- Does `jdbcType` turn an equality comparison with `null` into `IS NULL`?
+- Does `parameterType="map"` enforce the presence of keys?
+- When is `containsKey` more important than checking a value for `!= null`?
+- Which input rules should move into a parameter class as the contract grows?
 
-Hợp đồng Map rõ ràng bắt đầu từ đúng tầng tên tham số, đúng tên khóa và đúng kiểu giá trị. Kết hợp chúng với validation, SQL động có chủ đích và kiểm thử dữ liệu giúp MyBatis bind tham số nhất quán mà vẫn giữ được sự linh hoạt của Map.
+A clear `Map` contract starts with the right parameter naming layer, exact key names, and accurate value types. Combining those with validation, intentional dynamic SQL, and data-driven tests lets MyBatis bind parameters consistently while retaining the flexibility of a `Map`.

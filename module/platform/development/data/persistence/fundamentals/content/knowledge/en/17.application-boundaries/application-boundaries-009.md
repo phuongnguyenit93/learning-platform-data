@@ -1,65 +1,65 @@
-# Giữ điều kiện nghiệp vụ khỏi bị phân tán trong mã truy cập dữ liệu
+# Keeping Business Rules from Scattering Across Data Access Code
 
-Trong chương **Ranh giới ứng dụng** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, một câu hỏi thiết kế thường gặp là: **điều kiện nghiệp vụ nên nằm ở đâu khi ứng dụng Java đọc và ghi cơ sở dữ liệu?** Nếu điều kiện được viết rải rác trong controller, service, repository, câu SQL và trigger mà không có nơi chịu trách nhiệm rõ ràng, chúng rất dễ lệch nhau sau mỗi lần thay đổi yêu cầu.
+In the **Application Boundaries** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a common design question is: **where should business conditions live when a Java application reads and writes a database?** If conditions are scattered across controllers, services, repositories, SQL queries, and triggers with no clear single owner, they easily drift out of sync whenever requirements change.
 
-Tuy nhiên, đưa mọi điều kiện vào một lớp Java cũng không đủ: hai giao dịch có thể cùng vượt qua bước kiểm tra rồi ghi dữ liệu sai khi thực thi đồng thời. Thiết kế đúng cần phân biệt **nơi định nghĩa ý nghĩa nghiệp vụ** với **nơi cưỡng chế bất biến một cách nguyên tử**. Domain model và application service diễn đạt quyết định nghiệp vụ; repository/adapter thực hiện truy cập dữ liệu; database bảo vệ dữ liệu và giải quyết cạnh tranh theo giao thức nhất quán.
+However, placing all conditions inside a single Java class is also insufficient: two transactions can both pass the check and then write invalid data under concurrent execution. A proper design distinguishes **where business meaning is defined** from **where invariants are atomically enforced**. Domain models and application services express business decisions; repositories/adapters perform data access; the database protects data and resolves contention under a consistent protocol.
 
-Bài học này trình bày cách xác định quyền sở hữu quy tắc, tổ chức ranh giới persistence trong Java, sử dụng SQL có điều kiện mà không biến repository thành nơi quyết định nghiệp vụ, và kiểm thử được cả **ngữ nghĩa nghiệp vụ** lẫn **tính đúng đắn khi nhiều yêu cầu chạy đồng thời**.
+This lesson explains how to establish rule ownership, organize persistence boundaries in Java, use conditional SQL without turning repositories into business-policy arbiters, and test both **business semantics** and **correctness under concurrent requests**.
 
-## 1. Vấn đề: một quy tắc nhưng nhiều bản sao không đồng nhất
+## 1. The Problem: One Rule, Multiple Inconsistent Copies
 
-Giả sử một cửa hàng chỉ cho phép giữ hàng khi sản phẩm đang bán, số lượng đặt trong khoảng cho phép và tồn kho đủ. Ban đầu quy tắc là:
+Suppose a store only allows reserving items when a product is active, the order quantity falls within an allowed range, and stock is sufficient. Initially the rule is:
 
-> Sản phẩm phải ở trạng thái **ACTIVE**; mỗi đơn mua từ **1 đến 5** đơn vị; không được làm tồn kho âm.
+> Product must be **ACTIVE**; each order buys **1 to 5** units; inventory must never go negative.
 
-Một hệ thống phát triển nhanh có thể vô tình hiện thực điều kiện này ở nhiều nơi:
+A fast-growing system can accidentally implement this condition in several places:
 
-- Controller A kiểm tra `quantity <= 5` trước khi gọi repository.
-- Service B chỉ kiểm tra `quantity > 0`.
-- Một repository đặt điều kiện `status = 'ACTIVE'` trong câu `SELECT`.
-- Repository khác cập nhật `available = available - quantity` nhưng không kiểm tra số lượng tồn.
-- Một batch job nhập đơn hàng đi thẳng vào database, bỏ qua các kiểm tra ở service.
-- Một trigger ngăn tồn kho âm nhưng không biết ý nghĩa của giới hạn **5 đơn vị/đơn**.
+- Controller A checks `quantity <= 5` before calling the repository.
+- Service B only checks `quantity > 0`.
+- One repository puts `status = 'ACTIVE'` in a `SELECT` query.
+- Another repository updates `available = available - quantity` without checking stock levels.
+- A batch job imports orders straight into the database, bypassing service checks.
+- A trigger prevents negative stock but knows nothing about the **5 units/order** limit.
 
-Khi giới hạn thay đổi thành **8 đơn vị/đơn**, sửa một nơi không tự sửa những nơi còn lại. Người dùng mua qua API A có thể bị từ chối nhưng batch job lại chấp nhận; hoặc có hai yêu cầu cùng đọc tồn kho đủ rồi cùng trừ tiền hàng, khiến tồn kho âm.
+When the limit changes to **8 units/order**, updating one spot does not update the others. Users buying via API A may be rejected while the batch job accepts them; or two concurrent requests read sufficient stock and both deduct, driving stock negative.
 
-Các triệu chứng phổ biến:
+Common symptoms:
 
-| Triệu chứng | Hậu quả |
+| Symptom | Consequence |
 | --- | --- |
-| Nhiều câu `if` giống nhau ở controller/service/repository | Khó biết đâu là quy tắc chính thức; dễ sửa thiếu. |
-| Repository trả kết quả khác nhau cho cùng điều kiện | Các đường nghiệp vụ diễn giải sai hoặc không nhất quán. |
-| Câu SQL có quá nhiều nhánh quyết định nghiệp vụ | Khó kiểm thử quy tắc thuần, khó giải thích và tái sử dụng. |
-| Chỉ kiểm tra trong Java rồi `UPDATE` không điều kiện | Race condition khi dữ liệu thay đổi giữa lúc đọc và ghi. |
-| Chỉ có `CHECK`/trigger trong DB nhưng không có chính sách rõ ở domain | Lỗi ràng buộc trở thành thông điệp nghiệp vụ khó hiểu; thay đổi yêu cầu thiếu điều phối. |
-| Truy vấn từ web/API dùng quy tắc khác job/consumer | Tính đúng đắn phụ thuộc đường vào hệ thống. |
+| Duplicate `if` checks across controller/service/repository | Unclear which is the authoritative rule; easy to miss spots when editing. |
+| Repositories return different results for the same rule | Business paths interpret rules inconsistently or incorrectly. |
+| SQL statements packed with business branching | Hard to unit-test pure rules, hard to explain and reuse. |
+| Checking only in Java then running unconditional `UPDATE` | Race conditions when data changes between read and write. |
+| Only DB `CHECK`/triggers with no clear domain policy | Constraint errors become cryptic business messages; rule changes lack coordination. |
+| Web/API queries apply different rules than jobs/consumers | Correctness depends on which entry point is used. |
 
-Vấn đề cốt lõi không phải “Java hay SQL tốt hơn”, mà là **thiếu ranh giới trách nhiệm và một quy trình thay đổi quy tắc có thể kiểm chứng**.
+The root issue is not "Java vs. SQL," but **a lack of clear ownership boundaries and a verifiable rule-change process**.
 
-## 2. Tách ba câu hỏi: quy tắc là gì, ai điều phối, lưu như thế nào?
+## 2. Separate Three Questions: What Is the Rule, Who Orchestrates, How Is It Stored?
 
-Một ranh giới hữu ích cho ứng dụng Java thường có các vai trò:
+A practical boundary layout for a Java application assigns these roles:
 
-| Tầng/thành phần | Câu hỏi chịu trách nhiệm | Ví dụ |
+| Layer / Component | Question Owned | Example |
 | --- | --- | --- |
-| **Domain model / domain policy** | Điều gì được phép? Bất biến nào phải đúng? | “Sản phẩm ACTIVE, số lượng nằm trong giới hạn, không bán vượt tồn kho.” |
-| **Application service / use case** | Các bước nào tạo thành một thao tác nghiệp vụ? Ranh giới transaction ở đâu? | Đọc sản phẩm, kiểm tra chính sách, giữ hàng, ghi đơn, commit. |
-| **Repository port** | Nghiệp vụ cần đọc/ghi điều gì, không phụ thuộc cách lưu? | `findForPurchase(sku)`, `reserveIfUnchanged(...)`. |
-| **Persistence adapter** | Dùng SQL/JDBC/JPA nào để thực hiện port? | `PreparedStatement`, mapping, kiểm tra số hàng ảnh hưởng. |
-| **Database** | Những dữ liệu và xung đột nào phải được bảo vệ ngay tại nguồn ghi? | Khóa chính, `CHECK`, `UNIQUE`, giao dịch, cập nhật có điều kiện. |
-| **API/controller** | Nhận và kiểm tra định dạng yêu cầu, trả kết quả bằng giao thức nào? | Đọc JSON, xác thực, ánh xạ lỗi nghiệp vụ sang HTTP. |
+| **Domain model / domain policy** | What is allowed? Which invariants must hold? | "Product is ACTIVE, quantity within limits, never oversell stock." |
+| **Application service / use case** | Which steps form one business operation? Where is the transaction boundary? | Read product, check policy, reserve stock, insert order, commit. |
+| **Repository port** | What does the business need to read/write, independent of storage? | `findForPurchase(sku)`, `reserveIfUnchanged(...)`. |
+| **Persistence adapter** | Which SQL/JDBC/JPA implements the port? | `PreparedStatement`, mapping, checking affected row counts. |
+| **Database** | Which data and conflicts must be protected at the write source? | Primary keys, `CHECK`, `UNIQUE`, transactions, conditional updates. |
+| **API / controller** | How are requests parsed/validated and responses formatted over the protocol? | Parse JSON, authenticate, map domain errors to HTTP. |
 
-Sơ đồ quan hệ phụ thuộc ở mức khái niệm:
+Conceptual dependency diagram:
 
 ```text
 HTTP / message / batch
          |
          v
-Application Service (điều phối use case, transaction)
+Application Service (orchestrates use case, transaction)
          |                            |
          v                            v
 Domain Policy / Aggregate       Repository Port
-(quy tắc và bất biến)                 ^
+(rules and invariants)               ^
                                      |
                                 JDBC/JPA Adapter
                                      |
@@ -68,77 +68,77 @@ Domain Policy / Aggregate       Repository Port
                           (constraints, locks, WAL)
 ```
 
-Không nhất thiết phải có một package hoặc lớp riêng cho từng ô nếu ứng dụng nhỏ. Điều cần giữ là **hướng phụ thuộc và quyền sở hữu**:
+You do not need a separate package or class for every box in small applications. What must hold is **dependency direction and ownership**:
 
-- Domain policy **không biết** `ResultSet`, `EntityManager`, `DataSource`, HTTP response hay tên bảng.
-- Repository adapter **không tự sáng tạo** chính sách “khách hàng nào đủ điều kiện” từ những biểu thức chỉ có trong SQL.
-- Application service **không lặp lại toàn bộ** logic SQL và mapping của repository.
-- Database ràng buộc dữ liệu, nhưng **không thay thế** ngữ nghĩa, thông báo và quy trình nghiệp vụ ở application/domain.
+- Domain policies **know nothing about** `ResultSet`, `EntityManager`, `DataSource`, HTTP responses, or table names.
+- Repository adapters **do not invent** policies like "which customers qualify" inside SQL-only expressions.
+- Application services **do not duplicate** the repository's SQL and mapping logic.
+- The database enforces data constraints, yet **does not replace** semantics, error messages, and workflows in the application/domain.
 
-Đây là một cách tổ chức theo tinh thần *separation of concerns*, *hexagonal architecture* và *domain-driven design*, không phải mệnh lệnh phải áp dụng toàn bộ DDD cho mọi bài toán CRUD.
+This follows the spirit of *separation of concerns*, *hexagonal architecture*, and *domain-driven design*, not a mandate to apply full DDD to every CRUD problem.
 
-## 3. Phân loại điều kiện trước khi chọn nơi đặt
+## 3. Classify Conditions Before Choosing Where They Live
 
-Không phải mọi câu `if` đều có cùng mục đích. Phân loại giúp tránh đưa nhầm logic vào tầng persistence.
+Not every `if` serves the same purpose. Classification helps keep logic from slipping into the wrong persistence layer.
 
-| Loại điều kiện | Ví dụ | Nơi sở hữu/ngăn lỗi phù hợp |
+| Condition Type | Example | Appropriate Owner / Enforcement Point |
 | --- | --- | --- |
-| **Định dạng đầu vào** | Mã sản phẩm không được rỗng, quantity phải là số nguyên. | API boundary/validation; domain vẫn bảo vệ bất biến khi được gọi ngoài API. |
-| **Quy tắc nghiệp vụ** | Mỗi đơn tối đa 5 đơn vị, chỉ bán sản phẩm ACTIVE. | Domain policy/aggregate là nơi định nghĩa ý nghĩa. |
-| **Bất biến trên một hàng** | Tồn kho không âm, trạng thái chỉ từ tập cho phép. | Database `CHECK` và `UPDATE ... WHERE ...`; domain giải thích quy tắc. |
-| **Bất biến trên nhiều hàng** | Một lớp học tối đa 30 học viên. | Domain/application xác định; DB cần transaction, khóa/ràng buộc phù hợp. |
-| **Tính duy nhất** | Mỗi `request_id` chỉ được áp dụng một lần. | Chính sách ở use case; `UNIQUE`/PK cưỡng chế tại database. |
-| **Bảo mật và phân quyền** | Người dùng chỉ sửa đơn của chính mình. | Kiểm tra quyền ở application/security boundary; có thể thêm RLS/constraint bảo vệ dữ liệu. |
-| **Chi tiết hạ tầng** | Retry deadlock, cách bind tham số, phân trang DB. | Persistence/transaction adapter và tầng điều phối phù hợp. |
-| **Quy tắc tích hợp hệ ngoài** | Thanh toán phải được xác nhận trước khi giao hàng. | Application workflow/domain; outbox/saga/idempotency hỗ trợ triển khai. |
+| **Input format** | Product code non-blank, quantity is an integer. | API boundary/validation; domain still guards invariants if called outside API. |
+| **Business rule** | Max 5 units per order, sell only ACTIVE products. | Domain policy/aggregate owns the meaning. |
+| **Single-row invariant** | Non-negative stock, status within allowed set. | Database `CHECK` and `UPDATE ... WHERE ...`; domain explains the rule. |
+| **Multi-row invariant** | A class holds at most 30 students. | Domain/application defines; DB requires appropriate transactions, locks/constraints. |
+| **Uniqueness** | Each `request_id` applies only once. | Use-case policy; `UNIQUE`/PK enforced at database. |
+| **Security and authorization** | Users edit only their own orders. | Permission checks at application/security boundary; optional RLS/constraints for defense. |
+| **Infrastructure details** | Deadlock retries, parameter binding, DB pagination. | Persistence/transaction adapters and suitable coordination layer. |
+| **External integration rules** | Payment must be confirmed before shipment. | Application workflow/domain; supported by outbox/sagas/idempotency. |
 
-**Một quy tắc có thể cần nhiều lớp cưỡng chế nhưng chỉ nên có một nơi chịu trách nhiệm về ý nghĩa.** Ví dụ “không bán quá số lượng đang có” được diễn đạt trong domain, rồi bảo vệ ở database bằng câu cập nhật nguyên tử và ràng buộc `CHECK`. Sự hiện diện của điều kiện trong SQL **không phải tự động là logic nghiệp vụ bị phân tán** nếu SQL chỉ là phần hiện thực có chủ đích của cùng một bất biến.
+**A rule may require enforcement at multiple layers while having a single owner of its meaning.** For example, "do not sell more than available stock" is expressed in the domain and protected in the database via an atomic conditional update and `CHECK` constraint. Having conditions in SQL **does not automatically mean scattered business logic** when SQL is an intentional enforcement of the same invariant.
 
-Điều khác biệt nằm ở khả năng trả lời: *Ai phê duyệt thay đổi quy tắc? Thay đổi đó cần sửa những adapter nào? Có test nào chứng minh mọi đường ghi vẫn tuân thủ?*
+The difference lies in answering: *Who approves rule changes? Which adapters must change with them? What tests prove every write path still complies?*
 
-## 4. Anti-pattern: repository vừa quyết định chính sách vừa ghi dữ liệu
+## 4. Anti-Pattern: Repository Both Deciding Policy and Writing Data
 
-Đoạn Java sau minh họa cấu trúc dễ lỗi; **không nên dùng trong sản phẩm thật**:
+The Java snippet below illustrates an error-prone structure; **do not use this in production**:
 
 ```java
 public void buy(String sku, int quantity) throws SQLException {
     try (Connection c = dataSource.getConnection()) {
-        // Chỉ repository này biết giới hạn tối đa 5.
+        // Only this repository knows the max limit of 5.
         if (quantity < 1 || quantity > 5) {
             throw new IllegalArgumentException("Invalid quantity");
         }
 
-        // Đọc tồn kho trước.
+        // Reads stock first.
         int available = readAvailable(c, sku);
         if (available < quantity) {
             throw new IllegalStateException("Not enough stock");
         }
 
-        // Không kiểm tra lại điều kiện tại thời điểm ghi.
+        // Fails to re-check conditions at write time.
         try (PreparedStatement ps = c.prepareStatement(
                 "UPDATE inventory SET available = available - ? WHERE sku = ?")) {
             ps.setInt(1, quantity);
             ps.setString(2, sku);
-            ps.executeUpdate(); // Bỏ qua số hàng thực sự được cập nhật.
+            ps.executeUpdate(); // Ignores actual updated row count.
         }
     }
 }
 ```
 
-Có ít nhất bốn vấn đề:
+There are at least four problems here:
 
-1. **Chính sách bị giấu trong DAO:** nếu nơi khác cũng bán hàng, dễ đặt giới hạn khác nhau.
-2. **Thiếu điều kiện trạng thái:** sản phẩm ngừng bán vẫn có thể bị trừ tồn.
-3. **Kiểm tra–ghi bị tách rời:** sau `SELECT`, một transaction khác có thể mua hết hàng; câu `UPDATE` vẫn trừ tiếp.
-4. **Không xét số hàng và kết quả commit:** nếu SKU không tồn tại, `executeUpdate()` có thể trả 0, nhưng method không phát hiện.
+1. **Policy hidden in DAO:** if another flow also sells items, it easily uses a different limit.
+2. **Missing status check:** inactive products can still have stock deducted.
+3. **Check–write gap:** after `SELECT`, another transaction may buy out remaining stock; the `UPDATE` deducts anyway.
+4. **Ignoring row count and commit outcome:** if the SKU does not exist, `executeUpdate()` returns 0, unnoticed by the method.
 
-Giải pháp không phải chỉ di chuyển toàn bộ `if` lên controller rồi giữ nguyên câu `UPDATE` thiếu điều kiện. Cần **tách chính sách ra khỏi mã SQL và vẫn bảo vệ thao tác ghi ở database**.
+The fix is not simply moving all `if` statements up to the controller while keeping an unconditional `UPDATE`. You must **extract policy out of SQL code while still guarding the write operation at the database**.
 
-## 5. Đặt chính sách thuần trong domain
+## 5. Placing Pure Policy in the Domain
 
-Ta lấy một quy tắc minh họa: yêu cầu mua phải có số lượng dương; sản phẩm phải đang bán; số lượng phải nằm trong khoảng cho phép của sản phẩm; số lượng hiện có phải đủ để giữ hàng.
+Let us take an illustrative rule: a purchase request must have positive quantity; the product must be active; quantity must fall within the product's allowed range; available stock must cover the reservation.
 
-Biểu diễn dữ liệu mà domain cần bằng các kiểu Java đơn giản:
+Represent the data the domain needs with simple Java types:
 
 ```java
 public record PurchaseRequest(
@@ -164,7 +164,7 @@ public record ProductSnapshot(
 }
 ```
 
-Domain policy diễn đạt **quy tắc** mà không phụ thuộc database:
+Domain policy expresses the **rule** without database dependencies:
 
 ```java
 public final class PurchasePolicy {
@@ -192,20 +192,20 @@ public final class PurchasePolicy {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- Một nơi thể hiện rõ **vì sao** yêu cầu bị từ chối, không phải chuỗi lỗi SQL khó hiểu.
-- Có thể kiểm tra bằng **unit test không cần database**, nhanh và tập trung vào nghiệp vụ.
-- Controller web, consumer và batch job cùng gọi **application service sử dụng policy này**, thay vì tự sao chép các câu `if`.
-- Khi giới hạn mua thay đổi, domain policy là điểm đánh giá hành vi; adapter và schema được cập nhật nếu quy tắc mới đòi khác cấu trúc lưu trữ.
+- One clear place explains **why** a request is rejected, instead of cryptic SQL constraint errors.
+- Can be verified by **database-free unit tests**, fast and focused on business logic.
+- Web controllers, consumers, and batch jobs all invoke **the application service using this policy** instead of copying `if` statements.
+- When purchase limits evolve, the domain policy is the point of behavioral evaluation; adapters and schemas update if the new rule needs storage changes.
 
-**Giới hạn cần nhớ:** `ProductSnapshot` chỉ là **ảnh chụp tại lúc đọc**. Sau khi `requireReservable(...)` thành công, một transaction khác có thể đã thay đổi tồn kho hoặc trạng thái sản phẩm. **Domain policy đúng không tự làm phép ghi đồng thời trở nên đúng**.
+**Limitation to remember:** `ProductSnapshot` is only a **snapshot at read time**. After `requireReservable(...)` passes, another transaction may alter stock or product status. **A sound domain policy alone does not make concurrent writes correct.**
 
-Với các giá trị `minimumPerOrder` và `maximumPerOrder` lấy từ database, domain không nên tự đọc SQL. Repository ánh xạ dữ liệu sang `ProductSnapshot`, còn domain quyết định ý nghĩa của các giá trị.
+When `minimumPerOrder` and `maximumPerOrder` live in the database, the domain should not run SQL to read them. The repository maps them into `ProductSnapshot`, and the domain decides what those values mean.
 
-## 6. Định nghĩa repository port bằng ngôn ngữ nghiệp vụ
+## 6. Defining the Repository Port in Domain Language
 
-Thay vì để application service lắp một chuỗi SQL riêng mỗi lần, ta xác định một port với các thao tác có ý nghĩa:
+Instead of letting application services stitch custom SQL together each time, define a port with meaningful operations:
 
 ```java
 import java.util.Optional;
@@ -214,7 +214,7 @@ import java.util.UUID;
 public interface ProductRepository {
     Optional<ProductSnapshot> findBySku(String sku);
 
-    // Trả 1 khi giữ hàng thành công; 0 khi điều kiện không còn đúng.
+    // Returns 1 when reservation succeeds; 0 when preconditions no longer hold.
     int reserveIfUnchanged(
             String sku, int quantity, long expectedVersion);
 }
@@ -224,9 +224,9 @@ public interface ReservationRepository {
 }
 ```
 
-Repository port mô tả **cần thao tác gì**, không cung cấp mã SQL, tên schema hoặc quy tắc phát sinh HTTP. Tên `reserveIfUnchanged` bộc lộ rằng đây là thao tác **có điều kiện**; phương thức không hứa thành công chỉ vì một bản đọc cũ đã hợp lệ.
+The repository port describes **what operation is needed**, without providing SQL strings, schema names, or HTTP rules. The name `reserveIfUnchanged` reveals that it is **conditional**; the method does not guarantee success merely because an earlier read looked valid.
 
-Tùy độ phức tạp, có thể trả kiểu kết quả giàu ý nghĩa hơn số hàng:
+Depending on complexity, you can return a richer outcome type than a raw row count:
 
 ```java
 public enum ReserveWriteResult {
@@ -235,15 +235,15 @@ public enum ReserveWriteResult {
 }
 ```
 
-Đối với hệ thống thực, nên phân biệt rõ **thao tác không cập nhật hàng nào** với **lỗi SQL, deadlock, serialization failure hoặc mất kết nối quanh commit**. Một kết quả `CONDITION_NOT_MET` không có nghĩa là có thể kết luận ngay “hết hàng”: sản phẩm cũng có thể đã bị khóa bán, version thay đổi hoặc bị xóa.
+In real systems, clearly distinguish **no rows updated** from **SQL errors, deadlocks, serialization failures, or lost connections around commit**. A `CONDITION_NOT_MET` result does not let you immediately conclude "out of stock": the product could also have been deactivated, had its version bumped, or been deleted.
 
-Repository port không nhất thiết phải là giao diện generic `save(T)` nếu nghiệp vụ đòi một phép cập nhật nguyên tử có điều kiện. Một port như `reserveIfUnchanged` giúp làm rõ hợp đồng concurrency mà `save` chung chung có thể che giấu.
+A repository port need not be a generic `save(T)` interface when business logic requires an atomic conditional update. A port like `reserveIfUnchanged` surfaces the concurrency contract that a generic `save` can obscure.
 
-## 7. Application service sở hữu use case và ranh giới transaction
+## 7. Application Service Owns the Use Case and Transaction Boundary
 
-Application service điều phối: đọc ảnh chụp, gọi domain policy, yêu cầu ghi có điều kiện, ghi reservation, rồi commit **cả hai bước ghi** hoặc rollback. Nó không cần biết tên cột SQL, nhưng cần biết thao tác gồm những bước nào và có thể bị cạnh tranh.
+The application service orchestrates: read snapshot, invoke domain policy, request conditional write, insert reservation, then commit **both writes** or roll back. It does not know SQL column names, yet knows which steps make up the operation and that contention can happen.
 
-Ví dụ dùng Spring (các interface ở trên được hiện thực bằng repository adapter cùng transaction manager):
+Spring example (the interfaces above are backed by repository adapters sharing the same transaction manager):
 
 ```java
 import org.springframework.stereotype.Service;
@@ -278,11 +278,11 @@ public final class PurchaseApplicationService {
                 request.sku(), request.quantity(), product.version());
 
         if (changed != 1) {
-            // Không tự kết luận hết hàng: dữ liệu có thể đã đổi.
+            // Do not assume out of stock: data may have changed.
             throw new ConcurrentProductChangeException();
         }
 
-        // Nếu INSERT thất bại, transaction phải rollback cả lần giữ hàng.
+        // If INSERT fails, the transaction must roll back the stock reservation too.
         reservations.insertPending(
                 request.requestId(), request.sku(), request.quantity());
 
@@ -295,20 +295,20 @@ public final class PurchaseApplicationService {
 }
 ```
 
-Để dùng mẫu này trong Spring cần đăng ký `PurchasePolicy` là bean (ví dụ một `@Bean` trong cấu hình), đồng thời có adapter thực thi các interface repository. Annotation `@Transactional` cần được gọi qua cơ chế quản lý transaction phù hợp; self-invocation trong cùng class có thể không kích hoạt proxy. Mặc định Spring thường rollback khi gặp `RuntimeException` như hai loại ngoại lệ trong ví dụ.
+To run this pattern in Spring, register `PurchasePolicy` as a bean (e.g., via `@Bean` in configuration) alongside repository adapter implementations. `@Transactional` must be invoked through the transaction management proxy; self-invocation inside the same class may skip the proxy. By default Spring typically rolls back on `RuntimeException`, which covers both exception types shown.
 
-Lưu ý về mức trách nhiệm:
+Responsibility boundaries:
 
-- Application service quyết định **trình tự** và điều kiện một thao tác được chấp nhận.
-- Domain policy quyết định **quy tắc**.
-- Repository adapter **thực thi** việc giữ hàng và ghi yêu cầu ở cùng transaction.
-- Database đảm bảo phép cập nhật nguyên tử theo ngữ nghĩa SQL và ràng buộc.
+- Application service decides **sequence** and preconditions for accepting an operation.
+- Domain policy decides **rules**.
+- Repository adapters **execute** the reservation and insert in the same transaction.
+- The database guarantees atomic updates per SQL semantics and constraints.
 
-Ví dụ này chỉ minh họa một lần đặt giữ hàng. Nó **chưa hoàn chỉnh cho retry sau timeout/commit không rõ kết quả**: triển khai production cần giao thức `requestId` idempotent, đối soát trạng thái và tránh ghi trùng. Phần 11 bàn cách bổ sung mà không rải logic này ở nhiều endpoint.
+This snippet illustrates a single reservation attempt. It is **not yet complete for retries after timeouts/uncertain commits**: production implementations need an idempotent `requestId` protocol, state reconciliation, and duplicate-write prevention. Section 11 covers how to add that without scattering logic across endpoints.
 
-## 8. Adapter JDBC biến điều kiện thành thao tác nguyên tử
+## 8. JDBC Adapter Turns Preconditions Into an Atomic Operation
 
-Giả sử PostgreSQL lưu trạng thái sản phẩm như sau:
+Suppose PostgreSQL stores product state like this:
 
 ```sql
 CREATE TABLE inventory (
@@ -330,7 +330,7 @@ CREATE TABLE reservations (
 );
 ```
 
-Sau khi repository đọc một `ProductSnapshot` với `version = 12`, adapter phải kiểm tra lại điều kiện trong **cùng một câu `UPDATE`**:
+After the repository loads a `ProductSnapshot` with `version = 12`, the adapter must re-verify conditions in **the same `UPDATE` statement**:
 
 ```sql
 UPDATE inventory
@@ -343,11 +343,11 @@ WHERE sku = :sku
   AND :quantity BETWEEN min_per_order AND max_per_order;
 ```
 
-Ở đây dấu `:name` là placeholder minh họa của một thư viện SQL hỗ trợ named parameter; với JDBC chuẩn, đổi thành `?` và ràng buộc bằng `PreparedStatement`. Câu lệnh cập nhật tối đa một hàng do `sku` là khóa chính.
+Here `:name` placeholders illustrate a SQL library supporting named parameters; with standard JDBC, replace them with `?` and bind via `PreparedStatement`. Since `sku` is the primary key, this updates at most one row.
 
-**Tại sao SQL vẫn có các điều kiện nghiệp vụ nếu domain đã kiểm tra?** Vì domain kiểm tra **trên ảnh chụp**, còn SQL bảo đảm **thời điểm ghi thực tế** không làm sai bất biến. `version` chống dùng ảnh chụp cũ; `available >= :quantity` ngăn tồn kho âm; `status` và giới hạn per-order là điều kiện cuối bảo vệ đường ghi. Đây là **hai hình thức thực thi của cùng một quy tắc có chủ đích**, không phải hai nơi tùy tiện phát minh chính sách.
+**Why does SQL repeat business conditions if the domain already checked them?** Because the domain checked **a snapshot**, whereas SQL guarantees **at actual write time** that invariants are not violated. `version` guards against stale snapshots; `available >= :quantity` prevents negative stock; `status` and per-order bounds act as the final guard on the write path. These are **two enforcement forms of the same intentional rule**, not two places arbitrarily inventing policies.
 
-Một adapter JDBC triển khai đúng phần cập nhật:
+A JDBC adapter implementing the update cleanly:
 
 ```java
 import java.sql.Connection;
@@ -384,39 +384,39 @@ public final class JdbcStockQueries {
 }
 ```
 
-Đoạn mã truyền `Connection` để minh họa việc nhiều câu SQL cần **dùng cùng transaction**. Trong một ứng dụng Spring, adapter có thể lấy connection được transaction manager quản lý qua `JdbcTemplate` hoặc công cụ tương đương, thay vì tự gọi `dataSource.getConnection()` để mở một transaction độc lập.
+This snippet passes `Connection` to illustrate multiple SQL statements **sharing the same transaction**. In a Spring app, the adapter should obtain the transaction-manager-managed connection via `JdbcTemplate` or an equivalent tool rather than calling `dataSource.getConnection()` directly and opening a standalone transaction.
 
-Ở PostgreSQL với `READ COMMITTED`, khi hai transaction cùng cập nhật một hàng, transaction thứ hai có thể chờ rồi đánh giá lại điều kiện trên phiên bản phù hợp sau khi transaction thứ nhất commit. Với mức cô lập cao hơn, cạnh tranh có thể tạo **serialization failure** thay vì trả 0 hàng; adapter/service phải phân loại lỗi theo cơ chế của DBMS.
+In PostgreSQL under `READ COMMITTED`, when two transactions update the same row concurrently, the second waits and then re-evaluates predicates against the newly committed version once the first finishes. Under higher isolation levels, contention can trigger a **serialization failure** rather than returning 0 rows; adapters/services must classify errors according to DBMS behavior.
 
-Mọi đường ghi vào các trường làm thay đổi quyết định mua hàng — `status`, `available`, `min_per_order`, `max_per_order` — cần **tăng version theo cùng giao thức**. Nếu một batch job sửa giới hạn nhưng không tăng `version`, optimistic locking dựa trên version có thể không nhận biết thay đổi. Các điều kiện trực tiếp trong SQL vẫn tạo thêm lớp bảo vệ, nhưng một hệ thống nhất quán không nên phụ thuộc vào việc adapter này vô tình kiểm tra hộ đường ghi khác.
+Every write path mutating fields that affect purchase eligibility—`status`, `available`, `min_per_order`, `max_per_order`—must **increment `version` under the same protocol**. If a batch job updates limits without bumping `version`, version-based optimistic locking can miss the change. Direct SQL predicates still offer defense-in-depth, yet a consistent system should not rely on one adapter accidentally catching bugs in another writer.
 
-## 9. Cách hiểu kết quả ghi: đừng biến lỗi kỹ thuật thành phán quyết nghiệp vụ
+## 9. Interpreting Write Outcomes: Do Not Turn Technical Results Into Guessed Business Verdicts
 
-Trong câu SQL ở phần trên, `executeUpdate()` có thể trả:
+In the SQL statement above, `executeUpdate()` can return:
 
-| Kết quả | Có thể kết luận | Điều chưa nên kết luận |
+| Result | What You Can Conclude | What You Should Not Conclude Yet |
 | --- | --- | --- |
-| **1 hàng** | Điều kiện ghi được thỏa và hàng đã cập nhật trong transaction hiện tại. | Transaction đã commit bền vững, nếu còn bước tiếp theo. |
-| **0 hàng** | Không có hàng thỏa **tất cả** điều kiện tại thời điểm lệnh được thực hiện. | Chính xác là “hết hàng”, “ngừng bán” hay “version cũ”. |
-| **SQLException** | Thao tác không hoàn tất bình thường theo hợp đồng driver. | Luôn là lỗi nghiệp vụ; luôn chắc chắn transaction chưa commit. |
+| **1 row** | Write conditions held and the row updated within the current transaction. | That the transaction is durably committed, if further steps remain. |
+| **0 rows** | No row satisfied **all** predicates when the statement executed. | Specifically whether it was "out of stock", "inactive", or "stale version". |
+| **SQLException** | Operation did not complete normally per driver contract. | Always a business error; always certain the transaction did not commit. |
 
-Application service có thể chuyển 0 hàng thành lỗi **`PRODUCT_CHANGED`** rồi yêu cầu đọc lại trạng thái mới. Nếu cần thông báo lý do cụ thể, có thể truy vấn lại sản phẩm và chạy domain policy để giải thích; nhưng đây là **chẩn đoán theo thời điểm**, không phải bằng chứng trạng thái đã giữ nguyên từ lúc cập nhật thất bại.
+The application service can translate 0 rows into **`PRODUCT_CHANGED`** and ask to reload fresh state. If a specific reason message is needed, re-query the product and run the domain policy to explain; keep in mind this is a **point-in-time diagnosis**, not proof that state remained unchanged since the failed update.
 
-Không nên làm như sau:
+Avoid doing this:
 
 ```java
 if (repository.reserveIfUnchanged(...) == 0) {
-    throw new OutOfStockException(); // Suy đoán thiếu căn cứ.
+    throw new OutOfStockException(); // Unfounded assumption.
 }
 ```
 
-Chỉ nên trả `OUT_OF_STOCK` khi đã có đủ dữ kiện theo hợp đồng use case. Ví dụ sản phẩm có thể vừa chuyển `INACTIVE` hoặc vừa tăng `version` vì thay đổi giá. Định nghĩa lỗi nghiệp vụ ở application/domain và ánh xạ mã lỗi kỹ thuật tại adapter là cách tránh để controller phải đoán thông điệp dựa trên SQL.
+Return `OUT_OF_STOCK` only when backed by sufficient evidence per the use-case contract. For example, the product might have transitioned to `INACTIVE` or bumped `version` due to a price update. Defining business errors in the application/domain and mapping technical error codes in the adapter prevents controllers from guessing messages based on SQL.
 
-## 10. Bất biến trải nhiều hàng không thể chỉ dựa vào policy thuần
+## 10. Multi-Row Invariants Cannot Rely Solely on Pure Policies
 
-Không phải mọi quy tắc đều gói vào `UPDATE ... WHERE` trên một hàng. Xét điều kiện “mỗi ca trực phải luôn có ít nhất một bác sĩ đang trực”. Hai giao dịch cùng đọc số bác sĩ trực = 2, rồi mỗi giao dịch chuyển trạng thái của **một bác sĩ khác nhau** sang nghỉ. Chúng có thể cùng commit dưới snapshot isolation và để lại **0 người trực** — hiện tượng *write skew*.
+Not every rule fits into a single-row `UPDATE ... WHERE`. Consider the rule "every shift must always keep at least one doctor on call." Two transactions both count 2 doctors on call, then each updates a **different doctor's** status to off-duty. Both can commit under snapshot isolation, leaving **0 doctors on call**—*write skew*.
 
-Một domain policy thuần:
+A pure domain policy:
 
 ```java
 if (onCallCount > 1) {
@@ -424,72 +424,72 @@ if (onCallCount > 1) {
 }
 ```
 
-là đúng về **ý nghĩa**, nhưng không đủ bảo vệ khi hai người đồng thời xin nghỉ. Cách triển khai có thể gồm:
+is right in **meaning**, yet insufficient when two doctors request leave simultaneously. Enforcement options include:
 
-1. **Transaction `SERIALIZABLE`** với retry toàn bộ giao dịch khi xảy ra serialization failure.
-2. **Khóa cùng một hàng đại diện** cho ca trực trước khi đếm và cập nhật; mọi đường thay đổi ca phải theo giao thức đó.
-3. **Bộ đếm người trực trên một hàng** với `UPDATE ... SET on_call_count = on_call_count - 1 WHERE on_call_count > 1`, duy trì bộ đếm và bảng chi tiết trong cùng transaction.
-4. **Ràng buộc hoặc mô hình dữ liệu khác** nếu có cách biểu diễn quy tắc để database bảo vệ trực tiếp.
+1. **`SERIALIZABLE` transactions** retrying the entire transaction on serialization failures.
+2. **Locking a single shared row** representing the shift before counting and updating; every shift writer must follow this protocol.
+3. **A counter on a single row** updated via `UPDATE ... SET on_call_count = on_call_count - 1 WHERE on_call_count > 1`, keeping the counter and detail table synchronized in the same transaction.
+4. **Alternative constraints or data models** if the rule can be modeled so the database enforces it directly.
 
-Điểm kiến trúc quan trọng: **domain sở hữu bất biến**, nhưng chiến lược kiểm soát đồng thời thường cần được thể hiện tại persistence boundary. Application service điều phối transaction; repository adapter biết cách lấy khóa hoặc dùng cập nhật có điều kiện; database thực thi cơ chế cô lập.
+Key architectural point: **the domain owns the invariant**, while the concurrency strategy usually lives at the persistence boundary. Application services coordinate transactions; repository adapters know how to lock or issue conditional updates; the database executes isolation.
 
-Tránh đưa mọi thuật toán khóa vào domain model chỉ để “không có SQL trong repository”, cũng tránh đặt quy tắc “bao giờ bác sĩ được nghỉ” chỉ trong một stored procedure mà phần còn lại của ứng dụng không có mô hình rõ ràng.
+Avoid stuffing locking algorithms into domain models merely to "keep SQL out of repositories," and avoid burying the "when a doctor can take leave" rule solely inside a stored procedure with no clear model in the rest of the application.
 
-## 11. Idempotency: một điều kiện nghiệp vụ quan trọng ở ranh giới ghi
+## 11. Idempotency: An Essential Business Condition at the Write Boundary
 
-Một yêu cầu giữ hàng có thể đến hai lần vì người dùng nhấn lại, client retry timeout, hoặc message broker gửi trùng. **Hai lần gọi cùng thao tác không có nghĩa là hai ý định mua hàng khác nhau.**
+A reservation request can arrive twice due to double-clicks, client timeout retries, or duplicate broker deliveries. **Two calls with the same operation do not represent two distinct purchase intents.**
 
-Với `requestId` của `PurchaseRequest`, ta có thể đặt quy tắc:
+With `PurchaseRequest`'s `requestId`, we can state the rule:
 
-> Cùng một `requestId` và cùng payload chỉ được áp dụng một lần; cùng ID nhưng payload khác phải bị từ chối.
+> The same `requestId` with the same payload applies at most once; the same ID with a different payload must be rejected.
 
-Để thực thi được, thiết kế cần:
+To enforce this, the design needs:
 
-- Khóa chính hoặc `UNIQUE(request_id)` trong bảng thao tác/đơn hàng.
-- Ghi **kết quả xử lý** và thay đổi tồn kho trong **cùng transaction**.
-- Khi gặp trùng ID, **đọc lại kết quả đã commit và so sánh payload**; không tự động trừ kho một lần nữa.
-- Khi không nhận ACK `COMMIT`, đối soát theo `requestId` ở nguồn có thẩm quyền trước khi xem xét thử lại.
-- Nếu dùng outbox, ghi sự kiện chờ phát cùng transaction; consumer cần chống xử lý trùng theo event ID.
+- A primary key or `UNIQUE(request_id)` in the operation/order table.
+- Recording the **processing outcome** and inventory deduction in **the same transaction**.
+- On duplicate ID, **reading the committed outcome and comparing payloads** rather than deducting stock again.
+- When `COMMIT` ACK is lost, reconciling by `requestId` against an authoritative source before considering retries.
+- If using an outbox, writing the publish-intent event in the same transaction; consumers deduplicate by event ID.
 
-Trong ví dụ service ở phần 7, `requestId` có khóa duy nhất ở bảng `reservations` nhưng service **chưa kiểm tra trùng trước khi gọi policy/giữ kho**. Nếu `INSERT` phát sinh lỗi trùng, transaction phải rollback để trả lại tồn kho; adapter hoặc lớp orchestration sau đó cần đối soát kết quả cũ. Không được chỉ catch lỗi unique rồi trả thành công mà không so sánh nội dung.
+In the service snippet from Section 7, `requestId` has a unique key in `reservations`, yet the service **did not check for duplicates before invoking policy/reserving stock**. If `INSERT` throws a duplicate-key error, the transaction rolls back to restore inventory; the adapter or outer orchestration layer must reconcile the prior result. Never simply catch a unique violation and return success without comparing payloads.
 
-Một cách làm rõ hợp đồng là đưa vào application service hai thao tác riêng:
+One way to clarify the contract splits handling inside the application service:
 
 ```text
 reserve(requestId, sku, quantity):
     BEGIN
-    tra cứu kết quả đã commit của requestId
-    nếu có:
-        kiểm tra payload giống nhau
-        trả kết quả đã lưu; không giữ hàng lần nữa
+    look up committed outcome for requestId
+    if found:
+        verify payload matches
+        return stored outcome; do not reserve stock again
 
-    đọc product snapshot và áp dụng PurchasePolicy
-    cố giữ tồn kho bằng conditional UPDATE / version check
-    ghi reservation (UNIQUE requestId), kết quả và outbox nếu có
+    read product snapshot and apply PurchasePolicy
+    attempt stock reservation via conditional UPDATE / version check
+    insert reservation (UNIQUE requestId), outcome, and outbox if any
     COMMIT
-    trả kết quả được commit
+    return committed outcome
 
-    nếu UNIQUE conflict từ request đồng thời:
+    on UNIQUE conflict from concurrent request:
         ROLLBACK
-        đối soát requestId; không mặc định thất bại hay thành công
+        reconcile requestId; assume neither failure nor success without checking
 ```
 
-Tại sao việc đọc trước không đủ? Vì hai transaction có thể cùng thấy chưa có hàng `requestId` rồi cùng chạy. **Ràng buộc duy nhất ở database** mới là điểm quyết định khi cạnh tranh. Điều này không mâu thuẫn với nguyên tắc domain sở hữu quy tắc: database là nơi cưỡng chế tính duy nhất của một giao thức được định nghĩa ở use case.
+Why isn't pre-reading sufficient? Because two concurrent transactions can both observe no row for `requestId` and both proceed. **The database unique constraint** is the decisive arbiter under contention. This does not contradict domain rule ownership: the database enforces uniqueness for a protocol defined by the use case.
 
-## 12. Khi dùng JPA/Hibernate: tránh lẫn aggregate với bảng dữ liệu
+## 12. When Using JPA/Hibernate: Avoid Conflating Aggregates with Database Tables
 
-JPA giúp ánh xạ entity sang bảng, nhưng entity ORM **không tự động là domain aggregate tốt**. Có thể dùng entity JPA trực tiếp làm domain model khi các quy tắc và ranh giới đủ đơn giản; với hệ thống phức tạp, có thể tách persistence entity khỏi domain model để tránh phụ thuộc vào lazy loading, lifecycle callback và framework.
+JPA maps entities to tables, yet an ORM entity is **not automatically a good domain aggregate**. You can use JPA entities directly as domain models when rules and boundaries are simple; in complex systems, separating persistence entities from domain models avoids coupling to lazy loading, lifecycle callbacks, and framework internals.
 
-Một số lựa chọn thiết kế:
+Design options:
 
-| Lựa chọn | Khi nào phù hợp | Cần kiểm soát |
+| Option | When Suitable | What to Control |
 | --- | --- | --- |
-| Domain model cũng là JPA entity | Nghiệp vụ gọn, đối tượng tương đối phù hợp ranh giới aggregate. | Không để rule bị chia nhỏ giữa setter, listener, controller và native SQL. |
-| Domain model thuần, persistence entity riêng | Domain phức tạp, nhiều adapter, cần test độc lập. | Mapping thêm chi phí; cần tránh cập nhật thiếu trường/version. |
-| Repository dùng JPQL/SQL cho conditional update | Bảo vệ bất biến tại thời điểm ghi. | Bulk update có thể bỏ qua cơ chế `@Version` tự động; phải tăng version rõ ràng. |
-| `@Version` cho optimistic locking | Tránh ghi đè một entity dựa trên phiên bản cũ. | Không tự bảo vệ bất biến xuyên nhiều entity hoặc mọi đường ghi ngoài ORM. |
+| Domain model is also the JPA entity | Compact domain logic aligning well with aggregate boundaries. | Keep rules from scattering across setters, listeners, controllers, and native SQL. |
+| Pure domain model, separate persistence entity | Complex domain, multiple adapters, need independent tests. | Added mapping overhead; ensure updates do not drop fields/versions. |
+| Repository uses JPQL/SQL for conditional updates | Protects invariants at write time. | Bulk updates can bypass automatic `@Version`; update version explicitly. |
+| `@Version` for optimistic locking | Prevents overwriting one entity based on stale version. | Does not automatically protect multi-entity invariants or non-ORM write paths. |
 
-Ví dụ với JPA:
+JPA example:
 
 ```java
 @jakarta.persistence.Entity
@@ -509,17 +509,17 @@ public class InventoryEntity {
 }
 ```
 
-Trong đường ghi entity được ORM quản lý, `@Version` giúp phát hiện sửa cạnh tranh theo cơ chế provider. Tuy nhiên, một câu native SQL hoặc bulk JPQL kiểu `UPDATE InventoryEntity ...` có thể **không tự động tăng/check version** theo quy trình thông thường của entity manager. Khi dùng các thao tác đó, phải quy định ai cập nhật version và cách đồng bộ persistence context nếu các entity tương ứng đang được quản lý.
+On ORM-managed entity writes, `@Version` detects concurrent edits per provider mechanics. However, native SQL or bulk JPQL like `UPDATE InventoryEntity ...` may **not automatically check or increment `@Version`** the way managed entity updates do. When using those paths, specify who updates version and how to sync the persistence context if corresponding entities are managed.
 
-Đừng để domain policy phụ thuộc trực tiếp vào việc thuộc tính lazy-load đã được fetch hay chưa. Domain phải nhận được **đủ thông tin để đánh giá quy tắc**, hoặc có một domain service thực hiện phối hợp đúng theo hợp đồng. Repository chịu trách nhiệm truy vấn và mapping, không để ngoại lệ lazy-loading trở thành cách kiểm soát luồng nghiệp vụ.
+Never let domain policies depend on whether a lazy-loaded attribute happens to be fetched. The domain must receive **all data needed to evaluate rules**, or invoke a domain service coordinated per contract. Repositories own querying and mapping; never use lazy-loading exceptions as business control flow.
 
-## 13. Kiểm thử theo ranh giới để ngăn phân tán điều kiện
+## 13. Testing Boundaries to Prevent Scattered Conditions
 
-Mục tiêu kiểm thử không chỉ là đạt coverage nhiều dòng, mà là làm lộ trường hợp một đường ghi bypass quy tắc.
+Testing aims not just for high line coverage, but to expose write paths that bypass rules.
 
-### 13.1. Unit test domain policy
+### 13.1. Domain Policy Unit Tests
 
-Không cần database để kiểm tra ý nghĩa “đang bán, số lượng hợp lệ, tồn kho đủ”:
+No database needed to test "active, valid quantity, sufficient stock":
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -549,116 +549,116 @@ class PurchasePolicyTest {
 }
 ```
 
-Những test khác nên bao gồm: sản phẩm ngừng bán, số lượng 0/âm, số lượng dưới tối thiểu, tồn kho vừa đủ, tồn kho thiếu và biên giới hạn tối đa.
+Additional tests should cover inactive products, zero/negative quantities, below-minimum quantities, exact-match stock, insufficient stock, and upper boundary values.
 
-### 13.2. Integration test adapter với database thật
+### 13.2. Adapter Integration Tests Against a Real Database
 
-Kiểm tra câu `UPDATE` có điều kiện thay vì chỉ mock repository:
+Test conditional `UPDATE`s instead of only mocking repositories:
 
-1. Tạo sản phẩm `available = 5`, `version = 7`, `status = ACTIVE`.
-2. Dùng **hai connection/transaction độc lập**, cho cả hai đọc version 7.
-3. Hai bên cùng muốn giữ 4 đơn vị.
-4. Cho phép cả hai thử `reserveIfUnchanged(...)` và commit/rollback theo kết quả.
-5. Xác nhận **tối đa một yêu cầu được chấp nhận**; tồn kho không âm và version cuối phản ánh lần ghi thành công.
-6. Thử đổi `status` hoặc `max_per_order` bằng đường ghi hợp lệ rồi bảo đảm request với snapshot cũ không âm thầm áp dụng.
+1. Seed a product with `available = 5`, `version = 7`, `status = ACTIVE`.
+2. Open **two independent connections/transactions**, letting both read version 7.
+3. Have both attempt to reserve 4 units.
+4. Let both execute `reserveIfUnchanged(...)` and commit/roll back per outcome.
+5. Assert **at most one request succeeded**, stock is non-negative, and final version reflects the winning write.
+6. Change `status` or `max_per_order` via a valid write path and verify a request holding the old snapshot cannot silently apply.
 
-Một test chạy tuần tự không chứng minh giao thức kiểm soát đồng thời đúng. Cần chủ động tạo lịch xen kẽ hai transaction và kiểm tra **kết quả đã commit cuối cùng**, không chỉ số hàng cập nhật tạm.
+Sequential tests never prove concurrency protocols work. Actively interleave two transactions and verify **final committed state**, not merely transient row counts.
 
-### 13.3. Application service test
+### 13.3. Application Service Tests
 
-Kiểm tra thứ tự và kết quả transaction:
+Verify ordering and transaction outcomes:
 
-- Nếu domain policy từ chối, không gọi thao tác giữ hàng.
-- Nếu conditional update trả 0, không ghi đơn thành công và không báo hết hàng khi chưa biết nguyên nhân.
-- Nếu ghi reservation thất bại sau khi giảm tồn kho, transaction rollback **cả hai thay đổi**.
-- Nếu hai yêu cầu trùng `requestId`, kết quả cuối không trừ tồn kho hai lần.
-- Nếu commit đã thành công nhưng ACK bị mất, đối soát theo ID thay vì tạo yêu cầu mới.
-- Nếu API hoặc batch gọi cùng use case, chúng cùng đi qua chính sách chung.
+- When domain policy rejects, the reservation write is never invoked.
+- When conditional update returns 0, no order is recorded and "out of stock" is not assumed without cause.
+- When inserting the reservation fails after deducting stock, the transaction rolls back **both changes**.
+- When two requests share `requestId`, final state never deducts stock twice.
+- When commit succeeded but ACK was lost, reconciliation looks up by ID instead of creating a new request.
+- Whether invoked from API or batch, both paths pass through the shared policy.
 
-### 13.4. Contract test cho các adapter khác nhau
+### 13.4. Contract Tests Across Adapters
 
-Nếu có một repository adapter JDBC, một adapter JPA và một adapter test, các implementation cần tuân thủ cùng hợp đồng: `reserveIfUnchanged` chỉ trả thành công khi điều kiện ghi đã được áp dụng, không “tự thêm” chính sách khác. Một bộ test hợp đồng có thể chạy lặp lại với từng adapter để phát hiện khác biệt.
+If you have a JDBC adapter, a JPA adapter, and a test adapter, all implementations must satisfy the same contract: `reserveIfUnchanged` returns success only when write conditions held, without "inventing" extra policies. A shared contract test suite run against every adapter catches behavioral drift.
 
-**Mock không thay được integration test concurrency.** Mock thường không tái hiện lock, snapshot, serialization failure, unique constraint và race condition tại database.
+**Mocks cannot replace concurrency integration tests.** Mocks fail to reproduce database locks, snapshots, serialization failures, unique constraints, and race conditions.
 
-## 14. Thay đổi quy tắc và tiến hóa schema mà không phá vỡ hệ thống
+## 14. Changing Rules and Evolving Schemas Without Breaking the System
 
-Giả sử yêu cầu đổi từ “mỗi đơn tối đa 5” sang “giới hạn tùy loại sản phẩm và chương trình khuyến mại”. Nếu quy tắc nằm rải rác ở năm câu SQL và ba controller, gần như chắc sẽ có đường xử lý dùng điều kiện cũ.
+Suppose requirements change from "max 5 per order" to "limits depend on product category and promotion campaigns." If the rule sits scattered across five SQL queries and three controllers, some path will almost certainly keep enforcing the old rule.
 
-Một kế hoạch thay đổi có kiểm soát:
+A controlled change plan:
 
-1. **Viết rõ quy tắc mới dưới dạng tình huống cụ thể**: loại nào tối đa bao nhiêu, hiệu lực từ thời điểm nào, có áp dụng đơn đã tạo chưa?
-2. **Cập nhật domain policy** và test trước; nếu thay đổi theo thời gian, xác định chính xác dùng thời điểm nào làm mốc.
-3. **Xem lại dữ liệu domain cần**. Có cần thêm `min_per_order`, `max_per_order`, `policy_version` hoặc một bảng chính sách mới không?
-4. **Thiết kế migration tương thích** với các phiên ứng dụng cũ và mới chạy đồng thời. Ví dụ: thêm cột và điền dữ liệu trước, triển khai code đọc được cả hai trạng thái, sau đó mới thắt ràng buộc.
-5. **Cập nhật ranh giới cưỡng chế tại DB**: câu conditional update, constraints/trigger nếu có, cách tăng version và các đường ghi từ batch/job.
-6. **Kiểm thử rollout hỗn hợp**: các instance phiên bản cũ và mới có thể cùng gửi yêu cầu; một thay đổi chỉ ở Java không giúp DB tự hiểu chính sách mới.
-7. **Theo dõi số lượt từ chối/xung đột** sau triển khai để phát hiện adapter hoặc client còn dùng quy tắc cũ.
+1. **Specify the new rule with concrete scenarios:** which category has which limit, effective timestamp, and whether existing orders are affected.
+2. **Update the domain policy** and unit tests first; if time-bound, define precisely which timestamp serves as the reference.
+3. **Review data the domain needs.** Do you need `min_per_order`, `max_per_order`, `policy_version`, or a new policy table?
+4. **Design compatible migrations** for old and new app versions running concurrently. For example: add and backfill columns first, deploy code able to read both states, then tighten constraints.
+5. **Update DB enforcement boundaries:** conditional updates, constraints/triggers if any, version increments, and batch/job write paths.
+6. **Test mixed rollouts:** old and new instances can submit requests simultaneously; a Java-only change will not teach the DB the new policy on its own.
+7. **Monitor rejection/conflict rates** post-deploy to spot adapters or clients still applying stale rules.
 
-Với quy tắc định giá hoặc hạn mức cần giữ lịch sử, một cột `version` của hàng sản phẩm có thể chưa đủ để giải thích **vì sao một đơn đã được chấp nhận ở thời điểm trước**. Cần lưu phiên bản chính sách, giá trị được áp dụng hoặc dữ kiện quyết định vào hồ sơ nghiệp vụ theo yêu cầu kiểm toán.
+For pricing or limit rules requiring history, a `version` column on the product row may not explain **why an order was accepted earlier**. Persist the policy version, applied values, or decision facts in business records per audit requirements.
 
-Nếu thay đổi chính sách có hiệu lực theo lịch, phải quy định rõ các yêu cầu đang xử lý sử dụng **phiên bản chính sách nào** và cách tránh một giao dịch đọc chính sách cũ nhưng áp dụng dữ liệu mới. Đây là ranh giới giữa **quy tắc nghiệp vụ theo thời gian** và **giao thức transaction**, không chỉ là thao tác thêm cột.
+When policy changes take effect on a schedule, specify which **policy version** in-flight requests use and how to prevent a transaction from reading an old policy while applying new data. That is a boundary between **time-dependent business rules** and **transaction protocols**, not merely adding a column.
 
-## 15. Hiệu năng và bảo mật không nên được dùng để bỏ qua ranh giới
+## 15. Performance and Security Are Not Excuses to Bypass Boundaries
 
-Một lý do phổ biến khiến ứng dụng dồn logic vào SQL là mong muốn “nhanh hơn vì không phải lấy dữ liệu lên Java”. Điều đó có thể đúng trong một số workload, nhưng phải phân biệt:
+A common reason teams push logic into SQL is wanting to be "faster by avoiding pulling data into Java." That can be valid for certain workloads, yet distinguish carefully:
 
-- **Đặt điều kiện ghi vào SQL** để tránh race condition và giảm round trip là hợp lý.
-- **Đưa toàn bộ quyết định và thông điệp nghiệp vụ vào những câu SQL riêng lẻ khó kiểm thử** có thể làm tăng chi phí thay đổi và nguy cơ lệch quy tắc.
-- **Dùng stored procedure** cho một thao tác atomically phức tạp có thể hợp lý nếu có API/hợp đồng rõ, test được và domain/application không có định nghĩa mâu thuẫn.
-- **Tách một transaction thành nhiều transaction chỉ để trả connection sớm** có thể làm mất atomicity; cần thiết kế lại workflow và cơ chế phục hồi nếu muốn tách.
+- **Putting write conditions in SQL** to avoid races and reduce round trips is sound.
+- **Putting all business decisions and error messages into isolated, hard-to-test SQL statements** raises change costs and rule-drift risk.
+- **Using stored procedures** for complex atomic operations can work when backed by clear APIs/contracts, tests, and consistent definitions in domain/application layers.
+- **Splitting one transaction into multiple transactions just to release connections earlier** breaks atomicity; redesign the workflow and recovery mechanism if splitting is desired.
 
-Về bảo mật, kiểm tra tenant/quyền truy cập không nên chỉ là filter trên giao diện. Khi sử dụng repository để cập nhật tài nguyên đa tenant, câu `WHERE` nên bao gồm phạm vi sở hữu/tenant phù hợp, đồng thời application service xác định người gọi có quyền thực hiện hành động theo chính sách. Database có thể bổ sung **row-level security** nếu kiến trúc yêu cầu, nhưng cấu hình session/connection pool phải bảo đảm không rò rỉ ngữ cảnh tenant giữa các request.
+On security, tenant and permission checks must never be mere UI filters. When a repository updates multi-tenant resources, `WHERE` should include ownership/tenant scope while the application service verifies caller authorization per policy. Databases can add **row-level security** when architecture demands it, provided session/connection pool configs prevent tenant context leaks across requests.
 
-Luôn dùng `PreparedStatement` hoặc cơ chế bind parameter, tránh nối chuỗi đầu vào thành SQL. Validation ở API giúp có thông báo tốt; ràng buộc và phân quyền tại nguồn dữ liệu giúp ngăn sai lệch khi một đường đi khác bypass API.
+Always use `PreparedStatement` or parameter binding, never concatenating raw input into SQL. API validation provides friendly messages; constraints and authorization at the data source prevent corruption if an alternate path bypasses the API.
 
-## 16. Lộ trình refactor một codebase đang rải quy tắc khắp nơi
+## 16. Refactoring Roadmap for a Codebase with Scattered Rules
 
-Không cần làm lại toàn bộ hệ thống trong một lần. Với một nghiệp vụ quan trọng, có thể tiến hành theo từng bước:
+You do not need to rewrite the whole system at once. For a critical business flow, proceed incrementally:
 
-1. **Chọn một bất biến rủi ro cao**, ví dụ không bán vượt tồn kho, không trừ tiền hai lần hoặc đơn đã giao không được chỉnh sửa.
-2. **Tìm toàn bộ đường ghi của nghiệp vụ**: API, consumer, job, script vận hành và integration; chỉ liệt kê nơi thật sự được phép thay đổi dữ liệu.
-3. **Viết quy tắc thành tài liệu và test nghiệp vụ** để có kết quả kỳ vọng độc lập với cách triển khai hiện tại.
-4. **Tạo một domain policy/aggregate method** làm nơi chịu trách nhiệm ý nghĩa; chỉnh các đường vào để cùng gọi application service.
-5. **Định nghĩa repository port có ngữ nghĩa rõ**; thay các câu `UPDATE` tự do bằng thao tác có điều kiện/phiên bản hoặc cơ chế khóa đã chọn.
-6. **Bổ sung constraints và transaction** để bảo vệ dữ liệu ngay cả khi có đường ghi khác, kèm test concurrency trên DB thực.
-7. **Loại bỏ bản sao quy tắc cũ** khi đã có test bao phủ; tránh giữ hai nơi quyết định độc lập vì sợ thay đổi.
-8. **Quan sát vận hành**: đo lỗi điều kiện, xung đột version, transaction rollback, retry và thời gian giữ connection.
+1. **Pick one high-risk invariant**, such as no overselling, no double charging, or no editing shipped orders.
+2. **Trace every write path for that workflow:** APIs, consumers, jobs, ops scripts, and integrations; inventory every place permitted to mutate data.
+3. **Document the rule and write business tests** establishing expected outcomes independent of current implementation.
+4. **Create one domain policy/aggregate method** owning the meaning; route entry points through the shared application service.
+5. **Define a repository port with clear semantics;** replace ad-hoc `UPDATE`s with conditional/versioned operations or the chosen locking mechanism.
+6. **Add DB constraints and transactions** protecting data even across alternate writers, paired with real-DB concurrency tests.
+7. **Remove duplicate old rule copies** once test coverage is solid; avoid keeping two independent decision points out of fear of change.
+8. **Observe in production:** track condition errors, version conflicts, transaction rollbacks, retries, and connection hold times.
 
-Với hệ thống không thể dừng ghi, cần chú ý migration và rollout nhiều phiên bản. Đặc biệt, không chuyển một bất biến từ SQL sang Java rồi **gỡ constraint trước khi mọi adapter và job đã tuân thủ giao thức mới**.
+For zero-downtime systems, coordinate migrations and multi-version rollouts carefully. Crucially, never move an invariant from SQL to Java and **drop the DB constraint before every adapter and job complies with the new protocol**.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Check Questions
 
-**Câu 1.** Nếu đã có `PurchasePolicy.requireReservable(...)`, tại sao `UPDATE inventory` vẫn cần `WHERE available >= ?`?
+**Question 1.** Given `PurchasePolicy.requireReservable(...)`, why does `UPDATE inventory` still need `WHERE available >= ?`?
 
-Vì policy kiểm tra một bản đọc có thể đã cũ. Điều kiện ngay tại câu ghi bảo vệ khỏi transaction khác thay đổi tồn kho giữa lúc đọc và ghi.
+Because the policy checks a potentially stale read. The predicate inside the write protects against another transaction modifying stock between read and write.
 
-**Câu 2.** Đưa `status = 'ACTIVE'` vào SQL có tự động vi phạm nguyên tắc không phân tán nghiệp vụ không?
+**Question 2.** Does putting `status = 'ACTIVE'` in SQL automatically violate the rule against scattering business logic?
 
-**Không.** Nếu domain sở hữu ý nghĩa “chỉ bán sản phẩm ACTIVE”, điều kiện trong SQL có thể là phần cưỡng chế của cùng một bất biến. Vấn đề xảy ra khi các câu SQL **tự đặt quy tắc khác nhau** hoặc không được cập nhật đồng bộ khi policy thay đổi.
+**No.** If the domain owns the meaning "sell only ACTIVE products," the SQL predicate can serve as the enforcement arm of that same invariant. Problems arise when SQL statements **invent conflicting rules** or fall out of sync when the policy changes.
 
-**Câu 3.** Repository trả 0 hàng khi gọi `reserveIfUnchanged`. Có thể luôn báo `INSUFFICIENT_STOCK` không?
+**Question 3.** A repository returns 0 rows from `reserveIfUnchanged`. Can you always report `INSUFFICIENT_STOCK`?
 
-**Không.** Điều kiện cũng có thể thất bại vì version khác, sản phẩm ngừng bán hoặc sản phẩm đã bị xóa. Cần định nghĩa kết quả xung đột và chỉ phân loại nguyên nhân khi có đủ dữ kiện.
+**No.** The update could also fail because version changed, the product was deactivated, or it was deleted. Define a conflict outcome and classify specific causes only with sufficient evidence.
 
-**Câu 4.** Hai bác sĩ cùng xin nghỉ và mỗi transaction dùng version check trên hàng riêng của họ. Tại sao vẫn có thể không còn bác sĩ trực?
+**Question 4.** Two doctors both request leave and each transaction uses a version check on their own row. Why can zero doctors still end up on call?
 
-Vì phiên bản từng hàng không bảo vệ điều kiện chung trên **nhiều hàng**. Đây là dạng write skew, cần serializable, khóa chung hoặc một mô hình cưỡng chế bất biến thích hợp.
+Because per-row versions do not protect joint conditions across **multiple rows**. That is write skew, requiring serializable isolation, a shared lock, or a suitable invariant-enforcing model.
 
-**Câu 5.** Một batch job trực tiếp sửa `max_per_order` mà không tăng version có thể gây vấn đề gì?
+**Question 5.** A batch job edits `max_per_order` directly without incrementing `version`. What bug can occur?
 
-Một request đã đọc snapshot cũ có thể không phát hiện thay đổi dựa trên version. Mọi đường ghi liên quan phải tuân theo giao thức version và được bao phủ bởi integration test.
+Requests holding an earlier snapshot may fail to detect the change via version checks. Every relevant write path must obey the version protocol and be covered by integration tests.
 
-**Câu 6.** Tại sao `UNIQUE(request_id)` cần đi cùng ghi kết quả và thay đổi tồn kho trong cùng transaction?
+**Question 6.** Why must `UNIQUE(request_id)` accompany storing the outcome and updating inventory in the same transaction?
 
-Để sau sự cố, việc nhìn thấy kết quả của request ID phản ánh cùng trạng thái đã commit với thay đổi tồn kho. Nếu hai bản ghi ở hai transaction khác nhau, có thể tồn tại khoảng trống khiến retry áp dụng nghiệp vụ lần hai.
+So that after a crash, observing the request ID's stored outcome reflects the exact committed state of the inventory change. If written in separate transactions, a gap remains where retries could execute the operation twice.
 
-**Câu 7.** Domain policy có nên biết `SQLException`, `SQLSTATE 40001` hoặc `DataSource` không?
+**Question 7.** Should a domain policy know about `SQLException`, `SQLSTATE 40001`, or `DataSource`?
 
-**Không.** Đó là chi tiết persistence/transaction. Adapter và application service có thể dịch lỗi thành kết quả/xung đột mang ý nghĩa sử dụng, trong khi domain tập trung vào quy tắc.
+**No.** Those are persistence/transaction details. Adapters and application services translate errors into meaningful results/conflicts while the domain stays focused on business rules.
 
-## Kết luận
+## Conclusion
 
-**Giữ điều kiện nghiệp vụ khỏi bị phân tán** không có nghĩa là chỉ viết `if` trong một class Java rồi bỏ mọi kiểm tra ở database. Cách tiếp cận bền vững là: **một nơi chịu trách nhiệm định nghĩa quy tắc**, một application service điều phối use case và transaction, các repository port có hợp đồng rõ, và những ràng buộc/câu SQL nguyên tử thực thi bất biến ngay tại nguồn ghi.
+**Keeping business conditions from scattering** does not mean writing `if` checks in a single Java class and removing database protections. A sustainable approach combines: **one owner defining rule meaning**, an application service coordinating use cases and transactions, repository ports with clear contracts, and DB constraints/atomic SQL enforcing invariants right at the write source.
 
-Khi thiết kế persistence cho Java, hãy ưu tiên quy tắc domain dễ đọc và dễ kiểm thử, giảm sự phụ thuộc vào chi tiết hạ tầng, nhưng luôn xét tới đồng thời, lỗi commit không rõ kết quả, tiến hóa schema và mọi đường ghi trong hệ thống. Một thay đổi nghiệp vụ chỉ thực sự an toàn khi **tất cả cách thực thi của nó cùng duy trì bất biến**, kể cả khi hai yêu cầu cạnh tranh hoặc một bước ghi thất bại.
+When designing Java persistence, favor readable and testable domain rules, minimize infrastructure coupling, and always account for concurrency, uncertain commit outcomes, schema evolution, and every write path in the system. A business rule is truly safe only when **every execution path upholds the invariant together**, even under racing requests or mid-flight write failures.

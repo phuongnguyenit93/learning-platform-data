@@ -1,12 +1,12 @@
-# Đọc tài liệu thành cây bằng readTree
+# Reading Documents into a Tree with readTree
 
-Jackson cung cấp Tree Model để biểu diễn một JSON document dưới dạng cây node trong bộ nhớ. Thay vì ánh xạ toàn bộ JSON vào một class Java đã định nghĩa trước, ứng dụng có thể dùng method **readTree()** của ObjectMapper để đọc document thành một JsonNode, sau đó duyệt, kiểm tra hoặc thay đổi từng phần của cấu trúc.
+Jackson provides the Tree Model to represent a JSON document as an in-memory tree of nodes. Instead of mapping the entire JSON into a predefined Java class, an application can use ObjectMapper's **readTree()** method to read a document into a JsonNode, and then traverse, inspect, or modify parts of the structure.
 
-Cách làm này hữu ích khi cấu trúc JSON chưa cố định, khi chỉ cần lấy một vài trường, khi cần xử lý dữ liệu lồng nhau theo điều kiện hoặc khi muốn biến đổi JSON trước khi chuyển nó thành DTO. Tree Model nằm giữa Data Binding và Streaming API: nó linh hoạt hơn POJO nhưng vẫn giữ toàn bộ cấu trúc document trong bộ nhớ.
+This approach is useful when the JSON structure is not fixed, when only a few fields are needed, when nested data must be processed conditionally, or when you want to transform JSON before converting it into a DTO. The Tree Model sits between Data Binding and the Streaming API: it is more flexible than POJOs while still keeping the entire document structure in memory.
 
-## 1. Tree Model là gì?
+## 1. What is the Tree Model?
 
-JSON có các dạng cấu trúc như object, array, string, number, boolean và null. Tree Model biểu diễn từng giá trị đó thành một node. Các node liên kết với nhau thành cây:
+JSON has structural forms such as object, array, string, number, boolean, and null. The Tree Model represents each of those values as a node. Nodes link together to form a tree:
 
 ~~~json
 {
@@ -20,7 +20,7 @@ JSON có các dạng cấu trúc như object, array, string, number, boolean và
 }
 ~~~
 
-Có thể hình dung cây tương ứng:
+You can visualize the corresponding tree:
 
 ~~~text
 ObjectNode
@@ -34,27 +34,27 @@ ObjectNode
 └── note: NullNode
 ~~~
 
-Mỗi node có kiểu cụ thể. Node object chứa các cặp tên và node con; node array chứa một dãy node; node value chứa giá trị scalar như string, number hoặc boolean.
+Each node has a specific type. An object node contains pairs of names and child nodes; an array node contains a sequence of nodes; a value node holds a scalar value such as string, number, or boolean.
 
-Jackson sử dụng lớp trừu tượng **JsonNode** làm kiểu gốc cho các node trong cây. Các kiểu thường gặp:
+Jackson uses the abstract class **JsonNode** as the root type for nodes in the tree. Common node types:
 
-| Kiểu node | Biểu diễn |
+| Node type | Represents |
 |---|---|
 | ObjectNode | JSON object |
 | ArrayNode | JSON array |
 | TextNode | JSON string |
-| IntNode, LongNode, DecimalNode và các node số khác | JSON number |
-| BooleanNode | JSON true hoặc false |
+| IntNode, LongNode, DecimalNode, and other numeric nodes | JSON number |
+| BooleanNode | JSON true or false |
 | NullNode | JSON null |
-| MissingNode | Kết quả biểu diễn một đường dẫn không tồn tại trong một số thao tác truy cập |
+| MissingNode | Result representing a non-existent path in certain access operations |
 
-ObjectNode và ArrayNode là các node có cấu trúc có thể thay đổi. Các node giá trị như TextNode, BooleanNode và NullNode thường được xem là giá trị bất biến.
+ObjectNode and ArrayNode are structurally mutable nodes. Value nodes such as TextNode, BooleanNode, and NullNode are generally considered immutable values.
 
-## 2. Đọc JSON thành cây bằng readTree()
+## 2. Reading JSON into a tree with readTree()
 
-### 2.1. Đọc từ String
+### 2.1. Reading from a String
 
-Cách đơn giản nhất là truyền JSON string vào ObjectMapper:
+The simplest way is to pass a JSON string to ObjectMapper:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -80,13 +80,13 @@ public class ReadTreeExample {
 }
 ~~~
 
-readTree() phân tích JSON và trả về node gốc. Trong ví dụ, root là ObjectNode vì document ngoài cùng là JSON object.
+readTree() parses the JSON and returns the root node. In the example, root is an ObjectNode because the outermost document is a JSON object.
 
-Không cần tạo class Customer trước khi đọc. Ứng dụng có thể kiểm tra cấu trúc document rồi mới quyết định lấy dữ liệu hoặc chuyển đổi sang một kiểu Java cụ thể.
+There is no need to create a Customer class before reading. The application can inspect the document structure first and then decide whether to extract data or convert it to a specific Java type.
 
-### 2.2. Đọc một JSON array ở node gốc
+### 2.2. Reading a JSON array at the root node
 
-JSON document không bắt buộc phải bắt đầu bằng object. Nếu nội dung gốc là array:
+A JSON document does not have to start with an object. If the root content is an array:
 
 ~~~json
 [
@@ -95,7 +95,7 @@ JSON document không bắt buộc phải bắt đầu bằng object. Nếu nội
 ]
 ~~~
 
-node gốc sẽ là ArrayNode:
+the root node will be an ArrayNode:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -107,11 +107,11 @@ if (root.isArray()) {
 }
 ~~~
 
-Không nên giả định root luôn là ObjectNode. Hãy kiểm tra isObject(), isArray() hoặc node type trước khi truy cập theo cấu trúc mong đợi.
+You should not assume root is always an ObjectNode. Check isObject(), isArray(), or the node type before accessing it according to the expected structure.
 
-### 2.3. Đọc từ file
+### 2.3. Reading from a file
 
-Có thể truyền File cho readTree():
+You can pass a File to readTree():
 
 ~~~java
 Path path = Path.of("data", "customer.json");
@@ -119,7 +119,7 @@ Path path = Path.of("data", "customer.json");
 JsonNode root = mapper.readTree(path.toFile());
 ~~~
 
-Hoặc tự mở Reader để chỉ định charset:
+Or open a Reader yourself to specify the charset:
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(
@@ -130,11 +130,11 @@ try (Reader reader = Files.newBufferedReader(
 }
 ~~~
 
-Reader làm việc với ký tự, vì vậy charset được chỉ định ở bước tạo Reader. Khi đọc từ byte stream, Jackson có thể nhận diện encoding theo định dạng đầu vào; với hệ thống trao đổi dữ liệu, UTF-8 là lựa chọn phổ biến và nên được thống nhất.
+Reader works with characters, so the charset is specified when creating the Reader. When reading from a byte stream, Jackson can detect the encoding according to the input format; for data exchange systems, UTF-8 is the common choice and should be standardized.
 
-### 2.4. Đọc từ InputStream
+### 2.4. Reading from an InputStream
 
-Nếu JSON đến từ HTTP, file hoặc một nguồn byte khác, có thể truyền InputStream:
+If JSON comes from HTTP, a file, or another byte source, you can pass an InputStream:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -142,11 +142,11 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Đọc từ stream giúp tránh phải tự tạo một String chứa toàn bộ nội dung trước khi parse. Tuy nhiên, Tree Model vẫn xây dựng toàn bộ cây node trong bộ nhớ. Nếu document rất lớn, nên cân nhắc Streaming API để xử lý tuần tự từng token.
+Reading from a stream avoids having to create a String containing the entire content before parsing. However, the Tree Model still builds the entire node tree in memory. If the document is very large, consider the Streaming API to process one token at a time.
 
-### 2.5. Đọc từ byte array hoặc JsonParser
+### 2.5. Reading from a byte array or JsonParser
 
-ObjectMapper cũng có overload nhận byte array hoặc JsonParser:
+ObjectMapper also has overloads accepting a byte array or a JsonParser:
 
 ~~~java
 byte[] bytes = Files.readAllBytes(path);
@@ -159,13 +159,13 @@ try (JsonParser parser = mapper.getFactory().createParser(json)) {
 }
 ~~~
 
-Dùng JsonParser trực tiếp hữu ích khi ứng dụng đã có parser hoặc đang phối hợp Tree Model với Streaming API. Khi dùng parser chung, cần chú ý vị trí token hiện tại và quyền sở hữu vòng đời parser.
+Using JsonParser directly is useful when the application already has a parser or is combining the Tree Model with the Streaming API. When using a shared parser, pay attention to the current token position and lifecycle ownership of the parser.
 
-## 3. Kiểm tra node gốc trước khi truy cập
+## 3. Checking the root node before accessing
 
-### 3.1. Phân biệt object, array và scalar
+### 3.1. Distinguishing object, array, and scalar
 
-Sau khi đọc, hãy kiểm tra kiểu node trước khi gọi các thao tác phụ thuộc cấu trúc:
+After reading, check the node type before calling structure-dependent operations:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -189,7 +189,7 @@ if (root.isObject()) {
 }
 ~~~
 
-Một JSON document hợp lệ có thể là scalar ở root, ví dụ:
+A valid JSON document can be a scalar at the root, for example:
 
 ~~~json
 "hello"
@@ -207,32 +207,32 @@ true
 null
 ~~~
 
-Vì vậy, nếu hợp đồng yêu cầu root phải là object, hãy kiểm tra isObject() và báo lỗi phù hợp thay vì ép mọi document thành object.
+Therefore, if the contract requires the root to be an object, check isObject() and report an appropriate error instead of forcing every document to be an object.
 
-### 3.2. Phân biệt input rỗng và JSON null
+### 3.2. Distinguishing empty input from JSON null
 
-Hai trường hợp sau không giống nhau:
+The following two cases are not the same:
 
-- Input không có nội dung.
-- Input chứa đúng token JSON null.
+- Input with no content.
+- Input containing just the JSON null token.
 
-Với các API readTree của Jackson 2.x, input rỗng có thể khiến method trả về Java null vì không có root token để tạo node. Trong khi document chứa JSON null được biểu diễn bằng một NullNode.
+With Jackson 2.x readTree APIs, empty input can cause the method to return Java null because there is no root token to create a node. Meanwhile, a document containing JSON null is represented by a NullNode.
 
 ~~~java
 JsonNode emptyResult = mapper.readTree("");
 JsonNode nullResult = mapper.readTree("null");
 
-System.out.println(emptyResult == null); // true với input rỗng
-System.out.println(nullResult.isNull()); // true với JSON null
+System.out.println(emptyResult == null); // true for empty input
+System.out.println(nullResult.isNull()); // true for JSON null
 ~~~
 
-Đây là lý do nên kiểm tra root có phải Java null trước khi gọi isNull() hoặc các method khác.
+This is why you should check whether root is Java null before calling isNull() or other methods.
 
-## 4. Truy cập property bằng get() và path()
+## 4. Accessing properties with get() and path()
 
-Đây là hai cách truy cập node con thường gặp nhất.
+These are the two most common ways to access child nodes.
 
-### 4.1. get(): trả về null nếu không có khóa
+### 4.1. get(): returns null if the key is absent
 
 ~~~java
 JsonNode root = mapper.readTree("""
@@ -246,9 +246,9 @@ JsonNode nameNode = root.get("name");
 JsonNode missingNode = root.get("nickname");
 ~~~
 
-Nếu khóa không tồn tại, get() trả về Java null. Nếu khóa có mặt nhưng JSON value là null, get() trả về một NullNode.
+If the key does not exist, get() returns Java null. If the key is present and the JSON value is null, get() returns a NullNode.
 
-Vì vậy, cần phân biệt:
+Therefore, you need to distinguish:
 
 ~~~java
 JsonNode node = root.get("nickname");
@@ -262,11 +262,11 @@ if (node == null) {
 }
 ~~~
 
-Nếu gọi node.asText() ngay khi node là Java null, ứng dụng sẽ gặp NullPointerException.
+If you call node.asText() immediately when node is Java null, the application will encounter a NullPointerException.
 
-### 4.2. path(): trả về MissingNode nếu không có khóa
+### 4.2. path(): returns MissingNode if the key is absent
 
-path() thuận tiện khi muốn truy cập chuỗi property lồng nhau mà không phải kiểm tra Java null ở mỗi bước:
+path() is convenient when you want to access a chain of nested properties without checking for Java null at each step:
 
 ~~~java
 String city = root.path("address")
@@ -274,7 +274,7 @@ String city = root.path("address")
         .asText();
 ~~~
 
-Nếu address hoặc city không tồn tại, path() trả về MissingNode thay vì Java null. Có thể kiểm tra:
+If address or city does not exist, path() returns MissingNode instead of Java null. You can check:
 
 ~~~java
 JsonNode cityNode = root.path("address").path("city");
@@ -288,30 +288,30 @@ if (cityNode.isMissingNode()) {
 }
 ~~~
 
-path() giúp chuỗi truy cập an toàn hơn, nhưng không tự xác nhận cấu trúc đúng với hợp đồng. Nếu cần bắt buộc có field, ứng dụng vẫn phải kiểm tra trạng thái node.
+path() makes chained access safer, but it does not automatically validate that the structure conforms to the contract. If a field is required, the application must still check the node state.
 
-### 4.3. has() và hasNonNull()
+### 4.3. has() and hasNonNull()
 
-Hai method này kiểm tra sự hiện diện:
+These two methods check presence:
 
 ~~~java
 boolean exists = root.has("nickname");
 boolean hasValue = root.hasNonNull("nickname");
 ~~~
 
-| Trạng thái property | has(name) | hasNonNull(name) |
+| Property state | has(name) | hasNonNull(name) |
 |---|---:|---:|
-| Không tồn tại | false | false |
-| Có mặt, value null | true | false |
-| Có mặt, value khác null | true | true |
+| Does not exist | false | false |
+| Present, value is null | true | false |
+| Present, value is non-null | true | true |
 
-has() trả lời câu hỏi khóa có tồn tại hay không. hasNonNull() trả lời câu hỏi khóa có tồn tại với giá trị khác null hay không.
+has() answers whether the key exists. hasNonNull() answers whether the key exists with a non-null value.
 
-Không nên dùng hasNonNull() nếu nghiệp vụ cần phân biệt missing và null, vì cả hai đều cho kết quả false.
+You should not use hasNonNull() if business logic needs to distinguish missing from null, because both return false.
 
-## 5. Đọc giá trị theo kiểu dữ liệu
+## 5. Reading values by data type
 
-JsonNode cung cấp các method tiện ích để lấy string, number và boolean. Hãy kiểm tra node type nếu dữ liệu đầu vào cần tuân thủ kiểu nghiêm ngặt.
+JsonNode provides utility methods to get strings, numbers, and booleans. Check the node type if input data needs to adhere strictly to a type.
 
 ### 5.1. String
 
@@ -323,9 +323,9 @@ if (nameNode.isTextual()) {
 }
 ~~~
 
-asText() cũng có thể chuyển một số node scalar thành chuỗi. textValue() thể hiện rõ ý định lấy nội dung của TextNode và có thể trả về Java null nếu node không phải textual.
+asText() can also convert some scalar nodes into a string. textValue() clearly expresses the intent to read the content of a TextNode and can return Java null if the node is not textual.
 
-### 5.2. Số nguyên
+### 5.2. Integer
 
 ~~~java
 JsonNode ageNode = root.path("age");
@@ -335,9 +335,9 @@ if (ageNode.isIntegralNumber() && ageNode.canConvertToInt()) {
 }
 ~~~
 
-canConvertToInt() giúp kiểm tra giá trị số có nằm trong miền int hay không. Nếu không kiểm tra, việc lấy giá trị có thể gây mất thông tin do tràn hoặc chuyển đổi không phù hợp.
+canConvertToInt() helps check whether the numeric value falls within the int range. Without checking, retrieving the value can cause data loss due to overflow or inappropriate conversion.
 
-### 5.3. Số thập phân
+### 5.3. Decimal number
 
 ~~~java
 JsonNode priceNode = root.path("price");
@@ -347,7 +347,7 @@ if (priceNode.isNumber()) {
 }
 ~~~
 
-Với dữ liệu cần độ chính xác thập phân như tiền tệ, decimalValue() giúp lấy BigDecimal thay vì chuyển qua double.
+For data requiring decimal precision such as currency, decimalValue() retrieves a BigDecimal instead of converting through double.
 
 ### 5.4. Boolean
 
@@ -359,19 +359,19 @@ if (activeNode.isBoolean()) {
 }
 ~~~
 
-Không nên gọi asBoolean() rồi mặc nhiên coi mọi kết quả là dữ liệu hợp lệ. Method chuyển đổi tiện ích có thể trả về giá trị mặc định khi node không phù hợp. Nếu JSON contract yêu cầu boolean, hãy kiểm tra isBoolean() trước.
+Do not call asBoolean() and assume every result is valid data. Convenience conversion methods can return default values when the node is incompatible. If the JSON contract requires a boolean, check isBoolean() first.
 
-### 5.5. Null và MissingNode
+### 5.5. Null and MissingNode
 
-Các method như asText(), asInt() và asBoolean() có thể trả về giá trị mặc định đối với node null hoặc missing. Điều đó thuận tiện cho dữ liệu tùy chọn nhưng có thể làm mất khác biệt giữa thiếu dữ liệu và giá trị thực.
+Methods such as asText(), asInt(), and asBoolean() can return default values for null or missing nodes. That is convenient for optional data, but it can lose the distinction between missing data and actual values.
 
-Ví dụ, asInt() có thể trả về 0 trong tình huống node không chuyển đổi được. Nếu 0 là giá trị hợp lệ, ứng dụng có thể nhầm dữ liệu sai với dữ liệu thực. Hãy kiểm tra node trước khi chuyển đổi hoặc dùng overload có giá trị fallback được chỉ định rõ khi nghiệp vụ cho phép.
+For example, asInt() can return 0 when a node cannot be converted. If 0 is a valid value, the application might confuse invalid data with actual data. Check the node before converting, or use an overload with an explicitly specified fallback value when business rules allow.
 
-## 6. Duyệt object và array
+## 6. Traversing objects and arrays
 
-### 6.1. Duyệt các field của ObjectNode
+### 6.1. Traversing fields of an ObjectNode
 
-Có thể dùng fields() để duyệt cặp tên và node con:
+You can use fields() to iterate over pairs of name and child node:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -388,13 +388,13 @@ while (fields.hasNext()) {
 }
 ~~~
 
-fields() phù hợp khi chưa biết trước tên property hoặc cần xử lý tất cả field theo một quy tắc chung.
+fields() is suitable when property names are unknown in advance or when all fields need to be processed under a common rule.
 
-fieldNames() chỉ trả về tên khóa. Nếu cần cả tên và giá trị, fields() thuận tiện hơn.
+fieldNames() only returns key names. If both names and values are needed, fields() is more convenient.
 
-### 6.2. Duyệt các phần tử array
+### 6.2. Traversing array elements
 
-JsonNode có thể được lặp trực tiếp nếu node là array:
+JsonNode can be iterated directly if the node is an array:
 
 ~~~java
 JsonNode items = root.path("items");
@@ -406,7 +406,7 @@ if (items.isArray()) {
 }
 ~~~
 
-Có thể dùng elements() khi muốn nhận Iterator<JsonNode>:
+You can use elements() when you want an Iterator<JsonNode>:
 
 ~~~java
 Iterator<JsonNode> elements = items.elements();
@@ -416,20 +416,20 @@ while (elements.hasNext()) {
 }
 ~~~
 
-Không nên giả định mọi phần tử trong array đều có cùng cấu trúc nếu dữ liệu chưa được kiểm tra. Hãy xác định item có phải object và property mong đợi có đúng kiểu hay không.
+You should not assume all elements in an array have the same structure if the data has not been checked. Determine whether item is an object and whether expected properties have the right types.
 
-### 6.3. Truy cập phần tử theo index
+### 6.3. Accessing elements by index
 
-Với array:
+For arrays:
 
 ~~~java
 JsonNode firstItem = items.get(0);
 JsonNode secondItem = items.path(1);
 ~~~
 
-get(index) trả về Java null nếu index không tồn tại. path(index) trả về MissingNode nếu index không tồn tại.
+get(index) returns Java null if the index does not exist. path(index) returns MissingNode if the index does not exist.
 
-Có thể kiểm tra kích thước trước khi truy cập:
+You can check the size before accessing:
 
 ~~~java
 if (items.isArray() && items.size() > 0) {
@@ -437,13 +437,13 @@ if (items.isArray() && items.size() > 0) {
 }
 ~~~
 
-size() trả về số field đối với object hoặc số phần tử đối với array. Với scalar node, kích thước thường là 0.
+size() returns the number of fields for an object or the number of elements for an array. For scalar nodes, the size is usually 0.
 
-## 7. Truy cập đường dẫn lồng nhau
+## 7. Accessing nested paths
 
-### 7.1. Ghép path()
+### 7.1. Chaining path()
 
-Với JSON:
+Given JSON:
 
 ~~~json
 {
@@ -456,7 +456,7 @@ Với JSON:
 }
 ~~~
 
-Có thể đọc city:
+You can read city:
 
 ~~~java
 String city = root.path("customer")
@@ -465,29 +465,29 @@ String city = root.path("customer")
         .asText();
 ~~~
 
-Cách này dễ đọc với đường dẫn ngắn. Nếu cần kiểm tra từng tầng, hãy giữ node trung gian và kiểm tra isObject() hoặc isMissingNode().
+This approach is readable for short paths. If you need to check each level, keep the intermediate node and check isObject() or isMissingNode().
 
-### 7.2. Dùng JSON Pointer với at()
+### 7.2. Using JSON Pointer with at()
 
-Jackson hỗ trợ JSON Pointer để truy cập một node theo đường dẫn:
+Jackson supports JSON Pointer to access a node by path:
 
 ~~~java
 JsonNode cityNode = root.at("/customer/profile/city");
 ~~~
 
-Một số ví dụ:
+Some examples:
 
-| JSON Pointer | Ý nghĩa |
+| JSON Pointer | Meaning |
 |---|---|
-| /customer/name | Property name bên trong customer |
-| /items/0 | Phần tử đầu tiên của array items |
-| /items/1/price | price của phần tử thứ hai |
-| /a~1b | Khóa có ký tự slash được escape |
-| /a~0b | Khóa có ký tự tilde được escape |
+| /customer/name | Property name inside customer |
+| /items/0 | First element of the items array |
+| /items/1/price | price of the second element |
+| /a~1b | Key with an escaped slash character |
+| /a~0b | Key with an escaped tilde character |
 
-Trong JSON Pointer, ký tự slash trong tên khóa được viết thành ~1, còn dấu ~ được viết thành ~0.
+In JSON Pointer, a slash character in a key name is written as ~1, and a ~ sign is written as ~0.
 
-Nếu đường dẫn không tồn tại, at() trả về MissingNode. Có thể kiểm tra:
+If the path does not exist, at() returns MissingNode. You can check:
 
 ~~~java
 JsonNode node = root.at("/customer/profile/city");
@@ -497,13 +497,15 @@ if (node.isMissingNode()) {
 }
 ~~~
 
-JSON Pointer hữu ích khi đường dẫn được truyền vào như một cấu hình hoặc khi cần truy cập sâu mà không viết nhiều lần path().
+JSON Pointer is useful when the path is passed as configuration or when deep access is needed without writing many path() calls.
 
-## 8. Thay đổi cây JSON
+Do not confuse JSON Pointer with JSONPath. JSON Pointer describes a specific path to a single node; it does not have query/filter/wildcard syntax like JSONPath expressions.
 
-Tree Model không chỉ dùng để đọc. ObjectNode và ArrayNode còn cho phép tạo hoặc chỉnh sửa cấu trúc JSON.
+## 8. Modifying the JSON tree
 
-### 8.1. Chuyển JsonNode thành ObjectNode
+The Tree Model is not only for reading. ObjectNode and ArrayNode also allow creating or modifying JSON structures.
+
+### 8.1. Casting JsonNode to ObjectNode
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -517,11 +519,11 @@ objectNode.put("displayName", "An Nguyen");
 objectNode.putNull("deletedAt");
 ~~~
 
-put() tạo hoặc thay thế scalar property. putNull() đặt giá trị JSON null.
+put() creates or replaces a scalar property. putNull() sets a JSON null value.
 
-Nếu root không phải ObjectNode, không thể dùng các thao tác chỉnh sửa object theo cách này. Hãy kiểm tra kiểu node trước.
+If root is not an ObjectNode, you cannot use object modification operations this way. Check the node type first.
 
-### 8.2. Thêm node con bằng set()
+### 8.2. Adding child nodes with set()
 
 ~~~java
 ObjectNode root = mapper.createObjectNode();
@@ -533,25 +535,25 @@ address.put("country", "Vietnam");
 root.set("address", address);
 ~~~
 
-set() nhận JsonNode nên phù hợp khi giá trị đã là node object, array hoặc node scalar.
+set() accepts a JsonNode, so it is suitable when the value is already an object, array, or scalar node.
 
-Có thể tạo cây từ đầu bằng createObjectNode() và createArrayNode() mà không cần đọc JSON trước.
+You can build a tree from scratch using createObjectNode() and createArrayNode() without reading JSON first.
 
-### 8.3. Xóa property
+### 8.3. Removing properties
 
 ~~~java
 ObjectNode objectNode = (ObjectNode) root;
 objectNode.remove("internalNote");
 ~~~
 
-remove() xóa property khỏi object. Kết quả khác với đặt property thành null:
+remove() deletes a property from the object. The result differs from setting the property to null:
 
-- remove("nickname"): khóa nickname không còn tồn tại.
-- putNull("nickname"): khóa vẫn tồn tại với JSON null.
+- remove("nickname"): the nickname key no longer exists.
+- putNull("nickname"): the key still exists with JSON null.
 
-Khác biệt này quan trọng nếu JSON được dùng làm tài liệu cập nhật.
+This difference is important if the JSON is used as an update document.
 
-### 8.4. Làm việc với array
+### 8.4. Working with arrays
 
 ~~~java
 ArrayNode tags = mapper.createArrayNode();
@@ -564,18 +566,18 @@ ObjectNode root = mapper.createObjectNode();
 root.set("tags", tags);
 ~~~
 
-Có thể thêm node, chèn theo index hoặc xóa phần tử:
+You can add nodes, insert by index, or remove elements:
 
 ~~~java
 tags.insert(1, "json");
 tags.remove(0);
 ~~~
 
-ArrayNode lưu thứ tự phần tử. Khác với object property, vị trí phần tử array thường có ý nghĩa.
+ArrayNode preserves element order. Unlike object properties, array element position is usually meaningful.
 
-### 8.5. Serialize cây trở lại JSON
+### 8.5. Serializing the tree back to JSON
 
-Sau khi chỉnh sửa, có thể ghi cây thành JSON:
+After editing, you can write the tree to JSON:
 
 ~~~java
 String updatedJson = mapper
@@ -583,17 +585,17 @@ String updatedJson = mapper
         .writeValueAsString(root);
 ~~~
 
-Hoặc ghi ra file:
+Or write to a file:
 
 ~~~java
 mapper.writeValue(Path.of("updated.json").toFile(), root);
 ~~~
 
-Jackson dùng serializer của Tree Model để ghi các node thành JSON. Không cần tự nối chuỗi hoặc tự escape giá trị.
+Jackson uses the Tree Model's serializer to write nodes as JSON. There is no need to manually concatenate strings or escape values.
 
-## 9. Chuyển đổi giữa JsonNode và POJO
+## 9. Converting between JsonNode and POJOs
 
-Tree Model có thể kết hợp với Data Binding. Ứng dụng đọc JSON thành cây, kiểm tra cấu trúc, sau đó chuyển node thành DTO.
+The Tree Model can be combined with Data Binding. The application reads JSON into a tree, validates the structure, and then converts nodes into DTOs.
 
 ### 9.1. treeToValue()
 
@@ -603,7 +605,7 @@ JsonNode root = mapper.readTree(json);
 Customer customer = mapper.treeToValue(root, Customer.class);
 ~~~
 
-treeToValue() ánh xạ node thành kiểu Java đích. Cách này hữu ích khi cần kiểm tra hoặc biến đổi một vài node trước khi tạo DTO.
+treeToValue() maps a node to the target Java type. This approach is useful when you need to inspect or transform a few nodes before creating a DTO.
 
 ### 9.2. convertValue()
 
@@ -611,11 +613,11 @@ treeToValue() ánh xạ node thành kiểu Java đích. Cách này hữu ích kh
 Customer customer = mapper.convertValue(root, Customer.class);
 ~~~
 
-convertValue() chuyển đổi giữa các kiểu thông qua cơ chế databinding. Nó hữu ích khi nguồn đã là một object Java hoặc JsonNode và không cần parse một JSON string mới.
+convertValue() converts between types through the databinding mechanism. It is useful when the source is already a Java object or JsonNode and there is no need to parse a new JSON string.
 
 ### 9.3. valueToTree()
 
-Chiều ngược lại, có thể chuyển POJO thành JsonNode:
+In the reverse direction, you can convert a POJO to a JsonNode:
 
 ~~~java
 Customer customer = new Customer("CUS-001", "An", 25);
@@ -623,22 +625,22 @@ Customer customer = new Customer("CUS-001", "An", 25);
 JsonNode node = mapper.valueToTree(customer);
 ~~~
 
-Sau đó có thể đọc hoặc thay đổi node trước khi ghi JSON.
+Then you can read or modify the node before writing JSON.
 
-### 9.4. Khi nào nên dùng cách nào?
+### 9.4. When to use which?
 
-| API | Nguồn | Đích | Mục đích |
+| API | Source | Target | Purpose |
 |---|---|---|---|
-| readTree() | JSON string, file, stream hoặc parser | JsonNode | Parse document thành cây |
-| treeToValue() | JsonNode | POJO/kiểu Java | Chuyển cây thành kiểu đích |
-| convertValue() | Giá trị Java hoặc node | Kiểu Java khác | Chuyển đổi qua databinding |
-| valueToTree() | POJO hoặc giá trị Java | JsonNode | Tạo cây từ object |
+| readTree() | JSON string, file, stream, or parser | JsonNode | Parse document into a tree |
+| treeToValue() | JsonNode | POJO/Java type | Convert tree to target type |
+| convertValue() | Java value or node | Another Java type | Convert via databinding |
+| valueToTree() | POJO or Java value | JsonNode | Create tree from object |
 
-Nếu schema đã biết và chỉ cần một DTO, có thể gọi readValue() trực tiếp. Nếu cần kiểm tra hoặc biến đổi cấu trúc trước, readTree() rồi treeToValue() thường phù hợp hơn.
+If the schema is known and you just need a DTO, you can call readValue() directly. If you need to inspect or transform the structure first, readTree() followed by treeToValue() is usually more appropriate.
 
-## 10. Xử lý lỗi khi dùng readTree()
+## 10. Error handling when using readTree()
 
-### 10.1. JSON sai cú pháp
+### 10.1. Malformed JSON
 
 ~~~java
 try {
@@ -648,11 +650,11 @@ try {
 }
 ~~~
 
-JsonProcessingException là nhóm exception thường gặp khi Jackson không thể xử lý nội dung JSON. Thông tin exception thường có vị trí dòng/cột và đường dẫn khi lỗi xảy ra trong quá trình mapping.
+JsonProcessingException is a common exception group when Jackson cannot process JSON content. Exception details usually include line/column position and path when the error occurs during mapping.
 
-### 10.2. Input rỗng
+### 10.2. Empty input
 
-Input không có token JSON có thể khiến readTree() trả về Java null. Vì vậy, hãy kiểm tra trước khi truy cập node:
+Input with no JSON tokens can cause readTree() to return Java null. Therefore, check before accessing the node:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -662,11 +664,11 @@ if (root == null) {
 }
 ~~~
 
-Document chứa literal null lại trả về NullNode. Không nên dùng một phép kiểm tra null duy nhất để đại diện cho cả hai trường hợp.
+A document containing literal null returns NullNode. Do not use a single null check to represent both cases.
 
-### 10.3. Sai root type
+### 10.3. Wrong root type
 
-Nếu hợp đồng yêu cầu object nhưng client gửi array:
+If the contract requires an object but the client sends an array:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -676,9 +678,9 @@ if (root == null || !root.isObject()) {
 }
 ~~~
 
-Đây là kiểm tra cấu trúc mà ứng dụng thực hiện sau khi parse. readTree() có thể đọc thành công một array; việc array có phù hợp với API hay không là quyết định của ứng dụng.
+This is a structural check that the application performs after parsing. readTree() can successfully parse an array; whether an array is valid for the API is the application's decision.
 
-### 10.4. Kiểm tra field bắt buộc và kiểu dữ liệu
+### 10.4. Checking required fields and data types
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -695,31 +697,31 @@ if (!nameNode.isTextual() || nameNode.textValue().isBlank()) {
 }
 ~~~
 
-Đoạn code kiểm tra cấu trúc và kiểu trước khi lấy dữ liệu. Với ứng dụng lớn, nên gom các quy tắc vào lớp validation hoặc chuyển sang DTO có constraint thay vì rải kiểm tra thủ công khắp nơi.
+The code checks structure and types before extracting data. In larger applications, you should centralize rules in a validation layer or convert to a DTO with constraints instead of scattering manual checks everywhere.
 
-## 11. Tree Model, Data Binding và Streaming API
+## 11. Tree Model, Data Binding, and Streaming API
 
-Jackson cung cấp ba cách làm việc với JSON ở các mức trừu tượng khác nhau:
+Jackson provides three ways to work with JSON at different levels of abstraction:
 
-| Cách làm | API tiêu biểu | Đặc điểm |
+| Approach | Typical APIs | Characteristics |
 |---|---|---|
-| Data Binding | ObjectMapper.readValue(), writeValue() | Chuyển trực tiếp giữa JSON và kiểu Java đã biết |
-| Tree Model | readTree(), JsonNode, ObjectNode, ArrayNode | Giữ cấu trúc JSON trong cây node có thể duyệt/chỉnh sửa |
-| Streaming API | JsonParser, JsonGenerator | Xử lý tuần tự từng token, kiểm soát bộ nhớ tốt hơn với dữ liệu lớn |
+| Data Binding | ObjectMapper.readValue(), writeValue() | Direct conversion between JSON and known Java types |
+| Tree Model | readTree(), JsonNode, ObjectNode, ArrayNode | Keeps JSON structure in a traversable/editable node tree |
+| Streaming API | JsonParser, JsonGenerator | Processes sequentially token by token, better memory control for large data |
 
-### 11.1. Chọn Data Binding khi schema đã biết
+### 11.1. Choose Data Binding when the schema is known
 
-Nếu document luôn có cấu trúc Customer ổn định:
+If the document always has a stable Customer structure:
 
 ~~~java
 Customer customer = mapper.readValue(json, Customer.class);
 ~~~
 
-Cách này cho code có kiểu rõ ràng, dễ gọi getter và dễ kiểm tra bằng compiler.
+This approach yields strongly typed code, easy getter calls, and compiler checking.
 
-### 11.2. Chọn Tree Model khi cần cấu trúc linh hoạt
+### 11.2. Choose Tree Model when flexible structure is needed
 
-Nếu một trường có thể thay đổi giữa các loại dữ liệu, hoặc chỉ cần đọc một vài property:
+If a field can vary across data types, or only a few properties need to be read:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -733,21 +735,21 @@ if ("customer".equals(type)) {
 }
 ~~~
 
-Tree Model cho phép kiểm tra discriminator trước khi chọn kiểu Java đích.
+The Tree Model lets you inspect a discriminator before choosing the target Java type.
 
-### 11.3. Chọn Streaming API khi dữ liệu lớn
+### 11.3. Choose Streaming API for large data
 
-Tree Model giữ toàn bộ cây trong bộ nhớ. Nếu file có hàng triệu phần tử, tạo một node cho từng giá trị có thể tiêu tốn nhiều RAM.
+The Tree Model keeps the entire tree in memory. If a file has millions of elements, creating a node for every value can consume a lot of RAM.
 
-Streaming API cho phép đọc từng token, xử lý record rồi giải phóng tham chiếu trước khi tiếp tục. Ví dụ, nếu chỉ cần đọc từng object trong một array lớn, parser có thể duyệt lần lượt thay vì tạo cả ArrayNode.
+The Streaming API allows reading token by token, processing a record, and releasing references before continuing. For example, if you only need to read each object in a large array, a parser can iterate sequentially instead of building a full ArrayNode.
 
-Tree Model phù hợp khi cần truy cập ngẫu nhiên, nhiều lần hoặc biến đổi cấu trúc. Streaming phù hợp khi cần xử lý tuần tự và tối ưu bộ nhớ.
+The Tree Model is suitable when random access, multiple passes, or structural transformation is needed. Streaming is suitable when sequential processing and memory optimization are needed.
 
-## 12. Một ví dụ tổng hợp
+## 12. A comprehensive example
 
-Giả sử hệ thống nhận JSON từ một dịch vụ khác. Schema có thể thêm field mới theo thời gian, nhưng ứng dụng chỉ cần customer id, name và các tag.
+Suppose the system receives JSON from another service. The schema may add new fields over time, but the application only needs customer id, name, and tags.
 
-JSON đầu vào:
+Input JSON:
 
 ~~~json
 {
@@ -764,7 +766,7 @@ JSON đầu vào:
 }
 ~~~
 
-Đọc cây và lấy các trường cần thiết:
+Reading the tree and extracting required fields:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -808,15 +810,15 @@ if (tagsNode.isArray()) {
 }
 ~~~
 
-Ứng dụng chỉ phụ thuộc vào eventType, data.id, data.name và data.tags. Các field metadata có thể được giữ trong cây hoặc bỏ qua tùy yêu cầu.
+The application only depends on eventType, data.id, data.name, and data.tags. The metadata fields can be kept in the tree or ignored depending on requirements.
 
-Nếu muốn chuyển riêng data thành DTO:
+If you want to convert data alone into a DTO:
 
 ~~~java
 Customer customer = mapper.treeToValue(data, Customer.class);
 ~~~
 
-Sau khi kiểm tra hoặc bổ sung thông tin, có thể thay đổi cây:
+After validating or enriching information, you can modify the tree:
 
 ~~~java
 ObjectNode dataObject = (ObjectNode) data;
@@ -824,7 +826,7 @@ dataObject.put("processed", true);
 dataObject.remove("metadata");
 ~~~
 
-Và ghi lại:
+And write it back:
 
 ~~~java
 String output = mapper
@@ -832,51 +834,51 @@ String output = mapper
         .writeValueAsString(root);
 ~~~
 
-Ví dụ này cho thấy Tree Model hữu ích khi document có nhiều field nhưng ứng dụng chỉ cần xử lý một phần, hoặc khi cần sửa cấu trúc trước khi gửi tiếp.
+This example shows that the Tree Model is useful when a document has many fields but the application only needs to process part of it, or when the structure needs to be modified before forwarding.
 
-## 13. Những lưu ý quan trọng
+## 13. Important notes
 
-### 13.1. JsonNode không phải POJO
+### 13.1. JsonNode is not a POJO
 
-JsonNode biểu diễn cấu trúc JSON. Nó không có getter/setter nghiệp vụ như Customer. Muốn truy cập property, dùng get(), path(), fields(), elements() và các method kiểm tra kiểu node.
+JsonNode represents JSON structure. It does not have business getters/setters like Customer. To access properties, use get(), path(), fields(), elements(), and node type-checking methods.
 
-### 13.2. Kiểm tra kiểu trước khi chuyển đổi
+### 13.2. Check types before converting
 
-Các method tiện ích như asText(), asInt() có thể tạo giá trị fallback. Nếu dữ liệu cần tuân thủ schema nghiêm ngặt, hãy kiểm tra isTextual(), isIntegralNumber(), isBoolean() hoặc isArray() trước.
+Convenience methods such as asText() and asInt() can produce fallback values. If data must strictly conform to a schema, check isTextual(), isIntegralNumber(), isBoolean(), or isArray() first.
 
-### 13.3. ObjectNode và ArrayNode có thể thay đổi
+### 13.3. ObjectNode and ArrayNode are mutable
 
-Nếu sửa node, các tham chiếu khác đến cùng node có thể quan sát được thay đổi. Nếu cần tạo bản sao trước khi chỉnh sửa, có thể dùng deepCopy() trên node có cấu trúc:
+If you modify a node, other references to the same node can observe the change. If you need to make a copy before editing, you can use deepCopy() on structural nodes:
 
 ~~~java
 ObjectNode copy = ((ObjectNode) root).deepCopy();
 ~~~
 
-### 13.4. readTree không tự validate nghiệp vụ
+### 13.4. readTree does not automatically perform business validation
 
-Đọc được một JsonNode chỉ chứng minh parser đã tạo được cây từ JSON. Ứng dụng vẫn phải kiểm tra field bắt buộc, kiểu dữ liệu, giới hạn giá trị và quy tắc nghiệp vụ.
+Reading a JsonNode only proves that the parser was able to build a tree from the JSON. The application must still validate required fields, data types, value ranges, and business rules.
 
-### 13.5. Cân nhắc bộ nhớ và kích thước input
+### 13.5. Memory and input size considerations
 
-Tree Model lưu toàn bộ cấu trúc trong bộ nhớ, thường có overhead lớn hơn nội dung JSON dạng byte. Với dữ liệu không đáng tin cậy, cần giới hạn kích thước request, độ sâu lồng nhau và số phần tử phù hợp. Khi dữ liệu rất lớn, dùng Streaming API hoặc xử lý theo từng phần.
+The Tree Model stores the entire structure in memory, usually with larger overhead than the JSON content in bytes. For untrusted data, limit request size, nesting depth, and element counts appropriately. When data is very large, use the Streaming API or process in chunks.
 
-### 13.6. Xử lý tài nguyên và encoding
+### 13.6. Resource handling and encoding
 
-Khi tự mở File, InputStream hoặc Reader, hãy quản lý tài nguyên bằng try-with-resources. Với Reader/Writer, chỉ định charset rõ ràng, thường là UTF-8. Khi làm việc với parser đã được tạo sẵn, cần hiểu thành phần nào sở hữu và đóng parser/nguồn.
+When opening a File, InputStream, or Reader yourself, manage resources with try-with-resources. With Reader/Writer, specify the charset explicitly, usually UTF-8. When working with a pre-created parser, understand which component owns and closes the parser/source.
 
-## 14. Trình tự thực hành
+## 14. Practical workflow
 
-Khi dùng readTree() trong một ứng dụng:
+When using readTree() in an application:
 
-1. Chọn nguồn JSON phù hợp: String, File, Reader, InputStream, byte array hoặc JsonParser.
-2. Gọi readTree() để nhận JsonNode gốc.
-3. Xử lý riêng input rỗng và document chứa JSON null.
-4. Kiểm tra root type: object, array hay scalar.
-5. Dùng get() nếu cần phân biệt khóa thiếu với khóa có null; dùng path() để truy cập an toàn qua đường dẫn.
-6. Kiểm tra node type trước khi chuyển thành String, số hoặc boolean.
-7. Duyệt fields() hoặc elements() khi cấu trúc không biết trước.
-8. Dùng ObjectNode/ArrayNode để thêm, thay đổi hoặc xóa node khi cần biến đổi JSON.
-9. Dùng treeToValue() hoặc convertValue() nếu cần chuyển cây sang DTO.
-10. Chuyển sang Streaming API nếu document quá lớn để giữ toàn bộ cây trong bộ nhớ.
+1. Choose an appropriate JSON source: String, File, Reader, InputStream, byte array, or JsonParser.
+2. Call readTree() to obtain the root JsonNode.
+3. Handle empty input and documents containing JSON null separately.
+4. Check the root type: object, array, or scalar.
+5. Use get() if you need to distinguish missing keys from keys with null; use path() for safe path traversal.
+6. Check the node type before converting to String, number, or boolean.
+7. Iterate over fields() or elements() when the structure is unknown in advance.
+8. Use ObjectNode/ArrayNode to add, modify, or remove nodes when transforming JSON.
+9. Use treeToValue() or convertValue() if you need to convert the tree to a DTO.
+10. Switch to the Streaming API if the document is too large to hold the entire tree in memory.
 
-readTree() là điểm vào chính để làm việc với JSON theo mô hình cây. JsonNode giúp ứng dụng khám phá cấu trúc, phân biệt trạng thái property, truy cập dữ liệu lồng nhau và chỉnh sửa document. Khi schema ổn định, Data Binding vẫn là cách đơn giản để ánh xạ trực tiếp vào POJO; khi cấu trúc linh hoạt hoặc cần thao tác từng phần, Tree Model mang lại mức kiểm soát phù hợp.
+readTree() is the main entry point for working with JSON in a tree model. JsonNode helps applications explore structure, distinguish property states, access nested data, and edit documents. When the schema is stable, Data Binding remains the simple way to map directly to POJOs; when the structure is flexible or partial manipulation is required, the Tree Model provides the right level of control.

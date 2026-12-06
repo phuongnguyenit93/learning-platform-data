@@ -1,96 +1,96 @@
-# String, Hash, List, Set và Sorted Set theo loại thao tác cần thực hiện
+# String, Hash, List, Set, and Sorted Set by Operation Type
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Lựa chọn **Redis String, Hash, List, Set hoặc Sorted Set** dựa trên mẫu đọc/ghi, thứ tự, tính duy nhất và phạm vi cập nhật thay vì chỉ nhìn hình dạng JSON.
-- Sử dụng các lệnh Redis quan trọng, hiểu kết quả trả về, độ phức tạp tương đối và những giới hạn khi dữ liệu lớn.
-- Phân biệt **lấy một key**, **lấy một field**, **kiểm tra membership**, **lấy theo vị trí List**, **lấy theo score/rank** và **tìm kiếm theo thuộc tính bất kỳ**.
-- Thiết kế key namespace an toàn cho nhiều tenant, TTL, chiến lược invalidation và cập nhật đồng thời nhiều cấu trúc.
-- Viết Java bằng **Lettuce** hoặc **Spring Data Redis** để làm việc với năm kiểu dữ liệu; kiểm soát lỗi kết nối, timeout và lệnh không idempotent.
-- Đánh giá lựa chọn khi dùng Redis làm cache, bộ đếm, bảng chỉ mục đọc, hàng đợi hoặc nguồn lưu trữ, đồng thời nhận biết giới hạn persistence và replication.
-- Xây dựng bài kiểm thử về thứ tự, trùng lặp, expiration, retry, concurrency và dữ liệu lệch giữa các cấu trúc.
+- Choose **Redis String, Hash, List, Set, or Sorted Set** based on read/write patterns, ordering, uniqueness, and update scope rather than only looking at JSON shape.
+- Use key Redis commands, understand their return values, relative complexity, and limitations at large data sizes.
+- Distinguish **fetching a key**, **fetching a field**, **checking membership**, **fetching by List position**, **fetching by score/rank**, and **searching by arbitrary attributes**.
+- Design multi-tenant-safe key namespaces, TTLs, invalidation strategies, and concurrent updates across multiple structures.
+- Write Java using **Lettuce** or **Spring Data Redis** to work with the five data types; handle connection errors, timeouts, and non-idempotent commands.
+- Evaluate trade-offs when using Redis as a cache, counter, read index, queue, or source store, while recognizing persistence and replication limits.
+- Build tests covering ordering, duplicates, expiration, retries, concurrency, and data drift across structures.
 
-## 1. Chọn cấu trúc dữ liệu từ thao tác nghiệp vụ
+## 1. Choosing a Data Structure from the Business Operation
 
-Module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** nghiên cứu cách ứng dụng Java truy cập dữ liệu NoSQL: document với MongoDB, key-value với Redis, wide-column với Cassandra và graph với Neo4j. Trong chương **Redis lưu trữ**, câu hỏi quan trọng là:
+The **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module studies how Java applications access NoSQL data: documents with MongoDB, key-value with Redis, wide-column with Cassandra, and graphs with Neo4j. In the **Redis Storage** chapter, the key question is:
 
-> Ứng dụng muốn **làm gì với dữ liệu**, và Redis có thao tác trực tiếp nào hỗ trợ nhu cầu đó?
+> What does the application want to **do with the data**, and what direct Redis operation supports that need?
 
-Ví dụ hệ thống theo dõi thiết bị trong một nhà máy:
+Consider a device monitoring system in a factory:
 
-- Đếm tổng số lần thiết bị gửi heartbeat.
-- Lưu cấu hình hiện tại của thiết bị và chỉ sửa field `status`.
-- Xử lý tuần tự một danh sách tác vụ cần thực hiện.
-- Biết thiết bị nào thuộc nhóm `critical`, không có ID trùng.
-- Liệt kê 20 thiết bị gửi heartbeat gần đây nhất.
+- Count the total number of heartbeats sent by a device.
+- Store the current device configuration and update only the `status` field.
+- Sequentially process a list of tasks to execute.
+- Know which devices belong to the `critical` group, with no duplicate IDs.
+- List the 20 devices that sent heartbeats most recently.
 
-Không nên lưu tất cả thành một chuỗi JSON lớn rồi dùng `GET` toàn bộ, sửa trong Java và `SET` lại cho mọi thao tác. Làm vậy vừa tăng dữ liệu truyền qua mạng, vừa dễ mất cập nhật khi nhiều request cùng đọc một phiên bản cũ.
+You should not store everything as one big JSON string and then `GET` the whole value, edit it in Java, and `SET` it back for every operation. Doing so both increases network payload and risks losing updates when multiple requests read the same stale version simultaneously.
 
-### 1.1. Ma trận chọn nhanh
+### 1.1. Quick Selection Matrix
 
-| Loại Redis | Mẫu thao tác nổi bật | Lệnh tiêu biểu | Điểm không phù hợp |
+| Redis Type | Prominent Operation Pattern | Typical Commands | Poor Fit |
 | --- | --- | --- | --- |
-| **String** | Lấy/ghi cả giá trị, cache payload, bộ đếm nguyên tử, claim một key | `GET`, `SET`, `INCRBY`, `MGET` | Sửa một field bên trong JSON string không trực tiếp |
-| **Hash** | Đọc/sửa nhiều field được đặt tên trong một object | `HGET`, `HSET`, `HMGET`, `HINCRBY`, `HDEL` | Tự tìm tất cả object có `status=ACTIVE` |
-| **List** | Thêm/lấy theo hai đầu, FIFO/LIFO, buffer giữ thứ tự | `LPUSH`, `RPUSH`, `LPOP`, `BRPOP`, `LRANGE` | Membership duy nhất, tìm phần tử bất kỳ, hàng đợi cần ACK bền vững |
-| **Set** | Tập phần tử không trùng, kiểm tra thuộc tập, giao/hợp/hiệu | `SADD`, `SISMEMBER`, `SREM`, `SINTER` | Thứ tự ổn định, xếp hạng, lấy mới nhất |
-| **Sorted Set (ZSet)** | Xếp hạng, top N, sắp theo thời gian/score, lấy theo khoảng điểm | `ZADD`, `ZRANGE`, `ZREVRANGE`, `ZSCORE`, `ZREM` | Tìm tùy ý theo nhiều thuộc tính; score có giới hạn số thực |
+| **String** | Read/write whole value, payload cache, atomic counters, single-key claim | `GET`, `SET`, `INCRBY`, `MGET` | Updating a single field inside a JSON string directly |
+| **Hash** | Read/update multiple named fields within one object | `HGET`, `HSET`, `HMGET`, `HINCRBY`, `HDEL` | Automatically finding all objects with `status=ACTIVE` |
+| **List** | Push/pop at both ends, FIFO/LIFO, ordered buffer | `LPUSH`, `RPUSH`, `LPOP`, `BRPOP`, `LRANGE` | Unique membership, arbitrary element lookup, queues needing durable ACK |
+| **Set** | Deduplicated collection, membership test, intersection/union/difference | `SADD`, `SISMEMBER`, `SREM`, `SINTER` | Stable ordering, ranking, fetching most recent |
+| **Sorted Set (ZSet)** | Ranking, top N, ordering by time/score, score range queries | `ZADD`, `ZRANGE`, `ZREVRANGE`, `ZSCORE`, `ZREM` | Ad-hoc multi-attribute queries; scores have floating-point limits |
 
 ~~~text
-Cần một giá trị hoặc bộ đếm?                  -> String
-Cần sửa từng field của một thực thể?          -> Hash
-Cần thêm/lấy ở đầu hoặc cuối theo thứ tự?     -> List
-Cần tập ID không trùng và phép toán tập hợp?  -> Set
-Cần tập ID có thứ tự bởi score/time?          -> Sorted Set
-Cần truy vấn tự do trên nhiều field?          -> Cân nhắc Search/query engine
-Cần message queue có consumer group/ACK?     -> Cân nhắc Redis Streams
+Need a single value or counter?                -> String
+Need to update individual fields of an entity? -> Hash
+Need to push/pop at the head or tail in order? -> List
+Need unique IDs and set operations?            -> Set
+Need IDs ordered by score/time?                -> Sorted Set
+Need ad-hoc queries across multiple fields?    -> Consider Search/query engine
+Need a message queue with consumer group/ACK?  -> Consider Redis Streams
 ~~~
 
-**Lưu ý:** hai dòng cuối nhắc đến lựa chọn khác khi yêu cầu vượt quá năm kiểu cơ bản, không nói Search hay Streams là một trong năm kiểu của bài.
+**Note:** the last two lines mention alternative choices when requirements exceed the five basic types, not implying that Search or Streams are one of the five types in this lesson.
 
-### 1.2. Redis là kho key → value có kiểu
+### 1.2. Redis Is a Typed Key → Value Store
 
-Mỗi key Redis có một kiểu giá trị tại thời điểm hiện tại. Một key đang chứa Hash không thể được đọc bằng `GET` như String:
+Each Redis key has one value type at any given time. A key holding a Hash cannot be read with `GET` like a String:
 
 ~~~redis
 HSET device:factory-a:pump-07 status ACTIVE
 GET device:factory-a:pump-07
 ~~~
 
-Lệnh thứ hai sẽ bị từ chối với lỗi kiểu dữ liệu như `WRONGTYPE`. Để biết kiểu tại nơi đọc:
+The second command will be rejected with a data type error such as `WRONGTYPE`. To inspect the type on the read side:
 
 ~~~redis
 TYPE device:factory-a:pump-07
 ~~~
 
-**Key namespace là một phần của schema.** Một convention rõ ràng như `device:<tenant>:<id>` hay `device-status:<tenant>:<id>` giảm nhầm lẫn giữa key chứa Hash và String. Không đổi một key đang dùng từ String sang Hash mà chưa có kế hoạch migration và phối hợp client.
+**The key namespace is part of the schema.** A clear convention such as `device:<tenant>:<id>` or `device-status:<tenant>:<id>` reduces confusion between keys holding Hashes and Strings. Never change an active key from String to Hash without a migration plan and client coordination.
 
-### 1.3. Không nên nhầm Redis core với query database
+### 1.3. Do Not Mistake Redis Core for a Query Database
 
-Redis hỗ trợ thao tác trực tiếp theo **key**, field trong Hash, thành viên Set và score của Sorted Set. Redis core **không tự tạo secondary index trên mọi thuộc tính** bên trong String JSON hoặc Hash.
+Redis supports direct operations by **key**, Hash field, Set member, and Sorted Set score. Redis core **does not automatically create secondary indexes over arbitrary attributes** inside JSON Strings or Hashes.
 
-Ví dụ, lưu một triệu hash `device:*` không làm truy vấn “mọi thiết bị `ACTIVE` ở site-2, sort theo heartbeat” tự xuất hiện. Cần:
+For example, storing one million `device:*` hashes does not make the query "all `ACTIVE` devices at site-2, sorted by heartbeat" appear automatically. You need to:
 
-1. Duy trì **Set/Sorted Set phụ** theo mẫu đọc đó.
-2. Dùng tính năng Redis Search/Query Engine phù hợp, nếu triển khai có hỗ trợ.
-3. Hoặc đọc từ database nguồn/read model khác với chỉ mục thích hợp.
+1. Maintain **secondary Sets/Sorted Sets** matching that read pattern.
+2. Use an appropriate Redis Search/Query Engine feature, if your deployment supports it.
+3. Or read from a source database/another read model with appropriate indexes.
 
-Tuyệt đối không dùng `KEYS device:*` như một cách triển khai endpoint phải hoạt động ổn định trên dữ liệu lớn.
+Never use `KEYS device:*` as an implementation for an endpoint that must run reliably on large datasets.
 
-## 2. String: một giá trị, payload nguyên khối và bộ đếm
+## 2. String: Single Values, Monolithic Payloads, and Counters
 
-### 2.1. Lưu và đọc một giá trị đơn
+### 2.1. Storing and Reading a Single Value
 
 ~~~redis
 SET device:factory-a:pump-07:last-status ACTIVE
 GET device:factory-a:pump-07:last-status
 ~~~
 
-String hỗ trợ giá trị nhị phân, không bắt buộc là văn bản UTF-8. Client Java thường cấu hình codec/serializer để đọc thành `String`, bytes, JSON hoặc kiểu khác.
+Strings support binary values and are not required to be UTF-8 text. Java clients typically configure a codec/serializer to read them as `String`, bytes, JSON, or other types.
 
-Một cache payload:
+A cache payload:
 
 ~~~redis
 SET order:shop-a:o-117:summary "{\"status\":\"PAID\",\"version\":8}" EX 300
@@ -98,9 +98,9 @@ GET order:shop-a:o-117:summary
 TTL order:shop-a:o-117:summary
 ~~~
 
-`EX 300` đặt TTL 300 giây tính từ lúc `SET`. Sau thời hạn, `GET` có thể trả nil. Nhưng **nil của cache không chứng minh nguồn MongoDB/Cassandra/Neo4j không có thực thể đó**.
+`EX 300` sets a 300-second TTL from the moment of `SET`. After the deadline, `GET` may return nil. However, **a cache nil does not prove the entity does not exist in MongoDB/Cassandra/Neo4j**.
 
-### 2.2. `SET` thường thay cả giá trị và có thể làm mất TTL cũ
+### 2.2. Plain `SET` Replaces the Value and Can Erase the Old TTL
 
 ~~~redis
 SET session:shop-a:s-17 "payload-v1" EX 600
@@ -108,19 +108,19 @@ SET session:shop-a:s-17 "payload-v2"
 TTL session:shop-a:s-17
 ~~~
 
-Theo semantics `SET` thông thường, lệnh thứ hai **xóa thời gian hết hạn cũ** nếu không gắn tùy chọn TTL hoặc `KEEPTTL` được hỗ trợ. Điều này có thể biến một session 10 phút thành key tồn tại vô thời hạn.
+Under standard `SET` semantics, the second command **clears the prior expiration time** if no TTL option or supported `KEEPTTL` flag is passed. This can turn a 10-minute session into an immortal key.
 
-Nếu muốn giữ TTL của key hiện tại:
+To keep the current key's TTL:
 
 ~~~redis
 SET session:shop-a:s-17 "payload-v3" KEEPTTL
 ~~~
 
-Nếu muốn gia hạn TTL theo mỗi lần ghi, đặt `EX`/`PX` tường minh. **Chọn một chính sách duy nhất**: TTL cố định tính từ lúc tạo hay TTL trượt theo truy cập/cập nhật, và test chính sách đó.
+If you want to extend the TTL on every write, explicitly specify `EX`/`PX`. **Pick one consistent policy**: fixed TTL from creation or sliding TTL on access/update, and test that policy.
 
-### 2.3. Lệnh nguyên tử cho bộ đếm
+### 2.3. Atomic Commands for Counters
 
-Phản ví dụ read–modify–write:
+Read–modify–write anti-pattern:
 
 ~~~text
 A: GET heartbeat-count = 100
@@ -128,10 +128,10 @@ B: GET heartbeat-count = 100
 A: SET heartbeat-count = 101
 B: SET heartbeat-count = 101
 
-Kỳ vọng 102, thực tế 101.
+Expected 102, actual 101.
 ~~~
 
-Thay bằng:
+Replace with:
 
 ~~~redis
 SET heartbeat:factory-a:pump-07:count 100
@@ -140,46 +140,46 @@ INCRBY heartbeat:factory-a:pump-07:count 10
 DECRBY heartbeat:factory-a:pump-07:count 2
 ~~~
 
-`INCR`, `INCRBY`, `DECRBY` thực hiện cập nhật nguyên tử ở phía Redis trên giá trị hiện tại, tránh mất cập nhật kiểu hai client cùng tính từ 100. Giá trị phải là số nguyên biểu diễn hợp lệ trong phạm vi Redis hỗ trợ.
+`INCR`, `INCRBY`, and `DECRBY` perform atomic server-side updates on the current value, preventing lost updates where two clients both compute from 100. The value must be a valid integer within the range supported by Redis.
 
-**Giới hạn:** nếu kết quả `INCRBY` đã được Redis áp dụng nhưng phản hồi tới Java bị mất, retry cùng một operation có thể cộng **lần hai**. Atomicity của một lệnh không đồng nghĩa idempotency của yêu cầu.
+**Limitation:** if `INCRBY` is applied by Redis but the response back to Java is lost, retrying the same operation can add **a second time**. Atomicity of a command does not equal idempotency of a request.
 
-### 2.4. Ghi có điều kiện theo sự tồn tại của key
+### 2.4. Conditional Write Based on Key Existence
 
 ~~~redis
 SET lock:factory-a:pump-07 worker-17 NX PX 30000
 ~~~
 
-- `NX`: chỉ đặt giá trị nếu key **chưa tồn tại**.
-- `PX 30000`: TTL 30.000 mili giây.
-- Kết quả thành công hay không đặt được key phải được phân biệt với lỗi kết nối.
+- `NX`: only set the value if the key **does not yet exist**.
+- `PX 30000`: 30,000-millisecond TTL.
+- Whether setting succeeded or failed must be distinguished from a connection error.
 
-Mẫu này có thể hỗ trợ claim/lease ngắn hạn, nhưng **không phải khóa phân tán tuyệt đối an toàn trong mọi failover**. Worker có thể bị treo quá thời hạn, khóa hết hạn rồi worker cũ chạy tiếp. Với thao tác trên hệ ngoài, cần xem token sở hữu, xóa khóa có so sánh token nguyên tử và có thể cần **fencing token** ở hệ được bảo vệ.
+This pattern can assist with short-term claims/leases, but **it is not an unconditionally safe distributed lock across every failover**. A worker may hang past the lease, the lock expires, and the old worker keeps running. For operations on external systems, you need an ownership token, atomic token-checking deletion, and potentially a **fencing token** on the protected system.
 
-Không dùng riêng Redis lease với TTL ngắn làm lớp bảo vệ duy nhất cho chuyển tiền hay tồn kho chính xác.
+Never rely on a short-TTL Redis lease alone as the sole safeguard for money transfers or exact inventory.
 
-### 2.5. `GET` và `MGET`
+### 2.5. `GET` and `MGET`
 
 ~~~redis
 MGET device:factory-a:pump-01:last-status device:factory-a:pump-02:last-status
 ~~~
 
-`MGET` hữu ích khi đã biết chính xác danh sách key. Kết quả giữ thứ tự tương ứng với các key được hỏi; key vắng mặt trả nil ở vị trí đó.
+`MGET` is useful when the exact list of keys is already known. The result preserves the order of the requested keys; missing keys return nil at their respective positions.
 
-Trong **Redis Cluster**, lệnh nhiều key có quy tắc hash slot; nếu các key không cùng slot, một số lệnh như `MGET` có thể bị từ chối với `CROSSSLOT`. Không tự giả định mọi key cùng tenant được lưu trên một node, hoặc gom key toàn tenant vào một hash tag mà không xem rủi ro hot slot.
+In **Redis Cluster**, multi-key commands follow hash slot rules; if keys do not share the same slot, commands like `MGET` can be rejected with `CROSSSLOT`. Never assume all keys for the same tenant live on one node, or bundle an entire tenant's keys under one hash tag without evaluating hot-slot risk.
 
-### 2.6. Khi nào không nên dùng String?
+### 2.6. When Not to Use String?
 
-- Khi chỉ cập nhật `status` trong JSON payload rất lớn và nhiều người ghi đồng thời: `GET` → deserialize → `SET` lại toàn payload tốn công và có nguy cơ lost update. Cân nhắc Hash hoặc CAS/script có kiểm soát.
-- Khi cần tìm tất cả thiết bị có field `siteId=site-2`: `GET` theo key không giải quyết câu hỏi đảo ngược này.
-- Khi cần lấy top 20 theo timestamp: String không có thứ tự tập hợp; dùng Sorted Set.
-- Khi phải bảo đảm một sự kiện được xử lý chính xác một lần: một bộ đếm hoặc String flag đơn giản chưa đủ.
+- When only updating `status` inside a very large JSON payload with high write concurrency: `GET` → deserialize → `SET` of the full payload is costly and risks lost updates. Consider Hash or controlled CAS/scripting.
+- When you need to find all devices with `siteId=site-2`: `GET` by key does not answer this inverted lookup.
+- When you need top 20 by timestamp: Strings have no collection ordering; use a Sorted Set.
+- When you must guarantee an event is processed exactly once: a simple counter or String flag is insufficient.
 
-## 3. Hash: sửa từng thuộc tính của một thực thể
+## 3. Hash: Updating Individual Attributes of an Entity
 
-### 3.1. Tạo và đọc Hash
+### 3.1. Creating and Reading a Hash
 
-Một key Hash:
+A Hash key:
 
 ~~~redis
 HSET device:factory-a:pump-07 siteId site-2 status ACTIVE firmware 2.4.1 version 7
@@ -188,11 +188,11 @@ HMGET device:factory-a:pump-07 status firmware version
 HGETALL device:factory-a:pump-07
 ~~~
 
-Hash là ánh xạ **field → value** bên trong một key. Với client string codec, mọi field và value đều được đọc như chuỗi; ứng dụng cần tự parse số nguyên, enum, thời gian và kiểm tra schema.
+A Hash is a **field → value** map inside a single key. With a string-codec client, every field and value is read as a string; the application must parse integers, enums, timestamps, and validate schema itself.
 
-`HGET` một field không có trả nil. **Nil có thể vì field thiếu hoặc cả key thiếu**; nếu cần phân biệt chính xác, dùng `EXISTS`/`HEXISTS` theo hợp đồng và chú ý race giữa các lệnh rời rạc.
+`HGET` on a missing field returns nil. **Nil can mean either the field is missing or the entire key is missing**; if you need to distinguish them accurately, use `EXISTS`/`HEXISTS` per contract and watch for races between separate commands.
 
-### 3.2. Cập nhật một field không thay cả object
+### 3.2. Updating One Field Without Replacing the Whole Object
 
 ~~~redis
 HSET device:factory-a:pump-07 status MAINTENANCE
@@ -200,11 +200,11 @@ HSET device:factory-a:pump-07 firmware 2.4.2
 HDEL device:factory-a:pump-07 firmware
 ~~~
 
-`HSET` chỉ sửa field được chỉ định, không ghi lại toàn Hash. `HDEL` xóa một field; nó **không** xóa toàn thiết bị trừ khi key không còn field nào.
+`HSET` modifies only the specified field rather than rewriting the entire Hash. `HDEL` deletes one field; it **does not** delete the entire device unless no fields remain in the key.
 
-Tình huống hai request độc lập đổi `firmware` và `siteId` có thể tránh mất field của nhau so với việc cùng ghi đè một String JSON. Nhưng nếu hai request cùng đổi `status`, `HSET` đơn lẻ vẫn là “ghi sau thắng” và có thể phá state machine.
+When two independent requests change `firmware` and `siteId`, they avoid overwriting each other's fields compared to overwriting a single JSON String. However, if two requests simultaneously change `status`, a standalone `HSET` is still "last write wins" and can break state machines.
 
-### 3.3. Field kiểu số và toán tử nguyên tử
+### 3.3. Numeric Fields and Atomic Operators
 
 ~~~redis
 HSET device:factory-a:pump-07 heartbeatCount 100
@@ -212,13 +212,13 @@ HINCRBY device:factory-a:pump-07 heartbeatCount 1
 HINCRBY device:factory-a:pump-07 heartbeatCount 5
 ~~~
 
-`HINCRBY` cập nhật một field số nguyên trong Hash theo thao tác nguyên tử. Nếu field chưa có, Redis có thể bắt đầu từ 0 theo semantics lệnh. Nếu field đang chứa chữ không thể parse thành số nguyên hợp lệ, lệnh trả lỗi; **đừng bắt lỗi rồi tự gán 0** vì sẽ làm mất dữ liệu bất thường.
+`HINCRBY` updates an integer field inside a Hash atomically. If the field does not exist yet, Redis starts from 0 per command semantics. If the field holds text that cannot be parsed as a valid integer, the command returns an error; **do not catch the error and overwrite with 0**, as that destroys anomalous data.
 
-`HINCRBYFLOAT` có thể phục vụ một số phép đo, nhưng tính toán tiền/vốn có yêu cầu chính xác nên dùng integer minor units hoặc mô hình dữ liệu số phù hợp, không coi số thực nhị phân là kế toán chính xác tuyệt đối.
+`HINCRBYFLOAT` can serve certain measurements, but financial/capital calculations requiring exact precision should use integer minor units or an appropriate numeric model rather than treating binary floating-point numbers as exact accounting.
 
-### 3.4. Hash không tự tạo secondary index theo field
+### 3.4. Hash Does Not Automatically Create Field-Level Secondary Indexes
 
-Tạo một triệu key:
+Creating one million keys:
 
 ~~~text
 device:factory-a:pump-001 -> Hash(status=ACTIVE,...)
@@ -226,47 +226,47 @@ device:factory-a:pump-002 -> Hash(status=MAINTENANCE,...)
 ...
 ~~~
 
-không cho phép Redis core tự thực hiện một truy vấn như:
+does not enable Redis core to execute a query like:
 
 ~~~sql
 SELECT * FROM devices WHERE status = 'ACTIVE';
 ~~~
 
-Một phương án là duy trì **Set phụ**:
+One approach is maintaining a **secondary Set**:
 
 ~~~redis
 SADD devices:factory-a:status:ACTIVE pump-001
 SADD devices:factory-a:status:MAINTENANCE pump-002
 ~~~
 
-Khi đổi trạng thái, phải **cập nhật cả Hash nguồn lẫn index Set** theo một chính sách nhất quán. Phần sau sẽ trình bày cách dùng transaction/script và xử lý dữ liệu lệch.
+When the status changes, you must **update both the source Hash and the index Sets** under a consistent policy. A later section covers how to use transactions/scripts and handle data drift.
 
-### 3.5. Hash và TTL
+### 3.5. Hash and TTL
 
-`EXPIRE` áp dụng cho **toàn key Hash**, không tự tạo TTL độc lập cho từng field trong thiết kế truyền thống:
+`EXPIRE` applies to **the entire Hash key**, and does not automatically create independent TTLs per field in the traditional design:
 
 ~~~redis
 EXPIRE device:factory-a:pump-07 3600
 TTL device:factory-a:pump-07
 ~~~
 
-Các phiên bản Redis mới có các lệnh expiration ở mức field Hash; **khả năng hỗ trợ và semantics tùy phiên bản**. Không mặc định tính năng field TTL có trên mọi Redis deployment. Khi muốn mỗi field hết hạn ở thời điểm khác nhau mà hệ chưa hỗ trợ field TTL, có thể dùng key riêng, metadata expiry hoặc job cleanup có kiểm soát.
+Newer Redis versions offer Hash field-level expiration commands; **availability and semantics depend on the version**. Do not assume field TTL exists on every Redis deployment. When fields must expire at different times and the system lacks field TTL, you can use separate keys, expiry metadata, or controlled cleanup jobs.
 
-`HSET` trên một key đang tồn tại thường **không reset TTL của key**. Nhưng khi key vừa được tạo bằng `HSET`, nó không tự có TTL; nếu ứng dụng gọi `HSET` rồi `EXPIRE` rời rạc và tiến trình dừng giữa chừng, key có thể tồn tại ngoài ý muốn. Với invariant TTL bắt buộc, nên dùng transaction/script trong phạm vi được hỗ trợ và kiểm thử lỗi giữa các bước.
+`HSET` on an existing key normally **does not reset the key's TTL**. However, when a key is newly created via `HSET`, it has no TTL automatically; if the application runs `HSET` and `EXPIRE` separately and the process dies in between, the key may persist unintentionally. For mandatory TTL invariants, use a transaction/script where supported and test failure between steps.
 
-### 3.6. Chi phí của `HGETALL`
+### 3.6. The Cost of `HGETALL`
 
-`HGETALL` trả **toàn bộ field** trong Hash. Với Hash rất lớn hoặc hàng nghìn thuộc tính, network payload và thời gian chuyển đổi tăng theo số field.
+`HGETALL` returns **every field** in the Hash. For very large Hashes or thousands of attributes, network payload and conversion time grow with field count.
 
-Nếu chỉ cần `status` và `version`, dùng `HMGET` hoặc hai `HGET` theo nhu cầu. Với Hash chứa nhiều field cần duyệt dần, `HSCAN` hỗ trợ truy cập theo cursor, nhưng không tạo snapshot cố định và có thể trả trùng khi dữ liệu thay đổi.
+If you only need `status` and `version`, use `HMGET` or two `HGET` calls as needed. For Hashes with many fields that must be iterated gradually, `HSCAN` supports cursor-based traversal, though it does not create a fixed snapshot and may return duplicates when data changes.
 
-Hash thường phù hợp **thực thể có số lượng field hữu hạn, rõ schema**; không nên biến một Hash thành collection nhiều triệu field mà không đánh giá big-key và hot-key.
+Hashes usually fit **entities with a bounded number of fields and a clear schema**; do not turn one Hash into a collection of millions of fields without evaluating big-key and hot-key risks.
 
-## 4. List: thêm/lấy ở hai đầu và thứ tự xử lý
+## 4. List: Pushing/Popping at Both Ends and Processing Order
 
-### 4.1. List giữ thứ tự, cho phép phần tử trùng
+### 4.1. Lists Preserve Order and Allow Duplicates
 
-Redis List là một chuỗi có thứ tự. Phần tử có thể trùng nhau:
+A Redis List is an ordered sequence. Elements can repeat:
 
 ~~~redis
 RPUSH device:factory-a:pump-07:events STARTED HEARTBEAT HEARTBEAT STOPPED
@@ -274,13 +274,13 @@ LRANGE device:factory-a:pump-07:events 0 -1
 LLEN device:factory-a:pump-07:events
 ~~~
 
-`RPUSH` thêm vào **bên phải**; `LPUSH` thêm vào **bên trái**. `LRANGE key 0 -1` đọc toàn bộ List (chỉ phù hợp khi kích thước có giới hạn).
+`RPUSH` appends to the **right**; `LPUSH` prepends to the **left**. `LRANGE key 0 -1` reads the entire List (only appropriate when size is bounded).
 
-Không dùng List chỉ để “lưu nhiều ID” nếu yêu cầu chính là membership duy nhất hoặc giao hai tập ID; Set thường thích hợp hơn.
+Do not use a List just to "store many IDs" if the primary need is unique membership or intersecting two ID sets; a Set is usually better suited.
 
-### 4.2. FIFO có hai cách dùng đối xứng
+### 4.2. FIFO Has Two Symmetric Patterns
 
-Nếu producer thêm bên trái, consumer lấy bên phải:
+If the producer pushes on the left and the consumer pops from the right:
 
 ~~~redis
 LPUSH jobs:factory-a job-001
@@ -289,59 +289,59 @@ RPOP jobs:factory-a
 RPOP jobs:factory-a
 ~~~
 
-Thứ tự lấy là `job-001`, rồi `job-002` (**FIFO**), nếu không có can thiệp khác.
+Pop order is `job-001`, then `job-002` (**FIFO**), barring other interference.
 
-Cách đối xứng:
+The symmetric pattern:
 
 ~~~redis
 RPUSH jobs:factory-a job-003 job-004
 LPOP jobs:factory-a
 ~~~
 
-`RPUSH` + `LPOP` cũng là FIFO. Nếu producer và consumer dùng nhầm cùng đầu (`LPUSH` + `LPOP`), hành vi chuyển thành **LIFO/stack**.
+`RPUSH` + `LPOP` is also FIFO. If producer and consumer mistakenly use the same end (`LPUSH` + `LPOP`), behavior turns into **LIFO/stack**.
 
-### 4.3. Chờ công việc bằng lệnh blocking
+### 4.3. Waiting for Work with Blocking Commands
 
 ~~~redis
 BLPOP jobs:factory-a 5
 ~~~
 
-Redis có thể chờ tối đa 5 giây để có phần tử ở đầu trái; nếu không có phần tử, kết quả timeout theo semantics của lệnh. Giá trị timeout là **giây**, và `0` có nghĩa chờ vô thời hạn ở nhiều lệnh blocking truyền thống.
+Redis can wait up to 5 seconds for an element at the left head; if none arrives, it times out per command semantics. Timeout is in **seconds**, and `0` means wait indefinitely in many traditional blocking commands.
 
-Lệnh blocking cần connection và timeout riêng trong ứng dụng. Không để một thread Java chờ vô hạn trên connection chia sẻ với các lệnh khác; phân biệt **queue timeout (không có job)** với **lỗi kết nối Redis**.
+Blocking commands require a dedicated connection and timeout configuration in the application. Do not let a Java thread block indefinitely on a connection shared with other commands; distinguish **queue timeout (no job)** from **Redis connection failure**.
 
-### 4.4. `LPOP`/`RPOP` không có cơ chế ACK sau xử lý
+### 4.4. `LPOP`/`RPOP` Have No Post-Processing ACK Mechanism
 
-Một lần `LPOP` lấy phần tử ra khỏi List. Nếu worker bị crash **sau khi pop nhưng trước khi xử lý job**, job có thể bị mất khỏi queue:
+A single `LPOP` removes the element from the List. If a worker crashes **after popping but before finishing the job**, the job may be lost from the queue:
 
 ~~~text
-Queue chứa job-007
-Worker LPOP -> nhận job-007, job bị loại khỏi List
-Worker crash
-Không còn dấu vết job-007 trong queue
+Queue contains job-007
+Worker LPOP -> receives job-007, job removed from List
+Worker crashes
+No trace of job-007 remains in the queue
 ~~~
 
-Nếu yêu cầu chỉ là một buffer có thể chấp nhận mất một số thông báo, List đơn giản có thể đủ. Nếu cần **at-least-once delivery, ACK, retry, consumer groups và pending entries**, Redis **Streams** thường là lựa chọn phù hợp hơn List thô.
+If the requirement is simply a buffer that can tolerate losing some notifications, a plain List may suffice. If you need **at-least-once delivery, ACK, retries, consumer groups, and pending entries**, Redis **Streams** are usually a better choice than a raw List.
 
-### 4.5. Processing List với `BLMOVE`: cải thiện nhưng chưa thành message broker đầy đủ
+### 4.5. Processing List with `BLMOVE`: Better, Still Not a Full Message Broker
 
-Một mô hình nâng cao dùng lệnh chuyển phần tử **nguyên tử** từ List chờ sang List đang xử lý:
+A more advanced pattern uses a command to **atomically** move an element from a waiting List to an in-progress List:
 
 ~~~redis
 BLMOVE jobs:{factory-a}:ready jobs:{factory-a}:processing LEFT RIGHT 5
 ~~~
 
-Ý nghĩa: khi có phần tử, Redis lấy từ đầu trái List `ready` và thêm vào cuối List `processing` trong một thao tác. Sau khi xử lý thành công, ứng dụng có thể xóa job ID khỏi processing List:
+Meaning: when an element is available, Redis pops from the left of `ready` and pushes to the right of `processing` in a single operation. After processing succeeds, the application can remove the job ID from the processing List:
 
 ~~~redis
 LREM jobs:{factory-a}:processing 1 job-007
 ~~~
 
-Nhưng thiết kế này còn thiếu nhiều thứ phải tự làm: lease, timeout job, worker ownership, retry, dead-letter, xử lý payload trùng, thu hồi job đã claim và idempotency của side effect. `LREM` theo giá trị cũng có thể xóa nhầm nếu không bảo đảm mỗi job ID là duy nhất.
+However, this design still leaves much to build yourself: leases, job timeouts, worker ownership, retries, dead-letter handling, duplicate payloads, reclaiming stuck jobs, and side-effect idempotency. `LREM` by value can also delete the wrong entry unless every job ID is guaranteed unique.
 
-Trong Redis Cluster, hai key của `BLMOVE` phải đáp ứng quy tắc hash slot; hash tag `{factory-a}` trong ví dụ giúp chúng có cùng slot, nhưng có nguy cơ tập trung toàn tenant vào một slot nóng.
+In Redis Cluster, both keys in `BLMOVE` must satisfy hash slot rules; the `{factory-a}` hash tag in the example puts them in the same slot, at the risk of concentrating the entire tenant into a hot slot.
 
-### 4.6. List làm lịch sử giới hạn
+### 4.6. Lists as Bounded History
 
 ~~~redis
 RPUSH device:factory-a:pump-07:recent-events e101 e102 e103
@@ -349,13 +349,13 @@ LTRIM device:factory-a:pump-07:recent-events -100 -1
 LRANGE device:factory-a:pump-07:recent-events -10 -1
 ~~~
 
-`LTRIM -100 -1` giữ 100 phần tử **cuối List** ở thời điểm thực thi; phù hợp buffer lịch sử gần đây nếu doanh nghiệp chấp nhận giới hạn và mất dữ liệu cũ.
+`LTRIM -100 -1` keeps the **last 100 elements** of the List at execution time; suitable for a recent-history buffer if the business accepts the cap and loss of older items.
 
-Khi cần giữ chính xác đồng thời hai thao tác `RPUSH` + `LTRIM` trước những client khác, cân nhắc `MULTI/EXEC` hoặc Lua phù hợp. **List không phải event log bền vững thay thế Kafka hoặc database nguồn** chỉ vì nó có thể lưu chuỗi sự kiện.
+When `RPUSH` + `LTRIM` must execute together without interleaving from other clients, consider `MULTI/EXEC` or an appropriate Lua script. **A List is not a durable event log replacing Kafka or a source database** simply because it can store an event sequence.
 
-## 5. Set: membership không trùng và phép toán tập hợp
+## 5. Set: Unique Membership and Set Algebra
 
-### 5.1. Duy trì tập ID duy nhất
+### 5.1. Maintaining a Unique Set of IDs
 
 ~~~redis
 SADD devices:factory-a:critical pump-07 pump-11 pump-07
@@ -364,17 +364,17 @@ SCARD devices:factory-a:critical
 SREM devices:factory-a:critical pump-11
 ~~~
 
-Set không chứa các **member trùng nhau trong cùng một key**. `SADD` trả số member **mới thực sự được thêm**, không phải tổng số argument. `SISMEMBER` dùng để kiểm tra một member đang thuộc tập hay không.
+A Set contains **no duplicate members within the same key**. `SADD` returns the number of **new members actually added**, not the total argument count. `SISMEMBER` checks whether a member currently belongs to the set.
 
-Không nên làm:
+Avoid doing:
 
 ~~~text
-SMEMBERS -> tải cả Set về Java -> contains(id)
+SMEMBERS -> download entire Set to Java -> contains(id)
 ~~~
 
-chỉ để kiểm tra một ID. Hãy dùng `SISMEMBER` trực tiếp để tránh truyền toàn bộ tập qua mạng.
+just to check a single ID. Use `SISMEMBER` directly to avoid transferring the whole set over the network.
 
-### 5.2. Tập hợp hỗ trợ đường đọc giao, hợp và hiệu
+### 5.2. Sets Support Intersection, Union, and Difference Reads
 
 ~~~redis
 SADD devices:factory-a:critical pump-07 pump-11 pump-15
@@ -385,43 +385,43 @@ SUNION devices:factory-a:critical devices:factory-a:site-2
 SDIFF devices:factory-a:critical devices:factory-a:site-2
 ~~~
 
-- **Giao (`SINTER`)**: thiết bị vừa critical vừa thuộc site-2.
-- **Hợp (`SUNION`)**: thiết bị thuộc ít nhất một trong hai tập.
-- **Hiệu (`SDIFF`)**: thiết bị critical nhưng không thuộc site-2.
+- **Intersection (`SINTER`)**: devices that are both critical and at site-2.
+- **Union (`SUNION`)**: devices belonging to at least one of the two sets.
+- **Difference (`SDIFF`)**: devices that are critical but not at site-2.
 
-Các phép toán tập hợp có chi phí phụ thuộc kích thước Set và số member được xử lý. Nếu các tập rất lớn, không được giả định `SINTER` nhiều Set miễn phí. Khi chỉ cần **số lượng** trong một số mẫu truy vấn, xem có thể dùng lệnh đếm phù hợp hoặc read model được cập nhật riêng hay không.
+Set operations incur costs proportional to Set sizes and the number of members processed. For very large sets, do not assume multi-set `SINTER` is free. When a query pattern only needs the **count**, evaluate whether a suitable counting command or a separately updated read model can be used.
 
-### 5.3. Set không bảo đảm thứ tự
+### 5.3. Sets Do Not Guarantee Ordering
 
 ~~~redis
 SMEMBERS devices:factory-a:critical
 ~~~
 
-Thứ tự member trả về **không phải một thứ tự nghiệp vụ ổn định**. Không lấy phần tử đầu tiên của `SMEMBERS` làm “thiết bị quan trọng nhất” hoặc “mới nhất”.
+Returned member order **is not a stable business ordering**. Do not treat the first element of `SMEMBERS` as "the most critical device" or "the newest."
 
-Nếu ứng dụng cần “critical devices sorted by lastSeen”, Set chỉ phù hợp **lọc membership**; cần thêm Sorted Set, hoặc mô hình truy vấn chuyên biệt.
+If the application needs "critical devices sorted by lastSeen," a Set is only suited for **membership filtering**; you will need an additional Sorted Set or a dedicated query model.
 
-### 5.4. `SSCAN` thay cho lấy toàn bộ Set lớn
+### 5.4. `SSCAN` Instead of Fetching an Entire Large Set
 
 ~~~redis
 SSCAN devices:factory-a:critical 0 COUNT 100
 ~~~
 
-`SSCAN` trả **cursor mới** và một nhóm member; ứng dụng tiếp tục cho tới khi cursor trở về `0`. Tham số `COUNT` chỉ là **gợi ý khối lượng** chứ không phải giới hạn chắc chắn số member của mỗi lượt.
+`SSCAN` returns a **new cursor** and a batch of members; the application continues until the cursor returns `0`. The `COUNT` parameter is only a **work-size hint**, not a strict limit on members returned per call.
 
-Các lệnh `SCAN`-family không cung cấp snapshot ổn định khi tập đang thay đổi; một phần tử có thể được trả lặp hoặc bị ảnh hưởng bởi thêm/xóa trong quá trình duyệt. Nếu cần một lần xuất báo cáo exactly-once trên tập bất biến, phải có chiến lược snapshot/đánh dấu phiên bản hoặc nguồn dữ liệu khác.
+`SCAN`-family commands do not provide a stable snapshot while the set mutates; elements may be returned more than once or be affected by additions/deletions during iteration. If you need an exactly-once report export over an immutable set, you need a snapshot/versioning strategy or another data source.
 
-### 5.5. Membership không phải uniqueness toàn nghiệp vụ
+### 5.5. Set Membership Is Not Global Business Uniqueness
 
-`SADD users:email:registered normalized@example.com` chỉ bảo đảm một member không trùng **trong Set đó**. Nó không tự bảo vệ bất biến “mỗi email chỉ có một user document” nếu còn bước ghi MongoDB và hai request cạnh tranh, hoặc nếu Set bị evict.
+`SADD users:email:registered normalized@example.com` only guarantees a member does not repeat **within that Set**. It does not protect the invariant "each email has only one user document" when there is a separate MongoDB write step with two concurrent requests, or if the Set gets evicted.
 
-Với business key cần duy nhất bền vững, nên dùng **unique constraint/index tại nguồn có thẩm quyền**; Redis Set có thể là projection tăng tốc, không phải lớp bảo vệ duy nhất.
+For business keys requiring durable uniqueness, use a **unique constraint/index at the authoritative source**; a Redis Set can serve as an accelerating projection, not the sole line of defense.
 
-## 6. Sorted Set: score, thứ hạng và cửa sổ thời gian
+## 6. Sorted Set: Scores, Ranks, and Time Windows
 
-### 6.1. Mỗi member có một score
+### 6.1. Each Member Has a Score
 
-Sorted Set chứa member **duy nhất trong một key** và một score số thực cho mỗi member. Thứ tự chủ yếu theo score:
+A Sorted Set holds **unique members within a key** and a floating-point score for each member. Ordering is primarily by score:
 
 ~~~redis
 ZADD devices:factory-a:last-seen 1795939200000 pump-07
@@ -433,53 +433,53 @@ ZSCORE devices:factory-a:last-seen pump-07
 ZCARD devices:factory-a:last-seen
 ~~~
 
-Trong ví dụ score biểu diễn **Unix epoch milliseconds** và số chỉ có tính minh họa. `ZREVRANGE 0 1` lấy hai member có score cao nhất trước.
+In the example, scores represent **Unix epoch milliseconds** and the numbers are illustrative. `ZREVRANGE 0 1` retrieves the two highest-scoring members first.
 
-Nếu đưa lại cùng member với score mới:
+If you add the same member again with a new score:
 
 ~~~redis
 ZADD devices:factory-a:last-seen 1795939500000 pump-07
 ~~~
 
-thì **score được cập nhật**, không sinh hai member `pump-07`. Điều này phù hợp với “last seen” hoặc bảng xếp hạng điểm hiện tại.
+the **score is updated** rather than creating two `pump-07` members. This fits "last seen" or live scoreboards.
 
-### 6.2. Score không nhất thiết là timestamp
+### 6.2. Scores Do Not Have to Be Timestamps
 
-Các ứng dụng khác:
+Other uses:
 
-| Cần gì? | Member | Score |
+| Need | Member | Score |
 | --- | --- | --- |
-| Xếp hạng điểm game | `playerId` | Tổng điểm |
-| Thiết bị vừa heartbeat | `deviceId` | Thời điểm heartbeat |
-| Các job tới hạn xử lý | `jobId` | `dueAt` |
-| Top sản phẩm bán chạy | `productId` | Điểm xếp hạng/tổng số bán |
-| Ưu tiên cảnh báo | `alertId` | Điểm ưu tiên có quy tắc rõ |
+| Game score leaderboard | `playerId` | Total score |
+| Most recently heartbeating devices | `deviceId` | Heartbeat timestamp |
+| Jobs due for processing | `jobId` | `dueAt` |
+| Top best-selling products | `productId` | Ranking score / total sales |
+| Alert priority | `alertId` | Rule-defined priority score |
 
-Chọn score dựa trên **thứ tự truy vấn**, không chỉ chọn đại một số có sẵn. Nếu thứ tự thực sự phụ thuộc ba tiêu chí khác nhau, một score duy nhất có thể không mô tả đầy đủ; cần thiết kế tie-breaker hoặc mô hình khác.
+Choose the score based on **query ordering**, not just picking a random available number. If true ordering depends on three distinct criteria, a single score may not represent it adequately; design a tie-breaker or use another model.
 
-### 6.3. Lấy theo rank và theo khoảng score
+### 6.3. Fetching by Rank and by Score Range
 
-Theo rank giảm dần:
+By descending rank:
 
 ~~~redis
 ZREVRANGE devices:factory-a:last-seen 0 19 WITHSCORES
 ~~~
 
-Theo score/time range, với cú pháp Redis phù hợp:
+By score/time range, using the appropriate Redis syntax:
 
 ~~~redis
 ZRANGE devices:factory-a:last-seen 1795939200000 1795939800000 BYSCORE WITHSCORES
 ~~~
 
-Theo score giảm dần và giới hạn 20 phần tử, ở các phiên bản hỗ trợ cú pháp này:
+Descending by score and limited to 20 elements, on versions supporting this syntax:
 
 ~~~redis
 ZRANGE devices:factory-a:last-seen +inf -inf BYSCORE REV LIMIT 0 20 WITHSCORES
 ~~~
 
-`ZRANGE ... BYSCORE` khác `ZRANGE key start stop` theo rank. Với score range cần kiểm tra inclusive/exclusive bounds và cú pháp phiên bản. Redis mới cung cấp cú pháp `ZRANGE` linh hoạt; các lệnh cũ như `ZRANGEBYSCORE`/`ZREVRANGEBYSCORE` vẫn thường gặp trong code legacy.
+`ZRANGE ... BYSCORE` differs from rank-based `ZRANGE key start stop`. With score ranges, check inclusive/exclusive bounds and version-specific syntax. Newer Redis versions offer unified `ZRANGE` syntax; older commands like `ZRANGEBYSCORE`/`ZREVRANGEBYSCORE` still appear commonly in legacy code.
 
-### 6.4. Increment score và thao tác xóa
+### 6.4. Score Increments and Removal
 
 ~~~redis
 ZINCRBY leaderboard:shop-a:orders 5 salesperson-17
@@ -488,61 +488,61 @@ ZREVRANK leaderboard:shop-a:orders salesperson-17
 ZREM leaderboard:shop-a:orders salesperson-17
 ~~~
 
-`ZINCRBY` tăng score trong một lệnh Redis. **Không tự idempotent khi retry**: nếu lần tăng trước đã được áp dụng nhưng response bị mất, gửi lại có thể tăng thêm lần nữa.
+`ZINCRBY` increments the score in one Redis command. **Not automatically idempotent on retries**: if the prior increment applied but the response was lost, resending may add again.
 
-`ZRANK` xếp theo score tăng, `ZREVRANK` xếp giảm; rank là chỉ số **zero-based**. Kết quả rank có thể thay đổi khi thành viên khác đổi score hoặc khi tập được thêm/xóa.
+`ZRANK` ranks ascending by score, `ZREVRANK` ranks descending; rank is **zero-based**. Rank results can shift whenever other members change score or are added/removed.
 
-### 6.5. Bẫy score trùng và độ chính xác số thực
+### 6.5. Traps with Duplicate Scores and Floating-Point Precision
 
-Sorted Set score dùng số thực dấu phẩy động **double precision**. Các số nguyên có thể biểu diễn chính xác trong một khoảng hữu hạn (thông dụng là tới độ lớn \(2^{53}\)); Unix milliseconds hiện nay còn nằm trong khoảng này, nhưng nanoseconds có thể vượt phạm vi số nguyên chính xác.
+Sorted Set scores use **double-precision** floating-point numbers. Integers can be represented exactly within a finite range (typically up to magnitude \(2^{53}\)); current Unix milliseconds fit within this range, whereas nanoseconds can exceed exact integer precision.
 
-Khi nhiều member có cùng score, Redis dùng **thứ tự từ điển của member** để phân định theo semantics ZSet. Với chiều đảo ngược, thứ tự tie-break cũng đảo theo.
+When multiple members share the same score, Redis uses **lexicographical order of the members** as the tie-breaker per ZSet semantics. In reverse order, tie-break order reverses too.
 
-Vì thế:
+Consequently:
 
-- `ZREVRANGE` không tự sắp các event cùng timestamp theo `id ASC` như một API MongoDB có thể yêu cầu.
-- Nếu API hứa thứ tự cố định theo `(time DESC, id ASC)`, phải thiết kế tiêu chí thứ tự tương thích hoặc lưu index khác.
-- Không dùng rank offset `ZREVRANGE 20000 20019` như một **keyset snapshot**: rank của member có thể dịch khi có cập nhật.
-- Không ghép nhiều số lớn vào một score double mà chưa tính giới hạn độ chính xác và va chạm.
+- `ZREVRANGE` does not automatically sort events with identical timestamps by `id ASC` as a MongoDB API might require.
+- If the API promises fixed ordering by `(time DESC, id ASC)`, you must design a compatible ordering criterion or store another index.
+- Do not use rank offsets like `ZREVRANGE 20000 20019` as a **keyset snapshot**: member ranks can shift on updates.
+- Do not pack multiple large numbers into one double score without calculating precision limits and collisions.
 
-Keyset pagination trên Sorted Set khi có **score trùng** cần thiết kế chi tiết cách giữ `(score, member)` và xử lý hai chiều; không chỉ thêm điều kiện `score < lastScore` vì sẽ bỏ những member còn lại có cùng score.
+Keyset pagination on a Sorted Set with **duplicate scores** requires carefully retaining `(score, member)` and handling both directions; filtering only on `score < lastScore` will skip remaining members that share the same score.
 
-### 6.6. Sorted Set làm hàng đợi tới hạn?
+### 6.6. Sorted Set as a Delayed/Scheduled Job Queue?
 
-Một ZSet có thể chứa `dueAt` theo score; worker tìm các job đến hạn:
+A ZSet can store `dueAt` as score; workers find due jobs:
 
 ~~~redis
 ZRANGE jobs:factory-a:due -inf 1795939800000 BYSCORE LIMIT 0 20
 ~~~
 
-Nhưng `ZRANGE` chỉ **đọc**, không claim job. Hai worker có thể cùng đọc một job và xử lý hai lần. Muốn claim an toàn phải dùng lệnh hoặc script kết hợp kiểm tra due time, loại/di chuyển member atomically; thêm lease, idempotency và retry. Các lệnh pop như `ZPOPMIN` là nguyên tử, nhưng nếu pop trước rồi worker chết, vẫn có nguy cơ mất job.
+However, `ZRANGE` only **reads**, it does not claim jobs. Two workers can read the same job and process it twice. Safe claiming requires a command or script that atomically checks due time and removes/moves the member, plus leases, idempotency, and retries. Pop commands like `ZPOPMIN` are atomic, yet if a worker pops and then crashes, jobs can still be lost.
 
-Nếu bài toán là message delivery đáng tin cậy, nên đánh giá **Redis Streams hoặc message broker** thay vì biến ZSet đơn lẻ thành một hệ ACK phức tạp.
+If the problem is reliable message delivery, evaluate **Redis Streams or a message broker** instead of turning a standalone ZSet into a complex ACK system.
 
-## 7. Độ phức tạp thao tác và big-key
+## 7. Operation Complexity and Big Keys
 
-| Thao tác | Độ phức tạp tham khảo | Điều dễ tốn kém trên thực tế |
+| Operation | Reference Complexity | What Gets Expensive in Practice |
 | --- | --- | --- |
-| String `GET`/`SET` | Thường O(1) theo số key; xử lý payload phụ thuộc độ dài | Giá trị lớn gây network/serialization/memory cost |
-| String `INCRBY` | O(1) | Hot key có tần suất cập nhật rất cao |
-| Hash `HGET`/`HSET` một field | Trung bình O(1) | Hash quá nhiều field, kích thước value |
-| Hash `HGETALL` | O(N) theo số field | Tải toàn bộ Hash rất lớn |
-| List `LPUSH`/`RPUSH`/`LPOP`/`RPOP` | Thường O(1) mỗi phần tử | Lệnh xử lý nhiều phần tử; list dài |
-| List `LRANGE` | O(S+M) với điểm bắt đầu và số phần tử được trả | Đọc/sao chép phần lớn List |
-| List `LINDEX` | O(N) tùy khoảng cách đến đầu/cuối | Truy cập ngẫu nhiên sâu |
-| Set `SADD`/`SISMEMBER`/`SREM` | Trung bình O(1) mỗi member | Nhiều member, hash rehash và memory |
-| Set `SMEMBERS` | O(N) | Full-set response gây tải đột biến |
-| Set `SINTER` | Phụ thuộc số member/Set | Nhiều tập lớn và output lớn |
-| ZSet `ZADD`, `ZREM` | Thường O(log N) mỗi member | Update score liên tục và big ZSet |
-| ZSet `ZRANGE` | Thường O(log N + M) cho một khoảng | Trả nhiều member hoặc rank rất sâu |
+| String `GET`/`SET` | Typically O(1) by key count; payload handling depends on length | Large values cause network/serialization/memory costs |
+| String `INCRBY` | O(1) | Hot keys with very high update frequency |
+| Hash `HGET`/`HSET` single field | Average O(1) | Hashes with too many fields, large value sizes |
+| Hash `HGETALL` | O(N) by field count | Loading an entire huge Hash |
+| List `LPUSH`/`RPUSH`/`LPOP`/`RPOP` | Typically O(1) per element | Commands handling many elements; very long lists |
+| List `LRANGE` | O(S+M) for start offset and returned count | Reading/copying large portions of a List |
+| List `LINDEX` | O(N) depending on distance from head/tail | Deep random access |
+| Set `SADD`/`SISMEMBER`/`SREM` | Average O(1) per member | Many members, hash rehashing, and memory |
+| Set `SMEMBERS` | O(N) | Full-set responses causing load spikes |
+| Set `SINTER` | Depends on member/Set sizes | Many large sets and large outputs |
+| ZSet `ZADD`, `ZREM` | Typically O(log N) per member | Continuous score updates and big ZSets |
+| ZSet `ZRANGE` | Typically O(log N + M) for a range | Returning many members or very deep ranks |
 
-`N` là kích thước cấu trúc tương ứng, `M` là số phần tử trả/được xử lý, `S` là chi phí tìm vùng bắt đầu trong một số thao tác List. Các ký hiệu là **mô hình tư duy**, không thay thế tài liệu lệnh ở phiên bản Redis đang triển khai hoặc phép đo dưới tải.
+`N` is the size of the corresponding structure, `M` is the number of returned/processed elements, and `S` is the cost to reach the start offset in certain List operations. These notations are a **mental model**, not a substitute for command docs of your deployed Redis version or load benchmarks.
 
-### 7.1. Một key lớn nguy hiểm hơn vẻ ngoài
+### 7.1. One Big Key Is More Dangerous Than It Looks
 
-Một Hash 10 triệu field, Set 5 triệu member hoặc List vô hạn đều có thể khiến một lệnh `HGETALL`, `SMEMBERS`, `LRANGE 0 -1` trở nên rất nặng. Dù thao tác đơn lẻ khác có O(1), một **hot key** cũng có thể tập trung tải vào một Redis shard.
+A Hash with 10 million fields, a Set with 5 million members, or an unbounded List can make a single `HGETALL`, `SMEMBERS`, or `LRANGE 0 -1` extremely heavy. Even if other individual operations are O(1), a **hot key** can also concentrate load onto a single Redis shard.
 
-Theo dõi kích thước và chi phí:
+Monitor sizes and costs:
 
 ~~~redis
 TYPE devices:factory-a:critical
@@ -551,35 +551,35 @@ MEMORY USAGE devices:factory-a:critical
 SLOWLOG GET 10
 ~~~
 
-`MEMORY USAGE` là công cụ chẩn đoán; không nên gọi cho mọi request API. `SLOWLOG` đo thời gian thực thi lệnh tại Redis theo cơ chế của nó, **không bao gồm toàn bộ chi phí mạng tới client**.
+`MEMORY USAGE` is a diagnostic tool; it should not be called on every API request. `SLOWLOG` measures command execution time inside Redis per its mechanics, **not including total network overhead to the client**.
 
-### 7.2. `SCAN` không phải query engine
+### 7.2. `SCAN` Is Not a Query Engine
 
 ~~~redis
 SCAN 0 MATCH device:factory-a:* COUNT 100
 ~~~
 
-`SCAN` thích hợp cho một số tác vụ vận hành/batch có kiểm soát, không phải index cho câu hỏi “mọi thiết bị ACTIVE”. Nó không bảo đảm snapshot khi key thay đổi; có thể trả trùng và `COUNT` không phải hard limit. Tránh `KEYS device:*` trên Redis nhiều dữ liệu vì có thể gây ảnh hưởng tới độ trễ của cả server.
+`SCAN` suits controlled operational/batch tasks, not serving as an index for "all ACTIVE devices." It does not guarantee a snapshot when keys mutate; it can return duplicates, and `COUNT` is not a hard limit. Avoid `KEYS device:*` on Redis instances with large datasets because it can degrade latency for the entire server.
 
-## 8. Chọn nhiều cấu trúc cho một use case
+## 8. Choosing Multiple Structures for One Use Case
 
-### 8.1. Một thực thể có nhiều đường truy cập
+### 8.1. One Entity Can Have Multiple Access Paths
 
-Hãy xét thiết bị `pump-07`:
+Consider device `pump-07`:
 
-| Nhu cầu | Cấu trúc đề xuất | Key minh họa |
+| Need | Suggested Structure | Illustrative Key |
 | --- | --- | --- |
-| Đọc/sửa cấu hình theo ID | **Hash** | `device:factory-a:pump-07` |
-| Đếm heartbeat trong phiên | **String** hoặc field Hash | `heartbeat:factory-a:pump-07:count` |
-| Các command chưa xử lý | **List** | `jobs:factory-a` |
-| Thiết bị thuộc nhóm critical | **Set** | `devices:factory-a:critical` |
-| Thiết bị theo heartbeat gần nhất | **Sorted Set** | `devices:factory-a:last-seen` |
+| Read/edit configuration by ID | **Hash** | `device:factory-a:pump-07` |
+| Count heartbeats in a session | **String** or Hash field | `heartbeat:factory-a:pump-07:count` |
+| Pending commands to process | **List** | `jobs:factory-a` |
+| Devices in critical group | **Set** | `devices:factory-a:critical` |
+| Devices by most recent heartbeat | **Sorted Set** | `devices:factory-a:last-seen` |
 
-Đây **không phải năm bản sao độc lập có cùng trách nhiệm**. Hash có thể là cache profile, Sorted Set là index phụ, Set là membership, List là hàng đợi ngắn và bộ đếm là telemetry. Cần quyết định nơi nào là **nguồn có thẩm quyền**, nơi nào có thể tái tạo.
+These are **not five independent copies with equal responsibility**. The Hash may be a profile cache, the Sorted Set a secondary index, the Set membership, the List a short queue, and the counter telemetry. You must decide which is the **authoritative source** and which can be rebuilt.
 
-### 8.2. Index phụ phải được duy trì khi dữ liệu đổi
+### 8.2. Secondary Indexes Must Be Maintained When Data Changes
 
-Ví dụ thiết bị đổi `status` từ `ACTIVE` thành `MAINTENANCE`:
+For example, a device changes `status` from `ACTIVE` to `MAINTENANCE`:
 
 ~~~redis
 HSET device:factory-a:pump-07 status MAINTENANCE
@@ -587,9 +587,9 @@ SREM devices:factory-a:status:ACTIVE pump-07
 SADD devices:factory-a:status:MAINTENANCE pump-07
 ~~~
 
-Nếu ba lệnh chạy riêng và process dừng sau `HSET`, Hash và các Set có thể **lệch nhau**. Query theo Set trả kết quả sai dù Hash đã đúng.
+If the three commands run separately and the process stops after `HSET`, the Hash and the Sets can **drift out of sync**. Set queries return stale membership even though the Hash is updated.
 
-Nếu tất cả key ở trong **cùng Redis instance/slot**, một Lua script hoặc transaction phù hợp có thể thực hiện cập nhật nhiều key mà không bị lệnh khác xen vào giữa:
+If all keys reside on the **same Redis instance/slot**, an appropriate Lua script or transaction can execute the multi-key update without other commands interleaving:
 
 ~~~redis
 MULTI
@@ -599,19 +599,19 @@ SADD devices:{factory-a}:status:MAINTENANCE pump-07
 EXEC
 ~~~
 
-Các key trong ví dụ dùng hash tag `{factory-a}` để cùng slot trong Redis Cluster. Đây **không** phải transaction đa database hay đa slot. `MULTI/EXEC` **không có rollback đầy đủ cho lỗi runtime của lệnh Redis**, nên phải kiểm tra key type/schema, kết quả và khả năng sửa sai.
+The keys in the example use the `{factory-a}` hash tag to share a slot in Redis Cluster. This is **not** a multi-database or multi-slot transaction. `MULTI/EXEC` **does not provide full rollback for runtime errors of Redis commands**, so key types/schemas, results, and repairability must be verified.
 
-Đặc biệt, `MULTI` trên ba lệnh trên **không tự kiểm tra status cũ**. Nếu hai request đồng thời cập nhật cùng thiết bị, cả hai transaction có thể thực hiện tuần tự và làm tập index không khớp với Hash. Muốn update có điều kiện theo trạng thái/version, hãy dùng `WATCH` + retry có kiểm soát hoặc Lua CAS.
+Specifically, `MULTI` over those three commands **does not automatically verify the old status**. If two concurrent requests update the same device, both transactions can execute sequentially and leave the index sets inconsistent with the Hash. To perform a conditional update by status/version, use `WATCH` with controlled retries or a Lua CAS script.
 
-### 8.3. Lua cập nhật trạng thái có điều kiện và index phụ
+### 8.3. Lua Script for Conditional Status and Secondary Index Update
 
-Một script dùng **một version** để chặn request dùng snapshot cũ, rồi cập nhật Hash và Set tương ứng:
+A script using **a version** to reject requests acting on stale snapshots, then updating the Hash and Sets accordingly:
 
 ~~~lua
--- KEYS[1]: Hash của thiết bị.
--- KEYS[2]: Set membership theo trạng thái cũ.
--- KEYS[3]: Set membership theo trạng thái mới.
--- ARGV[1]: expectedVersion (chuỗi số nguyên).
+-- KEYS[1]: Device Hash.
+-- KEYS[2]: Membership Set for old status.
+-- KEYS[3]: Membership Set for new status.
+-- ARGV[1]: expectedVersion (integer string).
 -- ARGV[2]: expectedStatus.
 -- ARGV[3]: nextStatus.
 -- ARGV[4]: deviceId.
@@ -620,14 +620,14 @@ local version = redis.call('HGET', KEYS[1], 'version')
 local status = redis.call('HGET', KEYS[1], 'status')
 
 if version == false or status == false then
-    return -1  -- Thiếu dữ liệu nguồn.
+    return -1  -- Missing source data.
 end
 
 if version ~= ARGV[1] or status ~= ARGV[2] then
-    return 0   -- Phiên bản hoặc trạng thái đã thay đổi.
+    return 0   -- Version or status already changed.
 end
 
--- Yêu cầu schema phải hợp lệ trước khi chạy script.
+-- Requires valid schema before running script.
 local nextVersion = redis.call('HINCRBY', KEYS[1], 'version', 1)
 redis.call('HSET', KEYS[1], 'status', ARGV[3])
 redis.call('SREM', KEYS[2], ARGV[4])
@@ -635,37 +635,37 @@ redis.call('SADD', KEYS[3], ARGV[4])
 return nextVersion
 ~~~
 
-Chạy với **ba key cùng slot** và truyền expected version/status để tránh một lần ghi dựa trên snapshot cũ. Đây là **mẫu minh họa**, chưa đủ cho một hệ hoàn chỉnh:
+Run with **all three keys in the same slot** and pass expected version/status to prevent writes based on stale snapshots. This is an **illustrative pattern**, not sufficient on its own for a complete system:
 
-- Redis script chạy tuần tự theo cơ chế server, nhưng **không có rollback đầy đủ** nếu một lệnh bên trong gặp lỗi runtime. Phải bảo đảm kiểu key, version số hợp lệ và giá trị đầu vào trước khi sửa.
-- Nếu trạng thái cũ và mới giống nhau, cần quy định có tăng version hay không.
-- Không dùng client retry mù quáng khi mất response. Script có version condition có thể trả conflict khi retry; phải đối soát xem chính operation trước đã thành công hay chưa.
-- Trong Redis Cluster, keys phải cùng hash slot; hash tag gom quá nhiều key của một tenant có thể gây **hot slot**.
-- Script chỉ đảm bảo trong Redis được gọi, không đồng bộ tự động với MongoDB/Cassandra/Neo4j.
+- Redis scripts run sequentially per server mechanics, but **lack full rollback** if an inner command hits a runtime error. You must ensure valid key types, integer versions, and inputs before mutating.
+- If old and new status match, specify whether the version should increment.
+- Never let clients blindly retry when a response is lost. A version-conditioned script may return conflict on retry; you must reconcile whether the original operation succeeded.
+- In Redis Cluster, keys must share a hash slot; a hash tag grouping too many keys of one tenant can cause a **hot slot**.
+- The script only provides guarantees within the Redis being called, not automatic synchronization with MongoDB/Cassandra/Neo4j.
 
-Khi Redis chỉ là read model phụ, một kiến trúc đơn giản hơn là **ghi nguồn trước**, rồi đồng bộ Hash/Set/ZSet bằng event có version và reconciliation, chấp nhận lag được công bố.
+When Redis is only a secondary read model, a simpler architecture is to **write to the source first**, then synchronize Hashes/Sets/ZSets via versioned events and reconciliation, accepting documented lag.
 
-### 8.4. Dùng loại nào cho một thao tác cụ thể?
+### 8.4. Which Type to Use for a Given Operation?
 
 ~~~mermaid
 flowchart TD
-    Need[Cần thao tác gì?] --> T{Một giá trị hoặc bộ đếm?}
-    T -->|Có| Str[String: GET, SET, INCRBY]
-    T -->|Không| F{Field riêng của một object?}
-    F -->|Có| Hash[Hash: HGET, HSET, HINCRBY]
-    F -->|Không| Q{Thêm/lấy theo hai đầu?}
-    Q -->|Có| List[List: LPUSH, RPOP, BLPOP]
-    Q -->|Không| M{Membership duy nhất?}
-    M -->|Có, không cần thứ tự| Set[Set: SISMEMBER, SINTER]
-    M -->|Có, cần thứ tự score| Z[Sorted Set: ZADD, ZRANGE]
-    M -->|Không| Other[Xem Search, Stream hoặc kho khác]
+    Need[What operation is needed?] --> T{Single value or counter?}
+    T -->|Yes| Str[String: GET, SET, INCRBY]
+    T -->|No| F{Individual fields of an object?}
+    F -->|Yes| Hash[Hash: HGET, HSET, HINCRBY]
+    F -->|No| Q{Push/pop at ends?}
+    Q -->|Yes| List[List: LPUSH, RPOP, BLPOP]
+    Q -->|No| M{Unique membership?}
+    M -->|Yes, no order needed| Set[Set: SISMEMBER, SINTER]
+    M -->|Yes, score ordering needed| Z[Sorted Set: ZADD, ZRANGE]
+    M -->|No| Other[Consider Search, Stream, or another store]
 ~~~
 
-## 9. Java Lettuce: dùng đúng lệnh cho đúng kiểu
+## 9. Java Lettuce: Using the Right Commands for the Right Types
 
-### 9.1. Kết nối và codec
+### 9.1. Connections and Codecs
 
-Ví dụ dùng **Lettuce** với Redis đơn hoặc endpoint Redis được quản lý, client command dạng synchronous:
+Example using **Lettuce** with standalone Redis or a managed Redis endpoint, synchronous command API:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -687,11 +687,11 @@ public final class RedisTypeDemo {
                 client.connect()) {
             RedisCommands<String, String> redis = conn.sync();
 
-            // String: đếm nguyên tử.
+            // String: atomic counter.
             long count = redis.incrby(
                     "heartbeat:factory-a:pump-07:count", 1);
 
-            // Hash: sửa field riêng trong một object.
+            // Hash: update individual fields inside an object.
             String deviceKey = "device:factory-a:pump-07";
             redis.hset(deviceKey, Map.of(
                     "siteId", "site-2",
@@ -699,15 +699,15 @@ public final class RedisTypeDemo {
                     "version", "7"));
             String status = redis.hget(deviceKey, "status");
 
-            // List: thêm job theo thứ tự hàng đợi.
+            // List: enqueue job in queue order.
             redis.rpush("jobs:factory-a", "job-001");
 
-            // Set: membership không trùng.
+            // Set: unique membership.
             redis.sadd("devices:factory-a:critical", "pump-07");
             boolean critical = redis.sismember(
                     "devices:factory-a:critical", "pump-07");
 
-            // Sorted Set: thời điểm heartbeat ở dạng epoch ms.
+            // Sorted Set: heartbeat timestamp as epoch ms.
             double score = Instant.now().toEpochMilli();
             redis.zadd("devices:factory-a:last-seen",
                     score, "pump-07");
@@ -727,11 +727,11 @@ public final class RedisTypeDemo {
 }
 ~~~
 
-Ví dụ dành cho Lettuce với **String codec**. Nó giả định Redis đang chạy, tài khoản có quyền gọi các lệnh và các key có đúng type mong đợi; nếu key đã tồn tại với type khác, lệnh có thể trả `WRONGTYPE`.
+This example uses Lettuce with a **String codec**. It assumes Redis is running, the account has permission to call these commands, and the keys hold the expected types; if a key already exists with a different type, commands may return `WRONGTYPE`.
 
-**Đừng tạo `RedisClient` mới cho từng HTTP request**. Trong ứng dụng thật, quản lý Redis client/connection bằng lifecycle của dependency injection, cấu hình pooling khi thực sự cần, timeout và TLS/ACL theo topology. Lệnh blocking như `BLPOP` cần connection dành riêng để không giữ một connection dùng chung của những thao tác cần phản hồi nhanh.
+**Never create a new `RedisClient` per HTTP request.** In real applications, manage the Redis client/connection via dependency injection lifecycle, configure pooling when actually needed, and set timeouts and TLS/ACL according to topology. Blocking commands such as `BLPOP` require dedicated connections so they do not hold up shared connections needed by low-latency operations.
 
-### 9.2. Một interface theo nhu cầu thay vì một “RedisDAO” khổng lồ
+### 9.2. Purpose-Built Interfaces Instead of One Giant "RedisDAO"
 
 ~~~java
 import java.time.Instant;
@@ -764,28 +764,28 @@ interface DeviceActivityIndex {
 }
 ~~~
 
-Các interface mô tả **đường truy cập nghiệp vụ**. Adapter có thể dùng String cho cache status, Set cho membership và Sorted Set cho latest activity. Application service không cần biết tên lệnh Redis trong use case.
+These interfaces describe **business access paths**. Adapters may use String for status caching, Set for membership, and Sorted Set for latest activity. Application services do not need to know Redis command names inside use cases.
 
-Không để API nhận trực tiếp một Redis key tùy ý từ người dùng. Adapter phải dựng namespace từ tenant đã xác thực và ID được kiểm tra, tránh key collision, dữ liệu tenant khác hoặc thao tác ngoài phạm vi.
+Do not let APIs accept an arbitrary raw Redis key from users. Adapters must construct namespaces from authenticated tenants and validated IDs to avoid key collisions, cross-tenant data access, or out-of-scope operations.
 
-### 9.3. Redis client trả kết quả khác nhau theo lệnh
+### 9.3. Redis Clients Return Different Results by Command
 
-| Lệnh | Kết quả nên diễn giải |
+| Command | How to interpret the result |
 | --- | --- |
-| `GET` | Giá trị String hoặc null/nil khi key vắng |
-| `HGET` | Giá trị field hoặc nil; chưa phân biệt key vắng và field vắng |
-| `SADD` | Số member được thêm mới |
-| `SISMEMBER` | Member thuộc Set hay không |
-| `ZADD` | Thường trả số member mới thêm; update score không tăng số member mới |
-| `ZRANGE` | Danh sách có thứ tự của member trong khoảng |
-| `BLPOP` | Cặp key/value khi lấy được, hoặc timeout của lệnh blocking |
-| `EXEC` khi WATCH | Transaction có thể bị hủy do watched key thay đổi |
+| `GET` | String value or null/nil when key is absent |
+| `HGET` | Field value or nil; does not distinguish absent key from absent field |
+| `SADD` | Number of newly added members |
+| `SISMEMBER` | Whether the member belongs to the Set |
+| `ZADD` | Typically returns newly added member count; score updates do not increment new-member count |
+| `ZRANGE` | Ordered list of members within range |
+| `BLPOP` | Key/value pair when popped, or timeout of the blocking command |
+| `EXEC` with `WATCH` | Transaction may be aborted because a watched key changed |
 
-Không map tất cả kết quả `0`, `false` hoặc `nil` thành “Redis unavailable”. Chúng có thể là **kết quả hợp lệ của thao tác**. Ngược lại, timeout/connection exception không được biến thành cache miss một cách âm thầm nếu không có chính sách fallback.
+Do not map every `0`, `false`, or `nil` result to "Redis unavailable." They can be **valid operation outcomes**. Conversely, timeout/connection exceptions must not be silently turned into cache misses without an explicit fallback policy.
 
-## 10. Spring Data Redis: ánh xạ năm cấu trúc sang API Java
+## 10. Spring Data Redis: Mapping Five Structures to Java APIs
 
-Nếu ứng dụng sử dụng Spring, `StringRedisTemplate` cung cấp operations tương ứng:
+If the application uses Spring, `StringRedisTemplate` provides the corresponding operations:
 
 ~~~java
 import java.time.Duration;
@@ -831,28 +831,28 @@ final class RedisOperationsAdapter {
 }
 ~~~
 
-`StringRedisTemplate` dùng serializer cho String key/value; với `RedisTemplate<K,V>` tổng quát, **serializer là một phần của schema**. Cùng một key nhưng một client ghi JSON string và client khác mong Java object serialization có thể gây lỗi hoặc dữ liệu không đọc được.
+`StringRedisTemplate` uses String serializers for keys/values; with a generic `RedisTemplate<K,V>`, **the serializer is part of the schema**. If one client writes JSON strings to a key while another expects Java object serialization, errors or unreadable data can occur.
 
-Một số Spring Data Redis operations có thể trả `null` trong ngữ cảnh pipeline/transaction; đừng tự kết luận `null` có cùng nghĩa với key vắng. Luôn kiểm tra API và mode thực thi.
+Some Spring Data Redis operations can return `null` inside pipelines/transactions; never assume `null` has the same meaning as a missing key. Always verify the API and execution mode.
 
-### 10.1. Không tự trộn String Redis và Hash Redis cho cùng key
+### 10.1. Do Not Mix Redis String and Redis Hash on the Same Key
 
 ~~~text
 opsForValue().set("device:factory-a:pump-07", json)
 opsForHash().put("device:factory-a:pump-07", "status", "ACTIVE")
 ~~~
 
-Đây là một xung đột **type**: key là String rồi lại bị dùng như Hash. Thiết kế key namespace nhất quán và quy định một chủ sở hữu schema cho mỗi prefix.
+This is a **type conflict**: the key is a String and then used as a Hash. Design consistent key namespaces and designate one schema owner per prefix.
 
-### 10.2. Callback transaction và pipeline không có cùng nghĩa
+### 10.2. Transaction Callbacks and Pipelines Do Not Mean the Same Thing
 
-**Pipelining** gom nhiều lệnh để giảm round-trip; nó **không tự tạo atomicity** cho một nhóm lệnh. `MULTI/EXEC` cho phép Redis thực thi các lệnh được queue trong transaction theo semantics của nó, nhưng **không rollback toàn bộ nhóm khi một lệnh phát sinh runtime error**.
+**Pipelining** batches multiple commands to reduce round-trips; it **does not create atomicity** for a group of commands. `MULTI/EXEC` lets Redis execute queued commands within a transaction per its semantics, yet **does not roll back the entire group when one command raises a runtime error**.
 
-Spring Data có API transaction/pipeline riêng. Hãy kiểm tra cách bind connection và result mapping, không coi việc gọi `executePipelined` là “giao dịch”.
+Spring Data provides distinct transaction/pipeline APIs. Check connection binding and result mapping rather than treating `executePipelined` as a "transaction."
 
-## 11. TTL, eviction, persistence và replication
+## 11. TTL, Eviction, Persistence, and Replication
 
-### 11.1. TTL áp dụng theo vòng đời key
+### 11.1. TTL Applies to Key Lifecycles
 
 ~~~redis
 EXPIRE cache:shop-a:o-117 300
@@ -861,46 +861,46 @@ PTTL cache:shop-a:o-117
 PERSIST cache:shop-a:o-117
 ~~~
 
-- `EXPIRE` gắn thời hạn còn sống cho **key**.
-- `TTL` đo số giây còn lại; `PTTL` đo mili giây.
-- `TTL = -2` nghĩa key không tồn tại theo lần quan sát.
-- `TTL = -1` nghĩa key tồn tại nhưng không có expiration.
-- `PERSIST` loại bỏ expiration, khiến key tiếp tục tồn tại cho tới khi bị xóa/evict hoặc điều kiện khác.
+- `EXPIRE` attaches a time-to-live to a **key**.
+- `TTL` measures remaining seconds; `PTTL` measures milliseconds.
+- `TTL = -2` means the key does not exist at observation time.
+- `TTL = -1` means the key exists without expiration.
+- `PERSIST` removes the expiration, allowing the key to remain until deleted/evicted or otherwise handled.
 
-**TTL không phải mốc xóa vật lý chính xác từng mili giây**. Khi token bảo mật quá hạn, ứng dụng cần kiểm tra thời hạn nghiệp vụ, không chỉ dựa vào worker dọn key.
+**TTL is not millisecond-exact physical deletion.** When security tokens expire, the application must verify business expiration timestamps rather than relying solely on key cleanup workers.
 
-### 11.2. Eviction khác expiration
+### 11.2. Eviction Differs from Expiration
 
-Redis có thể **evict key vì áp lực bộ nhớ** nếu cấu hình `maxmemory` và chính sách eviction cho phép. Khi key bị evict, `GET` có thể trả nil dù thời gian TTL trước đó chưa hết.
+Redis can **evict keys under memory pressure** if `maxmemory` and the eviction policy permit. Once evicted, `GET` can return nil even if the prior TTL had not elapsed.
 
-Nếu Redis làm cache, eviction là tình huống cần dự kiến. Nếu Redis là nguồn duy nhất của một nghiệp vụ quan trọng, phải xem chính sách bộ nhớ/persistence phù hợp và không cấu hình eviction gây mất dữ liệu mà hệ không chấp nhận.
+If Redis is a cache, eviction is an expected event. If Redis is the sole source for a critical business capability, you must review memory/persistence policies and avoid eviction configurations that cause unacceptable data loss.
 
-Không suy ra **cache miss = entity not found**. Nguồn MongoDB hay kho authoritative khác có thể vẫn có dữ liệu.
+Never conclude **cache miss = entity not found**. MongoDB or another authoritative store may still hold the data.
 
-### 11.3. AOF, RDB và replication có phạm vi khác nhau
+### 11.3. AOF, RDB, and Replication Have Different Scopes
 
-| Cơ chế | Phục vụ | Không tự đảm bảo |
+| Mechanism | Serves | Does Not Automatically Guarantee |
 | --- | --- | --- |
-| **RDB snapshots** | Khôi phục trạng thái tại những lần chụp | Mọi write sau snapshot còn nguyên sau crash |
-| **AOF** | Ghi log thao tác theo chính sách persistence | Mọi replica đã đồng bộ hoặc không bao giờ mất write |
-| **Replication** | Có bản sao để phục vụ đọc/failover | ACK primary đồng nghĩa mọi replica đã bắt kịp |
-| **`WAIT`** | Đợi một số replica xác nhận tiến độ replication của các lệnh trước đó trên connection | Fsync bền vững trên mọi node hoặc failover tuyệt đối an toàn |
-| **Backup ngoài cluster** | Khôi phục sau thảm họa theo RPO/RTO | Khôi phục tức thời không mất một record |
+| **RDB snapshots** | Restoring state as of snapshot times | Every write after the snapshot survives a crash |
+| **AOF** | Logging operations per persistence policy | Every replica is synced or writes are never lost |
+| **Replication** | Keeping copies for reads/failover | Primary ACK means every replica has caught up |
+| **`WAIT`** | Waiting for a number of replicas to acknowledge replication progress of prior commands on the connection | Durable fsync on every node or unconditionally safe failover |
+| **Off-cluster backup** | Disaster recovery per RPO/RTO | Instantaneous recovery with zero lost records |
 
-Ví dụ:
+Example:
 
 ~~~redis
 SET cache:shop-a:o-117 "PAID"
 WAIT 1 1000
 ~~~
 
-`WAIT 1 1000` yêu cầu chờ một replica báo đã xử lý đến offset replication liên quan, tối đa khoảng 1000 ms. Kết quả có thể thấp hơn một replica khi hết thời gian. Nó **không biến Redis thành transaction đồng thuận mạnh** và không đảm bảo các projection khác (MongoDB/Cassandra/Neo4j) đã cập nhật.
+`WAIT 1 1000` waits for one replica to report processing up to the relevant replication offset, for at most around 1000 ms. The returned count may be less than one replica on timeout. It **does not turn Redis into a strongly consistent consensus transaction engine** and does not ensure other projections (MongoDB/Cassandra/Neo4j) have updated.
 
-## 12. Redis Cluster, key namespace và quyền truy cập
+## 12. Redis Cluster, Key Namespaces, and Access Control
 
-### 12.1. Thiết kế key có chủ ý
+### 12.1. Intentional Key Design
 
-Một convention:
+A convention:
 
 ~~~text
 <domain>:<tenant>:<entity-id>:<purpose>
@@ -912,18 +912,18 @@ devices:factory-a:last-seen
 jobs:factory-a:ready
 ~~~
 
-Điều cần quyết định:
+Things to decide:
 
-- Ký tự phân cách và escaping ID đến từ user (không để ID tạo ra key collision).
-- Định danh tenant lấy từ security context, không tin giá trị user tự khai.
-- Prefix giúp phân biệt **type** và **mục đích**, tránh cùng key được dùng làm Hash lẫn String.
-- Có cần version schema trong key khi migration không.
-- TTL và chủ sở hữu của từng prefix.
-- Kích thước key, giới hạn cardinality, quyền Redis ACL.
+- Delimiters and escaping for user-supplied IDs (never let IDs cause key collisions).
+- Tenant identity drawn from security context, never trusting unverified user-supplied claims.
+- Prefixes that separate **type** and **purpose**, preventing the same key from being used as both Hash and String.
+- Whether a schema version is needed in keys during migration.
+- TTL and owner for each prefix.
+- Key size, cardinality bounds, and Redis ACL permissions.
 
-### 12.2. Hash tag trong Redis Cluster
+### 12.2. Hash Tags in Redis Cluster
 
-Một nhóm key:
+A group of keys:
 
 ~~~text
 device:{factory-a}:pump-07:profile
@@ -931,82 +931,82 @@ devices:{factory-a}:critical
 devices:{factory-a}:last-seen
 ~~~
 
-sẽ được hash theo phần trong `{factory-a}` ở Redis Cluster, nên có thể nằm cùng slot để phục vụ một số thao tác multi-key/Lua. Nhưng mọi key của tenant lớn vào cùng slot có thể tạo nút cổ chai.
+hashes by the `{factory-a}` substring in Redis Cluster, allowing them to land in the same slot for certain multi-key/Lua operations. However, placing every key of a large tenant in one slot can create a bottleneck.
 
-Không coi hash tag là **authorization boundary**. Redis Cluster vẫn cần TLS, ACL, cô lập role, tenant scoping ở application và vận hành phù hợp.
+Never treat a hash tag as an **authorization boundary**. Redis Cluster still requires TLS, ACLs, role isolation, application-level tenant scoping, and proper operations.
 
-Đối với workload lớn, có thể cần chia theo bucket hoặc key hash tag cụ thể hơn để phân phối tải; đổi lại các thao tác atomic xuyên bucket không còn đơn giản. Đây là **đánh đổi giữa locality và khả năng mở rộng**.
+For heavy workloads, you may need to shard by buckets or more granular hash tags to distribute load; in exchange, atomic cross-bucket operations become non-trivial. This is the **trade-off between locality and scalability**.
 
-### 12.3. Không dùng một key nóng làm điểm tuần tự hóa toàn hệ
+### 12.3. Do Not Use One Hot Key as a Global Serialization Point
 
-Một Set `all-devices` chứa hàng triệu member và phải cập nhật từ mọi khu vực là một **hot key**. Một Sorted Set global leaderboard cũng có thể là nút cổ chai.
+An `all-devices` Set with millions of members updated from all regions is a **hot key**. A global leaderboard Sorted Set can also become a bottleneck.
 
-Hãy đo:
+Measure:
 
-- Tần suất lệnh trên từng nhóm key.
-- Độ trễ p95/p99 và tỉ lệ timeout.
-- Memory usage và big-key distribution.
-- Tải mỗi Redis shard/slot.
-- Chi phí scan/range và số member trả về.
-- Replication lag và độ trễ cập nhật projection.
+- Command frequency per key group.
+- p95/p99 latency and timeout rates.
+- Memory usage and big-key distribution.
+- Load per Redis shard/slot.
+- Cost of scans/ranges and returned member counts.
+- Replication lag and projection update delay.
 
-Chỉ sau đó mới quyết định nên shard index, tách theo tenant/time bucket, hoặc chuyển sang một kho dữ liệu khác phù hợp hơn.
+Only then decide whether to shard the index, split by tenant/time bucket, or move the workload to a more suitable data store.
 
-## 13. Xử lý lỗi, retry và nhất quán của Java
+## 13. Java Error Handling, Retries, and Consistency
 
-### 13.1. Phân biệt kết quả bình thường với lỗi
+### 13.1. Distinguishing Normal Results from Errors
 
-| Tình huống | Ngữ nghĩa |
+| Situation | Semantics |
 | --- | --- |
-| `GET` nil | Key vắng ở nơi đọc; với cache là cache miss |
-| `HGET` nil | Hash field vắng hoặc key vắng |
-| `SADD` trả 0 | Member đã tồn tại, không phải lỗi server |
-| `SISMEMBER` trả 0 | Member không nằm trong Set |
-| `ZADD` trả 0 | Không thêm member mới; có thể đã cập nhật score |
-| `BLPOP` timeout theo lệnh | Chưa có phần tử được lấy trong khoảng chờ |
-| `WRONGTYPE` | Schema/key usage sai hoặc dữ liệu bị ghi nhầm kiểu |
-| Redis connection timeout | Không biết có lấy/ghi được hay không, tùy phase |
-| `INCRBY` timeout sau khi gửi | Kết quả ghi có thể chưa rõ, không retry mù quáng |
+| `GET` nil | Key absent at read target; a cache miss for caches |
+| `HGET` nil | Hash field absent or key absent |
+| `SADD` returns 0 | Member already exists, not a server error |
+| `SISMEMBER` returns 0 | Member is not in the Set |
+| `ZADD` returns 0 | No new member added; score may still have been updated |
+| `BLPOP` command timeout | No element popped during wait window |
+| `WRONGTYPE` | Incorrect schema/key usage or key overwritten with wrong type |
+| Redis connection timeout | Unclear whether read/write succeeded, depending on phase |
+| `INCRBY` timeout after sending | Write outcome unknown; do not blindly retry |
 
-Lưu ý: số `0` trong `ZADD` không phải bằng chứng score không đổi; `ZADD` có các option `CH`, `NX`, `XX`, `GT`, `LT` thay đổi cách cập nhật và số lượng trả về. Phải đọc đúng semantics của lệnh được gọi.
+Note: `0` from `ZADD` does not prove the score did not change; `ZADD` has `CH`, `NX`, `XX`, `GT`, and `LT` options that alter update behavior and returned counts. Read the exact semantics of the command invoked.
 
-### 13.2. Timeout của write không chứng minh lệnh chưa chạy
+### 13.2. A Write Timeout Does Not Prove the Command Did Not Execute
 
 ~~~mermaid
 sequenceDiagram
     participant Java as Java service
     participant Redis as Redis
     Java->>Redis: INCRBY counter 1
-    Redis->>Redis: Counter đã tăng
-    Redis--xJava: Response thất lạc
-    Note over Java: Timeout, outcome chưa rõ
+    Redis->>Redis: Counter incremented
+    Redis--xJava: Response lost
+    Note over Java: Timeout, outcome unknown
     Java->>Redis: Retry INCRBY 1
-    Redis->>Redis: Counter có thể tăng lần nữa
+    Redis->>Redis: Counter may increment again
 ~~~
 
-Nếu nghiệp vụ yêu cầu **mỗi operation chỉ tính một lần**, hãy thiết kế operation ID/idempotency tại nguồn hoặc một script/transaction có khả năng kiểm tra operation đã xử lý. TTL của dedup key phải dài đủ theo cửa sổ retry và yêu cầu giữ lịch sử. `INCRBY` nguyên tử **không tự giải quyết** vấn đề này.
+If the business requires **each operation to count only once**, design operation IDs/idempotency at the source or an atomic script/transaction checking whether the operation has already been processed. Dedup key TTLs must span the retry window and history requirements. Atomic `INCRBY` **does not solve this automatically**.
 
-### 13.3. Dữ liệu từ nhiều cấu trúc có thể lệch
+### 13.3. Data Across Multiple Structures Can Drift
 
-Một API liệt kê thiết bị critical có thể:
+An API listing critical devices might:
 
-1. Lấy ID từ Set `devices:factory-a:critical`.
-2. Với mỗi ID, đọc Hash `device:...`.
-3. Trả những thiết bị còn tồn tại, thuộc tenant và đúng trạng thái.
+1. Fetch IDs from the `devices:factory-a:critical` Set.
+2. For each ID, read the `device:...` Hash.
+3. Return devices that still exist, belong to the tenant, and have the right status.
 
-Nếu Hash hết hạn/evicted nhưng Set chưa được dọn, ID có thể trở thành **dangling reference**. Nếu Set chưa nhận cập nhật, kết quả thiếu ID mới. Ứng dụng cần chính sách:
+If a Hash expires/is evicted while the Set has not been cleaned up, the ID becomes a **dangling reference**. If the Set has not yet received an update, results omit new IDs. The application needs policies for:
 
-- Bounded batch reads để tránh N+1 round-trip quá lớn.
-- Kiểm tra dữ liệu trả về và không cho ID stale vượt qua authorization.
-- Sửa index phụ có kiểm soát hoặc phát event reconciliation.
-- Có TTL/invalidation tương ứng nếu đây là cache/projection.
-- Với quyết định bảo mật, thanh toán hoặc cấp phát, đọc nguồn có thẩm quyền.
+- Bounded batch reads to avoid excessive N+1 round-trips.
+- Validating returned data and never letting stale IDs bypass authorization.
+- Controlled secondary index repair or reconciliation events.
+- Appropriate TTLs/invalidation if this is a cache/projection.
+- Reading from the authoritative source for security, payment, or provisioning decisions.
 
-Khi nguồn phát `DeviceDeleted(version=12)` nhưng event `DeviceUpdated(version=11)` đến muộn, một consumer thiếu kiểm tra version có thể **đưa ID đã xóa trở lại Set/ZSet**. Read model có thể cần giữ một **logical tombstone** tối thiểu gồm entity ID, generation và version xóa, rồi chỉ áp các event hợp lệ mới hơn bằng thao tác có điều kiện. Đừng xóa dấu vết này trước cửa sổ replay cần bảo vệ; đồng thời tuân thủ retention và quyền riêng tư vì Redis cache không phải nơi lưu audit vô thời hạn.
+When the source emits `DeviceDeleted(version=12)` while an older `DeviceUpdated(version=11)` arrives late, a consumer without version checks can **re-insert the deleted ID into the Set/ZSet**. The read model may need a minimal **logical tombstone** storing entity ID, generation, and deletion version, applying updates conditionally only if newer. Do not purge this marker before the replay window closes; meanwhile respect retention and privacy rules because Redis cache is not an indefinite audit log.
 
-### 13.4. Một adapter nên truyền lỗi có cấu trúc
+### 13.4. Adapters Should Surface Structured Errors
 
-Ví dụ phân loại ở application:
+Application classification example:
 
 ~~~java
 sealed interface CacheLookup<T>
@@ -1018,12 +1018,12 @@ record CacheUnavailable<T>(String reason)
         implements CacheLookup<T> {}
 ~~~
 
-`CacheMiss` chỉ là **vắng tại cache**, không phải entity not found. `CacheUnavailable` cho phép service fallback sang MongoDB nếu vai trò Redis chỉ là cache; nếu Redis là nguồn duy nhất của claim/queue thì có thể phải fail closed.
+`CacheMiss` means **absent in cache**, not entity not found. `CacheUnavailable` lets the service fall back to MongoDB when Redis is only a cache; if Redis is the sole source for a claim/queue, the service may need to fail closed.
 
-Trong adapter, không được làm:
+In the adapter, never do this:
 
 ~~~java
-// Phản ví dụ: exception bị đánh tráo thành cache miss.
+// Anti-pattern: disguising an exception as a cache miss.
 try {
     return java.util.Optional.ofNullable(redis.get(key));
 } catch (Exception ignored) {
@@ -1031,54 +1031,54 @@ try {
 }
 ~~~
 
-Timeout và lỗi mapping cần có metric/log và được xử lý theo hợp đồng, không bị giấu dưới kết quả rỗng.
+Timeouts and mapping errors need metrics/logs and contract-driven handling rather than being hidden behind empty results.
 
-## 14. Kiểm thử năm loại dữ liệu
+## 14. Testing the Five Data Types
 
-### 14.1. Ma trận test tối thiểu
+### 14.1. Minimum Test Matrix
 
-| Tình huống | Thao tác | Kết quả mong đợi |
+| Situation | Operation | Expected Result |
 | --- | --- | --- |
-| Bộ đếm từ 100, hai client cùng +1 | `INCRBY` | Kết quả cuối 102 |
-| Hai lần gửi lại **cùng một operation** cộng 1 | `INCRBY` không có dedup | Có thể tăng hai lần; xác nhận rủi ro và thiết kế dedup |
-| JSON cache `SET` mới không có TTL option | `SET` | TTL cũ có thể bị xóa |
-| Hash có 3 field, chỉ sửa status | `HSET` | Field khác không bị ghi đè |
-| Hash thiếu field | `HGET` | Nil nhưng không kết luận toàn entity vắng |
-| `HINCRBY` trên field chứa chữ | `HINCRBY` | Lỗi kiểu/giá trị, không tự reset |
-| List với `LPUSH` + `RPOP` | List FIFO | Phần tử cũ lấy trước |
-| Worker crash sau `LPOP` | List queue | Job có thể mất; cần chính sách ACK/recovery |
-| Set thêm member trùng | `SADD` | Không sinh phần tử trùng |
-| Set giao hai nhóm | `SINTER` | Đúng member thuộc cả hai tập |
-| `SMEMBERS` trên tập rất lớn | Set | Nhận diện rủi ro unbounded response |
-| ZSet cập nhật score cùng member | `ZADD` | Score mới, không có duplicate member |
-| ZSet hai member cùng timestamp | `ZREVRANGE` | Tie order theo member, không theo quy tắc tự nghĩ ra |
-| Key type bị đổi sai | `GET` trên Hash | Lỗi `WRONGTYPE` |
-| Hash và Set cập nhật riêng rồi lỗi giữa chừng | Multi-structure | Index có thể lệch; đối soát được |
-| Redis cache hết hạn | `GET` nil | Fallback nguồn khi cần |
-| Redis Cluster multi-key khác slot | Lua/MULTI multi-key | Cần kiểm tra slot, không lách lỗi |
-| Redis timeout sau write | Increment/update | Không retry mù quáng |
-| Nguồn MongoDB đổi status, Redis projection trễ | Read model | Không dùng stale cache để quyết định bất biến |
+| Counter at 100, two clients both +1 | `INCRBY` | Final result 102 |
+| Resending **the same operation** +1 twice | `INCRBY` without dedup | Can increment twice; verify risk and design dedup |
+| New JSON cache `SET` without TTL option | `SET` | Old TTL may be erased |
+| Hash with 3 fields, update status only | `HSET` | Other fields are not overwritten |
+| Hash missing a field | `HGET` | Nil, without concluding the entire entity is missing |
+| `HINCRBY` on a field holding text | `HINCRBY` | Type/value error, not auto-reset |
+| List with `LPUSH` + `RPOP` | FIFO List | Older element popped first |
+| Worker crash after `LPOP` | List queue | Job can be lost; requires ACK/recovery policy |
+| Set adding duplicate member | `SADD` | No duplicate element created |
+| Set intersection of two groups | `SINTER` | Exact members belonging to both sets |
+| `SMEMBERS` on a very large set | Set | Identify unbounded response risk |
+| ZSet updating score of same member | `ZADD` | New score, no duplicate member |
+| ZSet two members with same timestamp | `ZREVRANGE` | Tie order follows member lexicographically, not custom assumptions |
+| Key type changed improperly | `GET` on a Hash | `WRONGTYPE` error |
+| Hash and Set updated separately then mid-flight failure | Multi-structure | Index may drift; reconcilable |
+| Redis cache expires | `GET` nil | Fall back to source when needed |
+| Redis Cluster multi-key across slots | Multi-key Lua/MULTI | Must verify slots, do not bypass error |
+| Redis timeout after write | Increment/update | No blind retries |
+| MongoDB source changes status, Redis projection lags | Read model | Do not use stale cache to decide invariants |
 
-### 14.2. Integration test thay vì chỉ mock
+### 14.2. Integration Tests Instead of Only Mocks
 
-Một mock có thể trả `1` cho `SADD`, nhưng không chứng minh Redis thật xử lý duplicate member, TTL, `WRONGTYPE`, thứ tự List hay tie-breaker của Sorted Set.
+A mock can return `1` for `SADD`, yet it cannot prove how real Redis handles duplicate members, TTL, `WRONGTYPE`, List ordering, or Sorted Set tie-breakers.
 
-Với test integration, nên:
+For integration tests:
 
-1. Dùng Redis instance test độc lập hoặc Testcontainers và **prefix key riêng cho từng test**.
-2. Khởi tạo dữ liệu xác định, chạy lệnh thật qua Lettuce hoặc Spring Data Redis.
-3. Kiểm tra kết quả và cấu trúc sau thao tác.
-4. Kiểm tra TTL với deadline/buffer phù hợp, không phụ thuộc một `sleep` cực ngắn.
-5. Dùng nhiều connection/thread để kiểm tra atomicity của `INCRBY`.
-6. Mô phỏng worker crash/timeout có kiểm soát để xác nhận quy trình recovery.
-7. Nếu hệ dùng Redis Cluster, có test về **same-slot** và cross-slot.
-8. Test consumer nhận event lặp/sai thứ tự khi Redis là projection.
+1. Use an isolated test Redis instance or Testcontainers and a **dedicated key prefix per test**.
+2. Seed deterministic data and execute real commands via Lettuce or Spring Data Redis.
+3. Verify results and structures after operations.
+4. Test TTL with appropriate deadlines/buffers rather than relying on tiny `sleep` calls.
+5. Use multiple connections/threads to test `INCRBY` atomicity.
+6. Simulate controlled worker crashes/timeouts to verify recovery flows.
+7. If using Redis Cluster, include **same-slot** and cross-slot tests.
+8. Test consumers receiving duplicate/out-of-order events when Redis is a projection.
 
-Không chạy test `FLUSHALL`/`FLUSHDB` trên môi trường dùng chung hoặc production. Dọn đúng những key thuộc namespace test đã tạo.
+Never run `FLUSHALL`/`FLUSHDB` in shared or production tests. Clean up only the keys created within the test namespace.
 
-### 14.3. Ví dụ JUnit kiểm tra cấu trúc
+### 14.3. JUnit Example Testing Structure Behavior
 
-Đây là một **contract test** cần được hiện thực bằng fixture Redis test thật:
+This is a **contract test** meant to be implemented with a real test Redis fixture:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1122,39 +1122,39 @@ abstract class RedisStructureContractTest {
 }
 ~~~
 
-Test trên là **abstract contract test**: cần subclass cung cấp fixture Redis thực và khởi tạo key mới cho từng lần chạy. Nó kiểm tra semantics đơn giản, chưa chứng minh concurrency hay timeout. Với test nhiều worker, dùng barrier để cho các client tăng counter đồng thời và khẳng định kết quả cuối đúng số operation **khác nhau**.
+This is an **abstract contract test**: a subclass must supply a real Redis fixture and fresh keys per run. It checks simple semantics and does not prove concurrency or timeout handling. For multi-worker tests, use a barrier so clients increment counters concurrently and assert the final result equals the number of **distinct** operations.
 
-## 15. Bài tập tình huống: hệ thống giám sát thiết bị
+## 15. Case Exercise: Device Monitoring System
 
-Một đội phát triển Java cần làm dịch vụ theo dõi 100.000 thiết bị của nhiều nhà máy. MongoDB là nguồn hồ sơ thiết bị, Redis phục vụ các đường đọc gần thời gian thực. Mỗi heartbeat có `tenantId`, `deviceId`, `observedAt`, `siteId`, `temperature`.
+A Java team needs to build a service monitoring 100,000 devices across multiple factories. MongoDB is the source of device profiles, while Redis serves near-real-time read paths. Each heartbeat contains `tenantId`, `deviceId`, `observedAt`, `siteId`, and `temperature`.
 
-Yêu cầu:
+Requirements:
 
-1. Lưu thông số gần nhất của một thiết bị và chỉ sửa `temperature` mà không ghi lại toàn profile.
-2. Đếm số heartbeat đã nhận theo từng thiết bị trong 15 phút.
-3. Duy trì tối đa 100 event gần nhất trong một buffer cho giao diện debug.
-4. Tìm nhanh thiết bị thuộc nhóm `critical` của một nhà máy, không có ID trùng.
-5. Hiển thị 20 thiết bị heartbeat gần đây nhất.
-6. Nhận danh sách job cần xử lý theo FIFO; mỗi job phải không bị mất chỉ vì worker crash.
-7. Mỗi lần chuyển `status` phải cập nhật index phụ cho các danh sách trạng thái.
-8. Một Redis replica hoặc cache bị trễ; các lệnh điều khiển an toàn phải không sử dụng quyền đã bị thu hồi.
+1. Store the latest readings of a device and update only `temperature` without rewriting the entire profile.
+2. Count heartbeats received per device over 15 minutes.
+3. Maintain at most 100 recent events in a buffer for a debug UI.
+4. Quickly find devices in a factory's `critical` group, with no duplicate IDs.
+5. Display the 20 devices with the most recent heartbeats.
+6. Accept a list of jobs to process in FIFO order; no job may be lost simply because a worker crashed.
+7. Whenever `status` transitions, update secondary indexes for the status lists.
+8. A Redis replica or cache lags; safety-critical control commands must not use revoked permissions.
 
-### 15.1. Bài làm đề xuất
+### 15.1. Proposed Solution
 
-| Yêu cầu | Lựa chọn | Giải thích |
+| Requirement | Choice | Explanation |
 | --- | --- | --- |
-| (1) Sửa một field | **Hash** | `HSET`/`HMGET`, schema typed ở Java |
-| (2) Bộ đếm | **String + INCRBY** hoặc field Hash `HINCRBY` | Atomic increment; xác định TTL/window và dedup |
-| (3) Buffer có thứ tự | **List + RPUSH/LTRIM** | Giới hạn 100 phần tử, không dùng làm log bền |
-| (4) Nhóm không trùng | **Set** | `SADD`/`SISMEMBER`; key scoped theo tenant |
-| (5) Theo thời điểm | **Sorted Set** | `ZADD score=epochMillis`, top N giảm dần |
-| (6) Job có ACK/recovery | **Đánh giá Redis Streams**, không dùng `LPOP` thô | List không có built-in pending/ACK/consumer group |
-| (7) Status + index | **CAS/script hoặc projection có version** | Ngăn Hash/Set lệch khi ghi cạnh tranh |
-| (8) Quyền quan trọng | **Đường xác thực đủ mới** | Redis cache lag không được cho phép quyền đã thu hồi |
+| (1) Update one field | **Hash** | `HSET`/`HMGET`, typed schema in Java |
+| (2) Counter | **String + INCRBY** or Hash field `HINCRBY` | Atomic increment; define TTL/window and dedup |
+| (3) Ordered buffer | **List + RPUSH/LTRIM** | Capped at 100 elements, not used as a durable log |
+| (4) Deduplicated group | **Set** | `SADD`/`SISMEMBER`; tenant-scoped key |
+| (5) By timestamp | **Sorted Set** | `ZADD score=epochMillis`, top N descending |
+| (6) Jobs with ACK/recovery | **Evaluate Redis Streams**, not raw `LPOP` | Lists lack built-in pending/ACK/consumer groups |
+| (7) Status + index | **CAS/script or versioned projection** | Prevents Hash/Set drift under concurrent writes |
+| (8) Critical permissions | **Sufficiently fresh auth path** | Lagging Redis cache must not allow revoked permissions |
 
-**Lưu ý yêu cầu (2):** nếu muốn đếm riêng cửa sổ 15 phút, một counter vĩnh viễn không đủ. Có thể tạo key theo time bucket với TTL, hoặc dùng window/aggregation phù hợp, đồng thời xác định rõ ý nghĩa “15 phút gần nhất” so với “bucket 15 phút” — hai yêu cầu không giống nhau.
+**Note on requirement (2):** if you want to count strictly over a 15-minute window, a permanent counter is insufficient. You can create time-bucketed keys with TTL or an appropriate window/aggregation, while clarifying "rolling last 15 minutes" versus "15-minute bucket"—the two requirements are not identical.
 
-### 15.2. Gợi ý key
+### 15.2. Suggested Keys
 
 ~~~text
 device:<tenant>:<deviceId>:last-reading       -> Hash
@@ -1162,57 +1162,57 @@ heartbeat:<tenant>:<deviceId>:bucket:<time>   -> String
 device:<tenant>:<deviceId>:recent-events      -> List
 devices:<tenant>:critical                     -> Set
 devices:<tenant>:last-seen                    -> Sorted Set
-jobs:<tenant>:stream                          -> Stream, nếu cần ACK/recovery
+jobs:<tenant>:stream                          -> Stream, if ACK/recovery is required
 ~~~
 
-Các key có thể cần chia nhỏ theo tenant/bucket để tránh hot key, và phải có quy tắc TTL/retention cụ thể. Không dùng cùng key cho các loại giá trị khác nhau.
+Keys may need further splitting by tenant/bucket to avoid hot keys, and must have explicit TTL/retention rules. Never reuse the same key for different value types.
 
-### 15.3. Câu hỏi tự kiểm tra
+### 15.3. Self-Check Questions
 
-1. Tại sao `GET` toàn JSON rồi `SET` lại dễ mất cập nhật hơn `HSET` từng field?
-2. Hai lần `INCRBY` khác operation và hai lần retry của **một** operation khác nhau thế nào?
-3. Vì sao `SMEMBERS` không phải cách kiểm tra một ID có thuộc tập hay không?
-4. Vì sao `SADD` không thể trả “20 thiết bị mới nhất” dù Set chứa đúng tất cả device ID?
-5. Điều gì xảy ra với thứ tự ZSet khi hai thiết bị có cùng score?
-6. Tại sao `LPOP` không đủ cho một queue cần xác nhận xử lý?
-7. Tại sao `HSET`, `SREM`, `SADD` chạy riêng có thể tạo dữ liệu lệch?
-8. Khi Redis là cache, `GET nil` có chứng minh hồ sơ đã bị xóa từ MongoDB không?
-9. Có thể đặt toàn bộ key của nhà máy vào `{factory-a}` để dùng Lua multi-key không? Đánh đổi gì?
-10. Vì sao `WAIT` không đồng nghĩa dữ liệu được lưu bền trên mọi replica?
+1. Why is `GET` of whole JSON followed by `SET` more prone to lost updates than `HSET` per field?
+2. How do two `INCRBY` calls for distinct operations differ from two retries of **one** operation?
+3. Why is `SMEMBERS` not the right way to check whether an ID belongs to a set?
+4. Why can `SADD` not return "the 20 newest devices" even though the Set holds all device IDs?
+5. What happens to ZSet ordering when two devices share the same score?
+6. Why is `LPOP` insufficient for a queue requiring processing confirmation?
+7. Why can running `HSET`, `SREM`, and `SADD` separately produce drifted data?
+8. When Redis is a cache, does `GET nil` prove the profile was deleted from MongoDB?
+9. Can all keys of a factory be placed in `{factory-a}` to use multi-key Lua? What is the trade-off?
+10. Why does `WAIT` not mean data is durably saved on every replica?
 
-### 15.4. Đáp án gợi ý
+### 15.4. Suggested Answers
 
-- **Câu 1:** cập nhật cả JSON dựa trên snapshot cũ có thể ghi đè field người khác vừa sửa; `HSET` chỉ sửa field mục tiêu.
-- **Câu 2:** hai operation độc lập cần cộng đủ hai lần; retry một operation sau timeout có thể gây cộng kép nếu không dedup.
-- **Câu 3:** `SISMEMBER` kiểm tra trực tiếp, không tải toàn bộ Set về ứng dụng.
-- **Câu 4:** Set không có thứ tự; Sorted Set lưu score để xếp hạng.
-- **Câu 5:** thứ tự tie phụ thuộc member theo semantics Redis, không mặc nhiên theo ID ascending trong mọi chế độ.
-- **Câu 6:** job đã pop bị xóa khỏi List trước khi worker hoàn thành; worker crash có thể làm mất job.
-- **Câu 7:** lỗi giữa các lệnh hoặc concurrency làm Hash và index Set không cùng trạng thái; cần atomic CAS hoặc projection/reconciliation.
-- **Câu 8:** không; key có thể chưa warm, TTL/eviction hoặc replica lag.
-- **Câu 9:** có thể cùng slot, nhưng sẽ dồn tải tenant lớn và hạn chế phân tán; cần đo hot slot/khả năng mở rộng.
-- **Câu 10:** `WAIT` liên quan ACK tiến độ replication, không chứng minh fsync/backup hoặc mọi phép đọc tới đúng replica đã bắt kịp.
+- **Question 1:** updating whole JSON from a stale snapshot can overwrite fields someone else just changed; `HSET` updates only the target field.
+- **Question 2:** two independent operations should increment twice; retrying one operation after a timeout can double-count without dedup.
+- **Question 3:** `SISMEMBER` checks directly without transferring the whole Set to the application.
+- **Question 4:** Sets are unordered; Sorted Sets store scores for ranking.
+- **Question 5:** tie order depends on member lexicographical order per Redis semantics, not automatically ascending ID across all modes.
+- **Question 6:** a popped job is removed from the List before the worker finishes; a worker crash can lose the job.
+- **Question 7:** failures between commands or concurrency leave the Hash and index Sets out of sync; atomic CAS or projection/reconciliation is needed.
+- **Question 8:** no; the key may not be warmed yet, or may be missing due to TTL/eviction or replica lag.
+- **Question 9:** it places them in one slot, but concentrates load from large tenants and limits horizontal scaling; measure hot-slot/scalability impact.
+- **Question 10:** `WAIT` deals with acknowledging replication progress, not proving fsync/backups or that all reads hit a caught-up replica.
 
-## 16. Checklist khi thiết kế lưu trữ Redis
+## 16. Redis Storage Design Checklist
 
-1. **Bắt đầu từ operation pattern**, không từ lựa chọn “lưu JSON cho tiện”.
-2. **String** nếu đọc/ghi toàn giá trị, cache payload hoặc tăng bộ đếm bằng `INCRBY`.
-3. **Hash** nếu cần cập nhật field độc lập, đọc một số field hoặc dùng `HINCRBY`.
-4. **List** khi thêm/lấy ở hai đầu và thứ tự xử lý phù hợp; không ngụ ý ACK bền vững.
-5. **Set** khi cần membership không trùng và phép toán tập hợp, không yêu cầu thứ tự.
-6. **Sorted Set** khi cần score/rank/time range; kiểm tra tie-break và precision.
-7. **Đặt namespace và type ổn định cho key**, có tenant scope, TTL và schema owner rõ.
-8. **Không dùng `KEYS`/`SMEMBERS`/`HGETALL` bừa bãi** trên cấu trúc rất lớn.
-9. **Phân biệt kết quả nil/0 hợp lệ với lỗi driver**, không biến timeout thành not found.
-10. **Dùng atomic command** khi có thể; nếu nhiều key cần invariant, xét Lua/CAS/MULTI đúng phạm vi.
-11. **Chú ý Redis Cluster hash slot** và hot-key/hot-slot khi nhóm key.
-12. **Đặt TTL, eviction và persistence đúng vai trò** Redis là cache hay nguồn.
-13. **Không retry mù quáng lệnh tăng/pop** sau timeout có kết quả chưa rõ.
-14. **Đồng bộ index phụ có version/reconciliation** khi dữ liệu nguồn đổi.
-15. **Tách quyền truy cập khỏi cache stale** cho nghiệp vụ bảo mật quan trọng.
-16. **Đo memory, latency, replication lag, lỗi và số member** trước khi mở rộng.
-17. **Kiểm thử trên Redis thật** cả duplicate, concurrency, expiration, queue crash và ZSet tie order.
+1. **Start from the operation pattern**, not from "store JSON for convenience."
+2. **String** when reading/writing full values, caching payloads, or incrementing counters via `INCRBY`.
+3. **Hash** when updating fields independently, reading specific fields, or using `HINCRBY`.
+4. **List** when pushing/popping at ends and ordering suits the flow; do not assume durable ACK.
+5. **Set** when unique membership and set operations are needed without ordering.
+6. **Sorted Set** when scores/ranks/time ranges are needed; check tie-breaking and precision.
+7. **Give keys stable namespaces and types**, with clear tenant scope, TTL, and schema owner.
+8. **Do not run `KEYS`/`SMEMBERS`/`HGETALL` indiscriminately** on very large structures.
+9. **Distinguish valid nil/0 results from driver errors**, never turning timeouts into not-found.
+10. **Use atomic commands** when possible; if multiple keys share an invariant, consider properly scoped Lua/CAS/MULTI.
+11. **Watch Redis Cluster hash slots** and hot-key/hot-slot effects when grouping keys.
+12. **Set TTL, eviction, and persistence according to role**—whether Redis is a cache or source of truth.
+13. **Do not blindly retry increment/pop commands** after timeouts with unknown outcomes.
+14. **Synchronize secondary indexes with versioning/reconciliation** when source data changes.
+15. **Separate access permissions from stale caches** for security-critical operations.
+16. **Measure memory, latency, replication lag, errors, and member counts** before scaling.
+17. **Test against real Redis** for duplicates, concurrency, expiration, queue crashes, and ZSet tie ordering.
 
-## Kết luận
+## Conclusion
 
-Redis cung cấp nhiều kiểu dữ liệu không phải để chọn theo cảm tính, mà để **đưa thao tác cần thiết tới server bằng lệnh phù hợp**. **String** thích hợp với một giá trị và bộ đếm nguyên tử; **Hash** hỗ trợ sửa từng field; **List** giữ thứ tự ở hai đầu; **Set** tối ưu membership không trùng; **Sorted Set** bổ sung score để xếp hạng và truy vấn theo thời gian. Khi dùng Java, hãy gắn từng cấu trúc với một **query/command port**, định nghĩa key và TTL, hiểu kết quả của từng lệnh, kiểm soát concurrency và retry. Nếu yêu cầu đã vượt khỏi khả năng của năm cấu trúc — như search nhiều field, queue có ACK, transaction xuyên kho hoặc đảm bảo tính đúng đắn bất biến nghiệp vụ — cần chọn Redis Streams/Search hoặc một nguồn dữ liệu khác phù hợp, thay vì ghép nhiều lệnh thiếu bảo đảm rồi ngầm coi chúng là một giao dịch.
+Redis provides multiple data types not for arbitrary selection, but to **push the needed operations to the server via the right commands**. **String** fits single values and atomic counters; **Hash** supports per-field updates; **List** preserves order at both ends; **Set** optimizes unique membership; and **Sorted Set** adds scores for ranking and time-range queries. In Java, bind each structure behind a **query/command port**, define keys and TTLs, understand each command's results, and control concurrency and retries. When requirements exceed the five structures—such as multi-field search, ACKed queues, cross-store transactions, or strict business invariants—choose Redis Streams/Search or another appropriate data store instead of stringing together unguaranteed commands and implicitly treating them as a transaction.

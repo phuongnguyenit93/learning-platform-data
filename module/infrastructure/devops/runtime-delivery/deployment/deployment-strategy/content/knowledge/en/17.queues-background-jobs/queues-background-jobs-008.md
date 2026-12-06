@@ -1,35 +1,35 @@
-# Tránh hai phiên bản đồng thời chạy cùng lịch cron hoặc tác vụ độc quyền
+# Preventing Two Versions from Running the Same Cron Schedule or Exclusive Task Simultaneously
 
-> **Chương:** Hàng đợi và tác vụ nền  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** ngăn scheduler, cron và worker thuộc hai phiên bản ứng dụng cùng phát hoặc thực thi một tác vụ độc quyền trong lúc deploy; phối hợp scheduler ownership, Kubernetes CronJob/Lease, distributed lock, fencing token, idempotency, deduplication, drain và cutover lịch trên Kubernetes hoặc cloud.
+> **Chapter:** Queues and Background Jobs  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** preventing schedulers, crons, and workers from two application versions from concurrently scheduling or executing an exclusive task during deployments; coordinating scheduler ownership, Kubernetes CronJob/Lease, distributed locks, fencing tokens, idempotency, deduplication, draining, and schedule cutover on Kubernetes or cloud platforms.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt việc phát lịch (scheduling) với việc thực thi tác vụ (execution).
-2. Giải thích vì sao Rolling Update, Blue-Green và autoscaling có thể làm hai phiên bản cùng chạy một cron hoặc singleton task.
-3. Thiết kế một scheduler owner có thẩm quyền và chuyển quyền an toàn giữa phiên bản cũ/mới.
-4. Dùng Kubernetes CronJob, Lease hoặc distributed lock phù hợp với phạm vi độc quyền.
-5. Kết hợp lock với fencing token để ngăn worker cũ tiếp tục ghi sau khi mất quyền.
-6. Dùng idempotency key, unique constraint và deduplication để chống tạo/chạy trùng một lịch công việc.
-7. Drain job đang chạy, xử lý missed schedule, retry và resume khi rollout.
-8. Kiểm chứng không có hai phiên bản cùng thực hiện tác vụ độc quyền và có runbook phục hồi rõ ràng.
+1. Distinguish task scheduling from task execution.
+2. Explain why Rolling Updates, Blue-Green, and autoscaling can cause two versions to run the same cron or singleton task.
+3. Design an authoritative scheduler owner and safely transfer ownership between old and new versions.
+4. Choose Kubernetes CronJob, Lease, or distributed locks aligned with the exclusivity scope.
+5. Combine locks with fencing tokens to stop stale workers from writing after losing ownership.
+6. Use idempotency keys, unique constraints, and deduplication to prevent duplicate schedule creation or runs.
+7. Drain running jobs and handle missed schedules, retries, and resumption during rollouts.
+8. Verify no two versions execute exclusive tasks concurrently and maintain a clear recovery runbook.
 
-## 2. Vì sao deploy có thể làm cron chạy hai lần?
+## 2. Why can deployments cause cron jobs to run twice?
 
-Một cron job thường được khai báo cùng ứng dụng với API hoặc worker. Khi triển khai phiên bản mới, nền tảng có thể đồng thời giữ Pod cũ và Pod mới để bảo đảm availability. Nếu cả hai phiên bản đều khởi động scheduler nội bộ, mỗi phiên bản có thể phát cùng một lịch.
+Cron jobs are frequently packaged alongside API or worker code. During deployments, platforms keep old and new Pods running concurrently to preserve availability. If both versions start internal schedulers, each can fire the same schedule.
 
-Ví dụ, hệ thống có hai replica của service và mỗi replica tự chạy cron lúc 02:00:
+For example, a service runs two replicas, each firing an internal cron at 02:00:
 
-- Pod A chạy phiên bản v1 và phát tác vụ tổng kết ngày.
-- Pod B chạy phiên bản v1 cũng phát tác vụ tổng kết ngày.
-- Trong Rolling Update, Pod C phiên bản v2 được tạo trước khi Pod A/B dừng.
-- Pod C cũng khởi động scheduler và phát cùng tác vụ.
-- Ba tiến trình có thể cùng xử lý một kỳ tổng kết.
+- Pod A running v1 schedules the daily summary task.
+- Pod B running v1 also schedules the daily summary task.
+- During a Rolling Update, Pod C running v2 starts before Pods A/B stop.
+- Pod C also initializes its scheduler and fires the same task.
+- Three processes may now execute the same summary period simultaneously.
 
-Ngay cả khi scheduler chỉ chạy một lần trong mỗi process, toàn hệ thống vẫn có thể chạy nhiều lần vì có nhiều process. Khi Blue-Green, cả môi trường Blue và Green thường cùng tồn tại trong giai đoạn kiểm tra; nếu cả hai đều bật scheduler, chúng có thể phát cùng lịch. Khi autoscaling, replica mới cũng có thể tự khởi tạo scheduler.
+Even if a scheduler runs once per process, running multiple processes causes multiple triggers. In Blue-Green, Blue and Green coexist during verification; if both enable schedulers, both fire schedules. Under autoscaling, newly spun-up replicas can initialize schedulers too.
 
 ```text
                  Deployment / Rollout
@@ -54,64 +54,64 @@ Ngay cả khi scheduler chỉ chạy một lần trong mỗi process, toàn hệ
                  Duplicate side effect
 ```
 
-Các hậu quả có thể gồm:
+Consequences can include:
 
-- Gửi email/SMS hoặc webhook hai lần.
-- Tính phí, hoàn tiền hoặc thanh toán trùng.
-- Tạo báo cáo, hóa đơn hoặc kỳ đối soát trùng.
-- Cùng cập nhật một trạng thái, xóa dữ liệu hoặc chạy migration.
-- Hai tác vụ cùng giữ tồn kho, giải phóng reservation hoặc đóng kỳ.
-- Ghi đè kết quả của nhau hoặc tạo trạng thái dữ liệu không xác định.
+- Sending emails, SMS, or webhooks twice.
+- Duplicate charges, refunds, or payouts.
+- Duplicate reports, invoices, or reconciliation runs.
+- Concurrent state mutations, deletions, or migrations.
+- Two jobs reserving inventory, releasing holds, or closing periods simultaneously.
+- Overwriting each other's outputs or leaving nondeterministic data states.
 
-**Điểm cần phân biệt:** có hai loại trùng lặp riêng biệt:
+**Crucial distinction:** there are two separate forms of duplication:
 
-1. **Duplicate scheduling:** hai scheduler cùng tạo hai bản ghi/message cho một thời điểm lịch.
-2. **Duplicate execution:** hai worker cùng thực thi một job hoặc một side effect, dù chỉ có một message được tạo.
+1. **Duplicate scheduling:** two schedulers emit two records/messages for the same scheduled slot.
+2. **Duplicate execution:** two workers execute the same job or side effect even when only one message was created.
 
-Chỉ ngăn scheduler trùng chưa đủ nếu queue giao lại message. Chỉ dùng worker lock cũng chưa đủ nếu hai scheduler tạo nhiều job khác nhau với ID khác nhau. Thiết kế an toàn cần kiểm soát cả hai lớp.
+Stopping duplicate schedulers alone is insufficient if queues redeliver messages. Using worker locks alone is insufficient if two schedulers generate distinct jobs with different IDs. Safe designs control both layers.
 
-## 3. Phân biệt scheduler, worker và singleton task
+## 3. Distinguishing scheduler, worker, and singleton task
 
-| Thành phần | Trách nhiệm | Rủi ro khi deploy |
-|---|---|---|
-| Scheduler | Tính thời điểm đến hạn và tạo job/message | Hai version cùng phát lịch |
-| Queue/broker | Lưu và phân phối job | Message có thể được giao lại |
-| Worker | Nhận job và thực thi logic | Hai consumer có thể xử lý trùng |
-| Singleton task | Tác vụ cần một chủ sở hữu tại một thời điểm | Hai process cùng chạy trên tài nguyên dùng chung |
-| Leader/election | Chọn một scheduler/worker leader | Leader cũ có thể chưa dừng hẳn khi mất lease |
-| Lock/lease | Điều phối quyền thực thi | Lock hết hạn hoặc mất kết nối trong lúc job vẫn chạy |
+| Component | Responsibility | Deployment risk |
+| --- | --- | --- |
+| Scheduler | Computes due times and creates jobs/messages | Two versions emit the same schedule |
+| Queue/broker | Stores and dispatches jobs | Messages can be redelivered |
+| Worker | Pulls jobs and executes logic | Two consumers may process duplicates |
+| Singleton task | Task requiring a single active owner at a time | Two processes concurrently mutate shared resources |
+| Leader/election | Elects one scheduler/worker leader | Old leader may not stop immediately on lease loss |
+| Lock/lease | Coordinates execution ownership | Lock expires or connectivity drops mid-run |
 
 ### 3.1. Scheduler ownership
 
-Scheduler ownership là quy tắc xác định process hoặc workload nào có quyền phát lịch. Trong một thời điểm, chỉ một owner được phép tạo job cho một phạm vi lịch đã xác định.
+Scheduler ownership defines which process or workload holds authority to emit schedules. At any point, only one owner may create jobs for a defined schedule scope.
 
-Owner có thể là:
+Owners can be:
 
-- Một Kubernetes CronJob controller tạo Job theo schedule.
-- Một scheduler Deployment có leader election.
-- Một cloud scheduler gọi endpoint hoặc publish message.
-- Một workflow orchestration service.
-- Một process được bầu leader bằng Lease/lock.
+- A Kubernetes CronJob controller creating Jobs on schedule.
+- A scheduler Deployment using leader election.
+- A cloud scheduler invoking an endpoint or publishing messages.
+- A workflow orchestration service.
+- A process elected leader via Lease/lock.
 
 ### 3.2. Worker ownership
 
-Worker ownership xác định ai có quyền thực thi một job cụ thể hoặc một nhóm tài nguyên. Có thể có nhiều worker cùng chạy nếu job được partition độc lập; nhưng với singleton task hoặc tác vụ độc quyền, phải có cơ chế claim/lock.
+Worker ownership defines who holds authority to execute a specific job or group of resources. Many workers can run concurrently when jobs partition cleanly; however, singleton or exclusive tasks require claiming/locking.
 
-### 3.3. Xác định phạm vi độc quyền
+### 3.3. Defining the exclusivity scope
 
-Trước khi tạo lock, cần trả lời tác vụ độc quyền ở phạm vi nào:
+Before creating locks, identify at what scope the task is exclusive:
 
-- **Global:** chỉ một lần trên toàn hệ thống, ví dụ đóng kỳ kế toán.
-- **Per tenant:** mỗi tenant có thể chạy độc lập, nhưng một tenant không được chạy hai lần cùng lúc.
-- **Per account/resource:** một tài khoản hoặc một đơn hàng có một tác vụ tại một thời điểm.
-- **Per partition/shard:** mỗi partition có một owner, nhiều partition có thể chạy song song.
-- **Per scheduled occurrence:** một lịch cụ thể chỉ có một job logic, ví dụ report ngày 2026-11-30.
+- **Global:** once across the entire system, e.g., accounting period close.
+- **Per tenant:** tenants can run in parallel, but a single tenant cannot run twice concurrently.
+- **Per account/resource:** one account or order runs one task at a time.
+- **Per partition/shard:** one owner per partition; different partitions run in parallel.
+- **Per scheduled occurrence:** one logical run per scheduled slot, e.g., daily report for 2026-11-30.
 
-Lock key phải phản ánh đúng phạm vi này. Dùng một global lock cho mọi tenant làm giảm throughput; dùng lock quá hẹp có thể cho phép hai tác vụ xung đột trên cùng dữ liệu.
+Lock keys must match this scope. Using a single global lock across all tenants destroys throughput; using a lock too narrow allows two jobs to collide on shared data.
 
-## 4. Quy tắc kiến trúc: một nơi phát lịch, nhiều worker có kiểm soát
+## 4. Architectural rule: single scheduler emitter, controlled workers
 
-Một mô hình dễ vận hành là tách scheduler khỏi API và worker:
+An operable pattern separates scheduling from APIs and workers:
 
 ```text
                  Single scheduler owner
@@ -131,25 +131,25 @@ Một mô hình dễ vận hành là tách scheduler khỏi API và worker:
                  Persist result/status
 ```
 
-Scheduler có thể chạy nhiều replica để tăng khả năng sẵn sàng, nhưng phải có leader election hoặc cơ chế claim lịch nguyên tử để chỉ một replica phát một occurrence. Worker có thể chạy nhiều replica để xử lý throughput, nhưng phải claim job bằng trạng thái/lease và idempotency.
+Schedulers can run multiple replicas for high availability, provided leader election or atomic occurrence claiming ensures only one replica emits each occurrence. Workers can scale out for throughput while claiming jobs via state/leases and idempotency.
 
-Đối với tác vụ đơn giản, một Kubernetes CronJob riêng có thể là scheduler. Với workflow phức tạp, một scheduler service hoặc cloud scheduler có thể tạo message vào queue. Dù chọn công cụ nào, cần có một nguồn quyết định có thẩm quyền về occurrence và trạng thái thực thi.
+For simple jobs, a dedicated Kubernetes CronJob can act as scheduler. For complex workflows, a scheduler service or cloud scheduler enqueues messages. Regardless of tooling, maintain a single authoritative source of occurrences and execution state.
 
-## 5. Kubernetes CronJob: hiểu đúng giới hạn của concurrencyPolicy
+## 5. Kubernetes CronJob: understanding `concurrencyPolicy` limits
 
-Kubernetes CronJob cung cấp chính sách điều khiển việc Job do **cùng một CronJob resource** tạo ra có được chạy chồng lấn hay không:
+Kubernetes CronJob provides policies governing whether Jobs created by **the same CronJob resource** may overlap:
 
-- `Allow`: cho phép các Job được tạo bởi CronJob đó chạy đồng thời.
-- `Forbid`: không tạo Job mới nếu Job trước đó do CronJob đó tạo vẫn đang chạy.
-- `Replace`: thay Job đang chạy bằng Job mới theo hành vi của controller.
+- `Allow`: permits concurrent Jobs created by that CronJob.
+- `Forbid`: skips creating a new Job if a prior Job from that CronJob is still running.
+- `Replace`: replaces the running Job with a new one per controller behavior.
 
-Với tác vụ độc quyền, `Forbid` thường là lựa chọn cần xem xét. Tuy nhiên, có một giới hạn rất quan trọng:
+For exclusive tasks, `Forbid` is typically preferred. However, it carries a critical limitation:
 
-> `concurrencyPolicy: Forbid` chỉ điều phối các Job thuộc cùng một CronJob object. Hai CronJob resource khác tên, chẳng hạn `report-v1` và `report-v2`, không tự khóa lẫn nhau.
+> `concurrencyPolicy: Forbid` coordinates only Jobs belonging to the same CronJob object. Two distinct CronJob resources—such as `report-v1` and `report-v2`—do not lock each other out.
 
-Do đó, nếu Blue và Green mỗi môi trường có một CronJob riêng, hoặc phiên bản cũ/mới tạo CronJob với tên khác nhau, cả hai vẫn có thể chạy cùng lịch dù đều dùng Forbid.
+Consequently, if Blue and Green environments each deploy their own CronJob, or old/new versions use different CronJob names, both can fire simultaneously even with `Forbid`.
 
-### 5.1. Ví dụ CronJob với Forbid
+### 5.1. CronJob example with `Forbid`
 
 ```yaml
 apiVersion: batch/v1
@@ -176,33 +176,33 @@ spec:
               args: ["run", "--task=daily-settlement"]
 ```
 
-Manifest minh họa. Cần điều chỉnh timezone, deadline, resource request/limit, service account, secret, network policy và observability cho môi trường thật. `startingDeadlineSeconds` xác định khoảng trễ tối đa để controller tạo Job bị lỡ; nếu vượt deadline, lần chạy đó có thể bị bỏ qua.
+Illustrative manifest. Configure timezones, deadlines, resource requests/limits, service accounts, secrets, network policies, and observability for production. `startingDeadlineSeconds` bounds how late the controller may start a missed Job; past that deadline, the run may be skipped.
 
-### 5.2. Không tạo hai CronJob độc lập trong lúc chuyển version
+### 5.2. Avoid creating two independent CronJobs during version transitions
 
-Mô hình rủi ro:
+Risky pattern:
 
 ```yaml
-# CronJob cũ
+# Old CronJob
 metadata:
   name: daily-settlement-v1
 spec:
   concurrencyPolicy: Forbid
 ---
-# CronJob mới
+# New CronJob
 metadata:
   name: daily-settlement-v2
 spec:
   concurrencyPolicy: Forbid
 ```
 
-Hai object này có lịch và chính sách concurrency riêng. Cả hai có thể tạo Job lúc 02:00. Đặt cùng schedule và Forbid không tạo mutual exclusion giữa chúng.
+These two objects keep separate schedules and concurrency policies. Both can spawn Jobs at 02:00. Sharing schedules and setting `Forbid` creates no mutual exclusion between them.
 
-Cách an toàn hơn là giữ một CronJob resource ổn định và cập nhật job template sau khi đã xử lý job đang chạy; hoặc dùng hai CronJob tạm thời nhưng có một distributed lock/unique occurrence key dùng chung để ngăn chạy trùng. Không bật hai scheduler độc lập mà không có coordination.
+Safer approaches keep one stable CronJob resource and update its job template once active runs are handled; or temporarily run two CronJobs backed by a shared distributed lock/unique occurrence key to block duplicate runs. Never enable two independent schedulers without coordination.
 
-### 5.3. Suspend khi chuyển giao lịch
+### 5.3. Suspending during schedule handover
 
-Có thể tạm dừng CronJob cũ trước khi bật owner mới:
+Suspend the old CronJob before enabling a new owner:
 
 ```bash
 kubectl patch cronjob daily-settlement -n finance -p "{\"spec\":{\"suspend\":true}}"
@@ -210,23 +210,23 @@ kubectl get cronjob daily-settlement -n finance
 kubectl get jobs -n finance
 ```
 
-Sau khi xác nhận lịch cũ đã dừng phát Job mới và xử lý xong các Job đang chạy theo chính sách, cập nhật image/config của CronJob hiện có hoặc chuyển quyền sang owner mới. Khi xác minh xong mới bỏ suspend.
+After confirming the old schedule stopped spawning new Jobs and handling active Jobs per policy, update the existing CronJob's image/config or transfer ownership to the new owner. Unsuspend only after verification.
 
-Lưu ý: suspend không tự hủy Job đã được tạo. Job đang chạy có thể tiếp tục; phải kiểm tra và drain riêng. Việc bỏ suspend có thể khiến các lần lịch bị lỡ trong khoảng thời gian pause được xử lý theo deadline/controller semantics. Không giả định mọi schedule bị lỡ đều tự chạy đúng một lần.
+Note: suspending does not cancel already-created Jobs. Active Jobs continue running and must be inspected and drained separately. Unsuspending may trigger missed runs from the pause window depending on deadlines and controller semantics. Never assume missed schedules automatically run exactly once.
 
-## 6. Leader election bằng Kubernetes Lease
+## 6. Leader election with Kubernetes Lease
 
-Nếu scheduler chạy trong một Deployment nhiều replica, có thể dùng Kubernetes Lease để bầu một leader. Chỉ leader được phép phát lịch; các replica còn lại standby.
+If a scheduler runs in a multi-replica Deployment, use a Kubernetes Lease to elect one leader. Only the leader schedules jobs; remaining replicas stay on standby.
 
-Lease là một object điều phối có holder identity, thời gian gia hạn và thông tin cập nhật. Một thư viện leader election có thể dùng Lease API để:
+A Lease is a coordination object recording holder identity, renewal timestamps, and transition metadata. Leader election libraries use the Lease API to:
 
-1. Tìm Lease chưa có holder hoặc đã hết hạn.
-2. Thử chiếm quyền bằng update có kiểm soát resourceVersion.
-3. Leader gia hạn lease định kỳ.
-4. Khi mất lease hoặc không gia hạn được, process ngừng hành động leader.
-5. Replica khác có thể giành quyền sau khi lease hết hạn.
+1. Find an unheld or expired Lease.
+2. Attempt acquisition via optimistic concurrency (`resourceVersion`).
+3. Renew the lease periodically while leader.
+4. Halt leader actions upon losing or failing to renew the lease.
+5. Allow another replica to acquire ownership after expiry.
 
-### 6.1. Ví dụ tạo Lease
+### 6.1. Lease creation example
 
 ```yaml
 apiVersion: coordination.k8s.io/v1
@@ -239,11 +239,11 @@ spec:
   leaseDurationSeconds: 30
 ```
 
-Đây là object minh họa; thư viện leader election thường quản lý các trường acquireTime, renewTime, leaseTransitions và holderIdentity. Không tự triển khai thuật toán tranh quyền chỉ bằng một lệnh GET rồi UPDATE không có optimistic concurrency.
+Illustrative object; leader election libraries typically manage `acquireTime`, `renewTime`, `leaseTransitions`, and `holderIdentity`. Never roll a naive GET-then-UPDATE election without optimistic concurrency.
 
-### 6.2. Quyền RBAC tối thiểu
+### 6.2. Least-privilege RBAC
 
-Scheduler service account cần quyền đọc/tạo/cập nhật Lease trong namespace phù hợp. Không cấp quyền quản trị toàn cluster nếu chỉ cần một Lease riêng:
+The scheduler ServiceAccount needs permissions to read/create/update the Lease in its namespace. Never grant cluster-wide admin rights just to manage one Lease:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -275,76 +275,76 @@ roleRef:
   name: scheduler-lease
 ```
 
-Tên namespace, service account và resource cần khớp cluster. Nếu Lease đã được tạo sẵn, có thể thu hẹp quyền create. Kiểm tra RBAC bằng danh tính thực của Pod trước khi triển khai.
+Namespace, ServiceAccount, and resource names must match the cluster. If the Lease is pre-created, `create` permissions can be dropped. Verify RBAC using the Pod's actual identity before deployment.
 
-### 6.3. Lease không tự bảo đảm process cũ đã dừng
+### 6.3. Leases do not automatically stop stale processes
 
-Một process có thể bị pause dài, mất kết nối API server hoặc GC stop-the-world. Lease hết hạn và leader mới được bầu, nhưng process cũ có thể tiếp tục chạy khi nó hoạt động lại.
+A process can experience long pauses, API server disconnects, or stop-the-world GC pauses. Its Lease expires and a new leader is elected, yet the old process resumes executing when it unfreezes.
 
-Vì vậy, ứng dụng phải:
+Therefore, applications must:
 
-- Dừng ngay việc tạo lịch khi mất leadership.
-- Kiểm tra leadership trước mỗi lần phát occurrence.
-- Hủy hoặc dừng tác vụ chưa commit khi mất quyền nếu có thể.
-- Không giả định callback leadership-loss luôn chạy đúng thời điểm.
-- Dùng fencing token ở nơi ghi dữ liệu quan trọng nếu stale leader có thể gây hại.
+- Stop creating schedules immediately upon losing leadership.
+- Re-verify leadership before emitting each occurrence.
+- Cancel or abort uncommitted work upon losing ownership where possible.
+- Never assume leadership-loss callbacks fire on time.
+- Enforce fencing tokens at critical data stores if stale leaders could cause harm.
 
-Lease giúp chọn leader; fencing bảo vệ tài nguyên khỏi leader cũ.
+Leases elect leaders; fencing protects resources from stale leaders.
 
-## 7. Distributed lock và fencing token cho tác vụ độc quyền
+## 7. Distributed locks and fencing tokens for exclusive tasks
 
-Với job cần độc quyền giữa nhiều Pod, cluster hoặc region, dùng lock được lưu ở một hệ thống chia sẻ có tính nguyên tử: database, coordination service hoặc lock service. Cần hiểu failure mode của cơ chế được chọn.
+For jobs requiring exclusivity across Pods, clusters, or regions, store locks in a shared atomic system: databases, coordination services, or lock services. Understand the failure modes of your chosen lock store.
 
-### 7.1. Lock có TTL
+### 7.1. Locks with TTL
 
-Một lock thường có:
+A lock typically holds:
 
-- Lock key xác định phạm vi độc quyền.
-- Owner ID xác định process đang giữ lock.
-- Expiry/lease time để phục hồi khi owner chết.
-- Cơ chế renew khi job còn chạy.
-- Cơ chế release khi hoàn tất.
-- Fencing token hoặc epoch để loại bỏ owner cũ.
+- Lock key defining exclusivity scope.
+- Owner ID identifying the holding process.
+- Expiry/lease time enabling recovery if the owner dies.
+- Renewal mechanism while the job still runs.
+- Release mechanism upon completion.
+- Fencing token or epoch to reject stale owners.
 
-Ví dụ lock key cho kỳ đối soát:
+Example lock key for a reconciliation run:
 
 ```text
 lock_key = "daily-settlement:2026-11-30"
 owner_id = "pod-uid-or-worker-instance"
 ```
 
-Nếu phạm vi là mỗi tenant:
+If scoped per tenant:
 
 ```text
 lock_key = "daily-settlement:" + tenant_id + ":" + business_date
 ```
 
-Không dùng hostname có thể tái sử dụng làm owner identity nếu không kèm ID duy nhất của process/run.
+Do not use reusable hostnames as owner identities without appending a unique process or run ID.
 
-### 7.2. Vì sao TTL đơn thuần chưa đủ?
+### 7.2. Why TTL alone is insufficient
 
-Giả sử worker A giữ lock 30 giây rồi bị pause 60 giây. Lock hết hạn, worker B lấy lock và bắt đầu chạy. Sau đó A hoạt động lại và tiếp tục ghi dữ liệu. Cả A và B cùng thực thi dù hệ thống lock chỉ ghi nhận B là owner.
+Suppose worker A acquires a 30-second lock and pauses for 60 seconds. The lock expires, worker B acquires it and starts running, then A wakes up and resumes writing data. Both A and B execute concurrently even though the lock service lists only B as owner.
 
-Đây là stale owner problem. TTL tự nó không thể buộc một process cũ ngừng chạy.
+This is the stale owner problem. TTLs alone cannot force a frozen process to stop executing.
 
-### 7.3. Fencing token
+### 7.3. Fencing tokens
 
-Fencing token là số epoch tăng đơn điệu mỗi lần cấp quyền mới. Tài nguyên đích chỉ chấp nhận thao tác từ token hiện hành hoặc token lớn hơn token đã thấy.
+A fencing token is an epoch number monotonically incremented on every lock grant. Target storage accepts writes only from the current token or one higher than previously seen.
 
-Ví dụ:
+Example:
 
-- Worker A nhận token 41.
-- A bị pause, lock hết hạn.
-- Worker B nhận token 42.
-- Database/resource ghi nhận token 42.
-- A thức dậy và gửi write với token 41.
-- Resource từ chối write cũ vì token thấp hơn 42.
+- Worker A receives token 41.
+- A pauses and its lock expires.
+- Worker B receives token 42.
+- Database/resource records token 42.
+- A wakes up and sends a write with token 41.
+- Storage rejects the stale write because 41 < 42.
 
-Token phải được kiểm tra ở chính nơi bảo vệ dữ liệu/side effect. Chỉ ghi token trong log hoặc truyền token mà downstream không xác thực thì không tạo fencing thực sự.
+Tokens must be validated directly at the storage/side-effect boundary. Merely logging tokens or passing them without downstream verification provides no true fencing.
 
-### 7.4. Ví dụ bảng lease trong database
+### 7.4. Database lease table example
 
-Một mô hình dữ liệu khái niệm:
+Conceptual data model:
 
 ```sql
 CREATE TABLE task_lease (
@@ -355,51 +355,51 @@ CREATE TABLE task_lease (
 );
 ```
 
-Acquire/renew phải được thực hiện bằng transaction hoặc câu lệnh atomic có điều kiện, kiểm tra lease đã hết hạn hoặc owner hiện tại, đồng thời tăng fencing token khi cấp owner mới. Cú pháp cụ thể phụ thuộc database. Không dùng chuỗi thao tác SELECT rồi INSERT/UPDATE rời rạc mà không có khóa/constraint, vì hai worker có thể cùng nghĩ mình đã lấy lock.
+Acquiring and renewing must run inside transactions or atomic conditional updates verifying expired leases or current ownership while incrementing `fencing_token` on new ownership. Exact syntax varies by database. Never use separate non-atomic SELECT then INSERT/UPDATE calls without locks/constraints, as two workers can both believe they acquired the lock.
 
-Tài nguyên được bảo vệ cần lưu token cao nhất đã chấp nhận và từ chối thao tác với token cũ. Nếu database không thể enforce token trong write path, cân nhắc dùng transaction/advisory lock có phạm vi phù hợp và bảo đảm session giữ lock trong suốt thao tác.
+Protected resources must store the highest accepted token and reject writes carrying lower tokens. If a database cannot enforce tokens on write paths, consider scoped transaction/advisory locks ensuring the holding session persists throughout execution.
 
-### 7.5. PostgreSQL advisory lock
+### 7.5. PostgreSQL advisory locks
 
-Với tác vụ ngắn và mọi worker cùng kết nối một PostgreSQL primary, advisory lock có thể điều phối độc quyền:
+For short tasks where all workers connect to the same PostgreSQL primary, advisory locks can coordinate exclusivity:
 
 ```sql
--- Session-level lock: giữ trên cùng database connection.
+-- Session-level lock: held on the same database connection.
 SELECT pg_try_advisory_lock(742001);
 
--- Chỉ thực hiện tác vụ nếu kết quả là true.
--- Sau khi hoàn tất:
+-- Execute task only if result is true.
+-- After completion:
 SELECT pg_advisory_unlock(742001);
 ```
 
-Advisory lock không tự tạo record công việc và không thay idempotency. Phải giữ đúng connection trong suốt thời gian giữ lock; nếu connection bị đóng, lock được giải phóng. Chọn key không va chạm và thống nhất mapping giữa các version. Với thao tác dài, failover database hoặc connection pool, phải hiểu hành vi lock theo database topology; không dùng một advisory lock session-level rồi trả connection về pool khi chưa unlock.
+Advisory locks do not create job records and do not replace idempotency. Maintain the exact connection throughout lock ownership; closing the connection releases the lock. Choose collision-free keys consistent across versions. For long tasks, database failovers, or connection pools, understand topology behavior; never acquire a session-level advisory lock and return the connection to a pool before unlocking.
 
-## 8. Idempotency và deduplication cho từng lần lịch
+## 8. Idempotency and deduplication per scheduled occurrence
 
-Lock ngăn chạy đồng thời trong một phạm vi, nhưng không giải quyết mọi kiểu chạy lặp. Ví dụ scheduler phát message, không nhận được ACK và phát lại; queue giao message lại sau visibility timeout; worker hoàn thành side effect nhưng crash trước khi ACK.
+Locks prevent concurrent runs within a scope, yet do not prevent every form of repeated execution—for example, a scheduler publishing twice after missing an ACK, queues redelivering after visibility timeouts, or workers crashing post-side-effect pre-ACK.
 
-Vì vậy, mỗi occurrence cần một định danh ổn định.
+Therefore, every occurrence needs a stable identifier.
 
-### 8.1. Tạo occurrence key
+### 8.1. Generating occurrence keys
 
-Một khóa có thể dựa trên tên lịch, thời điểm dự kiến và phạm vi nghiệp vụ:
+Derive keys from schedule name, scheduled timestamp, and business scope:
 
 ```text
 occurrence_key =
   schedule_name + ":" + scheduled_time_utc + ":" + scope_id
 ```
 
-Ví dụ:
+Example:
 
 ```text
 daily-settlement:2026-11-30T19:00:00Z:tenant-42
 ```
 
-Nếu lịch chạy toàn cục, bỏ scope ID. Nếu một lịch chạy theo tenant, tenant ID là thành phần bắt buộc. Chuẩn hóa thời điểm theo UTC hoặc theo business timezone đã định nghĩa; không tạo key từ thời điểm worker thực sự bắt đầu vì retry có thể bắt đầu ở thời điểm khác.
+Omit `scope_id` for global schedules. For per-tenant schedules, tenant ID is mandatory. Normalize timestamps to UTC or a defined business timezone; never build keys from actual worker start times, because retries start at different times.
 
-### 8.2. Unique constraint cho job record
+### 8.2. Unique constraints on job records
 
-Có thể lưu job occurrence trong database với unique key:
+Store job occurrences in a database with a unique key:
 
 ```sql
 CREATE TABLE scheduled_run (
@@ -412,372 +412,372 @@ CREATE TABLE scheduled_run (
 );
 ```
 
-Scheduler cũ và mới có thể cùng thử insert một occurrence. Unique constraint bảo đảm chỉ một record được tạo. Bên nhận conflict đọc record hiện có và không tạo thêm job logic. Cách này chặn duplicate scheduling ở tầng dữ liệu.
+Old and new schedulers may both attempt inserting an occurrence. The unique constraint guarantees only one row succeeds. The loser reads the existing record and creates no duplicate logical job. This blocks duplicate scheduling at the data tier.
 
-### 8.3. Worker claim và side effect idempotent
+### 8.3. Worker claiming and idempotent side effects
 
-Worker cần claim job bằng update có điều kiện hoặc lease. Sau đó mọi side effect cần idempotency key riêng hoặc transactional outbox:
+Workers claim jobs via conditional updates or leases. Thereafter, all side effects require idempotency keys or transactional outboxes:
 
-- Ghi trạng thái job và kết quả trong transaction.
-- Gắn occurrence key vào event.
-- Consumer deduplicate theo event ID.
-- Payment/provider call dùng idempotency key nếu provider hỗ trợ.
-- Không ACK message trước khi trạng thái xử lý được commit.
-- Nếu side effect bên ngoài và DB không cùng transaction, dùng outbox/inbox và reconciliation.
+- Persist job state and results in transactions.
+- Attach occurrence keys to emitted events.
+- Deduplicate consumers by event ID.
+- Pass idempotency keys on payment/provider API calls where supported.
+- Never ACK messages before processing state commits.
+- When external side effects and DB cannot share a transaction, use outbox/inbox patterns and reconciliation.
 
-Không thể giả định hệ thống queue cung cấp exactly-once end-to-end. Thực tế thường là at-least-once; thiết kế idempotent và dedup là lớp bảo vệ cần thiết.
+Never assume queues provide end-to-end exactly-once guarantees. Real systems are typically at-least-once; idempotency and deduplication remain essential safeguards.
 
-### 8.4. Lock và idempotency giải quyết hai vấn đề khác nhau
+### 8.4. Locks and idempotency solve different problems
 
-| Cơ chế | Ngăn điều gì? | Không tự giải quyết |
-|---|---|---|
-| Leader election | Nhiều scheduler cùng phát lịch | Stale leader và duplicate worker |
-| CronJob Forbid | Job chồng lấn trong cùng CronJob | Hai CronJob resource khác nhau |
-| Distributed lock | Hai owner cùng giữ quyền trong một thời điểm | Replay sau crash và stale process nếu thiếu fencing |
-| Fencing token | Owner cũ ghi sau khi mất quyền | Tạo occurrence trùng nếu không có unique key |
-| Unique occurrence key | Hai scheduler tạo cùng lịch | Hai job khác nhau cùng tác động một resource |
-| Idempotency/dedup | Replay cùng thao tác không tạo thêm side effect | Tác vụ khác nhau nhưng xung đột cùng tài nguyên |
+| Mechanism | What it prevents | What it does not solve alone |
+| --- | --- | --- |
+| Leader election | Multiple schedulers emitting simultaneously | Stale leaders and duplicate workers |
+| CronJob `Forbid` | Overlapping Jobs within one CronJob | Two distinct CronJob resources |
+| Distributed lock | Concurrent ownership at a point in time | Crash replays and stale processes lacking fencing |
+| Fencing token | Stale owners writing after losing ownership | Duplicate occurrences without unique keys |
+| Unique occurrence key | Two schedulers creating the same schedule slot | Distinct jobs colliding on the same resource |
+| Idempotency/dedup | Replaying the same action without repeating side effects | Distinct conflicting tasks on shared resources |
 
-Thiết kế tốt kết hợp các lớp phù hợp, không kỳ vọng một lock giải quyết toàn bộ bài toán.
+Good designs layer complementary controls instead of expecting one lock to solve everything.
 
-## 9. Cutover scheduler khi deploy phiên bản mới
+## 9. Scheduler cutover during new version deployments
 
-Chuyển scheduler từ v1 sang v2 cần có thứ tự. Mục tiêu là không có khoảng thời gian cả hai cùng phát lịch và cũng không tạo khoảng trống khiến lịch bị mất mà không được ghi nhận.
+Transitioning schedulers from v1 to v2 requires sequencing. The goal is zero windows where both emit schedules and zero silent gaps skipping schedules.
 
-### 9.1. Mô hình khuyến nghị: scheduler riêng và worker theo version
+### 9.1. Recommended pattern: separate scheduler and versioned workers
 
-Nếu có thể, tách scheduler thành workload riêng:
+Where feasible, isolate schedulers into dedicated workloads:
 
-- Scheduler Deployment/CronJob giữ lịch và tạo occurrence.
-- Worker Deployment xử lý queue.
-- API Deployment không tự khởi động scheduler.
-- Scheduler owner có leader election/unique occurrence.
-- Worker dùng lock/idempotency cho tác vụ độc quyền.
+- Scheduler Deployment/CronJob manages schedules and emits occurrences.
+- Worker Deployment processes queued tasks.
+- API Deployments never start internal schedulers.
+- Scheduler owner uses leader election/unique occurrences.
+- Workers use locks/idempotency for exclusive tasks.
 
-Khi deploy API v2, scheduler không cần nhân đôi theo số API Pod. Khi nâng scheduler, chỉ chuyển owner theo quy trình rõ ràng.
+When deploying API v2, schedulers do not multiply with API Pods. When upgrading schedulers, ownership transfers through an explicit procedure.
 
-### 9.2. Chuyển owner có khoảng overlap được bảo vệ
+### 9.2. Protected overlap handover
 
-Nếu cần chạy scheduler cũ và mới đồng thời để kiểm tra, cả hai chỉ được phép evaluate schedule; việc tạo occurrence phải đi qua unique constraint/idempotency key chung. Không cho hai version tự publish message không có dedup.
+If old and new schedulers must run concurrently for validation, allow both only to evaluate schedules while funneling occurrence creation through shared unique constraints/idempotency keys. Never let both emit un-deduplicated messages.
 
-Một cutover có thể thực hiện:
+Cutover steps:
 
-1. Chuẩn bị v2 ở chế độ scheduler disabled hoặc dry-run.
-2. Kiểm tra schedule calculation của v2 so với v1, chưa phát job thật.
-3. Xác nhận job đang chạy của v1 và chính sách drain.
-4. Tạm dừng scheduler v1 hoặc thu hồi leadership.
-5. Xác minh v1 không còn quyền phát occurrence.
-6. Cấp quyền scheduler cho v2.
-7. V2 phát các occurrence tiếp theo; unique key ngăn phát trùng nếu có retry/overlap.
-8. Quan sát ít nhất một chu kỳ phù hợp.
-9. Chỉ sau khi ổn định mới xóa scheduler v1 và quyền cũ.
+1. Deploy v2 with scheduler disabled or in dry-run mode.
+2. Compare v2 schedule calculations against v1 without firing real jobs.
+3. Audit active v1 jobs and drain policies.
+4. Pause v1 scheduler or revoke leadership.
+5. Confirm v1 no longer holds emission authority.
+6. Grant scheduler authority to v2.
+7. Let v2 emit subsequent occurrences; unique keys prevent duplicates across retries/overlaps.
+8. Observe at least one representative cycle.
+9. Remove v1 scheduler and old permissions only after stability is confirmed.
 
-Nếu yêu cầu không có khoảng trống, có thể dùng leader handoff hoặc shared occurrence store để v2 tiếp tục từ watermark đã ghi. Cần xác định chính xác ranh giới thời gian và xử lý schedule đến hạn trong lúc chuyển giao.
+If zero gaps are mandatory, use leader handoff or a shared occurrence store so v2 resumes from recorded watermarks. Define exact time boundaries and handling for schedules due during handover.
 
-### 9.3. Xử lý job đang chạy của phiên bản cũ
+### 9.3. Handling in-flight jobs from the old version
 
-Không nên kill Pod v1 ngay nếu nó đang xử lý tác vụ không thể gián đoạn. Trước khi dừng:
+Do not kill v1 Pods abruptly while running uninterruptible tasks. Before stopping:
 
-- Ngừng nhận job mới.
-- Chờ job hiện tại hoàn thành trong drain timeout.
-- Nếu không thể hoàn tất, lưu checkpoint và trạng thái resume.
-- Thu hồi lease sau khi xác nhận worker đã dừng hoặc fencing token đã vô hiệu hóa quyền cũ.
-- Bảo đảm v2 tương thích với payload/checkpoint do v1 tạo.
+- Stop pulling new jobs.
+- Wait for active jobs within the drain timeout.
+- If unable to finish, persist checkpoints and resumable state.
+- Revoke leases after confirming workers stopped or fencing tokens invalidated stale authority.
+- Ensure v2 is compatible with payloads/checkpoints created by v1.
 
-Nếu v1 và v2 dùng schema job khác nhau, không để v2 đọc job cũ trước khi có adapter/version compatibility. Có thể duy trì consumer v1 cho message cũ trong thời gian drain, trong khi consumer v2 nhận message mới.
+If v1 and v2 use incompatible job schemas, keep v2 from reading old jobs until adapters/compatibility exist. Maintain v1 consumers for legacy messages during drain while v2 handles new messages.
 
-## 10. Xử lý cron khi dùng Rolling Update, Blue-Green và Canary
+## 10. Handling crons under Rolling Update, Blue-Green, and Canary
 
 ### 10.1. Rolling Update
 
-Trong Rolling Update, Pod cũ và mới có thể cùng tồn tại. Nếu mỗi Pod khởi tạo scheduler:
+During Rolling Updates, old and new Pods coexist. If every Pod starts a scheduler:
 
-- Có thể có nhiều scheduler cùng phát một lịch.
-- Pod mới có thể bắt đầu lịch trước khi Pod cũ bị terminate.
-- Readiness không đồng nghĩa scheduler ownership.
-- maxSurge/maxUnavailable chỉ điều khiển số Pod, không tạo singleton scheduler.
+- Multiple schedulers can fire the same schedule.
+- New Pods may start firing before old Pods terminate.
+- Readiness does not equal scheduler ownership.
+- `maxSurge`/`maxUnavailable` control Pod counts, not singleton scheduling.
 
-Giải pháp:
+Solutions:
 
-- Tách scheduler khỏi Deployment API/worker.
-- Dùng leader election/Lease hoặc shared lock.
-- Chỉ leader phát lịch và kiểm tra quyền trước mỗi occurrence.
-- Dùng unique occurrence key để chống duplicate.
-- Worker drain khi nhận SIGTERM và không nhận job mới khi mất leadership.
+- Separate schedulers from API/worker Deployments.
+- Enforce leader election/Leases or shared locks.
+- Allow only the leader to emit, rechecking authority per occurrence.
+- Enforce unique occurrence keys to block duplicates.
+- Drain workers on SIGTERM and reject new jobs upon losing leadership.
 
-Không đặt logic cron trong startup hook của mọi API replica nếu tác vụ phải chạy duy nhất.
+Never put singleton cron logic inside startup hooks of every API replica.
 
 ### 10.2. Blue-Green
 
-Blue và Green tồn tại đồng thời trong quá trình kiểm thử và cutover. Không bật scheduler ở cả hai môi trường cùng lúc nếu không có coordination chung.
+Blue and Green coexist during verification and cutover. Never enable schedulers in both environments simultaneously without shared coordination.
 
-Một cách an toàn:
+Safe approach:
 
-- Blue là scheduler owner hiện tại.
-- Green deploy với scheduler disabled.
-- Kiểm tra Green bằng dry-run hoặc test schedule trong môi trường riêng.
-- Khi cutover, pause/drain Blue, chuyển leadership/owner sang Green.
-- Xác nhận Green phát occurrence kế tiếp và Blue không còn quyền.
-- Chỉ sau đó mới scale down hoặc xóa Blue.
+- Blue currently owns scheduling.
+- Green deploys with scheduling disabled.
+- Test Green via dry-run or isolated test schedules.
+- At cutover, pause/drain Blue and transfer leadership/ownership to Green.
+- Confirm Green emits the next occurrence and Blue lacks authority.
+- Scale down or delete Blue only afterward.
 
-Nếu Blue và Green cùng chạy worker, worker vẫn cần shared lock/idempotency ở tầng job/resource. Chuyển traffic HTTP không chuyển quyền xử lý queue một cách tự động.
+If Blue and Green both run workers, workers still need shared job/resource locks and idempotency. Shifting HTTP traffic does not automatically shift queue ownership.
 
 ### 10.3. Canary
 
-Canary thường chỉ chuyển một tỷ lệ traffic tới phiên bản mới, nhưng không nên áp dụng tỷ lệ phần trăm cho scheduler. Một lịch toàn cục không có nghĩa 5% scheduler chạy ở v2 và 95% ở v1; cách đó có thể tạo hai lần thực thi hoặc hai loại kết quả.
+Canaries normally route a traffic percentage to new versions, but percentage splits do not apply cleanly to global schedulers. Running 5% of schedulers on v2 and 95% on v1 risks dual runs or split behavior.
 
-Có thể Canary phần logic tính toán bằng shadow/dry-run:
+Canary calculation logic via shadow/dry-run mode:
 
-- v1 thực hiện side effect thật.
-- v2 nhận input tương đương nhưng chỉ tính kết quả dự kiến.
-- So sánh output và metric.
-- Khi đủ điều kiện, chuyển scheduler ownership một lần sang v2.
+- v1 executes real side effects.
+- v2 ingests equivalent inputs and computes expected results only.
+- Compare outputs and metrics.
+- Once verified, perform a clean one-time ownership transfer to v2.
 
-Với job partition theo tenant, có thể chuyển một nhóm tenant sang v2, nhưng mỗi tenant cần một owner rõ ràng và lock key/occurrence key theo tenant. Không để v1 và v2 cùng xử lý một tenant trong cùng thời điểm.
+For tenant-partitioned jobs, migrate a cohort of tenants to v2, giving each tenant one explicit owner and tenant-scoped lock/occurrence keys. Never let v1 and v2 process the same tenant simultaneously.
 
-## 11. Queue worker: ngăn hai version xử lý cùng job
+## 11. Queue workers: preventing two versions from processing the same job
 
-Ngay cả khi chỉ một scheduler phát lịch, worker v1 và v2 có thể cùng subscribe một queue trong Rolling Update. Điều này có thể bình thường nếu cả hai tương thích và queue phân phối mỗi message cho một consumer; tuy nhiên, message có thể được giao lại nếu worker crash hoặc không ACK đúng hạn.
+Even with a single scheduler, v1 and v2 workers may subscribe to the same queue during Rolling Updates. This is fine if both are compatible and the queue dispatches each message to one consumer; however, messages can still redeliver if workers crash or miss ACKs.
 
-### 11.1. Contract tương thích trong giai đoạn mixed-version
+### 11.1. Mixed-version contract compatibility
 
-Trong rollout, queue có thể chứa message do v1 tạo và v2 tạo. Cần:
+During rollouts, queues hold messages from both v1 and v2. Ensure:
 
-- Version hóa payload/schema.
-- Consumer mới đọc được payload cũ trong thời gian hỗ trợ.
-- Producer mới không gửi field bắt buộc mà consumer cũ không hiểu.
-- Retry/DLQ có cùng contract hoặc có adapter.
-- Không đổi semantics của cùng một event type mà không version.
-- Có kế hoạch drain message cũ trước khi xóa consumer v1.
+- Payloads/schemas are versioned.
+- New consumers parse legacy payloads across the support window.
+- New producers avoid required fields old consumers reject.
+- Retries/DLQs share contracts or pass through adapters.
+- Semantics of existing event types never mutate without versioning.
+- Legacy messages drain before retiring v1 consumers.
 
-### 11.2. Graceful shutdown và drain
+### 11.2. Graceful shutdown and drain
 
-Khi Pod worker nhận SIGTERM:
+When a worker Pod receives SIGTERM:
 
-1. Đánh dấu worker không nhận job mới.
-2. Dừng poll/consume hoặc pause partition.
-3. Hoàn tất job hiện tại trong thời hạn grace, hoặc checkpoint trạng thái an toàn.
-4. Commit offset/ACK chỉ sau khi kết quả được ghi bền vững.
-5. Nhả lock/lease nếu còn quyền.
-6. Thoát trước khi terminationGracePeriodSeconds hết hạn.
+1. Mark worker unavailable for new jobs.
+2. Stop polling/consuming or pause partitions.
+3. Finish active jobs within grace limits, or durably checkpoint state.
+4. Commit offsets/ACK only after durable persistence.
+5. Release locks/leases if still held.
+6. Exit before `terminationGracePeriodSeconds` expires.
 
-Nếu job lâu hơn thời gian shutdown, cần checkpoint và resume hoặc tách job thành bước nhỏ. Không ACK message trước khi side effect được commit; cũng không để visibility timeout ngắn hơn thời gian xử lý mà không có heartbeat/extension.
+If jobs outlast shutdown windows, implement checkpoints/resumption or split jobs into smaller steps. Never ACK before committing side effects, and never set visibility timeouts shorter than execution durations without heartbeats/extensions.
 
-### 11.3. Partition ownership và consumer group
+### 11.3. Partition ownership and consumer groups
 
-Với broker hỗ trợ partition, consumer group có thể phân chia partition giữa các worker. Rebalance trong deploy có thể chuyển partition từ v1 sang v2. Cần xử lý:
+With partitioned brokers, consumer groups assign partitions among workers. Deploy rebalances can shift partitions from v1 to v2. Handle:
 
-- Consumer cũ dừng nhận record và commit offset đúng.
-- Worker mới bắt đầu từ offset đã commit.
-- Tác vụ đang xử lý dở không bị thực thi side effect trùng.
-- Job theo key được route cùng partition nếu cần ordering.
-- Fencing/epoch ngăn consumer cũ tiếp tục commit sau khi mất assignment.
+- Old consumers stopping intake and committing valid offsets.
+- New workers resuming from committed offsets.
+- Guarding in-flight work against duplicate side effects.
+- Routing keyed jobs to consistent partitions when ordering matters.
+- Fencing/epochs blocking stale consumers from committing post-revocation.
 
-Consumer group không thay idempotency. Offset commit và side effect ở database không tự nằm trong một transaction nguyên tử trừ khi dùng cơ chế transactional phù hợp.
+Consumer groups do not replace idempotency. Offset commits and database side effects are not atomic together unless appropriate transactional mechanisms apply.
 
-## 12. Xử lý missed schedule, timezone và DST
+## 12. Handling missed schedules, timezones, and DST
 
-Khi pause scheduler để cutover, có thể bỏ lỡ một hoặc nhiều occurrence. Cần xác định policy cho từng lịch:
+Pausing schedulers for cutover can skip one or more occurrences. Define policies per schedule:
 
-- **Skip:** bỏ qua occurrence đã quá hạn.
-- **Catch up once:** chạy một lần để bù trạng thái hiện tại.
-- **Catch up all:** chạy từng occurrence bị lỡ; chỉ phù hợp khi mỗi kỳ phải được xử lý riêng.
-- **Coalesce:** gộp nhiều occurrence bị lỡ thành một lần tổng hợp.
-- **Manual review:** chờ người vận hành quyết định.
+- **Skip:** ignore overdue occurrences.
+- **Catch up once:** run once to bring state current.
+- **Catch up all:** execute every missed slot sequentially; suitable only when each period must run individually.
+- **Coalesce:** merge multiple missed slots into one consolidated run.
+- **Manual review:** await operator decision.
 
-Không để scheduler v2 tự động catch up tất cả lịch bị lỡ nếu v1 cũng đã tạo Job cho các thời điểm đó. Dùng occurrence key và kiểm tra trạng thái đã tồn tại trước khi tạo bù.
+Never let scheduler v2 auto-catch-up missed slots if v1 already created Jobs for them. Check occurrence keys and existing run states before backfilling.
 
-### 12.1. Timezone phải được định nghĩa rõ
+### 12.1. Timezones must be explicit
 
-Cron theo giờ địa phương có thể gặp giờ bị lặp hoặc không tồn tại khi chuyển DST. Hãy xác định:
+Local-time crons can encounter repeated or nonexistent hours across DST transitions. Define:
 
-- Lịch chạy theo UTC hay business timezone.
-- Khi đồng hồ chuyển sang giờ mới, occurrence được skip, chạy một lần hay chạy hai lần.
-- Tên timezone dùng theo IANA, ví dụ Asia/Ho_Chi_Minh.
-- Thời điểm trong occurrence key là UTC instant hay business date.
-- Nếu job là tổng kết ngày, ngày nghiệp vụ được xác định theo timezone nào.
+- Whether schedules run in UTC or a business timezone.
+- During clock shifts, whether occurrences skip, run once, or run twice.
+- Canonical IANA timezone names, e.g., `Asia/Ho_Chi_Minh`.
+- Whether occurrence key timestamps represent UTC instants or business dates.
+- Which timezone defines business dates for daily rollups.
 
-Kubernetes CronJob hỗ trợ trường timezone ở các phiên bản Kubernetes phù hợp; cần xác minh phiên bản cluster và controller. Không dựa vào timezone mặc định của container hoặc node vì chúng có thể khác nhau.
+Kubernetes CronJob supports a `timeZone` field on compatible cluster versions; verify cluster and controller support. Never rely on container or node default timezones, which can vary.
 
-### 12.2. Catch-up có thể gây burst
+### 12.2. Catch-up storms
 
-Sau một khoảng pause dài, nhiều lịch có thể cùng đến hạn. Trước khi resume:
+After prolonged pauses, many schedules become due simultaneously. Before resuming:
 
-- Tính số occurrence bị lỡ.
-- Áp dụng skip/coalesce/catch-up policy.
-- Giới hạn concurrency và rate.
-- Ưu tiên job theo độ quan trọng.
-- Kiểm tra capacity DB và downstream.
-- Dùng idempotency để tránh chạy lại occurrence đã được tạo.
+- Count missed occurrences.
+- Apply skip/coalesce/catch-up policies.
+- Cap concurrency and rate limits.
+- Prioritize critical jobs.
+- Verify database and downstream capacity.
+- Rely on idempotency to avoid rerunning already-created occurrences.
 
-## 13. Observability và bằng chứng không chạy trùng
+## 13. Observability and proof of non-duplication
 
-Cần có metric để chứng minh một occurrence chỉ có một scheduler owner và một lần thực thi có hiệu lực.
+Collect metrics proving each occurrence has one scheduler owner and one effective execution.
 
-### 13.1. Metric và log nên có
+### 13.1. Recommended metrics and logs
 
-- schedule_name và occurrence_key.
-- scheduler version, holder identity và leader epoch.
-- job_id, queue message ID và payload version.
-- worker version, Pod UID và lease/fencing token.
-- scheduled_at, started_at, completed_at.
-- attempt_count, retry_count và execution status.
-- lock acquisition/renewal/release result.
-- duplicate suppressed count.
-- missed schedule và catch-up count.
-- job duration, queue lag và DLQ count.
+- `schedule_name` and `occurrence_key`.
+- Scheduler version, holder identity, and leader epoch.
+- `job_id`, queue message ID, and payload version.
+- Worker version, Pod UID, and lease/fencing token.
+- `scheduled_at`, `started_at`, `completed_at`.
+- `attempt_count`, `retry_count`, and execution status.
+- Lock acquisition/renewal/release outcomes.
+- Duplicate suppressed count.
+- Missed schedule and catch-up counts.
+- Job duration, queue lag, and DLQ counts.
 
-Không đưa PII hoặc payload nhạy cảm vào metric label. Dùng schedule name/version/status làm label có cardinality thấp; occurrence key chi tiết lưu trong log/event có kiểm soát.
+Never put PII or sensitive payloads into metric labels. Keep low-cardinality labels like schedule name/version/status on metrics; store granular occurrence keys in controlled logs/events.
 
-### 13.2. Dashboard cần trả lời
+### 13.2. Questions dashboards must answer
 
-1. Hiện ai là scheduler owner?
-2. Có bao nhiêu scheduler process đang active và version nào?
-3. Occurrence gần nhất có bao nhiêu job record?
-4. Có job nào cùng occurrence key chạy đồng thời?
-5. Worker v1 còn xử lý job mới hay chỉ drain job cũ?
-6. Lock/Lease có renewal thất bại hoặc takeover không?
-7. Có message bị redeliver, retry hoặc DLQ không?
-8. Schedule nào bị lỡ trong quá trình deploy?
-9. Có side effect trùng hoặc dedup nào bị kích hoạt?
+1. Who currently owns scheduling?
+2. How many scheduler processes are active and on which versions?
+3. How many job records exist for the latest occurrence?
+4. Are any jobs sharing the same occurrence key running concurrently?
+5. Are v1 workers still taking new jobs or merely draining old ones?
+6. Have locks/Leases suffered renewal failures or takeovers?
+7. Are messages redelivering, retrying, or entering DLQs?
+8. Which schedules were missed during deployment?
+9. Were any duplicate side effects or deduplication hits triggered?
 
-### 13.3. Alert gợi ý
+### 13.3. Suggested alerts
 
-- Hai scheduler owner cùng phát một schedule scope.
-- Duplicate occurrence bị chặn tăng bất thường.
-- Lease renew thất bại liên tục hoặc leadership flap.
-- Job chạy lâu hơn deadline.
-- Lock contention tăng hoặc lock hết hạn khi job còn chạy.
-- Queue lag/DLQ tăng.
-- Job occurrence không được tạo trong thời gian mong đợi.
-- Một schedule bị phát nhiều lần trong cùng kỳ.
-- Worker cũ tiếp tục ghi sau khi epoch mới được cấp.
+- Two scheduler owners emitting for the same schedule scope.
+- Abnormal spike in suppressed duplicate occurrences.
+- Repeated Lease renewal failures or leadership flapping.
+- Jobs exceeding runtime deadlines.
+- Rising lock contention or leases expiring mid-run.
+- Rising queue lag or DLQ counts.
+- Expected job occurrences missing past deadline.
+- Single schedule emitted multiple times in the same slot.
+- Stale workers attempting writes after a new epoch was issued.
 
-## 14. Runbook chuyển scheduler an toàn khi deploy
+## 14. Runbook for safe scheduler handover during deployments
 
-**Bối cảnh:** Service settlement v1 đang chạy một scheduler Deployment có ba replica. v2 thay đổi logic tổng kết và sẽ được deploy bằng Rolling Update. Tác vụ phải chạy đúng một lần cho mỗi business date.
+**Context:** settlement service v1 runs a 3-replica scheduler Deployment. v2 alters rollup logic and deploys via Rolling Update. The task must run strictly once per business date.
 
-### Giai đoạn 1 — Chuẩn bị
+### Phase 1 — Prepare
 
-1. Xác nhận schedule name, timezone và occurrence key format.
-2. Kiểm tra v1/v2 có dùng chung lock key và occurrence store không.
-3. Kiểm tra job đang chạy, queue backlog và retry.
-4. Deploy v2 với scheduler disabled hoặc standby mode.
-5. So sánh schedule calculation v2 với v1 bằng dry-run.
-6. Xác nhận worker v2 đọc được job payload cũ.
+1. Verify schedule name, timezone, and occurrence key format.
+2. Confirm v1 and v2 share identical lock keys and occurrence stores.
+3. Inspect running jobs, queue backlogs, and retries.
+4. Deploy v2 with scheduling disabled or in standby mode.
+5. Validate v2 schedule calculations against v1 via dry-run.
+6. Verify v2 workers can read old job payloads.
 
-### Giai đoạn 2 — Drain và chuyển ownership
+### Phase 2 — Drain and transfer ownership
 
-1. Yêu cầu v1 ngừng tạo occurrence mới.
-2. Chờ hoặc checkpoint các job v1 đang chạy.
-3. Thu hồi leadership hoặc chờ lease chuyển giao có kiểm soát.
-4. Xác minh v1 không còn holder/quyền ghi.
-5. Cấp leadership cho v2.
-6. Kiểm tra epoch/fencing token mới.
-7. Cho v2 phát occurrence kế tiếp qua unique occurrence store.
+1. Instruct v1 to stop creating new occurrences.
+2. Wait for or checkpoint active v1 jobs.
+3. Revoke leadership or perform controlled Lease handover.
+4. Confirm v1 no longer holds write authority.
+5. Grant leadership to v2.
+6. Verify the new epoch/fencing token.
+7. Let v2 emit the next occurrence through the unique occurrence store.
 
-### Giai đoạn 3 — Xác minh
+### Phase 3 — Verify
 
-1. Kiểm tra chỉ một job record tồn tại cho business date.
-2. Kiểm tra chỉ một worker claim job độc quyền.
-3. Xác minh side effect dùng occurrence key làm idempotency key.
-4. Quan sát job hoàn tất và đối soát kết quả.
-5. Giữ v1 ở trạng thái standby trong thời gian rollback window nhưng không có quyền phát lịch.
+1. Confirm only one job record exists for the business date.
+2. Confirm only one worker exclusively claims the job.
+3. Verify side effects use the occurrence key as their idempotency key.
+4. Watch job completion and reconcile results.
+5. Keep v1 in standby during the rollback window without emission rights.
 
-### Giai đoạn 4 — Rollback nếu v2 lỗi
+### Phase 4 — Rollback if v2 fails
 
-1. Dừng scheduler v2 và thu hồi leadership.
-2. Drain hoặc checkpoint job v2 đang chạy.
-3. Xác minh v2 không còn quyền ghi.
-4. Chuyển leadership về v1 hoặc một phiên bản đã biết tốt.
-5. Đọc trạng thái occurrence đã tạo; không phát lại occurrence đã completed.
-6. Reprocess job lỗi bằng cùng occurrence key nếu semantics cho phép.
-7. Đối soát side effect trước khi mở lịch tiếp theo.
+1. Stop scheduler v2 and revoke its leadership.
+2. Drain or checkpoint running v2 jobs.
+3. Confirm v2 holds no remaining write authority.
+4. Restore leadership to v1 or a known-good version.
+5. Inspect created occurrence states; never re-emit completed occurrences.
+6. Reprocess failed jobs using the same occurrence key if semantics allow.
+7. Reconcile side effects before enabling the next scheduled slot.
 
-Không chỉ scale v2 về 0 rồi scale v1 lên nếu chưa kiểm tra lock/lease và job đang chạy. Pod có thể bị kill giữa side effect và ACK, khiến job được giao lại.
+Never blindly scale v2 to 0 and scale v1 up without inspecting locks/leases and active jobs. Pods killed between side effects and ACK can trigger job redelivery.
 
-## 15. Bài thực hành: triển khai cron độc quyền qua Rolling Update
+## 15. Practice exercise: rolling out an exclusive cron across Rolling Update
 
-**Bối cảnh:** Dịch vụ billing chạy ba replica. Mỗi replica hiện tự khởi chạy cron lúc 01:00 để tổng hợp usage theo tenant và tạo invoice draft. Release v2 thay đổi thuật toán tính usage. Đội muốn triển khai Rolling Update với maxSurge=1 và maxUnavailable=0.
+**Context:** a billing service runs three replicas. Currently every replica starts an internal 01:00 cron to aggregate tenant usage and draft invoices. Release v2 changes the usage algorithm. The team plans a Rolling Update with `maxSurge=1` and `maxUnavailable=0`.
 
-### Nhiệm vụ
+### Tasks
 
-1. Phân tích vì sao ba replica v1 đã có nguy cơ phát cùng cron, và v2 có thể làm số scheduler tăng trong lúc rollout.
-2. Tách scheduler khỏi API/worker hoặc thiết kế leader election.
-3. Xác định lock scope: global, tenant hay tenant + business date.
-4. Thiết kế occurrence key duy nhất cho mỗi tenant và kỳ billing.
-5. Tạo job record có unique constraint và worker claim atomically.
-6. Cấu hình Kubernetes Lease hoặc database lock; xác định lease duration, renew và fencing.
-7. Bảo đảm worker v1/v2 đọc được payload trong giai đoạn mixed-version.
-8. Thiết kế graceful drain khi Pod nhận SIGTERM.
-9. Định nghĩa policy missed schedule và catch-up sau khi pause lịch.
-10. Mô phỏng v1 mất kết nối sau khi giữ lock nhưng vẫn tiếp tục chạy; chứng minh fencing chặn stale writer.
-11. Mô phỏng worker crash sau khi tạo invoice draft nhưng trước ACK; chứng minh idempotency không tạo invoice thứ hai.
-12. Deploy v2 standby, chuyển scheduler ownership, kiểm tra một occurrence và rollback về v1.
-13. Thu thập metric chứng minh không có hai owner hoặc hai side effect cho cùng occurrence.
+1. Analyze why three v1 replicas already risk duplicate crons and how v2 increases scheduler count during rollout.
+2. Separate the scheduler from API/workers or design leader election.
+3. Define lock scope: global, tenant, or tenant + business date.
+4. Design a unique occurrence key per tenant and billing period.
+5. Create job records with unique constraints and atomic worker claims.
+6. Configure Kubernetes Lease or database locks; define lease duration, renewal, and fencing.
+7. Ensure v1/v2 workers read payloads during mixed-version overlap.
+8. Design graceful draining on SIGTERM.
+9. Define missed-schedule and catch-up policies after schedule pauses.
+10. Simulate v1 losing connectivity while holding a lock and resuming writes; prove fencing blocks the stale writer.
+11. Simulate a worker crashing after drafting an invoice but before ACK; prove idempotency prevents a second invoice.
+12. Deploy v2 in standby, transfer scheduler ownership, verify one occurrence, and roll back to v1.
+13. Collect metrics proving zero dual owners or duplicate side effects per occurrence.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Tình huống | Kết quả mong đợi | Bằng chứng |
-|---|---|---|
-| Ba Pod v1 cùng khởi động | Chỉ leader phát occurrence | Lease holder/leader metric |
-| Pod v2 xuất hiện trong Rolling Update | Không phát lịch khi chưa có ownership | Scheduler mode và audit |
-| v1/v2 cùng thử tạo occurrence | Chỉ một record được insert | Unique constraint |
-| Lease hết hạn, worker cũ hoạt động lại | Write với fencing token cũ bị từ chối | DB/resource audit |
-| Queue giao lại message | Job không tạo side effect trùng | Idempotency record |
-| Worker nhận SIGTERM | Ngừng nhận job mới và drain/checkpoint | Shutdown log |
-| Scheduler pause qua một kỳ | Missed occurrence theo đúng policy | Schedule ledger |
-| Rollback về v1 | Không chạy lại occurrence đã completed | Job status và occurrence key |
+| Scenario | Expected result | Evidence |
+| --- | --- | --- |
+| Three v1 Pods start together | Only leader emits occurrence | Lease holder/leader metrics |
+| Pod v2 appears in Rolling Update | Emits nothing without ownership | Scheduler mode and audit logs |
+| v1/v2 race to create occurrence | Only one row inserted | Unique constraint |
+| Lease expires, old worker resumes | Writes with old fencing token rejected | DB/resource audit logs |
+| Queue redelivers message | Job creates no duplicate side effects | Idempotency records |
+| Worker receives SIGTERM | Stops new jobs and drains/checkpoints | Shutdown logs |
+| Scheduler paused across slot | Missed occurrence follows policy | Schedule ledger |
+| Rollback to v1 | Completed occurrences never rerun | Job statuses and occurrence keys |
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Vì sao CronJob Forbid không ngăn hai CronJob v1/v2 chạy cùng giờ?**  
-   *Forbid chỉ áp dụng giữa các Job do cùng một CronJob resource tạo ra; hai resource khác nhau không chia sẻ trạng thái concurrency.*
+1. **Why does CronJob `Forbid` not prevent separate v1/v2 CronJobs from running at the same time?**  
+   *`Forbid` only coordinates Jobs spawned by the same CronJob resource; distinct resources do not share concurrency state.*
 
-2. **Leader election có bảo đảm process cũ đã dừng không?**  
-   *Không. Process cũ có thể bị pause và tiếp tục sau khi lease hết hạn; cần fencing tại tài nguyên được bảo vệ.*
+2. **Does leader election guarantee the old process has stopped?**  
+   *No. A paused old process can wake up after lease expiry; fencing is required at protected resources.*
 
-3. **Lock có thay idempotency không?**  
-   *Không. Lock điều phối quyền chạy đồng thời; idempotency xử lý replay, retry và crash sau side effect.*
+3. **Do locks replace idempotency?**  
+   *No. Locks coordinate concurrent execution; idempotency handles replays, retries, and crashes after side effects.*
 
-4. **Tại sao phải dùng occurrence key thay cho thời điểm bắt đầu thực tế?**  
-   *Retry có thể bắt đầu ở thời điểm khác; scheduled occurrence key giữ cùng định danh cho một lần lịch logic.*
+4. **Why use scheduled occurrence keys instead of actual execution start times?**  
+   *Retries start at different times; scheduled occurrence keys keep a stable identity for the logical schedule slot.*
 
-5. **Có nên bật cron ở cả Blue và Green để so sánh?**  
-   *Chỉ khi bản shadow không phát side effect hoặc cả hai dùng cơ chế coordination/dedup chung đã kiểm chứng. Thông thường chỉ một môi trường giữ scheduler ownership.*
+5. **Should crons run simultaneously in both Blue and Green for comparison?**  
+   *Only if shadow runs emit zero side effects or both share verified coordination/dedup. Typically only one environment holds scheduler ownership.*
 
-6. **Khi nào được xóa scheduler v1?**  
-   *Sau khi v2 đã nhận ownership, chạy ổn qua chu kỳ đại diện, các job v1 đã drain và rollback window không còn yêu cầu giữ owner cũ.*
+6. **When is it safe to delete scheduler v1?**  
+   *After v2 assumes ownership, completes representative cycles cleanly, v1 jobs finish draining, and the rollback window closes.*
 
-## 16. Checklist trước khi deploy scheduler/worker
+## 16. Pre-deployment checklist for schedulers and workers
 
 **Scheduler ownership**
 
-- [ ] Scheduler được tách khỏi mọi API replica hoặc có leader election.
-- [ ] Chỉ một owner được phép phát lịch cho mỗi scope.
-- [ ] Leader mất quyền phải ngừng phát occurrence ngay.
-- [ ] CronJob resource không bị nhân đôi giữa version/Blue-Green.
-- [ ] Timezone, business date và missed-run policy được định nghĩa.
-- [ ] Có ledger/unique key để phát hiện occurrence trùng.
+- [ ] Schedulers are separated from API replicas or protected by leader election.
+- [ ] Only one owner may emit schedules per scope.
+- [ ] Leaders losing ownership halt occurrence emission immediately.
+- [ ] CronJob resources are never duplicated across versions or Blue-Green.
+- [ ] Timezones, business dates, and missed-run policies are explicitly defined.
+- [ ] Ledgers/unique keys catch duplicate occurrences.
 
-**Lock và thực thi**
+**Locks and execution**
 
-- [ ] Lock key phản ánh đúng phạm vi global/tenant/resource/partition.
-- [ ] Lock có TTL/renewal và xử lý crash.
-- [ ] Tài nguyên ghi có kiểm tra fencing token nếu stale owner có thể gây hại.
-- [ ] Worker claim job atomically.
-- [ ] Side effect có idempotency key hoặc deduplication.
-- [ ] Queue redelivery, retry và DLQ được xử lý.
-- [ ] Worker cũ/new tương thích payload trong thời gian mixed-version.
+- [ ] Lock keys match global/tenant/resource/partition scope accurately.
+- [ ] Locks implement TTLs/renewals and crash recovery.
+- [ ] Write targets validate fencing tokens if stale owners pose harm.
+- [ ] Workers claim jobs atomically.
+- [ ] Side effects carry idempotency keys or deduplication.
+- [ ] Queue redeliveries, retries, and DLQs are handled.
+- [ ] Old and new workers maintain payload compatibility during mixed-version overlap.
 
-**Deploy và rollback**
+**Deployment and rollback**
 
-- [ ] Scheduler phiên bản mới ở standby/dry-run trước cutover.
-- [ ] Job đang chạy được drain hoặc checkpoint.
-- [ ] Ownership được thu hồi/cấp theo thứ tự và có audit.
-- [ ] Không có khoảng thời gian hai owner cùng được phép phát lịch.
-- [ ] Missed schedule được catch up/skip/coalesce theo policy.
-- [ ] Rollback không phát lại occurrence đã hoàn thành.
-- [ ] Có metric xác nhận owner, duplicate suppression và side effect.
+- [ ] New scheduler version starts in standby/dry-run prior to cutover.
+- [ ] Active jobs drain or checkpoint.
+- [ ] Ownership is revoked/granted sequentially with audit trails.
+- [ ] Zero windows exist where two owners may emit schedules concurrently.
+- [ ] Missed schedules catch up, skip, or coalesce per policy.
+- [ ] Rollbacks never re-emit already-completed occurrences.
+- [ ] Metrics confirm ownership, duplicate suppression, and side effects.
 
-**Kết luận:** tránh hai phiên bản cùng chạy cron hoặc singleton task cần kiểm soát cả việc phát lịch lẫn việc thực thi job. Kubernetes CronJob với Forbid chỉ ngăn Job chồng lấn trong cùng một CronJob resource; nó không khóa hai resource v1/v2. Leader election hoặc distributed lock xác định owner, fencing token ngăn stale process tiếp tục ghi, còn unique occurrence key và idempotency bảo vệ trước retry/redelivery. Khi deploy, hãy đưa phiên bản mới vào standby, drain phiên bản cũ, chuyển ownership có kiểm chứng rồi mới bật lịch mới.
+**Conclusion:** preventing two versions from running the same cron or exclusive task requires controlling both scheduling and execution. Kubernetes CronJob `Forbid` stops overlaps only within a single CronJob resource; it does not coordinate separate v1/v2 resources. Leader election or distributed locks designate owners, fencing tokens block stale writers, and unique occurrence keys plus idempotency guard against retries and redeliveries. During deployment, bring new versions up in standby, drain old versions, perform verified ownership handover, and only then enable the new schedule.

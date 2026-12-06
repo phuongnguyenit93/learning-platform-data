@@ -1,24 +1,24 @@
-# Truy vấn đa hình và phạm vi entity được trả về
+# Polymorphic Queries and Scope of Returned Entities
 
-Trong lập trình hướng đối tượng, **đa hình** (*polymorphism*) cho phép một biến được khai báo theo kiểu cha nhưng chứa một đối tượng thuộc lớp con. JPA áp dụng nguyên lý tương tự cho **entity inheritance**: khi truy vấn một entity ở cấp cha trong hệ phân cấp kế thừa, kết quả có thể bao gồm các entity thuộc **mọi lớp con được ánh xạ** của nó.
+In object-oriented programming, **polymorphism** allows a variable declared with a parent type to hold an object belonging to a subclass. JPA applies the same principle to **entity inheritance**: when querying an entity at a parent level in an inheritance hierarchy, the result can include entities belonging to **all of its mapped subclasses**.
 
-Điều này rất khác với việc chỉ đọc các hàng lưu trực tiếp trong một bảng tên giống entity cha. Một câu JPQL như `select p from Payment p` có thể trả về `CardPayment`, `BankTransferPayment` và các entity thuộc nhánh kế thừa khác. Tập kết quả phụ thuộc vào **kiểu entity được chọn làm gốc truy vấn**, **các nhánh kế thừa được JPA quản lý**, và **điều kiện lọc kiểu** như `TYPE` hoặc `TREAT`.
+This is very different from merely reading rows stored directly in a table named after the parent entity. A JPQL query such as `select p from Payment p` can return `CardPayment`, `BankTransferPayment`, and entities from other inheritance branches. The result set depends on the **entity type chosen as the query root**, **the inheritance branches managed by JPA**, and **type filter conditions** such as `TYPE` or `TREAT`.
 
-Hiểu phạm vi đa hình giúp giải quyết những câu hỏi thực tế:
+Understanding polymorphic scope helps answer practical questions:
 
-- Nếu `Payment` là lớp `abstract`, truy vấn `Payment` có trả kết quả không?
-- Truy vấn `CardPayment` có lấy cả `BankTransferPayment` không?
-- Muốn chỉ lấy một loại thanh toán, dùng `TYPE(p)` hay `TREAT`?
-- `@MappedSuperclass` có thể đứng sau `FROM` trong JPQL không?
-- Các chiến lược `SINGLE_TABLE`, `JOINED` và `TABLE_PER_CLASS` ảnh hưởng thế nào tới SQL mà **không làm đổi ngữ nghĩa kiểu trả về**?
-- `TypedQuery<Payment>` có bảo đảm mọi instance thực tế có class đúng bằng `Payment` không?
-- Khi chỉ cần tổng hợp hoặc dữ liệu API, có nên trả nguyên một hệ phân cấp entity không?
+- If `Payment` is an `abstract` class, does querying `Payment` return results?
+- Does querying `CardPayment` also fetch `BankTransferPayment`?
+- To fetch only one payment type, use `TYPE(p)` or `TREAT`?
+- Can `@MappedSuperclass` appear after `FROM` in JPQL?
+- How do `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS` affect SQL without **changing the semantics of the returned types**?
+- Does `TypedQuery<Payment>` guarantee that every actual instance has exact class `Payment`?
+- When only aggregates or API data are needed, should an entire entity hierarchy be returned?
 
-Bài học sẽ xây dựng mô hình kế thừa cụ thể, truy vấn bằng JPQL/Criteria API, phân tích giới hạn phạm vi, rồi mở rộng sang association, hiệu năng, phân trang và những lỗi thường gặp.
+This lesson builds a concrete inheritance model, queries using JPQL/Criteria API, analyzes scope boundaries, and then extends to associations, performance, pagination, and common pitfalls.
 
-## 1. Đa hình trong Java và đa hình trong truy vấn JPA
+## 1. Polymorphism in Java and polymorphism in JPA queries
 
-Xét mô hình nghiệp vụ thanh toán:
+Consider a payment domain model:
 
 ```text
                       Payment
@@ -29,16 +29,16 @@ Xét mô hình nghiệp vụ thanh toán:
               (entity)              (entity)
 ```
 
-Trong Java:
+In Java:
 
 ```java
 Payment first = new CardPayment(/* ... */);
 Payment second = new BankTransferPayment(/* ... */);
 ```
 
-Biến `first` và `second` đều có kiểu khai báo `Payment`, nhưng object thực tế thuộc hai subclass khác nhau. Nếu gọi một phương thức đa hình được override, Java chọn hành vi theo object tương ứng.
+Variables `first` and `second` both have declared type `Payment`, while the actual objects belong to two different subclasses. If an overridden polymorphic method is called, Java selects behavior according to the corresponding object.
 
-Trong JPA, khi `Payment` được khai báo `@Entity` và hai subclass được ánh xạ thành entity, **một truy vấn bắt đầu từ `Payment` mặc định bao gồm cả hierarchy**:
+In JPA, when `Payment` is annotated with `@Entity` and both subclasses are mapped as entities, **a query starting from `Payment` includes the entire hierarchy by default**:
 
 ```java
 List<Payment> payments = em.createQuery(
@@ -48,19 +48,19 @@ List<Payment> payments = em.createQuery(
     .getResultList();
 ```
 
-Kết quả có thể gồm những instance của `CardPayment` và `BankTransferPayment`. Không cần viết `UNION` trong JPQL hay chạy hai truy vấn riêng chỉ để biểu diễn tập kết quả đa hình.
+The results can contain instances of `CardPayment` and `BankTransferPayment`. There is no need to write `UNION` in JPQL or run two separate queries just to express a polymorphic result set.
 
-### Đa hình không có nghĩa “mọi entity trong ứng dụng”
+### Polymorphism does not mean "every entity in the application"
 
-`FROM Payment p` chọn **entity `Payment` và những subtype được ánh xạ trong hierarchy của nó**. Nó không tự lấy `Customer`, `Invoice` hoặc mọi entity cùng triển khai một Java interface nào đó nhưng **không thuộc hierarchy entity tương ứng**.
+`FROM Payment p` selects **entity `Payment` and its mapped subtypes within its hierarchy**. It does not automatically fetch `Customer`, `Invoice`, or every entity implementing some Java interface that **does not belong to the corresponding entity hierarchy**.
 
-Một truy vấn đa hình luôn có một **phạm vi kiểu** rõ ràng. Phạm vi này có thể được mở rộng bằng cách chọn entity cha cao hơn hoặc thu hẹp bằng cách chọn entity con/đặt điều kiện kiểu.
+A polymorphic query always has an explicit **type scope**. This scope can be broadened by picking a higher parent entity or narrowed by picking a child entity or adding a type condition.
 
-## 2. Mô hình ví dụ: `Payment`, `CardPayment`, `BankTransferPayment`
+## 2. Example model: `Payment`, `CardPayment`, `BankTransferPayment`
 
-Ta sử dụng namespace `jakarta.persistence` và một hierarchy có chiến lược `SINGLE_TABLE` để làm ví dụ ban đầu. Những truy vấn JPQL bên dưới về cơ bản vẫn có ngữ nghĩa đa hình tương ứng khi đổi sang `JOINED` hoặc `TABLE_PER_CLASS`; khác biệt quan trọng nằm ở cách provider tạo SQL.
+We use the `jakarta.persistence` namespace and a hierarchy with the `SINGLE_TABLE` strategy as our initial example. The JPQL queries below fundamentally retain equivalent polymorphic semantics when switched to `JOINED` or `TABLE_PER_CLASS`; the major difference lies in how the provider generates SQL.
 
-### 2.1. Entity gốc trừu tượng
+### 2.1. Abstract root entity
 
 ```java
 package example.billing.domain;
@@ -94,7 +94,7 @@ public abstract class Payment {
     private BigDecimal amount;
 
     protected Payment() {
-        // JPA provider dùng khi tạo entity từ hàng dữ liệu.
+        // Used by the JPA provider when instantiating entities from data rows.
     }
 
     protected Payment(BigDecimal amount) {
@@ -116,15 +116,15 @@ public abstract class Payment {
 }
 ```
 
-Các điểm then chốt:
+Key points:
 
-1. `Payment` có `@Entity` nên là **một entity type có thể truy vấn bằng JPQL**, dù Java class là `abstract`.
-2. `@Inheritance` khai báo chiến lược lưu hierarchy; ở đây là một bảng cho cả hierarchy.
-3. `@DiscriminatorColumn` chỉ định cột giúp provider phân biệt kiểu cụ thể của từng row trong `SINGLE_TABLE`.
-4. `id` và `amount` là persistent attributes chung của các subclass.
-5. Vì lớp `Payment` là `abstract`, ứng dụng không thể tạo một instance `Payment` thuần bằng `new Payment(...)`, nhưng vẫn có thể **truy vấn entity `Payment`** để nhận các subclass.
+1. `Payment` has `@Entity`, so it is **an entity type queryable with JPQL**, even though the Java class is `abstract`.
+2. `@Inheritance` declares the hierarchy's storage strategy; here it is one table for the entire hierarchy.
+3. `@DiscriminatorColumn` specifies the column helping the provider distinguish the concrete type of each row in `SINGLE_TABLE`.
+4. `id` and `amount` are shared persistent attributes across subclasses.
+5. Since `Payment` is `abstract`, the application cannot instantiate a pure `Payment` instance with `new Payment(...)`, yet it can still **query entity `Payment`** to receive subclasses.
 
-### 2.2. Subclass thanh toán thẻ
+### 2.2. Card payment subclass
 
 ```java
 package example.billing.domain;
@@ -162,9 +162,9 @@ public class CardPayment extends Payment {
 }
 ```
 
-`CardPayment` **kế thừa** ID và amount từ `Payment`, đồng thời bổ sung `lastFourDigits`.
+`CardPayment` **inherits** ID and amount from `Payment`, while adding `lastFourDigits`.
 
-### 2.3. Subclass chuyển khoản
+### 2.3. Bank transfer subclass
 
 ```java
 package example.billing.domain;
@@ -202,9 +202,9 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-### 2.4. Hình dạng dữ liệu với `SINGLE_TABLE`
+### 2.4. Data shape with `SINGLE_TABLE`
 
-Một bảng minh họa:
+An illustrative table:
 
 ```text
 payments
@@ -217,9 +217,9 @@ payments
 +----+---------------+----------+----------------+----------------+
 ```
 
-Mỗi hàng là một entity cụ thể. Cột `payment_kind` cung cấp thông tin phân biệt kiểu. Các cột chỉ dùng cho một subclass có thể null đối với những row thuộc subclass khác. Vì vậy, với `SINGLE_TABLE`, không nên khai báo `NOT NULL` ở database cho cột chỉ thuộc một subclass mà mọi subtype khác cần để null, trừ khi có constraint theo điều kiện discriminator phù hợp.
+Each row is a concrete entity. The `payment_kind` column provides type-discrimination info. Columns used by only one subclass can be null on rows belonging to other subclasses. Therefore, with `SINGLE_TABLE`, you should not declare `NOT NULL` in the database for a column belonging only to one subclass that all other subtypes need to leave null, unless appropriate discriminator-conditional constraints exist.
 
-## 3. Truy vấn polymorphic mặc định bắt đầu từ entity cha
+## 3. Default polymorphic queries start from the parent entity
 
 JPQL:
 
@@ -231,7 +231,7 @@ List<Payment> payments = em.createQuery(
     .getResultList();
 ```
 
-Nếu database có ba hàng như ví dụ, kết quả logic sẽ là:
+If the database has three rows as in the example, the logical result is:
 
 ```text
 payments[0] -> CardPayment        (id = 10)
@@ -239,7 +239,7 @@ payments[1] -> BankTransferPayment (id = 11)
 payments[2] -> CardPayment        (id = 12)
 ```
 
-Trong một persistence context, JPA dựng instance của **entity class phù hợp** với row. Mặc dù biến kết quả có kiểu khai báo `Payment`, object thực tế có thể thuộc subclass tương ứng.
+Within a persistence context, JPA constructs an instance of the **matching entity class** for each row. Even though the result variable has declared type `Payment`, the actual object can belong to the corresponding subclass.
 
 ```java
 for (Payment p : payments) {
@@ -249,13 +249,13 @@ for (Payment p : payments) {
 }
 ```
 
-Phương thức `describeChannel()` được gọi theo đa hình Java. `CardPayment` và `BankTransferPayment` triển khai hành vi khác nhau mà vòng lặp không cần ép kiểu chỉ để gọi hành vi chung.
+The `describeChannel()` method is invoked via Java polymorphism. `CardPayment` and `BankTransferPayment` implement different behaviors without the loop needing to cast just to invoke shared behavior.
 
-### 3.1. Abstract entity có thể làm query root
+### 3.1. An abstract entity can serve as a query root
 
-Câu hỏi thường gặp: “`Payment` là abstract thì bảng nào chứa các `Payment` được truy vấn?”
+A frequent question: "If `Payment` is abstract, which table holds the queried `Payment`s?"
 
-Điều JPA cần không phải là có thể gọi `new Payment()`, mà là `Payment` là một **entity type** trong persistence unit. Do đó:
+What JPA needs is not the ability to call `new Payment()`, but for `Payment` to be an **entity type** in the persistence unit. Hence:
 
 ```java
 @Entity
@@ -264,18 +264,18 @@ public abstract class Payment {
 }
 ```
 
-vẫn là một JPQL root hợp lệ:
+is still a valid JPQL root:
 
 ```sql
--- Minh họa ý nghĩa; đây không phải JPQL.
+-- Illustrates meaning; this is not JPQL.
 SELECT ... FROM payments WHERE ...;
 ```
 
-Ở `SINGLE_TABLE`, provider đọc từ bảng chung và dùng discriminator để tạo subclass. Với `JOINED` và `TABLE_PER_CLASS`, SQL thực tế có thể phức tạp hơn.
+In `SINGLE_TABLE`, the provider reads from the shared table and uses the discriminator to instantiate subclasses. With `JOINED` and `TABLE_PER_CLASS`, the actual SQL can be more complex.
 
-**Vì `Payment` là abstract, kết quả sẽ không chứa một instance trực tiếp của `Payment`.** Nếu Payment là class cụ thể được ánh xạ, query root cũng có thể bao gồm các entity trực tiếp thuộc Payment bên cạnh subclass.
+**Because `Payment` is abstract, results will not contain a direct instance of `Payment`.** If Payment were a mapped concrete class, root queries could also include direct Payment entities alongside subclasses.
 
-### 3.2. Truy vấn thuộc tính chung trên cha
+### 3.2. Querying shared attributes on the parent
 
 ```java
 List<Payment> expensive = em.createQuery(
@@ -288,9 +288,9 @@ List<Payment> expensive = em.createQuery(
     .getResultList();
 ```
 
-Vì `amount` là thuộc tính persistent khai báo ở `Payment`, mọi subtype đều có thể dùng trong điều kiện. Truy vấn trả các loại thanh toán thỏa số tiền, không chỉ một subclass.
+Since `amount` is a persistent attribute declared on `Payment`, every subtype can be used in the condition. The query returns payment types satisfying the amount, not just one subclass.
 
-### 3.3. `COUNT` trên entity cha cũng là đa hình
+### 3.3. `COUNT` on the parent entity is also polymorphic
 
 ```java
 Long count = em.createQuery(
@@ -300,13 +300,13 @@ Long count = em.createQuery(
     .getSingleResult();
 ```
 
-`count` đếm các entity thuộc phạm vi truy vấn `Payment`, tức gồm các nhánh con được ánh xạ và không bị loại bởi điều kiện. Không cần cộng thủ công số lượng của từng subclass.
+`count` counts entities within the query scope of `Payment`, meaning it includes mapped child branches not excluded by conditions. No need to manually sum counts of each subclass.
 
-Nếu có filter theo tenant, soft delete, quyền truy cập hoặc các điều kiện bổ sung ở ứng dụng/provider, tập kết quả có thể bị thu hẹp. Mô hình đa hình quyết định **các kiểu có thể tham gia**, còn điều kiện truy vấn và cấu hình runtime quyết định **những row thực sự khớp**.
+If there are filters for tenant, soft delete, access permissions, or extra conditions at the application/provider level, the result set can be narrowed. The polymorphic model determines **which types can participate**, while query conditions and runtime configuration determine **which rows actually match**.
 
-## 4. Truy vấn từ subclass: phạm vi tự động hẹp hơn
+## 4. Querying from a subclass: scope is automatically narrower
 
-Khi JPQL bắt đầu từ `CardPayment`:
+When JPQL starts from `CardPayment`:
 
 ```java
 List<CardPayment> cards = em.createQuery(
@@ -319,20 +319,20 @@ List<CardPayment> cards = em.createQuery(
     .getResultList();
 ```
 
-Truy vấn chỉ xét **`CardPayment` và những subtype entity của nó**, nếu có hierarchy sâu hơn. Nó **không** trả `BankTransferPayment` bởi subclass này là một nhánh anh em, không kế thừa từ `CardPayment`.
+The query considers only **`CardPayment` and its entity subtypes**, if there is a deeper hierarchy. It **does not** return `BankTransferPayment` because that subclass is a sibling branch, not inheriting from `CardPayment`.
 
-Đặt query root chính là cách tự nhiên để giới hạn một hierarchy:
+Choosing the query root is the natural way to scope a hierarchy:
 
-| JPQL root | Những entity có thể nằm trong kết quả |
+| JPQL root | Entities that can appear in results |
 |---|---|
-| `FROM Payment p` | `Payment` nếu concrete, `CardPayment`, `BankTransferPayment` và mọi subtype entity bên dưới |
-| `FROM CardPayment c` | `CardPayment` và những subclass entity của `CardPayment` |
-| `FROM BankTransferPayment b` | `BankTransferPayment` và subclass entity của nó |
-| `FROM Invoice i` | `Invoice` và subtype entity của `Invoice`; không tự có Payment |
+| `FROM Payment p` | `Payment` if concrete, `CardPayment`, `BankTransferPayment`, and all entity subtypes underneath |
+| `FROM CardPayment c` | `CardPayment` and entity subclasses of `CardPayment` |
+| `FROM BankTransferPayment b` | `BankTransferPayment` and its entity subclasses |
+| `FROM Invoice i` | `Invoice` and entity subtypes of `Invoice`; does not include Payment automatically |
 
-Nếu ứng dụng thêm `MobileWalletPayment extends Payment` trong tương lai và khai báo entity đó trong persistence unit, **truy vấn `FROM Payment` có thể bắt đầu trả về thêm kiểu này mà không cần sửa JPQL**. Đây là lợi ích của đa hình, đồng thời là điều phải tính tới khi tầng service/DTO giả định hệ thống chỉ có hai subtype.
+If the application adds `MobileWalletPayment extends Payment` in the future and registers that entity in the persistence unit, **`FROM Payment` queries can start returning this new type without modifying JPQL**. This is a benefit of polymorphism, and also something to account for if service/DTO layers assume the system only has two subtypes.
 
-### 4.1. Truy vấn subclass vẫn được dùng thuộc tính của superclass
+### 4.1. Subclass queries can still use superclass attributes
 
 ```java
 List<CardPayment> cards = em.createQuery(
@@ -346,29 +346,29 @@ List<CardPayment> cards = em.createQuery(
     .getResultList();
 ```
 
-`c.amount` nằm ở `Payment`, còn `c.lastFourDigits` nằm ở `CardPayment`. Vì JPQL root là CardPayment, cả hai thuộc tính đều hợp lệ trong path expression.
+`c.amount` resides on `Payment`, while `c.lastFourDigits` resides on `CardPayment`. Because the JPQL root is CardPayment, both attributes are valid in path expressions.
 
-### 4.2. Truy vấn cha không tự nhìn thấy thuộc tính chỉ có ở con
+### 4.2. Parent queries cannot automatically see child-only attributes
 
-Đoạn sau không phải một cách viết portable đúng:
+The following is not portable valid syntax:
 
 ```java
-// Không hợp lệ: alias p có entity type Payment, không có thuộc tính lastFourDigits.
+// Invalid: alias p has entity type Payment, which lacks the lastFourDigits attribute.
 String jpql = "select p from Payment p " +
               "where p.lastFourDigits = :lastFour";
 ```
 
-Dù kết quả của `Payment` có thể chứa `CardPayment`, **type khai báo của path expression vẫn là `Payment`**. Nếu muốn điều kiện trên field chỉ xuất hiện ở subtype, hãy dùng:
+Even though `Payment` results can contain `CardPayment`, **the declared type of the path expression is still `Payment`**. If you need conditions on fields appearing only in a subtype, use:
 
-- Root `FROM CardPayment` khi chỉ quan tâm loại thanh toán thẻ.
-- `TYPE(p)` để lọc kiểu cụ thể.
-- `TREAT(p AS CardPayment)` để điều hướng thuộc tính đặc thù của subtype trong một truy vấn gốc từ cha.
+- Root `FROM CardPayment` when only card payments matter.
+- `TYPE(p)` to filter specific types.
+- `TREAT(p AS CardPayment)` to navigate subtype-specific attributes in a query rooted at the parent.
 
-## 5. `TYPE`: lọc chính xác entity type
+## 5. `TYPE`: filtering exact entity type
 
-JPQL có toán tử `TYPE` để kiểm tra **kiểu entity runtime** của một entity được chọn hoặc một đường dẫn entity.
+JPQL has the `TYPE` operator to check the **runtime entity type** of a selected entity or entity path.
 
-Ví dụ chỉ lấy `CardPayment` từ truy vấn gốc Payment:
+Example fetching only `CardPayment` from a Payment-rooted query:
 
 ```java
 List<Payment> cards = em.createQuery(
@@ -379,14 +379,14 @@ List<Payment> cards = em.createQuery(
     .getResultList();
 ```
 
-Ở đây:
+Here:
 
-- `TYPE(p)` biểu diễn entity type của object thực tế.
-- `CardPayment` là **entity type literal** trong JPQL, không phải chuỗi `"CARD"` của discriminator.
-- `select p` vẫn có kiểu khai báo `Payment`.
-- Điều kiện `TYPE(p) = CardPayment` giữ những entity có kiểu chính xác là `CardPayment`.
+- `TYPE(p)` denotes the entity type of the actual object.
+- `CardPayment` is an **entity type literal** in JPQL, not the `"CARD"` discriminator string.
+- `select p` still has declared type `Payment`.
+- Condition `TYPE(p) = CardPayment` keeps entities whose exact type is `CardPayment`.
 
-### 5.1. Lọc nhiều entity types
+### 5.1. Filtering multiple entity types
 
 ```java
 List<Payment> selected = em.createQuery(
@@ -398,11 +398,11 @@ List<Payment> selected = em.createQuery(
     .getResultList();
 ```
 
-Cách này hữu ích khi hierarchy có nhiều subtype nhưng màn hình chỉ xử lý một tập loại cụ thể.
+This is useful when a hierarchy has many subtypes, yet a screen only handles a specific subset of types.
 
-### 5.2. Exact type và toàn bộ nhánh subtype không giống nhau
+### 5.2. Exact type and an entire subtype branch are not the same
 
-Giả sử sau này có:
+Suppose later there is:
 
 ```text
 Payment
@@ -411,34 +411,34 @@ Payment
   └─ BankTransferPayment
 ```
 
-Giả sử `VirtualCardPayment` cũng được khai báo `@Entity`. Khi đó:
+Suppose `VirtualCardPayment` is also annotated with `@Entity`. Then:
 
-- `FROM CardPayment c` là **polymorphic query**: kết quả có thể có `CardPayment` và `VirtualCardPayment`.
-- `TYPE(p) = CardPayment` là điều kiện **kiểu entity chính xác**: không tự bao gồm `VirtualCardPayment`.
-- `TYPE(p) IN (CardPayment, VirtualCardPayment)` bao gồm cả hai kiểu được liệt kê.
-- `TREAT(p AS CardPayment)` dùng để điều hướng theo lớp CardPayment và có thể hợp lệ với instance thuộc các subtype của CardPayment.
+- `FROM CardPayment c` is a **polymorphic query**: results can include `CardPayment` and `VirtualCardPayment`.
+- `TYPE(p) = CardPayment` is an **exact entity type** condition: it does not automatically include `VirtualCardPayment`.
+- `TYPE(p) IN (CardPayment, VirtualCardPayment)` includes both listed types.
+- `TREAT(p AS CardPayment)` navigates according to the CardPayment class and can apply to instances belonging to subtypes of CardPayment.
 
-Nếu yêu cầu là “mọi thanh toán bằng thẻ, kể cả biến thể thẻ trong tương lai”, chọn root `CardPayment` hoặc cơ chế theo **nhánh kế thừa**, thay vì hardcode một điều kiện exact `TYPE` duy nhất.
+If the requirement is "all card payments, including future card variants", choose root `CardPayment` or an **inheritance branch**-based mechanism rather than hardcoding a single exact `TYPE` condition.
 
-### 5.3. Không so sánh `TYPE` với giá trị discriminator như chuỗi
+### 5.3. Do not compare `TYPE` against a discriminator value as a string
 
-Ví dụ bảng `payments` có `payment_kind = 'CARD'` nhưng trong JPQL:
+For example, the `payments` table has `payment_kind = 'CARD'`, but in JPQL:
 
 ```java
-// Không dùng chuỗi discriminator thay cho entity type literal:
+// Do not use a discriminator string instead of an entity type literal:
 String wrong = "select p from Payment p where TYPE(p) = 'CARD'";
 
-// Đúng: TYPE so sánh với entity type.
+// Correct: TYPE compares with an entity type.
 String correct = "select p from Payment p where TYPE(p) = CardPayment";
 ```
 
-`@DiscriminatorValue("CARD")` là metadata biểu diễn kiểu trong cơ sở dữ liệu, còn `CardPayment` trong `TYPE` là tên entity type của JPQL.
+`@DiscriminatorValue("CARD")` is metadata representing the type in the database, whereas `CardPayment` in `TYPE` is the JPQL entity type name.
 
-Một số provider có cú pháp mở rộng để truy vấn trực tiếp discriminator, nhưng không nên phụ thuộc vào đó khi muốn mã portable theo JPA.
+Some providers have extended syntax to query discriminators directly, but you should not rely on it when wanting portable JPA code.
 
-### 5.4. Lọc kiểu chính xác của base entity
+### 5.4. Filtering the exact type of a base entity
 
-Nếu `Payment` là class concrete được phép lưu trực tiếp:
+If `Payment` is a concrete class allowed to be persisted directly:
 
 ```java
 List<Payment> baseOnly = em.createQuery(
@@ -449,13 +449,13 @@ List<Payment> baseOnly = em.createQuery(
     .getResultList();
 ```
 
-Kết quả chỉ gồm instance thực sự thuộc entity type `Payment`, không bao gồm CardPayment. Với mô hình ví dụ ở trên `Payment` là `abstract`, không có instance Payment trực tiếp, nên điều kiện này không trả row nào.
+Results contain only instances actually of entity type `Payment`, excluding CardPayment. In the model above where `Payment` is `abstract`, there are no direct Payment instances, so this condition returns no rows.
 
-## 6. `TREAT`: điều hướng thuộc tính của subtype
+## 6. `TREAT`: navigating subtype attributes
 
-`TYPE` giúp biết object thuộc entity type nào. `TREAT` giải quyết bài toán khác: **ép kiểu biểu thức đường dẫn entity xuống một subtype** để truy cập thuộc tính mà superclass không khai báo.
+`TYPE` tells which entity type an object belongs to. `TREAT` solves a different problem: **downcasting an entity path expression to a subtype** in order to access attributes the superclass does not declare.
 
-Ví dụ, muốn truy vấn từ `Payment` nhưng lọc theo bốn chữ số cuối thẻ:
+For example, wanting to query from `Payment` while filtering by the last four digits of a card:
 
 ```java
 List<Payment> payments = em.createQuery(
@@ -468,16 +468,16 @@ List<Payment> payments = em.createQuery(
     .getResultList();
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `FROM Payment p` xác định phạm vi xuất phát từ hierarchy Payment.
-2. `TREAT(p AS CardPayment)` cho phép dùng những thuộc tính định nghĩa trên CardPayment.
-3. Những instance không thuộc nhánh CardPayment không có `lastFourDigits` tương ứng, nên không thỏa điều kiện so sánh trong `WHERE` này.
-4. Kết quả chọn vẫn là `p` nên kiểu trả về của query là `Payment`.
+1. `FROM Payment p` sets the starting scope to the Payment hierarchy.
+2. `TREAT(p AS CardPayment)` allows using attributes defined on CardPayment.
+3. Instances not belonging to the CardPayment branch lack a matching `lastFourDigits`, so they do not satisfy the comparison in this `WHERE`.
+4. The selected result is still `p`, so the query's return type is `Payment`.
 
-### 6.1. Khi nào dùng `TREAT` thay vì root subclass?
+### 6.1. When to use `TREAT` instead of a subclass root?
 
-Nếu truy vấn chỉ xử lý thanh toán thẻ, cách ngắn gọn hơn thường là:
+If the query only processes card payments, the shorter form is usually:
 
 ```java
 List<CardPayment> cards = em.createQuery(
@@ -489,18 +489,18 @@ List<CardPayment> cards = em.createQuery(
     .getResultList();
 ```
 
-`TREAT` hữu ích khi:
+`TREAT` is useful when:
 
-- Truy vấn vốn bắt đầu từ entity cha và vẫn cần các thuộc tính chung.
-- Có association được khai báo theo superclass nhưng muốn xét thuộc tính đặc thù của subtype.
-- Dùng JPQL/Criteria phức tạp với nhiều nhánh kế thừa, điều kiện hoặc join.
-- Muốn giữ kiểu kết quả theo superclass để các tầng gọi không bị ràng buộc vào một subtype cụ thể.
+- The query already starts from the parent entity and still needs shared attributes.
+- There is an association declared with the superclass type, yet you want to inspect subtype-specific attributes.
+- Using complex JPQL/Criteria with multiple inheritance branches, conditions, or joins.
+- You want to keep the result type as the superclass so callers are not coupled to one specific subtype.
 
-### 6.2. `TREAT` không đổi object thành một class mới
+### 6.2. `TREAT` does not change an object into a new class
 
-`TREAT` **không tạo ra instance CardPayment mới**, cũng không biến một BankTransferPayment thành CardPayment. Nó là phép điều hướng/kiểm tra kiểu trong ngữ cảnh truy vấn.
+`TREAT` **does not create a new CardPayment instance**, nor does it convert a BankTransferPayment into a CardPayment. It is a type navigation/check within the query context.
 
-Trong Java:
+In Java:
 
 ```java
 Payment payment = em.find(Payment.class, id);
@@ -511,16 +511,16 @@ if (payment instanceof CardPayment) {
 }
 ```
 
-Đây là thao tác kiểm tra kiểu ở Java sau khi entity đã được tải. Trong JPQL, `TREAT` cho phép **lọc ở database trước khi dữ liệu được trả về**; thường phù hợp hơn việc tải toàn bộ Payment rồi dùng `instanceof` để loại bỏ phần tử trong Java.
+This is a Java type check after the entity has been loaded. In JPQL, `TREAT` allows **filtering in the database before data is returned**; this is usually better than loading all Payments and using `instanceof` to discard elements in Java.
 
-## 7. Phạm vi kiểu của kết quả: `TypedQuery<T>` không có nghĩa class chính xác là `T`
+## 7. Result type scope: `TypedQuery<T>` does not mean exact class `T`
 
-Hai khái niệm cần phân biệt:
+Two concepts must be distinguished:
 
-1. **Kiểu khai báo của kết quả**: kiểu generic mà Java và JPA API dùng để kiểm tra cách gọi.
-2. **Kiểu entity runtime**: subclass cụ thể được provider tạo theo mapping.
+1. **Declared type of the result**: the generic type that Java and the JPA API use to check method calls.
+2. **Runtime entity type**: the concrete subclass created by the provider according to the mapping.
 
-Ví dụ:
+Example:
 
 ```java
 TypedQuery<Payment> query = em.createQuery(
@@ -532,18 +532,18 @@ List<Payment> result = query.getResultList();
 
 for (Payment p : result) {
     if (p instanceof CardPayment) {
-        // Một object thuộc CardPayment.
+        // An object belonging to CardPayment.
     } else if (p instanceof BankTransferPayment) {
-        // Một object thuộc BankTransferPayment.
+        // An object belonging to BankTransferPayment.
     }
 }
 ```
 
-`TypedQuery<Payment>` đảm bảo phần tử kết quả phù hợp với kiểu Java `Payment`, không yêu cầu `p.getClass() == Payment.class`. Subclass là một `Payment` hợp lệ theo Java.
+`TypedQuery<Payment>` guarantees result elements conform to the Java type `Payment`; it does not require `p.getClass() == Payment.class`. A subclass is a valid `Payment` in Java.
 
-### 7.1. Đừng ép kiểu cả danh sách
+### 7.1. Do not cast the whole list
 
-Không nên:
+Do not do:
 
 ```java
 List<Payment> payments = em.createQuery(
@@ -551,28 +551,28 @@ List<Payment> payments = em.createQuery(
     Payment.class
 ).getResultList();
 
-// Sai về assumptions: không thể coi mọi phần tử đều là CardPayment.
+// Wrong assumption: cannot treat every element as CardPayment.
 for (Payment p : payments) {
     CardPayment card = (CardPayment) p;
-    // Có thể ClassCastException với BankTransferPayment.
+    // Can throw ClassCastException for BankTransferPayment.
 }
 ```
 
-Nếu chỉ cần CardPayment, chọn `FROM CardPayment` hoặc lọc subtype ở query. Nếu cần xử lý nhiều loại, thiết kế business method chung được override hoặc visitor/handler phù hợp thay vì ép kiểu không kiểm tra.
+If only CardPayment is needed, use `FROM CardPayment` or filter the subtype in the query. If multiple types must be processed, design a shared overridden business method or an appropriate visitor/handler instead of unchecked casts.
 
-### 7.2. Proxy và class runtime
+### 7.2. Proxies and runtime classes
 
-Đối với entity lazy association, một số provider sử dụng proxy hoặc bytecode enhancement. Vì vậy, `entity.getClass()` đôi khi không phải cách đáng tin cậy nhất để suy luận entity type trong mọi tình huống provider.
+For lazy entity associations, some providers use proxies or bytecode enhancement. Therefore, `entity.getClass()` is sometimes not the most reliable way to infer the entity type across all provider scenarios.
 
-Để lọc tại database theo JPA, dùng `TYPE`/`TREAT`. Ở Java, `instanceof` có thể thích hợp với những entity đã được tải, nhưng nếu cần xác định class persistent một cách chính xác qua proxy, nên dùng API metadata/provider tương ứng và hiểu vòng đời proxy.
+To filter in the database with JPA, use `TYPE`/`TREAT`. In Java, `instanceof` can work for already loaded entities, yet if you need to accurately determine the persistent class across proxies, use the corresponding metadata/provider API and understand the proxy lifecycle.
 
-Không được xem `TYPE(p)` trong JPQL là thao tác đơn giản gọi `getClass()` trên object đã tải; provider có thể thực hiện kiểm tra ngay trong SQL dựa trên metadata inheritance.
+Do not view `TYPE(p)` in JPQL as simply calling `getClass()` on loaded objects; the provider can perform the check directly in SQL based on inheritance metadata.
 
-## 8. `@MappedSuperclass` không phải query root đa hình
+## 8. `@MappedSuperclass` is not a polymorphic query root
 
-Một nhầm lẫn rất phổ biến là cho rằng mọi Java superclass của các entity đều có thể dùng trong `FROM`.
+A very common misconception is thinking any Java superclass of entities can be used in `FROM`.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Column;
@@ -590,7 +590,7 @@ public abstract class AuditableRecord {
 }
 ```
 
-Hai entity kế thừa lớp này:
+Two entities extend this class:
 
 ```java
 @Entity
@@ -610,16 +610,16 @@ public class Shipment extends AuditableRecord {
 }
 ```
 
-`@MappedSuperclass` **đóng góp mapping thuộc tính** cho các entity con, nhưng chính `AuditableRecord` không có entity identity hay một entity type độc lập trong persistence unit.
+`@MappedSuperclass` **contributes attribute mappings** to child entities, yet `AuditableRecord` itself has no entity identity or independent entity type in the persistence unit.
 
-Do đó:
+Therefore:
 
 ```java
-// Không hợp lệ theo JPQL chuẩn: AuditableRecord không phải entity.
+// Invalid in standard JPQL: AuditableRecord is not an entity.
 String invalid = "select a from AuditableRecord a";
 ```
 
-Các truy vấn hợp lệ:
+Valid queries:
 
 ```java
 List<Invoice> invoices = em.createQuery(
@@ -637,23 +637,23 @@ List<Shipment> shipments = em.createQuery(
     .getResultList();
 ```
 
-`Invoice` và `Shipment` **không trở thành một hierarchy entity có chung query root** chỉ vì cả hai kế thừa cùng `@MappedSuperclass`.
+`Invoice` and `Shipment` **do not become an entity hierarchy with a shared query root** just because both extend the same `@MappedSuperclass`.
 
-### Bảng so sánh
+### Comparison table
 
-| Kiểu lớp cha | Có entity identity? | Dùng làm JPQL root? | Truy vấn root có bao gồm entity con? |
+| Superclass kind | Has entity identity? | Usable as JPQL root? | Does root query include child entities? |
 |---|---|---|---|
-| `@Entity abstract Payment` | Là entity type; các instance cụ thể có identity | **Có** | **Có**, polymorphic mặc định |
-| `@Entity concrete Payment` | Có | **Có** | **Có**, gồm base và subtype |
-| `@MappedSuperclass AuditableRecord` | Không phải entity type | **Không** | Không có polymorphic query root |
-| Java class cha không được JPA ánh xạ làm entity | Không phải entity type | **Không** | Không |
-| Java interface do entity triển khai | Không tự trở thành entity type | **Không** theo query root chuẩn | Không có phạm vi JPQL entity mặc định |
+| `@Entity abstract Payment` | Is an entity type; concrete instances have identity | **Yes** | **Yes**, polymorphic by default |
+| `@Entity concrete Payment` | Yes | **Yes** | **Yes**, includes base and subtypes |
+| `@MappedSuperclass AuditableRecord` | Not an entity type | **No** | No polymorphic query root |
+| Java parent class not mapped as a JPA entity | Not an entity type | **No** | No |
+| Java interface implemented by entities | Does not automatically become an entity type | **No** as standard query root | No default JPQL entity scope |
 
-**Điểm cốt lõi:** đa hình của JPA dựa trên **entity inheritance hierarchy trong metadata**, không chỉ dựa trên quan hệ `extends` hoặc `implements` của Java.
+**Core point:** JPA polymorphism is based on the **entity inheritance hierarchy in metadata**, not merely Java `extends` or `implements` relationships.
 
-## 9. `@Entity(name = "...")` và tên entity trong JPQL
+## 9. `@Entity(name = "...")` and entity names in JPQL
 
-Nếu khai báo:
+If declared:
 
 ```java
 @Entity(name = "BillingPayment")
@@ -663,36 +663,36 @@ public abstract class Payment {
 }
 ```
 
-Trong persistence unit đó, **entity name** được chỉ định là `BillingPayment`. JPQL root phải dùng tên entity:
+Within that persistence unit, the **entity name** is specified as `BillingPayment`. The JPQL root must use the entity name:
 
 ```java
 String jpql = "select p from BillingPayment p";
 ```
 
-Không tự giả định `FROM Payment` luôn là tên hợp lệ sau khi đổi `@Entity(name)`. `@Table(name)` quy định tên bảng SQL, còn `@Entity(name)` quy định tên entity dùng trong JPQL. Hai tên có nhiệm vụ khác nhau:
+Do not assume `FROM Payment` is still a valid name after changing `@Entity(name)`. `@Table(name)` sets the SQL table name, whereas `@Entity(name)` sets the entity name used in JPQL. The two names have different jobs:
 
-| Annotation/định danh | Phạm vi |
+| Annotation/identifier | Scope |
 |---|---|
-| Java class `Payment` | Kiểu của object trong ứng dụng |
-| `@Entity(name = "BillingPayment")` | Tên entity trong JPQL |
-| `@Table(name = "payments")` | Tên bảng quan hệ |
-| `@DiscriminatorValue("CARD")` | Giá trị phân biệt kiểu ở bảng, không phải JPQL entity name |
+| Java class `Payment` | Object type in the application |
+| `@Entity(name = "BillingPayment")` | Entity name in JPQL |
+| `@Table(name = "payments")` | Relational table name |
+| `@DiscriminatorValue("CARD")` | Type discrimination value in the table, not a JPQL entity name |
 
-Các ví dụ còn lại dùng entity name mặc định bằng tên class đơn giản, vì vậy vẫn viết `FROM Payment`, `FROM CardPayment`.
+The remaining examples use the default entity name equal to the simple class name, so they continue writing `FROM Payment`, `FROM CardPayment`.
 
-### Một class được đánh dấu `@Entity` nhưng không thuộc persistence unit?
+### A class marked `@Entity` yet not belonging to the persistence unit?
 
-Phạm vi query còn phụ thuộc metadata của persistence unit. Các entity phải được provider phát hiện/đăng ký phù hợp với cấu hình application/container. Nếu một subclass chưa được khai báo/scan vào persistence unit, không thể coi nó là một entity subtype mà JPQL chắc chắn sẽ đọc. Khi thêm module/entity mới, cần kiểm tra việc đăng ký class, migration bảng và đồng bộ phiên bản triển khai.
+Query scope also depends on persistence unit metadata. Entities must be discovered/registered by the provider according to application/container configuration. If a subclass is not declared/scanned into the persistence unit, you cannot treat it as an entity subtype that JPQL is guaranteed to read. When adding new modules/entities, check class registration, table migrations, and deployment version synchronization.
 
-## 10. Chiến lược kế thừa thay đổi SQL, không tự thay đổi ngữ nghĩa đa hình
+## 10. Inheritance strategies change SQL, without changing polymorphic semantics
 
-JPA có ba chiến lược inheritance nổi bật:
+JPA has three prominent inheritance strategies:
 
 - `InheritanceType.SINGLE_TABLE`
 - `InheritanceType.JOINED`
 - `InheritanceType.TABLE_PER_CLASS`
 
-Cùng một câu:
+The exact same query:
 
 ```java
 List<Payment> all = em.createQuery(
@@ -701,11 +701,11 @@ List<Payment> all = em.createQuery(
 ).getResultList();
 ```
 
-về mặt mô hình vẫn là **truy vấn entity Payment và các subclass**. Nhưng cách provider tìm dữ liệu từ database khác nhau.
+conceptually remains **querying entity Payment and its subclasses**. However, how the provider retrieves data from the database differs.
 
 ### 10.1. `SINGLE_TABLE`
 
-Tất cả các entity trong hierarchy lưu vào một bảng, phân biệt kiểu bằng discriminator.
+All entities in the hierarchy are stored in one table, distinguishing types via a discriminator.
 
 ```text
 payments
@@ -716,28 +716,28 @@ payments
   bank_reference
 ```
 
-Một truy vấn gốc `Payment` có thể đọc bảng `payments` và dựng subclass theo `payment_kind`. Query subtype có thể thêm điều kiện discriminator.
+A root query on `Payment` can read the `payments` table and build subclasses based on `payment_kind`. Subtype queries can add a discriminator predicate.
 
-**Ưu điểm thường gặp:**
+**Common strengths:**
 
-- Truy vấn đa hình có thể đơn giản hơn, không cần JOIN nhiều bảng con.
-- Một bảng chung có thể thuận tiện cho truy vấn theo thuộc tính của superclass.
+- Polymorphic queries can be simpler, avoiding JOINing multiple child tables.
+- A single shared table can be convenient for queries on superclass attributes.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Bảng rộng nếu nhiều subclass có nhiều trường riêng.
-- Cột chỉ thuộc subtype thường phải nullable cho các row không cùng loại.
-- Ràng buộc toàn vẹn dành riêng cho từng subtype có thể khó diễn đạt bằng `NOT NULL` chung, cần check constraint hoặc validation phù hợp.
+- Wide table if many subclasses have many subtype-specific fields.
+- Subtype-only columns must usually be nullable for rows of other types.
+- Integrity constraints specific to each subtype can be hard to express with shared `NOT NULL`, requiring check constraints or appropriate validation.
 
 ### 10.2. `JOINED`
 
-Superclass có bảng riêng chứa các thuộc tính chung; subclass có bảng riêng chứa các thuộc tính riêng, thường nối bằng khóa chính.
+The superclass has its own table holding shared attributes; subclasses have their own tables holding subtype-specific attributes, usually joined by primary key.
 
 ```text
 payments
   id (PK)
   amount
-  [discriminator nếu mapping dùng]
+  [discriminator if used by mapping]
 
 card_payments
   id (PK, FK -> payments.id)
@@ -748,22 +748,22 @@ bank_transfer_payments
   bank_reference
 ```
 
-Truy vấn `FROM Payment` có thể phải JOIN các bảng subtype hoặc dùng những cách đọc bổ sung để xác định và dựng subtype. Truy vấn `FROM CardPayment` có thể cần join bảng `payments` với `card_payments`.
+`FROM Payment` queries may have to JOIN subtype tables or use supplemental reads to determine and construct subtypes. `FROM CardPayment` queries may need to join `payments` with `card_payments`.
 
-**Ưu điểm thường gặp:**
+**Common strengths:**
 
-- Phân tách các cột riêng của subtype; tránh nhiều cột null trong bảng chung.
-- Schema phản ánh inheritance rõ theo các bảng.
+- Separates subtype-specific columns; avoids many null columns in a shared table.
+- Schema reflects inheritance clearly across tables.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Truy vấn polymorphic có thể phải truy cập nhiều bảng.
-- Query phức tạp với nhiều subtype và association có thể tốn thêm JOIN hoặc SQL.
-- Thêm subclass tạo thêm bảng và có thể làm thay đổi kế hoạch truy vấn.
+- Polymorphic queries may have to touch multiple tables.
+- Complex queries with many subtypes and associations can incur extra JOINs or SQL.
+- Adding a subclass creates another table and can alter query plans.
 
 ### 10.3. `TABLE_PER_CLASS`
 
-Mỗi lớp entity cụ thể có bảng riêng, thường chứa cả các thuộc tính được kế thừa. Nếu root abstract, có thể không có bảng chứa row của root.
+Each concrete entity class has its own table, usually containing inherited attributes too. If the root is abstract, there may be no table storing root rows.
 
 ```text
 card_payments
@@ -777,36 +777,36 @@ bank_transfer_payments
   bank_reference
 ```
 
-Truy vấn `FROM Payment` phải kết hợp những row có thể thuộc các bảng concrete subtype. Nhiều provider hiện thực điều đó bằng SQL **`UNION` / `UNION ALL`** hoặc cách kết hợp truy vấn thích hợp.
+Querying `FROM Payment` must combine rows that can belong to concrete subtype tables. Many providers implement this via SQL **`UNION` / `UNION ALL`** or suitable query-combination techniques.
 
-**Ưu điểm có thể có:**
+**Potential strengths:**
 
-- Bảng từng subtype độc lập hơn, không cần cột nullable của subtype khác.
-- Truy vấn chỉ một concrete subtype có thể chạm ít bảng hơn, tùy mapping.
+- Per-subtype tables are more independent, with no nullable columns from other subtypes.
+- Querying a single concrete subtype can touch fewer tables, depending on mapping.
 
-**Đánh đổi:**
+**Trade-offs:**
 
-- Polymorphic query có thể cần UNION trên nhiều bảng và trở nên tốn kém khi hierarchy lớn.
-- Yêu cầu về cấp khóa chính phải đảm bảo identity nhất quán trên toàn hierarchy; các ID generator cục bộ độc lập dễ dẫn đến xung đột/khó xử lý.
-- Thay đổi thuộc tính chung có thể ảnh hưởng schema nhiều bảng.
-- Tương thích và tối ưu hóa cụ thể tùy provider/database.
+- Polymorphic queries may require UNION across multiple tables and become expensive when hierarchies grow large.
+- Primary key generation must guarantee consistent identity across the entire hierarchy; independent local ID generators easily lead to collisions/issues.
+- Modifying shared attributes can impact schemas across multiple tables.
+- Specific compatibility and optimizations depend on the provider/database.
 
-### 10.4. Bảng so sánh tác động đến truy vấn
+### 10.4. Comparison table of query impacts
 
-| Tiêu chí | `SINGLE_TABLE` | `JOINED` | `TABLE_PER_CLASS` |
+| Criterion | `SINGLE_TABLE` | `JOINED` | `TABLE_PER_CLASS` |
 |---|---|---|---|
-| Cấu trúc lưu trữ | Một bảng chung | Bảng root + bảng subtype | Bảng cho từng concrete entity |
-| Xác định subtype | Thường dùng discriminator | Dựa trên discriminator/join/metadata | Từ bảng concrete tương ứng |
-| JPQL `FROM Payment` có đa hình không? | Có | Có | Có |
-| SQL có thể dùng | Một bảng + điều kiện type | Join nhiều bảng | Union hoặc nhiều nhánh |
-| Truy vấn riêng subclass | Thường lọc discriminator | Join root/subtype | Thường đọc bảng subtype |
-| Vấn đề nổi bật | Bảng rộng, cột subtype null | Nhiều join | UNION và quản lý khóa toàn hierarchy |
+| Storage structure | One shared table | Root table + subtype tables | One table per concrete entity |
+| Subtype identification | Usually uses discriminator | Based on discriminator/join/metadata | From the corresponding concrete table |
+| Is JPQL `FROM Payment` polymorphic? | Yes | Yes | Yes |
+| Likely SQL | One table + type predicate | Join multiple tables | Union or multiple branches |
+| Subtype-only query | Usually filters discriminator | Joins root/subtype | Usually reads subtype table |
+| Notable concern | Wide table, null subtype columns | Many joins | UNION and hierarchy-wide key management |
 
-**Không có chiến lược nào “tắt” đa hình JPQL chỉ vì nó lưu vào bảng riêng.** Nếu yêu cầu nghiệp vụ chỉ lấy subtype cụ thể, phải chọn query root hoặc đặt điều kiện kiểu phù hợp; không phụ thuộc vào chiến lược bảng.
+**No strategy "turns off" JPQL polymorphism just because it stores data in separate tables.** If business requirements want only a concrete subtype, choose the query root or set an appropriate type filter; do not rely on the table strategy.
 
-## 11. Truy vấn đa hình qua association được khai báo theo superclass
+## 11. Polymorphic queries through associations declared with the superclass
 
-Đa hình không chỉ xuất hiện trong `FROM Payment`. Một entity khác có thể giữ association kiểu `Payment`:
+Polymorphism does not appear only in `FROM Payment`. Another entity can hold an association typed as `Payment`:
 
 ```java
 package example.billing.domain;
@@ -837,9 +837,9 @@ public class Invoice {
 }
 ```
 
-`Invoice.payment` có kiểu Java khai báo là `Payment`, nhưng row tham chiếu có thể là CardPayment hoặc BankTransferPayment. Khi provider tải association này, object thực tế được dựng theo entity type của row target.
+`Invoice.payment` has Java declared type `Payment`, yet the referenced row can be CardPayment or BankTransferPayment. When the provider loads this association, the actual object is built according to the target row's entity type.
 
-Truy vấn:
+Query:
 
 ```java
 List<Invoice> invoices = em.createQuery(
@@ -852,9 +852,9 @@ List<Invoice> invoices = em.createQuery(
     .getResultList();
 ```
 
-`p` ở đây có kiểu entity khai báo `Payment`. Provider có thể join/lọc trên hierarchy Payment; không buộc mọi invoice phải chỉ thanh toán thẻ.
+`p` here has declared entity type `Payment`. The provider can join/filter on the Payment hierarchy; it does not force every invoice to use only card payments.
 
-### 11.1. Lọc theo subtype của association
+### 11.1. Filtering by the association's subtype
 
 ```java
 List<Invoice> cardInvoices = em.createQuery(
@@ -866,9 +866,9 @@ List<Invoice> cardInvoices = em.createQuery(
     .getResultList();
 ```
 
-Kết quả là Invoice có payment thuộc chính xác entity type CardPayment. `select i` vẫn trả **Invoice**, không phải CardPayment.
+The result is Invoices whose payment belongs to exact entity type CardPayment. `select i` still returns **Invoice**, not CardPayment.
 
-Nếu cần lọc theo thuộc tính đặc thù của payment thẻ:
+If you need to filter by an attribute specific to card payments:
 
 ```java
 List<Invoice> invoices = em.createQuery(
@@ -880,26 +880,26 @@ List<Invoice> invoices = em.createQuery(
     .getResultList();
 ```
 
-Ở đây `TREAT` hoạt động trên một **single-valued association path** có kiểu Payment. Provider tạo SQL phù hợp với chiến lược kế thừa đang dùng.
+Here `TREAT` operates on a **single-valued association path** of type Payment. The provider generates SQL appropriate for the active inheritance strategy.
 
-### 11.2. Association declaration và object runtime
+### 11.2. Association declaration and runtime object
 
-| Phần | Kiểu/giá trị |
+| Part | Type/value |
 |---|---|
-| `Invoice.payment` | Khai báo theo `Payment` |
-| Row được tham chiếu | Có thể thuộc `CardPayment` hoặc `BankTransferPayment` |
-| `i.getPayment()` | Trả một `Payment` theo kiểu khai báo |
-| Thực thể được tải | Là concrete subtype thích hợp |
-| `TYPE(p)` | Cho phép lọc theo entity type của association |
-| `TREAT(i.payment AS CardPayment)` | Cho phép điều hướng thuộc tính subtype |
+| `Invoice.payment` | Declared as `Payment` |
+| Referenced row | Can belong to `CardPayment` or `BankTransferPayment` |
+| `i.getPayment()` | Returns a `Payment` by declared type |
+| Loaded entity | Is the matching concrete subtype |
+| `TYPE(p)` | Allows filtering by the association's entity type |
+| `TREAT(i.payment AS CardPayment)` | Allows navigating subtype attributes |
 
-Điều này cho phép một quan hệ được mở rộng thêm các phương thức thanh toán mới mà không phải thay kiểu field ở `Invoice`.
+This allows a relationship to expand to new payment methods without changing the field type in `Invoice`.
 
-## 12. Criteria API: phạm vi truy vấn đa hình giống JPQL
+## 12. Criteria API: same polymorphic query scope as JPQL
 
-Criteria API là cách dựng truy vấn có kiểu bằng Java thay vì ghép chuỗi JPQL. Ngữ nghĩa đa hình vẫn gắn với **root entity class**.
+The Criteria API builds typed queries in Java instead of concatenating JPQL strings. Polymorphic semantics remain tied to the **root entity class**.
 
-### 12.1. Chọn root superclass
+### 12.1. Selecting the superclass root
 
 ```java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -915,9 +915,9 @@ cq.select(p);
 List<Payment> payments = em.createQuery(cq).getResultList();
 ```
 
-`cq.from(Payment.class)` có phạm vi tương đương `FROM Payment p`: xét Payment và các entity subtype.
+`cq.from(Payment.class)` has scope equivalent to `FROM Payment p`: considering Payment and its entity subtypes.
 
-### 12.2. Chỉ lấy một entity type bằng `type()`
+### 12.2. Fetching only one entity type using `type()`
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -930,9 +930,9 @@ cq.select(p)
 List<Payment> cards = em.createQuery(cq).getResultList();
 ```
 
-`p.type()` là biểu thức Criteria biểu diễn entity type; nó tương ứng với `TYPE(p)` trong JPQL. Điều kiện dùng `CardPayment.class` để chọn entity type chính xác.
+`p.type()` is the Criteria expression representing entity type; it corresponds to `TYPE(p)` in JPQL. The condition uses `CardPayment.class` to select the exact entity type.
 
-### 12.3. `CriteriaBuilder.treat` để dùng thuộc tính con
+### 12.3. `CriteriaBuilder.treat` to use child attributes
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -947,11 +947,11 @@ cq.select(p)
 List<Payment> results = em.createQuery(cq).getResultList();
 ```
 
-`cb.treat(p, CardPayment.class)` cho phép điều hướng thuộc tính `lastFourDigits` của subtype CardPayment. Trong dự án dùng static metamodel, có thể thay chuỗi tên field bằng đường dẫn có kiểu để hạn chế lỗi gõ sai tên thuộc tính.
+`cb.treat(p, CardPayment.class)` allows navigating the `lastFourDigits` attribute of subtype CardPayment. In projects using the static metamodel, string field names can be replaced with typed paths to reduce typos in attribute names.
 
-### 12.4. Root subclass
+### 12.4. Subclass root
 
-Nếu chỉ cần CardPayment, chọn trực tiếp:
+If only CardPayment is needed, select it directly:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -965,11 +965,11 @@ cq.select(card)
 List<CardPayment> results = em.createQuery(cq).getResultList();
 ```
 
-Cách này diễn đạt phạm vi hẹp nhất bằng chính kiểu root và kiểu kết quả.
+This expresses the narrowest scope directly through the root type and result type.
 
-## 13. Entity query khác DTO/scalar projection về kiểu trả về
+## 13. Entity queries vs. DTO/scalar projections in return types
 
-Khi viết:
+When writing:
 
 ```java
 List<Payment> payments = em.createQuery(
@@ -978,9 +978,9 @@ List<Payment> payments = em.createQuery(
 ).getResultList();
 ```
 
-Kết quả là **managed entities** trong persistence context (khi query được thực hiện trong một context đang hoạt động), có identity và hành vi/lifecycle JPA.
+The results are **managed entities** in the persistence context (when the query executes within an active context), with JPA identity and lifecycle/behavior.
 
-Khi viết:
+When writing:
 
 ```java
 List<Long> ids = em.createQuery(
@@ -989,11 +989,11 @@ List<Long> ids = em.createQuery(
 ).getResultList();
 ```
 
-Kết quả là **scalar Long**, không phải các entity Payment. Truy vấn vẫn dùng phạm vi đa hình từ `Payment` để tìm row, nhưng `SELECT` chỉ lấy ID.
+The results are **scalar Longs**, not Payment entities. The query still uses polymorphic scope from `Payment` to find rows, yet `SELECT` only fetches IDs.
 
-### 13.1. DTO projection cho báo cáo
+### 13.1. DTO projection for reporting
 
-Một DTO:
+A DTO:
 
 ```java
 package example.billing.api;
@@ -1016,26 +1016,26 @@ List<PaymentSummary> summaries = em.createQuery(
     .getResultList();
 ```
 
-Query `FROM Payment` vẫn xem xét mọi subtype, nhưng `select new ...` tạo **PaymentSummary DTO**, không phải object CardPayment hay BankTransferPayment. DTO không được JPA theo dõi dirty checking; thay đổi DTO không đồng nghĩa cập nhật database.
+The `FROM Payment` query still considers all subtypes, yet `select new ...` creates **`PaymentSummary` DTOs**, not CardPayment or BankTransferPayment objects. DTOs are not tracked by JPA dirty checking; mutating a DTO does not update the database.
 
-### 13.2. Không nên cast DTO thành entity con
+### 13.2. Do not cast a DTO to a child entity
 
-`PaymentSummary` không có `@Entity` và không thuộc hierarchy Payment. Dù dữ liệu của DTO đến từ row CardPayment, nó vẫn là một object Java độc lập. Nếu API cần thông tin phân loại, có thể thêm trường hoặc xây projection cụ thể theo yêu cầu, thay vì trả entity raw rồi ép kiểu ở layer ngoài.
+`PaymentSummary` lacks `@Entity` and does not belong to the Payment hierarchy. Even if the DTO's data comes from a CardPayment row, it remains an independent Java object. If the API needs classification info, add a field or build a specific projection as required, rather than returning raw entities and casting in outer layers.
 
-### 13.3. Truy vấn subtype cụ thể và DTO khác nhau
+### 13.3. Specific subtype queries vs. DTOs differ
 
-| Nhu cầu | Câu truy vấn phù hợp | Kiểu kết quả |
+| Requirement | Suitable query | Result type |
 |---|---|---|
-| Xử lý nghiệp vụ chung của mọi Payment | `SELECT p FROM Payment p` | `Payment`, object có thể là subtype |
-| Chỉ xử lý CardPayment | `SELECT c FROM CardPayment c` | `CardPayment` và subtype của nó |
-| Báo cáo số tiền tất cả loại Payment | `SELECT NEW ... FROM Payment p` | DTO |
-| Chỉ lấy khóa mọi Payment | `SELECT p.id FROM Payment p` | `Long` |
-| Đếm tất cả Payment | `SELECT COUNT(p) FROM Payment p` | `Long` |
-| Lấy invoice có payment thẻ | `SELECT i ... JOIN i.payment p WHERE TYPE(p)=CardPayment` | `Invoice` |
+| Shared business logic across all Payments | `SELECT p FROM Payment p` | `Payment`, objects can be subtypes |
+| Process only CardPayment | `SELECT c FROM CardPayment c` | `CardPayment` and its subtypes |
+| Report amounts of all Payment types | `SELECT NEW ... FROM Payment p` | DTO |
+| Fetch only keys of all Payments | `SELECT p.id FROM Payment p` | `Long` |
+| Count all Payments | `SELECT COUNT(p) FROM Payment p` | `Long` |
+| Fetch invoices with card payments | `SELECT i ... JOIN i.payment p WHERE TYPE(p)=CardPayment` | `Invoice` |
 
-## 14. Phân trang và sắp xếp kết quả đa hình
+## 14. Paginating and sorting polymorphic results
 
-Một câu truy vấn đa hình có thể trả hàng trăm nghìn entity thuộc nhiều subtype. Không nên tải toàn bộ chỉ để hiển thị một trang.
+A polymorphic query can return hundreds of thousands of entities across multiple subtypes. You should not load everything just to display one page.
 
 ```java
 List<Payment> page = em.createQuery(
@@ -1048,11 +1048,11 @@ List<Payment> page = em.createQuery(
     .getResultList();
 ```
 
-Trong ví dụ này, trang có **tối đa 50 Payment**, bất kể thuộc subtype nào. Một trang có thể chứa nhiều CardPayment, BankTransferPayment xen kẽ. JPA không tự phân mỗi subtype thành một trang riêng.
+In this example, the page contains **at most 50 Payments**, regardless of subtype. One page can mix CardPayments and BankTransferPayments. JPA does not automatically paginate each subtype separately.
 
-### 14.1. Thứ tự phải xác định
+### 14.1. Ordering must be deterministic
 
-Truy vấn `FROM Payment` không có `ORDER BY` không bảo đảm thứ tự row. Nếu dùng offset pagination, cần một thứ tự ổn định và tốt nhất có một tie-breaker unique:
+A `FROM Payment` query without `ORDER BY` does not guarantee row order. If using offset pagination, you need a stable order and preferably a unique tie-breaker:
 
 ```java
 List<Payment> page = em.createQuery(
@@ -1067,13 +1067,13 @@ List<Payment> page = em.createQuery(
     .getResultList();
 ```
 
-Nếu các subtype lưu ở những bảng riêng theo `TABLE_PER_CLASS`, cần bảo đảm chiến lược ID và thứ tự thực sự phân biệt các entity trên toàn hierarchy theo semantics của provider.
+If subtypes are stored in separate tables under `TABLE_PER_CLASS`, ensure the ID strategy and ordering truly distinguish entities across the entire hierarchy under provider semantics.
 
-### 14.2. Offset sâu và dữ liệu thay đổi
+### 14.2. Deep offsets and changing data
 
-`setFirstResult(100000)` giới hạn số entity Java trả về nhưng database có thể phải đọc/sắp xếp nhiều row để đến offset. Với truy vấn `TABLE_PER_CLASS` sinh `UNION`, chi phí trên nhiều bảng có thể càng đáng kể.
+`setFirstResult(100000)` limits the number of Java entities returned, yet the database may still have to scan/sort many rows to reach the offset. With `TABLE_PER_CLASS` queries generating `UNION`, multi-table overhead can be even more significant.
 
-Khi cần quét nhiều Payment theo thứ tự tăng ID, có thể dùng keyset nếu ID có thứ tự toàn hierarchy phù hợp:
+When scanning many Payments in ascending ID order, keyset pagination can be used if IDs have a suitable hierarchy-wide ordering:
 
 ```java
 List<Payment> next = em.createQuery(
@@ -1087,15 +1087,15 @@ List<Payment> next = em.createQuery(
     .getResultList();
 ```
 
-`lastSeenId` là ID cuối của trang trước. Cách này giả định ID có so sánh thứ tự phù hợp và đủ duy nhất trên phạm vi query. Nếu sort theo nhiều thuộc tính, cursor phải phản ánh tất cả thuộc tính sắp xếp và tie-breaker.
+`lastSeenId` is the last ID of the previous page. This assumes IDs compare in a suitable order and are unique across the query scope. If sorting by multiple attributes, the cursor must reflect all sort attributes and tie-breakers.
 
-### 14.3. Pagination không tạo snapshot bất biến
+### 14.3. Pagination does not create an immutable snapshot
 
-Giữa hai request, các bản ghi mới có thể được thêm vào hoặc thay đổi trạng thái. Dù dùng offset hay keyset, dữ liệu có thể thay đổi giữa các lần tải. Nếu báo cáo cần ảnh chụp thống nhất tại một thời điểm, hãy chọn transaction isolation/snapshot hoặc chiến lược báo cáo phù hợp, không mặc định JPA pagination tự cung cấp consistency đó.
+Between two requests, new records may be inserted or states updated. Whether using offset or keyset, data can shift between loads. If reporting requires a point-in-time consistent snapshot, choose appropriate transaction isolation/snapshots or a reporting strategy rather than assuming JPA pagination provides that consistency on its own.
 
-## 15. Query polymorphic, fetching và nguy cơ N+1
+## 15. Polymorphic queries, fetching, and N+1 risk
 
-Kết quả subtype có thể có association riêng:
+Subtype results can have their own associations:
 
 ```text
 CardPayment
@@ -1105,9 +1105,9 @@ BankTransferPayment
   -> receivingBank (association)
 ```
 
-Nếu truy vấn `FROM Payment` rồi vòng lặp truy cập các association của từng subtype, provider có thể phát sinh thêm truy vấn để tải association lazy. N+1 không được giải quyết chỉ nhờ inheritance mapping.
+If querying `FROM Payment` and looping to access each subtype's associations, the provider may issue extra queries to load lazy associations. N+1 is not solved simply by inheritance mapping.
 
-Ví dụ:
+Example:
 
 ```java
 List<Payment> payments = em.createQuery(
@@ -1118,16 +1118,16 @@ List<Payment> payments = em.createQuery(
 
 for (Payment p : payments) {
     System.out.println(p.describeChannel());
-    // Nếu implementation subtype truy cập association lazy,
-    // có thể phát sinh thêm SQL.
+    // If the subtype implementation accesses a lazy association,
+    // extra SQL may be triggered.
 }
 ```
 
-Trong ví dụ entity ban đầu `describeChannel()` chỉ đọc basic fields, nên không nhất thiết có N+1. Nhưng khi phương thức nghiệp vụ được mở rộng để đọc entity liên quan, hành vi query có thể đổi.
+In the initial entity example `describeChannel()` only reads basic fields, so N+1 does not necessarily occur. Yet as business methods expand to read related entities, query behavior can change.
 
-### 15.1. Fetch join quan hệ chung
+### 15.1. Fetch joining shared relationships
 
-Nếu `Payment` có một association chung như `merchant`:
+If `Payment` has a shared association such as `merchant`:
 
 ```java
 List<Payment> payments = em.createQuery(
@@ -1139,45 +1139,45 @@ List<Payment> payments = em.createQuery(
     .getResultList();
 ```
 
-Đoạn này giả định `Payment` có field association `merchant` được ánh xạ. `JOIN FETCH` làm association được tải cùng query theo semantics JPA; dùng `LEFT JOIN FETCH` nếu Payment có thể không có merchant và muốn giữ những Payment đó.
+This snippet assumes `Payment` has a mapped `merchant` association field. `JOIN FETCH` loads the association together with the query per JPA semantics; use `LEFT JOIN FETCH` if a Payment might lack a merchant and you still want to keep those Payments.
 
-Các association riêng của từng subtype cần cách fetch/query tương ứng, có thể dùng entity graph/subgraph hoặc truy vấn cụ thể theo subtype. Không tự giả định fetch join association của superclass sẽ tải mọi association của mọi subtype.
+Subtype-specific associations require corresponding fetch/query strategies, possibly using entity graphs/subgraphs or subtype-specific queries. Do not assume fetch joining a superclass association loads every association of every subtype.
 
-### 15.2. Không lạm dụng fetch join collection cùng phân trang
+### 15.2. Do not overuse collection fetch joins with pagination
 
-Nếu một Payment có collection lớn, query `JOIN FETCH p.events` cùng `setMaxResults` có thể khiến SQL nhân số hàng hoặc provider phải phân trang trong memory. Với inheritance và nhiều subtype, kết quả càng khó kiểm soát.
+If a Payment has a large collection, `JOIN FETCH p.events` alongside `setMaxResults` can multiply SQL rows or force the provider to paginate in memory. With inheritance and multiple subtypes, results become even harder to control.
 
-Giải pháp thường là:
+Common solutions:
 
-1. Phân trang Payment theo thuộc tính chung.
-2. Chỉ tải association cần thiết cho những Payment đã chọn.
-3. Dùng DTO projection hoặc query chuyên biệt cho màn hình.
-4. Quan sát SQL, số row và memory thay vì chỉ đếm số câu JPQL.
+1. Paginate Payment by shared attributes.
+2. Load only needed associations for the selected Payments.
+3. Use DTO projections or queries tailored to the screen.
+4. Observe SQL, row counts, and memory rather than just counting JPQL statements.
 
-## 16. SQL discriminator không phải là API để đổi kiểu entity
+## 16. SQL discriminators are not an API to change entity types
 
-Trong `SINGLE_TABLE`, một row có `payment_kind = 'CARD'` có thể được provider dựng thành `CardPayment`. Nhưng ứng dụng không nên tự thay `payment_kind` từ `CARD` sang `BANK_TRANSFER` bằng SQL rồi kỳ vọng một managed entity CardPayment đang ở trong persistence context tự biến thành BankTransferPayment.
+In `SINGLE_TABLE`, a row with `payment_kind = 'CARD'` can be materialized by the provider as `CardPayment`. However, the application should not manually alter `payment_kind` from `CARD` to `BANK_TRANSFER` via SQL and expect a managed CardPayment entity already in the persistence context to turn into BankTransferPayment.
 
-**Entity type là một phần identity và mapping của object trong runtime.** Đổi subtype của một entity đã persistent không phải thao tác cập nhật thuộc tính bình thường được JPA bảo đảm.
+**Entity type is part of an object's runtime identity and mapping.** Changing the subtype of an already persisted entity is not a normal attribute update guaranteed by JPA.
 
-Nếu nghiệp vụ cần đổi phương thức thanh toán từ thẻ sang chuyển khoản, hướng thiết kế thường là:
+If the domain needs to change the payment method from card to bank transfer, standard design approaches include:
 
-- Tạo một entity thanh toán khác thuộc subtype phù hợp.
-- Thay association tham chiếu nếu mô hình cho phép.
-- Hủy/ghi lịch sử giao dịch cũ theo business rule.
-- Thực hiện các thay đổi trong transaction và ràng buộc database thích hợp.
+- Creating another payment entity of the right subtype.
+- Updating referencing associations if the model allows.
+- Canceling/recording history on the old transaction per business rules.
+- Executing changes within appropriate transactions and database constraints.
 
-Đừng dùng việc “đổi discriminator” như một cơ chế đa hình động để thay class của object đang managed.
+Do not treat "changing the discriminator" as a dynamic polymorphism mechanism to swap the class of a managed object.
 
-### 16.1. Không tự coi discriminator là thuộc tính nghiệp vụ
+### 16.1. Do not treat the discriminator as a business attribute
 
-Discriminator chủ yếu giúp provider phân biệt kiểu mapping. Nếu ứng dụng cần một trạng thái thanh toán như `PENDING`, `CONFIRMED` hoặc `FAILED`, đó thường là **một thuộc tính nghiệp vụ riêng**, không phải discriminator.
+The discriminator primarily helps the provider distinguish mapping types. If the application needs a payment status like `PENDING`, `CONFIRMED`, or `FAILED`, that is usually **a separate business attribute**, not a discriminator.
 
-Ví dụ, `CardPayment` và `BankTransferPayment` đều có thể ở trạng thái `PENDING`. Loại entity và trạng thái xử lý là hai chiều thông tin khác nhau.
+For example, both `CardPayment` and `BankTransferPayment` can be in `PENDING` status. Entity type and processing status are two orthogonal dimensions of information.
 
-## 17. Phạm vi truy vấn khi hierarchy có nhiều tầng
+## 17. Query scope when the hierarchy has multiple levels
 
-Giả sử mô hình được mở rộng:
+Suppose the model is extended:
 
 ```text
                  Payment (abstract entity)
@@ -1188,62 +1188,62 @@ Giả sử mô hình được mở rộng:
        VirtualCardPayment       InternationalTransferPayment
 ```
 
-Giả định mọi lớp trong sơ đồ đều được đánh dấu `@Entity` phù hợp (trừ việc Payment là abstract).
+Assume every class in the diagram is properly marked `@Entity` (except Payment is abstract).
 
-| Truy vấn | Bao gồm những kiểu nào? |
+| Query | Which types are included? |
 |---|---|
-| `FROM Payment p` | Mọi subtype được ánh xạ trong hai nhánh |
-| `FROM CardPayment c` | CardPayment và VirtualCardPayment |
-| `FROM BankTransferPayment b` | BankTransferPayment và InternationalTransferPayment |
-| `FROM VirtualCardPayment v` | VirtualCardPayment và các subtype nếu có |
-| `FROM Payment p WHERE TYPE(p) = CardPayment` | Chỉ exact CardPayment |
-| `FROM Payment p WHERE TYPE(p) IN (CardPayment, VirtualCardPayment)` | Hai entity types đã liệt kê |
-| `FROM Payment p WHERE TREAT(p AS CardPayment).lastFourDigits = :digits` | Các instance thuộc nhánh CardPayment có thuộc tính phù hợp |
+| `FROM Payment p` | All mapped subtypes in both branches |
+| `FROM CardPayment c` | CardPayment and VirtualCardPayment |
+| `FROM BankTransferPayment b` | BankTransferPayment and InternationalTransferPayment |
+| `FROM VirtualCardPayment v` | VirtualCardPayment and its subtypes if any |
+| `FROM Payment p WHERE TYPE(p) = CardPayment` | Exact CardPayment only |
+| `FROM Payment p WHERE TYPE(p) IN (CardPayment, VirtualCardPayment)` | The two listed entity types |
+| `FROM Payment p WHERE TREAT(p AS CardPayment).lastFourDigits = :digits` | Instances in the CardPayment branch matching the attribute |
 
-Ví dụ này cho thấy:
+This example demonstrates:
 
-- **Root class** lựa chọn toàn nhánh kế thừa.
-- **`TYPE`** lựa chọn entity type chính xác.
-- **`TREAT`** cho phép thao tác trên path của subtype và các instance thuộc subtype tương ứng.
-- **`SELECT`** quyết định kiểu object/giá trị được trả; `FROM` và `WHERE` quyết định phạm vi row.
+- **Root class** selects the entire inheritance branch.
+- **`TYPE`** selects exact entity types.
+- **`TREAT`** enables operations on subtype paths and instances belonging to corresponding subtypes.
+- **`SELECT`** decides the returned object/value type; `FROM` and `WHERE` decide the row scope.
 
-### Nếu superclass không được khai báo `@Entity`?
+### What if the superclass is not declared `@Entity`?
 
-Nếu `Payment` chỉ là một Java abstract class hoặc `@MappedSuperclass`, không thể dùng `FROM Payment` theo JPQL chuẩn để lấy mọi subclass entity. Khi cần một query root chung, phải có một **entity superclass** hợp lệ trong hierarchy (hoặc thực hiện các truy vấn riêng / union bằng cơ chế thích hợp).
+If `Payment` is only a Java abstract class or `@MappedSuperclass`, you cannot use `FROM Payment` in standard JPQL to fetch all entity subclasses. When a shared query root is needed, there must be a valid **entity superclass** in the hierarchy (or run separate queries / unions via a suitable mechanism).
 
-## 18. Mối quan hệ giữa `find`, entity identity và polymorphic query
+## 18. Relationship between `find`, entity identity, and polymorphic queries
 
-Truy vấn JPQL không phải cách duy nhất lấy entity. Một entity hierarchy vẫn có các thao tác `EntityManager.find` theo entity class và primary key.
+JPQL queries are not the only way to retrieve entities. An entity hierarchy still supports `EntityManager.find` operations by entity class and primary key.
 
-Ví dụ:
+Example:
 
 ```java
 Payment payment = em.find(Payment.class, 10L);
 ```
 
-Nếu row có ID 10 tương ứng với `CardPayment`, provider có thể trả một instance CardPayment được gán vào biến Payment. Tương tự, truy vấn polymorphic root cũng có thể trả entity đó.
+If the row with ID 10 corresponds to `CardPayment`, the provider can return a CardPayment instance assigned to a Payment variable. Similarly, a polymorphic root query can return that entity.
 
-Trong cùng một persistence context, JPA duy trì identity mapping để các lần tải cùng một persistence identity không tùy tiện tạo hai managed object riêng rẽ cùng đại diện cho cùng row.
+Within the same persistence context, JPA maintains identity mapping so repeated loads of the same persistence identity do not arbitrarily create two separate managed objects representing the same row.
 
-### 18.1. `find` theo subtype và sự khác biệt
+### 18.1. `find` by subtype and the difference
 
 ```java
 CardPayment card = em.find(CardPayment.class, 10L);
 ```
 
-Thao tác theo CardPayment chỉ có ý nghĩa khi ID đó thực sự tương ứng với entity thuộc kiểu CardPayment/subtype phù hợp. Không thể lấy BankTransferPayment rồi ép thành CardPayment chỉ vì hai entity cùng kế thừa Payment.
+Operating by CardPayment only makes sense when that ID actually corresponds to an entity of type CardPayment/matching subtype. You cannot fetch a BankTransferPayment and coerce it into CardPayment just because both extend Payment.
 
-### 18.2. Có nên suy từ `id` ra subtype?
+### 18.2. Should you infer the subtype from `id`?
 
-Không. ID chỉ xác định entity theo mapping; không nên sử dụng các dải số như “ID dưới 1000 là card, từ 1000 trở lên là bank transfer” trừ khi mô hình nghiệp vụ cố ý định nghĩa và bảo vệ điều đó. Với `SINGLE_TABLE`, provider dựa vào discriminator, không dựa vào số ID để xác định subtype.
+No. The ID only identifies the entity per the mapping; do not use numeric ranges like "IDs below 1000 are card, 1000 and above are bank transfer" unless the business model deliberately defines and enforces that. With `SINGLE_TABLE`, the provider relies on the discriminator, not ID numbers, to identify subtypes.
 
-Với `TABLE_PER_CLASS`, dữ liệu nằm ở nhiều bảng; chiến lược khóa cần bảo đảm tính nhất quán identity trong hierarchy. Thiết kế ID không đúng có thể gây vấn đề khi query root cần hợp nhất nhiều loại row.
+With `TABLE_PER_CLASS`, data lives across multiple tables; the key strategy must guarantee identity consistency within the hierarchy. Improper ID design can cause issues when root queries need to combine multiple row types.
 
-## 19. Bulk update và delete trên entity cha có phạm vi rộng
+## 19. Bulk updates and deletes on a parent entity have broad scope
 
-Một rủi ro vận hành là dùng entity root trong câu **bulk mutation** mà không nhận ra nó có phạm vi đa hình.
+An operational risk is using a root entity in a **bulk mutation** statement without realizing it has polymorphic scope.
 
-Ví dụ:
+Example:
 
 ```java
 int removed = em.createQuery(
@@ -1254,23 +1254,23 @@ int removed = em.createQuery(
     .executeUpdate();
 ```
 
-Về mặt query root, thao tác xét **Payment hierarchy**, chứ không chỉ các row trực tiếp của lớp cha abstract. Provider có thể phải sinh nhiều SQL statement khi inheritance dùng nhiều bảng, nhưng chủ đích logic vẫn là xóa những entity Payment thuộc phạm vi và điều kiện.
+In terms of query root, the operation targets the **Payment hierarchy**, not just direct rows of the abstract parent class. The provider may have to emit multiple SQL statements when inheritance uses multiple tables, yet the logical intent remains deleting Payment entities within scope matching the condition.
 
-### 19.1. Không áp dụng lifecycle theo từng entity như `remove`
+### 19.1. Does not apply per-entity lifecycle like `remove`
 
 JPQL bulk update/delete:
 
-- Thực hiện thao tác ở database thay vì tải từng entity rồi gọi business method.
-- Không tự kích hoạt entity lifecycle callback theo từng managed instance như `@PreRemove`/`@PreUpdate` trong luồng thay đổi thông thường.
-- Không tự đồng bộ tất cả instance đã managed trong persistence context; object có thể bị **stale** sau bulk operation.
-- Có thể không áp dụng cascade/orphan removal JPA theo cách `em.remove(entity)`.
-- Không tự áp dụng optimistic locking `@Version` của từng entity như dirty checking thông thường.
+- Executes operations in the database rather than loading each entity and invoking business methods.
+- Does not automatically fire entity lifecycle callbacks per managed instance like `@PreRemove`/`@PreUpdate` in normal change flows.
+- Does not automatically synchronize already managed instances in the persistence context; objects can become **stale** after bulk operations.
+- May not apply JPA cascade/orphan removal the way `em.remove(entity)` does.
+- Does not automatically apply per-entity `@Version` optimistic locking like normal dirty checking.
 
-Với inheritance, phạm vi rộng còn có thể tác động nhiều subtype và nhiều bảng. Trước một bulk delete trên root, phải xác định rõ quy tắc nghiệp vụ, association FK, audit và transaction.
+With inheritance, broad scope can also impact multiple subtypes and multiple tables. Before running a bulk delete on a root, verify business rules, FK associations, auditing, and transactions.
 
-### 19.2. Thu hẹp khi chỉ muốn một subtype
+### 19.2. Narrowing when only one subtype is intended
 
-Ví dụ:
+Example:
 
 ```java
 int removed = em.createQuery(
@@ -1281,15 +1281,15 @@ int removed = em.createQuery(
     .executeUpdate();
 ```
 
-Truy vấn từ CardPayment chỉ nhằm vào nhánh này (gồm subtype của CardPayment nếu có). Điều kiện kiểu chính xác qua `TYPE` có thể hữu ích khi muốn lọc trong hierarchy; hãy xem tính hỗ trợ của provider đối với JPQL bulk mutation phức tạp và SQL thực tế, đặc biệt với `JOINED`/`TABLE_PER_CLASS`.
+Querying from CardPayment targets only this branch (including subtypes of CardPayment if any). Exact type conditions via `TYPE` can also help filter within a hierarchy; check provider support for complex JPQL bulk mutations and actual SQL, especially with `JOINED`/`TABLE_PER_CLASS`.
 
-**Một thao tác phá hủy dữ liệu không nên lấy ranh giới subtype từ suy đoán về bảng vật lý.** Khai báo query root đúng là bước đầu tiên.
+**A destructive data operation should never derive subtype boundaries from guesses about physical tables.** Declaring the right query root is the first step.
 
-## 20. Spring Data JPA và repository kế thừa
+## 20. Spring Data JPA and inherited repositories
 
-Trong Spring Data JPA, repository được khai báo theo entity class cũng phản ánh khả năng truy vấn đa hình từ root.
+In Spring Data JPA, repositories declared for entity classes also reflect polymorphic query capabilities from the root.
 
-Ví dụ:
+Example:
 
 ```java
 public interface PaymentRepository
@@ -1299,7 +1299,7 @@ public interface PaymentRepository
 }
 ```
 
-Nếu `Payment` là entity root, các truy vấn theo Payment có thể trả subtype entities. Một repository riêng:
+If `Payment` is an entity root, queries on Payment can return subtype entities. A separate repository:
 
 ```java
 public interface CardPaymentRepository
@@ -1309,21 +1309,21 @@ public interface CardPaymentRepository
 }
 ```
 
-sẽ làm việc với hierarchy CardPayment.
+works with the CardPayment hierarchy.
 
-**Spring Data không thay đổi nguyên lý gốc của JPA**: đối tượng nào được xem là entity subtype, query root và phạm vi kiểu đều dựa trên metadata JPA. Các method như `findAll()`, `findBy...` vẫn cần phân trang/điều kiện phù hợp để tránh tải quá nhiều hàng.
+**Spring Data does not alter JPA's underlying principles**: which objects count as entity subtypes, query roots, and type scope all rest on JPA metadata. Methods such as `findAll()` and `findBy...` still need proper pagination/conditions to avoid loading excessive rows.
 
-### 20.1. Return type của repository và subtype runtime
+### 20.1. Repository return types and runtime subtypes
 
-`List<Payment>` do `PaymentRepository` trả có thể chứa các class con. Không phải lỗi typing. Nếu tầng API cần schema cố định để serialize, nên dùng DTO với trường phân loại rõ ràng hoặc thiết kế response polymorphic có quy tắc deserialize/serialize minh bạch, thay vì mặc định mọi Payment đều có cùng field subtype.
+`List<Payment>` returned by `PaymentRepository` can contain child classes. This is not a typing error. If the API layer needs a fixed schema for serialization, use DTOs with explicit classification fields or design polymorphic responses with clear serialize/deserialize rules, rather than assuming all Payments share identical subtype fields.
 
-### 20.2. Không đưa entity proxy trực tiếp ra response
+### 20.2. Do not expose entity proxies directly in responses
 
-Tầng REST thường nên trả DTO/projection thay vì trực tiếp serialize một entity hierarchy có association lazy. Nếu serialize toàn bộ entity, có thể vô tình tải nhiều quan hệ, rơi vào vòng lặp bidirectional association hoặc lỗi khi persistence context đã đóng.
+The REST layer should generally return DTOs/projections rather than directly serializing an entity hierarchy with lazy associations. Serializing full entities can accidentally load many relationships, hit bidirectional association loops, or fail once the persistence context has closed.
 
-## 21. Chi phí thực tế của polymorphic query
+## 21. Real-world cost of polymorphic queries
 
-Một JPQL query ngắn không đồng nghĩa một SQL query luôn rẻ:
+A short JPQL query does not mean a cheap SQL query:
 
 ```java
 List<Payment> all = em.createQuery(
@@ -1332,62 +1332,62 @@ List<Payment> all = em.createQuery(
 ).getResultList();
 ```
 
-Nếu `Payment` có hàng triệu row, truy vấn này có thể tốn rất nhiều bộ nhớ, bất kể strategy. Ngoài ra:
+If `Payment` has millions of rows, this query can consume huge memory regardless of strategy. In addition:
 
-- Với `SINGLE_TABLE`, bảng rộng và nhiều cột subtype có thể làm I/O lớn.
-- Với `JOINED`, truy vấn root có thể có nhiều join để dựng subtype.
-- Với `TABLE_PER_CLASS`, provider có thể phải union nhiều bảng, khiến sort/count/page phức tạp hơn.
-- Với association eager hoặc truy cập lazy trong vòng lặp, có thể phát sinh thêm truy vấn.
-- Khi có nhiều entity subtype, metadata và SQL ngày càng phức tạp.
+- With `SINGLE_TABLE`, wide tables and many subtype columns can cause heavy I/O.
+- With `JOINED`, root queries can incur multiple joins to materialize subtypes.
+- With `TABLE_PER_CLASS`, the provider may have to union multiple tables, making sorting/counting/pagination more complex.
+- With eager associations or lazy access inside loops, additional queries can occur.
+- With many entity subtypes, metadata and SQL grow increasingly complex.
 
-### 21.1. Ba mức tối ưu theo mục tiêu
+### 21.1. Three optimization levels by goal
 
-| Mục tiêu | Hướng xử lý |
+| Goal | Approach |
 |---|---|
-| Thực thi hành vi nghiệp vụ chung của mọi Payment | Query root Payment với điều kiện và giới hạn kết quả |
-| Chỉ cần một subtype cụ thể | Query trực tiếp subclass; cân nhắc `TYPE`/`TREAT` nếu truy vấn phức tạp |
-| Chỉ cần báo cáo danh sách/tổng hợp | DTO/scalar projection thay vì managed entity |
+| Execute shared business behavior for all Payments | Query root Payment with filters and result limits |
+| Need only one specific subtype | Query subclass directly; consider `TYPE`/`TREAT` if query is complex |
+| Need only list/summary reports | DTO/scalar projection instead of managed entities |
 
-### 21.2. Quan sát SQL quan trọng hơn đoán qua JPQL
+### 21.2. Observing SQL matters more than guessing from JPQL
 
-Trong quá trình tối ưu, có thể theo dõi:
+During optimization, monitor:
 
-1. SQL provider phát ra khi query Payment.
-2. Số lượng row thực tế, join/union và lượng dữ liệu trả.
-3. Kế hoạch thực thi của database (`EXPLAIN` hoặc công cụ tương đương).
-4. Index phù hợp trên cột dùng để lọc/sort, bao gồm discriminator nếu có và database hưởng lợi.
-5. Số statement bổ sung khi truy cập association.
-6. Số managed entity trong persistence context, heap và thời gian request.
+1. SQL emitted by the provider when querying Payment.
+2. Actual row counts, joins/unions, and returned payload size.
+3. Database execution plans (`EXPLAIN` or equivalent tools).
+4. Appropriate indexes on filtered/sorted columns, including the discriminator if present and beneficial to the database.
+5. Extra statements emitted when accessing associations.
+6. Number of managed entities in the persistence context, heap, and request latency.
 
-Đừng kết luận `TABLE_PER_CLASS` chậm hơn `SINGLE_TABLE` trong mọi truy vấn cụ thể: một query chỉ đọc subtype có thể tận dụng bảng riêng tốt, trong khi một query root polymorphic có thể phải union. Quyết định chiến lược cần nhìn vào **tập truy vấn thực tế** và tính chất dữ liệu, không chỉ nhìn một câu SQL.
+Do not conclude `TABLE_PER_CLASS` is slower than `SINGLE_TABLE` in every specific query: a query reading only one subtype can leverage its separate table well, whereas a polymorphic root query may have to union. Strategy decisions must look at the **actual query set** and data characteristics, not just a single SQL statement.
 
-## 22. Những lỗi thường gặp
+## 22. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách hiểu/khắc phục |
+| Symptom | Cause | Understanding/fix |
 |---|---|---|
-| Query `FROM Payment` trả cả CardPayment và BankTransferPayment | JPQL mặc định polymorphic trong hierarchy | Chọn subtype root hoặc lọc `TYPE` nếu muốn giới hạn |
-| Query entity abstract lại trả kết quả | Entity type abstract vẫn là query root hợp lệ | Kết quả là instance của concrete entity subtype |
-| JPQL báo `AuditableRecord is not an entity` | Lớp chỉ có `@MappedSuperclass` | Query các entity concrete hoặc thiết kế entity superclass |
-| Query `FROM CardPayment` không trả BankTransferPayment | Hai class là nhánh anh em | Muốn cả hai, query ancestor entity `Payment` |
-| Lỗi path `p.lastFourDigits` | `p` có kiểu entity `Payment`, thiếu thuộc tính subtype | Chọn CardPayment root hoặc `TREAT` |
-| `TYPE(p) = 'CARD'` không hoạt động portable | Nhầm entity type với discriminator string | Dùng `TYPE(p) = CardPayment` |
-| Subtype mới làm tăng số loại result | Root query bao gồm toàn hierarchy | Thiết kế consumer mở rộng hoặc lọc subtype rõ ràng |
-| `ClassCastException` khi cast Payment sang CardPayment | Result có nhiều subtype | Kiểm tra kiểu hoặc query subtype trực tiếp |
-| `@Entity(name=...)` khiến JPQL không tìm thấy Payment | Query dùng class name thay entity name đã khai báo | Dùng entity name đúng |
-| Query Payment rất chậm ở `JOINED` | Nhiều join/subtype tables/associations | Quan sát SQL, filter, DTO, index và chiến lược mapping |
-| Query Payment chậm ở `TABLE_PER_CLASS` | UNION qua nhiều bảng/subtype | Chọn subtype nếu có thể, cân nhắc schema và query plan |
-| Phân trang trả không ổn định | Không có order/tie-breaker, dữ liệu đổi giữa các request | `ORDER BY` xác định; cursor/snapshot khi cần |
-| DTO trả cùng cấu trúc dù row khác subtype | `SELECT NEW ...` tạo DTO | Đây là semantics projection, không phải mất inheritance |
-| Association `Payment` tải ra class khác class khai báo | Object runtime là subtype | Đa hình là hành vi đúng của entity relationship |
-| `LAZY` không loại N+1 | Lazy được truy cập nhiều lần theo vòng lặp | Fetch plan, projection và query thích hợp |
-| Bulk delete trên Payment xóa cả subtype | Query root có phạm vi polymorphic | Đặt subtype root/điều kiện kiểu và kiểm tra rủi ro |
-| Đổi discriminator trong DB làm object managed không đúng | JPA không hỗ trợ đổi class runtime qua UPDATE discriminator tùy ý | Thay bằng tạo entity subtype mới/quy trình nghiệp vụ |
+| `FROM Payment` returns both CardPayment and BankTransferPayment | JPQL defaults to polymorphic within a hierarchy | Pick a subtype root or filter with `TYPE` to restrict |
+| Querying an abstract entity returns results | An abstract entity type is still a valid query root | Results are instances of concrete entity subtypes |
+| JPQL reports `AuditableRecord is not an entity` | Class only has `@MappedSuperclass` | Query concrete entities or design an entity superclass |
+| `FROM CardPayment` does not return BankTransferPayment | Both classes are sibling branches | To get both, query ancestor entity `Payment` |
+| Path error `p.lastFourDigits` | `p` has entity type `Payment`, lacking subtype attributes | Choose CardPayment root or `TREAT` |
+| `TYPE(p) = 'CARD'` does not work portably | Confusing entity type with discriminator string | Use `TYPE(p) = CardPayment` |
+| New subtype increases result types | Root query covers entire hierarchy | Design extensible consumers or filter subtypes explicitly |
+| `ClassCastException` casting Payment to CardPayment | Results contain multiple subtypes | Check type or query subtype directly |
+| `@Entity(name=...)` causes JPQL not to find Payment | Query used class name instead of declared entity name | Use the exact entity name |
+| Payment query is very slow in `JOINED` | Many joins/subtype tables/associations | Inspect SQL, filters, DTOs, indexes, and mapping strategy |
+| Payment query is slow in `TABLE_PER_CLASS` | UNION across many tables/subtypes | Select subtype if possible, evaluate schema and query plans |
+| Unstable pagination results | Missing order/tie-breaker, data changes between requests | Deterministic `ORDER BY`; cursor/snapshot when needed |
+| DTO returns identical structure despite rows having different subtypes | `SELECT NEW ...` creates DTOs | This is projection semantics, not lost inheritance |
+| Association `Payment` loads a class different from declared class | Runtime object is a subtype | Polymorphism is proper entity relationship behavior |
+| `LAZY` does not eliminate N+1 | Lazy association accessed repeatedly in a loop | Appropriate fetch plan, projection, and queries |
+| Bulk delete on Payment deletes subtypes too | Query root has polymorphic scope | Specify subtype root/type filter and assess risks |
+| Editing discriminator in DB corrupts managed objects | JPA does not support changing runtime class via arbitrary discriminator UPDATEs | Instead, create a new subtype entity/business workflow |
 
-### 22.1. Sai: nghĩ `@Inheritance` chỉ ảnh hưởng cấu trúc bảng
+### 22.1. Wrong: thinking `@Inheritance` only affects table structure
 
-Inheritance mapping còn xác định **hệ phân cấp entity type** để JPQL hiểu `Payment` gồm các subclass. Chọn strategy có thể thay SQL, nhưng không xóa khái niệm polymorphic query.
+Inheritance mapping also defines the **entity type hierarchy** so JPQL knows `Payment` includes its subclasses. Choosing a strategy changes SQL, not the concept of polymorphic queries.
 
-### 22.2. Sai: nghĩ query cha luôn trả đúng class cha
+### 22.2. Wrong: thinking parent queries always return the exact parent class
 
 ```java
 List<Payment> result = em.createQuery(
@@ -1396,17 +1396,17 @@ List<Payment> result = em.createQuery(
 ).getResultList();
 ```
 
-`Payment` chỉ là **kiểu khai báo**; instance có thể là bất kỳ subtype entity phù hợp.
+`Payment` is only the **declared type**; instances can be any matching entity subtype.
 
-### 22.3. Sai: query `@MappedSuperclass` để tổng hợp mọi lớp con
+### 22.3. Wrong: querying `@MappedSuperclass` to aggregate all child classes
 
 ```java
 String wrong = "select a from AuditableRecord a";
 ```
 
-Nếu lớp cha chỉ có `@MappedSuperclass`, nó không phải query root. Muốn truy vấn một hierarchy thống nhất, cần mô hình entity root hoặc cơ chế truy vấn tổng hợp khác.
+If the parent class only has `@MappedSuperclass`, it is not a query root. To query a unified hierarchy, you need an entity root model or another aggregation query mechanism.
 
-### 22.4. Sai: trả tất cả Payment rồi lọc kiểu ở Java
+### 22.4. Wrong: returning all Payments then filtering by type in Java
 
 ```java
 List<Payment> all = em.createQuery(
@@ -1420,21 +1420,21 @@ List<CardPayment> cards = all.stream()
     .toList();
 ```
 
-Cách này có thể tải rất nhiều entity không cần thiết. Khi chỉ cần CardPayment, query trực tiếp `FROM CardPayment` hoặc lọc ở JPQL.
+This can load vast amounts of unnecessary entities. When only CardPayment is needed, query `FROM CardPayment` directly or filter in JPQL.
 
-### 22.5. Sai: dựa vào thứ tự type trong database
+### 22.5. Wrong: relying on type ordering in the database
 
-Nếu query không có `ORDER BY`, database không bảo đảm CardPayment luôn đứng trước BankTransferPayment, ngay cả khi `SINGLE_TABLE` lưu cùng bảng hoặc các ID được sinh tăng. Không viết nghiệp vụ phụ thuộc thứ tự tình cờ đó.
+Without `ORDER BY`, the database does not guarantee CardPayment always precedes BankTransferPayment, even when `SINGLE_TABLE` stores them in the same table or IDs are sequentially generated. Do not write business logic depending on incidental ordering.
 
-## 23. Tình huống thiết kế: màn hình quản lý nhiều phương thức thanh toán
+## 23. Design scenario: management screen for multiple payment methods
 
-Giả sử ứng dụng có giao diện quản trị gồm ba tab:
+Suppose an app has an admin interface with three tabs:
 
-1. **Tất cả thanh toán:** xem tổng hợp ngày, số tiền và trạng thái xử lý.
-2. **Thanh toán bằng thẻ:** tìm theo bốn chữ số cuối.
-3. **Chuyển khoản:** tìm theo mã tham chiếu ngân hàng.
+1. **All payments:** view summary of date, amount, and processing status.
+2. **Card payments:** search by last four digits.
+3. **Bank transfers:** search by bank reference code.
 
-### Tab tất cả: polymorphic root + DTO
+### All tab: polymorphic root + DTO
 
 ```java
 List<PaymentSummary> page = em.createQuery(
@@ -1448,9 +1448,9 @@ List<PaymentSummary> page = em.createQuery(
     .getResultList();
 ```
 
-Tab này lấy cả CardPayment và BankTransferPayment. Vì chỉ cần ID/số tiền, DTO giúp tránh tải entity đầy đủ để hiển thị.
+This tab fetches both CardPayment and BankTransferPayment. Because only ID/amount are needed, the DTO avoids loading full entities for display.
 
-### Tab thẻ: subtype root
+### Card tab: subtype root
 
 ```java
 List<CardPayment> cards = em.createQuery(
@@ -1464,9 +1464,9 @@ List<CardPayment> cards = em.createQuery(
     .getResultList();
 ```
 
-Truy vấn dùng trường đặc thù của CardPayment mà không cần `TREAT` vì query root đã là subtype.
+The query uses CardPayment-specific fields without `TREAT` because the query root is already the subtype.
 
-### Tab chuyển khoản: subtype root
+### Bank transfer tab: subtype root
 
 ```java
 List<BankTransferPayment> transfers = em.createQuery(
@@ -1479,22 +1479,22 @@ List<BankTransferPayment> transfers = em.createQuery(
     .getResultList();
 ```
 
-### Khi thêm một subtype mới
+### When adding a new subtype
 
-Nếu hệ thống thêm `MobileWalletPayment`:
+If the system adds `MobileWalletPayment`:
 
-- Tab **tất cả** dựa vào `FROM Payment` tự có khả năng bao gồm subtype mới (nếu entity được đăng ký).
-- Tab **thẻ** vẫn chỉ quan tâm nhánh CardPayment.
-- Tab **chuyển khoản** vẫn chỉ quan tâm nhánh BankTransferPayment.
-- Nếu API cần biểu diễn loại thanh toán, phải cập nhật chính sách projection/serialization hoặc logic hiển thị tương ứng; đừng giả định hệ phân cấp luôn cố định ở hai loại.
+- The **All** tab relying on `FROM Payment` automatically gains the ability to include the new subtype (once the entity is registered).
+- The **Card** tab still cares only about the CardPayment branch.
+- The **Bank transfer** tab still cares only about the BankTransferPayment branch.
+- If the API needs to represent payment type, update projection/serialization policies or display logic accordingly; do not assume the hierarchy stays fixed at two types.
 
-Đây chính là giá trị của việc chọn query root và phạm vi kiểu có chủ đích.
+This demonstrates the value of deliberately choosing query roots and type scopes.
 
-## 24. Bài tập thực hành
+## 24. Practice exercises
 
-### Bài tập A: động vật nuôi và inheritance
+### Exercise A: pets and inheritance
 
-Thiết kế:
+Design:
 
 ```text
 Animal (@Entity abstract)
@@ -1502,7 +1502,7 @@ Animal (@Entity abstract)
   └─ Cat (@Entity)
 ```
 
-Hãy xác định kiểu có thể xuất hiện trong kết quả:
+Determine which types can appear in the results:
 
 ```java
 em.createQuery("select a from Animal a", Animal.class)
@@ -1512,11 +1512,11 @@ em.createQuery("select d from Dog d", Dog.class)
     .getResultList();
 ```
 
-**Gợi ý:** query Animal là polymorphic, lấy Dog và Cat; query Dog chỉ lấy Dog và subtype của Dog nếu có.
+**Hint:** the Animal query is polymorphic, fetching Dog and Cat; the Dog query fetches only Dog and subtypes of Dog if any.
 
-### Bài tập B: abstract entity và mapped superclass
+### Exercise B: abstract entity and mapped superclass
 
-Có hai khai báo:
+Given two declarations:
 
 ```java
 @Entity
@@ -1526,11 +1526,11 @@ abstract class Document { /*...*/ }
 abstract class Auditable { /*...*/ }
 ```
 
-Hãy giải thích vì sao `FROM Document` hợp lệ khi Document được đăng ký là entity, còn `FROM Auditable` không hợp lệ theo JPQL chuẩn. Điều gì sẽ thay đổi nếu `Document` là một class concrete entity?
+Explain why `FROM Document` is valid when Document is registered as an entity, whereas `FROM Auditable` is invalid in standard JPQL. What would change if `Document` were a concrete entity class?
 
-### Bài tập C: phân biệt `TYPE` và `TREAT`
+### Exercise C: distinguishing `TYPE` and `TREAT`
 
-Một hierarchy:
+A hierarchy:
 
 ```text
 Payment
@@ -1539,7 +1539,7 @@ Payment
   └─ BankTransferPayment
 ```
 
-Hãy xác định khác biệt giữa:
+Identify the differences among:
 
 ```java
 String q1 = "select p from Payment p where TYPE(p) = CardPayment";
@@ -1548,17 +1548,17 @@ String q3 = "select p from Payment p " +
             "where TREAT(p AS CardPayment).lastFourDigits = :digits";
 ```
 
-**Gợi ý:** `TYPE` kiểm tra entity type chính xác; root CardPayment gồm mọi mapped subtype; `TREAT` cho phép dùng attribute của CardPayment để lọc theo điều kiện.
+**Hint:** `TYPE` checks the exact entity type; root CardPayment includes all mapped subtypes; `TREAT` lets you use CardPayment attributes to filter by condition.
 
-### Bài tập D: đọc SQL theo inheritance strategy
+### Exercise D: reading SQL per inheritance strategy
 
-Giả sử đã có ba Payment subtype với một triệu row, trong đó đa số là BankTransferPayment. Hãy phân tích truy vấn `FROM Payment` và `FROM CardPayment` dưới ba chiến lược `SINGLE_TABLE`, `JOINED` và `TABLE_PER_CLASS`.
+Suppose there are three Payment subtypes with one million rows, most of them BankTransferPayment. Analyze `FROM Payment` and `FROM CardPayment` under `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS`.
 
-**Gợi ý:** phạm vi kiểu theo JPQL vẫn giữ nguyên, nhưng SQL có thể là đọc bảng chung, join bảng subtype hoặc union những bảng concrete. Hãy xem index và query plan trước khi quyết định.
+**Hint:** JPQL type scope stays the same, while SQL can read a shared table, join subtype tables, or union concrete tables. Check indexes and query plans before deciding.
 
-### Bài tập E: chọn projection cho dashboard
+### Exercise E: choosing projections for a dashboard
 
-Dashboard cần tổng số payment và 50 payment gần nhất, chỉ hiển thị ID, số tiền. Hãy so sánh:
+A dashboard needs the total payment count and the 50 most recent payments, displaying only ID and amount. Compare:
 
 ```java
 SELECT p FROM Payment p
@@ -1567,81 +1567,81 @@ SELECT NEW example.billing.api.PaymentSummary(p.id, p.amount)
        FROM Payment p ORDER BY p.id DESC
 ```
 
-**Gợi ý:** chỉ lấy entity khi thực sự cần lifecycle/hành vi entity; đếm bằng COUNT, hiển thị bảng bằng DTO có phân trang.
+**Hint:** only fetch entities when entity lifecycle/behavior is truly needed; count with COUNT, display tables with paginated DTOs.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-check questions
 
-**1. Query `FROM Payment` có trả các subclass entity không?**
+**1. Does `FROM Payment` return subclass entities?**
 
-Có. Một JPQL root là entity superclass mặc định có phạm vi đa hình: bao gồm class được chọn và các entity subtype đã được ánh xạ.
+Yes. A JPQL root that is an entity superclass has polymorphic scope by default: it includes the selected class and its mapped entity subtypes.
 
-**2. Nếu `Payment` là `abstract @Entity`, query đó có hợp lệ không?**
+**2. If `Payment` is `abstract @Entity`, is that query valid?**
 
-Có. Payment là entity type có thể truy vấn; kết quả gồm các concrete subtype, không có instance trực tiếp của abstract Payment.
+Yes. Payment is a queryable entity type; results consist of concrete subtypes, with no direct instances of abstract Payment.
 
-**3. `@MappedSuperclass` có được truy vấn như entity root không?**
+**3. Can `@MappedSuperclass` be queried as an entity root?**
 
-Không. Nó chia sẻ metadata mapping nhưng không là entity type có identity riêng và không có JPQL root độc lập.
+No. It shares mapping metadata yet is not an entity type with its own identity and has no independent JPQL root.
 
-**4. `FROM CardPayment` có lấy BankTransferPayment không?**
+**4. Does `FROM CardPayment` fetch BankTransferPayment?**
 
-Không. Hai class là nhánh anh em. Query CardPayment chỉ xét CardPayment và subtype của nó.
+No. Both classes are sibling branches. Querying CardPayment considers only CardPayment and its subtypes.
 
-**5. `TypedQuery<Payment>` có bảo đảm `p.getClass() == Payment.class` cho từng kết quả không?**
+**5. Does `TypedQuery<Payment>` guarantee `p.getClass() == Payment.class` for every result?**
 
-Không. Kiểu khai báo Payment cho phép trả instance của subclass, và một số provider còn dùng proxy/enhancement.
+No. Declared type Payment permits returning subclass instances, and some providers also use proxies/enhancement.
 
-**6. `TYPE(p) = CardPayment` tương đương với `FROM CardPayment` trong hierarchy nhiều tầng không?**
+**6. Is `TYPE(p) = CardPayment` equivalent to `FROM CardPayment` in a multi-level hierarchy?**
 
-Không hoàn toàn. `TYPE` là so sánh entity type chính xác; root CardPayment còn có thể bao gồm entity subtype của CardPayment.
+Not quite. `TYPE` is an exact entity type comparison; root CardPayment can also include entity subtypes of CardPayment.
 
-**7. Dùng `TYPE(p) = 'CARD'` có portable không?**
+**7. Is `TYPE(p) = 'CARD'` portable?**
 
-Không. `'CARD'` là discriminator string trong ví dụ; JPQL `TYPE` so sánh với entity type literal như `CardPayment`.
+No. `'CARD'` is a discriminator string in the example; JPQL `TYPE` compares against an entity type literal such as `CardPayment`.
 
-**8. `TREAT` dùng để làm gì?**
+**8. What is `TREAT` used for?**
 
-Nó cho phép biểu thức path có kiểu superclass được điều hướng theo một subtype để dùng thuộc tính/mapping riêng của subtype trong JPQL/Criteria.
+It allows a path expression of a superclass type to be navigated as a subtype in order to use subtype-specific attributes/mappings in JPQL/Criteria.
 
-**9. `SINGLE_TABLE`, `JOINED`, `TABLE_PER_CLASS` có làm đổi tập entity type mà `FROM Payment` bao gồm không?**
+**9. Do `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS` change the set of entity types included by `FROM Payment`?**
 
-Không về semantics đa hình cơ bản. Chúng chủ yếu thay cách lưu bảng và cách provider sinh SQL, dù hiệu năng/tính năng cụ thể có thể khác nhau.
+Not in basic polymorphic semantics. They mainly change table storage and how the provider generates SQL, though specific performance/features can vary.
 
-**10. `SELECT NEW PaymentSummary(...) FROM Payment` trả entity Payment hay DTO?**
+**10. Does `SELECT NEW PaymentSummary(...) FROM Payment` return Payment entities or DTOs?**
 
-Trả DTO `PaymentSummary`. Phạm vi đọc row vẫn đa hình theo root Payment, nhưng object kết quả không được JPA quản lý như entity.
+It returns `PaymentSummary` DTOs. Row reading scope remains polymorphic by Payment root, yet result objects are not managed by JPA as entities.
 
-**11. Association `Invoice.payment` có kiểu Payment có tham chiếu CardPayment được không?**
+**11. Can an `Invoice.payment` association typed as Payment reference CardPayment?**
 
-Có, vì CardPayment là subtype của Payment. Runtime entity được nạp phù hợp với mapping/discriminator.
+Yes, because CardPayment is a subtype of Payment. The runtime entity is loaded according to the mapping/discriminator.
 
-**12. Vì sao truy vấn một entity superclass trong inheritance dễ tác động rộng khi bulk delete?**
+**12. Why does querying an entity superclass in inheritance have broad impact during bulk delete?**
 
-Vì query root gồm cả subtype được ánh xạ. Bulk delete từ superclass có thể xóa những row thuộc nhiều loại thực thể và không chạy các lifecycle callbacks như xóa từng managed entity.
+Because the query root includes mapped subtypes. A bulk delete from the superclass can delete rows belonging to multiple entity types and bypasses lifecycle callbacks like deleting managed entities one by one.
 
-**13. Chỉ dùng `LAZY` có bảo đảm không có N+1 khi xử lý kết quả đa hình không?**
+**13. Does simply using `LAZY` guarantee no N+1 when processing polymorphic results?**
 
-Không. Truy cập association của từng subclass có thể phát sinh SQL bổ sung; cần thiết kế fetch plan/query/projection.
+No. Accessing each subclass's associations can emit extra SQL; fetch plans/queries/projections must be designed.
 
-**14. Nếu mới thêm một entity subclass và `FROM Payment` không thấy nó, cần nghĩ tới điều gì?**
+**14. If a new entity subclass is added and `FROM Payment` does not see it, what should you check?**
 
-Kiểm tra entity đó đã được ánh xạ và đăng ký trong persistence unit chưa, dữ liệu/migration đã có chưa, query có filter loại nó không, và provider đang dùng có hỗ trợ cấu hình inheritance tương ứng không.
+Check whether the entity is mapped and registered in the persistence unit, whether data/migrations exist, whether the query filters it out, and whether your provider supports that inheritance configuration.
 
-**15. Vì sao không nên đổi trực tiếp cột discriminator để chuyển CardPayment sang BankTransferPayment?**
+**15. Why shouldn't you edit the discriminator column directly to convert CardPayment to BankTransferPayment?**
 
-Vì đổi entity type không phải thao tác thay thuộc tính managed thông thường. Nó làm lệch mapping và trạng thái của object hiện tại; nên dùng workflow tạo/thay entity đúng loại theo nghiệp vụ.
+Because changing entity type is not a normal managed attribute update. It creates mismatches between mappings and the current object's state; instead, use a domain workflow creating/replacing an entity of the right type.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Truy vấn đa hình trong JPA bắt đầu từ một entity type và mặc định bao gồm các entity subclass của nó trong cùng hierarchy.** Vì vậy, `FROM Payment` có thể trả CardPayment, BankTransferPayment và các nhánh con khác; còn `FROM CardPayment` thu hẹp phạm vi vào nhánh CardPayment. Một entity superclass `abstract` vẫn là query root hợp lệ, nhưng `@MappedSuperclass` thì không.
+**Polymorphic queries in JPA start from an entity type and include its entity subclasses within the same hierarchy by default.** Therefore, `FROM Payment` can return CardPayment, BankTransferPayment, and other child branches, while `FROM CardPayment` narrows scope to the CardPayment branch. An `abstract` entity superclass remains a valid query root, whereas `@MappedSuperclass` does not.
 
-Để xác định chính xác phạm vi kết quả:
+To specify result scope accurately:
 
-1. **Chọn query root đúng**: ancestor entity khi cần nhiều loại, concrete/subtype entity khi chỉ cần một nhánh.
-2. **Dùng `TYPE`** khi cần so sánh exact entity type hoặc chọn tập entity types cụ thể.
-3. **Dùng `TREAT`** khi cần truy cập thuộc tính riêng của subtype trong câu query bắt đầu từ superclass/association có kiểu cha.
-4. **Phân biệt typed entity query với DTO/scalar projection**: `List<Payment>` có thể chứa nhiều subclass; `SELECT NEW` tạo DTO, không tạo managed entity.
-5. **Hiểu inheritance strategy tác động tới SQL**: `SINGLE_TABLE`, `JOINED` và `TABLE_PER_CLASS` giữ ngữ nghĩa đa hình cơ bản nhưng có chi phí bảng/joins/unions khác nhau.
-6. **Kiểm soát hiệu năng và phạm vi thao tác**: giới hạn kết quả, sắp xếp ổn định, xem fetch plan và cẩn trọng khi bulk update/delete từ superclass.
+1. **Choose the right query root**: ancestor entity when multiple types are needed, concrete/subtype entity when only one branch is needed.
+2. **Use `TYPE`** when comparing exact entity types or selecting a specific set of entity types.
+3. **Use `TREAT`** when accessing subtype-specific attributes in a query starting from a superclass or parent-typed association.
+4. **Distinguish typed entity queries from DTO/scalar projections**: `List<Payment>` can hold multiple subclasses; `SELECT NEW` creates DTOs, not managed entities.
+5. **Understand how inheritance strategies affect SQL**: `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS` preserve core polymorphic semantics while differing in table/join/union costs.
+6. **Control performance and operation scope**: limit results, sort deterministically, inspect fetch plans, and be cautious with bulk updates/deletes from the superclass.
 
-Khi nhận thức rằng **kiểu khai báo của câu query không nhất thiết là class runtime chính xác của mỗi phần tử**, ta có thể xây dựng repository, service và API linh hoạt trước việc bổ sung subtype mới, mà vẫn tránh các lỗi ép kiểu và các truy vấn quá rộng ngoài ý định.
+Recognizing that **the declared type of a query is not necessarily the exact runtime class of each element** enables building repositories, services, and APIs resilient to adding new subtypes, while avoiding cast errors and unintentionally broad queries.

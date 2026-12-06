@@ -1,38 +1,38 @@
-# Phối hợp SQL builder với phương thức provider
+# Coordinating the SQL Builder with Provider Methods
 
-SQL builder và SQL provider giải quyết hai việc khác nhau. `org.apache.ibatis.jdbc.SQL` giúp dựng các mệnh đề của câu SQL trong Java. Phương thức provider là điểm mà MyBatis gọi để lấy chuỗi SQL cho một mapped statement. Khi phối hợp đúng, builder tạo cấu trúc, provider kết nối cấu trúc đó với tham số Mapper, còn MyBatis bind giá trị và ánh xạ kết quả.
+The SQL builder and SQL provider solve two different tasks. `org.apache.ibatis.jdbc.SQL` helps build SQL clauses in Java. A provider method is the entry point MyBatis calls to obtain the SQL string for a mapped statement. When coordinated properly, the builder creates structure, the provider connects that structure to Mapper parameters, and MyBatis binds values and maps results.
 
-Bài học xây dựng một truy vấn tìm sản phẩm có bộ lọc, sắp xếp và phân trang, sau đó dùng chung logic lọc cho truy vấn COUNT. Mục tiêu là có một luồng hoàn chỉnh, dễ kiểm tra từ lời gọi Java tới SQL được thực thi.
+This lesson builds a product search query with filtering, sorting, and pagination, then reuses the filter logic for a `COUNT` query. The goal is a complete, easily verifiable flow from Java call to executed SQL.
 
-Ví dụ dùng Java 17 và phiên bản MyBatis có API `LIMIT(String)`, `OFFSET(String)` trên builder. SQL phân trang hướng tới PostgreSQL; cần điều chỉnh nếu hệ quản trị mục tiêu sử dụng cú pháp khác.
+Examples use Java 17 and a MyBatis version with `LIMIT(String)` and `OFFSET(String)` APIs on the builder. Pagination SQL targets PostgreSQL; adjust it if your target database management system uses different syntax.
 
-## 1. Ranh giới trách nhiệm
+## 1. Responsibility Boundaries
 
 ```mermaid
 flowchart LR
-    A[Service gọi Mapper] --> B[MyBatis đặt tên tham số]
-    B --> C[Provider nhận tham số]
-    C --> D[SQL builder dựng câu lệnh]
-    D --> E[Provider trả String]
-    E --> F[MyBatis tạo BoundSql]
+    A[Service calls Mapper] --> B[MyBatis names parameters]
+    B --> C[Provider receives parameters]
+    C --> D[SQL builder builds statement]
+    D --> E[Provider returns String]
+    E --> F[MyBatis creates BoundSql]
     B --> F
-    F --> G[JDBC bind và thực thi]
+    F --> G[JDBC binds and executes]
     G --> H[Result mapping]
 ```
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Service hoặc tầng nhận yêu cầu | Chuẩn bị tiêu chí hợp lệ, quyết định đơn vị công việc |
-| Mapper interface | Công khai tên tham số, kiểu trả về và provider được dùng |
-| Provider | Lấy đúng tham số và điều phối việc tạo SQL |
-| SQL builder | Ghép các mệnh đề theo cấu trúc đã chỉ định |
-| MyBatis và JDBC | Giải quyết placeholder, bind giá trị, thực thi và chuyển kết quả |
+| Service or request-handling layer | Prepares valid criteria, decides unit of work |
+| Mapper interface | Declares parameter names, return type, and provider used |
+| Provider | Extracts the right parameters and coordinates SQL construction |
+| SQL builder | Assembles clauses according to the specified structure |
+| MyBatis and JDBC | Resolves placeholders, binds values, executes, and converts results |
 
-Builder không tự đăng ký statement. Provider không tự mở session. Một chuỗi có `#{...}` chưa phải SQL đã được JDBC hiểu nếu chưa qua cơ chế xử lý tương ứng của MyBatis.
+The builder does not register statements automatically. The provider does not open sessions automatically. A string containing `#{...}` is not yet SQL understood by JDBC until it passes through the appropriate MyBatis processing mechanism.
 
-## 2. Bài toán và mô hình đầu vào
+## 2. Problem Statement and Input Model
 
-Giả sử bảng `product` có các cột:
+Suppose the `product` table has the following columns:
 
 ```text
 id
@@ -42,9 +42,9 @@ unit_price
 active
 ```
 
-API hỗ trợ lọc theo danh mục, giá tối thiểu và trạng thái hoạt động. Bên gọi có thể chọn sắp xếp theo ID hoặc theo giá tăng dần.
+The API supports filtering by category, minimum price, and active status. Callers can choose sorting by ID or by ascending price.
 
-### 2.1. Lựa chọn sắp xếp
+### 2.1. Sort Options
 
 ```java
 package com.example.catalog;
@@ -55,7 +55,7 @@ public enum ProductSort {
 }
 ```
 
-### 2.2. Tiêu chí tìm kiếm
+### 2.2. Search Criteria
 
 ```java
 package com.example.catalog;
@@ -101,17 +101,17 @@ public final class ProductQuery {
 }
 ```
 
-Hợp đồng dùng `null` để biểu diễn không áp dụng một bộ lọc. Riêng `Boolean active` có ba trạng thái có ý nghĩa:
+The contract uses `null` to represent not applying a filter. Specifically, `Boolean active` has three meaningful states:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `null` | Không lọc theo trạng thái |
-| `true` | Chỉ sản phẩm đang hoạt động |
-| `false` | Chỉ sản phẩm không hoạt động |
+| `null` | Do not filter by active status |
+| `true` | Only active products |
+| `false` | Only inactive products |
 
-Vì vậy, nhánh tạo SQL phải kiểm tra `active != null`, không chỉ kiểm tra giá trị có bằng `true` hay không.
+Therefore, the SQL-building branch must check `active != null`, not just whether the value equals `true`.
 
-## 3. Đối tượng kết quả
+## 3. Result Object
 
 ```java
 package com.example.catalog;
@@ -149,9 +149,9 @@ public class ProductSummary {
 }
 ```
 
-Cột `unit_price` sẽ được ánh xạ tường minh sang thuộc tính `price`. Điều này giúp tách vấn đề tạo SQL khỏi giả định tên cột phải giống hoàn toàn tên Java.
+The `unit_price` column will be explicitly mapped to the `price` property. This decouples SQL construction from assuming column names must match Java names identically.
 
-## 4. Mapper khai báo provider và hợp đồng tham số
+## 4. Mapper Declares Provider and Parameter Contract
 
 ```java
 package com.example.catalog;
@@ -180,16 +180,16 @@ public interface ProductMapper {
 }
 ```
 
-Tên `query`, `limit`, `offset` tạo thành hợp đồng cho provider và các placeholder. Chúng không được suy ra từ tên cột.
+The names `query`, `limit`, and `offset` form the contract for the provider and placeholders. They are not inferred from column names.
 
-Hai phương thức có kiểu trả về khác nhau:
+The two methods have different return types:
 
-- `search` cần result map cho từng sản phẩm.
-- `count` trả một giá trị số, không dùng map của `ProductSummary`.
+- `search` needs a result map for each product.
+- `count` returns a numeric value and does not use `ProductSummary`'s map.
 
-Không gắn result map của danh sách vào COUNT chỉ vì cả hai cùng sử dụng một bộ lọc.
+Do not attach the list result map to `COUNT` just because both share a filter set.
 
-## 5. Provider dùng builder và một helper lọc chung
+## 5. Provider Uses the Builder and a Shared Filter Helper
 
 ```java
 package com.example.catalog;
@@ -258,21 +258,21 @@ public final class ProductSqlProvider {
 }
 ```
 
-Các helper sửa builder cục bộ do phương thức hiện tại sở hữu. Chúng không giữ lại builder để dùng ở lần gọi khác và không sửa dữ liệu đầu vào.
+The helpers mutate the local builder owned by the current method. They do not retain the builder for reuse on another call and do not mutate input data.
 
-`applyFilters` có một hợp đồng cụ thể: bảng gốc được đặt alias là `p`, và object tham số được mapper đặt tên là `query`. Việc dùng chung helper chỉ đúng khi cả hai statement giữ hợp đồng đó. Nếu một truy vấn đổi alias hoặc tên tham số, cần sửa hoặc tách helper tương ứng.
+`applyFilters` has a specific contract: the base table is aliased as `p`, and the parameter object is named `query` by the mapper. Sharing the helper is valid only as long as both statements maintain that contract. If a query changes the alias or parameter name, update or split the helper accordingly.
 
-COUNT không có ORDER BY và không có phân trang. Nó dùng chung điều kiện lọc, không sao chép toàn bộ SQL của truy vấn trang rồi tìm cách xóa các đoạn bằng thao tác chuỗi.
+`COUNT` has no `ORDER BY` and no pagination. It shares the filter conditions rather than copying the entire paged query SQL and trying to strip clauses via string manipulation.
 
-### Tại sao số trong map được cast khác nhau?
+### Why Are Numbers in the Map Cast Differently?
 
-Mapper khai báo `limit` là `int`, nên map tham số chứa `Integer`. Mapper khai báo `offset` là `long`, nên map chứa `Long`. Không cast một wrapper số sang wrapper khác chỉ vì cả hai đều là số.
+The Mapper declares `limit` as `int`, so the parameter map contains `Integer`. The Mapper declares `offset` as `long`, so the map contains `Long`. Do not cast one numeric wrapper to another just because both are numbers.
 
-Nếu provider được thiết kế nhận dữ liệu không chắc kiểu, cần kiểm tra kiểu hoặc chuyển đổi có chủ đích. Trong ví dụ, chữ ký Mapper tạo hợp đồng chặt chẽ cho hai giá trị này.
+If a provider is designed to receive data of uncertain type, perform explicit type checks or intentional conversions. In this example, the Mapper signature establishes a strict contract for these two values.
 
-## 6. Từ builder tới SQL bind được
+## 6. From Builder to Bindable SQL
 
-Giả sử gọi:
+Suppose you call:
 
 ```java
 ProductQuery query = new ProductQuery(
@@ -284,7 +284,7 @@ ProductQuery query = new ProductQuery(
 List<ProductSummary> page = mapper.search(query, 20, 0L);
 ```
 
-Provider tạo SQL có hình dạng:
+The provider generates SQL shaped like:
 
 ```sql
 SELECT p.id, p.name, p.unit_price
@@ -296,7 +296,7 @@ ORDER BY p.unit_price ASC, p.id ASC
 LIMIT #{limit} OFFSET #{offset}
 ```
 
-MyBatis phân tích các đường dẫn và tạo câu JDBC tương đương:
+MyBatis parses the paths and creates the equivalent JDBC statement:
 
 ```sql
 SELECT p.id, p.name, p.unit_price
@@ -308,61 +308,61 @@ ORDER BY p.unit_price ASC, p.id ASC
 LIMIT ? OFFSET ?
 ```
 
-Giá trị danh mục, giá tối thiểu, trạng thái và phân trang được truyền riêng cho driver. Provider không cần tự escape hoặc đặt dấu nháy quanh từng giá trị.
+Category, minimum price, active status, and pagination values are passed separately to the driver. The provider does not need to escape or quote each value manually.
 
-Builder không tự phân giải `#{query.minPrice}`. Nó giữ biểu thức như văn bản cho MyBatis xử lý sau đó. Đây là lý do không thể lấy nguyên chuỗi provider trả về rồi gửi thẳng vào một JDBC `Statement` và kỳ vọng placeholder MyBatis hoạt động.
+The builder does not resolve `#{query.minPrice}` itself. It keeps the expression as text for MyBatis to process afterward. This is why you cannot take the raw string returned by a provider, send it straight to a JDBC `Statement`, and expect MyBatis placeholders to work.
 
-## 7. Những lựa chọn cấu trúc phải do ứng dụng kiểm soát
+## 7. Structural Choices Must Be Controlled by the Application
 
-Dữ liệu lọc được bind; định danh SQL và các đoạn cấu trúc cần được chọn từ tập hợp hợp lệ.
+Filter data is bound; SQL identifiers and structural fragments must be chosen from a valid set.
 
-Ví dụ dùng enum để chọn một trong hai ORDER BY cố định. Không thay bằng:
+The example uses an enum to choose one of two fixed `ORDER BY` clauses. Do not replace it with:
 
 ```java
 sql.ORDER_BY(userSuppliedColumn);
 ```
 
-và cũng không dùng:
+and also do not use:
 
 ```java
 sql.ORDER_BY("#{sortColumn}");
 ```
 
-Cách đầu chèn trực tiếp văn bản vào SQL. Cách sau bind một giá trị, không diễn giải giá trị đó thành một tên cột để sắp xếp.
+The first inserts raw text directly into SQL. The second binds a value rather than interpreting that value as a column name for sorting.
 
-Tương tự, `sql.WHERE("p.name = '" + userInput + "'")` vẫn là ghép dữ liệu vào SQL. Việc chuỗi được truyền cho builder không tạo thêm cơ chế bảo vệ. Hãy trả một fragment chứa placeholder và giữ giá trị trong đối tượng tham số.
+Similarly, `sql.WHERE("p.name = '" + userInput + "'")` still concatenates data into SQL. Passing the string to a builder adds no protection mechanism. Return a fragment containing a placeholder and keep the value in the parameter object.
 
-## 8. Tái sử dụng bộ lọc không đồng nghĩa mọi COUNT đều đơn giản
+## 8. Reusing Filters Does Not Mean Every COUNT Is Simple
 
-Trong ví dụ, mỗi hàng của bảng `product` tương ứng một sản phẩm nên `COUNT(*)` đếm đúng số sản phẩm phù hợp.
+In this example, each row of the `product` table corresponds to one product, so `COUNT(*)` counts matching products accurately.
 
-Nếu thêm JOIN với một bảng có nhiều hàng con cho mỗi sản phẩm, một sản phẩm có thể xuất hiện nhiều lần. Khi đó:
+If you add a `JOIN` to a table with multiple child rows per product, a single product may appear multiple times. In that case:
 
-- COUNT có thể phải đếm khóa sản phẩm duy nhất hoặc sử dụng một truy vấn con phù hợp.
-- Truy vấn trang cần phân trang đúng thực thể gốc, không cắt giữa các hàng JOIN của cùng một aggregate.
-- Một bộ lọc nằm trong JOIN hoặc HAVING có thể không dùng lại nguyên xi như các điều kiện WHERE phẳng.
+- `COUNT` may need to count distinct product keys or use an appropriate subquery.
+- The paged query needs to paginate the root entity rather than slicing across joined rows of the same aggregate.
+- A filter placed in `JOIN` or `HAVING` may not be reusable verbatim like flat `WHERE` conditions.
 
-Không ghép helper chung chỉ để giảm số dòng nếu hai statement không còn cùng ngữ nghĩa. Có thể tách phần xác định tập ID sản phẩm phù hợp rồi dựa vào tập đó cho trang và COUNT, tùy truy vấn thực tế.
+Do not force a shared helper just to reduce line count if two statements no longer share the same semantics. You can isolate identifying the set of matching product IDs and base both the page and `COUNT` on that set, depending on the actual query.
 
-Dữ liệu cũng có thể thay đổi giữa hai lần gọi `count` và `search`. Nếu API yêu cầu số tổng và trang phản ánh cùng snapshot, cần thiết kế giao dịch cùng mức cô lập phù hợp với hệ quản trị. Chỉ có hai phương thức dùng chung provider không tạo ra sự nhất quán đó.
+Data can also change between calls to `count` and `search`. If the API requires the total count and page to reflect the same snapshot, design the transaction with an isolation level suited to the database management system. Having two methods share a provider does not create that consistency.
 
-## 9. Tổ chức phần phụ thuộc dialect
+## 9. Organizing Dialect-Dependent Parts
 
-`SQL` builder không tự nhận biết PostgreSQL, MySQL, SQL Server hoặc Oracle để dịch mọi cú pháp. Các phương thức phân trang tạo dạng SQL tương ứng, không bảo đảm mọi cơ sở dữ liệu đều chấp nhận.
+The `SQL` builder does not automatically detect PostgreSQL, MySQL, SQL Server, or Oracle to translate all syntax. Pagination methods emit their respective SQL forms and do not guarantee that every database accepts them.
 
-Khi một module hỗ trợ nhiều dialect, có thể:
+When a module supports multiple dialects, you can:
 
-- Tách provider hoặc phương thức theo biến thể truy vấn có ý nghĩa.
-- Dùng `ProviderContext` cùng database ID đã được cấu hình để chọn phần SQL phụ thuộc dialect.
-- Dùng helper phân trang riêng nếu các phần còn lại thật sự dùng chung.
+- Separate providers or methods by meaningful query variants.
+- Use `ProviderContext` together with the configured database ID to select dialect-dependent SQL parts.
+- Use a dedicated pagination helper if the remaining parts are genuinely shared.
 
-Không cần dựng một hệ thống abstraction nhiều tầng cho ứng dụng chỉ dùng một hệ quản trị. Điều cần làm rõ là đoạn nào phụ thuộc dialect và kiểm thử nó trên môi trường nào.
+There is no need to build multi-layered abstractions for an application using a single database management system. What matters is making clear which parts depend on the dialect and in which environment they are tested.
 
-Ngoài cú pháp, driver còn quyết định hỗ trợ bind tham số ở các vị trí cụ thể. Dù builder cho phép truyền một chuỗi placeholder vào LIMIT, vẫn cần xác nhận driver và hệ quản trị mục tiêu xử lý cách dùng đó đúng.
+Beyond syntax, the driver determines support for parameter binding in specific positions. Even though the builder allows passing a placeholder string to `LIMIT`, confirm that your target driver and database handle that usage correctly.
 
-## 10. Kiểm thử provider bằng dữ liệu tham số đúng hợp đồng
+## 10. Testing the Provider with Contract-Compliant Parameter Data
 
-Có thể kiểm tra SQL tạo ra mà không mở connection:
+You can test the generated SQL without opening a connection:
 
 ```java
 Map<String, Object> parameters = Map.of(
@@ -380,13 +380,13 @@ assertTrue(sql.contains("#{limit}"));
 assertTrue(sql.contains("#{offset}"));
 ```
 
-Giá trị `false` trong ví dụ kiểm tra một ranh giới quan trọng: bộ lọc vẫn phải xuất hiện. Nếu code viết `if (Boolean.TRUE.equals(query.getActive()))`, truy vấn sản phẩm không hoạt động sẽ bị mất điều kiện.
+The value `false` in the example checks an important boundary: the filter must still appear. If the code wrote `if (Boolean.TRUE.equals(query.getActive()))`, querying inactive products would lose the condition.
 
-Kiểm tra COUNT không có phân trang và sử dụng đúng các bộ lọc cần thiết. Không chỉ kiểm tra sự tồn tại của một chuỗi `WHERE`; hãy xác nhận các nhánh đầu vào ảnh hưởng SQL đúng hợp đồng.
+Verify `COUNT` has no pagination and uses the required filters. Do not just check for the existence of a `WHERE` string; verify that input branches affect the SQL according to contract.
 
-## 11. Kiểm tra BoundSql của mapped statement
+## 11. Inspecting BoundSql of the Mapped Statement
 
-Một lớp kiểm tra tiếp theo là để MyBatis tự phân giải provider và placeholder:
+The next layer of verification lets MyBatis resolve the provider and placeholders itself:
 
 ```java
 Configuration configuration = new Configuration();
@@ -408,7 +408,7 @@ assertEquals(List.of(
         "offset"), propertyPaths);
 ```
 
-Các import thuộc:
+Imports belong to:
 
 ```java
 import org.apache.ibatis.session.Configuration;
@@ -417,13 +417,13 @@ import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.mapping.ParameterMapping;
 ```
 
-`parameters` là map đã tạo ở phần trước. Kiểm tra này cho thấy MyBatis tìm đúng phương thức provider và phân tích đúng đường dẫn. Nó chưa thực thi SQL và chưa chứng minh giá trị JDBC hay result mapping đúng.
+`parameters` is the map constructed in the previous section. This check demonstrates that MyBatis finds the right provider method and parses the paths correctly. It does not execute SQL and does not prove JDBC values or result mappings are right.
 
-Nếu đổi `@Param("query")` thành một tên khác, kiểm tra BoundSql cùng kiểm thử mapper thật sẽ giúp phát hiện các placeholder chưa được cập nhật.
+If `@Param("query")` is renamed to something else, `BoundSql` checks together with real mapper tests help catch unupdated placeholders.
 
-## 12. Kiểm thử tích hợp theo hành vi tìm kiếm
+## 12. Integration Testing by Search Behavior
 
-Một tập dữ liệu nhỏ có thể làm các ranh giới dễ quan sát:
+A small dataset makes boundaries easy to observe:
 
 | id | name | category_id | unit_price | active |
 | --- | --- | --- | --- | --- |
@@ -432,50 +432,50 @@ Một tập dữ liệu nhỏ có thể làm các ranh giới dễ quan sát:
 | 3 | Túi | 20 | 200.00 | true |
 | 4 | Cốc | 10 | 80.00 | true |
 
-Với danh mục 10, giá tối thiểu 50 và `active = true`, kết quả phù hợp là ID 4 rồi ID 1 khi sắp theo giá. COUNT phải là 2. Trang kích thước 1 lần lượt trả hai sản phẩm khi offset là 0 và 1.
+With category 10, minimum price 50, and `active = true`, the matching results are ID 4 then ID 1 when sorted by price. `COUNT` must be 2. Pages of size 1 return the two products sequentially at offsets 0 and 1.
 
-Các trường hợp cần xác nhận thêm:
+Additional cases to confirm:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Tất cả bộ lọc null | Truy vấn toàn bộ tập phù hợp với phân trang đã giới hạn |
-| `active = false` | Chỉ sản phẩm không hoạt động, không phải bỏ bộ lọc |
-| Một bộ lọc không có kết quả | Danh sách rỗng và COUNT bằng 0 |
-| Hai sản phẩm cùng giá | Tiêu chí ID giữ thứ tự ổn định |
-| Limit ngoài khoảng hoặc offset âm | Bị từ chối theo hợp đồng provider |
-| Gọi nhiều tiêu chí liên tiếp | Không có điều kiện từ lần gọi trước bị giữ lại |
-| Cột giá | `unit_price` được ánh xạ đúng vào `price` |
+| All filters null | Queries the entire eligible set with bounded pagination |
+| `active = false` | Only inactive products, not skipping the filter |
+| A filter with no match | Empty list and `COUNT` equals 0 |
+| Two products with same price | `ID` criterion preserves deterministic order |
+| Out-of-range limit or negative offset | Rejected according to provider contract |
+| Consecutive calls with different criteria | No condition from a previous call is retained |
+| Price column | `unit_price` maps accurately to `price` |
 
-Kiểm thử phải đi qua Mapper thật trên cấu hình phù hợp với hệ quản trị. Mock trả sẵn `List<ProductSummary>` không kiểm tra được provider, placeholder hoặc mapping.
+Tests must run through the real Mapper on a configuration matching the database management system. A mock returning a hardcoded `List<ProductSummary>` cannot verify the provider, placeholders, or mapping.
 
-## 13. Áp dụng cùng mẫu cho provider ghi dữ liệu
+## 13. Applying the Same Pattern to Write Providers
 
-Cách phối hợp này cũng dùng được với `@InsertProvider`, `@UpdateProvider` và `@DeleteProvider`:
+This coordination also works with `@InsertProvider`, `@UpdateProvider`, and `@DeleteProvider`:
 
-- Provider nhận tham số đã được đặt tên rõ ràng.
-- Builder dùng `INSERT_INTO` và `VALUES`, `UPDATE` và `SET`, hoặc `DELETE_FROM`.
-- SQL giữ placeholder cho dữ liệu.
-- Mapper khai báo kiểu trả về DML và các options cần thiết.
+- The provider accepts clearly named parameters.
+- The builder uses `INSERT_INTO` and `VALUES`, `UPDATE` and `SET`, or `DELETE_FROM`.
+- The SQL retains placeholders for data.
+- The Mapper declares the DML return type and required options.
 
-Tuy nhiên, provider ghi cần kiểm soát thêm phạm vi tác động. Một nhánh không thêm WHERE có thể biến thao tác theo ID thành cập nhật hoặc xóa toàn bảng. Một patch không thêm SET có thể tạo SQL không hợp lệ.
+However, write providers need additional control over impact scope. A branch that omits `WHERE` can turn an ID-based operation into a full-table update or delete. A patch that omits `SET` can produce invalid SQL.
 
-Generated keys, số hàng tác động, batch và rollback không do builder giải quyết. Khi chuyển một câu INSERT cố định sang provider, cần giữ cấu hình nhận khóa và hợp đồng giao dịch của nó, không chỉ chuyển chuỗi SQL.
+Generated keys, affected row counts, batching, and rollbacks are not handled by the builder. When migrating a fixed `INSERT` statement to a provider, preserve its key-retrieval configuration and transaction contract rather than just moving the SQL string.
 
-## 14. Lỗi thường gặp khi ghép hai cơ chế
+## 14. Common Mistakes When Combining Both Mechanisms
 
-| Lỗi | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Provider trả builder thay vì chuỗi theo hợp đồng yêu cầu | MyBatis không nhận được SQL đúng kiểu | Trả `sql.toString()` |
-| Placeholder theo tên biến helper | Bind không tìm được tham số Mapper | Dùng tên từ `@Param` và đường dẫn property đúng |
-| Dùng builder static | Điều kiện rò rỉ hoặc lỗi đồng thời | Tạo builder cục bộ mỗi lần |
-| COUNT sao chép cả ORDER BY, LIMIT | Đếm sai mục đích hoặc cú pháp không phù hợp | Dùng chung điều kiện, dựng phần SELECT và phân trang riêng |
-| Boolean false bị coi như vắng mặt | Kết quả rộng hơn yêu cầu | Phân biệt null với false |
-| Ghép giá trị vào WHERE | Dữ liệu trở thành cấu trúc SQL | Dùng placeholder |
-| Mặc định builder hiểu dialect | Câu lệnh lỗi trên hệ quản trị khác | Tách phần phụ thuộc dialect và kiểm thử |
-| Chỉ kiểm tra SQL bằng chuỗi | Bỏ sót bind, JDBC và mapping | Thêm kiểm thử BoundSql và tích hợp theo ranh giới |
+| Provider returns builder instead of string as contracted | MyBatis does not receive SQL of the expected type | Return `sql.toString()` |
+| Placeholders follow helper variable names | Binding cannot find Mapper parameter | Use names from `@Param` and right property paths |
+| Using a static builder | Condition leakage or concurrency bugs | Create a local builder each time |
+| COUNT copies ORDER BY and LIMIT | Wrong counting purpose or incompatible syntax | Share conditions, build SELECT and pagination separately |
+| Boolean false treated as absent | Result broader than requested | Distinguish `null` from `false` |
+| Concatenating values into WHERE | Data becomes SQL structure | Use placeholders |
+| Assuming builder understands dialect | Statement fails on another database | Separate dialect-dependent parts and test |
+| Testing SQL only by string checks | Misses binding, JDBC, and mapping | Add `BoundSql` and boundary integration tests |
 
-## 15. Những điểm cần nhớ
+## 15. Key Takeaways
 
-Provider là cầu nối giữa hợp đồng Mapper và hàm tạo SQL. Builder giúp cấu trúc hóa câu lệnh; MyBatis tiếp tục chịu trách nhiệm phân tích placeholder, bind và ánh xạ.
+The provider is the bridge between the Mapper contract and the SQL-building method. The builder structures the statement; MyBatis continues to own placeholder parsing, binding, and mapping.
 
-Một thiết kế dễ bảo trì giữ tên tham số nhất quán, dùng builder mới trong mỗi lần gọi và chia sẻ các phần thật sự có cùng ngữ nghĩa. Với truy vấn trang và COUNT, tái sử dụng bộ lọc giúp giảm sai lệch, nhưng vẫn cần xem xét cardinality của JOIN, phân trang thực thể gốc và yêu cầu snapshot của nghiệp vụ.
+A maintainable design keeps parameter names consistent, uses a fresh builder on each invocation, and shares only parts that truly share semantics. For paged queries and `COUNT`, reusing filters reduces divergence, but you must still account for `JOIN` cardinality, root-entity pagination, and business snapshot requirements.

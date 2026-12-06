@@ -1,50 +1,50 @@
-# Đối soát dữ liệu sau phép ghép, tổng hợp và khử trùng lặp
+# Reconciling Data After Joins, Aggregations, and Deduplication
 
-Trong chương **Chất lượng và truy vết** của module **DATA_PROCESSING**, một pipeline có thể chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu bằng Java Collections, Stream API, SQL hay công cụ xử lý batch/streaming. Một bước chạy xong và không ném ngoại lệ **chưa chứng minh dữ liệu đầu ra đúng**: phép join có thể nhân đôi bản ghi, phép khử trùng lặp có thể chọn sai phiên bản, phép tổng hợp có thể bỏ sót nhóm hoặc đếm trùng giá trị.
+In the **Quality and Lineage** chapter of the **DATA_PROCESSING** module, a pipeline may normalize, filter, transform, group, join, and aggregate data using Java Collections, the Stream API, SQL, or batch/streaming engines. A step finishing without throwing exceptions **does not prove outputs are right**: joins can duplicate records, deduplication can pick the wrong version, and aggregations can drop groups or double-count values.
 
-**Đối soát dữ liệu (data reconciliation)** là quá trình so sánh đầu vào, đầu ra và những biến đổi được phép xảy ra giữa các công đoạn. Ta đặt ra các **bất biến** (invariant) về số bản ghi, khóa, số tiền, tập bản ghi bị loại và mối quan hệ nguồn–đích, rồi kiểm tra chúng trên từng batch hoặc cửa sổ dữ liệu. Kết quả đối soát cần được lưu cùng **lineage** (thông tin truy vết) để giải thích một bản ghi hoặc một tổng số được tạo từ nguồn và quy tắc nào.
+**Data reconciliation** compares inputs, outputs, and permitted transformations between stages. You define **invariants** on record counts, keys, monetary amounts, excluded record sets, and source–target relationships, then verify them on every batch or window. Reconciliation results should be stored alongside **lineage** to explain which source and rule produced a given record or total.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt số dòng, số khóa duy nhất, số nhóm, số bản ghi bị lọc và số bản ghi bị thay thế khi dedup.
-- Phát hiện **join fan-out**, khóa ghép không khớp và mất bản ghi do `INNER JOIN`.
-- Khử trùng lặp theo thứ tự ưu tiên xác định, đối soát kết quả trước/sau dedup.
-- Đối soát số lượng và tổng số tiền qua join, `GROUP BY` và Java Stream API.
-- Thiết kế báo cáo kiểm chứng theo `batchId`, quy tắc xử lý, snapshot và lineage.
-- Hiểu các tình huống đặc biệt về `NULL`, số thập phân, dữ liệu đến muộn, retry, restart và partition phân tán.
+- Distinguish row counts, unique key counts, group counts, filtered records, and records superseded during deduplication.
+- Detect **join fan-out**, unmatched join keys, and dropped records from `INNER JOIN`.
+- Deduplicate deterministically by priority order and reconcile pre/post-dedup results.
+- Reconcile counts and monetary totals across joins, `GROUP BY`, and the Java Stream API.
+- Design verification reports keyed by `batchId`, processing rules, snapshots, and lineage.
+- Handle edge cases involving `NULL`, decimals, late data, retries, restarts, and distributed partitions.
 
-## 1. Đối soát khác gì kiểm tra hợp lệ?
+## 1. How Does Reconciliation Differ from Validation?
 
-**Validation** thường trả lời: "Một bản ghi có đúng định dạng và quy tắc nghiệp vụ không?" Ví dụ `orderId` không rỗng, `amountVnd` là số không âm và `customerId` có cấu trúc hợp lệ.
+**Validation** answers: "Does an individual record match expected format and business rules?" For example, `orderId` is non-empty, `amountVnd` is non-negative, and `customerId` is well-formed.
 
-**Reconciliation** trả lời: "Sau khi biến đổi, toàn bộ tập dữ liệu có còn đúng và đầy đủ theo mục đích xử lý không?" Ví dụ:
+**Reconciliation** answers: "After transformations, is the entire dataset still accurate and complete for its processing purpose?" For example:
 
-- Nguồn có 6 sự kiện thuộc 5 đơn hàng; sau khi chọn phiên bản mới nhất phải còn 5 đơn, với 1 sự kiện cũ bị thay thế.
-- Trong 5 đơn còn lại, 4 đơn tìm thấy khách hàng, 1 đơn không tìm được; bản ghi không khớp phải được ghi nhận.
-- Tổng giá trị đơn hàng là 360.000 VND; tổng các đơn ghép thành công là 290.000 VND, phần chưa ghép là 70.000 VND.
-- Báo cáo theo phân khúc khách hàng phải có tổng 290.000 VND; nếu ra 450.000 VND thì có thể đã nhân bản dòng khi join.
+- The source has 6 events across 5 orders; selecting the latest version must leave 5 orders, with 1 old event superseded.
+- Of those 5 orders, 4 match a customer and 1 does not; the unmatched record must be accounted for.
+- Total order value is 360,000 VND; matched orders total 290,000 VND, unmatched total 70,000 VND.
+- The customer-segment report must total 290,000 VND; if it totals 450,000 VND, a join likely duplicated rows.
 
-**Lineage** bổ sung câu trả lời: "Dòng báo cáo 210.000 VND của phân khúc A đến từ những đơn nào, phiên bản dữ liệu nào và quy tắc tổng hợp nào?"
+**Lineage** adds: "Which exact orders, data versions, and aggregation rules produced the 210,000 VND row for segment A?"
 
 ```mermaid
 flowchart LR
-    A["Raw events"] --> B["Chuẩn hóa + kiểm tra"]
-    B --> C["Dedup theo orderId"]
-    C --> D["Join khách hàng"]
-    D --> E["Aggregate theo segment"]
-    E --> F["Báo cáo"]
-    B -. "Số lỗi / dữ liệu cách ly" .-> Q["Audit + quarantine"]
-    C -. "Số dòng loại + key/version" .-> Q
+    A["Raw events"] --> B["Normalize + validate"]
+    B --> C["Dedup by orderId"]
+    C --> D["Join customer"]
+    D --> E["Aggregate by segment"]
+    E --> F["Report"]
+    B -. "Error count / quarantine" .-> Q["Audit + quarantine"]
+    C -. "Dropped rows + key/version" .-> Q
     D -. "Matched / unmatched / fan-out" .-> Q
-    E -. "Count + sum theo nhóm" .-> Q
+    E -. "Per-group count + sum" .-> Q
     Q --> R["Reconciliation report + lineage"]
 ```
 
-Đối soát không nhất thiết yêu cầu **số dòng bằng nhau ở mọi bước**. Lọc, dedup, join một-nhiều và group by có thể thay đổi cardinality một cách hợp lệ. Điều quan trọng là biết trước **quy tắc thay đổi nào được phép** và chứng minh từng thay đổi đó.
+Reconciliation does not always require **identical row counts at every stage**. Filtering, deduplication, one-to-many joins, and grouping legitimately change cardinality. What matters is knowing beforehand **which cardinality changes are permitted** and proving each one.
 
-## 2. Dữ liệu mẫu xuyên suốt bài
+## 2. Running Sample Dataset
 
-Giả sử ta đọc các sự kiện thay đổi đơn hàng, sau đó cần ghép thông tin khách hàng và tổng hợp doanh thu theo phân khúc. Tập sự kiện gốc:
+Suppose we ingest order-change events, enrich with customer info, and aggregate revenue by segment. Raw event set:
 
 | ingest_seq | order_id | customer_id | amount_vnd | version_no |
 | ---: | --- | --- | ---: | ---: |
@@ -55,9 +55,9 @@ Giả sử ta đọc các sự kiện thay đổi đơn hàng, sau đó cần gh
 | 5 | O-104 | C99 | 70000 | 1 |
 | 6 | O-105 | C01 | 40000 | 1 |
 
-`O-101` xuất hiện hai lần do được cập nhật từ 100.000 lên 120.000 VND. Theo quy tắc bài toán, phiên bản có `version_no` lớn nhất phải thắng; nếu phiên bản bằng nhau, dùng `ingest_seq` lớn hơn làm khóa phân giải cuối. `ingest_seq` phải duy nhất và ổn định trong snapshot đang đối soát.
+`O-101` appears twice because it updated from 100,000 to 120,000 VND. By rule, the highest `version_no` wins; on ties, higher `ingest_seq` breaks the tie. `ingest_seq` must be unique and stable within the reconciled snapshot.
 
-Bảng tra cứu khách hàng:
+Customer lookup table:
 
 | customer_id | segment |
 | --- | --- |
@@ -65,9 +65,9 @@ Bảng tra cứu khách hàng:
 | C02 | B |
 | C03 | A |
 
-`C99` không tồn tại trong danh mục khách hàng. Tình huống này được giữ lại có chủ đích để kiểm tra kết quả **unmatched**.
+`C99` does not exist in the customer catalog. This scenario is kept intentionally to inspect **unmatched** handling.
 
-Kết quả chuẩn sau khử trùng lặp là 5 đơn:
+Clean post-deduplication result has 5 orders:
 
 | order_id | customer_id | amount_vnd |
 | --- | --- | ---: |
@@ -77,52 +77,52 @@ Kết quả chuẩn sau khử trùng lặp là 5 đơn:
 | O-104 | C99 | 70000 |
 | O-105 | C01 | 40000 |
 
-Các mốc đối soát dự kiến:
+Expected reconciliation checkpoints:
 
-| Công đoạn | Số dòng | Tổng amount_vnd | Giải thích |
+| Stage | Row Count | Total amount_vnd | Explanation |
 | --- | ---: | ---: | --- |
-| Sự kiện gốc | 6 | 460000 | Có hai phiên bản của O-101 |
-| Sau dedup | 5 | 360000 | Bỏ phiên bản cũ trị giá 100000 |
-| Ghép thành công | 4 | 290000 | O-104 không có khách hàng |
-| Không ghép được | 1 | 70000 | Phải ghi vào audit/quarantine |
-| Tổng hợp A | 3 đơn | 210000 | O-101, O-103, O-105 |
-| Tổng hợp B | 1 đơn | 80000 | O-102 |
+| Raw events | 6 | 460000 | Two versions of O-101 |
+| After dedup | 5 | 360000 | Dropped old version worth 100000 |
+| Matched join | 4 | 290000 | O-104 lacks a customer |
+| Unmatched | 1 | 70000 | Must enter audit/quarantine |
+| Segment A aggregate | 3 orders | 210000 | O-101, O-103, O-105 |
+| Segment B aggregate | 1 order | 80000 | O-102 |
 
-Những con số này là **kỳ vọng kiểm chứng** của dữ liệu mẫu, chưa phải một chính sách chấp nhận lỗi. Trong môi trường nghiệp vụ nghiêm ngặt, chỉ một bản ghi không tìm được khách hàng đã có thể khiến batch bị chặn xuất bản.
+These figures are **verification expectations** for the sample dataset, not a universal error-acceptance policy. In strict business environments, even a single unmatched customer can block batch publication.
 
-## 3. Xác định các bất biến cho từng phép biến đổi
+## 3. Defining Invariants for Each Transformation
 
-### 3.1. Khử trùng lặp
+### 3.1. Deduplication
 
-Với tập đầu vào hợp lệ, một phiên bản thắng cho mỗi khóa nghiệp vụ và không có bước lọc khác:
+Given valid inputs, one winning version per business key, and no other filters:
 
 \[
 \text{rawRows} = \text{selectedRows} + \text{supersededRows}
 \]
 
-Trong ví dụ: **6 = 5 + 1**.
+In the example: **6 = 5 + 1**.
 
-Cần kiểm tra cả:
+Also verify:
 
-- `selectedRows = COUNT(DISTINCT order_id)`, nếu `order_id` không được `NULL` và khóa đã chuẩn hóa nhất quán.
-- Không có `order_id` nào còn xuất hiện nhiều hơn một lần sau dedup.
-- Bản ghi được giữ là bản có phiên bản lớn nhất theo thứ tự lựa chọn đã công bố.
-- Mọi bản ghi bị thay thế phải có dấu vết `order_id`, `ingest_seq` và lý do loại.
+- `selectedRows = COUNT(DISTINCT order_id)`, provided `order_id` is non-`NULL` and keys are normalized consistently.
+- No `order_id` appears more than once after dedup.
+- Each retained record holds the highest version per published selection ordering.
+- Every superseded record carries an `order_id`, `ingest_seq`, and exclusion reason trail.
 
-**Không so trực tiếp tổng tiền trước và sau dedup** rồi bắt chúng bằng nhau: sự kiện cũ có thể là một giá trị trạng thái đã bị thay thế. Ở đây `460000 - 360000 = 100000` là thay đổi **được giải thích** bằng phiên bản cũ của O-101, không phải lỗi thất thoát doanh thu.
+**Never directly compare monetary totals before and after dedup** expecting them to match: old events represent superseded state values. Here `460000 - 360000 = 100000` is **explained** by O-101's old version, not lost revenue.
 
-Nếu có thêm bước reject dữ liệu sai, cần tách các tập không giao nhau:
+When an invalid-data rejection step also exists, separate disjoint sets:
 
 \[
 \text{rawRows} =
 \text{rejectedRows} + \text{supersededRows} + \text{selectedRows}
 \]
 
-Chỉ dùng công thức này khi mỗi dòng gốc được phân loại **đúng một** trạng thái. Không gộp lẫn `filtered` (loại theo nghiệp vụ), `skipped` (bỏ qua do lỗi) và `superseded` (phiên bản cũ), vì nguyên nhân và ảnh hưởng đến chất lượng rất khác nhau.
+Use this equation only when every raw row receives **exactly one** classification. Never lump `filtered` (business exclusion), `skipped` (error bypass), and `superseded` (older version) together, as their causes and quality implications differ sharply.
 
-### 3.2. Phép ghép (join)
+### 3.2. Joins
 
-Với `LEFT JOIN` từ tập đơn đã dedup sang danh mục khách hàng **có tối đa một dòng cho mỗi `customer_id`**:
+With a `LEFT JOIN` from deduplicated orders to a customer table having **at most one row per `customer_id`**:
 
 \[
 \text{dedupRows} = \text{matchedRows} + \text{unmatchedRows}
@@ -132,15 +132,15 @@ Với `LEFT JOIN` từ tập đơn đã dedup sang danh mục khách hàng **có
 \text{dedupAmount} = \text{matchedAmount} + \text{unmatchedAmount}
 \]
 
-Với dữ liệu mẫu: **5 = 4 + 1** và **360000 = 290000 + 70000**.
+With sample data: **5 = 4 + 1** and **360000 = 290000 + 70000**.
 
-Hai đẳng thức chỉ đúng theo cách cộng này khi cột số tiền không bị biến đổi và mỗi đơn tạo **đúng một dòng** sau `LEFT JOIN`. Nếu bảng khách hàng có nhiều dòng cho một `customer_id`, join có thể nhân dòng. Nếu muốn join một-nhiều có chủ đích, phải định nghĩa cách phân bổ giá trị hoặc tổng hợp ở grain phù hợp.
+Both equalities hold in this additive form only when amounts are unaltered and each order produces **exactly one row** after `LEFT JOIN`. If the customer table has multiple rows per `customer_id`, the join multiplies rows. For intentional one-to-many joins, define value allocation rules or aggregate at the matching grain.
 
-`INNER JOIN` chỉ xuất các dòng ghép thành công; vậy **4** dòng và **290000** VND không thể dùng làm toàn bộ số đơn/doanh thu sau dedup. Phải đối soát thêm các dòng bị loại do không khớp.
+`INNER JOIN` outputs only matched rows; thus **4** rows and **290000** VND cannot serve as total post-dedup orders/revenue. Unmatched excluded rows must also be reconciled.
 
-### 3.3. Tổng hợp (aggregation)
+### 3.3. Aggregation
 
-Giả sử mỗi đơn ghép thành công thuộc đúng một `segment`:
+Assuming every matched order belongs to exactly one `segment`:
 
 \[
 \sum_{\text{segment}} \text{orderCount} = \text{matchedRows}
@@ -150,15 +150,15 @@ Giả sử mỗi đơn ghép thành công thuộc đúng một `segment`:
 \sum_{\text{segment}} \text{revenueVnd} = \text{matchedAmount}
 \]
 
-Ở ví dụ: **3 + 1 = 4** và **210000 + 80000 = 290000**.
+In the example: **3 + 1 = 4** and **210000 + 80000 = 290000**.
 
-Đồng thời kiểm tra số nhóm, khóa nhóm hợp lệ, khoảng thời gian/snapshot, quy tắc xử lý `NULL` và kiểu số. Nếu group theo nhiều chiều, phải xác định rõ mỗi bản ghi có đóng góp vào bao nhiêu nhóm; với báo cáo đa cấp có subtotal, không được cộng subtotal và dòng chi tiết lần nữa.
+Verify group counts, valid group keys, time/snapshot bounds, `NULL` rules, and numeric types as well. When grouping across multiple dimensions, clarify how many groups each record contributes to; in multi-level reports with subtotals, never sum subtotals together with detail rows.
 
-## 4. Ví dụ SQL có thể thực hành trên PostgreSQL
+## 4. Hands-On SQL Examples on PostgreSQL
 
-Mục này tạo **bảng tạm** chỉ phục vụ phiên thực hành và chạy các câu đối soát. PostgreSQL hỗ trợ `ROW_NUMBER()`, `FILTER` và `EXCEPT ALL` cần dùng về sau.
+This section creates **temporary tables** solely for hands-on practice and runs reconciliation queries. PostgreSQL supports `ROW_NUMBER()`, `FILTER`, and `EXCEPT ALL` used below.
 
-### 4.1. Tạo nguồn kiểm thử
+### 4.1. Creating the Test Dataset
 
 ```sql
 CREATE TEMP TABLE raw_orders (
@@ -191,9 +191,9 @@ VALUES
     ('C03', 'A');
 ```
 
-Primary key ở bảng `customers` bảo vệ giả thiết **một `customer_id` chỉ có một dòng** trong bản chụp danh mục này. Dữ liệu lịch sử dạng SCD Type 2 có thể có nhiều phiên bản cho cùng khách hàng; muốn join chính xác phải chọn phiên bản theo khoảng hiệu lực (`valid_from`/`valid_to`) hoặc chọn snapshot thích hợp.
+The primary key on `customers` enforces the assumption that **one `customer_id` has one row** in this catalog snapshot. Historical SCD Type 2 dimensions can store multiple versions per customer; accurate joins require matching effective intervals (`valid_from`/`valid_to`) or picking a snapshot.
 
-### 4.2. Chọn bản ghi thắng bằng cửa sổ `ROW_NUMBER()`
+### 4.2. Picking Winners via `ROW_NUMBER()` Windowing
 
 ```sql
 WITH ranked AS (
@@ -211,11 +211,11 @@ WHERE rn = 1
 ORDER BY order_id;
 ```
 
-Kết quả gồm 5 dòng và tổng 360.000 VND. `PARTITION BY order_id` xác định khóa dedup; `ORDER BY version_no DESC, ingest_seq DESC` xác định ai thắng. Vì `ingest_seq` duy nhất, thứ tự chọn không mơ hồ trong dữ liệu mẫu.
+This yields 5 rows totaling 360,000 VND. `PARTITION BY order_id` defines the dedup key; `ORDER BY version_no DESC, ingest_seq DESC` determines the winner. Because `ingest_seq` is unique, selection order is unambiguous in the sample data.
 
-Không nên thay `ROW_NUMBER()` bằng một phép `DISTINCT` vô điều kiện. `DISTINCT` chỉ loại các hàng trùng theo **toàn bộ cột được chọn**, không quyết định bản ghi nào là phiên bản mới nhất của một khóa nghiệp vụ.
+Do not replace `ROW_NUMBER()` with an unconditional `DISTINCT`. `DISTINCT` only collapses rows matching across **all selected columns**, never picking the latest version of a business key.
 
-### 4.3. Đối soát số lượng và tiền sau dedup, join
+### 4.3. Reconciling Counts and Amounts After Dedup and Join
 
 ```sql
 WITH ranked AS (
@@ -260,7 +260,7 @@ SELECT
         WHERE matched_customer_id IS NULL) AS unmatched_amount;
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 raw_rows         = 6
@@ -274,9 +274,9 @@ matched_amount   = 290000
 unmatched_amount = 70000
 ```
 
-Trong một job thực, không nên tính `supersededRows = rawRows - dedupRows` nếu còn reject/skip hoặc một sự kiện gốc bị phân loại theo trạng thái khác. Hãy thống kê từ **danh sách quyết định dedup thực tế** (ví dụ `rn > 1`) và có counter riêng cho từng loại bản ghi.
+In a real job, do not compute `supersededRows = rawRows - dedupRows` if rejections, skips, or other source-event states exist. Tally from **actual dedup decisions** (e.g., `rn > 1`) with distinct counters per outcome.
 
-### 4.4. Tổng hợp sau join và đối soát tổng
+### 4.4. Post-Join Aggregation and Sum Reconciliation
 
 ```sql
 WITH ranked AS (
@@ -301,7 +301,7 @@ GROUP BY c.segment
 ORDER BY c.segment;
 ```
 
-Kết quả:
+Output:
 
 ```text
 segment | order_count | revenue_vnd
@@ -310,13 +310,13 @@ A       | 3           | 210000
 B       | 1           |  80000
 ```
 
-**Đọc kết quả theo grain:** một dòng báo cáo biểu diễn **một segment**, trong khi một dòng nguồn sau dedup biểu diễn **một order**. Vì vậy `GROUP BY` làm giảm số dòng từ 4 đơn khớp xuống 2 nhóm, nhưng vẫn bảo toàn `order_count = 4` và `revenue_vnd = 290000`.
+**Reading grain:** one report row represents **one segment**, while one post-dedup source row represents **one order**. Thus `GROUP BY` shrinks 4 matched orders down to 2 groups while preserving `order_count = 4` and `revenue_vnd = 290000`.
 
-## 5. Phát hiện join fan-out và mất bản ghi
+## 5. Detecting Join Fan-Out and Lost Records
 
-Một lỗi thường gặp là danh mục khách hàng có **hai dòng cho C01** (do import trùng hoặc dữ liệu lịch sử chưa chọn phiên bản). Khi đó hai đơn O-101 và O-105 đều ghép với hai dòng C01, làm kết quả tăng từ 4 lên **6 dòng khớp**. Tổng số tiền bị cộng thêm `120000 + 40000 = 160000`, trở thành **450000 VND**.
+A classic bug is having **two rows for C01** in the customer table (due to duplicate imports or unpinned historical versions). Both O-101 and O-105 then match two C01 rows, inflating results from 4 to **6 matched rows**. Total revenue gains an extra `120000 + 40000 = 160000`, jumping to **450000 VND**.
 
-### 5.1. Kiểm tra cardinality phía danh mục trước khi join
+### 5.1. Checking Dimension Cardinality Before Joining
 
 ```sql
 WITH suspicious_customers(customer_id, segment) AS (
@@ -332,14 +332,14 @@ GROUP BY customer_id
 HAVING COUNT(*) > 1;
 ```
 
-Truy vấn phát hiện `C01` có hai dòng. Với bảng chuẩn sản xuất, nên có unique constraint hoặc kiểm tra khóa duy nhất theo **khóa thực sự dùng để join**. Nếu danh mục là SCD Type 2, khóa duy nhất có thể là tổ hợp `(customer_id, effective_version)` và quy tắc join theo ngày hiệu lực; chỉ ép unique trên `customer_id` sẽ làm mất lịch sử hợp lệ.
+This query catches `C01` having two rows. In production tables, enforce unique constraints or uniqueness checks on the **exact keys used in the join**. For SCD Type 2 dimensions, uniqueness may be `(customer_id, effective_version)` joined by effective date; blindly forcing `UNIQUE(customer_id)` destroys valid history.
 
-### 5.2. Kiểm tra số dòng đầu ra theo mỗi khóa nguồn
+### 5.2. Checking Output Row Counts Per Source Key
 
-Với join mong đợi một-một hoặc nhiều-một:
+For an expected one-to-one or many-to-one join:
 
 ```sql
--- Minh họa khi dữ liệu dedup đã được lưu trong bảng dedup_orders.
+-- Illustrative when deduplicated data lives in a dedup_orders table.
 SELECT
     d.order_id,
     COUNT(*) AS output_rows
@@ -349,11 +349,11 @@ GROUP BY d.order_id
 HAVING COUNT(*) <> 1;
 ```
 
-Đây là truy vấn **mẫu áp dụng cho bảng `dedup_orders` đã được tạo trong pipeline**, không phải bảng tạm của phần 4. Với `LEFT JOIN`, khóa không khớp vẫn tạo **một dòng** có các cột bên phải `NULL`. Do đó kiểm tra `COUNT(*) <> 1` tìm fan-out/thiếu khóa nguồn đầu vào chứ **không phát hiện** dòng không khớp; cần thống kê `c.customer_id IS NULL` riêng.
+This query **applies to a pipeline-created `dedup_orders` table**, not the temporary tables from Section 4. Under `LEFT JOIN`, an unmatched key still emits **one row** with `NULL` right-side columns. Hence `COUNT(*) <> 1` detects fan-out or duplicate left-side keys rather than unmatched rows; tally `c.customer_id IS NULL` separately.
 
-### 5.3. Khi cần `INNER JOIN`
+### 5.3. When `INNER JOIN` Is Required
 
-Nếu nghiệp vụ chỉ công nhận đơn thuộc khách hàng hợp lệ, `INNER JOIN` có thể là lựa chọn đúng, nhưng nhất thiết lưu số lượng đơn không ghép và doanh thu liên quan. Có thể dùng `LEFT JOIN` để phát hiện và tách:
+If business rules recognize only orders for valid customers, `INNER JOIN` may be appropriate, yet you must record unmatched order counts and associated revenue. Use `LEFT JOIN` to detect and isolate them:
 
 ```sql
 WITH latest AS (
@@ -372,41 +372,41 @@ WHERE d.rn = 1
 ORDER BY d.order_id;
 ```
 
-Đầu ra chỉ có `O-104 / C99 / 70000`. Pipeline có thể đặt item này vào **quarantine** để làm giàu sau, hoặc đánh dấu batch thất bại. Không tự gán doanh thu chưa ghép vào một nhóm khác trừ khi quy tắc nghiệp vụ cho phép và được ghi nhận.
+Output is solely `O-104 / C99 / 70000`. The pipeline can route this item to **quarantine** for later enrichment or fail the batch. Never silently fold unmatched revenue into another bucket unless explicitly permitted and documented by business rules.
 
-## 6. Khử trùng lặp phải có chính sách xác định
+## 6. Deduplication Needs Deterministic Policy
 
-### 6.1. Chọn đúng khóa nghiệp vụ và ý nghĩa "trùng"
+### 6.1. Choosing the Right Business Key and Meaning of "Duplicate"
 
-Có ít nhất ba loại trùng cần phân biệt:
+Distinguish at least three types of duplication:
 
-| Trường hợp | Khóa thường xét | Cách xử lý |
+| Case | Key Typically Checked | Handling |
 | --- | --- | --- |
-| Cùng sự kiện được gửi lại do retry | `eventId` hoặc idempotency key | Giữ một lần áp dụng cùng một sự kiện |
-| Nhiều phiên bản của một thực thể | `orderId` + version/timestamp có thứ tự | Chọn phiên bản thắng hoặc dựng lịch sử |
-| Hai giao dịch khác nhau có trường giống nhau | Khóa giao dịch/ID nguồn riêng biệt | Giữ cả hai nếu thật sự là hai giao dịch |
+| Same event redelivered on retry | `eventId` or idempotency key | Apply the same event once |
+| Multiple versions of one entity | `orderId` + ordered version/timestamp | Pick winning version or retain history |
+| Two distinct transactions with identical fields | Distinct transaction/source IDs | Keep both if genuinely separate transactions |
 
-Ví dụ hai đơn có cùng `customerId` và `amountVnd` **không** phải bản ghi trùng nếu `orderId` khác. Ngược lại, sự kiện retry có `eventId` giống nhau là trùng về giao nhận dù nội dung có thể được phát lại.
+For instance, two orders sharing `customerId` and `amountVnd` are **not** duplicates if `orderId` differs. Conversely, a retried event sharing `eventId` is a delivery duplicate even if redelivered later.
 
-### 6.2. Quy tắc chọn phiên bản
+### 6.2. Version Selection Rules
 
-Khi muốn lấy trạng thái hiện tại:
+When extracting current state:
 
-1. Xác định khóa danh tính, ví dụ `orderId` đã chuẩn hóa.
-2. Chọn thứ tự ưu tiên: `version_no` tăng dần; nếu bằng nhau, `ingest_seq` tăng dần.
-3. Đảm bảo khóa phụ ổn định và duy nhất hoặc xử lý công khai trường hợp hòa.
-4. Giữ bản ghi thắng, ghi lại các bản ghi bị thay thế và lý do.
-5. Kiểm tra không còn khóa trùng và phiên bản thắng đúng theo quy tắc.
+1. Define the identity key, e.g., normalized `orderId`.
+2. Define priority ordering: ascending `version_no`; on ties, ascending `ingest_seq`.
+3. Ensure the tie-breaker is stable and unique, or handle ties explicitly.
+4. Keep the winner and log superseded records with reasons.
+5. Verify no duplicate keys remain and winners obey the rule.
 
-**Cảnh báo:** `ingest_seq` biểu thị thứ tự tiếp nhận, không đương nhiên là thứ tự phát sinh sự kiện. Nếu nguồn gửi đến lệch thứ tự, chỉ dùng "bản ghi đến sau" có thể chọn dữ liệu cũ. Khi có CDC hoặc bản cập nhật có số phiên bản, nên ưu tiên version/sequence có ý nghĩa từ nguồn. Nếu có tombstone/delete event, phải định nghĩa cách xử lý xóa, thay vì coi một bản ghi có trường rỗng là phiên bản mới nhất hợp lệ.
+**Warning:** `ingest_seq` reflects arrival order, not necessarily source occurrence order. If sources deliver out of order, picking "whichever arrived last" can choose stale data. With CDC or versioned updates, prefer meaningful source versions/sequences. With tombstone/delete events, define deletion handling instead of treating a record with empty fields as the valid latest version.
 
-### 6.3. Kết quả khử trùng lặp khác phép loại trùng `distinct()`
+### 6.3. Deduplication Differs from `distinct()`
 
-Trong Java Stream API, `distinct()` dựa vào `equals()/hashCode()` của đối tượng. Nó không tự biết "mỗi `orderId` chỉ giữ bản có `version_no` lớn nhất". Với hai record khác amount hoặc version, `distinct()` thông thường vẫn giữ cả hai. Cần thuật toán nhóm theo khóa và phép so sánh phiên bản có chủ đích.
+In the Java Stream API, `distinct()` relies on `equals()/hashCode()`. It does not know "per `orderId`, keep only the record with maximum `version_no`". Given two records differing in amount or version, plain `distinct()` retains both. Group by key and apply explicit version comparison.
 
-## 7. Ví dụ Java 17: đối soát bằng Collections và Stream API
+## 7. Java 17 Example: Reconciliation with Collections and the Stream API
 
-Đoạn Java sau có thể chạy độc lập với **JDK 17**, mô phỏng đầy đủ `dedup → join → aggregation → reconciliation`. Để giữ phép tính tiền tệ chính xác, dùng `BigDecimal` và không cập nhật bộ đếm chung từ `parallelStream()`.
+This standalone **JDK 17** program simulates `dedup → join → aggregation → reconciliation`. To preserve exact monetary math, it uses `BigDecimal` and avoids updating shared counters inside `parallelStream()`.
 
 ```java
 import java.math.BigDecimal;
@@ -462,7 +462,7 @@ public class ReconciliationExample {
             Comparator.comparingInt(RawOrder::versionNo)
                       .thenComparingLong(RawOrder::ingestSeq);
 
-        // 1. Chọn một phiên bản thắng trên mỗi orderId.
+        // 1. Pick one winning version per orderId.
         Map<String, RawOrder> latestByOrderId = new HashMap<>();
         for (RawOrder order : raw) {
             latestByOrderId.merge(
@@ -479,7 +479,7 @@ public class ReconciliationExample {
             .map(RawOrder::amountVnd)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // 2. Mỗi đơn còn lại chỉ tra cứu một khách hàng.
+        // 2. Look up at most one customer per remaining order.
         Map<String, Stats> bySegment = new TreeMap<>();
         List<String> unmatchedOrderIds = new ArrayList<>();
         long matchedRows = 0L;
@@ -503,7 +503,7 @@ public class ReconciliationExample {
             );
         }
 
-        // 3. Đối soát cả số dòng và giá trị tiền.
+        // 3. Reconcile both row counts and monetary sums.
         long groupCount = bySegment.values().stream()
             .mapToLong(Stats::count).sum();
         BigDecimal groupAmount = bySegment.values().stream()
@@ -511,17 +511,17 @@ public class ReconciliationExample {
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         require(raw.size() == latestByOrderId.size() + supersededRows,
-                "Sai số bản ghi sau dedup");
+                "Record count mismatch after dedup");
         require(latestByOrderId.size()
                     == matchedRows + unmatchedOrderIds.size(),
-                "Sai số bản ghi sau join");
+                "Record count mismatch after join");
         require(dedupAmount.compareTo(
                     matchedAmount.add(unmatchedAmount)) == 0,
-                "Sai tổng tiền sau join");
+                "Total amount mismatch after join");
         require(groupCount == matchedRows,
-                "Sai số đơn sau aggregate");
+                "Order count mismatch after aggregate");
         require(groupAmount.compareTo(matchedAmount) == 0,
-                "Sai tổng tiền sau aggregate");
+                "Total amount mismatch after aggregate");
 
         System.out.printf(
             "raw=%d, dedup=%d, superseded=%d%n",
@@ -542,7 +542,7 @@ public class ReconciliationExample {
 }
 ```
 
-Kết quả (thứ tự của danh sách `unmatchedOrderIds` có thể không được đảm bảo trong dữ liệu tổng quát vì `HashMap` không giữ thứ tự):
+Output (`unmatchedOrderIds` ordering is not guaranteed in general because `HashMap` has no deterministic iteration order):
 
 ```text
 raw=6, dedup=5, superseded=1
@@ -552,31 +552,31 @@ B: count=1, amount=80000
 unmatchedOrderIds=[O-104]
 ```
 
-Giải thích:
+Explanation:
 
-- `Map.merge` chọn bản có `versionNo` lớn nhất và dùng `ingestSeq` làm khóa phân giải.
-- `Map.of` đảm bảo danh mục ví dụ không thể chứa hai khóa giống nhau; trong thực tế phải kiểm tra **nguồn dữ liệu trước khi xây map** để không làm mất dấu sự cố danh mục bị trùng.
-- `TreeMap` chỉ giúp in các nhóm theo thứ tự tên; thứ tự duyệt `HashMap` không được dùng làm tiêu chí chọn phiên bản.
-- `BigDecimal.compareTo(...) == 0` đối chiếu giá trị số học. `BigDecimal.equals` còn so cả scale, ví dụ `1.0` và `1.00` có thể bị xem là khác.
-- `require` khiến job báo lỗi tường minh nếu bất biến vi phạm. Với pipeline production, thay bằng kết quả audit có `runId` và mức độ nghiêm trọng, đồng thời chỉ xuất bản dữ liệu khi vượt qua các quality gate bắt buộc.
+- `Map.merge` selects the largest `versionNo` and uses `ingestSeq` as tie-breaker.
+- `Map.of` guarantees the sample catalog cannot hold duplicate keys; in production, check **the source data before building the map** so duplicate-catalog defects are not silently masked.
+- `TreeMap` merely sorts printed groups by name; `HashMap` iteration order is never used to choose winning versions.
+- `BigDecimal.compareTo(...) == 0` compares numerical value. `BigDecimal.equals` also compares scale, so `1.0` and `1.00` test unequal.
+- `require` fails fast if invariants break. In production pipelines, replace it with structured audit results tagged by `runId` and severity, publishing only after mandatory quality gates pass.
 
-**Lưu ý về tính chất join trong ví dụ:** `Map<String, Customer>` biểu diễn quan hệ nhiều đơn → một khách hàng. Nếu dữ liệu danh mục có nhiều dòng cho cùng `customerId` nhưng pipeline cần giữ tất cả, không thể dùng map thường để âm thầm làm mất bản ghi; phải phân loại quan hệ và thực hiện join đúng grain.
+**Note on join cardinality in the example:** `Map<String, Customer>` models many orders → one customer. If the catalog has multiple rows per `customerId` and the pipeline needs all of them, never use a plain map that silently overwrites records; classify the relationship and join at the appropriate grain.
 
-## 8. Đối soát tổng hợp: cẩn thận với kiểu số và `NULL`
+## 8. Reconciling Aggregations: Watch Numeric Types and `NULL`
 
-### Tiền tệ và độ chính xác
+### Currency and Precision
 
-Đối với doanh thu, ưu tiên SQL `NUMERIC/DECIMAL` và Java `BigDecimal`, hoặc giá trị nguyên theo đơn vị nhỏ nhất nếu miền giá trị và phép đổi đơn vị được xác định rõ. Tránh `double` cho phép tính tài chính do sai số biểu diễn nhị phân.
+For revenue, prefer SQL `NUMERIC/DECIMAL` and Java `BigDecimal`, or integer minor units when value bounds and conversions are well-defined. Avoid `double` in financial calculations due to binary representation error.
 
-Với phép tổng hợp có chuyển đổi tỷ giá hoặc làm tròn, phải so sánh theo **quy tắc làm tròn**:
+When aggregations involve currency conversions or rounding, reconcile against the **exact rounding rule**:
 
-- Tổng sau chuyển đổi từng dòng rồi làm tròn có thể khác chuyển đổi tổng rồi mới làm tròn.
-- Nếu nghiệp vụ yêu cầu làm tròn từng giao dịch, giá trị chuẩn để đối soát phải là **tổng các giá trị đã làm tròn đúng quy tắc**, không phải một phép tính khác chỉ gần bằng.
-- Nếu dùng `double` cho số liệu đo lường không đòi hỏi chính xác tuyệt đối, có thể chấp nhận sai số có ngưỡng đã được nghiệp vụ xác nhận; không tùy tiện cho phép chênh lệch đối với tổng tiền.
+- Summing per-row converted-and-rounded amounts can differ from converting the total and rounding afterward.
+- When business rules require rounding per transaction, the reconciliation reference must be **the sum of properly rounded values**, not a closely approximating calculation.
+- When using `double` for non-exact physical measurements, business-approved tolerances may apply; never allow arbitrary discrepancies on monetary sums.
 
-### `NULL` và giá trị mặc định
+### `NULL` and Default Values
 
-Trong SQL:
+In SQL:
 
 ```sql
 SELECT COUNT(*) AS row_count,
@@ -585,26 +585,26 @@ SELECT COUNT(*) AS row_count,
 FROM raw_orders;
 ```
 
-`COUNT(*)` đếm tất cả hàng; `COUNT(column)` bỏ qua `NULL`. `SUM(column)` bỏ qua giá trị `NULL` và có thể trả `NULL` nếu không có giá trị nào để cộng. Trong dữ liệu mẫu, `amount_vnd` là `NOT NULL`; với nguồn khác cần kiểm tra riêng số giá trị thiếu. Không dùng `COALESCE` để che dữ liệu quan trọng bị thiếu khi chính sách yêu cầu báo lỗi.
+`COUNT(*)` counts all rows; `COUNT(column)` skips `NULL`. `SUM(column)` skips `NULL` and returns `NULL` if no non-null values exist. In the sample schema, `amount_vnd` is `NOT NULL`; on other sources, track missing-value counts explicitly. Never use `COALESCE` to hide missing critical fields when policy demands flagging errors.
 
-Với join, trường khóa phía bên phải `NULL` thường được dùng để xác định unmatched. Nếu khóa phía phải có thể `NULL`, cần chọn một cột nhận diện không-null theo schema hoặc thiết kế phép kiểm tra khác. Cũng phải quy định cách so `NULL` trên khóa join và cách chuẩn hóa chữ hoa/thường, khoảng trắng, ký tự Unicode.
+In joins, `NULL` in a right-hand key column commonly flags unmatched rows. If the right-hand key itself can be `NULL`, pick a guaranteed non-null column from the schema or design a dedicated check. Also define `NULL` matching rules on join keys alongside case, whitespace, and Unicode normalization.
 
-### Đối soát theo từng phân đoạn
+### Segment-by-Segment Reconciliation
 
-Chỉ so tổng toàn hệ thống có thể bỏ sót lỗi bù trừ: vùng A thiếu 100.000 VND trong khi vùng B dư đúng 100.000 VND thì tổng chung vẫn khớp. Hãy so ở nhiều grain:
+Checking only the global total misses offsetting bugs: if region A drops 100,000 VND while region B gains 100,000 VND, the grand total still matches. Reconcile across multiple grains:
 
-| Grain đối soát | Câu hỏi |
+| Reconciliation Grain | Question |
 | --- | --- |
-| Toàn batch | Tổng số dòng/số tiền có khớp? |
-| Ngày hoặc giờ | Có lệch ranh giới thời gian, dữ liệu đến muộn? |
-| Khách hàng / vùng / phân khúc | Có nhóm nào thiếu, dư hoặc bị đổi nhãn? |
-| Khóa nghiệp vụ | Có item mất, trùng, sai phiên bản, sai giá trị? |
-| Partition / worker | Có dữ liệu giao nhau giữa các partition? |
+| Whole batch | Do total row counts and monetary sums match? |
+| Day or hour | Are there time-boundary shifts or late arrivals? |
+| Customer / region / segment | Is any group missing, extra, or relabeled? |
+| Business key | Are items dropped, duplicated, wrong-versioned, or wrong-valued? |
+| Partition / worker | Is there overlap or duplication across partitions? |
 
-Nếu dữ liệu đích và nguồn đều đủ chi tiết, có thể dùng `FULL OUTER JOIN` theo khóa hoặc `EXCEPT ALL` hai chiều để phát hiện khác biệt của cả tập, thay vì chỉ so tổng:
+When source and target retain matching granularity, use a keyed `FULL OUTER JOIN` or bidirectional `EXCEPT ALL` to catch set differences rather than comparing totals alone:
 
 ```sql
--- Minh họa khi đã có hai bảng cùng schema: expected_rows và actual_rows.
+-- Illustrative given two tables with identical schemas: expected_rows and actual_rows.
 SELECT order_id, amount_vnd FROM expected_rows
 EXCEPT ALL
 SELECT order_id, amount_vnd FROM actual_rows;
@@ -614,26 +614,26 @@ EXCEPT ALL
 SELECT order_id, amount_vnd FROM expected_rows;
 ```
 
-`EXCEPT ALL` giữ số lần xuất hiện trong phần chênh lệch, hữu ích để tìm bản ghi dư/trùng. Hai bảng trong ví dụ phải được đọc từ **cùng phạm vi thời gian và snapshot tương đương**, đồng thời kiểu dữ liệu và quy tắc chuẩn hóa phải giống nhau.
+`EXCEPT ALL` preserves multiplicity in differences, making it effective for spotting duplicate or extra rows. Both tables must reflect the **exact same time bounds and consistent snapshots**, with identical data types and normalization rules.
 
-## 9. Thiết kế audit và lineage cho mỗi lần chạy
+## 9. Designing Audits and Lineage for Every Run
 
-Mỗi lần đối soát nên có mã `runId` hoặc `batchId` và metadata đủ để tái hiện phép tính:
+Each reconciliation run should carry a `runId` or `batchId` and enough metadata to reproduce the check:
 
-| Trường thông tin | Ví dụ | Mục đích |
+| Metadata Field | Example | Purpose |
 | --- | --- | --- |
-| `run_id` | `orders-2026-11-28-v3` | Ghép các chỉ số thuộc cùng một lần chạy |
-| `source_snapshot` | Commit/LSN, file checksum hoặc version | Biết chính xác phạm vi dữ liệu đầu vào |
-| `rule_version` | `dedup-v2`, `join-v5` | Giải thích logic đã dùng |
-| `stage` | `raw`, `dedup`, `join`, `aggregate` | Xác định công đoạn gây lệch |
-| `partition_id` | `2026-11-28/HCM` | Phát hiện lỗi phân vùng hoặc chồng lặp |
-| `input_count` / `output_count` | 6 / 5 | Đối soát số dòng |
-| `filtered_count` / `superseded_count` / `rejected_count` | 0 / 1 / 0 | Phân biệt nguyên nhân thay đổi |
-| `matched_count` / `unmatched_count` | 4 / 1 | Chất lượng ghép và mất liên kết |
-| `input_sum` / `output_sum` | Theo grain của bước | Kiểm tra bảo toàn hoặc biến đổi số tiền |
-| `validation_status` | `PASS`, `WARN`, `FAIL` | Quyết định có được xuất bản không |
+| `run_id` | `orders-2026-11-28-v3` | Correlate all metrics from the same run |
+| `source_snapshot` | Commit/LSN, file checksum, or version | Identify exact input scope |
+| `rule_version` | `dedup-v2`, `join-v5` | Explain applied logic |
+| `stage` | `raw`, `dedup`, `join`, `aggregate` | Pinpoint the diverging stage |
+| `partition_id` | `2026-11-28/HCM` | Spot partitioning errors or overlaps |
+| `input_count` / `output_count` | 6 / 5 | Row count reconciliation |
+| `filtered_count` / `superseded_count` / `rejected_count` | 0 / 1 / 0 | Distinguish causes of count reduction |
+| `matched_count` / `unmatched_count` | 4 / 1 | Join quality and lost links |
+| `input_sum` / `output_sum` | At the stage's grain | Verify value preservation or transformation |
+| `validation_status` | `PASS`, `WARN`, `FAIL` | Decide eligibility for publication |
 
-Lineage ở mức bản ghi có thể ghi:
+Record-level lineage can capture:
 
 ```text
 report(segment=A, revenue=210000)
@@ -642,100 +642,100 @@ report(segment=A, revenue=210000)
   └─ O-105 / winning ingest_seq=6 / amount=40000
 
 O-101 / ingest_seq=1 / amount=100000
-  └─ superseded bởi ingest_seq=2
+  └─ superseded by ingest_seq=2
 
 O-104 / ingest_seq=5 / amount=70000
   └─ unmatched customer C99 → quarantine
 ```
 
-Không cần nhúng toàn bộ danh sách hàng triệu ID vào một dòng báo cáo. Có thể lưu *manifest* chứa nguồn/partition/version, bảng mapping `output_key → source_keys`, log quyết định loại, bộ đếm và checksum theo partition. Lineage phải cân bằng khả năng truy vết với chi phí lưu trữ và quyền truy cập dữ liệu nhạy cảm.
+You do not need to embed millions of IDs inside one report row. Store a *manifest* listing sources/partitions/versions, mapping tables `output_key → source_keys`, exclusion decision logs, counters, and per-partition checksums. Balance lineage granularity against storage costs and access controls for sensitive data.
 
-### Quality gate trước khi xuất bản
+### Pre-Publication Quality Gates
 
-Một ví dụ chính sách:
+Example policy:
 
-1. **FAIL** nếu có khóa trùng sau dedup hoặc join một-một bị fan-out.
-2. **FAIL** nếu tổng đầu ra khác tổng đầu vào được kỳ vọng sau khi hạch toán đầy đủ các bản ghi bị loại.
-3. **FAIL hoặc QUARANTINE** nếu có unmatched, tùy hợp đồng nghiệp vụ; không bỏ qua im lặng.
-4. **WARN** nếu số bản ghi giảm hoặc tăng bất thường so với kỳ vọng lịch sử, ngay cả khi bất biến cứng vẫn đúng.
-5. **PUBLISH** khi các gate bắt buộc đạt và ghi lại số liệu audit cùng mã phiên bản.
+1. **FAIL** if duplicate keys remain after dedup or a one-to-one join fans out.
+2. **FAIL** if output totals differ from expected input totals after accounting for all excluded records.
+3. **FAIL or QUARANTINE** on unmatched records per business contract; never ignore silently.
+4. **WARN** if record counts swing abnormally relative to history, even when hard invariants pass.
+5. **PUBLISH** once mandatory gates pass, recording audit metrics and versions.
 
-Với dữ liệu mẫu, **một unmatched là tình huống có chủ đích**. Nếu chính sách yêu cầu `unmatchedCount = 0`, batch mẫu phải ở trạng thái `FAIL` hoặc `WAITING_REPAIR`, dù các phép cộng vẫn đúng.
+In the sample data, **the single unmatched row is intentional**. If policy demands `unmatchedCount = 0`, the sample batch must end in `FAIL` or `WAITING_REPAIR` even though all additions are arithmetically sound.
 
-## 10. Dữ liệu đến muộn, retry, batch và streaming
+## 10. Late Data, Retries, Batch, and Streaming
 
-### Batch và restart
+### Batch and Restarts
 
-Trong batch, cùng một công đoạn có thể được chạy lại sau khi DB lỗi hoặc worker dừng. Nếu ghi vào bảng đích mà không có unique key/upsert phù hợp, dữ liệu có thể tăng gấp đôi trong khi đầu vào không đổi. Đối soát cần kèm:
+In batch jobs, a stage may re-run after a DB error or worker crash. Writing to a target table without unique keys/upserts can double data even with unchanged inputs. Pair reconciliation with:
 
-- `runId`, snapshot hoặc khoảng dữ liệu đầu vào được cố định.
-- Khóa duy nhất của output theo grain (`orderId` hoặc `segment + businessDate`).
-- Chính sách `INSERT`, `UPSERT`, replace partition hoặc staging + publish atomically.
-- Điểm checkpoint gắn với dữ liệu đã commit; tránh đánh dấu hoàn thành trước khi writer thành công.
-- Quy tắc không tính lặp các item đã được xử lý từ lần chạy trước.
+- Pinned `runId`, snapshot, or input bounds.
+- Output unique keys matching the grain (`orderId` or `segment + businessDate`).
+- Explicit `INSERT`, `UPSERT`, partition replacement, or staging + atomic publish policies.
+- Checkpoints bound to committed data; avoid marking completion before the writer commits.
+- Rules preventing re-counting items already processed in earlier attempts.
 
-**Không coi "restart thành công" là đồng nghĩa "exactly-once end-to-end"** khi pipeline có file, HTTP API hoặc nhiều hệ thống đích không cùng transaction. Cần idempotency và đối soát độc lập ở hệ thống nhận.
+**Do not equate "restart succeeded" with "end-to-end exactly-once"** when pipelines span files, HTTP APIs, or non-transactional sinks. Implement idempotency and independent reconciliation at receivers.
 
-### Streaming và dữ liệu đến muộn
+### Streaming and Late Data
 
-Với sự kiện liên tục:
+For continuous event streams:
 
 ```text
 Event source → normalize → dedup(eventId / orderId+version)
-             → join dimension theo thời điểm hiệu lực
+             → join dimension by effective time
              → window aggregate
              → sink upsert/retract → reconciliation
 ```
 
-Các câu hỏi bắt buộc:
+Key questions that must be answered:
 
-- **Event time hay processing time?** Đơn xảy ra lúc 23:59 nhưng đến hệ thống lúc 00:02 sẽ thuộc ngày nào?
-- **Watermark / allowed lateness?** Khi nào một cửa sổ được coi là đủ dữ liệu để báo cáo?
-- **Correction / retraction?** Khi `O-101` đổi từ 100.000 sang 120.000, phải cộng **chênh lệch 20.000** hoặc phát hành lại giá trị tổng tương ứng, không cộng nguyên 120.000 vào số cũ.
-- **State TTL?** Nếu dedup state bị xóa quá sớm, một sự kiện retry đến trễ có thể bị nhận lại như sự kiện mới.
-- **Dimension version?** Phân khúc của khách hàng có thể đổi từ A sang B; join cần quy tắc "giá trị hiện tại" hay "giá trị tại thời điểm sự kiện".
+- **Event time or processing time?** Does an order occurring at 23:59 and arriving at 00:02 belong to yesterday or today?
+- **Watermark / allowed lateness?** When is a window deemed complete enough to report?
+- **Correction / retraction?** When `O-101` updates from 100,000 to 120,000, add the **20,000 delta** or republish the revised total—never add the full 120,000 on top of the old number.
+- **State TTL?** If dedup state expires too early, a late retry may be treated as a brand-new event.
+- **Dimension version?** A customer's segment can shift from A to B; clarify whether joins use "current value" or "value at event time".
 
-Đối soát streaming thường phải chỉ rõ **độ hoàn thiện của cửa sổ** và chính sách cập nhật kết quả. Không thể bắt tổng ở cửa sổ đang mở bằng một snapshot cuối ngày chưa hoàn tất.
+Streaming reconciliation must explicitly note **window completeness** and revision policies. You cannot expect an open window's total to match an incomplete end-of-day snapshot.
 
-### Phân tán nhiều worker
+### Distributed Multi-Worker Execution
 
-Nếu mỗi worker dedup chỉ trên partition của mình nhưng cùng một `orderId` xuất hiện ở hai partition, toàn cụm có thể giữ **hai bản ghi thắng**. Cần bảo đảm partition theo đúng khóa dedup, hoặc thực hiện một bước hợp nhất/kiểm tra uniqueness toàn cục. Với tổng hợp phân tán, so sánh tổng cục bộ trước/sau shuffle và tổng cuối để phát hiện partition thiếu hoặc double-count.
+If each worker deduplicates only within its own partition while the same `orderId` appears in two partitions, the cluster can emit **two winning records**. Partition by the dedup key, or add a global merge/uniqueness check. For distributed aggregations, compare pre/post-shuffle partial sums against final sums to detect dropped partitions or double-counting.
 
-Trong trường hợp retries và task được chạy lại do lỗi, output sink phải chống ghi lặp. Backpressure và giới hạn truy cập DB/API giúp giảm xác suất timeout và retry gây ra dữ liệu trung gian chồng chéo, nhưng **không thay thế** kiểm tra tính đúng.
+Across retries and task restarts, output sinks must prevent duplicate writes. Backpressure and DB/API rate limiting reduce timeouts and overlapping retries, yet **do not replace** correctness verification.
 
-## 11. Checklist kiểm chứng và chẩn đoán
+## 11. Verification and Diagnosis Checklist
 
-| Lỗi quan sát | Nguyên nhân có thể | Kiểm tra trước tiên |
+| Observed Symptom | Likely Causes | Check First |
 | --- | --- | --- |
-| `joinRows > dedupRows` khi mong đợi 1:1 | Khóa dimension trùng, join predicate thiếu | `GROUP BY join_key HAVING COUNT(*) > 1` |
-| `joinRows < dedupRows` sau `INNER JOIN` | Mất khóa không khớp | `LEFT JOIN` + `WHERE right_key IS NULL` |
-| Dedup vẫn còn khóa trùng | Chọn sai key/grain, xử lý từng partition độc lập | Đếm `COUNT(*)` theo business key sau dedup |
-| Dữ liệu mới bị thay bằng bản cũ | Ưu tiên sai timestamp/version, late event | So record thắng và thứ tự phát sinh tại nguồn |
-| Tổng sau join lớn hơn trước join | Fan-out hoặc cộng trùng | So tiền và count theo từng orderId trước/sau |
-| Tổng báo cáo bằng nhau nhưng nhóm lệch | Phân nhóm sai, chuyển nhãn, lỗi timezone | Đối soát theo `segment`/ngày/khóa |
-| Khác biệt `1.0` và `1.00` khi so Java | `BigDecimal.equals` phụ thuộc scale | So `compareTo` hoặc chuẩn hóa scale có quy tắc |
-| Batch chạy lại làm tăng số dòng | Sink không idempotent, checkpoint sai | Unique key, runId, log write/commit |
-| Streaming tăng tổng sau correction | Cộng event update như giao dịch mới | Dedup theo event ID và phép retract/delta |
-| Lệch ngẫu nhiên giữa các lần chạy | Không cùng snapshot, join dimension thay đổi | Chốt nguồn và dimension version, kiểm tra isolation |
+| `joinRows > dedupRows` when expecting 1:1 | Duplicate dimension keys, missing join predicate | `GROUP BY join_key HAVING COUNT(*) > 1` |
+| `joinRows < dedupRows` after `INNER JOIN` | Dropped unmatched keys | `LEFT JOIN` + `WHERE right_key IS NULL` |
+| Duplicate keys remain after dedup | Wrong key/grain, independent per-partition dedup | Count `COUNT(*)` per business key post-dedup |
+| Newer data overwritten by stale data | Wrong timestamp/version precedence, late events | Compare winning record and source occurrence order |
+| Post-join total exceeds pre-join total | Fan-out or double summation | Compare amounts and counts per `orderId` pre/post |
+| Grand total matches yet groups diverge | Wrong grouping, relabeling, timezone mismatch | Reconcile by `segment`/day/key |
+| `1.0` vs. `1.00` mismatch in Java | `BigDecimal.equals` checks scale | Use `compareTo` or normalize scale explicitly |
+| Batch rerun increases row counts | Non-idempotent sink, faulty checkpoint | Unique keys, `runId`, write/commit logs |
+| Streaming total inflates on corrections | Adding update events as new sales | Dedup by event ID and apply retract/delta logic |
+| Random discrepancies across runs | Unpinned snapshots, mutating dimension tables | Pin source and dimension versions; check isolation |
 
-Một trình tự điều tra hiệu quả là **định vị công đoạn đầu tiên có bất biến sai**, chọn một vài khóa bị lệch, lần theo lineage và kiểm tra nguyên nhân ở bước đó. Đừng chỉ sửa tổng cuối bằng một phép cộng bù mà không xác định bản ghi nguồn gây sai.
+An effective investigation workflow **locates the first stage whose invariant broke**, picks a few skewed keys, traces lineage, and inspects the root cause at that stage. Never patch final totals with a manual adjustment without finding the offending source records.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Đối soát dedup.** Từ dữ liệu mẫu, thêm một bản ghi `O-102` có `version_no = 2` và `amount_vnd = 90000`. Tính lại `rawRows`, `dedupRows`, `supersededRows`, `dedupAmount`, `matchedAmount` và hai tổng theo phân khúc. Nêu rõ bản cũ bị thay thế.
+**Exercise 1 — Dedup reconciliation.** Starting from the sample data, add an `O-102` record with `version_no = 2` and `amount_vnd = 90000`. Recompute `rawRows`, `dedupRows`, `supersededRows`, `dedupAmount`, `matchedAmount`, and both segment totals. Identify the superseded record.
 
-**Bài 2 — Join fan-out.** Thử bỏ unique constraint trên bảng khách hàng trong môi trường thực hành rồi thêm một dòng C01 trùng. Quan sát `joinRows`, `matchedRows` và tổng sau join. Viết câu SQL phát hiện cardinality sai trước khi thực hiện aggregate.
+**Exercise 2 — Join fan-out.** Drop the unique constraint on the customer table in a sandbox and insert a duplicate C01 row. Observe `joinRows`, `matchedRows`, and post-join totals. Write a SQL query catching the cardinality defect before aggregating.
 
-**Bài 3 — Java Stream API.** Mở rộng chương trình Java để lưu lại `List<RawOrder> superseded`, thống kê tổng số tiền của các phiên bản bị thay thế, rồi xuất kết quả đối soát theo `segment`. Chứng minh số dòng và tổng tiền đều khớp với kết quả SQL của cùng snapshot.
+**Exercise 3 — Java Stream API.** Extend the Java program to retain `List<RawOrder> superseded`, sum amounts of superseded versions, and print per-`segment` reconciliation. Verify counts and sums match the SQL queries on the same snapshot.
 
-**Bài 4 — Đối soát theo khóa.** Tạo hai tập `expected_rows` và `actual_rows` có cùng tổng doanh thu nhưng hoán đổi doanh thu giữa hai đơn. Dùng `EXCEPT ALL` hai chiều hoặc `FULL OUTER JOIN` theo `order_id` để tìm bản ghi khác, giải thích vì sao chỉ so tổng không đủ.
+**Exercise 4 — Key-level reconciliation.** Create two sets `expected_rows` and `actual_rows` with equal total revenue but swapped amounts between two orders. Use bidirectional `EXCEPT ALL` or `FULL OUTER JOIN` on `order_id` to pinpoint differing records, explaining why comparing totals alone fails.
 
-**Bài 5 — Restart.** Sau khi ghi thành công một phần batch, mô phỏng lỗi và chạy lại. Thiết kế `runId`, unique key, transaction và audit để đảm bảo tổng đầu ra không tăng trùng; chỉ rõ cách nhận diện bản ghi đã commit.
+**Exercise 5 — Restarts.** After committing part of a batch, simulate a crash and rerun. Design `runId`, unique keys, transactions, and audits so output totals never double-count; show how already-committed records are identified.
 
-**Bài 6 — Streaming correction.** Một cửa sổ đang có tổng 100.000 VND từ O-101 phiên bản 1. Sau đó nhận phiên bản 2 là 120.000 VND. Viết quy tắc cập nhật tổng bằng delta, kiểm tra khi một event bị gửi hai lần và khi bản cũ đến trễ hơn bản mới.
+**Exercise 6 — Streaming corrections.** A window holds 100,000 VND from O-101 v1, then receives v2 for 120,000 VND. Write delta update rules, testing both redelivered events and an older version arriving after a newer one.
 
-## Ghi nhớ
+## Key Takeaways
 
-Đối soát sau **khử trùng lặp** phải chứng minh một khóa nghiệp vụ chỉ có bản ghi thắng và mọi phiên bản bị thay thế đều được giải thích. Đối soát sau **join** phải kiểm soát fan-out, khóa không khớp và sự thay đổi số dòng/giá trị. Đối soát sau **aggregate** phải kiểm tra tổng count và sum theo grain thích hợp, đồng thời so chi tiết theo khóa để phát hiện lỗi có thể bù trừ ở tổng toàn cục.
+Reconciliation after **deduplication** must prove one business key keeps one winner and every superseded version is accounted for. Reconciliation after **joins** must control fan-out, unmatched keys, and row/value shifts. Reconciliation after **aggregation** must verify counts and sums at the right grain while comparing per-key details so offsetting errors cannot hide in global totals.
 
-Trong **DATA_PROCESSING**, những phép kiểm chứng này giúp nối các bước Java Collections, Stream API, SQL, batch và streaming thành một pipeline có thể tin cậy. Hãy lưu metrics, snapshot, phiên bản quy tắc và lineage cho mỗi lần chạy; chỉ công bố kết quả khi các bất biến và quality gate bắt buộc đạt yêu cầu.
+In **DATA_PROCESSING**, these checks connect Java Collections, the Stream API, SQL, batch, and streaming into a trustworthy pipeline. Store metrics, snapshots, rule versions, and lineage per run, and publish results only when mandatory invariants and quality gates pass.

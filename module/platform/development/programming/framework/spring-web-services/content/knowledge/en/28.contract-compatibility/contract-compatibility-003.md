@@ -1,13 +1,13 @@
-# Thay đổi kiểu, thứ tự, số lần xuất hiện và trường bắt buộc
+# Changing Types, Order, Occurrences, and Required Fields
 
-> **Chương:** Tương thích hợp đồng  
-> **Module:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP contract-first với Spring Web Services, thiết kế XSD/WSDL, ánh xạ JAXB, endpoint và SOAP client; xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích cho tích hợp doanh nghiệp.
+> **Chapter:** Contract Compatibility  
+> **Module:** SPRING_WEB_SERVICES — developing contract-first SOAP services with Spring Web Services, XSD/WSDL design, JAXB mapping, endpoints and SOAP clients; handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing for enterprise integrations.
 
-## 1. Vì sao thay đổi XSD nhỏ có thể phá vỡ tích hợp?
+## 1. Why Small XSD Changes Can Break Integrations
 
-Trong SOAP contract-first, XSD là một phần của giao diện công khai. Client và server có thể được phát triển, biên dịch và phát hành độc lập. Một phía có thể vẫn chạy bình thường với model cũ trong khi phía kia bắt đầu phát XML theo schema mới. Những thay đổi tưởng đơn giản như đổi kiểu dữ liệu, chuyển vị trí element, cho phép nhiều occurrences hoặc làm một field trở thành bắt buộc có thể gây lỗi ở parser, XSD validator, JAXB hoặc business logic.
+In contract-first SOAP, XSD is part of the public interface. Clients and servers can be developed, compiled, and released independently. One side may continue running with the old model while the other begins emitting XML under a new schema. Seemingly simple changes—such as changing a data type, reordering an element, allowing multiple occurrences, or making a field required—can cause failures in parsers, XSD validators, JAXB, or business logic.
 
-Ví dụ contract ban đầu:
+Example initial contract:
 
 ~~~xml
 <xs:complexType name="SubmitOrderRequest">
@@ -19,80 +19,80 @@ Ví dụ contract ban đầu:
 </xs:complexType>
 ~~~
 
-Một phiên bản sau chuyển quantity thành xs:long, đưa note lên trước orderId, thêm currency bắt buộc và cho phép quantity lặp lại. Client đã generate JAXB classes từ XSD cũ có thể không marshal/unmarshal được message mới. Ngay cả khi XML parser chấp nhận, business code có thể chỉ đọc một quantity trong khi producer gửi nhiều giá trị.
+A later version changes `quantity` to `xs:long`, moves `note` before `orderId`, adds a required `currency`, and allows `quantity` to repeat. Clients that generated JAXB classes from the old XSD may fail to marshal/unmarshal the new message. Even if the XML parser accepts it, business code might read only a single `quantity` while the producer sends multiple values.
 
-Đánh giá phải dựa trên cặp producer-consumer và chiều truyền message:
+Evaluation must be based on producer–consumer pairs and message direction:
 
-- Request: client là producer, SOAP server là consumer.
-- Response: SOAP server là producer, client là consumer.
-- Fault cũng là một message contract.
-- Khi rollout, có thể cùng lúc tồn tại client cũ, client mới, server cũ và server mới.
+- Request: the client is the producer; the SOAP server is the consumer.
+- Response: the SOAP server is the producer; the client is the consumer.
+- Faults are also contract messages.
+- During rollout, old clients, new clients, old servers, and new servers can coexist simultaneously.
 
-Sau bài này, bạn có thể dự đoán ảnh hưởng của thay đổi XSD, phân biệt backward/forward compatibility, hiểu JAXB và Spring-WS validation, lên kế hoạch version hóa, và viết tests chứng minh tương thích giữa các thế hệ producer/consumer.
+After this lesson, you will be able to predict the impact of XSD changes, distinguish backward/forward compatibility, understand JAXB and Spring-WS validation, plan versioning, and write tests proving compatibility across producer/consumer generations.
 
-**Nguyên tắc:** XSD mới compile hoặc Java code mới build thành công không chứng minh SOAP wire compatibility. Phải kiểm tra XML thực tế do producer cũ/mới tạo ra có được consumer cũ/mới chấp nhận và hiểu đúng hay không.
+**Principle:** A compiling new XSD or building new Java code does not prove SOAP wire compatibility. You must verify whether actual XML produced by old/new producers is accepted and interpreted accurately by old/new consumers.
 
-## 2. Bốn trục thay đổi và mô hình tương thích
+## 2. Four Change Axes and the Compatibility Model
 
-| Trục | Thay đổi điển hình | Tác động |
+| Axis | Typical change | Impact |
 |---|---|---|
-| Kiểu dữ liệu | xs:string sang xs:int, xs:int sang xs:long, đổi facets | Value space, lexical form, JAXB Java type |
-| Thứ tự | Đổi vị trí element trong xs:sequence | XML wire order và validation |
-| Số lần xuất hiện | minOccurs, maxOccurs, unbounded | Absent, scalar hay collection |
-| Tính bắt buộc | Optional sang required, thêm field bắt buộc | Producer cũ có thể không gửi field |
+| Data type | `xs:string` to `xs:int`, `xs:int` to `xs:long`, facet changes | Value space, lexical form, JAXB Java type |
+| Ordering | Moving elements in `xs:sequence` | XML wire order and validation |
+| Occurrences | `minOccurs`, `maxOccurs`, `unbounded` | Absent, scalar vs. collection |
+| Requiredness | Optional to required, adding a required field | Old producers may omit the field |
 
-Còn phải xét nillable, default, fixed, enumeration, pattern, min/max facets, namespace, element name, choice, substitution groups và SOAP action.
+You must also consider `nillable`, `default`, `fixed`, `enumeration`, `pattern`, min/max facets, namespaces, element names, `choice`, substitution groups, and SOAP actions.
 
-- **Backward compatibility:** consumer mới đọc được message do producer cũ gửi.
-- **Forward compatibility:** consumer cũ đọc được message do producer mới gửi.
-- **Wire compatibility:** XML trên wire vẫn phù hợp grammar và semantics mà hai bên kỳ vọng.
+- **Backward compatibility:** a new consumer reads messages sent by an old producer.
+- **Forward compatibility:** an old consumer reads messages sent by a new producer.
+- **Wire compatibility:** XML on the wire still conforms to the grammar and semantics expected by both sides.
 
-Các thuật ngữ backward/forward đôi khi được định nghĩa theo sản phẩm. Vì vậy hãy luôn ghi rõ cặp version, ví dụ client-v1 → server-v2, thay vì chỉ ghi “compatible”.
+The terms backward/forward are sometimes defined differently across products. Always record the explicit version pair, e.g., `client-v1 → server-v2`, instead of merely saying "compatible".
 
-## 3. Ma trận producer và consumer
+## 3. Producer and Consumer Matrix
 
-| Producer | Consumer | Câu hỏi |
+| Producer | Consumer | Question |
 |---|---|---|
-| Client v1 | Server v2 | Server mới có đọc request cũ? |
-| Client v2 | Server v1 | Server cũ có đọc request mới? |
-| Server v1 | Client v2 | Client mới có đọc response cũ? |
-| Server v2 | Client v1 | Client cũ có đọc response mới? |
+| Client v1 | Server v2 | Does the new server read old requests? |
+| Client v2 | Server v1 | Does the old server read new requests? |
+| Server v1 | Client v2 | Does the new client read old responses? |
+| Server v2 | Client v1 | Does the old client read new responses? |
 
-Một thay đổi có thể backward-compatible với server mới nhưng không forward-compatible với server cũ. Trước rollout phải xác định phiên bản nào được nâng trước và thời gian coexistence.
+A change can be backward-compatible with a new server yet not forward-compatible with an old server. Before rollout, establish which version upgrades first and the coexistence window.
 
-## 4. Thay đổi simple type
+## 4. Changing Simple Types
 
-### 4.1. xs:string sang xs:int
+### 4.1. `xs:string` to `xs:int`
 
 ~~~xml
-<!-- Contract cũ -->
+<!-- Old contract -->
 <xs:element name="quantity" type="xs:string"/>
-<!-- Contract mới -->
+<!-- New contract -->
 <xs:element name="quantity" type="xs:int"/>
 ~~~
 
-Producer cũ có thể gửi 0012 hoặc chuỗi như 12 boxes. Schema mới chỉ nhận lexical values hợp lệ của xs:int. JAXB field có thể đổi từ String sang int/Integer. Đây thường là breaking change nếu field trước đây chứa code, formatting hoặc nội dung tự do.
+An old producer might send `0012` or a string like `12 boxes`. The new schema accepts only valid `xs:int` lexical values. The JAXB field may change from `String` to `int`/`Integer`. This is usually a breaking change if the field previously held codes, formatting, or free-form text.
 
-### 4.2. xs:int sang xs:long
+### 4.2. `xs:int` to `xs:long`
 
 ~~~xml
 <xs:element name="quantity" type="xs:long"/>
 ~~~
 
-xs:long có value range rộng hơn xs:int. Consumer mới thường đọc được giá trị cũ nằm trong miền int, nhưng producer mới gửi giá trị vượt miền cũ có thể làm client cũ fail hoặc overflow. Đây là mở rộng có điều kiện, không tương thích hai chiều vô điều kiện.
+`xs:long` has a wider value range than `xs:int`. A new consumer can generally read old values within `int` range, but a new producer sending values exceeding the old range can cause old clients to fail or overflow. This is a conditional widening, not unconditional bidirectional compatibility.
 
-### 4.3. xs:decimal sang xs:double
+### 4.3. `xs:decimal` to `xs:double`
 
-Với tiền tệ, xs:decimal thường được JAXB ánh xạ thành BigDecimal; xs:double thành floating-point. Binary floating point không biểu diễn chính xác mọi phân số thập phân. Đổi kiểu có thể tạo rounding, làm sai phép so sánh hoặc reconciliation dù XML vẫn validate.
+For monetary amounts, `xs:decimal` is commonly mapped by JAXB to `BigDecimal`; `xs:double` maps to floating point. Binary floating point cannot represent every decimal fraction accurately. Changing types can introduce rounding errors and break comparisons or reconciliation even when XML validates.
 
 ~~~java
 BigDecimal exact = new BigDecimal("19.90");
 double approximate = 19.90d;
 ~~~
 
-Không đổi decimal sang double cho tiền tệ nếu chưa có thiết kế precision và business semantics rõ ràng.
+Never switch `decimal` to `double` for money without explicit precision and business-semantic design.
 
-### 4.4. Facets thay đổi value space
+### 4.4. Facets Alter the Value Space
 
 ~~~xml
 <xs:simpleType name="OrderCode">
@@ -104,24 +104,24 @@ Không đổi decimal sang double cho tiền tệ nếu chưa có thiết kế p
 </xs:simpleType>
 ~~~
 
-Java field vẫn có thể là String, nhưng giá trị lowercase, rỗng hoặc dài hơn 20 ký tự trước đây hợp lệ nay bị reject. Review compatibility phải so sánh value space, không chỉ Java type.
+The Java field may remain `String`, yet lowercase values, empty strings, or strings longer than 20 characters that were previously valid are now rejected. Compatibility reviews must compare value spaces, not just Java types.
 
-### 4.5. Phân loại thay đổi kiểu
+### 4.5. Classifying Type Changes
 
-| Thay đổi | Rủi ro | Đánh giá |
+| Change | Risk | Assessment |
 |---|---|---|
-| xs:int → xs:long | Consumer cũ không chứa được giá trị lớn | Mở rộng có điều kiện |
-| xs:long → xs:int | Giá trị lớn bị từ chối | Breaking |
-| xs:string → xs:int | Lexical values cũ không còn hợp lệ | Breaking |
-| xs:decimal → xs:double | Precision và Java type thay đổi | Semantic breaking |
-| Nới maxLength | Consumer cũ có thể giới hạn độ dài | Forward risk |
-| Siết maxLength | Payload hiện có bị reject | Breaking |
-| Thêm enum value | Consumer cũ có thể không hiểu | Forward risk |
-| Xóa enum value | Producer cũ còn phát giá trị cũ | Breaking |
+| `xs:int` → `xs:long` | Old consumers cannot hold large values | Conditional widening |
+| `xs:long` → `xs:int` | Large values are rejected | Breaking |
+| `xs:string` → `xs:int` | Old lexical values become invalid | Breaking |
+| `xs:decimal` → `xs:double` | Precision and Java type change | Semantic breaking |
+| Increase `maxLength` | Old consumers may enforce length limits | Forward risk |
+| Decrease `maxLength` | Existing valid payloads get rejected | Breaking |
+| Add enum value | Old consumers may not recognize it | Forward risk |
+| Remove enum value | Old producers still emit old values | Breaking |
 
-## 5. Thứ tự element trong xs:sequence
+## 5. Element Order in `xs:sequence`
 
-### 5.1. Sequence yêu cầu thứ tự
+### 5.1. Sequence Enforces Order
 
 ~~~xml
 <xs:complexType name="Address">
@@ -133,15 +133,15 @@ Java field vẫn có thể là String, nhưng giá trị lowercase, rỗng hoặ
 </xs:complexType>
 ~~~
 
-XML phải theo thứ tự street, city, postalCode. XML có city trước street có thể well-formed nhưng không hợp lệ theo schema. Parser tạo DOM thành công không đồng nghĩa XSD validation thành công.
+XML must follow the order `street`, `city`, `postalCode`. XML placing `city` before `street` can be well-formed yet invalid against the schema. A parser building a DOM successfully does not mean XSD validation succeeds.
 
-### 5.2. Đổi thứ tự là thay đổi wire format
+### 5.2. Reordering Is a Wire-Format Change
 
-JAXB marshaller thường phát element theo mapping/annotation/model order tương ứng. Đổi sequence có thể thay thứ tự XML được gửi; client cũ phát thứ tự cũ có thể bị server mới từ chối và ngược lại.
+JAXB marshallers typically emit elements in the order defined by mappings/annotations/models. Changing a sequence can change the XML order emitted on the wire; old clients sending the old order may be rejected by the new server, and vice versa.
 
-Coi việc đổi thứ tự element đã tồn tại trong sequence là breaking change, trừ khi contract và tất cả consumer đã được chứng minh không phụ thuộc thứ tự. Không dựa vào parser permissive.
+Treat reordering existing elements in a sequence as a breaking change unless the contract and all consumers are proven order-independent. Do not rely on permissive parsers.
 
-### 5.3. Thêm element giữa sequence
+### 5.3. Inserting an Element in the Middle of a Sequence
 
 ~~~xml
 <xs:sequence>
@@ -151,73 +151,73 @@ Coi việc đổi thứ tự element đã tồn tại trong sequence là breakin
 </xs:sequence>
 ~~~
 
-Consumer mới có thể đọc request cũ do currency optional. Nhưng consumer cũ strict validation có thể reject element currency vì schema cũ không biết nó. Đặt optional element cuối sequence có thể giảm tác động cho một số parser không validate, nhưng không bảo đảm consumer strict chấp nhận.
+A new consumer can read old requests because `currency` is optional. However, an old consumer with strict validation may reject `currency` because the old schema does not know it. Appending an optional element at the end of a sequence can reduce impact for non-validating parsers, though strict consumers are still not guaranteed to accept it.
 
-### 5.4. xs:all và xs:choice
+### 5.4. `xs:all` and `xs:choice`
 
-xs:all cho phép thứ tự linh hoạt trong các ràng buộc của phiên bản XSD/provider; xs:choice chọn một nhánh thay vì tất cả. Không thay sequence bằng all/choice giữa các version nếu chưa xét XSD version, JAXB binding và semantics. Compositor thay đổi có thể làm generated model khác hoặc schema không còn hợp lệ.
+`xs:all` allows flexible ordering subject to XSD/provider constraints; `xs:choice` picks one branch instead of all. Do not replace `sequence` with `all`/`choice` between versions without checking XSD version, JAXB binding, and semantics. Changing compositors can alter the generated model or render the schema invalid.
 
-## 6. minOccurs và trường bắt buộc
+## 6. `minOccurs` and Required Fields
 
-### 6.1. Required sang optional
+### 6.1. Required to Optional
 
 ~~~xml
-<!-- Required theo mặc định minOccurs=1 -->
+<!-- Required by default minOccurs=1 -->
 <xs:element name="note" type="xs:string"/>
 <!-- Optional -->
 <xs:element name="note" type="xs:string" minOccurs="0"/>
 ~~~
 
-Schema mới cho phép bỏ note; consumer mới thường vẫn đọc được message cũ có note. Nhưng producer mới có thể bỏ note và consumer cũ vẫn yêu cầu nó. Optional hóa do đó không tương thích hai chiều tự động.
+The new schema allows omitting `note`; new consumers can usually still read old messages containing `note`. However, a new producer may omit `note` while an old consumer still requires it. Making a field optional is therefore not automatically bidirectionally compatible.
 
-### 6.2. Optional sang required
+### 6.2. Optional to Required
 
 ~~~xml
-<!-- Cũ -->
+<!-- Old -->
 <xs:element name="currency" type="xs:string" minOccurs="0"/>
-<!-- Mới -->
+<!-- New -->
 <xs:element name="currency" type="xs:string"/>
 ~~~
 
-Client cũ không phát currency sẽ bị server mới strict validation từ chối trước khi business logic chạy. Đây thường là breaking change. JAXB không được giả định tự điền giá trị cho field thiếu.
+Old clients omitting `currency` will be rejected by strict validation on the new server before business logic runs. This is typically a breaking change. Never assume JAXB will auto-populate missing fields.
 
-### 6.3. Default không phải giải pháp mặc định
+### 6.3. Defaults Are Not a Blanket Solution
 
-Default trong XSD, schema validation/PSVI và JAXB binding có semantics phụ thuộc cách xử lý. Hãy chuẩn hóa default rõ ràng ở application mapping nếu nghiệp vụ cho phép. Không đoán currency, timezone hoặc đơn vị đo khi field vắng mặt.
+Defaults in XSD, schema validation/PSVI, and JAXB bindings have processing-dependent semantics. Normalize defaults explicitly in application mapping when business rules allow. Never guess currency, timezone, or units of measure when a field is absent.
 
-## 7. maxOccurs và scalar/collection
+## 7. `maxOccurs` and Scalar vs. Collection
 
-### 7.1. Một phần tử sang nhiều phần tử
+### 7.1. Single Element to Multiple Elements
 
 ~~~xml
-<!-- Cũ -->
+<!-- Old -->
 <xs:element name="tag" type="xs:string"
             minOccurs="0" maxOccurs="1"/>
-<!-- Mới -->
+<!-- New -->
 <xs:element name="tag" type="xs:string"
             minOccurs="0" maxOccurs="unbounded"/>
 ~~~
 
-JAXB có thể đổi từ field String sang List<String>. Consumer mới đọc được payload cũ có không hoặc một item; consumer cũ không nhất thiết đọc được payload mới có nhiều item. Business code cũ có thể chỉ lưu item đầu/cuối hoặc ghi đè.
+JAXB may change the field from `String` to `List<String>`. A new consumer can read old payloads with zero or one item; an old consumer cannot necessarily read new payloads with multiple items. Old business code might keep only the first/last item or overwrite values.
 
-### 7.2. Nhiều phần tử sang một
+### 7.2. Multiple Elements to Single Element
 
-Siết unbounded về 1 làm producer cũ gửi nhiều values bị reject; nếu consumer không validate mà chỉ đọc một item thì có nguy cơ mất dữ liệu. Đánh giá cả validation và business behavior.
+Tightening `unbounded` to `1` causes old producers sending multiple values to be rejected; if a consumer does not validate and reads only one item, data is silently lost. Evaluate both validation and business behavior.
 
-| Thay đổi | Producer cũ → consumer mới | Producer mới → consumer cũ |
+| Change | Old producer → new consumer | New producer → old consumer |
 |---|---|---|
-| maxOccurs 1 → unbounded | Thường đọc được 0/1 | Có thể fail khi gửi >1 |
-| unbounded → 1 | Có thể fail với payload nhiều item | Producer mới gửi 1 thường phù hợp |
-| minOccurs 1 → 0 | Consumer mới có thể nhận | Consumer cũ có thể fail khi field vắng |
-| minOccurs 0 → 1 | Consumer mới có thể reject producer cũ | Field mới có thể unknown với consumer cũ |
+| `maxOccurs` 1 → `unbounded` | Usually reads 0/1 | May fail when sending >1 |
+| `unbounded` → 1 | May fail on multi-item payloads | New producer sending 1 usually works |
+| `minOccurs` 1 → 0 | New consumer can accept | Old consumer may fail when field absent |
+| `minOccurs` 0 → 1 | New consumer may reject old producer | New field may be unknown to old consumer |
 
-Kết quả còn phụ thuộc strict validation, JAXB unknown-element policy và semantics của business.
+Actual outcomes also depend on strict validation, JAXB unknown-element policies, and business semantics.
 
-## 8. Absent, empty, nil, default và fixed
+## 8. Absent, Empty, Nil, Default, and Fixed
 
-Các trạng thái này không đồng nghĩa.
+These states are not synonymous.
 
-Absent: element không xuất hiện. Empty: element có mặt nhưng nội dung rỗng. Nil: element có mặt và có xsi:nil="true". Với xs:string, empty có thể hợp lệ; type khác có thể không cho phép.
+Absent: element does not appear. Empty: element is present with empty content. Nil: element is present with `xsi:nil="true"`. For `xs:string`, empty may be valid; other types may disallow it.
 
 ~~~xml
 <!-- Empty -->
@@ -227,26 +227,26 @@ Absent: element không xuất hiện. Empty: element có mặt nhưng nội dung
       xsi:nil="true"/>
 ~~~
 
-| Declaration | Absent | xsi:nil=true | Empty |
+| Declaration | Absent | `xsi:nil=true` | Empty |
 |---|---|---|---|
-| Required, nillable=false | Reject | Reject | Tùy type |
-| Optional, nillable=false | Accept | Reject | Tùy type |
-| Required, nillable=true | Reject | Accept | Tùy type |
-| Optional, nillable=true | Accept | Accept | Tùy type |
+| Required, `nillable=false` | Reject | Reject | Type-dependent |
+| Optional, `nillable=false` | Accept | Reject | Type-dependent |
+| Required, `nillable=true` | Reject | Accept | Type-dependent |
+| Optional, `nillable=true` | Accept | Accept | Type-dependent |
 
-minOccurs điều khiển sự có mặt; nillable điều khiển nil value cho element hiện diện. default/fixed còn có semantics riêng; test trên provider JAXB/XSD thật thay vì giả định.
+`minOccurs` controls presence; `nillable` controls nil values on present elements. `default`/`fixed` also carry specific semantics; test on the real JAXB/XSD provider rather than guessing.
 
-## 9. Enumeration và facets
+## 9. Enumerations and Facets
 
-Thêm enum ON_HOLD vào OrderStatus có thể khiến client cũ với generated Java enum chỉ biết NEW/PAID/CANCELLED lỗi khi unmarshal hoặc xử lý không xác định tùy binding. Đây là forward compatibility risk. Xóa enum cũ có thể khiến producer cũ bị reject.
+Adding `ON_HOLD` to `OrderStatus` can cause an old client whose generated Java enum only knows `NEW`/`PAID`/`CANCELLED` to fail during unmarshalling or produce undefined behavior depending on bindings. This is a forward compatibility risk. Removing an old enum value can cause old producers to be rejected.
 
-Tương tự, giảm maxLength hoặc tăng minInclusive siết value space; nới pattern/enumeration cho producer mới gửi giá trị consumer cũ không hiểu. Hãy test unknown enum và các giá trị biên, không chỉ test các values phổ biến hiện tại.
+Similarly, reducing `maxLength` or raising `minInclusive` narrows the value space; relaxing patterns/enumerations lets new producers send values old consumers do not understand. Test unknown enums and boundary values, not just currently common values.
 
-## 10. Tác động tới JAXB-generated classes và OXM
+## 10. Impact on JAXB-Generated Classes and OXM
 
-XSD có thể tạo Java types như String, Integer, Long, BigDecimal, XMLGregorianCalendar, collection, enum hoặc JAXBElement<T>. Required/optional, nillable, occurrence và binding customizations ảnh hưởng annotations, getter/setter, propOrder và null semantics.
+XSD can produce Java types such as `String`, `Integer`, `Long`, `BigDecimal`, `XMLGregorianCalendar`, collections, enums, or `JAXBElement<T>`. Required/optional, `nillable`, occurrences, and binding customizations affect annotations, getters/setters, `propOrder`, and null semantics.
 
-Ví dụ scalar:
+Scalar example:
 
 ~~~java
 protected String phone;
@@ -254,7 +254,7 @@ public String getPhone() { return phone; }
 public void setPhone(String value) { this.phone = value; }
 ~~~
 
-Sau khi maxOccurs thành unbounded:
+After changing `maxOccurs` to `unbounded`:
 
 ~~~java
 protected List<String> phone;
@@ -266,17 +266,17 @@ public List<String> getPhone() {
 }
 ~~~
 
-Generated API đã đổi. Downstream Java modules có thể bị source/binary compatibility break. Không sửa generated source bằng tay; dùng binding customization hoặc mapper/domain DTO riêng.
+The generated API changed. Downstream Java modules can suffer source/binary compatibility breaks. Never hand-edit generated source; use binding customizations or separate mappers/domain DTOs.
 
-### 10.1. propOrder và marshal
+### 10.1. `propOrder` and Marshalling
 
-JAXB generated model có thể dùng @XmlType(propOrder=...). Đổi sequence có thể đổi thứ tự XML marshal. Không sửa annotation thủ công để làm request qua một schema khác; cần schema/model cùng version.
+JAXB generated models may use `@XmlType(propOrder=...)`. Changing a sequence can change the marshalled XML order. Do not manually edit annotations to force a request past a different schema; keep schema and model on the same version.
 
-### 10.2. JAXB không tự đảm bảo XSD validation
+### 10.2. JAXB Does Not Enforce XSD Validation on Its Own
 
-Unmarshaller có thể đọc XML well-formed thành object mà không validate toàn schema. Cấu hình validation rõ ràng bằng schema hoặc Spring-WS PayloadValidatingInterceptor. XSD validation cũng không thay authentication, WS-Security hay authorization.
+An `Unmarshaller` can read well-formed XML into objects without validating the full schema. Configure validation explicitly using schemas or Spring-WS `PayloadValidatingInterceptor`. XSD validation also does not replace authentication, WS-Security, or authorization.
 
-### 10.3. Jaxb2Marshaller minh họa
+### 10.3. Illustrative `Jaxb2Marshaller`
 
 ~~~java
 @Bean
@@ -290,24 +290,24 @@ Jaxb2Marshaller orderMarshaller() {
 }
 ~~~
 
-Cần kiểm tra Spring OXM version, schema imports và XML parser security. Không chuyển validation errors thành ignore chỉ để duy trì tương thích giả.
+Verify your Spring OXM version, schema imports, and XML parser security settings. Never swallow validation errors just to fake compatibility.
 
-## 11. Wire, source, binary và semantic compatibility
+## 11. Wire, Source, Binary, and Semantic Compatibility
 
-| Loại | Ví dụ |
+| Type | Example |
 |---|---|
-| Wire | Đổi sequence, namespace, type hoặc thêm required element |
-| Source | Getter đổi String thành List<String> |
-| Binary | Method descriptor generated thay đổi |
-| Semantic | Decimal sang double; enum mới được hiểu sai |
-| Operational | Payload lớn hơn, occurrences nhiều hơn, action/endpoint đổi |
-| Validation | Client/server dùng XSD version khác nhau |
+| Wire | Changing sequence, namespace, type, or adding a required element |
+| Source | Getter changes from `String` to `List<String>` |
+| Binary | Generated method descriptor changes |
+| Semantic | `decimal` to `double`; new enum misinterpreted |
+| Operational | Larger payloads, more occurrences, changed action/endpoint |
+| Validation | Client and server using different XSD versions |
 
-Maven compile thành công không chứng minh wire compatibility. Nếu generated models là artifact downstream modules sử dụng, cần API diff/compilation tests cho consumer được hỗ trợ.
+A successful Maven build does not prove wire compatibility. If generated models are published artifacts used by downstream modules, run API diff/compilation checks for supported consumers.
 
-## 12. Mở rộng an toàn hơn: optional, normalize và deprecate
+## 12. Safer Evolution: Optional, Normalize, and Deprecate
 
-### 12.1. Add optional element
+### 12.1. Add an Optional Element
 
 ~~~xml
 <xs:sequence>
@@ -318,24 +318,24 @@ Maven compile thành công không chứng minh wire compatibility. Nếu generat
 </xs:sequence>
 ~~~
 
-Đây thường là cách mở rộng ít rủi ro hơn cho consumer mới, nhưng consumer cũ strict vẫn có thể reject unknown element. Producer mới chỉ nên gửi field sau khi biết consumer hỗ trợ version/capability đó.
+This is generally a lower-risk extension for new consumers, though strict old consumers may still reject unknown elements. A new producer should emit the field only when it knows the consumer supports that version/capability.
 
-### 12.2. Chuyển field sang required theo giai đoạn
+### 12.2. Transition a Field to Required in Phases
 
-1. Phát hành schema chuyển tiếp cho phép optional.
-2. Server chấp nhận thiếu và chỉ chuẩn hóa default khi semantics đã rõ.
-3. Thu telemetry theo client đã xác thực.
-4. Nâng cấp producers và xác nhận không còn request thiếu field.
-5. Ra contract version strict mới, có migration window.
-6. Ngừng client cũ theo thông báo và policy.
+1. Release a transitional schema keeping the field optional.
+2. Have the server accept absence and normalize defaults only when semantics are unambiguous.
+3. Collect telemetry per authenticated client.
+4. Upgrade producers and confirm no requests still omit the field.
+5. Release a new strict contract version with a migration window.
+6. Retire old clients per notice and policy.
 
-Không tự đoán currency hoặc đơn vị nếu thiếu field có thể thay đổi kết quả nghiệp vụ.
+Never guess currency or units if omitting the field could alter business results.
 
-### 12.3. Deprecation và precedence
+### 12.3. Deprecation and Precedence
 
-Thông báo deprecated, giữ đọc field cũ trong thời gian chuyển đổi, quy định precedence nếu cả cũ và mới cùng xuất hiện, ghi telemetry theo identity đã xác thực. Chỉ removal khi usage đạt tiêu chí và consumer owners xác nhận.
+Announce deprecations, keep reading old fields during the transition window, define precedence if both old and new fields appear, and record telemetry by authenticated identity. Remove old fields only after usage meets criteria and consumer owners confirm.
 
-### 12.4. Version namespace/endpoint
+### 12.4. Version Namespace / Endpoint
 
 ~~~text
 /v1/orders  → WSDL/XSD v1
@@ -345,9 +345,9 @@ urn:example:orders:v1
 urn:example:orders:v2
 ~~~
 
-Chọn URL version, namespace version hoặc endpoint version theo governance/routing. Không thay schema tại cùng URL/WSDL một cách bất ngờ.
+Choose URL versioning, namespace versioning, or endpoint versioning according to governance and routing. Never mutate the schema at an existing contract URL/WSDL unexpectedly.
 
-## 13. Spring-WS endpoint mapping và contract version
+## 13. Spring-WS Endpoint Mapping and Contract Versions
 
 ~~~java
 @Endpoint
@@ -364,7 +364,7 @@ public class OrdersEndpoint {
 }
 ~~~
 
-QName gồm namespace URI và local part. Namespace v2 tạo QName khác. Có thể tạo endpoint/adapter v2 rồi map JAXB v2 DTO sang internal command, tránh để business domain phụ thuộc trực tiếp generated classes của từng schema.
+A QName combines a namespace URI and a local part. Namespace v2 yields a different QName. You can add a v2 endpoint/adapter and map JAXB v2 DTOs to internal commands, keeping the business domain independent of schema-generated classes.
 
 ~~~text
 SOAP v1 XML → JAXB v1 DTO → V1 mapper ─┐
@@ -372,23 +372,23 @@ SOAP v1 XML → JAXB v1 DTO → V1 mapper ─┐
 SOAP v2 XML → JAXB v2 DTO → V2 mapper ─┘
 ~~~
 
-Cấu hình PayloadValidatingInterceptor với schema đúng version. Kiểm tra request, response và Fault theo đúng contract. SOAPAction và WS-Addressing Action cũng là metadata của binding, không được quên khi schema thay đổi.
+Configure `PayloadValidatingInterceptor` with the schema for the corresponding version. Verify requests, responses, and Faults against the right contract. `SOAPAction` and WS-Addressing `Action` are also binding metadata and must not be overlooked when schemas change.
 
-## 14. Ma trận kiểm thử compatibility
+## 14. Compatibility Test Matrix
 
-Giữ fixtures của client v1/v2, gồm payload hợp lệ, absent/nil/empty, numeric boundaries, enum values, occurrences lặp, thứ tự và response/Fault. Chạy các cặp producer/consumer trong rollout window:
+Maintain v1/v2 client fixtures covering valid payloads, absent/nil/empty cases, numeric boundaries, enum values, repeated occurrences, ordering, and responses/Faults. Run producer/consumer pairs across the rollout window:
 
-| Producer | Consumer | Mục tiêu |
+| Producer | Consumer | Goal |
 |---|---|---|
 | Client v1 | Server v1 | Baseline |
 | Client v1 | Server v2 | Backward request |
 | Client v2 | Server v1 | Forward request |
-| Server v1 | Client v2 | Client mới đọc response cũ |
-| Server v2 | Client v1 | Client cũ đọc response mới |
-| Client/server v2 | Endpoint v2 | Contract mới |
-| Payload invalid | Protected endpoint | Reject, no side effects |
+| Server v1 | Client v2 | New client reads old response |
+| Server v2 | Client v1 | Old client reads new response |
+| Client/server v2 | Endpoint v2 | New contract |
+| Invalid payload | Protected endpoint | Reject, no side effects |
 
-### 14.1. JUnit schema validation mẫu
+### 14.1. Sample JUnit Schema Validation Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -435,38 +435,38 @@ class ContractSchemaTest {
 }
 ~~~
 
-Fixture phải đúng QName/namespace/version. Không validate payload v1 bằng schema v2 chỉ vì hai file gần giống nhau. Với nested imports, cấu hình resolver whitelist và test offline.
+Fixtures must match their QName, namespace, and version. Do not validate a v1 payload against a v2 schema just because the two files look similar. For nested imports, configure an allowlist resolver and test offline.
 
-### 14.2. JAXB round-trip
+### 14.2. JAXB Round-Trip
 
 ~~~text
 XML fixture
-  → Unmarshal bằng JAXB context đúng version
-  → Assert type, collection, absent/nil semantics
-  → Marshal object trở lại XML
-  → Validate output bằng XSD cùng version
+  → Unmarshal with version-matched JAXB context
+  → Assert types, collections, absent/nil semantics
+  → Marshal object back to XML
+  → Validate output against same-version XSD
 ~~~
 
-Assert cả XML order nếu contract cần, decimal precision, enum unknown behavior và occurrences. Object equality không đủ chứng minh wire XML không mất thông tin.
+Also assert XML ordering if required by the contract, decimal precision, unknown enum behavior, and occurrences. Object equality alone does not prove wire XML preserved all information.
 
-### 14.3. Spring-WS HTTP tests
+### 14.3. Spring-WS HTTP Tests
 
-Kiểm thử qua MessageDispatcherServlet/WebServiceTemplate hoặc SOAP client độc lập để xác minh QName, namespace, action, SOAP version, request/response validation, endpoint v1/v2, Fault và WS-Security/TLS nếu contract yêu cầu. MockWebServiceClient hữu ích cho endpoint-level tests; dùng HTTP integration tests khi transport/content type/TLS/servlet config ảnh hưởng.
+Test through `MessageDispatcherServlet`/`WebServiceTemplate` or an independent SOAP client to verify QNames, namespaces, actions, SOAP version, request/response validation, v1/v2 endpoints, Faults, and WS-Security/TLS when required. `MockWebServiceClient` is helpful for endpoint-level tests; use real HTTP integration tests whenever transport, content type, TLS, or servlet configuration matter.
 
-## 15. Quy trình review thay đổi schema
+## 15. Schema Change Review Process
 
-1. Xác định QName, namespace, simple/complex type và facets.
-2. So sánh root XSD cùng imports/includes.
-3. Đánh giá min/maxOccurs, sequence/choice và thứ tự wire.
-4. Phân biệt absent, empty, nil, default và fixed.
-5. Xác định producer/consumer version cho request, response và Fault.
-6. Kiểm tra JAXB Java types, API signatures, collections, enum và propOrder.
-7. Chạy ma trận old/new payload trên schema/runtime được hỗ trợ.
-8. Kiểm thử semantics: decimal precision, enum, nil, absent, boundaries và repeated values.
-9. Lập rollout, deprecation, namespace/endpoint version.
-10. Ghi kết luận compatible, conditional hoặc breaking, cùng các cặp version hỗ trợ.
+1. Identify QNames, namespaces, simple/complex types, and facets.
+2. Diff the root XSD along with all imports/includes.
+3. Evaluate `min`/`maxOccurs`, `sequence`/`choice`, and wire order.
+4. Distinguish absent, empty, nil, default, and fixed.
+5. Identify producer/consumer versions for requests, responses, and Faults.
+6. Inspect JAXB Java types, API signatures, collections, enums, and `propOrder`.
+7. Run the old/new payload matrix against supported schemas/runtimes.
+8. Test semantics: decimal precision, enums, nil, absent, boundaries, and repeated values.
+9. Plan rollout, deprecation, and namespace/endpoint versioning.
+10. Document the verdict as compatible, conditional, or breaking, listing supported version pairs.
 
-## 16. Case study: thêm currency và đổi amount
+## 16. Case Study: Adding `currency` and Changing `amount`
 
 ### 16.1. Contract v1
 
@@ -479,7 +479,7 @@ Kiểm thử qua MessageDispatcherServlet/WebServiceTemplate hoặc SOAP client 
 </xs:complexType>
 ~~~
 
-Client v1 gửi orderId và amount. Đề xuất v2 ban đầu:
+Client v1 sends `orderId` and `amount`. Initial v2 proposal:
 
 ~~~xml
 <xs:complexType name="SubmitOrderRequest">
@@ -491,11 +491,11 @@ Client v1 gửi orderId và amount. Đề xuất v2 ban đầu:
 </xs:complexType>
 ~~~
 
-Đây là hai breaking changes: currency required khiến client v1 không gửi bị reject; decimal sang double đổi precision/JAXB type.
+These are two breaking changes: a required `currency` causes v1 clients omitting it to be rejected; `decimal` to `double` alters precision and the JAXB type.
 
-### 16.2. Giai đoạn chuyển tiếp
+### 16.2. Transitional Phase
 
-Giữ amount là decimal và currency optional ở cuối sequence:
+Keep `amount` as `decimal` and make `currency` optional at the end of the sequence:
 
 ~~~xml
 <xs:complexType name="SubmitOrderRequest">
@@ -508,115 +508,115 @@ Giữ amount là decimal và currency optional ở cuối sequence:
 </xs:complexType>
 ~~~
 
-Server mới dùng currency nếu có. Nếu thiếu, chỉ dùng default khi partner/operation có business configuration rõ; nếu không thì trả lỗi nghiệp vụ có kiểm soát. Không suy currency từ locale hoặc IP.
+The new server uses `currency` if supplied. When absent, apply a default only if the partner/operation has an explicit business configuration; otherwise return a controlled business error. Never guess currency from locale or IP address.
 
-Sau khi client migrate và telemetry xác nhận không còn request thiếu field, phát hành strict v2 contract với currency required, giữ decimal, có namespace/endpoint version và migration window.
+Once clients migrate and telemetry confirms no requests still omit the field, release a strict v2 contract with `currency` required, keeping `decimal`, with namespace/endpoint versioning and a migration window.
 
-### 16.3. Tiêu chí nghiệm thu
+### 16.3. Acceptance Criteria
 
-| Kiểm tra | Kết quả |
+| Check | Outcome |
 |---|---|
-| Client v1 → server chuyển tiếp | Request cũ vẫn hoạt động |
-| Client v2 có currency | Validate và xử lý đúng |
-| Client thiếu currency ở strict v2 | Reject rõ, không đoán |
-| Amount precision | Không mất decimal precision |
-| JAXB model | Type/optional mapping đúng |
-| Response/Fault | Client tương ứng đọc đúng |
-| Version routing | Không validate payload vào nhầm schema |
-| Telemetry | Nhận diện client còn dùng v1 |
+| Client v1 → transitional server | Old requests keep working |
+| Client v2 with `currency` | Validated and processed properly |
+| Client missing `currency` on strict v2 | Rejected cleanly without guessing |
+| Amount precision | No decimal precision loss |
+| JAXB model | Type and optionality mappings accurate |
+| Response/Fault | Respective clients read accurately |
+| Version routing | Payloads never validated against the wrong schema |
+| Telemetry | Identifies clients still on v1 |
 
-## 17. Bài tập tự luyện kèm đáp án
+## 17. Self-Practice Exercises with Answers
 
-**Bài 1 — xs:int sang xs:long:** Client cũ dùng Java int. Thay đổi luôn tương thích?
+**Exercise 1 — `xs:int` to `xs:long`:** Old clients use Java `int`. Is the change always compatible?
 
-**Đáp án:** Không. Giá trị cũ thường nằm trong miền long, nhưng producer mới có thể gửi giá trị vượt miền int của consumer cũ.
+**Answer:** No. Old values fit within `long`, but new producers can send values exceeding the old consumer's `int` range.
 
-**Bài 2 — Required sang optional:** Schema mới cho phép bỏ field. Consumer cũ có đọc được message không còn field?
+**Exercise 2 — Required to optional:** The new schema allows omitting the field. Can an old consumer read messages without that field?
 
-**Đáp án:** Không nếu schema cũ yêu cầu field và validation strict.
+**Answer:** No, if the old schema requires the field and validation is strict.
 
-**Bài 3 — Optional sang required:** JAXB tự điền field thiếu?
+**Exercise 3 — Optional to required:** Does JAXB auto-populate missing fields?
 
-**Đáp án:** Không được giả định; validator có thể reject trước JAXB.
+**Answer:** Never assume so; validation can reject the message before JAXB runs.
 
-**Bài 4 — Đổi sequence:** XML well-formed nhưng sai thứ tự có hợp lệ XSD?
+**Exercise 4 — Reordering sequence:** Is well-formed XML with the wrong element order valid against XSD?
 
-**Đáp án:** Không nếu xs:sequence quy định thứ tự cũ.
+**Answer:** No, if `xs:sequence` defines the old order.
 
-**Bài 5 — Optional element giữa sequence:** Consumer cũ không biết element mới có thể reject?
+**Exercise 5 — Optional element mid-sequence:** Can an old consumer unaware of the new element reject it?
 
-**Đáp án:** Có, nhất là khi validation strict. Đặt cuối sequence không tự bảo đảm compatibility.
+**Answer:** Yes, especially under strict validation. Placing it at the end of a sequence does not guarantee compatibility on its own.
 
-**Bài 6 — maxOccurs unbounded:** Getter đổi scalar sang list có phải chỉ là API detail?
+**Exercise 6 — `maxOccurs` `unbounded`:** Is a getter changing from scalar to `List` just an API detail?
 
-**Đáp án:** Không. Wire contract, generated API và business semantics đều đổi.
+**Answer:** No. Wire contract, generated API, and business semantics all change.
 
-**Bài 7 — Optional nhưng nillable=false:** xsi:nil có hợp lệ?
+**Exercise 7 — Optional with `nillable=false`:** Is `xsi:nil` valid?
 
-**Đáp án:** Không. Optional cho phép absent, không có nghĩa cho phép nil.
+**Answer:** No. Optional allows absent, not nil.
 
-**Bài 8 — Thêm enum:** Client cũ có thể lỗi khi nhận enum value mới?
+**Exercise 8 — Adding an enum value:** Can an old client fail upon receiving the new enum value?
 
-**Đáp án:** Có; unknown value behavior tùy JAXB binding/runtime và phải test.
+**Answer:** Yes; unknown-value behavior depends on JAXB binding/runtime and must be tested.
 
-**Bài 9 — decimal sang double:** Có phù hợp cho tiền tệ?
+**Exercise 9 — `decimal` to `double`:** Is this suitable for money?
 
-**Đáp án:** Thường không, vì binary floating point không giữ chính xác mọi decimal fractions.
+**Answer:** Usually no, because binary floating point does not accurately represent all decimal fractions.
 
-**Bài 10 — JAXB unmarshal pass:** Có chứng minh XSD facets đều hợp lệ?
+**Exercise 10 — JAXB unmarshal passes:** Does that prove all XSD facets are valid?
 
-**Đáp án:** Không. Phải bật schema validation rõ ràng.
+**Answer:** No. Schema validation must be enabled explicitly.
 
-**Bài 11 — Namespace đổi:** Element thêm optional nhưng chuyển namespace. Client cũ tự hiểu?
+**Exercise 11 — Namespace changed:** An optional element is added alongside a namespace change. Do old clients understand automatically?
 
-**Đáp án:** Không. QName thay đổi, cần version-aware mapping.
+**Answer:** No. The QName changed, requiring version-aware mapping.
 
-**Bài 12 — XSD compile pass:** Đã đủ phát hành?
+**Exercise 12 — XSD compilation passes:** Is it ready to release?
 
-**Đáp án:** Chưa. Cần producer/consumer matrix, JAXB, validation, endpoint/action và tests thực tế.
+**Answer:** Not yet. You need the producer/consumer matrix, JAXB checks, validation, endpoint/action verification, and real tests.
 
-## 18. Checklist review thay đổi XSD
+## 18. XSD Change Review Checklist
 
-### Kiểu và value space
-- [ ] So sánh base type, range, lexical representation.
-- [ ] Kiểm tra decimal precision và numeric boundaries.
-- [ ] So min/max length, pattern, enumeration và numeric facets.
-- [ ] Đánh giá dữ liệu thực đang tồn tại.
-- [ ] Có chiến lược unknown enum values.
-- [ ] Không đổi tiền tệ sang floating point thiếu đánh giá.
+### Types and value space
+- [ ] Compare base types, ranges, and lexical representations.
+- [ ] Check decimal precision and numeric boundaries.
+- [ ] Compare min/max length, patterns, enumerations, and numeric facets.
+- [ ] Evaluate real existing production data.
+- [ ] Have a strategy for unknown enum values.
+- [ ] Do not switch monetary values to floating point without thorough evaluation.
 
-### Cấu trúc và occurrence
-- [ ] So sequence, choice, all và XML order.
-- [ ] Xác định element thêm/bỏ/chuyển vị trí.
-- [ ] So minOccurs/maxOccurs và scalar/collection.
-- [ ] Kiểm tra optional/required.
-- [ ] Phân biệt absent, empty, nil, default và fixed.
-- [ ] Kiểm nested types, attributes, imports/includes.
+### Structure and occurrences
+- [ ] Compare `sequence`, `choice`, `all`, and XML ordering.
+- [ ] Identify added, removed, or moved elements.
+- [ ] Compare `minOccurs`/`maxOccurs` and scalar/collection mappings.
+- [ ] Check optional/required rules.
+- [ ] Distinguish absent, empty, nil, default, and fixed.
+- [ ] Check nested types, attributes, and imports/includes.
 
-### JAXB và Spring-WS
-- [ ] Generate model từ schema đúng version.
-- [ ] Review Java type, getter/setter, collection, enum, JAXBElement và propOrder.
-- [ ] Không sửa generated source bằng tay.
-- [ ] Validate request/response ở đúng direction.
-- [ ] Endpoint mapping theo QName/version rõ.
-- [ ] SOAPAction/WS-Addressing Action và SOAP version được kiểm.
-- [ ] JAXB round-trip giữ precision và nil/absence semantics.
+### JAXB and Spring-WS
+- [ ] Generate models from the exact versioned schema.
+- [ ] Review Java types, getters/setters, collections, enums, `JAXBElement`, and `propOrder`.
+- [ ] Never hand-edit generated source.
+- [ ] Validate requests/responses in the right direction.
+- [ ] Ensure endpoint mappings clearly match QName/version.
+- [ ] Check `SOAPAction`/WS-Addressing `Action` and SOAP version.
+- [ ] Verify JAXB round-trips preserve precision and nil/absence semantics.
 
 ### Producer/consumer rollout
-- [ ] Có ma trận client/server v1/v2.
-- [ ] Ghi backward/forward compatibility theo từng hướng.
-- [ ] Có version/namespace/endpoint strategy khi breaking.
-- [ ] Có deprecation, telemetry và owner của client cũ.
-- [ ] Không đổi schema tại contract URL bất ngờ.
-- [ ] Default có semantics nghiệp vụ rõ.
+- [ ] Maintain a v1/v2 client/server matrix.
+- [ ] Document backward/forward compatibility per direction.
+- [ ] Define a version/namespace/endpoint strategy for breaking changes.
+- [ ] Track deprecation, telemetry, and owners of old clients.
+- [ ] Never mutate the schema at an existing contract URL unexpectedly.
+- [ ] Ensure defaults have clear business semantics.
 
-### Kiểm thử
-- [ ] Fixtures v1/v2 validate bằng schema phù hợp.
-- [ ] Test old producer→new consumer và new producer→old consumer khi cần.
-- [ ] Test sequence, boundary, nil, absent, enum và repeated values.
-- [ ] Test response, Fault và actions.
-- [ ] Test HTTP SOAP thật ngoài mock khi transport ảnh hưởng.
-- [ ] Validation fail không tạo business side effects.
-- [ ] CI giữ compatibility report và generated API diff.
+### Testing
+- [ ] Validate v1/v2 fixtures against their respective schemas.
+- [ ] Test old producer→new consumer and new producer→old consumer as required.
+- [ ] Test sequences, boundaries, nil, absent, enums, and repeated values.
+- [ ] Test responses, Faults, and actions.
+- [ ] Run real HTTP SOAP tests beyond mocks when transport matters.
+- [ ] Ensure failed validation triggers no business side effects.
+- [ ] Keep compatibility reports and generated API diffs in CI.
 
-**Ghi nhớ:** Một thay đổi XSD chỉ an toàn khi producer và consumer của mọi phiên bản còn được hỗ trợ vẫn trao đổi đúng nội dung, kiểu và ngữ nghĩa. Thay kiểu dữ liệu, thứ tự sequence, minOccurs/maxOccurs, nillable, enum hay trường bắt buộc phải được đánh giá ở wire XML, JAXB-generated Java API và business behavior. Với Spring Web Services, hãy version hóa contract khi cần, giữ mapper/domain độc lập generated DTO, validate đúng schema tại đúng endpoint và chứng minh compatibility bằng ma trận producer/consumer cùng payload fixtures thực tế.
+**Remember:** An XSD change is safe only when producers and consumers across all supported versions still exchange the right content, types, and semantics. Changes to data types, sequence order, `minOccurs`/`maxOccurs`, `nillable`, enums, or required fields must be evaluated across wire XML, JAXB-generated Java APIs, and business behavior. With Spring Web Services, version contracts when needed, keep mappers/domain independent of generated DTOs, validate against the right schema at the right endpoint, and prove compatibility using a producer/consumer matrix and real payload fixtures.

@@ -1,18 +1,18 @@
-# Nhận diện lỗi thiếu creator và định nghĩa kiểu không phù hợp
+# Identifying Missing Creator and Unsuitable Type Definition Errors
 
-Jackson cần một cách tạo instance khi deserialize. Class mutable có thể dùng constructor không tham số và setter; class immutable thường cần constructor hoặc factory method được khai báo làm creator. Nếu Jackson không tìm được creator phù hợp, lỗi thường là InvalidDefinitionException. Lỗi này khác với MismatchedInputException, xảy ra khi kiểu đích có thể deserialize nhưng JSON token không khớp shape mong đợi.
+Jackson needs a way to instantiate an object when deserializing. Mutable classes can use a no-argument constructor and setters; immutable classes usually require a constructor or factory method declared as a creator. If Jackson cannot find a suitable creator, the error is typically `InvalidDefinitionException`. This differs from `MismatchedInputException`, which occurs when the target type can be deserialized, but the JSON tokens do not match the expected shape.
 
-## 1. Nhận diện nhóm lỗi
+## 1. Identifying the error group
 
-| Exception | Ý nghĩa |
+| Exception | Meaning |
 |---|---|
-| InvalidDefinitionException | Định nghĩa kiểu đích không cung cấp creator/deserializer hợp lệ |
-| MismatchedInputException | JSON shape hoặc token không phù hợp kiểu đích |
-| ValueInstantiationException | Creator đã được gọi nhưng constructor/factory ném lỗi |
-| InvalidTypeIdException | Type discriminator không xác định được subtype |
-| JsonParseException | JSON sai cú pháp |
+| InvalidDefinitionException | Target type definition does not provide a valid creator/deserializer |
+| MismatchedInputException | JSON shape or token does not match target type |
+| ValueInstantiationException | Creator was invoked, but constructor/factory threw an error |
+| InvalidTypeIdException | Type discriminator could not resolve a subtype |
+| JsonParseException | Syntactically invalid JSON |
 
-Ví dụ class immutable không có creator metadata:
+Example of an immutable class without creator metadata:
 
 ```java
 public final class User {
@@ -26,11 +26,11 @@ public final class User {
 }
 ```
 
-Với JSON object đúng cú pháp, Jackson vẫn có thể báo lỗi vì không biết tham số constructor nào ứng với property nào.
+Even with a syntactically valid JSON object, Jackson may report an error because it does not know which constructor parameter corresponds to which property.
 
-## 2. Khai báo constructor bằng JsonCreator
+## 2. Declaring a constructor with JsonCreator
 
-Với class immutable, hãy chỉ rõ constructor được dùng và ánh xạ tên tham số sang tên property JSON bằng JsonProperty:
+For immutable classes, explicitly indicate which constructor to use and map parameter names to JSON property names using `JsonProperty`:
 
 ```java
 public final class Account {
@@ -65,11 +65,11 @@ JSON:
 }
 ```
 
-JsonCreator đánh dấu constructor hoặc static factory method làm creator. JsonProperty cho Jackson biết tham số nào nhận giá trị của property nào. Cách khai báo tường minh này không phụ thuộc vào tên tham số được giữ trong bytecode.
+`JsonCreator` marks the constructor or static factory method as the creator. `JsonProperty` tells Jackson which parameter receives which property's value. This explicit declaration does not depend on parameter names being retained in bytecode.
 
-### 2.1. Tên tham số Java không phải lúc nào cũng có sẵn
+### 2.1. Java parameter names are not always available
 
-Đoạn code sau có thể không đủ metadata trên mọi cấu hình:
+The following code may lack sufficient metadata in some configurations:
 
 ```java
 @JsonCreator
@@ -79,9 +79,9 @@ public Account(String accountNumber, BigDecimal balance) {
 }
 ```
 
-Tên tham số trong source code không nhất thiết được lưu trong bytecode. Nếu Jackson không khám phá được tên, lỗi có thể nói rằng creator argument không có property name.
+Parameter names in source code are not necessarily preserved in bytecode. If Jackson cannot discover the names, the error may state that the creator argument has no property name.
 
-Cách rõ ràng nhất là gắn JsonProperty cho từng tham số. Một lựa chọn khác là biên dịch với tùy chọn -parameters và đăng ký ParameterNamesModule.
+The clearest solution is annotating each parameter with `JsonProperty`. Another option is compiling with `-parameters` and registering `ParameterNamesModule`.
 
 Maven:
 
@@ -103,7 +103,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Đăng ký module:
+Registering the module:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -111,15 +111,15 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Module jackson-module-parameter-names phải cùng version line với Jackson Databind. Với contract public, JsonProperty tường minh thường dễ review và ổn định hơn vì tên tham số Java có thể đổi khi refactor.
+The `jackson-module-parameter-names` module must match the Jackson Databind version line. For public contracts, explicit `JsonProperty` is often easier to review and more stable because Java parameter names can change during refactoring.
 
-## 3. Chọn đúng mode của JsonCreator
+## 3. Choosing the right JsonCreator mode
 
-JsonCreator có thuộc tính mode để chỉ cách Jackson diễn giải các tham số.
+`JsonCreator` has a `mode` attribute to specify how Jackson interprets parameters.
 
-### 3.1. PROPERTIES: mỗi tham số nhận một property
+### 3.1. PROPERTIES: each parameter receives one property
 
-Dùng JsonCreator.Mode.PROPERTIES khi JSON là object và mỗi tham số tương ứng với một field:
+Use `JsonCreator.Mode.PROPERTIES` when the JSON is an object and each parameter corresponds to a field:
 
 ```java
 public final class Coordinate {
@@ -146,9 +146,9 @@ JSON:
 }
 ```
 
-### 3.2. DELEGATING: toàn bộ root value được truyền vào một tham số
+### 3.2. DELEGATING: the entire root value is passed into one parameter
 
-Dùng DELEGATING khi class được tạo từ một giá trị đơn hoặc một cấu trúc tổng thể:
+Use `DELEGATING` when the class is constructed from a single value or an entire structure:
 
 ```java
 public final class UserId {
@@ -165,36 +165,36 @@ public final class UserId {
 }
 ```
 
-JSON là một number root:
+JSON is a root number:
 
 ```json
 101
 ```
 
-Jackson truyền toàn bộ root number vào constructor. Nó không tìm property có tên value trong object.
+Jackson passes the entire root number into the constructor. It does not look for a property named `value` inside an object.
 
-### 3.3. DEFAULT và DISABLED
+### 3.3. DEFAULT and DISABLED
 
-JsonCreator.Mode.DEFAULT để Jackson áp dụng quy tắc nhận diện creator dựa trên metadata và chữ ký. Với constructor một tham số, nếu input shape có thể gây mơ hồ, nên chỉ rõ mode.
+`JsonCreator.Mode.DEFAULT` lets Jackson apply creator detection rules based on metadata and signature. For single-parameter constructors, if the input shape might be ambiguous, specify the mode explicitly.
 
-JsonCreator.Mode.DISABLED loại một constructor/factory khỏi việc được chọn làm creator trong các tình huống introspection phù hợp. Đây là trường hợp đặc thù, ít dùng trong DTO thông thường.
+`JsonCreator.Mode.DISABLED` excludes a constructor/factory from being selected as a creator in applicable introspection scenarios. This is a specialized case, rarely used in typical DTOs.
 
-| Mode | Cách truyền dữ liệu | JSON điển hình |
+| Mode | How data is passed | Typical JSON |
 |---|---|---|
-| PROPERTIES | Mỗi tham số nhận một property | {"id":101,"name":"An"} |
-| DELEGATING | Toàn bộ root value cho một tham số | 101 hoặc "AC-001" |
-| DEFAULT | Jackson tự quyết định theo metadata | Phụ thuộc chữ ký creator |
-| DISABLED | Không dùng creator đó | Không có input shape riêng |
+| PROPERTIES | Each parameter receives one property | `{"id":101,"name":"An"}` |
+| DELEGATING | Entire root value goes to one parameter | `101` or `"AC-001"` |
+| DEFAULT | Jackson decides from metadata | Depends on creator signature |
+| DISABLED | Do not use this creator | No dedicated input shape |
 
-### 3.4. Constructor một tham số dễ bị nhầm
+### 3.4. Single-parameter constructors are easily confused
 
-Nếu muốn JSON string:
+If you want a JSON string:
 
 ```json
 "an@example.test"
 ```
 
-hãy khai báo:
+declare:
 
 ```java
 @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
@@ -203,13 +203,13 @@ public EmailAddress(String value) {
 }
 ```
 
-Nếu muốn JSON object:
+If you want a JSON object:
 
 ```json
 {"value":"an@example.test"}
 ```
 
-hãy khai báo:
+declare:
 
 ```java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -218,11 +218,11 @@ public EmailAddress(@JsonProperty("value") String value) {
 }
 ```
 
-Trước khi sửa constructor, hãy xác định contract muốn root string hay object. Đừng chỉ đổi tên tham số để thử vận may.
+Before changing a constructor, confirm whether the contract expects a root string or an object. Do not simply rename parameters hoping it works by chance.
 
-## 4. Static factory method cũng là creator
+## 4. Static factory methods are also creators
 
-Jackson cho phép dùng static factory method thay constructor. Cách này hữu ích khi object cần validation hoặc constructor được giữ private:
+Jackson allows static factory methods instead of constructors. This is useful when an object needs validation or the constructor is kept private:
 
 ```java
 public final class CurrencyCode {
@@ -254,11 +254,11 @@ JSON:
 "USD"
 ```
 
-Nếu factory được tìm thấy nhưng ném exception, Jackson thường bọc lỗi trong ValueInstantiationException hoặc JsonMappingException phù hợp. Đó là dấu hiệu creator đã chạy; nguyên nhân nằm trong validation hoặc logic khởi tạo, không phải thiếu creator.
+If the factory is found but throws an exception, Jackson usually wraps the error in `ValueInstantiationException` or an appropriate `JsonMappingException`. That indicates the creator actually ran; the cause lies in validation or instantiation logic, not a missing creator.
 
-## 5. Constructor không tham số và setter
+## 5. No-argument constructors and setters
 
-Với class mutable, Jackson có thể tạo object rỗng rồi gán property:
+For mutable classes, Jackson can create an empty object and then assign properties:
 
 ```java
 public class Product {
@@ -295,13 +295,13 @@ public class Product {
 }
 ```
 
-Đây là cách đơn giản khi class được thiết kế mutable. Không bắt buộc mọi model phải có constructor rỗng. Với domain object immutable, property creator thường tốt hơn vì invariant được thiết lập ngay lúc tạo object.
+This is straightforward when a class is designed to be mutable. Not every model is required to have an empty constructor. For immutable domain objects, a property creator is usually better because invariants are enforced right at object creation.
 
-Constructor private hoặc package-private có thể phụ thuộc visibility/access override configuration và giới hạn module của JVM. Với DTO thông thường, hãy ưu tiên creator/constructor có visibility phù hợp thay vì dựa vào việc mapper có thể truy cập private member.
+Private or package-private constructors may depend on visibility/access override configurations and JVM module restrictions. For standard DTOs, prefer creators/constructors with suitable visibility rather than relying on the mapper accessing private members.
 
-## 6. Java record và creator
+## 6. Java records and creators
 
-Jackson hỗ trợ Java record từ Jackson 2.12. Trong trường hợp thông thường, Jackson sử dụng canonical constructor và component metadata:
+Jackson supports Java records starting from Jackson 2.12. In typical cases, Jackson uses the canonical constructor and component metadata:
 
 ```java
 public record UserRecord(
@@ -322,13 +322,13 @@ JSON:
 }
 ```
 
-Deserialize:
+Deserializing:
 
 ```java
 UserRecord user = mapper.readValue(json, UserRecord.class);
 ```
 
-Nếu tên JSON khác tên component, có thể khai báo JsonProperty:
+If the JSON name differs from the component name, annotate with `JsonProperty`:
 
 ```java
 public record UserRecord(
@@ -339,11 +339,11 @@ public record UserRecord(
 }
 ```
 
-Nếu project dùng Jackson cũ hơn 2.12, record support có thể chưa có hoặc chưa đầy đủ. Kiểm tra version Databind thực tế; việc JDK hỗ trợ record không tự động có nghĩa phiên bản Jackson cũ hiểu record.
+If the project uses Jackson older than 2.12, record support may be missing or incomplete. Check the actual Databind version; JDK support for records does not automatically mean an older Jackson version understands records.
 
-## 7. Builder pattern cho class immutable
+## 7. Builder pattern for immutable classes
 
-Nếu class chỉ được tạo qua builder, khai báo builder cho Jackson bằng JsonDeserialize(builder = ...):
+If a class is constructed exclusively through a builder, declare the builder for Jackson using `JsonDeserialize(builder = ...)`:
 
 ```java
 @JsonDeserialize(builder = ServerConfig.Builder.class)
@@ -386,13 +386,13 @@ public final class ServerConfig {
 }
 ```
 
-JsonPOJOBuilder(withPrefix = "") báo rằng method host(...) và port(...) là mutator cho property tương ứng. Nếu builder dùng prefix with, có thể khai báo JsonPOJOBuilder(withPrefix = "with").
+`JsonPOJOBuilder(withPrefix = "")` specifies that `host(...)` and `port(...)` are mutators for the corresponding properties. If the builder uses a `with` prefix, declare `JsonPOJOBuilder(withPrefix = "with")`.
 
-Với Lombok, @Jacksonized có thể kết hợp với @Builder ở các version hỗ trợ. Hãy kiểm tra generated builder và annotation thực tế; không giả định mọi builder tự động được Jackson nhận diện.
+With Lombok, `@Jacksonized` can be combined with `@Builder` in supported versions. Inspect the generated builder and actual annotations; do not assume every builder is automatically recognized by Jackson.
 
-## 8. Non-static inner class không thể tạo độc lập
+## 8. Non-static inner classes cannot be instantiated independently
 
-Non-static inner class giữ tham chiếu ngầm đến instance outer class:
+A non-static inner class holds an implicit reference to an outer class instance:
 
 ```java
 public class Container {
@@ -402,14 +402,14 @@ public class Container {
 }
 ```
 
-Để tạo Container.Item, Java cần một Container:
+To instantiate `Container.Item`, Java needs a `Container`:
 
 ```java
 Container container = new Container();
 Container.Item item = container.new Item();
 ```
 
-Nếu yêu cầu Jackson deserialize Container.Item.class độc lập, nó không có outer instance để truyền vào constructor. Hãy chuyển thành nested class static hoặc DTO top-level:
+If you ask Jackson to deserialize `Container.Item.class` independently, it has no outer instance to pass to the constructor. Convert it to a `static` nested class or a top-level DTO:
 
 ```java
 public class Container {
@@ -430,9 +430,9 @@ public class Container {
 }
 ```
 
-## 9. Abstract class và interface cần subtype mapping
+## 9. Abstract classes and interfaces require subtype mapping
 
-Nếu kiểu đích là interface hoặc abstract class, Jackson không thể khởi tạo trực tiếp:
+If the target type is an interface or abstract class, Jackson cannot instantiate it directly:
 
 ```java
 public interface Payment {
@@ -440,14 +440,14 @@ public interface Payment {
 }
 ```
 
-Nếu JSON được đọc thành Payment.class mà không có implementation mapping, Jackson có thể báo lỗi về abstract type hoặc không tìm thấy concrete class. Cần một trong các cách:
+If JSON is read into `Payment.class` without an implementation mapping, Jackson may report an abstract type error or fail to find a concrete class. One of the following is required:
 
-- JsonTypeInfo và danh sách subtype được phép.
-- SimpleAbstractTypeResolver nếu luôn ánh xạ đến một implementation.
-- Custom deserializer nếu quy tắc chọn class đặc thù.
-- Deserialize vào concrete class nếu contract chỉ có một kiểu.
+- `JsonTypeInfo` and a list of allowed subtypes.
+- `SimpleAbstractTypeResolver` if it always maps to one implementation.
+- A custom deserializer if class selection rules are specialized.
+- Deserializing directly into the concrete class if the contract has only one type.
 
-Ví dụ polymorphic mapping:
+Polymorphic mapping example:
 
 ```java
 @JsonTypeInfo(
@@ -473,11 +473,11 @@ JSON:
 }
 ```
 
-Đây là vấn đề chọn subtype, không phải thiếu no-args constructor ở interface. Không thêm constructor vào abstract/interface để giải quyết lỗi này.
+This is a subtype selection problem, not a missing no-args constructor on the interface. Do not add a constructor to an abstract class/interface to resolve this error.
 
-## 10. Missing property, explicit null và creator validation
+## 10. Missing properties, explicit null, and creator validation
 
-Có creator hợp lệ không đồng nghĩa mọi JSON đều tạo được object. Cũng không có nghĩa field bị thiếu luôn bị từ chối.
+Having a valid creator does not mean every JSON payload can construct the object. Nor does it mean missing fields are always rejected.
 
 ```java
 public record CreateUserRequest(
@@ -487,13 +487,13 @@ public record CreateUserRequest(
 }
 ```
 
-Với input:
+With input:
 
 ```json
 {"username":"an"}
 ```
 
-Jackson có thể truyền null cho wrapper Integer, tùy cấu hình. Nếu cần bắt buộc creator property, có thể bật:
+Jackson may pass `null` for the `Integer` wrapper depending on configuration. If creator properties must be mandatory, enable:
 
 ```java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -503,17 +503,17 @@ ObjectMapper strictMapper = JsonMapper.builder()
         .build();
 ```
 
-- FAIL_ON_MISSING_CREATOR_PROPERTIES từ chối creator property bị thiếu.
-- FAIL_ON_NULL_CREATOR_PROPERTIES từ chối creator property nhận null.
-- FAIL_ON_NULL_FOR_PRIMITIVES từ chối JSON null cho primitive thay vì nhận giá trị mặc định.
+- `FAIL_ON_MISSING_CREATOR_PROPERTIES` rejects missing creator properties.
+- `FAIL_ON_NULL_CREATOR_PROPERTIES` rejects creator properties receiving `null`.
+- `FAIL_ON_NULL_FOR_PRIMITIVES` rejects JSON `null` for primitives instead of using default values.
 
-JsonProperty(required = true) có thể biểu đạt yêu cầu bắt buộc, đặc biệt với creator property; hành vi phụ thuộc loại property và version. Hãy test cả missing và explicit null.
+`JsonProperty(required = true)` can express requiredness, especially for creator properties; behavior varies by property kind and version. Test both missing fields and explicit nulls.
 
-Các feature trên không thay thế validation nghiệp vụ. Ví dụ age = -2 có thể deserialize thành công nhưng vẫn không hợp lệ; cần Bean Validation hoặc kiểm tra domain.
+These features do not replace business validation. For example, `age = -2` can deserialize successfully yet still be invalid; Bean Validation or domain checks are needed.
 
-## 11. Creator nhiều tham số nhưng thiếu tên property
+## 11. Multi-parameter creators missing property names
 
-Ví dụ:
+Example:
 
 ```java
 public final class Customer {
@@ -528,9 +528,9 @@ public final class Customer {
 }
 ```
 
-Với property-based creator, Jackson phải biết tham số nào ứng với property nào. Nếu không có JsonProperty, parameter metadata hoặc cơ chế khám phá tên phù hợp, lỗi có thể nhắc rằng creator argument không có property name.
+With a property-based creator, Jackson must know which parameter maps to which property. Without `JsonProperty`, parameter metadata, or a suitable name-discovery mechanism, the error may state that a creator argument has no property name.
 
-Sửa bằng cách khai báo rõ:
+Fix by declaring explicitly:
 
 ```java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -543,11 +543,11 @@ public Customer(
 }
 ```
 
-## 12. Nhiều creator có thể gây mơ hồ
+## 12. Multiple creators can cause ambiguity
 
-Một class có thể có nhiều constructor và factory method. Nếu nhiều creator cùng được đánh dấu hoặc metadata không nhất quán, Jackson có thể không biết chọn cách tạo object nào.
+A class may have multiple constructors and factory methods. If multiple creators are annotated or metadata is inconsistent, Jackson may not know which construction path to pick.
 
-Không nên khai báo nhiều creator cho cùng một input shape mà không có phân biệt rõ:
+Avoid marking multiple creators for the same input shape without clear disambiguation:
 
 ```java
 public class Identifier {
@@ -565,11 +565,11 @@ public class Identifier {
 }
 ```
 
-Hãy chọn một creator JSON tường minh; các constructor/factory khác có thể giữ cho code Java nội bộ nhưng không cần đánh dấu làm JSON creator. Nếu cần nhiều input shape, dùng custom deserializer hoặc contract discriminator rõ ràng.
+Choose one explicit JSON creator; keep other constructors/factories for internal Java code without marking them as JSON creators. If multiple input shapes are needed, use a custom deserializer or an explicit contract discriminator.
 
-## 13. Khi creator chạy nhưng constructor thất bại
+## 13. When the creator runs but the constructor fails
 
-Ví dụ:
+Example:
 
 ```java
 public final class Age {
@@ -591,27 +591,27 @@ Input:
 -5
 ```
 
-Jackson đã tìm được creator và gọi constructor, nhưng constructor từ chối giá trị. Lỗi thường được bọc trong ValueInstantiationException, có cause là IllegalArgumentException.
+Jackson found the creator and invoked the constructor, but the constructor rejected the value. The error is typically wrapped in `ValueInstantiationException` with `IllegalArgumentException` as its cause.
 
-Phân biệt:
+Distinction:
 
-- InvalidDefinitionException: Jackson không có cách hợp lệ để xây dựng kiểu hoặc serializer.
-- MismatchedInputException: token/shape/giá trị đầu vào không phù hợp kiểu mong đợi.
-- ValueInstantiationException: creator đã chạy nhưng không thể tạo instance thành công.
+- `InvalidDefinitionException`: Jackson has no valid way to construct the type or serializer.
+- `MismatchedInputException`: input token/shape/value does not match the expected type.
+- `ValueInstantiationException`: the creator ran but failed to instantiate the object successfully.
 
-Exception wrapper cụ thể có thể khác theo version và đường deserialize. Hãy xem cause chain thay vì chỉ nhìn dòng exception cuối cùng.
+The specific wrapper exception may differ by version and deserialization path. Inspect the cause chain rather than looking only at the final exception line.
 
-## 14. Khi nào cần custom deserializer?
+## 14. When is a custom deserializer needed?
 
-Không nên viết custom deserializer chỉ để che lỗi creator nếu JsonCreator đã mô tả được mapping. Custom deserializer phù hợp khi input format thực sự đặc thù, ví dụ:
+Do not write a custom deserializer just to mask a creator error when `JsonCreator` can describe the mapping. Custom deserializers are appropriate when the input format is genuinely specialized, such as:
 
-- Một giá trị có thể là string hoặc object theo contract.
-- Cần đọc nhiều field kết hợp để tạo domain value.
-- Cần hỗ trợ một format legacy phức tạp.
-- Cấu trúc đầu vào không thể mô tả bằng creator thông thường.
-- Cần kiểm soát token và thông báo lỗi riêng.
+- A value can be either a string or an object per the contract.
+- Multiple fields need to be read together to build a domain value.
+- Supporting a complex legacy format.
+- Input structures cannot be described by standard creators.
+- Custom token checking and error messages are required.
 
-Ví dụ custom deserializer cho UserId nhận string:
+Example of a custom deserializer for `UserId` accepting a string:
 
 ```java
 public final class UserIdDeserializer extends StdDeserializer<UserId> {
@@ -645,7 +645,7 @@ public final class UserIdDeserializer extends StdDeserializer<UserId> {
 }
 ```
 
-Đăng ký:
+Registering:
 
 ```java
 SimpleModule module = new SimpleModule("user-id-module");
@@ -655,30 +655,30 @@ ObjectMapper mapper = new ObjectMapper()
         .registerModule(module);
 ```
 
-Custom deserializer tự chịu trách nhiệm kiểm tra token, parse và tạo object. Hãy dùng khi format cần logic riêng, không dùng thay cho creator metadata bị thiếu một cách đơn giản.
+A custom deserializer is responsible for checking tokens, parsing, and creating objects. Use it when the format requires custom logic, not as a substitute for simply missing creator metadata.
 
-## 15. Đọc stack trace và reference chain
+## 15. Reading stack traces and reference chains
 
-Jackson thường bổ sung đường dẫn property vào exception, ví dụ:
+Jackson typically appends the property path to the exception, for example:
 
 ```text
 through reference chain:
 OrderRequest["payment"]->CardPayment["amount"]
 ```
 
-Đường dẫn giúp xác định lỗi ở root hay property lồng nhau.
+The path indicates whether the error is at the root or a nested property.
 
-Khi debug, đọc theo thứ tự:
+When debugging, read in order:
 
-1. Exception class đầu tiên có ý nghĩa: InvalidDefinitionException, MismatchedInputException, ValueInstantiationException hay JsonParseException.
-2. Thông báo chính: thiếu creator, abstract type, unexpected token, unknown property hay creator throw.
-3. Kiểu Java đích đang deserialize.
-4. Reference chain/property path.
-5. Cause chain nếu constructor/factory ném exception.
-6. JSON fragment tương ứng với property lỗi.
-7. Mapper, module, mix-in và feature thực tế đang được sử dụng.
+1. The first meaningful exception class: `InvalidDefinitionException`, `MismatchedInputException`, `ValueInstantiationException`, or `JsonParseException`.
+2. The primary message: missing creator, abstract type, unexpected token, unknown property, or creator threw an exception.
+3. The target Java type being deserialized.
+4. The reference chain / property path.
+5. The cause chain if a constructor/factory threw an exception.
+6. The JSON fragment corresponding to the failing property.
+7. The actual mapper, modules, mix-ins, and features in use.
 
-Có thể log path:
+You can log the path:
 
 ```java
 try {
@@ -689,27 +689,27 @@ try {
 }
 ```
 
-Không nên log toàn bộ payload nếu chứa mật khẩu, token, thông tin cá nhân hoặc dữ liệu thanh toán. Trong production, ghi loại lỗi, target type, path và correlation ID thường hữu ích hơn ghi nguyên JSON nhạy cảm.
+Do not log the entire payload if it contains passwords, tokens, personal info, or payment data. In production, logging the error type, target type, path, and correlation ID is usually better than logging sensitive raw JSON.
 
-## 16. Ma trận chẩn đoán nhanh
+## 16. Quick diagnostic matrix
 
-| Thông báo hoặc dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Message or symptom | Common cause | Resolution |
 |---|---|---|
-| no Creators, like default constructor, exist | Không có no-args constructor hoặc creator được nhận diện | Thêm no-args + setter, hoặc JsonCreator/builder |
-| has no property name | Creator nhiều tham số thiếu metadata tên property | JsonProperty hoặc parameter names module + -parameters |
-| Cannot construct instance of abstract type | Target là interface/abstract class | Type ID/subtype mapping hoặc concrete target |
-| cannot deserialize from Object value | Creator không hỗ trợ object input hoặc không tìm được property creator | Kiểm tra PROPERTIES mode và tham số |
-| cannot deserialize from String value | Target mong object nhưng input là string | Kiểm tra JSON shape hoặc dùng delegating creator nếu contract là string |
-| cannot deserialize from Array value | Input array nhưng target mong object | Sửa contract hoặc chọn target/format phù hợp |
-| ValueInstantiationException | Constructor/factory ném exception | Kiểm tra validation và cause |
-| InvalidTypeIdException | Type discriminator thiếu hoặc lạ | Đăng ký subtype, kiểm tra type ID |
-| UnrecognizedPropertyException | JSON có field không được class nhận | Sửa tên field hoặc cấu hình unknown property có chủ đích |
-| MismatchedInputException | Token/value không khớp target | Kiểm tra shape, scalar type và coercion |
-| Lỗi chỉ xảy ra ở runtime khác | Mapper/module/compiler flags khác nhau | Kiểm tra dependency và cấu hình thực tế |
+| no Creators, like default constructor, exist | No no-args constructor or recognized creator | Add no-args + setters, or `JsonCreator`/builder |
+| has no property name | Multi-parameter creator missing property name metadata | `JsonProperty` or parameter names module + `-parameters` |
+| Cannot construct instance of abstract type | Target is an interface/abstract class | Type ID/subtype mapping or concrete target |
+| cannot deserialize from Object value | Creator does not support object input or property creator not found | Check `PROPERTIES` mode and parameters |
+| cannot deserialize from String value | Target expects object but input is string | Check JSON shape or use delegating creator if contract is string |
+| cannot deserialize from Array value | Array input while target expects object | Fix contract or choose suitable target/format |
+| ValueInstantiationException | Constructor/factory threw an exception | Check validation and cause |
+| InvalidTypeIdException | Type discriminator missing or unknown | Register subtype, check type ID |
+| UnrecognizedPropertyException | JSON has field not recognized by class | Fix field name or configure unknown property handling intentionally |
+| MismatchedInputException | Token/value does not match target | Check shape, scalar type, and coercion |
+| Error occurs only in another runtime | Different mapper/module/compiler flags | Inspect dependencies and actual configuration |
 
-## 17. Test creator độc lập
+## 17. Testing creators independently
 
-Với class immutable, test creator đọc được JSON đúng contract:
+For immutable classes, test that the creator reads JSON matching the contract:
 
 ```java
 class AccountCreatorTest {
@@ -735,7 +735,7 @@ class AccountCreatorTest {
 }
 ```
 
-Với delegating creator, kiểm tra root scalar:
+For delegating creators, test the root scalar:
 
 ```java
 @Test
@@ -746,13 +746,13 @@ void createsUserIdFromNumber() throws Exception {
 }
 ```
 
-Với builder, record hoặc abstract type, test đúng hình dạng JSON và kiểu đích tương ứng. Dùng cùng module, naming strategy, coercion và deserialization features như mapper production.
+For builders, records, or abstract types, test the appropriate JSON shape and target types. Use the same modules, naming strategy, coercion, and deserialization features as the production mapper.
 
-## 18. Test các trường hợp lỗi có chủ đích
+## 18. Testing intentional failure cases
 
-Không chỉ test payload hợp lệ. Cần xác nhận hành vi khi creator property bị thiếu hoặc input sai shape.
+Do not test only valid payloads. Verify behavior when creator properties are missing or input has the wrong shape.
 
-Ví dụ từ chối property creator bị thiếu:
+Example rejecting a missing creator property:
 
 ```java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -771,7 +771,7 @@ assertThrows(
 );
 ```
 
-Ví dụ JSON sai shape:
+Example of wrong JSON shape:
 
 ```java
 String jsonArray = """
@@ -787,49 +787,49 @@ assertThrows(
 );
 ```
 
-Exception cụ thể phụ thuộc kiểu đích, creator và cấu hình. Hãy kiểm tra đúng nguyên nhân cần khóa trong test, tránh assertion quá rộng chỉ vì có một exception bất kỳ.
+The exact exception depends on the target type, creator, and configuration. Assert the specific failure condition you want to enforce in tests, avoiding overly broad assertions just because some exception was thrown.
 
-## 19. Những cách sửa sai nên tránh
+## 19. Wrong fixes to avoid
 
-### 19.1. Thêm constructor rỗng vào mọi class
+### 19.1. Adding an empty constructor to every class
 
-Constructor rỗng có thể giúp Jackson tạo object mutable, nhưng không phù hợp nếu class cần invariant hoặc field final. Đừng làm mất tính bất biến chỉ để né lỗi. Dùng property creator hoặc builder nếu đó là thiết kế của model.
+An empty constructor lets Jackson instantiate a mutable object, but it is unsuitable if the class needs invariants or final fields. Do not sacrifice immutability just to dodge an error. Use a property creator or builder if that matches the model's design.
 
-### 19.2. Bật visibility quá rộng
+### 19.2. Enabling overly broad visibility
 
-Có thể cấu hình Jackson truy cập private field/constructor, nhưng tăng visibility không tự cung cấp tên tham số creator và không giải quyết mọi kiểu immutable. Hãy khai báo creator rõ ràng thay vì mở toàn bộ private member cho mọi class.
+Jackson can be configured to access private fields/constructors, yet increasing visibility does not automatically supply creator parameter names and does not solve all immutable types. Declare creators explicitly instead of exposing all private members for every class.
 
-### 19.3. Tắt mọi lỗi unknown property
+### 19.3. Disabling all unknown property errors
 
-FAIL_ON_UNKNOWN_PROPERTIES chỉ điều khiển field không được nhận diện; nó không tạo creator cho class. Tắt feature này có thể làm payload có field sai bị bỏ qua âm thầm mà lỗi khởi tạo vẫn còn.
+`FAIL_ON_UNKNOWN_PROPERTIES` only controls unrecognized fields; it does not create a creator for a class. Turning this feature off can cause payloads with wrong fields to be silently ignored while the instantiation error remains.
 
-### 19.4. Dùng default typing để chữa lỗi abstract type
+### 19.4. Using default typing to fix abstract type errors
 
-Default typing không phải giải pháp chung cho thiếu creator. Với input không tin cậy, polymorphic configuration quá rộng có thể tạo rủi ro bảo mật. Hãy dùng subtype allowlist và logical type ID khi thực sự cần đa hình.
+Default typing is not a general fix for missing creators. With untrusted input, overly broad polymorphic configuration can introduce security risks. Use a subtype allowlist and logical type IDs when polymorphism is genuinely needed.
 
-### 19.5. Bắt exception rồi tạo object rỗng
+### 19.5. Catching exceptions and returning an empty object
 
-Cách này che lỗi contract và có thể đưa object thiếu dữ liệu vào nghiệp vụ. Hãy trả lỗi input rõ ràng hoặc dùng fallback được định nghĩa rõ trong contract.
+This hides contract errors and can send incomplete objects into business logic. Return a clear input error or use a fallback explicitly defined in the contract.
 
-## 20. Quy trình xử lý lỗi creator
+## 20. Workflow for resolving creator errors
 
-Khi gặp lỗi deserialize class không có creator phù hợp:
+When encountering a deserialization error for a class lacking a suitable creator:
 
-1. Xác định exception đầu tiên có ý nghĩa và kiểu đích.
-2. Kiểm tra JSON root/field có đúng shape mà class mong đợi không.
-3. Kiểm tra class có no-args constructor và setter/field access hợp lệ hay không.
-4. Nếu class immutable, xác định constructor/factory cần dùng.
-5. Với constructor nhiều tham số, khai báo JsonCreator(mode = PROPERTIES) và JsonProperty cho từng tham số.
-6. Với một tham số đại diện toàn root value, dùng DELEGATING; nếu là một property trong object, dùng PROPERTIES.
-7. Nếu dùng record, kiểm tra Jackson version hỗ trợ record.
-8. Nếu dùng builder, khai báo JsonDeserialize(builder = ...) và cấu hình JsonPOJOBuilder.
-9. Nếu target là abstract/interface, cấu hình subtype hoặc ánh xạ implementation.
-10. Kiểm tra parameter metadata, module và mapper thực tế.
-11. Nếu creator được gọi rồi lỗi, đọc cause để tìm validation/constructor failure.
-12. Viết test cho input hợp lệ, missing/null, sai shape và subtype nếu có.
+1. Identify the first meaningful exception and the target type.
+2. Check whether the JSON root/field matches the shape the class expects.
+3. Check whether the class has a valid no-args constructor and setter/field access.
+4. If the class is immutable, determine which constructor/factory should be used.
+5. For multi-parameter constructors, declare `JsonCreator(mode = PROPERTIES)` and `JsonProperty` on each parameter.
+6. For a single parameter representing the entire root value, use `DELEGATING`; if it is a property inside an object, use `PROPERTIES`.
+7. If using records, check that the Jackson version supports records.
+8. If using a builder, declare `JsonDeserialize(builder = ...)` and configure `JsonPOJOBuilder`.
+9. If the target is abstract/an interface, configure subtypes or implementation mapping.
+10. Verify parameter metadata, modules, and the actual mapper.
+11. If the creator was invoked and then failed, inspect the cause for validation/constructor failures.
+12. Write tests for valid inputs, missing/null values, wrong shapes, and subtypes if applicable.
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-Lỗi thiếu creator thường là lỗi định nghĩa kiểu đích: Jackson chưa biết cách tạo instance. Với class mutable, có thể dùng constructor không tham số và setter. Với class immutable, dùng constructor/factory có JsonCreator và JsonProperty; chọn PROPERTIES cho object có nhiều field và DELEGATING khi toàn bộ root value được truyền vào một tham số. Record được hỗ trợ từ Jackson 2.12; builder cần cấu hình riêng; abstract/interface cần subtype mapping.
+Missing creator errors are usually target type definition errors: Jackson does not yet know how to create an instance. For mutable classes, a no-argument constructor and setters can be used. For immutable classes, use a constructor/factory with `JsonCreator` and `JsonProperty`; choose `PROPERTIES` for multi-field objects and `DELEGATING` when the entire root value is passed into a single parameter. Records are supported from Jackson 2.12; builders need dedicated configuration; abstract types/interfaces require subtype mapping.
 
-Phân biệt InvalidDefinitionException với MismatchedInputException và ValueInstantiationException để sửa đúng nguyên nhân. Kiểm tra JSON shape, creator metadata, parameter names, version/module, reference chain và cause. Không thêm constructor rỗng, tắt validation hoặc bật default typing một cách máy móc. Test bằng đúng mapper production và kiểm tra cả payload hợp lệ lẫn các trường hợp thiếu/null/sai kiểu.
+Distinguish `InvalidDefinitionException` from `MismatchedInputException` and `ValueInstantiationException` to fix the actual cause. Check JSON shape, creator metadata, parameter names, version/modules, reference chain, and cause. Avoid adding empty constructors, disabling validation, or enabling default typing mechanically. Test with the exact production mapper, covering both valid payloads and missing/null/mismatched-type cases.

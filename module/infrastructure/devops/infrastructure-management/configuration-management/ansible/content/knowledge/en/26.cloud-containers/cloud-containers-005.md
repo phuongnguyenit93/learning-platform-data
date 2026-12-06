@@ -1,79 +1,79 @@
-# Tạo tài nguyên, chờ sẵn sàng và cập nhật inventory khi cần với Ansible
+# Creating Resources, Waiting for Readiness, and Updating Inventory When Needed with Ansible
 
-## 1. Bài toán cloud và container: tạo được chưa có nghĩa dùng được
+## 1. The Cloud and Container Problem: Created Does Not Mean Usable
 
-Khi quản lý hạ tầng bằng Ansible, một workflow thường cần **tạo tài nguyên** trên cloud hoặc nền tảng container, **chờ tài nguyên sẵn sàng** rồi mới **cấu hình hoặc triển khai ứng dụng**. Chẳng hạn, API cloud trả về một instance ID nhưng hệ điều hành vẫn đang khởi động; Docker daemon xác nhận container đã chạy nhưng HTTP server chưa nhận kết nối; Kubernetes chấp nhận một Deployment mới nhưng Pod chưa đạt điều kiện Ready.
+When managing infrastructure with Ansible, a workflow often needs to **create resources** on a cloud or container platform, **wait for those resources to become ready**, and only then **configure or deploy the application**. For instance, a cloud API returns an instance ID while the OS is still booting; the Docker daemon confirms a container is running while the HTTP server is not accepting connections yet; Kubernetes accepts a new Deployment while Pods have not reached the Ready condition.
 
-Nếu nối các bước không có kiểm tra, playbook có thể thất bại ngẫu nhiên: task SSH chạy khi port 22 chưa mở, lệnh cài gói bắt đầu khi cloud-init còn giữ khóa apt, hoặc health check chạy trước khi ứng dụng thực sự trả về kết quả mong đợi.
+If you chain steps without verification, playbooks fail intermittently: an SSH task runs before port 22 opens, a package installation runs while cloud-init still holds the apt lock, or a health check fires before the application actually returns expected responses.
 
-Trong chương **Cloud và container** của lộ trình Ansible, bài học này giúp bạn:
+In the **Cloud and Containers** chapter of the Ansible track, this lesson enables you to:
 
-- Chia một quy trình thành **provision → wait → discover/target → configure → verify**.
-- Phân biệt trạng thái tài nguyên của cloud provider, cổng mạng, kết nối Ansible và trạng thái ứng dụng.
-- Dùng `ansible.builtin.add_host`, inventory động và `ansible.builtin.meta: refresh_inventory` đúng tình huống.
-- Tổ chức **hai play** khi tạo host mới và cấu hình host đó trong cùng một lần chạy.
-- Xây dựng ví dụ AWS EC2, Docker và Kubernetes với điều kiện sẵn sàng phù hợp.
-- Giảm rủi ro qua IAM, Vault, inventory scope, check mode, idempotency và kiểm tra sau triển khai.
+- Break a workflow into **provision → wait → discover/target → configure → verify**.
+- Distinguish cloud provider resource state, network port state, Ansible connectivity, and application state.
+- Use `ansible.builtin.add_host`, dynamic inventory, and `ansible.builtin.meta: refresh_inventory` in the right scenarios.
+- Organize **two plays** when creating a new host and configuring that host in the same run.
+- Build AWS EC2, Docker, and Kubernetes examples with appropriate readiness conditions.
+- Reduce risk via IAM, Vault, inventory scoping, check mode, idempotency, and post-deployment verification.
 
-Các ví dụ đặt trọng tâm vào cách tổ chức playbook và có thể cần collection/credentials riêng. Chỉ triển khai tài nguyên thực trên môi trường được phép vì cloud có thể phát sinh chi phí.
+The examples focus on playbook organization and may require separate collections/credentials. Provision real resources only in authorized environments because cloud usage can incur costs.
 
-## 2. Bốn cấp độ sẵn sàng không được đánh đồng
+## 2. Four Readiness Levels That Must Not Be Conflated
 
-Một workflow tạo tài nguyên cần trả lời **chính xác điều kiện nào đã đạt**:
+A resource provisioning workflow must answer **precisely which condition has been met**:
 
-| Cấp độ | Ý nghĩa | Công cụ kiểm chứng | Chưa bảo đảm điều gì? |
+| Level | Meaning | Verification Tool | What Is Not Guaranteed Yet? |
 | --- | --- | --- | --- |
-| **API accepted / resource exists** | Cloud/Kubernetes/Docker tiếp nhận yêu cầu tạo tài nguyên. | Kết quả từ module provision, trạng thái đối tượng. | Hệ điều hành, mạng và ứng dụng chưa chắc sẵn sàng. |
-| **Network ready** | Controller nhìn thấy địa chỉ và cổng kết nối mở. | `ansible.builtin.wait_for` trên controller, port 22/5986 hoặc HTTP. | Port mở chưa bảo đảm đăng nhập được hoặc thực thi module. |
-| **Ansible connection ready** | Ansible đăng nhập qua connection plugin và chạy module kiểm tra được. | `ansible.builtin.wait_for_connection`, sau đó `setup`. | Ứng dụng hoặc thành phần phụ thuộc chưa chắc hoạt động. |
-| **Application ready** | Endpoint, health status hoặc điều kiện nghiệp vụ được thỏa mãn. | `ansible.builtin.uri`, Docker healthcheck, Kubernetes Ready/Available. | Một endpoint thành công chưa xác nhận toàn bộ trải nghiệm người dùng. |
+| **API accepted / resource exists** | Cloud/Kubernetes/Docker accepted the creation request. | Provisioning module output, object status. | OS, network, and application may not be ready. |
+| **Network ready** | Controller sees the address and the connection port is open. | `ansible.builtin.wait_for` on controller, port 22/5986 or HTTP. | Open port does not guarantee login or module execution works. |
+| **Ansible connection ready** | Ansible logs in via connection plugin and can run check modules. | `ansible.builtin.wait_for_connection`, followed by `setup`. | Application or dependencies may still not be working. |
+| **Application ready** | Endpoint, health status, or business condition is satisfied. | `ansible.builtin.uri`, Docker healthcheck, Kubernetes Ready/Available. | One healthy endpoint does not validate the entire user experience. |
 
-Ví dụ EC2:
+EC2 example:
 
-1. `amazon.aws.ec2_instance` tạo được VM và trả IP.
-2. Trạng thái VM là `running`, thậm chí status checks của EC2 đạt.
-3. Controller có thể kết nối SSH, Ansible chạy `ping`.
-4. Nginx đã khởi động, HTTP health endpoint trả mã 200.
+1. `amazon.aws.ec2_instance` creates the VM and returns an IP.
+2. VM state is `running`, and even EC2 status checks pass.
+3. The controller can connect via SSH and Ansible runs `ping`.
+4. Nginx has started and the HTTP health endpoint returns status 200.
 
-**Bước 1 và 2 không thay thế bước 3, 4.** Với container, đôi khi không có bước SSH/Ansible trên từng container: ta quản lý container qua Docker API và chờ ứng dụng bằng HTTP probe.
+**Steps 1 and 2 do not replace steps 3 and 4.** With containers, sometimes there is no per-container SSH/Ansible step: we manage containers via the Docker API and wait for the app via an HTTP probe.
 
 ```mermaid
 flowchart TD
-    A["Xác định desired state và quyền truy cập"] --> B["Tạo / cập nhật resource bằng module"]
-    B --> C{"Provider báo resource đã tồn tại?"}
-    C -->|Không| E["Dừng, xử lý lỗi provider"]
-    C -->|Có| D{"Cần quản lý host qua Ansible?"}
-    D -->|Có| F["Đăng ký host / refresh inventory"]
-    F --> G["Đợi network + wait_for_connection"]
-    G --> H["Cấu hình role / playbook"]
-    D -->|Không| I["Đợi container/Deployment và endpoint"]
-    H --> J["Kiểm tra sức khỏe ứng dụng"]
+    A["Define desired state and access permissions"] --> B["Create / update resource via module"]
+    B --> C{"Provider reports resource exists?"}
+    C -->|No| E["Stop, handle provider error"]
+    C -->|Yes| D{"Need to manage host via Ansible?"}
+    D -->|Yes| F["Register host / refresh inventory"]
+    F --> G["Wait for network + wait_for_connection"]
+    G --> H["Apply role / playbook configuration"]
+    D -->|No| I["Wait for container/Deployment and endpoint"]
+    H --> J["Check application health"]
     I --> J
-    J --> K{"Readiness đạt?"}
-    K -->|Có| L["Ghi nhận kết quả / bàn giao"]
-    K -->|Không| M["Dừng rollout / điều tra"]
+    J --> K{"Readiness passed?"}
+    K -->|Yes| L["Record result / hand off"]
+    K -->|No| M["Halt rollout / investigate"]
 ```
 
-Thay một lệnh `sleep 60` cố định bằng điều kiện thật giúp workflow không chờ quá lâu khi host lên nhanh, và không chạy quá sớm khi host lên chậm.
+Replacing a hardcoded `sleep 60` with real conditions prevents workflows from waiting too long when hosts boot quickly or running too early when hosts boot slowly.
 
-## 3. Inventory tĩnh, inventory động và inventory trong bộ nhớ
+## 3. Static Inventory, Dynamic Inventory, and In-Memory Inventory
 
-Ansible cần một tập host đích trước khi thực hiện các task của từng play. Tuy nhiên host có thể xuất hiện **sau** khi playbook tạo instance. Có ba cách quản lý:
+Ansible needs a target host set before executing a play's tasks. However, a host may appear **after** a playbook creates an instance. There are three ways to manage this:
 
-| Phương án | Cơ chế | Ưu điểm | Giới hạn |
+| Approach | Mechanism | Advantages | Limitations |
 | --- | --- | --- | --- |
-| Inventory tĩnh | INI/YAML mô tả host đã biết. | Dễ kiểm soát và review với số lượng nhỏ. | Phải cập nhật khi địa chỉ, instance hoặc số lượng host thay đổi. |
-| **`add_host`** | Thêm host và biến vào **inventory trong bộ nhớ** của lần chạy hiện tại. | Hợp lý khi module vừa trả IP/ID và muốn quản lý ngay trong play sau. | Không tự ghi vào inventory bền vững; host mới không trở thành mục tiêu của play hiện tại. |
-| **Dynamic inventory plugin** | Đọc trạng thái từ cloud/API dựa trên tag, region và bộ lọc. | Phù hợp với fleet thay đổi liên tục; cloud là nguồn phát hiện host. | Cần quyền API, bộ lọc chính xác, xử lý caching và nhất quán dữ liệu. |
-| **`meta: refresh_inventory`** | Nạp lại những inventory source đã cấu hình, chạy lại plugin/script inventory khi thích hợp. | Cho phép phát hiện host mới sau khi provision. | Không thay danh sách host của play đang chạy; cache ngoài Ansible có thể vẫn cũ. |
+| Static inventory | INI/YAML describing known hosts. | Easy to audit and review at small scale. | Must be updated whenever addresses, instances, or host counts change. |
+| **`add_host`** | Adds a host and variables to the **in-memory inventory** for the current run. | Fits well when a module just returned an IP/ID and you want to manage it in the next play. | Does not persist to static inventory files; the new host does not become a target of the current play. |
+| **Dynamic inventory plugin** | Reads state from cloud/APIs using tags, regions, and filters. | Suited for continuously changing fleets; cloud acts as host discovery source. | Requires API permissions, accurate filters, caching handling, and data consistency. |
+| **`meta: refresh_inventory`** | Reloads configured inventory sources, re-running inventory plugins/scripts as appropriate. | Allows discovering newly provisioned hosts. | Does not alter the host list of the currently running play; external caches may remain stale. |
 
-**Phân biệt:** `add_host` chủ động thêm host từ dữ liệu một task trả về. `refresh_inventory` yêu cầu Ansible **đọc lại nguồn inventory** (ví dụ plugin `amazon.aws.aws_ec2`) để nguồn đó tự phát hiện host. Hai cơ chế không đồng nghĩa, dù có thể dùng trong cùng dự án.
+**Distinction:** `add_host` proactively inserts a host from a task's return data. `refresh_inventory` instructs Ansible to **re-read inventory sources** (e.g., `amazon.aws.aws_ec2`) so those sources discover hosts themselves. The two mechanisms are not synonymous, though both can appear in the same project.
 
-Lưu ý quan trọng theo tài liệu `meta` hiện hành: `refresh_inventory` giữ lại host thêm bằng `add_host` và nhóm tạo bằng `group_by` trong bộ nhớ. Nhưng **cả hai cơ chế đều không thêm host vào danh sách mà play hiện tại đang lặp qua**. Để chạy task trên host mới theo cách thông thường, hãy chuyển sang **play kế tiếp** hoặc dùng `delegate_to` một cách có chủ đích.
+Important note per current `meta` documentation: `refresh_inventory` preserves hosts added via `add_host` and groups created via `group_by` in memory. However, **neither mechanism adds hosts to the list the current play is iterating over**. To run tasks on the new host normally, move to **the next play** or use `delegate_to` deliberately.
 
-## 4. Cấu trúc project và các bước chuẩn bị
+## 4. Project Structure and Prerequisites
 
-Một dự án quản lý môi trường cloud/container có thể tổ chức:
+A project managing cloud/container environments can be organized as:
 
 ```text
 ansible-cloud-lab/
@@ -92,9 +92,9 @@ ansible-cloud-lab/
         └── tasks/main.yml
 ```
 
-Các đường dẫn trên là cấu trúc học tập, không phải file đã tồn tại sẵn. Khi thử AWS, Docker hoặc Kubernetes, cần thêm quyền và môi trường cụ thể; ví dụ local trong phần 5 không phát sinh cloud resource.
+These paths illustrate a learning structure, not pre-existing files. Trying AWS, Docker, or Kubernetes requires specific permissions and environments; the local example in section 5 creates no cloud resources.
 
-Trên **controller**:
+On the **controller**:
 
 ```bash
 ansible --version
@@ -102,31 +102,31 @@ ansible-galaxy collection list amazon.aws
 ansible-galaxy collection list community.docker
 ansible-galaxy collection list kubernetes.core
 
-# Chỉ cài các collection thực sự dùng, trong môi trường Ansible phù hợp.
+# Install only the collections actually used, inside the appropriate Ansible environment.
 ansible-galaxy collection install amazon.aws
 ansible-galaxy collection install community.docker
 ansible-galaxy collection install kubernetes.core
 ```
 
-Các collection trên không thuộc `ansible-core`. Bên cạnh collection cần cài SDK theo **Requirements** của phiên bản tương ứng, chẳng hạn AWS dùng `boto3`/`botocore`, Kubernetes dùng Kubernetes Python client và Docker cần API/socket của daemon có thể truy cập. Khi cài thư viện, dùng đúng Python environment thực thi các module (thường là controller với `hosts: localhost` hoặc `delegate_to: localhost`).
+These collections are not bundled in `ansible-core`. Alongside collections, install SDKs listed under each version's **Requirements**—for example, AWS uses `boto3`/`botocore`, Kubernetes uses the Kubernetes Python client, and Docker needs an accessible daemon API/socket. Install libraries into the exact Python environment executing the modules (usually the controller for `hosts: localhost` or `delegate_to: localhost`).
 
-Với cloud, hãy dùng IAM role/temporary credential hoặc profile được phép, không ghi access key vào playbook. Với Kubernetes, `kubeconfig` và quyền RBAC của danh tính thực thi phải phù hợp; với Docker, quyền dùng Docker socket tương đương quyền quản trị mạnh trên host có daemon, nên phải hạn chế.
+For cloud, use IAM roles/temporary credentials or authorized profiles rather than writing access keys into playbooks. For Kubernetes, the executing identity's `kubeconfig` and RBAC permissions must be appropriate; for Docker, access to the Docker socket grants strong administrative control over the daemon host and must be restricted.
 
-## 5. Lab không cần cloud: thêm host và đi qua hai play
+## 5. Cloud-Free Lab: Add a Host and Walk Through Two Plays
 
-Ví dụ này **không tạo VM thật**. Nó mô phỏng một host mới được khám phá bằng alias `local-demo-node`, trỏ về controller qua `ansible_connection: local`. Mục tiêu là kiểm chứng chính xác thứ tự **thêm host → play kế tiếp → kết nối → task** mà không dùng tài khoản cloud.
+This example **creates no real VMs**. It simulates discovering a new host via alias `local-demo-node`, pointing back to the controller with `ansible_connection: local`. The goal is to verify the exact sequence **add host → next play → connect → task** without a cloud account.
 
-Tạo `playbooks/01-local-inventory-demo.yml`:
+Create `playbooks/01-local-inventory-demo.yml`:
 
 ```yaml
 ---
-- name: Play 1 - Đăng ký host mới trong inventory bộ nhớ
+- name: Play 1 - Register new host in in-memory inventory
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Thêm host demo vào nhóm vừa tạo
+    - name: Add demo host to newly created group
       ansible.builtin.add_host:
         name: local-demo-node
         groups: just_created
@@ -134,50 +134,50 @@ Tạo `playbooks/01-local-inventory-demo.yml`:
         ansible_connection: local
         ansible_python_interpreter: "{{ ansible_playbook_python }}"
 
-    - name: Kiểm tra host đã có trong inventory tạm
+    - name: Verify host exists in temporary inventory
       ansible.builtin.assert:
         that:
           - "'local-demo-node' in groups['just_created']"
 
-- name: Play 2 - Thực thi trên host vừa thêm
+- name: Play 2 - Execute on newly added host
   hosts: just_created
   gather_facts: false
 
   tasks:
-    - name: Đợi Ansible kết nối hoạt động
+    - name: Wait for Ansible connection to work
       ansible.builtin.wait_for_connection:
         timeout: 30
         sleep: 2
 
-    - name: Hiển thị host đích
+    - name: Display target host
       ansible.builtin.debug:
-        msg: "Đã cấu hình được {{ inventory_hostname }}"
+        msg: "Configured {{ inventory_hostname }}"
 ```
 
-Từ thư mục `ansible-cloud-lab`:
+From `ansible-cloud-lab`:
 
 ```bash
 ansible-playbook -i localhost, playbooks/01-local-inventory-demo.yml
 ```
 
-Dấu phẩy sau `localhost,` quan trọng: đây là **host-list inventory**, không phải tên file. Khi Play 1 chạy, Ansible thêm alias vào bộ nhớ. Sau đó Play 2 mới có thể chọn nhóm `just_created`. Ở lần chạy độc lập tiếp theo, host này sẽ được tạo lại nhờ Play 1; `add_host` không ghi lại một file inventory tĩnh.
+The trailing comma after `localhost,` matters: it signals a **host-list inventory**, not a filename. When Play 1 runs, Ansible adds the alias to memory. Play 2 can then target group `just_created`. On the next independent run, Play 1 recreates this host; `add_host` does not write a static inventory file.
 
-**Lưu ý về `--limit`:** nếu chỉ cho phép `localhost` bằng `--limit localhost`, host `local-demo-node` không thuộc phạm vi giới hạn nên Play 2 sẽ bị bỏ qua. Host thêm trong bộ nhớ **không vượt được** giới hạn `--limit` đã đặt khi chạy lệnh. Đừng sử dụng `--limit` theo thói quen khi workflow cần tạo thêm mục tiêu động.
+**Note on `--limit`:** if you pass `--limit localhost`, `local-demo-node` falls outside the limit so Play 2 is skipped. In-memory added hosts **cannot bypass** `--limit` specified at invocation. Avoid passing `--limit` out of habit when a workflow dynamically introduces new targets.
 
-## 6. Ví dụ AWS EC2: tạo instance rồi cấu hình bằng Ansible
+## 6. AWS EC2 Example: Create an Instance, Then Configure with Ansible
 
-Ví dụ thực tế minh họa một instance Ubuntu trong subnet riêng. Nó giả định:
+This realistic example illustrates an Ubuntu instance in a private subnet. It assumes:
 
-- VPC, subnet, security group, EC2 key pair và AMI đã được đội hạ tầng chuẩn bị; AMI có Python 3 cho Ansible.
-- Controller có IAM quyền cần thiết để quản lý EC2 và có **đường mạng tới private IP** của instance (ví dụ chạy trong VPC hoặc qua VPN/bastion đã cấu hình).
-- Security group chỉ cho phép SSH từ nguồn quản trị được phê duyệt, không mở `0.0.0.0/0` cho quản trị chỉ để thử bài.
-- Có các biến đầu vào `aws_ami_id`, `aws_subnet_id`, `aws_security_group_id`, `aws_key_name`, `aws_ssh_private_key_path`, `aws_instance_type`. Giá trị phải phù hợp vùng và tài khoản AWS thật; không sử dụng các ID giả dưới đây để provision.
+- VPC, subnet, security group, EC2 key pair, and AMI are prepared by the infra team; the AMI includes Python 3 for Ansible.
+- The controller has required IAM permissions to manage EC2 and has **network routing to the instance's private IP** (e.g., inside the VPC or via an approved VPN/bastion).
+- The security group permits SSH only from approved management sources—never open `0.0.0.0/0` for admin access just to test a lesson.
+- Input variables `aws_ami_id`, `aws_subnet_id`, `aws_security_group_id`, `aws_key_name`, `aws_ssh_private_key_path`, and `aws_instance_type` are provided. Values must match a real AWS region and account; never use fake IDs to provision.
 
 `playbooks/02-ec2-create-and-configure.yml`:
 
 ```yaml
 ---
-- name: Play 1 - Tạo EC2 và đưa host mới vào inventory tạm
+- name: Play 1 - Create EC2 and add new host to temporary inventory
   hosts: localhost
   connection: local
   gather_facts: false
@@ -187,7 +187,7 @@ Ví dụ thực tế minh họa một instance Ubuntu trong subnet riêng. Nó g
     aws_vm_name: ansible-learning-web
 
   tasks:
-    - name: Kiểm tra đầu vào trước khi gọi AWS API
+    - name: Validate inputs before calling AWS API
       ansible.builtin.assert:
         that:
           - aws_ami_id | default('') | length > 0
@@ -196,9 +196,9 @@ Ví dụ thực tế minh họa một instance Ubuntu trong subnet riêng. Nó g
           - aws_key_name | default('') | length > 0
           - aws_ssh_private_key_path | default('') | length > 0
           - aws_instance_type | default('') | length > 0
-        fail_msg: "Cần cung cấp đủ AMI, subnet, SG, key pair và instance type."
+        fail_msg: "Must supply AMI, subnet, SG, key pair, and instance type."
 
-    - name: Đảm bảo instance trong lab đang chạy
+    - name: Ensure lab instance is running
       amazon.aws.ec2_instance:
         name: "{{ aws_vm_name }}"
         region: "{{ aws_region }}"
@@ -214,14 +214,14 @@ Ví dụ thực tế minh họa một instance Ubuntu trong subnet riêng. Nó g
           Environment: lab
       register: created_ec2
 
-    - name: Bảo đảm tìm được đúng một instance với private IP
+    - name: Ensure exactly one instance with a private IP is returned
       ansible.builtin.assert:
         that:
           - created_ec2.instances | default([]) | length == 1
           - created_ec2.instances[0].private_ip_address | default('') | length > 0
-        fail_msg: "Không tìm được đúng một EC2 instance có private IP."
+        fail_msg: "Did not find exactly one EC2 instance with a private IP."
 
-    - name: Đăng ký host mới để Play 2 có thể kết nối
+    - name: Register new host so Play 2 can connect
       ansible.builtin.add_host:
         name: "{{ created_ec2.instances[0].instance_id }}"
         groups: newly_provisioned
@@ -231,57 +231,57 @@ Ví dụ thực tế minh họa một instance Ubuntu trong subnet riêng. Nó g
         ansible_ssh_private_key_file: "{{ aws_ssh_private_key_path }}"
         ansible_python_interpreter: /usr/bin/python3
 
-- name: Play 2 - Đợi hệ điều hành và áp dụng baseline
+- name: Play 2 - Wait for OS and apply baseline
   hosts: newly_provisioned
   gather_facts: false
 
   tasks:
-    - name: Chờ SSH và module Ansible thực sự hoạt động
+    - name: Wait for SSH and Ansible modules to actually work
       ansible.builtin.wait_for_connection:
         timeout: 600
         sleep: 10
         connect_timeout: 10
 
-    - name: Thu thập fact sau khi kết nối đã sẵn sàng
+    - name: Gather facts once connection is ready
       ansible.builtin.setup:
 
-    - name: Kiểm tra bản phân phối của ảnh máy
+    - name: Verify machine image distribution
       ansible.builtin.assert:
         that:
           - ansible_facts['distribution'] == 'Ubuntu'
-        fail_msg: "Ví dụ lab chỉ dự kiến AMI Ubuntu."
+        fail_msg: "Lab example expects an Ubuntu AMI."
 
-    - name: Đảm bảo gói ca-certificates được cài
+    - name: Ensure ca-certificates package is installed
       become: true
       ansible.builtin.apt:
         name: ca-certificates
         state: present
 ```
 
-**Điểm cần đọc kỹ:**
+**Points to read carefully:**
 
-- `amazon.aws.ec2_instance` chạy trong play `localhost`, gọi AWS API từ controller. `state: started` với `wait: true` chờ EC2 vào trạng thái khởi động và các status check theo cách module hỗ trợ; nó **không kiểm tra SSH hoặc readiness ứng dụng**.
-- Kết quả `created_ec2.instances` chứa dữ liệu instance. Mẫu yêu cầu chỉ **một** instance để không vô ý cấu hình nhầm máy. Trong thực tế, tiêu chí tìm/định danh phải được thiết kế idempotent, tránh tạo thêm VM trùng khi tag, AMI hoặc filter thay đổi.
-- `add_host` thêm ID làm tên host nội bộ, và private IP làm `ansible_host` để tránh đổi danh tính khi IP thay đổi. Nó tồn tại **chỉ trong lần chạy playbook**.
-- `wait_for_connection` trong Play 2 dùng connection plugin và kiểm tra module Ansible end-to-end. Nếu AMI chưa có Python, cần bootstrap trước bằng `raw` hoặc chọn image được chuẩn hóa phù hợp.
-- Lệnh ví dụ có thể tạo resource và phát sinh chi phí. Không chạy nguyên trạng trong production; IAM, network, AMI và owner phải được phê duyệt.
+- `amazon.aws.ec2_instance` executes in the `localhost` play, calling the AWS API from the controller. `state: started` with `wait: true` waits for EC2 to reach started state and status checks as supported by the module; it **does not check SSH or application readiness**.
+- `created_ec2.instances` holds instance data. The example enforces **one** instance to avoid accidentally configuring the wrong machine. In practice, lookup/identification criteria must be idempotent to prevent launching duplicate VMs when tags, AMIs, or filters change.
+- `add_host` registers the instance ID as the internal hostname and private IP as `ansible_host` so identity stays stable if IPs change. It exists **only for the duration of the playbook run**.
+- `wait_for_connection` in Play 2 uses the connection plugin and verifies Ansible modules end-to-end. If the AMI lacks Python, bootstrap with `raw` first or pick a standardized image.
+- The example commands can create resources and incur costs. Do not run verbatim in production; IAM, networking, AMIs, and ownership must be approved.
 
-Với cloud-init, còn một điều kiện khác: SSH có thể sẵn sàng khi các bước khởi tạo package/user của image chưa hoàn tất. Nếu ứng dụng phụ thuộc cloud-init, bổ sung bước đợi phù hợp, ví dụ dùng `cloud-init status --wait` qua `command` có kiểm soát trước task `apt`. Không mặc định mọi image có công cụ cloud-init hoặc cùng cơ chế bootstrap.
+With cloud-init, another condition applies: SSH may accept logins while image package/user initialization scripts are still running. If your tasks depend on cloud-init finishing, add an explicit wait—such as a controlled `command` running `cloud-init status --wait` before `apt` tasks. Do not assume every image includes cloud-init or uses the exact same bootstrap mechanism.
 
-## 7. Chờ đúng tầng: wait_for, wait_for_connection và health check
+## 7. Wait at the Right Layer: `wait_for`, `wait_for_connection`, and Health Checks
 
-Ba lệnh chờ thông dụng có ý nghĩa khác nhau:
+Three common wait mechanisms serve different purposes:
 
-| Công cụ | Điều kiện quan sát | Nơi chạy | Khi nào dùng |
+| Tool | Observed Condition | Where It Runs | When to Use |
 | --- | --- | --- | --- |
-| `ansible.builtin.wait_for` | Cổng TCP, file hoặc pattern log tùy tham số. | Trên host chạy module; có thể `delegate_to: localhost`. | Đợi SSH/WinRM port hoặc dịch vụ mở cổng. |
-| `ansible.builtin.wait_for_connection` | Ansible thực sự kết nối và chạy module kiểm tra tương ứng. | Action plugin theo connection của host đích. | Đợi host mới đủ điều kiện chạy role/playbook. |
-| `ansible.builtin.uri` + `until` | HTTP status/body/header đúng kỳ vọng. | Host thực hiện task, hoặc controller khi delegate. | Đợi readiness ứng dụng/API ở endpoint. |
+| `ansible.builtin.wait_for` | TCP port, file, or log pattern depending on parameters. | On the host running the module; can `delegate_to: localhost`. | Wait for SSH/WinRM port or a service to open a port. |
+| `ansible.builtin.wait_for_connection` | Ansible actually connects and executes the test module. | Action plugin using the target host's connection. | Wait until a new host is ready to run roles/playbooks. |
+| `ansible.builtin.uri` + `until` | HTTP status/body/headers match expectations. | Task execution host, or controller when delegated. | Wait for application/API endpoint readiness. |
 
-Ví dụ chờ SSH port **trước khi** Ansible kết nối vào host mới, khi controller định tuyến tới private IP:
+Example waiting for the SSH port **before** Ansible connects to a newly created host when the controller routes to its private IP:
 
 ```yaml
-- name: Đợi TCP 22 có thể kết nối từ controller
+- name: Wait for TCP 22 to be reachable from controller
   ansible.builtin.wait_for:
     host: "{{ created_ec2.instances[0].private_ip_address }}"
     port: 22
@@ -291,12 +291,12 @@ Ví dụ chờ SSH port **trước khi** Ansible kết nối vào host mới, kh
   delegate_to: localhost
 ```
 
-Task này nên nằm trong **Play 1** trên localhost, hoặc một play đã có host hợp lệ để delegate. Đừng đặt `wait_for` bình thường trong task của host mới chưa thể SSH được, vì Ansible sẽ cố kết nối tới host đó trước khi chạy module. `wait_for_connection` giải quyết chính tình huống chưa thiết lập được phiên Ansible.
+Place this task in **Play 1** on localhost, or in a play with an already valid host to delegate from. Do not place a plain `wait_for` inside tasks targeting a brand-new host that cannot accept SSH yet, because Ansible will attempt to connect to that host before running the module. `wait_for_connection` directly solves the pre-session bootstrap scenario.
 
-Sau khi đã kết nối và dịch vụ web được cấu hình:
+After connecting and configuring the web service:
 
 ```yaml
-- name: Chờ endpoint trả kết quả khỏe mạnh
+- name: Wait for endpoint to return healthy response
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     status_code: 200
@@ -307,15 +307,15 @@ Sau khi đã kết nối và dịch vụ web được cấu hình:
   until: health_result.status | default(0) == 200
 ```
 
-Ví dụ giả định endpoint `/health` thật sự tồn tại **trên host chạy task**; nếu kiểm tra từ controller hoặc load balancer, thêm `delegate_to: localhost` và dùng địa chỉ reachable tương ứng. Một số ứng dụng cần kết nối DB, cache hoặc migration hoàn tất mới nên trả HTTP 200; kiểm tra TCP 8080 mở là chưa đủ.
+This example assumes `/health` actually exists **on the host executing the task**; if probing from the controller or load balancer, add `delegate_to: localhost` and use the reachable address. Some applications must finish connecting to a DB, cache, or migrations before returning HTTP 200; checking that TCP 8080 is open is not enough.
 
-**Tránh `ignore_errors: true` hoặc `failed_when: false` cho mọi bước đợi.** Nếu quá thời gian dự kiến, workflow nên thất bại rõ ràng và dừng bước cấu hình/rollout tiếp theo để điều tra, thay vì biến một lỗi readiness thành “thành công giả”.
+**Avoid `ignore_errors: true` or `failed_when: false` on wait steps.** If the timeout expires, the workflow should fail explicitly and halt subsequent configuration/rollouts for investigation rather than turning a readiness failure into a "false success."
 
-## 8. Dynamic inventory AWS EC2: để cloud trở thành nguồn phát hiện host
+## 8. AWS EC2 Dynamic Inventory: Letting the Cloud Be the Host Discovery Source
 
-Với số lượng máy thay đổi liên tục, lưu tên từng EC2 trong `hosts.ini` dễ tạo drift. Collection `amazon.aws` cung cấp inventory plugin `amazon.aws.aws_ec2`: plugin đọc instance theo region và filter, sau đó tạo host, nhóm và host variables theo thông tin cloud.
+When machine counts fluctuate constantly, storing individual EC2 names in `hosts.ini` easily causes drift. Collection `amazon.aws` provides the `amazon.aws.aws_ec2` inventory plugin: it queries instances by region and filter, then constructs hosts, groups, and host variables from cloud metadata.
 
-Tạo file **đúng quy tắc tên** `inventories/lab.aws_ec2.yml` (đuôi phải là `aws_ec2.yml` hoặc `aws_ec2.yaml`):
+Create the file with the **required naming convention** `inventories/lab.aws_ec2.yml` (suffix must be `aws_ec2.yml` or `aws_ec2.yaml`):
 
 ```yaml
 ---
@@ -344,43 +344,43 @@ keyed_groups:
 cache: false
 ```
 
-Ý nghĩa những phần cần lưu ý:
+Key parts to note:
 
-- `filters` giới hạn các instance **đúng môi trường lab** với tag `ManagedBy=ansible` và `Environment=lab`, trạng thái `running`. Không chỉ lọc `running` trên toàn region, vì có thể vô tình chọn hệ thống của nhóm khác.
-- `hostnames: instance-id` tạo tên host theo instance ID ổn định hơn địa chỉ IP; `compose.ansible_host` cho Ansible biết IP để kết nối. Điều kiện: controller có đường mạng tới **private IP**.
-- `keyed_groups` tạo nhóm dựa trên tag môi trường. Với tag `Environment=lab`, nhóm dự kiến là `env_lab`.
-- `ec2_tags` là biến chứa EC2 tags trong các phiên bản collection mới. Cấu hình mới nên dùng `ec2_tags`, tránh phụ thuộc biến host `tags` đã được đánh dấu deprecated trong collection hiện hành.
-- `cache: false` yêu cầu plugin không dùng cache dữ liệu nguồn; hữu ích khi muốn phát hiện resource mới trong bài lab. Khi sử dụng cache trên production, cần thiết kế TTL và cách làm mới, không giả định `refresh_inventory` có thể vô hiệu hóa mọi tầng cache bên ngoài.
+- `filters` restricts instances to **the exact lab environment** with tags `ManagedBy=ansible` and `Environment=lab` in `running` state. Never filter solely by `running` across a whole region, or you risk selecting another team's systems.
+- `hostnames: instance-id` creates hostnames by instance ID, which are more stable than IP addresses; `compose.ansible_host` tells Ansible the IP to connect to. Requirement: the controller has network reachability to **private IPs**.
+- `keyed_groups` creates groups based on the environment tag. With `Environment=lab`, the expected group is `env_lab`.
+- `ec2_tags` is the variable holding EC2 tags in recent collection releases. New configs should use `ec2_tags`, avoiding the deprecated `tags` host variable.
+- `cache: false` disables source data caching in the plugin, useful for discovering new resources in lab exercises. When caching in production, design TTLs and refresh workflows carefully; do not assume `refresh_inventory` invalidates all external cache layers.
 
-Kiểm tra khả năng đọc inventory **trước khi chạy bất kỳ playbook nào**:
+Verify inventory parsing **before running any playbook**:
 
 ```bash
 ansible-inventory -i inventories/lab.aws_ec2.yml --graph
 
-# Kiểm tra hostvars khi cần điều tra (không chia sẻ output tùy tiện).
+# Inspect hostvars when investigating (do not share output casually).
 ansible-inventory -i inventories/lab.aws_ec2.yml --list
 ```
 
-Controller cần quyền AWS `DescribeInstances` và các quyền mô tả liên quan theo plugin. IAM profile phải thuộc đúng tài khoản/region được phép; không đưa access key vào file inventory. Dùng `--graph` để kiểm tra nhóm `env_lab` trước khi thiết kế playbook gắn với nhóm này.
+The controller needs AWS `DescribeInstances` and related describe permissions required by the plugin. The IAM profile must belong to the authorized account/region; never place access keys inside inventory files. Use `--graph` to verify the `env_lab` group before targeting it in playbooks.
 
-> **Phạm vi hỗ trợ là theo phiên bản:** các trường như `ec2_tags`, `keyed_groups` và bộ lọc phụ thuộc bản collection `amazon.aws` đang cài. Dùng `ansible-doc -t inventory amazon.aws.aws_ec2` để đối chiếu trường và giá trị thay vì sao chép cấu hình từ môi trường cũ.
+> **Supported options depend on version:** fields such as `ec2_tags`, `keyed_groups`, and filters depend on the installed `amazon.aws` collection version. Run `ansible-doc -t inventory amazon.aws.aws_ec2` to verify exact fields and values rather than copying old configs.
 
-## 9. Khi nào dùng refresh_inventory sau khi tạo instance?
+## 9. When to Use `refresh_inventory` After Creating an Instance?
 
-Thông thường, Ansible tải inventory lúc bắt đầu chạy. Khi một task trong Play 1 vừa tạo EC2 mới, dữ liệu ban đầu chưa chắc có host mới. Lệnh:
+Normally, Ansible loads inventory at startup. When a task in Play 1 creates a new EC2 instance, the initial data does not include the new host. The task:
 
 ```yaml
-- name: Làm mới các nguồn inventory để phát hiện EC2 mới
+- name: Refresh inventory sources to discover newly created EC2
   ansible.builtin.meta: refresh_inventory
 ```
 
-yêu cầu Ansible nạp lại nguồn inventory. Với `amazon.aws.aws_ec2`, nó kích hoạt quá trình đọc EC2 inventory lại theo cấu hình đang dùng. **Không có host mới nào được thêm vào chính Play 1 đang chạy**. Vì vậy vẫn cần Play 2 chọn nhóm nhận host sau khi refresh.
+tells Ansible to reload inventory sources. With `amazon.aws.aws_ec2`, this triggers re-querying EC2 inventory according to its config. **No new hosts are injected into the currently running Play 1.** Therefore, you still need Play 2 targeting the refreshed group.
 
-Ví dụ phiên bản dùng inventory plugin thay cho `add_host`:
+Example using the inventory plugin instead of `add_host`:
 
 ```yaml
 ---
-- name: Play 1 - Tạo resource và yêu cầu nạp lại inventory
+- name: Play 1 - Create resource and request inventory refresh
   hosts: localhost
   connection: local
   gather_facts: false
@@ -389,7 +389,7 @@ Ví dụ phiên bản dùng inventory plugin thay cho `add_host`:
     aws_region: ap-southeast-1
 
   tasks:
-    - name: Kiểm tra các biến AWS đầu vào
+    - name: Validate AWS input variables
       ansible.builtin.assert:
         that:
           - aws_ami_id | default('') | length > 0
@@ -398,7 +398,7 @@ Ví dụ phiên bản dùng inventory plugin thay cho `add_host`:
           - aws_instance_type | default('') | length > 0
           - aws_key_name | default('') | length > 0
 
-    - name: Đảm bảo EC2 lab đã được khởi động
+    - name: Ensure lab EC2 instance is started
       amazon.aws.ec2_instance:
         name: ansible-learning-web
         region: "{{ aws_region }}"
@@ -413,70 +413,70 @@ Ví dụ phiên bản dùng inventory plugin thay cho `add_host`:
           ManagedBy: ansible
           Environment: lab
 
-    - name: Tải lại inventory để cập nhật host và nhóm
+    - name: Reload inventory to update hosts and groups
       ansible.builtin.meta: refresh_inventory
 
-- name: Play 2 - Cấu hình nhóm EC2 phát hiện qua cloud tags
+- name: Play 2 - Configure EC2 group discovered via cloud tags
   hosts: env_lab
   gather_facts: false
 
   tasks:
-    - name: Đợi kết nối Ansible hoạt động trên từng host
+    - name: Wait for Ansible connection on each host
       ansible.builtin.wait_for_connection:
         timeout: 600
         sleep: 10
 
-    - name: Đọc hệ điều hành sau khi host sẵn sàng
+    - name: Gather OS facts once host is ready
       ansible.builtin.setup:
 ```
 
-Cách chạy mẫu yêu cầu file inventory động từ phần 8 và thông tin kết nối (đặc biệt SSH private key path) đã được cấu hình an toàn:
+Running this example requires the dynamic inventory file from section 8 and securely configured connection credentials (especially the SSH private key path):
 
 ```bash
 ansible-playbook -i inventories/lab.aws_ec2.yml \
   playbooks/03-ec2-refresh.yml
 ```
 
-Các biến `aws_ami_id`, `aws_subnet_id`, `aws_security_group_id`, `aws_instance_type`, `aws_key_name` phải được cung cấp qua nguồn biến được quản lý. Một file biến được Git review có thể chứa ID tài nguyên **không bí mật**; secret cấp qua IAM role/secret store. Bản inventory `compose.ansible_user` đang giả định AMI Ubuntu. Nếu không có SSH key tương ứng, Play 2 sẽ không kết nối được dù host đã được tìm thấy.
+Variables `aws_ami_id`, `aws_subnet_id`, `aws_security_group_id`, `aws_instance_type`, and `aws_key_name` must come from a managed variable source. A Git-reviewed vars file can hold **non-secret** resource IDs; supply secrets via IAM roles/secret stores. The inventory's `compose.ansible_user` assumes an Ubuntu AMI. Without the matching SSH key, Play 2 will fail to connect even after discovering the host.
 
-Hai giới hạn thực tế:
+Two practical limitations:
 
-1. **Cloud có độ trễ nhất quán dữ liệu:** EC2 có thể đã tồn tại nhưng API inventory chưa nhìn thấy tag/trạng thái mong đợi ngay lập tức. `refresh_inventory` là một lần tải lại, không phải cơ chế retry vô hạn; nên đặt retry ở bước quan sát cloud hoặc dùng `add_host` với IP vừa trả về nếu cần cấu hình ngay.
-2. **Inventory cache:** khi inventory script/plugin hoặc proxy có cache, dữ liệu có thể vẫn cũ. Kiểm tra `cache`, cache plugin, TTL và kết quả `ansible-inventory`. Không giả định `refresh_inventory` tự xóa mọi cache của hệ thống ngoài Ansible.
+1. **Cloud eventual consistency:** an EC2 instance may exist before inventory APIs reflect expected tags/state immediately. `refresh_inventory` reloads once, not in an infinite retry loop; place retries on cloud observation tasks or use `add_host` with the returned IP if immediate configuration is required.
+2. **Inventory cache:** when inventory scripts/plugins or proxies cache data, results can still be stale. Check `cache`, cache plugins, TTLs, and `ansible-inventory` output. Do not assume `refresh_inventory` clears every external cache.
 
-Chỉ nên chọn mô hình này khi inventory plugin đã là nguồn host chính thức. Nếu bạn vừa tạo **một** instance và đã có IP trả về, `add_host` thường đơn giản hơn cho vòng chạy hiện tại.
+Use this pattern only when the inventory plugin is already the authoritative host source. If you just created **one** instance and already have its IP, `add_host` is usually simpler for the current run.
 
-## 10. Chọn đúng cơ chế: add_host, refresh_inventory hay delegate_to?
+## 10. Choosing the Right Mechanism: `add_host`, `refresh_inventory`, or `delegate_to`?
 
-| Yêu cầu cụ thể | Hướng xử lý phù hợp | Vì sao? |
+| Specific Requirement | Suitable Approach | Why? |
 | --- | --- | --- |
-| Vừa tạo một VM, đã có địa chỉ và cần chạy role ngay | `add_host` vào nhóm tạm rồi chuyển Play 2. | Không phụ thuộc việc plugin inventory cập nhật tức thì. |
-| Mỗi lần chạy phát hiện tất cả instance từ tag/cloud API | Dynamic inventory plugin. | Ít phải duy trì file host tĩnh, thuận tiện cho fleet đàn hồi. |
-| Play đang tạo nhiều VM, muốn cloud API trả lại danh sách mới | `meta: refresh_inventory` rồi dùng Play 2. | Nạp lại inventory source đã cấu hình. |
-| Cần kiểm tra một endpoint bên ngoài từ controller nhưng không cần quản lý host | `delegate_to: localhost` với `uri`/`wait_for`. | Không cần thêm endpoint vào inventory host. |
-| Docker container chỉ phục vụ HTTP trên cùng host | Quản lý qua Docker daemon và probe HTTP. | Không cần SSH vào từng container; không cần `add_host`. |
-| Kubernetes Deployment/Pod được quản lý bằng API | Dùng `kubernetes.core.k8s` và readiness của cluster. | Pod không cần được biến thành Ansible host chỉ để khai báo resource. |
-| Cần quản lý container như một host có connection plugin riêng | Thiết kế inventory/connection của container cụ thể. | Chỉ phù hợp khi container có môi trường thực thi module và plugin hỗ trợ. |
+| Just created a VM, already have its address, need to run a role now | `add_host` into a temp group, then Play 2. | Does not depend on immediate inventory plugin propagation. |
+| Discover all instances each run from tags/cloud API | Dynamic inventory plugin. | Minimizes static host file maintenance; fits elastic fleets. |
+| Play creates multiple VMs, want cloud API to return the new list | `meta: refresh_inventory`, then Play 2. | Reloads configured inventory sources. |
+| Need to probe an external endpoint from controller without managing a host | `delegate_to: localhost` with `uri`/`wait_for`. | Avoids adding endpoints as inventory hosts. |
+| Docker container only serves HTTP on the same host | Manage via Docker daemon and HTTP probe. | No need to SSH into containers; no `add_host` needed. |
+| Kubernetes Deployment/Pod managed via API | Use `kubernetes.core.k8s` and cluster readiness. | Ephemeral Pods do not need to become Ansible hosts just to declare resources. |
+| Need to manage a container as a host with a dedicated connection plugin | Design container-specific inventory/connection. | Appropriate only when the container has a supported module runtime and connection plugin. |
 
-**Phạm vi play và `--limit`:** `add_host` không vượt được `--limit`; kể cả nhóm động đã được refresh, play hiện tại vẫn giữ danh sách host của nó. Trong workflow tạo host rồi cấu hình host, hãy giới hạn **nguồn tài nguyên** bằng filter/tag và kiểm tra play targeting. Tránh chỉ truyền `--limit localhost` rồi kỳ vọng Play 2 xử lý instance mới.
+**Play scope and `--limit`:** `add_host` cannot bypass `--limit`; even after refreshing dynamic groups, the current play retains its original host list. In create-then-configure workflows, constrain **resource sources** via filters/tags and verify play targeting. Avoid passing `--limit localhost` and expecting Play 2 to process newly created instances.
 
-**Không viết lại file inventory tĩnh trong mỗi lần tạo resource** nếu hệ thống đã có dynamic inventory. Việc ghi file tĩnh từ kết quả API dễ gây race condition giữa các pipeline, dẫn đến host cũ và IP không còn đúng. Khi cần quản lý tồn tại bền vững hoặc quyền ownership, hãy cập nhật nguồn thông tin chính thức (tag, CMDB, inventory plugin), không coi `add_host` là database.
+**Do not rewrite static inventory files on every resource creation** if dynamic inventory already exists. Writing static files from API outputs invites pipeline race conditions, resulting in stale hosts and wrong IPs. For persistent records or ownership tracking, update the authoritative source (tags, CMDB, inventory plugin) rather than treating `add_host` as a database.
 
-## 11. Docker: tạo container và chờ HTTP sẵn sàng
+## 11. Docker: Create a Container and Wait for HTTP Readiness
 
-Docker minh họa rõ sự khác biệt giữa **container running** và **application ready**. Collection `community.docker` hỗ trợ `community.docker.docker_container` để khai báo trạng thái container. Ví dụ này chạy trên controller **có Docker daemon hợp lệ tại localhost** (Docker Desktop/Engine hoặc môi trường CI được phê duyệt) và Docker socket truy cập được. Nó có thể pull image và sử dụng một cổng local, vì vậy cần tránh xung đột cổng hiện có.
+Docker clearly illustrates the gap between **container running** and **application ready**. Collection `community.docker` provides `community.docker.docker_container` to declare container state. This example runs on a controller **with a valid Docker daemon at localhost** (Docker Desktop/Engine or an approved CI environment) and an accessible Docker socket. It may pull an image and bind a local port, so avoid port conflicts.
 
-Tạo `playbooks/04-docker-web.yml`:
+Create `playbooks/04-docker-web.yml`:
 
 ```yaml
 ---
-- name: Chạy website HTTP trong container Docker cho bài lab
+- name: Run HTTP website in a Docker container for lab
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Đảm bảo container Nginx đang chạy
+    - name: Ensure Nginx container is running
       community.docker.docker_container:
         name: ansible-learning-web
         image: nginx:stable-alpine
@@ -484,14 +484,14 @@ Tạo `playbooks/04-docker-web.yml`:
         ports:
           - "127.0.0.1:18080:80"
 
-    - name: Đợi cổng HTTP lắng nghe trên host Docker
+    - name: Wait for HTTP port listening on Docker host
       ansible.builtin.wait_for:
         host: 127.0.0.1
         port: 18080
         delay: 2
         timeout: 120
 
-    - name: Đợi Nginx trả mã HTTP 200
+    - name: Wait for Nginx to return HTTP 200
       ansible.builtin.uri:
         url: http://127.0.0.1:18080/
         status_code: 200
@@ -502,43 +502,43 @@ Tạo `playbooks/04-docker-web.yml`:
       until: nginx_response.status | default(0) == 200
 ```
 
-`docker_container` với `state: started` chỉ đảm bảo container tồn tại và đã được khởi động theo Docker daemon. Task `wait_for` kiểm tra port 18080 trên **máy chạy task**; `uri` kiểm tra HTTP endpoint thật. Nếu Nginx lỗi cấu hình và container thoát ngay, bước probe thất bại thay vì Ansible báo thành công giả.
+`docker_container` with `state: started` only ensures the container exists and was started by the Docker daemon. `wait_for` verifies port 18080 on the **task execution host**; `uri` tests the actual HTTP endpoint. If Nginx fails configuration and exits immediately, the probe catches the failure rather than letting Ansible report a false success.
 
-Chạy trên lab có Docker:
+Run in a lab with Docker:
 
 ```bash
 ansible-playbook -i localhost, playbooks/04-docker-web.yml
 
-# Kiểm tra thủ công nếu có Docker CLI trên controller.
+# Manual check if Docker CLI is present on controller.
 docker ps --filter name=ansible-learning-web
 curl -I http://127.0.0.1:18080/
 ```
 
-Nếu Docker daemon chạy trên **máy khác**, bạn cần thiết lập Docker API/TLS hoặc quản lý host daemon qua Ansible đúng phạm vi, rồi sửa địa chỉ trong probe tương ứng. Không thể dùng `localhost:18080` trên controller để kiểm tra cổng của remote Docker host trừ khi đã cấu hình tunneling/port forwarding phù hợp.
+If the Docker daemon runs on **another machine**, configure Docker API/TLS or manage the daemon host appropriately via Ansible, and adjust the probe address accordingly. You cannot probe `localhost:18080` on the controller to check a remote Docker host's port unless tunneling/port forwarding is set up.
 
-**Healthcheck của Docker:** nếu image khai báo `HEALTHCHECK`, một số phiên bản `community.docker.docker_container` hỗ trợ `state: healthy` và `healthy_wait_timeout` để đợi Docker báo `healthy`. Image không có healthcheck thì không nên dựa vào trạng thái này; có thể khai báo healthcheck đúng hoặc probe ứng dụng bằng `uri` như ví dụ.
+**Docker healthchecks:** if an image declares `HEALTHCHECK`, some `community.docker.docker_container` versions support `state: healthy` and `healthy_wait_timeout` to wait until Docker reports `healthy`. Images lacking a healthcheck cannot rely on that state; define a proper healthcheck or probe the app via `uri` as shown.
 
-**Tính tái lập của image:** tag `stable-alpine` phù hợp minh họa nhưng có thể trỏ tới image mới theo thời gian; production nên pin phiên bản/digest được duyệt. Một thay đổi cấu hình container có thể buộc Docker tái tạo container, gây mất dữ liệu nếu dữ liệu không nằm trên volume bền vững. Luôn xác định rõ volume, port, restart policy và quy trình rollout trước khi áp dụng cho dịch vụ thật.
+**Image reproducibility:** the `stable-alpine` tag works for illustration yet can point to newer images over time; production should pin approved versions/digests. Changing container configuration can force Docker to recreate the container, losing data unless stored on persistent volumes. Always define volumes, ports, restart policies, and rollout procedures before running real services.
 
-**Không có bước thêm container vào inventory ở ví dụ này.** Ta quản lý container bằng API, không SSH vào nó. Đưa mỗi container vào inventory Ansible chỉ hợp lý khi thật sự cần chạy task **bên trong** và có connection plugin/phụ thuộc tương thích.
+**There is no step adding the container to inventory in this example.** We manage the container via API, not SSH. Adding individual containers to Ansible inventory makes sense only when tasks genuinely need to run **inside** them with a compatible connection plugin and dependencies.
 
-## 12. Kubernetes: dùng readiness của tài nguyên thay vì chờ SSH vào Pod
+## 12. Kubernetes: Use Resource Readiness Instead of Waiting to SSH into Pods
 
-Trong Kubernetes, workflow chuẩn thường dùng **Kubernetes API** để khai báo Deployment, Service, ConfigMap, v.v. Ansible không cần tạo một inventory host cho từng Pod có vòng đời ngắn. Collection `kubernetes.core` có module `kubernetes.core.k8s`, hỗ trợ `wait: true` cho những loại resource nhất định (ví dụ Deployment, DaemonSet, Pod khi `state: present`).
+In Kubernetes, standard workflows use the **Kubernetes API** to declare Deployments, Services, ConfigMaps, etc. Ansible does not need an inventory host for every short-lived Pod. Collection `kubernetes.core` includes `kubernetes.core.k8s`, supporting `wait: true` for specific resource kinds (such as Deployment, DaemonSet, and Pod when `state: present`).
 
-Ví dụ giả định đã có cluster/kubeconfig, namespace `lab` được tạo trước, quyền RBAC cho phép tạo/cập nhật Deployment trong namespace đó và cluster có thể pull image:
+Example assuming an existing cluster/kubeconfig, pre-created `lab` namespace, RBAC allowing create/update on Deployments in that namespace, and image pull capability:
 
 `playbooks/05-k8s-deployment.yml`:
 
 ```yaml
 ---
-- name: Tạo Deployment và đợi controller Kubernetes báo khả dụng
+- name: Create Deployment and wait for Kubernetes controller readiness
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Đảm bảo Deployment Nginx tồn tại và đạt điều kiện chờ
+    - name: Ensure Nginx Deployment exists and meets wait condition
       kubernetes.core.k8s:
         state: present
         namespace: lab
@@ -566,23 +566,23 @@ Ví dụ giả định đã có cluster/kubeconfig, namespace `lab` được t�
         wait_timeout: 300
 ```
 
-Ở đây, `wait: true` khiến module chờ điều kiện mong muốn được Kubernetes báo cho Deployment theo cơ chế module hỗ trợ. Nếu API chỉ tiếp nhận resource nhưng Pod chưa chạy, task không đơn giản kết thúc ngay như khi không đặt `wait`. Tuy nhiên **Deployment Available chưa bảo đảm endpoint bên ngoài cluster truy cập được**: còn cần Service/Ingress, DNS/TLS và health probe ở góc nhìn người dùng nếu workflow yêu cầu.
+Here, `wait: true` makes the module wait for Kubernetes to report the Deployment condition supported by the module. If the API accepts the resource while Pods are not yet running, the task does not immediately finish as it would without `wait`. Still, **Deployment Available does not guarantee external cluster reachability**: Services/Ingresses, DNS/TLS, and user-facing health probes are also needed depending on the workflow.
 
-Với custom resource hoặc loại resource chưa có logic `wait` mặc định, sử dụng `wait_condition` theo kiểu condition thật của resource, hoặc đọc lại trạng thái bằng `kubernetes.core.k8s_info` rồi kiểm tra `status`. Không đặt một `wait_condition` chung cho mọi loại object; các condition khác nhau theo Kubernetes API và custom controller.
+For custom resources or kinds lacking built-in `wait` logic, specify `wait_condition` matching the resource's real status condition, or query state with `kubernetes.core.k8s_info` and assert `status`. Never apply a generic `wait_condition` blindly across all object kinds; condition types vary across Kubernetes APIs and custom controllers.
 
-Điều kiện readiness của ứng dụng thường cần probe **readinessProbe** ngay trong Pod spec nếu ứng dụng không sẵn sàng tức thời. Kubernetes sử dụng readinessProbe để quyết định endpoint nào đủ điều kiện nhận lưu lượng; Ansible chỉ nên coi việc apply thành công là một bước trong quy trình kiểm chứng.
+Application readiness typically requires a **`readinessProbe`** inside the Pod spec if the app does not become ready instantaneously. Kubernetes uses `readinessProbe` to decide which endpoints receive traffic; Ansible should treat successful apply as one verification step rather than the whole proof.
 
-## 13. Idempotency, check mode và chi phí provisioning
+## 13. Idempotency, Check Mode, and Provisioning Costs
 
-Playbook đáng tin cậy phải chạy lại được mà không tự tạo tài nguyên trùng lặp. Nhưng idempotency với cloud phức tạp hơn một lệnh `state: present` thông thường:
+Reliable playbooks must be re-runnable without duplicating resources. However, cloud idempotency goes beyond a simple `state: present`:
 
-- **Danh tính bền vững:** đặt tag/tên/ID nhất quán, scope theo account/region/subnet, kiểm soát filters. Một instance mới với tag gần giống instance cũ có thể không phải cùng tài nguyên.
-- **Desired state:** `state: started`, `state: present` hoặc `state: running` mang nghĩa khác nhau tùy module. Chẳng hạn `ec2_instance state: started` kết hợp kiểm tra EC2 khi `wait=true`; `docker_container state: started` chỉ xét trạng thái Docker.
-- **Tham số mutable/immutable:** đổi AMI, image, network hoặc volume có thể tạo resource mới/tái tạo container, ảnh hưởng dịch vụ và dữ liệu.
-- **Tái thử sau lỗi:** nếu API tạo thành công nhưng task sau thất bại, chạy lại phải tìm đúng resource vừa tạo thay vì tạo thêm bản mới.
-- **Nguồn sự thật:** với VM thường là cloud API/tags; với container là Docker API hoặc Kubernetes API; còn inventory là góc nhìn **để lựa chọn host**, không phải cơ sở dữ liệu lifecycle hoàn chỉnh.
+- **Stable identity:** use consistent tags/names/IDs, scope by account/region/subnet, and control filters. A new instance with tags resembling an old one might not represent the same resource.
+- **Desired state:** `state: started`, `state: present`, and `state: running` carry module-specific semantics. For instance, `ec2_instance state: started` includes EC2 status checks when `wait=true`, whereas `docker_container state: started` checks only Docker state.
+- **Mutable vs. immutable parameters:** changing AMIs, images, networks, or volumes can replace VMs or recreate containers, disrupting services and data.
+- **Retry after partial failure:** if API creation succeeds and a later task fails, re-running must locate the newly created resource rather than provisioning a duplicate.
+- **Source of truth:** for VMs this is typically cloud APIs/tags; for containers, the Docker or Kubernetes API; inventory is a **host-selection view**, not a complete lifecycle database.
 
-Các lệnh kiểm tra trước khi chạy thật:
+Pre-execution verification commands:
 
 ```bash
 ansible-playbook -i localhost, playbooks/01-local-inventory-demo.yml --syntax-check
@@ -592,127 +592,127 @@ ansible-inventory -i inventories/lab.aws_ec2.yml --graph
 ansible-playbook -i inventories/lab.aws_ec2.yml \
   playbooks/03-ec2-refresh.yml --syntax-check
 
-# Đánh giá thay đổi khi module và collection có hỗ trợ check mode.
+# Evaluate changes when modules and collections support check mode.
 ansible-playbook -i localhost, playbooks/04-docker-web.yml --check --diff
 ```
 
-**Giới hạn:** `--syntax-check` không chứng minh credentials hoặc API sẽ hoạt động; `--check` chỉ mô phỏng theo mức hỗ trợ của module. Provision task ở check mode có thể không tạo VM, vì vậy kết quả `register` có thể thiếu IP/ID cho các task `add_host` hoặc wait về sau. Bản thân `add_host` vẫn có thể thay đổi **inventory trong bộ nhớ** ở check mode; đừng coi run có check mode là chứng cứ của quy trình provision → connect chạy thật.
+**Limitations:** `--syntax-check` does not prove credentials or APIs will work; `--check` simulates only what each module supports. Provisioning tasks in check mode may not create VMs, leaving `register` outputs without IPs/IDs for subsequent `add_host` or wait tasks. `add_host` itself can still alter **in-memory inventory** in check mode; never treat a check-mode run as proof of a working provision → connect workflow.
 
-Trước một lượt chạy cloud thực, hãy thống nhất giới hạn chi phí/instance, kế hoạch dọn dẹp tài nguyên và người sở hữu. Đừng tự động `state: terminated` trên nhóm resource diện rộng khi chưa xác định chính xác instance ID và dữ liệu cần giữ lại.
+Before any real cloud run, agree on cost/instance limits, resource cleanup plans, and ownership. Never automate `state: terminated` across broad resource groups without confirming exact instance IDs and data retention needs.
 
-## 14. Quyền truy cập, mạng và secret ở từng tầng
+## 14. Access Control, Networking, and Secrets at Each Layer
 
-Một workflow provisioning có ít nhất ba lớp quyền khác nhau:
+A provisioning workflow spans at least three distinct permission layers:
 
-| Lớp | Danh tính/quyền cần có | Nguy cơ nếu cấu hình sai |
+| Layer | Required Identity/Permissions | Risks if Misconfigured |
 | --- | --- | --- |
-| **Cloud/API controller** | IAM role hoặc short-lived credentials đủ tạo/đọc EC2, Docker socket hoặc Kubernetes RBAC. | Có thể tạo/xóa tài nguyên ngoài phạm vi, lộ credential, phát sinh chi phí. |
-| **Transport đến managed host** | SSH key, WinRM/PSRP credential, bastion/VPN, host key/TLS. | Kết nối nhầm host, SSH mở quá rộng, bị từ chối hoặc bị giả mạo. |
-| **Tác vụ trên host/container** | User có quyền cần thiết, `become` hợp lệ, secret ứng dụng, ACL. | Task có thể thành công khi kết nối nhưng thất bại khi ghi file/cài service; secret bị log hoặc lộ trong image. |
+| **Cloud/API controller** | IAM role or short-lived credentials to create/read EC2, Docker socket, or Kubernetes RBAC. | Out-of-scope resource creation/deletion, credential leaks, unexpected costs. |
+| **Transport to managed host** | SSH keys, WinRM/PSRP credentials, bastion/VPN, host keys/TLS. | Connecting to wrong host, overly open SSH, refused connections, or spoofing. |
+| **Host/container tasks** | User with needed privileges, valid `become`, app secrets, ACLs. | Connection succeeds yet file/service tasks fail; secrets leak in logs or images. |
 
-Các thực hành cần áp dụng:
+Practices to enforce:
 
-1. Cấp **least privilege** cho IAM, Kubernetes RBAC, Docker API và tài khoản SSH. Chạy collection cần gì thì cấp đúng quyền đó.
-2. Dùng private subnet và kết nối quản trị đã phê duyệt; không mở SSH/WinRM từ internet chỉ để vượt qua lỗi wait.
-3. Kiểm chứng SSH host key hoặc TLS certificate trước khi chạy module; không tắt kiểm chứng để “chữa” lỗi.
-4. Đặt token/password trong Ansible Vault hoặc secret manager, không ghi thẳng vào inventory công khai; dùng `no_log: true` cho task có nguy cơ in bí mật.
-5. Kiểm tra cloud-init và quyền tài khoản đăng nhập được AMI cung cấp. SSH ready không có nghĩa `become` hay package manager sẵn sàng.
-6. Với container, cân nhắc quyền Docker socket, image digest, registry credentials, port mapping và volume. Với Kubernetes, cân nhắc namespace, service account, network policy và secrets.
-7. Lưu run ID, resource ID, tag sở hữu và kết quả health check vào log **không chứa secret** để điều tra hoặc bàn giao.
+1. Apply **least privilege** to IAM, Kubernetes RBAC, Docker API, and SSH accounts. Grant only what the collections require.
+2. Use private subnets and approved management paths; never open SSH/WinRM to the internet just to get past a wait failure.
+3. Verify SSH host keys or TLS certificates before running modules; never disable verification to "fix" errors.
+4. Store tokens/passwords in Ansible Vault or a secret manager, never plaintext in public inventories; set `no_log: true` on tasks that might leak secrets.
+5. Check cloud-init and login permissions provided by the AMI. SSH readiness does not mean `become` or the package manager is ready.
+6. For containers, evaluate Docker socket privileges, image digests, registry credentials, port mappings, and volumes. For Kubernetes, evaluate namespaces, service accounts, network policies, and secrets.
+7. Record run IDs, resource IDs, ownership tags, and health check results in **secret-free** logs for investigation or handoff.
 
-## 15. Lỗi thường gặp và cách tìm nguyên nhân
+## 15. Common Errors and Root-Cause Analysis
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Remediation |
 | --- | --- | --- |
-| `ec2_instance` báo tạo xong nhưng Play 2 không có host | Chưa có `add_host`, inventory chưa refresh, nhóm `hosts` sai hoặc `--limit` loại host. | Kiểm tra nhóm trong memory/dynamic inventory và đối chiếu play boundary. |
-| Host chưa xuất hiện sau `refresh_inventory` | Cloud API/tag chưa nhất quán, plugin bị cache hoặc filter không khớp. | Kiểm tra tag, region, IAM, `ansible-inventory --graph` và chính sách cache. |
-| `wait_for_connection` timeout dù EC2 `running` | SSH port/network, host key, user/key, Python hoặc cloud-init chưa sẵn sàng. | Kiểm tra từ controller, thứ tự network → auth → module; không tăng timeout vô hạn. |
-| `wait_for` báo không kết nối cổng | Kiểm tra từ sai máy (host chưa reachable) hoặc port/firewall không mở. | Đặt `delegate_to: localhost` khi kiểm tra từ controller; kiểm tra địa chỉ/tuyến mạng. |
-| TCP 22 mở nhưng `ping` Ansible thất bại | Authentication, khóa host, Python, shell hoặc quyền truy cập. | Dùng `wait_for_connection` và log ở mức phù hợp; xử lý host key/credential đúng cách. |
-| Docker container `started` nhưng web không trả HTTP | Ứng dụng đang khởi động hoặc crash, port map sai, image không có endpoint. | Xem Docker status/log, probe `uri` từ đúng network namespace, xem healthcheck. |
-| `k8s` apply thành công nhưng Deployment chưa Ready | Image pull lỗi, resource limit, thiếu Secret/ConfigMap hoặc readinessProbe. | Đọc Deployment/Pod status và events; kiểm tra `wait_timeout` và probe. |
-| Chạy lại tạo nhiều instance mới | Bộ lọc/name/tag không ổn định, tham số tạo thay đổi hoặc không chọn đúng resource cũ. | Định nghĩa danh tính/ID và chính sách idempotency theo module/provider. |
-| Role chạy nhầm staging/production | Inventory plugin filter quá rộng, host ở nhiều nhóm hoặc `--limit` sai. | Áp tag môi trường, kiểm tra graph/hostvars, dùng tài khoản IAM tách biệt. |
-| Cấu hình chạy được ở lab nhưng CI thất bại | SDK khác phiên bản, IAM thiếu, không có đường mạng private subnet hoặc cache khác. | Khóa phiên bản collection, kiểm tra identity/region, chạy cùng môi trường controller. |
-| Kết quả `--check` khác chạy thật | Module không thể dự đoán IP hoặc readiness nếu resource chưa được tạo. | Kiểm thử trên sandbox thực, đánh giá chi phí và giới hạn phạm vi, không suy luận quá check mode. |
+| `ec2_instance` succeeded but Play 2 has no hosts | Missing `add_host`, unrefreshed inventory, wrong `hosts` group, or `--limit` excluded host. | Check in-memory/dynamic inventory groups and play boundaries. |
+| Host missing after `refresh_inventory` | Cloud API/tag propagation lag, cached plugin, or mismatched filters. | Check tags, region, IAM, `ansible-inventory --graph`, and cache policy. |
+| `wait_for_connection` times out even though EC2 is `running` | SSH port/network, host key, user/key, Python, or cloud-init not ready. | Check from controller in order: network → auth → module; do not extend timeouts indefinitely. |
+| `wait_for` fails to connect to port | Checked from wrong machine (unreachable host) or port/firewall closed. | Set `delegate_to: localhost` when probing from controller; verify address/routing. |
+| TCP 22 open yet Ansible `ping` fails | Authentication, host keys, Python, shell, or permissions. | Use `wait_for_connection` with appropriate logging; fix host keys/credentials properly. |
+| Docker container `started` but web fails to serve HTTP | App still starting or crashing, wrong port map, or image lacks endpoint. | Inspect Docker status/logs, probe `uri` from right network namespace, check healthcheck. |
+| `k8s` apply succeeded but Deployment not Ready | Image pull error, resource limits, missing Secret/ConfigMap, or readinessProbe. | Inspect Deployment/Pod status and events; verify `wait_timeout` and probes. |
+| Re-running creates extra duplicate instances | Unstable filters/name/tags, changed creation parameters, or failing to match existing resource. | Define stable resource identity/IDs and module/provider idempotency rules. |
+| Role runs against wrong staging/production hosts | Overly broad inventory plugin filters, host in multiple groups, or wrong `--limit`. | Enforce environment tags, verify graph/hostvars, and separate IAM accounts. |
+| Works in lab, fails in CI | Different SDK versions, missing IAM, no private subnet route, or different cache. | Pin collection versions, check identity/region, run in identical controller environment. |
+| `--check` results differ from real run | Module cannot predict IPs or readiness for uncreated resources. | Test in a real sandbox, track costs and scope, never over-extrapolate check mode. |
 
-Khi một bước chờ thất bại, đừng tự động bỏ qua để đi tiếp. Cần phân biệt **provider lỗi**, **network chưa sẵn sàng**, **connection plugin lỗi**, hay **application unhealthy** vì mỗi tầng có hướng khắc phục và người sở hữu khác nhau.
+When a wait step fails, do not silently skip ahead. Distinguish **provider failure**, **network unready**, **connection plugin error**, and **unhealthy application**, since each layer has a different fix and owner.
 
-## 16. Quy trình vận hành nhiều máy sau khi resource sẵn sàng
+## 16. Multi-Host Operations After Resources Are Ready
 
-Khi mới bắt đầu, việc thêm một VM rồi cài một package có thể đủ cho bài lab. Trên fleet nhiều máy, nên thiết kế quy trình có kiểm soát:
+While provisioning one VM and installing one package suffices for an early lab, multi-host fleets call for a controlled workflow:
 
-1. **Định danh resource:** tag môi trường, workload, owner, cloud account và region. Đảm bảo IAM và network scope đúng.
-2. **Provision theo lượng đã duyệt:** tạo resource theo desired state, giữ ID để truy vết, tránh dùng danh sách host tự viết không cập nhật.
-3. **Đợi và kiểm chứng:** chờ provider, kết nối Ansible, cloud-init và các dependency; lỗi nào vượt timeout phải được báo rõ.
-4. **Cấu hình theo nhóm:** dùng role và biến theo inventory, giới hạn `serial`, canary hoặc nhóm nhỏ phù hợp với HA/quorum.
-5. **Health check:** probe dịch vụ từ vị trí có ý nghĩa (host, controller, load balancer hoặc client). Trạng thái transport sẵn sàng chỉ là một phần.
-6. **Cập nhật dữ liệu sở hữu:** ghi resource ID, inventory group, phiên bản playbook/role, runbook và người chịu trách nhiệm.
-7. **Dọn dẹp có kiểm soát:** khi resource không còn cần, theo chính sách retention/backup và phê duyệt tương ứng; không gom việc terminate toàn bộ vào workflow cấu hình thông thường.
+1. **Tag resources:** environment, workload, owner, cloud account, and region. Confirm IAM and network scope.
+2. **Provision approved counts:** create resources per desired state, keep IDs for traceability, and avoid stale hand-edited host lists.
+3. **Wait and verify:** wait for provider, Ansible connectivity, cloud-init, and dependencies; surface timeouts explicitly.
+4. **Configure by group:** apply roles and inventory vars, bound concurrency with `serial`, canary hosts, or small batches matching HA/quorum needs.
+5. **Health check:** probe services from meaningful vantage points (host, controller, load balancer, or client). Transport readiness is only part of the picture.
+6. **Update ownership records:** log resource IDs, inventory groups, playbook/role versions, runbooks, and owners.
+7. **Controlled cleanup:** when resources are no longer needed, follow retention/backup policies and approvals; never bundle full teardown into routine configuration workflows.
 
-Trên các host đã tồn tại, có thể áp dụng cấu hình theo lô:
+On existing hosts, apply configuration in batches:
 
 ```yaml
 ---
-- name: Cấu hình fleet sau khi inventory đã được cập nhật
+- name: Configure fleet after inventory is updated
   hosts: env_lab
   gather_facts: false
   serial: 1
   any_errors_fatal: true
 
   tasks:
-    - name: Đợi từng host sẵn sàng cho Ansible
+    - name: Wait for each host to be ready for Ansible
       ansible.builtin.wait_for_connection:
         timeout: 600
         sleep: 10
 
-    - name: Thu thập facts sau kết nối
+    - name: Gather facts after connection
       ansible.builtin.setup:
 
-    - name: Kiểm tra chỉ nhắm đến môi trường lab
+    - name: Verify only lab environment is targeted
       ansible.builtin.assert:
         that:
           - "'env_lab' in group_names"
-        fail_msg: "Host này không thuộc nhóm lab đã duyệt."
+        fail_msg: "This host does not belong to the approved lab group."
 ```
 
-`serial: 1` giới hạn một host mỗi lô; `any_errors_fatal: true` giúp dừng rollout tiếp theo khi gặp lỗi không được xử lý. Hai tùy chọn này **không hoàn tác** các host đã cập nhật, nên cần thêm backup, rollback/replace và health check tùy workload.
+`serial: 1` limits execution to one host per batch; `any_errors_fatal: true` halts subsequent batches on unhandled errors. Neither option **rolls back** already updated hosts, so pair them with backups, rollback/replace workflows, and workload health checks.
 
-## 17. Bài thực hành có hướng dẫn
+## 17. Guided Practice Exercises
 
-**Bài A – Inventory trong bộ nhớ.** Chạy `01-local-inventory-demo.yml`. Ghi nhận kết quả Play 1 và Play 2, sau đó thử `--limit localhost` và giải thích vì sao Play 2 không chạy. Tại sao `add_host` không làm host trở thành mục tiêu ngay trong Play 1?
+**Exercise A – In-memory inventory.** Run `01-local-inventory-demo.yml`. Record Play 1 and Play 2 outcomes, then retry with `--limit localhost` and explain why Play 2 does not run. Why does `add_host` not make the host a target inside Play 1 itself?
 
-**Bài B – Phân loại các mức độ sẵn sàng.** Với một VM mới, thiết kế bốn kiểm tra: provider state, port 22, `wait_for_connection` và HTTP health endpoint. Cho biết lỗi ở tầng nào thì cần liên hệ đội cloud, mạng, hệ điều hành hay ứng dụng.
+**Exercise B – Classify readiness levels.** For a new VM, design four checks: provider state, port 22, `wait_for_connection`, and HTTP health endpoint. Identify whether failures at each layer point to the cloud, network, OS, or application team.
 
-**Bài C – Dynamic inventory.** Dùng một tài khoản AWS lab được cấp phép `DescribeInstances`. Gắn tag `ManagedBy=ansible`, `Environment=lab` cho instance mẫu; chạy `ansible-inventory --graph` bằng file `lab.aws_ec2.yml`. Đánh giá điều gì xảy ra khi tag đổi, instance stopped hoặc `cache` được bật. Không cần tạo thêm EC2 nếu chỉ học cách khám phá.
+**Exercise C – Dynamic inventory.** Use a lab AWS account authorized for `DescribeInstances`. Tag a sample instance `ManagedBy=ansible`, `Environment=lab`; run `ansible-inventory --graph` against `lab.aws_ec2.yml`. Evaluate what happens when tags change, the instance stops, or `cache` is enabled. No new EC2 creation is needed if practicing discovery only.
 
-**Bài D – add_host và refresh_inventory.** Thiết kế hai workflow: (1) cấu hình ngay instance vừa được tạo qua kết quả module, (2) tìm lại toàn bộ instance lab qua inventory plugin. Nêu vì sao mỗi workflow chọn `add_host` hoặc `refresh_inventory`, và vì sao đều cần Play 2.
+**Exercise D – `add_host` vs. `refresh_inventory`.** Design two workflows: (1) configure a freshly created instance immediately from module output, (2) rediscover all lab instances via an inventory plugin. Explain why each selects `add_host` or `refresh_inventory`, and why both require Play 2.
 
-**Bài E – Docker readiness.** Trên host Docker lab, chạy `04-docker-web.yml` và ghi thời gian cho ba thời điểm: container được báo started, cổng 18080 mở, HTTP trả 200. Thử dừng service trong container thử nghiệm để quan sát probe lỗi. Khôi phục lab sau khi học xong.
+**Exercise E – Docker readiness.** On a lab Docker host, run `04-docker-web.yml` and record timestamps for three milestones: container reported started, port 18080 open, HTTP returning 200. Stop the service inside the test container to watch the probe fail. Restore the lab afterward.
 
-**Bài F – Kubernetes Deployment.** Dùng cluster lab có namespace `lab` và RBAC phù hợp, áp dụng `05-k8s-deployment.yml`. Quan sát trạng thái Deployment/Pod trước và sau `wait`. Vì sao Deployment Available vẫn chưa chứng minh URL bên ngoài hoạt động?
+**Exercise F – Kubernetes Deployment.** Using a lab cluster with namespace `lab` and proper RBAC, apply `05-k8s-deployment.yml`. Observe Deployment/Pod state before and after `wait`. Why does Deployment Available still not prove an external URL works?
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. `ec2_instance wait: true`, `wait_for`, `wait_for_connection` và `uri` kiểm tra những điều kiện khác nhau thế nào?
-2. Tại sao `add_host` không được xem là cách ghi inventory bền vững?
-3. Khi nào nên dùng `refresh_inventory` và vì sao cache của inventory plugin có thể ảnh hưởng?
-4. Vì sao chạy `--limit localhost` có thể ngăn Play 2 chọn host vừa tạo?
-5. Một Docker container đang `running` có cần được thêm vào inventory Ansible không?
-6. Kubernetes `wait: true` có tự đảm bảo Ingress và DNS phục vụ người dùng không?
-7. Cần những điều kiện nào để controller SSH vào private IP của EC2?
-8. Vì sao idempotency trên cloud phải gắn với danh tính resource thay vì chỉ kiểm tra `changed` của task?
+1. How do `ec2_instance wait: true`, `wait_for`, `wait_for_connection`, and `uri` test different conditions?
+2. Why is `add_host` not considered persistent inventory storage?
+3. When should you use `refresh_inventory`, and how can inventory plugin caching affect it?
+4. Why can passing `--limit localhost` prevent Play 2 from targeting a newly created host?
+5. Does a `running` Docker container always need to be added to Ansible inventory?
+6. Does Kubernetes `wait: true` automatically guarantee Ingress and DNS serve users?
+7. What prerequisites are needed for the controller to SSH to an EC2 private IP?
+8. Why must cloud idempotency tie to resource identity rather than only checking task `changed` status?
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Ansible – `ansible.builtin.add_host`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/add_host_module.html): thêm host vào inventory trong bộ nhớ và phạm vi `--limit`.
-- [Ansible – `ansible.builtin.meta`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/meta_module.html): `refresh_inventory`, hành vi khi reload và giới hạn play hiện tại.
-- [Ansible – `ansible.builtin.wait_for`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_module.html): chờ port, file hoặc điều kiện trên host thực thi.
-- [Ansible – `ansible.builtin.wait_for_connection`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_connection_module.html): đợi kết nối Ansible và module kiểm tra end-to-end.
-- [Ansible – `amazon.aws.ec2_instance`](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/ec2_instance_module.html): khai báo EC2 instance, `state`, `wait` và kết quả trả về.
-- [Ansible – `amazon.aws.aws_ec2` inventory](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/aws_ec2_inventory.html): lọc instance, `compose`, `keyed_groups`, cache và yêu cầu tên file.
-- [Ansible – `community.docker.docker_container`](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_container_module.html): trạng thái container, khả năng healthcheck và rủi ro recreate.
-- [Ansible – `kubernetes.core.k8s`](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_module.html): quản lý resource Kubernetes, `wait` và `wait_condition`.
-- [Ansible – `kubernetes.core.k8s_info`](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_info_module.html): đọc thông tin đối tượng để kiểm tra điều kiện thực tế.
+- [Ansible – `ansible.builtin.add_host`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/add_host_module.html): adding hosts to in-memory inventory and `--limit` scope.
+- [Ansible – `ansible.builtin.meta`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/meta_module.html): `refresh_inventory`, reload behavior, and current-play boundaries.
+- [Ansible – `ansible.builtin.wait_for`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_module.html): waiting for ports, files, or conditions on the execution host.
+- [Ansible – `ansible.builtin.wait_for_connection`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/wait_for_connection_module.html): waiting for Ansible connectivity and end-to-end module checks.
+- [Ansible – `amazon.aws.ec2_instance`](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/ec2_instance_module.html): declaring EC2 instances, `state`, `wait`, and return values.
+- [Ansible – `amazon.aws.aws_ec2` inventory](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/aws_ec2_inventory.html): filtering instances, `compose`, `keyed_groups`, caching, and filename rules.
+- [Ansible – `community.docker.docker_container`](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_container_module.html): container states, healthcheck options, and recreate risks.
+- [Ansible – `kubernetes.core.k8s`](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_module.html): managing Kubernetes resources, `wait`, and `wait_condition`.
+- [Ansible – `kubernetes.core.k8s_info`](https://docs.ansible.com/projects/ansible/latest/collections/kubernetes/core/k8s_info_module.html): querying objects to verify actual conditions.
 
-**Ghi nhớ:** Trong cloud và container, **tạo tài nguyên**, **kết nối được** và **ứng dụng sẵn sàng** là ba kết quả khác nhau. Hãy mô tả điều kiện chờ cụ thể cho từng tầng; dùng `add_host` để nhắm vào host vừa tạo trong lần chạy, hoặc dynamic inventory và `refresh_inventory` để phát hiện từ API, rồi chuyển sang play kế tiếp khi cần cấu hình host mới.
+**Key takeaway:** In cloud and containers, **creating a resource**, **establishing connectivity**, and **application readiness** are three distinct outcomes. Define explicit wait conditions for each layer; use `add_host` to target a freshly created host within the same run, or dynamic inventory and `refresh_inventory` to discover from APIs, then transition to a subsequent play whenever configuring newly provisioned hosts.

@@ -1,47 +1,47 @@
-# Đánh giá SIMPLE, REUSE và BATCH bằng phép đo phù hợp
+# Evaluating SIMPLE, REUSE, and BATCH With Appropriate Measurements
 
-`ExecutorType` quyết định cách MyBatis tổ chức một phần công việc với JDBC statement. Nó không thay đổi nghiệp vụ của SQL, không tự làm một truy vấn thiếu chỉ mục nhanh hơn và không bảo đảm mọi driver có cùng hành vi tối ưu.
+`ExecutorType` determines how MyBatis organizes part of its work with JDBC statements. It does not change SQL business semantics, does not automatically make an unindexed query faster, and does not guarantee identical optimization behavior across all drivers.
 
-Trong chương **Hiệu năng** của module **MYBATIS**, bài học này so sánh `SIMPLE`, `REUSE` và `BATCH` theo đúng cơ chế, ranh giới giao dịch và thời điểm công việc thực sự diễn ra. Mục tiêu là chọn executor bằng phép đo phản ánh toàn bộ công việc, đặc biệt tránh kết luận sai từ các lời gọi batch chưa được flush.
+In the **Performance** chapter of the **MYBATIS** module, this lesson compares `SIMPLE`, `REUSE`, and `BATCH` according to their actual mechanics, transaction boundaries, and when work truly happens. The goal is to pick an executor using measurements that capture the full workload—especially avoiding false conclusions from unflushed batch calls.
 
-## 1. Ba executor giải quyết những việc gì?
+## 1. What Do the Three Executors Solve?
 
-| Executor | Cơ chế chính | Tình huống cần đánh giá |
+| Executor | Core Mechanism | Scenario Worth Evaluating |
 | --- | --- | --- |
-| `SIMPLE` | Chuẩn bị statement cho từng thao tác cần thực thi | Mặc định rõ ràng, workload hỗn hợp |
-| `REUSE` | Tái sử dụng statement theo SQL trong phạm vi executor | Nhiều lần thực thi cùng hình dạng SQL trong một session phù hợp |
-| `BATCH` | Gom thao tác ghi vào JDBC batch và thực thi khi flush | Nhiều thao tác ghi có thể tổ chức theo nhóm |
+| `SIMPLE` | Prepares a statement per operation needing execution | Clear default, mixed workloads |
+| `REUSE` | Reuses statements by SQL within executor scope | Repeated executions of identical SQL shapes in an appropriate session |
+| `BATCH` | Queues writes into JDBC batches and executes on flush | Many writes that can be organized into groups |
 
-Bảng mô tả đường thực thi khi cần JDBC. Cache có thể khiến một truy vấn không đi đến database; các lớp wrapper và cấu hình tích hợp cũng cần được xét khi đo.
+The table describes the execution path when JDBC is needed. Caching can prevent a query from hitting the database; wrapper layers and integration configurations must also be factored into measurements.
 
-Không đồng nhất ba cơ chế sau:
+Do not conflate these three distinct mechanisms:
 
-- MyBatis giữ lại một `Statement`/`PreparedStatement` để dùng lại.
-- Driver hoặc connection pool có statement cache riêng.
-- Server database giữ hoặc tái sử dụng kế hoạch thực thi.
+- MyBatis retaining a `Statement`/`PreparedStatement` for reuse.
+- A driver or connection pool maintaining its own statement cache.
+- A database server caching or reusing execution plans.
 
-Chúng có thể cùng tồn tại và ảnh hưởng kết quả, nhưng `ExecutorType.REUSE` không tự là một cache kế hoạch toàn hệ thống.
+They can coexist and influence results, yet `ExecutorType.REUSE` is not by itself a system-wide plan cache.
 
-## 2. SIMPLE: mốc cơ sở phải đo đúng
+## 2. SIMPLE: The Baseline That Must Be Measured Properly
 
-Với `SIMPLE`, mỗi thao tác cần thực thi tạo/chuẩn bị statement theo đường xử lý MyBatis, bind tham số, chạy và đóng tài nguyên statement theo vòng đời tương ứng.
+With `SIMPLE`, each operation needing execution creates/prepares a statement along MyBatis's path, binds parameters, executes, and closes statement resources per its lifecycle.
 
-Ưu điểm thực tế là hành vi dễ dự đoán. Với một lời gọi mapper ghi thông thường, công việc thực thi diễn ra trong lời gọi đó thay vì được gom chờ như batch.
+Its practical strength is predictable behavior. In a typical write mapper call, execution work happens inside that call rather than queuing for a later batch.
 
-Tuy nhiên, “mỗi thao tác chuẩn bị statement” không có nghĩa là server luôn phân tích và lập kế hoạch từ đầu theo cùng một chi phí. Driver, server-side prepare hoặc cache tầng khác có thể giảm một số công việc.
+However, “preparing a statement per operation” does not mean the server always parses and plans from scratch at identical cost. Drivers, server-side prepares, or lower-level caches may reduce part of that work.
 
-`SIMPLE` là baseline tốt vì giúp biết overhead nào có thể được giảm bằng reuse/batch. Nếu phần lớn thời gian nằm ở lock, I/O hoặc SQL đọc quá nhiều dữ liệu, đổi executor có thể chỉ tạo khác biệt nhỏ.
+`SIMPLE` is a solid baseline because it reveals how much overhead reuse or batching could actually remove. If most time goes to locks, I/O, or SQL reading too much data, switching executors may yield only a small difference.
 
-## 3. REUSE: hình dạng SQL và phạm vi session rất quan trọng
+## 3. REUSE: SQL Shape and Session Scope Matter Greatly
 
-`REUSE` giữ statement để dùng lại cho SQL tương ứng trong executor. Vì vậy, lợi ích phụ thuộc vào:
+`REUSE` retains statements to reuse for matching SQL inside the executor. Thus, its benefit depends on:
 
-- Cùng SQL xuất hiện nhiều lần.
-- Các lần thực thi nằm trong phạm vi executor/session còn tái sử dụng được.
-- Statement chưa bị đóng hoặc bị dọn ở ranh giới flush/giao dịch liên quan.
-- Driver/pool chưa tối ưu phần chi phí đó đến mức lợi ích còn lại rất nhỏ.
+- Identical SQL occurring repeatedly.
+- Executions falling within an executor/session scope where reuse remains valid.
+- Statements not already being closed or cleared at relevant flush/transaction boundaries.
+- The driver/pool not already optimizing away so much of that cost that little gain remains.
 
-Ví dụ cùng một SQL nhưng tham số khác:
+Example of identical SQL with differing parameters:
 
 ```sql
 UPDATE inventory
@@ -49,97 +49,97 @@ SET available = ?
 WHERE tenant_id = ? AND product_id = ?
 ```
 
-Hình dạng SQL ổn định thuận lợi cho reuse. Ngược lại, một mapper SQL động có thể sinh:
+A stable SQL shape favors reuse. By contrast, a dynamic SQL mapper might produce:
 
 ```sql
 UPDATE inventory SET available = ? WHERE product_id = ?
 ```
 
-và:
+and:
 
 ```sql
 UPDATE inventory SET available = ?, reserved = ? WHERE product_id = ?
 ```
 
-Đây là hai SQL khác nhau, dù cùng mapper id. Một `IN` với số placeholder thay đổi cũng tạo các hình dạng khác nhau.
+These are two different SQL strings despite sharing one mapper ID. An `IN` clause with varying placeholder counts also creates different shapes.
 
-Không chỉ đo số method mapper được gọi. Cần biết phân bố SQL cuối cùng và số lần mỗi hình dạng được thực thi trong một phạm vi session.
+Do not measure only how many mapper methods were called. Know the distribution of final SQL strings and how often each shape executes within a single session scope.
 
-### REUSE không sống qua mọi giao dịch tùy ý
+### REUSE Does Not Live Across Arbitrary Transactions
 
-Tài nguyên statement được dọn theo vòng đời executor và hoạt động flush/commit/rollback liên quan. Không giả định một statement được giữ mãi qua các session hoặc qua mọi lần commit.
+Statement resources are cleaned up according to executor lifecycle and related flush/commit/rollback operations. Never assume a statement stays alive indefinitely across sessions or across every commit.
 
-Trong ứng dụng Spring, session có thể gắn với giao dịch. Nếu mỗi lời gọi mapper ngoài giao dịch tạo một session ngắn riêng, `REUSE` có rất ít cơ hội tái sử dụng giữa các lời gọi đó. Đo một vòng lặp trong một session dài rồi suy ra lợi ích tương tự cho workload mỗi request một lời gọi là không hợp lý.
+In Spring applications, sessions may be bound to transactions. If each non-transactional mapper call opens a short standalone session, `REUSE` has very little chance to reuse statements across those calls. Measuring a loop inside one long session and extrapolating the same benefit to a one-call-per-request workload is invalid.
 
-## 4. BATCH: lời gọi mapper chưa phải hoàn tất thao tác ghi
+## 4. BATCH: A Mapper Call Is Not Yet a Completed Write
 
-Với `BATCH`, MyBatis bind tham số và đưa thao tác vào JDBC batch. Công việc gửi/thực thi batch được thực hiện ở thời điểm flush phù hợp.
-
-```text
-mapper.insert(a) -> đưa vào batch
-mapper.insert(b) -> đưa vào batch
-mapper.insert(c) -> đưa vào batch
-flushStatements() -> thực thi batch
-commit() -> hoàn tất giao dịch nếu thành công
-```
-
-Việc driver gửi dữ liệu và tối ưu batch cụ thể phụ thuộc implementation, cấu hình và loại câu lệnh. Không khẳng định mỗi batch luôn trở thành một SQL nhiều hàng hoặc đúng một lượt mạng.
-
-### Giá trị trả về của update chưa phải số hàng thực tế
-
-Một method mapper trả `int` trong executor batch có thể nhận giá trị đánh dấu nội bộ thay vì update count cuối cùng. Không cộng các giá trị trả về từ `insert()`/`update()` rồi báo số hàng đã ghi.
-
-Kết quả thực thi batch được quan sát sau flush qua `BatchResult` và update counts của JDBC. Các giá trị đặc biệt như `Statement.SUCCESS_NO_INFO` nghĩa là thực thi thành công nhưng không có số hàng cụ thể; `Statement.EXECUTE_FAILED` thể hiện phần tử thất bại khi driver trả về theo cơ chế tương ứng.
-
-Nếu driver ném `BatchUpdateException`, thông tin kết quả có thể chỉ phản ánh một phần batch. Không suy ra mọi lệnh sau đó đã chạy, hay những lệnh chạy trước đã commit.
-
-### Generated key thường chỉ sẵn sàng sau giai đoạn thực thi phù hợp
-
-Với generated key do JDBC trả về, việc gán key cho các đối tượng batch thường gắn với giai đoạn thực thi batch theo cấu hình key generator và khả năng driver. Không dùng id như thể nó chắc chắn đã có ngay sau mỗi `mapper.insert()`.
-
-Nếu nghiệp vụ cần key để tạo bản ghi con ngay, phải thiết kế rõ thứ tự flush, cơ chế sinh id hoặc chiến lược ghi. Đừng đưa code vốn phụ thuộc key tức thời sang `BATCH` mà không kiểm thử lại.
-
-## 5. Batch được nhóm theo SQL, statement và thứ tự
-
-Trong cơ chế batch mặc định của MyBatis, các thao tác liên tiếp phù hợp về SQL và mapped statement có thể được gom cùng nhóm. Việc xen kẽ statement khác hoặc thay đổi SQL động có thể tạo thêm nhóm.
-
-Ví dụ:
+With `BATCH`, MyBatis binds parameters and adds the operation to a JDBC batch. Sending and executing the batch occurs at the appropriate flush point.
 
 ```text
-A, A, A, A -> thuận lợi cho một nhóm liên tiếp
-A, B, A, B -> có thể bị chia thành nhiều nhóm
+mapper.insert(a) -> add to batch
+mapper.insert(b) -> add to batch
+mapper.insert(c) -> add to batch
+flushStatements() -> execute batch
+commit() -> finalize transaction if successful
 ```
 
-Cùng mapper id chưa đủ nếu SQL cuối thay đổi. Cùng chuỗi SQL từ hai mapped statement khác nhau cũng không nên được giả định luôn gộp thành một nhóm.
+How the driver transmits data and optimizes batches specifically depends on implementation, configuration, and statement type. Do not assert that every batch always turns into one multi-row SQL statement or strictly one network round trip.
 
-Tổ chức thao tác theo nhóm có thể cải thiện batch, nhưng đổi thứ tự có thể ảnh hưởng ràng buộc khóa ngoại, khóa dữ liệu, trigger và nghiệp vụ. Chỉ sắp lại khi các thao tác thực sự cho phép.
+### Update Return Values Are Not Yet Actual Row Counts
 
-Một query cần đi tới database trong executor batch có thể làm các thao tác ghi đang chờ được flush trước khi đọc. Không đặt SELECT vào giữa vòng lặp rồi vẫn giả định toàn bộ ghi được giữ lại đến cuối. Đồng thời, không khẳng định mọi lời gọi SELECT luôn tạo round trip hoặc luôn flush, vì cache và các lớp thực thi có thể tác động đường đi thực tế.
+A mapper method returning `int` under the batch executor may receive an internal sentinel value instead of the final update count. Never sum return values from `insert()`/`update()` and report them as rows written.
 
-## 6. Flush, commit và kích thước giao dịch là ba quyết định khác nhau
+Batch execution outcomes are observed post-flush via `BatchResult` and JDBC update counts. Special values such as `Statement.SUCCESS_NO_INFO` mean execution succeeded without a specific row count; `Statement.EXECUTE_FAILED` indicates a failed element when the driver reports it accordingly.
 
-- **Flush:** đưa batch đang chờ sang thực thi JDBC và lấy kết quả tương ứng.
-- **Commit:** xác nhận giao dịch.
-- **Chia giao dịch:** kết thúc giao dịch này rồi bắt đầu phạm vi độc lập khác.
+If the driver throws `BatchUpdateException`, result details may reflect only part of the batch. Do not assume all subsequent commands ran, or that prior commands committed.
 
-Flush mỗi 500 bản ghi không có nghĩa là commit mỗi 500 bản ghi. Các bản ghi đã flush vẫn có thể thuộc một giao dịch lớn chưa commit, tiếp tục giữ lock và sử dụng log giao dịch theo cơ chế database.
+### Generated Keys Are Usually Ready Only After the Appropriate Execution Phase
 
-Ngược lại, commit mỗi bản ghi làm thay đổi mạnh chi phí và tính nguyên tử. Không so sánh `SIMPLE` commit từng hàng với `BATCH` commit một lần cho cả tập rồi kết luận toàn bộ lợi ích do executor.
+For JDBC-returned generated keys, assigning keys to batch objects is typically tied to the batch execution phase per key-generator configuration and driver capabilities. Do not use an ID as though it were guaranteed present immediately after each `mapper.insert()`.
 
-Kích thước flush cần cân bằng:
+If business logic needs the key right away to insert child records, design flush ordering, ID generation, or write strategy explicitly. Never switch code that expects immediate keys over to `BATCH` without re-testing.
 
-| Nhóm quá nhỏ | Nhóm quá lớn |
+## 5. Batches Are Grouped by SQL, Statement, and Order
+
+In MyBatis's default batch mechanism, consecutive operations matching in SQL and mapped statement can be grouped together. Interleaving another statement or altering dynamic SQL can create extra groups.
+
+For example:
+
+```text
+A, A, A, A -> favors one consecutive group
+A, B, A, B -> can split into multiple groups
+```
+
+Having the same mapper ID is not enough if the final SQL changes. Identical SQL strings from two different mapped statements should also not be assumed to always merge into one group.
+
+Grouping operations can improve batching, yet reordering can affect foreign keys, locks, triggers, and business logic. Reorder only when operations genuinely permit it.
+
+A query that has to hit the database under a batch executor can cause pending writes to flush before reading. Do not put a SELECT in the middle of a loop and still assume all writes wait until the end. Equally, do not assert every SELECT call always incurs a round trip or always flushes, because caching and execution layers can affect the real path.
+
+## 6. Flush, Commit, and Transaction Size Are Three Separate Decisions
+
+- **Flush:** send pending batches to JDBC execution and retrieve corresponding results.
+- **Commit:** finalize the transaction.
+- **Chunk transactions:** finish one transaction and start another independent scope.
+
+Flushing every 500 records does not mean committing every 500 records. Flushed records can still belong to a large uncommitted transaction, continuing to hold locks and consume database transaction logs.
+
+Conversely, committing every record drastically alters cost and atomicity. Do not compare `SIMPLE` committing row by row against `BATCH` committing once for the entire set and credit all gains to the executor.
+
+Flush size must balance trade-offs:
+
+| Too Small a Group | Too Large a Group |
 | --- | --- |
-| Overhead execute batch thường xuyên | Giữ nhiều tham số/đối tượng trong bộ nhớ |
-| Khó khai thác lợi ích gom lệnh | Payload và chi phí driver lớn |
-| Có thể nhiều trao đổi hơn | Lỗi xuất hiện muộn, khó khoanh vùng hơn |
-| | Nguy cơ chạm giới hạn hoặc timeout |
+| Frequent batch execution overhead | Retains many parameters/objects in memory |
+| Harder to capture grouping gains | Large payloads and driver overhead |
+| Potentially more round trips | Errors surface late, harder to isolate |
+| | Risk of hitting limits or timeouts |
 
-Không có một kích thước phù hợp mọi driver, câu SQL và độ rộng dữ liệu. Ngoài số hàng, cần xét kích thước byte và số bind parameter của mỗi thao tác.
+No single size fits every driver, SQL statement, and row width. Beyond row counts, account for byte size and bind parameter count per operation.
 
-## 7. Ví dụ batch trong MyBatis thuần
+## 7. Batch Example in Plain MyBatis
 
-Ví dụ sau minh họa một giao dịch chứa nhiều lần flush. `InventoryUpdate` là đối tượng tham số; `InventoryMapper.updateAvailable` có SQL ổn định và không phụ thuộc kết quả ghi trước khi flush.
+The following example illustrates one transaction containing multiple flushes. `InventoryUpdate` is the parameter object; `InventoryMapper.updateAvailable` has stable SQL and does not depend on write outcomes before flushing.
 
 ```java
 import java.sql.Statement;
@@ -193,150 +193,150 @@ private static void verifyBatchResults(List<BatchResult> results) {
 }
 ```
 
-`sqlSessionFactory` là dependency của lớp. Mẫu dùng MyBatis thuần, không phải cách tự quản lý session bên trong một giao dịch MyBatis-Spring đã được quản lý sẵn.
+`sqlSessionFactory` is a class dependency. This pattern uses plain MyBatis, not manual session management inside an already Spring-managed MyBatis-Spring transaction.
 
-Hàm kiểm tra chỉ minh họa phát hiện dấu hiệu thất bại được trả về. Nó không chứng minh mỗi UPDATE đã tác động đúng một hàng. Nếu nghiệp vụ yêu cầu chính xác số hàng, cần xử lý cả update count bằng 0, giá trị thành công không có số lượng và khả năng driver cung cấp thông tin cần thiết.
+The helper illustrates detecting returned failure markers. It does not prove each UPDATE affected exactly one row. If business rules require exact row counts, also handle zero update counts, count-less success markers, and whether the driver supplies the required information.
 
-Driver cũng có thể ném lỗi ngay trong `flushStatements()` thay vì trả về một mảng chứa `EXECUTE_FAILED`. Khi lỗi, đọc chuỗi cause, `BatchUpdateException`, các next exception và thông tin nhóm batch.
+The driver may also throw immediately during `flushStatements()` rather than returning an array containing `EXECUTE_FAILED`. On error, inspect the cause chain, `BatchUpdateException`, chained next exceptions, and batch group details.
 
-Đóng session giúp giải phóng tài nguyên. Xử lý rollback trong ứng dụng thực tế cần bảo toàn lỗi gốc nếu chính thao tác rollback gặp lỗi; không dùng một lớp logging làm mất ngoại lệ thực thi ban đầu.
+Closing the session releases resources. Rollback handling in real applications must preserve the original failure if rollback itself fails; do not let a logging wrapper mask the original execution exception.
 
-## 8. Chọn executor trong Spring cần đúng ranh giới
+## 8. Choosing Executors in Spring Requires Proper Boundaries
 
-Với MyBatis-Spring, executor được lựa chọn qua cấu hình hoặc `SqlSessionTemplate`/factory phù hợp. Một template dành cho batch có thể có dạng:
+With MyBatis-Spring, the executor is selected via configuration or an appropriate `SqlSessionTemplate`/factory. A batch template can look like:
 
 ```java
 new SqlSessionTemplate(sqlSessionFactory, ExecutorType.BATCH)
 ```
 
-Đây là biểu thức cấu hình minh họa, chưa tự gắn các mapper vào template đó. Mapper dùng factory/template nào phải được cấu hình nhất quán.
+This is an illustrative configuration expression and does not by itself bind mappers to that template. Which factory/template a mapper uses must be configured consistently.
 
-Không đổi executor tùy ý giữa chừng trong một session đã gắn với giao dịch. MyBatis-Spring có ràng buộc về executor type của session đang tham gia giao dịch; một thao tác dùng template khác trong cùng phạm vi có thể bị từ chối nếu không tương thích.
+Do not switch executors mid-flight within a session already bound to a transaction. MyBatis-Spring enforces constraints on the executor type of a session participating in a transaction; calling a different template within the same scope may be rejected if incompatible.
 
-Nếu dùng giao dịch riêng cho batch, cần thiết kế rõ phạm vi, cách gọi qua Spring proxy và tính nguyên tử mong muốn. Chia một nghiệp vụ thành nhiều giao dịch chỉ để né ràng buộc executor có thể làm xuất hiện trạng thái commit một phần.
+If using a separate transaction for batching, explicitly design its scope, Spring proxy invocation, and desired atomicity. Splitting one business operation into multiple transactions just to dodge an executor constraint can introduce partial-commit states.
 
-Đo workload Spring bằng đúng cấu hình production dự kiến, gồm transaction manager, datasource, session lifecycle và mapper binding. Một benchmark `openSession()` thuần có thể giúp hiểu cơ chế nhưng không thay thế đánh giá đường chạy tích hợp.
+Measure Spring workloads with the expected production setup, including transaction manager, datasource, session lifecycle, and mapper bindings. A standalone `openSession()` benchmark helps understand mechanics, not replace integrated-path evaluation.
 
-## 9. Thiết kế phép đo công bằng
+## 9. Designing a Fair Comparison
 
-Chọn một câu hỏi cụ thể, chẳng hạn: “Với 10.000 UPDATE cùng hình dạng SQL, một giao dịch, driver hiện tại và flush theo nhóm, executor nào đạt throughput tốt nhất trong ngân sách bộ nhớ?”
+Pick a specific question, such as: “For 10,000 UPDATEs of the same SQL shape, one transaction, the current driver, and grouped flushes, which executor achieves the best throughput within our memory budget?”
 
-Các biến cần giữ tương đương:
+Variables to keep equivalent:
 
-| Yếu tố | Cần kiểm soát |
+| Factor | Must Control |
 | --- | --- |
-| SQL và dữ liệu | Cùng điều kiện, cột cập nhật, phân bố khóa và độ rộng giá trị |
-| Tác động thực tế | Cùng số hàng khớp, constraint, trigger và generated key |
-| Giao dịch | Cùng số giao dịch và ranh giới commit |
-| Thứ tự thao tác | Cùng thứ tự khi so sánh executor, hoặc ghi rõ thay đổi |
-| Driver/database | Cùng phiên bản và tùy chọn liên quan |
-| Session | Phạm vi tương ứng với use case |
-| Tải | Cùng mức đồng thời và tốc độ đưa việc vào |
-| Cache/warm-up | Ghi rõ trạng thái và cách chuẩn bị |
+| SQL and data | Same predicates, updated columns, key distribution, and value widths |
+| Actual impact | Same matched row counts, constraints, triggers, and generated keys |
+| Transactions | Same transaction count and commit boundaries |
+| Operation order | Same order when comparing executors, or clearly document changes |
+| Driver/database | Same versions and relevant options |
+| Session | Scope matching the use case |
+| Load | Same concurrency and submission rate |
+| Cache/warm-up | Explicitly record state and preparation |
 
-Nếu thử thêm kích thước batch, coi đó là một chiều thí nghiệm riêng. Đừng đổi đồng thời executor, commit size, SQL và cấu hình driver rồi gán kết quả cho một yếu tố duy nhất.
+If also testing batch sizes, treat that as a separate experimental dimension. Do not change executor, commit size, SQL, and driver options together and attribute the result to one single factor.
 
-Cần đo trên dữ liệu đại diện. UPDATE cùng một vài hàng trong vòng lặp có thể chỉ đo tranh chấp khóa/cache của một tình huống khác hẳn cập nhật hàng nghìn khóa phân tán.
+Measure on representative data. Updating the same few rows in a loop may only measure lock/cache contention for a scenario completely unlike updating thousands of distributed keys.
 
-## 10. Bắt đầu và kết thúc timer ở đâu?
+## 10. Where Should the Timer Start and End?
 
-### 10.1. Đo tổng công việc thành công
+### 10.1. Measuring Total Completed Work
 
-Với thao tác ghi, timer chính nên bao trùm các phần cần thiết của use case:
+For write operations, the primary timer should encompass the required parts of the use case:
 
 ```text
-mở phạm vi session/giao dịch cần thiết
-  -> mọi lời gọi mapper
-  -> mọi lần flush
+open required session/transaction scope
+  -> all mapper calls
+  -> all flushes
   -> commit
-  -> kết thúc/giải phóng theo ranh giới đã định nghĩa
+  -> close/release per defined boundary
 ```
 
-Có thể đo thêm phần lấy connection hoặc tách khỏi timer theo câu hỏi, nhưng phải dùng cùng định nghĩa giữa các phương án.
+Connection acquisition can be included or timed separately depending on the question, provided the same definition is used across options.
 
-Nếu timer dừng ngay sau vòng lặp `mapper.update()` trong `BATCH`, phần thực thi đáng kể có thể chưa xảy ra. Số đo đó chỉ phản ánh giai đoạn đưa công việc vào batch, không phải throughput ghi đã hoàn tất.
+If the timer stops right after the `mapper.update()` loop in `BATCH`, substantial execution work may not have occurred yet. That number only reflects queuing work into the batch, not completed write throughput.
 
-### 10.2. Đo các pha để hiểu nguyên nhân
+### 10.2. Timing Phases to Understand Causes
 
-Các timer phụ có thể gồm:
+Sub-timers may include:
 
-- Thời gian enqueue/bind qua mapper.
-- Thời gian mỗi lần `flushStatements()`.
-- Thời gian commit.
-- Thời gian lấy connection và tổng thời gian giữ connection.
+- Enqueue/bind time through the mapper.
+- Time for each `flushStatements()`.
+- Commit duration.
+- Connection acquisition time and total connection hold time.
 
-Những timer con nằm trong timer tổng, không cộng lại vào tổng một lần nữa. Nếu commit tự flush phần còn lại, cần ghi nhận điều đó khi diễn giải thời gian commit.
+These sub-timers sit inside the total timer; do not add them onto the total again. If commit automatically flushes remaining items, account for that when interpreting commit duration.
 
-Đo bằng đồng hồ đơn điệu như `System.nanoTime()` trong JVM. Không lấy timestamp tuyệt đối từ hai máy chưa được đồng bộ rồi trừ để suy ra chi phí một pha nhỏ.
+Measure with a monotonic clock such as `System.nanoTime()` inside the JVM. Do not subtract wall-clock timestamps from two unsynchronized machines to infer the cost of a small phase.
 
-## 11. Những số liệu cần báo cáo
+## 11. Metrics That Should Be Reported
 
-| Số liệu | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Thời gian toàn use case | Độ trễ công việc hoàn tất theo ranh giới đã chọn |
-| Throughput thành công | Số hàng/thao tác xác nhận thành công theo thời gian |
-| Phân phối p50/p95 | Biến động và đuôi chậm dưới tải |
-| Prepare/execute/batch count | Kiểm chứng cơ chế giảm overhead |
-| Số nhóm và kích thước batch | Biết batch thực sự được gom ra sao |
-| CPU, allocation, GC | Chi phí phía Java |
-| Bộ nhớ giữ lại khi chờ flush | Rủi ro nhóm lớn |
-| Database CPU/I/O/lock | Nút thắt phía server |
-| Lỗi và timeout | Tránh throughput đẹp do bỏ qua việc thất bại |
+| Full use-case duration | Latency of work completed within the chosen boundary |
+| Successful throughput | Rows/operations durably committed per unit time |
+| p50/p95 distribution | Variance and slow tail under load |
+| Prepare/execute/batch counts | Verifies overhead-reduction mechanism |
+| Group counts and batch sizes | Shows how batches actually coalesced |
+| CPU, allocations, GC | Java-side cost |
+| Retained memory awaiting flush | Risk of oversized groups |
+| Database CPU/I/O/locks | Server-side bottlenecks |
+| Errors and timeouts | Avoids inflated throughput by ignoring failures |
 
-Phải phân biệt số thao tác đã yêu cầu, đã thực thi và đã commit. Khi driver báo `SUCCESS_NO_INFO`, không tự tạo ra một tổng update count chính xác từ thông tin không có.
+Distinguish operations requested, executed, and committed. When the driver reports `SUCCESS_NO_INFO`, do not fabricate an exact total update count from absent data.
 
-Đo cả số hàng dữ liệu cuối cùng hoặc điều kiện nghiệp vụ cần giữ. Một phương án nhanh vì UPDATE không khớp bản ghi không tương đương phương án thực sự sửa đủ hàng.
+Also verify final row counts or required business invariants. An option that appears fast because its UPDATE matched no records is not equivalent to one that actually modified the right rows.
 
-## 12. Đọc kết quả theo cơ chế, không theo tên executor
+## 12. Interpret Results by Mechanism, Not Executor Name
 
-Một số kiểu kết quả có thể gặp:
+Common result patterns you may see:
 
-### REUSE gần bằng SIMPLE
+### REUSE Nearly Equals SIMPLE
 
-Các giả thuyết cần kiểm tra:
+Hypotheses to check:
 
-- Mỗi session chỉ có một vài thao tác.
-- SQL động tạo nhiều hình dạng khác nhau.
-- Driver/pool đã giảm phần lớn chi phí chuẩn bị.
-- Database thực thi SQL mới là phần chiếm ưu thế.
+- Each session performs only a few operations.
+- Dynamic SQL generates many distinct shapes.
+- Driver/pool already eliminated most prepare overhead.
+- Database SQL execution itself dominates the cost.
 
-Không kết luận `REUSE` bị hỏng chỉ vì không thấy cải thiện rõ.
+Do not conclude `REUSE` is broken simply because no dramatic improvement appears.
 
-### BATCH nhanh ở vòng lặp nhưng tổng thời gian không đổi
+### BATCH Is Fast in the Loop Yet Total Time Barely Changes
 
-Có thể phép đo chỉ dồn công việc sang flush/commit. Kiểm tra timer tổng và số liệu server. Cũng có thể overhead mạng giảm nhưng lock/I/O vẫn chiếm ưu thế.
+The measurement may simply have shifted work into flush/commit. Check the total timer and server metrics. Network overhead may also have dropped while locks or I/O remain dominant.
 
-### Batch lớn hơn làm p95 và bộ nhớ xấu đi
+### Larger Batches Worsen p95 and Memory
 
-Có thể nhóm giữ nhiều tham số, tạo đợt công việc lớn hoặc tăng áp lực driver/server. Throughput trung bình tăng chưa đủ nếu vượt ngân sách đuôi trễ và bộ nhớ của ứng dụng.
+Groups may retain too many parameters, create large execution spikes, or increase driver/server pressure. Higher average throughput is insufficient if it breaches the application's tail-latency and memory budgets.
 
-### Một tối ưu driver làm BATCH thay đổi mạnh
+### A Driver Optimization Changes BATCH Dramatically
 
-Một số driver có khả năng tối ưu hoặc viết lại batch theo điều kiện và cấu hình nhất định. Cần kiểm tra loại statement, generated key, tính tương đương và dữ liệu thực tế; không khẳng định một tùy chọn có hiệu lực cho mọi câu SQL.
+Some drivers can optimize or rewrite batches under specific conditions and settings. Verify statement types, generated keys, equivalence, and actual data; never claim a setting applies uniformly to every SQL statement.
 
-Khi báo cáo, nêu cấu hình ảnh hưởng kết quả và workload mà kết luận áp dụng.
+When reporting, state the configurations affecting results and the workload to which conclusions apply.
 
-## 13. Các trường hợp cần phép đo riêng
+## 13. Cases Requiring Dedicated Measurements
 
-- **SELECT lặp:** `REUSE` có thể ảnh hưởng prepare; `BATCH` không biến SELECT thành tập kết quả được đọc theo batch ghi.
-- **Cursor:** thời gian tạo cursor chưa gồm toàn bộ tiêu thụ; executor không thay yêu cầu quản lý vòng đời tài nguyên.
-- **SQL nhiều hàng:** một INSERT nhiều tuple và nhiều INSERT đưa vào JDBC batch là hai chiến lược khác nhau.
-- **Generated key:** cách lấy và ánh xạ key có thể thay đổi overhead và khả năng gom nhóm.
-- **Lỗi giữa batch:** thời điểm phát hiện và thông tin phần tử lỗi khác với thực thi từng lệnh.
-- **Thao tác ghi rồi đọc:** query xen kẽ có thể làm batch flush và thay đổi khả năng gom.
-- **Nhiều luồng:** mỗi tác vụ cần phạm vi session phù hợp; `SqlSession` thuần không phải đối tượng chia sẻ đồng thời tùy ý.
+- **Repeated SELECTs:** `REUSE` can affect prepares; `BATCH` does not turn SELECTs into result sets read in write batches.
+- **Cursors:** cursor creation time excludes full consumption; executors do not replace resource-lifecycle management.
+- **Multi-row SQL:** one multi-tuple INSERT and multiple INSERTs added to a JDBC batch are two distinct strategies.
+- **Generated keys:** fetching and mapping keys can alter overhead and grouping behavior.
+- **Mid-batch failures:** detection timing and failed-element reporting differ from single-statement execution.
+- **Write-then-read:** interleaved queries can flush batches and alter grouping.
+- **Multiple threads:** each task needs an appropriate session scope; plain `SqlSession` is not an arbitrarily shared concurrent object.
 
-Không dùng kết quả của một loại công việc để quyết định mọi mapper trong ứng dụng nên dùng cùng executor.
+Do not use results from one job shape to dictate the same executor across every mapper in an application.
 
-## 14. Checklist lựa chọn
+## 14. Selection Checklist
 
-1. Xác định workload đọc/ghi, số thao tác và nhu cầu key/update count tức thời.
-2. Giữ SQL, dữ liệu và ranh giới commit tương đương khi so sánh.
-3. Với `REUSE`, kiểm tra SQL thực sự lặp trong cùng session.
-4. Với `BATCH`, kiểm tra nhóm liên tiếp, flush, generated key và lỗi.
-5. Đo cả mapper, flush và commit trong tổng thời gian cần đánh giá.
-6. Xác nhận kết quả nghiệp vụ và số hàng thực sự thành công.
-7. Quan sát bộ nhớ, pool và database khi tăng kích thước nhóm hoặc tải.
-8. Chọn phương án đạt mục tiêu của use case, rồi kiểm thử bằng cấu hình tích hợp thực tế.
+1. Characterize read/write workload, operation count, and immediate key/update-count needs.
+2. Hold SQL, data, and commit boundaries equivalent during comparisons.
+3. With `REUSE`, check whether SQL genuinely repeats inside the same session.
+4. With `BATCH`, verify consecutive groups, flushes, generated keys, and error handling.
+5. Include mapper, flush, and commit inside total evaluated duration.
+6. Verify business outcomes and actually succeeded row counts.
+7. Watch memory, pool, and database behavior as group size or load increases.
+8. Pick the option meeting the use case's goals, then test under realistic integrated configuration.
 
-`SIMPLE`, `REUSE` và `BATCH` là các công cụ tổ chức thực thi với điểm mạnh khác nhau. Kết luận đáng tin cậy đến từ công việc đã hoàn tất, phạm vi giao dịch rõ ràng và số đo giải thích được cơ chế thay đổi, thay vì chỉ từ thời gian một vòng lặp mapper.
+`SIMPLE`, `REUSE`, and `BATCH` are execution-organization tools with distinct strengths. Reliable conclusions come from completed work, clear transaction scopes, and measurements explaining the underlying mechanism—not from timing a mapper loop alone.

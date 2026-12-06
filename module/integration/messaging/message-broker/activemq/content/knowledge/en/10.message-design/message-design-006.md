@@ -1,12 +1,12 @@
-# JSON, encoding và chuyển đổi kiểu dữ liệu giữa các ứng dụng
+# JSON, Encoding, and Data Type Conversion Across Applications
 
-> **Chương:** Thiết kế thông điệp  
-> **Bối cảnh:** ActiveMQ Classic/Artemis vận chuyển message bất đồng bộ giữa producer và consumer Java/JMS, JavaScript, Python hoặc các dịch vụ khác.  
-> **Mục tiêu:** Thiết kế **payload JSON có hợp đồng kiểu dữ liệu rõ ràng**, mã hóa/giải mã đúng UTF-8 và chứng minh bên nhận tái tạo đúng ý nghĩa dữ liệu, kể cả khi hai ứng dụng dùng ngôn ngữ hoặc giao thức khác nhau.
+> **Chapter:** Message Design  
+> **Context:** ActiveMQ Classic/Artemis transporting asynchronous messages between Java/JMS, JavaScript, Python, or other services.  
+> **Goal:** Design **JSON payloads with explicit data-type contracts**, encode/decode UTF-8 properly, and prove the receiver faithfully reconstructs data semantics even across different languages or protocols.
 
-## 1. Vấn đề thật: message đến broker thành công nhưng dữ liệu ở consumer bị sai
+## 1. Real problem: the message reaches the broker, yet consumer data is wrong
 
-Một dịch vụ Java phát sự kiện thanh toán:
+A Java service publishes a payment event:
 
 ```json
 {
@@ -23,118 +23,118 @@ Một dịch vụ Java phát sự kiện thanh toán:
 }
 ```
 
-Broker có thể lưu và giao message đúng, nhưng hệ nhận vẫn có thể sai:
+The broker can store and deliver the message intact, yet the receiving system can still get it wrong:
 
-- JavaScript chuyển `orderId` thành `Number` và làm tròn `9007199254740993` thành `9007199254740992`.
-- Một service parse `totalAmount` thành số dấu phẩy động, rồi tính tiền bằng kiểu `double`.
-- Consumer đọc chuỗi UTF-8 bằng charset khác, làm `Cà phê ☕` biến thành ký tự lỗi.
-- Service A coi `promotionCode: null` là “không áp dụng mã”; service B lại coi field vắng mặt là lỗi schema và tự gán mã mặc định.
-- Service C deserialize timestamp thành giờ địa phương nhưng bỏ offset `Z`, dẫn đến lệch thời điểm.
-- Producer phát JSON dạng `TextMessage`; consumer viết cho `BytesMessage` dùng protocol khác không nhận đúng loại body.
+- JavaScript converts `orderId` to `Number` and rounds `9007199254740993` to `9007199254740992`.
+- Another service parses `totalAmount` as a floating-point number and computes money using `double`.
+- A consumer decodes UTF-8 strings using a different charset, turning `Cà phê ☕` into garbled characters.
+- Service A treats `promotionCode: null` as "no promo code applied," while Service B treats a missing field as a schema error and substitutes a default code.
+- Service C deserializes the timestamp into local time while dropping the `Z` offset, shifting the instant.
+- The producer emits JSON as a `TextMessage`, whereas a consumer written for `BytesMessage` over another protocol receives the wrong body type.
 
-Các vấn đề này thuộc **hợp đồng payload, encoding và type mapping**; đổi số broker hoặc thêm consumer không chữa được nguyên nhân.
+These issues live in the **payload contract, encoding, and type mapping**; scaling brokers or adding consumers will not fix the root cause.
 
-Mục tiêu thực tế phải là **semantic round-trip**:
+The practical goal must be a **semantic round-trip**:
 
 ```text
 Domain object (Java)
   -> JSON model + schema
   -> Unicode text
-  -> UTF-8 bytes (nếu chọn binary payload)
+  -> UTF-8 bytes (if using a binary payload)
   -> JMS Message / broker transport
   -> UTF-8 decode
   -> JSON parser + type validation
   -> Domain object (JavaScript/Python/Java)
 ```
 
-**Bảo toàn byte** và **bảo toàn ý nghĩa** là hai tiêu chí khác nhau. JSON có thể được format lại, thay thứ tự field hoặc escape Unicode khác mà vẫn tương đương về cấu trúc; nhưng thay `"129.90"` thành `129.9` có thể làm mất quy ước độ chính xác của hợp đồng tiền tệ.
+**Byte preservation** and **semantic preservation** are two distinct criteria. JSON can be reformatted, have fields reordered, or escape Unicode differently while remaining structurally equivalent; changing `"129.90"` to `129.9`, however, can violate the precision rules of a monetary contract.
 
-## 2. Phải thống nhất contract trước khi chọn thư viện JSON
+## 2. Agree on the contract before picking a JSON library
 
-Không nên định nghĩa contract bằng câu “body là JSON” rồi để các service tự đoán loại dữ liệu. Hãy mô tả ít nhất các thuộc tính:
+Never define a contract as simply "the body is JSON" and leave services to guess data types. Specify at least these attributes:
 
-| Trường | JSON type | Ví dụ | Quy tắc bên nhận |
+| Field | JSON type | Example | Receiver rules |
 | --- | --- | --- | --- |
-| `eventType` | string | `"OrderPlaced"` | Enum có tập giá trị được hỗ trợ |
-| `schemaVersion` | integer trong miền an toàn | `1` | Xác định schema/handler, không tự đoán |
-| `eventId` | string | `"evt-..."` | Định danh ổn định để chống xử lý trùng |
-| `orderId` | string | `"9007199254740993"` | **Định danh**, không được tính toán như số |
-| `occurredAt` | string | `"2026-11-17T07:30:00Z"` | ISO 8601/RFC 3339 có offset, chuẩn hóa UTC khi cần |
-| `currency` | string | `"USD"` | Mã tiền tệ theo quy ước thống nhất |
-| `totalAmount` | string | `"129.90"` | Decimal chính xác, thỏa định dạng và scale |
-| `quantity` | integer | `2` | Giá trị nguyên trong khoảng nghiệp vụ |
-| `customerNote` | string | `"Cà phê ☕"` | Unicode, giới hạn độ dài, không tự biến đổi ký tự |
-| `promotionCode` | string hoặc null | `null` | Null có nghĩa tường minh; phân biệt field bị thiếu |
+| `eventType` | string | `"OrderPlaced"` | Enum from a supported value set |
+| `schemaVersion` | integer within safe range | `1` | Determines schema/handler; never guessed |
+| `eventId` | string | `"evt-..."` | Stable identifier for deduplication |
+| `orderId` | string | `"9007199254740993"` | **Identifier**, never used in numeric arithmetic |
+| `occurredAt` | string | `"2026-11-17T07:30:00Z"` | ISO 8601/RFC 3339 with offset, normalized to UTC when needed |
+| `currency` | string | `"USD"` | Currency code per agreed standard |
+| `totalAmount` | string | `"129.90"` | Exact decimal matching format and scale |
+| `quantity` | integer | `2` | Integer within business bounds |
+| `customerNote` | string | `"Cà phê ☕"` | Unicode, length-bounded, no silent character mutation |
+| `promotionCode` | string or null | `null` | Explicit null meaning; distinct from missing field |
 
-Ví dụ trên chọn **string cho ID lớn và tiền tệ** để tránh ép kiểu ngoài ý muốn trong JavaScript/JSON tooling. Đây là quyết định của **hợp đồng ứng dụng**, không phải hạn chế bắt buộc của cú pháp JSON.
+The example chooses **strings for large IDs and currency amounts** to avoid accidental coercion in JavaScript/JSON tooling. That is an **application contract decision**, not a limitation imposed by JSON syntax.
 
-### 2.1. Quy tắc thiết kế field
+### 2.1. Field design rules
 
-1. Đặt tên và kiểu field ổn định; ví dụ thống nhất `camelCase`, không lúc `order_id` lúc `orderId`.
-2. Mỗi field phải có mô tả về **đơn vị, miền giá trị, nullability và giới hạn độ dài**.
-3. Với money, chọn **decimal string + currency** hoặc **integer minor units + quy định scale**. Không truyền số `double` rồi kỳ vọng mọi hệ thống tái tạo đúng giá trị thập phân.
-4. Với thời gian, chọn **một chuẩn timestamp có offset** và quy định cách xử lý độ chính xác giây/millisecond/nanosecond; không truyền chuỗi mơ hồ như `17/11/26 14:30`.
-5. Với ID, dù ID chỉ chứa chữ số, hãy giữ kiểu `string` nếu mục đích là **so sánh định danh**.
-6. Quy định field nào bắt buộc, field nào tùy chọn, ý nghĩa của `null` và giá trị mặc định.
-7. Các service phải kiểm tra `schemaVersion` và từ chối/định tuyến vào xử lý tương thích khi gặp bản chưa hỗ trợ.
+1. Keep field names and styles stable; e.g., stick to `camelCase` rather than mixing `order_id` and `orderId`.
+2. Every field must document **units, valid range, nullability, and length limits**.
+3. For money, choose **decimal string + currency** or **integer minor units + explicit scale**. Never send `double` and expect every runtime to reconstruct exact decimal values.
+4. For timestamps, choose **one timestamp standard with offset** and define seconds/milliseconds/nanoseconds precision; never send ambiguous strings like `17/11/26 14:30`.
+5. For IDs, even if digits-only, keep type `string` when the purpose is **identity comparison**.
+6. Specify which fields are required, which are optional, what `null` means, and default values.
+7. Services must inspect `schemaVersion` and reject or route unsupported versions cleanly.
 
-### 2.2. JSON chỉ có một tập kiểu nền tảng nhỏ
+### 2.2. JSON has only a small set of primitive types
 
-Theo RFC 8259, các kiểu JSON là **object, array, string, number, boolean, null**. JSON không có kiểu native dành riêng cho:
+Per RFC 8259, JSON types are **object, array, string, number, boolean, null**. JSON has no native types for:
 
-- Java `BigDecimal`, `BigInteger` hay `UUID`.
-- Java `Instant`/`LocalDateTime` hoặc đối tượng ngày của JavaScript.
-- Binary byte array.
-- Enum có version và semantic cụ thể.
-- Monetary amount kèm currency và quy tắc làm tròn.
-- Integer 64 bit có bảo đảm portable qua mọi ngôn ngữ.
+- Java `BigDecimal`, `BigInteger`, or `UUID`.
+- Java `Instant`/`LocalDateTime` or JavaScript Date objects.
+- Binary byte arrays.
+- Versioned enums with domain semantics.
+- Monetary amounts with currency and rounding rules.
+- 64-bit integers guaranteed portable across every language.
 
-Vì vậy cần một **quy ước ánh xạ kiểu** được mọi consumer tuân theo. Ví dụ `occurredAt` là string có định dạng RFC 3339; nó **không tự** là một đối tượng thời gian sau `JSON.parse`.
+You therefore need a **type-mapping convention** followed by all consumers. For example, `occurredAt` is an RFC 3339 formatted string; it does **not automatically** become a date/time object after `JSON.parse`.
 
-## 3. Chuyển đổi number: lỗi khó phát hiện nhất giữa Java và JavaScript
+## 3. Number conversion: the subtlest bug between Java and JavaScript
 
-### 3.1. JSON number không có “kiểu long” chung
+### 3.1. JSON numbers lack a universal "long" type
 
-JSON có cú pháp number, nhưng mỗi parser ánh xạ khác nhau:
+JSON has a single `number` syntax, yet parsers map it differently:
 
-| Hệ nhận | Cách parse thường gặp | Rủi ro |
+| Receiver | Common parsing behavior | Risk |
 | --- | --- | --- |
-| Java + Jackson | `int`, `long`, `BigInteger`, `BigDecimal` hoặc `double` tùy target/configuration | Tràn miền, mất scale/độ chính xác nếu ép về `double` |
-| JavaScript | `Number` (IEEE-754 binary64) | Không biểu diễn chính xác mọi integer lớn; sai số thập phân |
-| Python | `int` độ dài tùy ý; `float` binary64 mặc định cho phân số | Số nguyên thường an toàn; số thập phân có thể bị làm tròn nếu parse `float` |
-| Go / thư viện generic | Thường mặc định `float64` khi decode vào `interface{}` | Mất chính xác số nguyên lớn, cần decoder/kiểu cụ thể |
+| Java + Jackson | `int`, `long`, `BigInteger`, `BigDecimal`, or `double` depending on target/configuration | Overflow, scale/precision loss if coerced to `double` |
+| JavaScript | `Number` (IEEE-754 binary64) | Cannot represent all large integers accurately; decimal rounding errors |
+| Python | Arbitrary-precision `int`; binary64 `float` by default for fractions | Integers are usually safe; decimals can round if parsed as `float` |
+| Go / generic libraries | Often defaults to `float64` when decoding into `interface{}` | Precision loss on large integers; requires typed decoders |
 
-Trong JavaScript, các integer chỉ được bảo đảm chính xác khi nằm trong khoảng:
+In JavaScript, integers are guaranteed exact only within:
 
 \[
 -(2^{53}-1) \le n \le 2^{53}-1
 \]
 
-tức từ `-9007199254740991` đến `9007199254740991`.
+that is, from `-9007199254740991` to `9007199254740991`.
 
-Ví dụ:
+Example:
 
 ```javascript
 const wrong = JSON.parse('{"orderId":9007199254740993}');
 console.log(wrong.orderId);
-// Có thể in 9007199254740992 vì Number mất độ chính xác.
+// May print 9007199254740992 because Number loses precision.
 
 const correct = JSON.parse('{"orderId":"9007199254740993"}');
 const id = BigInt(correct.orderId);
 console.log(id.toString()); // "9007199254740993"
 ```
 
-**Lưu ý:** `JSON.stringify` không serialize trực tiếp `BigInt` trong JavaScript; nếu định dạng hợp đồng là string, hãy xuất `bigIntValue.toString()`.
+**Note:** `JSON.stringify` does not serialize JavaScript `BigInt` directly; when the contract specifies a string, output `bigIntValue.toString()`.
 
-### 3.2. Tiền tệ: `0.1 + 0.2` không phải 0.3 chính xác theo binary64
+### 3.2. Currency: `0.1 + 0.2` is not exact `0.3` in binary64
 
 ```javascript
 console.log(0.1 + 0.2 === 0.3); // false
 ```
 
-Với tiền tệ, thường chọn một trong hai contract:
+For monetary amounts, choose one of two contracts:
 
-**A. Decimal string với scale tường minh**
+**A. Decimal string with explicit scale**
 
 ```json
 {"currency":"USD","totalAmount":"129.90"}
@@ -142,54 +142,54 @@ Với tiền tệ, thường chọn một trong hai contract:
 
 - Java: `new BigDecimal("129.90")`.
 - Python: `Decimal("129.90")`.
-- JavaScript: thư viện decimal chính xác, hoặc parse có kiểm tra thành `BigInt` của đơn vị nhỏ nhất nếu scale cố định.
-- Không dùng `new BigDecimal(0.1)` trong Java vì đối số đã là số nhị phân không chính xác; dùng constructor từ **string** hoặc `BigDecimal.valueOf(...)` tùy nguồn.
+- JavaScript: an exact decimal library, or validated parsing into `BigInt` of minor units when scale is fixed.
+- Never use `new BigDecimal(0.1)` in Java because the argument is already an inexact binary float; use the **string** constructor or `BigDecimal.valueOf(...)` depending on source.
 
-**B. Minor units nguyên với giới hạn rõ ràng**
+**B. Integer minor units with explicit bounds**
 
 ```json
 {"currency":"USD","totalMinorUnits":"12990","minorUnitScale":2}
 ```
 
-Ví dụ `12990` cents ứng với `129.90` USD. Để giữ đúng qua mọi runtime, dùng string cho minor units khi giá trị có thể vượt miền integer an toàn của JavaScript. **Không giả định mọi tiền tệ có 2 chữ số thập phân**; scale phải được định nghĩa bởi contract hoặc chính sách tiền tệ.
+For example, `12990` cents corresponds to `129.90` USD. To remain accurate across all runtimes, use strings for minor units when values can exceed JavaScript's safe integer range. **Never assume every currency has 2 decimal places**; scale must be defined by the contract or currency policy.
 
-### 3.3. Đừng dựa vào việc parser “tự ép kiểu”
+### 3.3. Never rely on parser "auto-coercion"
 
-Phân biệt:
+Distinguish:
 
 ```json
 {"quantity": 2}
 ```
 
-với:
+from:
 
 ```json
 {"quantity": "2"}
 ```
 
-Hai giá trị **khác type**, dù một số thư viện cho phép coercion. Nếu contract yêu cầu integer thì nên **reject** `"2"`, không âm thầm đổi thành `2`. Ngược lại `orderId` là định danh string thì không tự ép sang number chỉ vì toàn chữ số.
+These values have **different types**, even though some libraries permit coercion. If the contract requires an integer, **reject** `"2"` rather than silently turning it into `2`. Conversely, if `orderId` is a string identifier, never coerce it to a number just because it contains only digits.
 
-Bên nhận cần kiểm tra **kiểu trước rồi mới kiểm tra miền**, ví dụ integer, `1 ≤ quantity ≤ 10000`, không nhận số phân số `2.5` hoặc boolean.
+The receiver should validate **type first and then range**—for instance, integer, `1 ≤ quantity ≤ 10000`, rejecting fractions like `2.5` or booleans.
 
-## 4. Unicode và UTF-8: chuẩn hóa ranh giới byte
+## 4. Unicode and UTF-8: standardizing the byte boundary
 
-### 4.1. Tách string logic khỏi byte trên mạng
+### 4.1. Separate logical strings from wire bytes
 
-JSON text gồm các ký tự Unicode. Khi vận chuyển dưới dạng **bytes**, hệ thống cần chọn encoding; với JSON trao đổi giữa các hệ thống mở, **UTF-8** là lựa chọn bắt buộc theo RFC 8259.
+JSON text consists of Unicode characters. When transported as **bytes**, the system must pick an encoding; for open cross-system JSON exchange, **UTF-8** is mandatory per RFC 8259.
 
-Chuỗi:
+The string:
 
 ```text
 Cà phê ☕
 ```
 
-khi mã hóa UTF-8 gồm các byte theo quy tắc Unicode; ký tự ASCII thường dùng một byte, nhiều ký tự tiếng Việt dùng nhiều byte, emoji có thể dùng ba hoặc bốn byte tùy code point. Ví dụ ký tự `é` (U+00E9) là byte hex `C3 A9` trong UTF-8.
+encodes into UTF-8 bytes per Unicode rules: ASCII characters take one byte, many Vietnamese characters take multiple bytes, and emoji take three or four bytes depending on code point. For example, `é` (U+00E9) is hex bytes `C3 A9` in UTF-8.
 
-**Không** coi “một ký tự = một byte” hoặc “Java `String.length()` = số ký tự nhìn thấy”. Java `String` lưu các code unit UTF-16; emoji ngoài BMP có thể chiếm hai code unit, còn một grapheme hiển thị có thể gồm nhiều code point.
+**Never** assume "one character = one byte" or "Java `String.length()` = visible character count." Java `String` stores UTF-16 code units; non-BMP emoji occupy two code units, and a visible grapheme may combine multiple code points.
 
-### 4.2. Chọn rõ điểm encode/decode
+### 4.2. Explicitly choose encode/decode boundaries
 
-Trong Java:
+In Java:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -197,11 +197,11 @@ import java.nio.charset.StandardCharsets;
 String json = "{\"note\":\"Cà phê ☕\"}";
 byte[] utf8 = json.getBytes(StandardCharsets.UTF_8);
 
-// Khi đọc payload bytes từ bên ngoài:
+// When reading payload bytes from external sources:
 String restored = new String(utf8, StandardCharsets.UTF_8);
 ```
 
-Đoạn trên minh họa round-trip dữ liệu **hợp lệ**. Để phát hiện byte UTF-8 sai thay vì âm thầm thay ký tự bằng `U+FFFD`, dùng decoder nghiêm ngặt:
+This demonstrates round-tripping **valid** data. To catch invalid UTF-8 bytes instead of silently substituting `U+FFFD`, use a strict decoder:
 
 ```java
 import java.nio.ByteBuffer;
@@ -219,7 +219,7 @@ static String decodeUtf8Strict(byte[] raw)
 }
 ```
 
-Bên JavaScript nhận raw `Uint8Array` tương đương:
+In JavaScript receiving raw `Uint8Array`:
 
 ```javascript
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -227,41 +227,41 @@ const jsonText = decoder.decode(rawBytes);
 const event = JSON.parse(jsonText);
 ```
 
-Nếu thư viện đã trả về **chuỗi Unicode được decode đúng**, không encode/decode lại một cách tùy tiện. Đặc biệt không dùng charset mặc định của máy vì cùng một byte stream có thể bị hiểu khác trên hai host.
+If a library already returns a **properly decoded Unicode string**, do not re-encode/re-decode it arbitrarily. Above all, never rely on the host's default charset, since the same byte stream can be interpreted differently across hosts.
 
-### 4.3. BOM, escape và chuẩn hóa Unicode
+### 4.3. BOM, escaping, and Unicode normalization
 
-- JSON trao đổi giữa các hệ thống **không nên phát BOM** (Byte Order Mark). RFC 8259 yêu cầu generator không thêm BOM; parser có thể chọn bỏ qua BOM để tương thích. Đối với contract nghiêm ngặt, có thể từ chối UTF-8 BOM `EF BB BF` trước khi parse.
-- `"Cà phê"` và `"C\u00e0 ph\u00ea"` tương đương về giá trị string sau JSON parse; escape là **cách biểu diễn JSON**, không phải encoding khác.
-- Unicode cho phép các chuỗi có vẻ giống nhau nhưng byte khác nhau do dạng tổ hợp (*combining marks*). Nếu dùng string làm key định danh hoặc cần so sánh chữ ký, quy định có chuẩn hóa **NFC** trước khi tạo ID/hash hay không; không tự chuẩn hóa mọi nội dung người dùng khi contract không cho phép.
-- Đừng parse JSON bằng cách tách dấu phẩy hoặc dấu nháy thủ công: chuỗi JSON có escaping và Unicode. Dùng JSON parser chuẩn.
-- Với dữ liệu nhị phân thực sự (PDF/ảnh), không nhét byte trực tiếp vào JSON string; chọn **Base64** có mô tả encoding hoặc chuyển sang binary message có content type tương ứng.
+- JSON exchanged between systems **should not emit a BOM** (Byte Order Mark). RFC 8259 states generators must not add a BOM; parsers may ignore one for compatibility. For strict contracts, reject a leading UTF-8 BOM `EF BB BF` before parsing.
+- `"Cà phê"` and `"C\u00e0 ph\u00ea"` are equivalent string values after JSON parsing; escaping is a **JSON representation**, not a different encoding.
+- Unicode allows visually identical strings to have different byte sequences via *combining marks*. When strings serve as identity keys or signature inputs, specify whether **NFC** normalization applies before generating IDs/hashes; never silently normalize user text unless the contract permits it.
+- Never parse JSON manually by splitting commas or quotes: JSON strings allow escaping and Unicode. Always use a compliant JSON parser.
+- For true binary payloads (PDFs/images), never embed raw bytes in a JSON string; use **Base64** with a documented encoding or switch to a binary message with the appropriate content type.
 
-### 4.4. Compression là vấn đề khác charset
+### 4.4. Compression is separate from charset
 
-Nếu payload lớn và dùng gzip:
+When payloads are large and gzip is applied:
 
 ```text
 JSON object -> UTF-8 bytes -> gzip bytes -> broker -> gunzip -> UTF-8 decode -> JSON parse
 ```
 
-Metadata phải phân biệt **content type `application/json`** và **content encoding `gzip`**. Consumer không được thử `new String(gzipBytes, UTF_8)` vì gzip bytes không phải JSON UTF-8.
+Metadata must distinguish **content type `application/json`** from **content encoding `gzip`**. Consumers must never run `new String(gzipBytes, UTF_8)`, because gzip bytes are not UTF-8 JSON.
 
-Trong JMS, các application property như `payloadContentType`, `payloadCharset`, `payloadEncoding` chỉ là **quy ước tự thiết kế**, không phải bộ header chuẩn JMS được mọi bridge/protocol tự ánh xạ sang các header AMQP/STOMP/MQTT. Phải kiểm thử đường đi thực tế.
+In JMS, application properties like `payloadContentType`, `payloadCharset`, and `payloadEncoding` are **custom design conventions**, not standard JMS headers automatically mapped by every bridge/protocol to AMQP/STOMP/MQTT headers. Always test the real end-to-end path.
 
-## 5. `TextMessage` và `BytesMessage`: chọn một hợp đồng vận chuyển
+## 5. `TextMessage` vs. `BytesMessage`: picking a transport contract
 
-Cùng JSON có thể được đóng gói bằng hai cách chính:
+The same JSON can be packaged in two primary ways:
 
-| Tiêu chí | JMS `TextMessage` | JMS `BytesMessage` |
+| Criterion | JMS `TextMessage` | JMS `BytesMessage` |
 | --- | --- | --- |
-| Body ứng dụng nhận | `String` Unicode qua `getText()` | `byte[]` đọc từ `readBytes(...)` |
-| Encoding do code ứng dụng kiểm soát? | Không trực tiếp; provider mã hóa string thành wire format | **Có**: tự chọn `UTF-8`, gzip, framing |
-| Phù hợp | Hai đầu cùng dùng JMS text semantics và broker/client tương thích | Muốn hợp đồng byte UTF-8 tường minh hoặc nhiều consumer/protocol |
-| Rủi ro | Cross-protocol mapping có thể trả body khác kiểu dự kiến | Đọc sai charset, đọc thiếu bytes hoặc quên decompress |
-| Quan trọng khi tích hợp | Test mapping `TextMessage` sang AMQP/STOMP body | Test raw bytes và metadata khi qua protocol bridge |
+| Body received by app | Unicode `String` via `getText()` | `byte[]` read via `readBytes(...)` |
+| App directly controls encoding? | Not directly; provider encodes string to wire format | **Yes**: explicitly controls `UTF-8`, gzip, framing |
+| Best suited for | Both ends using JMS text semantics with compatible broker/clients | Explicit UTF-8 byte contracts or multi-protocol consumers |
+| Risks | Cross-protocol mapping may expose an unexpected body type | Wrong charset, partial byte reads, or forgetting decompression |
+| Key integration test | Test mapping `TextMessage` to AMQP/STOMP body | Test raw bytes and metadata across protocol bridges |
 
-### 5.1. `TextMessage`: tiện nhưng không quy định byte trên wire
+### 5.1. `TextMessage`: convenient, but does not dictate wire bytes
 
 ```java
 TextMessage message =
@@ -270,19 +270,19 @@ message.setStringProperty("payloadContentType", "application/json");
 producer.send(message);
 ```
 
-Một JMS consumer tương thích gọi:
+A compatible JMS consumer reads:
 
 ```java
 Message incoming = consumer.receive(5_000);
 if (!(incoming instanceof TextMessage)) {
-    throw new IllegalStateException("Cần TextMessage");
+    throw new IllegalStateException("Expected TextMessage");
 }
 String json = ((TextMessage) incoming).getText();
 ```
 
-Ở đây ứng dụng đọc **Java String**, không cần gọi `new String(bytes, "UTF-8")`. Provider xử lý encoding bên dưới. Không suy luận rằng mọi AMQP client nhận cùng message sẽ thấy một AMQP `data` section UTF-8 hoặc cùng metadata mà không cần translation.
+Here the application reads a **Java `String`**, with no need for `new String(bytes, "UTF-8")`. The provider handles encoding underneath. Do not assume every AMQP client reading the same message will see a UTF-8 AMQP `data` section or identical metadata without translation.
 
-### 5.2. `BytesMessage`: contract byte tường minh
+### 5.2. `BytesMessage`: explicit byte contract
 
 ```java
 String json = "{\"eventType\":\"OrderPlaced\"}";
@@ -295,35 +295,35 @@ message.setStringProperty("payloadCharset", "UTF-8");
 producer.send(message);
 ```
 
-Khi đọc, phải lấy **đủ số byte** từ `BytesMessage` và kiểm tra payload size trước khi cấp phát bộ nhớ. Một `readBytes(...)` có thể đọc chưa hết body; không giả định một lần read là đủ.
+When reading, ensure you read **all bytes** from `BytesMessage` and validate payload size before allocating memory. A single `readBytes(...)` call may not read the entire body; never assume one read suffices.
 
-**Không đặt cả hai loại body vào một message.** Consumer cần thỏa thuận contract: `TextMessage` chứa JSON string hay `BytesMessage` chứa UTF-8 JSON bytes, thay vì tự thử các phép ép kiểu không kiểm soát.
+**Never support both body types ambiguously for one message.** Consumers should agree on one contract—either `TextMessage` holding JSON text or `BytesMessage` holding UTF-8 JSON bytes—rather than guessing unchecked casts.
 
-### 5.3. Những message type khác không phù hợp làm mặc định liên ngôn ngữ
+### 5.3. Other message types are poor cross-language defaults
 
-- `MapMessage` là convenience API JMS có mapping kiểu riêng; không phải JSON object phổ quát.
-- `ObjectMessage` serialize Java object theo quy tắc provider/JVM, khó tương tác với JavaScript/Python và tiềm ẩn rủi ro deserialization khi đọc dữ liệu không tin cậy. Không dùng làm contract trao đổi nhiều ngôn ngữ.
-- `StreamMessage` cũng có contract JMS riêng; không mặc nhiên là JSON array.
+- `MapMessage` is a JMS convenience API with its own type mapping; it is not a universal JSON object.
+- `ObjectMessage` serializes Java objects using provider/JVM rules, is difficult for JavaScript/Python to consume, and introduces deserialization risks on untrusted data. Never use it as a multi-language contract.
+- `StreamMessage` also has its own JMS contract and is not inherently a JSON array.
 
-Khi cần nhiều runtime khác nhau, JSON text/UTF-8 bytes và schema rõ ràng thường dễ kiểm thử hơn Java serialization.
+When multiple runtimes participate, JSON text/UTF-8 bytes with an explicit schema are much easier to test than Java serialization.
 
-## 6. Phân biệt JSON body với JMS headers/properties
+## 6. Separating JSON body from JMS headers/properties
 
-Một sự kiện có thể có:
+An event can be structured as:
 
 ```text
-JMSMessageID          : broker/provider cấp
-JMSCorrelationID      : giá trị tương quan request/response (nếu dùng)
-JMSDestination        : queue/topic đích
+JMSMessageID          : assigned by broker/provider
+JMSCorrelationID      : request/response correlation value (if used)
+JMSDestination        : target queue/topic
 application property  : eventType="OrderPlaced"
 application property  : schemaVersion=1
 application property  : payloadContentType="application/json"
-Body                  : JSON chứa eventId, schemaVersion, eventType, dữ liệu...
+Body                  : JSON containing eventId, schemaVersion, eventType, data...
 ```
 
-### 6.1. Dùng metadata để route/observe, body để giữ sự thật nghiệp vụ
+### 6.1. Use metadata to route/observe, body for business truth
 
-Ví dụ producer:
+Producer example:
 
 ```java
 BytesMessage message = session.createBytesMessage();
@@ -336,33 +336,33 @@ message.setJMSCorrelationID("trace-17-abc");
 producer.send(queue, message);
 ```
 
-- `schemaVersion` trong body giúp payload độc lập và còn ý nghĩa khi export/replay từ file.
-- `schemaVersion` trong property có thể giúp selector, routing hoặc observability; nếu có cả hai, **phải bằng nhau**.
-- `JMSMessageID` là metadata do provider/broker cấp, không nên dùng thay `eventId` nghiệp vụ qua retry/migration.
-- `JMSCorrelationID` phù hợp request/response hoặc trace tùy quy ước, không bắt buộc là business identity.
-- JMS property có tập kiểu nhất định, khác JSON nested object/array; không cố đưa mọi payload vào headers.
+- `schemaVersion` in the body keeps the payload self-describing and meaningful when exported or replayed from files.
+- `schemaVersion` in a property assists selectors, routing, or observability; if present in both, **they must match**.
+- `JMSMessageID` is provider/broker metadata and should not replace business `eventId` across retries or migrations.
+- `JMSCorrelationID` suits request/response or tracing by convention, not necessarily business identity.
+- JMS properties support only primitive/string types, unlike JSON nested objects/arrays; do not cram the entire payload into headers.
 
-**Lưu ý giao thức:** Artemis có thể nhận Core, AMQP 1.0, STOMP hoặc MQTT. Mapping message type, content-type và properties **phụ thuộc protocol adapter**. Một application property tự đặt tên `payloadContentType` không tự biến thành trường `content-type` chuẩn của AMQP 1.0 hoặc header STOMP `content-type`. Khi tích hợp chéo protocol, xác nhận bằng message trace và consumer thật.
+**Protocol note:** Artemis can accept Core, AMQP 1.0, STOMP, or MQTT. How message types, content-type, and properties map **depends on the protocol adapter**. A custom application property named `payloadContentType` does not automatically become the standard AMQP 1.0 `content-type` field or STOMP `content-type` header. Across protocols, verify with message traces and real consumers.
 
-### 6.2. Hợp đồng cho consumer
+### 6.2. Consumer contract
 
-Consumer nên thực hiện theo thứ tự:
+Consumers should validate in sequence:
 
-1. Kiểm tra **destination/loại message** mong đợi.
-2. Kiểm tra kích thước và encoding/metadata theo contract, giải nén nếu có.
-3. Decode UTF-8 (nếu body là bytes); từ chối malformed bytes.
-4. Parse JSON và kiểm tra object top-level, required fields, type, miền giá trị.
-5. Đối chiếu `schemaVersion`/`eventType` giữa body và application properties nếu cả hai có mặt.
-6. Chuyển string decimal/date/ID sang kiểu nội bộ **có kiểm tra**.
-7. Chỉ ack/commit khi đã xử lý nghiệp vụ thành công; với lỗi vĩnh viễn dùng chính sách retry có giới hạn/DLQ.
+1. Check expected **destination/message type**.
+2. Check size and encoding/metadata per contract; decompress if applicable.
+3. Decode UTF-8 (if body is bytes); reject malformed byte sequences.
+4. Parse JSON and validate top-level object, required fields, types, and value ranges.
+5. Cross-check `schemaVersion`/`eventType` between body and application properties when both exist.
+6. Convert decimal/date/ID strings into internal types **with validation**.
+7. Ack/commit only after business processing succeeds; route permanent errors via bounded retry/DLQ policies.
 
-Đừng ack chỉ vì `JSON.parse` không ném exception: JSON có thể hợp lệ về cú pháp nhưng vi phạm hợp đồng, ví dụ `quantity: -3` hay `totalAmount: 1.2` (sai JSON type).
+Never ack merely because `JSON.parse` did not throw: JSON can be syntactically valid yet violate the contract, such as `quantity: -3` or `totalAmount: 1.2` (wrong JSON type).
 
-## 7. Thực hành ActiveMQ Artemis: phát JSON bytes UTF-8 và kiểm chứng round-trip
+## 7. ActiveMQ Artemis lab: sending UTF-8 JSON bytes and verifying round-trip
 
-Lab dùng **JMS 2.0 / `javax.jms`**, **Apache ActiveMQ Artemis** Java client và **Jackson** cho JSON. Mục tiêu là kiểm chứng schema cơ bản, unicode, decimal string và giới hạn byte. Chạy broker Artemis có CORE listener tại `tcp://localhost:61616`, quyền tạo temporary queue và gửi/nhận. Có thể dùng credential theo biến môi trường cho broker bật authentication.
+This lab uses **JMS 2.0 / `javax.jms`**, the **Apache ActiveMQ Artemis** Java client, and **Jackson** for JSON. The goal is to verify basic schema, Unicode, decimal strings, and byte limits. Run an Artemis broker with a CORE listener at `tcp://localhost:61616` and permissions to create temporary queues and send/receive. Pass credentials via environment variables if authentication is enabled.
 
-### 7.1. Dependency Maven minh họa
+### 7.1. Illustrative Maven dependencies
 
 ```xml
 <properties>
@@ -383,9 +383,9 @@ Lab dùng **JMS 2.0 / `javax.jms`**, **Apache ActiveMQ Artemis** Java client và
 </dependencies>
 ```
 
-Ví dụ dùng **`org.apache.artemis:artemis-jms-client`** từ Artemis 2.50.0; các release cũ dùng Maven groupId khác, còn ứng dụng `jakarta.jms` cần client/import Jakarta tương ứng. Chọn phiên bản đã được dự án kiểm tra bảo mật khi sử dụng ngoài lab.
+This example uses **`org.apache.artemis:artemis-jms-client`** from Artemis 2.50.0; older releases use a different Maven groupId, and `jakarta.jms` applications require the corresponding Jakarta client/imports. Select security-vetted versions for non-lab use.
 
-### 7.2. Code Java đầy đủ: kiểm tra body trước khi ack
+### 7.2. Complete Java code: validating the body before ack
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -414,7 +414,7 @@ import java.util.UUID;
 public final class JsonUtf8JmsProbe {
     private static final int MAX_BYTES = 1024 * 1024;
 
-    // Không chấp nhận key trùng trong một JSON object.
+    // Reject duplicate keys within a JSON object.
     private static final ObjectMapper JSON = new ObjectMapper(
             JsonFactory.builder()
                 .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -427,7 +427,7 @@ public final class JsonUtf8JmsProbe {
     private static byte[] readBody(BytesMessage message) throws Exception {
         long length = message.getBodyLength();
         require(length > 0 && length <= MAX_BYTES,
-                "Payload vượt hạn mức hoặc rỗng: " + length);
+                "Payload exceeds limit or is empty: " + length);
 
         byte[] body = new byte[(int) length];
         int offset = 0;
@@ -435,7 +435,7 @@ public final class JsonUtf8JmsProbe {
         while (offset < body.length) {
             byte[] chunk = new byte[Math.min(8192, body.length - offset)];
             int read = message.readBytes(chunk);
-            require(read > 0, "EOF trước khi đọc đủ body");
+            require(read > 0, "EOF before reading full body");
             System.arraycopy(chunk, 0, body, offset, read);
             offset += read;
         }
@@ -443,12 +443,12 @@ public final class JsonUtf8JmsProbe {
     }
 
     private static JsonNode parseStrictUtf8(byte[] body) throws Exception {
-        // JSON text interchange nên không có UTF-8 BOM.
+        // JSON text interchange should not include a UTF-8 BOM.
         require(!(body.length >= 3
                 && (body[0] & 0xff) == 0xef
                 && (body[1] & 0xff) == 0xbb
                 && (body[2] & 0xff) == 0xbf),
-                "Không chấp nhận UTF-8 BOM");
+                "UTF-8 BOM not accepted");
 
         String text = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -456,14 +456,14 @@ public final class JsonUtf8JmsProbe {
                 .decode(ByteBuffer.wrap(body)).toString();
 
         JsonNode root = JSON.readTree(text);
-        require(root != null && root.isObject(), "Root phải là JSON object");
+        require(root != null && root.isObject(), "Root must be a JSON object");
         return root;
     }
 
     private static String requiredText(JsonNode root, String key) {
         JsonNode node = root.get(key);
         require(node != null && node.isTextual() && !node.asText().isBlank(),
-                "Sai string field: " + key);
+                "Invalid string field: " + key);
         return node.textValue();
     }
 
@@ -471,33 +471,33 @@ public final class JsonUtf8JmsProbe {
         JsonNode version = root.get("schemaVersion");
         require(version != null && version.isInt()
                 && version.intValue() == 1,
-                "Chỉ hỗ trợ schemaVersion=1");
+                "Only schemaVersion=1 is supported");
 
         require("OrderPlaced".equals(requiredText(root, "eventType")),
-                "Sai eventType");
+                "Invalid eventType");
         requiredText(root, "eventId");
         requiredText(root, "orderId");
         require("USD".equals(requiredText(root, "currency")),
-                "Sai currency trong lab");
+                "Invalid currency in lab");
 
         JsonNode quantity = root.get("quantity");
         require(quantity != null && quantity.isIntegralNumber()
                 && quantity.canConvertToInt()
                 && quantity.intValue() >= 1
                 && quantity.intValue() <= 10000,
-                "Sai quantity");
+                "Invalid quantity");
 
         String amountText = requiredText(root, "totalAmount");
         require(amountText.matches("(0|[1-9][0-9]*)\\.[0-9]{2}"),
-                "totalAmount cần đúng 2 chữ số thập phân");
+                "totalAmount requires exactly 2 decimal places");
         BigDecimal amount = new BigDecimal(amountText);
-        require(amount.signum() >= 0, "Amount âm");
+        require(amount.signum() >= 0, "Negative amount");
 
         Instant.parse(requiredText(root, "occurredAt"));
 
         JsonNode note = root.get("customerNote");
         require(note == null || note.isTextual(),
-                "customerNote phải là string hoặc bị lược bỏ");
+                "customerNote must be a string or omitted");
     }
 
     public static void main(String[] args) throws Exception {
@@ -547,12 +547,12 @@ public final class JsonUtf8JmsProbe {
             producer.send(outbound);
             Message incoming = consumer.receive(5_000);
             require(incoming instanceof BytesMessage,
-                    "Không nhận BytesMessage");
+                    "Did not receive BytesMessage");
 
             require("application/json".equals(incoming.getStringProperty(
-                    "payloadContentType")), "Sai content type");
+                    "payloadContentType")), "Wrong content type");
             require("UTF-8".equals(incoming.getStringProperty(
-                    "payloadCharset")), "Sai charset");
+                    "payloadCharset")), "Wrong charset");
 
             JsonNode decoded = parseStrictUtf8(
                     readBody((BytesMessage) incoming));
@@ -560,10 +560,10 @@ public final class JsonUtf8JmsProbe {
 
             require(incoming.getIntProperty("schemaVersion")
                     == decoded.get("schemaVersion").intValue(),
-                    "Header/schemaVersion không khớp");
+                    "Header/schemaVersion mismatch");
             require("9007199254740993".equals(
                     decoded.get("orderId").textValue()),
-                    "orderId bị mất chính xác");
+                    "orderId lost precision");
 
             System.out.println("PASS JSON UTF-8 round-trip");
             System.out.println(decoded.toPrettyString());
@@ -574,18 +574,18 @@ public final class JsonUtf8JmsProbe {
 }
 ```
 
-**Kỳ vọng:** log `PASS JSON UTF-8 round-trip`, giữ nguyên `"9007199254740993"`, `"129.90"` và chuỗi tiếng Việt có emoji. `TemporaryQueue` tách bài lab khỏi dữ liệu nghiệp vụ và được xóa khi connection đóng.
+**Expected result:** logs `PASS JSON UTF-8 round-trip`, preserving `"9007199254740993"`, `"129.90"`, and the Vietnamese string with emoji. `TemporaryQueue` isolates the lab from business data and is deleted when the connection closes.
 
-**Giới hạn của ví dụ:** `AUTO_ACKNOWLEDGE` dùng để demo vòng phát/nhận; message có thể đã được JMS ack khi `receive()` hoàn tất, **trước khi** hàm `validate` chạy. Trong consumer sản xuất, chọn transaction hoặc acknowledgment phù hợp và commit/ack **sau khi** parse, validate và xử lý nghiệp vụ thành công. Đồng thời phải có xử lý lỗi và DLQ cho payload không thể sửa bằng retry.
+**Example limitations:** `AUTO_ACKNOWLEDGE` is used here to demonstrate the send/receive loop; the message can already be JMS-acked as `receive()` returns, **before** `validate` runs. In a production consumer, use transacted sessions or client acknowledgment and commit/ack **after** parsing, validation, and business processing succeed. You also need error handling and DLQ routing for payloads that retries cannot fix.
 
-Với broker áp dụng bảo mật, `ARTEMIS_USER` và `ARTEMIS_PASSWORD` phải có trong môi trường thử nghiệm hoặc thay bằng phương thức cấp credential của hệ thống. Nếu không cho tạo temporary destination, cấu hình một queue lab riêng ở broker và dùng tên cụ thể.
+On brokers with security enabled, `ARTEMIS_USER` and `ARTEMIS_PASSWORD` must be provided in the test environment or via your system's credential mechanism. If temporary destinations are disallowed, configure a dedicated lab queue on the broker and use its explicit name.
 
-### 7.3. Cấu hình queue cố định nếu muốn thử Java → JavaScript qua AMQP
+### 7.3. Fixed queue configuration for testing Java → JavaScript via AMQP
 
-Nếu cần hai process dùng **cùng một queue vật lý**, một fragment `broker.xml` của Artemis:
+If two processes must share **the same physical queue**, an Artemis `broker.xml` fragment:
 
 ```xml
-<!-- Fragment trong <addresses> của Artemis broker.xml -->
+<!-- Fragment inside <addresses> of Artemis broker.xml -->
 <address name="lab.json.orders">
     <anycast>
         <queue name="lab.json.orders" durable="true"/>
@@ -593,10 +593,10 @@ Nếu cần hai process dùng **cùng một queue vật lý**, một fragment `b
 </address>
 ```
 
-Ví dụ acceptor protocol ở lab:
+Lab protocol acceptors example:
 
 ```xml
-<!-- Fragment trong <acceptors>; hai cổng minh họa -->
+<!-- Fragment inside <acceptors>; two illustrative ports -->
 <acceptor name="core">
     tcp://127.0.0.1:61616?protocols=CORE
 </acceptor>
@@ -605,13 +605,13 @@ Ví dụ acceptor protocol ở lab:
 </acceptor>
 ```
 
-Java dùng Artemis JMS client (Core wire protocol) để gửi `BytesMessage` đến queue này; service khác dùng AMQP 1.0 client để nhận. Khi chuyển protocol, cần xác nhận mapping **JMS message body/type, application properties, content-type** trên Artemis đang dùng. Một địa chỉ/queue cùng tên không tự bảo đảm thư viện phía AMQP expose payload ở đúng dạng `Uint8Array`; adapter phải trích xuất **binary body** theo contract đã thống nhất.
+Java uses the Artemis JMS client (Core wire protocol) to send a `BytesMessage` to this queue; another service uses an AMQP 1.0 client to receive. Across protocol boundaries, verify the mapping of **JMS message body/type, application properties, and content-type** on your Artemis version. Sharing an address/queue name does not guarantee the AMQP library exposes the payload directly as a `Uint8Array`; the adapter must extract the **binary body** per the agreed contract.
 
-Không đưa code kiểm thử lên queue production: consumer test có thể lấy mất message của worker thật.
+Never run test code against production queues: test consumers can steal messages from real workers.
 
-## 8. Bên nhận JavaScript: validate trước khi đổi kiểu
+## 8. JavaScript receiver: validate before type conversion
 
-Giả sử một AMQP client adapter đã lấy được **raw JSON bytes** từ `lab.json.orders` (việc lấy body cụ thể phụ thuộc SDK). Phần xử lý hợp đồng trong Node.js có thể viết độc lập:
+Assume an AMQP client adapter has already extracted the **raw JSON bytes** from `lab.json.orders` (exact body extraction depends on the SDK). The Node.js contract handler can be written standalone:
 
 ```javascript
 function decodeOrderPlaced(rawBytes) {
@@ -621,39 +621,39 @@ function decodeOrderPlaced(rawBytes) {
 
   if (event === null || Array.isArray(event) ||
       typeof event !== "object") {
-    throw new Error("JSON root phải là object");
+    throw new Error("JSON root must be an object");
   }
 
   if (event.schemaVersion !== 1 ||
       event.eventType !== "OrderPlaced") {
-    throw new Error("Không hỗ trợ schema/eventType");
+    throw new Error("Unsupported schema/eventType");
   }
 
   if (typeof event.orderId !== "string" ||
       !/^[0-9]+$/.test(event.orderId)) {
-    throw new Error("orderId phải là string chữ số");
+    throw new Error("orderId must be a digit string");
   }
 
   if (!Number.isSafeInteger(event.quantity) ||
       event.quantity < 1 || event.quantity > 10000) {
-    throw new Error("quantity không hợp lệ");
+    throw new Error("Invalid quantity");
   }
 
   if (typeof event.totalAmount !== "string") {
-    throw new Error("totalAmount phải là decimal string");
+    throw new Error("totalAmount must be a decimal string");
   }
   const m = /^(0|[1-9][0-9]*)\.([0-9]{2})$/
     .exec(event.totalAmount);
-  if (!m) throw new Error("Sai định dạng amount");
+  if (!m) throw new Error("Invalid amount format");
 
-  // Đếm chính xác theo cents, không dùng Number để tính tiền.
+  // Compute exact cents; never use Number for money.
   const amountInCents = BigInt(m[1]) * 100n + BigInt(m[2]);
 
   if (typeof event.occurredAt !== "string" ||
       !/^\d{4}-\d{2}-\d{2}T/.test(event.occurredAt)) {
-    throw new Error("occurredAt cần timestamp có format rõ ràng");
+    throw new Error("occurredAt requires an explicitly formatted timestamp");
   }
-  // Phải dùng parser/validator RFC 3339 thật trước khi ghi DB.
+  // Use a real RFC 3339 parser/validator before writing to DB.
 
   return {
     eventId: event.eventId,
@@ -663,7 +663,7 @@ function decodeOrderPlaced(rawBytes) {
   };
 }
 
-// Demo độc lập với SDK AMQP:
+// Standalone demo independent of AMQP SDK:
 const payload = new TextEncoder().encode(
   '{"eventType":"OrderPlaced","schemaVersion":1,' +
   '"orderId":"9007199254740993","totalAmount":"129.90",' +
@@ -674,15 +674,15 @@ console.log(parsed.orderId);                // 9007199254740993
 console.log(parsed.amountInCents.toString()); // 12990
 ```
 
-Đoạn Node.js **không tự kết nối Artemis**; nó là phần **payload adapter** cần cắm sau callback nhận message của thư viện AMQP được chọn. Điều này giúp phép thử type mapping không bị che bởi vấn đề kết nối/settlement. Khi tích hợp, chỉ **ack/accept** delivery sau khi validation và xử lý nghiệp vụ thành công; với lỗi schema cố định, phân loại riêng để tránh redelivery vô hạn.
+This Node.js snippet **does not connect to Artemis itself**; it is the **payload adapter** plugged behind your chosen AMQP library's message callback. This keeps type-mapping tests unclouded by connection/settlement issues. When integrating, **ack/accept** delivery only after validation and business processing succeed; classify permanent schema errors separately to prevent infinite redelivery.
 
-**Chú ý:** Regex trong ví dụ chỉ kiểm tra một phần định dạng timestamp; validation thời gian thật cần kiểm tra ngày hợp lệ, offset và phạm vi thời gian. `Date.parse` có những hành vi khác nhau theo format; ứng dụng nên tuân theo RFC 3339 và dùng thư viện đã chọn để tránh lỗi diễn giải timezone.
+**Note:** The regex in the example checks only part of the timestamp format; real timestamp validation must verify valid calendar dates, offsets, and ranges. `Date.parse` varies across formats; adhere to RFC 3339 and use a chosen date library to avoid timezone misinterpretation.
 
-## 9. Schema: phát hiện lỗi sớm và nâng cấp có kiểm soát
+## 9. Schemas: catching errors early and upgrading safely
 
-### 9.1. JSON Schema kiểm tra type và contract tối thiểu
+### 9.1. JSON Schema validating types and minimum contract
 
-Ví dụ schema theo JSON Schema Draft 2020-12:
+Example schema in JSON Schema Draft 2020-12:
 
 ```json
 {
@@ -722,38 +722,38 @@ Ví dụ schema theo JSON Schema Draft 2020-12:
 }
 ```
 
-- `required` phân biệt **field vắng mặt** với `null`. Nếu `promotionCode` không required, thiếu field là hợp lệ theo schema này; ứng dụng phải quy định cách hiểu.
-- `additionalProperties: true` cho phép các field mới mà consumer cũ bỏ qua. Nếu contract nghiêm ngặt yêu cầu từ chối mọi field lạ, đổi thành `false` nhưng việc tiến hóa schema sẽ khó hơn.
-- `format: "date-time"` trong Draft 2020-12 có thể chỉ là **annotation**; validator phải bật hỗ trợ format assertion nếu muốn lỗi ngày giờ bị phát hiện.
-- Schema này minh họa USD; production cần quản lý danh sách currency và quy tắc scale theo nghiệp vụ, thay vì cố định một loại tiền.
+- `required` distinguishes a **missing field** from `null`. Since `promotionCode` is not required, omitting the field is valid under this schema; the application must define how to interpret each state.
+- `additionalProperties: true` allows new fields to be ignored by older consumers. If a strict contract must reject any unknown field, switch it to `false`, though schema evolution becomes harder.
+- `format: "date-time"` in Draft 2020-12 can act merely as an **annotation**; the validator must enable format assertion if invalid timestamps should fail validation.
+- This schema illustrates USD; production systems must manage supported currency lists and scale rules per business logic rather than hardcoding a single currency.
 
-JSON Schema xác nhận hình dạng dữ liệu; validation nghiệp vụ (mã đơn hàng tồn tại, tổng tiền đúng, quyền tenant) là lớp khác.
+JSON Schema verifies data shape; business validation (does the order ID exist, is the total accurate, does the tenant have permission) is a separate layer.
 
-### 9.2. Quy tắc tiến hóa schema
+### 9.2. Schema evolution rules
 
-| Thay đổi | Tương thích với consumer cũ? | Hướng triển khai |
+| Change | Compatible with old consumers? | Rollout approach |
 | --- | --- | --- |
-| Thêm field **tùy chọn** có default hợp lý | Thường có, nếu consumer bỏ qua unknown fields | Kiểm tra consumer chấp nhận field lạ |
-| Đổi `totalAmount` từ string thành number | **Breaking** | Tăng `schemaVersion`, viết adapter |
-| Đổi `orderId` từ string thành number | **Breaking và mất precision** | Không đổi ngầm; giữ string |
-| Đổi ý nghĩa của `promotionCode: null` | Có thể breaking dù type không đổi | Ghi contract mới, version |
-| Đổi `occurredAt` từ UTC string sang số epoch milliseconds | Breaking | Dùng version mới và migrate có kiểm tra |
-| Thêm giá trị mới cho `eventType`/enum | Có thể breaking với consumer dùng exhaustive switch | Quy định unknown enum policy |
-| Đổi tên `customerNote` | Breaking nếu field bắt buộc | Hỗ trợ chuyển tiếp hoặc version rõ |
+| Adding an **optional** field with sensible default | Usually yes, if consumer ignores unknown fields | Verify consumers accept extra fields |
+| Changing `totalAmount` from string to number | **Breaking** | Increment `schemaVersion`, write adapter |
+| Changing `orderId` from string to number | **Breaking and loses precision** | Do not change silently; keep as string |
+| Changing meaning of `promotionCode: null` | Can be breaking even with unchanged type | Document new contract and version |
+| Changing `occurredAt` from UTC string to epoch milliseconds number | Breaking | Use new version and migrate carefully |
+| Adding new value to `eventType`/enum | Can break consumers with exhaustive switches | Define unknown-enum policy |
+| Renaming `customerNote` | Breaking if field was expected | Support transition period or explicit version |
 
-Cách rollout an toàn cho message bất đồng bộ:
+Safe rollout steps for asynchronous messages:
 
-1. Xác định các consumer đang đọc version nào.
-2. Triển khai consumer hỗ trợ phiên bản mới **trước khi** producer phát payload mới, nếu cần tương thích hai chiều.
-3. Có thể **dual-read** v1/v2 với validator riêng; không silently parse bằng một DTO rồi mặc định unknown field.
-4. Phát `schemaVersion=2` khi thay đổi breaking, có metric nhận diện version chưa hỗ trợ.
-5. Kiểm thử cả message **đang tồn trong queue/DLQ** ở version cũ trước khi xóa nhánh xử lý v1.
+1. Identify which versions active consumers currently read.
+2. Deploy consumers supporting the new version **before** producers emit the new payload, if two-way compatibility is needed.
+3. Optionally **dual-read** v1/v2 with dedicated validators rather than silently parsing into one DTO and defaulting unknown fields.
+4. Emit `schemaVersion=2` on breaking changes, with metrics tracking unsupported versions.
+5. Test **existing queued/DLQ messages** on the old version before removing v1 handling branches.
 
-Khi replay message từ DLQ, **đừng dùng decoder mới một cách mặc định** nếu payload còn là version cũ; handler phải chọn đúng schema.
+When replaying messages from a DLQ, **never apply a new decoder blindly** if payloads are still on an older version; handlers must select the matching schema.
 
-## 10. Null, missing, enum và kiểu collection
+## 10. Null, missing, enums, and collection types
 
-### 10.1. Ba trạng thái khác nhau của một thuộc tính
+### 10.1. Three distinct states of an attribute
 
 ```json
 {}
@@ -767,15 +767,15 @@ Khi replay message từ DLQ, **đừng dùng decoder mới một cách mặc đ�
 {"promotionCode": ""}
 ```
 
-Ba payload trên có thể mang ý nghĩa khác nhau:
+These three payloads can carry different meanings:
 
-- **Missing:** producer chưa biết trường này, hoặc client cũ chưa gửi.
-- **Null:** producer chủ động nói “không có giá trị”.
-- **Empty string:** có mặt nhưng là chuỗi rỗng (có thể không hợp lệ).
+- **Missing:** producer is unaware of the field, or an older client omitted it.
+- **Null:** producer explicitly states "no value."
+- **Empty string:** present, but blank (potentially invalid).
 
-Trong Java, DTO mapping không phân biệt được missing và explicit null nếu chỉ dùng trường `String` mặc định `null`. Khi contract cần phân biệt, dùng `JsonNode.has(...)` và `JsonNode.get(...).isNull()` hoặc kiểu wrapper hỗ trợ presence.
+In Java, plain DTO mapping cannot distinguish missing from explicit null if using a simple `String` field defaulting to `null`. When the contract distinguishes them, use `JsonNode.has(...)` and `JsonNode.get(...).isNull()`, or presence-aware wrapper types.
 
-### 10.2. Boolean, enum và array phải giữ type
+### 10.2. Booleans, enums, and arrays must preserve types
 
 ```json
 {
@@ -788,153 +788,153 @@ Trong Java, DTO mapping không phân biệt được missing và explicit null n
 }
 ```
 
-- `false` khác `"false"` và khác `0`.
-- `"DELIVERY"` phải được kiểm tra trong tập enum được hỗ trợ; đừng âm thầm map unknown thành default nguy hiểm.
-- `items` phải là **array**; từng phần tử phải là object hợp lệ, không nhận `null` lẫn trong mảng nếu schema cấm.
-- Với map/object có key động, cần giới hạn số entry, độ sâu và kích thước để tránh payload cực lớn.
+- `false` differs from `"false"` and from `0`.
+- `"DELIVERY"` must be checked against supported enum values; never silently map unknown values to a dangerous default.
+- `items` must be an **array**; every element must be a valid object, rejecting `null` inside the array if forbidden by schema.
+- For dynamic maps/objects, cap entry count, nesting depth, and size to guard against oversized payloads.
 
-### 10.3. Unicode trong property và key
+### 10.3. Unicode in properties and keys
 
-Tên JSON key có thể chứa Unicode, nhưng với hợp đồng công khai giữa nhiều runtime nên dùng key ASCII ổn định (`eventId`, `customerNote`); **giá trị string** vẫn hỗ trợ tiếng Việt và đa ngôn ngữ. Nếu key được dùng để map DTO hoặc query, tránh thay đổi chính tả/chuẩn hóa key một cách vô tình.
+JSON keys may contain Unicode, yet public cross-runtime contracts should use stable ASCII keys (`eventId`, `customerNote`), while **string values** support Vietnamese and multilingual text. When keys map to DTO fields or queries, avoid accidental spelling or normalization mismatches.
 
-## 11. Kiểm thử dữ liệu xuyên ứng dụng: đừng chỉ test “nhận được message”
+## 11. Testing data across applications: don't just test "message received"
 
-### 11.1. Ma trận kiểm thử tối thiểu
+### 11.1. Minimum test matrix
 
-| Test case | Payload / điều kiện | Kỳ vọng |
+| Test case | Payload / condition | Expectation |
 | --- | --- | --- |
-| Unicode tiếng Việt và emoji | `"Cà phê ☕"` | Đọc lại đúng code point và hiển thị |
-| Integer vượt JavaScript safe range | `orderId="9007199254740993"` | Vẫn là string, không bị làm tròn |
-| Decimal có số 0 cuối | `"129.90"` | Parse thành giá trị chính xác và scale theo contract |
-| Sai kiểu number | `totalAmount: 129.90` | **Reject** nếu schema yêu cầu string |
-| Sai kiểu integer | `quantity: "2"` hoặc `2.5` | **Reject**, không ép ngầm |
-| Field null/missing | `promotionCode: null`, không có key | Phân biệt theo quy ước |
-| Timestamp có offset | `"2026-11-17T14:30:00+07:00"` | Quy đổi cùng instant với `"2026-11-17T07:30:00Z"` |
-| Timestamp không có timezone | `"2026-11-17T14:30:00"` | Reject nếu contract yêu cầu offset |
-| Invalid UTF-8 | Body chứa chuỗi byte sai | Decoder nghiêm ngặt báo lỗi |
-| UTF-8 BOM | Body bắt đầu `EF BB BF` | Tuân theo policy đã chọn; lab reject |
-| JSON duplicate key | `{"quantity":1,"quantity":9}` | Reject; không để parser “last wins” im lặng |
-| JSON root sai | `[]` hoặc `"hello"` | Reject nếu contract yêu cầu object |
-| Compression mismatch | Header gzip nhưng body chưa gzip | Detect, không parse bytes như text |
-| Schema mới chưa hỗ trợ | `schemaVersion=99` | Reject/route đến luồng xử lý phù hợp, có metric |
-| Body và header mâu thuẫn | Property version=1, body version=2 | Reject vì contract không nhất quán |
+| Vietnamese Unicode and emoji | `"Cà phê ☕"` | Decodes with exact code points and renders properly |
+| Integer beyond JavaScript safe range | `orderId="9007199254740993"` | Remains a string, not rounded |
+| Decimal with trailing zero | `"129.90"` | Parses to exact value and scale per contract |
+| Wrong number type | `totalAmount: 129.90` | **Reject** if schema requires string |
+| Wrong integer type | `quantity: "2"` or `2.5` | **Reject**, no silent coercion |
+| Null/missing field | `promotionCode: null`, key absent | Distinguished per contract rules |
+| Timestamp with offset | `"2026-11-17T14:30:00+07:00"` | Resolves to same instant as `"2026-11-17T07:30:00Z"` |
+| Timestamp without timezone | `"2026-11-17T14:30:00"` | Reject if contract requires offset |
+| Invalid UTF-8 | Body has invalid byte sequence | Strict decoder reports error |
+| UTF-8 BOM | Body starts with `EF BB BF` | Follows chosen policy; lab rejects |
+| Duplicate JSON key | `{"quantity":1,"quantity":9}` | Reject; never let parser silently apply "last wins" |
+| Wrong JSON root | `[]` or `"hello"` | Reject if contract requires object |
+| Compression mismatch | Header says gzip, body is uncompressed | Detect rather than parsing raw bytes as text |
+| Unsupported new schema | `schemaVersion=99` | Reject/route appropriately with metric |
+| Body and header conflict | Property version=1, body version=2 | Reject for contract inconsistency |
 
-### 11.2. Kiểm thử thực sự qua broker và protocol
+### 11.2. Testing through the real broker and protocols
 
-Để chứng minh liên thông, tạo các phép thử riêng biệt:
+To prove interoperability, build isolated checks:
 
-1. Java Artemis JMS producer → Java Artemis JMS consumer: kiểm tra serializer/validator cơ bản.
-2. Java Artemis JMS producer (Core) → consumer AMQP 1.0 của ngôn ngữ khác trên **cùng queue Artemis**: kiểm tra body type, content type, Unicode và numeric contract.
-3. Consumer ngôn ngữ khác phát lại cùng payload → Java consumer: phát hiện JSON serializer thay đổi biểu diễn và date/decimal mapping.
-4. Tạm ngắt consumer, gửi message persistent, kết nối lại rồi parse: kiểm tra encoding **không thay đổi qua lưu/đọc broker**.
-5. Đưa payload lỗi vào queue thử nghiệm: xác nhận phân loại poison message, retry có giới hạn và DLQ theo policy; không tái gửi vô hạn một JSON vốn sai schema.
+1. Java Artemis JMS producer → Java Artemis JMS consumer: verify baseline serializer/validator.
+2. Java Artemis JMS producer (Core) → non-Java AMQP 1.0 consumer on the **same Artemis queue**: verify body type, content type, Unicode, and numeric contract.
+3. Non-Java producer emitting the same payload → Java consumer: catch JSON serializer differences in representation and date/decimal mapping.
+4. Stop the consumer, send a persistent message, reconnect, and parse: confirm encoding **survives broker persistence/retrieval unchanged**.
+5. Inject invalid payloads into a test queue: confirm poison-message classification, bounded retries, and DLQ behavior per policy; never infinitely redeliver schema-invalid JSON.
 
-Ghi lại **eventId, schemaVersion, content-type, size bytes, checksum payload trong lab** và kết quả validation. Đừng log nguyên body nếu có PII hoặc credential. Dùng event ID ổn định để đối chiếu số đã phát, đã xử lý, bị từ chối và đang nằm trong DLQ.
+Record **`eventId`, `schemaVersion`, `content-type`, byte size, lab payload checksum**, and validation outcomes. Never log full bodies containing PII or credentials. Use stable event IDs to reconcile published, processed, rejected, and DLQ counts.
 
-### 11.3. Byte equality không phải tiêu chí duy nhất
+### 11.3. Byte equality is not the only criterion
 
-Hai producer có thể tạo:
+Two producers can emit:
 
 ```json
 {"quantity":2,"eventType":"OrderPlaced"}
 ```
 
-và:
+and:
 
 ```json
 {"eventType":"OrderPlaced","quantity":2}
 ```
 
-Cả hai có cùng giá trị JSON object dù byte và hash thô khác nhau. Nếu cần ký số/dedup dựa trên payload, hãy định nghĩa **canonical JSON** hoặc ký trên field/business ID đã chuẩn hóa, không hash chuỗi serializer tùy ý rồi kỳ vọng trùng giữa các ngôn ngữ.
+Both represent the same JSON object value despite different raw bytes and hashes. If signing or deduplicating by payload, define **canonical JSON** or sign normalized fields/business IDs rather than hashing arbitrary serializer output across languages.
 
-Nếu muốn test **byte-for-byte** khi truyền `BytesMessage` qua broker, hãy đo raw bytes trước/sau; để test **ngữ nghĩa**, parse/validate JSON rồi so sánh các giá trị theo contract, nhất là decimal string, datetime và ID lớn.
+To test **byte-for-byte** preservation when sending `BytesMessage` through the broker, compare raw bytes before/after; to test **semantics**, parse/validate JSON and compare contract values, especially decimal strings, datetimes, and large IDs.
 
-## 12. Xử lý lỗi JSON trong consumer, không biến DLQ thành bãi retry vô hạn
+## 12. Handling JSON errors in consumers without turning DLQ into an infinite retry loop
 
-Phân loại lỗi:
+Error classification:
 
-| Loại lỗi | Ví dụ | Hành động điển hình |
+| Error category | Example | Typical action |
 | --- | --- | --- |
-| **Transport tạm thời** | Mất kết nối broker/DB | Retry có backoff, giữ semantics ack/transaction |
-| **Encoding vĩnh viễn** | Invalid UTF-8/BOM bị cấm | Ghi metric, tách message lỗi, DLQ/quarantine |
-| **JSON syntax vĩnh viễn** | Thiếu dấu ngoặc, duplicate key theo policy | Không retry vô hạn; DLQ/quarantine |
-| **Schema/type mismatch** | Amount là number thay vì string | DLQ/quarantine, sửa producer hoặc adapter |
-| **Version chưa hỗ trợ** | `schemaVersion=3` | Route đúng handler hoặc quarantine và báo nâng cấp |
-| **Business validation** | `quantity=-1`, currency không hỗ trợ | Reject có mã lỗi rõ ràng |
-| **Lỗi downstream tạm thời** | DB timeout, rate limit | Retry giới hạn với idempotency |
+| **Transient transport** | Broker/DB connection drop | Retry with backoff, preserving ack/transaction semantics |
+| **Permanent encoding** | Invalid UTF-8 / forbidden BOM | Record metric, isolate bad message, DLQ/quarantine |
+| **Permanent JSON syntax** | Missing brace, duplicate key per policy | Do not retry infinitely; DLQ/quarantine |
+| **Schema/type mismatch** | Amount sent as number instead of string | DLQ/quarantine; fix producer or adapter |
+| **Unsupported version** | `schemaVersion=3` | Route to appropriate handler or quarantine and alert for upgrade |
+| **Business validation** | `quantity=-1`, unsupported currency | Reject with explicit error code |
+| **Transient downstream** | DB timeout, rate limit | Bounded retry with idempotency |
 
-Mẫu xử lý:
+Processing pattern:
 
 ```text
 receive message
-  -> giới hạn size
-  -> decode UTF-8 nghiêm ngặt
+  -> enforce size limit
+  -> strict UTF-8 decode
   -> parse JSON
   -> validate schema & business types
-      +-- invalid: ghi reason + eventId -> quarantine/DLQ theo policy
+      +-- invalid: log reason + eventId -> quarantine/DLQ per policy
       |
-      +-- valid: xử lý idempotent -> commit/ack
+      +-- valid: process idempotently -> commit/ack
                                    |
-                              lỗi tạm thời -> rollback/retry có giới hạn
+                              transient failure -> rollback/bounded retry
 ```
 
-**Tránh cách làm:** Mọi exception đều `rollback()` vô hạn. Một payload `"quantity":"abc"` sẽ không tự biến thành số sau 100 lần retry, nhưng có thể chiếm tài nguyên broker/consumer và làm trễ message tốt.
+**Anti-pattern:** Calling `rollback()` infinitely on every exception. A payload with `"quantity":"abc"` will never turn into a number after 100 retries, yet it wastes broker/consumer capacity and delays healthy messages.
 
-Đối với xử lý đồng bộ với JMS transaction, cần bảo đảm bước gửi sang DLQ/quarantine và ack message gốc tuân theo chính sách giao dịch/độ tin cậy phù hợp; không “nuốt” lỗi rồi ack khi chưa giữ được bản lỗi cần điều tra.
+When coordinating synchronously with JMS transactions, ensure moving to DLQ/quarantine and acking the original message obey appropriate transaction/reliability semantics; never "swallow" an error and ack without preserving the bad payload for investigation.
 
-## 13. Bảo mật và giới hạn tài nguyên khi parse JSON
+## 13. Security and resource limits when parsing JSON
 
-Payload từ broker không mặc nhiên đáng tin: quyền publish có thể sai, ứng dụng producer lỗi hoặc dữ liệu đi qua nhiều bridge. Một số biện pháp thiết yếu:
+Payloads arriving from a broker are not implicitly trustworthy: publish permissions may be misconfigured, a producer may have bugs, or data may cross multiple bridges. Essential safeguards:
 
-- **Giới hạn kích thước byte trước khi parse**; ví dụ lab 1 MiB. Hạn mức thực tế dựa trên SLA, memory và message size của broker.
-- Giới hạn **nesting depth**, số phần tử array/map, độ dài string và tổng số event trong batch. Parser có thể cấp phát rất nhiều object cho JSON nhỏ nhưng lồng sâu.
-- Từ chối duplicate key nếu duplicate làm thay đổi ý nghĩa bảo mật/nghiệp vụ.
-- Tắt các cơ chế deserialize tùy ý theo tên class từ payload nếu không có allowlist và lý do cụ thể; tránh polymorphic type injection.
-- Kiểm tra loại thông điệp, schema version và field ID trước khi gọi API nhạy cảm.
-- Không nhét thông tin bí mật, access token hoặc dữ liệu cá nhân vào message/log ngoài phạm vi được phép.
-- Đặt quyền gửi/nhận tại Artemis address/queue; JSON Schema chỉ kiểm tra **hình dạng dữ liệu**, không thay thế authorization.
+- **Enforce byte-size limits before parsing** (e.g., 1 MiB in the lab). Production limits depend on SLAs, memory, and broker message-size caps.
+- Limit **nesting depth**, array/map element counts, string lengths, and batch event counts. Parsers can allocate huge object graphs for small, deeply nested JSON.
+- Reject duplicate keys if duplicates can alter security or business semantics.
+- Disable arbitrary class-name deserialization from payloads unless strictly allowlisted and justified; prevent polymorphic type injection.
+- Verify message type, schema version, and ID fields before invoking sensitive APIs.
+- Keep secrets, access tokens, and unauthorized personal data out of messages and logs.
+- Enforce send/receive permissions on Artemis addresses/queues; JSON Schema checks **data shape only**, never replacing authorization.
 
-JSON hợp lệ vẫn có thể chứa dữ liệu độc hại đối với nơi sử dụng tiếp theo (SQL query, HTML, command argument). Việc parse JSON không thay cho escaping và parameterization ở sink.
+Valid JSON can still carry malicious payloads for downstream sinks (SQL queries, HTML, command arguments). JSON parsing never replaces escaping and parameterization at the sink.
 
-## 14. Checklist thiết kế trước khi bàn giao contract
+## 14. Pre-handoff contract checklist
 
-- [ ] Có ví dụ JSON payload và tài liệu field: type, bắt buộc/tùy chọn, null, miền giá trị, đơn vị.
-- [ ] ID dài được giữ là **string**; không chuyển qua JavaScript `Number`.
-- [ ] Tiền tệ dùng **decimal string** hoặc integer minor units có scale, không tính bằng binary floating point.
-- [ ] Timestamp có offset hoặc chuẩn UTC; parse bằng kiểu thời gian thực, không bỏ timezone.
-- [ ] Tất cả bytes JSON dùng UTF-8 và có quyết định rõ về BOM, malformed UTF-8, compression.
-- [ ] Chọn rõ JMS `TextMessage` hay `BytesMessage`; kiểm thử body type khi qua AMQP/STOMP bridge.
-- [ ] Có metadata `eventType`/`schemaVersion`/content type và quy tắc đồng bộ với body.
-- [ ] Bên nhận validate **type trước khi coercion**, giới hạn payload và đối chiếu schema version.
-- [ ] Có chiến lược evolve v1/v2, unknown enum/unknown field, replay message cũ.
-- [ ] Đã test Unicode, large integer, decimal, null/missing, malformed payload và invalid schema.
-- [ ] Có phân loại retry/DLQ, logging an toàn và idempotency theo `eventId`.
-- [ ] Kết quả cross-language được chứng minh bằng **message thực tế trên broker**, không chỉ unit test serializer.
+- [ ] Includes sample JSON payloads and field documentation: type, required/optional, nullability, bounds, units.
+- [ ] Long IDs remain **strings**; never passed through JavaScript `Number`.
+- [ ] Currency uses **decimal strings** or integer minor units with scale, never binary floating point.
+- [ ] Timestamps carry offsets or UTC standard; parsed into real time types without stripping timezone.
+- [ ] All JSON bytes use UTF-8 with explicit decisions on BOM, malformed UTF-8, and compression.
+- [ ] Explicitly chose JMS `TextMessage` or `BytesMessage`; tested body type across AMQP/STOMP bridges.
+- [ ] Defined `eventType`/`schemaVersion`/content-type metadata and rules keeping it aligned with the body.
+- [ ] Receiver validates **types before coercion**, enforces payload limits, and verifies schema version.
+- [ ] Has evolution strategy for v1/v2, unknown enums/fields, and replaying older messages.
+- [ ] Tested Unicode, large integers, decimals, null/missing, malformed payloads, and invalid schemas.
+- [ ] Has retry/DLQ classification, safe logging, and idempotency by `eventId`.
+- [ ] Cross-language behavior proven using **real messages through the broker**, not serializer unit tests alone.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao JSON `{"orderId":9007199254740993}` có thể sai ở JavaScript dù Java `long` lưu được số này?
-2. Khi Java JMS producer gửi `TextMessage`, ai chịu trách nhiệm chuyển Java `String` thành bytes trên wire?
-3. Nếu dùng `BytesMessage` chứa JSON, tại sao phải khai báo và decode UTF-8 tường minh?
-4. `totalAmount: 129.90` khác gì với `totalAmount: "129.90"` theo schema và xử lý tiền tệ?
-5. `promotionCode` bị thiếu khác `promotionCode: null` ở điểm nào?
-6. Field `occurredAt` có đuôi `Z` mang ý nghĩa gì? Vì sao không bỏ offset khi parse?
-7. Nếu body `schemaVersion=2` nhưng JMS property `schemaVersion=1`, consumer nên làm gì?
-8. Vì sao message JSON sai kiểu nên đi DLQ/quarantine thay vì rollback vô hạn?
-9. Hai JSON object có field order khác nhau nhưng cùng giá trị có bắt buộc cùng bytes không?
-10. Một client MQTT hoặc AMQP nhận được bytes từ broker Artemis có tự động hiểu tất cả JMS headers và application properties không?
+1. Why can JSON `{"orderId":9007199254740993}` go wrong in JavaScript even though Java `long` stores that number accurately?
+2. When a Java JMS producer sends a `TextMessage`, who is responsible for turning the Java `String` into wire bytes?
+3. When sending JSON inside a `BytesMessage`, why must UTF-8 be explicitly declared and decoded?
+4. How does `totalAmount: 129.90` differ from `totalAmount: "129.90"` in terms of schema and currency handling?
+5. How does an omitted `promotionCode` differ from `promotionCode: null`?
+6. What does the trailing `Z` in `occurredAt` signify? Why must you not drop the offset when parsing?
+7. If the body says `schemaVersion=2` while the JMS property says `schemaVersion=1`, what should the consumer do?
+8. Why should JSON with invalid types go to DLQ/quarantine rather than rolling back infinitely?
+9. Must two JSON objects with different field orders but identical values produce identical bytes?
+10. Does an MQTT or AMQP client receiving bytes from an Artemis broker automatically understand all JMS headers and application properties?
 
-**Gợi ý:** (1) JS `Number` an toàn tối đa `2^53−1`; (2) JMS provider; (3) byte không mang charset mặc định đáng tin; (4) number có nguy cơ mất precision/scale, string giữ decimal contract; (5) presence semantics; (6) UTC, tránh đổi instant; (7) từ chối/kiểm tra inconsistency; (8) lỗi không thể tự sửa qua retry; (9) không, so giá trị hoặc canonical form; (10) không, cần kiểm thử protocol mapping.
+**Hints:** (1) JS `Number` is exact only up to `2^53−1`; (2) the JMS provider; (3) raw bytes carry no reliable implicit charset; (4) numbers risk precision/scale loss, strings preserve the decimal contract; (5) presence semantics; (6) UTC, preventing instant shifts; (7) reject/check inconsistency; (8) error cannot self-heal via retry; (9) no, compare parsed values or canonical form; (10) no, protocol mapping must be tested.
 
-## 16. Tài liệu đối chiếu
+## 16. References
 
-- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): kiểu JSON, cú pháp number/string, UTF-8 và BOM.
-- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): timestamp có offset, tương tác thời gian giữa hệ thống.
-- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): `type`, `required`, `properties`, `format` và các cơ chế validation.
+- [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259): JSON types, number/string syntax, UTF-8, and BOM.
+- [RFC 3339 — Date and Time on the Internet: Timestamps](https://www.rfc-editor.org/rfc/rfc3339): offset timestamps and cross-system time interchange.
+- [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): `type`, `required`, `properties`, `format`, and validation mechanics.
 - [Oracle Java EE 7 — `TextMessage`](https://docs.oracle.com/javaee/7/api/javax/jms/TextMessage.html): JMS text payload.
-- [Oracle Java EE 7 — `BytesMessage`](https://docs.oracle.com/javaee/7/api/javax/jms/BytesMessage.html): message byte, `getBodyLength()`, `readBytes()` và `writeBytes()`.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): mapping address/queue/routing.
-- [Apache ActiveMQ Artemis — Protocols & Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): trao đổi message giữa protocol/client.
-- [Jackson Databind](https://github.com/FasterXML/jackson-databind): JSON tree/model binding, strict parsing options.
+- [Oracle Java EE 7 — `BytesMessage`](https://docs.oracle.com/javaee/7/api/javax/jms/BytesMessage.html): byte messages, `getBodyLength()`, `readBytes()`, and `writeBytes()`.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address/queue/routing mapping.
+- [Apache ActiveMQ Artemis — Protocols & Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): exchanging messages across protocols/clients.
+- [Jackson Databind](https://github.com/FasterXML/jackson-databind): JSON tree/model binding and strict parsing options.
 
-> **Điểm cần nhớ:** Broker vận chuyển message, còn **hợp đồng payload** mới bảo vệ ý nghĩa dữ liệu. Một tích hợp bền vững phải xác định rõ **JSON type → UTF-8 bytes → JMS message body → protocol adapter → parser/DTO của consumer**, và có kiểm thử chính xác với **ID lớn, decimal, timestamp, Unicode, null/missing và schema version**.
+> **Key takeaway:** The broker transports messages, while the **payload contract** protects data meaning. A resilient integration clearly defines **JSON types → UTF-8 bytes → JMS message body → protocol adapter → consumer parser/DTO**, and verifies exact behavior for **large IDs, decimals, timestamps, Unicode, null/missing fields, and schema versions**.

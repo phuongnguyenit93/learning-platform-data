@@ -1,81 +1,81 @@
-# Sử dụng quan hệ sở hữu để hiển thị trách nhiệm
+# Using Ownership Relations to Display Accountability
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một developer portal chỉ hữu ích khi người dùng biết **phần mềm nào đang tồn tại và ai chịu trách nhiệm về nó**. Khi một service gặp sự cố, có thay đổi API hoặc cần phê duyệt triển khai, kỹ sư phải tìm được đúng nhóm phụ trách mà không cần dò nhiều repository, danh sách nhân sự hay kênh trao đổi.
+A developer portal is only useful when users know **what software exists and who is responsible for it**. When a service experiences an incident, has an API change, or needs deployment approval, engineers must be able to find the right team quickly without searching across multiple repositories, staff rosters, or chat channels.
 
-Trong Backstage, Software Catalog mô tả trách nhiệm bằng metadata ownership. Một entity như Component, API, Resource hoặc System có thể khai báo trường `spec.owner` trỏ tới User hoặc Group. Catalog xử lý tham chiếu này thành quan hệ `ownedBy`; từ entity owner có thể khám phá các entity mà người dùng hoặc nhóm sở hữu qua quan hệ `ownerOf`.
+In Backstage, the Software Catalog describes accountability using ownership metadata. An entity such as a Component, API, Resource, or System can declare a `spec.owner` field pointing to a User or Group. The Catalog processes this reference into an `ownedBy` relation; from the owner entity, users can discover the entities owned by that person or team via the `ownerOf` relation.
 
-Bài học thuộc chương **Tổ chức và danh tính** của module **DEVOPS_BACKSTAGE**. Nội dung tập trung vào cách dùng quan hệ sở hữu để hiển thị trách nhiệm trong Catalog, lọc phần mềm theo owner và kết nối metadata với danh tính tổ chức. Sau bài này, bạn có thể:
+This lesson belongs to the **Organizations and Identities** chapter of the **DEVOPS_BACKSTAGE** module. It focuses on using ownership relations to display accountability in the Catalog, filtering software by owner, and connecting metadata with organizational identity. After this lesson, you will be able to:
 
-- Giải thích vai trò của `spec.owner` trong mô hình Catalog.
-- Phân biệt entity User, Group và owner của một Component.
-- Khai báo ownership bằng entity reference đúng kind, namespace và name.
-- Đọc quan hệ `ownedBy` và `ownerOf` từ hai phía.
-- Hiển thị owner trên trang entity và tìm các component do một nhóm quản lý.
-- Dùng ownership trong Software Templates để tạo metadata nhất quán.
-- Phân biệt trách nhiệm sở hữu trong Catalog với quyền truy cập và quyền thực thi.
+- Explain the role of `spec.owner` in the Catalog model.
+- Distinguish User entities, Group entities, and Component owners.
+- Declare ownership using entity references with the proper kind, namespace, and name.
+- Read `ownedBy` and `ownerOf` relations from both sides.
+- Display the owner on entity pages and find components managed by a team.
+- Use ownership in Software Templates to generate consistent metadata.
+- Distinguish ownership accountability in the Catalog from access and execution permissions.
 
-## 2. Vì sao cần hiển thị trách nhiệm sở hữu?
+## 2. Why Display Ownership Accountability?
 
-### 2.1. Những câu hỏi thường gặp
+### 2.1. Common Questions
 
-Khi tổ chức có hàng trăm service, người phát triển thường cần trả lời:
+When an organization has hundreds of services, developers frequently need answers to:
 
-- Service `payments-api` do nhóm nào phát triển và vận hành?
-- Ai cần được thông báo khi API thay đổi?
-- Nhóm Payments hiện sở hữu những Component nào?
-- Một Resource database có owner nào để phối hợp bảo trì?
-- Service nào chưa có owner rõ ràng?
-- Template tạo service mới có thể yêu cầu người dùng chọn đúng owner ngay từ đầu không?
+- Which team develops and operates the `payments-api` service?
+- Who needs to be notified when an API changes?
+- Which Components does the Payments team currently own?
+- Who owns a database Resource to coordinate maintenance?
+- Which services lack a clear owner?
+- Can a template creating a new service require users to pick the right owner right from the start?
 
-Nếu metadata ownership được khai báo và duy trì, Catalog có thể hiển thị câu trả lời trên trang entity, cung cấp liên kết đến trang Group/User và hỗ trợ lọc theo owner. Điều này giảm thời gian tìm đầu mối, giúp onboarding và xử lý sự cố có trách nhiệm rõ ràng.
+If ownership metadata is declared and maintained, the Catalog can display answers on the entity page, provide links to Group/User pages, and support filtering by owner. This reduces the time spent tracking down contacts and establishes clear accountability for onboarding and incident response.
 
-### 2.2. Ownership là metadata có thể khám phá
+### 2.2. Ownership Is Discoverable Metadata
 
-Ownership trong Catalog biểu thị **đơn vị hoặc cá nhân chịu trách nhiệm đối với entity**. Nó là thông tin quản trị gắn với phần mềm, không phải bản ghi cấp quyền truy cập.
+Ownership in the Catalog indicates **the unit or individual accountable for an entity**. It is governance information attached to software, not an access-granting record.
 
-Ví dụ:
+Examples:
 
-| Entity | Owner phù hợp | Lý do |
+| Entity | Appropriate Owner | Reason |
 | --- | --- | --- |
-| Component `payments-api` | Group `payments` | Nhóm duy trì service lâu dài |
-| API `payments-api` | Group `payments` | Nhóm quản lý hợp đồng và thay đổi API |
-| Resource `payments-db` | Group `payments-platform` hoặc nhóm DBA | Đơn vị chịu trách nhiệm tài nguyên |
-| Tool thử nghiệm của một cá nhân | User cụ thể | Trách nhiệm thực sự thuộc một người |
-| System `checkout` | Group `checkout` | Nhóm điều phối toàn hệ thống |
+| Component `payments-api` | Group `payments` | Team maintaining the service long-term |
+| API `payments-api` | Group `payments` | Team managing the API contract and changes |
+| Resource `payments-db` | Group `payments-platform` or DBA team | Unit accountable for the resource |
+| Individual's experimental tool | Specific User | Accountability genuinely belongs to one person |
+| System `checkout` | Group `checkout` | Team coordinating the overall system |
 
-Với service production, Group thường là owner bền vững hơn một User cụ thể vì nhân sự có thể thay đổi. Owner là User vẫn hữu ích khi tài sản thực sự do một cá nhân quản lý, chẳng hạn prototype hoặc công cụ cá nhân.
+For production services, a Group is usually a more durable owner than a specific User because personnel can change. A User owner remains useful when an asset is genuinely managed by one individual, such as a prototype or personal utility.
 
-### 2.3. Giá trị trong developer portal
+### 2.3. Value in a Developer Portal
 
 ```mermaid
 flowchart LR
     C["Catalog Component<br/>payments-api"]
     O["Owner: Group payments"]
-    G["Trang Group<br/>Payments Team"]
-    L["Danh sách entity<br/>Group sở hữu"]
-    A["API / Resource / System<br/>liên quan"]
+    G["Group Page<br/>Payments Team"]
+    L["List of entities<br/>owned by the Group"]
+    A["Related API / Resource / System"]
     C -->|"ownedBy"| O
     O --> G
     G -->|"ownerOf"| L
     C --> A
 ```
 
-Từ trang Component, người dùng có thể tìm owner. Từ trang Group, người dùng có thể khám phá các entity mà nhóm chịu trách nhiệm. Khi kết hợp với quan hệ System, API và Resource, thông tin owner tạo ra đường đi rõ ràng từ service đến đầu mối phụ trách và các phần liên quan.
+From a Component page, users can locate the owner. From a Group page, users can discover all entities the team is responsible for. Combined with System, API, and Resource relations, owner information creates a clear path from a service to its point of contact and related components.
 
-## 3. Mô hình User, Group và Owner
+## 3. User, Group, and Owner Model
 
-### 3.1. User entity
+### 3.1. User Entity
 
-User đại diện cho một người trong tổ chức. Descriptor có thể chứa tên hiển thị, email, ảnh và các Group mà người đó là thành viên.
+A User represents a person in the organization. Its descriptor can contain display name, email, avatar, and Groups the person is a member of.
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: User
 metadata:
   name: linh
-  description: Kỹ sư phát triển dịch vụ thanh toán
+  description: Payments service developer
 spec:
   profile:
     displayName: Linh Nguyen
@@ -84,24 +84,24 @@ spec:
     - payments
 ```
 
-Trong ví dụ, User có entity reference:
+In the example, the User has entity reference:
 
 ```text
 user:default/linh
 ```
 
-`memberOf` khai báo các Group mà User thuộc về. Group tương ứng cũng cần được ingest để Catalog có thể xử lý quan hệ thành viên. Các trường hồ sơ giúp giao diện hiển thị thông tin người phụ trách; chỉ đưa dữ liệu cá nhân mà tổ chức cho phép công bố trong portal.
+`memberOf` declares the Groups the User belongs to. The corresponding Group must also be ingested so the Catalog can process the membership relation. Profile fields help the UI display point-of-contact details; only include personal data the organization permits publishing in the portal.
 
-### 3.2. Group entity
+### 3.2. Group Entity
 
-Group đại diện cho một nhóm, team hoặc đơn vị trong tổ chức. Ví dụ:
+A Group represents a group, team, or unit within the organization. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: payments
-  description: Nhóm phát triển và vận hành dịch vụ thanh toán
+  description: Payments service development and operations team
 spec:
   type: team
   profile:
@@ -113,58 +113,58 @@ spec:
     - linh
 ```
 
-Entity reference của Group là:
+The Group's entity reference is:
 
 ```text
 group:default/payments
 ```
 
-Group có thể chứa User và Group con. `parent`, `children` và `members` giúp mô tả cấu trúc tổ chức. Ví dụ này dùng short reference trong cùng namespace mặc định; khi mô hình có nhiều namespace, hãy dùng reference đầy đủ để tránh nhầm lẫn.
+A Group can contain Users and child Groups. `parent`, `children`, and `members` help describe organizational structure. This example uses short references within the same default namespace; when a model spans multiple namespaces, use full references to avoid ambiguity.
 
-### 3.3. Owner trên entity phần mềm
+### 3.3. Owner on Software Entities
 
-Trường `spec.owner` tham chiếu đến User hoặc Group chịu trách nhiệm. Ví dụ Component:
+The `spec.owner` field references the responsible User or Group. Example Component:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
 spec:
   type: service
   lifecycle: production
   owner: group:default/payments
 ```
 
-Trong ví dụ, owner là Group `payments`. Entity reference `group:default/payments` phải trỏ đến entity Group được Catalog nhận diện. Nếu Group chưa được ingest hoặc reference sai, giao diện có thể không điều hướng được tới trang owner và quan hệ không được hoàn thiện như mong đợi.
+In the example, the owner is Group `payments`. The entity reference `group:default/payments` must point to a Group entity recognized by the Catalog. If the Group has not been ingested or the reference is wrong, the UI may fail to navigate to the owner page and the relation will not resolve as expected.
 
-`spec.owner` không phải chuỗi tên hiển thị tự do. Hãy dùng entity reference có kind và namespace rõ ràng để Catalog biết owner là User hay Group nào.
+`spec.owner` is not a free-form display name string. Use an entity reference with an explicit kind and namespace so the Catalog knows which User or Group is the owner.
 
-### 3.4. Group ownership hay User ownership?
+### 3.4. Group Ownership vs. User Ownership
 
-| Tiêu chí | Group owner | User owner |
+| Criterion | Group Owner | User Owner |
 | --- | --- | --- |
-| Trách nhiệm lâu dài | Phù hợp với service và tài sản production | Có thể thay đổi khi cá nhân chuyển nhóm/nghỉ việc |
-| Điều phối công việc | Đại diện cho cả team | Chỉ ra một đầu mối cá nhân |
-| On-call và vận hành | Thường gắn với nhóm trực | Phù hợp khi trách nhiệm thực sự cá nhân |
-| Thay đổi nhân sự | Cập nhật thành viên Group | Có thể cần đổi owner của nhiều entity |
-| Khuyến nghị | Mặc định phù hợp với phần mềm do team quản lý | Dùng khi có lý do rõ ràng |
+| Long-term accountability | Suitable for production services and assets | May break when individuals transfer teams or leave |
+| Work coordination | Represents the entire team | Points to a single individual contact |
+| On-call and operations | Usually tied to an on-call team | Suitable when responsibility is truly individual |
+| Personnel changes | Update Group members | May require changing owner on many entities |
+| Recommendation | Default choice for team-managed software | Use only when there is a clear reason |
 
-Không nên chọn owner chỉ vì người tạo repository là người đầu tiên xuất hiện trong hệ thống. Owner phải phản ánh nhóm hoặc cá nhân có trách nhiệm thực tế với vòng đời của entity.
+Do not pick an owner merely because the repository creator was the first person to appear in the system. The owner must reflect the team or individual with actual lifecycle accountability for the entity.
 
-## 4. Quan hệ ownership trong Catalog graph
+## 4. Ownership Relations in the Catalog Graph
 
-### 4.1. `ownedBy` và `ownerOf`
+### 4.1. `ownedBy` and `ownerOf`
 
-Khi Component khai báo:
+When a Component declares:
 
 ```yaml
 spec:
   owner: group:default/payments
 ```
 
-Catalog có thể biểu diễn quan hệ:
+The Catalog can represent the relation:
 
 ```text
 component:default/payments-api
@@ -172,7 +172,7 @@ component:default/payments-api
 group:default/payments
 ```
 
-Từ phía Group, quan hệ đối ứng là:
+From the Group's perspective, the reciprocal relation is:
 
 ```text
 group:default/payments
@@ -180,18 +180,18 @@ group:default/payments
 component:default/payments-api
 ```
 
-Hai relation là hai góc nhìn của cùng một quan hệ ownership:
+These two relations are two perspectives of the same ownership relationship:
 
-| Entity đang xem | Relation | Target |
+| Viewed Entity | Relation | Target |
 | --- | --- | --- |
 | Component `payments-api` | `ownedBy` | Group `payments` |
 | Group `payments` | `ownerOf` | Component `payments-api` |
 
-Thông thường, người khai báo chỉ cần đặt `spec.owner` trên entity nguồn. Catalog xử lý và xây dựng relation tương ứng; không thêm một field `ownerOf` tùy ý vào Group để mô phỏng chiều ngược.
+Normally, the author only needs to set `spec.owner` on the source entity. The Catalog processes it and builds the corresponding relations; do not add a custom `ownerOf` field to a Group to simulate the reverse direction.
 
-### 4.2. Ownership cùng các quan hệ khác
+### 4.2. Ownership Alongside Other Relations
 
-Một entity có thể vừa thuộc một owner, vừa thuộc System, cung cấp API và phụ thuộc Resource:
+An entity can simultaneously have an owner, belong to a System, provide an API, and depend on a Resource:
 
 ```mermaid
 flowchart TB
@@ -207,60 +207,60 @@ flowchart TB
     C -->|"dependsOn"| R
 ```
 
-Các quan hệ này trả lời các câu hỏi khác nhau:
+These relations answer different questions:
 
-- `ownedBy`: ai chịu trách nhiệm?
-- `partOf`: Component thuộc System nào?
-- `providesApi`: Component cung cấp API nào?
-- `dependsOn`: Component phụ thuộc Resource hoặc entity nào?
+- `ownedBy`: who is accountable?
+- `partOf`: which System does the Component belong to?
+- `providesApi`: which API does the Component provide?
+- `dependsOn`: which Resource or entity does the Component depend on?
 
-Không nên dùng quan hệ `partOf` thay cho ownership. Một Component có thể là một phần của System nhưng owner của Component và owner của System có thể khác nhau.
+Do not use the `partOf` relation as a substitute for ownership. A Component can be part of a System while the Component's owner and the System's owner are different.
 
-### 4.3. Điều kiện để quan hệ ownership được phân giải
+### 4.3. Conditions for Ownership Relations to Resolve
 
-Để ownership hoạt động tốt:
+For ownership to work properly:
 
-1. Entity nguồn có `spec.owner` hợp lệ.
-2. Reference có đúng kind, namespace và name.
-3. Entity User/Group đích đã được đưa vào Catalog.
-4. Nguồn dữ liệu của User/Group có thể đồng bộ và processing thành công.
-5. Entity nguồn được refresh sau khi metadata thay đổi.
+1. The source entity has a valid `spec.owner`.
+2. The reference has the correct kind, namespace, and name.
+3. The target User/Group entity has been ingested into the Catalog.
+4. The User/Group data source syncs and processes successfully.
+5. The source entity is refreshed after metadata changes.
 
-Nếu thiếu Group hoặc User đích, reference không tự tạo ra entity. Hãy kiểm tra cả descriptor và Catalog API trước khi kết luận lỗi thuộc giao diện.
+If the target Group or User is missing, a reference will not automatically create the entity. Check both descriptors and the Catalog API before concluding an issue is a UI bug.
 
-## 5. Hiển thị owner trên giao diện Catalog
+## 5. Displaying the Owner in the Catalog UI
 
-### 5.1. Trang chi tiết Component
+### 5.1. Component Details Page
 
-Khi entity có owner hợp lệ, trang chi tiết Catalog có thể hiển thị trường Owner cùng các metadata như mô tả, lifecycle, loại Component, tags và liên kết. Trong cấu hình giao diện Catalog phổ biến, thông tin này thường nằm trong khu vực About/Overview.
+When an entity has a valid owner, the Catalog details page can display the Owner field alongside metadata like description, lifecycle, Component type, tags, and links. In common Catalog UI configurations, this information typically resides in the About/Overview area.
 
-Người dùng có thể:
+Users can:
 
-1. Mở **Catalog**.
-2. Tìm Component `payments-api`.
-3. Mở trang chi tiết entity.
-4. Quan sát trường **Owner**.
-5. Chọn liên kết owner để mở trang Group `payments`.
-6. Từ trang Group, xem các entity do Group sở hữu nếu trang entity và các card quan hệ tương ứng được cấu hình.
+1. Open the **Catalog**.
+2. Search for Component `payments-api`.
+3. Open the entity details page.
+4. Observe the **Owner** field.
+5. Click the owner link to open the Group `payments` page.
+6. From the Group page, view entities owned by the Group if the entity page and corresponding relation cards are configured.
 
-Vị trí, tên card và bố cục cụ thể phụ thuộc phiên bản frontend và cấu hình entity page của app. Nếu portal dùng trang entity tùy chỉnh, nhóm phát triển cần đảm bảo phần About/ownership vẫn được đưa vào layout.
+Exact card placement, names, and layout depend on the frontend version and the app's entity page configuration. If the portal uses custom entity pages, the development team must ensure the About/ownership section remains included in the layout.
 
-### 5.2. Hiển thị trên trang Group
+### 5.2. Display on the Group Page
 
-Trang Group giúp người dùng hiểu nhóm là ai và đang chịu trách nhiệm cho những phần mềm nào. Một trang Group có thể cung cấp:
+The Group page helps users understand who the team is and which software they are responsible for. A Group page can present:
 
-- Tên hiển thị và mô tả nhóm.
-- Email hoặc liên kết liên hệ đã được tổ chức phê duyệt.
-- Danh sách thành viên.
-- Group cha/con.
-- Danh sách entity có relation `ownerOf`.
-- Liên kết tới System, Component, API hoặc Resource liên quan.
+- Display name and group description.
+- Organization-approved contact email or links.
+- Member list.
+- Parent/child Groups.
+- List of entities with the `ownerOf` relation.
+- Links to related Systems, Components, APIs, or Resources.
 
-Khi một nhóm sở hữu nhiều Component, trang Group là điểm vào để xem phạm vi trách nhiệm của nhóm. Nếu entity không xuất hiện trong danh sách, kiểm tra relation `ownerOf` từ Group và `ownedBy` từ Component.
+When a team owns many Components, the Group page serves as the entry point to inspect the team's scope of responsibility. If an entity is missing from the list, check the `ownerOf` relation from the Group and `ownedBy` from the Component.
 
-### 5.3. Tùy chỉnh trang entity
+### 5.3. Customizing Entity Pages
 
-Backstage cho phép app lắp ghép các card và tab cho entity page. Với frontend plugin Catalog truyền thống, một card About có thể được đưa vào Overview để hiển thị metadata chung, trong đó có Owner. Ví dụ minh họa trong cấu hình entity page:
+Backstage lets apps compose cards and tabs for entity pages. In the traditional Catalog frontend plugin, an About card can be placed in Overview to show general metadata including Owner. Illustrative example in entity page configuration:
 
 ```tsx
 import { EntityAboutCard } from '@backstage/plugin-catalog';
@@ -275,53 +275,53 @@ const overviewContent = (
 );
 ```
 
-Đây là ví dụ cho cách tổ chức trang theo API frontend plugin tương ứng; imports, route composition và extension API có thể khác giữa các thế hệ frontend system. Nếu dự án sử dụng frontend system mới, hãy lắp extension/card tương đương theo phiên bản đang dùng. Mục tiêu của phần UI là hiển thị owner từ entity metadata và cho phép người dùng điều hướng đến entity owner.
+This illustrates page organization using the corresponding frontend plugin API; imports, route composition, and extension APIs can differ across frontend system generations. If the project uses the new frontend system, attach the equivalent extension/card for your version. The UI goal is to display the owner from entity metadata and let users navigate to the owner entity.
 
-Không hard-code tên nhóm như `Payments Team` trong React component. Lấy owner từ Catalog entity giúp thông tin hiển thị nhất quán khi ownership thay đổi.
+Do not hard-code team names like `Payments Team` in React components. Reading the owner from the Catalog entity keeps displayed information consistent when ownership changes.
 
-## 6. Tìm kiếm và lọc phần mềm theo owner
+## 6. Searching and Filtering Software by Owner
 
-### 6.1. Lọc trên Catalog UI
+### 6.1. Filtering in the Catalog UI
 
-Trang Catalog thường cung cấp bộ lọc theo owner để người dùng thu hẹp danh sách Component. Người dùng có thể chọn Group `payments` để xem những entity thuộc trách nhiệm của nhóm.
+The Catalog page typically provides an owner filter allowing users to narrow down the Component list. Users can select Group `payments` to view entities under that team's responsibility.
 
-Luồng thao tác:
+Workflow:
 
-1. Mở Catalog.
-2. Chọn loại entity cần xem, ví dụ Component.
-3. Mở bộ lọc Owner.
-4. Chọn Group `payments`.
-5. Kiểm tra danh sách kết quả và mở một Component để xác minh owner.
+1. Open Catalog.
+2. Select the entity kind to view, e.g., Component.
+3. Open the Owner filter.
+4. Select Group `payments`.
+5. Inspect the results list and open a Component to verify its owner.
 
-Tên và vị trí bộ lọc phụ thuộc phiên bản UI và cách cấu hình trang Catalog. Điều quan trọng là bộ lọc dựa trên metadata ownership đã được ingest, không phải dựa vào chuỗi tên nhóm được hard-code.
+Filter names and placement depend on the UI version and Catalog page configuration. What matters is that the filter relies on ingested ownership metadata rather than hard-coded team name strings.
 
-### 6.2. Truy vấn bằng Catalog API
+### 6.2. Querying with the Catalog API
 
-Có thể lọc entity theo trường `spec.owner`. Ví dụ:
+Entities can be filtered by the `spec.owner` field. Example:
 
 ```http
 GET /api/catalog/entities?filter=kind=component&filter=spec.owner=group:default/payments
 ```
 
-Ví dụ với backend local:
+Example against a local backend:
 
 ```bash
 curl -s "http://localhost:7007/api/catalog/entities?filter=kind=component&filter=spec.owner=group:default/payments"
 ```
 
-Truy vấn trả về các entity phù hợp với kind và owner filter. Nếu cần kiểm tra ownership đã được Catalog xử lý thành relation, hãy đọc thêm `relations` trong entity response; lọc theo `spec.owner` và kiểm tra relation là hai bước xác minh bổ sung cho nhau.
+The query returns entities matching the kind and owner filter. If you need to verify that ownership was processed into a relation by the Catalog, also check `relations` in the entity response; filtering by `spec.owner` and checking relations are complementary verification steps.
 
-### 6.3. Truy vấn Group và danh sách entity sở hữu
+### 6.3. Querying a Group and Its Owned Entities
 
-Lấy Group theo định danh:
+Fetch a Group by identifier:
 
 ```bash
 curl -s http://localhost:7007/api/catalog/entities/by-name/group/default/payments
 ```
 
-Trong response, kiểm tra `relations` có relation `ownerOf` trỏ tới các Component mong đợi hay không. Sau đó lấy một Component cụ thể và xác nhận relation `ownedBy` trỏ về Group.
+In the response, inspect `relations` to verify whether `ownerOf` relations point to the expected Components. Then fetch a specific Component and confirm its `ownedBy` relation points back to the Group.
 
-Ví dụ cấu trúc relation rút gọn:
+Simplified relation structure example:
 
 ```json
 {
@@ -330,22 +330,22 @@ Ví dụ cấu trúc relation rút gọn:
 }
 ```
 
-Response là dữ liệu minh họa; số lượng entity và các relation thực tế phụ thuộc metadata được ingest.
+This response is illustrative; actual entity counts and relations depend on ingested metadata.
 
-## 7. Kết nối ownership với User identity
+## 7. Connecting Ownership to User Identity
 
-### 7.1. User trong Catalog và người đăng nhập
+### 7.1. Catalog User vs. Signed-In User
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **User entity:** bản ghi metadata trong Software Catalog, ví dụ `user:default/linh`.
-- **Identity đã đăng nhập:** danh tính mà Backstage xác định từ authentication provider và resolver.
+- **User entity:** metadata record in the Software Catalog, e.g., `user:default/linh`.
+- **Signed-in identity:** identity determined by Backstage from the authentication provider and resolver.
 
-Hai khái niệm cần được ánh xạ phù hợp để portal biết người dùng hiện tại tương ứng với User entity nào và những Group nào người đó thuộc về. Nếu User trong Catalog có tên khác với entity reference do sign-in resolver trả về, các chức năng phụ thuộc ownership/identity có thể không hoạt động như mong đợi.
+Both concepts must be mapped properly so the portal knows which User entity corresponds to the current user and which Groups they belong to. If the User in the Catalog has a different name from the entity reference returned by the sign-in resolver, features depending on ownership/identity may not work as expected.
 
-### 7.2. Liên kết User với Group
+### 7.2. Linking Users to Groups
 
-Một Group có thể khai báo thành viên:
+A Group can declare its members:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -359,7 +359,7 @@ spec:
     - user:default/linh
 ```
 
-Hoặc User khai báo nhóm mà họ thuộc về:
+Or a User can declare the groups they belong to:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -373,39 +373,39 @@ spec:
     - payments
 ```
 
-Chọn một nguồn dữ liệu có thẩm quyền và cấu hình provider/processor phù hợp để tránh khai báo mâu thuẫn ở nhiều nơi. Group/User từ hệ thống tổ chức hoặc identity provider thường cần được đồng bộ vào Catalog thay vì cập nhật thủ công ở từng repository.
+Choose a single authoritative data source and configure appropriate providers/processors to avoid conflicting declarations across multiple places. Groups/Users from an organizational system or identity provider should normally be synced into the Catalog rather than updated manually in individual repositories.
 
-### 7.3. Ownership và quyền truy cập
+### 7.3. Ownership and Access Permissions
 
-`spec.owner` không tự động cấp quyền đọc, ghi, deploy hoặc xem dữ liệu nhạy cảm. Đây là metadata trách nhiệm. Backstage authentication xác định danh tính; permission framework/policy và quyền ở hệ thống đích quyết định người dùng được phép làm gì.
+`spec.owner` does not automatically grant read, write, deploy, or sensitive-data access permissions. It is accountability metadata. Backstage authentication establishes identity; the permission framework/policies and permissions in target systems decide what a user is allowed to do.
 
-Ví dụ:
+For example:
 
-- Group `payments` sở hữu `payments-api`.
-- Thành viên Group có thể được liên kết với User entity trong Catalog.
-- Một thành viên không mặc nhiên được cấp quyền production chỉ vì thuộc Group.
-- Quyền chạy template, xem secret hoặc triển khai vẫn phải được kiểm soát bởi backend permission policy và công cụ CI/CD/cloud.
+- Group `payments` owns `payments-api`.
+- Group members can be linked to User entities in the Catalog.
+- A member is not implicitly granted production permissions just for belonging to the Group.
+- Permissions to run templates, view secrets, or deploy must still be enforced by backend permission policies and CI/CD/cloud tools.
 
-Không dùng danh sách `members` hoặc `spec.owner` như cơ chế authorization thay thế. Hãy cấu hình quyền riêng cho hành động nhạy cảm.
+Do not use `members` lists or `spec.owner` as a substitute authorization mechanism. Configure dedicated permissions for sensitive actions.
 
-## 8. Dùng Software Templates để thu thập owner đúng ngay từ đầu
+## 8. Using Software Templates to Capture the Right Owner from the Start
 
-Một nguyên nhân phổ biến khiến Catalog thiếu owner là template tạo repository không yêu cầu người dùng chọn nhóm chịu trách nhiệm. Software Templates có thể yêu cầu owner khi khởi tạo Component.
+A common reason the Catalog lacks owners is that repository-creation templates do not require users to pick a responsible team. Software Templates can require an owner when scaffolding a Component.
 
-Ví dụ fragment của Scaffolder template:
+Example Scaffolder template fragment:
 
 ```yaml
 parameters:
-  - title: Thông tin service
+  - title: Service information
     required:
       - name
       - owner
     properties:
       name:
-        title: Tên service
+        title: Service name
         type: string
       owner:
-        title: Nhóm chịu trách nhiệm
+        title: Owning team
         type: string
         ui:field: OwnerPicker
         ui:options:
@@ -413,7 +413,7 @@ parameters:
             - Group
 ```
 
-`OwnerPicker` giúp người dùng chọn owner từ Catalog thay vì tự nhập chuỗi. Trong template hoàn chỉnh, tham số này được đưa vào descriptor sinh ra:
+`OwnerPicker` lets users pick an owner from the Catalog instead of typing a string manually. In the full template, this parameter is passed into the generated descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -426,138 +426,138 @@ spec:
   owner: ${{ parameters.owner }}
 ```
 
-Ví dụ chỉ minh họa phần schema và descriptor; template thực tế cần khai báo đầy đủ `apiVersion`, `kind`, `metadata`, `spec`, các bước tạo repository và đăng ký entity. Sau khi Scaffolder tạo repository, Catalog cần ingest `catalog-info.yaml` để Component xuất hiện với owner được chọn.
+This example only illustrates the schema and descriptor portions; a real template must declare full `apiVersion`, `kind`, `metadata`, `spec`, steps to create the repository, and entity registration. After the Scaffolder creates the repository, the Catalog must ingest `catalog-info.yaml` for the Component to appear with the selected owner.
 
-Lợi ích:
+Benefits:
 
-- Giảm lỗi gõ sai entity reference.
-- Đảm bảo service mới có owner ngay từ đầu.
-- Thống nhất cách đặt owner trên repository.
-- Hỗ trợ onboarding theo team và System.
-- Tạo nền tảng cho dashboard ownership và quy trình vận hành.
+- Reduces typos in entity references.
+- Ensures new services have an owner from day one.
+- Standardizes how owners are specified across repositories.
+- Supports onboarding by team and System.
+- Establishes a foundation for ownership dashboards and operational workflows.
 
-## 9. Duy trì chất lượng ownership
+## 9. Maintaining Ownership Quality
 
-### 9.1. Quy ước metadata
+### 9.1. Metadata Conventions
 
-Tổ chức nên xác định các quy ước dễ kiểm tra:
+The organization should define easily verifiable conventions:
 
-- Component production phải có owner.
-- Owner phải tham chiếu tới User hoặc Group hợp lệ.
-- Ưu tiên Group cho service do team quản lý.
-- Group cần có tên hiển thị và kênh liên hệ được phê duyệt.
-- Thành viên Group cần được đồng bộ từ nguồn có thẩm quyền.
-- Thay đổi owner phải đi cùng quy trình review metadata.
-- Repository hoặc service chuyển nhóm phải cập nhật `spec.owner`.
-- Entity đã ngừng sử dụng cần chuyển giao hoặc xóa ownership theo quy trình decommission.
+- Production Components must have an owner.
+- Owners must reference a valid User or Group.
+- Prefer Groups for team-managed services.
+- Groups must have a display name and approved contact channel.
+- Group members must be synced from an authoritative source.
+- Owner changes must go through metadata review.
+- Repositories or services changing teams must update `spec.owner`.
+- Decommissioned entities must transfer or remove ownership per the decommissioning process.
 
-### 9.2. Phát hiện entity thiếu owner
+### 9.2. Detecting Entities Missing an Owner
 
-Có thể dùng Catalog API để tìm các entity Component thiếu trường owner, sau đó giao cho nhóm platform hoặc owner nguồn dữ liệu xử lý. Ví dụ lọc entity Component:
+You can use the Catalog API to find Component entities missing an owner field, then assign remediation to the platform team or data-source owner. Example filtering Component entities:
 
 ```http
 GET /api/catalog/entities?filter=kind=component
 ```
 
-Client/job hậu kiểm có thể duyệt danh sách trả về và phân loại entity có `spec.owner` rỗng hoặc thiếu, sau đó tạo báo cáo. Không nên tự gán tất cả entity thiếu owner cho một Group mặc định vì điều đó làm sai lệch trách nhiệm.
+A client or audit job can iterate over the returned list, identify entities with an empty or missing `spec.owner`, and produce a report. Do not automatically assign all ownerless entities to a default Group, as that distorts accountability.
 
-Có thể mở rộng kiểm tra:
+Additional checks to include:
 
-- Owner reference có đúng kind và namespace không?
-- Owner entity có tồn tại trong Catalog không?
-- Owner là Group có thông tin liên hệ và thành viên không?
-- Entity có owner nhưng Group không có relation `ownerOf` mong đợi không?
-- Repository đã chuyển team nhưng metadata còn owner cũ không?
+- Does the owner reference have the right kind and namespace?
+- Does the owner entity exist in the Catalog?
+- If the owner is a Group, does it have contact info and members?
+- Does an entity have an owner while the Group lacks the expected `ownerOf` relation?
+- Has a repository changed teams while its metadata still lists the old owner?
 
-### 9.3. Quy trình chuyển giao ownership
+### 9.3. Ownership Transfer Process
 
-Khi service chuyển từ Group `payments` sang Group `checkout`:
+When a service moves from Group `payments` to Group `checkout`:
 
-1. Xác nhận nhóm mới chấp nhận trách nhiệm.
-2. Đảm bảo Group `checkout` tồn tại trong Catalog.
-3. Cập nhật `spec.owner` trong nguồn metadata có thẩm quyền.
-4. Review và merge thay đổi.
-5. Chờ Catalog refresh/processing.
-6. Kiểm tra Component có `ownedBy` trỏ tới Group mới.
-7. Kiểm tra Group cũ không còn `ownerOf` Component đó.
-8. Cập nhật runbook, on-call và quyền hệ thống ngoài theo quy trình tổ chức.
+1. Confirm the new team accepts accountability.
+2. Ensure Group `checkout` exists in the Catalog.
+3. Update `spec.owner` in the authoritative metadata source.
+4. Review and merge the change.
+5. Wait for Catalog refresh/processing.
+6. Verify the Component has `ownedBy` pointing to the new Group.
+7. Verify the old Group no longer has `ownerOf` for that Component.
+8. Update runbooks, on-call rotations, and external system permissions per organizational procedures.
 
-Catalog phản ánh ownership metadata sau khi đồng bộ; các hệ thống phân quyền, CI/CD và on-call có thể cần quy trình cập nhật riêng.
+The Catalog reflects ownership metadata after synchronization; authorization, CI/CD, and on-call systems may require separate update procedures.
 
-## 10. Troubleshooting ownership
+## 10. Troubleshooting Ownership
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Owner trống trên trang Component | Thiếu `spec.owner` hoặc entity chưa refresh | Kiểm tra descriptor và Catalog API |
-| Owner hiển thị nhưng không mở được trang Group | Group chưa ingest hoặc reference sai | Truy vấn `group:namespace/name` |
-| Component không xuất hiện khi lọc theo Group | Owner filter khác metadata thực tế | Kiểm tra `spec.owner` và namespace |
-| Group không liệt kê Component | Relation `ownerOf` chưa được xử lý hoặc Group/source chưa cập nhật | Kiểm tra relations ở cả hai entity |
-| User đăng nhập nhưng không liên kết đúng User entity | Resolver và Catalog User reference không khớp | Kiểm tra sign-in resolver và entity reference |
-| User không xuất hiện trong Group | Group/User membership metadata không đồng bộ | Kiểm tra `members`, `memberOf` và provider |
-| Người dùng tưởng owner có quyền deploy | Nhầm ownership với authorization | Kiểm tra permission policy và quyền CI/CD |
-| Service chuyển team nhưng vẫn hiện owner cũ | Repository metadata chưa cập nhật hoặc Catalog chưa refresh | Kiểm tra nguồn có thẩm quyền và thời điểm đồng bộ |
-| Template sinh owner sai | Người dùng nhập tay hoặc OwnerPicker không giới hạn loại entity | Kiểm tra template parameter và `allowedKinds` |
+| Owner blank on Component page | Missing `spec.owner` or entity not yet refreshed | Check descriptor and Catalog API |
+| Owner displays but Group page cannot be opened | Group not ingested or wrong reference | Query `group:namespace/name` |
+| Component does not appear when filtering by Group | Owner filter differs from actual metadata | Check `spec.owner` and namespace |
+| Group does not list Component | `ownerOf` relation not yet processed or Group/source not updated | Check relations on both entities |
+| User logs in but does not link to the right User entity | Resolver and Catalog User reference mismatch | Check sign-in resolver and entity reference |
+| User does not appear in Group | Group/User membership metadata out of sync | Check `members`, `memberOf`, and provider |
+| User assumes owner grants deploy rights | Confusing ownership with authorization | Check permission policies and CI/CD rights |
+| Service changed teams but still shows old owner | Repository metadata not updated or Catalog not refreshed | Check authoritative source and last sync time |
+| Template generates invalid owner | Manual text entry or `OwnerPicker` unrestricted | Check template parameters and `allowedKinds` |
 
-Quy trình điều tra nên bắt đầu từ metadata nguồn, sau đó kiểm tra User/Group entity, Catalog relations, API response và cuối cùng là giao diện. Nếu API trả đúng owner nhưng UI không hiển thị, kiểm tra cấu hình entity page và component frontend.
+Investigation should start from source metadata, then check User/Group entities, Catalog relations, API responses, and finally the UI. If the API returns the right owner but the UI does not show it, inspect the entity page configuration and frontend components.
 
-## 11. Bài thực hành: hiển thị trách nhiệm của nhóm Payments
+## 11. Practice Lab: Displaying Payments Team Accountability
 
-### Bối cảnh
+### Context
 
-Nhóm platform muốn trang Catalog hiển thị rõ ai chịu trách nhiệm về service thanh toán. Group `payments` quản lý Component `payments-api` và API `payments-api`; User `linh` là thành viên của Group.
+The platform team wants the Catalog page to clearly display who is responsible for payment services. Group `payments` manages Component `payments-api` and API `payments-api`; User `linh` is a member of the Group.
 
-### Các bước thực hiện
+### Steps
 
-1. Tạo hoặc đồng bộ User entity `user:default/linh`.
-2. Tạo hoặc đồng bộ Group entity `group:default/payments` và thêm User `linh` làm thành viên.
-3. Tạo Component `payments-api` với `spec.owner: group:default/payments`.
-4. Đưa các descriptor vào Catalog qua location/provider phù hợp.
-5. Mở Component trên Catalog UI và xác nhận Owner hiển thị là Payments Team.
-6. Chọn liên kết Owner để mở Group page.
-7. Kiểm tra Group page hiển thị thông tin nhóm, thành viên và các entity sở hữu.
-8. Gọi Catalog API lấy Component; xác minh relation `ownedBy`.
-9. Gọi Catalog API lấy Group; xác minh relation `ownerOf`.
-10. Thử lọc Component theo owner Group `payments`.
-11. Tạo fragment Software Template có `OwnerPicker`, giới hạn chọn Group và sinh `spec.owner`.
-12. Thay owner sang Group khác theo quy trình review, sau đó xác minh giao diện cập nhật sau refresh.
+1. Create or sync User entity `user:default/linh`.
+2. Create or sync Group entity `group:default/payments` and add User `linh` as a member.
+3. Create Component `payments-api` with `spec.owner: group:default/payments`.
+4. Bring the descriptors into the Catalog via an appropriate location/provider.
+5. Open the Component in the Catalog UI and confirm Owner displays as Payments Team.
+6. Click the Owner link to open the Group page.
+7. Verify the Group page shows team info, members, and owned entities.
+8. Call the Catalog API for the Component; verify the `ownedBy` relation.
+9. Call the Catalog API for the Group; verify the `ownerOf` relation.
+10. Filter Components by owner Group `payments`.
+11. Create a Software Template fragment with `OwnerPicker`, restricted to Group, generating `spec.owner`.
+12. Change the owner to another Group via a review workflow, then verify the UI updates after refresh.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- User và Group entity có entity reference hợp lệ.
-- Component có `spec.owner` trỏ tới Group đúng.
-- Trang Component hiển thị owner rõ ràng và điều hướng được tới Group.
-- Trang Group cho phép khám phá các entity mà nhóm sở hữu.
-- Catalog API trả relation `ownedBy` và `ownerOf` đúng target.
-- Có thể lọc Component theo owner.
-- Template thu thập owner từ Catalog và sinh metadata phù hợp.
-- Người học phân biệt ownership metadata với quyền truy cập thực tế.
+- User and Group entities have valid entity references.
+- Component has `spec.owner` pointing to the right Group.
+- Component page clearly shows the owner and navigates to the Group.
+- Group page lets users discover entities owned by the team.
+- Catalog API returns `ownedBy` and `ownerOf` relations pointing to the right targets.
+- Components can be filtered by owner.
+- Template collects the owner from the Catalog and generates matching metadata.
+- Learners distinguish ownership metadata from actual access permissions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao service production thường nên có Group owner?
-2. `spec.owner` cần chứa loại giá trị nào?
-3. `ownedBy` và `ownerOf` khác nhau ở góc nhìn nào?
-4. Vì sao Group owner phải tồn tại trong Catalog?
-5. Làm thế nào để tìm Component do một Group quản lý?
-6. Vì sao `spec.owner` không tự cấp quyền deploy?
-7. OwnerPicker giúp cải thiện chất lượng metadata như thế nào?
+1. Why should production services normally have a Group owner?
+2. What kind of value must `spec.owner` contain?
+3. From which perspective do `ownedBy` and `ownerOf` differ?
+4. Why must the owner Group exist in the Catalog?
+5. How can you find Components managed by a Group?
+6. Why does `spec.owner` not automatically grant deployment permission?
+7. How does `OwnerPicker` improve metadata quality?
 
-## 12. Nguyên tắc hiển thị trách nhiệm trong Backstage
+## 12. Principles for Displaying Accountability in Backstage
 
-- Khai báo `spec.owner` trên entity theo trách nhiệm thực tế.
-- Ưu tiên Group cho service và tài sản do team vận hành; dùng User khi trách nhiệm thực sự thuộc cá nhân.
-- Đồng bộ User/Group từ nguồn danh tính có thẩm quyền.
-- Đảm bảo owner reference phân giải được và Catalog tạo relation đúng.
-- Hiển thị owner trên trang entity, liên kết tới Group/User và hỗ trợ lọc theo owner.
-- Dùng Software Templates để thu thập owner khi khởi tạo repository.
-- Kiểm tra ownership ở cả Component và Group qua Catalog API.
-- Duy trì metadata khi đổi nhóm hoặc decommission service.
-- Dùng authentication, permission policy và quyền hệ thống đích để kiểm soát truy cập; không dùng ownership làm cơ chế cấp quyền.
+- Declare `spec.owner` on entities according to actual accountability.
+- Prefer Groups for team-operated services and assets; use Users when accountability genuinely belongs to an individual.
+- Sync Users/Groups from an authoritative identity source.
+- Ensure owner references resolve and the Catalog builds proper relations.
+- Display owners on entity pages, link to Groups/Users, and support filtering by owner.
+- Use Software Templates to collect owners at repository initialization.
+- Verify ownership on both the Component and Group via the Catalog API.
+- Maintain metadata when changing teams or decommissioning services.
+- Use authentication, permission policies, and target system permissions to control access; do not use ownership as a permission-granting mechanism.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Software Catalog System Model](https://backstage.io/docs/features/software-catalog/system-model/): mô hình entity, User, Group, ownership và relation.
-- [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): khai báo entity và trường owner.
-- [Backstage — Catalog Concepts](https://backstage.io/docs/features/software-catalog/): cách Catalog xử lý và hiển thị entity.
-- [Backstage — Authentication](https://backstage.io/docs/auth/): xác thực và liên kết danh tính người dùng.
-- [Backstage — Scaffolder](https://backstage.io/docs/features/software-templates/): tạo project và thu thập metadata qua template.
+- [Backstage — Software Catalog System Model](https://backstage.io/docs/features/software-catalog/system-model/): entity model, Users, Groups, ownership, and relations.
+- [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): declaring entities and the owner field.
+- [Backstage — Catalog Concepts](https://backstage.io/docs/features/software-catalog/): how the Catalog processes and displays entities.
+- [Backstage — Authentication](https://backstage.io/docs/auth/): authentication and linking user identities.
+- [Backstage — Scaffolder](https://backstage.io/docs/features/software-templates/): scaffolding projects and collecting metadata via templates.

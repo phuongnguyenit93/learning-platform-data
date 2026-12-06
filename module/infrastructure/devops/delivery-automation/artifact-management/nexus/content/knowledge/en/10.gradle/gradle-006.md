@@ -1,24 +1,24 @@
-# Xuất bản sources, Javadoc và siêu dữ liệu cần thiết
+# Publishing Sources, Javadoc, and Essential Metadata
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Khi một thư viện Java được phân phối qua **Sonatype Nexus Repository**, tệp JAR chứa bytecode chỉ là một phần của gói mà người dùng cần. Developer thường muốn mở mã nguồn để gỡ lỗi, đọc Javadoc trong IDE, xem phiên bản cùng dependency và biết ai bảo trì thư viện. Với dự án dùng **Gradle**, các khả năng này được triển khai chủ yếu qua plugin <code>maven-publish</code>, thành phần <code>java</code>/<code>java-library</code> và cấu hình metadata trong <code>build.gradle.kts</code> hoặc <code>build.gradle</code>.
+When a Java library is distributed through **Sonatype Nexus Repository**, the bytecode JAR is only one part of what consumers need. Developers want to browse source code while debugging, read Javadoc in their IDE, inspect versions and dependencies, and know who maintains the library. In **Gradle** projects, these capabilities are primarily implemented through the <code>maven-publish</code> plugin, the <code>java</code>/<code>java-library</code> component, and metadata declarations in <code>build.gradle.kts</code> or <code>build.gradle</code>.
 
-Bài học thuộc chương **Gradle** hướng dẫn xuất bản một Maven publication đầy đủ lên Nexus, gồm:
+This lesson in the **Gradle** chapter walks through publishing a complete Maven publication to Nexus, including:
 
-- **Binary JAR:** artifact chính chứa mã đã biên dịch.
-- **Sources JAR:** mã nguồn tương ứng với binary để IDE hỗ trợ đọc và debug.
-- **Javadoc JAR:** tài liệu API được sinh từ Javadoc của dự án.
-- **Maven POM:** tọa độ artifact, dependency và các trường mô tả, giấy phép, người phát triển, SCM.
-- **Gradle Module Metadata:** metadata bổ sung mô tả biến thể và dependency theo mô hình của Gradle khi tính năng này được bật.
+- **Binary JAR:** primary artifact containing compiled bytecode and resources.
+- **Sources JAR:** source code matching the binary so IDEs support navigation and debugging.
+- **Javadoc JAR:** API documentation generated from the project's Javadoc comments.
+- **Maven POM:** artifact coordinates, dependencies, and descriptive fields, licenses, developers, and SCM.
+- **Gradle Module Metadata:** additional metadata describing variants and dependencies under Gradle's model when enabled.
 
-Ví dụ xuyên suốt sử dụng thư viện nội bộ <code>com.example:catalog-client:1.3.0-SNAPSHOT</code>, được build bằng Gradle và xuất bản vào **Maven 2 hosted repository** của Nexus. Các địa chỉ, tọa độ và tên đội trong bài chỉ là ví dụ; cần thay bằng dữ liệu và quyền truy cập thật.
+Examples throughout use an internal library <code>com.example:catalog-client:1.3.0-SNAPSHOT</code>, built with Gradle and published to a Nexus **Maven 2 hosted repository**. Addresses, coordinates, and team names are examples only; replace them with real data and credentials.
 
-Sau bài này, người học có thể tạo cấu hình xuất bản, chạy các task, kiểm tra đúng classifier/metadata trên Nexus, xử lý lỗi thường gặp và đưa quy trình vào CI/CD mà không đưa mật khẩu vào Git.
+After this lesson, you will be able to write the publishing configuration, run the tasks, verify classifiers/metadata in Nexus, troubleshoot common errors, and integrate the workflow into CI/CD without putting passwords in Git.
 
-## 2. Phân biệt các thành phần của một Maven publication
+## 2. Distinguishing the Components of a Maven Publication
 
-Maven coordinate thường được viết là <code>groupId:artifactId:version</code>. Với ví dụ:
+Maven coordinates are typically written as <code>groupId:artifactId:version</code>. For our example:
 
 ~~~text
 groupId:    com.example
@@ -26,62 +26,62 @@ artifactId: catalog-client
 version:    1.3.0-SNAPSHOT
 ~~~
 
-Một publication có thể cung cấp nhiều asset cùng thuộc một phiên bản logic:
+A single publication can deliver multiple assets belonging to one logical version:
 
-| Asset | Vai trò | Ví dụ tên file khi xuất bản bản release <code>1.3.0</code> |
+| Asset | Role | Example Filename for Release <code>1.3.0</code> |
 |---|---|---|
-| Binary JAR | Chứa class/resource để ứng dụng sử dụng | <code>catalog-client-1.3.0.jar</code> |
-| Sources JAR | Chứa mã nguồn liên quan binary | <code>catalog-client-1.3.0-sources.jar</code> |
-| Javadoc JAR | Chứa HTML tài liệu API | <code>catalog-client-1.3.0-javadoc.jar</code> |
-| POM | Mô tả GAV, packaging, dependency và thông tin dự án | <code>catalog-client-1.3.0.pom</code> |
-| Gradle Module Metadata | Diễn giải variant/dependency cho consumer Gradle hỗ trợ | <code>catalog-client-1.3.0.module</code> |
+| Binary JAR | Contains classes/resources for applications | <code>catalog-client-1.3.0.jar</code> |
+| Sources JAR | Contains source code matching the binary | <code>catalog-client-1.3.0-sources.jar</code> |
+| Javadoc JAR | Contains HTML API documentation | <code>catalog-client-1.3.0-javadoc.jar</code> |
+| POM | Describes GAV, packaging, dependencies, and project info | <code>catalog-client-1.3.0.pom</code> |
+| Gradle Module Metadata | Expresses variants/dependencies for supporting Gradle consumers | <code>catalog-client-1.3.0.module</code> |
 
-**Classifier** phân biệt các artifact có cùng tọa độ chính, ví dụ <code>sources</code> và <code>javadoc</code>. Nó không phải tên phiên bản phụ. Nếu project là <code>1.3.0-SNAPSHOT</code>, bản được lưu trên Nexus có thể dùng tên timestamped snapshot thay cho chuỗi <code>-SNAPSHOT</code> trong một số file; cần đọc metadata thực thay vì tự ghép tên.
+**Classifiers** distinguish artifacts sharing the same primary coordinates, such as <code>sources</code> and <code>javadoc</code>; they are not sub-version names. For <code>1.3.0-SNAPSHOT</code>, files stored in Nexus may use timestamped snapshot names instead of literal <code>-SNAPSHOT</code>; always read server metadata rather than guessing filenames.
 
-Mỗi thành phần giúp một nhóm consumer khác nhau:
+Each component serves a different consumer group:
 
-1. **Máy chạy ứng dụng** thường chỉ cần binary JAR và các dependency runtime.
-2. **IDE của developer** có thể tự tải sources/Javadoc để mở định nghĩa, xem bình luận API và debug vào code thư viện.
-3. **Maven consumer** sử dụng POM để phân giải dependency và thông tin cơ bản; Maven không dựa vào file <code>.module</code> để chọn variant.
-4. **Gradle consumer** có thể tận dụng Gradle Module Metadata khi được xuất bản và được client chấp nhận, giúp giữ thêm thông tin variant, dependency constraint hoặc capability mà Maven POM không mô tả trọn vẹn.
+1. **Application runtimes** normally need only the binary JAR and runtime dependencies.
+2. **Developer IDEs** automatically download sources and Javadoc to open definitions, view API docs, and step into library code while debugging.
+3. **Maven consumers** rely on the POM for dependency resolution and basic metadata; Maven does not read <code>.module</code> files for variant selection.
+4. **Gradle consumers** can use Gradle Module Metadata when published and accepted by the client, preserving variant, dependency constraint, and capability details that Maven POMs cannot fully express.
 
-Xuất bản đủ các asset giúp một thư viện dễ tiêu thụ hơn, nhưng **không tự động bảo đảm source code, license hay dependency đều được phép công bố**. Trước khi đẩy sources/Javadoc lên Nexus, phải phân loại nội dung công khai/nội bộ theo chính sách tổ chức.
+Publishing complete assets makes a library much easier to consume, yet **does not automatically mean source code, licenses, or dependencies are cleared for disclosure**. Before pushing sources or Javadoc to Nexus, classify internal vs. public content per organizational policy.
 
-## 3. Maven publication đi qua Nexus như thế nào?
+## 3. How a Maven Publication Flows Through Nexus
 
 ~~~mermaid
 flowchart LR
-    S["Mã nguồn + Gradle build script"] --> G["Gradle java-library, maven-publish"]
+    S["Source code + Gradle build script"] --> G["Gradle java-library, maven-publish"]
     G --> B["jar / sourcesJar / javadocJar"]
     G --> M["POM / Gradle Module Metadata"]
     B --> P["Gradle publication mavenJava"]
     M --> P
     P --> H["Nexus maven2 hosted"]
     H --> C["Maven / Gradle consumer"]
-    H --> DB[("Database metadata")]
+    H --> DB[("Metadata database")]
     H --> BS[("Blob store payload")]
 ~~~
 
-**Nexus hosted** nhận artifact do tổ chức xuất bản; **proxy** dùng để lấy/cache thư viện từ Maven Central hoặc nguồn upstream; **group** cung cấp endpoint đọc hợp nhất. Một publication cần được đẩy đến **hosted**, trong khi consumer có thể đọc qua hosted hoặc group phù hợp. Không trỏ Gradle publish đến một repository group chỉ dành cho resolve dependency.
+**Nexus hosted** receives artifacts published by the organization; **proxy** fetches and caches libraries from Maven Central or upstream sources; **group** exposes a unified read endpoint. Publications must be pushed to **hosted**, while consumers read from hosted or an appropriate group. Never point Gradle publishing to a group repository meant only for dependency resolution.
 
-Nexus lưu metadata cùng các binary trong database và blob store của nó, nhưng Gradle là nơi tạo ra POM, sources/Javadoc archive và các thông tin bổ sung. Nexus không tự sinh Javadoc hay tự suy ra license chính xác cho thư viện.
+Nexus stores metadata and binaries in its database and blob store, while Gradle is responsible for building the POM, sources/Javadoc archives, and extra metadata. Nexus does not generate Javadoc or infer licenses automatically for a library.
 
-## 4. Chuẩn bị dự án và Nexus
+## 4. Preparing the Project and Nexus
 
-Trước khi cấu hình Gradle, xác nhận:
+Before configuring Gradle, confirm:
 
-1. **Project là thư viện Java** có source code đúng cấu trúc Gradle, ví dụ <code>src/main/java</code> và có Gradle Wrapper đáng tin cậy.
-2. **Gradle/JDK tương thích** với Java toolchain, plugins và môi trường CI hiện tại. Dùng wrapper của dự án thay vì phụ thuộc Gradle cài ngẫu nhiên trên runner.
-3. **Nexus có hosted repository Maven 2**, ví dụ <code>maven-snapshots</code> (Version policy Snapshot) và <code>maven-releases</code> (Version policy Release).
-4. **Tài khoản CI** được cấp quyền upload phù hợp trên đúng repository, chẳng hạn quyền add/edit khi cập nhật snapshot metadata; tài khoản tiêu thụ chỉ cần read.
-5. **HTTPS/TLS và lưu trữ bền vững** đã được cấu hình; database, blob store và backup hoạt động theo chính sách vận hành.
-6. **Giấy phép, SCM, thông tin nhóm bảo trì** đã được kiểm tra; không tự điền một license công khai chỉ để qua bước kiểm tra.
+1. **The project is a Java library** following Gradle source layout (e.g., <code>src/main/java</code>) with a reliable Gradle Wrapper.
+2. **Gradle and JDK compatibility** with Java toolchains, plugins, and the CI environment. Use the project's Wrapper instead of relying on arbitrary Gradle installs on runners.
+3. **Nexus has Maven 2 hosted repositories**, such as <code>maven-snapshots</code> (Snapshot version policy) and <code>maven-releases</code> (Release version policy).
+4. **The CI account** holds upload rights on the exact target repository, including add/edit rights when updating snapshot metadata; consumer accounts need only read access.
+5. **HTTPS/TLS and durable storage** are configured; database, blob store, and backups operate per operational policy.
+6. **Licenses, SCM, and maintainer info** have been reviewed; never paste an open-source license just to satisfy validation.
 
-Trong thực tế, Nexus cho phép lưu nhiều package với cùng định dạng Maven. Việc xuất bản Javadoc/sources không nhất thiết là điều kiện kỹ thuật bắt buộc của mọi Nexus hosted. Tuy nhiên, chính sách phát hành của tổ chức hoặc một repository đích như Maven Central có thể đặt yêu cầu metadata/ký số riêng. Bài này tập trung vào **Nexus hosted**, đồng thời chỉ ra những thông tin cần chuẩn bị nếu sau này phân phối ra bên ngoài.
+In practice, Nexus stores multiple packages sharing the Maven format. Publishing Javadoc and sources is not always technically mandatory for every Nexus hosted repo, though organizational release policies or external targets like Maven Central may require specific metadata or signing. This lesson focuses on **Nexus hosted**, while pointing out metadata needed if distributing externally later.
 
-## 5. Cấu hình Kotlin DSL đầy đủ với maven-publish
+## 5. Complete Kotlin DSL Configuration with maven-publish
 
-Giả sử project dùng <code>build.gradle.kts</code>, nội dung dưới đây là một cấu hình tham khảo cho Gradle hiện đại có hỗ trợ Java plugin, <code>maven-publish</code> và API <code>withSourcesJar</code>/<code>withJavadocJar</code>.
+Assuming the project uses <code>build.gradle.kts</code>, the snippet below provides a reference configuration for modern Gradle supporting the Java plugin, <code>maven-publish</code>, and <code>withSourcesJar</code>/<code>withJavadocJar</code>.
 
 ~~~kotlin
 plugins {
@@ -97,30 +97,30 @@ base {
 }
 
 java {
-    // Đăng ký task sourcesJar và gắn sources JAR vào Java component.
+    // Register sourcesJar task and attach the sources JAR to the Java component.
     withSourcesJar()
 
-    // Đăng ký task javadocJar và gắn Javadoc JAR vào Java component.
+    // Register javadocJar task and attach the Javadoc JAR to the Java component.
     withJavadocJar()
 }
 
 publishing {
     publications {
         create<MavenPublication>("mavenJava") {
-            // Lấy binary, sources, Javadoc và dependency metadata
-            // từ Java component; tránh khai báo lại 2 artifact phụ.
+            // Pull binary, sources, Javadoc, and dependency metadata
+            // from the Java component; avoid manually re-attaching secondary artifacts.
             from(components["java"])
 
             artifactId = "catalog-client"
 
             pom {
                 name.set("Catalog Client")
-                description.set("Thư viện client giao tiếp với dịch vụ catalog.")
+                description.set("Client library for communicating with the catalog service.")
                 url.set("https://git.example.internal/platform/catalog-client")
 
                 licenses {
                     license {
-                        // Ví dụ: chỉ dùng nếu đây thực sự là license của dự án.
+                        // Example: use only if this is genuinely the project's license.
                         name.set("The Apache License, Version 2.0")
                         url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
                     }
@@ -145,7 +145,7 @@ publishing {
         maven {
             name = "nexus"
 
-            // Chọn hosted đúng loại version, dùng endpoint HTTPS thật.
+            // Select the hosted repo matching the version type using a real HTTPS endpoint.
             url = uri(
                 if (project.version.toString().endsWith("-SNAPSHOT"))
                     "https://nexus.example.internal/repository/maven-snapshots/"
@@ -154,7 +154,7 @@ publishing {
             )
 
             credentials {
-                // CI cung cấp giá trị từ secret store.
+                // CI supplies values from its secret store.
                 username = providers.environmentVariable("NEXUS_USERNAME").orNull
                 password = providers.environmentVariable("NEXUS_PASSWORD").orNull
             }
@@ -163,25 +163,25 @@ publishing {
 }
 ~~~
 
-**Các điểm trọng tâm:**
+**Key points:**
 
-- Plugin <code>java-library</code> tạo Java component (thường là <code>components["java"]</code>) để Gradle công bố API/runtime dependency theo mô hình component.
-- <code>maven-publish</code> cung cấp <code>publishing.publications</code>, <code>MavenPublication</code> và các task xuất bản.
-- <code>withSourcesJar()</code> tạo/gắn artifact mang classifier <code>sources</code>; <code>withJavadocJar()</code> tạo/gắn artifact classifier <code>javadoc</code>.
-- <code>from(components["java"])</code> là bước gắn **Java software component** vào publication. Nhờ đó, Gradle xuất bản binary cùng các artifact phụ đã đăng ký và metadata dependency tương ứng.
-- <code>pom { ... }</code> bổ sung thông tin mô tả. Dòng license và SCM trong ví dụ phải được thay bằng thông tin thật đã được phê duyệt.
-- URL được quyết định từ version: snapshot đến hosted snapshot, release đến hosted release.
-- Credential đọc từ environment của CI. Không lưu password vào script Gradle đã commit.
+- The <code>java-library</code> plugin provides the Java component (typically <code>components["java"]</code>) so Gradle publishes API/runtime dependencies under the component model.
+- <code>maven-publish</code> provides <code>publishing.publications</code>, <code>MavenPublication</code>, and publish tasks.
+- <code>withSourcesJar()</code> creates/attaches the <code>sources</code> classifier artifact; <code>withJavadocJar()</code> creates/attaches the <code>javadoc</code> classifier artifact.
+- <code>from(components["java"])</code> binds the **Java software component** to the publication, publishing the binary, registered secondary artifacts, and dependency metadata together.
+- <code>pom { ... }</code> adds descriptive metadata. Replace example licenses and SCM fields with real approved values.
+- The target URL is chosen by version: snapshots go to hosted snapshots, releases to hosted releases.
+- Credentials come from CI environment variables. Never store passwords in committed Gradle scripts.
 
-**Không đồng thời dùng <code>withSourcesJar()</code> rồi thêm lại <code>artifact(tasks.sourcesJar)</code> vào cùng publication** khi Java component đã mang sources variant; làm vậy có thể tạo artifact trùng classifier hoặc lỗi publication. Nếu project không phải Java component tiêu chuẩn, cách gắn artifact sẽ khác và phải phân tích plugin đang dùng.
+**Do not call both <code>withSourcesJar()</code> and <code>artifact(tasks.sourcesJar)</code> on the same publication** when the Java component already exposes the sources variant; doing so causes duplicate classifier errors or publication failures. If a project does not use a standard Java component, attachment differs depending on the plugin in use.
 
-### Vì sao không chỉ publish một tệp JAR thủ công?
+### Why Not Just Publish a Single JAR Manually?
 
-Ví dụ viết <code>artifact(tasks.jar)</code> mà bỏ <code>from(components["java"])</code> có thể đưa binary lên Nexus nhưng không chuyển đầy đủ metadata dependency/variant theo cấu hình Java component. Consumer có thể không biết thư viện cần dependency nào, hoặc metadata trở nên sai lệch so với build. Cần dùng mô hình component khi package được tạo bởi Java/Java Library plugin.
+Writing <code>artifact(tasks.jar)</code> without <code>from(components["java"])</code> may upload the binary to Nexus, but omits the Java component's full dependency and variant metadata. Consumers will not know which dependencies the library requires, or metadata will drift from the build. Always use the component model when packaging via the Java/Java Library plugin.
 
-## 6. Phiên bản Groovy DSL tương đương
+## 6. Equivalent Groovy DSL Version
 
-Nếu dự án dùng <code>build.gradle</code>, cú pháp tương ứng như sau:
+If the project uses <code>build.gradle</code>, the corresponding syntax is:
 
 ~~~groovy
 plugins {
@@ -209,7 +209,7 @@ publishing {
 
             pom {
                 name = 'Catalog Client'
-                description = 'Thư viện client giao tiếp với dịch vụ catalog.'
+                description = 'Client library for communicating with the catalog service.'
                 url = 'https://git.example.internal/platform/catalog-client'
                 licenses {
                     license {
@@ -246,26 +246,26 @@ publishing {
 }
 ~~~
 
-Hai mẫu là **hai lựa chọn riêng**; chỉ dùng mẫu tương ứng với DSL của project. Khi dự án có cấu hình <code>publishing</code> sẵn, hãy hợp nhất cấu hình vào publication hiện tại để tránh vô tình tạo hai publication cùng coordinates.
+These two samples are **mutually exclusive alternatives**; use only the one matching your project's DSL. If a project already defines a <code>publishing</code> block, merge settings into the existing publication rather than accidentally declaring two publications with identical coordinates.
 
-## 7. Sources JAR và Javadoc JAR được tạo ra như thế nào?
+## 7. How Sources JAR and Javadoc JAR Are Built
 
-Với Java plugin, Gradle cung cấp các task:
+With the Java plugin, Gradle provides these tasks:
 
-| Task | Tạo ra | Khi nào dùng |
+| Task | Produces | When Used |
 |---|---|---|
-| <code>jar</code> | Binary JAR chứa class/resource | Artifact chính mà consumer chạy hoặc biên dịch phụ thuộc |
-| <code>sourcesJar</code> | JAR chứa mã nguồn từ source set chính | Cho IDE duyệt/đặt breakpoint, tra cứu API |
-| <code>javadoc</code> | HTML Javadoc từ mã nguồn | Sinh nội dung tài liệu API |
-| <code>javadocJar</code> | Archive đóng gói output của task <code>javadoc</code> | Cho IDE hoặc hệ thống tài liệu tải một gói |
+| <code>jar</code> | Binary JAR with classes/resources | Main artifact compiled or run against by consumers |
+| <code>sourcesJar</code> | JAR containing source files from the main source set | For IDEs to browse code, set breakpoints, inspect APIs |
+| <code>javadoc</code> | HTML Javadoc from source code | Generates API documentation pages |
+| <code>javadocJar</code> | Archive packaging output of the <code>javadoc</code> task | For IDEs or doc servers to download as a single archive |
 
-Thực hiện trên máy phát triển hoặc CI:
+Run locally or in CI:
 
 ~~~bash
 ./gradlew --no-daemon clean jar sourcesJar javadocJar
 ~~~
 
-Với dự án mẫu có tên archive là <code>catalog-client</code>, sản phẩm release có dạng:
+With archive name <code>catalog-client</code>, release outputs look like:
 
 ~~~text
 build/libs/
@@ -274,44 +274,44 @@ build/libs/
   catalog-client-1.3.0-javadoc.jar
 ~~~
 
-Với phiên bản <code>1.3.0-SNAPSHOT</code>, tên file build cục bộ thường giữ hậu tố <code>-SNAPSHOT</code>. Khi upload lên Maven hosted, snapshot metadata/unique version có thể được xử lý thành tên timestamped khác. Không dựa vào tên file trên local để đoán chính xác tên server sẽ dùng.
+For <code>1.3.0-SNAPSHOT</code>, local filenames keep the <code>-SNAPSHOT</code> suffix. When uploaded to a Maven hosted repo, snapshot metadata and unique versions may produce timestamped filenames on the server. Never guess exact server filenames from local build filenames.
 
-### Xác minh nội dung archive
+### Verifying Archive Contents
 
-Có thể dùng công cụ đi kèm JDK:
+Use the JDK's built-in tool:
 
 ~~~bash
 jar tf build/libs/catalog-client-1.3.0-SNAPSHOT-sources.jar
 jar tf build/libs/catalog-client-1.3.0-SNAPSHOT-javadoc.jar
 ~~~
 
-Sources JAR nên chứa file nguồn phù hợp, chẳng hạn <code>com/example/catalog/Client.java</code>. Javadoc JAR thường chứa HTML, file chỉ mục và tài nguyên của Javadoc. Nếu archive trống, cần xem lại source set, task đầu vào và kết quả tạo Javadoc.
+The sources JAR should contain expected source files such as <code>com/example/catalog/Client.java</code>. The Javadoc JAR should contain HTML pages, an index file, and Javadoc assets. If an archive is empty, inspect source sets, task inputs, and Javadoc generation output.
 
-**Javadoc không tự viết tài liệu có chất lượng.** Nó tạo nội dung từ chữ ký API và comment được cung cấp. Nên kiểm tra mô tả public API, liên kết đến lớp khác, vấn đề encoding và lỗi khi resolve type.
+**Javadoc does not write good documentation automatically.** It builds pages from API signatures and existing doc comments. Review public API descriptions, cross-links, character encoding, and unresolved type warnings.
 
-### Khi task Javadoc thất bại
+### When the Javadoc Task Fails
 
-Các nguyên nhân thường gặp gồm JDK toolchain không tương thích, reference Javadoc sai, classpath thiếu hoặc lỗi cú pháp trong comment. Không bật bỏ qua lỗi toàn bộ một cách mặc định vì điều đó có thể khiến gói tài liệu thiếu hoặc sai. Trước tiên kiểm tra stderr, chạy lại riêng task <code>javadoc</code>, sửa code/comment hoặc công cụ tương ứng.
+Common causes include incompatible JDK toolchains, broken Javadoc references, missing classpath entries, or malformed HTML/syntax in comments. Do not globally ignore Javadoc errors by default, as that can ship incomplete or broken documentation archives. Inspect stderr first, re-run the <code>javadoc</code> task directly, and fix the offending code, comments, or toolchain config.
 
-## 8. POM chứa những siêu dữ liệu gì?
+## 8. What Metadata Does the POM Contain?
 
-Gradle sinh Maven POM khi publish. Ngoài <code>groupId</code>, <code>artifactId</code>, <code>version</code>, <code>packaging</code> và dependency lấy từ component, POM có thể mô tả:
+Gradle generates a Maven POM during publishing. Beyond <code>groupId</code>, <code>artifactId</code>, <code>version</code>, <code>packaging</code>, and component dependencies, the POM can include:
 
-| Trường POM | Tác dụng | Nguồn nên dùng |
+| POM Field | Purpose | Recommended Source |
 |---|---|---|
-| <code>name</code> | Tên hiển thị của thư viện | Tên dự án/phần mềm được duyệt |
-| <code>description</code> | Chức năng và phạm vi | Mô tả ngắn, không chứa thông tin nhạy cảm |
-| <code>url</code> | Trang dự án hoặc hướng dẫn sử dụng | URL có thật, truy cập được với đối tượng dự kiến |
-| <code>licenses</code> | Điều khoản sử dụng bản phát hành | License thật được bộ phận phụ trách xác nhận |
-| <code>developers</code> | Chủ sở hữu/bên bảo trì | Đội phụ trách hoặc liên hệ phù hợp |
-| <code>scm</code> | Nguồn code và thông tin repository | Đúng URL/connection, phù hợp phân loại dữ liệu |
-| <code>dependencies</code> | Những thư viện consumer cần resolve | Suy từ Java component/API/implementation và mapping Gradle |
+| <code>name</code> | Human-readable library name | Approved project/software name |
+| <code>description</code> | Functionality and scope | Concise summary free of sensitive details |
+| <code>url</code> | Project homepage or guide | Real URL accessible to intended consumers |
+| <code>licenses</code> | Terms governing the release | Actual license verified by legal/governance owners |
+| <code>developers</code> | Maintainers/owners | Responsible team or contact |
+| <code>scm</code> | Source code location and repo info | Accurate URL/connection matching data classification |
+| <code>dependencies</code> | Libraries consumers must resolve | Derived from Java component API/implementation mapping |
 
-**Không nhập URL Git nội bộ vào POM của gói public nếu đó là thông tin không được phép công bố.** Tương tự, việc gán license Apache-2.0 trong ví dụ không cho phép tự xác nhận một gói nội bộ có license đó.
+**Never put internal Git URLs into a public package's POM if those URLs are confidential.** Likewise, seeing Apache-2.0 in an example does not authorize tagging an internal proprietary package with that license.
 
-### API dependency và implementation dependency
+### API Dependencies vs. Implementation Dependencies
 
-Plugin <code>java-library</code> phân biệt các dependency được công bố qua API với dependency chỉ dùng bên trong:
+The <code>java-library</code> plugin separates dependencies exposed through the public API from internal-only dependencies:
 
 ~~~kotlin
 dependencies {
@@ -320,29 +320,29 @@ dependencies {
 }
 ~~~
 
-Đây là tọa độ **giả định**, chỉ để minh họa scope. Với Java component chuẩn, Gradle thường ánh xạ dependency <code>api</code> vào Maven compile scope và <code>implementation</code> vào runtime scope trong POM. Consumer Maven có thể phân giải dependency theo scope này; consumer Gradle có khả năng đọc thêm variant từ Gradle Module Metadata.
+These coordinates are **placeholders** to illustrate scope mapping. With a standard Java component, Gradle maps <code>api</code> dependencies to Maven <code>compile</code> scope and <code>implementation</code> dependencies to <code>runtime</code> scope in the POM. Maven consumers resolve dependencies via those scopes, while Gradle consumers can additionally read variant details from Gradle Module Metadata.
 
-Một vấn đề hay gặp là viết thư viện có public method trả về kiểu từ một dependency nhưng lại khai báo dependency đó là <code>implementation</code>. Consumer sau khi tải POM có thể không có API type ở compile classpath. Cần xem thiết kế API và dùng <code>api</code> cho dependency xuất hiện trong public API, đồng thời kiểm tra POM sau khi được sinh.
+A frequent mistake is writing a library whose public method returns a type from a dependency declared as <code>implementation</code>. Consumers resolving via the POM may lack that API type on their compile classpath. Audit your public API surface, declare exposed dependencies as <code>api</code>, and inspect the generated POM.
 
-## 9. Gradle Module Metadata khác Maven POM ở đâu?
+## 9. How Gradle Module Metadata Differs from Maven POM
 
-Gradle Module Metadata thường được xuất bản với phần mở rộng <code>.module</code>, mô tả thông tin phong phú hơn POM về các **variant**, thuộc tính, dependency constraint hoặc capability của publication. Khi khai báo <code>from(components["java"])</code>, Gradle hiện đại có thể sinh metadata này và liên kết nó với POM.
+Gradle Module Metadata is typically published with a <code>.module</code> extension and captures richer details than a POM about publication **variants**, attributes, dependency constraints, and capabilities. With <code>from(components["java"])</code>, modern Gradle generates this metadata and links it from the POM.
 
-| Tiêu chí | Maven POM | Gradle Module Metadata |
+| Criterion | Maven POM | Gradle Module Metadata |
 |---|---|---|
-| Consumer chính | Maven và nhiều công cụ tương thích Maven repository | Gradle hỗ trợ metadata theo mô hình Gradle |
-| Dependency | Tọa độ, scope và thông tin chuẩn Maven | Có thể biểu đạt variant và dependency constraint chi tiết hơn |
-| Classifier sources/Javadoc | Asset bên cạnh POM trong Maven repository | Có thể mô tả những variant tài liệu gắn với Java component |
+| Primary consumer | Maven and Maven-compatible tools | Gradle supporting Gradle metadata model |
+| Dependencies | Coordinates, scopes, standard Maven fields | Per-variant dependencies and rich constraints |
+| Sources/Javadoc classifiers | Companion assets next to POM in Maven repo | Can describe documentation variants attached to Java component |
 | Format | XML (<code>.pom</code>) | JSON (<code>.module</code>) |
-| Dùng riêng để thay POM? | Không | Không nên giả định mọi consumer hiểu <code>.module</code> |
+| Standalone replacement? | No | Do not assume all consumers understand <code>.module</code> |
 
-Vì muốn hỗ trợ cả Maven lẫn Gradle client, nhiều dự án **giữ cả POM và Gradle Module Metadata**. Trường hợp Nexus hoặc consumer có chính sách riêng đối với <code>.module</code>, cần kiểm tra khả năng phục vụ asset và cấu hình publication; không tùy tiện tắt metadata vì thấy một file lạ.
+To support both Maven and Gradle clients, most projects **keep both POM and Gradle Module Metadata**. If Nexus or consumers enforce policies regarding <code>.module</code> files, check asset serving and publication settings rather than disabling metadata arbitrarily upon seeing an unfamiliar file.
 
-Khi có dependency constraint, variant đặc biệt hoặc plugin tạo nhiều feature variants, một POM Maven thông thường có thể không biểu đạt đủ thông tin mà Gradle sử dụng. Nếu tổ chức bắt buộc chỉ dùng POM, cần kiểm thử consumer Maven/Gradle và chấp nhận giới hạn của mô hình metadata đã chọn.
+When dependency constraints, custom variants, or feature variants are used, a plain Maven POM cannot express everything Gradle relies on. If company policy mandates POM-only publications, test both Maven and Gradle consumers and accept the limitations of the chosen metadata format.
 
-## 10. Kiểm tra metadata trước khi tải lên Nexus
+## 10. Inspecting Metadata Before Uploading to Nexus
 
-Gradle tạo các task cho publication tên <code>mavenJava</code>:
+Gradle creates metadata tasks for publication <code>mavenJava</code>:
 
 ~~~bash
 ./gradlew --no-daemon \
@@ -350,7 +350,7 @@ Gradle tạo các task cho publication tên <code>mavenJava</code>:
   generateMetadataFileForMavenJavaPublication
 ~~~
 
-Ở Gradle hiện đại, các file sinh có thể nằm tại:
+In modern Gradle, generated files typically appear at:
 
 ~~~text
 build/publications/mavenJava/
@@ -358,31 +358,31 @@ build/publications/mavenJava/
   module.json
 ~~~
 
-Vị trí đầu ra là đặc điểm của task/phiên bản Gradle; xác nhận bằng log hoặc mô tả task nếu cấu hình project thay đổi. <code>module.json</code> là file đầu ra **cục bộ** của task metadata, còn file được upload lên Maven repository thường có phần mở rộng <code>.module</code>.
+Output paths depend on the task and Gradle version; confirm via build logs or task descriptions if customized. Note that <code>module.json</code> is the **local** output filename of the metadata task, while the file uploaded to the Maven repository usually carries the <code>.module</code> extension.
 
-Những điểm cần đọc trong <code>pom-default.xml</code>:
+What to check in <code>pom-default.xml</code>:
 
-1. **GAV đúng:** groupId, artifactId, version trùng artifact intended.
-2. **Dependency scopes hợp lý:** không thiếu dependency API hoặc vô tình công bố dependency không mong muốn.
-3. **Metadata hợp lệ:** name, description, license, developers, SCM đúng chính sách.
-4. **Không có secret:** token, mật khẩu, URL có credential hoặc thông tin nội bộ sai phạm vi.
-5. **Thông tin phiên bản đủ truy vết:** kết quả sinh POM gắn với commit và CI run cụ thể.
+1. **Accurate GAV:** groupId, artifactId, and version match the intended artifact.
+2. **Sensible dependency scopes:** no missing API dependencies and no unintended leaked dependencies.
+3. **Valid metadata:** name, description, license, developers, and SCM follow policy.
+4. **No secrets:** no tokens, passwords, credentialed URLs, or out-of-scope internal details.
+5. **Traceable version info:** generated POM ties back to a specific commit and CI run.
 
-Ở <code>module.json</code>, kiểm tra variant và dependency/constraint tương ứng. Việc generate thành công chứng minh Gradle tạo được metadata, **chưa chứng minh Nexus đã nhận hoặc consumer tải được**; vẫn phải kiểm tra qua endpoint thực tế.
+In <code>module.json</code>, inspect variants, dependencies, and constraints. Successful metadata generation proves Gradle can build the files, **not that Nexus accepts them or consumers can download them**; still verify against the live endpoint.
 
-## 11. Xuất bản local trước, rồi publish lên Nexus
+## 11. Publish Locally First, Then Publish to Nexus
 
-### Bước 1 — Kiểm thử publication trong Maven local repository
+### Step 1 — Test the Publication in the Local Maven Repository
 
-Trước khi ghi lên Nexus thật, có thể chạy:
+Before writing to a live Nexus repo, run:
 
 ~~~bash
 ./gradlew --no-daemon clean test publishToMavenLocal
 ~~~
 
-Tác vụ <code>publishToMavenLocal</code> xuất bản đến **Maven local repository**, thường ở <code>~/.m2/repository</code>. Đây là nơi khác với **Gradle dependency cache**. Local publish giúp xem artifact, sources, Javadoc, POM và metadata mà chưa cần cấp quyền ghi lên Nexus.
+The <code>publishToMavenLocal</code> task publishes to the **Maven local repository**, usually <code>~/.m2/repository</code>. This is distinct from the **Gradle dependency cache**. Local publishing lets you inspect artifacts, sources, Javadoc, POM, and metadata before requesting write credentials to Nexus.
 
-Ví dụ vị trí kết quả:
+Example output location:
 
 ~~~text
 ~/.m2/repository/com/example/catalog-client/1.3.0-SNAPSHOT/
@@ -390,30 +390,30 @@ Ví dụ vị trí kết quả:
   catalog-client-1.3.0-SNAPSHOT-sources.jar
   catalog-client-1.3.0-SNAPSHOT-javadoc.jar
   catalog-client-1.3.0-SNAPSHOT.pom
-  catalog-client-1.3.0-SNAPSHOT.module   (nếu có)
+  catalog-client-1.3.0-SNAPSHOT.module   (if enabled)
 ~~~
 
-Không dùng kết quả local để kết luận đã publish thành công lên server. Nó chỉ là một vòng kiểm tra artifact/metadata nhanh.
+Do not treat local results as proof of a server publish. It is strictly a fast local packaging/metadata sanity check.
 
-### Bước 2 — Xuất bản lên Nexus hosted
+### Step 2 — Publish to Nexus Hosted
 
-Đối với publication <code>mavenJava</code> và repository Gradle có <code>name = "nexus"</code>, task thường được tạo với tên:
+For publication <code>mavenJava</code> and Gradle repository <code>name = "nexus"</code>, the generated task is typically named:
 
 ~~~bash
-# Chạy trên runner được cấp NEXUS_USERNAME/NEXUS_PASSWORD.
+# Run on a runner injected with NEXUS_USERNAME/NEXUS_PASSWORD.
 ./gradlew --no-daemon clean test \
   publishMavenJavaPublicationToNexusRepository
 ~~~
 
-Có thể chạy <code>./gradlew publish</code> nếu muốn xuất bản **tất cả publications đến tất cả repositories** đã khai báo. Trên CI, gọi **task cụ thể** giúp giảm rủi ro đẩy artifact đến đích không mong muốn nếu dự án cấu hình nhiều repository.
+Running <code>./gradlew publish</code> publishes **all publications to all declared repositories**. In CI, invoking the **specific task** lowers the risk of pushing artifacts to unintended targets when multiple repositories exist.
 
-Lệnh <code>publish</code> hoặc task publish phụ thuộc vào các task cần để tạo artifact đã gắn vào publication; ví dụ sources/Javadoc JAR sẽ được tạo khi cần. Nhưng **Gradle không mặc nhiên buộc chạy toàn bộ kiểm thử chỉ vì gọi publish**. Do đó, pipeline nên chạy các task chất lượng bắt buộc trước publish, như <code>test</code>, phân tích tĩnh hoặc kiểm tra license.
+<code>publish</code> and targeted publish tasks depend on tasks needed to produce attached artifacts—so sources and Javadoc JARs are built automatically when needed. However, **Gradle does not automatically force all tests to run simply because publish was invoked**. Always chain required quality tasks such as <code>test</code>, static analysis, or license checks prior to publishing.
 
-### Bước 3 — Xem log và xác nhận remote artifact
+### Step 3 — Check Logs and Verify Remote Artifacts
 
-Kiểm tra kết quả task, URL repository và log upload theo cấu hình hiện hành. Sau đó vào Nexus **Browse** hoặc **Search** của hosted repository, tìm tọa độ <code>com.example:catalog-client:1.3.0-SNAPSHOT</code>.
+Inspect task output, repository URLs, and upload logs. Then open Nexus **Browse** or **Search** on the target hosted repository and find <code>com.example:catalog-client:1.3.0-SNAPSHOT</code>.
 
-Với release <code>1.3.0</code>, kết quả điển hình trên Nexus:
+For release <code>1.3.0</code>, typical Nexus contents:
 
 ~~~text
 repository: maven-releases
@@ -423,56 +423,56 @@ catalog-client-1.3.0.jar
 catalog-client-1.3.0-sources.jar
 catalog-client-1.3.0-javadoc.jar
 catalog-client-1.3.0.pom
-catalog-client-1.3.0.module  (nếu publication sinh metadata)
+catalog-client-1.3.0.module  (if publication emits metadata)
 ~~~
 
-Đối với snapshot, <code>maven-metadata.xml</code> và unique timestamp/build number có thể khiến tên file thực tế khác đoạn ví dụ. Hãy dùng metadata server để xác định đúng asset. Không tuyên bố upload thành công chỉ vì Gradle log báo <code>BUILD SUCCESSFUL</code>; kiểm tra download bằng tài khoản có quyền đọc.
+For snapshots, <code>maven-metadata.xml</code> and unique timestamps/build numbers may produce different filenames on disk than the logical name. Use server metadata to locate exact assets. Never declare an upload complete purely because Gradle logged <code>BUILD SUCCESSFUL</code>; verify downloadability with a read-scoped account.
 
-## 12. Xác minh nội dung JAR và metadata sau khi publish
+## 12. Verifying JAR Contents and Metadata After Publish
 
-Sau khi Nexus nhận một publication, quy trình nghiệm thu nên xác minh ít nhất:
+Once Nexus accepts a publication, verification should confirm at least:
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Result |
 |---|---|
-| **Binary JAR** | Có thể tải và byte nội dung trùng artifact đã build |
-| **Sources JAR** | Có classifier <code>sources</code>, tải được, chứa file nguồn mong đợi |
-| **Javadoc JAR** | Có classifier <code>javadoc</code>, tải được, chứa HTML/tài liệu tương ứng |
-| **POM** | GAV, dependency, description/license/SCM và scope đúng |
-| **Module metadata** | Nếu được sinh, có thể tải file <code>.module</code>, variant/dependency hợp lệ |
-| **Quyền truy cập** | Publisher được ghi đúng hosted; consumer được đọc; anonymous không có quyền vượt policy |
-| **Truy vết** | Commit/CI run, version, repository và checksum/digest được lưu |
+| **Binary JAR** | Downloadable and byte-identical to the built artifact |
+| **Sources JAR** | Has classifier <code>sources</code>, downloadable, contains expected source files |
+| **Javadoc JAR** | Has classifier <code>javadoc</code>, downloadable, contains matching HTML/docs |
+| **POM** | Accurate GAV, dependencies, description/license/SCM, and scopes |
+| **Module metadata** | If generated, <code>.module</code> file downloads with valid variants/dependencies |
+| **Permissions** | Publisher writes only to target hosted; consumers read; anonymous access aligns with policy |
+| **Traceability** | Commit/CI run, version, repository, and checksum/digest recorded |
 
-### Kiểm tra checksum tải xuống
+### Download Checksum Verification
 
-Ví dụ khi đang có quyền đọc một **release** và sử dụng URL hợp lệ:
+Example when holding read access to a **release** and using a valid URL:
 
 ~~~bash
 sha256sum build/libs/catalog-client-1.3.0.jar
 
-curl --fail --location --show-error --silent \
+curl --fail --silent --location --show-error \
   -o /tmp/catalog-client-1.3.0-from-nexus.jar \
   "https://nexus.example.internal/repository/maven-releases/com/example/catalog-client/1.3.0/catalog-client-1.3.0.jar"
 
 sha256sum /tmp/catalog-client-1.3.0-from-nexus.jar
 ~~~
 
-Lệnh <code>curl</code> trên dùng ví dụ endpoint có thể đọc được; nếu repository private, yêu cầu xác thực qua cơ chế được tổ chức hỗ trợ. Tránh thêm password trực tiếp vào URL hoặc log. Chỉ so checksum của **cùng loại artifact**; không so checksum của sources JAR với binary JAR.
+This <code>curl</code> example assumes a readable endpoint; for private repositories, supply authentication through an approved secure mechanism without embedding passwords directly in URLs or logs. Only compare checksums of the **same artifact type**—never compare a sources JAR checksum against a binary JAR.
 
-Nếu cần so hai tệp trực tiếp:
+To compare two files byte-for-byte directly:
 
 ~~~bash
 cmp -s build/libs/catalog-client-1.3.0.jar \
   /tmp/catalog-client-1.3.0-from-nexus.jar
 ~~~
 
-Exit code 0 thể hiện hai tệp giống byte. Nếu khác, kiểm tra build version, pipeline, asset thực đã tải và việc có ghi đè artifact cùng version hay không. **Metadata và checksum phải là bằng chứng được lấy từ cùng lần build**, đặc biệt đối với snapshot cập nhật liên tục.
+Exit code 0 confirms identical bytes. If they differ, check build version, pipeline run, downloaded asset, and whether an overwrite occurred on the same version. **Metadata and checksums must be captured from the exact same build**, especially for continuously updated snapshots.
 
-### Kiểm tra bằng consumer Maven hoặc Gradle
+### Verifying with a Maven or Gradle Consumer
 
-Một Maven consumer đọc dependency theo POM; một Gradle consumer có thể tận dụng module metadata. Kiểm thử cả hai khi thư viện phục vụ nhiều nhóm:
+A Maven consumer resolves via the POM; a Gradle consumer can leverage module metadata. Test both when a library serves diverse teams:
 
 ~~~kotlin
-// settings.gradle.kts hoặc build.gradle.kts của consumer (theo cấu trúc dự án)
+// Consumer settings.gradle.kts or build.gradle.kts (per project structure)
 repositories {
     maven {
         url = uri("https://nexus.example.internal/repository/maven-public/")
@@ -484,158 +484,158 @@ dependencies {
 }
 ~~~
 
-Ví dụ trên là đoạn cấu hình consumer minh họa, cần đặt trong block hợp lệ của project. Nếu repository cần quyền đọc, cấu hình credentials an toàn tương ứng. Đừng để kết quả kiểm thử bị đánh lừa bởi Gradle cache cũ; có thể dùng runner/cache riêng hoặc làm sạch một cách có kiểm soát trong môi trường thử nghiệm.
+This snippet illustrates consumer setup and must live inside a valid project block. If the repository requires authentication, configure credentials securely. Avoid false confidence from stale local Gradle caches; test on a fresh runner/cache or clean test environment.
 
-## 13. Các trường hợp bổ sung: Kotlin, đa module, artifact tùy biến
+## 13. Additional Cases: Kotlin, Multi-Module, and Custom Artifacts
 
-### Dự án dùng Kotlin/JVM
+### Kotlin/JVM Projects
 
-Với plugin <code>org.jetbrains.kotlin.jvm</code>, hành vi tạo Java component và sources/Javadoc archive còn tùy plugin và phiên bản. **Không giả định Javadoc tự được sinh từ Kotlin source như JavaDoc từ Java code.** Dự án Kotlin thường cần Dokka hoặc công cụ tạo tài liệu phù hợp để sinh Javadoc-like HTML/JAR; phải kiểm tra plugin tương ứng và gắn artifact vào đúng publication.
+With the <code>org.jetbrains.kotlin.jvm</code> plugin, Java component creation and sources/Javadoc packaging depend on plugin versions. **Do not assume Javadoc is generated automatically from Kotlin sources the same way JavaDoc processes Java code.** Kotlin projects often need Dokka or an appropriate doc generator to build Javadoc-style HTML/JARs; inspect the chosen plugin and attach outputs to the right publication.
 
-Nếu dùng Gradle Kotlin/JVM kết hợp Java component, hãy xác nhận task <code>sourcesJar</code> có đưa đúng nguồn Kotlin và Java vào archive hay không. Trường hợp cần custom <code>Jar</code> task cho tài liệu, chỉ gắn một artifact có classifier <code>javadoc</code> vào publication.
+When pairing Gradle Kotlin/JVM with a Java component, confirm whether <code>sourcesJar</code> packages both Kotlin and Java sources properly. If adding a custom <code>Jar</code> task for documentation, attach only one artifact with classifier <code>javadoc</code> to the publication.
 
-### Dự án đa module
+### Multi-Module Projects
 
-Một build gồm các module <code>:catalog-api</code>, <code>:catalog-client</code>, <code>:catalog-model</code> cần quyết định **module nào là thư viện publish**. Không vô tình publish root aggregator không có artifact mong muốn. Mỗi module được publish phải có GAV duy nhất và publication gắn đúng component.
+A build containing <code>:catalog-api</code>, <code>:catalog-client</code>, and <code>:catalog-model</code> must decide **which modules are published libraries**. Avoid accidentally publishing a root aggregator with no meaningful artifact. Every published module must have a unique GAV and bind its own component properly.
 
-Các cấu hình <code>group</code>, <code>version</code>, license, repository credentials có thể chia sẻ qua convention plugin hoặc cấu hình build logic của tổ chức. Tuy nhiên, kiểm tra output **từng module** trước khi đưa vào hosted; một số module có plugin hoặc biến thể khác nhau.
+Shared settings like <code>group</code>, <code>version</code>, licenses, and repository credentials can live in convention plugins or shared build logic. Still, inspect **each module's** generated output before pushing to hosted, as individual modules may apply different plugins or variants.
 
-### Artifact phụ ngoài sources/Javadoc
+### Auxiliary Artifacts Beyond Sources and Javadoc
 
-Có thể bổ sung ký số, SBOM, checksum attestation hoặc các tài liệu phát hành theo chính sách tổ chức. Các file này không tự xuất hiện chỉ vì bật <code>maven-publish</code>. Chúng cần task/plugin phát sinh dữ liệu, cách gắn vào publication và quy định lưu/truy xuất rõ ràng.
+Organizations may attach cryptographic signatures, SBOMs, checksum attestations, or release notes per policy. These files do not appear automatically simply by applying <code>maven-publish</code>; they require dedicated generator tasks/plugins, explicit publication attachments, and clear storage/retrieval rules.
 
-Nếu dùng Gradle Signing Plugin, xác định khóa ký thật, chính sách quản lý secret và yêu cầu của repository đích. **Checksum chỉ chứng minh nội dung có giống giá trị tham chiếu; chữ ký/provenance giúp xác thực nguồn gốc theo chuỗi tin cậy.** Nexus nội bộ không mặc nhiên bắt buộc mọi artifact có chữ ký; điều kiện có thể khác với kho công khai.
+When using the Gradle Signing Plugin, verify real signing keys, secret management policies, and target repository requirements. **Checksums only prove content matches a reference hash; signatures/provenance establish origin along a trust chain.** Internal Nexus repos do not automatically require signatures on every artifact; requirements differ from public repositories.
 
-## 14. Thực hành tích hợp CI/CD có kiểm soát
+## 14. Controlled CI/CD Integration Practices
 
-Một pipeline có thể thực hiện:
+A pipeline can execute:
 
 ~~~mermaid
 flowchart TD
     A["Checkout commit / Gradle Wrapper"] --> B["Build + test + quality checks"]
     B --> C["jar, sourcesJar, javadocJar"]
     C --> D["Generate POM + module metadata"]
-    D --> E["Kiểm tra nội dung và policy"]
-    E --> F["Publish đến Nexus maven2 hosted"]
-    F --> G["Tải lại artifact + kiểm checksum"]
-    G --> H["Ghi release record / kết quả CI"]
+    D --> E["Inspect contents and policy"]
+    E --> F["Publish to Nexus maven2 hosted"]
+    F --> G["Re-download artifacts + verify checksums"]
+    G --> H["Record release metadata / CI result"]
 ~~~
 
-Ví dụ các stage ở mức lệnh (dùng Bash):
+Command-level stage illustration (Bash):
 
 ~~~bash
-# Ghi commit để liên kết lần build với nguồn.
+# Record commit hash to tie the build back to source.
 git rev-parse HEAD
 
-# Chạy kiểm thử bắt buộc trước khi publish.
+# Run mandatory checks before publishing.
 ./gradlew --no-daemon clean test jar sourcesJar javadocJar
 
-# Kiểm tra metadata đã sinh cho Maven publication.
+# Inspect generated metadata for the Maven publication.
 ./gradlew --no-daemon \
   generatePomFileForMavenJavaPublication \
   generateMetadataFileForMavenJavaPublication
 
-# Chạy từ job đã được cấp credential bởi CI secret store.
+# Run in a job injected with credentials by the CI secret store.
 ./gradlew --no-daemon \
   publishMavenJavaPublicationToNexusRepository
 ~~~
 
-Khi chạy thực tế, pipeline còn cần kiểm tra static analysis, vulnerability/license policy hoặc review tùy chính sách. Các lệnh trên minh họa đường publish, **không tự thể hiện kết quả quality gate**.
+In production, pipelines also run static analysis, vulnerability/license scans, or manual approvals per policy. The commands above show the publish flow—**they do not inherently enforce quality gates**.
 
-### Vì sao cần tách snapshot với release?
+### Why Separate Snapshots from Releases?
 
-| Thuộc tính | Snapshot | Release |
+| Property | Snapshot | Release |
 |---|---|---|
 | Version | <code>1.3.0-SNAPSHOT</code> | <code>1.3.0</code> |
-| Hosted đích | <code>maven-snapshots</code> | <code>maven-releases</code> |
-| Lưu giữ | Thường ngắn hạn, cleanup có điều kiện | Bảo vệ các bản đang phân phối/rollback |
-| Tính bất biến | Metadata/version có thể thay đổi | Nên không cho ghi đè |
-| Truy vết | Cần ghi timestamped artifact/CI run | Ghi GAV cùng checksum và phê duyệt |
+| Target hosted repo | <code>maven-snapshots</code> | <code>maven-releases</code> |
+| Retention | Typically short-term, conditional cleanup | Protected for active deployments and rollbacks |
+| Immutability | Metadata and versions can change | Should prohibit overwrites |
+| Traceability | Record timestamped artifact / CI run | Record GAV with checksums and approvals |
 
-Chính sách repository trên Nexus phải phản ánh khác biệt này. Với release, không cho redeploy tùy tiện; với snapshot, cho phép các bản build và metadata hợp lệ được cập nhật nhưng dùng cleanup để giới hạn tăng trưởng dung lượng. Mọi CI publisher dùng token riêng, với quyền nhỏ nhất cần thiết.
+Nexus repository policies should reflect this separation. Disable arbitrary redeploy for releases; allow valid snapshot updates and metadata refreshes paired with cleanup policies to cap disk growth. All CI publishers should use dedicated tokens with least-privilege access.
 
-## 15. Xử lý sự cố khi publish sources, Javadoc và metadata
+## 15. Troubleshooting Publishing Sources, Javadoc, and Metadata
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra/khắc phục |
+| Symptom | Likely Cause | Check / Fix |
 |---|---|---|
-| Chỉ có binary JAR trên Nexus | Chưa gọi <code>withSourcesJar</code>/<code>withJavadocJar</code>, hoặc publication không dùng Java component | Xem <code>publishing.publications</code>, task output và artifact của publication |
-| Sources JAR bị trống hoặc thiếu file | Source set được tùy chỉnh, dự án Kotlin/Java hỗn hợp, task lấy sai thư mục | Dùng <code>jar tf</code>, kiểm tra source set và plugin |
-| Javadoc JAR không được tạo | Task <code>javadoc</code> lỗi, JDK không phù hợp, thiếu classpath | Chạy riêng Javadoc, xem log; sửa nguyên nhân trước khi publish |
-| POM không có dependency đúng | Chỉ attach JAR thủ công, không dùng <code>from(components["java"])</code>; khai báo sai <code>api</code>/<code>implementation</code> | Mở <code>pom-default.xml</code>, so scopes và effective dependencies |
-| POM có license/SCM sai | Metadata mẫu chưa được thay hoặc cấu hình convention plugin ghi đè | Xác nhận chủ sở hữu, thông tin thật và POM đã sinh |
-| Gradle consumer báo variant không tương thích | Module metadata/variant hoặc Gradle attributes không tương thích | Xem <code>module.json</code>, variant và log resolution; kiểm tra plugin |
-| Publication có lỗi trùng classifier | Sources/Javadoc được attach hai lần | Bỏ artifact gắn thủ công khi Java component đã mang chúng |
-| Publish bị HTTP 401/403 | Thiếu credential/role add/edit hoặc sai endpoint | Xác nhận URL hosted, account CI, role Nexus và CI secrets |
-| Publish bị HTTP 400/405/409 | Version/deployment policy, URL proxy/group, asset đã tồn tại | Kiểm tra release/snapshot version và cấu hình hosted |
-| Tải JAR được nhưng thiếu <code>.module</code> | Metadata không được sinh, bị tắt hoặc endpoint không phục vụ asset | Xem task generate, kết quả upload và policy repository |
-| Gradle hoặc Maven consumer vẫn dùng bản cũ | Cache và snapshot metadata cũ, group thiếu hosted | Kiểm tra group membership, snapshot update policy và request thật |
-| Có component trên UI nhưng tải archive lỗi | Blob store/quyền đọc/metadata không nhất quán | Download thực, xem log Nexus, đối chiếu checksum và storage |
+| Only binary JAR in Nexus | <code>withSourcesJar</code>/<code>withJavadocJar</code> omitted, or publication bypasses Java component | Check <code>publishing.publications</code>, task outputs, and publication artifacts |
+| Sources JAR empty or missing files | Customized source sets, mixed Kotlin/Java project, wrong input dir | Inspect with <code>jar tf</code>; verify source sets and plugins |
+| Javadoc JAR not generated | <code>javadoc</code> task failed, incompatible JDK, missing classpath | Run Javadoc directly, read logs, fix root cause before publish |
+| POM lacks expected dependencies | Manual JAR attachment without <code>from(components["java"])</code>; wrong <code>api</code>/<code>implementation</code> | Open <code>pom-default.xml</code>, compare scopes and effective dependencies |
+| POM has wrong license/SCM | Sample metadata left unedited or overridden by convention plugin | Verify owners, accurate info, and generated POM |
+| Gradle consumer reports incompatible variants | Variant metadata or Gradle attributes mismatch | Check <code>module.json</code>, variants, resolution logs, and plugins |
+| Publication fails with duplicate classifier | Sources/Javadoc attached twice | Remove manual attachment when Java component already includes them |
+| Publish hits HTTP 401/403 | Missing credentials, missing add/edit role, or wrong endpoint | Confirm hosted URL, CI account, Nexus roles, and CI secrets |
+| Publish hits HTTP 400/405/409 | Version/deployment policy, proxy/group URL used, asset already exists | Check release/snapshot version and hosted repository config |
+| JAR downloads yet <code>.module</code> is missing | Metadata generation disabled or endpoint failed to serve asset | Check generate task, upload logs, and repository policies |
+| Gradle or Maven consumers still get old version | Stale cache/snapshot metadata, group missing hosted member | Check group membership, snapshot update policy, and live requests |
+| Component visible in UI yet archive download fails | Blob store/read permission/metadata inconsistency | Test live download, read Nexus logs, verify checksums and storage |
 
-### Quy trình điều tra nên theo thứ tự
+### Recommended Investigation Order
 
-1. Xác nhận project đang chạy Gradle Wrapper, Java/JDK và plugin tương thích.
-2. Xác định publication có tên đúng và dùng Java component.
-3. Kiểm tra output **binary, sources, Javadoc** cùng POM/module metadata trên build agent.
-4. Đọc chính xác repository URL, version policy và role CI trên Nexus.
-5. Đối chiếu log Gradle với log repository theo timestamp/HTTP status.
-6. Tải lại từng asset thật, so checksum, sau đó kiểm thử consumer Maven/Gradle.
+1. Confirm the project runs with a compatible Gradle Wrapper, Java/JDK, and plugins.
+2. Verify the publication has the expected name and uses the Java component.
+3. Inspect **binary, sources, Javadoc**, and POM/module metadata outputs on the build agent.
+4. Confirm exact repository URL, version policy, and CI role in Nexus.
+5. Correlate Gradle logs with Nexus repository logs by timestamp and HTTP status.
+6. Re-download each real asset, compare checksums, then test Maven and Gradle consumers.
 
-Không khắc phục lỗi bằng cách cấp quyền admin cho CI, tắt xác thực, sửa trực tiếp file trong blob store hoặc xóa database. Những thao tác đó có thể phá hỏng khả năng kiểm toán, backup và việc triển khai lại artifact.
+Never fix errors by giving CI admin rights, disabling authentication, editing files directly inside the blob store, or wiping databases. Such actions corrupt audit trails, backups, and reliable artifact rollbacks.
 
-## 16. Tình huống thực hành: thư viện dùng chung cho nhiều đội
+## 16. Practical Scenario: Shared Library Across Multiple Teams
 
-**Bối cảnh:** đội Platform cung cấp thư viện <code>com.example:catalog-client</code> cho ba nhóm Java/Gradle. IDE cần tải source khi debug; nhóm vận hành muốn tài liệu Javadoc; nhóm build cần resolve dependency tương thích qua Maven; đội DevOps muốn có bằng chứng phát hành.
+**Context:** the Platform team provides <code>com.example:catalog-client</code> to three Java/Gradle teams. IDEs need sources for debugging; operations wants Javadoc documentation; build teams need compatible Maven dependency resolution; DevOps requires release traceability.
 
-**Bài tập:**
+**Exercise:**
 
-1. Chuẩn bị một project Java Library Gradle với cấu trúc <code>src/main/java</code> và <code>src/test/java</code>.
-2. Cấu hình <code>java-library</code>, <code>maven-publish</code>, <code>withSourcesJar()</code>, <code>withJavadocJar()</code>.
-3. Tạo publication <code>mavenJava</code> từ <code>components["java"]</code>; điền GAV và POM metadata được duyệt.
-4. Build thử bản <code>1.3.0-SNAPSHOT</code> và kiểm tra nội dung cả ba JAR bằng <code>jar tf</code>.
-5. Sinh POM và Gradle Module Metadata; đối chiếu dependency scope và thông tin license/SCM.
-6. Publish vào Maven local repository, xác minh toàn bộ file như mong đợi.
-7. Cấp credential Nexus qua môi trường CI; publish lên hosted snapshot đúng URL.
-8. Dùng một Maven consumer và một Gradle consumer ở môi trường sạch để tải dependency, sources và Javadoc (nếu client hỗ trợ).
-9. Thử bằng account chỉ đọc: download được nhưng publish bị từ chối; account anonymous không được đọc snapshot nội bộ nếu chính sách yêu cầu.
-10. Ghi commit, CI run, GAV, tên file thực trên Nexus, checksum và kết quả kiểm tra.
+1. Set up a Gradle Java Library project with <code>src/main/java</code> and <code>src/test/java</code>.
+2. Configure <code>java-library</code>, <code>maven-publish</code>, <code>withSourcesJar()</code>, and <code>withJavadocJar()</code>.
+3. Define publication <code>mavenJava</code> from <code>components["java"]</code> with approved GAV and POM metadata.
+4. Build version <code>1.3.0-SNAPSHOT</code> and inspect all three JARs using <code>jar tf</code>.
+5. Generate the POM and Gradle Module Metadata; verify dependency scopes and license/SCM fields.
+6. Publish to the Maven local repository and verify every expected file appears.
+7. Inject Nexus credentials via CI environment variables and publish to the hosted snapshot URL.
+8. Using clean-environment Maven and Gradle consumers, resolve the dependency, sources, and Javadoc (where supported by the client).
+9. Verify with a read-only account: downloads succeed while publish is denied; anonymous access cannot read internal snapshots if policy forbids it.
+10. Record the commit, CI run, GAV, actual filenames in Nexus, checksums, and verification results.
 
-**Tiêu chí hoàn thành:** Nexus có binary + sources + Javadoc + POM, module metadata nếu được sinh; byte tải lại giống bản build; consumer giải được dependency, sources/Javadoc thực sự có nội dung, và các quyền truy cập tuân thủ chính sách.
+**Completion criteria:** Nexus holds binary + sources + Javadoc + POM (and module metadata if generated); re-downloaded bytes match the build; consumers resolve dependencies; sources/Javadoc contain real content; and permissions follow policy.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao upload binary JAR mà không có POM/metadata có thể khiến consumer không phân giải dependency đúng?
-2. <code>withSourcesJar()</code> và <code>withJavadocJar()</code> tạo hai artifact có classifier nào?
-3. Vì sao nên dùng <code>from(components["java"])</code> thay cho việc chỉ gắn một JAR bằng <code>artifact(...)</code>?
-4. POM và Gradle Module Metadata giống và khác nhau ở điểm nào?
-5. Trong Gradle Java Library, <code>api</code> và <code>implementation</code> ảnh hưởng POM như thế nào?
-6. Vì sao thông tin license/SCM phải được kiểm tra trước khi publish nguồn?
-7. Vì sao task <code>publish</code> không thay thế toàn bộ quality gate của CI/CD?
-8. Những tình huống nào khiến sources/Javadoc xuất hiện trong Maven local nhưng không tải được từ Nexus?
+1. Why can uploading a binary JAR without a POM/metadata prevent consumers from resolving dependencies accurately?
+2. Which classifiers do <code>withSourcesJar()</code> and <code>withJavadocJar()</code> attach?
+3. Why should <code>from(components["java"])</code> be preferred over attaching a single JAR with <code>artifact(...)</code>?
+4. How do a POM and Gradle Module Metadata differ and complement each other?
+5. In a Gradle Java Library, how do <code>api</code> and <code>implementation</code> affect the POM?
+6. Why must license and SCM fields be verified before publishing sources?
+7. Why does running <code>publish</code> not replace full CI/CD quality gates?
+8. What scenarios cause sources/Javadoc to exist in Maven local yet fail to download from Nexus?
 
-## 17. Checklist trước khi công bố publication
+## 17. Pre-Publish Checklist
 
-- [ ] Dự án dùng Gradle Wrapper, plugin và JDK tương thích.
-- [ ] Có binary, sources và Javadoc JAR; kiểm tra nội dung thực của từng archive.
-- [ ] Publication dùng Java component, tránh attach classifier trùng lặp.
-- [ ] POM có GAV, dependency scope và metadata name/description/license/SCM đúng.
-- [ ] Gradle Module Metadata được kiểm tra khi consumer cần variant/constraint.
-- [ ] Đã thử <code>publishToMavenLocal</code> và kiểm tra các asset.
-- [ ] Nexus đích là Maven 2 hosted với version/deployment policy đúng.
-- [ ] CI credential được cấp qua secret store, quyền tối thiểu, HTTPS hợp lệ.
-- [ ] Đã publish thành công và tải lại binary, sources, Javadoc, POM, module metadata tương ứng.
-- [ ] Checksum khớp cùng lần build; commit, CI run và tọa độ artifact được ghi nhận.
-- [ ] Snapshot có retention phù hợp; release được bảo vệ khỏi ghi đè ngoài quy trình.
-- [ ] Đã kiểm thử với Maven hoặc Gradle consumer trong môi trường không dùng cache cũ.
+- [ ] Project uses a compatible Gradle Wrapper, plugins, and JDK.
+- [ ] Binary, sources, and Javadoc JARs exist and each archive's contents have been verified.
+- [ ] Publication uses the Java component with no duplicate classifier attachments.
+- [ ] POM has accurate GAV, dependency scopes, and name/description/license/SCM metadata.
+- [ ] Gradle Module Metadata is checked when consumers rely on variants/constraints.
+- [ ] <code>publishToMavenLocal</code> tested and assets inspected.
+- [ ] Target Nexus repo is Maven 2 hosted with matching version/deployment policies.
+- [ ] CI credentials come from secret store, least-privilege, over valid HTTPS.
+- [ ] Published successfully and re-downloaded binary, sources, Javadoc, POM, and module metadata.
+- [ ] Checksums match the exact build; commit, CI run, and artifact coordinates recorded.
+- [ ] Snapshots have suitable retention; releases are protected against unauthorized overwrites.
+- [ ] Tested with Maven or Gradle consumers in an environment free of stale caches.
 
-Một publication đầy đủ giúp Nexus không chỉ lưu một tệp JAR mà còn cung cấp **mã nguồn, tài liệu API và metadata cần thiết** cho quá trình tiêu thụ thư viện. Khi kết hợp cấu hình Gradle đúng, hosted repository, kiểm tra artifact và quyền CI/CD tối thiểu, nhóm có thể phân phối thư viện nhất quán và truy vết mỗi bản build về đúng nguồn gốc.
+A complete publication ensures Nexus stores not just a raw JAR file, but **source code, API documentation, and essential metadata** for downstream consumption. Combining clean Gradle configuration, hosted repositories, artifact checks, and least-privilege CI/CD credentials enables consistent distribution and full traceability back to source.
 
-## 18. Tài liệu chính thức nên tra cứu
+## 18. Official Documentation References
 
-1. [Gradle — The Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): MavenPublication, cách sinh POM và task publish.
+1. [Gradle — The Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, POM generation, and publish tasks.
 2. [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): Java component, api/implementation dependencies.
-3. [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): cấu trúc source set, JAR, Javadoc và các task Java.
-4. [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): variant, thông tin bổ sung so với Maven POM.
-5. [Gradle — The Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html): ký publication khi chính sách yêu cầu.
-6. [Sonatype Nexus Repository — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): quản lý hosted/proxy/group Maven repository và các chính sách liên quan.
+3. [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, JAR, Javadoc, and Java tasks.
+4. [Gradle — Gradle Module Metadata](https://docs.gradle.org/current/userguide/publishing_gradle_module_metadata.html): variants and enhancements over Maven POMs.
+5. [Gradle — The Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html): signing publications when policy requires.
+6. [Sonatype Nexus Repository — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): managing Maven hosted/proxy/group repositories and related policies.
 
-Khi triển khai dự án thật, đối chiếu Gradle version, plugin version, Java/Kotlin toolchain và Nexus version/edition đang chạy. Các ví dụ được viết để làm rõ nguyên tắc, không thay cho hướng dẫn phiên bản và chính sách phát hành của tổ chức.
+When deploying to real projects, cross-check your running Gradle version, plugin versions, Java/Kotlin toolchains, and Nexus version/edition. Examples illustrate principles and do not replace version-specific documentation or organizational release policies.

@@ -1,12 +1,12 @@
-# Khởi tạo Hibernate qua Jakarta Persistence với persistence unit
+# Bootstrapping Hibernate via Jakarta Persistence with a Persistence Unit
 
-## 1. Khởi tạo qua Jakarta Persistence là gì?
+## 1. What Is Jakarta Persistence Bootstrap?
 
-Hibernate ORM có thể được sử dụng thông qua **Jakarta Persistence API (JPA)**. Theo cách này, mã ứng dụng không cần trực tiếp tạo `StandardServiceRegistry`, `Metadata` hay gọi `buildSessionFactory()` của API native Hibernate. Ứng dụng khai báo một **persistence unit**, sau đó yêu cầu Jakarta Persistence tìm nhà cung cấp ORM và tạo `EntityManagerFactory`.
+Hibernate ORM can be used through the **Jakarta Persistence API (JPA)**. With this approach, application code does not directly create `StandardServiceRegistry`, `Metadata`, or call `buildSessionFactory()` from Hibernate's native API. Instead, the application declares a **persistence unit** and asks Jakarta Persistence to locate the ORM provider and create an `EntityManagerFactory`.
 
-Một persistence unit là một cấu hình ORM có tên, xác định những entity nào tham gia, provider nào xử lý, cách kết nối cơ sở dữ liệu và các tùy chọn quản lý transaction.
+A persistence unit is a named ORM configuration specifying which entities participate, which provider handles them, how to connect to the database, and transaction management options.
 
-Luồng khởi tạo trong ứng dụng Java SE thường là:
+The bootstrap flow in a Java SE application is typically:
 
 ```mermaid
 flowchart TD
@@ -15,67 +15,67 @@ flowchart TD
     B --> D
     D --> E["HibernatePersistenceProvider"]
     E --> F["EntityManagerFactory"]
-    F --> G["EntityManager cho công việc A"]
-    F --> H["EntityManager cho công việc B"]
-    G --> I["Entity và persistence context A"]
-    H --> J["Entity và persistence context B"]
+    F --> G["EntityManager for task A"]
+    F --> H["EntityManager for task B"]
+    G --> I["Entities and persistence context A"]
+    H --> J["Entities and persistence context B"]
 ```
 
-Hai cấp đối tượng có vòng đời khác nhau:
+Two object levels have different lifecycles:
 
-- `EntityManagerFactory` được tạo khi ứng dụng khởi động hoặc khi persistence unit cần hoạt động. Nó có chi phí khởi tạo lớn hơn và được dùng chung bởi nhiều luồng.
-- `EntityManager` được tạo từ factory cho từng đơn vị công việc; nó quản lý một persistence context và **không an toàn để chia sẻ đồng thời giữa các thread**.
+- `EntityManagerFactory` is created when the application starts or when the persistence unit needs to be active. It has higher initialization cost and is shared by multiple threads.
+- `EntityManager` is created from the factory for each unit of work; it manages a persistence context and **is not safe to share concurrently across threads**.
 
-Khi Hibernate làm JPA provider, đối tượng tương ứng còn hỗ trợ các giao diện riêng của Hibernate: `SessionFactory` mở rộng `EntityManagerFactory` và `Session` mở rộng `EntityManager`. Tuy nhiên, bài này tập trung vào quy trình khởi tạo bằng **Jakarta Persistence**.
+When Hibernate acts as the JPA provider, the corresponding objects also implement Hibernate-specific interfaces: `SessionFactory` extends `EntityManagerFactory` and `Session` extends `EntityManager`. However, this lesson focuses on bootstrapping through **Jakarta Persistence**.
 
-## 2. Vai trò của persistence unit
+## 2. Role of a Persistence Unit
 
-Persistence unit không phải database, cũng không phải một phiên làm việc. Nó là **định nghĩa cấu hình có tên** để provider xây dựng một `EntityManagerFactory`.
+A persistence unit is neither a database nor a session. It is a **named configuration definition** used by the provider to build an `EntityManagerFactory`.
 
-Ví dụ:
+Example:
 
 ```xml
 <persistence-unit name="catalogPU" transaction-type="RESOURCE_LOCAL">
     <provider>org.hibernate.jpa.HibernatePersistenceProvider</provider>
-    <!-- Danh sách entity, data source và thuộc tính -->
+    <!-- Entity list, data source, and properties -->
 </persistence-unit>
 ```
 
-Các thành phần chính:
+Key elements:
 
-| Thành phần | Vai trò |
+| Element | Role |
 |---|---|
-| `name="catalogPU"` | Định danh persistence unit; được truyền vào `Persistence.createEntityManagerFactory("catalogPU")`. |
-| `transaction-type="RESOURCE_LOCAL"` | Giao dịch do ứng dụng quản lý thông qua `EntityTransaction`. |
-| `<provider>` | Chỉ định JPA provider; Hibernate sử dụng `org.hibernate.jpa.HibernatePersistenceProvider`. |
-| `<class>` | Khai báo một lớp entity thuộc persistence unit. |
-| `<exclude-unlisted-classes>` | Kiểm soát việc tự động tìm các lớp entity chưa liệt kê, tùy môi trường đóng gói/triển khai. |
-| `<properties>` | Cấu hình JDBC, schema, logging và các tùy chọn khác. |
-| `<jta-data-source>` / `<non-jta-data-source>` | Tham chiếu DataSource do môi trường cung cấp khi dùng kiểu cấu hình phù hợp. |
+| `name="catalogPU"` | Identifies the persistence unit; passed to `Persistence.createEntityManagerFactory("catalogPU")`. |
+| `transaction-type="RESOURCE_LOCAL"` | Transactions are managed by the application via `EntityTransaction`. |
+| `<provider>` | Specifies the JPA provider; Hibernate uses `org.hibernate.jpa.HibernatePersistenceProvider`. |
+| `<class>` | Declares an entity class belonging to the persistence unit. |
+| `<exclude-unlisted-classes>` | Controls automatic discovery of unlisted entity classes, depending on the packaging/deployment environment. |
+| `<properties>` | Configures JDBC, schema, logging, and other options. |
+| `<jta-data-source>` / `<non-jta-data-source>` | References an environment-provided DataSource when using the corresponding configuration model. |
 
-Một tệp `persistence.xml` có thể khai báo nhiều persistence unit, mỗi unit có **tên riêng**. Khi bootstrap, tên được truyền vào API quyết định cấu hình nào được chọn.
+A single `persistence.xml` file can declare multiple persistence units, each with a **distinct name**. At bootstrap, the name passed to the API determines which configuration is selected.
 
-### Vị trí tệp bắt buộc
+### Required File Location
 
-Provider tìm descriptor theo đường dẫn trên classpath:
+Providers locate the descriptor on the classpath at:
 
 ```text
 META-INF/persistence.xml
 ```
 
-Với dự án Maven hoặc Gradle thông thường, vị trí trong source là:
+In a standard Maven or Gradle project, the source location is:
 
 ```text
 src/main/resources/META-INF/persistence.xml
 ```
 
-Khi build, `src/main/resources` được đưa vào classpath; ví dụ với Maven, descriptor sẽ hiện diện dưới `target/classes/META-INF/persistence.xml`. Đặt tệp ở `src/main/java` hoặc ở một thư mục `config` không được đóng gói vào classpath thường khiến bước bootstrap không tìm được persistence unit.
+During the build, `src/main/resources` is placed on the classpath; for example, with Maven, the descriptor appears at `target/classes/META-INF/persistence.xml`. Putting the file in `src/main/java` or a `config` directory not packaged onto the classpath usually prevents bootstrap from finding the persistence unit.
 
-## 3. Ví dụ tự chứa: Java SE, Maven, Hibernate và H2
+## 3. Self-Contained Example: Java SE, Maven, Hibernate, and H2
 
-Ta xây dựng ứng dụng Java SE lưu một sản phẩm vào cơ sở dữ liệu H2 trong bộ nhớ. Mục tiêu là thấy **toàn bộ đường đi từ persistence unit tới EntityManager**, không cần cài máy chủ database riêng.
+Let us build a Java SE application that persists a product into an in-memory H2 database. The goal is to trace **the full path from persistence unit to EntityManager** without installing a separate database server.
 
-Cấu trúc dự án:
+Project layout:
 
 ```text
 jpa-bootstrap-demo/
@@ -91,9 +91,9 @@ jpa-bootstrap-demo/
                 └── persistence.xml
 ```
 
-Ví dụ dùng Java 17, Hibernate ORM 6.6.0.Final (một phiên bản minh họa tương thích Jakarta Persistence 3.1) và H2 2.3.232. Có thể chọn phiên bản khác nhưng cần giữ sự tương thích giữa Hibernate, Jakarta Persistence, JDBC driver và JDK. Không cần thêm một phiên bản JPA provider khác khi đã chọn Hibernate.
+This example uses Java 17, Hibernate ORM 6.6.0.Final (an illustrative version compatible with Jakarta Persistence 3.1), and H2 2.3.232. Other versions can be chosen, provided compatibility is maintained among Hibernate, Jakarta Persistence, the JDBC driver, and the JDK. You do not need to add another JPA provider when Hibernate is already selected.
 
-### 3.1. Khai báo thư viện trong `pom.xml`
+### 3.1. Declaring Dependencies in `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -112,14 +112,14 @@ Ví dụ dùng Java 17, Hibernate ORM 6.6.0.Final (một phiên bản minh họa
     </properties>
 
     <dependencies>
-        <!-- Hibernate triển khai Jakarta Persistence API. -->
+        <!-- Hibernate implements the Jakarta Persistence API. -->
         <dependency>
             <groupId>org.hibernate.orm</groupId>
             <artifactId>hibernate-core</artifactId>
             <version>6.6.0.Final</version>
         </dependency>
 
-        <!-- Database nhúng dành cho ví dụ. -->
+        <!-- Embedded database for the example. -->
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>
@@ -140,11 +140,11 @@ Ví dụ dùng Java 17, Hibernate ORM 6.6.0.Final (một phiên bản minh họa
 </project>
 ```
 
-Thư viện `hibernate-core` cung cấp JPA provider của Hibernate và các dependency cần thiết, trong đó có Jakarta Persistence API phù hợp. `h2` là JDBC driver và database cho demo. Trong dự án có BOM hoặc dependency management, nên để hệ thống đó quyết định những phiên bản tương thích.
+The `hibernate-core` library provides Hibernate's JPA provider and required dependencies, including the matching Jakarta Persistence API. `h2` is the JDBC driver and database for the demo. In projects with a BOM or dependency management, let that system determine compatible versions.
 
-### 3.2. Định nghĩa entity
+### 3.2. Defining the Entity
 
-Tạo `src/main/java/com/example/catalog/Product.java`:
+Create `src/main/java/com/example/catalog/Product.java`:
 
 ```java
 package com.example.catalog;
@@ -167,7 +167,7 @@ public class Product {
     @Column(nullable = false, length = 120)
     private String name;
 
-    // Constructor không tham số để provider tạo entity.
+    // No-arg constructor for the provider to instantiate entities.
     protected Product() {
     }
 
@@ -185,13 +185,13 @@ public class Product {
 }
 ```
 
-Lưu ý namespace của annotation là **`jakarta.persistence`**. Dự án dùng Hibernate 6.x với Jakarta Persistence không nên trộn annotation `javax.persistence` từ các thế hệ JPA cũ.
+Note that the annotation namespace is **`jakarta.persistence`**. Projects using Hibernate 6.x with Jakarta Persistence should not mix `javax.persistence` annotations from older JPA generations.
 
-Trong ví dụ, `@Entity` đánh dấu một đối tượng được Hibernate quản lý; `@Id` định nghĩa khóa chính; `@GeneratedValue` sử dụng khả năng sinh giá trị định danh của database.
+In the example, `@Entity` marks a class managed by Hibernate; `@Id` defines the primary key; `@GeneratedValue` uses the database's identity generation capability.
 
-### 3.3. Khai báo `persistence.xml`
+### 3.3. Declaring `persistence.xml`
 
-Tạo `src/main/resources/META-INF/persistence.xml`:
+Create `src/main/resources/META-INF/persistence.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -219,7 +219,7 @@ Tạo `src/main/resources/META-INF/persistence.xml`:
             <property name="jakarta.persistence.jdbc.password"
                       value=""/>
 
-            <!-- Chỉ dùng cho ví dụ: tạo rồi hủy schema. -->
+            <!-- For example only: create then drop schema. -->
             <property name="hibernate.hbm2ddl.auto"
                       value="create-drop"/>
             <property name="hibernate.show_sql"
@@ -231,23 +231,23 @@ Tạo `src/main/resources/META-INF/persistence.xml`:
 </persistence>
 ```
 
-Giải thích cấu hình:
+Configuration explanation:
 
-- `xmlns`, `version="3.1"` và `xsi:schemaLocation` xác định định dạng Jakarta Persistence XML; cần đồng bộ với phiên bản API/schema được dùng. Đây là namespace **Jakarta**, không phải namespace JPA cũ của `javax.persistence`.
-- `catalogPU` là tên duy nhất của persistence unit trong ví dụ. Chuỗi này phải khớp với tên được truyền cho API bootstrap.
-- `RESOURCE_LOCAL` chỉ định quản lý transaction bằng `EntityManager.getTransaction()`.
-- `<provider>` chỉ rõ Hibernate. Nếu bỏ phần tử này, cơ chế phát hiện provider dựa trên các provider khả dụng; khi nhiều provider cùng xuất hiện, khai báo tường minh giúp tránh chọn ngoài ý muốn.
-- `<class>com.example.catalog.Product</class>` đăng ký entity theo tên đầy đủ của lớp Java.
-- `<exclude-unlisted-classes>true</exclude-unlisted-classes>` làm cấu hình demo trở nên tường minh: lớp entity cần dùng được liệt kê bằng `<class>`.
-- `jakarta.persistence.jdbc.*` là các thuộc tính kết nối JDBC chuẩn dành cho trường hợp bootstrap phù hợp với JDBC trực tiếp.
-- `hibernate.hbm2ddl.auto=create-drop` là **thuộc tính riêng của Hibernate**, yêu cầu tạo schema khi factory khởi tạo và hủy schema khi đóng; chỉ phù hợp ví dụ hoặc thử nghiệm dữ liệu tạm.
-- `hibernate.show_sql` và `hibernate.format_sql` giúp nhìn thấy câu SQL và định dạng nó. Đây không phải chuẩn JPA.
+- `xmlns`, `version="3.1"`, and `xsi:schemaLocation` specify the Jakarta Persistence XML format; this must align with the API/schema version in use. This is the **Jakarta** namespace, not the legacy `javax.persistence` JPA namespace.
+- `catalogPU` is the unique persistence unit name in the example. This string must match the name passed to the bootstrap API.
+- `RESOURCE_LOCAL` specifies transaction management via `EntityManager.getTransaction()`.
+- `<provider>` explicitly selects Hibernate. If omitted, provider discovery searches available providers; when multiple providers are present, explicit declaration prevents unintended selection.
+- `<class>com.example.catalog.Product</class>` registers the entity by its fully qualified Java class name.
+- `<exclude-unlisted-classes>true</exclude-unlisted-classes>` makes the demo configuration explicit: entity classes to use are listed via `<class>`.
+- `jakarta.persistence.jdbc.*` are standard JDBC connection properties for direct-JDBC bootstrap scenarios.
+- `hibernate.hbm2ddl.auto=create-drop` is a **Hibernate-specific property** requesting schema creation when the factory starts and schema destruction when it closes; only appropriate for examples or temporary test data.
+- `hibernate.show_sql` and `hibernate.format_sql` display and format SQL statements. These are not part of the JPA standard.
 
-Giá trị URL `jdbc:h2:mem:catalogdb;DB_CLOSE_DELAY=-1` sử dụng H2 trong bộ nhớ cho demo; dữ liệu vẫn chỉ tồn tại trong quá trình chạy ứng dụng, không được lưu bền vững như PostgreSQL hay MySQL. Trong sản phẩm thực tế, cấu hình thường sử dụng `DataSource` hoặc connection pool và đặt thông tin kết nối bên ngoài mã nguồn.
+The URL `jdbc:h2:mem:catalogdb;DB_CLOSE_DELAY=-1` uses in-memory H2 for the demo; data exists only for the lifetime of the running application and is not persisted durably like PostgreSQL or MySQL. In production systems, configurations typically use a `DataSource` or connection pool and keep connection details external to source code.
 
-### 3.4. Bootstrap và thao tác dữ liệu bằng JPA
+### 3.4. Bootstrapping and Operating on Data with JPA
 
-Tạo `src/main/java/com/example/catalog/Main.java`:
+Create `src/main/java/com/example/catalog/Main.java`:
 
 ```java
 package com.example.catalog;
@@ -264,7 +264,7 @@ public class Main {
                 Persistence.createEntityManagerFactory("catalogPU");
 
         try {
-            Long productId = insertProduct(emf, "Bàn phím cơ");
+            Long productId = insertProduct(emf, "Mechanical keyboard");
             printProduct(emf, productId);
         } finally {
             emf.close();
@@ -285,7 +285,7 @@ public class Main {
                 Product product = new Product(name);
                 em.persist(product);
 
-                // Đồng bộ thay đổi đang chờ với database.
+                // Synchronize pending changes with the database.
                 em.flush();
                 Long id = product.getId();
 
@@ -310,7 +310,7 @@ public class Main {
         try {
             Product product = em.find(Product.class, id);
             if (product == null) {
-                System.out.println("Không tìm thấy sản phẩm: " + id);
+                System.out.println("Product not found: " + id);
             } else {
                 System.out.printf(
                         "Product[id=%d, name=%s]%n",
@@ -325,37 +325,37 @@ public class Main {
 }
 ```
 
-Chạy từ thư mục gốc của dự án bằng Maven:
+Run from the project root directory with Maven:
 
 ```bash
 mvn compile exec:java -Dexec.mainClass=com.example.catalog.Main
 ```
 
-Khi khởi động thành công, Hibernate đọc metadata, xây dựng factory, xử lý schema theo cấu hình và phát SQL tương ứng với thao tác `persist`/`find`. Kết quả có một dòng tương đương:
+When startup succeeds, Hibernate reads metadata, builds the factory, handles schema according to configuration, and emits SQL corresponding to `persist`/`find`. The output includes a line equivalent to:
 
 ```text
-Product[id=1, name=Bàn phím cơ]
+Product[id=1, name=Mechanical keyboard]
 ```
 
-Giá trị ID và các dòng log SQL có thể khác theo provider, database và cấu hình. Ví dụ chỉ minh họa chương trình Java SE với transaction `RESOURCE_LOCAL`.
+ID values and SQL log lines may differ depending on the provider, database, and configuration. This example only illustrates a Java SE program with `RESOURCE_LOCAL` transactions.
 
-## 4. Điều gì diễn ra khi gọi `Persistence.createEntityManagerFactory(...)`?
+## 4. What Happens When Calling `Persistence.createEntityManagerFactory(...)`?
 
-Lời gọi:
+The call:
 
 ```java
 EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("catalogPU");
 ```
 
-có thể hiểu qua các bước khái niệm sau:
+can be understood through the following conceptual steps:
 
-1. API Jakarta Persistence nhận tên `catalogPU` và tìm thông tin persistence unit trong các descriptor `META-INF/persistence.xml` khả dụng trên classpath/module path.
-2. Cơ chế bootstrap xác định JPA provider phù hợp. Trong ví dụ, `<provider>` chỉ rõ `org.hibernate.jpa.HibernatePersistenceProvider`.
-3. Hibernate đọc cấu hình và danh sách entity, phân tích mapping của `Product`, xây dựng metadata cùng các dịch vụ ORM cần thiết.
-4. Provider khởi tạo `EntityManagerFactory` và trả kết quả cho ứng dụng.
-5. Ứng dụng gọi `emf.createEntityManager()` khi cần thao tác với persistence context riêng.
-6. Khi không còn sử dụng persistence unit, ứng dụng gọi `emf.close()` để giải phóng tài nguyên của factory.
+1. The Jakarta Persistence API takes the name `catalogPU` and searches for persistence unit definitions across `META-INF/persistence.xml` descriptors available on the classpath/module path.
+2. The bootstrap mechanism identifies the appropriate JPA provider. In this example, `<provider>` specifies `org.hibernate.jpa.HibernatePersistenceProvider`.
+3. Hibernate reads the configuration and entity list, parses mappings for `Product`, and builds metadata along with the required ORM services.
+4. The provider initializes `EntityManagerFactory` and returns it to the application.
+5. The application calls `emf.createEntityManager()` whenever it needs to work with an isolated persistence context.
+6. When the persistence unit is no longer needed, the application calls `emf.close()` to release factory resources.
 
 ```mermaid
 sequenceDiagram
@@ -367,45 +367,45 @@ sequenceDiagram
     participant DB as H2
 
     App->>API: createEntityManagerFactory("catalogPU")
-    API->>Provider: Khởi tạo persistence unit
-    Provider-->>API: Factory đã cấu hình
+    API->>Provider: Initialize persistence unit
+    Provider-->>API: Configured factory
     API-->>App: emf
     App->>Factory: createEntityManager()
     Factory-->>App: em
     App->>EM: getTransaction().begin()
     App->>EM: persist(product)
     App->>EM: flush() / commit()
-    EM->>DB: INSERT / SQL cần thiết
+    EM->>DB: INSERT / required SQL
     App->>EM: close()
     App->>Factory: close()
 ```
 
-**Không đồng nhất factory với connection JDBC.** Hibernate có thể dùng provider kết nối hoặc connection pool để lấy và trả JDBC connection theo chiến lược phù hợp. Việc tạo factory, tạo entity manager, mở transaction và thực thi SQL là những hành động khác nhau; không nên suy luận rằng mỗi hành động luôn mở một kết nối vật lý mới.
+**Do not equate a factory with a JDBC connection.** Hibernate can use a connection provider or connection pool to acquire and release JDBC connections according to an appropriate strategy. Creating a factory, creating an entity manager, opening a transaction, and executing SQL are distinct actions; do not assume each action always opens a new physical connection.
 
-### 4.1. Vì sao cần đóng cả `EntityManager` và `EntityManagerFactory`?
+### 4.1. Why Must Both `EntityManager` and `EntityManagerFactory` Be Closed?
 
-Factory thường dùng chung cho toàn ứng dụng và hỗ trợ truy cập đồng thời. `EntityManager` thường có vòng đời ngắn, quản lý entity và trạng thái thay đổi trong một persistence context.
+The factory is normally shared application-wide and supports concurrent access. `EntityManager` is typically short-lived, managing entities and change state within a single persistence context.
 
-Trong demo:
+In the demo:
 
-- `emf` được tạo một lần ở `main` và đóng sau tất cả công việc.
-- `insertProduct` và `printProduct` tạo **hai entity manager riêng** từ cùng một factory.
-- Mỗi entity manager được đóng trong `finally` sau khi sử dụng.
-- Giao dịch ghi được `commit` khi thành công hoặc `rollback` khi gặp lỗi.
+- `emf` is created once in `main` and closed after all work completes.
+- `insertProduct` and `printProduct` create **two separate entity managers** from the same factory.
+- Each entity manager is closed in `finally` after use.
+- The write transaction calls `commit` on success or `rollback` on error.
 
-`EntityManager` không được coi như một đối tượng singleton dùng chung cho nhiều request. Trái lại, không tạo một `EntityManagerFactory` mới cho mỗi thao tác insert hoặc truy vấn vì việc khởi tạo factory tương đối tốn kém.
+`EntityManager` should not be treated as a singleton shared across multiple requests. Conversely, do not create a new `EntityManagerFactory` for each insert or query because factory initialization is relatively expensive.
 
-### 4.2. `flush()` và `commit()`
+### 4.2. `flush()` and `commit()`
 
-`em.persist(product)` đưa entity mới vào trạng thái managed; Hibernate quyết định khi nào thực thi SQL. Việc sử dụng `GenerationType.IDENTITY` có thể khiến thao tác insert diễn ra sớm để lấy khóa chính.
+`em.persist(product)` transitions a new entity into the managed state; Hibernate decides when to execute SQL. Using `GenerationType.IDENTITY` may cause the insert to execute early to obtain the primary key.
 
-`em.flush()` yêu cầu đồng bộ thay đổi trong persistence context xuống database, nhưng **không thay thế `commit()`**. Transaction vẫn có thể `rollback()` sau khi SQL được gửi. `commit()` mới kết thúc transaction thành công.
+`em.flush()` requests synchronization of pending persistence-context changes to the database, but **does not replace `commit()`**. A transaction can still `rollback()` after SQL has been sent. Only `commit()` completes the transaction successfully.
 
-Trong ví dụ, gọi `flush()` để minh họa sự phân biệt này và đọc được khóa ID. Với nhiều trường hợp thông thường, lập trình viên không cần gọi `flush()` thủ công trước `commit()`.
+In the example, `flush()` is called to demonstrate this distinction and read the generated ID. In many everyday cases, developers do not need to call `flush()` manually before `commit()`.
 
-## 5. Thay đổi thuộc tính lúc bootstrap
+## 5. Overriding Properties at Bootstrap Time
 
-Jakarta Persistence có overload nhận một `Map` thuộc tính cấu hình:
+Jakarta Persistence provides an overload accepting a `Map` of configuration properties:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -434,25 +434,25 @@ EntityManagerFactory emf =
         Persistence.createEntityManagerFactory("catalogPU", overrides);
 
 try {
-    // Thực hiện công việc với emf...
+    // Perform work with emf...
 } finally {
     emf.close();
 }
 ```
 
-Như vậy, `persistence.xml` cung cấp cấu hình nền, còn ứng dụng có thể cung cấp một số thuộc tính cụ thể khi khởi tạo. Cách này hữu ích khi thay môi trường, connection URL hoặc thông tin xác thực mà không sửa descriptor.
+Thus, `persistence.xml` provides baseline configuration while the application can supply specific properties at initialization time. This approach is useful when changing environments, connection URLs, or credentials without editing the descriptor.
 
-Cần phân biệt:
+Note the distinction:
 
-- `jakarta.persistence.jdbc.*` là tên thuộc tính của Jakarta Persistence.
-- `hibernate.*` là tên thuộc tính mở rộng do Hibernate cung cấp. Ví dụ `hibernate.show_sql` và `hibernate.hbm2ddl.auto`.
-- Các thuộc tính provider-specific có thể không được provider khác hỗ trợ hoặc có ngữ nghĩa khác.
+- `jakarta.persistence.jdbc.*` are Jakarta Persistence standard property names.
+- `hibernate.*` are extension property names provided by Hibernate, such as `hibernate.show_sql` and `hibernate.hbm2ddl.auto`.
+- Provider-specific properties may not be supported by other providers or may have different semantics.
 
-Trong triển khai thực tế, tránh commit mật khẩu vào `persistence.xml`, nguồn Java hay Git; quản lý chúng qua cấu hình môi trường hoặc secret manager. Với ứng dụng có framework/container, cơ chế `DataSource` được cấu hình tập trung thường phù hợp hơn so với truyền thông tin JDBC ở từng lời gọi bootstrap.
+In real deployments, avoid committing passwords into `persistence.xml`, Java source, or Git; manage them via environment configuration or a secret manager. In applications with a framework/container, a centrally configured `DataSource` is usually more suitable than passing JDBC details on every bootstrap call.
 
-## 6. Nhiều persistence unit trong một ứng dụng
+## 6. Multiple Persistence Units in One Application
 
-Một descriptor có thể chứa nhiều unit với các tên khác nhau:
+A descriptor can contain multiple units with distinct names:
 
 ```xml
 <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
@@ -461,20 +461,20 @@ Một descriptor có thể chứa nhiều unit với các tên khác nhau:
     <persistence-unit name="catalogPU" transaction-type="RESOURCE_LOCAL">
         <provider>org.hibernate.jpa.HibernatePersistenceProvider</provider>
         <class>com.example.catalog.Product</class>
-        <!-- Các properties kết nối cho catalog... -->
+        <!-- Connection properties for catalog... -->
     </persistence-unit>
 
     <persistence-unit name="auditPU" transaction-type="RESOURCE_LOCAL">
         <provider>org.hibernate.jpa.HibernatePersistenceProvider</provider>
         <class>com.example.audit.AuditEvent</class>
-        <!-- Các properties kết nối cho audit... -->
+        <!-- Connection properties for audit... -->
     </persistence-unit>
 </persistence>
 ```
 
-Đây là đoạn cấu hình cấu trúc **minh họa**, không phải toàn bộ descriptor chạy được: mỗi unit còn cần cấu hình kết nối/`DataSource` hợp lệ.
+This is an **illustrative structural snippet**, not a complete runnable descriptor: each unit still needs valid connection/`DataSource` configuration.
 
-Ứng dụng chọn unit theo tên:
+The application selects a unit by name:
 
 ```java
 EntityManagerFactory catalogFactory =
@@ -484,30 +484,30 @@ EntityManagerFactory auditFactory =
         Persistence.createEntityManagerFactory("auditPU");
 
 try {
-    // Mỗi factory tạo EntityManager của unit tương ứng.
+    // Each factory creates EntityManagers for its respective unit.
 } finally {
     auditFactory.close();
     catalogFactory.close();
 }
 ```
 
-Đây là **hai factory độc lập được chủ động tạo**, có metadata/persistence context và cấu hình riêng. Hai persistence unit không có nghĩa transaction của chúng tự động phối hợp với nhau; nếu cần transaction phân tán giữa nhiều resource, phải thiết kế transaction management phù hợp, thường thông qua môi trường có JTA.
+These are **two explicitly created independent factories**, each with its own metadata/persistence contexts and configuration. Having two persistence units does not mean their transactions automatically coordinate with each other; if distributed transactions across multiple resources are needed, appropriate transaction management must be designed, typically in an environment with JTA.
 
-Trong ứng dụng chỉ sử dụng một database và một tập entity, một persistence unit là đủ cho phần lớn nhu cầu.
+In an application using a single database and a single set of entities, one persistence unit is sufficient for most needs.
 
-## 7. Phân biệt `RESOURCE_LOCAL` và `JTA`
+## 7. Distinguishing `RESOURCE_LOCAL` and `JTA`
 
-Thuộc tính `transaction-type` quyết định cách gắn với transaction manager và thay đổi cách viết mã nghiệp vụ.
+The `transaction-type` attribute determines how transactions integrate with a transaction manager and changes how business code is written.
 
-| Đặc điểm | `RESOURCE_LOCAL` | `JTA` |
+| Characteristic | `RESOURCE_LOCAL` | `JTA` |
 |---|---|---|
-| Nơi thường gặp | Java SE độc lập, công cụ console, ứng dụng tự quản lý transaction | Jakarta EE, môi trường tích hợp JTA transaction manager |
-| Cơ chế transaction | `em.getTransaction().begin()`, `commit()`, `rollback()` | Transaction do container/framework hoặc JTA manager quản lý |
-| Lấy database resource | Thường dùng JDBC properties hoặc non-JTA datasource | Thường dùng `<jta-data-source>` do môi trường cung cấp |
-| Lời gọi `em.getTransaction()` | Phù hợp với resource-local entity manager | Không dùng để quản lý transaction JTA; có thể phát sinh `IllegalStateException` |
-| Cấp phát/đóng entity manager | Ví dụ Java SE tự tạo bằng `createEntityManager()` và tự đóng | Có thể inject `@PersistenceContext` để container quản lý context |
+| Where commonly seen | Standalone Java SE, console tools, application-managed transactions | Jakarta EE, environments integrating a JTA transaction manager |
+| Transaction mechanism | `em.getTransaction().begin()`, `commit()`, `rollback()` | Transactions managed by container/framework or JTA manager |
+| Obtaining database resource | Usually JDBC properties or non-JTA datasource | Usually `<jta-data-source>` provided by the environment |
+| Calling `em.getTransaction()` | Appropriate for resource-local entity managers | Not used to manage JTA transactions; may throw `IllegalStateException` |
+| Allocating/closing entity manager | Java SE examples call `createEntityManager()` and close manually | Can inject `@PersistenceContext` for container-managed context |
 
-Ví dụ descriptor của một persistence unit chạy trong môi trường có JTA:
+Example descriptor of a persistence unit running in a JTA environment:
 
 ```xml
 <persistence-unit name="enterprisePU" transaction-type="JTA">
@@ -517,9 +517,9 @@ Ví dụ descriptor của một persistence unit chạy trong môi trường có
 </persistence-unit>
 ```
 
-`java:comp/env/jdbc/CatalogDS` là tên JNDI minh họa: ứng dụng phải thực sự cấu hình DataSource có tên đó trong container. Chỉ sao chép snippet trên vào ứng dụng Java SE chưa có JTA container sẽ không khiến JTA tự hoạt động.
+`java:comp/env/jdbc/CatalogDS` is an illustrative JNDI name: the application must actually have a DataSource configured under that name in the container. Simply copying the snippet above into a Java SE application without a JTA container will not make JTA work automatically.
 
-Trong Jakarta EE có thể sử dụng persistence context do container quản lý:
+In Jakarta EE, a container-managed persistence context can be used:
 
 ```java
 package com.example.catalog;
@@ -538,30 +538,30 @@ public class CatalogService {
     @Transactional
     public void createProduct(String name) {
         em.persist(new Product(name));
-        // Container / transaction interceptor quản lý transaction.
+        // Container / transaction interceptor manages the transaction.
     }
 }
 ```
 
-Đoạn mã đòi hỏi container hỗ trợ injection và transaction integration. Ứng dụng **không tự gọi `em.close()`** trên entity manager do container quản lý qua `@PersistenceContext` và không sử dụng `EntityTransaction` như ví dụ `RESOURCE_LOCAL`.
+This code requires a container supporting injection and transaction integration. The application **does not call `em.close()`** on a container-managed entity manager injected via `@PersistenceContext`, and does not use `EntityTransaction` as in the `RESOURCE_LOCAL` example.
 
-Nếu dùng Spring Boot/Spring Data JPA, framework thường tự cấu hình `EntityManagerFactory`, `DataSource` và transaction manager. Khi đó, `@Transactional` của Spring và các repository sử dụng factory/context do Spring quản lý. Việc tự bootstrap thêm factory qua `Persistence.createEntityManagerFactory(...)` chỉ nên làm khi thực sự cần cấu hình độc lập.
+When using Spring Boot/Spring Data JPA, the framework typically auto-configures `EntityManagerFactory`, `DataSource`, and the transaction manager. In that setup, Spring's `@Transactional` and repositories use the factory/context managed by Spring. Bootstrapping another factory via `Persistence.createEntityManagerFactory(...)` should only be done when a truly independent configuration is required.
 
-## 8. `persistence.xml` có thể chứa những cấu hình nào khác?
+## 8. What Other Configurations Can `persistence.xml` Contain?
 
-Ngoài những phần tử cốt lõi, persistence unit còn có thể chứa:
+Besides the core elements, a persistence unit can also include:
 
-- `<mapping-file>`: chỉ định mapping XML (ví dụ `META-INF/orm.xml`), thường dùng khi cần định nghĩa hoặc điều chỉnh ánh xạ ngoài annotation.
-- `<jar-file>`: bổ sung các archive chứa lớp persistent cho unit theo quy tắc đóng gói của Jakarta Persistence.
-- `<shared-cache-mode>`: điều khiển mức sử dụng shared cache theo JPA; cần xem thêm cấu hình cache provider khi dùng tính năng cache thực tế.
-- `<validation-mode>`: điều khiển tích hợp Bean Validation (`AUTO`, `CALLBACK` hoặc `NONE`).
-- `<non-jta-data-source>`: tham chiếu DataSource không quản lý theo JTA trong môi trường hỗ trợ.
+- `<mapping-file>`: specifies XML mappings (such as `META-INF/orm.xml`), commonly used when defining or adjusting mappings outside annotations.
+- `<jar-file>`: adds archives containing persistent classes to the unit according to Jakarta Persistence packaging rules.
+- `<shared-cache-mode>`: controls shared cache usage under JPA; check cache provider settings when enabling caching in practice.
+- `<validation-mode>`: controls Bean Validation integration (`AUTO`, `CALLBACK`, or `NONE`).
+- `<non-jta-data-source>`: references a non-JTA DataSource in supported environments.
 
-Các khai báo khác này chỉ nên thêm khi có nhu cầu rõ ràng. Một bài demo Java SE đơn giản có thể bắt đầu bằng `<class>` và vài thuộc tính JDBC cơ bản như ở mục 3.
+These extra declarations should only be added when clearly needed. A simple Java SE demo can start with `<class>` and a few basic JDBC properties as shown in Section 3.
 
-### 8.1. Schema generation chuẩn JPA và tùy chọn Hibernate
+### 8.1. Standard JPA Schema Generation and Hibernate Options
 
-Ngoài `hibernate.hbm2ddl.auto`, Jakarta Persistence định nghĩa các tùy chọn schema generation riêng, ví dụ:
+Besides `hibernate.hbm2ddl.auto`, Jakarta Persistence defines its own schema-generation options, for example:
 
 ```xml
 <property
@@ -569,54 +569,54 @@ Ngoài `hibernate.hbm2ddl.auto`, Jakarta Persistence định nghĩa các tùy ch
     value="drop-and-create"/>
 ```
 
-Đây là ví dụ **thay thế** cho cấu hình tạo schema của Hibernate trong demo, không nên đồng thời đặt nhiều cơ chế schema generation với yêu cầu trái nhau. Việc phát sinh schema tự động giúp học ORM, nhưng ở production nên quản lý thay đổi cấu trúc database bằng migration có kiểm soát như Flyway hoặc Liquibase. Với Hibernate, có thể chọn chế độ kiểm tra schema phù hợp thay cho tự ý tạo/hủy bảng.
+This is an **alternative** to Hibernate's schema-creation configuration in demos; do not simultaneously specify multiple schema-generation mechanisms with conflicting directives. Automatic schema generation helps with learning ORM, but in production database structural changes should be managed via controlled migrations such as Flyway or Liquibase. With Hibernate, you can select an appropriate schema validation mode instead of having it automatically create/drop tables.
 
-### 8.2. Có cần khai báo Hibernate dialect không?
+### 8.2. Is Declaring a Hibernate Dialect Required?
 
-Với Hibernate hiện đại và JDBC driver phù hợp, ORM thường suy ra dialect từ thông tin JDBC metadata của database khi có thể kết nối. Trong ví dụ H2, không cần thêm `hibernate.dialect`. Nếu môi trường yêu cầu hoặc việc tự phát hiện thất bại, cấu hình dialect cụ thể phải khớp với database và phiên bản Hibernate đang dùng.
+With modern Hibernate and a compatible JDBC driver, the ORM usually infers the dialect from the database's JDBC metadata when a connection is available. In the H2 example, `hibernate.dialect` does not need to be added. If the environment requires it or auto-detection fails, any explicit dialect configuration must match the database and Hibernate version in use.
 
-## 9. Lỗi thường gặp khi bootstrap
+## 9. Common Bootstrap Errors
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `No Persistence provider for EntityManager named catalogPU` | Không tìm thấy unit, tên không khớp, thiếu provider hoặc descriptor không được đóng gói. | Kiểm tra `META-INF/persistence.xml` trên classpath, `name` chính xác, dependency Hibernate JPA provider. |
-| `PersistenceException` khi tạo factory | XML sai định dạng, entity mapping sai hoặc Hibernate không thể khởi tạo dịch vụ. | Đọc exception nguyên nhân gốc (`caused by`), đối chiếu cấu hình XML/entity và log provider. |
-| Không nhận diện `@Entity` | Dùng lẫn `javax.persistence` và `jakarta.persistence`, entity chưa được liệt kê hoặc scan không tìm thấy. | Kiểm tra import, `<class>`, `<exclude-unlisted-classes>` và vị trí class khi đóng gói. |
-| `ClassNotFoundException: org.h2.Driver` hoặc lỗi driver tương tự | Thiếu JDBC driver ở runtime classpath hoặc sai driver class. | Thêm dependency driver và dùng tên driver đúng với database. |
-| `Connection refused` / sai thông tin đăng nhập | URL, cổng, tài khoản, mật khẩu hoặc server database sai; cấu hình mạng chặn kết nối. | Kiểm tra kết nối độc lập từ môi trường chạy; không mặc định đây là lỗi của JPA. |
-| `TransactionRequiredException` hoặc transaction không được kích hoạt | Ghi dữ liệu không có transaction cần thiết. | Với `RESOURCE_LOCAL`, bao `persist`/`remove` và thao tác ghi trong `begin`/`commit`; với JTA, kiểm tra transaction manager. |
-| `IllegalStateException` khi gọi `getTransaction()` trong JTA | Dùng API transaction resource-local trong môi trường JTA. | Đưa transaction về JTA manager/container hoặc chuyển unit sang resource-local nếu phù hợp. |
-| Dữ liệu biến mất sau khi thoát ứng dụng | Dùng H2 in-memory và `hibernate.hbm2ddl.auto=create-drop`. | Dùng database bền vững cùng chiến lược migration phù hợp nếu cần giữ dữ liệu. |
-| Entity không được tạo bảng tự động | Không bật schema generation hoặc entity không nằm trong unit. | Kiểm tra danh sách entity, lựa chọn chiến lược schema và quyền truy cập database. |
-| Nhiều factory hoặc lỗi tài nguyên | Mỗi request tự `createEntityManagerFactory`, hoặc không đóng factory/session được ứng dụng tạo. | Khởi tạo factory theo vòng đời ứng dụng, đóng entity manager sau mỗi đơn vị công việc. |
+| `No Persistence provider for EntityManager named catalogPU` | Unit not found, name mismatch, missing provider, or descriptor not packaged | Check `META-INF/persistence.xml` on classpath, exact `name`, Hibernate JPA provider dependency |
+| `PersistenceException` when creating factory | Malformed XML, invalid entity mapping, or Hibernate cannot initialize a service | Inspect root cause (`caused by`), cross-check XML/entity config and provider logs |
+| `@Entity` not recognized | Mixing `javax.persistence` and `jakarta.persistence`, unlisted entity, or scan misses class | Check imports, `<class>`, `<exclude-unlisted-classes>`, and packaged class location |
+| `ClassNotFoundException: org.h2.Driver` or similar driver error | Missing JDBC driver on runtime classpath or wrong driver class | Add driver dependency and verify exact driver class name for the database |
+| `Connection refused` / invalid credentials | Wrong URL, port, username, password, or database server; network blocking connection | Test connectivity independently from the runtime environment; do not assume it is a JPA bug |
+| `TransactionRequiredException` or inactive transaction | Writing data without a required transaction | For `RESOURCE_LOCAL`, wrap `persist`/`remove` and writes in `begin`/`commit`; for JTA, check transaction manager |
+| `IllegalStateException` calling `getTransaction()` in JTA | Using resource-local transaction API in a JTA environment | Delegate transactions to the JTA manager/container or switch the unit to resource-local if appropriate |
+| Data disappears after application exits | Using in-memory H2 and `hibernate.hbm2ddl.auto=create-drop` | Use a persistent database with a proper migration strategy when data must be retained |
+| Entity table not auto-created | Schema generation not enabled or entity not included in unit | Check entity list, schema strategy setting, and database permissions |
+| Multiple factories or resource errors | Calling `createEntityManagerFactory` per request, or failing to close application-created factory/session | Create factory once for app lifecycle, close entity manager after each unit of work |
 
-Khi gặp lỗi bootstrap, hãy bắt đầu từ **lỗi gốc trong stack trace**. Hibernate có thể bọc nhiều lỗi cấu hình, JDBC hoặc mapping bên trong `PersistenceException`; dòng exception ngoài cùng chưa chắc là nguyên nhân thật.
+When encountering bootstrap errors, always start from the **root cause in the stack trace**. Hibernate may wrap configuration, JDBC, or mapping errors inside `PersistenceException`; the outermost exception line is rarely the real cause.
 
-## 10. Các nguyên tắc triển khai
+## 10. Implementation Principles
 
-1. **Đặt descriptor đúng vị trí:** `src/main/resources/META-INF/persistence.xml` để hệ thống build đưa vào classpath.
-2. **Nhất quán hệ sinh thái Jakarta:** dùng `jakarta.persistence.*` với Hibernate 6.x và phiên bản Jakarta Persistence tương thích; tránh trộn dependency cũ.
-3. **Dùng tên persistence unit tường minh:** `catalogPU` trong XML phải khớp đúng tham số của `createEntityManagerFactory`.
-4. **Chọn transaction type dựa vào môi trường:** Java SE đơn giản dùng `RESOURCE_LOCAL`; Jakarta EE có transaction manager thường dùng `JTA`.
-5. **Tạo factory theo vòng đời ứng dụng:** chia sẻ `EntityManagerFactory` an toàn, tạo/đóng `EntityManager` theo đơn vị công việc và không chia sẻ entity manager giữa nhiều thread.
-6. **Phân biệt thuộc tính chuẩn và riêng Hibernate:** các property `jakarta.persistence.*` có mục tiêu portable hơn; `hibernate.*` là extension của provider.
-7. **Không đặt mật khẩu thật và schema-destroying option trong cấu hình production:** đưa credential ra môi trường, quản lý schema bằng migrations.
+1. **Place the descriptor in the right location:** `src/main/resources/META-INF/persistence.xml` so the build tool packages it onto the classpath.
+2. **Keep the Jakarta ecosystem consistent:** use `jakarta.persistence.*` with Hibernate 6.x and the matching Jakarta Persistence version; avoid mixing legacy dependencies.
+3. **Use an explicit persistence unit name:** `catalogPU` in XML must exactly match the argument to `createEntityManagerFactory`.
+4. **Choose transaction type based on environment:** simple Java SE uses `RESOURCE_LOCAL`; Jakarta EE with a transaction manager typically uses `JTA`.
+5. **Scope factory to application lifecycle:** safely share `EntityManagerFactory`, create/close `EntityManager` per unit of work, and do not share entity managers across threads.
+6. **Distinguish standard vs. Hibernate-specific properties:** `jakarta.persistence.*` properties aim for portability; `hibernate.*` are provider extensions.
+7. **Keep real passwords and schema-destroying options out of production config:** externalize credentials via environment/secrets and manage schemas via migrations.
 
-## 11. Bài thực hành mở rộng
+## 11. Extended Practice Exercises
 
-Sau khi chạy ví dụ, có thể tự thử các thay đổi sau:
+After running the example, try the following modifications yourself:
 
-**Thực hành A — Thay tên unit.** Đổi `catalogPU` thành `inventoryPU` ở cả `persistence.xml` và `Persistence.createEntityManagerFactory(...)`. Sau đó thử chỉ đổi một bên để quan sát lý do provider không tìm thấy unit.
+**Exercise A — Rename the unit.** Change `catalogPU` to `inventoryPU` in both `persistence.xml` and `Persistence.createEntityManagerFactory(...)`. Then change only one side to observe why the provider cannot locate the unit.
 
-**Thực hành B — Thêm entity.** Tạo lớp `Category` có `@Entity` và khóa chính, thêm `<class>com.example.catalog.Category</class>` vào XML, rồi lưu một bản ghi. Do demo đang đặt `<exclude-unlisted-classes>true</exclude-unlisted-classes>`, việc đăng ký lớp mới qua `<class>` giúp hiểu rõ tập entity thuộc persistence unit.
+**Exercise B — Add an entity.** Create a `Category` class with `@Entity` and a primary key, add `<class>com.example.catalog.Category</class>` to the XML, and persist a record. Because the demo sets `<exclude-unlisted-classes>true</exclude-unlisted-classes>`, registering the new class with `<class>` clarifies the persistence unit's entity set.
 
-**Thực hành C — Tách persistence context.** Tạo hai `EntityManager` từ một factory, tìm cùng một sản phẩm và thử kiểm tra identity của object trong hai persistence context. Chúng cùng biểu diễn dữ liệu của một dòng database nhưng không bắt buộc là cùng Java object.
+**Exercise C — Separate persistence contexts.** Create two `EntityManager` instances from one factory, find the same product, and check object identity across the two persistence contexts. They represent data from the same database row, but are not necessarily the same Java object.
 
-**Thực hành D — Thay H2 bằng PostgreSQL.** Thêm PostgreSQL JDBC driver và điều chỉnh `jakarta.persistence.jdbc.driver`, `url`, `user`, `password`. Dùng database thử nghiệm riêng và bỏ `create-drop` để tránh hủy dữ liệu ngoài ý muốn.
+**Exercise D — Replace H2 with PostgreSQL.** Add the PostgreSQL JDBC driver and adjust `jakarta.persistence.jdbc.driver`, `url`, `user`, and `password`. Use a dedicated test database and remove `create-drop` to avoid unintentionally destroying data.
 
-**Thực hành E — Override tại runtime.** Chuyển JDBC URL sang biến môi trường và truyền qua overload `createEntityManagerFactory(name, properties)`.
+**Exercise E — Override at runtime.** Move the JDBC URL to an environment variable and pass it via the `createEntityManagerFactory(name, properties)` overload.
 
-## 12. Tổng kết cơ chế
+## 12. Mechanism Summary
 
 ```text
 src/main/resources/META-INF/persistence.xml
@@ -638,19 +638,18 @@ Persistence.createEntityManagerFactory("catalogPU")
                     │                            └─ close()
                     │
                     └─ createEntityManager() ──> EntityManager #2
-                                                 ├─ persistence context riêng
+                                                 ├─ separate persistence context
                                                  └─ close()
                     │
                     ▼
-             emf.close() khi ứng dụng dừng
+             emf.close() on application shutdown
 ```
 
-**Cốt lõi:** persistence unit là cấu hình có tên; `Persistence.createEntityManagerFactory(...)` là API chuẩn dùng tên đó để bootstrap JPA provider; Hibernate cung cấp implementation của factory; ứng dụng dùng các entity manager được tạo từ factory để làm việc với entity và transaction.
+**Core takeaway:** a persistence unit is a named configuration; `Persistence.createEntityManagerFactory(...)` is the standard API that uses that name to bootstrap the JPA provider; Hibernate provides the factory implementation; and the application uses entity managers created from the factory to work with entities and transactions.
 
-### Tài liệu tham khảo
+### References
 
 - [Jakarta Persistence Specification 3.1](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
 - [Jakarta Persistence — EntityManagerFactory API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/entitymanagerfactory)
 - [Jakarta Persistence — Persistence API](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/persistence)
 - [Hibernate ORM User Guide — Jakarta Persistence bootstrap](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html)
-

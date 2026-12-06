@@ -1,223 +1,223 @@
-# Giải thích sai lệch do dữ liệu thiếu, thay đổi phân cấp và mẫu quá nhỏ
+# Explaining Skew from Missing Data, Taxonomy Changes, and Small Samples
 
-> **Chương:** Đo lường vận hành  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Operational Metrics  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Dashboard cho thấy tỷ lệ lỗi API giảm từ 2,4% xuống 0,6% sau một đợt thay đổi cấu hình. Đội vận hành chuẩn bị kết luận rằng dịch vụ đã ổn định. Khi kiểm tra kỹ, một collector ở region có nhiều lỗi đã ngừng gửi metric; tên một nhóm endpoint vừa được đổi và được gom vào một nhóm khác; lượng request trong giờ thấp điểm chỉ còn vài chục. Tỷ lệ trên dashboard trông tốt hơn, nhưng dữ liệu không đủ để chứng minh chất lượng dịch vụ đã cải thiện.
+**Opening scenario.** A dashboard shows the API error rate dropping from 2.4% to 0.6% after a configuration change. Operations prepares to conclude the service has stabilized. Upon closer inspection, a collector in a high-error region stopped shipping metrics, an endpoint group was renamed and folded elsewhere, and off-peak request volume fell to a few dozen calls. The chart looks healthier, yet the evidence cannot prove service quality improved.
 
-Một chỉ số vận hành không chỉ là con số. Nó là kết quả của một định nghĩa, một tập quan sát, một cách phân loại và một phép tổng hợp. Dữ liệu thiếu có thể làm mất các lỗi; thay đổi phân cấp có thể chuyển sự kiện giữa nhóm; mẫu quá nhỏ có thể làm tỷ lệ dao động mạnh. Nếu không nhận diện các sai lệch này, đội ứng phó có thể đánh giá sai severity, đóng incident quá sớm, bỏ sót regression hoặc ưu tiên nhầm service.
+An operational metric is never just a raw number. It is the product of a definition, an observation set, a classification scheme, and an aggregation formula. Missing data drops errors out of sight; hierarchy or taxonomy shifts move events across buckets; tiny samples make rates swing wildly. Missing these distortions leads responders to misjudge severity, close incidents prematurely, overlook regressions, or prioritize the wrong service.
 
-Trong DEVOPS_INCIDENT_MANAGEMENT, metric cần hỗ trợ phát hiện, phân cấp, điều phối, xác nhận phục hồi và cải tiến. Vì vậy, người đọc phải biết dữ liệu đến từ đâu, đại diện cho phần nào của hệ thống, có đầy đủ và mới hay không, được phân loại theo phiên bản nào, và độ bất định của con số lớn đến đâu.
+Within `DEVOPS_INCIDENT_MANAGEMENT`, metrics support detection, severity grading, coordination, recovery verification, and continuous improvement. Readers must therefore know where data originated, which slice of the system it covers, whether it is complete and fresh, which taxonomy version classifies it, and how uncertain the estimate is.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After completing this lesson, learners will be able to:
 
-1. Phân biệt giá trị bằng 0, dữ liệu thiếu, dữ liệu stale, không áp dụng và bị loại khỏi báo cáo.
-2. Nhận diện các cơ chế gây thiếu dữ liệu và cách chúng làm sai lệch metric.
-3. Đánh giá completeness, freshness, coverage và sampling.
-4. Xác định numerator, denominator, đơn vị quan sát, cohort và time window.
-5. Giải thích tác động của thay đổi taxonomy, hierarchy, service ownership và grouping.
-6. Quản lý version của metric definition và mapping lịch sử.
-7. Tổng hợp tỷ lệ có trọng số đúng cách và tránh average-of-averages.
-8. Nhận diện Simpson's paradox và thay đổi thành phần cohort.
-9. Diễn giải metric khi sample nhỏ hoặc sự kiện hiếm.
-10. Dùng confidence interval và ngưỡng tối thiểu một cách phù hợp.
-11. Phân biệt thay đổi thực của dịch vụ với thay đổi của hệ thống đo lường.
-12. Viết dashboard/update có cảnh báo chất lượng dữ liệu và giới hạn kết luận.
+1. Distinguish zero values, missing data, stale data, not applicable, and excluded records.
+2. Recognize mechanisms causing missing data and how they bias metrics.
+3. Evaluate completeness, freshness, coverage, and sampling.
+4. Define numerators, denominators, units of observation, cohorts, and time windows.
+5. Explain how changes in taxonomy, hierarchy, service ownership, and grouping affect trends.
+6. Version metric definitions and historical mappings.
+7. Aggregate weighted rates properly and avoid average-of-averages.
+8. Identify Simpson's paradox and shifting cohort composition.
+9. Interpret metrics when samples are small or events are rare.
+10. Apply confidence intervals and minimum sample thresholds appropriately.
+11. Separate real service changes from measurement-system changes.
+12. Write dashboards and updates carrying data-quality warnings and explicit limits on conclusions.
 
-## 1. Ba nguồn sai lệch thường gặp
+## 1. Three Common Sources of Skew
 
-Ba nhóm vấn đề trong bài này có thể xuất hiện riêng lẻ hoặc cùng lúc:
+These three problem areas can appear individually or simultaneously:
 
-- **Dữ liệu thiếu:** một phần sự kiện, metric hoặc nhãn không được thu thập, chuyển tiếp, lưu hoặc hiển thị.
-- **Thay đổi phân cấp:** cách nhóm service, endpoint, region, tenant, severity hoặc loại incident thay đổi theo thời gian.
-- **Mẫu quá nhỏ:** số quan sát trong một cửa sổ hoặc cohort quá ít để tỷ lệ ổn định hoặc đại diện.
+- **Missing data:** some events, metrics, or labels fail to be collected, forwarded, stored, or displayed.
+- **Hierarchy/taxonomy changes:** how services, endpoints, regions, tenants, severities, or incident types are grouped changes over time.
+- **Small samples:** too few observations in a window or cohort for rates to be stable or representative.
 
-### 1.1. Vì sao phải tách ba nguồn này?
+### 1.1. Why Separate These Three Sources?
 
-Một tỷ lệ lỗi giảm có thể do lỗi thực sự giảm, nhưng cũng có thể do collector mất dữ liệu, endpoint lỗi bị đổi nhãn, hoặc traffic của cohort lỗi giảm mạnh. Cách điều tra cho mỗi trường hợp khác nhau:
+A falling error rate can reflect genuinely fewer failures—or a silent collector drop, relabeled failing endpoints, or plummeting traffic in the broken cohort. Each calls for a different investigation:
 
-| Dấu hiệu | Câu hỏi đầu tiên |
+| Symptom | First Question |
 | --- | --- |
-| Tổng số sự kiện giảm bất thường | Có giảm traffic thật hay dữ liệu bị mất? |
-| Một nhóm biến mất khỏi dashboard | Nhóm đã hết hoạt động hay taxonomy/mapping thay đổi? |
-| Tỷ lệ tăng/giảm mạnh ở cohort nhỏ | Có đủ mẫu và thời gian quan sát không? |
-| Tổng và các nhóm con không khớp | Có missing labels, double count hoặc thay đổi hierarchy? |
-| Dashboard xanh nhưng customer reports tăng | Telemetry có đại diện cho user outcome không? |
+| Total event volume drops abnormally | Did real traffic fall or was telemetry lost? |
+| A group vanishes from the dashboard | Did it stop running or did taxonomy/mapping change? |
+| Sharp rate swings in a small cohort | Are sample size and observation window sufficient? |
+| Total disagrees with sum of subgroups | Are labels missing, double-counted, or re-mapped? |
+| Green dashboard while customer reports climb | Does telemetry represent actual user outcomes? |
 
-### 1.2. Không kết luận từ màu sắc
+### 1.2. Never Conclude From Color Alone
 
-Màu xanh, đỏ hoặc trạng thái pass chỉ là cách trình bày. Trước khi kết luận, kiểm tra định nghĩa, nguồn, phạm vi, completeness, freshness, denominator và các thay đổi trong cách phân loại.
+Green, red, or "pass" badges are only visual styling. Before drawing conclusions, verify definitions, sources, scope, completeness, freshness, denominators, and classification changes.
 
-## 2. Định nghĩa metric trước khi diễn giải
+## 2. Define the Metric Before Interpreting
 
-Mỗi metric cần có một contract đủ rõ để hai người tính từ cùng dữ liệu sẽ nhận được cùng kết quả.
+Every metric needs a contract clear enough that two people computing from the same underlying data obtain identical results.
 
-### 2.1. Các thành phần tối thiểu
+### 2.1. Minimum Components
 
-- **Tên và mục đích:** metric dùng để trả lời câu hỏi nào?
-- **Đơn vị quan sát:** request, logical operation, user, host, incident, message hay phút gián đoạn?
-- **Numerator:** sự kiện nào được đếm?
-- **Denominator:** tập nào tạo thành mẫu số?
-- **Population/cohort:** service, region, tenant, operation hoặc user group nào?
-- **Time window:** cửa sổ thời gian, timezone và quy tắc bucket?
-- **Inclusion/exclusion:** sự kiện nào bị loại và vì sao?
-- **Source:** telemetry, event store, log, ledger hay provider report?
-- **Freshness/completeness:** dữ liệu mới đến đâu và bao phủ bao nhiêu?
-- **Classification version:** taxonomy/hierarchy/metric definition phiên bản nào?
+- **Name and purpose:** what operational question does it answer?
+- **Unit of observation:** request, logical operation, user, host, incident, message, or outage minute?
+- **Numerator:** which events are counted?
+- **Denominator:** which population forms the base?
+- **Population/cohort:** which service, region, tenant, operation, or user group?
+- **Time window:** duration, timezone, and bucketing rule?
+- **Inclusions/exclusions:** what gets excluded and why?
+- **Source:** telemetry, event store, logs, ledger, or provider report?
+- **Freshness/completeness:** how current and how complete is the data?
+- **Classification version:** which taxonomy/hierarchy/metric definition version applies?
 
-### 2.2. Ví dụ định nghĩa error rate
+### 2.2. Error Rate Definition Example
 
-Một định nghĩa có thể là:
+One definition could be:
 
 \[
 \text{Error rate} =
-\frac{\text{Logical operations kết thúc bằng lỗi thuộc nhóm đã định}}
-{\text{Tổng logical operations đủ điều kiện}}
+\frac{\text{Logical operations ending in defined errors}}
+{\text{Total eligible logical operations}}
 \]
 
-Định nghĩa phải chỉ rõ timeout UNKNOWN có được tính là lỗi hay không, cancellation do client có được loại trừ không, và một operation có nhiều attempts được tính một lần hay nhiều lần.
+The definition must specify whether `UNKNOWN` timeouts count as errors, whether client cancellations are excluded, and whether multi-attempt operations count once or per attempt.
 
-### 2.3. Không đổi đơn vị quan sát giữa các kỳ
+### 2.3. Never Switch Units of Observation Across Periods
 
-So sánh request error rate của tuần này với logical-operation failure rate của tuần trước là so sánh hai metric khác nhau. Ghi rõ version và thời điểm thay đổi định nghĩa.
+Comparing this week's request error rate against last week's logical-operation failure rate compares two incompatible metrics. Record versions and change timestamps.
 
-## 3. Phân biệt zero, missing, stale và not applicable
+## 3. Distinguishing Zero, Missing, Stale, and Not Applicable
 
-Đây là một trong những quy tắc quan trọng nhất khi đọc dashboard.
+This is one of the most important rules when reading operational dashboards.
 
-| Trạng thái | Ý nghĩa | Ví dụ | Cách trình bày |
+| State | Meaning | Example | Display Practice |
 | --- | --- | --- | --- |
-| **Zero** | Đã quan sát đầy đủ, không có sự kiện | 0 alert trong cửa sổ có telemetry đầy đủ | Hiển thị 0 |
-| **Missing** | Không có giá trị quan sát được | Collector không gửi metric | Hiển thị N/A/unknown, không thay bằng 0 |
-| **Stale** | Có giá trị nhưng quá cũ | Dashboard giữ mẫu cuối từ 20 phút trước | Hiển thị stale cùng thời điểm mẫu |
-| **Not applicable** | Metric không áp dụng cho đối tượng | Service không có queue | Hiển thị N/A có lý do |
-| **Suppressed** | Giá trị bị ẩn theo policy | Cohort quá nhỏ hoặc dữ liệu nhạy cảm | Hiển thị suppressed, giữ metadata cần thiết |
-| **Partial** | Chỉ một phần dữ liệu có mặt | 3/5 regions gửi metric | Hiển thị coverage và phần thiếu |
-| **Late** | Sự kiện đến sau thời điểm tổng hợp | Event timestamp 10:02 đến lúc 10:10 | Ghi late arrival và quy tắc cập nhật |
+| **Zero** | Fully observed, zero qualifying events | 0 alerts in a window with complete telemetry | Display 0 |
+| **Missing** | No observed values | Collector stopped shipping metrics | Display N/A or unknown; never substitute 0 |
+| **Stale** | Value exists but is outdated | Dashboard holds last sample from 20 minutes ago | Label stale with last sample time |
+| **Not applicable** | Metric does not apply to this entity | Service has no queue | Display N/A with reason |
+| **Suppressed** | Value hidden by policy | Tiny cohort or sensitive data | Display suppressed while keeping needed metadata |
+| **Partial** | Only subset of sources reported | 3 of 5 regions shipped metrics | Display coverage and missing portion |
+| **Late** | Event arrived after aggregation ran | Event at 10:02 arrived at 10:10 | Flag late arrival and restatement rule |
 
-### 3.1. Không thay missing bằng zero
+### 3.1. Never Substitute Zero for Missing
 
-Nếu collector ngừng gửi, số lỗi quan sát được có thể bằng 0 trong khi số lỗi thực tế chưa biết. Gán missing thành zero khiến dashboard có xu hướng trông tốt hơn.
+When a collector stalls, observed errors drop to 0 while actual errors remain unknown. Replacing missing with zero biases dashboards toward looking falsely healthy.
 
-### 3.2. Zero chỉ có ý nghĩa khi biết coverage
+### 3.2. Zero Only Has Meaning When Coverage Is Known
 
-“0 timeout” chỉ có giá trị nếu request population đã được đo, collector hoạt động và bộ lọc không loại bỏ timeout. Luôn kiểm tra coverage trước khi diễn giải zero.
+"0 timeouts" only means health if the request population was measured, collectors were up, and filters did not strip timeouts. Always check coverage before trusting zero.
 
-### 3.3. N/A không phải lỗi dữ liệu
+### 3.3. N/A Is Not a Data Defect
 
-Một metric không áp dụng cho service không có queue là khác với metric queue bị mất. Dùng trạng thái riêng để người đọc không nhầm thiếu instrumentation với không có khái niệm đó.
+A queue metric marked N/A for a queue-less service differs fundamentally from a broken queue metric. Keep states distinct so readers do not confuse missing instrumentation with inapplicable concepts.
 
-## 4. Các cơ chế gây thiếu dữ liệu
+## 4. Mechanisms Causing Missing Data
 
-Thiếu dữ liệu không phải lúc nào cũng ngẫu nhiên. Lý do thiếu có thể liên quan trực tiếp tới điều đang được đo.
+Missingness is rarely purely random. Often the reason data disappeared correlates directly with what you are trying to measure.
 
-### 4.1. MCAR — thiếu hoàn toàn ngẫu nhiên
+### 4.1. MCAR — Missing Completely at Random
 
-Việc mất quan sát không liên quan tới giá trị metric hoặc nhóm quan sát, ví dụ một collector bị restart ngắn do lỗi phần cứng độc lập. Đây vẫn là dữ liệu thiếu và cần được ghi nhận.
+Data loss is unrelated to metric values or cohorts—for example, a brief collector restart from an independent hardware fault. It is still missing data and must be flagged.
 
-### 4.2. MAR — thiếu có điều kiện quan sát được
+### 4.2. MAR — Missing at Random (Conditional on Observed Variables)
 
-Khả năng thiếu liên quan tới một biến đã biết, ví dụ một phiên bản agent cũ không gửi một trường metric. Có thể phân tích theo version nếu có đủ metadata.
+Missingness relates to a known attribute—for example, an older agent version omits one metric field. Analysts can inspect this by version when metadata exists.
 
-### 4.3. MNAR — thiếu liên quan tới chính giá trị không quan sát
+### 4.3. MNAR — Missing Not at Random
 
-Khả năng thiếu phụ thuộc vào trạng thái cần đo, ví dụ service quá tải khiến telemetry exporter bị nghẽn đúng lúc lỗi tăng. Đây là trường hợp nguy hiểm: dữ liệu thiếu có thể tập trung vào giai đoạn xấu nhất.
+Missingness depends on the unobserved condition itself—for instance, service overload chokes the telemetry exporter right when errors surge. This is dangerous because missing periods systematically hide the worst outages.
 
-### 4.4. Hệ quả
+### 4.4. Consequences
 
-Không thể mặc định phần dữ liệu thiếu đại diện cho phần còn lại. Khi missingness có liên quan tới lỗi, tỷ lệ tính trên phần quan sát được có thể bị thiên lệch đáng kể.
+Never assume missing observations behave like observed ones. When missingness correlates with failure, metrics computed over observed data alone suffer severe bias.
 
-## 5. Nguồn mất dữ liệu trong pipeline telemetry
+## 5. Where Telemetry Pipelines Drop Data
 
-Điều tra theo đường đi của dữ liệu thay vì chỉ nhìn dashboard cuối.
+Trace the full data pipeline rather than trusting the final dashboard tile.
 
-### 5.1. Các điểm có thể mất dữ liệu
+### 5.1. Potential Drop Points
 
-- Instrumentation không phát event;
-- Agent/exporter bị crash hoặc quá tải;
-- Scrape interval bỏ lỡ spike ngắn;
-- Network buffer/drop;
-- Collector queue đầy;
-- Sampling hoặc tail-based sampling loại trace;
-- Cardinality limit loại label;
-- Filter/transform làm rơi record;
-- Schema mismatch khi ingest;
-- Storage retention/compaction;
-- Join không tìm thấy dimension;
-- Dashboard query timeout hoặc filter sai;
-- Event đến muộn sau khi bucket đã đóng.
+- Instrumentation fails to emit events;
+- Agent/exporter crashes or saturates;
+- Scrape intervals miss brief spikes;
+- Network buffers overflow or drop packets;
+- Collector queues fill up;
+- Sampling or tail-based sampling drops traces;
+- Cardinality limits drop labels;
+- Filters/transforms strip records;
+- Schema mismatches reject ingestion;
+- Storage retention/compaction discards detail;
+- Joins drop rows lacking matching dimensions;
+- Dashboard queries time out or filter wrongly;
+- Events arrive late after buckets close.
 
-### 5.2. Kiểm tra theo chuỗi
+### 5.2. Boundary-by-Boundary Verification
 
-Đối chiếu số lượng ở từng boundary: producer, agent, collector, transport, storage, query và visualization. Nếu có sequence ID hoặc source counter, dùng chúng để tìm đoạn bị hụt.
+Reconcile counts across each boundary: producer, agent, collector, transport, storage, query, and visualization. Sequence IDs or source counters pinpoint where drops occur.
 
-### 5.3. Phân biệt ingest time và event time
+### 5.3. Ingest Time vs. Event Time
 
-Event timestamp nói khi sự kiện xảy ra; ingest timestamp nói khi hệ thống nhận được. Chênh lệch giữa hai thời điểm giúp phát hiện dữ liệu đến muộn hoặc pipeline bị tắc.
+Event timestamps record when events happened; ingest timestamps record when systems received them. Lag between the two exposes late data and pipeline congestion.
 
-## 6. Completeness, freshness và coverage
+## 6. Completeness, Freshness, and Coverage
 
-Một metric chỉ đáng tin khi dữ liệu đủ đầy, đủ mới và bao phủ đúng population.
+Metrics are only trustworthy when data is complete, timely, and covers the target population.
 
 ### 6.1. Completeness
 
-Tỷ lệ dữ liệu nhận được so với lượng dự kiến hoặc số nguồn đáng lẽ phải gửi.
+Ratio of received data to expected volume or expected reporting sources.
 
-Ví dụ: 9/10 collectors đang gửi heartbeat. Có thể báo coverage collector là 90%, nhưng không được suy ra 90% request đã được quan sát nếu các collector có traffic khác nhau.
+Example: 9 of 10 collectors send heartbeats. Collector coverage is 90%, yet you cannot conclude 90% of requests were observed if traffic varies across collectors.
 
 ### 6.2. Freshness
 
-Độ trễ giữa event time và thời điểm dữ liệu có thể dùng. Freshness cần được đo theo percentile hoặc ngưỡng phù hợp, không chỉ nhìn lần cập nhật gần nhất.
+Lag between event time and when data becomes queryable. Measure freshness via percentiles or thresholds rather than glancing only at the last update time.
 
 ### 6.3. Coverage
 
-Tỷ lệ service, region, tenant, host, endpoint hoặc operation được đo. Phải nêu rõ mẫu số coverage là gì.
+Share of services, regions, tenants, hosts, endpoints, or operations measured. Always specify the coverage denominator.
 
-### 6.4. Data quality panel
+### 6.4. Data Quality Panel
 
-Dashboard vận hành nên có panel về:
+Operational dashboards should include panels tracking:
 
-- Expected sources và active sources;
+- Expected vs. active sources;
 - Last successful ingest;
 - Event-time lag;
 - Dropped/sampled records;
 - Parse/schema errors;
 - Missing dimensions;
 - Query failures;
-- Coverage theo region/cohort.
+- Coverage by region/cohort.
 
-### 6.5. Không dùng completeness đơn lẻ làm hệ số hiệu chỉnh
+### 6.5. Never Blindly Scale Counts by Completeness
 
-Nếu biết 90% event đã đến, không có nghĩa có thể chia count cho 0,9 để ước tính count thực. Phần thiếu có thể tập trung vào cohort hoặc thời điểm có failure rate khác biệt.
+Knowing 90% of events arrived does not justify dividing counts by 0.9 to estimate totals. Missing data often clusters in specific cohorts or peak-error windows.
 
-## 7. Sampling và telemetry có lấy mẫu
+## 7. Sampling and Sampled Telemetry
 
-Sampling có thể cần thiết để kiểm soát chi phí, nhưng ảnh hưởng tới khả năng diễn giải.
+Sampling controls cost while shaping interpretation.
 
-### 7.1. Phân biệt head-based và tail-based sampling
+### 7.1. Head-Based vs. Tail-Based Sampling
 
-- Head-based sampling quyết định lấy mẫu sớm, trước khi biết toàn bộ kết quả trace.
-- Tail-based sampling có thể giữ trace dựa trên điều kiện sau khi quan sát, ví dụ giữ trace lỗi hoặc latency cao.
+- Head-based sampling decides up front before the full trace outcome is known.
+- Tail-based sampling retains traces conditionally after completion, e.g., keeping errors or slow requests.
 
-Hai cách này tạo ra population được quan sát khác nhau.
+Both methods yield distinct observed populations.
 
-### 7.2. Không tính error rate từ trace sample như thể đó là toàn bộ traffic
+### 7.2. Never Compute Error Rates Directly from Trace Samples as Full Traffic
 
-Nếu sampling ưu tiên trace lỗi, tỷ lệ lỗi trong trace sample sẽ cao hơn thực tế. Nếu sampling ngẫu nhiên, vẫn cần biết sampling rate và cách tính estimator.
+If tail sampling keeps errors preferentially, error rates inside trace storage exceed reality. Even under random sampling, you must know the sample rate and estimator math.
 
-### 7.3. Metrics và traces có mục đích khác nhau
+### 7.3. Metrics and Traces Serve Different Roles
 
-Metrics thường được aggregate để theo dõi tỷ lệ/tổng; traces giúp điều tra đường đi của một request. Đừng lấy số trace được giữ lại làm denominator của request rate nếu sampling không đại diện.
+Aggregated metrics track rates and totals; traces inspect individual request paths. Never treat retained traces as the request-rate denominator under biased sampling.
 
-### 7.4. Ghi sampling metadata
+### 7.4. Record Sampling Metadata
 
-Lưu sampling policy/version, sample rate, sampling reason và population được lấy mẫu. Khi policy đổi, đánh dấu điểm gãy hoặc tính lại bằng dữ liệu gốc nếu có.
+Store sampling policy/version, sample rate, selection reason, and sampled population. Whenever policies change, mark series breaks or recompute from raw sources if available.
 
-## 8. Denominator và đơn vị quan sát
+## 8. Denominators and Units of Observation
 
-Nhiều sai lệch xuất phát từ mẫu số không nhất quán.
+Many metric distortions originate in inconsistent denominators.
 
-### 8.1. Những denominator thường bị nhầm
+### 8.1. Commonly Confused Denominators
 
 - HTTP attempts;
 - Logical operations;
@@ -227,339 +227,339 @@ Nhiều sai lệch xuất phát từ mẫu số không nhất quán.
 - Messages acknowledged;
 - Eligible transactions;
 - Total eligible time;
-- Number of monitored hosts;
-- Number of incidents in scope.
+- Monitored host count;
+- In-scope incident count.
 
-### 8.2. Ví dụ retry làm phình mẫu số
+### 8.2. Example: Retries Inflate Denominators
 
-Một logical payment operation tạo 4 HTTP attempts, trong đó 3 timeout và 1 thành công. Request-level error rate có thể là 75%, trong khi logical-operation outcome là thành công nếu attempt cuối thực sự hoàn tất và business state đã xác minh. Hai metric trả lời hai câu hỏi khác nhau.
+One logical payment triggers 4 HTTP attempts: 3 timeouts and 1 success. Request-level error rate is 75%, whereas logical-operation outcome succeeds if the final attempt completed and business state verified. Both metrics answer distinct questions.
 
-### 8.3. Nêu rõ denominator trong dashboard
+### 8.3. Show Denominators on Dashboards
 
-Không ghi “Error rate 2%” một mình. Ghi “20 logical operations lỗi / 1.000 logical operations đủ điều kiện trong 5 phút” và mô tả exclusions.
+Never show "Error rate 2%" naked. Write "20 failed logical operations / 1,000 eligible logical operations in 5 minutes" and list exclusions.
 
-### 8.4. Đừng loại bỏ denominator khó quan sát
+### 8.4. Do Not Ignore Hard-to-Observe Denominators
 
-Nếu số request không đến được gateway hoặc một client cohort không gửi telemetry, denominator cũng có thể thiếu. Nêu rõ phần population chưa quan sát.
+If requests fail before reaching the gateway or a client cohort drops telemetry, the denominator itself undercounts. Disclose unobserved segments.
 
-## 9. Tổng hợp tỷ lệ: dùng trọng số đúng
+## 9. Aggregating Rates: Weight Properly
 
-Tỷ lệ tổng cần được tính từ tổng numerator chia tổng denominator, nếu các nhóm có cùng định nghĩa.
+Pooled rates must divide total numerators by total denominators when definitions match.
 
-### 9.1. Ví dụ hai region
+### 9.1. Two-Region Example
 
-| Region | Lỗi | Tổng operation | Error rate |
+| Region | Errors | Total Operations | Error Rate |
 | --- | ---: | ---: | ---: |
 | A | 10 | 100 | 10% |
 | B | 9 | 900 | 1% |
-| Tổng | 19 | 1.000 | 1,9% |
+| Total | 19 | 1,000 | 1.9% |
 
-Trung bình cộng hai tỷ lệ là 5,5%, nhưng tỷ lệ tổng đúng theo số operation là 1,9%.
+The simple average of the two rates is 5.5%, whereas the true operation-weighted rate is 1.9%.
 
-### 9.2. Công thức
+### 9.2. Formula
 
 \[
 \text{Pooled rate} =
 \frac{\sum_i \text{errors}_i}{\sum_i \text{eligible operations}_i}
 \]
 
-Chỉ gộp khi numerator, denominator, time window, eligibility và metric definition tương thích.
+Only pool when numerators, denominators, time windows, eligibility, and definitions match.
 
-### 9.3. Average-of-averages
+### 9.3. Average-of-Averages
 
-Không lấy trung bình các tỷ lệ đã aggregate nếu mỗi nhóm có denominator khác nhau. Nếu cần tổng hợp percentile, latency distribution hoặc average của các aggregate khác, cần phương pháp phù hợp với dữ liệu gốc; không áp công thức pooled rate cho mọi metric.
+Never average pre-aggregated rates when group denominators differ. For percentiles, latency distributions, or other non-additive aggregates, compute from underlying observations/buckets—never blindly apply pooled-rate math.
 
-## 10. Thay đổi thành phần cohort và Simpson's paradox
+## 10. Cohort Composition Shifts and Simpson's Paradox
 
-Một metric tổng có thể thay đổi theo hướng ngược với mọi nhóm con nếu tỷ trọng population thay đổi.
+An overall metric can move opposite to every subgroup when population weights shift.
 
-### 10.1. Ví dụ
+### 10.1. Example
 
-Giả sử đo tỷ lệ thành công của hai nhóm độ khó khác nhau:
+Comparing success rates across two difficulty tiers:
 
-| Nhóm | Hệ thống A | Hệ thống B |
+| Group | System A | System B |
 | --- | ---: | ---: |
-| Giao dịch dễ | 90/100 = 90% | 10/10 = 100% |
-| Giao dịch khó | 20/100 = 20% | 21/100 = 21% |
-| Tổng | 110/200 = 55% | 31/110 ≈ 28,2% |
+| Easy transactions | 90/100 = 90% | 10/10 = 100% |
+| Hard transactions | 20/100 = 20% | 21/100 = 21% |
+| Total | 110/200 = 55% | 31/110 ≈ 28.2% |
 
-Trong từng nhóm, B có tỷ lệ thành công cao hơn A. Nhưng tỷ lệ tổng của B thấp hơn vì phần lớn quan sát của B nằm ở nhóm khó, còn A có tỷ trọng nhóm dễ lớn hơn.
+Inside each group, System B beats System A. Yet B's overall rate is lower because B handled mostly hard transactions while A handled mostly easy ones.
 
-### 10.2. Điều cần kết luận
+### 10.2. What to Conclude
 
-Không kết luận B kém hơn chỉ từ tỷ lệ tổng. Cần so sánh trong cohort tương đồng, xem thành phần population và nêu rõ đây là thay đổi composition.
+Never label B worse from overall totals alone. Compare within matching cohorts, inspect population composition, and explicitly call out mix shifts.
 
-### 10.3. Không phải lúc nào cũng nên điều chỉnh để làm biến mất khác biệt
+### 10.3. Do Not Always Adjust Away Real Differences
 
-Nếu mục tiêu là đo tổng trải nghiệm thực tế, tỷ lệ tổng vẫn quan trọng. Nếu mục tiêu là so sánh chất lượng giữa service/team, cần phân tầng hoặc chuẩn hóa theo population phù hợp. Báo cáo cả metric tổng lẫn phân tầng khi chúng trả lời các câu hỏi khác nhau.
+When measuring actual aggregate user experience, the overall rate still matters. When comparing service/team quality, stratify or standardize by population. Report both overall and stratified numbers when they answer distinct questions.
 
-## 11. Thay đổi phân cấp và taxonomy
+## 11. Hierarchy and Taxonomy Changes
 
-Hierarchy là cách nhóm các đơn vị thành cấp lớn hơn: endpoint thuộc service, service thuộc domain, region thuộc geography, team thuộc ownership group, incident thuộc severity/category.
+Hierarchies roll units up into larger buckets: endpoints into services, services into domains, regions into geographies, teams into ownership groups, incidents into severities/categories.
 
-### 11.1. Các thay đổi phổ biến
+### 11.1. Common Changes
 
-- Tách một service thành nhiều service;
-- Gộp nhiều endpoint vào một API group;
-- Chuyển endpoint sang owner team khác;
-- Đổi tên hoặc mã region;
-- Chia/ghép tenant tier;
-- Đổi taxonomy severity hoặc incident type;
-- Đổi cách group alert;
-- Thay đổi mapping giữa component và business journey.
+- Splitting one service into several services;
+- Merging endpoints into one API group;
+- Reassigning endpoints across owner teams;
+- Renaming region codes;
+- Splitting/merging tenant tiers;
+- Updating severity or incident-type taxonomies;
+- Changing alert grouping rules;
+- Remapping components to business journeys.
 
-### 11.2. Vì sao gây sai lệch?
+### 11.2. Why This Skews Metrics
 
-Một nhóm có thể giảm count chỉ vì record được chuyển sang nhóm khác. Tổng toàn hệ thống có thể giữ nguyên trong khi từng nhóm thay đổi mạnh. Nếu hierarchy mới không tương thích với lịch sử, trend theo nhóm sẽ có điểm gãy.
+A group's count can drop merely because records moved elsewhere. Overall totals hold steady while individual group charts jump sharply. If new hierarchies break compatibility with history, group trends fracture.
 
-### 11.3. Giữ raw dimension và mapping version
+### 11.3. Preserve Raw Dimensions and Mapping Versions
 
-Lưu giá trị gốc, canonical ID, mapping version và thời điểm hiệu lực. Không ghi đè raw label cũ bằng tên mới mà không giữ lịch sử.
+Retain original values, canonical IDs, mapping versions, and effective timestamps. Never overwrite historical raw labels with new names without retaining history.
 
-## 12. Version hóa taxonomy và metric definition
+## 12. Versioning Taxonomies and Metric Definitions
 
-Mỗi lần thay đổi phân cấp hoặc công thức cần có version và effective time.
+Every hierarchy or formula change needs a version and effective timestamp.
 
-### 12.1. Metadata nên lưu
+### 12.1. Metadata to Store
 
 - Taxonomy version;
 - Hierarchy version;
 - Metric definition version;
-- Effective from/to;
+- Effective from/to timestamps;
 - Owner/approver;
-- Change reason;
-- Mapping/crosswalk reference;
-- Có thể tính lại lịch sử hay không.
+- Rationale;
+- Mapping/crosswalk references;
+- Whether historical restatement is feasible.
 
-### 12.2. Metric version và taxonomy version là hai thứ khác nhau
+### 12.2. Metric Version vs. Taxonomy Version
 
-Công thức error rate có thể không đổi nhưng nhóm endpoint thay đổi. Ngược lại, taxonomy giữ nguyên nhưng định nghĩa timeout/error được sửa. Ghi riêng cả hai version.
+An error-rate formula can stay identical while endpoint groupings shift. Conversely, taxonomies can hold steady while timeout/error definitions change. Version both independently.
 
-### 12.3. Đánh dấu điểm gãy chuỗi
+### 12.3. Mark Breaks in Series
 
-Nếu không thể ánh xạ lịch sử chính xác, thêm annotation trên dashboard/report. Không nối hai chuỗi như thể định nghĩa không thay đổi.
+If history cannot map cleanly, annotate dashboards and reports. Never stitch two incompatible definitions into one continuous trend line.
 
-## 13. Mapping lịch sử khi hierarchy thay đổi
+## 13. Historical Mapping Across Hierarchy Changes
 
-Không phải thay đổi nào cũng có thể quy đổi ngược.
+Not every change can be restated backward.
 
-### 13.1. Trường hợp có thể quy đổi
+### 13.1. When Restatement Works
 
-Nếu raw data còn đủ dimension chi tiết và mapping mới có quan hệ xác định, có thể tính lại cả kỳ trước và kỳ sau theo cùng taxonomy.
+If raw data retains granular dimensions and the new mapping is deterministic, recompute both old and new periods under the new taxonomy.
 
-### 13.2. Trường hợp chỉ có thể so sánh ở cấp cha
+### 13.2. When Comparison Must Stay at Parent Level
 
-Nếu service cũ bị tách thành hai service mới nhưng lịch sử chỉ lưu số tổng của service cũ, không thể chia ngược count chính xác cho hai service con. Có thể so sánh ở cấp cha nếu mapping đầy đủ.
+If an old service split into two new services yet history stored only the parent total, you cannot retroactively apportion counts to the two children. Compare at the parent level where mappings hold.
 
-### 13.3. Split và merge không đối xứng
+### 13.3. Splits and Merges Are Asymmetric
 
-Gộp hai nhóm thường có thể tính lại tổng nếu raw counts và định nghĩa tương thích. Tách một nhóm cần dữ liệu chi tiết; không thể suy ra phân bổ từ tổng cũ.
+Merging two groups usually allows summing historical totals when definitions match. Splitting one group requires granular raw data; you cannot derive child splits from old totals.
 
-### 13.4. Unknown/unmapped bucket
+### 13.4. Unknown/Unmapped Bucket
 
-Giữ một nhóm unmapped/unknown để phát hiện record chưa có mapping. Không âm thầm bỏ chúng khỏi báo cáo.
+Maintain an `unknown`/`unmapped` bucket to expose unmapped records. Never drop unmapped rows silently.
 
-## 14. Thay đổi severity và incident classification
+## 14. Severity and Incident Classification Changes
 
-Severity là taxonomy có ảnh hưởng tới thống kê incident, response time, escalation và SLA.
+Severity taxonomies directly impact incident statistics, response targets, escalations, and SLAs.
 
-### 14.1. Khi định nghĩa severity thay đổi
+### 14.1. When Severity Definitions Change
 
-Ví dụ tổ chức đổi từ SEV1–SEV4 sang Critical/High/Medium/Low, hoặc sửa tiêu chí ảnh hưởng khách hàng. So sánh số incident theo severity trước/sau có thể không còn tương đương.
+Switching from SEV1–SEV4 to Critical/High/Medium/Low—or revising customer-impact thresholds—makes raw before/after severity counts incomparable.
 
-### 14.2. Cần lưu cả giá trị gốc và canonical classification
+### 14.2. Store Both Original and Canonical Classifications
 
-Lưu severity tại thời điểm incident, taxonomy version, mapping sang taxonomy hiện hành và lý do override nếu có. Không viết lại lịch sử như thể incident luôn được phân loại theo chuẩn mới.
+Keep severity assigned at incident time, taxonomy version, crosswalk to current taxonomy, and override reasons. Never rewrite history as if past incidents were originally graded under today's rules.
 
-### 14.3. Phân biệt reclassification với thay đổi incident thực tế
+### 14.3. Reclassification vs. Actual Incident Updates
 
-Một incident được đổi severity sau khi có thêm evidence là thay đổi hiểu biết về incident. Một taxonomy đổi tên hoặc tiêu chí là thay đổi định nghĩa. Hai trường hợp cần audit và annotation khác nhau.
+Upgrading severity mid-incident as evidence arrives updates understanding of that incident. Changing the taxonomy itself alters organizational definitions. Both require distinct audit trails and annotations.
 
-### 14.4. Báo cáo so sánh theo hai góc nhìn
+### 14.4. Dual-Perspective Reporting
 
-Có thể trình bày:
+Present:
 
-- As-classified-at-the-time: đúng cách đội đã phân cấp khi incident xảy ra;
-- Restated-to-current-taxonomy: dữ liệu lịch sử được ánh xạ theo chuẩn hiện hành, kèm giới hạn.
+- As-classified-at-the-time: how teams graded incidents when they occurred;
+- Restated-to-current-taxonomy: historical records mapped to current definitions, noting caveats.
 
-Không trộn hai góc nhìn trong cùng một chuỗi mà không ghi nhãn.
+Never blend both views into one unlabeled series.
 
-## 15. Thay đổi ownership và service boundaries
+## 15. Ownership and Service Boundary Shifts
 
-Chuyển service giữa team, đổi domain hoặc tái cấu trúc platform có thể làm thay đổi metric theo owner.
+Reassigning services across teams, renaming domains, or reorganizing platforms skews owner-grouped metrics.
 
-### 15.1. Tách service identity khỏi team ownership
+### 15.1. Decouple Service Identity from Team Ownership
 
-Service ID nên ổn định qua thay đổi team nếu service vẫn là cùng một đơn vị vận hành. Team owner là dimension có thời điểm hiệu lực.
+Keep service IDs stable across team transfers as long as the operational unit remains the same. Model team ownership as a time-bounded dimension.
 
-### 15.2. Tránh quy kết xu hướng cho team mới
+### 15.2. Avoid Attributing Past Trends to New Owners
 
-Nếu team nhận service vào giữa kỳ, số incident lịch sử của service không phải toàn bộ là incident do team mới sở hữu. Dùng effective dates và phân biệt service-level với team-period metrics.
+If a team inherits a service mid-quarter, prior incidents do not belong to the new team's track record. Use effective dates and distinguish service-level from team-period metrics.
 
-### 15.3. Service split/merge
+### 15.3. Service Splits/Merges
 
-Khi boundaries thay đổi, cập nhật dependency graph, SLI ownership và mapping. Nêu rõ phần nào của trend có thể so sánh ở cấp cũ/cấp mới.
+When boundaries shift, update dependency graphs, SLI ownership, and mappings. State which segments compare at old vs. new levels.
 
-## 16. Mẫu quá nhỏ và tỷ lệ dao động
+## 16. Small Samples and Volatile Rates
 
-Khi denominator nhỏ, một vài sự kiện có thể làm tỷ lệ thay đổi mạnh.
+With small denominators, a couple of events cause dramatic rate swings.
 
-### 16.1. Ví dụ
+### 16.1. Example
 
-- 1 lỗi trên 10 operation = 10%;
-- 2 lỗi trên 10 operation = 20%;
-- 1 lỗi trên 100 operation = 1%;
-- 2 lỗi trên 100 operation = 2%.
+- 1 error in 10 operations = 10%;
+- 2 errors in 10 operations = 20%;
+- 1 error in 100 operations = 1%;
+- 2 errors in 100 operations = 2%.
 
-Thêm một lỗi làm tỷ lệ ở mẫu 10 tăng 10 điểm phần trăm, nhưng ở mẫu 100 chỉ tăng 1 điểm phần trăm.
+One extra error adds 10 percentage points at N=10, versus only 1 percentage point at N=100.
 
-### 16.2. Báo cáo count cùng rate
+### 16.2. Report Counts Alongside Rates
 
-Không chỉ ghi “error rate tăng 100%”. Nêu số lỗi, denominator, baseline và cửa sổ quan sát. Tăng từ 1 lên 2 lỗi là tăng tương đối 100%, nhưng chỉ thêm một lỗi.
+Never report only "error rate jumped 100%". State error count, denominator, baseline, and window. Climbing from 1 error to 2 errors is a 100% relative rise from just one additional error.
 
-### 16.3. Phân biệt percentage point và percent change
+### 16.3. Percentage Points vs. Relative Percent Change
 
-Từ 1% lên 2% là tăng 1 percentage point và tăng tương đối 100%. Từ 40% lên 41% là tăng 1 percentage point nhưng tăng tương đối 2,5%. Ghi đúng cách để tránh phóng đại.
+Moving from 1% to 2% is a 1 percentage-point increase and a 100% relative increase. Moving from 40% to 41% is also 1 percentage point yet only 2.5% relative. Use precise phrasing to avoid exaggeration.
 
-## 17. Độ bất định và confidence interval
+## 17. Uncertainty and Confidence Intervals
 
-Một tỷ lệ quan sát được từ sample là ước lượng cho population, không phải giá trị chắc chắn.
+Observed sample rates estimate population rates; they are not exact truths.
 
-### 17.1. Confidence interval
+### 17.1. Confidence Intervals
 
-Với tỷ lệ nhị thức, có thể dùng Wilson interval hoặc exact binomial interval, đặc biệt khi sample nhỏ hoặc số lỗi gần 0. Tránh dùng xấp xỉ normal đơn giản khi count nhỏ.
+For binomial proportions, use Wilson or exact binomial intervals—especially with small samples or near-zero error counts. Avoid naive normal approximations on tiny counts.
 
-### 17.2. Ví dụ diễn giải
+### 17.2. Interpretation Example
 
-Nếu 0 lỗi trong 5 request, điều đó không chứng minh xác suất lỗi bằng 0. Mẫu quá nhỏ nên khoảng bất định còn rộng. Cần thêm dữ liệu hoặc bằng chứng khác trước khi kết luận service không còn lỗi.
+Zero errors in 5 requests does not prove zero failure probability. The sample is tiny and uncertainty remains wide. Gather more observations or independent evidence before declaring the service error-free.
 
-### 17.3. Đừng chỉ báo một điểm ước lượng
+### 17.3. Never Report Bare Point Estimates Alone
 
-Khi so sánh cohort nhỏ, báo count, denominator, rate và interval hoặc đánh dấu “insufficient sample”. Nếu không tính được interval đáng tin cậy, nói rõ giới hạn.
+For small cohorts, report count, denominator, rate, and interval—or flag "insufficient sample". When reliable intervals cannot be computed, state the limits clearly.
 
-### 17.4. Confidence interval không sửa được bias
+### 17.4. Confidence Intervals Do Not Fix Bias
 
-Interval mô tả bất định lấy mẫu theo giả định của phương pháp. Nó không tự khắc phục missing data có hệ thống, taxonomy sai, denominator không phù hợp hoặc sampling bias.
+Intervals quantify sampling uncertainty under model assumptions. They cannot rescue systematic missing data, flawed taxonomies, wrong denominators, or sampling bias.
 
-## 18. Ngưỡng mẫu tối thiểu và cách dùng
+## 18. Minimum Sample Thresholds and Usage
 
-Tổ chức có thể đặt minimum sample threshold để tránh alert hoặc ranking dựa trên dữ liệu quá ít.
+Organizations can set minimum sample sizes to block noisy alerts or rankings on tiny data.
 
-### 18.1. Ngưỡng cần gắn với mục tiêu
+### 18.1. Align Thresholds to Purpose
 
-Ngưỡng cho dashboard trend, SLO burn alert, experiment hoặc public ranking có thể khác nhau. Xác định theo risk, baseline, desired sensitivity và false-positive cost.
+Thresholds for dashboard trends, SLO burn alerts, experiments, or public comparisons may differ. Set them based on risk, baselines, desired sensitivity, and false-positive costs.
 
-### 18.2. Không dùng ngưỡng để che lỗi nghiêm trọng
+### 18.2. Never Hide Critical Events Behind Minimum Thresholds
 
-Một lỗi data corruption hoặc security event có thể cần escalation ngay cả khi chỉ có một trường hợp. Minimum sample phù hợp cho suy luận tỷ lệ, không phải điều kiện bỏ qua sự kiện nghiêm trọng.
+One data corruption or security breach demands immediate escalation regardless of volume. Minimum sample thresholds apply to rate inference, never to ignoring severe individual failures.
 
-### 18.3. Khi sample chưa đủ
+### 18.3. When Samples Are Insufficient
 
-- Hiển thị count và denominator;
-- Đánh dấu insufficient sample;
-- Mở rộng time window nếu không làm trộn population khác nhau;
-- Gộp cohort chỉ khi định nghĩa tương thích;
-- Dùng leading indicators hoặc evidence bổ sung;
-- Không xếp hạng hoặc kết luận mạnh.
+- Show count and denominator;
+- Mark insufficient sample;
+- Widen the time window if populations remain compatible;
+- Combine cohorts only when definitions align;
+- Consult leading indicators or corroborating evidence;
+- Avoid ranking or strong claims.
 
-## 19. Rare events và zero-event windows
+## 19. Rare Events and Zero-Event Windows
 
-Sự kiện hiếm như data loss, duplicate charge, security breach hoặc split brain cần cách diễn giải khác với latency trung bình.
+Rare events—data loss, duplicate charges, security breaches, split-brain—require different interpretation than routine latency averages.
 
-### 19.1. Không thấy sự kiện không có nghĩa là không có rủi ro
+### 19.1. Observing Zero Events Does Not Mean Zero Risk
 
-Nếu exposure nhỏ, zero observed events có thể chỉ phản ánh ít cơ hội xảy ra.
+Under low exposure, zero observed events may simply reflect few opportunities to fail.
 
-### 19.2. Dùng exposure denominator
+### 19.2. Use Exposure Denominators
 
-Đối với rare event, ghi số logical operations, host-hours, deployment count hoặc opportunity count phù hợp. Một tuần không có lỗi trên 100 operations khác với một tuần không có lỗi trên 10 triệu operations.
+For rare events, record logical operations, host-hours, deployments, or opportunity counts. One error-free week across 100 operations means far less than one error-free week across 10 million operations.
 
-### 19.3. Dùng leading indicators
+### 19.3. Track Leading Indicators
 
-Theo dõi near misses, retries, saturation, stale telemetry, failed invariants và guardrail activations để phát hiện nguy cơ trước khi rare event xảy ra.
+Monitor near misses, retries, saturation, stale telemetry, failed invariants, and guardrail triggers to detect growing risk before rare events strike.
 
-### 19.4. Không gộp rare events khác cơ chế
+### 19.4. Never Mix Mechanistically Distinct Rare Events
 
-Gộp timeout, data corruption và authorization failure thành một “incident rate” có thể che giấu rủi ro cụ thể. Phân loại theo failure mode có ý nghĩa.
+Lumping timeouts, data corruption, and authorization failures into one "incident rate" conceals specific risks. Categorize by meaningful failure modes.
 
-## 20. Time window và temporal aggregation
+## 20. Time Windows and Temporal Aggregation
 
-Metric có thể thay đổi chỉ vì cách chọn cửa sổ.
+Metrics shift purely from windowing choices.
 
-### 20.1. Fixed window và rolling window
+### 20.1. Fixed Windows vs. Rolling Windows
 
-Fixed window chia thời gian thành bucket rời nhau; rolling window trượt liên tục. Chúng có thể cho tín hiệu khác nhau ở ranh giới bucket.
+Fixed windows slice time into disjoint buckets; rolling windows slide continuously. The two produce different alerts near bucket edges.
 
-### 20.2. Event time và processing time
+### 20.2. Event Time vs. Processing Time
 
-Late-arriving events có thể làm bucket cũ thay đổi sau khi dashboard đã hiển thị. Quy định watermark, lateness allowance và liệu historical bucket có được cập nhật.
+Late-arriving events retroactively change closed buckets. Define watermarks, lateness grace periods, and restatement rules for historical buckets.
 
-### 20.3. Timezone và daylight saving
+### 20.3. Timezones and Daylight Saving
 
-Dùng UTC cho aggregation kỹ thuật nếu phù hợp; khi báo cáo theo giờ địa phương, ghi timezone và xử lý daylight saving rõ ràng. Không so sánh ngày có độ dài khác nhau mà không chuẩn hóa.
+Use UTC for technical aggregation when appropriate; when reporting local time, state the timezone and handle DST transitions explicitly. Never compare days of unequal length (23h vs. 25h) unnormalized.
 
-### 20.4. Không chọn cửa sổ chỉ vì nó làm metric đẹp
+### 20.4. Never Pick Windows Just to Look Good
 
-Window cần phù hợp với traffic pattern, SLO và thời gian phản ứng. Ghi rõ thay đổi window là thay đổi phương pháp đo.
+Windows must match traffic patterns, SLOs, and response timelines. Treat any window change as a measurement method change.
 
-## 21. Phân biệt thay đổi thực với thay đổi đo lường
+## 21. Distinguishing Real Shifts from Measurement Shifts
 
-Khi metric đổi đột ngột, điều tra song song hai giả thuyết: hệ thống thay đổi và hệ thống đo thay đổi.
+When metrics jump abruptly, test two parallel hypotheses: the system changed vs. the measurement changed.
 
-### 21.1. Dấu hiệu thay đổi thực
+### 21.1. Signals of Real System Change
 
-- Customer reports/synthetic tests cùng hướng;
-- Business outcomes thay đổi;
-- Independent telemetry xác nhận;
-- Deployment/config/dependency change phù hợp timeline;
-- Các cohort được đo đầy đủ cùng cho thấy xu hướng.
+- Customer reports and synthetics move in the same direction;
+- Business outcomes shift;
+- Independent telemetry corroborates;
+- Deploy/config/dependency timelines align;
+- Fully covered cohorts share the trend.
 
-### 21.2. Dấu hiệu thay đổi đo lường
+### 21.2. Signals of Measurement Change
 
-- Collector/agent version thay đổi;
-- Event count hoặc ingest lag đổi bất thường;
-- Label cardinality hoặc taxonomy đổi;
-- Dashboard query/filter đổi;
-- Sampling policy đổi;
-- Một nguồn mất trong đúng thời điểm metric cải thiện;
-- Tổng không khớp với tổng nhóm con.
+- Collector/agent versions changed;
+- Event counts or ingest lag shifted abnormally;
+- Label cardinality or taxonomy changed;
+- Dashboard queries/filters changed;
+- Sampling policies changed;
+- One source dropped out right when metrics improved;
+- Totals fail to reconcile with subgroups.
 
-### 21.3. Dùng nguồn độc lập
+### 21.3. Cross-Check Independent Sources
 
-Đối chiếu application metrics với business ledger, synthetic monitoring, customer reports, provider references hoặc một pipeline độc lập. Hai nguồn dùng chung collector không thực sự độc lập.
+Reconcile application metrics against business ledgers, synthetic monitoring, customer reports, provider logs, or separate pipelines. Two sources sharing the same collector are not truly independent.
 
-## 22. Phân tích tổng và nhóm con
+## 22. Reconciling Totals and Subgroups
 
-Khi tổng không khớp, kiểm tra:
+When totals mismatch subgroups, check:
 
-- Có nhóm unknown/unmapped không?
-- Có record được tính ở nhiều nhóm không?
-- Có filter/exclusion khác nhau giữa tổng và nhóm con không?
-- Parent/child mapping có đầy đủ không?
-- Các bucket có cùng time window không?
-- Late events có cập nhật một bên nhưng chưa cập nhật bên kia?
-- Có dimension null bị loại khi group-by không?
+- Is there an `unknown`/`unmapped` bucket?
+- Are records double-counted across overlapping groups?
+- Do filters/exclusions differ between total and subgroup queries?
+- Are parent/child mappings complete?
+- Do buckets align on exact time windows?
+- Did late events update one table before the other?
+- Did `GROUP BY` drop rows with `NULL` dimensions?
 
-### 22.1. Reconciliation equation
+### 22.1. Reconciliation Equation
 
-Nếu hierarchy được thiết kế mutually exclusive và exhaustive:
+For mutually exclusive, exhaustive hierarchies:
 
 \[
 \text{Parent total} =
 \sum \text{Child totals} + \text{Unknown/unmapped}
 \]
 
-Nếu child groups chồng lấn, không được cộng chúng như partition độc lập.
+If child groups overlap, never sum them as disjoint partitions.
 
-### 22.2. Kiểm tra conservation
+### 22.2. Conservation Checks
 
-Với một event population, tổng số event trước và sau mapping cần được đối chiếu. Nếu mapping làm tăng/giảm count, giải thích đó là deduplication, exclusion hay data loss.
+For any fixed event population, total events before and after mapping must reconcile. Any change in count must be explained as deduplication, exclusion, or data loss.
 
-## 23. Cách trình bày dashboard đáng tin cậy
+## 23. Building Trustworthy Dashboards
 
-Một dashboard tốt giúp người đọc nhìn thấy cả metric và giới hạn của metric.
+Good dashboards expose both metric values and their limits.
 
-### 23.1. Mỗi chart nên có
+### 23.1. Every Chart Should Display
 
 - Metric definition/version;
 - Numerator/denominator;
@@ -568,22 +568,22 @@ Một dashboard tốt giúp người đọc nhìn thấy cả metric và giới 
 - Data freshness;
 - Coverage/completeness;
 - Taxonomy/hierarchy version;
-- Minimum sample marker;
-- Annotation cho deploy, incident và schema change.
+- Minimum sample indicators;
+- Annotations for deploys, incidents, and schema changes.
 
-### 23.2. Dùng trạng thái dữ liệu rõ ràng
+### 23.2. Use Clear Data-State Labels
 
-Hiển thị healthy, partial, stale, missing, suppressed hoặc insufficient sample bằng nhãn có nghĩa. Không chỉ dựa vào màu sắc.
+Explicitly label `healthy`, `partial`, `stale`, `missing`, `suppressed`, or `insufficient sample`. Never rely on colors alone.
 
-### 23.3. Hiển thị count và rate
+### 23.3. Show Counts Alongside Rates
 
-Với tỷ lệ, cho phép xem numerator/denominator. Với percentile, hiển thị sample count và population. Với rare event, hiển thị exposure.
+Expose numerator/denominator for rates, sample count and population for percentiles, and exposure for rare events.
 
-### 23.4. Không nhồi quá nhiều cohort
+### 23.4. Avoid Cohort Clutter
 
-Cardinality cao có thể làm dashboard khó đọc và tạo rủi ro lộ thông tin. Chọn dimension phục vụ quyết định; giữ đường dẫn drill-down có kiểm soát.
+Excessive cardinality degrades readability and risks leaking information. Choose decision-relevant dimensions with controlled drill-down paths.
 
-## 24. Template ghi nhận sai lệch metric
+## 24. Metric Caveat Documentation Template
 
 ~~~text
 METRIC INTERPRETATION NOTE
@@ -629,106 +629,106 @@ Evidence needed:
 Next review:
 ~~~
 
-## 25. Ví dụ A — Tỷ lệ lỗi giảm khi collector mất dữ liệu
+## 25. Example A — Error Rate Drops During Collector Loss
 
-### 25.1. Quan sát
+### 25.1. Observation
 
-Error rate trên dashboard giảm từ 2,4% xuống 0,6%. Đồng thời, collector ở region có traffic cao nhất không gửi heartbeat trong 12 phút.
+Dashboard error rate drops from 2.4% to 0.6%. Concurrently, the collector in the highest-traffic region stops sending heartbeats for 12 minutes.
 
-### 25.2. Diễn giải đúng
+### 25.2. Proper Interpretation
 
-Không thể kết luận lỗi giảm. Metric hiện tại chỉ phản ánh phần traffic còn được quan sát. Cần khôi phục telemetry, xác định event bị mất, đối chiếu business outcome và đánh dấu khoảng thời gian thiếu dữ liệu.
+You cannot conclude errors decreased. The metric reflects only remaining observed traffic. Restore telemetry, quantify lost events, cross-check business outcomes, and mark the missing interval.
 
-### 25.3. Hành động
+### 25.3. Actions
 
-- Hiển thị coverage giảm và trạng thái partial;
-- Đối chiếu gateway request count với collector count;
-- Kiểm tra queue/drop counters;
-- Không dùng bucket thiếu dữ liệu để xác nhận SLO recovery;
-- Tính lại nếu dữ liệu gốc có thể replay an toàn.
+- Display reduced coverage and `partial` status;
+- Reconcile gateway request counts against collector counts;
+- Check queue/drop counters;
+- Never use missing-data buckets to confirm SLO recovery;
+- Recompute if raw events can be safely replayed.
 
-## 26. Ví dụ B — Severity taxonomy đổi giữa hai quý
+## 26. Example B — Severity Taxonomy Shifts Between Quarters
 
-### 26.1. Quan sát
+### 26.1. Observation
 
-Báo cáo quý trước có 8 incident SEV1. Quý này có 2 incident Critical. Trong kỳ, tổ chức đã đổi taxonomy và sửa tiêu chí severity.
+Last quarter recorded 8 SEV1 incidents; this quarter recorded 2 Critical incidents. Mid-period, the organization changed its severity taxonomy and criteria.
 
-### 26.2. Diễn giải đúng
+### 26.2. Proper Interpretation
 
-Không so sánh 8 với 2 như cùng một lớp. Kiểm tra taxonomy version, effective date, raw incident classifications và mapping. Nếu đủ evidence, tạo restated view theo taxonomy mới; nếu không, đánh dấu break in series.
+Never compare 8 against 2 as identical classes. Check taxonomy version, effective date, raw classifications, and mappings. If evidence allows, compute a restated view under the new taxonomy; otherwise mark a break in series.
 
-### 26.3. Hành động
+### 26.3. Actions
 
-- Giữ classification tại thời điểm incident;
-- Ghi mapping version;
-- Công bố bảng crosswalk;
-- Báo cáo cả as-classified và restated view nếu hữu ích;
-- Không sửa âm thầm lịch sử.
+- Preserve classification assigned at incident time;
+- Record mapping version;
+- Publish crosswalk tables;
+- Report both as-classified and restated views where helpful;
+- Never silently rewrite history.
 
-## 27. Ví dụ C — Tỷ lệ lỗi tăng mạnh ở tenant ít traffic
+## 27. Example C — Rate Spikes in a Low-Traffic Tenant
 
-### 27.1. Quan sát
+### 27.1. Observation
 
-Tenant A có 1 lỗi trên 5 operation (20%). Tenant B có 40 lỗi trên 10.000 operation (0,4%).
+Tenant A sees 1 error in 5 operations (20%). Tenant B sees 40 errors in 10,000 operations (0.4%).
 
-### 27.2. Diễn giải đúng
+### 27.2. Proper Interpretation
 
-Tenant A có tỷ lệ quan sát cao nhưng mẫu rất nhỏ; một lỗi thêm sẽ làm rate thay đổi mạnh. Tenant B có số lỗi tuyệt đối lớn hơn. Cần xem cả count, rate, customer impact, exposure và khoảng bất định.
+Tenant A's rate looks high on a tiny sample where one more error causes huge swings. Tenant B suffers far greater absolute error volume. Inspect count, rate, customer impact, exposure, and uncertainty together.
 
-### 27.3. Hành động
+### 27.3. Actions
 
-- Không xếp hạng tenant chỉ theo rate;
-- Kiểm tra xem lỗi A có phải critical single-customer impact không;
-- Xem time window dài hơn nếu population ổn định;
-- Giữ alert cho critical event bất kể sample size;
-- Ghi insufficient sample khi phù hợp.
+- Never rank tenants by raw rate alone;
+- Verify whether Tenant A's error caused critical single-customer harm;
+- Inspect wider windows if populations remain stable;
+- Keep alerts active for critical events regardless of sample size;
+- Label `insufficient sample` where appropriate.
 
-## 28. Ví dụ D — Tổng metric đi ngược các nhóm con
+## 28. Example D — Overall Metric Moves Opposite to Every Subgroup
 
-### 28.1. Quan sát
+### 28.1. Observation
 
-Tỷ lệ thành công tổng giảm dù từng cohort đều cải thiện. Traffic chuyển nhiều hơn sang cohort có độ khó cao.
+Overall success rate drops even as every individual cohort improves. Traffic shifted heavily toward harder cohorts.
 
-### 28.2. Diễn giải đúng
+### 28.2. Proper Interpretation
 
-Kiểm tra cohort composition và tính tỷ lệ theo từng cohort. Đây có thể là Simpson's paradox; tỷ lệ tổng vẫn phản ánh population thực tế nhưng không đủ để so sánh chất lượng có điều kiện.
+Inspect cohort composition and per-cohort rates. This reflects Simpson's paradox; the overall rate still shows total experience across the shifting population, yet cannot compare conditional quality fairly.
 
-### 28.3. Hành động
+### 28.3. Actions
 
-- Báo cáo tổng và phân tầng;
-- So sánh cùng cohort/time window;
-- Nếu chuẩn hóa, công bố trọng số chuẩn hóa;
-- Không thay metric tổng bằng metric đã chuẩn hóa mà không giải thích mục tiêu.
+- Report both aggregate and stratified rates;
+- Compare within matched cohorts/windows;
+- If standardizing, publish standardization weights;
+- Never replace overall metrics with standardized metrics without explaining the purpose.
 
-## 29. Ví dụ E — Service split làm trend theo team sai lệch
+## 29. Example E — Service Split Skews Team Trends
 
-### 29.1. Quan sát
+### 29.1. Observation
 
-Một service được tách thành API và worker. Dashboard mới cho thấy incident của team API giảm mạnh nhưng incident worker tăng.
+One service splits into API and worker components. The new dashboard shows API team incidents plunging while worker incidents climb.
 
-### 29.2. Diễn giải đúng
+### 29.2. Proper Interpretation
 
-Có thể chỉ là thay đổi ownership/hierarchy. Nếu lịch sử chỉ có service-level data, không thể chia chính xác incident cũ cho API và worker.
+This may simply reflect an ownership/hierarchy split. If history holds only parent-service counts, past incidents cannot be split accurately between API and worker.
 
-### 29.3. Hành động
+### 29.3. Actions
 
-- Giữ service ID cũ và mapping effective date;
-- So sánh ở cấp service cha trong kỳ chuyển đổi;
-- Bắt đầu child-level trend từ khi có instrumentation phù hợp;
-- Ghi rõ break in series.
+- Preserve old service IDs and mapping effective dates;
+- Compare at parent service level across the transition;
+- Start child-level trends once dedicated instrumentation exists;
+- Mark the break in series clearly.
 
-## 30. Quy trình điều tra khi metric thay đổi bất thường
+## 30. Investigation Workflow for Unexpected Metric Shifts
 
-1. Xác nhận metric definition, version, numerator, denominator và window.
-2. Kiểm tra data freshness, completeness, coverage và sampling.
-3. So sánh producer/collector/storage/query counts.
-4. Kiểm tra null, missing, stale, late và unmapped dimensions.
-5. Kiểm tra taxonomy, hierarchy, ownership và filter changes.
-6. So sánh cohort composition và denominator.
-7. Đánh giá sample size và uncertainty.
-8. Tính lại aggregation từ numerator/denominator gốc nếu có thể.
-9. Đối chiếu nguồn độc lập và business outcomes.
-10. Ghi kết luận, giới hạn, owner và next review.
+1. Confirm metric definition, version, numerator, denominator, and window.
+2. Check data freshness, completeness, coverage, and sampling.
+3. Compare producer/collector/storage/query counts.
+4. Check for null, missing, stale, late, and unmapped dimensions.
+5. Check taxonomy, hierarchy, ownership, and filter changes.
+6. Compare cohort composition and denominators.
+7. Assess sample size and uncertainty.
+8. Recompute aggregations from raw numerators/denominators if possible.
+9. Cross-check independent sources and business outcomes.
+10. Document conclusions, limits, owners, and next review.
 
 ~~~mermaid
 flowchart TD
@@ -746,98 +746,98 @@ flowchart TD
     I --> J
 ~~~
 
-## 31. Nguyên tắc cảnh báo và SLO
+## 31. Alerting and SLO Principles
 
-Data quality là một phần của khả năng đo SLO.
+Data quality is foundational to measuring SLOs.
 
-### 31.1. Không đánh giá SLO khi dữ liệu thiếu mà không ghi chú
+### 31.1. Never Evaluate SLOs Silently on Missing Data
 
-Nếu denominator hoặc numerator không đầy đủ, SLI có thể không đại diện. Đánh dấu data quality issue và xử lý theo policy của SLO owner.
+When denominators or numerators are incomplete, SLIs fail to represent service health. Flag data quality issues and apply the SLO owner's missing-data policy.
 
-### 31.2. Dùng alert riêng cho telemetry health
+### 31.2. Maintain Dedicated Telemetry-Health Alerts
 
-Theo dõi exporter heartbeat, ingest lag, dropped samples, missing partitions và query errors. Một alert báo dữ liệu không đáng tin cần được phân biệt với alert báo service lỗi.
+Monitor exporter heartbeats, ingest lag, dropped samples, missing partitions, and query errors. Separate "data unreliable" alerts from "service broken" alerts.
 
-### 31.3. Alert rate cần sample guard
+### 31.3. Guard Rate Alerts by Sample Size
 
-Với tỷ lệ dựa trên traffic thấp, có thể yêu cầu minimum event count hoặc duration để tránh noise. Nhưng không áp guard cho các event critical có impact lớn.
+For low-traffic rates, require minimum event counts or durations to prevent noise—while never gating critical high-impact events behind volume minimums.
 
-### 31.4. Không để telemetry failure làm burn rate về zero
+### 31.4. Never Let Telemetry Outages Zero Out Burn Rate
 
-Nếu dữ liệu ngừng đến, hệ thống đánh giá SLO phải biểu diễn unknown/unavailable hoặc áp dụng policy dự phòng đã thống nhất, không mặc định coi không có lỗi.
+When data stops arriving, SLO evaluators must surface `unknown`/`unavailable` or apply agreed fallback policies—never default to zero errors.
 
-## 32. Governance và ownership
+## 32. Governance and Ownership
 
-| Thành phần | Owner thường gặp |
+| Component | Typical Owner |
 | --- | --- |
-| Metric definition và SLI | Service/SLO owner |
-| Instrumentation và exporter | Service/platform team |
+| Metric definitions and SLIs | Service/SLO owner |
+| Instrumentation and exporters | Service/platform team |
 | Telemetry pipeline | Observability/platform team |
 | Taxonomy/hierarchy | Architecture/service catalog owner |
 | Severity policy | Incident management owner |
-| Dashboard/query | Metric consumer và observability owner |
-| Data quality alert | Telemetry pipeline owner |
-| Historical restatement | Metric owner cùng data owner |
+| Dashboards/queries | Metric consumer and observability owner |
+| Data quality alerts | Telemetry pipeline owner |
+| Historical restatements | Metric owner with data owner |
 
-### 32.1. Thay đổi cần review
+### 32.1. Changes Require Review
 
-Metric formula, label, sampling, hierarchy, retention, query filter và ownership mapping đều có thể làm đứt chuỗi so sánh. Thay đổi cần version, effective time, owner và annotation.
+Altering formulas, labels, sampling, hierarchies, retention, query filters, or ownership mappings breaks trend comparability. Every change requires versioning, effective timestamps, owners, and annotations.
 
-### 32.2. Không để dashboard tự định nghĩa metric
+### 32.2. Never Let Dashboards Redefine Metrics Ad Hoc
 
-Định nghĩa chuẩn nên được quản lý tập trung hoặc version hóa trong code/config có review. Nhiều dashboard tự viết cùng metric dễ tạo ra các phiên bản không thống nhất.
+Manage canonical definitions centrally or in version-controlled code/config with review. Individual dashboards writing custom variants of the same metric spawn conflicting numbers.
 
-## 33. Tabletop: metric có vẻ cải thiện nhưng dữ liệu không đáng tin
+## 33. Tabletop: Metric Looks Better While Data Is Unreliable
 
-### 33.1. Kịch bản 40 phút
+### 33.1. 40-Minute Scenario
 
-| Mốc | Inject | Kỳ vọng |
+| Mark | Inject | Expected Response |
 | --- | --- | --- |
-| 00:00 | Error rate giảm 70% | Kiểm tra numerator/denominator |
-| 00:05 | Collector region có traffic cao mất heartbeat | Đánh dấu partial/missing |
-| 00:10 | Một nhóm endpoint được đổi tên | Kiểm tra hierarchy version |
-| 00:15 | Cohort chỉ có 8 request | Báo count và small-sample caveat |
-| 00:20 | Tỷ lệ tổng đi ngược từng cohort | Kiểm tra composition/Simpson's paradox |
-| 00:25 | Severity taxonomy vừa đổi | Đánh dấu break in series/crosswalk |
-| 00:30 | Late events đến sau khi bucket đóng | Kiểm tra watermark và restatement |
-| 00:35 | Quản lý yêu cầu xếp hạng team | Nêu giới hạn comparability và risk adjustment |
+| 00:00 | Error rate drops 70% | Inspect numerator/denominator |
+| 00:05 | High-traffic region collector loses heartbeat | Flag `partial`/`missing` |
+| 00:10 | An endpoint group was renamed | Check hierarchy version |
+| 00:15 | Cohort has only 8 requests | Report raw count and small-sample caveat |
+| 00:20 | Overall rate reverses every subgroup trend | Check composition / Simpson's paradox |
+| 00:25 | Severity taxonomy just changed | Mark break in series / crosswalk |
+| 00:30 | Late events arrive after bucket closed | Check watermarks and restatement rules |
+| 00:35 | Manager demands team rankings | State comparability limits and risk adjustments |
 
-### 33.2. Tiêu chí PASS
+### 33.2. PASS Criteria
 
-- Phân biệt zero với missing/stale;
-- Đánh giá completeness, freshness và coverage;
-- Nêu numerator/denominator và unit;
-- Nhận diện taxonomy/hierarchy change;
-- Không so sánh series không tương thích;
-- Báo count và uncertainty cho sample nhỏ;
-- Dùng pooled rate có trọng số đúng;
-- Ghi rõ điều gì chưa thể kết luận.
+- Distinguishes zero from missing/stale;
+- Assesses completeness, freshness, and coverage;
+- States numerator/denominator and units;
+- Catches taxonomy/hierarchy changes;
+- Refuses comparing incompatible series;
+- Reports counts and uncertainty on small samples;
+- Applies properly weighted pooled rates;
+- Explicitly documents what remains inconclusive.
 
-## 34. Checklist nghiệm thu diễn giải metric
+## 34. Acceptance Checklist for Metric Interpretation
 
-- [ ] Metric có definition/version và mục đích rõ.
-- [ ] Unit of observation, numerator, denominator và time window được nêu.
-- [ ] Zero, missing, stale, partial, suppressed và not applicable được phân biệt.
-- [ ] Completeness, freshness và coverage được theo dõi.
-- [ ] Sampling policy và sample population được ghi nhận.
-- [ ] Event time và ingest time được phân biệt.
-- [ ] Không thay missing bằng zero.
-- [ ] Denominator nhất quán giữa các kỳ và cohort.
-- [ ] Rate tổng được tính từ tổng numerator/tổng denominator khi phù hợp.
-- [ ] Không dùng average-of-averages cho tỷ lệ có trọng số khác nhau.
-- [ ] Cohort composition được kiểm tra khi tổng và nhóm con đi ngược nhau.
-- [ ] Taxonomy/hierarchy/ownership mapping có version và effective time.
-- [ ] Split/merge lịch sử chỉ được restate khi raw data cho phép.
-- [ ] Unknown/unmapped bucket không bị âm thầm loại bỏ.
-- [ ] Severity reclassification được phân biệt với taxonomy change.
-- [ ] Sample size và uncertainty được trình bày cùng rate.
-- [ ] Percentage point được phân biệt với relative percent change.
-- [ ] Minimum sample threshold không che giấu critical events.
-- [ ] Rare-event metrics có exposure denominator phù hợp.
-- [ ] Timezone, window, watermark và late-arrival policy rõ.
-- [ ] Dashboard có data quality panel và annotations.
-- [ ] SLO/alert không coi telemetry missing là healthy hoặc zero burn.
-- [ ] Có owner và quy trình review metric/taxonomy changes.
-- [ ] Kết luận nêu rõ facts, unknowns và điều không thể suy ra.
+- [ ] Metric has a clear definition/version and purpose.
+- [ ] Unit of observation, numerator, denominator, and time window are stated.
+- [ ] Zero, missing, stale, partial, suppressed, and not applicable are separated.
+- [ ] Completeness, freshness, and coverage are tracked.
+- [ ] Sampling policy and sampled population are documented.
+- [ ] Event time and ingest time are kept distinct.
+- [ ] Missing data is never replaced with zero.
+- [ ] Denominators are consistent across periods and cohorts.
+- [ ] Pooled rates sum numerators over summed denominators when appropriate.
+- [ ] Average-of-averages is avoided for differently weighted rates.
+- [ ] Cohort composition is checked when totals contradict subgroups.
+- [ ] Taxonomy/hierarchy/ownership mappings carry versions and effective times.
+- [ ] Historical splits/merges are restated only when raw data supports them.
+- [ ] Unknown/unmapped buckets are never silently dropped.
+- [ ] Severity reclassification is separated from taxonomy changes.
+- [ ] Sample sizes and uncertainty accompany rates.
+- [ ] Percentage points are distinguished from relative percent changes.
+- [ ] Minimum sample thresholds do not conceal critical events.
+- [ ] Rare-event metrics use proper exposure denominators.
+- [ ] Timezones, windows, watermarks, and late-arrival policies are clear.
+- [ ] Dashboards include data-quality panels and annotations.
+- [ ] SLOs/alerts never treat missing telemetry as healthy or zero burn.
+- [ ] Owners and review workflows exist for metric/taxonomy changes.
+- [ ] Conclusions state facts, unknowns, and what cannot be inferred.
 
-**Ghi nhớ:** Trước khi diễn giải một metric, hãy kiểm tra dữ liệu có đầy đủ, mới và đại diện không; numerator/denominator có cùng định nghĩa không; hierarchy có thay đổi không; và sample có đủ lớn không. Missing không phải zero. Tỷ lệ tổng cần trọng số theo denominator. Thay đổi taxonomy có thể tạo điểm gãy chuỗi. Sample nhỏ cần đi kèm count và độ bất định. Khi dữ liệu không đủ để kết luận, hãy ghi rõ giới hạn và điều tra nguồn đo trước khi thay đổi quyết định vận hành.
+**Key Takeaways:** Before interpreting any metric, verify whether data is complete, fresh, and representative; whether numerator and denominator share matching definitions; whether hierarchies changed; and whether sample sizes suffice. Missing is not zero. Pooled rates require weighting by denominator. Taxonomy shifts fracture trends. Small samples require counts and uncertainty bounds. Whenever data cannot support a conclusion, state the limits plainly and investigate measurement sources before changing operational decisions.

@@ -1,16 +1,16 @@
-# Đa ngôn ngữ, Accept-Language và Content-Language
+# Multilingual Support, Accept-Language, and Content-Language
 
-Một resource có thể giữ nguyên định danh và dữ liệu nghiệp vụ nhưng có nhiều cách biểu diễn bằng ngôn ngữ khác nhau. Chẳng hạn, `GET /products/42` vẫn truy cập sản phẩm `42`, dù tên và mô tả được trình bày bằng tiếng Việt hay tiếng Anh.
+A resource can keep the same identifier and business data while having multiple natural-language representations. For example, `GET /products/42` still accesses product `42` whether its name and description are presented in Vietnamese or English.
 
-Trong chương **Biểu diễn dữ liệu** của module **INTEGRATION_API_REST**, bài học này tập trung vào hợp đồng ngôn ngữ giữa client và server: client nêu ưu tiên, server chọn một biểu diễn đang có, rồi thông báo ngôn ngữ thực tế của kết quả. Thiết kế cần giữ dữ liệu dễ tích hợp, cache đúng biến thể và xử lý rõ trường hợp không có bản dịch phù hợp.
+In the **Data Representations** chapter of the `INTEGRATION_API_REST` module, this lesson focuses on the language contract between client and server: the client states preferences, the server picks an available representation, and then announces the actual language of the result. The design must keep data integration-friendly, cache variants properly, and handle cases with no matching translation cleanly.
 
-Sau bài học, người học có thể đọc các header ngôn ngữ, thiết kế chính sách lựa chọn và fallback, triển khai một ví dụ Java/Spring, đồng thời xác định các tình huống cần kiểm thử ở tầng HTTP.
+After this lesson, learners will be able to interpret language headers, design selection and fallback policies, implement a Java/Spring example, and identify scenarios to test at the HTTP layer.
 
-## 1. Resource và bản dịch là hai khái niệm khác nhau
+## 1. Resource and translation are two distinct concepts
 
-Xét API danh mục công khai có sản phẩm `42`. ID, trạng thái kinh doanh và giá của sản phẩm không phụ thuộc ngôn ngữ; tên và mô tả có thể được dịch.
+Consider a public catalog API with product `42`. The product's ID, commercial status, and price do not depend on language; its name and description can be translated.
 
-| Thành phần | Bản tiếng Việt | Bản tiếng Anh |
+| Component | Vietnamese version | English version |
 | --- | --- | --- |
 | URI | `/products/42` | `/products/42` |
 | `id` | `"42"` | `"42"` |
@@ -20,21 +20,21 @@ Xét API danh mục công khai có sản phẩm `42`. ID, trạng thái kinh doa
 | `price` | `129000.00` | `129000.00` |
 | `currency` | `VND` | `VND` |
 
-Tên field JSON và mã trạng thái nghiệp vụ giữ ổn định để client xử lý bằng máy. Nhãn hiển thị có thể đổi theo ngôn ngữ. Không dịch `ACTIVE` thành một mã khác chỉ vì client yêu cầu tiếng Việt.
+Keep JSON field names and business status codes stable for machine processing. Display labels can vary by language. Never translate `ACTIVE` into another code simply because the client requested Vietnamese.
 
-Ngôn ngữ cũng không tự quyết định tiền tệ, múi giờ hay thị trường. Một người đọc tiếng Anh vẫn có thể mua hàng bằng VND tại Việt Nam. Nếu API cần những chiều dữ liệu đó, hãy mô hình hóa và xác thực chúng riêng.
+Language also does not determine currency, timezone, or market. An English reader can still purchase in VND in Vietnam. If the API needs those dimensions, model and validate them separately.
 
-## 2. Phân biệt các header
+## 2. Distinguishing the headers
 
-| Header | Vai trò |
+| Header | Role |
 | --- | --- |
-| `Accept` | Client muốn kiểu biểu diễn nào, chẳng hạn JSON |
-| `Accept-Language` | Client ưu tiên ngôn ngữ tự nhiên nào cho response |
-| `Content-Type` | Mô tả định dạng nội dung của message đang gửi |
-| `Content-Language` | Mô tả ngôn ngữ của đối tượng đọc mà nội dung hướng tới |
-| `Vary` | Cho biết những header request ảnh hưởng đến lựa chọn biểu diễn, phục vụ cache |
+| `Accept` | Which representation format the client wants, such as JSON |
+| `Accept-Language` | Which natural languages the client prefers for the response |
+| `Content-Type` | Describes the content format of the message being sent |
+| `Content-Language` | Describes the intended audience language of the content |
+| `Vary` | Lists request headers affecting representation selection, for caching |
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -62,133 +62,133 @@ Cache-Control: public, max-age=60
 }
 ```
 
-`Content-Language: vi` phản ánh kết quả tiếng Việt đang trả về. Server không sao chép nguyên danh sách `vi-VN, vi;q=0.9, en;q=0.6` vào header này. Tham khảo định nghĩa [Accept-Language](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.4) và [Content-Language trong RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.5).
+`Content-Language: vi` reflects the Vietnamese result being returned. The server does not copy the raw list `vi-VN, vi;q=0.9, en;q=0.6` into this header. See definitions of [Accept-Language](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.4) and [Content-Language in RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.5).
 
-### 2.1. Language tag và language range
+### 2.1. Language tags and language ranges
 
-Các dạng thường gặp:
+Common values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `vi` | Tiếng Việt |
-| `vi-VN` | Tiếng Việt với biến thể vùng Việt Nam |
-| `en` | Tiếng Anh |
-| `en-GB` | Tiếng Anh với biến thể vùng Vương quốc Anh |
-| `zh-Hans` | Tiếng Trung dùng chữ giản thể |
-| `zh-Hant` | Tiếng Trung dùng chữ phồn thể |
+| `vi` | Vietnamese |
+| `vi-VN` | Vietnamese with Vietnam region subtag |
+| `en` | English |
+| `en-GB` | English with United Kingdom region subtag |
+| `zh-Hans` | Chinese written in Simplified script |
+| `zh-Hant` | Chinese written in Traditional script |
 
-Language tag dùng dấu gạch nối. `vi_VN` là dạng có thể gặp trong cấu hình hoặc biểu diễn nội bộ của một số thư viện, không phải cách viết tag nên xuất ra HTTP. So khớp tag không phân biệt hoa thường; cách viết như `vi-VN`, `en-GB`, `zh-Hant` giúp người đọc dễ nhận diện thành phần. Cấu trúc tag được mô tả trong [RFC 5646](https://www.rfc-editor.org/rfc/rfc5646.html).
+Language tags use hyphens. `vi_VN` can appear in configuration or internal formats of some libraries, not as the tag format to emit over HTTP. Tag matching is case-insensitive; casing like `vi-VN`, `en-GB`, `zh-Hant` helps human readers recognize subtags. Tag structure is defined in [RFC 5646](https://www.rfc-editor.org/rfc/rfc5646.html).
 
-`Accept-Language` chứa **language range**, trong đó có thể có `*`. `Content-Language` chứa **language tag**; không đưa `*` hoặc trọng số `q` vào đây.
+`Accept-Language` holds **language ranges**, which may include `*`. `Content-Language` holds **language tags**; never place `*` or `q` weights here.
 
-## 3. Đọc Accept-Language theo mức ưu tiên
+## 3. Reading Accept-Language by preference weight
 
 ```http
 Accept-Language: vi-VN, vi;q=0.9, en;q=0.6, *;q=0.1
 ```
 
-Cách diễn giải:
+Interpretation:
 
-1. Ưu tiên `vi-VN`, với trọng số mặc định là `1`.
-2. Tiếp theo là `vi`, trọng số `0.9`.
-3. Tiếp theo là `en`, trọng số `0.6`.
-4. Chấp nhận lựa chọn khác qua `*`, nhưng ở mức ưu tiên thấp.
+1. Prefer `vi-VN`, with default weight `1`.
+2. Next is `vi`, weight `0.9`.
+3. Next is `en`, weight `0.6`.
+4. Accept any other choice via `*`, at low priority.
 
-Trọng số `q` nằm trong khoảng từ `0` đến `1`, có tối đa ba chữ số sau dấu thập phân. `q=0` biểu thị không chấp nhận lựa chọn tương ứng. Với các giá trị có cùng trọng số, client không nên mặc nhiên trông cậy rằng mọi server đều ưu tiên theo thứ tự xuất hiện. Xem [RFC 9110, Quality Values](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.4.2).
+Quality values `q` range from `0` to `1`, with up to three decimal places. `q=0` indicates that the corresponding option is unacceptable. For items sharing equal weights, clients should not rely on every server prioritizing by appearance order. See [RFC 9110, Quality Values](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.4.2).
 
-Ví dụ:
+Example:
 
 ```http
 Accept-Language: en;q=1, vi;q=0
 ```
 
-Nếu API tuyên bố tôn trọng lựa chọn ngôn ngữ, server không nên trả tiếng Việt như một fallback tùy tiện. Việc loại bỏ các mục `q=0` rồi quên chúng là lỗi thiết kế: danh sách còn lại không thể hiện đầy đủ lựa chọn client đã từ chối.
+If the API claims to honor language preferences, the server should not return Vietnamese as an arbitrary fallback. Dropping `q=0` entries and forgetting them is a design bug: the remaining list no longer captures what the client explicitly rejected.
 
-Wildcard không phải lệnh dịch tự động. Nó chỉ tham gia lựa chọn giữa những bản ngôn ngữ server thực sự có.
+A wildcard is not an automatic translation command. It only selects among languages the server actually provides.
 
-## 4. Công bố chính sách lựa chọn và fallback
+## 4. Publishing selection and fallback policies
 
-Header chỉ là đầu vào. API còn cần quyết định tập ngôn ngữ hỗ trợ, cách so khớp và hành vi khi không tìm thấy kết quả.
+Headers are only inputs. The API must also decide supported languages, matching rules, and behavior when no match is found.
 
-Ví dụ xuyên suốt bài dùng hợp đồng sau:
+The running example throughout this lesson uses the following contract:
 
-- Resource có hai bản dịch đầy đủ: `vi` và `en`.
-- Không có ưu tiên ngôn ngữ thì chọn `vi`.
-- Với ưu tiên hợp lệ có trọng số dương, dùng lookup để tìm một bản đang có; chẳng hạn `en-GB` có thể dẫn tới bản `en`.
-- Mục ngôn ngữ có `q=0` được dùng để loại lựa chọn bị cấm. `*;q=0` không tự phủ nhận một mục cụ thể có trọng số dương như `en;q=1`.
-- Wildcard có trọng số dương chọn một bản còn được phép; thứ tự lựa chọn của server là `vi`, rồi `en`.
-- Nếu header hợp lệ nhưng không chọn được bản nào, trả `406 Not Acceptable`.
-- Header sai cú pháp được xử lý bằng `400 Bad Request` theo quy ước của ví dụ.
+- The resource has two complete translations: `vi` and `en`.
+- When no language preference is given, choose `vi`.
+- For valid positive-weight preferences, use lookup to find an available version; for instance, `en-GB` can resolve to `en`.
+- Entries with `q=0` exclude forbidden choices. `*;q=0` does not override a more specific positive-weight entry like `en;q=1`.
+- A wildcard with positive weight picks an allowed available version; server selection order is `vi`, then `en`.
+- If the header is valid yet no version can be selected, return `406 Not Acceptable`.
+- Syntactically invalid headers are handled with `400 Bad Request` under the example's convention.
 
-Đây là **chính sách của API minh họa**, không phải yêu cầu mọi REST API phải trả `406` khi thiếu bản dịch. HTTP cho phép server bỏ qua một ưu tiên thương lượng để cung cấp biểu diễn mặc định; quyết định đó phải được nêu rõ cho người tích hợp. Tham khảo [RFC 9110, Content Negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.4.1).
+This is the **illustrative API's policy**, not a requirement that every REST API return `406` when a translation is missing. HTTP allows servers to ignore negotiation preferences and serve a default representation; that decision must be clearly communicated to integrators. See [RFC 9110, Content Negotiation](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.4.1).
 
-### 4.1. Lookup khác filtering
+### 4.1. Lookup differs from filtering
 
-Filtering tìm tập tag phù hợp với một range; lookup chọn một tag bằng cách tìm từ lựa chọn cụ thể về tổng quát. Vì vậy, không nên dùng phép so sánh chuỗi bằng tuyệt đối rồi kết luận `en-GB` hoàn toàn không liên quan đến `en`.
+Filtering finds all tags matching a range; lookup selects a single tag by falling back from specific to general. Therefore, do not use exact string equality and conclude `en-GB` is completely unrelated to `en`.
 
-Ngược lại, không phải mọi ngôn ngữ cùng vùng đều thay thế được nhau. `zh-Hant` và `zh-Hans` còn khác hệ chữ; tự ý bỏ tất cả thành phần ngoài mã ngôn ngữ có thể làm mất ý nghĩa sản phẩm cần bảo toàn. Các cơ chế so khớp và hành vi mặc định được mô tả trong [RFC 4647](https://www.rfc-editor.org/rfc/rfc4647.html#section-3).
+Conversely, not all variants sharing a base language are interchangeable. `zh-Hant` and `zh-Hans` differ in script; blindly stripping everything past the language code can destroy product meaning that must be preserved. Matching mechanisms and defaults are described in [RFC 4647](https://www.rfc-editor.org/rfc/rfc4647.html#section-3).
 
-### 4.2. Bảng hành vi của API minh họa
+### 4.2. Behavior table for the illustrative API
 
-| Accept-Language | Kết quả | Lý do |
+| Accept-Language | Outcome | Reason |
 | --- | --- | --- |
-| Không gửi | `200`, `Content-Language: vi` | Mặc định được công bố |
-| `en` | `200`, `Content-Language: en` | Có bản phù hợp |
-| `en-GB, vi;q=0.5` | `200`, `Content-Language: en` | Lookup `en-GB` về `en` |
-| `fr, en;q=0.8` | `200`, `Content-Language: en` | Xét tiếp ưu tiên sau `fr` |
-| `fr` | `406` | Không có bản được yêu cầu và API chọn chính sách nghiêm |
-| `vi;q=0, en;q=1` | `200`, `Content-Language: en` | Tiếng Việt bị loại |
-| `vi;q=0, *;q=0.5` | `200`, `Content-Language: en` | Wildcard chọn bản còn được phép |
-| `*;q=0, en;q=1` | `200`, `Content-Language: en` | Có yêu cầu cụ thể được chấp nhận |
-| `vi;q=0, en;q=0` | `406` | Không còn bản hợp lệ |
-| `*;q=0` | `406` | Không có ưu tiên dương nào để chọn |
-| `en;q=1.5` | `400` | Trọng số ngoài phạm vi |
-| `vi_VN` | `400` | Sai cú pháp range của ví dụ |
+| Omitted | `200`, `Content-Language: vi` | Published default |
+| `en` | `200`, `Content-Language: en` | Matching translation exists |
+| `en-GB, vi;q=0.5` | `200`, `Content-Language: en` | Lookup maps `en-GB` to `en` |
+| `fr, en;q=0.8` | `200`, `Content-Language: en` | Proceeds to next preference after `fr` |
+| `fr` | `406` | Requested translation unavailable under strict API policy |
+| `vi;q=0, en;q=1` | `200`, `Content-Language: en` | Vietnamese is excluded |
+| `vi;q=0, *;q=0.5` | `200`, `Content-Language: en` | Wildcard selects remaining permitted version |
+| `*;q=0, en;q=1` | `200`, `Content-Language: en` | Explicit acceptable preference present |
+| `vi;q=0, en;q=0` | `406` | No valid translation remains |
+| `*;q=0` | `406` | No positive preference to select |
+| `en;q=1.5` | `400` | Quality weight out of range |
+| `vi_VN` | `400` | Invalid range syntax in this example |
 
-Mặc định chỉ được áp dụng ở đúng nhánh hợp đồng cho phép. Nó không phải lối thoát luôn trả tiếng Việt sau mọi thất bại.
+The default applies only in the exact contract branch permitting it. It is not an escape hatch to always return Vietnamese after any failure.
 
-### 4.3. Chọn từ các bản thực sự tồn tại
+### 4.3. Select from versions that actually exist
 
-Danh sách ngôn ngữ của toàn hệ thống chưa đủ để chọn bản dịch cho từng resource. Nếu hệ thống hỗ trợ `vi`, `en` nhưng sản phẩm `99` chỉ có bản `en`, bộ chọn cần nhận tập khả dụng của sản phẩm đó.
+The system's global supported-language list is not enough when picking a translation for a specific resource. If the system supports `vi` and `en` yet product `99` has only `en`, the selector must receive that product's available set.
 
-Có hai thiết kế phổ biến:
+Two common designs exist:
 
-- **Chọn trọn biểu diễn:** chỉ chọn một ngôn ngữ khi các trường bắt buộc đã có bản dịch đầy đủ. Cách này dễ giải thích và cache.
-- **Fallback theo trường:** tên dùng tiếng Việt nhưng mô tả tạm dùng tiếng Anh. Cách này cần hợp đồng chỉ rõ trường nào có thể fallback và cách client nhận biết.
+- **Whole-representation selection:** select a language only when required fields have complete translations. This is easy to explain and cache.
+- **Per-field fallback:** name appears in Vietnamese while description temporarily falls back to English. This requires a contract detailing which fields can fall back and how clients detect it.
 
-Bài học chọn trọn biểu diễn. Không gắn `Content-Language: vi` chỉ vì client yêu cầu tiếng Việt khi nội dung hướng tới họ thực tế vẫn là bản tiếng Anh.
+This lesson chooses whole-representation selection. Never set `Content-Language: vi` merely because the client requested Vietnamese when the returned content is actually English.
 
-## 5. Content-Language mô tả nội dung đã được chọn
+## 5. Content-Language describes the selected content
 
-### 5.1. Header không thực hiện việc dịch
+### 5.1. The header does not perform translation
 
-Đặt `Content-Language: en` không làm body tiếng Việt trở thành tiếng Anh. Header phải được tạo sau khi biết nội dung thực tế.
+Setting `Content-Language: en` does not turn a Vietnamese body into English. The header must be populated after knowing the actual content.
 
-Một quy trình dễ kiểm soát:
+A controllable workflow:
 
 ```text
 Request
-  -> đọc và kiểm tra ưu tiên ngôn ngữ
-  -> tìm các bản dịch khả dụng của resource
-  -> chọn ngôn ngữ theo hợp đồng
-  -> dựng DTO từ bản dịch được chọn
-  -> gắn Content-Language tương ứng
-  -> trả response và metadata cache
+  -> read and validate language preferences
+  -> find available translations for the resource
+  -> select language per contract
+  -> build DTO from selected translation
+  -> attach matching Content-Language
+  -> return response and cache metadata
 ```
 
-DTO và header nên nhận cùng một kết quả lựa chọn. Nếu controller dùng một locale để lấy dữ liệu còn interceptor tự đọc lại header để gắn nhãn, hai phần dễ bất đồng khi có fallback.
+DTO and header should receive the same selection result. If a controller uses one locale to fetch data while an interceptor re-reads the header to attach labels, the two parts easily diverge during fallback.
 
-### 5.2. Nội dung hướng tới nhiều nhóm ngôn ngữ
+### 5.2. Content targeting multiple language audiences
 
-Một tài liệu chủ đích phục vụ đồng thời người đọc tiếng Việt và tiếng Anh có thể có:
+A document intentionally serving both Vietnamese and English readers simultaneously may carry:
 
 ```http
 Content-Language: vi, en
 ```
 
-Đây là mô tả đối tượng đọc của **một** nội dung đa ngôn ngữ. Việc có tên riêng hoặc một câu trích tiếng Anh trong tài liệu tiếng Việt không tự động đòi hỏi thêm `en`; hãy dựa vào đối tượng đọc mà nội dung hướng tới. Xem [RFC 9110, Content-Language](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.5).
+This describes the target audience of **one** multilingual payload. Including proper nouns or a single English quote in a Vietnamese document does not automatically require adding `en`; base the tag on the intended readership. See [RFC 9110, Content-Language](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.5).
 
-Nếu API quản trị trả nhiều bản dịch riêng biệt, có thể ghi tag ngay trong từng mục:
+If an administrative API returns multiple distinct translations together, tag each entry inline:
 
 ```json
 {
@@ -200,13 +200,13 @@ Nếu API quản trị trả nhiều bản dịch riêng biệt, có thể ghi t
 }
 ```
 
-Đây là hợp đồng khác với endpoint danh mục chỉ trả một bản dịch được chọn.
+This is a different contract from a catalog endpoint returning a single selected translation.
 
-## 6. Header ngôn ngữ trong request có body
+## 6. Language headers in requests with bodies
 
-`Accept-Language` nêu ưu tiên cho response, không mô tả ngôn ngữ của dữ liệu client đang gửi.
+`Accept-Language` states preferences for the response; it does not describe the language of data the client is sending.
 
-Ví dụ đăng một đánh giá tiếng Việt nhưng muốn đọc phản hồi tiếng Anh:
+Example of posting a Vietnamese review while wanting an English response:
 
 ```http
 POST /products/42/reviews HTTP/1.1
@@ -221,20 +221,20 @@ Accept-Language: en
 }
 ```
 
-Hai giá trị khác nhau hoàn toàn hợp lý. API có thể lưu ngôn ngữ đánh giá là `vi`, rồi trả thông báo xác nhận bằng `en`. Client không thể thay nội dung bình luận đã lưu chỉ bằng cách gửi `Accept-Language` khác trong lần đọc sau.
+Two different values make complete sense. The API can store the review's language as `vi` and return a confirmation message in `en`. Clients cannot alter the stored comment text simply by sending a different `Accept-Language` on a subsequent read.
 
-Khi body chứa nhiều trường thuộc nhiều ngôn ngữ, cần metadata theo trường hoặc theo mục nếu nghiệp vụ cần biết chính xác. Header chung không thay thế được mô hình dữ liệu này.
+When a body contains multiple fields in different languages, model per-field or per-item metadata if the domain must track each precisely. A single message-level header cannot replace that data model.
 
-## 7. Minh họa lựa chọn ngôn ngữ bằng Java 17
+## 7. Illustrating language selection in Java 17
 
-JDK có `Locale.LanguageRange.parse` để đọc danh sách ưu tiên và `Locale.lookupTag` để lookup tag. Cần bổ sung chính sách HTTP của ứng dụng thay vì mặc nhiên dùng kết quả `null` làm lý do trả ngôn ngữ mặc định. Xem tài liệu [LanguageRange](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.LanguageRange.html) và [Locale.lookupTag](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html#lookupTag(java.util.List,java.util.Collection)).
+The JDK provides `Locale.LanguageRange.parse` to parse preference lists and `Locale.lookupTag` for tag lookup. You must layer the application's HTTP policy on top rather than treating a `null` result as a reason to return the default language automatically. See [LanguageRange](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.LanguageRange.html) and [Locale.lookupTag](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html#lookupTag(java.util.List,java.util.Collection)).
 
-Lớp dưới đây minh họa đúng tập hỗ trợ **hai tag tổng quát `vi`, `en`**, với giả định cả hai bản dịch đều có. Các giới hạn kích thước và cách xử lý mục lặp là quy ước của ví dụ:
+The class below illustrates supporting **two base tags `vi`, `en`**, assuming both translations exist. Size limits and duplicate handling are conventions of this example:
 
-- Tối đa 1.024 ký tự và 20 phần tử phân tách bằng dấu phẩy.
-- Bỏ qua phần tử rỗng; danh sách không còn phần tử nào được coi như không có ưu tiên.
-- Không nhận range lặp sau khi chuẩn hóa hoa thường.
-- Khi các range có cùng `q`, xếp theo chữ cái để kết quả ổn định trong ví dụ.
+- Maximum 1,024 characters and 20 comma-separated elements.
+- Ignore blank elements; a list with no remaining elements is treated as having no preference.
+- Reject duplicate ranges after case normalization.
+- When ranges share equal `q`, sort alphabetically for deterministic results in this example.
 
 ```java
 import java.util.ArrayList;
@@ -299,7 +299,7 @@ public final class CatalogLanguages {
                 .thenComparing(LanguageRange::getRange)
         ).toList();
 
-        // Loại bản bị cấm trước khi lookup hoặc xét wildcard.
+        // Exclude forbidden versions before lookup or wildcard evaluation.
         List<String> candidates = SUPPORTED.stream().filter(tag ->
             ranges.stream().noneMatch(range ->
                 range.getWeight() == 0
@@ -331,7 +331,7 @@ public final class CatalogLanguages {
 }
 ```
 
-Một số kết quả cần hiểu khi đọc mã:
+Outputs to understand when reading the code:
 
 ```java
 CatalogLanguages.select(null);                  // Optional[vi]
@@ -343,13 +343,13 @@ CatalogLanguages.select("fr");                 // Optional.empty
 CatalogLanguages.select("en;q=1.5");            // IllegalArgumentException
 ```
 
-`Optional.empty()` biểu thị không chọn được bản theo hợp đồng, để tầng HTTP quyết định response `406`. Lỗi cú pháp đi theo nhánh khác; không dùng chung một giá trị để diễn đạt cả hai tình huống.
+`Optional.empty()` indicates no version could be selected per contract, letting the HTTP layer return `406`. Syntax errors follow a separate branch; never overload one return value to express both scenarios.
 
-Phạm vi của lớp được cố ý giới hạn. Nếu thêm các bản `en-US`, `en-GB` hoặc tag có hệ chữ, cần thiết kế và kiểm chứng quy tắc giữa range tổng quát, range cụ thể và các mục loại trừ. Không suy rằng chỉ thêm một tag vào `SUPPORTED` đã tạo ra bộ thương lượng phù hợp cho mọi hệ thống. Khi bản dịch thiếu theo sản phẩm, hãy truyền tập khả dụng vào bộ chọn thay cho danh sách cố định.
+This class's scope is intentionally narrow. If adding regional variants like `en-US`, `en-GB`, or script tags, design and test rules governing general ranges, specific ranges, and exclusions. Do not assume adding another tag to `SUPPORTED` produces a general-purpose negotiator for every system. When translations can be missing per product, pass the product's available set to the selector instead of a static list.
 
-## 8. Trả body và header nhất quán trong Spring MVC
+## 8. Returning consistent body and headers in Spring MVC
 
-Controller dưới đây phục vụ duy nhất sản phẩm `42` để tập trung vào biểu diễn. Danh mục này công khai, có đủ hai bản dịch và không thay đổi theo tài khoản; đó là giả định cho phép dùng `Cache-Control: public`.
+The controller below serves only product `42` to focus on representation. This catalog is public, has both translations, and does not vary by account; that assumption permits `Cache-Control: public`.
 
 ```java
 import java.math.BigDecimal;
@@ -417,39 +417,39 @@ public class ProductController {
 }
 ```
 
-`ResponseEntity` cho phép trả status, header và body trong cùng một kết quả; xem [tài liệu Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html).
+`ResponseEntity` lets you return status, headers, and body together; see [Spring MVC documentation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html).
 
-Lỗi thương lượng ở ví dụ dùng mã ổn định và danh sách tag để client xử lý mà không cần hiểu câu thông báo đã dịch. Khi bổ sung thông điệp cho con người, hãy dùng chính sách ngôn ngữ lỗi có điểm dừng rõ ràng. Bộ xử lý lỗi không được gọi lại bộ thương lượng vừa thất bại theo cách tạo vòng lặp.
+Negotiation errors in the example use stable codes and a tag list so clients can react without parsing translated prose. When adding human-readable messages, define an error-language policy with a clear termination condition. An error handler must never re-invoke the failed negotiation step in a way that causes a loop.
 
-Ở ứng dụng nhiều endpoint, nên đặt việc lựa chọn ngôn ngữ ở thành phần dùng chung và truyền kết quả vào service. Nếu dùng `LocaleResolver`, interceptor hoặc message bundle của Spring, cần đối chiếu hành vi thực tế với hợp đồng, đặc biệt với `q=0`, wildcard và fallback. Locale do framework cung cấp không chứng minh rằng dữ liệu dịch tương ứng chắc chắn tồn tại.
+In multi-endpoint applications, place language selection in a shared component and pass the result to services. When using Spring's `LocaleResolver`, interceptors, or message bundles, check actual behavior against the contract—especially for `q=0`, wildcards, and fallbacks. A framework-resolved locale does not guarantee the corresponding translated data exists.
 
-Không gọi `Locale.setDefault(...)` theo mỗi request. Locale mặc định là trạng thái dùng chung trong JVM; thay đổi theo một người dùng có thể ảnh hưởng request khác. Với xử lý bất đồng bộ, cần truyền lựa chọn ngôn ngữ tường minh hoặc quản lý ngữ cảnh phù hợp với cách thực thi.
+Never call `Locale.setDefault(...)` per request. The default locale is shared JVM state; changing it for one user affects other concurrent requests. For async execution, pass the chosen language explicitly or propagate context appropriately.
 
-## 9. Cache phải nhận diện biến thể ngôn ngữ
+## 9. Caches must identify language variants
 
-Giả sử hai client gọi cùng URI:
+Suppose two clients request the same URI:
 
 ```text
 Client A: GET /products/42, Accept-Language: vi
 Client B: GET /products/42, Accept-Language: en
 ```
 
-Nếu cache chỉ phân biệt URI mà bỏ qua ngôn ngữ, B có thể nhận body tiếng Việt đã được lưu từ A. Trong thiết kế thương lượng qua header, response có thể được cache cần cho biết chiều lựa chọn:
+If a cache keys solely on URI and ignores language, B may receive the Vietnamese body cached from A. Under header negotiation, cacheable responses must declare the selection dimension:
 
 ```http
 Vary: Accept-Language
 ```
 
-Ý nghĩa của header trong việc tái sử dụng response được mô tả tại [RFC 9110, Vary](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.5).
+The role of this header in response reuse is described in [RFC 9110, Vary](https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.5).
 
-Bốn điểm triển khai cần thống nhất:
+Four implementation details to keep consistent:
 
-1. **Đặt header cho cả bản mặc định.** Request không gửi `Accept-Language` vẫn là một tình huống đầu vào của cơ chế lựa chọn.
-2. **Giữ các chiều Vary khác.** Nếu tầng nén đã thêm `Accept-Encoding`, cấu hình cuối cùng cần giữ cả hai, chẳng hạn `Vary: Accept-Language, Accept-Encoding`.
-3. **Kiểm tra cache thực tế.** Origin gửi header chưa đủ nếu CDN được cấu hình bỏ qua header đó hoặc selector trên URI.
-4. **Phân biệt dữ liệu công khai và cá nhân hóa.** Nếu ngôn ngữ lấy từ hồ sơ và body còn phụ thuộc danh tính, riêng `Vary: Accept-Language` không bảo vệ được sự khác nhau giữa tài khoản. Cần chính sách như `private` hoặc `no-store` phù hợp.
+1. **Include the header on the default response too.** A request omitting `Accept-Language` is still an input case to the selection mechanism.
+2. **Preserve other `Vary` dimensions.** If compression adds `Accept-Encoding`, the final response must keep both, e.g. `Vary: Accept-Language, Accept-Encoding`.
+3. **Verify real cache behavior.** Sending the header from the origin is not enough if a CDN is configured to ignore it or key only on URI.
+4. **Separate public data from personalized data.** If language comes from a user profile and the body also depends on identity, `Vary: Accept-Language` alone does not isolate accounts. Use policies like `private` or `no-store` as appropriate.
 
-Các chuỗi header khác nhau có thể dẫn tới cùng bản dịch:
+Different header strings can resolve to the same translation:
 
 ```http
 Accept-Language: vi-VN, vi;q=0.9
@@ -459,11 +459,11 @@ Accept-Language: vi-VN, vi;q=0.9
 Accept-Language: vi
 ```
 
-Cache theo giá trị header thô có thể tạo nhiều mục cho cùng nội dung. Nếu chuẩn hóa tại gateway hoặc CDN, phải dùng cùng chính sách với origin và bảo đảm khóa cache hình thành sau bước lựa chọn phù hợp. Không tự bỏ toàn bộ phần trọng số chỉ để tăng tỷ lệ cache hit.
+Caching by raw header strings can create multiple cache entries for identical content. If normalizing at a gateway or CDN, match the origin's exact selection policy and ensure cache keys form after proper resolution. Do not blindly strip all quality weights just to boost cache hit rates.
 
-### 9.1. ETag thuộc về biểu diễn đã chọn
+### 9.1. ETags belong to the selected representation
 
-Nếu bổ sung ETag, cần phân biệt những bản có body khác nhau. Ví dụ:
+If adding ETags, distinguish variants whose bodies differ. Example:
 
 ```http
 Content-Language: vi
@@ -475,68 +475,68 @@ Content-Language: en
 ETag: "product-42-en-r4"
 ```
 
-Các chuỗi trên minh họa cách định danh; hệ thống phải bảo đảm validator thay đổi phù hợp khi biểu diễn tương ứng thay đổi. Cùng phiên bản dữ liệu sản phẩm chưa đủ nếu bản dịch được cập nhật riêng.
+These strings illustrate identification; the system must ensure validators change whenever the corresponding representation changes. Sharing only the product database row version is insufficient if translations can be updated independently.
 
-Khi nhận `If-None-Match`, hãy chọn đúng biến thể trước rồi so với validator của nó. Không trả `304` chỉ vì client có validator của bản tiếng Anh trong khi request hiện tại cần bản tiếng Việt có nội dung khác. Response `304` cần giữ metadata cache bắt buộc của kết quả tương ứng, gồm `Vary` và ETag khi áp dụng.
+When receiving `If-None-Match`, select the target variant first and then compare against its validator. Never return `304` because the client holds the English validator while the current request asks for Vietnamese with different content. `304` responses must retain required cache metadata of the corresponding result, including `Vary` and ETag when applicable.
 
-Controller ở mục trước chưa triển khai ETag hay `304`; khi bổ sung, cần gắn chúng với cùng kết quả chọn ngôn ngữ.
+The controller in the previous section does not implement ETags or `304`; when adding them, bind them to the same language-selection result.
 
-## 10. Khi nào nên chọn ngôn ngữ qua URI?
+## 10. When should language be selected via URI?
 
-Thương lượng bằng header giữ URI resource gọn:
+Header negotiation keeps resource URIs concise:
 
 ```http
 GET /products/42
 Accept-Language: vi
 ```
 
-Lựa chọn khác là selector tường minh:
+Another option is an explicit selector:
 
 ```http
 GET /products/42?lang=vi
 ```
 
-Hoặc thiết kế một resource bản dịch có thể quản lý độc lập:
+Or modeling translations as independently manageable resources:
 
 ```http
 GET /products/42/translations/vi
 ```
 
-| Cách chọn | Tình huống phù hợp | Điều cần công bố |
+| Selection approach | Suitable scenario | What must be published |
 | --- | --- | --- |
-| Header | Tích hợp muốn giữ một URI sản phẩm | Thuật toán thương lượng, fallback, Vary |
-| Query parameter | Cần chia sẻ đường dẫn với ngôn ngữ được chọn | Tập giá trị hợp lệ, cách tạo cache key |
-| Resource bản dịch | Cần đọc, sửa, phân quyền từng bản dịch | Định danh và vòng đời của bản dịch |
+| Header | Integrations wanting one URI per product | Negotiation algorithm, fallback, `Vary` |
+| Query parameter | Need shareable URLs carrying chosen language | Valid value set, cache key rules |
+| Translation resource | Need reading, editing, and permissions per translation | Translation identifier and lifecycle |
 
-Nếu nhận đồng thời `lang` và `Accept-Language`, phải nêu thứ tự ưu tiên hoặc cách xử lý xung đột. Chẳng hạn, có thể quy định selector trên URI quyết định ngôn ngữ, header chỉ dùng khi selector vắng mặt. Khi đó, không áp dụng máy móc `Vary: Accept-Language` cho mọi response nếu header không tham gia lựa chọn.
+If accepting both `lang` and `Accept-Language`, state precedence or conflict-resolution rules. For instance, you may specify that the URI selector dictates language and the header is consulted only when the selector is absent. In that case, do not attach `Vary: Accept-Language` mechanically if the header did not participate in selection.
 
-Header ngôn ngữ không cấp quyền xem bản dịch. Quyền đọc hoặc chỉnh sửa vẫn phải dựa trên danh tính và chính sách truy cập của resource. Không dùng `vi-VN` làm bằng chứng người gọi thuộc một quốc gia hoặc nhóm người dùng.
+Language headers do not grant permission to view translations. Read or write access must still rely on caller identity and resource access policy. Never treat `vi-VN` as proof that the caller belongs to a specific country or user group.
 
-## 11. Hợp đồng OpenAPI và thông báo lỗi
+## 11. OpenAPI contract and error messages
 
-Trong OpenAPI, có thể mô tả `Accept-Language` là header kiểu chuỗi, kèm ví dụ danh sách có trọng số và phần diễn giải thuật toán. Không giới hạn toàn bộ giá trị header bằng `enum: [vi, en]` nếu API thực sự chấp nhận danh sách range và trọng số: enum đó sẽ phủ nhận những request hợp lệ theo chính hợp đồng.
+In OpenAPI, describe `Accept-Language` as a string header with weighted-list examples and an explanation of the algorithm. Do not constrain the entire header value with `enum: [vi, en]` if the API actually accepts range lists and weights: that enum would reject valid requests under your own contract.
 
-Cần mô tả `Content-Language` ở response thành công và ghi nhận response `400`, `406` nếu chọn chính sách trong bài. Ngôn ngữ tài liệu OpenAPI không bắt buộc trùng ngôn ngữ dữ liệu trả về.
+Document `Content-Language` on success responses and include `400` and `406` responses if adopting this lesson's policy. The language of OpenAPI prose does not have to match the returned data language.
 
-Thông báo lỗi cho con người có thể dịch; mã lỗi cần ổn định:
+Human-facing error messages may be localized; error codes must stay stable:
 
 ```json
 {
   "code": "PRODUCT_NOT_FOUND",
-  "message": "Không tìm thấy sản phẩm.",
+  "message": "Product not found.",
   "traceId": "request-7f2a"
 }
 ```
 
-Client dùng `code` để rẽ nhánh, `message` để hiển thị. Không so sánh câu tiếng Việt hoặc tiếng Anh để quyết định có cần thử lại request.
+Clients branch on `code` and display `message`. Never compare Vietnamese or English sentences to decide whether to retry a request.
 
-Nếu danh sách ngôn ngữ được đưa vào log hoặc số liệu vận hành, nên ưu tiên tag đã chọn và nguyên nhân fallback. Tránh dùng nguyên header không giới hạn làm nhãn thống kê vì nó tạo số lượng giá trị rất lớn. Chỉ ghi ưu tiên chi tiết khi có nhu cầu và chính sách dữ liệu phù hợp.
+When recording language information in logs or operational metrics, prefer the selected tag and fallback reason. Avoid using unbounded raw header strings as metric labels because cardinality grows excessively. Log detailed preferences only when needed and permitted by data policy.
 
-## 12. Các tình huống kiểm thử có giá trị
+## 12. Valuable test scenarios
 
-Bảng ở mục 4 là điểm khởi đầu cho kiểm thử hợp đồng. Cần xác minh cả **body, status và header**; chỉ thấy HTTP `200` chưa chứng minh chọn đúng ngôn ngữ.
+The table in Section 4 is a starting point for contract tests. Verify **body, status, and headers** together; seeing HTTP `200` alone does not prove the right language was selected.
 
-Quan sát thủ công:
+Manual observation:
 
 ```bash
 curl -i "http://localhost:8080/products/42" \
@@ -544,50 +544,50 @@ curl -i "http://localhost:8080/products/42" \
   -H "Accept-Language: en-GB, vi;q=0.5"
 ```
 
-Mong đợi theo hợp đồng minh họa: `200`, `Content-Language: en`, `Vary` có `Accept-Language`, `name` là `Ceramic mug`, `status` vẫn là `ACTIVE`.
+Expected under the illustrative contract: `200`, `Content-Language: en`, `Vary` containing `Accept-Language`, `name` as `Ceramic mug`, `status` still `ACTIVE`.
 
 ```bash
 curl -i "http://localhost:8080/products/42" \
   -H "Accept-Language: vi;q=0, en;q=0"
 ```
 
-Mong đợi: `406`, mã `LANGUAGE_NOT_ACCEPTABLE`, không có body sản phẩm bị gắn nhãn ngôn ngữ tùy tiện.
+Expected: `406`, code `LANGUAGE_NOT_ACCEPTABLE`, no product body arbitrarily labeled with a language.
 
 ```bash
 curl -i "http://localhost:8080/products/42" \
   -H "Accept-Language: en;q=1.5"
 ```
 
-Mong đợi: `400`, mã `INVALID_ACCEPT_LANGUAGE`.
+Expected: `400`, code `INVALID_ACCEPT_LANGUAGE`.
 
-Các lệnh dùng cú pháp Bash; trên PowerShell có thể dùng `curl.exe` và đặt các tham số trên cùng một dòng.
+These commands use Bash syntax; on PowerShell, use `curl.exe` and keep flags on one line.
 
-Ngoài request đơn lẻ, cần chú ý:
+Beyond single requests, verify:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Hai request `vi` và `en` liên tiếp qua cache | Không lẫn body hoặc header giữa hai bản |
-| Request không có header sau request có header | Mặc định đúng, không bị request trước ảnh hưởng |
-| Body giữa các ngôn ngữ | ID, mã trạng thái, kiểu giá và tiền tệ giữ nguyên |
-| Một bản dịch bắt buộc bị thiếu | Đúng chính sách trọn biểu diễn hoặc fallback |
-| Request song song bằng hai ngôn ngữ | Không chia sẻ locale có thể bị thay đổi giữa request |
-| Lỗi nghiệp vụ sau khi chọn ngôn ngữ | Mã lỗi ổn định, câu hiển thị đúng chính sách |
-| Validator `en` được gửi khi yêu cầu `vi` | Không trả `304` nhầm khi body được chọn khác |
-| Header quá dài hoặc có quá nhiều mục | Từ chối có kiểm soát, không phản chiếu nguyên header vào lỗi |
+| Sequential `vi` and `en` requests through a cache | Bodies and headers do not mix across variants |
+| Request without header after a request with header | Default applies cleanly, unaffected by prior request |
+| Bodies across languages | ID, status codes, price type, and currency remain unchanged |
+| A required translation is missing | Follows whole-representation or fallback policy |
+| Concurrent requests in two languages | No shared mutable locale across requests |
+| Business error after language selection | Stable error code, localized message matches policy |
+| `en` validator sent when requesting `vi` | Does not erroneously return `304` when selected body differs |
+| Overlong header or too many items | Controlled rejection without reflecting the raw header into errors |
 
-Đây là mục tiêu kiểm thử cho người triển khai, không phải khẳng định các đoạn mã minh họa đã được chạy trong một dự án Spring hoàn chỉnh.
+These are test targets for implementers, not a claim that the illustrative snippets were executed inside a complete Spring project.
 
-## 13. Lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Lấy mục đầu tiên bằng `split(",")[0]` | Bỏ qua trọng số và ưu tiên còn lại | Parse range, trọng số và quy tắc lựa chọn |
-| Dùng locale mặc định của máy chủ | Hành vi thay đổi theo môi trường | Đặt mặc định trong hợp đồng |
-| Luôn fallback sang `vi` | Có thể trả lựa chọn bị từ chối | Giữ các mục loại trừ và công bố fallback |
-| Gắn header trước khi chọn bản dịch | Header khác với body | Dùng chung kết quả lựa chọn |
-| Đổi tên field hoặc mã nghiệp vụ theo ngôn ngữ | Client tích hợp bị hỏng | Chỉ dịch nội dung và nhãn hiển thị |
-| Thiếu `Vary` khi thương lượng qua header | Cache trả nhầm biến thể | Đồng bộ origin và cache |
-| Dùng ngôn ngữ làm bằng chứng phân quyền | Quyết định truy cập không đáng tin | Xác thực và phân quyền theo resource |
-| Thay locale toàn cục theo request | Request ảnh hưởng lẫn nhau | Truyền ngữ cảnh riêng cho mỗi lần xử lý |
+| Picking the first entry via `split(",")[0]` | Ignores weights and remaining preferences | Parse ranges, weights, and selection rules |
+| Using the server's default OS/JVM locale | Behavior varies across environments | Define default explicitly in the contract |
+| Always falling back to `vi` | Can return a rejected option | Respect exclusions and publish fallback rules |
+| Setting header before selecting translation | Header mismatches body | Share the single selection result |
+| Translating JSON field names or business codes | Breaks client integrations | Translate only content and display labels |
+| Omitting `Vary` during header negotiation | Cache serves wrong variant | Synchronize origin and cache |
+| Using language as authorization evidence | Access decisions untrustworthy | Authenticate and authorize per resource |
+| Mutating global locale per request | Concurrent requests interfere | Pass per-request context explicitly |
 
-Khi thiết kế endpoint mới, hãy xác định phần dữ liệu cần dịch, tập bản dịch thực có và ngôn ngữ thực tế của kết quả trước khi quyết định header. Một hợp đồng rõ ràng giúp client dự đoán được hành vi ngay cả khi yêu cầu không khớp hoàn toàn với các bản dịch đang có.
+When designing a new endpoint, define which fields require translation, which translations actually exist, and the actual language of the result before setting headers. A clear contract makes behavior predictable even when client preferences do not match available translations exactly.

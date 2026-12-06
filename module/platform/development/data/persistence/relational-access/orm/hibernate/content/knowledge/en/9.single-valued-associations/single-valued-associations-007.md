@@ -1,20 +1,20 @@
-# `@JoinColumn`, `@JoinColumns` và tham chiếu khóa ghép trong Hibernate
+# `@JoinColumn`, `@JoinColumns`, and composite key references in Hibernate
 
-Trong kiến trúc ORM của Hibernate, quan hệ đơn trị (*to-one association*) cho phép một entity giữ tham chiếu đến **một** entity khác. Hai annotation JPA thường gặp là `@ManyToOne` và `@OneToOne`. Khi chuyển mối quan hệ này xuống mô hình quan hệ, Hibernate phải biết **cột khóa ngoại nằm ở đâu** và **những cột nào của bảng đích được tham chiếu**.
+In Hibernate's ORM architecture, a single-valued association (*to-one association*) allows one entity to hold a reference to **one** other entity. Two common JPA annotations are `@ManyToOne` and `@OneToOne`. When translating this relationship to the relational model, Hibernate must know **where the foreign key column resides** and **which columns of the target table are referenced**.
 
-`@JoinColumn` mô tả một cột tham gia phép nối. `@JoinColumns` tập hợp nhiều `@JoinColumn` để biểu diễn phép nối gồm **nhiều cặp cột**, đặc biệt khi entity đích dùng **khóa chính ghép** (*composite primary key*).
+`@JoinColumn` describes a single column participating in the join. `@JoinColumns` groups multiple `@JoinColumn` annotations to represent a join consisting of **multiple column pairs**, especially when the target entity uses a **composite primary key**.
 
-Một quan hệ đúng phải nhất quán ở ba tầng:
+A correct relationship must be consistent across three layers:
 
-1. **Java:** thuộc tính tham chiếu có kiểu entity và được gắn annotation quan hệ.
-2. **Hibernate/JPA:** metadata xác định các cặp cột để kết nối hai bảng.
-3. **Database:** các cột tồn tại, kiểu dữ liệu tương thích và ràng buộc foreign key/unique phù hợp.
+1. **Java:** the reference property has an entity type and is annotated with the relationship annotation.
+2. **Hibernate/JPA:** metadata identifies the column pairs connecting the two tables.
+3. **Database:** the columns exist, data types are compatible, and appropriate foreign key/unique constraints exist.
 
-Bài học dùng ví dụ Java với `jakarta.persistence.*` và SQL quan hệ. Các tên bảng, cột và truy vấn SQL được minh họa theo cách dễ quan sát; SQL thực tế Hibernate phát ra phụ thuộc Hibernate Dialect, naming strategy và phiên bản DBMS.
+This lesson uses Java examples with `jakarta.persistence.*` and relational SQL. Table names, column names, and SQL queries are shown for clarity; the actual SQL Hibernate emits depends on the Hibernate Dialect, naming strategy, and DBMS version.
 
-## 1. Hình dung `@JoinColumn` nằm ở đâu
+## 1. Visualizing where `@JoinColumn` sits
 
-Giả sử một khách hàng có nhiều đơn hàng, nhưng **mỗi đơn hàng chỉ thuộc một khách hàng**:
+Suppose a customer has many orders, while **each order belongs to only one customer**:
 
 ```text
 customer
@@ -35,7 +35,7 @@ purchase_order
 +------+-------------+-------------+
 ```
 
-Mối quan hệ `PurchaseOrder.customer` là một `@ManyToOne`. Khóa ngoại `customer_id` nằm trong bảng `purchase_order` và tham chiếu `customer.id`.
+The `PurchaseOrder.customer` relationship is a `@ManyToOne`. The foreign key `customer_id` lives in the `purchase_order` table and references `customer.id`.
 
 ```mermaid
 flowchart LR
@@ -44,7 +44,7 @@ flowchart LR
     F --> C["customer.id<br/>PRIMARY KEY"]
 ```
 
-Trong Java, thay vì giữ một số `customerId` rồi tự truy vấn bảng `customer`, entity có thể tham chiếu trực tiếp đến `Customer`:
+In Java, instead of storing a numeric `customerId` and manually querying the `customer` table, the entity can reference `Customer` directly:
 
 ```java
 import jakarta.persistence.Entity;
@@ -66,13 +66,13 @@ public class PurchaseOrder {
 }
 ```
 
-Hibernate dựa vào mapping để đọc cột `customer_id` và tìm entity `Customer` có `id` tương ứng.
+Hibernate relies on the mapping to read `customer_id` and locate the `Customer` entity with the matching `id`.
 
-**`@JoinColumn` không tự tạo thuộc tính quan hệ.** Annotation quan hệ, chẳng hạn `@ManyToOne` hoặc `@OneToOne`, quyết định ý nghĩa association; `@JoinColumn` mô tả cách association sử dụng cột SQL.
+**`@JoinColumn` does not create an association property on its own.** The relationship annotation, such as `@ManyToOne` or `@OneToOne`, defines the association's semantics; `@JoinColumn` describes how the association uses SQL columns.
 
-## 2. Các thuộc tính quan trọng của `@JoinColumn`
+## 2. Key attributes of `@JoinColumn`
 
-Cú pháp tiêu biểu:
+Typical syntax:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -85,21 +85,21 @@ Cú pháp tiêu biểu:
 private Customer customer;
 ```
 
-| Thuộc tính | Chức năng | Ghi chú |
+| Attribute | Role | Notes |
 |---|---|---|
-| `name` | Tên cột join ở **bảng chứa khóa ngoại** trong ví dụ association thông thường | Ví dụ `purchase_order.customer_id` |
-| `referencedColumnName` | Tên cột ở **bảng entity được tham chiếu** | Ví dụ `customer.id` |
-| `nullable` | Mô tả cột join có cho phép SQL `NULL` hay không | Cần đồng bộ với constraint đã triển khai |
-| `unique` | Yêu cầu ràng buộc duy nhất trên cột join khi sinh DDL | Dùng có cân nhắc, nhất là với `@OneToOne` |
-| `insertable` | Cho biết mapping này có tham gia ghi cột trong `INSERT` | Mặc định `true` |
-| `updatable` | Cho biết mapping này có tham gia cập nhật cột trong `UPDATE` | Mặc định `true` |
-| `columnDefinition` | Định nghĩa SQL tùy biến cho cột, thường phụ thuộc DBMS | Làm mapping kém di động nếu lạm dụng |
-| `foreignKey` | Đặt tên hoặc mô tả sinh constraint foreign key khi công cụ tạo schema | Không thay thế một FK thực tế trong DB |
-| `table` | Chỉ định bảng sở hữu cột join trong một số mapping nhiều bảng | Thường không cần với bảng chính |
+| `name` | Name of the join column on the **foreign-key-holding table** in standard association examples | E.g. `purchase_order.customer_id` |
+| `referencedColumnName` | Name of the column on the **referenced entity's table** | E.g. `customer.id` |
+| `nullable` | Describes whether the join column allows SQL `NULL` | Must align with deployed constraints |
+| `unique` | Requests a unique constraint on the join column during DDL generation | Use carefully, especially with `@OneToOne` |
+| `insertable` | Indicates whether this mapping participates in writing the column in `INSERT` | Defaults to `true` |
+| `updatable` | Indicates whether this mapping participates in updating the column in `UPDATE` | Defaults to `true` |
+| `columnDefinition` | Custom SQL definition for the column, typically DBMS-specific | Reduces mapping portability if overused |
+| `foreignKey` | Names or describes foreign key constraint generation for schema tools | Does not replace a real FK in the DB |
+| `table` | Specifies the table owning the join column in certain multi-table mappings | Usually unnecessary for the primary table |
 
-### 2.1. Phân biệt `name` và `referencedColumnName`
+### 2.1. Distinguishing `name` and `referencedColumnName`
 
-Với:
+With:
 
 ```java
 @JoinColumn(
@@ -109,21 +109,21 @@ Với:
 private Customer buyer;
 ```
 
-ta hiểu:
+we read it as:
 
 ```text
-Bảng đang chứa association: buyer_ref
-                                  |
-                                  +----> Bảng customer: id
+Table containing the association: buyer_ref
+                                      |
+                                      +----> Table customer: id
 ```
 
-Không đảo hai tên. `name` chỉ tới cột ở phía **sở hữu association**, còn `referencedColumnName` chỉ cột ở **phía đích**.
+Do not swap the two names. `name` points to the column on the side **owning the association**, while `referencedColumnName` points to the column on the **target side**.
 
-Đây là cách diễn giải thông thường khi association được ánh xạ bằng foreign key trong bảng entity chứa thuộc tính. Một số kiểu mapping như join table hoặc secondary table có cấu hình khác; cần xem annotation và vị trí đặt chúng trong trường hợp cụ thể.
+This is the standard interpretation when an association is mapped via a foreign key in the entity table holding the property. Some mappings like join tables or secondary tables have different configurations; inspect the annotations and their placement in specific cases.
 
-### 2.2. Khi nào bỏ `referencedColumnName`?
+### 2.2. When can `referencedColumnName` be omitted?
 
-Nếu join tham chiếu đến **khóa chính đơn** của entity đích, `referencedColumnName` thường có thể được suy ra. Với entity `Customer` có `@Id Long id`:
+If the join references the **single primary key** of the target entity, `referencedColumnName` can usually be inferred. For a `Customer` entity with `@Id Long id`:
 
 ```java
 @ManyToOne
@@ -131,15 +131,15 @@ Nếu join tham chiếu đến **khóa chính đơn** của entity đích, `refe
 private Customer customer;
 ```
 
-Khi đó Hibernate hiểu `customer_id` tham chiếu khóa chính của `Customer`. Viết tường minh `referencedColumnName = "id"` có thể giúp người đọc nhận ra cột đích, nhưng không bắt buộc trong ví dụ khóa đơn này.
+Hibernate understands `customer_id` references `Customer`'s primary key. Writing `referencedColumnName = "id"` explicitly helps readers identify the target column, though it is not required in this single-key example.
 
-Đừng suy luận rằng Hibernate luôn có thể tự chọn đúng từng cột trong một khóa ghép nếu chỉ đưa một `@JoinColumn`. Khi khóa đích gồm nhiều cột, thông thường cần mô tả **đầy đủ các cặp cột** bằng `@JoinColumns`.
+Do not assume Hibernate can always infer each column of a composite key if you provide only one `@JoinColumn`. When the target key has multiple columns, you normally must specify **all column pairs** using `@JoinColumns`.
 
-### 2.3. `optional = false` khác `nullable = false`
+### 2.3. `optional = false` vs. `nullable = false`
 
-`@ManyToOne(optional = false)` diễn đạt yêu cầu association không được vắng mặt ở tầng mô hình JPA. `@JoinColumn(nullable = false)` diễn đạt yêu cầu không chấp nhận `NULL` ở cột khóa ngoại.
+`@ManyToOne(optional = false)` expresses that the association must not be absent at the JPA model layer. `@JoinColumn(nullable = false)` expresses that `NULL` is disallowed in the foreign key column.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(optional = false)
@@ -147,17 +147,17 @@ Ví dụ:
 private Customer customer;
 ```
 
-Hai cài đặt hỗ trợ nhau nhưng không hoàn toàn giống nhau:
+These two settings complement each other but are not identical:
 
-- `optional = false` nằm ở metadata của association.
-- `nullable = false` nằm ở metadata cột join.
-- Constraint `NOT NULL` thực tế trong database là tuyến bảo vệ cuối cùng cho mọi đường ghi, kể cả SQL ngoài Hibernate.
+- `optional = false` sits in association metadata.
+- `nullable = false` sits in join-column metadata.
+- The actual `NOT NULL` constraint in the database is the final line of defense across all write paths, including SQL outside Hibernate.
 
-Không nên chỉ thay đổi annotation trong Java rồi cho rằng cột database hiện tại tự đổi theo. Nếu schema được quản lý bằng Flyway/Liquibase, cần migration tương ứng.
+Do not merely change the Java annotation and assume an existing database column updates automatically. If the schema is managed by Flyway/Liquibase, create the corresponding migration.
 
-## 3. Ánh xạ `@ManyToOne` với khóa ngoại đơn
+## 3. Mapping `@ManyToOne` with a single foreign key
 
-Một ví dụ đầy đủ hơn:
+A fuller example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -204,7 +204,7 @@ public class PurchaseOrder {
 }
 ```
 
-DDL tương đương:
+Equivalent DDL:
 
 ```sql
 CREATE TABLE customer (
@@ -221,7 +221,7 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Hibernate có thể sinh SQL join:
+Hibernate may generate a SQL join:
 
 ```sql
 SELECT o.id, o.customer_id, c.id, c.name
@@ -230,13 +230,13 @@ JOIN customer c ON o.customer_id = c.id
 WHERE o.id = ?;
 ```
 
-SQL thực tế có thể không join ngay nếu relation được để lazy và chưa được truy cập. `@JoinColumn` chỉ định **điều kiện kết nối logic giữa các bảng**; việc Hibernate khi nào tải association phụ thuộc fetch strategy và câu truy vấn.
+Actual SQL may not join immediately if the relation is lazy and has not been accessed yet. `@JoinColumn` specifies the **logical join condition between tables**; when Hibernate loads the association depends on fetch strategy and the query.
 
-## 4. `@OneToOne`: vẫn là join column nhưng cần tính duy nhất
+## 4. `@OneToOne`: still a join column, yet requires uniqueness
 
-Với quan hệ một-một, một bản ghi `Account` có tối đa một `AccountProfile` và một `AccountProfile` thuộc tối đa một `Account`.
+In a one-to-one relationship, an `Account` record has at most one `AccountProfile`, and an `AccountProfile` belongs to at most one `Account`.
 
-Schema thường đặt foreign key trong bảng profile:
+The schema typically places the foreign key in the profile table:
 
 ```sql
 CREATE TABLE account (
@@ -253,7 +253,7 @@ CREATE TABLE account_profile (
 );
 ```
 
-Mapping phía sở hữu:
+Owning-side mapping:
 
 ```java
 @Entity
@@ -269,36 +269,36 @@ public class AccountProfile {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@OneToOne` mô tả cardinality.
-- `account_profile.account_id` là foreign key.
-- `UNIQUE(account_id)` giúp database bảo vệ quy tắc mỗi account có tối đa một profile.
+- `@OneToOne` describes cardinality.
+- `account_profile.account_id` is the foreign key.
+- `UNIQUE(account_id)` lets the database enforce that each account has at most one profile.
 
-Một foreign key **không có UNIQUE** có thể trỏ từ nhiều profile tới cùng account, tức về mặt dữ liệu gần với `many-to-one` dù Java gắn `@OneToOne`.
+A foreign key **without UNIQUE** can allow multiple profiles to point to the same account, effectively behaving like `many-to-one` in the data even though Java declares `@OneToOne`.
 
-### 4.1. Sở hữu quan hệ và `mappedBy`
+### 4.1. Association ownership and `mappedBy`
 
-Nếu muốn quan hệ hai chiều:
+If a bidirectional relationship is desired:
 
 ```java
-// Trong AccountProfile — phía sở hữu, có cột FK:
+// In AccountProfile — owning side, holding the FK column:
 @OneToOne(fetch = FetchType.LAZY)
 @JoinColumn(name = "account_id", unique = true)
 private Account account;
 
-// Trong Account — phía ngược:
+// In Account — inverse side:
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private AccountProfile profile;
 ```
 
-`mappedBy = "account"` tham chiếu **tên thuộc tính Java** `AccountProfile.account`. Phía inverse dùng `mappedBy` và không tự khai báo một `@JoinColumn` khác để tạo foreign key thứ hai.
+`mappedBy = "account"` references the **Java property name** `AccountProfile.account`. The inverse side uses `mappedBy` and does not declare another `@JoinColumn` that creates a second foreign key.
 
-Cần xác định phía nào chứa cột khóa ngoại từ schema trước khi chọn nơi gắn `@JoinColumn`. Nếu ứng dụng dùng quan hệ một chiều, không cần bắt buộc khai báo field inverse.
+Determine which side holds the foreign key column from the schema before choosing where to place `@JoinColumn`. If the application uses a unidirectional relationship, declaring an inverse field is unnecessary.
 
-## 5. Khi entity đích có khóa chính ghép
+## 5. When the target entity has a composite primary key
 
-Xét hệ thống nhiều đơn vị thuê (*tenant*). Mỗi đơn hàng được định danh bằng **cặp** `(tenant_id, order_no)`. Số `order_no` có thể trùng giữa tenant, nên một mình `order_no` không định danh được đơn hàng.
+Consider a multi-tenant system. Each order is identified by the **pair** `(tenant_id, order_no)`. `order_no` can repeat across tenants, so `order_no` alone cannot uniquely identify an order.
 
 ```text
 purchase_order
@@ -312,7 +312,7 @@ purchase_order
 Primary key: (tenant_id, order_no)
 ```
 
-Giả sử bảng `shipment` có một khóa chính riêng `id` và hai cột để tham chiếu đúng đơn hàng:
+Suppose the `shipment` table has its own primary key `id` and two columns to reference the exact order:
 
 ```text
 shipment
@@ -326,7 +326,7 @@ Foreign key: (order_tenant_id, order_number)
     -> purchase_order(tenant_id, order_no)
 ```
 
-Nếu chỉ ghi `order_number = 1001`, hệ thống không biết shipment thuộc tenant 10 hay tenant 20. Phép nối phải dùng **đồng thời cả hai cột**.
+Recording only `order_number = 1001` leaves the system unable to tell whether the shipment belongs to tenant 10 or tenant 20. The join must use **both columns together**.
 
 ```mermaid
 flowchart LR
@@ -334,19 +334,19 @@ flowchart LR
       A["order_tenant_id"]
       B["order_number"]
     end
-    subgraph P["purchase_order — PK ghép"]
+    subgraph P["purchase_order — Composite PK"]
       C["tenant_id"]
       D["order_no"]
     end
-    A -->|"cặp thứ nhất"| C
-    B -->|"cặp thứ hai"| D
+    A -->|"first pair"| C
+    B -->|"second pair"| D
 ```
 
-## 6. Định nghĩa entity đích với `@EmbeddedId`
+## 6. Defining the target entity with `@EmbeddedId`
 
-Trước khi khai báo association, tạo khóa ghép cho `PurchaseOrder`. Một cách JPA phổ biến là dùng `@Embeddable` kết hợp `@EmbeddedId`.
+Before declaring the association, create the composite key for `PurchaseOrder`. A common JPA approach uses `@Embeddable` combined with `@EmbeddedId`.
 
-### 6.1. Lớp `PurchaseOrderId`
+### 6.1. The `PurchaseOrderId` class
 
 ```java
 import jakarta.persistence.Column;
@@ -366,7 +366,7 @@ public class PurchaseOrderId implements Serializable {
     private Long orderNo;
 
     protected PurchaseOrderId() {
-        // Cho JPA/Hibernate khởi tạo khóa.
+        // For JPA/Hibernate key instantiation.
     }
 
     public PurchaseOrderId(Long tenantId, Long orderNo) {
@@ -399,9 +399,9 @@ public class PurchaseOrderId implements Serializable {
 }
 ```
 
-Cả hai trường tham gia `equals/hashCode` để các object khóa có cùng giá trị được xem là cùng một định danh. Trong thực hành, **không tùy ý sửa các thành phần của primary key khi entity đang được Hibernate quản lý**.
+Both fields participate in `equals/hashCode` so key objects with the same values are treated as the same identifier. In practice, **never arbitrarily mutate components of a primary key while the entity is managed by Hibernate**.
 
-### 6.2. Entity `PurchaseOrder`
+### 6.2. The `PurchaseOrder` entity
 
 ```java
 import jakarta.persistence.Column;
@@ -436,11 +436,11 @@ public class PurchaseOrder {
 }
 ```
 
-Ở entity này, Hibernate biết khóa chính là **hai cột** `tenant_id` và `order_no`. Cột `tenant_id` ở bảng đích không phải một khóa chính riêng rẽ; tương tự `order_no` cũng không phải một khóa chính riêng rẽ.
+On this entity, Hibernate knows the primary key consists of **two columns**: `tenant_id` and `order_no`. `tenant_id` on the target table is not an independent primary key; likewise, `order_no` is not an independent primary key.
 
-## 7. `@JoinColumns` tham chiếu đủ các thành phần của khóa ghép
+## 7. `@JoinColumns` references all components of the composite key
 
-Bây giờ ánh xạ `Shipment.order` đến `PurchaseOrder`:
+Now map `Shipment.order` to `PurchaseOrder`:
 
 ```java
 import jakarta.persistence.Entity;
@@ -491,14 +491,14 @@ public class Shipment {
 }
 ```
 
-Mỗi annotation mô tả **một cặp cột**:
+Each annotation describes **one column pair**:
 
-| Cột nằm trong `shipment` — `name` | Cột nằm trong `purchase_order` — `referencedColumnName` |
+| Column in `shipment` — `name` | Column in `purchase_order` — `referencedColumnName` |
 |---|---|
 | `order_tenant_id` | `tenant_id` |
 | `order_number` | `order_no` |
 
-Hibernate có thể tạo điều kiện nối tương đương:
+Hibernate can generate an equivalent join condition:
 
 ```sql
 SELECT s.id, s.tracking_code, o.status
@@ -508,9 +508,9 @@ JOIN purchase_order o
  AND s.order_number = o.order_no;
 ```
 
-**Không được bỏ cột `tenant_id` khỏi phép nối** khi `order_no` chỉ duy nhất trong phạm vi một tenant. Nếu thiếu một thành phần, phép nối có thể trả nhiều hàng không đúng, hoặc việc khởi tạo mapping sẽ báo lỗi vì không tham chiếu đủ một khóa hợp lệ.
+**Never omit the `tenant_id` column from the join** when `order_no` is unique only within a single tenant. If one component is missing, the join can return wrong multiple rows, or mapping initialization will fail because it does not reference a valid full key.
 
-### 7.1. DDL tương ứng
+### 7.1. Corresponding DDL
 
 ```sql
 CREATE TABLE purchase_order (
@@ -532,18 +532,18 @@ CREATE TABLE shipment (
 );
 ```
 
-Cú pháp tạo identity column tùy DBMS. Điểm quan trọng của schema là có **một ràng buộc foreign key ghép** gồm hai cột, khớp với khóa của bảng đích.
+Identity column syntax varies by DBMS. The key aspect of the schema is having **a single composite foreign key constraint** comprising both columns, matching the target table's key.
 
-Ngoài ra, mỗi cặp cột phải tương thích kiểu dữ liệu: `shipment.order_tenant_id` tương thích `purchase_order.tenant_id`; `shipment.order_number` tương thích `purchase_order.order_no`. Sự tương thích không chỉ liên quan kiểu `Long` trong Java mà còn liên quan định nghĩa SQL thực tế.
+In addition, each column pair must have compatible data types: `shipment.order_tenant_id` compatible with `purchase_order.tenant_id`, and `shipment.order_number` compatible with `purchase_order.order_no`. Compatibility involves not just `Long` in Java, but also the actual SQL column definitions.
 
-### 7.2. Vì sao nên khai báo `name` và `referencedColumnName` trên từng cột?
+### 7.2. Why declare both `name` and `referencedColumnName` on each column?
 
-Với `@JoinColumns`, JPA yêu cầu chỉ định rõ **cả `name` và `referencedColumnName` cho từng `@JoinColumn`**. Điều này loại bỏ sự mơ hồ khi nhiều cột phải được ghép cặp.
+With `@JoinColumns`, JPA requires explicitly specifying **both `name` and `referencedColumnName` for each `@JoinColumn`**. This removes ambiguity when multiple columns must be paired.
 
-Ví dụ sai ý định:
+Misconfigured example:
 
 ```java
-// Sai hoặc không đầy đủ cho khóa ghép:
+// Wrong or incomplete for a composite key:
 @ManyToOne
 @JoinColumns({
     @JoinColumn(name = "order_tenant_id"),
@@ -552,19 +552,19 @@ Ví dụ sai ý định:
 private PurchaseOrder order;
 ```
 
-Mapping này thiếu cột đích tương ứng. Nếu bạn dùng tên cột khác nhau ở hai bảng, Hibernate không thể an toàn suy ra ghép cột nào với cột nào dựa chỉ trên vị trí khai báo hoặc tên trường Java.
+This mapping omits the corresponding target columns. When you use different column names in the two tables, Hibernate cannot safely infer which column pairs with which based solely on declaration order or Java field names.
 
-**`referencedColumnName` dùng tên cột SQL của entity đích**, ví dụ `tenant_id`; không dùng đường dẫn Java `id.tenantId` hoặc tên property `tenantId` khi tên cột được ánh xạ là `tenant_id`.
+**`referencedColumnName` uses the SQL column name of the target entity**, such as `tenant_id`; do not use Java paths like `id.tenantId` or property names like `tenantId` when the mapped column name is `tenant_id`.
 
-### 7.3. Thứ tự cặp cột
+### 7.3. Column pair ordering
 
-Thứ tự cột được trình bày trong khai báo nên thống nhất với ràng buộc và schema để người đọc dễ đối chiếu. Điều quyết định **ngữ nghĩa mapping** là mỗi cặp `name ↔ referencedColumnName` đúng.
+The column order shown in declarations should stay consistent with constraints and the schema for readability. What determines **mapping semantics** is that each `name ↔ referencedColumnName` pair is correct.
 
-Ở cấp DDL, foreign key ghép được khai báo với các danh sách cột theo thứ tự tương ứng. Khi thiết kế index và tối ưu truy vấn, thứ tự cột cũng có thể ảnh hưởng hiệu năng, nhất là điều kiện lọc theo tiền tố của một index ghép.
+At the DDL level, composite foreign keys are declared with matching column lists in corresponding order. When designing indexes and optimizing queries, column order can also impact performance, especially for filter predicates matching the leading prefix of a composite index.
 
-## 8. Truy vấn và sử dụng association đến khóa ghép
+## 8. Querying and using an association to a composite key
 
-Với entity `Shipment`, tầng nghiệp vụ không cần tự kết hợp hai giá trị khóa thành câu SQL để tìm đơn hàng:
+With the `Shipment` entity, the business layer does not need to manually assemble two key values into SQL to locate the order:
 
 ```java
 Shipment shipment = entityManager.find(Shipment.class, shipmentId);
@@ -576,9 +576,9 @@ Long tenantId = orderId.getTenantId();
 Long orderNo = orderId.getOrderNo();
 ```
 
-Việc truy cập `order.getId()` và các thuộc tính khác có thể chịu ảnh hưởng của lazy loading và proxy. Không nên dùng entity đã detach để truy cập dữ liệu lazy chưa được tải nếu không có session phù hợp.
+Accessing `order.getId()` and other properties may be affected by lazy loading and proxies. Do not use detached entities to access unloaded lazy data without an active session.
 
-### 8.1. JPQL lọc bằng từng thành phần khóa
+### 8.1. JPQL filtering by individual key components
 
 ```java
 List<Shipment> shipments = entityManager.createQuery(
@@ -592,9 +592,9 @@ List<Shipment> shipments = entityManager.createQuery(
 .getResultList();
 ```
 
-Trong JPQL, `s.order.id.tenantId` là **đường dẫn thuộc tính Java**. Trong SQL Hibernate sinh, phép nối dựa trên các cột đã khai báo trong `@JoinColumns`.
+In JPQL, `s.order.id.tenantId` is a **Java property path**. In the SQL Hibernate generates, the join uses the columns declared in `@JoinColumns`.
 
-Có thể truy vấn bằng entity nếu muốn diễn đạt trực tiếp association:
+You can also query directly by the entity if you want to express the association directly:
 
 ```java
 PurchaseOrder order = entityManager.find(
@@ -610,9 +610,9 @@ List<Shipment> shipments = entityManager.createQuery(
 .getResultList();
 ```
 
-`@ManyToOne` trong ví dụ này không có cascading mặc định. Khi tạo shipment trỏ đến order, nên tham chiếu một `PurchaseOrder` đã tồn tại hoặc đang được quản lý theo vòng đời hợp lệ; không mặc định rằng `persist(shipment)` sẽ tự persist order.
+`@ManyToOne` in this example has no default cascading. When creating a shipment pointing to an order, reference an already existing `PurchaseOrder` or one managed under a valid lifecycle; do not assume `persist(shipment)` automatically persists the order.
 
-### 8.2. Fetch join để tải association khi cần
+### 8.2. Fetch join to load the association when needed
 
 ```java
 Shipment shipment = entityManager.createQuery(
@@ -625,15 +625,15 @@ Shipment shipment = entityManager.createQuery(
 .getSingleResult();
 ```
 
-`join fetch` có thể cho Hibernate tải `Shipment` và `PurchaseOrder` trong cùng câu truy vấn. Đây là quyết định về **cách tải dữ liệu**, không thay đổi mapping foreign key đã được `@JoinColumns` định nghĩa.
+`join fetch` lets Hibernate load `Shipment` and `PurchaseOrder` in the same query. This is a decision about **how data is loaded**, without changing the foreign key mapping defined by `@JoinColumns`.
 
-`FetchType.LAZY` trên to-one association là một lời gợi ý về thời điểm tải; hành vi cụ thể còn phụ thuộc Hibernate, bytecode enhancement/proxy, câu truy vấn và ngữ cảnh transaction.
+`FetchType.LAZY` on a to-one association is a hint about load timing; exact behavior depends on Hibernate, bytecode enhancement/proxies, the query, and transaction context.
 
-## 9. Entity đích dùng `@IdClass` thì sao?
+## 9. What if the target entity uses `@IdClass`?
 
-`@JoinColumns` không phụ thuộc việc entity đích dùng `@EmbeddedId` hay `@IdClass`. Nó liên kết các **cột SQL**, không trực tiếp liên kết tên class khóa trong Java.
+`@JoinColumns` does not depend on whether the target entity uses `@EmbeddedId` or `@IdClass`. It links **SQL columns**, not Java key class names directly.
 
-Có thể mô tả khóa đích bằng `@IdClass`:
+You can describe the target key with `@IdClass`:
 
 ```java
 import java.io.Serializable;
@@ -690,9 +690,9 @@ public class PurchaseOrderByIdClass {
 }
 ```
 
-Đây là **một phương án thay thế** cho entity `PurchaseOrder` với `@EmbeddedId`, không bắt buộc khai báo đồng thời hai cách trên cùng bảng.
+This is **an alternative** to the `PurchaseOrder` entity with `@EmbeddedId`, not something declared simultaneously on the same table.
 
-Nếu `Shipment.order` có kiểu `PurchaseOrderByIdClass`, annotation join vẫn là:
+If `Shipment.order` has type `PurchaseOrderByIdClass`, the join annotation remains:
 
 ```java
 @ManyToOne
@@ -709,11 +709,11 @@ Nếu `Shipment.order` có kiểu `PurchaseOrderByIdClass`, annotation join vẫ
 private PurchaseOrderByIdClass order;
 ```
 
-Nguyên nhân: cột khóa đích vẫn là `tenant_id` và `order_no`. Sự khác nhau giữa `@EmbeddedId` và `@IdClass` chủ yếu ảnh hưởng đến cách truy cập identifier Java/JPQL, không làm mất nhu cầu join đủ hai cột.
+Reason: the target key columns are still `tenant_id` and `order_no`. The difference between `@EmbeddedId` and `@IdClass` mainly affects how Java/JPQL accesses identifiers; it does not remove the need to join on both columns.
 
-## 10. Quan hệ một-một đến entity có khóa ghép
+## 10. One-to-one relationship to an entity with a composite key
 
-`@OneToOne` cũng có thể sử dụng `@JoinColumns`. Giả sử một đơn hàng có tối đa một biên bản kiểm tra (`OrderInspection`), còn bản ghi inspection có khóa riêng:
+`@OneToOne` can also use `@JoinColumns`. Suppose an order has at most one inspection report (`OrderInspection`), while the inspection record has its own primary key:
 
 ```sql
 CREATE TABLE order_inspection (
@@ -729,7 +729,7 @@ CREATE TABLE order_inspection (
 );
 ```
 
-Mapping phía inspection:
+Inspection-side mapping:
 
 ```java
 @Entity
@@ -756,37 +756,37 @@ public class OrderInspection {
 }
 ```
 
-Hai cột join vẫn như ở `@ManyToOne`. Khác biệt lớn nằm ở **cardinality** và việc database cần bảo vệ rằng mỗi cặp khóa order không thể bị tham chiếu bởi nhiều inspection trong quan hệ một-một.
+The two join columns remain the same as in `@ManyToOne`. The major difference lies in **cardinality** and the database needing to enforce that each order key pair cannot be referenced by multiple inspections in a one-to-one relationship.
 
-Với khóa ngoại ghép, cần ràng buộc **`UNIQUE(order_tenant_id, order_number)` cho cả cặp**. Chỉ đặt `unique = true` riêng trên từng `@JoinColumn` có thể tạo hai ràng buộc đơn cột, sai ngữ nghĩa: nhiều order khác nhau có thể cùng `order_tenant_id`, và nhiều tenant có thể có cùng `order_number`.
+With a composite foreign key, you need a **`UNIQUE(order_tenant_id, order_number)` constraint across the entire pair**. Putting `unique = true` individually on each `@JoinColumn` can generate two single-column constraints with the wrong semantics: many distinct orders share the same `order_tenant_id`, and many tenants can have the same `order_number`.
 
-Vì vậy, với composite one-to-one, ưu tiên thể hiện tính duy nhất của **cả nhóm cột** trong schema/migration. Nếu muốn Hibernate sinh DDL, có thể dùng `@Table(uniqueConstraints = @UniqueConstraint(columnNames = {"order_tenant_id", "order_number"}))` với việc kiểm tra schema thực tế.
+Therefore, for composite one-to-one relationships, prefer expressing uniqueness across the **whole group of columns** in the schema/migration. If you want Hibernate to generate DDL, you can use `@Table(uniqueConstraints = @UniqueConstraint(columnNames = {"order_tenant_id", "order_number"}))` while verifying the actual schema.
 
-## 11. Khóa ngoại ghép và quy tắc `NULL`
+## 11. Composite foreign keys and `NULL` rules
 
-Khóa ngoại nhiều cột đặt ra vấn đề đặc biệt nếu quan hệ được phép vắng mặt.
+Multi-column foreign keys pose a special issue when the relationship is allowed to be absent.
 
-Giả sử một `Shipment` chưa được gắn đơn hàng. Có thể chọn:
+Suppose a `Shipment` is not yet attached to an order. You could have:
 
 ```text
 order_tenant_id = NULL
 order_number    = NULL
 ```
 
-Đó là một cách biểu diễn sự vắng mặt rõ ràng. Nhưng các trạng thái nửa thiếu như:
+That is a clean representation of absence. However, half-missing states such as:
 
 ```text
 order_tenant_id = 10
 order_number    = NULL
 ```
 
-có thể gây lỗi nghiệp vụ hoặc dẫn đến hành vi xử lý khác nhau tùy constraint DBMS.
+can cause business errors or lead to differing behavior depending on DBMS constraint rules.
 
-Trong nhiều DBMS, quy tắc foreign key ghép kiểu `MATCH SIMPLE` có thể không kiểm tra tham chiếu nếu **một thành phần** là `NULL`. Vì vậy một foreign key ghép **không luôn đủ để bảo đảm “cả hai cùng có hoặc cùng vắng”**.
+In many DBMSs, `MATCH SIMPLE` composite foreign key rules skip checking referential integrity if **any single component** is `NULL`. Consequently, a composite foreign key **is not always enough to enforce "both present or both absent."**
 
-### 11.1. Quan hệ bắt buộc
+### 11.1. Required relationship
 
-Nếu mỗi shipment phải có order:
+If every shipment must have an order:
 
 ```java
 @ManyToOne(optional = false)
@@ -803,7 +803,7 @@ Nếu mỗi shipment phải có order:
 private PurchaseOrder order;
 ```
 
-Đồng thời schema nên dùng:
+At the same time, the schema should use:
 
 ```sql
 order_tenant_id BIGINT NOT NULL,
@@ -812,11 +812,11 @@ FOREIGN KEY (order_tenant_id, order_number)
     REFERENCES purchase_order(tenant_id, order_no)
 ```
 
-Cả hai `NOT NULL` ngăn trạng thái chỉ có một phần khóa và đảm bảo join có ý nghĩa.
+Making both `NOT NULL` prevents partial-key states and ensures the join is meaningful.
 
-### 11.2. Quan hệ tùy chọn
+### 11.2. Optional relationship
 
-Nếu `Shipment.order` có thể vắng mặt, cho phép cả hai cột nullable và bổ sung constraint kiểm tra tính toàn vẹn nhóm:
+If `Shipment.order` may be absent, allow both columns to be nullable and add a check constraint for group integrity:
 
 ```sql
 ALTER TABLE shipment
@@ -828,17 +828,17 @@ CHECK (
 );
 ```
 
-Khi đó:
+Then:
 
-- Hai cột cùng `NULL`: không có association.
-- Hai cột cùng khác `NULL`: phải phù hợp foreign key.
-- Chỉ một cột `NULL`: bị từ chối bởi check constraint.
+- Both columns `NULL`: no association.
+- Both columns non-`NULL`: must match the foreign key.
+- Only one column `NULL`: rejected by the check constraint.
 
-Cú pháp SQL minh họa tương thích với PostgreSQL và nhiều DBMS khác; khi áp dụng cần xác nhận hỗ trợ `CHECK`, tính năng foreign key và semantics `NULL` của hệ quản trị cụ thể.
+The SQL syntax shown is compatible with PostgreSQL and many other DBMSs; verify `CHECK` support, foreign key behavior, and `NULL` semantics for your specific DBMS.
 
-## 12. Dùng `@MapsId` khi foreign key đồng thời là primary key
+## 12. Using `@MapsId` when the foreign key is also the primary key
 
-Đôi khi bảng con dùng **cùng khóa chính ghép** với bảng cha. Đây là trường hợp *shared primary key* hoặc *derived identity*. Chẳng hạn mỗi `PurchaseOrder` có tối đa một `OrderApproval`, và `order_approval` có khóa `(tenant_id, order_no)` chính là foreign key đến `purchase_order`.
+Sometimes a child table shares the **same composite primary key** as the parent table. This is a *shared primary key* or *derived identity* case. For instance, each `PurchaseOrder` has at most one `OrderApproval`, and `order_approval`'s key `(tenant_id, order_no)` is itself the foreign key to `purchase_order`.
 
 Schema:
 
@@ -855,7 +855,7 @@ CREATE TABLE order_approval (
 );
 ```
 
-Thay vì ánh xạ riêng hai cột như cả khóa chính và foreign key có quyền ghi cạnh tranh, JPA cung cấp `@MapsId`:
+Instead of mapping the two columns separately as both primary key and foreign key with competing write ownership, JPA provides `@MapsId`:
 
 ```java
 import jakarta.persistence.Column;
@@ -904,20 +904,20 @@ public class OrderApproval {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@EmbeddedId` diễn đạt primary key của `OrderApproval`.
-- `@MapsId` diễn đạt rằng association `order` cung cấp định danh cho approval.
-- `@JoinColumns` mô tả hai cặp cột giữa bảng con và bảng cha.
-- `order_approval.tenant_id` và `order_approval.order_no` là **PK và FK** trong cùng hai cột vật lý.
+- `@EmbeddedId` expresses `OrderApproval`'s primary key.
+- `@MapsId` states that the `order` association supplies the identifier for the approval.
+- `@JoinColumns` describes the two column pairs between child and parent tables.
+- `order_approval.tenant_id` and `order_approval.order_no` serve as **PK and FK** in the same two physical columns.
 
-Khi tạo `OrderApproval`, `PurchaseOrder` được tham chiếu phải có ID hợp lệ. Việc persist entity cha/con và cascade (nếu được cấu hình) vẫn phải tuân theo transaction và thứ tự phù hợp.
+When creating `OrderApproval`, the referenced `PurchaseOrder` must have a valid ID. Persisting parent/child entities and cascading (if configured) must still follow proper transactions and ordering.
 
-### 12.1. `@MapsId("...")` cho một phần của khóa ghép
+### 12.1. `@MapsId("...")` for part of a composite key
 
-Một trường hợp khác: entity con có khóa `(orderId, lineNo)`, trong đó `orderId` đến từ quan hệ `@ManyToOne Order`, còn `lineNo` do ứng dụng cung cấp.
+Another case: a child entity has key `(orderId, lineNo)`, where `orderId` comes from a `@ManyToOne Order` relationship and `lineNo` is provided by the application.
 
-Có thể dùng kiểu key:
+You can use a key type:
 
 ```java
 @Embeddable
@@ -931,7 +931,7 @@ public class OrderLineId implements java.io.Serializable {
 }
 ```
 
-và trong entity:
+and inside the entity:
 
 ```java
 @EmbeddedId
@@ -943,18 +943,18 @@ private OrderLineId id;
 private Order order;
 ```
 
-`@MapsId("orderId")` chỉ ra **thành phần `orderId` bên trong embedded ID** được cấp bởi quan hệ `order`. Đây là một đoạn minh họa khác với ví dụ `PurchaseOrder` có khóa cha ghép; khi parent cũng có khóa ghép, kiểu thành phần trong embedded key và mapping cần phản ánh đúng identifier của parent.
+`@MapsId("orderId")` indicates that the **`orderId` component inside the embedded ID** is populated by the `order` relationship. This is a different snippet from the composite-parent `PurchaseOrder` example; when the parent also has a composite key, the embedded key's component type and mapping must match the parent's identifier.
 
-**Không dùng `@MapsId` theo thói quen cho mọi `@JoinColumns`.** Nó dành cho trường hợp định danh của entity con **được dẫn xuất** từ khóa của entity được tham chiếu.
+**Do not habitually add `@MapsId` to every `@JoinColumns`.** It is meant for cases where the child entity's identity **is derived** from the referenced entity's key.
 
-## 13. Trùng cột khi vừa lưu khóa ngoại dạng scalar vừa khai báo association
+## 13. Column conflicts when storing both scalar foreign keys and an association
 
-Một lỗi Hibernate thường gặp xảy ra khi lập trình viên khai báo các cột FK thành thuộc tính `Long` riêng, đồng thời mapping quan hệ `@ManyToOne` vào **cùng các cột** với quyền ghi mặc định.
+A common Hibernate error happens when developers declare FK columns as separate `Long` properties while also mapping a `@ManyToOne` relationship onto **the same columns** with default write access.
 
-Ví dụ:
+Example:
 
 ```java
-// Trong Shipment:
+// In Shipment:
 @Column(name = "order_tenant_id")
 private Long orderTenantId;
 
@@ -973,11 +973,11 @@ private Long orderNumber;
 private PurchaseOrder order;
 ```
 
-Ở đây có **hai mapping cùng muốn ghi** `order_tenant_id` và `order_number`. Hibernate có thể báo repeated column mapping hoặc yêu cầu đánh dấu một phía là read-only.
+Here **two mappings both try to write** `order_tenant_id` and `order_number`. Hibernate may report repeated column mapping or require marking one side read-only.
 
-### 13.1. Ưu tiên một nguồn quản lý foreign key
+### 13.1. Prefer a single source managing the foreign key
 
-Nếu nghiệp vụ thao tác theo association, cách dễ hiểu là chỉ khai báo:
+If business logic operates via the association, the clearest approach is declaring only:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -992,7 +992,7 @@ Nếu nghiệp vụ thao tác theo association, cách dễ hiểu là chỉ khai
 private PurchaseOrder order;
 ```
 
-Khi cần ID đích, ứng dụng đọc:
+When needing the target ID, the application reads:
 
 ```java
 PurchaseOrderId id = shipment.getOrder().getId();
@@ -1000,11 +1000,11 @@ Long tenantId = id.getTenantId();
 Long orderNo = id.getOrderNo();
 ```
 
-Cần xử lý `shipment.getOrder() == null` nếu relation cho phép vắng mặt.
+Handle `shipment.getOrder() == null` if the relation may be absent.
 
-### 13.2. Nếu bắt buộc giữ cả scalar và association
+### 13.2. If both scalars and the association must be kept
 
-Một hướng là cho **các trường scalar là phía ghi**, còn association chỉ đọc:
+One approach makes **the scalar fields the writable side**, with the association read-only:
 
 ```java
 @Column(name = "order_tenant_id")
@@ -1031,15 +1031,15 @@ private Long orderNumber;
 private PurchaseOrder order;
 ```
 
-Ở mẫu này, **thay `shipment.order` không tự cập nhật FK** vì association không có quyền ghi các cột. Ứng dụng phải quản lý các scalar chính xác và đồng bộ trạng thái trong bộ nhớ theo cách phù hợp; nếu cần thay tham chiếu, có thể phải tải lại entity hoặc làm mới persistence context theo ngữ cảnh.
+In this pattern, **changing `shipment.order` does not update the FK** because the association lacks write permissions on those columns. The application must manage the scalar values accurately and synchronize in-memory state properly; to replace references, you may need to reload the entity or refresh the persistence context depending on context.
 
-Một phương án khác là để association là nguồn ghi và các scalar chỉ đọc. Dù chọn cách nào, hãy ghi nhận rõ quyền ghi của từng mapping, tránh mỗi đường cập nhật dùng một nguồn dữ liệu khác nhau.
+Another option is making the association writable and the scalars read-only. Whichever option you choose, clearly document which mapping owns writes so different update paths do not use conflicting sources of truth.
 
-Trong trường hợp PK của entity con được dẫn xuất từ FK, `@MapsId` thường diễn đạt quan hệ rõ hơn việc tự thêm các bản sao scalar.
+When the child entity's PK is derived from the FK, `@MapsId` usually expresses the relationship more cleanly than manually adding scalar copies.
 
-## 14. Tham chiếu đến cột không thuộc primary key
+## 14. Referencing non-primary-key columns
 
-`referencedColumnName` thường trỏ đến cột primary key. Tuy nhiên, một số mapping Hibernate còn có thể tham chiếu đến **khóa thay thế duy nhất** (*alternate unique key*), ví dụ mã khách hàng ổn định:
+`referencedColumnName` normally points to primary key columns. However, certain Hibernate mappings can reference an **alternate unique key**, such as a stable customer code:
 
 ```sql
 CREATE TABLE customer (
@@ -1055,7 +1055,7 @@ CREATE TABLE support_ticket (
 );
 ```
 
-Mapping ý tưởng:
+Conceptual mapping:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1066,18 +1066,18 @@ Mapping ý tưởng:
 private Customer customer;
 ```
 
-Khi `customer_code` không phải PK, cần lưu ý:
+When `customer_code` is not the PK, note:
 
-- Cột đích phải có ràng buộc phù hợp, thường là `UNIQUE` và `NOT NULL`, để mỗi giá trị xác định tối đa một entity.
-- Không tham chiếu một cột **không duy nhất**, vì một giá trị FK có thể ghép tới nhiều hàng.
-- Khả năng mapping non-PK association, cách Hibernate tìm entity và mức độ tương thích với JPA provider khác phụ thuộc implementation; tham chiếu đến khóa chính vẫn là phương án đơn giản và di động nhất.
-- Nếu mã nghiệp vụ có thể đổi, foreign key đến mã đó tạo thêm chi phí cập nhật và đồng bộ.
+- The target column must have suitable constraints, typically `UNIQUE` and `NOT NULL`, so each value identifies at most one entity.
+- Do not reference a **non-unique** column, since one FK value could match multiple rows.
+- Support for non-PK association mappings, how Hibernate resolves the entity, and portability across JPA providers vary by implementation; referencing the primary key remains the simplest and most portable option.
+- If the business code is mutable, foreign keys pointing to it introduce update and synchronization costs.
 
-Với khóa đích gồm **nhiều cột unique** không phải primary key, quy tắc ánh xạ đầy đủ cặp cột và ràng buộc unique ghép vẫn quan trọng. Không xem việc có `@JoinColumns` là đủ để chứng minh các cột đích tạo ra một identifier duy nhất.
+For target keys consisting of **multiple non-PK unique columns**, rules requiring complete column-pair mappings and composite unique constraints still matter. Do not assume having `@JoinColumns` alone proves the target columns form a unique identifier.
 
-## 15. `@ForeignKey` và tạo constraint SQL
+## 15. `@ForeignKey` and SQL constraint generation
 
-JPA hỗ trợ mô tả foreign key khi framework có nhiệm vụ phát sinh schema. Với join một cột:
+JPA supports describing foreign keys when the framework is responsible for schema generation. With a single-column join:
 
 ```java
 @ManyToOne
@@ -1089,7 +1089,7 @@ JPA hỗ trợ mô tả foreign key khi framework có nhiệm vụ phát sinh sc
 private Customer customer;
 ```
 
-Với join nhiều cột, có thể mô tả constraint ở cấp `@JoinColumns`:
+With a multi-column join, the constraint can be described at the `@JoinColumns` level:
 
 ```java
 @ManyToOne
@@ -1109,69 +1109,69 @@ Với join nhiều cột, có thể mô tả constraint ở cấp `@JoinColumns`
 private PurchaseOrder order;
 ```
 
-Ở đây `@ForeignKey` thuộc `jakarta.persistence.ForeignKey` và giúp mô tả cách tạo DDL, nhất là tên constraint. Nó **không làm Hibernate tự sửa cấu trúc database hiện có nếu dự án chỉ chạy chế độ `validate`**.
+Here `@ForeignKey` is `jakarta.persistence.ForeignKey` and describes DDL generation, particularly the constraint name. It **does not make Hibernate alter an existing database structure if the project only runs in `validate` mode**.
 
-Nếu schema được quản lý bởi migration, nên khai báo foreign key ngay trong migration và giữ mapping Java nhất quán. Cấu hình annotation không thể thay thế việc database thực sự có constraint.
+If the schema is managed by migrations, declare foreign keys directly in migrations and keep Java mappings aligned. Annotation configuration cannot substitute for actual constraints in the database.
 
-Với ràng buộc khóa ngoại ghép, kiểm tra SQL được tạo có một foreign key gồm **đủ các cột và đúng thứ tự đối ứng**. Không vô tình tạo các FK đơn cột riêng lẻ, vì mỗi cột có thể không đủ để tham chiếu một hàng ở bảng đích.
+For composite foreign key constraints, verify the generated SQL creates a single foreign key with **all columns in the matching order**. Do not accidentally create separate single-column FKs, as each individual column may not suffice to reference a row in the target table.
 
-## 16. Quan hệ hai chiều với khóa ghép
+## 16. Bidirectional relationships with composite keys
 
-Giả sử một `PurchaseOrder` có nhiều `Shipment`, còn mỗi `Shipment` thuộc một order. Phía shipment đã khai báo `@ManyToOne` với `@JoinColumns`, nên phía order có thể khai báo:
+Suppose a `PurchaseOrder` has many `Shipment` instances, while each `Shipment` belongs to one order. Since shipment already declares `@ManyToOne` with `@JoinColumns`, order can declare:
 
 ```java
-// Trong PurchaseOrder:
+// In PurchaseOrder:
 @OneToMany(mappedBy = "order")
 private java.util.List<Shipment> shipments =
         new java.util.ArrayList<>();
 ```
 
-`mappedBy = "order"` trỏ đến thuộc tính Java `Shipment.order`. Phía này **không khai báo lại `@JoinColumns`** vì khóa ngoại vật lý đang được quản lý ở `Shipment`.
+`mappedBy = "order"` points to the Java property `Shipment.order`. This side **does not re-declare `@JoinColumns`** because the physical foreign key is managed on `Shipment`.
 
-Khi thay đổi association hai chiều, ứng dụng nên giữ object graph nhất quán:
+When modifying a bidirectional association, the application should keep the object graph consistent:
 
 ```java
-// Phương thức domain minh họa:
+// Illustrative domain method:
 public void addShipment(Shipment shipment) {
     shipments.add(shipment);
     shipment.assignOrder(this);
 }
 ```
 
-Nếu cài đặt `assignOrder`, hãy bảo đảm nó cập nhật field `order` của shipment; không tạo vòng gọi vô hạn giữa hai phía. Phía owning (`Shipment.order`) quyết định giá trị foreign key khi Hibernate đồng bộ SQL.
+When implementing `assignOrder`, ensure it updates shipment's `order` field without causing infinite recursion between the two sides. The owning side (`Shipment.order`) determines the foreign key values when Hibernate synchronizes SQL.
 
-Đối với `@OneToOne` hai chiều, quy tắc tương tự: phía có `@JoinColumns` là owning side, phía ngược có `mappedBy`. Không khai báo hai bộ foreign key để mô tả cùng một quan hệ nếu schema chỉ có một ràng buộc.
+For a bidirectional `@OneToOne`, the same rule applies: the side with `@JoinColumns` is the owning side, and the inverse side uses `mappedBy`. Do not declare two sets of foreign keys for the same relationship if the schema has only one constraint.
 
-## 17. Những lỗi dễ gặp với tham chiếu khóa ghép
+## 17. Common mistakes with composite key references
 
-| Triệu chứng | Nguyên nhân phổ biến | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Lỗi mapping khi khởi tạo `SessionFactory` | Thiếu một `@JoinColumn` hoặc thiếu `referencedColumnName` | So sánh số cột của PK đích và số cặp join |
-| `referencedColumnName` không tìm thấy cột | Dùng tên field Java `tenantId` thay vì tên cột `tenant_id` | Đối chiếu `@Column`/naming strategy của entity đích |
-| Lấy nhầm order thuộc tenant khác | Join chỉ theo `order_no` | Bao gồm `tenant_id` trong cả mapping và foreign key |
-| FK constraint bị từ chối khi ghi | Cặp khóa đích không tồn tại | Kiểm tra cả hai giá trị khóa và vòng đời lưu entity cha |
-| Lỗi `NOT NULL` ở cột FK | Association bắt buộc nhưng ứng dụng đặt `null` | Khởi tạo association hợp lệ trước persist |
-| Dữ liệu chứa một nửa cặp khóa | Cột nullable và constraint chưa ràng buộc tính toàn bộ | Dùng `NOT NULL` hoặc `CHECK` “đủ cặp hoặc rỗng cặp” |
-| Lỗi repeated column mapping | Scalar FK và association cùng ghi cột | Chọn một nguồn ghi hoặc cấu hình read-only phù hợp |
-| `@OneToOne` nhưng nhiều bản ghi con cùng trỏ một cha | Thiếu unique constraint của **cả cặp** FK | Thêm `UNIQUE(col1, col2)` ở DB |
-| Query JPQL báo sai đường dẫn `id` | Nhầm `@EmbeddedId` với `@IdClass` | Dùng đường dẫn Java đúng với mapping |
-| Lazy loading exception khi ra khỏi transaction | Association chưa được tải nhưng `Session` đã đóng | Fetch join, entity graph, DTO hoặc đặt ranh giới transaction đúng |
-| Migration chạy rồi mapping không khớp | Đổi tên, kiểu hoặc thứ tự khóa trong DB nhưng chưa cập nhật annotation | Đồng bộ DDL, mapping, constraint và dữ liệu |
-| Lỗi khi lưu entity con dùng `@MapsId` | Entity cha chưa có identifier hoặc mapping derived identity sai | Đảm bảo cha có ID và liên kết khóa đúng |
+| Mapping error when starting `SessionFactory` | Missing a `@JoinColumn` or missing `referencedColumnName` | Compare target PK column count with join pair count |
+| `referencedColumnName` column not found | Used Java field name `tenantId` instead of column name `tenant_id` | Check target entity's `@Column`/naming strategy |
+| Fetching an order from the wrong tenant | Joined only on `order_no` | Include `tenant_id` in both mapping and foreign key |
+| FK constraint rejected on write | Target key pair does not exist | Check both key values and parent entity persistence lifecycle |
+| `NOT NULL` error on FK column | Required association left `null` by application | Initialize valid association before persisting |
+| Data contains half of a key pair | Columns are nullable without pair completeness constraint | Use `NOT NULL` or `CHECK` "both set or both null" |
+| Repeated column mapping error | Scalar FK and association both write the column | Choose one write source or configure read-only properly |
+| `@OneToOne` allows multiple children pointing to one parent | Missing unique constraint on **the entire FK pair** | Add `UNIQUE(col1, col2)` in the DB |
+| JPQL query reports invalid `id` path | Confusing `@EmbeddedId` with `@IdClass` | Use the Java path matching the mapping |
+| Lazy loading exception outside transaction | Association unloaded after `Session` closed | Use fetch join, entity graph, DTO, or proper transaction boundaries |
+| Mapping mismatch after migration | Renamed, retyped, or reordered keys in DB without updating annotations | Sync DDL, mappings, constraints, and data |
+| Error saving child entity using `@MapsId` | Parent lacks identifier or derived identity mapping is wrong | Ensure parent has an ID and link keys properly |
 
-### 17.1. Các bước đọc một lỗi join
+### 17.1. Steps to inspect a join error
 
-Khi Hibernate báo lỗi liên quan association, nên bắt đầu từ **DDL hiện hữu** và mapping của hai entity:
+When Hibernate reports an association error, start from the **existing DDL** and the mappings of both entities:
 
-1. Xác định chính xác **primary key hoặc unique key** ở bảng đích.
-2. Liệt kê các cột foreign key ở bảng nguồn.
-3. Với mỗi `@JoinColumn`, đọc cặp `name → referencedColumnName`.
-4. Xác nhận tên SQL và kiểu dữ liệu của cả hai đầu.
-5. Xem metadata nullable/unique và constraint SQL đã triển khai.
-6. Kiểm tra liệu có một mapping thứ hai cũng sở hữu quyền ghi các cột đó.
-7. Chạy truy vấn SQL nhỏ để kiểm tra cặp khóa dữ liệu cụ thể khi phát hiện liên kết sai.
+1. Identify the exact **primary key or unique key** on the target table.
+2. List the foreign key columns on the source table.
+3. For each `@JoinColumn`, read the `name → referencedColumnName` pair.
+4. Confirm SQL names and data types on both ends.
+5. Check nullable/unique metadata and deployed SQL constraints.
+6. Check whether a second mapping also holds write access to those columns.
+7. Run a small SQL query to inspect specific key pairs when discovering broken links.
 
-Ví dụ SQL chẩn đoán:
+Diagnostic SQL example:
 
 ```sql
 SELECT s.id, s.order_tenant_id, s.order_number,
@@ -1183,20 +1183,20 @@ LEFT JOIN purchase_order o
 WHERE s.id = 1;
 ```
 
-Nếu dữ liệu thực tế không tìm được order, xem lại việc nhập cặp khóa, constraint foreign key và dữ liệu bảng cha; không chỉ đổi tên annotation theo phỏng đoán.
+If real data fails to find the order, review how key pairs are inserted, the foreign key constraint, and parent table data; do not simply guess and rename annotations.
 
-## 18. Khi thiết kế schema nhiều tenant
+## 18. When designing multi-tenant schemas
 
-Khóa ghép `(tenant_id, order_no)` thường được dùng để giữ số chứng từ theo từng tenant. Trong bối cảnh này, join đủ cả hai cột còn có ý nghĩa bảo vệ tính toàn vẹn theo tenant.
+Composite keys `(tenant_id, order_no)` are often used to scope document numbers per tenant. In this context, joining on both columns also helps protect tenant integrity.
 
-Giả sử hai tenant đều có order `1001`:
+Suppose two tenants both have order `1001`:
 
 ```text
 (tenant_id=10, order_no=1001)
 (tenant_id=20, order_no=1001)
 ```
 
-Một `Shipment` của tenant 10 chỉ nên tham chiếu `(10, 1001)`. Nếu bảng shipment có thêm cột tenant riêng, cần thiết kế constraint để tránh trường hợp tenant của shipment khác tenant trong foreign key order. Ví dụ nếu `shipment.tenant_id` chính là thành phần thứ nhất của foreign key, có thể dùng trực tiếp nó trong composite FK thay vì lưu một bản sao độc lập:
+A `Shipment` for tenant 10 should only reference `(10, 1001)`. If the shipment table has its own tenant column, design constraints to prevent the shipment's tenant from differing from the tenant in the order foreign key. For example, if `shipment.tenant_id` itself is the first component of the foreign key, use it directly in the composite FK rather than storing a separate copy:
 
 ```sql
 CREATE TABLE shipment (
@@ -1208,13 +1208,13 @@ CREATE TABLE shipment (
 );
 ```
 
-Khi đó annotation sử dụng `name = "tenant_id"` cho phần đầu của join.
+Then the annotation uses `name = "tenant_id"` for the first part of the join.
 
-Tuy nhiên, **ràng buộc foreign key không phải toàn bộ cơ chế phân quyền tenant**. Ứng dụng vẫn cần cơ chế xác thực, phân quyền, giới hạn truy vấn và/hoặc chiến lược multi-tenancy để không trả dữ liệu tenant khác. Composite FK giúp tránh quan hệ dữ liệu sai giữa tenant, còn quyền truy cập là trách nhiệm riêng.
+However, **foreign key constraints are not the entirety of tenant authorization**. Applications still require authentication, authorization, query scoping, and/or multi-tenancy strategies so data from other tenants is never leaked. Composite FKs prevent cross-tenant data links, while access control remains a separate responsibility.
 
-## 19. Bài thực hành: tham chiếu khóa ghép của đơn đăng ký
+## 19. Practice exercise: composite key reference for an enrollment
 
-Giả sử trường học quản lý `Enrollment` với khóa chính:
+Suppose a school manages `Enrollment` with the primary key:
 
 ```sql
 CREATE TABLE enrollment (
@@ -1225,7 +1225,7 @@ CREATE TABLE enrollment (
 );
 ```
 
-Bảng `certificate` tham chiếu tới một enrollment:
+The `certificate` table references an enrollment:
 
 ```sql
 CREATE TABLE certificate (
@@ -1238,7 +1238,7 @@ CREATE TABLE certificate (
 );
 ```
 
-Entity đích có khóa nhúng:
+Target entity with embedded key:
 
 ```java
 @Embeddable
@@ -1252,7 +1252,7 @@ public class EnrollmentId implements java.io.Serializable {
 
     protected EnrollmentId() {}
 
-    // Constructor, getters, equals và hashCode theo hai trường.
+    // Constructor, getters, equals, and hashCode using both fields.
 }
 
 @Entity
@@ -1266,15 +1266,15 @@ public class Enrollment {
 }
 ```
 
-### Yêu cầu
+### Requirements
 
-1. Khai báo `Certificate.enrollment` bằng `@ManyToOne` và `@JoinColumns`.
-2. Chỉ ra cột nào thuộc bảng `certificate`, cột nào thuộc `enrollment`.
-3. Giải thích vì sao `referencedColumnName = "studentId"` sai nếu SQL mapping là `student_id`.
-4. Nếu một enrollment chỉ được cấp tối đa một certificate, cần bổ sung constraint gì?
-5. Nếu cho phép certificate chưa liên kết enrollment, làm thế nào tránh cặp FK một nửa `NULL`?
+1. Declare `Certificate.enrollment` using `@ManyToOne` and `@JoinColumns`.
+2. Indicate which columns belong to `certificate` and which belong to `enrollment`.
+3. Explain why `referencedColumnName = "studentId"` is wrong when the SQL mapping is `student_id`.
+4. If an enrollment can be issued at most one certificate, what constraint must be added?
+5. If a certificate is allowed to be unlinked from an enrollment, how do you prevent a half-`NULL` FK pair?
 
-### Đáp án tham khảo
+### Reference answer
 
 ```java
 import jakarta.persistence.Entity;
@@ -1309,28 +1309,28 @@ public class Certificate {
 }
 ```
 
-Ở đây:
+Here:
 
-- `certificate.learner_id` tham chiếu `enrollment.student_id`.
-- `certificate.course_ref` tham chiếu `enrollment.course_code`.
-- `referencedColumnName` là tên **cột SQL** đã ánh xạ trong `EnrollmentId`, không phải tên trường Java.
-- Nếu quan hệ thật sự là một-một, cần ràng buộc `UNIQUE(learner_id, course_ref)` cho **cả cặp**, cùng với `@OneToOne` nếu đó là đúng cardinality của mô hình.
-- Nếu cho phép vắng enrollment, có thể để cả hai cột nullable và thêm SQL `CHECK` yêu cầu chúng cùng `NULL` hoặc cùng khác `NULL`. Ví dụ `@ManyToOne(optional = true)` cần phù hợp với schema.
+- `certificate.learner_id` references `enrollment.student_id`.
+- `certificate.course_ref` references `enrollment.course_code`.
+- `referencedColumnName` is the **SQL column name** mapped in `EnrollmentId`, not the Java field name.
+- If the relationship is truly one-to-one, add a `UNIQUE(learner_id, course_ref)` constraint across **the whole pair**, along with `@OneToOne` if that is the true cardinality of the model.
+- If omitting enrollment is permitted, make both columns nullable and add a SQL `CHECK` requiring them to be both `NULL` or both non-`NULL`. A mapping like `@ManyToOne(optional = true)` must align with the schema.
 
-Bài tập cho thấy điều quan trọng không phải tên `learner_id` có giống `student_id` hay không: **`@JoinColumns` nêu rõ cặp cột tương ứng**, còn database dùng composite foreign key để bảo vệ tính toàn vẹn.
+The exercise demonstrates that what matters is not whether `learner_id` has the same name as `student_id`: **`@JoinColumns` specifies the corresponding column pairs**, while the database uses a composite foreign key to enforce integrity.
 
-## 20. Những nguyên tắc cần nhớ
+## 20. Key principles to remember
 
-- **`@ManyToOne` và `@OneToOne`** xác định loại quan hệ đơn trị giữa các entity.
-- **`@JoinColumn(name = ...)`** thường chỉ cột foreign key ở bảng sở hữu association.
-- **`referencedColumnName`** trỏ đến tên cột SQL ở entity đích, không phải tên field Java hoặc đường dẫn JPQL.
-- **`@JoinColumns`** mô tả nhiều cột cùng tạo một liên kết; dùng khi entity đích có khóa ghép cần tham chiếu đầy đủ.
-- **Một foreign key ghép là một ràng buộc trên cả bộ cột**. Không tách nó thành nhiều foreign key đơn sai ý nghĩa.
-- **`@EmbeddedId` hay `@IdClass` ở phía đích** không thay đổi việc phải mô tả chính xác những cặp cột join.
-- **`@OneToOne` với khóa ngoại ghép** cần đảm bảo tính duy nhất của **cả bộ cột**, không đặt `unique = true` riêng lẻ trên từng cột một cách máy móc.
-- **`optional`, `nullable` và các constraint SQL** cần đồng bộ; chú ý trường hợp chỉ một thành phần composite FK là `NULL`.
-- **`@MapsId`** giải quyết trường hợp foreign key đồng thời tham gia hoặc quyết định primary key của entity con.
-- **Chọn một mapping sở hữu quyền ghi cột FK** khi entity có cả scalar FK và association để tránh repeated column mapping.
-- **Phía inverse dùng `mappedBy`** để trỏ tới thuộc tính owning, không tự khai báo một bộ join columns thứ hai cho cùng relation.
+- **`@ManyToOne` and `@OneToOne`** define the type of single-valued association between entities.
+- **`@JoinColumn(name = ...)`** normally points to the foreign key column on the association-owning table.
+- **`referencedColumnName`** points to the SQL column name on the target entity, not a Java field name or JPQL path.
+- **`@JoinColumns`** describes multiple columns forming a single link; use it when the target entity has a composite key that must be referenced in full.
+- **A composite foreign key is one constraint across the entire column set**. Do not split it into separate meaningless single-column foreign keys.
+- **`@EmbeddedId` vs. `@IdClass` on the target side** does not change the requirement to accurately map every join column pair.
+- **`@OneToOne` with a composite foreign key** must enforce uniqueness across **the entire column tuple**, rather than mechanically putting `unique = true` on individual columns.
+- **`optional`, `nullable`, and SQL constraints** must stay in sync; pay attention to cases where only one component of a composite FK is `NULL`.
+- **`@MapsId`** handles cases where the foreign key simultaneously participates in or determines the child entity's primary key.
+- **Choose a single mapping to own FK column writes** when an entity has both scalar FKs and an association, avoiding repeated column mapping errors.
+- **The inverse side uses `mappedBy`** to point to the owning property rather than declaring a second set of join columns for the same relation.
 
-Khi đọc một association Hibernate, hãy lần theo đường đi **entity đang giữ tham chiếu → cột khóa ngoại thực tế → các cột khóa duy nhất của entity đích → constraint database**. Nếu khóa đích có nhiều thành phần, phép nối và ràng buộc phải bao gồm đầy đủ các thành phần đó. Cách tiếp cận này giúp mapping `@JoinColumn` và `@JoinColumns` rõ ràng, đúng cardinality và không liên kết nhầm dữ liệu giữa những bản ghi có phần khóa giống nhau.
+When reading a Hibernate association, trace the path **entity holding the reference → actual foreign key columns → target entity's unique key columns → database constraints**. When the target key has multiple components, both joins and constraints must include all of them. This approach keeps `@JoinColumn` and `@JoinColumns` mappings clear, accurate in cardinality, and safe against linking records across rows that share only part of a key.

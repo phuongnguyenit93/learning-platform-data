@@ -1,98 +1,98 @@
-# Thiết kế điểm kiểm tra sức khỏe có chi phí và phụ thuộc phù hợp
+# Designing Health Check Endpoints with Appropriate Cost and Dependencies
 
-Trong chương **Chuẩn bị ứng dụng để chạy đúng trong container**, health check giúp xác định tiến trình trong container có đang hoạt động theo cách mong đợi hay không. Một điểm kiểm tra tốt phải trả lời đúng câu hỏi vận hành, chạy đủ nhanh, có giới hạn thời gian rõ ràng và chỉ phụ thuộc vào những thành phần cần thiết cho trạng thái mà nó đo lường.
+In the chapter **Preparing Applications to Run Properly in Containers**, health checks help determine whether the process inside a container is operating as expected. A good health check endpoint must answer the right operational question, run fast enough, enforce an explicit timeout, and depend only on the components necessary for the state it measures.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, ứng dụng cần được đóng gói và vận hành ổn định cùng các container phụ thuộc như database, cache, queue hoặc dịch vụ bên ngoài. Health check giúp Docker và nền tảng điều phối quan sát ứng dụng, nhưng chính cách thiết kế endpoint quyết định độ tin cậy của tín hiệu. Nếu kiểm tra quá sâu, quá thường xuyên hoặc gọi dây chuyền nhiều dependency, chính health check có thể tạo tải, làm tăng độ trễ và khiến sự cố lan rộng.
+With **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, applications must be packaged and operated reliably alongside dependent containers such as databases, caches, queues, or external services. Health checks help Docker and orchestration platforms observe the application, while the endpoint design determines how trustworthy that signal is. If a check goes too deep, runs too frequently, or fans out across many dependencies, the health check itself can generate load, increase latency, and amplify incidents.
 
-## 1. Health check dùng để trả lời câu hỏi nào?
+## 1. What Questions Should a Health Check Answer?
 
-Health check là một phép kiểm tra tự động được thực hiện theo chu kỳ để xác định trạng thái của ứng dụng hoặc container. Kết quả thường được phân loại thành khỏe, chưa sẵn sàng hoặc không khỏe, tùy nền tảng.
+A health check is an automated periodic test used to determine the status of an application or container. Results are typically categorized as healthy, not ready, or unhealthy, depending on the platform.
 
-Một kiểm tra có ý nghĩa cần gắn với một hành động vận hành cụ thể:
+A meaningful check must map to a specific operational action:
 
-- Có tiếp tục gửi request tới instance này không?
-- Tiến trình có còn khả năng hoạt động và xử lý công việc không?
-- Ứng dụng đã hoàn tất khởi động chưa?
-- Một dependency bắt buộc có đang làm ứng dụng không thể phục vụ không?
-- Có cần cảnh báo hoặc thay thế instance không?
+- Should requests continue being routed to this instance?
+- Is the process still alive and capable of making progress?
+- Has the application finished starting up?
+- Is a mandatory dependency rendering the application unable to serve?
+- Should an alert fire or should the instance be replaced?
 
-Không nên tạo endpoint chỉ trả về HTTP 200 mà không xác minh điều gì. Ngược lại, cũng không nên biến mỗi lần kiểm tra thành một bài kiểm thử tích hợp toàn hệ thống. Phạm vi kiểm tra phải phù hợp với quyết định mà hệ thống sẽ đưa ra khi nhận kết quả.
+Avoid creating endpoints that simply return HTTP 200 without verifying anything. Conversely, avoid turning every check into a full-system integration test. The scope of the check must match the decision the system makes upon receiving the result.
 
-### 1.1. Phân biệt trạng thái tiến trình và trạng thái ứng dụng
+### 1.1. Distinguishing Process Status from Application Status
 
-Một container có thể đang ở trạng thái running nhưng ứng dụng bên trong đã treo, không nhận request hoặc mất kết nối tới dependency. Ngược lại, một tác vụ batch có thể hoàn thành bình thường và thoát mã 0; container ở trạng thái exited là kết quả đúng với loại workload đó.
+A container can be in the running state while the application inside is deadlocked, not accepting requests, or disconnected from dependencies. Conversely, a batch job can complete normally and exit with code 0; the container entering the exited state is the expected result for that workload.
 
-Do đó, cần phân biệt:
+Therefore, distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| Process running | Tiến trình chính vẫn tồn tại |
-| Container running | Runtime đang duy trì container và tiến trình chính chưa kết thúc |
-| Healthy | Phép health check đã thành công theo quy tắc cấu hình |
-| Unhealthy | Phép health check thất bại đủ số lần liên tiếp |
-| Ready | Ứng dụng có thể nhận công việc hoặc lưu lượng theo tiêu chí đã định |
-| Startup complete | Ứng dụng đã hoàn tất giai đoạn khởi động cần thiết |
+| Process running | The main process still exists |
+| Container running | The runtime is keeping the container up and the main process has not exited |
+| Healthy | The health check succeeded according to configured rules |
+| Unhealthy | The health check failed enough consecutive times |
+| Ready | The application can accept work or traffic per defined criteria |
+| Startup complete | The application has finished its required initialization phase |
 
-Docker health status không thay thế trạng thái tiến trình. Một container có thể running nhưng unhealthy. Một ứng dụng có thể hoàn thành startup nhưng sau đó mất khả năng phục vụ. Các nền tảng điều phối có thể cung cấp thêm readiness và liveness probe để phân biệt các mục tiêu này.
+Docker health status does not replace process status. A container can be running yet unhealthy. An application can finish startup and later lose serving capability. Orchestration platforms can provide separate readiness and liveness probes to distinguish these goals.
 
-Trong Docker Engine, health check thất bại chỉ cập nhật trạng thái container thành unhealthy và ghi lại kết quả kiểm tra. Trạng thái này tự nó không làm Docker restart container. Restart policy xử lý trường hợp tiến trình chính kết thúc; nền tảng điều phối có thể có quy tắc riêng để phản ứng với trạng thái health.
+In Docker Engine, a failed health check only updates container status to unhealthy and records check output. That status alone does not cause Docker to restart the container. Restart policies handle cases where the main process exits; orchestration platforms may define their own rules to react to health status.
 
-## 2. Phân biệt startup, liveness và readiness
+## 2. Distinguishing Startup, Liveness, and Readiness
 
-Ba loại kiểm tra thường được dùng trong thiết kế ứng dụng container là startup, liveness và readiness. Chúng có mục tiêu khác nhau nên không nên dùng một phép kiểm tra sâu duy nhất cho tất cả.
+Three check types commonly used in containerized application design are startup, liveness, and readiness. They serve different objectives, so a single deep check should not be used for all of them.
 
-### 2.1. Startup check
+### 2.1. Startup Check
 
-Startup check trả lời câu hỏi: ứng dụng đã khởi động đủ để bắt đầu được giám sát theo các tiêu chí thông thường chưa?
+A startup check answers: has the application finished booting enough to begin regular monitoring?
 
-Ứng dụng có thể cần thời gian để:
+Applications may need time to:
 
-- Đọc cấu hình và nạp certificate.
-- Khởi tạo framework hoặc runtime.
-- Tải model, schema hoặc dữ liệu cần thiết.
-- Mở connection pool.
-- Thực hiện bước khởi tạo nội bộ.
-- Khôi phục trạng thái sau khi restart.
+- Read configuration and load certificates.
+- Initialize frameworks or runtimes.
+- Load required models, schemas, or datasets.
+- Open connection pools.
+- Perform internal initialization steps.
+- Recover state after a restart.
 
-Trong giai đoạn này, một liveness check thông thường có thể thất bại dù ứng dụng vẫn đang khởi động đúng tiến độ. Startup probe cho phép dành khoảng thời gian riêng để ứng dụng hoàn thành startup trước khi các probe khác được áp dụng.
+During this phase, a standard liveness check might fail even though the application is starting up on schedule. A startup probe allocates a dedicated window for startup to complete before other probes apply.
 
-### 2.2. Liveness check
+### 2.2. Liveness Check
 
-Liveness check trả lời câu hỏi: tiến trình có còn hoạt động và có khả năng tiếp tục tiến triển không?
+A liveness check answers: is the process still alive and able to make forward progress?
 
-Một liveness check phù hợp thường kiểm tra trạng thái nội bộ, chẳng hạn:
+A suitable liveness check usually inspects internal state, such as:
 
-- Event loop hoặc main worker vẫn xử lý được công việc.
-- Một thành phần cốt lõi của ứng dụng không bị deadlock.
-- HTTP server nội bộ vẫn phản hồi.
-- Tiến trình không rơi vào trạng thái lỗi không thể tự phục hồi.
+- The event loop or main worker can still process work.
+- Core application components are not deadlocked.
+- The internal HTTP server still responds.
+- The process has not entered an unrecoverable error state.
 
-Liveness thường nên độc lập với database, cache, queue và dịch vụ bên ngoài. Nếu database tạm thời mất kết nối, ứng dụng có thể vẫn hoạt động và tự kết nối lại. Nếu liveness phụ thuộc trực tiếp vào database, mọi instance có thể bị restart cùng lúc trong khi nguyên nhân thật nằm ở database.
+Liveness should usually be independent of databases, caches, queues, and external services. If a database temporarily drops connections, the application may still be healthy and reconnect automatically. If liveness depends directly on the database, every instance may restart simultaneously when the true cause lies in the database.
 
-### 2.3. Readiness check
+### 2.3. Readiness Check
 
-Readiness check trả lời câu hỏi: instance có thể nhận request hoặc công việc mới ngay lúc này không?
+A readiness check answers: can this instance accept new requests or jobs right now?
 
-Readiness có thể kiểm tra một số dependency bắt buộc đối với chức năng phục vụ chính. Ví dụ, API cần database để đọc và ghi dữ liệu có thể không sẵn sàng nếu connection pool không thể lấy kết nối hoặc database không đáp ứng trong thời hạn ngắn.
+Readiness may inspect mandatory dependencies required for core serving functionality. For example, an API needing a database to read and write data might not be ready if the connection pool cannot obtain a connection or the database fails to respond within a short timeout.
 
-Tuy nhiên, không phải dependency nào cũng phải làm toàn bộ ứng dụng chuyển sang not ready. Nếu dịch vụ gửi email tạm ngừng nhưng API vẫn nhận và lưu yêu cầu vào queue, ứng dụng có thể tiếp tục phục vụ. Khi đó, chức năng email bị degraded nhưng instance vẫn ready cho luồng nghiệp vụ chính.
+However, not every dependency should flip the entire application to not ready. If an email service is temporarily down while the API still accepts and enqueues email requests, the application can keep serving. Here, the email feature is degraded, yet the instance remains ready for the primary business flow.
 
-### 2.4. Bảng chọn phạm vi
+### 2.4. Scope Selection Table
 
-| Loại kiểm tra | Câu hỏi | Phụ thuộc phù hợp | Hành động khi thất bại |
+| Check Type | Question | Appropriate Dependencies | Action on Failure |
 |---|---|---|---|
-| Startup | Ứng dụng đã khởi động xong chưa? | Thành phần nội bộ cần cho startup | Tiếp tục chờ; hết thời hạn thì xử lý startup failure |
-| Liveness | Tiến trình còn có thể hoạt động không? | Trạng thái nội bộ, ít phụ thuộc | Có thể restart instance nếu lỗi kéo dài |
-| Readiness | Có thể nhận traffic hoặc job mới không? | Dependency bắt buộc cho chức năng cần phục vụ | Tạm ngừng gửi traffic/job tới instance |
-| Dependency monitoring | Thành phần phụ thuộc có hoạt động không? | Chính dependency đó và telemetry của nó | Cảnh báo, điều chỉnh năng lực hoặc xử lý dependency |
+| Startup | Has the app finished starting? | Internal components needed for startup | Keep waiting; handle startup failure after timeout |
+| Liveness | Can the process still operate? | Internal state, minimal external coupling | May restart instance if failure persists |
+| Readiness | Can it accept new traffic or jobs? | Mandatory dependencies for core serving | Temporarily stop routing traffic/jobs to instance |
+| Dependency monitoring | Is a dependent component working? | That dependency itself and its telemetry | Alert, adjust capacity, or remediate dependency |
 
-Dockerfile có chỉ thị HEALTHCHECK để gắn một health status cho container. Docker HEALTHCHECK không tự cung cấp ba trạng thái startup, liveness và readiness độc lập như Kubernetes. Nếu cần phân biệt, ứng dụng có thể cung cấp các endpoint riêng và nền tảng điều phối cấu hình từng probe tương ứng.
+Dockerfiles have the HEALTHCHECK instruction to attach a single health status to a container. Docker HEALTHCHECK does not natively provide three independent startup, liveness, and readiness states like Kubernetes. When separation is needed, the application can expose separate endpoints and the orchestrator configures each probe accordingly.
 
-## 3. Thiết kế endpoint kiểm tra đơn giản và có ý nghĩa
+## 3. Designing Simple and Meaningful Check Endpoints
 
-Một endpoint health check nên phản hồi nhanh, có cấu trúc ổn định và không thực hiện công việc nặng. Endpoint thường được gọi tự động theo chu kỳ, vì vậy chi phí nhỏ trên một lần gọi vẫn có thể trở thành tải đáng kể khi nhân lên theo số instance và tần suất.
+A health check endpoint should respond quickly, have a stable schema, and avoid heavy work. Endpoints are invoked periodically by automation, so even a small per-call cost becomes significant load when multiplied by instance count and frequency.
 
-Ví dụ API có các endpoint:
+Example API endpoints:
 
 ~~~text
 GET /health/live
@@ -100,7 +100,7 @@ GET /health/ready
 GET /health/startup
 ~~~
 
-Một phản hồi liveness tối giản có thể là:
+A minimal liveness response can be:
 
 ~~~json
 {
@@ -108,7 +108,7 @@ Một phản hồi liveness tối giản có thể là:
 }
 ~~~
 
-Readiness có thể cung cấp trạng thái tổng quát cùng trạng thái dependency cần thiết:
+Readiness can provide overall status along with required dependency statuses:
 
 ~~~json
 {
@@ -120,188 +120,188 @@ Readiness có thể cung cấp trạng thái tổng quát cùng trạng thái de
 }
 ~~~
 
-Không nhất thiết phải công khai chi tiết này cho người dùng Internet. Endpoint có thể chỉ được truy cập từ mạng nội bộ hoặc qua loopback trong container. Tránh đưa connection string, hostname nhạy cảm, token, truy vấn SQL, stack trace hoặc dữ liệu cá nhân vào response.
+These details do not need to be exposed publicly to Internet users. Endpoints can be accessible only from internal networks or via container loopback. Avoid including connection strings, sensitive hostnames, tokens, SQL queries, stack traces, or personal data in responses.
 
-### 3.1. Health check không phải endpoint nghiệp vụ
+### 3.1. Health Checks Are Not Business Endpoints
 
-Không dùng endpoint health check để:
+Do not use health check endpoints to:
 
-- Tạo hoặc cập nhật dữ liệu.
-- Chạy migration.
-- Xóa cache hoặc khởi tạo lại dữ liệu.
-- Gửi email, message hoặc webhook.
-- Tải một file lớn.
-- Chạy truy vấn báo cáo hoặc truy vấn toàn bảng.
-- Kích hoạt tác vụ khôi phục kéo dài.
+- Create or update data.
+- Run migrations.
+- Clear caches or reinitialize data.
+- Send emails, messages, or webhooks.
+- Load large files.
+- Execute reporting queries or full-table scans.
+- Trigger long-running recovery tasks.
 
-Health check nên quan sát trạng thái hiện tại. Nếu mỗi lần gọi tạo ra thay đổi nghiệp vụ, một hệ thống giám sát có thể vô tình tạo hàng nghìn tác động lặp lại.
+Health checks should observe current state. If each call mutates business state, a monitoring system could inadvertently trigger thousands of repeated side effects.
 
-### 3.2. Trả trạng thái đúng với quyết định vận hành
+### 3.2. Return Statuses Aligned with Operational Decisions
 
-Nếu endpoint /health/ready trả 503 khi database không truy cập được, nền tảng có thể ngừng gửi traffic tới instance. Đây là hành vi hợp lý nếu API thực sự không thể xử lý chức năng chính khi database mất kết nối.
+If `/health/ready` returns 503 when the database is unreachable, the platform can stop sending traffic to that instance. That is reasonable if the API truly cannot serve primary features without the database.
 
-Nếu một dependency chỉ hỗ trợ chức năng phụ, trả 503 cho toàn ứng dụng có thể làm giảm năng lực phục vụ không cần thiết. Cần quyết định theo hợp đồng chức năng: phần nào bắt buộc để nhận công việc mới, phần nào có thể degrade, retry hoặc xử lý bất đồng bộ.
+If a dependency only supports an auxiliary feature, returning 503 for the entire application may unnecessarily reduce serving capacity. Decide based on the functional contract: which parts are mandatory to accept new work, and which can degrade, retry, or process asynchronously.
 
-## 4. Đánh giá chi phí của một lần kiểm tra
+## 4. Estimating the Cost of a Check
 
-Chi phí health check không chỉ là thời gian xử lý endpoint. Nó còn bao gồm CPU, memory allocation, kết nối mạng, số lần truy vấn dependency, log, TLS handshake và tác động tới connection pool.
+Health check cost is not just endpoint handler time. It also includes CPU, memory allocation, network connections, dependency query counts, logs, TLS handshakes, and connection pool impact.
 
-Một phép tính đơn giản giúp ước lượng tải:
+A simple calculation estimates request load:
 
 \[
-\text{Số lần gọi mỗi giây} \approx \frac{N}{I}
+\text{Calls per second} \approx \frac{N}{I}
 \]
 
-Trong đó:
+Where:
 
-- \(N\) là số instance được kiểm tra.
-- \(I\) là khoảng thời gian giữa hai lần kiểm tra, tính bằng giây.
+- \(N\) is the number of monitored instances.
+- \(I\) is the interval between checks, in seconds.
 
-Nếu mỗi lần kiểm tra gọi \(F\) dependency, tổng số lần gọi dependency mỗi giây xấp xỉ:
+If each check calls \(F\) dependencies, total dependency calls per second is approximately:
 
 \[
 \text{Dependency calls/s} \approx \frac{N \times F}{I}
 \]
 
-Ví dụ có 100 instance, mỗi instance được kiểm tra mỗi 10 giây và mỗi lần gọi kiểm tra 4 dependency:
+For example, with 100 instances checked every 10 seconds, each check calling 4 dependencies:
 
 \[
 \frac{100 \times 4}{10} = 40
 \]
 
-Hệ thống tạo khoảng 40 lần gọi dependency mỗi giây chỉ để phục vụ health check. Nếu có nhiều cluster, nhiều probe hoặc nhiều hệ thống giám sát cùng kiểm tra, tải thực tế còn cao hơn.
+The system generates roughly 40 dependency calls per second solely for health checks. With multiple clusters, multiple probes, or multiple monitoring systems probing concurrently, real load is higher.
 
-### 4.1. Chi phí nhỏ có thể trở thành tải lớn
+### 4.1. Small Costs Can Become Heavy Load
 
-Một truy vấn kiểm tra database mất 20 ms có vẻ rẻ khi chỉ chạy một lần. Nhưng nếu 500 instance cùng thực hiện 4 truy vấn mỗi 5 giây, database nhận khoảng 400 truy vấn health check mỗi giây. Tải này có thể chiếm connection, CPU và năng lực xử lý vốn dành cho request nghiệp vụ.
+A database check query taking 20 ms looks cheap when run once. Yet if 500 instances execute 4 queries every 5 seconds, the database receives about 400 health check queries per second. That load can consume connections, CPU, and capacity meant for business requests.
 
-Cần đánh giá:
+Evaluate:
 
-- Số instance ở mức tải đỉnh, không chỉ môi trường development.
-- Số dependency được gọi trong một lần probe.
-- Thời gian phản hồi trung bình và ở percentile cao.
-- Số kết nối mới được tạo.
-- Chi phí TLS, DNS và connection establishment.
-- Tần suất probe và số hệ thống cùng probe.
-- Log và metric phát sinh.
-- Hành vi khi dependency chậm hoặc mất kết nối.
+- Instance count at peak load, not just in development.
+- Number of dependencies called per probe.
+- Average and high-percentile response latencies.
+- Number of new connections created.
+- TLS, DNS, and connection establishment overhead.
+- Probe frequency and number of systems probing concurrently.
+- Generated logs and metrics.
+- Behavior when a dependency is slow or disconnected.
 
-### 4.2. Giữ health check có giới hạn thời gian
+### 4.2. Keep Health Checks Time-Bounded
 
-Mỗi lần kiểm tra cần có timeout. Không để health endpoint chờ vô hạn một database hoặc HTTP service.
+Every check needs a timeout. Never allow a health endpoint to wait indefinitely on a database or HTTP service.
 
-Timeout nên ngắn hơn ngân sách thời gian mà hệ thống dành cho probe, và đủ nhỏ để phát hiện tình trạng treo. Nếu timeout quá dài, probe có thể chồng lấn hoặc chiếm tài nguyên của ứng dụng trong lúc hệ thống đang quá tải.
+Timeouts should be shorter than the platform's probe budget and small enough to detect hangs. If timeouts are too long, probes can overlap or consume application resources while the system is overloaded.
 
-Cũng cần tránh retry nhiều lần bên trong một lần health check. Nếu endpoint tự retry 5 lần, còn nền tảng cũng retry probe 3 lần, một sự cố có thể tạo ra nhiều request lặp lại và kéo dài thời gian phát hiện. Nên thực hiện một lần kiểm tra có giới hạn, còn số lần thất bại liên tiếp được quản lý bởi cấu hình probe.
+Also avoid retrying multiple times inside a single health check. If the endpoint retries 5 times while the platform retries the probe 3 times, an outage can generate bursts of repeated requests and delay detection. Perform a single bounded check, letting probe configuration manage consecutive failure counts.
 
-### 4.3. Tránh tạo connection mới ở mỗi lần probe
+### 4.3. Avoid Creating New Connections on Every Probe
 
-Nếu ứng dụng có connection pool, readiness check có thể sử dụng trạng thái pool hoặc lấy một kết nối có timeout ngắn. Tạo kết nối TCP/TLS mới tới database trong mỗi lần probe có thể làm tăng số connection churn và tải xác thực.
+If the application maintains a connection pool, readiness checks can inspect pool state or borrow a connection with a short timeout. Opening a new TCP/TLS connection to a database on every probe increases connection churn and authentication load.
 
-Tuy nhiên, chỉ kiểm tra biến boolean “pool đã được khởi tạo” cũng chưa đủ nếu pool đã cạn hoặc toàn bộ kết nối không thể sử dụng. Hãy chọn phép kiểm tra nhỏ nhất vẫn phản ánh đúng khả năng phục vụ.
+However, merely checking a boolean "pool initialized" flag is insufficient if the pool is exhausted or all connections are broken. Choose the smallest check that still accurately reflects serving capability.
 
-## 5. Chọn dependency nào cần kiểm tra?
+## 5. Choosing Which Dependencies to Check
 
-Một ứng dụng thường có nhiều dependency:
+An application often has many dependencies:
 
-- Database chính.
+- Primary database.
 - Cache.
 - Message broker.
 - Object storage.
-- Dịch vụ xác thực.
-- API của đối tác.
-- Dịch vụ gửi email hoặc thông báo.
-- Hệ thống tìm kiếm hoặc phân tích.
+- Authentication service.
+- Partner APIs.
+- Email or notification service.
+- Search or analytics systems.
 
-Không nên gọi tất cả dependency trong mọi health check. Trước hết, phân loại theo mức độ bắt buộc đối với chức năng chính.
+Do not call every dependency on every health check. First, classify them by necessity for core functionality.
 
-### 5.1. Dependency bắt buộc
+### 5.1. Mandatory Dependencies
 
-Một dependency là bắt buộc nếu ứng dụng không thể nhận hoặc hoàn thành loại công việc chính khi dependency đó không hoạt động.
+A dependency is mandatory if the application cannot accept or complete its primary work when that dependency is down.
 
-Ví dụ, một API chỉ có thể phục vụ request đọc dữ liệu khi database chính có thể truy cập. Readiness có thể kiểm tra khả năng lấy kết nối và thực hiện một thao tác nhẹ như SELECT 1, với timeout ngắn.
+For example, an API that can only serve data reads when the primary database is reachable can use readiness to check borrowing a connection and running a lightweight operation such as SELECT 1 with a short timeout.
 
-Dù vậy, không nhất thiết phải chạy truy vấn nghiệp vụ phức tạp. Một phép kiểm tra kết nối đơn giản thường đủ để xác nhận đường kết nối và khả năng thực thi cơ bản.
+Even then, running complex business queries is unnecessary. A simple connectivity test usually suffices to verify the network path and basic execution capability.
 
-### 5.2. Dependency tùy chọn hoặc có thể degrade
+### 5.2. Optional or Degradable Dependencies
 
-Một dependency tùy chọn không nên làm toàn ứng dụng mất readiness nếu ứng dụng có thể tiếp tục phục vụ phần chức năng chính.
+An optional dependency should not cause the entire application to lose readiness if the application can continue serving its core functionality.
 
-Ví dụ:
+Examples:
 
-- Email provider mất kết nối nhưng yêu cầu gửi email vẫn được lưu vào queue.
-- Cache mất kết nối nhưng ứng dụng có thể truy vấn database với hiệu năng thấp hơn.
-- Dịch vụ gợi ý không hoạt động nhưng trang sản phẩm vẫn có thể hiển thị.
-- Dịch vụ phân tích tạm dừng nhưng giao dịch chính vẫn hoàn thành.
+- The email provider disconnects, yet email requests are still persisted to a queue.
+- Cache disconnects, yet the application can query the database at reduced performance.
+- Recommendation service is down, yet product pages still render.
+- Analytics service pauses, yet core transactions still complete.
 
-Trạng thái degraded nên được thể hiện qua metric, log hoặc một endpoint quan sát riêng. Readiness cần phản ánh khả năng phục vụ theo hợp đồng của ứng dụng.
+Degraded states should be surfaced via metrics, logs, or a separate observability endpoint. Readiness should reflect serving ability under the application's contract.
 
-### 5.3. Dependency bên ngoài có thể gây hiệu ứng dây chuyền
+### 5.3. External Dependencies Can Trigger Cascading Failures
 
-Giả sử mỗi instance API gọi dịch vụ xác thực bên ngoài trong readiness check. Khi dịch vụ xác thực chậm, mọi instance có thể đồng loạt chuyển sang not ready. Load balancer dồn traffic sang ít instance còn lại, khiến chúng quá tải và cũng thất bại readiness.
+Suppose every API instance calls an external authentication service inside its readiness check. When the authentication service slows down, all instances simultaneously flip to not ready. The load balancer shifts traffic onto fewer remaining instances, overloading them until they fail readiness too.
 
-Một dependency bên ngoài không ổn định có thể làm toàn hệ thống mất khả năng phục vụ nếu bị đưa trực tiếp vào quyết định readiness hoặc liveness của mọi instance.
+An unstable external dependency can take down the entire system if wired directly into the readiness or liveness decisions of all instances.
 
-Các biện pháp phù hợp:
+Appropriate mitigations:
 
-- Không kiểm tra dependency bên ngoài trong liveness.
-- Chỉ đưa dependency vào readiness nếu chức năng chính thực sự không thể hoạt động khi dependency đó mất.
-- Dùng timeout ngắn và giới hạn số lần gọi.
-- Có circuit breaker hoặc cơ chế degrade ở luồng nghiệp vụ.
-- Theo dõi dependency tập trung qua metric và synthetic monitoring.
-- Tránh để tất cả instance đồng thời tạo tải kiểm tra lớn lên dependency.
+- Never check external dependencies in liveness.
+- Include a dependency in readiness only if core functionality truly cannot operate without it.
+- Use short timeouts and limit call counts.
+- Apply circuit breakers or degradation in business flows.
+- Monitor dependencies centrally via metrics and synthetic monitoring.
+- Avoid having all instances generate heavy check traffic against a dependency simultaneously.
 
-### 5.4. Phụ thuộc theo chức năng
+### 5.4. Per-Feature Dependencies
 
-Một hệ thống có thể phục vụ nhiều loại request với dependency khác nhau. Nếu một dependency chỉ cần cho một nhóm endpoint, một readiness toàn cục quá nghiêm ngặt có thể loại instance khỏi mọi loại traffic.
+A system may serve multiple request types with different dependencies. If a dependency is only needed for one group of endpoints, a strict global readiness check can pull instances out of rotation for all traffic types.
 
-Trong trường hợp phù hợp, có thể tách dịch vụ hoặc nhóm workload theo chức năng, hoặc để ứng dụng tiếp tục ready nhưng trả lỗi có kiểm soát cho riêng chức năng phụ thuộc. Thiết kế phải dựa trên khả năng thực tế của ứng dụng, không nên chia nhỏ endpoint health chỉ để tạo thêm trạng thái.
+Where appropriate, split services or workloads by function, or keep the application ready while returning controlled errors for the specific affected feature. Design must reflect real application capabilities; avoid fragmenting health endpoints solely to invent extra statuses.
 
-## 6. Tránh health check tạo tải dây chuyền
+## 6. Preventing Health Checks from Creating Cascading Load
 
-Health check có thể tạo ra một vòng lặp khuếch đại sự cố nếu nhiều instance cùng gọi dependency và thất bại đồng thời.
+Health checks can create an incident-amplifying feedback loop if many instances call a dependency and fail together.
 
-Một kịch bản:
+A scenario:
 
-1. Database bắt đầu phản hồi chậm.
-2. Mỗi API instance chạy readiness check và chờ database.
-3. Các request health check chiếm connection pool.
-4. Request nghiệp vụ phải chờ lâu hơn.
-5. Probe timeout, instance chuyển sang not ready.
-6. Traffic dồn sang các instance còn lại.
-7. Các instance còn lại chịu tải cao hơn và tiếp tục thất bại.
+1. Database begins responding slowly.
+2. Every API instance runs its readiness check and waits on the database.
+3. Health check requests occupy the connection pool.
+4. Business requests wait longer.
+5. Probes time out; instances turn not ready.
+6. Traffic concentrates onto remaining instances.
+7. Remaining instances endure higher load and fail as well.
 
-Để hạn chế:
+To limit this:
 
-- Giữ probe nhẹ và có deadline rõ ràng.
-- Không fan-out tới nhiều dependency trong mỗi lần gọi nếu không cần.
-- Dùng trạng thái dependency được cập nhật từ luồng theo dõi nền khi phù hợp, với TTL rõ ràng.
-- Giới hạn số kết nối dành cho health check.
-- Không retry đồng thời ở nhiều tầng.
-- Cân nhắc jitter để tránh mọi instance probe đúng cùng một thời điểm.
-- Không để readiness failure tự động tạo ra restart nếu dependency đang lỗi toàn cục.
+- Keep probes lightweight with explicit deadlines.
+- Avoid fanning out to many dependencies per call when unnecessary.
+- Use dependency status updated from a background monitor when appropriate, with an explicit TTL.
+- Limit connections usable by health checks.
+- Avoid stacked retries across layers.
+- Consider jitter so not all instances probe at the exact same instant.
+- Do not let readiness failures trigger restarts during a global dependency outage.
 
-Docker HEALTHCHECK không cung cấp cấu hình jitter riêng. Nếu cần phân tán thời điểm gọi, có thể thiết kế bộ theo dõi nền hoặc cơ chế scheduling trong ứng dụng, nhưng phải giữ thời gian tối đa mà trạng thái cũ được chấp nhận ở mức rõ ràng.
+Docker HEALTHCHECK does not offer built-in jitter configuration. If call times must be staggered, design a background monitor or in-app scheduling, keeping the maximum acceptable staleness age well-defined.
 
-### 6.1. Dùng cache trạng thái dependency có kiểm soát
+### 6.1. Controlled Caching of Dependency State
 
-Một ứng dụng có thể chạy một tác vụ nền để kiểm tra dependency theo chu kỳ, sau đó readiness endpoint đọc kết quả gần nhất thay vì tự gọi tất cả dependency mỗi lần.
+An application can run a background task to check dependencies periodically, letting the readiness endpoint read the latest result instead of querying every dependency on every request.
 
-Cách này giảm fan-out, nhưng cần xác định:
+This reduces fan-out, but requires defining:
 
-- Thời điểm kiểm tra gần nhất.
-- Thời gian tối đa mà kết quả cũ được xem là còn hợp lệ.
-- Hành vi khi tác vụ nền bị treo.
-- Cách tránh nhiều luồng đồng thời kiểm tra cùng dependency.
-- Cách chuyển trạng thái khi dependency phục hồi.
+- Timestamp of the latest check.
+- Maximum age for which stale results remain valid.
+- Behavior if the background task hangs.
+- How to prevent multiple concurrent checks of the same dependency.
+- How state transitions back once the dependency recovers.
 
-Không được trả healthy vô thời hạn chỉ vì lần kiểm tra trước thành công. Nếu trạng thái quá cũ, readiness nên phản ánh rằng chưa có bằng chứng mới hoặc dùng một chính sách degraded phù hợp.
+Never report healthy indefinitely simply because a past check passed. If status is too stale, readiness should reflect lack of fresh evidence or apply an appropriate degraded policy.
 
-## 7. Cấu hình Docker HEALTHCHECK
+## 7. Configuring Docker HEALTHCHECK
 
-Dockerfile hỗ trợ chỉ thị HEALTHCHECK để định nghĩa lệnh kiểm tra trạng thái container.
+Dockerfiles support the HEALTHCHECK instruction to define a command for checking container status.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM nginx:stable
@@ -313,34 +313,34 @@ HEALTHCHECK --interval=30s \
   CMD ["curl", "-fsS", "http://127.0.0.1/health"]
 ~~~
 
-Trong ví dụ, image cần có lệnh curl và ứng dụng phải phục vụ endpoint tại địa chỉ đã khai báo. Không nên thêm curl vào image production nếu chỉ để kiểm tra mà không cân nhắc kích thước, nguồn package và bề mặt tấn công. Có thể dùng một binary probe nhỏ hoặc cơ chế kiểm tra tích hợp nếu phù hợp.
+In this example, the image must include curl and the application must serve the declared endpoint. Avoid adding curl to production images solely for health checks without considering size, package source, and attack surface. A small probe binary or built-in checking mechanism can be used where suitable.
 
-Các tùy chọn chính:
+Primary options:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| --interval | Khoảng thời gian giữa các lần kiểm tra |
-| --timeout | Thời gian tối đa cho một lần kiểm tra |
-| --start-period | Khoảng thời gian khởi động mà lỗi probe ban đầu không được tính vào chuỗi retry |
-| --retries | Số lần thất bại liên tiếp trước khi đánh dấu unhealthy |
-| CMD | Chạy executable và đối số theo exec form |
-| CMD-SHELL | Chạy lệnh qua shell mặc định |
+| --interval | Duration between checks |
+| --timeout | Maximum duration for a single check |
+| --start-period | Startup window during which initial probe failures do not count toward the retry streak |
+| --retries | Consecutive failures required before marking unhealthy |
+| CMD | Runs executable and arguments in exec form |
+| CMD-SHELL | Runs command through the default shell |
 
-Mặc định Docker thường dùng interval 30 giây, timeout 30 giây, start-period 0 giây và retries 3. Nên đặt giá trị tường minh theo đặc tính ứng dụng thay vì dựa vào mặc định.
+Docker defaults typically use an interval of 30 seconds, timeout of 30 seconds, start-period of 0 seconds, and 3 retries. Set explicit values tailored to application characteristics rather than relying on defaults.
 
-### 7.1. Exit code của health check
+### 7.1. Health Check Exit Codes
 
-Lệnh health check trả về mã thoát:
+The health check command returns an exit code:
 
-- **0:** kiểm tra thành công, container được đánh dấu healthy.
-- **1:** kiểm tra thất bại.
-- **2:** được dành riêng, không nên sử dụng.
+- **0:** check succeeded; container marked healthy.
+- **1:** check failed.
+- **2:** reserved; do not use.
 
-Nếu tiến trình kiểm tra timeout hoặc không thể chạy, lần kiểm tra được xem là thất bại. Docker theo dõi số lần thất bại liên tiếp và chuyển trạng thái sang unhealthy khi đạt ngưỡng retries.
+If the check process times out or fails to run, the check counts as failed. Docker tracks consecutive failures and transitions status to unhealthy when the retries threshold is reached.
 
-Health check output được lưu trong trạng thái health để hỗ trợ điều tra. Không đưa thông tin nhạy cảm vào output vì người có quyền inspect container có thể đọc được nội dung này.
+Health check output is stored in container health state to aid troubleshooting. Never put sensitive information in output, as anyone permitted to inspect the container can read it.
 
-### 7.2. CMD và CMD-SHELL
+### 7.2. CMD vs. CMD-SHELL
 
 Exec form:
 
@@ -348,7 +348,7 @@ Exec form:
 HEALTHCHECK --timeout=3s CMD ["curl", "-fsS", "http://127.0.0.1:8080/health/ready"]
 ~~~
 
-Docker gọi curl trực tiếp. Image phải có executable đó.
+Docker invokes curl directly. The executable must exist in the image.
 
 Shell form:
 
@@ -356,21 +356,21 @@ Shell form:
 HEALTHCHECK --timeout=3s CMD curl -fsS http://127.0.0.1:8080/health/ready || exit 1
 ~~~
 
-Trong Dockerfile, HEALTHCHECK dùng từ khóa CMD; phần command có thể viết theo shell form hoặc exec form. Shell form hữu ích khi cần toán tử shell. Trong Docker Compose, trường test có thể dùng dạng CMD-SHELL để yêu cầu shell diễn giải chuỗi. Nếu chỉ gọi một executable với đối số đơn giản, exec form giúp tránh phụ thuộc vào shell.
+In a Dockerfile, HEALTHCHECK uses the CMD keyword; the command itself can be written in shell form or exec form. Shell form is useful when shell operators are needed. In Docker Compose, the test field can use CMD-SHELL to instruct a shell to interpret the string. When simply running an executable with plain arguments, exec form avoids shell dependencies.
 
-Nếu base image không có shell hoặc curl, lệnh health check tương ứng sẽ thất bại. Với image distroless hoặc scratch, cân nhắc thêm một binary kiểm tra nhỏ được build cùng ứng dụng, hoặc dùng cơ chế probe của nền tảng có thể kiểm tra endpoint qua network.
+If the base image lacks a shell or curl, the corresponding health check command will fail. With distroless or scratch images, consider adding a small check binary built with the application, or using platform probes capable of checking endpoints over the network.
 
-### 7.3. start-period và retries
+### 7.3. start-period and retries
 
-start-period dành thời gian cho ứng dụng hoàn tất khởi động. Các lần thất bại trong khoảng này không làm tăng failure streak như các lần kiểm tra bình thường. Khi một lần kiểm tra thành công trong giai đoạn startup, container được xem là đã khởi động; các lần thất bại tiếp theo sẽ được tính theo retries.
+start-period gives the application time to finish starting up. Failures within this window do not increment the failure streak like normal checks. Once a check succeeds during the startup period, the container is considered started; subsequent failures count against retries.
 
-Nếu startup time thay đổi theo dữ liệu hoặc môi trường, hãy đo thời gian khởi động thực tế rồi chọn start-period có biên độ hợp lý. Giá trị quá ngắn có thể đánh dấu unhealthy khi ứng dụng vẫn đang khởi động; giá trị quá dài làm chậm phát hiện lỗi khởi động thật.
+If startup time varies with data or environment, measure actual startup duration and pick a start-period with reasonable margin. Too short a value can mark the container unhealthy while still starting; too long delays detecting real startup failures.
 
-Retries càng cao thì cần nhiều lần thất bại liên tiếp mới chuyển unhealthy. Giá trị quá thấp dễ phản ứng với lỗi thoáng qua; quá cao làm chậm phát hiện lỗi kéo dài.
+Higher retries require more consecutive failures before transitioning to unhealthy. Too low reacts to transient blips; too high delays detecting persistent outages.
 
-## 8. Cấu hình health check trong Docker Compose
+## 8. Configuring Health Checks in Docker Compose
 
-Compose cho phép khai báo health check trong service:
+Compose allows declaring health checks on services:
 
 ~~~yaml
 services:
@@ -393,14 +393,14 @@ services:
       start_period: 20s
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- API kiểm tra endpoint readiness nội bộ.
-- Database dùng công cụ pg_isready để xác nhận server PostgreSQL sẵn sàng nhận kết nối.
-- Timeout được giới hạn để probe không chờ quá lâu.
-- Start period cho phép dịch vụ có thời gian khởi động.
+- The API checks its internal readiness endpoint.
+- The database uses pg_isready to verify the PostgreSQL server is ready for connections.
+- Timeouts are bounded so probes do not hang excessively.
+- Start period grants services time to boot.
 
-Nếu API phụ thuộc database trong giai đoạn khởi động, Compose có thể dùng điều kiện service_healthy:
+If the API depends on the database during startup, Compose can use the service_healthy condition:
 
 ~~~yaml
 services:
@@ -419,17 +419,17 @@ services:
       retries: 5
 ~~~
 
-Điều kiện này giúp Compose chờ database healthy trước khi tạo hoặc khởi động service phụ thuộc theo cấu hình. Nó không phải cơ chế giám sát dependency liên tục để tự xử lý mọi sự cố runtime sau đó. Ứng dụng vẫn cần timeout, retry có giới hạn, circuit breaker và xử lý mất kết nối trong lúc đang chạy.
+This condition tells Compose to wait until the database is healthy before creating or starting the dependent service per configuration. It is not a continuous dependency monitor that automatically handles all runtime outages later. The application still needs timeouts, bounded retries, circuit breakers, and disconnect handling while running.
 
-## 9. Tách readiness và liveness trong nền tảng điều phối
+## 9. Separating Readiness and Liveness in Orchestration Platforms
 
-Khi triển khai trên Kubernetes, có thể cấu hình startupProbe, livenessProbe và readinessProbe riêng. Mỗi probe có hành động khác nhau:
+When deploying on Kubernetes, startupProbe, livenessProbe, and readinessProbe can be configured separately. Each probe triggers a different action:
 
-- Startup probe cho phép ứng dụng có thời gian khởi động.
-- Liveness probe thất bại đủ ngưỡng có thể khiến container được restart.
-- Readiness probe thất bại làm Pod không được xem là sẵn sàng nhận traffic qua Service.
+- Startup probe allows the application time to start.
+- Liveness probe failing past threshold can trigger container restarts.
+- Readiness probe failing marks the Pod unready to receive traffic through a Service.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 containers:
@@ -459,167 +459,167 @@ containers:
       failureThreshold: 2
 ~~~
 
-Ví dụ này minh họa cách tách mục tiêu probe; các giá trị phải được điều chỉnh theo startup time, tải và yêu cầu phục vụ của ứng dụng.
+This example illustrates separating probe goals; values must be tuned to startup duration, load, and serving requirements of the application.
 
-Nếu readiness phụ thuộc database, database outage có thể khiến Pod ngừng nhận traffic. Nếu liveness cũng phụ thuộc database, Kubernetes có thể restart hàng loạt container dù tiến trình ứng dụng vẫn hoạt động. Hãy giữ liveness ở phạm vi nội bộ và dùng readiness để phản ánh khả năng nhận công việc.
+If readiness depends on the database, a database outage stops routing traffic to the Pod. If liveness also depends on the database, Kubernetes may mass-restart containers even though the application processes are still healthy. Keep liveness scoped internally and use readiness to reflect ability to accept work.
 
-Docker HEALTHCHECK và Kubernetes probes không có cùng ngữ nghĩa hoàn toàn. Docker ghi nhận một health status cho container; Kubernetes cho phép định nghĩa các probe với hành động khác nhau. Khi chuyển môi trường triển khai, cần ánh xạ lại mục tiêu kiểm tra thay vì sao chép nguyên một endpoint cho mọi probe.
+Docker HEALTHCHECK and Kubernetes probes do not share identical semantics. Docker records a single health status for the container; Kubernetes supports separate probes with distinct actions. When switching deployment environments, remap probe objectives instead of copying a single endpoint into every probe.
 
-## 10. Thiết kế timeout, interval và failure threshold
+## 10. Designing Timeout, Interval, and Failure Threshold
 
-Các tham số probe cần được chọn cùng nhau.
+Probe parameters should be chosen together.
 
 ### 10.1. Interval
 
-Interval quyết định tần suất kiểm tra. Interval ngắn giúp phát hiện thay đổi nhanh hơn nhưng tăng tải lên ứng dụng và dependency. Interval dài giảm tải nhưng làm chậm phát hiện lỗi.
+Interval determines check frequency. Short intervals detect changes faster but increase load on the application and dependencies. Long intervals reduce load but delay failure detection.
 
-Chọn interval dựa trên:
+Choose interval based on:
 
-- Mức độ quan trọng của dịch vụ.
-- Thời gian phát hiện lỗi mà hệ thống chấp nhận.
-- Số instance dự kiến ở mức đỉnh.
-- Chi phí mỗi lần probe.
-- Tần suất thay đổi trạng thái thực tế.
+- Service criticality.
+- Acceptable failure detection time.
+- Expected instance count at peak.
+- Cost per probe.
+- Actual frequency of state transitions.
 
-Không cần kiểm tra mỗi giây một endpoint chỉ thực hiện một phép xác nhận nội bộ đơn giản nếu hệ thống không cần độ nhạy đó.
+There is no need to check an endpoint performing only a simple internal assertion every second if the system does not need that sensitivity.
 
 ### 10.2. Timeout
 
-Timeout là giới hạn cho một lần probe. Timeout cần đủ lớn để chấp nhận độ trễ bình thường ở điều kiện tải dự kiến, nhưng không quá lớn để một lần kiểm tra chiếm tài nguyên trong thời gian dài.
+Timeout limits a single probe. Timeout must be large enough to tolerate normal latency under expected load, yet small enough that one check cannot tie up resources for long.
 
-Nếu endpoint nội bộ thường phản hồi trong vài mili giây, timeout vài giây có thể hợp lý. Nếu probe cần gọi một dependency qua mạng, cần đặt timeout kết nối và đọc riêng trong ứng dụng, đồng thời bảo đảm tổng thời gian không vượt timeout của probe bên ngoài.
+If an internal endpoint normally responds in a few milliseconds, a timeout of a few seconds is reasonable. If a probe must call a dependency over the network, enforce separate connect and read timeouts inside the application and ensure total time stays within the external probe timeout.
 
-### 10.3. Failure threshold
+### 10.3. Failure Threshold
 
-Failure threshold hoặc retries xác định số lần thất bại liên tiếp trước khi chuyển trạng thái. Giá trị thấp làm hệ thống nhạy hơn với lỗi thoáng qua; giá trị cao giảm false positive nhưng kéo dài thời gian phát hiện.
+Failure threshold or retries specifies how many consecutive failures trigger a state transition. Low values make the system more sensitive to transient errors; high values reduce false positives but extend detection time.
 
-Nên thử nghiệm với các tình huống:
+Test against scenarios including:
 
-- Một lần request timeout ngẫu nhiên.
-- Dependency chậm trong vài giây.
-- Dependency mất kết nối kéo dài.
-- Ứng dụng đang khởi động.
-- CPU bị throttling.
-- Connection pool tạm thời cạn.
+- A single random request timeout.
+- A dependency slowing down for a few seconds.
+- A prolonged dependency disconnect.
+- Application startup.
+- CPU throttling.
+- Temporary connection pool exhaustion.
 
-Mục tiêu là phân biệt sự cố ngắn có thể tự phục hồi với trạng thái lỗi kéo dài cần hành động.
+The goal is distinguishing brief self-healing hiccups from sustained error states requiring action.
 
-### 10.4. Start period không phải thời gian chờ vô hạn
+### 10.4. Start Period Is Not Infinite Waiting
 
-Start period chỉ giúp xử lý giai đoạn khởi động. Nếu ứng dụng không thể hoàn thành startup sau khoảng thời gian dự kiến, cần phát hiện và điều tra thay vì kéo dài start period vô hạn.
+Start period only handles the startup phase. If the application fails to finish booting after the expected duration, detect and investigate it rather than extending start period indefinitely.
 
-Ghi nhận startup duration trong metric để chọn giá trị dựa trên dữ liệu. Nếu startup phụ thuộc migration lớn hoặc tải dữ liệu, hãy cân nhắc tách tác vụ migration khỏi startup của từng replica để tránh nhiều instance cùng thực hiện công việc nặng.
+Track startup duration in metrics to base values on data. If startup depends on large migrations or data loading, consider separating migration tasks from each replica's startup so multiple instances do not perform heavy work concurrently.
 
-## 11. Các mẫu thiết kế phù hợp
+## 11. Suitable Design Patterns
 
-### 11.1. API với database bắt buộc
+### 11.1. API with a Mandatory Database
 
-- Liveness chỉ xác nhận server và vòng xử lý nội bộ phản hồi.
-- Readiness kiểm tra khả năng lấy kết nối database bằng deadline ngắn và thao tác tối thiểu.
-- Connection pool được tái sử dụng, không tạo kết nối mới vô hạn theo mỗi probe.
-- Khi database mất kết nối, instance chuyển not ready nếu API không thể phục vụ chức năng chính.
-- Khi database phục hồi, readiness trở lại sau khi kết nối hoạt động.
+- Liveness checks only that the server and internal event/processing loop respond.
+- Readiness checks ability to borrow a database connection with a short deadline and minimal operation.
+- Connection pools are reused rather than opening unbounded new connections per probe.
+- When the database disconnects, instances become not ready if the API cannot serve core functionality.
+- When the database recovers, readiness returns once connections work.
 
-### 11.2. API có cache tùy chọn
+### 11.2. API with an Optional Cache
 
-- Liveness không phụ thuộc cache.
-- Readiness vẫn healthy nếu API có thể truy vấn database khi cache mất.
-- Ứng dụng ghi nhận trạng thái degraded và theo dõi cache qua metric.
-- Luồng nghiệp vụ có fallback và giới hạn tải lên database.
+- Liveness does not depend on the cache.
+- Readiness stays healthy if the API can still query the database when the cache is down.
+- The application records a degraded state and monitors the cache via metrics.
+- Business flows have fallbacks and cap database load.
 
-Nếu cache là bắt buộc để bảo đảm tính đúng đắn hoặc năng lực phục vụ, readiness có thể cần phản ánh điều đó. Quyết định phải dựa trên hợp đồng của ứng dụng.
+If the cache is mandatory to ensure correctness or serving capacity, readiness may need to reflect it. Decisions must follow the application's contract.
 
-### 11.3. Worker tiêu thụ message
+### 11.3. Message-Consuming Worker
 
-Worker không nhất thiết cần endpoint HTTP phục vụ traffic. Có thể kiểm tra:
+Workers do not necessarily need an HTTP endpoint serving user traffic. Checks can verify:
 
-- Tiến trình worker còn chạy.
-- Vòng lặp nhận job còn tiến triển.
-- Worker có thể kết nối broker khi cần nhận job.
-- Worker không bị kẹt trong một trạng thái xử lý không thể phục hồi.
+- The worker process is still running.
+- The job-fetching loop is still making progress.
+- The worker can reach the broker when needed to receive jobs.
+- The worker is not stuck in an unrecoverable processing state.
 
-Readiness của worker nên có nghĩa rõ ràng, chẳng hạn “có thể nhận job mới”. Nếu worker đang drain để shutdown, nó có thể chuyển not ready trước khi kết thúc. Liveness không nên restart worker chỉ vì queue tạm thời rỗng.
+Worker readiness should have a clear meaning, such as "can accept new jobs." When draining for shutdown, it can turn not ready before exiting. Liveness should not restart a worker merely because a queue is temporarily empty.
 
-### 11.4. Ứng dụng có dependency tùy chọn
+### 11.4. Applications with Optional Dependencies
 
-Nếu một chức năng phụ không hoạt động, ứng dụng có thể vẫn phục vụ phần chức năng còn lại. Không nên để một dịch vụ phân tích hoặc thông báo làm toàn bộ API mất readiness nếu kiến trúc cho phép xử lý bất đồng bộ hoặc degrade.
+If an auxiliary feature stops working, the application may still serve remaining functionality. Do not let an analytics or notification service cause the entire API to lose readiness if the architecture supports asynchronous processing or degradation.
 
-Theo dõi trạng thái dependency riêng giúp đội vận hành biết chức năng nào đang bị ảnh hưởng mà không loại bỏ toàn bộ instance.
+Tracking individual dependency status helps operations teams know which feature is impacted without removing the entire instance from service.
 
-## 12. Đo lường và quan sát health check
+## 12. Measuring and Observing Health Checks
 
-Health check cần được quan sát như một thành phần vận hành. Nên thu thập:
+Health checks should be monitored as an operational component. Collect:
 
-- Số lần probe thành công và thất bại.
-- Độ trễ của endpoint.
-- Số lần timeout.
-- Failure streak hoặc số lần chuyển healthy/unhealthy.
-- Trạng thái và độ mới của dependency check.
-- Thời gian startup.
-- Tỷ lệ instance ready.
-- Số lần restart liên quan tới liveness hoặc lỗi tiến trình.
+- Probe success and failure counts.
+- Endpoint latency.
+- Timeout counts.
+- Failure streaks or healthy/unhealthy transition counts.
+- Status and freshness of dependency checks.
+- Startup duration.
+- Ratio of ready instances.
+- Restarts related to liveness or process errors.
 
-Các metric nên có nhãn vừa đủ để phân tích, chẳng hạn service, environment và loại probe. Tránh dùng request ID, user ID hoặc giá trị không giới hạn làm nhãn metric vì cardinality có thể tăng nhanh.
+Metrics should carry just enough labels for analysis, such as service, environment, and probe type. Avoid using request IDs, user IDs, or unbounded values as metric labels because cardinality can explode quickly.
 
-Nếu nhiều instance chuyển unhealthy cùng lúc, hãy kiểm tra dependency và hạ tầng dùng chung trước khi kết luận từng instance có lỗi riêng. Nếu chỉ một instance thất bại, kiểm tra tài nguyên, cấu hình và log của instance đó.
+If multiple instances turn unhealthy simultaneously, inspect shared dependencies and infrastructure before assuming individual instance defects. If only one instance fails, inspect that instance's resources, configuration, and logs.
 
-Health endpoint nên trả kết quả ngắn. Thông tin chẩn đoán chi tiết cần được lưu trong metric, log có kiểm soát hoặc endpoint nội bộ có quyền truy cập phù hợp.
+Health endpoints should return concise responses. Detailed diagnostic data belongs in metrics, controlled logs, or properly access-restricted internal endpoints.
 
-## 13. Troubleshooting health check
+## 13. Troubleshooting Health Checks
 
-### 13.1. Container luôn unhealthy
+### 13.1. Container Always Unhealthy
 
-Kiểm tra trạng thái và log của health check:
+Inspect health check status and logs:
 
 ~~~bash
 docker inspect --format '{{json .State.Health}}' catalog-api
 ~~~
 
-Xem các lần kiểm tra gần nhất, exit code và output. Nguyên nhân thường gặp:
+Review recent check runs, exit codes, and output. Common causes:
 
-- Lệnh health check không tồn tại trong image.
-- Endpoint hoặc port sai.
-- Ứng dụng chỉ bind vào địa chỉ khác.
-- Endpoint trả HTTP status ngoài phạm vi thành công.
-- Timeout quá ngắn.
-- Startup period không phù hợp.
-- Ứng dụng thực sự chưa sẵn sàng.
+- The health check command does not exist in the image.
+- Wrong endpoint or port.
+- Application binds only to a different address.
+- Endpoint returns an HTTP status outside the success range.
+- Timeout is too short.
+- Startup period is unsuitable.
+- Application is genuinely not ready.
 
-Có thể xem log ứng dụng:
+Check application logs:
 
 ~~~bash
 docker logs --tail 200 catalog-api
 ~~~
 
-### 13.2. Probe làm tăng tải database
+### 13.2. Probes Increase Database Load
 
-Kiểm tra số instance, interval, số truy vấn mỗi probe và số hệ thống cùng giám sát. Xem health check có tạo connection mới hoặc chạy truy vấn nặng không.
+Check instance count, interval, queries per probe, and number of systems probing concurrently. Check whether health checks create new connections or run heavy queries.
 
-Giảm phạm vi dependency, tăng interval nếu phù hợp, dùng trạng thái nền có TTL và giới hạn số kết nối. Không loại bỏ kiểm tra bắt buộc chỉ để làm metric đẹp; cần giữ tín hiệu phản ánh đúng khả năng phục vụ.
+Narrow dependency scope, increase intervals where suitable, use background-cached state with a TTL, and cap connection counts. Do not remove mandatory checks just to make metrics look clean; keep signals accurately reflecting serving ability.
 
-### 13.3. Instance liên tục bị restart khi dependency lỗi
+### 13.3. Instances Restart Repeatedly During Dependency Failures
 
-Kiểm tra liveness có gọi dependency bên ngoài hay không. Nếu có, chuyển dependency check sang readiness hoặc dependency monitoring khi phù hợp. Liveness nên chỉ phát hiện lỗi nội bộ khiến tiến trình không thể tiếp tục hoạt động.
+Check whether liveness calls external dependencies. If so, move dependency checks to readiness or dependency monitoring as appropriate. Liveness should only detect internal faults where the process can no longer run.
 
-Đồng thời kiểm tra restart policy, failure threshold và thời gian timeout để tránh restart loop.
+Also review restart policies, failure thresholds, and timeouts to avoid restart loops.
 
-### 13.4. Health check thành công nhưng người dùng vẫn gặp lỗi
+### 13.4. Health Checks Pass Yet Users Still Hit Errors
 
-Có thể endpoint chỉ kiểm tra server trả HTTP 200 mà không phản ánh khả năng xử lý request thật. Xác định điều kiện phục vụ tối thiểu: connection pool, worker capacity, queue backlog hoặc trạng thái cấu hình quan trọng.
+The endpoint might merely check that the server returns HTTP 200 without reflecting real request-handling ability. Identify minimal serving conditions: connection pools, worker capacity, queue backlog, or critical config state.
 
-Bổ sung tín hiệu readiness vừa đủ, nhưng không biến endpoint thành bài test nghiệp vụ nặng. Những luồng kiểm thử tổng hợp có thể chạy riêng từ hệ thống monitoring với tần suất và tải được kiểm soát.
+Add just enough readiness signal without turning the endpoint into a heavy business test. Synthetic test flows can run separately from monitoring systems at controlled rates and loads.
 
-## 14. Bài thực hành: thiết kế health check có chi phí giới hạn
+## 14. Hands-On: Designing a Bounded-Cost Health Check
 
-Giả sử một API có database chính và dịch vụ email tùy chọn. API có thể lưu yêu cầu gửi email vào queue để xử lý sau.
+Suppose an API has a primary database and an optional email service. The API can persist email requests into a queue for later processing.
 
-Thiết kế:
+Design:
 
-- /health/live: chỉ xác nhận HTTP server và vòng xử lý nội bộ phản hồi.
-- /health/ready: xác nhận API đã khởi động và database chính có thể phục vụ thao tác tối thiểu trong timeout ngắn.
-- Trạng thái email provider được theo dõi riêng; lỗi email không làm toàn API not ready vì yêu cầu đã được lưu vào queue.
+- /health/live: verifies only that the HTTP server and internal processing loop respond.
+- /health/ready: verifies the API has started and the primary database can execute a minimal operation within a short timeout.
+- Email provider status is tracked separately; email failures do not mark the whole API not ready because requests are still saved to the queue.
 
-Dockerfile minh họa:
+Illustrative Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -638,9 +638,9 @@ HEALTHCHECK --interval=30s \
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Binary healthcheck là công cụ nhỏ do dự án cung cấp, gọi endpoint readiness qua loopback và trả 0 khi thành công, 1 khi thất bại. Nó phải có deadline nội bộ ngắn hơn timeout của Docker. Không giả định image JRE có sẵn curl hoặc shell.
+The healthcheck binary is a small project-provided utility that calls the readiness endpoint over loopback and returns 0 on success, 1 on failure. It must enforce an internal deadline shorter than Docker's timeout. Never assume a JRE image comes with curl or a shell.
 
-Một phiên bản script minh họa nếu image có curl:
+An illustrative script version if the image includes curl:
 
 ~~~sh
 #!/bin/sh
@@ -648,7 +648,7 @@ curl -fsS --connect-timeout 1 --max-time 2 \
   http://127.0.0.1:8080/health/ready >/dev/null
 ~~~
 
-Sau khi build và chạy container, quan sát:
+After building and running the container, observe:
 
 ~~~bash
 docker ps
@@ -656,37 +656,37 @@ docker inspect --format '{{.State.Health.Status}}' catalog-api
 docker inspect --format '{{json .State.Health.Log}}' catalog-api
 ~~~
 
-Thử nghiệm theo các tình huống:
+Test across scenarios:
 
-1. Khởi động API và đo thời gian tới khi healthy.
-2. Dừng database trong môi trường thử nghiệm và quan sát readiness.
-3. Giữ email provider không truy cập được nhưng vẫn cho phép API ghi queue; xác nhận API tiếp tục ready theo thiết kế.
-4. Tạo độ trễ database và quan sát timeout, failure streak.
-5. Khôi phục dependency và xác nhận trạng thái trở lại healthy.
-6. Tăng số instance giả lập để ước lượng tổng số probe và dependency calls mỗi giây.
+1. Start the API and measure time until healthy.
+2. Stop the database in the test environment and observe readiness.
+3. Keep the email provider unreachable while still allowing the API to write to the queue; verify the API stays ready by design.
+4. Inject database latency and observe timeouts and failure streaks.
+5. Recover the dependency and confirm status returns to healthy.
+6. Scale simulated instance counts to estimate total probes and dependency calls per second.
 
-Ghi nhận độ trễ probe, số kết nối database và log để xác nhận phép kiểm tra đủ nhẹ. Không thử gây tải lên hệ thống production.
+Record probe latency, database connection counts, and logs to verify the check is sufficiently lightweight. Never run load tests against production systems.
 
-## 15. Checklist thiết kế health check
+## 15. Health Check Design Checklist
 
-- [ ] Mỗi probe trả lời một câu hỏi vận hành cụ thể.
-- [ ] Đã phân biệt startup, liveness và readiness.
-- [ ] Liveness chủ yếu kiểm tra trạng thái nội bộ, không phụ thuộc dịch vụ bên ngoài.
-- [ ] Readiness chỉ kiểm tra dependency thật sự cần cho chức năng nhận công việc.
-- [ ] Dependency tùy chọn có cơ chế degraded hoặc theo dõi riêng.
-- [ ] Mỗi lần kiểm tra có timeout và số lần gọi được giới hạn.
-- [ ] Không retry nhiều tầng làm khuếch đại tải.
-- [ ] Endpoint không thực hiện migration, ghi dữ liệu hoặc công việc nặng.
-- [ ] Đã ước lượng tổng tải theo số instance, interval và số dependency.
-- [ ] Startup period và failure threshold dựa trên thời gian thực tế.
-- [ ] Image có executable cần thiết để chạy health check.
-- [ ] Output health check không chứa secret hoặc dữ liệu nhạy cảm.
-- [ ] Đã kiểm tra trạng thái healthy/unhealthy và hành vi khi dependency mất.
-- [ ] Đã xác minh health check không gây restart loop hoặc làm dependency quá tải.
-- [ ] Có metric và log để phân tích probe latency, timeout và trạng thái dependency.
+- [ ] Each probe answers a specific operational question.
+- [ ] Startup, liveness, and readiness are clearly separated.
+- [ ] Liveness mainly checks internal state without external service dependencies.
+- [ ] Readiness checks only dependencies truly needed to accept work.
+- [ ] Optional dependencies have degradation or separate monitoring.
+- [ ] Every check enforces a timeout and bounded call count.
+- [ ] No multi-layer retries amplify load.
+- [ ] Endpoints perform no migrations, data writes, or heavy operations.
+- [ ] Total load estimated from instance count, interval, and dependency count.
+- [ ] Startup period and failure threshold based on actual measured timings.
+- [ ] Image includes the executable required to run the health check.
+- [ ] Health check output contains no secrets or sensitive data.
+- [ ] Verified healthy/unhealthy transitions and behavior when dependencies drop.
+- [ ] Verified health checks do not cause restart loops or overload dependencies.
+- [ ] Metrics and logs exist to analyze probe latency, timeouts, and dependency status.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Health check có giá trị khi nó phản ánh đúng khả năng phục vụ và dẫn tới hành động vận hành phù hợp. Startup xác nhận ứng dụng đã khởi động, liveness phát hiện tiến trình không còn khả năng hoạt động, còn readiness xác định instance có thể nhận traffic hoặc công việc mới hay không. Những mục tiêu này cần được phân biệt, đặc biệt khi ứng dụng phụ thuộc database, cache, queue và dịch vụ bên ngoài.
+Health checks add value when they accurately reflect serving capability and drive appropriate operational actions. Startup verifies the application has booted, liveness detects a process no longer capable of running, and readiness determines whether an instance can receive new traffic or jobs. These goals must be separated, especially when applications depend on databases, caches, queues, and external services.
 
-Thiết kế probe nhẹ, có timeout, interval và failure threshold phù hợp; chỉ kiểm tra dependency bắt buộc; tránh retry và fan-out không cần thiết. Khi tính chi phí theo số instance và tần suất, nhóm có thể ngăn health check trở thành nguồn tải bổ sung trong lúc hệ thống đang gặp sự cố. Kết hợp trạng thái probe với metric, log, Docker health status và cơ chế điều phối giúp ứng dụng container vận hành ổn định, dễ chẩn đoán và phục hồi có kiểm soát.
+Design lightweight probes with suitable timeouts, intervals, and failure thresholds; check only mandatory dependencies; and avoid unnecessary retries and fan-out. Calculating cost by instance count and frequency prevents health checks from becoming an extra load source during incidents. Combining probe states with metrics, logs, Docker health status, and orchestration mechanisms keeps containerized applications stable, diagnosable, and resilient.

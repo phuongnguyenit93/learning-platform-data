@@ -1,24 +1,24 @@
-# Bảo vệ thông tin nhạy cảm trong dữ liệu lỗi được lưu mẫu
+# Protecting Sensitive Information in Sampled Error Data
 
-Khi một request JSON không thể deserialize hoặc xử lý nghiệp vụ thất bại, đội phát triển thường muốn lưu một mẫu dữ liệu để tái hiện lỗi. Mẫu này có thể giúp tìm ra field sai định dạng, payload gây lỗi hoặc khác biệt giữa các phiên bản client. Tuy nhiên, request thực tế thường chứa thông tin cá nhân, thông tin tài khoản, token truy cập, cookie, dữ liệu thanh toán hoặc bí mật tích hợp. Nếu lưu nguyên payload vào log, file lỗi, dead-letter queue hay hệ thống theo dõi lỗi, ứng dụng có thể vô tình tạo thêm một nơi lưu trữ dữ liệu nhạy cảm với quyền truy cập và thời hạn lưu giữ kém chặt chẽ hơn hệ thống chính.
+When a JSON request fails deserialization or business processing, development teams often want to save a data sample to reproduce the bug. This sample can help locate malformed fields, problematic payloads, or differences between client versions. However, real-world requests often contain personal information, account details, access tokens, cookies, payment data, or integration secrets. Saving raw payloads directly to logs, error files, dead-letter queues, or error-tracking systems can accidentally create another store of sensitive data with looser access controls and longer retention than the primary system.
 
-Với Jackson, có thể đọc JSON thành `JsonNode`, tạo một bản sao đã che dữ liệu nhạy cảm rồi mới lưu mẫu phục vụ chẩn đoán. Nhưng việc che theo tên field chỉ là một lớp bảo vệ: secret có thể nằm trong field tên lạ, chuỗi tự do, URL, message hoặc dữ liệu lồng sâu. Vì vậy, thiết kế an toàn nên ưu tiên **allowlist các field thực sự cần cho chẩn đoán**, giới hạn kích thước mẫu, bỏ qua payload không parse được thay vì lưu raw fragment, và chỉ lưu metadata lỗi đã được kiểm soát.
+With Jackson, you can parse JSON into a `JsonNode`, create a copy with sensitive data masked, and only then store the diagnostic sample. Yet masking by field name alone is just one layer of defense: secrets can reside in unfamiliar field names, free-text strings, URLs, messages, or deeply nested structures. Therefore, a safe design should prioritize an **allowlist of fields genuinely needed for diagnostics**, cap sample size, omit unparseable payloads rather than storing raw fragments, and store only controlled error metadata.
 
-## 1. Vì sao mẫu lỗi có thể trở thành nơi rò rỉ dữ liệu?
+## 1. Why Can Error Samples Become a Data Leak Source?
 
-Một ứng dụng có thể lưu request thất bại ở nhiều vị trí:
+An application may store failed requests in multiple places:
 
-- Log ứng dụng khi bắt `JsonProcessingException`.
-- File tạm hoặc thư mục quarantine để kỹ sư tái hiện lỗi.
-- Dead-letter queue (DLQ) của message broker.
-- Bảng database lưu request thất bại.
-- Hệ thống APM, error tracking hoặc tracing.
-- Báo cáo lỗi tự động và attachment trong ticket.
-- Bộ fixture/test data được copy từ production.
+- Application logs when catching `JsonProcessingException`.
+- Temporary files or quarantine directories for engineers to reproduce issues.
+- A message broker's dead-letter queue (DLQ).
+- Database tables storing failed requests.
+- APM, error-tracking, or tracing systems.
+- Automated error reports and ticket attachments.
+- Fixture/test datasets copied from production.
 
-Nếu tất cả các vị trí trên đều nhận raw JSON, dữ liệu nhạy cảm sẽ bị nhân bản. Một access token xuất hiện trong request có thể tiếp tục tồn tại trong log nhiều tháng, được sao lưu, lập chỉ mục và hiển thị cho nhiều nhóm người dùng hơn quyền truy cập dữ liệu nghiệp vụ ban đầu.
+If all of these locations receive raw JSON, sensitive data gets replicated. An access token appearing in a request may remain in logs for months, get backed up, indexed, and become visible to a wider group of users than originally authorized for the business data.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -37,67 +37,67 @@ Ví dụ payload:
 }
 ```
 
-Đối với chẩn đoán lỗi mapping, kỹ sư có thể chỉ cần biết:
+To diagnose a mapping error, an engineer may only need to know:
 
-- Request có field `customer`, `authorization` và `payment`.
-- `payment.amount` là number.
-- `payment.cardNumber` có mặt nhưng đã được che.
-- Parser lỗi ở một vị trí cụ thể hoặc `payment.amount` không chuyển được sang kiểu đích.
+- The request contained `customer`, `authorization`, and `payment` fields.
+- `payment.amount` is a number.
+- `payment.cardNumber` was present but masked.
+- The parser failed at a specific location, or `payment.amount` could not be converted to the target type.
 
-Họ thường không cần biết tên thật, email, số điện thoại, token hay số thẻ. Mẫu lỗi nên giữ đủ cấu trúc để tái hiện loại lỗi, đồng thời loại bỏ giá trị không cần thiết.
+They usually do not need the real name, email, phone number, token, or card number. Error samples should preserve enough structure to reproduce the failure class while stripping unnecessary values.
 
-## 2. Nguyên tắc: giảm dữ liệu trước khi lưu
+## 2. Principle: Minimize Data Before Storing
 
-Một chính sách lưu mẫu lỗi an toàn nên theo thứ tự ưu tiên:
+A safe error-sample retention policy should follow this order of priority:
 
-1. **Không lưu raw payload theo mặc định.** Chỉ lưu mã lỗi, loại exception, request correlation id và vị trí lỗi nếu các metadata đó đủ để điều tra.
-2. **Chỉ lưu phần dữ liệu cần thiết.** Nếu cần một mẫu JSON, chỉ giữ các field nằm trong allowlist phục vụ tái hiện lỗi.
-3. **Che trước khi ghi.** Redaction phải hoàn tất trước khi gọi logger, database, queue hoặc file writer.
-4. **Giới hạn kích thước và độ sâu.** Mẫu lỗi không được trở thành một bản sao vô hạn của request lớn.
-5. **Giới hạn quyền và thời gian lưu.** Mẫu lỗi cần quyền truy cập hẹp, audit và retention ngắn.
-6. **Dùng dữ liệu tổng hợp khi có thể.** Một fixture synthetic thường tái hiện lỗi mà không cần dữ liệu production.
+1. **Do not store raw payloads by default.** Store only error codes, exception types, request correlation IDs, and error locations if that metadata suffices for investigation.
+2. **Store only necessary data.** If a JSON sample is needed, retain only allowlisted fields needed to reproduce the error.
+3. **Redact before writing.** Redaction must complete before invoking any logger, database, queue, or file writer.
+4. **Limit size and depth.** Error samples must not become unbounded copies of large requests.
+5. **Restrict access and retention.** Error samples require narrow permissions, auditing, and short retention.
+6. **Use synthetic data whenever possible.** A synthetic fixture typically reproduces the bug without production data.
 
-Redaction là một biện pháp giảm rủi ro, không phải giấy phép để lưu mọi dữ liệu. Nếu không thể xác định chắc chắn giá trị nào an toàn, hãy bỏ giá trị đó hoặc bỏ toàn bộ mẫu.
+Redaction is a risk-reduction measure, not a license to store everything. If you cannot verify that a value is safe, drop that value or drop the entire sample.
 
-## 3. Phân biệt dữ liệu nhạy cảm và dữ liệu cần chẩn đoán
+## 3. Distinguishing Sensitive Data from Diagnostic Data
 
-Những trường thường cần che hoặc loại khỏi mẫu gồm:
+Fields that commonly need masking or exclusion include:
 
-| Nhóm | Ví dụ tên field hoặc dữ liệu | Cách xử lý mặc định |
-| --- | --- | --- |
-| Xác thực | `password`, `accessToken`, `refreshToken`, `authorization`, `cookie` | Loại bỏ hoặc thay bằng marker |
-| Bí mật tích hợp | `apiKey`, `clientSecret`, `privateKey`, `credential` | Loại bỏ hoàn toàn |
-| Thanh toán | `cardNumber`, `cvv`, `cvc`, `iban`, `bankAccount` | Loại bỏ; chỉ giữ trạng thái/loại nếu cần |
-| Định danh cá nhân | `ssn`, `passport`, `taxId`, số giấy tờ | Loại bỏ hoặc token hóa theo chính sách |
-| Thông tin liên hệ | `email`, `phone`, `address`, ngày sinh | Che hoặc thay bằng dữ liệu tổng hợp |
-| Dữ liệu sức khỏe | Mã hồ sơ, chẩn đoán, kết quả xét nghiệm | Loại bỏ khỏi log chẩn đoán thông thường |
-| Nội dung tự do | `message`, `description`, `notes`, comment | Không mặc định coi là an toàn; có thể chứa secret/PII |
-| Định danh nội bộ | user id, tenant id, order id | Cân nhắc pseudonymization hoặc chỉ giữ khi cần |
+| Category | Example Field Names or Data | Default Handling |
+|---|---|---|
+| Authentication | `password`, `accessToken`, `refreshToken`, `authorization`, `cookie` | Remove or replace with marker |
+| Integration secrets | `apiKey`, `clientSecret`, `privateKey`, `credential` | Remove completely |
+| Payment | `cardNumber`, `cvv`, `cvc`, `iban`, `bankAccount` | Remove; keep status/type only if needed |
+| Personal identifiers | `ssn`, `passport`, `taxId`, ID document numbers | Remove or tokenize per policy |
+| Contact info | `email`, `phone`, `address`, date of birth | Mask or replace with synthetic data |
+| Health data | Record IDs, diagnoses, lab results | Exclude from standard diagnostic logs |
+| Free-form text | `message`, `description`, `notes`, comments | Do not assume safe by default; may contain secrets/PII |
+| Internal identifiers | user ID, tenant ID, order ID | Consider pseudonymization or retain only when needed |
 
-Không chỉ dựa vào tên field. Ví dụ `metadata`, `payload`, `value`, `data` hoặc `extra` có thể chứa một JSON object khác hoặc chuỗi tự do chứa token. Một trường tên `note` có thể vô tình chứa thông tin thẻ hoặc mật khẩu do người dùng dán vào.
+Do not rely solely on field names. For instance, `metadata`, `payload`, `value`, `data`, or `extra` might hold another JSON object or free text containing a token. A field named `note` might accidentally hold card info or a password pasted by a user.
 
-Vì vậy, denylist tên field là lớp bảo vệ hữu ích nhưng không đủ cho dữ liệu có mức nhạy cảm cao. Allowlist có nghĩa là chỉ ghi những field đã được xác nhận an toàn; các field còn lại bị loại hoặc che.
+Therefore, a field-name denylist is a useful safeguard, not sufficient for high-sensitivity data. An allowlist means writing only fields verified as safe; all other fields are dropped or masked.
 
-## 4. Chọn chiến lược redaction phù hợp
+## 4. Choosing an Appropriate Redaction Strategy
 
-Có một số chiến lược thường dùng:
+Common strategies include:
 
-| Chiến lược | Cách làm | Ưu điểm | Hạn chế |
-| --- | --- | --- | --- |
-| Drop field | Bỏ hẳn property nhạy cảm | Không lưu lại giá trị gốc hoặc độ dài của nó | Có thể khó biết field có tồn tại hay không |
-| Replace marker | Thay bằng `"[REDACTED]"` | Giữ cấu trúc và cho biết field có mặt | Marker làm thay đổi kiểu JSON ban đầu |
-| Mask một phần | Ví dụ chỉ giữ bốn ký tự cuối | Hữu ích khi cần đối chiếu định danh | Vẫn có thể nhận diện; không phù hợp cho mọi loại secret |
-| Tokenization | Thay giá trị bằng token giả ổn định | Có thể liên kết nhiều mẫu mà không lộ giá trị gốc | Cần quản lý token mapping và chống tái nhận diện |
-| Synthetic replacement | Thay bằng dữ liệu giả cùng kiểu/định dạng | Tốt cho tái hiện mapping và test | Phải tránh tạo giá trị giả vô tình trùng dữ liệu thật |
-| Allowlist | Chỉ giữ field đã được phê duyệt | Giảm rủi ro từ field lạ | Cần duy trì schema và danh sách field |
+| Strategy | Approach | Pros | Cons |
+|---|---|---|---|
+| Drop field | Omit sensitive property entirely | Stores neither original value nor its length | Can be hard to tell whether the field was present |
+| Replace marker | Replace with `"[REDACTED]"` | Preserves structure and shows field presence | Marker changes the original JSON type |
+| Partial mask | E.g., keep only last four digits | Useful when matching identifiers | May still identify individuals; unsuitable for secrets |
+| Tokenization | Replace value with a stable pseudo-token | Links multiple samples without exposing raw value | Requires managing token mappings and anti-reidentification |
+| Synthetic replacement | Replace with fake data of same type/format | Good for reproducing mapping and tests | Must avoid fake values accidentally matching real data |
+| Allowlist | Keep only approved fields | Reduces risk from unknown fields | Requires maintaining schemas and field lists |
 
-Với access token, password, CVV và private key, nên drop hoặc thay marker toàn bộ; không nên giữ vài ký tự cuối vì giá trị vẫn là bí mật xác thực. Với email hoặc số điện thoại, có thể dùng dữ liệu synthetic hoặc pseudonymization nếu cần liên kết các mẫu, nhưng phải đánh giá nguy cơ nhận diện lại.
+For access tokens, passwords, CVVs, and private keys, drop or replace them completely; do not leave trailing characters since the value remains an authentication secret. For emails or phone numbers, synthetic data or pseudonymization may be used if linking samples is necessary, but assess re-identification risk.
 
-## 5. Che dữ liệu JSON hợp lệ bằng JsonNode
+## 5. Redacting Valid JSON with `JsonNode`
 
-Nếu request là JSON hợp lệ, Tree Model giúp duyệt object/array và tạo một cây đã redaction trước khi serialize thành mẫu lỗi.
+If the request is valid JSON, the Tree Model lets you traverse objects/arrays and build a redacted copy before serializing the error sample.
 
-Ví dụ hàm che theo tên field:
+Example field-name redactor:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -166,20 +166,20 @@ public final class JsonRedactor {
 }
 ```
 
-Hàm này:
+This function:
 
-- Duyệt đệ quy object và array.
-- Chuẩn hóa tên field để nhận ra một số biến thể như `access_token`, `accessToken` hoặc `ACCESS-TOKEN`.
-- Thay value của field nhạy cảm bằng marker.
-- Giữ các scalar khác bằng bản sao node.
+- Recursively traverses objects and arrays.
+- Normalizes field names to match variants like `access_token`, `accessToken`, or `ACCESS-TOKEN`.
+- Replaces sensitive field values with a marker.
+- Preserves other scalars by deep-copying nodes.
 
-Đây là ví dụ denylist để minh họa kỹ thuật, không phải bộ nhận diện bí mật hoàn chỉnh. Nó không phát hiện token nằm trong field `comment`, URL, chuỗi tự do, nội dung Base64 hoặc một field có tên không dự đoán được. Với hệ thống lưu mẫu lỗi production, nên bổ sung allowlist theo schema và quy tắc kiểm tra nội dung.
+This is a denylist example to illustrate the technique, not a complete secret detector. It does not catch tokens inside `comment` fields, URLs, free text, Base64 content, or fields with unpredictable names. For production error-sample storage, complement it with schema-based allowlists and content-inspection rules.
 
-## 6. Allowlist an toàn hơn denylist
+## 6. Allowlists Are Safer Than Denylists
 
-Denylist cố gắng liệt kê mọi tên nguy hiểm. Khi schema mở hoặc client có thể gửi field tùy ý, danh sách này sẽ luôn có khả năng bỏ sót.
+A denylist tries to enumerate every dangerous field name. When schemas are open or clients can send arbitrary fields, that list will always risk missing something.
 
-Allowlist bắt đầu từ giả định ngược lại: không ghi field nào nếu chưa được phê duyệt. Ví dụ, mẫu lỗi cho một endpoint tạo đơn hàng có thể chỉ giữ:
+An allowlist starts from the opposite assumption: write no field unless it has been approved. For example, an error sample for an order-creation endpoint might retain only:
 
 ```text
 request.version
@@ -189,11 +189,11 @@ order.items[*].productType
 order.total
 ```
 
-Các field như `customer.name`, `customer.email`, `payment.cardNumber`, `authorization` và mọi field không nằm trong danh sách sẽ bị drop hoặc thay marker.
+Fields such as `customer.name`, `customer.email`, `payment.cardNumber`, `authorization`, and any unlisted fields are dropped or replaced with a marker.
 
-Một thiết kế allowlist nên xác định theo **đường dẫn**, không chỉ theo tên field. Ví dụ `id` có thể an toàn ở `order.items[*].id` nhưng nhạy cảm ở `customer.id` hoặc `session.id`. Tương tự, `value` ở một property có thể là số lượng, nhưng ở property khác có thể là token.
+An allowlist design should specify rules by **path**, not just field name. For instance, `id` might be safe at `order.items[*].id` yet sensitive at `customer.id` or `session.id`. Similarly, `value` in one property may be a quantity, while in another it may be a token.
 
-Có thể tổ chức policy theo endpoint/schema version:
+You can organize policies by endpoint/schema version:
 
 ```java
 record SamplePolicy(
@@ -205,18 +205,18 @@ record SamplePolicy(
 }
 ```
 
-Khi duyệt cây, xây dựng path như `order.items[*].productType`, chỉ giữ giá trị nếu path được allowlist; các path còn lại được drop hoặc marker. Policy nên được version hóa cùng API schema để khi thêm field mới, field đó mặc định không xuất hiện trong mẫu lỗi cho đến khi được đánh giá.
+While traversing the tree, construct paths like `order.items[*].productType`, keeping values only if the path is allowlisted; remaining paths are dropped or masked. Policies should be versioned alongside the API schema so newly added fields do not appear in error samples by default until reviewed.
 
-## 7. Chỉ serialize bản đã che, không serialize cây gốc
+## 7. Serialize Only the Redacted Copy, Never the Original Tree
 
-Một lỗi triển khai thường gặp là tạo bản redacted nhưng sau đó vẫn log raw request hoặc exception chứa raw value:
+A common implementation bug is building a redacted copy yet still logging the raw request or an exception containing the raw value:
 
 ```java
 JsonNode safeTree = JsonRedactor.redact(mapper.readTree(rawJson));
-logger.warn("Invalid request: {}", rawJson); // Sai: log dữ liệu gốc.
+logger.warn("Invalid request: {}", rawJson); // Wrong: logs raw data.
 ```
 
-Hãy chỉ truyền bản đã che tới sink:
+Pass only the redacted copy to the sink:
 
 ```java
 JsonNode safeTree = JsonRedactor.redact(mapper.readTree(rawJson));
@@ -225,15 +225,15 @@ String safeSample = mapper.writeValueAsString(safeTree);
 logger.warn("Request rejected; sample={}", safeSample);
 ```
 
-Trong code thực tế, cần giới hạn kích thước trước khi ghi, và chỉ lưu những field nằm trong policy đã phê duyệt. Không giữ raw JSON trong biến log context, MDC, tracing baggage hoặc attachment vô tình được ghi ở một nhánh khác.
+In real code, enforce size limits before writing, and retain only fields within the approved policy. Never keep raw JSON in log context variables, MDC, tracing baggage, or attachments that might accidentally be written on another branch.
 
-Một nguyên tắc quan trọng: redaction phải nằm trước mọi điểm lưu trữ. Không ghi raw vào log rồi mới chạy job xóa/che sau đó; bản raw đã có thể được chuyển tới collector, replica, backup hoặc hệ thống alert.
+A key rule: redaction must occur before every storage sink. Do not write raw data to logs and rely on a cleanup job to scrub it later; the raw version may already have been shipped to collectors, replicas, backups, or alerting systems.
 
-## 8. Tạo mẫu an toàn có giới hạn kích thước
+## 8. Generating Safe Samples with Size Limits
 
-Ngay cả bản đã redaction cũng có thể rất lớn. Một request chứa hàng trăm nghìn item vẫn tạo ra một mẫu khổng lồ nếu giữ toàn bộ cấu trúc.
+Even a redacted copy can be huge. A request containing hundreds of thousands of items still produces an enormous sample if the entire structure is kept.
 
-Ví dụ helper đơn giản cho JSON hợp lệ:
+Simple helper example for valid JSON:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -268,28 +268,28 @@ public final class SafeSampleFactory {
 
             return new String(safeBytes, StandardCharsets.UTF_8);
         } catch (JsonProcessingException exception) {
-            // Không lưu rawJson hoặc exception.getMessage() ở nhánh này.
+            // Do not store rawJson or exception.getMessage() in this branch.
             return "{\"sampleStatus\":\"OMITTED_INVALID_JSON\"}";
         }
     }
 }
 ```
 
-Ví dụ trả về một marker JSON hợp lệ thay vì cắt chuỗi JSON giữa chừng. Nếu mẫu quá lớn, không nên dùng `substring()` trên chuỗi JSON vì có thể tạo một fragment không hợp lệ và vô tình cắt đúng vào vùng chứa dữ liệu nhạy cảm.
+The example returns a valid JSON marker instead of truncating the JSON string mid-stream. If a sample is too large, do not use `substring()` on the JSON string, as that can produce an invalid fragment and inadvertently slice right across sensitive data.
 
-Đoạn code minh họa có một số giới hạn cần xử lý thêm trong production:
+This illustrative code has several constraints to address in production:
 
-- Giới hạn kích thước raw body trước khi parse, vì `rawJson` đã nằm trong bộ nhớ.
-- Cấu hình `StreamReadConstraints` để giới hạn nesting depth, string và number.
-- Thay denylist bằng policy allowlist phù hợp với endpoint.
-- Giới hạn số phần tử/field khi cần, vì giới hạn byte đầu ra được kiểm tra sau khi cây đã được tạo.
-- Cân nhắc không tạo mẫu nếu payload quá lớn hoặc không có giá trị chẩn đoán.
+- Limit raw body size before parsing, since `rawJson` is already in memory.
+- Configure `StreamReadConstraints` to cap nesting depth, strings, and numbers.
+- Replace the denylist with an endpoint-appropriate allowlist policy.
+- Cap element/field counts when needed, because the output byte check runs after the tree is built.
+- Consider omitting samples altogether if the payload is too large or has no diagnostic value.
 
-## 9. Không lưu raw fragment khi JSON không parse được
+## 9. Do Not Store Raw Fragments When JSON Fails to Parse
 
-Đây là trường hợp cần chú ý nhất. Nếu JSON sai cú pháp hoặc bị cắt dở, `readTree()` có thể ném `JsonProcessingException` trước khi tạo được cây hoàn chỉnh. Không thể giả định rằng ta đã có một `JsonNode` an toàn để redaction.
+This is the case requiring the greatest care. If JSON is malformed or truncated, `readTree()` may throw `JsonProcessingException` before constructing a complete tree. You cannot assume a safe `JsonNode` is available for redaction.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -298,9 +298,9 @@ Ví dụ:
   "profile": {
 ```
 
-Nếu parser gặp EOF ở giữa object, nhánh catch có thể bị cám dỗ lưu `rawJson.substring(0, 500)` để xem phần đầu. Cách này nguy hiểm vì 500 ký tự đầu có thể chứa password hoặc token nguyên vẹn.
+If the parser hits EOF mid-object, the catch block may be tempted to save `rawJson.substring(0, 500)` to see the start. That is dangerous because the first 500 characters can contain the intact password or token.
 
-Đối với input không parse được, mặc định chỉ lưu metadata:
+For unparseable input, store metadata only by default:
 
 ```json
 {
@@ -311,13 +311,13 @@ Nếu parser gặp EOF ở giữa object, nhánh catch có thể bị cám dỗ 
 }
 ```
 
-Nếu cần tái hiện lỗi cú pháp, hãy tạo fixture synthetic từ schema và vị trí lỗi, ví dụ một object thiếu dấu ngoặc nhưng dùng dữ liệu giả. Chỉ lưu raw body trong một vùng quarantine đặc biệt nếu có lý do vận hành được phê duyệt, với encryption, quyền truy cập hạn chế, audit và thời hạn xóa ngắn.
+If syntax error reproduction is needed, construct a synthetic fixture from the schema and error location—for instance, an object missing a closing brace using dummy values. Store raw bodies in a special quarantine area only with an approved operational justification, encryption, restricted access, auditing, and short expiration.
 
-## 10. Cẩn thận với exception message và JsonLocation
+## 10. Be Careful with Exception Messages and `JsonLocation`
 
-Không nên mặc định rằng `exception.getMessage()` hoặc `exception.toString()` là an toàn. Một số lỗi mapping có thể đưa giá trị đầu vào vào thông báo, ví dụ chuỗi không chuyển được sang số hoặc enum. Exception cũng có thể giữ source reference hoặc location gắn với nội dung parser.
+Do not assume `exception.getMessage()` or `exception.toString()` is safe. Some mapping errors include input values in the message—for example, a string that could not be converted to a number or enum. Exceptions can also retain a source reference or location tied to parser contents.
 
-Ví dụ log rủi ro:
+Risky logging example:
 
 ```java
 catch (JsonProcessingException exception) {
@@ -326,9 +326,9 @@ catch (JsonProcessingException exception) {
 }
 ```
 
-Log toàn bộ exception có thể ghi cả message, cause và stack trace. Tùy loại exception và cấu hình Jackson, thông tin nguồn hoặc một phần dữ liệu đầu vào có thể xuất hiện.
+Logging the entire exception can emit the message, cause, and stack trace. Depending on exception type and Jackson configuration, source information or fragments of input data may appear.
 
-Thay vào đó, log metadata đã chọn:
+Instead, log selected metadata:
 
 ```java
 catch (JsonProcessingException exception) {
@@ -344,13 +344,13 @@ catch (JsonProcessingException exception) {
 }
 ```
 
-Không gọi `location.toString()` nếu không cần, vì biểu diễn location có thể chứa mô tả nguồn. Chỉ lấy line/column/offset cần thiết.
+Do not call `location.toString()` unnecessarily, as its string representation may include a source description. Extract only the needed line/column/offset.
 
-Với `JsonMappingException`, `getPathReference()` có thể giúp xác định property gây lỗi. Tuy nhiên, path đôi khi có tên key do người dùng cung cấp trong map động; hãy xem xét che hoặc giới hạn path trước khi log. Không đưa invalid value vào log chỉ để giúp debug.
+With `JsonMappingException`, `getPathReference()` can help identify the failing property. However, paths sometimes contain user-supplied keys in dynamic maps; consider masking or truncating paths before logging. Do not put invalid values into logs just to aid debugging.
 
-## 11. Tắt source inclusion trong parser location khi phù hợp
+## 11. Disabling Source Inclusion in Parser Locations When Appropriate
 
-Các phiên bản Jackson Core hỗ trợ `StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` cho phép kiểm soát việc source reference có được đưa vào thông tin location hay không. Với dữ liệu đầu vào nhạy cảm, có thể tắt tính năng này trong `JsonFactory`:
+Supported Jackson Core versions provide `StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` to control whether source references are included in location objects. For sensitive inputs, disable this feature on `JsonFactory`:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -360,13 +360,13 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Khi tắt, location không giữ/hiển thị source reference theo cách mặc định của feature. Điều này giúp giảm nguy cơ một thông báo lỗi hoặc location vô tình chứa nội dung nguồn.
+When disabled, locations do not retain/display the source reference under the feature's default behavior. This reduces the risk of an error message or location inadvertently containing source content.
 
-Hãy xác nhận feature có trong phiên bản `jackson-core` của dự án. Dù đã tắt source inclusion, ứng dụng vẫn phải tránh log raw request, exception message chứa invalid value hoặc dữ liệu được giữ riêng trong biến khác. Đây là một lớp bảo vệ bổ sung, không thay thế redaction và chính sách log.
+Verify that the feature exists in your project's `jackson-core` version. Even with source inclusion disabled, the application must still avoid logging raw requests, exception messages containing invalid values, or data stored in other variables. This is an additional defense layer, not a replacement for redaction and logging policies.
 
-## 12. Redaction theo đường dẫn thay vì chỉ tên field
+## 12. Path-Based Redaction Rather Than Field Name Alone
 
-Một field có thể an toàn ở ngữ cảnh này nhưng nhạy cảm ở ngữ cảnh khác. Ví dụ:
+A field can be safe in one context yet sensitive in another. For example:
 
 ```json
 {
@@ -375,7 +375,7 @@ Một field có thể an toàn ở ngữ cảnh này nhưng nhạy cảm ở ng�
 }
 ```
 
-Có thể cần giữ `order.id` để đối chiếu lỗi nhưng che `customer.id`. Một policy dựa trên path có thể biểu diễn:
+You may need to keep `order.id` for correlation while masking `customer.id`. A path-based policy can express:
 
 ```text
 Allowed:
@@ -391,13 +391,13 @@ Masked:
   payment.authorization
 ```
 
-Với array, dùng wildcard path như `order.items[*].productCode`. Không nên dùng index cụ thể nếu muốn policy áp dụng cho mọi phần tử.
+For arrays, use wildcard paths such as `order.items[*].productCode`. Do not use fixed indices if the policy should apply to every element.
 
-Nếu payload có dynamic key, ví dụ map chứa email làm key hoặc tên khách hàng làm key, chính key cũng có thể là dữ liệu nhạy cảm. Khi đó, cần redaction cả field name hoặc thay toàn bộ map bằng marker/summary; chỉ che value là chưa đủ.
+If payloads have dynamic keys—such as maps using emails or customer names as keys—the keys themselves can be sensitive data. In that case, redact the field names as well or replace the entire map with a marker/summary; masking values alone is insufficient.
 
-## 13. Masking một phần có thể vẫn tiết lộ danh tính
+## 13. Partial Masking Can Still Reveal Identity
 
-Masking thường được dùng để giữ một phần dữ liệu giúp nhận diện bản ghi:
+Masking is often used to retain part of a value to help identify a record:
 
 ```text
 email: a***@example.com
@@ -405,71 +405,71 @@ phone: ******0000
 card: ************1111
 ```
 
-Nhưng masking không đồng nghĩa với anonymization. Nếu người xem có thêm thông tin bên ngoài, vài ký tự còn lại có thể đủ để nhận diện người hoặc tài khoản. Một số giá trị có không gian tìm kiếm nhỏ, dễ bị dò bằng brute force.
+However, masking is not anonymization. If a viewer has external context, a few remaining characters can suffice to identify a person or account. Some values have a small search space and can be brute-forced.
 
-Đối với secret xác thực như password, bearer token, refresh token, API key, CVV và private key, không nên giữ một phần. Hãy thay toàn bộ bằng marker hoặc loại bỏ.
+For authentication secrets such as passwords, bearer tokens, refresh tokens, API keys, CVVs, and private keys, never retain partial characters. Replace the whole value with a marker or omit it.
 
-Với định danh cần liên kết nhiều lỗi, cân nhắc pseudonymization bằng HMAC với khóa bí mật được quản lý riêng:
+For identifiers needed to correlate multiple errors, consider pseudonymization using HMAC with a separately managed secret key:
 
 ```text
 customerId = HMAC-SHA-256(logKey, originalCustomerId)
 ```
 
-Không dùng hash thuần cho giá trị có không gian nhỏ như số điện thoại hoặc mã ngắn; kẻ tấn công có thể thử toàn bộ khả năng. HMAC có khóa bí mật giúp giảm nguy cơ dò ngược, nhưng token ổn định vẫn là dữ liệu có thể liên kết và cần kiểm soát quyền truy cập.
+Do not use plain hashes for low-entropy values like phone numbers or short codes; an attacker can enumerate all possibilities. HMAC with a secret key mitigates reversal, though stable tokens remain linkable data and require access controls.
 
-## 14. Không chỉ JSON: dữ liệu nhạy cảm có thể nằm trong message, URL và header
+## 14. Not Just JSON: Sensitive Data Can Live in Messages, URLs, and Headers
 
-Request lỗi không chỉ có body. Hệ thống logging thường ghi thêm:
+A failed request is more than its body. Logging systems often also record:
 
-- Request URL có query parameter chứa token hoặc email.
-- HTTP header `Authorization`, `Cookie`, `Set-Cookie`.
-- Query string như `?access_token=...`.
-- Exception message do thư viện bên thứ ba tạo.
-- Header hoặc metadata message broker.
-- Trace span attributes và baggage.
-- File name hoặc path có thông tin người dùng.
+- Request URLs with query parameters containing tokens or emails.
+- HTTP headers `Authorization`, `Cookie`, `Set-Cookie`.
+- Query strings like `?access_token=...`.
+- Exception messages produced by third-party libraries.
+- Message broker headers or metadata.
+- Trace span attributes and baggage.
+- Filenames or paths containing user information.
 
-Redaction cho `JsonNode` chỉ bảo vệ phần JSON tree được xử lý. Nó không tự động che HTTP headers, URL, form data, multipart file name hoặc trace attributes.
+`JsonNode` redaction protects only the processed JSON tree. It does not automatically scrub HTTP headers, URLs, form data, multipart filenames, or trace attributes.
 
-Hãy áp dụng chính sách redaction riêng cho từng kênh log. Đối với header, dùng allowlist các header an toàn thay vì ghi tất cả header rồi cố gắng liệt kê header nhạy cảm. Đối với URL, loại query parameter hoặc chỉ giữ route template, không ghi raw query string nếu không cần.
+Apply dedicated redaction policies per logging channel. For headers, use an allowlist of safe headers instead of logging all headers and trying to enumerate sensitive ones. For URLs, strip query parameters or record only the route template rather than raw query strings unless necessary.
 
-## 15. Dead-letter queue và quarantine storage
+## 15. Dead-Letter Queues and Quarantine Storage
 
-DLQ thường được dùng để giữ message không xử lý được nhằm retry hoặc điều tra. Nếu message chứa dữ liệu nhạy cảm, DLQ là một kho dữ liệu production khác và phải được bảo vệ tương đương hoặc chặt hơn kho chính.
+DLQs are commonly used to retain unprocessable messages for retry or investigation. If messages contain sensitive data, the DLQ is another production data store and must be protected at least as strictly as the primary store.
 
-Một chính sách nên quy định:
+A policy should specify:
 
-- Có cần lưu raw message hay chỉ cần bản redacted?
-- Nếu cần raw để replay, ai được phép đọc và trong trường hợp nào?
-- Raw message có được mã hóa khi truyền và khi lưu không?
-- Encryption key được quản lý và luân chuyển thế nào?
-- Message được giữ bao lâu trước khi tự động xóa?
-- Có audit cho thao tác đọc, export và replay không?
-- Khi replay, secret có còn hiệu lực không; có cần revoke/rotate không?
-- DLQ có được sao chép sang môi trường dev/test không?
+- Whether raw messages are needed or redacted copies suffice.
+- If raw is needed for replay, who may read it and under what conditions.
+- Whether raw messages are encrypted in transit and at rest.
+- How encryption keys are managed and rotated.
+- How long messages are retained before automatic deletion.
+- Whether reads, exports, and replays are audited.
+- On replay, whether secrets are still valid or need revocation/rotation.
+- Whether DLQs may ever be copied to dev/test environments.
 
-Không nên dùng DLQ như một kho lưu trữ lâu dài không có retention. Nếu mục đích chỉ là chẩn đoán lỗi, bản redacted thường đủ. Nếu mục đích là replay chính xác, raw message cần quy trình truy cập đặc biệt và thời hạn lưu ngắn.
+Do not use a DLQ as an indefinite archive with no retention limit. If the goal is solely error diagnosis, redacted copies usually suffice. If exact replay is required, raw messages need special access workflows and short TTLs.
 
-## 16. Mã hóa, quyền truy cập và retention
+## 16. Encryption, Access Control, and Retention
 
-Redaction không phải lớp bảo vệ duy nhất. Mẫu lỗi sau khi che vẫn có thể chứa định danh, dữ liệu nghiệp vụ hoặc thông tin có thể liên kết với người dùng.
+Redaction is not the only line of defense. Masked error samples may still contain identifiers, business data, or linkable information.
 
-Các biện pháp vận hành:
+Operational safeguards:
 
-1. **Encryption at rest:** mã hóa file, database, object storage và queue theo chính sách nền tảng.
-2. **Encryption in transit:** dùng TLS cho đường truyền giữa ứng dụng, log collector, broker và storage.
-3. **Least privilege:** chỉ cấp quyền đọc mẫu lỗi cho nhóm thực sự cần.
-4. **Audit:** ghi lại ai xem, export, replay hoặc xóa mẫu.
-5. **Retention:** đặt TTL tự động; xóa cả bản sao, index và backup theo chính sách phù hợp.
-6. **Environment separation:** không copy raw production payload vào laptop, CI, sandbox hoặc môi trường dev.
-7. **Key management:** không lưu encryption key hoặc HMAC key trong cùng nơi với dữ liệu.
-8. **Incident response:** có quy trình xử lý khi phát hiện secret đã bị ghi vào log.
+1. **Encryption at rest:** encrypt files, databases, object storage, and queues per platform policy.
+2. **Encryption in transit:** use TLS between applications, log collectors, brokers, and storage.
+3. **Least privilege:** grant read access to error samples only to teams who genuinely need it.
+4. **Audit:** record who views, exports, replays, or deletes samples.
+5. **Retention:** set automatic TTLs; delete copies, indexes, and backups under appropriate policies.
+6. **Environment separation:** do not copy raw production payloads to laptops, CI, sandboxes, or dev environments.
+7. **Key management:** never store encryption keys or HMAC keys alongside the data.
+8. **Incident response:** maintain a procedure for when a secret is discovered in logs.
 
-Nếu một access token đã xuất hiện trong log, xóa log không đảm bảo token chưa bị sao chép. Hãy xem xét revoke/rotate token và xử lý các bản sao theo quy trình bảo mật.
+If an access token has appeared in logs, deleting the log does not guarantee it was never copied. Consider revoking/rotating the token and handling copies under your security incident process.
 
-## 17. Thiết kế ErrorSample chỉ chứa metadata an toàn
+## 17. Designing `ErrorSample` with Only Safe Metadata
 
-Thay vì lưu một object tùy ý chứa toàn bộ request và exception, hãy tạo kiểu dữ liệu riêng cho mẫu lỗi:
+Instead of storing an arbitrary object holding the full request and exception, define a dedicated data type for error samples:
 
 ```java
 public record ErrorSample(
@@ -485,21 +485,21 @@ public record ErrorSample(
 }
 ```
 
-Các field nên có ý nghĩa rõ:
+Fields should have clear meanings:
 
-- `requestId`: correlation id do server tạo hoặc đã được xác thực/chuẩn hóa.
-- `errorCode`: mã lỗi nội bộ ổn định, không chứa input.
-- `exceptionType`: chỉ tên lớp exception, không phải toàn bộ message.
-- `line`, `column`: vị trí parser nếu có.
-- `propertyPath`: path đã được kiểm tra/che.
-- `sanitizedPayload`: chỉ bản JSON đã qua allowlist/redaction và giới hạn kích thước.
-- `sampleStatus`: `STORED`, `OMITTED_INVALID_JSON`, `OMITTED_TOO_LARGE` hoặc trạng thái tương tự.
+- `requestId`: server-generated or validated/normalized correlation ID.
+- `errorCode`: stable internal error code containing no input.
+- `exceptionType`: exception class name only, not the full message.
+- `line`, `column`: parser position if available.
+- `propertyPath`: validated/masked path.
+- `sanitizedPayload`: only the JSON after allowlisting/redaction and size limits.
+- `sampleStatus`: `STORED`, `OMITTED_INVALID_JSON`, `OMITTED_TOO_LARGE`, or similar status.
 
-Không đưa `rawPayload`, `exceptionMessage` hoặc `stackTrace` vào record này nếu không có yêu cầu vận hành đặc biệt. Nếu cần stack trace, lưu trong hệ thống error tracking với chính sách scrub riêng.
+Do not include `rawPayload`, `exceptionMessage`, or `stackTrace` in this record without a specific operational requirement. If stack traces are needed, store them in an error-tracking system with its own scrubbing policy.
 
-## 18. Một luồng xử lý lỗi an toàn
+## 18. A Safe Error-Handling Flow
 
-Một pipeline mẫu:
+A sample pipeline:
 
 ```text
 HTTP/message input
@@ -510,9 +510,9 @@ Enforce body/decompression limits
        ▼
 Jackson parse + deserialize
        │
-       ├── Thành công ──> validation/domain processing
+       ├── Success ──> validation/domain processing
        │
-       └── Thất bại
+       └── Failure
               │
               ▼
        Collect safe metadata
@@ -535,9 +535,9 @@ Jackson parse + deserialize
        Store in restricted sink
 ```
 
-Điểm quan trọng là mọi nhánh đều đi qua cùng chính sách trước khi lưu. Không để một nhánh catch riêng ghi raw body trong khi nhánh khác đã redaction.
+The key point is that every branch passes through the same policy before storage. Do not let a separate catch block write raw bodies while another branch redacts them.
 
-## 19. Ví dụ xử lý exception mà không lưu dữ liệu gốc
+## 19. Example of Handling Exceptions Without Saving Raw Data
 
 ```java
 public ErrorSample handleJsonFailure(
@@ -557,7 +557,7 @@ public ErrorSample handleJsonFailure(
 
     String safePath = null;
     if (exception instanceof JsonMappingException mappingException) {
-        // Trong hệ thống thực tế, cần scrub/allowlist path trước khi lưu.
+        // In real systems, scrub/allowlist the path before storing.
         safePath = sanitizePropertyPath(mappingException.getPathReference());
     }
 
@@ -574,19 +574,19 @@ public ErrorSample handleJsonFailure(
 }
 ```
 
-Các hàm `sanitizePropertyPath()` và `classifyError()` cần trả về giá trị đã kiểm soát, không copy message đầu vào. Ví dụ `classifyError()` có thể ánh xạ exception type thành `JSON_SYNTAX_ERROR`, `JSON_MAPPING_ERROR` hoặc `INVALID_FORMAT`, thay vì lưu `exception.getMessage()`.
+`sanitizePropertyPath()` and `classifyError()` must return controlled values without copying input messages. For instance, `classifyError()` can map exception types to `JSON_SYNTAX_ERROR`, `JSON_MAPPING_ERROR`, or `INVALID_FORMAT`, rather than saving `exception.getMessage()`.
 
-Đây là khung minh họa; trong production, nên dùng một kiểu kết quả riêng cho `SafeSampleFactory` thay vì kiểm tra chuỗi marker bằng `contains()`. Mục tiêu là để trạng thái lưu mẫu tường minh và tránh việc một payload hợp lệ có nội dung chứa chữ `OMITTED_` bị hiểu sai.
+This is an illustrative skeleton; in production, use a dedicated result type for `SafeSampleFactory` rather than checking marker strings with `contains()`. The aim is to make sample status explicit and avoid misinterpreting a valid payload whose content happens to contain the text `OMITTED_`.
 
-## 20. Mẫu lỗi cho JSON không hợp lệ: chỉ giữ metadata hoặc synthetic fixture
+## 20. Error Samples for Invalid JSON: Metadata-Only or Synthetic Fixtures
 
-Nếu parser thất bại trước khi tạo được cây, không có cách an toàn tổng quát để lấy một đoạn raw rồi che bằng tên field. Một đoạn text có thể cắt ngang giữa key/value hoặc chứa token bí mật mà không có cấu trúc đủ để nhận diện.
+If the parser fails before building a tree, there is no generally safe way to grab a raw slice and redact by field name. A text slice can cut across a key/value or contain a secret token without enough structure to recognize it.
 
-Hai hướng an toàn:
+Two safe approaches:
 
-### 20.1. Metadata-only
+### 20.1. Metadata-Only
 
-Lưu:
+Store:
 
 ```json
 {
@@ -599,9 +599,9 @@ Lưu:
 }
 ```
 
-### 20.2. Synthetic reproduction
+### 20.2. Synthetic Reproduction
 
-Tạo một fixture mới với cấu trúc tương tự nhưng dữ liệu giả:
+Create a new fixture with a similar structure using fake data:
 
 ```json
 {
@@ -614,99 +614,99 @@ Tạo một fixture mới với cấu trúc tương tự nhưng dữ liệu gi�
   ]
 ```
 
-Fixture trên cố ý thiếu dấu đóng để tái hiện unexpected EOF; các giá trị là dữ liệu giả. Không copy prefix raw của request production vào fixture.
+The fixture above intentionally omits closing brackets to reproduce an unexpected EOF; the values are fake data. Never copy raw prefixes from production requests into fixtures.
 
-## 21. Tránh rò rỉ qua log framework và tracing
+## 21. Preventing Leaks via Logging Frameworks and Tracing
 
-Ngay cả khi code xử lý lỗi không log raw payload, framework có thể ghi request body hoặc exception qua filter/interceptor/APM agent. Cần kiểm tra:
+Even when error-handling code does not log raw payloads, frameworks can record request bodies or exceptions via filters, interceptors, or APM agents. Check:
 
-- HTTP request/response logging filter có ghi body không.
-- Spring `CommonsRequestLoggingFilter` hoặc middleware tương tự có include payload không.
-- APM agent có capture request body, headers hoặc exception local variables không.
-- OpenTelemetry span có gắn `http.request.body` hoặc custom attributes không.
-- Error tracker có gửi local variables, breadcrumbs hoặc attachment không.
-- Message listener có log toàn bộ message khi retry thất bại không.
+- Whether HTTP request/response logging filters record bodies.
+- Whether Spring `CommonsRequestLoggingFilter` or similar middleware includes payloads.
+- Whether APM agents capture request bodies, headers, or exception local variables.
+- Whether OpenTelemetry spans attach `http.request.body` or custom attributes.
+- Whether error trackers send local variables, breadcrumbs, or attachments.
+- Whether message listeners log full messages when retries fail.
 
-Đặt scrubber/allowlist ở nơi capture dữ liệu, không chỉ trong catch block của controller. Với tracing, chỉ ghi route template, method, status và correlation id; không đưa body hoặc credential vào span attributes trừ khi có chính sách rõ ràng.
+Place scrubbers/allowlists where data is captured, not just in a controller catch block. With tracing, record only route template, method, status, and correlation ID; do not put bodies or credentials in span attributes unless governed by an explicit policy.
 
-## 22. Kiểm soát mẫu trong môi trường phát triển và CI
+## 22. Controlling Samples in Development and CI
 
-Mẫu lỗi production thường được copy vào issue, pull request, chat hoặc test fixture để tái hiện bug. Hãy coi mọi lần export là một lần chia sẻ dữ liệu mới:
+Production error samples are often copied into issues, pull requests, chats, or test fixtures to reproduce bugs. Treat every export as a new data sharing event:
 
-- Dùng synthetic fixture trước.
-- Kiểm tra fixture không còn email, số điện thoại, token, cookie hoặc định danh thật.
-- Không lưu secret trong repository, kể cả file test private.
-- Dùng secret scanner trong CI để phát hiện credential bị commit nhầm.
-- Không đưa raw payload vào snapshot test nếu snapshot có thể được xem bởi người không có quyền production.
-- Nếu cần test định dạng thật, tạo dữ liệu giả cùng shape và kiểu JSON.
-- Xóa attachment/ticket export theo retention policy.
+- Use synthetic fixtures first.
+- Verify fixtures contain no real emails, phone numbers, tokens, cookies, or identifiers.
+- Do not store secrets in repositories, even in private test files.
+- Run secret scanners in CI to catch accidentally committed credentials.
+- Do not put raw payloads into snapshot tests if snapshots are readable by people without production access.
+- If realistic format tests are needed, generate dummy data with the same JSON shape and types.
+- Delete ticket attachments/exports according to retention policy.
 
-Một mẫu đã redaction vẫn cần được xem xét trước khi commit. Redaction theo field name có thể bỏ sót secret nằm trong text tự do hoặc field mới.
+Even a redacted sample should be reviewed before committing. Field-name redaction can miss secrets inside free text or newly introduced fields.
 
-## 23. Quyền truy cập và audit cho mẫu lỗi
+## 23. Access Controls and Auditing for Error Samples
 
-Không phải mọi kỹ sư đều cần quyền đọc mọi payload lỗi. Có thể chia lớp truy cập:
+Not every engineer needs permission to read every failed payload. Access can be tiered:
 
-| Vai trò | Quyền phù hợp |
-| --- | --- |
-| On-call vận hành | Xem error code, timestamp, location và mẫu đã redaction |
-| Developer của service | Xem mẫu đã redaction thuộc service được phân công |
-| Security/privacy team | Điều tra yêu cầu đặc biệt theo quy trình có audit |
-| Administrator storage | Quản lý hệ thống/backup; không mặc định có quyền đọc nội dung |
-| Automated replay worker | Chỉ đọc queue/topic cần thiết và chỉ trong thời gian xử lý |
+| Role | Appropriate Permissions |
+|---|---|
+| On-call operations | View error code, timestamp, location, and redacted sample |
+| Service developer | View redacted samples for assigned services |
+| Security/privacy team | Investigate special requests under an audited workflow |
+| Storage administrator | Manage systems/backups; no default permission to read contents |
+| Automated replay worker | Read only required queues/topics and only during processing |
 
-Audit nên ghi ai đọc/export/replay/xóa, thời điểm, mục đích và mã ticket nếu quy trình yêu cầu. Không log nội dung mẫu trong chính audit record.
+Audits should record who read/exported/replayed/deleted, when, for what purpose, and the ticket ID if required by process. Do not log sample contents inside the audit record itself.
 
-## 24. Khi nào cần giữ raw payload để replay?
+## 24. When Is Keeping Raw Payloads for Replay Necessary?
 
-Đôi khi cần raw message để replay chính xác, ví dụ lỗi phụ thuộc vào byte encoding, signature, thứ tự field hoặc dữ liệu gây lỗi parser. Nhưng đây là ngoại lệ vận hành cần đánh giá riêng.
+Occasionally raw messages are required for exact replay—for example, bugs tied to byte encoding, signatures, field ordering, or parser-breaking inputs. However, this is an operational exception requiring separate evaluation.
 
-Nếu bắt buộc giữ raw:
+If retaining raw data is unavoidable:
 
-1. Chỉ lưu trong quarantine storage chuyên biệt, không ghi vào log thường.
-2. Mã hóa khi truyền và khi lưu; quản lý key riêng.
-3. Giới hạn người được phép truy cập, yêu cầu phê duyệt hoặc break-glass nếu cần.
-4. Audit mọi lần đọc/export/replay.
-5. Đặt TTL ngắn và tự động xóa; kiểm tra cả backup/replica.
-6. Không copy sang dev/test; nếu cần tái hiện, tạo bản synthetic hoặc redacted.
-7. Revoke/rotate secret có nguy cơ đã bị lộ trong payload.
+1. Store only in dedicated quarantine storage, never in regular logs.
+2. Encrypt in transit and at rest; manage keys separately.
+3. Restrict who can access it, requiring approval or break-glass if needed.
+4. Audit every read/export/replay.
+5. Enforce a short TTL and automatic deletion; check backups/replicas as well.
+6. Never copy to dev/test; create synthetic or redacted versions for reproduction.
+7. Revoke/rotate secrets potentially exposed in the payload.
 
-Nếu không có các biện pháp này, chỉ lưu metadata và bản redacted. Khả năng replay không nên tự động được ưu tiên hơn việc giảm rủi ro dữ liệu.
+Without these safeguards, retain only metadata and redacted copies. Replay convenience must not automatically override data minimization.
 
-## 25. Những lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-| Cách làm | Rủi ro | Cách thay thế |
-| --- | --- | --- |
-| Log toàn bộ `rawJson` trong catch | Lộ PII/secret khi deserialize thất bại | Chỉ log metadata và safe sample |
-| Log `exception.getMessage()` hoặc toàn bộ exception | Message có thể chứa invalid value/source | Log exception type, mã lỗi và location đã chọn |
-| Lưu 500 ký tự đầu của body lỗi | Prefix có thể chứa token/password | Bỏ raw sample khi JSON không parse được |
-| Chỉ redaction `password` và `token` | Bỏ sót field alias, nested value, free text | Allowlist theo path/schema, bổ sung denylist |
-| Redact sau khi đã gửi log | Raw đã tới collector/backup | Redact trước mọi sink |
-| Chỉ mã hóa file | Người có quyền đọc vẫn thấy raw | Kết hợp minimization, access control, audit và TTL |
-| Lưu DLQ vô thời hạn | Tạo kho dữ liệu production lâu dài | TTL, encryption, access review |
-| Mask token còn bốn ký tự cuối | Secret vẫn có thể bị sử dụng hoặc dò | Redact toàn bộ credential |
-| Dùng `@JsonIgnore` như giải pháp cho raw request logging | Không ngăn logger ghi raw HTTP body | Scrub ở tầng logging/capture |
-| Chỉ kiểm tra mẫu bằng mắt | Secret có thể nằm ở field lạ hoặc chuỗi tự do | Automated policy + review + secret scanning |
+| Practice | Risk | Alternative |
+|---|---|---|
+| Logging entire `rawJson` in catch | Leaks PII/secrets on deserialization failure | Log only metadata and safe samples |
+| Logging `exception.getMessage()` or full exception | Message may contain invalid values/source | Log exception type, error code, and selected location |
+| Saving first 500 characters of failed body | Prefix may contain tokens/passwords | Omit raw sample when JSON fails to parse |
+| Redacting only `password` and `token` | Misses aliases, nested values, free text | Path/schema allowlists supplemented by denylists |
+| Redacting after logs are sent | Raw data already reached collectors/backups | Redact before every sink |
+| Only encrypting files | Authorized readers still see raw data | Combine minimization, access control, auditing, and TTL |
+| Storing DLQ indefinitely | Creates a long-lived production data store | Enforce TTL, encryption, and access reviews |
+| Masking tokens to last four chars | Secret may still be usable or guessable | Redact entire credentials |
+| Using `@JsonIgnore` to fix raw request logging | Does not stop loggers recording raw HTTP bodies | Scrub at the logging/capture layer |
+| Checking samples only visually | Secrets may hide in unfamiliar fields or free text | Automated policy + review + secret scanning |
 
-## 26. Kiểm thử chính sách redaction
+## 26. Testing Redaction Policies
 
-Chính sách redaction cần test như code xử lý dữ liệu, không chỉ kiểm tra bằng một payload đơn giản.
+Redaction policies must be tested like data-processing code, not verified with a single trivial payload.
 
-Các tình huống nên có:
+Cases to include:
 
-- Field nhạy cảm ở root object.
-- Field nhạy cảm lồng nhiều cấp.
-- Field nhạy cảm bên trong array.
-- Biến thể tên như `access_token`, `accessToken`, `ACCESS-TOKEN`.
-- Secret nằm trong field có tên chung như `message`, `metadata` hoặc `value`.
-- Map có dynamic key chứa dữ liệu nhạy cảm.
-- JSON null, scalar root, array root và object rỗng.
-- JSON sai cú pháp hoặc bị cắt dở: không có raw fragment được lưu.
-- JSON có nhiều root token: bị từ chối nếu policy yêu cầu một document.
-- Payload vượt giới hạn: sample bị bỏ với status rõ ràng.
-- Exception message chứa invalid value: log output không có giá trị đó.
+- Sensitive fields at the root object.
+- Sensitive fields nested multiple levels deep.
+- Sensitive fields inside arrays.
+- Name variants such as `access_token`, `accessToken`, `ACCESS-TOKEN`.
+- Secrets inside generic fields such as `message`, `metadata`, or `value`.
+- Maps with dynamic keys containing sensitive data.
+- JSON `null`, root scalars, root arrays, and empty objects.
+- Syntactically invalid or truncated JSON: no raw fragment stored.
+- JSON with multiple root tokens: rejected if policy requires a single document.
+- Oversized payloads: sample omitted with a clear status.
+- Exception messages containing invalid values: log output does not contain those values.
 
-Một test cơ bản cho redactor:
+A basic test for the redactor:
 
 ```java
 @Test
@@ -731,38 +731,38 @@ void redactsSensitiveFieldsAtEveryNestedLevel() throws Exception {
 }
 ```
 
-Test này chỉ kiểm tra denylist minh họa. Với allowlist, cần test rằng field không được phê duyệt bị loại mặc định, kể cả khi field đó chưa từng xuất hiện trong test trước đây.
+This test covers only the illustrative denylist. With an allowlist, test that unapproved fields are excluded by default, even if those fields never appeared in prior tests.
 
-## 27. Quy trình xử lý mẫu lỗi an toàn
+## 27. Safe Error-Sample Handling Workflow
 
-Một quy trình triển khai có thể gồm:
+An implementation workflow may include:
 
-1. Đọc request dưới giới hạn byte/decompression đã cấu hình.
-2. Parse và bind bằng `ObjectMapper` có `StreamReadConstraints` phù hợp.
-3. Khi lỗi, phân loại exception mà không log raw message.
-4. Lấy metadata an toàn như request id, exception type, line và column.
-5. Nếu JSON parse được đầy đủ, tạo cây riêng và áp dụng allowlist/redaction theo path.
-6. Nếu JSON không parse được, không lưu raw prefix hoặc fragment; dùng metadata-only hoặc synthetic fixture.
-7. Kiểm tra giới hạn kích thước mẫu đã redaction; nếu vượt, bỏ mẫu.
-8. Ghi mẫu vào sink có access control, encryption, audit và TTL.
-9. Scrub headers, URL, tracing attributes và error tracker độc lập với body.
-10. Kiểm thử cả đường lỗi và đường framework tự động capture request.
+1. Read requests within configured byte/decompression limits.
+2. Parse and bind using an `ObjectMapper` with appropriate `StreamReadConstraints`.
+3. On error, classify the exception without logging the raw message.
+4. Extract safe metadata such as request ID, exception type, line, and column.
+5. If JSON parses completely, build a separate tree and apply path-based allowlist/redaction.
+6. If JSON fails to parse, do not store raw prefixes or fragments; use metadata-only or synthetic fixtures.
+7. Check size limits on the redacted sample; omit if exceeded.
+8. Write samples to a sink with access control, encryption, auditing, and TTL.
+9. Scrub headers, URLs, tracing attributes, and error trackers independently of the body.
+10. Test both error paths and framework auto-capture paths.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-- Request lỗi có thể chứa PII, credential, payment data và secret; log/DLQ/error sample là các bản sao dữ liệu cần được bảo vệ.
-- Không lưu raw JSON hoặc toàn bộ exception message theo mặc định.
-- Ưu tiên metadata-only; nếu cần sample, dùng allowlist theo path và redaction trước khi ghi.
-- Denylist theo tên field hữu ích nhưng không đủ để phát hiện secret trong field lạ, text tự do, URL hoặc dynamic key.
-- `JsonNode` cho phép duyệt object/array và tạo bản sao redacted cho JSON hợp lệ.
-- Không serialize/log cây gốc sau khi đã tạo bản redacted; mọi sink phải chỉ nhận dữ liệu đã được scrub.
-- Nếu JSON sai cú pháp hoặc bị cắt, không lưu raw fragment/prefix vì không thể redaction an toàn tổng quát; giữ metadata hoặc tạo synthetic fixture.
-- Không mặc định log `exception.getMessage()`, `exception.toString()`, `location.toString()` hoặc toàn bộ stack trace.
-- `StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` có thể được tắt ở phiên bản Jackson hỗ trợ để giảm source data trong location; đây chỉ là lớp bảo vệ bổ sung.
-- Giới hạn kích thước/depth của request và sample; không cắt chuỗi JSON tùy tiện giữa chừng.
-- Masking không đồng nghĩa anonymization; không giữ một phần của credential có thể sử dụng được.
-- DLQ/quarantine cần encryption, least privilege, audit, TTL và quy trình replay riêng.
-- Scrub cả header, URL, trace, APM, message broker và error tracker; redactor cho JSON body không bảo vệ các kênh khác.
-- Dùng dữ liệu synthetic cho fixture/test; kiểm tra secret trước khi commit hoặc chia sẻ mẫu.
+- Failed requests can contain PII, credentials, payment data, and secrets; logs/DLQs/error samples are copies of data that must be protected.
+- Do not store raw JSON or full exception messages by default.
+- Prefer metadata-only; if samples are required, apply path-based allowlists and redaction before writing.
+- Field-name denylists help but are insufficient to detect secrets in unfamiliar fields, free text, URLs, or dynamic keys.
+- `JsonNode` lets you traverse objects/arrays and create redacted copies for valid JSON.
+- Do not serialize/log the original tree after creating a redacted copy; every sink must receive only scrubbed data.
+- If JSON is syntactically invalid or truncated, do not store raw fragments/prefixes because safe general redaction is impossible; keep metadata or create synthetic fixtures.
+- Do not log `exception.getMessage()`, `exception.toString()`, `location.toString()`, or full stack traces by default.
+- `StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` can be disabled in supported Jackson versions to reduce source data in locations; this is an extra defense layer only.
+- Enforce size/depth limits on requests and samples; never truncate JSON strings arbitrarily mid-stream.
+- Masking is not anonymization; never leave usable portions of credentials.
+- DLQs/quarantines require encryption, least privilege, auditing, TTLs, and dedicated replay procedures.
+- Scrub headers, URLs, traces, APM, message brokers, and error trackers; a JSON body redactor does not protect other channels.
+- Use synthetic data for fixtures/tests; scan for secrets before committing or sharing samples.
 
-Khi lưu mẫu lỗi, mục tiêu là giữ đủ thông tin để hiểu và tái hiện loại lỗi mà không nhân bản dữ liệu production không cần thiết. Hãy ưu tiên metadata và allowlist, redaction trước mọi điểm lưu, bỏ mẫu không thể parse an toàn, rồi bảo vệ phần dữ liệu còn lại bằng quyền truy cập hẹp, audit và thời hạn lưu rõ ràng.
+When storing error samples, the goal is to retain enough information to understand and reproduce the error category without needlessly duplicating production data. Prioritize metadata and allowlists, redact before every storage sink, omit samples that cannot be safely parsed, and protect remaining data with narrow access controls, auditing, and clear retention limits.

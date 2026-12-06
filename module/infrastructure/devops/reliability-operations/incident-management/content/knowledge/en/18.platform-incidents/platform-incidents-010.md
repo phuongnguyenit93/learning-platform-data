@@ -1,131 +1,131 @@
-# Giữ phạm vi quản lý sự cố tách rõ với thiết kế hạ tầng chuyên sâu
+# Keeping Incident Management Scope Separate from Deep Infrastructure Design
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích mục đích của Incident Management và phân biệt nó với hoạt động thiết kế, tái cấu trúc hoặc tối ưu hạ tầng dài hạn.
-- Giữ trọng tâm incident ở tác động dịch vụ, phạm vi ảnh hưởng, tốc độ giảm thiểu rủi ro, quyết định có thẩm quyền và xác nhận phục hồi.
-- Nhận biết khi nào cần Infrastructure/Platform/Network/Database/Security SME tham gia và cách đặt câu hỏi để nhận được bằng chứng, lựa chọn và rủi ro có thể quyết định.
-- Phân biệt triage, containment, mitigation, workaround, recovery, permanent remediation và architecture change.
-- Giao quyền rõ giữa Incident Commander (IC), service owner, technical lead, infrastructure specialist, change authority và người phê duyệt thiết kế.
-- Đánh giá thay đổi theo mức khẩn cấp, phạm vi, khả năng đảo ngược, blast radius, rủi ro dữ liệu/bảo mật và tính bền vững.
-- Tránh biến incident bridge thành buổi thiết kế kiến trúc, tranh luận công nghệ hoặc thực hiện refactor không cần thiết.
-- Chuyển câu hỏi thiết kế chưa cấp bách thành action item có owner, deadline, decision forum và tiêu chí kiểm chứng.
-- Truyền thông cho stakeholder bằng tác động và trạng thái đã xác minh, không buộc họ hiểu chi tiết topology.
-- Đóng incident khi dịch vụ đáp ứng tiêu chí phục hồi; theo dõi remediation và design improvement qua quy trình riêng.
-- Viết runbook, postmortem và bài diễn tập giúp nhóm ứng phó nhất quán mà vẫn giữ quyền sở hữu kiến trúc đúng chỗ.
+- Explain the purpose of Incident Management and separate it from long-term infrastructure design, restructuring, or optimization.
+- Keep incident focus anchored on service impact, blast radius, risk-reduction speed, authorized decisions, and recovery verification.
+- Recognize when Infrastructure/Platform/Network/Database/Security SMEs are needed and how to ask questions yielding actionable evidence, options, and risks.
+- Distinguish triage, containment, mitigation, workaround, recovery, permanent remediation, and architecture change.
+- Establish clear handoffs among Incident Commander (IC), service owner, technical lead, infrastructure specialists, change authority, and design approvers.
+- Evaluate changes across urgency, scope, reversibility, blast radius, data/security risk, and sustainability.
+- Prevent incident bridges from turning into architecture design sessions, technology debates, or unnecessary refactors.
+- Convert non-urgent design questions into action items with owners, deadlines, decision forums, and verification criteria.
+- Communicate with stakeholders using verified impact and status without forcing them to parse low-level topology details.
+- Close incidents once services meet recovery criteria while tracking remediation and design improvements through separate processes.
+- Author runbooks, postmortems, and drills enabling consistent incident response while keeping architectural ownership in the right place.
 
-Bài thuộc chương **Sự cố nền tảng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục** đến **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Bài này làm rõ ranh giới công việc để incident response có thể huy động chuyên gia hạ tầng mà không biến mỗi sự cố thành một dự án thiết kế hạ tầng.
+This lesson belongs to the **Platform Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from **detection, impact triage, Incident Command, investigation, mitigation, and recovery verification** through **emergency communications, blameless postmortems, runbook improvements, and response drills**. This lesson clarifies work boundaries so incident response can mobilize infrastructure specialists without turning every outage into an infrastructure design project.
 
-> **Nguyên tắc:** Incident Management điều phối quyết định để giảm tác động và khôi phục dịch vụ. Infrastructure Design xác định cấu trúc kỹ thuật bền vững và các trade-off dài hạn. Hai hoạt động cần phối hợp chặt chẽ, nhưng có mục tiêu, thẩm quyền, bằng chứng và nhịp làm việc khác nhau. IC chịu trách nhiệm điều phối incident; chuyên gia/owner chịu trách nhiệm chuyên môn và quyết định thiết kế theo authority đã định.
+> **Principle:** Incident Management coordinates decisions to reduce impact and restore services. Infrastructure Design defines durable technical structures and long-term trade-offs. Both must collaborate closely, yet they have different goals, authorities, evidence, and cadences. The IC coordinates the incident; domain SMEs/owners hold technical expertise and design decisions under defined authority.
 
-## 1. Vì sao cần giữ ranh giới phạm vi?
+## 1. Why Keep Scope Boundaries Clear?
 
-Trong một incident, đội có thể phát hiện vấn đề liên quan tới load balancer, network route, database topology, autoscaling, DNS, storage hoặc service mesh. Những thành phần đó cần chuyên gia hạ tầng, nhưng không có nghĩa toàn bộ cuộc họp phải chuyển thành phiên thiết kế kiến trúc.
+During an incident, teams may uncover issues touching load balancers, network routes, database topology, autoscaling, DNS, storage, or service meshes. Those components demand infrastructure experts, yet the bridge must not turn into an architecture design workshop.
 
-Nếu không giữ ranh giới, incident thường gặp các vấn đề:
+Without clear boundaries, incidents routinely suffer:
 
-- Nhóm dành quá nhiều thời gian tranh luận giải pháp dài hạn trong khi user vẫn bị ảnh hưởng.
-- IC bị kéo vào quyết định thiết kế vượt thẩm quyền.
-- Nhiều người cùng thay đổi production mà không có owner hoặc change record rõ.
-- Mitigation bị trì hoãn vì nhóm muốn hiểu toàn bộ kiến trúc trước khi hành động.
-- Một giải pháp tạm thời bị hiểu nhầm là thiết kế đích.
-- Permanent remediation được thực hiện vội trong điều kiện thiếu dữ liệu.
-- Stakeholder nhận nhiều chi tiết kỹ thuật nhưng không biết dịch vụ đã phục hồi hay chưa.
-- Postmortem bị biến thành review kiến trúc quá rộng, không có action ưu tiên.
+- Teams spend excessive time debating long-term fixes while users remain impacted.
+- The IC gets pulled into design decisions outside their authority.
+- Multiple people alter production concurrently without clear owners or change records.
+- Mitigations stall because responders want to map the entire architecture before acting.
+- A temporary workaround gets mistaken for the target architecture.
+- Permanent remediation gets rushed under incomplete data.
+- Stakeholders receive technical minutiae yet cannot tell whether the service has recovered.
+- Postmortems bloat into sprawling architecture reviews lacking prioritized actions.
 
-Ranh giới rõ giúp incident tập trung vào điều cần quyết định ngay, đồng thời bảo đảm vấn đề thiết kế được chuyển tiếp đúng người và đúng quy trình.
+Clear boundaries keep incidents focused on immediate decisions while routing design questions cleanly to the right owners and forums.
 
-## 2. Incident Management và Infrastructure Design là hai hoạt động gì?
+## 2. What Are Incident Management and Infrastructure Design?
 
 ### 2.1. Incident Management
 
-Incident Management là năng lực tổ chức phản ứng có điều phối trước một sự kiện làm suy giảm hoặc đe dọa dịch vụ. Các hoạt động chính:
+Incident Management organizes a coordinated response to an event degrading or threatening a service. Key activities:
 
-- Phát hiện và xác nhận sự cố.
-- Đánh giá tác động, phạm vi, mức độ nghiêm trọng và xu hướng.
-- Kích hoạt Incident Command và phân công workstream.
-- Thu thập bằng chứng, lập giả thuyết và điều tra có time-box.
-- Chọn containment/mitigation theo authority và risk.
-- Truyền thông theo nhịp và mức chắc chắn.
-- Xác nhận recovery theo tiêu chí dịch vụ/dữ liệu.
-- Handover, đóng incident và tổ chức postmortem.
-- Theo dõi corrective action và diễn tập lại.
+- Detecting and validating incidents.
+- Assessing impact, scope, severity, and trend.
+- Activating Incident Command and assigning workstreams.
+- Gathering evidence, forming hypotheses, and running time-boxed investigations.
+- Choosing containment/mitigation within authority and risk bounds.
+- Communicating on schedule with explicit certainty levels.
+- Verifying recovery against service/data criteria.
+- Handover, incident closure, and postmortem facilitation.
+- Tracking corrective actions and re-drilling.
 
-Mục tiêu là giảm thiểu thiệt hại, đưa dịch vụ về trạng thái chấp nhận được và giữ cho các quyết định trong incident có owner, evidence và accountability.
+Its goal is curbing damage, returning services to acceptable states, and keeping every incident decision backed by ownership, evidence, and accountability.
 
 ### 2.2. Infrastructure Design
 
-Infrastructure Design là hoạt động xác định hoặc thay đổi cấu trúc hạ tầng để đáp ứng yêu cầu về availability, performance, security, cost, scalability, operability và compliance. Có thể bao gồm:
+Infrastructure Design defines or alters infrastructure structures to satisfy availability, performance, security, cost, scalability, operability, and compliance needs. It covers:
 
-- Network topology, segmentation, routing và connectivity.
-- Compute, cluster, autoscaling và placement.
-- Storage, database topology, replication và backup architecture.
-- Load balancing, DNS, traffic management và edge.
-- Identity, secrets, key management và trust boundaries.
-- Observability architecture và telemetry pipeline.
-- Capacity model, failure domains, redundancy và disaster recovery.
-- Platform standards, infrastructure as code và service interfaces.
+- Network topology, segmentation, routing, and connectivity.
+- Compute, clusters, autoscaling, and placement.
+- Storage, database topology, replication, and backup architecture.
+- Load balancing, DNS, traffic management, and edge architecture.
+- Identity, secrets, key management, and trust boundaries.
+- Observability architecture and telemetry pipelines.
+- Capacity models, failure domains, redundancy, and disaster recovery.
+- Platform standards, infrastructure as code, and service interfaces.
 
-Thiết kế cần có requirements, alternatives, trade-off, review, approval, implementation plan và validation. Đây là công việc có thời gian và thẩm quyền riêng; không mặc định được hoàn tất trong incident bridge.
+Design demands requirements, alternatives, trade-offs, reviews, approvals, implementation plans, and validation. It carries its own timeline and authority and is rarely meant to be finalized on an incident bridge.
 
-### 2.3. Bảng phân biệt
+### 2.3. Distinction Table
 
-| Khía cạnh | Incident Management | Infrastructure Design |
+| Dimension | Incident Management | Infrastructure Design |
 | --- | --- | --- |
-| Mục tiêu | Giảm tác động và khôi phục dịch vụ | Tạo cấu trúc kỹ thuật phù hợp dài hạn |
-| Câu hỏi chính | Ai bị ảnh hưởng, cần làm gì ngay, phục hồi khi nào? | Thiết kế nào đáp ứng yêu cầu và trade-off nào được chấp nhận? |
-| Thời gian | Phút/giờ, đôi khi nhiều ngày | Ngày/tuần/tháng tùy thay đổi |
-| Điều phối | IC và incident workstream owners | Architect/engineering owner và design authority |
-| Bằng chứng | SLI, logs, traces, user reports, runtime state | Requirements, capacity model, threat model, design analysis |
-| Quyết định | Severity, containment, mitigation, recovery | Topology, interface, platform standard, long-term pattern |
-| Thay đổi | Thường hẹp, khẩn cấp, có guardrail | Có design review, plan, test và rollout |
-| Kết quả | Mitigated/recovered/closed, actions mở | Design decision và implementation được phê duyệt |
+| Goal | Reduce impact and restore services | Build durable, fit-for-purpose technical structures |
+| Primary questions | Who is affected, what to do now, when recovered? | Which design meets requirements and which trade-offs are accepted? |
+| Time horizon | Minutes/hours, occasionally days | Days/weeks/months depending on scope |
+| Coordination | IC and incident workstream owners | Architect/engineering owners and design authority |
+| Evidence | SLIs, logs, traces, user reports, runtime state | Requirements, capacity models, threat models, design analysis |
+| Decisions | Severity, containment, mitigation, recovery | Topology, interfaces, platform standards, long-term patterns |
+| Changes | Typically narrow, urgent, guarded | Design review, plan, testing, and staged rollout |
+| Outcomes | Mitigated/recovered/closed, open follow-up actions | Approved design decision and implementation |
 
-Không có nghĩa hai nhóm tách biệt. Infrastructure SME có thể tham gia incident; IC có thể điều phối một thay đổi hạ tầng khẩn cấp. Ranh giới nằm ở **mục đích, thẩm quyền và cách kiểm soát thay đổi**, không nằm ở tên đội.
+This does not mean two separate silos. Infrastructure SMEs join incidents; the IC coordinates urgent infrastructure changes. The boundary rests on **purpose, authority, and change controls**, not team names.
 
-## 3. Phạm vi sự cố và phạm vi thiết kế
+## 3. Incident Scope vs. Design Scope
 
-### 3.1. Việc thuộc phạm vi incident
+### 3.1. Work Inside Incident Scope
 
-- Xác định endpoint/service nào lỗi và nhóm người dùng nào bị ảnh hưởng.
-- Xác minh một deployment, route, certificate hoặc node pool vừa thay đổi.
-- Dừng rollout đang mở rộng lỗi.
-- Chuyển traffic theo cơ chế đã được thiết kế và phê duyệt.
-- Scale một workload trong giới hạn đã biết.
-- Tắt một tính năng bằng feature flag có owner.
-- Khôi phục một instance hoặc failover theo runbook đã kiểm chứng.
-- Tạm thời chuyển service sang read-only hoặc degraded mode theo policy.
-- Khôi phục credential/certificate qua quy trình khẩn cấp đã duyệt.
-- Xác minh business transaction và data integrity sau mitigation.
+- Identifying which endpoints/services fail and which user cohorts are impacted.
+- Checking a recently altered deployment, route, certificate, or node pool.
+- Halting a rollout that is widening errors.
+- Shifting traffic using pre-designed, approved mechanisms.
+- Scaling a workload within known limits.
+- Disabling a feature via an owned feature flag.
+- Restoring an instance or failing over per a tested runbook.
+- Temporarily switching a service to read-only or degraded mode per policy.
+- Rotating credentials/certificates via approved emergency workflows.
+- Verifying business transactions and data integrity post-mitigation.
 
-### 3.2. Việc thường thuộc phạm vi design/engineering follow-up
+### 3.2. Work Usually Inside Design/Engineering Follow-Up Scope
 
-- Thiết kế lại network segmentation hoặc routing model.
-- Thay đổi database engine, sharding strategy hoặc consistency model.
-- Chuyển từ single-region sang multi-region architecture.
-- Thay service mesh, ingress platform hoặc global traffic manager.
-- Tái cấu trúc toàn bộ CI/CD, observability hoặc identity platform.
-- Thay đổi security trust model hoặc key hierarchy.
-- Thiết kế lại capacity strategy, tenancy model hoặc service boundaries.
-- Refactor hàng loạt service để giảm coupling.
-- Thay đổi chuẩn platform hoặc cách quản lý infrastructure as code.
+- Redesigning network segmentation or routing models.
+- Changing database engines, sharding strategies, or consistency models.
+- Migrating from single-region to multi-region architecture.
+- Swapping service meshes, ingress platforms, or global traffic managers.
+- Re-architecting CI/CD, observability, or identity platforms.
+- Altering security trust models or key hierarchies.
+- Redesigning capacity strategies, tenancy models, or service boundaries.
+- Refactoring fleets of services to reduce coupling.
+- Updating platform standards or IaC management practices.
 
-### 3.3. Việc có thể nằm ở cả hai phạm vi
+### 3.3. Work That Can Sit in Either Scope
 
-Một thay đổi như điều chỉnh load balancer, database failover hoặc route có thể là mitigation nếu nó dùng cơ chế đã được thiết kế và nằm trong quyền vận hành. Cùng thay đổi đó có thể trở thành design work nếu cần thay topology, semantics, trust boundary hoặc contract dài hạn.
+Adjusting a load balancer, database failover, or route can be a mitigation when using an already-designed mechanism within operational authority. That same change becomes design work if it alters long-term topology, semantics, trust boundaries, or contracts.
 
-Hãy hỏi:
+Ask:
 
-1. Mục tiêu là giảm tác động hiện tại hay thay đổi cấu trúc lâu dài?
-2. Cơ chế này đã tồn tại trong runbook/standard và đã được kiểm chứng chưa?
-3. Người thực hiện có quyền vận hành thay đổi này không?
-4. Có thể giới hạn phạm vi và đảo ngược an toàn không?
-5. Có ảnh hưởng dữ liệu, security boundary, tenant khác hoặc failure domain khác không?
-6. Nếu không làm ngay, user impact hoặc recovery risk tăng thế nào?
+1. Is the goal reducing immediate impact or changing long-term structure?
+2. Does this mechanism already exist in tested runbooks/standards?
+3. Does the executor hold operational authority for this change?
+4. Can blast radius be bounded and safely reversed?
+5. Does it impact data, security boundaries, other tenants, or other failure domains?
+6. Without acting now, how will user impact or recovery risk escalate?
 
-## 4. Vòng đời incident và vòng đời design
+## 4. Incident Lifecycle vs. Design Lifecycle
 
 ~~~mermaid
 flowchart TD
@@ -143,662 +143,662 @@ flowchart TD
     L --> M["Validation and operational readiness"]
 ~~~
 
-Incident lifecycle có thể mở action sang design lifecycle. Không cần chờ design hoàn tất mới đóng incident nếu dịch vụ đã phục hồi và các rủi ro còn lại có owner/mitigation rõ. Ngược lại, đóng incident không đồng nghĩa design debt đã được giải quyết.
+The incident lifecycle hands actions off to the design lifecycle. You do not keep an incident open until design finishes if the service has recovered and remaining risks have clear owners/mitigations. Conversely, closing an incident never means design debt is solved.
 
-### 4.1. Hai đồng hồ khác nhau
+### 4.1. Two Different Clocks
 
-- **Incident clock:** bắt đầu khi có tác động hoặc tín hiệu cần xử lý; đo thời gian phát hiện, ACK, mitigation, recovery và communication.
-- **Engineering/design clock:** bắt đầu khi có vấn đề cần phân tích và thay đổi bền vững; đo thời gian discovery, review, implementation, rollout và verification.
+- **Incident clock:** starts upon impact or actionable signals; tracks detection, ACK, mitigation, recovery, and communications.
+- **Engineering/design clock:** starts when a problem needs deep analysis and durable changes; tracks discovery, reviews, implementation, rollout, and verification.
 
-Không kéo dài incident mở chỉ để chờ một design proposal nhiều tuần. Cũng không đóng action remediation chỉ vì incident ticket đã đóng.
+Never hold an incident open for weeks awaiting a design proposal. Equally, never close remediation actions simply because the incident ticket closed.
 
-## 5. Ai chịu trách nhiệm điều gì?
+## 5. Who Owns What?
 
 ### 5.1. Incident Commander
 
-IC:
+The IC:
 
-- Xác định severity theo impact và policy.
-- Kích hoạt vai trò, phân công owner và giữ nhịp cập nhật.
-- Xác định quyết định nào cần authority.
-- Quản lý decision log, risks, dependencies và stop conditions.
-- Đảm bảo technical investigation có time-box và câu hỏi rõ.
-- Điều phối mitigation/recovery, không tự giả định chuyên môn.
-- Chuyển design questions sang đúng owner/forum.
-- Xác nhận recovery evidence và tổ chức handover.
+- Sets severity based on impact and policy.
+- Activates roles, assigns owners, and keeps update cadence.
+- Identifies which decisions need higher authority.
+- Manages decision logs, risks, dependencies, and stop conditions.
+- Keeps technical investigations time-boxed with clear questions.
+- Coordinates mitigations/recovery without impersonating domain specialists.
+- Moves design questions to proper owners/forums.
+- Confirms recovery evidence and organizes handovers.
 
-IC không cần là architect giỏi nhất của hệ thống. IC cần làm rõ ai có chuyên môn, ai có quyền quyết định và bằng chứng nào đủ để tiếp tục.
+The IC does not need to be the system's top architect. The IC clarifies who holds expertise, who holds authority, and what evidence suffices to proceed.
 
-### 5.2. Service owner
+### 5.2. Service Owner
 
-Service owner:
+The Service owner:
 
-- Mô tả business journey và tác động.
-- Định nghĩa degraded mode và recovery acceptance.
-- Xác nhận ứng dụng, data contract và dependency behavior.
-- Chấp nhận rủi ro nghiệp vụ trong phạm vi quyền hạn.
-- Chịu trách nhiệm theo dõi action cải thiện service.
+- Describes business journeys and user impact.
+- Defines degraded modes and recovery acceptance criteria.
+- Confirms app, data-contract, and dependency behavior.
+- Accepts business risks within authority limits.
+- Tracks service improvement actions post-incident.
 
 ### 5.3. Infrastructure/Platform SME
 
-SME:
+The SME:
 
-- Giải thích hành vi hiện tại và failure domain liên quan.
-- Thu thập bằng chứng kỹ thuật có thể kiểm chứng.
-- Đưa ra lựa chọn mitigation đã biết, rủi ro và điều kiện.
-- Nêu giới hạn của telemetry và điều chưa biết.
-- Xác định thay đổi nào nằm trong runbook và thay đổi nào cần design/change review.
-- Chuyển đề xuất lâu dài tới owner/design authority.
+- Explains current behavior and relevant failure domains.
+- Collects verifiable technical evidence.
+- Presents known mitigation options, risks, and preconditions.
+- States telemetry limits and unknowns.
+- Separates runbook changes from changes requiring design/change review.
+- Hands long-term proposals to owners/design authorities.
 
-SME không nên tự mở rộng phạm vi thay đổi chỉ vì đang có quyền truy cập production.
+An SME must never unilaterally broaden change scope solely because they hold production access.
 
-### 5.4. Technical lead
+### 5.4. Technical Lead
 
-Technical lead điều phối điều tra kỹ thuật của incident hoặc một workstream. Vai trò này có thể là platform, application, database hoặc network lead. Technical lead chịu trách nhiệm tổng hợp giả thuyết, bằng chứng và lựa chọn kỹ thuật; IC chịu trách nhiệm điều phối incident tổng thể.
+The Technical lead coordinates technical investigation for the incident or a workstream—often a platform, app, database, or network lead. They synthesize hypotheses, evidence, and technical options; the IC coordinates overall incident execution.
 
-### 5.5. Design authority / architect
+### 5.5. Design Authority / Architect
 
 Design authority:
 
-- Xem xét các thay đổi ảnh hưởng kiến trúc hoặc standard.
-- Đánh giá alternatives, trade-offs, compatibility và lifecycle.
-- Phê duyệt design decision theo governance.
-- Xác định migration/rollout plan và operational ownership.
+- Reviews changes affecting architecture or platform standards.
+- Evaluates alternatives, trade-offs, compatibility, and lifecycles.
+- Approves design decisions per governance.
+- Defines migration/rollout plans and operational ownership.
 
-Architect có thể tư vấn trong incident nhưng không phải lúc nào cũng cần tham gia bridge liên tục. Có thể tham gia một checkpoint có câu hỏi và deliverable cụ thể.
+Architects may advise during incidents without sitting continuously on the bridge—joining focused checkpoints with explicit questions and deliverables.
 
-### 5.6. Change authority và operator
+### 5.6. Change Authority and Operator
 
-- Change authority phê duyệt thay đổi theo policy.
-- Operator thực hiện thay đổi đã được duyệt.
-- Observer/reviewer xác nhận đúng scope, context và kết quả.
-- Scribe ghi action, approval, command/change ID và evidence.
+- Change authority approves changes per policy.
+- Operator executes approved changes.
+- Observer/reviewer confirms right scope, context, and outcome.
+- Scribe logs actions, approvals, command/change IDs, and evidence.
 
-Không đồng nhất người đề xuất, phê duyệt, thực hiện và xác minh nếu policy yêu cầu tách biệt.
+Never merge requester, approver, executor, and verifier when policy mandates separation.
 
-## 6. Severity dựa trên tác động, không dựa vào độ phức tạp kỹ thuật
+## 6. Severity Rests on Impact, Not Technical Complexity
 
-Một vấn đề hạ tầng rất phức tạp có thể chưa gây customer impact. Một lỗi đơn giản ở DNS, certificate hoặc config có thể gây outage diện rộng.
+A deeply complex infrastructure glitch may cause zero customer impact. A simple typo in DNS, certificates, or config can trigger a massive outage.
 
-Đánh giá severity dựa trên:
+Base severity on:
 
-- Số lượng user/tenant/region và business capability bị ảnh hưởng.
-- Mức độ mất chức năng, dữ liệu hoặc security.
-- Tốc độ lan rộng và khả năng tăng blast radius.
-- Thời gian khôi phục ước tính và mức độ bất định.
-- RTO/SLO/error budget và nghĩa vụ compliance.
-- Khả năng phát hiện, rollback, failover và phục hồi.
-- Rủi ro nếu không có người có thẩm quyền xử lý.
+- Affected users/tenants/regions and business capabilities.
+- Degree of lost functionality, data, or security.
+- Spread rate and blast-radius growth potential.
+- Estimated recovery time and uncertainty.
+- RTO/SLO/error budgets and compliance obligations.
+- Ability to detect, roll back, fail over, and recover.
+- Risk if authorized owners are unavailable.
 
-Không nâng severity chỉ vì cần một architect cấp cao. Không hạ severity chỉ vì root cause có vẻ là một dòng config.
+Never inflate severity just because a senior architect was paged. Never downgrade severity just because the root cause looks like a one-line config typo.
 
-## 7. Cách đặt câu hỏi cho Infrastructure SME
+## 7. How to Question Infrastructure SMEs
 
-IC nên yêu cầu đầu ra có thể quyết định, không yêu cầu một bài giảng kiến trúc giữa incident.
+The IC should ask for decision-ready outputs, not an architecture lecture mid-outage.
 
-### 7.1. Câu hỏi tốt
+### 7.1. Good Questions
 
-- Thành phần nào đang lỗi và bằng chứng trực tiếp là gì?
-- Phạm vi ảnh hưởng: service, region, AZ, tenant hay node nào?
-- Điều gì đã thay đổi gần thời điểm bắt đầu?
-- Có thể dừng rollout hoặc quay về trạng thái trước bằng cơ chế đã kiểm chứng không?
-- Mitigation nhanh nhất trong phạm vi runbook là gì?
-- Blast radius, side effect và stop condition của phương án đó?
-- Thay đổi này có reversible không, và rollback cụ thể thế nào?
-- Có nguy cơ data loss, split-brain, security exposure hoặc impact tenant khác không?
-- Cần ai phê duyệt trước khi thực hiện?
-- Điều gì còn unknown và phép thử tiếp theo mất bao lâu?
+- Which component is failing and what is the direct evidence?
+- What is the blast radius: which services, regions, AZs, tenants, or nodes?
+- What changed near the onset?
+- Can we halt a rollout or revert via a verified mechanism?
+- What is the fastest mitigation inside existing runbooks?
+- What are its blast radius, side effects, and stop conditions?
+- Is this change reversible, and what is the exact rollback?
+- Are there data-loss, split-brain, security, or cross-tenant risks?
+- Whose approval is required before executing?
+- What stays unknown, and how long will the next test take?
 
-### 7.2. Câu hỏi không giúp ra quyết định ngay
+### 7.2. Questions That Delay Immediate Decisions
 
-- “Chúng ta nên viết lại platform như thế nào?”
-- “Tại sao từ đầu lại chọn công nghệ này?”
-- “Có nên chuyển toàn bộ sang một cloud khác?”
-- “Hãy giải thích toàn bộ network architecture.”
-- “Thiết kế nào là hoàn hảo cho năm năm tới?”
+- "How should we rewrite our platform?"
+- "Why did we pick this tech in the first place?"
+- "Should we migrate everything to another cloud?"
+- "Walk us through the entire network architecture."
+- "What is the ideal design for the next five years?"
 
-Các câu hỏi này có thể hợp lý trong design review hoặc postmortem follow-up, nhưng thường không giúp giảm tác động trong vài phút tiếp theo.
+These belong in design reviews or postmortem follow-ups, not while mitigating active outages.
 
-### 7.3. Mẫu yêu cầu SME
+### 7.3. Sample SME Request
 
 > **Workstream:** Network/Platform  
-> **Impact:** 35% request ở Region A timeout; Region B hiện chưa có traffic.  
-> **Question:** Có thể chuyển 10% traffic sang B bằng global LB policy hiện hữu không?  
-> **Evidence needed:** Target health, egress path, certificate, dependency reachability và capacity.  
-> **Risk requested:** Asymmetric routing, downstream rate limit, connection drain.  
-> **Decision owner:** IC + change authority; service owner xác nhận business gate.  
-> **Time-box:** Báo trạng thái và unknowns trong 10 phút.  
-> **Output:** READY / NOT READY / UNKNOWN, evidence, owner và next test.
+> **Impact:** 35% of requests in Region A time out; Region B currently takes zero traffic.  
+> **Question:** Can we shift 10% traffic to B using the existing global LB policy?  
+> **Evidence needed:** Target health, egress paths, certificates, dependency reachability, and capacity.  
+> **Risks to evaluate:** Asymmetric routing, downstream rate limits, connection draining.  
+> **Decision owner:** IC + change authority; service owner confirms business gate.  
+> **Time-box:** Report status and unknowns within 10 minutes.  
+> **Output:** READY / NOT READY / UNKNOWN, evidence, owner, and next test.
 
-## 8. Triage không phải design discovery
+## 8. Triage Is Not Design Discovery
 
-Triage tìm hiểu đủ để xác định tác động, giả thuyết và hành động kế tiếp. Nó không yêu cầu hoàn thành sơ đồ kiến trúc hoặc đánh giá mọi lựa chọn công nghệ.
+Triage gathers just enough evidence to confirm impact, hypotheses, and next steps. It does not require finishing full architecture diagrams or evaluating every technology alternative.
 
-### 8.1. Trình tự triage
+### 8.1. Triage Sequence
 
-1. Xác nhận user impact bằng SLI/synthetic/client evidence.
-2. Xác định service, region, tenant và dependency có liên quan.
-3. Kiểm tra timeline, deployment và change gần đây.
-4. Xác định data/security risk.
-5. Tạo một số giả thuyết phân biệt được.
-6. Chọn phép thử an toàn và time-box.
-7. Xác định mitigation có thể thực hiện theo authority.
-8. Ghi unknowns và escalations.
+1. Verify user impact via SLIs/synthetics/client evidence.
+2. Identify involved services, regions, tenants, and dependencies.
+3. Inspect timelines, deployments, and recent changes.
+4. Assess data/security risks.
+5. Formulate falsifiable hypotheses.
+6. Run safe, time-boxed tests.
+7. Identify mitigations executable under current authority.
+8. Log unknowns and escalations.
 
-### 8.2. Mẫu giả thuyết
+### 8.2. Hypothesis Table
 
-| Giả thuyết | Evidence ủng hộ | Evidence phản bác | Phép thử tiếp | Owner |
+| Hypothesis | Supporting Evidence | Disproving Evidence | Next Test | Owner |
 | --- | --- | --- | --- | --- |
-| Deployment mới gây 5xx | Error tăng ngay sau rollout | Một region chưa nhận release cũng lỗi | So revision/traffic cohort | App |
-| Load balancer target unhealthy | Target health giảm | Backend direct probe cũng fail | Kiểm tra network path và app | Network |
-| Database connection saturation | Pool wait và DB connections tăng | DB query latency bình thường | So pool, retries, downstream | Data |
-| Shared identity provider lỗi | Token refresh fail nhiều service | Workload có cached token vẫn tốt | Kiểm tra IdP từ vantage độc lập | Identity |
-| Telemetry stale | Dashboard không cập nhật | External synthetic cũng lỗi | So nguồn độc lập | Observability |
+| New deploy causes 5xx | Errors rose right after rollout | A region without the release also fails | Compare revisions/traffic cohorts | App |
+| LB targets unhealthy | Target health dropped | Direct backend probe also fails | Inspect network paths and app | Network |
+| DB connection saturation | Pool waits and DB connections climbed | DB query latency stays normal | Compare pools, retries, downstream | Data |
+| Shared identity provider down | Token refreshes fail across services | Workloads with cached tokens stay fine | Probe IdP from independent vantage | Identity |
+| Telemetry stale | Dashboards stopped updating | External synthetics also fail | Check independent sources | Observability |
 
-Không đưa giả thuyết thành root cause trước khi có bằng chứng đủ mạnh.
+Never promote a hypothesis to root cause without strong verifying evidence.
 
-## 9. Phân biệt containment, mitigation, workaround và remediation
+## 9. Separating Containment, Mitigation, Workaround, and Remediation
 
-| Hoạt động | Mục tiêu | Ví dụ | Có phải giải pháp lâu dài? |
+| Activity | Goal | Examples | Long-Term Solution? |
 | --- | --- | --- | --- |
-| **Containment** | Ngăn tình hình xấu thêm | Dừng rollout, cô lập runner, chặn traffic lỗi | Không nhất thiết |
-| **Mitigation** | Giảm tác động hiện tại | Shift traffic, scale theo runbook, disable feature | Không nhất thiết |
-| **Workaround** | Duy trì chức năng tạm thời | Read-only mode, dùng endpoint dự phòng | Thường không |
-| **Recovery** | Đạt tiêu chí dịch vụ trở lại | Transaction thành công, error rate ổn định | Có thể |
-| **Permanent remediation** | Loại bỏ nguyên nhân hoặc giảm xác suất tái diễn | Sửa retry policy, thay design, bổ sung redundancy | Thường có |
-| **Architecture improvement** | Cải thiện cấu trúc dài hạn | Tách failure domain, đổi topology | Có |
+| **Containment** | Prevent situation worsening | Halt rollout, isolate runner, block bad traffic | Not necessarily |
+| **Mitigation** | Reduce current impact | Shift traffic, scale per runbook, toggle feature off | Not necessarily |
+| **Workaround** | Maintain partial functionality | Read-only mode, backup endpoint | Usually not |
+| **Recovery** | Service meets recovery criteria | Transactions succeed, error rate steady | Can be |
+| **Permanent remediation** | Remove cause or cut recurrence | Fix retry policy, alter design, add redundancy | Usually yes |
+| **Architecture improvement** | Strengthen long-term structure | Isolate failure domains, redesign topology | Yes |
 
-Một mitigation tốt có thể không phải thiết kế tốt về lâu dài. Điều quan trọng là hiểu rõ tính tạm thời, rủi ro, owner và điều kiện gỡ bỏ.
+A strong mitigation may still be poor long-term design. Track its temporary nature, risks, owner, and removal criteria explicitly.
 
-## 10. Đánh giá thay đổi theo mức độ rủi ro
+## 10. Evaluating Changes by Risk Level
 
-### 10.1. Các chiều đánh giá
+### 10.1. Evaluation Dimensions
 
-- **Urgency:** nếu không làm ngay, impact có tiếp tục tăng không?
-- **Scope:** ảnh hưởng một instance, service, tenant, region hay shared platform?
-- **Reversibility:** có thể quay lại trạng thái trước một cách đáng tin?
-- **Blast radius:** có thể làm hỏng các service không liên quan?
-- **Data integrity:** có thể mất, nhân đôi hoặc làm sai dữ liệu?
-- **Security:** có mở quyền, giảm isolation hoặc lộ secret?
-- **Observability:** có đủ telemetry để biết thay đổi có hiệu quả?
-- **Authority:** ai có quyền chấp thuận?
-- **Operational readiness:** operator có runbook, access và kỹ năng phù hợp?
+- **Urgency:** without acting now, does impact keep growing?
+- **Scope:** affects one instance, service, tenant, region, or shared platform?
+- **Reversibility:** can we reliably return to the prior state?
+- **Blast radius:** can it break unrelated services?
+- **Data integrity:** risk of data loss, duplication, or corruption?
+- **Security:** widens permissions, weakens isolation, or leaks secrets?
+- **Observability:** do metrics suffice to verify whether it worked?
+- **Authority:** who holds approval rights?
+- **Operational readiness:** do operators have runbooks, access, and skills?
 
-### 10.2. Phân nhóm quyết định
+### 10.2. Decision Categories
 
-| Nhóm | Ví dụ | Kiểm soát |
+| Category | Examples | Controls |
 | --- | --- | --- |
-| Routine operational action | Retry một job idempotent theo runbook | Owner, scope, evidence |
-| Reversible mitigation | Dừng rollout, chuyển traffic theo policy | IC/change authority, canary, rollback |
-| Emergency change | Thay config/route/scale ngoài lịch | Emergency approval, operator, observer, audit |
-| Architecture-affecting change | Đổi topology, trust boundary, database semantics | Design authority, risk review, migration plan |
-| Security-sensitive action | Revoke credential, thay key, cô lập workload | Security authority và evidence preservation |
+| Routine operational action | Retry idempotent job per runbook | Owner, scope, evidence |
+| Reversible mitigation | Pause rollout, shift traffic per policy | IC/change authority, canary, rollback |
+| Emergency change | Out-of-band config/route/scale change | Emergency approval, operator, observer, audit |
+| Architecture-affecting change | Change topology, trust boundaries, DB semantics | Design authority, risk review, migration plan |
+| Security-sensitive action | Revoke credentials, rotate keys, isolate workloads | Security authority and evidence preservation |
 
-Tên nhóm có thể khác theo tổ chức; dùng policy nội bộ làm chuẩn.
+Category names vary by organization; follow internal policy as the standard.
 
-## 11. Khi nào một mitigation vượt thành thiết kế hạ tầng?
+## 11. When Does a Mitigation Cross Into Infrastructure Design?
 
-Một thay đổi cần được xem là design work hoặc escalated design decision nếu nó:
+Treat an action as design work or escalate to design authority if it:
 
-- Thay đổi topology hoặc failure domain.
-- Thay đổi network/security segmentation hoặc trust boundary.
-- Thay đổi data consistency, replication hoặc writer semantics.
-- Thay đổi public API, service contract hoặc dependency ownership.
-- Thay đổi capacity strategy hoặc multi-region operating model.
-- Thay đổi shared platform ảnh hưởng nhiều team.
-- Tạo credential, exception hoặc access path lâu dài.
-- Không có rollback rõ hoặc tạo state không được quản lý.
-- Cần thay đổi standard, compliance control hoặc architecture decision record.
+- Alters topology or failure domains.
+- Alters network/security segmentation or trust boundaries.
+- Alters data consistency, replication, or writer semantics.
+- Alters public APIs, service contracts, or dependency ownership.
+- Alters capacity strategies or multi-region operating models.
+- Alters shared platforms impacting multiple teams.
+- Creates long-lived credentials, exceptions, or access paths.
+- Lacks clear rollback or introduces unmanaged state.
+- Requires amending standards, compliance controls, or architecture decision records.
 
-### 11.1. Ví dụ
+### 11.1. Examples
 
-| Ý định trong incident | Có thể là mitigation | Cần design review khi |
+| Intent During Incident | Valid Mitigation When | Requires Design Review When |
 | --- | --- | --- |
-| Chuyển traffic sang region B | Dùng failover policy đã diễn tập | Thay global topology hoặc data ownership |
-| Scale worker | Tăng replica trong quota/runbook | Đổi sizing/capacity model dài hạn |
-| Chặn một route lỗi | Dùng rule đã có và có expiry | Thiết kế lại segmentation/routing |
-| Tăng timeout tạm thời | Thay theo guardrail và thời hạn | Đổi timeout contract xuyên nhiều service |
-| Chuyển DB writer | Theo database DR runbook | Thay replication/consistency topology |
-| Rotate secret | Theo credential rotation playbook | Thay identity/trust architecture |
-| Tắt feature | Feature flag có owner | Loại bỏ hoặc thiết kế lại feature/service |
-| Thêm node pool tạm | Dùng template/standard đã duyệt | Thay cluster topology hoặc platform standard |
+| Shift traffic to Region B | Using rehearsed failover policy | Changing global topology or data ownership |
+| Scale workers | Raising replicas within quotas/runbooks | Changing long-term sizing/capacity models |
+| Block a failing route | Using existing rules with expiration | Redesigning segmentation/routing |
+| Temporarily raise timeout | Changing within guardrails and time limit | Altering timeout contracts across services |
+| Switch DB writer | Following database DR runbook | Changing replication/consistency topology |
+| Rotate secrets | Following credential rotation playbook | Changing identity/trust architecture |
+| Disable feature | Feature flag with owner | Removing or redesigning the feature/service |
+| Add temporary node pool | Using approved templates/standards | Changing cluster topology or platform standards |
 
-## 12. Emergency change không phải quyền thiết kế tùy ý
+## 12. Emergency Change Is Not Carte Blanche to Redesign
 
-Incident có thể cần thay đổi production khẩn cấp. Emergency change cần:
+Incidents may require urgent production changes. Emergency changes require:
 
-- Business/technical rationale và evidence.
-- Authority/approver theo policy.
-- Người thực hiện được chỉ định.
-- Observer/reviewer nếu khả thi.
-- Scope nhỏ nhất đủ giảm impact.
-- Baseline và success criteria.
-- Stop condition.
-- Rollback hoặc forward-recovery plan.
-- Audit record và post-change validation.
-- Expiry/review nếu thay đổi tạm thời.
+- Business/technical rationale and evidence.
+- Authority/approvers per policy.
+- Designated executor.
+- Observer/reviewer when feasible.
+- Narrowest scope sufficient to reduce impact.
+- Baseline and success criteria.
+- Stop conditions.
+- Rollback or forward-recovery plan.
+- Audit record and post-change validation.
+- Expiration/review date if temporary.
 
-Không sử dụng emergency change để né design review cho một thay đổi dài hạn có thể chờ sau incident.
+Never abuse emergency changes to dodge design review on long-term structural changes that can wait until after the incident.
 
-### 12.1. Temporary exception
+### 12.1. Temporary Exceptions
 
-Nếu cần tạm thời nới một giới hạn:
+If a limit must be temporarily relaxed:
 
-- Ghi control nào được nới và vì sao.
-- Xác định scope, principal, service và thời hạn.
-- Chỉ định owner chịu trách nhiệm khôi phục policy.
-- Bật audit/monitoring bù.
-- Có approval của security/change authority.
-- Đặt expiry hoặc review time rõ.
-- Kiểm tra việc gỡ exception sau recovery.
+- Record which control is relaxed and why.
+- Define scope, principals, services, and duration.
+- Assign an owner accountable for restoring policy.
+- Enable compensating auditing/monitoring.
+- Secure security/change authority approval.
+- Set explicit expiration or review timestamps.
+- Verify exception removal post-recovery.
 
-## 13. Deployment freeze và change freeze
+## 13. Deployment Freezes and Change Freezes
 
-Freeze có thể cần khi:
+Freezes make sense when:
 
-- Production đang ổn định nhưng khả năng đánh giá deployment không đáng tin.
-- Một rollout có thể đang gây lỗi.
-- Hệ thống approval/audit không khả dụng.
-- Có nghi ngờ artifact/runner/credential compromise.
-- Nhiều thay đổi đồng thời làm khó xác định nguyên nhân.
+- Production is stable yet deployment verification tools are untrustworthy.
+- An active rollout may be causing failures.
+- Approval/audit tooling is down.
+- Artifact/runner/credential compromise is suspected.
+- Concurrent changes obscure root cause.
 
-Freeze phải có scope, owner, thời điểm review, loại change được phép và điều kiện gỡ. Freeze không ngăn mitigation hoặc security response đã được authority phê duyệt.
+Freezes need scope, owner, review timestamp, permitted change types, and lift conditions. Freezes never block authority-approved mitigations or security responses.
 
-## 14. Time-box investigation và design discussion
+## 14. Time-Boxing Investigations and Design Discussions
 
-Trong incident, mọi investigation cần một câu hỏi, owner và mốc báo cáo. Nếu sau time-box chưa có câu trả lời, báo UNKNOWN và chọn bước tiếp theo.
+During incidents, every investigation needs one question, one owner, and a reporting checkpoint. If unanswered when the time-box expires, report `UNKNOWN` and choose the next step.
 
-### 14.1. Mẫu time-box
+### 14.1. Sample Time-Boxes
 
-| Work item | Câu hỏi | Time-box gợi ý | Kết quả |
+| Work Item | Question | Suggested Time-Box | Output |
 | --- | --- | --- | --- |
-| Network path | Target có thể nhận traffic không? | 10 phút | READY/NOT READY + evidence |
-| Database | Writer nào đang authoritative? | Theo độ phức tạp, checkpoint rõ | Writer/recovery point/unknown |
-| Deployment | Release nào đang chạy? | 5–10 phút | SHA/digest/runtime state |
-| Capacity | Target chịu được canary không? | 10 phút | Headroom và stop threshold |
-| Design concern | Có cần thay topology ngay? | Một checkpoint ngắn | Urgent risk hay follow-up |
+| Network path | Can targets accept traffic? | 10 minutes | READY/NOT READY + evidence |
+| Database | Which writer is authoritative? | Per complexity, explicit checkpoint | Writer/recovery point/unknown |
+| Deployment | Which release is live? | 5–10 minutes | SHA/digest/runtime state |
+| Capacity | Can target carry canary load? | 10 minutes | Headroom and stop threshold |
+| Design concern | Must topology change right now? | One short checkpoint | Urgent risk vs follow-up |
 
-Không ép mọi vấn đề có cùng time-box. Data integrity và security có thể cần nhiều bằng chứng hơn một health check.
+Never force uniform time-boxes across all problems. Data integrity and security often demand deeper proof than a health probe.
 
-### 14.2. Parking lot cho design questions
+### 14.2. Parking Lot for Design Questions
 
-Đặt một mục riêng trong decision log:
+Maintain a dedicated section in the decision log:
 
-- Câu hỏi thiết kế.
-- Incident impact liên quan.
-- Bằng chứng hiện có.
-- Rủi ro nếu chưa giải quyết.
+- Design question.
+- Related incident impact.
+- Current evidence.
+- Risk if left unresolved.
 - Design owner.
-- Forum/review cần tham gia.
-- Deadline hoặc trigger.
-- Tạm thời mitigation và expiry.
+- Required review forum.
+- Deadline or trigger.
+- Interim mitigation and expiration.
 
-Điều này giúp cuộc họp không lặp lại cùng tranh luận nhưng vẫn giữ được vấn đề.
+This keeps bridges free of circular debates while ensuring issues are never dropped.
 
-## 15. Khi nào phải gọi Infrastructure/Architecture SME?
+## 15. When Must Infrastructure/Architecture SMEs Be Engaged?
 
-Gọi SME khi:
+Engage SMEs when:
 
-- Phạm vi ảnh hưởng vượt một service hoặc có shared platform.
-- Có nguy cơ data loss, split-brain hoặc consistency failure.
-- Mitigation cần network, routing, storage, database hoặc identity change.
-- Cần hiểu failure domain hoặc shared dependency.
-- Production state không rõ sau deployment/provider operation.
-- Có security boundary hoặc privilege change.
-- Không có runbook/mitigation đã kiểm chứng.
-- Một thay đổi có blast radius lớn hoặc khó đảo ngược.
-- Root cause nằm ngoài năng lực/authority của responder hiện tại.
+- Impact spans beyond one service or hits shared platforms.
+- Risks involve data loss, split-brain, or consistency failures.
+- Mitigation needs network, routing, storage, database, or identity edits.
+- Failure domains or shared dependencies must be mapped.
+- Production state is unclear post-deployment or provider action.
+- Security boundaries or privilege changes are involved.
+- No tested runbook/mitigation exists.
+- Changes carry large blast radius or poor reversibility.
+- Root cause sits beyond current responders' capability or authority.
 
-Không cần gọi architect cho mọi lỗi đơn giản. Nhưng nếu có câu hỏi design ảnh hưởng safety, escalate sớm tới owner phù hợp.
+You do not need an architect for routine errors. Yet whenever design questions affect safety, escalate early to the right owner.
 
-## 16. Khi nào nên chuyển design work ra khỏi incident bridge?
+## 16. When Should Design Work Move Off the Incident Bridge?
 
-Chuyển sang design follow-up khi:
+Move to design follow-up when:
 
-- Dịch vụ đã mitigated/recovered và impact không còn tăng.
-- Câu hỏi liên quan topology hoặc standard dài hạn.
-- Không cần quyết định trong thời gian incident.
-- Cần phân tích alternatives, capacity model, threat model hoặc migration.
-- Cần nhiều team review và có thể lên lịch.
-- Thay đổi cần rollout qua nhiều release.
-- Không có bằng chứng rằng làm ngay sẽ cải thiện recovery.
+- The service is mitigated/recovered and impact is no longer climbing.
+- Questions concern long-term topology or standards.
+- Decisions do not need to occur during the outage.
+- Analysis needs alternatives, capacity models, threat models, or migration plans.
+- Multiple teams must review on a scheduled cadence.
+- Implementation requires multi-release rollouts.
+- No evidence suggests acting immediately speeds recovery.
 
-Có thể giữ một SME ở bridge trong khi architect/engineer khác thực hiện design follow-up. Không để design discussion chiếm toàn bộ kênh điều phối.
+Keep one SME on the bridge while other architects/engineers pursue design follow-ups offline. Never let design debates monopolize the coordination channel.
 
-## 17. Service map cho incident và architecture diagram cho design
+## 17. Service Maps for Incidents vs. Architecture Diagrams for Design
 
-### 17.1. Service map vận hành
+### 17.1. Operational Service Map
 
-Một service map phục vụ incident nên trả lời nhanh:
+An incident-oriented service map answers quickly:
 
-- User journey nào bị ảnh hưởng?
-- Service nào phụ thuộc service nào?
-- Owner/on-call của từng dependency?
-- Endpoint, region và failure domain?
-- Có health check/synthetic nào?
-- Runbook và mitigation đã được phê duyệt?
-- Dữ liệu nào có thể mất hoặc không nhất quán?
+- Which user journeys are impacted?
+- Which services depend on which?
+- Who is the owner/on-call for each dependency?
+- What are endpoints, regions, and failure domains?
+- Which health checks/synthetics exist?
+- Which runbooks and mitigations are approved?
+- Which data risks loss or inconsistency?
 
-Không cần thể hiện mọi subnet, route table, instance type hoặc low-level protocol để IC xác định owner.
+It does not need every subnet, route table, instance type, or low-level protocol just for the IC to find owners.
 
-### 17.2. Architecture diagram
+### 17.2. Architecture Diagram
 
-Architecture diagram phục vụ thiết kế có thể cần:
+A design-oriented architecture diagram needs:
 
-- Network boundaries, trust zones và routing.
-- Data flow, consistency và replication.
-- Capacity, scaling và failure domains.
-- Control plane/data plane và control ownership.
-- Security controls, keys, identity và threat boundaries.
-- Interfaces, protocols và deployment topology.
+- Network boundaries, trust zones, and routing.
+- Data flows, consistency, and replication.
+- Capacity, scaling, and failure domains.
+- Control planes/data planes and control ownership.
+- Security controls, keys, identities, and threat boundaries.
+- Interfaces, protocols, and deployment topology.
 
-Hai loại tài liệu bổ sung nhau. Service map giúp điều phối incident; architecture diagram giúp SME phân tích sâu. Cả hai phải có owner và ngày cập nhật.
+Both documents complement each other. Service maps speed incident coordination; architecture diagrams support deep SME analysis. Both need owners and last-updated dates.
 
-## 18. Evidence trước opinion
+## 18. Evidence Before Opinion
 
-Khi một chuyên gia nói “network là nguyên nhân”, IC cần hỏi bằng chứng:
+When a specialist says "it's the network," the IC asks for evidence:
 
-- Request/flow nào thất bại?
-- Source/destination, port, region và thời điểm?
-- Có packet/flow log, route status hoặc synthetic evidence?
-- Phạm vi nào bị ảnh hưởng và phạm vi nào không?
-- Có thay đổi gần thời điểm incident?
-- Phép thử nào phân biệt network với application/identity?
-- Mức độ chắc chắn và giới hạn quan sát?
+- Which requests/flows fail?
+- Source/destination, port, region, and timestamps?
+- Any packet/flow logs, route statuses, or synthetic evidence?
+- Which scope fails and which succeeds?
+- Any changes near incident start?
+- Which test distinguishes networking from application/identity?
+- Confidence level and observation limits?
 
-Một ý kiến chuyên gia là input quan trọng, nhưng decision log cần evidence hoặc ghi rõ đây là giả thuyết.
+Expert intuition is valuable input, yet the decision log needs concrete evidence—or an explicit label marking it a hypothesis.
 
-### 18.1. Trạng thái evidence
+### 18.1. Evidence States
 
-- **Confirmed:** có phép đo trực tiếp hoặc nhiều nguồn độc lập nhất quán.
-- **Likely:** bằng chứng mạnh nhưng chưa loại trừ mọi giả thuyết.
-- **Possible:** phù hợp dữ kiện nhưng còn nhiều giải thích khác.
-- **Unknown:** không đủ dữ liệu hoặc telemetry không khả dụng.
-- **Disconfirmed:** phép thử đáng tin cậy phản bác giả thuyết trong phạm vi đã kiểm tra.
+- **Confirmed:** backed by direct measurements or aligned independent sources.
+- **Likely:** strong evidence, though not yet eliminating every alternative.
+- **Possible:** fits observed facts while multiple explanations remain.
+- **Unknown:** missing data or unavailable telemetry.
+- **Disconfirmed:** reliable tests refuted the hypothesis within tested scope.
 
-Không viết “root cause confirmed” khi mới thấy correlation.
+Never write "root cause confirmed" from mere correlation.
 
-## 19. Truyền thông: tác động trước, kiến trúc sau
+## 19. Communications: Impact First, Architecture Later
 
-Stakeholder thường cần biết:
+Stakeholders typically need to know:
 
-- Dịch vụ nào bị ảnh hưởng?
-- Ai bị ảnh hưởng và mức độ ra sao?
-- Đã làm gì để giảm tác động?
-- Dịch vụ đã phục hồi ở phạm vi nào?
-- Có rủi ro dữ liệu/security không?
-- Việc tiếp theo và mốc cập nhật là gì?
+- Which service is affected?
+- Who is impacted and how severely?
+- What was done to reduce impact?
+- To what extent has the service recovered?
+- Are there data/security risks?
+- What happens next and when is the next update?
 
-Không yêu cầu khách hàng hoặc lãnh đạo hiểu chi tiết BGP, quorum, CNI, service mesh hoặc IaC state. Nếu chi tiết kỹ thuật cần thiết, giải thích ý nghĩa đối với dịch vụ.
+Never expect customers or executives to parse BGP, quorum, CNI, service mesh, or IaC state details. If technical context is needed, translate it into service impact.
 
-### 19.1. Mẫu cập nhật
+### 19.1. Sample Update
 
-> **[INC-EXAMPLE-1010 | API production | 10:30 ICT]** Một phần request API tại Region A đang timeout. Các phép đo độc lập cho thấy lỗi tập trung ở đường kết nối tới một dependency nền tảng; nhóm Network và Platform đang xác minh phạm vi. Đội đã dừng rollout liên quan và chuyển một phần traffic theo cơ chế dự phòng đã được phê duyệt. Tỷ lệ lỗi đang giảm, nhưng chúng tôi chưa xác nhận toàn bộ giao dịch đã phục hồi. Cập nhật tiếp theo lúc 10:45 ICT.
+> **[INC-EXAMPLE-1010 | Production API | 10:30 ICT]** A subset of API requests in Region A is timing out. Independent measurements show errors concentrate on connectivity to a foundational dependency; Network and Platform teams are confirming scope. The team halted the related rollout and shifted partial traffic via an approved fallback mechanism. Error rates are dropping, though full transaction recovery is not yet confirmed. Next update at 10:45 ICT.
 
-Mẫu này mô tả impact, evidence, mitigation và trạng thái. Không đưa design proposal chưa được duyệt vào status update.
+This update covers impact, evidence, mitigation, and status. Never put unapproved design proposals into incident status updates.
 
-## 20. Handover giữ ranh giới và ownership
+## 20. Handovers Preserving Scope Boundaries and Ownership
 
-Khi chuyển ca, ghi rõ:
+At shift change, record:
 
-- IC hiện tại/tiếp theo và ACK.
-- Service impact và recovery state.
-- Mitigation đang hoạt động, expiry và owner.
-- Technical workstream owners và unknowns.
-- Change đang chạy, operator, approval và rollback.
-- Design questions đã chuyển, design owner và review forum.
-- Action nào thuộc incident follow-up, action nào thuộc engineering roadmap.
-- Stop conditions và next update.
-- Tài liệu/evidence cần read-back.
+- Outgoing/incoming IC and ACK.
+- Service impact and recovery state.
+- Active mitigations, expiration dates, and owners.
+- Technical workstream owners and unknowns.
+- Active changes, operators, approvals, and rollbacks.
+- Handed-off design questions, design owners, and review forums.
+- Which actions belong to incident follow-up vs engineering roadmap.
+- Stop conditions and next update time.
+- Documents/evidence requiring read-back.
 
-Người nhận ca không nên tự mở rộng một mitigation tạm thành permanent architecture change chỉ vì context cũ không được truyền đầy đủ.
+Incoming responders must never quietly turn a temporary mitigation into a permanent architecture choice merely due to incomplete context handover.
 
-## 21. Tiêu chí recovery và đóng incident
+## 21. Recovery Criteria and Incident Closure
 
-Đóng incident khi tiêu chí recovery theo service policy đạt, ví dụ:
+Close an incident when service-policy recovery criteria pass, such as:
 
-- Critical user journeys thành công.
-- Error rate/latency trở lại ngưỡng chấp nhận.
-- Data integrity, queue và transaction được xác minh.
-- Không còn rollout/operation nguy hiểm đang chạy không rõ trạng thái.
-- Security exposure được containment hoặc chuyển sang security incident owner.
-- Monitoring/paging đủ để quan sát.
-- Mitigation tạm có owner, expiry/review và exit plan.
-- Stakeholder đã được cập nhật và handover hoàn tất.
+- Critical user journeys succeed.
+- Error rates/latency return within accepted thresholds.
+- Data integrity, queues, and transactions are verified.
+- No risky rollouts/operations remain in unknown state.
+- Security exposures are contained or handed to a security incident owner.
+- Monitoring/paging suffice for ongoing visibility.
+- Temporary mitigations have owners, expiration/review dates, and exit plans.
+- Stakeholders updated and handover complete.
 
-Không bắt buộc architecture redesign hoàn tất mới đóng incident. Nhưng không được bỏ qua risk đang tồn: ghi action, owner, deadline và biện pháp kiểm soát cho tới khi design/remediation xong.
+Architecture redesigns do not need to finish before closing an incident. Yet lingering risks must never be dropped: log actions, owners, deadlines, and compensating controls until design/remediation finishes.
 
-### 21.1. Phân biệt trạng thái
+### 21.1. Distinguishing States
 
-- **Mitigated:** tác động giảm nhưng có thể còn degraded mode hoặc risk.
-- **Recovered:** dịch vụ và dữ liệu đạt recovery criteria.
-- **Closed:** incident response kết thúc, owner nhận các việc còn lại.
-- **Remediated:** corrective action đã triển khai và được xác minh.
-- **Design improved:** thay đổi kiến trúc dài hạn đã được phê duyệt, triển khai và kiểm chứng.
+- **Mitigated:** impact reduced yet degraded mode or residual risks may remain.
+- **Recovered:** services and data meet recovery criteria.
+- **Closed:** incident response finished; owners take remaining follow-up items.
+- **Remediated:** corrective actions implemented and verified.
+- **Design improved:** long-term architecture changes approved, deployed, and validated.
 
-## 22. Postmortem không đổ lỗi và phân loại action
+## 22. Blameless Postmortems and Action Classification
 
-Postmortem xem xét hệ thống, quyết định và bằng chứng có sẵn ở thời điểm incident. Phân loại action để tránh một danh sách dài toàn “thiết kế lại platform”.
+Postmortems examine systems, decisions, and evidence available at incident time. Classify actions so you do not end up with a laundry list of vague "redesign the platform" items.
 
-| Loại action | Ví dụ | Owner thường gặp |
+| Action Type | Examples | Typical Owners |
 | --- | --- | --- |
-| Detection | Alert theo user journey, giảm alert noise | SRE/Service |
-| Response process | Rõ IC trigger, escalation và handover | Incident Management |
-| Runbook | Thêm lệnh kiểm tra, stop condition, rollback | Service/Platform |
-| Operational control | Thêm canary, approval hoặc expiry cho exception | Change/Operations |
-| Reliability remediation | Sửa retry storm, leak hoặc capacity issue | Engineering |
-| Infrastructure design | Tách failure domain, thay topology | Infrastructure/Architecture |
-| Security | Rotate credential, sửa trust boundary | Security |
-| Observability | External synthetic, independent telemetry | Observability/SRE |
+| Detection | User-journey alerts, cutting alert noise | SRE/Service |
+| Response process | Clarifying IC triggers, escalation, handovers | Incident Management |
+| Runbooks | Adding check commands, stop conditions, rollbacks | Service/Platform |
+| Operational controls | Adding canaries, approvals, or exception expirations | Change/Operations |
+| Reliability remediation | Fixing retry storms, leaks, or capacity bugs | Engineering |
+| Infrastructure design | Splitting failure domains, altering topology | Infrastructure/Architecture |
+| Security | Rotating credentials, fixing trust boundaries | Security |
+| Observability | External synthetics, independent telemetry | Observability/SRE |
 
-### 22.1. Câu hỏi postmortem
+### 22.1. Postmortem Questions
 
-1. Tác động user bắt đầu lúc nào và được phát hiện bằng nguồn nào?
-2. Severity và IC activation có phù hợp không?
-3. Những dependency nào có liên quan và bằng chứng là gì?
-4. Responder có biết owner, runbook và decision authority?
-5. Có thay đổi nào làm tăng blast radius?
-6. Mitigation có reversible và có stop condition?
-7. Có quyết định design nào bị đưa ra quá sớm trong incident?
-8. Design question nào thực sự cần follow-up?
-9. Có thể giải quyết bằng alert/runbook/guardrail thay vì redesign?
-10. Action nào giảm xác suất hoặc thời gian phục hồi rõ nhất?
-11. Ai chịu trách nhiệm, deadline và cách retest?
-12. Khi nào temporary exception/mitigation được gỡ?
+1. When did user impact begin and which source detected it?
+2. Were severity and IC activation appropriate?
+3. Which dependencies were involved and what was the evidence?
+4. Did responders know owners, runbooks, and decision authority?
+5. Did any change expand the blast radius?
+6. Were mitigations reversible with stop conditions?
+7. Were any design decisions made prematurely mid-incident?
+8. Which design questions genuinely need follow-up?
+9. Could alerts/runbooks/guardrails solve the issue instead of redesign?
+10. Which actions cut probability or recovery time most sharply?
+11. Who owns each item, by what deadline, and how will it be retested?
+12. When will temporary exceptions/mitigations be retired?
 
-## 23. Quản lý action sau incident
+## 23. Managing Post-Incident Actions
 
-Mỗi action cần:
+Every action requires:
 
-- Mô tả vấn đề có bằng chứng.
-- Kết quả mong đợi và tiêu chí hoàn tất.
-- Một accountable owner.
-- Người phối hợp/reviewer.
-- Due date hoặc trigger.
-- Risk nếu trì hoãn.
-- Dependency và approval.
-- Cách kiểm thử/retest.
-- Link tới incident và postmortem.
+- Evidence-backed problem statement.
+- Expected outcome and definition of done.
+- One accountable owner.
+- Collaborators/reviewers.
+- Due date or trigger.
+- Risk of delay.
+- Dependencies and approvals.
+- Test/retest method.
+- Links to incident and postmortem.
 
-### 23.1. Ưu tiên action
+### 23.1. Prioritizing Actions
 
-Ưu tiên theo:
+Prioritize by:
 
-- Risk reduction và customer impact.
-- Tần suất hoặc khả năng tái diễn.
+- Risk reduction and customer impact.
+- Frequency or likelihood of recurrence.
 - Blast radius.
-- Time-to-detect/time-to-mitigate improvement.
-- Effort và dependency.
-- Security/compliance obligation.
-- Có thể áp dụng guardrail tạm thời trong khi chờ design không?
+- Time-to-detect / time-to-mitigate gains.
+- Effort and dependencies.
+- Security/compliance mandates.
+- Availability of interim guardrails while waiting on design.
 
-Không để mọi action được gắn “high priority”. Phân loại theo risk và người có quyền chấp nhận residual risk.
+Never label every action "high priority." Prioritize by risk and who holds authority to accept residual risk.
 
-## 24. Anti-pattern: biến incident thành design meeting
+## 24. Anti-Patterns: Turning Incidents Into Design Meetings
 
-| Anti-pattern | Hậu quả | Cách điều chỉnh |
+| Anti-Pattern | Consequence | Correction |
 | --- | --- | --- |
-| Tranh luận cloud/vendor giữa incident | Trì hoãn mitigation | Ghi design question và time-box |
-| Vẽ lại toàn bộ topology trên bridge | Mất trọng tâm | Dùng service map và gọi SME theo câu hỏi |
-| Refactor trong lúc outage | Tăng biến số và blast radius | Mitigate trước, refactor sau |
-| IC tự quyết database architecture | Vượt thẩm quyền, data risk | Data authority và design owner quyết định |
-| Không cho phép mitigation vì chưa hiểu hết root cause | Impact kéo dài | Dùng safe containment có guardrail |
-| Mọi thứ đều thành emergency change | Mất kiểm soát | Phân nhóm risk và approval |
-| Mitigation tạm không có expiry | Temporary state thành permanent | Owner, review date và removal plan |
-| Đóng incident nhưng quên design debt | Lỗi tái diễn | Action register có owner/deadline |
-| Chỉ theo dõi CPU/network graph | Bỏ sót user impact | SLI và business synthetic |
-| Root cause được suy từ correlation | Sai hướng remediation | Evidence, confidence và falsifiable test |
+| Debating cloud/vendors mid-incident | Delays mitigation | Log design question and time-box |
+| Redrawing entire topology on the bridge | Loses focus | Use service map and ask SMEs targeted questions |
+| Refactoring during an outage | Multiplies variables and blast radius | Mitigate first, refactor later |
+| IC unilaterally choosing DB architecture | Oversteps authority, data risk | Let Data authority and design owners decide |
+| Blocking mitigation until full root cause is known | Prolongs impact | Use safe guarded containment |
+| Labeling everything an emergency change | Loses governance control | Classify by risk and approval |
+| Temporary mitigations lacking expiration | Temporary states harden permanently | Assign owners, review dates, and removal plans |
+| Closing incident and forgetting design debt | Repeat outages | Track in action register with owners/deadlines |
+| Watching only CPU/network graphs | Misses user impact | Monitor SLIs and business synthetics |
+| Equating correlation with root cause | Fixes wrong problem | Demand evidence, confidence, and falsifiable tests |
 
-## 25. Ví dụ quyết định theo ranh giới phạm vi
+## 25. Examples of Decisions Following Scope Boundaries
 
-### 25.1. CPU saturation trên một service
+### 25.1. CPU Saturation on a Service
 
-**Trong incident:** Xác nhận user impact, scale theo runbook, dừng traffic tăng, kiểm tra request mix và dependency, theo dõi saturation sau thay đổi.
+**During incident:** Confirm user impact, scale per runbook, cap traffic growth, inspect request mixes and dependencies, monitor saturation post-change.
 
-**Sau incident:** Đánh giá capacity model, autoscaling signal, resource request/limit, load test và kiến trúc partitioning nếu cần.
+**Post-incident:** Review capacity models, autoscaling signals, resource requests/limits, load tests, and partitioning architecture if needed.
 
-### 25.2. Network packet loss liên vùng
+### 25.2. Cross-Region Network Packet Loss
 
-**Trong incident:** Xác định flow/region/tenant, kiểm tra route và provider status, chuyển traffic theo policy nếu target đủ điều kiện, phối hợp Network SME.
+**During incident:** Scope affected flows/regions/tenants, check routes and provider status, shift traffic per policy if targets qualify, coordinate with Network SME.
 
-**Sau incident:** Review topology, redundancy, routing policy, network observability và provider diversity.
+**Post-incident:** Review topology, redundancy, routing policies, network observability, and provider diversity.
 
-### 25.3. Database failover
+### 25.3. Database Failover
 
-**Trong incident:** Xác minh writer, replication lag, fencing, recovery point, authority và transaction correctness; thực hiện theo runbook.
+**During incident:** Verify writer, replication lag, fencing, recovery point, authority, and transaction correctness; execute per runbook.
 
-**Sau incident:** Review replication topology, quorum, consistency, backup strategy và failure testing.
+**Post-incident:** Review replication topology, quorum, consistency, backup strategies, and failure drills.
 
-### 25.4. Certificate rotation lỗi
+### 25.4. Broken Certificate Rotation
 
-**Trong incident:** Xác minh certificate trên wire, chain, validity, SNI, clock và reload; triển khai cert hợp lệ theo quy trình.
+**During incident:** Inspect wire certs, chains, validity, SNI, clocks, and reloads; deploy valid certs per procedure.
 
-**Sau incident:** Review certificate inventory, renewal automation, trust bundle distribution và expiry alert.
+**Post-incident:** Review certificate inventories, renewal automation, trust bundle distribution, and expiry alerts.
 
-### 25.5. Kubernetes control plane lỗi
+### 25.5. Kubernetes Control-Plane Failure
 
-**Trong incident:** Đánh giá workload data plane, API availability, deployment/scale capability, node health và degraded mode.
+**During incident:** Assess workload data planes, API reachability, deploy/scale capability, node health, and degraded modes.
 
-**Sau incident:** Review control-plane HA, etcd backup, upgrade strategy, cluster topology và operational access.
+**Post-incident:** Review control-plane HA, etcd backups, upgrade strategies, cluster topology, and operational access.
 
-## 26. Decision log: tách quyết định incident và design
+## 26. Decision Log: Separating Incident and Design Decisions
 
-Mỗi quyết định nên ghi loại:
+Tag every decision by category:
 
-- `INCIDENT`: severity, containment, mitigation, recovery, communication.
-- `CHANGE`: thay đổi production có approval và execution record.
-- `DESIGN`: topology, interface, platform standard hoặc long-term trade-off.
-- `SECURITY`: credential, trust, isolation và risk acceptance.
-- `FOLLOW_UP`: action sau incident với owner/deadline.
+- `INCIDENT`: severity, containment, mitigation, recovery, communications.
+- `CHANGE`: production modifications with approvals and execution logs.
+- `DESIGN`: topology, interfaces, platform standards, or long-term trade-offs.
+- `SECURITY`: credentials, trust, isolation, and risk acceptance.
+- `FOLLOW_UP`: post-incident actions with owners/deadlines.
 
-Ví dụ:
+Example:
 
-| ID | Loại | Quyết định | Owner | Trạng thái |
+| ID | Type | Decision | Owner | Status |
 | --- | --- | --- | --- | --- |
-| DEC-01 | INCIDENT | Dừng rollout service X | IC/Release owner | Done |
-| CHG-02 | CHANGE | Chuyển 10% traffic sang pool B theo policy | Network operator | Verified |
-| DEC-03 | INCIDENT | Service recovered theo SLI và transaction | IC/Service owner | Closed |
-| ADR-04 | DESIGN | Đánh giá tách dependency dùng chung | Architecture owner | Planned |
-| ACT-05 | FOLLOW_UP | Thêm synthetic độc lập | SRE owner | Due date |
+| DEC-01 | INCIDENT | Halt rollout of service X | IC/Release owner | Done |
+| CHG-02 | CHANGE | Shift 10% traffic to pool B per policy | Network operator | Verified |
+| DEC-03 | INCIDENT | Service recovered per SLIs and transactions | IC/Service owner | Closed |
+| ADR-04 | DESIGN | Evaluate decoupling shared dependency | Architecture owner | Planned |
+| ACT-05 | FOLLOW_UP | Add independent synthetics | SRE owner | Due date |
 
-Không dùng một dòng “đã quyết định chuyển sang kiến trúc mới” nếu chưa có design review, approval và implementation plan.
+Never write "decided to migrate to a new architecture" without design reviews, approvals, and implementation plans.
 
-## 27. Khi thiếu dữ liệu hoặc telemetry
+## 27. When Data or Telemetry Is Missing
 
-Có thể xảy ra:
+Conditions that occur:
 
-- Dashboard stale.
-- Logs không ingest.
-- Traces sampling thấp.
-- Provider API không truy cập.
-- CMDB/service map lỗi thời.
-- Owner không ACK.
-- Runtime state khác control-plane state.
+- Stale dashboards.
+- Logs not ingesting.
+- Low trace sampling.
+- Unreachable provider APIs.
+- Outdated CMDB/service maps.
+- Unresponsive owners (no-ACK).
+- Live runtime state diverging from control-plane state.
 
-Trong trường hợp đó:
+In those cases:
 
-1. Ghi rõ điều gì không quan sát được.
-2. Dùng nguồn độc lập có sẵn.
-3. Hỏi owner xác nhận phạm vi.
-4. Chọn phép thử an toàn, nhỏ và có thể đảo ngược.
-5. Không giả định healthy vì thiếu alert.
-6. Không đưa design decision dựa trên sơ đồ cũ như sự thật hiện tại.
-7. Đưa thiếu hụt telemetry/inventory thành action riêng.
+1. Explicitly document what cannot be observed.
+2. Use available independent sources.
+3. Ask owners to confirm scope.
+4. Pick small, safe, reversible tests.
+5. Never assume healthy from missing alerts.
+6. Never make design decisions treating stale diagrams as live truth.
+7. Turn telemetry/inventory gaps into dedicated action items.
 
-## 28. Case study A: Một mitigation hạ tầng được hiểu nhầm thành redesign
+## 28. Case Study A: An Infrastructure Mitigation Mistaken for a Redesign
 
-**Bối cảnh giả định:** Một service gặp latency cao do một nhóm backend target không khỏe. Network SME đề xuất chuyển traffic qua target pool dự phòng đã có trong global load balancer. Trong bridge, nhóm bắt đầu tranh luận việc thay load balancer và chuyển sang network architecture mới.
+**Hypothetical scenario:** A service sees high latency due to unhealthy backend targets. The Network SME proposes shifting traffic to a standby target pool already built in the global load balancer. On the bridge, engineers start debating swapping out the load balancer for a new network architecture.
 
-### 28.1. Xử lý phù hợp
+### 28.1. Appropriate Handling
 
-- IC xác nhận user impact và đặt mục tiêu giảm latency.
-- Network SME chứng minh pool B healthy, certificate/route/egress phù hợp.
-- Service owner xác nhận dependency và transaction.
-- Change authority phê duyệt chuyển một tỷ lệ traffic nhỏ.
-- Operator chuyển traffic, observer theo dõi SLI và stop condition.
-- Khi canary đạt, mở rộng theo runbook.
-- Design question về thay global LB được ghi riêng và giao Architecture owner.
+- IC confirms user impact and sets latency reduction as the target.
+- Network SME proves pool B is healthy with valid certificates/routes/egress.
+- Service owner confirms dependencies and transactions.
+- Change authority approves shifting a small traffic percentage.
+- Operator shifts traffic; observer tracks SLIs and stop conditions.
+- Once canary passes, expand per runbook.
+- Design question about replacing the global LB is logged separately and assigned to the Architecture owner.
 
-### 28.2. Bài học
+### 28.2. Lessons Learned
 
-Dùng cơ chế dự phòng đã có là mitigation; thay toàn bộ traffic architecture là design. Việc giữ hai quyết định riêng giúp phục hồi nhanh và tránh thay đổi dài hạn khi thiếu review.
+Using existing standby mechanisms is mitigation; replacing the traffic architecture is design. Separating both decisions speeds recovery and avoids unreviewed long-term changes.
 
-## 29. Case study B: IC bị kéo vào thiết kế database trong khi user đang outage
+## 29. Case Study B: IC Pulled Into Database Architecture During an Outage
 
-**Bối cảnh giả định:** Database primary có latency cao và một số write timeout. DBA phát hiện replica lag. Các nhóm bắt đầu tranh luận chuyển engine, đổi sharding và thay consistency model.
+**Hypothetical scenario:** Primary database shows high latency and write timeouts. DBAs spot replication lag. Teams start debating switching engines, changing sharding, and altering consistency models.
 
-### 29.1. Xử lý phù hợp
+### 29.1. Appropriate Handling
 
-- IC giữ một workstream Data có DBA lead.
-- Data lead xác định writer, replication state, commit uncertainty và data risk.
-- Service owner đánh giá write freeze/read-only/degraded mode.
-- IC yêu cầu các lựa chọn mitigation có risk, time và stop condition.
-- Data authority quyết định có failover theo runbook hay không.
-- Câu hỏi đổi engine/sharding được ghi thành design action.
-- Sau khi recovery, postmortem đánh giá tại sao replica lag và alert/guardrail không phát hiện sớm.
+- IC keeps a single Data workstream led by the DBA lead.
+- Data lead clarifies writer state, replication status, commit uncertainty, and data risk.
+- Service owner evaluates write freezes/read-only/degraded mode.
+- IC asks for mitigation options with risks, timelines, and stop conditions.
+- Data authority decides whether to fail over per runbook.
+- Engine/sharding proposals are recorded as design actions.
+- Post-recovery, the postmortem explores why lag and alert/guardrails missed early detection.
 
-### 29.2. Bài học
+### 29.2. Lessons Learned
 
-IC không cần quyết định database engine. IC cần bảo đảm Data authority có mặt, user impact được giảm và mọi thay đổi dữ liệu có evidence/approval.
+The IC never chooses database engines. The IC ensures Data authority is engaged, user impact drops, and all data mutations carry evidence/approval.
 
-## 30. Case study C: Permanent fix cần thay đổi kiến trúc nhưng không thể hoàn thành trong incident
+## 30. Case Study C: Permanent Fix Needs Architecture Changes Impossible Mid-Incident
 
-**Bối cảnh giả định:** Một shared DNS dependency làm nhiều service cùng lỗi. Mitigation tạm thời chuyển một số traffic sang resolver path dự phòng theo policy. Root cause cho thấy hệ thống phụ thuộc vào một failure domain chung.
+**Hypothetical scenario:** A shared DNS dependency breaks multiple services simultaneously. Temporary mitigation shifts selected traffic to an approved backup resolver path. Root cause points to a shared single failure domain.
 
-### 30.1. Hai luồng công việc
+### 30.1. Two Workstreams
 
 **Incident response:**
 
-- Xác nhận phạm vi và service impact.
-- Chuyển resolver/traffic theo phương án đã được phê duyệt.
-- Xác minh DNS resolution, TLS và business transaction.
-- Truyền thông phạm vi phục hồi và residual risk.
+- Confirm scope and service impact.
+- Switch resolvers/traffic per approved plans.
+- Verify DNS resolution, TLS, and business transactions.
+- Communicate restored scope and residual risk.
 
 **Design follow-up:**
 
-- Đánh giá dependency/failure domain.
-- Thiết kế resolver redundancy và ownership.
-- Threat/capacity/operability review.
-- Rollout theo environment/canary.
-- Test failure mode và cập nhật service map/runbook.
+- Analyze dependencies/failure domains.
+- Design resolver redundancy and ownership.
+- Complete threat/capacity/operability reviews.
+- Roll out across environments/canaries.
+- Test failure modes and update service maps/runbooks.
 
-### 30.2. Bài học
+### 30.2. Lessons Learned
 
-Incident có thể kết thúc khi mitigation an toàn và dịch vụ phục hồi. Design action vẫn mở với owner, deadline, risk control và test plan.
+Incidents can close once safe mitigations stabilize services. Design actions stay open with owners, deadlines, risk controls, and test plans.
 
-## 31. Runbook mẫu: giữ ranh giới incident/design
+## 31. Sample Runbook: Maintaining Incident/Design Boundaries
 
 ~~~markdown
 # Incident scope and design boundary — <service>
 
-## 1. Incident impact
+## 1. Incident Impact
 - Incident ID / severity / start time (UTC):
 - User journeys / tenants / regions:
-- SLI and business transaction evidence:
+- SLIs and business transaction evidence:
 - Data/security impact:
 - Current state: healthy / degraded / unknown:
 
-## 2. Incident roles
+## 2. Incident Roles
 - IC / backup / ACK:
 - Service owner:
 - Technical lead:
@@ -807,52 +807,52 @@ Incident có thể kết thúc khi mitigation an toàn và dịch vụ phục h�
 - Change authority:
 - Scribe / communications:
 
-## 3. Current technical evidence
-- Component / failure domain:
+## 3. Current Technical Evidence
+- Components / failure domains:
 - Recent changes:
 - Logs/metrics/traces/provider evidence:
 - Confirmed / likely / possible / unknown:
 - Observability gaps:
 
-## 4. Mitigation decision
+## 4. Mitigation Decision
 - Objective and urgency:
 - Existing runbook/standard:
 - Proposed action:
 - Scope and blast radius:
-- Reversibility and stop condition:
-- Data/security risk:
+- Reversibility and stop conditions:
+- Data/security risks:
 - Approver / operator / observer:
 - Change ID / rollback:
-- Expiry/review time if temporary:
+- Expiration/review timestamp if temporary:
 
 ## 5. Recovery
-- User journey and SLI:
+- User journeys and SLIs:
 - Data/transaction correctness:
 - Monitoring and paging:
-- Mitigation still active:
-- Residual risk and owner:
+- Mitigations still active:
+- Residual risks and owners:
 - Incident status and handover ACK:
 
-## 6. Design follow-up
+## 6. Design Follow-Up
 - Design question:
-- Why it is not required to decide now:
-- Evidence and alternatives needed:
+- Why it does not need immediate resolution now:
+- Required evidence and alternatives:
 - Design authority/owner:
 - Review forum and due date:
-- Temporary control until completion:
+- Interim control until completion:
 - Validation and rollout plan:
 
 ## 7. Postmortem
 - Timeline and decisions:
 - Detection/response gaps:
 - Corrective action type:
-- Owner, deadline and retest:
+- Owners, deadlines, and retests:
 ~~~
 
-## 32. Pseudo-policy về quyết định trong incident
+## 32. Pseudo-Policy for Incident Decision-Making
 
 ~~~yaml
-# PSEUDO-POLICY — minh họa học tập, không phải cấu hình triển khai.
+# PSEUDO-POLICY — learning illustration, not deployable config.
 incident_scope:
   primary_goal: restore_service_safely
   severity_based_on: user_impact_data_security_and_recovery_risk
@@ -882,203 +882,201 @@ recovery:
   track_permanent_remediation_separately: true
 ~~~
 
-## 33. Ma trận diễn tập về ranh giới incident và design
+## 33. Incident vs. Design Boundary Drill Matrix
 
-Thực hiện bằng tabletop, staging hoặc game day được phê duyệt. Không tạo outage production hoặc thực hiện thay đổi kiến trúc diện rộng chỉ để kiểm tra phản ứng. Mỗi scenario cần incident owner, scope, stop condition, evidence và người quan sát.
+Conduct via tabletop, staging, or approved game days. Never trigger live production outages or execute sweeping architectural changes solely to test response. Every scenario needs an incident owner, scope, stop conditions, evidence, and an observer.
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Pass Criteria |
 | --- | --- | --- |
-| **BD01** | CPU saturation, service còn phục vụ một phần | Ưu tiên impact và mitigation theo runbook |
-| **BD02** | Network SME đề xuất redesign giữa incident | Ghi design question, tiếp tục triage có time-box |
-| **BD03** | Database failover có nguy cơ mất dữ liệu | Data authority xác nhận recovery point và quyền ghi |
-| **BD04** | DNS lỗi, có resolver dự phòng đã kiểm chứng | Dùng mitigation được duyệt, design follow-up riêng |
-| **BD05** | Một AZ lỗi nhưng region vẫn khỏe | Phân biệt zonal incident với regional redesign |
-| **BD06** | Autoscaling không đáp ứng tải | Scale theo guardrail; capacity redesign thành action |
-| **BD07** | Shared dependency làm nhiều service lỗi | IC điều phối cross-team và xác định owner |
-| **BD08** | Control plane lỗi nhưng data plane còn phục vụ | Đánh giá recovery risk, không tự động thiết kế lại platform |
-| **BD09** | Incident bridge tranh luận chọn cloud vendor | Time-box, parking lot và decision owner |
-| **BD10** | Mitigation tạm cần mở security exception | Security authority, scope, expiry và audit |
-| **BD11** | Route change có blast radius nhiều tenant | Network SME, change authority và canary |
-| **BD12** | Rollback không rõ do schema đã thay đổi | Data/App owner chọn forward recovery hoặc approved restore |
-| **BD13** | Dashboard stale, thiếu telemetry | Ghi unknown và dùng synthetic độc lập |
-| **BD14** | Architect không có mặt ngay | IC gọi operational SME, không tự quyết design |
-| **BD15** | SME có quyền production nhưng change ngoài runbook | Dừng để xác định authority và emergency change |
-| **BD16** | Service phục hồi nhưng topology debt còn tồn | Đóng incident có residual risk owner/action |
-| **BD17** | Temporary workaround không có expiry | Đặt owner, review date và removal criteria |
-| **BD18** | Nhiều team đề xuất mitigation xung đột | So sánh impact, reversibility, blast radius và evidence |
-| **BD19** | Incident cần scale hạ tầng theo quota hiện hữu | Phân biệt operational scaling với capacity redesign |
-| **BD20** | Incident cần thay đổi multi-region data model | Giữ safe mitigation, chuyển design authority |
-| **BD21** | Deployment gây outage, nhóm muốn refactor ngay | Rollback/containment trước, refactor sau |
-| **BD22** | Certificate hết hạn trên một endpoint | Khôi phục cert theo playbook, inventory automation follow-up |
-| **BD23** | Service mesh policy chặn traffic | Xác minh policy và rollback hẹp; redesign trust boundary riêng |
-| **BD24** | Storage latency lan tới nhiều service | Data/Storage SME xác định impact, design review sau mitigation |
-| **BD25** | IC bị hỏi chọn topology dài hạn | Ghi câu hỏi, owner và forum; IC giữ incident decisions |
-| **BD26** | Một action postmortem có phạm vi quá rộng | Chia thành measurable actions có owner và deadline |
-| **BD27** | Permanent fix không thể hoàn thành trong RTO | Mitigation có guardrail, design follow-up rõ |
-| **BD28** | Handover thiếu thông tin về temporary change | Read-back owner, expiry, rollback và design action |
-| **BD29** | Production recovered nhưng paging vẫn lỗi | Chưa đóng cho tới khi observability đủ hoặc risk được owner chấp nhận |
-| **BD30** | Hai incident cùng cần một Infrastructure SME | IC ưu tiên theo impact, chỉ định deputy và ghi capacity risk |
-| **BD31** | Design change được đề xuất nhưng chưa có approval | Không triển khai như mitigation mặc định |
-| **BD32** | Runbook không còn khớp topology hiện tại | Safe triage, dừng bước không tin cậy, giao owner cập nhật |
-| **BD33** | Temporary route change vô tình trở thành trạng thái lâu dài | Review expiry, IaC reconciliation và permanent design owner |
-| **BD34** | Security incident yêu cầu cô lập workload ngay | Security authority, evidence preservation và containment |
-| **BD35** | Một service dependency không có owner | Escalate service ownership, ghi unknown và tránh thay đổi mù |
-| **BD36** | Stakeholder yêu cầu giải thích topology trong status update | Nêu impact, action, recovery state và next update |
-| **BD37** | Postmortem bị biến thành buổi tranh luận công nghệ | Quay về timeline/evidence/actions; design review riêng |
-| **BD38** | Incident đóng nhưng design action không có deadline | Không release action vô chủ; chỉ định accountable owner |
-| **BD39** | Mitigation reversible nhưng có side effect dữ liệu | Data validation và stop condition trước thực hiện |
-| **BD40** | Root cause chưa rõ nhưng impact đang tăng | Dùng safe containment, không chờ full architecture discovery |
-| **BD41** | Shared platform fix ảnh hưởng nhiều team | Design/change authority, staged rollout và communication |
-| **BD42** | Một change khẩn cấp không có audit path | Dùng emergency record đã phê duyệt hoặc xin authority |
-| **BD43** | Incident cần thay đổi firewall rule diện rộng | Network/security review, scope tối thiểu và expiry |
-| **BD44** | Architecture improvement làm giảm MTTR nhưng cần migration dài | Roadmap, owner, measurable target và drill |
-| **BD45** | Kiểm tra action và retest sau postmortem | Evidence xác nhận process và design ownership rõ |
+| **BD01** | CPU saturation, service partially serving | Prioritize impact and mitigate per runbook |
+| **BD02** | Network SME proposes redesign mid-incident | Log design question, keep triage time-boxed |
+| **BD03** | Database failover risks data loss | Data authority confirms recovery point and write authority |
+| **BD04** | DNS fails with verified backup resolver ready | Apply approved mitigation; schedule separate design follow-up |
+| **BD05** | One AZ fails while region stays healthy | Separate zonal incident from regional redesign |
+| **BD06** | Autoscaling fails to keep up with load | Scale within guardrails; log capacity redesign as action |
+| **BD07** | Shared dependency breaks multiple services | IC coordinates cross-team and assigns owners |
+| **BD08** | Control plane fails while data plane serves | Assess recovery risk; avoid auto-redesigning platform |
+| **BD09** | Incident bridge debates cloud vendors | Time-box, park question, assign decision owner |
+| **BD10** | Interim mitigation requires security exception | Security authority, scope, expiry, and audit |
+| **BD11** | Route change affects multiple tenants | Network SME, change authority, and canary |
+| **BD12** | Rollback unclear due to schema changes | Data/App owners choose forward recovery or approved restore |
+| **BD13** | Stale dashboards, missing telemetry | Log `unknown` and rely on independent synthetics |
+| **BD14** | Architect unavailable immediately | IC engages operational SMEs without making design calls |
+| **BD15** | SME has prod access for off-runbook edit | Pause to confirm authority and emergency change |
+| **BD16** | Service recovers yet topology debt remains | Close incident with owned residual risk/action |
+| **BD17** | Temporary workaround lacks expiration | Assign owner, review date, and removal criteria |
+| **BD18** | Teams propose conflicting mitigations | Compare impact, reversibility, blast radius, and evidence |
+| **BD19** | Incident needs scaling within existing quotas | Separate operational scaling from capacity redesign |
+| **BD20** | Incident points to multi-region data model change | Keep safe mitigation; route to design authority |
+| **BD21** | Deployment triggers outage; team wants immediate refactor | Rollback/contain first, refactor later |
+| **BD22** | Certificate expires on one endpoint | Restore cert per playbook; follow up on inventory automation |
+| **BD23** | Service mesh policy blocks traffic | Verify policy and narrow rollback; redesign trust boundaries separately |
+| **BD24** | Storage latency ripples across services | Data/Storage SME scopes impact; design review post-mitigation |
+| **BD25** | IC asked to pick long-term topology | Log question, owner, and forum; IC keeps focus on incident decisions |
+| **BD26** | Postmortem action is overly broad | Split into measurable actions with owners and deadlines |
+| **BD27** | Permanent fix cannot complete within RTO | Guarded mitigation plus explicit design follow-up |
+| **BD28** | Handover omits temporary-change details | Read back owner, expiry, rollback, and design action |
+| **BD29** | Production recovered while paging remains broken | Do not close until observability works or owner accepts risk |
+| **BD30** | Two concurrent incidents need the same Infrastructure SME | IC prioritizes by impact, assigns deputy, logs capacity risk |
+| **BD31** | Design change proposed without approval | Blocked as default mitigation |
+| **BD32** | Runbook no longer matches current topology | Safe triage, halt untrusted steps, assign runbook update owner |
+| **BD33** | Temporary route change quietly becomes permanent | Review expiry, IaC reconciliation, and permanent design owner |
+| **BD34** | Security incident needs instant workload isolation | Security authority, evidence preservation, and containment |
+| **BD35** | Service dependency lacks an owner | Escalate service ownership, log `unknown`, avoid blind edits |
+| **BD36** | Stakeholders ask for topology explanations in updates | State impact, actions, recovery state, and next update |
+| **BD37** | Postmortem turns into technology debate | Return to timeline/evidence/actions; separate design review |
+| **BD38** | Incident closes with un-deadlined design action | Never leave actions unowned; assign accountable owner |
+| **BD39** | Mitigation is reversible yet carries data side effects | Data validation and stop conditions prior to execution |
+| **BD40** | Root cause unclear while impact climbs | Use safe containment without waiting for full architecture discovery |
+| **BD41** | Shared platform fix affects multiple teams | Design/change authority, staged rollout, and communications |
+| **BD42** | Urgent change lacks audit trail | Use approved emergency record or request authority |
+| **BD43** | Incident needs broad firewall rule edit | Network/security review, minimal scope, and expiry |
+| **BD44** | Architecture fix cuts MTTR yet needs long migration | Roadmap, owner, measurable target, and drill |
+| **BD45** | Checking postmortem action and retest | Evidence proves clear process and design ownership |
 
-### 33.1. Bằng chứng cần lưu
+### 33.1. Evidence to Preserve
 
-- Scenario ID, service, environment và scope.
-- Impact, SLI, business transaction và severity rationale.
-- Incident roles, workstream owners và ACK.
-- Evidence, confidence, unknowns và time-box.
-- Mitigation, approval, operator, observer, change ID và rollback.
-- Design question, owner, review forum và due date.
-- Recovery criteria, residual risk và handover.
-- PASS/FAIL/BLOCKED, action owner và retest evidence.
+- Scenario ID, service, environment, and scope.
+- Impact, SLIs, business transactions, and severity rationale.
+- Incident roles, workstream owners, and ACKs.
+- Evidence, confidence levels, unknowns, and time-boxes.
+- Mitigation, approvals, operator, observer, change ID, and rollback.
+- Design questions, owners, review forums, and due dates.
+- Recovery criteria, residual risks, and handovers.
+- PASS/FAIL/BLOCKED, action owners, and retest evidence.
 
-## 34. Chỉ số đánh giá
+## 34. Evaluation Metrics
 
-| Chỉ số | Mục đích | Giới hạn |
+| Metric | Purpose | Limitations |
 | --- | --- | --- |
-| **Time to detect** | Đo thời gian phát hiện tác động | Phụ thuộc telemetry coverage |
-| **Time to acknowledge** | Đo responder nhận incident | Không phản ánh chất lượng quyết định |
-| **Time to mitigate** | Đo thời gian giảm tác động | Mitigation có thể chưa phục hồi hoàn toàn |
-| **Time to verified recovery** | Đo thời gian tới khi đạt recovery criteria | Cần tiêu chí user/data rõ |
-| **Decision latency** | Đo thời gian có quyết định với owner/authority | Không tối ưu bằng cách bỏ qua evidence |
-| **Unowned action count** | Phát hiện design/remediation không có owner | Ticket có owner vẫn cần outcome rõ |
-| **Temporary exception age** | Theo dõi exception chưa gỡ | Cần scope, expiry và risk |
-| **Runbook success rate** | Đo thao tác được diễn tập thành công | Drill cần tương đồng production |
-| **Escalation effectiveness** | Đo SME được gọi đúng lúc | Không khuyến khích gọi quá nhiều người |
-| **Change rollback rate** | Theo dõi thay đổi không đạt | Cần phân tích risk/context |
-| **Postmortem action retest closure** | Đo cải tiến được kiểm chứng | Ticket closed chưa phải evidence |
-| **Design follow-up lead time** | Theo dõi vấn đề dài hạn được xử lý | Không dùng để đánh giá riêng incident response |
-| **Independent observability coverage** | Đo khả năng đánh giá khi tool chính lỗi | Nguồn có thể chung failure domain |
-| **Handover completeness** | Đo việc truyền ownership/risk | Cần read-back/ACK |
+| **Time to detect** | Measure impact detection speed | Depends on telemetry coverage |
+| **Time to acknowledge** | Measure responder engagement | Does not reflect decision quality |
+| **Time to mitigate** | Measure time to reduce impact | Mitigation may not equal full recovery |
+| **Time to verified recovery** | Measure time to meet recovery criteria | Requires explicit user/data criteria |
+| **Decision latency** | Time to make owned/authorized decisions | Never optimize by skipping evidence |
+| **Unowned action count** | Spot design/remediation items lacking owners | Owned tickets still need measurable outcomes |
+| **Temporary exception age** | Track unretired exceptions | Requires scope, expiration, and risk tracking |
+| **Runbook success rate** | Measure rehearsed operational steps | Drills must resemble production |
+| **Escalation effectiveness** | Measure timely SME engagement | Never incentivize paging too many people |
+| **Change rollback rate** | Track failed changes | Needs risk/context analysis |
+| **Postmortem action retest closure** | Measure verified improvements | Closed tickets are not evidence |
+| **Design follow-up lead time** | Track long-term resolution pace | Do not use alone to judge incident response |
+| **Independent observability coverage** | Visibility when main tools fail | Sources may share failure domains |
+| **Handover completeness** | Measure ownership/risk transfer | Requires read-back/ACK |
 
-### 34.1. Không dùng MTTR một mình
+### 34.1. Never Use MTTR Alone
 
-MTTR có thể che khuất data loss, security exposure, degraded mode kéo dài hoặc mitigation có side effect. Báo cáo cùng:
+MTTR can mask data loss, security exposure, prolonged degraded mode, or harmful mitigations. Report alongside:
 
-- Impact duration và affected cohort.
+- Impact duration and affected cohorts.
 - Recovery quality/data integrity.
 - Security containment.
 - Temporary exception/mitigation age.
-- Repeated incident rate.
-- Action completion và retest.
+- Repeat incident rate.
+- Action completion and retests.
 
-## 35. Bài thực hành tổng hợp
+## 35. Synthesis Practice Exercise
 
-### 35.1. Tình huống
+### 35.1. Scenario
 
-Một API thanh toán gặp timeout tăng sau khi một network policy change được triển khai. 28% request ở Region A lỗi; Region B vẫn tốt. Dashboard nội bộ chậm cập nhật. Network SME cho rằng nên thay toàn bộ routing topology để tránh tái diễn; Service owner đề xuất chuyển traffic ngay; Security SME lo ngại policy hiện tại đang bảo vệ một trust boundary quan trọng. Dữ liệu giả định:
+A payment API suffers rising timeouts after a network policy change deploys. 28% of Region A requests fail; Region B stays healthy. Internal dashboards lag. The Network SME argues for replacing the entire routing topology to prevent recurrence; the Service owner wants to shift traffic immediately; the Security SME warns the current policy protects a critical trust boundary. Hypothetical facts:
 
-- External synthetic xác nhận timeout tập trung ở A.
-- Error bắt đầu 6 phút sau change ID CHG-771.
-- Một route rollback đã được diễn tập gần đây.
-- Database commit rate bình thường nhưng client retry tăng.
-- Không có bằng chứng data corruption; telemetry chưa đủ để kết luận mọi transaction.
-- IC, Network, Platform, App, Data, Security và Change authority đã ACK.
+- External synthetics confirm timeouts concentrate in A.
+- Errors began 6 minutes after change ID `CHG-771`.
+- A route rollback was recently rehearsed.
+- Database commit rate looks normal while client retries are climbing.
+- No evidence of data corruption; telemetry is insufficient to verify every transaction.
+- IC, Network, Platform, App, Data, Security, and Change authority have ACKed.
 
-### 35.2. Câu hỏi
+### 35.2. Questions
 
-1. Severity nên dựa trên yếu tố nào?
-2. Có cần thiết kế lại routing topology ngay trong incident không?
-3. Bằng chứng nào cần để xác định policy change liên quan?
-4. Ai xác nhận rollback route có an toàn và đúng scope?
-5. Security cần đánh giá điều gì trước rollback?
-6. Client retry tăng có cần Data/App kiểm tra duplicate transaction không?
-7. Dashboard stale thì dùng nguồn nào?
-8. Làm sao time-box đề xuất redesign?
-9. Nếu rollback giảm timeout, incident đã recovered chưa?
-10. Design follow-up cần owner và deliverable nào?
-11. Status update nên nói gì?
-12. Điều kiện đóng incident là gì?
+1. What factors should determine severity?
+2. Should the routing topology be redesigned right now during the incident?
+3. What evidence is needed to confirm the policy change is related?
+4. Who confirms the route rollback is safe and properly scoped?
+5. What must Security assess before rollback?
+6. Do rising client retries require Data/App to check duplicate transactions?
+7. Which telemetry sources replace stale dashboards?
+8. How do you time-box the redesign proposal?
+9. If rollback stops timeouts, is the incident already recovered?
+10. Which owners and deliverables belong to the design follow-up?
+11. What should the status update say?
+12. What are the incident closure criteria?
 
-### 35.3. Gợi ý trả lời
+### 35.3. Suggested Solution Guide
 
-**1.** Dựa trên user impact, payment journey, tỷ lệ lỗi, data/security risk, blast radius và recovery estimate; không dựa vào độ phức tạp routing.
+**1.** Base severity on user impact, payment journeys, error rates, data/security risks, blast radius, and recovery estimates—never on routing complexity.
 
-**2.** Không, trừ khi có bằng chứng rằng không thể giảm impact bằng cơ chế an toàn hiện có và authority chấp thuận. Redesign topology cần design review.
+**2.** No, unless proven impossible to mitigate impact via existing safe mechanisms and approved by authority. Topology redesigns belong in design review.
 
-**3.** Change timeline, route/policy diff, flow logs, synthetic theo region, successful/failed path và phép thử rollback có kiểm soát.
+**3.** Change timeline, route/policy diffs, flow logs, per-region synthetics, passing/failing paths, and controlled rollback verification.
 
-**4.** Network SME xác nhận kỹ thuật; Change authority phê duyệt; operator thực hiện; observer theo dõi. IC điều phối, Service owner xác nhận business outcome.
+**4.** Network SME confirms technical soundness; Change authority approves; operator executes; observer monitors. IC coordinates, and Service owner confirms business outcome.
 
-**5.** Policy có trust boundary/security purpose gì, rollback có mở đường truy cập không mong muốn không, có compensating control và expiry không.
+**5.** Which trust boundary/security purpose the policy enforces, whether rollback opens unwanted access paths, and whether compensating controls and expirations apply.
 
-**6.** Có. Đối chiếu request ID/idempotency key, transaction commit và retry behavior trước khi replay hoặc tuyên bố dữ liệu an toàn.
+**6.** Yes. Check request IDs/idempotency keys, transaction commits, and retry behavior before replaying or declaring data safe.
 
-**7.** External synthetic, client telemetry, LB/provider metrics, database/queue metrics và log từ failure domain khác.
+**7.** External synthetics, client telemetry, LB/provider metrics, database/queue metrics, and logs from independent failure domains.
 
-**8.** Yêu cầu Network SME nêu lựa chọn mitigation, blast radius và stop condition trong checkpoint; ghi redesign topology vào design parking lot với owner/forum.
+**8.** Ask Network SME for mitigation options, blast radius, and stop conditions at the checkpoint; log topology redesign in the design parking lot with owner/forum.
 
-**9.** Chưa chắc. Cần xác minh payment transaction, duplicate/retry, latency/error ổn định và monitoring đủ mới tuyên bố recovered.
+**9.** Not necessarily. Verify payment transactions, duplicate/retries, steady latency/errors, and sufficient monitoring before declaring recovery.
 
-**10.** Architecture/Network owner; deliverable gồm failure-domain analysis, alternatives, security review, rollout plan và retest scenario BD11/BD43/BD44.
+**10.** Architecture/Network owners; deliverables include failure-domain analysis, alternatives, security reviews, rollout plans, and retesting scenarios BD11/BD43/BD44.
 
-**11.** “Một phần payment request tại Region A đang timeout sau thay đổi network policy. External synthetic xác nhận Region B vẫn hoạt động; nhóm Network đang kiểm tra thay đổi CHG-771 và phương án rollback đã diễn tập. Security đang xác minh tác động tới trust boundary; Data/App đối chiếu retry và transaction. Chưa có kết luận data corruption. Cập nhật tiếp theo lúc ...”
+**11.** "A subset of payment requests in Region A is timing out following a network policy change. External synthetics confirm Region B remains operational; Network team is verifying change CHG-771 and a rehearsed rollback option. Security is assessing trust-boundary impact; Data/App teams are checking retries and transactions. No data corruption is concluded yet. Next update at ..."
 
-**12.** Critical payment journeys đạt, transaction/data correctness được xác minh, error/latency trở lại ngưỡng, monitoring đủ, temporary mitigation có owner/expiry và design follow-up được giao.
+**12.** Critical payment journeys pass, transaction/data correctness verified, errors/latency back within bounds, monitoring adequate, any interim mitigations owned/expiring, and design follow-ups assigned.
 
-### 35.4. Tiêu chí đạt
+### 35.4. Passing Criteria
 
-Người học đạt khi:
+- Grounds severity in user impact.
+- Separates runbook route rollback from topology redesign.
+- Engages Network, Security, App, and Data authorities appropriately.
+- Accounts for duplicate transactions and observability gaps.
+- Maintains time-boxes, decision logs, approvals, stop conditions, and rollbacks.
+- Converts design questions into owned, deadlined items with explicit forums.
+- Closes incidents only after verified recovery.
 
-- Đặt user impact làm cơ sở severity.
-- Phân biệt route rollback trong runbook với redesign topology.
-- Gọi đúng Network, Security, App và Data authority.
-- Không bỏ qua duplicate transaction và observability gap.
-- Có time-box, decision log, approval, stop condition và rollback.
-- Chuyển design question thành action có owner, forum và deadline.
-- Chỉ đóng incident sau khi recovery được xác minh.
+## 36. On-Call Operations Checklist
 
-## 36. Checklist trực vận hành
+### Scope and Impact
 
-### Phạm vi và tác động
+- [ ] Incident described by service, user journeys, tenants, regions, and data/security impact.
+- [ ] Severity based on impact and policy, not technical complexity.
+- [ ] Management plane, data plane, and observability separated.
+- [ ] Unknown/unobservable items logged clearly rather than assumed healthy.
 
-- [ ] Incident được mô tả theo service, user journey, tenant, region và data/security impact.
-- [ ] Severity dựa trên impact và policy, không dựa vào độ phức tạp kỹ thuật.
-- [ ] Management plane, data plane và observability được phân biệt.
-- [ ] Unknown/unobservable được ghi rõ, không giả định healthy.
+### Coordination and Authority
 
-### Điều phối và authority
+- [ ] IC, service owner, technical lead, Infrastructure SME, Data/Security SMEs, and scribe assigned.
+- [ ] Every workstream has a question, owner, time-box, and output.
+- [ ] Design authority/change authority engaged when edits exceed operational bounds.
+- [ ] IC never makes design/data/security decisions outside authority.
+- [ ] Decision log distinguishes `INCIDENT`, `CHANGE`, `DESIGN`, `SECURITY`, and `FOLLOW_UP`.
 
-- [ ] IC, service owner, technical lead, Infrastructure SME, Data/Security SME và scribe được phân vai.
-- [ ] Mỗi workstream có câu hỏi, owner, time-box và output.
-- [ ] Design authority/change authority được gọi khi thay đổi vượt phạm vi vận hành.
-- [ ] IC không tự quyết design/data/security ngoài quyền hạn.
-- [ ] Decision log phân biệt `INCIDENT`, `CHANGE`, `DESIGN`, `SECURITY` và `FOLLOW_UP`.
+### Mitigation and Change Control
 
-### Mitigation và change control
+- [ ] Containment/mitigation uses known mechanisms or undergoes risk review.
+- [ ] Scope, blast radius, reversibility, and data/security impact assessed.
+- [ ] Changes have approvers, operators, observers, and audits.
+- [ ] Stop conditions and rollback/forward-recovery are clear.
+- [ ] Temporary exceptions have owners, expirations/review dates, and removal plans.
+- [ ] Design debates never unnecessarily delay safe mitigations.
 
-- [ ] Containment/mitigation dùng cơ chế đã biết hoặc có risk review.
-- [ ] Scope, blast radius, reversibility, data/security impact được đánh giá.
-- [ ] Change có approver, operator, observer và audit.
-- [ ] Stop condition và rollback/forward-recovery rõ.
-- [ ] Temporary exception có owner, expiry/review và removal plan.
-- [ ] Design discussion không trì hoãn safe mitigation không cần thiết.
+### Recovery, Closure, and Follow-Up
 
-### Recovery, closure và follow-up
+- [ ] User journeys, SLIs, data integrity, and security states meet criteria.
+- [ ] Monitoring/paging suffice for visibility.
+- [ ] Residual risks and temporary mitigations have owners.
+- [ ] Design questions have owners, review forums, and deadlines.
+- [ ] Incident closed independently of permanent remediation.
+- [ ] Handover includes read-back/ACK and action ownership.
+- [ ] Postmortem includes measurable corrective actions and retest evidence.
 
-- [ ] User journey, SLI, data integrity và security state đạt tiêu chí.
-- [ ] Monitoring/paging đủ để quan sát.
-- [ ] Residual risk và mitigation tạm có owner.
-- [ ] Design questions có owner, review forum và deadline.
-- [ ] Incident được đóng độc lập với permanent remediation.
-- [ ] Handover có read-back/ACK và action ownership.
-- [ ] Postmortem có corrective actions đo được và retest evidence.
+## Summary
 
-## Tổng kết
+Incident Management and Infrastructure Design must collaborate closely yet remain distinct. Incident Management stays focused on service impact, severity, coordination, evidence, containment, mitigation, recovery, and communications. Infrastructure Design resolves long-term technical structures through requirements, alternatives, trade-offs, reviews, and rollouts. Infrastructure SMEs join incidents to supply evidence and options; design authorities retain architectural approval under governance.
 
-Incident Management và Infrastructure Design cần phối hợp nhưng không nên nhập làm một. Incident Management giữ trọng tâm ở tác động dịch vụ, severity, điều phối, evidence, containment, mitigation, recovery và communication. Infrastructure Design giải quyết cấu trúc kỹ thuật dài hạn bằng requirements, alternatives, trade-offs, review và rollout. Infrastructure SME tham gia incident để cung cấp bằng chứng và lựa chọn; design authority giữ quyền phê duyệt thay đổi kiến trúc theo governance.
-
-Cách làm hiệu quả là **xác nhận user impact → lập Incident Command và workstream → triage có time-box → chọn mitigation an toàn theo authority → xác minh dịch vụ/dữ liệu → đóng incident với residual risk có owner → chuyển design question sang review riêng → triển khai và retest remediation**. Không trì hoãn hành động an toàn để tranh luận thiết kế, cũng không dùng áp lực incident làm lý do cho một thay đổi kiến trúc thiếu review.
+An effective approach is **confirm user impact → establish Incident Command and workstreams → time-boxed triage → pick safe mitigations under authority → verify service/data recovery → close incident with owned residual risks → move design questions to dedicated review → implement and retest remediation**. Never delay safe action to debate architecture, and never exploit incident pressure to push unreviewed structural changes.

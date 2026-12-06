@@ -1,225 +1,225 @@
-# Thử nghiệm migration và backfill với dữ liệu có kích thước đại diện
+# Testing Migrations and Backfills with Representative-Size Data
 
-## 1. Vì sao phải thử migration và backfill ở quy mô gần production?
+## 1. Why Test Migrations and Backfills at Near-Production Scale?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, learners compare Recreate, Rolling Update, Blue-Green, and Canary across downtime, resources, and risk; practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or the cloud.
 
-Migration thay đổi cấu trúc hoặc quy tắc lưu trữ dữ liệu. Backfill đọc dữ liệu đã tồn tại rồi tính toán, chuẩn hóa hoặc ghi thêm giá trị theo schema mới. Cả hai có thể ảnh hưởng trực tiếp tới thời gian phục vụ, tính đúng đắn của dữ liệu và khả năng quay lui.
+Migrations modify database structure or storage rules. Backfills read existing records and compute, normalize, or populate new values matching the new schema. Both can directly impact service availability, data correctness, and rollback safety.
 
-Một migration chạy thành công trên vài nghìn dòng không chứng minh nó an toàn trên hàng trăm triệu dòng. Khi quy mô tăng, các vấn đề có thể xuất hiện mà dữ liệu nhỏ không thể bộc lộ:
+A migration succeeding on a few thousand rows does not prove safety on hundreds of millions of rows. As scale grows, problems emerge that small datasets never reveal:
 
-- Thời gian chạy tăng do số dòng, index và quan hệ dữ liệu.
-- Lock giữ lâu làm request production chờ hoặc timeout.
-- Transaction lớn tạo nhiều WAL/redo log, replication lag và áp lực storage.
-- Backfill cạnh tranh CPU, I/O và connection với workload thật.
-- Dữ liệu lệch phân phối, tenant lớn hoặc hot key làm một số batch chậm hơn nhiều.
-- Null, duplicate, giá trị legacy và dữ liệu bất thường làm logic chuyển đổi sai.
-- Job bị dừng giữa chừng để lại trạng thái cập nhật một phần.
-- Retry không idempotent có thể ghi đè dữ liệu mới hoặc tạo side effect trùng.
-- Replica, cache, search index và event consumer có thể chưa theo kịp dữ liệu nguồn.
+- Execution time increases due to row counts, indexes, and relationships.
+- Long-held locks cause production requests to queue or time out.
+- Huge transactions generate heavy WAL/redo logs, replication lag, and storage pressure.
+- Backfills compete for CPU, I/O, and connections against live workloads.
+- Skewed data, large tenants, or hot keys make certain batches vastly slower.
+- Nulls, duplicates, legacy values, and anomalies break transformation logic.
+- Interrupted jobs leave partial update states behind.
+- Non-idempotent retries overwrite fresh writes or trigger duplicate side effects.
+- Replicas, caches, search indexes, and event consumers fall behind source data.
 
-Thử nghiệm với dữ liệu có kích thước và phân phối đại diện giúp phát hiện các vấn đề này trước khi production chịu tác động. Mục tiêu không chỉ là chứng minh migration chạy xong, mà còn phải đo được thời gian, mức tiêu thụ tài nguyên, tác động tới workload, khả năng resume và tính đúng đắn sau khi chạy.
+Testing with representative size and distribution uncovers these issues before production feels the impact. The goal is not merely proving a migration completes, but measuring duration, resource consumption, workload impact, resumability, and post-run correctness.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xây dựng bộ dữ liệu thử nghiệm đại diện cho quy mô và phân phối production.
-2. Chọn cách tạo, masking hoặc tổng hợp dữ liệu an toàn.
-3. Thiết lập môi trường thử nghiệm tương đương production.
-4. Phân biệt schema migration, data migration và backfill.
-5. Thiết kế expand-contract để hỗ trợ phiên bản cũ và mới cùng tồn tại.
-6. Chạy backfill theo batch có giới hạn, checkpoint và idempotency.
-7. Đo thời gian, lock, I/O, WAL, replication lag và ảnh hưởng tới request.
-8. Kiểm tra tính đúng đắn bằng count, aggregate, checksum và reconciliation.
-9. Diễn tập pause, resume, retry, failure và rollback.
-10. Đưa ra quyết định go/no-go dựa trên bằng chứng và RTO.
+1. Construct test datasets representative of production volume and distribution.
+2. Choose safe data generation, masking, or synthesis approaches.
+3. Build production-equivalent test environments.
+4. Distinguish schema migrations, data migrations, and backfills.
+5. Design expand-contract patterns so old and new versions coexist.
+6. Run backfills in bounded batches with checkpoints and idempotency.
+7. Measure duration, locks, I/O, WAL, replication lag, and request impact.
+8. Verify correctness using counts, aggregates, checksums, and reconciliation.
+9. Rehearse pause, resume, retries, failures, and rollbacks.
+10. Make go/no-go decisions grounded in evidence and RTO.
 
-## 2. Phân biệt schema migration, data migration và backfill
+## 2. Distinguishing Schema Migration, Data Migration, and Backfill
 
-Ba khái niệm này có liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-| Loại thay đổi | Mục tiêu | Ví dụ | Rủi ro chính |
+| Change Type | Objective | Example | Primary Risk |
 |---|---|---|---|
-| Schema migration | Thay đổi cấu trúc database | Thêm cột, index, constraint, bảng | Lock, table rewrite, thời gian DDL |
-| Data migration | Chuyển dữ liệu sang cấu trúc hoặc semantics mới | Chuyển bảng cũ sang bảng mới, đổi mã trạng thái | Sai mapping, mất dữ liệu, consistency |
-| Backfill | Tính và ghi giá trị mới cho dữ liệu đã tồn tại | Điền cột normalized_status cho các order cũ | Tải lớn, batch lỗi, ghi đè cập nhật mới |
+| Schema migration | Alter database structure | Add column, index, constraint, or table | Locks, table rewrites, DDL duration |
+| Data migration | Move data into a new structure or semantics | Migrate legacy table to new table, remap status codes | Wrong mapping, data loss, consistency |
+| Backfill | Compute and populate new values for existing records | Populate `normalized_status` for historical orders | Heavy load, batch failures, overwriting fresh updates |
 
-Một release có thể cần cả ba. Ví dụ:
+A single release may require all three. For example:
 
-1. Thêm cột mới để lưu trạng thái chuẩn hóa.
-2. Cập nhật ứng dụng để ghi đồng thời trường cũ và trường mới.
-3. Backfill dữ liệu lịch sử theo batch.
-4. Xác minh dữ liệu mới.
-5. Chuyển read path sang trường mới.
-6. Sau khi hết rollback window, xóa trường cũ trong một release riêng.
+1. Add a new column to store normalized status.
+2. Update the application to dual-write both old and new fields.
+3. Backfill historical records in batches.
+4. Verify new data.
+5. Switch read paths to the new field.
+6. Drop the old field in a separate release once the rollback window closes.
 
-Không nên gom toàn bộ quy trình thành một câu lệnh migration dài nếu điều đó tạo transaction lớn, lock dài hoặc không thể resume.
+Never bundle the entire process into one giant migration statement if doing so creates massive transactions, prolonged locks, or non-resumable runs.
 
-## 3. Dữ liệu đại diện phải giống production ở những khía cạnh nào?
+## 3. In What Dimensions Must Representative Data Match Production?
 
-### 3.1. Kích thước tổng thể
+### 3.1. Overall Size
 
-Bộ dữ liệu cần phản ánh quy mô dự kiến trong thời gian vận hành:
+The dataset must reflect expected operational scale:
 
-- Số dòng của từng bảng.
-- Kích thước trung bình và p95 của row.
-- Số lượng index và kích thước index.
-- Số lượng partition.
-- Số foreign key và quan hệ giữa bảng.
-- Số tenant hoặc customer.
-- Tỷ lệ dữ liệu mới so với dữ liệu cũ.
-- Tổng dung lượng database và tốc độ tăng trưởng.
+- Row counts per table.
+- Average and p95 row sizes.
+- Index counts and index sizes.
+- Partition counts.
+- Foreign keys and inter-table relationships.
+- Tenant or customer counts.
+- Ratio of recent vs. historical records.
+- Total database footprint and growth rate.
 
-Một bảng có 10 triệu dòng nhỏ với hai index không đại diện cho bảng 10 triệu dòng có JSON lớn, sáu index và nhiều foreign key.
+A table of 10 million narrow rows with two indexes does not represent 10 million rows containing large JSON blobs, six indexes, and multiple foreign keys.
 
-### 3.2. Phân phối dữ liệu
+### 3.2. Data Distribution
 
-Tổng số dòng giống production chưa đủ. Cần mô phỏng phân phối:
+Matching row counts alone is not enough. Model distributions:
 
-- Tỷ lệ NULL, empty string và default value.
-- Tỷ lệ từng enum/status.
-- Độ lệch phân phối giữa tenant.
-- Tỷ lệ duplicate hoặc gần duplicate.
-- Giá trị biên và dữ liệu legacy.
-- Ngày tháng cũ/mới và timezone.
-- Payload ngắn, trung bình và rất lớn.
-- Dữ liệu thiếu quan hệ hoặc quan hệ nhiều cấp.
-- Tỷ lệ record đã archived/deleted/soft-deleted.
+- Ratios of NULLs, empty strings, and default values.
+- Distributions across enum/status values.
+- Skew across tenants.
+- Rates of duplicates or near-duplicates.
+- Boundary values and legacy data.
+- Old/new timestamps and timezones.
+- Short, average, and very large payloads.
+- Missing relationships or deep hierarchies.
+- Ratio of archived/deleted/soft-deleted records.
 
-Ví dụ, production có một tenant chiếm 45% số order. Nếu test chia đều 1.000 tenant, phép thử sẽ bỏ qua hot partition hoặc hot index page có thể xuất hiện trong production.
+For instance, if one production tenant holds 45% of all orders, evenly splitting test data across 1,000 tenants misses hot partitions or hot index pages that occur in production.
 
-### 3.3. Temporal distribution và write pattern
+### 3.3. Temporal Distribution and Write Patterns
 
-Backfill thường chạy trong khi ứng dụng tiếp tục ghi dữ liệu. Cần phản ánh:
+Backfills usually run while applications keep writing data. Reflect:
 
-- Tỷ lệ insert/update/delete mới.
-- Tần suất cập nhật record cũ.
-- Số transaction đồng thời.
-- Mẫu burst theo giờ.
-- Batch job chạy trùng thời điểm.
-- Retention và archive policy.
-- Các luồng event phát sinh từ cập nhật dữ liệu.
+- Insert/update/delete rates for live traffic.
+- Update frequency on older records.
+- Concurrent transaction counts.
+- Hourly burst patterns.
+- Overlapping batch jobs.
+- Retention and archival policies.
+- Downstream event streams triggered by data updates.
 
-Một test chỉ chạy backfill trên database đứng yên có thể bỏ sót race condition giữa backfill và request mới.
+Testing a backfill only on an idle database misses race conditions against live writes.
 
-### 3.4. Index, constraint và physical layout
+### 3.4. Indexes, Constraints, and Physical Layout
 
-Migration có thể bị chi phối bởi cấu trúc vật lý:
+Migrations can be dominated by physical layout:
 
-- B-tree hoặc index loại khác.
-- Partial index và composite index.
-- Foreign key và unique constraint.
-- Partitioning.
+- B-tree or specialized index types.
+- Partial and composite indexes.
+- Foreign keys and unique constraints.
+- Partitioning schemes.
 - Table bloat/dead tuples.
-- Fragmentation hoặc clustering.
+- Fragmentation or clustering.
 - Compression.
 - Replication topology.
 
-Không nên tạo dữ liệu thử nghiệm rồi bỏ index để migration chạy nhanh, nếu production có index đó và vẫn cần duy trì workload.
+Never strip indexes in test data just to make a migration run fast if production carries those indexes and needs them for live queries.
 
-### 3.5. Dữ liệu bất thường và legacy
+### 3.5. Anomalous and Legacy Data
 
-Bao gồm:
+Include:
 
-- Giá trị status không nằm trong enum mới.
-- Timestamp sai hoặc thiếu timezone.
-- Text chứa ký tự ngoài dự kiến.
-- Decimal vượt precision.
-- Record orphan.
-- ID trùng do import cũ.
-- Dữ liệu mã hóa theo format cũ.
-- Row có payload lớn bất thường.
+- Status values absent from new enums.
+- Malformed timestamps or missing timezones.
+- Text containing unexpected characters.
+- Decimals exceeding precision.
+- Orphan records.
+- Duplicate IDs from legacy imports.
+- Data encrypted in legacy formats.
+- Rows with unusually large payloads.
 
-Migration phải có quy tắc xử lý rõ: chuyển đổi, đưa vào quarantine, đánh dấu cần review hoặc dừng. Không âm thầm gán mọi giá trị lạ về một default nếu điều đó che giấu lỗi dữ liệu.
+Migrations need explicit handling rules: transform, quarantine, flag for review, or halt. Never silently coerce unknown values to a default if that hides data corruption.
 
-## 4. Tạo dữ liệu thử nghiệm an toàn
+## 4. Generating Test Data Safely
 
-### 4.1. Synthetic data
+### 4.1. Synthetic Data
 
-Synthetic data được tạo mới theo schema và phân phối đã mô tả. Ưu điểm:
+Synthetic data is generated fresh matching target schemas and distributions. Advantages:
 
-- Không mang dữ liệu cá nhân thật.
-- Có thể điều chỉnh volume, skew và edge cases.
-- Có thể tái tạo bằng seed cố định.
-- Dễ tạo trạng thái lỗi có kiểm soát.
-- Có thể chia theo tenant, region và thời gian.
+- Contains no real personal data.
+- Allows tuning volume, skew, and edge cases.
+- Reproducible via fixed seeds.
+- Easy to inject controlled error states.
+- Partitionable by tenant, region, and time.
 
-Hạn chế là dữ liệu tổng hợp có thể không mô phỏng chính xác độ phức tạp hoặc lịch sử thực tế. Cần xác định rõ những đặc điểm nào đã được mô phỏng và đặc điểm nào còn thiếu.
+Its limitation is that synthetic data may miss subtle real-world historical quirks. Document clearly which properties are modeled and which are omitted.
 
-### 4.2. Masked production snapshot
+### 4.2. Masked Production Snapshots
 
-Snapshot từ production có thể phản ánh chính xác distribution và physical layout hơn, nhưng cần:
+Production snapshots mirror true distributions and physical layouts more closely, but require:
 
-- Phê duyệt quyền sử dụng.
-- Mask hoặc tokenize thông tin cá nhân.
-- Xóa credential, token, secret và dữ liệu nhạy cảm.
-- Bảo vệ quan hệ tham chiếu sau masking.
-- Kiểm tra dữ liệu trong log, backup và export.
-- Giới hạn quyền truy cập và retention.
-- Xóa snapshot theo policy khi hết nhu cầu.
+- Formal access approval.
+- Masking or tokenizing personal information.
+- Stripping credentials, tokens, secrets, and sensitive data.
+- Preserving referential integrity post-masking.
+- Checking logs, backups, and exports for leaked data.
+- Restricting access and retention.
+- Deleting snapshots per policy when no longer needed.
 
-Masking phải giữ đặc tính cần cho thử nghiệm. Ví dụ, thay email bằng chuỗi ngẫu nhiên nhưng giữ nguyên độ dài, tính duy nhất và quan hệ theo tenant nếu các yếu tố đó ảnh hưởng index hoặc query plan.
+Masking must preserve properties relevant to testing. For example, replace emails with random strings of matching length, uniqueness, and tenant distribution if those traits affect indexes or query plans.
 
-### 4.3. Giữ referential integrity
+### 4.3. Preserving Referential Integrity
 
-Nếu thay ID hoặc khóa tham chiếu, cần áp dụng mapping nhất quán trên mọi bảng liên quan. Nếu không, foreign key và join pattern sẽ khác production.
+When rewriting IDs or foreign keys, apply consistent mappings across all related tables. Otherwise, foreign keys and join cardinalities diverge from production.
 
-Dữ liệu tổng hợp cần giữ:
+Synthetic data must preserve:
 
-- Cardinality.
-- Quan hệ một-nhiều/nhiều-nhiều.
-- Tỷ lệ orphan nếu production có legacy orphan được chấp nhận.
+- Cardinalities.
+- One-to-many/many-to-many ratios.
+- Legacy orphan ratios if production tolerates accepted orphans.
 - Tenant ownership.
-- Phân bố parent/child.
-- Tính duy nhất của key.
+- Parent/child distributions.
+- Key uniqueness.
 
-### 4.4. Tạo dữ liệu có thể tái lập
+### 4.4. Reproducible Data Generation
 
-Lưu metadata của dataset:
+Archive dataset metadata:
 
-- Dataset ID và seed.
-- Thời điểm tạo.
+- Dataset ID and seed.
+- Creation timestamp.
 - Generator version.
-- Số dòng theo bảng.
-- Phân phối chính.
-- Index/partition layout.
+- Row counts per table.
+- Primary distributions.
+- Index/partition layouts.
 - Masking version.
-- Snapshot hoặc fixture reference.
-- Những khác biệt có chủ ý so với production.
+- Snapshot or fixture reference.
+- Intentional differences from production.
 
-Không cần lưu dữ liệu nhạy cảm trong release record; chỉ lưu metadata và reference tới nơi lưu an toàn.
+Never store sensitive data inside release records; store only metadata and references to secure storage.
 
-## 5. Mức độ đại diện và chiến lược tăng quy mô
+## 5. Representativeness Levels and Scaling Strategy
 
-### 5.1. Các mức test
+### 5.1. Testing Tiers
 
-| Mức | Dữ liệu | Mục tiêu |
+| Tier | Data Volume | Objective |
 |---|---|---|
-| Unit/logic | Vài dòng edge case | Kiểm tra mapping và semantics |
-| Component | Vài nghìn đến hàng trăm nghìn dòng | Kiểm tra transaction, retry, idempotency |
-| Scale rehearsal | Tỷ lệ đáng kể của production | Đo throughput, lock, I/O và batch behavior |
-| Full-size rehearsal | Gần bằng production hoặc snapshot đã mask | Ước lượng thời gian và tác động ở quy mô thật |
-| Production canary | Dữ liệu thật trong phạm vi kiểm soát | Xác minh hành vi với traffic và workload thật |
+| Unit/logic | Handful of edge-case rows | Verify mapping and semantics |
+| Component | Thousands to hundreds of thousands of rows | Verify transactions, retries, idempotency |
+| Scale rehearsal | Substantial fraction of production | Measure throughput, locks, I/O, and batch behavior |
+| Full-size rehearsal | Near-production or masked snapshot | Estimate duration and impact at true scale |
+| Production canary | Live data within bounded scope | Verify behavior with real traffic and workloads |
 
-Các mức số dòng chỉ là gợi ý. Một bảng nhỏ nhưng có index phức tạp có thể cần test scale sớm; một bảng lớn nhưng append-only và không có rewrite có thể có profile khác.
+Row counts are illustrative. A smaller table with complex indexes may require early scale testing; a huge append-only table without rewrites will behave differently.
 
-### 5.2. Không ngoại suy tuyến tính một cách máy móc
+### 5.2. Never Extrapolate Linearly by Rote
 
-Nếu backfill 1 triệu dòng mất 2 phút, không thể mặc định 100 triệu dòng sẽ mất 200 phút. Khi quy mô tăng:
+If backfilling 1 million rows takes 2 minutes, never assume 100 million rows will take 200 minutes. As scale increases:
 
-- Cache không còn chứa toàn bộ working set.
-- I/O chuyển từ memory sang disk.
-- Index lớn hơn và cache hit giảm.
-- WAL/redo log tăng.
-- Replica lag có thể làm chậm hoặc buộc pause.
-- Vacuum/compaction cạnh tranh tài nguyên.
-- Hot partition hoặc lock contention xuất hiện.
-- Throughput có thể giảm theo thời gian.
+- Working sets overflow memory caches.
+- I/O shifts from memory to disk.
+- Larger indexes suffer lower cache hit rates.
+- WAL/redo volume grows.
+- Replica lag slows progress or forces pauses.
+- Vacuum/compaction competes for resources.
+- Hot partitions or lock contention emerge.
+- Throughput often degrades over time.
 
-Cần chạy ở nhiều scale point và quan sát đường cong throughput, không chỉ đo một điểm nhỏ.
+Test at multiple scale points and plot the throughput curve rather than extrapolating from a single small run.
 
-### 5.3. Ước lượng thời gian
+### 5.3. Estimating Duration
 
-Một ước lượng sơ bộ:
+A rough estimate:
 
 ~~~text
 estimated_backfill_time =
@@ -230,231 +230,231 @@ estimated_backfill_time =
   + operational_pause_budget
 ~~~
 
-Effective throughput phải được đo trong điều kiện có workload đồng thời và giới hạn tài nguyên giống production. Nếu throughput thay đổi theo batch, có thể dùng tốc độ p50/p95 hoặc kịch bản bảo thủ để ước lượng.
+Measure effective throughput under concurrent workloads and production-like resource limits. If throughput varies across batches, use p50/p95 speeds or conservative scenarios for estimation.
 
-### 5.4. Kiểm tra tăng trưởng trong rollback window
+### 5.4. Accounting for Growth Within Rollback Windows
 
-Không chỉ test số dòng hiện tại. Nếu migration sẽ chạy sau vài tháng nữa, cần dự báo volume tại thời điểm release. Thử nghiệm nên bao phủ:
+Do not test only today's row count. If the migration deploys months from now, project volume at release time. Testing should cover:
 
-- Dataset hiện tại.
-- Dataset dự kiến khi release.
-- Tốc độ insert trong lúc backfill.
-- Tăng trưởng trong observation window.
-- Retention hoặc archive đang diễn ra.
+- Current dataset.
+- Projected dataset at release.
+- Live insert rate during the backfill.
+- Growth across the observation window.
+- Concurrent retention or archival jobs.
 
-## 6. Môi trường thử nghiệm tương đương production
+## 6. Production-Equivalent Test Environments
 
-### 6.1. Database engine và version
+### 6.1. Database Engine and Version
 
-Cần dùng cùng loại engine và version hoặc xác định rõ khác biệt:
+Match engine and version, or document exact differences:
 
-- PostgreSQL/MySQL/SQL Server/Oracle hoặc engine tương ứng.
+- PostgreSQL/MySQL/SQL Server/Oracle or relevant engine.
 - Major/minor version.
-- Extension.
-- Collation và timezone.
+- Extensions.
+- Collation and timezone.
 - Isolation level.
 - Replication mode.
-- Parameter group.
+- Parameter groups.
 - DDL behavior.
 
-Một DDL có thể nhanh trên engine/version này nhưng gây table rewrite hoặc lock trên engine khác.
+A DDL statement may run instantly on one engine/version while triggering a blocking table rewrite on another.
 
-### 6.2. Tài nguyên và storage
+### 6.2. Compute and Storage
 
-So sánh:
+Compare:
 
-- CPU và memory.
-- Storage type và IOPS.
-- Throughput.
+- CPU and memory.
+- Storage class and IOPS.
+- Disk throughput.
 - Network bandwidth.
-- Cache size.
+- Cache/buffer pool size.
 - Disk latency.
 - WAL/redo log capacity.
-- Replica count và replication topology.
+- Replica count and replication topology.
 
-Nếu test database nhỏ hơn production nhiều lần, throughput có thể cao giả tạo do toàn bộ index nằm trong memory.
+If the test database is far smaller than production, throughput can look artificially high because the entire index fits in memory.
 
-### 6.3. Workload đồng thời
+### 6.3. Concurrent Workload
 
-Chạy workload đại diện trong khi migration/backfill diễn ra:
+Run representative workloads during migrations/backfills:
 
-- Read query thường xuyên.
-- Insert/update/delete.
-- Transaction dài.
-- Batch job.
-- Event consumer.
-- Report/analytics query.
-- Backup hoặc replication.
+- Frequent read queries.
+- Inserts/updates/deletes.
+- Long-running transactions.
+- Batch jobs.
+- Event consumers.
+- Reporting/analytics queries.
+- Backups or replication streams.
 
-Mục tiêu là đo migration trong bối cảnh database vẫn phục vụ ứng dụng, không phải chỉ đo tốc độ tối đa trên database rảnh.
+The goal is measuring the migration while the database serves live applications—not peak speed on an idle database.
 
-### 6.4. Kiểm tra environment drift
+### 6.4. Checking Environment Drift
 
-Ghi lại cấu hình test và production:
+Document test vs. production configs:
 
 - Database parameters.
 - Indexes/constraints.
-- Connection pool.
-- Network path.
+- Connection pools.
+- Network paths.
 - Replica topology.
 - Migration tool version.
-- Batch size và concurrency.
-- Monitoring query.
+- Batch sizes and concurrency.
+- Monitoring queries.
 
-Nếu môi trường test khác production, ghi rõ giới hạn khi diễn giải kết quả.
+Where test differs from production, note explicit interpretation limits.
 
-## 7. Thiết kế migration tương thích nhiều phiên bản
+## 7. Designing Multi-Version Compatible Migrations
 
-### 7.1. Expand-contract
+### 7.1. Expand-Contract
 
-Expand-contract chia thay đổi phá vỡ tương thích thành nhiều release:
+Expand-contract splits breaking changes across multiple releases:
 
-1. **Expand:** thêm schema mới theo cách code cũ vẫn hoạt động.
-2. **Compatibility release:** code mới có thể đọc/ghi cả format cũ và mới.
-3. **Backfill:** chuyển dữ liệu cũ sang format mới theo batch.
-4. **Verify:** kiểm tra dữ liệu và đồng bộ.
-5. **Switch read:** chuyển read path sang schema mới.
-6. **Stop old writes:** dừng ghi trường cũ sau khi mọi writer cũ đã được thay.
-7. **Contract:** xóa schema cũ trong release riêng sau rollback window.
+1. **Expand:** add new schema elements without breaking old code.
+2. **Compatibility release:** new code reads/writes both old and new formats.
+3. **Backfill:** convert old data to the new format in batches.
+4. **Verify:** validate data correctness and sync.
+5. **Switch reads:** point read paths to the new schema.
+6. **Stop old writes:** cease writing old fields once all old writers are replaced.
+7. **Contract:** drop old schema elements in a separate release after the rollback window closes.
 
-Cách này hỗ trợ Rolling Update và Blue-Green vì phiên bản cũ và mới có thể cùng chạy trong một khoảng thời gian.
+This supports Rolling Updates and Blue-Green deployments since old and new code run simultaneously.
 
-### 7.2. Thứ tự rollout ứng dụng và migration
+### 7.2. Sequencing Application and Migration Rollouts
 
-Một trình tự phổ biến:
+A typical sequence:
 
-- Deploy schema mở rộng.
-- Deploy code hỗ trợ cả schema cũ và mới.
-- Bật dual-write hoặc cơ chế đồng bộ.
-- Chạy backfill.
-- Validate và reconcile.
-- Chuyển đọc sang trường mới.
-- Theo dõi trong rollback window.
-- Dừng writer cũ.
-- Contract schema sau khi không còn consumer cũ.
+- Deploy expanded schema.
+- Deploy code supporting both old and new schemas.
+- Enable dual-write or sync mechanisms.
+- Run backfill.
+- Validate and reconcile.
+- Switch reads to the new field.
+- Monitor through the rollback window.
+- Stop old writers.
+- Contract schema once no old consumers remain.
 
-Thứ tự cụ thể phụ thuộc hướng tương thích. Không deploy code chỉ đọc trường mới trước khi dữ liệu đã được backfill và kiểm chứng.
+Exact order depends on compatibility direction. Never deploy code that reads exclusively from the new field before backfill and validation complete.
 
-### 7.3. Dual-write và race condition
+### 7.3. Dual-Writes and Race Conditions
 
-Nếu ứng dụng tiếp tục cập nhật dữ liệu trong khi backfill chạy, cần tránh tình huống backfill ghi giá trị cũ đè lên dữ liệu mới.
+When applications update records concurrently with a backfill, prevent the backfill from overwriting newer values with stale reads.
 
-Ví dụ:
+Example:
 
-- Request cập nhật status từ PENDING sang SHIPPED.
-- Dual-write ghi status mới vào cột cũ và cột mới.
-- Backfill đọc giá trị cũ trước đó rồi ghi lại cột mới.
-- Nếu không có điều kiện bảo vệ, backfill có thể ghi đè SHIPPED bằng PENDING.
+- A request updates status from `PENDING` to `SHIPPED`.
+- Dual-write updates both old and new columns to `SHIPPED`.
+- Backfill had read the earlier `PENDING` value and writes it to the new column.
+- Without guards, the backfill overwrites `SHIPPED` back to `PENDING`.
 
-Giải pháp có thể gồm:
+Solutions include:
 
-- Deploy dual-write trước khi backfill.
-- Chỉ backfill các row chưa có giá trị mới.
-- Dùng version/timestamp hoặc optimistic concurrency.
-- Cập nhật trong transaction với điều kiện version không đổi.
-- Dùng CDC hoặc change log để áp dụng các thay đổi phát sinh trong lúc backfill.
-- Reconcile sau backfill để tìm chênh lệch.
+- Deploying dual-write before starting backfill.
+- Backfilling only rows lacking the new value.
+- Using version numbers, timestamps, or optimistic concurrency.
+- Updating inside transactions checking that version has not changed.
+- Using CDC or change logs to apply concurrent changes during backfill.
+- Reconciling post-backfill to catch discrepancies.
 
-### 7.4. Backfill không thay thế change capture
+### 7.4. Backfill Does Not Replace Change Capture
 
-Backfill xử lý dữ liệu tồn tại tại thời điểm quét. Nó không tự động xử lý các thay đổi phát sinh sau khi cursor đã đi qua.
+Backfill processes records existing when scanned. It does not automatically capture changes occurring after the scan cursor passes.
 
-Nếu dữ liệu tiếp tục thay đổi, cần dual-write, CDC, event log hoặc một vòng reconciliation cuối để bảo đảm không bỏ sót.
+When data mutates continuously, pair backfill with dual-writes, CDC, event logs, or a final reconciliation pass so nothing slips through.
 
-## 8. Thử nghiệm DDL và tác động lock
+## 8. Testing DDL and Lock Impact
 
-### 8.1. Phân loại DDL
+### 8.1. Classifying DDL
 
-DDL có thể gồm:
+DDL operations include:
 
-- Thêm cột nullable.
-- Thêm cột với default.
-- Đổi kiểu dữ liệu.
-- Thêm constraint.
-- Tạo index.
-- Đổi tên hoặc xóa cột.
-- Tạo bảng hoặc partition.
-- Rebuild index.
-- Thay primary key.
+- Adding nullable columns.
+- Adding columns with defaults.
+- Changing column data types.
+- Adding constraints.
+- Creating indexes.
+- Renaming or dropping columns.
+- Creating tables or partitions.
+- Rebuilding indexes.
+- Changing primary keys.
 
-Mỗi thao tác có đặc tính lock và thời gian khác nhau theo engine/version. Không kết luận một câu lệnh là online chỉ dựa vào tên hoặc syntax.
+Lock behavior and execution time vary heavily by engine and version. Never assume a statement is online based purely on its name or syntax.
 
-### 8.2. Lock duration và lock queue
+### 8.2. Lock Duration and Lock Queues
 
-Một migration có thể giữ lock ngắn nhưng vẫn gây tác động lớn nếu phải chờ lock hoặc làm các request khác xếp hàng.
+Even a brief migration lock can cause major disruption if it queues behind a long transaction and blocks subsequent application queries.
 
-Cần đo:
+Measure:
 
-- Thời gian chờ lock.
-- Thời gian giữ lock.
-- Số transaction bị block.
+- Lock wait time.
+- Lock hold time.
+- Blocked transaction counts.
 - p95/p99 query latency.
-- Timeout/deadlock.
-- Lock queue và transaction age.
+- Timeouts/deadlocks.
+- Lock queues and transaction age.
 
-Đặt lock timeout phù hợp để migration fail nhanh khi không lấy được lock trong cửa sổ cho phép, thay vì chờ lâu rồi làm nghẽn service.
+Configure lock timeouts so migrations fail fast rather than sitting in a lock queue blocking incoming service requests.
 
-### 8.3. Tạo index online/concurrently
+### 8.3. Online / Concurrent Index Creation
 
-Một số database hỗ trợ cách tạo index giảm mức block đối với write workload. Ví dụ PostgreSQL:
+Many databases support index creation modes reducing write blocking. PostgreSQL example:
 
 ~~~sql
 CREATE INDEX CONCURRENTLY idx_orders_status_v2
 ON orders (normalized_status);
 ~~~
 
-Trong PostgreSQL, CREATE INDEX CONCURRENTLY không được chạy bên trong transaction block thông thường. Nó có thể chạy lâu hơn và vẫn có thể thất bại; cần kiểm tra index state và dọn index invalid nếu cần trước khi retry. Hành vi cụ thể phụ thuộc engine/version.
+In PostgreSQL, `CREATE INDEX CONCURRENTLY` cannot run inside a standard transaction block. It takes longer and can still fail; inspect index validity and drop invalid indexes before retrying. Exact behavior depends on engine and version.
 
-### 8.4. Test DDL ở quy mô đại diện
+### 8.4. Testing DDL at Representative Scale
 
-Đo:
+Measure:
 
-- Tổng thời gian DDL.
-- Lock acquisition và lock hold.
+- Total DDL duration.
+- Lock acquisition and hold times.
 - Disk growth.
 - CPU/I/O.
-- WAL/redo log.
+- WAL/redo generation.
 - Replica lag.
-- Query latency trong lúc DDL.
-- Khả năng cancel và phục hồi sau cancel.
+- Query latency during DDL.
+- Cancellation and post-cancel recovery.
 
-Không chạy DDL nặng cùng lúc với backfill và index rebuild nếu chưa kiểm tra cạnh tranh tài nguyên.
+Do not run heavy DDL concurrently with backfills and index rebuilds without testing resource contention.
 
-## 9. Thiết kế backfill theo batch
+## 9. Designing Batched Backfills
 
-### 9.1. Vì sao không cập nhật toàn bảng trong một transaction?
+### 9.1. Why Avoid Updating an Entire Table in One Transaction?
 
-Một transaction khổng lồ có thể:
+A monolithic transaction can:
 
-- Giữ row lock lâu.
-- Tạo lượng WAL/redo log lớn.
-- Tăng replication lag.
-- Tăng rollback time nếu lỗi.
-- Làm vacuum/cleanup khó khăn.
-- Tăng disk usage.
-- Gây lock contention với request thật.
+- Hold row locks for long durations.
+- Generate massive WAL/redo volume.
+- Spike replication lag.
+- Cause lengthy rollbacks on failure.
+- Impede vacuum/cleanup.
+- Exhaust disk space.
+- Cause lock contention with live traffic.
 
-Batch nhỏ tạo checkpoint tự nhiên và cho phép pause/resume. Nhưng batch quá nhỏ có overhead lớn; batch quá lớn gây lock và I/O spike. Cần đo để chọn kích thước phù hợp.
+Small batches create natural checkpoints and allow pause/resume. Too-small batches add overhead; too-large batches spike locks and I/O. Measure to choose the right size.
 
-### 9.2. Chọn batch size
+### 9.2. Sizing Batches
 
-Bắt đầu với batch nhỏ, đo duration và tác động, sau đó tăng dần. Ghi:
+Start small, measure duration and impact, and ramp up carefully. Record:
 
 - Rows per batch.
 - Batch duration.
 - Rows per second.
-- Lock wait.
+- Lock waits.
 - CPU/I/O.
 - WAL generation.
 - Replica lag.
 - Query p95/p99.
-- Error/retry count.
+- Error/retry counts.
 
-Có thể điều chỉnh batch size hoặc pause giữa các batch dựa trên ngưỡng. Không chọn batch chỉ theo số dòng mà không xét row size và index update cost.
+Adjust batch sizes or pause between batches based on thresholds. Never size batches purely by row count without considering row width and index maintenance costs.
 
-### 9.3. Keyset pagination
+### 9.3. Keyset Pagination
 
-Đối với một worker tuần tự, có thể dùng keyset pagination theo primary key thay vì OFFSET lớn:
+For a single sequential worker, use keyset pagination on the primary key instead of large `OFFSET` queries:
 
 ~~~sql
 SELECT id
@@ -464,13 +464,13 @@ ORDER BY id
 LIMIT :batch_size;
 ~~~
 
-Sau khi xử lý thành công, lưu checkpoint last_id. OFFSET lớn có thể làm database phải quét và bỏ qua nhiều dòng; keyset thường phù hợp hơn khi khóa sắp xếp ổn định và có index.
+After each batch succeeds, persist the `last_id` checkpoint. Large `OFFSET` values force the database to scan and discard many rows; keyset pagination performs consistently when ordering keys are stable and indexed.
 
-Cần xác định cách xử lý record mới được chèn với ID thấp hơn checkpoint hoặc record bị bỏ qua do filter. Nếu dữ liệu có thể được thêm vào vùng đã quét, cần CDC hoặc reconciliation pass.
+Decide how to handle new records inserted below the checkpoint or skipped by filters. If records can enter already-scanned ranges, pair with CDC or a reconciliation pass.
 
-### 9.4. Nhiều worker và SKIP LOCKED
+### 9.4. Multiple Workers and SKIP LOCKED
 
-Với database hỗ trợ row locking phù hợp, có thể chia công việc cho nhiều worker bằng SKIP LOCKED. Ví dụ minh họa PostgreSQL:
+On databases supporting row-level lock skipping, split work across workers with `SKIP LOCKED`. Illustrative PostgreSQL example:
 
 ~~~sql
 WITH batch AS (
@@ -492,573 +492,573 @@ FROM batch
 WHERE o.id = batch.id;
 ~~~
 
-Đây là ví dụ cho một schema cụ thể, cần kiểm thử cú pháp và execution plan trên engine/version đang dùng.
+This example targets a specific schema; verify syntax and execution plans on your exact engine and version.
 
-Với nhiều worker, không được tăng một global checkpoint vượt qua các row đang bị worker khác lock mà chưa xử lý. Một worker có thể quét lại các row còn NULL hoặc dùng work queue/partition assignment có trạng thái rõ. SKIP LOCKED giúp worker không chờ cùng một row, nhưng cần giám sát row còn sót và xử lý poison row.
+With multiple workers, never advance a single global checkpoint past rows currently locked but unfinished by another worker. Workers can re-scan remaining NULL rows or consume explicitly tracked work queues/partition assignments. `SKIP LOCKED` keeps workers from blocking one another, though you must still monitor straggler rows and isolate poison rows.
 
 ### 9.5. Idempotency
 
-Một batch idempotent có thể chạy lại mà không làm sai kết quả. Các kỹ thuật:
+An idempotent batch can be re-executed without corrupting state. Techniques:
 
-- Chỉ cập nhật row chưa có giá trị mới.
-- Dùng điều kiện version hoặc updated_at.
-- Ghi migration marker.
-- Lưu checkpoint sau khi transaction commit.
-- Dùng deterministic transformation.
-- Không phát side effect không kiểm soát trong mỗi lần retry.
+- Update only rows lacking the new value.
+- Guard updates with version or `updated_at` conditions.
+- Record migration markers.
+- Persist checkpoints only after the transaction commits.
+- Use deterministic transformations.
+- Avoid emitting uncontrolled external side effects on retries.
 
-Checkpoint phải được commit đồng bộ với batch hoặc có cơ chế reconcile. Nếu checkpoint được lưu trước khi dữ liệu commit, job có thể bỏ sót row khi resume.
+Checkpoints must commit atomically with the batch or use reconciliation. Saving a checkpoint before data commits risks skipping rows on resume.
 
-### 9.6. Transaction per batch
+### 9.6. Transaction Per Batch
 
-Mỗi batch nên có ranh giới transaction rõ:
+Each batch needs explicit transaction boundaries:
 
-1. Chọn tập row.
-2. Cập nhật các row.
-3. Kiểm tra số row thay đổi và lỗi.
+1. Select candidate rows.
+2. Update rows.
+3. Verify affected row count and errors.
 4. Commit.
-5. Ghi checkpoint/evidence.
-6. Chờ hoặc điều chỉnh tốc độ trước batch tiếp.
+5. Persist checkpoint/evidence.
+6. Sleep or throttle before the next batch.
 
-Nếu job chết sau commit nhưng trước khi ghi checkpoint, lần chạy sau có thể đọc lại batch. Idempotency giúp xử lý an toàn. Nếu checkpoint và data nằm ở hai hệ thống khác nhau, cần thiết kế giao thức để tránh lệch trạng thái.
+If a worker dies after commit but before saving the checkpoint, the next run re-reads the batch safely thanks to idempotency. If checkpoints and data reside in separate stores, design protocols to prevent state divergence.
 
-## 10. Điều tiết backfill để bảo vệ workload production
+## 10. Throttling Backfills to Protect Production Workloads
 
-### 10.1. Throttle theo tài nguyên
+### 10.1. Resource Throttling
 
-Backfill nên có giới hạn:
+Enforce limits on backfills:
 
 - Rows per second.
 - Batch size.
 - Concurrent workers.
-- Sleep/interval giữa batch.
+- Inter-batch sleep/interval.
 - Maximum database connections.
 - Maximum transaction duration.
-- CPU/I/O budget nếu nền tảng hỗ trợ.
+- CPU/I/O budgets where supported.
 
-Mục tiêu là hoàn thành trong cửa sổ vận hành mà không làm request thật vượt SLO.
+The objective is completing within operational windows without breaching live request SLOs.
 
-### 10.2. Adaptive throttling
+### 10.2. Adaptive Throttling
 
-Có thể giảm hoặc tạm dừng backfill khi:
+Automatically slow down or pause backfills when:
 
-- Query p95/p99 vượt threshold.
-- Lock wait tăng.
-- Replica lag vượt ngưỡng.
-- CPU/I/O gần saturation.
-- WAL disk gần đầy.
-- Connection pool cạn.
-- Queue age tăng.
-- Business error rate tăng.
+- Query p95/p99 exceeds thresholds.
+- Lock waits spike.
+- Replica lag breaches limits.
+- CPU/I/O nears saturation.
+- WAL disk nears capacity.
+- Connection pools exhaust.
+- Queue age climbs.
+- Business error rates rise.
 
-Khi metric phục hồi, job có thể tăng tốc từng bước theo policy. Không dùng một metric đơn lẻ; ví dụ CPU thấp nhưng replica lag cao vẫn có thể cần pause.
+Once metrics recover, ramp speed back up gradually per policy. Never rely on a single metric; low CPU paired with high replica lag still demands pausing.
 
-### 10.3. Giới hạn concurrency
+### 10.3. Capping Concurrency
 
-Tăng số worker không đảm bảo tăng throughput tuyến tính. Nhiều worker có thể tranh lock, index page, I/O và connection.
+Adding workers does not scale throughput linearly. Excessive workers contend on locks, index pages, I/O, and connections.
 
-Đo throughput ở các mức concurrency khác nhau. Chọn điểm có throughput tốt nhưng vẫn giữ headroom và SLO cho workload ứng dụng.
+Benchmark throughput across concurrency levels and select the sweet spot preserving application SLO headroom.
 
 ### 10.4. Scheduling
 
-Nếu backfill nặng, có thể chạy ngoài giờ peak hoặc theo partition/tenant. Tuy nhiên, không nên giả định ban đêm không có traffic. Hãy dùng metric thực tế và xác định cửa sổ có đủ headroom.
+Heavy backfills can be scheduled off-peak or partitioned by tenant. Never assume nighttime means zero traffic; use actual telemetry to verify sufficient headroom.
 
-### 10.5. Không để backfill chạy trong startup của application
+### 10.5. Never Run Backfills Inside Application Startup
 
-Không đặt backfill lớn trong startup hook của từng application instance. Rolling Update có thể tạo nhiều instance cùng lúc và khiến mỗi instance chạy cùng job, gây duplicate work và spike database.
+Do not embed large backfills in application instance startup hooks. Rolling Updates launch multiple instances simultaneously, causing duplicate runs and database spikes.
 
-Dùng migration job riêng có:
+Use dedicated migration jobs featuring:
 
-- Một owner/lease hoặc concurrency control.
-- Job ID và version.
-- Checkpoint.
+- Single owner/lease or concurrency control.
+- Job ID and version.
+- Checkpoints.
 - Retry/resume.
-- Throttle.
-- Metrics và alert.
-- Quy trình cancel/pause.
+- Throttling.
+- Metrics and alerts.
+- Pause/cancel controls.
 
-## 11. Ví dụ expand-contract cho orders
+## 11. Expand-Contract Example for `orders`
 
-Giả sử bảng orders có trường old_status với giá trị P, S, C. Phiên bản mới cần normalized_status với giá trị pending, shipped, cancelled.
+Suppose `orders` has `old_status` with values `P`, `S`, `C`. The new version requires `normalized_status` with values `pending`, `shipped`, `cancelled`.
 
-### 11.1. Expand schema
+### 11.1. Expand Schema
 
-Thêm cột mới nullable và chưa xóa trường cũ:
+Add the new nullable column without dropping the old one:
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN normalized_status text;
 ~~~
 
-DDL này là ví dụ. Lock và thời gian thực tế phụ thuộc database engine, version, table size và workload. Phải thử trước trên environment đại diện.
+This DDL is an example. Actual locks and execution times depend on engine, version, table size, and workload. Test first on a representative environment.
 
-### 11.2. Deploy compatibility code
+### 11.2. Deploy Compatibility Code
 
-Ứng dụng phiên bản mới:
+The new application version:
 
-- Đọc trường mới nếu đã có giá trị hợp lệ.
-- Có fallback về trường cũ trong giai đoạn chuyển tiếp.
-- Ghi cả old_status và normalized_status trong cùng transaction hoặc cơ chế đảm bảo consistency.
-- Gắn metric để biết còn bao nhiêu row chưa được chuyển.
-- Không xóa logic đọc cũ cho tới khi backfill và rollout hoàn tất.
+- Reads the new field when populated with valid values.
+- Falls back to the old field during transition.
+- Writes both `old_status` and `normalized_status` within the same transaction or consistency boundary.
+- Emits metrics tracking remaining unmigrated rows.
+- Retains fallback read logic until backfill and rollout finish.
 
-Phải bảo đảm tất cả writer, worker và batch job đều tuân theo quy tắc tương thích.
+Ensure all writers, workers, and batch jobs adhere to compatibility rules.
 
-### 11.3. Backfill dữ liệu cũ
+### 11.3. Backfill Historical Data
 
-Backfill theo batch, chỉ xử lý row chưa có normalized_status và có old_status thuộc mapping đã biết.
+Backfill in batches targeting only rows missing `normalized_status` whose `old_status` matches known mappings.
 
-Giá trị ngoài mapping phải được đếm và đưa vào quy trình xử lý riêng. Không mặc định gán thành pending vì có thể biến dữ liệu sai thành dữ liệu có vẻ hợp lệ.
+Count unmapped values and route them to an exception workflow. Never silently default unknown values to `pending`, which masks corrupted records as valid.
 
 ### 11.4. Validate
 
-Kiểm tra:
+Verify:
 
-- Tổng số row đủ điều kiện.
-- Số row đã backfill.
-- Số row còn NULL.
-- Số row có old_status không hợp lệ.
-- Mapping cũ/mới có đúng không.
-- Tỷ lệ dual-write mismatch.
-- Các query nghiệp vụ đọc trường mới có kết quả đúng.
-- Replica và cache đã đồng bộ.
+- Total eligible rows.
+- Backfilled rows.
+- Remaining NULL rows.
+- Rows with invalid `old_status`.
+- Mapping accuracy between old and new fields.
+- Dual-write mismatch rate.
+- Business queries reading the new field return accurate results.
+- Replicas and caches are in sync.
 
-### 11.5. Switch read và contract
+### 11.5. Switch Reads and Contract
 
-Sau khi dữ liệu đạt gate:
+Once validation gates pass:
 
-1. Chuyển read path sang normalized_status.
-2. Theo dõi business metric và mismatch.
-3. Giữ old_status trong rollback window.
-4. Dừng writer cũ sau khi mọi instance/worker cũ đã được thay.
-5. Chỉ xóa old_status trong một release riêng sau khi xác nhận không còn consumer.
+1. Switch read paths to `normalized_status`.
+2. Monitor business metrics and mismatches.
+3. Keep `old_status` throughout the rollback window.
+4. Stop old writers once all legacy instances/workers are replaced.
+5. Drop `old_status` in a dedicated release only after confirming zero consumers remain.
 
-Không xóa cột cũ ngay sau khi backfill xong. Backfill hoàn tất không đồng nghĩa rollback window đã đóng.
+Never drop old columns immediately upon backfill completion. Backfill completion does not mean the rollback window has closed.
 
-## 12. Kiểm tra tính đúng đắn của dữ liệu
+## 12. Verifying Data Correctness
 
-### 12.1. Row count
+### 12.1. Row Counts
 
-So sánh số row theo bảng, partition, tenant và trạng thái. Count tổng có thể giống nhau nhưng một tenant bị thiếu dữ liệu hoặc một nhóm record bị duplicate.
+Compare row counts by table, partition, tenant, and status. Total counts can match while one tenant is missing records and another has duplicates.
 
-### 12.2. Aggregate
+### 12.2. Aggregates
 
-So sánh:
+Compare:
 
-- Sum amount.
-- Min/max timestamp.
-- Count theo status.
-- Count theo tenant/region.
-- Count NULL.
-- Count duplicate.
-- Count orphan.
-- Distribution theo ngày hoặc partition.
+- Summed amounts.
+- Min/max timestamps.
+- Counts by status.
+- Counts by tenant/region.
+- NULL counts.
+- Duplicate counts.
+- Orphan counts.
+- Distributions by day or partition.
 
-Aggregate nên được tính trên cùng snapshot hoặc cùng watermark. Nếu dữ liệu đang thay đổi, so sánh hai thời điểm khác nhau có thể tạo chênh lệch hợp lệ.
+Compute aggregates against a consistent snapshot or watermark. Comparing moving targets produces false discrepancies.
 
-### 12.3. Checksum/hash
+### 12.3. Checksums/Hashes
 
-Checksum theo partition hoặc key range giúp tìm vùng dữ liệu khác biệt. Cần chuẩn hóa encoding, null representation, timestamp và column order trước khi hash.
+Partition- or key-range checksums locate diverging segments. Normalize encodings, null representations, timestamps, and column ordering before hashing.
 
-Không nhất thiết hash toàn bộ bảng ở một lần nếu việc đó gây tải lớn. Có thể chia theo partition, tenant hoặc key range và giới hạn tốc độ.
+Do not hash an entire massive table in one pass if doing so overloads I/O. Partition by tenant, date, or key range with rate limits.
 
-### 12.4. Reconciliation theo business rule
+### 12.4. Business-Rule Reconciliation
 
-Kiểm tra semantics, không chỉ cấu trúc:
+Verify semantics, not just structure:
 
-- Order có trạng thái hợp lệ theo lifecycle không?
-- Tổng tiền có giữ nguyên không?
-- Payment reference còn liên kết đúng không?
-- Event sequence có bị thiếu hoặc đảo thứ tự không?
-- Tenant ownership có giữ đúng không?
-- Một operation có bị áp dụng hai lần không?
+- Are order lifecycles valid?
+- Do monetary totals match?
+- Do payment references remain linked?
+- Are event sequences intact without gaps or inversions?
+- Is tenant ownership preserved?
+- Were any operations applied twice?
 
-### 12.5. Exception/quarantine
+### 12.5. Exceptions/Quarantine
 
-Các row không thể chuyển đổi nên có trạng thái rõ:
+Unconvertible rows need explicit tracking:
 
 - Row ID/reference.
-- Lý do không hợp lệ.
+- Failure reason.
 - Transformation version.
-- Thời điểm phát hiện.
-- Hướng xử lý.
-- Owner hoặc ticket.
+- Discovery timestamp.
+- Remediation path.
+- Owner or ticket.
 
-Không ghi PII vào log lỗi nếu không cần. Quarantine không nên âm thầm bỏ qua; nó phải có threshold và gate.
+Avoid logging PII unnecessarily. Quarantined rows must not be ignored silently; enforce thresholds and gates.
 
-## 13. Đo hiệu năng và ảnh hưởng tới service
+## 13. Measuring Performance and Service Impact
 
-### 13.1. Backfill throughput
+### 13.1. Backfill Throughput
 
-Theo dõi:
+Track:
 
 - Rows processed per second.
-- Rows remaining.
+- Remaining rows.
 - Batch duration.
-- Batch success/failure.
-- Retry count.
+- Batch success/failure counts.
+- Retry counts.
 - Estimated time remaining.
-- Progress theo partition/tenant.
-- Tỷ lệ row bị quarantine.
+- Progress by partition/tenant.
+- Quarantine row rate.
 
-Ước lượng remaining time nên cập nhật theo throughput thực tế, không dùng tốc độ của batch đầu nếu dữ liệu phía sau có phân phối khác.
+Update remaining-time estimates dynamically from recent throughput rather than extrapolating from early batches if later data skews differently.
 
-### 13.2. Database health
+### 13.2. Database Health
 
-Theo dõi:
+Track:
 
-- CPU, memory và disk I/O.
-- Storage free space.
-- IOPS và throughput.
+- CPU, memory, and disk I/O.
+- Free storage space.
+- IOPS and throughput.
 - Active connections.
-- Lock wait và deadlock.
+- Lock waits and deadlocks.
 - Transaction age.
 - WAL/redo log generation.
 - Replication lag.
 - Vacuum/compaction progress.
-- Buffer/cache hit ratio.
+- Buffer/cache hit ratios.
 
-### 13.3. Application health
+### 13.3. Application Health
 
-Trong lúc backfill, đo:
+During backfill, measure:
 
 - Request rate.
 - Error rate.
 - p95/p99 latency.
-- Timeout.
+- Timeouts.
 - Connection pool saturation.
 - Queue lag.
 - Business success rate.
 - SLO burn rate.
 
-Nếu database vẫn khỏe nhưng API p99 vượt SLO do connection pool bị chiếm, backfill vẫn đang gây tác động không chấp nhận được.
+Even if database CPU looks fine, API p99 violating SLO due to connection-pool contention means the backfill is causing unacceptable impact.
 
-### 13.4. Replica và CDC lag
+### 13.4. Replica and CDC Lag
 
-Backfill tạo write volume lớn có thể làm replica hoặc CDC consumer chậm lại. Cần kiểm tra:
+Heavy backfill writes can stall read replicas or CDC consumers. Monitor:
 
-- Replication lag theo thời gian.
+- Replication lag over time.
 - WAL/binlog retention.
 - Replica disk usage.
 - CDC offset/lag.
 - Search index lag.
 - Downstream consumer lag.
 
-Nếu replica lag tăng, đọc từ replica có thể trả dữ liệu cũ. Có thể cần giảm backfill rate hoặc tạm dừng để replica bắt kịp.
+Rising replica lag causes stale reads from replicas. Throttle or pause the backfill to let replicas catch up.
 
-### 13.5. Storage và log growth
+### 13.5. Storage and Log Growth
 
-Update hàng loạt có thể tăng WAL, undo/redo log, dead tuples và temporary storage. Cần có headroom trước khi bắt đầu và cảnh báo theo ngưỡng. Không chờ disk gần đầy mới dừng job.
+Mass updates inflate WAL, undo/redo logs, dead tuples, and temp storage. Ensure storage headroom before starting and set threshold alerts. Never wait until disk hits 100% to halt the job.
 
-## 14. Diễn tập lỗi và khả năng resume
+## 14. Failure Drills and Resumability
 
-### 14.1. Failure injection
+### 14.1. Failure Injection
 
-Thử các trường hợp:
+Test scenarios:
 
-- Kill backfill worker giữa batch.
-- Restart worker sau khi commit nhưng trước checkpoint.
-- Timeout database connection.
-- Deadlock hoặc lock timeout.
-- Network partition.
-- Replica lag vượt threshold.
-- Disk gần đầy.
-- Một batch có row dữ liệu lỗi.
-- Hai worker cùng chạy.
-- Application tiếp tục update cùng row.
-- Deployment rollback giữa lúc backfill.
+- Killing a backfill worker mid-batch.
+- Restarting a worker after commit but before saving checkpoint.
+- Database connection timeouts.
+- Deadlocks or lock timeouts.
+- Network partitions.
+- Replication lag breaching thresholds.
+- Near-full disks.
+- A batch containing malformed data rows.
+- Two workers starting concurrently.
+- Live application writes updating the same row.
+- Deployment rollback mid-backfill.
 
-Mục tiêu là chứng minh job có thể pause/resume mà không mất row hoặc ghi sai dữ liệu.
+The goal is proving jobs pause/resume cleanly without dropping rows or corrupting data.
 
-### 14.2. Pause và resume
+### 14.2. Pause and Resume
 
-Một job tốt cần:
+A well-behaved job should:
 
-- Có trạng thái RUNNING/PAUSED/FAILED/COMPLETED.
-- Lưu progress theo partition/key range.
-- Có thể dừng an toàn sau batch hiện tại.
-- Không giữ transaction mở khi pause.
-- Resume từ checkpoint hợp lệ.
-- Re-scan phần chưa hoàn thành.
-- Ghi lại version của transformation logic.
-- Phát metric và alert khi dừng lâu.
+- Track states: `RUNNING`, `PAUSED`, `FAILED`, `COMPLETED`.
+- Store progress by partition/key range.
+- Stop cleanly after finishing the current batch.
+- Never hold open transactions while paused.
+- Resume from valid checkpoints.
+- Re-scan incomplete ranges.
+- Log transformation logic version.
+- Emit metrics and alerts if paused too long.
 
-### 14.3. Retry và poison row
+### 14.3. Retries and Poison Rows
 
-Nếu một row lỗi khiến batch liên tục thất bại:
+When one bad row repeatedly fails a batch:
 
-- Tách row lỗi khỏi batch.
-- Ghi exception có kiểm soát.
-- Tiếp tục phần dữ liệu hợp lệ nếu policy cho phép.
-- Đặt threshold tối đa cho exception.
-- Không bỏ qua lỗi nếu nó có thể ảnh hưởng business correctness.
+- Isolate the bad row from the batch.
+- Record the exception cleanly.
+- Continue valid rows if policy allows.
+- Enforce a maximum exception threshold.
+- Never skip errors that threaten business correctness.
 
-### 14.4. Job concurrency và lease
+### 14.4. Job Concurrency and Leases
 
-Nếu nhiều worker hoặc nhiều pipeline có thể khởi động migration:
+If multiple workers or pipelines can launch a migration:
 
-- Dùng lock/lease hoặc orchestration singleton.
-- Có lease expiration và owner identity.
-- Tránh hai release chạy hai transformation version trên cùng tập row.
-- Kiểm tra migration version trước khi chạy.
-- Lưu audit cho acquire/release lock.
+- Use distributed locks/leases or singleton orchestration.
+- Enforce lease expirations and owner IDs.
+- Prevent two releases from running conflicting transformation versions simultaneously.
+- Verify migration version before execution.
+- Audit lock acquisitions and releases.
 
-Không dựa vào tên Kubernetes Job để bảo đảm chỉ có một job nếu nhiều pipeline có thể tạo tên khác nhau.
+Never rely solely on Kubernetes Job names for singleton enforcement if pipelines generate dynamic names.
 
-## 15. Rollback, forward-fix và giới hạn của down migration
+## 15. Rollback, Forward-Fix, and Limitations of Down-Migrations
 
-### 15.1. Rollback code không hoàn tác backfill
+### 15.1. Code Rollback Does Not Undo Backfills
 
-Khi backfill đã ghi dữ liệu mới, rollback ứng dụng về version cũ không đưa dữ liệu về trạng thái cũ. Code cũ có thể đọc schema mới nếu thiết kế backward compatible; nếu không, rollback có thể làm service lỗi.
+Once a backfill writes new data, rolling back application binaries does not revert database state. Old code can run against the expanded schema if designed backward compatibly; otherwise, rollback crashes the service.
 
-### 15.2. Down migration có thể phá dữ liệu
+### 15.2. Down-Migrations Can Destroy Data
 
-Xóa cột mới hoặc đổi dữ liệu về format cũ có thể mất thông tin. Ví dụ, nhiều trạng thái cũ được hợp nhất thành một trạng thái mới thì không thể khôi phục chính xác giá trị ban đầu nếu không lưu mapping hoặc lịch sử.
+Dropping new columns or converting formats backward can lose information. For example, if multiple legacy statuses collapsed into one normalized status, original values cannot be recovered without an audit history or mapping log.
 
-Không chạy down migration tự động chỉ vì rollout ứng dụng thất bại.
+Never run down-migrations automatically just because an app rollout fails.
 
-### 15.3. Forward-fix thường an toàn hơn
+### 15.3. Forward-Fix Is Often Safer
 
-Nếu migration đã chạy một phần hoặc toàn bộ và dữ liệu mới hợp lệ:
+If a migration partially or fully ran and new data is valid:
 
-- Giữ schema mở rộng.
-- Dừng hoặc giới hạn backfill nếu cần.
-- Sửa transformation hoặc code reader/writer.
-- Chạy migration/backfill sửa lỗi có kiểm soát.
-- Reconcile dữ liệu.
-- Promote bản sửa.
-- Chỉ contract schema sau khi ổn định.
+- Keep the expanded schema.
+- Pause or throttle the backfill if needed.
+- Fix the transformation or reader/writer code.
+- Run a controlled corrective migration/backfill.
+- Reconcile data.
+- Promote the fix.
+- Contract the schema only after stability is confirmed.
 
-### 15.4. Backup và point-in-time recovery
+### 15.4. Backups and Point-in-Time Recovery
 
-Với thay đổi rủi ro cao, cần xác minh:
+For high-risk changes, verify:
 
-- Backup gần nhất.
-- Point-in-time recovery window.
-- Restore time thực tế.
-- Backup có bao gồm schema/data cần thiết.
-- Có thể restore vào môi trường riêng để xác minh.
-- Ai có quyền thực hiện restore.
-- RPO/RTO sau restore.
+- Most recent backup.
+- Point-in-time recovery (PITR) window.
+- Actual restore duration.
+- Whether backups include all required schemas/data.
+- Ability to restore into an isolated environment for verification.
+- Who holds restore permissions.
+- Resulting RPO/RTO after restoration.
 
-Backup tồn tại không đồng nghĩa phục hồi đã được chứng minh. Cần diễn tập restore ở quy mô đại diện.
+Having backups does not prove recovery works. Rehearse restores at representative scale.
 
-### 15.5. Rollback window
+### 15.5. Rollback Window
 
-Giữ schema cũ, code compatibility và dữ liệu cần thiết trong một cửa sổ được định nghĩa. Cửa sổ phải bao phủ:
+Maintain old schemas, code compatibility, and required data throughout a defined window covering:
 
-- Traffic cycle.
-- Background job.
-- Queue/event delay.
-- Business settlement.
+- Traffic cycles.
+- Background jobs.
+- Queue/event delays.
+- Business settlements.
 - Data reconciliation.
 - Canary/stability observation.
-- Recovery objective.
+- Recovery objectives.
 
-Chỉ contract schema khi rollback window đã đóng có chủ đích.
+Contract schemas only after the rollback window intentionally closes.
 
-## 16. Tích hợp với Recreate, Rolling Update, Blue-Green và Canary
+## 16. Integrating with Recreate, Rolling Update, Blue-Green, and Canary
 
 ### 16.1. Recreate
 
-Recreate dừng phiên bản cũ trước khi phiên bản mới phục vụ. Migration có thể chạy trong maintenance window, nhưng cần:
+Recreate stops old versions before new versions serve. Migrations may run during maintenance windows, requiring:
 
-- Backup và xác minh restore.
-- Tính thời gian DDL/backfill.
-- Đảm bảo app mới tương thích schema mới.
-- Có phương án giữ service dừng nếu migration fail.
-- Xác định liệu dữ liệu có thể quay về code cũ hay cần forward-fix.
+- Backups and verified restores.
+- DDL/backfill duration budgets.
+- Confirming the new app matches the new schema.
+- Plans to keep the service down if migration fails.
+- Knowing whether data allows reverting to old code or mandates a forward-fix.
 
-Nếu backfill kéo dài, downtime có thể vượt kế hoạch. Nên cân nhắc chạy expand/backfill trước khi cutover nếu schema cho phép.
+Long backfills can blow past maintenance windows. Consider running expand/backfill ahead of cutover if schemas permit.
 
 ### 16.2. Rolling Update
 
-Old và new application version cùng chạy trong một khoảng thời gian. Vì vậy migration phải backward/forward compatible:
+Old and new versions coexist temporarily, requiring backward/forward compatibility:
 
-- Schema expand trước.
-- Code cũ không bị lỗi khi có cột mới.
-- Code mới hỗ trợ dữ liệu chưa backfill.
-- Dual-write hoặc CDC đồng bộ thay đổi.
-- Backfill không ghi đè write mới.
-- Contract chỉ sau khi không còn instance cũ.
+- Expand schema first.
+- Old code remains healthy alongside new columns.
+- New code handles un-backfilled records.
+- Dual-write or CDC syncs live mutations.
+- Backfill never overwrites fresh writes.
+- Contract only after zero old instances remain.
 
 ### 16.3. Blue-Green
 
-Hai pool app cùng dùng database chung thường gặp rủi ro khi Green ghi dữ liệu mới mà Blue không đọc được. Cần kiểm tra compatibility trước khi cutover.
+Two pools sharing a database risk Green writing data Blue cannot read. Verify compatibility before cutover.
 
-Giữ Blue trong rollback window không đủ nếu Green đã ghi schema mà Blue không tương thích. Rollback route chỉ an toàn khi code Blue đọc được trạng thái database hiện tại.
+Keeping Blue alive in a rollback window is useless if Green mutates schemas incompatibly with Blue. Route rollback is safe only when Blue reads current database state cleanly.
 
 ### 16.4. Canary
 
-Canary giới hạn traffic tới code candidate nhưng backfill thường tác động trên toàn bảng. Một canary 5% traffic không có nghĩa chỉ 5% dữ liệu bị migration.
+Canary limits traffic to candidate code, yet backfills usually touch the entire table. A 5% traffic canary does not mean only 5% of the database is affected.
 
-Cần tách:
+Separate:
 
-- Traffic exposure của candidate.
-- Scope dữ liệu backfill.
-- Tốc độ write amplification.
-- Mức ảnh hưởng toàn database.
-- Khả năng tương thích của stable với dữ liệu đã chuyển.
+- Candidate traffic exposure.
+- Backfill data scope.
+- Write amplification rate.
+- Database-wide load impact.
+- Stable version compatibility with migrated records.
 
-Có thể giới hạn backfill theo tenant hoặc partition để giảm blast radius, nhưng phải bảo đảm cách chia không tạo bias hoặc bỏ sót dữ liệu.
+You can scope backfills by tenant or partition to shrink blast radius, provided partitioning introduces no bias or skipped rows.
 
-## 17. Quy trình rehearsal trước production
+## 17. Pre-Production Rehearsal Procedure
 
-Một rehearsal hoàn chỉnh nên thực hiện theo các bước:
+A complete rehearsal follows these steps:
 
-1. Chốt migration design và compatibility matrix.
-2. Tạo dataset có size/distribution đại diện.
-3. Restore hoặc dựng database với index/partition tương đương.
-4. Chạy workload nền giống production.
-5. Ghi baseline latency, throughput, resource và replication lag.
-6. Chạy DDL riêng và đo lock.
-7. Chạy backfill ở batch/concurrency thấp.
-8. Tăng dần tốc độ và đo tác động.
-9. Kiểm tra correctness và reconciliation.
-10. Pause/resume job.
-11. Inject failure giữa batch.
-12. Kiểm tra retry/idempotency.
-13. Chạy rollback hoặc forward-fix rehearsal.
-14. Đo restore/scale/catch-up time.
-15. Ghi thời gian tổng, peak resource và giới hạn an toàn.
-16. Cập nhật runbook, threshold và go/no-go criteria.
+1. Finalize migration design and compatibility matrix.
+2. Build a dataset with representative size and distribution.
+3. Restore or provision a database with equivalent indexes/partitions.
+4. Generate production-like background workload.
+5. Capture baseline latency, throughput, resources, and replication lag.
+6. Run DDL alone and measure locks.
+7. Run backfill at low batch size/concurrency.
+8. Step up speed and measure impact.
+9. Verify correctness and reconciliation.
+10. Pause and resume the job.
+11. Inject failures mid-batch.
+12. Test retries and idempotency.
+13. Rehearse rollback or forward-fix.
+14. Measure restore/scale/catch-up times.
+15. Record total duration, peak resources, and safe operational limits.
+16. Update runbooks, thresholds, and go/no-go criteria.
 
-### 17.1. Baseline trước migration
+### 17.1. Pre-Migration Baseline
 
-Ghi:
+Record:
 
 - Query p50/p95/p99.
-- Request error/timeout.
+- Request errors/timeouts.
 - CPU/memory.
-- Storage free.
+- Free storage.
 - IOPS/throughput.
-- Connection count.
-- Lock wait.
+- Connection counts.
+- Lock waits.
 - Replication lag.
 - Queue age.
 - Business success rate.
 
-### 17.2. So sánh trong và sau migration
+### 17.2. Comparing During and Post-Migration
 
-Đối chiếu cùng metric ở ba thời điểm:
+Compare identical metrics across three phases:
 
-- Trước migration.
-- Trong DDL/backfill.
-- Sau khi backfill và validation hoàn tất.
+- Before migration.
+- During DDL/backfill.
+- After backfill and validation complete.
 
-Đừng chỉ báo migration complete. Cần cho thấy workload production-like vẫn đạt SLO và dữ liệu mới đúng.
+Do not merely report "migration complete." Prove production-like workloads stayed within SLO and data is accurate.
 
-## 18. Go/no-go gate cho migration và backfill
+## 18. Go/No-Go Gates for Migrations and Backfills
 
-### 18.1. Gate trước khi chạy
+### 18.1. Pre-Run Gates
 
-- Dataset có kích thước và phân phối đại diện.
-- Backup/restore đã được diễn tập.
-- Schema compatibility được xác nhận.
-- DDL lock/time được đo.
-- Batch size/concurrency được đo.
-- Checkpoint/resume đã thử.
-- Idempotency và dual-write/CDC đã xác minh.
-- Disk/WAL/replica headroom đủ.
-- Monitoring và owner sẵn sàng.
-- Rollback/forward-fix plan rõ.
+- Dataset matches representative size and distribution.
+- Backup/restore rehearsed.
+- Schema compatibility confirmed.
+- DDL locks/duration measured.
+- Batch size/concurrency benchmarked.
+- Checkpoints/resume tested.
+- Idempotency and dual-write/CDC verified.
+- Disk/WAL/replica headroom sufficient.
+- Monitoring and owners ready.
+- Rollback/forward-fix plan clear.
 
-### 18.2. Gate trong khi chạy
+### 18.2. In-Flight Gates
 
-Pause hoặc throttle khi:
+Pause or throttle when:
 
-- Query p95/p99 vượt ngưỡng.
-- Lock wait/deadlock tăng.
-- Replica lag vượt threshold.
-- Disk/WAL headroom xuống thấp.
-- Application error hoặc timeout tăng.
-- Queue age tăng.
-- Batch duration tăng bất thường.
-- Exception rate vượt ngưỡng.
+- Query p95/p99 breaches thresholds.
+- Lock waits/deadlocks climb.
+- Replica lag exceeds threshold.
+- Disk/WAL headroom drops low.
+- Application errors or timeouts rise.
+- Queue age increases.
+- Batch duration spikes anomalously.
+- Exception rate exceeds threshold.
 
-Abort nếu có corruption, mapping sai nghiêm trọng, duplicate side effect hoặc không thể đảm bảo tính đúng đắn.
+Abort on data corruption, severe mapping defects, duplicate side effects, or compromised correctness.
 
-### 18.3. Gate sau khi chạy
+### 18.3. Post-Run Gates
 
-- Backfill scope hoàn tất hoặc exception được xử lý theo policy.
-- Row count và aggregate khớp.
-- Mapping và constraint đạt.
-- Replica/CDC/search index đã bắt kịp.
-- Business query chạy đúng.
-- Error/latency trở về baseline.
-- Không còn job chạy trùng hoặc checkpoint không rõ.
-- Compatibility và rollback window được xác nhận.
+- Backfill scope completed or exceptions handled per policy.
+- Row counts and aggregates match.
+- Mappings and constraints pass.
+- Replicas/CDC/search indexes caught up.
+- Business queries execute accurately.
+- Errors/latencies returned to baseline.
+- No duplicate jobs or ambiguous checkpoints remain.
+- Compatibility and rollback window confirmed.
 
-## 19. Bài thực hành: thử migration/backfill cho orders
+## 19. Lab Exercise: Testing Orders Migration/Backfill
 
-### Mục tiêu
+### Objective
 
-Thêm trường normalized_status vào bảng orders, backfill dữ liệu lịch sử theo batch và chứng minh job có thể chạy an toàn trên dataset có quy mô đại diện, trong khi ứng dụng vẫn đọc/ghi dữ liệu.
+Add `normalized_status` to `orders`, backfill historical records in batches, and prove the job runs safely on a representative dataset while the application actively reads and writes.
 
-### Chuẩn bị
+### Setup
 
-- Database thử nghiệm cùng engine/version với production.
-- Dataset synthetic hoặc masked có volume và distribution đại diện.
-- Bảng orders có old_status, tenant_id, created_at và index tương ứng.
-- Application V1 và compatibility version V2.
-- Migration/backfill job riêng.
-- Workload generator mô phỏng request thật.
-- Dashboard database/application/replication.
+- Test database matching production engine and version.
+- Representative synthetic or masked dataset.
+- `orders` table containing `old_status`, `tenant_id`, `created_at`, and relevant indexes.
+- Application V1 and compatibility release V2.
+- Dedicated migration/backfill job.
+- Workload generator simulating live requests.
+- Database/application/replication dashboards.
 - Backup/restore fixture.
-- Dataset metadata và expected aggregate.
+- Dataset metadata and expected aggregates.
 
-### Kịch bản A — Dữ liệu nhỏ và dữ liệu đại diện
+### Scenario A — Small vs. Representative Data
 
-1. Tạo dataset nhỏ để kiểm tra transformation logic.
-2. Tạo dataset đại diện có skew theo tenant, row size, null và legacy status.
-3. Chạy cùng migration trên hai dataset.
-4. Ghi throughput, batch duration, lock và resource.
-5. So sánh tốc độ theo quy mô.
-6. Giải thích vì sao không ngoại suy tuyến tính từ dataset nhỏ.
+1. Create a small dataset to validate transformation logic.
+2. Create a representative dataset with tenant skew, varied row sizes, nulls, and legacy statuses.
+3. Run the identical migration on both datasets.
+4. Record throughput, batch duration, locks, and resource usage.
+5. Compare speeds across scale.
+6. Explain why linear extrapolation from the small dataset fails.
 
-### Kịch bản B — Backfill khi có write đồng thời
+### Scenario B — Backfill Under Concurrent Writes
 
-1. Thêm cột mới nullable.
-2. Deploy compatibility code có dual-write.
-3. Bắt đầu workload insert/update.
-4. Chạy backfill theo batch.
-5. Mô phỏng update một order khi backfill đang chạy.
-6. Xác minh backfill không ghi đè giá trị mới.
-7. Reconcile số row chưa được chuyển.
-8. Kiểm tra mismatch giữa old_status và normalized_status.
+1. Add the new nullable column.
+2. Deploy V2 compatibility code with dual-writes.
+3. Start live insert/update workload.
+4. Run batched backfill.
+5. Simulate updating an order while backfill is active.
+6. Verify backfill never overwrites the newer write.
+7. Reconcile remaining unmigrated rows.
+8. Check for mismatches between `old_status` and `normalized_status`.
 
-### Kịch bản C — Throttle và replica lag
+### Scenario C — Throttling and Replica Lag
 
-1. Chạy workload nền.
-2. Tăng backfill concurrency từng bước.
-3. Theo dõi query p95/p99, CPU, I/O và replica lag.
-4. Khi vượt threshold, giảm batch hoặc pause.
-5. Chờ hệ thống phục hồi.
-6. Resume và xác minh checkpoint.
-7. Ghi effective throughput và giới hạn an toàn.
+1. Run background workload.
+2. Step up backfill concurrency.
+3. Monitor query p95/p99, CPU, I/O, and replica lag.
+4. Upon crossing thresholds, shrink batches or pause.
+5. Wait for recovery.
+6. Resume and verify checkpoint continuity.
+7. Record effective throughput and safe operating ceilings.
 
-### Kịch bản D — Failure và resume
+### Scenario D — Failures and Resume
 
-1. Dừng worker giữa batch.
-2. Restart worker sau khi batch commit.
-3. Chạy lại batch để kiểm tra idempotency.
-4. Tạo một row có status không nằm trong mapping.
-5. Xác minh row được quarantine/exception và không làm job lặp vô hạn.
-6. Kiểm tra checkpoint không bỏ sót row.
-7. Chạy validation cuối.
+1. Kill a worker mid-batch.
+2. Restart a worker right after commit before checkpoint save.
+3. Re-run the batch to verify idempotency.
+4. Insert a row with an unmapped status.
+5. Confirm it quarantines cleanly without infinite retry loops.
+6. Confirm checkpoints skip zero valid rows.
+7. Run final validation.
 
-### Kịch bản E — Rollback và forward-fix
+### Scenario E — Rollback and Forward-Fix
 
-1. Cho V2 đọc normalized_status.
-2. Mô phỏng regression ở V2 sau khi một phần dữ liệu đã backfill.
-3. Kiểm tra V1 có đọc được database hiện tại không.
-4. Nếu tương thích, route về V1 và giữ schema mở rộng.
-5. Nếu không tương thích, không rollback route mù quáng; lập forward-fix hoặc adapter.
-6. Chỉ contract schema sau khi rollback window đóng.
+1. Switch V2 to read `normalized_status`.
+2. Simulate a V2 regression after partial backfill.
+3. Verify whether V1 reads current database state cleanly.
+4. If compatible, route back to V1 while retaining the expanded schema.
+5. If incompatible, never blindly roll back routes; prepare a forward-fix or adapter.
+6. Contract the schema only once the rollback window closes.
 
-### Bảng ghi kết quả
+### Results Log Table
 
-| Lần chạy | Dataset size | Batch size | Workers | Rows/sec | Query p95/p99 | Replica lag | Exception | Kết quả |
+| Run | Dataset Size | Batch Size | Workers | Rows/sec | Query p95/p99 | Replica Lag | Exceptions | Outcome |
 |---|---:|---:|---:|---:|---|---|---:|---|
 | Logic test |  |  |  |  |  |  |  |  |
 | Representative |  |  |  |  |  |  |  |  |
@@ -1066,69 +1066,68 @@ Thêm trường normalized_status vào bảng orders, backfill dữ liệu lịc
 | Throttled |  |  |  |  |  |  |  |  |
 | Resume |  |  |  |  |  |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao cùng số dòng nhưng phân phối dữ liệu khác có thể làm migration chậm hơn?
-- Dữ liệu nào cần giữ nguyên đặc tính khi masking?
-- Tại sao một transaction backfill lớn có thể làm replica lag tăng?
-- Khi nào dùng keyset pagination và khi nào dùng SKIP LOCKED?
-- Làm thế nào tránh backfill ghi đè dual-write?
-- Checkpoint phải commit ở thời điểm nào?
-- Làm thế nào xác định batch size tối ưu?
-- Vì sao count bằng nhau chưa chứng minh data correctness?
-- Khi nào cần CDC hoặc reconciliation pass?
-- Nếu một row lỗi lặp lại, xử lý poison row thế nào?
-- Vì sao Canary 5% traffic không có nghĩa chỉ 5% database bị tác động?
-- Khi nào rollback code an toàn và khi nào cần forward-fix?
-- Điều kiện nào cho phép contract schema cũ?
+- Why can identical row counts with different distributions dramatically slow a migration?
+- Which data traits must be preserved during masking?
+- Why does a huge backfill transaction spike replication lag?
+- When should you choose keyset pagination vs. `SKIP LOCKED`?
+- How do you prevent backfills from overwriting dual-writes?
+- When must checkpoints be committed?
+- How do you determine optimal batch size?
+- Why do matching row counts alone fail to prove correctness?
+- When are CDC or reconciliation passes necessary?
+- How should poison rows that fail repeatedly be handled?
+- Why does a 5% traffic canary not limit database migration blast radius to 5%?
+- When is code rollback safe vs. requiring a forward-fix?
+- What conditions allow contracting the old schema?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Dataset có metadata và phân phối đại diện.
-- Môi trường thử nghiệm có cấu hình database phù hợp.
-- Có baseline và workload đồng thời.
-- DDL lock và backfill throughput được đo.
-- Backfill chia batch và có checkpoint.
-- Retry không gây duplicate hoặc ghi đè write mới.
-- Có throttle theo SLO và replica lag.
-- Data validation gồm count, aggregate và business rule.
-- Pause/resume/failure injection chạy đạt.
-- Có rollback/forward-fix decision và compatibility evidence.
-- Có go/no-go report kèm số liệu.
+- Dataset includes metadata and representative distribution.
+- Test environment uses appropriate database configuration.
+- Baselines and concurrent workloads are established.
+- DDL locks and backfill throughput are measured.
+- Backfill is batched and checkpointed.
+- Retries never duplicate or overwrite newer writes.
+- Throttling honors SLOs and replica lag.
+- Validation includes counts, aggregates, and business rules.
+- Pause/resume/failure injection pass.
+- Rollback/forward-fix decision includes compatibility evidence.
+- Go/no-go report is backed by measured data.
 
-## 20. Checklist trước khi chạy migration/backfill production
+## 20. Pre-Production Migration/Backfill Checklist
 
-- [ ] Xác định rõ schema migration, data migration và backfill.
-- [ ] Dataset thử nghiệm phản ánh volume dự kiến.
-- [ ] Phân phối tenant, status, null, duplicate và row size đại diện.
-- [ ] Index, partition, constraint và replication topology tương đương.
-- [ ] Dữ liệu được synthetic hoặc masking theo policy.
-- [ ] Referential integrity được giữ sau masking.
-- [ ] Có metadata và seed để tái lập dataset.
-- [ ] Môi trường test có CPU, memory, storage và I/O đủ tương đồng.
-- [ ] Có workload đồng thời giống production.
-- [ ] Baseline latency, resource và replica lag đã được ghi.
-- [ ] DDL lock/time đã được rehearsal.
-- [ ] Expand-contract và mixed-version compatibility được xác minh.
-- [ ] Dual-write/CDC xử lý thay đổi đồng thời.
-- [ ] Backfill dùng batch, transaction ngắn và checkpoint.
-- [ ] Retry idempotent và không ghi đè update mới.
-- [ ] Batch size/concurrency có throttle và owner.
-- [ ] Có pause/resume và failure injection.
-- [ ] Có xử lý poison row và exception threshold.
-- [ ] Có count, aggregate, checksum và business reconciliation.
-- [ ] Có WAL/disk/replica headroom.
-- [ ] Có backup và restore rehearsal.
-- [ ] Có rollback/forward-fix plan.
-- [ ] Không chạy backfill lớn trong startup của từng application instance.
-- [ ] Có monitoring, alert và go/no-go criteria.
-- [ ] Contract schema chỉ sau khi rollback window đóng.
+- [ ] Schema migration, data migration, and backfill clearly separated.
+- [ ] Test dataset reflects projected volume.
+- [ ] Distributions of tenants, statuses, nulls, duplicates, and row sizes are representative.
+- [ ] Indexes, partitions, constraints, and replication topology match.
+- [ ] Data is synthetic or masked per policy.
+- [ ] Referential integrity preserved after masking.
+- [ ] Metadata and seeds archived for dataset reproducibility.
+- [ ] Test environment matches CPU, memory, storage, and I/O closely enough.
+- [ ] Production-like concurrent workload runs during tests.
+- [ ] Baseline latency, resources, and replica lag recorded.
+- [ ] DDL locks/duration rehearsed.
+- [ ] Expand-contract and mixed-version compatibility verified.
+- [ ] Dual-writes/CDC handle concurrent mutations.
+- [ ] Backfill uses bounded batches, short transactions, and checkpoints.
+- [ ] Retries are idempotent and never overwrite fresh updates.
+- [ ] Batch size/concurrency throttled with assigned owners.
+- [ ] Pause/resume and failure injection tested.
+- [ ] Poison row handling and exception thresholds defined.
+- [ ] Row counts, aggregates, checksums, and business reconciliation implemented.
+- [ ] Sufficient WAL/disk/replica headroom verified.
+- [ ] Backups and restores rehearsed.
+- [ ] Rollback/forward-fix plan documented.
+- [ ] No large backfills run in individual application startup hooks.
+- [ ] Monitoring, alerts, and go/no-go criteria in place.
+- [ ] Schema contracted only after rollback window closes.
 
-## 21. Tự đánh giá
+## 21. Self-Assessment
 
-Người học hoàn thành bài khi có thể chứng minh migration và backfill hoạt động trên dataset có kích thước, phân phối và workload đại diện. Báo cáo cần nêu thời gian chạy, batch size, throughput, lock, I/O, replica lag, tác động tới API, số row ngoại lệ và kết quả validation.
+Learners complete this lesson when they can prove migrations and backfills operate safely across representative data sizes, distributions, and concurrent workloads. Reports must cover duration, batch sizes, throughput, locks, I/O, replica lag, API impact, exception row counts, and validation outcomes.
 
-**Sai lầm cần tránh:** dùng vài nghìn dòng để dự đoán hàng trăm triệu dòng; tạo dữ liệu tổng hợp phân phối đều trong khi production lệch mạnh; chạy một transaction toàn bảng; tăng worker mà không đo lock/I/O; lưu checkpoint trước khi commit dữ liệu; để backfill ghi đè dual-write; coi count bằng nhau là đủ; chạy migration trong startup của mọi Pod; và rollback code mà không kiểm tra dữ liệu đã chuyển.
+**Mistakes to avoid:** extrapolating hundreds of millions of rows from a few thousand rows; generating uniform synthetic data when production is skewed; running single whole-table transactions; adding workers without measuring locks/I/O; saving checkpoints before committing data; letting backfills overwrite dual-writes; assuming equal counts equal correctness; running migrations inside every Pod's startup; and rolling back code without checking migrated data compatibility.
 
-Kết quả cuối cùng là một kế hoạch migration/backfill có thể rehearsal và vận hành: dữ liệu thử nghiệm đại diện, môi trường tương đương, batch có kiểm soát, checkpoint idempotent, validation nhiều lớp, giới hạn tác động tới workload và quyết định rollback/forward-fix dựa trên compatibility cùng bằng chứng thực tế.
-
+The final deliverable is a rehearsed, production-ready migration/backfill plan: representative test data, equivalent environments, controlled batches, idempotent checkpoints, multi-layered validation, bounded workload impact, and rollback/forward-fix decisions grounded in compatibility and real evidence.

@@ -1,262 +1,262 @@
-# Container thoát ngay do lệnh khởi chạy, đối số hoặc thiếu dependency
+# Container Exiting Immediately Due to Startup Command, Arguments, or Missing Dependencies
 
-Trong chương **Chẩn đoán các lỗi container thường gặp**, một container vừa được tạo đã chuyển sang trạng thái Exited thường khiến người vận hành nghĩ rằng Docker Engine gặp lỗi. Trên thực tế, container có thể đã khởi chạy đúng như thiết kế: runtime tạo môi trường, chạy tiến trình chính, rồi tiến trình đó kết thúc. Container sống theo vòng đời của tiến trình chính; khi tiến trình kết thúc, container chuyển sang trạng thái dừng và ghi nhận exit code.
+In the **Common Container Troubleshooting** chapter, a newly created container transitioning straight into the `Exited` state often leads operators to assume Docker Engine is broken. In reality, the container may have run exactly as designed: the runtime created the environment, started the main process, and that process finished. A container lives for the lifetime of its main process; once that process exits, the container stops and records an exit code.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, cần lần theo chuỗi từ image, cấu hình ENTRYPOINT/CMD, command và arguments lúc tạo container, đến executable, interpreter, thư viện, biến môi trường, filesystem và dependency mà ứng dụng cần. Một sai khác nhỏ như tên file, đường dẫn, dấu nháy, quyền thực thi, kiến trúc CPU hoặc một shared library bị thiếu đều có thể khiến tiến trình thoát ngay. Cách chẩn đoán hiệu quả bắt đầu từ trạng thái và log của container, sau đó kiểm tra lệnh thực tế và môi trường chạy theo từng lớp.
+Within **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, you must trace the chain from the image, `ENTRYPOINT`/`CMD` configuration, container-creation commands and arguments, down to the executable, interpreter, libraries, environment variables, filesystem, and required application dependencies. A minor mismatch—such as a filename, path, quotation mark, execute permission, CPU architecture, or missing shared library—can cause the process to exit immediately. Effective diagnosis starts with the container's state and logs, then checks the effective command and runtime environment layer by layer.
 
-## 1. Hiểu đúng hiện tượng container thoát ngay
+## 1. Understanding Immediate Container Exit Correctly
 
-Container không phải một máy ảo luôn chạy nền. Container là một nhóm tiến trình được runtime khởi chạy trong các namespace và cgroup. Khi tiến trình được chỉ định làm tiến trình chính kết thúc, runtime ghi nhận trạng thái và exit code của container.
+A container is not a virtual machine running background services indefinitely. A container is a group of processes launched by the runtime inside namespaces and cgroups. When the process designated as the main process exits, the runtime records the container's status and exit code.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --name short-job alpine:3.20 echo "finished"
 docker ps -a --filter name=short-job
 ~~~
 
-Lệnh echo in thông điệp rồi kết thúc thành công. Container ở trạng thái Exited với exit code 0. Đây là hành vi bình thường đối với một tác vụ chạy một lần.
+`echo` prints a message and exits cleanly. The container enters the `Exited` state with exit code `0`. This is normal behavior for a one-off task.
 
-Ngược lại, một web server thường phải tiếp tục chạy để nhận request. Nếu tiến trình server thoát sau khi khởi động, container sẽ dừng dù image đã build thành công và container đã được tạo thành công.
+Conversely, a web server must keep running to accept requests. If the server process exits right after startup, the container stops even though the image built and the container created cleanly.
 
-### 1.1. Phân biệt các trạng thái
+### 1.1. Distinguishing Container States
 
-| Trạng thái | Ý nghĩa | Hướng kiểm tra |
+| State | Meaning | What to Check |
 |---|---|---|
-| Created | Container đã được tạo nhưng chưa chạy | Kiểm tra cấu hình và lệnh trước khi start |
-| Running | Tiến trình chính đang chạy | Kiểm tra logs, health và metrics |
-| Exited (0) | Tiến trình kết thúc với mã thành công | Xác định ứng dụng có phải job chạy một lần hay không |
-| Exited (khác 0) | Tiến trình báo lỗi hoặc bị kết thúc bất thường | Đọc exit code, logs và trạng thái |
-| Restarting | Runtime đang thử khởi động lại theo restart policy | Kiểm tra lỗi gốc và số lần restart |
-| Dead | Runtime không thể quản lý container theo trạng thái bình thường | Kiểm tra daemon và runtime events |
+| Created | Container has been created but not started yet | Check configuration and command before starting |
+| Running | Main process is running | Check logs, health, and metrics |
+| Exited (0) | Process terminated with success code | Confirm whether the app is supposed to be a one-off job |
+| Exited (non-zero) | Process reported an error or was terminated abnormally | Read exit code, logs, and status |
+| Restarting | Runtime is attempting restarts per restart policy | Investigate root cause and restart count |
+| Dead | Runtime cannot manage the container normally | Inspect daemon and runtime events |
 
-Một container Exited không nhất thiết là lỗi. Job migration, batch processing hoặc command kiểm tra có thể chạy xong rồi thoát với mã 0. Điều quan trọng là trạng thái có phù hợp với vai trò của container hay không.
+An `Exited` container is not automatically an error. Migration jobs, batch tasks, or check commands finish and exit `0`. What matters is whether the state matches the container's intended role.
 
-### 1.2. Container được giữ sống bởi tiến trình chính
+### 1.2. Containers Stay Alive Through the Main Process
 
-Một image server cần chạy tiến trình ở foreground. Ví dụ:
+A server image must run its process in the foreground. Example:
 
 ~~~dockerfile
 FROM nginx:alpine
 CMD ["nginx", "-g", "daemon off;"]
 ~~~
 
-Nginx được yêu cầu không daemonize để tiến trình chính tiếp tục chạy ở foreground. Nếu một script khởi chạy server rồi đưa server xuống background và tự kết thúc, container có thể thoát khi script kết thúc.
+Nginx is instructed not to daemonize so the main process stays in the foreground. If a startup script launches a server in the background and then exits itself, the container exits as soon as the script finishes.
 
-Không dùng lệnh như sleep vô hạn để che lỗi của tiến trình ứng dụng. Hãy để đúng server hoặc worker làm tiến trình chính, hoặc dùng process supervisor có chủ đích khi container thực sự quản lý nhiều tiến trình.
+Never use an infinite `sleep` command to mask a failing application process. Keep the actual server or worker as the main process, or use a deliberate process supervisor when a container genuinely manages multiple processes.
 
-### 1.3. Phân biệt Exited, unhealthy và restart
+### 1.3. Distinguishing Exited, Unhealthy, and Restarting
 
-Health check và process state là hai thông tin khác nhau:
+Health checks and process state are two separate signals:
 
-- Exited cho biết tiến trình chính đã kết thúc.
-- Running cho biết tiến trình chính vẫn tồn tại.
-- Unhealthy cho biết health check thất bại theo ngưỡng đã cấu hình.
-- Restarting cho biết runtime đang khởi động lại container theo chính sách.
+- `Exited` means the main process has ended.
+- `Running` means the main process still exists.
+- `Unhealthy` means the health check failed past its configured threshold.
+- `Restarting` means the runtime is restarting the container per policy.
 
-Container ở trạng thái unhealthy vẫn có thể đang Running. Docker Engine không tự động restart container chỉ vì health check chuyển sang unhealthy; restart policy chủ yếu phản ứng khi tiến trình container kết thúc. Orchestrator có thể có hành vi xử lý health khác.
+An `unhealthy` container can still be `Running`. Standalone Docker Engine does not automatically restart a container merely because its health check turns `unhealthy`; restart policies primarily react when the container process exits. Orchestrators may handle health status differently.
 
-Vì vậy, không dùng health status thay cho việc kiểm tra exit code và process state.
+Therefore, do not substitute health status for inspecting exit codes and process state.
 
-## 2. Quy trình chẩn đoán ban đầu
+## 2. Initial Diagnostic Workflow
 
-Khi container thoát ngay, thu thập bằng chứng trước khi xóa hoặc tạo lại container. Thứ tự cơ bản:
+When a container exits immediately, collect evidence before removing or recreating it. Basic order:
 
-1. Xác định đúng container và image.
-2. Xem trạng thái, exit code, thời điểm kết thúc và OOMKilled.
-3. Đọc stdout/stderr của tiến trình.
-4. Xem command, entrypoint và arguments thực tế.
-5. Kiểm tra executable, file script, interpreter và quyền.
-6. Kiểm tra dependency, thư viện và kiến trúc.
-7. Kiểm tra environment, working directory, mount và user.
-8. Thử chạy có kiểm soát trong môi trường debug.
-9. Sửa cấu hình hoặc image tại nguồn rồi tái tạo container.
-10. Xác minh tiến trình ở trạng thái mong muốn và ghi nhận nguyên nhân.
+1. Identify the exact container and image.
+2. Check status, exit code, finish timestamp, and `OOMKilled`.
+3. Read process `stdout`/`stderr`.
+4. Inspect the actual command, entrypoint, and arguments.
+5. Check the executable, script file, interpreter, and permissions.
+6. Check dependencies, libraries, and architecture.
+7. Check environment variables, working directory, mounts, and user.
+8. Test in a controlled debug environment.
+9. Fix the configuration or image at the source, then recreate the container.
+10. Verify the process enters the desired state and document the root cause.
 
-### 2.1. Liệt kê container đã dừng
+### 2.1. Listing Stopped Containers
 
 ~~~bash
 docker ps -a
 ~~~
 
-Để tránh ID bị rút gọn và xem đầy đủ command:
+To avoid truncated IDs and view the full command:
 
 ~~~bash
 docker ps -a --no-trunc
 ~~~
 
-Có thể lọc theo tên:
+Filter by name:
 
 ~~~bash
 docker ps -a --filter name=api
 ~~~
 
-Nếu dùng Compose:
+With Compose:
 
 ~~~bash
 docker compose ps --all
 ~~~
 
-Không vội chạy docker rm hoặc docker compose down trước khi lưu thông tin cần thiết. Xóa container có thể làm mất trạng thái, metadata và một phần bằng chứng cần cho điều tra.
+Do not rush to run `docker rm` or `docker compose down` before saving needed details. Removing a container destroys its state, metadata, and part of the forensic evidence.
 
-### 2.2. Xem trạng thái chi tiết bằng inspect
+### 2.2. Inspecting Detailed Status with `inspect`
 
 ~~~bash
 docker inspect api
 ~~~
 
-Một output gọn hơn:
+Compact output:
 
 ~~~bash
 docker inspect --format 'Status={{.State.Status}} ExitCode={{.State.ExitCode}} Error={{.State.Error}} OOMKilled={{.State.OOMKilled}} StartedAt={{.State.StartedAt}} FinishedAt={{.State.FinishedAt}} RestartCount={{.RestartCount}}' api
 ~~~
 
-Các trường đáng chú ý:
+Key fields:
 
-- State.Status: trạng thái hiện tại.
-- State.ExitCode: mã thoát của tiến trình chính.
-- State.Error: lỗi runtime được ghi nhận nếu có.
-- State.OOMKilled: container có bị đánh dấu kết thúc do OOM hay không.
-- State.StartedAt và FinishedAt: thời điểm bắt đầu và kết thúc.
-- RestartCount: số lần container đã được restart.
+- `State.Status`: current status.
+- `State.ExitCode`: exit code of the main process.
+- `State.Error`: runtime error recorded, if any.
+- `State.OOMKilled`: whether Docker marked the container as killed by OOM.
+- `State.StartedAt` and `FinishedAt`: start and exit timestamps.
+- `RestartCount`: number of times the container has restarted.
 
-Exit code cần được diễn giải cùng log và State.Error. Không thể kết luận nguyên nhân chỉ từ một mã thoát.
+Exit codes must be interpreted alongside logs and `State.Error`. You cannot conclude the root cause from an exit code alone.
 
-### 2.3. Đọc logs
+### 2.3. Reading Logs
 
 ~~~bash
 docker logs api
 ~~~
 
-Giới hạn số dòng và thêm timestamp:
+Limit lines and include timestamps:
 
 ~~~bash
 docker logs --timestamps --tail 200 api
 ~~~
 
-Lấy log trong một khoảng thời gian:
+Fetch logs within a time window:
 
 ~~~bash
 docker logs --since 10m api
 ~~~
 
-Nếu container restart liên tục, xem cả log của các lần khởi chạy gần nhất. Dùng tùy chọn phù hợp của Docker CLI và logging driver đang dùng.
+If the container is in a restart loop, examine logs from recent runs as well. Use the options supported by your Docker CLI and active logging driver.
 
-Docker logs đọc stdout và stderr mà logging driver lưu lại. Nếu ứng dụng chỉ ghi log vào file bên trong container, lệnh này có thể không có thông tin hữu ích. Trong trường hợp đó cần kiểm tra đường dẫn log, mount và cấu hình logger.
+`docker logs` reads `stdout` and `stderr` captured by the logging driver. If the application writes logs exclusively to files inside the container, `docker logs` may show nothing useful. In that case, check log paths, mounts, and logger configuration.
 
-### 2.4. Giữ lại container để điều tra
+### 2.4. Keeping the Container for Investigation
 
-Tránh dùng --rm trong lần chạy chẩn đoán đầu tiên nếu cần xem container sau khi nó thoát:
+Avoid `--rm` during initial diagnostic runs when you need to inspect the container after it exits:
 
 ~~~bash
 docker run --name api-debug example/api:1.0
 ~~~
 
-Khi tiến trình kết thúc, container vẫn còn để inspect và đọc logs. Nếu dùng --rm, Docker tự xóa container sau khi kết thúc; điều đó tiện cho tác vụ ngắn nhưng làm mất đối tượng để kiểm tra sau đó.
+Once the process exits, the container remains available for `inspect` and `logs`. With `--rm`, Docker deletes the container on exit, which is convenient for short tasks but removes the object you need to inspect.
 
-Không xóa container production trước khi thu thập logs, exit code, inspect metadata và thông tin liên quan.
+Never remove a production container before collecting its logs, exit code, `inspect` metadata, and related details.
 
-## 3. Đọc và diễn giải exit code
+## 3. Reading and Interpreting Exit Codes
 
-Exit code là số nguyên mà tiến trình chính trả về cho hệ điều hành. Quy ước chung là 0 biểu thị thành công, còn giá trị khác 0 biểu thị một dạng lỗi hoặc trạng thái đặc biệt do chương trình định nghĩa.
+An exit code is an integer returned by the main process to the operating system. By convention, `0` represents success, while non-zero values indicate an error or special status defined by the program.
 
-| Exit code thường gặp | Cách hiểu phổ biến | Điều cần xác minh |
+| Common Exit Code | Common Interpretation | What to Verify |
 |---:|---|---|
-| 0 | Tiến trình kết thúc thành công | Job có phải chạy một lần hay server đáng lẽ phải tiếp tục? |
-| 1 | Lỗi tổng quát do ứng dụng hoặc shell báo | Đọc log và thông báo ứng dụng |
-| 2 | Lỗi cú pháp hoặc cách dùng trong một số command | Kiểm tra arguments và usage |
-| 126 | Command được tìm thấy nhưng không thể thực thi trong shell | Kiểm tra quyền, filesystem mount và format |
-| 127 | Command không tìm thấy trong shell | Kiểm tra tên, PATH và image |
-| 128+n | Tiến trình kết thúc do signal n theo quy ước shell phổ biến | Xác minh signal và cách runtime ghi nhận |
-| 137 | Thường tương ứng SIGKILL (128+9) | Kiểm tra OOMKilled, thao tác kill và host events |
-| 139 | Thường tương ứng SIGSEGV (128+11) | Kiểm tra crash, native library và core dump |
-| 143 | Thường tương ứng SIGTERM (128+15) | Kiểm tra ai gửi signal và shutdown behavior |
+| 0 | Process terminated successfully | Should this be a one-off job or a long-running server? |
+| 1 | General error reported by app or shell | Read logs and application messages |
+| 2 | Syntax or usage error in many commands | Check arguments and usage |
+| 126 | Command found by shell but cannot be executed | Check permissions, filesystem mount, and format |
+| 127 | Command not found in shell | Check name, `PATH`, and image |
+| 128+n | Terminated by signal `n` under common shell convention | Verify signal and how runtime recorded it |
+| 137 | Usually corresponds to SIGKILL (128+9) | Check `OOMKilled`, kill actions, and host events |
+| 139 | Usually corresponds to SIGSEGV (128+11) | Check crashes, native libraries, and core dumps |
+| 143 | Usually corresponds to SIGTERM (128+15) | Check who sent the signal and shutdown behavior |
 
-Đây là quy ước thường gặp, không phải bảng ánh xạ nguyên nhân tuyệt đối cho mọi ứng dụng. Một chương trình có thể tự chọn exit code; runtime, shell hoặc wrapper cũng có thể biến đổi mã thoát.
+These are common conventions, not a universal mapping for every application. Programs can choose their own exit codes; runtimes, shells, or wrappers can also alter them.
 
-### 3.1. Exit code 0 nhưng container vẫn thoát
+### 3.1. Exit Code 0 Yet Container Still Exits
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --name report-job alpine:3.20 sh -c 'echo report generated'
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' report-job
 ~~~
 
-Tiến trình echo kết thúc bình thường nên container chuyển sang Exited (0). Nếu mục tiêu là chạy batch job, đây có thể là kết quả mong muốn.
+`echo` finishes normally, so the container transitions to `Exited (0)`. If the goal was a batch job, this is expected.
 
-Nếu mục tiêu là chạy API server, hãy kiểm tra vì sao command chỉ thực hiện một thao tác ngắn rồi kết thúc. Có thể Dockerfile đang dùng sai CMD, script không gọi server, hoặc server bị đưa xuống background.
+If the goal was an API server, check why the command only performed a brief action and exited. The Dockerfile might have the wrong `CMD`, a script might not invoke the server, or the server might have backgrounded itself.
 
-### 3.2. Exit code 1 hoặc 2
+### 3.2. Exit Code 1 or 2
 
-Exit code 1 thường quá chung để suy ra nguyên nhân. Ứng dụng có thể trả 1 khi thiếu config, không kết nối được database hoặc gặp exception.
+Exit code `1` is usually too generic to deduce a cause. An app may return `1` for missing config, database connection failure, or an unhandled exception.
 
-Exit code 2 có thể xuất hiện khi command nhận sai arguments hoặc in usage. Hãy đọc stderr và chạy command với help/usage trong môi trường tương thích nếu có thể.
+Exit code `2` often appears when a command receives invalid arguments or prints usage. Read `stderr` and run the command with help/usage flags in a compatible environment if possible.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker logs --tail 100 api
 ~~~
 
-Nếu logs cho thấy "unknown option", "missing argument" hoặc usage message, so sánh command thực tế với command mà ứng dụng hỗ trợ.
+If logs show `"unknown option"`, `"missing argument"`, or a usage banner, compare the effective command against what the application supports.
 
-### 3.3. Exit code 126 và 127
+### 3.3. Exit Codes 126 and 127
 
-126 thường cho biết shell tìm thấy command nhưng không thể thực thi. Nguyên nhân có thể gồm:
+`126` usually indicates the shell found the command but could not execute it. Possible causes:
 
-- File không có quyền execute.
-- Filesystem được mount với tùy chọn noexec.
-- Interpreter trong shebang không tồn tại.
-- Định dạng executable không hợp lệ.
-- User hiện tại không có quyền truy cập file hoặc thư mục cha.
+- File lacks execute permission.
+- Filesystem is mounted with `noexec`.
+- Interpreter in the shebang does not exist.
+- Invalid executable format.
+- Active user lacks permission to access the file or parent directories.
 
-127 thường cho biết shell không tìm thấy command. Có thể tên executable sai, package chưa được cài, PATH không chứa thư mục binary hoặc command chỉ tồn tại trong build stage.
+`127` usually indicates the shell could not find the command. The executable name may be wrong, a package may be missing, `PATH` may omit the binary's directory, or the command only existed in the build stage.
 
-Hai mã này là gợi ý tốt để kiểm tra command và filesystem, nhưng vẫn cần đọc thông báo lỗi cụ thể.
+Both codes are strong hints to inspect the command and filesystem, though you still must read the specific error message.
 
-### 3.4. Exit code 137 và OOM
+### 3.4. Exit Code 137 and OOM
 
-137 thường được hiểu là tiến trình nhận SIGKILL. OOM killer có thể gửi SIGKILL khi cgroup hoặc host thiếu memory, nhưng cũng có thể người vận hành hoặc hệ thống khác gửi kill -9.
+`137` typically means the process received `SIGKILL`. The OOM killer can send `SIGKILL` when a cgroup or host runs out of memory, but an operator or orchestrator can also send `kill -9`.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker inspect --format 'Exit={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}}' api
 ~~~
 
-Trên Linux, có thể cần xem kernel log hoặc cgroup memory events. Exit 137 một mình không chứng minh OOM. Nếu OOMKilled là true, điều tra memory usage, memory limit, parent cgroup và workload tại thời điểm xảy ra.
+On Linux, you may need to inspect kernel logs or cgroup memory events. Exit `137` alone does not prove OOM. If `OOMKilled` is `true`, investigate memory usage, memory limits, parent cgroups, and workload at the time of failure.
 
-### 3.5. Exit code 143
+### 3.5. Exit Code 143
 
-143 thường tương ứng SIGTERM. Container có thể kết thúc với mã này khi người vận hành chạy docker stop, Compose dừng project, orchestrator thay thế instance hoặc host shutdown.
+`143` usually corresponds to `SIGTERM`. A container can exit with `143` when an operator runs `docker stop`, Compose stops a project, an orchestrator replaces an instance, or the host shuts down.
 
-Nếu tiến trình nhận SIGTERM rồi kết thúc có kiểm soát, đây không phải lỗi khởi động. Nếu container thoát ngay sau khi deploy, xem deployment events và thời điểm nhận signal để phân biệt ứng dụng tự thoát với hệ thống đang thay thế container.
+If the process receives `SIGTERM` and exits cleanly, that is not a startup error. If the container exits immediately after deployment, check deployment events and signal timing to distinguish an application self-exit from the platform replacing the container.
 
-## 4. ENTRYPOINT và CMD quyết định lệnh khởi chạy
+## 4. ENTRYPOINT and CMD Determine the Startup Command
 
-Docker image có thể định nghĩa ENTRYPOINT và CMD. Hai chỉ thị kết hợp để tạo command mặc định khi container bắt đầu.
+Docker images can define `ENTRYPOINT` and `CMD`. Both instructions combine to form the default command when a container starts.
 
-### 4.1. CMD cung cấp command hoặc arguments mặc định
+### 4.1. CMD Provides Default Command or Arguments
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM alpine:3.20
 CMD ["echo", "hello"]
 ~~~
 
-Chạy image không truyền command sẽ thực thi echo hello. Nếu chạy:
+Running the image without a command executes `echo hello`. If you run:
 
 ~~~bash
 docker run --rm example/hello:1.0 echo "custom command"
 ~~~
 
-command được truyền vào thay thế CMD mặc định.
+the provided command overrides the default `CMD`.
 
-### 4.2. ENTRYPOINT xác định executable chính
+### 4.2. ENTRYPOINT Defines the Main Executable
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -264,131 +264,131 @@ ENTRYPOINT ["echo"]
 CMD ["hello"]
 ~~~
 
-Lệnh mặc định là echo hello. Khi truyền arguments:
+The default command is `echo hello`. When passing arguments:
 
 ~~~bash
 docker run --rm example/echo:1.0 "container started"
 ~~~
 
-arguments mới được đưa cho ENTRYPOINT, tạo thành echo "container started".
+the new arguments are appended to `ENTRYPOINT`, producing `echo "container started"`.
 
-Điều này hữu ích khi image được thiết kế như một executable chuyên dụng. Tuy nhiên, cần hiểu rõ cách arguments được ghép để tránh vô tình truyền sai tham số.
+This is useful when designing an image as a dedicated executable. However, understand how arguments combine to avoid accidentally passing invalid flags.
 
-### 4.3. Bảng kết hợp ENTRYPOINT và CMD
+### 4.3. ENTRYPOINT and CMD Combination Table
 
-| Dockerfile | Lệnh hiệu lực mặc định |
+| Dockerfile | Effective Default Command |
 |---|---|
-| Chỉ CMD ["app", "--serve"] | app --serve |
-| ENTRYPOINT ["app"], CMD ["--serve"] | app --serve |
-| ENTRYPOINT ["app", "--mode"], CMD ["prod"] | app --mode prod |
-| Chỉ ENTRYPOINT ["app"] | app |
+| Only `CMD ["app", "--serve"]` | `app --serve` |
+| `ENTRYPOINT ["app"]`, `CMD ["--serve"]` | `app --serve` |
+| `ENTRYPOINT ["app", "--mode"]`, `CMD ["prod"]` | `app --mode prod` |
+| Only `ENTRYPOINT ["app"]` | `app` |
 
-Khi cần thay đổi command trong lúc chạy, phải phân biệt override CMD với override ENTRYPOINT. Truyền command sau tên image thường thay CMD hoặc trở thành arguments cho ENTRYPOINT đã cấu hình.
+When overriding the command at runtime, distinguish overriding `CMD` from overriding `ENTRYPOINT`. Passing a command after the image name usually replaces `CMD` or becomes arguments to the configured `ENTRYPOINT`.
 
-### 4.4. Override ENTRYPOINT khi debug
+### 4.4. Overriding ENTRYPOINT When Debugging
 
-Docker CLI có tùy chọn --entrypoint:
+Docker CLI provides `--entrypoint`:
 
 ~~~bash
 docker run --rm --entrypoint /bin/sh example/app:1.0
 ~~~
 
-Lệnh này thay executable mặc định bằng shell. Chỉ dùng nếu image thực sự có /bin/sh và môi trường cho phép.
+This replaces the default executable with a shell. Only use it if the image actually contains `/bin/sh` and the environment permits it.
 
-Với image distroless hoặc scratch, shell có thể không tồn tại. Khi đó cần dùng image debug riêng hoặc công cụ kiểm tra filesystem từ host; không nên kết luận image bị lỗi chỉ vì không có shell.
+For `distroless` or `scratch` images, no shell exists. Use a separate debug image or host-side filesystem inspection tools instead; never conclude an image is broken merely because it lacks a shell.
 
-### 4.5. Kiểm tra cấu hình command trong image và container
+### 4.5. Checking Command Configuration in Image and Container
 
-Xem cấu hình image:
+Inspect image configuration:
 
 ~~~bash
 docker image inspect --format 'Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}} Workdir={{.Config.WorkingDir}} User={{.Config.User}}' example/app:1.0
 ~~~
 
-Xem cấu hình container:
+Inspect container configuration:
 
 ~~~bash
 docker inspect --format 'Path={{.Path}} Args={{json .Args}}' api
 ~~~
 
-Path và Args giúp xác định executable cùng arguments mà Docker ghi nhận cho container. Đối chiếu với Dockerfile, Compose và command override lúc tạo container.
+`Path` and `Args` show the executable and arguments Docker recorded for the container. Cross-check them against the Dockerfile, Compose file, and runtime overrides.
 
-## 5. Shell form và exec form
+## 5. Shell Form vs. Exec Form
 
-Dockerfile hỗ trợ hai cách viết phổ biến cho CMD và ENTRYPOINT.
+Dockerfiles support two common ways of writing `CMD` and `ENTRYPOINT`.
 
-### 5.1. Exec form
+### 5.1. Exec Form
 
-Exec form dùng JSON array:
+Exec form uses a JSON array:
 
 ~~~dockerfile
 CMD ["node", "server.js"]
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Chạy executable trực tiếp, không tự thêm shell.
-- Arguments được truyền rõ ràng.
-- Không phụ thuộc shell có trong image.
-- Tiến trình ứng dụng thường trở thành PID 1 trong container nếu không có wrapper.
-- Signal từ runtime có thể được gửi trực tiếp tới tiến trình chính.
+- Executes the binary directly without wrapping in a shell.
+- Arguments are passed explicitly.
+- Does not require a shell inside the image.
+- Application process typically becomes PID 1 inside the container if no wrapper is used.
+- Signals from the runtime reach the main process directly.
 
-Exec form không tự mở rộng biến môi trường shell. Ví dụ:
+Exec form does not expand shell environment variables automatically. Example:
 
 ~~~dockerfile
 CMD ["sh", "-c", "echo $APP_MODE"]
 ~~~
 
-Ở đây shell được gọi tường minh nên shell mới mở rộng APP_MODE. Nếu viết CMD ["echo", "$APP_MODE"], chuỗi $APP_MODE được truyền nguyên văn cho echo, không tự được shell thay bằng giá trị biến.
+Here the shell is invoked explicitly, so the shell expands `APP_MODE`. Writing `CMD ["echo", "$APP_MODE"]` passes the literal string `$APP_MODE` to `echo` without expansion.
 
-### 5.2. Shell form
+### 5.2. Shell Form
 
-Shell form dùng chuỗi:
+Shell form uses a plain string:
 
 ~~~dockerfile
 CMD node server.js
 ~~~
 
-Trên Linux, Docker thường thực thi qua shell mặc định tương ứng, thường là /bin/sh -c. Điều này cho phép shell expansion, pipeline và các toán tử shell, nhưng có thể làm shell trở thành PID 1 hoặc làm signal không tới tiến trình ứng dụng như mong muốn nếu không dùng exec.
+On Linux, Docker executes it via the image's default shell, usually `/bin/sh -c`. This allows shell expansion, pipelines, and shell operators, but can make the shell PID 1 or prevent signals from reaching the application as intended unless `exec` is used.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 CMD echo "mode=$APP_MODE" && node server.js
 ~~~
 
-Shell sẽ mở rộng biến môi trường và chạy các command nối tiếp. Nếu node server.js kết thúc hoặc không được khởi chạy, container cũng có thể thoát.
+The shell expands environment variables and chains commands. If `node server.js` exits or fails to start, the container exits as well.
 
-### 5.3. Lỗi dùng biến trong exec form
+### 5.3. Mistake Using Variables in Exec Form
 
-Sai:
+Wrong:
 
 ~~~dockerfile
 CMD ["node", "$APP_SCRIPT"]
 ~~~
 
-Docker không tự mở rộng $APP_SCRIPT vì không có shell. Node nhận chuỗi đó như tên script.
+Docker does not expand `$APP_SCRIPT` because no shell runs. Node receives `$APP_SCRIPT` literally as the script filename.
 
-Có thể dùng shell một cách tường minh:
+Invoke a shell explicitly if needed:
 
 ~~~dockerfile
 CMD ["sh", "-c", "exec node \"$APP_SCRIPT\""]
 ~~~
 
-Hoặc tốt hơn, nếu script cố định:
+Or better, if the script is fixed:
 
 ~~~dockerfile
 CMD ["node", "server.js"]
 ~~~
 
-Chỉ dùng shell khi cần expansion hoặc logic shell. Nếu command có thể biểu diễn bằng exec form, cách đó thường rõ ràng hơn.
+Only use a shell when expansion or shell logic is needed. If the command can be expressed in exec form, that form is generally cleaner.
 
-### 5.4. Signal và PID 1
+### 5.4. Signals and PID 1
 
-Tiến trình PID 1 trong container có trách nhiệm xử lý signal và thu hồi process con theo đặc điểm của init process. Nếu shell giữ vai trò PID 1 và chạy ứng dụng như process con mà không chuyển tiếp signal đúng cách, docker stop có thể khiến ứng dụng không shutdown như mong đợi.
+PID 1 inside a container is responsible for handling signals and reaping child processes like an init process. If a shell acts as PID 1 and runs the application as a child without forwarding signals properly, `docker stop` may fail to shut down the app cleanly.
 
-Dùng exec trong shell wrapper:
+Use `exec` inside shell wrappers:
 
 ~~~sh
 #!/bin/sh
@@ -396,70 +396,70 @@ set -eu
 exec /app/server --config /etc/app/config.yml
 ~~~
 
-exec thay shell bằng ứng dụng. Điều này giúp ứng dụng nhận signal trực tiếp hơn và exit code của ứng dụng được phản ánh rõ hơn.
+`exec` replaces the shell process with the application. This lets the application receive signals directly and ensures its exit code is surfaced accurately.
 
-Nếu container cần quản lý nhiều tiến trình con, cân nhắc init nhỏ hoặc supervisor phù hợp. Không khởi chạy nhiều daemon bằng cách nối lệnh nền rồi để shell kết thúc.
+If a container genuinely needs to manage multiple child processes, consider a lightweight init or dedicated supervisor. Never start background daemons and let the shell exit.
 
-## 6. Arguments sai hoặc thiếu
+## 6. Wrong or Missing Arguments
 
-Command có thể tồn tại nhưng arguments không hợp lệ. Một số ứng dụng thoát ngay khi:
+The command may exist while its arguments are invalid. Applications often exit immediately when:
 
-- Thiếu tham số bắt buộc.
-- Nhận flag không được hỗ trợ.
-- Giá trị của flag sai định dạng.
-- Đường dẫn cấu hình không tồn tại.
-- Hai tùy chọn mâu thuẫn.
-- Biến môi trường dùng để tạo arguments rỗng hoặc sai.
-- Script parse arguments khác với cách Docker truyền chuỗi.
+- A required argument is missing.
+- An unsupported flag is passed.
+- A flag value has an invalid format.
+- A config path does not exist.
+- Two options conflict.
+- An environment variable used to construct arguments is empty or malformed.
+- A script parses arguments differently than how Docker passes strings.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --name api example/api:1.0 --port
 ~~~
 
-Nếu ứng dụng yêu cầu giá trị sau --port, command có thể in usage rồi thoát. Cần đọc logs để biết cách gọi đúng.
+If the app expects a value after `--port`, it may print usage and exit. Read the logs to check expected syntax.
 
-### 6.1. Phân biệt một chuỗi và nhiều arguments
+### 6.1. Distinguishing One String from Multiple Arguments
 
-Với exec form:
+With exec form:
 
 ~~~dockerfile
 CMD ["app", "--port", "8080", "--mode", "production"]
 ~~~
 
-Mỗi phần tử JSON là một argument riêng.
+Each JSON element is a separate argument.
 
-Không viết:
+Do not write:
 
 ~~~dockerfile
 CMD ["app --port 8080"]
 ~~~
 
-Trong trường hợp này, Docker cố tìm executable có tên nguyên chuỗi app --port 8080, thay vì chạy app với các arguments. Kết quả thường là command not found hoặc executable không thể khởi chạy.
+In that case, Docker looks for an executable literally named `app --port 8080` instead of running `app` with arguments. The result is usually `command not found` or failure to launch.
 
-### 6.2. Quoting và khoảng trắng
+### 6.2. Quoting and Whitespace
 
-Khi gọi docker run qua shell, có nhiều lớp parsing:
+When invoking `docker run` from a shell, multiple parsing layers occur:
 
-1. Shell trên host phân tích command người dùng nhập.
-2. Docker CLI nhận các argument đã được host shell tách.
-3. Docker truyền command và arguments vào container.
-4. Nếu dùng shell form hoặc gọi sh -c, shell bên trong container phân tích thêm một lần.
+1. The host shell parses the command you type.
+2. Docker CLI receives the arguments already split by the host shell.
+3. Docker passes the command and arguments into the container.
+4. If using shell form or `sh -c`, the shell inside the container parses once more.
 
-Dấu nháy cần được đặt đúng lớp. Một chuỗi có khoảng trắng phải được quote để host shell không tách thành nhiều argument ngoài ý muốn.
+Quotes must be placed at the proper layer. A string containing spaces must be quoted so the host shell does not split it into extra arguments unintentionally.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm alpine:3.20 sh -c 'printf "%s\n" "hello container"'
 ~~~
 
-Không dùng chuỗi command shell như một argument duy nhất nếu executable bên trong container không phải shell.
+Do not pass a shell command string as a single argument if the executable inside the container is not a shell.
 
-### 6.3. Shell script parse arguments
+### 6.3. Shell Scripts Parsing Arguments
 
-Script nên kiểm tra tham số bắt buộc và báo lỗi rõ ràng:
+Scripts should validate required arguments and report clear errors:
 
 ~~~sh
 #!/bin/sh
@@ -480,245 +480,245 @@ fi
 exec /app/server --config "$CONFIG_PATH"
 ~~~
 
-Kiểm tra đầu vào sớm giúp log nêu nguyên nhân cụ thể thay vì để ứng dụng thất bại sâu hơn với một thông báo khó hiểu.
+Validating inputs early makes logs explain the exact cause rather than letting the application crash deeper with a cryptic message.
 
-## 7. Executable không tồn tại hoặc không nằm trong PATH
+## 7. Executable Does Not Exist or Is Not in PATH
 
-Một lỗi phổ biến là Dockerfile gọi executable chưa được cài trong runtime image.
+A common failure occurs when a Dockerfile invokes an executable not installed in the runtime image.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 FROM alpine:3.20
 CMD ["bash", "start.sh"]
 ~~~
 
-Alpine mặc định không nhất thiết có bash. Nếu chỉ có /bin/sh, command bash có thể thoát với lỗi not found và exit code 127.
+Alpine does not include `bash` by default. If only `/bin/sh` exists, `bash` exits with `not found` and exit code `127`.
 
-Có ba hướng xử lý:
+Three ways to fix:
 
-- Đổi script để tương thích POSIX sh và gọi /bin/sh.
-- Cài bash trong runtime nếu ứng dụng thực sự cần bash.
-- Chọn base image có shell và dependency phù hợp.
+- Rewrite the script to be POSIX `sh`-compatible and invoke `/bin/sh`.
+- Install `bash` in the runtime image if the application genuinely requires it.
+- Choose a base image containing the needed shell and dependencies.
 
-Không cài thêm package chỉ để né một lỗi có thể giải quyết bằng cách dùng shell sẵn có và tương thích.
+Do not install extra packages just to work around a failure solvable by using the compatible shell already present.
 
-### 7.1. Kiểm tra PATH
+### 7.1. Checking PATH
 
-Executable có thể tồn tại nhưng không nằm trong PATH của container.
+An executable may exist yet sit outside the container's `PATH`.
 
-Dockerfile có thể khai báo:
+A Dockerfile can declare:
 
 ~~~dockerfile
 ENV PATH="/opt/app/bin:/usr/local/bin:/usr/bin:/bin"
 ~~~
 
-Nếu gọi command bằng tên ngắn, shell hoặc runtime tìm executable qua PATH. Dùng đường dẫn tuyệt đối có thể giúp loại trừ lỗi PATH:
+When invoking a command by short name, the shell or runtime searches `PATH`. Using an absolute path eliminates `PATH` ambiguity:
 
 ~~~dockerfile
 ENTRYPOINT ["/opt/app/bin/server"]
 ~~~
 
-Kiểm tra PATH hiệu lực qua inspect hoặc một command debug tương thích. Không giả định PATH của host giống PATH trong image.
+Verify the effective `PATH` via `inspect` or a compatible debug command. Never assume the host `PATH` matches the image's `PATH`.
 
-### 7.2. Working directory không đúng
+### 7.2. Incorrect Working Directory
 
-Nếu command dùng đường dẫn tương đối, kết quả phụ thuộc WorkingDir:
+When commands use relative paths, behavior depends on `WorkingDir`:
 
 ~~~dockerfile
 WORKDIR /app
 CMD ["node", "server.js"]
 ~~~
 
-Nếu server.js không nằm trong /app, Node có thể báo không tìm thấy module. Kiểm tra:
+If `server.js` is not inside `/app`, Node reports module not found. Check:
 
 ~~~bash
 docker image inspect --format '{{.Config.WorkingDir}}' example/app:1.0
 docker inspect --format 'Path={{.Path}} Args={{json .Args}}' api
 ~~~
 
-Đường dẫn tương đối trong script cũng được giải quyết từ working directory hiện tại, không nhất thiết từ vị trí file script.
+Relative paths inside scripts also resolve from the active working directory, not necessarily from the script file's directory.
 
-### 7.3. Mount che khuất file trong image
+### 7.3. Mounts Shadowing Files in the Image
 
-Một bind mount hoặc volume gắn vào thư mục có sẵn trong image có thể che nội dung ban đầu của thư mục đó.
+A bind mount or volume attached to a directory existing in the image hides the image's original contents in that directory.
 
-Ví dụ image có /app/server, nhưng Compose mount thư mục host rỗng vào /app. Khi container chạy, file server trong image không còn nhìn thấy tại đường dẫn đó; command có thể báo not found.
+For example, the image contains `/app/server`, yet Compose mounts an empty host directory onto `/app`. When the container runs, the image's `server` file is no longer visible at that path, and the command fails with `not found`.
 
-Kiểm tra mounts:
+Check mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api
 ~~~
 
-So sánh source và destination với đường dẫn executable, config và thư mục làm việc. Một mount đặt sai đích có thể che toàn bộ artifact của ứng dụng.
+Compare `Source` and `Destination` against executable paths, configs, and working directory. A misplaced mount can obscure the entire application artifact.
 
-## 8. Script không có quyền thực thi hoặc sai shebang
+## 8. Script Lacks Execute Permission or Has Wrong Shebang
 
-Một file script tồn tại vẫn có thể không chạy được.
+A script file may exist yet still fail to run.
 
-### 8.1. Quyền execute
+### 8.1. Execute Permission
 
-Nếu Dockerfile dùng:
+If the Dockerfile uses:
 
 ~~~dockerfile
 ENTRYPOINT ["/app/entrypoint.sh"]
 ~~~
 
-file cần có quyền thực thi phù hợp. Có thể đặt quyền khi build:
+the file must have execute permission. Set permissions during build:
 
 ~~~dockerfile
 COPY --chmod=0555 entrypoint.sh /app/entrypoint.sh
 ~~~
 
-Hoặc:
+Or:
 
 ~~~dockerfile
 COPY entrypoint.sh /app/entrypoint.sh
 RUN chmod 0555 /app/entrypoint.sh
 ~~~
 
-Nếu user runtime không có quyền traverse thư mục cha hoặc đọc file, command cũng có thể thất bại. Kiểm tra owner, group và mode của cả file lẫn các thư mục trong đường dẫn.
+If the runtime user lacks traverse permission on parent directories or read permission on the file, the command also fails. Check mode, owner, and group of both the file and every directory along the path.
 
-### 8.2. Shebang chỉ tới interpreter không tồn tại
+### 8.2. Shebang Pointing to a Missing Interpreter
 
-Dòng đầu script xác định interpreter:
+The first line of a script identifies the interpreter:
 
 ~~~sh
 #!/bin/sh
 ~~~
 
-Nếu image không có /bin/sh, kernel không thể khởi chạy script theo shebang. Tương tự, script có:
+If the image lacks `/bin/sh`, the kernel cannot run the script via its shebang. Similarly, a script with:
 
 ~~~sh
 #!/usr/bin/env bash
 ~~~
 
-thì cần cả /usr/bin/env và bash trong PATH.
+requires both `/usr/bin/env` and `bash` in `PATH`.
 
-Một số image tối giản không có shell, env hoặc package manager. Nếu runtime image là distroless, nên dùng binary làm ENTRYPOINT trực tiếp hoặc thiết kế image có interpreter cần thiết.
+Minimal images may omit shells, `env`, and package managers. For `distroless` runtime images, use a compiled binary directly as `ENTRYPOINT` or build an image with the needed interpreter.
 
-### 8.3. CRLF trong script
+### 8.3. CRLF in Scripts
 
-Script được tạo trên Windows có thể dùng line ending CRLF. Trong một số trường hợp, ký tự carriage return cuối dòng shebang khiến kernel tìm interpreter với đường dẫn không hợp lệ, tạo lỗi dạng /bin/sh^M: not found hoặc bad interpreter.
+Scripts created on Windows may use CRLF line endings. In some cases, the trailing carriage return on the shebang line causes the kernel to look up a malformed interpreter path, producing errors like `/bin/sh^M: not found` or `bad interpreter`.
 
-Có thể chuẩn hóa line ending thành LF trong repository hoặc lúc build. Ví dụ với Git:
+Normalize line endings to LF in the repository or during build. For example, in Git:
 
 ~~~gitattributes
 *.sh text eol=lf
 ~~~
 
-Nếu dùng PowerShell hoặc editor, kiểm tra định dạng line ending của file. Không nhầm lỗi CRLF với thiếu package shell.
+When using PowerShell or Windows editors, verify the file's line endings. Do not confuse a CRLF error with a missing shell package.
 
-### 8.4. Script không có shebang
+### 8.4. Script Missing a Shebang
 
-Nếu gọi trực tiếp một file script không có shebang, hành vi có thể khác giữa shell và cách runtime khởi chạy. Hãy thêm shebang đúng với interpreter có trong image hoặc gọi interpreter tường minh:
+When executing a script directly without a shebang, behavior differs between interactive shells and runtime execution. Add a shebang matching an interpreter present in the image, or invoke the interpreter explicitly:
 
 ~~~dockerfile
 ENTRYPOINT ["/bin/sh", "/app/entrypoint.sh"]
 ~~~
 
-Cách gọi tường minh vẫn cần /bin/sh có mặt và file script đọc được.
+Explicit invocation still requires `/bin/sh` to exist and the script file to be readable.
 
-## 9. Thiếu shared library hoặc dynamic loader
+## 9. Missing Shared Libraries or Dynamic Loader
 
-Executable có thể tồn tại và có quyền chạy nhưng vẫn thất bại vì thiếu thư viện runtime.
+An executable may exist with execute permission yet still fail due to missing runtime libraries.
 
-Ví dụ binary được build trên một distro nhưng chạy trong image Alpine có thể yêu cầu glibc trong khi Alpine sử dụng musl libc. Một binary liên kết động cần dynamic loader và các shared library mà image runtime phải cung cấp.
+For example, a binary compiled on one distribution and placed into an Alpine image may require `glibc`, whereas Alpine uses `musl` libc. Dynamically linked binaries need both the dynamic loader and the shared libraries provided by the runtime image.
 
-### 9.1. Dấu hiệu thường gặp
+### 9.1. Common Symptoms
 
-Thông báo lỗi có thể giống:
+Error messages may look like:
 
-- error while loading shared libraries: libxyz.so: cannot open shared object file
-- No such file or directory dù file executable nhìn thấy rõ
-- symbol lookup error
-- version GLIBC_x.y not found
-- failed to load shared library hoặc native module
+- `error while loading shared libraries: libxyz.so: cannot open shared object file`
+- `No such file or directory` even though the executable is clearly present
+- `symbol lookup error`
+- `version GLIBC_x.y not found`
+- `failed to load shared library` or native module errors
 
-Thông báo "No such file or directory" không phải lúc nào cũng có nghĩa executable chính không tồn tại. Kernel có thể không tìm thấy dynamic loader được ghi trong ELF interpreter hoặc interpreter của script.
+`"No such file or directory"` does not always mean the main executable is missing. The kernel may be unable to locate the dynamic loader declared in the ELF interpreter or a script's shebang interpreter.
 
-### 9.2. Kiểm tra dependency của binary
+### 9.2. Inspecting Binary Dependencies
 
-Trong môi trường Linux debug tương thích, có thể dùng:
+In a compatible Linux debug environment, run:
 
 ~~~bash
 ldd /app/server
 ~~~
 
-Kết quả hiển thị shared library được phân giải hoặc mục not found. Chỉ dùng ldd với binary đáng tin cậy; với binary không tin cậy, ưu tiên công cụ phân tích ELF tĩnh phù hợp như readelf.
+Output shows resolved shared libraries or `not found` entries. Only run `ldd` on trusted binaries; for untrusted binaries, prefer static ELF inspection tools like `readelf`.
 
-Kiểm tra ELF interpreter:
+Check the ELF interpreter:
 
 ~~~bash
 readelf -l /app/server
 ~~~
 
-Tìm mục INTERP để biết dynamic loader mà binary yêu cầu. Nếu loader không tồn tại trong runtime image, binary không thể khởi chạy dù mọi shared library khác đã có.
+Look for the `INTERP` entry to see which dynamic loader the binary requires. If that loader is absent from the runtime image, the binary cannot start even if all other shared libraries exist.
 
-### 9.3. Build và runtime phải tương thích
+### 9.3. Build and Runtime Must Be Compatible
 
-Một số nguyên tắc:
+Key principles:
 
-- Build và runtime nên dùng cùng họ distro/libc khi có native dependency.
-- Nếu build trên glibc, đừng mặc định binary chạy được trên musl.
-- Copy shared library runtime cần thiết nếu không có trong base image.
-- Dùng cùng kiến trúc CPU giữa artifact và runtime.
-- Test native addon trong image cuối cùng, không chỉ trong build stage.
+- Build and runtime should share the same distro/libc family when native dependencies exist.
+- Never assume a binary built against `glibc` will run on `musl`.
+- Copy required runtime shared libraries if absent from the base image.
+- Match CPU architecture between artifacts and runtime.
+- Test native addons inside the final image, not only inside the build stage.
 
-Không copy tùy tiện thư viện từ host vào image. Library có thể phụ thuộc ABI, loader, symbol version và các thư viện khác. Chọn base image tương thích hoặc build artifact theo môi trường runtime dự kiến.
+Never copy arbitrary libraries from the host into an image. Libraries depend on ABI, loader, symbol versions, and transitive libraries. Pick a compatible base image or build artifacts specifically for the intended runtime.
 
-## 10. Sai kiến trúc hoặc định dạng executable
+## 10. Wrong Architecture or Executable Format
 
-Container image có thể được build cho một kiến trúc khác với host/runtime. Ví dụ image chứa binary linux/amd64 nhưng môi trường chạy yêu cầu linux/arm64.
+A container image may be built for a different architecture than the host/runtime—for instance, an image containing `linux/amd64` binaries running on `linux/arm64`.
 
-Dấu hiệu thường gặp là exec format error hoặc ứng dụng thoát bất thường khi khởi chạy.
+Common symptoms are `exec format error` or abnormal startup crashes.
 
-Kiểm tra nền tảng image:
+Check image platform:
 
 ~~~bash
 docker image inspect --format 'OS={{.Os}} Architecture={{.Architecture}} Variant={{.Variant}}' example/app:1.0
 ~~~
 
-Kiểm tra nền tảng host:
+Check host platform:
 
 ~~~bash
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ~~~
 
-Với image đa kiến trúc, Docker thường chọn manifest phù hợp với platform khi pull. Nếu build image riêng, cần xác định target platform và cấu hình build phù hợp.
+For multi-architecture images, Docker selects the matching manifest on pull. When building custom images, specify target platforms and configure builds accordingly.
 
-Ví dụ build cho Linux ARM64:
+Example building for Linux ARM64:
 
 ~~~bash
 docker buildx build --platform linux/arm64 -t example/app:arm64 .
 ~~~
 
-Nếu cần nhiều kiến trúc:
+For multiple architectures:
 
 ~~~bash
 docker buildx build --platform linux/amd64,linux/arm64 -t example/app:latest .
 ~~~
 
-Việc chạy binary kiến trúc khác có thể cần emulation như QEMU và cấu hình Buildx phù hợp. Emulation có thể làm chậm và không phải lúc nào cũng tương đương native. Hãy kiểm thử trên nền tảng đích nếu hiệu năng hoặc native dependency quan trọng.
+Running foreign-architecture binaries may require emulation such as QEMU and proper Buildx configuration. Emulation slows execution and may not behave identically to native hardware. Test on the target platform whenever performance or native dependencies matter.
 
-## 11. Thiếu dependency lúc runtime
+## 11. Missing Runtime Dependencies
 
-Build thành công không chứng minh runtime image có đủ dependency. Một ứng dụng có thể được compile hoặc bundle ở build stage nhưng khi khởi chạy vẫn cần:
+A successful build does not prove the runtime image holds all dependencies. An application may compile or bundle in the build stage yet still require at startup:
 
-- Shared library.
-- Runtime interpreter như Java, Node.js hoặc Python.
-- Native module hoặc plugin.
-- CA certificates để xác minh TLS.
-- Timezone database hoặc locale data.
-- File cấu hình mặc định.
-- Executable bên ngoài được gọi bằng subprocess.
+- Shared libraries.
+- Runtime interpreters such as Java, Node.js, or Python.
+- Native modules or plugins.
+- CA certificates for TLS verification.
+- Timezone database or locale data.
+- Default configuration files.
+- External executables invoked as subprocesses.
 - DNS/NSS configuration.
-- Thư mục temp hoặc data có quyền ghi.
+- Writable temp or data directories.
 
-### 11.1. Runtime không có Java, Node hoặc Python
+### 11.1. Runtime Missing Java, Node, or Python
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -726,13 +726,13 @@ COPY app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Image không cài Java runtime nên command java không tồn tại. Cần chọn base image có JRE tương thích hoặc copy runtime theo cách được hỗ trợ.
+This image lacks a Java runtime, so `java` does not exist. Choose a base image with a compatible JRE or copy the runtime in a supported way.
 
-Tương tự, ứng dụng Node cần node executable và production dependencies; Python cần interpreter, package và shared library mà extension phụ thuộc.
+Likewise, Node apps need the `node` executable and production dependencies; Python apps need the interpreter, packages, and shared libraries required by extensions.
 
-### 11.2. Thiếu executable được gọi từ script
+### 11.2. Missing Executables Called from a Script
 
-Một entrypoint có thể chạy được nhưng gọi một tiện ích không có trong image:
+An entrypoint may launch yet invoke a utility absent from the image:
 
 ~~~sh
 #!/bin/sh
@@ -741,76 +741,76 @@ envsubst < /etc/app/template.conf > /etc/app/app.conf
 exec /app/server
 ~~~
 
-Nếu envsubst không tồn tại, script sẽ dừng ở bước đó và không chạy server. Cần xác định tiện ích đó có thực sự cần hay có thể chuyển logic vào ứng dụng hoặc build stage.
+If `envsubst` does not exist, the script aborts at that line and never starts the server. Decide whether the utility is truly necessary or if the logic belongs in the application or build stage.
 
-### 11.3. Thiếu CA certificates
+### 11.3. Missing CA Certificates
 
-Nếu ứng dụng kết nối HTTPS và trust store không có CA cần thiết, startup có thể thất bại khi kiểm tra endpoint hoặc tải cấu hình từ dịch vụ bên ngoài.
+If the app makes HTTPS requests and the trust store lacks the required CA certificates, startup may fail while checking endpoints or fetching external config.
 
-Thông báo thường liên quan certificate verify failed hoặc unknown authority. Kiểm tra trust store và CA nội bộ. Không tắt TLS verification như một cách sửa nhanh.
+Messages usually mention `certificate verify failed` or `unknown authority`. Inspect the trust store and internal CAs. Never disable TLS verification as a quick fix.
 
-### 11.4. Dependency ngoài chưa sẵn sàng
+### 11.4. External Dependencies Not Ready Yet
 
-Ứng dụng có thể thoát ngay nếu kết nối database, message broker hoặc API ngoài thất bại trong lần thử đầu tiên. Đây không phải lỗi command hoặc thiếu binary, nhưng thường xuất hiện như container thoát ngay khi startup.
+An application may exit immediately if connecting to a database, message broker, or external API fails on the first attempt. This is not a command or missing-binary bug, yet it manifests as an immediate startup exit.
 
-Kiểm tra:
+Check:
 
-- Hostname và port dependency.
-- DNS trong network container.
-- Credential và secret được inject.
-- TLS certificate.
-- Startup order và readiness.
-- Timeout và retry policy của ứng dụng.
+- Dependency hostname and port.
+- DNS inside the container network.
+- Injected credentials and secrets.
+- TLS certificates.
+- Startup ordering and readiness.
+- Application timeout and retry policies.
 
-Ứng dụng server thường nên có retry có giới hạn hoặc cơ chế readiness phù hợp khi dependency tạm thời chưa sẵn sàng. Không để tiến trình crash loop vô hạn mà không có log đủ rõ.
+Server applications should generally implement bounded retries or proper readiness handling when dependencies are temporarily unavailable. Avoid infinite crash loops with unclear logs.
 
-## 12. Biến môi trường và cấu hình bắt buộc
+## 12. Required Environment Variables and Configuration
 
-Ứng dụng có thể đọc biến môi trường để lấy port, config path, database URL hoặc secret. Nếu biến không được truyền, ứng dụng có thể thoát ngay khi validate cấu hình.
+Applications often read environment variables for ports, config paths, database URLs, or secrets. If a required variable is missing, the application may exit immediately during config validation.
 
-Ví dụ ứng dụng yêu cầu APP_MODE:
+Example requiring `APP_MODE`:
 
 ~~~bash
 docker run --name api example/api:1.0
 ~~~
 
-Nếu APP_MODE không có giá trị mặc định và ứng dụng coi đây là biến bắt buộc, startup có thể thất bại.
+If `APP_MODE` has no default and the app treats it as mandatory, startup fails.
 
-Truyền biến:
+Pass the variable:
 
 ~~~bash
 docker run --name api -e APP_MODE=production example/api:1.0
 ~~~
 
-Hoặc dùng file môi trường:
+Or use an env file:
 
 ~~~bash
 docker run --name api --env-file ./api.env example/api:1.0
 ~~~
 
-Không đưa secret thật vào lệnh shell hoặc log khi chia sẻ output. Dùng secret mechanism phù hợp và che giá trị nhạy cảm trong báo cáo chẩn đoán.
+Never expose real secrets in shell commands or shared logs. Use proper secret mechanisms and mask sensitive values in diagnostic reports.
 
-### 12.1. Biến có giá trị rỗng khác biến không tồn tại
+### 12.1. Empty Variables Differ from Unset Variables
 
-Một ứng dụng có thể phân biệt:
+Applications may distinguish among:
 
-- Biến không được khai báo.
-- Biến được khai báo với chuỗi rỗng.
-- Biến có giá trị nhưng sai định dạng.
+- An undeclared variable.
+- A variable declared with an empty string.
+- A variable set with an invalid format.
 
-Kiểm tra sự hiện diện và giá trị theo cách không làm lộ secret. Với credential, chỉ ghi nhận "đã được inject" hoặc "thiếu", không in giá trị ra terminal/log.
+Check variable presence and values in a way that avoids leaking secrets. For credentials, record only `"injected"` or `"missing"` rather than printing values to terminals or logs.
 
-### 12.2. File cấu hình bị thiếu hoặc bị che bởi mount
+### 12.2. Missing Config Files or Files Shadowed by Mounts
 
-Ứng dụng có thể tìm file ở đường dẫn tuyệt đối hoặc tương đối. Nếu Dockerfile COPY file vào image nhưng Compose mount volume lên cùng thư mục, file có thể bị che khuất.
+Applications may look for files at absolute or relative paths. If a Dockerfile uses `COPY` to place a config file inside the image yet Compose mounts a volume over that same directory, the file is hidden.
 
-Kiểm tra Mounts trong inspect và so sánh source/destination. Xác minh file có tồn tại và đọc được bởi user runtime. Nếu image không có shell, dùng container debug tương thích hoặc kiểm tra filesystem từ host.
+Inspect `Mounts` via `docker inspect` and compare source and destination. Verify the file exists and is readable by the runtime user. If the image lacks a shell, use a compatible debug container or inspect the filesystem from the host.
 
-## 13. Working directory, user và permission
+## 13. Working Directory, User, and Permissions
 
-Command có thể đúng nhưng không thể đọc file hoặc ghi thư mục cần thiết.
+The command may be right while failing to read files or write required directories.
 
-### 13.1. Working directory
+### 13.1. Working Directory
 
 Dockerfile:
 
@@ -819,25 +819,25 @@ WORKDIR /app
 CMD ["node", "server.js"]
 ~~~
 
-Nếu server.js không nằm trong /app, command có thể kết thúc với lỗi module not found. Kiểm tra file được copy vào đúng stage và đúng đường dẫn.
+If `server.js` is not in `/app`, the command can exit with `module not found`. Verify the file was copied into the right stage and exact path.
 
-### 13.2. User không đủ quyền
+### 13.2. Insufficient User Permissions
 
-Image chạy non-root nhưng thư mục log hoặc data vẫn thuộc root và không cho user ứng dụng ghi. Ứng dụng có thể thoát khi tạo file pid, cache hoặc log.
+An image running non-root may have a log or data directory still owned by `root` without write access for the application user. The app can exit when creating PID files, caches, or logs.
 
-Kiểm tra Config.User, UID/GID hiệu lực và quyền file. Chỉ cấp quyền cho thư mục cần ghi; không dùng chmod 777 cho toàn bộ image.
+Inspect `Config.User`, effective UID/GID, and file permissions. Grant permissions only to directories requiring write access; never run `chmod 777` across the entire image.
 
-### 13.3. Read-only root filesystem
+### 13.3. Read-Only Root Filesystem
 
-Nếu container được chạy với read-only root filesystem, ứng dụng ghi vào /tmp, /run hoặc thư mục làm việc có thể thất bại. Cần mount writable riêng cho đường dẫn cần thiết, chẳng hạn tmpfs hoặc volume.
+If a container runs with a read-only root filesystem, apps writing to `/tmp`, `/run`, or the working directory will fail. Mount dedicated writable locations such as `tmpfs` or volumes for those paths.
 
-Không bỏ read-only ngay lập tức nếu chỉ một thư mục cần ghi. Xác định đường dẫn chính xác và cấp mount phù hợp.
+Do not remove read-only rootfs outright if only one directory needs writes. Identify the exact path and provide a targeted mount.
 
-## 14. Docker Compose có thể thay đổi command của image
+## 14. Docker Compose Can Override Image Commands
 
-Trong Compose, các trường command và entrypoint có thể ghi đè cấu hình image.
+In Compose, `command` and `entrypoint` fields override image defaults.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -846,9 +846,9 @@ services:
     command: ["--port", "8080", "--mode", "production"]
 ~~~
 
-Nếu image có ENTRYPOINT là executable ứng dụng, command này trở thành arguments được truyền cho ENTRYPOINT.
+If the image's `ENTRYPOINT` is the application executable, `command` becomes arguments passed to `ENTRYPOINT`.
 
-Compose có thể khai báo entrypoint riêng:
+Compose can also declare its own `entrypoint`:
 
 ~~~yaml
 services:
@@ -858,11 +858,11 @@ services:
     command: ["--port", "8080"]
 ~~~
 
-Khi điều tra, phải xem cấu hình Compose đã được resolve và container thực tế đã được tạo từ cấu hình nào.
+When investigating, check both the resolved Compose config and the actual created container configuration.
 
-### 14.1. command không tự động chạy qua shell
+### 14.1. `command` Does Not Automatically Run in a Shell
 
-Trong Compose, command không được tự động chạy trong shell mặc định của image theo cùng cách shell form trong Dockerfile. Nếu cần shell expansion hoặc pipeline, chỉ định shell rõ ràng:
+In Compose, `command` does not automatically execute inside the image's default shell the way Dockerfile shell form does. When shell expansion or pipelines are required, invoke a shell explicitly:
 
 ~~~yaml
 services:
@@ -871,30 +871,30 @@ services:
     command: ["/bin/sh", "-c", "echo starting; exec sleep 3600"]
 ~~~
 
-Nếu viết một chuỗi có biến shell nhưng không gọi shell, biến có thể không được mở rộng. Hãy ưu tiên list form để phân tách arguments rõ ràng.
+Writing a string containing shell variables without invoking a shell leaves variables unexpanded. Prefer list form to separate arguments unambiguously.
 
-### 14.2. Kiểm tra cấu hình Compose đã resolve
+### 14.2. Checking Resolved Compose Configuration
 
 ~~~bash
 docker compose config
 ~~~
 
-Lệnh này giúp thấy cấu hình sau nội suy biến và merge file Compose. Tuy nhiên, output có thể chứa giá trị nhạy cảm được nội suy. Không chia sẻ nguyên output chưa được rà soát; tránh in hoặc lưu credential thật trong ticket và log.
+This shows the configuration after variable interpolation and Compose file merging. Note that output may contain interpolated sensitive values. Never share unredacted output; avoid printing or saving real credentials in tickets and logs.
 
-Xem trạng thái và logs:
+Check status and logs:
 
 ~~~bash
 docker compose ps --all
 docker compose logs --timestamps --tail 200 api
 ~~~
 
-Nếu service được scale, cần xác định đúng container instance gặp lỗi.
+If a service is scaled, identify the specific container instance failing.
 
-### 14.3. Compose depends_on không bảo đảm dependency sẵn sàng
+### 14.3. Compose `depends_on` Does Not Guarantee Dependency Readiness
 
-depends_on dạng ngắn chủ yếu sắp xếp thứ tự khởi động. Database container có thể đã Running nhưng chưa sẵn sàng nhận kết nối. API có thể thử kết nối quá sớm rồi thoát.
+Short-form `depends_on` mainly controls startup order. A database container may already be `Running` before it is ready to accept connections. The API can attempt to connect too early and exit.
 
-Có thể khai báo healthcheck và điều kiện service_healthy:
+Declare a `healthcheck` and `service_healthy` condition:
 
 ~~~yaml
 services:
@@ -914,48 +914,48 @@ services:
       start_period: 10s
 ~~~
 
-Ngay cả khi Compose chờ health check lúc startup, ứng dụng vẫn cần xử lý dependency mất kết nối trong suốt vòng đời. Health check không thay thế retry và timeout bên trong ứng dụng.
+Even when Compose waits for health checks at startup, the application must still handle mid-lifecycle dependency drops. Health checks do not replace in-app retries and timeouts.
 
-## 15. Restart policy có thể che khuất lỗi gốc
+## 15. Restart Policies Can Mask Root Causes
 
-Restart policy như always hoặc on-failure có thể khiến container tự khởi động lại sau khi tiến trình kết thúc. Nếu command sai hoặc dependency thiếu, container có thể liên tục chuyển qua Running rồi Exited/Restarting.
+Restart policies like `always` or `on-failure` cause Docker to restart a container automatically after the process exits. If the command is wrong or a dependency is missing, the container cycles repeatedly through `Running`, `Exited`, and `Restarting`.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --restart=on-failure:5 --name api example/api:1.0
 ~~~
 
-Khi container restart, kiểm tra:
+When a container restarts, check:
 
 ~~~bash
 docker inspect --format 'Status={{.State.Status}} Exit={{.State.ExitCode}} Restarts={{.RestartCount}}' api
 docker logs --timestamps --tail 200 api
 ~~~
 
-Restart policy không sửa được lỗi. Nó chỉ quyết định runtime có thử khởi động lại hay không. Nếu ứng dụng thất bại nhanh, restart có thể làm tăng tải, spam log và gây khó khăn cho điều tra.
+A restart policy cannot fix a bug. It only dictates whether the runtime tries again. When an app fails rapidly, restarts increase load, flood logs, and hinder debugging.
 
-### 15.1. Backoff và restart loop
+### 15.1. Backoff and Restart Loops
 
-Docker có cơ chế delay tăng dần giữa một số lần restart liên tiếp. Dù vậy, container vẫn có thể lặp lại lỗi cho đến khi đạt điều kiện dừng hoặc được can thiệp.
+Docker uses an increasing delay between consecutive restarts. Still, the container keeps repeating the failure until a stop condition is reached or an operator intervenes.
 
-Đừng chỉ nhìn trạng thái Restarting rồi chạy docker restart liên tục. Hãy tìm lỗi đầu tiên trong logs, inspect và cấu hình image.
+Do not just stare at `Restarting` and repeatedly run `docker restart`. Locate the first failure in logs, `inspect`, and image configuration.
 
-### 15.2. Khi nào restart là phù hợp?
+### 15.2. When Is Restarting Appropriate?
 
-Restart phù hợp với lỗi tạm thời mà ứng dụng có thể phục hồi sau lần khởi động mới. Với lỗi cấu hình cố định, command sai, thiếu binary hoặc thiếu file, restart sẽ lặp lại cùng lỗi.
+Restarts help recover from transient failures where a fresh startup can succeed. For persistent configuration errors, bad commands, missing binaries, or missing files, restarts repeat the same failure.
 
-Sửa image, command, environment hoặc dependency rồi tạo lại container từ cấu hình đã sửa. Không coi restart là biện pháp chữa lỗi gốc.
+Fix the image, command, environment, or dependency, then recreate the container from the corrected configuration. Never treat restart policies as a root-cause fix.
 
-## 16. Các nguyên nhân đặc biệt khác
+## 16. Other Special Causes
 
-### 16.1. Ứng dụng tự daemonize
+### 16.1. Applications Daemonizing Themselves
 
-Một server có thể khởi chạy daemon ở background rồi tiến trình wrapper kết thúc. Docker thấy PID 1 kết thúc và dừng container. Cấu hình server chạy foreground hoặc dùng entrypoint gọi exec để tiến trình chính không kết thúc sớm.
+A server may fork a background daemon and let its wrapper exit. Docker sees PID 1 exit and stops the container. Configure the server to run in the foreground, or use `exec` in the entrypoint so the main process stays alive.
 
-### 16.2. Script kết thúc sau lệnh setup
+### 16.2. Script Exiting After Setup Commands
 
-Ví dụ:
+Example:
 
 ~~~sh
 #!/bin/sh
@@ -963,52 +963,52 @@ mkdir -p /var/lib/app
 echo "initialized"
 ~~~
 
-Script hoàn tất và thoát. Nếu script là ENTRYPOINT của container server, container cũng thoát. Thêm lệnh khởi chạy server ở foreground hoặc dùng script init chỉ cho job một lần.
+The script finishes and exits. If used as a server container's `ENTRYPOINT`, the container exits too. Add the foreground server launch command, or reserve init scripts for one-off jobs.
 
-### 16.3. Lỗi bind port
+### 16.3. Port Binding Failures
 
-Ứng dụng có thể thoát khi port đã được sử dụng trong network namespace của container hoặc cấu hình bind không hợp lệ. Đọc logs để xem lỗi address already in use hoặc permission denied.
+An app can exit if its port is already bound within the container's network namespace or its bind config is invalid. Read logs for `address already in use` or `permission denied`.
 
-Không nhầm cổng host đã được publish với cổng nội bộ ứng dụng lắng nghe. Nếu hai container cùng network, mỗi container có network namespace riêng; cùng dùng cổng 8080 trong các container khác nhau thường không xung đột với nhau.
+Do not confuse host-published ports with internal container listener ports. Because separate containers have separate network namespaces, two containers listening on port `8080` internally normally do not conflict with each other.
 
-### 16.4. File bị mount đè hoặc thiếu volume
+### 16.4. Overwritten Files or Missing Volumes
 
-Volume rỗng gắn vào thư mục chứa artifact có thể che file đã được copy trong image. Mount sai đường dẫn cũng có thể làm ứng dụng không tìm thấy config hoặc executable.
+An empty volume mounted onto a directory containing artifacts hides files copied into the image. A misconfigured mount path can also keep the app from finding config files or binaries.
 
-Dùng inspect để xem Mounts và xác định file nào bị che. Tách thư mục binary bất biến khỏi data directory được mount để giảm nhầm lẫn.
+Use `inspect` to review `Mounts` and see what is shadowed. Separate immutable binary directories from mounted data directories to prevent mix-ups.
 
-### 16.5. Resource limit và OOM
+### 16.5. Resource Limits and OOM
 
-Memory limit quá thấp có thể khiến tiến trình bị OOM kill ngay khi khởi động, nhất là runtime cần heap hoặc native memory ban đầu. Kiểm tra OOMKilled, memory limit, cgroup events và host memory pressure.
+Too low a memory limit can trigger an OOM kill right at startup, especially for runtimes allocating initial heaps or native memory. Inspect `OOMKilled`, memory limits, cgroup events, and host memory pressure.
 
-CPU limit thấp thường làm ứng dụng khởi động chậm hơn, không nhất thiết làm container thoát ngay. Tuy nhiên, timeout startup hoặc health check quá ngắn có thể tạo ra chuỗi lỗi phụ. Xác định lỗi gốc trong logs và event.
+Low CPU limits usually slow startup down rather than causing immediate exits. However, overly short startup timeouts or health checks can trigger cascading failures. Trace the original error in logs and events.
 
-### 16.6. Runtime hoặc host dừng container
+### 16.6. Runtime or Host Stopping the Container
 
-Docker stop gửi SIGTERM rồi sau thời gian grace period có thể gửi SIGKILL nếu tiến trình không dừng. Host shutdown, daemon restart hoặc orchestrator thay thế container cũng có thể dẫn tới kết thúc.
+`docker stop` sends `SIGTERM` and then `SIGKILL` after the grace period if the process hasn't exited. Host shutdowns, daemon restarts, or orchestrator replacements also terminate containers.
 
-Kiểm tra timestamps, events và log hệ thống để biết ai hoặc thành phần nào yêu cầu dừng. Exit code 143 hoặc 137 không đủ để kết luận ứng dụng tự lỗi.
+Check timestamps, events, and system logs to see what initiated the stop. Exit codes `143` or `137` alone do not prove the app crashed on its own.
 
-## 17. Debug image không có shell
+## 17. Debugging Images Without a Shell
 
-Image tối giản hoặc distroless có thể không có sh, bash, ls, cat hay package manager. Khi đó:
+Minimal or `distroless` images may lack `sh`, `bash`, `ls`, `cat`, and package managers. Running:
 
 ~~~bash
 docker exec -it api sh
 ~~~
 
-sẽ thất bại vì shell không tồn tại. Đây không phải bằng chứng rằng container bị lỗi.
+fails because no shell exists. This is not evidence that the container is broken.
 
-Các lựa chọn:
+Options:
 
-- Đọc docker logs và docker inspect từ host.
-- Dùng docker image inspect và docker history để xem metadata.
-- Dùng docker create rồi docker cp để lấy file từ container đã tạo nhưng chưa chạy.
-- Dùng image debug tương thích với cùng network hoặc volume.
-- Dùng công cụ phân tích image/layer từ pipeline.
-- Dùng ephemeral debug container nếu nền tảng hỗ trợ.
+- Read `docker logs` and `docker inspect` from the host.
+- Use `docker image inspect` and `docker history` for metadata.
+- Use `docker create` followed by `docker cp` to extract files from an unstarted container.
+- Use a compatible debug image sharing the same network or volumes.
+- Use image/layer analysis tools in the pipeline.
+- Use ephemeral debug containers if supported by the platform.
 
-Ví dụ tạo container mà không khởi chạy:
+Example creating a container without starting it:
 
 ~~~bash
 docker create --name inspect-files example/app:1.0
@@ -1016,113 +1016,113 @@ docker cp inspect-files:/app/server ./server-copy
 docker rm inspect-files
 ~~~
 
-docker create tạo container ở trạng thái Created. docker cp có thể lấy file từ container đó mà không cần ứng dụng khởi chạy. Cần cân nhắc dữ liệu nhạy cảm trong file được copy và dọn container sau khi hoàn thành.
+`docker create` leaves the container in `Created` state. `docker cp` retrieves files without needing the app to run. Watch out for sensitive data in copied files and clean up the temporary container afterward.
 
-Không thêm shell hoặc debugger vào production image chỉ để xử lý một lần điều tra. Có thể duy trì image debug riêng được build từ cùng source và runtime nền.
+Do not inject a shell or debugger into production images just for one-off troubleshooting. Maintain a separate debug image built from the same source and base runtime if needed.
 
-## 18. Phân biệt lỗi build với lỗi runtime
+## 18. Distinguishing Build Errors from Runtime Errors
 
-Build image thành công chỉ chứng minh Dockerfile đã hoàn thành các bước build. Nó không chứng minh command runtime hợp lệ hoặc ứng dụng có đủ dependency khi chạy.
+A passing image build only proves the Dockerfile steps completed. It does not prove the runtime command is valid or that runtime dependencies exist.
 
-| Giai đoạn | Dấu hiệu | Nơi kiểm tra |
+| Stage | Symptom | Where to Check |
 |---|---|---|
-| Build | docker build thất bại | Build output, RUN command, context và dependency build |
-| Create | docker create thất bại | Image metadata, cấu hình container và daemon error |
-| Start | Container thoát ngay sau start | ENTRYPOINT/CMD, arguments, executable và runtime dependency |
-| Application startup | App khởi chạy rồi tự thoát | Logs, config, dependency và application exception |
-| Runtime operation | App chạy một lúc rồi thoát | Logs, signals, OOM, health, host và dependency |
-| Health check | Container Running nhưng unhealthy | Healthcheck command, endpoint và thời gian sẵn sàng |
+| Build | `docker build` fails | Build output, `RUN` commands, context, build dependencies |
+| Create | `docker create` fails | Image metadata, container config, daemon errors |
+| Start | Container exits immediately after start | `ENTRYPOINT`/`CMD`, arguments, executable, runtime dependencies |
+| Application startup | App launches then exits | Logs, config, dependencies, application exceptions |
+| Runtime operation | App runs briefly then exits | Logs, signals, OOM, health, host, dependencies |
+| Health check | Container `Running` but `unhealthy` | Healthcheck command, endpoint, startup time |
 
-Một image có thể chứa artifact đúng nhưng thiếu shared library. Build stage có compiler và package, trong khi runtime stage chỉ copy binary. Nếu quên copy một thư viện cần thiết, build vẫn thành công nhưng executable không chạy được.
+An image can contain the right binary yet lack a shared library. The build stage has compilers and packages while the runtime stage only copies the binary. Missing a required library still yields a green build, yet the binary fails to launch.
 
-## 19. Ví dụ điều tra theo tình huống
+## 19. Scenario-Based Investigation Examples
 
-### 19.1. Container thoát với exit code 0
+### 19.1. Container Exits with Exit Code 0
 
-Lệnh:
+Command:
 
 ~~~bash
 docker run --name web alpine:3.20 echo ready
 ~~~
 
-Quan sát:
+Observation:
 
 ~~~bash
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' web
 docker logs web
 ~~~
 
-Nguyên nhân: command echo kết thúc thành công. Nếu mục tiêu là kiểm tra image, kết quả này đúng. Nếu mục tiêu là chạy web server, Dockerfile hoặc command đang chỉ chạy một tác vụ ngắn.
+Cause: `echo` finished cleanly. If testing an image, this is expected. If intending to run a web server, the Dockerfile or command only ran a short task.
 
-Cách xử lý: dùng command server chạy foreground, ví dụ một HTTP server phù hợp với image.
+Fix: run the server command in the foreground, such as a suitable HTTP server for the image.
 
-### 19.2. Container thoát với exit code 127
+### 19.2. Container Exits with Exit Code 127
 
-Lệnh:
+Command:
 
 ~~~dockerfile
 FROM alpine:3.20
 CMD ["bash", "start.sh"]
 ~~~
 
-Logs có thể cho biết bash không tồn tại. Alpine base image chưa chắc cài bash.
+Logs indicate `bash` does not exist. The Alpine base image typically omits `bash`.
 
-Cách xử lý: dùng /bin/sh nếu script tương thích POSIX, hoặc cài bash trong runtime nếu có yêu cầu thực tế. Sau đó build image mới và kiểm tra command.
+Fix: use `/bin/sh` if the script is POSIX-compatible, or install `bash` if genuinely required. Rebuild and test the command.
 
-### 19.3. Container thoát với exit code 126
+### 19.3. Container Exits with Exit Code 126
 
-Giả sử entrypoint tồn tại nhưng không có execute bit:
+Suppose the entrypoint exists without the execute bit:
 
 ~~~dockerfile
 COPY entrypoint.sh /app/entrypoint.sh
 ENTRYPOINT ["/app/entrypoint.sh"]
 ~~~
 
-Nếu mode file không cho phép user chạy, runtime có thể báo permission denied.
+If file permissions disallow execution by the runtime user, `permission denied` occurs.
 
-Cách xử lý:
+Fix:
 
 ~~~dockerfile
 COPY --chmod=0555 entrypoint.sh /app/entrypoint.sh
 ~~~
 
-Kiểm tra thêm user, quyền thư mục cha và filesystem mount.
+Also check the user, parent directory permissions, and filesystem mounts.
 
-### 19.4. Container thoát do thiếu shared library
+### 19.4. Container Exits Due to Missing Shared Library
 
-Binary được build trên distro glibc nhưng chạy trên Alpine/musl. Logs báo không tìm thấy loader hoặc library.
+A binary built on a `glibc` distro runs on Alpine/`musl`. Logs report missing loader or library.
 
-Cách xử lý: dùng runtime image tương thích, build binary theo libc của runtime hoặc đóng gói shared library đúng cách. Kiểm tra bằng readelf/ldd trong môi trường phù hợp và test image cuối.
+Fix: use a compatible runtime image, compile against the runtime's libc, or bundle shared libraries properly. Verify with `readelf`/`ldd` in an appropriate environment and test the final image.
 
-### 19.5. Container thoát do thiếu environment
+### 19.5. Container Exits Due to Missing Environment Variable
 
-Ứng dụng yêu cầu DATABASE_URL nhưng không được inject. Logs báo cấu hình bắt buộc không tồn tại.
+The app requires `DATABASE_URL`, which was not injected. Logs report missing required config.
 
-Cách xử lý: kiểm tra cấu hình Compose và môi trường runtime; xác nhận biến được truyền mà không in credential ra logs. Đảm bảo secret được cung cấp qua cơ chế an toàn.
+Fix: inspect Compose config and runtime environment; ensure variables are passed without printing credentials to logs. Deliver secrets securely.
 
-### 19.6. Container thoát khi database chưa sẵn sàng
+### 19.6. Container Exits When Database Is Not Ready
 
-API khởi chạy trước database, kết nối lần đầu thất bại rồi ứng dụng thoát.
+The API starts before the database, fails its initial connection, and exits.
 
-Cách xử lý: thêm healthcheck và dependency condition phù hợp, đồng thời bổ sung retry/backoff trong ứng dụng. Kiểm tra DNS, port, credential và database logs.
+Fix: configure health checks and dependency conditions, plus retry/backoff logic inside the app. Verify DNS, ports, credentials, and database logs.
 
-### 19.7. Container thoát sau khi server chạy nền
+### 19.7. Container Exits After Server Backgrounds Itself
 
-Entrypoint khởi chạy server với tùy chọn daemonize, sau đó script kết thúc. Docker thấy tiến trình chính kết thúc và dừng container.
+The entrypoint launches a server with a daemonize flag, and the script exits. Docker sees the main process exit and stops the container.
 
-Cách xử lý: chạy server ở foreground hoặc dùng exec để chuyển PID 1 sang server. Không thêm sleep vô hạn để giữ container sống.
+Fix: run the server in the foreground or use `exec` to transfer PID 1 to the server. Never add an infinite `sleep` to keep the container alive.
 
-## 20. Bài thực hành: tìm lỗi command và dependency
+## 20. Hands-On Lab: Finding Command and Dependency Errors
 
-Bài lab tạo một số image/container có lỗi có chủ đích để thực hành đọc trạng thái, exit code và logs. Chạy trong môi trường local, không dùng image lab làm dịch vụ thật.
+This lab creates intentional failures to practice inspecting status, exit codes, and logs. Run locally; never use lab images as real services.
 
-### 20.1. Lỗi command không tồn tại
+### 20.1. Missing Command Error
 
 ~~~bash
 docker run --name lab-command alpine:3.20 bash -c 'echo hello'
 ~~~
 
-Alpine có thể không cài bash mặc định. Kiểm tra:
+Alpine does not include `bash` by default. Inspect:
 
 ~~~bash
 docker ps -a --filter name=lab-command
@@ -1130,116 +1130,116 @@ docker inspect --format 'Exit={{.State.ExitCode}} Error={{.State.Error}}' lab-co
 docker logs lab-command
 ~~~
 
-Thử lại bằng shell có sẵn:
+Retry with the available shell:
 
 ~~~bash
 docker run --rm alpine:3.20 /bin/sh -c 'echo hello'
 ~~~
 
-So sánh kết quả và giải thích vì sao command đầu thất bại còn command sau thành công.
+Compare outputs and explain why the first failed while the second succeeded.
 
-### 20.2. Lỗi arguments thiếu
+### 20.2. Missing Argument Error
 
 ~~~bash
 docker run --name lab-args alpine:3.20 /bin/sh -c 'test -n "$1" || exit 2' sh
 ~~~
 
-Command cố ý không truyền giá trị cho tham số cần kiểm tra nên trả exit code 2. Đọc logs và inspect để xác nhận.
+The command intentionally omits the checked argument and returns exit code `2`. Inspect logs and `inspect` to confirm.
 
-Thử lại với tham số:
+Retry with an argument:
 
 ~~~bash
 docker run --rm alpine:3.20 /bin/sh -c 'test -n "$1" || exit 2; echo "$1"' sh config.yml
 ~~~
 
-### 20.3. Lỗi permission của script
+### 20.3. Script Permission Error
 
-Tạo file script không có quyền execute, sau đó gọi trực tiếp bằng ENTRYPOINT trong một Dockerfile lab. Build và chạy để quan sát thông báo permission denied. Sửa bằng COPY --chmod hoặc chmod trong build stage.
+Create a script without execute permission, then invoke it directly via `ENTRYPOINT` in a lab Dockerfile. Build and run to observe `permission denied`. Fix with `COPY --chmod` or `chmod` in the build stage.
 
-Không thay đổi file hoặc quyền của source production trong quá trình thực hành.
+Never alter production source files or permissions during practice.
 
-### 20.4. Lỗi thiếu file runtime
+### 20.4. Missing Runtime File Error
 
-Tạo một Dockerfile lab copy script vào /app nhưng cấu hình command trỏ tới /missing/start.sh. Build thành công nhưng container thoát khi start.
+Create a lab Dockerfile copying a script into `/app` while setting the command to `/missing/start.sh`. The build succeeds, yet the container exits on start.
 
-Dùng logs và inspect để nhận diện đường dẫn sai. Sửa command hoặc COPY path, build lại và chạy lại.
+Use logs and `inspect` to identify the bad path. Fix the command or `COPY` path, rebuild, and re-run.
 
-### 20.5. Lỗi mount che khuất file
+### 20.5. Mount Shadowing Files
 
-Tạo image có file /app/config.yml, sau đó mount thư mục host rỗng vào /app. Quan sát ứng dụng không tìm thấy file cấu hình. Kiểm tra Mounts bằng inspect.
+Create an image containing `/app/config.yml`, then mount an empty host directory onto `/app`. Observe the app failing to find its config file. Inspect `Mounts`.
 
-Thử mount chỉ vào thư mục dữ liệu riêng thay vì che thư mục chứa artifact và config.
+Adjust the mount to target a dedicated data directory rather than shadowing artifacts and configs.
 
-### 20.6. Dọn lab
+### 20.6. Clean Up the Lab
 
 ~~~bash
 docker rm -f lab-command lab-args
 ~~~
 
-Xóa các container lab khác theo đúng tên đã tạo. Không xóa volume hoặc container không thuộc bài thực hành.
+Remove other lab containers by exact name. Never delete volumes or containers unrelated to the lab.
 
-## 21. Quy trình khắc phục an toàn
+## 21. Safe Remediation Workflow
 
-Khi gặp container thoát ngay trong môi trường thật, hãy:
+When a container exits immediately in a real environment:
 
-1. Ghi lại container ID, image tag/digest, host và thời điểm xảy ra.
-2. Thu thập State, ExitCode, Error, OOMKilled, RestartCount và timestamps.
-3. Lưu logs trước khi xóa container.
-4. Xác định command, Path, Args, Entrypoint, Cmd và WorkingDir thực tế.
-5. So sánh cấu hình container với Dockerfile và Compose đã dùng.
-6. Kiểm tra file executable, interpreter, PATH, mode và architecture.
-7. Kiểm tra shared library và runtime dependency.
-8. Kiểm tra environment, secret presence và file cấu hình.
-9. Kiểm tra mount có che file hoặc thay đổi quyền không.
-10. Kiểm tra UID/GID và quyền filesystem.
-11. Kiểm tra OOM, signal, restart policy và dependency readiness.
-12. Tạo một bản debug có kiểm soát nếu cần, giữ nguyên image production để đối chiếu.
-13. Sửa nguyên nhân ở Dockerfile, Compose hoặc cấu hình ứng dụng.
-14. Build/publish image mới theo quy trình, sau đó recreate container.
-15. Xác minh trạng thái, logs, health và chức năng ứng dụng.
+1. Record container ID, image tag/digest, host, and timestamp.
+2. Collect `State`, `ExitCode`, `Error`, `OOMKilled`, `RestartCount`, and timestamps.
+3. Save logs before removing the container.
+4. Identify the effective command, `Path`, `Args`, `Entrypoint`, `Cmd`, and `WorkingDir`.
+5. Compare the container configuration with the Dockerfile and Compose file used.
+6. Check the executable, interpreter, `PATH`, permissions, and architecture.
+7. Check shared libraries and runtime dependencies.
+8. Verify environment variables, secret presence, and configuration files.
+9. Check whether mounts shadow files or alter permissions.
+10. Check UID/GID and filesystem permissions.
+11. Check OOM, signals, restart policy, and dependency readiness.
+12. Create a controlled debug build if needed, keeping the production image intact for comparison.
+13. Fix the root cause in the Dockerfile, Compose file, or application configuration.
+14. Build and publish the new image through the pipeline, then recreate the container.
+15. Verify state, logs, health, and application functionality.
 
-### 21.1. Ưu tiên thay đổi có thể truy vết
+### 21.1. Prefer Traceable Source Changes
 
-Không sửa trực tiếp filesystem của container đang chạy để biến lỗi thành trạng thái tạm thời khó tái lập. Thay đổi Dockerfile, source, Compose hoặc deployment manifest tại nguồn. Ghi nhận image digest và cấu hình đã dùng để có thể tái tạo sự cố.
+Never edit files directly inside a running container's filesystem, turning a fix into an unreproducible transient state. Fix the Dockerfile, source code, Compose file, or deployment manifest at the source. Record the image digest and configuration used so issues remain reproducible.
 
-### 21.2. Bảo vệ dữ liệu và secret
+### 21.2. Protect Data and Secrets
 
-Logs, inspect output, environment và file cấu hình có thể chứa credential hoặc thông tin nhạy cảm. Trước khi chia sẻ kết quả:
+Logs, `inspect` output, environment variables, and config files can hold credentials or sensitive information. Before sharing findings:
 
-- Che password, token, connection string và private key.
-- Không gửi toàn bộ environment nếu chỉ cần xác nhận một biến có tồn tại.
-- Không copy volume dữ liệu production vào môi trường debug tùy tiện.
-- Giới hạn quyền truy cập vào file dump và log.
-- Dọn container debug và artifact nhạy cảm theo quy trình.
+- Mask passwords, tokens, connection strings, and private keys.
+- Never paste the full environment if you only need to confirm whether one variable exists.
+- Never copy production data volumes into unapproved debug environments.
+- Restrict access to dumps and logs.
+- Clean up debug containers and sensitive artifacts per procedure.
 
-### 21.3. Không restart vô hạn
+### 21.3. Avoid Infinite Restarts
 
-Nếu container liên tục thoát, dừng vòng lặp điều tra bằng cách giảm hoặc tạm dừng restart theo quy trình vận hành phù hợp. Thu thập logs và trạng thái của một lần chạy có thể tái hiện, sửa lỗi rồi khởi chạy lại. Với production, cân nhắc tác động tới availability trước khi thay đổi restart policy.
+If a container exits repeatedly, stop the loop during investigation by reducing or pausing restarts per operational procedures. Collect logs and state from a single reproducible run, fix the issue, and restart. In production, weigh availability impacts before changing restart policies.
 
-## 22. Checklist chẩn đoán container thoát ngay
+## 22. Immediate-Exit Troubleshooting Checklist
 
-- [ ] Đã xác định container đúng bằng ID và tên.
-- [ ] Đã kiểm tra trạng thái, exit code, State.Error và timestamps.
-- [ ] Đã kiểm tra OOMKilled và RestartCount.
-- [ ] Đã đọc stdout/stderr bằng docker logs.
-- [ ] Đã giữ lại container để điều tra, không xóa trước khi thu thập bằng chứng.
-- [ ] Đã kiểm tra ENTRYPOINT, CMD, Path và Args thực tế.
-- [ ] Đã phân biệt exec form, shell form và command override.
-- [ ] Đã kiểm tra arguments, quoting và biến môi trường.
-- [ ] Đã xác minh executable, PATH, WorkingDir và file mount.
-- [ ] Đã kiểm tra execute bit, shebang, interpreter và line ending.
-- [ ] Đã kiểm tra dynamic loader, shared library và libc compatibility.
-- [ ] Đã kiểm tra kiến trúc image và host.
-- [ ] Đã xác minh runtime dependency, CA certificate và file cấu hình.
-- [ ] Đã kiểm tra UID/GID, permission và read-only filesystem.
-- [ ] Đã kiểm tra Compose command/entrypoint và dependency readiness.
-- [ ] Đã phân biệt Exited, unhealthy và Restarting.
-- [ ] Đã kiểm tra signal, OOM và restart policy.
-- [ ] Đã sửa lỗi tại Dockerfile/Compose/config nguồn và build lại.
-- [ ] Đã xác minh container mới chạy đúng vai trò và không lộ secret trong logs.
+- [ ] Identified the exact container by ID and name.
+- [ ] Checked status, exit code, `State.Error`, and timestamps.
+- [ ] Checked `OOMKilled` and `RestartCount`.
+- [ ] Read `stdout`/`stderr` via `docker logs`.
+- [ ] Preserved the container for investigation before collecting evidence.
+- [ ] Checked effective `ENTRYPOINT`, `CMD`, `Path`, and `Args`.
+- [ ] Distinguished exec form, shell form, and command overrides.
+- [ ] Verified arguments, quoting, and environment variables.
+- [ ] Verified executable, `PATH`, `WorkingDir`, and file mounts.
+- [ ] Checked execute bit, shebang, interpreter, and line endings.
+- [ ] Checked dynamic loader, shared libraries, and libc compatibility.
+- [ ] Verified image and host architectures.
+- [ ] Verified runtime dependencies, CA certificates, and config files.
+- [ ] Checked UID/GID, permissions, and read-only filesystems.
+- [ ] Checked Compose `command`/`entrypoint` overrides and dependency readiness.
+- [ ] Distinguished `Exited`, `unhealthy`, and `Restarting`.
+- [ ] Checked signals, OOM, and restart policies.
+- [ ] Fixed the bug at the Dockerfile/Compose/config source and rebuilt.
+- [ ] Confirmed the new container runs as intended without leaking secrets in logs.
 
-## 23. Kết luận
+## 23. Conclusion
 
-Container thoát ngay thường là kết quả của tiến trình chính kết thúc, dù nguyên nhân có thể nằm ở command, arguments, executable, interpreter, shared library, environment, mount, permission hoặc dependency bên ngoài. Exit code cung cấp manh mối nhưng phải được đọc cùng State, logs, OOMKilled, timestamps và cấu hình thực tế. Đặc biệt, exit code 0 có thể là kết quả đúng của job chạy một lần; 126/127 thường hướng tới vấn đề thực thi hoặc command; 137/143 cần kiểm tra signal và OOM thay vì suy luận vội.
+Immediate container exits normally mean the main process finished, though the underlying cause may lie in commands, arguments, executables, interpreters, shared libraries, environment variables, mounts, permissions, or external dependencies. Exit codes give clues, yet must be read alongside `State`, logs, `OOMKilled`, timestamps, and effective configuration. Specifically, exit `0` can be valid for a one-off job; `126`/`127` point toward execution or command issues; `137`/`143` require investigating signals and OOM rather than jumping to conclusions.
 
-Quy trình đáng tin cậy là giữ lại container, thu thập inspect và logs, xác định Path/Args cùng ENTRYPOINT/CMD hiệu lực, rồi kiểm tra lần lượt executable, dependency và môi trường. Sau khi sửa Dockerfile, Compose hoặc cấu hình ứng dụng tại nguồn, hãy build và tạo lại container, xác minh process state, logs và chức năng thực tế. Điều đó giúp lỗi được khắc phục có thể tái lập và không bị che bởi những lần restart liên tục.
+A reliable workflow preserves the container, gathers `inspect` and `logs`, verifies effective `Path`/`Args` and `ENTRYPOINT`/`CMD`, and inspects the executable, dependencies, and environment step by step. After fixing the Dockerfile, Compose file, or application configuration at the source, rebuild and recreate the container, then verify process state, logs, and actual behavior. This keeps fixes reproducible and prevents continuous restarts from hiding failures.

@@ -1,14 +1,14 @@
-# Route không khớp và mô hình tương tác không đúng chữ ký handler
+# Route Mismatch and Interaction Model Not Matching Handler Signature
 
-Một request RSocket có thể kết nối thành công tới server nhưng vẫn không đi vào handler mong đợi. Nguyên nhân thường nằm ở route metadata không khớp, route được cấu hình sai MIME type, interaction model không tương ứng với kiểu tham số/giá trị trả về, hoặc handler không được Spring đăng ký. Những lỗi này dễ bị nhầm với lỗi kết nối vì client chỉ nhìn thấy một request thất bại.
+An RSocket request can connect to the server successfully and still fail to reach the expected handler. Common causes include mismatched route metadata, route misconfiguration of MIME types, an interaction model incompatible with parameter or return types, or a handler not registered by Spring. These failures are easily mistaken for connection errors because the client only sees a failed request.
 
-Khi chẩn đoán, hãy tách ba phần của contract: **route** xác định chức năng được gọi, **interaction model** xác định cách trao đổi payload, còn **handler signature** mô tả Spring cần giải mã dữ liệu đầu vào và mã hóa kết quả đầu ra như thế nào. Ba phần phải khớp nhau. `requester.route("devices.status")` không tự biến một request-stream thành request-response; route đúng cũng không giúp Spring giải mã được một payload có kiểu không tương thích.
+When diagnosing, separate the three parts of the contract: **route** identifies the operation being invoked, **interaction model** defines how payloads are exchanged, and **handler signature** describes how Spring should decode input data and encode the output. All three must align. `requester.route("devices.status")` does not turn a request-stream into a request-response; a valid route does not help Spring decode a payload of an incompatible type either.
 
-## 1. Đường đi của một request tới handler
+## 1. Path of a Request to a Handler
 
-Với Spring RSocket, client tạo payload có data và metadata. Routing metadata chứa destination; data chứa DTO nghiệp vụ. RSocket protocol frame còn thể hiện interaction type như request-response, fire-and-forget, request-stream hoặc request-channel.
+With Spring RSocket, the client constructs a payload containing data and metadata. Routing metadata carries the destination; data holds the business DTO. The RSocket protocol frame also specifies the interaction type, such as request-response, fire-and-forget, request-stream, or request-channel.
 
-Ở phía server, transport nhận frame, RSocket responder xác định interaction, Spring giải mã data/metadata, tìm handler theo route, gọi method và encode kết quả phù hợp với interaction đó.
+On the server side, the transport receives the frame, the RSocket responder identifies the interaction, Spring decodes data/metadata, looks up the handler by route, invokes the method, and encodes the result according to that interaction.
 
 ```mermaid
 flowchart TD
@@ -27,11 +27,11 @@ flowchart TD
     K --> L[Encode response / complete]
 ```
 
-Thứ tự kiểm tra này giúp khoanh vùng nhanh: trước tiên xác minh server đã nhận connection và request; tiếp theo kiểm tra route; sau đó mới kiểm tra interaction và kiểu payload.
+This inspection order helps narrow down issues quickly: first confirm the server received the connection and request; next check the route; only then check the interaction and payload types.
 
-## 2. Route là metadata, không phải data payload
+## 2. Route Is Metadata, Not Data Payload
 
-Với `RSocketRequester`, route được khai báo qua `.route(...)`:
+With `RSocketRequester`, the route is declared via `.route(...)`:
 
 ```java
 Mono<DeviceStatus> result = requester
@@ -40,13 +40,13 @@ Mono<DeviceStatus> result = requester
     .retrieveMono(DeviceStatus.class);
 ```
 
-Trong ví dụ:
+In this example:
 
-- `devices.status` là destination/route trong routing metadata.
-- `DeviceQuery` là data payload được encode theo data MIME type.
-- `retrieveMono(...)` chọn kiểu interaction request-response và khai báo kiểu response mong đợi.
+- `devices.status` is the destination/route in routing metadata.
+- `DeviceQuery` is the data payload encoded per the data MIME type.
+- `retrieveMono(...)` selects the request-response interaction and declares the expected response type.
 
-Handler tương ứng:
+Matching handler:
 
 ```java
 @Controller
@@ -59,33 +59,33 @@ public class DeviceRSocketController {
 }
 ```
 
-Các lỗi route phổ biến:
+Common route mistakes:
 
-- Client gọi `devices.status` nhưng server khai báo `device.status`.
-- Route có khác biệt về dấu chấm, dấu gạch ngang, tiền tố hoặc chữ hoa/thường.
-- Client quên `.route(...)` hoặc gửi route trong DTO data.
-- Server khai báo prefix ở class-level nhưng client gọi route chưa ghép đúng.
-- Route pattern được cấu hình nhưng matcher/delimiter không như kỳ vọng.
-- Client dùng metadata MIME type không tương thích với routing metadata.
+- Client calls `devices.status` while the server declares `device.status`.
+- Route differs in dots, hyphens, prefixes, or letter casing.
+- Client forgets `.route(...)` or puts the route inside the data DTO.
+- Server declares a class-level prefix while the client calls an uncombined route.
+- A route pattern is configured, but the matcher/delimiter behaves differently than expected.
+- Client uses a metadata MIME type incompatible with routing metadata.
 
-Ưu tiên route tường minh, thống nhất một convention và kiểm thử contract. Không nên sửa bằng cách thêm nhiều handler wildcard rộng nếu chưa xác định route nào thực sự được gửi.
+Prefer explicit routes, enforce a single naming convention, and write contract tests. Do not try to fix issues by adding broad wildcard handlers before determining what route is actually sent.
 
-## 3. Đối chiếu bốn interaction model với chữ ký handler
+## 3. Matching the Four Interaction Models to Handler Signatures
 
-Đây là bảng quan trọng nhất khi route đã đúng nhưng handler không chạy đúng cách:
+This is the most important reference table when the route matches, yet the handler fails to execute properly:
 
-| Interaction từ client | API requester thường dùng | Chữ ký handler Spring điển hình | Kết quả |
+| Client interaction | Common requester API | Typical Spring handler signature | Outcome |
 |---|---|---|---|
-| Request-response | `.retrieveMono(Response.class)` | `Mono<Response> method(@Payload Request request)` | Một response rồi complete |
-| Fire-and-forget | `.send()` | `void method(@Payload Request request)` hoặc `Mono<Void>` | Không có response payload |
-| Request-stream | `.retrieveFlux(Response.class)` | `Flux<Response> method(@Payload Request request)` | Một request mở luồng nhiều response |
-| Request-channel | `.data(Flux<Request>).retrieveFlux(Response.class)` | `Flux<Response> method(@Payload Flux<Request> requests)` | Hai phía có thể trao đổi nhiều payload |
+| Request-response | `.retrieveMono(Response.class)` | `Mono<Response> method(@Payload Request request)` | One response then complete |
+| Fire-and-forget | `.send()` | `void method(@Payload Request request)` or `Mono<Void>` | No response payload |
+| Request-stream | `.retrieveFlux(Response.class)` | `Flux<Response> method(@Payload Request request)` | One request opens a stream of multiple responses |
+| Request-channel | `.data(Flux<Request>).retrieveFlux(Response.class)` | `Flux<Response> method(@Payload Flux<Request> requests)` | Both sides can exchange multiple payloads |
 
-Đây là các chữ ký điển hình cho payload đơn và DTO typed. Các tham số bổ sung như metadata header, authentication principal hoặc destination variable có thể được thêm nếu Spring hỗ trợ resolver tương ứng và ứng dụng đã cấu hình chúng.
+These are typical signatures for single payloads and typed DTOs. Additional parameters such as metadata headers, authentication principals, or destination variables can be added if Spring provides the corresponding resolvers and the application configures them.
 
-Đừng chọn interaction theo kiểu trả về của Java một cách ngẫu nhiên. Client và server phải thống nhất interaction type trên wire. Ví dụ client dùng `.retrieveFlux(...)` thì server cần cung cấp một stream; handler trả `Mono<T>` chỉ tạo tối đa một response và không diễn đạt được luồng nhiều phần tử.
+Do not pick an interaction randomly based on Java return types. Client and server must agree on the wire interaction type. For example, if the client uses `.retrieveFlux(...)`, the server should supply a stream; a handler returning `Mono<T>` produces at most one response and cannot represent a multi-item stream.
 
-## 4. Request-response: một request, một response
+## 4. Request-Response: One Request, One Response
 
 Client:
 
@@ -105,18 +105,18 @@ public Mono<DeviceStatus> status(@Payload DeviceQuery query) {
 }
 ```
 
-`Mono<DeviceStatus>` phù hợp vì request-response cần một response payload. Nếu handler trả `Flux<DeviceStatus>`, signature không còn khớp với semantics request-response. Nếu service trả `Mono.empty()`, handler không phát response payload như interaction yêu cầu; tùy adapter/phiên bản, client có thể thấy empty completion hoặc lỗi interaction. Không dựa vào `Mono.empty()` để biểu diễn “không tìm thấy” trong request-response; hãy trả một DTO kết quả có trạng thái `NOT_FOUND` hoặc phát lỗi domain theo contract.
+`Mono<DeviceStatus>` fits because request-response expects one response payload. If the handler returns `Flux<DeviceStatus>`, the signature no longer matches request-response semantics. If the service returns `Mono.empty()`, the handler emits no response payload as expected by the interaction; depending on the adapter/version, the client may see empty completion or an interaction error. Do not rely on `Mono.empty()` to represent "not found" in request-response; return a result DTO with status `NOT_FOUND` or emit a domain error per contract.
 
-Triệu chứng và cách sửa:
+Symptoms and fixes:
 
-| Triệu chứng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Client mong response nhưng handler không trả payload | Handler trả `Mono<Void>` hoặc `void` | Trả `Mono<Response>` hoặc đổi client sang FNF nếu không cần response |
-| Handler trả nhiều phần tử nhưng client chỉ đọc một | Dùng request-response cho nghiệp vụ stream | Dùng request-stream và `Flux<Response>` |
-| Client báo lỗi khi decode response | `retrieveMono` khai báo sai response class hoặc MIME type | Đồng bộ DTO và codec hai phía |
-| Client không nhận response hoặc interaction lỗi | Handler trả `Mono.empty()` | Request-response cần một payload; trả DTO kết quả hoặc lỗi domain |
+| Client expects a response, but handler returns no payload | Handler returns `Mono<Void>` or `void` | Return `Mono<Response>` or switch client to FNF if no response is needed |
+| Handler emits multiple items, but client only reads one | Using request-response for a streaming operation | Use request-stream and `Flux<Response>` |
+| Client throws error decoding response | `retrieveMono` declares wrong response class or MIME type | Align DTOs and codecs on both sides |
+| Client receives no response or interaction error | Handler returns `Mono.empty()` | Request-response needs a payload; return a result DTO or domain error |
 
-## 5. Fire-and-forget: gửi một payload, không có response
+## 5. Fire-and-Forget: Send One Payload, No Response
 
 Client:
 
@@ -136,11 +136,11 @@ public Mono<Void> ingest(@Payload TelemetryPoint point) {
 }
 ```
 
-`Mono<Void>` cho phép handler hoàn tất công việc bất đồng bộ mà không tạo response payload. Một handler `void` cũng phù hợp với xử lý không trả kết quả. Client không thể dùng `retrieveMono(TelemetryAck.class)` để đòi một response từ interaction FNF.
+`Mono<Void>` lets the handler complete asynchronous work without producing a response payload. A `void` handler also fits operations that return no result. The client cannot use `retrieveMono(TelemetryAck.class)` to demand a response from an FNF interaction.
 
-Một nhầm lẫn thường gặp là nghĩ `send()` complete nghĩa là dữ liệu đã được commit vào database. Completion của client phản ánh semantics gửi ở phía requester/transport; nó không chứng minh business transaction trên server đã commit. Nếu caller cần biết server đã chấp nhận hoặc hoàn tất, dùng request-response trả `Accepted`, `operationId` hoặc kết quả nghiệp vụ.
+A common misconception is thinking `send()` completing means data has been committed to the database. Client completion reflects sending semantics on the requester/transport side; it does not prove the server-side business transaction committed. If the caller needs confirmation that the server accepted or completed work, use request-response returning `Accepted`, `operationId`, or the business result.
 
-## 6. Request-stream: một request mở nhiều response
+## 6. Request-Stream: One Request Opens Many Responses
 
 Client:
 
@@ -160,11 +160,11 @@ public Flux<TelemetryPoint> watch(@Payload TelemetryQuery query) {
 }
 ```
 
-Request-stream chỉ có một payload mở đầu từ client; server phát nhiều payload. Vì vậy handler thường nhận một DTO `TelemetryQuery`, không phải `Flux<TelemetryQuery>`. Nếu method nhận `Flux<TelemetryQuery>` nhưng client gửi request-stream, chữ ký đang mô tả một luồng đầu vào mà interaction này không cung cấp.
+Request-stream has only one initial payload from the client; the server emits multiple payloads. Thus the handler typically accepts a single `TelemetryQuery` DTO, not `Flux<TelemetryQuery>`. If the method takes `Flux<TelemetryQuery>` while the client sends a request-stream, the signature describes an input stream that this interaction does not provide.
 
-Nếu client cần gửi nhiều payload đầu vào trong khi server cũng phát nhiều payload, đó là request-channel và handler nhận `Flux<Request>`.
+If the client needs to send multiple input payloads while the server also emits multiple payloads, that is a request-channel, and the handler accepts `Flux<Request>`.
 
-## 7. Request-channel: nhiều payload theo cả hai chiều
+## 7. Request-Channel: Multiple Payloads in Both Directions
 
 Client:
 
@@ -192,20 +192,20 @@ public Flux<ControlReply> control(
 }
 ```
 
-`Flux<ControlCommand>` đầu vào biểu diễn chuỗi payload client gửi. `Flux<ControlReply>` đầu ra biểu diễn chuỗi response server phát. `concatMap` giữ thứ tự xử lý; nếu dùng `flatMap`, nhiều command có thể được xử lý đồng thời và response có thể không theo thứ tự đầu vào.
+The input `Flux<ControlCommand>` represents the sequence of payloads sent by the client. The output `Flux<ControlReply>` represents the sequence of responses emitted by the server. `concatMap` preserves processing order; using `flatMap` may process multiple commands concurrently and emit responses out of input order.
 
-Các lỗi signature thường gặp:
+Common signature mistakes:
 
-- Handler nhận `ControlCommand` đơn trong khi client gửi `Flux<ControlCommand>`.
-- Handler trả `Mono<ControlReply>` nhưng client mong nhiều reply.
-- Client gọi `.data(singleCommand)` nhưng server khai báo `Flux<ControlCommand>`.
-- Handler dùng `Flux` raw không khai báo generic nên decoder thiếu kiểu phần tử đích.
+- Handler takes a single `ControlCommand` while client sends `Flux<ControlCommand>`.
+- Handler returns `Mono<ControlReply>` while client expects multiple replies.
+- Client calls `.data(singleCommand)` while server declares `Flux<ControlCommand>`.
+- Handler uses a raw `Flux` without generics, leaving the decoder without a target element type.
 
-## 8. Một route không tự xác định interaction model
+## 8. A Route Alone Does Not Determine the Interaction Model
 
-Route chỉ xác định destination. Interaction model nằm trong loại request frame được requester tạo ra. Do đó, cùng một route string nhưng client gọi `.retrieveMono(...)`, `.retrieveFlux(...)` hoặc `.send()` đang gửi những interaction khác nhau.
+The route only specifies the destination. The interaction model is carried in the request frame type created by the requester. Therefore, using the same route string while calling `.retrieveMono(...)`, `.retrieveFlux(...)`, or `.send()` sends different interactions.
 
-Không nên thiết kế một route có nhiều semantics tùy thuộc caller mà không có contract rõ ràng. Nếu cùng một chức năng cần cả truy vấn đơn và stream, route riêng thường dễ hiểu hơn:
+Do not design a single route with varying semantics depending on the caller without an explicit contract. If the same feature needs both a single query and a stream, separate routes are usually clearer:
 
 ```text
 devices.status       -> request-response
@@ -215,13 +215,13 @@ devices.command-feed -> request-channel
 telemetry.ingest     -> fire-and-forget
 ```
 
-Spring có thể map route vào handler rồi responder xử lý interaction tương ứng; việc đặt tên route rõ ràng giúp log, authorization, metrics và client code dễ chẩn đoán hơn. Route khác nhau không thay thế việc chọn đúng interaction API.
+Spring can map a route to a handler and have the responder handle the corresponding interaction; clear route naming makes logs, authorization, metrics, and client code easier to diagnose. Distinct routes do not replace choosing the right interaction API.
 
-## 9. Route prefix ở class và method
+## 9. Class-Level and Method-Level Route Prefixes
 
-Spring hỗ trợ khai báo mapping ở controller và method. Nếu ứng dụng dùng prefix class-level, cần kiểm tra route cuối cùng sau khi ghép prefix và mapping method theo quy tắc matcher của phiên bản Spring đang dùng.
+Spring supports declaring mappings at both the controller and method levels. If an application uses a class-level prefix, verify the final combined route according to the matcher rules of the Spring version in use.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Controller
@@ -235,32 +235,32 @@ public class DeviceController {
 }
 ```
 
-Trong cấu hình dùng mapping prefix, route client cần tuân theo cách Spring kết hợp mapping cấp type và method. Nếu nghi ngờ prefix không được ghép như mong đợi, kiểm tra mapping được đăng ký trong log khởi động hoặc dùng route tường minh `@MessageMapping("devices.status")` để loại bỏ sự mơ hồ trong quá trình chẩn đoán.
+When using mapping prefixes, client routes must follow how Spring combines type-level and method-level mappings. If you suspect a prefix is not combining as expected, check the registered mappings in startup logs or use an explicit route like `@MessageMapping("devices.status")` to eliminate ambiguity during diagnosis.
 
-Không tự thêm dấu phân cách hoặc wildcard dựa trên suy đoán. Route matcher và delimiter có thể được cấu hình; test trên ứng dụng thực tế là cách xác nhận chính xác.
+Do not guess separators or wildcards. Route matchers and delimiters are configurable; testing against the live application is the accurate way to confirm.
 
-## 10. Route không khớp: checklist từ client tới server
+## 10. Route Mismatch: Client-to-Server Checklist
 
-Khi thấy lỗi không tìm được handler hoặc request bị từ chối, kiểm tra theo thứ tự:
+When encountering "handler not found" or rejected requests, check in order:
 
-1. Client có gọi đúng host, port và transport của RSocket server không?
-2. Connection SETUP có thành công không?
-3. `.route(...)` có được gọi trước `.data(...)` không?
-4. Route string có đúng từng ký tự, prefix và convention không?
-5. Server có controller bean mang `@Controller` và method `@MessageMapping` không?
-6. Handler có nằm trong component scan/application context không?
-7. Class-level mapping hoặc route pattern có làm destination cuối khác dự kiến không?
-8. Routing metadata có được encode bằng metadata MIME type mà server hiểu không?
-9. Có custom `RSocketStrategies`, metadata extractor hoặc interceptor nào làm mất/đọc sai routing metadata không?
-10. Log phía server có cho thấy destination đã nhận và kết quả mapping không?
+1. Is the client calling the right host, port, and transport of the RSocket server?
+2. Did connection SETUP succeed?
+3. Was `.route(...)` called before `.data(...)`?
+4. Does the route string match character-for-character, including prefix and naming convention?
+5. Does the server have a controller bean annotated with `@Controller` and an `@MessageMapping` method?
+6. Is the handler included in component scanning / the application context?
+7. Do class-level mappings or route patterns alter the final destination from what was expected?
+8. Is routing metadata encoded with a metadata MIME type understood by the server?
+9. Is any custom `RSocketStrategies`, metadata extractor, or interceptor dropping or misreading routing metadata?
+10. Do server logs show the received destination and mapping result?
 
-Thông báo lỗi cụ thể phụ thuộc Spring/RSocket version và responder configuration. Hãy dùng error code, server log và trace để xác nhận; đừng chỉ dựa vào text exception từ client.
+Exact error messages depend on Spring/RSocket versions and responder configuration. Use error codes, server logs, and traces to confirm; do not rely solely on client exception text.
 
-## 11. Phân biệt route metadata với custom metadata
+## 11. Distinguish Route Metadata from Custom Metadata
 
-RSocket payload có data và metadata. Routing metadata là một metadata entry có MIME type/convention riêng. Custom metadata có thể mang tenant, trace context hoặc thông tin ứng dụng khác.
+An RSocket payload contains data and metadata. Routing metadata is a metadata entry with its own MIME type/convention. Custom metadata can carry tenant, trace context, or other application details.
 
-Ví dụ:
+Example:
 
 ```java
 requester.route("devices.status")
@@ -269,37 +269,37 @@ requester.route("devices.status")
     .retrieveMono(DeviceStatus.class);
 ```
 
-Trong ví dụ, `.route(...)` tạo routing metadata; `.metadata(...)` thêm entry tùy chỉnh; `.data(...)` gửi payload nghiệp vụ. Không serialize route string vào DTO rồi mong `@MessageMapping` tự đọc field đó.
+In this example, `.route(...)` creates routing metadata; `.metadata(...)` adds a custom entry; `.data(...)` sends the business payload. Do not serialize the route string into a DTO and expect `@MessageMapping` to read that field automatically.
 
-Nếu custom metadata được dùng cùng routing metadata, metadata MIME type của connection phải hỗ trợ cách đóng gói các entry, thường là Composite Metadata. Cần đăng ký extractor/decoder cho entry tùy chỉnh nếu handler nhận nó dưới dạng header có kiểu. Khi tùy chỉnh `metadataMimeType`, kiểm tra rằng routing entry vẫn được encode và decode đúng.
+If custom metadata is used alongside routing metadata, the connection's metadata MIME type must support packaging multiple entries, usually Composite Metadata. Register an extractor/decoder for custom entries if the handler receives them as typed headers. When customizing `metadataMimeType`, verify that the routing entry still encodes and decodes properly.
 
-## 12. Chữ ký tham số không đúng kiểu payload
+## 12. Parameter Signature Incompatible with Payload Type
 
-Sau khi route match, Spring cần decode data thành kiểu tham số handler. Ví dụ client gửi `DeviceQuery` nhưng handler nhận `OrderQuery`, hoặc client gửi JSON nhưng server chỉ có decoder cho CBOR, request có thể thất bại trước khi logic nghiệp vụ chạy.
+Once the route matches, Spring must decode data into the handler's parameter type. For example, if the client sends `DeviceQuery` while the handler expects `OrderQuery`, or the client sends JSON while the server only has a CBOR decoder, the request can fail before business logic runs.
 
-| Client gửi | Handler nhận | Vấn đề |
+| Client sends | Handler expects | Issue |
 |---|---|---|
-| `DeviceQuery` JSON | `@Payload OrderQuery` | Sai DTO/schema |
-| `DeviceQuery` JSON | `@Payload DeviceQuery` nhưng server thiếu JSON decoder | Codec không hỗ trợ MIME type |
-| `Flux<ControlCommand>` | `@Payload ControlCommand` | Sai cardinality: nhiều payload so với một payload |
-| Một `DeviceQuery` | `@Payload Flux<DeviceQuery>` | Handler đòi stream đầu vào nhưng interaction không cung cấp |
-| JSON object | Raw `Object` hoặc raw `Flux` | Kiểu đích không rõ hoặc decoder không thể chọn kiểu mong muốn |
+| `DeviceQuery` JSON | `@Payload OrderQuery` | Wrong DTO/schema |
+| `DeviceQuery` JSON | `@Payload DeviceQuery`, but server lacks JSON decoder | Codec does not support MIME type |
+| `Flux<ControlCommand>` | `@Payload ControlCommand` | Cardinality mismatch: multiple payloads vs. one |
+| Single `DeviceQuery` | `@Payload Flux<DeviceQuery>` | Handler demands an input stream that the interaction does not supply |
+| JSON object | Raw `Object` or raw `Flux` | Ambiguous target type or decoder cannot select desired type |
 
-Ưu tiên DTO cụ thể và generic đầy đủ. Đảm bảo encoder client và decoder server (cũng như chiều response) tương thích về MIME type, schema và cấu hình Jackson/module.
+Prefer concrete DTOs and full generics. Ensure client encoder and server decoder (and vice versa for responses) agree on MIME types, schemas, and Jackson/module configuration.
 
-## 13. Raw Mono/Flux và generic type bị mất
+## 13. Raw Mono/Flux and Lost Generic Types
 
-Không nên khai báo raw reactive type:
+Do not declare raw reactive types:
 
 ```java
-// Không nên: mất kiểu phần tử
+// Avoid: loses element type
 @MessageMapping("telemetry.watch")
 public Flux watch(@Payload TelemetryQuery query) {
     return telemetryService.watch(query.deviceId());
 }
 ```
 
-Hãy khai báo:
+Declare instead:
 
 ```java
 @MessageMapping("telemetry.watch")
@@ -308,54 +308,54 @@ public Flux<TelemetryPoint> watch(@Payload TelemetryQuery query) {
 }
 ```
 
-Generic type giúp framework xác định kiểu response cần encode và giúp compiler kiểm tra contract. Tương tự, `Flux<ControlCommand>` rõ ràng hơn raw `Flux` khi nhận request-channel.
+Generic types help the framework determine the response type to encode and let the compiler verify the contract. Similarly, `Flux<ControlCommand>` is clearer than raw `Flux` when receiving a request-channel.
 
-Nếu DTO là generic wrapper như `ApiResponse<DeviceStatus>`, hãy kiểm tra codec có giữ được generic type ở runtime. Trong một số trường hợp cần kiểu cụ thể hoặc `ParameterizedTypeReference` ở phía client để decoder biết kiểu đích.
+If the DTO is a generic wrapper like `ApiResponse<DeviceStatus>`, verify that the codec preserves generic type information at runtime. In some cases, concrete types or `ParameterizedTypeReference` on the client side are needed so the decoder knows the target type.
 
-## 14. `@Payload`, metadata header và `@ConnectMapping`
+## 14. `@Payload`, Metadata Headers, and `@ConnectMapping`
 
-`@Payload` chỉ định phần data của payload được bind vào tham số. Custom metadata được expose qua header hoặc metadata resolver khi ứng dụng đã đăng ký extractor tương ứng. Không nhầm metadata với data DTO.
+`@Payload` binds the data portion of the payload to a parameter. Custom metadata is exposed via headers or metadata resolvers when the application has registered matching extractors. Do not confuse metadata with the data DTO.
 
-`@ConnectMapping` xử lý thông tin ở giai đoạn SETUP/thiết lập connection. Nó không thay thế `@MessageMapping` cho request có route thông thường. Nếu đặt một handler cần route `devices.status` vào `@ConnectMapping`, handler đó sẽ không được gọi theo cách client `.route("devices.status")` mong đợi.
+`@ConnectMapping` handles information during SETUP/connection establishment. It does not replace `@MessageMapping` for normal routed requests. Placing a handler intended for route `devices.status` under `@ConnectMapping` means it will not be invoked when a client calls `.route("devices.status")`.
 
-Hãy xác định đúng lifecycle:
+Identify the right lifecycle hook:
 
-- SETUP: xác thực/khởi tạo session và xử lý metadata kết nối.
-- `@MessageMapping`: xử lý interaction có route.
-- Metadata push: cập nhật metadata cấp connection nếu ứng dụng hỗ trợ và đã cấu hình handler tương ứng.
+- SETUP: authenticate/initialize session and process connection metadata.
+- `@MessageMapping`: handle routed interactions.
+- Metadata push: update connection-level metadata if supported by the application and a matching handler is configured.
 
-## 15. Handler không được Spring đăng ký
+## 15. Handler Not Registered by Spring
 
-Route đúng và signature đúng vẫn chưa đủ nếu class không nằm trong application context.
+Having the right route and signature is not enough if the class is outside the application context.
 
-Kiểm tra:
+Check:
 
-- Class được đánh dấu `@Controller` hoặc được đăng ký theo cơ chế Spring messaging tương ứng.
-- Package của controller nằm trong component scan.
-- Method có `@MessageMapping` đúng import của Spring Messaging.
-- Không có cấu hình RSocket server custom bỏ qua message handler infrastructure.
-- Bean khởi tạo thành công; không có lỗi dependency khiến controller không được tạo.
-- Server thực sự bật RSocket responder và đang listen đúng transport/port.
+- The class is annotated with `@Controller` or registered via the corresponding Spring messaging mechanism.
+- The controller package is covered by component scanning.
+- The method uses `@MessageMapping` from the proper Spring Messaging import.
+- No custom RSocket server configuration bypasses the message handler infrastructure.
+- The bean initializes cleanly; no dependency failure prevents the controller from being created.
+- The server actually enables the RSocket responder and listens on the right transport/port.
 
-Một controller chỉ là Java object được `new` thủ công trong test không đồng nghĩa Spring đã đăng ký route đó. Unit test gọi method trực tiếp có thể pass trong khi request từ RSocket client vẫn không tìm được handler.
+A controller instantiated manually with `new` in a test does not mean Spring has registered its routes. Unit tests calling the method directly can pass while requests from an RSocket client still fail to find a handler.
 
-## 16. Đọc log và phân loại lỗi theo giai đoạn
+## 16. Read Logs and Classify Failures by Phase
 
-Khi request thất bại, phân loại trước khi sửa code:
+When a request fails, classify before changing code:
 
-| Giai đoạn | Dấu hiệu | Hướng kiểm tra |
+| Phase | Symptoms | What to inspect |
 |---|---|---|
 | Transport/connect | Connection refused, timeout, WebSocket upgrade failure | Host, port, TLS, proxy, listener |
 | SETUP | Authentication/setup rejected | Setup metadata, auth manager, server interceptor |
-| Route mapping | Không tìm được destination/handler | Route string, routing metadata, `@MessageMapping`, bean registration |
+| Route mapping | Destination/handler not found | Route string, routing metadata, `@MessageMapping`, bean registration |
 | Decode input | Codec/decoding exception | Data MIME type, DTO, decoder, generic type |
-| Handler invocation | Exception từ method/service | Log handler, validation, dependency |
+| Handler invocation | Exception from method/service | Handler logs, validation, dependencies |
 | Encode output | Serialization/encoder exception | Return type, response DTO, encoder, MIME type |
-| Interaction mismatch | Client chờ response/stream nhưng server hoàn tất hoặc phát sai số lượng | `send`/`retrieveMono`/`retrieveFlux`, handler return type |
+| Interaction mismatch | Client waits for response/stream, but server completes or emits wrong count | `send`/`retrieveMono`/`retrieveFlux`, handler return type |
 
-Không log raw token hoặc payload nhạy cảm để tìm route. Có thể log route đã chuẩn hóa, interaction type, error category và trace ID.
+Do not log raw tokens or sensitive payloads just to find routes. Log normalized routes, interaction types, error categories, and trace IDs.
 
-## 17. Ví dụ một contract đúng cho cả bốn interaction
+## 17. Example of a Correct Contract Across All Four Interactions
 
 Server:
 
@@ -386,7 +386,7 @@ public class DeviceRSocketController {
 }
 ```
 
-Client gọi đúng semantics:
+Client calling with matching semantics:
 
 ```java
 // Request-response
@@ -410,13 +410,13 @@ Flux<ControlReply> control = requester.route("devices.control-session")
     .retrieveFlux(ControlReply.class);
 ```
 
-Các route độc lập giúp log và policy dễ theo dõi. Handler signature diễn đạt rõ cardinality ở mỗi chiều. Trong ứng dụng thật, thêm validation, authorization, timeout, idempotency và giới hạn demand phù hợp với nghiệp vụ.
+Independent routes keep logs and policies easy to trace. Handler signatures clearly express cardinality in each direction. In production applications, add validation, authorization, timeouts, idempotency, and demand limits suited to the domain.
 
-## 18. Kiểm thử route và signature
+## 18. Testing Routes and Signatures
 
-Unit test có thể gọi handler trực tiếp và dùng `StepVerifier` để xác minh publisher. Tuy nhiên, nó không kiểm tra route mapping, codec hay transport. Cần thêm integration test mở RSocket server và dùng `RSocketRequester` thật.
+Unit tests can invoke handlers directly and use `StepVerifier` to verify publishers. However, they do not test route mapping, codecs, or transport. Add integration tests that start an RSocket server and use a real `RSocketRequester`.
 
-Ví dụ kiểm thử request-response qua server:
+Example testing request-response through the server:
 
 ```java
 @Test
@@ -432,64 +432,64 @@ void routesStatusRequestToHandler() {
 }
 ```
 
-Test integration nên có các trường hợp:
+Integration tests should cover:
 
-1. Route chính xác được map tới đúng handler.
-2. Route sai hoặc thiếu prefix bị từ chối theo error contract.
-3. Request-response trả đúng một payload.
-4. Request-stream phát nhiều payload và dừng khi cancel.
-5. Fire-and-forget không được client chờ response payload.
-6. Request-channel nhận nhiều payload và phát nhiều response.
-7. Sai data MIME type hoặc DTO gây lỗi decode rõ ràng.
-8. Sai metadata MIME type/routing metadata không bị nhầm thành lỗi nghiệp vụ.
-9. Controller không đăng ký hoặc handler sai mapping được phát hiện.
-10. Handler lỗi được chuyển thành application error theo contract.
+1. Exact route maps to the expected handler.
+2. Wrong route or missing prefix is rejected per the error contract.
+3. Request-response returns exactly one payload.
+4. Request-stream emits multiple payloads and stops on cancel.
+5. Fire-and-forget does not wait for a response payload on the client.
+6. Request-channel accepts multiple payloads and emits multiple responses.
+7. Wrong data MIME type or DTO produces a clear decode error.
+8. Wrong metadata MIME type/routing metadata is not mistaken for a business error.
+9. Unregistered controllers or misconfigured handler mappings are caught.
+10. Handler errors are translated into application errors per contract.
 
-Khi kiểm thử route không khớp, không nên assert nguyên văn message lỗi nếu message phụ thuộc phiên bản. Hãy assert loại lỗi/code hoặc trạng thái thất bại phù hợp với API, đồng thời kiểm tra server log để xác nhận lỗi xuất phát từ mapping.
+When testing route mismatches, do not assert verbatim error message text if it varies across versions. Assert error types/codes or failure states appropriate to the API, while checking server logs to verify the error came from mapping.
 
-## 19. Quy trình chẩn đoán nhanh
+## 19. Quick Diagnostic Procedure
 
-Khi client gọi route nhưng handler không chạy hoặc lỗi chữ ký:
+When a client calls a route, yet the handler does not run or fails on signature:
 
-1. **Xác minh transport:** TCP/WebSocket connection và SETUP có thành công không?
-2. **In route:** route client gửi có đúng từng ký tự với `@MessageMapping` không?
-3. **Kiểm tra metadata:** routing metadata có thực sự được gửi và được server decode không?
-4. **Xác minh bean:** controller có trong Spring context và method mapping được đăng ký không?
-5. **Đối chiếu interaction:** client đang gọi `send`, `retrieveMono` hay `retrieveFlux`?
-6. **Đối chiếu signature:** handler nhận một DTO hay `Flux<DTO>`; trả `Mono`, `Flux` hay `Mono<Void>`?
-7. **Kiểm tra codec:** data/metadata MIME type và DTO có tương thích hai phía không?
-8. **Đọc lỗi theo giai đoạn:** mapping, decode, invocation hay encode?
-9. **Tạo integration test tối thiểu:** một route, một DTO và một interaction để tái hiện.
-10. **Thêm quan sát:** log route/interaction/error category và trace ID đã chuẩn hóa.
+1. **Verify transport:** Did TCP/WebSocket connect and SETUP succeed?
+2. **Print the route:** Does the client-sent route match `@MessageMapping` character-for-character?
+3. **Check metadata:** Is routing metadata actually sent and decoded by the server?
+4. **Verify bean:** Is the controller in the Spring context and the method mapping registered?
+5. **Compare interaction:** Is the client calling `send`, `retrieveMono`, or `retrieveFlux`?
+6. **Compare signature:** Does the handler take a single DTO or `Flux<DTO>`; return `Mono`, `Flux`, or `Mono<Void>`?
+7. **Check codecs:** Are data/metadata MIME types and DTOs compatible on both sides?
+8. **Read the error by phase:** Mapping, decode, invocation, or encode?
+9. **Create a minimal integration test:** One route, one DTO, and one interaction to reproduce.
+10. **Add observability:** Log normalized route/interaction/error category and trace ID.
 
-## 20. Những lỗi thường gặp và cách khắc phục
+## 20. Common Mistakes and Fixes
 
-| Lỗi | Nguyên nhân gốc | Cách khắc phục |
+| Error | Root cause | Fix |
 |---|---|---|
-| Không tìm thấy handler | Route mismatch hoặc controller không được scan | Đồng bộ route, kiểm tra `@Controller` và component scan |
-| Route string đúng nhưng vẫn không match | Routing metadata MIME type/extractor sai | Kiểm tra Composite Metadata và routing entry |
-| `retrieveMono` không nhận response | Handler không phát response hoặc trả `Mono<Void>` | Trả `Mono<Response>` hoặc dùng FNF đúng mục đích |
-| `retrieveFlux` chỉ có một phần tử | Handler trả `Mono<T>` | Trả `Flux<T>` cho request-stream/channel |
-| Request-stream không decode query | Handler nhận `Flux<Query>` | Nhận một `Query` cho request-stream |
-| Request-channel không nhận được nhiều command | Handler nhận DTO đơn | Nhận `Flux<Command>` và trả `Flux<Reply>` |
-| Decode exception | MIME type, DTO hoặc generic type sai | Đồng bộ encoder/decoder và kiểu dữ liệu |
-| Handler chạy nhưng client decode lỗi | Response encoder/schema không tương thích | Kiểm tra response class, data MIME type và ObjectMapper |
-| `@ConnectMapping` không nhận route request | Đặt handler sai lifecycle | Dùng `@MessageMapping` cho interaction có route |
-| Unit test pass nhưng client không gọi được | Test gọi method trực tiếp, bỏ qua mapping | Bổ sung integration test qua RSocket transport |
+| Handler not found | Route mismatch or controller not scanned | Synchronize route, check `@Controller` and component scan |
+| Route string matches, yet still does not match | Wrong routing metadata MIME type/extractor | Check Composite Metadata and routing entry |
+| `retrieveMono` receives no response | Handler emits no response or returns `Mono<Void>` | Return `Mono<Response>` or use FNF intentionally |
+| `retrieveFlux` receives only one item | Handler returns `Mono<T>` | Return `Flux<T>` for request-stream/channel |
+| Request-stream fails to decode query | Handler takes `Flux<Query>` | Take a single `Query` for request-stream |
+| Request-channel does not receive multiple commands | Handler takes single DTO | Take `Flux<Command>` and return `Flux<Reply>` |
+| Decode exception | Wrong MIME type, DTO, or generic type | Align encoder/decoder and data types |
+| Handler runs, but client decode fails | Incompatible response encoder/schema | Check response class, data MIME type, and ObjectMapper |
+| `@ConnectMapping` does not receive routed requests | Handler placed in wrong lifecycle | Use `@MessageMapping` for routed interactions |
+| Unit tests pass, yet client fails to call | Test calls method directly, bypassing mapping | Add integration tests over RSocket transport |
 
-## 21. Quy tắc thiết kế
+## 21. Design Rules
 
-1. Xem route là routing metadata, data payload là DTO nghiệp vụ.
-2. Dùng route tường minh và thống nhất convention giữa client/server.
-3. Nhớ route xác định destination, interaction type xác định semantics trao đổi.
-4. Request-response dùng một request và `Mono<Response>`.
-5. Fire-and-forget dùng `.send()` và handler `void`/`Mono<Void>`.
-6. Request-stream dùng một request và `Flux<Response>`.
-7. Request-channel dùng `Flux<Request>` đầu vào và thường trả `Flux<Response>`.
-8. Khai báo generic đầy đủ; tránh raw `Mono`/`Flux`.
-9. Phân biệt `@MessageMapping` cho route request với `@ConnectMapping` cho SETUP.
-10. Kiểm tra data MIME type, metadata MIME type và codec khi route/handler đã đúng.
-11. Đảm bảo controller là Spring bean và mapping được đăng ký.
-12. Kết hợp StepVerifier unit test với integration test qua RSocketRequester thật.
+1. Treat routes as routing metadata and data payloads as business DTOs.
+2. Use explicit routes and maintain a consistent convention between client and server.
+3. Remember that the route identifies the destination, while the interaction type defines exchange semantics.
+4. Request-response uses one request and `Mono<Response>`.
+5. Fire-and-forget uses `.send()` and a `void`/`Mono<Void>` handler.
+6. Request-stream uses one request and `Flux<Response>`.
+7. Request-channel takes `Flux<Request>` input and typically returns `Flux<Response>`.
+8. Declare full generics; avoid raw `Mono`/`Flux`.
+9. Distinguish `@MessageMapping` for routed requests from `@ConnectMapping` for SETUP.
+10. Check data MIME type, metadata MIME type, and codecs once route and handler match.
+11. Ensure the controller is a Spring bean and its mappings are registered.
+12. Combine `StepVerifier` unit tests with integration tests using a real `RSocketRequester`.
 
-Route không khớp và handler signature sai thường có biểu hiện giống nhau ở phía client nhưng nằm ở các giai đoạn khác nhau. Tách route metadata, interaction type và kiểu đầu vào/đầu ra thành ba phần của một contract giúp xác định lỗi nhanh. Khi route được đăng ký rõ ràng, handler dùng đúng `Mono`/`Flux` theo interaction và hai phía thống nhất MIME type/DTO, request RSocket sẽ được định tuyến và xử lý theo đúng semantics đã thiết kế.
+Route mismatches and wrong handler signatures often look identical on the client side, yet they occur at different stages. Separating route metadata, interaction type, and input/output types into three parts of a contract speeds up diagnosis. When routes are registered clearly, handlers use the proper `Mono`/`Flux` for the interaction, and both sides agree on MIME types and DTOs, RSocket requests route and execute according to the intended semantics.

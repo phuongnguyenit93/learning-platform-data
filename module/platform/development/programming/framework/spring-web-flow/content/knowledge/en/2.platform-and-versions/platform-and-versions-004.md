@@ -1,89 +1,89 @@
-# Phân biệt hệ sinh thái javax với Jakarta
+# Distinguishing the javax and Jakarta Ecosystems
 
-Khi chuyển một ứng dụng **Spring Web Flow (SWF)** từ Spring Framework 5 sang Spring Framework 6 hoặc 7, bạn thường gặp lỗi liên quan đến `javax.servlet`, `jakarta.servlet`, `javax.validation` hay `jakarta.validation`. Nhìn qua, các class giống nhau về tên và tác dụng, nhưng JVM coi chúng là **những kiểu hoàn toàn khác nhau**. Một bộ lọc, validator hoặc thành phần JSF được viết cho namespace cũ không tự trở thành thành phần Jakarta chỉ nhờ đổi JDK.
+When migrating a **Spring Web Flow (SWF)** application from Spring Framework 5 to Spring Framework 6 or 7, you frequently encounter errors involving `javax.servlet`, `jakarta.servlet`, `javax.validation`, or `jakarta.validation`. At first glance, the classes look identical in name and purpose, yet the JVM treats them as **completely different types**. A filter, validator, or JSF component written for the old namespace does not automatically become a Jakarta component merely by switching the JDK.
 
-Đây là bài thuộc chương **Nền tảng và phiên bản** của module `SPRING_WEB_FLOW`. Bạn sẽ học nguồn gốc của hai hệ sinh thái, cách nhận diện package cần chuyển đổi, ảnh hưởng của chúng tới Spring MVC và các flow có nhiều bước (`state`, `event`, `transition`, `subflow`), rồi thực hành kiểm tra classpath, binding, validation, session và tích hợp khi nâng cấp.
+This lesson belongs to the **Platform and Versions** chapter of the `SPRING_WEB_FLOW` module. You will learn the origin of the two ecosystems, how to identify which packages need migration, their impact on Spring MVC and multi-step flows (`state`, `event`, `transition`, `subflow`), and then practice checking the classpath, binding, validation, sessions, and integrations during an upgrade.
 
-> **Mốc tham chiếu: 25/11/2026.** Các ví dụ chọn nền tảng minh họa Web Flow 2.5.1.RELEASE, 3.0.2 và 4.0.2 theo reference tương ứng. Trước khi nâng cấp một dự án thực tế, hãy đối chiếu lại dependency management, tài liệu phiên bản đang dùng và các bản vá bảo mật hiện hành.
+> **Reference checkpoint: November 25, 2026.** The platform selection examples illustrate Web Flow 2.5.1.RELEASE, 3.0.2, and 4.0.2 per their respective references. Before upgrading a real project, cross-check dependency management, documentation for the versions in use, and current security advisories.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác nhau giữa **Java EE**, **Jakarta EE** và **Java SE**; chỉ ra vì sao **Jakarta EE 8 vẫn có package `javax.*`**.
-2. Phân biệt **API specification**, **implementation**, **servlet container**, **framework** và **JDK**.
-3. Nhận biết nhóm import chuyển từ `javax.*` sang `jakarta.*` và những package `javax.*` của Java SE **không đổi**.
-4. Chọn tổ hợp Spring Web Flow, Spring Framework, Java và Servlet API phù hợp.
-5. Phát hiện sự không tương thích ở compile-time, dependency resolution, lúc khởi tạo bean và khi xử lý request.
-6. Lập kế hoạch nâng cấp form binding/validation, Spring MVC, JSF, JPA và security mà vẫn giữ đúng hành vi flow.
-7. Thiết kế kiểm thử xác nhận transition, scope, session, lỗi form và các action nghiệp vụ sau migration.
+1. Explain the differences between **Java EE**, **Jakarta EE**, and **Java SE**; point out why **Jakarta EE 8 still uses `javax.*` packages**.
+2. Distinguish **API specification**, **implementation**, **servlet container**, **framework**, and **JDK**.
+3. Identify the group of imports that migrate from `javax.*` to `jakarta.*` versus the Java SE `javax.*` packages that **stay unchanged**.
+4. Select a compatible combination of Spring Web Flow, Spring Framework, Java, and Servlet API.
+5. Detect incompatibilities at compile time, during dependency resolution, at bean initialization, and during request processing.
+6. Plan upgrades for form binding/validation, Spring MVC, JSF, JPA, and security while preserving correct flow behavior.
+7. Design tests verifying transitions, scopes, sessions, form errors, and business actions after migration.
 
-## 2. Lịch sử: Java EE chuyển giao cho Jakarta EE
+## 2. History: Java EE Handed Over to Jakarta EE
 
-**Java SE (Standard Edition)** cung cấp nền tảng ngôn ngữ và thư viện chuẩn Java như collections, I/O, JDBC, concurrency và security primitives. **Java EE (Enterprise Edition)** trước đây bổ sung các specification ứng dụng doanh nghiệp: Servlet, JPA, Bean Validation, JSF, CDI, JAX-RS, v.v.
+**Java SE (Standard Edition)** provides the language platform and standard Java libraries such as collections, I/O, JDBC, concurrency, and security primitives. **Java EE (Enterprise Edition)** previously added enterprise application specifications: Servlet, JPA, Bean Validation, JSF, CDI, JAX-RS, etc.
 
-Sau khi công nghệ Java EE được chuyển sang Eclipse Foundation, nền tảng doanh nghiệp mang tên **Jakarta EE**. Tên tổ chức và specification đã thay đổi trước khi các package Java thực sự đổi:
+After Java EE technologies were transferred to the Eclipse Foundation, the enterprise platform was renamed **Jakarta EE**. The organization name and specification changed before the Java package names actually changed:
 
-| Thời kỳ | Tên nền tảng | Namespace API doanh nghiệp | Điểm đáng nhớ |
+| Era | Platform name | Enterprise API namespace | Key takeaway |
 | --- | --- | --- | --- |
-| Java EE 7/8 | Java EE | `javax.servlet`, `javax.persistence`, `javax.validation`, ... | Cơ sở của nhiều ứng dụng Spring Framework 5 |
-| **Jakarta EE 8** (2019) | Jakarta EE | **Vẫn là `javax.*`** | Chuyển governance/specification, chưa đổi tên package |
-| **Jakarta EE 9** (2020) | Jakarta EE | **`jakarta.*`** đối với API Jakarta EE | Bước đổi namespace gây khác biệt nhị phân lớn |
-| Jakarta EE 10 | Jakarta EE | `jakarta.*` | Các API tiếp tục phát triển trong namespace mới |
-| Jakarta EE 11 | Jakarta EE | `jakarta.*` | Nền tảng của Spring Framework 7 / Servlet 6.1 |
+| Java EE 7/8 | Java EE | `javax.servlet`, `javax.persistence`, `javax.validation`, ... | Foundation of many Spring Framework 5 applications |
+| **Jakarta EE 8** (2019) | Jakarta EE | **Still `javax.*`** | Governance/specification transferred; package names not yet changed |
+| **Jakarta EE 9** (2020) | Jakarta EE | **`jakarta.*`** for Jakarta EE APIs | Namespace change causing a major binary break |
+| Jakarta EE 10 | Jakarta EE | `jakarta.*` | APIs continue evolving in the new namespace |
+| Jakarta EE 11 | Jakarta EE | `jakarta.*` | Foundation of Spring Framework 7 / Servlet 6.1 |
 
-Vì vậy, phát biểu “**Jakarta nghĩa là toàn bộ import đều bắt đầu bằng `jakarta`**” là sai trong trường hợp **Jakarta EE 8**. Hãy xem **phiên bản specification** và **package của class thực tế**, thay vì dựa vào chữ “Jakarta” trong tên sản phẩm.
+Therefore, claiming "**Jakarta means every import starts with `jakarta`**" is false for **Jakarta EE 8**. Always inspect the **specification version** and the **actual class package**, rather than relying on the word "Jakarta" in a product name.
 
 ~~~mermaid
 timeline
-    title Sự phát triển namespace doanh nghiệp
+    title Enterprise Namespace Evolution
     Java EE 8 : javax.*
-    Jakarta EE 8 : javax.* vẫn giữ
-    Jakarta EE 9 : jakarta.* cho Jakarta EE APIs
+    Jakarta EE 8 : javax.* retained
+    Jakarta EE 9 : jakarta.* for Jakarta EE APIs
     Jakarta EE 10 : jakarta.*
     Jakarta EE 11 : jakarta.*
 ~~~
 
-Nguồn gốc đổi namespace được trình bày trong [Eclipse Foundation — Javax to Jakarta Namespace Ecosystem Progress](https://jakarta.ee/blogs/javax-jakartaee-namespace-ecosystem-progress/). Điều này giúp giải thích vì sao các hướng dẫn cũ dành cho “Jakarta EE 8” lại chứa `javax.servlet.http.HttpServletRequest` mà vẫn đúng trong bối cảnh lịch sử của chúng.
+The history behind the namespace change is documented in [Eclipse Foundation — Javax to Jakarta Namespace Ecosystem Progress](https://jakarta.ee/blogs/javax-jakartaee-namespace-ecosystem-progress/). This explains why older guides targeting "Jakarta EE 8" contain `javax.servlet.http.HttpServletRequest` while remaining accurate in their historical context.
 
-## 3. Phân biệt Java SE, Jakarta EE, Spring và Web Flow
+## 3. Distinguishing Java SE, Jakarta EE, Spring, and Web Flow
 
-Một lớp có tên `javax.*` **không tự động thuộc Java EE**. Trong Java SE vẫn có các package bắt đầu bằng `javax`, ví dụ `javax.crypto`, `javax.net.ssl`, `javax.sql`, `javax.naming` và `javax.xml.parsers`. Các package Java SE đó vẫn có tên cũ khi ứng dụng sử dụng Jakarta EE.
+A class starting with `javax.*` **does not automatically belong to Java EE**. Java SE still contains packages beginning with `javax`, such as `javax.crypto`, `javax.net.ssl`, `javax.sql`, `javax.naming`, and `javax.xml.parsers`. Those Java SE packages retain their old names even when the application uses Jakarta EE.
 
-| Thành phần | Thuộc về | Liên quan tới Web Flow |
+| Component | Belongs to | Relation to Web Flow |
 | --- | --- | --- |
-| **JDK/Java SE** | Nền tảng Java | Chạy bytecode, `LocalDate`, JDBC, XML parser, TLS |
-| **Jakarta EE specification** | Hợp đồng API doanh nghiệp | `jakarta.servlet`, `jakarta.validation`, `jakarta.persistence`, `jakarta.faces` |
-| **Implementation** | Thư viện thực hiện specification | Bean Validation provider, JPA provider, JSF implementation |
-| **Servlet container** | Tomcat/Jetty hoặc application server | Quản lý request/response, filters, `HttpSession` |
-| **Spring Framework/MVC** | Framework ứng dụng | IoC, `DispatcherServlet`, data binding, converter, validator |
-| **Spring Web Flow** | Thư viện gắn trên Spring MVC | State machine, event/transition, scopes, subflows |
-| **Spring Boot** (nếu dùng) | Cấu hình/BOM/starter | Chọn một tập Spring và server dependency tương ứng |
+| **JDK/Java SE** | Java platform | Executes bytecode, `LocalDate`, JDBC, XML parsers, TLS |
+| **Jakarta EE specification** | Enterprise API contract | `jakarta.servlet`, `jakarta.validation`, `jakarta.persistence`, `jakarta.faces` |
+| **Implementation** | Library implementing the specification | Bean Validation provider, JPA provider, JSF implementation |
+| **Servlet container** | Tomcat/Jetty or application server | Manages requests/responses, filters, `HttpSession` |
+| **Spring Framework/MVC** | Application framework | IoC, `DispatcherServlet`, data binding, converters, validators |
+| **Spring Web Flow** | Library layered on Spring MVC | State machine, events/transitions, scopes, subflows |
+| **Spring Boot** (if used) | Configuration/BOM/starters | Selects a matching set of Spring and server dependencies |
 
-**Java 17 không có nghĩa là Jakarta EE 9.** Một ứng dụng đang chạy trên JDK 17 vẫn có thể dùng Spring 5 và Servlet `javax`. Ngược lại, ứng dụng Spring 6/7 yêu cầu không chỉ JDK đủ mới mà cả các API doanh nghiệp và container tương thích.
+**Java 17 does not imply Jakarta EE 9.** An application running on JDK 17 can still use Spring 5 and `javax` Servlets. Conversely, a Spring 6/7 application requires not only a sufficiently new JDK, but also compatible enterprise APIs and container.
 
-## 4. Bảng chuyển namespace cho các API thường gặp
+## 4. Namespace Migration Table for Common APIs
 
-| Chức năng | Java EE / Jakarta EE 8 | Jakarta EE 9+ | Cần kiểm tra thêm |
+| Capability | Java EE / Jakarta EE 8 | Jakarta EE 9+ | Additional checks needed |
 | --- | --- | --- | --- |
 | Servlet HTTP request | `javax.servlet.http.HttpServletRequest` | `jakarta.servlet.http.HttpServletRequest` | Servlet container, filters, MVC |
-| Servlet filter | `javax.servlet.Filter` | `jakarta.servlet.Filter` | Spring Security và custom filters |
+| Servlet filter | `javax.servlet.Filter` | `jakarta.servlet.Filter` | Spring Security and custom filters |
 | HTTP session | `javax.servlet.http.HttpSession` | `jakarta.servlet.http.HttpSession` | Session store, listeners, serialization |
-| Bean Validation | `javax.validation.Valid` / `javax.validation.constraints.NotNull` | `jakarta.validation.Valid` / `jakarta.validation.constraints.NotNull` | Validation provider và binding |
-| JPA | `javax.persistence.Entity` / `EntityManager` | `jakarta.persistence.Entity` / `EntityManager` | Hibernate/EclipseLink và entity mappings |
+| Bean Validation | `javax.validation.Valid` / `javax.validation.constraints.NotNull` | `jakarta.validation.Valid` / `jakarta.validation.constraints.NotNull` | Validation provider and binding |
+| JPA | `javax.persistence.Entity` / `EntityManager` | `jakarta.persistence.Entity` / `EntityManager` | Hibernate/EclipseLink and entity mappings |
 | JSF | `javax.faces.context.FacesContext` | `jakarta.faces.context.FacesContext` | JSF implementation, Spring Faces |
-| EL | `javax.el.ExpressionFactory` | `jakarta.el.ExpressionFactory` | EL parser, biểu thức trong view |
-| CDI/Inject | `javax.inject.Inject` | `jakarta.inject.Inject` | CDI và thư viện `javax.inject` cũ |
+| EL | `javax.el.ExpressionFactory` | `jakarta.el.ExpressionFactory` | EL parser, view expressions |
+| CDI/Inject | `javax.inject.Inject` | `jakarta.inject.Inject` | CDI and legacy `javax.inject` libraries |
 | Lifecycle annotations | `javax.annotation.PostConstruct` | `jakarta.annotation.PostConstruct` | Annotation API dependency |
 | WebSocket | `javax.websocket.Session` | `jakarta.websocket.Session` | Endpoint/container |
 | JAXB | `javax.xml.bind.JAXBContext` | `jakarta.xml.bind.JAXBContext` | JAXB implementation, XML serialization |
-| JAX-RS | `javax.ws.rs.Path` | `jakarta.ws.rs.Path` | REST runtime/Jersey/RESTEasy nếu dùng |
+| JAX-RS | `javax.ws.rs.Path` | `jakarta.ws.rs.Path` | REST runtime/Jersey/RESTEasy if used |
 
-Không nhất thiết phải dùng tất cả những API này trong ứng dụng SWF. Một flow Thymeleaf/Spring MVC chỉ cần xem các phần **có mặt trong dependency tree**, đặc biệt Servlet, validation, security và persistence. Nếu ứng dụng sử dụng JSF/Spring Faces thì phải kiểm tra thêm Faces, EL và thư viện components.
+You do not necessarily use all of these APIs in an SWF app. A Thymeleaf/Spring MVC flow only needs to inspect what is **present in the dependency tree**, especially Servlet, validation, security, and persistence. If the application uses JSF/Spring Faces, you must also inspect Faces, EL, and component libraries.
 
-### 4.1. Những `javax.*` không được thay hàng loạt
+### 4.1. `javax.*` Packages That Must Not Be Bulk-Replaced
 
-Đây là các ví dụ package **Java SE**, không phải API doanh nghiệp bị chuyển tên:
+These are examples of **Java SE** packages, not renamed enterprise APIs:
 
 ~~~java
 import javax.crypto.Cipher;
@@ -95,16 +95,16 @@ import javax.xml.stream.XMLInputFactory;
 import javax.annotation.processing.Processor;
 ~~~
 
-Nếu script thay mọi chuỗi `javax.` thành `jakarta.`, chương trình sẽ tạo những import không tồn tại như `jakarta.crypto.Cipher` hoặc `jakarta.sql.DataSource`. Cần **phân loại theo nhóm specification**, kiểm tra artifact cung cấp class và review diff.
+If a script replaces every `javax.` string with `jakarta.`, it will create non-existent imports like `jakarta.crypto.Cipher` or `jakarta.sql.DataSource`. Always **classify by specification group**, check the artifact supplying each class, and review diffs.
 
-Ngược lại, một số tên như `javax.annotation.PostConstruct` hoặc `javax.validation.Valid` thuộc API doanh nghiệp/lifecycle trước đây, nên có đối ứng `jakarta.annotation.PostConstruct` và `jakarta.validation.Valid`. **Tiền tố `javax` một mình không đủ để ra quyết định**.
+Conversely, names like `javax.annotation.PostConstruct` or `javax.validation.Valid` belong to former enterprise/lifecycle APIs and do have `jakarta.annotation.PostConstruct` and `jakarta.validation.Valid` counterparts. **The `javax` prefix alone is not enough to decide**.
 
-## 5. Vì sao hai package có cùng tên class vẫn không tương thích?
+## 5. Why Two Packages with Identical Class Names Are Incompatible
 
-Xét hai định nghĩa:
+Consider two definitions:
 
 ~~~java
-// Nguồn legacy: Spring Framework 5 / Servlet theo Java EE
+// Legacy source: Spring Framework 5 / Java EE Servlet
 import javax.servlet.http.HttpServletRequest;
 
 void handleLegacy(HttpServletRequest request) {
@@ -113,7 +113,7 @@ void handleLegacy(HttpServletRequest request) {
 ~~~
 
 ~~~java
-// Nguồn Jakarta: Spring Framework 6+ / Servlet Jakarta
+// Jakarta source: Spring Framework 6+ / Jakarta Servlet
 import jakarta.servlet.http.HttpServletRequest;
 
 void handleJakarta(HttpServletRequest request) {
@@ -121,63 +121,63 @@ void handleJakarta(HttpServletRequest request) {
 }
 ~~~
 
-Ở JVM, tên nhị phân `javax.servlet.http.HttpServletRequest` khác `jakarta.servlet.http.HttpServletRequest`. Dù hai interface mô tả request HTTP và có nhiều method tương tự, chúng **không thể tự ép kiểu cho nhau**. Một filter được biên dịch cho `javax.servlet.Filter` không tự trở thành `jakarta.servlet.Filter` mà Tomcat 10/11 mong đợi.
+At the JVM level, the binary name `javax.servlet.http.HttpServletRequest` differs from `jakarta.servlet.http.HttpServletRequest`. Even though both interfaces describe an HTTP request and share similar methods, they **cannot be cast to each other**. A filter compiled against `javax.servlet.Filter` does not automatically become the `jakarta.servlet.Filter` expected by Tomcat 10/11.
 
 ~~~mermaid
 flowchart LR
-    A["javax.servlet.http.HttpServletRequest"] --> B{"Cùng một Java type?"}
+    A["javax.servlet.http.HttpServletRequest"] --> B{"Same Java type?"}
     C["jakarta.servlet.http.HttpServletRequest"] --> B
-    B -->|"Không"| D["Cần mã và dependency đúng namespace"]
+    B -->|"No"| D["Requires code and dependencies in matching namespace"]
 ~~~
 
-Hậu quả có thể xuất hiện ở nhiều tầng:
+Consequences can surface at multiple stages:
 
-| Giai đoạn | Triệu chứng | Nguyên nhân điển hình |
+| Stage | Symptom | Typical cause |
 | --- | --- | --- |
-| Biên dịch | `package javax.servlet does not exist` | Chỉ có Jakarta API nhưng source dùng import cũ |
-| Đóng gói/khởi tạo | `ClassNotFoundException` / `NoClassDefFoundError` | JAR cũ trông đợi `javax`, classpath chỉ có `jakarta` |
-| Khởi tạo Spring bean | Bean type mismatch / `BeanCreationException` | Filter/validator/integration sai thế hệ |
-| Lúc gọi method | `NoSuchMethodError` / `AbstractMethodError` | API implementation/class bị biên dịch theo thế hệ khác |
-| Khi gửi request | HTTP 404/500 hoặc filter không chạy | Servlet container, handler hoặc framework tích hợp không tương thích |
+| Compilation | `package javax.servlet does not exist` | Only Jakarta API present, but source still uses old imports |
+| Packaging/startup | `ClassNotFoundException` / `NoClassDefFoundError` | Legacy JAR expects `javax`, classpath only has `jakarta` |
+| Spring bean creation | Bean type mismatch / `BeanCreationException` | Filter/validator/integration belongs to the wrong generation |
+| Method invocation | `NoSuchMethodError` / `AbstractMethodError` | API implementation/class compiled against a different generation |
+| Request handling | HTTP 404/500 or filter never runs | Incompatible servlet container, handler, or framework integration |
 
-**Chỉ thêm cả hai dependency `javax.servlet-api` và `jakarta.servlet-api` thường không giải quyết lỗi.** Điều đó có thể khiến source biên dịch nhưng servlet container/framework vẫn dùng namespace khác và không chấp nhận object của thế hệ còn lại. Cần chuyển **trọn đường tích hợp web** sang cùng một nền tảng.
+**Merely adding both `javax.servlet-api` and `jakarta.servlet-api` dependencies usually does not fix the issue.** It may allow code to compile, yet the servlet container/framework still uses one namespace and rejects objects from the other generation. You must move the **entire web integration path** onto the same platform.
 
-## 6. Ma trận Spring Web Flow, Spring Framework và Jakarta
+## 6. Matrix of Spring Web Flow, Spring Framework, and Jakarta
 
-Đối với module `SPRING_WEB_FLOW`, đây là bảng chọn nhanh theo **thế hệ nền tảng**:
+For the `SPRING_WEB_FLOW` module, here is the quick selection table by **platform generation**:
 
-| Trục | SWF **2.5.x** | SWF **3.0.x** | SWF **4.0.x** |
+| Axis | SWF **2.5.x** | SWF **3.0.x** | SWF **4.0.x** |
 | --- | --- | --- | --- |
-| Spring Framework nên ghép | **5.x** | **6.x** | **7.0 baseline** |
-| JDK tối thiểu theo reference | **8** | **17** | **17** |
-| Mức Servlet/EE | Servlet **3.1+**, `javax.servlet` | Jakarta EE 9+ / `jakarta.servlet` theo Spring 6 | **Servlet 6.1**, Jakarta EE 11 baseline |
-| Dòng Spring Boot điển hình | **Boot 2.x** | **Boot 3.x** | **Boot 4.x** |
-| JSF nếu dùng | **JSF 2.2+** | **JSF 4.0+** | **JSF 4.1+** |
+| Recommended Spring Framework | **5.x** | **6.x** | **7.0 baseline** |
+| Minimum JDK per reference | **8** | **17** | **17** |
+| Servlet/EE level | Servlet **3.1+**, `javax.servlet` | Jakarta EE 9+ / `jakarta.servlet` per Spring 6 | **Servlet 6.1**, Jakarta EE 11 baseline |
+| Typical Spring Boot line | **Boot 2.x** | **Boot 3.x** | **Boot 4.x** |
+| JSF if used | **JSF 2.2+** | **JSF 4.0+** | **JSF 4.1+** |
 | Application API | Java EE / Jakarta EE 8 `javax.*` | Jakarta EE `jakarta.*` | Jakarta EE `jakarta.*` |
-| Bản tham chiếu tài liệu | `2.5.1.RELEASE` | `3.0.2` | `4.0.2` |
+| Documentation reference release | `2.5.1.RELEASE` | `3.0.2` | `4.0.2` |
 
-**Lưu ý về phiên bản 2.x:** các bản Web Flow 2.0–2.4 xuất hiện trước 2.5 và có mức nền tảng khác nhau. Không được áp ngược yêu cầu Spring 5/Java 8 của **2.5** lên mọi bản 2.x.
+**Note on 2.x versions:** Web Flow 2.0–2.4 predate 2.5 and have different platform baselines. Do not apply **2.5**'s Spring 5/Java 8 requirements backward to all 2.x releases.
 
-**Lưu ý về Spring 6/7:** reference Web Flow 3.0.2 ghi “Spring Framework 6.0 or higher”, nhưng Web Flow 4.0 đã có baseline riêng cho Spring 7/Servlet 6.1. Khi ứng dụng dùng Spring 7, ưu tiên đánh giá dòng **SWF 4.x** và kiểm chứng thực tế, thay vì suy rằng mọi tổ hợp SWF 3 với Spring 7 đều được xác nhận.
+**Note on Spring 6/7:** the Web Flow 3.0.2 reference states "Spring Framework 6.0 or higher", yet Web Flow 4.0 introduced its own baseline for Spring 7/Servlet 6.1. When an app uses Spring 7, evaluate the **SWF 4.x** line first and verify experimentally, rather than assuming every SWF 3 + Spring 7 combination is validated.
 
-Các giá trị được đối chiếu với [Web Flow 2.5.1 Reference](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/), [Web Flow 3.0.2 Reference](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) và [Web Flow 4.0.2 Reference](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/).
+Values are cross-checked against [Web Flow 2.5.1 Reference](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/), [Web Flow 3.0.2 Reference](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/), and [Web Flow 4.0.2 Reference](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/).
 
-### 6.1. Bốn tình huống để tự chọn nền
+### 6.1. Four Scenarios for Self-Selecting a Platform
 
-| Tình huống | Đánh giá ban đầu | Vì sao |
+| Scenario | Initial assessment | Why |
 | --- | --- | --- |
-| Java 8 + Spring 5.3 + SWF 2.5 + Tomcat 9 | Legacy theo `javax` | Phù hợp thế hệ, nhưng cần kiểm tra bản vá và hỗ trợ |
-| Java 17 + Spring 6 + SWF 3 + Tomcat 10.1 | Nền Jakarta phù hợp | Servlet/Jakarta cùng thế hệ; vẫn cần integration test |
-| Java 17 + Spring 7 + SWF 4 + Tomcat 11 | Nền Jakarta EE 11 phù hợp | Tomcat 11 hỗ trợ Servlet 6.1 |
-| Java 17 + Spring 6 + SWF 2.5 + Tomcat 10 | **Lệch nền tảng** | SWF 2.5 gắn với Spring 5/`javax`, còn Spring 6/Tomcat 10 dùng Jakarta |
+| Java 8 + Spring 5.3 + SWF 2.5 + Tomcat 9 | Legacy on `javax` | Generation-consistent, but check patches and support |
+| Java 17 + Spring 6 + SWF 3 + Tomcat 10.1 | Suitable Jakarta platform | Servlet/Jakarta match generation; integration tests still required |
+| Java 17 + Spring 7 + SWF 4 + Tomcat 11 | Suitable Jakarta EE 11 platform | Tomcat 11 supports Servlet 6.1 |
+| Java 17 + Spring 6 + SWF 2.5 + Tomcat 10 | **Platform mismatch** | SWF 2.5 is tied to Spring 5/`javax`, while Spring 6/Tomcat 10 use Jakarta |
 
-Mọi đánh giá vẫn phải dựa trên các phiên bản **được resolve trong build và được deploy ở runtime**. Spring Boot BOM, JDK, Security, JSF và các dependency bên thứ ba cũng tham gia.
+All assessments must still rely on the versions **resolved in the build and deployed at runtime**. Spring Boot BOM, JDK, Security, JSF, and third-party dependencies also participate.
 
-## 7. Tác động cụ thể tới Spring MVC và HTTP session
+## 7. Concrete Impact on Spring MVC and HTTP Session
 
-Spring MVC cung cấp `DispatcherServlet`, handler mapping/adapter, request binding, validation và rendering. Spring Web Flow sử dụng MVC để đưa request vào `FlowExecutor`. **Cơ chế điều hướng vẫn là state/event/transition**; phần bị ảnh hưởng của migration chủ yếu nằm ở **các kiểu Java trong lớp tích hợp**.
+Spring MVC provides `DispatcherServlet`, handler mappings/adapters, request binding, validation, and rendering. Spring Web Flow uses MVC to route requests into `FlowExecutor`. **The navigation mechanism remains state/event/transition**; the parts affected by migration live mainly in **the Java types inside the integration layer**.
 
-Ví dụ controller kiểm tra session trong Spring 5:
+Example of a session-probing controller in Spring 5:
 
 ~~~java
 import javax.servlet.http.HttpServletRequest;
@@ -190,54 +190,54 @@ class SessionProbeController {
     @GetMapping("/debug/has-session")
     String hasSession(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
-        return session == null ? "Không có session" : "Có session";
+        return session == null ? "No session" : "Has session";
     }
 }
 ~~~
 
-Với Spring 6+, **cùng logic** nhưng đổi import sang Jakarta:
+With Spring 6+, **the same logic** switches imports to Jakarta:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
-// Các import Spring @RestController/@GetMapping giữ nguyên.
+// Spring @RestController/@GetMapping imports remain unchanged.
 ~~~
 
-`HttpSession` vẫn biểu diễn phiên HTTP, `getSession(false)` vẫn không tạo phiên mới; **đổi namespace không làm thay đổi ý nghĩa của session**. Nhưng session listener, filter, thư viện lưu session hoặc lớp custom serialization vẫn cần tương thích với API/container mới.
+`HttpSession` still represents the HTTP session, and `getSession(false)` still does not create a new session; **changing namespaces does not change session semantics**. However, session listeners, filters, session storage libraries, or custom serialization classes still must be compatible with the new API/container.
 
-### 7.1. Không nhầm session với scope của Web Flow
+### 7.1. Do Not Confuse Session with Web Flow Scopes
 
-| Trạng thái | Vòng đời | Ví dụ |
+| State | Lifecycle | Example |
 | --- | --- | --- |
-| HTTP request | Một request | Form parameters, `requestScope` |
-| HTTP session | Nhiều request cho tới timeout/logout | Tình trạng đăng nhập hoặc dữ liệu dùng chung theo phiên |
-| `viewScope` | View-state đang hoạt động | Trạng thái của một màn hình |
-| `flowScope` | Một flow execution | Bản nháp đặt chỗ |
-| `conversationScope` | Conversation bao gồm flow gốc và các subflow | Ngữ cảnh chung của hành trình |
-| Database | Bền theo transaction và chính sách lưu | Booking đã xác nhận |
+| HTTP request | Single request | Form parameters, `requestScope` |
+| HTTP session | Multiple requests until timeout/logout | Login status or session-shared data |
+| `viewScope` | Active view-state | State of a single screen |
+| `flowScope` | Single flow execution | Booking draft |
+| `conversationScope` | Conversation including root flow and subflows | Shared journey context |
+| Database | Persistent per transactions and retention policy | Confirmed booking |
 
-Các scope của Web Flow **không đổi tên sang `jakarta.flowScope`**. Chúng là abstraction của thư viện Web Flow. Khi nâng cấp nền, phải test repository/session timeout, nhưng không thể giải quyết bằng cách đổi tên một vài package trong XML.
+Web Flow scopes **do not rename to `jakarta.flowScope`**. They are abstractions owned by the Web Flow library. When upgrading the platform, you must test repository/session timeouts, which cannot be solved by renaming a few packages in XML.
 
-### 7.2. Luồng nhiều bước gặp lỗi khi trộn namespace ra sao?
+### 7.2. How a Multi-Step Flow Breaks When Namespaces Are Mixed
 
 ~~~mermaid
 flowchart TD
-    A["POST view-state details"] --> B["Servlet container tạo jakarta.servlet request"]
-    B --> C["Spring Security filter chain Jakarta"]
-    C --> D["DispatcherServlet Spring MVC 6"]
-    D --> E["FlowHandlerAdapter và FlowExecutor 3.x"]
+    A["POST view-state details"] --> B["Servlet container creates jakarta.servlet request"]
+    B --> C["Jakarta Spring Security filter chain"]
+    C --> D["Spring MVC 6 DispatcherServlet"]
+    D --> E["FlowHandlerAdapter and FlowExecutor 3.x"]
     E --> F["Bind + validate model"]
     F --> G["Transition next -> review"]
-    X["Legacy filter dùng javax.servlet.Filter"] -.->|"Không có hợp đồng API tương thích"| B
+    X["Legacy filter using javax.servlet.Filter"] -.->|"No compatible API contract"| B
 ~~~
 
-Trong cấu hình đúng, request đi qua Servlet Jakarta, filter chain, MVC và Web Flow đều ở một hệ. Một custom filter dùng `javax.servlet.Filter` có thể chặn quá trình bootstrapping/deploy trước cả khi người dùng gửi event `next`. Nếu form/validation còn ở `javax.validation`, request có thể vào flow nhưng không chạy validation như mong đợi.
+In a proper setup, the request passes through Jakarta Servlet, the filter chain, MVC, and Web Flow within one ecosystem. A custom filter using `javax.servlet.Filter` can halt bootstrapping/deployment before the user ever sends a `next` event. If forms/validation remain on `javax.validation`, the request may enter the flow without running validation as expected.
 
-## 8. Flow XML và Spring XML namespace có phải đổi sang jakarta?
+## 8. Must Flow XML and Spring XML Namespaces Change to `jakarta`?
 
-**Không thay tự động mọi chuỗi `http://www.springframework.org/schema/...` bằng `jakarta`.** Đây là các namespace cho tài liệu cấu hình **của Spring**, không phải tên package Servlet/Jakarta EE.
+**Do not blindly replace every `http://www.springframework.org/schema/...` string with `jakarta`.** These are XML namespaces for **Spring** configuration documents, not Servlet/Jakarta EE package names.
 
-Ví dụ phần mở đầu của flow XML vẫn theo Spring Web Flow:
+For example, the header of flow XML still follows Spring Web Flow:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -255,24 +255,24 @@ Ví dụ phần mở đầu của flow XML vẫn theo Spring Web Flow:
 </flow>
 ~~~
 
-Cấu trúc `view-state`, `transition` và `end-state` không phải thành phần của Java EE/Jakarta EE. Tương tự, các cấu hình Spring `<beans>` và `webflow-config` giữ namespace Spring tương ứng với schema của framework đang dùng.
+Elements like `view-state`, `transition`, and `end-state` are not Java EE/Jakarta EE components. Likewise, Spring `<beans>` and `webflow-config` configurations retain Spring namespaces matching the schema of the framework version in use.
 
-Tuy nhiên, **tên class được tham chiếu trong XML có thể phải đổi**. Nếu flow có `<var class="...">` trỏ tới custom class triển khai `javax.servlet.Filter` hoặc biểu thức tham chiếu một implementation JSF/EL cũ, cần thay bằng class và dependency tương thích, hoặc thiết kế lại boundary. Các URL schema Jakarta EE của **web.xml**, **persistence.xml**, **faces-config.xml** và descriptors thuộc Jakarta EE mới là những chỗ có thể cần cập nhật.
+However, **class names referenced inside XML may need updating**. If a flow has `<var class="...">` pointing to a custom class implementing `javax.servlet.Filter` or an expression referencing a legacy JSF/EL implementation, replace it with a compatible class and dependency or redesign the boundary. Jakarta EE schema URLs in **web.xml**, **persistence.xml**, **faces-config.xml**, and Jakarta EE descriptors are the places that may need updating.
 
-## 9. Servlet container và WAR: kiểm tra ngoài phạm vi build
+## 9. Servlet Container and WAR: Checking Beyond the Build Scope
 
-Trong một ứng dụng WAR, Servlet API có thể do **application server** cung cấp. Bạn có thể build thành công vì Gradle/Maven có dependency Jakarta, nhưng khi deploy lên server chỉ hỗ trợ `javax.servlet`, ứng dụng vẫn thất bại.
+In a WAR application, the Servlet API may be supplied by the **application server**. You can build successfully because Gradle/Maven has the Jakarta dependency, yet when deployed to a server that only supports `javax.servlet`, the application will still fail.
 
-| Container tiêu biểu | Servlet API | Namespace | Nền phù hợp điển hình |
+| Representative container | Servlet API | Namespace | Typical matching platform |
 | --- | --- | --- | --- |
 | Tomcat 9 | Servlet 4.0 | `javax.servlet` | Spring Framework 5 / Web Flow 2.5 |
-| Tomcat 10.0 | Servlet 5.0 | `jakarta.servlet` | Jakarta EE 9, một số tổ hợp Spring 6 |
+| Tomcat 10.0 | Servlet 5.0 | `jakarta.servlet` | Jakarta EE 9, some Spring 6 combinations |
 | Tomcat 10.1 | Servlet 6.0 | `jakarta.servlet` | Spring Framework 6 / Web Flow 3 |
 | Tomcat 11 | Servlet 6.1 | `jakarta.servlet` | Spring Framework 7 / Web Flow 4 |
 
-Bảng chỉ lấy **Tomcat làm ví dụ**, không liệt kê mọi bản/nhánh tương thích. Khi dùng Jetty, Undertow hoặc application server khác, tra mức Servlet API thật của chính phiên bản server đang triển khai.
+The table uses **Tomcat purely as an example**, not an exhaustive list of compatible versions/branches. When using Jetty, Undertow, or another application server, verify the exact Servlet API level of the deployed server version.
 
-Với WAR cũ có `web.xml`, descriptor thuộc Java EE 8 thường có namespace `http://xmlns.jcp.org/xml/ns/javaee`; descriptor ở Jakarta Servlet mới dùng namespace theo specification Jakarta. Ví dụ khung Servlet 6.0:
+For legacy WARs with `web.xml`, Java EE 8 descriptors commonly use namespace `http://xmlns.jcp.org/xml/ns/javaee`; newer Jakarta Servlet descriptors use the Jakarta specification namespace. Example Servlet 6.0 skeleton:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -281,17 +281,17 @@ Với WAR cũ có `web.xml`, descriptor thuộc Java EE 8 thường có namespac
          xsi:schemaLocation="https://jakarta.ee/xml/ns/jakartaee
                              https://jakarta.ee/xml/ns/jakartaee/web-app_6_0.xsd"
          version="6.0">
-    <!-- Servlet/filter/listener declarations theo Jakarta API -->
+    <!-- Servlet/filter/listener declarations per Jakarta API -->
 </web-app>
 ~~~
 
-Đoạn này chỉ là ví dụ **descriptor** dành cho Servlet 6.0; Spring 7/Web Flow 4 yêu cầu **Servlet 6.1** nên phải chọn descriptor/server thích hợp. Với Spring Boot dùng embedded server và Java Config, bạn có thể không cần `web.xml`; đừng tạo descriptor chỉ để “sửa” namespace.
+This is only a **descriptor** example for Servlet 6.0; Spring 7/Web Flow 4 requires **Servlet 6.1**, so pick the appropriate descriptor/server. With Spring Boot using an embedded server and Java Config, you may not need `web.xml` at all; do not create a descriptor solely to "fix" a namespace.
 
-## 10. Form binding và Bean Validation thay đổi thế nào?
+## 10. How Do Form Binding and Bean Validation Change?
 
-Trong hành trình đặt chỗ, form có thể gửi `visitDate=2027-02-20` và `attendeeCount=2`. **Binding** chuyển chuỗi thành `LocalDate` và `Integer`, còn **validation** kiểm tra ngày, số lượng và các ràng buộc. Khi nâng từ Spring 5 lên Spring 6, các class **Spring MVC binder/formatter** vẫn nằm ở package `org.springframework.*`; nhưng nhóm API **Bean Validation** chuyển từ `javax.validation` sang `jakarta.validation`.
+In a booking journey, a form might submit `visitDate=2027-02-20` and `attendeeCount=2`. **Binding** converts strings into `LocalDate` and `Integer`, while **validation** checks dates, counts, and constraints. When upgrading from Spring 5 to Spring 6, **Spring MVC binder/formatter** classes remain in `org.springframework.*`, whereas **Bean Validation** APIs move from `javax.validation` to `jakarta.validation`.
 
-Ví dụ DTO cho **Spring Framework 6/Web Flow 3**:
+Example DTO for **Spring Framework 6/Web Flow 3**:
 
 ~~~java
 package com.example.booking;
@@ -326,9 +326,9 @@ public class BookingForm {
 }
 ~~~
 
-Trong Spring 5, cùng các ràng buộc tương đương thường được import từ `javax.validation.constraints.*`. **Tên annotation giống nhau không làm chúng là cùng một annotation**: Jakarta Validation provider sẽ tìm các annotation `jakarta.validation.*` tương ứng. Nếu provider cũ không hiểu metadata mới hoặc provider mới không nhận metadata cũ, một số validation có thể **không được thực thi đúng** dù ứng dụng biên dịch.
+In Spring 5, equivalent constraints are normally imported from `javax.validation.constraints.*`. **Identical annotation names do not make them the same annotation**: a Jakarta Validation provider looks for the corresponding `jakarta.validation.*` annotations. If an older provider does not understand new metadata or a newer provider ignores old metadata, some validations may **fail to execute** even though the app compiles.
 
-Một flow binding đơn giản:
+A simple binding flow:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -349,30 +349,30 @@ Một flow binding đơn giản:
 </flow>
 ~~~
 
-Đây là **flow minh họa**: cần Spring MVC/Web Flow configuration, view templates, Bean Validation provider và quy tắc nghiệp vụ trước khi chạy. Các property `visitDate`/`email` được phép bind; điều đó không cho phép client sửa `ownerId`, `price` hoặc `status`. **Đổi từ `javax.validation` sang `jakarta.validation` không thay thế binding whitelist, CSRF hay phân quyền**.
+This is an **illustrative flow**: you need Spring MVC/Web Flow configuration, view templates, a Bean Validation provider, and business rules before running it. Properties `visitDate`/`email` are permitted to bind; this does not allow the client to modify `ownerId`, `price`, or `status`. **Migrating from `javax.validation` to `jakarta.validation` does not replace binding whitelists, CSRF protection, or authorization**.
 
-### 10.1. Đừng nhầm validation với conversion
+### 10.1. Do Not Confuse Validation with Conversion
 
-| Trường hợp | Cơ chế chính | Kỳ vọng |
+| Case | Primary mechanism | Expectation |
 | --- | --- | --- |
-| `visitDate=khong-phai-ngay` | Conversion/formatting | Báo lỗi kiểu ngày trước khi chuyển state |
-| `attendeeCount=abc` | Conversion | Lỗi chuyển `String` thành số |
-| `attendeeCount=0` | Jakarta Bean Validation | Vi phạm `@Min(1)` |
-| `email` trống | Jakarta Bean Validation | Vi phạm `@NotBlank` |
-| Dịch vụ đã hết chỗ | Business service/database | Không commit dù form hợp lệ |
+| `visitDate=not-a-date` | Conversion/formatting | Date type error reported before transitioning |
+| `attendeeCount=abc` | Conversion | Error converting `String` to number |
+| `attendeeCount=0` | Jakarta Bean Validation | Violates `@Min(1)` |
+| Blank `email` | Jakarta Bean Validation | Violates `@NotBlank` |
+| Service sold out | Business service/database | Does not commit even if form is valid |
 
-Một bản nâng cấp chỉ kiểm tra “ứng dụng khởi động” có thể bỏ sót trường hợp **annotation validation không còn được xử lý**. Hãy gửi form lỗi thật trong integration test và xác minh không chuyển sang state xác nhận.
+An upgrade verified only by "the app starts up" can miss cases where **validation annotations are no longer processed**. Submit invalid form data in real integration tests and verify the flow does not advance to the confirmation state.
 
-## 11. JPA, transaction và persistence context của flow
+## 11. JPA, Transactions, and Flow Persistence Context
 
-Nếu ứng dụng dùng Hibernate/JPA, `javax.persistence.*` đổi sang `jakarta.persistence.*`:
+If the application uses Hibernate/JPA, `javax.persistence.*` changes to `jakarta.persistence.*`:
 
 ~~~java
-// Source Java EE / Spring Framework 5:
+// Java EE / Spring Framework 5 source:
 // import javax.persistence.Entity;
 // import javax.persistence.Id;
 
-// Source Jakarta / Spring Framework 6+:
+// Jakarta / Spring Framework 6+ source:
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 
@@ -387,28 +387,28 @@ public class BookingEntity {
 }
 ~~~
 
-Sự chuyển namespace này kéo theo các thành phần liên quan: version Hibernate/EclipseLink, API metadata, `persistence.xml` nếu dùng, custom converters/listeners, JPA Criteria và những thư viện xử lý entity. **Chỉ đổi `@Entity` ở một file là chưa đủ** nếu runtime vẫn cung cấp JPA provider thế hệ `javax`.
+This namespace shift brings along related components: Hibernate/EclipseLink versions, metadata APIs, `persistence.xml` if used, custom converters/listeners, JPA Criteria, and entity-processing libraries. **Changing `@Entity` in one file is not enough** if the runtime still provides a `javax`-generation JPA provider.
 
-Web Flow có thể phối hợp với persistence trong một hành trình dài, nhưng một HTTP flow nhiều bước **không nên giữ một database transaction mở xuyên suốt thời gian người dùng suy nghĩ**. Dữ liệu có thể nằm trong `flowScope`/persistence context theo thiết kế; transaction nghiệp vụ quyết định nên diễn ra trong service và kiểm tra dữ liệu tại thời điểm commit.
+Web Flow can coordinate with persistence across a long-running journey, but a multi-step HTTP flow **should not hold an open database transaction while the user is thinking**. Data can reside in `flowScope`/persistence context as designed; the decisive business transaction should execute inside the service and re-verify data at commit time.
 
-Lưu ý cụ thể:
+Specific precautions:
 
-- Một entity được load ở bước `details` có thể đã cũ khi đến `review`; cần kiểm tra version và các bất biến nghiệp vụ.
-- `JpaTransactionManager` là class Spring, không tự đổi thành package Jakarta; nhưng đối tượng JPA mà nó tích hợp phải từ thế hệ tương thích.
-- Các exception hoặc annotation tự định nghĩa cho transaction cần kiểm tra package cung cấp. Không thay `javax.transaction.xa.*` thuộc Java SE bằng `jakarta.transaction.xa.*` một cách máy móc.
-- Nếu phục hồi flow sau session timeout/restart, không giả định entity đang attached hoặc persistence context cũ vẫn hợp lệ.
+- An entity loaded at `details` may be stale by the time the user reaches `review`; verify versions and business invariants.
+- `JpaTransactionManager` is a Spring class and does not change to a Jakarta package, yet the JPA objects it integrates with must come from the compatible generation.
+- Custom transaction exceptions or annotations must be checked for their providing package. Do not mechanically replace Java SE's `javax.transaction.xa.*` with `jakarta.transaction.xa.*`.
+- When resuming a flow after a session timeout/restart, do not assume entities remain attached or that an old persistence context is still valid.
 
-## 12. Khi ứng dụng dùng Spring Faces/JSF
+## 12. When the Application Uses Spring Faces / JSF
 
-Spring Web Flow có tích hợp **JSF** qua `spring-faces`; đây là nhánh cần xem riêng so với Web Flow dùng Thymeleaf hoặc JSP.
+Spring Web Flow supports **JSF** integration via `spring-faces`; this branch requires separate attention compared to Web Flow using Thymeleaf or JSP.
 
-| Tổ hợp | JSF tham chiếu | API Faces |
+| Combination | Reference JSF | Faces API |
 | --- | --- | --- |
 | Web Flow 2.5 / Spring 5 | JSF 2.2+ | `javax.faces.*` |
 | Web Flow 3.0 / Spring 6 | JSF 4.0+ | `jakarta.faces.*` |
 | Web Flow 4.0 / Spring 7 | JSF 4.1+ | `jakarta.faces.*` |
 
-Ví dụ JSF bootstrap của thế hệ Jakarta:
+Example Jakarta-generation JSF bootstrap:
 
 ~~~xml
 <servlet>
@@ -417,37 +417,37 @@ Ví dụ JSF bootstrap của thế hệ Jakarta:
 </servlet>
 ~~~
 
-Với JSF đời trước, tên class là `javax.faces.webapp.FacesServlet`. Khi nâng cấp, còn phải đánh giá **Facelets/tag library**, component library (ví dụ PrimeFaces), JSF implementation, Ajax requests, `FacesContext` lifecycle và `JsfFlowHandlerAdapter`. Khi trang dùng một thư viện component chỉ còn `javax.faces.*`, việc sửa import trong code nghiệp vụ không giải quyết dependency đó.
+In prior JSF generations, the class name was `javax.faces.webapp.FacesServlet`. When upgrading, also evaluate **Facelets/tag libraries**, component libraries (such as PrimeFaces), the JSF implementation, Ajax requests, `FacesContext` lifecycle, and `JsfFlowHandlerAdapter`. When pages rely on a component library available only for `javax.faces.*`, changing imports in business code will not resolve that dependency.
 
-Trong một ứng dụng **không dùng JSF**, không cần thêm `spring-faces` hoặc JSF implementation chỉ vì Web Flow có tính năng hỗ trợ. Mẫu Thymeleaf/Spring MVC sẽ đơn giản hơn ở trục này, nhưng vẫn phải xử lý Servlet, Validation và Security theo Jakarta.
+In an application that **does not use JSF**, there is no need to add `spring-faces` or a JSF implementation just because Web Flow supports it. A Thymeleaf/Spring MVC setup is simpler along this axis, though you must still handle Servlet, Validation, and Security under Jakarta.
 
-## 13. Quy trình nâng cấp có kiểm soát từ javax sang Jakarta
+## 13. Controlled Upgrade Workflow from javax to Jakarta
 
-Một kế hoạch khả thi có thể được triển khai qua các chặng:
+A practical plan can be rolled out in stages:
 
 ~~~mermaid
 flowchart TD
-    A["Ghi baseline hệ cũ: Java, Spring, SWF, server"] --> B["Kiểm kê javax.* dùng ở đâu"]
-    B --> C["Phân nhóm Java SE và EE/Jakarta"]
-    C --> D["Chọn Spring + SWF + Servlet container mới"]
-    D --> E["Nâng dependency/BOM và thay source có chọn lọc"]
-    E --> F["Sửa cấu hình web/JPA/JSF/validation"]
+    A["Record legacy baseline: Java, Spring, SWF, server"] --> B["Inventory where javax.* is used"]
+    B --> C["Separate Java SE from EE/Jakarta"]
+    C --> D["Select new Spring + SWF + Servlet container"]
+    D --> E["Upgrade dependencies/BOM and selectively update source"]
+    E --> F["Update web/JPA/JSF/validation config"]
     F --> G["Build + dependency tree"]
-    G --> H{"Classpath và runtime thống nhất?"}
-    H -->|"Không"| E
-    H -->|"Có"| I["Chạy MVC + Web Flow integration tests"]
-    I --> J["Kiểm thử bảo mật, scope, session, commit và recovery"]
+    G --> H{"Classpath and runtime aligned?"}
+    H -->|"No"| E
+    H -->|"Yes"| I["Run MVC + Web Flow integration tests"]
+    I --> J["Test security, scopes, sessions, commit, and recovery"]
 ~~~
 
-### Bước 1 — ghi baseline của hệ thống đang chạy
+### Step 1 — Record the Running System Baseline
 
-Ghi lại **JDK build**, **JDK production**, Spring Framework/Boot, SWF, Servlet container, Bean Validation provider, JPA provider, JSF nếu có, Spring Security và ứng dụng triển khai bằng embedded server hay WAR.
+Record **build JDK**, **production JDK**, Spring Framework/Boot, SWF, Servlet container, Bean Validation provider, JPA provider, JSF if present, Spring Security, and whether the app deploys via embedded server or WAR.
 
-Đồng thời tạo các kịch bản nghiệp vụ làm baseline: mở flow, next/back/cancel, lỗi validation, subflow, refresh, login/logout, session timeout và confirm thành công. Mục tiêu là phân biệt regression do migration với lỗi đã tồn tại.
+Also establish business scenarios as a baseline: opening the flow, next/back/cancel, validation errors, subflows, refresh, login/logout, session timeout, and successful confirmation. The goal is to separate migration regressions from pre-existing bugs.
 
-### Bước 2 — phân loại mọi import javax
+### Step 2 — Classify Every `javax` Import
 
-Tìm trong mã nguồn và file cấu hình:
+Search source code and configuration files:
 
 ~~~bash
 rg -n "javax\." src
@@ -455,27 +455,27 @@ rg -n "javax/" src
 rg -n "javax" pom.xml build.gradle
 ~~~
 
-Lệnh `rg` minh họa cách kiểm kê, chưa được chạy cho bài này. Nếu dự án dùng Gradle Kotlin DSL, thay `build.gradle` bằng `build.gradle.kts` hoặc tìm trong cấu hình tương ứng. Mỗi match phải được phân loại:
+The `rg` commands illustrate how to inventory, and were not executed for this lesson. If the project uses Gradle Kotlin DSL, replace `build.gradle` with `build.gradle.kts` or search the corresponding config files. Classify every match:
 
-- **Java SE giữ nguyên:** `javax.crypto`, `javax.sql`, `javax.net.ssl`, `javax.naming`, `javax.xml.parsers`...
-- **Java EE/Jakarta chuyển namespace:** `javax.servlet`, `javax.persistence`, `javax.validation`, `javax.faces`, `javax.el`, `javax.annotation.PostConstruct`...
-- **Không rõ nguồn:** xác định artifact và specification, tìm release notes của chính thư viện trước khi sửa.
+- **Java SE (keep unchanged):** `javax.crypto`, `javax.sql`, `javax.net.ssl`, `javax.naming`, `javax.xml.parsers`...
+- **Java EE/Jakarta (change namespace):** `javax.servlet`, `javax.persistence`, `javax.validation`, `javax.faces`, `javax.el`, `javax.annotation.PostConstruct`...
+- **Unclear origin:** identify the artifact and specification, and check the library's own release notes before modifying.
 
-Kiểm tra thêm XML descriptors, `META-INF/services`, reflective class names, string literals, các plugin annotation processing, generated source và thư viện thứ ba. Không thay tự động trong comment/tên biến, một số đường dẫn XML schema hoặc các package Java SE.
+Also check XML descriptors, `META-INF/services`, reflective class names, string literals, annotation processing plugins, generated sources, and third-party libraries. Do not blindly replace inside comments/variable names, certain XML schema URLs, or Java SE packages.
 
-### Bước 3 — nâng nền tảng đồng bộ
+### Step 3 — Upgrade the Platform Synchronously
 
-Ví dụ với ứng dụng Spring 5/SWF 2.5 đang dự kiến sang Spring 6:
+For example, for a Spring 5/SWF 2.5 application targeting Spring 6:
 
-1. Dùng JDK **17+**.
-2. Dùng **Spring Framework 6.x**; nếu có Boot, chọn dòng **Boot 3.x** tương ứng.
-3. Chọn **Spring Web Flow 3.0.x** với bản vá thích hợp.
-4. Dùng Servlet container/runtime **Jakarta**, ví dụ Tomcat 10.1 theo tổ hợp Spring 6.
-5. Nâng Bean Validation provider, JPA provider, Spring Security, JSF/component library, template engine và các tích hợp còn dùng namespace cũ.
+1. Use JDK **17+**.
+2. Use **Spring Framework 6.x**; if using Boot, pick the corresponding **Boot 3.x** line.
+3. Choose **Spring Web Flow 3.0.x** with an appropriate patch.
+4. Use a **Jakarta** Servlet container/runtime, such as Tomcat 10.1 for Spring 6 pairings.
+5. Upgrade the Bean Validation provider, JPA provider, Spring Security, JSF/component libraries, template engine, and integrations still using the old namespace.
 
-Nếu mục tiêu là Spring Framework **7**, đi theo **Web Flow 4.x + Servlet 6.1/Jakarta EE 11**, đồng thời kiểm chứng Boot 4/JDK và các dependency liên quan. Nên xem migration giữa 5→6 và 6→7 thành hai chặng kiểm thử khi hệ thống lớn.
+If the target is Spring Framework **7**, follow **Web Flow 4.x + Servlet 6.1/Jakarta EE 11**, while verifying Boot 4/JDK and related dependencies. Treat 5→6 and 6→7 migrations as two separate test waves for large systems.
 
-### Bước 4 — xác minh dependency tree
+### Step 4 — Verify the Dependency Tree
 
 Maven:
 
@@ -494,75 +494,75 @@ Gradle:
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency jakarta.validation-api
 ~~~
 
-Đây là **các lệnh người học có thể chạy trong dự án**, không phải kết quả đã được thực thi. Khi dùng WAR, Servlet API có thể thuộc `providedCompile`/`providedRuntime` hoặc do server cung cấp. Vì vậy phải kiểm tra **cả classpath build và lớp thư viện thực sự được tải trong server**.
+These are **commands learners can run in their project**, not executed outputs. When using a WAR, the Servlet API may be in `providedCompile`/`providedRuntime` or supplied by the server. Therefore, inspect **both the build classpath and the actual libraries loaded inside the server**.
 
-### Bước 5 — sửa cấu hình theo từng lớp
+### Step 5 — Update Configuration Layer by Layer
 
-| Lớp | Việc cần đối chiếu |
+| Layer | Items to verify |
 | --- | --- |
 | Servlet | `Filter`, `ServletContextListener`, request/response/session types, dispatcher registration |
-| Spring MVC | `DispatcherServlet`, handler mapping, conversion service, view resolver |
+| Spring MVC | `DispatcherServlet`, handler mappings, conversion service, view resolvers |
 | Spring Security | Filter chain, authentication, CSRF, session fixation/logout, method security |
 | Spring Web Flow | Registry/executor, `FlowHandlerMapping`/`FlowHandlerAdapter`, listeners, EL, scopes |
 | Binding/Validation | Allowed fields, Jakarta Validation provider, custom validators, message bundles |
-| JPA/DB | `jakarta.persistence`, ORM provider, entity mapping, transactions, migrations |
-| JSF (nếu dùng) | `jakarta.faces`, component library, Facelets, JSF config |
-| Deploy | Servlet container và namespace descriptor đúng thế hệ |
+| JPA/DB | `jakarta.persistence`, ORM provider, entity mappings, transactions, migrations |
+| JSF (if used) | `jakarta.faces`, component libraries, Facelets, JSF config |
+| Deploy | Servlet container and descriptor namespaces matching the generation |
 
-### Bước 6 — chạy lại hành trình từ HTTP tới database
+### Step 6 — Re-run the Journey from HTTP to Database
 
-Chỉ khi dependency resolution và application context ổn định, hãy chạy integration tests trên các flow. Test không dừng ở việc compile; phải gửi **HTTP request thực**, phát event thật, bind dữ liệu, validate, kiểm tra session và xác minh service/database không bỏ qua các quy tắc nghiệp vụ.
+Only once dependency resolution and the application context are stable should you run flow integration tests. Tests must not stop at compilation; send **real HTTP requests**, fire real events, bind data, validate, inspect sessions, and verify the service/database does not bypass business rules.
 
-## 14. Ma trận kiểm thử migration cho Web Flow
+## 14. Migration Test Matrix for Web Flow
 
-Một flow đặt chỗ giả định có ba màn hình `details → review → finished` và một subflow bổ sung thông tin người liên hệ.
+A hypothetical booking flow has three screens `details → review → finished` and a subflow adding contact details.
 
-| Test | Tác động | Kỳ vọng |
+| Test | Action | Expectation |
 | --- | --- | --- |
-| T01 | Khởi động ứng dụng trên servlet container mới | Tạo được `DispatcherServlet` và các bean Web Flow |
-| T02 | GET URL bắt đầu flow | Hiển thị đúng `details` |
-| T03 | POST `_eventId=next` với ngày hợp lệ | Bind `LocalDate`, chuyển sang `review` |
-| T04 | POST ngày không thể parse | Báo lỗi conversion, giữ màn hình nhập |
-| T05 | POST email rỗng | Jakarta Bean Validation thật sự chạy; không chuyển state |
-| T06 | POST field ngoài whitelist như `ownerId` | Không thay property đặc quyền |
-| T07 | Event không thuộc state hiện tại | Không chuyển tới state trái phép |
-| T08 | Quay lại từ review | Giữ bản nháp trong scope của execution |
-| T09 | Mở subflow, truyền input/output | Đúng kiểu, đúng scope và đúng kết quả |
-| T10 | Hai flow trong cùng session | Không trộn bản nháp giữa hai execution |
-| T11 | Session timeout trước confirm | Không commit; có đường khởi động lại |
-| T12 | Logout rồi đăng nhập tài khoản khác | Flow cũ không tiết lộ hoặc ghi dữ liệu khác quyền |
-| T13 | POST thiếu CSRF token | Spring Security chặn theo policy |
-| T14 | Confirm hợp lệ | Service kiểm tra quyền và commit chính xác |
-| T15 | Hai POST confirm đồng thời | Database/idempotency ngăn ghi trùng |
-| T16 | WAR deploy lên server Servlet thiếu mức yêu cầu | Nhận diện như lỗi cấu hình, không tuyên bố tương thích |
-| T17 | JSF form/Ajax nếu sử dụng | `jakarta.faces`/`spring-faces` hoạt động nhất quán |
-| T18 | Mở lại execution key cũ | Xử lý expired execution an toàn |
+| T01 | Start app on new servlet container | Creates `DispatcherServlet` and Web Flow beans |
+| T02 | GET flow start URL | Displays `details` properly |
+| T03 | POST `_eventId=next` with valid date | Binds `LocalDate`, transitions to `review` |
+| T04 | POST unparseable date | Reports conversion error, stays on input screen |
+| T05 | POST blank email | Jakarta Bean Validation actually runs; does not transition |
+| T06 | POST field outside whitelist like `ownerId` | Privileged property is not modified |
+| T07 | Event not valid in current state | Does not transition to unauthorized state |
+| T08 | Go back from review | Retains draft in execution scope |
+| T09 | Enter subflow, pass input/output | Correct types, scopes, and outcome |
+| T10 | Two flows in the same session | Drafts do not mix between executions |
+| T11 | Session timeout before confirm | Does not commit; clean restart path |
+| T12 | Logout then login as different account | Old flow cannot reveal or mutate cross-privilege data |
+| T13 | POST missing CSRF token | Spring Security blocks per policy |
+| T14 | Valid confirm | Service verifies permissions and commits accurately |
+| T15 | Two concurrent confirm POSTs | Database/idempotency prevents duplicate writes |
+| T16 | WAR deployed to server below Servlet requirement | Caught as config error, not declared compatible |
+| T17 | JSF forms/Ajax if used | `jakarta.faces`/`spring-faces` operate consistently |
+| T18 | Reopen stale execution key | Safely handles expired execution |
 
-**Tách các lớp test:** Unit test cho conversion/validator; flow state test cho event/transition; MVC integration test cho request, Spring Security và templates; database integration test cho transaction và idempotency. Một flow chạy được với mocked service **không chứng minh persistence đã tương thích**.
+**Separate test layers:** Unit tests for converters/validators; flow state tests for events/transitions; MVC integration tests for requests, Spring Security, and templates; database integration tests for transactions and idempotency. A flow passing with mocked services **does not prove persistence is compatible**.
 
-## 15. Tình huống lỗi và phương pháp chẩn đoán
+## 15. Failure Scenarios and Diagnostic Approach
 
-| Triệu chứng | Nguyên nhân có thể | Điểm kiểm tra đầu tiên |
+| Symptom | Possible cause | First place to check |
 | --- | --- | --- |
-| `javax.servlet.Filter` không được nhận | Custom filter hoặc JAR cũ | Source, artifact version và container |
-| `jakarta.servlet.http.HttpServletRequest` không tìm thấy | Runtime chỉ có Java EE/`javax` | Servlet container đang chạy thực tế |
-| `NoClassDefFoundError: javax/validation/...` | Validation implementation/integration cũ | Dependency tree và imports |
-| `@NotNull` không được kích hoạt trong form | Annotation/provider sai thế hệ hoặc chưa cấu hình | Bean Validation provider và view-state validation |
-| `ClassCastException` giữa javax/jakarta | Cố ép hai kiểu khác namespace | Chữ ký method và lớp thư viện gốc |
-| Flow URL trả 404 | FlowRegistry/FlowHandlerMapping không đăng ký hoặc mapping sai | Log startup, MVC mapping |
-| Form nhận dữ liệu nhưng `next` thất bại | Conversion, validation hoặc event không đúng | Binder/MessageContext, mã lỗi |
-| JSF không khởi động | Faces API/implementation/component lib sai | `spring-faces`, FacesServlet và JSF version |
-| `EntityManager` không được tạo | JPA API/provider/class mapping sai | JPA provider và Spring transaction config |
-| Test qua nhưng WAR deploy lỗi | Mismatch embedded/test container và production | Runtime container, `provided` dependencies |
-| Session bị mất sau upgrade | Cookie, reverse proxy, session store hoặc repository | HTTP cookie, timeout, node routing |
+| `javax.servlet.Filter` not recognized | Custom filter or legacy JAR | Source, artifact version, and container |
+| `jakarta.servlet.http.HttpServletRequest` not found | Runtime only has Java EE/`javax` | Actual running servlet container |
+| `NoClassDefFoundError: javax/validation/...` | Legacy validation implementation/integration | Dependency tree and imports |
+| `@NotNull` not triggered in form | Wrong generation annotation/provider or unconfigured | Bean Validation provider and view-state validation |
+| `ClassCastException` between javax/jakarta | Attempting to cast two different-namespace types | Method signatures and originating library classes |
+| Flow URL returns 404 | FlowRegistry/FlowHandlerMapping unregistered or mis-mapped | Startup logs, MVC mapping |
+| Form accepts data but `next` fails | Conversion, validation, or wrong event | Binder/MessageContext, error codes |
+| JSF fails to start | Wrong Faces API/implementation/component lib | `spring-faces`, FacesServlet, and JSF version |
+| `EntityManager` fails to create | Wrong JPA API/provider/class mapping | JPA provider and Spring transaction config |
+| Tests pass but WAR deploy fails | Embedded/test container mismatch with production | Runtime container, `provided` dependencies |
+| Session lost after upgrade | Cookies, reverse proxy, session store, or repository | HTTP cookies, timeout, node routing |
 
-**Phân biệt gốc lỗi:** thiếu class thường ở classpath/API, không tạo bean ở integration, sai binding ở converter/validator, chuyển nhánh sai ở flow, còn quyền hoặc commit trùng ở service/database. Không sửa thiếu dependency bằng cách nạp tùy tiện cả hai thế hệ javax và Jakarta vào chung runtime.
+**Isolate root causes:** missing classes point to classpath/API; failed bean creation points to integration; binding errors point to converters/validators; wrong branches point to flow config; authorization or duplicate commits point to service/database. Never fix missing dependencies by randomly loading both javax and Jakarta generations into the same runtime.
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practice Exercises with Answers
 
-### Bài A — import nào nên đổi?
+### Exercise A — Which Imports Should Change?
 
-Phân loại các import sau khi migrate từ Spring 5/Web Flow 2.5 sang Spring 6/Web Flow 3:
+Classify the following imports when migrating from Spring 5/Web Flow 2.5 to Spring 6/Web Flow 3:
 
 ~~~java
 import javax.servlet.http.HttpServletRequest;
@@ -574,11 +574,11 @@ import javax.sql.DataSource;
 import javax.xml.parsers.DocumentBuilderFactory;
 ~~~
 
-**Đáp án:** bốn dòng đầu thuộc Servlet, Bean Validation, JPA, JSF cần chuyển thành `jakarta.servlet...`, `jakarta.validation...`, `jakarta.persistence...` và `jakarta.faces...` nếu dự án thực sự dùng chúng; ba dòng sau thuộc Java SE nên giữ nguyên `javax.crypto`, `javax.sql` và `javax.xml.parsers`.
+**Answer:** the first four lines belong to Servlet, Bean Validation, JPA, and JSF and must change to `jakarta.servlet...`, `jakarta.validation...`, `jakarta.persistence...`, and `jakarta.faces...` if the project actually uses them; the last three lines belong to Java SE and must keep `javax.crypto`, `javax.sql`, and `javax.xml.parsers`.
 
-### Bài B — tìm xung đột trong dependency
+### Exercise B — Find Conflicts in Dependencies
 
-Giả sử dependency tree cho thấy:
+Suppose the dependency tree shows:
 
 ~~~text
 Java: 17
@@ -588,49 +588,49 @@ Servlet API: jakarta.servlet 6.x
 Validation: javax.validation 2.x
 ~~~
 
-**Câu hỏi:** Đâu là các điểm chặn?
+**Question:** What are the blockers?
 
-**Đáp án:** Web Flow 2.5 thuộc nền Spring 5/`javax` trong khi Spring 6 và Servlet đã ở Jakarta; Bean Validation cũng còn ở namespace cũ. Phải nâng SWF sang nhánh 3.x phù hợp, nâng validation/provider và các integration khác, kiểm tra lại classpath rồi chạy test. Java 17 đơn thuần không xử lý những xung đột đó.
+**Answer:** Web Flow 2.5 belongs to the Spring 5/`javax` stack while Spring 6 and Servlet are already on Jakarta; Bean Validation is also still on the old namespace. You must upgrade SWF to an appropriate 3.x release, upgrade validation/provider and other integrations, re-verify the classpath, and then run tests. Java 17 alone does not resolve these conflicts.
 
-### Bài C — đọc nhận định đúng/sai
+### Exercise C — Evaluate True/False Statements
 
-1. “Đã nâng lên Java 17 thì có thể đổi toàn bộ import `javax` thành `jakarta`.” — **Sai**: Java SE vẫn có những package `javax`; đồng thời cần nâng cả framework và container.
-2. “Jakarta EE 8 đã đổi tất cả class thành `jakarta.*`.” — **Sai**: đổi namespace bắt đầu từ Jakarta EE 9.
-3. “Spring Web Flow `flowScope` đổi tên sau khi lên Jakarta.” — **Sai**: đây là khái niệm scope riêng của Web Flow.
-4. “Ứng dụng compile thành công thì mọi validator đã chạy đúng.” — **Sai**: phải test binding/validation bằng request thật và đúng provider.
-5. “Tomcat 11 đáp ứng Servlet 6.1 cho baseline Spring 7/SWF 4.” — **Đúng về mức Servlet**, nhưng vẫn phải kiểm tra các dependency và cấu hình ứng dụng.
+1. "Once upgraded to Java 17, all `javax` imports can be replaced with `jakarta`." — **False**: Java SE still has `javax` packages; you also must upgrade the framework and container.
+2. "Jakarta EE 8 already renamed all classes to `jakarta.*`." — **False**: the namespace rename began in Jakarta EE 9.
+3. "Spring Web Flow `flowScope` changes its name after moving to Jakarta." — **False**: it is a scope concept owned by Web Flow itself.
+4. "If the app compiles cleanly, all validators are working." — **False**: you must test binding/validation with real requests and the proper provider.
+5. "Tomcat 11 satisfies Servlet 6.1 for the Spring 7/SWF 4 baseline." — **True at the Servlet level**, though you still need to check dependencies and application configuration.
 
-### Bài D — thiết kế kiểm thử phục hồi
+### Exercise D — Design a Recovery Test
 
-Trong một flow `details → review → confirm`, người dùng logout khi đang ở `review` rồi đăng nhập bằng tài khoản khác. Hãy viết test kiểm tra request tiếp tục bằng execution URL cũ không xem được bản nháp hoặc commit theo quyền cũ. Nêu rõ trách nhiệm của Spring Security, Web Flow execution repository, service authorization và database. Lưu ý session/cookie và expiration không tự bảo đảm quyền sở hữu nếu service không kiểm tra.
+In a `details → review → confirm` flow, a user logs out while on `review` and logs back in with another account. Write a test verifying that continuing with the old execution URL cannot view the draft or commit under the old privileges. Specify the responsibilities of Spring Security, the Web Flow execution repository, service authorization, and the database. Note that session/cookies and expiration alone do not guarantee ownership if the service does not check permissions.
 
-## 17. Checklist trước khi chốt migration
+## 17. Pre-Signoff Migration Checklist
 
-- [ ] Biết rõ dự án dùng Java EE 8, Jakarta EE 8, Jakarta EE 9/10 hay 11.
-- [ ] Không nhầm Jakarta EE 8 với việc đổi namespace `jakarta.*`.
-- [ ] Đã tách `javax.*` thuộc Java SE khỏi nhóm API doanh nghiệp cần đổi.
-- [ ] JDK build/runtime, Spring Framework, SWF và Servlet container tương thích.
-- [ ] Spring MVC, filter chain và Web Flow integration cùng namespace Servlet.
-- [ ] Không còn JAR cũ dùng `javax.servlet`/`javax.validation` trên đường code Jakarta.
-- [ ] Spring Boot BOM hoặc dependency management đã được kiểm tra ở runtime classpath.
-- [ ] Web Flow XML giữ đúng schema Spring; các class reference đã được rà soát.
-- [ ] `web.xml`, `persistence.xml`, Faces config và ServiceLoader files (nếu có) đã được kiểm tra.
-- [ ] Bean Validation provider, JPA implementation, JSF và Security cùng thế hệ.
-- [ ] Binding whitelist, validation, CSRF và object authorization còn hoạt động.
-- [ ] `flowScope`/`conversationScope` và HTTP session không mất dữ liệu hoặc rò dữ liệu khi back/timeout.
-- [ ] Flow integration test chạy các event, transition, subflow và lỗi phục hồi.
-- [ ] Service/database test bảo đảm đúng nghiệp vụ trước và sau nâng cấp.
-- [ ] Đã xem bản vá và security advisories của các dependency hiện hành.
+- [ ] Clearly identified whether the project uses Java EE 8, Jakarta EE 8, Jakarta EE 9/10, or 11.
+- [ ] Did not confuse Jakarta EE 8 with the `jakarta.*` namespace switch.
+- [ ] Separated Java SE `javax.*` packages from enterprise APIs that require migration.
+- [ ] Build/runtime JDK, Spring Framework, SWF, and Servlet container are compatible.
+- [ ] Spring MVC, filter chain, and Web Flow integration use the same Servlet namespace.
+- [ ] No legacy JARs referencing `javax.servlet`/`javax.validation` remain on the Jakarta code path.
+- [ ] Spring Boot BOM or dependency management checked on the runtime classpath.
+- [ ] Web Flow XML retains Spring schemas; referenced classes reviewed.
+- [ ] `web.xml`, `persistence.xml`, Faces configs, and ServiceLoader files (if any) inspected.
+- [ ] Bean Validation provider, JPA implementation, JSF, and Security belong to the same generation.
+- [ ] Binding whitelist, validation, CSRF, and object-level authorization still work.
+- [ ] `flowScope`/`conversationScope` and HTTP session neither lose nor leak data on back/timeout.
+- [ ] Flow integration tests cover events, transitions, subflows, and recovery errors.
+- [ ] Service/database tests guarantee correct business behavior before and after upgrading.
+- [ ] Checked patches and security advisories for current dependencies.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-1. [Eclipse Foundation — Javax to Jakarta Namespace Ecosystem Progress](https://jakarta.ee/blogs/javax-jakartaee-namespace-ecosystem-progress/) — lịch sử Jakarta EE 8/9 và thay đổi package.
-2. [Spring Framework — Spring Framework Versions](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-Versions) — ma trận JDK và Java EE/Jakarta EE.
-3. [Spring Framework — Spring 6.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.0-Release-Notes) — baseline Java 17/Jakarta EE 9+ và các API cần đổi.
-4. [Spring Framework — Upgrading to Spring 6.x](https://github.com/spring-projects/spring-framework/wiki/Upgrading-to-Spring-Framework-6.x) — migration Servlet, validation và JPA.
-5. [Spring Web Flow 2.5.1 Reference](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — Web Flow trong hệ Spring 5.
-6. [Spring Web Flow 3.0.2 Reference](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — Web Flow trên Java 17/Spring 6 và Jakarta.
-7. [Spring Web Flow 4.0.2 Reference](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/) — Spring 7, Servlet 6.1, tích hợp JSF 4.1.
-8. [Spring Framework 7.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes) — Servlet 6.1 và Jakarta EE 11 baseline.
+1. [Eclipse Foundation — Javax to Jakarta Namespace Ecosystem Progress](https://jakarta.ee/blogs/javax-jakartaee-namespace-ecosystem-progress/) — history of Jakarta EE 8/9 and package changes.
+2. [Spring Framework — Spring Framework Versions](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-Versions) — JDK and Java EE/Jakarta EE matrix.
+3. [Spring Framework — Spring 6.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-6.0-Release-Notes) — Java 17/Jakarta EE 9+ baseline and APIs requiring updates.
+4. [Spring Framework — Upgrading to Spring 6.x](https://github.com/spring-projects/spring-framework/wiki/Upgrading-to-Spring-Framework-6.x) — Servlet, validation, and JPA migration.
+5. [Spring Web Flow 2.5.1 Reference](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — Web Flow on the Spring 5 stack.
+6. [Spring Web Flow 3.0.2 Reference](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/) — Web Flow on Java 17/Spring 6 and Jakarta.
+7. [Spring Web Flow 4.0.2 Reference](https://docs.spring.io/spring-webflow/docs/4.0.2/reference/) — Spring 7, Servlet 6.1, JSF 4.1 integration.
+8. [Spring Framework 7.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes) — Servlet 6.1 and Jakarta EE 11 baseline.
 
-**Điểm cần nhớ:** **Jakarta EE 8 vẫn dùng `javax.*`**, còn **Jakarta EE 9 mới chuyển API doanh nghiệp sang `jakarta.*`**; các `javax.*` thuộc Java SE vẫn giữ nguyên. Với Spring Web Flow, hãy chọn cùng thế hệ **Spring 5 + SWF 2.5 + javax**, **Spring 6 + SWF 3 + Jakarta** hoặc **Spring 7 + SWF 4 + Servlet 6.1**. Khi nâng cấp, cần chuyển nhất quán Servlet/validation/persistence/JSF và kiểm thử lại toàn bộ hành trình, vì việc compile thành công chưa chứng minh các flow, session và hành động nghiệp vụ đã tương thích.
+**Key takeaway:** **Jakarta EE 8 still uses `javax.*`**, whereas **Jakarta EE 9 is where enterprise APIs moved to `jakarta.*`**; Java SE `javax.*` packages stay unchanged. With Spring Web Flow, pick a consistent generation: **Spring 5 + SWF 2.5 + javax**, **Spring 6 + SWF 3 + Jakarta**, or **Spring 7 + SWF 4 + Servlet 6.1**. When upgrading, migrate Servlet/validation/persistence/JSF consistently and re-test the entire journey, because clean compilation does not prove flows, sessions, and business actions are compatible.

@@ -1,12 +1,12 @@
-# Lựa chọn điểm chuyển đổi tại load balancer, proxy hoặc cơ chế định tuyến
+# Choosing the Switchover Point at a Load Balancer, Proxy, or Routing Mechanism
 
-Trong Blue-Green, hai môi trường được chuẩn bị song song: **Blue** đang phục vụ phiên bản hiện tại và **Green** chứa phiên bản mới. Khi Green đã vượt qua kiểm tra, đội vận hành chuyển đường đi của request từ Blue sang Green tại một điểm điều khiển lưu lượng. Điểm chuyển đổi có thể nằm ở load balancer, reverse proxy, Kubernetes Service, Ingress/Gateway, service mesh hoặc DNS. Vị trí được chọn quyết định tốc độ hội tụ, phạm vi ảnh hưởng, cách drain kết nối và khả năng quay lại Blue.
+In Blue-Green, two environments are prepared in parallel: **Blue** serves the current version and **Green** holds the new version. Once Green passes verification, operations switches the request path from Blue to Green at a traffic control point. The switchover point can live at a load balancer, reverse proxy, Kubernetes Service, Ingress/Gateway, service mesh, or DNS. The chosen location determines convergence speed, blast radius, connection draining behavior, and the ability to fall back to Blue.
 
-Bài học này thuộc chương **Triển khai Blue-Green** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Nội dung giúp người học lựa chọn điểm cutover dựa trên kiến trúc và yêu cầu vận hành, cấu hình tuyến tới từng môi trường, xác minh lưu lượng sau khi chuyển, xử lý kết nối còn mở và thực hành rollback trên Kubernetes hoặc cloud.
+This lesson belongs to the **Blue-Green Deployment** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. It helps learners select a cutover point based on architecture and operational requirements, configure routes to each environment, verify traffic after switching, handle open connections, and practice rollback on Kubernetes or cloud platforms.
 
-## 1. Điểm chuyển đổi nằm ở đâu trong đường đi của request?
+## 1. Where Does the Switchover Point Sit in the Request Path?
 
-Một request thường đi qua nhiều lớp trước khi tới Pod. Điểm chuyển đổi là lớp mà tại đó đội vận hành thay đổi backend đích từ Blue sang Green.
+A request typically traverses several layers before reaching a Pod. The switchover point is the layer where operations changes the target backend from Blue to Green.
 
 ```text
 Client / Mobile / Browser
@@ -27,54 +27,54 @@ Kubernetes Service / Backend Pool
           |                   |
           v                   v
       BLUE (v1)            GREEN (v2)
-      đang phục vụ         đã chuẩn bị và kiểm thử
+      serving              prepared and tested
 ```
 
-Không phải kiến trúc nào cũng có đầy đủ các lớp trên. Một ứng dụng chạy trong Kubernetes có thể đi từ cloud load balancer tới Ingress rồi Service. Một ứng dụng VM có thể đi từ load balancer tới reverse proxy trên các máy chủ. Hệ thống serverless có thể chuyển alias hoặc revision tại nền tảng. Hãy xác định chính xác lớp nào đang quyết định backend trước khi lập kế hoạch.
+Not every architecture includes all of the layers above. A Kubernetes application may go from a cloud load balancer to an Ingress and then a Service. A VM-based application may go from a load balancer to reverse proxies on servers. A serverless system may switch an alias or revision at the platform layer. Identify the exact layer deciding the backend before planning.
 
-Ví dụ, nếu DNS trỏ tới một load balancer cố định và load balancer chọn target group, việc đổi DNS không cần thiết; chỉ cần chuyển target group. Nếu Ingress controller gửi request tới Kubernetes Service, có thể giữ Ingress ổn định và đổi selector của Service hoặc backend trong route. Thay đổi ở lớp thấp hơn thường giúp giữ nguyên địa chỉ truy cập công khai và tránh phải chờ cache DNS.
+For example, if DNS points to a fixed load balancer and the load balancer selects a target group, changing DNS is unnecessary; just switch the target group. If an Ingress controller sends requests to a Kubernetes Service, you can keep the Ingress stable and change the Service selector or the backend in the route. Changing at a lower layer often preserves public access addresses and avoids waiting for DNS caches.
 
-## 2. Tiêu chí lựa chọn điểm cutover
+## 2. Criteria for Choosing a Cutover Point
 
-Không có một điểm chuyển đổi tối ưu cho mọi hệ thống. Cần so sánh theo các tiêu chí sau:
+No single switchover point is optimal for all systems. Compare options against the following criteria:
 
-| Tiêu chí | Câu hỏi cần trả lời | Ý nghĩa khi lựa chọn |
+| Criterion | Question to answer | Significance when choosing |
 | --- | --- | --- |
-| Tốc độ chuyển | Cấu hình thay đổi mất bao lâu để có hiệu lực trên mọi node/zone? | Quyết định độ dài khoảng chuyển tiếp và khả năng rollback nhanh |
-| Phạm vi điều khiển | Có thể chuyển đúng một host, path, tenant hay toàn bộ dịch vụ? | Giảm phạm vi ảnh hưởng và tránh chuyển nhầm ứng dụng khác |
-| Tính nhất quán | Các thành phần data plane có cùng nhận cấu hình mới không? | Tránh một phần request vào Blue, phần khác vào Green ngoài dự kiến |
-| Health check | Có thể kiểm tra Green trước khi nhận traffic thật không? | Ngăn route tới backend chưa sẵn sàng |
-| Kết nối đang mở | Có thể drain request, WebSocket và gRPC stream không? | Hạn chế lỗi khi đổi tuyến và dừng môi trường cũ |
-| Session và trạng thái | Session, cookie, cache và token có dùng chung được không? | Tránh người dùng mất phiên hoặc bị đưa tới backend không có trạng thái |
-| Khả năng rollback | Có thể chuyển lại Blue nhanh và xác minh được không? | Rút ngắn thời gian khôi phục khi Green có lỗi |
-| Phụ thuộc nền tảng | Cần controller, plugin, quyền hay dịch vụ nào? | Tránh chọn cơ chế không được cluster/cloud hỗ trợ |
-| Chi phí và tài nguyên | Có phải giữ hai môi trường và thêm tầng định tuyến không? | Tính được chi phí trong thời gian Blue-Green cùng tồn tại |
+| Switching speed | How long does a config change take to take effect across all nodes/zones? | Determines transition duration and fast rollback capability |
+| Control scope | Can you switch a single host, path, tenant, or the entire service? | Reduces blast radius and prevents switching other apps by mistake |
+| Consistency | Do all data-plane components receive the new configuration together? | Prevents part of traffic unexpectedly hitting Blue and part hitting Green |
+| Health checks | Can Green be checked before receiving real traffic? | Prevents routing to unready backends |
+| Open connections | Can requests, WebSockets, and gRPC streams be drained? | Reduces errors when switching routes and stopping the old environment |
+| Sessions and state | Can sessions, cookies, caches, and tokens be shared? | Prevents users losing sessions or hitting stateless/stale backends |
+| Rollback capability | Can traffic switch back to Blue quickly and be verified? | Shortens recovery time when Green fails |
+| Platform dependencies | Which controllers, plugins, permissions, or services are needed? | Avoids choosing a mechanism unsupported by the cluster/cloud |
+| Cost and resources | Must two environments and extra routing layers be maintained? | Estimates cost while Blue and Green coexist |
 
-Trước khi chọn, hãy vẽ request path thực tế và đánh dấu nơi có quyền thay backend. Nếu một dịch vụ có nhiều đường vào (public API, internal API, worker callback, websocket), phải liệt kê từng đường. Chuyển tuyến cho HTTP không có nghĩa các job nền hoặc kết nối dài đã được chuyển theo.
+Before choosing, draw the actual request path and mark where you have authority to change the backend. If a service has multiple entry points (public API, internal API, worker callbacks, WebSockets), list every path. Switching HTTP routing does not mean background jobs or long-lived connections have switched with it.
 
-## 3. So sánh các điểm chuyển đổi phổ biến
+## 3. Comparing Common Switchover Points
 
-| Điểm chuyển | Cách đổi Blue sang Green | Ưu điểm | Hạn chế và rủi ro |
+| Switchover point | How Blue switches to Green | Advantages | Limitations and risks |
 | --- | --- | --- | --- |
-| **Cloud load balancer** | Đổi backend pool/target group hoặc listener rule | Giữ endpoint công khai; health check và phân vùng backend thường tích hợp sẵn | Thời gian áp dụng phụ thuộc nhà cung cấp; cần hiểu connection draining, stickiness và cấu hình nhiều zone |
-| **Reverse proxy** | Đổi upstream từ Blue sang Green rồi reload cấu hình | Kiểm soát chi tiết theo host/path/header; có thể giữ proxy và địa chỉ client ổn định | Phải phân phối cấu hình tới mọi proxy; reload không kết thúc ngay các kết nối của worker cũ |
-| **Kubernetes Service selector** | Đổi label selector của Service từ Pod Blue sang Pod Green | Đơn giản, dùng API Kubernetes cơ bản; giữ nguyên Service DNS và ClusterIP | EndpointSlice và dataplane hội tụ bất đồng bộ; không phải thao tác chuyển request toàn cục tức thời |
-| **Ingress / Gateway route** | Đổi backend Service trong route hoặc listener rule | Điều khiển theo host/path/header; có thể tích hợp health policy và traffic policy | Phụ thuộc controller/Gateway implementation; cấu hình route cần được kiểm tra và quan sát |
-| **Service mesh** | Đổi destination/subset hoặc routing rule | Có thể định tuyến theo service, header, identity và chính sách kết nối | Cần mesh/control plane vận hành tốt; cấu hình sai có thể ảnh hưởng nhiều service |
-| **DNS** | Đổi record sang địa chỉ của Green hoặc LB mới | Dễ hiểu, hữu ích khi chuyển giữa endpoint độc lập hoặc môi trường/vùng | Cache resolver/client, TTL và kết nối đang mở làm chuyển đổi/rollback khó dự đoán |
+| **Cloud load balancer** | Change backend pool/target group or listener rule | Preserves public endpoint; built-in health checks and backend zoning | Apply time depends on provider; must understand connection draining, stickiness, and multi-zone config |
+| **Reverse proxy** | Change upstream from Blue to Green and reload config | Granular control by host/path/header; keeps proxy and client addresses stable | Must distribute config to all proxies; reload does not immediately terminate old worker connections |
+| **Kubernetes Service selector** | Change Service label selector from Blue Pods to Green Pods | Simple, uses core Kubernetes APIs; preserves Service DNS and ClusterIP | EndpointSlice and dataplane converge asynchronously; not an instant global request switch |
+| **Ingress / Gateway route** | Change backend Service in route or listener rule | Controls by host/path/header; can integrate health and traffic policies | Depends on controller/Gateway implementation; route config must be verified and observed |
+| **Service mesh** | Change destination/subset or routing rule | Routes by service, header, identity, and connection policies | Requires healthy mesh/control plane; misconfiguration can affect many services |
+| **DNS** | Update record to point to Green or a new LB | Simple concept, useful for switching between independent endpoints or environments/regions | Resolver/client caching, TTLs, and open connections make cutover/rollback unpredictable |
 
-**Nguyên tắc thực tế:** nếu đã có load balancer, gateway hoặc proxy ổn định ở phía trước, ưu tiên chuyển backend tại lớp đó khi nó cung cấp health check, quan sát và rollback phù hợp. DNS thường là lựa chọn ít chính xác hơn cho cutover cần thời gian phục hồi ngắn vì không thể ép mọi resolver và client cập nhật cùng lúc.
+**Practical rule:** if a stable load balancer, gateway, or proxy already sits in front, prefer switching backends at that layer when it provides adequate health checks, observability, and rollback. DNS is usually less precise for cutovers requiring short recovery times because you cannot force all resolvers and clients to update simultaneously.
 
-### Phân biệt Blue-Green với Canary
+### Distinguishing Blue-Green from Canary
 
-Blue-Green thường chuyển phần lớn hoặc toàn bộ lưu lượng từ Blue sang Green sau khi Green được kiểm tra. Một số load balancer và service mesh cho phép đặt trọng số tạm thời, nhưng khi chia traffic theo tỷ lệ để đánh giá bản mới qua nhiều giai đoạn, quy trình đó đã sử dụng kỹ thuật progressive delivery/Canary. Cần ghi rõ mục tiêu: đổi môi trường hoàn chỉnh hay thử nghiệm phiên bản mới trên một phần lưu lượng.
+Blue-Green typically shifts most or all traffic from Blue to Green after Green is verified. Some load balancers and service meshes allow temporary weights, but splitting traffic proportionally to evaluate a new version over multiple stages uses progressive delivery / Canary techniques. Explicitly document the goal: switching the complete environment or testing a new version on a slice of traffic.
 
-## 4. Chuyển backend tại cloud load balancer
+## 4. Switching Backends at a Cloud Load Balancer
 
-Load balancer thường là lựa chọn thuận tiện khi cả Blue và Green được đăng ký thành hai backend pool hoặc target group riêng. Listener giữ nguyên hostname/port công khai; nhóm vận hành đổi rule để listener gửi request tới Green.
+A load balancer is often convenient when Blue and Green are registered as two separate backend pools or target groups. The listener retains the public hostname/port; operations changes the rule so the listener sends requests to Green.
 
 ```text
-Trước cutover                         Sau cutover
+Before cutover                        After cutover
 
 Client                                Client
   |                                     |
@@ -90,37 +90,37 @@ App v1                                App v2
 Target Group GREEN                    Target Group BLUE
   |                                     |
   v                                     v
-App v2 (test / standby)               App v1 (giữ để rollback)
+App v2 (test / standby)               App v1 (kept for rollback)
 ```
 
-Quy trình tổng quát:
+General workflow:
 
-1. Tạo backend pool riêng cho Blue và Green; gắn đúng instance/Pod/IP hoặc endpoint.
-2. Cấu hình health check cho Green bằng endpoint phản ánh khả năng phục vụ thật, ví dụ `/readyz`.
-3. Chờ Green được đánh dấu healthy trên các zone/node liên quan; chạy synthetic test qua đường nội bộ.
-4. Kiểm tra listener rule, host/path, TLS certificate, security group/firewall và session affinity.
-5. Thay listener rule hoặc backend attachment sang Green theo quy trình của nhà cung cấp.
-6. Quan sát request mới, mã lỗi, latency, số kết nối và trạng thái từng target.
-7. Giữ Blue trong thời gian quan sát và chỉ gỡ khi hết cửa sổ rollback.
+1. Create separate backend pools for Blue and Green; attach the right instances/Pods/IPs or endpoints.
+2. Configure Green health checks using an endpoint reflecting true serving readiness, such as `/readyz`.
+3. Wait for Green to be marked healthy across relevant zones/nodes; run synthetic tests via an internal path.
+4. Check listener rules, host/path matching, TLS certificates, security groups/firewalls, and session affinity.
+5. Change the listener rule or backend attachment to Green following the provider's procedure.
+6. Observe new requests, status codes, latency, connection counts, and individual target states.
+7. Retain Blue during the observation window and remove it only after the rollback window closes.
 
-Tên gọi cụ thể như backend pool, target group, backend service, listener rule hoặc URL map thay đổi theo cloud provider. Không dùng lệnh của một nhà cung cấp trên nền tảng khác. Cần xác minh hành vi cập nhật cấu hình, thời gian phân phối tới các điểm hiện diện và cách provider xử lý kết nối hiện tại.
+Specific terms such as backend pool, target group, backend service, listener rule, or URL map vary by cloud provider. Do not run one provider's commands on another platform. Verify config update behavior, propagation time across points of presence, and how the provider handles active connections.
 
-### Health check và draining
+### Health Checks and Draining
 
-Health check của load balancer thường kiểm tra một endpoint theo chu kỳ. Một backend được đánh dấu healthy không nhất thiết chứng minh mọi luồng nghiệp vụ hoạt động. Nên có cả:
+Load balancer health checks usually probe an endpoint periodically. A backend marked healthy does not necessarily prove all business flows work. Include:
 
-- **Readiness/health check:** xác nhận process đã nạp cấu hình và có thể nhận traffic.
-- **Smoke test:** gọi API qua đường tương tự người dùng, kiểm tra mã phản hồi và kết quả nghiệp vụ.
-- **Dependency check:** xác nhận database, cache hoặc dịch vụ thiết yếu hoạt động theo mức cần thiết.
-- **Metric theo phiên bản:** phân biệt request tới Blue và Green để phát hiện lỗi riêng ở Green.
+- **Readiness/health checks:** confirm the process loaded configuration and can accept traffic.
+- **Smoke tests:** call APIs over a user-like path, checking status codes and business results.
+- **Dependency checks:** confirm databases, caches, or essential services operate as needed.
+- **Per-version metrics:** separate requests to Blue and Green to spot errors isolated to Green.
 
-Khi bỏ Blue khỏi backend pool, bật hoặc kiểm tra chính sách connection draining/deregistration delay. Cơ chế này thường ngừng gửi kết nối mới tới target cũ và cho kết nối đang hoạt động một khoảng thời gian hoàn tất. Nó không thể giữ một kết nối vô thời hạn; request vượt timeout có thể bị đóng. Thời gian drain cần phù hợp với timeout ứng dụng, proxy, client và thời lượng tác vụ.
+When removing Blue from the backend pool, enable or verify connection draining / deregistration delay policies. This mechanism generally stops sending new connections to the old target and gives active connections a window to finish. It cannot hold a connection indefinitely; requests exceeding the timeout may be closed. Drain duration must match application, proxy, client timeouts, and task lengths.
 
-## 5. Chuyển upstream tại reverse proxy
+## 5. Switching Upstreams at a Reverse Proxy
 
-Reverse proxy như NGINX, HAProxy hoặc Envoy có thể định tuyến tới upstream Blue hoặc Green. Cách này phù hợp khi đội vận hành quản lý proxy và cần điều khiển theo host, path hoặc header.
+Reverse proxies such as NGINX, HAProxy, or Envoy can route to Blue or Green upstreams. This fits setups where operations manages the proxy and needs control by host, path, or header.
 
-Ví dụ NGINX rút gọn:
+Abbreviated NGINX example:
 
 ```nginx
 upstream checkout_backend {
@@ -140,31 +140,31 @@ server {
 }
 ```
 
-Đây là cấu hình minh họa, cần ghép vào cấu hình TLS, timeout và logging của hệ thống thật. Quy trình chuyển đổi:
+This is an illustrative snippet that must be integrated into your real system's TLS, timeout, and logging configuration. Switchover steps:
 
-1. Chuẩn bị upstream Green và kiểm tra DNS/service discovery từ chính proxy.
-2. Xác nhận proxy có thể kết nối Green và nhận phản hồi đúng.
-3. Cập nhật upstream hoặc biến cấu hình tham chiếu từ Blue sang Green.
-4. Kiểm tra cú pháp bằng `nginx -t` trước khi reload.
-5. Reload graceful theo quy trình của proxy và theo dõi log/error/connection.
-6. Xác minh mọi proxy instance đã nhận cấu hình mới; nếu có nhiều node, không được chỉ reload một node.
+1. Prepare the Green upstream and verify DNS/service discovery from the proxy itself.
+2. Confirm the proxy can connect to Green and receive proper responses.
+3. Update the upstream or config variable reference from Blue to Green.
+4. Validate syntax with `nginx -t` before reloading.
+5. Perform a graceful reload per proxy procedure and watch logs/errors/connections.
+6. Verify every proxy instance has picked up the new config; with multiple nodes, never reload just one node.
 
-Ví dụ các lệnh kiểm tra/reload cho NGINX:
+Example NGINX validation/reload commands:
 
 ```bash
 nginx -t
 nginx -s reload
 ```
 
-Reload graceful thường cho worker mới nhận cấu hình và worker cũ hoàn tất kết nối đang phục vụ theo cơ chế của NGINX. Vì vậy, sau reload có thể vẫn còn request chạy qua upstream Blue trong một khoảng thời gian. Cần theo dõi kết nối cũ và không tắt Blue ngay sau khi lệnh reload trả về.
+A graceful reload typically lets new workers load the new config while old workers finish active connections per NGINX mechanics. Consequently, requests may still hit the Blue upstream for a period after reload. Monitor old connections and do not shut down Blue immediately after the reload command returns.
 
-Với HAProxy hoặc Envoy, cách cập nhật có thể là reload, runtime API hoặc xDS/control plane. Hãy dùng cơ chế được triển khai hỗ trợ, xác minh cấu hình đã được áp dụng trên mọi proxy và chuẩn bị cách quay về cấu hình trước.
+With HAProxy or Envoy, updates may use reloads, runtime APIs, or an xDS/control plane. Use your deployment's supported mechanism, confirm the config has applied across all proxies, and prepare how to revert to the previous config.
 
-## 6. Chuyển backend bằng Kubernetes Service selector
+## 6. Switching Backends via Kubernetes Service Selector
 
-Trong Kubernetes, có thể duy trì một Service ổn định và hai Deployment độc lập. Pod Blue và Green có label phân biệt `slot: blue` và `slot: green`; Service selector quyết định nhóm Pod nào nhận request.
+In Kubernetes, you can maintain one stable Service and two independent Deployments. Blue and Green Pods carry distinct labels `slot: blue` and `slot: green`; the Service selector decides which Pod group receives requests.
 
-Ví dụ hai Pod template:
+Example Pod templates:
 
 ```yaml
 apiVersion: apps/v1
@@ -216,7 +216,7 @@ spec:
             - containerPort: 8080
 ```
 
-Service chính ban đầu chọn Blue:
+Primary Service initially selecting Blue:
 
 ```yaml
 apiVersion: v1
@@ -234,13 +234,13 @@ spec:
       targetPort: 8080
 ```
 
-Sau khi Green đã sẵn sàng và vượt qua kiểm thử, đổi selector:
+Once Green is ready and passes tests, update the selector:
 
 ```bash
 kubectl patch service checkout-api -n checkout --type=merge -p '{"spec":{"selector":{"app":"checkout-api","slot":"green"}}}'
 ```
 
-Kiểm tra selector và endpoint:
+Inspect the selector and endpoints:
 
 ```bash
 kubectl get service checkout-api -n checkout -o yaml
@@ -248,21 +248,21 @@ kubectl get endpointslice -n checkout -l kubernetes.io/service-name=checkout-api
 kubectl get pods -n checkout -l app=checkout-api -L slot
 ```
 
-Nếu cần rollback về Blue, cập nhật selector về `slot: blue`:
+If rolling back to Blue is necessary, update the selector back to `slot: blue`:
 
 ```bash
 kubectl patch service checkout-api -n checkout --type=merge -p '{"spec":{"selector":{"app":"checkout-api","slot":"blue"}}}'
 ```
 
-**Giới hạn quan trọng:** thay selector là thay đổi object trong Kubernetes API; EndpointSlice controller, kube-proxy hoặc dataplane eBPF/CNI và các node cần thời gian hội tụ. Không nên coi lệnh patch thành công là bằng chứng mọi request lập tức đi tới Green. Kết nối hiện tại có thể tiếp tục tới Pod Blue; DNS của Service vẫn giữ nguyên nhưng đường chuyển tiếp trên từng node có thể cập nhật lệch thời điểm. Theo dõi EndpointSlice, dataplane và request thực từ nhiều vị trí trong cluster.
+**Important limitation:** changing a selector modifies an object in the Kubernetes API; the EndpointSlice controller, kube-proxy or eBPF/CNI dataplane, and nodes need time to converge. Do not treat a successful patch command as proof that all requests immediately go to Green. Existing connections may continue reaching Blue Pods; the Service DNS stays the same, yet forwarding paths on individual nodes can update at slightly different times. Monitor EndpointSlices, the dataplane, and real requests from multiple locations in the cluster.
 
-Ví dụ trên dùng một Service cho traffic chính. Có thể tạo Service riêng `checkout-green` để kiểm thử Green trực tiếp mà không đưa Green vào tuyến production. Tránh để selector chính vô tình khớp cả hai slot; nếu selector chỉ là `app: checkout-api`, Service sẽ chọn cả Pod Blue và Green.
+The example above uses one Service for primary traffic. You can create a dedicated `checkout-green` Service to test Green directly without putting Green in the production path. Avoid letting the primary selector accidentally match both slots; if the selector were only `app: checkout-api`, the Service would select both Blue and Green Pods.
 
-## 7. Chuyển tuyến bằng Ingress, Gateway API hoặc service mesh
+## 7. Routing via Ingress, Gateway API, or Service Mesh
 
-Khi có nhiều ứng dụng hoặc cần điều khiển theo host/path, điểm chuyển đổi có thể nằm ở route thay vì selector của Service. Blue và Green có thể có Service riêng; Ingress/Gateway giữ địa chỉ truy cập và thay backend đích.
+When managing multiple applications or requiring host/path control, the switchover point can sit at the route level rather than the Service selector. Blue and Green can have separate Services; the Ingress/Gateway keeps the access address and swaps the target backend.
 
-Ví dụ Gateway API `HTTPRoute` trỏ toàn bộ request tới Service Green:
+Example Gateway API `HTTPRoute` pointing all requests to the Green Service:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -285,146 +285,146 @@ spec:
           port: 80
 ```
 
-Ví dụ giả định Gateway, listener, controller và hai Service đã được cấu hình. Gateway API là API chuẩn, nhưng khả năng và thời gian áp dụng route phụ thuộc controller và các tính năng được hỗ trợ. Cần kiểm tra trạng thái route (ví dụ Accepted/Programmed), backend health và request qua hostname thực tế.
+The example assumes the Gateway, listener, controller, and both Services are already configured. Gateway API is a standard API, but capabilities and route application times depend on the controller and supported features. Check route status (e.g., `Accepted`/`Programmed`), backend health, and requests via the real hostname.
 
-Ingress controller truyền thống có thể dùng annotation hoặc cấu hình controller riêng để đổi Service backend. Service mesh có thể dùng VirtualService/DestinationRule hoặc cơ chế tương đương để đổi subset đích. Cú pháp và semantics khác nhau giữa sản phẩm; không sao chép cấu hình của một controller sang controller khác nếu chưa xác minh.
+Traditional Ingress controllers may use annotations or controller-specific settings to change the backend Service. Service meshes may use `VirtualService`/`DestinationRule` or equivalent resources to switch target subsets. Syntax and semantics vary by product; do not copy one controller's config to another without verification.
 
-Ưu điểm của lớp route là có thể giới hạn cutover theo host, path hoặc header. Ví dụ, chỉ chuyển `/checkout` sang Green trong khi `/catalog` vẫn giữ tuyến cũ. Tuy nhiên, nếu hai path dùng chung session, API hoặc dữ liệu, cần kiểm tra tương thích giữa chúng. Chuyển một path riêng có thể tạo ra tổ hợp phiên bản mới/cũ ở cấp nghiệp vụ.
+An advantage of the route layer is scoping cutover by host, path, or header. For instance, switching only `/checkout` to Green while `/catalog` remains on the old route. However, if two paths share sessions, APIs, or data, verify compatibility between them. Switching one path independently can create a mix of old and new versions at the business level.
 
-Với service mesh, cần theo dõi cả control plane lẫn proxy data plane. Cấu hình route đã được control plane chấp nhận chưa có nghĩa mọi sidecar/gateway đã nhận cấu hình. Quan sát trạng thái phân phối cấu hình, route thực tế và metric theo cluster/zone trước khi kết thúc cutover.
+With a service mesh, monitor both the control plane and proxy data plane. Route config accepted by the control plane does not mean all sidecars/gateways have received it. Observe config distribution status, live routes, and metrics by cluster/zone before concluding cutover.
 
-## 8. Vì sao DNS thường không phải điểm cutover nhanh?
+## 8. Why Is DNS Usually Not a Fast Cutover Point?
 
-DNS có thể đổi record của `checkout.example.com` từ địa chỉ Blue sang địa chỉ Green. Cách này dễ hiểu và có ích khi chuyển giữa hai endpoint độc lập, nhưng độ trễ chuyển đổi phụ thuộc nhiều cache.
+DNS can switch the `checkout.example.com` record from Blue's address to Green's address. This is easy to understand and useful for switching between two independent endpoints, but switchover latency depends heavily on caches.
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
-- Resolver recursive có thể cache record tới hết TTL.
-- Client, runtime, JVM, trình duyệt hoặc thư viện có thể giữ cache riêng hoặc áp dụng TTL khác.
-- Kết nối TCP/TLS, HTTP keep-alive, HTTP/2, WebSocket và gRPC đang mở tiếp tục dùng endpoint cũ.
-- Một số client truy cập trực tiếp IP hoặc dùng DNS cache dài hơn dự kiến.
-- Sau khi rollback DNS, client có thể vẫn tiếp tục tới Green trong thời gian cache cũ còn hiệu lực.
+- Recursive resolvers may cache records until TTL expires.
+- Clients, runtimes, JVMs, browsers, or libraries may hold their own caches or enforce different TTLs.
+- Open TCP/TLS, HTTP keep-alive, HTTP/2, WebSocket, and gRPC connections continue using the old endpoint.
+- Some clients connect directly by IP or cache DNS longer than expected.
+- After rolling back DNS, clients may keep hitting Green while stale caches remain valid.
 
-Giảm TTL trước khi cutover có thể giúp rút ngắn thời gian cache ở các resolver tuân thủ TTL, nhưng cần thực hiện trước đủ lâu để TTL cũ hết hạn. TTL thấp không bảo đảm chuyển đổi tức thì. Nếu cần rollback trong vài phút, nên cân nhắc giữ một load balancer/proxy cố định và đổi backend phía sau thay vì thay địa chỉ DNS.
+Lowering TTL prior to cutover can shorten cache lifetimes on TTL-compliant resolvers, but must be done early enough for the old TTL to expire. A low TTL does not guarantee instant switchover. If rollback within minutes is required, consider keeping a fixed load balancer/proxy and switching backends behind it instead of changing DNS addresses.
 
-## 9. Kết nối đang mở, session và trạng thái người dùng
+## 9. Open Connections, Sessions, and User State
 
-Chuyển tuyến thường tác động rõ nhất tới **kết nối mới**. Kết nối đã được thiết lập có thể vẫn gắn với backend cũ cho tới khi hoàn tất hoặc bị đóng. Điều này đặc biệt quan trọng với:
+Route switching affects **new connections** most directly. Already-established connections can remain bound to the old backend until they finish or are closed. This is especially important for:
 
-- HTTP keep-alive và HTTP/2 có nhiều request trên cùng kết nối.
-- WebSocket và gRPC streaming.
-- Request dài, upload/download và tác vụ đồng bộ lâu.
-- Session lưu trong memory của Pod thay vì kho dùng chung.
-- Sticky session hoặc cookie affinity gắn người dùng với một backend.
+- HTTP keep-alive and HTTP/2 carrying multiple requests over one connection.
+- WebSockets and gRPC streaming.
+- Long-running requests, uploads/downloads, and long synchronous tasks.
+- Sessions stored in Pod memory rather than a shared store.
+- Sticky sessions or cookie affinity pinning a user to a backend.
 
-Trước cutover, xác định thời gian tối đa cho request và kết nối, chính sách drain, timeout tại từng lớp và hành vi reconnect của client. Nếu Blue bị tắt quá sớm, người dùng có thể thấy connection reset dù request mới đã tới Green thành công.
+Before cutover, define maximum request and connection durations, drain policies, timeouts at each layer, and client reconnect behavior. If Blue is shut down too early, users may experience connection resets even when new requests succeed on Green.
 
-Nếu session lưu trong bộ nhớ Blue, Green có thể không biết trạng thái đăng nhập hoặc giỏ hàng. Nên dùng session store dùng chung, token có thể xác minh bởi cả hai phiên bản hoặc cơ chế migrate session đã kiểm thử. Nếu bắt buộc phải giữ sticky session, cần hiểu người dùng có thể tiếp tục bị ghim vào Blue sau cutover và cách kết thúc affinity đó.
+If sessions reside in Blue's memory, Green may not recognize login state or shopping carts. Use a shared session store, tokens verifiable by both versions, or a tested session migration mechanism. If sticky sessions are unavoidable, understand how long users may remain pinned to Blue after cutover and how to terminate that affinity.
 
-Với tác vụ nền, chuyển HTTP route không chuyển consumer. Phải điều phối riêng producer, worker, scheduler và queue. Trước khi dừng Blue, xác nhận job đang chạy đã hoàn tất hoặc có checkpoint/retry an toàn; bảo đảm không có hai scheduler cùng phát cùng một tác vụ.
+For background tasks, switching HTTP routes does not switch consumers. Coordinate producers, workers, schedulers, and queues separately. Before stopping Blue, confirm running jobs have completed or have safe checkpoints/retries; ensure two schedulers do not emit the same task concurrently.
 
-## 10. Quy trình cutover và rollback có kiểm soát
+## 10. Controlled Cutover and Rollback Workflow
 
-Một lần chuyển Blue-Green nên được thực hiện theo các giai đoạn có tiêu chí rõ ràng.
+A Blue-Green transition should be executed in phases with clear criteria.
 
-### Trước cutover
+### Before cutover
 
-1. **Định danh bản phát hành:** ghi image digest, cấu hình, manifest, migration và release ID của Green.
-2. **Dựng môi trường Green:** kiểm tra capacity, network policy, secret, certificate, quyền truy cập và phụ thuộc.
-3. **Chuẩn bị dữ liệu:** xác nhận schema tương thích; đồng bộ dữ liệu cần thiết và xử lý khác biệt nếu Green dùng database riêng.
-4. **Kiểm thử riêng:** gọi Green qua endpoint nội bộ hoặc Service thử nghiệm; chạy smoke test và các luồng nghiệp vụ đại diện.
-5. **Làm nóng:** warm cache, connection pool và các tài nguyên cần thiết; kiểm tra tải gần với thực tế.
-6. **Chuẩn bị route:** xác định lệnh/cấu hình chuyển, người thực hiện, người xác nhận và cách hoàn nguyên.
-7. **Ghi baseline:** lưu request rate, 5xx, timeout, p95/p99, số giao dịch, queue lag và tình trạng Blue.
+1. **Identify the release:** record Green's image digest, config, manifest, migrations, and release ID.
+2. **Provision Green:** check capacity, network policies, secrets, certificates, permissions, and dependencies.
+3. **Prepare data:** confirm schema compatibility; sync required data and handle differences if Green has a separate database.
+4. **Test independently:** call Green via an internal endpoint or test Service; run smoke tests and representative business flows.
+5. **Warm up:** warm caches, connection pools, and required resources; test near-production load.
+6. **Prepare the route:** identify switching commands/configs, operators, verifiers, and revert steps.
+7. **Capture baseline:** record request rate, 5xx, timeouts, p95/p99, transaction counts, queue lag, and Blue health.
 
-### Tại thời điểm cutover
+### At cutover
 
-1. Xác nhận Green vẫn healthy và không có thay đổi cấu hình ngoài kế hoạch.
-2. Thực hiện thay đổi tại đúng điểm đã chọn: listener/backend pool, proxy upstream, Service selector hoặc route.
-3. Chờ cấu hình hội tụ theo cơ chế của nền tảng; kiểm tra từ nhiều node/zone hoặc điểm quan sát.
-4. Gửi request thử qua hostname/đường vào production và xác minh request thực tới Green.
-5. Theo dõi tỷ lệ request, lỗi, latency, connection reset, session và dữ liệu nghiệp vụ.
-6. Giữ Blue sẵn sàng trong cửa sổ quan sát để có thể chuyển lại nếu cần.
+1. Confirm Green remains healthy with no unplanned configuration changes.
+2. Apply the change at the exact chosen point: listener/backend pool, proxy upstream, Service selector, or route.
+3. Wait for config convergence per platform behavior; check from multiple nodes/zones or vantage points.
+4. Send test requests via the production hostname/entry point and verify requests hit Green.
+5. Monitor request rate, errors, latency, connection resets, sessions, and business data.
+6. Keep Blue ready throughout the observation window to allow switching back if needed.
 
-### Khi cần rollback
+### When rollback is needed
 
-1. Dừng mở rộng thay đổi hoặc kích hoạt tính năng mới nếu việc đó an toàn.
-2. Xác định lỗi thuộc ứng dụng, cấu hình, dữ liệu hay tuyến mạng; lưu log/trace và mốc thời gian.
-3. Chuyển điểm cutover về Blue bằng đúng cơ chế đã diễn tập.
-4. Chờ route/dataplane hội tụ; xác minh request mới tới Blue và các kết nối cũ được xử lý.
-5. Kiểm tra Blue có đọc được dữ liệu do Green ghi và queue/event có tương thích không.
-6. Đối chiếu số request/giao dịch và tiếp tục quan sát sau khi Blue nhận lại traffic.
+1. Stop expanding the change or disable new features if safe to do so.
+2. Identify whether the fault is in the app, config, data, or network route; save logs/traces and timestamps.
+3. Switch the cutover point back to Blue using the rehearsed mechanism.
+4. Wait for route/dataplane convergence; verify new requests reach Blue and old connections are handled.
+5. Check whether Blue can read data written by Green and whether queues/events are compatible.
+6. Reconcile request/transaction counts and continue observing after Blue resumes traffic.
 
-Chuyển route về Blue không đảo ngược dữ liệu đã ghi ở Green. Nếu Green đã tạo dữ liệu theo schema hoặc format mà Blue không hiểu, cần roll forward hoặc phục hồi dữ liệu có kiểm soát. Trước cutover phải xác định rõ giới hạn rollback của schema, event, cache và session.
+Switching the route back to Blue does not reverse data written on Green. If Green created data in a schema or format Blue cannot understand, a controlled roll-forward or data recovery is required. Before cutover, clearly document rollback limits for schemas, events, caches, and sessions.
 
-## 11. Quan sát sau chuyển đổi
+## 11. Post-Switchover Observability
 
-Dashboard nên phân biệt Blue và Green bằng nhãn release, slot hoặc backend. Các chỉ số tổng hợp có thể che khuất lỗi nếu một phần request vẫn đi tới Blue hoặc Green.
+Dashboards should distinguish Blue and Green by release, slot, or backend label. Aggregated metrics can hide errors when some requests still go to Blue or Green.
 
-| Nhóm | Chỉ số / bằng chứng | Câu hỏi cần trả lời |
+| Category | Metrics / evidence | Questions to answer |
 | --- | --- | --- |
-| Lưu lượng | Request/giây theo backend, route, zone và release | Request mới đã chuyển tới Green chưa? Còn traffic ngoài dự kiến ở Blue không? |
-| Lỗi | 4xx/5xx, timeout, reset, lỗi TLS và lỗi nghiệp vụ | Green có phát sinh lỗi mới hoặc mất request không? |
-| Độ trễ | p50, p95, p99 và thời gian end-to-end | Có tăng độ trễ do cache lạnh hoặc phụ thuộc không? |
-| Kết nối | Số kết nối đang mở, drain, reconnect và session affinity | Còn người dùng hoặc job đang gắn với Blue không? |
-| Sức khỏe | Health check, Pod Ready, restart, endpoint và capacity | Green có đủ sức phục vụ tải production không? |
-| Dữ liệu | Lỗi DB, số bản ghi, giao dịch thành công, event và queue lag | Hai môi trường có ghi/đọc nhất quán không? |
-| Định tuyến | Listener/route version, EndpointSlice, trạng thái controller | Cấu hình mới đã tới toàn bộ data plane chưa? |
+| Traffic | Requests/sec by backend, route, zone, and release | Have new requests shifted to Green? Is unexpected traffic still reaching Blue? |
+| Errors | 4xx/5xx, timeouts, resets, TLS errors, and business errors | Is Green generating new errors or dropping requests? |
+| Latency | p50, p95, p99, and end-to-end duration | Is latency elevated due to cold caches or dependencies? |
+| Connections | Open connections, drains, reconnects, and session affinity | Are users or jobs still pinned to Blue? |
+| Health | Health checks, Pod Ready, restarts, endpoints, and capacity | Can Green sustain production load? |
+| Data | DB errors, record counts, successful transactions, events, and queue lag | Are both environments reading/writing consistently? |
+| Routing | Listener/route version, EndpointSlice, controller status | Has the new config reached the entire data plane? |
 
-Không kết luận thành công chỉ vì Green healthy hoặc load balancer hiển thị target xanh. Cần có traffic thật hoặc synthetic traffic qua đúng đường truy cập và kiểm tra kết quả nghiệp vụ. Nếu lưu lượng thấp, hãy xác định số mẫu tối thiểu và thời gian quan sát đủ dài.
+Do not declare success simply because Green is healthy or the load balancer shows green targets. Verify real or synthetic traffic through the actual access path and check business outcomes. If traffic volume is low, define a minimum sample size and sufficient observation period.
 
-## 12. Thực hành: chọn điểm chuyển Blue sang Green
+## 12. Practice: Choosing the Switch Point from Blue to Green
 
-**Bối cảnh:** `checkout-api:v1` đang phục vụ qua một địa chỉ cố định. Nhóm dựng `checkout-api:v2` thành môi trường Green với ba Pod. Cả hai phiên bản dùng chung database tương thích; hệ thống có Kubernetes Service và Ingress/Gateway trong môi trường thực hành.
+**Scenario:** `checkout-api:v1` serves via a fixed address. The team deploys `checkout-api:v2` as the Green environment with three Pods. Both versions share a compatible database; the system has Kubernetes Services and an Ingress/Gateway in the lab environment.
 
-### Phần A — Vẽ kiến trúc và chọn điểm chuyển
+### Part A — Map Architecture and Choose the Switch Point
 
-1. Vẽ request path từ client qua DNS, load balancer, gateway/Ingress, Service tới Pod.
-2. Xác định lớp nào đang chọn backend và ai có quyền thay đổi cấu hình.
-3. So sánh đổi Service selector với đổi route tại Gateway; ghi ưu/nhược điểm về hội tụ, phạm vi và rollback.
-4. Xác định vì sao DNS không phải lựa chọn phù hợp nếu yêu cầu rollback nhanh.
+1. Draw the request path from client through DNS, load balancer, gateway/Ingress, and Service to Pods.
+2. Identify which layer selects the backend and who has permission to change config.
+3. Compare switching the Service selector vs. switching the route at the Gateway; list pros/cons for convergence, scope, and rollback.
+4. Explain why DNS is unsuitable if fast rollback is required.
 
-### Phần B — Chuẩn bị Blue và Green
+### Part B — Prepare Blue and Green
 
-1. Xác nhận Deployment Blue và Green có label riêng, Service không chọn nhầm cả hai slot.
-2. Kiểm tra Green qua Service/endpoint thử nghiệm riêng.
-3. Chạy readiness, smoke test, kiểm tra database và các phụ thuộc.
-4. Ghi baseline metric theo release và xác định ngưỡng dừng.
-5. Kiểm tra session, sticky connection, request dài và worker nền.
+1. Confirm Blue and Green Deployments have distinct labels and the Service does not accidentally match both slots.
+2. Test Green via a separate test Service/endpoint.
+3. Run readiness, smoke tests, database checks, and dependency checks.
+4. Record baseline metrics per release and define stop thresholds.
+5. Check sessions, sticky connections, long-running requests, and background workers.
 
-### Phần C — Thực hiện cutover
+### Part C — Execute Cutover
 
-1. Cập nhật Service selector hoặc Gateway route theo phương án đã chọn.
-2. Quan sát EndpointSlice/route status và xác nhận request mới đi tới Green.
-3. Tạo các thao tác đọc/ghi thử nghiệm, đối soát dữ liệu và theo dõi lỗi/latency.
-4. Theo dõi kết nối còn lại tới Blue và chỉ kết thúc Blue khi hết thời gian drain và cửa sổ rollback.
+1. Update the Service selector or Gateway route per the chosen plan.
+2. Observe EndpointSlice/route status and confirm new requests reach Green.
+3. Run test read/write operations, reconcile data, and monitor errors/latency.
+4. Monitor remaining connections to Blue and terminate Blue only after drain time and the rollback window pass.
 
-### Phần D — Thử rollback
+### Part D — Test Rollback
 
-Trong môi trường thử nghiệm, tạo một lỗi có kiểm soát ở Green, ví dụ làm smoke test nghiệp vụ thất bại hoặc đưa ngưỡng lỗi vượt tiêu chí dừng. Chuyển route về Blue, đo thời gian từ quyết định tới khi request mới ổn định ở Blue. Kiểm tra Blue có đọc được dữ liệu Green đã ghi và các kết nối cũ được xử lý như dự kiến.
+In the test environment, inject a controlled error in Green, such as failing a business smoke test or breaching an error threshold. Switch the route back to Blue and measure the time from decision until new requests stabilize on Blue. Verify Blue can read data written by Green and old connections are handled as expected.
 
-### Phiếu ghi kết quả
+### Results Log
 
-| Phép kiểm | Bằng chứng cần lưu |
+| Check | Evidence to record |
 | --- | --- |
-| Điểm cutover đã chọn | Load balancer, proxy, Service selector, route, mesh hay DNS; lý do lựa chọn |
-| Green trước cutover | Health, smoke test, capacity, cấu hình và release ID |
-| Thời gian hội tụ | Timestamp cập nhật cấu hình, route/EndpointSlice và request đầu tiên tới Green |
-| Kết nối đang mở | Số kết nối còn ở Blue, drain/reconnect và lỗi timeout/reset |
-| Kết quả sau chuyển | Traffic theo slot, 5xx, p95/p99, giao dịch và queue |
-| Rollback | Thời điểm đổi về Blue, thời gian hội tụ và kết quả smoke test |
-| Dữ liệu | Khả năng Blue đọc dữ liệu Green đã ghi; sai lệch cần đối soát |
+| Chosen cutover point | Load balancer, proxy, Service selector, route, mesh, or DNS; rationale |
+| Green pre-cutover | Health, smoke tests, capacity, config, and release ID |
+| Convergence time | Config update timestamp, route/EndpointSlice, and first request reaching Green |
+| Open connections | Remaining connections on Blue, drain/reconnect, and timeout/reset errors |
+| Post-switch results | Traffic by slot, 5xx, p95/p99, transactions, and queues |
+| Rollback | Time switched back to Blue, convergence time, and smoke test results |
+| Data | Blue's ability to read Green-written data; discrepancies to reconcile |
 
-## 13. Tiêu chí hoàn thành bài thực hành
+## 13. Exercise Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Chỉ ra điểm quyết định backend trong request path của một kiến trúc cụ thể.
-2. So sánh load balancer, reverse proxy, Kubernetes Service, Gateway/service mesh và DNS theo hội tụ, phạm vi, health check và rollback.
-3. Chuẩn bị Green, kiểm thử trước khi nhận traffic và giữ Blue trong cửa sổ rollback.
-4. Thực hiện cutover, xác minh route/data plane và request thực.
-5. Giải thích ảnh hưởng của connection draining, session affinity, WebSocket/gRPC và DNS cache.
-6. Đo được thời gian chuyển và rollback; phân biệt cấu hình đã cập nhật với traffic đã thực sự hội tụ.
-7. Xác minh dữ liệu tương thích và giải thích vì sao chuyển tuyến không tự hoàn tác dữ liệu.
+1. Identify the backend-selection point in the request path of a specific architecture.
+2. Compare load balancers, reverse proxies, Kubernetes Services, Gateways/service meshes, and DNS across convergence, scope, health checks, and rollback.
+3. Prepare Green, test before receiving traffic, and retain Blue throughout the rollback window.
+4. Execute cutover and verify the route/data plane and live requests.
+5. Explain the impact of connection draining, session affinity, WebSockets/gRPC, and DNS caching.
+6. Measure switchover and rollback times; distinguish updated config from truly converged traffic.
+7. Verify data compatibility and explain why route switching does not automatically reverse data.
 
-Điểm cutover tốt là điểm mà đội vận hành có thể quan sát, kiểm soát và hoàn nguyên với thời gian phù hợp yêu cầu dịch vụ. Blue-Green chỉ đạt mục tiêu khi Green đã được kiểm tra, tuyến mới hội tụ, kết nối cũ được xử lý và dữ liệu vẫn an toàn nếu phải quay lại Blue.
+A good cutover point is one that operations can observe, control, and revert within a timeframe matching service requirements. Blue-Green achieves its purpose only when Green has been verified, the new route converges, old connections are handled, and data remains safe if falling back to Blue is required.

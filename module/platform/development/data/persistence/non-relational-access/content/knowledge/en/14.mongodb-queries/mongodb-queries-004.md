@@ -1,30 +1,30 @@
-# Chỉ mục đơn, ghép, duy nhất, đa khóa và TTL
+# Single-Field, Compound, Unique, Multikey, and TTL Indexes
 
-## 1. Vì sao thiết kế chỉ mục là một phần của thiết kế truy vấn MongoDB?
+## 1. Why Is Index Design Part of MongoDB Query Design?
 
-Một ứng dụng Java có màn hình “20 đơn đã thanh toán mới nhất của khách hàng”, chức năng đăng ký tài khoản phải ngăn email trùng, bộ lọc sản phẩm theo thẻ và một tập phiên đăng nhập tự hết hạn. Nếu chỉ viết <code>find()</code> đúng cú pháp mà không thiết kế chỉ mục, hệ thống có thể chạy tốt khi có vài trăm document nhưng rất chậm hoặc trả lỗi nghiệp vụ khi dữ liệu phát triển.
+A Java application has a screen showing "a customer's 20 newest paid orders", an account registration flow that must prevent duplicate emails, a product filter by tags, and a set of login sessions that auto-expire. Writing syntactically valid <code>find()</code> queries without designing indexes may work fine with a few hundred documents, yet become painfully slow or fail business invariants as data grows.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, MongoDB là công nghệ đại diện cho mô hình lưu trữ **document**, bên cạnh Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Bài thuộc chương **Truy vấn MongoDB**, với chủ đề **Chỉ mục đơn, ghép, duy nhất, đa khóa và TTL**, tập trung vào cách thiết kế index cho truy cập MongoDB từ Java, kiểm chứng hiệu quả và nêu rõ chi phí cũng như giới hạn của từng loại.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, MongoDB represents the **document** storage model alongside Redis (key-value), Cassandra (wide-column), and Neo4j (graph). This lesson in the **MongoDB Queries** chapter covers **Single-Field, Compound, Unique, Multikey, and TTL Indexes**, focusing on designing indexes for MongoDB access from Java, verifying effectiveness, and clarifying each index type's costs and limitations.
 
-Một **index** là cấu trúc dữ liệu phụ giúp hệ quản trị tìm hoặc sắp xếp bản ghi nhanh hơn trong các điều kiện phù hợp. Các chỉ mục B-tree/B-tree-like thông thường của MongoDB lưu các khóa chỉ mục và thông tin trỏ tới document; cách triển khai nội bộ còn phụ thuộc phiên bản và storage engine. Việc giảm số document phải quét thường giúp giảm CPU, I/O và độ trễ, nhưng đổi lại cần dung lượng lưu trữ và công việc cập nhật index khi ghi.
+An **index** is an auxiliary data structure that helps the database locate or order records faster under matching conditions. MongoDB's standard B-tree/B-tree-like indexes store index keys and pointers to documents; internal implementations depend on server version and storage engine. Scanning fewer documents usually reduces CPU, I/O, and latency, at the cost of storage space and index maintenance during writes.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **single-field**, **compound**, **unique**, **multikey** và **TTL index**; hiểu một index có thể mang nhiều đặc tính.
-2. Chuyển access pattern thành tập trường, thứ tự khóa, hướng sort và điều kiện index thích hợp.
-3. Hiểu quy tắc tiền tố (index prefix), nguyên tắc **Equality–Sort–Range (ESR)** và những tình huống cần đo thực tế.
-4. Xử lý đúng uniqueness với <code>null</code>, missing field, multi-tenant, partial index và ghi đồng thời.
-5. Biết cách MongoDB tạo multikey index cho field dạng array; dùng <code>$elemMatch</code> khi các điều kiện phải thuộc cùng một phần tử.
-6. Dùng TTL index đúng với BSON Date và hiểu quá trình dọn dữ liệu là **bất đồng bộ**.
-7. Tạo index, viết filter/sort/projection và xem execution plan bằng MongoDB Java Sync Driver.
-8. Kiểm thử ranh giới dữ liệu, migration, lỗi index build và chi phí tăng khi thêm index.
-9. Phân biệt việc **giảm dữ liệu trả về**, **giảm document quét** và **bảo đảm nghiệp vụ**: không có loại index nào thay thế mọi yếu tố khác.
+1. Distinguish **single-field**, **compound**, **unique**, **multikey**, and **TTL indexes**, and understand how a single index can combine multiple traits.
+2. Translate access patterns into appropriate fields, key ordering, sort directions, and index options.
+3. Apply the index prefix rule and **Equality–Sort–Range (ESR)** guideline while knowing when empirical measurement is required.
+4. Handle uniqueness properly with <code>null</code>, missing fields, multi-tenancy, partial indexes, and concurrent writes.
+5. Understand how MongoDB creates multikey indexes for array fields and use <code>$elemMatch</code> when conditions must apply to the same element.
+6. Use TTL indexes properly with BSON Date values and understand that cleanup runs **asynchronously**.
+7. Create indexes, write matching filters/sorts/projections, and inspect execution plans using the MongoDB Java Sync Driver.
+8. Test data boundaries, migrations, index build failures, and write overhead introduced by additional indexes.
+9. Distinguish **reducing returned data**, **reducing scanned documents**, and **enforcing business invariants**: no single index replaces the others.
 
-## 2. Tư duy từ access pattern trước khi viết createIndex
+## 2. Start from Access Patterns Before Writing createIndex
 
-Giả sử MongoDB database <code>shop</code> có bốn collection:
+Suppose the MongoDB database <code>shop</code> has four collections:
 
 ~~~javascript
 // shop.orders
@@ -64,91 +64,91 @@ Giả sử MongoDB database <code>shop</code> có bốn collection:
 }
 ~~~
 
-Thay vì đánh index lên tất cả field, hãy liệt kê truy vấn và bất biến:
+Instead of indexing every field, list the queries and invariants:
 
-| Access pattern / bất biến | Collection | Điều kiện | Sort / output | Hướng index cần đánh giá |
+| Access pattern / invariant | Collection | Condition | Sort / output | Index direction to evaluate |
 |---|---|---|---|---|
-| Đọc một đơn theo ID | orders | <code>_id = ?</code> | Một document | Index <code>_id</code> có sẵn |
-| 20 đơn PAID mới nhất của khách | orders | Equality trên customerId/status | <code>createdAt DESC, _id DESC</code> | Compound index bám filter + sort |
-| Đơn mới hơn một mốc thời gian | orders | customerId/status và range createdAt | Trả tối đa 20 | Dùng compound index; kiểm tra plan |
-| Đăng ký email theo tenant | users | tenantId/emailNormalized phải duy nhất | Không cần sort | Compound **unique** index |
-| Tìm sản phẩm theo một tag | products | <code>tags</code> chứa giá trị | Có thể theo category | Multikey index trên array |
-| Đơn chứa một dòng SKU và qty | orders | Điều kiện cùng phần tử <code>lines</code> | Các đơn phù hợp | Multikey và <code>$elemMatch</code> |
-| Xóa phiên quá hạn | sessions | expiresAt thuộc quá khứ | Không phục vụ truy vấn thường | Single-field TTL index |
+| Read one order by ID | orders | <code>_id = ?</code> | Single document | Built-in <code>_id</code> index |
+| Customer's 20 newest PAID orders | orders | Equality on customerId/status | <code>createdAt DESC, _id DESC</code> | Compound index matching filter + sort |
+| Orders newer than a timestamp | orders | customerId/status and createdAt range | Return up to 20 | Compound index; inspect plan |
+| Register email per tenant | users | tenantId/emailNormalized must be unique | No sort needed | Compound **unique** index |
+| Find products by a tag | products | <code>tags</code> contains value | Possibly by category | Multikey index on array |
+| Orders with a line matching SKU and qty | orders | Same-element conditions on <code>lines</code> | Matching orders | Multikey and <code>$elemMatch</code> |
+| Delete expired sessions | sessions | expiresAt in the past | Not for normal queries | Single-field TTL index |
 
-Một index được chọn dựa trên **tập truy vấn quan trọng** và phân bố dữ liệu, không phải chỉ dựa vào tên field có vẻ hữu ích. Nếu chỉ 1% lệnh tìm theo <code>status</code> nhưng mọi lệnh theo <code>customerId</code>, thứ tự trường và độ chọn lọc cần được xem trong workload thực.
+An index is chosen based on **key queries** and data distribution, not merely because a field name looks useful. If only 1% of queries filter on <code>status</code> while all filter on <code>customerId</code>, field ordering and selectivity must be evaluated against real workload.
 
-## 3. MongoDB lưu và dùng index như thế nào?
+## 3. How MongoDB Stores and Uses Indexes
 
-### 3.1. Collection scan và index scan
+### 3.1. Collection Scan vs. Index Scan
 
-Không có index phù hợp, MongoDB có thể dùng <code>COLLSCAN</code> để xét nhiều document rồi lọc. Khi có index, engine có thể dùng <code>IXSCAN</code> để đi qua các khóa index ứng với điều kiện, sau đó có thể <code>FETCH</code> document để đọc trường không có trong index.
+Without a suitable index, MongoDB can use <code>COLLSCAN</code> to inspect many documents and filter them. With an index, the engine can use <code>IXSCAN</code> to walk index keys matching the condition, then optionally <code>FETCH</code> documents to read fields not present in the index.
 
 ~~~mermaid
 flowchart LR
-  A["Java find(filter)"] --> B{"Đường truy cập"}
-  B -->|Không index phù hợp| C["COLLSCAN: xét nhiều document"]
-  B -->|Index có ích| D["IXSCAN: duyệt khóa phù hợp"]
-  D --> E{"Có cần field ngoài index?"}
-  E -->|Có| F["FETCH document"]
-  E -->|Không| G["Có thể covered query"]
+  A["Java find(filter)"] --> B{"Access path"}
+  B -->|No suitable index| C["COLLSCAN: inspect many documents"]
+  B -->|Helpful index| D["IXSCAN: scan matching keys"]
+  D --> E{"Need fields outside index?"}
+  E -->|Yes| F["FETCH document"]
+  E -->|No| G["Potentially covered query"]
   C --> H["Filter / sort / limit"]
   F --> H
   G --> H
-  H --> I["BSON qua mạng đến Java"]
+  H --> I["BSON over network to Java"]
 ~~~
 
-Sơ đồ mang tính khái niệm; optimizer có thể kết hợp, sắp xếp lại các stage và dùng dạng execution plan khác nhau. Index tốt có thể cải thiện lựa chọn truy cập, nhưng index **không tự đảm bảo** mọi truy vấn chỉ đọc đúng số document được trả về.
+This diagram is conceptual; the optimizer can combine, reorder stages, and pick varied execution plans. A good index improves access-path choices, yet an index **does not guarantee** every query reads only the exact number of documents returned.
 
-### 3.2. Một index không nhất thiết phục vụ mọi kiểu truy vấn
+### 3.2. One Index Does Not Serve Every Query Shape
 
-Index trên <code>customerId</code> có thể hữu ích cho equality theo customerId. Nó không nhất thiết tối ưu truy vấn sắp xếp toàn bộ collection theo <code>createdAt</code> hoặc tìm text theo một quy tắc khác. Thứ tự, hướng khóa, độ chọn lọc, collation, kiểu dữ liệu, array, sort và projection đều ảnh hưởng đường truy cập.
+An index on <code>customerId</code> helps equality lookups by customerId. It does not automatically optimize queries sorting the whole collection by <code>createdAt</code> or performing unrelated text lookups. Key order, direction, selectivity, collation, data types, arrays, sorting, and projections all influence the access path.
 
-### 3.3. Index mặc định trên _id
+### 3.3. Default Index on _id
 
-MongoDB tạo index duy nhất trên <code>_id</code> khi tạo collection thông thường. Không cần tự tạo một index <code>{_id: 1}</code> cho việc tìm theo ID. Index này hỗ trợ lookup và duy nhất của ID, nhưng không bảo đảm những field nghiệp vụ khác là duy nhất.
+MongoDB creates a unique index on <code>_id</code> when creating standard collections. There is no need to manually create an <code>{_id: 1}</code> index for ID lookups. This index supports lookup and uniqueness of `_id`, but does not enforce uniqueness on other business fields.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 db.orders.findOne({ _id: "ord-1001" });
 ~~~
 
-Nếu một đơn có <code>_id</code> trùng, việc insert thường nhận duplicate-key error. Nhưng hai đơn có <code>orderNumber</code> trùng vẫn có thể tồn tại nếu không có invariant/index riêng cho field đó.
+If an order reuses an existing <code>_id</code>, inserting fails with a duplicate-key error. Yet two orders with duplicate <code>orderNumber</code> values can still exist without a dedicated invariant or unique index for that field.
 
-## 4. Chỉ mục đơn (single-field index)
+## 4. Single-Field Indexes
 
-### 4.1. Tạo index trên một field
+### 4.1. Creating an Index on One Field
 
 ~~~javascript
 db.orders.createIndex({ customerId: 1 });
 ~~~
 
-Trong specification, <code>1</code> là hướng tăng và <code>-1</code> là hướng giảm đối với index thông thường. Equality lookup có thể sử dụng index bất kể hướng sắp xếp. Với sort một field, engine có thể duyệt index theo chiều thuận hoặc ngược khi phù hợp.
+In the index specification, <code>1</code> means ascending and <code>-1</code> means descending for standard indexes. Equality lookups can use the index regardless of direction. For single-field sorts, the engine can walk the index forward or backward as appropriate.
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~javascript
 db.orders.find({ customerId: "cust-01" });
 ~~~
 
-Index <code>{customerId:1}</code> có thể giúp thu hẹp tập ứng viên so với quét toàn bộ orders. Nhưng nếu một khách có hàng trăm nghìn đơn, kết quả vẫn rất lớn: cần phân trang/limit và projection, không đổ mọi document vào một <code>List</code> trong Java.
+The <code>{customerId:1}</code> index narrows candidates compared to scanning all orders. Still, if one customer has hundreds of thousands of orders, the result set remains huge: use pagination/limit and projection rather than dumping every document into a Java <code>List</code>.
 
-### 4.2. Đặt index trên thời gian
+### 4.2. Indexing a Timestamp Field
 
 ~~~javascript
 db.orders.createIndex({ createdAt: -1 });
 ~~~
 
-Index này hữu ích cho một số truy vấn lấy đơn mới nhất **trên toàn collection** hoặc lọc/range theo thời gian. Nó chưa chắc tốt nhất cho câu hỏi “đơn mới nhất của **một khách** đã PAID”, vì các đơn của khách và trạng thái khác vẫn xen kẽ.
+This index helps queries fetching the newest orders **across the whole collection** or filtering/ranging by time. It is not necessarily best for "the newest PAID orders of **one customer**", because other customers' and statuses' orders are interleaved.
 
-### 4.3. Không tạo index chỉ vì field xuất hiện trong schema
+### 4.3. Do Not Index Fields Merely Because They Exist in the Schema
 
-Mỗi insert, update, delete ảnh hưởng đến khóa index cần được bảo trì. Nếu thêm index lên mọi field, hệ thống chịu thêm ghi, dung lượng, memory pressure và thời gian build. Với field ít được truy vấn hoặc tập dữ liệu nhỏ, lợi ích có thể không tương xứng.
+Every insert, update, or delete affecting an indexed key requires maintaining the index. Indexing every field burdens writes, storage, memory pressure, and build times. For rarely queried fields or tiny datasets, costs can outweigh benefits.
 
-**Câu hỏi nên hỏi:** truy vấn nào sẽ sử dụng index, số lần chạy, độ chọn lọc, SLA và ảnh hưởng tới ghi?
+**Questions to ask:** Which queries will use this index, how often do they run, what is their selectivity, what are the SLAs, and what is the write impact?
 
-### 4.4. Java Sync Driver: tạo index đơn
+### 4.4. Java Sync Driver: Creating a Single-Field Index
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -158,18 +158,18 @@ import org.bson.Document;
 MongoCollection<Document> orders =
         database.getCollection("orders");
 
-// Khai báo hạ tầng/migration, không gọi trong từng HTTP request.
+// Infrastructure/migration setup; never call on every HTTP request.
 String indexName =
         orders.createIndex(Indexes.ascending("customerId"));
 
 System.out.println(indexName);
 ~~~
 
-<code>createIndex()</code> là thao tác quản trị schema có trao đổi với server. Hãy chạy nó theo deployment/migration plan, không lặp lại trong đường nóng của request.
+<code>createIndex()</code> is a schema management operation communicating with the server. Run it during deployment or migration, never on hot request paths.
 
-## 5. Chỉ mục ghép (compound index): thứ tự khóa là thiết kế
+## 5. Compound Indexes: Key Order Is Design
 
-Một compound index có nhiều field theo thứ tự:
+A compound index contains multiple fields in order:
 
 ~~~javascript
 db.orders.createIndex({
@@ -180,9 +180,9 @@ db.orders.createIndex({
 });
 ~~~
 
-Thứ tự này có ý nghĩa: index sắp khóa đầu theo <code>customerId</code>, tiếp theo <code>status</code>, rồi <code>createdAt</code> và <code>_id</code> theo hướng đã chỉ định trong nhóm tiền tố.
+This order matters: the index sorts keys first by <code>customerId</code>, then <code>status</code>, then <code>createdAt</code> and <code>_id</code> in the specified directions within each prefix group.
 
-### 5.1. Truy vấn chính
+### 5.1. Primary Query
 
 ~~~javascript
 db.orders.find({
@@ -194,51 +194,51 @@ db.orders.find({
 }).limit(20);
 ~~~
 
-Với equality trên hai trường đầu và sort trên hai trường tiếp theo, index có cơ hội phục vụ vừa filter vừa sort hiệu quả. Phải xem execution plan để xác minh; hiệu quả phụ thuộc dữ liệu và optimizer, không thể chỉ nhìn hình dạng index rồi cam kết latency.
+With equality on the leading two fields and sorting on the trailing two fields, the index can serve both filtering and sorting efficiently. Always inspect the execution plan to confirm; effectiveness depends on data and the optimizer—never promise latency from index shape alone.
 
-### 5.2. Prefix rule: index phục vụ tiền tố liên tiếp
+### 5.2. Prefix Rule: Indexes Serve Contiguous Prefixes
 
-Với index:
+Given index:
 
 ~~~text
 { customerId: 1, status: 1, createdAt: -1, _id: -1 }
 ~~~
 
-Một số pattern:
+Several patterns:
 
-| Điều kiện / sort | Nhận xét |
+| Filter / sort | Observation |
 |---|---|
-| <code>customerId = ?</code> | Có thể dùng tiền tố đầu |
-| <code>customerId = ? AND status = ?</code> | Có thể dùng hai khóa đầu để thu hẹp |
-| Hai equality trên, sort createdAt DESC, _id DESC | Phù hợp hướng sort của phần còn lại |
-| Chỉ <code>status = ?</code> | Không có <code>customerId</code> đầu; không mặc định được lookup hiệu quả như index bắt đầu bằng status |
-| Chỉ <code>createdAt &gt;= ?</code> | Không có hai prefix đầu; cần xem kế hoạch hoặc index riêng |
-| Equality customerId, sort createdAt DESC nhưng không lọc status | Các nhóm status nằm giữa; không tự có thứ tự thời gian toàn khách |
-| Sort createdAt DESC, _id ASC | Hướng sort không khớp cặp khóa đã lưu; phải đo khả năng dùng index |
+| <code>customerId = ?</code> | Can use the leading prefix |
+| <code>customerId = ? AND status = ?</code> | Can use the first two keys to narrow results |
+| Above two equalities, sort createdAt DESC, _id DESC | Matches the sort direction of the remaining keys |
+| Only <code>status = ?</code> | Missing leading <code>customerId</code>; cannot default to an efficient seek like an index starting with status |
+| Only <code>createdAt &gt;= ?</code> | Missing first two prefix fields; inspect plan or evaluate separate index |
+| Equality customerId, sort createdAt DESC without status filter | Status groups sit in between; no single chronological order across all statuses |
+| Sort createdAt DESC, _id ASC | Mixed sort directions do not match stored key pair; measure index usability |
 
-Nguyên tắc tiền tố là một **heuristic quan trọng**, không phải thuật toán cứng duy nhất của planner. MongoDB có nhiều chiến lược truy vấn/index; không nên tuyên bố “chỉ có một plan khả thi”. Điều cần chứng minh là **plan được chọn có chi phí chấp nhận được**.
+The prefix rule is an **important heuristic**, not the optimizer's sole rigid algorithm. MongoDB supports multiple query/index strategies; never claim "only one plan is possible". What matters is proving **the chosen plan has acceptable cost**.
 
-### 5.3. Không ghép mọi field vào một index khổng lồ
+### 5.3. Do Not Cram Every Field into One Giant Index
 
-Một compound index dài không phải luôn thay thế tốt cho nhiều index nhỏ. Nó:
+A long compound index is not always better than multiple smaller indexes. It:
 
-- Lớn hơn, tốn cache/storage và chi phí ghi.
-- Ít hữu ích cho query bỏ qua field tiền tố.
-- Có thể không hợp sort theo chiều khác.
-- Có giới hạn và ràng buộc ở môi trường sharded hoặc array fields.
-- Làm schema/index migrations chậm hơn khi dữ liệu lớn.
+- Is larger, consuming cache, storage, and write bandwidth.
+- Helps less for queries skipping prefix fields.
+- May not match opposite/mixed sort directions.
+- Faces constraints in sharded environments or with array fields.
+- Slows down schema/index migrations on large datasets.
 
-Quyết định index nên xuất phát từ **nhóm access pattern có mức ưu tiên cao**, có số đo và kế hoạch bảo trì.
+Index choices should target **high-priority access patterns**, backed by measurements and maintenance plans.
 
-## 6. Nguyên tắc ESR: Equality, Sort, Range
+## 6. ESR Principle: Equality, Sort, Range
 
-Một quy tắc thiết kế compound index thường dùng là **Equality – Sort – Range (ESR)**:
+A common compound index design guideline is **Equality – Sort – Range (ESR)**:
 
-- **Equality (E):** field được lọc bằng điều kiện bằng/thuộc tập có tính chất phù hợp.
-- **Sort (S):** field cần sắp xếp.
-- **Range (R):** field bị ràng buộc bởi khoảng giá trị như <code>$gte</code>/<code>$lt</code>.
+- **Equality (E):** fields filtered by exact equality or suitable set-membership predicates.
+- **Sort (S):** fields to order results by.
+- **Range (R):** fields constrained by bounds such as <code>$gte</code>/<code>$lt</code>.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 db.orders.find({
@@ -248,13 +248,13 @@ db.orders.find({
 }).sort({ createdAt: -1, _id: -1 }).limit(20);
 ~~~
 
-Ở đây <code>customerId</code> và <code>status</code> là equality; <code>createdAt</code> vừa tham gia range vừa là trường sort. Một index theo equality trước, sau đó thời gian và tie-breaker có thể hợp lý.
+Here <code>customerId</code> and <code>status</code> are equalities; <code>createdAt</code> participates in both the range and sort. Putting equalities first, followed by time and tie-breaker, is a reasonable candidate.
 
-### 6.1. ESR là điểm bắt đầu, không là chân lý bất biến
+### 6.1. ESR Is a Starting Point, Not an Immutable Truth
 
-Nếu range predicate cực kỳ chọn lọc, có trường hợp ưu tiên range trước một phần sort (đôi khi gọi là ERS) có lợi hơn khi giảm số bản ghi phải xử lý; đổi lại server có thể phải sort in-memory hoặc dùng kế hoạch khác.
+When a range predicate is extremely selective, placing range before part of the sort (sometimes called ERS) can perform better by shrinking candidate records; the trade-off is that the server may need an in-memory sort or alternative plan.
 
-Ví dụ truy vấn:
+Example query:
 
 ~~~javascript
 db.orders.find({
@@ -263,33 +263,33 @@ db.orders.find({
 }).sort({ createdAt: -1 }).limit(20);
 ~~~
 
-Có hai hướng cần so sánh:
+Two alternatives to compare:
 
 ~~~javascript
-// Ưu tiên sort sau customerId.
+// Prioritize sort after customerId.
 db.orders.createIndex({
   customerId: 1, createdAt: -1, totalCents: 1
 });
 
-// Ưu tiên range totalCents sau customerId.
+// Prioritize totalCents range after customerId.
 db.orders.createIndex({
   customerId: 1, totalCents: 1, createdAt: -1
 });
 ~~~
 
-Không kết luận index thứ nhất hay thứ hai thắng trong mọi tình huống. Nếu rất ít đơn có tổng tiền cao, cách giảm ứng viên theo <code>totalCents</code> có thể bù được chi phí sort. Nếu phần lớn đơn thỏa và trang chỉ cần 20 đơn mới nhất, scan theo thứ tự thời gian có thể tốt hơn. Dùng <code>explain("executionStats")</code> và benchmark trên dữ liệu đại diện.
+Do not conclude either the first or second index wins in every case. If very few orders meet the high total threshold, pruning candidates via <code>totalCents</code> can outweigh sorting cost. If most orders qualify and the page only needs the newest 20, scanning in time order can be faster. Use <code>explain("executionStats")</code> and benchmark on representative data.
 
-### 6.2. Hướng sort trong compound index
+### 6.2. Sort Directions in Compound Indexes
 
-Với phần sort <code>{createdAt:-1, _id:-1}</code>, MongoDB có thể duyệt index đúng chiều hoặc chiều đảo đồng loạt khi tiền tố equality đã cố định. Nhưng nếu sort yêu cầu <code>{createdAt:-1, _id:1}</code>, đó là mẫu hướng **trộn** khác, không tương đương với chỉ đảo chiều toàn bộ index đã tạo.
+For <code>{createdAt:-1, _id:-1}</code>, MongoDB can traverse the index forward or fully in reverse once the equality prefix is fixed. However, sorting by <code>{createdAt:-1, _id:1}</code> is a **mixed** direction pattern, not equivalent to reversing the entire existing index.
 
-Nếu nhiều document trùng <code>createdAt</code>, dùng <code>_id</code> hoặc một khóa phụ duy nhất giúp thứ tự ổn định. Nếu điều kiện query dùng datatype Date (BSON Date), đảm bảo ghi/đọc cùng mức chính xác; không dùng chuỗi ngày tùy ý và kỳ vọng thứ tự index Date tự áp dụng.
+When multiple documents share <code>createdAt</code>, adding <code>_id</code> or another unique secondary key ensures deterministic ordering. When querying Date fields (BSON Date), keep write and read precision consistent; never store arbitrary date strings and expect Date index ordering.
 
-## 7. Covered query: khi index đủ để trả kết quả
+## 7. Covered Queries: When the Index Suffices to Answer
 
-Một truy vấn có thể là **covered query** nếu các điều kiện lọc và các trường cần trả có thể được đáp ứng từ index, với những giới hạn và điều kiện thích hợp của MongoDB. Khi đó engine có thể tránh đọc document đầy đủ.
+A query can be a **covered query** when both filter predicates and returned fields can be satisfied solely from the index under MongoDB's applicable constraints and rules. The engine can then avoid reading full documents.
 
-Ví dụ có index:
+Given index:
 
 ~~~javascript
 db.orders.createIndex({
@@ -299,7 +299,7 @@ db.orders.createIndex({
 });
 ~~~
 
-Và truy vấn:
+And query:
 
 ~~~javascript
 db.orders.find(
@@ -316,24 +316,24 @@ db.orders.find(
 ).sort({ createdAt: -1 }).limit(20);
 ~~~
 
-Truy vấn này có **cơ hội** được phục vụ chỉ từ index vì các field filter, sort, output đều có trong index và <code>_id</code> bị loại khỏi projection. Cần xác minh bằng explain; multikey, collation, filter đặc biệt hoặc plan thực thi có thể thay đổi kết quả.
+This query has a **chance** of being covered because filter, sort, and projection fields are all inside the index and <code>_id</code> is excluded. Verify via `explain`; multikey indexes, collations, special filters, or execution plans can prevent covering.
 
-### 7.1. Vì sao cần _id: 0?
+### 7.1. Why Is `_id: 0` Needed?
 
-MongoDB mặc định trả <code>_id</code> nếu không loại. Nếu index không chứa <code>_id</code>, việc trả field đó có thể buộc fetch document. Cũng vậy, nếu thêm <code>totalCents</code> vào projection nhưng index trên không chứa field ấy, không được gọi query là covered chỉ vì nó đã dùng IXSCAN.
+MongoDB returns <code>_id</code> by default unless excluded. If the index does not include <code>_id</code>, returning that field can force a document fetch. Likewise, adding <code>totalCents</code> to the projection when the index lacks it means you cannot call the query covered merely because it used `IXSCAN`.
 
-### 7.2. Tối ưu payload và tối ưu scan là hai mục tiêu khác
+### 7.2. Optimizing Payload and Optimizing Scans Are Different Goals
 
-- **Projection** giảm số field trả qua mạng và lượng giải mã ở Java.
-- **Index lookup** có thể giảm số key/document phải xét.
-- **Limit** giảm số kết quả trả nếu thực thi đúng ngữ nghĩa.
-- **Covered query** có thể tránh đọc full document khi tất cả điều kiện thỏa.
+- **Projection** shrinks fields sent over the wire and deserialized in Java.
+- **Index lookup** reduces keys/documents examined.
+- **Limit** caps returned items when executed with proper semantics.
+- **Covered query** avoids reading full documents when all conditions hold.
 
-Một query gửi về 20 document nhưng scan 500.000 key vẫn có thể tốn chi phí server. Ngược lại, một query scan hiệu quả nhưng trả 100 MB do thiếu projection vẫn có thể chậm trên network.
+A query returning 20 documents while scanning 500,000 keys still stresses the server. Conversely, a query with an efficient scan that returns 100 MB due to missing projection will still be slow over the network.
 
-## 8. Chỉ mục duy nhất (unique index): bảo vệ bất biến dữ liệu
+## 8. Unique Indexes: Protecting Data Invariants
 
-### 8.1. Unique index trên một field
+### 8.1. Unique Index on a Single Field
 
 ~~~javascript
 db.users.createIndex(
@@ -342,11 +342,11 @@ db.users.createIndex(
 );
 ~~~
 
-Khi unique index hợp lệ và có hiệu lực, hai document khác nhau không thể cùng có khóa index <code>emailNormalized</code> giống nhau theo quy tắc so sánh của index. Đây là một lớp bảo vệ quan trọng trước race condition: hai instance Java cùng kiểm tra email chưa tồn tại rồi insert đồng thời không thể cùng tạo hai khóa unique giống nhau chỉ bằng “check trước rồi ghi”.
+When a unique index is valid and active, no two documents can share the same <code>emailNormalized</code> index key per index comparison rules. This is a vital safeguard against race conditions: two Java instances concurrently checking that an email is unused and inserting cannot create duplicate unique keys under a naive "check-then-write" pattern.
 
-Tuy nhiên, index đơn như trên **không phù hợp** nếu email có thể trùng giữa tenant A và tenant B. Khi đó khóa cần gồm cả tenant.
+However, a single-field unique index **is inappropriate** if the same email may exist in both tenant A and tenant B. In that case, the key must include the tenant.
 
-### 8.2. Compound unique index cho multi-tenant
+### 8.2. Compound Unique Index for Multi-Tenancy
 
 ~~~javascript
 db.users.createIndex(
@@ -358,9 +358,9 @@ db.users.createIndex(
 );
 ~~~
 
-Ý nghĩa: cặp <code>(tenantId, emailNormalized)</code> phải duy nhất. Một email có thể xuất hiện ở hai tenant khác nhau nếu yêu cầu nghiệp vụ cho phép.
+Meaning: the pair <code>(tenantId, emailNormalized)</code> must be unique. One email can appear in two different tenants if business rules allow.
 
-Một mô hình request:
+Request behavior:
 
 ~~~text
 Tenant A, a@example.com  -> OK
@@ -368,13 +368,13 @@ Tenant B, a@example.com  -> OK
 Tenant A, a@example.com  -> DUPLICATE KEY
 ~~~
 
-Với sharded collection, việc tạo unique index có những giới hạn liên quan shard key và cấu hình cụm; nhiều trường hợp unique index phải có shard key làm tiền tố theo quy tắc hỗ trợ của MongoDB. Không mặc định compound unique index bất kỳ sẽ có cùng bảo đảm trên mọi chiến lược sharding.
+On sharded collections, unique indexes face restrictions tied to the shard key and cluster configuration; in many cases, a unique index must include the shard key as a prefix per MongoDB rules. Never assume any compound unique index carries identical guarantees across all sharding strategies.
 
-### 8.3. Null và missing field: bẫy phổ biến
+### 8.3. Null and Missing Fields: A Common Trap
 
-MongoDB single-field unique index ghi nhận giá trị thiếu field dưới dạng khóa <code>null</code> theo semantics của index. Vì vậy, một **unique single-field index** thông thường không cho phép vô số document đều thiếu field được index hoặc chứa null: có thể phát sinh duplicate-key error.
+A standard MongoDB single-field unique index records missing fields as a <code>null</code> index key per index semantics. Thus, a normal **single-field unique index** does not allow unlimited documents missing the indexed field or having null: duplicate-key errors can occur.
 
-Ví dụ:
+Example:
 
 ~~~javascript
 db.users.insertOne({
@@ -385,17 +385,17 @@ db.users.insertOne({
   _id: "u2", name: "Anonymous 2"
 });
 
-// Nếu có unique index thông thường trên emailNormalized
-// thì hai document thiếu emailNormalized có thể xung đột.
+// With a standard unique index on emailNormalized,
+// two documents missing emailNormalized can conflict.
 ~~~
 
-Với compound unique index, xét **tổ hợp khóa**: các document có missing/null ở một thành phần có thể tồn tại nếu tổ hợp còn lại khác nhau; không suy logic của single-field index nguyên xi cho mọi compound index.
+With compound unique indexes, **key tuples** are evaluated: documents with missing/null on one component can coexist if other tuple components differ; do not blindly extrapolate single-field behavior to every compound index.
 
-**Bài học:** nếu email là tùy chọn, phải quyết định xem unique chỉ áp dụng cho user có email hay áp dụng cả null/missing. Không trông cậy vào hành vi ngầm của dữ liệu thiếu field.
+**Lesson:** If email is optional, decide explicitly whether uniqueness applies only to users who have an email or also to null/missing. Never rely on implicit missing-field behavior.
 
-### 8.4. Partial unique index
+### 8.4. Partial Unique Index
 
-Nếu chỉ muốn unique cho những document có emailNormalized là string:
+To enforce uniqueness only on documents where `emailNormalized` is a string:
 
 ~~~javascript
 db.users.createIndex(
@@ -410,20 +410,20 @@ db.users.createIndex(
 );
 ~~~
 
-Khi đó chỉ những document **đáp ứng partial filter** mới được đưa vào index và chịu giới hạn uniqueness từ index này. Document không có emailNormalized hoặc kiểu khác sẽ không tham gia, nhưng vẫn cần schema validation để loại dữ liệu sai kiểu nếu nghiệp vụ không cho phép.
+Only documents **matching the partial filter** are indexed and constrained by uniqueness here. Documents lacking `emailNormalized` or having another type are excluded, though schema validation is still needed to reject bad types if business rules forbid them.
 
-Không thể dùng một partial index làm bảo vệ toàn bộ collection khi filter chỉ phủ một nhóm document. Ngoài ra, query planner chỉ dùng partial index trong những trường hợp query thỏa điều kiện thích hợp, vì dùng index thiếu một phần dữ liệu có thể cho kết quả không đầy đủ.
+You cannot rely on a partial index to enforce uniqueness across the whole collection if its filter covers only a subset. Furthermore, the query planner only uses a partial index when query predicates imply the index's filter condition, since using an incomplete index otherwise risks incomplete results.
 
-### 8.5. Unique không tự xử lý normalization
+### 8.5. Unique Does Not Handle Normalization Automatically
 
-<code>"Alice@Example.com"</code> và <code>"alice@example.com"</code> có phải cùng một tài khoản? Điều này do **quy tắc nghiệp vụ và collation/normalization** xác định, không chỉ do unique index.
+Are <code>"Alice@Example.com"</code> and <code>"alice@example.com"</code> the same account? That is decided by **business rules and collation/normalization**, not solely by a unique index.
 
-Hai hướng:
+Two approaches:
 
-1. Lưu <code>emailNormalized</code> theo quy tắc normalization được thống nhất, đặt unique index trên field đó.
-2. Dùng collation phù hợp cho so sánh không phân biệt chữ hoa/thường theo yêu cầu, và tạo/query index với collation tương ứng.
+1. Store <code>emailNormalized</code> via an agreed normalization rule and place the unique index on that field.
+2. Use a collation matching case-insensitive comparison requirements, and create/query the index with that collation.
 
-Ví dụ collation:
+Collation example:
 
 ~~~javascript
 db.users.createIndex(
@@ -435,19 +435,19 @@ db.users.createIndex(
 );
 ~~~
 
-Một query muốn tận dụng index có collation riêng thường phải dùng collation tương thích, trừ trường hợp collection default collation đã phù hợp. Collation chỉ giải quyết quy tắc so sánh theo locale/cấp độ; không thay thế quy tắc chuẩn hóa email mà doanh nghiệp đã chọn. Đặc biệt, không nên mặc định mọi email address phải xử lý case-insensitive giống nhau trong mọi bối cảnh giao thức.
+A query aiming to use an index with a custom collation usually must specify a compatible collation, unless the collection default collation already matches. Collation only governs locale/strength comparison rules; it does not replace domain-specific email normalization rules. In particular, do not assume every email address should always be treated case-insensitively across all protocol contexts.
 
-### 8.6. Unique index build thất bại nếu dữ liệu đã trùng
+### 8.6. Unique Index Builds Fail if Duplicates Already Exist
 
-Nếu collection đã có hai user trùng khóa, tạo unique index có thể lỗi. Không tự động xóa “bản trùng” ngẫu nhiên trong production; cần:
+If a collection already has two users with colliding keys, creating a unique index fails. Never randomly delete "duplicates" in production; instead:
 
-1. Xác định business owner, trường khóa và quy tắc canonical value.
-2. Phát hiện duplicate và trường thiếu/null.
-3. Quyết định merge/reject/fix data với audit.
-4. Dừng hoặc kiểm soát write phát sinh duplicate trong giai đoạn migration.
-5. Tạo index và xác minh, rồi mới triển khai code trông cậy vào invariant đó.
+1. Identify the business owner, key fields, and canonical value rules.
+2. Detect duplicates and missing/null values.
+3. Decide how to merge, reject, or fix data with an audit trail.
+4. Halt or guard writes producing duplicates during migration.
+5. Create and verify the index before deploying code relying on that invariant.
 
-### 8.7. Java: unique index và xử lý duplicate key
+### 8.7. Java: Unique Index and Handling Duplicate Keys
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -470,25 +470,25 @@ try {
             .append("tenantId", "tenant-a")
             .append("emailNormalized", "a@example.com"));
 } catch (MongoWriteException failure) {
-    // Trong production: phân loại error code trước khi quyết định
-    // đây là xung đột unique hay lỗi ghi khác.
+    // In production: inspect the error code before deciding
+    // whether this is a unique conflict or another write failure.
     throw failure;
 }
 ~~~
 
-Chỉ bắt <code>MongoWriteException</code> rồi trả “email đã tồn tại” cho **mọi** lỗi là sai: cần kiểm tra duplicate key error code (thường là 11000) và index liên quan, đồng thời lưu ý các loại exception khác (bulk write, write concern, timeout).
+Catching <code>MongoWriteException</code> and returning "email already exists" for **every** failure is wrong: inspect the duplicate key error code (commonly 11000) and the offending index, and also account for other exception types (bulk write, write concern, timeout).
 
-Unique index bảo vệ tập khóa nhưng không tự cung cấp tính **idempotent** cho mọi command. Với retry sau timeout, cần ID/operation key ổn định và xác minh document đã tồn tại có cùng payload/ý định nghiệp vụ hay không.
+A unique index protects key sets yet does not automatically make every command **idempotent**. For retries after timeouts, use stable IDs/operation keys and verify whether an existing document matches the same payload and business intent.
 
-## 9. Chỉ mục đa khóa (multikey index): field array
+## 9. Multikey Indexes: Array Fields
 
-### 9.1. Một field là array, index có thể là multikey
+### 9.1. When a Field Is an Array, the Index Can Be Multikey
 
 ~~~javascript
 db.products.createIndex({ tags: 1 });
 ~~~
 
-Nếu <code>tags</code> chứa array, MongoDB tạo multikey index trên các giá trị phần tử phù hợp. Ví dụ document:
+If <code>tags</code> holds an array, MongoDB creates a multikey index across matching element values. Example document:
 
 ~~~javascript
 {
@@ -497,17 +497,17 @@ Nếu <code>tags</code> chứa array, MongoDB tạo multikey index trên các gi
 }
 ~~~
 
-Một query:
+Query:
 
 ~~~javascript
 db.products.find({ tags: "nosql" });
 ~~~
 
-có thể sử dụng index để tìm product có phần tử <code>"nosql"</code>. MongoDB xử lý index entries của array và kết quả document theo semantics phù hợp, không tự trả một document nhiều lần chỉ vì index có nhiều phần tử trùng.
+can use the index to find products containing <code>"nosql"</code>. MongoDB manages array index entries and deduplicates document results per proper semantics rather than returning the same document multiple times for duplicate entries.
 
-### 9.2. Compound multikey index
+### 9.2. Compound Multikey Index
 
-Nếu thường lọc sản phẩm theo category và tag:
+When frequently filtering products by category and tag:
 
 ~~~javascript
 db.products.createIndex({
@@ -525,13 +525,13 @@ db.products.find({
 });
 ~~~
 
-Đây là compound index có field <code>tags</code> là array, nên trở thành multikey khi dữ liệu có array. Một index có thể đồng thời là **compound** và **multikey**; các loại index trong đề bài không phải năm nhóm loại trừ nhau.
+This is a compound index where <code>tags</code> is an array, making it multikey once array documents exist. One index can be both **compound** and **multikey**; the five index categories in this lesson are not mutually exclusive.
 
-### 9.3. Giới hạn “parallel arrays”
+### 9.3. The "Parallel Arrays" Restriction
 
-MongoDB có ràng buộc quan trọng đối với compound multikey index: một document không thể có **nhiều field index độc lập là array** gây index trên parallel arrays không được hỗ trợ.
+MongoDB enforces a major restriction on compound multikey indexes: a single document cannot have **multiple independent indexed fields that are arrays**, as indexing parallel arrays is unsupported.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~javascript
 {
@@ -541,13 +541,13 @@ Ví dụ nguy hiểm:
 }
 ~~~
 
-Một compound index <code>{tags:1, colors:1}</code> có thể không tạo được khi có document chứa cả hai field dạng array; nếu index được tạo trước trong dữ liệu chưa vi phạm, những document sau có cấu trúc không phù hợp có thể bị từ chối khi ghi.
+A compound index <code>{tags:1, colors:1}</code> may fail to build when a document has arrays in both fields; if the index is created first on clean data, subsequent writes violating the rule can be rejected.
 
-Không suy mọi field array đều có thể ghép tự do. Cần mô hình hóa dữ liệu theo truy vấn và xác minh giới hạn multikey của server đang dùng.
+Do not assume arbitrary array fields can be freely combined into compound indexes. Model data around queries and verify multikey limits on the target server version.
 
-### 9.4. Array of embedded documents và $elemMatch
+### 9.4. Arrays of Embedded Documents and $elemMatch
 
-Giả sử đơn có các dòng sản phẩm:
+Suppose an order has product lines:
 
 ~~~javascript
 {
@@ -559,9 +559,9 @@ Giả sử đơn có các dòng sản phẩm:
 }
 ~~~
 
-Yêu cầu: đơn có **cùng một dòng hàng** chứa <code>sku="P-101"</code> và <code>qty &gt;= 5</code>.
+Requirement: orders where **the same order line** has <code>sku="P-101"</code> and <code>qty &gt;= 5</code>.
 
-Truy vấn sau có thể **sai ngữ nghĩa**:
+The following query can be **semantically wrong**:
 
 ~~~javascript
 db.orders.find({
@@ -570,9 +570,9 @@ db.orders.find({
 });
 ~~~
 
-Vì điều kiện SKU có thể đúng ở phần tử đầu và qty có thể đúng ở phần tử thứ hai, document vẫn phù hợp theo semantics truy vấn nhiều dot-path độc lập.
+Because the SKU condition can match the first element while `qty` matches the second, the document still matches under independent multi-dot-path query semantics.
 
-Dùng <code>$elemMatch</code> để buộc điều kiện thuộc cùng một array element:
+Use <code>$elemMatch</code> to bind conditions to the same array element:
 
 ~~~javascript
 db.orders.find({
@@ -585,7 +585,7 @@ db.orders.find({
 });
 ~~~
 
-Có thể cân nhắc index theo hai đường dẫn trong cùng array of embedded documents:
+Consider an index along two paths within the same array of embedded documents:
 
 ~~~javascript
 db.orders.createIndex({
@@ -594,25 +594,25 @@ db.orders.createIndex({
 });
 ~~~
 
-Trường hợp các key index cùng đi qua **một array path chung** khác với hai parallel arrays độc lập. Tuy nhiên việc index có thể sử dụng compound bounds tốt đến đâu phụ thuộc <code>$elemMatch</code>, index shape và query plan. Dùng <code>explain</code> để đo số keys/docs examined.
+When index keys traverse **one shared array path**, this differs from two independent parallel arrays. However, how well the index builds compound bounds depends on <code>$elemMatch</code>, index shape, and the query plan. Use <code>explain</code> to measure keys and documents examined.
 
-### 9.5. Multikey không tự đảm bảo mọi thứ tự sort
+### 9.5. Multikey Does Not Guarantee Every Sort Order
 
-Array có nhiều phần tử và MongoDB index có thể tạo nhiều khóa index từ cùng document. Sort trên field array hoặc kết hợp filter/range có các quy tắc riêng. Không suy rằng compound multikey index sẽ luôn loại bỏ bước sort và luôn có covered query. Cần xem plan, đặc biệt nếu projection trả field array.
+Arrays hold multiple elements and can generate multiple index entries per document. Sorting on array fields or combining filters/ranges has dedicated rules. Never assume a compound multikey index will always eliminate a sort stage or produce a covered query. Inspect the plan, especially when projections return array fields.
 
-### 9.6. Unique multikey index có ngữ nghĩa dễ gây nhầm
+### 9.6. Unique Multikey Indexes Have Easily Misunderstood Semantics
 
-Nếu đặt <code>unique:true</code> trên field array, uniqueness liên quan **khóa index giữa các document khác nhau**. Các giá trị lặp tạo từ **cùng một document** có thể không làm nó vi phạm unique multikey index theo cách mà ta kỳ vọng khi đọc “mọi phần tử của array phải duy nhất”.
+Placing <code>unique:true</code> on an array field enforces uniqueness across **index keys between different documents**. Duplicate elements inside **the same document** do not necessarily violate a unique multikey index the way people expect when thinking "every element in the array must be unique".
 
-Ví dụ một user có <code>aliases:["a","a"]</code> không được unique multikey index tự biến thành validator cấm phần tử trùng trong cùng document. Nếu nghiệp vụ cần mỗi alias trong array chỉ xuất hiện một lần trong document, cần quy tắc cập nhật/validation riêng. Nếu cần uniqueness giữa user, phải xác định ranh giới và schema rõ ràng.
+For example, a user with <code>aliases:["a","a"]</code> is not automatically rejected by a unique multikey index as an intra-document array-uniqueness validator. If business rules require each alias inside a document's array to be distinct, enforce separate update/validation rules. If uniqueness across users is required, define boundaries and schema explicitly.
 
-## 10. TTL index: tự động xóa document hết hạn
+## 10. TTL Indexes: Automatically Deleting Expired Documents
 
-TTL (**Time To Live**) index là chỉ mục đặc biệt giúp MongoDB dọn document cũ theo thời gian. Nó hữu ích cho session, temporary tokens, dữ liệu trung gian hoặc những loại event có chính sách retention rõ ràng.
+TTL (**Time To Live**) indexes let MongoDB automatically purge old documents over time. They suit sessions, temporary tokens, intermediate state, or events with clear retention policies.
 
-### 10.1. Hai mô hình thời hạn
+### 10.1. Two Expiration Models
 
-**Mô hình A — Hết hạn sau thời gian tính từ mốc gốc**
+**Model A — Expire after a fixed duration from a timestamp**
 
 ~~~javascript
 db.sessions.createIndex(
@@ -621,9 +621,9 @@ db.sessions.createIndex(
 );
 ~~~
 
-Document đủ điều kiện hết hạn khi <code>createdAt + 3600 giây</code> đã qua. Cần <code>createdAt</code> lưu dưới dạng BSON Date hợp lệ.
+A document becomes eligible for expiration once <code>createdAt + 3600 seconds</code> has elapsed. <code>createdAt</code> must be stored as a valid BSON Date.
 
-**Mô hình B — Hết hạn tại mốc expiresAt đã tính trước**
+**Model B — Expire at a precomputed `expiresAt` timestamp**
 
 ~~~javascript
 db.sessions.createIndex(
@@ -632,9 +632,9 @@ db.sessions.createIndex(
 );
 ~~~
 
-Với <code>expireAfterSeconds:0</code>, MongoDB dùng <code>expiresAt</code> như thời điểm hết hạn. Mô hình này phù hợp khi mỗi session/token có hạn khác nhau.
+With <code>expireAfterSeconds:0</code>, MongoDB uses <code>expiresAt</code> directly as the expiration timestamp. This suits sessions or tokens with varying lifetimes.
 
-### 10.2. Trường phải có BSON Date
+### 10.2. Field Must Be a BSON Date
 
 ~~~javascript
 db.sessions.insertOne({
@@ -644,13 +644,13 @@ db.sessions.insertOne({
 });
 ~~~
 
-Một string như <code>"2026-11-29T10:00:00Z"</code> không đồng nghĩa BSON Date. Nếu document không có field TTL hoặc field có kiểu không phù hợp, không được kỳ vọng nó sẽ hết hạn đúng như thiết kế. Với array chứa giá trị Date, MongoDB còn có semantics riêng theo phần tử date sớm nhất; vì vậy nên dùng một field Date đơn trị để tránh vô tình xóa sớm.
+A string like <code>"2026-11-29T10:00:00Z"</code> is not a BSON Date. If a document lacks the TTL field or stores an incompatible type, do not expect it to expire as designed. For arrays of Dates, MongoDB uses specific semantics based on the earliest date element; use a single-valued Date field to avoid accidental premature deletion.
 
-### 10.3. TTL monitor xóa bất đồng bộ
+### 10.3. TTL Monitor Deletes Asynchronously
 
-**TTL index không phải bộ hẹn giờ xóa document chính xác từng mili giây.** MongoDB có cơ chế nền kiểm tra và xóa document đủ điều kiện, chịu ảnh hưởng tải, số lượng document hết hạn và tiến độ xóa. Document có thể vẫn tồn tại một khoảng sau <code>expiresAt</code>.
+**A TTL index is not a millisecond-exact deletion timer.** MongoDB runs a background task checking and deleting eligible documents, subject to server load, backlog size, and deletion progress. Documents can persist for some time after <code>expiresAt</code>.
 
-Với token truy cập hoặc phiên có yêu cầu an ninh, API cần kiểm tra hạn sử dụng khi đọc/xác thực:
+For access tokens or security-sensitive sessions, the API must still check expiration at read/validation time:
 
 ~~~javascript
 db.sessions.findOne({
@@ -659,13 +659,13 @@ db.sessions.findOne({
 });
 ~~~
 
-Điều kiện <code>$gt</code> ở đây chủ động loại session đã quá hạn ngay cả khi TTL monitor chưa xóa vật lý. Dùng **mốc thời gian đáng tin cậy**, cân nhắc clock skew và timezone; MongoDB BSON Date biểu diễn thời điểm UTC đến mili giây, không giữ zone ID.
+The <code>$gt</code> check actively excludes expired sessions even when the TTL monitor has not physically deleted them yet. Use a **trusted clock**, accounting for clock skew and timezones; MongoDB BSON Date represents a UTC instant to millisecond precision and carries no zone ID.
 
-### 10.4. TTL index chủ yếu dùng một field ngày
+### 10.4. TTL Indexes Primarily Use a Single Date Field
 
-TTL index thông thường của MongoDB yêu cầu specification phù hợp với **một field**. Không thiết kế compound TTL kiểu <code>{tenantId:1, expiresAt:1}</code> rồi kỳ vọng MongoDB sẽ tự xóa theo tenant và expiresAt như compound query index. Có các trường hợp TTL đặc biệt/partial TTL phụ thuộc tính năng time-series và phiên bản, nhưng phải kiểm tra phạm vi hỗ trợ riêng.
+Standard MongoDB TTL indexes require a **single-field** specification. Do not design a compound TTL like <code>{tenantId:1, expiresAt:1}</code> expecting MongoDB to expire documents by tenant and `expiresAt` like a compound query index. Special/partial TTL cases exist depending on time-series features and versions, which require verifying exact support boundaries.
 
-Nếu query thường lọc <code>userId</code> và <code>expiresAt</code>, có thể cần **một index truy vấn khác** ngoài single-field TTL index:
+If queries frequently filter on <code>userId</code> and <code>expiresAt</code>, maintain **a separate query index** alongside the single-field TTL index:
 
 ~~~javascript
 db.sessions.createIndex(
@@ -673,15 +673,15 @@ db.sessions.createIndex(
   { expireAfterSeconds: 0 }
 );
 
-// Index riêng cho truy vấn phiên hợp lệ theo user.
+// Separate index for querying active sessions per user.
 db.sessions.createIndex({
   userId: 1, expiresAt: 1
 });
 ~~~
 
-Càng nhiều index càng có chi phí ghi và bộ nhớ; chỉ thêm index truy vấn khi access pattern thực tế cần.
+More indexes add write and memory costs; only add the query index if real access patterns warrant it.
 
-### 10.5. Java: tạo TTL index và lưu Date đúng kiểu
+### 10.5. Java: Creating a TTL Index and Storing Date with the Right Type
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -710,31 +710,31 @@ sessions.insertOne(
                 .append("expiresAt", Date.from(expiry)));
 ~~~
 
-Ví dụ sử dụng **MongoDB Java Sync Driver** và <code>java.util.Date</code> để driver lưu BSON Date. Nếu application sử dụng <code>java.time.Instant</code> qua POJO, cần kiểm tra codec/mapping tương ứng. Không biến <code>Instant</code> thành String rồi trông cậy TTL hiểu nó như ngày.
+This example uses the **MongoDB Java Sync Driver** and <code>java.util.Date</code> so the driver writes a BSON Date. If the application maps <code>java.time.Instant</code> via POJOs, verify the codec/mapping configuration. Never convert <code>Instant</code> to String and expect TTL to treat it as a date.
 
-### 10.6. TTL và retention không đồng nghĩa pháp lý xóa dữ liệu
+### 10.6. TTL and Retention Are Not Legal Data Erasure
 
-Dữ liệu đã hết TTL có thể còn trong backup, bản replica, log hoặc nguồn event khác theo retention policy. Nếu nghiệp vụ yêu cầu xóa dữ liệu cá nhân trên toàn hệ thống, phải thiết kế lifecycle, backup retention và chính sách xóa có kiểm chứng. TTL chỉ xử lý những document đủ điều kiện **trong collection theo phạm vi của nó**.
+TTL-expired data may still reside in backups, replicas, logs, or other event streams per retention policies. If compliance requires erasing personal data across the whole system, design full lifecycle management, backup retention, and verifiable deletion policies. TTL only deletes eligible documents **within its collection scope**.
 
-### 10.7. TTL index trên collection chứa nhiều dữ liệu quá hạn
+### 10.7. Enabling TTL on Collections with Large Expired Backlogs
 
-Khi mới bật TTL trên collection có số lượng lớn document đã hết hạn, MongoDB có thể bắt đầu xóa nhiều bản ghi, tạo tải write/I/O và ảnh hưởng các query khác. Trước khi rollout, ước tính số document hết hạn, kiểm tra bản sao lưu và thực hiện migration/dọn dẹp có giới hạn theo kế hoạch.
+When turning on TTL on a collection that already holds huge numbers of expired documents, MongoDB may begin deleting many records, generating heavy write/I/O load and impacting other queries. Before rollout, estimate expired counts, verify backups, and perform bounded cleanup or staged migration per plan.
 
-## 11. Năm nhóm chỉ mục: bảng phân biệt nhanh
+## 11. Five Index Categories: Quick Comparison
 
-| Loại/đặc tính | Ví dụ | Mục tiêu | Giới hạn trọng tâm |
+| Type / trait | Example | Purpose | Key limitations |
 |---|---|---|---|
-| **Single-field** | <code>{customerId:1}</code> | Filter/sort theo một trường | Không đủ cho mọi filter + sort khác |
-| **Compound** | <code>{customerId:1,status:1,createdAt:-1}</code> | Kết hợp điều kiện và sort; tận dụng prefix | Thứ tự khóa và hướng sort quyết định lợi ích |
-| **Unique** | <code>{tenantId:1,emailNormalized:1}</code>, unique | Bảo vệ khóa nghiệp vụ không trùng | Null/missing, collation, partial, sharded constraints |
-| **Multikey** | <code>{tags:1}</code> khi tags là array | Query theo phần tử array | Parallel arrays, bounds, sort và uniqueness đặc thù |
-| **TTL** | <code>{expiresAt:1}</code>, expireAfterSeconds=0 | Dọn dữ liệu theo thời gian | Xóa không tức thời, yêu cầu BSON Date, không thay validation |
+| **Single-field** | <code>{customerId:1}</code> | Filter/sort on one field | Insufficient for arbitrary multi-field filters + sorts |
+| **Compound** | <code>{customerId:1,status:1,createdAt:-1}</code> | Combine filters and sort; leverage prefix | Key order and sort directions govern benefit |
+| **Unique** | <code>{tenantId:1,emailNormalized:1}</code>, unique | Prevent duplicate business keys | Null/missing, collation, partial, sharded constraints |
+| **Multikey** | <code>{tags:1}</code> when tags is an array | Query by array elements | Parallel arrays, bounds, sorting, and special uniqueness rules |
+| **TTL** | <code>{expiresAt:1}</code>, expireAfterSeconds=0 | Time-based document cleanup | Non-instant deletion, requires BSON Date, never replaces validation |
 
-Một chỉ mục có thể thuộc nhiều đặc tính: <code>{tenantId:1, aliases:1}</code> có thể vừa compound, multikey và unique nếu cấu hình/dữ liệu cho phép. TTL có ràng buộc đặc biệt, không tùy ý gắn vào một compound index thông thường.
+An index can combine multiple traits: <code>{tenantId:1, aliases:1}</code> can be compound, multikey, and unique at once if data and options allow. TTL has dedicated constraints and cannot be arbitrarily attached to ordinary compound indexes.
 
-## 12. Một lớp Java quản lý index theo collection
+## 12. A Java Class Managing Indexes per Collection
 
-Đoạn sau minh họa MongoDB Java Sync Driver dòng 5.x với <code>MongoDatabase</code> đã được tạo từ **MongoClient dùng chung**. Việc tạo index là thao tác quản trị cần chạy trong migration/startup phase phù hợp, không thực thi trên mỗi request.
+The following illustrates the MongoDB Java Sync Driver 5.x series with a <code>MongoDatabase</code> obtained from a **shared `MongoClient`**. Index creation is an administrative operation to run during migration or startup, not per request.
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -780,7 +780,7 @@ final class ShopIndexBootstrap {
                         .name("uq_users_tenant_email")
                         .unique(true));
 
-        // MongoDB tự nhận biết multikey khi tags là array.
+        // MongoDB automatically detects multikey when tags is an array.
         products.createIndex(
                 Indexes.compoundIndex(
                         Indexes.ascending("category"),
@@ -798,15 +798,15 @@ final class ShopIndexBootstrap {
 }
 ~~~
 
-### 12.1. Điểm cần chú ý khi dùng bootstrap
+### 12.1. Caveats When Using a Bootstrap Class
 
-- Nếu <code>users.emailNormalized</code> là tùy chọn, **unique index thông thường trong ví dụ không phù hợp** cho mọi bộ dữ liệu. Cần schema bắt buộc field hoặc thay bằng partial unique index đã thảo luận.
-- Một index đã tồn tại với cùng tên nhưng specification/options khác có thể gây lỗi; <code>createIndex</code> không phải công cụ tự động “sửa mọi index khác biệt”.
-- Khi chạy nhiều instance service, không nên để tất cả đồng thời triển khai index phức tạp mà không có kế hoạch migration/schema ownership.
-- Build index trên collection lớn có thể tiêu tốn tài nguyên. Cần kiểm tra quyền <code>createIndex</code>, tải production và kế hoạch rollback.
-- Java driver chỉ đưa lệnh tạo index; phải đọc lại metadata và execution plan để xác nhận index thật sự được tạo và được dùng.
+- If <code>users.emailNormalized</code> is optional, **the standard unique index above is unsuitable** for every dataset. Require the field in the schema or switch to the partial unique index discussed earlier.
+- An existing index with the same name but different specification or options can fail; <code>createIndex</code> does not automatically "repair divergent indexes".
+- When running multiple service instances, avoid letting all instances launch heavy index builds concurrently without migration/schema ownership coordination.
+- Building indexes on large collections consumes substantial resources. Check <code>createIndex</code> permissions, production load, and rollback plans.
+- The Java driver merely submits the create command; inspect metadata and execution plans afterward to confirm the index actually exists and is used.
 
-### 12.2. Biến thể partial unique bằng Java
+### 12.2. Partial Unique Variant in Java
 
 ~~~java
 import com.mongodb.client.model.IndexOptions;
@@ -823,11 +823,11 @@ users.createIndex(
                                 new Document("$type", "string"))));
 ~~~
 
-Chỉ dùng **một chiến lược uniqueness chủ đạo** cho cùng yêu cầu: nếu đã có unique index thường, việc thêm partial unique không làm unique index thường biến mất. Phải migration index cũ có kiểm soát sau khi đã xác minh hệ quả thay đổi invariant.
+Keep only **one primary uniqueness strategy** for the same requirement: if a standard unique index already exists, adding a partial unique index does not remove the old one. Migrate the old index cleanly after verifying the impact of changing the invariant.
 
-## 13. Java: dùng filter, sort, projection và limit khớp index
+## 13. Java: Using Filter, Sort, Projection, and Limit Matching the Index
 
-Sau khi tạo compound index cho orders, viết query gửi đầy đủ điều kiện xuống MongoDB:
+After creating the compound index for orders, push all conditions down to MongoDB:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -874,21 +874,21 @@ final class MongoRecentPaidOrders {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. <code>Filters</code> tạo BSON predicate; không ghép trực tiếp đầu vào người dùng thành chuỗi JSON.
-2. <code>sort</code> bám hướng khóa của compound index.
-3. <code>limit</code> giới hạn số document trả, không dùng Java <code>stream().limit()</code> sau khi đã tải toàn bộ dữ liệu.
-4. <code>projection</code> chỉ trả những field cần; ở ví dụ này <code>totalCents</code> **không có trong index** được tạo ở phần trước nên query không mặc nhiên là covered.
-5. <code>createdAt</code> là BSON Date: truyền <code>Date.from(Instant)</code> để giữ so sánh thời gian đúng kiểu, có độ chính xác mili giây.
+1. <code>Filters</code> creates BSON predicates; user input is never concatenated into JSON strings.
+2. <code>sort</code> follows the key directions of the compound index.
+3. <code>limit</code> bounds returned documents server-side instead of calling Java <code>stream().limit()</code> after loading everything.
+4. <code>projection</code> returns only needed fields; here <code>totalCents</code> **is not in the index** created earlier, so the query is not automatically covered.
+5. <code>createdAt</code> is a BSON Date: pass <code>Date.from(Instant)</code> to preserve typed temporal comparisons with millisecond precision.
 
-### 13.1. Vì sao index có thể vẫn FETCH?
+### 13.1. Why Might the Index Still Require FETCH?
 
-Tập field đã select là <code>_id</code>, <code>createdAt</code> và <code>totalCents</code>. Index hiện chứa <code>customerId</code>, <code>status</code>, <code>createdAt</code>, <code>_id</code>, nhưng **thiếu totalCents**. MongoDB có thể dùng index để lọc và sắp xếp, rồi FETCH các document phù hợp để lấy tổng tiền.
+Selected fields are <code>_id</code>, <code>createdAt</code>, and <code>totalCents</code>. The index covers <code>customerId</code>, <code>status</code>, <code>createdAt</code>, <code>_id</code>, yet **lacks `totalCents`**. MongoDB can use the index to filter and sort, then `FETCH` qualifying documents to read the total amount.
 
-Nếu query thực sự là hot path và index cover đem lại lợi ích, có thể cân nhắc thêm <code>totalCents</code> vào một index khác. Nhưng mỗi field thêm lại làm tăng kích thước index và chi phí ghi. Đừng đổi index khi chưa có số liệu.
+If this query is a hot path and a covering index delivers measurable wins, consider including <code>totalCents</code> in an index. Yet every added field enlarges the index and increases write cost. Never change indexes without measurements.
 
-### 13.2. Java: truy vấn array cùng phần tử
+### 13.2. Java: Querying Same-Element Arrays
 
 ~~~java
 import com.mongodb.client.model.Filters;
@@ -906,11 +906,11 @@ for (Document order : matchingLines.limit(100)) {
 }
 ~~~
 
-Với <code>$elemMatch</code>, hai điều kiện áp dụng cho **cùng embedded document** trong array <code>lines</code>. Việc có multikey index phù hợp có thể giảm scan, nhưng phải xem plan thay vì tin rằng index luôn được sử dụng tối ưu.
+With <code>$elemMatch</code>, both conditions apply to **the same embedded document** inside the <code>lines</code> array. Having a matching multikey index can reduce scans, yet inspect the plan rather than assuming optimal index usage automatically.
 
-## 14. Đọc explain: bằng chứng thay vì đoán
+## 14. Reading `explain`: Evidence Instead of Guessing
 
-### 14.1. Chạy explain("executionStats") trong mongosh
+### 14.1. Running `explain("executionStats")` in `mongosh`
 
 ~~~javascript
 db.orders.find({
@@ -922,53 +922,53 @@ db.orders.find({
 }).limit(20).explain("executionStats");
 ~~~
 
-Những chỉ số thường đáng quan tâm:
+Metrics typically worth inspecting:
 
-| Thông tin | Ý nghĩa thực dụng |
+| Field | Practical meaning |
 |---|---|
-| <code>winningPlan</code> | Kế hoạch optimizer chọn; xem stage và index dùng |
-| <code>IXSCAN</code> | Có bước quét index |
-| <code>COLLSCAN</code> | Có bước quét collection |
-| <code>FETCH</code> | Có bước truy cập document ngoài index |
-| <code>SORT</code> | Có bước sắp xếp; kiểm tra chi phí và điều kiện có bị blocking không |
-| <code>totalKeysExamined</code> | Số khóa index được duyệt |
-| <code>totalDocsExamined</code> | Số document được xét |
-| <code>nReturned</code> | Số kết quả được trả |
-| <code>executionTimeMillis</code> | Thời gian theo môi trường/plan, không đồng nhất với latency HTTP |
+| <code>winningPlan</code> | Plan chosen by the optimizer; inspect stages and index used |
+| <code>IXSCAN</code> | Index scan step present |
+| <code>COLLSCAN</code> | Collection scan step present |
+| <code>FETCH</code> | Document lookup step for fields outside index |
+| <code>SORT</code> | Sort step; inspect cost and whether it is blocking |
+| <code>totalKeysExamined</code> | Index keys scanned |
+| <code>totalDocsExamined</code> | Documents examined |
+| <code>nReturned</code> | Results returned |
+| <code>executionTimeMillis</code> | Server timing for that plan run, not equivalent to HTTP latency |
 
-Dạng stage/plan có thể khác theo MongoDB version và query execution engine. Không được yêu cầu mọi phiên bản phải có cùng cấu trúc JSON.
+Stage names and plan structures vary across MongoDB versions and query execution engines. Do not expect every server version to output identical JSON structures.
 
-### 14.2. Ví dụ suy luận từ số liệu
+### 14.2. Inferring from Metrics: Example
 
-Giả định hai phương án truy vấn cùng trả 20 document:
+Suppose two query executions both return 20 documents:
 
-| Metric | Không index phù hợp | Compound index phù hợp |
+| Metric | No suitable index | Suitable compound index |
 |---|---:|---:|
 | <code>nReturned</code> | 20 | 20 |
-| <code>totalDocsExamined</code> | 400.000 | 20 |
+| <code>totalDocsExamined</code> | 400,000 | 20 |
 | <code>totalKeysExamined</code> | 0 | 20 |
-| Bước sort | Có thể cần sort lớn | Có thể đáp ứng từ index |
-| Payload trả về | Tương tự nếu projection/limit giống nhau | Tương tự |
+| Sort step | May need large sort | Satisfied from index |
+| Returned payload | Similar if projection/limit match | Similar |
 
-Các số trong bảng là **minh họa**, không phải benchmark đo thực tế hay bảo đảm MongoDB luôn đạt các giá trị này. Nó cho thấy dù network payload của hai query tương tự, CPU/I/O server có thể rất khác vì index.
+Numbers in the table are **illustrative**, not live benchmarks or guarantees across all MongoDB workloads. They demonstrate that even when two queries return identical network payloads, server CPU and I/O can differ drastically because of the index.
 
-### 14.3. Tránh chỉ nhìn một chỉ số
+### 14.3. Avoid Looking at Only One Metric
 
-<code>nReturned</code> nhỏ chưa đủ: query có thể quét rất nhiều khóa. <code>IXSCAN</code> xuất hiện cũng chưa đủ: nếu quét toàn bộ index hoặc FETCH hàng loạt document rồi filter, chi phí vẫn có thể lớn.
+Small <code>nReturned</code> is not enough: a query could still scan vast numbers of keys. Seeing <code>IXSCAN</code> is not enough either: scanning the entire index or fetching massive numbers of documents to filter afterward remains expensive.
 
-Xem cả:
+Also inspect:
 
-- Tỷ lệ keys/docs examined trên nReturned.
-- Có blocking sort hay không.
-- Số document phải FETCH.
-- Độ trễ p95/p99 khi tải tăng.
-- Kích thước index, cache pressure, lượng write.
-- Selectivity khác nhau giữa các tenant/status.
-- Sự khác nhau giữa query điển hình và outlier/large customer.
+- Ratio of keys/docs examined to `nReturned`.
+- Presence of blocking sorts.
+- Number of documents fetched.
+- p95/p99 latency under load.
+- Index size, cache pressure, and write volume.
+- Selectivity differences across tenants/statuses.
+- Behavior on typical queries vs. outlier/large customers.
 
-## 15. Java: kiểm kê index và quan sát metadata
+## 15. Java: Inspecting Indexes and Observing Metadata
 
-MongoDB Sync Driver cho phép liệt kê index:
+The MongoDB Sync Driver supports listing indexes:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -982,47 +982,47 @@ for (Document index : orders.listIndexes()) {
 }
 ~~~
 
-Các document metadata có thể chứa tên, specification, options như <code>unique</code>, <code>expireAfterSeconds</code>, <code>partialFilterExpression</code> và nhiều trường khác tùy index. Dùng dữ liệu này để kiểm tra schema drift giữa dev/staging/production.
+Metadata documents contain name, specification, and options such as <code>unique</code>, <code>expireAfterSeconds</code>, <code>partialFilterExpression</code>, and more depending on the index. Use this metadata to detect schema drift across dev, staging, and production.
 
-### 15.1. Không bắt đầu bằng hint()
+### 15.1. Do Not Start with `hint()`
 
-Có thể dùng hint trong một số bài đo/điều tra khi cần ép planner thử index cụ thể, nhưng không nên hard-code hint vào mọi query từ đầu. Nếu index bị đổi tên hoặc bị xóa, query có thể thất bại; ép index kém có thể làm plan tệ hơn. Để optimizer chọn mặc định, dùng đo lường có kiểm soát trước khi chỉ định hint.
+Hints can help in controlled experiments or troubleshooting to force the planner onto a specific index, yet should not be hardcoded into every query upfront. If an index is renamed or dropped, hinted queries fail; forcing a poor index worsens plans. Let the optimizer pick by default and measure carefully before ever applying a hint.
 
-### 15.2. Index stats và unused index
+### 15.2. Index Stats and Unused Indexes
 
-MongoDB cung cấp công cụ quan sát như <code>$indexStats</code> và hệ thống profiler/monitoring để hiểu việc sử dụng index. Một index “không được dùng” trong vài giờ chưa chắc vô ích: nó có thể phục vụ job tháng/quý hoặc bảo vệ uniqueness. Unique index có giá trị **bảo vệ dữ liệu** ngay cả khi rất ít query dùng nó.
+MongoDB provides diagnostic tools like <code>$indexStats</code> and profiling/monitoring to observe index usage. An index "unused" for a few hours is not necessarily useless: it might serve monthly/quarterly jobs or enforce uniqueness. Unique indexes provide **data integrity protection** even when rarely queried.
 
-Đừng xóa index chỉ dựa trên bộ đếm access thấp mà không đối chiếu yêu cầu integrity và mọi workload.
+Never drop an index purely because its query access counter looks low without checking data integrity invariants and all workloads.
 
-## 16. Chi phí tạo và duy trì index trong production
+## 16. Production Costs of Creating and Maintaining Indexes
 
-### 16.1. Index tăng đọc nhưng thường làm ghi đắt hơn
+### 16.1. Indexes Speed Reads at the Expense of Writes
 
-Mỗi insert vào <code>orders</code> phải cập nhật những index áp dụng. Khi field được index bị thay đổi, các khóa index tương ứng có thể cần cập nhật. Delete cũng tác động đến index. Chỉ mục lớn dùng thêm storage và memory cache, có thể tăng write amplification và thời gian backup/restore.
+Every insert into <code>orders</code> must update applicable indexes. Modifying indexed fields triggers index key updates. Deletes update indexes too. Large indexes consume storage and memory cache, increasing write amplification and backup/restore durations.
 
-Với mười index trên một collection write-heavy, chi phí có thể khác nhiều so với hai index thiết yếu. Không có ngưỡng “tối đa N index cho mọi collection”; hãy đo throughput và latency theo dữ liệu thực.
+Having ten indexes on a write-heavy collection carries very different overhead than two essential indexes. There is no universal "maximum N indexes for all collections"; measure throughput and latency against real data.
 
-### 16.2. Index build trên collection lớn
+### 16.2. Index Builds on Large Collections
 
-Tạo index khi collection có hàng chục triệu document có thể:
+Creating an index on a collection with tens of millions of documents can:
 
-- Tốn CPU, memory, disk và I/O.
-- Tạo thêm tải cho replication và storage.
-- Tiêu tốn thời gian build, đặc biệt với unique validation hoặc multikey array lớn.
-- Thất bại nếu có duplicate, thiếu dung lượng hoặc specification không hợp lệ.
-- Có thay đổi về mức độ ảnh hưởng concurrent reads/writes tùy phiên bản và topology.
+- Consume substantial CPU, memory, disk, and I/O.
+- Add replication and storage load.
+- Take significant build time, especially with uniqueness validation or large multikey arrays.
+- Fail due to duplicates, insufficient disk, or invalid specifications.
+- Impact concurrent reads and writes differently depending on server version and topology.
 
-Quy trình rollout nên có staging rehearsal, quan sát tài nguyên, thời điểm phù hợp, rollback plan và migration owner rõ ràng. Không nên tự động build index mới trong mọi pod service lúc autoscale.
+Rollouts need staging rehearsal, resource monitoring, scheduled maintenance windows, rollback plans, and clear migration ownership. Never let autoscaling service pods automatically fire heavy index builds at startup.
 
-### 16.3. Thay đổi index không phải chỉ sửa Java code
+### 16.3. Changing Indexes Is Not Just Updating Java Code
 
-Giả sử index cũ:
+Suppose the old index is:
 
 ~~~javascript
 db.orders.createIndex({ customerId: 1 });
 ~~~
 
-Và cần thay bằng:
+And must be replaced with:
 
 ~~~javascript
 db.orders.createIndex({
@@ -1030,39 +1030,39 @@ db.orders.createIndex({
 });
 ~~~
 
-Đừng xóa index cũ ngay khi deploy code mới. Trước tiên build index mới, xác minh query plan và metric, đánh giá workload dùng index cũ; sau đó mới quyết định bỏ index cũ nếu không còn cần. Với quy mô lớn, quá trình chuyển đổi phải xét áp lực tài nguyên và ảnh hưởng lên những tác vụ khác.
+Do not drop the old index immediately when deploying new code. First build the new index, verify query plans and metrics, audit workloads using the old index, and only then drop the old index if no longer needed. At large scale, account for resource pressure and concurrent operations during transitions.
 
-### 16.4. Unique migration cần vệ sinh dữ liệu
+### 16.4. Unique Migrations Require Data Cleanup
 
-Nếu emailNormalized đang có duplicate, việc bật unique không tự sửa dữ liệu. Nên có bước thống kê duplicate và quy tắc xử lý rõ ràng, nhất là trường hợp null/missing và khác cách normalize. Index migration phục vụ cả **tính đúng đắn dữ liệu** chứ không chỉ tốc độ đọc.
+If `emailNormalized` already contains duplicates, adding a unique index will not magically fix the data. Count duplicates and define explicit cleanup rules first, especially for null/missing values and normalization discrepancies. Index migrations serve **data correctness**, not only read speed.
 
-### 16.5. TTL rollout có thể tạo tải xóa lớn
+### 16.5. TTL Rollouts Can Trigger Heavy Delete Load
 
-Trước khi thêm TTL cho <code>expiresAt</code> trên collection có nhiều năm dữ liệu, cần đếm/sampling bản ghi đã hết hạn, chuẩn bị backup, ước lượng I/O và tác động thay đổi retention. Một TTL index có thể kích hoạt việc xóa backlog rất lớn theo tiến trình nền.
+Before enabling TTL on <code>expiresAt</code> on a collection holding years of data, count or sample already-expired records, ensure backups, and estimate I/O and retention impact. A new TTL index can trigger massive background backlog deletions.
 
-## 17. Quy tắc dữ liệu làm thay đổi hiệu quả index
+## 17. Data Discipline That Governs Index Effectiveness
 
-### 17.1. Data type phải nhất quán
+### 17.1. Data Types Must Be Consistent
 
-Nếu <code>createdAt</code> ở một số document là BSON Date, số khác là String, query range bằng Date sẽ không có cùng nghĩa trên mọi document. Index không tự biến String thành Date. Nên chuẩn hóa schema và migration dữ liệu.
+If <code>createdAt</code> is a BSON Date in some documents and a String in others, Date range queries will behave inconsistently across documents. Indexes do not coerce Strings into Dates. Standardize schemas and migrate legacy data.
 
-### 17.2. Collation phải khớp mục tiêu so sánh
+### 17.2. Collation Must Match Comparison Intent
 
-Index với collation case-insensitive có thể không được dùng tối ưu cho query không chỉ định collation tương ứng. Chọn quy tắc so sánh theo sản phẩm, sau đó dùng nhất quán khi tạo index, ghi và truy vấn. Không dùng <code>toLowerCase()</code> không kiểm soát cho toàn bộ Unicode nếu nghiệp vụ đòi normalization đặc biệt.
+A case-insensitive index may not serve queries omitting the matching collation. Pick product comparison rules and apply them uniformly at index creation, write time, and query time. Never blindly rely on locale-dependent <code>toLowerCase()</code> across Unicode if business logic demands specific normalization.
 
-### 17.3. Null và missing có thể khác trong business rule
+### 17.3. Null and Missing Can Differ in Business Rules
 
-MongoDB có semantics truy vấn và index cho null/missing, nhưng business code có thể phân biệt “không đăng ký email” với “email đã bị xóa” hoặc “email null bị lỗi mapping”. Unique index thông thường không thay thế schema validator.
+MongoDB defines specific query and index semantics for null/missing, yet business logic may differentiate "never registered an email" from "email removed" or "null email from mapping bug". Standard unique indexes do not replace schema validators.
 
-### 17.4. Array càng lớn, multikey index càng nặng
+### 17.4. Larger Arrays Make Multikey Indexes Heavier
 
-Một document có array hàng nghìn phần tử có thể sinh nhiều index entries và tác động thời gian cập nhật, lưu trữ. Nếu array thường tăng không giới hạn hoặc cần truy vấn độc lập từng phần tử, có thể cân nhắc tách thành collection theo access pattern.
+A document with thousands of array elements generates massive numbers of index entries, impacting update times and storage. If arrays grow unbounded or elements need independent querying, consider splitting into a separate collection matching access patterns.
 
-### 17.5. Truy vấn không sargable hoặc regex
+### 17.5. Non-Sargable Expressions or Regex
 
-Một số biểu thức xử lý field qua phép biến đổi, regex không có tiền tố phù hợp hoặc các filter tính toán phức tạp có thể không tận dụng B-tree index như equality/range thông thường. Không thêm B-tree index rồi kỳ vọng mọi truy vấn tìm kiếm tự được tối ưu; nếu search là use case chính, đánh giá cơ chế indexing/search thích hợp và quy mô triển khai.
+Expressions transforming fields at query time, unanchored regexes, or complex computed filters may fail to use B-tree indexes like simple equality/range predicates. Do not add a B-tree index expecting every search query to accelerate; if full search is a core use case, evaluate dedicated search indexing mechanisms and deployment scale.
 
-## 18. Phân trang và index: tránh sort không ổn định
+## 18. Pagination and Indexes: Avoiding Unstable Sorts
 
 Offset pagination:
 
@@ -1076,11 +1076,11 @@ db.orders.find({
 }).skip(10000).limit(20);
 ~~~
 
-Cách này vẫn phải xử lý/đi qua nhiều kết quả trước offset. Với trang sâu, chi phí có thể tăng và dữ liệu thay đổi giữa các request có thể tạo trùng/bỏ sót.
+This still traverses many skipped entries. On deep pages, cost rises and concurrent changes can cause duplicates or skipped items.
 
-### 18.1. Keyset pagination
+### 18.1. Keyset Pagination
 
-Sau khi trang trước kết thúc ở <code>(lastCreatedAt, lastId)</code>, trang tiếp theo theo thứ tự giảm dần cần điều kiện lexicographic:
+After the previous page ends at <code>(lastCreatedAt, lastId)</code>, the next page in descending order needs a lexicographic condition:
 
 ~~~javascript
 db.orders.find({
@@ -1099,49 +1099,49 @@ db.orders.find({
 }).limit(20);
 ~~~
 
-Các kiểu dữ liệu <code>createdAt</code> và <code>_id</code> phải phù hợp với sort và cursor. Nếu ID là <code>ObjectId</code>, cursor phải giữ ObjectId, không tự chuyển thành string rồi so khác kiểu. Compound index theo customer/status/createdAt/_id có thể hỗ trợ các nhánh filter, nhưng cần kiểm tra plan thực tế vì <code>$or</code> có thể được tối ưu theo cách khác nhau.
+The data types of <code>createdAt</code> and <code>_id</code> must match the sort and cursor. If IDs are <code>ObjectId</code>, the cursor must preserve ObjectId rather than comparing as strings. A compound index on customer/status/createdAt/_id can assist the filter branches, though inspect the real plan because `$or` optimization varies.
 
-Keyset pagination thường tốt hơn offset lớn nhưng **không tự tạo snapshot nhất quán** khi dữ liệu tiếp tục được ghi/cập nhật. Cần hợp đồng về thay đổi trong lúc phân trang.
+Keyset pagination typically beats deep offsets, yet **does not automatically provide a consistent snapshot** when writes continue concurrently. Establish an explicit contract for mutations during pagination.
 
-## 19. Test correctness: chỉ mục không thay thế kiểm thử kết quả
+## 19. Testing Correctness: Indexes Never Replace Result Verification
 
-### 19.1. Các case test cần có
+### 19.1. Essential Test Cases
 
-| Nhóm index | Test cơ bản | Test ranh giới |
+| Index group | Basic tests | Boundary tests |
 |---|---|---|
-| Single-field | Filter customerId trả đúng kết quả | Không có match, field missing, dữ liệu rất lệch phân phối |
-| Compound | Filter equality, sort và limit đúng | Cùng createdAt, đảo hướng sort, query bỏ prefix |
-| Unique | Hai document trùng khóa bị chặn | Null/missing, tenant khác nhau, concurrent inserts, partial filter |
-| Multikey | Query tag có phần tử phù hợp | Array rỗng, tag trùng, hai điều kiện ở khác phần tử |
-| TTL | Document có expiresAt là Date đủ điều kiện xóa | expiresAt là String/missing, thời điểm ngay biên, TTL chưa xóa |
-| Covered query | Explain cho thấy giảm FETCH khi phù hợp | Thêm một field ngoài index khiến plan thay đổi |
-| Migration | Index mới được tạo và query dùng được | Dữ liệu cũ duplicate, thiếu quyền, index specification conflict |
+| Single-field | customerId filter returns right documents | Zero matches, missing field, heavily skewed distribution |
+| Compound | Equality filter, sort, and limit accurate | Tied createdAt, reversed sort directions, query skipping prefix |
+| Unique | Duplicate key rejected across two documents | Null/missing, distinct tenants, concurrent inserts, partial filter |
+| Multikey | Tag query finds matching element | Empty array, duplicate tags, two conditions on different elements |
+| TTL | Document with Date expiresAt eligible for removal | String/missing expiresAt, exact boundary instant, TTL delayed |
+| Covered query | Explain shows reduced FETCH where applicable | Adding unindexed projection field alters plan |
+| Migration | New index built and used by queries | Legacy duplicates, missing privileges, index spec conflicts |
 
-**Quan trọng:** test duy nhất bằng việc “MongoDB trả đúng dữ liệu” chưa đủ chứng minh index đã dùng hiệu quả. Cần test correctness **và** đo query plan/performance riêng.
+**Important:** Testing merely that "MongoDB returns the right data" does not prove an index is used effectively. Test correctness **and** inspect query plans/performance separately.
 
-### 19.2. Unit test và integration test phục vụ mục tiêu khác nhau
+### 19.2. Unit Tests vs. Integration Tests Serve Different Goals
 
-Unit test có thể kiểm tra hàm xây predicate hoặc validator. Integration test với MongoDB thật mới kiểm tra được unique index, multikey semantics, TTL monitor, collation, BSON type, query plan và hành vi cạnh tranh.
+Unit tests verify predicate builders and validators. Integration tests against a real MongoDB instance are required to verify unique indexes, multikey semantics, TTL monitoring, collation, BSON types, query plans, and concurrency behavior.
 
-Ví dụ kiến trúc test:
+Example test architecture:
 
 ~~~text
 JUnit 5
   |
-  +-- MongoDB Testcontainers / test deployment cô lập
+  +-- MongoDB Testcontainers / isolated test deployment
        |
-       +-- Chuẩn bị dữ liệu test, index, version
-       +-- Insert/query và assert kết quả
-       +-- Kiểm tra DuplicateKeyException / write error code
-       +-- Kiểm tra listIndexes và explain
-       +-- Dọn test database cô lập
+       +-- Seed test data, indexes, versions
+       +-- Insert/query and assert results
+       +-- Verify DuplicateKeyException / write error codes
+       +-- Inspect listIndexes and explain
+       +-- Clean up isolated test database
 ~~~
 
-Khi chạy Testcontainers, version MongoDB/driver/JDK cần được pin và tương thích. Không dùng database production làm môi trường chạy test có lệnh xóa hoặc tạo TTL.
+When running Testcontainers, pin compatible MongoDB, driver, and JDK versions. Never point destructive or TTL tests at production databases.
 
-### 19.3. Test TTL phải chấp nhận tính bất đồng bộ
+### 19.3. TTL Tests Must Accommodate Asynchronous Execution
 
-Không viết một test yếu như:
+Do not write brittle tests like:
 
 ~~~text
 Insert expiresAt = now - 1 second
@@ -1149,96 +1149,96 @@ sleep(100)
 assert document == null
 ~~~
 
-TTL monitor chạy nền, có thể chưa thực hiện xóa. Với test TTL thực sự, nên poll trong một **deadline đủ lớn** và thất bại nếu vượt deadline; không dùng một lần sleep cố định làm bằng chứng về ngữ nghĩa TTL. Với logic bảo mật hết hạn, hãy test riêng rằng query/API **không trả session đã hết hạn**, kể cả khi document vẫn còn vật lý.
+The TTL monitor runs in the background and may not have deleted the document yet. For real TTL tests, poll within a **generous deadline** and fail if the deadline expires; avoid fixed single sleeps as proof of TTL semantics. For expiration security logic, test separately that queries/APIs **never return expired sessions**, even while the document physically remains.
 
-### 19.4. Test tính duy nhất khi concurrent writes
+### 19.4. Testing Uniqueness Under Concurrent Writes
 
-Hai thread cùng insert user với <code>(tenant-a, emailNormalized=a@example.com)</code>. Kỳ vọng không thể cả hai commit thành công thành **hai document khác nhau cùng khóa unique**. Tuy nhiên một lỗi timeout có thể có unknown outcome; cần xác minh document/operation ID ở trạng thái cuối, không đơn giản kết luận mọi exception là duplicate.
+Two threads concurrently insert users with <code>(tenant-a, emailNormalized=a@example.com)</code>. Neither may commit **two distinct documents with the same unique key**. However, a timeout leaves an ambiguous outcome; inspect the final document/operation ID state rather than blindly treating every exception as a duplicate.
 
-### 19.5. Đo trên dữ liệu đại diện
+### 19.5. Measuring on Representative Data
 
-Thử với:
+Test with:
 
-- Ít document và hàng triệu document.
-- Một tenant có 50% dữ liệu; các tenant khác rất nhỏ.
-- Status PAID chiếm 1%, 50%, 99%.
-- Array tags có 2 phần tử so với 200 phần tử.
-- Một lượng lớn sessions đã hết hạn khi bật TTL.
-- Nhiều writer đồng thời và query trong thời gian build index.
+- Few documents vs. millions of documents.
+- One tenant holding 50% of the data while other tenants are tiny.
+- Status PAID accounting for 1%, 50%, and 99%.
+- Tag arrays of 2 elements vs. 200 elements.
+- Large backlogs of expired sessions when enabling TTL.
+- Multiple concurrent writers and queries during index builds.
 
-Tỷ lệ dữ liệu và concurrency có thể quyết định một index hữu ích ở dev nhưng kém ở production.
+Data skew and concurrency often make an index look great in dev yet perform poorly in production.
 
-## 20. Troubleshooting qua biểu hiện
+## 20. Troubleshooting by Symptom
 
-### 20.1. “Đã tạo index mà truy vấn vẫn chậm”
+### 20.1. "Created an index, yet the query is still slow"
 
-Đọc <code>explain("executionStats")</code>, kiểm tra index key order, prefix, filter, sort, collation và lượng document/keys examined. Một index không phù hợp với query shape sẽ không tự tạo phép tối ưu mong muốn. Cần xem cả tải server, memory/cache và network.
+Inspect <code>explain("executionStats")</code>, checking key order, prefix, filters, sorts, collations, and keys/docs examined. An index mismatched with the query shape will not optimize it automatically. Also inspect server load, memory/cache, and network.
 
-### 20.2. “Unique index không tạo được”
+### 20.2. "Unique index build failed"
 
-Kiểm tra duplicate data, missing/null, kiểu field và collation. Với compound unique index, kiểm tra **tổ hợp** khóa. Nếu dữ liệu nằm trên sharded collection, kiểm tra shard key restrictions. Đừng xóa dữ liệu tùy ý chỉ để index build pass.
+Check for duplicate data, missing/null values, field types, and collations. For compound unique indexes, check key **tuples**. On sharded collections, check shard key restrictions. Never randomly delete data just to get an index build to pass.
 
-### 20.3. “Hai user thiếu email gây duplicate key”
+### 20.3. "Two users without email caused a duplicate key error"
 
-Unique single-field index thông thường có semantics null/missing. Cân nhắc schema yêu cầu email hoặc partial unique index chỉ áp dụng khi có email hợp lệ. Phải kiểm tra cả index cũ đã tồn tại và dữ liệu legacy.
+Standard single-field unique indexes follow null/missing semantics. Consider requiring email in the schema or switching to a partial unique index covering only valid emails. Inspect legacy indexes and existing data too.
 
-### 20.4. “Một document không được index do field là array”
+### 20.4. "A document could not be indexed due to an array field"
 
-Thông thường array tạo multikey; nhưng compound index trên **parallel arrays** có ràng buộc. Kiểm tra schema field, loại array và index key paths. Đừng sửa bằng cách bỏ unique hoặc nuốt write error nếu invariant vẫn cần.
+Normally arrays create multikey entries; however, compound indexes spanning **parallel arrays** are restricted. Inspect field schemas, array types, and index key paths. Never fix this by dropping uniqueness or swallowing write errors if the invariant still matters.
 
-### 20.5. “Query lines.sku và lines.qty trả đơn sai”
+### 20.5. "Queries on lines.sku and lines.qty return wrong orders"
 
-Có thể hai điều kiện đang match hai phần tử khác nhau trong cùng array. Dùng <code>$elemMatch</code> nếu cùng một phần tử phải thỏa toàn bộ điều kiện.
+The two conditions may be matching two different elements in the same array. Use <code>$elemMatch</code> whenever the same element must satisfy all conditions.
 
-### 20.6. “Session vẫn còn sau expiresAt”
+### 20.6. "Sessions still exist past expiresAt"
 
-TTL dọn bất đồng bộ; kiểm tra xem TTL index thực sự tồn tại, specification có expireAfterSeconds đúng không, <code>expiresAt</code> có kiểu BSON Date không, TTL monitor có đang hoạt động và có backlog xóa không. Với quyền truy cập, lọc hết hạn tại query/API, không chờ xóa vật lý.
+TTL cleanup is asynchronous; verify the TTL index actually exists, `expireAfterSeconds` is configured properly, <code>expiresAt</code> is a BSON Date, and the TTL monitor is running without a massive delete backlog. For access control, filter expiration at query/API level rather than relying on physical deletion.
 
-### 20.7. “Sau khi thêm index, ghi chậm hoặc disk đầy”
+### 20.7. "After adding an index, writes slowed down or disk filled up"
 
-Kiểm tra tổng số index, kích thước, multikey entries, tần suất cập nhật field, disk I/O, cache pressure và index build/backfill. Đánh giá loại bỏ index dư thừa theo workload, **không** xóa index unique vì số lượt dùng query thấp.
+Inspect total index count, sizes, multikey entry counts, update frequency on indexed fields, disk I/O, cache pressure, and index builds/backfills. Consider pruning redundant indexes based on workload, yet **never** drop a unique index merely due to low query counts.
 
-### 20.8. “Index dùng trên local nhưng không dùng ở production”
+### 20.8. "Index is used locally but not in production"
 
-Phân bố dữ liệu, statistics, workload, phiên bản engine, collation, query parameters hoặc plan cache có thể khác. Dùng explain và số liệu production an toàn, kiểm tra schema drift; không ép hint từ một lần benchmark local.
+Data distribution, statistics, workload, engine version, collation, query parameters, or plan caches may differ. Use safe production metrics and explain, check for schema drift, and never force hints from a single local benchmark.
 
-## 21. Thiết kế một bộ index tối thiểu cho cửa hàng
+## 21. Designing a Minimal Index Set for the Store
 
-Dựa trên bốn use case chính, một cấu hình minh họa:
+Based on the four primary use cases, an illustrative setup:
 
-| Collection | Index | Lý do | Chi phí / điều kiện |
+| Collection | Index | Reason | Cost / condition |
 |---|---|---|---|
-| orders | <code>{_id:1}</code> có sẵn | Lookup đơn theo ID | Unique bắt buộc cho _id |
-| orders | <code>{customerId:1,status:1,createdAt:-1,_id:-1}</code> | Lọc và sort đơn của khách | Write amplification; query bỏ prefix có thể không tối ưu |
-| users | <code>{tenantId:1,emailNormalized:1}</code>, unique | Không trùng email trong một tenant | Phải xác định null/missing và collation |
-| products | <code>{category:1,tags:1}</code> | Tìm sản phẩm theo category/tag | Multikey entries; tránh parallel arrays |
-| sessions | <code>{expiresAt:1}</code>, TTL 0 giây | Dọn session quá hạn | Xóa không tức thời; bảo mật phải check expiry |
-| sessions | <code>{userId:1,expiresAt:1}</code> nếu cần | Liệt kê session còn hiệu lực của user | Index bổ sung; chỉ thêm khi workload chứng minh |
+| orders | <code>{_id:1}</code> built-in | Order lookup by ID | Mandatory uniqueness on `_id` |
+| orders | <code>{customerId:1,status:1,createdAt:-1,_id:-1}</code> | Filter and sort customer orders | Write amplification; prefix-skipping queries may suffer |
+| users | <code>{tenantId:1,emailNormalized:1}</code>, unique | Unique email per tenant | Must define null/missing and collation rules |
+| products | <code>{category:1,tags:1}</code> | Search products by category/tag | Multikey entries; avoid parallel arrays |
+| sessions | <code>{expiresAt:1}</code>, TTL 0s | Clean up expired sessions | Non-instant removal; security must check expiry |
+| sessions | <code>{userId:1,expiresAt:1}</code> if needed | List active sessions per user | Extra index; add only if workload justifies |
 
-Đây là một **điểm khởi đầu kiểm thử**, không phải bộ index tối ưu bất biến. Tùy workload, có thể cần index khác cho query analytics, admin console, archive và jobs. Quan trọng là **mỗi index có truy vấn hoặc invariant cụ thể làm lý do tồn tại**.
+This is a **testable starting point**, not an immutable optimal set. Depending on workload, additional indexes may be needed for analytics, admin consoles, archiving, or background jobs. What matters is that **every index has a measurable query or invariant justifying its existence**.
 
-## 22. Bài tập thực hành: từ yêu cầu đến index, Java query và explain
+## 22. Practice Exercise: From Requirements to Indexes, Java Queries, and `explain`
 
-**Bối cảnh:** một ứng dụng Java quản lý đơn hàng, người dùng, sản phẩm và session. MongoDB là kho document. Yêu cầu đọc/ghi được mô tả như sau:
+**Scenario:** A Java application manages orders, users, products, and sessions in MongoDB as the document store. Read/write requirements:
 
-- Hiển thị 20 đơn PAID mới nhất theo khách.
-- Không cho tạo trùng email đã chuẩn hóa trong cùng tenant; email có thể là tùy chọn ở giai đoạn khách chưa hoàn tất đăng ký.
-- Tìm sản phẩm có tag <code>nosql</code> thuộc category <code>book</code>.
-- Tìm đơn có dòng hàng SKU P-101 và số lượng ít nhất 5 **trong cùng dòng**.
-- Không cho dùng session sau <code>expiresAt</code>; dữ liệu hết hạn cần tự dọn nhưng dọn trễ được chấp nhận trong giới hạn vận hành.
+- Display a customer's 20 newest PAID orders.
+- Prevent duplicate normalized emails within the same tenant; email may be optional for users who have not completed registration.
+- Find products tagged <code>nosql</code> in category <code>book</code>.
+- Find orders containing an order line with SKU P-101 and quantity at least 5 **on the same line**.
+- Disallow session usage after <code>expiresAt</code>; expired data should clean up automatically, with bounded cleanup delay acceptable.
 
-### Phần A — Thiết kế schema/index
+### Part A — Schema/Index Design
 
-1. Viết query MongoDB và chỉ rõ equality, range, sort, limit, projection.
-2. Thiết kế compound index cho orders; giải thích vì sao thứ tự <code>customerId</code>, <code>status</code>, <code>createdAt</code>, <code>_id</code> phù hợp.
-3. Thiết kế **partial unique index** cho email tùy chọn; test null/missing và hai tenant khác nhau.
-4. Tạo multikey index cho products; chứng minh query tag chỉ cần một phần tử trong array.
-5. Viết query <code>$elemMatch</code> cho dòng hàng; tạo multikey index phù hợp nếu hiệu quả sau đo.
-6. Tạo TTL index trên BSON Date <code>expiresAt</code>; giải thích vì sao API vẫn cần điều kiện chưa hết hạn.
+1. Write the MongoDB queries identifying equality, range, sort, limit, and projection.
+2. Design the compound index for orders; explain why the order <code>customerId</code>, <code>status</code>, <code>createdAt</code>, <code>_id</code> fits.
+3. Design a **partial unique index** for optional emails; test null/missing and two distinct tenants.
+4. Create the multikey index for products; verify tag queries match a single array element.
+5. Write the <code>$elemMatch</code> query for order lines; create a matching multikey index if measurements show benefit.
+6. Create the TTL index on BSON Date <code>expiresAt</code>; explain why the API still needs an unexpired predicate.
 
-### Phần B — Java Sync Driver
+### Part B — Java Sync Driver
 
-Viết một lớp <code>IndexBootstrap</code> và các repository:
+Write an <code>IndexBootstrap</code> class and repositories:
 
 ~~~text
 MongoClient singleton
@@ -1250,64 +1250,64 @@ MongoClient singleton
      -> sessions: findActiveSession(sessionId, now)
 ~~~
 
-Chỉ dùng các API và kiểu dữ liệu driver phù hợp; lưu BSON Date cho thời gian, kiểm tra duplicate key code, không tạo client/index trong mỗi request.
+Use proper driver APIs and types; store BSON Dates for timestamps, check duplicate key error codes, and avoid creating clients or indexes per request.
 
-### Phần C — Bằng chứng hiệu năng
+### Part C — Performance Evidence
 
-1. Sinh tập dữ liệu có hàng trăm nghìn orders và nhiều phân bố status/customer.
-2. Đo query không index chuyên biệt (trên collection test, không xóa index production).
-3. Tạo compound index, chạy <code>explain("executionStats")</code>.
-4. Ghi lại keys/docs examined, nReturned, blocking sort và latency.
-5. Thử projection ít field và giải thích vì sao có thể giúp payload nhưng chưa chắc loại FETCH.
-6. Thử trang đầu và trang sâu; so sánh skip với keyset khi phù hợp.
+1. Seed hundreds of thousands of orders across varied status and customer distributions.
+2. Measure the query without a specialized index (on a test collection—never drop production indexes).
+3. Create the compound index and run <code>explain("executionStats")</code>.
+4. Record keys/docs examined, `nReturned`, blocking sorts, and latency.
+5. Test narrow projections and explain why they shrink payloads without necessarily eliminating `FETCH`.
+6. Test page 1 and deep pages; compare `skip` with keyset pagination where applicable.
 
-### Phần D — Bằng chứng tính đúng đắn
+### Part D — Correctness Evidence
 
-| Bài kiểm tra | Kết quả mong đợi |
+| Test | Expected outcome |
 |---|---|
-| Hai user cùng email/tenant | Không thể có hai document vi phạm unique index |
-| Hai user cùng email khác tenant | Được phép nếu business rule cho phép |
-| Nhiều user thiếu email | Không gây duplicate nếu partial index và schema được thiết kế đúng |
-| Array lines có SKU ở phần tử 1, qty ở phần tử 2 | Query <code>$elemMatch</code> không match sai |
-| Session expiresAt đã qua nhưng document chưa xóa | API coi session hết hiệu lực |
-| TTL monitor chạy trễ | Không coi đó là lỗi security vì API đã kiểm tra expiry |
-| Truy vấn sort với cùng createdAt | Dùng _id làm tie-breaker, thứ tự ổn định |
-| Unique index build với dữ liệu trùng | Migration phát hiện, xử lý trước khi áp đặt invariant |
-| Mỗi lần insert/update | Đánh giá overhead của toàn bộ index |
-| Bỏ index cũ trong test | Xác minh plan/truy vấn liên quan không bị suy giảm bất ngờ |
+| Two users with same email/tenant | Cannot create two documents violating unique index |
+| Two users with same email, different tenants | Allowed if business rules permit |
+| Multiple users missing email | No duplicate error when partial index and schema are properly designed |
+| `lines` array with SKU on element 1, qty on element 2 | <code>$elemMatch</code> query does not falsely match |
+| Session `expiresAt` passed while document still present | API treats session as expired |
+| Delayed TTL monitor | Not a security bug because API checks expiry |
+| Sorted query with tied `createdAt` | Uses `_id` tie-breaker for deterministic order |
+| Unique index build on duplicate data | Migration detects and resolves before enforcing invariant |
+| Every insert/update | Evaluate overhead across all indexes |
+| Dropping old index in test | Verify related plans/queries do not unexpectedly regress |
 
-### Phần E — Báo cáo
+### Part E — Report
 
-Nộp bảng gồm: query pattern, index specification, type/unique/TTL/multikey options, tài liệu giải thích trường hợp index được dùng, kết quả <code>explain</code>, số byte trả, benchmark p95 và ảnh hưởng lên throughput ghi. Với index build/migration cần ghi cả rủi ro data cleanup, rollback và backward compatibility.
+Submit a table containing: query pattern, index specification, type/unique/TTL/multikey options, documentation of when the index applies, `explain` outputs, bytes returned, p95 benchmarks, and write throughput impact. For index builds/migrations, document data cleanup risks, rollback, and backward compatibility.
 
-**Tiêu chí đạt:** chọn được index dựa trên truy vấn và bất biến thay vì “field nào cũng index”; biết diễn giải index prefix/ESR; xử lý đúng unique/null/missing, array/<code>$elemMatch</code> và TTL bất đồng bộ; chứng minh bằng query plan và integration test, không chỉ bằng suy đoán.
+**Passing criteria:** Select indexes from queries and invariants rather than "indexing every field"; interpret prefix/ESR correctly; handle unique/null/missing, arrays/<code>$elemMatch</code>, and async TTL accurately; and prove decisions with query plans and integration tests rather than speculation.
 
-## 23. Câu hỏi tự đánh giá
+## 23. Self-Assessment Questions
 
-1. Vì sao chỉ nhìn một truy vấn trả 20 document chưa đủ kết luận nó hiệu quả?
-2. Chỉ mục <code>{customerId:1}</code> khác <code>{customerId:1,status:1,createdAt:-1}</code> ở những access pattern nào?
-3. Vì sao thứ tự trường trong compound index quan trọng?
-4. Prefix rule nói gì nếu query chỉ lọc field thứ hai của một compound index?
-5. Quy tắc ESR là gì và khi nào cần so sánh biến thể đặt range trước sort?
-6. Vì sao hướng sort <code>{createdAt:-1,_id:1}</code> không đồng nhất với đảo chiều một index có hướng <code>{createdAt:-1,_id:-1}</code>?
-7. Khi nào một query có thể covered và vì sao <code>_id</code> mặc định có thể phá điều kiện?
-8. Index unique trên emailNormalized có bảo vệ chống hai HTTP request đồng thời insert cùng email không?
-9. Tại sao index unique trên một field tùy chọn có thể gây lỗi khi nhiều document thiếu field ấy?
-10. Partial unique index làm thay đổi phạm vi enforcement như thế nào?
-11. Tại sao multi-tenant nên xem xét compound unique thay vì index unique email đơn?
-12. Collation và email normalization có phải cùng một cơ chế không?
-13. Một array <code>tags</code> làm single-field index trở thành multikey ra sao?
-14. Vì sao không thể tự do tạo compound multikey index trên hai parallel arrays?
-15. Nếu cần hai điều kiện đúng trong cùng một phần tử array, phải dùng toán tử nào?
-16. Unique multikey index có tự bảo đảm mọi phần tử bên trong một array của một document đều khác nhau không?
-17. TTL index với <code>expireAfterSeconds:0</code> yêu cầu field thời gian được biểu diễn ra sao?
-18. Tại sao document đã hết TTL nhưng còn tồn tại không đồng nghĩa database lỗi hoặc session còn hợp lệ?
-19. Vì sao thêm một compound index trên <code>userId</code> và <code>expiresAt</code> không thay cho TTL index một field?
-20. <code>IXSCAN</code>, <code>COLLSCAN</code>, <code>FETCH</code> và <code>SORT</code> cung cấp bằng chứng gì?
-21. Vì sao một index mới có thể khiến ghi chậm và disk tăng mạnh?
-22. Những bước nào nên làm trước khi bật unique index cho collection cũ có dữ liệu legacy?
-23. Vì sao không nên chạy <code>createIndex</code> từ mọi HTTP request?
-24. Vì sao một index ít được query sử dụng vẫn có thể rất quan trọng?
-25. Trong sharded collection, việc tạo unique index cần đối chiếu với shard key như thế nào?
+1. Why is seeing a query return 20 documents insufficient to conclude it is efficient?
+2. For which access patterns does <code>{customerId:1}</code> differ from <code>{customerId:1,status:1,createdAt:-1}</code>?
+3. Why does field order inside a compound index matter?
+4. What does the prefix rule say if a query filters only on the second field of a compound index?
+5. What is the ESR rule, and when should you compare placing range before sort?
+6. Why is sorting by <code>{createdAt:-1,_id:1}</code> not equivalent to traversing a <code>{createdAt:-1,_id:-1}</code> index in reverse?
+7. When can a query be covered, and why can default <code>_id</code> break covering?
+8. Does a unique index on `emailNormalized` prevent two concurrent HTTP requests from inserting the same email?
+9. Why can a unique index on an optional field fail when multiple documents omit that field?
+10. How does a partial unique index change the enforcement scope?
+11. Why should multi-tenant systems consider compound unique indexes instead of single-field email uniqueness?
+12. Are collation and email normalization the same mechanism?
+13. How does a <code>tags</code> array make a single-field index multikey?
+14. Why can't you freely create a compound multikey index across two parallel arrays?
+15. Which operator is required when two conditions must hold on the same array element?
+16. Does a unique multikey index guarantee that all elements inside a single document's array are distinct?
+17. How must the timestamp field be typed for a TTL index with <code>expireAfterSeconds:0</code>?
+18. Why does a TTL-expired document still existing in the collection neither prove a database bug nor mean the session is valid?
+19. Why does adding a compound index on <code>userId</code> and <code>expiresAt</code> not replace a single-field TTL index?
+20. What evidence do <code>IXSCAN</code>, <code>COLLSCAN</code>, <code>FETCH</code>, and <code>SORT</code> provide?
+21. Why can adding a new index slow down writes and expand disk usage sharply?
+22. What steps should precede enabling a unique index on an existing collection with legacy data?
+23. Why should <code>createIndex</code> never run on every HTTP request?
+24. Why might an index rarely used by queries still be critical?
+25. In a sharded collection, how must unique index creation align with the shard key?
 
-**Kết luận:** Chỉ mục MongoDB là phần thiết kế của **truy vấn, bất biến dữ liệu và vòng đời**, không chỉ là lệnh tăng tốc. **Single-field** hỗ trợ truy cập theo một trường; **compound** tận dụng tiền tố và sort theo access pattern; **unique** bảo vệ khóa nghiệp vụ trong ranh giới đã định; **multikey** phục vụ array với ngữ nghĩa <code>$elemMatch</code> và giới hạn đặc thù; **TTL** dọn document theo thời gian nhưng không xóa tức thời và không thay điều kiện hết hạn của API. Khi ứng dụng Java dùng MongoDB, cần gắn mỗi index với lý do đo được, triển khai bằng migration có kiểm soát, xác minh bằng <code>explain</code> và integration test, đồng thời tính cả chi phí ghi, lưu trữ, bảo mật và khôi phục.
+**Conclusion:** MongoDB indexes are a design element of **queries, data invariants, and lifecycle**, not just a speed switch. **Single-field** indexes aid single-field access; **compound** indexes leverage prefixes and sorting for access patterns; **unique** indexes protect business keys within defined scopes; **multikey** indexes serve arrays with <code>$elemMatch</code> semantics and specific restrictions; and **TTL** indexes clean up documents over time without instant deletion or replacing API expiration checks. When building Java applications on MongoDB, tie every index to measured justification, roll out via controlled migrations, verify with <code>explain</code> and integration tests, and account for write cost, storage, security, and recovery.

@@ -1,51 +1,51 @@
-# Tách xử lý SOAP khỏi HTTP và kiểm tra transport được phiên bản hỗ trợ
+# Decoupling SOAP Processing from HTTP and Checking Version-Supported Transports
 
-## 1. Tình huống: cùng một hợp đồng SOAP nhưng không phải mọi yêu cầu đều đi qua HTTP
+## 1. Scenario: The Same SOAP Contract, but Not Every Request Travels Over HTTP
 
-Một hệ thống đặt hàng đã triển khai dịch vụ **Spring Web Services (Spring-WS)** theo hướng **contract-first**: XSD định nghĩa `SubmitOrderRequest`/`SubmitOrderResponse`, WSDL công bố operation, JAXB ánh xạ XML sang Java và `@Endpoint` xử lý nghiệp vụ. Ban đầu, đối tác gọi bằng HTTPS:
+An ordering system has implemented a **Spring Web Services (Spring-WS)** service using a **contract-first** approach: an XSD defines `SubmitOrderRequest`/`SubmitOrderResponse`, a WSDL publishes the operation, JAXB maps XML to Java, and an `@Endpoint` handles business logic. Initially, partners call it over HTTPS:
 
 ```text
 SOAP client --HTTPS POST /ws/orders--> Spring-WS endpoint
 ```
 
-Sau đó, công ty muốn thêm một đường truyền nhận SOAP qua **JMS queue** để giảm phụ thuộc kết nối HTTP trực tiếp và tích hợp với broker sẵn có:
+Later, the company wants to add a channel to receive SOAP over a **JMS queue** to reduce reliance on direct HTTP connections and integrate with an existing broker:
 
 ```text
 SOAP client --JMS queue--> Broker --> Spring-WS endpoint
 ```
 
-Có phải viết lại XSD, JAXB model và business logic? **Không nhất thiết.** Spring-WS có kiến trúc tách **XML/SOAP message processing** khỏi một số lớp **transport adapter**. Tuy nhiên, điều này **không** có nghĩa mọi transport đều hỗ trợ mặc định trong mọi phiên bản, hay có thể đổi từ HTTP sang JMS chỉ bằng cách sửa URI.
+Do you have to rewrite the XSD, JAXB models, and business logic? **Not necessarily.** Spring-WS has an architecture that separates **XML/SOAP message processing** from several **transport adapter** layers. However, this does **not** mean every transport is supported by default in every version, or that you can switch from HTTP to JMS simply by changing a URI.
 
-Ví dụ, các câu hỏi vận hành khác hẳn:
+For example, the operational questions are completely different:
 
-- HTTP request/response dùng socket và HTTP status; JMS dùng queue/topic, ack, redelivery, correlation và reply destination.
-- HTTPS xác minh server qua TLS; broker có security/ACL và đôi khi TLS riêng.
-- WSDL 1.1 SOAP/HTTP binding không tự mô tả tất cả semantics JMS/email.
-- SOAP Fault là **nội dung message**, còn HTTP 500, broker timeout hoặc JMS redelivery là **transport behavior**.
-- Client/Spring-WS version có thể hỗ trợ `JmsMessageSender` nhưng dự án chưa có `spring-ws-support` hoặc đang dùng JMS API không tương thích.
+- HTTP request/response uses sockets and HTTP status codes; JMS uses queues/topics, acknowledgements, redelivery, correlation, and reply destinations.
+- HTTPS verifies the server via TLS; a broker has its own security/ACL and sometimes separate TLS.
+- A WSDL 1.1 SOAP/HTTP binding does not automatically describe all JMS/email semantics.
+- A SOAP Fault is **message content**, whereas HTTP 500, broker timeouts, or JMS redelivery are **transport behavior**.
+- A client/Spring-WS version might support `JmsMessageSender`, yet the project may lack `spring-ws-support` or use an incompatible JMS API.
 
-Bài này thuộc chương **Truyền tải mở rộng** của module `SPRING_WEB_SERVICES`. Kiến thức áp dụng cho dịch vụ SOAP contract-first, XSD/WSDL, JAXB, endpoint, SOAP Fault/interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích doanh nghiệp.
+This lesson belongs to the **Extended Transports** chapter of the `SPRING_WEB_SERVICES` module. The knowledge applies to contract-first SOAP services, XSD/WSDL, JAXB, endpoints, SOAP Faults/interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả ranh giới giữa **SOAP Envelope/Body/Header**, Spring-WS dispatch và HTTP/JMS/mail transport.
-2. Hiểu vai trò của `WebServiceMessage`, `WebServiceMessageFactory`, `MessageContext`, `WebServiceMessageReceiver`, `MessageDispatcher` và `WebServiceMessageSender`.
-3. Phân biệt cấu hình client và server: `MessageDispatcherServlet` cho HTTP, `WebServiceMessageListener` cho JMS, `MailMessageReceiver` cho email trong những phiên bản có hỗ trợ.
-4. Biết cách **kiểm tra transport thật sự được phiên bản và classpath hỗ trợ**, không suy từ bài viết cũ hay import IDE.
-5. Thiết kế message exchange pattern cho HTTP sync, JMS request/reply hoặc bất đồng bộ, correlation IDs, retry/ack/DLQ và idempotency.
-6. Kiểm soát transport-specific headers/destinations mà không làm business code phụ thuộc HTTP.
-7. Giữ nguyên XML contract khi đổi đường truyền nhưng **phân biệt WSDL binding, endpoint address và giao thức giao nhận**.
-8. Xây bộ kiểm thử hai tầng: SOAP endpoint logic bằng mock và transport adapter bằng broker/network integration.
+1. Describe the boundary between **SOAP Envelope/Body/Header**, Spring-WS dispatch, and HTTP/JMS/mail transports.
+2. Understand the roles of `WebServiceMessage`, `WebServiceMessageFactory`, `MessageContext`, `WebServiceMessageReceiver`, `MessageDispatcher`, and `WebServiceMessageSender`.
+3. Distinguish client and server configurations: `MessageDispatcherServlet` for HTTP, `WebServiceMessageListener` for JMS, and `MailMessageReceiver` for email in versions that support them.
+4. Know how to **verify which transports are actually supported by the version and classpath**, rather than inferring from old blog posts or IDE imports.
+5. Design message exchange patterns for synchronous HTTP, JMS request/reply or asynchronous messaging, correlation IDs, retry/ack/DLQ, and idempotency.
+6. Control transport-specific headers/destinations without coupling business code to HTTP.
+7. Preserve the XML contract when changing transports while **distinguishing WSDL binding, endpoint address, and delivery protocol**.
+8. Build a two-tier test suite: SOAP endpoint logic with mocks and transport adapters with broker/network integration.
 
-## 2. “SOAP không phụ thuộc HTTP” nghĩa chính xác là gì?
+## 2. What Does “SOAP Is Independent of HTTP” Mean Exactly?
 
-SOAP xác định cấu trúc **XML Envelope** với Header, Body và Fault. HTTP là một trong những cơ chế mang thông điệp SOAP, **không phải thành phần bắt buộc của mọi SOAP Envelope**.
+SOAP defines an **XML Envelope** structure with a Header, Body, and Fault. HTTP is one of the mechanisms for carrying SOAP messages, **not a mandatory part of every SOAP Envelope**.
 
-### 2.1. SOAP message và HTTP response là hai đối tượng khác nhau
+### 2.1. A SOAP Message and an HTTP Response Are Two Different Objects
 
-SOAP 1.1 message:
+A SOAP 1.1 message:
 
 ```xml
 <soap:Envelope
@@ -60,7 +60,7 @@ SOAP 1.1 message:
 </soap:Envelope>
 ```
 
-Khi gửi bằng HTTP, có thêm lớp giao thức:
+When sent over HTTP, a protocol layer is added:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -69,33 +69,33 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:v1:GetOrder"
 ```
 
-Đây là request HTTP headers **minh họa**, SOAP Envelope nằm trong body phía dưới. Với JMS, payload SOAP có thể nằm trong `BytesMessage` thay vì HTTP body, nên **không có HTTP status line hoặc `Content-Type` HTTP tương đương tự động**.
+These are **illustrative** HTTP request headers; the SOAP Envelope resides in the body below them. With JMS, the SOAP payload may reside in a `BytesMessage` instead of an HTTP body, so **there is no automatic equivalent to an HTTP status line or HTTP `Content-Type`**.
 
-### 2.2. Cái gì giữ được, cái gì phải thiết kế lại?
+### 2.2. What Can Be Kept, and What Must Be Redesigned?
 
-| Thành phần | Có thể giữ khi HTTP → JMS? | Lưu ý |
+| Component | Can it be kept when moving HTTP → JMS? | Notes |
 | --- | --- | --- |
-| XSD request/response schema | **Thường có** | Giữ nguyên QName/version khi cùng data contract |
-| SOAP Envelope version | Có điều kiện | Các bên phải dùng cùng SOAP 1.1/1.2 message factory |
-| JAXB generated classes | **Thường có** | Không tự thêm transport metadata vào JAXB domain |
-| `@Endpoint` / `@PayloadRoot` | **Có thể tái dùng** | Dispatcher/endpoint mapping được cấu hình tương ứng |
-| Business service | **Nên tái dùng** | Không nên đọc `HttpServletRequest` trực tiếp |
-| SOAP Fault payload | Có thể | Delivery/ack và transport-level failure semantics khác |
-| HTTP URL/`SOAPAction` header | **Không tự giữ** | JMS destination/metadata là chuyện khác |
-| HTTP status codes | **Không** | JMS dùng ack/transaction/error route/DLQ |
-| WSDL SOAP/HTTP binding | **Không thể coi là JMS binding** | Contract publication cần mô tả transport-specific deployment đúng |
-| Authentication | Không tự động | Broker TLS/ACL khác HTTPS/mTLS; WS-Security có thể dùng xuyên transport |
-| Metrics, timeouts | Khái niệm có | Cách đo và cấu hình khác nhau |
+| XSD request/response schema | **Usually yes** | Keep the same QName/version when sharing the data contract |
+| SOAP Envelope version | Conditionally | Both sides must use the same SOAP 1.1/1.2 message factory |
+| JAXB generated classes | **Usually yes** | Do not inject transport metadata into the JAXB domain model |
+| `@Endpoint` / `@PayloadRoot` | **Reusable** | Dispatcher/endpoint mappings are configured accordingly |
+| Business service | **Should be reused** | Should not read `HttpServletRequest` directly |
+| SOAP Fault payload | Possible | Delivery/ack and transport-level failure semantics differ |
+| HTTP URL/`SOAPAction` header | **Not automatically preserved** | JMS destinations/metadata are a separate concern |
+| HTTP status codes | **No** | JMS uses ack/transactions/error routing/DLQ |
+| WSDL SOAP/HTTP binding | **Cannot be treated as a JMS binding** | Contract publication must accurately describe transport-specific deployment |
+| Authentication | Not automatic | Broker TLS/ACL differs from HTTPS/mTLS; WS-Security can work across transports |
+| Metrics, timeouts | Conceptually yes | Measurement and configuration differ |
 
-### 2.3. Transport-agnostic không có nghĩa transport-invisible
+### 2.3. Transport-Agnostic Does Not Mean Transport-Invisible
 
-Một endpoint có thể xử lý cùng một payload qua nhiều adapter. Nhưng những thông tin như **HTTP source address**, **JMS correlation ID**, **mail sender** vẫn thuộc transport. Nếu business rule cần tenant/partner identity, nên cung cấp **một abstraction đáng tin cậy** sau authentication thay vì đọc trực tiếp header tùy tiện.
+An endpoint can process the same payload across multiple adapters. However, information such as **HTTP source address**, **JMS correlation ID**, and **mail sender** still belongs to the transport. If a business rule needs tenant/partner identity, provide **a trustworthy abstraction** after authentication rather than reading arbitrary headers directly.
 
-**Transport independence là một quyết định kiến trúc có ranh giới**, không phải lời hứa rằng mọi header/response timing/error của HTTP, JMS và email giống nhau.
+**Transport independence is a bounded architectural decision**, not a promise that every header, response timing, and error behaves identically across HTTP, JMS, and email.
 
-## 3. Cấu trúc Spring-WS tách transport
+## 3. How Spring-WS Decouples Transports
 
-### 3.1. Luồng server ở mức khái niệm
+### 3.1. Conceptual Server Flow
 
 ```mermaid
 flowchart TD
@@ -111,28 +111,28 @@ flowchart TD
     R --> A
 ```
 
-Sơ đồ mô tả **kiến trúc logic**. Trong runtime thực tế, adapter/receiver có thể tạo message từ input trước khi gọi `WebServiceMessageReceiver`; thứ tự cụ thể của security/validation/response writing phụ thuộc transport và pipeline.
+This diagram illustrates the **logical architecture**. In actual runtime execution, the adapter/receiver may create the message from input before calling `WebServiceMessageReceiver`; the exact order of security/validation/response writing depends on the transport and pipeline.
 
-### 3.2. Các abstraction quan trọng
+### 3.2. Key Abstractions
 
-| API/class | Vai trò | Có phụ thuộc HTTP không? |
+| API/class | Role | Depends on HTTP? |
 | --- | --- | --- |
-| `WebServiceMessage` | Đại diện thông điệp XML/SOAP | Không gắn cố định với HTTP |
-| `SoapMessage` | SOAP-specific header/body/fault API | Gắn với SOAP, không gắn riêng HTTP |
-| `WebServiceMessageFactory` | Parse/tạo WebServiceMessage | Không nhất thiết HTTP |
-| `MessageContext` | Chứa request/response và state khi xử lý | Không nhất thiết HTTP |
-| `WebServiceMessageReceiver` | Server-side tiếp nhận context từ transport adapter | Transport-neutral interface |
-| `SoapMessageDispatcher` | Mapping tới endpoint, interceptor, exception handling | Chủ yếu SOAP/endpoint |
-| `EndpointMapping` | Chọn handler theo payload/action/... | Không buộc theo URL HTTP |
-| `WebServiceMessageSender` | Client-side tạo `WebServiceConnection` cho URI | **Transport-specific implementation** |
-| `WebServiceConnection` | Kết nối request/response trừu tượng | Implementation tùy HTTP/JMS/mail |
-| `TransportContext` | Truy cập connection thực tế khi cần | Có transport-specific data |
+| `WebServiceMessage` | Represents an XML/SOAP message | Not tied to HTTP |
+| `SoapMessage` | SOAP-specific header/body/fault API | Tied to SOAP, not HTTP-specific |
+| `WebServiceMessageFactory` | Parses/creates `WebServiceMessage` | Not necessarily HTTP |
+| `MessageContext` | Holds request/response and processing state | Not necessarily HTTP |
+| `WebServiceMessageReceiver` | Server-side receiver accepting context from transport adapter | Transport-neutral interface |
+| `SoapMessageDispatcher` | Maps to endpoints, interceptors, exception handling | Primarily SOAP/endpoint |
+| `EndpointMapping` | Selects handler by payload/action/... | Not bound to HTTP URLs |
+| `WebServiceMessageSender` | Client-side factory creating `WebServiceConnection` for a URI | **Transport-specific implementation** |
+| `WebServiceConnection` | Abstract request/response connection | Implementation depends on HTTP/JMS/mail |
+| `TransportContext` | Accesses underlying connection when needed | Contains transport-specific data |
 
-**Tách lớp quan trọng nhất:** `MessageDispatcher` xử lý `MessageContext`, còn lớp transport đọc và ghi bytes/messages từ HTTP servlet, JMS broker hay mail store.
+**The most important separation:** `MessageDispatcher` processes `MessageContext`, while the transport layer reads and writes bytes/messages from an HTTP servlet, JMS broker, or mail store.
 
-### 3.3. HTTP server: `MessageDispatcherServlet`
+### 3.3. HTTP Server: `MessageDispatcherServlet`
 
-Ở HTTP, lớp servlet nhận request rồi kết nối tới Spring-WS dispatcher:
+For HTTP, the servlet layer receives requests and connects them to the Spring-WS dispatcher:
 
 ```text
 HTTP POST
@@ -145,17 +145,17 @@ HTTP POST
   -> HTTP response
 ```
 
-`MessageDispatcherServlet` còn thuận tiện để công bố WSDL động qua HTTP khi được cấu hình. Nhưng **SOAP processing business** có thể tồn tại độc lập với việc HTTP servlet có được đăng ký hay không.
+`MessageDispatcherServlet` is also convenient for dynamically publishing WSDLs over HTTP when configured. However, **SOAP business processing** can exist independently of whether an HTTP servlet is registered.
 
-### 3.4. JMS server: `WebServiceMessageListener`
+### 3.4. JMS Server: `WebServiceMessageListener`
 
-Theo Spring-WS **4.1.4**, `org.springframework.ws.transport.jms.WebServiceMessageListener` là `jakarta.jms` `SessionAwareMessageListener` và cần:
+In Spring-WS **4.1.4**, `org.springframework.ws.transport.jms.WebServiceMessageListener` is a `jakarta.jms` `SessionAwareMessageListener` and requires:
 
-- JMS `ConnectionFactory`;
-- Spring `MessageListenerContainer`;
-- `WebServiceMessageFactory`;
-- `WebServiceMessageReceiver`, thường là `SoapMessageDispatcher`;
-- Một broker và destination được cấu hình.
+- A JMS `ConnectionFactory`;
+- A Spring `MessageListenerContainer`;
+- A `WebServiceMessageFactory`;
+- A `WebServiceMessageReceiver`, typically `SoapMessageDispatcher`;
+- A configured broker and destination.
 
 ```text
 JMS RequestQueue
@@ -164,14 +164,14 @@ JMS RequestQueue
     -> SOAP message factory
     -> SoapMessageDispatcher
     -> @Endpoint
-    -> SOAP reply/Fault (tùy request/reply policy)
+    -> SOAP reply/Fault (depending on request/reply policy)
 ```
 
-Đây **không phải** `@JmsListener` thông thường nhận `String` rồi gọi business method trực tiếp. Spring-WS listener là adapter chuyển JMS message thành **SOAP WebServiceMessage** rồi giao vào SOAP dispatch pipeline.
+This is **not** an ordinary `@JmsListener` receiving a `String` and calling a business method directly. The Spring-WS listener is an adapter that converts a JMS message into a **SOAP WebServiceMessage** and hands it to the SOAP dispatch pipeline.
 
-### 3.5. Client: `WebServiceTemplate` và `WebServiceMessageSender`
+### 3.5. Client: `WebServiceTemplate` and `WebServiceMessageSender`
 
-`WebServiceTemplate` nhận một đích `URI` (default URI hoặc URI trong từng call), rồi sử dụng message sender phù hợp:
+`WebServiceTemplate` accepts a target `URI` (default URI or per-call URI), then uses the matching message sender:
 
 ```text
 JAXB request
@@ -180,18 +180,18 @@ JAXB request
        -> ClientInterceptor / WS-Security
        -> WebServiceMessageSender
           -> HTTP URLConnection / HttpClient / JMS / Mail / ...
-       <- response/Fault nếu exchange pattern có reply
+       <- response/Fault if exchange pattern has a reply
     -> JAXB response / Fault handling
 ```
 
-Đổi `defaultUri` từ `https:` sang `jms:` **không đủ** nếu `WebServiceTemplate` vẫn chỉ có HTTP sender. Cần sender thực sự hỗ trợ URI, provider dependencies và broker connection.
+Changing `defaultUri` from `https:` to `jms:` is **not enough** if `WebServiceTemplate` only has an HTTP sender. You need a sender that actually supports the URI, along with provider dependencies and a broker connection.
 
-### 3.6. Các lỗi do làm rò transport vào business
+### 3.6. Mistakes from Leaking Transport Details into Business Code
 
-Ví dụ không nên dùng trong core service:
+An example to avoid in core services:
 
 ```java
-// Anti-pattern: business code phụ thuộc HTTP trong mọi transport.
+// Anti-pattern: business code depends on HTTP across all transports.
 public OrderStatus getOrder(
         GetOrderRequestType request,
         jakarta.servlet.http.HttpServletRequest httpRequest) {
@@ -201,7 +201,7 @@ public OrderStatus getOrder(
 }
 ```
 
-Khi chạy qua JMS, không tồn tại `HttpServletRequest`. Thay vào đó:
+When running over JMS, `HttpServletRequest` does not exist. Instead:
 
 ```java
 public record AuthenticatedPartnerContext(
@@ -218,28 +218,28 @@ public interface OrderQueryService {
 }
 ```
 
-**Cần lưu ý:** `AuthenticatedPartnerContext` phải được **tạo từ cơ chế authentication/authorization đáng tin**, không phải copy một header do client tự khai rồi gắn nhãn “authenticated”.
+**Note:** `AuthenticatedPartnerContext` must be **constructed from a trustworthy authentication/authorization mechanism**, not by copying a self-declared client header and labeling it “authenticated”.
 
-## 4. Bản đồ các transport: điều gì được xác nhận từ Spring-WS 4.1.4?
+## 4. Transport Map: What Is Confirmed in Spring-WS 4.1.4?
 
-Tài liệu tham chiếu Spring-WS **4.1.4, công bố 10/06/2026**, ghi nhận các transport ở client/server và phân biệt module `spring-ws-core` với `spring-ws-support`.
+The Spring-WS **4.1.4 reference documentation, published 2026-06-10**, documents client/server transports and distinguishes the `spring-ws-core` module from `spring-ws-support`.
 
-| Transport | Thành phần được tài liệu/Javadoc 4.1.4 mô tả | Điều kiện để chạy |
+| Transport | Components described in 4.1.4 docs/Javadoc | Requirements to run |
 | --- | --- | --- |
-| HTTP/HTTPS server | `MessageDispatcherServlet`; embedded HTTP handler tùy cấu hình | Servlet/web server, Spring-WS core, message factory |
-| HTTP/HTTPS client | `HttpUrlConnectionMessageSender`, `HttpComponents5MessageSender`, `JdkHttpClientMessageSender` và lựa chọn khác theo API | HTTP client implementation, TLS/auth/timeout |
+| HTTP/HTTPS server | `MessageDispatcherServlet`; embedded HTTP handler depending on config | Servlet/web server, Spring-WS core, message factory |
+| HTTP/HTTPS client | `HttpUrlConnectionMessageSender`, `HttpComponents5MessageSender`, `JdkHttpClientMessageSender`, and other API options | HTTP client implementation, TLS/auth/timeout |
 | JMS client | `JmsMessageSender` | `spring-ws-support`, Spring JMS, **Jakarta JMS** provider/connection factory |
 | JMS server | `WebServiceMessageListener` + listener container | `spring-ws-support`, JMS broker, message factory, dispatcher |
 | Email client | `MailMessageSender` | `spring-ws-support`, mail provider + SMTP/POP3/IMAP configuration |
 | Email server | `MailMessageReceiver` | `spring-ws-support`, mail folder/polling/SMTP |
-| Embedded HTTP server | `SimpleHttpServerFactoryBean` + `WebServiceMessageReceiverHttpHandler` | Embedded server API/config tương ứng |
-| XMPP | `XmppMessageSender` và server-side transport classes trong reference | `spring-ws-support`, XMPP library/server và **compatibility validation** |
+| Embedded HTTP server | `SimpleHttpServerFactoryBean` + `WebServiceMessageReceiverHttpHandler` | Corresponding embedded server API/config |
+| XMPP | `XmppMessageSender` and server-side transport classes in reference | `spring-ws-support`, XMPP library/server, and **compatibility validation** |
 
-**Điểm có ý nghĩa với việc triển khai:** “class xuất hiện trong Javadoc” là bằng chứng **API được công bố trong artifact/version đó**, **chưa chứng minh** dependency runtime, broker, driver, security, classpath và integration test của dự án hoạt động.
+**Key implementation takeaway:** “a class appears in Javadoc” is evidence that **the API is published in that artifact/version**; it **does not prove** that your project's runtime dependencies, broker, drivers, security, classpath, and integration tests work.
 
-### 4.1. Cẩn thận khi áp dụng ví dụ cũ
+### 4.1. Be Careful When Applying Old Examples
 
-Những ví dụ Spring-WS 2.x/3.x có thể dùng:
+Spring-WS 2.x/3.x examples may use:
 
 ```text
 javax.jms.*
@@ -248,38 +248,38 @@ org.apache.http.* (HttpClient 4)
 Spring Framework 5
 ```
 
-Trong Spring-WS 4.x stack thường gặp:
+In a Spring-WS 4.x stack, you typically encounter:
 
 ```text
 jakarta.jms.*
-Jakarta Mail APIs theo dependency
+Jakarta Mail APIs depending on dependencies
 Spring Framework 6.x
 Java 17+
-Apache HttpClient 5 APIs nếu chọn sender tương ứng
+Apache HttpClient 5 APIs if choosing the corresponding sender
 ```
 
-Theo tài liệu reference **4.1.4**, runtime yêu cầu **Java 17** và dựa trên **Spring Framework 6.x**. Không copy snippet `javax.jms.Session` từ bài cũ để chạy trong `WebServiceMessageListener` 4.1.4 vốn khai báo `jakarta.jms.Session`.
+According to the **4.1.4** reference documentation, the runtime requires **Java 17** and is built on **Spring Framework 6.x**. Do not copy a `javax.jms.Session` snippet from an old post to run in 4.1.4's `WebServiceMessageListener`, which declares `jakarta.jms.Session`.
 
-### 4.2. Không gộp “được liệt kê” với “được hỗ trợ cho use case của mình”
+### 4.2. Do Not Conflate “Listed” with “Supported for Your Use Case”
 
-Ví dụ có `MailMessageSender` không có nghĩa mail transport phù hợp một API thanh toán cần latency vài trăm mili giây, deadline cứng, retry chính xác hay synchronous response. Tương tự, `XmppMessageSender` có tên trong API không tự bảo đảm phiên bản XMPP library/security/SASL phù hợp môi trường production hiện tại.
+Having `MailMessageSender` does not mean email transport is suitable for a payment API requiring sub-second latency, strict deadlines, precise retries, or synchronous responses. Similarly, having `XmppMessageSender` in the API does not guarantee that XMPP library/security/SASL versions fit your current production environment.
 
-Một kết luận hỗ trợ hợp lệ phải ghi **artifact version + class + dependency/provider + test result + limitation**; không chỉ đánh dấu “Spring-WS supports JMS”.
+A valid support conclusion must record **artifact version + class + dependency/provider + test result + limitation**; do not simply check off “Spring-WS supports JMS”.
 
-## 5. Quy trình kiểm chứng transport trên phiên bản đang triển khai
+## 5. Five-Layer Process to Verify Transport Support on Your Deployed Version
 
-Không nên trả lời “có” hoặc “không” chỉ dựa vào một ví dụ trên mạng. Hãy kiểm tra theo **năm lớp**, và ghi rõ ngày/phiên bản để kết luận có thể kiểm chứng lại.
+Never answer “yes” or “no” based solely on an online example. Verify across **five layers**, and record the date and version so the conclusion remains auditable.
 
-### 5.1. Lớp 1 — Xác định chính xác phiên bản Spring-WS
+### 5.1. Layer 1 — Identify the Exact Spring-WS Version
 
-Ở một dự án Maven:
+In a Maven project:
 
 ```bash
 mvn dependency:tree \
   -Dincludes=org.springframework.ws,org.springframework
 ```
 
-Nếu output dài, có thể giới hạn theo artifact cụ thể:
+If the output is long, narrow it to specific artifacts:
 
 ```bash
 mvn dependency:tree \
@@ -289,13 +289,13 @@ mvn dependency:tree \
   -Dincludes=org.springframework.ws:spring-ws-support
 ```
 
-Đây là **lệnh người học chạy trong dự án có Maven**, không phải kết quả thực tế của bài học. Kiểm tra cả `spring-ws-core`, `spring-ws-support`, `spring-xml`, Spring Framework và Java runtime — đặc biệt khi dùng Spring Boot dependency management.
+These are **commands for learners to run in a Maven project**, not actual outputs from this lesson. Check `spring-ws-core`, `spring-ws-support`, `spring-xml`, Spring Framework, and the Java runtime — especially when using Spring Boot dependency management.
 
-Không suy phiên bản Spring-WS từ tên `spring-boot-starter-web-services` mà chưa kiểm tra dependency tree hoặc resolved artifact.
+Do not infer the Spring-WS version from the name `spring-boot-starter-web-services` without checking the dependency tree or resolved artifacts.
 
-### 5.2. Lớp 2 — Mở đúng reference/Javadoc theo phiên bản
+### 5.2. Layer 2 — Open the Exact Reference/Javadoc for That Version
 
-Ví dụ API đã xác minh ở Spring-WS 4.1.4:
+Verified APIs in Spring-WS 4.1.4:
 
 ```text
 org.springframework.ws.transport.WebServiceMessageSender
@@ -306,80 +306,80 @@ org.springframework.ws.transport.mail.MailMessageReceiver
 org.springframework.ws.transport.xmpp.XmppMessageSender
 ```
 
-Nguồn:
+Sources:
 
-- Spring-WS 4.1.4 Reference, phần `5.2 Transports` và `6.1.1 URIs and Transports`.
-- Spring-WS 4.1.4 Javadoc của từng class/constructor/setter.
+- Spring-WS 4.1.4 Reference, sections `5.2 Transports` and `6.1.1 URIs and Transports`.
+- Spring-WS 4.1.4 Javadoc for each class/constructor/setter.
 
-**Chọn docs theo đúng artifact đang chạy**, không nhảy sang `current`/`SNAPSHOT` khi một dự án bị khóa ở 3.x hoặc 4.0.x.
+**Select docs matching the running artifact**, rather than jumping to `current`/`SNAPSHOT` when a project is pinned to 3.x or 4.0.x.
 
-### 5.3. Lớp 3 — Kiểm tra module và dependency transitives
+### 5.3. Layer 3 — Check Modules and Transitive Dependencies
 
-`spring-ws-core` không bảo đảm mang đủ mọi JMS/mail/XMPP class. Tài liệu 4.1.4 mô tả module **`spring-ws-support` chứa các transport bổ sung**. Một project chỉ có starter HTTP có thể chưa kéo những dependencies này.
+`spring-ws-core` does not guarantee all JMS/mail/XMPP classes are present. The 4.1.4 documentation notes that **`spring-ws-support` contains the additional transports**. A project with only the HTTP starter may not pull these dependencies.
 
-Các mục cần xác minh:
+Items to verify:
 
-- `spring-ws-support` có trên compile/runtime classpath không?
-- `spring-jms` có đúng version Spring Framework không?
-- JMS API là `jakarta.jms` hay `javax.jms` trong stack cụ thể?
-- ConnectionFactory triển khai JMS API tương thích với listener/container không?
-- SAAJ/JAXB/XML message factory hoạt động trên Java runtime hiện tại không?
-- Với Mail/XMPP: provider, protocol library, TLS/auth và module có tồn tại không?
+- Is `spring-ws-support` on the compile/runtime classpath?
+- Does `spring-jms` match the Spring Framework version?
+- Is the JMS API `jakarta.jms` or `javax.jms` in the specific stack?
+- Does the `ConnectionFactory` implement a JMS API compatible with the listener/container?
+- Do SAAJ/JAXB/XML message factories work on the current Java runtime?
+- For Mail/XMPP: do the provider, protocol library, TLS/auth, and modules exist?
 
-Một dependency được compile chưa chứng minh hoạt động ở runtime nếu classpath/container cung cấp class phiên bản khác.
+A compiling dependency does not prove runtime compatibility if the classpath or container supplies a different class version.
 
-### 5.4. Lớp 4 — Xác nhận API thật sự đúng
+### 5.4. Layer 4 — Confirm the Exact API Signatures
 
-Ví dụ với Spring-WS 4.1.4, Javadoc xác nhận:
+For example, in Spring-WS 4.1.4, Javadoc confirms:
 
 ```java
 new JmsMessageSender(jakartaJmsConnectionFactory);
 jmsSender.setReceiveTimeout(5_000);
 ```
 
-`JmsMessageSender` còn có `supports(URI, UriSource)` để kiểm tra một URI phù hợp transport và nguồn URI. Lưu ý:
+`JmsMessageSender` also has `supports(URI, UriSource)` to check whether a URI matches the transport and URI source. Note:
 
-- `supports(...)` trả `true` chỉ xác nhận **sender chấp nhận loại URI/cấu trúc destination theo policy**.
-- Nó **không chứng minh** broker đang chạy, user có quyền gửi đến queue, reply quay về, hay network/TLS hợp lệ.
-- Javadoc 4.1.4 đánh dấu `supports(URI)` cũ là **deprecated**, khuyến nghị `supports(URI, UriSource)` có từ **3.1.9**.
+- `supports(...)` returning `true` only confirms **the sender accepts the URI type/destination structure under its policy**.
+- It **does not prove** that the broker is running, the user has permission to send to the queue, replies return, or network/TLS is valid.
+- The 4.1.4 Javadoc marks the older `supports(URI)` as **deprecated**, recommending `supports(URI, UriSource)` introduced in **3.1.9**.
 
-### 5.5. Lớp 5 — Chạy smoke/integration test trên stack thật
+### 5.5. Layer 5 — Run Smoke/Integration Tests on the Real Stack
 
-Hệ thống phải chứng minh ít nhất:
+The system must demonstrate at least:
 
-1. ConnectionFactory kết nối được broker bằng user/credential thực tế của môi trường test.
-2. Sender gửi được SOAP BytesMessage vào destination mong muốn.
-3. Listener container nhận message, tạo WebServiceMessage và dispatch đúng `@Endpoint`.
-4. SOAP Fault được trả qua cơ chế reply phù hợp (khi có request/reply).
-5. Correlation, timeout, redelivery và DLQ hoạt động theo hợp đồng vận hành.
-6. Không phát sinh side effect trùng khi broker redeliver.
-7. TLS/ACL và WS-Security policy áp dụng đúng ở cả sender/receiver.
+1. `ConnectionFactory` connects to the broker using the test environment's actual user/credentials.
+2. The sender delivers a SOAP `BytesMessage` to the target destination.
+3. The listener container receives the message, creates a `WebServiceMessage`, and dispatches to the right `@Endpoint`.
+4. A SOAP Fault is returned through the appropriate reply mechanism (when request/reply is used).
+5. Correlation, timeout, redelivery, and DLQ operate according to the operational contract.
+6. No duplicate side effects occur when the broker redelivers.
+7. TLS/ACL and WS-Security policies apply properly on both sender and receiver.
 
-### 5.6. Mẫu bảng compatibility nên lưu trong dự án
+### 5.6. Compatibility Matrix Template to Keep in the Project
 
-| Trường | Ví dụ ghi nhận |
+| Field | Example record |
 | --- | --- |
-| Spring-WS version | `4.1.4` (**chỉ là ví dụ đã đối chiếu docs**) |
-| Spring Framework | Resolved version của ứng dụng |
-| Java | Vendor + build + version runtime thực |
+| Spring-WS version | `4.1.4` (**only an example checked against docs**) |
+| Spring Framework | Application's resolved version |
+| Java | Vendor + build + actual runtime version |
 | Transport | JMS request/reply |
 | Spring-WS class | `JmsMessageSender` + `WebServiceMessageListener` |
-| Dependency | `spring-ws-support`, `spring-jms`, provider phù hợp |
-| API namespace | `jakarta.jms.*` với ví dụ 4.1.4 |
-| Broker/provider | Tên/version trong environment |
+| Dependency | `spring-ws-support`, `spring-jms`, matching provider |
+| API namespace | `jakarta.jms.*` for the 4.1.4 example |
+| Broker/provider | Name/version in the environment |
 | URI | `jms:Orders.Request?replyToName=Orders.Reply` |
-| Reply mode | Temporary queue hay named queue |
-| Message type | BytesMessage |
+| Reply mode | Temporary queue or named queue |
+| Message type | `BytesMessage` |
 | Authn/ACL | Broker identity/allowed destinations |
 | Fault/retry | SOAP Fault vs JMS nack/redelivery/DLQ |
 | Integration test | Pass/Fail + build ID/date |
-| Chưa kiểm chứng | Các edge cases hoặc constraints cụ thể |
+| Unverified | Specific edge cases or constraints |
 
-**Không** dùng một mẫu có chữ “Pass” để khẳng định môi trường của bạn đã pass; bảng phải được điền từ kết quả test thực.
+**Do not** use a template containing “Pass” to claim your environment passed; the table must be filled from real test results.
 
-## 6. Contract-first: giữ payload contract, kiểm tra riêng transport binding
+## 6. Contract-First: Keep the Payload Contract, Verify Transport Binding Separately
 
-Giả sử XSD định nghĩa:
+Suppose the XSD defines:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -409,15 +409,15 @@ Giả sử XSD định nghĩa:
 </xs:schema>
 ```
 
-`GetOrderRequest` có QName:
+`GetOrderRequest` has the QName:
 
 ```text
 {urn:example:orders:v1}GetOrderRequest
 ```
 
-Khi request đi bằng HTTP hoặc JMS, SOAP Body root vẫn có thể giữ **cùng QName và cùng XSD**.
+Whether a request arrives via HTTP or JMS, the SOAP Body root can still keep **the same QName and the same XSD**.
 
-### 6.1. SOAP Envelope không mang sẵn HTTP headers
+### 6.1. SOAP Envelope Does Not Automatically Carry HTTP Headers
 
 ```xml
 <soap:Envelope
@@ -431,16 +431,16 @@ Khi request đi bằng HTTP hoặc JMS, SOAP Body root vẫn có thể giữ **c
 </soap:Envelope>
 ```
 
-Đây là payload SOAP được ứng dụng xử lý. Khi gửi HTTP, HTTP request chứa metadata như `SOAPAction`, `Content-Type`. Khi gửi JMS, broker sử dụng JMS destination, message ID, correlation ID, reply-to destination, delivery mode, headers/properties.
+This is the SOAP payload processed by the application. When sent over HTTP, the HTTP request carries metadata like `SOAPAction` and `Content-Type`. When sent over JMS, the broker uses JMS destination, message ID, correlation ID, reply-to destination, delivery mode, and headers/properties.
 
-Không tự nhét một HTTP `SOAPAction` vào JMS properties rồi giả định mọi endpoint mapping sẽ hiểu giống HTTP SOAPAction. Nếu routing cần action, hãy thống nhất **SOAP message header (ví dụ WS-Addressing Action)** hoặc transport mapping thực sự hỗ trợ, và kiểm thử.
+Do not stuff an HTTP `SOAPAction` into JMS properties and assume every endpoint mapping will interpret it like HTTP `SOAPAction`. If routing requires an action, agree on a **SOAP message header (such as WS-Addressing Action)** or a transport mapping that is genuinely supported, and test it.
 
-### 6.2. WSDL `soap:binding` vẫn mang nghĩa HTTP
+### 6.2. WSDL `soap:binding` Still Means HTTP
 
-WSDL 1.1 thường có:
+A WSDL 1.1 file typically contains:
 
 ```xml
-<!-- Trích đoạn: thiếu phần definitions, messages, portType... -->
+<!-- Excerpt: omits definitions, messages, portType... -->
 <wsdl:binding
     name="OrdersSoap11HttpBinding"
     type="tns:OrdersPortType">
@@ -455,19 +455,19 @@ WSDL 1.1 thường có:
 </wsdl:binding>
 ```
 
-`transport="http://schemas.xmlsoap.org/soap/http"` mô tả một **SOAP/HTTP binding**, không phải “mọi kiểu giao nhận XML”. Nếu ứng dụng thêm JMS endpoint, **không** đơn thuần:
+`transport="http://schemas.xmlsoap.org/soap/http"` describes a **SOAP/HTTP binding**, not “any kind of XML delivery”. If the application adds a JMS endpoint, **do not** simply do:
 
 ```xml
-<!-- Sai về ý nghĩa: giữ HTTP binding nhưng tự đổi address thành JMS
-     rồi tuyên bố WSDL đã hỗ trợ JMS. -->
+<!-- Semantically wrong: keeps the HTTP binding while changing the address to JMS
+     and claiming the WSDL supports JMS. -->
 <soap:address location="jms:Orders.Request"/>
 ```
 
-Nhiều WSDL clients và công cụ code generation kỳ vọng HTTP semantics khi binding ghi HTTP. Cần mô tả/document riêng **JMS URI, provider, reply strategy, QoS, correlation, fault handling** và chọn WSDL extension/binding **được hai bên hỗ trợ thực sự** khi cần công bố non-HTTP contract.
+Many WSDL clients and code-generation tools expect HTTP semantics when the binding states HTTP. Document separately the **JMS URI, provider, reply strategy, QoS, correlation, and fault handling**, and choose a WSDL extension/binding **actually supported by both sides** when publishing a non-HTTP contract.
 
-### 6.3. Một service có thể có nhiều deployment bindings
+### 6.3. One Service Can Have Multiple Deployment Bindings
 
-Thiết kế khái niệm:
+Conceptual design:
 
 ```text
 Logical operation:
@@ -488,9 +488,9 @@ Deployment B:
   Broker/provider details = agreed out of band
 ```
 
-Cùng logical operation có thể được phục vụ qua hai adapters, nhưng **đây là thiết kế và cấu hình cụ thể**, không phải một tùy chọn bật tất cả transports trong Spring-WS.
+The same logical operation can be served through two adapters, but **this requires explicit design and configuration**, not a toggle that enables all transports in Spring-WS.
 
-### 6.4. JAXB và `@PayloadRoot` xử lý payload, không quyết định đường truyền
+### 6.4. JAXB and `@PayloadRoot` Handle the Payload, Not the Transport
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -519,30 +519,30 @@ public class OrdersEndpoint {
 }
 ```
 
-Đây là khung endpoint dùng JAXB classes **giả định** và `OrdersService` do ứng dụng định nghĩa. Phụ thuộc vào XJC/global element binding và adapters, response có thể cần `JAXBElement<GetOrderResponseType>`/`@XmlRootElement`; đừng copy mù phương thức này mà không kiểm tra schema.
+This is an endpoint skeleton using **hypothetical** JAXB classes and an application-defined `OrdersService`. Depending on XJC/global element bindings and adapters, the response may require `JAXBElement<GetOrderResponseType>`/`@XmlRootElement`; do not copy this method blindly without checking your schema.
 
-Endpoint **không gọi `HttpServletRequest`**; nó nhận payload JAXB từ SOAP dispatcher. Nếu endpoint mapping/adapters và JAXB context được cấu hình cho cả HTTP và JMS, cùng business logic có thể được dùng lại.
+The endpoint **does not call `HttpServletRequest`**; it receives the JAXB payload from the SOAP dispatcher. If endpoint mappings/adapters and the JAXB context are configured for both HTTP and JMS, the same business logic can be reused.
 
-### 6.5. Những phần còn phải version hóa ngoài XSD
+### 6.5. Parts That Still Must Be Versioned Outside XSD
 
-- SOAP 1.1/1.2 message factory và XML Envelope namespace.
-- WSDL binding/location và client deployment metadata.
-- WS-Addressing version/action URI nếu sử dụng.
+- SOAP 1.1/1.2 message factory and XML Envelope namespace.
+- WSDL binding/location and client deployment metadata.
+- WS-Addressing version/action URI if used.
 - JMS provider/destination format/reply strategy.
-- Transport security (HTTPS/mTLS hoặc broker TLS/SASL/ACL).
-- Encoding, binary vs text, attachment/MTOM capabilities.
+- Transport security (HTTPS/mTLS or broker TLS/SASL/ACL).
+- Encoding, binary vs. text, attachment/MTOM capabilities.
 - Retry/idempotency/delivery guarantees, timeout/SLA.
 
-**Schema version ≠ transport version ≠ library version.** Đổi HTTP → JMS có thể giữ XSD v1 nhưng vẫn cần một deployment contract bổ sung.
+**Schema version ≠ transport version ≠ library version.** Moving from HTTP → JMS can keep XSD v1 while still requiring a supplemental deployment contract.
 
-## 7. Ranh giới `TransportContext`: khi nào phải dùng và khi nào nên tránh?
+## 7. The `TransportContext` Boundary: When to Use It and When to Avoid It
 
-Spring-WS có `TransportContextHolder` để truy cập `TransportContext`/`WebServiceConnection` hiện tại. Chức năng này hữu ích khi một adapter cần metadata thật từ transport, nhưng **dễ làm endpoint mất tính độc lập nếu ép mọi connection thành HTTP**.
+Spring-WS provides `TransportContextHolder` to access the current `TransportContext`/`WebServiceConnection`. This is useful when an adapter needs genuine transport metadata, but **easily destroys endpoint independence if every connection is cast to HTTP**.
 
-### 7.1. Cách viết rủi ro
+### 7.1. Risky Pattern
 
 ```java
-// Anti-pattern: giả định mọi request đều qua servlet HTTP.
+// Anti-pattern: assumes every request arrives through an HTTP servlet.
 TransportContext transportContext =
     TransportContextHolder.getTransportContext();
 
@@ -553,9 +553,9 @@ String sourceAddress =
     http.getHttpServletRequest().getRemoteAddr();
 ```
 
-Đoạn này có thể hợp lệ trong một **HTTP-only adapter**, nhưng `ClassCastException` hoặc null context ở JMS/mail path. Nó không nên xuất hiện trong core business service hoặc endpoint dùng chung.
+This may be valid in an **HTTP-only adapter**, but causes a `ClassCastException` or null context on the JMS/mail path. It should not appear in a core business service or shared endpoint.
 
-### 7.2. Thiết kế adapter riêng
+### 7.2. Designing Dedicated Adapters
 
 ```java
 public interface CallerContextResolver {
@@ -569,31 +569,31 @@ public record AuthenticatedPartnerContext(
 ) {}
 ```
 
-Mỗi transport adapter có trách nhiệm tạo context đã được **xác thực**, ví dụ:
+Each transport adapter is responsible for constructing an **authenticated** context, for example:
 
-- HTTP: principal/token đã verify, mTLS identity được gateway/container tin.
-- JMS: broker user/workload identity đã verify hoặc signed SOAP identity theo policy.
-- Email: authenticated mailbox + **message-level signature** nếu nguồn thư không đủ tin cậy.
+- HTTP: verified principal/token, mTLS identity trusted by the gateway/container.
+- JMS: broker-verified user/workload identity or policy-verified signed SOAP identity.
+- Email: authenticated mailbox + **message-level signature** if the mail source is not sufficiently trusted.
 
-Không tin `JMSCorrelationID`, HTTP `X-Partner` hoặc mail `From` là danh tính người gửi đã xác thực chỉ vì chúng có giá trị.
+Never trust `JMSCorrelationID`, HTTP `X-Partner`, or mail `From` as an authenticated sender identity merely because they contain a value.
 
-### 7.3. Đường biên cho timeout và observability
+### 7.3. Boundary for Timeouts and Observability
 
-Business service có thể nhận một `RequestExecutionContext` mang deadline/correlation ID **đã được chuẩn hóa**. Adapter HTTP chuyển HTTP deadline; adapter JMS chuyển message age/TTL hoặc request SLA. Core service không trực tiếp đọc `HttpServletRequest` hay `jakarta.jms.Message`.
+A business service can accept a `RequestExecutionContext` carrying a **normalized** deadline/correlation ID. The HTTP adapter translates the HTTP deadline; the JMS adapter translates message age/TTL or request SLA. Core services never directly read `HttpServletRequest` or `jakarta.jms.Message`.
 
-## 8. JMS client với `JmsMessageSender` (ví dụ Spring-WS 4.1.4)
+## 8. JMS Client with `JmsMessageSender` (Spring-WS 4.1.4 Example)
 
-JMS là minh họa rõ nhất cho việc **thay đường truyền nhưng giữ SOAP contract**. Phía client dùng `WebServiceTemplate` như HTTP, nhưng thay message sender.
+JMS is the clearest illustration of **changing the transport while preserving the SOAP contract**. The client side uses `WebServiceTemplate` just like HTTP, but swaps the message sender.
 
-### 8.1. Đọc URI JMS trong Spring-WS
+### 8.1. Reading JMS URIs in Spring-WS
 
-Javadoc 4.1.4 mô tả dạng:
+The 4.1.4 Javadoc describes the format:
 
 ```text
 jms:<destination>[?param-name=param-value][&param-name=param-value]
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 jms:Orders.Request
@@ -602,31 +602,31 @@ jms:Orders.Request?deliveryMode=PERSISTENT&priority=4
 jms:Orders.Request?messageType=TEXT_MESSAGE
 ```
 
-Những tham số được liệt kê trong Javadoc 4.1.4:
+Parameters listed in the 4.1.4 Javadoc:
 
-| Tham số | Mục đích |
+| Parameter | Purpose |
 | --- | --- |
-| `deliveryMode` | `PERSISTENT` hoặc `NON_PERSISTENT` khi gửi request |
-| `messageType` | `BINARY_MESSAGE` mặc định hoặc `TEXT_MESSAGE` |
-| `priority` | JMS message priority từ 0–9 |
-| `replyToName` | Tên reply destination, nếu không khai báo thì mặc định dùng **temporary queue** |
-| `timeToLive` | TTL tính bằng mili giây của request message |
+| `deliveryMode` | `PERSISTENT` or `NON_PERSISTENT` when sending requests |
+| `messageType` | `BINARY_MESSAGE` (default) or `TEXT_MESSAGE` |
+| `priority` | JMS message priority from 0–9 |
+| `replyToName` | Name of reply destination; if omitted, defaults to a **temporary queue** |
+| `timeToLive` | Request message TTL in milliseconds |
 
-**Những URI trên là ví dụ cho Spring-WS JMS sender**, không phải URI JMS universal có ý nghĩa giống nhau với mọi thư viện.
+**These URIs are examples for the Spring-WS JMS sender**, not universal JMS URIs with identical meaning across every library.
 
-### 8.2. Tại sao nên ưu tiên `BytesMessage`?
+### 8.2. Why Prefer `BytesMessage`?
 
-Theo reference/Javadoc 4.1.4, `JmsMessageSender` mặc định gửi **`BytesMessage`**. `TextMessage` có thể được bật bằng tham số URI, nhưng `BytesMessage` thường phù hợp hơn cho SOAP vì:
+Per the 4.1.4 reference/Javadoc, `JmsMessageSender` sends **`BytesMessage`** by default. `TextMessage` can be enabled via URI parameter, but `BytesMessage` is usually more suitable for SOAP because it:
 
-- Chuyển chính xác chuỗi bytes/charset mà SOAP message factory đã serialize.
-- Hạn chế những bất đồng khi chuyển kiểu String/encoding.
-- Xử lý attachments tốt hơn theo khả năng transport/message factory được hỗ trợ.
+- Preserves the exact byte sequence/charset serialized by the SOAP message factory.
+- Avoids discrepancies during String/encoding conversion.
+- Handles attachments better depending on supported transport/message factory capabilities.
 
-Không suy rằng mọi MTOM/SOAP attachment sẽ tương thích broker tự động. Nếu có binary attachments, cần **test thực tế message serialization, size, MIME boundary và JAXB/XOP** trên cả sender và receiver.
+Do not assume every MTOM/SOAP attachment will automatically work across a broker. If binary attachments are used, **actually test message serialization, size, MIME boundaries, and JAXB/XOP** on both sender and receiver.
 
-### 8.3. Cấu hình client Java bằng Spring beans
+### 8.3. Java Client Configuration with Spring Beans
 
-Ví dụ này giả định dự án đã có một **`jakarta.jms.ConnectionFactory` hợp lệ**, kết nối broker sandbox và một `Jaxb2Marshaller` trỏ tới package JAXB-generated:
+This example assumes the project already has a **valid `jakarta.jms.ConnectionFactory`** connected to a sandbox broker and a `Jaxb2Marshaller` pointing to the JAXB-generated package:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -670,17 +670,17 @@ public class OrdersSoapJmsClientConfiguration {
 }
 ```
 
-Đây là **mẫu client adapter** dựa trên API Spring-WS 4.1.4. Những beans khác phải được cung cấp:
+This is a **client adapter template** based on Spring-WS 4.1.4 APIs. The other beans must be provided:
 
-- `SaajSoapMessageFactory` đã cấu hình đúng SOAP 1.1/1.2, provider hỗ trợ.
-- `Jaxb2Marshaller` với context path/packages đúng XSD.
-- `jakarta.jms.ConnectionFactory` của một broker/provider thực.
-- Security/TLS/broker credentials được nạp từ secret source, không nằm trong code.
-- Destination `Orders.Request`/`Orders.Reply` được broker cấu hình và cho phép access.
+- `SaajSoapMessageFactory` properly configured for SOAP 1.1/1.2 with a supported provider.
+- `Jaxb2Marshaller` with context path/packages matching the XSD.
+- `jakarta.jms.ConnectionFactory` from a real broker/provider.
+- Security/TLS/broker credentials loaded from a secret source, never hardcoded.
+- Destinations `Orders.Request`/`Orders.Reply` configured and authorized on the broker.
 
-Không mặc định Spring Boot tự tạo đủ những beans trên nếu chỉ khai báo `spring-boot-starter-web-services`.
+Do not assume Spring Boot auto-creates all of these beans solely by declaring `spring-boot-starter-web-services`.
 
-### 8.4. Gửi JAXB SOAP payload
+### 8.4. Sending a JAXB SOAP Payload
 
 ```java
 import jakarta.xml.bind.JAXBElement;
@@ -716,56 +716,56 @@ public final class OrdersJmsSoapGateway {
 }
 ```
 
-`ObjectFactory`, `GetOrderRequestType` và `GetOrderResponseType` là **JAXB model classes giả định**. Nếu JAXB generator trả direct root-annotated response, client phải xử lý cả trường hợp phù hợp. Ngoài kiểm tra Java type, production nên xác minh **response QName**, XSD contract và SOAP Fault trước khi chuyển sang domain model.
+`ObjectFactory`, `GetOrderRequestType`, and `GetOrderResponseType` are **hypothetical JAXB model classes**. If the JAXB generator produces a direct `@XmlRootElement`-annotated response, the client must handle that case as well. Beyond checking the Java type, production code should verify the **response QName**, XSD contract, and SOAP Fault before mapping to a domain model.
 
-Ví dụ dùng **request/reply**; `marshalSendAndReceive` không nên được dùng để giả vờ một message là **fire-and-forget** khi contract không có response channel.
+This example uses **request/reply**; `marshalSendAndReceive` should not be used to treat a message as **fire-and-forget** when the contract has no response channel.
 
-### 8.5. Timeout mặc định cần được quyết định rõ
+### 8.5. Default Timeout Must Be Explicitly Decided
 
-Javadoc `JmsMessageSender` 4.1.4 mô tả `DEFAULT_RECEIVE_TIMEOUT=-1` tương đương chờ nhận **không có timeout**. Một client production không nên vô tình giữ worker thread vô hạn khi reply không đến.
+The 4.1.4 `JmsMessageSender` Javadoc notes `DEFAULT_RECEIVE_TIMEOUT=-1`, which means waiting **without a timeout**. A production client should never accidentally block worker threads indefinitely when a reply does not arrive.
 
-Chọn timeout theo SLA, tính đến broker latency/processing time và bản chất operation. Nếu client timeout sau khi request đã được broker/server xử lý, **không suy server chưa commit**.
+Choose a timeout aligned with the SLA, factoring in broker latency, processing time, and the operation's nature. If the client times out after the broker/server has already processed the request, **do not assume the server did not commit**.
 
-### 8.6. Không đánh đồng JMS `timeToLive` với receive timeout
+### 8.6. Do Not Equate JMS `timeToLive` with Receive Timeout
 
-`timeToLive` áp dụng tuổi thọ/expiration của request JMS message. `setReceiveTimeout(...)` kiểm soát thời gian sender **chờ nhận reply**.
+`timeToLive` applies to the expiration lifetime of the JMS request message. `setReceiveTimeout(...)` controls how long the sender **waits to receive a reply**.
 
-Hai giá trị khác nhau:
+Two different values:
 
 ```text
 JMS request TTL = 30s:
-  Broker có thể xem message quá hạn sau 30s.
+  The broker may consider the message expired after 30s.
 
 Client receive timeout = 5s:
-  Client từ bỏ chờ reply sau 5s.
+  The client gives up waiting for a reply after 5s.
 ```
 
-Một request có thể vẫn nằm trong broker/được xử lý **sau khi client đã timeout**, tùy TTL, queue backlog, transaction và xử lý. Đây là lý do phải thiết kế correlation/status checks/idempotency.
+A request may still sit in the broker or be processed **after the client has timed out**, depending on TTL, queue backlog, transactions, and processing. This is why correlation, status checks, and idempotency must be designed.
 
-### 8.7. Temporary reply queue vs named reply queue
+### 8.7. Temporary Reply Queue vs. Named Reply Queue
 
-Không khai báo `replyToName` thường khiến sender 4.1.4 dùng **temporary queue**. Điều này có thể phù hợp request/reply trực tiếp, nhưng phải cân nhắc connection lifetime và khả năng broker hỗ trợ temporary destinations.
+Omitting `replyToName` typically causes the 4.1.4 sender to use a **temporary queue**. This can suit direct request/reply, but requires considering connection lifetime and whether the broker supports temporary destinations.
 
-Khai báo:
+Declaring:
 
 ```text
 jms:Orders.Request?replyToName=Orders.Reply
 ```
 
-không tự bảo đảm nhiều concurrent requests cùng chia sẻ reply queue sẽ được correlation đúng. Kiểm tra:
+does not automatically guarantee that multiple concurrent requests sharing a reply queue will correlate properly. Check:
 
-- JMSCorrelationID/JMSMessageID relationship.
-- Reply selectors/consumer behavior của sender/provider.
-- Có nhiều client instances cùng dùng một named reply queue không?
-- Reply quá hạn, mất kết nối, duplicate và dead-letter routing.
+- `JMSCorrelationID`/`JMSMessageID` relationship.
+- Reply selectors and consumer behavior of the sender/provider.
+- Whether multiple client instances share a single named reply queue.
+- Expired replies, disconnects, duplicates, and dead-letter routing.
 
-**Đừng tự tạo cơ chế shared reply queue khi chưa test concurrency và matching của framework/provider.**
+**Do not build a shared reply queue mechanism without testing concurrency and correlation matching of the framework/provider.**
 
-## 9. JMS server: nối broker listener với SOAP dispatcher
+## 9. JMS Server: Connecting the Broker Listener to the SOAP Dispatcher
 
-Client `JmsMessageSender` chỉ là một nửa. Phía server cần **transport receiver** và endpoint mapping tương ứng.
+The `JmsMessageSender` client is only half of the setup. The server side needs a matching **transport receiver** and endpoint mapping.
 
-### 9.1. Mô hình xử lý
+### 9.1. Processing Model
 
 ```mermaid
 sequenceDiagram
@@ -776,22 +776,22 @@ sequenceDiagram
     participant D as SoapMessageDispatcher
     participant B as Orders Endpoint/Service
     participant R as JMS ReplyQueue
-    C->>Q: BytesMessage có SOAP Envelope
-    Q->>L: Broker giao request
+    C->>Q: BytesMessage with SOAP Envelope
+    Q->>L: Broker delivers request
     L->>W: onMessage(message, session)
     W->>D: WebServiceMessage/MessageContext
     D->>B: @PayloadRoot GetOrderRequest
     B-->>D: GetOrderResponse
     D-->>W: SOAP response
-    W->>R: JMS reply theo policy
-    R-->>C: Client nhận/match reply
+    W->>R: JMS reply per policy
+    R-->>C: Client receives/matches reply
 ```
 
-Với phiên bản 4.1.4, `WebServiceMessageListener` implements Spring `SessionAwareMessageListener<jakarta.jms.Message>`. Nó chuyển JMS `BytesMessage`/`TextMessage` sang SOAP thông qua `WebServiceMessageFactory` rồi gọi receiver.
+In version 4.1.4, `WebServiceMessageListener` implements Spring's `SessionAwareMessageListener<jakarta.jms.Message>`. It converts a JMS `BytesMessage`/`TextMessage` into SOAP via `WebServiceMessageFactory` and invokes the receiver.
 
-### 9.2. Cấu hình listener và message receiver ở mức bean
+### 9.2. Bean-Level Listener and Message Receiver Configuration
 
-Ví dụ Java:
+Java example:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -827,81 +827,81 @@ public class OrdersSoapJmsServerAdapter {
         container.setConnectionFactory(connectionFactory);
         container.setDestinationName("Orders.Request");
         container.setMessageListener(ordersJmsListener);
-        // Transaction/ack/concurrency settings phải theo broker policy.
+        // Transaction/ack/concurrency settings must follow broker policy.
         return container;
     }
 }
 ```
 
-**Đây là adapter snippet, không phải application khởi động độc lập.** Bean `ordersSoapReceiver` phải là một **`WebServiceMessageReceiver`/`SoapMessageDispatcher` đã được cấu hình endpoint mappings, adapters/interceptors, exception resolvers** theo Spring-WS context. Không dùng `new SoapMessageDispatcher()` rỗng rồi kỳ vọng tự biết tất cả `@Endpoint` trong application.
+**This is an adapter snippet, not a standalone runnable application.** The `ordersSoapReceiver` bean must be a **`WebServiceMessageReceiver`/`SoapMessageDispatcher` configured with endpoint mappings, adapters/interceptors, and exception resolvers** from the Spring-WS context. Do not instantiate an empty `new SoapMessageDispatcher()` and expect it to discover all `@Endpoint` beans automatically.
 
-Trong dự án nhiều `WebServiceMessageReceiver` beans, dùng `@Qualifier` để chọn dispatcher đúng. Tương tự, chọn đúng `WebServiceMessageFactory` khi ứng dụng có SOAP 1.1 và SOAP 1.2 cùng lúc.
+In projects with multiple `WebServiceMessageReceiver` beans, use `@Qualifier` to select the right dispatcher. Likewise, choose the right `WebServiceMessageFactory` if the application uses SOAP 1.1 and SOAP 1.2 simultaneously.
 
-### 9.3. Bean `@Endpoint` và `@PayloadRoot` có thể dùng lại
+### 9.3. `@Endpoint` and `@PayloadRoot` Beans Can Be Reused
 
-Khi `SoapMessageDispatcher` được cấu hình hợp lệ và nhận cùng contract QName, endpoint mục 6.4 vẫn xử lý:
+When `SoapMessageDispatcher` is properly configured and receives the same contract QName, the endpoint in section 6.4 still handles:
 
 ```text
 {urn:example:orders:v1}GetOrderRequest
 ```
 
-Từ client HTTP hay JMS đều có thể đi tới **cùng business service** nếu ứng dụng cố ý nối hai transport adapters với dispatcher/endpoint configuration tương ứng.
+Requests from both HTTP and JMS clients can reach **the same business service** if the application deliberately wires both transport adapters to the appropriate dispatcher/endpoint configuration.
 
-### 9.4. Transaction và acknowledgement không phải SOAP Fault
+### 9.4. Transactions and Acknowledgements Are Not SOAP Faults
 
-Listener container/broker quyết định:
+The listener container/broker decides:
 
-- Session transacted hay không.
-- Khi nào message được acknowledge/commit.
-- Cách redelivery khi listener lỗi/rollback.
-- Delivery attempts, poison message handling, DLQ policy.
-- Ack đối với việc gửi reply thành công/thất bại.
+- Whether the session is transacted.
+- When the message is acknowledged/committed.
+- How redelivery behaves when a listener fails or rolls back.
+- Delivery attempts, poison message handling, and DLQ policy.
+- Acknowledgement regarding reply send success/failure.
 
-SOAP endpoint cũng có thể **tạo SOAP Fault một cách hợp lệ** mà không ném exception ra listener container. Khi đó broker **không tự biết** nên rollback request chỉ vì SOAP Body chứa Fault.
+A SOAP endpoint can also **validly produce a SOAP Fault** without throwing an exception to the listener container. In that case, the broker **does not automatically know** to roll back the request just because the SOAP Body contains a Fault.
 
-Do đó:
+Therefore:
 
-**SOAP Fault về nghiệp vụ và JMS delivery failure là hai kết quả độc lập.**
+**A business SOAP Fault and a JMS delivery failure are two independent outcomes.**
 
-Ví dụ `ORDER_NOT_FOUND` Fault có thể được xử lý như một response chính thức và broker ack request. Trái lại, lỗi database transient có thể cần rollback/redelivery **nếu** transaction/idempotency policy và listener integration cho phép.
+For instance, an `ORDER_NOT_FOUND` Fault can be treated as a valid response and the broker acknowledges the request. Conversely, a transient database error may require rollback/redelivery **if** transaction/idempotency policies and listener integration allow it.
 
-### 9.5. Không dựa vào một boolean để xác định transaction committed
+### 9.5. Do Not Rely on a Single Boolean to Determine Whether a Transaction Committed
 
-Một exception xảy ra sau khi business service commit nhưng trước khi gửi JMS reply có thể khiến broker redeliver request. Đây không phải bằng chứng giao dịch đầu chưa chạy.
+An exception occurring after the business service commits but before sending the JMS reply can cause the broker to redeliver the request. That is not proof the first transaction never ran.
 
-Để xử lý:
+To handle this:
 
-- Tách transaction boundary rõ.
-- Dùng business idempotency key ổn định.
-- Ghi trạng thái xử lý/transaction outcomes.
-- Thiết kế transactional outbox hoặc cơ chế tương đương nếu cần nhất quán DB → broker.
-- Test duplicate/redelivery và tình huống mất reply.
+- Define clear transaction boundaries.
+- Use a stable business idempotency key.
+- Persist processing state/transaction outcomes.
+- Design a transactional outbox or equivalent mechanism if DB → broker consistency is required.
+- Test duplicates/redelivery and lost-reply scenarios.
 
-### 9.6. Chọn queue hay topic?
+### 9.6. Queue or Topic?
 
-**Queue** thường phù hợp request/reply cần một handler group nhận một công việc; **topic** dành cho publish/subscribe với fan-out. Không tự biến SOAP request/reply thành topic để “scale” nếu muốn một endpoint duy nhất xử lý; semantics consumer subscriptions có thể gây nhiều executions.
+A **queue** generally fits request/reply where one handler group processes each unit of work; a **topic** is for publish/subscribe fan-out. Do not turn a SOAP request/reply flow into a topic to “scale” when you want a single endpoint to process the request; consumer subscription semantics can cause multiple executions.
 
-Đối với JMS publisher, `setPubSubDomain(...)`/destination resolver của Spring JMS và URI/provider phải được cấu hình nhất quán, không suy “tên Topic” từ string destination là đủ.
+For JMS publishers, `setPubSubDomain(...)`/destination resolvers in Spring JMS and the URI/provider must be configured consistently; do not assume naming a destination “Topic” is sufficient.
 
-## 10. Correlation: ba loại ID dễ bị nhầm
+## 10. Correlation: Three Types of IDs Often Confused
 
-Một SOAP request qua JMS thường có tối thiểu ba định danh:
+A SOAP request over JMS usually involves at least three identifiers:
 
-| ID | Nơi tồn tại | Ý nghĩa |
+| ID | Where it lives | Meaning |
 | --- | --- | --- |
-| JMSMessageID | JMS broker/header | Broker nhận diện JMS message |
-| JMSCorrelationID | JMS header | Nối request với reply theo quy tắc ứng dụng/provider |
-| WS-Addressing `wsa:MessageID` | SOAP Header | Định danh SOAP message cấp WS-Addressing |
-| Business `transactionId`/`idempotencyKey` | SOAP Body/Header theo contract | Chống side effect trùng, tra cứu nghiệp vụ |
+| `JMSMessageID` | JMS broker/header | Broker identification of the JMS message |
+| `JMSCorrelationID` | JMS header | Links request to reply per application/provider rules |
+| WS-Addressing `wsa:MessageID` | SOAP Header | SOAP message identifier at the WS-Addressing layer |
+| Business `transactionId`/`idempotencyKey` | SOAP Body/Header per contract | Prevents duplicate side effects, business lookup |
 
-Chúng **không tự đồng bộ**. Một message có thể được broker redeliver với các JMS delivery properties thay đổi, nhưng business transaction ID cần giữ ổn định để nhận diện cùng giao dịch.
+They **do not synchronize automatically**. A message may be redelivered by the broker with altered JMS delivery properties, while the business transaction ID must remain stable to identify the same transaction.
 
-### 10.1. Một request/reply thường có hai correlation layers
+### 10.1. A Request/Reply Flow Often Has Two Correlation Layers
 
 ```text
 JMS layer:
   request JMSMessageID = broker-generated ID
-  reply JMSCorrelationID = ID được quy ước để match request
+  reply JMSCorrelationID = agreed ID to match the request
 
 SOAP layer:
   request wsa:MessageID = SOAP message ID
@@ -912,50 +912,50 @@ Business layer:
   server deduplicates operations by TX-100 (+ caller/operation)
 ```
 
-**Không bắt buộc cả hai cơ chế JMS và WS-A luôn có mặt**. Nếu profile không dùng WS-A, JMS correlation vẫn có thể hoạt động. Nếu có WS-A, ứng dụng có thể cần kiểm tra đồng thời hai lớp để tránh reply mismatch.
+**Both JMS and WS-A mechanisms are not always required.** If a profile does not use WS-A, JMS correlation still works. When WS-A is present, the application may need to verify both layers to prevent reply mismatches.
 
-### 10.2. Tình huống reply không đúng request
+### 10.2. Reply Mismatch Scenario
 
-Hai client instances A và B cùng gửi request vào `Orders.Request`, và cùng chờ ở `Orders.Reply`. Nếu reply consumer không lọc `JMSCorrelationID` đúng, A có thể đọc reply của B.
+Two client instances A and B send requests to `Orders.Request` and wait on `Orders.Reply`. If the reply consumer does not filter `JMSCorrelationID` properly, A could read B's reply.
 
-Vì vậy phải test:
+Therefore, test:
 
-1. Hai requests cùng lúc từ các client khác nhau.
-2. Broker redeliver/delay reply.
-3. Reply tới sau timeout của client gốc.
-4. Duplicate replies trên shared queue.
-5. Chọn wrong message không xảy ra.
+1. Two concurrent requests from different clients.
+2. Broker redelivery or delayed replies.
+3. Replies arriving after the original client's timeout.
+4. Duplicate replies on a shared queue.
+5. Ensuring no wrong-message selection occurs.
 
-Không viết mã tiêu thụ “lấy message đầu tiên trong reply queue” cho một hệ thống có concurrency.
+Never write consumer logic that “takes the first message in the reply queue” in a concurrent system.
 
-### 10.3. Không dùng JMSMessageID làm idempotency key một cách máy móc
+### 10.3. Do Not Mechanically Use `JMSMessageID` as an Idempotency Key
 
-Một business action được người gửi retry có thể tạo **JMSMessageID mới**, nhưng vẫn là cùng một giao dịch. Ngược lại, broker redelivery có thể giữ cùng ID hoặc thêm redelivery metadata, nhưng idempotency phải gắn **ngữ nghĩa nghiệp vụ** và authorization, không chỉ ID transport.
+A sender retrying a business action may generate a **new `JMSMessageID`**, yet it is still the same transaction. Conversely, broker redelivery might preserve the same ID or add redelivery metadata, so idempotency must be tied to **business semantics** and authorization, not just a transport ID.
 
-### 10.4. WS-Addressing `ReplyTo` không phải `JMSReplyTo`
+### 10.4. WS-Addressing `ReplyTo` Is Not `JMSReplyTo`
 
-`wsa:ReplyTo` là SOAP Header EPR; `JMSReplyTo` là JMS header/destination. Trong một tích hợp non-HTTP, chúng có thể liên quan theo profile, nhưng **không tự động đồng nghĩa hoặc được map hai chiều** trừ khi sender/receiver đã được cấu hình/test.
+`wsa:ReplyTo` is a SOAP Header EPR; `JMSReplyTo` is a JMS header/destination. In a non-HTTP integration they may relate according to a profile, but they **are not automatically synonymous or mapped bidirectionally** unless sender/receiver are explicitly configured and tested for it.
 
-Nếu hỗ trợ non-anonymous WS-Addressing reply, phải xác minh:
+If supporting non-anonymous WS-Addressing replies, verify:
 
-- URI trong EPR có sender tương ứng không?
-- Đích đó có được phép bởi security policy không?
-- Ai thực sự gửi response (transport request/reply logic hay WS-A out-of-band dispatcher)?
-- Nếu cả hai cơ chế được bật, có nguy cơ gửi hai replies không?
+- Does a sender exist for the URI in the EPR?
+- Is that destination allowed by security policy?
+- Who actually sends the response (transport request/reply logic or a WS-A out-of-band dispatcher)?
+- If both mechanisms are enabled, is there a risk of sending two replies?
 
-## 11. Retry, delivery guarantee, idempotency và DLQ
+## 11. Retries, Delivery Guarantees, Idempotency, and DLQ
 
-### 11.1. “At-least-once delivery” không tự trở thành “exactly-once business execution”
+### 11.1. “At-Least-Once Delivery” Does Not Become “Exactly-Once Business Execution” Automatically
 
-Một broker có thể redeliver message khi:
+A broker can redeliver a message when:
 
-- Consumer crash trước acknowledgement;
-- Session transaction rollback;
-- Network/connection reset;
-- Reply send thất bại;
-- Broker/consumer failover.
+- The consumer crashes before acknowledgement;
+- The session transaction rolls back;
+- The network/connection resets;
+- Sending the reply fails;
+- Broker/consumer failover occurs.
 
-Nếu SOAP request `PayOrder` đã ghi thanh toán vào database trước khi consumer ack, lần redelivery có thể chạy lại `PayOrder`.
+If a `PayOrder` SOAP request writes a payment to the database before consumer ack, a redelivery could execute `PayOrder` again.
 
 ```mermaid
 sequenceDiagram
@@ -965,30 +965,30 @@ sequenceDiagram
     Q->>L: PayOrder(TX-100)
     L->>DB: Commit payment TX-100
     DB-->>L: Commit OK
-    Note over L: Crash trước JMS ack
+    Note over L: Crash before JMS ack
     Q->>L: Redelivery PayOrder(TX-100)
-    Note over L: Phải kiểm tra idempotency/state
+    Note over L: Must check idempotency/state
     L->>DB: Query existing result TX-100
     DB-->>L: Already processed
-    L-->>Q: Reply cached result / ack theo policy
+    L-->>Q: Reply cached result / ack per policy
 ```
 
-### 11.2. Giữ riêng bốn khái niệm
+### 11.2. Keep Four Concepts Separate
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| JMS delivery mode | Gợi ý mức độ bền lưu message theo JMS provider/broker |
-| JMS transaction/ack | Quyết định xử lý lại message khi consumer/transaction thất bại |
-| Retry policy | Khi nào thử lại operation/broker send/reply wait |
-| Business idempotency | Ngăn một giao dịch logic tạo side effect nhiều lần |
+| JMS delivery mode | Persistence hint for message storage per JMS provider/broker |
+| JMS transaction/ack | Controls message reprocessing when consumer/transaction fails |
+| Retry policy | When to retry an operation, broker send, or reply wait |
+| Business idempotency | Prevents a logical transaction from causing multiple side effects |
 
-**`PERSISTENT` không đồng nghĩa “exactly once payment”.** Và `NON_PERSISTENT` không có nghĩa “không có duplicate”. Đó là các trục khác nhau.
+**`PERSISTENT` does not mean “exactly-once payment”.** And `NON_PERSISTENT` does not mean “no duplicates”. These are separate axes.
 
-### 11.3. Kịch bản timeout sau commit
+### 11.3. Timeout-After-Commit Scenario
 
-Client chờ reply 5 giây, server nhận request ở giây 2, commit ở giây 4, nhưng reply đi chậm tới giây 6. Client thấy timeout.
+The client waits 5 seconds for a reply; the server receives the request at second 2 and commits at second 4, but the reply is delayed until second 6. The client sees a timeout.
 
-Kết quả thực:
+Actual state:
 
 ```text
 clientObservation = timeout
@@ -997,124 +997,124 @@ replyState = late
 outcomeFromClientPerspective = UNKNOWN
 ```
 
-Hành động đúng: query status bằng transaction ID hoặc retry có **idempotency key được server hỗ trợ**. Không retry mù `CancelOrder`/`PayOrder` và giả định chưa xử lý.
+Correct action: query status by transaction ID or retry using a **server-supported idempotency key**. Never blindly retry `CancelOrder`/`PayOrder` assuming it was not processed.
 
-### 11.4. DLQ cho poison messages và retries có giới hạn
+### 11.4. DLQ for Poison Messages and Bounded Retries
 
-Một SOAP request invalid XSD liên tục sẽ không trở nên hợp lệ nếu redeliver 100 lần. Nên thiết kế:
+An XSD-invalid SOAP request will not become valid after 100 redeliveries. Design:
 
-- Phân loại permanent error (schema, auth, unsupported operation) vs transient broker/DB error.
-- Giới hạn retry count và backoff phù hợp.
-- Dead-letter queue (DLQ) cho thông điệp không thể xử lý theo policy.
-- Quarantine/redaction đối với dữ liệu nhạy cảm trong DLQ.
-- Alert và reprocessing procedure rõ ràng, tránh replay side effect.
+- Classification of permanent errors (schema, auth, unsupported operation) vs. transient broker/DB errors.
+- Bounded retry counts and appropriate backoff.
+- A dead-letter queue (DLQ) for unprocessable messages per policy.
+- Quarantine/redaction for sensitive data stored in the DLQ.
+- Clear alerting and reprocessing procedures to avoid replaying side effects.
 
-### 11.5. SOAP Fault vs broker redelivery policy
+### 11.5. SOAP Fault vs. Broker Redelivery Policy
 
-| Kết quả SOAP | Ý nghĩa | Broker xử lý như thế nào? |
+| SOAP outcome | Meaning | How should the broker handle it? |
 | --- | --- | --- |
-| Normal response `GetOrderResponse` | Business success | Thường ack/commit nếu reply gửi thành công |
-| SOAP Fault `INVALID_ORDER_ID` | Permanent contract/business failure | Có thể gửi Fault reply và ack; không retry message vô hạn |
-| SOAP Fault `ACCESS_DENIED` | Security rejection | Ack/quarantine theo security policy, không retry y hệt |
-| SOAP Fault `TEMPORARY_UNAVAILABLE` | Transient service failure nếu contract quy định | Policy quyết định Fault reply hay rollback/redelivery |
-| JVM crash trước ack | Không biết status | Broker redelivery có thể xảy ra; server phải idempotent |
-| Reply lost | Client timeout, operation có thể đã commit | Correlation/status lookup/idempotency |
+| Normal `GetOrderResponse` | Business success | Usually ack/commit if reply send succeeds |
+| SOAP Fault `INVALID_ORDER_ID` | Permanent contract/business failure | Can send Fault reply and ack; do not retry indefinitely |
+| SOAP Fault `ACCESS_DENIED` | Security rejection | Ack/quarantine per security policy, do not retry identically |
+| SOAP Fault `TEMPORARY_UNAVAILABLE` | Transient service failure if contract defines it | Policy decides between Fault reply or rollback/redelivery |
+| JVM crash before ack | Unknown status | Broker redelivery may occur; server must be idempotent |
+| Reply lost | Client timeout, operation may have committed | Correlation/status lookup/idempotency |
 
-Quyết định cuối là **application + broker transaction policy**, không phải một hành vi SOAP/JMS bắt buộc áp cho mọi service.
+The final decision is an **application + broker transaction policy**, not a single mandatory SOAP/JMS behavior applied to every service.
 
-## 12. Email và XMPP: có API không có nghĩa phù hợp request/reply thời gian thực
+## 12. Email and XMPP: Having an API Does Not Mean Real-Time Request/Reply Suitability
 
-### 12.1. Email transport trong Spring-WS 4.1.4
+### 12.1. Email Transport in Spring-WS 4.1.4
 
-Reference 4.1.4 mô tả:
+The 4.1.4 Reference describes:
 
-- `MailMessageSender`: client tạo mail message từ `WebServiceMessage`, gửi qua SMTP và có thể chờ reply qua POP3/IMAP.
-- `MailMessageReceiver`: server theo dõi mailbox, chuyển thư sang SOAP message và gửi reply qua SMTP.
-- `MonitoringStrategy`: mặc định polling, trong reference mô tả interval mặc định **năm phút**; có thể cấu hình polling hoặc IMAP IDLE khi mail server hỗ trợ.
+- `MailMessageSender`: client builds a mail message from `WebServiceMessage`, sends via SMTP, and can wait for a reply via POP3/IMAP.
+- `MailMessageReceiver`: server monitors a mailbox, converts mail to a SOAP message, and sends replies via SMTP.
+- `MonitoringStrategy`: defaults to polling, described in the reference with a default interval of **five minutes**; can be configured for polling or IMAP IDLE when the mail server supports it.
 
-Ví dụ URI:
+Example URI:
 
 ```text
 mailto:orders@example.org?subject=SOAP%20Request
 ```
 
-Ứng dụng còn cần `transportUri` tới SMTP và `storeUri` tới POP3/IMAP. Những giá trị này phải có secret/TLS policy phù hợp; **không đưa SMTP password trực tiếp vào source code hoặc log URI**.
+The application also needs a `transportUri` to SMTP and a `storeUri` to POP3/IMAP. These values must follow proper secret/TLS policies; **never put SMTP passwords directly in source code or URI logs**.
 
-### 12.2. Email có rất nhiều đặc tính không giống HTTP
+### 12.2. Email Has Many Characteristics Unlike HTTP
 
-| Vấn đề | HTTP sync | Email transport |
+| Aspect | HTTP sync | Email transport |
 | --- | --- | --- |
-| Delivery latency | Thường đo bằng request deadline/HTTP response | Có thể chậm vì mail routing/polling |
-| Message order | Kết nối/request-level semantics | Không đảm bảo ordering giống request stream |
-| Duplicates | Có thể do client retry | Có thể vì mail delivery, retries, mailbox processing |
-| Sender identity | TLS/auth/HTTP security | Mail `From` **không tự xác thực**; phải dùng mail-layer và message-layer trust |
-| Reply | HTTP response trên connection | Mail mới từ remote mailbox |
+| Delivery latency | Usually measured by request deadline/HTTP response | Can be slow due to mail routing/polling |
+| Message order | Connection/request-level semantics | No request-stream ordering guarantee |
+| Duplicates | Possible via client retry | Possible via mail delivery, retries, mailbox processing |
+| Sender identity | TLS/auth/HTTP security | Mail `From` is **not self-authenticating**; requires mail-layer and message-layer trust |
+| Reply | HTTP response on connection | New email from remote mailbox |
 | Error handling | HTTP status + SOAP Fault | Bounce, undeliverable, timeout, SOAP Fault mail |
-| Retention | Access logs/temp buffers theo policy | Inbox/archive/backup/retention |
+| Retention | Access logs/temp buffers per policy | Inbox/archive/backup/retention |
 
-Vì vậy email transport thường phù hợp hơn với workflows **legacy/batch/asynchronous** đã được thỏa thuận, không phải một lựa chọn thay thế thuận tiện cho API đồng bộ cần latency thấp.
+Therefore, email transport is usually better suited for agreed-upon **legacy/batch/asynchronous** workflows, not as a convenient substitute for low-latency synchronous APIs.
 
-### 12.3. XMPP transport
+### 12.3. XMPP Transport
 
-Reference 4.1.4 còn mô tả `XmppMessageSender` và `XmppMessageReceiver` dựa trên Smack/XMPP. Đường truyền này có thể có:
+The 4.1.4 Reference also describes `XmppMessageSender` and `XmppMessageReceiver` based on Smack/XMPP. This transport may involve:
 
 - XMPP server/account authentication;
-- user/room/address semantics;
-- message delivery/reply mapping;
-- presence/network/session behavior;
-- TLS/SASL/security protocol phụ thuộc server/library.
+- User/room/address semantics;
+- Message delivery/reply mapping;
+- Presence/network/session behavior;
+- Server/library-dependent TLS/SASL/security protocols.
 
-**Không giả định API class hiện hữu tương đương library/provider tương thích.** Với XMPP, đặc biệt cần kiểm tra resolved dependency versions, authentication protocol, hostname verification và end-to-end SOAP interoperability.
+**Do not assume the existence of API classes equates to library/provider compatibility.** With XMPP in particular, verify resolved dependency versions, authentication protocols, hostname verification, and end-to-end SOAP interoperability.
 
-### 12.4. Embedded HTTP server vẫn là HTTP
+### 12.4. An Embedded HTTP Server Is Still HTTP
 
-Spring-WS có `SimpleHttpServerFactoryBean`, `WebServiceMessageReceiverHttpHandler` và `WsdlDefinitionHttpHandler` trong reference. Đây là **đường tiếp nhận HTTP không cần servlet container đầy đủ**, nhưng **không phải non-HTTP transport**.
+Spring-WS includes `SimpleHttpServerFactoryBean`, `WebServiceMessageReceiverHttpHandler`, and `WsdlDefinitionHttpHandler` in the reference. This provides **an HTTP reception path without a full servlet container**, but **is not a non-HTTP transport**.
 
-Reference 4.1.4 ghi chú embedded HTTP server hỗ trợ mục đích **testing**. Không suy nó là sự lựa chọn production mặc định thay thế hardened servlet/gateway cho hệ thống doanh nghiệp.
+The 4.1.4 Reference notes that the embedded HTTP server is intended for **testing**. Do not treat it as a default production replacement for a hardened servlet container or gateway in enterprise systems.
 
-### 12.5. MTOM cũng không phải transport
+### 12.5. MTOM Is Not a Transport Either
 
-MTOM/XOP tối ưu hóa binary content trong SOAP serialization. Nó **không phải** một protocol vận chuyển thay thế JMS/HTTP/mail. Khả năng mang attachments, MIME, size limits và caching khác nhau theo `WebServiceMessageFactory` và sender/provider.
+MTOM/XOP optimizes binary content within SOAP serialization. It is **not** a delivery protocol replacing JMS/HTTP/mail. Support for carrying attachments, MIME, size limits, and caching varies by `WebServiceMessageFactory` and sender/provider.
 
-**Tách bạch:** transport = đường chuyển message; MTOM = cơ chế biểu diễn/đóng gói dữ liệu binary cho SOAP.
+**Keep them distinct:** transport = message delivery channel; MTOM = binary data representation/packaging mechanism for SOAP.
 
-## 13. Bảo mật khi chuyển từ HTTPS sang broker/mail
+## 13. Security When Moving from HTTPS to Brokers/Mail
 
-### 13.1. TLS cho broker khác HTTPS và XML Signature
+### 13.1. Broker TLS Differs from HTTPS and XML Signature
 
-Một SOAP request có thể đi qua:
+A SOAP request may travel through:
 
 ```text
 SOAP client --TLS--> JMS broker --TLS/TCP--> SOAP consumer
 ```
 
-Các lớp độc lập:
+Independent layers:
 
-| Cơ chế | Bảo vệ | Không tự bảo đảm |
+| Mechanism | Protects | Does not automatically guarantee |
 | --- | --- | --- |
-| TLS/mTLS tới broker | Bảo vệ kết nối client↔broker, xác thực broker/client tùy config | SOAP message integrity xuyên qua mọi intermediaries |
-| Broker ACL/authorization | Producer/consumer có quyền với queue/topic | Caller có quyền `CancelOrder` trong business |
-| WS-Security Signature | Integrity/authenticity của SOAP parts được ký | Queue ACL hoặc TLS endpoint identity |
-| WS-Security Encryption | Confidentiality của SOAP parts được mã hóa | Broker backlog, retention, DLQ policy |
-| XSD/JAXB validation | Payload đúng contract | Trust/authorization của sender |
-| Input quotas | Giới hạn bytes/XML depth/attachments | Chính sách security của message |
+| TLS/mTLS to broker | Protects client↔broker link, authenticates broker/client per config | End-to-end SOAP message integrity across all intermediaries |
+| Broker ACL/authorization | Producer/consumer permissions on queue/topic | Whether caller is authorized for `CancelOrder` in business logic |
+| WS-Security Signature | Integrity/authenticity of signed SOAP parts | Queue ACL or TLS endpoint identity |
+| WS-Security Encryption | Confidentiality of encrypted SOAP parts | Broker backlog, retention, DLQ policy |
+| XSD/JAXB validation | Payload conforms to contract | Sender trust/authorization |
+| Input quotas | Byte limits/XML depth/attachments | Message security policy |
 
-HTTPS có thể dùng TLS server certificate và mTLS; JMS broker có TLS, SASL hoặc credentials khác. **Không tự di chuyển HTTP Basic/Bearer/mTLS authentication sang JMS** bằng cách đổi URI.
+HTTPS may use a TLS server certificate and mTLS; a JMS broker uses TLS, SASL, or other credentials. **HTTP Basic/Bearer/mTLS authentication does not automatically migrate to JMS** by changing the URI.
 
-### 13.2. Xác thực bên gửi trong broker
+### 13.2. Authenticating the Sender in a Broker
 
-Một JMS message có các header như `JMSCorrelationID`, `JMSReplyTo`, user properties. Chúng **không mặc nhiên là danh tính được xác thực** cho business:
+A JMS message has headers such as `JMSCorrelationID`, `JMSReplyTo`, and user properties. They are **not inherently authenticated identities** for business logic:
 
-- Producer được broker xác thực có thể được ánh xạ tới workload identity nếu provider cho phép và cơ chế đó đáng tin.
-- Một JMS application property tên `partnerId` có thể do producer tự đặt.
-- JMS ReplyTo có thể là destination do producer chỉ định; phải kiểm tra quyền gửi tới destination đó.
-- WS-Security signer identity (nếu hợp đồng yêu cầu) phải được xác minh ở SOAP layer.
+- A broker-authenticated producer may be mapped to a workload identity if the provider supports it and the mechanism is trustworthy.
+- A JMS application property named `partnerId` can be self-asserted by the producer.
+- `JMSReplyTo` may be a destination specified by the producer; verify permission to send to that destination.
+- WS-Security signer identity (if required by contract) must be verified at the SOAP layer.
 
-Tương tự email `From` hay XMPP sender string không thay thế việc xác thực message và authorization trong nghiệp vụ.
+Similarly, an email `From` header or XMPP sender string does not replace message authentication and business authorization.
 
-### 13.3. Out-of-band `ReplyTo`/`FaultTo`: nguy cơ tự tạo kết nối tới đích không đáng tin
+### 13.3. Out-of-Band `ReplyTo`/`FaultTo`: Risk of Connecting to Untrusted Destinations
 
-Trong WS-Addressing, một request có thể mang:
+In WS-Addressing, a request may carry:
 
 ```xml
 <wsa:ReplyTo
@@ -1125,9 +1125,9 @@ Trong WS-Addressing, một request có thể mang:
 </wsa:ReplyTo>
 ```
 
-Đây là ví dụ EPR logic, **không phải chứng minh mọi stack chấp nhận `jms:` trong mọi WSDL/profile**. Nếu server có khả năng mở outbound connection đến một URI **do remote client cung cấp**, có nguy cơ bị điều khiển gửi message/network tới đích không được phép.
+This is a logical EPR example, **not proof that every stack accepts `jms:` in every WSDL/profile**. If a server can open outbound connections to a URI **supplied by a remote client**, there is a risk of being tricked into sending messages/network traffic to unauthorized destinations.
 
-Trong Spring-WS 4.1.4, `WebServiceMessageSender` có API:
+In Spring-WS 4.1.4, `WebServiceMessageSender` provides the API:
 
 ```java
 boolean supports(
@@ -1136,9 +1136,9 @@ boolean supports(
 );
 ```
 
-`UriSource.APPLICATION` là URI do application kiểm soát; `UriSource.REMOTE` là URI chịu ảnh hưởng bên gửi remote. Javadoc mô tả các sender áp **kiểm tra nghiêm hơn** với REMOTE.
+`UriSource.APPLICATION` denotes an application-controlled URI; `UriSource.REMOTE` denotes a URI influenced by a remote sender. The Javadoc states that senders apply **stricter checks** for `REMOTE`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.net.URI;
@@ -1152,13 +1152,13 @@ boolean allowed = jmsSender.supports(
 );
 ```
 
-`jmsSender` là `JmsMessageSender` đã cấu hình. Test này chỉ xác nhận **URI được sender cho phép**, chưa xác minh JMS broker ACL hoặc destination thực sự tồn tại.
+`jmsSender` is a configured `JmsMessageSender`. This check only confirms **the URI is allowed by the sender**, not broker ACLs or whether the destination actually exists.
 
-### 13.4. DestinationPolicy và allowlist
+### 13.4. `DestinationPolicy` and Allowlists
 
-Javadoc 4.1.4 của `JmsMessageSender` mô tả mặc định có kiểm tra các tên destination/reply-to có dấu hiệu indirection kiểu JNDI/LDAP/RMI khi URI bị remote kiểm soát. API `setDestinationPolicy(...)` cho phép bổ sung allowlists và quy tắc riêng.
+The 4.1.4 Javadoc for `JmsMessageSender` states that by default it checks destination/reply-to names for indirection patterns like JNDI/LDAP/RMI when the URI is remote-controlled. The `setDestinationPolicy(...)` API allows adding custom allowlists and rules.
 
-Đối với ứng dụng doanh nghiệp, có thể chấp nhận duy nhất:
+For an enterprise application, you might permit only:
 
 ```text
 Allowed reply destinations:
@@ -1166,62 +1166,62 @@ Allowed reply destinations:
   Orders.Replies.PartnerB
 
 Disallowed:
-  Mọi destination chưa được đăng ký/không có quyền
+  Any unregistered or unauthorized destination
 ```
 
-Không cài một custom policy để “nới” kiểm tra mặc định mà chưa hiểu security implications. Khi cần thêm tên hợp lệ, ghép điều kiện **trên cùng security boundary**, kiểm thử URIs do remote cung cấp và broker ACL.
+Do not install a custom policy that “relaxes” default checks without understanding the security implications. When adding valid names, combine rules **at the same security boundary**, and test remote-supplied URIs alongside broker ACLs.
 
-### 13.5. Security interceptor phải chạy trước out-of-band dispatch
+### 13.5. Security Interceptors Must Run Before Out-of-Band Dispatch
 
-Reference 4.1.4 lưu ý đối với WS-Addressing non-anonymous `ReplyTo`/`FaultTo`: security interceptors cần được thực thi trước addressing interceptor để không cho một request chưa xác thực khiến server gửi Fault tới URL/destination do attacker chỉ định. Spring-WS ghi nhận cơ chế thứ tự cho `Wss4jSecurityInterceptor` và `AddressingEndpointInterceptor`.
+The 4.1.4 Reference notes for WS-Addressing non-anonymous `ReplyTo`/`FaultTo` that security interceptors must execute before the addressing interceptor so an unauthenticated request cannot cause the server to send a Fault to an attacker-specified URL/destination. Spring-WS documents ordering mechanisms for `Wss4jSecurityInterceptor` and `AddressingEndpointInterceptor`.
 
-Ứng dụng vẫn cần:
+Applications still need:
 
-- Xác minh chính xác security profile, signed-parts và caller authorization.
-- Destination allowlist/denylist; giới hạn scheme, names, external network.
-- Broker ACL; TLS và certificate validation ở sender.
-- Rate limiting/concurrency; kiểm soát request storms và reply floods.
-- Không tin `FaultTo` từ người dùng trước authentication chỉ vì XML well-formed.
+- Exact verification of security profile, signed parts, and caller authorization.
+- Destination allowlist/denylist restricting schemes, names, and external networks.
+- Broker ACLs, TLS, and certificate validation on the sender.
+- Rate limiting/concurrency controls against request storms and reply floods.
+- Never trusting a user-supplied `FaultTo` before authentication merely because the XML is well-formed.
 
-**Một reply destination hợp lệ về cú pháp chưa phải một destination được phép về nghiệp vụ.**
+**A syntactically valid reply destination is not necessarily a business-authorized destination.**
 
-### 13.6. XML security và dữ liệu được lưu lâu trong broker
+### 13.6. XML Security and Data Persisted Longer in a Broker
 
-Với HTTP, request thường có lifecycle gắn kết nối ngắn; với JMS, SOAP message có thể nằm trong queue/DLQ lâu hơn. Để giảm rủi ro:
+With HTTP, requests usually have a short connection-bound lifecycle; with JMS, SOAP messages may remain in queues/DLQs much longer. To reduce risk:
 
-1. Giới hạn message bytes, XML nesting, entity expansion và attachments.
-2. Tắt XXE/external DTD trong parser thực sự dùng.
-3. Áp storage encryption/retention/deletion policy tại broker.
-4. Không log nguyên SOAP Body, `wsse:Security`, keys hoặc bearer tokens.
-5. Dùng WS-Security encryption/signing khi cần bảo vệ nội dung qua intermediaries.
-6. Xử lý timestamp/replay policy theo thực tế queue delay; đừng đặt window vô lý làm reject hàng đợi hợp lệ.
+1. Limit message bytes, XML nesting depth, entity expansion, and attachments.
+2. Disable XXE/external DTDs in the actual parser used.
+3. Apply storage encryption/retention/deletion policies on the broker.
+4. Never log raw SOAP Bodies, `wsse:Security`, keys, or bearer tokens.
+5. Use WS-Security encryption/signing when protecting content across intermediaries.
+6. Configure timestamp/replay policies for real queue delays; do not set unreasonable windows that reject legitimate queued traffic.
 
-### 13.7. Không coi nhiều tầng bảo vệ là “cùng một chứng chỉ”
+### 13.7. Do Not Treat Multiple Protection Layers as “the Same Certificate”
 
-Một JMS broker có TLS server certificate riêng; SOAP signer có certificate X.509 riêng; SOAP payload recipient encryption có thể dùng certificate khác. Keystore/truststore của broker client không tự được WSS4J sử dụng để verify SOAP signatures. Phải cấu hình rõ mục đích từng khóa.
+A JMS broker has its own TLS server certificate; the SOAP signer has its own X.509 certificate; SOAP payload recipient encryption may use another certificate. The broker client's keystore/truststore is not automatically used by WSS4J to verify SOAP signatures. Explicitly configure each key's purpose.
 
-## 14. SOAP Fault và lỗi transport: phân loại chính xác
+## 14. SOAP Faults vs. Transport Errors: Classifying Accurately
 
-### 14.1. Bảng lỗi đa transport
+### 14.1. Multi-Transport Error Matrix
 
-| Tình huống | Có SOAP Fault XML không? | Client thấy gì? |
+| Scenario | Is there SOAP Fault XML? | What does the client see? |
 | --- | --- | --- |
-| Endpoint throw business exception, resolver tạo Fault | **Có**, nếu message được xử lý thành Fault | `SoapFaultClientException` hoặc custom resolver khi response được nhận |
-| HTTP 401/403 trước SOAP | Thường không | HTTP transport/security error |
-| HTTP 502 HTML từ proxy | Không | HTTP protocol/transport error; không JAXB unmarshal HTML |
-| JMS broker không có queue | Không | JMS destination/access exception |
-| JMS send không kết nối được broker | Không | JMS/transport I/O failure |
-| JMS request đã xử lý, reply mất | Không biết | Receive timeout; **outcome unknown** |
-| JMS request bị redeliver | Không nhất thiết | Có thể thấy duplicate business execution nếu thiếu idempotency |
-| JMS listener nhận malformed SOAP | Có thể không | Parser failure, rollback/ack/DLQ theo policy |
-| JMS listener nhận SOAP hợp lệ nhưng không có endpoint mapping | Có thể tạo Fault/dispatch error | Phụ thuộc exception mapping và reply |
-| Mail SMTP accept nhưng reply không tới inbox | Không biết | Timeout, mail routing/bounce hoặc message lost |
-| WS-Security signature invalid trong SOAP | Có thể có security Fault | SOAP Fault nếu pipeline gửi được reply |
-| JAXB response QName sai | Không phải SOAP Fault bắt buộc | XML mapping/unmarshal error |
+| Endpoint throws business exception, resolver builds Fault | **Yes**, if message is processed into a Fault | `SoapFaultClientException` or custom resolver when response is received |
+| HTTP 401/403 before SOAP | Usually no | HTTP transport/security error |
+| HTTP 502 HTML from proxy | No | HTTP protocol/transport error; do not JAXB-unmarshal HTML |
+| JMS broker missing queue | No | JMS destination/access exception |
+| JMS send cannot connect to broker | No | JMS/transport I/O failure |
+| JMS request processed, reply lost | Unknown | Receive timeout; **outcome unknown** |
+| JMS request redelivered | Not necessarily | Risk of duplicate business execution without idempotency |
+| JMS listener receives malformed SOAP | Possibly no | Parser failure, rollback/ack/DLQ per policy |
+| JMS listener receives valid SOAP but no endpoint mapping | May create Fault/dispatch error | Depends on exception mapping and reply |
+| Mail SMTP accepts, reply never reaches inbox | Unknown | Timeout, mail routing/bounce, or message lost |
+| Invalid WS-Security signature in SOAP | May return security Fault | SOAP Fault if pipeline can send reply |
+| Wrong JAXB response QName | Not necessarily a SOAP Fault | XML mapping/unmarshal error |
 
-### 14.2. Một SOAP Fault không phải một JMS nack
+### 14.2. A SOAP Fault Is Not a JMS Nack
 
-SOAP Fault có thể là **một response được xử lý thành công về mặt giao nhận**:
+A SOAP Fault can be **a successfully processed response at the delivery layer**:
 
 ```xml
 <soap:Fault
@@ -1231,28 +1231,28 @@ SOAP Fault có thể là **một response được xử lý thành công về m�
 </soap:Fault>
 ```
 
-Đây là **trích đoạn Fault minh họa**, cần được đặt trong SOAP Envelope/Body hợp lệ khi truyền thực tế. Một consumer JMS có thể tạo Fault rồi ack message. Broker không suy semantic “Client fault” để rollback tự động.
+This is an **illustrative Fault excerpt** that must be wrapped in a valid SOAP Envelope/Body during actual transmission. A JMS consumer may generate the Fault and then acknowledge the message. The broker does not interpret “Client fault” semantics to roll back automatically.
 
-### 14.3. Không coi timeout là lỗi chắc chắn của server
+### 14.3. Do Not Treat a Timeout as a Definite Server Failure
 
-Nếu `WebServiceTemplate.marshalSendAndReceive(...)` ném exception do không nhận được reply JMS trong 5 giây:
+If `WebServiceTemplate.marshalSendAndReceive(...)` throws an exception because no JMS reply arrived within 5 seconds:
 
 ```text
 Known:
-  Client không nhận được response trong timeout.
+  Client did not receive a response within the timeout.
 
 Unknown:
-  Server đã nhận request?
-  Server đã commit DB?
-  Reply đã được gửi nhưng đến trễ?
-  Broker đã redeliver?
+  Did the server receive the request?
+  Did the server commit the DB?
+  Was the reply sent but delayed?
+  Did the broker redeliver?
 ```
 
-Do đó cần correlation ID + transaction status/query API + idempotency key. Đặc biệt không retry các operation có side effects chỉ dựa vào exception class.
+Hence the need for correlation IDs + transaction status/query APIs + idempotency keys. In particular, never retry operations with side effects based solely on exception class.
 
-### 14.4. Fault detail và schema không đổi vì JMS
+### 14.4. Fault Detail and Schema Do Not Change Because of JMS
 
-Nếu hệ thống định nghĩa Fault Detail trong XSD, QName/code phải giữ đúng contract dù transport là HTTP hay JMS:
+If the system defines a Fault Detail in XSD, its QName/code must uphold the contract regardless of whether the transport is HTTP or JMS:
 
 ```xml
 <err:OrderError
@@ -1262,28 +1262,28 @@ Nếu hệ thống định nghĩa Fault Detail trong XSD, QName/code phải gi�
 </err:OrderError>
 ```
 
-Nhưng **cách Fault đến client**, deadline và broker ack có thể khác. Đừng chuyển JMS exception thành `ORDER_NOT_FOUND`, vì transport failure không chứng minh kết quả nghiệp vụ.
+However, **how the Fault reaches the client**, deadlines, and broker acknowledgements can differ. Do not translate a JMS exception into `ORDER_NOT_FOUND`, because a transport failure does not prove a business outcome.
 
-### 14.5. Ba kết quả cho operation có side effect
+### 14.5. Three Outcomes for Side-Effecting Operations
 
 ```text
 SUCCESS:
-  SOAP response hợp lệ, kết quả nghiệp vụ xác nhận.
+  Valid SOAP response; business outcome confirmed.
 
 KNOWN_FAILURE:
-  SOAP Fault nghiệp vụ rõ ràng hoặc request bị từ chối trước khi gửi.
+  Clear business SOAP Fault or request rejected prior to sending.
 
 OUTCOME_UNKNOWN:
-  Gửi có thể đã xảy ra, nhưng không có phản hồi đủ xác nhận.
+  Delivery may have occurred, but no sufficient confirmation response arrived.
 ```
 
-Trong OUTCOME_UNKNOWN, ưu tiên tra cứu trạng thái hoặc retry qua idempotent protocol được hai bên đồng thuận.
+For `OUTCOME_UNKNOWN`, prefer querying status or retrying through an idempotent protocol agreed upon by both parties.
 
-## 15. Observability và monitoring cho transport mở rộng
+## 15. Observability and Monitoring for Extended Transports
 
-### 15.1. Những chỉ số cần tách
+### 15.1. Metrics to Keep Separate
 
-| Chỉ số | HTTP | JMS | Mail |
+| Metric | HTTP | JMS | Mail |
 | --- | --- | --- | --- |
 | Inbound request count | HTTP POST count | Messages consumed | Incoming mailbox messages |
 | Latency | HTTP request duration | Queue wait + processing + reply wait | SMTP/IMAP delivery + processing |
@@ -1291,11 +1291,11 @@ Trong OUTCOME_UNKNOWN, ưu tiên tra cứu trạng thái hoặc retry qua idempo
 | Retries | Client retry/proxy | Broker redelivery/DLQ | SMTP retry/re-poll |
 | Errors | HTTP status + SOAP Fault | Broker/JMS errors + SOAP Fault | SMTP/IMAP errors + SOAP Fault |
 | Security | TLS/HTTP auth/mTLS | Broker TLS/ACL + WS-Security | Mail auth/TLS + WS-Security |
-| Correlation | HTTP trace ID/WS-A | JMSCorrelationID + WS-A/business ID | Mail Message-ID + WS-A/business ID |
+| Correlation | HTTP trace ID/WS-A | `JMSCorrelationID` + WS-A/business ID | Mail Message-ID + WS-A/business ID |
 
-Một SOAP XML parser có thể xử lý cùng payload, nhưng performance budget cần tính thêm **thời gian chờ queue/broker/mail delivery**, không chỉ thời gian chạy `@Endpoint`.
+A SOAP XML parser may process the same payload, but the performance budget must include **queue/broker/mail delivery wait time**, not just `@Endpoint` execution time.
 
-### 15.2. Mẫu metadata log an toàn
+### 15.2. Safe Log Metadata Template
 
 ```text
 operation=GetOrder
@@ -1312,13 +1312,13 @@ outcome=SOAP_FAULT
 faultPublicCode=ORDER_NOT_FOUND
 ```
 
-Đây là **định dạng đề xuất**, không phải metric/log fields Spring-WS tự động sinh. Cần validate/truncate IDs, redaction và access control.
+This is a **recommended format**, not metric/log fields automatically emitted by Spring-WS. Apply ID validation/truncation, redaction, and access control.
 
-**Không log nguyên SOAP Envelope**, credentials broker, JWT, private keys, WS-Security UsernameToken/chữ ký, raw XML Body chứa PII hoặc đầy đủ mail headers có thông tin nhạy cảm.
+**Never log full SOAP Envelopes**, broker credentials, JWTs, private keys, WS-Security UsernameToken/signatures, raw XML Bodies containing PII, or complete mail headers with sensitive info.
 
-### 15.3. Thời gian queue wait và endpoint processing khác nhau
+### 15.3. Queue Wait Time and Endpoint Processing Time Are Different
 
-Một request đợi trong queue 30 giây và xử lý SOAP 20 ms không thể được coi là đáp ứng SLA “end-to-end 1 giây”. Đo:
+A request waiting 30 seconds in a queue and taking 20 ms in SOAP processing does not meet a “1-second end-to-end” SLA. Measure:
 
 ```text
 endToEndLatency
@@ -1329,9 +1329,9 @@ endToEndLatency
   + network/provider overhead
 ```
 
-Đây là phân rã khái niệm, không phải công thức hoàn chỉnh có thể suy ra chỉ từ một timestamp thiếu time sync.
+This is a conceptual breakdown, not an exact formula to be derived from a single timestamp without clock synchronization.
 
-### 15.4. Metrics đề xuất
+### 15.4. Recommended Metrics
 
 ```text
 soap_messages_total{transport,operation,outcome}
@@ -1343,25 +1343,25 @@ soap_jms_dlq_messages{destination}
 soap_reply_timeouts_total{transport,operation}
 ```
 
-Các nhãn phải **low-cardinality**; không dùng JMSMessageID/WS-A MessageID/user ID làm metric labels. Cần broker metrics riêng cho queue depth, consumers, storage/TTL và DLQ.
+Labels must be **low-cardinality**; never use `JMSMessageID`, WS-A `MessageID`, or user ID as metric labels. Keep separate broker metrics for queue depth, consumers, storage/TTL, and DLQ.
 
-### 15.5. Một alert phải nhìn cả request và broker state
+### 15.5. An Alert Must Look at Both Request and Broker State
 
-Ví dụ `soap_reply_timeouts_total` tăng nhưng `soap_endpoint_duration_seconds` không tăng. Có thể do queue backlog, reply destination bị mất, consumer chờ sai correlation hoặc network broker. Không vội tăng endpoint CPU/heap mà chưa xem queue lag và reply routing.
+For example, `soap_reply_timeouts_total` rises while `soap_endpoint_duration_seconds` stays flat. Possible causes include queue backlog, missing reply destination, consumer correlation mismatch, or broker networking. Do not rush to increase endpoint CPU/heap without checking queue lag and reply routing.
 
-## 16. Kiểm thử SOAP dispatch độc lập transport
+## 16. Testing SOAP Dispatch Independently of Transport
 
-### 16.1. Hai mục tiêu kiểm thử không giống nhau
+### 16.1. Two Distinct Testing Goals
 
-**Test cấp SOAP endpoint**: chứng minh cùng một XML request QName được dispatcher/endpoint xử lý đúng, với JAXB response hoặc SOAP Fault tương ứng.
+**SOAP endpoint-level tests**: prove that a given XML request QName is handled properly by the dispatcher/endpoint, returning the corresponding JAXB response or SOAP Fault.
 
-**Test cấp transport adapter**: chứng minh HTTP/JMS/mail input được chuyển **đúng** thành SOAP message, địa chỉ/reply/correlation/ack và security hoạt động.
+**Transport adapter-level tests**: prove that HTTP/JMS/mail input is converted **accurately** into a SOAP message, and that addressing/reply/correlation/ack and security work.
 
-Nếu chỉ test endpoint bằng mock rồi khẳng định JMS đã chạy là sai; ngược lại chỉ thấy JMS message được consumer nhận rồi khẳng định JAXB/schema đúng cũng sai.
+Testing only the endpoint with mocks and claiming JMS works is wrong; conversely, seeing a JMS message consumed and assuming JAXB/schema validation is correct is also wrong.
 
-### 16.2. Mock Spring-WS server-side
+### 16.2. Server-Side Spring-WS Mocks
 
-`MockWebServiceClient` của `spring-ws-test` giúp test `WebServiceMessageReceiver`/dispatcher mà không cần HTTP socket hay broker. Ví dụ:
+`MockWebServiceClient` from `spring-ws-test` lets you test `WebServiceMessageReceiver`/dispatchers without HTTP sockets or a broker. Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1401,11 +1401,11 @@ class OrdersEndpointDispatchTest {
 }
 ```
 
-`TestContextFactory` là helper test **giả định**; test chỉ chạy khi Spring context đã cấu hình endpoint mapping, response generation và JAXB đúng. Nó **không mở kết nối JMS, không kiểm tra broker hay retry/ack**.
+`TestContextFactory` is a **hypothetical** test helper; the test runs only when the Spring context has valid endpoint mappings, response generation, and JAXB configuration. It **does not open a JMS connection or test the broker or retry/ack**.
 
-### 16.3. Mock Spring-WS client-side
+### 16.3. Client-Side Spring-WS Mocks
 
-`MockWebServiceServer` có thể gắn vào `WebServiceTemplate` để xác minh client marshal đúng SOAP request:
+`MockWebServiceServer` can attach to `WebServiceTemplate` to verify the client marshals the right SOAP request:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1450,39 +1450,39 @@ class OrdersClientSoapTest {
 }
 ```
 
-`TestSoapClientFactory` là helper giả định tạo template JAXB phù hợp. `MockWebServiceServer` thay message sender ở test để mô phỏng server, nên **kết quả test này không chứng minh `JmsMessageSender` kết nối broker thành công**.
+`TestSoapClientFactory` is a hypothetical helper creating the appropriate JAXB template. `MockWebServiceServer` replaces the message sender in tests to simulate the server, so **passing this test does not prove `JmsMessageSender` successfully connects to a broker**.
 
-### 16.4. Test schema/Fault tại lớp SOAP
+### 16.4. Schema/Fault Tests at the SOAP Layer
 
-Bổ sung test cho:
+Add tests for:
 
-1. Request QName sai namespace.
-2. Payload không hợp XSD.
+1. Request QName with wrong namespace.
+2. XSD-invalid payload.
 3. SOAP 1.1/1.2 mismatch.
-4. SOAP Fault code/detail trong contract.
-5. WSS4J Signature/Encryption nếu áp dụng.
-6. Header `wsa:Action`/`MessageID`/`RelatesTo` khi profile yêu cầu.
-7. Không gọi business service sau security/validation failure.
+4. SOAP Fault code/detail matching the contract.
+5. WSS4J Signature/Encryption if applicable.
+6. `wsa:Action`/`MessageID`/`RelatesTo` headers when required by the profile.
+7. Ensuring the business service is not invoked after security/validation failures.
 
-Những test này giúp giữ SOAP contract ổn định trước khi thêm JMS transport.
+These tests help stabilize the SOAP contract before adding JMS transport.
 
-## 17. JMS broker integration tests: chứng minh transport thật
+## 17. JMS Broker Integration Tests: Proving Real Transport Behavior
 
-### 17.1. Những thành phần cần chạy
+### 17.1. Components to Run
 
-Một bộ test JMS nên sử dụng:
+A JMS test suite should use:
 
-- Broker sandbox/embedded test broker tương thích nhà cung cấp;
-- JMS `ConnectionFactory` **đúng Jakarta JMS version** cho Spring-WS đang chạy;
-- `JmsMessageSender` client;
-- `WebServiceMessageListener` + `DefaultMessageListenerContainer` server;
-- `WebServiceMessageFactory`, `SoapMessageDispatcher`, JAXB classes;
-- Request/reply destination và credentials/ACL thử nghiệm;
-- Quan sát message IDs/correlation/ack/redelivery từ broker.
+- A vendor-compatible sandbox/embedded test broker;
+- A JMS `ConnectionFactory` matching the **exact Jakarta JMS version** for the running Spring-WS;
+- Client `JmsMessageSender`;
+- Server `WebServiceMessageListener` + `DefaultMessageListenerContainer`;
+- `WebServiceMessageFactory`, `SoapMessageDispatcher`, and JAXB classes;
+- Request/reply destinations and test credentials/ACLs;
+- Observation of message IDs/correlation/ack/redelivery from the broker.
 
-Ví dụ có thể dùng containerized Artemis broker khi stack phù hợp, nhưng không bắt buộc mọi dự án đều dùng Artemis. Test phải dùng **provider mà deployment thật hỗ trợ**.
+For instance, a containerized Artemis broker can be used when the stack matches, though not every project has to use Artemis. Tests must use **the provider actually supported in deployment**.
 
-### 17.2. Smoke test request/reply
+### 17.2. Request/Reply Smoke Test
 
 ```mermaid
 sequenceDiagram
@@ -1504,31 +1504,31 @@ sequenceDiagram
 
 Assertions:
 
-- Reply body root QName đúng `GetOrderResponse`.
-- `status`/`orderId` đúng giá trị mẫu.
-- Sender dùng đúng request destination.
-- Correlation của reply trỏ đúng request theo provider/framework.
-- Queue không còn message bị treo sau test (trừ retention policy cố ý).
-- Test có timeout hữu hạn, không treo vô thời hạn khi broker bị lỗi.
+- Reply body root QName matches `GetOrderResponse`.
+- `status`/`orderId` match expected sample values.
+- Sender uses the right request destination.
+- Reply correlation matches the request per provider/framework behavior.
+- No orphaned messages remain on queues after the test (excluding intentional retention policies).
+- The test has a finite timeout so it does not hang indefinitely if the broker fails.
 
-### 17.3. Test JMS Fault
+### 17.3. JMS Fault Test
 
-Gửi `GetOrderRequest` với ID không tồn tại và expect server trả SOAP Fault `ORDER_NOT_FOUND`, nếu service contract quy định.
+Send a `GetOrderRequest` with a nonexistent ID and expect the server to return a `ORDER_NOT_FOUND` SOAP Fault, if specified by the service contract.
 
-Cần kiểm tra:
+Verify:
 
-1. Fault đến dưới dạng **SOAP message**, không phải JSON hoặc broker exception.
-2. Client Fault resolver nhận/giải mã Fault detail đúng QName.
-3. Request được acknowledge/commit theo policy; không redeliver vô hạn.
-4. Server không phát sinh business side effect.
+1. The Fault arrives as a **SOAP message**, not JSON or a broker exception.
+2. The client Fault resolver receives/decodes the Fault detail with the correct QName.
+3. The request is acknowledged/committed per policy without infinite redelivery.
+4. The server triggers no business side effects.
 
-### 17.4. Test lỗi broker tách biệt SOAP Fault
+### 17.4. Testing Broker Errors Separately from SOAP Faults
 
-Tạm ngắt broker sandbox hoặc dùng destination không được phép. Kết quả phải là **JMS/transport exception** với diagnostic hữu ích, không tự đổi thành SOAP Fault nghiệp vụ như `ORDER_NOT_FOUND`.
+Temporarily stop the sandbox broker or use an unauthorized destination. The result must be a **JMS/transport exception** with useful diagnostics, never translated into a business SOAP Fault such as `ORDER_NOT_FOUND`.
 
-### 17.5. Concurrency và named reply queue
+### 17.5. Concurrency and Named Reply Queues
 
-Chạy song song nhiều requests khác nhau:
+Run multiple distinct requests concurrently:
 
 ```text
 A -> GetOrder(ORD-101)
@@ -1536,282 +1536,282 @@ B -> GetOrder(ORD-102)
 C -> GetOrder(ORD-103)
 ```
 
-Broker có thể trả replies không theo thứ tự gửi. Assertions phải xác minh **A chỉ nhận ORD-101**, B chỉ nhận ORD-102, C chỉ nhận ORD-103, kể cả khi các response hoàn tất khác thứ tự.
+The broker may return replies out of send order. Assertions must verify that **A receives only ORD-101**, B receives only ORD-102, and C receives only ORD-103, even when responses complete out of order.
 
-Lặp test với:
+Repeat tests with:
 
-- `replyToName` explicit;
-- Temporary reply queue mặc định;
-- Hai client instances/shared broker;
-- Reply timeout và late reply;
-- Reply duplicate/consumer reconnect.
+- Explicit `replyToName`;
+- Default temporary reply queue;
+- Two client instances sharing a broker;
+- Reply timeouts and late replies;
+- Duplicate replies/consumer reconnects.
 
-### 17.6. Test consumer crash/redelivery và idempotency
+### 17.6. Consumer Crash/Redelivery and Idempotency Tests
 
-Mô phỏng:
+Simulate:
 
-1. Consumer nhận `PayOrder` với `transactionId=TX-42`.
-2. Business service ghi giao dịch thành công.
-3. Consumer bị dừng trước acknowledgement/reply.
-4. Broker redeliver request.
-5. Business service xác định TX-42 đã xử lý và **không tạo thanh toán thứ hai**.
+1. Consumer receives `PayOrder` with `transactionId=TX-42`.
+2. Business service commits the transaction successfully.
+3. Consumer stops before acknowledgement/reply.
+4. Broker redelivers the request.
+5. Business service determines TX-42 was already processed and **does not create a second payment**.
 
-Test này quan trọng hơn việc chỉ chứng minh `setSessionTransacted(true)` có mặt trong code: **delivery semantics không tự bảo đảm business exactly-once**.
+This test matters far more than merely verifying `setSessionTransacted(true)` is in the code: **delivery semantics alone do not guarantee business exactly-once execution**.
 
-### 17.7. Test DLQ
+### 17.7. DLQ Tests
 
-Gửi một SOAP request sai schema vào queue test và xác minh:
+Send a schema-invalid SOAP request to the test queue and verify:
 
-- Không retry vô hạn.
-- Rejection/Fault/quarantine theo policy.
-- Sau số lần retry được cấu hình, poison message vào DLQ nếu đúng thiết kế.
-- DLQ không tự lưu vô hạn credentials/PII không được bảo vệ.
-- Operator có cách inspect/reprocess an toàn.
+- No infinite retries.
+- Rejection/Fault/quarantine according to policy.
+- After the configured retry count, the poison message enters the DLQ if designed that way.
+- The DLQ does not retain unprotected credentials/PII indefinitely.
+- Operators have a safe way to inspect and reprocess.
 
-### 17.8. Test resource/security budgets
+### 17.8. Resource/Security Budget Tests
 
-- SOAP payload vượt byte limit.
-- XML có DTD bị từ chối.
-- JMS message chứa raw XML không phải SOAP Envelope.
-- Message không có WS-Security Signature hợp lệ nếu contract bắt buộc.
-- Caller không có quyền queue hoặc resource dù broker connection thành công.
-- Reply-to destination không có trong allowlist.
-- MIME/MTOM payload vượt attachment budget.
+- SOAP payload exceeding byte limit.
+- XML containing a DTD rejected.
+- JMS message containing raw XML that is not a SOAP Envelope.
+- Message lacking a valid WS-Security Signature when required by contract.
+- Caller lacking queue or resource permissions even when broker connection succeeds.
+- Reply-to destination outside the allowlist.
+- MIME/MTOM payload exceeding attachment budget.
 
-### 17.9. Không dùng prod queue làm nơi thử negative tests
+### 17.9. Never Use Production Queues for Negative Tests
 
-Các test về DLQ, timeout, malformed SOAP và redelivery phải chạy trên broker test/sandbox **được cô lập**. Không cố tình gây broker failover/replay, gửi message độc hại hoặc tắt ACL trên production chỉ để thử behavior.
+Tests for DLQs, timeouts, malformed SOAP, and redelivery must run on an **isolated** test/sandbox broker. Never intentionally trigger broker failovers/replays, send malicious messages, or disable ACLs in production just to test behavior.
 
-## 18. Bảng kiểm “phiên bản hỗ trợ hay không?” trước khi triển khai
+## 18. Pre-Deployment “Is It Supported by This Version?” Checklist
 
-| Câu hỏi | Cách kiểm chứng | Nếu chưa đạt |
+| Question | How to verify | If not met |
 | --- | --- | --- |
-| Spring-WS version nào đang chạy? | Resolved dependencies và runtime logs | Chưa kết luận hỗ trợ |
-| Có `spring-ws-support`? | Dependency tree/runtime classpath | Thêm đúng module/đúng version theo dependency management |
-| Có `JmsMessageSender` ở đúng Javadoc? | Javadoc artifact version | Không copy API của phiên bản khác |
-| Client và server JMS API đồng bộ? | `jakarta.jms` vs `javax.jms` signatures | Sửa dependencies/provider; tránh classpath mixed |
-| Có broker/ConnectionFactory hoạt động? | Integration connection test | Cấu hình provider/credentials/network |
-| URI scheme được sender hỗ trợ? | `supports(uri, UriSource.APPLICATION)` | Chọn sender/URI phù hợp |
-| Destination được phép? | Broker ACL và DestinationPolicy | Giới hạn/đăng ký destinations |
-| Message type phù hợp? | Bytes/Text + attachments/encoding tests | Chuyển BytesMessage hoặc sửa compatibility |
-| Request/reply hoạt động? | Test response, correlation, timeout | Chưa dùng trong production |
-| Error/Fault đúng? | SOAP Fault vs JMS transport negative tests | Thiết kế error mapping riêng |
-| Redelivery/idempotency an toàn? | Test crash sau commit | Thêm transaction ID, status check, dedup |
-| WSDL có mô tả đúng transport? | Binding/address review với đối tác | Không công bố nhầm SOAP/HTTP binding cho JMS |
-| WS-Security qua broker đúng? | Signature/encryption/trust tests | Bảo vệ message, không phụ thuộc broker TLS đơn lẻ |
-| Mail/XMPP được vận hành? | Protocol/library/handshake tests | Chưa xem là supported production |
-| Có runbook/metrics/SLA? | Observability/operations review | Không chuyển traffic chính |
+| Which Spring-WS version is running? | Resolved dependencies and runtime logs | Do not conclude support yet |
+| Is `spring-ws-support` present? | Dependency tree/runtime classpath | Add the matching module/version via dependency management |
+| Is `JmsMessageSender` in the exact Javadoc? | Artifact-version Javadoc | Do not copy APIs from another version |
+| Are client and server JMS APIs aligned? | `jakarta.jms` vs. `javax.jms` signatures | Fix dependencies/provider; avoid mixed classpaths |
+| Is a working broker/`ConnectionFactory` available? | Integration connection test | Configure provider/credentials/network |
+| Is the URI scheme supported by the sender? | `supports(uri, UriSource.APPLICATION)` | Pick appropriate sender/URI |
+| Is the destination allowed? | Broker ACL and `DestinationPolicy` | Restrict/register destinations |
+| Is the message type appropriate? | Bytes/Text + attachments/encoding tests | Switch to `BytesMessage` or fix compatibility |
+| Does request/reply work? | Response, correlation, timeout tests | Do not use in production yet |
+| Are errors/Faults accurate? | SOAP Fault vs. JMS transport negative tests | Design dedicated error mapping |
+| Are redelivery/idempotency safe? | Crash-after-commit tests | Add transaction ID, status check, dedup |
+| Does WSDL describe the transport accurately? | Binding/address review with partner | Do not mispublish SOAP/HTTP binding for JMS |
+| Does WS-Security work over the broker? | Signature/encryption/trust tests | Protect the message; do not rely solely on broker TLS |
+| Are Mail/XMPP operationally verified? | Protocol/library/handshake tests | Do not treat as production-supported yet |
+| Are runbooks/metrics/SLAs in place? | Observability/operations review | Do not shift primary traffic |
 
-### 18.1. Mức độ kết luận nên ghi rõ
+### 18.1. Explicitly State the Conclusion Level
 
 ```text
 AVAILABLE_IN_API:
-  Class có trong artifact/Javadoc đúng version.
+  Class exists in the matching artifact/Javadoc version.
 
 CLASSPATH_READY:
-  Module/provider dependencies đã resolve.
+  Module/provider dependencies resolved.
 
 CONFIGURED:
-  Beans, destinations, credentials và trust đã thiết lập.
+  Beans, destinations, credentials, and trust configured.
 
 INTEGRATION_TESTED:
-  Có test qua broker/network thật với happy/negative paths.
+  Tested over a real broker/network with happy/negative paths.
 
 PRODUCTION_APPROVED:
-  Đã review security, SLA, retries, DLQ, operations/rollout.
+  Reviewed for security, SLA, retries, DLQ, and operations/rollout.
 ```
 
-Không dùng `AVAILABLE_IN_API` thay thế `PRODUCTION_APPROVED`. Đây là cách tránh một nhận định hấp tấp kiểu “Spring-WS có support class rồi, triển khai đi”.
+Never substitute `AVAILABLE_IN_API` for `PRODUCTION_APPROVED`. This prevents premature conclusions like “Spring-WS has the support class, let's deploy”.
 
-## 19. Chẩn đoán sự cố khi đổi hoặc bổ sung transport
+## 19. Troubleshooting When Changing or Adding a Transport
 
-### 19.1. Bảng troubleshooting
+### 19.1. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra đầu tiên |
+| Symptom | Possible cause | Check first |
 | --- | --- | --- |
-| IDE không tìm thấy `JmsMessageSender` | Thiếu `spring-ws-support` | Resolved dependency và đúng package |
-| `ClassNotFoundException`/`NoClassDefFoundError` khi start | Thiếu JMS/provider transitive dependency | Runtime classpath, versions |
-| Lỗi `javax.jms` vs `jakarta.jms` | Trộn API/library đời cũ với Spring-WS 4.x | Dependency tree, constructor/listener signatures |
-| `WebServiceTemplate` không có sender cho URI `jms:` | Chỉ cấu hình HTTP sender | `setMessageSender(...)` hoặc `setMessageSenders(...)` |
-| JMS URI bị sender từ chối | Scheme/parameter/policy không phù hợp | `supports(uri, UriSource)`, destination policy |
-| `InvalidDestinationException` hoặc không resolve queue | Broker không có destination/ACL/resolver | Queue name, broker config, connection identity |
-| JMS message gửi thành công nhưng endpoint không chạy | Consumer container không chạy/sai queue | Broker queue depth, consumer count, listener config |
-| Endpoint không tìm được handler | Endpoint mappings/`@PayloadRoot` không đúng | Payload QName, dispatcher/context setup |
-| JAXB marshal lỗi trước gửi | Root `JAXBElement`/context path sai | XSD binding, `ObjectFactory` |
-| SOAP version mismatch | Sender/receiver message factories khác SOAP 1.1/1.2 | Envelope namespace, factory versions |
-| Fault không quay lại client | Reply destination/consumer/correlation sai | JMSReplyTo, receiveTimeout, broker reply queue |
-| Client treo không hồi đáp | Receive timeout vô hạn hoặc reply mất | `setReceiveTimeout`, queue lag, broker state |
-| Named reply queue bị “lẫn phản hồi” | Concurrent consumers không match correlation | JMSCorrelationID/selector and concurrency tests |
-| Temporary reply queue thất bại | Broker không cho temp queue hoặc connection lifecycle | Broker ACL/provider capabilities |
-| Server chạy hai lần cùng operation | Broker redelivery sau ack/commit failure | Business transaction ID/deduplication |
-| SOAP Fault bị xử lý như broker error | Error classifier gộp hai tầng | Xem SOAP Fault body vs JMS exception |
-| Poison message retry vô hạn | Không có max redelivery/DLQ | Listener transaction/rollback, DLQ config |
-| SOAP Body đúng nhưng WSDL/JAX-WS client không gọi JMS được | WSDL chỉ có SOAP/HTTP binding | Transport contract/binding interoperability |
-| WS-Security signature mismatch chỉ qua JMS | Serialization/encoding/headers/rewrite khác | Wire SOAP bytes, signed parts, provider |
-| JMS broker TLS thành công nhưng SOAP signer không tin | TLS trust khác WS-Security trust | WSS4J Crypto/PKI config |
-| Email message không xử lý ngay | Polling/IMAP IDLE và mail routing delay | MonitoringStrategy, mailbox status |
-| XMPP API có nhưng không kết nối | Provider/Smack/server/TLS-SASL mismatch | Dependency/handshake smoke test |
-| Embedded HTTP được dùng làm production gateway | Hiểu sai vai trò testing transport | Reference version + production network review |
-| Out-of-band Fault gửi tới đích không được phép | Remote-supplied `FaultTo`/URI thiếu policy | UriSource.REMOTE, DestinationPolicy, security order |
-| `SOAPAction` header biến mất khi chuyển JMS | Header HTTP không được vận chuyển tự động | SOAP routing profile và WS-A/Body QName |
-| WSDL endpoint URL đúng nhưng JMS queue sai | WSDL/HTTP config không điều khiển JMS destination | JMS URI và listener destination |
+| IDE cannot find `JmsMessageSender` | Missing `spring-ws-support` | Resolved dependency and exact package |
+| `ClassNotFoundException`/`NoClassDefFoundError` at startup | Missing JMS/provider transitive dependency | Runtime classpath, versions |
+| `javax.jms` vs. `jakarta.jms` errors | Mixing legacy APIs/libraries with Spring-WS 4.x | Dependency tree, constructor/listener signatures |
+| `WebServiceTemplate` has no sender for `jms:` URI | Only HTTP sender configured | `setMessageSender(...)` or `setMessageSenders(...)` |
+| JMS URI rejected by sender | Incompatible scheme/parameter/policy | `supports(uri, UriSource)`, destination policy |
+| `InvalidDestinationException` or queue cannot resolve | Broker missing destination/ACL/resolver | Queue name, broker config, connection identity |
+| JMS message sent successfully, endpoint does not run | Consumer container not running/wrong queue | Broker queue depth, consumer count, listener config |
+| Endpoint cannot find handler | Invalid endpoint mappings/`@PayloadRoot` | Payload QName, dispatcher/context setup |
+| JAXB marshal fails before send | Wrong root `JAXBElement`/context path | XSD binding, `ObjectFactory` |
+| SOAP version mismatch | Sender/receiver message factories differ on SOAP 1.1/1.2 | Envelope namespace, factory versions |
+| Fault never returns to client | Wrong reply destination/consumer/correlation | `JMSReplyTo`, `receiveTimeout`, broker reply queue |
+| Client hangs with no response | Infinite receive timeout or lost reply | `setReceiveTimeout`, queue lag, broker state |
+| Named reply queue mixes up responses | Concurrent consumers not matching correlation | `JMSCorrelationID`/selectors and concurrency tests |
+| Temporary reply queue fails | Broker disallows temp queues or connection lifecycle issue | Broker ACL/provider capabilities |
+| Server runs same operation twice | Broker redelivery after ack/commit failure | Business transaction ID/deduplication |
+| SOAP Fault treated as broker error | Error classifier conflates two layers | Inspect SOAP Fault body vs. JMS exception |
+| Poison message retries infinitely | No max redelivery/DLQ | Listener transaction/rollback, DLQ config |
+| Valid SOAP Body, but WSDL/JAX-WS client cannot call JMS | WSDL only has SOAP/HTTP binding | Transport contract/binding interoperability |
+| WS-Security signature mismatch only over JMS | Different serialization/encoding/headers/rewriting | Wire SOAP bytes, signed parts, provider |
+| JMS broker TLS succeeds, SOAP signer untrusted | TLS trust differs from WS-Security trust | WSS4J Crypto/PKI config |
+| Email message not processed immediately | Polling/IMAP IDLE and mail routing delays | `MonitoringStrategy`, mailbox status |
+| XMPP API present, cannot connect | Provider/Smack/server/TLS-SASL mismatch | Dependency/handshake smoke test |
+| Embedded HTTP used as production gateway | Misunderstanding role of testing transport | Reference version + production network review |
+| Out-of-band Fault sent to unauthorized target | Remote-supplied `FaultTo`/URI lacks policy | `UriSource.REMOTE`, `DestinationPolicy`, security order |
+| `SOAPAction` header vanishes when moving to JMS | HTTP headers are not transported automatically | SOAP routing profile and WS-A/Body QName |
+| WSDL endpoint URL is right, wrong JMS queue | WSDL/HTTP config does not control JMS destination | JMS URI and listener destination |
 
-### 19.2. Trình tự điều tra theo tầng
+### 19.2. Layered Investigation Sequence
 
 ```text
-1. SOAP client có marshal được request đúng XSD/QName không?
+1. Can the SOAP client marshal the request with the right XSD/QName?
     no  -> JAXB / XSD / MessageFactory
     yes
-2. Có sender xử lý URI được chọn không?
+2. Is a sender configured to handle the chosen URI?
     no  -> Version / spring-ws-support / setMessageSender
     yes
-3. Broker/provider có chấp nhận send vào destination không?
+3. Does the broker/provider accept sending to the destination?
     no  -> ConnectionFactory / ACL / URI / broker network
     yes
-4. JMS listener/container đã consume message chưa?
+4. Did the JMS listener/container consume the message?
     no  -> Queue name / consumer / transaction / backlog
     yes
-5. SoapMessageDispatcher map đúng @Endpoint không?
+5. Did SoapMessageDispatcher map to the right @Endpoint?
     no  -> PayloadRoot / endpoint mappings / SOAP version
     yes
-6. WS-Security / XSD / business outcome là gì?
+6. What is the WS-Security / XSD / business outcome?
     fault -> SOAP response contract & error category
     success
-7. Reply đã gửi tới đích nào? Có correlation đúng?
+7. Where was the reply sent? Was correlation accurate?
     no  -> JMSReplyTo / broker / selector / timeout
     yes -> JAXB unmarshal / caller
 ```
 
-### 19.3. Sai lầm do debug chỉ bằng HTTP tools
+### 19.3. Mistake of Debugging Solely with HTTP Tools
 
-`curl` gửi HTTP POST thành công vào `/ws` **không chứng minh JMS listener/queue đã cấu hình đúng**. Tương tự, thấy `jms:Orders.Request` trong `WebServiceTemplate` không chứng minh WSDL đã phát hành binding JMS hợp lệ.
+A successful `curl` HTTP POST to `/ws` **does not prove the JMS listener/queue is configured correctly**. Similarly, seeing `jms:Orders.Request` in `WebServiceTemplate` does not prove the WSDL publishes a valid JMS binding.
 
-Nên có hai runbooks:
+Maintain two runbooks:
 
 - **SOAP contract runbook:** QName, XSD, SOAP version, Fault, WS-Security, JAXB.
 - **Transport runbook:** broker/queue, URI, ACL, timeout, reply/correlation, ack, DLQ, metrics.
 
-### 19.4. Một lỗi JSP/Servlet không nhất thiết liên quan JMS
+### 19.4. A Servlet/JSP Error Is Not Necessarily JMS-Related
 
-Nếu HTTP `MessageDispatcherServlet` dùng context path sai, chỉ HTTP adapter có thể lỗi 404 trong khi JMS listener vẫn dispatch được. Không dùng HTTP 404 như kết luận toàn bộ SOAP business service bị lỗi, và không cố sửa JMS queue khi lỗi thực nằm ở servlet mapping.
+If the HTTP `MessageDispatcherServlet` uses the wrong context path, only the HTTP adapter may return 404 while the JMS listener still dispatches fine. Do not treat an HTTP 404 as proof that the entire SOAP business service is down, and do not try fixing JMS queues when the actual bug is a servlet mapping.
 
-## 20. Bài thực hành có đáp án
+## 20. Practice Exercises with Solutions
 
-### Bài 1. SOAP có bắt buộc dùng HTTP không?
+### Exercise 1. Does SOAP Require HTTP?
 
-Một kỹ sư nói: “SOAP là XML gửi POST HTTP, không có HTTP thì không còn SOAP.”
+An engineer says: “SOAP is XML sent via HTTP POST; without HTTP there is no SOAP.”
 
-**Đáp án:** Không chính xác. SOAP xác định XML message envelope/processing model; HTTP là một transport/binding phổ biến. Spring-WS có các transport adapters khác như JMS/email/XMPP ở những phiên bản và dependencies hỗ trợ. Tuy nhiên phải thiết kế binding, delivery và interoperability phù hợp.
+**Answer:** Incorrect. SOAP defines an XML message envelope/processing model; HTTP is one common transport/binding. Spring-WS offers other transport adapters like JMS/email/XMPP in supported versions and dependencies. However, binding, delivery, and interoperability must be properly designed.
 
-### Bài 2. Thay HTTP URL bằng `jms:Orders.Request` là đủ?
+### Exercise 2. Is Replacing the HTTP URL with `jms:Orders.Request` Enough?
 
-Client có `WebServiceTemplate` mặc định chỉ cấu hình HTTP message sender.
+A client has a default `WebServiceTemplate` configured only with an HTTP message sender.
 
-**Đáp án:** Chưa đủ. Cần `JmsMessageSender` trong `spring-ws-support`, JMS ConnectionFactory/provider, đúng API version, destination, broker ACL, reply/correlation policy và integration test.
+**Answer:** Not enough. You need `JmsMessageSender` from `spring-ws-support`, a JMS `ConnectionFactory`/provider, the right API version, destinations, broker ACLs, a reply/correlation policy, and integration tests.
 
-### Bài 3. Vai trò của `MessageDispatcherServlet`?
+### Exercise 3. Role of `MessageDispatcherServlet`?
 
-**Đáp án:** Đây là HTTP servlet adapter cho Spring-WS dispatch và có thể công bố WSDL qua HTTP. SOAP endpoint/business xử lý không bắt buộc phụ thuộc servlet; JMS có thể dùng `WebServiceMessageListener` đưa message vào SOAP receiver/dispatcher.
+**Answer:** It is the HTTP servlet adapter for Spring-WS dispatch and can publish WSDLs over HTTP. SOAP endpoint/business processing does not have to depend on the servlet; JMS can use `WebServiceMessageListener` to feed messages into the SOAP receiver/dispatcher.
 
-### Bài 4. `WebServiceMessageListener` làm gì?
+### Exercise 4. What Does `WebServiceMessageListener` Do?
 
-**Đáp án:** Trong Spring-WS 4.1.4, nó là Spring JMS `SessionAwareMessageListener<jakarta.jms.Message>`, chuyển JMS `BytesMessage`/`TextMessage` thành `WebServiceMessage` nhờ message factory rồi chuyển tới `WebServiceMessageReceiver`.
+**Answer:** In Spring-WS 4.1.4, it is a Spring JMS `SessionAwareMessageListener<jakarta.jms.Message>` that converts JMS `BytesMessage`/`TextMessage` into a `WebServiceMessage` using a message factory and delegates it to `WebServiceMessageReceiver`.
 
-### Bài 5. Vì sao `spring-ws-core` không đủ?
+### Exercise 5. Why Is `spring-ws-core` Not Enough?
 
-**Đáp án:** Các transport mở rộng nằm trong `spring-ws-support` theo reference 4.1.4. Cần kiểm tra cả module support, Spring JMS/mail/XMPP dependencies và provider runtime, không chỉ core/Spring Boot starter.
+**Answer:** Extended transports reside in `spring-ws-support` per the 4.1.4 Reference. You must check the support module, Spring JMS/mail/XMPP dependencies, and runtime providers — not just core or the Spring Boot starter.
 
-### Bài 6. Đọc docs theo phiên bản nào?
+### Exercise 6. Which Version's Docs Should You Read?
 
-Ứng dụng dùng Spring-WS 3.x nhưng lập trình viên copy `JmsMessageSender(jakarta.jms.ConnectionFactory)` từ Javadoc 4.1.4.
+An application uses Spring-WS 3.x, but a developer copies `JmsMessageSender(jakarta.jms.ConnectionFactory)` from the 4.1.4 Javadoc.
 
-**Đáp án:** Dễ gặp API namespace incompatibility (ví dụ javax ↔ jakarta). Phải xem **resolved artifact version**, Javadoc tương ứng, Java/Spring Framework/JMS provider và compile/integration tests. Không áp API 4.x cho stack 3.x.
+**Answer:** This easily causes API namespace incompatibilities (e.g., `javax` ↔ `jakarta`). Always check the **resolved artifact version**, matching Javadoc, Java/Spring Framework/JMS provider, and compile/integration tests. Do not apply 4.x APIs to a 3.x stack.
 
-### Bài 7. `WebServiceMessageSender.supports(...)` có đủ chứng minh broker chạy?
+### Exercise 7. Is `WebServiceMessageSender.supports(...)` Enough to Prove the Broker Works?
 
-**Đáp án:** Không. Nó kiểm tra URI sender có chấp nhận theo policy, không mở broker handshake hay xác nhận quyền queue, reply path hoặc transaction. Cần thực tế gửi/nhận qua broker.
+**Answer:** No. It only checks whether the sender accepts the URI under its policy, without opening a broker handshake or verifying queue permissions, reply paths, or transactions. Real send/receive tests through the broker are required.
 
-### Bài 8. Sự khác nhau giữa `UriSource.APPLICATION` và `UriSource.REMOTE`?
+### Exercise 8. Difference Between `UriSource.APPLICATION` and `UriSource.REMOTE`?
 
-**Đáp án:** Application-controlled URI là giá trị do ứng dụng quyết định; remote-influenced URI chịu ảnh hưởng phía ngoài, ví dụ `wsa:ReplyTo`. Spring-WS 4.1.4 cho phép áp kiểm tra nghiêm hơn cho REMOTE; cần DestinationPolicy/allowlist, không tin remote callback destinations mù quáng.
+**Answer:** An application-controlled URI is chosen by the application; a remote-influenced URI is shaped by an external party, such as `wsa:ReplyTo`. Spring-WS 4.1.4 applies stricter checks for `REMOTE`; use `DestinationPolicy`/allowlists and never trust remote callback destinations blindly.
 
-### Bài 9. SOAP Body QName có đổi khi chuyển HTTP → JMS?
+### Exercise 9. Does the SOAP Body QName Change When Moving HTTP → JMS?
 
-**Đáp án:** Không bắt buộc. Cùng `GetOrderRequest` XSD contract có thể giữ QName `{urn:example:orders:v1}GetOrderRequest`. Nhưng transport URI, WSDL binding/deployment, reply/ack/correlation cần được thiết kế riêng.
+**Answer:** Not necessarily. The same `GetOrderRequest` XSD contract can keep the QName `{urn:example:orders:v1}GetOrderRequest`. However, transport URIs, WSDL binding/deployment, and reply/ack/correlation must be designed separately.
 
-### Bài 10. WSDL SOAP/HTTP binding có thành JMS binding khi đổi `soap:address`?
+### Exercise 10. Does a WSDL SOAP/HTTP Binding Become a JMS Binding by Changing `soap:address`?
 
-**Đáp án:** Không. `soap:binding transport="http://schemas.xmlsoap.org/soap/http"` vẫn mô tả SOAP/HTTP. Việc dùng `jms:` URI với sender là cấu hình runtime khác; nếu công bố JMS qua WSDL cần binding/extension/profile được client/server hỗ trợ và thỏa thuận.
+**Answer:** No. `soap:binding transport="http://schemas.xmlsoap.org/soap/http"` still describes SOAP/HTTP. Using a `jms:` URI with a sender is a runtime configuration change; publishing JMS via WSDL requires an agreed-upon binding/extension/profile supported by both client and server.
 
-### Bài 11. JMS `BytesMessage` hay `TextMessage`?
+### Exercise 11. JMS `BytesMessage` or `TextMessage`?
 
-**Đáp án:** `JmsMessageSender` 4.1.4 mặc định dùng `BytesMessage`; tài liệu khuyến nghị vì text messages kém tin cậy hơn với encoding/attachments. Dùng `TEXT_MESSAGE` chỉ khi đã kiểm tra SOAP/encoding và partner interoperability.
+**Answer:** `JmsMessageSender` in 4.1.4 uses `BytesMessage` by default; the docs recommend it because text messages are less reliable with encodings/attachments. Use `TEXT_MESSAGE` only after testing SOAP/encoding and partner interoperability.
 
-### Bài 12. `replyToName` không được cấu hình thì sao?
+### Exercise 12. What Happens If `replyToName` Is Not Configured?
 
-**Đáp án:** `JmsMessageSender` 4.1.4 dùng **temporary reply queue** theo Javadoc. Phải bảo đảm broker cho phép temporary destination và lifecycle/concurrency của connection phù hợp.
+**Answer:** `JmsMessageSender` 4.1.4 uses a **temporary reply queue** per its Javadoc. Ensure the broker permits temporary destinations and that connection lifecycle/concurrency behavior is suitable.
 
-### Bài 13. `timeToLive` có thay `receiveTimeout` không?
+### Exercise 13. Does `timeToLive` Replace `receiveTimeout`?
 
-**Đáp án:** Không. TTL liên quan expiration của request JMS message; receive timeout giới hạn client đợi reply. Request có thể xử lý xong khi client đã timeout, nên outcome còn chưa rõ.
+**Answer:** No. TTL governs JMS request message expiration; receive timeout caps how long the client waits for a reply. A request can finish processing after the client times out, leaving the outcome unknown.
 
-### Bài 14. SOAP Fault có khiến broker tự rollback không?
+### Exercise 14. Does a SOAP Fault Cause the Broker to Roll Back Automatically?
 
-**Đáp án:** Không. SOAP Fault là XML response có ý nghĩa nghiệp vụ/protocol; transaction/ack/rollback của JMS do listener/container/application policy quyết định. Một Fault `INVALID_ORDER_ID` có thể được trả rồi ack request.
+**Answer:** No. A SOAP Fault is an XML response with business/protocol meaning; JMS transaction/ack/rollback is governed by listener/container/application policies. An `INVALID_ORDER_ID` Fault can be returned and the request acknowledged.
 
-### Bài 15. Redelivery sau database commit
+### Exercise 15. Redelivery After Database Commit
 
-Consumer đã commit `PayOrder(TX-42)` nhưng crash trước ack. Broker giao lại message.
+A consumer commits `PayOrder(TX-42)` but crashes before ack. The broker redelivers the message.
 
-**Đáp án:** Broker redelivery có thể khiến side effect trùng nếu không có business idempotency. Phải lưu trạng thái theo transaction ID/caller/operation và trả kết quả đã xử lý, thay vì chạy lại thanh toán.
+**Answer:** Broker redelivery can cause duplicate side effects without business idempotency. Persist state keyed by transaction ID/caller/operation and return the previously processed result rather than re-running the payment.
 
-### Bài 16. Ba định danh có như nhau không?
+### Exercise 16. Are These Three Identifiers the Same?
 
-`JMSMessageID`, `JMSCorrelationID` và `wsa:MessageID` xuất hiện trong một request.
+`JMSMessageID`, `JMSCorrelationID`, and `wsa:MessageID` appear in a single request.
 
-**Đáp án:** Không tự đồng nhất; chúng thuộc broker correlation và SOAP WS-Addressing khác nhau. Business idempotency key là lớp khác nữa. Nếu cần liên kết, phải thiết kế mapping và test.
+**Answer:** Not automatically; they belong to distinct broker correlation and SOAP WS-Addressing layers. A business idempotency key is yet another layer. If linking is needed, design and test the mapping explicitly.
 
-### Bài 17. Hai clients đọc chung reply queue
+### Exercise 17. Two Clients Reading a Shared Reply Queue
 
-A gửi `ORD-101` và B gửi `ORD-102`; server trả B trước.
+A sends `ORD-101` and B sends `ORD-102`; the server replies to B first.
 
-**Đáp án:** Client phải match reply bằng đúng correlation policy, không lấy “message đầu tiên”. Test named reply queue với concurrency, late/duplicate replies và nhiều client instances.
+**Answer:** Clients must match replies using the proper correlation policy, never by grabbing “the first message”. Test named reply queues under concurrency, late/duplicate replies, and multiple client instances.
 
-### Bài 18. `MailMessageReceiver` có đảm bảo phản hồi nhanh?
+### Exercise 18. Does `MailMessageReceiver` Guarantee Fast Responses?
 
-**Đáp án:** Không. Reference 4.1.4 mô tả polling strategy với mặc định năm phút, hoặc IMAP IDLE khi hỗ trợ; mail delivery còn có latency và retry riêng. Không coi mail là drop-in replacement cho SOAP HTTPS request/response latency thấp.
+**Answer:** No. The 4.1.4 Reference describes a polling strategy defaulting to five minutes, or IMAP IDLE when supported; mail delivery also carries its own latency and retries. Never treat mail as a drop-in replacement for low-latency HTTPS SOAP request/response.
 
-### Bài 19. XMPP class có trong API là production-ready?
+### Exercise 19. Are XMPP Classes in the API Production-Ready?
 
-**Đáp án:** Chưa. Cần version-compatible XMPP/Smack provider, server auth/TLS, actual message exchange, reply correlation, performance và operations approval. “Có class” chỉ ở mức `AVAILABLE_IN_API`.
+**Answer:** Not yet. You need a version-compatible XMPP/Smack provider, server auth/TLS, real message exchange, reply correlation, performance validation, and operations sign-off. “Class exists” is only `AVAILABLE_IN_API`.
 
-### Bài 20. `SimpleHttpServerFactoryBean` có phải non-HTTP transport không?
+### Exercise 20. Is `SimpleHttpServerFactoryBean` a Non-HTTP Transport?
 
-**Đáp án:** Không, nó vẫn là HTTP server adapter (không cần servlet container đầy đủ). Reference 4.1.4 mô tả mục đích testing; không coi là non-HTTP delivery thay thế JMS.
+**Answer:** No, it is still an HTTP server adapter (without a full servlet container). The 4.1.4 Reference describes it for testing purposes; do not treat it as a non-HTTP delivery alternative to JMS.
 
-### Bài 21. MTOM có phải transport mở rộng không?
+### Exercise 21. Is MTOM an Extended Transport?
 
-**Đáp án:** Không. MTOM/XOP là tối ưu serialization/attachments của SOAP content. Vẫn phải có transport như HTTP/JMS và test support attachments trên sender/provider.
+**Answer:** No. MTOM/XOP is a serialization/attachment optimization for SOAP content. You still need a transport such as HTTP or JMS and must test attachment support on the sender/provider.
 
-### Bài 22. Broker TLS và WS-Security có thay thế nhau không?
+### Exercise 22. Do Broker TLS and WS-Security Replace Each Other?
 
-**Đáp án:** Không. Broker TLS bảo vệ hop/kết nối tới broker, WS-Security có thể ký/mã hóa SOAP parts xuyên intermediaries. Cần trust/identity/authorization riêng và XML parser security.
+**Answer:** No. Broker TLS secures the hop/connection to the broker, while WS-Security signs/encrypts SOAP parts across intermediaries. Separate trust/identity/authorization and XML parser security are still required.
 
-### Bài 23. Một `ReplyTo` JMS do remote gửi có nên chấp nhận mọi destination?
+### Exercise 23. Should a Remote-Supplied JMS `ReplyTo` Be Accepted for Any Destination?
 
-**Đáp án:** Không. Dùng `UriSource.REMOTE`/DestinationPolicy, allowlist và broker ACL, xác thực caller trước out-of-band reply. Tránh gửi Fault/response tới destination do attacker chọn.
+**Answer:** No. Use `UriSource.REMOTE`/`DestinationPolicy`, allowlists, and broker ACLs, and authenticate callers before out-of-band replies. Avoid sending Faults/responses to attacker-chosen destinations.
 
-### Bài 24. Mock SOAP test pass nhưng JMS production lỗi
+### Exercise 24. Mock SOAP Tests Pass, but Production JMS Fails
 
-`MockWebServiceClient` chứng minh JAXB/`@Endpoint` đúng, nhưng broker không giao messages.
+`MockWebServiceClient` proves JAXB/`@Endpoint` are right, yet the broker does not deliver messages.
 
-**Đáp án:** Mock chỉ kiểm tra SOAP dispatch, không kiểm chứng JMS transport. Phải test `ConnectionFactory`, queue, listener container, ACL, message type, reply/correlation/timeout với broker runtime thật.
+**Answer:** Mocks test only SOAP dispatch, not JMS transport. You must test `ConnectionFactory`, queues, listener containers, ACLs, message types, and reply/correlation/timeouts against a real broker runtime.
 
-## 21. Case study: chuyển một SOAP endpoint từ chỉ HTTPS sang thêm JMS
+## 21. Case Study: Expanding a SOAP Endpoint from HTTPS-Only to Include JMS
 
-### 21.1. Hệ thống ban đầu
+### 21.1. Initial System
 
-Một dịch vụ có:
+A service has:
 
 ```text
 HTTPS endpoint:
@@ -1832,40 +1832,40 @@ Client:
   HTTPS sender
 ```
 
-Đối tác mới muốn gửi đơn hàng qua broker, dùng queue `Orders.Submit.Request` và reply queue `Orders.Submit.Reply`. Họ cũng yêu cầu chống xử lý trùng khi broker redeliver.
+A new partner wants to submit orders via a broker using queue `Orders.Submit.Request` and reply queue `Orders.Submit.Reply`. They also require protection against duplicate processing on broker redelivery.
 
-### 21.2. Phạm vi giữ nguyên
+### 21.2. Scope Preserved
 
-Có thể giữ:
+Can be kept:
 
-- `SubmitOrderRequest` và `SubmitOrderResponse` XSD QNames, khi không thay đổi data contract.
+- `SubmitOrderRequest` and `SubmitOrderResponse` XSD QNames, when the data contract does not change.
 - JAXB-generated request/response models.
-- `OrdersEndpoint`/`OrdersService` không phụ thuộc `HttpServletRequest`.
-- Business validation, order persistence và domain error codes.
-- SOAP Fault detail schema, nếu message contract đã thỏa thuận.
+- `OrdersEndpoint`/`OrdersService` free of `HttpServletRequest` dependencies.
+- Business validation, order persistence, and domain error codes.
+- SOAP Fault detail schema, if agreed upon in the message contract.
 
-Không thể mặc định giữ:
+Cannot be kept by default:
 
 - HTTPS endpoint URI.
-- HTTP status/SOAPAction transport semantics.
-- Security principal từ HTTP token/mTLS.
-- Client receive timeout/chế độ synchronous HTTP.
-- Retry logic cũ.
-- WSDL SOAP/HTTP binding để công bố JMS deployment.
+- HTTP status/`SOAPAction` transport semantics.
+- Security principal from HTTP token/mTLS.
+- Client receive timeout/synchronous HTTP mode.
+- Old retry logic.
+- WSDL SOAP/HTTP binding for publishing the JMS deployment.
 
-### 21.3. Adapter mới
+### 21.3. New Adapters
 
-Phía client:
+Client side:
 
 ```text
 WebServiceTemplate + JmsMessageSender
     defaultUri = jms:Orders.Submit.Request
                  ?replyToName=Orders.Submit.Reply
-    receiveTimeout = theo SLA
-    messageType = BytesMessage mặc định
+    receiveTimeout = per SLA
+    messageType = default BytesMessage
 ```
 
-Phía server:
+Server side:
 
 ```text
 DefaultMessageListenerContainer
@@ -1880,87 +1880,87 @@ SoapMessageDispatcher
     -> OrdersEndpoint -> OrdersService
 ```
 
-### 21.4. Hợp đồng giao nhận phải bổ sung
+### 21.4. Delivery Contract Additions Required
 
-Hai bên cần một tài liệu **JMS deployment profile** (ngoài XSD/WSDL payload contract):
+Both parties need a **JMS deployment profile** document (in addition to the XSD/WSDL payload contract):
 
-| Thành phần | Ví dụ thỏa thuận |
+| Element | Example agreement |
 | --- | --- |
-| Broker | Địa chỉ/protocol/provider được phê duyệt |
+| Broker | Approved address/protocol/provider |
 | Destination | `Orders.Submit.Request` |
-| Reply | `Orders.Submit.Reply` hoặc temporary queue |
-| Message type | BytesMessage |
+| Reply | `Orders.Submit.Reply` or temporary queue |
+| Message type | `BytesMessage` |
 | Charset/SOAP version | UTF-8 / SOAP 1.1 |
-| Request TTL | Giá trị theo SLA |
-| Client reply timeout | Giá trị theo SLA |
-| Correlation | JMSCorrelationID matching policy |
-| Idempotency | `orderSubmissionId` bất biến khi retry |
-| Ack/transaction | Consumer/session policy được xác định |
-| Permanent error | SOAP Fault và ack/quarantine theo policy |
+| Request TTL | Value per SLA |
+| Client reply timeout | Value per SLA |
+| Correlation | `JMSCorrelationID` matching policy |
+| Idempotency | Immutable `orderSubmissionId` across retries |
+| Ack/transaction | Defined consumer/session policy |
+| Permanent error | SOAP Fault and ack/quarantine per policy |
 | Transient error | Bounded retry/backoff + DLQ |
-| Security | Broker TLS/ACL + WS-Security signer policy nếu yêu cầu |
+| Security | Broker TLS/ACL + WS-Security signer policy if required |
 | Size limits | Max SOAP XML bytes, attachments/depth |
-| Metrics | Queue lag, deliveries, faults, reply timeout |
+| Metrics | Queue lag, deliveries, faults, reply timeouts |
 
-Không copy giá trị timeout 5.000 ms trong ví dụ chương 8 sang production mà chưa xét queue latency, batch size và downstream SLA.
+Do not copy the 5,000 ms timeout from section 8 into production without accounting for queue latency, batch size, and downstream SLAs.
 
-### 21.5. Rollout theo giai đoạn
+### 21.5. Phased Rollout
 
 ```mermaid
 flowchart TD
-    A["1. Giữ HTTP contract hiện tại"] --> B["2. Tạo JMS adapter trong môi trường test"]
+    A["1. Keep existing HTTP contract"] --> B["2. Build JMS adapter in test environment"]
     B --> C["3. Mock-test SOAP dispatcher/JAXB"]
     C --> D["4. Broker integration tests"]
     D --> E["5. Validate idempotency/redelivery/security"]
-    E --> F["6. Shadow/canary traffic nếu phù hợp"]
+    E --> F["6. Shadow/canary traffic if appropriate"]
     F --> G["7. Production rollout + monitoring"]
-    G --> H["8. Duy trì HTTP hoặc rút theo hợp đồng"]
+    G --> H["8. Maintain HTTP or retire per contract"]
 ```
 
-Trong canary, tránh **gửi cùng lệnh side-effect đồng thời qua HTTP và JMS** nếu chưa có cơ chế deduplication xuyên hai channels. Shadow traffic cho operation thuần đọc có thể dễ thực hiện hơn; operation `SubmitOrder` cần test/staging hoặc dry-run policy.
+During canary, avoid **sending the same side-effecting command simultaneously over HTTP and JMS** unless cross-channel deduplication exists. Shadow traffic is easier for read-only operations; `SubmitOrder` requires test/staging or dry-run policies.
 
-### 21.6. Những kết quả phải có trước cutover
+### 21.6. Required Pre-Cutover Evidence
 
-- Chứng minh cùng payload XSD/QName được xử lý qua HTTP và JMS.
-- Đối tác có client/provider hỗ trợ JMS transport thực tế.
-- Đồng bộ broker ACL, TLS và SOAP signer trust.
-- Response/Fault correlation đúng khi nhiều client gửi song song.
-- Không nhân đơn hàng khi broker redelivery hoặc client retry sau timeout.
-- Queue lag/DLQ/consumer count và alerts hiển thị ở hệ thống monitoring.
-- Có rollback path sang HTTP nếu hợp đồng cho phép, không tạo duplicate side effects.
+- Proven handling of the same XSD/QName payload over both HTTP and JMS.
+- Partner has a client/provider that genuinely supports JMS transport.
+- Aligned broker ACLs, TLS, and SOAP signer trust.
+- Accurate response/Fault correlation across concurrent clients.
+- No duplicate orders on broker redelivery or client retry after timeout.
+- Queue lag/DLQ/consumer count and alerts visible in monitoring.
+- Rollback path to HTTP if contract permits, without creating duplicate side effects.
 
-## 22. Checklist production cho transport độc lập HTTP
+## 22. Production Checklist for HTTP-Independent Transports
 
-| Nhóm | Tiêu chí |
+| Category | Criteria |
 | --- | --- |
-| Module scope | Đúng dịch vụ `SPRING_WEB_SERVICES`, đúng module `spring-ws-core`/`spring-ws-support`? |
-| Version | Ghi Spring-WS, Spring Framework, Java, Boot/provider versions và ngày xác minh? |
-| Source of truth | Dùng reference/Javadoc đúng phiên bản, không chỉ bài blog cũ? |
-| API | Sender/receiver thực sự tồn tại, methods/constructors không deprecated sai mục đích? |
-| Dependencies | `spring-ws-support`, `spring-jms`, `jakarta.jms` provider tương thích và có runtime? |
-| Message abstraction | Endpoint/OrdersService không phụ thuộc trực tiếp `HttpServletRequest`? |
-| XML contract | XSD/WSDL data contract, SOAP QName, version và JAXB mappings đúng? |
-| WSDL binding | Không công bố HTTP binding như JMS contract nếu không có extension/profile? |
-| SOAP factory | SOAP 1.1/1.2 và SAAJ/AXIOM/encoding được thống nhất hai phía? |
-| HTTP adapter | `MessageDispatcherServlet`/URL mapping không bị ảnh hưởng ngoài ý muốn? |
-| JMS adapter | `WebServiceMessageListener` trỏ đúng receiver/dispatcher được cấu hình? |
-| JMS destinations | Queue/topic/resolver, producer/consumer identities và broker ACL đúng? |
-| Message type | BytesMessage/TextMessage/attachments đã test interoperability? |
-| Reply | Temporary/named queue, matching correlation, cleanup và late replies đúng? |
-| Timeout | Connect/send/reply/TTL/deadline phù hợp SLA; không chờ vô hạn? |
-| Transactions | Ack/rollback/commit/redelivery/DLQ rõ nghĩa, không gộp SOAP Fault với nack? |
-| Idempotency | Business transaction ID và duplicate handling vượt qua retries/channels? |
-| Error model | Phân biệt SOAP Fault, JMS exception, HTTP status, XML mapping, outcome unknown? |
-| Broker security | TLS/ACL/auth, secrets, truststores và network isolation đúng? |
-| WS-Security | Signature/encryption, signer trust và signed parts được kiểm tra nếu yêu cầu? |
-| Out-of-band destinations | `UriSource.REMOTE`/DestinationPolicy/allowlist và authentication hợp lý? |
-| Input quotas | XML bytes/depth/entities, attachments và DLQ retention được giới hạn? |
-| Observability | Metrics queue lag/reply timeout/redelivery + SOAP Fault classification? |
-| Tests | Mock SOAP tests **và** broker/network integration, concurrency, failure recovery? |
-| Operations | Runbook, reprocessing, DLQ handling, rollout/rollback và certificate rotation? |
-| Partner proof | Đối tác đã xác nhận message format, URI, security, error/reply semantics? |
+| Module scope | Correct `SPRING_WEB_SERVICES` service, correct `spring-ws-core`/`spring-ws-support` modules? |
+| Version | Recorded Spring-WS, Spring Framework, Java, Boot/provider versions and verification date? |
+| Source of truth | Using version-matched reference/Javadoc rather than old blog posts? |
+| API | Sender/receiver genuinely exist; methods/constructors not improperly deprecated? |
+| Dependencies | `spring-ws-support`, `spring-jms`, compatible `jakarta.jms` provider present at runtime? |
+| Message abstraction | Endpoint/`OrdersService` free of direct `HttpServletRequest` dependencies? |
+| XML contract | XSD/WSDL data contract, SOAP QName, version, and JAXB mappings accurate? |
+| WSDL binding | Not publishing an HTTP binding as a JMS contract without extensions/profiles? |
+| SOAP factory | SOAP 1.1/1.2 and SAAJ/AXIOM/encoding aligned on both sides? |
+| HTTP adapter | `MessageDispatcherServlet`/URL mappings unaffected by unintended changes? |
+| JMS adapter | `WebServiceMessageListener` wired to the configured receiver/dispatcher? |
+| JMS destinations | Queue/topic/resolver, producer/consumer identities, and broker ACLs correct? |
+| Message type | `BytesMessage`/`TextMessage`/attachments tested for interoperability? |
+| Reply | Temporary/named queue, matching correlation, cleanup, and late replies handled? |
+| Timeout | Connect/send/reply/TTL/deadlines aligned with SLA; no infinite waits? |
+| Transactions | Ack/rollback/commit/redelivery/DLQ clearly defined, not conflating SOAP Fault with nack? |
+| Idempotency | Business transaction ID and duplicate handling survive retries/channels? |
+| Error model | Distinguishes SOAP Fault, JMS exception, HTTP status, XML mapping, outcome unknown? |
+| Broker security | TLS/ACL/auth, secrets, truststores, and network isolation configured? |
+| WS-Security | Signature/encryption, signer trust, and signed parts verified if required? |
+| Out-of-band destinations | `UriSource.REMOTE`/`DestinationPolicy`/allowlists and authentication sound? |
+| Input quotas | XML bytes/depth/entities, attachments, and DLQ retention bounded? |
+| Observability | Queue lag/reply timeout/redelivery metrics + SOAP Fault classification? |
+| Tests | Mock SOAP tests **and** broker/network integration, concurrency, failure recovery? |
+| Operations | Runbook, reprocessing, DLQ handling, rollout/rollback, and certificate rotation? |
+| Partner proof | Partner confirmed message format, URI, security, and error/reply semantics? |
 
-### 22.1. Mẫu báo cáo compatibility ngắn gọn
+### 22.1. Concise Compatibility Report Template
 
 ```text
 Module: SPRING_WEB_SERVICES
@@ -1985,11 +1985,11 @@ Decision: API_ONLY / CONFIGURED / TESTED / APPROVED
 Owner/review date: ...
 ```
 
-Trong report thật, **không để chữ `PASS` chỉ vì class đã có trong API**; điền từ kết quả test được lưu lại.
+In an actual report, **never enter `PASS` just because a class exists in the API**; fill it from recorded test runs.
 
-### 22.2. Khi nào nên không dùng transport mở rộng?
+### 22.2. When Not to Use an Extended Transport?
 
-Nếu đối tác chỉ hỗ trợ HTTPS/SOAP HTTP binding, việc buộc họ dùng JMS không mang lại interoperability. Nếu yêu cầu của bạn là **buffering, retry và xử lý bất đồng bộ nội bộ**, đôi khi kiến trúc phù hợp hơn:
+If partners only support HTTPS/SOAP HTTP bindings, forcing them onto JMS breaks interoperability. When your requirement is **internal buffering, retries, and asynchronous processing**, a better architecture is often:
 
 ```text
 External SOAP/HTTPS
@@ -1998,34 +1998,34 @@ External SOAP/HTTPS
     -> Domain service
 ```
 
-Trong mô hình này, **đối tác không cần SOAP-over-JMS**. Spring-WS vẫn dùng HTTP ở ranh giới bên ngoài, còn broker nội bộ vận chuyển **domain commands/events** theo contract riêng. Không nhầm “có broker trong hệ thống” với “cần mang nguyên SOAP Envelope trên JMS”.
+In this model, **partners do not need SOAP-over-JMS**. Spring-WS remains HTTP at the external boundary, while the internal broker carries **domain commands/events** under their own contract. Do not confuse “having a broker in the system” with “needing to carry raw SOAP Envelopes over JMS”.
 
-### 22.3. Quyết định kiến trúc dựa trên yêu cầu, không dựa trên tính năng có sẵn
+### 22.3. Base Architectural Decisions on Requirements, Not Available Features
 
-| Nhu cầu | Hướng cân nhắc |
+| Need | Approach to consider |
 | --- | --- |
-| Đối tác có SOAP/HTTP contract chuẩn | Giữ HTTPS/WS-Security nếu đáp ứng SLA |
-| Đối tác đã vận hành JMS SOAP profile | Dùng Spring-WS JMS adapter sau khi test đúng version |
-| Cần tách tải xử lý bên trong nhưng đối tác vẫn HTTP | HTTP SOAP boundary + internal queue |
-| Batch legacy qua mailbox | Mail transport chỉ khi giao thức, latency và security chấp nhận |
-| XMPP trong môi trường chuyên biệt | Xác minh provider/security/interoperability, không mặc định |
-| Chỉ cần embedded HTTP test harness | `SimpleHttpServerFactoryBean` nếu thích hợp testing |
+| Partner has standard SOAP/HTTP contract | Keep HTTPS/WS-Security if SLA is met |
+| Partner already operates a JMS SOAP profile | Use Spring-WS JMS adapter after version-specific testing |
+| Need internal load decoupling while partner stays HTTP | HTTP SOAP boundary + internal queue |
+| Legacy batching via mailbox | Mail transport only when protocol, latency, and security are acceptable |
+| XMPP in specialized environments | Verify provider/security/interoperability; never assume |
+| Only need an embedded HTTP test harness | `SimpleHttpServerFactoryBean` if suitable for testing |
 
-## 23. Tổng kết
+## 23. Summary
 
-**Spring-WS tách SOAP message/dispatch khỏi một transport duy nhất**, nhưng không làm các transport trở nên có cùng semantics.
+**Spring-WS decouples SOAP messaging/dispatch from a single transport**, yet it does not give all transports identical semantics.
 
-- `WebServiceMessage`, `MessageContext` và `SoapMessageDispatcher` là trung tâm xử lý SOAP/endpoint; HTTP servlet chỉ là một adapter.
-- Client `WebServiceTemplate` dùng `WebServiceMessageSender` để gửi SOAP qua URI phù hợp; `WebServiceConnection` trừu tượng hóa connection.
-- Spring-WS **4.1.4** ghi nhận HTTP, JMS, email, embedded HTTP và XMPP transport; các lựa chọn mở rộng thuộc `spring-ws-support` và cần dependencies/provider đúng.
-- `JmsMessageSender` + `WebServiceMessageListener` minh họa SOAP qua JMS; receiver cần SOAP message factory, dispatcher và listener container/broker.
-- **Không đổi WSDL SOAP/HTTP binding thành JMS chỉ bằng sửa URL.** XML contract có thể giữ, còn transport deployment, reply/correlation/ack/security phải thỏa thuận riêng.
-- **SOAP Fault khác lỗi JMS/HTTP**. Timeout JMS sau gửi có thể là **OUTCOME_UNKNOWN**; redelivery không tự bảo đảm business exactly-once.
-- `JMSMessageID`, `JMSCorrelationID`, WS-Addressing `MessageID` và business idempotency key không tự đồng nhất.
-- WS-Security, broker TLS/ACL, XML parser limits và WS-Addressing destination policies bảo vệ những ranh giới khác nhau.
-- Để kết luận transport được **phiên bản hỗ trợ**, phải kiểm tra Javadoc/reference đúng artifact, `spring-ws-support`, JMS `jakarta/javax` compatibility, provider/broker và **test end-to-end**.
+- `WebServiceMessage`, `MessageContext`, and `SoapMessageDispatcher` form the core of SOAP/endpoint processing; the HTTP servlet is just one adapter.
+- The `WebServiceTemplate` client uses `WebServiceMessageSender` to send SOAP over an appropriate URI; `WebServiceConnection` abstracts the connection.
+- Spring-WS **4.1.4** documents HTTP, JMS, email, embedded HTTP, and XMPP transports; extended options live in `spring-ws-support` and require proper dependencies/providers.
+- `JmsMessageSender` + `WebServiceMessageListener` illustrate SOAP over JMS; the receiver requires a SOAP message factory, dispatcher, and listener container/broker.
+- **Do not turn a WSDL SOAP/HTTP binding into JMS merely by editing the URL.** The XML contract can remain, while transport deployment, reply/correlation/ack/security must be agreed upon separately.
+- **A SOAP Fault differs from a JMS/HTTP error.** A JMS timeout after sending can mean **OUTCOME_UNKNOWN**; redelivery does not automatically guarantee business exactly-once execution.
+- `JMSMessageID`, `JMSCorrelationID`, WS-Addressing `MessageID`, and business idempotency keys do not automatically align.
+- WS-Security, broker TLS/ACL, XML parser limits, and WS-Addressing destination policies guard distinct boundaries.
+- To conclude a transport is **supported by your version**, verify artifact-specific Javadoc/reference, `spring-ws-support`, JMS `jakarta/javax` compatibility, provider/broker, and **end-to-end tests**.
 
-### Mô hình tư duy cần nhớ
+### Mental Model to Remember
 
 ```text
 Contract-first XSD / WSDL / JAXB
@@ -2050,11 +2050,11 @@ SOAP Envelope (Body + Header + Fault)
   timeout / retry / ack / fault delivery / metrics
 ```
 
-**Kết luận thực hành:** “Spring-WS không gắn SOAP cứng với HTTP” là khả năng thiết kế quan trọng. Nhưng **“transport này đã được hỗ trợ và an toàn trên hệ thống của tôi” phải được chứng minh bằng đúng phiên bản, đúng dependencies, đúng sender/receiver, đúng contract và kiểm thử broker/network thực tế.**
+**Practical conclusion:** “Spring-WS does not hardcode SOAP to HTTP” is an important design capability. But **“this transport is supported and safe on my system” must be proven with the right version, dependencies, sender/receiver, contract, and real broker/network testing.**
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Services 4.1.4 — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — phần `4.1 MessageContext`, `5.2 Transports`, `5.5 Endpoint mappings`, `6.1 WebServiceTemplate`.
+- [Spring Web Services 4.1.4 — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/) — sections `4.1 MessageContext`, `5.2 Transports`, `5.5 Endpoint mappings`, `6.1 WebServiceTemplate`.
 - [Spring-WS 4.1.4 — WebServiceMessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/WebServiceMessageSender.html) — `supports(URI, UriSource)`, destination policy.
 - [Spring-WS 4.1.4 — JmsMessageSender API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/jms/JmsMessageSender.html) — JMS URI, BytesMessage, `replyToName`, timeout.
 - [Spring-WS 4.1.4 — WebServiceMessageListener API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/jms/WebServiceMessageListener.html) — Jakarta JMS session-aware receiver.

@@ -1,41 +1,41 @@
-# Giới hạn cluster, namespace và dữ liệu Kubernetes được phép truy cập
+# Restricting Accessible Clusters, Namespaces, and Kubernetes Data
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích cách Kubernetes plugin kết nối cluster và tìm tài nguyên của một Catalog entity.
-- Phân biệt cluster locator với service locator.
-- Chọn singleTenant hoặc catalogRelation để giới hạn cluster mà Component được tra cứu.
-- Dùng annotation và label selector để gắn Kubernetes workload với Component.
-- Giới hạn namespace bằng Kubernetes RBAC, Role và RoleBinding.
-- Chọn server-side hoặc client-side authentication phù hợp với mô hình người dùng.
-- Kết hợp Kubernetes Permission Framework với RBAC của cluster.
-- Giới hạn object types, custom resources, metrics và quyền truy cập proxy.
-- Kiểm tra quyền bằng kubectl auth can-i và thử nghiệm bằng các danh tính khác nhau.
+- Explain how the Kubernetes plugin connects to clusters and locates resources for a Catalog entity.
+- Distinguish between a cluster locator and a service locator.
+- Choose `singleTenant` or `catalogRelation` to restrict which clusters a Component is queried against.
+- Use annotations and label selectors to associate Kubernetes workloads with a Component.
+- Restrict namespaces using Kubernetes RBAC, Roles, and RoleBindings.
+- Choose server-side or client-side authentication appropriate for your user model.
+- Combine the Kubernetes Permission Framework with cluster RBAC.
+- Restrict object types, custom resources, metrics, and proxy access.
+- Verify permissions with `kubectl auth can-i` and test using multiple identities.
 
-## 1. Vì sao phải giới hạn dữ liệu Kubernetes trong Backstage?
+## 1. Why Must Kubernetes Data Be Restricted in Backstage?
 
-Kubernetes plugin giúp người sở hữu service xem trạng thái Deployment, Pod, Service, Ingress, Job và một số tài nguyên liên quan ngay trên trang Catalog entity. Developer có thể phát hiện Pod lỗi, kiểm tra số replica hoặc xem thông tin vận hành mà không phải chuyển liên tục giữa Backstage và Kubernetes dashboard.
+The Kubernetes plugin lets service owners inspect the state of Deployments, Pods, Services, Ingresses, Jobs, and related resources directly on the Catalog entity page. Developers can spot failing Pods, check replica counts, or view operational details without constantly switching between Backstage and a Kubernetes dashboard.
 
-Tuy nhiên, một cluster có thể chứa nhiều workload thuộc các nhóm khác nhau. Nếu Backstage dùng một credential có quyền đọc toàn cluster, mọi người dùng được phép mở trang Kubernetes trong Backstage có thể nhìn thấy dữ liệu mà service account đó đọc được. Dữ liệu này có thể bao gồm tên workload, cấu hình, log hoặc thông tin về môi trường production.
+However, a single cluster can host workloads belonging to many different teams. If Backstage uses a credential with cluster-wide read access, any user allowed to open the Kubernetes view in Backstage could see everything that service account can read. That data might include workload names, configurations, logs, or production environment details.
 
-Trong module **DEVOPS_BACKSTAGE**, cần thiết kế phạm vi truy cập theo ba câu hỏi:
+In the **DEVOPS_BACKSTAGE** module, access scope must be designed around three questions:
 
-1. Backstage được phép kết nối tới những cluster nào?
-2. Component nào được tra cứu ở cluster và namespace nào?
-3. Danh tính nào được phép đọc loại tài nguyên nào?
+1. Which clusters is Backstage allowed to connect to?
+2. On which clusters and namespaces may a given Component be queried?
+3. Which identities are allowed to read which resource types?
 
-Ba câu hỏi này thuộc các lớp cấu hình khác nhau. Cluster locator xác định danh sách cluster; service locator và Catalog metadata liên kết Component với cluster; Kubernetes RBAC cùng Backstage Permission Framework thực thi quyền đọc.
+These three questions belong to distinct configuration layers. The cluster locator defines the list of clusters; the service locator and Catalog metadata link Components to clusters; and Kubernetes RBAC together with the Backstage Permission Framework enforce read access.
 
-## 2. Kiến trúc truy cập Kubernetes
+## 2. Kubernetes Access Architecture
 
-Kubernetes integration của Backstage có frontend plugin và backend plugin:
+Backstage's Kubernetes integration consists of a frontend plugin and a backend plugin:
 
-- **@backstage/plugin-kubernetes** hiển thị thông tin Kubernetes trên trang entity.
-- **@backstage/plugin-kubernetes-backend** kết nối Kubernetes API, lấy tài nguyên và trả dữ liệu cho frontend.
+- **`@backstage/plugin-kubernetes`** renders Kubernetes information on entity pages.
+- **`@backstage/plugin-kubernetes-backend`** connects to the Kubernetes API, retrieves resources, and returns data to the frontend.
 
-Frontend không cần giữ Kubernetes service account token. Backend tạo Kubernetes client theo cluster locator và auth provider đã cấu hình.
+The frontend never holds Kubernetes service account tokens. The backend creates Kubernetes clients based on the configured cluster locators and auth providers.
 
 ~~~mermaid
 flowchart TD
@@ -54,52 +54,52 @@ flowchart TD
     BP --> UI
 ~~~
 
-Backend plugin là nơi giữ credential và thực hiện request tới API server. Kubernetes API server vẫn là nơi quyết định service account hoặc user có được phép get, list, watch tài nguyên hay không. [Kubernetes Overview](https://backstage.io/docs/features/kubernetes/)
+The backend plugin holds credentials and issues requests to the API server. The Kubernetes API server remains the authority deciding whether a service account or user is permitted to `get`, `list`, or `watch` resources. [Kubernetes Overview](https://backstage.io/docs/features/kubernetes/)
 
-## 3. Cài đặt Kubernetes plugin
+## 3. Installing the Kubernetes Plugin
 
-Trong repository Backstage, cài frontend và backend plugin:
+In your Backstage repository, install the frontend and backend plugins:
 
 ~~~bash
 yarn --cwd packages/app add @backstage/plugin-kubernetes
 yarn --cwd packages/backend add @backstage/plugin-kubernetes-backend
 ~~~
 
-Đăng ký backend plugin trong packages/backend/src/index.ts:
+Register the backend plugin in `packages/backend/src/index.ts`:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
 
 const backend = createBackend();
 
-// Các plugin backend khác
+// Other backend plugins
 backend.add(import('@backstage/plugin-kubernetes-backend'));
 
 backend.start();
 ~~~
 
-Frontend plugin được default feature discovery phát hiện trong ứng dụng Backstage hiện đại. Nó hiển thị tab Kubernetes trên entity page khi entity có Kubernetes data phù hợp. Với frontend system đã tùy biến, cần xác nhận entity content extension của Kubernetes được đăng ký và filter không loại Component cần hiển thị. [Kubernetes Installation](https://backstage.io/docs/features/kubernetes/installation/)
+The frontend plugin is automatically discovered by default feature discovery in modern Backstage apps. It displays the Kubernetes tab on entity pages when the entity has relevant Kubernetes data. In customized frontend setups, confirm that the Kubernetes entity content extension is registered and its filter does not exclude Components that should appear. [Kubernetes Installation](https://backstage.io/docs/features/kubernetes/installation/)
 
-## 4. Phân biệt cluster locator và service locator
+## 4. Distinguishing Cluster Locator and Service Locator
 
-Hai cấu hình có tên gần giống nhau nhưng giải quyết hai việc khác nhau:
+These two settings have similar names but solve different problems:
 
-| Cấu hình | Câu hỏi | Ví dụ |
+| Setting | Question | Example |
 | --- | --- | --- |
-| clusterLocatorMethods | Backstage biết những cluster nào và lấy thông tin kết nối từ đâu? | Cluster staging và production |
-| serviceLocatorMethod | Component hiện tại chạy trên cluster nào trong số cluster đã biết? | orders-api chỉ chạy trên cluster production |
+| `clusterLocatorMethods` | Which clusters does Backstage know about and where does it get connection details? | Staging and production clusters |
+| `serviceLocatorMethod` | On which of the known clusters does the current Component run? | `orders-api` runs only on the production cluster |
 
-### 4.1. Cluster locator
+### 4.1. Cluster Locator
 
-Các cluster locator được hỗ trợ gồm:
+Supported cluster locators include:
 
-- config: đọc danh sách cluster từ app-config.yaml.
-- catalog: đọc Catalog Resource có spec.type là kubernetes-cluster.
-- gke: tìm cluster trong Google Cloud project.
-- localKubectlProxy: dùng kubectl proxy local, chỉ phù hợp phát triển.
-- Custom KubernetesClustersSupplier: lấy cluster từ nguồn riêng của tổ chức.
+- `config`: reads the cluster list from `app-config.yaml`.
+- `catalog`: reads Catalog Resources with `spec.type` set to `kubernetes-cluster`.
+- `gke`: discovers clusters in a Google Cloud project.
+- `localKubectlProxy`: uses a local `kubectl proxy`, suitable for development only.
+- Custom `KubernetesClustersSupplier`: fetches clusters from an organization-specific source.
 
-Ví dụ khai báo rõ hai cluster bằng config locator:
+Example explicitly declaring two clusters via the `config` locator:
 
 ~~~yaml
 kubernetes:
@@ -125,13 +125,13 @@ kubernetes:
           skipMetricsLookup: true
 ~~~
 
-name phải duy nhất trong danh sách cluster. url là Kubernetes API server endpoint; caData là CA bundle dạng base64 để xác minh chứng chỉ TLS. skipTLSVerify: false giữ xác minh TLS bật. Không dùng skipTLSVerify: true để xử lý nhanh lỗi chứng chỉ trong production.
+`name` must be unique in the cluster list. `url` is the Kubernetes API server endpoint; `caData` is the base64-encoded CA bundle used to verify TLS certificates. `skipTLSVerify: false` keeps TLS verification enabled. Never set `skipTLSVerify: true` as a quick workaround for certificate errors in production.
 
-Không lưu token thật trong Git hoặc Catalog annotation. Hãy cung cấp credential qua secret manager hoặc biến môi trường được bảo vệ. serviceAccountToken tĩnh cần quy trình rotation; Backstage docs không khuyến nghị cách này cho production nếu không có cơ chế xoay vòng credential hiệu quả. Nếu Backstage chạy trong cluster và dùng in-cluster identity, có thể cấu hình serviceAccount mà không cung cấp token tĩnh.
+Do not store real tokens in Git or Catalog annotations. Supply credentials via a secret manager or protected environment variables. Static `serviceAccountToken` values require rotation procedures; Backstage docs advise against static tokens in production unless an effective rotation mechanism is in place. If Backstage runs in-cluster using in-cluster identity, you can configure `serviceAccount` without supplying a static token.
 
-### 4.2. Catalog cluster locator
+### 4.2. Catalog Cluster Locator
 
-Với Catalog locator, cluster được mô tả bằng một Resource:
+With the Catalog locator, clusters are described as Resource entities:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -149,7 +149,7 @@ spec:
   owner: group:default/platform-engineering
 ~~~
 
-Đăng ký locator:
+Register the locator:
 
 ~~~yaml
 kubernetes:
@@ -157,25 +157,25 @@ kubernetes:
     - type: catalog
 ~~~
 
-Catalog locator yêu cầu các annotation API server, CA và auth provider. Không đưa Kubernetes service account token vào Catalog entity: entity có thể được đọc qua Catalog API và token sẽ bị lộ. Catalog locator không hỗ trợ auth strategy serviceAccount từ entity annotations.
+The Catalog locator requires the API server, CA, and auth provider annotations. Never place Kubernetes service account tokens in a Catalog entity: entities can be read through the Catalog API, which would leak the token. The Catalog locator does not support the `serviceAccount` auth strategy from entity annotations.
 
-Cluster API server URL lấy từ Catalog còn bị kiểm tra an toàn: mặc định phải dùng HTTPS và không trỏ tới private, link-local, loopback hoặc cloud metadata address. Các tùy chọn dangerouslyAllowClusterUrls và dangerouslyAllowSkipTLSVerify chỉ nên được cân nhắc cho môi trường phát triển có kiểm soát, không phải cách mở rộng phạm vi cluster tùy tiện. [Configuring Kubernetes Integration](https://backstage.io/docs/features/kubernetes/configuration/)
+Cluster API server URLs sourced from the Catalog also undergo safety validation: by default they must use HTTPS and cannot target private, link-local, loopback, or cloud metadata addresses. Options like `dangerouslyAllowClusterUrls` and `dangerouslyAllowSkipTLSVerify` should only be considered in controlled development environments, not as a way to expand cluster scope arbitrarily. [Configuring Kubernetes Integration](https://backstage.io/docs/features/kubernetes/configuration/)
 
-## 5. Chọn service locator để giới hạn cluster cho Component
+## 5. Choosing a Service Locator to Restrict Clusters per Component
 
-serviceLocatorMethod quyết định cluster nào được dùng khi backend tìm Kubernetes resources của một entity.
+`serviceLocatorMethod` determines which clusters are queried when the backend looks up Kubernetes resources for an entity.
 
-| Service locator | Hành vi | Khi phù hợp |
+| Service locator | Behavior | When appropriate |
 | --- | --- | --- |
-| multiTenant | Giả định mọi Component chạy trên mọi cluster đã cấu hình | Demo hoặc hệ thống mà tất cả service thật sự được triển khai trên mọi cluster |
-| singleTenant | Component chạy trên một cluster được chỉ định | Mỗi service có một cluster đích rõ ràng |
-| catalogRelation | Component chạy trên các cluster mà entity có quan hệ phụ thuộc | Muốn quản lý cluster qua Catalog Resource và dependsOn |
+| `multiTenant` | Assumes every Component runs on every configured cluster | Demos or setups where every service truly deploys to every cluster |
+| `singleTenant` | Component runs on a single specified cluster | Each service has a clear target cluster |
+| `catalogRelation` | Component runs on the clusters the entity has a dependency relation with | When managing clusters via Catalog Resources and `dependsOn` |
 
-Không nên chọn multiTenant chỉ vì nó đơn giản. Nếu Backstage kết nối nhiều cluster của nhiều nhóm, cách này khiến plugin thử tra cứu Component trên tất cả cluster và làm tăng phạm vi dữ liệu cần kiểm soát.
+Do not choose `multiTenant` merely for simplicity. When Backstage connects to multiple clusters owned by multiple teams, `multiTenant` makes the plugin attempt lookups for every Component across every cluster and widens the data scope that must be controlled.
 
-### 5.1. Single tenant
+### 5.1. Single Tenant
 
-Khai báo:
+Configuration:
 
 ~~~yaml
 kubernetes:
@@ -196,7 +196,7 @@ kubernetes:
           caData: ${K8S_PRODUCTION_CA_DATA}
 ~~~
 
-Component cần chỉ rõ cluster:
+The Component must specify the cluster:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -213,11 +213,11 @@ spec:
   owner: group:default/payments-platform
 ~~~
 
-backstage.io/kubernetes-cluster chỉ dùng với singleTenant. Nếu không khai báo annotation này, plugin có thể tra cứu trên tất cả cluster đã cấu hình. Vì vậy, với mô hình cần giới hạn cluster, hãy yêu cầu annotation và kiểm tra Catalog metadata trước khi đưa entity vào portal.
+`backstage.io/kubernetes-cluster` is used only with `singleTenant`. If omitted, the plugin may query across all configured clusters. Therefore, in models requiring cluster restriction, require this annotation and validate Catalog metadata before onboarding entities to the portal.
 
-### 5.2. Catalog relation
+### 5.2. Catalog Relation
 
-Với catalogRelation, Component khai báo quan hệ dependsOn tới Resource đại diện cluster:
+With `catalogRelation`, a Component declares a `dependsOn` relationship to a Resource representing the cluster:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -252,7 +252,7 @@ spec:
     - resource:default/production-vn
 ~~~
 
-Cấu hình:
+Configuration:
 
 ~~~yaml
 kubernetes:
@@ -262,19 +262,19 @@ kubernetes:
     - type: catalog
 ~~~
 
-Backstage chỉ tra cứu cluster được thể hiện qua quan hệ Catalog. Cách này phù hợp khi Platform team quản lý cluster Resources tập trung, còn nhóm service khai báo dependency trong Catalog. Quan hệ dependsOn cần đúng namespace và entity reference; nếu thiếu relation hoặc Resource không được nhận diện là kubernetes-cluster, Kubernetes tab có thể không trả dữ liệu.
+Backstage only queries clusters expressed through Catalog relations. This fits setups where the Platform team centrally manages cluster Resources while service teams declare dependencies in the Catalog. The `dependsOn` relation must use the exact namespace and entity reference; if the relation is missing or the Resource is not recognized as `kubernetes-cluster`, the Kubernetes tab may return no data.
 
-## 6. Giới hạn namespace và ghép workload với entity
+## 6. Restricting Namespaces and Matching Workloads to Entities
 
-Có ba annotation thường dùng:
+Three annotations are commonly used:
 
-| Annotation | Tác dụng |
+| Annotation | Effect |
 | --- | --- |
-| backstage.io/kubernetes-id | Định danh workload liên kết với Catalog entity |
-| backstage.io/kubernetes-namespace | Giới hạn truy vấn tài nguyên trong namespace được chỉ định; nếu không khai báo, plugin dùng namespace mặc định |
-| backstage.io/kubernetes-label-selector | Dùng Kubernetes label selector để tìm workload liên quan |
+| `backstage.io/kubernetes-id` | Identifies workloads linked to the Catalog entity |
+| `backstage.io/kubernetes-namespace` | Restricts resource queries to the specified namespace; if omitted, the plugin uses default namespace behavior |
+| `backstage.io/kubernetes-label-selector` | Uses a Kubernetes label selector to locate related workloads |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -285,7 +285,7 @@ metadata:
     backstage.io/kubernetes-label-selector: app=orders-api,environment=production
 ~~~
 
-Các Kubernetes object cần có label tương ứng:
+Kubernetes objects must carry matching labels:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -314,19 +314,19 @@ spec:
           image: registry.example.internal/orders-api:1.0.0
 ~~~
 
-Label selector có độ ưu tiên cao hơn annotation/service ID khi plugin tìm workload. Hãy giữ label nhất quán trên các resource liên quan như Deployment, Pod, Service và Ingress.
+The label selector takes precedence over the ID annotation/service ID when the plugin searches for workloads. Keep labels consistent across related resources such as Deployments, Pods, Services, and Ingresses.
 
-**Lưu ý bảo mật:** namespace annotation và label selector là metadata định tuyến truy vấn. Chúng không cấp quyền cho người dùng và cũng không thể vượt qua RBAC của Kubernetes API server. Nếu annotation trỏ tới namespace khác, request vẫn phải bị API server từ chối khi credential không có quyền ở namespace đó.
+**Security note:** namespace annotations and label selectors are query-routing metadata. They do not grant user permissions and cannot bypass Kubernetes API server RBAC. If an annotation points to another namespace, the request must still be rejected by the API server if the credential lacks access to that namespace.
 
-## 7. Giới hạn quyền đọc bằng Kubernetes RBAC
+## 7. Restricting Read Access with Kubernetes RBAC
 
-Backstage docs mô tả RBAC hiện tại của Kubernetes plugin theo hướng read-only cluster-wide, với các quyền get, list, watch trên những object types plugin cần. Đây là cấu hình nền để plugin hoạt động, nhưng nhiều tổ chức cần phạm vi nhỏ hơn.
+Backstage docs currently describe the Kubernetes plugin's RBAC as cluster-wide read-only with `get`, `list`, and `watch` permissions on the object types the plugin needs. While that provides a baseline for the plugin to work, many organizations require a tighter scope.
 
-Kubernetes cho phép tạo một ClusterRole định nghĩa tập quyền dùng chung, sau đó gắn nó bằng RoleBinding riêng trong từng namespace. RoleBinding giới hạn quyền của ClusterRole vào namespace ghi trong metadata của RoleBinding. Không tạo ClusterRoleBinding nếu mục tiêu là giới hạn namespace, vì ClusterRoleBinding cấp quyền trên phạm vi cluster.
+Kubernetes allows creating a shared ClusterRole defining a common permission set and then binding it with separate RoleBindings per namespace. A RoleBinding restricts the ClusterRole's permissions to the namespace named in the RoleBinding's metadata. Do not create a ClusterRoleBinding when the goal is namespace restriction, because a ClusterRoleBinding grants permissions cluster-wide.
 
-### 7.1. Tạo ClusterRole chỉ đọc các loại resource cần thiết
+### 7.1. Creating a ClusterRole for Reading Only Necessary Resource Types
 
-Ví dụ sau cho phép đọc một tập resource namespaced thường dùng. Các API group được liệt kê cụ thể thay vì dùng wildcard:
+The following example allows reading a common set of namespaced resources. API groups are listed explicitly instead of using wildcards:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -365,9 +365,9 @@ rules:
 
 ~~~
 
-Đây là mẫu minh họa cho phạm vi resource và phù hợp với danh sách objectTypes được thu hẹp ở mục tiếp theo. Hãy điều chỉnh theo object types plugin đang dùng và API group của Kubernetes version thực tế. Nếu giữ danh sách object types mặc định, cần bổ sung quyền đọc các loại resource còn thiếu. Nếu bật metrics lookup, metrics API phải tồn tại và credential cần quyền đọc metrics; nếu đặt skipMetricsLookup: true, không cần rule metrics.k8s.io.
+This template illustrates a constrained resource scope and aligns with the narrowed `objectTypes` list in the next section. Adjust it to match the object types your plugin uses and the API groups of your Kubernetes version. If you keep the default object types list, add read permissions for any remaining types. If metrics lookup is enabled, the metrics API must exist and the credential needs read access to metrics; if `skipMetricsLookup: true` is set, the `metrics.k8s.io` rule is unnecessary.
 
-Nếu cần xem Pod logs, cấp quyền riêng cho subresource:
+If Pod logs need to be viewed, grant access specifically to the subresource:
 
 ~~~yaml
 - apiGroups: [""]
@@ -376,11 +376,11 @@ Nếu cần xem Pod logs, cấp quyền riêng cho subresource:
   verbs: ["get"]
 ~~~
 
-Chỉ thêm quyền đọc configmaps khi thật sự cần. ConfigMap đôi khi chứa cấu hình nhạy cảm hoặc credential bị đặt sai chỗ. Không cấp quyền đọc Kubernetes Secrets chỉ để hiển thị thông tin workload; nếu có use case bắt buộc, cần đánh giá dữ liệu trả về, quyền người dùng và cách redact riêng. Kubernetes plugin chỉ fetch secrets khi được thêm vào objectTypes.
+Add read permission for `configmaps` only when genuinely required. ConfigMaps sometimes hold sensitive configuration or misplaced credentials. Do not grant read access to Kubernetes Secrets just to display workload info; if a mandatory use case exists, evaluate the returned data, user permissions, and redaction separately. The Kubernetes plugin only fetches Secrets when they are added to `objectTypes`.
 
-### 7.2. Gắn RoleBinding vào namespace được phép
+### 7.2. Attaching a RoleBinding to Permitted Namespaces
 
-Giả sử Backstage chạy trong namespace backstage với ServiceAccount backstage-kubernetes-reader. Tạo RoleBinding ở namespace payments:
+Suppose Backstage runs in namespace `backstage` with ServiceAccount `backstage-kubernetes-reader`. Create a RoleBinding in the `payments` namespace:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -398,7 +398,7 @@ roleRef:
   name: backstage-kubernetes-reader
 ~~~
 
-Nếu Backstage cần đọc thêm namespace orders, tạo một RoleBinding tương tự trong namespace đó. Không tạo RoleBinding ở kube-system, default hoặc namespace khác nếu không có nhu cầu rõ ràng.
+If Backstage also needs to read the `orders` namespace, create an equivalent RoleBinding in that namespace. Do not create RoleBindings in `kube-system`, `default`, or other namespaces without a clear need.
 
 ServiceAccount:
 
@@ -411,16 +411,16 @@ metadata:
 automountServiceAccountToken: true
 ~~~
 
-Với Backstage chạy trong cluster và dùng in-cluster authentication, backend sử dụng identity của Pod/ServiceAccount. Hãy bảo đảm deployment dùng đúng ServiceAccount:
+When Backstage runs in-cluster using in-cluster authentication, the backend uses the Pod/ServiceAccount identity. Ensure the deployment specifies the right ServiceAccount:
 
 ~~~yaml
 spec:
   serviceAccountName: backstage-kubernetes-reader
 ~~~
 
-### 7.3. Kiểm tra RoleBinding có giới hạn đúng không
+### 7.3. Verifying That the RoleBinding Is Properly Scoped
 
-Kiểm tra ServiceAccount có quyền đọc Pod trong namespace được phép:
+Check that the ServiceAccount can read Pods in the allowed namespace:
 
 ~~~bash
 kubectl auth can-i list pods \
@@ -428,9 +428,9 @@ kubectl auth can-i list pods \
   -n payments
 ~~~
 
-Kết quả mong đợi: yes.
+Expected output: `yes`.
 
-Kiểm tra namespace không được cấp quyền:
+Check an unauthorized namespace:
 
 ~~~bash
 kubectl auth can-i list pods \
@@ -438,9 +438,9 @@ kubectl auth can-i list pods \
   -n finance
 ~~~
 
-Kết quả mong đợi: no.
+Expected output: `no`.
 
-Kiểm tra không có quyền cluster-wide:
+Check that there is no cluster-wide access:
 
 ~~~bash
 kubectl auth can-i list pods \
@@ -448,11 +448,11 @@ kubectl auth can-i list pods \
   --all-namespaces
 ~~~
 
-Kết quả mong đợi: no, nếu không có ClusterRoleBinding hoặc quyền khác cấp thêm phạm vi rộng hơn. kubectl auth can-i là bước kiểm tra quan trọng trước khi kết nối Backstage.
+Expected output: `no`, provided no ClusterRoleBinding or other binding grants broader scope. `kubectl auth can-i` is an essential verification step before connecting Backstage.
 
-## 8. Giới hạn loại object và custom resources
+## 8. Restricting Object Types and Custom Resources
 
-RBAC là lớp bảo vệ bắt buộc. Ngoài ra, có thể giảm dữ liệu backend truy vấn bằng objectTypes:
+RBAC is the mandatory enforcement layer. In addition, you can reduce the data queried by the backend using `objectTypes`:
 
 ~~~yaml
 kubernetes:
@@ -465,9 +465,9 @@ kubernetes:
     - ingresses
 ~~~
 
-Danh sách trên chỉ lấy những object types cần cho trải nghiệm service owner. objectTypes thay thế danh sách mặc định, vì vậy hãy kiểm tra giao diện sau khi thay đổi để bảo đảm vẫn có dữ liệu cần thiết.
+The list above fetches only the object types needed for the service owner experience. `objectTypes` replaces the default list, so test the UI afterward to confirm required data is still present.
 
-Nếu dùng custom resources, khai báo group, API version và plural:
+When using custom resources, declare group, API version, and plural:
 
 ~~~yaml
 kubernetes:
@@ -477,33 +477,33 @@ kubernetes:
       plural: rollouts
 ~~~
 
-Có thể override customResources ở cấp cluster khi mỗi cluster hỗ trợ CRD khác nhau. RBAC cũng phải có quyền đọc đúng custom resource trong namespace cần thiết; khai báo custom resource không tự cấp quyền.
+You can override `customResources` at the cluster level when clusters support different CRDs. RBAC must also grant read access to the specific custom resource in the needed namespaces; declaring a custom resource does not grant permissions.
 
-### 8.1. objectTypes không phải security boundary
+### 8.1. `objectTypes` Is Not a Security Boundary
 
-objectTypes chỉ điều khiển loại resource mà plugin cố gắng lấy. Một client khác hoặc endpoint proxy vẫn có thể gọi Kubernetes API nếu credential được cấp quyền. Vì vậy:
+`objectTypes` only controls which resource types the plugin attempts to fetch. Another client or proxy endpoint could still call the Kubernetes API if the credential holds permissions. Therefore:
 
-- Dùng objectTypes để giảm dữ liệu và tải truy vấn.
-- Dùng Kubernetes RBAC để giới hạn quyền thực tế.
-- Dùng Backstage Permission Framework để kiểm soát người được gọi backend endpoints.
-- Không đưa Secrets vào danh sách chỉ để thử giao diện.
+- Use `objectTypes` to reduce payload size and query load.
+- Use Kubernetes RBAC to enforce actual permissions.
+- Use the Backstage Permission Framework to control who can call backend endpoints.
+- Never add Secrets to the list just to experiment with the UI.
 
-## 9. Chọn server-side hay client-side authentication
+## 9. Choosing Server-side vs. Client-side Authentication
 
-Kubernetes plugin có các auth provider riêng; chúng không đồng nhất với Auth provider dùng để đăng nhập Backstage.
+The Kubernetes plugin has its own auth providers; they are not the same as the Auth providers used to sign into Backstage.
 
-| Nhóm provider | Provider thường gặp | Hành vi |
+| Provider group | Common providers | Behavior |
 | --- | --- | --- |
-| Server-side | serviceAccount, aws, azure, googleServiceAccount, localKubectlProxy | Backstage backend xác thực với cluster; người dùng Backstage chia sẻ quyền của backend identity |
-| Client-side | oidc, google, aks | Người dùng xác thực với cluster bằng credential của chính họ; Kubernetes RBAC áp dụng theo user |
+| Server-side | `serviceAccount`, `aws`, `azure`, `googleServiceAccount`, `localKubectlProxy` | Backstage backend authenticates to the cluster; Backstage users share the backend identity's permissions |
+| Client-side | `oidc`, `google`, `aks` | Users authenticate to the cluster with their own credentials; Kubernetes RBAC applies per user |
 
-### 9.1. Server-side authentication
+### 9.1. Server-side Authentication
 
-Với server-side provider, backend gọi Kubernetes API bằng service credential. Tài liệu Backstage lưu ý mọi người dùng đăng nhập vào Backstage, kể cả guest user nếu được bật, có thể được cấp cùng mức truy cập Kubernetes của provider đó.
+With a server-side provider, the backend calls the Kubernetes API using a service credential. Backstage documentation notes that any user signed into Backstage—including guest users if enabled—may be granted the same Kubernetes access level as that provider.
 
-Mô hình này phù hợp khi tổ chức muốn cung cấp một góc nhìn read-only thống nhất cho service owners. Khi đó, ServiceAccount của Backstage phải có quyền rất hẹp và Backstage Permission Framework phải giới hạn ai được gọi các endpoint Kubernetes.
+This model fits when an organization wants to offer a consistent read-only view for service owners. In that case, Backstage's ServiceAccount must have very narrow permissions and the Backstage Permission Framework must restrict who can invoke Kubernetes endpoints.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 kubernetes:
@@ -518,42 +518,42 @@ kubernetes:
           skipTLSVerify: false
 ~~~
 
-Token tĩnh cần được bảo vệ và rotation. Với production, ưu tiên workload identity, cloud identity hoặc cơ chế cấp credential ngắn hạn mà môi trường hỗ trợ. Không đưa token vào Catalog entity hay frontend configuration.
+Static tokens must be protected and rotated. For production, prefer workload identity, cloud identity, or short-lived credential issuance supported by your environment. Do not put tokens into Catalog entities or frontend configuration.
 
-### 9.2. Client-side authentication
+### 9.2. Client-side Authentication
 
-Với OIDC, Google hoặc AKS provider được hỗ trợ, mỗi người dùng xác thực với cluster bằng credential của họ. Kubernetes API server áp dụng RBAC của user đó. Nếu Backstage biết cluster nhưng user không có quyền, cluster có thể vẫn xuất hiện trong danh sách nhưng resource request trả lỗi 401 hoặc 403.
+With supported OIDC, Google, or AKS providers, each user authenticates to the cluster with their own credentials. The Kubernetes API server enforces that user's RBAC. If Backstage knows about a cluster that the user lacks access to, the cluster may still appear in lists, while resource requests return 401 or 403.
 
-Mô hình này phù hợp khi quyền truy cập Kubernetes vốn đã được quản lý theo cá nhân hoặc nhóm trong IdP/cloud provider. Hãy kiểm tra yêu cầu OIDC của cluster và cấu hình Backstage auth provider tương ứng. Không phải Kubernetes provider nào cũng hỗ trợ client-side authentication.
+This model fits when Kubernetes access is already managed per individual or group in an IdP or cloud provider. Verify your cluster's OIDC requirements and configure the matching Backstage auth provider. Not every Kubernetes provider supports client-side authentication.
 
-### 9.3. Chọn mô hình theo yêu cầu
+### 9.3. Choosing a Model by Requirement
 
-| Nhu cầu | Hướng thiết kế |
+| Need | Design approach |
 | --- | --- |
-| Mọi service owner chỉ cần xem dữ liệu read-only của một tập namespace | Server-side identity với RoleBinding hẹp và Backstage endpoint permissions |
-| Mỗi developer có quyền Kubernetes khác nhau | Client-side OIDC/Google/AKS và Kubernetes RBAC theo user |
-| Cluster staging và production có mức nhạy cảm khác nhau | Credential/ServiceAccount tách biệt theo cluster |
-| Một nhóm Platform quản lý nhiều cluster qua Catalog | Catalog cluster locator + catalogRelation |
+| All service owners only need read-only access to a set of namespaces | Server-side identity with narrow RoleBindings and Backstage endpoint permissions |
+| Each developer has different Kubernetes permissions | Client-side OIDC/Google/AKS and per-user Kubernetes RBAC |
+| Staging and production clusters have different sensitivity levels | Separate credentials/ServiceAccounts per cluster |
+| Platform team manages many clusters via the Catalog | Catalog cluster locator + `catalogRelation` |
 
-Không dùng một service account toàn quyền cho nhiều cluster nếu các cluster thuộc các boundary tin cậy khác nhau. Tách credential giúp giới hạn ảnh hưởng khi một token bị lộ.
+Do not reuse a single privileged service account across multiple clusters if those clusters belong to different trust boundaries. Separating credentials limits the blast radius if a token is compromised.
 
-## 10. Bảo vệ Backstage API bằng Permission Framework
+## 10. Protecting Backstage APIs with the Permission Framework
 
-Kubernetes plugin tích hợp với Backstage Permission Framework. Các permission hiện có:
+The Kubernetes plugin integrates with the Backstage Permission Framework. Available permissions:
 
-| Permission | Endpoint | Mục đích |
+| Permission | Endpoint | Purpose |
 | --- | --- | --- |
-| kubernetes.clusters.read | /clusters | Đọc thông tin cluster |
-| kubernetes.resources.read | /services/:serviceId và /resources | Đọc tài nguyên Kubernetes |
-| kubernetes.proxy | /proxy | Gửi request tùy ý tới Kubernetes REST API thông qua proxy |
+| `kubernetes.clusters.read` | `/clusters` | Read cluster information |
+| `kubernetes.resources.read` | `/services/:serviceId` and `/resources` | Read Kubernetes resources |
+| `kubernetes.proxy` | `/proxy` | Send arbitrary requests to the Kubernetes REST API via proxy |
 
-Cần bật Permission Framework và viết Permission Policy để kiểm soát những permission này. kubernetes.clusters.read và kubernetes.resources.read giúp giới hạn endpoint ở cấp Backstage. Kubernetes RBAC vẫn là lớp quyết định credential được dùng ở backend có thể đọc resource nào.
+You must enable the Permission Framework and write a Permission Policy to govern these permissions. `kubernetes.clusters.read` and `kubernetes.resources.read` restrict endpoints at the Backstage tier. Kubernetes RBAC remains the layer deciding which resources the backend credential can read.
 
-### 10.1. Từ chối proxy nếu không có use case rõ ràng
+### 10.1. Denying the Proxy Without a Clear Use Case
 
-Proxy có thể gửi request REST tùy ý tới Kubernetes API. Nó không chỉ đọc dữ liệu mà còn có thể gọi API mutation nếu credential có quyền tương ứng. Với portal chỉ hiển thị thông tin service, nên từ chối kubernetes.proxy mặc định.
+The proxy can forward arbitrary REST requests to the Kubernetes API. It can not only read data but also perform mutating API calls if the credential has the corresponding permissions. For portals that solely display service information, deny `kubernetes.proxy` by default.
 
-Ví dụ nhánh policy:
+Example policy branch:
 
 ~~~ts
 import {
@@ -573,28 +573,28 @@ export class KubernetesPermissionPolicy implements PermissionPolicy {
       return { result: AuthorizeResult.DENY };
     }
 
-    // Áp dụng quy tắc theo nhóm cho các permission Kubernetes còn lại.
-    // Không mặc định ALLOW mọi permission khác trong policy production.
+    // Apply group-based rules for remaining Kubernetes permissions.
+    // Do not default to ALLOW for all other permissions in a production policy.
     return { result: AuthorizeResult.DENY };
   }
 }
 ~~~
 
-Ví dụ này deny proxy và dùng deny làm fallback để minh họa nguyên tắc deny-by-default. Policy thực tế cần thêm logic allow cho nhóm được phép đọc kubernetes.clusters.read và kubernetes.resources.read, đồng thời giữ nguyên quy tắc của các plugin khác.
+This example denies the proxy and uses deny as a fallback to demonstrate the deny-by-default principle. A production policy needs allow rules for groups permitted to read `kubernetes.clusters.read` and `kubernetes.resources.read`, while preserving rules for other plugins.
 
-Nếu thật sự cần proxy cho một plugin nội bộ, hãy chỉ cấp cho nhóm người dùng cụ thể, giới hạn credential Kubernetes ở read-only và kiểm tra audit logs. Không coi việc frontend không có nút proxy là đủ bảo vệ endpoint.
+If an internal plugin genuinely requires the proxy, grant it only to a specific user group, constrain the Kubernetes credential to read-only, and monitor audit logs. Do not treat the absence of a proxy button in the frontend as sufficient endpoint protection.
 
-### 10.2. Permission không thay thế Kubernetes RBAC
+### 10.2. Permissions Do Not Replace Kubernetes RBAC
 
-Backstage Permission Policy quyết định user nào được gọi endpoint của plugin. Kubernetes RBAC quyết định backend identity hoặc user identity được phép đọc object nào. Cần cả hai lớp:
+The Backstage Permission Policy determines which users may call plugin endpoints. Kubernetes RBAC determines which objects the backend identity or user identity may read. Both layers are required:
 
-- Nếu Backstage cho phép nhưng Kubernetes RBAC từ chối, API server trả Forbidden.
-- Nếu Kubernetes ServiceAccount có quyền rộng nhưng Backstage Permission Policy từ chối, request phải bị chặn trước khi truy cập cluster.
-- Nếu cả hai lớp cho phép, plugin mới trả dữ liệu cho frontend.
+- If Backstage allows the request but Kubernetes RBAC denies it, the API server returns Forbidden.
+- If the Kubernetes ServiceAccount has broad permissions but the Backstage Permission Policy denies the request, it must be blocked before reaching the cluster.
+- Only when both layers allow the request does the plugin return data to the frontend.
 
-## 11. Kiểm soát thao tác thay đổi và dữ liệu nhạy cảm
+## 11. Controlling Mutating Operations and Sensitive Data
 
-Kubernetes plugin mặc định hướng tới quan sát service. Nếu bật chức năng xóa Pod trong frontend:
+The Kubernetes plugin defaults to service observation. If Pod deletion is configured in the frontend:
 
 ~~~yaml
 kubernetes:
@@ -603,32 +603,32 @@ kubernetes:
       enabled: false
 ~~~
 
-Giữ enabled: false nếu không có nhu cầu cho phép restart Pod từ Backstage. Nếu bật, phải đánh giá permission của user, Kubernetes RBAC delete trên Pods và quy trình audit. Ẩn nút ở frontend không thể thay thế việc từ chối delete ở API server.
+Keep `enabled: false` unless there is an explicit requirement to allow restarting Pods from Backstage. If enabled, evaluate user permissions, Kubernetes RBAC `delete` on Pods, and audit workflows. Hiding a button in the frontend cannot replace denying `delete` at the API server.
 
-Các dữ liệu cần được xem xét riêng:
+Data types requiring separate review:
 
-- Pod logs có thể chứa request payload, email, token hoặc dữ liệu cá nhân.
-- ConfigMaps có thể chứa cấu hình nhạy cảm dù không nên dùng để lưu secret.
-- Secrets chứa credential; không thêm vào objectTypes nếu không có yêu cầu và kiểm soát rõ ràng.
-- Metrics có thể tiết lộ tải và quy mô hệ thống; chỉ truy vấn nếu cần.
-- Custom resources có thể chứa thông tin cấu hình triển khai, policy hoặc trạng thái vận hành.
+- Pod logs may contain request payloads, emails, tokens, or personal data.
+- ConfigMaps may hold sensitive settings even though they should not store secrets.
+- Secrets store credentials; never add them to `objectTypes` without clear requirements and controls.
+- Metrics can reveal system load and scale; query them only if needed.
+- Custom resources may expose deployment config, policies, or operational states.
 
-skipMetricsLookup: true ngăn plugin thực hiện metrics lookup cho Pod và có thể giảm quyền cần thiết. Hãy chọn dữ liệu dựa trên nhu cầu thực của service owner.
+`skipMetricsLookup: true` prevents the plugin from querying Pod metrics and can reduce required permissions. Select data strictly based on real service owner needs.
 
-## 12. Kiểm tra cấu hình trước khi đưa vào production
+## 12. Verifying Configuration Before Production
 
-Một access matrix giúp xác nhận ranh giới giữa cluster, namespace, identity và resource:
+An access matrix helps validate boundaries across clusters, namespaces, identities, and resources:
 
-| Danh tính | Cluster | Namespace | Kết quả mong đợi |
+| Identity | Cluster | Namespace | Expected result |
 | --- | --- | --- | --- |
-| Backstage reader service account | staging-vn | payments | Được đọc resource đã cho phép |
-| Backstage reader service account | staging-vn | finance | Bị từ chối |
-| Backstage reader service account | production-vn | payments | Chỉ được đọc nếu có RoleBinding riêng |
-| Developer dùng client-side OIDC | production-vn | payments | Theo Kubernetes RBAC của chính developer |
-| Developer không có Backstage permission | Cluster bất kỳ | Namespace bất kỳ | Backend từ chối endpoint |
-| User không được phép gọi proxy | Cluster bất kỳ | Namespace bất kỳ | kubernetes.proxy bị DENY |
+| Backstage reader service account | `staging-vn` | `payments` | Allowed to read permitted resources |
+| Backstage reader service account | `staging-vn` | `finance` | Denied |
+| Backstage reader service account | `production-vn` | `payments` | Allowed only if a separate RoleBinding exists |
+| Developer using client-side OIDC | `production-vn` | `payments` | Governed by the developer's own Kubernetes RBAC |
+| Developer lacking Backstage permission | Any cluster | Any namespace | Backend denies endpoint |
+| User unauthorized to call proxy | Any cluster | Any namespace | `kubernetes.proxy` returns DENY |
 
-Các lệnh kiểm tra nên chạy bằng credential quản trị cluster trong giai đoạn cấu hình:
+Verification commands to run with cluster-admin credentials during setup:
 
 ~~~bash
 kubectl auth can-i get deployments \
@@ -648,116 +648,116 @@ kubectl auth can-i list pods \
   --all-namespaces
 ~~~
 
-Kết quả mong đợi lần lượt là yes, no, no, no trong ví dụ RoleBinding chỉ cấp quyền read ở namespace payments.
+Expected outputs are `yes`, `no`, `no`, `no` respectively for the example RoleBinding granting read-only access in the `payments` namespace.
 
-Sau đó kiểm tra bằng Backstage:
+Then test through Backstage:
 
-1. Đăng nhập bằng user thuộc nhóm được phép đọc Kubernetes.
-2. Mở Component có annotation và cluster relation hợp lệ.
-3. Xác nhận Kubernetes tab chỉ hiển thị resource của cluster/namespace mong muốn.
-4. Đăng nhập bằng user không có permission và kiểm tra API bị từ chối.
-5. Thử gọi proxy endpoint nếu có; xác nhận 403 khi policy deny.
-6. Thay namespace annotation sang namespace không được phép; xác nhận API server vẫn trả Forbidden.
-7. Kiểm tra log backend và Kubernetes audit log để biết request nào bị từ chối.
+1. Sign in as a user in a group allowed to read Kubernetes data.
+2. Open a Component with valid annotations and cluster relation.
+3. Verify the Kubernetes tab shows only resources from the expected cluster and namespace.
+4. Sign in as a user without permission and verify the API is denied.
+5. Attempt to call the proxy endpoint if exposed; verify 403 when policy denies it.
+6. Change the namespace annotation to an unauthorized namespace; verify the API server still returns Forbidden.
+7. Inspect backend logs and Kubernetes audit logs to confirm denied requests are recorded.
 
-## 13. Lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Kubernetes tab không xuất hiện | Frontend plugin chưa cài hoặc entity không có dữ liệu liên kết | Kiểm tra plugin và annotations |
-| Tab có nhưng không có resource | kubernetes-id, namespace hoặc label selector không khớp | So sánh Catalog metadata với labels trên Kubernetes objects |
-| Component hiện trên mọi cluster | Đang dùng multiTenant | Chuyển sang singleTenant hoặc catalogRelation |
-| Component không tìm thấy cluster | Thiếu backstage.io/kubernetes-cluster hoặc dependsOn | Kiểm tra service locator và Resource relation |
-| Namespace khác vẫn đọc được | RoleBinding/ClusterRoleBinding cấp phạm vi rộng | Kiểm tra bindings, xóa ClusterRoleBinding không cần thiết |
-| API trả 401 | Credential hết hạn hoặc user chưa xác thực | Kiểm tra auth provider và token rotation |
-| API trả 403 | RBAC hoặc Backstage Permission Policy từ chối | Kiểm tra kubectl auth can-i và permission backend |
-| Cluster không kết nối được | Sai API server URL, CA hoặc TLS | Kiểm tra endpoint, caData, chứng chỉ và network |
-| Resource ConfigMap/Secret xuất hiện ngoài dự kiến | objectTypes hoặc RBAC quá rộng | Bỏ loại object không cần và thu hẹp RBAC |
-| Metrics không hiển thị | Metrics API không được cài hoặc thiếu quyền | Kiểm tra metrics-server và quyền metrics.k8s.io |
-| Proxy cho phép thao tác không mong muốn | kubernetes.proxy đang được ALLOW hoặc credential có quyền mutation | Deny proxy hoặc giới hạn policy và RBAC |
-| Local hoạt động nhưng production lỗi | Dùng localKubectlProxy hoặc kubeconfig local | Dùng cluster locator và auth provider phù hợp production |
+| Kubernetes tab missing | Frontend plugin not installed or entity has no linked data | Check plugin and annotations |
+| Tab present but no resources | `kubernetes-id`, namespace, or label selector mismatch | Compare Catalog metadata against Kubernetes object labels |
+| Component appears on every cluster | Using `multiTenant` | Switch to `singleTenant` or `catalogRelation` |
+| Component cannot find cluster | Missing `backstage.io/kubernetes-cluster` or `dependsOn` | Check service locator and Resource relation |
+| Other namespaces still readable | Overly broad RoleBinding/ClusterRoleBinding | Audit bindings; remove unnecessary ClusterRoleBindings |
+| API returns 401 | Expired credential or unauthenticated user | Check auth provider and token rotation |
+| API returns 403 | Denied by RBAC or Backstage Permission Policy | Check `kubectl auth can-i` and backend permissions |
+| Cannot connect to cluster | Wrong API server URL, CA, or TLS | Verify endpoint, `caData`, certificates, and network |
+| ConfigMap/Secret resources appear unexpectedly | Overly broad `objectTypes` or RBAC | Remove unwanted object types and tighten RBAC |
+| Metrics not shown | Metrics API not installed or missing permission | Check `metrics-server` and `metrics.k8s.io` permissions |
+| Proxy permits unwanted operations | `kubernetes.proxy` is ALLOW or credential has mutating rights | Deny proxy or constrain policy and RBAC |
+| Works locally but fails in production | Using `localKubectlProxy` or local kubeconfig | Switch to production-ready cluster locator and auth provider |
 
-## 14. Quy trình triển khai giới hạn truy cập
+## 14. Workflow for Implementing Access Restrictions
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. **Phân loại cluster:** xác định cluster staging, production và boundary tin cậy của từng cluster.
-2. **Chọn locator:** dùng config, catalog hoặc GKE locator theo cách quản lý cluster của tổ chức.
-3. **Chọn service locator:** ưu tiên singleTenant hoặc catalogRelation khi Component không chạy trên mọi cluster.
-4. **Chuẩn hóa Catalog metadata:** yêu cầu cluster, namespace và workload annotations chính xác.
-5. **Tạo ServiceAccount riêng:** không dùng credential của cluster administrator.
-6. **Tạo RBAC hẹp:** chỉ cấp verbs read cần thiết và bind vào các namespace được phép.
-7. **Chọn auth model:** dùng server-side identity có phạm vi hẹp hoặc client-side identity khi cần quyền theo từng người.
-8. **Cấu hình object types:** chỉ lấy loại tài nguyên cần hiển thị; tránh Secrets và metrics nếu không cần.
-9. **Bật Permission Framework:** cho phép đúng nhóm gọi clusters.read và resources.read; deny proxy nếu không cần.
-10. **Kiểm thử access matrix:** xác nhận cả request hợp lệ lẫn request phải bị từ chối.
-11. **Theo dõi audit:** kiểm tra Backstage logs và Kubernetes audit logs sau khi triển khai.
-12. **Rà soát định kỳ:** kiểm tra RoleBindings, service account tokens, Catalog annotations và cluster list khi tổ chức thay đổi.
+1. **Classify clusters:** identify staging and production clusters and each cluster's trust boundary.
+2. **Select cluster locator:** use `config`, `catalog`, or `gke` locator based on how clusters are managed.
+3. **Select service locator:** prefer `singleTenant` or `catalogRelation` when Components do not run on all clusters.
+4. **Standardize Catalog metadata:** enforce accurate cluster, namespace, and workload annotations.
+5. **Create a dedicated ServiceAccount:** never use cluster-administrator credentials.
+6. **Create narrow RBAC:** grant only needed read verbs and bind only to permitted namespaces.
+7. **Select auth model:** use a tightly scoped server-side identity or client-side identity when per-user permissions are required.
+8. **Configure object types:** fetch only resource types needed for display; exclude Secrets and metrics if unnecessary.
+9. **Enable Permission Framework:** allow authorized groups to call `clusters.read` and `resources.read`; deny proxy unless required.
+10. **Test the access matrix:** verify both allowed requests and requests that must be denied.
+11. **Monitor audits:** inspect Backstage logs and Kubernetes audit logs after deployment.
+12. **Review periodically:** audit RoleBindings, service account tokens, Catalog annotations, and cluster lists as the organization evolves.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài tập A — Giới hạn một Component vào một cluster
+### Exercise A — Restricting a Component to One Cluster
 
-Tổ chức có hai cluster staging-vn và production-vn. Component orders-api chỉ chạy trên production.
+An organization has two clusters: `staging-vn` and `production-vn`. Component `orders-api` runs only on production.
 
-Yêu cầu:
+Requirements:
 
-1. Cấu hình hai cluster bằng clusterLocatorMethods.
-2. Chọn singleTenant và khai báo backstage.io/kubernetes-cluster.
-3. Giải thích điều gì xảy ra nếu annotation cluster bị thiếu.
-4. Đề xuất cách kiểm tra Component không bị truy vấn trên staging.
+1. Configure both clusters via `clusterLocatorMethods`.
+2. Select `singleTenant` and declare `backstage.io/kubernetes-cluster`.
+3. Explain what happens if the cluster annotation is omitted.
+4. Propose how to verify that the Component is not queried on staging.
 
-### Bài tập B — Giới hạn namespace bằng RBAC
+### Exercise B — Restricting Namespaces with RBAC
 
-Backstage chạy trong namespace backstage; service chỉ được xem tài nguyên trong namespace payments.
+Backstage runs in namespace `backstage`; the service may only view resources in namespace `payments`.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo ServiceAccount backstage-kubernetes-reader.
-2. Tạo ClusterRole chỉ đọc Pods, Services và Deployments.
-3. Tạo RoleBinding trong payments.
-4. Chứng minh ServiceAccount không thể list Pods ở finance hoặc trên tất cả namespace.
+1. Create ServiceAccount `backstage-kubernetes-reader`.
+2. Create a ClusterRole granting read-only access to Pods, Services, and Deployments.
+3. Create a RoleBinding in `payments`.
+4. Prove that the ServiceAccount cannot list Pods in `finance` or across all namespaces.
 
-### Bài tập C — Phân biệt annotation và quyền thực tế
+### Exercise C — Distinguishing Annotations from Actual Permissions
 
-Một Component có backstage.io/kubernetes-namespace: finance nhưng service account chỉ có RoleBinding ở payments.
+A Component declares `backstage.io/kubernetes-namespace: finance`, but the service account only has a RoleBinding in `payments`.
 
-Yêu cầu:
+Requirements:
 
-1. Dự đoán kết quả Kubernetes API.
-2. Giải thích vì sao annotation không cấp quyền.
-3. Nêu cách xác minh bằng kubectl auth can-i.
-4. Đề xuất cách xử lý Catalog metadata sai namespace.
+1. Predict the Kubernetes API result.
+2. Explain why annotations do not grant permissions.
+3. State how to verify this with `kubectl auth can-i`.
+4. Propose how to handle Catalog metadata with an incorrect namespace.
 
-### Bài tập D — Chọn server-side hay client-side authentication
+### Exercise D — Choosing Server-side vs. Client-side Authentication
 
-Một nhóm Platform muốn mọi service owner xem read-only dữ liệu staging, nhưng production chỉ được xem bởi người có quyền Kubernetes riêng.
+A Platform team wants all service owners to have read-only access to staging data, while production may only be viewed by individuals holding dedicated Kubernetes permissions.
 
-Yêu cầu:
+Requirements:
 
-1. Chọn auth provider cho staging và production.
-2. Phân biệt quyền của server-side provider với client-side OIDC.
-3. Đề xuất cách giới hạn Backstage endpoints bằng Permission Framework.
-4. Giải thích vì sao Kubernetes RBAC vẫn cần được giữ ở API server.
+1. Select auth providers for staging and production.
+2. Contrast server-side provider permissions with client-side OIDC.
+3. Propose how to restrict Backstage endpoints with the Permission Framework.
+4. Explain why Kubernetes RBAC must still be enforced at the API server.
 
-### Bài tập E — Đánh giá rủi ro Kubernetes proxy
+### Exercise E — Assessing Kubernetes Proxy Risks
 
-Một plugin nội bộ muốn dùng /api/kubernetes/proxy để đọc custom resource.
+An internal plugin wants to use `/api/kubernetes/proxy` to read a custom resource.
 
-Yêu cầu:
+Requirements:
 
-1. Giải thích vì sao proxy có thể gửi request REST tùy ý.
-2. Viết policy từ chối kubernetes.proxy với người dùng thông thường.
-3. Đề xuất cách giới hạn nhóm được phép dùng proxy.
-4. Xác định verbs và resource scope tối thiểu của credential Kubernetes.
+1. Explain why the proxy can issue arbitrary REST requests.
+2. Write a policy denying `kubernetes.proxy` for regular users.
+3. Propose how to restrict the group allowed to use the proxy.
+4. Define the minimum verbs and resource scope for the Kubernetes credential.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Cluster locator xác định Backstage có thể kết nối cluster nào; service locator xác định Component cần tra cứu ở cluster nào. Annotation backstage.io/kubernetes-namespace, backstage.io/kubernetes-id và label selector giúp tìm đúng workload, nhưng Kubernetes RBAC mới quyết định credential được phép đọc namespace và object nào.
+The cluster locator determines which clusters Backstage can connect to; the service locator determines which clusters to search for a Component. Annotations like `backstage.io/kubernetes-namespace`, `backstage.io/kubernetes-id`, and label selectors help find the right workloads, but Kubernetes RBAC decides which namespaces and objects a credential may read.
 
-Với server-side authentication, mọi người dùng được cấp cùng phạm vi của backend identity, vì vậy cần RoleBinding hẹp và Backstage Permission Framework. Với client-side OIDC/Google/AKS, Kubernetes RBAC có thể áp dụng theo từng người dùng. Hãy giới hạn object types, tránh Secrets, kiểm soát proxy và kiểm tra cả request được phép lẫn request phải bị từ chối trước khi đưa tích hợp vào production.
+With server-side authentication, every user shares the backend identity's scope, making narrow RoleBindings and the Backstage Permission Framework essential. With client-side OIDC/Google/AKS, Kubernetes RBAC can apply per user. Restrict object types, avoid exposing Secrets, lock down the proxy, and test both allowed and denied requests before promoting the integration to production.
 
-## Tài liệu chính thức để đối chiếu
+## Official References
 
 - [Kubernetes Overview](https://backstage.io/docs/features/kubernetes/)
 - [Kubernetes Installation](https://backstage.io/docs/features/kubernetes/installation/)

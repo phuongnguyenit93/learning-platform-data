@@ -1,105 +1,105 @@
-# AuthenticationStepsExecutor cho đăng nhập đồng bộ trong Spring Vault
+# AuthenticationStepsExecutor for Synchronous Login in Spring Vault
 
-Trong module **SPRING_VAULT**, ứng dụng Java cần xác thực với HashiCorp Vault trước khi có thể gọi `VaultTemplate` để đọc KV secrets, dùng Transit encryption, xin chứng chỉ PKI hoặc lấy dynamic credentials. Với luồng đăng nhập gồm nhiều thao tác, Spring Vault cho phép mô tả các bước bằng **`AuthenticationSteps`** rồi thực thi bằng **`AuthenticationStepsExecutor`**. Lớp executor này chạy **đồng bộ (synchronous)** và triển khai giao diện **`ClientAuthentication`**, vì vậy có thể tham gia cơ chế quản lý phiên hiện có của Spring Vault.
+In the **SPRING_VAULT** module, a Java application must authenticate with HashiCorp Vault before it can call `VaultTemplate` to read KV secrets, use Transit encryption, request PKI certificates, or obtain dynamic credentials. For multi-step login flows, Spring Vault lets you describe the steps with **`AuthenticationSteps`** and then execute them with **`AuthenticationStepsExecutor`**. This executor runs **synchronously** and implements the **`ClientAuthentication`** interface, so it can participate in Spring Vault's existing session management mechanism.
 
-Bài này thuộc chương **Authentication Steps**, tập trung trả lời: `AuthenticationStepsExecutor` làm gì, các bước được chạy theo thứ tự nào, cách gọi `login()`, cách tích hợp với `SessionManager`, cách chọn API đúng phiên bản, và cách xử lý lỗi mà không làm lộ thông tin xác thực. Ví dụ sử dụng **AppRole** vì thể hiện rõ cả khâu tạo login payload và gửi request đến Vault; nguyên tắc tương tự còn áp dụng cho những cơ chế xác thực workload được Spring Vault hỗ trợ.
+This lesson in the **Authentication Steps** chapter focuses on answering: what `AuthenticationStepsExecutor` does, in what order steps execute, how to call `login()`, how to integrate with `SessionManager`, how to choose version-appropriate APIs, and how to handle errors without leaking authentication material. The examples use **AppRole** because it clearly illustrates both building the login payload and sending the request to Vault; the same principles apply to other workload authentication mechanisms supported by Spring Vault.
 
-## 1. Vì sao có AuthenticationStepsExecutor?
+## 1. Why Does AuthenticationStepsExecutor Exist?
 
-Khi dùng API truyền thống, mỗi phương thức xác thực của Spring Vault (ví dụ `AppRoleAuthentication`, `KubernetesAuthentication`) trực tiếp triển khai `ClientAuthentication.login()`. Cách này thích hợp khi chỉ cần cấu hình một phương thức có sẵn.
+With the traditional API, each Spring Vault authentication method (e.g., `AppRoleAuthentication`, `KubernetesAuthentication`) directly implements `ClientAuthentication.login()`. This works well when you only need to configure a single built-in method.
 
-Nhưng nhiều cơ chế xác thực có cùng chuỗi thao tác:
+However, many authentication mechanisms share the same sequence of operations:
 
-1. Lấy danh tính hoặc credential ban đầu từ môi trường, secret store hoặc nguồn HTTP.
-2. Chuyển đổi dữ liệu thành payload mà endpoint login Vault mong đợi.
-3. Gửi yêu cầu login tới đúng auth mount.
-4. Nhận và giải mã phản hồi xác thực để lấy Vault token.
-5. Đưa token sang session management để những lời gọi Vault tiếp theo sử dụng.
+1. Obtain initial identity or credentials from the environment, a secret store, or an HTTP source.
+2. Transform the data into the payload expected by the Vault login endpoint.
+3. Send the login request to the right auth mount.
+4. Receive and decode the authentication response to extract the Vault token.
+5. Pass the token to session management for subsequent Vault calls.
 
-`AuthenticationSteps` diễn tả **luồng thao tác**, còn `AuthenticationStepsExecutor` **thực thi** luồng đó theo mô hình blocking HTTP. Điều này giúp tái sử dụng một định nghĩa luồng với các executor khác nhau, đồng thời hỗ trợ ghép các bước như lấy dữ liệu, `map` và login.
+`AuthenticationSteps` expresses **the operation flow**, while `AuthenticationStepsExecutor` **executes** that flow using blocking HTTP. This enables reusing a single flow definition across different executors while composing steps such as data fetching, `map`, and login.
 
-| Thành phần | Vai trò | Có thực hiện HTTP khi khởi tạo? |
+| Component | Role | Performs HTTP on Construction? |
 | --- | --- | --- |
-| `AuthenticationSteps` | Định nghĩa các bước xác thực theo kiểu functional pipeline. | **Không**; chỉ mô tả luồng. |
-| `AuthenticationSteps.Node<T>` | Bước trung gian mang dữ liệu kiểu `T`, cho phép `map`, `request`, `zipWith`. | Chưa; chỉ được diễn giải khi executor chạy. |
-| `AuthenticationStepsExecutor` | Interpreter chạy luồng **đồng bộ**, implements `ClientAuthentication`. | Chạy khi gọi `login()` hoặc khi session manager cần login. |
-| `AuthenticationStepsOperator` | Executor tương ứng cho **reactive** flow. | Kích hoạt khi luồng reactive được subscribe. |
-| `SessionManager` | Cấp token cho các lời gọi `VaultTemplate`, quản lý phiên theo implementation. | Có thể yêu cầu login/renew khi cần. |
-| `VaultTemplate` | Gọi API KV, Transit, PKI và các secret engine bằng token hợp lệ. | Dùng cơ chế session đã cấu hình. |
+| `AuthenticationSteps` | Defines authentication steps as a functional pipeline. | **No**; only describes the flow. |
+| `AuthenticationSteps.Node<T>` | Intermediate step carrying data of type `T`, enabling `map`, `request`, `zipWith`. | Not yet; interpreted only when an executor runs. |
+| `AuthenticationStepsExecutor` | Interpreter running the flow **synchronously**, implements `ClientAuthentication`. | Runs when `login()` is called or when the session manager needs a login. |
+| `AuthenticationStepsOperator` | Equivalent executor for **reactive** flows. | Triggered when the reactive flow is subscribed to. |
+| `SessionManager` | Supplies tokens for `VaultTemplate` calls and manages sessions per implementation. | May request login/renew as needed. |
+| `VaultTemplate` | Calls KV, Transit, PKI, and other secret engine APIs using a valid token. | Uses the configured session mechanism. |
 
-**Điểm dễ nhầm:** một dòng mã `AuthenticationSteps.fromSupplier(...)` **chưa gọi** supplier hoặc gửi request. Khi `AuthenticationStepsExecutor.login()` chạy, executor mới đánh giá supplier, biến đổi trạng thái và thực hiện bước login cuối cùng. Vì vậy nếu có lỗi đọc credential, lỗi có thể xuất hiện **lúc login**, không phải lúc tạo object steps.
+**Common misconception:** a line like `AuthenticationSteps.fromSupplier(...)` **does not yet invoke** the supplier or send a request. Only when `AuthenticationStepsExecutor.login()` runs does the executor evaluate the supplier, transform state, and execute the final login step. Therefore, if reading credentials fails, the error surfaces **at login time**, not when creating the steps object.
 
-### 1.1. Sơ đồ hoạt động
+### 1.1. Activity Diagram
 
 ```mermaid
 flowchart TD
-    A[Application cần Vault token] --> B[ClientAuthentication.login]
+    A[Application needs Vault token] --> B[ClientAuthentication.login]
     B --> C[AuthenticationStepsExecutor]
-    C --> D[Đánh giá source: Supplier / Value / HTTP]
-    D --> E[Biến đổi dữ liệu: map / zipWith]
+    C --> D[Evaluate source: Supplier / Value / HTTP]
+    D --> E[Transform data: map / zipWith]
     E --> F[POST Vault auth mount]
-    F --> G{Login thành công?}
-    G -->|Có| H[Trích VaultToken hoặc LoginToken]
-    G -->|Không| I[VaultLoginException / VaultException]
-    H --> J[SessionManager giữ và theo dõi token]
-    J --> K[VaultTemplate gọi KV / Transit / PKI]
+    F --> G{Login succeeded?}
+    G -->|Yes| H[Extract VaultToken or LoginToken]
+    G -->|No| I[VaultLoginException / VaultException]
+    H --> J[SessionManager holds and tracks token]
+    J --> K[VaultTemplate calls KV / Transit / PKI]
 ```
 
-Luồng này chỉ tạo **Vault client token**. Nó không tự cấp thêm ACL policy. Nếu token không có quyền `read` trên `secret/data/payments/config`, lời gọi đọc KV vẫn bị `403` dù executor đã login thành công.
+This flow only creates a **Vault client token**. It does not grant additional ACL policies on its own. If the token lacks `read` permission on `secret/data/payments/config`, reading KV will still return `403` even though the executor logged in successfully.
 
-## 2. Các API cốt lõi cần nhớ
+## 2. Core APIs to Remember
 
-### 2.1. Các nguồn tạo bước đầu tiên
+### 2.1. Initial Step Sources
 
-`AuthenticationSteps` có nhiều cách tạo nguồn đầu vào:
+`AuthenticationSteps` offers several ways to create an initial input source:
 
-| API | Dữ liệu đầu vào | Khi nên dùng |
+| API | Input Data | When to Use |
 | --- | --- | --- |
-| `AuthenticationSteps.just(VaultToken.of(...))` | Token đã có. | Luồng một bước dùng token được cung cấp trước; không gọi login endpoint. |
-| `AuthenticationSteps.fromValue(value)` | Giá trị có sẵn. | Giá trị không cần tải lại khi thực thi, ví dụ tham số đã chuẩn bị. |
-| `AuthenticationSteps.fromSupplier(supplier)` | `Supplier<T>` tính giá trị khi luồng được thực thi. | Lấy role ID/secret ID mới từ nguồn bảo mật hoặc ghép payload cho mỗi lần login. |
-| `AuthenticationSteps.fromHttpRequest(request)` | Kết quả của một request HTTP ngoài. | Lấy metadata, identity document hoặc credential từ một HTTP source tin cậy. |
-| `AuthenticationSteps.fromVaultRequest(request)` | Kết quả của một request tới Vault. | Tra cứu dữ liệu phục vụ đăng nhập hoặc unwrap với token khởi tạo phù hợp. |
+| `AuthenticationSteps.just(VaultToken.of(...))` | An existing token. | Single-step flow using a pre-supplied token; does not call a login endpoint. |
+| `AuthenticationSteps.fromValue(value)` | An existing value. | A value that does not need reloading at runtime, e.g., pre-prepared parameters. |
+| `AuthenticationSteps.fromSupplier(supplier)` | `Supplier<T>` evaluated when the flow executes. | Fetch fresh role ID/secret ID from a secure source or build payloads for each login. |
+| `AuthenticationSteps.fromHttpRequest(request)` | Result of an external HTTP request. | Fetch metadata, identity documents, or credentials from a trusted HTTP source. |
+| `AuthenticationSteps.fromVaultRequest(request)` | Result of a request to Vault. | Look up login-supporting data or unwrap using an appropriate initial token. |
 
-Không gọi `just(VaultToken.of(...))` với token lâu dài rồi kỳ vọng executor tự tạo token mới khi token này hết hạn. Luồng `just` chỉ cung cấp token hiện có; khả năng tái xác thực phụ thuộc cơ chế cấp lại credential bên ngoài.
+Do not call `just(VaultToken.of(...))` with a long-lived token and expect the executor to mint a new token when it expires. The `just` flow only supplies the existing token; re-authentication capability depends on external credential provisioning.
 
-### 2.2. Biến đổi và kết thúc luồng
+### 2.2. Transforming and Terminating the Flow
 
-Một pipeline có thể dùng:
+A pipeline can use:
 
-- `map(Function<T,R>)`: chuyển dữ liệu hiện tại sang kiểu khác, ví dụ chuyển identity claim thành login payload.
-- `zipWith(otherSteps)`: kết hợp hai nguồn độc lập, ví dụ role ID và secret ID.
-- `request(HttpRequest<R>)`: lấy thông tin bổ sung qua HTTP trong quá trình xây dựng trạng thái.
-- `onNext(Consumer<T>)`: chạy tác vụ phụ khi đi qua state. Tránh log dữ liệu nhạy cảm từ state.
-- `login("auth/{mount}/login", mount)`: **bước cuối**, POST state hiện tại tới API login Vault.
-- `loginAt(mount)`: shortcut tạo đường dẫn `auth/<mount>/login`; có từ **Spring Vault 4.1**.
-- `login(Function<T, VaultToken>)`: bước cuối chuyển trạng thái thành token qua hàm tùy chỉnh khi có nhu cầu đặc biệt.
+- `map(Function<T,R>)`: converts current data to another type, e.g., converting identity claims into a login payload.
+- `zipWith(otherSteps)`: combines two independent sources, e.g., role ID and secret ID.
+- `request(HttpRequest<R>)`: fetches additional information over HTTP while building state.
+- `onNext(Consumer<T>)`: runs a side action as state passes through. Avoid logging sensitive data from state.
+- `login("auth/{mount}/login", mount)`: **terminal step**, POSTs current state to the Vault login API.
+- `loginAt(mount)`: shortcut building the `auth/<mount>/login` path; available since **Spring Vault 4.1**.
+- `login(Function<T, VaultToken>)`: terminal step converting state to a token via a custom function for special cases.
 
-`login(...)` hoặc `loginAt(...)` khép lại phần định nghĩa pipeline và trả về `AuthenticationSteps`. Khi luồng đã đi qua terminal operation, không tiếp tục nối thêm `map` lên đối tượng `AuthenticationSteps` nữa.
+`login(...)` or `loginAt(...)` closes the pipeline definition and returns `AuthenticationSteps`. Once the flow passes a terminal operation, you cannot chain further `map` calls onto the `AuthenticationSteps` object.
 
-### 2.3. Kết quả của executor
+### 2.3. Executor Output
 
-Theo Javadoc hiện hành:
+Per the current Javadoc:
 
 ```java
 public class AuthenticationStepsExecutor implements ClientAuthentication {
     @Override
     public VaultToken login() throws VaultException {
-        // Executor diễn giải các bước, gọi endpoint và lấy token.
+        // The executor interprets steps, calls endpoints, and obtains the token.
     }
 }
 ```
 
-Đoạn trên chỉ minh họa **chữ ký phương thức**, không phải mã nguồn cài đặt. Trên thực tế:
+The snippet above only illustrates the **method signature**, not the actual implementation source code. In practice:
 
-- `VaultToken` là kiểu trả về chung của `ClientAuthentication.login()`.
-- Khi Vault thực sự cấp token qua login, Spring Vault có thể biểu diễn token bằng `LoginToken` (subtype mang thông tin TTL/renewability).
-- Khi dùng `AuthenticationSteps.just(VaultToken.of(...))`, kết quả là token đã cung cấp; không nhất thiết có dữ liệu thời hạn.
-- Nếu Vault từ chối đăng nhập hoặc phản hồi không hợp lệ, executor có thể ném `VaultLoginException` hoặc `VaultException`. Mã gọi cần phân loại lỗi theo nguyên nhân, tránh log bearer token.
+- `VaultToken` is the general return type of `ClientAuthentication.login()`.
+- When Vault actually issues a token via login, Spring Vault may represent the token as a `LoginToken` (a subtype carrying TTL/renewability information).
+- When using `AuthenticationSteps.just(VaultToken.of(...))`, the result is the provided token; it does not necessarily carry lifetime metadata.
+- If Vault rejects the login or returns an invalid response, the executor may throw `VaultLoginException` or `VaultException`. Calling code should classify errors by root cause and avoid logging bearer tokens.
 
-## 3. Ví dụ đầy đủ: đăng nhập AppRole đồng bộ
+## 3. Complete Example: Synchronous AppRole Login
 
-Ví dụ giả sử hệ thống Vault đã bật auth method AppRole tại mount `approle/`, có role ứng dụng với policy tối thiểu cho KV v2. AppRole login nhận hai giá trị:
+The example assumes Vault has the AppRole auth method enabled at mount `approle/`, with an application role carrying minimal policies for KV v2. AppRole login accepts two values:
 
 ```json
 {
@@ -108,7 +108,7 @@ Ví dụ giả sử hệ thống Vault đã bật auth method AppRole tại moun
 }
 ```
 
-Endpoint là:
+The endpoint is:
 
 ```http
 POST /v1/auth/approle/login
@@ -120,11 +120,11 @@ Content-Type: application/json
 }
 ```
 
-**Không dùng root token** để đăng nhập AppRole. `role_id` định danh role, `secret_id` là credential cần bảo vệ như mật khẩu; lưu và phân phối bằng cơ chế secrets an toàn trong môi trường chạy, không hardcode hoặc commit vào Git.
+**Never use a root token** for AppRole login. `role_id` identifies the role, while `secret_id` is a credential to protect like a password; store and distribute it via secure runtime secrets mechanisms, never hardcoded or committed to Git.
 
-### 3.1. Tạo AuthenticationSteps bằng Supplier
+### 3.1. Creating AuthenticationSteps with a Supplier
 
-Mẫu dưới đây sử dụng API **Spring Vault 4.1+**. `VaultClient` dành cho yêu cầu đến Vault; `RestClient` có thể hỗ trợ các bước HTTP ngoài Vault trong luồng. Phần cấu hình endpoint, TLS, timeout và trust store cần chỉnh theo môi trường triển khai.
+The sample below uses the **Spring Vault 4.1+** API. `VaultClient` handles requests to Vault; `RestClient` can support external HTTP steps outside Vault in the flow. Endpoint, TLS, timeout, and trust store configuration must be tailored to your deployment environment.
 
 ```java
 import java.util.Map;
@@ -153,11 +153,11 @@ public final class AppRoleStepsFactory {
                         "secret_id", required(secretIdSource.get(), "secret_id")))
                 .login("auth/{mount}/login", "approle");
 
-        // Dành cho HTTP đến Vault, với endpoint HTTPS hợp lệ.
+        // For HTTP calls to Vault, with a valid HTTPS endpoint.
         VaultClient vaultClient = VaultClient.create(vaultUrl);
 
-        // Dành cho HTTP nguồn ngoài Vault; flow AppRole đơn giản
-        // này chưa cần HTTP ngoài nhưng constructor 4.1 nhận cả client.
+        // For external HTTP sources outside Vault; this simple AppRole flow
+        // does not need external HTTP, but the 4.1 constructor accepts both clients.
         RestClient externalRestClient = RestClient.create();
 
         return new AuthenticationStepsExecutor(
@@ -166,13 +166,13 @@ public final class AppRoleStepsFactory {
 
     private static String required(String value, String name) {
         if (value == null || value.isBlank()) {
-            // Chỉ nêu tên field; không ghi giá trị credential.
-            throw new IllegalStateException("Thiếu thông tin " + name);
+            // Only name the field; never log credential values.
+            throw new IllegalStateException("Missing field: " + name);
         }
         return value;
     }
 
-    // Minh họa một lần login thủ công trong thử nghiệm.
+    // Illustrates a manual login call in testing.
     public static void example(String vaultUrl) {
         ClientAuthentication authentication = create(
                 vaultUrl,
@@ -181,50 +181,50 @@ public final class AppRoleStepsFactory {
 
         VaultToken vaultToken = authentication.login();
 
-        // Có token để gọi Vault nhưng tuyệt đối không in vaultToken.
+        // We have a token to call Vault, but must never print vaultToken.
         if (vaultToken == null) {
-            throw new IllegalStateException("Không nhận được Vault token");
+            throw new IllegalStateException("Did not receive a Vault token");
         }
     }
 }
 ```
 
-Điểm quan trọng của đoạn mã:
+Key points from the code:
 
-1. `fromSupplier(...)` chỉ **đăng ký** cách chuẩn bị payload. Mỗi khi executor thực thi login, supplier mới gọi hai nguồn credential.
-2. `Map.of(...)` dùng đúng key `role_id` và `secret_id` theo Vault API; cả hai giá trị phải khác `null`.
-3. `login("auth/{mount}/login", "approle")` tạo request POST tương ứng với auth mount `approle`. Nếu mount được đổi tên, phải dùng đúng tên mount.
-4. `VaultClient.create(vaultUrl)` cấu hình endpoint Vault cho API mới. Trong production, phải bổ sung cấu hình TLS, namespace, proxy, timeout và trust store phù hợp; không dùng HTTP không mã hóa.
-5. `AuthenticationStepsExecutor` trả về dưới kiểu `ClientAuthentication` vì chính lớp này triển khai giao diện ấy.
-6. `authentication.login()` chạy đồng bộ; thread gọi phải đợi đến khi đăng nhập hoàn tất hoặc có lỗi. Với các API Java nghiệp vụ, nên để `SessionManager` gọi login thay vì gọi thủ công ở mọi request.
+1. `fromSupplier(...)` only **registers** how to prepare the payload. Every time the executor performs a login, the supplier invokes the two credential sources anew.
+2. `Map.of(...)` uses the exact keys `role_id` and `secret_id` per the Vault API; both values must be non-`null`.
+3. `login("auth/{mount}/login", "approle")` creates the POST request for the `approle` auth mount. If the mount is renamed, you must use the exact mount name.
+4. `VaultClient.create(vaultUrl)` configures the Vault endpoint for the new API. In production, you must add appropriate TLS, namespace, proxy, timeout, and trust store settings; never use unencrypted HTTP.
+5. `AuthenticationStepsExecutor` is returned as `ClientAuthentication` because the class implements that interface.
+6. `authentication.login()` runs synchronously; the calling thread waits until login completes or fails. For business Java APIs, let `SessionManager` invoke login rather than calling it manually on every request.
 
-Cách sử dụng biến môi trường ở trên chỉ phục vụ minh họa luồng. Với workload production, nên dùng secret manager, workload identity, response wrapping hoặc cơ chế bảo mật phù hợp; biến môi trường vẫn có nguy cơ lộ nếu cấu hình và quyền truy cập host không chặt chẽ.
+Using environment variables above is only for illustrating the flow. For production workloads, prefer a secret manager, workload identity, response wrapping, or an appropriate secure mechanism; environment variables still carry exposure risks if host configuration and access permissions are not tightly locked down.
 
-### 3.2. Diễn giải thứ tự chạy của ví dụ
+### 3.2. Tracing Execution Order in the Example
 
 ```text
-Tại thời điểm create(...):
-    - Khai báo Supplier -> Map -> login("auth/{mount}/login", "approle")
-    - Tạo VaultClient và RestClient
-    - Tạo AuthenticationStepsExecutor
-    - Chưa gửi request và chưa sinh token
+At create(...) time:
+    - Declares Supplier -> Map -> login("auth/{mount}/login", "approle")
+    - Creates VaultClient and RestClient
+    - Creates AuthenticationStepsExecutor
+    - No requests sent and no token generated yet
 
-Tại thời điểm executor.login():
-    1. Gọi roleIdSource.get()
-    2. Gọi secretIdSource.get()
-    3. Kiểm tra input, tạo Map role_id/secret_id
-    4. POST tới auth/approle/login
-    5. Xử lý Vault response và lấy VaultToken / LoginToken
-    6. Trả token hoặc ném exception
+At executor.login() time:
+    1. Calls roleIdSource.get()
+    2. Calls secretIdSource.get()
+    3. Validates inputs, builds role_id/secret_id Map
+    4. POSTs to auth/approle/login
+    5. Processes Vault response and extracts VaultToken / LoginToken
+    6. Returns the token or throws an exception
 ```
 
-Vì supplier chạy lúc login, nếu `roleIdSource` đọc một nguồn động thì nó có thể lấy giá trị mới sau khi credential được xoay vòng. Nếu sử dụng `fromValue(...)` với một giá trị tĩnh, pipeline sẽ tái sử dụng giá trị đã được cung cấp ở lúc xây dựng.
+Because the supplier runs at login time, if `roleIdSource` reads a dynamic source, it can retrieve updated values after credentials are rotated. If you use `fromValue(...)` with a static value, the pipeline reuses the value provided at construction time.
 
-**Lưu ý:** xây dựng lại object `AuthenticationSteps` cho mỗi request Vault là không cần thiết. Cơ chế xác thực được chạy theo vòng đời phiên, còn các lệnh đọc KV/Transit/PKI thường dùng lại token hiện hành thông qua session manager.
+**Note:** Rebuilding the `AuthenticationSteps` object for every Vault request is unnecessary. Authentication runs on the session lifecycle, while KV/Transit/PKI reads normally reuse the current token via the session manager.
 
-### 3.3. Dùng shortcut loginAt trên Spring Vault 4.1+
+### 3.3. Using the loginAt Shortcut in Spring Vault 4.1+
 
-Nếu dùng phiên bản từ **4.1** và endpoint login có dạng chuẩn `auth/<mount>/login`, có thể thay dòng terminal bằng:
+If you are on version **4.1+** and the login endpoint follows the standard `auth/<mount>/login` shape, you can replace the terminal line with:
 
 ```java
 AuthenticationSteps steps = AuthenticationSteps
@@ -234,13 +234,13 @@ AuthenticationSteps steps = AuthenticationSteps
         .loginAt("approle");
 ```
 
-`loginAt("approle")` và `login("auth/{mount}/login", "approle")` cùng hướng tới đường dẫn login AppRole chuẩn. Nếu auth method dùng endpoint không theo khuôn này, hãy dùng `login(uriTemplate, vars...)` thích hợp. Không nối tùy tiện `/v1` vào tên mount vì client phụ trách API prefix khi gọi Vault.
+`loginAt("approle")` and `login("auth/{mount}/login", "approle")` both target the standard AppRole login path. If an auth method uses a non-standard endpoint, use the appropriate `login(uriTemplate, vars...)`. Do not arbitrarily prepend `/v1` to the mount name because the client handles the API prefix when calling Vault.
 
-## 4. Tận dụng factory của phương thức xác thực có sẵn
+## 4. Leveraging Built-in Auth Method Factories
 
-Spring Vault đã có `AppRoleAuthentication.createAuthenticationSteps(options)`. Khi không cần tự tạo payload, sử dụng factory giúp tái sử dụng logic AppRole của framework, đặc biệt trong các tình huống lấy hoặc unwrap `RoleId`/`SecretId`.
+Spring Vault already provides `AppRoleAuthentication.createAuthenticationSteps(options)`. When you do not need to build the payload manually, using the factory reuses the framework's AppRole logic, especially for pulling or unwrapping `RoleId`/`SecretId`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.vault.authentication.AppRoleAuthentication;
@@ -253,7 +253,7 @@ import org.springframework.vault.authentication.ClientAuthentication;
 import org.springframework.vault.client.VaultClient;
 import org.springframework.web.client.RestClient;
 
-// roleId/secretId đến từ nguồn bí mật đã được cấu hình an toàn.
+// roleId/secretId come from a securely configured secret source.
 AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .roleId(RoleId.provided(roleId))
         .secretId(SecretId.provided(secretId))
@@ -268,89 +268,89 @@ RestClient externalClient = RestClient.create();
 ClientAuthentication authentication =
         new AuthenticationStepsExecutor(steps, vaultClient, externalClient);
 
-// Trong môi trường lab, một lần login thủ công:
+// In a lab environment, a manual login call:
 authentication.login();
 ```
 
-Factory của AppRole có thể xử lý nhiều kiểu cung cấp credential hơn hai chuỗi đã chuẩn bị sẵn, như `SecretId.wrapped(...)` hoặc `SecretId.pull(...)` khi cấu hình đầy đủ. Trong các tình huống đó, executor có thể phải chạy thêm các request để unwrap/pull credential rồi mới gọi login.
+The AppRole factory can handle more credential provisioning modes than two pre-supplied strings, such as `SecretId.wrapped(...)` or `SecretId.pull(...)` when fully configured. In those scenarios, the executor may run extra requests to unwrap/pull credentials before calling login.
 
-| Cách tạo steps | Ưu điểm | Điểm cần lưu ý |
+| How Steps Are Built | Advantages | Caveats |
 | --- | --- | --- |
-| `fromSupplier(...).login(...)` tự xây | Dễ nhìn từng bước; phù hợp luồng tùy biến hoặc học tập. | Tự chịu trách nhiệm đặt đúng endpoint/payload và bảo vệ credential. |
-| `AppRoleAuthentication.createAuthenticationSteps(options)` | Dùng lại logic AppRole của Spring Vault, gồm các mode cung cấp RoleId/SecretId. | Phải hiểu các tùy chọn của AppRole, token ban đầu nếu dùng pull/wrapped. |
-| Dùng trực tiếp `new AppRoleAuthentication(options, vaultClient)` | Gọn nếu chỉ cần AppRole synchronous, không phải tự cấu hình executor. | Ít linh hoạt hơn khi muốn tái sử dụng một pipeline với reactive executor. |
+| Custom `fromSupplier(...).login(...)` | Easy to inspect every step; fits custom flows or learning. | You are responsible for exact endpoint/payload formatting and protecting credentials. |
+| `AppRoleAuthentication.createAuthenticationSteps(options)` | Reuses Spring Vault's AppRole logic, including RoleId/SecretId provisioning modes. | Must understand AppRole options and initial token requirements for pull/wrapped modes. |
+| Using `new AppRoleAuthentication(options, vaultClient)` directly | Concise if you only need synchronous AppRole without wiring the executor manually. | Less flexible when reusing a single pipeline with a reactive executor. |
 
-Không nên tạo thêm logic unwrap hoặc pull thủ công chỉ để có “nhiều bước” khi factory đã hỗ trợ chức năng ấy.
+Do not implement manual unwrap or pull logic just to have "more steps" when the factory already supports that capability.
 
-## 5. Constructor thay đổi theo phiên bản Spring Vault
+## 5. Constructors Change Across Spring Vault Versions
 
-API của `AuthenticationStepsExecutor` thay đổi theo thời gian. Khi nâng cấp, cần đối chiếu Javadoc đúng version đang dùng trong dự án:
+The `AuthenticationStepsExecutor` API has evolved over time. When upgrading, check the Javadoc for the exact version used in your project:
 
-| Spring Vault | Constructor minh họa | Ghi chú |
+| Spring Vault | Illustrative Constructor | Notes |
 | --- | --- | --- |
-| **2.x–3.x** | `AuthenticationStepsExecutor(steps, RestOperations)` | API đồng bộ dựa trên Spring `RestOperations`, thường là `RestTemplate`. |
-| **4.0** | `AuthenticationStepsExecutor(steps, RestClient)` | Hỗ trợ Spring Framework `RestClient`. |
-| **4.1+** | `AuthenticationStepsExecutor(steps, VaultClient, RestClient)` | API tường minh cho Vault và HTTP ngoài Vault. Constructor `RestOperations` được đánh dấu deprecated từ 4.1. |
+| **2.x–3.x** | `AuthenticationStepsExecutor(steps, RestOperations)` | Synchronous API based on Spring `RestOperations`, usually `RestTemplate`. |
+| **4.0** | `AuthenticationStepsExecutor(steps, RestClient)` | Supports Spring Framework `RestClient`. |
+| **4.1+** | `AuthenticationStepsExecutor(steps, VaultClient, RestClient)` | Explicit API separating Vault and external HTTP. The `RestOperations` constructor is deprecated as of 4.1. |
 
-Ví dụ nếu dự án sử dụng **Spring Vault 3.x** và đã có `RestOperations` được cấu hình để gọi Vault (bao gồm base URL, HTTPS và client cần thiết), cách tạo executor là:
+For example, if a project uses **Spring Vault 3.x** and already has a `RestOperations` configured to call Vault (including base URL, HTTPS, and required client settings), the executor is constructed as:
 
 ```java
-// Chỉ dành cho Spring Vault 3.x hoặc nhánh hỗ trợ API cũ.
-// restOperations phải được cấu hình đúng endpoint và message converters.
+// Only for Spring Vault 3.x or branches supporting the older API.
+// restOperations must be configured with the right endpoint and message converters.
 AuthenticationSteps steps = AppRoleAuthentication.createAuthenticationSteps(options);
 ClientAuthentication authentication =
         new AuthenticationStepsExecutor(steps, restOperations);
 ```
 
-Với 4.1+, dùng `VaultClient` cho yêu cầu Vault; `RestClient` cho HTTP ngoài Vault. Không trộn một constructor trong ví dụ của phiên bản khác rồi kết luận code sai khi IDE báo thiếu signature.
+With 4.1+, use `VaultClient` for Vault requests and `RestClient` for external HTTP outside Vault. Do not mix a constructor from another version's example and conclude the code is broken when your IDE reports a missing signature.
 
-Với những luồng chỉ gọi Vault, truyền `RestClient.create()` làm client nguồn ngoài là đủ để trình bày khái niệm. Nếu có bước `fromHttpRequest(...)` truy cập identity endpoint, phải cấu hình `RestClient` riêng cho endpoint đó, gồm TLS, timeout, redirect policy và thông tin xác thực phù hợp. Không tự động gửi **Vault token** đến mọi HTTP endpoint ngoài Vault.
+For flows that only call Vault, passing `RestClient.create()` as the external client suffices to demonstrate the concept. If there is a `fromHttpRequest(...)` step accessing an identity endpoint, configure a dedicated `RestClient` for that endpoint, including TLS, timeouts, redirect policies, and appropriate credentials. Never automatically send the **Vault token** to external HTTP endpoints outside Vault.
 
-## 6. Cơ chế đồng bộ và sự khác biệt với reactive
+## 6. Synchronous Mechanism and Differences from Reactive
 
-`AuthenticationStepsExecutor.login()` là **lệnh đồng bộ**:
+`AuthenticationStepsExecutor.login()` is a **synchronous call**:
 
-- Luồng gọi phương thức phải chờ việc đọc credential, các HTTP request và Vault login kết thúc.
-- Khi có lỗi mạng, lỗi Vault hoặc lỗi lập trình ở supplier/map, exception được ném trên luồng gọi.
-- Phù hợp ứng dụng dùng `VaultTemplate` đồng bộ, quy trình startup, batch job hoặc worker thread dành cho I/O blocking.
-- Nếu dùng trong vòng event loop của Reactor/WebFlux, thao tác blocking có thể làm giảm khả năng phục vụ yêu cầu. Không gọi trực tiếp `login()` trên event loop.
+- The calling thread must wait for credential reading, HTTP requests, and Vault login to finish.
+- On network errors, Vault errors, or programming errors in supplier/`map`, an exception is thrown on the calling thread.
+- Suitable for applications using synchronous `VaultTemplate`, startup routines, batch jobs, or worker threads dedicated to blocking I/O.
+- If invoked on the Reactor/WebFlux event loop, blocking operations can degrade request throughput. Never call `login()` directly on the event loop.
 
-Spring Vault cung cấp executor reactive `AuthenticationStepsOperator` dùng cùng mô hình `AuthenticationSteps`, nhưng trả token theo cơ chế reactive. Khi thực thi reactive, phải sử dụng client tương ứng và cấu hình đúng, thay vì ép một executor blocking hoạt động như non-blocking chỉ bằng cách gói kết quả trong `Mono.just(...)`.
+Spring Vault provides the reactive executor `AuthenticationStepsOperator` using the same `AuthenticationSteps` model, but returning tokens reactively. When running reactively, use the corresponding clients and proper configuration rather than forcing a blocking executor to appear non-blocking by wrapping the result in `Mono.just(...)`.
 
 ```mermaid
 flowchart LR
     A[AuthenticationSteps] --> B[AuthenticationStepsExecutor]
     A --> C[AuthenticationStepsOperator]
     B --> D[ClientAuthentication.login]
-    D --> E[VaultToken đồng bộ]
+    D --> E[Synchronous VaultToken]
     C --> F[Reactive token flow]
     E --> G[VaultTemplate / SessionManager]
     F --> H[Reactive Vault APIs]
 ```
 
-**Không suy luận rằng mọi phương thức xác thực đều có đầy đủ AuthenticationSteps reactive.** Một số cơ chế dùng SDK riêng của cloud và có thể chỉ hỗ trợ xác thực đồng bộ trong các phiên bản Spring Vault nhất định. Cần kiểm tra tính năng theo auth method thực tế.
+**Do not infer that every authentication method has full reactive AuthenticationSteps support.** Some mechanisms rely on cloud-specific SDKs and may only support synchronous authentication in certain Spring Vault versions. Always verify support for your specific auth method.
 
-## 7. Tích hợp với SessionManager và VaultTemplate
+## 7. Integrating with SessionManager and VaultTemplate
 
-Sau khi executor trả `VaultToken`, ứng dụng cần cơ chế gắn token với các lời gọi Vault. Spring Vault dùng `SessionManager` nhằm cung cấp token đang hợp lệ cho `VaultTemplate`.
+Once the executor returns a `VaultToken`, the application needs a mechanism to attach the token to Vault calls. Spring Vault uses `SessionManager` to supply a currently valid token to `VaultTemplate`.
 
-Luồng chuẩn nên là:
+The standard flow should be:
 
 ```text
 ClientAuthentication (AuthenticationStepsExecutor)
     |
     v
-SessionManager quản lý Vault token
+SessionManager manages Vault token
     |
     v
-VaultTemplate đọc/ghi KV, Transit, PKI...
+VaultTemplate reads/writes KV, Transit, PKI...
 ```
 
-Ví dụ phương thức tạo `ClientAuthentication` cho cấu hình Spring Vault:
+Example method providing `ClientAuthentication` in a Spring Vault configuration:
 
 ```java
-// Trong cấu hình Spring Vault đã có vaultUrl, nguồn RoleId và SecretId.
-// Ví dụ Spring Vault 4.1+.
+// In Spring Vault configuration with vaultUrl, RoleId source, and SecretId source available.
+// Spring Vault 4.1+ example.
 @Override
 public ClientAuthentication clientAuthentication() {
     return AppRoleStepsFactory.create(
@@ -358,154 +358,154 @@ public ClientAuthentication clientAuthentication() {
 }
 ```
 
-Đoạn này giả định cấu hình kế thừa/triển khai cơ chế configuration thích hợp và các field `vaultUrl`, `roleIdSource`, `secretIdSource` được khai báo. Phần tạo `VaultTemplate`/`SessionManager` sử dụng framework configuration tương ứng; đây là đoạn **tích hợp**, không phải một class Java độc lập đầy đủ.
+This snippet assumes your configuration extends/implements the appropriate configuration mechanism and declares `vaultUrl`, `roleIdSource`, and `secretIdSource`. Creating `VaultTemplate`/`SessionManager` uses the framework's configuration support; this is an **integration** snippet, not a complete standalone Java class.
 
-Khi sử dụng `LifecycleAwareSessionManager`:
+When using `LifecycleAwareSessionManager`:
 
-1. Lúc chưa có token, session manager gọi `ClientAuthentication.login()`; executor chạy pipeline.
-2. Vault trả token kèm TTL và thuộc tính renewability (thường ở `LoginToken` khi đăng nhập qua auth method).
-3. Session manager theo dõi TTL, có thể xin gia hạn token khi được phép.
-4. Khi token chạm giới hạn gia hạn hoặc không còn dùng được, session manager có thể đăng nhập lại để lấy token mới nếu auth method vẫn cung cấp được credential hợp lệ.
-5. `VaultTemplate` dùng token mà session manager cung cấp cho các request tương ứng.
+1. When no token is held yet, the session manager calls `ClientAuthentication.login()`; the executor runs the pipeline.
+2. Vault returns a token with TTL and renewability attributes (typically as a `LoginToken` when logging in via an auth method).
+3. The session manager monitors TTL and can request token renewal when permitted.
+4. When the token reaches its renewal limit or is no longer usable, the session manager can re-log in to obtain a new token if the auth method can still supply valid credentials.
+5. `VaultTemplate` uses the token supplied by the session manager for corresponding requests.
 
-Điều này giải thích vì sao **Supplier có thể được gọi lại** khi session manager phải đăng nhập mới. Tuy nhiên, renew token đang có **không đồng nghĩa** chạy lại pipeline login; session manager có thể gọi API renewal mà không yêu cầu AppRole login lại.
+This explains why **the Supplier may be invoked again** when the session manager has to perform a fresh login. However, renewing an active token **does not mean** re-running the login pipeline; the session manager can call the renewal API without requiring another AppRole login.
 
-### 7.1. LoginToken so với VaultToken
+### 7.1. LoginToken vs. VaultToken
 
-| Loại | Thông tin và hành vi | Tác động thực tế |
+| Type | Information and Behavior | Practical Impact |
 | --- | --- | --- |
-| `VaultToken` | Bao bọc giá trị token; chưa nhất thiết chứa TTL/renewable. | Ví dụ từ `AuthenticationSteps.just(...)` hoặc token được cung cấp sẵn. |
-| `LoginToken` | Token phát hành qua login và có thông tin TTL/renewability. | Session manager có dữ liệu để lên lịch gia hạn hoặc đăng nhập lại. |
+| `VaultToken` | Wraps the token string; does not necessarily contain TTL/renewable metadata. | E.g., from `AuthenticationSteps.just(...)` or a pre-supplied token. |
+| `LoginToken` | Token issued via login carrying TTL/renewability metadata. | Gives the session manager data to schedule renewal or re-login. |
 
-Nếu dùng một token được cấu hình sẵn, `LifecycleAwareSessionManager` có thể tra cứu thông tin TTL qua `lookup-self` tùy thiết lập và quyền token. **Token tĩnh** không tự trở thành credential có thể đăng nhập lại, nên khi token hết hạn vẫn cần quy trình xoay vòng hoặc phương thức workload authentication phù hợp.
+If using a pre-configured token, `LifecycleAwareSessionManager` may look up TTL metadata via `lookup-self` depending on configuration and token permissions. A **static token** does not turn into re-login credentials on its own, so when it expires you still need a rotation workflow or an appropriate workload authentication method.
 
-Đừng lưu thủ công token vừa login vào biến static để chia sẻ giữa nhiều ứng dụng. Token là credential nhạy cảm, và việc quản lý vòng đời nằm ở lớp session.
+Do not manually cache a newly logged-in token in a static variable to share across applications. Tokens are sensitive credentials, and lifecycle management belongs in the session layer.
 
-## 8. Bảo mật khi thiết kế các bước xác thực
+## 8. Security When Designing Authentication Steps
 
-Một pipeline có thể đi qua nhiều giá trị trung gian: cloud JWT, role ID, secret ID, token khởi tạo dùng để unwrap, thông tin từ metadata endpoint. Cần bảo vệ chúng ở từng bước.
+A pipeline may pass through multiple intermediate values: cloud JWTs, role IDs, secret IDs, initial tokens used for unwrapping, and metadata endpoint responses. Protect them at every step.
 
-| Rủi ro | Cách phòng tránh |
+| Risk | Prevention |
 | --- | --- |
-| Log toàn bộ `Map` login payload trong `map` hoặc `onNext`. | Không log state chứa `secret_id`, JWT, bearer token hoặc HTTP headers. |
-| Đọc role ID/secret ID từ file chứa secret được commit. | Dùng cơ chế phân phối bí mật phù hợp và quyền truy cập tối thiểu. |
-| Dùng URL HTTP thay HTTPS. | Kiểm tra TLS và CA/trust store; không vô hiệu xác minh chứng chỉ. |
-| Gửi Vault token sang HTTP endpoint ngoài khi dùng `fromHttpRequest`. | Dùng RestClient riêng, chỉ gắn thông tin xác thực cần thiết cho từng đích. |
-| Hardcode Vault login mount hoặc namespace sai. | Cấu hình endpoint/mount/namespace rõ ràng và kiểm tra trước deploy. |
-| Tạo lại token trên mọi lời gọi đọc secret. | Sử dụng `SessionManager` để quản lý phiên và tái đăng nhập khi cần. |
-| Dùng token root để kiểm thử. | Tạo auth role và Vault policy tối thiểu đại diện workload thật. |
-| Retry vô hạn khi bị từ chối 403. | Phân loại lỗi quyền/credential; chỉ retry có giới hạn khi lỗi tạm thời. |
+| Logging the full login payload `Map` in `map` or `onNext`. | Never log state containing `secret_id`, JWTs, bearer tokens, or HTTP headers. |
+| Reading role ID/secret ID from a committed secret file. | Use a proper secrets distribution mechanism with least-privilege access permissions. |
+| Using HTTP URLs instead of HTTPS. | Verify TLS and CA/trust store; never disable certificate verification. |
+| Sending the Vault token to an external HTTP endpoint via `fromHttpRequest`. | Use a separate `RestClient`, attaching only the credentials required for each target. |
+| Hardcoding Vault login mounts or wrong namespaces. | Configure endpoint/mount/namespace explicitly and validate before deploy. |
+| Minting a new token on every secret read. | Use `SessionManager` to manage the session and re-authenticate only when needed. |
+| Using a root token for testing. | Create an auth role and minimal Vault policy representing the real workload. |
+| Retrying infinitely on 403 denials. | Classify permission/credential errors; only do bounded retries for transient errors. |
 
-Nếu Auth method yêu cầu response wrapping, cần đảm bảo wrapping token chỉ được **unwrap một lần** và bảo vệ không khác gì credential. Với AppRole pull mode, token dùng để lấy SecretID cũng phải được cấp quyền hẹp và không được ghi log.
+If an auth method requires response wrapping, ensure the wrapping token is **unwrapped only once** and protected just like any credential. With AppRole pull mode, the token used to fetch the SecretID must also have tightly scoped permissions and never be logged.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `login()` trả 403 `permission denied` | Sai role ID/secret ID, role không hợp lệ, secret ID hết hạn, thiếu quyền trên bước pull/unwrap hoặc login path sai. | Phân biệt bước nào thất bại; kiểm tra auth mount và credential trong môi trường test. |
-| `404` tại `auth/approle/login` | Auth method chưa bật ở mount đó hoặc path sai. | Kiểm tra auth mount thực, không ghép lặp `/v1`. |
-| `login()` không chạy supplier như mong đợi | Chỉ mới tạo `AuthenticationSteps` hoặc gọi `fromValue` thay vì `fromSupplier`. | Xem lại thời điểm thực thi pipeline. |
-| `Map.of(...)` ném `NullPointerException` | Một nguồn credential trả null. | Kiểm tra đầu vào và fail fast, không ghi giá trị null/secret vào lỗi. |
-| `RestClient` không kết nối được Vault | Chưa cấu hình endpoint/base URL, DNS/TLS/proxy sai. | Dùng `VaultClient` phù hợp version và xác minh cấu hình mạng, CA. |
-| IDE báo constructor không tồn tại | Dùng ví dụ 4.1 trong dự án 3.x, hoặc ngược lại. | Đối chiếu dependency/version và Javadoc constructor tương ứng. |
-| Login thành công nhưng đọc KV bị 403 | Vault token thiếu `read` trên đường dẫn KV v2 thực. | Kiểm tra policy tại `secret/data/<path>` và capability của token. |
-| Token hết hạn, session không login lại | `ClientAuthentication` không cung cấp credential còn hợp lệ hoặc session manager cấu hình sai. | Kiểm tra workload identity/AppRole SecretID rotation và token lifecycle. |
-| 429/5xx/lỗi mạng | Vault quá tải hoặc phụ thuộc HTTP không sẵn sàng. | Timeout rõ ràng, retry giới hạn có backoff, giám sát. |
+| `login()` returns 403 `permission denied` | Wrong role ID/secret ID, invalid role, expired secret ID, missing pull/unwrap permissions, or wrong login path. | Isolate which step failed; check auth mount and credentials in the test environment. |
+| `404` at `auth/approle/login` | Auth method not enabled at that mount or wrong path. | Verify the actual auth mount; do not double-prepend `/v1`. |
+| `login()` does not run the supplier as expected | Only constructed `AuthenticationSteps`, or used `fromValue` instead of `fromSupplier`. | Review pipeline execution timing. |
+| `Map.of(...)` throws `NullPointerException` | A credential source returned null. | Validate inputs and fail fast; never put null/secret values into error messages. |
+| `RestClient` cannot connect to Vault | Missing endpoint/base URL, wrong DNS/TLS/proxy. | Use version-appropriate `VaultClient` and verify network and CA settings. |
+| IDE reports constructor does not exist | Using a 4.1 example in a 3.x project, or vice versa. | Cross-check dependency version and matching constructor Javadoc. |
+| Login succeeds, but KV read gets 403 | Vault token lacks `read` on the actual KV v2 path. | Inspect policy on `secret/data/<path>` and token capabilities. |
+| Token expires, session fails to re-login | `ClientAuthentication` no longer provides valid credentials or session manager is misconfigured. | Check workload identity/AppRole SecretID rotation and token lifecycle. |
+| 429/5xx/network errors | Vault overloaded or HTTP dependency unavailable. | Clear timeouts, bounded retries with backoff, monitoring. |
 
-Spring Vault có thể ném `VaultLoginException`/`VaultException` trong các lỗi từ Vault. Ngoài ra supplier hoặc client HTTP có thể phát sinh runtime exception khác khi truy xuất metadata/credential. Không xử lý mọi exception bằng cách quay về root token hoặc dùng credential dự phòng quá rộng quyền.
+Spring Vault may throw `VaultLoginException`/`VaultException` on Vault errors. Additionally, suppliers or HTTP clients may raise other runtime exceptions when retrieving metadata/credentials. Never handle exceptions by falling back to a root token or overly broad backup credentials.
 
-### 9.1. Ví dụ xử lý lỗi ở cấp ứng dụng
+### 9.1. Example Application-Level Error Handling
 
 ```java
 import org.springframework.vault.VaultException;
 import org.springframework.vault.authentication.ClientAuthentication;
 
-// auth là ClientAuthentication dùng AuthenticationStepsExecutor.
+// auth is a ClientAuthentication backed by AuthenticationStepsExecutor.
 try {
     authentication.login();
 } catch (VaultException ex) {
-    // Ghi loại lỗi / request correlation theo chính sách observability.
-    // Tránh log toàn bộ request body hoặc token.
-    throw new IllegalStateException("Đăng nhập Vault thất bại", ex);
+    // Log error category / request correlation per observability policy.
+    // Avoid logging the full request body or token.
+    throw new IllegalStateException("Vault login failed", ex);
 }
 ```
 
-Ví dụ này minh họa xử lý ở điểm biên của luồng login thủ công. Ở production, nếu session manager quản lý login/re-login, nên xử lý và giám sát ở vòng đời phiên thay vì gọi `login()` độc lập trong mọi service method. Khi log exception từ thư viện HTTP, cần cấu hình redaction để không đưa secret vào log hoặc APM.
+This example illustrates handling at the boundary of a manual login flow. In production, when a session manager manages login/re-login, handle and monitor errors at the session lifecycle level rather than calling `login()` independently in every service method. When logging exceptions from HTTP libraries, configure redaction so secrets never appear in logs or APM.
 
-## 10. Kiểm thử tích hợp có ý nghĩa
+## 10. Meaningful Integration Testing
 
-Dùng Vault trong môi trường thử nghiệm (Vault dev cô lập hoặc Testcontainers) với AppRole riêng và policy chỉ cho đọc một secret. Không dùng root token làm credential cho luồng xác thực của ứng dụng.
+Use Vault in a test environment (an isolated Vault dev server or Testcontainers) with a dedicated AppRole and a policy granting read access to only a single secret. Never use a root token as the application's authentication credential.
 
-Bộ kiểm thử nên tập trung vào **hành vi**:
+Your test suite should focus on **behavior**:
 
-1. **Login thành công:** tạo `AuthenticationSteps` với role ID và secret ID đúng; `executor.login()` trả về một token hợp lệ. Không in token.
-2. **Sai SecretID:** nguồn supplier trả secret ID không hợp lệ; login thất bại với lỗi phù hợp và không trả token.
-3. **Sai mount:** thay `approle` bằng mount không tồn tại; yêu cầu login thất bại, qua đó chứng minh đường dẫn là một phần quan trọng của flow.
-4. **Supplier thực thi khi login:** dùng supplier có bộ đếm trong test; chỉ tạo steps/executor chưa gọi supplier; sau khi `login()` được thực thi thì bộ đếm tăng. Không cần kiểm tra số request nội bộ không liên quan.
-5. **Quyền tối thiểu:** token login thành công đọc được `secret/data/payments/config` nếu policy cho phép; gọi endpoint không được cấp quyền trả 403.
-6. **Tái đăng nhập:** cho token TTL ngắn, cấu hình session manager và kiểm tra hệ thống có thể lấy token mới khi cần theo auth method, thay vì chỉ sửa tay một biến string token.
-7. **Lỗi mạng/timeout:** thử Vault không sẵn sàng và kiểm tra ứng dụng phát hiện lỗi xác thực, xử lý có giới hạn, không rò rỉ credential.
+1. **Successful login:** build `AuthenticationSteps` with valid role ID and secret ID; `executor.login()` returns a valid token. Do not print the token.
+2. **Invalid SecretID:** supplier returns an invalid secret ID; login fails with an appropriate error and returns no token.
+3. **Wrong mount:** replace `approle` with a non-existent mount; the login request fails, proving the path is an active part of the flow.
+4. **Supplier executes at login time:** use a counting supplier in the test; building steps/executor does not invoke the supplier; after `login()` runs, the counter increments. No need to assert unrelated internal request counts.
+5. **Least privilege:** the logged-in token can read `secret/data/payments/config` if allowed by policy; calling an unauthorized endpoint returns 403.
+6. **Re-authentication:** issue a short-TTL token, configure a session manager, and verify the system can acquire a new token when needed via the auth method rather than mutating a string token variable by hand.
+7. **Network/timeout errors:** simulate Vault unavailability and verify the application detects the auth failure, handles it within bounds, and leaks no credentials.
 
-### 10.1. Bảng đầu vào/kỳ vọng
+### 10.1. Input/Expectation Matrix
 
-| Trường hợp | Role ID | Secret ID | Endpoint | Kết quả mong đợi |
+| Case | Role ID | Secret ID | Endpoint | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| Hợp lệ | Đúng | Đúng | `auth/approle/login` | Login thành công, có Vault token. |
-| Secret ID sai | Đúng | Sai | `auth/approle/login` | Login bị từ chối. |
-| Mount sai | Đúng | Đúng | `auth/not-configured/login` | Endpoint lỗi 404 hoặc lỗi phù hợp. |
-| Không có secret ID khi role yêu cầu | Đúng | Trống/null | `auth/approle/login` | Fail fast hoặc Vault từ chối theo thiết kế. |
-| Token có policy read-only | Đúng | Đúng | Login đúng | Read KV được phép, update KV bị từ chối. |
-| Vault timeout | Đúng | Đúng | Login đúng nhưng Vault không phản hồi | Login lỗi với timeout; không tự bỏ qua xác thực. |
+| Valid | Valid | Valid | `auth/approle/login` | Login succeeds, Vault token returned. |
+| Wrong Secret ID | Valid | Invalid | `auth/approle/login` | Login rejected. |
+| Wrong mount | Valid | Valid | `auth/not-configured/login` | Endpoint 404 or corresponding error. |
+| Missing Secret ID when role requires it | Valid | Empty/null | `auth/approle/login` | Fails fast or Vault rejects per design. |
+| Token with read-only policy | Valid | Valid | Valid login | KV read allowed, KV update denied. |
+| Vault timeout | Valid | Valid | Valid login, Vault unresponsive | Login fails with timeout; never bypasses authentication. |
 
-Trong bài lab nên thu hồi token và SecretID test sau khi dùng. Nếu dùng token renewal, phân biệt test **login pipeline** với test **renewal của session manager**, vì renewal không bắt buộc gọi lại supplier.
+In a lab, revoke test tokens and SecretIDs after use. If testing token renewal, separate **login pipeline** tests from **session manager renewal** tests, because renewal does not necessarily re-invoke the supplier.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Câu 1.** Một ứng dụng gọi `AuthenticationSteps.fromSupplier(...)` rồi lập tức kiểm tra log và không thấy HTTP request. Có phải pipeline không chạy đúng?
+**Q1.** An application calls `AuthenticationSteps.fromSupplier(...)`, immediately checks logs, and sees no HTTP request. Is the pipeline broken?
 
-**Đáp án:** Không. Mới khai báo luồng; supplier và HTTP chỉ chạy khi executor thực thi, ví dụ `AuthenticationStepsExecutor.login()`.
+**Answer:** No. The flow was only declared; the supplier and HTTP requests run only when an executor executes them, such as `AuthenticationStepsExecutor.login()`.
 
-**Câu 2.** Có `AuthenticationSteps` AppRole rồi muốn dùng đồng bộ trong `VaultTemplate`. Cần chọn executor nào?
+**Q2.** You have an AppRole `AuthenticationSteps` and want to use it synchronously with `VaultTemplate`. Which executor should you choose?
 
-**Đáp án:** `AuthenticationStepsExecutor`, vì nó triển khai `ClientAuthentication`. Dùng kết quả như một `ClientAuthentication` trong session configuration phù hợp, để `VaultTemplate` nhận Vault token do session manager quản lý.
+**Answer:** `AuthenticationStepsExecutor`, because it implements `ClientAuthentication`. Use the result as a `ClientAuthentication` in the appropriate session configuration so `VaultTemplate` receives Vault tokens managed by the session manager.
 
-**Câu 3.** `login()` trả `VaultToken`. Có thể đưa nội dung token vào log để debug không?
+**Q3.** `login()` returns a `VaultToken`. Can you log the token value for debugging?
 
-**Đáp án:** Không. Đây là bearer credential. Chỉ nên log trạng thái thành công/thất bại, loại phương thức xác thực, thời lượng và mã lỗi đã lọc an toàn.
+**Answer:** No. It is a bearer credential. Log only success/failure status, auth method type, duration, and safely redacted error codes.
 
-**Câu 4.** Dự án đang dùng Spring Vault 3.2 nhưng IDE không tìm thấy constructor `AuthenticationStepsExecutor(steps, vaultClient, restClient)`. Sửa thế nào?
+**Q4.** A project uses Spring Vault 3.2, and the IDE cannot find the `AuthenticationStepsExecutor(steps, vaultClient, restClient)` constructor. How do you fix this?
 
-**Đáp án:** Constructor ba tham số này xuất hiện ở Spring Vault 4.1. Trên 3.x dùng constructor với `RestOperations` đã được cấu hình đúng; hoặc nâng cấp dependency có kiểm thử tương thích.
+**Answer:** That three-argument constructor was introduced in Spring Vault 4.1. On 3.x, use the constructor taking a properly configured `RestOperations`, or upgrade the dependency with compatibility testing.
 
-**Câu 5.** Workload có `ClientAuthentication` hoạt động và login thành công, nhưng token không đọc được KV v2. Có phải executor chưa thực hiện xong login?
+**Q5.** A workload has a working `ClientAuthentication` and logs in successfully, yet the token cannot read KV v2. Did the executor fail to finish logging in?
 
-**Đáp án:** Không nhất thiết. Vault token có thể đã được cấp nhưng ACL policy thiếu capability `read` trên `secret/data/<path>`. Cần kiểm tra policy và đường dẫn API thực.
+**Answer:** Not necessarily. The Vault token may have been issued, while its ACL policy lacks the `read` capability on `secret/data/<path>`. Check the policy and actual API path.
 
-**Câu 6.** Tại sao dùng `fromSupplier` thay cho `fromValue` khi secret ID xoay vòng liên tục?
+**Q6.** Why use `fromSupplier` instead of `fromValue` when the secret ID rotates continuously?
 
-**Đáp án:** Supplier được đánh giá khi login nên có thể lấy secret ID hiện hành từ nguồn phù hợp. `fromValue` chứa giá trị đã chuẩn bị từ lúc tạo flow, có nguy cơ dùng credential cũ nếu pipeline được tái sử dụng. Tuy nhiên vẫn phải đảm bảo supplier thực sự tải giá trị mới và không cache sai.
+**Answer:** The supplier is evaluated at login time so it can fetch the current secret ID from an appropriate source. `fromValue` captures a value prepared when building the flow, risking stale credentials if the pipeline is reused. Still, ensure the supplier actually loads fresh values and does not cache improperly.
 
-**Câu 7.** Khi session manager renew Vault token, nó có nhất thiết gọi lại `AuthenticationStepsExecutor.login()` không?
+**Q7.** When the session manager renews a Vault token, does it necessarily call `AuthenticationStepsExecutor.login()` again?
 
-**Đáp án:** Không. Renew của token hiện hành và login để lấy token mới là hai thao tác khác nhau. Executor được gọi khi cần **đăng nhập**, không phải cho mọi lần renewal.
+**Answer:** No. Renewing an existing token and logging in for a new token are two different operations. The executor is called when **logging in**, not for every renewal.
 
-## 12. Những điểm cần ghi nhớ
+## 12. Key Takeaways
 
-- `AuthenticationSteps` **mô tả** luồng xác thực; `AuthenticationStepsExecutor` **chạy** luồng đồng bộ khi gọi `login()`.
-- Executor triển khai `ClientAuthentication` và trả `VaultToken`. Các login-based auth thường cung cấp `LoginToken` có TTL và renewable để quản lý phiên.
-- `fromSupplier` cho dữ liệu được lấy lúc thực thi; `map` biến đổi state; `login("auth/{mount}/login", mount)` thực hiện POST tới Vault. Từ 4.1 có `loginAt(mount)`.
-- Với Spring Vault 4.1+, constructor được khuyến nghị là `AuthenticationStepsExecutor(steps, vaultClient, restClient)`; dự án 2.x–3.x dùng API `RestOperations` tương ứng.
-- `SessionManager` giúp sử dụng token ổn định và xử lý vòng đời. Không gọi login thủ công mỗi lần cần đọc secret.
-- Luồng đồng bộ có I/O blocking; ứng dụng reactive cần executor/cơ chế reactive phù hợp.
-- Giữ bí mật RoleId/SecretID, JWT, token và HTTP headers; cấp Vault ACL tối thiểu và kiểm thử bằng workload token thật.
+- `AuthenticationSteps` **describes** the authentication flow; `AuthenticationStepsExecutor` **runs** it synchronously when `login()` is called.
+- The executor implements `ClientAuthentication` and returns a `VaultToken`. Login-based auth methods typically yield a `LoginToken` carrying TTL and renewability for session management.
+- `fromSupplier` supplies data fetched at execution time; `map` transforms state; `login("auth/{mount}/login", mount)` POSTs to Vault. From 4.1 onward, `loginAt(mount)` is available.
+- For Spring Vault 4.1+, the recommended constructor is `AuthenticationStepsExecutor(steps, vaultClient, restClient)`; 2.x–3.x projects use the corresponding `RestOperations` API.
+- `SessionManager` keeps token usage stable and handles lifecycle. Never manually invoke login on every secret read.
+- Synchronous flows perform blocking I/O; reactive applications need the appropriate reactive executor/mechanism.
+- Keep RoleId/SecretID, JWTs, tokens, and HTTP headers confidential; grant minimal Vault ACLs and test with real workload tokens.
 
-Tài liệu chính thức để đối chiếu API theo phiên bản:
+Official references to verify APIs by version:
 
-1. [Spring Vault – Authentication Methods và Authentication Steps](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
+1. [Spring Vault – Authentication Methods and Authentication Steps](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 2. [Spring Vault – AuthenticationStepsExecutor Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationStepsExecutor.html).
 3. [Spring Vault – AuthenticationSteps Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationSteps.html).
 4. [Spring Vault – AuthenticationSteps.Node Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AuthenticationSteps.Node.html).
 5. [Spring Vault – AppRoleAuthentication Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthentication.html).
 6. [HashiCorp Vault – AppRole auth method](https://developer.hashicorp.com/vault/docs/auth/approle).
 
-Khi tách biệt rõ **định nghĩa pipeline**, **executor chạy login** và **session manager quản lý token**, ứng dụng Java có thể duy trì luồng xác thực đồng bộ có cấu trúc, dễ kiểm thử và đủ linh hoạt cho các phương thức xác thực workload của Vault.
+By clearly separating **pipeline definition**, **login executor**, and **session manager handling tokens**, Java applications can maintain a structured, testable synchronous authentication flow flexible enough for Vault's workload authentication methods.

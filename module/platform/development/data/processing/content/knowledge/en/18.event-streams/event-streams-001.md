@@ -1,66 +1,66 @@
-# Đặc điểm của dữ liệu đến liên tục không có điểm kết thúc cố định
+# Characteristics of Continuous Data Without a Fixed End
 
-> **Luồng sự kiện · DATA_PROCESSING** — Một pipeline dữ liệu theo lô thường đọc một tập đầu vào hữu hạn, xử lý và kết thúc. Ngược lại, **luồng sự kiện** (*event stream*) được thiết kế để tiếp nhận những sự kiện phát sinh liên tục: sau bản ghi vừa nhận có thể xuất hiện bản ghi khác, và không có thời điểm kết thúc cố định để khẳng định “đã nhận tất cả”. Tính chất này ảnh hưởng trực tiếp đến cách **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp**. Java Collections và Stream API giúp diễn đạt phép xử lý trên dữ liệu trong một JVM, nhưng để xử lý sự kiện liên tục trong hệ thống thực tế, ta còn phải giải quyết **thời gian sự kiện, cửa sổ, state, thứ tự đến, dữ liệu trễ/trùng, checkpoint, backpressure, phục hồi và kiểm chứng kết quả**.
+> **Event Streams · DATA_PROCESSING** — A batch data pipeline typically reads a finite input set, processes it, and finishes. Conversely, an **event stream** is designed to ingest continuously generated events: after the record just received, another record may appear, and there is no fixed ending point to assert that "all data has been received." This property directly affects how we **normalize, filter, transform, join, group, and aggregate**. Java Collections and Stream API help express operations on data within a single JVM, but to process continuous events in real systems, we also have to address **event time, windows, state, arrival order, late/duplicate data, checkpoints, backpressure, recovery, and result verification**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích thế nào là **luồng không bị chặn bởi một tập đầu vào hữu hạn đã biết** (*unbounded stream*) và phân biệt với một batch, file hay collection có điểm kết thúc.
-2. Nhận diện các đặc điểm của luồng sự kiện: đến **không đồng đều**, có thể **không đúng thứ tự thời gian nghiệp vụ**, **gửi lại**, **đến muộn**, cập nhật hoặc bị hủy; tiến độ xử lý luôn thay đổi.
-3. Phân biệt **event time**, **ingestion time**, **processing time**, offset/sequence và hiểu vì sao chúng phục vụ các mục đích khác nhau.
-4. Xác định khi nào cần **window** và **watermark**, khi nào kết quả là tạm thời, đã chốt theo chính sách hoặc cần hiệu chỉnh.
-5. Phân biệt phép xử lý **không trạng thái** (*stateless*) với **có trạng thái** (*stateful*); dự đoán sự tăng trưởng của state và các yêu cầu về TTL.
-6. Hiểu **backpressure**, queue lag, retry, replay, idempotency, checkpoint và phạm vi của các bảo đảm giao nhận.
-7. Viết ví dụ Java 17 mô phỏng hai đợt sự kiện của một luồng tiếp diễn, dùng Collections/Stream API cho chuẩn hóa, dedup, lọc, nhóm, tổng hợp theo cửa sổ và đối soát.
-8. Liên hệ giữa batch, micro-batch, streaming và xử lý phân tán; chọn cách chia phạm vi dữ liệu phù hợp mà không giả định luồng đã kết thúc.
+1. Explain what a **stream unbounded by a known finite input set** (*unbounded stream*) is and distinguish it from a batch, file, or collection with an ending point.
+2. Identify characteristics of an event stream: **uneven arrival**, potentially **out of business-time order**, **redelivered**, **late**, updated, or cancelled; processing progress constantly changes.
+3. Distinguish **event time**, **ingestion time**, **processing time**, and offset/sequence, and understand why they serve different purposes.
+4. Determine when **windows** and **watermarks** are needed, and when results are provisional, finalized by policy, or require correction.
+5. Distinguish **stateless** from **stateful** operations; anticipate state growth and TTL requirements.
+6. Understand **backpressure**, queue lag, retry, replay, idempotency, checkpoints, and the scope of delivery guarantees.
+7. Write a Java 17 example simulating two batches of events from a continuing stream, using Collections/Stream API for normalization, deduplication, filtering, grouping, windowed aggregation, and reconciliation.
+8. Connect batch, micro-batch, streaming, and distributed processing; choose an appropriate way to bound data scope without assuming the stream has ended.
 
-## 2. Dữ liệu hữu hạn và dữ liệu không có điểm kết thúc cố định
+## 2. Bounded Data and Data Without a Fixed End
 
-### 2.1. Batch có một tập đầu vào được xác định
+### 2.1. A Batch Has a Defined Input Set
 
-Ví dụ job đọc đúng hai file `orders-a.jsonl` và `orders-b.jsonl` của snapshot `S1`, rồi tổng hợp doanh thu. Nếu manifest đã chốt, có thể biết:
+For example, a job reads exactly two files `orders-a.jsonl` and `orders-b.jsonl` of snapshot `S1`, then aggregates revenue. Once the manifest is finalized, we know:
 
-- Những file hoặc khoảng dữ liệu nào **nằm trong lô**.
-- Khi nào đã đọc đến **cuối tập nguồn**.
-- Số dòng đã đọc, số dòng lỗi/trùng và số dòng đưa vào báo cáo.
-- Khi nào kết quả hoàn chỉnh **đối với snapshot và hợp đồng đó**.
+- Which files or data ranges are **in the batch**.
+- When the **end of the source set** has been reached.
+- The number of rows read, error/duplicate rows, and rows included in the report.
+- When the result is complete **for that snapshot and contract**.
 
-Điều này **không có nghĩa mọi batch đều nhỏ hoặc không có state**. Một job batch rất lớn vẫn có thể cần state, shuffle, checkpoint và xử lý phân tán. Sự khác biệt chính ở đây là **phạm vi đầu vào của lần chạy được chốt**.
+This **does not mean every batch is small or stateless**. A very large batch job can still require state, shuffle, checkpoints, and distributed processing. The main difference here is that **the input scope of the run is fixed**.
 
-### 2.2. Luồng sự kiện tiếp tục nhận dữ liệu
+### 2.2. An Event Stream Continues Receiving Data
 
-Ví dụ hệ thống bán hàng phát sự kiện mỗi khi đơn thay đổi:
+For example, a sales system emits events whenever an order changes:
 
 ```text
 09:00:30  OrderPaid(E01, O101, 100000)
 09:01:10  OrderPaid(E02, O102,  80000)
 09:04:10  OrderPaid(E03, O103,  50000)
-... có thể tiếp tục nhận sự kiện về sau
+... may continue receiving events later
 09:06:00  OrderPaid(E08, O108,  50000)
 09:07:20  OrderPaid(E09, O109,  30000)
-... không có bản ghi "cuối cùng" được biết trước
+... no "last" record known in advance
 ```
 
-Luồng ở đây là **không bị chặn bởi một tập nguồn hoàn chỉnh đã định sẵn**. Consumer có thể chạy nhiều tháng và vẫn chờ sự kiện tiếp theo. Tại một thời điểm quan sát, ta có thể thấy **một đoạn hữu hạn** của luồng, nhưng đoạn đó không biến toàn bộ luồng thành batch đã hoàn tất.
+Here, the stream is **unbounded by a predefined complete source set**. A consumer may run for months while still waiting for the next event. At a given observation point, we can see a **finite slice** of the stream, but that slice does not turn the entire stream into a completed batch.
 
-**Lưu ý:** một broker không nhất thiết lưu dữ liệu mãi mãi. Log có thể có **retention hữu hạn**, partition có thể được dọn và consumer có thể dừng chủ động. “Luồng không có điểm kết thúc cố định” nói về **mô hình nhận dữ liệu**, không hứa rằng mọi sự kiện lịch sử luôn còn để đọc.
+**Note:** a broker does not necessarily store data forever. A log may have **finite retention**, partitions may be compacted/cleaned, and consumers may stop intentionally. "A stream without a fixed end" describes the **data ingestion model**, not a promise that every historical event remains available to read.
 
-### 2.3. Đừng nhầm ba khái niệm
+### 2.3. Do Not Confuse Three Concepts
 
-| Khái niệm | Ý nghĩa | Có mặc nhiên biết “đã hết dữ liệu” không? |
+| Concept | Meaning | Does it inherently know "there is no more data"? |
 |---|---|---|
-| `List<Order>` Java | Tập dữ liệu đã nạp trong bộ nhớ | Có, khi duyệt hết list |
-| `java.util.stream.Stream<Order>` | Abstraction xử lý phần tử trong Java | **Tùy source**; có thể duyệt tập hữu hạn hoặc được tạo từ nguồn sinh liên tục |
-| Event stream trong broker/engine | Chuỗi sự kiện phát sinh, được đọc theo tiến độ và có thể duy trì dài hạn | Không, nếu nguồn được thiết kế hoạt động liên tục |
+| Java `List<Order>` | Dataset already loaded in memory | Yes, once the list is traversed |
+| `java.util.stream.Stream<Order>` | Element processing abstraction in Java | **Depends on the source**; may traverse a finite set or be created from a continuous generator |
+| Event stream in a broker/engine | Sequence of occurring events, read by progress and potentially long-lived | No, if the source is designed to operate continuously |
 
-`Stream API` của Java **không đồng nghĩa** hệ thống xử lý sự kiện thời gian thực. `stream().filter(...).map(...).collect(...)` mô tả thao tác trên một Java Stream; nó không tự cung cấp durable offset, event-time watermark, checkpoint liên tiến trình, state store hay transactional sink.
+Java's `Stream API` is **not synonymous** with a real-time event processing system. `stream().filter(...).map(...).collect(...)` describes operations over a Java Stream; it does not by itself provide durable offsets, event-time watermarks, cross-process checkpoints, state stores, or transactional sinks.
 
-## 3. Một sự kiện cần mang những thông tin gì?
+## 3. What Information Should an Event Carry?
 
-Một sự kiện nghiệp vụ thường nên được mô tả bằng **nội dung + danh tính + thời gian + nguồn/phiên bản**, thay vì chỉ có mỗi giá trị cần tổng hợp.
+A business event should typically be described by **content + identity + time + source/version**, rather than only the value to aggregate.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```json
 {
@@ -76,23 +76,23 @@ Ví dụ khái niệm:
 }
 ```
 
-Các trường thực sự cần có phụ thuộc hợp đồng nghiệp vụ, nhưng cần phân biệt:
+Which fields are actually required depends on the business contract, but we must distinguish:
 
-| Thành phần | Vai trò | Sai lầm thường gặp |
+| Component | Role | Common Mistake |
 |---|---|---|
-| `eventId` | Chống xử lý lại cùng sự kiện logic, điều tra replay | Coi mỗi offset là một eventId nghiệp vụ |
-| `orderId` | Định danh thực thể được tác động | Gộp mọi thay đổi trên một đơn thành một “bản trùng” |
-| `orderVersion` | Chọn trạng thái mới hơn nếu nguồn cam kết version tăng | Chọn “bản nhận sau” thay cho version |
-| `eventType`/`status` | Biết đây là tạo mới, thanh toán, cập nhật hay hủy | Cộng mọi loại event vào doanh thu |
-| `occurredAt` | Thời điểm nghiệp vụ xảy ra | Dùng `processedAt` để thay khi dữ liệu đến muộn |
-| `sourceSystem` và `schemaVersion` | Giải nghĩa khóa và payload đúng nguồn | Trộn ID từ nhiều nguồn có thể trùng nhau |
-| `sourcePosition` | Theo dõi tiến độ đọc, hỗ trợ khôi phục | Coi vị trí là thứ tự toàn cục của mọi partition |
+| `eventId` | Prevent reprocessing the same logical event, investigate replay | Treating each offset as a business eventId |
+| `orderId` | Identify the affected entity | Collapsing all changes on one order as a "duplicate" |
+| `orderVersion` | Select the newer state if the source guarantees increasing versions | Choosing "whichever arrived later" instead of version |
+| `eventType`/`status` | Know whether it is creation, payment, update, or cancellation | Summing every event type into revenue |
+| `occurredAt` | Time when the business event occurred | Substituting `processedAt` when data arrives late |
+| `sourceSystem` and `schemaVersion` | Interpret keys and payload from the right source | Mixing IDs from multiple sources that may collide |
+| `sourcePosition` | Track read progress, support recovery | Treating position as a global order across all partitions |
 
-Ví dụ `OrderPaid` và `RefundIssued` là **hai sự kiện nghiệp vụ khác nhau**. Bản hoàn tiền có thể dùng một `refundId` độc lập để bù số tiền đã thanh toán; không thể áp dụng `distinct(orderId)` rồi xóa một trong hai.
+For example, `OrderPaid` and `RefundIssued` are **two different business events**. A refund record may use an independent `refundId` to offset the paid amount; you cannot apply `distinct(orderId)` and discard one of them.
 
-### 3.1. Sự kiện và trạng thái hiện hành khác nhau
+### 3.1. Events and Current State Are Different
 
-**Sự kiện** ghi nhận một điều đã xảy ra; **state materialized** là kết quả xây từ chuỗi sự kiện theo hợp đồng. Với mô hình snapshot phiên bản:
+An **event** records something that happened; **materialized state** is the result built from a sequence of events according to a contract. With a versioned snapshot model:
 
 ```text
 O101 / version 1: PAID 100000
@@ -100,79 +100,79 @@ O101 / version 2: PAID 120000
 O101 / version 3: CANCELLED
 ```
 
-Nếu báo cáo “doanh thu các đơn hiện đang PAID”, khi version 2 đến phải **trừ đóng góp 100000 cũ rồi cộng 120000 mới**, và version 3 phải **rút đóng góp**. Không được cộng cả ba như ba đơn độc lập.
+If the report is "revenue of orders currently PAID," when version 2 arrives we must **subtract the old contribution of 100000 and add the new 120000**, and version 3 must **retract the contribution**. You must not add all three as three independent orders.
 
-Nếu nguồn là **ledger sự kiện tăng/giảm** thì phải áp dụng bút toán riêng, không chỉ giữ version lớn nhất. Việc xác định mô hình nguồn là tiền đề của xử lý stateful.
+If the source is an **increase/decrease ledger of events**, individual entries must be applied rather than keeping only the highest version. Identifying the source model is a prerequisite for stateful processing.
 
-## 4. Sáu đặc điểm quan trọng của luồng sự kiện
+## 4. Six Important Characteristics of Event Streams
 
-### 4.1. Không có tổng số phần tử cố định
+### 4.1. No Fixed Total Element Count
 
-Một báo cáo “số đơn từ trước tới nay” có thể tiếp tục thay đổi khi có sự kiện mới. Khi cần kết quả hữu hạn, phải định nghĩa:
+A report of "total orders so far" can keep changing as new events arrive. When a finite result is needed, we must define:
 
-- Phạm vi **đến một offset/snapshot**.
-- Một **cửa sổ thời gian**.
-- Một kỳ nghiệp vụ đã **đóng theo chính sách**.
-- Hoặc một bản **kết quả tạm thời**, có thể hiệu chỉnh.
+- Scope **up to an offset/snapshot**.
+- A **time window**.
+- A business period **closed by policy**.
+- Or a **provisional result** that may be corrected.
 
-Không có khái niệm tự động “`collect` xong toàn bộ luồng sống vô hạn”.
+There is no concept of automatically "`collect`ing an entire live unbounded stream to completion."
 
-### 4.2. Tốc độ đến không đồng đều
+### 4.2. Uneven Arrival Rate
 
-Luồng có thể vắng sự kiện trong nhiều phút rồi nhận hàng chục nghìn sự kiện cùng lúc. Tốc độ đến và tốc độ xử lý có thể khác nhau:
+A stream may be idle for minutes and then receive tens of thousands of events at once. Arrival rate and processing rate can differ:
 
 \[
-\lambda_{\text{in}} = \text{số sự kiện/giây đến},
+\lambda_{\text{in}} = \text{incoming events/second},
 \qquad
-\mu_{\text{out}} = \text{số sự kiện/giây xử lý được}.
+\mu_{\text{out}} = \text{events/second processed}.
 \]
 
-Nếu `λ_in` lớn hơn `μ_out` trong thời gian dài, **backlog/queue tăng** nếu hệ thống còn giữ những sự kiện chưa xử lý; mức tăng còn phụ thuộc chính sách buffering, dropping và retry. Không nên thiết kế capacity chỉ dựa trên số sự kiện trung bình theo ngày.
+If `λ_in` exceeds `μ_out` for a sustained period, **backlog/queue grows** if the system retains unprocessed events; growth also depends on buffering, dropping, and retry policies. Capacity should not be planned based solely on daily averages.
 
-### 4.3. Thứ tự đến có thể khác thứ tự xảy ra
+### 4.3. Arrival Order May Differ from Occurrence Order
 
-`OrderPaid` có event time `09:02` có thể **đến consumer sau** sự kiện có event time `09:06` vì mạng, retry, producer hoặc partition khác nhau. Kết quả tính theo event time không được phụ thuộc vào việc dữ liệu đến đúng giờ.
+An `OrderPaid` with event time `09:02` may **reach the consumer after** an event with event time `09:06` due to network delays, retries, different producers, or different partitions. Event-time calculations must not depend on data arriving on time.
 
-Ngay cả broker có offset tăng liên tục cũng thường chỉ đảm bảo **thứ tự trong một partition** theo semantics của hệ thống; không có thứ tự toàn cục giữa mọi partition nếu không có giao thức riêng.
+Even a broker with monotonically increasing offsets usually guarantees **ordering only within a single partition** according to system semantics; there is no global order across all partitions without a dedicated protocol.
 
-### 4.4. Gửi lại và xử lý lại là bình thường
+### 4.4. Redelivery and Reprocessing Are Normal
 
-Trong mô hình **at-least-once**, một bản ghi có thể được chuyển lại sau khi consumer gặp lỗi. Cùng `eventId` có thể xuất hiện ở hai vị trí log hoặc hai lần đọc. Nếu chỉ cộng tiền mỗi lần nhận, doanh thu có thể bị nhân.
+In an **at-least-once** model, a record may be redelivered after a consumer failure. The same `eventId` can appear at two log positions or in two reads. Simply adding money on every receipt can multiply revenue.
 
-Dữ liệu gửi lại **cùng payload** và dữ liệu **cùng ID nhưng payload khác** là hai trường hợp khác nhau: trường hợp thứ hai phải được nhận diện là xung đột nguồn, không âm thầm bỏ.
+Redelivery with **the same payload** and data with **the same ID but a different payload** are two different cases: the second must be detected as a source conflict, not silently dropped.
 
-### 4.5. Dữ liệu có thể đến muộn hoặc bị hiệu chỉnh
+### 4.5. Data Can Arrive Late or Be Corrected
 
-Một đơn xảy ra hôm qua nhưng mới đồng bộ hôm nay phải được xếp đúng kỳ **event time** nếu hợp đồng yêu cầu. Một cập nhật/hủy có thể làm kết quả đã công bố **giảm xuống** chứ không chỉ tăng.
+An order from yesterday synced today must be placed in the proper **event time** period if the contract requires it. An update/cancellation can cause published figures to **decrease** rather than only increase.
 
-Do đó một số phép tổng hợp là **có khả năng hiệu chỉnh** (*retraction/update*), khác với việc chỉ append số liệu mỗi khi có event.
+Therefore, some aggregations are **correctable** (*retraction/update*), unlike merely appending numbers on every event.
 
-### 4.6. State và tài nguyên có thể tăng không giới hạn nếu không có chính sách
+### 4.6. State and Resources Can Grow Unboundedly Without a Policy
 
-Nếu giữ mọi `eventId` đã thấy trong một `HashSet` mà không dọn, bộ nhớ tăng theo số event duy nhất. Nếu gom nhóm theo tất cả `customerId` “từ trước tới nay” thì số key state tăng theo số khách. Nếu join hai luồng không có ranh giới thời gian, các bản chưa match có thể tích lũy.
+If you keep every seen `eventId` in a `HashSet` without cleanup, memory grows with unique events. If you group by every `customerId` "since the beginning of time," the number of state keys grows with customer count. If you join two streams without a time bound, unmatched records can accumulate.
 
-Cần **window, TTL, retention, snapshot, compaction, storage backend hoặc giới hạn phạm vi** phù hợp. Dọn state cũng ảnh hưởng tính đúng khi replay hoặc sự kiện đến muộn; không phải tối ưu bộ nhớ thuần túy.
+Appropriate **windows, TTL, retention, snapshots, compaction, storage backends, or scope limits** are required. State cleanup also affects correctness during replay or late events; it is not purely a memory optimization.
 
-## 5. Ba trục thời gian và tiến độ xử lý
+## 5. Three Time Axes and Processing Progress
 
-Cho một sự kiện:
+Given an event:
 
 ```text
-occurredAt  = 2026-11-01T09:02:00Z  (xảy ra)
-receivedAt  = 2026-11-01T09:07:00Z  (hệ thống tiếp nhận)
-processedAt = 2026-11-01T09:08:00Z  (consumer xử lý)
+occurredAt  = 2026-11-01T09:02:00Z  (occurred)
+receivedAt  = 2026-11-01T09:07:00Z  (ingested by system)
+processedAt = 2026-11-01T09:08:00Z  (processed by consumer)
 ```
 
-| Trường | Câu hỏi trả lời | Cách dùng |
+| Field | Question Answered | Usage |
 |---|---|---|
-| **Event time** (`occurredAt`) | Giao dịch thực sự xảy ra khi nào? | Group/window theo nghiệp vụ |
-| **Ingestion time** (`receivedAt`) | Nguồn/broker nhận khi nào? | Đo trễ tiếp nhận, quan sát hệ thống |
-| **Processing time** (`processedAt`) | Worker xử lý khi nào? | Đo throughput, SLA vận hành |
-| **Source offset/sequence** | Consumer đã đọc tới vị trí nào? | Resume, checkpoint, phân phối việc |
+| **Event time** (`occurredAt`) | When did the transaction actually occur? | Business grouping/windowing |
+| **Ingestion time** (`receivedAt`) | When did the source/broker receive it? | Measuring ingestion lag, system observability |
+| **Processing time** (`processedAt`) | When did the worker process it? | Measuring throughput, operational SLA |
+| **Source offset/sequence** | Up to which position has the consumer read? | Resume, checkpoint, work distribution |
 
-**Không tự suy từ một trục sang trục khác.** Khi backfill dữ liệu của tuần trước, processing time là hôm nay; dùng nó để tạo ngày doanh thu sẽ phân sai kỳ.
+**Do not infer one axis from another.** When backfilling last week's data, processing time is today; using it to assign revenue dates will place revenue in the wrong period.
 
-Để đo độ trễ:
+To measure delay:
 
 ```java
 Duration ingestDelay = Duration.between(
@@ -182,11 +182,11 @@ Duration processingDelay = Duration.between(
     event.receivedAt(), event.processedAt());
 ```
 
-Ví dụ trên giả định `event` có hai trường `Instant` tương ứng. Đồng hồ nguồn lệch có thể khiến duration âm; cần đánh dấu lỗi/metric, không tự sửa thời gian nghiệp vụ mà không có hợp đồng.
+The example above assumes `event` has corresponding `Instant` fields. Clock skew at the source can produce negative durations; flag errors/metrics instead of silently altering business timestamps without a contract.
 
-### 5.1. UTC offset và múi giờ
+### 5.1. UTC Offset and Time Zones
 
-Với báo cáo theo ngày Việt Nam, một sự kiện xảy ra `2026-11-01T17:10:00Z` thuộc **ngày 2026-11-02** trong `Asia/Ho_Chi_Minh`. Không lấy phần ngày của chuỗi `Z` làm ngày kinh doanh.
+For daily reporting in Vietnam, an event occurring at `2026-11-01T17:10:00Z` belongs to **2026-11-02** in `Asia/Ho_Chi_Minh`. Do not take the date portion of a `Z` string as the business day.
 
 ```java
 Instant occurredAt = Instant.parse("2026-11-01T17:10:00Z");
@@ -195,15 +195,15 @@ LocalDate businessDay = occurredAt
     .toLocalDate(); // 2026-11-02
 ```
 
-Khi làm việc với vùng có DST, ngày địa phương có thể không dài đúng 24 giờ. Vì vậy ranh giới ngày nên tính từ `LocalDate.atStartOfDay(zone)` đến đầu ngày tiếp theo rồi đổi sang `Instant`, thay vì cộng cứng `24 giờ`.
+When working with regions that observe DST, a local day may not be exactly 24 hours long. Therefore, day boundaries should be computed from `LocalDate.atStartOfDay(zone)` to the start of the next day and then converted to `Instant`, rather than hardcoding `24 hours`.
 
-## 6. Tạo kết quả hữu hạn từ một luồng đang tiếp diễn
+## 6. Producing Finite Results from an Ongoing Stream
 
-**Cửa sổ** (*window*) là cách chia tập sự kiện theo điều kiện thời gian hoặc phiên làm việc để tạo kết quả có phạm vi xác định.
+A **window** is a way to partition an event set by time or session conditions to produce results with a defined scope.
 
-### 6.1. Tumbling window
+### 6.1. Tumbling Window
 
-Các cửa sổ liền nhau, không chồng lấp, ví dụ mỗi 5 phút:
+Contiguous, non-overlapping windows, e.g., every 5 minutes:
 
 ```text
 [09:00, 09:05)
@@ -212,11 +212,11 @@ Các cửa sổ liền nhau, không chồng lấp, ví dụ mỗi 5 phút:
 ...
 ```
 
-Sự kiện đúng `09:05:00` thuộc cửa sổ **thứ hai**, không thuộc cửa sổ thứ nhất. Dùng khoảng **nửa mở `[start,end)`** để tránh đếm hai lần ở ranh giới.
+An event at exactly `09:05:00` belongs to the **second** window, not the first. Use **half-open intervals `[start,end)`** to avoid double counting at boundaries.
 
-### 6.2. Sliding window
+### 6.2. Sliding Window
 
-Cửa sổ có độ dài 10 phút nhưng trượt mỗi 5 phút:
+A 10-minute window sliding every 5 minutes:
 
 ```text
 [09:00, 09:10)
@@ -225,80 +225,80 @@ Cửa sổ có độ dài 10 phút nhưng trượt mỗi 5 phút:
 ...
 ```
 
-Một sự kiện có thể thuộc **nhiều cửa sổ**. Khi đối soát tổng số đơn trên tất cả cửa sổ sliding, không thể mặc nhiên yêu cầu tổng bằng số sự kiện duy nhất.
+One event can belong to **multiple windows**. When reconciling total orders across all sliding windows, you cannot assume the sum equals the unique event count.
 
-### 6.3. Session window
+### 6.3. Session Window
 
-Một phiên được tách khi khoảng cách giữa các sự kiện vượt ngưỡng, ví dụ **30 phút không có hoạt động**. Cửa sổ session phụ thuộc phân bố sự kiện theo khóa; một sự kiện đến muộn có thể **nối hai session đã tưởng là riêng**. Vì vậy state và chính sách công bố phức tạp hơn tumbling window.
+A session splits when the gap between events exceeds a threshold, such as **30 minutes of inactivity**. Session windows depend on event distribution per key; a late event can **merge two previously separate sessions**. Hence state and emission policies are more complex than for tumbling windows.
 
-### 6.4. Cửa sổ không chấm dứt luồng
+### 6.4. Windows Do Not Terminate the Stream
 
-Cửa sổ `[09:00,09:05)` có ranh giới nhưng **toàn bộ event stream vẫn tiếp tục**. Hệ thống có thể xử lý vô số cửa sổ nối tiếp. Một cửa sổ cũng có thể cần được cập nhật sau khi phát kết quả nếu dữ liệu đến muộn được phép.
+Window `[09:00,09:05)` has boundaries, yet **the overall event stream continues**. The system may process infinitely many consecutive windows. A window may also need updating after emission if late data is allowed.
 
-Không nên nhầm “window đã công bố” với “chắc chắn không còn bất kỳ sự kiện lịch sử nào thuộc window đó”.
+Do not confuse "window emitted" with "guaranteed no historical event belonging to that window can ever arrive again."
 
-## 7. Watermark, trigger và chính sách sự kiện đến muộn
+## 7. Watermarks, Triggers, and Late-Event Policies
 
-Một streaming engine cần biết **đến khi nào** nên công bố hoặc dọn state của cửa sổ event time. **Watermark** là cơ chế báo tiến triển ước lượng của event time: tới mốc `W`, hệ thống **dự kiến** dữ liệu có event time cũ hơn đã đến đủ theo giả định/trễ được cấu hình.
+A streaming engine needs to know **until when** it should emit or clean up state for an event-time window. A **watermark** is a mechanism reporting estimated event-time progress: at mark `W`, the system **expects** data with older event times to have arrived sufficiently according to configured assumptions/delays.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-Watermark hiện tại W = 09:05:00Z
+Current watermark W = 09:05:00Z
 
-Sự kiện đến:
-  E08 eventTime=09:06:00Z  → đúng cửa sổ [09:05,09:10)
-  E07 eventTime=09:02:00Z  → đến muộn so với W
+Arriving events:
+  E08 eventTime=09:06:00Z  → on time for window [09:05,09:10)
+  E07 eventTime=09:02:00Z  → late relative to W
 ```
 
-**Watermark không phải bảo đảm vật lý rằng không thể còn sự kiện cũ.** Một sự kiện trễ có thể tiếp tục xuất hiện sau khi watermark đã vượt qua thời điểm của nó.
+**A watermark is not a physical guarantee that older events cannot arrive.** Late events can still appear after the watermark has passed their timestamp.
 
-### 7.1. Trigger và trạng thái kết quả
+### 7.1. Triggers and Result States
 
-Một hệ thống có thể:
+A system can:
 
-1. **Phát tạm thời** số đếm hiện tại mỗi phút.
-2. **Phát khi watermark qua cuối cửa sổ**.
-3. **Phát bổ sung/hiệu chỉnh** khi nhận late event trong thời gian cho phép.
-4. **Đóng và dọn state** sau mốc retention/allowed lateness.
+1. **Emit provisionally** current counts every minute.
+2. **Emit when the watermark passes the window end**.
+3. **Emit updates/corrections** when receiving late events within the allowed lateness.
+4. **Close and clean up state** after retention/allowed lateness.
 
-Các trạng thái ứng dụng như `PROVISIONAL`, `FINAL`, `CORRECTED` cần được định nghĩa bởi **hợp đồng sản phẩm**. Tên `FINAL` không có nghĩa “không thể thay đổi do sửa nghiệp vụ trong tương lai”; có thể cần một phiên bản hiệu chỉnh riêng.
+Application states such as `PROVISIONAL`, `FINAL`, `CORRECTED` must be defined by the **product contract**. The label `FINAL` does not mean "impossible to change due to future business corrections"; a separate correction version may be needed.
 
-### 7.2. Ba chính sách xử lý late event
+### 7.2. Three Policies for Handling Late Events
 
-| Chính sách | Mô tả | Hệ quả |
+| Policy | Description | Consequence |
 |---|---|---|
-| **Bỏ + ghi metric/side output** | Không sửa kết quả đã công bố | Dễ vận hành nhưng có thể thiếu dữ liệu |
-| **Cho cập nhật trong thời gian cho phép** | Cập nhật window và ghi kết quả phiên bản mới | Cần state lâu hơn, sink hỗ trợ upsert/retraction |
-| **Chạy bù/tái tính lịch sử** | Đưa late event vào generation mới | Có thể đảm bảo lịch sử chính xác hơn nếu nguồn đủ, tốn chi phí |
+| **Drop + record metric/side output** | Do not modify published results | Easy to operate, but may miss data |
+| **Allow updates within grace period** | Update window and write a new result version | Requires longer state retention and sinks supporting upsert/retraction |
+| **Backfill/recompute history** | Incorporate late events in a new generation | Can ensure more accurate history if source suffices, higher cost |
 
-Không có lựa chọn nào đúng cho mọi bài toán: dashboard quan sát tức thời và báo cáo kế toán có yêu cầu khác nhau. Phải đo **số và giá trị** sự kiện đến muộn, không chỉ tổng số.
+No single choice fits all problems: real-time monitoring dashboards and accounting reports have different requirements. Measure both the **count and monetary value** of late events, not just total count.
 
-### 7.3. Watermark trong nhiều partition
+### 7.3. Watermarks Across Multiple Partitions
 
-Nếu một nguồn có nhiều partition, tốc độ event time có thể chênh lệch. Một partition ngừng phát sự kiện có thể làm watermark tổng hợp **bị giữ lại** nếu engine đợi tất cả partition; chính sách idle partition giúp tránh chờ vô hạn nhưng cần cấu hình và kiểm chứng theo engine.
+If a source has multiple partitions, event-time speed can vary across them. A partition that stops emitting events can **hold back** the combined watermark if the engine waits for all partitions; an idle-partition policy prevents waiting indefinitely, though it must be configured and verified per engine.
 
-Đừng lấy `max(eventTime)` của một partition rồi coi đó là watermark an toàn cho **mọi** partition. Kết quả phụ thuộc cách hợp nhất watermark và bảo đảm nguồn.
+Do not take `max(eventTime)` from one partition and treat it as a safe watermark for **all** partitions. Behavior depends on watermark merging and source guarantees.
 
-## 8. Phép biến đổi không trạng thái và có trạng thái
+## 8. Stateless vs. Stateful Transformations
 
-| Phép xử lý | Cần nhớ các bản trước? | Ví dụ |
+| Operation | Needs to remember previous records? | Example |
 |---|---|---|
-| `map` | Thường không | Chuẩn hóa tên trường của từng event |
-| `filter` | Thường không | Chỉ giữ `status=PAID` |
-| Validate payload | Thường không, nếu độc lập từng bản | Kiểm tra số tiền và timestamp |
-| `groupBy` + `SUM` | **Có** | Cộng doanh thu theo cửa sổ và khu vực |
-| `min/max` theo nhóm | **Có** | Giữ ứng viên cực trị mỗi nhóm |
-| `dedup(eventId)` | **Có** | Nhớ các ID đã xử lý trong phạm vi chống trùng |
-| Stream–stream join | **Có** | Chờ thanh toán khớp đơn trong khoảng thời gian |
-| Phát hiện pattern nhiều sự kiện | **Có** | Ba lần thanh toán thất bại liên tiếp |
+| `map` | Usually no | Normalize field names of each event |
+| `filter` | Usually no | Keep only `status=PAID` |
+| Validate payload | Usually no, if per-record independent | Check amount and timestamp |
+| `groupBy` + `SUM` | **Yes** | Sum revenue by window and region |
+| `min/max` per group | **Yes** | Maintain extreme candidate per group |
+| `dedup(eventId)` | **Yes** | Remember processed IDs within dedup horizon |
+| Stream–stream join | **Yes** | Wait for matching payment to order within time range |
+| Multi-event pattern detection | **Yes** | Three consecutive failed payments |
 
-Một pipeline thực tế thường kết hợp:
+A real pipeline typically combines them:
 
 ```mermaid
 flowchart LR
     A["Broker / event log"] --> B["Parse + validate"]
-    B -->|Sai| Q["Quarantine / error metrics"]
+    B -->|Invalid| Q["Quarantine / error metrics"]
     B --> C["Dedup eventId / business key"]
     C --> D["Filter + normalize"]
     D --> E["Enrichment / join reference"]
@@ -308,58 +308,58 @@ flowchart LR
     T --> O["Upsert output + version"]
 ```
 
-### 8.1. State là một tài nguyên có vòng đời
+### 8.1. State Is a Resource with a Lifecycle
 
-Khi muốn giữ số đếm “từ lúc khởi chạy”, state có thể sống rất lâu. Khi tính “mỗi 5 phút”, state có thể dọn sau khi window được coi là hoàn tất **theo chính sách late events**.
+When keeping counts "since startup," state can live for a very long time. When computing "every 5 minutes," state can be cleaned up once the window is considered complete **under the late-event policy**.
 
-Khác với xử lý trên một `List` hữu hạn, không thể giả định mọi map/`Set` sẽ được giải phóng ngay sau `collect`. Cần quyết định:
+Unlike processing a finite `List`, you cannot assume every map/`Set` will be freed immediately after `collect`. You must decide:
 
-- State được tạo theo **key nào**, namespace/window nào.
-- Dùng **heap JVM**, local disk hay state backend bền vững nào.
-- Khi nào **expire/compact/evict** và sau đó xử lý replay ra sao.
-- State có được **checkpoint/changelog** để khôi phục không.
-- Giới hạn kích thước số key và memory footprint, đặc biệt khi khóa có cardinality cao.
+- Which **key**, namespace/window creates state.
+- Whether to use **JVM heap**, local disk, or a durable state backend.
+- When to **expire/compact/evict** and how replay behaves afterward.
+- Whether state is **checkpointed/changelogged** for recovery.
+- Key count limits and memory footprint, especially under high-cardinality keys.
 
-### 8.2. Join trong luồng có thể cần state của cả hai phía
+### 8.2. Stream Joins May Require State on Both Sides
 
-Ví dụ `OrderCreated` đến trước `PaymentCaptured` hoặc ngược lại. Hệ thống cần giữ các bản chưa match **đến ranh giới thời gian** do hợp đồng quy định. Nếu mỗi phía có nhiều event cùng khóa, join có thể là 1:N/N:M và làm nở số dòng. Với dữ liệu đến muộn, kết quả đã coi là unmatched có thể cần thay đổi.
+For example, `OrderCreated` arrives before `PaymentCaptured` or vice versa. The system must hold unmatched records **up to the time boundary** specified by the contract. If each side has multiple events for the same key, the join can be 1:N/N:M and multiply row counts. With late data, results previously considered unmatched may need to change.
 
-Điều này không thể thay thế bằng một phép `map` độc lập trên từng event.
+This cannot be replaced by an independent `map` per event.
 
-## 9. Java 17: mô phỏng một luồng chưa có điểm kết thúc
+## 9. Java 17: Simulating a Stream Without an End
 
-Mục tiêu của ví dụ là **đọc hai đợt sự kiện hữu hạn như hai lát cắt của một luồng đang tiếp tục**, không giả vờ một chương trình Java đơn lẻ đã trở thành streaming engine.
+The goal of this example is to **read two finite batches of events as two slices of a continuing stream**, without pretending a single Java program has become a streaming engine.
 
-Đặc tả:
+Specification:
 
-- `eventId` phân biệt sự kiện logic; sự kiện gửi lại giống payload được nhận ra bằng `Map`.
-- `occurredAt` là `Instant` parse từ timestamp có offset; mã khách và trạng thái được chuẩn hóa.
-- Chỉ `PAID` được tính doanh thu; `CANCELLED` hợp lệ nhưng bị lọc.
-- Snapshot `customerId → region` là `C01→Bắc` và `C02→Nam`; `C99` là unmatched.
-- Tập hợp theo **tumbling window 5 phút UTC**, khóa `(windowStart, region)`.
-- Hai watermark được **điều khiển thủ công để minh họa**: `09:05` sau đợt 1, `09:10` sau đợt 2. Đây **không phải thuật toán watermark cho production**.
-- Sự kiện có event time **nhỏ hơn watermark hiện tại** bị tính là **late và không cập nhật cửa sổ**. Đây chỉ là **chính sách demo**; thực tế có thể hiệu chỉnh.
-- Mỗi `Map`/`List` nằm trong một JVM và không tự bền vững. `published` giữ output cho mục đích đối soát của dữ liệu mẫu; sản xuất cần sink có version và cleanup thay vì giữ mọi output mãi trong RAM.
+- `eventId` distinguishes logical events; redelivered events with the same payload are detected via a `Map`.
+- `occurredAt` is an `Instant` parsed from a timestamp with offset; customer ID and status are normalized.
+- Only `PAID` counts toward revenue; `CANCELLED` is valid but filtered out.
+- Snapshot `customerId → region` is `C01→Bắc` and `C02→Nam`; `C99` is unmatched.
+- Aggregated by **5-minute UTC tumbling windows**, keyed by `(windowStart, region)`.
+- Two watermarks are **manually driven for illustration**: `09:05` after chunk 1, `09:10` after chunk 2. This is **not a production watermark algorithm**.
+- Events with event time **before the current watermark** are treated as **late and do not update windows**. This is **a demo policy only**; production may issue corrections.
+- Every `Map`/`List` resides in one JVM and is not durable. `published` holds output for sample-data reconciliation; production needs versioned sinks and cleanup rather than keeping all outputs in RAM forever.
 
-### 9.1. Các đợt dữ liệu
+### 9.1. Data Batches
 
-| Đợt | Event | Status | Time (UTC) | Amount (VND) | Kết quả |
+| Batch | Event | Status | Time (UTC) | Amount (VND) | Result |
 |---|---|---|---|---:|---|
 | 1 | E01 / C01 | PAID | 09:00:30 | 100000 | Window 09:00 / Bắc |
 | 1 | E02 / C02 | PAID | 09:01:10 | 80000 | Window 09:00 / Nam |
 | 1 | E03 / C01 | PAID | 09:04:10 | 50000 | Window 09:00 / Bắc |
-| 1 | E04 / C01 | CANCELLED | 09:03:10 | 30000 | Lọc nghiệp vụ |
+| 1 | E04 / C01 | CANCELLED | 09:03:10 | 30000 | Business filter |
 | 1 | E05 / C02 | PAID | 09:05:20 | 120000 | Window 09:05 / Nam |
 | 1 | E06 / C99 | PAID | 09:04:30 | 50000 | Unmatched |
-| 2 | E02 (gửi lại) | PAID | 09:01:10 | 80000 | Duplicate, không tính |
-| 2 | E07 / C01 | PAID | 09:02:00 | 70000 | Late so với watermark 09:05, không tính |
+| 2 | E02 (redelivery) | PAID | 09:01:10 | 80000 | Duplicate, not counted |
+| 2 | E07 / C01 | PAID | 09:02:00 | 70000 | Late relative to watermark 09:05, not counted |
 | 2 | E08 / C02 | PAID | 09:06:00 | 50000 | Window 09:05 / Nam |
 | 2 | E09 / C01 | PAID | 09:07:20 | 30000 | Window 09:05 / Bắc |
 | 2 | E10 / C02 | PAID | 09:06:10 | `"bad"` | Reject invalid amount |
 | 2 | E11 / C02 | PAID | 09:09:50 | 40000 | Window 09:05 / Nam |
-| 2 | E12 / C01 | PAID | 09:10:15 | 60000 | Window 09:10 / Bắc; còn mở |
+| 2 | E12 / C01 | PAID | 09:10:15 | 60000 | Window 09:10 / Bắc; still open |
 
-### 9.2. Chương trình Java 17 độc lập
+### 9.2. Standalone Java 17 Program
 
 ```java
 import java.math.BigDecimal;
@@ -464,7 +464,7 @@ public class UnboundedEventStreamDemo {
             this.regions = Map.copyOf(regions);
         }
 
-        // Chia theo mốc epoch UTC; floorDiv xử lý cả timestamp âm.
+        // Partition on UTC epoch marks; floorDiv handles negative timestamps too.
         static Instant windowStart(Instant time) {
             long startSeconds =
                 Math.floorDiv(time.getEpochSecond(), WINDOW_SECONDS)
@@ -491,7 +491,7 @@ public class UnboundedEventStreamDemo {
                 return;
             }
 
-            // Minh họa chính sách bỏ late events và ghi metric.
+            // Demonstrates policy of dropping late events and recording metrics.
             if (e.occurredAt().isBefore(watermark)) {
                 late++;
                 return;
@@ -573,7 +573,7 @@ public class UnboundedEventStreamDemo {
         Simulator simulator = new Simulator(
             Map.of("C01", "Bắc", "C02", "Nam"));
 
-        // Chỉ hai lát cắt; nguồn sự kiện ngoài đời vẫn tiếp tục.
+        // Just two slices; in reality the event source continues.
         List<RawEvent> chunk1 = List.of(
             row("E01", "O101", "C01", "PAID", "100000",
                 "2026-11-01T09:00:30Z"),
@@ -619,7 +619,7 @@ public class UnboundedEventStreamDemo {
 }
 ```
 
-### 9.3. Kết quả dự kiến
+### 9.3. Expected Output
 
 ```text
 EMIT 2026-11-01T09:00:00Z | Bắc | count=2 | revenue=150000
@@ -630,17 +630,17 @@ received=13 invalid=1 duplicates=1 late=1 filtered=1 unmatched=1 included=8 emit
 accounted=8 totalRevenue=530000
 ```
 
-### 9.4. Vì sao kết quả này đúng?
+### 9.4. Why Is This Output Correct?
 
-- **Cửa sổ 09:00–09:05**: Bắc có `E01 + E03 = 150000`, Nam có `E02 = 80000`. Khi watermark tiến tới `09:05`, hai nhóm được phát.
-- **Cửa sổ 09:05–09:10**: Nam có `E05 + E08 + E11 = 120000 + 50000 + 40000 = 210000`, Bắc có `E09 = 30000`. Chúng được phát khi watermark tiến tới `09:10`.
-- **Cửa sổ 09:10–09:15**: Bắc có `E12 = 60000` và **còn mở**; chưa có dòng `EMIT` cho nó.
-- `E02` bị gửi lại ở đợt 2, vẫn cùng nội dung chuẩn hóa và `eventId` nên **không cộng trùng**.
-- `E07` xảy ra `09:02` nhưng đến sau khi watermark lên `09:05`: demo xử lý là **late**, không cộng `70000`. Một hệ thống khác có thể chấp nhận và phát hiệu chỉnh nếu chính sách yêu cầu.
-- `E10` có amount không hợp lệ; `E04` là `CANCELLED`; `E06` không có khu vực tham chiếu. Cả ba **không** được cộng tiền vào báo cáo.
-- `accounted=8` gồm số event đã đưa vào **4 nhóm được phát** cộng với **1 nhóm còn mở**; `totalRevenue=530000` chỉ là tổng theo chính sách dữ liệu đã chọn.
+- **Window 09:00–09:05**: Bắc has `E01 + E03 = 150000`, Nam has `E02 = 80000`. When the watermark advances to `09:05`, the two groups are emitted.
+- **Window 09:05–09:10**: Nam has `E05 + E08 + E11 = 120000 + 50000 + 40000 = 210000`, Bắc has `E09 = 30000`. They are emitted when the watermark advances to `09:10`.
+- **Window 09:10–09:15**: Bắc has `E12 = 60000` and **remains open**; there is no `EMIT` line for it yet.
+- `E02` is redelivered in batch 2 with the same normalized content and `eventId`, so it is **not double-counted**.
+- `E07` occurred at `09:02` but arrived after the watermark reached `09:05`: the demo treats it as **late** and does not add `70000`. Another system could accept it and emit a correction if policy requires.
+- `E10` has an invalid amount; `E04` is `CANCELLED`; `E06` lacks a reference region. None of these three are added to revenue.
+- `accounted=8` consists of events included in the **4 emitted groups** plus the **1 still-open group**; `totalRevenue=530000` is strictly the total under the chosen data policy.
 
-### 9.5. Đối soát
+### 9.5. Reconciliation
 
 ```text
 received
@@ -665,22 +665,22 @@ totalRevenue
   = 530000 VND
 ```
 
-Phép đối soát trên đúng **13 lần nhận được mô phỏng**. Trong luồng thực tế, không có `receivedTotal` cuối cùng cho **mọi sự kiện của tương lai**; thay vào đó, đối soát theo **source position, khoảng thời gian, kỳ báo cáo, window/generation** hoặc một đoạn log/snapshot đã chốt.
+The reconciliation above matches **13 simulated deliveries**. In a real stream, there is no final `receivedTotal` for **all future events**; instead, reconcile by **source position, time range, reporting period, window/generation**, or a finalized log/snapshot segment.
 
-### 9.6. Giới hạn cố ý của mã minh họa
+### 9.6. Intentional Limitations of the Demo Code
 
-- `chunk1` và `chunk2` là **hai tập hữu hạn**, chỉ mô phỏng hai lần đọc của một nguồn sống. Đừng diễn giải đây là hệ thống Kafka Streams, Flink hay một engine streaming.
-- Watermark được gọi **thủ công**; mã không suy ra tiến triển event time từ partition, không xử lý watermark cho nguồn idle và không cho phép late-event update.
-- `seenByEvent` giữ **mọi eventId hợp lệ**, kể cả bản đã bị late/filtered/unmatched; trong luồng dài hạn sẽ tăng bộ nhớ. Production cần state backend, TTL/phạm vi chống trùng, hoặc unique constraint bền vững phù hợp SLA.
-- `published` là một `List` để đối soát; ở hệ thống thật, kết quả đóng cửa sổ được ghi vào sink theo khóa `(windowStart, region, resultVersion)` và dọn state theo hợp đồng.
-- Các window chỉ có **khóa có sự kiện được nhận**. Nếu cần hiển thị các vùng/cửa sổ không có đơn với giá trị 0, phải kết hợp một danh mục vùng và lịch cửa sổ theo nghiệp vụ.
-- Dữ liệu mẫu là **sự kiện thanh toán độc lập**; không có việc sửa cùng `orderId`. Nếu nguồn gửi **snapshot đơn hàng nhiều phiên bản**, việc chỉ dedup theo `eventId` là không đủ: phải quản lý trạng thái thắng, update và retraction.
-- Ví dụ chạy tuần tự trong một JVM. `HashMap` ở đây không thread-safe; nó không tự khôi phục offset, state hay output sau crash.
-- Không có chính sách tiền khác VND, refund, reference version hoặc event-time timezone khác; những yêu cầu ấy cần bổ sung schema, join và kiểm chứng.
+- `chunk1` and `chunk2` are **two finite sets**, merely simulating two reads from a live source. Do not interpret this as Kafka Streams, Flink, or a streaming engine.
+- Watermarks are invoked **manually**; the code does not infer event-time progress from partitions, handle idle sources, or allow late-event updates.
+- `seenByEvent` retains **every valid eventId**, including late/filtered/unmatched ones; in a long-lived stream memory will grow. Production requires a state backend, deduplication TTL/horizon, or durable unique constraints matching the SLA.
+- `published` is a `List` for reconciliation; in a real system, window results are written to a sink keyed by `(windowStart, region, resultVersion)` and state is cleaned up per contract.
+- Windows contain only **keys that received events**. If zero-order regions/windows must be displayed, you must join against a region catalog and business window schedule.
+- Sample data consists of **independent payment events**; there are no modifications to the same `orderId`. If a source emits **multi-version order snapshots**, deduplicating by `eventId` alone is insufficient: winning state, updates, and retractions must be managed.
+- The example runs sequentially in one JVM. `HashMap` here is not thread-safe; it does not automatically recover offsets, state, or output after a crash.
+- There is no handling for non-VND currencies, refunds, reference versions, or other event-time time zones; those requirements require additional schema, joins, and verification.
 
-## 10. Vì sao `collect`/`sorted` toàn luồng không phù hợp với nguồn vô hạn?
+## 10. Why Is Stream-Wide `collect`/`sorted` Unsuitable for Unbounded Sources?
 
-Một tập hữu hạn có thể dùng:
+A finite set can use:
 
 ```java
 List<Order> result = orders.stream()
@@ -689,241 +689,241 @@ List<Order> result = orders.stream()
     .toList();
 ```
 
-Với một nguồn thực sự tiếp tục phát sinh không có điểm kết thúc, việc cố **thu gom toàn bộ phần tử** trước khi có kết quả sẽ không thể hoàn tất trong điều kiện bình thường. Việc yêu cầu **sắp xếp toàn cục** tất cả sự kiện theo event time cũng không có “dòng cuối cùng” để kết thúc.
+With a source that truly keeps generating events without an end, trying to **collect all elements** before producing output cannot finish under normal conditions. Requiring a **global sort** of all events by event time likewise has no "final record" to terminate on.
 
-Các lựa chọn thường dùng:
+Common alternatives:
 
-- Xử lý từng event bằng phép `map`/`filter` độc lập.
-- Gom nhóm theo **key + window**, chỉ giữ aggregate cần thiết.
-- Tìm `min`/`max` lũy kế bằng state theo khóa, chấp nhận kết quả thay đổi khi có event mới.
-- Giữ **Top-K** với cấu trúc hữu hạn theo khóa/window, thay vì toàn bộ event.
-- Tạo **snapshot/đoạn hữu hạn** của luồng rồi chạy batch/historical analysis khi cần kết quả hoàn chỉnh đến một mốc rõ ràng.
+- Process each event with independent `map`/`filter` operations.
+- Group by **key + window**, retaining only required aggregates.
+- Maintain cumulative `min`/`max` via keyed state, accepting that results evolve as new events arrive.
+- Maintain **Top-K** with a bounded structure per key/window instead of all events.
+- Take a **snapshot/finite segment** of the stream and run batch/historical analysis when complete results up to a clear cutoff are needed.
 
-**Không phải mọi phép Stream API đều bất khả thi trên nguồn sinh liên tục.** Các phép tiêu thụ có giới hạn như `limit(100)` có thể kết thúc sau số phần tử yêu cầu, nhưng `limit(100)` cũng **không định nghĩa 100 bản nào theo event time** nếu nguồn không có thứ tự phù hợp.
+**Not every Stream API operation is impossible on a continuous source.** Bounded-consumption operations such as `limit(100)` can terminate after the requested element count, yet `limit(100)` **does not define which 100 records by event time** if the source lacks suitable ordering.
 
-## 11. Backpressure và điều tiết tải trong luồng liên tục
+## 11. Backpressure and Load Regulation in Continuous Streams
 
-Giả sử nguồn phát **5.000 sự kiện/giây**, consumer xử lý ổn định **3.000 sự kiện/giây**. Nếu không có dropping hay cơ chế giảm tốc, backlog có xu hướng tăng khoảng **2.000 sự kiện/giây** trong thời gian điều kiện này kéo dài.
+Suppose a source emits **5,000 events/second** while the consumer steadily processes **3,000 events/second**. Without dropping or throttling mechanisms, the backlog tends to grow by roughly **2,000 events/second** while these conditions persist.
 
-Sau 10 phút, độ tăng backlog lý thuyết có thể khoảng:
+After 10 minutes, theoretical backlog growth can be around:
 
 \[
-(5000 - 3000)\times600 = 1{,}200{,}000\ \text{sự kiện}.
+(5000 - 3000)\times600 = 1{,}200{,}000\ \text{events}.
 \]
 
-Đây là một **ví dụ tính toán lý tưởng hóa**, chưa xét retry, thay đổi tải, buffering và chi phí lưu trữ; nó cho thấy tại sao “đọc liên tục” cần kiểm soát tốc độ chứ không chỉ vòng lặp `while(true)`.
+This is an **idealized calculation example**, not accounting for retries, load variations, buffering, and storage overhead; it shows why "continuous reading" needs rate control rather than just a `while(true)` loop.
 
-### 11.1. Backpressure là gì?
+### 11.1. What Is Backpressure?
 
-**Backpressure** là cơ chế để downstream báo rằng **không thể tiếp tục nhận dữ liệu ở tốc độ hiện tại**, nhờ đó upstream hoặc bộ đệm có thể giảm tốc, trì hoãn, cân bằng tải hoặc điều chỉnh hành vi theo khả năng của hệ thống.
+**Backpressure** is a mechanism allowing downstream to signal that it **cannot keep accepting data at the current rate**, enabling upstream or buffers to slow down, defer, balance load, or adjust behavior according to system capacity.
 
-Biện pháp vận hành có thể gồm:
+Operational measures can include:
 
-1. Sử dụng broker/log có buffering và consumer có cơ chế poll/ack/offset phù hợp.
-2. Giới hạn số sự kiện đang xử lý đồng thời, batch size, queue capacity và số request đến sink.
-3. Tối ưu `map/filter`, pre-aggregate theo key trước khi shuffle hoặc join khi hợp đồng cho phép.
-4. Tăng số worker/partition **trong giới hạn của kiến trúc khóa/state**.
-5. Theo dõi `consumer lag`, độ trễ event-to-output, watermark lag, checkpoint time, memory và disk.
-6. Ưu tiên bảo đảm **không làm mất sự kiện quan trọng**; nếu phải dropping/sampling, cần chính sách, số liệu và tác động nghiệp vụ minh bạch.
+1. Using a buffered broker/log and consumers with proper poll/ack/offset mechanisms.
+2. Bounding concurrency of in-flight events, batch sizes, queue capacity, and sink requests.
+3. Optimizing `map/filter`, pre-aggregating by key before shuffle or join when the contract permits.
+4. Scaling workers/partitions **within the constraints of the key/state architecture**.
+5. Monitoring `consumer lag`, event-to-output latency, watermark lag, checkpoint duration, memory, and disk.
+6. Prioritizing **no loss of critical events**; if dropping/sampling is necessary, establish transparent policies, metrics, and business impact.
 
-**Buffer không vô hạn.** Nếu nguồn liên tục nhanh hơn khả năng xử lý trong một khoảng đủ dài, tăng RAM hoặc hàng đợi chỉ trì hoãn vấn đề. Dữ liệu vẫn có thể vượt retention, làm SLA bị trễ hoặc state tăng quá mức.
+**Buffers are not infinite.** If the source stays faster than processing capacity long enough, adding RAM or queue depth only postpones the problem. Data can still exceed retention, miss SLAs, or bloat state excessively.
 
-### 11.2. Key skew và fan-out
+### 11.2. Key Skew and Fan-Out
 
-Một `customerId` rất nóng có thể dồn dữ liệu vào một worker. Một join giữa hai stream có nhiều bản cùng khóa có thể tạo rất nhiều cặp kết quả. Khi đo tải, không chỉ nhìn **số event đầu vào** mà còn cả **số dòng sau join**, số key state và số bản output.
+A very hot `customerId` can concentrate data onto one worker. A join between two streams with many records per key can generate a huge number of output pairs. When measuring load, inspect not only **input event counts** but also **post-join row counts**, state key counts, and output counts.
 
-## 12. Giao nhận, checkpoint và khả năng phục hồi
+## 12. Delivery, Checkpoints, and Recoverability
 
-### 12.1. Các mô hình thường gặp
+### 12.1. Common Models
 
-| Mô hình | Ý nghĩa khái quát | Hệ quả cần quan tâm |
+| Model | General Meaning | Consequence to Watch |
 |---|---|---|
-| **At-most-once** | Trong phạm vi được định nghĩa, có thể mất event nhưng không chủ động phát lại | Phải cân nhắc mức mất dữ liệu cho phép |
-| **At-least-once** | Event không bị mất trong điều kiện cam kết, nhưng có thể được xử lý hơn một lần | Dedup/idempotency, kiểm tra xung đột |
-| **Exactly-once** | Tác động kết quả được bảo đảm một lần **trong phạm vi triển khai cụ thể** | Phải kiểm tra source, state, checkpoint và sink cùng tham gia |
+| **At-most-once** | Within the defined scope, events may be lost without active redelivery | Must evaluate acceptable data loss |
+| **At-least-once** | Events are not lost under committed guarantees, but may be processed more than once | Dedup/idempotency, conflict checks |
+| **Exactly-once** | Resulting effects are guaranteed once **within a specific implementation scope** | Verify source, state, checkpoint, and sink all participate |
 
-Không có một nhãn giao nhận nào tự bảo đảm rằng **mọi API HTTP hoặc hệ thống bên ngoài** được gọi đúng một lần. Chẳng hạn, một streaming engine có exactly-once cho state nội bộ vẫn có thể gọi API thanh toán bên ngoài nhiều lần nếu không dùng idempotency key hoặc transaction/outbox phù hợp.
+No delivery label alone guarantees that **every external HTTP API or system** is invoked exactly once. For example, a streaming engine with exactly-once internal state can still call an external payment API multiple times without an idempotency key or proper transaction/outbox.
 
-### 12.2. Tại sao checkpoint cần gắn state với tiến độ đọc?
+### 12.2. Why Must Checkpoints Tie State to Read Progress?
 
-Một consumer đã xử lý `E01` và cộng `100000` vào state. Ngay sau đó tiến trình crash. Nếu offset chưa được lưu nhất quán với state:
+A consumer processed `E01` and added `100000` to state. Immediately afterward, the process crashes. If the offset was not saved consistently with state:
 
-- **State đã cộng, offset cũ:** replay `E01` có thể cộng lại.
-- **Offset mới, state cũ:** `E01` có thể bị bỏ qua dù chưa đóng góp.
-- **State và offset khôi phục nhất quán:** hệ thống có thể tiếp tục theo bảo đảm của engine.
+- **State updated, old offset:** replaying `E01` may add it again.
+- **New offset, old state:** `E01` may be skipped without having contributed.
+- **Consistent state and offset recovery:** the system can resume under the engine's guarantees.
 
-State checkpoint và tiến độ nguồn phải được phối hợp; sink bên ngoài cũng cần bảo đảm tương thích nếu kết quả đã được ghi trước khi crash.
+State checkpoints and source progress must be coordinated; external sinks also need compatible guarantees if results were written before the crash.
 
-### 12.3. Dữ liệu trùng và xung đột
+### 12.3. Duplicates and Conflicts
 
-Chống trùng theo `eventId` chỉ chính xác nếu nguồn cam kết `eventId` định danh duy nhất sự kiện logic. Có ba trường hợp:
+Deduplication by `eventId` is only accurate if the source guarantees `eventId` uniquely identifies a logical event. There are three cases:
 
-- **Cùng ID, cùng payload đã chuẩn hóa:** replay; không cộng lần hai.
-- **Cùng ID, payload khác:** xung đột; cách ly/không công bố tùy hợp đồng.
-- **ID khác, cùng orderId/version:** có thể trùng phiên bản nghiệp vụ; phải có chính sách ở **cấp business key**, không chỉ eventId.
+- **Same ID, same normalized payload:** replay; do not add a second time.
+- **Same ID, different payload:** conflict; quarantine/withhold publication per contract.
+- **Different ID, same orderId/version:** may duplicate a business version; requires a policy at the **business key level**, not just eventId.
 
-TTL của dedup state quyết định phạm vi chống trùng. Một event phát lại **sau thời gian TTL** có thể bị coi là mới; nếu yêu cầu không bao giờ tính trùng, cần thêm ràng buộc bền vững hoặc cơ chế truy nguyên ngoài RAM.
+The TTL of dedup state determines the deduplication horizon. An event replayed **after the TTL expires** may be treated as new; if duplicate counting must never happen, add durable constraints or trace mechanisms beyond RAM.
 
-## 13. Batch, micro-batch và streaming cùng giải quyết một bài toán
+## 13. Batch, Micro-Batch, and Streaming Solving the Same Problem
 
-| Đặc điểm | Batch | Micro-batch | Streaming xử lý theo sự kiện |
+| Aspect | Batch | Micro-batch | Per-event Streaming |
 |---|---|---|---|
-| **Đầu vào** | Tập đã chốt theo run/snapshot | Các đoạn hữu hạn liên tục nối tiếp | Nguồn tiếp diễn, xử lý khi event đến |
-| **Điểm kết thúc** | Có đối với một run | Có đối với từng micro-batch, không nhất thiết có đối với toàn nguồn | Không có mặc định cho toàn nguồn |
-| **Độ trễ đầu ra** | Theo lịch và thời gian job | Phụ thuộc chu kỳ micro-batch | Có thể thấp hơn, phụ thuộc pipeline và sink |
-| **State** | Theo run/chunk, có thể lưu checkpoint | Có thể giữ xuyên các micro-batch | Thường keyed/window state liên tục |
-| **Xử lý late events** | Backfill/correction theo run | Chính sách window và cập nhật giữa batches | Watermark/window/side output/retraction |
-| **Đối soát** | Theo manifest, snapshot, run | Theo từng batch/offset/window | Theo position, window, result version |
-| **Khả năng phân tán** | Shuffle, partition, retry | Phân phối từng đợt | Phân vùng theo key, state backend, checkpoint |
+| **Input** | Set finalized by run/snapshot | Consecutive continuous finite slices | Ongoing source, processed as events arrive |
+| **End point** | Yes for a run | Yes for each micro-batch, not necessarily for the whole source | None by default for the whole source |
+| **Output latency** | Scheduled and job-duration bound | Depends on micro-batch interval | Potentially lower, depends on pipeline and sink |
+| **State** | Per run/chunk, checkpointable | Can persist across micro-batches | Usually continuous keyed/window state |
+| **Late events handling** | Backfill/correction by run | Window policies and updates across batches | Watermark/window/side output/retraction |
+| **Reconciliation** | By manifest, snapshot, run | By batch/offset/window | By position, window, result version |
+| **Distribution** | Shuffle, partition, retry | Batch-wise distribution | Key partitioning, state backend, checkpoint |
 
-**Micro-batch không có nghĩa toàn bộ nguồn trở nên hữu hạn.** Một micro-batch có thể kết thúc, nhưng sau đó có micro-batch tiếp theo. Khi đánh giá độ đúng, phải biết **state và vị trí nguồn có được giữ nhất quán giữa các đợt không**.
+**Micro-batching does not make the overall source finite.** One micro-batch can finish, only to be followed by the next micro-batch. When assessing correctness, verify whether **state and source positions are maintained consistently across batches**.
 
-### 13.1. Kết hợp snapshot lịch sử với CDC/live stream
+### 13.1. Combining Historical Snapshots with CDC/Live Streams
 
-Một hệ thống thường cần:
+A system often needs:
 
 ```mermaid
 flowchart TB
-    A["Snapshot tại mốc nguồn H"] --> B["Batch/rebuild vào staging"]
-    C["CDC / live log sau H"] --> D["Catch-up + dedup/version"]
+    A["Snapshot at source mark H"] --> B["Batch/rebuild into staging"]
+    C["CDC / live log after H"] --> D["Catch-up + dedup/version"]
     B --> E["State/materialized view V2"]
     D --> E
-    E --> F["Đối soát nguồn + group"]
+    E --> F["Source + group reconciliation"]
     F --> G["Atomic publish generation"]
 ```
 
-Cần xác định đúng mốc nguồn `H`, đặc biệt khi có nhiều partition, và xử lý vùng chồng giữa snapshot và CDC. **High-water mark của log không phải watermark của event time**: một thay đổi nằm sau `H` có thể sửa giao dịch thuộc kỳ cũ.
+Source mark `H` must be determined accurately, especially across multiple partitions, and the overlap between snapshot and CDC handled properly. **The log's high-water mark is not an event-time watermark**: a change after `H` can modify a transaction from an earlier period.
 
-Khi chạy bù, không được để bản lịch sử đến sau overwrite state mới. Với nguồn snapshot phiên bản, có thể dùng conditional upsert theo business version; với kết quả tái tính toàn bộ, nên dùng staging, catch-up và cutover có kiểm chứng.
+When catching up, do not let historical records arriving later overwrite newer state. For versioned snapshot sources, conditional upserts by business version can be used; for full recomputations, use staging, catch-up, and verified cutover.
 
-## 14. Xử lý phân tán: nhiều partition không tạo thứ tự toàn cục
+## 14. Distributed Processing: Multiple Partitions Do Not Create Global Order
 
-### 14.1. Khóa partition ảnh hưởng khả năng xử lý đúng
+### 14.1. Partition Keys Affect Correctness
 
-Nếu mọi sự kiện của cùng `orderId` được partition theo `orderId` một cách nhất quán, một worker có thể duy trì trạng thái theo đơn dễ hơn. Nếu cùng đơn xuất hiện ở nhiều partition hoặc nhiều nguồn, cần cơ chế tái phân vùng hoặc phối hợp state để tránh cập nhật sai thứ tự.
+If all events for the same `orderId` are consistently partitioned by `orderId`, one worker can maintain per-order state more easily. If the same order appears across multiple partitions or sources, repartitioning or state coordination is needed to prevent out-of-order updates.
 
-Trên một partition có thể có offset tăng, nhưng **không thể suy ra** mọi event trên mọi partition có một thứ tự thời gian chung.
+Within one partition offsets may increase, but **you cannot infer** a common temporal order across all events on all partitions.
 
-### 14.2. Tính kết hợp của accumulator
+### 14.2. Associativity of Accumulators
 
-Với doanh thu theo `(region, windowStart)`, mỗi bản ghi hợp lệ đóng góp cặp:
+For revenue by `(region, windowStart)`, each valid record contributes the pair:
 
 \[
 (\mathrm{count},\mathrm{sumAmount}) = (1,\mathrm{amount}).
 \]
 
-Hai phần kết quả có thể gộp:
+Two partial results can merge:
 
 \[
 (c_1,s_1)\oplus(c_2,s_2)=(c_1+c_2,\ s_1+s_2).
 \]
 
-Tính kết hợp này cho phép partial aggregation theo partition, sau đó merge theo key. Nhưng phải đảm bảo **mỗi event chỉ đóng góp một lần theo hợp đồng**. Nếu cùng ID tồn tại ở hai partition và cả hai đã cộng rồi mới merge, phép cộng đúng về toán học vẫn cho kết quả nghiệp vụ sai.
+This associativity enables partial aggregation per partition followed by key-based merging. However, **each event must contribute only once under the contract**. If the same ID exists on two partitions and both add it before merging, mathematically valid addition still yields an incorrect business result.
 
-Với weighted average, gộp `(weightedSum, weightSum)`, không lấy trung bình cộng của các average đã làm tròn. Với exact percentile, median hoặc cập nhật/xóa, cấu trúc state phải giàu hơn một `SUM`.
+For weighted averages, merge `(weightedSum, weightSum)` rather than averaging rounded averages. For exact percentiles, medians, or updates/deletes, state structures must be richer than a simple `SUM`.
 
-### 14.3. Tính nhất quán của kết quả công bố
+### 14.3. Consistency of Published Results
 
-Khi nhiều worker tạo output, một cửa sổ có thể nhận bản **provisional**, bản **final theo watermark** và bản **correction**. Sink nên dùng khóa ổn định như `(metric, region, windowStart)` và `resultVersion`, đồng thời quản lý commit để bản cũ không ghi đè bản mới.
+When multiple workers produce outputs, a window may receive a **provisional** record, a **watermark-final** record, and a **correction**. Sinks should use stable keys like `(metric, region, windowStart)` and `resultVersion`, while managing commits so older versions cannot overwrite newer ones.
 
-Nếu không có cơ chế version/upsert, dashboard có thể hiển thị nhiều dòng “doanh thu 09:00–09:05” và cộng trùng chúng.
+Without versioning/upsert mechanisms, dashboards may display multiple rows for "09:00–09:05 revenue" and double-sum them.
 
-## 15. Đối soát một luồng vẫn tiếp diễn bằng cách nào?
+## 15. How Do You Reconcile a Still-Continuing Stream?
 
-Không thể đợi “toàn bộ luồng” kết thúc. Thay vào đó, đối soát các **phạm vi có thể chốt**:
+You cannot wait for "the whole stream" to finish. Instead, reconcile **scopes that can be finalized**:
 
-1. **Theo vị trí nguồn:** các offset/sequence đã xác nhận trên từng partition.
-2. **Theo cửa sổ event time:** số event được nhận/chấp nhận/loại và kết quả theo `(key, window)`.
-3. **Theo snapshot/version:** tập dữ liệu nguồn và tham chiếu cùng thời điểm đã chốt.
-4. **Theo generation báo cáo:** kết quả đã được build, bắt kịp và publish một cách nhất quán.
-5. **Theo bản ghi hợp lệ:** đếm `received, invalid, duplicate, late, filtered, unmatched, included` với các nhánh loại trừ nhau.
+1. **By source position:** acknowledged offsets/sequences on each partition.
+2. **By event-time window:** received/accepted/dropped event counts and results per `(key, window)`.
+3. **By snapshot/version:** finalized point-in-time source and reference datasets.
+4. **By report generation:** results built, caught up, and published consistently.
+5. **By valid records:** mutually exclusive counts `received, invalid, duplicate, late, filtered, unmatched, included`.
 
-### 15.1. Mỗi bản ghi bị loại cần có lý do
+### 15.1. Every Dropped Record Needs a Reason
 
-Đối với dữ liệu tài chính, việc chỉ biết “đã xử lý 100.000 event” là chưa đủ. Cần thêm:
+For financial data, knowing only "processed 100,000 events" is not enough. You also need:
 
-| Chỉ số | Điều cần kiểm chứng |
+| Metric | What to Verify |
 |---|---|
-| `received_count` | Số lần nhận thực tế theo nguồn và mốc offset |
-| `invalid_count` | Payload không parse/validate được, mã lỗi cụ thể |
-| `duplicate_count` | Số lần replay cùng sự kiện logic |
-| `conflict_count` | Cùng ID nhưng nội dung khác, không chọn tùy tiện |
-| `late_count` / `late_amount` | Bản đến sau watermark/TTL và tác động số tiền |
-| `filtered_count` | Hợp lệ nhưng không thuộc chỉ số nghiệp vụ |
-| `unmatched_count` | Thiếu tham chiếu khi join, không biến mất âm thầm |
-| `included_count` | Đóng góp thực sự vào state |
-| `open_window_keys` / `state_bytes` | Tài nguyên và số cửa sổ còn chờ |
-| `published_versions` / `correction_count` | Theo dõi các phiên bản của kết quả |
-| `consumer_lag` / `watermark_lag` | Mức chậm so với nguồn và event time |
-| `checkpoint_failures` / `sink_errors` | Nguy cơ sai lệch sau restart/retry |
+| `received_count` | Actual deliveries received by source and offset mark |
+| `invalid_count` | Unparseable/invalid payloads with specific error codes |
+| `duplicate_count` | Replays of the same logical event |
+| `conflict_count` | Same ID with differing content, not arbitrarily chosen |
+| `late_count` / `late_amount` | Records arriving past watermark/TTL and their monetary impact |
+| `filtered_count` | Valid records outside business metrics |
+| `unmatched_count` | Missing join references, never silently vanished |
+| `included_count` | Actual contributions to state |
+| `open_window_keys` / `state_bytes` | Resource usage and pending windows |
+| `published_versions` / `correction_count` | Tracking result versions |
+| `consumer_lag` / `watermark_lag` | Lag behind source and event time |
+| `checkpoint_failures` / `sink_errors` | Risk of drift after restart/retry |
 
-Số event **late** có thể nhỏ nhưng mang tiền lớn. Vì vậy ngoài count cần đối soát giá trị tiền và nguồn sự kiện bị loại. Dữ liệu nhạy cảm trong luồng lỗi cần tuân thủ chính sách lưu trữ/ẩn thông tin của tổ chức.
+The number of **late** events may be small while carrying large monetary amounts. Therefore, reconcile both monetary values and source origin of dropped records alongside counts. Sensitive data in error streams must comply with organizational retention and masking policies.
 
-### 15.2. Kiểm thử xác định trên một đoạn luồng hữu hạn
+### 15.2. Deterministic Testing on a Finite Stream Segment
 
-Để kiểm thử một pipeline streaming, có thể đưa **tập event mẫu hữu hạn** vào một hàm chuyển trạng thái rồi so sánh kết quả với tính toán độc lập. Điều này không biến hệ thống production thành batch; nó chỉ giúp logic có thể kiểm tra tái lập.
+To test a streaming pipeline, feed a **finite sample event set** into a state transition function and compare outputs against an independent calculation. This does not make production a batch system; it makes the logic reproducibly testable.
 
-Ví dụ với bài Java:
+For example, with the Java exercise:
 
-- Đảo thứ tự hai bản **cùng cửa sổ nhưng đều đến trước watermark**: aggregate cuối phải giống nhau.
-- Cho bản `09:02` đến **sau watermark 09:05**: xác minh chính sách late như đã thiết kế.
-- Gửi lại `E02`: không cộng trùng.
-- Dùng `eventId=E02` nhưng amount khác: phải phát hiện xung đột.
-- Dùng source snapshot của khách thiếu `C99`: đếm unmatched.
-- Đưa sự kiện đúng `09:05:00`: thuộc window 09:05, không vào 09:00.
-- Giả lập consumer restart: kiểm tra trạng thái offset và sink giữ idempotency.
-- Tăng tốc độ sự kiện: kiểm tra queue bounded, lag, checkpoint và backpressure.
+- Reverse the order of two records in the **same window arriving before the watermark**: the final aggregate must remain identical.
+- Send a `09:02` record **after the `09:05` watermark**: verify the designed late policy.
+- Redeliver `E02`: no duplicate addition.
+- Use `eventId=E02` with a different amount: must detect a conflict.
+- Use a customer snapshot missing `C99`: count as unmatched.
+- Feed an event at exactly `09:05:00`: belongs to window `09:05`, not `09:00`.
+- Simulate a consumer restart: verify offset state and sink idempotency.
+- Increase event rate: verify bounded queues, lag, checkpoints, and backpressure.
 
-### 15.3. Phân biệt đúng một phần với đúng toàn diện
+### 15.3. Distinguish Partial Correctness from End-to-End Correctness
 
-Một chương trình có thể tính đúng `SUM` trên các event nó **đã nhận**, nhưng vẫn sai báo cáo vì:
+A program can compute `SUM` accurately on the events it **received** and still produce a wrong report because:
 
-- Nguồn bị mất sự kiện do retention.
-- Consumer bỏ sót một partition.
-- Thời gian từ nguồn sai.
-- Join với bảng tham chiếu không đúng phiên bản.
-- Sự kiện late bị bỏ nhưng báo cáo lại được mô tả là “đầy đủ”.
-- Sink ghi chồng một phiên bản cũ lên bản mới.
+- The source lost events due to retention.
+- The consumer missed a partition.
+- Source timestamps were wrong.
+- Joins used the wrong version of a reference table.
+- Late events were dropped while the report was labeled "complete."
+- The sink overwrote a newer version with an older one.
 
-Vì vậy phải kiểm chứng **source → transformation → state → output**, không chỉ riêng hàm cộng.
+Therefore, verify **source → transformation → state → output**, not just the summation function.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-- **“Luồng là một danh sách dài”**: không có phạm vi cuối xác định để `collect` toàn bộ.
-- **“Java Stream là Kafka Stream”**: Stream API không tự có broker/checkpoint/watermark.
-- **“Đọc tới offset mới nhất là đã có mọi giao dịch”**: dữ liệu đến muộn hoặc nguồn chưa phát vẫn có thể xuất hiện.
-- **“Offset càng lớn thì eventTime càng mới”**: thứ tự trong log khác thứ tự nghiệp vụ.
-- **“Không có event trong 1 phút thì luồng đã hết”**: không có thông điệp không đồng nghĩa đã kết thúc.
-- **“Cửa sổ đã kết thúc nghĩa là không còn late event”**: cần watermark và chính sách trễ.
-- **“Watermark là bằng chứng tất cả dữ liệu đã đến”**: watermark là tiến triển theo giả định/config.
-- **“Lọc event trước khi parse/validate toàn bộ là luôn đúng”**: có thể không biết số và chất lượng dữ liệu đã bỏ.
-- **“Đã `distinct` eventId là đủ cho mọi cập nhật”**: version nghiệp vụ và refund có ngữ nghĩa riêng.
-- **“Giữ tất cả ID trong HashSet không có vấn đề”**: state tăng không giới hạn nếu luồng dài hạn.
-- **“Hết TTL vẫn chống trùng vĩnh viễn”**: bản replay sau TTL có thể bị nhận như mới.
-- **“Cộng các sum partition luôn đúng”**: sai nếu cùng event được cộng nhiều nơi.
-- **“Đã có checkpoint thì API ngoài chắc chắn gọi một lần”**: exactly-once có phạm vi cụ thể.
-- **“Thêm queue lớn là chữa được mọi overload”**: backlog vẫn tăng nếu tải vượt năng lực dài hạn.
-- **“Late event bị bỏ thì không cần báo cáo”**: phải đo tác động và lý do.
-- **“Kết quả đã publish không thay đổi”**: correction/retraction có thể cần thiết.
-- **“Một micro-batch kết thúc nghĩa là cả nguồn đã kết thúc”**: micro-batch chỉ là lát cắt hữu hạn.
+- **"A stream is just a long list"**: there is no fixed end to `collect` everything.
+- **"Java Stream is Kafka Streams"**: the Stream API does not provide brokers, checkpoints, or watermarks.
+- **"Reading up to the latest offset means having all transactions"**: late data or unemitted source events may still appear.
+- **"Larger offset means newer eventTime"**: log order differs from business occurrence order.
+- **"No events for 1 minute means the stream ended"**: absence of messages does not mean completion.
+- **"Window ended means no more late events"**: requires watermarks and lateness policies.
+- **"Watermark is proof all data has arrived"**: watermarks are progress estimates based on configuration/assumptions.
+- **"Filtering events before full parse/validation is always right"**: you may lose visibility into dropped volume and data quality.
+- **"`distinct` on eventId is enough for all updates"**: business versions and refunds have their own semantics.
+- **"Keeping all IDs in a HashSet is harmless"**: state grows unboundedly on long-lived streams.
+- **"After TTL expires, dedup still lasts forever"**: replays post-TTL can be treated as new.
+- **"Summing partition sums is always right"**: wrong if the same event was summed in multiple places.
+- **"Having checkpoints guarantees external APIs are called once"**: exactly-once has specific boundaries.
+- **"Adding a bigger queue cures any overload"**: backlog still grows if load exceeds long-term capacity.
+- **"Dropped late events need no reporting"**: impact and reasons must be measured.
+- **"Published results never change"**: corrections/retractions may be necessary.
+- **"One micro-batch finishing means the whole source finished"**: a micro-batch is only a finite slice.
 
-## 17. Câu hỏi và bài tập thực hành
+## 17. Questions and Practice Exercises
 
-1. Giải thích sự khác nhau giữa file batch đã chốt, `List<Order>` và luồng sự kiện liên tục về **khả năng biết điểm kết thúc**.
-2. Một consumer không nhận event trong 10 phút. Vì sao không được suy ra toàn bộ luồng đã hoàn tất?
-3. Sự kiện `A` xảy ra lúc 09:02, sự kiện `B` xảy ra lúc 09:06 nhưng `A` đến sau `B`. Bạn dùng trục thời gian nào để group doanh thu theo lúc phát sinh?
-4. Với cửa sổ `[09:00,09:05)` và `[09:05,09:10)`, sự kiện đúng 09:05:00 thuộc cửa sổ nào? Vì sao cần ranh giới nửa mở?
-5. Watermark hiện tại là 09:05, sau đó nhận sự kiện 09:02. Nêu ba chính sách có thể áp dụng và tác động của từng chính sách tới kết quả công bố.
-6. Dữ liệu có tốc độ đến 5.000/s nhưng xử lý 3.000/s trong 10 phút. Backlog lý tưởng hóa tăng bao nhiêu? Những metric nào giúp phát hiện?
-7. Một `HashSet<eventId>` giữ mãi trong RAM; điều gì xảy ra khi hệ thống nhận hàng tỷ event? TTL giải quyết và tạo ra rủi ro gì?
-8. Với ví dụ Java, tính số tiền trong các cửa sổ đã `EMIT` và số tiền vẫn nằm trong cửa sổ còn mở. Vì sao tổng là `530000`?
-9. Tại sao `E02` ở đợt 2 không làm tăng doanh thu? Điều gì xảy ra nếu cùng eventId nhưng amount khác?
-10. Thay chính sách `late=drop` bằng chính sách **chấp nhận correction**. Cần thêm state, version kết quả và hợp đồng sink nào?
-11. So sánh `OrderPaid` và `RefundIssued`. Vì sao không được khử trùng theo `orderId` rồi chỉ giữ sự kiện mới nhất?
-12. Nếu hai partition chứa sự kiện của cùng order, một `Map` ở từng worker có phát hiện trùng toàn cục không? Có thể partition lại hoặc phối hợp thế nào?
-13. Một job batch được chạy để tính lại ngày hôm qua từ event log. Cần chốt những gì để lần chạy khác vẫn có thể đối soát: snapshot, time scope, reference version, offset và contract?
-14. Giải thích vì sao checkpoint state và source offset phải nhất quán khi consumer crash. Sink có cần cơ chế idempotency riêng không?
-15. Thiết kế dashboard vận hành cho một pipeline sự kiện: ít nhất tám metric về tốc độ đến, xử lý, consumer lag, watermark lag, state size, late events, duplicates và checkpoint.
-16. Hãy mô tả một phép tổng hợp **không thể tính chính xác từ `SUM/COUNT` state cũ**, ví dụ median hoặc chuyển ngày UTC sang ngày địa phương; cần lưu thêm hoặc phát lại dữ liệu nào?
+1. Explain the difference between a finalized batch file, `List<Order>`, and a continuous event stream regarding **knowing the end point**.
+2. A consumer receives no events for 10 minutes. Why cannot you conclude the entire stream is complete?
+3. Event `A` occurred at 09:02 and event `B` occurred at 09:06, yet `A` arrives after `B`. Which time axis do you use to group revenue by occurrence time?
+4. Given windows `[09:00,09:05)` and `[09:05,09:10)`, which window does an event at exactly 09:05:00 belong to? Why are half-open boundaries needed?
+5. The current watermark is 09:05, and then an event at 09:02 arrives. State three possible policies and each policy's impact on published results.
+6. Data arrives at 5,000/s while processing runs at 3,000/s for 10 minutes. How much does the idealized backlog grow? Which metrics help detect this?
+7. A `HashSet<eventId>` is kept forever in RAM; what happens when the system receives billions of events? What does TTL solve and what risk does it introduce?
+8. In the Java example, compute the total in `EMIT`ted windows and the amount still in open windows. Why is the total `530000`?
+9. Why does `E02` in batch 2 not increase revenue? What happens if it has the same eventId but a different amount?
+10. Replace `late=drop` with a policy **accepting corrections**. What additional state, result versioning, and sink contract are required?
+11. Compare `OrderPaid` and `RefundIssued`. Why cannot you deduplicate by `orderId` and keep only the latest event?
+12. If two partitions contain events for the same order, can a per-worker `Map` detect duplicates globally? How can you repartition or coordinate?
+13. A batch job runs to recompute yesterday from the event log. What must be pinned so another run can reconcile: snapshot, time scope, reference version, offsets, and contract?
+14. Explain why state checkpoints and source offsets must be consistent when a consumer crashes. Does the sink also need its own idempotency mechanism?
+15. Design an operational dashboard for an event pipeline: at least eight metrics covering arrival rate, processing rate, consumer lag, watermark lag, state size, late events, duplicates, and checkpoints.
+16. Describe an aggregation **that cannot be computed accurately from old `SUM/COUNT` state**, such as median or converting UTC days to local days; what additional data must be stored or replayed?
 
-**Ghi nhớ:** **Luồng sự kiện không có điểm kết thúc cố định** nghĩa là nguồn có thể tiếp tục sinh dữ liệu, không thể đợi “đọc xong tất cả” để mới xử lý. Hãy dùng phép biến đổi độc lập khi có thể; khi cần dedup, join, gom nhóm hoặc tổng hợp, thiết kế **state có khóa và vòng đời rõ**, chia phạm vi bằng **window**, dùng **watermark và chính sách late events** để công bố, đồng thời theo dõi **offset, retry, checkpoint, backpressure và nguồn dữ liệu**. Java Collections/Stream API hữu ích để viết và kiểm thử logic của từng sự kiện hoặc lát cắt, nhưng xử lý streaming/phân tán còn cần nền tảng vận hành bền vững. Trong **DATA_PROCESSING**, kết quả chỉ đáng tin khi các bước chuẩn hóa, lọc, biến đổi, join, tổng hợp và đối soát thống nhất về **thời gian, khóa, phiên bản, phạm vi và bảo đảm ghi**.
+**Key takeaway:** **An event stream without a fixed end** means the source may keep generating data, so you cannot wait to "finish reading everything" before processing. Use independent transformations whenever possible; when deduplication, joins, grouping, or aggregation are required, design **keyed state with a clear lifecycle**, scope results with **windows**, publish via **watermarks and late-event policies**, and monitor **offsets, retries, checkpoints, backpressure, and data sources**. Java Collections/Stream API are useful for writing and testing per-event or slice logic, but streaming/distributed processing still requires a durable operational foundation. In **DATA_PROCESSING**, results are reliable only when normalization, filtering, transformation, joins, aggregation, and reconciliation agree on **time, keys, versions, scope, and write guarantees**.

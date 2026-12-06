@@ -1,14 +1,14 @@
-# Thiết kế trường phân biệt kiểu theo giá trị nghiệp vụ
+# Designing a Type Discriminator Based on Business Values
 
-Khi một JSON field có thể chứa nhiều kiểu object khác nhau, Jackson cần một dấu hiệu để biết nên tạo class Java nào. Ví dụ, một giao dịch có thể thanh toán bằng thẻ, chuyển khoản hoặc ví điện tử; một message có thể là sự kiện tạo người dùng, cập nhật hóa đơn hoặc hủy đơn hàng. Nếu chỉ khai báo kiểu base như `PaymentMethod` hoặc `DomainEvent`, Jackson chưa đủ thông tin để chọn subtype cụ thể khi deserialize.
+When a JSON field can hold multiple object types, Jackson needs a signal to know which Java class to instantiate. For instance, a transaction might be paid by card, bank transfer, or digital wallet; a message might be a user creation, invoice update, or order cancellation event. If only a base type like `PaymentMethod` or `DomainEvent` is declared, Jackson lacks enough information to pick the concrete subtype during deserialization.
 
-Một cách phổ biến là đặt **trường phân biệt kiểu** (type discriminator) trong JSON. Giá trị của trường này mô tả loại nghiệp vụ, chẳng hạn `"method": "bank_transfer"` hoặc `"eventType": "user.registered"`. Jackson ánh xạ các giá trị nghiệp vụ đó tới các subtype Java bằng cơ chế polymorphic type handling.
+A common approach is placing a **type discriminator** in the JSON. This field's value describes the business type, such as `"method": "bank_transfer"` or `"eventType": "user.registered"`. Jackson maps those business values to Java subtypes via its polymorphic type handling mechanism.
 
-Thiết kế discriminator tốt cần tách biệt hợp đồng dữ liệu với tên class triển khai. Giá trị như `bank_transfer` nên ổn định dù class được đổi tên từ `BankTransferPayment` sang một tên khác. Bài này tập trung vào cách chọn tên trường và giá trị discriminator, cấu hình `@JsonTypeInfo`, đăng ký subtype, xử lý tương thích và kiểm soát dữ liệu đầu vào.
+Good discriminator design decouples the data contract from implementation class names. A value like `bank_transfer` should stay stable even if the class is renamed from `BankTransferPayment` to another name. This article focuses on choosing discriminator field names and values, configuring `@JsonTypeInfo`, registering subtypes, handling compatibility, and controlling input data.
 
-## 1. Vì sao cần trường phân biệt kiểu?
+## 1. Why Is a Type Discriminator Needed?
 
-Giả sử hệ thống có một kiểu thanh toán trừu tượng:
+Suppose a system has an abstract payment type:
 
 ```java
 public abstract class PaymentMethod {
@@ -24,7 +24,7 @@ public abstract class PaymentMethod {
 }
 ```
 
-Hai subtype có dữ liệu riêng:
+Two subtypes carry their own data:
 
 ```java
 public class CardPayment extends PaymentMethod {
@@ -61,7 +61,7 @@ public class BankTransferPayment extends PaymentMethod {
 }
 ```
 
-Nếu JSON chỉ có các field dữ liệu:
+If the JSON only has data fields:
 
 ```json
 {
@@ -71,9 +71,9 @@ Nếu JSON chỉ có các field dữ liệu:
 }
 ```
 
-Jackson không thể luôn suy luận rằng object này phải trở thành `BankTransferPayment`. Các field riêng có thể là field mở rộng, bị thiếu hoặc trùng với kiểu khác. Suy luận subtype bằng cách đoán dựa trên sự hiện diện của field dễ tạo hành vi mơ hồ.
+Jackson cannot always infer that this object should become a `BankTransferPayment`. Specific fields could be extension fields, omitted, or shared with another type. Guessing subtypes based on field presence easily leads to ambiguous behavior.
 
-Thêm discriminator làm ý định rõ ràng:
+Adding a discriminator makes the intent explicit:
 
 ```json
 {
@@ -84,29 +84,29 @@ Thêm discriminator làm ý định rõ ràng:
 }
 ```
 
-Giờ đây, `method = "bank_transfer"` là chỉ dẫn rõ để Jackson chọn `BankTransferPayment`.
+Now, `method = "bank_transfer"` is an explicit instruction for Jackson to select `BankTransferPayment`.
 
-Một discriminator có ba vai trò:
+A discriminator serves three roles:
 
-1. **Nhận diện biến thể:** cho biết object thuộc loại nghiệp vụ nào.
-2. **Chọn subtype:** ánh xạ giá trị trên wire tới class Java cụ thể.
-3. **Giữ ổn định hợp đồng:** cho phép đổi tên class hoặc package mà không buộc producer thay đổi JSON.
+1. **Variant identification:** indicates which business type the object belongs to.
+2. **Subtype selection:** maps the wire value to a concrete Java class.
+3. **Contract stability:** allows renaming classes or packages without forcing producers to alter JSON.
 
-## 2. Chọn giá trị nghiệp vụ thay vì tên class
+## 2. Choosing Business Values Instead of Class Names
 
-Với polymorphism, Jackson có nhiều cách mã hóa type id. Khi JSON đến từ hệ thống bên ngoài, nên ưu tiên tên logic ổn định bằng `JsonTypeInfo.Id.NAME`.
+For polymorphism, Jackson has multiple ways to encode a type id. When JSON arrives from external systems, prefer stable logical names via `JsonTypeInfo.Id.NAME`.
 
-Ví dụ:
+For example:
 
-| Giá trị discriminator | Subtype Java |
+| Discriminator Value | Java Subtype |
 |---|---|
 | `card` | `CardPayment` |
 | `bank_transfer` | `BankTransferPayment` |
 | `digital_wallet` | `WalletPayment` |
 
-Các giá trị này mô tả phương thức thanh toán theo ngôn ngữ nghiệp vụ. Chúng không tiết lộ package hoặc tên class.
+These values describe the payment method in business terminology. They do not expose packages or class names.
 
-Tránh dùng các giá trị như:
+Avoid values like:
 
 ```json
 {
@@ -114,24 +114,24 @@ Tránh dùng các giá trị như:
 }
 ```
 
-Tên class là chi tiết triển khai. Khi đổi package, chia module hoặc refactor class, payload cũ có thể không còn deserialize được. Ngoài ra, class-name type id và default typing mở rộng bề mặt rủi ro khi xử lý JSON không tin cậy.
+Class names are implementation details. When packages change, modules split, or classes are refactored, old payloads may fail to deserialize. Furthermore, class-name type ids and default typing widen the risk surface when handling untrusted JSON.
 
-Một discriminator tốt nên có các đặc điểm:
+A good discriminator should have these qualities:
 
-- **Ổn định:** không đổi chỉ vì refactor code.
-- **Có ý nghĩa nghiệp vụ:** người tích hợp có thể hiểu giá trị mà không biết class Java.
-- **Ngắn và nhất quán:** dùng quy ước như snake_case hoặc dotted name.
-- **Không phụ thuộc ngôn ngữ hiển thị:** tránh label đã dịch như `"Chuyển khoản"` hoặc `"Bank transfer"` nếu chúng có thể thay đổi.
-- **Không phụ thuộc database ID nội bộ:** ID có thể thay đổi theo môi trường hoặc lần triển khai.
-- **Có chính sách versioning:** khi loại nghiệp vụ đổi nghĩa, cần định nghĩa alias hoặc version contract rõ ràng.
+- **Stable:** does not change simply due to code refactoring.
+- **Business-meaningful:** integrators can understand the value without knowing Java classes.
+- **Short and consistent:** follows a convention such as snake_case or dotted names.
+- **Independent of display language:** avoid localized labels like `"Chuyển khoản"` or `"Bank transfer"` that might change.
+- **Independent of internal database IDs:** IDs can differ across environments or deployments.
+- **Governed by a versioning policy:** when a business type's meaning changes, define clear aliases or version the contract.
 
-Ví dụ, `bank_transfer` tốt hơn `BankTransferPayment`, `com.acme.payments.BankTransferPayment` hoặc `"Chuyển khoản ngân hàng"`.
+For example, `bank_transfer` is better than `BankTransferPayment`, `com.acme.payments.BankTransferPayment`, or `"Chuyển khoản ngân hàng"`.
 
-## 3. Cấu hình discriminator bằng @JsonTypeInfo
+## 3. Configuring a Discriminator with @JsonTypeInfo
 
-Trong Jackson 2.x, annotation `@JsonTypeInfo` thuộc package `com.fasterxml.jackson.annotation`. Nó mô tả cách type metadata được lưu trong JSON và cách Jackson giải quyết subtype.
+In Jackson 2.x, the `@JsonTypeInfo` annotation belongs to package `com.fasterxml.jackson.annotation`. It describes how type metadata is stored in JSON and how Jackson resolves subtypes.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 @JsonTypeInfo(
@@ -145,18 +145,18 @@ Ví dụ cơ bản:
         @JsonSubTypes.Type(value = WalletPayment.class, name = "digital_wallet")
 })
 public abstract class PaymentMethod {
-    // Các thuộc tính dùng chung
+    // Shared properties
 }
 ```
 
-Các thành phần chính:
+Key components:
 
-- `use = JsonTypeInfo.Id.NAME`: sử dụng tên logic thay vì tên class.
-- `include = JsonTypeInfo.As.PROPERTY`: ghi type id thành một JSON property trong object.
-- `property = "method"`: tên field discriminator trên wire.
-- `@JsonSubTypes`: ánh xạ từng giá trị nghiệp vụ tới subtype Java tương ứng.
+- `use = JsonTypeInfo.Id.NAME`: uses logical names instead of class names.
+- `include = JsonTypeInfo.As.PROPERTY`: writes the type id as a JSON property inside the object.
+- `property = "method"`: discriminator field name on the wire.
+- `@JsonSubTypes`: maps each business value to the corresponding Java subtype.
 
-JSON đầu vào:
+Input JSON:
 
 ```json
 {
@@ -167,11 +167,11 @@ JSON đầu vào:
 }
 ```
 
-Khi deserialize vào `PaymentMethod.class`, Jackson đọc `method`, tìm mapping `bank_transfer` và tạo `BankTransferPayment`. Sau đó các property còn lại được binding theo class đã chọn.
+When deserializing into `PaymentMethod.class`, Jackson reads `method`, finds the `bank_transfer` mapping, and instantiates `BankTransferPayment`. The remaining properties are then bound according to the selected class.
 
-### 3.1. Đặt annotation trên base type
+### 3.1. Placing Annotations on the Base Type
 
-Đặt `@JsonTypeInfo` trên abstract class hoặc interface giúp mọi property khai báo bằng base type sử dụng cùng quy tắc:
+Placing `@JsonTypeInfo` on an abstract class or interface lets every property declared with the base type share the same rules:
 
 ```java
 public class PaymentRequest {
@@ -209,11 +209,11 @@ JSON:
 }
 ```
 
-Vì kiểu khai báo của property `payment` là `PaymentMethod`, Jackson sử dụng metadata trên base type để chọn `CardPayment`.
+Because the declared type of the `payment` property is `PaymentMethod`, Jackson uses the metadata on the base type to select `CardPayment`.
 
-### 3.2. Đặt annotation trên một property cụ thể
+### 3.2. Placing Annotations on a Specific Property
 
-Nếu chỉ một property cần polymorphism, có thể đặt annotation tại field hoặc getter của property:
+If only one property needs polymorphism, you can place the annotations on the property field or getter:
 
 ```java
 public class WorkflowStep {
@@ -232,11 +232,11 @@ public class WorkflowStep {
 }
 ```
 
-Cách này giới hạn quy tắc polymorphism trong property đó. Khi annotation được đặt trên base type, các nơi khác dùng base type cũng có thể chịu cùng chính sách. Hãy chọn vị trí khai báo theo phạm vi hợp đồng thực tế.
+This scopes the polymorphism rule to that property. When annotations are placed on the base type, other places using the base type also inherit the same policy. Choose where to declare it based on the actual contract scope.
 
-## 4. Giá trị type id là tên logic, không phải tên class
+## 4. Type Id Values Are Logical Names, Not Class Names
 
-Có thể khai báo tên subtype ngay trong `@JsonSubTypes`:
+Subtype names can be declared directly inside `@JsonSubTypes`:
 
 ```java
 @JsonSubTypes({
@@ -245,9 +245,9 @@ Có thể khai báo tên subtype ngay trong `@JsonSubTypes`:
 })
 ```
 
-Giá trị `name` chính là type id mà producer gửi trong JSON. Jackson không cần tên class trùng với chuỗi này.
+The `name` value is the exact type id the producer sends in JSON. Jackson does not require the class name to match this string.
 
-Có thể dùng `@JsonTypeName` trên subtype để khai báo tên logic:
+You can use `@JsonTypeName` on the subtype to declare its logical name:
 
 ```java
 @JsonTypeName("bank_transfer")
@@ -256,21 +256,21 @@ public class BankTransferPayment extends PaymentMethod {
 }
 ```
 
-`@JsonTypeName` hữu ích khi muốn tên type đi cùng class subtype. Tuy nhiên, subtype vẫn cần được Jackson biết đến thông qua `@JsonSubTypes`, đăng ký programmatic hoặc cơ chế subtype discovery phù hợp. Chỉ thêm `@JsonTypeName` không phải lúc nào cũng đủ để mọi mapper tự tìm class đó.
+`@JsonTypeName` is useful when you want the type name to live with the subtype class. However, the subtype still needs to be known to Jackson via `@JsonSubTypes`, programmatic registration, or an appropriate subtype discovery mechanism. Adding `@JsonTypeName` alone is not always enough for every mapper to discover the class automatically.
 
-### 4.1. Chọn một nguồn mapping rõ ràng
+### 4.1. Choosing One Clear Mapping Source
 
-Có thể khai báo tên ở `@JsonSubTypes.Type(name = ...)` hoặc dùng `@JsonTypeName` trên class. Tránh khai báo hai nguồn khác nhau cho cùng một subtype mà không có lý do rõ ràng.
+You can declare the name in `@JsonSubTypes.Type(name = ...)` or use `@JsonTypeName` on the class. Avoid declaring two different sources for the same subtype without a clear reason.
 
-Một quy ước dễ duy trì:
+An easy-to-maintain convention:
 
-- Base type khai báo discriminator property và danh sách subtype được phép.
-- Mỗi subtype có một logical id ổn định.
-- Unit test xác nhận JSON output dùng đúng id và input map đúng class.
+- Base type declares the discriminator property and list of allowed subtypes.
+- Each subtype has one stable logical id.
+- Unit tests verify that JSON output uses the right id and input maps to the right class.
 
-### 4.2. Đăng ký subtype bằng code
+### 4.2. Registering Subtypes in Code
 
-Nếu không muốn đặt danh sách subtype trong annotation, có thể đăng ký bằng mapper:
+If you do not want to list subtypes in annotations, you can register them on the mapper:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -282,22 +282,22 @@ mapper.registerSubtypes(
 );
 ```
 
-Cách này hữu ích khi subtype đến từ module/plugin hoặc danh sách biến thể được cấu hình ở composition root. Chỉ đăng ký các subtype mà ứng dụng chủ động hỗ trợ; không lấy class name tùy ý từ payload để nạp class.
+This is useful when subtypes come from modules/plugins or when the variant list is configured at the composition root. Only register subtypes that the application actively supports; never take arbitrary class names from the payload to load classes.
 
-## 5. Thiết kế tên trường discriminator
+## 5. Designing the Discriminator Field Name
 
-Tên field cần thể hiện đúng phạm vi nghiệp vụ. Các tên phổ biến:
+The field name should accurately reflect the business domain. Common names:
 
-| Tên field | Phạm vi thường phù hợp | Ví dụ giá trị |
+| Field Name | Typically Appropriate Scope | Example Values |
 |---|---|---|
-| `type` | Một cấu trúc generic hoặc message chung | `created`, `updated` |
-| `kind` | Phân loại một nhóm object | `individual`, `company` |
-| `eventType` | Loại domain event | `order.shipped`, `user.registered` |
-| `method` | Phương thức thực hiện | `card`, `bank_transfer` |
-| `channel` | Kênh giao tiếp hoặc phân phối | `email`, `sms`, `push` |
-| `provider` | Nhà cung cấp khi provider quyết định cấu trúc subtype | `provider_a`, `provider_b` |
+| `type` | A generic structure or general message | `created`, `updated` |
+| `kind` | Categorizing a group of objects | `individual`, `company` |
+| `eventType` | Domain event kind | `order.shipped`, `user.registered` |
+| `method` | Execution method | `card`, `bank_transfer` |
+| `channel` | Communication or delivery channel | `email`, `sms`, `push` |
+| `provider` | Provider when provider determines subtype structure | `provider_a`, `provider_b` |
 
-Không nên chọn một field quá chung như `type` nếu object đã có một property nghiệp vụ khác cũng tên `type`. Ví dụ một event có thể có:
+Do not pick an overly generic field like `type` if the object already has another business property named `type`. For example, an event might have:
 
 ```json
 {
@@ -309,11 +309,11 @@ Không nên chọn một field quá chung như `type` nếu object đã có mộ
 }
 ```
 
-Ở đây, `eventType` chọn subtype của event envelope; `paymentType` mô tả phương thức thanh toán trong payload. Mỗi field có một trách nhiệm khác nhau.
+Here, `eventType` selects the subtype of the event envelope; `paymentType` describes the payment method in the payload. Each field has a distinct responsibility.
 
-### 5.1. Dùng code ổn định thay cho label hiển thị
+### 5.1. Using Stable Codes Instead of Display Labels
 
-Không dùng label giao diện làm type id:
+Do not use UI labels as type ids:
 
 ```json
 {
@@ -321,7 +321,7 @@ Không dùng label giao diện làm type id:
 }
 ```
 
-Nếu giao diện đổi ngôn ngữ sang tiếng Anh hoặc thay cách diễn đạt, contract sẽ bị ảnh hưởng. Thay bằng code ổn định:
+If the UI switches language to English or changes phrasing, the contract is affected. Replace it with a stable code:
 
 ```json
 {
@@ -329,15 +329,15 @@ Nếu giao diện đổi ngôn ngữ sang tiếng Anh hoặc thay cách diễn �
 }
 ```
 
-Label hiển thị có thể được tra cứu từ enum hoặc bảng localization ở tầng ứng dụng.
+Display labels can be looked up from an enum or localization table at the application layer.
 
-### 5.2. Không dùng giá trị thay đổi theo từng bản ghi
+### 5.2. Do Not Use Values That Vary Per Record
 
-Discriminator chọn loại cấu trúc, không phải ID của instance. Ví dụ `"eventType": "user.registered"` là type id; `"eventId": "evt-100"` là định danh của một event cụ thể. Không dùng event ID, database ID hoặc tên người dùng làm discriminator.
+A discriminator selects the structure type, not the instance ID. For example, `"eventType": "user.registered"` is a type id; `"eventId": "evt-100"` is the identifier of a specific event. Never use an event ID, database ID, or username as a discriminator.
 
-## 6. Dùng As.PROPERTY khi Jackson tự thêm discriminator
+## 6. Using As.PROPERTY When Jackson Adds the Discriminator Automatically
 
-`JsonTypeInfo.As.PROPERTY` là lựa chọn thông dụng khi muốn Jackson đưa type id vào object JSON như một field metadata.
+`JsonTypeInfo.As.PROPERTY` is the standard choice when you want Jackson to include the type id in the JSON object as a metadata field.
 
 ```java
 @JsonTypeInfo(
@@ -353,7 +353,7 @@ public abstract class PaymentMethod {
 }
 ```
 
-Khi serialize một giá trị được khai báo theo base type, Jackson có thể phát:
+When serializing a value declared with the base type, Jackson can emit:
 
 ```json
 {
@@ -363,13 +363,13 @@ Khi serialize một giá trị được khai báo theo base type, Jackson có th
 }
 ```
 
-Field `method` được Jackson thêm như type metadata. Nếu class subtype cũng có một property nghiệp vụ tên `method`, cần quyết định rõ có muốn dùng cùng field đó làm discriminator hay không. Nếu có, hãy xem `As.EXISTING_PROPERTY` ở phần sau để tránh hai nguồn phát sinh cùng một tên.
+The `method` field is added by Jackson as type metadata. If the subtype class also has a business property named `method`, explicitly decide whether to use that same field as the discriminator. If so, see `As.EXISTING_PROPERTY` below to avoid two sources emitting the same name.
 
-### 6.1. visible mặc định là false
+### 6.1. visible Defaults to false
 
-`@JsonTypeInfo` có thuộc tính `visible`, mặc định là `false`. Khi đó, type id được dùng để chọn subtype nhưng bị loại khỏi luồng property trước khi bean deserializer xử lý các field thông thường.
+`@JsonTypeInfo` has a `visible` attribute that defaults to `false`. When `false`, the type id is used to select the subtype and stripped from the property stream before the bean deserializer processes normal fields.
 
-Điều này phù hợp khi discriminator chỉ là metadata:
+This fits when the discriminator is strictly metadata:
 
 ```json
 {
@@ -379,11 +379,11 @@ Field `method` được Jackson thêm như type metadata. Nếu class subtype c�
 }
 ```
 
-Class `CardPayment` không cần có field `method` nếu ứng dụng chỉ cần biết subtype là `CardPayment`.
+The `CardPayment` class does not need a `method` field if the application only needs to know the subtype is `CardPayment`.
 
-### 6.2. Khi nào cần visible = true?
+### 6.2. When Is visible = true Needed?
 
-Nếu subtype cũng cần lưu giá trị discriminator như một property Java, bật `visible = true`:
+If the subtype also needs to store the discriminator value as a Java property, enable `visible = true`:
 
 ```java
 @JsonTypeInfo(
@@ -409,15 +409,15 @@ public abstract class DomainEvent {
 }
 ```
 
-Với `visible = true`, Jackson vừa dùng `eventType` để chọn subtype, vừa đưa field đó tới deserializer của subtype để binding như property thông thường.
+With `visible = true`, Jackson both uses `eventType` to select the subtype and passes that field to the subtype's deserializer for binding as a normal property.
 
-Chỉ bật `visible` khi class có field/setter hoặc cơ chế xử lý tương ứng. Nếu subtype không có property phù hợp, field type id có thể trở thành unknown property hoặc không được xử lý như mong muốn tùy cấu hình.
+Only enable `visible` when the class has a matching field/setter or handling mechanism. If the subtype has no matching property, the type id field may become an unknown property or fail to be handled as expected depending on configuration.
 
-## 7. Dùng As.EXISTING_PROPERTY khi discriminator đã là property nghiệp vụ
+## 7. Using As.EXISTING_PROPERTY When the Discriminator Is Already a Business Property
 
-Nhiều mô hình domain đã có sẵn một property như `eventType`, `method` hoặc `kind`. Khi đó, có thể dùng `JsonTypeInfo.As.EXISTING_PROPERTY`: Jackson dùng property hiện hữu làm type id thay vì phát thêm một metadata property độc lập.
+Many domain models already have a property such as `eventType`, `method`, or `kind`. In that case, you can use `JsonTypeInfo.As.EXISTING_PROPERTY`: Jackson uses the existing property as the type id instead of emitting a separate standalone metadata property.
 
-Ví dụ:
+For example:
 
 ```java
 @JsonTypeInfo(
@@ -435,7 +435,7 @@ public abstract class DomainEvent {
 }
 ```
 
-Subtype trả về code cố định:
+The subtype returns a fixed code:
 
 ```java
 public class UserRegisteredEvent extends DomainEvent {
@@ -456,7 +456,7 @@ public class UserRegisteredEvent extends DomainEvent {
 }
 ```
 
-Serialization tạo một field `eventType` thông qua getter thông thường:
+Serialization produces a single `eventType` field through the regular getter:
 
 ```json
 {
@@ -465,27 +465,27 @@ Serialization tạo một field `eventType` thông qua getter thông thường:
 }
 ```
 
-Với `EXISTING_PROPERTY`, serializer không tạo thêm một type-id property riêng bên cạnh property hiện hữu. Do đó, giá trị do getter trả về phải khớp với tên subtype được đăng ký.
+With `EXISTING_PROPERTY`, the serializer does not generate a separate type-id property alongside the existing property. Consequently, the value returned by the getter must match the registered subtype name.
 
-### 7.1. visible có ý nghĩa gì với EXISTING_PROPERTY?
+### 7.1. What Does visible Mean with EXISTING_PROPERTY?
 
-`visible` vẫn quyết định type id có được chuyển tiếp vào quá trình binding property hay không. Mặc định `false`: Jackson dùng `eventType` để chọn subtype rồi không chuyển token đó như một property thông thường. Điều này phù hợp với ví dụ getter chỉ đọc ở trên.
+`visible` still determines whether the type id is forwarded into property binding. By default it is `false`: Jackson uses `eventType` to select the subtype and does not forward that token as a regular property. This fits the read-only getter example above.
 
-Nếu class cần lưu giá trị đầu vào, có thể đặt `visible = true` và cung cấp setter/field tương ứng. Khi đó nên kiểm tra giá trị nhận được khớp với subtype đã chọn, tránh một object `UserRegisteredEvent` nhưng lại lưu `eventType = "invoice.paid"`.
+If the class needs to store the incoming value, you can set `visible = true` and provide a matching setter/field. In that case, validate that the received value matches the selected subtype so a `UserRegisteredEvent` object never stores `eventType = "invoice.paid"`.
 
-### 7.2. Tránh hai nguồn giá trị discriminator
+### 7.2. Avoiding Two Sources for the Discriminator Value
 
-Không nên vừa để Jackson tự chèn type id bằng `As.PROPERTY`, vừa có getter thông thường phát một property cùng tên với giá trị khác. Điều này dễ dẫn tới xung đột hoặc output không đúng contract.
+Do not have Jackson insert the type id via `As.PROPERTY` while also having a regular getter emit a property of the same name with a different value. That easily causes conflicts or contract-violating output.
 
-Quy tắc chọn:
+Selection rule:
 
-- Discriminator chỉ là metadata do Jackson quản lý: dùng `As.PROPERTY`, thường giữ `visible = false`.
-- Discriminator đã là field nghiệp vụ và serializer của DTO chịu trách nhiệm phát nó: cân nhắc `As.EXISTING_PROPERTY`.
-- Discriminator cần được giữ lại trong field Java khi deserialize: bật `visible = true` và có mutator rõ ràng.
+- Discriminator is purely metadata managed by Jackson: use `As.PROPERTY`, usually keeping `visible = false`.
+- Discriminator is already a business field and the DTO's serializer is responsible for emitting it: consider `As.EXISTING_PROPERTY`.
+- Discriminator needs to be retained in a Java field on deserialization: enable `visible = true` and provide an explicit mutator.
 
-## 8. Ví dụ đầy đủ: phương thức thanh toán
+## 8. Complete Example: Payment Methods
 
-Định nghĩa base type với logical id:
+Define the base type with logical ids:
 
 ```java
 @JsonTypeInfo(
@@ -511,7 +511,7 @@ public abstract class PaymentMethod {
 }
 ```
 
-Các subtype:
+Subtypes:
 
 ```java
 public class CardPayment extends PaymentMethod {
@@ -569,7 +569,7 @@ public class WalletPayment extends PaymentMethod {
 }
 ```
 
-Request chứa base type:
+Request containing the base type:
 
 ```java
 public class PaymentRequest {
@@ -594,7 +594,7 @@ public class PaymentRequest {
 }
 ```
 
-JSON chuyển khoản:
+Bank transfer JSON:
 
 ```json
 {
@@ -623,15 +623,15 @@ if (payment instanceof BankTransferPayment bankTransfer) {
 }
 ```
 
-Jackson đọc discriminator và tạo subtype phù hợp. Phần code nghiệp vụ có thể xử lý theo interface/base class, chỉ kiểm tra subtype khi thực sự cần hành vi riêng.
+Jackson reads the discriminator and creates the appropriate subtype. Business code can work against the interface/base class and only check subtypes when subtype-specific behavior is genuinely needed.
 
-## 9. Serialize polymorphic object đúng declared type
+## 9. Serializing Polymorphic Objects with the Right Declared Type
 
-Khi deserialize vào base type, Jackson có target type rõ ràng. Khi serialize, cần lưu ý declared type mà serializer nhìn thấy.
+When deserializing into a base type, Jackson has an explicit target type. When serializing, pay attention to the declared type seen by the serializer.
 
-Nếu object được ghi qua một property khai báo `PaymentMethod`, type metadata được áp dụng theo base type. Với root value, nếu gọi mapper trực tiếp bằng một biến có runtime type là `BankTransferPayment`, serializer có thể chỉ nhìn thấy kiểu runtime cụ thể và không đi qua polymorphic metadata được khai báo ở base type.
+If an object is written via a property declared as `PaymentMethod`, type metadata is applied according to the base type. For a root value, if you call the mapper directly with a variable whose runtime type is `BankTransferPayment`, the serializer may see only the concrete runtime type and bypass polymorphic metadata declared on the base type.
 
-Khi cần root output có discriminator, hãy cung cấp declared type:
+When root output needs a discriminator, provide the declared type:
 
 ```java
 PaymentMethod payment = new BankTransferPayment();
@@ -640,7 +640,7 @@ ObjectWriter writer = mapper.writerFor(PaymentMethod.class);
 String json = writer.writeValueAsString(payment);
 ```
 
-Hoặc đặt object trong một DTO có property kiểu `PaymentMethod`. Với collection, khai báo kiểu phần tử đầy đủ:
+Or wrap the object in a DTO with a property of type `PaymentMethod`. For collections, declare the full element type:
 
 ```java
 List<PaymentMethod> payments = loadPayments();
@@ -652,11 +652,11 @@ ObjectWriter writer = mapper.writerFor(
 String json = writer.writeValueAsString(payments);
 ```
 
-Mỗi phần tử sẽ được serialize theo base type và có type id tương ứng. Khi đọc, cũng dùng `TypeReference<List<PaymentMethod>>` để giữ kiểu phần tử.
+Each element is serialized using the base type and receives its corresponding type id. When reading, also use `TypeReference<List<PaymentMethod>>` to preserve the element type.
 
-## 10. Discriminator trong danh sách và object lồng nhau
+## 10. Discriminators in Lists and Nested Objects
 
-Một list có thể chứa nhiều subtype khác nhau:
+A list can contain multiple different subtypes:
 
 ```json
 [
@@ -689,9 +689,9 @@ List<PaymentMethod> payments = mapper.readValue(
 );
 ```
 
-Jackson xử lý từng phần tử dựa trên type id của chính phần tử đó.
+Jackson handles each element based on that element's own type id.
 
-Với cấu trúc lồng nhau, discriminator nằm bên trong object polymorphic tương ứng:
+With nested structures, the discriminator resides inside the corresponding polymorphic object:
 
 ```json
 {
@@ -704,9 +704,9 @@ Với cấu trúc lồng nhau, discriminator nằm bên trong object polymorphic
 }
 ```
 
-`method` ở đây chọn subtype của property `payment`, không chọn subtype của `Order`.
+Here, `method` selects the subtype of the `payment` property, not the subtype of `Order`.
 
-Nếu cần discriminator nằm ngoài object property, Jackson có `JsonTypeInfo.As.EXTERNAL_PROPERTY`. Cách này phù hợp với một số schema có cấu trúc như:
+If the discriminator needs to sit outside the property object, Jackson provides `JsonTypeInfo.As.EXTERNAL_PROPERTY`. This fits schemas structured like:
 
 ```json
 {
@@ -718,13 +718,13 @@ Nếu cần discriminator nằm ngoài object property, Jackson có `JsonTypeInf
 }
 ```
 
-Với `EXTERNAL_PROPERTY`, type id là sibling của property polymorphic thay vì nằm bên trong object đó. Cần cấu hình annotation tại property và kiểm thử đúng vị trí của discriminator; cách này không tương đương `As.PROPERTY`.
+With `EXTERNAL_PROPERTY`, the type id is a sibling of the polymorphic property rather than inside that object. Configure the annotation on the property and test the exact discriminator position; this mode is not equivalent to `As.PROPERTY`.
 
-## 11. Xử lý type id không biết hoặc bị thiếu
+## 11. Handling Unknown or Missing Type Ids
 
-Một contract thực tế cần định nghĩa điều gì xảy ra khi producer gửi type id mà consumer chưa hỗ trợ.
+A real-world contract must define what happens when a producer sends a type id the consumer does not yet support.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -734,22 +734,22 @@ Ví dụ:
 }
 ```
 
-Nếu `crypto_wallet` chưa được đăng ký, Jackson thường báo lỗi subtype/type id không hợp lệ khi deserialize vào base type. Đây là hành vi tốt cho contract strict vì tránh âm thầm tạo sai kiểu.
+If `crypto_wallet` is not registered, Jackson normally raises an invalid subtype/type id error when deserializing into the base type. This is good behavior for strict contracts because it prevents silently creating the wrong type.
 
-### 11.1. Giữ strict behavior khi dữ liệu phải đúng schema
+### 11.1. Keeping Strict Behavior When Data Must Match Schema
 
-Mặc định `DeserializationFeature.FAIL_ON_INVALID_SUBTYPE` thường được bật. Với discriminator thiếu hoặc không nhận diện, mapper từ chối thay vì tự đoán class.
+By default, `DeserializationFeature.FAIL_ON_INVALID_SUBTYPE` is typically enabled. For missing or unrecognized discriminators, the mapper rejects the input rather than guessing a class.
 
-Đây là lựa chọn phù hợp cho:
+This is the right choice for:
 
-- Lệnh thanh toán.
-- Event cần xử lý đúng handler.
-- Command có tác động nghiệp vụ.
-- API mà subtype quyết định validation hoặc quyền thực thi.
+- Payment orders.
+- Events that must be dispatched to the right handler.
+- Commands with business side effects.
+- APIs where the subtype governs validation or authorization.
 
-### 11.2. defaultImpl là fallback có chủ đích
+### 11.2. defaultImpl as a Deliberate Fallback
 
-`@JsonTypeInfo` có thuộc tính `defaultImpl` để chỉ định class dự phòng khi type id thiếu hoặc không giải quyết được, trong phạm vi cơ chế polymorphic type handling hỗ trợ:
+`@JsonTypeInfo` has a `defaultImpl` attribute to specify a fallback class when the type id is missing or unresolvable, within the limits supported by polymorphic type handling:
 
 ```java
 @JsonTypeInfo(
@@ -760,21 +760,21 @@ Mặc định `DeserializationFeature.FAIL_ON_INVALID_SUBTYPE` thường đượ
 )
 ```
 
-Fallback chỉ an toàn nếu class dự phòng có thể biểu diễn dữ liệu chưa biết và ứng dụng xử lý nó như một loại unknown rõ ràng. Đừng dùng một subtype hợp lệ như `UserRegisteredEvent` làm default cho mọi type id lạ; điều đó có thể khiến payload sai bị diễn giải thành nghiệp vụ khác.
+A fallback is only safe if the fallback class represents unknown data and the application handles it explicitly as an unknown kind. Never use a valid subtype like `UserRegisteredEvent` as the default for unrecognized type ids; doing so can cause invalid payloads to be misinterpreted as a different business action.
 
-`defaultImpl` cũng không tự giữ nguyên toàn bộ JSON dưới dạng raw payload. Nếu cần lưu hoặc chuyển tiếp event chưa biết, tree model hoặc một DTO unknown có trường `JsonNode` sẽ thể hiện mục đích rõ hơn.
+`defaultImpl` also does not automatically preserve the entire JSON as a raw payload. If unknown events need to be stored or forwarded, a tree model or an unknown DTO with a `JsonNode` field expresses that intent more clearly.
 
-### 11.3. Không tắt lỗi rồi giả định dữ liệu đã được xử lý
+### 11.3. Do Not Disable Errors and Assume Data Was Processed
 
-Tắt `FAIL_ON_INVALID_SUBTYPE` có thể khiến trường hợp không giải quyết được subtype trả về null tùy ngữ cảnh. Điều này không tương đương với hỗ trợ unknown subtype. Nếu downstream không kiểm tra null, record có thể bị bỏ qua hoặc gây lỗi muộn.
+Disabling `FAIL_ON_INVALID_SUBTYPE` can cause unresolvable subtypes to return `null` depending on context. This is not equivalent to supporting unknown subtypes. If downstream code does not check for `null`, records may be dropped or fail later.
 
-Với dữ liệu mở rộng, một pattern rõ ràng là đọc envelope chung bằng `JsonNode`, kiểm tra discriminator theo allowlist, rồi chuyển payload đã biết thành DTO. Type id chưa biết được đưa vào luồng quarantine, lưu raw payload hoặc xử lý như unknown event theo policy.
+For extensible data, a clear pattern is reading the outer envelope with `JsonNode`, checking the discriminator against an allowlist, and converting known payloads into DTOs. Unknown type ids go into a quarantine flow, preserve the raw payload, or are handled as unknown events according to policy.
 
-## 12. Versioning và tương thích giá trị nghiệp vụ
+## 12. Versioning and Compatibility of Business Values
 
-Discriminator là một phần của wire contract. Khi đã phát hành, việc đổi giá trị có thể làm consumer cũ không đọc được payload mới.
+A discriminator is part of the wire contract. Once published, changing its value can prevent older consumers from reading new payloads.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```json
 {
@@ -783,34 +783,34 @@ Ví dụ ban đầu:
 }
 ```
 
-Sau này nhóm phát triển muốn đổi tên thành `account.registered`. Có ba cách thiết kế:
+Later, the team wants to rename it to `account.registered`. There are three design options:
 
-1. Giữ id cũ nếu ý nghĩa nghiệp vụ không thay đổi.
-2. Chấp nhận cả tên cũ và mới trong giai đoạn chuyển đổi bằng mapping alias rõ ràng.
-3. Nếu ngữ nghĩa thực sự thay đổi, tạo type id mới và version contract thay vì tái sử dụng id cũ cho một ý nghĩa khác.
+1. Keep the old id if the business meaning has not changed.
+2. Accept both old and new names during a transition period using an explicit alias mapping.
+3. If the semantics truly changed, create a new type id and version the contract rather than reusing the old id for a different meaning.
 
-Không nên đổi type id chỉ vì đổi tên class. Nếu `UserCreatedEvent` được refactor thành `AccountRegisteredEvent` nhưng ý nghĩa trên wire vẫn như cũ, có thể giữ `user.created` để tương thích consumer.
+Do not change a type id merely because a class was renamed. If `UserCreatedEvent` is refactored to `AccountRegisteredEvent` while wire semantics remain identical, you can keep `user.created` for consumer compatibility.
 
-### 12.1. Alias cho tên cũ
+### 12.1. Aliases for Old Names
 
-Nếu phải chấp nhận nhiều giá trị cho cùng subtype, hãy định nghĩa alias ở ranh giới deserialization bằng resolver hoặc adapter được kiểm soát. Không giả định mọi cách khai báo lặp `@JsonSubTypes.Type` cho cùng class đều sẽ cho hành vi serialize mong muốn: một class chỉ nên có một tên canonical khi ghi ra.
+If you must accept multiple values for the same subtype, define aliases at the deserialization boundary using a controlled resolver or adapter. Do not assume that repeating `@JsonSubTypes.Type` for the same class always produces the desired serialization behavior: one class should have a single canonical name when written out.
 
-Một chính sách rõ ràng:
+A clear policy:
 
-- Canonical id dùng khi serialize.
-- Alias cũ chỉ dùng khi deserialize.
-- Có metric/log để biết producer nào còn gửi alias cũ.
-- Có thời điểm loại bỏ alias sau khi migration hoàn tất.
+- Canonical id is used when serializing.
+- Old alias is only used when deserializing.
+- Metrics/logs track which producers still send the old alias.
+- A cutoff time is set to remove the alias once migration completes.
 
-### 12.2. Không tái sử dụng discriminator cho hai subtype
+### 12.2. Never Reuse a Discriminator for Two Subtypes
 
-Một type id không được ánh xạ tới hai class khác nhau trong cùng phạm vi. Nếu `"created"` vừa có nghĩa `UserCreatedEvent` vừa có nghĩa `InvoiceCreatedEvent`, consumer không thể chọn subtype chính xác.
+One type id must never map to two different classes within the same scope. If `"created"` means both `UserCreatedEvent` and `InvoiceCreatedEvent`, the consumer cannot choose the right subtype.
 
-Dùng namespace nghiệp vụ như `user.created`, `invoice.created`, `order.shipped` để tránh xung đột và giúp quan sát log dễ hơn.
+Use business namespaces like `user.created`, `invoice.created`, and `order.shipped` to avoid collisions and make logs easier to inspect.
 
-## 13. Đăng ký subtype tập trung và module hóa
+## 13. Centralized and Modular Subtype Registration
 
-Trong ứng dụng lớn, danh sách subtype có thể được quản lý tại composition root thay vì đặt hết trong annotation:
+In large applications, subtype lists can be managed at the composition root instead of placing everything in annotations:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -823,33 +823,33 @@ mapper.registerSubtypes(
 );
 ```
 
-Nếu mỗi module nghiệp vụ sở hữu subtype riêng, có thể để module đó cung cấp một hàm đăng ký hoặc một `Module` Jackson. Điều này tránh để package trung tâm phụ thuộc vào mọi class cụ thể.
+If each business module owns its own subtypes, that module can provide a registration function or a Jackson `Module`. This avoids making the central package depend on every concrete class.
 
-Tuy nhiên, cần có một registry được kiểm soát. Không nên quét toàn bộ classpath và tự động đăng ký mọi subtype tìm thấy nếu ứng dụng có plugin không đáng tin cậy. Việc đăng ký là một quyết định về loại dữ liệu mà boundary chấp nhận.
+However, a controlled registry is still required. Do not scan the entire classpath and automatically register every subtype found if the application has untrusted plugins. Registration is a decision about which data types the boundary accepts.
 
-## 14. Bảo mật: tránh class-name type id từ JSON không tin cậy
+## 14. Security: Avoid Class-Name Type Ids from Untrusted JSON
 
-Jackson hỗ trợ các lựa chọn type id như:
+Jackson supports type id choices such as:
 
-- `JsonTypeInfo.Id.NAME`: tên logic được đăng ký.
-- `JsonTypeInfo.Id.CLASS`: tên class đầy đủ.
-- `JsonTypeInfo.Id.MINIMAL_CLASS`: tên class rút gọn theo package context.
-- `JsonTypeInfo.Id.CUSTOM`: resolver tùy chỉnh.
+- `JsonTypeInfo.Id.NAME`: registered logical name.
+- `JsonTypeInfo.Id.CLASS`: fully qualified class name.
+- `JsonTypeInfo.Id.MINIMAL_CLASS`: shortened class name relative to package context.
+- `JsonTypeInfo.Id.CUSTOM`: custom resolver.
 
-Với JSON từ HTTP client, webhook hoặc message broker bên ngoài, nên ưu tiên `Id.NAME` cùng danh sách subtype allowlist. Tránh bật default typing rộng hoặc dùng class-name type id chỉ vì tiện.
+For JSON from HTTP clients, webhooks, or external message brokers, prefer `Id.NAME` paired with a subtype allowlist. Avoid enabling broad default typing or using class-name type ids purely for convenience.
 
-Lý do:
+Reasons:
 
-- Payload không nên điều khiển trực tiếp class Java mà ứng dụng khởi tạo.
-- Tên class gắn với package và cấu trúc triển khai.
-- Classpath thay đổi theo dependency có thể làm thay đổi tập class có thể được chọn.
-- Polymorphic deserialization không an toàn có thể mở đường cho gadget chain nếu cấu hình cho phép khởi tạo kiểu nguy hiểm.
+- Payloads should not directly control which Java classes the application instantiates.
+- Class names couple payloads to packages and implementation layout.
+- Classpath changes from dependencies can alter which classes can be selected.
+- Unsafe polymorphic deserialization can open paths to gadget chains if configuration permits instantiating dangerous types.
 
-Nếu một hệ thống đặc thù bắt buộc dùng class-based type id, cần cấu hình `PolymorphicTypeValidator` theo allowlist package/type chặt chẽ và đánh giá kỹ dữ liệu đầu vào. Với hợp đồng nghiệp vụ thông thường, logical name dễ kiểm soát và bền vững hơn.
+If a specialized system strictly requires class-based type ids, configure a `PolymorphicTypeValidator` with a tight package/type allowlist and carefully audit the input data. For typical business contracts, logical names are easier to govern and more durable.
 
-## 15. Phân biệt discriminator với enum property thông thường
+## 15. Distinguishing a Discriminator from a Regular Enum Property
 
-Một field enum như:
+An enum field such as:
 
 ```java
 public enum PaymentMethodCode {
@@ -859,9 +859,9 @@ public enum PaymentMethodCode {
 }
 ```
 
-có thể mô tả phương thức thanh toán trong domain. Tuy nhiên, enum property thông thường không tự động khiến Jackson tạo subtype. Muốn giá trị đó chọn class polymorphic, cần liên kết nó với type id qua `@JsonTypeInfo`, subtype mapping hoặc custom deserializer.
+can describe the payment method in the domain. However, a regular enum property does not automatically cause Jackson to instantiate subtypes. For that value to select a polymorphic class, it must be tied to a type id via `@JsonTypeInfo`, subtype mapping, or a custom deserializer.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -870,15 +870,15 @@ Ví dụ:
 }
 ```
 
-Nếu `method` chỉ được bind vào enum field, Jackson sẽ tạo class đã khai báo và gán enum. Nếu `method` là discriminator, Jackson dùng nó để chọn `BankTransferPayment`.
+If `method` is only bound to an enum field, Jackson instantiates the declared class and assigns the enum. If `method` is a discriminator, Jackson uses it to choose `BankTransferPayment`.
 
-Có thể cùng lúc giữ property enum trong model, nhưng phải chọn rõ `As.EXISTING_PROPERTY` và quy tắc binding. Không nên tạo hai field có cùng tên hoặc hai nguồn dữ liệu không đồng bộ.
+You can keep an enum property in the model at the same time, but you must explicitly choose `As.EXISTING_PROPERTY` and binding rules. Do not create two fields with the same name or two out-of-sync data sources.
 
-## 16. Validation sau khi subtype được chọn
+## 16. Validation After Subtype Selection
 
-Discriminator chỉ chọn loại object; nó không đảm bảo các field riêng của subtype hợp lệ.
+A discriminator only selects the object type; it does not guarantee that subtype-specific fields are valid.
 
-Ví dụ `method = "bank_transfer"` có thể chọn đúng `BankTransferPayment`, nhưng `bankCode` vẫn thiếu hoặc `reference` rỗng. Cần validation riêng:
+For example, `method = "bank_transfer"` may select `BankTransferPayment` properly, yet `bankCode` could still be missing or `reference` blank. Separate validation is required:
 
 ```java
 public class BankTransferPayment extends PaymentMethod {
@@ -888,15 +888,15 @@ public class BankTransferPayment extends PaymentMethod {
     @NotBlank
     private String reference;
 
-    // Getter/setter
+    // Getters/setters
 }
 ```
 
-Với Spring hoặc Bean Validation tích hợp, cần kích hoạt validation ở boundary, chẳng hạn `@Valid`. Nếu xử lý ngoài framework, gọi validator sau khi Jackson deserialize xong.
+With Spring or integrated Bean Validation, trigger validation at the boundary, such as `@Valid`. If processing outside a framework, invoke the validator after Jackson finishes deserializing.
 
-Cũng nên kiểm tra invariant giữa discriminator và subtype nếu dùng `visible = true` hoặc `EXISTING_PROPERTY`. Ví dụ, một object `CardPayment` không nên giữ field `method = "bank_transfer"`.
+Also verify invariants between the discriminator and subtype if using `visible = true` or `EXISTING_PROPERTY`. For instance, a `CardPayment` object should never carry `method = "bank_transfer"`.
 
-## 17. Ví dụ event domain dùng discriminator theo giá trị nghiệp vụ
+## 17. Domain Event Example Using a Business-Value Discriminator
 
 Base event:
 
@@ -933,7 +933,7 @@ public abstract class DomainEvent {
 }
 ```
 
-Một subtype:
+A subtype:
 
 ```java
 public class UserRegisteredEvent extends DomainEvent {
@@ -970,7 +970,7 @@ JSON:
 }
 ```
 
-Đọc event:
+Reading the event:
 
 ```java
 DomainEvent event = mapper.readValue(json, DomainEvent.class);
@@ -985,9 +985,9 @@ switch (event) {
 }
 ```
 
-Trong ví dụ này, `eventType` là code nghiệp vụ độc lập với tên class. Class có thể được đổi tên hoặc chuyển package mà JSON không phải thay đổi, miễn mapping giữ nguyên.
+In this example, `eventType` is a business code independent of class names. Classes can be renamed or moved between packages without changing the JSON as long as the mapping stays intact.
 
-Nếu ứng dụng cần đọc nhiều event trong một mảng:
+If the application needs to read multiple events in an array:
 
 ```java
 List<DomainEvent> events = mapper.readValue(
@@ -996,13 +996,13 @@ List<DomainEvent> events = mapper.readValue(
 );
 ```
 
-Mỗi phần tử có discriminator riêng, nên list có thể chứa nhiều subtype.
+Each element has its own discriminator, so the list can contain multiple subtypes.
 
-## 18. Kiểm thử contract của discriminator
+## 18. Testing the Discriminator Contract
 
-Nên test cả hai chiều và các trường hợp sai.
+Test both directions as well as error cases.
 
-### 18.1. Đọc đúng subtype
+### 18.1. Reading the Right Subtype
 
 ```java
 @Test
@@ -1027,9 +1027,9 @@ void shouldResolveBusinessTypeIdToBankTransferSubtype() throws Exception {
 }
 ```
 
-### 18.2. Serialize đúng logical id
+### 18.2. Serializing the Right Logical Id
 
-Để test root polymorphic value, ghi qua declared base type:
+To test a root polymorphic value, write via the declared base type:
 
 ```java
 @Test
@@ -1047,9 +1047,9 @@ void shouldWriteStableBusinessTypeId() throws Exception {
 }
 ```
 
-Test này giả định object đã được khởi tạo với các giá trị hợp lệ cần thiết. Điều quan trọng là kiểm tra wire value `bank_transfer`, không kiểm tra tên class Java.
+This test assumes the object has been initialized with the necessary valid values. The key is checking the wire value `bank_transfer`, not the Java class name.
 
-### 18.3. Từ chối type id không được đăng ký
+### 18.3. Rejecting Unregistered Type Ids
 
 ```java
 @Test
@@ -1071,46 +1071,45 @@ void shouldRejectUnknownBusinessTypeId() {
 }
 ```
 
-Nếu contract có fallback, hãy viết test riêng để xác nhận unknown type được đưa đúng vào subtype dự phòng và không bị xử lý nhầm như một loại thanh toán đã biết.
+If the contract has a fallback, write a dedicated test confirming that unknown types go into the fallback subtype properly and are not mistakenly processed as a known payment type.
 
-### 18.4. Test các thay đổi contract
+### 18.4. Testing Contract Changes
 
-Ngoài test cơ bản, nên kiểm tra:
+Beyond basic tests, verify:
 
-- Discriminator bị thiếu.
-- Discriminator là null hoặc sai kiểu.
-- Giá trị viết sai chính tả hoặc sai chữ hoa/thường.
-- Giá trị alias cũ trong giai đoạn migration.
-- Subtype đã biết nhưng thiếu field bắt buộc.
-- Serialize root qua base type và serialize trong collection.
-- Consumer cũ đọc payload mới hoặc ngược lại theo compatibility policy.
+- Missing discriminator.
+- Discriminator is `null` or wrong type.
+- Misspelled values or wrong casing.
+- Old alias values during migration.
+- Known subtype missing required fields.
+- Root serialization via base type and serialization inside collections.
+- Old consumers reading new payloads or vice versa according to compatibility policy.
 
-## 19. Checklist thiết kế discriminator
+## 19. Discriminator Design Checklist
 
-Khi đưa một trường phân biệt kiểu vào hợp đồng JSON:
+When introducing a type discriminator into a JSON contract:
 
-1. **Chọn phạm vi nghiệp vụ:** payment method, event type, channel hay loại resource?
-2. **Đặt tên field rõ nghĩa:** tránh trùng với property `type` khác trong payload.
-3. **Chọn logical id ổn định:** `bank_transfer`, `user.registered`, `send_email`.
-4. **Ánh xạ id tới subtype allowlist:** dùng `Id.NAME`, `@JsonSubTypes`, `@JsonTypeName` hoặc registry rõ ràng.
-5. **Chọn vị trí discriminator:** `As.PROPERTY` nếu Jackson thêm field; `As.EXISTING_PROPERTY` nếu DTO đã có field; `As.EXTERNAL_PROPERTY` nếu schema đặt id cạnh object.
-6. **Quyết định visible:** giữ mặc định false nếu type id chỉ là metadata; bật true nếu subtype cần nhận nó như property.
-7. **Định nghĩa unknown policy:** từ chối, fallback hoặc xử lý raw payload có chủ đích.
-8. **Bảo đảm canonical id:** mỗi subtype có một giá trị ghi ra ổn định; alias cũ chỉ phục vụ migration.
-9. **Không dùng class name từ input không tin cậy:** tránh `Id.CLASS` và default typing rộng.
-10. **Kiểm thử wire contract:** kiểm tra chính xác giá trị discriminator, subtype được tạo và các trường hợp thiếu/sai.
+1. **Choose business scope:** payment method, event type, channel, or resource kind?
+2. **Name the field clearly:** avoid colliding with another `type` property in the payload.
+3. **Choose stable logical ids:** `bank_transfer`, `user.registered`, `send_email`.
+4. **Map ids to a subtype allowlist:** use `Id.NAME`, `@JsonSubTypes`, `@JsonTypeName`, or an explicit registry.
+5. **Choose discriminator placement:** `As.PROPERTY` if Jackson adds the field; `As.EXISTING_PROPERTY` if the DTO already has the field; `As.EXTERNAL_PROPERTY` if the schema puts the id next to the object.
+6. **Decide on visible:** keep the default `false` if the type id is purely metadata; enable `true` if the subtype needs to receive it as a property.
+7. **Define unknown policy:** reject, fall back, or deliberately handle raw payload.
+8. **Ensure canonical id:** each subtype emits one stable value when serialized; old aliases serve migration only.
+9. **Never use class names from untrusted input:** avoid `Id.CLASS` and broad default typing.
+10. **Test the wire contract:** verify exact discriminator values, instantiated subtypes, and missing/invalid cases.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Trường phân biệt kiểu giúp Jackson chọn subtype khi một property hoặc root object có nhiều biến thể. Thiết kế bền vững là dùng một giá trị nghiệp vụ ổn định như `bank_transfer` hoặc `user.registered`, ánh xạ nó tới class Java bằng `JsonTypeInfo.Id.NAME` và danh sách subtype được kiểm soát. Nhờ đó, wire contract không bị phụ thuộc vào tên class hoặc package.
+A type discriminator helps Jackson choose the subtype when a property or root object has multiple variants. A durable design uses a stable business value such as `bank_transfer` or `user.registered` and maps it to a Java class via `JsonTypeInfo.Id.NAME` and a controlled list of subtypes. Consequently, the wire contract does not depend on class or package names.
 
-`As.PROPERTY` phù hợp khi Jackson tự thêm type id; `As.EXISTING_PROPERTY` phù hợp khi discriminator đã là property nghiệp vụ; `visible` quyết định type id có tiếp tục được binding vào object hay chỉ dùng để chọn subtype. Cần xác định rõ chính sách cho type id thiếu/không biết, giữ canonical id ổn định qua refactor và kiểm thử cả serialize lẫn deserialize. Với JSON từ bên ngoài, logical name allowlist an toàn và dễ bảo trì hơn class-name type id.
+`As.PROPERTY` fits when Jackson inserts the type id; `As.EXISTING_PROPERTY` fits when the discriminator is already a business property; `visible` determines whether the type id continues to be bound into the object or is only used to select the subtype. Define clear policies for missing/unknown type ids, keep canonical ids stable across refactorings, and test both serialization and deserialization. For external JSON, a logical name allowlist is safer and easier to maintain than class-name type ids.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Annotations — JsonTypeInfo API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/JsonTypeInfo.html)
 - [Jackson Annotations — JsonSubTypes API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/JsonSubTypes.html)
 - [Jackson Annotations — JsonTypeName API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/JsonTypeName.html)
 - [Jackson Databind — Polymorphic Deserialization](https://github.com/FasterXML/jackson-docs/wiki/JacksonPolymorphicDeserialization)
 - [Jackson Databind — PolymorphicTypeValidator API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/jsontype/PolymorphicTypeValidator.html)
-

@@ -1,30 +1,30 @@
-# Kiểm tra trạng thái kết thúc, outcome và output
+# Verifying End States, Outcomes, and Outputs
 
-Một bài kiểm thử Spring Web Flow chưa đủ mạnh nếu chỉ xác nhận rằng ứng dụng đã gọi service hoặc không ném exception. Với hành trình nhiều bước, kết quả cuối còn bao gồm việc execution đã kết thúc hay vẫn chờ người dùng, kết thúc bằng nhánh nào và trả những dữ liệu gì cho bên gọi.
+A Spring Web Flow test is not strong enough if it merely confirms the application called a service or threw no exceptions. For multi-step journeys, the final result also includes whether the execution actually ended or is still waiting for the user, which branch it ended on, and what data it returned to the caller.
 
-Bài thuộc chương **Kiểm thử flow** của module **SPRING_WEB_FLOW**. Bạn sẽ kiểm thử hợp đồng kết thúc của flow qua state, event và transition; phân biệt flow gốc với subflow; đồng thời đặt ranh giới giữa kiểm thử engine, form binding, phiên và tích hợp Spring MVC.
+This lesson belongs to the **Flow Testing** chapter of the `SPRING_WEB_FLOW` module. You will test a flow's termination contract via states, events, and transitions; distinguish root flows from subflows; and draw clear boundaries between engine testing, form binding, sessions, and Spring MVC integration.
 
-## 1. Ba câu hỏi phải trả lời riêng
+## 1. Three Questions That Must Be Answered Separately
 
-Giả sử flow đặt hàng có hai kết quả: `completed` và `cancelled`.
+Suppose an order flow has two outcomes: `completed` and `cancelled`.
 
-| Câu hỏi | Điều cần chứng minh | Ví dụ |
+| Question | What must be proved | Example |
 | --- | --- | --- |
-| Execution đã kết thúc chưa? | Không còn một flow session đang hoạt động trong execution đó | Người dùng đã hoàn thành toàn bộ hành trình |
-| Outcome là gì? | Đúng định danh kết quả mà bên gọi dựa vào để xử lý tiếp | `completed`, không phải `cancelled` |
-| Output là gì? | Đúng các thuộc tính công khai của kết quả | `orderId` là `Long`, bằng `401L` |
+| Has the execution ended? | No active flow session remains in that execution | The user has finished the entire journey |
+| What is the outcome? | Exact outcome identifier the caller relies on for downstream logic | `completed`, not `cancelled` |
+| What is the output? | Exact public output attributes of the result | `orderId` is `Long`, equal to `401L` |
 
-Ba câu hỏi có thể phát hiện ba nhóm lỗi khác nhau:
+These three questions catch three distinct bug classes:
 
-- Flow vẫn dừng ở màn hình xác nhận dù service đã tạo đơn hàng.
-- Flow kết thúc nhưng transition dẫn tới nhánh hủy.
-- Flow kết thúc đúng nhánh nhưng quên xuất `orderId` hoặc ánh xạ sai nguồn dữ liệu.
+- The flow stays paused on the confirmation screen even though the service created the order.
+- The flow ends, but a transition routed it to the cancel branch.
+- The flow ends on the right branch yet forgot to export `orderId` or mapped from the wrong data source.
 
-Đối tượng [FlowExecutionOutcome](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionOutcome.html) cung cấp `getId()` và `getOutput()`. Hãy coi chúng là hợp đồng mà bên gọi nhận được khi execution kết thúc, thay vì kiểm thử bằng cách dò dữ liệu nội bộ còn sót lại.
+The [FlowExecutionOutcome](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionOutcome.html) object provides `getId()` and `getOutput()`. Treat them as the contract received by the caller when the execution finishes, rather than testing by probing leftover internal data.
 
-## 2. End-state, event và outcome có quan hệ gì?
+## 2. How Are End-States, Events, and Outcomes Related?
 
-Một `end-state` kết thúc **flow session hiện tại**. Nếu đó là flow gốc, toàn bộ execution kết thúc. Nếu đó là subflow, quyền điều khiển quay về flow cha và execution có thể tiếp tục. Đây là sự phân biệt được mô tả trong [EndState API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/EndState.html).
+An `end-state` terminates the **current flow session**. If it is the root flow, the entire execution terminates. If it is a subflow, control returns to the parent flow and execution can continue. This distinction is documented in the [EndState API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/EndState.html).
 
 ```mermaid
 flowchart LR
@@ -33,66 +33,66 @@ flowchart LR
     R -->|cancel| X[cancelled: end-state]
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-- `confirm` là event người dùng gửi khi đang ở `review`.
-- `success` là event của action sau khi tạo đơn hàng.
-- `completed` là định danh end-state và là outcome khi flow gốc kết thúc ở đó.
+- `confirm` is the event sent by the user while at `review`.
+- `success` is the action event after creating the order.
+- `completed` is the end-state ID and the outcome when the root flow ends there.
 
-Vì vậy, một test gửi `confirm` không được mặc định mong outcome là `confirm`. Tên event đầu vào và tên outcome có thể khác nhau hoàn toàn.
+Therefore, a test sending `confirm` must not assume the outcome will be `confirm`. Input event names and outcome names can differ completely.
 
-Một view-state tên `done` vẫn chỉ là view-state. Việc giao diện hiển thị “Đã hoàn thành” cũng không chứng minh execution đã kết thúc. Hãy kiểm tra vòng đời của execution bằng API tương ứng.
+A view-state named `done` is still just a view-state. Even the UI displaying "Completed" does not prove the execution has ended. Verify the execution lifecycle using the appropriate API.
 
-## 3. Phân biệt chưa chạy, đang chạy và đã kết thúc
+## 3. Distinguishing Not Started, Active, and Ended
 
-[FlowExecutionContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionContext.html) phân biệt `hasStarted()`, `isActive()` và `hasEnded()`.
+The [FlowExecutionContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionContext.html) distinguishes `hasStarted()`, `isActive()`, and `hasEnded()`.
 
-| Vòng đời | `hasStarted()` | `isActive()` | `hasEnded()` | Outcome |
+| Lifecycle | `hasStarted()` | `isActive()` | `hasEnded()` | Outcome |
 | --- | --- | --- | --- | --- |
-| Chưa bắt đầu | `false` | `false` | `false` | `null` |
-| Đã bắt đầu, đang hoạt động | `true` | `true` | `false` | `null` |
-| Đã kết thúc | `true` | `false` | `true` | Có outcome của execution đã kết thúc |
+| Not started | `false` | `false` | `false` | `null` |
+| Started, active | `true` | `true` | `false` | `null` |
+| Ended | `true` | `false` | `true` | Has ended execution's outcome |
 
-Không dùng duy nhất `assertFalse(execution.isActive())` để chứng minh kết thúc: execution chưa từng bắt đầu cũng có thể không active.
+Do not rely solely on `assertFalse(execution.isActive())` to prove termination: an execution that has never started is also inactive.
 
-Ở test sử dụng lớp hỗ trợ của Spring Web Flow, nên diễn đạt ý định trực tiếp:
+In tests using Spring Web Flow's test support classes, express intent directly:
 
 ```java
 assertFlowExecutionEnded();
 assertFlowExecutionOutcomeEquals("completed");
 ```
 
-Nếu truy cập trực tiếp execution, một assertion rõ ràng là:
+If accessing the execution directly, a clear assertion is:
 
 ```java
 assertTrue(getFlowExecution().hasEnded());
 ```
 
-Trong lúc flow còn chờ người dùng ở view-state, nó vẫn active. “Đang chờ request tiếp theo” không có nghĩa là execution đã kết thúc.
+While the flow waits for the user in a view-state, it remains active. "Waiting for the next request" does not mean the execution has ended.
 
-## 4. Thiết kế hợp đồng output trước khi viết test
+## 4. Designing the Output Contract Before Writing Tests
 
-Đặt ra hợp đồng cho flow đặt hàng:
+Define the contract for the checkout flow:
 
-| Outcome | Output bắt buộc | Output không được có | Tác dụng phụ |
+| Outcome | Required output | Forbidden output | Side effects |
 | --- | --- | --- | --- |
-| `completed` | `orderId: Long`, `status: String = CREATED` | `checkoutForm`, `internalToken` | Gọi tạo đơn đúng một lần trong kịch bản này |
-| `cancelled` | `reason: String = USER_CANCELLED` | `orderId`, `checkoutForm`, `internalToken` | Không gọi tạo đơn |
+| `completed` | `orderId: Long`, `status: String = CREATED` | `checkoutForm`, `internalToken` | Place order called exactly once in this scenario |
+| `cancelled` | `reason: String = USER_CANCELLED` | `orderId`, `checkoutForm`, `internalToken` | Place order not called |
 
-Đây là hợp đồng minh họa do ứng dụng định nghĩa. Framework không tự bắt buộc mọi flow thành công phải trả `orderId`, cũng không tự ngăn bạn xuất thêm dữ liệu nội bộ.
+This is an illustrative application-defined contract. The framework neither forces every successful flow to return `orderId` nor automatically blocks you from exporting internal data.
 
-Một output cần kiểm tra ít nhất tên thuộc tính, giá trị, kiểu dữ liệu và quy tắc khi thiếu. Với dữ liệu phức tạp, chỉ so reference thường không phản ánh hợp đồng: nên xác nhận các trường nghiệp vụ liên quan hoặc dùng phép so sánh giá trị thích hợp.
+An output check should verify at least attribute name, value, data type, and missing-key rules. For complex data, reference equality alone rarely reflects the contract: assert relevant business fields or use appropriate value comparison.
 
-Phân biệt hai yêu cầu:
+Distinguish two requirements:
 
-- **Hợp đồng mở:** bên gọi cần một số thuộc tính bắt buộc và chấp nhận các thuộc tính bổ sung.
-- **Hợp đồng đóng:** tập key phải đúng như đã công bố, không xuất thêm thuộc tính nào.
+- **Open contract:** the caller requires certain mandatory attributes and tolerates extra attributes.
+- **Closed contract:** the key set must match what was published, with no extra attributes exported.
 
-Ví dụ trong bài sử dụng hợp đồng đóng để kiểm tra cả việc không làm lộ dữ liệu nội bộ. Với API nội bộ cần khả năng mở rộng, nhóm phát triển có thể chọn hợp đồng mở và chỉ kiểm tra những điều thực sự được cam kết.
+The examples in this lesson use a closed contract to also verify that internal data is not leaked. For internal APIs needing extensibility, teams may choose an open contract and assert only what is actually guaranteed.
 
-## 5. Flow XML minh họa
+## 5. Illustrative XML Flow
 
-Giả sử ứng dụng có flow tại `src/main/webapp/WEB-INF/flows/checkout/checkout-flow.xml` với nội dung sau. Đường dẫn này thuộc ví dụ học tập; khi áp dụng, dùng flow thật của ứng dụng.
+Suppose the application has a flow at `src/main/webapp/WEB-INF/flows/checkout/checkout-flow.xml` with the content below. This path is an educational example; when applying it, use your application's real flow.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -126,19 +126,19 @@ Giả sử ứng dụng có flow tại `src/main/webapp/WEB-INF/flows/checkout/c
 </flow>
 ```
 
-Service trong ví dụ trả `Long`, được lưu vào `flowScope.orderId`. Với cơ chế ánh xạ kết quả mặc định tương ứng, kết quả này dẫn tới event `success` của action. Không thay kiểu trả về bằng một `String` tùy ý rồi giả định event vẫn giống hệt: việc ánh xạ kết quả phương thức sang event là một phần hành vi phải kiểm tra khi sửa action. Xem [EvaluateAction API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/action/EvaluateAction.html).
+The sample service returns a `Long`, stored in `flowScope.orderId`. Under the corresponding default result-mapping mechanism, this result yields the action's `success` event. Do not swap the return type for an arbitrary `String` and assume the event stays identical: mapping method return values to events is part of the behavior that must be tested when changing actions. See the [EvaluateAction API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/action/EvaluateAction.html).
 
-Output được khai báo theo từng end-state. Một giá trị tồn tại trong flow scope không tự động trở thành output của execution. Nếu bỏ dòng khai báo `orderId`, việc service đã trả `401L` chưa đủ để bên gọi nhận thuộc tính đó.
+Outputs are declared per end-state. A value existing in flow scope does not automatically become an execution output. If you omit the `orderId` output declaration, the service returning `401L` is not enough for the caller to receive that attribute.
 
-Các ví dụ input/output của framework được trình bày trong [Spring Web Flow Reference Guide, phần Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/current/reference/index.html). Trong bài này, biểu thức `value` được viết tường minh để người đọc thấy rõ nguồn của output.
+The framework's input/output examples are presented in [Spring Web Flow Reference Guide, Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/current/reference/index.html). Here, `value` expressions are written explicitly so readers clearly see each output's source.
 
-## 6. Bộ test cho kết quả thành công và hủy
+## 6. Test Suite for Success and Cancellation Outcomes
 
-`AbstractXmlFlowExecutionTests` nạp flow XML và cung cấp các thao tác start/resume. Lớp này kế thừa hạ tầng `junit.framework.TestCase`; ví dụ dưới đây dùng các phương thức `public void test...()` theo mô hình đó, không trộn trực tiếp với vòng đời test JUnit Jupiter.
+`AbstractXmlFlowExecutionTests` loads XML flows and provides start/resume operations. This class extends `junit.framework.TestCase`; the example below uses `public void test...()` methods following that model rather than mixing directly with JUnit Jupiter's test lifecycle.
 
-Nếu dự án chạy JUnit Platform, cần cấu hình engine tương thích với kiểu test đang sử dụng. Hãy đối chiếu phiên bản dependency và cách runner phát hiện test; một lệnh build xanh với **không có test nào được phát hiện** không phải bằng chứng về tính đúng.
+If the project runs on JUnit Platform, configure an engine compatible with this test style. Check your dependency versions and how your runner discovers tests; a green build with **zero tests discovered** is not proof of correctness.
 
-Lớp test minh họa:
+Illustrative test class:
 
 ```java
 package example.checkout;
@@ -207,7 +207,7 @@ public class CheckoutFlowExecutionTests extends AbstractXmlFlowExecutionTests {
     public void testCancelEndsWithoutCreatingOrReturningOrder() {
         startCheckout();
 
-        // Dữ liệu nội bộ được cài có chủ đích để kiểm tra ranh giới output.
+        // Internal data intentionally set to test output boundaries.
         getFlowScope().put("orderId", Long.valueOf(999L));
         getFlowScope().put("checkoutForm", "internal-form-fixture");
         getFlowScope().put("internalToken", "test-only-token");
@@ -253,40 +253,40 @@ public class CheckoutFlowExecutionTests extends AbstractXmlFlowExecutionTests {
 }
 ```
 
-Đây là ví dụ mã học tập, chưa được chạy trong repository của bạn. Nó giả định có dependency Spring Web Flow, hạ tầng test tương thích và resource XML ở đường dẫn đã chỉ ra.
+This is an educational code sample and has not been executed in your repository. It assumes Spring Web Flow dependencies, compatible test infrastructure, and the XML resource at the indicated path.
 
-Hạ tầng test có thể dùng view giả lập để tập trung vào engine thay vì render template thật. Vì vậy, test này không yêu cầu bạn coi việc render HTML là một phần của hợp đồng output. Xem [AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html) và [MockFlowBuilderContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockFlowBuilderContext.html) về nạp definition và đăng ký dependency kiểm thử.
+The test infrastructure can use mock views to focus on the engine rather than rendering real templates. Thus, this test does not treat HTML rendering as part of the output contract. See the [AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html) and [MockFlowBuilderContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockFlowBuilderContext.html) for definition loading and test dependency registration.
 
-### Những lỗi mà từng assertion phát hiện
+### Bugs Caught by Each Assertion
 
-| Assertion | Lỗi có thể phát hiện |
+| Assertion | Bug it can catch |
 | --- | --- |
-| `assertCurrentStateEquals("review")` sau start | Start-state hoặc điều hướng ban đầu bị đổi |
-| `assertFlowExecutionEnded()` sau confirm | Flow đi tới view-state thay vì end-state |
-| `assertFlowExecutionOutcomeEquals("completed")` | Transition kết thúc sai nhánh |
-| `output.contains("orderId")` | Thiếu thuộc tính đầu ra |
-| `instanceof Long` và so sánh `401L` | Sai kiểu hoặc ánh xạ nhầm giá trị |
-| So sánh tập key | Trả thêm dữ liệu ngoài hợp đồng đóng |
-| `orderService.calls == 0` khi hủy | Tạo đơn hàng ngoài ý muốn |
-| `lastCartId == CART-17` khi xác nhận | Gọi service với dữ liệu không thuộc giỏ hàng đang kiểm thử |
+| `assertCurrentStateEquals("review")` after start | Start-state or initial navigation changed |
+| `assertFlowExecutionEnded()` after confirm | Flow moved to a view-state instead of an end-state |
+| `assertFlowExecutionOutcomeEquals("completed")` | Transition ended on the wrong branch |
+| `output.contains("orderId")` | Missing output attribute |
+| `instanceof Long` and comparing `401L` | Wrong type or mis-mapped value |
+| Comparing key set | Exported extra data outside closed contract |
+| `orderService.calls == 0` on cancel | Unintended order creation |
+| `lastCartId == CART-17` on confirm | Called service with data from wrong cart |
 
-Dùng một stub đơn giản giúp test ổn định và quan sát được lời gọi. Điều này không chứng minh cơ sở dữ liệu đã commit đơn hàng: đó là trách nhiệm của kiểm thử tầng service hoặc kiểm thử tích hợp phù hợp.
+Using a simple stub keeps tests stable and lets you observe invocations. It does not prove the database committed the order: that is the responsibility of service-layer or appropriate integration tests.
 
-## 7. Đừng đọc active flow scope sau khi root flow kết thúc
+## 7. Do Not Read Active Flow Scope After the Root Flow Ends
 
-Cách kiểm tra sau đây sai về ý định:
+The following assertion pattern is flawed in intent:
 
 ```java
 sendEvent("confirm");
 assertFlowExecutionEnded();
 
-// Không dùng flow scope của active session làm hợp đồng sau kết thúc.
+// Do not use an active session's flow scope as the post-termination contract.
 assertEquals(Long.valueOf(401L), getFlowScope().get("orderId"));
 ```
 
-Sau khi flow gốc kết thúc, không còn active flow session để đọc theo cách thông thường. Ngay cả khi một test giữ sẵn reference tới map cũ và vẫn đọc được object, điều đó cũng không chứng minh output đã được trả đúng.
+Once the root flow ends, there is no active flow session to read normally. Even if a test kept a reference to an old map and could still read the object, that would not prove the output was properly returned.
 
-Kiểm tra qua outcome:
+Verify through the outcome instead:
 
 ```java
 sendEvent("confirm");
@@ -297,41 +297,41 @@ FlowExecutionOutcome outcome = getFlowExecutionOutcome();
 assertEquals(Long.valueOf(401L), outcome.getOutput().get("orderId"));
 ```
 
-Các helper như `getFlowScope()` và `getFlowExecutionOutcome()` được mô tả trong [AbstractFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html). Chọn helper theo trạng thái vòng đời đang kiểm tra, tránh ép một flow đã kết thúc quay lại hình dạng của flow đang chạy.
+Helpers like `getFlowScope()` and `getFlowExecutionOutcome()` are documented in the [AbstractFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html). Choose helpers matching the lifecycle state under test rather than forcing an ended flow to look like a running one.
 
-## 8. Kiểm tra thiếu key khác với kiểm tra null
+## 8. Checking Key Absence Differs from Checking Null
 
-Nếu hợp đồng nói nhánh hủy **không trả** `orderId`, hãy kiểm tra sự hiện diện của key:
+If the contract says the cancel branch **does not return** `orderId`, assert key presence:
 
 ```java
 assertFalse(output.contains("orderId"));
 ```
 
-Chỉ dùng assertion sau có thể bỏ sót sự khác biệt giữa thuộc tính vắng mặt và thuộc tính có giá trị null:
+Using only the following assertion can miss the distinction between an absent attribute and an attribute mapped to `null`:
 
 ```java
 assertNull(output.get("orderId"));
 ```
 
-[AttributeMap API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/core/collection/AttributeMap.html) cung cấp cả `contains(...)` và `get(...)`. Test cần phản ánh cách bên gọi diễn giải dữ liệu, đặc biệt khi output được chuyển tiếp thành response hoặc được ánh xạ vào flow cha.
+The [AttributeMap API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/core/collection/AttributeMap.html) provides both `contains(...)` and `get(...)`. Tests should reflect how callers interpret the data, especially when outputs are forwarded to a response or mapped into a parent flow.
 
-Với thuộc tính bắt buộc, có thể dùng `getRequired("orderId", Long.class)` để yêu cầu cả sự hiện diện và kiểu tương ứng. Sau đó vẫn cần so sánh với giá trị nghiệp vụ mong đợi.
+For required attributes, you can use `getRequired("orderId", Long.class)` to enforce both presence and type. Then still assert the expected business value.
 
-Nếu `null` được phép trong hợp đồng, viết rõ nó có nghĩa gì. “Chưa có số xác nhận”, “không áp dụng” và “mapping bị lỗi” là những tình huống khác nhau; đừng để một assertion quá rộng chấp nhận cả ba.
+If `null` is allowed by the contract, document clearly what it means. "No confirmation number yet," "not applicable," and "broken mapping" are different situations; do not let an overly loose assertion accept all three.
 
-## 9. Test từ đầu và test trực tiếp nhánh kết thúc
+## 9. Testing from the Start vs. Testing the End Branch Directly
 
-Có hai cách thiết lập hữu ích, với phạm vi chứng minh khác nhau.
+There are two useful setup approaches, proving different scopes.
 
-### 9.1. Bắt đầu từ start-state
+### 9.1. Starting from the Start-State
 
-Bộ test ở trên gọi `startFlow(...)`, kiểm tra flow chờ ở `review`, rồi gửi event. Cách này bao phủ việc truyền input và đường đi từ điểm bắt đầu đến kết quả của ví dụ.
+The test suite above calls `startFlow(...)`, verifies the flow pauses at `review`, and then sends events. This covers input passing and the path from the start of the example to its outcomes.
 
-Với một flow dài hơn, một test có thể đi qua nhập địa chỉ, kiểm tra dữ liệu, review và xác nhận. Test như vậy phát hiện việc trạng thái cần thiết không được tạo ở bước trước.
+For longer flows, a test can step through address entry, data checks, review, and confirmation. Such tests catch cases where required state was never initialized by earlier steps.
 
-### 9.2. Đặt trực tiếp state đang chờ
+### 9.2. Setting the Waiting State Directly
 
-Để cô lập một transition gần cuối, có thể thêm phương thức sau vào lớp test minh họa:
+To isolate a transition near the end, you can add this method to the illustrative test class:
 
 ```java
 public void testConfirmFromPreparedReviewState() {
@@ -348,15 +348,15 @@ public void testConfirmFromPreparedReviewState() {
 }
 ```
 
-`setCurrentState(...)` là công cụ thiết lập fixture, không phải một lần đi qua toàn bộ hành trình. Test này tự cung cấp `cartId`, nên không chứng minh input mapping hoặc action ở các bước trước đã chạy đúng. Nó cũng không tự chứng minh form binding, validation và entry action của đường đi thực tế.
+`setCurrentState(...)` is a fixture setup tool, not a traversal of the full journey. This test supplies `cartId` itself, so it does not prove input mapping or prior step actions ran properly. Nor does it prove form binding, validation, or entry actions along the real path.
 
-Ưu tiên đặt fixture tại state đang chờ event, rồi thực sự gửi event để chạy transition và action. Tránh nhảy thẳng vào end-state hoặc tự dựng `FlowExecutionOutcome("completed", ...)` rồi tuyên bố đã kiểm thử flow XML.
+Prefer placing the fixture in a state waiting for an event, then actually sending the event to drive transitions and actions. Avoid jumping straight to an end-state or manually constructing a `FlowExecutionOutcome("completed", ...)` and claiming you tested the XML flow.
 
-## 10. Khi subflow kết thúc nhưng flow cha vẫn hoạt động
+## 10. When a Subflow Ends While the Parent Flow Remains Active
 
-Xét biến thể có flow cha `checkout` gọi subflow `payment`. Subflow trả outcome `authorized` cùng `paymentReference`; flow cha đưa người dùng trở lại màn hình `reviewOrder` để xác nhận bước cuối.
+Consider a variant where parent flow `checkout` invokes subflow `payment`. The subflow returns outcome `authorized` along with `paymentReference`; the parent returns the user to `reviewOrder` for the final confirmation step.
 
-Phần cấu hình liên quan trong flow cha:
+Relevant configuration in the parent flow:
 
 ```xml
 <view-state id="reviewOrder">
@@ -378,9 +378,9 @@ Phần cấu hình liên quan trong flow cha:
 </end-state>
 ```
 
-Đây là biến thể độc lập với flow đơn giản ở phần trước. Ứng dụng thực tế phải kiểm soát điều kiện cho phép xác nhận đơn; đoạn trích tập trung vào hợp đồng trao đổi với subflow.
+This is a separate variant from the simple flow above. A real application must enforce preconditions permitting order confirmation; the snippet focuses on the exchange contract with the subflow.
 
-Subflow có thể khai báo nhánh cuối như sau:
+The subflow can declare its end states like this:
 
 ```xml
 <end-state id="authorized">
@@ -391,9 +391,9 @@ Subflow có thể khai báo nhánh cuối như sau:
 <end-state id="cancelled" />
 ```
 
-Theo [SubflowState API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/SubflowState.html), kết quả của subflow là cơ sở để flow cha tiếp tục transition. Flow cha có thể lấy output qua event kết quả trong transition tương ứng.
+Per the [SubflowState API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/SubflowState.html), the subflow's outcome drives the parent flow's next transition. The parent can extract outputs via the outcome event in the matching transition.
 
-Sau khi subflow trả `authorized`, các assertion phù hợp ở bài kiểm thử flow cha là:
+After the subflow returns `authorized`, appropriate assertions in the parent flow test are:
 
 ```java
 assertFlowExecutionActive();
@@ -403,9 +403,9 @@ assertEquals("PAY-401", getFlowScope().get("paymentReference"));
 assertNull(getFlowExecutionOutcome());
 ```
 
-Đoạn assertion giả định fixture đã đăng ký flow cha với ID `checkout`, đăng ký subflow `payment` và đã thực sự điều khiển subflow trả kết quả. Nó không phải test đầy đủ có thể ghép trực tiếp vào lớp test của flow đơn giản.
+These assertions assume the fixture registered the parent flow as `checkout`, registered subflow `payment`, and actually drove the subflow to completion. They do not constitute a standalone test you can paste directly into the simple flow's test class.
 
-Chỉ sau khi flow cha nhận event xác nhận và đi vào end-state của chính nó mới kiểm tra:
+Only after the parent flow receives the confirmation event and enters its own end-state should you assert:
 
 ```java
 assertFlowExecutionEnded();
@@ -414,27 +414,27 @@ assertEquals("PAY-401",
         getFlowExecutionOutcome().getOutput().get("paymentReference"));
 ```
 
-Nên tách ba trách nhiệm kiểm thử:
+Separate three testing responsibilities:
 
-1. Test subflow thật xác nhận `authorized` và output thanh toán của nó.
-2. Test flow cha với subflow stub xác nhận mapping và điều hướng của cha theo một kết quả đã kiểm soát.
-3. Test tích hợp cha–con thật xác nhận hai hợp đồng thực tế tương thích.
+1. Real subflow tests verify `authorized` and its payment output.
+2. Parent flow tests with a stub subflow verify parent mapping and navigation for controlled outcomes.
+3. Real parent–child integration tests verify the two real contracts are compatible.
 
-Stub giúp cô lập hành vi của flow cha; nó không chứng minh subflow thật trả đúng tên key hay đúng kiểu dữ liệu.
+A stub isolates the parent flow's behavior; it does not prove the real subflow returns the exact key name or data type.
 
-## 11. Nhánh validation và phục hồi lỗi không nên bị nhận nhầm là kết thúc
+## 11. Validation and Error-Recovery Branches Must Not Be Confused with Termination
 
-Một flow có lỗi có thể xử lý theo nhiều cách. Trước khi viết assertion, quyết định rõ đây là lỗi có thể sửa, lỗi có thể retry hay kết quả cuối không thể tiếp tục.
+A flow encountering an error can handle it in several ways. Before writing assertions, decide clearly whether this is a fixable error, a retryable error, or a final unrecoverable outcome.
 
-| Tình huống | Kỳ vọng vòng đời | Điều cần kiểm tra |
+| Situation | Lifecycle expectation | What to check |
 | --- | --- | --- |
-| Form thiếu trường bắt buộc | Vẫn active | Ở lại view-state, có lỗi validation, chưa có outcome |
-| Dịch vụ tạm thời không sẵn sàng, flow cho retry | Vẫn active ở bước phục hồi | State đúng, dữ liệu cần retry còn tồn tại, chưa trả output cuối |
-| Người dùng chủ động hủy | Kết thúc theo hợp đồng | Outcome `cancelled`, không có output thành công |
-| Nghiệp vụ quyết định từ chối cuối cùng | Kết thúc nếu flow được thiết kế như vậy | Outcome riêng như `rejected`, output lỗi công khai đúng |
-| Exception không được flow xử lý | Theo cơ chế lỗi của runtime/tích hợp | Test exception hoặc handler; không tự coi là một outcome nghiệp vụ |
+| Form missing required field | Remains active | Stays in view-state, has validation error, no outcome yet |
+| Service temporarily unavailable, flow allows retry | Remains active at recovery step | Right state, retry data intact, no final output yet |
+| User explicitly cancels | Ends per contract | Outcome `cancelled`, no success output |
+| Business decision of final rejection | Ends if flow is designed that way | Dedicated outcome like `rejected`, public error output accurate |
+| Unhandled exception in flow | Follows runtime/integration error mechanism | Test exception or handler; do not treat as a business outcome |
 
-Ví dụ, với fixture đã có validation hoạt động, sau khi gửi form không hợp lệ có thể kiểm tra:
+For example, with a fixture that has active validation, after submitting an invalid form you can assert:
 
 ```java
 assertFlowExecutionActive();
@@ -442,86 +442,86 @@ assertCurrentStateEquals("enterAddress");
 assertNull(getFlowExecutionOutcome());
 ```
 
-Các assertion này mới chứng minh vòng đời và vị trí điều hướng. Test validation còn cần kiểm tra mã lỗi hoặc message liên quan, và xác nhận service tạo đơn chưa được gọi.
+These assertions only prove lifecycle and navigation position. Validation tests also need to inspect error codes or messages, and verify the order-creation service has not been called.
 
-Sau khi sửa dữ liệu và gửi lại, test phải đi qua transition thật đến end-state, rồi kiểm tra outcome/output. Đừng đặt trước output thành công trong fixture cho đường đi này: điều đó có thể che việc action sau retry không tạo được dữ liệu mới.
+After correcting the data and resubmitting, the test should traverse real transitions to the end-state and then check the outcome/output. Never pre-populate success outputs in the fixture for this path: doing so can mask an action failing to generate fresh data after a retry.
 
-Với lỗi có thể lặp lại, kiểm thử việc retry không làm trùng tác dụng phụ bằng cơ chế nghiệp vụ tương ứng. Số lần gọi trong một stub chỉ mô tả kịch bản test đó, không thay thế bằng chứng về idempotency qua nhiều request, snapshot hoặc nhiều instance ứng dụng.
+For retryable errors, verify that retries do not duplicate side effects using the appropriate business mechanism. Call counts on a stub only describe that test scenario; they do not replace proof of idempotency across multiple requests, snapshots, or application instances.
 
-## 12. Outcome không đồng nghĩa redirect, view hoặc HTTP status
+## 12. Outcomes Do Not Mean Redirects, Views, or HTTP Status Codes
 
-Flow có thể trả outcome `completed`, sau đó lớp tích hợp MVC quyết định redirect đến trang chi tiết đơn hàng. Hai hợp đồng này cần được kiểm tra đúng tầng:
+A flow can return outcome `completed`, and then the MVC integration layer decides to redirect to an order details page. These two contracts must be tested at their respective layers:
 
-| Tầng test | Chứng minh được | Chưa tự chứng minh được |
+| Test layer | What it proves | What it does NOT prove alone |
 | --- | --- | --- |
-| Test flow execution | Transition, kết thúc, outcome, output với các dependency đã cấu hình | Template render đúng, cookie/session routing đúng |
-| Test handler xử lý outcome | Outcome/output được chuyển thành đích điều hướng đúng | Engine thật tạo ra outcome đó |
-| Test tích hợp MVC | Request được định tuyến, execution được resume, phản hồi/redirect đúng | Mọi nhánh nghiệp vụ ở tầng lưu trữ đều đúng |
-| Test service và dữ liệu | Transaction, dữ liệu lưu, tính nhất quán nghiệp vụ | Flow đã chọn đúng end-state |
+| Flow execution test | Transitions, termination, outcome, output with configured dependencies | Proper template rendering, proper cookie/session routing |
+| Outcome handler test | Outcome/output translated into the right navigation target | Real engine produces that outcome |
+| MVC integration test | Request routed, execution resumed, response/redirect right | Every business branch at storage tier is right |
+| Service and data tests | Transactions, persisted data, business consistency | Flow selected the right end-state |
 
-[FlowHandler API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandler.html) cung cấp `handleExecutionOutcome(...)` để tùy biến xử lý kết quả của flow trong môi trường Servlet. Vì thế, một assertion về URL redirect không thay thế assertion về outcome của engine, và một assertion outcome cũng không thay thế kiểm thử redirect.
+The [FlowHandler API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandler.html) provides `handleExecutionOutcome(...)` to customize handling flow outcomes in a Servlet environment. Therefore, a redirect URL assertion does not replace an engine outcome assertion, and an outcome assertion does not replace redirect testing.
 
-Nếu test ở tầng `FlowExecutor`, kết quả là `FlowExecutionResult`. Khi đó kiểm tra `isEnded()` trước, rồi kiểm tra `getOutcome().getId()` và output. Không lấy paused key làm bằng chứng đã kết thúc. Xem [FlowExecutionResult API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/executor/FlowExecutionResult.html).
+If testing at the `FlowExecutor` layer, the result is a `FlowExecutionResult`. Check `isEnded()` first, then check `getOutcome().getId()` and outputs. Do not treat a paused key as proof of termination. See the [FlowExecutionResult API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/executor/FlowExecutionResult.html).
 
-## 13. Các lỗi thiết kế test thường gặp
+## 13. Common Test Design Mistakes
 
-| Cách kiểm tra yếu | Lý do có thể bỏ sót lỗi | Cách cải thiện |
+| Weak check | Why bugs can slip through | How to improve |
 | --- | --- | --- |
-| Chỉ kiểm tra không ném exception | Flow có thể đang ở state sai hoặc vẫn chờ | Assert vòng đời, outcome và output |
-| Chỉ kiểm tra service được gọi | Điều hướng sau lời gọi có thể sai | Resume flow thật rồi assert kết quả cuối |
-| So outcome với event gửi vào | Event và outcome có vai trò khác nhau | So với end-state mong đợi |
-| Chỉ kiểm tra output có object | Có thể sai ID, sai kiểu hoặc dữ liệu cũ | So thuộc tính nghiệp vụ cụ thể |
-| Đọc flow scope sau root end | Không phải hợp đồng dữ liệu trả về | Đọc output từ outcome |
-| Tự cài giá trị output rồi bỏ qua action | Không kiểm tra nguồn sinh dữ liệu | Để action chạy với stub service có kiểm soát |
-| Dùng stub subflow cho mọi test | Cha và con thật có thể lệch hợp đồng | Có test con riêng và test tích hợp cần thiết |
-| Chỉ có nhánh thành công | Hủy hoặc retry có thể trả dữ liệu thành công ngoài ý muốn | Kiểm tra các nhánh khác và thuộc tính không được xuất |
-| Khẳng định thanh toán đã commit từ outcome | Outcome phản ánh điều hướng được thiết kế | Kiểm tra commit/idempotency ở tầng nghiệp vụ |
+| Only asserting no exception thrown | Flow could be in the wrong state or still waiting | Assert lifecycle, outcome, and output |
+| Only checking service was called | Navigation after the call could be wrong | Resume the real flow and assert final result |
+| Comparing outcome to input event | Events and outcomes serve different roles | Compare against expected end-state |
+| Only checking output holds an object | Could be wrong ID, wrong type, or stale data | Assert specific business properties |
+| Reading flow scope after root end | Not the return data contract | Read outputs from the outcome |
+| Manually setting output and skipping action | Fails to test data generation source | Let the action run with a controlled stub service |
+| Using a stub subflow for every test | Real parent and child contracts can drift | Maintain dedicated child tests and integration tests |
+| Testing only the happy path | Cancel or retry might leak success outputs | Test other branches and forbidden attributes |
+| Claiming payment committed from outcome | Outcome reflects designed navigation | Test commits/idempotency at the business layer |
 
-Một mẹo hữu ích khi đánh giá sức mạnh test là tự hỏi: nếu đổi transition từ `completed` sang `cancelled`, xóa output `orderId` hoặc trả thêm `internalToken`, assertion nào sẽ thất bại? Nếu không chỉ ra được assertion tương ứng, test đang thiếu một phần hợp đồng.
+A useful heuristic for evaluating test strength is asking: if you change the transition from `completed` to `cancelled`, delete the `orderId` output, or also return `internalToken`, which assertion fails? If you cannot point to a failing assertion, the test is missing part of the contract.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Dùng flow và lớp test minh họa làm điểm xuất phát:
+Using the sample flow and test class as a starting point:
 
-1. Viết lại hợp đồng `completed` và `cancelled` bằng bảng tên key, kiểu và quy tắc vắng mặt.
-2. Thêm output `confirmationCode` do service cung cấp, rồi kiểm tra đúng giá trị nguồn thay vì chỉ kiểm tra khác null.
-3. Thêm nhánh `rejected` theo một quy tắc nghiệp vụ rõ ràng. Kiểm tra flow kết thúc bằng outcome đó và không xuất output của nhánh thành công.
-4. Thêm lỗi có thể retry. Sau lần lỗi, kiểm tra execution vẫn active và outcome là null; sau lần thử thành công, kiểm tra output cuối.
-5. Tạo subflow và test riêng output của nó trước khi test mapping lên flow cha.
-6. Bổ sung test tích hợp MVC nếu ứng dụng dùng output để tạo redirect sau kết thúc.
+1. Rewrite the `completed` and `cancelled` contracts as a table of key names, types, and absence rules.
+2. Add a `confirmationCode` output provided by the service, and assert its exact source value rather than merely non-null.
+3. Add a `rejected` branch based on an explicit business rule. Verify the flow ends with that outcome and does not export success-branch outputs.
+4. Add a retryable error. After the error, verify the execution remains active and the outcome is null; after the successful retry, verify the final output.
+5. Create a subflow and test its outputs independently before testing mapping into the parent flow.
+6. Add an MVC integration test if the application uses outputs to build a post-completion redirect.
 
-Bài làm đạt yêu cầu khi mỗi nhánh cuối có assertion về vòng đời, định danh outcome và hợp đồng output; các nhánh còn có thể tiếp tục không bị gắn nhầm là kết thúc.
+The exercise is complete when each end branch has assertions on lifecycle, outcome ID, and output contract, and continuable branches are not misclassified as ended.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Vì sao `isActive() == false` chưa đủ chứng minh flow đã kết thúc?**
+**Why is `isActive() == false` not enough to prove a flow has ended?**
 
-Vì execution chưa bắt đầu cũng không active. Dùng `hasEnded()` hoặc helper khẳng định kết thúc của hạ tầng test.
+Because an execution that has not started is also inactive. Use `hasEnded()` or the test harness's termination assertion helper.
 
-**Subflow trả `authorized` có làm root outcome thành `authorized` ngay không?**
+**Does a subflow returning `authorized` immediately make the root outcome `authorized`?**
 
-Không. Flow cha nhận kết quả của subflow để điều hướng tiếp; root outcome chỉ có khi flow gốc kết thúc.
+No. The parent flow receives the subflow's outcome to continue routing; the root outcome exists only when the root flow ends.
 
-**Flow scope có `orderId` thì bên gọi chắc chắn nhận được không?**
+**If `orderId` is in flow scope, is the caller guaranteed to receive it?**
 
-Không. Cần mapping output tương ứng tại end-state mà flow thực sự đi vào.
+No. You need the matching output mapping on the end-state the flow actually enters.
 
-**Khi nào kiểm tra chính xác toàn bộ tập key?**
+**When should you assert the exact entire key set?**
 
-Khi tập key là một phần của hợp đồng đóng, chẳng hạn yêu cầu chỉ xuất dữ liệu đã công bố. Với hợp đồng mở, kiểm tra các key bắt buộc và các key bị cấm theo yêu cầu cụ thể.
+When the key set is part of a closed contract, such as requiring only published fields to be exported. For open contracts, assert mandatory keys and any explicitly forbidden keys per requirements.
 
-**Một outcome thành công có chứng minh dữ liệu đã lưu bền vững không?**
+**Does a successful outcome prove data was durably saved?**
 
-Chưa. Nó chứng minh flow đã tạo kết quả theo đường đi được kiểm thử. Commit, xử lý trùng và tính bền vững cần bằng chứng ở tầng nghiệp vụ và tích hợp dữ liệu.
+Not yet. It proves the flow produced the outcome along the tested path. Commits, duplicate handling, and durability require evidence at the business and data-integration layers.
 
-## 16. Tài liệu đối chiếu
+## 16. Reference Documentation
 
-- [EndState](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/EndState.html): kết thúc flow session gốc hoặc subflow.
-- [FlowExecutionContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionContext.html): vòng đời và outcome của execution.
-- [FlowExecutionOutcome](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionOutcome.html): định danh và output của kết quả cuối.
-- [AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html): các helper assert, start, resume và thiết lập state.
-- [AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html): kiểm thử definition viết bằng XML.
-- [AttributeMap](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/core/collection/AttributeMap.html): kiểm tra thuộc tính output.
-- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html): input/output, gọi subflow và ví dụ kiểm thử flow.
+- [EndState](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/EndState.html): terminating a root flow session or subflow.
+- [FlowExecutionContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionContext.html): execution lifecycle and outcomes.
+- [FlowExecutionOutcome](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionOutcome.html): identifier and outputs of the final result.
+- [AbstractFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html): assertion, start, resume, and state-setup helpers.
+- [AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html): testing XML-defined definitions.
+- [AttributeMap](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/core/collection/AttributeMap.html): inspecting output attributes.
+- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html): input/output mapping, subflow calls, and flow testing examples.
 
-Các liên kết `current` theo tài liệu đang được công bố. Khi triển khai bài tập, chọn dependency và tài liệu tương ứng với phiên bản Spring Web Flow, Spring Framework và test runner của ứng dụng.
+Links using `current` point to the currently published documentation. When implementing the exercises, choose dependencies and documentation matching your application's Spring Web Flow, Spring Framework, and test runner versions.

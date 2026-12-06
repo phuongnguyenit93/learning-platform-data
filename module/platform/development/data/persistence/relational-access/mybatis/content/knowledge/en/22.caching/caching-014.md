@@ -1,28 +1,28 @@
-# Kiểm chứng cache khi nhiều phiên hoặc nhiều tiến trình cùng truy cập
+# Verifying Caching Under Concurrent Sessions or Multiple Processes
 
-Một truy vấn trả về nhanh hoặc không xuất hiện SQL trong lần gọi thứ hai chưa đủ để kết luận cache cấp hai của MyBatis hoạt động đúng. Hai lời gọi có thể đang dùng cùng `SqlSession`, dữ liệu có thể đến từ local cache, hoặc test chưa thực sự commit giao dịch làm nóng cache.
+A query returning quickly or showing no SQL on a second call is insufficient to conclude that MyBatis's second-level cache works properly. Both calls may be using the same `SqlSession`, data may come from the local cache, or the test may never have committed the cache-warming transaction.
 
-Khi có nhiều phiên hoặc nhiều tiến trình, cần kiểm chứng cả hai mặt: cache có giảm số lần truy cập cơ sở dữ liệu như dự kiến không, và dữ liệu sau cập nhật có đúng với chính sách nhất quán đã chọn không. Một bộ kiểm tra đáng tin cậy phải quan sát đồng thời ranh giới session, số lần JDBC thực thi, thời điểm commit và phiên bản dữ liệu trả về.
+With multiple sessions or multiple processes, verify both sides: whether caching reduces database hits as expected, and whether data after updates complies with the chosen consistency policy. A trustworthy verification suite must simultaneously observe session boundaries, JDBC execution counts, commit timing, and the version of returned data.
 
-## 1. Xác định chính xác các phạm vi cần kiểm tra
+## 1. Precisely Identify the Scopes to Verify
 
-| Phạm vi | Điều có thể chia sẻ trong cấu hình chuẩn | Điều không nên mặc định |
+| Scope | What Can Be Shared in Standard Config | What Not to Assume |
 |---|---|---|
-| Hai lần gọi trong cùng `SqlSession` | Local cache; có thể có cache cấp hai phía ngoài | Không mặc định rằng lần hai là hit cache cấp hai |
-| Hai `SqlSession` từ cùng factory | Có thể dùng cache cấp hai của namespace | Không dùng chung local cache |
-| Hai `SqlSessionFactory` độc lập | Thường có các cache riêng theo cấu hình của từng factory | Không mặc định dùng chung cache chỉ vì cùng JVM |
-| Hai tiến trình ứng dụng | Cùng cơ sở dữ liệu nếu cấu hình như vậy | Cache cấp hai mặc định không tự trở thành cache phân tán |
-| Hai máy hoặc hai container | Có thể cùng truy cập cơ sở dữ liệu | Không có invalidation liên máy chỉ nhờ khai báo `<cache/>` |
+| Two calls in the same `SqlSession` | Local cache; possibly second-level cache outside | Do not assume the second call is a second-level hit |
+| Two `SqlSession` instances from the same factory | Can share the namespace's second-level cache | Do not share local caches |
+| Two independent `SqlSessionFactory` instances | Typically have separate caches per factory config | Do not assume shared caching merely because they are in the same JVM |
+| Two application processes | Same database if configured that way | Default second-level cache does not become a distributed cache |
+| Two machines or two containers | Can access the same database | No cross-machine invalidation merely from declaring `<cache/>` |
 
-Với cache chuẩn lưu trong bộ nhớ của MyBatis, phạm vi thực tế thường gắn với đối tượng cache được tạo trong cấu hình của một factory. Hai session trong cùng ứng dụng có thể chia sẻ nó, nhưng một JVM khác không nhìn thấy map trong bộ nhớ đó.
+With MyBatis's standard in-memory cache, practical scope is tied to the cache object created in one factory's configuration. Two sessions in the same application can share it, whereas another JVM cannot see that in-memory map.
 
-Một cache tùy chỉnh hoặc tích hợp hệ thống cache ngoài có thể thay đổi phạm vi. Khi đó, bài kiểm chứng phải dựa trên triển khai thực tế chứ không suy ra từ tên “cache cấp hai”.
+A custom cache or external cache integration can alter scope. Verification must then be grounded in the actual implementation rather than inferred from the name “second-level cache.”
 
-## 2. Thiết kế một bộ dữ liệu dễ phát hiện dữ liệu cũ
+## 2. Design a Dataset That Makes Stale Data Easy to Detect
 
-Chỉ so sánh thời gian truy vấn dễ bị nhiễu bởi connection pool, driver, kế hoạch thực thi hoặc cache của hệ quản trị cơ sở dữ liệu. Nên dùng một bản ghi có trường phiên bản tăng rõ ràng.
+Comparing query timings alone is easily skewed by connection pools, drivers, execution plans, or DBMS caches. Use a record with an explicitly incrementing version field.
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE cache_probe (
@@ -35,7 +35,7 @@ INSERT INTO cache_probe (id, label, version)
 VALUES (91001, 'initial', 1);
 ```
 
-Mỗi lần test nên dùng một `id` riêng hoặc một bộ fixture được cô lập. Khi cập nhật, đổi cả `label` và `version`:
+Each test run should use its own `id` or an isolated fixture set. When updating, change both `label` and `version`:
 
 ```sql
 UPDATE cache_probe
@@ -43,17 +43,17 @@ SET label = 'updated', version = version + 1
 WHERE id = 91001;
 ```
 
-Trường `version` giúp phân biệt:
+The `version` field distinguishes:
 
-- Kết quả đã được cache ở phiên bản 1.
-- Dữ liệu đã commit ở phiên bản 2.
-- Một lần đọc mới có thực sự quan sát phiên bản 2 hay không.
+- A result cached at version 1.
+- Committed data at version 2.
+- Whether a new read actually observes version 2.
 
-Không dùng timestamp có độ phân giải thấp làm bằng chứng duy nhất, vì hai thao tác có thể nhận cùng giá trị thời gian.
+Do not rely on low-resolution timestamps as sole proof, because two operations can receive the same timestamp value.
 
-## 3. Tạo hai đường đọc để đối chiếu
+## 3. Create Two Read Paths for Cross-Checking
 
-Mapper kiểm tra nên có một statement được phép dùng cache cấp hai và một statement bỏ qua cache cấp hai:
+A test mapper should have one statement allowed to use the second-level cache and one statement bypassing the second-level cache:
 
 ```java
 public interface CacheProbeMapper {
@@ -65,7 +65,7 @@ public interface CacheProbeMapper {
 }
 ```
 
-`ProbeRow` là DTO ánh xạ được các trường `id`, `label`, `version` và triển khai `Serializable` khi dùng cache read/write mặc định.
+`ProbeRow` is a DTO mapping `id`, `label`, and `version` and implementing `Serializable` when using the default read/write cache.
 
 ```xml
 <mapper namespace="com.example.persistence.CacheProbeMapper">
@@ -97,38 +97,38 @@ public interface CacheProbeMapper {
 </mapper>
 ```
 
-`findDb` chưa bảo đảm mọi lần gọi đều xuống cơ sở dữ liệu, vì `useCache=false` không tắt local cache. Để dùng nó làm đường đối chiếu, hãy gọi đúng một lần trong **session mới**, hoặc xóa local cache trước khi gọi.
+`findDb` does not guarantee every call reaches the database, because `useCache=false` does not disable the local cache. To use it as a baseline comparison path, call it once in a **new session**, or clear the local cache before calling it.
 
-Hai statement có ID khác nhau nên có khóa cache khác nhau. Điều này cần được tính đến khi diễn giải kết quả: gọi `findCached` rồi `findDb` không phải lặp lại chính cùng một khóa local cache.
+Two statements with different IDs have different cache keys. Account for this when interpreting results: calling `findCached` then `findDb` does not repeat the exact same local cache key.
 
-## 4. Đo việc thực thi JDBC, không chỉ đếm lời gọi mapper
+## 4. Measure JDBC Execution, Not Just Mapper Call Counts
 
-Nên có ít nhất ba nguồn quan sát:
+Have at least three observation sources:
 
-| Nguồn | Chứng minh được điều gì? |
+| Source | What Can It Prove? |
 |---|---|
-| Bộ đếm thực thi SQL tại JDBC hoặc datasource proxy | Có bao nhiêu lần SELECT/UPDATE thực sự được gửi thực thi |
-| Giá trị `version` trả về | Đang quan sát phiên bản dữ liệu nào |
-| Dấu vết session, transaction, tiến trình | Các thao tác có thật sự tách phiên và đúng thứ tự không |
+| SQL execution counter at JDBC or datasource proxy | How many SELECT/UPDATE calls were actually sent for execution |
+| Returned `version` value | Which version of data is being observed |
+| Session, transaction, and process traces | Whether operations actually separated sessions and occurred in the right order |
 
-Đếm lời gọi phương thức mapper không chứng minh SQL đã thực thi: mapper vẫn được gọi khi MyBatis lấy kết quả từ cache.
+Counting mapper method invocations does not prove SQL ran: mappers are still called when MyBatis serves results from cache.
 
-Tương tự, chỉ đếm `prepareStatement()` có thể không phản ánh đúng số lần thực thi vì statement có thể được tái sử dụng. Bộ đếm nên quan sát các lời gọi JDBC thực thi phù hợp, như `executeQuery()` hoặc `execute()`, và phân biệt SELECT của bài test với các câu lệnh khởi tạo, kiểm tra connection hay truy vấn nền khác.
+Similarly, counting only `prepareStatement()` may misrepresent execution count since statements can be reused. Counters should observe actual JDBC execution calls like `executeQuery()` or `execute()`, and separate test SELECTs from initialization statements, connection checks, or background queries.
 
-Có thể dùng log SQL kết hợp một lớp quan sát datasource trong kiểm thử tích hợp. Nếu dùng thống kê hit của cache, cần hiểu thống kê đó đang đo tầng cache nào và thời điểm nào; một tỷ lệ hit cao không tự chứng minh dữ liệu còn mới.
+You can combine SQL logging with a datasource observer layer in integration tests. If using cache hit statistics, know which cache layer and timing they measure; a high hit ratio does not prove data is still fresh.
 
-Để kết quả dễ đọc, mỗi sự kiện nên gắn các thông tin:
+To keep logs readable, attach these fields to each event:
 
 ```text
 runId, processId, factoryId, sessionLabel, stage,
 statementId, rowId, observedVersion, jdbcSelectCount
 ```
 
-Nhãn session do test đặt cần tương ứng với các lần `openSession()` thực sự, không chỉ là tên biến hoặc tên phương thức service.
+Session labels assigned by the test must correspond to actual `openSession()` calls, not merely variable names or service method names.
 
-## 5. Kiểm tra local cache trước khi kiểm tra cache cấp hai
+## 5. Verify Local Cache Before Verifying Second-Level Cache
 
-Dùng statement `findDb` có `useCache=false`, cùng một session và cùng tham số:
+Use `findDb` with `useCache=false`, the same session, and the same parameter:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -142,9 +142,9 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Với `localCacheScope=SESSION`, không có thao tác xóa cache xen giữa và không có plugin thay đổi hành vi, hai lời gọi có thể chỉ tạo một lần SELECT JDBC.
+With `localCacheScope=SESSION`, no intervening cache clear, and no behavior-altering plugin, the two calls can generate only one JDBC SELECT.
 
-Tiếp tục kiểm tra:
+Continue checking:
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -159,13 +159,13 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Lần đọc sau `clearCache()` không được dùng mục local cache cũ, nên với đường đọc này nó phải thực thi lại SQL. Giá trị dữ liệu có thể vẫn giống nhau vì cơ sở dữ liệu chưa đổi hoặc vì isolation, nhưng số lần JDBC thực thi cho biết cache local đã được bỏ qua.
+The read after `clearCache()` must not use the old local cache entry, so on this read path it must execute SQL again. The data value may remain identical because the database did not change or due to isolation, yet the JDBC execution count shows the local cache was bypassed.
 
-Nếu bước nền tảng này chưa rõ, việc kiểm tra nhiều session rất dễ gán nhầm một hit local thành hit cấp hai.
+Without establishing this baseline step, multi-session tests easily misattribute a local hit as a second-level hit.
 
-## 6. Chứng minh cache cấp hai qua hai session riêng biệt
+## 6. Proving Second-Level Cache Across Two Separate Sessions
 
-Một test tối thiểu cần đóng session A trước khi đọc bằng session B, đồng thời hoàn tất A theo cách công bố kết quả cache rõ ràng.
+A minimal test must close session A before reading via session B, while completing A in a way that explicitly publishes cache results.
 
 ```java
 try (org.apache.ibatis.session.SqlSession sessionA =
@@ -183,30 +183,30 @@ try (org.apache.ibatis.session.SqlSession sessionB =
 }
 ```
 
-Kỳ vọng khi cache ban đầu chưa có khóa cần đọc:
+Expectations when the cache initially lacks the target key:
 
-| Bước | Số SELECT JDBC tăng thêm | Phiên bản kỳ vọng |
+| Step | Additional JDBC SELECTs | Expected Version |
 |---|---:|---:|
-| A đọc, commit và đóng | 1 | 1 |
-| B đọc cùng statement và tham số | 0 | 1 |
+| A reads, commits, and closes | 1 | 1 |
+| B reads same statement and parameters | 0 | 1 |
 
-Nếu B không thực thi SELECT và không dùng lại session A, đây là bằng chứng mạnh hơn cho một hit cache cấp hai.
+If B executes no SELECT and does not reuse session A, that is stronger evidence for a second-level cache hit.
 
-Nếu B vẫn thực thi SQL, kiểm tra lần lượt:
+If B still runs SQL, check in order:
 
-- Namespace có cache hay chỉ có `useCache=true`?
-- Cơ chế cache có bị tắt ở cấu hình toàn cục không?
-- Hai session có dùng cùng factory và cấu hình cache không?
-- Statement, SQL thực tế, tham số và phân trang có giống nhau không?
-- A đã thực sự hoàn tất transaction/session phù hợp chưa?
-- Có statement `flushCache=true`, hết hạn hoặc eviction xen giữa không?
-- DTO có bị lỗi serialization khi công bố cache không?
+- Does the namespace have a cache, or only `useCache=true`?
+- Is caching disabled in global configuration?
+- Do both sessions share the same factory and cache configuration?
+- Are statement, actual SQL, parameters, and pagination identical?
+- Did A properly complete its transaction/session?
+- Did any `flushCache=true` statement, expiration, or eviction occur in between?
+- Did the DTO hit a serialization error when publishing cache?
 
-Không mở rộng test sang nhiều tiến trình trước khi xác nhận trường hợp hai session này.
+Do not expand testing to multiple processes before confirming this two-session case.
 
-## 7. Kiểm chứng invalidation sau UPDATE trong cùng factory
+## 7. Verifying Invalidation After UPDATE in the Same Factory
 
-Sau khi đã làm nóng cache ở phiên bản 1:
+After warming the cache at version 1:
 
 ```java
 try (org.apache.ibatis.session.SqlSession writer =
@@ -214,7 +214,7 @@ try (org.apache.ibatis.session.SqlSession writer =
     int changed = writer.getMapper(CacheProbeMapper.class)
                         .update(91001L, "updated-by-writer");
     if (changed != 1) {
-        throw new IllegalStateException("Fixture không còn đúng");
+        throw new IllegalStateException("Fixture is no longer valid");
     }
     writer.commit();
 }
@@ -223,179 +223,179 @@ try (org.apache.ibatis.session.SqlSession reader =
          factory.openSession(false)) {
     ProbeRow row = reader.getMapper(CacheProbeMapper.class)
                          .findCached(91001L);
-    // Kiểm tra row.getVersion() == 2L.
+    // Verify row.getVersion() == 2L.
     reader.commit();
 }
 ```
 
-Kỳ vọng của cấu hình ví dụ:
+Expectations for the example setup:
 
-1. DML đi qua mapper cùng cache namespace và yêu cầu flush cache.
-2. Writer commit dữ liệu và áp dụng invalidation theo cơ chế giao dịch.
-3. Reader mới không nhận mục cache cũ ở phiên bản 1.
-4. Reader thực thi SELECT để lấy phiên bản 2 nếu không có tác nhân khác đã làm nóng lại cache bằng dữ liệu phù hợp.
+1. DML goes through a mapper in the same cache namespace and requests cache flush.
+2. Writer commits data and applies invalidation per transactional mechanics.
+3. New reader does not receive the stale version 1 cache entry.
+4. Reader executes SELECT to fetch version 2 if no other actor already warmed the cache with matching fresh data.
 
-Cần giữ môi trường kiểm tra cô lập để khẳng định chính xác số SELECT. Nếu một worker khác đã đọc và đưa phiên bản 2 vào cache trước reader, reader có thể đúng dữ liệu mà không tự gửi SQL.
+Keep the test environment isolated to assert exact SELECT counts. If another worker already read and cached version 2 before the reader, the reader can see right data without sending SQL itself.
 
-Một test bổ sung nên thực hiện update rồi rollback, sau đó kiểm tra dữ liệu từ session mới. Điều đó giúp tránh suy luận rằng mọi lời gọi mapper ghi đều đã commit hoặc đã công bố invalidation toàn cục ngay khi phương thức trả về.
+An additional test should execute update then roll back, then check data from a new session. That prevents assuming every write mapper call commits or broadcasts global invalidation immediately upon returning.
 
-## 8. Session đang sống có thể giữ local cache dù session khác đã ghi
+## 8. A Live Session Can Retain Local Cache Even After Another Session Writes
 
-Đây là một trường hợp khác với reader mới ở phần trước.
+This is a different case from the new reader in the previous section.
 
 ```text
-A: mở session, findDb(id) -> version 1
-B: mở session khác, UPDATE -> COMMIT version 2
-A: findDb(id) lần nữa -> có thể vẫn version 1 từ local cache
+A: opens session, findDb(id) -> version 1
+B: opens another session, UPDATE -> COMMIT version 2
+A: findDb(id) again -> can still be version 1 from local cache
 ```
 
-Ở đây dùng `findDb` để bỏ qua cache cấp hai. Session A không tự nhận yêu cầu xóa local cache từ B.
+Here `findDb` is used to skip the second-level cache. Session A does not automatically receive local cache clear requests from B.
 
-Để kiểm chứng, giữ A mở, cho B cập nhật và commit, rồi quan sát:
+To verify, keep A open, let B update and commit, then observe:
 
-| Hành động của A | SQL mới có thể được gửi không? | Có chắc thấy version 2 không? |
+| Action by A | Can New SQL Be Sent? | Guaranteed to See Version 2? |
 |---|---|---|
-| Gọi lặp cùng truy vấn khi local cache còn | Có thể không | Không |
-| Gọi `clearCache()` rồi truy vấn | Có, với đường đọc bỏ cache cấp hai | Còn phụ thuộc isolation |
-| Đóng A, mở transaction/session mới rồi đọc bỏ cache cấp hai | Có | Theo khả năng quan sát của giao dịch mới và đường kết nối đang dùng |
+| Repeat same query while local cache stays | Possibly not | No |
+| Call `clearCache()` then query | Yes, on a path skipping second-level cache | Still depends on isolation |
+| Close A, open new transaction/session, read bypassing second-level cache | Yes | Depends on new transaction visibility and connection path |
 
-Nếu muốn assertion “sau clear phải thấy version 2”, bài test cần chọn isolation có hành vi đọc phù hợp, chẳng hạn kiểm soát `READ_COMMITTED` theo cơ sở dữ liệu thử nghiệm, và bảo đảm B đã commit trước khi A đọc lại.
+To assert “must see version 2 after clear,” the test must pick an isolation level with matching visibility—for example, controlling `READ_COMMITTED` per the test database—and ensure B committed before A re-read.
 
-Không áp đặt cùng kỳ vọng cho một giao dịch đang dùng snapshot ổn định. Khi đó, dù SELECT đã thực thi lại, cơ sở dữ liệu vẫn có thể trả phiên bản cũ theo isolation. Đây không phải bằng chứng local cache không bị xóa.
+Do not impose the same expectation on a transaction using a stable snapshot. There, even when SELECT re-executes, the database can return the old version per isolation. That is not proof the local cache failed to clear.
 
-## 9. Cùng JVM nhưng khác factory cũng cần kiểm tra riêng
+## 9. Same JVM but Different Factories Also Need Separate Checks
 
-Một ứng dụng có thể vô tình tạo hai `SqlSessionFactory`, ví dụ do cấu hình nhiều datasource hoặc khởi tạo hạ tầng ở hai context.
+An application can inadvertently create two `SqlSessionFactory` instances, e.g., due to multiple datasource setups or initializing infrastructure in two contexts.
 
-Thử nghiệm:
+Experiment:
 
 ```text
-Factory F1: session A đọc và làm nóng cache version 1
-Factory F2: session B cập nhật và commit version 2
-Factory F1: session C mới đọc cùng khóa
+Factory F1: session A reads and warms cache version 1
+Factory F2: session B updates and commits version 2
+Factory F1: new session C reads same key
 ```
 
-Nếu F1 và F2 tạo các cache chuẩn độc lập, invalidation trong F2 không làm map cache của F1 bị xóa. Session C có thể nhận version 1 từ cache của F1.
+If F1 and F2 create independent standard caches, invalidation in F2 does not clear F1's cache map. Session C can receive version 1 from F1's cache.
 
-Kết quả này cho thấy “cùng tiến trình” chưa đủ; phải biết chúng có dùng chung đúng đối tượng cache hay không. Không giải quyết bằng cách chỉ so sánh URL JDBC, vì URL nói về nơi lưu dữ liệu chứ không chứng minh cache trong bộ nhớ được chia sẻ.
+This shows “same process” is not enough; you must know whether they share the exact same cache object. Comparing JDBC URLs alone does not solve it, because URLs describe data storage rather than proving in-memory caches are shared.
 
-Nếu hệ thống chủ đích dùng nhiều factory, phải kiểm chứng tính nhất quán theo cấu trúc đó trước khi bật cache cho dữ liệu có thể cập nhật chéo.
+If the system intentionally uses multiple factories, verify consistency under that topology before enabling caching on cross-updated data.
 
-## 10. Kịch bản hai tiến trình với cache mặc định
+## 10. Two-Process Scenario with Default Cache
 
-Giả sử P và Q là hai JVM, dùng cùng database/schema và cùng mapper XML có `<cache/>`, nhưng không có cache ngoài hay cơ chế invalidation liên tiến trình.
+Suppose P and Q are two JVMs using the same database/schema and same mapper XML with `<cache/>`, without an external cache or cross-process invalidation mechanism.
 
 ```mermaid
 sequenceDiagram
-    participant P as Tiến trình P
-    participant PC as Cache trong P
+    participant P as Process P
+    participant PC as Cache in P
     participant DB as Database
-    participant Q as Tiến trình Q
+    participant Q as Process Q
     P->>DB: SELECT version 1
-    P->>PC: công bố cache version 1
-    Q->>DB: UPDATE và COMMIT version 2
-    Note over PC: Q không trực tiếp xóa map cache của P
-    P->>PC: session mới đọc cùng khóa
-    PC-->>P: version 1 có thể vẫn còn
-    P->>DB: session mới đọc bằng đường bỏ cache
+    P->>PC: publish cache version 1
+    Q->>DB: UPDATE and COMMIT version 2
+    Note over PC: Q does not directly clear P's cache map
+    P->>PC: new session reads same key
+    PC-->>P: version 1 may still remain
+    P->>DB: new session reads via cache-bypassing path
     DB-->>P: version 2
 ```
 
-Kịch bản cần thực hiện có kiểm soát:
+Controlled execution scenario:
 
-1. Chuẩn bị dữ liệu version 1 và khởi động P/Q với cache ban đầu xác định.
-2. P đọc `findCached`, commit và xác nhận đã làm nóng cache.
-3. Q cập nhật cùng bản ghi, commit và thông báo đã hoàn tất.
-4. P mở **session mới**, gọi `findCached` và ghi lại giá trị cùng số SELECT JDBC.
-5. P mở một session mới khác, gọi `findDb` một lần để đối chiếu trực tiếp.
+1. Prepare version 1 data and start P/Q with defined initial caches.
+2. P reads `findCached`, commits, and confirms cache warming.
+3. Q updates the same record, commits, and signals completion.
+4. P opens a **new session**, calls `findCached`, and records the value plus JDBC SELECT count.
+5. P opens another new session and calls `findDb` once for direct comparison.
 
-Với cache chuẩn còn giữ mục cũ, một kết quả minh họa:
+With standard cache still holding the stale entry, an illustrative result:
 
-| Tiến trình | Giai đoạn | Version quan sát | SELECT JDBC tăng thêm |
+| Process | Stage | Observed Version | Additional JDBC SELECTs |
 |---|---|---:|---:|
-| P | Làm nóng cache | 1 | 1 |
-| Q | Commit cập nhật | 2 trong DB | 0 SELECT cho bản thân UPDATE |
-| P | Đọc cached bằng session mới | 1 | 0 |
-| P | Đọc đối chiếu bỏ cache bằng session mới | 2 | 1 |
+| P | Warm cache | 1 | 1 |
+| Q | Commit update | 2 in DB | 0 SELECTs for the UPDATE itself |
+| P | Cached read via new session | 1 | 0 |
+| P | Cache-bypassing baseline read via new session | 2 | 1 |
 
-Trường hợp này chứng minh cache của P chưa được đồng bộ, không phải local cache của session cũ, vì bước đọc lại đã dùng session mới.
+This proves P's cache is unsynchronized, not stale session local cache, because the re-read used a new session.
 
-Khởi động lại P có thể làm cache trong bộ nhớ trống và khiến lần đọc sau nhận version 2. Đây chỉ là một phép đối chiếu chẩn đoán, không phải chính sách invalidation phù hợp cho vận hành.
+Restarting P empties its in-memory cache and causes subsequent reads to receive version 2. That is only a diagnostic comparison, not an operational invalidation policy.
 
-## 11. Điều phối thứ tự bằng tín hiệu, tránh dựa vào ngủ chờ
+## 11. Coordinating Order with Signals, Avoiding Sleep-Based Waits
 
-Một test cạnh tranh cần tạo quan hệ thứ tự rõ ràng:
+A concurrency test needs an explicit ordering relationship:
 
 ```text
-P đã commit lần đọc làm nóng
-    -> Q được phép cập nhật
-Q đã commit cập nhật
-    -> P được phép đọc lại
+P committed warming read
+    -> Q is allowed to update
+Q committed update
+    -> P is allowed to re-read
 ```
 
-Trong một JVM, có thể dùng `CountDownLatch`, barrier hoặc future để điều phối. Mỗi tác vụ phải tự mở session của nó:
+Within one JVM, use `CountDownLatch`, barriers, or futures to coordinate. Each task must open its own session:
 
 ```java
 var warmed = new java.util.concurrent.CountDownLatch(1);
 var updated = new java.util.concurrent.CountDownLatch(1);
 
 // Reader task:
-// 1. Mở session riêng, đọc, commit, đóng.
+// 1. Open own session, read, commit, close.
 // 2. warmed.countDown().
-// 3. Chờ updated với timeout hữu hạn.
-// 4. Mở session mới, đọc lại và ghi nhận kết quả.
+// 3. Await updated with a finite timeout.
+// 4. Open new session, read again, and record result.
 
 // Writer task:
-// 1. Chờ warmed với timeout hữu hạn.
-// 2. Mở session riêng, update, commit, đóng.
+// 1. Await warmed with a finite timeout.
+// 2. Open own session, update, commit, close.
 // 3. updated.countDown().
 ```
 
-Mã trên là phác thảo điều phối, không phải bộ test đầy đủ. Test thực tế cần chuyển lỗi từ các task về luồng test, đặt timeout và giải phóng tài nguyên khi một task thất bại để tránh chờ vô hạn.
+The code above is a coordination sketch, not a full test suite. Real tests must propagate exceptions from tasks back to the test thread, set timeouts, and release resources if a task fails to avoid hanging indefinitely.
 
-Giữa hai tiến trình, có thể dùng bộ điều phối test qua đầu vào/đầu ra của tiến trình hoặc một kênh tín hiệu riêng. Điều kiện là tín hiệu “updated” chỉ được phát sau khi lời gọi commit đã hoàn tất thành công.
+Across two processes, use a test orchestrator via process stdin/stdout or a dedicated signaling channel. The condition is that the “updated” signal is emitted only after the commit call has completed successfully.
 
-Không dùng một khoảng `sleep` cố định để giả định giao dịch khác đã xong. Nó vừa có thể làm test chậm, vừa khiến kết quả không ổn định khi máy bận.
+Do not use a fixed `sleep` duration assuming another transaction has finished. It both slows tests down and causes flaky results under machine load.
 
-Không chia sẻ một `SqlSession` thủ công cho nhiều luồng. `SqlSessionTemplate` có thể dùng chung như một bean, nhưng nó quản lý session theo ngữ cảnh Spring; điều đó không làm các luồng tự dùng chung một session hoặc một transaction.
+Do not share a manual `SqlSession` across multiple threads. `SqlSessionTemplate` can be shared as a bean, yet it manages sessions per Spring context; that does not automatically make threads share a session or a transaction.
 
-## 12. Kiểm tra cache dùng chung bên ngoài bằng cùng các tiêu chí
+## 12. Verifying External Shared Caches with the Same Criteria
 
-Nếu ứng dụng dùng cache tùy chỉnh hoặc cache phân tán, hãy lặp lại kịch bản P/Q thay vì giả định dùng chung backend là đã đủ nhất quán.
+If the application uses a custom or distributed cache, repeat the P/Q scenario rather than assuming sharing a backend guarantees consistency.
 
-Cần kiểm chứng:
+Verify:
 
-- P và Q có thực sự dùng cùng vùng key/cache namespace không?
-- UPDATE của Q có phát sinh invalidation cho đúng vùng dữ liệu P đang đọc không?
-- Invalidation được áp dụng trước hay sau commit, và hành vi khi rollback là gì?
-- Có cache cục bộ phía trước cache chung làm P tiếp tục giữ dữ liệu cũ không?
-- Khi tiến trình bị dừng giữa commit dữ liệu và đồng bộ cache, hệ thống phục hồi thế nào?
-- Khi hai giao dịch đọc/ghi chồng nhau, dữ liệu cũ có thể được nạp lại vào cache sau invalidation không?
-- Các instance dùng phiên bản DTO hoặc định dạng serialization khác nhau có đọc được giá trị không?
+- Do P and Q actually use the exact same key/cache namespace?
+- Does Q's UPDATE emit invalidation for the exact data region P reads?
+- Is invalidation applied before or after commit, and what happens on rollback?
+- Does a local cache sit in front of the shared cache causing P to keep stale data?
+- If a process crashes between database commit and cache sync, how does the system recover?
+- When two read/write transactions overlap, can stale data be reloaded into cache after invalidation?
+- Can instances running different DTO versions or serialization formats read the values?
 
-TTL có thể giới hạn thời gian tồn tại của mục cũ theo cấu hình, nhưng không tự tạo bảo đảm đọc ngay giá trị mới sau commit. Nếu hệ thống chấp nhận một khoảng trễ dữ liệu, hãy biểu đạt khoảng trễ đó thành tiêu chí kiểm tra có thể đo.
+TTL can cap how long stale entries survive per config, yet does not provide immediate post-commit read freshness guarantees. If the system tolerates a data lag window, express that lag as a measurable test criterion.
 
-Một backend dùng chung cũng không tự làm MyBatis hiểu quan hệ giữa các bảng. Mapper ghi và mapper đọc vẫn cần gắn với đúng chính sách invalidation; `cache-ref` chỉ có ý nghĩa trong cấu trúc cache được cấu hình, không phải công cụ phân tích mọi phụ thuộc SQL.
+A shared backend also does not make MyBatis understand table relationships. Write and read mappers still need alignment with the right invalidation policy; `cache-ref` only applies within configured cache structures, not as a parser of all SQL dependencies.
 
-## 13. Kiểm tra các nguồn gây dữ liệu cũ ngoài cache MyBatis
+## 13. Checking Non-MyBatis Sources of Stale Data
 
-Khi kết quả không đúng dự kiến, cần tách từng nguyên nhân:
+When results mismatch expectations, isolate each cause:
 
-| Quan sát | Hướng kiểm tra |
+| Observation | Where to Check |
 |---|---|
-| Không có SQL JDBC ở lần đọc sau | Local cache, cache cấp hai hoặc cache ứng dụng bên ngoài |
-| Có SQL nhưng vẫn thấy giá trị cũ trong transaction đang sống | Isolation, snapshot, thời điểm commit của writer |
-| Session mới bỏ cache vẫn thấy cũ | Writer chưa commit, nhầm database/schema, read replica bị trễ, routing datasource |
-| Chỉ một instance thấy cũ | Cache riêng instance hoặc cấu hình khác nhau giữa các tiến trình |
-| Update đúng DB nhưng namespace đọc không bị invalidation | Cache của mapper khác, DML `flushCache=false`, ghi ngoài MyBatis |
-| Sửa DTO ở một request làm request khác đổi dù DB không đổi | Tham chiếu dùng chung trong cache `readOnly=true` hoặc cache khác |
-| Test lúc pass lúc fail | Thiếu thứ tự commit rõ ràng, fixture dùng chung, task nền hoặc timeout không hợp lý |
+| No JDBC SQL on subsequent read | Local cache, second-level cache, or external application cache |
+| SQL ran yet old value still seen in live transaction | Isolation, snapshot, writer commit timing |
+| New session bypassing cache still sees old data | Writer uncommitted, wrong database/schema, lagging read replica, datasource routing |
+| Only one instance sees old data | Per-instance cache or differing config across processes |
+| DB updated right yet read namespace not invalidated | Different mapper's cache, DML `flushCache=false`, writes outside MyBatis |
+| Mutating DTO in one request alters another despite unchanged DB | Shared reference in `readOnly=true` cache or another cache |
+| Test intermittently passes and fails | Missing explicit commit ordering, shared fixtures, background tasks, or bad timeouts |
 
-Nên đối chiếu database/schema, tài nguyên datasource và vai trò đọc/ghi thực tế của từng tiến trình. Hai cấu hình có tên giống nhau không chứng minh chúng truy cập cùng dữ liệu.
+Cross-check database/schema, datasource resources, and actual read/write roles of each process. Similar configuration names do not prove they access the same data.
 
-## 14. Đặc thù khi kiểm tra trong Spring
+## 14. Specifics When Testing in Spring
 
-Trong giao dịch Spring, nhiều lần gọi mapper cùng factory có thể tái sử dụng một session gắn với giao dịch. Vì vậy:
+In a Spring transaction, multiple mapper calls using the same factory can reuse a single session bound to the transaction. Therefore:
 
 ```java
 @org.springframework.transaction.annotation.Transactional
@@ -405,34 +405,34 @@ public void verify() {
 }
 ```
 
-Hai service khác nhau không tự bảo đảm có hai session khác nhau. Nếu các phương thức bên trong đều dùng `REQUIRED`, chúng có thể cùng tham gia giao dịch ngoài.
+Two different services do not guarantee two different sessions. If inner methods both use `REQUIRED`, they can join the outer transaction.
 
-Khi kiểm tra nhiều transaction:
+When testing multiple transactions:
 
-- Gọi các bean giao dịch qua proxy phù hợp.
-- Tránh self-invocation làm mất ranh giới transaction dự kiến.
-- Để lời gọi thứ nhất hoàn tất thật trước khi gọi lần đọc ở transaction mới.
-- Nếu dùng `REQUIRES_NEW`, hiểu rằng nó tạo transaction độc lập và có nhu cầu connection riêng khi transaction ngoài bị đình chỉ.
-- Không dựa vào `@Async` để truyền transaction từ luồng gọi.
+- Call transactional beans through proper proxies.
+- Avoid self-invocation that loses intended transaction boundaries.
+- Let the first call genuinely finish before calling the read in a new transaction.
+- If using `REQUIRES_NEW`, understand it creates an independent transaction and needs a separate connection while the outer one is suspended.
+- Do not rely on `@Async` to propagate transactions from the calling thread.
 
-Một test gắn `@Transactional` thường có giao dịch bao ngoài và tự rollback. Điều này có thể làm lần đọc “làm nóng cache” chưa commit như tưởng tượng hoặc khiến các service chia sẻ session. Để kiểm chứng cache cấp hai, có thể dùng test không có transaction bao ngoài và gọi các service có ranh giới giao dịch rõ ràng, hoặc dùng hạ tầng test để chủ động kết thúc transaction.
+A test annotated with `@Transactional` typically has an outer transaction that rolls back automatically. That can prevent the “cache-warming” read from committing as imagined or make services share a session. To verify second-level caching, use a test without an outer transaction and invoke services with explicit transaction boundaries, or use test infrastructure to end transactions intentionally.
 
-Không tự gọi `commit()`, `rollback()` hay `close()` trên `SqlSessionTemplate`. Đó là trách nhiệm của cơ chế tích hợp Spring.
+Do not manually call `commit()`, `rollback()`, or `close()` on `SqlSessionTemplate`. That is the responsibility of the Spring integration mechanism.
 
-## 15. Một ma trận kiểm chứng nên lưu cùng cấu hình
+## 15. A Verification Matrix to Keep Alongside Configuration
 
-| Ca kiểm tra | Phạm vi | Kỳ vọng cần xác định trước |
+| Test Case | Scope | Expectation to Define Upfront |
 |---|---|---|
-| Hai SELECT giống nhau trong một session | Local cache | Có hay không tái sử dụng theo `localCacheScope` |
-| Session A làm nóng, B đọc | Cache cấp hai cùng factory | B có hit cache và nhận đúng version không? |
-| Writer commit, reader mới đọc | Invalidation cùng factory | Không nhận mục cũ nếu cấu hình yêu cầu nhất quán sau ghi |
-| Writer rollback, reader mới đọc | Transaction/cache | Dữ liệu chưa commit không bị công bố như dữ liệu bền vững |
-| Session A giữ lâu, B ghi | Local cache và isolation | Phân biệt tái sử dụng kết quả với snapshot DB |
-| Hai factory trong một JVM | Phạm vi cache | Có độc lập hay được tích hợp dùng chung theo thiết kế? |
-| Hai JVM/container | Phạm vi tiến trình | Mức trễ và chính sách invalidation có đáp ứng yêu cầu? |
-| Ghi bằng JDBC hoặc dịch vụ khác | Đường ghi ngoài MyBatis | Cơ chế nào làm cache đọc được cập nhật hoặc hết hạn? |
-| Reader cũ hoàn tất sau writer | Cạnh tranh | Có nguy cơ công bố lại dữ liệu cũ theo cơ chế thực tế không? |
+| Two identical SELECTs in one session | Local cache | Reuse or not per `localCacheScope` |
+| Session A warms, B reads | Second-level cache, same factory | Does B hit cache and get right version? |
+| Writer commits, new reader reads | Same-factory invalidation | No stale entry if config demands post-write consistency |
+| Writer rolls back, new reader reads | Transaction/cache | Uncommitted data is not published as durable |
+| Long-lived session A, B writes | Local cache and isolation | Separate result reuse from DB snapshot |
+| Two factories in one JVM | Cache scope | Independent or integrated as shared by design? |
+| Two JVMs/containers | Process scope | Do lag and invalidation policies meet requirements? |
+| Write via JDBC or another service | Non-MyBatis write path | What updates or expires the read cache? |
+| Old reader finishes after writer | Concurrency | Is there risk of re-publishing stale data under actual mechanics? |
 
-Với mỗi ca, ghi lại cấu hình cache, factory, datasource, isolation, thứ tự thao tác, số SQL và version quan sát. Một kết quả “PASS” chỉ có ý nghĩa đối với điều kiện đã kiểm tra, không thay thế bảo đảm cho mọi thứ tự cạnh tranh.
+For each case, record cache config, factory, datasource, isolation, operation order, SQL counts, and observed version. A “PASS” result applies only to the tested conditions and does not substitute for guarantees under all concurrent orderings.
 
-Kiểm chứng cache nhiều phiên và nhiều tiến trình bắt đầu từ việc chứng minh chúng thực sự là các phiên hoặc tiến trình độc lập. Sau đó, dùng dấu vết JDBC và phiên bản dữ liệu để xác định kết quả đến từ đâu, rồi đối chiếu với chính sách nhất quán mà ứng dụng cần cung cấp.
+Verifying multi-session and multi-process caching starts with proving they truly are independent sessions or processes. Next, use JDBC traces and data versions to pinpoint where results originate, then measure against the consistency policy your application must deliver.

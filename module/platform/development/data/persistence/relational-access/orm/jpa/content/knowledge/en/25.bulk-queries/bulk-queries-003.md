@@ -1,20 +1,20 @@
-# Đọc số bản ghi bị ảnh hưởng từ executeUpdate trong JPA
+# Reading Affected Record Counts from executeUpdate in JPA
 
-Khi dùng Jakarta Persistence (JPA), nhiều thao tác thay đổi dữ liệu không cần tải từng entity rồi gọi setter. Chẳng hạn, hệ thống có thể cần chuyển một nhóm đơn hàng từ trạng thái `PAID` sang `SHIPPED` hoặc xóa các bản ghi đã hết hạn. **JPQL bulk UPDATE/DELETE**, **CriteriaUpdate/CriteriaDelete** và một số câu **native SQL DML** cho phép thực hiện những thao tác đó trực tiếp tại database.
+When using Jakarta Persistence (JPA), many data-modifying operations do not require loading each entity and calling setters. For instance, a system may need to transition a group of orders from `PAID` to `SHIPPED` or delete expired records. **JPQL bulk UPDATE/DELETE**, **CriteriaUpdate/CriteriaDelete**, and certain **native SQL DML** statements allow performing such operations directly in the database.
 
-Sau khi thực thi, ứng dụng thường cần trả lời câu hỏi rất thực tế:
+After execution, the application often needs to answer a very practical question:
 
-> **Có bao nhiêu bản ghi thực sự nằm trong phạm vi của lệnh thay đổi?**
+> **How many records actually fell within the scope of the modifying statement?**
 
-JPA cung cấp phương thức:
+JPA provides the method:
 
 ```java
 int affected = query.executeUpdate();
 ```
 
-Giá trị `int` này là **update/delete count** do thao tác báo về. Nó hữu ích để xác nhận kết quả của lệnh, xử lý tình huống không khớp điều kiện, đưa ra quyết định nghiệp vụ, theo dõi công việc hàng loạt và phát hiện những cập nhật bất thường.
+This `int` value is the **update/delete count** reported by the operation. It is useful for confirming a command's result, handling no-match scenarios, making business decisions, tracking batch jobs, and detecting anomalous updates.
 
-Ví dụ:
+Example:
 
 ```java
 int affected = entityManager.createQuery(
@@ -28,38 +28,38 @@ int affected = entityManager.createQuery(
 .setParameter("oldStatus", OrderStatus.PAID)
 .executeUpdate();
 
-System.out.println("Số đơn được tác động: " + affected);
+System.out.println("Affected orders: " + affected);
 ```
 
-Tuy nhiên, **`affected == 1` không tự chứng minh giao dịch đã commit**, **`affected == 0` không luôn có nghĩa bản ghi không tồn tại**, và **`affected == 3` không luôn tương đương ba SQL rows vật lý đã thay giá trị**, đặc biệt khi entity inheritance hoặc native SQL có semantics riêng.
+However, **`affected == 1` does not itself prove the transaction has committed**, **`affected == 0` does not always mean the record does not exist**, and **`affected == 3` does not always correspond to three physical SQL rows having changed values**, especially when entity inheritance or native SQL has specific semantics.
 
-Bài học thuộc chương **Truy vấn thay đổi** của module *Data Persistence Relational Access ORM JPA*. Nội dung đi từ hợp đồng của `executeUpdate()` tới cách diễn giải kết quả, quản lý transaction, optimistic locking, trạng thái persistence context, native query, kiểm thử và các tình huống xử lý ở production.
+This lesson belongs to the **Bulk Queries** chapter of the *Data Persistence Relational Access ORM JPA* module. The content progresses from the `executeUpdate()` contract to interpreting results, transaction management, optimistic locking, persistence context state, native queries, testing, and production scenarios.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `executeUpdate()` với `getResultList()`, `getSingleResult()` và `persist()/remove()`.
-2. Viết JPQL `UPDATE`/`DELETE` và đọc kết quả `int`.
-3. Hiểu `0`, `1` và `>1` dưới góc nhìn nghiệp vụ thay vì suy diễn quá mức.
-4. Nhận biết khác biệt giữa **entity update count của JPQL** và **affected-row count của native SQL/JDBC**.
-5. Thực thi DML trong transaction và hiểu tại sao count **chưa phải bằng chứng commit thành công**.
-6. Tránh nhầm số entity bị tác động với số SQL statements, số dòng vật lý, số field thay đổi hoặc số side effects.
-7. Thiết kế điều kiện update theo ID, tenant, trạng thái kỳ vọng và version để phát hiện xung đột.
-8. Xử lý persistence context có thể bị stale sau bulk DML.
-9. Kiểm thử kết quả đếm cùng các trường hợp không khớp, lặp yêu cầu và cạnh tranh đồng thời.
+1. Distinguish `executeUpdate()` from `getResultList()`, `getSingleResult()`, and `persist()/remove()`.
+2. Write JPQL `UPDATE`/`DELETE` statements and read the `int` result.
+3. Interpret `0`, `1`, and `>1` from a business perspective rather than over-inferring.
+4. Recognize the difference between **JPQL entity update count** and **native SQL/JDBC affected-row count**.
+5. Execute DML inside a transaction and understand why the count **is not yet proof of a successful commit**.
+6. Avoid confusing affected entity count with SQL statement count, physical row count, changed field count, or side-effect count.
+7. Design update conditions by ID, tenant, expected status, and version to detect conflicts.
+8. Handle a persistence context that may become stale after bulk DML.
+9. Test counts alongside no-match, repeated request, and concurrency cases.
 
 ---
 
-## 2. executeUpdate() là gì?
+## 2. What Is executeUpdate()?
 
-`executeUpdate()` là phương thức của `jakarta.persistence.Query`. Với một **update/delete query hợp lệ**, nó thực thi lệnh và trả về một giá trị nguyên:
+`executeUpdate()` is a method on `jakarta.persistence.Query`. For a **valid update/delete query**, it executes the statement and returns an integer:
 
 ```java
 int executeUpdate();
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Query query = em.createQuery(
@@ -74,22 +74,22 @@ int affected = query
     .executeUpdate();
 ```
 
-Phân biệt với những phương thức khác:
+Distinguish from other methods:
 
-| Phương thức | Mục đích | Kết quả |
+| Method | Purpose | Result |
 |---|---|---|
-| `getResultList()` | Đọc tập kết quả truy vấn SELECT | `List<?>` |
-| `getSingleResult()` | Đọc đúng một kết quả SELECT | Một đối tượng/giá trị hoặc exception |
-| `executeUpdate()` | Thực thi lệnh thay đổi phù hợp | `int` update/delete count |
-| `EntityManager.persist(entity)` | Yêu cầu quản lý entity mới để INSERT | `void` |
-| `EntityManager.remove(entity)` | Đánh dấu managed entity để DELETE | `void` |
-| `EntityManager.flush()` | Đồng bộ những thay đổi pending với DB | `void` |
+| `getResultList()` | Read the result set of a SELECT query | `List<?>` |
+| `getSingleResult()` | Read a single SELECT result | One object/value or exception |
+| `executeUpdate()` | Execute an appropriate modifying statement | `int` update/delete count |
+| `EntityManager.persist(entity)` | Request managing a new entity for INSERT | `void` |
+| `EntityManager.remove(entity)` | Mark a managed entity for DELETE | `void` |
+| `EntityManager.flush()` | Synchronize pending changes with the DB | `void` |
 
-Điểm khác biệt quan trọng: `persist`, `remove` và dirty checking không trả trực tiếp một số lượng bản ghi từ `executeUpdate()`. Nếu cần số lượng ảnh hưởng của một **bulk query**, hãy thực hiện và đọc return value của `executeUpdate()`.
+Key distinction: `persist`, `remove`, and dirty checking do not directly return a record count via `executeUpdate()`. When you need the affected count of a **bulk query**, execute and read the return value of `executeUpdate()`.
 
-### 2.1. executeUpdate không phải hàm SELECT
+### 2.1. executeUpdate Is Not a SELECT Function
 
-Không đúng:
+Incorrect:
 
 ```java
 int count = em.createQuery(
@@ -97,7 +97,7 @@ int count = em.createQuery(
 ).executeUpdate();
 ```
 
-`SELECT COUNT(o)` trả **một giá trị số lượng dữ liệu đang tồn tại**, nên phải dùng `getSingleResult()`:
+`SELECT COUNT(o)` returns **an existing data count value**, so `getSingleResult()` must be used:
 
 ```java
 Long count = em.createQuery(
@@ -106,7 +106,7 @@ Long count = em.createQuery(
 ).getSingleResult();
 ```
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 int affected = em.createQuery(
@@ -121,29 +121,29 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-thực thi thao tác thay đổi dữ liệu rồi trả update count.
+executes a data-modifying operation and returns the update count.
 
-**`COUNT` và `executeUpdate()` có ý nghĩa khác nhau.** Một bên là giá trị tổng hợp do SELECT trả; bên kia là kết quả thực thi DML.
+**`COUNT` and `executeUpdate()` have different meanings.** One is an aggregate value returned by a SELECT; the other is a DML execution result.
 
-### 2.2. Giá trị trả về có kiểu int
+### 2.2. Return Type Is `int`
 
-`executeUpdate()` trả về `int`, không phải `Long`:
+`executeUpdate()` returns `int`, not `Long`:
 
 ```java
 int affected = query.executeUpdate();
 ```
 
-Không nên viết:
+Do not write:
 
 ```java
-Long affected = query.executeUpdate(); // Không phù hợp kiểu Java.
+Long affected = query.executeUpdate(); // Incompatible Java type.
 ```
 
-Với tác vụ bulk rất lớn, kiểu `int` cũng có giới hạn biểu diễn. Nếu một hệ thống phải xử lý hàng tỷ bản ghi trong một lần, cần thiết kế batch/chunk hoặc cơ chế thống kê riêng thay vì suy luận rằng một `int` có thể diễn tả mọi khối lượng công việc vô hạn.
+For very large bulk jobs, `int` also has representation limits. If a system must process billions of records at once, design batching/chunking or dedicated tracking rather than assuming one `int` can represent unbounded workloads.
 
-## 3. Mô hình thực hành: SalesOrder và OrderStatus
+## 3. Practice Model: SalesOrder and OrderStatus
 
-Giả sử ứng dụng thương mại điện tử có entity `SalesOrder`:
+Suppose an e-commerce application has a `SalesOrder` entity:
 
 ```java
 package com.example.shop.persistence;
@@ -221,7 +221,7 @@ public enum OrderStatus {
 }
 ```
 
-Ví dụ database:
+Database example:
 
 ```sql
 CREATE TABLE sales_order (
@@ -236,9 +236,9 @@ CREATE TABLE sales_order (
 );
 ```
 
-DDL chỉ minh họa cấu trúc cột. Khi áp dụng thật, chọn generator ID, kiểu thời gian, tên schema, migration và dialect theo database.
+The DDL only illustrates column structure. In real applications, choose ID generators, time types, schema names, migrations, and dialects matching your database.
 
-Dữ liệu minh họa ban đầu:
+Initial illustrative data:
 
 | ID | tenant_id | order_status | row_version | total_amount |
 |---:|---|---|---:|---:|
@@ -248,11 +248,11 @@ Dữ liệu minh họa ban đầu:
 | 201 | shop-b | PAID | 5 | 90.00 |
 | 202 | shop-b | CANCELLED | 4 | 150.00 |
 
-Các ví dụ sau sẽ nói rõ điều kiện và kết quả **nếu dữ liệu chưa bị thay đổi bởi ví dụ trước hoặc transaction khác**.
+Subsequent examples state conditions and outcomes **assuming the data has not been altered by a prior example or another transaction**.
 
-## 4. JPQL bulk UPDATE: đọc số entity được tác động
+## 4. JPQL Bulk UPDATE: Reading the Affected Entity Count
 
-Ví dụ cập nhật đơn `PAID` của `shop-a` thành `SHIPPED`:
+Example updating `PAID` orders of `shop-a` to `SHIPPED`:
 
 ```java
 int affected = em.createQuery(
@@ -273,36 +273,36 @@ int affected = em.createQuery(
 System.out.println(affected);
 ```
 
-Với dữ liệu mẫu ban đầu, **hai SalesOrder** thuộc `shop-a` có trạng thái `PAID`: IDs 101 và 103. Kết quả thường mong đợi:
+With the initial sample data, **two SalesOrders** belong to `shop-a` with status `PAID`: IDs 101 and 103. Expected result:
 
 ```text
 affected = 2
 ```
 
-Ý nghĩa: bulk JPQL update đã báo **hai entity SalesOrder bị tác động** theo điều kiện. Không phải:
+Meaning: the bulk JPQL update reported **two SalesOrder entities affected** by the condition. Not:
 
-- Hai field thay đổi (thực tế câu lệnh set hai thuộc tính trên mỗi entity).
-- Hai câu SQL đã gửi (provider có thể sinh một hoặc nhiều statement).
-- Hai transaction đã commit.
-- Hai notification/email đã gửi.
-- Hai managed Java objects chắc chắn đã cập nhật trong memory.
+- Two changed fields (the statement actually sets two attributes per entity).
+- Two SQL statements sent (the provider may generate one or more statements).
+- Two committed transactions.
+- Two notifications/emails sent.
+- Two managed Java objects guaranteed updated in memory.
 
-### 4.1. Giải thích từng thành phần
+### 4.1. Explaining Each Part
 
-| Đoạn JPQL | Vai trò |
+| JPQL Fragment | Role |
 |---|---|
-| `update SalesOrder o` | Chọn entity cần cập nhật; `SalesOrder` là entity name |
-| `set o.status = :nextStatus` | Gán thuộc tính persistent `status` |
-| `o.updatedAt = :now` | Gán thời gian cập nhật |
-| `where o.tenantId = :tenantId` | Giới hạn tenant |
-| `and o.status = :currentStatus` | Chỉ cập nhật từ trạng thái kỳ vọng |
-| `executeUpdate()` | Thực thi DML và trả update count |
+| `update SalesOrder o` | Selects target entity; `SalesOrder` is the entity name |
+| `set o.status = :nextStatus` | Assigns persistent attribute `status` |
+| `o.updatedAt = :now` | Assigns updated timestamp |
+| `where o.tenantId = :tenantId` | Restricts tenant |
+| `and o.status = :currentStatus` | Updates only from expected status |
+| `executeUpdate()` | Executes DML and returns update count |
 
-JPQL truy vấn bằng **entity/Java properties**. Vì thế viết `o.status`, không phải tên cột SQL `o.order_status`. JPA provider tự dịch câu JPQL theo metadata `@Column`, `@Table` và SQL dialect.
+JPQL queries using **entity/Java properties**. Hence `o.status` is written, not the SQL column name `o.order_status`. The JPA provider translates JPQL according to `@Column`, `@Table`, and SQL dialect metadata.
 
-### 4.2. Tại sao giới hạn tenant quan trọng?
+### 4.2. Why Is Restricting Tenant Important?
 
-Một câu:
+A query:
 
 ```jpql
 update SalesOrder o
@@ -310,13 +310,13 @@ set o.status = :nextStatus
 where o.status = :currentStatus
 ```
 
-có thể cập nhật cả shop-a và shop-b nếu chúng dùng chung bảng. Nếu hệ thống đa tenant, điều kiện `tenantId` hoặc cơ chế cách ly dữ liệu đáng tin là **bắt buộc theo nghiệp vụ**, không chỉ là tối ưu.
+could update both `shop-a` and `shop-b` if they share a table. In a multi-tenant system, the `tenantId` predicate or a trusted data-isolation mechanism is **mandated by business rules**, not just an optimization.
 
-`affected = 3` thay vì `2` có thể là tín hiệu query chưa giới hạn đúng phạm vi. Tuy nhiên, **chỉ nhìn count không đủ phát hiện hoặc khắc phục lỗ hổng bảo mật**. Phải xác định quyền truy cập và dữ liệu được phép tác động trước khi chạy DML.
+`affected = 3` instead of `2` can be a sign the query was not scoped properly. However, **looking at the count alone is insufficient to detect or fix security flaws**. Access permissions and permitted data scope must be determined before running DML.
 
-## 5. JPQL bulk DELETE: đọc số entity bị xóa
+## 5. JPQL Bulk DELETE: Reading the Deleted Entity Count
 
-Ví dụ xóa những đơn đã bị hủy trước một thời điểm:
+Example deleting orders cancelled before a cutoff timestamp:
 
 ```java
 int deleted = em.createQuery(
@@ -333,27 +333,27 @@ int deleted = em.createQuery(
 .executeUpdate();
 ```
 
-Nếu đơn 202 thỏa cutoff, kết quả mong đợi là:
+If order 202 satisfies the cutoff, the expected result is:
 
 ```text
 deleted = 1
 ```
 
-Câu lệnh không trả entity đã bị xóa; nó trả **số lượng entity được bulk delete báo về**.
+The statement does not return the deleted entity; it returns the **entity count reported by the bulk delete**.
 
-### 5.1. Không nhầm số entity bị xóa với số row bị cascade ở DB
+### 5.1. Do Not Confuse Deleted Entity Count with DB-Cascaded Row Count
 
-Giả sử database có bảng `order_line` và khóa ngoại `ON DELETE CASCADE`. Xóa một SalesOrder có 5 OrderLine có thể khiến database xóa thêm 5 dòng con.
+Suppose the database has an `order_line` table with an `ON DELETE CASCADE` foreign key. Deleting one `SalesOrder` with 5 `OrderLine` rows may cause the database to delete 5 additional child rows.
 
-**Không mặc định `executeUpdate()` sẽ trả 6.** Với bulk JPQL DELETE, giá trị trả về được hiểu theo số entity bị tác động bởi lệnh bulk ở cấp truy vấn JPA; các tác động thêm ở database bởi FK cascade, trigger hoặc nhiều bảng vật lý không trở thành phép cộng trực tiếp có thể dự đoán từ giá trị này.
+**Do not assume `executeUpdate()` will return 6.** With bulk JPQL DELETE, the return value reflects the number of entities affected by the bulk statement at the JPA query level; extra database effects from FK cascades, triggers, or multiple physical tables do not become a predictable sum in this return value.
 
-### 5.2. Bulk DELETE không tương đương gọi remove từng entity
+### 5.2. Bulk DELETE Is Not Equivalent to Calling `remove` Per Entity
 
 ```java
 em.remove(managedOrder);
 ```
 
-và:
+and:
 
 ```java
 em.createQuery(
@@ -363,19 +363,19 @@ em.createQuery(
 .executeUpdate();
 ```
 
-là hai đường thực thi có hệ quả khác nhau:
+are two execution paths with different consequences:
 
-- `remove` thao tác trên managed entity, tham gia vòng đời entity-level, cascade và callbacks theo mapping.
-- Bulk DELETE tác động qua truy vấn dữ liệu, không tự thực hiện entity-level cascade/callbacks cho từng entity theo cách lặp `remove`.
-- Bulk DELETE có thể đụng FK restriction nếu quan hệ con chưa được DB cascade hoặc xóa phù hợp.
-- Managed instances đã được tải có thể stale sau bulk DELETE.
-- `executeUpdate()` cung cấp count, còn `remove` trả `void`.
+- `remove` operates on a managed entity, participating in entity-level lifecycle, cascades, and callbacks per mapping.
+- Bulk DELETE operates via a data query and does not automatically perform entity-level cascades/callbacks per entity the way iterating `remove` does.
+- Bulk DELETE can hit FK restrictions if child relationships are not DB-cascaded or deleted appropriately.
+- Loaded managed instances may become stale after bulk DELETE.
+- `executeUpdate()` provides a count, whereas `remove` returns `void`.
 
-Nếu nghiệp vụ cần `@PreRemove`, cascade JPA hoặc domain validation cho từng đơn, không thay bằng bulk DELETE chỉ để đọc được một con số.
+If business rules require `@PreRemove`, JPA cascades, or per-order domain validation, do not replace them with bulk DELETE merely to get a number.
 
-## 6. Ý nghĩa của affected = 0
+## 6. Meaning of `affected = 0`
 
-Khi một thao tác trả 0:
+When an operation returns 0:
 
 ```java
 int affected = em.createQuery(
@@ -394,52 +394,52 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-`affected == 0` chỉ cho biết **lệnh không báo đối tượng nào bị tác động theo điều kiện hiện tại**. Nó **không tự chứng minh** lý do.
+`affected == 0` only indicates that **the statement reported no targets affected under the current conditions**. It **does not by itself prove** the reason.
 
-Có thể xảy ra:
+Possible causes:
 
-1. Order ID 101 không tồn tại.
-2. Order có tồn tại nhưng thuộc tenant khác.
-3. Order đã bị chuyển khỏi trạng thái PAID.
-4. Order đã bị xóa hoặc đổi state bởi transaction khác.
-5. Điều kiện cutoff, version hoặc các predicate khác không thỏa.
-6. Một native SQL update có semantics row count riêng của database/driver.
-7. Một cơ chế authorization/soft-delete filter làm tập tác động rỗng.
+1. Order ID 101 does not exist.
+2. Order exists but belongs to a different tenant.
+3. Order has already transitioned out of `PAID`.
+4. Order was deleted or its state changed by another transaction.
+5. Cutoff, version, or other predicates were not met.
+6. A native SQL update has database/driver-specific row-count semantics.
+7. An authorization/soft-delete filter resulted in an empty target set.
 
-**Cách diễn giải an toàn:**
+**Safe interpretation:**
 
 ```java
 if (affected == 0) {
-    // Không có cập nhật nào khớp điều kiện mong đợi.
-    // Chưa thể kết luận "không tồn tại" nếu chưa kiểm tra thêm.
+    // No update matched the expected conditions.
+    // Cannot conclude "does not exist" without further inspection.
 }
 ```
 
-### 6.1. Với thao tác đơn giản theo ID
+### 6.1. For Simple Operations by ID
 
-Nếu chỉ có:
+If there is only:
 
 ```jpql
 delete from SalesOrder o where o.id = :id
 ```
 
-và ID là primary key duy nhất, `affected == 0` thường gợi ý không có entity thỏa ID ở thời điểm thao tác. Nhưng nếu ứng dụng cần phân biệt “không tồn tại”, “đã bị xóa” và “không có quyền”, phải thêm kiểm tra hoặc thiết kế response policy thích hợp.
+and ID is a unique primary key, `affected == 0` typically suggests no entity matched that ID at execution time. However, if the application must distinguish "not found", "already deleted", and "unauthorized", add checks or design an appropriate response policy.
 
-### 6.2. Đừng tự lộ dữ liệu qua thông báo lỗi
+### 6.2. Do Not Leak Data via Error Messages
 
-Trong hệ thống đa tenant, nếu `affected == 0` do không khớp `tenantId`, đừng tự động query toàn hệ thống để nói cho client rằng “Order tồn tại nhưng thuộc tenant khác”. Điều đó có thể tiết lộ thông tin mà client không được phép biết.
+In a multi-tenant system, if `affected == 0` due to a `tenantId` mismatch, do not automatically query system-wide to tell the client "Order exists but belongs to another tenant". That can disclose information the client is not authorized to know.
 
-Nhiều API cố ý dùng cùng một response cho “không tìm thấy trong phạm vi được phép” và “không có quyền”, tùy security policy.
+Many APIs intentionally return the same response for "not found within allowed scope" and "unauthorized", depending on security policy.
 
-### 6.3. Đừng đồng nhất 0 với lỗi kỹ thuật
+### 6.3. Do Not Equate 0 with a Technical Error
 
-Một tác vụ “xóa mọi đơn CANCELLED đã quá hạn” trả 0 có thể là **thành công hợp lệ**: không còn việc cần làm. Ngược lại, một thao tác “đổi trạng thái chính xác một đơn theo ID và version” trả 0 có thể biểu thị conflict hoặc không khớp precondition.
+A job to "delete all overdue CANCELLED orders" returning `0` can be a **valid success**: there is simply no work left to do. Conversely, an operation to "transition the status of one exact order by ID and version" returning `0` may indicate a conflict or precondition failure.
 
-**Ngữ cảnh nghiệp vụ quyết định cách xử lý**, không phải bản thân con số 0.
+**Business context determines how to handle it**, not the number `0` itself.
 
-## 7. Ý nghĩa của affected = 1
+## 7. Meaning of `affected = 1`
 
-Một lệnh theo khóa chính và tenant:
+A statement by primary key and tenant:
 
 ```jpql
 update SalesOrder o
@@ -449,24 +449,24 @@ where o.id = :id
   and o.status = :expected
 ```
 
-nếu trả 1, cho biết **một entity đã được báo tác động**.
+if returning `1`, indicates **one entity was reported as affected**.
 
-Điều đó đặc biệt hữu ích khi yêu cầu nghiệp vụ là “chuyển trạng thái cho đúng một đơn”. Nhưng vẫn có các giới hạn:
+This is especially useful when the business requirement is "transition the status of exactly one order". However, limits still apply:
 
-- Giao dịch có thể rollback sau `executeUpdate()`.
-- Các thao tác khác trong transaction có thể thất bại ở commit.
-- Count không tự chứng minh external system/email đã được gọi thành công.
-- Managed entity cùng ID có thể chưa được refresh trong persistence context.
-- Version `@Version` không nhất thiết được tăng tự động với bulk JPQL update.
-- Một số database/driver có khác biệt khi native UPDATE gán lại cùng giá trị cũ.
+- The transaction may roll back after `executeUpdate()`.
+- Other operations in the transaction may fail at commit.
+- The count does not prove an external system/email call succeeded.
+- A managed entity with the same ID may not be refreshed in the persistence context.
+- `@Version` is not necessarily incremented automatically by a bulk JPQL update.
+- Some databases/drivers differ when a native UPDATE assigns the exact same existing value.
 
-**`affected == 1` là tín hiệu tốt ở thời điểm lệnh thực thi, không phải giấy chứng nhận kết quả cuối cùng của mọi bước nghiệp vụ.**
+**`affected == 1` is a positive signal at statement execution time, not a guarantee of the final outcome of all business steps.**
 
-## 8. Ý nghĩa của affected > 1
+## 8. Meaning of `affected > 1`
 
-Nếu thao tác dự kiến chỉ thay đổi **một entity duy nhất**, nhưng `executeUpdate()` trả 2 hoặc nhiều hơn, đó là một tín hiệu rất đáng chú ý.
+If an operation is expected to modify **a single unique entity**, yet `executeUpdate()` returns 2 or more, that is a highly noteworthy signal.
 
-Ví dụ query update theo `orderNumber`, nếu schema không ràng buộc unique đúng như kỳ vọng:
+For example, an update query by `orderNumber`, if the schema lacks the expected unique constraint:
 
 ```jpql
 update SalesOrder o
@@ -474,9 +474,9 @@ set o.status = :next
 where o.orderNumber = :number
 ```
 
-có thể tác động nhiều entity khi dữ liệu vi phạm giả định uniqueness hoặc query thiếu tenant scope.
+can affect multiple entities when data violates the uniqueness assumption or the query lacks tenant scope.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```java
 if (affected != 1) {
@@ -487,28 +487,28 @@ if (affected != 1) {
 }
 ```
 
-**Nhưng lưu ý quan trọng:** Exception cần làm transaction rollback theo framework/cách quản lý transaction đang dùng. Không chỉ log rồi tiếp tục commit một cập nhật đã làm thay đổi nhiều entity ngoài ý muốn.
+**Important note:** The exception must trigger transaction rollback according to the framework/transaction management in use. Never merely log and proceed to commit an update that unintentionally modified multiple entities.
 
-### 8.1. Đừng thay database constraint bằng kiểm tra count
+### 8.1. Do Not Replace Database Constraints with Count Checks
 
-Nếu mỗi tenant chỉ được có một order với `orderNumber` nhất định, hãy đặt unique constraint phù hợp, chẳng hạn unique combination trên `(tenant_id, order_no)` khi schema yêu cầu.
+If each tenant may have only one order with a given `orderNumber`, define the appropriate unique constraint, such as a unique composite on `(tenant_id, order_no)` when the schema requires it.
 
-Check `affected == 1` là một **lớp bảo vệ bổ sung**; không thay thế uniqueness constraint hoặc authorization.
+Checking `affected == 1` is an **extra safeguard layer**; it does not replace uniqueness constraints or authorization.
 
-### 8.2. Với lệnh bulk hợp lệ, >1 là bình thường
+### 8.2. For Legitimate Bulk Commands, >1 Is Normal
 
-Một job chuyển 10.000 đơn đã hoàn tất thanh toán sang bước xử lý tiếp theo có thể mong đợi hàng nghìn entities bị tác động. Ở đây `affected > 1` không phải lỗi.
+A job transitioning 10,000 paid orders to the next processing stage expects thousands of entities to be affected. Here `affected > 1` is not an error.
 
-Vì vậy xác định contract rõ:
+Therefore, define the contract clearly:
 
-- “Cập nhật chính xác một đơn”: mong đợi 1.
-- “Xóa mọi dữ liệu quá hạn”: mong đợi từ 0 trở lên.
-- “Làm mới các record đủ điều kiện”: số lượng là metric, có thể thay đổi theo thời gian.
-- “Cập nhật tối đa N đơn”: phải có cơ chế giới hạn/thao tác phù hợp; `executeUpdate` không tự áp limit vào JPQL bulk DML chuẩn.
+- "Update exactly one order": expect `1`.
+- "Delete all overdue data": expect `0` or more.
+- "Refresh eligible records": count is a metric that varies over time.
+- "Update at most N orders": requires an explicit limiting mechanism; `executeUpdate` does not automatically apply a limit to standard JPQL bulk DML.
 
-## 9. Mẫu nghiệp vụ: cập nhật đúng một bản ghi khi trạng thái còn phù hợp
+## 9. Business Pattern: Updating Exactly One Record While State Is Still Valid
 
-Một thiết kế phổ biến là **conditional update**, tức đưa điều kiện trạng thái kỳ vọng vào chính DML:
+A common design is a **conditional update**, placing the expected state condition directly into the DML:
 
 ```java
 public boolean markOrderShipped(
@@ -544,20 +544,20 @@ public boolean markOrderShipped(
 }
 ```
 
-Phương thức giả định được gọi **bên trong transaction ghi hợp lệ**.
+The method assumes it is called **inside a valid write transaction**.
 
-Nếu hai request đồng thời cố chuyển Order#101 từ PAID sang SHIPPED:
+If two concurrent requests attempt to move Order#101 from `PAID` to `SHIPPED`:
 
-1. Request A thực thi update có `WHERE status=PAID`.
-2. Request B cũng thực thi cùng query.
-3. Database dùng isolation/locking tương ứng để xử lý cạnh tranh cập nhật.
-4. Sau khi A thành công và commit, B thường không còn thấy row thỏa điều kiện PAID để cập nhật, nên có thể nhận count 0.
+1. Request A executes the update with `WHERE status=PAID`.
+2. Request B also executes the same query.
+3. The database applies appropriate isolation/locking to resolve concurrent updates.
+4. Once A succeeds and commits, B generally no longer sees a row satisfying `PAID` to update, and thus receives count `0`.
 
-Điều này có ích để tránh **blind overwrite**. Tuy nhiên chi tiết concurrency và các trường hợp rollback/deadlock/isolation phải được kiểm chứng trên database mục tiêu; count không tự giải quyết mọi race condition hoặc bảo đảm exactly-once cho external side effects.
+This helps prevent **blind overwrites**. Nevertheless, concurrency details and rollback/deadlock/isolation cases must be verified on the target database; a count alone does not resolve all race conditions or guarantee exactly-once external side effects.
 
-### 9.1. Nếu cần phân biệt “đã SHIPPED” với “không tồn tại”
+### 9.1. If You Need to Distinguish "Already SHIPPED" from "Does Not Exist"
 
-Sau count 0, có thể thực hiện một truy vấn trong phạm vi tenant:
+After count `0`, a query within the tenant scope can be performed:
 
 ```java
 List<OrderStatus> statuses = em.createQuery(
@@ -574,17 +574,17 @@ List<OrderStatus> statuses = em.createQuery(
 .getResultList();
 ```
 
-Sau đó:
+Then:
 
-- Danh sách rỗng: không tìm thấy order trong phạm vi tenant.
-- Trạng thái SHIPPED: có thể đây là request lặp hoặc order đã được xử lý.
-- Trạng thái khác: transition không còn hợp lệ.
+- Empty list: order not found within tenant scope.
+- Status `SHIPPED`: may be a duplicate request or an already-processed order.
+- Other status: transition is no longer valid.
 
-**Lưu ý:** Truy vấn đọc sau update là một quan sát khác trong transaction/concurrency context; trạng thái có thể tiếp tục bị transaction khác thay đổi. Nếu cần quyết định nghiệp vụ tuyệt đối chính xác, thiết kế transaction/locking hoặc versioning phù hợp, không chỉ SELECT bổ sung một cách vô điều kiện.
+**Note:** A post-update read query is a separate observation in the transaction/concurrency context; another transaction can still change state. If exact business decisions are required, design appropriate transaction/locking or versioning, not just an unconditional follow-up `SELECT`.
 
-## 10. Idempotency: count 0 không đồng nghĩa request thất bại
+## 10. Idempotency: Count 0 Does Not Mean Request Failed
 
-Một endpoint có thể nhận lặp request “đánh dấu đơn SHIPPED” do client retry sau timeout. Câu conditional update:
+An endpoint may receive duplicate "mark order SHIPPED" requests due to client retries after timeouts. The conditional update:
 
 ```jpql
 update SalesOrder o
@@ -593,19 +593,19 @@ where o.id = :id
   and o.status = :paid
 ```
 
-trả 1 ở lần đầu và 0 ở lần tiếp theo khi trạng thái đã SHIPPED.
+returns `1` the first time and `0` on subsequent attempts when the status is already `SHIPPED`.
 
-Nếu API muốn **idempotent semantics**, kết quả 0 có thể được diễn giải:
+If the API wants **idempotent semantics**, a result of `0` can be interpreted:
 
-- Order đang SHIPPED: thao tác đã đạt trạng thái đích, có thể trả thành công theo contract.
-- Order CANCELLED: không hợp lệ.
-- Order không tồn tại/không thuộc tenant: xử lý theo policy.
+- Order is `SHIPPED`: operation already reached the target state; can return success per contract.
+- Order is `CANCELLED`: invalid.
+- Order does not exist / wrong tenant: handle per policy.
 
-Không được suy ra `0` luôn là “retry thành công”: nếu row không khớp vì bị hủy hoặc không thuộc phạm vi được phép, đó là tình huống khác.
+Never conclude `0` always means "retry succeeded": if the row failed to match because it was cancelled or outside authorized scope, that is a different situation.
 
-### 10.1. Phân biệt "đã khớp điều kiện" và "giá trị thực sự thay đổi"
+### 10.1. Distinguish "Matched Condition" from "Value Actually Changed"
 
-Nếu câu lệnh là:
+If the statement is:
 
 ```jpql
 update SalesOrder o
@@ -613,35 +613,35 @@ set o.status = :shipped
 where o.id = :id
 ```
 
-và order **đã SHIPPED từ trước**, JPQL bulk update vẫn có thể báo entity đó bị tác động khi thỏa WHERE. Native database row-count semantics về matched rows/changed rows có thể khác.
+and the order is **already SHIPPED**, JPQL bulk update may still report that entity as affected because it matched `WHERE`. Native database row-count semantics for matched rows vs. changed rows may differ.
 
-Muốn count phản ánh một **state transition** cụ thể, hãy đưa trạng thái cũ vào WHERE:
+To make the count reflect a specific **state transition**, put the old status in `WHERE`:
 
 ```jpql
 where o.id = :id and o.status = :paid
 ```
 
-Lúc này không phải đơn nào đã SHIPPED cũng còn thỏa điều kiện, giúp diễn giải count tốt hơn.
+Now an already-`SHIPPED` order no longer satisfies the condition, making the count clearer to interpret.
 
-## 11. Một lệnh executeUpdate chưa được coi là thành công cho tới khi commit
+## 11. An executeUpdate Call Is Not Considered Successful Until Commit
 
-Một transaction có thể chạy nhiều thao tác:
+A transaction can run multiple operations:
 
 ```text
 BEGIN TRANSACTION
    |
-   +-- UPDATE SalesOrder      -> executeUpdate() trả 1
+   +-- UPDATE SalesOrder      -> executeUpdate() returns 1
    |
-   +-- INSERT AuditRecord     -> thành công hoặc thất bại
+   +-- INSERT AuditRecord     -> succeeds or fails
    |
-   +-- UPDATE Inventory       -> có thể lỗi constraint
+   +-- UPDATE Inventory       -> may hit constraint error
    |
    +-- COMMIT / ROLLBACK
 ```
 
-Nếu `executeUpdate()` trả 1 nhưng bước sau gây rollback, cập nhật đơn hàng **không được lưu vĩnh viễn**.
+If `executeUpdate()` returns `1` but a subsequent step causes a rollback, the order update **is not permanently saved**.
 
-### 11.1. Ví dụ JPA resource-local transaction
+### 11.1. JPA Resource-Local Transaction Example
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -667,7 +667,7 @@ try {
         );
     }
 
-    // Có thể còn các thao tác DB khác trong transaction này.
+    // Other DB operations may exist in this transaction.
 
     tx.commit();
 } catch (RuntimeException ex) {
@@ -678,9 +678,9 @@ try {
 }
 ```
 
-Đây là mẫu **resource-local EntityManager**. Trong ứng dụng dùng JTA hoặc framework transaction manager, không nên gọi `em.getTransaction()` theo cách này nếu lifecycle transaction do container quản lý.
+This is the **resource-local EntityManager** pattern. In applications using JTA or a framework transaction manager, do not call `em.getTransaction()` this way when transaction lifecycle is container-managed.
 
-### 11.2. Ví dụ với Spring @Transactional
+### 11.2. Spring `@Transactional` Example
 
 ```java
 @Service
@@ -723,33 +723,33 @@ public class ShippingService {
 }
 ```
 
-Ở ví dụ này `@Transactional`, `@Service` thuộc Spring, **không phải annotation JPA chuẩn**. Theo cấu hình Spring mặc định phổ biến, unchecked exception làm transaction rollback, nhưng quy tắc rollback có thể được tùy chỉnh. Ngoài ra, proxy boundaries và self-invocation cũng ảnh hưởng việc `@Transactional` có thật sự được áp dụng hay không.
+In this example `@Transactional` and `@Service` belong to Spring, **not standard JPA annotations**. Under common Spring defaults, unchecked exceptions roll back transactions, though rollback rules can be customized. Additionally, proxy boundaries and self-invocation affect whether `@Transactional` is actually applied.
 
-**Count được đọc trong transaction; commit diễn ra theo transaction manager.** Nếu commit thất bại sau khi method body hoàn tất, không thể coi số count đã nhận trước đó là bảo đảm dữ liệu được lưu.
+**The count is read inside the transaction; commit happens according to the transaction manager.** If commit fails after the method body completes, the previously obtained count cannot be treated as a guarantee that data was persisted.
 
-### 11.3. Gửi email sau count 1 không có nghĩa an toàn
+### 11.3. Sending Email After Count 1 Is Not Automatically Safe
 
-Không nên:
+Avoid:
 
 ```java
 int changed = updateStatus();
 if (changed == 1) {
     emailClient.sendShippingNotice(orderId);
 }
-// Transaction có thể còn rollback.
+// Transaction may still roll back.
 ```
 
-Gọi external system trước commit có thể khiến email đã gửi nhưng trạng thái DB rollback. Nếu cần bảo đảm event/notification gắn với thay đổi DB, cân nhắc **transactional outbox** hoặc cơ chế after-commit có xử lý retry/idempotency phù hợp. `executeUpdate()` không phải tín hiệu commit.
+Calling external systems before commit can result in an email being sent even though the DB state rolled back. If events/notifications must be tied to DB changes, consider a **transactional outbox** or an after-commit mechanism with appropriate retry/idempotency handling. `executeUpdate()` is not a commit signal.
 
-## 12. Vì sao executeUpdate yêu cầu transaction ghi?
+## 12. Why Does executeUpdate Require a Write Transaction?
 
-Với JPA, bulk UPDATE/DELETE phải được thực thi trong transaction phù hợp. Nếu gọi khi không có transaction hợp lệ, provider có thể ném:
+In JPA, bulk UPDATE/DELETE must execute inside an appropriate transaction. Calling it without a valid transaction may cause the provider to throw:
 
 ```java
 jakarta.persistence.TransactionRequiredException
 ```
 
-Ví dụ không nên kỳ vọng chạy được ngoài transaction:
+Example you should not expect to run outside a transaction:
 
 ```java
 int changed = em.createQuery(
@@ -759,41 +759,41 @@ int changed = em.createQuery(
 .executeUpdate();
 ```
 
-Việc chạy một câu SQL `UPDATE` trên JDBC với auto-commit không tương đương bảo đảm ngữ nghĩa JPA `executeUpdate()` khi không có transaction.
+Running a SQL `UPDATE` over JDBC with auto-commit is not equivalent to JPA `executeUpdate()` semantics without a transaction.
 
-### 12.1. Các tình huống khiến transaction không có hiệu lực
+### 12.1. Situations Where a Transaction Is Ineffective
 
-- Quên `@Transactional` ở tầng ghi.
-- Gọi method nội bộ trong Spring bypass proxy `@Transactional`.
-- Cấu hình transaction manager không điều khiển đúng EntityManager.
-- Sử dụng EntityManager không join vào transaction cần thiết.
-- Kết hợp sai resource-local JPA transaction và JTA.
-- Transaction đã rollback-only hoặc kết thúc.
-- Dùng chế độ read-only/DB replica không cho phép ghi.
+- Forgetting `@Transactional` at the write layer.
+- Internal method call in Spring bypassing the `@Transactional` proxy.
+- Transaction manager misconfigured and not controlling the right `EntityManager`.
+- Using an `EntityManager` not joined to the required transaction.
+- Mixing resource-local JPA transactions with JTA incorrectly.
+- Transaction is already rollback-only or ended.
+- Using read-only mode or a read-only DB replica that forbids writes.
 
-Khi gặp lỗi transaction, không “sửa” bằng cách bỏ qua exception rồi giả định `affected = 0`. Lúc query ném exception, **không có một count hợp lệ được trả về**.
+When encountering a transaction error, do not "fix" it by ignoring the exception and assuming `affected = 0`. When a query throws an exception, **no valid count is returned**.
 
-## 13. Các exception liên quan executeUpdate
+## 13. Exceptions Related to executeUpdate
 
-Các vấn đề hay gặp:
+Common issues:
 
-| Tình huống | Hệ quả |
+| Scenario | Consequence |
 |---|---|
-| Gọi `executeUpdate()` cho SELECT | `IllegalStateException` theo contract của query update/delete |
-| Không có transaction khi DML yêu cầu | `TransactionRequiredException` |
-| Câu JPQL sai entity/attribute | Query parsing/validation exception, thường là `IllegalArgumentException` hoặc `PersistenceException` tùy thời điểm/provider |
-| SQL native sai table/column | Exception từ database được provider bọc/diễn giải |
-| Vi phạm UNIQUE/FK/CHECK | Exception khi execute/flush/commit tùy thời điểm |
-| Deadlock hoặc lock timeout | Provider/transaction exception tương ứng |
-| Optimistic conflict qua entity updates | `OptimisticLockException` có thể xảy ra ở flush/commit |
-| Bulk conditional update version không khớp | Thường `affected = 0` nếu lệnh chạy thành công nhưng không match |
-| Transaction commit thất bại | Có thể có exception **sau** khi executeUpdate đã trả count |
+| Calling `executeUpdate()` on a SELECT | `IllegalStateException` per update/delete query contract |
+| No transaction when DML requires one | `TransactionRequiredException` |
+| Invalid JPQL entity/attribute | Query parsing/validation exception, typically `IllegalArgumentException` or `PersistenceException` depending on timing/provider |
+| Invalid native SQL table/column | Database exception wrapped/translated by provider |
+| UNIQUE/FK/CHECK violation | Exception at execute/flush/commit depending on timing |
+| Deadlock or lock timeout | Corresponding provider/transaction exception |
+| Optimistic conflict via entity updates | `OptimisticLockException` may occur on flush/commit |
+| Bulk conditional update version mismatch | Usually `affected = 0` if statement runs cleanly without matching |
+| Transaction commit failure | Exception can happen **after** `executeUpdate` already returned a count |
 
-Không phải mọi failure đều được thể hiện bằng count 0. **Exception và update count là hai kết quả khác nhau của việc thực thi.**
+Not every failure is represented by count `0`. **Exceptions and update counts are two distinct execution outcomes.**
 
-### 13.1. Không dùng broad catch rồi trả 0
+### 13.1. Do Not Broad-Catch and Return 0
 
-Tránh:
+Avoid:
 
 ```java
 try {
@@ -803,17 +803,17 @@ try {
 }
 ```
 
-Đoạn này biến lỗi connection, syntax, FK, timeout hoặc deadlock thành “không có row khớp”, khiến service ra quyết định sai và che mất sự cố vận hành.
+This turns connection, syntax, FK, timeout, or deadlock errors into "no matching rows", leading the service to make wrong decisions and hiding operational incidents.
 
-Hãy phân biệt **business outcome** (`0/1/N`) với **technical failure** (exception); log theo mức phù hợp và để transaction manager rollback khi cần.
+Distinguish **business outcomes** (`0/1/N`) from **technical failures** (exceptions); log at the appropriate level and let the transaction manager roll back when necessary.
 
-## 14. Count của JPQL bulk UPDATE/DELETE có phải số dòng vật lý SQL không?
+## 14. Is the Count of JPQL Bulk UPDATE/DELETE the Physical SQL Row Count?
 
-**Không nên đồng nhất hai khái niệm.**
+**Do not equate the two concepts.**
 
-Trong bulk JPQL UPDATE/DELETE, kết quả được mô tả theo **số entity instances bị tác động bởi thao tác truy vấn**, và có thể không bằng số dòng vật lý mà database cập nhật/xóa.
+In bulk JPQL UPDATE/DELETE, the result is described in terms of **the number of entity instances affected by the query operation**, and may not equal the physical rows updated/deleted by the database.
 
-Ví dụ một entity inheritance strategy `JOINED`:
+For example, a `JOINED` entity inheritance strategy:
 
 ```text
               Payment (entity hierarchy)
@@ -827,29 +827,29 @@ Ví dụ một entity inheritance strategy `JOINED`:
  payment_card            payment_bank
 ```
 
-Một entity `CardPayment` có thể được biểu diễn bằng một row ở bảng base và một row ở bảng subtype. Bulk DELETE một entity qua JPA provider có thể cần thao tác trên nhiều bảng vật lý.
+One `CardPayment` entity can be represented by one row in the base table and one row in the subtype table. Bulk-deleting an entity through the JPA provider may require operating on multiple physical tables.
 
-Vì vậy:
+Therefore:
 
-- **Một entity bị ảnh hưởng** không buộc phải tương ứng một SQL statement.
-- **Một entity bị ảnh hưởng** không buộc phải tương ứng một physical table row.
-- `executeUpdate()` của JPQL bulk DML **không phải bộ đếm mọi biến động vật lý ở database**.
-- Với native SQL, semantics được thực thi và đếm ở cấp SQL/driver nên cần đánh giá khác.
+- **One affected entity** does not have to correspond to one SQL statement.
+- **One affected entity** does not have to correspond to one physical table row.
+- `executeUpdate()` of JPQL bulk DML **is not a counter of every physical database mutation**.
+- With native SQL, semantics are executed and counted at the SQL/driver level and must be evaluated differently.
 
-### 14.1. Phân biệt bốn loại con số
+### 14.1. Distinguish Four Types of Counts
 
-| Con số | Ý nghĩa |
+| Count | Meaning |
 |---|---|
-| **JPQL update count** | Số entity bị tác động theo hợp đồng bulk JPQL |
-| **Native SQL update count** | Count do SQL/JDBC/provider báo cho câu DML cụ thể |
-| **Số physical rows ở mọi bảng** | Tổng rows thực sự bị ghi/xóa trên các bảng vật lý liên quan |
-| **Số business events** | Số giao dịch nghiệp vụ, email, payment, outbox events... |
+| **JPQL update count** | Number of affected entities under the bulk JPQL contract |
+| **Native SQL update count** | Count reported by SQL/JDBC/provider for that specific DML statement |
+| **Physical rows across all tables** | Total rows actually written/deleted across involved physical tables |
+| **Business events** | Number of business transactions, emails, payments, outbox events, etc. |
 
-Những con số này **có thể khác nhau**. Không thể dùng duy nhất `executeUpdate()` để suy ra toàn bộ hành vi trigger, FK cascade, cache invalidation hoặc side effects.
+These numbers **can differ**. You cannot use `executeUpdate()` alone to deduce all trigger behavior, FK cascades, cache invalidations, or side effects.
 
-## 15. Native SQL executeUpdate(): cần hiểu DB/driver
+## 15. Native SQL executeUpdate(): Understand the DB/Driver
 
-Ví dụ:
+Example:
 
 ```java
 int affected = em.createNativeQuery(
@@ -868,13 +868,13 @@ int affected = em.createNativeQuery(
 .executeUpdate();
 ```
 
-Native SQL viết **tên bảng/cột vật lý**. Count do statement báo về có thể chịu ảnh hưởng của SQL engine, JDBC driver và JPA provider, đặc biệt với những cấu trúc DML đặc biệt.
+Native SQL uses **physical table/column names**. The count reported by the statement can be affected by the SQL engine, JDBC driver, and JPA provider, especially with specialized DML constructs.
 
-### 15.1. Matched rows và changed rows
+### 15.1. Matched Rows vs. Changed Rows
 
-Một số database hoặc driver có cấu hình ảnh hưởng việc báo **matched rows** hay **changed rows** khi UPDATE gán giá trị giống giá trị cũ.
+Some databases or drivers have configurations affecting whether **matched rows** or **changed rows** are reported when an UPDATE sets the exact same value.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE sales_order
@@ -883,29 +883,29 @@ WHERE id = 101
   AND order_status = 'PAID';
 ```
 
-Ở thời điểm thực thi:
+At execution time:
 
-- Điều kiện WHERE có thể khớp một row.
-- Giá trị `order_status` trước/sau vẫn giống nhau.
-- Native affected-row count có thể khác giữa DB/driver/configuration.
+- The `WHERE` clause may match one row.
+- The `order_status` value before and after stays identical.
+- The native affected-row count can differ across DBs/drivers/configurations.
 
-**Không thiết kế nghiệp vụ dựa trên giả định mọi native UPDATE trả 1 cho no-op assignment**, cũng không giả định mọi DB trả 0. Nếu cần diễn giải “trạng thái đã chuyển”, dùng điều kiện trạng thái kỳ vọng khác trạng thái đích hoặc cơ chế cập nhật có contract rõ.
+**Do not design business logic assuming every native UPDATE returns 1 for a no-op assignment**, nor assume every DB returns 0. To interpret "status transitioned", use an expected-status condition different from the target status or an update mechanism with an explicit contract.
 
-### 15.2. Trigger và FK cascade
+### 15.2. Triggers and FK Cascades
 
-Nếu câu DELETE kích hoạt trigger hoặc `ON DELETE CASCADE` xóa bảng con, native `executeUpdate()` không cung cấp một quy tắc portable rằng count sẽ cộng tất cả những dòng do side effects này tạo ra.
+If a DELETE triggers a DB trigger or `ON DELETE CASCADE` deletes child table rows, native `executeUpdate()` does not provide a portable rule that the count includes all rows produced by those side effects.
 
-Muốn biết toàn bộ số OrderLine bị xóa, phải thiết kế đo đếm/kiểm tra riêng nếu nghiệp vụ thực sự cần, chứ không lấy count của `DELETE sales_order` rồi cộng suy đoán.
+To know the total number of deleted `OrderLine` rows, design dedicated measurement/checks if the business truly needs it, rather than guessing by extrapolating from the `DELETE sales_order` count.
 
-### 15.3. Multi-table DML và vendor extensions
+### 15.3. Multi-Table DML and Vendor Extensions
 
-Một số database hỗ trợ UPDATE JOIN hoặc DELETE nhiều bảng trong một câu SQL; những cú pháp này khác nhau đáng kể. Count trả về cho multi-table DML cũng cần xác minh với database/driver cụ thể.
+Some databases support multi-table `UPDATE JOIN` or multi-table `DELETE` in one SQL statement; syntax varies significantly. The returned count for multi-table DML must also be verified with the specific database/driver.
 
-Ví dụ SQL kiểu MySQL có thể cho phép cú pháp `UPDATE ... JOIN`, còn PostgreSQL có cơ chế `UPDATE ... FROM` với semantics riêng. Nếu ứng dụng cần portable giữa nhiều database, hãy cô lập native DML trong adapter và có integration tests.
+For example, MySQL-style SQL allows `UPDATE ... JOIN`, while PostgreSQL uses `UPDATE ... FROM` with its own semantics. If an application needs portability across databases, isolate native DML in an adapter with integration tests.
 
-### 15.4. RETURNING không phải executeUpdate portable
+### 15.4. RETURNING Is Not Portable `executeUpdate`
 
-Một số DB hỗ trợ:
+Some DBs support:
 
 ```sql
 UPDATE sales_order
@@ -914,19 +914,19 @@ WHERE id = 101
 RETURNING id, row_version;
 ```
 
-`RETURNING` cho phép câu DML đồng thời trả giá trị từ rows. Tuy nhiên cú pháp, JDBC exposure và hỗ trợ JPA provider khác nhau.
+`RETURNING` allows a DML statement to simultaneously return values from rows. However, syntax, JDBC exposure, and JPA provider support vary.
 
-**Không mặc định `executeUpdate()` có thể dùng để nhận danh sách IDs hoặc row versions từ mọi native `RETURNING`.** Nếu cần nhận rows, dùng cơ chế database/provider/JDBC được chứng minh hỗ trợ và cô lập ở adapter; `executeUpdate()` vẫn có mục đích chính là trả update count.
+**Do not assume `executeUpdate()` can be used to retrieve IDs or row versions from every native `RETURNING`.** If rows must be retrieved, use a verified database/provider/JDBC mechanism isolated in an adapter; `executeUpdate()`'s primary purpose remains returning the update count.
 
-### 15.5. Native INSERT và stored procedures
+### 15.5. Native INSERT and Stored Procedures
 
-Một số provider cho phép gọi `executeUpdate()` với native INSERT hoặc thủ tục lưu trữ. Nhưng hợp đồng JPA cho update/delete queries và cơ chế JDBC update count không đồng nghĩa mọi native DML extension hoặc stored procedure đều trả count theo cùng quy tắc.
+Some providers allow calling `executeUpdate()` with native INSERT or stored procedures. However, the JPA contract for update/delete queries and JDBC update count mechanics do not mean every native DML extension or stored procedure returns a count under identical rules.
 
-Với stored procedure, out parameters và nhiều result sets, nên dùng `StoredProcedureQuery` hoặc API provider/JDBC phù hợp theo database; đừng suy diễn kết quả thành số entity updated theo JPQL.
+For stored procedures, out parameters, and multiple result sets, use `StoredProcedureQuery` or appropriate provider/JDBC APIs per the database; do not interpret the result as a JPQL entity-updated count.
 
-## 16. CriteriaUpdate: cùng nguyên tắc đọc count
+## 16. CriteriaUpdate: Same Count-Reading Principles
 
-Ngoài JPQL dạng String, JPA có Criteria API cho bulk UPDATE.
+Besides string-based JPQL, JPA offers the Criteria API for bulk UPDATE.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -953,11 +953,11 @@ update.where(
 int affected = em.createQuery(update).executeUpdate();
 ```
 
-Trong ví dụ, `CriteriaUpdate<SalesOrder>` diễn đạt bulk update có điều kiện. `em.createQuery(update)` trả Query thực thi DML và `executeUpdate()` trả count theo ngữ nghĩa tương tự JPQL bulk update.
+In this example, `CriteriaUpdate<SalesOrder>` expresses a conditional bulk update. `em.createQuery(update)` returns a `Query` executing the DML, and `executeUpdate()` returns a count with semantics similar to JPQL bulk update.
 
-### 16.1. Với static metamodel
+### 16.1. With the Static Metamodel
 
-Nếu dự án có annotation processor sinh các class như `SalesOrder_`:
+If the project has an annotation processor generating classes like `SalesOrder_`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -980,19 +980,19 @@ update.where(
 int affected = em.createQuery(update).executeUpdate();
 ```
 
-`SalesOrder_` là **static metamodel class cần được sinh từ entity**, không phải class tự tồn tại trong mọi dự án. Nếu chưa cấu hình generator, dùng string-based paths hoặc cấu hình annotation processing thích hợp.
+`SalesOrder_` is a **static metamodel class that must be generated from the entity**, not a class that exists automatically in every project. If no generator is configured, use string-based paths or configure annotation processing accordingly.
 
-### 16.2. CriteriaUpdate không phải vòng lặp set trên managed entities
+### 16.2. CriteriaUpdate Is Not a Loop of Setters on Managed Entities
 
-`CriteriaUpdate` tạo bulk DML. Nó **không tự đồng bộ từng entity đã managed** chỉ vì cú pháp được xây bằng Criteria API thay vì chuỗi JPQL. Những giới hạn về version, callbacks, persistence context và transaction vẫn áp dụng.
+`CriteriaUpdate` generates bulk DML. It **does not automatically synchronize each managed entity** simply because the query was built using the Criteria API instead of a JPQL string. Limitations regarding versions, callbacks, persistence context, and transactions still apply.
 
-### 16.3. Giới hạn JOIN
+### 16.3. JOIN Limitations
 
-Bulk CriteriaUpdate/Delete có quy tắc cấu trúc khác Criteria SELECT, ví dụ thường chỉ có một root update target, không dùng collection JOIN tùy ý theo cùng cách SELECT.
+Bulk `CriteriaUpdate`/`Delete` has different structural rules from Criteria SELECT; for example, there is normally only one target update root and arbitrary collection JOINs cannot be used as in SELECT.
 
-Nếu cần lọc theo association phức tạp, có thể sử dụng subquery/`EXISTS` phù hợp với JPQL/Criteria và provider, hoặc thiết kế query khác. Không xem CriteriaUpdate là cách để vượt mọi giới hạn cú pháp của bulk JPQL.
+When filtering by complex associations is needed, use a subquery/`EXISTS` compatible with JPQL/Criteria and your provider, or design an alternative query. Do not treat `CriteriaUpdate` as a way to bypass bulk JPQL syntax limits.
 
-## 17. CriteriaDelete: đọc count tương tự
+## 17. CriteriaDelete: Reading the Count Similarly
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1010,13 +1010,13 @@ delete.where(
 int deleted = em.createQuery(delete).executeUpdate();
 ```
 
-`deleted` phản ánh số entity được bulk delete báo về. Nó không tự đo tất cả hàng con bị xóa bởi FK cascade hoặc logic khác.
+`deleted` reflects the entity count reported by the bulk delete. It does not automatically measure child rows removed by FK cascades or other logic.
 
-Criteria API đặc biệt hữu ích khi điều kiện WHERE được dựng động bằng những biểu thức có kiểu, nhưng **hợp đồng kết quả của `executeUpdate()` vẫn giống nguyên lý bulk DML**.
+The Criteria API is especially useful when `WHERE` conditions are constructed dynamically with typed expressions, yet **the result contract of `executeUpdate()` follows the same bulk DML principles**.
 
-## 18. Bulk update và @Version: lỗi dễ bị bỏ sót
+## 18. Bulk Update and `@Version`: An Easily Overlooked Bug
 
-Entity `SalesOrder` có:
+The `SalesOrder` entity has:
 
 ```java
 @Version
@@ -1024,18 +1024,18 @@ Entity `SalesOrder` có:
 private Long version;
 ```
 
-Với thao tác entity-level:
+With an entity-level operation:
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, orderId);
 
-// Giả sử domain method cho phép đổi trạng thái.
+// Assume the domain method allows status change.
 order.markShipped();
 ```
 
-JPA có cơ chế optimistic locking/dirty checking dựa trên `@Version` khi entity được cập nhật trong transaction.
+JPA provides optimistic locking/dirty checking based on `@Version` when the entity is updated in a transaction.
 
-Nhưng bulk JPQL:
+However, bulk JPQL:
 
 ```jpql
 update SalesOrder o
@@ -1043,16 +1043,16 @@ set o.status = :shipped
 where o.id = :id
 ```
 
-**không tự thực hiện optimistic version checking và tự tăng version cho từng entity theo cách entity-level update thông thường**. Đây là khác biệt quan trọng:
+**does not automatically perform optimistic version checking and increment the version for each entity the way standard entity-level updates do**. This is a critical distinction:
 
-- Query trên không có điều kiện `o.version = :expectedVersion`.
-- Query trên không gán lại `o.version`.
-- `affected == 1` không chứng minh phiên bản client đọc vẫn mới.
-- Managed SalesOrder đã được load có thể còn version/status cũ trong memory.
+- The query above has no `o.version = :expectedVersion` condition.
+- The query above does not reassign `o.version`.
+- `affected == 1` does not prove the version the client read is still current.
+- A previously loaded managed `SalesOrder` may still hold an old version/status in memory.
 
-### 18.1. Manual optimistic compare-and-update
+### 18.1. Manual Optimistic Compare-and-Update
 
-Nếu `version` là số Long và nghiệp vụ muốn cập nhật có kiểm soát:
+If `version` is a numeric `Long` and business rules require a controlled update:
 
 ```java
 int affected = em.createQuery(
@@ -1076,20 +1076,20 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Nếu count = 1, một entity đã khớp ID, tenant, trạng thái và version kỳ vọng tại thời điểm thao tác, đồng thời lệnh yêu cầu tăng version.
+If count = 1, one entity matched the ID, tenant, status, and expected version at operation time, and the statement incremented the version.
 
-Nếu count = 0, có thể do:
+If count = 0, possible causes include:
 
-- Không tồn tại trong phạm vi tenant.
-- Trạng thái không còn PAID.
-- Version không còn bằng expectedVersion.
-- Row bị xóa hoặc thay đổi bởi giao dịch khác.
+- Does not exist within tenant scope.
+- Status is no longer `PAID`.
+- Version no longer equals `expectedVersion`.
+- Row was deleted or altered by another transaction.
 
-### 18.2. Không phải mọi 0 đều là OptimisticLockException
+### 18.2. Not Every 0 Is an OptimisticLockException
 
-Query conditional bulk trên **không tự ném `OptimisticLockException` chỉ vì count 0**. Nó là DML bình thường, không khớp row theo WHERE.
+The conditional bulk query above **does not automatically throw `OptimisticLockException` just because count is 0**. It is normal DML that simply matched no rows under `WHERE`.
 
-Nếu business layer muốn biểu diễn xung đột phiên bản, cần tự diễn giải count và raise domain exception thích hợp:
+If the business layer wants to represent a version conflict, it must interpret the count and raise an appropriate domain exception:
 
 ```java
 if (affected == 0) {
@@ -1099,29 +1099,29 @@ if (affected == 0) {
 }
 ```
 
-Tên `ConcurrentOrderUpdateException` là exception nghiệp vụ do dự án định nghĩa, không phải exception JPA tích hợp.
+`ConcurrentOrderUpdateException` is a project-defined business exception, not a built-in JPA exception.
 
-Nếu muốn giữ cơ chế JPA entity-level optimistic locking mặc định, hãy tải entity managed rồi thay đổi trong transaction thay vì bulk update, tùy nhu cầu throughput.
+If you want to keep JPA's default entity-level optimistic locking, load the managed entity and modify it within a transaction instead of using bulk update, depending on throughput requirements.
 
-### 18.3. Giới hạn của manual increment
+### 18.3. Limitations of Manual Increment
 
-`o.version = o.version + 1` phù hợp với **version kiểu số được ánh xạ và database/provider chấp nhận biểu thức đó**. Nó không phải mẫu dùng được cho mọi version strategy (ví dụ temporal/timestamp version hoặc cơ chế provider-specific).
+`o.version = o.version + 1` fits **mapped numeric versions where the database/provider accepts that expression**. It is not a pattern for every version strategy (e.g., temporal/timestamp versions or provider-specific mechanisms).
 
-Nếu entity có thêm auditing, callbacks, second-level cache hoặc domain constraints, manual version update **không tự kích hoạt tất cả**. Cần thiết kế toàn bộ contract cho bulk update, không chỉ gắn thêm một phép cộng.
+If the entity also has auditing, callbacks, second-level cache, or domain constraints, manual version updates **do not automatically trigger all of them**. Design the full contract for bulk updates rather than merely tacking on an addition.
 
-### 18.4. Tránh hai cơ chế ghi vào cùng entity mà không đồng bộ
+### 18.4. Avoid Two Write Paths on the Same Entity Without Synchronization
 
-Nếu transaction có SalesOrder đã managed với version 3, rồi bulk update database thành version 4, instance Java có thể vẫn thấy version 3. Một thay đổi entity-level tiếp theo có thể dẫn tới optimistic lock failure ở flush/commit hoặc state không được mong muốn.
+If a transaction has a managed `SalesOrder` at version 3, and a bulk update advances the database to version 4, the Java instance may still see version 3. A subsequent entity-level change may cause an optimistic lock failure at flush/commit or undesired state.
 
-Sau bulk update cần rõ ranh giới persistence context và có thể `refresh`/`clear`/dùng context khác, như phần sau.
+After a bulk update, enforce clear persistence context boundaries and consider `refresh`/`clear`/using another context, as discussed next.
 
-## 19. Bulk DML không đồng bộ persistence context
+## 19. Bulk DML Does Not Synchronize the Persistence Context
 
-Một trong những điểm quan trọng nhất:
+One of the most important points:
 
-> Bulk JPQL UPDATE/DELETE **tác động lên dữ liệu ở database**, nhưng **không tự cập nhật toàn bộ managed entity instances hiện có trong persistence context**.
+> Bulk JPQL UPDATE/DELETE **acts on data in the database**, yet **does not automatically update all managed entity instances currently in the persistence context**.
 
-Ví dụ:
+Example:
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, 101L);
@@ -1143,13 +1143,13 @@ int affected = em.createQuery(
 OrderStatus after = order.getStatus();
 ```
 
-Sau bulk query, **không được mặc định** `after == SHIPPED`. Object `order` đã được load có thể vẫn giữ state PAID trong Java, dù database đã được cập nhật.
+After the bulk query, **do not assume** `after == SHIPPED`. The loaded `order` object may still hold `PAID` in Java, even though the database has been updated.
 
-### 19.1. Tại sao lại như vậy?
+### 19.1. Why Does This Happen?
 
-Dirty checking entity-level quản lý các instance trong persistence context. Bulk query được dịch thành DML để áp dụng trực tiếp trên tập row/entity thỏa điều kiện; provider không bắt buộc phải duyệt tất cả managed objects và đồng bộ từng field theo lệnh đó.
+Entity-level dirty checking manages instances in the persistence context. A bulk query is translated into DML applied directly to matching rows/entities; the provider is not required to scan all managed objects and synchronize every field accordingly.
 
-Vì vậy:
+Thus:
 
 ```text
 Persistence context (Java)        Database
@@ -1160,14 +1160,14 @@ SalesOrder#101 status = PAID      SalesOrder#101 status = PAID
               +----------------------------->|
                                              |
 SalesOrder#101 status = PAID      SalesOrder#101 status = SHIPPED
-   (managed state stale)                  (DB changed)
+   (stale managed state)                  (DB changed)
 ```
 
-Count = 1 không tự khôi phục sự nhất quán của object đã load.
+Count = 1 does not automatically restore consistency on loaded objects.
 
-### 19.2. Flush trước bulk nếu có pending changes
+### 19.2. Flush Before Bulk If Pending Changes Exist
 
-Nếu persistence context còn những thay đổi quan trọng chưa flush:
+If the persistence context holds important unflushed changes:
 
 ```java
 em.flush();
@@ -1184,14 +1184,14 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-`flush` yêu cầu đồng bộ pending changes vào DB trong transaction hiện tại, giúp kiểm soát thứ tự tác động. Nhưng:
+`flush` pushes pending changes to the DB within the current transaction, helping control execution order. However:
 
-- `flush` **không phải commit**.
-- Flush có thể ném exception.
-- Flush trước bulk không làm entity tự refresh sau bulk.
-- Trong `FlushModeType.AUTO`, provider có thể flush khi cần, nhưng explicit flush giúp thể hiện dependency thời điểm rõ khi nghiệp vụ yêu cầu.
+- `flush` **is not a commit**.
+- Flush can throw an exception.
+- Flushing before bulk does not automatically refresh entities after bulk.
+- Under `FlushModeType.AUTO`, the provider may flush as needed, but explicit flushing makes timing dependencies clear when required by business logic.
 
-### 19.3. Clear sau bulk khi phù hợp
+### 19.3. Clear After Bulk When Appropriate
 
 ```java
 em.flush();
@@ -1210,23 +1210,23 @@ int affected = em.createQuery(
 em.clear();
 ```
 
-`clear()` detach **toàn bộ** managed entities của EntityManager, không chỉ SalesOrder được bulk update. Sau đó đọc lại `em.find(...)` có thể lấy state mới theo context/transaction isolation phù hợp.
+`clear()` detaches **all** managed entities in the `EntityManager`, not only the bulk-updated `SalesOrder`s. Subsequent `em.find(...)` calls can then fetch fresh state per context/transaction isolation.
 
-**Cảnh báo:** Nếu gọi `clear()` khi còn pending changes chưa flush, các thay đổi đó có thể bị mất khỏi persistence context. Đừng dùng `clear()` như một “chữa stale cache” vô hại ở bất kỳ vị trí nào.
+**Warning:** Calling `clear()` while unflushed pending changes exist can discard those changes from the persistence context. Never use `clear()` as a harmless "stale cache fix" anywhere arbitrarily.
 
-### 19.4. Refresh một entity cụ thể
+### 19.4. Refreshing a Specific Entity
 
-Khi chỉ cần làm mới một entity đã có:
+When only a single existing entity needs updating:
 
 ```java
 em.refresh(order);
 ```
 
-Nó có thể yêu cầu provider lấy lại dữ liệu hiện tại theo database/transaction semantics và cập nhật managed state. Nhưng `refresh` có thể ghi đè local changes; không gọi bừa nếu entity còn cập nhật chưa đồng bộ.
+This can instruct the provider to fetch current data under database/transaction semantics and update the managed state. However, `refresh` can overwrite local changes; do not call it indiscriminately if the entity holds unsynchronized edits.
 
-### 19.5. Có thể tách bulk query sang transaction riêng
+### 19.5. Separating Bulk Queries into Distinct Transactions
 
-Với job hàng loạt, đôi khi tốt hơn là dùng persistence context ngắn và tách rõ:
+For batch jobs, it is often better to use short persistence contexts and separate clearly:
 
 ```text
 Transaction/EntityManager A:
@@ -1235,14 +1235,14 @@ Transaction/EntityManager A:
     COMMIT
 
 Transaction/EntityManager B:
-    SELECT dữ liệu cần xử lý tiếp
+    SELECT data for next processing step
 ```
 
-Điều này tránh giữ nhiều managed entities stale qua bulk update và giảm rủi ro first-level cache quá lớn. Tuy nhiên, bất kỳ quyết định nghiệp vụ xuyên transaction nào cũng phải tính concurrency và nhất quán eventual.
+This avoids retaining stale managed entities across bulk updates and reduces the risk of an oversized first-level cache. Still, any business decision spanning transactions must account for concurrency and eventual consistency.
 
-## 20. Tình huống Spring Data JPA: @Modifying và int return type
+## 20. Spring Data JPA Scenario: `@Modifying` and `int` Return Type
 
-Spring Data JPA hỗ trợ khai báo update query bằng repository method:
+Spring Data JPA supports declaring update queries via repository methods:
 
 ```java
 public interface SalesOrderRepository
@@ -1267,17 +1267,17 @@ public interface SalesOrderRepository
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@Modifying` là annotation **Spring Data JPA**, không phải Jakarta Persistence chuẩn.
-- Repository method trả `int` tương ứng count của modifying query.
-- Cần transaction ghi hợp lệ ở service/repository theo cấu hình.
-- Count vẫn phải được diễn giải theo `WHERE` và contract nghiệp vụ.
-- Bulk update vẫn không tự đồng bộ managed entities.
+- `@Modifying` is a **Spring Data JPA** annotation, not standard Jakarta Persistence.
+- The repository method returns `int` corresponding to the modifying query's count.
+- A valid write transaction is needed at the service/repository layer per configuration.
+- The count must still be interpreted according to `WHERE` and the business contract.
+- Bulk updates still do not automatically synchronize managed entities.
 
-### 20.1. flushAutomatically và clearAutomatically
+### 20.1. `flushAutomatically` and `clearAutomatically`
 
-Spring Data JPA có thể hỗ trợ:
+Spring Data JPA supports:
 
 ```java
 @Modifying(
@@ -1286,18 +1286,18 @@ Spring Data JPA có thể hỗ trợ:
 )
 ```
 
-Những tùy chọn này điều chỉnh việc flush/clear quanh modifying query theo hành vi Spring Data, **không phải JPA API chuẩn**.
+These options govern flushing/clearing around the modifying query according to Spring Data behavior, **not standard JPA API**.
 
-Cần chú ý:
+Keep in mind:
 
-- Clear có thể detach các entities khác đang managed.
-- Flush có thể đồng bộ nhiều pending changes khác.
-- Những tùy chọn không tự xử lý optimistic version hoặc entity callbacks của bulk DML.
-- Không bật `clearAutomatically` mặc định cho mọi query mà không xem transaction boundary.
+- Clearing can detach other managed entities.
+- Flushing can synchronize other pending changes.
+- These options do not automatically handle optimistic versions or bulk DML entity callbacks.
+- Do not enable `clearAutomatically` by default for every query without reviewing transaction boundaries.
 
-### 20.2. Transaction ở service vẫn là yếu tố thiết kế quan trọng
+### 20.2. Service-Layer Transactions Remain a Crucial Design Factor
 
-Một service:
+A service:
 
 ```java
 @Transactional
@@ -1308,15 +1308,15 @@ public void shipOrder(long orderId) {
         throw new OrderTransitionRejectedException();
     }
 
-    // Các thay đổi DB khác thuộc cùng transaction.
+    // Other DB changes in the same transaction.
 }
 ```
 
-phải xác định nguyên tắc rollback, authorization và idempotency. Chỉ trả `int` từ repository không thay thế việc thiết kế transaction.
+must define rollback, authorization, and idempotency rules. Merely returning an `int` from a repository does not replace transaction design.
 
-## 21. Không tự động hóa side effects theo affected count
+## 21. Do Not Automate Side Effects Based on Affected Count
 
-Một lỗi thiết kế là:
+A design flaw:
 
 ```java
 int affected = updateOrders();
@@ -1326,13 +1326,13 @@ for (int i = 0; i < affected; i++) {
 }
 ```
 
-Count chỉ nói **số lượng đối tượng được lệnh báo tác động**, không mang danh sách identity hoặc địa chỉ nhận email, cũng không bảo đảm commit.
+The count only states **how many targets the command reported affecting**; it does not carry a list of identities or recipient email addresses, nor does it guarantee commit.
 
-Nếu cần gửi thông báo cho từng đơn, phải xác định các order IDs/recipients đủ điều kiện và quản lý idempotency. Một hướng đáng tin cậy là ghi các **outbox events** trong cùng database transaction khi dữ liệu chuyển trạng thái, sau đó một worker gửi và retry. Bulk update làm thay đổi 100 đơn không tự sinh 100 outbox events có identity đủ dùng.
+If per-order notifications are required, eligible order IDs/recipients must be identified and idempotency managed. A reliable approach is writing **outbox events** in the same database transaction when data transitions state, after which a worker delivers and retries. A bulk update changing 100 orders does not automatically generate 100 outbox events with usable identities.
 
-### 21.1. Count dùng cho metric, không phải identity
+### 21.1. Use Count for Metrics, Not Identity
 
-Hợp lý:
+Reasonable:
 
 ```java
 int affected = markExpiredOrders();
@@ -1340,23 +1340,23 @@ int affected = markExpiredOrders();
 metrics.record("orders.expired.updated", affected);
 ```
 
-Nhưng metric này cần được ghi nhận theo **thời điểm và ngữ nghĩa**: nếu transaction rollback thì con số “updated” đo trước commit có thể không phản ánh dữ liệu đã lưu. Với audit quan trọng, ghi log/số liệu sau commit hoặc phân biệt attempted và committed counts theo kiến trúc hệ thống.
+However, this metric must be recorded with **timing and semantic accuracy**: if the transaction rolls back, an "updated" count measured before commit may not reflect persisted data. For critical audits, record logs/metrics after commit or distinguish attempted vs. committed counts per system architecture.
 
-### 21.2. Nếu cần biết chính xác rows nào đã thay đổi
+### 21.2. If You Need to Know Exactly Which Rows Changed
 
-Lựa chọn có thể gồm:
+Options may include:
 
-- Truy vấn trước để lấy IDs, sau đó conditional update có cơ chế concurrency thích hợp.
-- Đặt sự kiện vào outbox cùng transaction khi thao tác theo từng entity.
-- Dùng SQL `RETURNING` nếu database/provider hỗ trợ và adapter đã được test.
-- Lưu record/batch ID của những target IDs trong một bảng công việc.
-- Dùng domain workflow dạng state machine với event per entity.
+- Querying beforehand for IDs, followed by conditional updates with appropriate concurrency control.
+- Placing events into an outbox in the same transaction when operating per entity.
+- Using SQL `RETURNING` if supported by the database/provider with a tested adapter.
+- Storing a batch ID on target rows or in a work-claim table.
+- Using a state-machine domain workflow with per-entity events.
 
-**Không suy ra danh sách identities từ một số nguyên.**
+**Never deduce a list of identities from an integer.**
 
-## 22. Kiểm tra count trước và sau có đảm bảo correctness không?
+## 22. Does Checking Count Before and After Guarantee Correctness?
 
-Một cách dễ nghĩ là:
+A tempting approach:
 
 ```java
 Long before = em.createQuery(
@@ -1378,36 +1378,36 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Có phải `before == affected` không? **Không thể bảo đảm trong mọi hệ thống concurrent.**
+Is `before == affected` guaranteed? **Cannot be guaranteed in any concurrent system.**
 
-Ví dụ:
+Example:
 
-1. Transaction A đếm 10 đơn PAID.
-2. Transaction B thêm một đơn PAID rồi commit.
-3. Transaction A chạy UPDATE có thể tác động 11 đơn, tùy isolation.
-4. Count trước đó không còn mô tả chính xác tập mục tiêu tại lúc UPDATE.
+1. Transaction A counts 10 `PAID` orders.
+2. Transaction B inserts a new `PAID` order and commits.
+3. Transaction A runs `UPDATE` and may affect 11 orders, depending on isolation.
+4. The earlier count no longer accurately describes the target set at UPDATE time.
 
-Tương tự, transaction khác có thể chuyển trạng thái/xóa một số đơn giữa hai truy vấn.
+Similarly, another transaction could change status or delete orders between the two queries.
 
-### 22.1. Không dùng SELECT COUNT rồi UPDATE để tự bảo đảm atomicity
+### 22.1. Do Not Use `SELECT COUNT` Then `UPDATE` to Guarantee Atomicity
 
-Nếu nghiệp vụ yêu cầu “chỉ đổi trạng thái nếu còn đúng X đơn”, việc đọc COUNT rồi cập nhật có thể cần:
+If business logic requires "only change status if exactly X orders remain", reading `COUNT` and then updating may require:
 
-- Transaction isolation phù hợp.
-- Database locking/constraint.
-- Conditional DML trên các row mục tiêu.
-- Version/sequence hoặc aggregate invariant được bảo vệ riêng.
-- Retry logic khi phát hiện conflict.
+- Appropriate transaction isolation.
+- Database locking/constraints.
+- Conditional DML on target rows.
+- Version/sequence or separately protected aggregate invariants.
+- Retry logic upon conflict detection.
 
-`executeUpdate()` cho biết outcome của câu lệnh, nhưng **không tự đặt isolation level đủ để mọi quan sát xung quanh là atomic**.
+`executeUpdate()` reports the statement's outcome, but **does not automatically establish a strong enough isolation level to make surrounding observations atomic**.
 
-### 22.2. Count không thay UNIQUE constraint
+### 22.2. Count Does Not Replace a UNIQUE Constraint
 
-Nếu cần bảo đảm chỉ một đơn có mã `orderNumber` trong tenant, database unique constraint mới là nguồn bảo vệ chắc chắn trước concurrent inserts. Kiểm tra count sau UPDATE không sửa được tình huống schema thiếu constraint.
+If you must ensure only one order has a given `orderNumber` per tenant, a database unique constraint is the reliable safeguard against concurrent inserts. Checking count after UPDATE cannot fix a schema missing that constraint.
 
-## 23. Tình huống nhiều bảng, inheritance và trigger
+## 23. Multi-Table, Inheritance, and Trigger Scenarios
 
-Giả sử một entity được ánh xạ bằng inheritance `JOINED`:
+Suppose an entity is mapped with `JOINED` inheritance:
 
 ```java
 @Entity
@@ -1429,59 +1429,59 @@ public class CardPayment extends Payment {
 }
 ```
 
-Một CardPayment có thể có bản ghi ở bảng `Payment` và `CardPayment`. Khi bulk DELETE theo entity hierarchy, provider có thể phát sinh SQL nhiều bước để xử lý nhiều bảng. `executeUpdate()` của JPQL báo số entity bị tác động, **không nhất thiết tổng số rows vật lý bị xóa trên tất cả bảng**.
+One `CardPayment` can have rows in both `Payment` and `CardPayment` tables. When bulk-deleting across an entity hierarchy, the provider may issue multi-step SQL to handle multiple tables. JPQL's `executeUpdate()` reports the number of affected entities, **not necessarily the total physical rows deleted across all tables**.
 
-Tương tự, entity có `@SecondaryTable` hoặc JOINED inheritance có thể liên quan nhiều bảng khi cập nhật một thuộc tính.
+Similarly, an entity with `@SecondaryTable` or `JOINED` inheritance can touch multiple tables when updating a property.
 
-### 23.1. Cẩn thận khi so sánh với database audit log
+### 23.1. Be Careful Comparing Against Database Audit Logs
 
-Nếu audit trigger ghi thêm một row sau mỗi UPDATE, audit log count có thể không bằng JPQL update count. Đó không tự chứng minh query sai; hai nguồn có **đơn vị đếm khác nhau**.
+If an audit trigger writes an extra row after each UPDATE, the audit log count may not match the JPQL update count. That does not prove the query is wrong; the two sources have **different counting units**.
 
-### 23.2. Không suy ra số lần gọi SQL từ update count
+### 23.2. Do Not Infer SQL Call Counts from Update Count
 
-Một bulk update trả 5 có thể:
+A bulk update returning 5 might:
 
-- Được dịch thành một statement.
-- Được dịch thành nhiều statements vì mapping/hierarchy.
-- Kích hoạt triggers.
-- Dẫn đến cascade DB.
+- Be translated into one statement.
+- Be translated into multiple statements due to mapping/hierarchy.
+- Fire triggers.
+- Lead to DB cascades.
 
-Muốn đo số SQL statements, dùng log/metrics thích hợp ở JDBC/provider/database, không lấy `affected` làm proxy trực tiếp.
+To measure SQL statement counts, use appropriate JDBC/provider/database logs and metrics, rather than treating `affected` as a direct proxy.
 
-## 24. Đếm số row thay đổi và HTTP response
+## 24. Affected Row Count and HTTP Responses
 
-Khi API dùng query update theo ID, số count có thể được dịch sang kết quả nghiệp vụ.
+When an API uses an update-by-ID query, the count can be mapped to a business outcome.
 
-Ví dụ một quy tắc:
+Example rule:
 
-| Count | Có thể xử lý | Điều kiện |
+| Count | Possible Handling | Condition |
 |---:|---|---|
-| 1 | Trả thành công theo contract | Đã update target hợp lệ, transaction commit thành công |
-| 0 | Không tìm thấy/không còn đủ điều kiện/conflict | Cần diễn giải theo WHERE và authorization |
-| >1 | Lỗi invariant, rollback | Query dự kiến chỉ tác động một entity |
-| Exception | Lỗi DB/transaction, rollback hoặc retry phù hợp | Không tráo thành count 0 |
+| 1 | Return success per contract | Valid target updated, transaction committed |
+| 0 | Not found / no longer eligible / conflict | Interpret per `WHERE` and authorization |
+| >1 | Invariant violation, roll back | Query expected to affect only one entity |
+| Exception | DB/transaction failure, roll back or retry appropriately | Never disguise as count 0 |
 
-Không mặc định HTTP 404 cho mọi count 0. Nếu `WHERE` có `status=PAID`, count 0 cũng có thể nghĩa order tồn tại nhưng đã SHIPPED hoặc CANCELLED; trả 409 Conflict, 200 idempotent, 404 trong phạm vi tenant, hay mã khác cần được quyết định theo **API contract**.
+Do not default to HTTP 404 for every count `0`. If `WHERE` includes `status=PAID`, count `0` can also mean the order exists but is already `SHIPPED` or `CANCELLED`; whether to return 409 Conflict, 200 idempotent, 404 within tenant scope, or another code must be decided by the **API contract**.
 
-### 24.1. Thiết kế response không làm lộ tenant
+### 24.1. Design Responses Without Leaking Tenants
 
-Nếu một user không có quyền xem order ở tenant khác, không báo “order có tồn tại nhưng tenant không đúng” chỉ vì đã tìm thêm ngoài phạm vi authorized tenant. Độ chi tiết phản hồi phải tuân thủ policy.
+If a user lacks permission to view orders in another tenant, do not report "order exists but tenant is wrong" by searching outside the authorized tenant scope. Response granularity must follow security policy.
 
-### 24.2. Retry khi có timeout
+### 24.2. Retries on Timeout
 
-Nếu client timeout sau khi server chạy UPDATE, client không biết:
+If a client times out after the server runs an UPDATE, the client does not know whether:
 
-- UPDATE chưa chạy.
-- UPDATE đã chạy nhưng rollback.
-- UPDATE đã commit nhưng response bị mất.
+- The UPDATE never ran.
+- The UPDATE ran but rolled back.
+- The UPDATE committed but the response was lost.
 
-Retry với conditional update có thể trả 0 vì trạng thái đích đã đạt, nhưng cũng có thể do lý do khác. Với các thao tác quan trọng như thanh toán, cần **idempotency key**, state transition logic và cơ chế truy xuất outcome, chứ không dựa duy nhất vào `executeUpdate` của lần retry.
+Retrying with a conditional update may return `0` because the target state was reached, or for another reason. For critical operations like payments, use an **idempotency key**, state transition logic, and an outcome-lookup mechanism rather than relying solely on the retry's `executeUpdate` count.
 
-## 25. Một service mẫu: trả kết quả có ý nghĩa hơn int
+## 25. Sample Service: Returning a More Meaningful Result Than `int`
 
-Ở repository, `int` là dữ liệu kỹ thuật. Ở tầng service, thường nên trả kết quả nghiệp vụ có kiểu rõ.
+At the repository layer, `int` is technical data. At the service layer, it is usually better to return a strongly typed business outcome.
 
-Ví dụ enum:
+Example enum:
 
 ```java
 public enum ShipResult {
@@ -1491,7 +1491,7 @@ public enum ShipResult {
 }
 ```
 
-Một phương thức khung:
+Skeleton method:
 
 ```java
 @Transactional
@@ -1546,15 +1546,15 @@ public ShipResult ship(
 }
 ```
 
-Đây là ví dụ **quyết định nghiệp vụ**, không phải giải pháp concurrency hoàn hảo. Query đọc sau count 0 có thể quan sát state khác trong môi trường concurrent; với chính sách yêu cầu phân biệt chính xác nguyên nhân, cần transaction/locking/version và authorization phù hợp hơn.
+This is an example of **business decision logic**, not a perfect concurrency solution. A read query after count `0` can observe changed state in a concurrent environment; for policies requiring exact cause differentiation, stronger transaction/locking/versioning and authorization are needed.
 
-Ngoài ra, vì đây là Spring `@Transactional`, method return xảy ra trước hoặc trong quy trình transaction manager hoàn tất commit theo cách proxy áp dụng. Nếu commit ném lỗi, caller không nên nhận thành công cuối cùng.
+Additionally, because this uses Spring `@Transactional`, the method return occurs before or as the transaction manager completes commit per proxy behavior. If commit throws an error, the caller must not receive final success.
 
-## 26. Khi nào nên dùng entity-level update thay bulk executeUpdate?
+## 26. When Should You Use Entity-Level Update Instead of Bulk executeUpdate?
 
-Không phải lúc nào cũng nên chọn bulk update chỉ vì có count.
+You should not always pick bulk update simply because it yields a count.
 
-### 26.1. Entity-level update
+### 26.1. Entity-Level Update
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, orderId);
@@ -1564,22 +1564,22 @@ if (order == null) {
 }
 
 order.markShipped(now);
-// Dirty checking, @Version, callbacks/lifecycle theo mapping.
+// Dirty checking, @Version, callbacks/lifecycle per mapping.
 ```
 
-Ưu điểm:
+Pros:
 
-- Dễ áp dụng domain methods và business invariants.
-- JPA quản lý entity state.
-- `@Version` optimistic locking được áp theo cơ chế entity-level.
-- Entity listeners/callbacks có thể chạy.
-- Cascade và association semantics đi theo mapping.
+- Easy to apply domain methods and business invariants.
+- JPA manages entity state.
+- `@Version` optimistic locking applies at the entity level.
+- Entity listeners/callbacks can execute.
+- Cascade and association semantics follow mapping.
 
-Nhược điểm:
+Cons:
 
-- Phải load entity.
-- Không tối ưu nếu cập nhật hàng chục nghìn records.
-- Không trả count trực tiếp từ setter/flush theo `executeUpdate()`.
+- Must load the entity.
+- Not optimal when updating tens of thousands of records.
+- Does not return a direct count from setters/flush like `executeUpdate()`.
 
 ### 26.2. Bulk executeUpdate
 
@@ -1596,48 +1596,48 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Ưu điểm:
+Pros:
 
-- Diễn đạt update tập hợp tại database.
-- Không cần load từng entity.
-- Có count để đo phạm vi tác động.
-- Hữu ích cho batch jobs, cleanup, trạng thái đơn giản.
+- Expresses set-based updates at the database.
+- No need to load individual entities.
+- Provides a count to measure impact scope.
+- Useful for batch jobs, cleanup, and simple status transitions.
 
-Nhược điểm:
+Cons:
 
-- Không tự đồng bộ persistence context.
-- Không tự chạy entity-level callbacks/cascade/versioning.
-- Cần quản lý transaction và integrity thủ công hơn.
-- Query thay đổi nhiều entity ngoài ý muốn có thể khó undo nếu đã commit.
-- Bản thân count không đưa ra danh sách affected IDs.
+- Does not automatically synchronize persistence context.
+- Does not automatically run entity-level callbacks/cascades/versioning.
+- Requires more manual transaction and integrity management.
+- Queries modifying many entities unexpectedly can be hard to undo once committed.
+- The count itself does not provide the list of affected IDs.
 
-### 26.3. Bảng lựa chọn
+### 26.3. Selection Table
 
-| Yêu cầu | Entity-level | Bulk DML |
+| Requirement | Entity-Level | Bulk DML |
 |---|---|---|
-| Thay đổi một entity có nhiều domain rules | Thường phù hợp hơn | Cần cân nhắc |
-| Cập nhật 100.000 rows đơn giản | Có thể tốn chi phí load/batching | Thường phù hợp |
-| Muốn JPA tự optimistic-lock theo `@Version` | Tự nhiên hơn | Cần manual version condition nếu muốn |
-| Cần `@PreUpdate`/`@PreRemove` per entity | Có theo lifecycle | Không theo cách entity-level |
-| Cần trả số bản ghi tác động | Phải đo riêng | `executeUpdate()` trả count |
-| Đã có nhiều entity managed trong context | Dễ nhất quán hơn | Nguy cơ stale instances |
-| Cần bảo đảm FK/cascade entity-level | Theo mapping | Cần thiết kế riêng |
-| Chỉ muốn thay đổi state theo một predicate đơn giản | Có thể dùng | Rất phù hợp |
+| Modify one entity with rich domain rules | Usually better suited | Needs evaluation |
+| Update 100,000 simple rows | Load/batching overhead may be high | Usually suitable |
+| Want JPA automatic optimistic lock via `@Version` | More natural | Needs manual version predicate if desired |
+| Need per-entity `@PreUpdate`/`@PreRemove` | Yes, per lifecycle | Not per entity lifecycle |
+| Need affected record count returned | Must measure separately | `executeUpdate()` returns count |
+| Many managed entities already in context | Easier to keep consistent | Risk of stale instances |
+| Need entity-level FK/cascade guarantees | Per mapping | Needs dedicated design |
+| Only changing state by a simple predicate | Can be used | Very well suited |
 
-Lựa chọn nên xuất phát từ **tính đúng nghiệp vụ và tính nhất quán**, sau đó mới đo throughput.
+Your choice should stem from **business correctness and consistency**, and only then throughput measurement.
 
-## 27. Kiểm thử executeUpdate: setup dữ liệu rõ, assert count và state
+## 27. Testing executeUpdate: Clear Data Setup, Assert Count and State
 
-Một integration test nên xác nhận **hai thứ**:
+An integration test should verify **two things**:
 
-1. Count trả về đúng với điều kiện.
-2. State database sau thao tác đúng với ý nghĩa của query.
+1. The returned count matches the condition.
+2. The post-operation database state matches the query's intent.
 
-Một test chỉ assert count có thể bỏ sót trường hợp query thay nhầm field hoặc thiếu filter tenant.
+A test asserting only the count can miss cases where the query updated the wrong field or lacked a tenant filter.
 
-### 27.1. Fixture mẫu
+### 27.1. Sample Fixture
 
-Chuẩn bị các rows:
+Prepare rows:
 
 ```text
 id=101, tenant=shop-a, status=PAID, version=3
@@ -1647,7 +1647,7 @@ id=201, tenant=shop-b, status=PAID, version=5
 id=202, tenant=shop-b, status=CANCELLED, version=4
 ```
 
-Thao tác:
+Operation:
 
 ```jpql
 update SalesOrder o
@@ -1656,76 +1656,76 @@ where o.tenantId = :tenant
   and o.status = :paid
 ```
 
-với tenant=shop-a, expected affected=2.
+with `tenant=shop-a`, expected `affected=2`.
 
-### 27.2. Test 0 rows
+### 27.2. Testing 0 Rows
 
-Dùng tenant không có đơn PAID, hoặc ID không tồn tại. Expected affected=0. Không mong đợi `NoResultException` từ bulk update chạy thành công nhưng không match.
+Use a tenant with no `PAID` orders, or a nonexistent ID. Expected `affected=0`. Do not expect `NoResultException` from a bulk update that runs cleanly without matching rows.
 
-### 27.3. Test một row
+### 27.3. Testing One Row
 
-Dùng primary key 101 với `where o.id=:id and o.tenantId=:tenant`. Expected affected=1 khi dữ liệu đang thỏa điều kiện.
+Use primary key 101 with `where o.id=:id and o.tenantId=:tenant`. Expected `affected=1` when data satisfies conditions.
 
-### 27.4. Test nhiều rows
+### 27.4. Testing Multiple Rows
 
-Dùng tenant=shop-a và status=PAID như fixture, expected affected=2. Assert rằng row 201 của shop-b không bị thay đổi.
+Use `tenant=shop-a` and `status=PAID` as in the fixture; expected `affected=2`. Assert that row 201 of `shop-b` was not modified.
 
-### 27.5. Test retry
+### 27.5. Testing Retries
 
-Thực thi conditional update PAID→SHIPPED hai lần trong những transaction có thứ tự rõ ràng:
+Execute the conditional `PAID→SHIPPED` update twice in clearly ordered transactions:
 
 ```text
-Lần 1: affected = 1
-Lần 2: affected = 0 (trạng thái không còn PAID)
+Attempt 1: affected = 1
+Attempt 2: affected = 0 (status is no longer PAID)
 ```
 
-Đây là kỳ vọng với dữ liệu chỉ có một target và không có transaction khác xen vào, không phải quy tắc cho mọi native UPDATE no-op.
+This is expected when there is a single target and no interfering transactions, not a universal rule for every native no-op UPDATE.
 
-### 27.6. Test version mismatch
+### 27.6. Testing Version Mismatch
 
-Tạo order version 3, gọi query `where version=:expected` với expected=2: affected=0. Gọi lại với expected=3 khi order vẫn hợp lệ: affected=1 và version được tăng theo câu bulk update manual.
+Create an order with version 3, invoke the query `where version=:expected` with `expected=2`: `affected=0`. Invoke again with `expected=3` while the order is still valid: `affected=1` and the version is incremented per the manual bulk update.
 
-Kiểm tra state bằng **EntityManager/context mới hoặc refresh thích hợp** để tránh kết quả stale do first-level cache.
+Verify state using a **new EntityManager/context or appropriate refresh** to avoid stale results from the first-level cache.
 
-### 27.7. Test rollback
+### 27.7. Testing Rollback
 
-Trong một transaction:
+Inside a transaction:
 
-1. Execute UPDATE, nhận affected=1.
-2. Cố ý gây một exception khiến rollback.
-3. Mở transaction/EntityManager mới và kiểm tra database giữ state cũ.
+1. Execute UPDATE, receive `affected=1`.
+2. Intentionally trigger an exception causing rollback.
+3. Open a new transaction/`EntityManager` and verify the database retains the old state.
 
-Bài test nhấn mạnh rằng count != committed outcome.
+This test emphasizes that count != committed outcome.
 
-### 27.8. Test stale managed state
+### 27.8. Testing Stale Managed State
 
-1. Load SalesOrder#101 vào EntityManager.
-2. Chạy bulk update status thành SHIPPED.
-3. Quan sát state trên object đã load.
-4. Clear/refresh/context mới đúng cách.
-5. Đọc lại database và xác nhận state mới.
+1. Load `SalesOrder#101` into `EntityManager`.
+2. Run bulk update changing status to `SHIPPED`.
+3. Observe state on the loaded object.
+4. Clear/refresh/open a new context properly.
+5. Re-read the database and confirm the new state.
 
-Không viết test với giả định object Java nhất định được cập nhật tự động.
+Do not write tests assuming Java objects are guaranteed to update automatically.
 
-### 27.9. Test FK cascade và inheritance
+### 27.9. Testing FK Cascades and Inheritance
 
-Nếu schema có foreign keys/cascades hoặc entity inheritance, so sánh:
+If the schema has foreign keys/cascades or entity inheritance, compare:
 
-- JPQL executeUpdate count.
-- Số row thực tế ở bảng target.
-- Số row bị ảnh hưởng ở bảng con.
+- JPQL `executeUpdate` count.
+- Actual rows in the target table.
+- Affected rows in child tables.
 
-Những giá trị có thể khác do **đơn vị đếm và mapping**, chứ không nhất thiết là bug.
+Values may differ due to **counting units and mapping**, not necessarily a bug.
 
-### 27.10. Test trên DB phù hợp production
+### 27.10. Testing on a Production-Like DB
 
-H2 hoặc database in-memory có thể khác PostgreSQL/MySQL/Oracle về native affected-row count, trigger, FK cascade, JDBC driver và concurrency. Với nghiệp vụ dựa vào count=0/1, cần integration test trên database/dialect mục tiêu.
+H2 or in-memory databases can differ from PostgreSQL/MySQL/Oracle in native affected-row counts, triggers, FK cascades, JDBC drivers, and concurrency. For business logic relying on count `0/1`, write integration tests on the target database/dialect.
 
-Các ví dụ test trong bài là hướng dẫn cho người học; tác vụ soạn tài liệu này không thực thi test/Content QA.
+The test examples in this lesson are guidance for learners; authoring this document does not execute tests/Content QA.
 
-## 28. Các lỗi thường gặp khi đọc executeUpdate()
+## 28. Common Mistakes When Reading executeUpdate()
 
-### 28.1. Gọi getResultList trên UPDATE
+### 28.1. Calling `getResultList` on UPDATE
 
 ```java
 List<?> rows = em.createQuery(
@@ -1733,9 +1733,9 @@ List<?> rows = em.createQuery(
 ).getResultList();
 ```
 
-Sai API. UPDATE/DELETE dùng `executeUpdate()`.
+Wrong API. UPDATE/DELETE use `executeUpdate()`.
 
-### 28.2. Gọi executeUpdate trên SELECT
+### 28.2. Calling `executeUpdate` on SELECT
 
 ```java
 int count = em.createQuery(
@@ -1743,131 +1743,131 @@ int count = em.createQuery(
 ).executeUpdate();
 ```
 
-Không đúng; SELECT dùng `getSingleResult()`.
+Incorrect; SELECT uses `getSingleResult()`.
 
-### 28.3. Quên transaction
+### 28.3. Forgetting the Transaction
 
-Query có thể ném `TransactionRequiredException`. Đừng coi là count 0.
+The query may throw `TransactionRequiredException`. Do not treat that as count `0`.
 
-### 28.4. Gán kết quả vào Long
+### 28.4. Assigning the Result to `Long`
 
 ```java
 Long affected = query.executeUpdate();
 ```
 
-Không đúng kiểu; dùng `int` hoặc `Integer`.
+Wrong type; use `int` or `Integer`.
 
-### 28.5. Count = 0 nên kết luận “không tồn tại”
+### 28.5. Concluding "Does Not Exist" from Count = 0
 
-Thiếu các khả năng trạng thái/version/tenant/cutoff không khớp. Diễn giải theo toàn bộ WHERE.
+Overlooks cases where status/version/tenant/cutoff did not match. Interpret according to the full `WHERE` clause.
 
-### 28.6. Count > 0 nên coi transaction đã commit
+### 28.6. Treating Count > 0 as Transaction Committed
 
-Sai. Commit có thể thất bại hoặc transaction bị rollback.
+Incorrect. Commit can fail or the transaction may roll back.
 
-### 28.7. Count > 0 nên phát email ngay
+### 28.7. Sending Emails Immediately on Count > 0
 
-Sai nếu external side effect diễn ra trước commit hoặc không có idempotency. Dùng outbox/after-commit theo nhu cầu.
+Incorrect if external side effects happen before commit or lack idempotency. Use an outbox or after-commit handling as needed.
 
-### 28.8. Đếm field thay đổi thay vì entity
+### 28.8. Counting Modified Fields Instead of Entities
 
-Một UPDATE set 3 fields cho 2 entities không có nghĩa count = 6. Count không đo số property assignments.
+An UPDATE setting 3 fields on 2 entities does not yield `count = 6`. The count does not measure property assignments.
 
-### 28.9. Dùng count làm số SQL statements
+### 28.9. Treating Count as SQL Statement Count
 
-Entity inheritance/secondary tables và provider SQL generation có thể cần nhiều statements. Không suy ra trực tiếp từ count.
+Entity inheritance/secondary tables and provider SQL generation may require multiple statements. Do not infer SQL count directly from affected count.
 
-### 28.10. Cộng DB cascades vào count
+### 28.10. Adding DB Cascades into the Count
 
-Một DELETE parent có thể xóa hàng con qua FK cascade. Đừng suy ra count = parent + child rows.
+Deleting a parent may delete child rows via FK cascade. Do not assume count = parent + child rows.
 
-### 28.11. Native UPDATE no-op luôn trả 1
+### 28.11. Assuming Native No-Op UPDATE Always Returns 1
 
-Không portable giữa database/driver configurations. Phân biệt matched rows và changed rows.
+Not portable across database/driver configurations. Distinguish matched rows from changed rows.
 
-### 28.12. Không có WHERE trong bulk UPDATE
+### 28.12. Omitting WHERE in Bulk UPDATE
 
 ```jpql
 update SalesOrder o
 set o.status = :status
 ```
 
-Tác động **mọi SalesOrder** phù hợp phạm vi entity; có thể cực kỳ nguy hiểm trong hệ thống đa tenant. Đặt WHERE theo nghiệp vụ hoặc có quy trình bảo vệ riêng.
+Affects **every SalesOrder** in entity scope; extremely dangerous in multi-tenant systems. Add business-driven `WHERE` predicates or dedicated safeguards.
 
-### 28.13. Dùng parameter để thay tên field/table
+### 28.13. Using Parameters to Substitute Field/Table Names
 
-`:field` trong UPDATE không tự thay tên thuộc tính; parameters dành cho **giá trị**, không cho cấu trúc JPQL/SQL.
+`:field` in UPDATE does not substitute attribute names; parameters are for **values**, not JPQL/SQL structure.
 
-### 28.14. Bulk update tự tăng @Version
+### 28.14. Assuming Bulk Update Automatically Increments `@Version`
 
-Sai theo entity-level versioning semantics. Phải thiết kế manual version check/increment hoặc dùng entity-level update.
+False under entity-level versioning semantics. Design manual version checking/incrementing or use entity-level updates.
 
-### 28.15. Bulk update tự chạy @PreUpdate
+### 28.15. Assuming Bulk Update Runs `@PreUpdate`
 
-Không phải như thao tác thay đổi managed entity từng record. Nếu cần callback/domain logic per entity, chọn chiến lược thích hợp.
+Not like per-record managed entity updates. If per-entity callbacks/domain logic are needed, choose an appropriate strategy.
 
-### 28.16. Native DELETE tự gọi @PreRemove/cascade JPA
+### 28.16. Assuming Native DELETE Triggers JPA `@PreRemove`/Cascade
 
-Sai. DB FK cascade có thể có, nhưng không đồng nghĩa entity lifecycle callbacks.
+False. DB FK cascades may exist, but they do not equate to entity lifecycle callbacks.
 
-### 28.17. Sau bulk DML, managed entity tự đổi state
+### 28.17. Assuming Managed Entities Update State Automatically After Bulk DML
 
-Không được bảo đảm. Persistence context có thể stale.
+Not guaranteed. The persistence context may be stale.
 
-### 28.18. Gọi clear mà không flush
+### 28.18. Calling `clear` Without Flushing
 
-`clear()` có thể detach và làm mất pending changes chưa flush. Phải xác định thứ tự và transaction.
+`clear()` can detach and discard unflushed pending changes. Determine ordering and transaction boundaries first.
 
-### 28.19. Retry UPDATE mà không kiểm tra state
+### 28.19. Retrying UPDATE Without Checking State
 
-Count 0 của retry có thể mang nhiều ý nghĩa; cần idempotency contract và state verification.
+A retry returning count `0` can mean several things; require an idempotency contract and state verification.
 
-### 28.20. Chỉ assert count, không assert dữ liệu
+### 28.20. Asserting Only Count Without Asserting Data
 
-Query có thể trả đúng số lượng nhưng sửa sai entity/tenant/field. Test cả dữ liệu và invariant.
+A query can return the expected count while modifying the wrong entity, tenant, or field. Test both data and invariants.
 
-### 28.21. Catch exception rồi trả 0
+### 28.21. Catching Exceptions and Returning 0
 
-Che giấu lỗi SQL/DB/constraint/connection; làm service xử lý sai business outcome.
+Masks SQL/DB/constraint/connection errors; causes the service to misinterpret business outcomes.
 
-### 28.22. Dùng COUNT trước UPDATE làm “bằng chứng” số rows sẽ thay
+### 28.22. Using COUNT Before UPDATE as "Proof" of Rows That Will Change
 
-Concurrent transactions có thể thay tập dữ liệu giữa hai câu lệnh.
+Concurrent transactions can alter the dataset between the two queries.
 
-### 28.23. Dùng COUNT để bảo đảm quota
+### 28.23. Using COUNT to Enforce Quotas
 
-`COUNT` chỉ là quan sát dữ liệu theo isolation tại thời điểm đọc, không tự khóa/đảm bảo invariant khi có concurrent inserts.
+`COUNT` is only an observation under read-time isolation; it does not lock or guarantee invariants against concurrent inserts.
 
-### 28.24. Xem count như danh sách IDs
+### 28.24. Treating Count as a List of IDs
 
-`executeUpdate` không trả identities. Muốn biết targets phải thiết kế thêm.
+`executeUpdate` does not return identities. If targets are needed, design for it explicitly.
 
-### 28.25. Giả định provider nào cũng trả native count y hệt
+### 28.25. Assuming Every Provider Returns Identical Native Counts
 
-Native DML có thể bị ảnh hưởng bởi DB/driver/provider, đặc biệt no-op UPDATE, triggers, RETURNING và multi-table statements.
+Native DML can be influenced by DB/driver/provider, especially for no-op UPDATEs, triggers, `RETURNING`, and multi-table statements.
 
-## 29. Bảng quyết định nhanh theo yêu cầu nghiệp vụ
+## 29. Quick Decision Table by Business Requirement
 
-| Yêu cầu | Mẫu truy vấn | Diễn giải count |
+| Requirement | Query Pattern | Count Interpretation |
 |---|---|---|
-| Đánh dấu đúng một đơn đã thanh toán thành đã giao | UPDATE theo ID + tenant + status kỳ vọng | 1 thành công ở cấp DML; 0 không match; >1 lỗi invariant |
-| Hủy các đơn NEW quá hạn | UPDATE theo status + cutoff + tenant | 0 trở lên đều có thể hợp lệ |
-| Xóa tất cả record cũ | DELETE theo cutoff | Count là số target entity bị bulk delete, không gồm mọi DB cascade |
-| Đổi giá theo ID + version | UPDATE theo ID + version; tăng version thủ công nếu bulk | 0 có thể là stale version hoặc không tồn tại |
-| Xóa hàng có khóa chính | DELETE theo ID + tenant | 0 có thể không tìm thấy trong phạm vi, 1 thường hợp lệ |
-| Cập nhật hàng loạt theo JPQL entity inheritance | UPDATE/DELETE entity | Count theo entity, có thể khác physical rows |
-| Native UPDATE với cùng giá trị cũ | SQL DML trực tiếp | Xác minh matched/changed row-count semantics |
-| API cần biết IDs đã thay đổi | Query/RETURNING/outbox/claim table tùy DB | Count riêng không đủ |
-| Muốn đảm bảo kết quả đã commit | Transaction manager và commit handling | Count trước commit không đủ |
-| Muốn callback hoặc JPA cascade cho từng entity | Managed entity operation | Không thay bằng bulk DML chỉ vì muốn count |
+| Mark exactly one paid order as shipped | UPDATE by ID + tenant + expected status | `1` succeeds at DML level; `0` no match; `>1` invariant error |
+| Cancel overdue NEW orders | UPDATE by status + cutoff + tenant | `0` or more can all be valid |
+| Delete all old records | DELETE by cutoff | Count is bulk-deleted target entities, excluding all DB cascades |
+| Change price by ID + version | UPDATE by ID + version; manually increment version if bulk | `0` may be stale version or not found |
+| Delete row with primary key | DELETE by ID + tenant | `0` may be not found in scope; `1` usually valid |
+| Bulk update with JPQL entity inheritance | UPDATE/DELETE entity | Entity-level count, may differ from physical rows |
+| Native UPDATE with identical existing value | Direct SQL DML | Verify matched/changed row-count semantics |
+| API needs changed IDs | Query/`RETURNING`/outbox/claim table per DB | Count alone is insufficient |
+| Need guarantee that result committed | Transaction manager and commit handling | Pre-commit count is insufficient |
+| Need callbacks or JPA cascades per entity | Managed entity operation | Do not replace with bulk DML just to get a count |
 
-## 30. Bài tập thực hành và đáp án gợi ý
+## 30. Practice Exercises and Suggested Answers
 
-### Bài 1: Đọc count của JPQL UPDATE
+### Exercise 1: Reading JPQL UPDATE Count
 
-**Yêu cầu:** Chuyển mọi SalesOrder của shop-a từ `PAID` sang `SHIPPED` và ghi nhận số entity được cập nhật.
+**Requirement:** Transition all `shop-a` `SalesOrder`s from `PAID` to `SHIPPED` and record the number of updated entities.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 int affected = em.createQuery(
@@ -1884,19 +1884,19 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Với fixture ban đầu, expected affected=2.
+With the initial fixture, expected `affected=2`.
 
-### Bài 2: Count 0 có nghĩa gì?
+### Exercise 2: What Does Count 0 Mean?
 
-Một query UPDATE theo ID+status trả 0.
+An UPDATE query by ID+status returns `0`.
 
-**Đáp án gợi ý:** Không có entity thỏa toàn bộ WHERE tại thời điểm DML. Chưa thể kết luận ID không tồn tại; status hoặc tenant có thể khác.
+**Suggested Answer:** No entity satisfied the entire `WHERE` clause at DML time. Cannot yet conclude the ID does not exist; status or tenant may differ.
 
-### Bài 3: executeUpdate trả kiểu nào?
+### Exercise 3: What Type Does `executeUpdate` Return?
 
-**Đáp án:** `int`, không phải `Long`.
+**Answer:** `int`, not `Long`.
 
-### Bài 4: Dùng SELECT COUNT với executeUpdate?
+### Exercise 4: Using `SELECT COUNT` with `executeUpdate`?
 
 ```java
 em.createQuery(
@@ -1904,57 +1904,57 @@ em.createQuery(
 ).executeUpdate();
 ```
 
-**Đáp án:** Sai API; dùng `getSingleResult()` với kiểu `Long`.
+**Answer:** Wrong API; use `getSingleResult()` with type `Long`.
 
-### Bài 5: Bulk DELETE không có row
+### Exercise 5: Bulk DELETE with No Rows
 
-`DELETE` những đơn CANCELLED trước năm 2020, nhưng dữ liệu không có order nào thỏa.
+`DELETE` `CANCELLED` orders before 2020, when no order matches.
 
-**Đáp án:** `executeUpdate()` trả 0 nếu lệnh chạy thành công; không phải mặc định ném `NoResultException`.
+**Answer:** `executeUpdate()` returns `0` if the statement executes cleanly; it does not throw `NoResultException` by default.
 
-### Bài 6: Lệnh theo ID trả 2
+### Exercise 6: Statement by ID Returns 2
 
-Query dự kiến chỉ update một đơn nhưng `affected = 2`.
+A query expected to update one order returns `affected = 2`.
 
-**Đáp án:** Coi đây là vi phạm invariant/query scope. Cần rollback transaction và kiểm tra WHERE, unique constraint, tenant, dữ liệu; không chỉ log rồi commit.
+**Answer:** Treat this as an invariant/query-scope violation. Roll back the transaction and inspect `WHERE`, unique constraints, tenant, and data; never just log and commit.
 
-### Bài 7: Câu UPDATE set ba thuộc tính trên năm đơn
+### Exercise 7: UPDATE Setting Three Attributes on Five Orders
 
-**Câu hỏi:** Count trả 15 hay 5?
+**Question:** Does the count return 15 or 5?
 
-**Gợi ý:** Thông thường `5` entity instances bị bulk update báo tác động, không đếm số field assignments.
+**Hint:** Typically `5` entity instances are reported affected by the bulk update, not the number of field assignments.
 
-### Bài 8: FK ON DELETE CASCADE
+### Exercise 8: FK `ON DELETE CASCADE`
 
-Xóa một SalesOrder có bốn OrderLine bị database cascade.
+Deleting one `SalesOrder` causes four `OrderLine` rows to be database-cascaded.
 
-**Câu hỏi:** JPQL DELETE count có phải 5 không?
+**Question:** Is the JPQL DELETE count guaranteed to be 5?
 
-**Gợi ý:** Không tự động. Count của bulk JPQL phản ánh entity target; physical child deletes do DB cascade không được cộng theo một quy tắc portable.
+**Hint:** Not automatically. The bulk JPQL count reflects target entities; physical child deletes from DB cascades are not added by a portable rule.
 
-### Bài 9: Không có transaction
+### Exercise 9: No Transaction
 
-**Câu hỏi:** Điều gì có thể xảy ra khi gọi bulk JPQL `executeUpdate()` ngoài transaction?
+**Question:** What can happen when calling bulk JPQL `executeUpdate()` outside a transaction?
 
-**Gợi ý:** `TransactionRequiredException`. Đây không phải outcome 0.
+**Hint:** `TransactionRequiredException`. This is not a `0` outcome.
 
-### Bài 10: Rollback sau count 1
+### Exercise 10: Rollback After Count 1
 
-UPDATE trả 1 nhưng bước SQL sau đó vi phạm FK, transaction rollback.
+UPDATE returns `1` but a subsequent SQL step violates an FK and the transaction rolls back.
 
-**Câu hỏi:** Order đã được cập nhật vĩnh viễn chưa?
+**Question:** Was the Order permanently updated?
 
-**Gợi ý:** Chưa. Count xảy ra trước commit và không bảo đảm commit thành công.
+**Hint:** No. The count occurred before commit and does not guarantee commit success.
 
-### Bài 11: Entity managed stale
+### Exercise 11: Stale Managed Entity
 
-Load Order#101 status PAID, bulk update sang SHIPPED.
+Load `Order#101` with status `PAID`, bulk update to `SHIPPED`.
 
-**Câu hỏi:** Getter trên object cũ chắc chắn trả SHIPPED không?
+**Question:** Are getters on the old object guaranteed to return `SHIPPED`?
 
-**Gợi ý:** Không. Cần refresh/clear/context mới thích hợp.
+**Hint:** No. Refresh/clear/use a new context appropriately.
 
-### Bài 12: @Version tự cập nhật?
+### Exercise 12: Automatic `@Version` Update?
 
 Bulk JPQL:
 
@@ -1964,15 +1964,15 @@ set o.status = :next
 where o.id = :id
 ```
 
-**Câu hỏi:** Có tự kiểm tra version cũ và tăng `@Version` không?
+**Question:** Does it automatically check the old version and increment `@Version`?
 
-**Gợi ý:** Không theo cơ chế entity-level mặc định; cần thiết kế manual version logic hoặc dùng managed entity update.
+**Hint:** Not under the default entity-level mechanism; manual version logic or managed entity updates are required.
 
-### Bài 13: Conditional version update
+### Exercise 13: Conditional Version Update
 
-**Yêu cầu:** Viết query update status với ID, tenant, version kỳ vọng.
+**Requirement:** Write a query updating status by ID, tenant, and expected version.
 
-**Gợi ý:**
+**Hint:**
 
 ```jpql
 update SalesOrder o
@@ -1983,136 +1983,136 @@ where o.id = :id
   and o.version = :expectedVersion
 ```
 
-Chỉ áp dụng cho version numeric phù hợp, cần transaction và test.
+Applies only to compatible numeric versions; requires transactions and testing.
 
-### Bài 14: Version mismatch count 0
+### Exercise 14: Version Mismatch Count 0
 
-**Câu hỏi:** Query ở bài 13 trả 0 có tự ném `OptimisticLockException` không?
+**Question:** Does the query in Exercise 13 returning `0` automatically throw `OptimisticLockException`?
 
-**Đáp án:** Không nhất thiết. Đó là DML không match; service tự diễn giải và ném domain conflict nếu contract yêu cầu.
+**Answer:** Not necessarily. It is an unmatched DML statement; the service interprets it and throws a domain conflict if the contract requires it.
 
-### Bài 15: Native no-op UPDATE
+### Exercise 15: Native No-Op UPDATE
 
-SQL cập nhật `status='PAID'` khi row đã PAID.
+SQL updates `status='PAID'` when the row is already `PAID`.
 
-**Câu hỏi:** Mọi database/driver chắc chắn trả count=1?
+**Question:** Do all databases/drivers guarantee returning `count=1`?
 
-**Gợi ý:** Không. Native count có thể phản ánh matched hoặc changed rows theo DB/driver configuration.
+**Hint:** No. Native counts can reflect matched or changed rows depending on DB/driver configuration.
 
-### Bài 16: CriteriaUpdate
+### Exercise 16: CriteriaUpdate
 
-**Yêu cầu:** Dùng Criteria API cập nhật status và đọc count.
+**Requirement:** Use the Criteria API to update status and read the count.
 
-**Gợi ý:** `cb.createCriteriaUpdate(SalesOrder.class)`, `update.set(...)`, `update.where(...)` và `em.createQuery(update).executeUpdate()`.
+**Hint:** `cb.createCriteriaUpdate(SalesOrder.class)`, `update.set(...)`, `update.where(...)`, and `em.createQuery(update).executeUpdate()`.
 
-### Bài 17: CriteriaDelete
+### Exercise 17: CriteriaDelete
 
-**Yêu cầu:** Xóa đơn CANCELLED theo tenant bằng CriteriaDelete.
+**Requirement:** Delete `CANCELLED` orders by tenant using `CriteriaDelete`.
 
-**Gợi ý:** `cb.createCriteriaDelete(SalesOrder.class)` rồi `em.createQuery(delete).executeUpdate()`.
+**Hint:** `cb.createCriteriaDelete(SalesOrder.class)` then `em.createQuery(delete).executeUpdate()`.
 
-### Bài 18: Spring Data JPA
+### Exercise 18: Spring Data JPA
 
-Một repository method có `@Query("update ...")`.
+A repository method has `@Query("update ...")`.
 
-**Câu hỏi:** Cần annotation nào để Spring Data hiểu đây là modifying query?
+**Question:** Which annotation tells Spring Data this is a modifying query?
 
-**Đáp án gợi ý:** `@Modifying`, cùng transaction phù hợp; method có thể trả `int` count.
+**Suggested Answer:** `@Modifying`, along with an appropriate transaction; the method can return an `int` count.
 
-### Bài 19: @Modifying(clearAutomatically=true)
+### Exercise 19: `@Modifying(clearAutomatically=true)`
 
-**Câu hỏi:** Tại sao có thể gây rủi ro?
+**Question:** Why can this pose a risk?
 
-**Gợi ý:** Nó clear persistence context; nếu còn pending changes chưa flush, chúng có thể bị mất. Đồng thời entity references bị detach.
+**Hint:** It clears the persistence context; any unflushed pending changes can be lost. Also, entity references become detached.
 
-### Bài 20: Idempotent retry
+### Exercise 20: Idempotent Retry
 
-Lần đầu conditional PAID→SHIPPED affected=1, lần sau affected=0.
+First conditional `PAID→SHIPPED` gives `affected=1`; next call gives `affected=0`.
 
-**Câu hỏi:** Lần sau nên HTTP 500 không?
+**Question:** Should the next call return HTTP 500?
 
-**Gợi ý:** Không mặc định. Kiểm tra trạng thái hiện tại và idempotency policy. Count 0 có thể do đã SHIPPED hoặc điều kiện không hợp lệ khác.
+**Hint:** Not by default. Inspect current state and idempotency policy. Count `0` may be because it is already `SHIPPED` or another condition failed.
 
-### Bài 21: Không lộ tenant
+### Exercise 21: Not Leaking Tenants
 
-Một update theo ID+authorized tenant trả 0.
+An update by ID + authorized tenant returns `0`.
 
-**Câu hỏi:** Có nên query toàn bộ database để nói “ID này thuộc tenant khác” không?
+**Question:** Should we query the entire database to say "this ID belongs to another tenant"?
 
-**Gợi ý:** Không nếu authorization policy cấm tiết lộ sự tồn tại. Dùng response trong phạm vi được phép.
+**Hint:** No, if authorization policy forbids disclosing existence. Respond within authorized scope.
 
-### Bài 22: Count không có identity
+### Exercise 22: Count Has No Identity
 
-Bulk update 100 SalesOrder, affected=100.
+Bulk update 100 `SalesOrder`s, `affected=100`.
 
-**Câu hỏi:** Có thể biết 100 order IDs chỉ từ count không?
+**Question:** Can you know the 100 order IDs solely from the count?
 
-**Đáp án:** Không. Cần query/RETURNING/outbox/claim table phù hợp.
+**Answer:** No. You need an appropriate query/`RETURNING`/outbox/claim table.
 
-### Bài 23: Tính đúng dưới concurrency
+### Exercise 23: Correctness Under Concurrency
 
-SELECT COUNT(PAID)=10, sau đó UPDATE status PAID nhận affected=11.
+`SELECT COUNT(PAID)=10`, then `UPDATE status PAID` yields `affected=11`.
 
-**Câu hỏi:** Có nhất thiết provider đếm sai không?
+**Question:** Does this necessarily mean the provider miscounted?
 
-**Gợi ý:** Không. Transaction khác có thể thay dữ liệu giữa hai câu query; isolation/snapshot khác nhau.
+**Hint:** No. Another transaction may have altered data between the two queries; isolation/snapshots differ.
 
-### Bài 24: Inheritance
+### Exercise 24: Inheritance
 
-Một Payment entity được lưu trên hai bảng do JOINED inheritance, DELETE một Payment.
+A `Payment` entity is stored across two tables via `JOINED` inheritance; `DELETE` one `Payment`.
 
-**Câu hỏi:** Có thể có nhiều physical SQL rows bị xóa nhưng JPQL count=1 không?
+**Question:** Can multiple physical SQL rows be deleted while JPQL count is `1`?
 
-**Đáp án:** Có. Count theo target entity không nhất thiết trùng tổng physical rows.
+**Answer:** Yes. Target-entity count does not necessarily equal total physical rows.
 
-### Bài 25: Test kết quả
+### Exercise 25: Testing Results
 
-**Yêu cầu:** Thiết kế test cho `UPDATE SalesOrder WHERE tenant='shop-a' AND status='PAID'`.
+**Requirement:** Design a test for `UPDATE SalesOrder WHERE tenant='shop-a' AND status='PAID'`.
 
-**Gợi ý:** Fixture hai đơn PAID shop-a, một NEW shop-a và một PAID shop-b; assert count=2, chỉ đúng hai rows đổi status, transaction commit rồi đọc lại bằng context mới.
+**Hint:** Fixture with two `PAID` orders for `shop-a`, one `NEW` for `shop-a`, and one `PAID` for `shop-b`; assert `count=2`, only the exact two rows changed status, commit the transaction, and re-read in a fresh context.
 
-### Bài 26: Query ném exception
+### Exercise 26: Query Throws Exception
 
-Một native UPDATE vi phạm FK, không trả count.
+A native UPDATE violates an FK and returns no count.
 
-**Câu hỏi:** Có nên catch và trả affected=0?
+**Question:** Should it be caught and `affected=0` returned?
 
-**Đáp án:** Không. Đó là technical failure, cần rollback/handling thích hợp.
+**Answer:** No. That is a technical failure requiring proper rollback/handling.
 
-### Bài 27: Metric
+### Exercise 27: Metrics
 
-Một batch UPDATE affected=400 sau đó rollback.
+A batch UPDATE has `affected=400` and then rolls back.
 
-**Câu hỏi:** Metric “400 committed updates” có chính xác không?
+**Question:** Is a metric saying "400 committed updates" accurate?
 
-**Gợi ý:** Không. Phân biệt attempted count với committed outcome hoặc ghi metric sau commit.
+**Hint:** No. Distinguish attempted counts from committed outcomes, or record metrics after commit.
 
-### Bài 28: External notification
+### Exercise 28: External Notifications
 
-Sau bulk UPDATE affected=20, service gửi 20 email ngay trong transaction.
+After bulk UPDATE `affected=20`, the service sends 20 emails immediately inside the transaction.
 
-**Câu hỏi:** Những rủi ro nào?
+**Question:** What are the risks?
 
-**Gợi ý:** Không biết identity/recipient chỉ từ count; transaction có thể rollback; email không rollback; cần outbox/after-commit/idempotency.
+**Hint:** Identities/recipients are unknown from the count alone; the transaction may roll back; emails do not roll back; outbox/after-commit/idempotency is needed.
 
-## 31. Quy trình thực tế khi dùng executeUpdate
+## 31. Practical Workflow When Using executeUpdate
 
-Một quy trình ngắn cho team phát triển:
+A concise workflow for development teams:
 
 ```text
-           Xác định nghiệp vụ cần đổi dữ liệu
+           Identify business data change needed
                           |
                           v
-          Chọn entity-level hay bulk DML?
+          Choose entity-level or bulk DML?
                   /               \
           Entity-level            Bulk DML
               |                       |
               v                       v
-       Load managed entity      Viết WHERE chính xác
+       Load managed entity      Write precise WHERE
        + domain validation      ID/tenant/status/version
               |                       |
               |                       v
-              |                 Có transaction ghi?
+              |                 Write transaction active?
               |                       |
               |                       v
               |                 executeUpdate()
@@ -2122,7 +2122,7 @@ Một quy trình ngắn cho team phát triển:
               |                v      v      v
               |               0      1      >1
               |                |      |      |
-              |            No match  OK    Kiểm tra
+              |            No match  OK    Check
               |            /conflict       invariant
               |                |      |      |
               |                +------+------+
@@ -2134,66 +2134,66 @@ Một quy trình ngắn cho team phát triển:
               +-----------------------+
                           |
                           v
-             Commit / rollback theo outcome
+             Commit / rollback per outcome
                           |
                           v
-               Sau commit: events/metrics
+               Post-commit: events/metrics
                           |
                           v
-              Test state và concurrency
+              Test state and concurrency
 ```
 
-Trước khi sử dụng return count để ra quyết định, hãy tự hỏi:
+Before using a returned count to make decisions, ask yourself:
 
-1. **Lệnh đang đếm entity hay SQL rows?** Có inheritance, trigger hoặc cascade không?
-2. **WHERE đủ chặt chưa?** Có ID, tenant, trạng thái cũ và version khi cần không?
-3. **Khi count 0, những nguyên nhân nào có thể xảy ra?**
-4. **Khi count >1, có phải lỗi invariant không?**
-5. **Có transaction ghi và rollback rules rõ ràng không?**
-6. **Có entity đang managed có thể bị stale không?**
-7. **Có yêu cầu @Version, callbacks hoặc JPA cascade không?**
-8. **Có side effects cần chỉ xảy ra sau commit không?**
-9. **Test có kiểm tra state DB, không chỉ count không?**
-10. **Native SQL có semantics row count riêng theo driver/database không?**
+1. **Is the statement counting entities or SQL rows?** Are inheritance, triggers, or cascades involved?
+2. **Is the WHERE clause tight enough?** Does it include ID, tenant, old status, and version when needed?
+3. **When count is 0, what possible causes exist?**
+4. **When count is >1, is it an invariant violation?**
+5. **Are write transaction and rollback rules clearly defined?**
+6. **Could any managed entities become stale?**
+7. **Are `@Version`, callbacks, or JPA cascades required?**
+8. **Are there side effects that must only occur after commit?**
+9. **Do tests assert DB state rather than just the count?**
+10. **Does native SQL have driver/database-specific row-count semantics?**
 
-## 32. Tóm tắt nhanh
+## 32. Quick Summary
 
-| Tình huống | Giá trị/cách xử lý |
+| Scenario | Value / Handling |
 |---|---|
-| `Query.executeUpdate()` với JPQL UPDATE/DELETE hợp lệ | Trả `int` update/delete count |
-| Bulk SELECT `COUNT` | Dùng `getSingleResult()`, kết quả JPQL COUNT thường là `Long` |
-| UPDATE match 0 entity | `affected == 0`, không tự nghĩa “ID không tồn tại” |
-| UPDATE match 1 entity | `affected == 1`, chưa chắc transaction đã commit |
-| UPDATE match nhiều entity | `affected > 1`, bình thường với bulk job; lỗi nếu dự kiến đúng một |
-| DELETE parent có FK cascade | Count không mặc định cộng mọi child row |
-| Entity inheritance JOINED | Entity count có thể khác số physical SQL rows |
-| Native UPDATE no-op | Matched/changed rows semantics phụ thuộc DB/driver |
-| Không có transaction cho bulk DML | Có thể `TransactionRequiredException` |
-| Query SELECT gọi `executeUpdate()` | Sai mục đích, có thể `IllegalStateException` |
-| Bulk update entity có `@Version` | Không tự entity-level optimistic version handling |
-| Count 0 với `where version=:expected` | Có thể conflict/stale/not found; phải tự diễn giải |
-| Entity đã managed trước bulk DML | Có thể stale, cần refresh/clear/context boundary |
-| Dùng `em.clear()` | Detach tất cả managed entities, cẩn thận pending changes |
-| JPQL vs CriteriaUpdate/Delete | Cùng ý nghĩa count của bulk DML |
-| Spring Data JPA `@Modifying` | Có thể trả `int`, cần transaction |
-| Count 1 rồi external call | Không có bảo đảm commit; dùng outbox/after-commit khi cần |
-| Cần biết affected IDs | Count không đủ; cần thiết kế bổ sung |
-| Test | Assert count **và** state DB, rollback, concurrency |
+| `Query.executeUpdate()` with valid JPQL UPDATE/DELETE | Returns `int` update/delete count |
+| Bulk SELECT `COUNT` | Use `getSingleResult()`; JPQL COUNT result is typically `Long` |
+| UPDATE matches 0 entities | `affected == 0`; does not automatically mean "ID does not exist" |
+| UPDATE matches 1 entity | `affected == 1`; does not prove transaction committed |
+| UPDATE matches multiple entities | `affected > 1`; normal for bulk jobs, error if expecting exactly one |
+| DELETE parent with FK cascade | Count does not automatically include all child rows |
+| `JOINED` entity inheritance | Entity count may differ from physical SQL row count |
+| Native no-op UPDATE | Matched/changed rows semantics depend on DB/driver |
+| No transaction for bulk DML | May throw `TransactionRequiredException` |
+| Calling `executeUpdate()` on SELECT | Misuse; may throw `IllegalStateException` |
+| Bulk update on entity with `@Version` | No automatic entity-level optimistic version handling |
+| Count 0 with `where version=:expected` | May be conflict/stale/not found; must interpret explicitly |
+| Entity already managed before bulk DML | May be stale; requires refresh/clear/context boundary |
+| Calling `em.clear()` | Detaches all managed entities; watch for pending changes |
+| JPQL vs. CriteriaUpdate/Delete | Same bulk DML count semantics |
+| Spring Data JPA `@Modifying` | Can return `int`; requires transaction |
+| Count 1 followed by external call | No commit guarantee; use outbox/after-commit when needed |
+| Need affected IDs | Count is insufficient; needs dedicated design |
+| Testing | Assert count **and** DB state, rollback, concurrency |
 
-## 33. Ghi nhớ cốt lõi
+## 33. Core Takeaways
 
-1. **`executeUpdate()` trả một số `int`**, là update/delete count của thao tác DML; không trả danh sách entity.
-2. **JPQL bulk UPDATE/DELETE tác động theo entity mapping**, do đó count không nhất thiết là tổng số rows vật lý bị ghi ở mọi bảng.
-3. **Native SQL affected count phải được hiểu theo database/driver/provider**, nhất là no-op UPDATE, multi-table DML và triggers.
-4. **`0` nghĩa lệnh không báo đối tượng nào được tác động**, không đủ để phân biệt không tồn tại, không có quyền, trạng thái khác hoặc version mismatch.
-5. **`1` là một kết quả DML, không phải bằng chứng commit thành công**; transaction còn có thể rollback.
-6. **`>1` cần diễn giải theo contract**: hợp lệ với bulk job, nhưng là lỗi nếu thao tác chỉ được thay một entity.
-7. **Điều kiện `WHERE` là phần quan trọng nhất để hiểu count.** Cân nhắc ID, authorized tenant, expected status, cutoff và expected version.
-8. **Bulk JPQL không tự đồng bộ @Version, entity callbacks và managed instances** theo cách entity-level updates.
-9. **Persistence context có thể stale sau bulk DML.** Dùng flush/clear/refresh đúng nơi và hiểu tác dụng phụ của chúng.
-10. **Không lấy count làm số emails, số outbox events, số SQL statements hoặc số affected IDs**.
-11. **Không biến lỗi DB thành count 0**; exception phải được xử lý như technical failure.
-12. **Dùng count để xây logic idempotency và conflict handling một cách có điều kiện**, không suy luận quá mức từ một số nguyên.
-13. **Đo kết quả sau commit và kiểm thử trạng thái dữ liệu** nếu số affected count được dùng cho audit/metrics nghiệp vụ quan trọng.
+1. **`executeUpdate()` returns an `int`**, the update/delete count of the DML operation; it does not return a list of entities.
+2. **JPQL bulk UPDATE/DELETE operates on entity mappings**, so the count is not necessarily the total number of physical rows written across all tables.
+3. **Native SQL affected counts must be understood per database/driver/provider**, especially for no-op UPDATEs, multi-table DML, and triggers.
+4. **`0` means the statement reported no targets affected**, which is insufficient to distinguish nonexistent, unauthorized, different status, or version mismatch.
+5. **`1` is a DML result, not proof of successful commit**; the transaction can still roll back.
+6. **`>1` must be interpreted per contract**: valid for bulk jobs, but an error if the operation was meant to alter only one entity.
+7. **The `WHERE` clause is the most critical part of interpreting the count.** Consider ID, authorized tenant, expected status, cutoff, and expected version.
+8. **Bulk JPQL does not automatically synchronize `@Version`, entity callbacks, and managed instances** the way entity-level updates do.
+9. **The persistence context can become stale after bulk DML.** Use flush/clear/refresh in the right places and understand their side effects.
+10. **Do not treat count as the number of emails, outbox events, SQL statements, or affected IDs**.
+11. **Do not convert DB errors into count 0**; exceptions must be handled as technical failures.
+12. **Use the count to build conditional idempotency and conflict-handling logic**, without over-inferring from a single integer.
+13. **Measure post-commit results and test data state** whenever the affected count feeds critical audits or business metrics.
 
-**Kết luận:** Đọc số bản ghi bị ảnh hưởng từ `executeUpdate()` là kỹ năng nền tảng khi sử dụng JPQL/Criteria bulk UPDATE/DELETE và native DML trong JPA. Một phép gán `int affected = query.executeUpdate()` rất ngắn, nhưng **ý nghĩa của số này phụ thuộc query, WHERE, transaction, mapping và database**. Sử dụng đúng count giúp ứng dụng phát hiện tình trạng không khớp điều kiện, triển khai state transition an toàn hơn và giám sát batch jobs; đồng thời tránh ba sai lầm lớn: **coi count là bằng chứng commit, coi count là số physical rows trên mọi bảng và coi bulk DML là thay đổi entity-level có đầy đủ callbacks/versioning**.
+**Conclusion:** Reading affected record counts from `executeUpdate()` is a foundational skill when using JPQL/Criteria bulk UPDATE/DELETE and native DML in JPA. An assignment `int affected = query.executeUpdate()` is very short, yet **its meaning depends on the query, `WHERE` clause, transaction, mapping, and database**. Using the count properly helps applications detect mismatched conditions, implement safer state transitions, and monitor batch jobs, while avoiding three major pitfalls: **treating count as commit proof, treating count as physical rows across all tables, and treating bulk DML as an entity-level change with full callbacks and versioning**.

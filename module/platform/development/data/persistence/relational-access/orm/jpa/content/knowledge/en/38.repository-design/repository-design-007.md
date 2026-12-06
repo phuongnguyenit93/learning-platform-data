@@ -1,66 +1,66 @@
-# Tách truy vấn phức tạp khỏi thao tác thay đổi miền khi thiết kế Repository với JPA
+# Separating Complex Queries from Domain Mutation Operations When Designing Repositories with JPA
 
-Trong ứng dụng dùng cơ sở dữ liệu quan hệ, một thực thể thường phục vụ hai nhu cầu rất khác nhau: **đọc dữ liệu để tìm kiếm, lọc, thống kê hoặc hiển thị** và **thay đổi trạng thái theo quy tắc nghiệp vụ**. Nếu dồn cả hai nhu cầu vào một Repository và cho mọi tầng tùy ý sửa Entity, hệ thống dễ gặp vấn đề về hiệu năng, giao dịch và tính nhất quán của miền.
+In applications using relational databases, a single entity often serves two very different needs: **reading data for searching, filtering, statistics, or display** and **mutating state according to business rules**. Cramming both needs into one Repository and letting every layer arbitrarily modify Entities easily leads to performance, transaction, and domain consistency issues.
 
-Bài này trình bày cách tách hai luồng trong Java, Spring Data JPA và một cơ sở dữ liệu quan hệ chung. Đây là một dạng **tách trách nhiệm đọc/ghi ở mức ứng dụng** (thường gọi là *CQRS nhẹ*); không bắt buộc dùng hai database, message broker hay kiến trúc phân tán.
+This lesson explains how to separate those two flows in Java, Spring Data JPA, and a shared relational database. This is a form of **application-level read/write separation** (commonly called *lightweight CQRS*); it does not require two databases, a message broker, or a distributed architecture.
 
-## 1. Nhận diện hai loại công việc
+## 1. Identifying the Two Types of Work
 
-Giả sử ứng dụng bán hàng cần thực hiện:
+Suppose an order management application needs to perform:
 
-- **Tác vụ đọc:** tìm đơn hàng theo khách hàng, trạng thái, khoảng thời gian và sản phẩm; phân trang danh sách; tổng hợp doanh thu theo khách hàng.
-- **Tác vụ ghi:** xác nhận đơn hàng, thêm dòng hàng, hủy đơn; kiểm tra điều kiện chuyển trạng thái và bảo đảm toàn bộ thay đổi được thực hiện trong một giao dịch.
+- **Read tasks:** search orders by customer, status, time range, and product; paginate lists; aggregate revenue by customer.
+- **Write tasks:** confirm an order, add an order line, cancel an order; verify state transition conditions and ensure all changes execute within one transaction.
 
-Hai loại tác vụ có yêu cầu khác nhau:
+The two types of tasks have different requirements:
 
-| Khía cạnh | Truy vấn đọc (query) | Thay đổi miền (command) |
+| Aspect | Read query (query) | Domain mutation (command) |
 | --- | --- | --- |
-| Mục đích | Trả dữ liệu đúng hình dạng màn hình/báo cáo | Duy trì bất biến và chuyển trạng thái hợp lệ |
-| Đầu ra thường gặp | DTO, projection, trang kết quả, thống kê | Kết quả lệnh hoặc mã định danh |
-| Dữ liệu nạp | Chỉ các cột và quan hệ cần hiển thị | Aggregate/Entity cần để kiểm tra quy tắc |
-| Giao dịch | Thường dùng giao dịch chỉ đọc | Giao dịch ghi, dirty checking hoặc lưu mới |
-| Kiểu truy vấn | Lọc động, join, EXISTS, GROUP BY, phân trang | Tìm aggregate theo định danh, khóa hoặc phiên bản |
-| Tiêu chí tối ưu | Tốc độ đọc, số dòng và dữ liệu truyền tải | Đúng nghiệp vụ, nhất quán, xử lý xung đột |
+| Purpose | Return data matching a screen or report shape | Preserve invariants and valid state transitions |
+| Typical output | DTO, projection, paginated result, statistics | Command outcome or identifier |
+| Loaded data | Only columns and associations needed for display | Aggregate/Entity needed to check rules |
+| Transaction | Usually a read-only transaction | Write transaction, dirty checking, or new persistence |
+| Query style | Dynamic filtering, joins, EXISTS, GROUP BY, pagination | Load aggregate by identifier, lock, or version |
+| Optimization criteria | Read speed, row count, and transferred data | Business correctness, consistency, conflict handling |
 
-Một truy vấn tìm kiếm có thể kết hợp nhiều bảng và trả về một hàng DTO; không vì vậy mà cần nạp toàn bộ đồ thị Entity. Ngược lại, thay đổi trạng thái cần chạy qua phương thức miền, kể cả khi có thể thực hiện nhanh bằng một câu UPDATE.
+A search query may join multiple tables and return a DTO row; that does not mean loading the entire Entity graph. Conversely, a status change must go through a domain method, even if it could be executed quickly with a raw UPDATE statement.
 
-## 2. Ranh giới trách nhiệm nên thiết kế
+## 2. Responsibility Boundaries to Design
 
-Một cách tổ chức thư mục:
+One way to organize packages:
 
 ~~~text
 com.example.orders
 ├── domain
-│   ├── Order.java                  # Aggregate và bất biến
+│   ├── Order.java                  # Aggregate and invariants
 │   ├── OrderLine.java
 │   └── OrderStatus.java
 ├── command
-│   ├── OrderRepository.java       # Nạp/lưu aggregate
-│   └── OrderCommandService.java   # Điều phối giao dịch ghi
+│   ├── OrderRepository.java       # Load/save aggregate
+│   └── OrderCommandService.java   # Coordinate write transactions
 └── query
-    ├── OrderSearchFilter.java     # Điều kiện tìm kiếm
-    ├── OrderSummary.java          # DTO trả cho màn hình
-    ├── OrderReadRepository.java   # JPQL/Criteria/SQL đọc
-    └── OrderQueryService.java     # Điều phối tác vụ đọc
+    ├── OrderSearchFilter.java     # Search criteria
+    ├── OrderSummary.java          # DTO returned for screen
+    ├── OrderReadRepository.java   # Read JPQL/Criteria/SQL
+    └── OrderQueryService.java     # Coordinate read tasks
 ~~~
 
-Luồng phụ thuộc chính:
+Main dependency flow:
 
 ~~~text
 HTTP/API
   ├── Command endpoint → OrderCommandService → OrderRepository → Order (aggregate)
   └── Query endpoint   → OrderQueryService   → OrderReadRepository → OrderSummary
                                                         │
-                                                  Cùng database
+                                                  Same database
 ~~~
 
-**OrderRepository** phục vụ vòng đời aggregate và các thao tác thật sự cần Entity quản lý bởi persistence context. **OrderReadRepository** chỉ truy xuất dữ liệu, trả một read model rõ ràng cho bên gọi. Cả hai có thể dùng cùng EntityManagerFactory và datasource, nhưng có giao diện và trách nhiệm khác nhau.
+**OrderRepository** serves the aggregate lifecycle and operations that genuinely require an Entity managed by the persistence context. **OrderReadRepository** only retrieves data, returning a clear read model to the caller. Both can share the same EntityManagerFactory and datasource, yet maintain distinct interfaces and responsibilities.
 
-Không nhất thiết mỗi lớp nghiệp vụ phải có cả hai loại Repository. Chỉ tách khi xuất hiện sự khác biệt rõ rệt giữa nhu cầu đọc và thay đổi miền.
+Not every business class needs both types of Repositories. Separate them only when a clear divergence emerges between read requirements and domain mutation requirements.
 
-## 3. Luồng ghi: bảo vệ quy tắc bằng aggregate
+## 3. Write Flow: Protecting Rules with the Aggregate
 
-Ví dụ miền có đơn hàng và các dòng hàng. Đơn chỉ được xác nhận khi còn ở trạng thái chờ, có ít nhất một dòng hàng và tổng tiền dương.
+Consider a domain with orders and order lines. An order can only be confirmed while still pending, with at least one line item and a positive total amount.
 
 **OrderStatus.java**
 
@@ -184,9 +184,9 @@ public class OrderLine {
 }
 ~~~
 
-Ở đây không có public setter cho trường **status**. Các thay đổi quan trọng đi qua phương thức **confirm()**, **addLine()** để quy tắc tập trung tại miền. Trong hệ thống thực tế, cần bổ sung quy tắc tiền tệ, làm tròn, tồn kho và quyền truy cập phù hợp với nghiệp vụ.
+Here there is no public setter for the **status** field. Important mutations go through **confirm()** and **addLine()** so rules stay centralized in the domain. In a real system, currency rules, rounding, inventory, and access control must also be added as required by the business.
 
-Repository phục vụ luồng ghi:
+Repository serving the write flow:
 
 **OrderRepository.java**
 
@@ -230,20 +230,20 @@ public class OrderCommandService {
         Order order = orders.findForConfirmation(orderId)
             .orElseThrow(() -> new EntityNotFoundException("Order not found"));
         order.confirm();
-        // order đang được quản lý: JPA dirty checking sẽ ghi trạng thái khi flush.
+        // order is managed: JPA dirty checking will persist the state on flush.
     }
 }
 ~~~
 
-**Tại sao không UPDATE trạng thái trực tiếp?** Một lệnh như UPDATE orders SET status = 'CONFIRMED' WHERE id = ? có thể bỏ qua việc kiểm tra dòng hàng, trạng thái trước đó, các domain event và logic quản lý phiên bản. Với thao tác chuyển trạng thái mang ý nghĩa nghiệp vụ, hãy nạp aggregate, gọi hành vi miền và commit giao dịch. Bulk update trực tiếp chỉ thích hợp khi đã chứng minh thao tác đó không cần các quy tắc tương ứng và đã kiểm soát sự đồng bộ của persistence context.
+**Why not UPDATE status directly?** A statement like UPDATE orders SET status = 'CONFIRMED' WHERE id = ? can bypass line-item checks, previous status validation, domain events, and version management logic. For state transitions with business meaning, load the aggregate, invoke domain behavior, and commit the transaction. Direct bulk updates are only appropriate when you have proven the operation does not need the corresponding rules and have accounted for persistence context synchronization.
 
-Annotation **@Version** giúp phát hiện cập nhật cạnh tranh theo cơ chế optimistic locking: hai giao dịch cùng đọc phiên bản cũ thì một giao dịch có thể thất bại khi flush/commit sau giao dịch còn lại. Ứng dụng phải xử lý xung đột theo nghiệp vụ; không tự động retry mọi lệnh vì có lệnh tạo ra tác động ngoài database.
+The **@Version** annotation helps detect concurrent updates via optimistic locking: when two transactions both read the old version, one transaction can fail on flush/commit after the other finishes. The application must handle conflicts according to business rules; do not automatically retry every command, as some commands produce side effects outside the database.
 
-Ví dụ dùng **@EntityGraph** để lấy các dòng hàng cần cho điều kiện xác nhận. Không áp dụng eager fetching cho mọi truy vấn chỉ vì một command cần dữ liệu đó.
+The example uses **@EntityGraph** to fetch the order lines required for confirmation checks. Do not apply eager fetching to every query just because one command needs that data.
 
-## 4. Luồng đọc: trả về DTO theo nhu cầu sử dụng
+## 4. Read Flow: Returning DTOs Tailored to Usage Needs
 
-Màn hình quản lý đơn hàng cần hiển thị năm trường: ID, khách hàng, trạng thái, tổng tiền và ngày tạo. Nó không cần một Entity **Order** với toàn bộ **OrderLine** trong persistence context.
+An order management screen needs to display five fields: ID, customer, status, total amount, and creation date. It does not need an **Order** Entity with all **OrderLine** items in the persistence context.
 
 **OrderSummary.java**
 
@@ -280,7 +280,7 @@ public record OrderSearchFilter(
 ) { }
 ~~~
 
-Truy vấn dưới đây xử lý bộ lọc tùy chọn; riêng điều kiện sản phẩm dùng **EXISTS** để tránh nhân bản đơn hàng khi một đơn có nhiều dòng hàng thỏa mãn. Hai query dùng cùng một mệnh đề WHERE: một query lấy trang DTO, một query đếm tổng số đơn.
+The query below handles optional filters; specifically, the product condition uses **EXISTS** to avoid duplicating orders when an order has multiple matching lines. Both queries share the same WHERE clause: one fetches a page of DTOs, and one counts the total number of orders.
 
 **OrderReadRepository.java**
 
@@ -398,19 +398,19 @@ public class OrderQueryService {
 }
 ~~~
 
-Các điểm đáng chú ý:
+Notable points:
 
-1. **DTO projection** chỉ lấy các cột đã khai báo; phía gọi không giữ Entity có thể bị thay đổi ngoài ý muốn hoặc kích hoạt lazy loading.
-2. **Tham số hóa** bằng setParameter() giúp dữ liệu đầu vào không trở thành đoạn JPQL. Phần WHERE được ghép từ các mảnh cố định do lập trình viên kiểm soát.
-3. **Phân trang ổn định** sắp xếp theo createdAt và thêm id để phá hòa. Ví dụ cố định thứ tự; nếu API nhận sort động, phải lập danh sách trường/hướng sắp xếp được phép thay vì nối thẳng chuỗi người dùng vào JPQL.
-4. **@Transactional(readOnly = true)** nêu rõ ý định của luồng đọc và có thể tạo tối ưu tùy Spring/JPA provider. Đây không phải cơ chế phân quyền cấm ghi của database.
-5. **Count query** cần phản ánh đúng điều kiện lọc và không bị ảnh hưởng bởi phép join làm nhân bản dữ liệu. Với API cuộn vô hạn, có thể dùng Slice hoặc cursor để tránh đếm tổng số hàng nếu giao diện không cần total count.
+1. **DTO projection** selects only the declared columns; the caller does not hold an Entity that can be unintentionally mutated or trigger lazy loading.
+2. **Parameterization** via setParameter() prevents input data from becoming JPQL fragments. The WHERE clause is assembled from fixed fragments controlled by the developer.
+3. **Stable pagination** orders by createdAt and adds id as a tie-breaker. The example uses a fixed order; if the API accepts dynamic sorting, it must use an allowlist of permitted fields and directions instead of concatenating user strings directly into JPQL.
+4. **@Transactional(readOnly = true)** states the read intent and may enable optimizations depending on Spring/JPA provider. It is not a database authorization mechanism that blocks writes.
+5. **The count query** must reflect the exact same filter conditions and remain unaffected by joins that multiply rows. For infinite-scroll APIs, Slice or a cursor can be used to avoid counting total rows if the UI does not need a total count.
 
-Truy vấn minh họa dùng JPQL động để dễ nhìn. Khi điều kiện phức tạp hơn, có thể chuyển phần dựng điều kiện sang **Criteria API**, **Specification**, **Querydsl** hoặc dùng **jOOQ/JdbcTemplate** cho truy vấn SQL đặc thù. Việc chọn công cụ đọc không buộc phải thay đổi miền ghi.
+The illustrative query uses dynamic JPQL for readability. When criteria become more complex, predicate construction can move to **Criteria API**, **Specification**, **Querydsl**, or **jOOQ/JdbcTemplate** for specialized SQL queries. The choice of read tooling does not force changes to the write domain.
 
-## 5. Khi nào truy vấn nên ở read repository chuyên dụng?
+## 5. When Should a Query Live in a Dedicated Read Repository?
 
-Một truy vấn báo cáo có thể tổng hợp doanh thu theo khách hàng:
+A reporting query might aggregate revenue by customer:
 
 ~~~jpql
 select o.customerId, count(o.id), sum(o.totalAmount)
@@ -422,63 +422,63 @@ group by o.customerId
 order by sum(o.totalAmount) desc
 ~~~
 
-Truy vấn này là đọc số liệu tổng hợp, không phải yêu cầu chỉnh sửa một **Order**. Nó nên được đóng gói trong read repository và ánh xạ sang DTO báo cáo có các trường customerId, orderCount, totalRevenue. Cần xác định rõ đơn vị tiền, thời điểm hạch toán và việc doanh thu có trừ hoàn tiền hay không theo chính sách nghiệp vụ, thay vì coi phép SUM là định nghĩa doanh thu mặc định.
+This query reads aggregated metrics, not a request to edit an **Order**. It should be encapsulated in a read repository and mapped to a reporting DTO with fields customerId, orderCount, and totalRevenue. Currency units, recognition timestamps, and whether revenue deducts refunds must be explicitly defined by business policy rather than treating SUM as a default revenue definition.
 
-Các trường hợp nên ưu tiên lớp truy vấn riêng:
+Cases where a separate query class should be preferred:
 
-- Màn hình có nhiều bộ lọc, phân trang, thống kê hoặc sắp xếp cần kế hoạch SQL tối ưu.
-- Câu truy vấn kết hợp dữ liệu từ nhiều aggregate để dựng một view.
-- Kết quả đọc khác đáng kể so với cấu trúc Entity, như bảng tổng hợp và biểu đồ.
-- Một tuyến API cần tải nhanh số lượng lớn dữ liệu mà không cần dirty checking từng Entity.
+- Screens with many filters, pagination, statistics, or sorting that require tuned SQL execution plans.
+- Queries combining data from multiple aggregates to build a single view.
+- Read outputs differing significantly from Entity structure, such as summary tables and charts.
+- API endpoints needing to load large volumes of data quickly without dirty checking each Entity.
 
-Với thao tác tìm một aggregate đơn giản để thực hiện command, phương thức **findById()** của Repository ghi vẫn phù hợp. Không cần tạo thêm một tầng đọc chỉ để đổi tên phương thức.
+For simple aggregate lookups to execute a command, **findById()** on the write Repository remains appropriate. Do not add an extra read layer just to rename methods.
 
-## 6. Những sai lầm thường gặp
+## 6. Common Mistakes
 
-| Cách làm dễ gây vấn đề | Hậu quả | Cách xử lý |
+| Problematic approach | Consequence | Fix |
 | --- | --- | --- |
-| findAll() rồi lọc bằng Java Stream | Đưa dữ liệu không cần thiết lên bộ nhớ, khó phân trang | Lọc tại database, trả DTO theo trang |
-| Trả Entity trực tiếp cho controller/UI | Dễ làm lộ cấu trúc miền, lazy loading ngoài giao dịch | Dùng read DTO/projection |
-| JOIN FETCH collection rồi phân trang ngay | Có thể tạo nhiều hàng SQL cho một aggregate, phân trang sai hoặc bị xử lý trong bộ nhớ | Dùng projection; hoặc phân trang ID rồi nạp chi tiết trong bước riêng |
-| Đưa tìm kiếm đa điều kiện vào Repository ghi | Repository phình to, khó tìm ranh giới nghiệp vụ | Tách read repository và search filter |
-| Dùng @Modifying UPDATE cho chuyển trạng thái miền | Bỏ qua hành vi aggregate và có thể làm lệch persistence context | Đưa lệnh qua phương thức miền trong giao dịch |
-| Nạp cả đồ thị quan hệ chỉ để hiển thị vài trường | Tốn I/O, tăng nguy cơ N+1 | Chọn đúng cột, dùng EXISTS/DTO, đo SQL phát sinh |
-| Nối thẳng sort/filter do client gửi vào JPQL/SQL | Rủi ro injection hoặc truy vấn ngoài ý muốn | Bind giá trị; whitelist tên cột và chiều sort |
+| findAll() followed by Java Stream filtering | Pulls unnecessary data into memory, hard to paginate | Filter in the database, return paged DTOs |
+| Returning Entities directly to controller/UI | Leaks domain structure, lazy loading outside transaction | Use read DTOs/projections |
+| JOIN FETCH on a collection then paginating immediately | Produces multiple SQL rows per aggregate, wrong pagination or in-memory paging | Use projections; or paginate IDs first and load details in a separate step |
+| Putting multi-criteria search into the write Repository | Repository bloats, obscures business boundaries | Separate read repository and search filter |
+| Using @Modifying UPDATE for domain state transitions | Bypasses aggregate behavior and can desynchronize persistence context | Route commands through domain methods inside a transaction |
+| Loading the entire relationship graph just to display a few fields | Wastes I/O, increases N+1 risk | Select only needed columns, use EXISTS/DTO, measure generated SQL |
+| Concatenating client-sent sort/filter directly into JPQL/SQL | Injection risk or unintended queries | Bind values; whitelist column names and sort directions |
 
-Đặc biệt, không nên coi **Repository** là nơi chứa mọi SQL của hệ thống và mọi quy tắc nghiệp vụ. Repository ghi giúp truy cập aggregate; hành vi như xác nhận/hủy đơn thuộc về miền, còn service điều phối transaction, phân quyền và các phụ thuộc cần thiết.
+In particular, do not treat a **Repository** as the place for all system SQL and all business rules. The write Repository provides access to aggregates; behaviors such as confirming or canceling an order belong to the domain, while the service coordinates transactions, authorization, and required dependencies.
 
-## 7. Giao dịch, đồng thời và nhất quán dữ liệu
+## 7. Transactions, Concurrency, and Data Consistency
 
-**Đối với command:** mở một giao dịch cho một thao tác nghiệp vụ có tính nguyên tử; đọc trạng thái cần thiết; gọi phương thức miền; để JPA flush khi commit. Dùng **@Version** hoặc khóa bi quan khi quy tắc cạnh tranh yêu cầu. Constraint ở database (foreign key, unique, check phù hợp) vẫn là lớp bảo vệ quan trọng bên cạnh validation của miền.
+**For commands:** open a transaction for an atomic business operation; read required state; invoke domain methods; let JPA flush on commit. Use **@Version** or pessimistic locking when concurrency rules demand it. Database constraints (appropriate foreign keys, unique constraints, and check constraints) remain a vital layer of protection alongside domain validation.
 
-**Đối với query:** đọc trong ranh giới giao dịch rõ ràng, trả DTO trước khi giao dịch kết thúc. Nếu nhiều query phải nhìn cùng một snapshot, cần xét isolation level và khả năng của database; annotation readOnly đơn thuần không bảo đảm snapshot nhất quán giữa nhiều lần đọc.
+**For queries:** read within a clear transaction boundary and return DTOs before the transaction ends. If multiple queries must observe the same snapshot, evaluate isolation levels and database capabilities; a plain readOnly annotation does not guarantee a consistent snapshot across multiple reads.
 
-**Đối với truy cập đa tenant:** cả luồng đọc và ghi phải giới hạn dữ liệu theo tenant/quyền của người dùng đã xác thực. Không coi customerId/tenantId do client tự gửi là đủ để cấp quyền. Khi tải aggregate ghi theo ID, cần xác minh người dùng có quyền thao tác với aggregate đó.
+**For multi-tenant access:** both read and write flows must restrict data to the authenticated user's tenant/permissions. Never treat client-supplied customerId/tenantId as sufficient authorization. When loading a write aggregate by ID, verify the user has permission to operate on that aggregate.
 
-**Đối với hai database đọc/ghi:** nếu sau này bổ sung read replica, cache hoặc projection xử lý bất đồng bộ, kết quả đọc có thể chậm hơn commit ở luồng ghi. Khi đó phải thiết kế rõ độ trễ chấp nhận được, read-after-write và cơ chế xử lý retry/idempotency. Với ví dụ trong bài dùng cùng database và truy vấn trực tiếp, không mặc nhiên tồn tại độ trễ đồng bộ kiểu CQRS phân tán.
+**For separate read/write databases:** if read replicas, caches, or asynchronously updated projections are introduced later, read results may lag behind write commits. In that case, explicitly design acceptable staleness, read-after-write semantics, and retry/idempotency mechanisms. In this lesson's single-database direct-query examples, distributed CQRS synchronization lag does not exist by default.
 
-## 8. Tối ưu hiệu năng theo từng luồng
+## 8. Optimizing Performance Per Flow
 
-Đối với luồng đọc, hãy quan sát SQL thực tế thay vì chỉ nhìn JPQL:
+For the read flow, observe the actual SQL instead of looking only at JPQL:
 
-1. Đo số truy vấn, thời gian thực thi và số dòng trả về; kiểm tra tình huống **N+1**.
-2. Dùng EXPLAIN/EXPLAIN ANALYZE theo hệ quản trị để xem kế hoạch thực thi và chỉ mục được sử dụng.
-3. Đánh giá chỉ mục phù hợp với bộ lọc thực tế, ví dụ trên **orders(customer_id, created_at, id)** và **order_lines(product_id, order_id)**. Cấu hình chỉ mục phụ thuộc thống kê dữ liệu, độ chọn lọc và database; không nên tạo mọi tổ hợp cột.
-4. Với trang có offset rất lớn, cân nhắc **keyset pagination** dựa trên cặp (createdAt, id) và điều kiện con trỏ tương ứng; đảm bảo thứ tự duy nhất và truyền con trỏ an toàn.
-5. Nếu báo cáo GROUP BY quá nặng, cân nhắc bảng tổng hợp/materialized view và quy tắc cập nhật dữ liệu, sau khi đo được nhu cầu thực tế.
+1. Measure query count, execution time, and returned row count; check for **N+1**.
+2. Use EXPLAIN/EXPLAIN ANALYZE for your DBMS to inspect execution plans and index usage.
+3. Evaluate indexes matching real filters, such as on **orders(customer_id, created_at, id)** and **order_lines(product_id, order_id)**. Index choices depend on data statistics, selectivity, and the database; avoid creating every column combination.
+4. For very deep offsets, consider **keyset pagination** based on the pair (createdAt, id) and corresponding cursor predicates; ensure unique ordering and safe cursor transport.
+5. If GROUP BY reports become too heavy, consider summary tables or materialized views with refresh policies after measuring actual demand.
 
-Đối với luồng ghi, hãy đo thời gian giao dịch, số entity bị nạp và số phép cập nhật. Giữ transaction ở phạm vi một command; tránh gọi dịch vụ mạng chậm khi đang giữ khóa database. Tối ưu nạp quan hệ theo **trường hợp sử dụng**, chẳng hạn EntityGraph cho xác nhận đơn nhưng không áp dụng rộng cho tất cả API tìm kiếm.
+For the write flow, measure transaction duration, number of loaded entities, and number of updates. Scope transactions to a single command; avoid calling slow network services while holding database locks. Optimize association loading **per use case**, such as an EntityGraph for order confirmation without applying it broadly to all search APIs.
 
-## 9. Kiểm thử theo trách nhiệm
+## 9. Testing by Responsibility
 
-**Kiểm thử command** nên xác nhận các bất biến: đơn rỗng không thể xác nhận, đơn đã xác nhận không thêm dòng hàng, không chuyển trạng thái trái phép, lệnh hợp lệ được lưu sau flush/commit. Kiểm tra thêm xung đột **@Version** với hai giao dịch khi hệ thống có cập nhật đồng thời.
+**Command tests** should verify invariants: empty orders cannot be confirmed, confirmed orders cannot accept new lines, illegal state transitions are rejected, and valid commands persist after flush/commit. Also test **@Version** conflicts across two transactions when concurrent updates are supported.
 
-**Kiểm thử query** nên dùng dữ liệu có nhiều đơn, nhiều dòng hàng và nhiều trạng thái để xác nhận: bộ lọc tùy chọn, biên thời gian [fromInclusive, toExclusive), EXISTS không tạo dòng trùng, tổng count khớp và thứ tự trang ổn định. Test integration với database tương thích môi trường chạy giúp phát hiện khác biệt JPQL/SQL, kiểu dữ liệu ngày giờ và phân trang.
+**Query tests** should seed data with multiple orders, multiple lines, and multiple statuses to verify: optional filters, time boundaries [fromInclusive, toExclusive), EXISTS not producing duplicate rows, matching total counts, and stable page ordering. Integration tests against a database matching the runtime environment help catch JPQL/SQL, datetime type, and pagination differences.
 
-**Kiểm thử kiến trúc** nên xem xét những quy ước sau: controller đọc chỉ phụ thuộc QueryService; command không cập nhật trạng thái bằng setter từ bên ngoài miền; DTO đọc không đưa Entity JPA ra API. Đây là các quy ước thiết kế có thể kiểm tra bằng review hoặc công cụ kiểm thử kiến trúc khi dự án đủ lớn.
+**Architecture tests** should examine conventions such as: read controllers depend only on QueryService; commands do not update status via setters from outside the domain; read DTOs do not expose JPA Entities to the API. These design conventions can be verified via code review or architecture testing tools when the project grows large enough.
 
-## 10. Tiêu chí chọn mức độ tách
+## 10. Criteria for Choosing the Degree of Separation
 
-Đầu tiên, giữ một Repository JPA đơn giản nếu hệ thống chỉ cần CRUD nhỏ và các truy vấn không khác biệt nhiều. Khi màn hình tìm kiếm hoặc báo cáo bắt đầu tạo yêu cầu riêng về lọc, projection và hiệu năng, tạo **read repository** cùng DTO/query service. Chỉ cân nhắc database đọc riêng, event-driven projection hoặc CQRS đầy đủ khi có nhu cầu thực tế về tải đọc, triển khai, độ trễ hoặc mở rộng độc lập.
+First, keep a simple JPA Repository if the system only needs small CRUD operations and queries do not diverge significantly. When search or reporting screens begin introducing distinct filtering, projection, and performance demands, create a **read repository** with DTOs and a query service. Only consider a separate read database, event-driven projections, or full CQRS when real requirements for read load, deployment, latency, or independent scaling justify it.
 
-Điểm mấu chốt của thiết kế là **các lệnh thay đổi trạng thái bảo vệ bất biến của miền, còn truy vấn đọc được tự do tối ưu theo hình dạng dữ liệu cần trả về**. Ranh giới này giúp mã JPA dễ hiểu hơn, tránh nạp Entity không cần thiết, đồng thời giữ logic nghiệp vụ trong nơi thích hợp.
+The core design principle is that **state-mutating commands protect domain invariants, while read queries remain free to optimize for the required output shape**. This boundary makes JPA code easier to understand, avoids unnecessary Entity loading, and keeps business logic in its proper place.

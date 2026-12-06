@@ -1,27 +1,27 @@
-# Xây dựng kiểu động cho List, Map và kiểu bao
+# Building Dynamic Types for List, Map, and Wrapper Types
 
-Trong Java, một biến có thể mang kiểu tổng quát như List<User>, Map<String, User> hoặc ApiResponse<List<User>>. Khi Jackson đọc JSON, nó cần biết không chỉ kiểu lớp bên ngoài mà còn kiểu phần tử, kiểu key/value và các tham số generic bên trong.
+In Java, a variable can carry a generic type such as List<User>, Map<String, User>, or ApiResponse<List<User>>. When Jackson reads JSON, it needs to know not only the outer class type, but also the element type, key/value types, and inner generic parameters.
 
-Vấn đề nằm ở type erasure của Java: tại runtime, thông tin generic thường không còn đầy đủ nếu chỉ truyền một Class<?>. Vì vậy, nếu gọi readValue với List.class, Jackson biết kết quả là một List nhưng không biết mỗi phần tử phải là User, Order hay một kiểu khác.
+The problem lies in Java's type erasure: at runtime, generic information is often no longer fully present if only a Class<?> is passed. Thus, if you call readValue with List.class, Jackson knows the result is a List, but it does not know whether each element should be User, Order, or another type.
 
-Jackson cung cấp hai cách chính để giữ và xây dựng thông tin kiểu tổng quát:
+Jackson provides two main ways to preserve and build generic type information:
 
-- **TypeReference<T>:** khai báo trực tiếp một kiểu generic cụ thể bằng anonymous subclass.
-- **JavaType và TypeFactory:** xây dựng kiểu động từ các Class hoặc JavaType có sẵn, phù hợp khi kiểu đích chỉ được biết tại runtime.
+- **TypeReference<T>:** directly declares a concrete generic type using an anonymous subclass.
+- **JavaType and TypeFactory:** dynamically constructs types from existing Class or JavaType instances, suitable when the target type is only known at runtime.
 
-Khi hiểu hai cách này, có thể xử lý chính xác List, Map, kiểu lồng nhau và các wrapper generic mà không phải ép kiểu thủ công từ Map hoặc LinkedHashMap.
+Once you understand these two approaches, you can accurately handle List, Map, nested types, and generic wrappers without manually casting from Map or LinkedHashMap.
 
-## 1. Vì sao Class<?> chưa đủ cho kiểu tổng quát?
+## 1. Why Is Class<?> Not Enough for Generic Types?
 
-Java không cho phép lấy class literal của một kiểu có tham số generic:
+Java does not allow taking a class literal of a parameterized generic type:
 
 ~~~java
-List<User>.class;                 // Không hợp lệ
-Map<String, User>.class;          // Không hợp lệ
-ApiResponse<User>.class;          // Không hợp lệ
+List<User>.class;                 // Invalid
+Map<String, User>.class;          // Invalid
+ApiResponse<User>.class;          // Invalid
 ~~~
 
-Chỉ có thể lấy class của kiểu raw:
+You can only obtain the class of the raw type:
 
 ~~~java
 List.class;
@@ -29,15 +29,15 @@ Map.class;
 ApiResponse.class;
 ~~~
 
-Khi truyền List.class cho Jackson:
+When passing List.class to Jackson:
 
 ~~~java
 List<?> users = mapper.readValue(json, List.class);
 ~~~
 
-Jackson tạo một danh sách, nhưng không biết phần tử phải là User. Với JSON object, phần tử thường được ánh xạ thành Map, thường là LinkedHashMap; JSON array thành List; các giá trị scalar thành kiểu số, chuỗi hoặc boolean tương ứng.
+Jackson creates a list, but does not know the elements should be User. For JSON objects, elements are usually mapped to a Map, typically LinkedHashMap; JSON arrays to List; scalar values to the corresponding numeric, string, or boolean types.
 
-Ví dụ JSON:
+JSON example:
 
 ~~~json
 [
@@ -52,7 +52,7 @@ Ví dụ JSON:
 ]
 ~~~
 
-Nếu đọc bằng List.class, kết quả có thể có cấu trúc như:
+If read with List.class, the result may have a structure like:
 
 ~~~text
 ArrayList
@@ -64,20 +64,20 @@ ArrayList
         └── name -> String
 ~~~
 
-Điều này gây bất tiện khi code mong muốn nhận List<User>:
+This is inconvenient when the code expects to receive List<User>:
 
-- Không có bảo đảm kiểu tại compile time cho phần tử.
-- Phải ép kiểu thủ công hoặc convert từng Map.
-- Lỗi kiểu có thể xuất hiện muộn khi truy cập dữ liệu.
-- Annotation, constructor và custom deserializer của User không được áp dụng như khi đọc trực tiếp User.
+- No compile-time type guarantee for the elements.
+- Must manually cast or convert each Map.
+- Type errors can appear late when accessing the data.
+- Annotations, constructors, and custom deserializers of User are not applied the way they are when reading User directly.
 
-Giải pháp là cung cấp cho Jackson đầy đủ cấu trúc generic của kiểu đích.
+The solution is to give Jackson the full generic structure of the target type.
 
-## 2. TypeReference: khai báo kiểu generic cụ thể
+## 2. TypeReference: Declaring Concrete Generic Types
 
-TypeReference thuộc package com.fasterxml.jackson.core.type. Nó giữ thông tin generic thông qua anonymous subclass, cho phép Jackson lấy lại kiểu tổng quát từ metadata của lớp con.
+TypeReference belongs to the package com.fasterxml.jackson.core.type. It preserves generic information via an anonymous subclass, allowing Jackson to retrieve the generic type from the subclass's metadata.
 
-Ví dụ đọc List<User>:
+Example reading List<User>:
 
 ~~~java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -93,13 +93,13 @@ List<User> users = mapper.readValue(
 );
 ~~~
 
-Cặp dấu ngoặc nhọn tạo một anonymous subclass. Generic signature của lớp con giữ lại List<User>, nhờ đó Jackson biết kiểu phần tử cần tạo.
+The curly braces create an anonymous subclass. The generic signature of the subclass retains List<User>, enabling Jackson to know the element type to instantiate.
 
-Đây là cách ngắn gọn khi kiểu generic đã biết tại thời điểm viết code.
+This is a concise approach when the generic type is already known at coding time.
 
-### 2.1. Đọc List<T>
+### 2.1. Reading List<T>
 
-Ví dụ:
+Example:
 
 ~~~java
 public record User(Long id, String name) {}
@@ -110,9 +110,9 @@ List<User> users = mapper.readValue(
 );
 ~~~
 
-Jackson tạo từng User theo creator hoặc cơ chế binding phù hợp của class. Các annotation, constructor và module hỗ trợ kiểu dữ liệu của User đều có thể được áp dụng.
+Jackson creates each User according to the class's creator or appropriate binding mechanism. Annotations, constructors, and modules supporting User's data types can all be applied.
 
-Có thể dùng cùng cách cho các kiểu collection khác:
+You can use the same approach for other collection types:
 
 ~~~java
 Set<User> userSet = mapper.readValue(
@@ -126,11 +126,11 @@ LinkedList<User> userList = mapper.readValue(
 );
 ~~~
 
-Tuy nhiên, chỉ nên chọn kiểu collection cụ thể khi hợp đồng hoặc code thực sự cần nó. Với phần lớn API, khai báo List<User> hoặc Set<User> là đủ.
+However, you should only choose a concrete collection type when the contract or code genuinely needs it. For most APIs, declaring List<User> or Set<User> is sufficient.
 
-### 2.2. Đọc Map<K, V>
+### 2.2. Reading Map<K, V>
 
-Map cũng cần giữ cả kiểu key và value:
+A Map also needs to preserve both key and value types:
 
 ~~~java
 Map<String, User> usersById = mapper.readValue(
@@ -154,13 +154,13 @@ JSON:
 }
 ~~~
 
-Jackson biết mỗi value phải được tạo thành User. Nếu dùng Map.class, value object có thể chỉ là LinkedHashMap.
+Jackson knows each value must be created as a User. If Map.class is used, the value objects might just be LinkedHashMap instances.
 
-JSON object luôn có tên property dạng chuỗi. Khi ánh xạ sang Map có key không phải String, Jackson cần chuyển tên property sang kiểu key đích. Ví dụ Map<Integer, User> có thể hoạt động nếu key có thể chuyển đổi thành Integer; nếu key là value object riêng, có thể cần key deserializer.
+JSON objects always have property names as strings. When mapping to a Map with non-String keys, Jackson needs to convert the property name to the target key type. For example, Map<Integer, User> can work if the key can be converted to Integer; if the key is a custom value object, a key deserializer may be needed.
 
-### 2.3. Đọc kiểu lồng nhau
+### 2.3. Reading Nested Types
 
-TypeReference cũng biểu diễn được generic lồng nhiều cấp:
+TypeReference can also express multi-level nested generics:
 
 ~~~java
 Map<String, List<User>> groupedUsers = mapper.readValue(
@@ -169,7 +169,7 @@ Map<String, List<User>> groupedUsers = mapper.readValue(
 );
 ~~~
 
-JSON tương ứng:
+Corresponding JSON:
 
 ~~~json
 {
@@ -188,9 +188,9 @@ JSON tương ứng:
 }
 ~~~
 
-Jackson tạo Map<String, List<User>> với cấu trúc đầy đủ. Không cần đọc thành Map<String, List<LinkedHashMap>> rồi chuyển từng phần tử.
+Jackson creates Map<String, List<User>> with the full structure. There is no need to read it as Map<String, List<LinkedHashMap>> and convert each element.
 
-Các kiểu khác cũng có thể lồng nhau:
+Other types can also be nested:
 
 ~~~java
 List<Map<String, User>> records = mapper.readValue(
@@ -206,13 +206,13 @@ Map<String, Map<String, List<User>>> nested = mapper.readValue(
 );
 ~~~
 
-Dù TypeReference biểu diễn được cấu trúc phức tạp, không nên lạm dụng kiểu generic quá sâu trong API công khai. Nếu kiểu lồng nhau khó đọc, hãy định nghĩa DTO hoặc wrapper có tên rõ ràng.
+Even though TypeReference can represent complex structures, you should not overuse overly deep generic types in public APIs. If a nested type becomes hard to read, define a clearly named DTO or wrapper.
 
-## 3. TypeReference không tự biết kiểu T ở runtime
+## 3. TypeReference Does Not Know Type T at Runtime on Its Own
 
-Một điểm quan trọng: TypeReference giữ được kiểu đã được khai báo cụ thể trong anonymous subclass, nhưng không thể khôi phục một type parameter đã bị Java erasure xóa.
+An important point: TypeReference preserves the type concretely declared in the anonymous subclass, but it cannot recover a type parameter erased by Java type erasure.
 
-Ví dụ method generic:
+Example generic method:
 
 ~~~java
 public <T> List<T> readList(String json) throws IOException {
@@ -223,9 +223,9 @@ public <T> List<T> readList(String json) throws IOException {
 }
 ~~~
 
-Method này trông có vẻ tổng quát, nhưng T ở đây vẫn là type variable. Khi method chạy, TypeReference không tự biết caller muốn T là User hay Order.
+This method looks generic, but T here is still a type variable. When the method runs, TypeReference does not automatically know whether the caller wants T to be User or Order.
 
-Cách đúng là truyền thông tin kiểu vào method:
+The right approach is to pass the type information into the method:
 
 ~~~java
 public <T> List<T> readList(
@@ -247,32 +247,32 @@ List<User> users = readList(json, User.class);
 List<Order> orders = readList(json, Order.class);
 ~~~
 
-Nếu T itself là một kiểu generic, Class<T> vẫn không đủ. Khi đó hãy truyền JavaType hoặc TypeReference vào method.
+If T itself is a generic type, Class<T> is still not enough. In that case, pass a JavaType or TypeReference into the method.
 
-## 4. JavaType: xây dựng kiểu động bằng TypeFactory
+## 4. JavaType: Building Types Dynamically with TypeFactory
 
-JavaType thuộc package com.fasterxml.jackson.databind. Nó là mô tả kiểu mà Jackson có thể sử dụng trong serialization/deserialization, bao gồm các tham số generic.
+JavaType belongs to the package com.fasterxml.jackson.databind. It is a type description that Jackson can use during serialization/deserialization, including generic parameters.
 
-TypeFactory là thành phần tạo JavaType. Thông thường, lấy factory từ mapper đang dùng:
+TypeFactory is the component that creates JavaType instances. Typically, obtain the factory from the mapper in use:
 
 ~~~java
 TypeFactory typeFactory = mapper.getTypeFactory();
 ~~~
 
-Một số phương thức thường dùng:
+Some commonly used methods:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| constructType(Class<?>) | Tạo JavaType từ class thông thường |
-| constructType(Type) | Tạo JavaType từ java.lang.reflect.Type |
-| constructCollectionType(...) | Tạo kiểu Collection với kiểu phần tử |
-| constructMapType(...) | Tạo kiểu Map với key và value |
-| constructParametricType(...) | Tạo kiểu generic với các tham số kiểu |
-| constructArrayType(...) | Tạo kiểu array |
-| constructCollectionLikeType(...) | Tạo kiểu giống collection không nhất thiết implement Collection |
-| constructMapLikeType(...) | Tạo kiểu giống map không nhất thiết implement Map |
+| constructType(Class<?>) | Creates a JavaType from a regular class |
+| constructType(Type) | Creates a JavaType from java.lang.reflect.Type |
+| constructCollectionType(...) | Creates a Collection type with an element type |
+| constructMapType(...) | Creates a Map type with key and value types |
+| constructParametricType(...) | Creates a generic type with type parameters |
+| constructArrayType(...) | Creates an array type |
+| constructCollectionLikeType(...) | Creates a collection-like type that does not necessarily implement Collection |
+| constructMapLikeType(...) | Creates a map-like type that does not necessarily implement Map |
 
-### 4.1. Xây dựng List<User>
+### 4.1. Building List<User>
 
 ~~~java
 JavaType userListType = mapper.getTypeFactory()
@@ -281,9 +281,9 @@ JavaType userListType = mapper.getTypeFactory()
 List<User> users = mapper.readValue(json, userListType);
 ~~~
 
-JavaType giữ thông tin rằng collection là List và phần tử là User.
+JavaType holds the information that the collection is List and its elements are User.
 
-### 4.2. Xây dựng Map<String, User>
+### 4.2. Building Map<String, User>
 
 ~~~java
 JavaType userMapType = mapper.getTypeFactory()
@@ -299,17 +299,17 @@ Map<String, User> usersById = mapper.readValue(
 );
 ~~~
 
-Có thể thay String.class bằng một kiểu key khác nếu JSON property name có thể được chuyển đổi sang kiểu đó hoặc đã có key deserializer phù hợp.
+You can replace String.class with another key type if the JSON property name can be converted to that type or a suitable key deserializer is registered.
 
-### 4.3. Xây dựng kiểu generic lồng nhau
+### 4.3. Building Nested Generic Types
 
-Giả sử JSON có kiểu:
+Suppose the JSON has type:
 
 ~~~java
 Map<String, List<User>>
 ~~~
 
-Có thể xây dựng từ trong ra ngoài:
+You can build it from the inside out:
 
 ~~~java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -331,11 +331,11 @@ Map<String, List<User>> result = mapper.readValue(
 );
 ~~~
 
-Điểm quan trọng là tham số value của Map được truyền bằng JavaType, không chỉ bằng Class. Vì vậy, value có thể là một kiểu generic khác như List<User>.
+The key point is that the value parameter of the Map is passed as a JavaType, not just a Class. Therefore, the value can be another generic type such as List<User>.
 
-### 4.4. Dùng constructParametricType cho wrapper
+### 4.4. Using constructParametricType for Wrappers
 
-Giả sử ứng dụng có wrapper:
+Suppose the application has a wrapper:
 
 ~~~java
 public record ApiResponse<T>(
@@ -345,7 +345,7 @@ public record ApiResponse<T>(
 ) {}
 ~~~
 
-Đọc ApiResponse<User>:
+Reading ApiResponse<User>:
 
 ~~~java
 JavaType responseType = mapper.getTypeFactory()
@@ -357,7 +357,7 @@ ApiResponse<User> response = mapper.readValue(
 );
 ~~~
 
-Đọc ApiResponse<List<User>>:
+Reading ApiResponse<List<User>>:
 
 ~~~java
 JavaType userListType = mapper.getTypeFactory()
@@ -391,13 +391,13 @@ JSON:
 }
 ~~~
 
-Jackson biết data là List<User>, không phải List<LinkedHashMap>. Cấu trúc wrapper có thể lồng nhiều cấp mà không cần định nghĩa một class mới cho từng tổ hợp.
+Jackson knows data is List<User>, not List<LinkedHashMap>. Wrapper structures can be nested across multiple levels without needing to define a new class for every combination.
 
-## 5. Xây dựng helper tổng quát cho List, Map và wrapper
+## 5. Building Reusable Helpers for List, Map, and Wrappers
 
-Khi ứng dụng có nhiều nơi cần đọc kiểu generic được xác định ở runtime, nên tập trung logic tạo JavaType vào helper.
+When an application has many places that need to read generic types determined at runtime, centralize JavaType construction logic in a helper.
 
-### 5.1. Helper đọc collection
+### 5.1. Collection Reading Helper
 
 ~~~java
 public final class JsonTypeReader {
@@ -421,13 +421,13 @@ public final class JsonTypeReader {
 }
 ~~~
 
-Caller không cần biết cách Jackson xây dựng JavaType:
+The caller does not need to know how Jackson builds the JavaType:
 
 ~~~java
 List<User> users = reader.readList(json, User.class);
 ~~~
 
-### 5.2. Helper đọc Map
+### 5.2. Map Reading Helper
 
 ~~~java
 public <K, V> Map<K, V> readMap(
@@ -443,9 +443,9 @@ public <K, V> Map<K, V> readMap(
 }
 ~~~
 
-Cách này phù hợp khi cả key và value đều là class cụ thể.
+This works when both key and value are concrete classes.
 
-Nếu value là List<User>, hãy nhận JavaType thay vì Class<V>:
+If the value is List<User>, accept JavaType instead of Class<V>:
 
 ~~~java
 public <V> Map<String, V> readStringMap(
@@ -470,7 +470,7 @@ Map<String, List<User>> grouped =
     readStringMap(json, userListType);
 ~~~
 
-### 5.3. Helper đọc wrapper generic
+### 5.3. Generic Wrapper Reading Helper
 
 ~~~java
 public <T> ApiResponse<T> readResponse(
@@ -485,35 +485,35 @@ public <T> ApiResponse<T> readResponse(
 }
 ~~~
 
-Caller có thể truyền User.class đã chuyển thành JavaType, List<User> hoặc Map<String, User>. Helper không phải định nghĩa một method riêng cho từng kiểu data.
+Callers can pass User.class converted to JavaType, List<User>, or Map<String, User>. The helper does not need to define a separate method for every data type.
 
-Nếu muốn hỗ trợ mọi wrapper generic, có thể nhận Class<?> wrapperType và JavaType... parameterTypes, sau đó gọi constructParametricType. Cần kiểm tra số tham số kiểu đúng với khai báo generic của wrapper; nếu truyền sai, lỗi có thể xuất hiện khi Jackson tạo kiểu hoặc deserialize.
+If you want to support any generic wrapper, you can accept Class<?> wrapperType and JavaType... parameterTypes, then call constructParametricType. Make sure the number of type arguments matches the wrapper's generic declaration; if mismatched, errors may occur when Jackson constructs the type or deserializes.
 
-## 6. Chọn TypeReference hay JavaType?
+## 6. Choosing TypeReference or JavaType?
 
-Hai cách đều đúng, nhưng phù hợp với những hoàn cảnh khác nhau.
+Both approaches are valid, but suit different situations.
 
-| Tiêu chí | TypeReference | JavaType |
+| Criterion | TypeReference | JavaType |
 |---|---|---|
-| Kiểu generic biết trước khi viết code | Rất thuận tiện | Dài hơn một chút |
-| Kiểu phần tử được truyền vào runtime | Không tự giải quyết type variable | Phù hợp |
-| Xây dựng kiểu lồng nhiều cấp từ cấu hình | Có thể khó biểu diễn | Rõ ràng và linh hoạt |
-| Helper generic tái sử dụng | Cần truyền Type/JavaType nếu T động | Phù hợp |
-| Khả năng đọc code | Ngắn với kiểu cố định | Dễ kiểm soát từng tầng kiểu |
-| Tái sử dụng mô tả kiểu | Có thể tạo TypeReference tại chỗ | JavaType có thể lưu và tái sử dụng |
+| Generic type known before writing code | Very convenient | Slightly more verbose |
+| Element type passed at runtime | Cannot resolve type variables on its own | Suitable |
+| Building multi-level nested types from configuration | Can be hard to express | Clear and flexible |
+| Reusable generic helpers | Needs Type/JavaType passed if T is dynamic | Suitable |
+| Code readability | Concise for fixed types | Easy to control each type layer |
+| Reusing type descriptions | Can instantiate TypeReference inline | JavaType can be stored and reused |
 
-Quy tắc thực tế:
+Practical rule:
 
-- Dùng TypeReference khi kiểu đích cụ thể đã biết, ví dụ List<User> hoặc Map<String, Order>.
-- Dùng JavaType khi kiểu đích được lắp ghép từ Class, JavaType hoặc metadata tại runtime.
-- Không dùng raw List.class/Map.class nếu cần phần tử có kiểu cụ thể.
-- Nếu JSON có cấu trúc chưa biết trước và cần duyệt linh hoạt, cân nhắc JsonNode thay vì cố ép thành một kiểu generic quá rộng.
+- Use TypeReference when the concrete target type is already known, such as List<User> or Map<String, Order>.
+- Use JavaType when the target type is assembled from Class, JavaType, or metadata at runtime.
+- Do not use raw List.class/Map.class if you need typed elements.
+- If the JSON has an unknown structure and needs flexible traversal, consider JsonNode instead of forcing an overly broad generic type.
 
-## 7. convertValue cũng cần thông tin kiểu generic
+## 7. convertValue Also Needs Generic Type Information
 
-ObjectMapper.convertValue() chuyển đổi object đang có trong bộ nhớ sang kiểu đích. Nó hữu ích khi dữ liệu nguồn là Map, JsonNode hoặc một DTO khác và muốn ánh xạ sang kiểu Java.
+ObjectMapper.convertValue() converts an existing in-memory object to a target type. It is useful when the source data is a Map, JsonNode, or another DTO and you want to map it to a Java type.
 
-Ví dụ:
+Example:
 
 ~~~java
 Map<String, Object> raw = Map.of(
@@ -524,7 +524,7 @@ Map<String, Object> raw = Map.of(
 User user = mapper.convertValue(raw, User.class);
 ~~~
 
-Nếu kiểu đích là List<User>, hãy cung cấp TypeReference hoặc JavaType:
+If the target type is List<User>, provide TypeReference or JavaType:
 
 ~~~java
 List<User> users = mapper.convertValue(
@@ -533,7 +533,7 @@ List<User> users = mapper.convertValue(
 );
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 JavaType listType = mapper.getTypeFactory()
@@ -542,15 +542,15 @@ JavaType listType = mapper.getTypeFactory()
 List<User> users = mapper.convertValue(rawList, listType);
 ~~~
 
-convertValue không phải lúc nào cũng tương đương việc serialize thành JSON string rồi parse lại. Jackson thực hiện chuyển đổi qua cơ chế token nội bộ và có thể phát sinh lỗi mapping nếu dữ liệu không phù hợp với kiểu đích.
+convertValue is not always equivalent to serializing into a JSON string and parsing back. Jackson performs the conversion via internal token mechanisms and can raise mapping errors if the data does not fit the target type.
 
-Không nên dùng convertValue để che giấu một hợp đồng dữ liệu không rõ ràng. Nếu nguồn và đích là hai mô hình nghiệp vụ khác nhau, hãy cân nhắc MapStruct hoặc mapping thủ công để thể hiện rõ quy tắc chuyển đổi.
+Do not use convertValue to mask an unclear data contract. If the source and target are two distinct domain models, consider MapStruct or manual mapping to make conversion rules explicit.
 
-## 8. Kiểu động khi serialize JSON
+## 8. Dynamic Types When Serializing JSON
 
-TypeReference và JavaType thường được nhắc đến khi deserialize, nhưng kiểu tổng quát cũng có thể quan trọng khi serialize.
+TypeReference and JavaType are most often mentioned during deserialization, but generic types can also matter during serialization.
 
-Ví dụ ghi wrapper generic:
+Example writing a generic wrapper:
 
 ~~~java
 ApiResponse<List<User>> response =
@@ -569,13 +569,13 @@ String json = mapper.writerFor(responseType)
     .writeValueAsString(response);
 ~~~
 
-Với trường hợp serialize đơn giản, Jackson thường có thể suy ra kiểu từ object runtime và serialize bình thường. Tuy nhiên, writerFor(JavaType) hữu ích khi cần chỉ rõ root type, áp dụng root type serializer, static typing hoặc giữ thông tin generic cho các cấu hình polymorphic.
+For simple serialization cases, Jackson can usually infer types from runtime objects and serialize normally. However, writerFor(JavaType) is useful when you need to specify the root type explicitly, apply a root type serializer, use static typing, or preserve generic information for polymorphic configurations.
 
-Không nên bật static typing hoặc default typing chỉ để giải quyết vấn đề generic. Hãy xác định chính xác lý do cần khai báo root type.
+Do not enable static typing or default typing merely to solve a generic issue. Identify the exact reason a root type declaration is needed.
 
-## 9. Xử lý JSON động bằng Map<String, Object> hay JsonNode?
+## 9. Handling Dynamic JSON with Map<String, Object> or JsonNode?
 
-Khi cấu trúc JSON không cố định, có hai lựa chọn phổ biến.
+When JSON structure is not fixed, there are two common choices.
 
 ### 9.1. Map<String, Object>
 
@@ -586,9 +586,9 @@ Map<String, Object> payload = mapper.readValue(
 );
 ~~~
 
-Cách này phù hợp khi JSON là object và ứng dụng cần thao tác dữ liệu như một map Java. Object lồng nhau thường trở thành Map, array thành List.
+This suits cases where the JSON is an object and the application wants to manipulate data as a Java map. Nested objects typically become Map, and arrays become List.
 
-Nhược điểm là kiểu giá trị không còn rõ ràng. Một field có thể là Integer, Long, Double, Boolean, String, List hoặc Map tùy dữ liệu và cấu hình mapper. Code phải kiểm tra kiểu trước khi ép kiểu.
+The drawback is that value types are no longer explicit. A field could be Integer, Long, Double, Boolean, String, List, or Map depending on the data and mapper configuration. Code must check types before casting.
 
 ### 9.2. JsonNode
 
@@ -603,21 +603,21 @@ if (eventType == null || dataNode.isMissingNode()) {
 }
 ~~~
 
-JsonNode phù hợp khi cần duyệt cây JSON, kiểm tra field tồn tại, phân nhánh theo event type hoặc chỉ trích xuất một vài thuộc tính.
+JsonNode fits when you need to traverse the JSON tree, check field existence, branch on an event type, or extract just a few attributes.
 
-Nếu sau khi xác định loại event đã biết kiểu đích, có thể chuyển node sang DTO:
+If after identifying the event type you know the target type, you can convert the node to a DTO:
 
 ~~~java
 WebhookEvent event = mapper.treeToValue(dataNode, WebhookEvent.class);
 ~~~
 
-Không nên dùng Map<String, Object> hoặc JsonNode cho mọi request chỉ vì chúng linh hoạt. Khi schema ổn định, DTO generic có kiểu rõ ràng dễ bảo trì và an toàn hơn.
+Do not use Map<String, Object> or JsonNode for every request solely because they are flexible. When a schema is stable, strongly typed generic DTOs are easier to maintain and safer.
 
-## 10. Kiểm soát độ chính xác của kiểu số trong dữ liệu động
+## 10. Controlling Numeric Precision in Dynamic Data
 
-Khi đọc JSON vào Object hoặc Map<String, Object>, Jackson phải chọn kiểu Java cho các số mà không có target type cụ thể. Tùy cấu hình và giá trị, số nguyên có thể thành Integer hoặc Long; số thực thường thành Double.
+When reading JSON into Object or Map<String, Object>, Jackson has to choose a Java type for numbers without a concrete target type. Depending on configuration and value, integers may become Integer or Long; floating-point numbers usually become Double.
 
-Nếu dữ liệu tài chính hoặc số rất lớn cần giữ chính xác, hãy cân nhắc BigDecimal/BigInteger hoặc cấu hình tương ứng:
+If financial data or very large numbers require precision preservation, consider BigDecimal/BigInteger or the corresponding configuration:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -626,31 +626,31 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Cấu hình này ảnh hưởng các giá trị không có kiểu đích cụ thể được ánh xạ vào Object. Nếu DTO khai báo BigDecimal, hãy dùng kiểu đó trực tiếp thay vì dựa vào Map động.
+This configuration affects values without a concrete target type mapped into Object. If a DTO declares BigDecimal, use that type directly rather than relying on a dynamic Map.
 
-Không dùng double để lưu số tiền hoặc giá trị cần độ chính xác thập phân tuyệt đối. Việc chọn kiểu số là một phần của hợp đồng dữ liệu.
+Do not use double to store monetary amounts or values requiring exact decimal precision. Choosing numeric types is part of the data contract.
 
-## 11. Lỗi thường gặp khi xây dựng kiểu động
+## 11. Common Mistakes When Building Dynamic Types
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| List chứa LinkedHashMap thay vì DTO | Đọc bằng List.class | Dùng TypeReference<List<T>> hoặc JavaType |
-| Map value là LinkedHashMap | Chỉ truyền Map.class | Khai báo key/value type |
-| Generic helper trả về object không đúng kiểu | TypeReference<List<T>> không biết T runtime | Truyền Class<T> hoặc JavaType vào helper |
-| Wrapper.data thành Map/List không có kiểu | Chỉ truyền Wrapper.class | Dùng constructParametricType |
-| Ép kiểu gây ClassCastException | Type erasure che giấu kiểu phần tử | Deserialize với kiểu generic đầy đủ |
-| Nested collection bị sai kiểu | Chỉ mô tả lớp ngoài cùng | Xây dựng JavaType từ trong ra ngoài |
-| Map key không parse được | JSON property name không chuyển được sang key type | Dùng key type phù hợp hoặc custom key deserializer |
-| convertValue tạo dữ liệu sai | Kiểu đích thiếu generic type hoặc dữ liệu nguồn không tương thích | Truyền JavaType/TypeReference và kiểm tra lỗi mapping |
-| Số trong Map bị mất độ chính xác | Dùng kiểu số floating-point không phù hợp | Dùng BigDecimal/BigInteger và cấu hình phù hợp |
+| List contains LinkedHashMap instead of DTO | Read with List.class | Use TypeReference<List<T>> or JavaType |
+| Map value is LinkedHashMap | Passed only Map.class | Declare key/value types |
+| Generic helper returns untyped objects | TypeReference<List<T>> does not know runtime T | Pass Class<T> or JavaType into the helper |
+| Wrapper.data becomes untyped Map/List | Passed only Wrapper.class | Use constructParametricType |
+| Casting causes ClassCastException | Type erasure hides element type | Deserialize with the full generic type |
+| Nested collection has wrong type | Described only the outer layer | Build JavaType from the inside out |
+| Map key fails to parse | JSON property name cannot convert to key type | Use an appropriate key type or custom key deserializer |
+| convertValue produces wrong data | Target type lacks generic type or source data is incompatible | Pass JavaType/TypeReference and inspect mapping errors |
+| Numbers in Map lose precision | Using an unsuitable floating-point type | Use BigDecimal/BigInteger and appropriate configuration |
 
-Khi gặp lỗi, hãy kiểm tra kiểu đích mà Jackson thực sự nhận được. Nếu log hoặc debugger chỉ cho thấy List.class hoặc Map.class, rất có thể thông tin generic đã bị mất trước khi gọi Jackson.
+When encountering errors, inspect the target type Jackson actually received. If logs or the debugger show only List.class or Map.class, generic information was likely lost before calling Jackson.
 
-## 12. Kiểm thử kiểu generic
+## 12. Testing Generic Types
 
-Nên có test cho từng cấu trúc generic quan trọng.
+You should have tests for every important generic structure.
 
-Ví dụ test List<User>:
+Example testing List<User>:
 
 ~~~java
 @Test
@@ -672,7 +672,7 @@ void shouldReadTypedUserList() throws Exception {
 }
 ~~~
 
-Test wrapper:
+Testing a wrapper:
 
 ~~~java
 @Test
@@ -701,53 +701,52 @@ void shouldReadApiResponseWithTypedList() throws Exception {
 }
 ~~~
 
-Ngoài trường hợp thành công, cần test:
+In addition to success cases, test:
 
-- List rỗng và Map rỗng.
-- Giá trị null trong collection hoặc map.
-- Field generic bị thiếu trong wrapper.
-- Kiểu phần tử sai so với JSON.
-- Map key không hợp lệ.
-- Số lớn hoặc số thập phân cần giữ chính xác.
-- Cấu trúc lồng nhau sâu hơn một cấp.
-- JSON không hợp lệ hoặc bị cắt giữa chừng.
+- Empty List and empty Map.
+- Null values inside a collection or map.
+- Missing generic field inside a wrapper.
+- Wrong element type compared to JSON.
+- Invalid map keys.
+- Large numbers or decimals needing precision preservation.
+- Structures nested deeper than one level.
+- Malformed or truncated JSON.
 
-Test nên xác nhận kiểu runtime của phần tử, không chỉ xác nhận số lượng phần tử. Nếu List có hai LinkedHashMap, test size vẫn qua nhưng hợp đồng kiểu dữ liệu đã sai.
+Tests should verify the runtime type of elements, not just the element count. If a List contains two LinkedHashMap instances, a size check still passes while the type contract has failed.
 
-## 13. Quy trình chọn cách biểu diễn kiểu
+## 13. Workflow for Choosing a Type Representation
 
 ~~~text
-Xác định kiểu JSON mong muốn
+Identify the desired JSON type
            |
            v
-Kiểu generic cố định trong code?
+Is the generic type fixed in code?
        /          \
-     Có            Không
+     Yes           No
       |              |
       v              v
-TypeReference    Có Class/JavaType
-                  tại runtime?
+TypeReference    Is Class/JavaType
+                  known at runtime?
                   /       \
-                Có         Không
+                Yes        No
                  |           |
                  v           v
-             JavaType    JsonNode hoặc
-             TypeFactory  Map động
+             JavaType    JsonNode or
+             TypeFactory dynamic Map
                  |
                  v
           readValue / readerFor
                  |
                  v
-          Kiểm thử kiểu phần tử
+          Test element types
 ~~~
 
-Nếu kiểu đã biết, TypeReference thường dễ đọc. Nếu kiểu đến từ tham số method hoặc cấu hình runtime, JavaType phù hợp hơn. Nếu schema hoàn toàn không biết trước, JsonNode cho phép kiểm tra cấu trúc trước khi chuyển thành DTO.
+If the type is already known, TypeReference is usually easier to read. If the type comes from method parameters or runtime configuration, JavaType is more suitable. If the schema is completely unknown beforehand, JsonNode allows inspecting the structure before converting to a DTO.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Jackson cần biết đầy đủ kiểu đích khi xử lý List, Map và wrapper generic. Class raw như List.class chỉ cung cấp kiểu container, không giữ kiểu phần tử. TypeReference phù hợp với kiểu generic cụ thể đã biết trong code; JavaType và TypeFactory phù hợp khi phải xây dựng kiểu từ các tham số runtime hoặc lồng nhiều cấp.
+Jackson needs to know the full target type when handling List, Map, and generic wrappers. Raw classes like List.class only provide the container type and do not preserve element types. TypeReference fits concrete generic types known in code; JavaType and TypeFactory fit cases where types must be built from runtime parameters or nested across multiple levels.
 
-Hãy truyền thông tin kiểu từ caller vào helper generic, xây dựng JavaType từ trong ra ngoài và tránh ép kiểu từ LinkedHashMap. Với JSON động, chọn Map<String, Object> hoặc JsonNode theo cách ứng dụng cần thao tác dữ liệu. Khi cần độ chính xác số, xác định rõ BigDecimal/BigInteger thay vì để kiểu Object quyết định ngoài ý muốn.
+Pass type information from callers into generic helpers, build JavaType from the inside out, and avoid casting from LinkedHashMap. For dynamic JSON, choose Map<String, Object> or JsonNode based on how the application needs to manipulate the data. When numeric precision matters, explicitly specify BigDecimal/BigInteger instead of letting Object decide unintentionally.
 
-Một kiểu generic được mô tả đầy đủ giúp Jackson tạo đúng DTO ở mọi cấp, giữ được lợi ích của hệ thống type-safe và giảm lỗi chỉ xuất hiện khi ứng dụng truy cập phần tử ở runtime.
-
+A fully described generic type enables Jackson to instantiate the right DTOs at every level, preserving the benefits of type safety and reducing errors that only surface when the application accesses elements at runtime.

@@ -1,8 +1,8 @@
-# Phân biệt lỗi có thể thử lại với lỗi cần sửa yêu cầu
+# Distinguishing Retryable Errors from Errors Requiring Request Fixes
 
-## 1. Vì sao “thử lại” không phải phản ứng mặc định khi API báo lỗi?
+## 1. Why Is "Retry" Not the Default Reaction to an API Error?
 
-Một hệ thống bán hàng gọi API đối tác để tạo đơn:
+A sales system calls a partner API to create an order:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -18,99 +18,99 @@ Content-Type: application/json
 }
 ~~~
 
-Có hai tình huống nhìn bên ngoài đều là “gọi API không thành công” nhưng cần hành động hoàn toàn khác:
+Two situations look externally identical as "API call failed," yet require completely different actions:
 
-- API trả **422 Unprocessable Content** vì `quantity` bằng `-2`. Gửi lại cùng body một trăm lần không làm số lượng thành hợp lệ. **Client cần sửa yêu cầu**.
-- API trả **503 Service Unavailable** vì máy chủ đang bảo trì ngắn. Gửi lại sau khoảng chờ phù hợp **có thể** thành công. Tuy nhiên, nếu thao tác tạo đơn đã được thực hiện trước khi lỗi truyền thông xảy ra, gửi lại một POST không có cơ chế chống trùng có thể tạo **hai đơn**.
+- The API returns **422 Unprocessable Content** because `quantity` is `-2`. Resending the exact same body a hundred times will never make the quantity valid. **The client must fix the request**.
+- The API returns **503 Service Unavailable** due to brief server maintenance. Resending after an appropriate wait **might** succeed. However, if the order creation actually executed before a transport failure occurred, resending a POST without duplicate protection can create **two orders**.
 
-Vì vậy, câu hỏi không phải chỉ là **“status có thuộc 4xx hay 5xx không?”** mà là:
+Therefore, the question is not just **"is the status 4xx or 5xx?"** but:
 
-> Lỗi có khả năng tự hết mà không đổi dữ liệu hay không? Yêu cầu có thể gửi lại an toàn không? Ta có biết tác dụng phụ của lần gọi trước đã xảy ra chưa?
+> Can the error resolve on its own without changing the data? Is resending the request safe? Do we know whether the previous attempt's side effects already happened?
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**. Một error contract tốt cần giúp bên tích hợp quyết định hành động có thể lập trình được: **sửa đầu vào**, **lấy lại thông tin xác thực**, **đọc lại trạng thái**, **chờ rồi thử lại**, **đối soát kết quả**, hoặc **chuyển xử lý thủ công**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, APIs are treated as **communication contracts between systems**. A good error contract enables integrators to choose programmatic actions: **fix input**, **refresh credentials**, **re-read state**, **wait and retry**, **reconcile outcome**, or **escalate to manual handling**.
 
-Bài học thuộc chương **“Thiết kế lỗi như một phần của hợp đồng”**, tập trung vào cách phân loại lỗi theo **khả năng phục hồi**, thay vì chỉ thuộc lòng các mã HTTP.
+This lesson belongs to the **"Designing Errors as Part of the Contract"** chapter and focuses on classifying errors by **recoverability**, rather than memorizing HTTP status codes in isolation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **lỗi cần sửa yêu cầu**, **lỗi tạm thời có thể thử lại**, **lỗi xung đột cần đọc lại**, và **lỗi chưa biết kết quả**.
-2. Đánh giá mã 400/401/403/404/409/412/422 và 408/425/429/500/502/503/504 trong đúng ngữ cảnh.
-3. Thiết kế retry có giới hạn bằng **backoff, jitter, Retry-After, timeout và deadline**.
-4. Nhận diện tác dụng phụ của POST/PATCH/PUT/DELETE, sử dụng **idempotency key** hoặc điều kiện cập nhật khi cần.
-5. Xây error response theo **RFC 9457 Problem Details**, mô tả hành động cho client và kiểm thử các tình huống lỗi thực tế.
+1. Distinguish **errors requiring request fixes**, **transient retryable errors**, **conflicts requiring state refresh**, and **unknown-outcome errors**.
+2. Evaluate 400/401/403/404/409/412/422 and 408/425/429/500/502/503/504 in their proper contexts.
+3. Design bounded retries using **backoff, jitter, Retry-After, timeouts, and deadlines**.
+4. Identify side effects of POST/PATCH/PUT/DELETE and apply **idempotency keys** or conditional updates when needed.
+5. Build error responses using **RFC 9457 Problem Details**, specify client actions, and test real failure scenarios.
 
-## 2. Hai câu hỏi độc lập: lỗi có tạm thời không, và retry có an toàn không?
+## 2. Two Independent Questions: Is the Error Transient, and Is Retrying Safe?
 
-Có hai trục thường bị gộp làm một:
+Two axes are frequently conflated:
 
-**Trục A — Nguyên nhân có thể tự thay đổi không?**
+**Axis A — Can the underlying cause resolve on its own?**
 
-- **Lỗi bền vững hoặc do yêu cầu:** body sai schema, tài nguyên không thuộc quyền, giá trị nghiệp vụ không hợp lệ. Nếu gửi cùng request với cùng trạng thái và quyền, kết quả thường vẫn lỗi.
-- **Lỗi tạm thời:** quá tải ngắn hạn, service phụ thuộc mất kết nối, giới hạn tốc độ trong một khoảng, gateway timeout. Điều kiện có thể thay đổi theo thời gian.
-- **Lỗi phụ thuộc trạng thái:** một phiên bản tài nguyên đã cũ hoặc đơn đang ở trạng thái không phù hợp. Có thể giải quyết bằng **đọc lại, thay request, đợi sự kiện hoặc hành động người dùng**.
-- **Không xác định:** timeout hoặc kết nối mất, chưa biết server đã xử lý hay chưa. Không thể kết luận chỉ từ việc client không nhận response.
+- **Persistent or request-caused errors:** invalid body schema, unauthorized resource, invalid business value. Resending the exact same request under the same state and permissions usually keeps failing.
+- **Transient errors:** brief overload, downstream service disconnect, short-term rate limits, gateway timeouts. Conditions can improve over time.
+- **State-dependent errors:** stale resource version or order in an incompatible state. Resolvable via **re-reading, modifying the request, waiting for an event, or user action**.
+- **Indeterminate:** timeout or dropped connection where it is unknown whether the server processed the request. Never draw conclusions solely from receiving no response.
 
-**Trục B — Gửi lại có thể gây tác dụng phụ ngoài mong muốn không?**
+**Axis B — Can resending trigger unintended side effects?**
 
-- **GET/HEAD** được định nghĩa là *safe* theo ngữ nghĩa HTTP; gửi lại thường ít nguy cơ tạo tác dụng phụ nghiệp vụ hơn, nhưng vẫn cần giới hạn tải và quyền.
-- **PUT/DELETE** là *idempotent* theo HTTP: nhiều request cùng ý định có hiệu ứng dự kiến như một request. Tuy vậy vẫn phải xét điều kiện phiên bản, quyền, xử lý đồng thời và triển khai thực tế.
-- **POST/PATCH** **không mặc nhiên idempotent**. Một lệnh tạo đơn, thu tiền hoặc tăng số lượng có thể sinh tác dụng phụ lặp nếu gọi lại.
-- Một **API riêng** có thể làm một thao tác POST có khả năng retry an toàn nhờ idempotency key hoặc định danh nghiệp vụ duy nhất, nhưng phải có **cam kết và triển khai** cụ thể.
+- **GET/HEAD** are defined as *safe* under HTTP semantics; resending carries low risk of business side effects, though load and permissions still matter.
+- **PUT/DELETE** are *idempotent* under HTTP: multiple identical intents have the intended effect of a single request. Still consider versioning, permissions, concurrency, and actual implementation.
+- **POST/PATCH** are **not idempotent by default**. Creating an order, charging money, or incrementing quantity can cause duplicate side effects if replayed.
+- A **specific API** can make a POST operation safely retryable using an idempotency key or unique business identifier, provided there is a **concrete commitment and implementation**.
 
-Bảng hai trục:
+Two-axis matrix:
 
-| Nguyên nhân lỗi | Gửi lại cùng yêu cầu có an toàn? | Hành động ưu tiên |
+| Error Cause | Safe to Resend the Exact Same Request? | Priority Action |
 | --- | --- | --- |
-| Validation sai | Có thể gửi lại, nhưng chắc chắn vô ích nếu không sửa | **Sửa dữ liệu/schema**, rồi gửi yêu cầu mới |
-| Quá tải tạm thời | Có | **Chờ có giới hạn và retry** |
-| Quá tải tạm thời | Không/không rõ | **Kiểm tra kết quả hoặc chống trùng trước khi retry** |
-| Xung đột phiên bản | Không nên gửi mù | **GET mới, hợp nhất thay đổi, dùng precondition mới** |
-| Không rõ đã commit hay chưa | Không rõ | **Đối soát trạng thái theo ID/khóa idempotency**, rồi quyết định |
-| Thiếu quyền | Dù retry kỹ thuật được, cũng không giải quyết | **Sửa quyền hoặc quy trình xác thực hợp lệ** |
+| Validation failure | Safe to send technically, but guaranteed pointless unchanged | **Fix data/schema**, then send a new request |
+| Temporary overload | Yes | **Bounded wait and retry** |
+| Temporary overload | No/unclear | **Verify outcome or prevent duplicates before retrying** |
+| Version conflict | Do not resend blindly | **Fetch latest via GET, merge changes, use new precondition** |
+| Unknown whether committed | Unclear | **Reconcile state via ID/idempotency key**, then decide |
+| Insufficient permission | Even if technically retryable, will not resolve | **Fix permissions or follow valid auth flow** |
 
-**Không coi nhãn `retryable=true` là giấy phép tự động gửi lại mọi request.** Client vẫn phải đánh giá method, ý định nghiệp vụ và khả năng xử lý trùng.
+**Never treat a `retryable=true` label as blanket permission to resend every request.** Clients must still evaluate the method, business intent, and duplicate protection.
 
-## 3. Năm nhóm hành động mà error contract nên làm rõ
+## 3. Five Action Categories an Error Contract Should Clarify
 
-Có thể phân loại phản hồi thành bốn nhóm hành động thực tế:
+Responses can be grouped into practical action categories:
 
-| Nhóm | Dấu hiệu | Client cần làm |
+| Category | Signals | What the Client Must Do |
 | --- | --- | --- |
-| **FIX_REQUEST** | Sai cú pháp, loại dữ liệu, giá trị hoặc ràng buộc nghiệp vụ | Sửa payload, URI, header hoặc lựa chọn người dùng |
-| **FIX_AUTH_OR_ACCESS** | Credential hết hạn, không có quyền hoặc sai phạm vi | Làm mới credential đúng quy trình, xin quyền hoặc ngừng gọi |
-| **REFRESH_STATE** | Xung đột phiên bản, điều kiện cập nhật không đạt | Đọc lại tài nguyên, giải quyết xung đột, tạo request mới |
-| **RETRY_LATER** | Rate limit hoặc sự cố tạm thời có thể phục hồi | Chờ phù hợp, giới hạn retry, chống trùng khi có tác dụng phụ |
-| **VERIFY_OUTCOME** | Mất response/timeout sau thao tác ghi; kết quả không biết | Tra cứu trạng thái theo định danh hoặc idempotency key trước khi tái gửi |
+| **FIX_REQUEST** | Syntax error, wrong type, invalid value, or business constraint violation | Fix payload, URI, headers, or user selection |
+| **FIX_AUTH_OR_ACCESS** | Expired credentials, missing permission, or wrong scope | Refresh credentials properly, request access, or stop calling |
+| **REFRESH_STATE** | Version conflict, unmet update precondition | Re-read resource, resolve conflict, build a new request |
+| **RETRY_LATER** | Rate limit or recoverable transient disruption | Wait appropriately, cap retries, prevent duplicates on side effects |
+| **VERIFY_OUTCOME** | Lost response/timeout after a write operation; outcome unknown | Look up status by identifier or idempotency key before resending |
 
-**VERIFY_OUTCOME** cần được xem là nhánh riêng, không được ép vào “retry” hoặc “sửa request”. Đây là một khác biệt quan trọng khi xây hệ thống tích hợp có thanh toán, đơn hàng hay vận chuyển.
+**VERIFY_OUTCOME** must be treated as its own branch, never forced into "retry" or "fix request." This distinction is critical when building integrations involving payments, orders, or shipping.
 
-Một client vững chắc nên có **decision policy** theo **operation + status + error code + response headers + trạng thái request**, chứ không dùng một hàm duy nhất kiểu `if (status >= 500) retry()`.
+A resilient client needs a **decision policy** keyed on **operation + status + error code + response headers + request state**, rather than a naive `if (status >= 500) retry()`.
 
-## 4. 4xx thường cần hành động của client — nhưng không phải mọi 4xx đều giống nhau
+## 4. 4xx Generally Requires Client Action — But Not All 4xx Errors Are Alike
 
-Nhóm **4xx Client Error** cho biết server không thể hoặc không muốn thực hiện yêu cầu như đã nhận, nhưng nguyên nhân cụ thể khác nhau.
+The **4xx Client Error** class indicates the server cannot or will not fulfill the request as received, yet specific causes vary widely.
 
-| Mã | Trường hợp điển hình | Hành động đúng hơn |
+| Code | Typical Scenario | Better Action |
 | --- | --- | --- |
-| **400 Bad Request** | JSON sai cú pháp, tham số query không parse được | Sửa request, **không retry y nguyên** |
-| **401 Unauthorized** | Thiếu/không hợp lệ credential | Thực hiện luồng xác thực phù hợp; có thể thử lại **một lần có kiểm soát** sau khi lấy credential mới |
-| **403 Forbidden** | Có danh tính nhưng không được phép | Dừng và xử lý phân quyền, **không retry tự động** |
-| **404 Not Found** | URI/tài nguyên không tìm thấy hoặc không được tiết lộ | Kiểm tra ID/URI/quyền; chỉ polling nếu hợp đồng công bố tài nguyên có thể xuất hiện trễ |
-| **405 Method Not Allowed** | URI không hỗ trợ method | Sửa method/endpoint theo `Allow` và hợp đồng |
-| **409 Conflict** | Trạng thái tài nguyên xung đột với thao tác | Đọc lại trạng thái, xử lý theo mã lỗi nghiệp vụ; **không retry mù** |
-| **412 Precondition Failed** | `If-Match`/`If-None-Match` không thỏa | Làm mới validator/trạng thái rồi quyết định thao tác tiếp |
-| **415 Unsupported Media Type** | `Content-Type` hoặc content coding request không hỗ trợ | Chọn định dạng/coding được API hỗ trợ |
-| **422 Unprocessable Content** | Cú pháp đúng nhưng dữ liệu không thỏa ngữ nghĩa | Sửa dữ liệu nghiệp vụ/schema |
-| **428 Precondition Required** | API yêu cầu precondition mà request thiếu | Thêm điều kiện phù hợp, thường sau khi đọc tài nguyên |
-| **429 Too Many Requests** | Vượt giới hạn tốc độ/quota | **Có thể retry sau thời gian chờ**, tùy loại quota và hợp đồng |
+| **400 Bad Request** | Malformed JSON, unparseable query params | Fix request, **do not retry identically** |
+| **401 Unauthorized** | Missing/invalid credentials | Run proper authentication flow; may retry **once with bounds** after getting fresh credentials |
+| **403 Forbidden** | Authenticated identity lacking permission | Stop and handle authorization, **do not auto-retry** |
+| **404 Not Found** | URI/resource missing or undisclosed | Check ID/URI/permissions; poll only if contract states eventual appearance |
+| **405 Method Not Allowed** | URI does not support method | Fix method/endpoint per `Allow` and contract |
+| **409 Conflict** | Resource state conflicts with operation | Re-read state, handle per business error code; **no blind retries** |
+| **412 Precondition Failed** | `If-Match`/`If-None-Match` failed | Refresh validator/state then decide next step |
+| **415 Unsupported Media Type** | Unsupported request `Content-Type` or content coding | Use an API-supported format/coding |
+| **422 Unprocessable Content** | Valid syntax, semantically invalid data | Fix business/schema data |
+| **428 Precondition Required** | API requires a precondition omitted from request | Add appropriate condition, usually after reading resource |
+| **429 Too Many Requests** | Rate/quota limit exceeded | **May retry after waiting**, depending on quota type and contract |
 
-**Ngoại lệ đáng nhớ:** `429` thuộc nhóm 4xx nhưng **thường có yếu tố tạm thời**. Ngược lại, `409` hoặc `412` có thể được giải quyết sau khi điều kiện thay đổi, nhưng điều đó **không làm việc retry y nguyên trở thành đúng**.
+**Notable exception:** `429` is in 4xx yet **often has a transient aspect**. Conversely, `409` or `412` may resolve after conditions change, yet that **does not make blindly retrying the identical request valid**.
 
-### 4.1. Lỗi validation: 400 và 422
+### 4.1. Validation Errors: 400 and 422
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -122,7 +122,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu `quantity` phải là số nguyên dương, một response phù hợp có thể là:
+If `quantity` must be a positive integer, an appropriate response might be:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -130,46 +130,46 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/invalid-order",
-  "title": "Đơn hàng không hợp lệ",
+  "title": "Invalid order",
   "status": 422,
   "code": "INVALID_ORDER",
   "invalidParams": [
     {
       "name": "items[0].quantity",
-      "reason": "Phải lớn hơn 0"
+      "reason": "Must be greater than 0"
     }
   ]
 }
 ~~~
 
-**Hành động:** sửa `quantity` thành giá trị hợp lệ và gửi một **yêu cầu đã sửa**. Không tự động lặp request cũ sau vài giây.
+**Action:** fix `quantity` to a valid value and send a **corrected request**. Never automatically repeat the old request after a few seconds.
 
-API có thể chọn 400 cho một số lỗi validation và 422 cho lỗi nội dung đúng cú pháp nhưng không thỏa ngữ nghĩa. Quan trọng là **công bố quy tắc phân loại và mã lỗi ổn định**, không giả định mọi dịch vụ dùng đúng cùng một ranh giới.
+An API may pick 400 for certain validation failures and 422 for syntactically valid content violating semantic rules. What matters is **publishing the classification rule and stable error codes**, rather than assuming every service draws the exact same boundary.
 
-### 4.2. 401 khác 403
+### 4.2. 401 Differs from 403
 
-**401** thường yêu cầu thông tin xác thực hợp lệ theo cơ chế HTTP authentication; server sử dụng challenge `WWW-Authenticate` phù hợp. Client có thể:
+**401** typically requests valid credentials under HTTP authentication; servers emit an appropriate `WWW-Authenticate` challenge. Clients can:
 
-1. Xác định token có hết hạn hoặc cần làm mới không.
-2. Thực hiện quy trình lấy token mới bằng kênh được phép.
-3. Gửi lại **một lần có giới hạn** với credential hợp lệ nếu request/operation phù hợp.
-4. Nếu vẫn 401, báo lỗi xác thực thay vì refresh vô hạn.
+1. Determine whether the token expired or needs refreshing.
+2. Run the approved flow to acquire a new token.
+3. Resend **once within bounds** with valid credentials if appropriate for the request/operation.
+4. If still 401, report an auth failure rather than refreshing endlessly.
 
-**403** cho biết bên gọi không được phép thực hiện hành động trong ngữ cảnh đó. Refresh token lặp đi lặp lại **không tự cấp quyền**. Một số API có thể trả 404 để không tiết lộ tài nguyên không được phép xem; client không nên suy đoán sự tồn tại từ việc mã lỗi khác nhau.
+**403** tells the caller they are not allowed to perform that action in that context. Refreshing tokens repeatedly **does not grant permissions**. Some APIs return 404 to avoid disclosing unauthorized resources; clients should not infer existence from differing error codes.
 
-### 4.3. 404 có thể tạm thời trong một hợp đồng bất đồng bộ
+### 4.3. 404 Can Be Temporary Under an Asynchronous Contract
 
-Sau khi nhận `202 Accepted` cho một job, có hệ thống mà tài nguyên job chưa xuất hiện ngay trên một replica đọc. Nếu **hợp đồng nêu rõ tính nhất quán cuối cùng**, 404 có thể là tín hiệu “chưa xuất hiện” trong một khoảng có giới hạn.
+After receiving `202 Accepted` for a job, a read replica may not yet show the job resource immediately. If **the contract explicitly documents eventual consistency**, 404 may briefly signal "not visible yet" within a bounded window.
 
-Tuy nhiên, **404 thông thường không phải lỗi để retry mãi**. Thiết kế tốt hơn là endpoint trạng thái trả một trạng thái rõ như `QUEUED` hoặc `PENDING`, không bắt client đoán từ 404. Chỉ áp dụng polling 404 khi đã được hai bên thống nhất.
+However, **404 is normally not an error to retry indefinitely**. Better designs return an explicit state like `QUEUED` or `PENDING` from status endpoints instead of making clients guess from 404. Only poll 404 when both sides explicitly agreed to that contract.
 
-## 5. 409 và 412: xung đột cần đọc lại, không phải lỗi mạng
+## 5. 409 and 412: Conflicts Requiring State Refresh, Not Network Errors
 
-Hai status này đặc biệt quan trọng khi nhiều hệ thống cùng cập nhật tài nguyên.
+These two statuses are crucial whenever multiple systems update the same resource.
 
-### 5.1. 409 Conflict — xung đột trạng thái hoặc quy tắc nghiệp vụ
+### 5.1. 409 Conflict — Business State or Rule Conflict
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /v1/orders/ord-501/confirmations HTTP/1.1
@@ -179,7 +179,7 @@ Content-Type: application/json
 { "confirmedBy": "partner-a" }
 ~~~
 
-Nếu đơn đang ở trạng thái `CANCELLED`, API có thể trả:
+If the order is already `CANCELLED`, the API can return:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -187,41 +187,41 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-state-conflict",
-  "title": "Không thể xác nhận đơn",
+  "title": "Cannot confirm order",
   "status": 409,
   "code": "ORDER_STATE_CONFLICT",
-  "detail": "Đơn hàng hiện không ở trạng thái cho phép xác nhận.",
+  "detail": "Order is not currently in a state that allows confirmation.",
   "currentState": "CANCELLED"
 }
 ~~~
 
-**Hành động:** client đọc lại trạng thái, thay đổi quy trình hoặc yêu cầu người dùng quyết định. Chờ một giây rồi gửi lại cùng lệnh không giúp nếu đơn đã bị hủy vĩnh viễn.
+**Action:** the client re-reads state, adjusts the workflow, or asks the user to decide. Waiting one second and sending the same command again achieves nothing if the order is permanently cancelled.
 
-Mặt khác, một số xung đột là **tạm thời** như khóa nghiệp vụ đang được tiến trình khác giữ. Nếu API công bố mã `RESOURCE_TEMPORARILY_LOCKED` với thời gian chờ có kiểm soát, client có thể retry theo hợp đồng. Vì vậy, **cùng status 409 có thể dẫn tới hành động khác nhau theo error code**, nhưng không được tự suy đoán.
+On the other hand, some conflicts are **transient**, such as a business lock held by another worker. If an API publishes `RESOURCE_TEMPORARILY_LOCKED` with controlled backoff rules, clients can retry per contract. Thus, **the same 409 status can lead to different actions based on the error code**, never guesswork.
 
-### 5.2. 412 Precondition Failed — version đã cũ
+### 5.2. 412 Precondition Failed — Stale Version
 
-Giả sử client đọc đơn và lấy strong ETag:
+Suppose the client reads an order and gets a strong ETag:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/json
 ETag: "order-v7"
 
-{ "id": "ord-501", "deliveryNote": "Giao sáng" }
+{ "id": "ord-501", "deliveryNote": "Morning delivery" }
 ~~~
 
-Sau đó client gửi cập nhật:
+Then the client sends an update:
 
 ~~~http
 PATCH /v1/orders/ord-501 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "order-v7"
 
-{ "deliveryNote": "Giao chiều" }
+{ "deliveryNote": "Afternoon delivery" }
 ~~~
 
-Nếu đơn đã được sửa lên phiên bản khác, server có thể trả:
+If the order was already updated to a newer version, the server can return:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -229,82 +229,82 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/version-conflict",
-  "title": "Điều kiện cập nhật không thỏa",
+  "title": "Update precondition failed",
   "status": 412,
   "code": "RESOURCE_VERSION_CHANGED"
 }
 ~~~
 
-**Hành động đúng:** GET lại tài nguyên, xem thay đổi của bên khác, quyết định giữ hay sửa lại mong muốn, rồi gửi request **mới** với `If-Match` phù hợp. Không gỡ `If-Match` để vượt qua kiểm tra, vì như vậy có thể gây **lost update**.
+**Right action:** `GET` the resource again, inspect the other party's changes, decide whether to keep or revise your intent, and send a **new** request with the updated `If-Match`. Never strip `If-Match` to bypass the check, as that risks **lost updates**.
 
-Nếu API bắt buộc header điều kiện nhưng client không gửi, **428 Precondition Required** có thể phù hợp.
+If an API requires conditional headers and the client omits them, **428 Precondition Required** may apply.
 
-### 5.3. 409 và 412 không đồng nghĩa nhau
+### 5.3. 409 and 412 Are Not Interchangeable
 
-- **409**: xung đột với trạng thái/ngữ nghĩa của tài nguyên theo hành động.
-- **412**: một **HTTP precondition** được cung cấp đã đánh giá không thành công.
+- **409**: conflicts with the resource's current state or semantics for the requested action.
+- **412**: a client-supplied **HTTP precondition** evaluated to false.
 
-Hai mã cùng có thể yêu cầu **refresh state**, nhưng không nên tự động hoán đổi vì client có thể dựa vào đúng nhánh xử lý đã công bố.
+Both may require **refreshing state**, yet they should not be swapped casually because clients may branch on the specific published status.
 
-## 6. Những 5xx nào có thể retry, và điều gì khiến chúng không an toàn?
+## 6. Which 5xx Errors Can Retry, and What Makes Them Unsafe?
 
-Nhóm 5xx thường báo server hoặc hệ thống trung gian không thực hiện thành công yêu cầu. Tuy vậy **5xx không phải cam kết lỗi sẽ tự hết trong vài giây**, và **không cho biết tác dụng phụ đã xảy ra hay chưa**.
+5xx generally reports that the server or an intermediary failed to fulfill the request. However, **5xx is no guarantee the error will clear in seconds**, and **does not reveal whether side effects already happened**.
 
-| Mã | Diễn giải thường gặp | Retry có điều kiện |
+| Code | Common Interpretation | Conditional Retry |
 | --- | --- | --- |
-| **500 Internal Server Error** | Lỗi xử lý không được phân loại cụ thể | Có thể do lỗi tạm, cũng có thể do bug cố định; không retry mù, nhất là thao tác ghi |
-| **502 Bad Gateway** | Gateway/proxy nhận phản hồi không hợp lệ từ upstream | Có thể tạm thời; cần đánh giá request đã được upstream xử lý chưa |
-| **503 Service Unavailable** | Tạm không sẵn sàng, có thể do quá tải/bảo trì | Có thể retry sau chờ; `Retry-After` nếu có cần được xem xét |
-| **504 Gateway Timeout** | Gateway không nhận phản hồi upstream kịp thời | Kết quả nghiệp vụ **có thể chưa biết**; tránh gửi lại thao tác ghi không chống trùng |
+| **500 Internal Server Error** | Unclassified processing error | Could be transient or a permanent bug; avoid blind retries, especially on writes |
+| **502 Bad Gateway** | Gateway/proxy received an invalid upstream response | May be transient; evaluate whether upstream already processed the request |
+| **503 Service Unavailable** | Temporarily unavailable due to overload/maintenance | Can retry after waiting; consider `Retry-After` if present |
+| **504 Gateway Timeout** | Gateway did not receive a timely upstream response | Business outcome **may be unknown**; avoid resending non-deduplicated writes |
 
-### 6.1. Tình huống 504 nhưng đơn hàng đã được tạo
+### 6.1. Scenario: 504 While the Order Was Already Created
 
 ~~~text
 Client                     API Gateway            Order Service/Database
    |                             |                          |
-   |--- POST /orders ----------->|--- chuyển tiếp ---------->|
+   |--- POST /orders ----------->|--- forward ------------->|
    |                             |                          |
-   |                             |                  tạo đơn, COMMIT
+   |                             |                  create order, COMMIT
    |                             |                          |
-   |                             X-- chờ upstream quá lâu --|
+   |                             X-- upstream wait timeout -|
    |<-- 504 Gateway Timeout -----|                          |
-   |                             |                 đơn vẫn tồn tại
+   |                             |                 order still exists
 ~~~
 
-Nếu client thấy 504 rồi lập tức POST lại, hệ thống có thể tạo hai đơn hoặc thực hiện hai lần tác dụng phụ. **504 mô tả lỗi giao tiếp ở gateway, không chứng minh transaction phía sau đã rollback.**
+If the client sees 504 and immediately re-POSTs, the system may create two orders or duplicate side effects. **504 describes a gateway communication timeout, not proof that the backend transaction rolled back.**
 
-Với thao tác ghi, cần kết hợp **định danh nghiệp vụ**, **idempotency key** và **endpoint tra cứu trạng thái** trước khi retry.
+For write operations, combine **business identifiers**, **idempotency keys**, and **status lookup endpoints** before retrying.
 
-### 6.2. Lỗi 500 lặp lại không nhất thiết sẽ tự hồi phục
+### 6.2. Repeated 500s Will Not Necessarily Self-Heal
 
-Nếu code server luôn ném exception với một field không được hỗ trợ, retry cùng request có thể tạo thêm tải mà không thay đổi kết quả. Client nên có **giới hạn số lần**, thống kê tỷ lệ lỗi và **circuit breaker** nếu dịch vụ liên tục thất bại. Đội vận hành cần kiểm tra log/tracing theo request ID và sửa nguyên nhân gốc.
+If server code throws an exception every time it hits an unsupported field, retrying the same request adds load without changing the result. Clients should enforce **attempt caps**, monitor error rates, and use **circuit breakers** when a service fails persistently. Operations should inspect logs/traces by request ID and fix the root cause.
 
-### 6.3. Vì sao server không nên trả 500 cho mọi lỗi?
+### 6.3. Why Servers Must Not Return 500 for Every Failure
 
-Nếu client gửi một SKU không hợp lệ mà server trả 500, client có thể coi đó là sự cố hạ tầng để thử lại, gây **retry storm**. Hợp đồng nên phân loại lỗi validation/nghiệp vụ thành 4xx phù hợp, giữ 5xx cho sự cố phía server thực sự.
+If a client sends an invalid SKU and the server responds with 500, the client may treat it as an infrastructure glitch and retry, triggering a **retry storm**. Contracts should classify validation and business errors as appropriate 4xx codes, reserving 5xx for genuine server-side failures.
 
-## 7. 408, 425 và 429: ba tình huống cần hiểu đúng
+## 7. 408, 425, and 429: Three Statuses Worth Understanding Properly
 
 ### 7.1. 408 Request Timeout
 
-**408 Request Timeout** là phản hồi server cho biết nó không nhận được **request message hoàn chỉnh** trong thời gian cho phép chờ. Client có thể lặp lại yêu cầu chưa hoàn tất trên kết nối mới theo quy tắc HTTP, nhưng vẫn phải cân nhắc phương thức và khả năng tái phát.
+**408 Request Timeout** indicates the server did not receive the **complete request message** within its allowed wait time. Clients may repeat an incomplete request over a new connection per HTTP rules, while still considering method safety and recurrence.
 
-Phân biệt **HTTP 408** với **timeout ở client**:
+Distinguish **HTTP 408** from **client-side timeouts**:
 
-- **Nhận được HTTP 408:** có một status do server trả.
-- **Client tự timeout hoặc connection reset:** có thể **không có bất kỳ HTTP status nào**. Request có thể chưa được gửi, đã được xử lý hoặc response đã bị mất.
+- **Receiving HTTP 408:** an actual status sent by the server.
+- **Client timeout or connection reset:** may have **zero HTTP status**. The request might never have been sent, might already have been processed, or the response might have been lost.
 
-Một `connect timeout` trước khi request được gửi thường có nguy cơ tác dụng phụ thấp hơn `read timeout` sau khi client đã gửi body, nhưng ứng dụng chỉ nên kết luận điều này nếu thư viện cung cấp bằng chứng đáng tin.
+A `connect timeout` before any request bytes are sent typically carries lower side-effect risk than a `read timeout` after sending the body, though applications should only assume this when the networking library provides reliable evidence.
 
 ### 7.2. 425 Too Early
 
-**425 Too Early** liên quan tình huống server không muốn xử lý request có rủi ro bị **replay**, đặc biệt khi request được gửi qua TLS early data (0-RTT).
+**425 Too Early** applies when a server is unwilling to risk processing a request that might be **replayed**, particularly when sent over TLS early data (0-RTT).
 
-Không nên chỉ nhìn 425 rồi tự động gửi lại lệnh thanh toán. Client và tầng truyền tải cần hiểu liệu request đang dùng early data, có thể gửi lại **sau khi handshake hoàn tất** và thao tác có được bảo vệ khỏi replay hay không. Với các thao tác không idempotent, cần xem xét chính sách 0-RTT và cơ chế chống trùng.
+Do not look at 425 and blindly auto-resend a payment command. The client and transport layer must know whether the request used early data, whether it can be resent **after the handshake completes**, and whether the operation is protected against replay. For non-idempotent operations, examine 0-RTT policies and duplicate protections.
 
 ### 7.3. 429 Too Many Requests
 
-**429 Too Many Requests** báo client vượt một giới hạn tốc độ do server áp dụng; giới hạn có thể theo API key, tài khoản, tenant, IP, endpoint hoặc các điều kiện vận hành khác.
+**429 Too Many Requests** signals the client exceeded a server-enforced rate limit, scoped by API key, account, tenant, IP, endpoint, or operational conditions.
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -313,90 +313,90 @@ Retry-After: 30
 
 {
   "type": "https://api.example.com/problems/rate-limited",
-  "title": "Vượt giới hạn tốc độ",
+  "title": "Rate limit exceeded",
   "status": 429,
   "code": "RATE_LIMITED",
-  "detail": "Giảm tốc độ yêu cầu và thử lại sau."
+  "detail": "Slow down request rate and try again later."
 }
 ~~~
 
-`Retry-After: 30` là **30 giây**, không phải timestamp Unix hay số mili giây. `Retry-After` có thể là **HTTP-date** thay vì số giây:
+`Retry-After: 30` means **30 seconds**, not a Unix timestamp or milliseconds. `Retry-After` can also be an **HTTP-date** instead of seconds:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
 Retry-After: Fri, 27 Nov 2026 10:00:00 GMT
 ~~~
 
-Khi có `Retry-After`, client cần kiểm tra cú pháp, thời điểm hiện tại và **deadline của thao tác**. Không được đợi vô hạn nếu thời gian chờ vượt hạn mà nghiệp vụ chấp nhận.
+When `Retry-After` is present, clients must check its syntax, current clock time, and **operation deadline**. Never wait indefinitely if the suggested wait exceeds the business deadline.
 
-Một lỗi `429` không luôn chỉ là giới hạn ngắn hạn: có thể quota theo ngày hoặc gói sử dụng đã hết. Khi đó thử lại sau vài giây không ích lợi; **error code và metadata quota** theo hợp đồng phải giúp client phân biệt.
+A `429` error is not always a short-term burst limit: a daily or plan quota might be exhausted. In that case, retrying after a few seconds is useless; contract **error codes and quota metadata** must help clients distinguish the two.
 
-## 8. Lỗi mạng không có status: trạng thái UNKNOWN phải được xử lý riêng
+## 8. Network Errors Without a Status: `UNKNOWN` State Must Be Handled Separately
 
-Trong hệ thống phân tán, client có thể nhận những lỗi **không phải HTTP response**:
+In distributed systems, clients can encounter errors **with no HTTP response**:
 
-- DNS lookup tạm thời thất bại hoặc trả `NXDOMAIN`.
-- Không kết nối được TCP/QUIC.
-- TLS handshake không thành công.
-- Kết nối bị reset giữa lúc gửi request.
-- Client write timeout khi gửi body.
-- Client read timeout khi chờ response.
-- Proxy cắt kết nối trước khi gửi status line.
+- Temporary DNS lookup failure or `NXDOMAIN`.
+- TCP/QUIC connection failure.
+- TLS handshake failure.
+- Connection reset while sending the request.
+- Client write timeout while sending body.
+- Client read timeout while awaiting response.
+- Proxy closing the connection before sending a status line.
 
-Không nên gộp tất cả thành “500” hoặc tự gán `retryable=true`.
+Never lump all of these into "500" or automatically mark them `retryable=true`.
 
-| Lỗi | Điều có thể biết | Hướng xử lý |
+| Error | What Can Be Known | Recommended Handling |
 | --- | --- | --- |
-| Connect timeout trước khi gửi byte request, có bằng chứng rõ | Upstream có thể chưa nhận yêu cầu | Có thể retry sau đánh giá, vẫn giới hạn |
-| Read timeout sau khi gửi request ghi | **Không biết** upstream đã commit hay chưa | Tra cứu/idempotency trước khi gửi lại |
-| TLS certificate không tin cậy | Vấn đề cấu hình/bảo mật, không nên vượt qua | Sửa chứng chỉ/trust config, **không tắt xác minh TLS** |
-| DNS lỗi tạm do resolver | Có thể tự hồi phục | Retry có giới hạn, quan sát |
-| DNS `NXDOMAIN` do sai hostname | Có thể là cấu hình sai cố định | Kiểm tra DNS/endpoint, không retry liên tục |
-| Connection reset giữa upload | Không rõ server nhận đến đâu hoặc có xử lý phần hoàn chỉnh khác không | Xác minh kết quả theo hợp đồng |
-| Gateway cắt kết nối | Có thể chưa có status nhưng backend vẫn đã chạy | Đối soát trước với thao tác có tác dụng phụ |
+| Connect timeout before sending request bytes, with clear evidence | Upstream likely never received request | Can retry after evaluation, still bounded |
+| Read timeout after sending a write request | **Unknown** whether upstream committed | Look up/use idempotency before resending |
+| Untrusted TLS certificate | Config/security problem, must not bypass | Fix cert/trust store, **never disable TLS verification** |
+| Transient resolver DNS failure | May self-recover | Bounded retry, observe |
+| DNS `NXDOMAIN` from wrong hostname | Likely permanent misconfiguration | Check DNS/endpoint, do not retry continuously |
+| Connection reset mid-upload | Unclear how much server received or processed differently | Verify outcome per contract |
+| Gateway dropped connection | May lack status even though backend ran | Reconcile first for side-effecting operations |
 
-Đối với thanh toán, tạo đơn, phát hành hóa đơn hoặc gửi lệnh xuất kho, **UNKNOWN OUTCOME** là trạng thái thực tế cần mô hình hóa, không nên chuyển thẳng thành “FAILED” nếu chưa có căn cứ. Client có thể lưu `PENDING_VERIFICATION` trong hệ thống của mình để tránh người dùng vô tình tạo lại thao tác.
+For payments, order creation, invoice issuance, or fulfillment commands, **UNKNOWN OUTCOME** is a real state that must be modeled—never blindly flipped into "FAILED" without evidence. Clients can record `PENDING_VERIFICATION` locally so users do not accidentally submit duplicate operations.
 
-## 9. Tính an toàn của retry phụ thuộc phương thức và thao tác nghiệp vụ
+## 9. Retry Safety Depends on HTTP Method and Business Operation
 
-HTTP mô tả một số tính chất của method:
+HTTP defines several properties for methods:
 
-| Phương thức | Safe theo HTTP? | Idempotent theo HTTP? | Hướng retry thông dụng |
+| Method | Safe per HTTP? | Idempotent per HTTP? | Typical Retry Guidance |
 | --- | --- | --- | --- |
-| **GET** | Có | Có | Có thể retry lỗi tạm, có giới hạn và xét cache/rate limit |
-| **HEAD** | Có | Có | Tương tự GET, không có response body |
-| **PUT** | Không | Có | Có thể retry cùng trạng thái đích, nhưng xét phiên bản và tác dụng phụ |
-| **DELETE** | Không | Có | Có thể retry cùng ý định; response lần sau có thể khác (ví dụ 404) |
-| **POST** | Không | Không mặc nhiên | Chỉ retry khi hợp đồng bảo vệ trùng/đã đối soát |
-| **PATCH** | Không | Không mặc nhiên | Tùy ý nghĩa patch và precondition, không retry mù |
+| **GET** | Yes | Yes | Can retry transient errors, bounded and respecting cache/rate limits |
+| **HEAD** | Yes | Yes | Same as GET, no response body |
+| **PUT** | No | Yes | Can retry same target state, while checking version and side effects |
+| **DELETE** | No | Yes | Can retry same intent; subsequent responses may differ (e.g., 404) |
+| **POST** | No | Not by default | Retry only when contract prevents duplicates/reconciles |
+| **PATCH** | No | Not by default | Depends on patch semantics and preconditions; no blind retries |
 
-**Safe** nói về tác dụng do client yêu cầu: GET không được thiết kế nhằm thay đổi trạng thái nghiệp vụ của tài nguyên. Việc server ghi log hoặc thống kê không làm GET mất tính safe theo nghĩa đó.
+**Safe** describes client-requested effects: GET is not intended to alter business resource state. Server logging or metrics do not violate safeness in that sense.
 
-**Idempotent** nói về **hiệu ứng dự kiến** khi nhiều request giống nhau được áp dụng, không phải cam kết rằng response luôn giống nhau hoặc không có log bổ sung.
+**Idempotent** describes the **intended effect** of applying multiple identical requests, not a promise that responses remain byte-identical or that no extra log entries occur.
 
-### 9.1. PUT idempotent nhưng vẫn có thể ghi đè dữ liệu mới
+### 9.1. PUT Is Idempotent, Yet Can Still Overwrite Newer Data
 
-Giả sử client A PUT trạng thái đơn `READY`, sau đó client B sửa thành `SHIPPED`. Khi A retry cùng PUT cũ, nó có thể ghi đè `SHIPPED` thành `READY` nếu server không có kiểm soát phiên bản.
+Suppose client A PUTs order status `READY`, and then client B updates it to `SHIPPED`. If A retries its stale PUT, it could overwrite `SHIPPED` back to `READY` unless the server enforces version checks.
 
-Dù method là PUT, **retry cũ sau khi trạng thái đã thay đổi** có thể vi phạm quy tắc nghiệp vụ. Sử dụng `If-Match`, version hoặc state transition validation khi cần. Khi `If-Match` cũ không còn khớp, server trả **412**; client nên đọc lại trạng thái thay vì bỏ điều kiện.
+Even though PUT is idempotent, **a stale retry after state changed** can violate business rules. Use `If-Match`, versions, or state transition validation where needed. When a stale `If-Match` fails, the server returns **412**; clients must re-read state instead of dropping the precondition.
 
-### 9.2. DELETE lặp lại có thể cho response khác
+### 9.2. Repeated DELETEs Can Return Different Responses
 
-Lần đầu `DELETE /v1/drafts/d-1` có thể trả **204 No Content**, lần hai có thể trả **404 Not Found**, tùy hợp đồng. Điều này **không tự vi phạm idempotency** vì tác dụng dự kiến “bản nháp không còn” đã đạt.
+The first `DELETE /v1/drafts/d-1` may return **204 No Content**, while the second returns **404 Not Found**, depending on the contract. That **does not break idempotency**, because the intended effect ("the draft no longer exists") has been achieved.
 
-Tuy nhiên, nếu server lập hóa đơn hoặc gửi thông báo nghiệp vụ mới ở **mỗi** lần nhận DELETE, thiết kế cần xem lại cách quản lý tác dụng phụ để không gây sự kiện trùng ngoài ý muốn.
+However, if the server issues a refund or fires a new business notification on **every** DELETE call, that design needs side-effect guards to avoid unintended duplicate events.
 
-### 9.3. Một PATCH có thể có hoặc không có tính idempotent
+### 9.3. A PATCH May or May Not Be Idempotent
 
-Một phép **đặt giá trị** như “`active=false`” có thể có hiệu ứng lặp không đổi; một phép **cộng thêm 1** vào số lượng thì không. Nhưng PATCH **không idempotent mặc định theo HTTP**, nên client cần xem media type patch, quy tắc áp dụng, điều kiện phiên bản và khả năng đối soát của endpoint cụ thể.
+An operation **setting a value** like `active=false` may have an unchanging repeated effect; an operation **incrementing quantity by 1** does not. Because PATCH is **not idempotent by default in HTTP**, clients must check the patch media type, application rules, preconditions, and reconciliation support of the specific endpoint.
 
-### 9.4. Có thể phải tái tạo request body
+### 9.4. Request Bodies May Need to Be Rebuilt
 
-Không phải mọi request đều có thể gửi lại nguyên vẹn. Với upload stream hoặc body được đọc từ nguồn chỉ một lần, middleware có thể **không phát lại** được body sau lỗi kết nối. Hợp đồng retry cần xét khả năng replay body, thời hạn token và dữ liệu đã thay đổi kể từ lần gửi trước.
+Not every request can be replayed as-is. With upload streams or single-read bodies, middleware might be **unable to replay** the body after a connection error. Retry contracts must consider body replayability, token expiry, and data changes since the prior attempt.
 
-## 10. Idempotency key và định danh nghiệp vụ: chống tạo trùng khi retry POST
+## 10. Idempotency Keys and Business Identifiers: Preventing Duplicates on POST Retries
 
-Một API tạo đơn có thể công bố hỗ trợ **`Idempotency-Key`**:
+An order API can explicitly support **`Idempotency-Key`**:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -413,73 +413,73 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu yêu cầu hoàn tất nhưng response bị mất, client có thể gửi lại **cùng ý định nghiệp vụ, cùng khóa và payload phù hợp** theo hợp đồng chống trùng của API.
+If the request completes but the response drops, the client can resend **the same business intent, same key, and matching payload** per the API's duplicate-prevention contract.
 
-### 10.1. Header không tự động tạo ra bảo đảm
+### 10.1. Headers Alone Do Not Create Guarantees
 
-Một server chỉ ghi `Idempotency-Key` vào log **không đủ**. Muốn thực sự bảo vệ, cần quy định:
+A server merely logging `Idempotency-Key` is **not enough**. Real protection requires defining:
 
-1. **Phạm vi khóa:** duy nhất theo đối tác, tenant, endpoint, loại thao tác hay toàn hệ thống?
-2. **Gắn khóa với request nào:** cùng khóa mà payload khác có bị từ chối không?
-3. **Thời hạn lưu:** khóa tồn tại bao lâu; sau TTL, client có thể gặp rủi ro gì?
-4. **Tác dụng phụ nguyên tử:** trạng thái khóa và việc tạo đơn phải được phối hợp để tránh hai request đồng thời cùng thực thi.
-5. **Trạng thái đang xử lý:** duplicate đến khi request đầu còn chạy được chờ, nhận 409/202 hay trả response nào?
-6. **Cách phát lại kết quả:** có trả lại cùng status/body hay một trạng thái tra cứu riêng?
-7. **Cách xử lý lỗi:** lỗi validation có được ghi nhận theo khóa không; các 5xx có được lưu kết quả không?
-8. **Cách đối soát sau timeout:** có URI/ID để GET trạng thái kết quả không?
+1. **Key scope:** unique per partner, tenant, endpoint, operation type, or system-wide?
+2. **Request binding:** will reusing a key with a different payload be rejected?
+3. **Retention TTL:** how long are keys kept; after TTL expires, what risks do clients face?
+4. **Atomic side effects:** key state and order creation must be coordinated so two concurrent requests never both execute.
+5. **In-flight handling:** does a duplicate arriving while the first is still running wait, receive 409/202, or another response?
+6. **Result replay:** does it replay the exact same status/body or a distinct lookup state?
+7. **Error handling:** are validation errors cached against the key; are 5xx outcomes persisted?
+8. **Post-timeout reconciliation:** is there a URI/ID to `GET` result status?
 
-Các câu trả lời phụ thuộc **hợp đồng và triển khai cụ thể**. Không nên mặc định một API hỗ trợ header này nếu tài liệu không công bố.
+Answers depend on the **specific contract and implementation**. Never assume an API supports this header unless documented.
 
-### 10.2. Ví dụ workflow có chống trùng
-
-~~~text
-Client                              API                  Kho trạng thái
-  |                                  |                         |
-  |-- POST + key K ----------------->| kiểm tra K và payload    |
-  |                                  |---- ghi nhận yêu cầu --->|
-  |                                  |---- tạo đơn + commit --->|
-  X<-- 201 mất do lỗi mạng ----------|                         |
-  |                                  |                         |
-  |-- POST lại cùng key K ---------->| tra cứu K               |
-  |<-- kết quả theo hợp đồng --------| không tạo đơn lần hai   |
-~~~
-
-API có thể phát lại `201 Created` kèm body/Location ban đầu, hoặc dùng cách trả kết quả khác **đã mô tả**. Quan trọng là **không lặp tác dụng phụ nghiệp vụ ngoài dự kiến**.
-
-### 10.3. Phân biệt idempotency key và request ID
-
-- **Idempotency key:** client giữ **ổn định cho cùng một ý định nghiệp vụ** qua nhiều lần gửi lại; server dùng để chống thực thi trùng theo hợp đồng.
-- **Request ID:** định danh **một lần HTTP request** để truy vết; mỗi attempt có thể có request ID riêng.
-- **Business ID** như `externalOrderId`: giúp đối soát thực thể và có thể được ràng buộc duy nhất, nhưng chỉ chống trùng nếu server áp dụng ràng buộc phù hợp.
-
-Không thay thế ba khái niệm này cho nhau theo tên gọi. Một request ID sinh mới ở mỗi retry **không giúp server nhận ra cùng ý định** nếu cơ chế chống trùng chỉ dựa vào idempotency key.
-
-### 10.4. Chống trùng không tự mang lại exactly-once tuyệt đối
-
-Trong hệ thống phân tán, các sự cố giữa database, hàng đợi và service bên ngoài có thể khiến tác dụng phụ cần được điều phối, đối soát hoặc bù trừ. Idempotency giúp xử lý các request lặp, nhưng không tự bảo đảm **mọi tác dụng phụ xuyên nhiều hệ thống được thực hiện đúng một lần** trong mọi kiểu lỗi.
-
-## 11. Retry-After, exponential backoff và jitter
-
-Retry có lợi chỉ khi nó **không làm hệ thống đang quá tải tệ hơn**. Nếu hàng nghìn client cùng nhận 503 rồi tất cả thử lại sau đúng một giây, lưu lượng tăng đột ngột có thể kéo dài sự cố.
-
-### 11.1. Exponential backoff
-
-Một chính sách minh họa:
+### 10.2. Example Duplicate-Protected Workflow
 
 ~~~text
-baseDelay = 0.5 giây
-maxDelay = 8 giây
-
-attempt 1: tối đa 0.5 giây chờ trước retry
-attempt 2: tối đa 1.0 giây
-attempt 3: tối đa 2.0 giây
-attempt 4: tối đa 4.0 giây
-attempt 5: tối đa 8.0 giây
+Client                              API                  State Store
+  |                                  |                         |
+  |-- POST + key K ----------------->| check K and payload     |
+  |                                  |---- record request ---->|
+  |                                  |---- create + commit --->|
+  X<-- 201 lost to network error ----|                         |
+  |                                  |                         |
+  |-- repeat POST with same key K -->| lookup K                |
+  |<-- result per contract ----------| do not create 2nd order |
 ~~~
 
-Có thể tính `cap = min(maxDelay, baseDelay * 2^retryIndex)`. Sau đó dùng **full jitter** để chọn thời gian chờ ngẫu nhiên từ **0 đến cap** thay vì mọi client đợi đúng cap.
+The API can replay the original `201 Created` body/Location, or return another **documented result**. What matters is **never duplicating unintended business side effects**.
 
-Một ví dụ pseudocode:
+### 10.3. Distinguishing Idempotency Key from Request ID
+
+- **Idempotency key:** kept **stable by the client for one business intent** across retries; used by the server to prevent duplicate execution per contract.
+- **Request ID:** identifies **one HTTP request attempt** for tracing; each attempt can have its own request ID.
+- **Business ID** such as `externalOrderId`: aids entity reconciliation and can carry uniqueness constraints, though it only prevents duplicates if enforced appropriately by the server.
+
+Never swap these three concepts by name. A fresh request ID on every retry **does not let the server recognize the same intent** when deduplication relies on the idempotency key.
+
+### 10.4. Duplicate Protection Does Not Yield Absolute Exactly-Once
+
+In distributed systems, failures across databases, queues, and external services mean side effects may require coordination, reconciliation, or compensation. Idempotency handles repeated requests, yet does not automatically guarantee **every side effect across multiple systems executes exactly once** under every failure mode.
+
+## 11. `Retry-After`, Exponential Backoff, and Jitter
+
+Retries help only when they **do not worsen an already overloaded system**. If thousands of clients receive 503 and all retry after exactly one second, the synchronized traffic spike can prolong the outage.
+
+### 11.1. Exponential Backoff
+
+An illustrative policy:
+
+~~~text
+baseDelay = 0.5 seconds
+maxDelay = 8 seconds
+
+attempt 1: wait up to 0.5 seconds before retry
+attempt 2: wait up to 1.0 seconds
+attempt 3: wait up to 2.0 seconds
+attempt 4: wait up to 4.0 seconds
+attempt 5: wait up to 8.0 seconds
+~~~
+
+You can compute `cap = min(maxDelay, baseDelay * 2^retryIndex)`, then apply **full jitter** by picking a random wait between **0 and cap** instead of every client waiting the full cap.
+
+Illustrative pseudocode:
 
 ~~~text
 retryIndex = 0
@@ -514,39 +514,39 @@ while retryIndex < maxRetries:
     retryIndex = retryIndex + 1
 ~~~
 
-Đây chỉ là **thuật toán minh họa**, không phải code production. Mỗi phép gửi phải có timeout riêng; toàn bộ thao tác cần **deadline**, giới hạn số retry và xử lý hủy. Hàm `classify` còn phải xét **POST có chống trùng hay chưa**, trạng thái request và mã lỗi nghiệp vụ.
+This is an **illustrative algorithm**, not production code. Each attempt needs its own timeout; the entire operation needs an **overall deadline**, retry count cap, and cancellation support. `classify` must also inspect **whether POST has duplicate protection**, request state, and business error codes.
 
-### 11.2. Retry-After là tín hiệu, không phải lời hứa thành công
+### 11.2. `Retry-After` Is a Signal, Not a Guarantee of Success
 
-Nếu server trả:
+If the server returns:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
 Retry-After: 120
 ~~~
 
-client có thể cân nhắc chờ **120 giây** trước khi thử lại. Nhưng nếu deadline nghiệp vụ chỉ còn 10 giây, nó nên **dừng và báo trạng thái thích hợp**, không tự đặt người dùng chờ ngoài hợp đồng.
+the client may consider waiting **120 seconds** before retrying. Yet if the business deadline has only 10 seconds left, it should **stop and report the appropriate state**, never forcing the user to wait past contract limits.
 
-Nếu `Retry-After` là HTTP-date, cần xử lý đúng cú pháp HTTP-date và đồng hồ. Một client nên tránh tin tuyệt đối vào mốc thời gian không hợp lệ, âm hoặc xa bất thường; áp dụng chính sách giới hạn và báo lỗi quan sát khi cần.
+When `Retry-After` is an HTTP-date, parse HTTP-dates and account for clock handling properly. Clients should avoid blindly trusting invalid, negative, or absurdly distant timestamps; enforce sensible caps and emit observability alerts when needed.
 
-### 11.3. Giới hạn để tránh retry storm
+### 11.3. Limits to Prevent Retry Storms
 
-Các điều kiện cần thiết:
+Essential controls:
 
-- **Maximum attempts:** tổng số lần gọi được phép, kể cả lần đầu.
-- **Per-attempt timeout:** mỗi request không chờ vô hạn.
-- **Overall deadline:** toàn bộ tác vụ có giới hạn phù hợp nghiệp vụ.
-- **Retry budget:** giới hạn tỷ lệ hoặc tổng lưu lượng retry trên lưu lượng thực.
-- **Backoff + jitter:** giảm đồng bộ truy cập.
-- **Circuit breaker:** tạm ngừng gọi phụ thuộc đang thất bại liên tục.
-- **Rate limiting:** client chủ động không vượt quota đã biết.
-- **Cancellation:** khi người dùng/hệ thống đã hủy tác vụ, không tiếp tục retry vô ích.
+- **Maximum attempts:** total allowed attempts, including the initial call.
+- **Per-attempt timeout:** no single request waits forever.
+- **Overall deadline:** whole operation bounded appropriately for the business flow.
+- **Retry budget:** caps retry ratio or volume relative to normal traffic.
+- **Backoff + jitter:** spreads out synchronized attempts.
+- **Circuit breaker:** temporarily halts calls to persistently failing dependencies.
+- **Rate limiting:** client proactively stays within known quotas.
+- **Cancellation:** once user/system cancels the task, abort fruitless retries.
 
-Không nên retry ở **nhiều tầng cùng lúc** mà không điều phối. Nếu SDK retry 3 lần, service retry 3 lần, gateway retry 3 lần, một yêu cầu có thể biến thành hàng chục lần gọi upstream.
+Avoid **uncoordinated multi-layer retries**. If the SDK retries 3 times, the backend service retries 3 times, and the gateway retries 3 times, one request can multiply into dozens of upstream calls.
 
-## 12. Khi nào cần đọc lại trạng thái thay vì gửi lại request?
+## 12. When Should You Re-Read State Instead of Resending the Request?
 
-Tình huống cập nhật đơn hàng:
+Order update scenario:
 
 ~~~http
 GET /v1/orders/ord-501 HTTP/1.1
@@ -562,42 +562,42 @@ ETag: "order-v7"
 {
   "id": "ord-501",
   "status": "READY",
-  "deliveryNote": "Giao buổi sáng"
+  "deliveryNote": "Morning delivery"
 }
 ~~~
 
-Client gửi PATCH kèm `If-Match: "order-v7"` nhưng nhận **412** vì người dùng khác đã chỉnh ghi chú. Lúc này có hai cách sai:
+The client sends PATCH with `If-Match: "order-v7"` and receives **412** because another user edited the note. Two wrong reactions:
 
-- Retry vô hạn cùng PATCH và ETag cũ; kết quả 412 lặp lại.
-- Bỏ `If-Match` để bắt buộc server ghi đè; có thể làm mất thay đổi của người khác.
+- Retrying the exact same PATCH and stale ETag forever; repeating 412 endlessly.
+- Stripping `If-Match` to force an overwrite; potentially wiping out the other user's edit.
 
-**Luồng đúng hơn:**
+**Better flow:**
 
 ~~~text
-1. GET bản hiện tại, lấy ETag mới.
-2. So sánh trạng thái mới với ý định cập nhật ban đầu.
-3. Nếu có thể hợp nhất an toàn, tạo PATCH/PUT mới.
-4. Gửi với If-Match mới.
-5. Nếu vẫn xung đột, giới hạn số lần xử lý và yêu cầu quyết định nghiệp vụ.
+1. GET current representation and fresh ETag.
+2. Compare fresh state against original update intent.
+3. If safely mergeable, build a new PATCH/PUT.
+4. Send with the new If-Match.
+5. If conflicts persist, cap attempts and request a business decision.
 ~~~
 
-Một số tình huống có thể dùng version hoặc compare-and-swap trong body thay vì ETag, nhưng hợp đồng phải quy định nhất quán và tránh lost update.
+Some scenarios use version numbers or compare-and-swap fields in the body instead of ETags, yet the contract must enforce consistency and prevent lost updates.
 
-## 13. Error contract chuẩn hóa: HTTP status + Problem Details + chính sách hành động
+## 13. Standardized Error Contracts: HTTP Status + Problem Details + Action Policy
 
-Một response có status code hợp lệ vẫn chưa đủ nếu client cần biết **sửa trường nào**, **có nên retry** hoặc **lấy trạng thái ở đâu**.
+A valid status code is still insufficient if clients need to know **which field to fix**, **whether to retry**, or **where to check state**.
 
-**RFC 9457 Problem Details for HTTP APIs** định nghĩa các trường chung như:
+**RFC 9457 Problem Details for HTTP APIs** defines common fields such as:
 
-- `type`: URI nhận diện loại vấn đề; có thể trỏ tới tài liệu mô tả.
-- `title`: tiêu đề ngắn, ổn định về loại vấn đề.
-- `status`: mã HTTP phản ánh response.
-- `detail`: mô tả tình huống cụ thể, thường dành cho con người.
-- `instance`: URI nhận diện lần xuất hiện cụ thể khi thích hợp.
+- `type`: URI identifying the problem type; may point to documentation.
+- `title`: short, stable summary of the problem type.
+- `status`: HTTP code matching the response.
+- `detail`: specific incident description, generally for humans.
+- `instance`: URI identifying the specific occurrence when appropriate.
 
-API có thể bổ sung **extension members** như `code`, `invalidParams`, `retryable`, `requestId`, `resourceId` theo **hợp đồng riêng**.
+APIs can add **extension members** like `code`, `invalidParams`, `retryable`, `requestId`, and `resourceId` per **custom contract**.
 
-### 13.1. Lỗi cần sửa request
+### 13.1. Error Requiring a Request Fix
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -605,21 +605,21 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/validation-failed",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid data",
   "status": 422,
-  "detail": "Có một hoặc nhiều trường không đạt yêu cầu.",
+  "detail": "One or more fields fail validation.",
   "code": "VALIDATION_FAILED",
   "retryable": false,
   "invalidParams": [
-    { "name": "items[0].quantity", "reason": "Phải lớn hơn 0." }
+    { "name": "items[0].quantity", "reason": "Must be greater than 0." }
   ],
   "requestId": "req-901"
 }
 ~~~
 
-**Hành động:** sửa body và tạo request phù hợp. `retryable=false` là một **quy ước của API ví dụ**, không phải field bắt buộc trong RFC 9457.
+**Action:** fix the body and construct a new request. `retryable=false` is an **example API convention**, not a required RFC 9457 field.
 
-### 13.2. Lỗi tạm thời có thể thử lại
+### 13.2. Transient Error That Can Be Retried
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -628,36 +628,36 @@ Retry-After: 15
 
 {
   "type": "https://api.example.com/problems/temporary-unavailable",
-  "title": "Dịch vụ tạm không sẵn sàng",
+  "title": "Service temporarily unavailable",
   "status": 503,
-  "detail": "Hãy thử lại sau khi dịch vụ phục hồi.",
+  "detail": "Please try again after the service recovers.",
   "code": "TEMPORARY_UNAVAILABLE",
   "retryable": true,
   "requestId": "req-902"
 }
 ~~~
 
-**Hành động:** nếu operation có thể retry an toàn, chờ theo `Retry-After` và chính sách deadline. Nếu đó là POST tạo đơn không chống trùng mà response đang mơ hồ về tác dụng phụ, client **vẫn cần đối soát**.
+**Action:** if the operation is safe to retry, wait per `Retry-After` and deadline policy. If it was an unprotected order-creation POST whose side effects are ambiguous, the client **still needs to reconcile**.
 
-### 13.3. Không đánh đồng HTTP retry và sửa request mới
+### 13.3. Never Equate HTTP Retry with Sending a Fixed New Request
 
-Một request sau khi sửa `quantity` hoặc làm mới `If-Match` không còn là **cùng request** theo nghĩa retry y nguyên. Đây là **quy trình khôi phục sau lỗi** có hành động mới. Phân biệt này hữu ích khi đo metric: số lỗi validation được người dùng sửa không nên tính là retry kỹ thuật của hạ tầng.
+A request sent after fixing `quantity` or refreshing `If-Match` is no longer **the same request** in the retry sense. It is an **error recovery workflow** issuing a new action. Distinguishing these helps telemetry: user-corrected validation errors should not be counted as technical infrastructure retries.
 
-### 13.4. Ưu tiên của các tín hiệu
+### 13.4. Signal Precedence
 
-Khi xây quyết định, có thể theo trình tự:
+When making decisions, follow this order:
 
-1. **Kết quả nhận được là HTTP response hay lỗi truyền tải không status?**
-2. **Operation có thể phát sinh tác dụng phụ hoặc cần precondition không?**
-3. **HTTP status và error `code/type` có mô tả hành động cụ thể không?**
-4. **`Retry-After` hoặc metadata quota có giới hạn thời điểm retry không?**
-5. **Chính sách tổng thể của client có cho retry trong deadline không?**
+1. **Was an HTTP response received, or was it a statusless transport failure?**
+2. **Can the operation cause side effects or require preconditions?**
+3. **Do the HTTP status and error `code/type` define a concrete action?**
+4. **Do `Retry-After` or quota metadata constrain retry timing?**
+5. **Does overall client policy permit retrying within the deadline?**
 
-Trường `retryable` chỉ nên là **gợi ý được hiểu trong bối cảnh**, không được ưu tiên cao hơn các biện pháp chống trùng và kiểm soát quyền.
+`retryable` should only be a **context-sensitive hint**, never overriding duplicate protection or authorization controls.
 
-## 14. Phác thảo hợp đồng OpenAPI cho retry và validation
+## 14. Sketching an OpenAPI Contract for Retries and Validation
 
-Ví dụ OpenAPI 3.1 rút gọn về một endpoint tạo đơn:
+Abbreviated OpenAPI 3.1 example for an order creation endpoint:
 
 ~~~yaml
 openapi: 3.1.0
@@ -667,11 +667,11 @@ info:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn theo ý định nghiệp vụ có thể đối soát
+      summary: Create an order with reconcilable business intent
       description: >
-        Nếu endpoint hỗ trợ Idempotency-Key, client sử dụng
-        cùng khóa cho cùng ý định và cùng dữ liệu theo chính sách
-        thời hạn lưu khóa đã được công bố riêng.
+        If the endpoint supports Idempotency-Key, clients use the
+        same key for the same intent and payload within the separately
+        published key retention policy.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -679,8 +679,8 @@ paths:
           schema:
             type: string
           description: >
-            Khóa chống trùng nếu được dịch vụ hỗ trợ; phạm vi và TTL
-            phải được mô tả trong hợp đồng tích hợp.
+            Duplicate-prevention key if supported by the service; scope and TTL
+            must be documented in the integration contract.
       requestBody:
         required: true
         content:
@@ -705,34 +705,34 @@ paths:
                         minimum: 1
       responses:
         "201":
-          description: Đơn hàng được tạo
+          description: Order created
         "400":
-          description: Request sai cú pháp
+          description: Malformed request syntax
         "409":
-          description: Xung đột theo quy tắc nghiệp vụ
+          description: Conflict per business rules
         "422":
-          description: Dữ liệu hợp cú pháp nhưng không hợp lệ
+          description: Syntactically valid but semantically invalid data
         "429":
-          description: Vượt giới hạn tốc độ
+          description: Rate limit exceeded
           headers:
             Retry-After:
-              description: Delta-seconds hoặc HTTP-date nếu có
+              description: Delta-seconds or HTTP-date if available
               schema:
                 type: string
         "503":
-          description: Dịch vụ tạm không sẵn sàng
+          description: Service temporarily unavailable
           headers:
             Retry-After:
-              description: Khoảng chờ nếu có
+              description: Wait duration if available
               schema:
                 type: string
 ~~~
 
-Đây là **khung minh họa**, chưa có security scheme, response schema, đầy đủ header/status hoặc định nghĩa Problem Details. Hợp đồng triển khai phải nêu rõ **endpoint có thật sự hỗ trợ Idempotency-Key hay không** và cách phát lại kết quả. Một OpenAPI chỉ liệt kê 503 nhưng không mô tả **chiến lược retry và chống trùng** vẫn chưa đáp ứng nhu cầu tích hợp đáng tin cậy.
+This is an **illustrative skeleton**, omitting security schemes, response schemas, full headers/statuses, and Problem Details definitions. Implementation contracts must state explicitly **whether the endpoint actually supports Idempotency-Key** and how results replay. An OpenAPI spec listing 503 without describing **retry and duplicate-prevention strategies** falls short of reliable integration needs.
 
-## 15. Trường hợp bất đồng bộ: polling không phải retry tạo tài nguyên
+## 15. Asynchronous Cases: Polling Is Not Retrying Resource Creation
 
-Giả sử tác vụ xuất báo cáo chạy lâu:
+Suppose a report export job runs long:
 
 ~~~http
 POST /v1/reports HTTP/1.1
@@ -742,7 +742,7 @@ Content-Type: application/json
 { "month": "2026-11" }
 ~~~
 
-Server chấp nhận:
+Server accepts:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -756,7 +756,7 @@ Content-Type: application/json
 }
 ~~~
 
-Client nên **poll tài nguyên job** theo quy tắc được công bố:
+The client should **poll the job resource** per published rules:
 
 ~~~http
 GET /v1/report-jobs/job-507 HTTP/1.1
@@ -764,54 +764,54 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Nếu job trả `RUNNING`, client chờ rồi GET lại sau khoảng phù hợp. **Đây là polling trạng thái**, không phải gửi lại POST tạo báo cáo. Nếu job `FAILED`, client cần đọc mã lỗi công việc để biết có được tạo job mới hay cần sửa tham số.
+If the job returns `RUNNING`, the client waits and `GET`s again after an appropriate interval. **This is status polling**, not resending the report-creation POST. If the job turns `FAILED`, the client inspects the job error code to see whether creating a new job or fixing parameters is needed.
 
-**202 Accepted không có nghĩa xử lý đã thành công**, và không phải cứ chưa thấy báo cáo là nên gửi lại POST. Khi job có deadline hoặc hết hạn, tài liệu phải chỉ rõ quy tắc hủy, tra cứu và xử lý kết quả sau gián đoạn.
+**202 Accepted does not mean processing succeeded**, nor should an unready report trigger another POST. When jobs expire or have deadlines, documentation must explain cancellation, lookup, and recovery after disruptions.
 
-## 16. Tình huống xuyên suốt: tạo đơn, xác nhận và đối soát sau lỗi
+## 16. End-to-End Scenario: Creating, Confirming, and Reconciling Orders After Errors
 
-Hệ thống A tạo đơn tại hệ thống B. Phía A cần đảm bảo một đơn nguồn không bị tạo thành nhiều đơn ở B và không bỏ sót khi kết nối chập chờn.
+System A creates orders in System B. System A must ensure a single source order never duplicates in B and is never dropped during flaky connectivity.
 
-### 16.1. Quyết định hợp đồng
+### 16.1. Contract Decisions
 
-| Yếu tố | Quy tắc minh họa |
+| Element | Illustrative Rule |
 | --- | --- |
-| **Định danh nguồn** | `externalOrderId` duy nhất trong phạm vi đối tác |
-| **Tạo đơn** | `POST /v1/orders` với `Idempotency-Key` được B hỗ trợ |
-| **Tra cứu kết quả** | `GET /v1/orders/by-external-id/{externalOrderId}` với quyền phù hợp |
-| **Validation** | 400/422 + mã lỗi và vị trí trường sai |
-| **Trạng thái đơn** | 409 khi chuyển trạng thái không hợp lệ |
-| **Đồng thời** | 412 khi điều kiện `If-Match` không thỏa |
-| **Quá tải** | 429/503, có thể kèm `Retry-After` |
-| **Timeout không rõ kết quả** | Tra cứu theo ID hoặc khóa trước khi tạo lại |
-| **Giới hạn retry** | Số lần, backoff+jitter và deadline do A quy định |
-| **Theo dõi** | Mỗi attempt có request ID; các attempt của cùng ý định có correlation ID phù hợp |
+| **Source identifier** | `externalOrderId` unique per partner |
+| **Order creation** | `POST /v1/orders` with `Idempotency-Key` supported by B |
+| **Result lookup** | `GET /v1/orders/by-external-id/{externalOrderId}` with proper permissions |
+| **Validation** | 400/422 + error code and faulty field paths |
+| **Order state** | 409 on invalid state transitions |
+| **Concurrency** | 412 when `If-Match` precondition fails |
+| **Overload** | 429/503, optionally with `Retry-After` |
+| **Timeout with unknown outcome** | Look up by ID or key before recreating |
+| **Retry bounds** | Attempt limit, backoff+jitter, and deadline enforced by A |
+| **Tracing** | Each attempt gets a request ID; attempts for one intent share an appropriate correlation ID |
 
-URI tra cứu `/by-external-id/` và hành vi idempotency ở bảng là **lựa chọn minh họa**, không phải đặc tính bắt buộc của mọi API.
+The `/by-external-id/` lookup URI and idempotency behavior in the table are **illustrative choices**, not universal requirements of every API.
 
-### 16.2. Luồng quyết định sau khi gửi POST
+### 16.2. Decision Flow After Sending POST
 
 ~~~mermaid
 flowchart TD
-    A["POST tạo đơn với business ID và idempotency key"] --> B{"Nhận kết quả gì?"}
-    B -->|"201/200 theo hợp đồng"| C["Ghi nhận đơn được tạo"]
-    B -->|"400/422"| D["Sửa request rồi gửi ý định phù hợp"]
-    B -->|"401/403"| E["Xử lý xác thực hoặc quyền"]
-    B -->|"409/412"| F["Đọc trạng thái, giải quyết xung đột"]
-    B -->|"429/503"| G{"Có thể retry an toàn và còn deadline?"}
-    G -->|"Có"| H["Chờ Retry-After/backoff+jitter"]
+    A["POST create order with business ID and idempotency key"] --> B{"What outcome arrived?"}
+    B -->|"201/200 per contract"| C["Record order created"]
+    B -->|"400/422"| D["Fix request then send valid intent"]
+    B -->|"401/403"| E["Handle authentication or permissions"]
+    B -->|"409/412"| F["Read state, resolve conflict"]
+    B -->|"429/503"| G{"Safe to retry and deadline remains?"}
+    G -->|"Yes"| H["Wait Retry-After/backoff+jitter"]
     H --> A
-    G -->|"Không"| I["Đối soát hoặc chuyển xử lý"]
-    B -->|"504/timeout/mất kết nối"| J["Tra cứu kết quả bằng ID/khóa"]
-    J --> K{"Đơn đã tồn tại đúng ý định?"}
-    K -->|"Có"| C
-    K -->|"Không rõ"| I
-    K -->|"Chưa, được phép gửi lại"| A
+    G -->|"No"| I["Reconcile or escalate"]
+    B -->|"504/timeout/connection lost"| J["Look up outcome by ID/key"]
+    J --> K{"Order already exists with matching intent?"}
+    K -->|"Yes"| C
+    K -->|"Unknown"| I
+    K -->|"Not yet, permitted to resend"| A
 ~~~
 
-Sơ đồ đơn giản hóa quy trình; trong triển khai thật, nhánh `504` **có thể cũng cần chống trùng** như timeout. Với `429/503`, dù server cho phép retry, client vẫn phải tuân thủ policy về tác dụng phụ, quota, deadline và an toàn.
+This diagram simplifies the flow; in real implementations, the `504` branch **may also require duplicate protection** just like timeouts. On `429/503`, even when the server allows retries, clients must respect side-effect policies, quotas, deadlines, and safety checks.
 
-### 16.3. Một ví dụ lỗi có hướng hành động
+### 16.3. Actionable Error Example
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -819,165 +819,165 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-already-exists",
-  "title": "Đơn hàng nguồn đã tồn tại",
+  "title": "Source order already exists",
   "status": 409,
   "code": "EXTERNAL_ORDER_ID_CONFLICT",
-  "detail": "externalOrderId đã được sử dụng với dữ liệu khác.",
+  "detail": "externalOrderId has already been used with different data.",
   "externalOrderId": "partner-a-781",
   "retryable": false
 }
 ~~~
 
-Trường hợp này **không nên tự động retry cùng dữ liệu**. Client cần đối soát hai bên xem request nào đã tạo đơn và liệu cùng business ID đã được dùng với payload khác. API không nên trả dữ liệu của đơn thuộc đối tác khác chỉ vì client đoán được ID.
+This case **must not auto-retry with the same data**. The client needs to reconcile which request created the order and whether the same business ID was reused with another payload. APIs must never disclose another partner's order data merely because a client guessed an ID.
 
-### 16.4. Ma trận kiểm thử chấp nhận
+### 16.4. Acceptance Test Matrix
 
-| Thử nghiệm | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| Request có `quantity=-2` | 422/400 theo hợp đồng; không tự động retry |
-| Token hết hạn | 401; làm mới credential hợp lệ có giới hạn |
-| Không có quyền tạo cho tenant khác | 403/404 theo chính sách; không vượt quyền |
-| Đơn đã hủy nhưng client xác nhận lại | 409; đọc trạng thái và xử lý nghiệp vụ |
-| ETag cũ | 412; GET lại và điều chỉnh, không bỏ `If-Match` |
-| Vượt rate limit | 429; tuân theo chờ/quota |
-| Service quá tải ngắn hạn | 503; backoff+jitter, deadline, retry an toàn |
-| Gateway timeout sau khi B đã commit | Tra cứu/khóa chống trùng, không tạo đơn thứ hai |
-| Gửi lại cùng idempotency key + payload | Không lặp tác dụng phụ theo cam kết |
-| Gửi cùng key nhưng payload khác | Lỗi hợp đồng hoặc từ chối theo chính sách chống trùng |
-| Retry có nhiều tầng | Tổng số attempt bị kiểm soát |
-| Request không có replayable body | Không tự retry nếu không thể tái tạo body |
-| Job 202 còn chạy | GET job theo polling, không POST tạo job lần nữa |
-| Quá deadline | Dừng retry, ghi trạng thái cần đối soát hoặc báo lỗi rõ |
-| Lỗi có `requestId` | Log và trace truy xuất được, không lộ dữ liệu nhạy cảm |
+| Request with `quantity=-2` | 422/400 per contract; no automatic retry |
+| Expired token | 401; bounded refresh via valid credentials |
+| Unauthorized to create for another tenant | 403/404 per policy; no privilege escalation |
+| Cancelled order confirmed again | 409; read state and handle business logic |
+| Stale ETag | 412; re-GET and adjust, do not drop `If-Match` |
+| Rate limit exceeded | 429; honor wait/quota |
+| Brief service overload | 503; backoff+jitter, deadline, safe retry |
+| Gateway timeout after B committed | Lookup/idempotency key prevents duplicate order |
+| Resend with same idempotency key + payload | No duplicate side effects per commitment |
+| Same key with different payload | Contract error or rejection per duplicate policy |
+| Multi-layer retries | Total attempt count remains bounded |
+| Request without replayable body | No auto-retry if body cannot be reconstructed |
+| 202 job still running | Poll GET job, never POST a new job |
+| Deadline exceeded | Stop retrying, mark for reconciliation or report clear error |
+| Error with `requestId` | Logs and traces correlate cleanly without leaking sensitive data |
 
-## 17. Bảo mật và vận hành khi đưa retry vào production
+## 17. Security and Operations When Putting Retries into Production
 
-### 17.1. Đừng tạo thêm nguy cơ từ cơ chế phục hồi
+### 17.1. Do Not Introduce New Risks via Recovery Mechanisms
 
-- **Xác thực lại khi cần**: token hết hạn hoặc bị thu hồi phải theo quy trình hợp lệ, không tự bỏ qua kiểm tra TLS hay phân quyền.
-- **Không dùng URL có chứa token để retry thuận tiện hơn**: URL có thể lưu trong log/proxy.
-- **Không gửi raw body nhạy cảm vào log lỗi**; chỉ ghi metadata an toàn và ID truy vết.
-- **Không để retry vượt kiểm soát quyền** khi tài nguyên, tenant hoặc chính sách đã thay đổi.
-- **Không chuyển thao tác có tác dụng phụ thành GET** chỉ để đạt tính idempotent theo nhãn method.
-- **Không dùng error message tự do làm công tắc retry**; thông điệp có thể được dịch hoặc đổi câu chữ.
+- **Re-authenticate properly**: expired or revoked tokens must follow valid flows; never bypass TLS checks or authorization.
+- **Never put tokens in URLs just to make retries convenient**: URLs end up in logs and proxy histories.
+- **Never send sensitive raw bodies to error logs**; log safe metadata and trace IDs only.
+- **Never let retries bypass authorization** when resources, tenants, or policies have changed.
+- **Never turn side-effecting operations into GET** just to claim HTTP idempotency.
+- **Never use free-text error messages as retry switches**; messages can be translated or reworded.
 
-### 17.2. Các metric hữu ích
+### 17.2. Useful Metrics
 
-| Metric | Giúp trả lời |
+| Metric | Helps Answer |
 | --- | --- |
-| Tỷ lệ lỗi theo HTTP status + error code | Sai yêu cầu hay sự cố tạm thời? |
-| Retry attempts trên mỗi nghiệp vụ | Có bị tăng tải do lặp không? |
-| Retry success rate | Retry có thực sự giúp phục hồi không? |
-| Tổng thời gian từ lần đầu đến kết quả cuối | Độ trễ với người dùng/đối tác ra sao? |
-| Tỷ lệ `UNKNOWN_OUTCOME` hoặc đối soát thủ công | Có thể mất response sau commit nhiều không? |
-| Tỷ lệ duplicate/idempotency conflict | Có bị retry tạo trùng hoặc reuse key sai không? |
-| 429 và thời gian chờ | Client có tuân thủ rate limit không? |
-| 503/504, timeout, circuit breaker open | Upstream có đang quá tải hoặc không ổn định không? |
+| Error rate by HTTP status + error code | Bad requests or transient disruptions? |
+| Retry attempts per business operation | Is retry traffic inflating load? |
+| Retry success rate | Are retries actually recovering requests? |
+| End-to-end latency from first attempt to final outcome | What is the user/partner latency? |
+| `UNKNOWN_OUTCOME` or manual reconciliation rate | Are post-commit response drops happening frequently? |
+| Duplicate/idempotency conflict rate | Are retries creating duplicates or misusing keys? |
+| 429s and wait times | Are clients honoring rate limits? |
+| 503/504, timeouts, circuit breaker opens | Is upstream overloaded or unstable? |
 
-**Request ID** nên khác nhau cho từng attempt và có thể liên hệ với **operation/correlation ID** xuyên nhiều attempt. Đừng lưu idempotency key công khai trong log nếu nó có thể được dùng để suy đoán hoặc khai thác trạng thái nghiệp vụ; áp dụng chính sách bảo vệ dữ liệu và TTL phù hợp.
+**Request IDs** should differ per attempt and link via **operation/correlation IDs** across attempts. Avoid logging public idempotency keys if they can be used to probe or infer business state; enforce appropriate data protection and TTL policies.
 
-### 17.3. Circuit breaker, queue và dead-letter queue
+### 17.3. Circuit Breakers, Queues, and Dead-Letter Queues
 
-Trong hệ thống tích hợp hàng loạt, retry tức thời không phải lựa chọn duy nhất:
+In high-volume integrations, immediate inline retries are not the only tool:
 
-- **Circuit breaker** giới hạn gọi tới dịch vụ đang thất bại, cho phép thử lại thăm dò khi thích hợp.
-- **Queue** có thể dàn lưu lượng theo khả năng xử lý; mỗi message vẫn cần định danh và cơ chế xử lý lặp.
-- **Dead-letter queue** lưu những công việc không thể xử lý sau số lần phù hợp để kiểm tra/thao tác lại.
-- **Outbox/inbox hoặc deduplication** có thể giúp phối hợp thay đổi dữ liệu với phát/tái nhận sự kiện, khi kiến trúc cần.
+- **Circuit breakers** throttle calls to persistently failing dependencies, probing recovery cautiously.
+- **Queues** smooth traffic to match processing capacity; each message still needs identifiers and duplicate handling.
+- **Dead-letter queues** capture items still failing after bounded retries for inspection/reprocessing.
+- **Outbox/inbox or deduplication** coordinates data mutations with event emission/consumption when architectures require it.
 
-Không tự động đưa mọi lỗi vào queue retry vô hạn. Lỗi validation cần sửa nội dung; lỗi quyền cần sửa cấu hình; lỗi xung đột cần xử lý trạng thái; chỉ những lỗi tạm thời phù hợp mới nên được tự thử lại.
+Never shove every failed request into an infinite retry queue. Validation errors need fixed content; permission errors need config fixes; state conflicts need state reconciliation; only appropriate transient failures belong in automated retries.
 
-## 18. Các ngộ nhận phổ biến cần tránh
+## 18. Common Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu chính xác hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Cứ 5xx là retry.” | 5xx có thể là bug cố định; thao tác ghi còn có kết quả chưa biết |
-| “4xx không bao giờ retry.” | 429 có thể retry sau chờ; 401 có thể gửi lại sau refresh credential; 409/412 cần thao tác phục hồi |
-| “Đã timeout nghĩa là server chưa làm gì.” | Request có thể đã commit, response chỉ bị mất |
-| “504 chứng minh upstream không chạy.” | Gateway timeout không quyết định kết quả nghiệp vụ |
-| “Retry và sửa request là một việc.” | Sửa dữ liệu/đổi precondition tạo yêu cầu mới, khác retry kỹ thuật y nguyên |
-| “POST có thể retry vì body giống nhau.” | POST không tự idempotent; cần hợp đồng chống trùng |
-| “Thêm Idempotency-Key là đã chống trùng.” | Server phải kiểm soát phạm vi, TTL, payload, cạnh tranh và tác dụng phụ |
-| “PUT idempotent nên có thể ghi lại mãi.” | Retry với trạng thái cũ có thể ghi đè thay đổi của bên khác |
-| “Retry-After là số milliseconds.” | Có thể là delta-seconds hoặc HTTP-date |
-| “Càng nhiều retry càng đáng tin.” | Có thể gây quá tải và tăng độ trễ; cần budget/deadline |
-| “429 chỉ có giới hạn một vài giây.” | Cũng có thể là quota dài hạn, cần metadata/hợp đồng |
-| “409 luôn có thể thử lại ngay.” | Nhiều xung đột cần sửa trạng thái hoặc quyết định nghiệp vụ |
-| “412 có thể xử lý bằng bỏ If-Match.” | Làm vậy có nguy cơ lost update |
-| “202 Accepted nghĩa là tác vụ xong.” | 202 chỉ nói request được chấp nhận để xử lý |
-| “Ứng dụng nhận 304 cần retry vì không có body.” | 304 là xác thực cache, không phải lỗi; dùng body đã lưu |
-| “Một trường retryable=true đủ quyết định.” | Còn method, idempotency, side effects, deadline và quyền |
-| “Không có HTTP status thì coi là 500.” | Lỗi truyền tải phải giữ trạng thái UNKNOWN khi cần |
+| "Always retry 5xx." | 5xx can be a deterministic bug; writes may also have unknown outcomes |
+| "Never retry 4xx." | 429 can retry after waiting; 401 can resend after refreshing credentials; 409/412 need recovery actions |
+| "A timeout means the server did nothing." | The request may have committed and only the response dropped |
+| "504 proves upstream never ran." | Gateway timeouts do not determine business execution outcomes |
+| "Retrying and fixing a request are the same." | Fixing data or preconditions creates a new request, unlike technical identical retries |
+| "POST can retry because the body is identical." | POST is not idempotent on its own; a duplicate-protection contract is required |
+| "Adding Idempotency-Key automatically prevents duplicates." | The server must enforce scope, TTL, payload checks, concurrency, and side effects |
+| "PUT is idempotent so we can always resend it." | Stale retries can overwrite newer changes from other actors |
+| "Retry-After is in milliseconds." | It is delta-seconds or an HTTP-date |
+| "More retries means higher reliability." | Can worsen overload and latency; budgets and deadlines are essential |
+| "429 is always a few-second burst limit." | It may reflect long-term quotas requiring metadata/contract inspection |
+| "409 can always be retried immediately." | Many conflicts require refreshing state or business decisions |
+| "412 can be solved by omitting If-Match." | Doing so risks lost updates |
+| "202 Accepted means the task finished." | 202 only means the request was accepted for processing |
+| "Apps receiving 304 should retry because there is no body." | 304 is cache validation, not an error; reuse the cached body |
+| "A `retryable=true` field is enough to decide." | Method, idempotency, side effects, deadlines, and permissions still matter |
+| "No HTTP status means treat as 500." | Transport failures must preserve UNKNOWN status when applicable |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** API trả 422 vì `quantity=-5`. Client nên retry nguyên request sau một giây?
+**Q1.** The API returns 422 because `quantity=-5`. Should the client retry the exact same request after one second?
 
-**Trả lời:** Không. Lỗi dữ liệu không tự hết; cần sửa quantity theo schema rồi gửi yêu cầu hợp lệ.
+**Answer:** No. Data errors do not fix themselves; update `quantity` per schema and send a valid request.
 
-**Câu 2.** API trả 503 kèm `Retry-After: 30` cho GET danh mục. Có thể làm gì?
+**Q2.** The API returns 503 with `Retry-After: 30` for a catalog GET. What can be done?
 
-**Trả lời:** Nếu còn deadline và giới hạn retry, có thể chờ ít nhất theo chỉ dẫn phù hợp rồi gửi lại GET. Thêm backoff/jitter khi cần để tránh retry storm.
+**Answer:** If deadline and retry budget allow, wait at least the indicated duration and resend the GET. Add backoff/jitter as needed to prevent retry storms.
 
-**Câu 3.** POST tạo đơn bị read timeout sau khi client đã gửi đầy đủ body. Có thể kết luận không có đơn nào được tạo?
+**Q3.** A POST creating an order hits a read timeout after sending the full body. Can we conclude no order was created?
 
-**Trả lời:** Không. Server có thể đã commit nhưng response bị mất. Cần dùng idempotency key hoặc tra cứu theo business ID để đối soát trước khi gửi lại.
+**Answer:** No. The server may have committed while the response dropped. Use an idempotency key or look up by business ID to reconcile before resending.
 
-**Câu 4.** Client nhận 412 khi PUT với `If-Match` cũ. Có nên bỏ `If-Match` và gửi lại?
+**Q4.** Client receives 412 on a PUT with a stale `If-Match`. Should it drop `If-Match` and resend?
 
-**Trả lời:** Không. Nên GET phiên bản mới, quyết định hợp nhất thay đổi và gửi request mới với precondition đúng.
+**Answer:** No. GET the latest version, decide how to merge changes, and send a new request with the current precondition.
 
-**Câu 5.** Client nhận 401 do token hết hạn; refresh thành công. Đây có phải bằng chứng 401 luôn là retryable?
+**Q5.** Client gets 401 due to an expired token and refreshes successfully. Does this prove 401 is always retryable?
 
-**Trả lời:** Không. Đây là **phục hồi xác thực có hành động**, thường được giới hạn; nếu refresh thất bại hoặc credential không hợp lệ vĩnh viễn, phải dừng.
+**Answer:** No. This is **bounded action-driven auth recovery**; if refreshing fails or credentials are permanently invalid, stop.
 
-**Câu 6.** 429 và 409 đều là 4xx. Vì sao không thể xử lý giống nhau?
+**Q6.** Both 429 and 409 are 4xx. Why can't they be handled identically?
 
-**Trả lời:** 429 thường là giới hạn tốc độ nên có thể chờ rồi retry; 409 là xung đột trạng thái, có thể cần đọc lại/sửa quy trình và không nên retry y nguyên.
+**Answer:** 429 is typically a rate limit that clears after waiting; 409 is a state conflict requiring state refresh or workflow adjustments rather than identical retries.
 
-**Câu 7.** Có thể dùng `retryable=true` trong JSON lỗi để tự động retry mọi POST không?
+**Q7.** Can `retryable=true` in error JSON be used to auto-retry every POST?
 
-**Trả lời:** Không. Đây chỉ là metadata mở rộng của API; client vẫn phải đảm bảo thao tác có cơ chế chống trùng và không vượt deadline/quyền.
+**Answer:** No. That is merely an API extension metadata hint; clients must still ensure duplicate protection and stay within deadlines and permissions.
 
-**Câu 8.** Một GET trả 404 ngay sau khi POST trả 202 cho job mới. Có nên retry GET mãi?
+**Q8.** A GET returns 404 right after a POST returned 202 for a new job. Should the client retry GET forever?
 
-**Trả lời:** Chỉ polling 404 có giới hạn khi hợp đồng công bố sự chậm trễ xuất hiện dữ liệu. Nếu không, 404 có thể là ID sai hoặc quyền không phù hợp.
+**Answer:** Poll 404 within bounds only if the contract explicitly documents eventual visibility. Otherwise, 404 can mean a wrong ID or lacking permissions.
 
-**Câu 9.** DELETE lần đầu trả 204, lần sau trả 404. Có làm DELETE mất tính idempotent không?
+**Q9.** The first DELETE returns 204, and the second returns 404. Does that make DELETE non-idempotent?
 
-**Trả lời:** Không nhất thiết. Hiệu ứng dự kiến đã đạt; response lần hai có thể khác.
+**Answer:** Not necessarily. The intended effect was achieved; subsequent status codes may differ.
 
-**Câu 10.** Tại sao cần jitter thay vì mọi client retry sau đúng một giây?
+**Q10.** Why is jitter needed instead of every client retrying after exactly one second?
 
-**Trả lời:** Jitter giúp phân tán các lần thử lại, giảm khả năng tất cả client cùng dồn tải lên dịch vụ đang phục hồi.
+**Answer:** Jitter spreads out retry attempts, reducing the chance of all clients slamming a recovering service simultaneously.
 
-## 20. Checklist khi xây hợp đồng lỗi và chính sách retry
+## 20. Checklist for Building Error Contracts and Retry Policies
 
-- [ ] Mỗi error code cho biết **nguyên nhân và hành động khuyến nghị**, không chỉ thông báo tự do.
-- [ ] Phân biệt **sửa input**, **sửa xác thực/quyền**, **đọc lại trạng thái**, **retry sau chờ** và **đối soát kết quả chưa biết**.
-- [ ] Không phân loại retry chỉ từ số 4xx/5xx; xét operation và error code.
-- [ ] Phản hồi validation chỉ ra field sai mà không làm lộ dữ liệu nhạy cảm.
-- [ ] 401 có quy trình refresh credential có giới hạn; 403 không bị retry vô hạn.
-- [ ] 409/412 có cơ chế đọc lại trạng thái và xử lý xung đột.
-- [ ] 429/503 có chính sách `Retry-After`, quota và deadline rõ ràng.
-- [ ] 408, 504 và network timeout được xử lý theo mức độ biết chắc kết quả.
-- [ ] POST/PATCH có tác dụng phụ chỉ được retry khi **chống trùng/đối soát** được bảo đảm.
-- [ ] PUT/DELETE được thực thi đúng ngữ nghĩa idempotent và vẫn kiểm soát concurrency.
-- [ ] `Idempotency-Key` có phạm vi, thời hạn, so sánh payload và phối hợp tác dụng phụ.
-- [ ] Có một API/ID để **tra cứu kết quả** sau timeout khi nghiệp vụ cần.
-- [ ] Retry có **max attempts, per-attempt timeout, overall deadline, backoff và jitter**.
-- [ ] Tránh retry nhiều tầng làm nhân số request; có retry budget/circuit breaker khi phù hợp.
-- [ ] Client xử lý body lỗi theo Problem Details hoặc schema ổn định, không dựa vào câu chữ.
-- [ ] 202 và job polling tách khỏi retry request tạo job.
-- [ ] Log/metric có request ID và correlation ID nhưng không lộ token/payload nhạy cảm.
-- [ ] Kiểm thử trường hợp **đã commit nhưng response mất**, duplicate đồng thời và lỗi quota.
-- [ ] Thay đổi mã lỗi, mặc định retry hoặc chính sách TTL được xem như **thay đổi hợp đồng**.
-- [ ] Có quy trình xử lý thủ công khi retry đã hết giới hạn hoặc kết quả vẫn mơ hồ.
+- [ ] Every error code states **the cause and recommended action**, not just free-form text.
+- [ ] Distinguishes **fix input**, **fix auth/permissions**, **re-read state**, **retry after wait**, and **reconcile unknown outcome**.
+- [ ] Never classifies retries solely by 4xx/5xx; considers operation and error code.
+- [ ] Validation responses pinpoint faulty fields without exposing sensitive data.
+- [ ] 401 has bounded credential refresh; 403 does not retry endlessly.
+- [ ] 409/412 provide state refresh and conflict resolution flows.
+- [ ] 429/503 clearly specify `Retry-After`, quotas, and deadlines.
+- [ ] 408, 504, and network timeouts are handled according to outcome certainty.
+- [ ] Side-effecting POST/PATCH operations only retry when **duplicate protection/reconciliation** is guaranteed.
+- [ ] PUT/DELETE uphold idempotent semantics alongside concurrency controls.
+- [ ] `Idempotency-Key` defines scope, TTL, payload comparison, and side-effect coordination.
+- [ ] A lookup API/ID exists to **verify outcomes** after timeouts when needed by business logic.
+- [ ] Retries enforce **max attempts, per-attempt timeout, overall deadline, backoff, and jitter**.
+- [ ] Avoids uncoordinated multi-layer retries; uses retry budgets/circuit breakers where appropriate.
+- [ ] Clients parse error bodies via Problem Details or stable schemas, never prose.
+- [ ] 202 and job polling are separated from retrying job creation.
+- [ ] Logs/metrics capture request IDs and correlation IDs without leaking tokens or sensitive payloads.
+- [ ] Tests cover **committed-but-response-lost**, concurrent duplicates, and quota failures.
+- [ ] Changing error codes, retry defaults, or TTL policies is treated as a **contract change**.
+- [ ] Manual intervention procedures exist when retries exhaust limits or outcomes remain ambiguous.
 
-## 21. Ghi nhớ
+## 21. Takeaways
 
-**Một lỗi “có thể thử lại” phải thỏa cả hai điều kiện:** nguyên nhân có khả năng phục hồi theo thời gian **và** việc thử lại được thực hiện **an toàn cho thao tác cụ thể**. Lỗi validation thường cần sửa request; lỗi quyền cần xử lý danh tính/phân quyền; xung đột cần đọc lại trạng thái; quá tải tạm thời có thể chờ rồi retry; timeout sau thao tác ghi có thể đòi hỏi đối soát trước tiên.
+**A "retryable" error must meet two conditions:** the cause can recover over time **and** retrying is **safe for that specific operation**. Validation errors generally need request fixes; permission errors need identity/authorization fixes; conflicts need state refreshes; temporary overload can wait and retry; timeouts after writes may demand reconciliation first.
 
-Trong hợp đồng API tích hợp, hãy công bố **HTTP status, mã lỗi ổn định, trường dữ liệu sai, chính sách Retry-After, điều kiện chống trùng, cách tra cứu kết quả và giới hạn retry**. Client cần dùng **backoff, jitter và deadline**, không để cơ chế phục hồi tạo thêm tải hoặc tác dụng phụ. Khi hiểu những ranh giới này, hệ thống có thể giảm lỗi dữ liệu, tránh tạo trùng đơn hàng và phục hồi có kiểm soát khi hạ tầng gặp sự cố.
+In integration API contracts, explicitly publish **HTTP statuses, stable error codes, invalid field locations, `Retry-After` policies, duplicate-prevention terms, outcome lookup paths, and retry bounds**. Clients must apply **backoff, jitter, and deadlines**, ensuring recovery logic never triggers load storms or duplicate side effects. Understanding these boundaries reduces data errors, prevents duplicate orders, and enables controlled recovery when infrastructure fails.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*, error responses, method semantics, conditional requests và Retry-After); RFC 6585 (*Additional HTTP Status Codes*, 428/429); RFC 8470 (*Using Early Data in HTTP*, 425); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1. Các URL, mã lỗi mở rộng, thời hạn và chính sách trong bài chỉ là ví dụ; cần xác nhận lại theo hợp đồng thực tế giữa các hệ thống.
+**Guiding References:** RFC 9110 (*HTTP Semantics*, error responses, method semantics, conditional requests, and Retry-After); RFC 6585 (*Additional HTTP Status Codes*, 428/429); RFC 8470 (*Using Early Data in HTTP*, 425); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1. All URLs, extension error codes, TTLs, and policies in this lesson are illustrative examples and must be confirmed against actual inter-system contracts.

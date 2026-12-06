@@ -1,22 +1,22 @@
-# Vẽ sơ đồ đường đi của yêu cầu và đường về của phản hồi HTTP
+# Diagramming the Request Path and Response Return Path in HTTP
 
-Khi học HTTP, ta thường nhớ một câu ngắn: **client gửi request, server trả response**. Câu đó đúng về mô hình cơ bản, nhưng chưa đủ để giải thích hệ thống có CDN, proxy, API gateway, load balancer, nhiều backend hoặc cache. Một request có thể **dừng tại CDN** mà không đến ứng dụng; một redirect có thể khiến client **phát sinh request mới**; một gateway có thể tạo `504 Gateway Timeout` dù origin không hề gửi `504`.
+When learning HTTP, people often remember one short sentence: **the client sends a request, and the server returns a response**. That holds true for the basic model, yet is not enough to explain systems with CDNs, proxies, API gateways, load balancers, multiple backends, or caches. A request may **stop at the CDN** without ever reaching the application; a redirect can cause the client to **issue a new request**; a gateway can return `504 Gateway Timeout` even though the origin never sent `504`.
 
-Cách hiểu chính xác nhất là **vẽ sơ đồ hai chiều**: yêu cầu đi qua những thành phần nào, mỗi thành phần làm gì và phản hồi quay lại qua những đâu. Bài học trong chương **Thành phần giao tiếp** hướng dẫn cách vẽ và đọc sơ đồ request–response một cách có hệ thống, dựa trên URL, method, status, header, body, cache, redirect, content negotiation, phiên bản HTTP, kết nối và lỗi truyền tải.
+The clearest way to understand this is to **diagram both directions**: which components the request passes through, what each component does, and which components the response travels back through. This lesson in the **Communication Components** chapter teaches how to draw and read request–response diagrams systematically, grounded in URLs, methods, statuses, headers, bodies, caching, redirects, content negotiation, HTTP versions, connections, and transport failures.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ **đường đi của một request logic** từ client đến thành phần trả lời và **đường về của response**.
-2. Phân biệt **origin**, proxy/CDN/gateway/LB, HTTP runtime, business service và database.
-3. Ghi lên các mũi tên các thông tin HTTP cần thiết mà không nhầm với **DNS/TCP/TLS**.
-4. Vẽ nhánh thay đổi luồng như **cache HIT/MISS**, `304`, `3xx` redirect, `401` từ gateway, `502`/`504` và lỗi chưa có HTTP response.
-5. Dùng log, trace ID, header và công cụ thực hành để xác định **mũi tên nào thực sự đã xảy ra**, thay vì vẽ kiến trúc bằng suy đoán.
+1. Draw **the forward path of a logical request** from client to responder and **the return path of the response**.
+2. Distinguish **origin**, proxy/CDN/gateway/LB, HTTP runtime, business service, and database.
+3. Annotate arrows with necessary HTTP details without confusing them with **DNS/TCP/TLS**.
+4. Draw flow-altering branches such as **cache HIT/MISS**, `304`, `3xx` redirects, `401` from a gateway, `502`/`504`, and failures with no HTTP response yet.
+5. Use logs, trace IDs, headers, and hands-on tools to verify **which arrows actually occurred**, instead of drawing architectures from guesswork.
 
-## 1. Bắt đầu bằng hai bức tranh: logic và triển khai
+## 1. Start with Two Pictures: Logical and Deployment
 
-Một sơ đồ HTTP hữu ích phải nói rõ **mình đang vẽ gì**.
+A useful HTTP diagram must make clear **what it is depicting**.
 
-### 1.1. Sơ đồ logic đơn giản
+### 1.1. Simple Logical Diagram
 
 ```mermaid
 sequenceDiagram
@@ -26,9 +26,9 @@ sequenceDiagram
     O-->>C: HTTP response
 ```
 
-Sơ đồ logic nêu **quan hệ yêu cầu–phản hồi**. Đây là điểm bắt đầu tốt để giải thích ngữ nghĩa `GET`, `POST`, `200`, `404` và body. Tuy nhiên, nó lược bỏ các thành phần mạng và lớp trung gian.
+A logical diagram expresses the **request–response relationship**. It is a good starting point for explaining `GET`, `POST`, `200`, `404`, and body semantics. However, it omits network components and intermediary layers.
 
-### 1.2. Sơ đồ triển khai có trung gian
+### 1.2. Deployment Diagram with Intermediaries
 
 ```mermaid
 sequenceDiagram
@@ -36,55 +36,55 @@ sequenceDiagram
     participant E as CDN / Reverse proxy
     participant G as API gateway
     participant O as Origin application
-    C->>E: Request public
-    E->>G: Request upstream
-    G->>O: Request tới origin
-    O-->>G: Response từ origin
-    G-->>E: Response upstream
-    E-->>C: Response client nhận
+    C->>E: Public request
+    E->>G: Upstream request
+    G->>O: Request to origin
+    O-->>G: Response from origin
+    G-->>E: Upstream response
+    E-->>C: Response received by client
 ```
 
-Sơ đồ này cho thấy **cùng một request logic** được chuyển qua nhiều chặng giao tiếp. Mỗi chặng có thể có kết nối, header và phiên bản HTTP riêng. Response thông thường quay ngược qua các trung gian đã tham gia chuỗi request, nhưng **không được kết luận mọi chặng chắc chắn tồn tại**: chúng còn phụ thuộc cấu hình và các nhánh dừng sớm.
+This diagram shows **the same logical request** forwarded across multiple communication hops. Each hop can have its own connection, headers, and HTTP version. Normal responses travel back through the intermediaries that participated in the request chain, yet **do not conclude every hop definitely exists**: they still depend on configuration and early-exit branches.
 
-> **Quy tắc khi vẽ:** Ghi rõ sơ đồ đang mô tả **kiến trúc dự kiến**, **luồng minh họa**, hay **đường đi thực tế đã xác minh từ log/trace**. Ba loại sơ đồ này không nên bị hiểu là cùng một bằng chứng.
+> **Diagramming rule:** Explicitly label whether a diagram shows an **intended architecture**, an **illustrative flow**, or an **actual path verified from logs/traces**. Do not treat these three diagram types as equivalent evidence.
 
-## 2. Bộ ký hiệu đơn giản để đọc sơ đồ
+## 2. Simple Notation for Reading Diagrams
 
-Với một chuỗi HTTP, dùng **sequence diagram** để thể hiện thứ tự theo thời gian; với route và nhiều nhánh, dùng **flowchart** để thể hiện quyết định.
+For an HTTP sequence, use a **sequence diagram** to show chronological order; for routing and multiple branches, use a **flowchart** to show decisions.
 
-| Ký hiệu | Cách hiểu | Ví dụ |
+| Notation | How to read it | Example |
 | --- | --- | --- |
-| Một cột/lane | Thành phần tham gia lượt trao đổi | Client, CDN, gateway, origin |
-| Mũi tên `A ->> B` | A gửi thông điệp hoặc gọi B | Client → Gateway |
-| Mũi tên `B -->> A` | B trả response hoặc kết quả | Origin → Gateway |
-| Nhãn trên mũi tên | Loại request/response hoặc thông tin đáng chú ý | `GET /v1/products/42`, `200 OK` |
-| `alt / else` | Các khả năng **loại trừ nhau** trong ví dụ | Cache HIT hoặc MISS |
-| `opt` | Một bước tùy chọn | Ghi trace nếu được bật |
-| Ghi chú | Điều kiện, trách nhiệm, giao thức chặng | “HTTP/2 + TLS”, “Origin không nhận request” |
-| Node quyết định ở flowchart | Điều kiện khiến đường đi rẽ nhánh | “Cache còn fresh?” |
+| A column/lane | A component participating in the exchange | Client, CDN, gateway, origin |
+| Arrow `A ->> B` | A sends a message or calls B | Client → Gateway |
+| Arrow `B -->> A` | B returns a response or outcome | Origin → Gateway |
+| Label on arrow | Request/response type or notable details | `GET /v1/products/42`, `200 OK` |
+| `alt / else` | **Mutually exclusive** possibilities in the example | Cache HIT or MISS |
+| `opt` | An optional step | Emit trace if enabled |
+| Note | Conditions, responsibilities, hop protocol | "HTTP/2 + TLS", "Origin receives no request" |
+| Decision node in flowchart | Condition causing path branching | "Cache still fresh?" |
 
-**Không dùng độ dài mũi tên làm thước đo thời gian.** Nếu cần vẽ latency, ghi số đo thực được lấy từ công cụ/tracing, kèm định nghĩa và vị trí đo; đừng suy diễn từ khoảng cách trên sơ đồ.
+**Do not use arrow length as a measure of time.** If latency needs to be shown, write actual measurements taken from tools/tracing along with definitions and measurement points; never infer timing from spacing in the diagram.
 
-### 2.1. Quy ước đặt tên lane
+### 2.1. Lane Naming Conventions
 
-Nên đặt tên theo **vai trò ở request đang xét**, không chỉ theo công nghệ:
+Name lanes by **their role in the request under consideration**, not just by technology:
 
-- `Browser / Mobile / Service client`: bên phát request.
-- `DNS resolver`: thành phần tra tên, **không phải HTTP intermediary**.
-- `CDN / Reverse proxy`: có thể phục vụ từ cache hoặc chuyển tiếp.
-- `API gateway`: có thể route, auth, rate limit và tạo response sớm.
-- `Load balancer`: chọn instance; L4 có thể không xử lý HTTP message.
-- `Origin HTTP server`: có thẩm quyền tạo phản hồi cho tài nguyên đích.
-- `Business service`: xử lý quy tắc, có thể nằm **bên trong cùng tiến trình origin**.
-- `Database / Redis`: phụ thuộc dữ liệu, **không mặc định là một HTTP hop**.
+- `Browser / Mobile / Service client`: the party issuing the request.
+- `DNS resolver`: name lookup component, **not an HTTP intermediary**.
+- `CDN / Reverse proxy`: may serve from cache or forward.
+- `API gateway`: may route, authenticate, rate-limit, and emit early responses.
+- `Load balancer`: selects instances; L4 may not process HTTP messages.
+- `Origin HTTP server`: authoritative for producing responses for the target resource.
+- `Business service`: executes rules, possibly running **inside the same origin process**.
+- `Database / Redis`: data dependencies, **not automatically an HTTP hop**.
 
-Một chương trình có thể đảm nhiệm nhiều vai trò. Ví dụ, Nginx vừa là reverse proxy vừa làm load balancing; không cần vẽ hai hộp nếu thực tế chỉ có một thành phần. Ngược lại, nếu một CDN và một gateway độc lập có hai bộ log/timeout thì nên vẽ hai lane.
+One program can serve multiple roles. For instance, Nginx can act as both a reverse proxy and load balancer; there is no need to draw two boxes if only one component exists in practice. Conversely, if a CDN and an independent gateway each have their own logs/timeouts, draw two lanes.
 
-## 3. Phương pháp sáu bước để vẽ đúng đường đi và đường về
+## 3. A Six-Step Method for Diagramming Forward and Return Paths
 
-Cho bất kỳ API call nào, làm tuần tự:
+For any API call, proceed sequentially:
 
-**Bước 1 — Viết URL và một request cụ thể.** Chẳng hạn:
+**Step 1 — Write down the URL and a concrete request.** For example:
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -93,34 +93,34 @@ Accept: application/json
 
 ```
 
-URL đầy đủ là `https://api.example.test/v1/products/42?locale=vi`. Ở HTTP/1.1 ví dụ này, request target là path/query, `Host` mang authority; HTTP/2/3 dùng cách biểu diễn khác trên đường truyền.
+The full URL is `https://api.example.test/v1/products/42?locale=vi`. In this HTTP/1.1 example, the request target is path/query and `Host` carries the authority; HTTP/2/3 use different wire representations.
 
-**Bước 2 — Xác định client và điểm vào công khai.** Client kết nối đến đâu? DNS có thể trỏ tới CDN, gateway hay trực tiếp origin. Không gọi IP từ DNS là “origin IP” khi chưa xác minh.
+**Step 2 — Identify the client and public entry point.** Where does the client connect? DNS might point to a CDN, gateway, or directly to the origin. Never label a DNS-resolved IP as the "origin IP" without verification.
 
-**Bước 3 — Liệt kê các thành phần thực sự tham gia.** Ví dụ: browser → CDN → gateway → Product Service. Nếu Product Service truy vấn database thì vẽ thêm lane DB, nhưng gắn nhãn **truy vấn nội bộ**, không gọi đó là HTTP request nếu nó dùng protocol database.
+**Step 3 — List the components actually involved.** Example: browser → CDN → gateway → Product Service. If Product Service queries a database, add a DB lane, yet label it as an **internal query**—do not call it an HTTP request if it speaks a database protocol.
 
-**Bước 4 — Vẽ đường đi của request trước.** Mỗi mũi tên cho biết ai tạo/chuyển request tới ai, method/path còn giữ hay bị rewrite, và chặng đó dùng giao thức nào nếu cần.
+**Step 4 — Draw the request's forward path first.** Each arrow indicates who creates/forwards the request to whom, whether method/path are kept or rewritten, and which protocol the hop uses if relevant.
 
-**Bước 5 — Vẽ quyết định và đường về của response.** Hỏi thành phần nào **tạo status/body**; từ đó vẽ response quay lại. Nếu gateway trả `401` hoặc CDN trả từ cache, **không vẽ thêm mũi tên đến origin** trong nhánh ấy.
+**Step 5 — Draw decisions and the response's return path.** Ask which component **creates the status/body**; draw the response returning from there. If the gateway returns `401` or the CDN serves from cache, **do not draw extra arrows to the origin** in that branch.
 
-**Bước 6 — Chú thích bằng chứng và điểm chưa biết.** Dùng request ID, cache HIT/MISS, upstream status, thời gian chặng và log để xác minh. Nếu không có log upstream, ghi “chưa xác minh” thay vì suy đoán rằng một dịch vụ chắc chắn đã chạy.
+**Step 6 — Annotate evidence and unknowns.** Use request IDs, cache HIT/MISS, upstream status, hop durations, and logs to verify. If upstream logs are unavailable, mark "unverified" instead of assuming a service definitely ran.
 
-Checklist nhanh:
+Quick checklist:
 
-| Câu hỏi | Nếu thiếu sẽ sai ở đâu? |
+| Question | What goes wrong if missed? |
 | --- | --- |
-| Client gửi **request nào**, đến URL nào? | Nhầm tài nguyên/method |
-| DNS trỏ tới điểm vào nào? | Nhầm CDN/gateway thành origin |
-| **Ai có thể dừng request sớm?** | Vẽ thừa mũi tên tới backend |
-| **Ai tạo response?** | Gán nhầm status cho origin |
-| Có **request mới do redirect** hay **internal forwarding**? | Nhầm hai lượt request thành một |
-| Mỗi chặng có connection/TLS/version riêng không? | Cho rằng browser và origin luôn dùng cùng HTTP version |
-| Request có body hoặc dữ liệu nhạy cảm không? | Vẽ thiếu side effect hoặc lộ token |
-| Có bằng chứng log/trace hay chỉ giả định? | Sơ đồ không đáng tin để debug |
+| **Which request** and URL did the client send? | Confusing resources/methods |
+| Which entry point does DNS point to? | Mistaking CDN/gateway for the origin |
+| **Who can stop the request early?** | Drawing spurious arrows to the backend |
+| **Who generated the response?** | Attributing the status to the origin wrongly |
+| Is there a **new request from redirect** or **internal forwarding**? | Merging two requests into one |
+| Does each hop have its own connection/TLS/version? | Assuming browser and origin always share the same HTTP version |
+| Does the request carry a body or sensitive data? | Omitting side effects or exposing tokens |
+| Is there log/trace evidence or only assumptions? | Diagram is unreliable for debugging |
 
-## 4. Ví dụ nền tảng: GET đi thẳng tới origin
+## 4. Foundational Example: GET Going Directly to the Origin
 
-Client yêu cầu dữ liệu sản phẩm qua HTTP/1.1; giả sử không có HTTP intermediary:
+A client requests product data over HTTP/1.1; assume no HTTP intermediaries:
 
 ```mermaid
 sequenceDiagram
@@ -129,11 +129,11 @@ sequenceDiagram
     participant O as Origin HTTP server
 
     C->>O: GET /v1/products/42
-    Note over O: Route + kiểm tra dữ liệu
+    Note over O: Route + check data
     O-->>C: 200 OK + Content-Type: application/json + body
 ```
 
-Một request minh họa:
+Illustrative request:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -142,7 +142,7 @@ Accept: application/json
 
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -152,19 +152,19 @@ Cache-Control: public, max-age=60
 {"id":42,"name":"Bình giữ nhiệt","priceVnd":250000}
 ```
 
-Cách đọc:
+How to read it:
 
-1. **Request line** mang method `GET`, path và HTTP version (trong dạng HTTP/1.1 minh họa).
-2. `Host` liên kết request với authority đích; `Accept` cho biết client muốn JSON.
-3. Origin xử lý tài nguyên hoặc gọi một tầng nghiệp vụ bên trong.
-4. `200 OK` cùng `Content-Type` và body là **response**, đi về client qua chặng kết nối.
-5. `Cache-Control` có thể cho phép cache giữ representation; không làm `GET` trở thành thao tác ghi.
+1. **The request line** carries method `GET`, path, and HTTP version (in the illustrative HTTP/1.1 format).
+2. `Host` associates the request with the target authority; `Accept` indicates the client wants JSON.
+3. The origin handles the resource or invokes an internal business layer.
+4. `200 OK` along with `Content-Type` and body form the **response**, traveling back to the client across the connection hop.
+5. `Cache-Control` may permit caches to retain the representation; it does not turn `GET` into a write operation.
 
-Đừng vẽ riêng mũi tên “JSON response” trước rồi mũi tên “200 response” sau; **status, header, body thuộc cùng một HTTP response**, dù bytes được truyền theo nhiều chunk/frame và thời điểm.
+Never draw a separate "JSON response" arrow followed by a "200 response" arrow; **status, headers, and body belong to the same HTTP response**, even though bytes may arrive across multiple chunks/frames and instants.
 
-### 4.1. Không phải mọi GET đều tới database
+### 4.1. Not Every GET Hits the Database
 
-Nếu origin có application cache (ví dụ Redis), có thể vẽ:
+If the origin has an application cache (such as Redis), you can draw:
 
 ```mermaid
 sequenceDiagram
@@ -174,22 +174,22 @@ sequenceDiagram
     participant D as Database
     C->>O: GET /v1/products/42
     O->>R: Lookup product:42
-    alt Cache app HIT
-        R-->>O: Object đã lưu
-    else Cache app MISS
-        R-->>O: Không có giá trị
-        O->>D: Đọc sản phẩm
+    alt App cache HIT
+        R-->>O: Stored object
+    else App cache MISS
+        R-->>O: No value
+        O->>D: Read product
         D-->>O: Product object
-        O->>R: Lưu object với TTL
+        O->>R: Store object with TTL
     end
     O-->>C: 200 OK + JSON
 ```
 
-Hãy ghi rõ **cache ở đâu**. Cache ứng dụng trong Redis không đồng nghĩa HTTP cache của browser/CDN; origin vẫn đã nhận request dù dữ liệu được lấy từ Redis.
+Be explicit about **where the cache lives**. An application cache in Redis is not the same as a browser/CDN HTTP cache; the origin still received the request even when data came from Redis.
 
-## 5. Thêm DNS, kết nối và TLS vào sơ đồ đúng cách
+## 5. Adding DNS, Connections, and TLS to Diagrams Properly
 
-Trước khi gửi HTTP request qua HTTPS, client cần biết đích kết nối và thiết lập kênh bảo mật theo loại giao thức.
+Before sending an HTTP request over HTTPS, the client needs the target address and must establish a secure channel per protocol type.
 
 ```mermaid
 sequenceDiagram
@@ -199,33 +199,33 @@ sequenceDiagram
     participant E as Edge / HTTPS endpoint
     participant O as Origin
 
-    C->>D: Tra tên api.example.test nếu cần
-    D-->>C: Địa chỉ điểm vào
-    Note over C,E: Thiết lập transport và TLS nếu chưa có connection phù hợp
+    C->>D: Look up api.example.test if needed
+    D-->>C: Entry point address
+    Note over C,E: Establish transport and TLS if no suitable connection exists
     C->>E: HTTPS request
-    E->>O: HTTP request upstream
+    E->>O: Upstream HTTP request
     O-->>E: HTTP response
     E-->>C: HTTPS response
 ```
 
-Các ranh giới cần diễn giải:
+Boundaries to note:
 
-- **DNS lookup không phải HTTP request** tới API; DNS có thể được bỏ qua ở lượt gọi khi đã có thông tin/kết nối phù hợp.
-- **TCP handshake/TLS handshake** không phải `GET`/`POST`; chúng là các bước transport/bảo mật trước khi gửi yêu cầu trên chặng tương ứng.
-- Với HTTP/1.1 hoặc HTTP/2 qua HTTPS, thường là **TCP + TLS**. Với HTTP/3, request truyền qua **QUIC trên UDP**, tích hợp cơ chế bảo mật TLS 1.3.
-- Nếu edge kết thúc TLS rồi gọi origin qua TLS mới, có **hai phiên TLS riêng**. Nếu chặng nội bộ chạy HTTP không mã hóa, phải đánh giá bảo mật chặng đó độc lập.
-- Một kết nối HTTP/1.1 có thể tái sử dụng cho nhiều request; HTTP/2/3 có thể multiplex nhiều request/stream. Vì vậy **không mặc định vẽ một TCP/TLS handshake trước mọi request**.
+- **A DNS lookup is not an HTTP request** to the API; DNS can be skipped on a call when cached/existing info or connections are already present.
+- **TCP handshakes/TLS handshakes** are not `GET`/`POST`; they are transport/security setup steps prior to sending requests on that hop.
+- For HTTP/1.1 or HTTP/2 over HTTPS, this is usually **TCP + TLS**. For HTTP/3, requests travel over **QUIC over UDP**, integrating TLS 1.3 security.
+- If the edge terminates TLS and calls the origin over a new TLS session, there are **two separate TLS sessions**. If the internal hop runs unencrypted HTTP, assess that hop's security independently.
+- An HTTP/1.1 connection can be reused for many requests; HTTP/2/3 can multiplex multiple requests/streams. Therefore, **never draw a TCP/TLS handshake before every single request by default**.
 
-**Chỉ đưa DNS và handshake vào sơ đồ khi chúng phục vụ câu hỏi.** Với bài toán route nghiệp vụ, có thể ghi chú “kết nối đã sẵn sàng”. Với lỗi DNS/TLS, phải vẽ hoặc chú thích chúng để không đánh đồng lỗi transport với HTTP status.
+**Only include DNS and handshakes in a diagram when they serve the question.** For business routing problems, a note "connection already established" suffices. For DNS/TLS failures, draw or annotate them explicitly so transport errors are not confused with HTTP statuses.
 
-## 6. Hệ thống nhiều trung gian: route, load balance, origin và database
+## 6. Multi-Intermediary Systems: Routing, Load Balancing, Origin, and Database
 
-Giả sử một hệ thống bán hàng có:
+Suppose an e-commerce system has:
 
-- Hostname public `api.example.test` được phục vụ qua CDN.
-- API gateway kiểm tra chính sách và route.
-- Load balancer/chức năng chọn replica đưa request tới một trong các Order Service instance.
-- Order Service truy cập database để lấy dữ liệu.
+- Public hostname `api.example.test` served via a CDN.
+- An API gateway enforcing policies and routing.
+- A load balancer / replica selector routing requests to one of the Order Service instances.
+- Order Service querying a database to retrieve data.
 
 ```mermaid
 sequenceDiagram
@@ -233,16 +233,16 @@ sequenceDiagram
     participant C as Client
     participant E as CDN / Reverse proxy
     participant G as API gateway
-    participant L as Load balancer / chọn replica
+    participant L as Load balancer / replica selector
     participant O as Order Service (origin)
     participant D as Database
 
     C->>E: GET /v1/orders/123
     E->>G: Forward GET
     Note over G: Auth + route /v1/orders
-    G->>L: Forward request tới Order Service
-    L->>O: Chọn instance khả dụng
-    O->>D: Truy vấn đơn 123
+    G->>L: Forward request to Order Service
+    L->>O: Select available instance
+    O->>D: Query order 123
     D-->>O: Order data
     O-->>L: 200 OK + JSON
     L-->>G: HTTP response
@@ -250,44 +250,44 @@ sequenceDiagram
     E-->>C: 200 OK + JSON
 ```
 
-Sơ đồ diễn giải **một lượt thành công**. Để không lẫn trách nhiệm, ghi đúng trên từng đoạn:
+The diagram explains **one successful call**. To avoid mixing responsibilities, label each segment accurately:
 
-| Đoạn | Ý nghĩa của mũi tên | Quan sát hữu ích |
+| Segment | Meaning of arrow | Useful observations |
 | --- | --- | --- |
-| Client → CDN | Request từ bên ngoài | URL public, method, request headers, thời gian chặng |
-| CDN → Gateway | Upstream request khi CDN chuyển tiếp | Cache MISS hay bypass, route, upstream hostname |
-| Gateway → LB | Request đã qua chính sách cần chuyển đến nhóm dịch vụ | Auth result, rate limit, service name |
-| LB → Order Service | Chọn replica cụ thể | Instance ID, health, connect/reuse |
-| Order Service → Database | Truy vấn dữ liệu | Đây có thể là SQL/protocol DB, **không tự coi là HTTP** |
-| Order Service → LB | HTTP response từ origin | Upstream status, body/metadata |
-| LB → Gateway → CDN → Client | Đường về của response | Header có thể được thêm/chỉnh, cache, compression, timeout |
+| Client → CDN | External request | Public URL, method, request headers, hop duration |
+| CDN → Gateway | Upstream request when CDN forwards | Cache MISS or bypass, route, upstream hostname |
+| Gateway → LB | Policy-cleared request headed to service group | Auth result, rate limit, service name |
+| LB → Order Service | Specific replica selection | Instance ID, health, connect/reuse |
+| Order Service → Database | Data query | Likely SQL/DB protocol, **do not assume HTTP** |
+| Order Service → LB | HTTP response from origin | Upstream status, body/metadata |
+| LB → Gateway → CDN → Client | Return path of response | Headers may be added/edited, caching, compression, timeouts |
 
-**Đặc biệt:** API gateway và load balancer có thể là cùng một tiến trình. Trong kiến trúc khác, LB có thể đứng trước gateway để chia lưu lượng tới nhiều gateway instance. Sơ đồ phải phản ánh **vị trí thực tế của thành phần** chứ không gán một thứ tự cố định cho mọi hệ thống.
+**Specifically:** the API gateway and load balancer can be the same process. In another architecture, an LB can sit before the gateway to distribute traffic across gateway instances. Diagrams must reflect **actual component placement** rather than imposing one fixed order on every system.
 
-### 6.1. Nếu backend tự gọi dịch vụ khác, hãy vẽ request lồng nhau
+### 6.1. If the Backend Calls Another Service, Draw Nested Requests
 
-Order Service có thể gọi Inventory Service để lấy tồn kho:
+Order Service might call Inventory Service to check stock:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant O as Order Service (origin của /orders)
-    participant I as Inventory Service (origin của /stock)
+    participant O as Order Service (origin for /orders)
+    participant I as Inventory Service (origin for /stock)
     C->>O: GET /v1/orders/123
     O->>I: GET /v1/stock/42
     I-->>O: 200 OK + stock
     O-->>C: 200 OK + order representation
 ```
 
-Có **hai HTTP request logic**: client → Order Service, rồi Order Service (đóng vai **HTTP client** trong lượt gọi mới) → Inventory Service. Response từ Inventory **không tự động là response gửi cho client ban đầu**; Order Service còn phải xử lý/biên soạn response của chính nó.
+There are **two logical HTTP requests**: client → Order Service, and Order Service (acting as an **HTTP client** in the new call) → Inventory Service. The response from Inventory **is not automatically the response sent to the initial client**; Order Service still processes/composes its own response.
 
-Không dùng một mũi tên “client → inventory” nếu client thực tế không gọi Inventory Service.
+Do not draw an arrow "client → inventory" if the client never actually calls Inventory Service.
 
-## 7. Cách ghi thông tin lên mũi tên: đủ ý mà không rối
+## 7. Annotating Arrows: Informative Without Clutter
 
-Một mũi tên request nên có **tối thiểu method và target path**; nếu quan trọng, ghi thêm header/body, nhãn chặng và quyền.
+A request arrow should include **at least method and target path**; when relevant, add headers/body, hop labels, and permissions.
 
-### 7.1. Request GET
+### 7.1. GET Request
 
 ```http
 GET /v1/products/42?locale=vi HTTP/1.1
@@ -298,11 +298,11 @@ X-Request-ID: req-001
 
 ```
 
-Nhãn tối giản trên sơ đồ: `GET /v1/products/42?locale=vi`.
+Minimal diagram label: `GET /v1/products/42?locale=vi`.
 
-Ghi chú cạnh lane gateway/origin: `Accept: application/json`, `Accept-Language: vi` khi cần phân tích **content negotiation**; `X-Request-ID` khi cần đối chiếu log.
+Note beside gateway/origin lane: `Accept: application/json`, `Accept-Language: vi` when analyzing **content negotiation**; `X-Request-ID` when correlating logs.
 
-### 7.2. Request POST có body và side effect
+### 7.2. POST Request with Body and Side Effects
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -314,9 +314,9 @@ Idempotency-Key: demo-order-001
 {"productId":42,"quantity":1}
 ```
 
-Nhãn sơ đồ: `POST /v1/orders (JSON, Idempotency-Key)`. Ghi lại **tác dụng phụ** “commit đơn #123” tại lane origin/database nếu nó đã thực sự xảy ra. Không đặt `Idempotency-Key` vào sơ đồ nếu hệ thống không hỗ trợ cơ chế đó; đây là chính sách API, không phải HTTP tự chống tạo trùng.
+Diagram label: `POST /v1/orders (JSON, Idempotency-Key)`. Record the **side effect** "commit order #123" on the origin/database lane if it actually occurred. Do not add `Idempotency-Key` to a diagram if the system does not support that mechanism; it is an API policy, not automatic duplicate prevention built into HTTP.
 
-### 7.3. Response gồm status, header và body
+### 7.3. Response Including Status, Headers, and Body
 
 ```http
 HTTP/1.1 201 Created
@@ -326,41 +326,41 @@ Content-Type: application/json
 {"id":123,"status":"created"}
 ```
 
-Nhãn sơ đồ: `201 Created + Location: /v1/orders/123`, thêm “JSON body” nếu cần. `Content-Type` cho biết kiểu response body, còn `Location` trong trường hợp `201` thường trỏ tài nguyên chính mới tạo.
+Diagram label: `201 Created + Location: /v1/orders/123`, adding "JSON body" if helpful. `Content-Type` identifies the response body type, while `Location` on `201` typically points to the primary newly created resource.
 
-### 7.4. Bảng nhãn theo mục tiêu vẽ
+### 7.4. Label Reference by Diagramming Goal
 
-| Mục tiêu | Request label nên ghi | Response label nên ghi |
+| Goal | Request label to write | Response label to write |
 | --- | --- | --- |
-| Định tuyến | Method + path/query + host khi cần | Status + upstream đích |
-| Xác thực | Credential **có/không**, không ghi secret | `401`/`403` và nơi tạo |
-| Phân tích JSON | `Content-Type` + body schema/fields chính | `Content-Type`, status, body shape |
-| Cache | `Cache-Control` request, `If-None-Match` nếu có | `Cache-Control`, `ETag`, `Vary`, `Age`, `200`/`304` |
-| Redirect | Method + URL ban đầu | `3xx` + `Location`, request mới sau đó |
-| Chẩn đoán lỗi | Request ID, route, chặng, deadline | Status **do ai tạo**, transport failure, timeout |
-| Chẩn đoán kết nối | HTTP version, TLS endpoint, port | Có/không response HTTP; connection reset/close |
+| Routing | Method + path/query + host when needed | Status + target upstream |
+| Authentication | Credentials **present/absent**, never write secrets | `401`/`403` and where generated |
+| JSON analysis | `Content-Type` + key body schema/fields | `Content-Type`, status, body shape |
+| Caching | Request `Cache-Control`, `If-None-Match` if present | `Cache-Control`, `ETag`, `Vary`, `Age`, `200`/`304` |
+| Redirects | Method + initial URL | `3xx` + `Location`, follow-up request |
+| Error diagnosis | Request ID, route, hop, deadline | Status **and who created it**, transport failure, timeout |
+| Connection diagnosis | HTTP version, TLS endpoint, port | HTTP response present/absent; connection reset/close |
 
-**Không ghi bearer token, cookie session ID, mật khẩu hoặc raw PII** lên sơ đồ công khai. Dùng ký hiệu `<redacted>` hoặc “auth header present” là đủ cho mục đích kỹ thuật.
+**Never put bearer tokens, session cookie IDs, passwords, or raw PII** in public diagrams. Placeholders like `<redacted>` or "auth header present" suffice for technical clarity.
 
-## 8. Nhánh thứ nhất: cache HIT, MISS và revalidation
+## 8. Branch One: Cache HIT, MISS, and Revalidation
 
-Nếu sơ đồ chỉ vẽ đường đi tới origin, nó sẽ sai khi **HTTP cache trả lời trước**.
+If a diagram only draws the path to the origin, it will be wrong whenever an **HTTP cache answers early**.
 
-### 8.1. Browser cache HIT: không có request mạng
+### 8.1. Browser Cache HIT: No Network Request
 
 ```mermaid
 sequenceDiagram
     participant C as Browser + private HTTP cache
     participant E as CDN / Edge
     participant O as Origin
-    Note over C: Có representation fresh trong HTTP cache
-    Note over C: Ứng dụng nhận lại dữ liệu từ browser cache
-    Note over E,O: Không có request mạng mới ở nhánh này
+    Note over C: Fresh representation exists in HTTP cache
+    Note over C: App receives data back from browser cache
+    Note over E,O: No new network request in this branch
 ```
 
-Browser vẫn có thao tác ứng dụng muốn lấy tài nguyên, nhưng có thể dùng HTTP cache nội bộ theo chính sách thay vì gửi network request. Khi vẽ, **đừng dựng mũi tên đến CDN chỉ để sơ đồ trông cân đối**.
+The browser still performs an application-level fetch for the resource, yet can satisfy it from its local HTTP cache per policy instead of sending a network request. When diagramming, **do not invent an arrow to the CDN just to make the diagram look balanced**.
 
-### 8.2. CDN cache HIT và MISS
+### 8.2. CDN Cache HIT and MISS
 
 ```mermaid
 sequenceDiagram
@@ -368,9 +368,9 @@ sequenceDiagram
     participant E as CDN shared cache
     participant O as Origin
     C->>E: GET /v1/products/42
-    alt Cache HIT còn fresh
-        E-->>C: 200 OK + body từ cache
-        Note over O: Không nhận GET này
+    alt Cache HIT still fresh
+        E-->>C: 200 OK + body from cache
+        Note over O: Does not receive this GET
     else Cache MISS
         E->>O: GET /v1/products/42
         O-->>E: 200 OK + ETag + Cache-Control + body
@@ -378,11 +378,11 @@ sequenceDiagram
     end
 ```
 
-Ở nhánh HIT, mũi tên response **bắt đầu từ CDN**, không phải origin. Dữ liệu có thể có nguồn gốc từ một response origin trước đó, nhưng origin **không xử lý request hiện tại**.
+In the HIT branch, the response arrow **starts at the CDN**, not the origin. The data may originally come from an earlier origin response, yet the origin **did not process the current request**.
 
-### 8.3. Revalidation: origin trả 304, client có thể nhận 200
+### 8.3. Revalidation: Origin Returns 304, Client Can Receive 200
 
-Lượt đầu, origin cho phép cache:
+First pass, origin permits caching:
 
 ```http
 HTTP/1.1 200 OK
@@ -393,7 +393,7 @@ ETag: "product-42-v7"
 {"id":42,"name":"Bình giữ nhiệt"}
 ```
 
-Khi bản lưu đã stale và cần kiểm tra, cache có thể gửi:
+When the stored entry is stale and needs checking, the cache can send:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -402,7 +402,7 @@ If-None-Match: "product-42-v7"
 
 ```
 
-Nếu biểu diễn chưa đổi, origin có thể trả:
+If the representation is unchanged, the origin can return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -411,37 +411,37 @@ Cache-Control: public, max-age=60
 
 ```
 
-`304` **không có body**. Vẽ thành hai loại status ở hai chặng:
+`304` **has no body**. Diagram it as two statuses on two hops:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant E as Cache trung gian
+    participant E as Intermediate cache
     participant O as Origin
     C->>E: GET /v1/products/42
-    Note over E: Bản lưu stale, có ETag
+    Note over E: Stored copy stale, has ETag
     E->>O: GET + If-None-Match: "product-42-v7"
-    O-->>E: 304 Not Modified (không body)
-    Note over E: Dùng body trước đó + metadata cập nhật
-    E-->>C: 200 OK + body từ cache
+    O-->>E: 304 Not Modified (no body)
+    Note over E: Reuse prior body + updated metadata
+    E-->>C: 200 OK + body from cache
 ```
 
-Với conditional GET trực tiếp từ client, chính client có thể nhận `304`. Không khẳng định mọi cache luôn chuyển `304` thành `200`; sơ đồ trên giả định **client không gửi điều kiện**, còn cache tự revalidate một bản lưu.
+With a direct conditional GET from the client, the client itself can receive `304`. Do not claim every cache always turns `304` into `200`; the diagram above assumes **the client sent an unconditional request**, while the cache itself revalidated a stored entry.
 
-### 8.4. Những ghi chú cache bắt buộc khi vẽ
+### 8.4. Essential Cache Annotations When Diagramming
 
-- **Cache key:** URI, method và các biến thể liên quan; `Vary` có thể phân biệt theo `Accept-Language`, `Accept-Encoding`...
-- **Freshness:** `Cache-Control: max-age`/`s-maxage` và `Age` giúp đánh giá dùng lại bản lưu; chỉ thị `no-cache` nghĩa là cần revalidate, không phải cấm lưu.
-- **Dữ liệu riêng tư:** `private` ngăn shared cache lưu; `no-store` yêu cầu cache không lưu theo chính sách HTTP. Không dùng `public` cho response theo user/tenant nếu gây lộ dữ liệu.
-- **Application cache:** Redis phía origin là một tầng khác; CDN MISS có thể vẫn là Redis HIT.
+- **Cache key:** URI, method, and relevant variants; `Vary` can distinguish by `Accept-Language`, `Accept-Encoding`, etc.
+- **Freshness:** `Cache-Control: max-age`/`s-maxage` and `Age` help assess reuse; `no-cache` means revalidate, not forbid storing.
+- **Private data:** `private` prevents shared caches from storing; `no-store` tells caches not to store per HTTP policy. Never use `public` on user/tenant-specific responses if that risks leaking data.
+- **Application cache:** Redis inside the origin is a separate layer; a CDN MISS can still be a Redis HIT.
 
-Nếu không biết cache HIT/MISS, hãy vẽ **hai nhánh giả định** thay vì khẳng định request đã tới database.
+If cache HIT/MISS is unknown, draw **two hypothetical branches** instead of asserting the request reached the database.
 
-## 9. Nhánh thứ hai: redirect là một request mới
+## 9. Branch Two: A Redirect Is a New Request
 
-Một lỗi phổ biến là vẽ `301` hoặc `308` thành mũi tên “gateway tự chuyển request tới URL mới”. **HTTP redirect** là response cho client, rồi client **có thể phát sinh request tiếp theo**.
+A common mistake is drawing `301` or `308` as an arrow "gateway forwards request to the new URL." An **HTTP redirect** is a response sent back to the client, after which the client **may issue a follow-up request**.
 
-Giả sử endpoint cũ `/v1/products/42` chuyển sang `/v2/products/42`:
+Suppose the old endpoint `/v1/products/42` moved to `/v2/products/42`:
 
 ```mermaid
 sequenceDiagram
@@ -452,41 +452,41 @@ sequenceDiagram
 
     C->>E: GET /v1/products/42
     E-->>C: 308 Permanent Redirect + Location: /v2/products/42
-    Note over C: Client cân nhắc và theo redirect
-    C->>E: GET /v2/products/42 (request mới)
+    Note over C: Client evaluates and follows redirect
+    C->>E: GET /v2/products/42 (new request)
     E->>O: GET /v2/products/42
     O-->>E: 200 OK + JSON
     E-->>C: 200 OK + JSON
 ```
 
-Response đầu tiên là **`308`**, response của request thứ hai là **`200`**. Khi debug, cần có hai mốc request và có thể hai request ID; không gộp chúng thành một response `200` nếu muốn hiểu hành trình.
+The first response is **`308`**, and the second request's response is **`200`**. When debugging, there will be two request timestamps and potentially two request IDs; do not merge them into a single `200` response if you want to understand the journey.
 
-### Redirect so với internal forwarding
+### Redirect vs. Internal Forwarding
 
 ```text
-Forward nội bộ:
+Internal forwarding:
 Client -> Gateway -> Origin
 Client <- Gateway <- Origin
-    Client không cần gọi URL mới.
+    Client does not need to call a new URL.
 
 Redirect:
 Client -> Gateway
 Client <- Gateway : 3xx + Location
-Client -> đích trong Location (request mới, có thể qua gateway khác)
-Client <- đích mới : response kế tiếp
+Client -> target in Location (new request, possibly via another gateway)
+Client <- new target : next response
 ```
 
-Các chi tiết cần ghi trên sơ đồ:
+Details to note on diagrams:
 
-- `307 Temporary Redirect` và `308 Permanent Redirect` yêu cầu giữ method/body khi client tự động theo redirect.
-- `303 See Other` thường làm client truy cập URI khác bằng `GET`, ngoại trừ `HEAD`.
-- `301` và `302` có hành vi tương thích lịch sử, đặc biệt khả năng `POST` trở thành `GET` ở một số client.
-- `Location` có thể chỉ tới hostname khác; lúc đó **cookie, Authorization và TLS trust** cần được đánh giá cho request mới. Không giả định secret sẽ hoặc nên được gửi tới host mới.
-- Redirect có thể do CDN, reverse proxy hoặc origin tạo. Chỉ log/tracing mới cho biết tầng thực tế trong một request cụ thể.
+- `307 Temporary Redirect` and `308 Permanent Redirect` require preserving method/body when the client auto-follows redirects.
+- `303 See Other` typically makes the client fetch the other URI via `GET`, except for `HEAD`.
+- `301` and `302` carry historical compatibility behavior, notably the possibility of turning `POST` into `GET` in some clients.
+- `Location` may point to a different hostname; **cookies, Authorization, and TLS trust** must then be evaluated for the new request. Never assume secrets will or should be forwarded to the new host.
+- Redirects can be generated by a CDN, reverse proxy, or origin. Only logs/tracing reveal which layer produced one in a specific request.
 
-## 10. Nhánh thứ ba: gateway từ chối trước khi tới origin
+## 10. Branch Three: Gateway Rejects Before Reaching the Origin
 
-Gateway có thể xác thực token, giới hạn tốc độ hoặc kiểm tra route trước khi forward:
+A gateway can validate tokens, rate-limit, or check routes before forwarding:
 
 ```mermaid
 sequenceDiagram
@@ -494,57 +494,57 @@ sequenceDiagram
     participant G as API Gateway
     participant O as Order Service
     C->>G: GET /v1/orders/123
-    alt Thiếu credential hợp lệ
+    alt Missing valid credentials
         G-->>C: 401 Unauthorized + WWW-Authenticate
-        Note over O: Không nhận request
-    else Vượt rate limit
+        Note over O: Receives no request
+    else Rate limit exceeded
         G-->>C: 429 Too Many Requests
-        Note over O: Không nhận request
-    else Được phép và route hợp lệ
+        Note over O: Receives no request
+    else Allowed and valid route
         G->>O: Forward GET /v1/orders/123
-        O-->>G: 200 OK + JSON hoặc lỗi ứng dụng
-        G-->>C: Response tương ứng
+        O-->>G: 200 OK + JSON or app error
+        G-->>C: Corresponding response
     end
 ```
 
-Ở hai nhánh đầu, **không có mũi tên gateway → origin**. Trong các hệ thống có security middleware ở origin, request có thể đi đến server rồi mới bị từ chối; khi đó hãy đưa tầng middleware vào sơ đồ cho đúng.
+In the first two branches, **there is no gateway → origin arrow**. In systems with security middleware inside the origin, requests can reach the server before being rejected; in that case, add the middleware layer to the diagram accurately.
 
-Phân biệt status theo ý nghĩa:
+Distinguishing statuses by meaning:
 
-| Status | Có thể được tạo ở đâu? | Khi vẽ cần chú thích |
+| Status | Where can it originate? | What to annotate when drawing |
 | --- | --- | --- |
-| `401 Unauthorized` | Gateway, security middleware hoặc origin | Bên yêu cầu credential; thông tin `WWW-Authenticate` phù hợp |
-| `403 Forbidden` | Gateway hoặc logic phân quyền của origin | Đã hiểu nhưng không cho phép |
-| `404 Not Found` | Gateway không có route hoặc origin không thấy tài nguyên | Bước nào xác định “không thấy”? |
-| `405 Method Not Allowed` | Router/gateway/framework | Resource/route cho phép method nào; `Allow` |
-| `429 Too Many Requests` | Gateway/rate limiter hoặc origin | Ai áp quota, có `Retry-After` không? |
-| `500 Internal Server Error` | Thành phần HTTP gặp lỗi xử lý | Chưa đủ để quy cho một class Java |
-| `503 Service Unavailable` | Gateway/LB hoặc origin | Có backend healthy, có bảo trì/quá tải không? |
+| `401 Unauthorized` | Gateway, security middleware, or origin | Party demanding credentials; appropriate `WWW-Authenticate` info |
+| `403 Forbidden` | Gateway or origin authorization logic | Understood yet denied |
+| `404 Not Found` | Gateway has no route or origin lacks resource | Which step decided "not found"? |
+| `405 Method Not Allowed` | Router/gateway/framework | Which methods the resource/route permits; `Allow` |
+| `429 Too Many Requests` | Gateway/rate limiter or origin | Who enforces quota, is `Retry-After` present? |
+| `500 Internal Server Error` | HTTP component hit processing error | Not enough alone to blame one Java class |
+| `503 Service Unavailable` | Gateway/LB or origin | Any healthy backends, maintenance/overload? |
 
-Đừng đặt nhãn “origin trả `401`” nếu log xác nhận gateway tự chặn. Ngược lại, cũng không được gán mọi `403` cho gateway chỉ vì gateway có mặt.
+Do not label "origin returned `401`" if logs show the gateway blocked it itself. Conversely, do not blame every `403` on the gateway merely because a gateway exists.
 
-## 11. Nhánh thứ tư: lỗi ở đường truyền và gateway timeout
+## 11. Branch Four: Path Failures and Gateway Timeouts
 
-Có ba loại tình huống cần vẽ khác nhau:
+Three different kinds of scenarios must be drawn differently:
 
-### 11.1. DNS/TCP/TLS lỗi trước HTTP
+### 11.1. DNS/TCP/TLS Fails Before HTTP
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant D as DNS resolver
     participant E as HTTPS endpoint
-    C->>D: Tra api.example.test
-    D-->>C: DNS lookup thất bại
-    Note over C: Không có HTTP response để đọc
-    Note over E: Không nhận HTTP request
+    C->>D: Look up api.example.test
+    D-->>C: DNS lookup failed
+    Note over C: No HTTP response to read
+    Note over E: Receives no HTTP request
 ```
 
-Lỗi DNS, lỗi certificate hoặc không kết nối được có thể khiến client nhận **exception/transport error mà không có status code HTTP**. Không vẽ `HTTP 500` hoặc `HTTP 504` nếu không thành phần HTTP nào thực sự gửi response.
+DNS failures, certificate errors, or inability to connect can cause the client to receive an **exception/transport error with no HTTP status code**. Never draw `HTTP 500` or `HTTP 504` if no HTTP component actually sent a response.
 
-Nếu DNS thành công nhưng TLS handshake lỗi, thay nhãn trên mũi tên bằng **TLS failure** và giữ nguyên kết luận: chưa có HTTP response thành công để đọc.
+If DNS succeeds yet the TLS handshake fails, change the arrow label to **TLS failure** and keep the same conclusion: there is no successful HTTP response to read.
 
-### 11.2. Proxy tạo 502 hoặc 504
+### 11.2. Proxy Generates 502 or 504
 
 ```mermaid
 sequenceDiagram
@@ -553,17 +553,17 @@ sequenceDiagram
     participant O as Origin
     C->>G: GET /v1/orders/123
     G->>O: Forward GET
-    Note over G,O: Không nhận upstream response hợp lệ hoặc kịp thời
-    alt Upstream response không hợp lệ / lỗi gateway phù hợp
+    Note over G,O: Did not receive valid or timely upstream response
+    alt Invalid upstream response / qualifying gateway error
         G-->>C: 502 Bad Gateway
-    else Hết thời gian chờ upstream
+    else Timed out waiting for upstream
         G-->>C: 504 Gateway Timeout
     end
 ```
 
-Mũi tên `502`/`504` **bắt đầu ở gateway**. Có thể origin chưa nhận request, đã nhận nhưng xử lý chậm, hoặc đã hoàn tất nhưng response không đến gateway. Muốn xác định, cần log mỗi chặng và thời điểm thực tế.
+The `502`/`504` arrow **starts at the gateway**. The origin may not have received the request, may have received it and processed slowly, or may have completed while the response never reached the gateway. Determining which requires per-hop logs and actual timestamps.
 
-### 11.3. Response bị mất sau khi origin đã ghi dữ liệu
+### 11.3. Response Lost After Origin Wrote Data
 
 ```mermaid
 sequenceDiagram
@@ -571,41 +571,41 @@ sequenceDiagram
     participant G as Gateway
     participant O as Order Service
     participant D as Database
-    C->>G: POST /v1/orders (Idempotency-Key nếu API hỗ trợ)
+    C->>G: POST /v1/orders (Idempotency-Key if API supports)
     G->>O: Forward POST
-    O->>D: COMMIT tạo đơn #123
-    D-->>O: Thành công
-    Note over C,G: Client mất kết nối / hết timeout
+    O->>D: COMMIT create order #123
+    D-->>O: Succeeded
+    Note over C,G: Client loses connection / times out
     O-->>G: 201 Created + Location: /v1/orders/123
-    Note over C: Không chắc đã nhận được HTTP response
+    Note over C: Uncertain whether HTTP response arrived
 ```
 
-Đây là phần **đường về bị đứt**. Sơ đồ cần phân biệt rõ:
+This is the **broken return path** case. The diagram must clearly distinguish:
 
-- **Business side effect đã xảy ra** tại database (nếu log xác nhận).
-- Origin có thể đã tạo `201`.
-- Client có thể **không nhận `201`**, nên không có bằng chứng từ góc nhìn client rằng đơn hàng đã được tạo.
-- Nếu retry `POST` tùy tiện, có thể tạo dữ liệu trùng. Cần idempotency key/đối soát trạng thái theo hợp đồng API.
+- **Business side effect occurred** in the database (if logs confirm).
+- Origin may have generated `201`.
+- Client may **not have received `201`**, so from the client's view there is no proof the order was created.
+- Arbitrarily retrying `POST` can create duplicate records. An idempotency key/status reconciliation is needed per API contract.
 
-Trong hình, không vẽ mũi tên `G -->> C: 201` vì đang xét kịch bản **response không tới client**.
+In the diagram, omit the `G -->> C: 201` arrow since we are illustrating the scenario where **the response never reached the client**.
 
-### 11.4. Lỗi giữa chừng khi streaming
+### 11.4. Mid-Stream Failure While Streaming
 
-Với response tải file hoặc stream dài, origin có thể đã gửi status `200` và một phần body trước khi xảy ra lỗi. Sau khi header đã được gửi, thành phần server thường **không thể đổi ngược status thành `500`** cho những byte đã tới client. Khi vẽ, hãy chú thích:
+For file downloads or long streams, the origin may already have sent `200` status and part of the body before failing. Once headers are sent, the server component generally **cannot retroactively change status to `500`** for bytes already delivered to the client. When diagramming, annotate:
 
 ```text
-Origin -> Client: 200 OK + bắt đầu stream
-Origin -X-> Client: lỗi giữa body / kết nối đóng
-Client: đã nhận một phần body, có thể thấy truncated transfer
+Origin -> Client: 200 OK + start streaming
+Origin -X-> Client: mid-body error / connection closed
+Client: received partial body, may observe truncated transfer
 ```
 
-Một response HTTP có thể bắt đầu rồi bị truyền **không hoàn chỉnh**. Không gom trường hợp này vào “origin trả `500`” nếu thực tế status trên wire vẫn là `200`.
+An HTTP response can begin and then be delivered **incompletely**. Do not collapse this into "origin returned `500`" when the status on the wire was actually `200`.
 
-## 12. Content negotiation: response nào được chọn, cache giữ biến thể nào?
+## 12. Content Negotiation: Which Response Is Picked, Which Variant Is Cached?
 
-Khi client gửi `Accept` và `Accept-Language`, một origin có thể chọn nhiều dạng biểu diễn cho cùng URI. Đây là lý do sơ đồ cần ghi **header quyết định representation**, không chỉ path.
+When a client sends `Accept` and `Accept-Language`, an origin can choose among multiple representations for the same URI. This is why diagrams must note **headers governing representation**, not just the path.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/reports/7 HTTP/1.1
@@ -615,7 +615,7 @@ Accept-Language: vi
 
 ```
 
-Server có thể trả:
+The server might return:
 
 ```http
 HTTP/1.1 200 OK
@@ -627,7 +627,7 @@ Vary: Accept, Accept-Language
 <binary PDF body>
 ```
 
-Ở đây `<binary PDF body>` là **ký hiệu minh họa**, không phải bytes của PDF thật. Sơ đồ:
+Here `<binary PDF body>` is an **illustrative placeholder**, not real PDF bytes. Diagram:
 
 ```mermaid
 sequenceDiagram
@@ -635,63 +635,63 @@ sequenceDiagram
     participant E as CDN / Cache
     participant O as Report Origin
     C->>E: GET /v1/reports/7, Accept: application/pdf
-    E->>O: Forward GET (nếu không có bản cache hợp lệ)
-    Note over O: Chọn PDF tiếng Việt theo Accept / Accept-Language
+    E->>O: Forward GET (if no valid cached copy)
+    Note over O: Pick Vietnamese PDF per Accept / Accept-Language
     O-->>E: 200 + application/pdf + Vary
-    E-->>C: Response phù hợp theo chính sách cache
+    E-->>C: Appropriate response per cache policy
 ```
 
-Với dữ liệu báo cáo riêng tư, `private` ngăn shared cache lưu; browser private cache có thể lưu trong giới hạn chính sách. Nếu dữ liệu nhạy cảm và không muốn HTTP cache lưu, cần cân nhắc `no-store`.
+For private report data, `private` prevents shared caches from storing; the browser's private cache may store within policy limits. If the data is sensitive and must not be stored in HTTP caches, consider `no-store`.
 
-Các quyết định cần chú thích:
+Decisions to annotate:
 
-- `Accept`: kiểu biểu diễn client muốn nhận; khi không có biểu diễn phù hợp có thể gặp `406 Not Acceptable`.
-- `Content-Type`: kiểu body thực tế đang truyền; nếu request body có media type không được hỗ trợ, có thể gặp `415 Unsupported Media Type`.
-- `Accept-Encoding` / `Content-Encoding`: thương lượng/công bố encoding của representation (ví dụ nén), **khác với TLS**.
-- `Vary`: cache phải chọn đúng biến thể theo header request ảnh hưởng representation.
-- Nếu CDN nén hoặc biến đổi representation, metadata như `Content-Encoding`, `Content-Length` và validators phải phản ánh body phù hợp.
+- `Accept`: representation type desired by client; if none matches, `406 Not Acceptable` may occur.
+- `Content-Type`: actual media type of the transmitted body; if a request body has an unsupported media type, `415 Unsupported Media Type` may occur.
+- `Accept-Encoding` / `Content-Encoding`: negotiating/declaring representation encoding (e.g., compression), **distinct from TLS**.
+- `Vary`: caches must pick the matching variant based on request headers affecting representation.
+- If a CDN compresses or transforms a representation, metadata such as `Content-Encoding`, `Content-Length`, and validators must accurately reflect the resulting body.
 
-Không vẽ “CDN trả PDF” từ cache khi chỉ biết CDN có một bản JSON cho cùng URI; cache key/`Vary` có thể yêu cầu bản lưu khác.
+Never draw "CDN returns PDF" from cache when you only know the CDN holds a JSON copy for that URI; cache keys/`Vary` may require a separate cached entry.
 
-## 13. HTTP version và kết nối: vẽ trên chặng, không vẽ lên người dùng
+## 13. HTTP Versions and Connections: Draw Them on Hops, Not on Users
 
-Một request logic có thể dùng các protocol khác nhau giữa từng cặp thành phần:
+One logical request can use different protocols between each pair of components:
 
 ```mermaid
 flowchart LR
-    C["Browser"] -->|"HTTP/3 trên QUIC"| E["CDN edge"]
+    C["Browser"] -->|"HTTP/3 over QUIC"| E["CDN edge"]
     E -->|"HTTP/2 + TLS"| G["Gateway"]
-    G -->|"HTTP/1.1 trên mạng nội bộ"| O["Origin"]
+    G -->|"HTTP/1.1 on internal network"| O["Origin"]
 ```
 
-**Không suy từ HTTP/3 ở browser rằng ứng dụng origin chạy QUIC.** Cũng không suy từ `Connection: keep-alive` của một chặng rằng mọi chặng khác dùng chung socket.
+**Never infer from HTTP/3 in the browser that the origin application runs QUIC.** Nor infer from `Connection: keep-alive` on one hop that all other hops share the same socket.
 
-### 13.1. Phân biệt ba số lượng
+### 13.1. Distinguishing Three Quantities
 
-| Đối tượng | Ví dụ | Không được suy ra |
+| Object | Example | What not to infer |
 | --- | --- | --- |
-| **HTTP request logic** | Một `GET /v1/products/42` từ browser | Không mặc nhiên bằng số kết nối TCP |
-| **Kết nối/stream mỗi chặng** | Browser ↔ CDN có một QUIC connection nhiều stream | Không mặc nhiên bằng một người dùng |
-| **Phiên người dùng** | Cookie/session hoặc bearer token xuyên nhiều request | Không mặc nhiên gắn với một socket |
+| **Logical HTTP request** | One `GET /v1/products/42` from browser | Does not automatically equal TCP connection count |
+| **Connections/streams per hop** | Browser ↔ CDN shares one QUIC connection with many streams | Does not automatically equal one user |
+| **User session** | Cookie/session or bearer token across many requests | Is not automatically tied to one socket |
 
-Ở HTTP/1.1, một connection có thể chở nhiều request nối tiếp. HTTP/2 và HTTP/3 có khả năng multiplex nhiều request/stream. Nếu proxy tái sử dụng connection đến origin cho request của nhiều user, origin **không được dùng địa chỉ peer/connection ID như user identity**.
+In HTTP/1.1, one connection can carry sequential requests. HTTP/2 and HTTP/3 can multiplex many requests/streams. If a proxy reuses an origin connection across multiple users' requests, the origin **must not use peer address/connection ID as user identity**.
 
-### 13.2. Vị trí của TLS termination
+### 13.2. Placement of TLS Termination
 
-Nếu CDN nhận HTTPS rồi gửi HTTP đến origin:
+If a CDN receives HTTPS and then sends plain HTTP to the origin:
 
 ```text
 Browser == HTTPS/TLS ==> CDN
-CDN     == HTTP nội bộ ==> Origin
+CDN     == internal HTTP ==> Origin
 ```
 
-Sơ đồ chỉ ra chặng đầu có bảo vệ TLS, còn chặng thứ hai phải được xem xét bảo mật riêng. Nếu CDN kết nối HTTPS tới origin, ghi thêm một TLS session mới. Nếu load balancer L4 dùng TLS passthrough, nó có thể không đọc HTTP path/header/body để route theo API.
+The diagram highlights that the first hop has TLS protection, while the second hop must be reviewed separately for security. If the CDN connects over HTTPS to the origin, annotate a second TLS session. If an L4 load balancer uses TLS passthrough, it cannot read HTTP paths/headers/bodies for API-level routing.
 
-## 14. Mẫu sơ đồ để dùng trong thiết kế hoặc điều tra sự cố
+## 14. Diagram Templates for Design or Incident Investigation
 
-### 14.1. Mẫu kiến trúc tổng quan
+### 14.1. High-Level Architecture Template
 
-Dùng khi cần giải thích đường đi **có thể có**:
+Use when explaining **possible** paths:
 
 ```mermaid
 flowchart LR
@@ -702,11 +702,11 @@ flowchart LR
     O --> D[("Database / downstream")]
 ```
 
-Nhược điểm: chưa thể hiện status và chiều response. **Đừng dùng riêng sơ đồ này** để kết luận thành phần nào tạo `504` hoặc request nào bị chặn.
+Limitation: does not show status codes or the return path. **Never rely on this diagram alone** to conclude which component produced `504` or where a request was blocked.
 
-### 14.2. Mẫu sequence cho một request thành công
+### 14.2. Sequence Template for a Successful Request
 
-Dùng khi cần thể hiện **thứ tự và đường về**:
+Use when showing **ordering and the return path**:
 
 ```mermaid
 sequenceDiagram
@@ -720,91 +720,91 @@ sequenceDiagram
     E-->>C: 200 OK + representation
 ```
 
-Mỗi mũi tên response về đúng lane ở chặng ngay trước. Nếu intermediary biến đổi response, ghi rõ vị trí và metadata thay đổi.
+Each response arrow returns to the exact lane from the immediately preceding hop. If an intermediary transforms the response, note where and which metadata changed.
 
-### 14.3. Mẫu decision flow cho các nhánh
+### 14.3. Decision Flow Template for Branches
 
-Dùng khi cần phân biệt **có tới origin hay không**:
+Use when distinguishing **whether a request reached the origin**:
 
 ```mermaid
 flowchart TD
-    A["Client yêu cầu GET"] --> B{"Browser HTTP cache fresh?"}
-    B -->|"Có"| BC["Browser trả bản lưu"]
-    B -->|"Không"| E["Request tới CDN"]
+    A["Client requests GET"] --> B{"Browser HTTP cache fresh?"}
+    B -->|"Yes"| BC["Browser returns stored copy"]
+    B -->|"No"| E["Request goes to CDN"]
     E --> F{"CDN cache fresh?"}
-    F -->|"Có"| EC["CDN trả 200 từ cache"]
-    F -->|"Không"| G{"Gateway policy cho phép?"}
-    G -->|"Không"| ERR["Gateway tạo 4xx"]
-    G -->|"Có"| O["Origin xử lý"]
-    O --> RES["Origin tạo HTTP response"]
-    RES --> BACK["Response quay về qua gateway/CDN"]
-    BACK --> CLIENT["Client nhận response"]
-    BC --> DONE["Hoàn tất ở client"]
+    F -->|"Yes"| EC["CDN returns 200 from cache"]
+    F -->|"No"| G{"Gateway policy allows?"}
+    G -->|"No"| ERR["Gateway generates 4xx"]
+    G -->|"Yes"| O["Origin processes"]
+    O --> RES["Origin generates HTTP response"]
+    RES --> BACK["Response returns via gateway/CDN"]
+    BACK --> CLIENT["Client receives response"]
+    BC --> DONE["Complete at client"]
     EC --> DONE
     ERR --> DONE
     CLIENT --> DONE
 ```
 
-Đây là mô hình giản lược, chưa thể hiện revalidation/redirect. Khi bổ sung, đừng “nối” `304` và `3xx` sai ý nghĩa: `304` dùng bản lưu theo điều kiện, còn `3xx` có thể phát sinh request mới từ client.
+This is a simplified model omitting revalidation/redirects. When adding them, never wire `304` and `3xx` inaccurately: `304` uses a conditionally validated stored copy, whereas `3xx` can trigger a brand-new request from the client.
 
-### 14.4. Mẫu ghi chú nguồn bằng chứng
+### 14.4. Evidence Source Annotation Template
 
-Khi diagram được dùng để điều tra production, chú thích:
+When a diagram supports production incident investigation, annotate:
 
-| Mũi tên / sự kiện | Bằng chứng cần có |
+| Arrow / Event | Required evidence |
 | --- | --- |
-| Client gửi request | Client log/DevTools/curl trace, thời điểm, request ID |
-| Gateway nhận request | Gateway access log, route, upstream |
-| Cache HIT/MISS | Cache metrics/log hoặc header nhà cung cấp đã được xác minh |
-| Origin handler chạy | Application request/span log |
-| Database đã commit | Transaction log/audit record phù hợp |
-| Origin tạo response | Application/runtime log, upstream status |
-| Client nhận đủ body | Client completion event, response status/length/checksum nếu phù hợp |
-| Timeout tại chặng nào | Timeout config + timestamp + upstream timing |
+| Client sent request | Client log/DevTools/curl trace, timestamp, request ID |
+| Gateway received request | Gateway access log, route, upstream |
+| Cache HIT/MISS | Cache metrics/logs or verified provider headers |
+| Origin handler ran | Application request/span logs |
+| Database committed | Appropriate transaction log/audit record |
+| Origin generated response | Application/runtime logs, upstream status |
+| Client received full body | Client completion event, response status/length/checksum if applicable |
+| Timeout at which hop | Timeout config + timestamps + upstream timing |
 
-Ký hiệu rõ “**observed**” so với “**assumed**” giúp người đọc biết mũi tên nào đã được chứng minh. Một header như `Via` hoặc `Server` không phải bằng chứng đầy đủ của mọi hop; HTTP intermediary có thể ẩn hoặc sửa metadata theo chính sách.
+Clearly marking "**observed**" vs. "**assumed**" shows readers which arrows are proven. Headers like `Via` or `Server` are not complete proof of every hop; HTTP intermediaries can hide or alter metadata per policy.
 
-## 15. Thực hành lập sơ đồ từ một trace HTTP
+## 15. Hands-On: Building a Diagram from an HTTP Trace
 
-### 15.1. Thu thập những gì client có thể thấy
+### 15.1. Collecting Client-Visible Evidence
 
-Giả sử có API thử nghiệm thực sự đang chạy; các hostname `*.example.test` ở bài này chỉ là ví dụ và cần thay bằng host phù hợp:
+Assume a live test API is running; `*.example.test` hostnames in this lesson are examples only and must be replaced with valid hosts:
 
 ```bash
-# Hiển thị status, response headers và body
+# Display status, response headers, and body
 curl --include \
   -H 'Accept: application/json' \
   https://api.example.test/v1/products/42
 
-# Quan sát request, kết nối và các bước client nhìn thấy
+# Observe request, connection, and steps visible to the client
 curl --verbose \
   https://api.example.test/v1/products/42
 
-# Theo chuỗi redirect nếu chủ động muốn thực hiện request tiếp theo
+# Follow redirect chain when explicitly wanting to issue follow-up requests
 curl --include --location \
   https://api.example.test/old-path
 
-# Thực hiện conditional GET theo ETag minh họa
+# Perform conditional GET with illustrative ETag
 curl --include \
   -H 'If-None-Match: "product-42-v7"' \
   https://api.example.test/v1/products/42
 ```
 
-`curl --verbose` có thể in credentials, cookie hoặc thông tin nhạy cảm; chỉ lưu/chia sẻ đầu ra đã che dữ liệu. Curl chủ yếu nhìn thấy **chặng client ↔ điểm vào**, không tự liệt kê các kết nối gateway → origin.
+`curl --verbose` can print credentials, cookies, or sensitive info; only save/share redacted output. Curl mainly sees the **client ↔ entry-point hop**, and does not automatically expose gateway → origin connections.
 
-### 15.2. Vẽ dựa trên dữ liệu từng chặng
+### 15.2. Drawing Based on Per-Hop Data
 
-Giả sử log một request cho biết:
+Suppose logs for one request show:
 
-| Vị trí | Sự kiện đã ghi | Kết luận có thể vẽ |
+| Location | Recorded event | Conclusion to draw |
 | --- | --- | --- |
-| Client | `GET /v1/products/42` → `200` | Client có HTTP response |
-| CDN | `MISS`, upstream gateway được gọi | Có mũi tên CDN → gateway |
-| Gateway | Route tới Product Service, upstream status `200` | Có mũi tên gateway → Product Service |
-| Product Service | Handler xử lý, Redis HIT | Origin nhận request, không truy vấn DB lần này |
-| Redis | Có object `product:42` | Vẽ mũi tên app → Redis, **không vẽ** app → DB ở lần này |
+| Client | `GET /v1/products/42` → `200` | Client received HTTP response |
+| CDN | `MISS`, upstream gateway called | Draw CDN → gateway arrow |
+| Gateway | Routed to Product Service, upstream status `200` | Draw gateway → Product Service arrow |
+| Product Service | Handler processed, Redis HIT | Origin received request, did not query DB this time |
+| Redis | Held `product:42` object | Draw app → Redis arrow, **do not draw** app → DB this time |
 
-Từ đó vẽ:
+From that, draw:
 
 ```mermaid
 sequenceDiagram
@@ -824,22 +824,22 @@ sequenceDiagram
     E-->>C: 200 OK + JSON
 ```
 
-Nếu Product Service không có log và CDN ghi HIT, **bỏ những mũi tên sau CDN** đối với request ấy. Đừng chỉnh sự thật để khớp một sơ đồ kiến trúc “chuẩn”.
+If Product Service has no logs and CDN recorded a HIT, **omit all arrows after CDN** for that request. Never bend reality to fit a "standard" architecture diagram.
 
-### 15.3. Phân tích thời gian
+### 15.3. Timing Analysis
 
-Nếu cần thêm timing, có thể ghi:
+If adding timings, you can record:
 
-- Thời gian **client quan sát** từ lúc gọi đến lúc nhận đủ response.
-- Thời gian **gateway chờ upstream** từ log của gateway.
-- Thời gian **origin xử lý handler** từ span của ứng dụng.
-- Thời gian **truy vấn database** nếu có.
+- **Client-observed** duration from invocation until full response receipt.
+- **Gateway upstream-wait** duration from gateway logs.
+- **Origin handler** execution time from application spans.
+- **Database query** duration if any.
 
-Các mốc này có thể chồng lấp hoặc không cùng định nghĩa; **không tự cộng chúng thành tổng latency** nếu thiếu cách đo và đồng hồ tham chiếu. Không ghi số mili giây không có nguồn đo vào sơ đồ production.
+These intervals can overlap or follow different definitions; **never add them directly into a total latency** without matching measurement rules and reference clocks. Never write unmeasured millisecond numbers onto production diagrams.
 
-## 16. Ví dụ tổng hợp: đặt hàng qua nhiều chặng
+## 16. Comprehensive Example: Placing an Order Across Multiple Hops
 
-Một người dùng xem sản phẩm và tạo đơn. Có **hai HTTP request độc lập**, mỗi request có đường đi và đường về riêng:
+A user views a product and creates an order. There are **two independent HTTP requests**, each with its own forward and return path:
 
 ```mermaid
 sequenceDiagram
@@ -852,12 +852,12 @@ sequenceDiagram
     participant D as Database
 
     C->>E: GET /v1/products/42
-    alt CDN có bản fresh
-        E-->>C: 200 OK + sản phẩm từ cache
+    alt CDN has fresh copy
+        E-->>C: 200 OK + product from cache
     else CDN MISS
         E->>G: Forward GET
-        G->>P: Route tới Product Service
-        P->>D: Đọc sản phẩm
+        G->>P: Route to Product Service
+        P->>D: Read product
         D-->>P: Product data
         P-->>G: 200 OK + JSON
         G-->>E: 200 OK + JSON
@@ -865,76 +865,76 @@ sequenceDiagram
     end
 
     C->>E: POST /v1/orders + JSON
-    E->>G: Forward POST theo policy
-    G->>O: Route tới Order Service
-    O->>D: Kiểm tra quy tắc và ghi đơn
+    E->>G: Forward POST per policy
+    G->>O: Route to Order Service
+    O->>D: Check rules and write order
     D-->>O: COMMIT order #123
     O-->>G: 201 Created + Location
     G-->>E: 201 Created + Location
     E-->>C: 201 Created + Location
 ```
 
-Cách đọc chính xác:
+Accurate way to read it:
 
-1. `GET /v1/products/42` có thể **dừng tại CDN** nếu bản lưu còn fresh. Trong trường hợp MISS minh họa, nó tiếp tục đến Product Service và database.
-2. `POST /v1/orders` là request **khác**, có body và tác dụng phụ. Sơ đồ minh họa không dùng cache để phát lại POST.
-3. Gateway có thể áp auth/rate limit với cả hai; ở luồng thành công, gateway cho qua theo cấu hình.
-4. `201 Created` do Order Service tạo, `Location` chỉ tới tài nguyên đơn đã tạo. Các trung gian chuyển response về client.
-5. Nếu mũi tên response bị đứt sau commit, client phải dùng cơ chế kiểm tra kết quả/idempotency thay vì khẳng định POST chưa thành công.
-6. Một kết nối client–CDN có thể mang cả hai request hoặc không, tùy HTTP version và chính sách kết nối. Sơ đồ sequence trên **không cam kết** số socket.
+1. `GET /v1/products/42` can **stop at the CDN** if a fresh entry exists. In the illustrated MISS case, it continues to Product Service and the database.
+2. `POST /v1/orders` is a **different** request, with a body and side effects. The diagram does not serve cached copies to replay POST.
+3. The gateway can enforce auth/rate limits on both; in the success flow, it passes them through per configuration.
+4. `201 Created` is generated by Order Service, with `Location` pointing to the created order resource. Intermediaries pass the response back to the client.
+5. If the return response arrow breaks after commit, the client must use a result check/idempotency mechanism rather than assuming POST failed.
+6. One client–CDN connection may carry both requests or not, depending on HTTP version and connection policy. The sequence diagram above **makes no commitment** on socket counts.
 
-## 17. Những lỗi thường gặp khi vẽ
+## 17. Common Diagramming Mistakes
 
-- **Chỉ vẽ client → server, quên đường về.** Mỗi request cần chỉ ra ai tạo response và nó tới client thế nào, trừ trường hợp transport failure được đánh dấu rõ.
-- **Vẽ origin tham gia mọi request.** Browser cache HIT hoặc CDN cache HIT có thể hoàn thành trước origin.
-- **Vẽ DNS là một HTTP proxy.** DNS lookup là hoạt động tra tên, không phải chặng forward HTTP request.
-- **Đồng nhất một request với một TCP connection.** Keep-alive, HTTP/2 và HTTP/3 cho phép tái sử dụng/multiplexing.
-- **Cho rằng browser và origin dùng cùng HTTP version.** Mỗi chặng proxy có thể dùng version và TLS khác.
-- **Đánh đồng redirect với forwarding.** Redirect trả `3xx` rồi client phát request mới; forwarding là proxy gửi upstream.
-- **Vẽ `304` có JSON body.** `304 Not Modified` không có body; cache dùng representation đã lưu.
-- **Vẽ `504` là response từ origin.** Với gateway timeout, gateway thường tạo `504`; nguyên nhân gốc có thể nằm ở bất kỳ chặng upstream nào.
-- **Vẽ `201` đã tới client dù kết nối ngắt.** Origin tạo response không bảo đảm client nhận nó.
-- **Cho rằng DB tự trả status `404`.** Business code/HTTP adapter mới quyết định HTTP response; DB thường giao tiếp bằng giao thức riêng.
-- **Không ghi nơi cache nằm.** Cache Redis trong origin khác HTTP cache của CDN/browser.
-- **Dựa vào header public để khẳng định mọi hop.** Cần log/trace từ các thành phần; header có thể bị sửa hoặc không được thêm.
-- **Đưa token/cookie thật vào sơ đồ.** Dùng nhãn trừu tượng và bảo vệ credential.
-- **Vẽ một đường đi “chắc chắn” từ thông tin không đủ.** Phải nêu giả định hoặc nhánh chưa xác minh.
+- **Drawing only client → server and forgetting the return path.** Every request should show who created the response and how it returned to the client, except for clearly marked transport failures.
+- **Drawing the origin in every request.** Browser cache HITs or CDN cache HITs can complete before reaching the origin.
+- **Drawing DNS as an HTTP proxy.** A DNS lookup is name resolution, not an HTTP request-forwarding hop.
+- **Equating one request with one TCP connection.** Keep-alive, HTTP/2, and HTTP/3 permit reuse/multiplexing.
+- **Assuming browser and origin share the same HTTP version.** Each proxy hop can use a different version and TLS session.
+- **Equating redirects with forwarding.** Redirects return `3xx` and the client issues a new request; forwarding means the proxy calls upstream.
+- **Drawing `304` with a JSON body.** `304 Not Modified` has no body; the cache uses its stored representation.
+- **Drawing `504` as a response from the origin.** On gateway timeouts, the gateway usually generates `504`; the root cause may sit at any upstream hop.
+- **Drawing `201` reaching the client despite a dropped connection.** The origin creating a response does not guarantee the client received it.
+- **Assuming the DB returns status `404` itself.** Business code/HTTP adapters decide HTTP responses; DBs typically speak their own protocols.
+- **Omitting where caches live.** Redis cache inside the origin differs from CDN/browser HTTP caches.
+- **Relying on public headers to assert every hop.** Component logs/traces are required; headers can be modified or omitted.
+- **Putting real tokens/cookies in diagrams.** Use abstract placeholders and protect credentials.
+- **Drawing a "certain" path from incomplete info.** State assumptions or unverified branches explicitly.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-**Tình huống A.** Client gửi `GET /v1/products/42`. CDN cho biết cache HIT còn fresh và trả `200 OK`. Hãy mô tả những lane và mũi tên **phải có**; origin có nhận request lần này không?
+**Scenario A.** A client sends `GET /v1/products/42`. The CDN reports a fresh cache HIT and returns `200 OK`. Describe which lanes and arrows **must appear**; did the origin receive this request?
 
-**Tình huống B.** Gateway nhận `GET /v1/orders/123` rồi trả `401 Unauthorized` vì không có token. Trên sơ đồ nên đặt mũi tên response từ đâu? Có nên vẽ request sang Order Service?
+**Scenario B.** The gateway receives `GET /v1/orders/123` and returns `401 Unauthorized` due to a missing token. Where should the response arrow originate on the diagram? Should a request arrow to Order Service be drawn?
 
-**Tình huống C.** Client gọi `GET /old`, nhận `308 Location: /new` rồi theo redirect; endpoint `/new` trả `200`. Hãy cho biết có bao nhiêu request và hai response status lần lượt là gì.
+**Scenario C.** A client calls `GET /old`, receives `308 Location: /new`, and follows the redirect; endpoint `/new` returns `200`. How many requests occurred, and what are the two response statuses in order?
 
-**Tình huống D.** CDN revalidate bằng `If-None-Match`, origin trả `304` không body. Client không gửi conditional request nhưng nhận `200` có body. Hãy giải thích mũi tên response ở từng chặng.
+**Scenario D.** A CDN revalidates with `If-None-Match`, and the origin returns bodyless `304`. The client sent an unconditional request yet receives `200` with a body. Explain the response arrows on each hop.
 
-**Tình huống E.** Browser dùng HTTP/3 tới CDN, CDN dùng HTTP/2 tới gateway, gateway dùng HTTP/1.1 tới origin. Nếu vẽ một mũi tên request từ browser tới origin và ghi duy nhất “HTTP/3”, sơ đồ sai ở điểm nào?
+**Scenario E.** The browser uses HTTP/3 to the CDN, the CDN uses HTTP/2 to the gateway, and the gateway uses HTTP/1.1 to the origin. If you draw one request arrow from browser to origin labeled solely "HTTP/3," what is wrong with the diagram?
 
-**Tình huống F.** Client gửi `POST /v1/orders`; database commit thành công nhưng kết nối tới client bị reset trước khi nhận response. Hãy vẽ trạng thái request, commit, response và cho biết có nên retry không điều kiện.
+**Scenario F.** A client sends `POST /v1/orders`; the database commit succeeds, yet the connection to the client resets before receiving the response. Draw/describe the state of the request, commit, and response, and explain whether unconditional retrying is safe.
 
-**Tình huống G.** Một response trả sai ngôn ngữ khi đi qua CDN. Origin sinh tiếng Việt cho `Accept-Language: vi` và tiếng Anh cho `en`. Nên chú thích những header/cache rule nào trên sơ đồ để điều tra?
+**Scenario G.** A response returns the wrong language when passing through a CDN. The origin emits Vietnamese for `Accept-Language: vi` and English for `en`. Which headers/cache rules should be annotated on the diagram to investigate?
 
-**Tình huống H.** Client không phân giải được DNS. Có nên vẽ mũi tên “origin → client: `500`” không? Vì sao?
+**Scenario H.** The client fails to resolve DNS. Should an arrow "origin → client: `500`" be drawn? Why or why not?
 
-**Tình huống I.** Product Service có Redis HIT khi phục vụ request CDN MISS. Hãy vẽ những mũi tên nào giữa CDN, origin, Redis và database.
+**Scenario I.** Product Service gets a Redis HIT when serving a CDN MISS request. Which arrows should be drawn between CDN, origin, Redis, and database?
 
-**Tình huống J.** Một request bị `504`. Bạn chỉ có client status và không có log gateway/upstream. Có thể khẳng định origin đã xử lý hay chưa? Trên sơ đồ cần ghi điều gì?
+**Scenario J.** A request gets `504`. You only have the client status and no gateway/upstream logs. Can you assert whether the origin processed it or not? What must be written on the diagram?
 
-### Gợi ý đáp án
+### Reference Answers
 
-1. **A:** Client → CDN với `GET` và CDN → Client với `200` từ cache. Không cần vẽ request tới origin; origin không nhận request mới trong nhánh HIT.
-2. **B:** Mũi tên `401` bắt đầu tại gateway rồi trở về client. Không vẽ Gateway → Order Service khi chính gateway chặn trước.
-3. **C:** Có **hai request**: `GET /old` nhận `308`, sau đó `GET /new` nhận `200`. `308` là response của request thứ nhất, không phải forwarding.
-4. **D:** CDN → origin là conditional GET; origin → CDN là `304` không body. CDN dùng body đã lưu, rồi CDN → client có thể là `200` với representation hoàn chỉnh.
-5. **E:** Đã bỏ qua các proxy và các chặng có phiên bản riêng. Cần ít nhất chú thích HTTP/3, HTTP/2, HTTP/1.1 tại từng kết nối tương ứng.
-6. **F:** Vẽ POST đến origin, COMMIT tại database, rồi đường response bị đứt trước client. Không retry POST tùy tiện; cần idempotency key hoặc đối soát kết quả theo hợp đồng.
-7. **G:** Ghi `Accept-Language` trên request, `Content-Language` và `Vary: Accept-Language` trên response, cache key/variant và HIT/MISS tại CDN.
-8. **H:** Không. DNS thất bại thường xảy ra trước HTTP; client không có HTTP status `500` để đọc.
-9. **I:** CDN → origin vì CDN MISS; origin → Redis và Redis → origin vì app cache HIT; origin → CDN → client với response. **Không vẽ** origin → database cho lượt request đó nếu Redis đã đáp ứng.
-10. **J:** Không thể khẳng định. `504` là HTTP response gateway timeout, nhưng tình trạng xử lý ở origin chưa rõ. Ghi “upstream outcome unknown”, bổ sung nhánh giả định hoặc chờ bằng chứng log/trace.
+1. **A:** Client → CDN with `GET` and CDN → Client with `200` from cache. Omit any request arrow to the origin; the origin receives no new request in the HIT branch.
+2. **B:** The `401` arrow starts at the gateway and returns to the client. Do not draw Gateway → Order Service when the gateway blocked it first.
+3. **C:** There are **two requests**: `GET /old` receives `308`, then `GET /new` receives `200`. `308` is the response to the first request, not forwarding.
+4. **D:** CDN → origin is a conditional GET; origin → CDN is bodyless `304`. The CDN uses its stored body, so CDN → client can be `200` with the complete representation.
+5. **E:** It omits proxies and per-hop protocol versions. At minimum, annotate HTTP/3, HTTP/2, and HTTP/1.1 on their respective hops.
+6. **F:** Draw POST reaching the origin, COMMIT at the database, and the return response path breaking before the client. Do not retry POST arbitrarily; an idempotency key or status reconciliation per contract is needed.
+7. **G:** Annotate `Accept-Language` on the request, `Content-Language` and `Vary: Accept-Language` on the response, and cache key/variants and HIT/MISS at the CDN.
+8. **H:** No. DNS failure happens before HTTP; the client has no HTTP status `500` to read.
+9. **I:** CDN → origin due to CDN MISS; origin → Redis and Redis → origin due to app cache HIT; origin → CDN → client for the response. **Do not draw** origin → database for that request if Redis satisfied it.
+10. **J:** Cannot determine. `504` is a gateway-timeout HTTP response, leaving origin execution status unknown. Mark "upstream outcome unknown," add hypothetical branches, or wait for log/trace evidence.
 
 ---
 
-**Ghi nhớ:** Một sơ đồ HTTP đúng phải thể hiện **đường request đi tới đâu, ai quyết định tiếp tục hay dừng, ai tạo response, và response quay lại theo những chặng nào**. Hãy bắt đầu với client, điểm vào và origin; thêm gateway, load balancer, cache và phụ thuộc theo kiến trúc thực; gắn method/path/header/body lên request, status/header/body lên response; dùng nhánh cho cache, redirect và lỗi. Khi không có HTTP response do lỗi mạng, hoặc khi request đã commit nhưng response thất lạc, **đừng vẽ một kết quả mà client chưa nhận**. Phân biệt rõ sự kiện quan sát được với giả định chính là giá trị lớn nhất của sơ đồ request–response trong thiết kế và vận hành.
+**Remember:** An accurate HTTP diagram must show **where the request travels, who decides whether to continue or stop, who creates the response, and which hops the response travels back through**. Start with client, entry point, and origin; add gateway, load balancer, caches, and dependencies matching real architecture; attach method/path/headers/body to requests and status/headers/body to responses; use branches for caching, redirects, and failures. When no HTTP response exists due to network errors, or when a request committed yet the response was lost, **never draw an outcome the client never received**. Separating observed facts from assumptions is the highest value of request–response diagrams in design and operations.

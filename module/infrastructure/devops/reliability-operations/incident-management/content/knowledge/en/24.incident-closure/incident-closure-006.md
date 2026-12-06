@@ -1,231 +1,231 @@
-# Lưu hồ sơ, bằng chứng và liên kết đến công việc khắc phục
+# Archiving Records, Evidence, and Linking to Remediation Work
 
-Sau khi sự cố được giảm thiểu và người dùng bắt đầu phục hồi, nhóm ứng trực thường chuyển sang những nhiệm vụ khác. Nếu kiến thức về sự cố chỉ còn trong vài đường dẫn dashboard có cửa sổ mặc định “15 phút gần nhất”, một thread chat bị trôi, hoặc ticket ghi “đã rollback”, vài tuần sau rất khó trả lời: **Sự cố thực sự ảnh hưởng ai? Điều gì đã được chứng minh, điều gì chỉ là giả thuyết? Tại sao đội chọn phương án ấy? Có những biện pháp tạm nào vẫn đang bật? Ai phải xử lý phần rủi ro chưa hết, và khi nào được xác nhận hoàn tất?**
+Once an incident is mitigated and users begin recovering, responders often move on to other tasks. If knowledge about the incident survives only in a few dashboard URLs defaulting to "Last 15 minutes", a scrolled-away chat thread, or a ticket saying "rolled back", weeks later it becomes very hard to answer: **Who did the incident actually affect? What was proven vs. merely hypothesized? Why did the team choose that option? Which temporary mitigations remain active? Who must handle remaining risk, and when is it verified done?**
 
-**Lưu hồ sơ, bằng chứng và liên kết đến công việc khắc phục** là việc tạo một bộ dữ kiện **có thể truy vết, bảo vệ và tái sử dụng** từ toàn bộ vòng đời incident: mốc tác động, cảnh báo, quyết định Incident Command, thay đổi hệ thống, chỉ số người dùng, hậu quả dữ liệu, truyền thông, điều kiện đóng và các đầu việc tiếp theo. Hồ sơ tốt không nhằm chứng minh một cá nhân đã “làm đúng mọi bước”; nó giúp những người không trực tiếp tham gia sự cố có thể **kiểm tra kết luận, tiếp tục trách nhiệm và học tập không đổ lỗi** mà không cần dựa vào trí nhớ ca trực.
+**Archiving records, evidence, and linking to remediation work** is creating a **traceable, secure, reusable set of facts** spanning the entire incident lifecycle: impact milestones, alerts, Incident Command decisions, system changes, user metrics, data consequences, communications, closure conditions, and follow-up items. Good documentation is not meant to prove an individual "did everything right"; it enables people who were not directly in the incident to **audit conclusions, continue accountability, and conduct blameless learning** without relying on shift memory.
 
-Bài học thuộc chương **Đóng sự cố** của module `DEVOPS_INCIDENT_MANAGEMENT`, với phạm vi phát triển năng lực phát hiện và phân cấp sự cố, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Tại đây, trọng tâm là **chất lượng và vòng đời của hồ sơ**, khác với việc chỉ “đánh dấu ticket Closed”.
+This lesson belongs to the **Incident Closure** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module, which builds capabilities in incident detection and classification, Incident Command, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvements, and drills. Here, the focus is **record quality and lifecycle**, as distinct from merely "marking a ticket Closed".
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt *incident record*, bằng chứng gốc, bản trích xuất/phân tích, nhật ký quyết định, postmortem, follow-up tracker và tài liệu runbook.
-2. Thiết kế một hồ sơ sự cố có **ID ổn định, timeline rõ nguồn, phạm vi tác động, trạng thái phục hồi, rủi ro tồn, vai trò phê duyệt và liên kết bằng chứng**.
-3. Lưu metric, log, trace, audit, dữ liệu đối soát và bằng chứng truyền thông sao cho **thời gian, query, phạm vi, phiên bản, độ chắc chắn và giới hạn đo** có thể kiểm tra lại.
-4. Gắn các hành động giảm thiểu, bản sửa, rủi ro và công việc cải tiến vào **mạng liên kết hai chiều** có owner và tiêu chí nghiệm thu.
-5. Áp dụng nguyên tắc **phân quyền, tối thiểu hóa dữ liệu, lưu giữ theo chính sách, kiểm tra toàn vẹn và xử lý legal hold khi áp dụng**.
-6. Xác minh trước closure rằng không có bằng chứng hoặc nghĩa vụ trọng yếu bị bỏ sót; biết cách cập nhật hồ sơ khi phát hiện dữ kiện muộn.
+1. Distinguish the *incident record*, primary/raw evidence, derived extracts/analyses, decision logs, postmortems, follow-up trackers, and runbook documentation.
+2. Design an incident record with a **stable ID, sourced timeline, impact scope, recovery status, residual risks, approval roles, and evidence links**.
+3. Store metrics, logs, traces, audits, reconciliation data, and communication evidence so that **timeframes, queries, scope, versions, certainty, and measurement limits** remain auditable.
+4. Tie mitigations, fixes, risks, and improvement items into a **bidirectional link graph** with owners and acceptance criteria.
+5. Apply principles of **access control, data minimization, policy-based retention, integrity verification, and legal hold handling when applicable**.
+6. Verify prior to closure that no critical evidence or obligation is omitted; know how to amend records when late facts emerge.
 
-## 1. Hồ sơ sự cố phải trả lời được những câu hỏi nào?
+## 1. Which Questions Must an Incident Record Answer?
 
-Một incident record có ích cho ít nhất bốn nhóm người đọc:
+An incident record serves at least four groups of readers:
 
-- **Ca trực kế tiếp:** Hệ thống đang chạy cấu hình nào? Có cách nào nhận biết tái phát? Phần nào chưa được gỡ?
-- **Owner kỹ thuật và dữ liệu:** Có đủ bằng chứng để sửa lỗi, đối soát giao dịch và kiểm chứng nghiệm thu không?
-- **Product, Support, Leadership và các bên liên quan:** Ai đã bị ảnh hưởng, trong bao lâu, mức độ nào, và những nghĩa vụ nào còn mở?
-- **Nhóm postmortem, kiểm toán hoặc quản trị rủi ro khi phù hợp:** Quyết định nào đã được đưa ra với dữ kiện nào tại thời điểm đó? Có đường truy vết từ phát hiện đến cải tiến không?
+- **Next on-call shift:** Which config is running? How do we spot recurrence? What hasn't been removed yet?
+- **Technical and data owners:** Is there enough evidence to fix bugs, reconcile transactions, and verify acceptance?
+- **Product, Support, Leadership, and stakeholders:** Who was impacted, for how long, to what extent, and what obligations remain open?
+- **Postmortem, audit, or risk governance teams where applicable:** Which decisions were made with what facts available at the time? Is there traceability from detection to improvement?
 
-Hồ sơ cần chứng minh được **quá trình và kết quả**, không chỉ lưu một danh sách lệnh đã chạy.
+Records must prove **both process and outcomes**, not merely list commands executed.
 
-| Câu hỏi | Nếu chỉ có chat/ticket tóm tắt | Bằng chứng nên giữ |
+| Question | If Only Chat/Summary Ticket Exists | Evidence That Should Be Kept |
 |---|---|---|
-| Người dùng bắt đầu bị ảnh hưởng khi nào? | “Khoảng 9 giờ” không rõ timezone/độ chính xác | SLI/query, time range, bucket, source và khoảng onset |
-| Đội phát hiện và tuyên bố sự cố khi nào? | Dựa vào trí nhớ | Alert event, incident creation, SEV/IC decision |
-| Hành động nào có hiệu lực? | “Rollback thành công” từ controller | Change audit + revision + traffic/worker behavior |
-| Người dùng thật sự phục hồi lúc nào? | HTTP 5xx giảm tại service bị rút tải | Valid completion trên nhu cầu gốc, theo region/tenant |
-| Dữ liệu có bị thiếu hoặc trùng không? | “Không thấy lỗi trong log” | Đối soát ledger, pending, duplicate/missing và phạm vi nguồn |
-| Tại sao chọn workaround thay vì sửa ngay? | Không có lý do hoặc context | Decision log: giả thuyết, rủi ro, trade-off, approver |
-| Rủi ro nào vẫn còn? | “Follow up later” | Risk register, mitigation active, owner, guardrail và deadline |
-| Công việc dài hạn đã thực sự hoàn tất chưa? | PR merged, ticket Done | Fix/version, deployment scope, nghiệm thu, SLI/test evidence |
-| Khách hàng đã được thông báo chưa? | “Comms sent” | Published message, thời gian, cohort, coverage và ngoại lệ |
+| When did users start feeling impact? | "Around 9 o'clock" lacking timezone/precision | SLIs/queries, time range, buckets, source, and onset interval |
+| When did the team detect and declare? | Relies on memory | Alert event, incident creation, SEV/IC decision |
+| Which action actually took effect? | "Rollback succeeded" from controller | Change audit + revision + live traffic/worker behavior |
+| When did users truly recover? | HTTP 5xx dropped on traffic-drained service | Valid completion over original demand, by region/tenant |
+| Was data lost or duplicated? | "Saw no errors in logs" | Ledger reconciliation, pending, duplicates/missing, and source scope |
+| Why choose a workaround over immediate fix? | Missing rationale or context | Decision log: hypotheses, risks, trade-offs, approver |
+| Which risks remain? | "Follow up later" | Risk register, active mitigations, owner, guardrails, and deadline |
+| Is long-term work truly finished? | PR merged, ticket Done | Fix/version, deployment scope, acceptance, SLI/test evidence |
+| Were customers notified? | "Comms sent" | Published message, timestamp, cohort, coverage, and exceptions |
 
-**Chất lượng hồ sơ được đo bằng khả năng trả lời những câu hỏi có ý nghĩa**, không bằng số lượng ảnh chụp màn hình hoặc độ dài biên bản.
+**Record quality is measured by its ability to answer meaningful questions**, not screenshot count or write-up length.
 
-## 2. Phân biệt các loại tài liệu và tránh tạo nhiều “nguồn sự thật”
+## 2. Distinguishing Document Types and Avoiding Multiple "Sources of Truth"
 
-### 2.1. Những thành phần chính
+### 2.1. Core Components
 
-| Thành phần | Vai trò | Nơi quản lý điển hình |
+| Component | Role | Typical Management Home |
 |---|---|---|
-| **Incident record** | Chỉ mục trung tâm: ID, trạng thái, timeline, tác động, owner, quyết định, liên kết | Incident management system |
-| **Evidence manifest** | Danh mục bằng chứng: ID, nguồn, định dạng, thời gian, phạm vi, phân loại bảo mật, vị trí | Kho tài liệu/bằng chứng có kiểm soát |
-| **Raw/primary evidence** | Telemetry, audit events, ledger records, nhà cung cấp, message lịch sử | Hệ nguồn được bảo vệ hoặc kho lưu trữ được phép |
-| **Derived evidence** | Export truy vấn, biểu đồ cố định, ảnh chụp, bảng đối soát, số tổng hợp | Đối tượng có version liên kết manifest |
-| **Decision/action log** | Giả thuyết, ai phê duyệt, lúc nào, vì sao và hậu quả quan sát | Incident record hoặc nhật ký có audit |
-| **Communication record** | Nội dung và mốc phát hành, nhóm nhận, mức độ phân phối | Status page, Support/Comms và liên kết audit |
-| **Fix/mitigation/risk register** | Thay đổi đã/chưa xác minh, workaround còn active, residual risk | Tracker/runbook liên kết |
-| **Postmortem** | Phân tích điều kiện hệ thống và bài học không đổ lỗi | Tài liệu review có liên kết sự cố |
-| **Action item / change ticket** | Outcome, DRI, hạn, dependencies, nghiệm thu | Issue/change management system |
+| **Incident record** | Central index: ID, status, timeline, impact, owners, decisions, links | Incident management system |
+| **Evidence manifest** | Evidence catalog: ID, source, format, timeframe, scope, security class, location | Controlled document/evidence repository |
+| **Raw/primary evidence** | Telemetry, audit events, ledger records, provider replies, historical messages | Protected source systems or authorized archives |
+| **Derived evidence** | Query exports, frozen charts, screenshots, reconciliation tables, aggregates | Versioned objects linked in manifest |
+| **Decision/action log** | Hypotheses, who approved, when, why, and observed consequences | Incident record or audited log |
+| **Communication record** | Content and publish times, recipient cohorts, distribution status | Status page, Support/Comms, and audit links |
+| **Fix/mitigation/risk register** | Verified/unverified changes, active workarounds, residual risks | Linked trackers/runbooks |
+| **Postmortem** | System-condition analysis and blameless lessons | Review document linked to incident |
+| **Action item / change ticket** | Outcome, DRI, deadline, dependencies, acceptance | Issue/change management system |
 
-Hồ sơ incident là **trang chỉ mục và lịch sử quyết định**, không cần sao chép mọi byte của các hệ thống khác vào đó. Bằng chứng nhạy cảm phải được lưu trong **hệ nguồn hoặc kho có phân quyền**, chỉ ghi metadata và liên kết có kiểm soát tại incident record.
+The incident record is an **index page and decision history**, not a dump copying every byte from other systems. Sensitive evidence must live in **protected source systems or access-controlled stores**, recording only metadata and controlled links in the incident record.
 
-### 2.2. Chọn nơi nào là nguồn cập nhật chính
+### 2.2. Designating the Primary Living Source per Item
 
-Ví dụ, một bản sửa có trạng thái thực trong deployment/change tracker. Incident record ghi **“FIX-12 — trạng thái tại closure: đang kiểm chứng staging; xem change ticket …”**. Sau closure, bản sửa được deploy production và nghiệm thu; **change ticket** là nơi cập nhật tiến độ sống, còn incident record giữ **snapshot lúc chốt** và liên kết đến trạng thái mới.
+For example, a fix's live status lives in the deployment/change tracker. The incident record states **"FIX-12 — status at closure: validating in staging; see change ticket ..."**. Post-closure, the fix deploys to production and passes acceptance; **the change ticket** holds live progress, while the incident record preserves the **snapshot at closure** and links to current status.
 
-Không nên cập nhật thủ công cùng một trạng thái ở năm bảng riêng rồi chờ các bảng tự đồng bộ. Hãy quy định:
+Do not manually update the same status across five disconnected tables hoping they stay in sync. Establish clear roles:
 
-- **Incident record:** các sự kiện và quyết định *as-of* lúc ứng cứu/closure.
-- **Evidence repository:** bytes bằng chứng, quyền truy cập, version, thời gian và chính sách lưu.
-- **Issue/change tracker:** trạng thái hiện tại của công việc khắc phục.
-- **Runbook:** quy trình vận hành đã được review, **không** phải bản sao cuộc trò chuyện trong sự cố.
-- **Postmortem:** suy luận, bài học, kiểm chứng giả thuyết và quyết định cải tiến.
+- **Incident record:** events and decisions *as-of* response/closure.
+- **Evidence repository:** evidence bytes, access permissions, versions, timestamps, and retention policy.
+- **Issue/change tracker:** live status of remediation tasks.
+- **Runbook:** reviewed operational procedures—**not** a copy-paste of incident chat.
+- **Postmortem:** reasoning, lessons, hypothesis validation, and improvement decisions.
 
-## 3. Bộ khung hồ sơ tối thiểu trước khi đóng
+## 3. Minimum Record Skeleton Before Closing
 
-Một record tự chứa phải đủ để người đọc hiểu **điều gì đã xảy ra** ngay cả khi họ chưa thể truy cập một số hệ thống nguồn.
+A self-contained record should let readers understand **what happened** even before accessing every source system.
 
-| Nhóm trường | Nội dung tối thiểu | Lưu ý |
+| Field Group | Minimum Content | Notes |
 |---|---|---|
-| **Định danh** | Incident ID ổn định, tiêu đề, dịch vụ, môi trường, SEV theo policy | Không lấy tên channel làm ID duy nhất |
-| **Phạm vi** | Hành trình, endpoint, region, tenant/cohort, phụ thuộc, loại ảnh hưởng | Mô tả vùng chưa đo được |
-| **Mốc thời gian** | Onset, detect, declare, mitigation applied/effective, recovered, closed | Timestamp có timezone và độ chắc chắn |
-| **Tác động đo được** | Failed/completed/pending/rejected, latency, backlog, mất/trùng nếu có | Đơn vị, mẫu số, cửa sổ và snapshot |
-| **Diễn biến** | Quan sát, giả thuyết, quyết định, thay đổi và kết quả | Tách FACT/HYPOTHESIS/DECISION |
-| **Phương án giảm thiểu** | Những thao tác, revision/config, tác động phụ và rollback | Lệnh được chấp nhận chưa phải hành vi đã đổi |
-| **Khôi phục** | SLI và guardrail dùng để xác nhận luồng chính/dữ liệu | Bao gồm tài nguyên hạ nguồn và các nhóm bị ảnh hưởng |
-| **Phần còn tồn** | Workaround, pending giao dịch, queue/DLQ, DR gap, lỗi chưa sửa | Owner, deadline, monitor, điều kiện escalation |
-| **Truyền thông** | Public/internal/support/vendor messages liên quan, lúc gửi và bằng chứng | Không suy sent = delivered/acknowledged |
-| **Bằng chứng** | Evidence IDs, links, query/time range, phân loại bảo mật và owner | Không nhúng secrets vào incident |
-| **Công việc khắc phục** | Link FIX/MIT/RISK/ACT, DRI, ưu tiên, acceptance và dependency | Theo dõi sống ở tracker |
-| **Quyết định closure** | Gate nào đạt/chưa đạt, ngoại lệ được chấp thuận, thẩm quyền, thời điểm | Closure không đồng nghĩa fix triệt để |
-| **Kiểm soát hồ sơ** | Version, `as_of`, người chuẩn bị/phê duyệt, quy tắc sửa đổi | Giữ lịch sử thay vì sửa âm thầm |
+| **Identity** | Stable Incident ID, title, service, environment, policy SEV | Never use chat channel name as sole ID |
+| **Scope** | Journeys, endpoints, regions, tenants/cohorts, dependencies, impact types | Note unmeasured regions/paths |
+| **Timeline** | Onset, detect, declare, mitigation applied/effective, recovered, closed | Timestamps with timezone and certainty |
+| **Measured impact** | Failed/completed/pending/rejected, latency, backlog, lost/duplicate counts | Units, denominator, window, and snapshot |
+| **Progression** | Observations, hypotheses, decisions, changes, and outcomes | Separate FACT/HYPOTHESIS/DECISION |
+| **Mitigations** | Actions taken, revisions/configs, side effects, and rollback notes | Accepted command ≠ changed behavior |
+| **Recovery** | SLIs and guardrails proving core flow/data recovery | Cover downstream resources and affected cohorts |
+| **Remainders** | Workarounds, pending transactions, queues/DLQ, DR gaps, unfixed bugs | Owners, deadlines, monitors, escalation triggers |
+| **Communications** | Public/internal/support/vendor notices, send times, and evidence | Never infer sent = delivered/acknowledged |
+| **Evidence** | Evidence IDs, links, query/time ranges, security class, and owners | Never embed secrets in incident record |
+| **Remediation** | Links to FIX/MIT/RISK/ACT, DRI, priority, acceptance, dependencies | Live tracking in tracker |
+| **Closure decision** | Which gates passed/failed, approved exceptions, authority, timestamp | Closure ≠ permanent fix |
+| **Record governance** | Version, `as_of`, preparer/approver, amendment rules | Preserve history instead of silent edits |
 
-Các trường có thể được chia thành nhiều tab hay tài liệu, nhưng nên có một **chỉ mục gốc** liên kết chúng và định nghĩa dữ liệu rõ ràng.
+Fields can span multiple tabs or documents, yet should have one **root index** linking them with clear data definitions.
 
-## 4. Nguyên tắc bằng chứng: provenance quan trọng hơn hình thức đẹp
+## 4. Evidence Principle: Provenance Matters More Than Pretty Charts
 
-**Provenance** là thông tin về nguồn gốc, cách thu thập, biến đổi và người xử lý bằng chứng. Một biểu đồ PNG không có metric name, time range hoặc đơn vị có thể trông thuyết phục nhưng gần như vô ích cho đối chiếu.
+**Provenance** is metadata describing origin, collection method, transformations, and handlers of evidence. A PNG chart lacking metric name, time range, or units may look persuasive yet is nearly useless for verification.
 
-### 4.1. Năm câu hỏi cho mỗi bằng chứng
+### 4.1. Five Questions for Every Piece of Evidence
 
-1. **Đến từ đâu?** Hệ thống, service, metric/query, bảng dữ liệu, audit log, provider case nào?
-2. **Đang nói về khi nào?** Event time, ingestion time, khoảng quan sát, thời điểm export và timezone?
-3. **Bao phủ cái gì?** Production/staging, region, revision, endpoint, tenant, cohort, sampling?
-4. **Đã xử lý ra sao?** Filter, nhóm, khử retry, loại bỏ PII, join, sampling, reconciliation, script version?
-5. **Bằng chứng hỗ trợ kết luận nào — và không hỗ trợ điều gì?** Ví dụ giảm 5xx ở upstream không chứng minh checkout thành công khi breaker đang OPEN.
+1. **Where did it come from?** Which system, service, metric/query, database table, audit log, or provider case?
+2. **When is it about?** Event time, ingestion time, observation range, export timestamp, and timezone?
+3. **What does it cover?** Production/staging, region, revision, endpoint, tenant, cohort, sampling?
+4. **How was it processed?** Filters, grouping, retry deduplication, PII redaction, joins, sampling, reconciliation, script version?
+5. **Which conclusions does it support—and NOT support?** E.g., upstream 5xx dropping does not prove checkout succeeded while a breaker is OPEN.
 
-### 4.2. Ví dụ metadata của một bằng chứng
+### 4.2. Example Evidence Metadata
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
 | Evidence ID | `EVD-EDGE-014` |
-| Nguồn | Edge gateway metric store; logical checkout operations |
-| Mục đích | Xác minh tỷ lệ valid checkout completion |
-| Time range UTC | `2026-11-20T09:00:00Z` đến `2026-11-20T09:35:00Z` |
-| Query/version | Saved query `checkout-impact-v3`; định nghĩa completion từ ledger |
-| Labels/scope | Production, region A, checkout, client types đã đo |
-| Kết quả | Completed/failed/pending theo operation ID, có snapshot as-of |
-| Sampling | Không lấy mẫu nếu là ledger; nếu metric sample cần ghi tỷ lệ |
-| Thu thập lúc | `2026-11-20T10:10:00Z` |
-| Bảo mật | Internal restricted; không công khai IDs giao dịch |
-| Liên kết | Link tới query cố định hoặc artifact snapshot được quản lý |
-| Giới hạn | Không bao phủ thao tác người dùng không tới edge |
+| Source | Edge gateway metric store; logical checkout operations |
+| Purpose | Verify valid checkout completion rate |
+| UTC time range | `2026-11-20T09:00:00Z` to `2026-11-20T09:35:00Z` |
+| Query/version | Saved query `checkout-impact-v3`; completion defined via ledger |
+| Labels/scope | Production, region A, checkout, measured client types |
+| Outcome | Completed/failed/pending by operation ID, with as-of snapshot |
+| Sampling | Unsampled if ledger; record sample rate if sampled metrics |
+| Collected at | `2026-11-20T10:10:00Z` |
+| Confidentiality | Internal restricted; no public transaction IDs |
+| Link | Link to pinned query or managed artifact snapshot |
+| Limitations | Excludes user operations that never reached the edge |
 
-**ID và giá trị chỉ minh họa.** Không tạo tên query tưởng tượng trong hồ sơ thật để lấp chỗ trống; metadata phải phản ánh nguồn đã thực sự sử dụng.
+**IDs and values are illustrative only.** Never invent query names in real records to fill blanks; metadata must reflect sources actually used.
 
-### 4.3. Tách FACT, HYPOTHESIS và DECISION
+### 4.3. Separating FACT, HYPOTHESIS, and DECISION
 
-| Loại | Mệnh đề minh họa | Bằng chứng cần giữ |
+| Type | Illustrative Statement | Evidence to Keep |
 |---|---|---|
-| **FACT** | 09:06 UTC, alert checkout completion firing | Alert event và rule revision |
-| **FACT** | 09:13 UTC, rollback command được controller chấp nhận | Change audit |
-| **FACT với giới hạn** | 09:18–09:19 UTC, request mới hầu như không còn tới v2 | Routing telemetry; session dài chưa bao phủ |
-| **HYPOTHESIS** | Retry v2 có thể khuếch đại độ trễ Inventory | Traces và các giả thuyết đối lập cần kiểm tra |
-| **DECISION** | IC phê duyệt rollback thay vì scale database | Decision log, giả định, trade-off và approver |
-| **OUTCOME** | Checkout completions phục hồi trong cửa sổ 09:24–09:26 UTC | User SLI, sample/denominator và data guardrails |
+| **FACT** | 09:06 UTC, checkout completion alert fired | Alert event and rule revision |
+| **FACT** | 09:13 UTC, rollback command accepted by controller | Change audit |
+| **FACT with limits** | 09:18–09:19 UTC, new requests mostly stopped hitting v2 | Routing telemetry; long sessions unmeasured |
+| **HYPOTHESIS** | v2 retries may amplify Inventory latency | Traces and competing hypotheses to test |
+| **DECISION** | IC approved rollback over scaling database | Decision log, assumptions, trade-offs, and approver |
+| **OUTCOME** | Checkout completions recovered in 09:24–09:26 UTC window | User SLIs, sample/denominator, and data guardrails |
 
-Không đưa giả thuyết chưa kiểm chứng vào ô “Root cause confirmed” chỉ vì biểu đồ bắt đầu xanh sau khi thực hiện biện pháp. Postmortem có thể sửa/thu hẹp giả thuyết bằng chứng mới; decision log nên vẫn cho thấy đội **đã biết gì ở thời điểm quyết định**.
+Do not move an unverified hypothesis into "Root cause confirmed" merely because charts turned green after an intervention. The postmortem may refine/narrow hypotheses with new evidence; the decision log should still show **what the team knew at decision time**.
 
-## 5. Chốt dòng thời gian có thể tái dựng
+## 5. Locking a Reconstructible Timeline
 
-### 5.1. Mốc nào phải có?
+### 5.1. Which Milestones Must Exist?
 
-Thông thường:
+Typically:
 
-- **Impact onset:** thời điểm sớm nhất có bằng chứng người dùng/dữ liệu bắt đầu chịu tác động.
-- **Detection:** khi hệ thống hoặc con người phát hiện tín hiệu.
-- **Declared/escalated:** lúc SEV và Incident Command được kích hoạt.
-- **Mitigation proposed/approved:** thời điểm giả thuyết, quyết định và thẩm quyền.
-- **Change applied:** lệnh/chính sách được hệ thống quản lý chấp nhận.
-- **Change effective:** hành vi thực tế của request/job/route thay đổi.
-- **User recovery verified:** khi hành trình người dùng đạt tiêu chí trong cửa sổ phù hợp.
-- **Residual impact resolved/transferred:** hậu quả tồn được xử lý hoặc có bàn giao an toàn theo policy.
-- **Closure approved:** người có thẩm quyền xác nhận đóng ứng cứu.
+- **Impact onset:** earliest evidence users/data began experiencing impact.
+- **Detection:** when systems or humans detected the signal.
+- **Declared/escalated:** when SEV and Incident Command activated.
+- **Mitigation proposed/approved:** hypothesis, decision, and authority timestamps.
+- **Change applied:** command/policy accepted by management plane.
+- **Change effective:** actual behavior of requests/jobs/routes shifted.
+- **User recovery verified:** when user journeys met criteria in an appropriate window.
+- **Residual impact resolved/transferred:** remaining consequences settled or safely handed off per policy.
+- **Closure approved:** authorized role confirmed closing active response.
 
-Các mốc này **không phải luôn bằng nhau**. Ví dụ rollback được phê duyệt lúc 09:12, controller nhận lúc 09:13, traffic chuyển thực lúc 09:18 nhưng checkout chỉ đạt điều kiện phục hồi lúc 09:24. Lấy 09:13 làm thời điểm recovery sẽ làm sai báo cáo tác động.
+These milestones **are not always identical**. For example, rollback approved at 09:12, controller accepted at 09:13, traffic actually shifted at 09:18, yet checkout met recovery criteria only at 09:24. Using 09:13 as recovery time distorts impact reporting.
 
-### 5.2. Timestamp và độ chính xác
+### 5.2. Timestamps and Precision
 
-Ưu tiên ISO 8601 có timezone, ví dụ `2026-11-20T09:24:00Z`. Phân biệt:
+Prefer ISO 8601 with timezone, e.g., `2026-11-20T09:24:00Z`. Distinguish:
 
-| Loại timestamp | Phản ánh điều gì | Lỗi thường gặp |
+| Timestamp Type | Reflects | Common Pitfall |
 |---|---|---|
-| **Event time** | Sự kiện xảy ra tại nguồn | Clock skew, timestamp do client không đáng tin |
-| **Ingestion time** | Collector/broker nhận được event | Buffer/delay dẫn tới kết luận onset muộn |
-| **Observed time** | Người/on-call thấy hoặc ghi lại tín hiệu | Không bằng lúc người dùng chịu ảnh hưởng |
-| **Decision time** | IC phê duyệt phương án | Không chứng minh đã triển khai |
-| **Effective time** | Config/traffic/job thực sự đổi | Có thể khác giữa region/instance |
-| **Export/snapshot time** | Lúc tạo bản lưu hoặc chạy truy vấn | Dữ liệu có thể đến muộn, kết quả thay đổi sau đó |
+| **Event time** | Event occurred at source | Clock skew, untrusted client timestamps |
+| **Ingestion time** | Collector/broker received event | Buffering/delay makes onset look late |
+| **Observed time** | Human/on-call saw or noted signal | Does not equal when users felt impact |
+| **Decision time** | IC approved action | Does not prove deployment happened |
+| **Effective time** | Config/traffic/jobs actually changed | Can differ across regions/instances |
+| **Export/snapshot time** | When archive was taken or query ran | Late data can shift subsequent outcomes |
 
-Nếu chỉ có metric bucket một phút hoặc năm phút, ghi **khoảng ước tính** chứ không tạo chính xác giả tới giây. Với clock skew, dùng request ID, trace, queue offset và quan hệ sự kiện khi nguồn timestamp không đủ đáng tin; nêu giới hạn thay vì âm thầm sắp lại thứ tự.
+With only 1-minute or 5-minute metric buckets, record an **estimated interval** instead of fabricating second-level accuracy. For clock skew, use request IDs, traces, queue offsets, and causal relations when timestamps lack precision; note limits rather than silently reordering events.
 
-### 5.3. Lưu lý do thay đổi và điều kiện dừng
+### 5.3. Recording Rationale and Stop Conditions
 
-Decision log nên chứa:
+A decision log entry should include:
 
-> “09:12 UTC — IC cho rollback checkout v2 sau khi traces cho thấy retry tăng và valid checkout completion giảm. Scale DB không được chọn ở thời điểm đó vì connection gần giới hạn và có nguy cơ tăng áp lực. Dự kiến request mới rời v2; guardrails: không gây duplicate order/payment, DB pool không xấu hơn, checkout completion trên yêu cầu gốc phải cải thiện. Nếu không cải thiện sau cửa sổ đủ mẫu hoặc có sai lệch dữ liệu, dừng mở rộng và đánh giá phương án khác.”
+> "09:12 UTC — IC ordered checkout v2 rollback after traces showed elevated retries and valid checkout completions dropped. DB scaling was rejected at that time because connections neared limits and risked increasing contention. Expected outcome: new requests leave v2; guardrails: zero duplicate orders/payments, DB pool does not worsen, checkout completions over original requests must improve. If no improvement after a sufficient sample window or data discrepancy appears, halt expansion and evaluate alternatives."
 
-Giữ cả **kết quả quan sát sau hành động**, không chỉ mục tiêu dự kiến. Lập luận có thể không hoàn hảo; postmortem không đổ lỗi quan tâm thông tin và điều kiện đã tạo ra quyết định, không tìm người để quy trách nhiệm.
+Keep **observed post-action outcomes**, not just intended goals. Reasoning need not be perfect; blameless postmortems examine the information and conditions behind decisions, not individuals to blame.
 
-## 6. Lưu bằng chứng SLI, metric và dashboard để dùng được về sau
+## 6. Archiving SLIs, Metrics, and Dashboards for Future Use
 
-### 6.1. Tại sao link dashboard động không đủ?
+### 6.1. Why Dynamic Dashboard Links Are Insufficient
 
-Đường dẫn tới trang “Last 15m” sẽ hiển thị số liệu hoàn toàn khác vài ngày sau. Dashboard có thể thay query, metric retention hết hạn, label mới, hoặc người được mời xem không đủ quyền. Một bằng chứng tốt nên có:
+A link to "Last 15m" shows completely different numbers days later. Dashboards may change queries, metric retention expires, labels evolve, or invited viewers lack permissions. Good metric evidence includes:
 
-1. **Metric/query nguyên bản hoặc saved-query version**.
-2. **Khoảng thời gian tuyệt đối** và timezone.
-3. **Phạm vi** (prod, region, service, revision, tenant class) và loại trừ.
-4. **Cửa sổ aggregation, sampling và đơn vị**.
-5. **Ảnh/charts hoặc dữ liệu đã export** nếu được phép theo retention.
-6. **Cách tính numerator/denominator**, đặc biệt với business outcome.
-7. **Giới hạn độ tin cậy**, như log drop hoặc client không tới edge.
-8. **Quyền truy cập và vị trí lưu có thể khôi phục sau retention nguồn**.
+1. **Exact metric/query or saved-query version**.
+2. **Absolute time range** and timezone.
+3. **Scope** (prod, region, service, revision, tenant class) and exclusions.
+4. **Aggregation window, sampling, and units**.
+5. **Frozen images/charts or exported data** where retention rules allow.
+6. **Numerator/denominator formulas**, especially for business outcomes.
+7. **Confidence limits**, such as dropped logs or clients not reaching edge.
+8. **Access permissions and durable storage surviving source retention**.
 
-### 6.2. Phân biệt request gốc và attempts
+### 6.2. Distinguishing Original Requests from Attempts
 
-Giả sử service nhận 1.200 *logical checkout operations*, nhưng do retry ghi 3.100 HTTP calls. Không được báo “3.100 người dùng bị ảnh hưởng”. Nếu 200 operations thất bại cuối cùng, tỷ lệ thất bại trong tập quan sát là \(200/1.200 \approx 16{,}7\%\), **không phải** \(200/3.100\).
+Suppose the service receives 1,200 *logical checkout operations*, yet retries log 3,100 HTTP calls. Never report "3,100 users affected". If 200 operations fail definitively, failure rate in the observed set is \(200/1{,}200 \approx 16.7\%\), **not** \(200/3{,}100\).
 
-Nếu có 40 operations pending tại snapshot, cần tách **completed, failed, pending và rejected**; không tính tất cả pending là thất bại vĩnh viễn hoặc xoá khỏi mẫu số. Sau khi callback tới muộn, lưu **snapshot mới** và liên kết bản cũ để có thể giải thích số liệu thay đổi.
+If 40 operations are pending at the snapshot, separate **completed, failed, pending, and rejected**; neither count all pending as permanent failures nor drop them from the denominator. When late callbacks arrive, save a **new snapshot** linked to the old one to explain why counts evolved.
 
-### 6.3. Trước/sau phải có cùng định nghĩa
+### 6.3. Before/After Must Share Definitions
 
-Một biểu đồ đẹp hơn sau load shedding có thể do request bị từ chối trước khi vào application. Nếu trước mitigation tính trên toàn bộ yêu cầu còn sau mitigation chỉ tính trên request được admission, tỷ lệ thành công sẽ tăng **do mẫu số thay đổi**. Chụp cả:
+A prettier chart after load shedding may reflect requests rejected before reaching the app. If pre-mitigation counted all incoming requests while post-mitigation counted only admitted requests, success rate rises **because the denominator shrank**. Capture all of:
 
-- Original operations tại edge/client khi đo đáng tin.
+- Original operations at edge/client where reliably measurable.
 - Admitted/rejected/pending.
 - Valid business completions.
-- Backend attempts, retries, breaker rejects và fallback outcomes.
-- Phạm vi vùng/tenant/client, tải và chu kỳ thời gian.
+- Backend attempts, retries, breaker rejects, and fallback outcomes.
+- Region/tenant/client scope, load levels, and time cycles.
 
-Kết quả chỉ khẳng định được trong **phạm vi và cửa sổ đã ghi**. Không suy từ một canary nhỏ rằng toàn bộ hệ thống đã phục hồi.
+Conclusions hold only within the **recorded scope and window**. Never generalize from a small canary to full system recovery.
 
-### 6.4. Ví dụ truy vấn minh họa
+### 6.4. Illustrative Query Example
 
-Đoạn PromQL chỉ minh họa ý tưởng lưu truy vấn; tên metric và labels phải dựa vào hệ thống thực, không sao chép chạy vào production mà chưa kiểm tra semantics:
+This PromQL snippet only illustrates saving queries; metric names and labels must match real systems—never copy directly into production without checking semantics:
 
 ```promql
-# Ví dụ: đếm kết quả nghiệp vụ trên tập operation gốc.
-# Chỉ đúng nếu mỗi operation_id có đúng một kết quả cuối ở nguồn metric.
+# Example: count business outcomes over original operation set.
+# Only accurate if each operation_id emits exactly one final result in metric source.
 sum(increase(checkout_logical_operations_total{
   environment="production",
   region="region-a",
   final_result="completed"
 }[5m]))
 
-# Ví dụ: tổng yêu cầu bị từ chối tại edge, cần ghép cùng nhu cầu gốc.
+# Example: total rejected requests at edge, must pair with original demand.
 sum(increase(edge_original_requests_total{
   environment="production",
   region="region-a",
@@ -233,118 +233,118 @@ sum(increase(edge_original_requests_total{
 }[5m]))
 ```
 
-**Cảnh báo về số đếm:** nếu service chỉ emit counter khi xử lý xong, những pending/unknown không có trong mẫu số. Nếu một logical operation có thể phát nhiều event final do retry/replay, counter ở ví dụ cũng không tự khử trùng lặp. Muốn xác nhận kết quả thanh toán, nguồn dữ liệu nghiệp vụ/ledger và idempotency đáng tin hơn tổng raw HTTP status.
+**Counting caveat:** if a service only emits counters upon completion, pending/unknown items are absent from the denominator. If one logical operation can emit multiple final events due to retries/replays, the example counter also fails to deduplicate. For payment outcomes, business ledgers/sources-of-truth and idempotency are far more reliable than summing raw HTTP statuses.
 
-## 7. Lưu log, trace, audit và các bằng chứng khác
+## 7. Archiving Logs, Traces, Audits, and Other Evidence
 
 ### 7.1. Logs
 
-Nên giữ **query, time range, service/version, severity, sampling, số dòng, đường dẫn export** nếu policy cho phép, thay vì copy hàng nghìn dòng nguyên bản vào incident record. Đặc biệt:
+Retain **queries, time ranges, service/version, severity, sampling, row counts, and export paths** where policy allows, rather than pasting thousands of raw lines into the incident record. Note:
 
-- Log có thể bị rơi khi collector quá tải; ghi khoảng thiếu.
-- Request ID/trace ID giúp liên kết một thao tác qua nhiều tầng, nhưng không biến chúng thành user ID duy nhất.
-- Log level thay đổi trong incident có thể làm mức độ chi tiết trước/sau khác nhau.
-- Một exception giảm sau khi breaker Open **không** chứng minh user journey tốt lên.
+- Logs may drop when collectors overload; note missing gaps.
+- Request IDs/trace IDs correlate an operation across hops, yet do not convert into unique user IDs.
+- Changing log levels mid-incident alters before/after verbosity.
+- Fewer exceptions after a breaker opens **does not** prove improved user journeys.
 
-### 7.2. Distributed traces
+### 7.2. Distributed Traces
 
-Gắn trace IDs **có phân quyền**, sampling policy, service graph và mốc có ý nghĩa. Một sampled trace có thể minh họa đường timeout nhưng **không** chứng minh toàn bộ request đều cùng nguyên nhân. Với trace chứa headers/token, phải redaction hoặc hạn chế truy cập trước khi chia sẻ.
+Attach **access-controlled** trace IDs, sampling policies, service graphs, and meaningful timestamps. One sampled trace illustrates a timeout path yet **does not** prove every request shares that cause. Traces containing headers/tokens require redaction or restricted access before sharing.
 
-### 7.3. Deployment và cấu hình
+### 7.3. Deployments and Configuration
 
-Lưu:
+Archive:
 
-- Commit/image digest hoặc revision bất biến, môi trường và thời điểm deploy.
-- Config/feature flag/routing values trước–sau, scope và người phê duyệt.
-- Bằng chứng desired state **và actual serving behavior**.
-- Các controller có thể tự revert hoặc ghi đè cấu hình.
-- Đường quay lui và yếu tố stateful đã thay đổi không đảo được.
+- Immutable commit/image digest or revision, environment, and deploy timestamp.
+- Before–after config/feature flag/routing values, scope, and approver.
+- Evidence of desired state **and actual serving behavior**.
+- Controllers capable of auto-reverting or overwriting config.
+- Rollback paths and irreversible stateful changes.
 
-Không chỉ lưu tên tag có thể bị ghi đè như `latest` rồi giả định sau này sẽ chỉ đúng artifact.
+Never store only mutable tags like `latest` and assume future readers can pinpoint the artifact.
 
-### 7.4. Queue và công việc bất đồng bộ
+### 7.4. Queues and Asynchronous Work
 
-Chụp accepted/enqueued/completed/failed/pending, oldest message age, DLQ, retention/TTL, số retry, ACK/lease và trạng thái drain. **Queue depth bằng 0 không chứng minh tất cả job đã hoàn tất**; message có thể đã hết TTL, chuyển DLQ, ACK quá sớm hoặc bị drop.
+Capture accepted/enqueued/completed/failed/pending, oldest message age, DLQ, retention/TTL, retry counts, ACKs/leases, and drain state. **Zero queue depth does not prove all jobs completed**; messages may have hit TTL, moved to DLQ, ACKed prematurely, or dropped.
 
-### 7.5. Dữ liệu nghiệp vụ và hệ thống ngoài
+### 7.5. Business Data and External Systems
 
-Với thanh toán, hóa đơn, phân quyền, tồn kho và dữ liệu người dùng:
+For payments, billing, authorization, inventory, and user data:
 
-- Dùng transaction ID/idempotency key trong **nguồn có phân quyền**.
-- Ghi thời gian đối soát, hệ nguồn, cách phân loại pending/unknown, duplicate/missing và người xác minh.
-- Lưu kết quả tổng hợp/an toàn trong incident record, link chi tiết tới nơi phù hợp.
-- Phân biệt response timeout với giao dịch thật sự thất bại; response có thể mất dù side effect đã commit.
-- Ghi vendor case/response revision, webhook event time so với delivery time.
+- Keep transaction IDs/idempotency keys in **access-controlled sources**.
+- Record reconciliation timestamp, source system, pending/unknown classification rules, duplicates/missing, and verifier.
+- Store safe aggregates in the incident record, linking details to authorized tools.
+- Distinguish response timeouts from true transaction failures; responses can get lost even after side effects commit.
+- Record vendor case/reply revisions, webhook event time vs. delivery time.
 
-Không chạy lại lệnh thanh toán hoặc sửa dữ liệu chỉ để tạo “bằng chứng đẹp”. **Bảo vệ hệ thống và quyền lợi người dùng luôn cao hơn sự hoàn hảo của hồ sơ**.
+Never re-run payment charges or alter data merely to produce "clean evidence". **Protecting systems and customer entitlements always outranks record neatness.**
 
-### 7.6. Truyền thông và quyết định điều phối
+### 7.6. Communications and Coordination Decisions
 
-Lưu bản cuối hoặc tham chiếu version của status page, thông báo Customer Support, leadership update và vendor case. Với cuộc họp/bridge thoại, người được giao scribe nên ghi **quyết định, lúc nào, ai có thẩm quyền, giả thuyết và hành động tiếp**, không cần ghi âm mọi cuộc nói chuyện nếu không có cơ sở pháp lý hoặc policy cho phép.
+Keep final versions or version references for status pages, Customer Support bulletins, leadership updates, and vendor cases. For voice bridges/meetings, the designated scribe should record **decisions, timestamps, authorities, hypotheses, and next actions**—full call recordings are unnecessary unless legally grounded and permitted by policy.
 
-## 8. Vòng đời bằng chứng từ lúc phát hiện tới lưu trữ
+## 8. Evidence Lifecycle from Detection to Retention
 
 ```mermaid
 flowchart TD
-    A["Nguồn: metrics, logs, traces, audit, ledger, chat"] --> B["Thu thập trong phạm vi được phép"]
-    B --> C["Ghi provenance: nguồn, thời gian, scope, query, collector"]
-    C --> D["Phân loại độ nhạy và kiểm tra dữ liệu nhạy cảm"]
-    D --> E["Lưu bản gốc/nguồn đáng tin trong kho được bảo vệ"]
-    E --> F["Tạo bản dẫn xuất/ảnh/report nếu cần"]
-    F --> G["Gắn Evidence ID, version, checksum khi phù hợp"]
-    G --> H["Liên kết incident, quyết định, kết luận và action items"]
-    H --> I["Kiểm tra quyền, retention, link và độ đầy đủ trước closure"]
-    I --> J["Postmortem, audit, nghiệm thu fix và học tập"]
-    J --> K["Giữ/xóa theo retention hoặc legal hold hợp lệ"]
+    A["Sources: metrics, logs, traces, audits, ledgers, chat"] --> B["Collect within authorized scope"]
+    B --> C["Record provenance: source, time, scope, query, collector"]
+    C --> D["Classify sensitivity and check sensitive data"]
+    D --> E["Store raw/trusted source in protected repository"]
+    E --> F["Create derived views/charts/reports if needed"]
+    F --> G["Attach Evidence ID, version, checksum where appropriate"]
+    G --> H["Link incident, decisions, conclusions, and action items"]
+    H --> I["Check permissions, retention, links, and completeness pre-closure"]
+    I --> J["Postmortem, audits, fix acceptance, and learning"]
+    J --> K["Retain/delete per retention policy or valid legal hold"]
 ```
 
-### 8.1. Thu thập kịp thời nhưng không phá tình trạng vận hành
+### 8.1. Collect Promptly Without Disrupting Operations
 
-Trong SEV cao, ưu tiên **ngăn hại và phục hồi**; khi có thể, chỉ định scribe/evidence owner thu mốc và dấu vết tối thiểu. Không làm chậm một thao tác containment dữ liệu nghiêm trọng để chụp màn hình. Tuy nhiên, log retention ngắn, in-memory counters, vùng đang mất mạng hay config dễ thay đổi có thể khiến bằng chứng biến mất sau vài phút. Khi phù hợp và an toàn, lưu **snapshot có metadata** ngay trong ứng cứu.
+During high-SEV incidents, prioritize **stopping harm and restoring service**; when possible, designate a scribe/evidence owner to capture minimal milestones and traces. Never delay urgent data containment to take screenshots. Still, short log retention, in-memory counters, offline regions, or volatile configs can erase evidence within minutes. Where safe and appropriate, capture **metadata-tagged snapshots** during response.
 
-### 8.2. Bằng chứng gốc và bản đã xử lý
+### 8.2. Raw Evidence vs. Processed Derivatives
 
-Nếu một log chứa token:
+If a log contains tokens:
 
-- **Bản gốc** nếu phải giữ theo policy được lưu trong kho có quyền chặt chẽ, tránh nhân bản.
-- **Bản redacted** dùng cho postmortem rộng hơn; ghi phương pháp redaction và liên kết nguồn.
-- **Bản tổng hợp** dùng cho thông báo hoặc báo cáo quản trị.
+- **Raw copy:** if policy requires keeping it, store in strictly access-controlled storage without duplicating broadly.
+- **Redacted copy:** used for broader postmortem; document redaction method and source link.
+- **Aggregate summary:** used for announcements or management reports.
 
-Không sửa bản gốc trực tiếp rồi tuyên bố đó là dữ liệu raw. Mỗi bản dẫn xuất nên có `derived_from` và mô tả phép biến đổi, để người có quyền có thể hiểu sự khác nhau.
+Never edit raw evidence directly and still label it raw data. Every derivative should have `derived_from` and a transformation description so authorized readers understand discrepancies.
 
-### 8.3. Kiểm soát truy cập theo mục đích
+### 8.3. Purpose-Based Access Control
 
-Không phải ai tham dự incident cũng cần quyền xem ledger giao dịch, dữ liệu cá nhân hoặc dấu vết bảo mật. Quy tắc cơ bản:
+Not everyone in an incident needs access to transaction ledgers, personal data, or security logs. Baseline rules:
 
-1. Phân loại dữ liệu theo chính sách.
-2. Giới hạn quyền đọc/ghi theo vai trò và nhu cầu thực.
-3. Dùng kho được phê duyệt, mã hóa và audit truy cập nếu policy yêu cầu.
-4. Chỉ chia sẻ liên kết vào đối tượng có quyền; **link không phải giấy phép để bỏ qua authorization**.
-5. Gỡ token, cookie, mật khẩu, dữ liệu thẻ hoặc thông tin cá nhân khỏi bản tóm tắt chung.
-6. Khi có đối tác/vender, dùng kênh trao đổi được phép, không gửi toàn bộ log production tùy tiện.
+1. Classify data per policy.
+2. Restrict read/write permissions by role and business need.
+3. Use approved, encrypted repositories with access auditing where policy requires.
+4. Share links only with authorized parties; **links are not waivers to bypass authorization**.
+5. Strip tokens, cookies, passwords, card data, or personal info from general summaries.
+6. With partners/vendors, use approved channels—never send arbitrary dumps of production logs.
 
-## 9. Bảo đảm tính toàn vẹn mà không tuyên bố quá mức
+## 9. Ensuring Integrity Without Overclaiming
 
-**Checksum/hash** có ích để nhận biết một file lưu trữ có thay đổi ngoài dự kiến, nhưng **hash một mình không chứng minh file đúng nguồn, không bị giả mạo trước khi hash, hay được lưu trong kho bất biến**. Nếu bằng chứng dùng cho kiểm toán, tranh chấp hoặc sự kiện an ninh, phải theo quy trình chuyên môn về chứng cứ, quyền, log truy cập và bảo quản.
+**Checksums/hashes** detect unintended byte changes in stored files, yet **a hash alone does not prove a file came from the true source, wasn't tampered with pre-hashing, or sits in immutable storage**. When evidence serves audits, disputes, or security events, follow specialized chain-of-custody, access, logging, and preservation procedures.
 
-### 9.1. Lưu metadata toàn vẹn ở mức hợp lý
+### 9.1. Recording Reasonable Integrity Metadata
 
-| Trường | Mục đích | Giới hạn |
+| Field | Purpose | Limitation |
 |---|---|---|
-| `artifact_id` | ID ổn định của bằng chứng | Không dựa hoàn toàn tên file người dùng đặt |
-| `source_system` | Gốc thu thập | Cần xác nhận collector thực sự đọc đúng hệ |
-| `collected_at` | Lúc tạo snapshot | Không phải lúc incident diễn ra |
-| `content_sha256` | Kiểm tra file bytes có đổi | Không xác thực nguồn nếu không có cơ chế bổ sung |
-| `storage_uri` | Nơi lưu được quản lý | Đường dẫn có thể chuyển; nên có ID ổn định hoặc redirect |
-| `classification` | Phân loại độ nhạy | Không thay thế ACL thực tế |
-| `derived_from` | Liên kết bản xử lý với bằng chứng gốc | Cần ghi cả script/query/version |
-| `access_policy` | Ai được xem/duyệt | Phải được thực thi ở storage |
-| `retention_policy` | Quy tắc giữ/xóa/đánh giá | Không tự đặt thời hạn theo phỏng đoán |
-| `legal_hold` | Yêu cầu giữ theo quy trình khi áp dụng | Không tự kích hoạt/hủy vì tiện lợi |
+| `artifact_id` | Stable evidence ID | Do not rely solely on user-chosen filenames |
+| `source_system` | Collection origin | Must verify collector actually queried the right system |
+| `collected_at` | Snapshot creation time | Not when the incident occurred |
+| `content_sha256` | Checks whether file bytes changed | Does not authenticate origin without further controls |
+| `storage_uri` | Managed storage location | Paths can move; use stable IDs or redirects |
+| `classification` | Sensitivity tier | Does not replace actual ACL enforcement |
+| `derived_from` | Links processed artifact to raw source | Also record script/query/version |
+| `access_policy` | Who may view/approve | Must be enforced at storage layer |
+| `retention_policy` | Keep/delete/review rules | Never guess retention periods |
+| `legal_hold` | Mandatory preservation rule when applicable | Never toggle for convenience |
 
-### 9.2. Ví dụ pseudocode kiểm tra checksum
+### 9.2. Checksum Verification Pseudocode Example
 
-Đoạn Python sau là **mã minh họa**. Không chạy trên dữ liệu thật trong bài học và không tự động xuất bí mật ra nơi khác:
+The Python code below is **illustrative**. Never run on live production data in exercises or export secrets elsewhere:
 
 ```python
 import hashlib
@@ -363,47 +363,47 @@ def verify_artifact(path: Path, expected_sha256: str) -> bool:
     return actual.lower() == expected_sha256.lower()
 
 
-# Chỉ dùng với artifact mà chính sách cho phép truy cập.
-# Không suy ra nguồn gốc hay sự thật của log chỉ từ phép so hash.
+# Use only on policy-authorized artifacts.
+# Never infer log authenticity or truthfulness solely from matching hashes.
 ```
 
-Với hệ thống lưu trữ có versioning, object lock, retention và audit, phải dựa vào **cấu hình được tổ chức phê duyệt**; một tệp có checksum không đương nhiên đáp ứng yêu cầu pháp lý. Nếu evidence chứa dữ liệu nhạy cảm, cả bản checksum/manifest cũng cần bảo vệ phù hợp vì tên file, IDs hoặc metadata có thể tiết lộ thông tin.
+For storage systems offering versioning, object lock, retention, and audit logs, rely on **organizationally approved configurations**; a checksummed file does not automatically meet legal standards. If evidence contains sensitive data, protect manifests/checksum lists too, as filenames, IDs, or metadata can leak details.
 
-## 10. Chính sách lưu giữ, xóa và ngoại lệ
+## 10. Retention, Deletion, and Exception Policies
 
-### 10.1. Không có một thời hạn lưu giữ dùng được cho mọi incident
+### 10.1. No Single Retention Period Fits Every Incident
 
-Tùy tính chất hồ sơ, chính sách nội bộ, hợp đồng, loại dữ liệu và yêu cầu pháp lý áp dụng, thời gian lưu có thể khác nhau. Bài học này **không đề ra một con số ngày/tháng/năm bắt buộc**. Thay vào đó, cần xác định:
+Depending on record type, internal policy, contracts, data sensitivity, and applicable laws, retention periods vary. This lesson **does not prescribe universal day/month/year numbers**. Instead, define:
 
-- **Loại dữ liệu:** incident summary, raw logs, payment ledger, security artifacts, chat, support records, dashboards.
-- **Mục đích giữ:** học tập, vận hành, chứng minh nghĩa vụ, tranh chấp hoặc điều tra chuyên biệt.
-- **Nơi lưu:** hệ nguồn, kho bằng chứng, tracker, backup và các bản sao dẫn xuất.
-- **Người quản lý retention:** owner của từng hệ thống, Security/Privacy/Legal khi liên quan.
-- **Phương thức kết thúc:** xóa hoặc ẩn theo quyền và chính sách; không giữ dữ liệu nhạy cảm mãi vì “biết đâu cần”.
-- **Ngoại lệ:** legal hold hoặc yêu cầu bảo quản hợp lệ theo thẩm quyền.
+- **Data categories:** incident summaries, raw logs, payment ledgers, security artifacts, chats, support records, dashboards.
+- **Retention purpose:** learning, operations, proving obligations, disputes, or specialized investigations.
+- **Storage locations:** source systems, evidence stores, trackers, backups, and derived copies.
+- **Retention owners:** respective system owners, Security/Privacy/Legal where relevant.
+- **End-of-life handling:** delete or anonymize per permissions and policy; never hoard sensitive data forever "just in case".
+- **Exceptions:** legal holds or valid preservation orders issued by authorized roles.
 
-### 10.2. Ma trận retention theo loại đối tượng
+### 10.2. Retention Matrix by Artifact Type
 
-| Loại | Điều cần giữ để tái dựng | Rủi ro nếu thiếu/chưa phân loại |
+| Category | What to Retain for Reconstruction | Risk if Missing/Unclassified |
 |---|---|---|
-| Incident summary/timeline | ID, mốc, nguồn, version, quyết định, ảnh hưởng | Không đo được tác động/MTTR, không truy vết kết luận |
-| Dashboard/query snapshot | Query, time range, labels, data/export được phép | Link động mất nghĩa sau retention nguồn |
-| Raw application logs | Bản cần thiết theo scope và retention, nếu hợp lệ | Lộ token/PII nếu nhân bản quá rộng |
-| Data/payment evidence | Ledger và reconciliation theo quyền, kết quả tổng hợp | Sai kết luận về giao dịch và nghĩa vụ |
-| Security investigation | Theo luồng chuyên biệt, chain-of-custody khi bắt buộc | Lộ thông tin hoặc mất tính toàn vẹn chứng cứ |
-| Change/config audit | Revision, người thao tác, thời điểm, quyết định | Không phân biệt đã deploy với có hiệu lực |
-| Customer communication | Message version, thời gian, kênh, coverage | Không xác định ai đã được thông báo |
-| Fix/mitigation/risk tracker | Lịch sử status, DRI, approval, DoD, link evidence | Workaround bị quên, risk accepted thiếu cơ sở |
+| Incident summary/timeline | ID, milestones, sources, versions, decisions, impact | Cannot measure impact/MTTR or trace conclusions |
+| Dashboard/query snapshots | Queries, time ranges, labels, approved exports | Dynamic links go blank post-source retention |
+| Raw application logs | Scoped essentials within retention, if permitted | Leaks tokens/PII if over-replicated |
+| Data/payment evidence | Access-controlled ledgers/reconciliations, aggregates | Wrong conclusions on transactions and obligations |
+| Security investigation | Dedicated workflow, chain-of-custody when mandatory | Information leaks or compromised evidence integrity |
+| Change/config audits | Revisions, operators, timestamps, decisions | Cannot tell deployed from effective |
+| Customer communications | Message versions, timestamps, channels, coverage | Unknown who was actually notified |
+| Fix/mitigation/risk tracker | Status history, DRI, approvals, DoD, evidence links | Forgotten workarounds, ungrounded risk acceptances |
 
-**Nếu có yêu cầu giữ bắt buộc, không xóa “đúng hạn tự động” mà bỏ qua legal hold hợp lệ.** Ngược lại, legal hold phải được xử lý bởi người có thẩm quyền và có phạm vi; đội on-call không tự kéo dài lưu giữ dữ liệu nhạy cảm vô thời hạn.
+**Where mandatory preservation applies, never let "scheduled auto-deletion" override a valid legal hold.** Conversely, legal holds must be scoped and managed by authorized roles; on-call teams must not indefinitely extend sensitive data retention on their own.
 
-### 10.3. Đường dẫn có thể tồn tại khi dữ liệu gốc đã hết retention
+### 10.3. Links Can Outlive Underlying Data Retention
 
-Một dashboard link không đồng nghĩa bằng chứng còn truy cập được. Trước closure, cần quyết định **có phải xuất một snapshot được phép** hay không; nếu có, lưu ở kho thích hợp và liên kết thay vì để đồ thị biến mất sau vài ngày. Nếu chính sách không cho export raw data, lưu **mô tả truy vấn/kết quả tổng hợp đã được duyệt** và ghi giới hạn tái dựng.
+A dashboard link does not mean underlying data remains accessible. Before closure, decide **whether an approved snapshot must be exported**; if so, store and link it properly instead of letting charts vanish days later. If policy prohibits raw exports, save **approved query descriptions/aggregates** and document reconstruction limits.
 
-## 11. Thiết kế liên kết Incident → Bằng chứng → Quyết định → Khắc phục
+## 11. Designing Links: Incident → Evidence → Decision → Remediation
 
-Một hệ thống hồ sơ tốt trả lời không chỉ *“có ticket nào?”*, mà còn **ticket đó xử lý vấn đề nào, dựa trên bằng chứng nào, bằng cách nào được nghiệm thu**.
+A strong record system answers not only *"which tickets exist?"*, but **which issue each ticket addresses, based on what evidence, and how acceptance is verified**.
 
 ```mermaid
 flowchart LR
@@ -426,212 +426,212 @@ flowchart LR
     A -. "Why needed" .-> E1
 ```
 
-### 11.1. Định nghĩa quan hệ, không chỉ dán URL
+### 11.1. Define Relationships, Not Just Bare URLs
 
-| Từ | Tới | Quan hệ được ghi | Lợi ích |
+| From | To | Recorded Relationship | Benefit |
 |---|---|---|---|
-| Incident | Evidence | `supported_by` | Kết luận về tác động có nguồn |
-| Incident | Decision | `had_decision` | Truy vết vì sao chọn biện pháp |
-| Decision | Change/Mitigation | `executed_as` | Thao tác nào hiện thực quyết định |
-| Mitigation | Risk | `controls` hoặc `introduces` | Biết workaround đang bảo vệ hay tạo rủi ro |
-| Finding | Fix ticket | `addressed_by` | Bản sửa xử lý cơ chế nào |
-| Fix ticket | Test/deployment evidence | `validated_by` | “Done” gắn với kết quả thực |
-| Risk | Owner/monitor | `owned_by` / `detected_by` | Không bỏ rơi residual |
-| Incident | Postmortem | `reviewed_in` | Nối sự kiện với bài học |
-| Action item | Runbook | `updates` | Xác nhận cải tiến vận hành đã đưa vào sử dụng |
-| Communication | Incident snapshot | `derived_from` | Không thông báo khác một sự thật đã chốt |
+| Incident | Evidence | `supported_by` | Impact conclusions remain sourced |
+| Incident | Decision | `had_decision` | Traces why actions were chosen |
+| Decision | Change/Mitigation | `executed_as` | Shows which action realized the decision |
+| Mitigation | Risk | `controls` or `introduces` | Clarifies whether workaround guards or adds risk |
+| Finding | Fix ticket | `addressed_by` | Links fix to specific failure mechanism |
+| Fix ticket | Test/deployment evidence | `validated_by` | Ties "Done" to real outcomes |
+| Risk | Owner/monitor | `owned_by` / `detected_by` | Prevents abandoned residuals |
+| Incident | Postmortem | `reviewed_in` | Connects event to learning |
+| Action item | Runbook | `updates` | Confirms operational improvements landed |
+| Communication | Incident snapshot | `derived_from` | Prevents contradicting locked facts |
 
-Tên quan hệ chỉ **minh họa**; hệ thống issue tracker có thể dùng `relates to`, `blocks`, `is caused by` hoặc custom link. Điều cốt lõi là người đọc hiểu **ý nghĩa liên kết**, không chỉ thấy một URL rời rạc.
+Relationship names are **illustrative**; issue trackers may use `relates to`, `blocks`, `is caused by`, or custom links. What matters is readers understanding **the link's meaning**, not seeing detached URLs.
 
-### 11.2. Giữ liên kết hai chiều với nơi quản lý sống
+### 11.2. Maintain Bidirectional Links to Live Trackers
 
-Từ incident record, người đọc mở được FIX-01. Từ FIX-01, người xử lý mở ngược về incident, bằng chứng và acceptance. Cách này:
+From the incident record, readers can open FIX-01. From FIX-01, engineers can trace back to the incident, evidence, and acceptance criteria. This:
 
-- Tránh ticket bị tách khỏi lý do nó được tạo.
-- Giúp QA/reviewer biết điều gì phải kiểm chứng.
-- Giúp Incident Commander nhìn còn những risk/MIT nào chưa có owner.
-- Giúp postmortem đánh giá hiệu quả của action items.
-- Hạn chế tạo trùng ticket cho một finding.
+- Prevents tickets from losing context on why they exist.
+- Shows QA/reviewers what must be verified.
+- Helps the Incident Commander spot unowned risks/MITs.
+- Helps the postmortem evaluate action effectiveness.
+- Reduces duplicate tickets for the same finding.
 
-Nếu công cụ chỉ hỗ trợ một chiều, ghi link ngược bằng trường chuẩn của tracker hoặc phần mô tả có cấu trúc. Không phụ thuộc vào việc người đọc phải dò tên ticket bằng search tự do.
+If a tool only supports one-way links, add back-links in standard fields or structured descriptions. Never force readers to hunt ticket names via free-text search.
 
-### 11.3. Tách trạng thái tại closure khỏi trạng thái hiện tại
+### 11.3. Separate Status at Closure from Live Status
 
-Ví dụ:
+Example:
 
-> “Tại snapshot closure `2026-11-20T10:15Z`: FIX-01 đang ở trạng thái `staging verified, prod rollout pending`. Xem change ticket cho trạng thái hiện tại.”
+> "At closure snapshot `2026-11-20T10:15Z`: FIX-01 status was `staging verified, prod rollout pending`. See change ticket for current status."
 
-Một tuần sau fix có thể đã vào production. **Không sửa ngầm bản closure như thể fix đã được triển khai ngay ngày xảy ra sự cố**. Giữ snapshot lịch sử và cập nhật tracker sống; có thể thêm amendment nhắc mốc mới.
+A week later the fix may be in production. **Never quietly alter the closure record as though the fix had shipped on incident day.** Keep the historical snapshot and update the live tracker; optionally add an amendment noting the new milestone.
 
-## 12. Workaround, residual risk và action items phải được liên kết đúng
+## 12. Workarounds, Residual Risks, and Action Items Must Link Cleanly
 
-Một lỗi phổ biến là chỉ liên kết bản sửa code, nhưng không ghi **những điều hệ thống vẫn làm khác bình thường**.
+A common flaw is linking only code fixes while omitting **everything the system still does differently from normal**.
 
-### 12.1. Workaround register
+### 12.1. Workaround Register
 
-| MIT | Trạng thái tại closure | Bằng chứng & tác dụng phụ | Điều kiện gỡ | Owner |
+| MIT | Status at Closure | Evidence & Side Effects | Removal Preconditions | Owner |
 |---|---|---|---|---|
-| MIT-01: Recommendation flag OFF | Active; thực tế đã ngừng gọi nhánh gợi ý | Valid checkout tốt hơn; thiếu gợi ý đã được chấp nhận tạm | Dependency khỏe, canary ON, retry/latency guardrails | Product API Owner |
-| MIT-02: report concurrency giảm | Active; DB QPS giảm | Checkout được bảo vệ; report queue tích job | DB headroom, oldest age/TTL an toàn, staged resume | Reporting Owner |
-| MIT-03: traffic shift region | Đang nhận traffic ở đích dự phòng | Người dùng phục hồi; vùng đích có ít headroom hơn | Failback phù hợp dữ liệu, writer ownership, capacity | Traffic/Data Owner |
+| MIT-01: Recommendation flag OFF | Active; calls to recommender stopped | Valid checkout improved; missing recommendations temporarily accepted | Healthy dependency, canary ON, retry/latency guardrails | Product API Owner |
+| MIT-02: report concurrency throttled | Active; DB QPS dropped | Checkout protected; report queue accumulating jobs | DB headroom, safe oldest age/TTL, staged resume | Reporting Owner |
+| MIT-03: region traffic shift | Standby destination serving traffic | Users recovered; target region has tighter headroom | Data-consistent failback, writer ownership, capacity | Traffic/Data Owner |
 
-Không tự gỡ flag hoặc nới limit chỉ vì fix ticket chuyển sang Done. Điều kiện gỡ phải có **bằng chứng production, phương án dừng và người có quyền thực hiện**.
+Never lift flags or quotas merely because a fix ticket turned Done. Removal preconditions require **production evidence, stop criteria, and authorized operators**.
 
-### 12.2. Residual-risk register
+### 12.2. Residual-Risk Register
 
-Một rủi ro nên có **scenario – trigger – impact – current control – monitor – owner – review/acceptance authority**.
+Each risk should specify **scenario – trigger – impact – current control – monitor – owner – review/acceptance authority**.
 
-Ví dụ:
+Example:
 
-> **RISK-REPORT-01:** Nếu producer tiếp tục tạo báo cáo nhanh hơn khả năng xử lý trong lúc worker bị giới hạn, oldest message age có thể vượt deadline/retention, gây mất hoặc chậm quyền lợi đã hứa. MIT-02 đang bảo vệ DB; Reporting Owner theo dõi queue age, DLQ, accepted/completed. Escalate trước ngưỡng hại; quyết định chấp thuận/giới hạn phải theo policy.
+> **RISK-REPORT-01:** If producers keep generating reports faster than throttled workers process them, oldest message age may breach deadlines/retention, causing missed or delayed promised deliverables. MIT-02 protects the DB; Reporting Owner tracks queue age, DLQ, accepted/completed. Escalate ahead of harm threshold; acceptance/limits must follow policy.
 
-Không đánh dấu `risk accepted` chỉ vì kỹ sư thấy “rủi ro thấp”. Phải có người có thẩm quyền và **giới hạn, thời hạn cùng điều kiện kích hoạt đánh giá lại**. Với thu tiền trùng, lộ dữ liệu, sai phân quyền hoặc split-brain, hại đang tiếp diễn **không** thể hợp thức hóa bằng một ticket follow-up.
+Never mark `risk accepted` simply because an engineer deems it "low risk". Require an authorized person plus **bounds, expiration, and reassessment triggers**. For ongoing duplicate charges, data leaks, broken authorization, or split-brain, active harm **cannot** be legitimized via a follow-up ticket.
 
-### 12.3. Tiêu chí nghiệm thu các công việc khắc phục
+### 12.3. Acceptance Criteria for Remediation Items
 
-| Loại công việc | Một đầu ra đo được | Bằng chứng nghiệm thu |
+| Work Type | Measurable Output | Acceptance Evidence |
 |---|---|---|
-| Fix retry budget | Không khuếch đại attempts vượt ngân sách dưới failure injection | Test kết hợp canary, original operations, downstream SLI |
-| Đối soát payment | Pending/unknown được phân loại, không tạo duplicate mới | Ledger và vendor reconciliation trong phạm vi |
-| Drain report backlog | Accepted jobs được completed/failed hợp lệ hoặc xử lý ngoại lệ | Job ledger, oldest age, DLQ, deadlines |
-| Gỡ feature flag | Chức năng trở lại mà không phá luồng chính | Staged enable, business SLI, data guardrails |
-| Cập nhật cảnh báo | Phát hiện sớm sai lệch outcome với ít false alarms chấp nhận được | Rule, test firing/notification route, runbook |
-| Diễn tập failover | Đạt mục tiêu phục hồi và không vi phạm bất biến dữ liệu | Exercise log, timelines, rollback và findings |
-| Postmortem | Phân tích không đổ lỗi, cải tiến có owner và DoD | Review record, action tracker và follow-up |
+| Fix retry budget | No attempts amplification beyond budget under fault injection | Tests + canary, original operations, downstream SLIs |
+| Payment reconciliation | Pending/unknown classified, zero new duplicates | Scoped ledger and vendor reconciliation |
+| Drain report backlog | Accepted jobs completed/failed validly or exceptions settled | Job ledger, oldest age, DLQ, deadlines |
+| Remove feature flag | Feature restored without harming core flow | Staged enable, business SLIs, data guardrails |
+| Update alerts | Early outcome anomaly detection with acceptable false alarms | Rule, firing/routing test, runbook |
+| Failover drill | Recovery targets met without breaking data invariants | Exercise log, timelines, rollback, and findings |
+| Postmortem | Blameless analysis, improvements with owners and DoD | Review record, action tracker, and follow-ups |
 
-**PR merged, deploy succeeded hoặc tài liệu được tạo không tự động là acceptance.** Gắn ticket tới evidence và reviewer có thẩm quyền để chứng minh kết quả trong phạm vi đã định.
+**PR merged, deploy succeeded, or document created does not automatically equal acceptance.** Tie tickets to evidence and authorized reviewers proving outcomes in the defined scope.
 
-## 13. Quy trình bàn giao hồ sơ trong Incident Command
+## 13. Record Handoff Workflow in Incident Command
 
 ```mermaid
 flowchart TD
-    A["IC xác minh core recovery và safety gates"] --> B["Scribe gom timeline, decisions và source links"]
-    B --> C["Technical/Data owners đối chiếu SLI, data và mitigation"]
-    C --> D["Evidence owner phân loại, lưu snapshot và access"]
-    D --> E["Tạo/đối chiếu FIX, MIT, RISK, ACT và postmortem links"]
-    E --> F{"Mỗi residual có DRI, DoD, hạn, monitor và escalation?"}
-    F -->|Không| G["Bổ sung owner/plan hoặc giữ ứng cứu khi còn hại"]
+    A["IC verifies core recovery and safety gates"] --> B["Scribe gathers timeline, decisions, and source links"]
+    B --> C["Technical/Data owners cross-check SLIs, data, and mitigations"]
+    C --> D["Evidence owner classifies, saves snapshots, and sets access"]
+    D --> E["Create/link FIX, MIT, RISK, ACT, and postmortem links"]
+    E --> F{"Every residual has DRI, DoD, deadline, monitor, escalation?"}
+    F -->|No| G["Add owner/plan or keep response active if harm persists"]
     G --> E
-    F -->|Có| H["Kiểm lại link, phiên bản, retention, quyền truy cập"]
-    H --> I{"Closure gates và phê duyệt đủ?"}
-    I -->|Không| J["Ghi blocker, tiếp tục xác minh"]
+    F -->|Yes| H["Re-verify links, versions, retention, permissions"]
+    H --> I{"Closure gates and approvals complete?"}
+    I -->|No| J["Log blockers, continue verification"]
     J --> C
-    I -->|Có| K["IC chốt snapshot và giao hồ sơ cho chủ sở hữu thường trực"]
-    K --> L["Postmortem, fix validation và các amendments về sau"]
+    I -->|Yes| K["IC locks snapshot and hands off record to standing owners"]
+    K --> L["Postmortem, fix validation, and subsequent amendments"]
 ```
 
-### Vai trò trong quá trình chốt
+### Roles During Finalization
 
-| Vai trò | Những việc cần làm | Điều không nên giả định |
+| Role | Duties | What Not to Assume |
 |---|---|---|
-| **Incident Commander** | Phê duyệt closure snapshot/gates theo policy, xác nhận rủi ro còn tồn có đường xử lý | IC tự xác minh mọi ledger/trace |
-| **Scribe/Incident Recorder** | Xây timeline, decision log, ID, liên kết, version và danh mục bằng chứng | Người ghi chép tự có quyền quyết định dữ liệu đúng |
-| **Technical Lead/On-call** | Bằng chứng cấu hình, deployment, runtime behavior, SLI và rollback | Một lệnh chạy thành công nghĩa người dùng phục hồi |
-| **Data/Domain Owner** | Đối soát, xác nhận tính đúng đắn, stateful/writer và dữ liệu đến muộn | HTTP 200 là bằng chứng thanh toán đã đúng |
-| **Security/Privacy/Legal nếu liên quan** | Phân loại, quyền, retention/hold, thông báo chuyên biệt | Mọi thành viên incident được đọc raw evidence |
-| **Communications Lead** | Lưu bản thông báo, mốc và coverage theo kênh, không nói quá dữ kiện | `Sent` đồng nghĩa `Delivered` |
-| **Follow-up DRI** | Nhận việc, DoD, rủi ro, mốc, quyền truy cập bằng chứng | Được gán tên là đã nhận trách nhiệm |
-| **Postmortem facilitator** | Dùng nguồn đã chốt, ghi hypothesis vs fact và action items | Kết luận nguyên nhân chỉ từ thời điểm deploy |
+| **Incident Commander** | Approve closure snapshot/gates per policy, confirm residuals have handling paths | IC personally checks every ledger/trace |
+| **Scribe/Incident Recorder** | Assemble timeline, decision log, IDs, links, versions, and evidence manifest | Scribe decides data correctness independently |
+| **Technical Lead/On-call** | Config, deployment, runtime behavior, SLI, and rollback evidence | A succeeded command means users recovered |
+| **Data/Domain Owner** | Reconciliation, correctness verification, stateful/writers, and late data | HTTP 200 proves payments are right |
+| **Security/Privacy/Legal if relevant** | Classification, permissions, retention/holds, specialized notices | Every incident member can read raw evidence |
+| **Communications Lead** | Archive announcements, timestamps, and channel coverage without overclaiming | `Sent` equals `Delivered` |
+| **Follow-up DRI** | Accept item, DoD, risks, milestones, evidence access rights | Being named means ownership accepted |
+| **Postmortem facilitator** | Use finalized sources, separate hypotheses vs. facts, track actions | Inferring cause solely from deploy time |
 
-Trong đội nhỏ, một người có thể kiêm vai trò nhưng phải **rõ ai cung cấp bằng chứng, ai review và ai phê duyệt quyết định**.
+In small teams, one person may hold multiple roles, yet it must be **clear who supplies evidence, who reviews, and who approves decisions**.
 
-### Handoff hai chiều
+### Two-Way Handoff
 
-Người nhận công việc/hồ sơ nên xác nhận:
+Record/work recipients should confirm:
 
-1. Có thể mở incident record và các bằng chứng cần thiết trong quyền của mình.
-2. Hiểu trạng thái hiện tại, các giới hạn của kết luận và những nguồn còn thiếu.
-3. Biết workaround nào chưa được gỡ, alert nào phải xem và điều kiện khi nào escalate.
-4. Có DRI, deadline/review và acceptance criteria cho việc được giao.
-5. Biết cách bổ sung bằng chứng/cập nhật ticket mà vẫn giữ snapshot closure nguyên vẹn.
+1. Ability to open the incident record and required evidence within their permissions.
+2. Understanding of current state, conclusion bounds, and missing sources.
+3. Knowledge of unremoved workarounds, watched alerts, and escalation triggers.
+4. Agreed DRI, deadline/review, and acceptance criteria for assigned work.
+5. How to append evidence/update tickets while keeping the closure snapshot intact.
 
-Một câu “đã gửi link trong chat” không chứng minh người trực đã nhận đủ quyền hoặc đã chấp thuận công việc.
+Saying "dropped the link in chat" does not prove the on-call engineer has access or accepted the duty.
 
-## 14. Tình huống xuyên suốt: checkout timeout, rollback và giao dịch chưa rõ
+## 14. End-to-End Scenario: Checkout Timeouts, Rollback, and Uncertain Transactions
 
-**Tình huống giả định:** Checkout v2 được phát hành trong region A. Khi Inventory trả chậm, retry tăng, database connection bị bão hòa. IC cho rollback về v1 và giới hạn report worker. Checkout chính phục hồi; nhưng một số payment callbacks đến muộn, report queue vẫn tích job, Recommendation flag còn OFF và fix retry dài hạn chưa production.
+**Hypothetical scenario:** Checkout v2 released in region A. When Inventory slowed down, retries spiked and database connections saturated. IC ordered a rollback to v1 and throttled report workers. Core checkout recovered; however, some payment callbacks arrive late, report queues still accumulate jobs, Recommendation flag remains OFF, and the long-term retry fix is not yet in production.
 
-Số liệu chỉ **minh họa phương pháp ghi hồ sơ**, không là threshold cho production.
+Figures only **illustrate documentation methods**, not production thresholds.
 
-### 14.1. Timeline và nguồn
+### 14.1. Timeline and Sources
 
-| Mốc UTC | Diễn biến | Evidence ID | Confidence |
+| UTC Milestone | Event | Evidence ID | Confidence |
 |---|---|---|---|
-| 09:00:20 | Rollout v2 hoàn tất trên control plane | EVD-DEPLOY-01 | Confirmed cho lệnh deploy |
-| 09:02–09:04 | Checkout errors tăng, onset ước tính trong khoảng | EVD-EDGE-01 | Estimated từ bucket và trace |
-| 09:06:10 | Cảnh báo completion rate kích hoạt | EVD-ALERT-01 | Confirmed |
-| 09:09:00 | IC tuyên bố incident, phân SEV | EVD-INCLOG-01 | Confirmed |
-| 09:12:30 | IC duyệt rollback v2 và giới hạn worker | EVD-DEC-01 | Confirmed |
-| 09:13:10 | Controller nhận rollback | EVD-CHANGE-01 | Confirmed; chưa phải phục hồi |
-| 09:18–09:19 | Request mới rời v2 trong phạm vi giám sát | EVD-ROUTE-01 | Confirmed với giới hạn connection cũ |
-| 09:24–09:26 | Checkout valid completions đạt điều kiện recovery | EVD-USER-01 | Theo cửa sổ SLI và cohort |
-| 10:05 | Đối soát payment operations trong tập đã xác định | EVD-PAY-01 | Theo ledger/vendor snapshot |
-| 10:20 | IC xem điều kiện closure và rủi ro còn lại | EVD-CLOSE-01 | Quyết định chờ phê duyệt cuối nếu còn blocker |
+| 09:00:20 | v2 rollout completed on control plane | EVD-DEPLOY-01 | Confirmed for deploy command |
+| 09:02–09:04 | Checkout errors rise, onset estimated within range | EVD-EDGE-01 | Estimated from buckets and traces |
+| 09:06:10 | Completion rate alert fires | EVD-ALERT-01 | Confirmed |
+| 09:09:00 | IC declares incident, assigns SEV | EVD-INCLOG-01 | Confirmed |
+| 09:12:30 | IC approves v2 rollback and worker throttle | EVD-DEC-01 | Confirmed |
+| 09:13:10 | Controller accepts rollback | EVD-CHANGE-01 | Confirmed; not recovery |
+| 09:18–09:19 | New requests leave v2 within monitored scope | EVD-ROUTE-01 | Confirmed with old-connection limit |
+| 09:24–09:26 | Valid checkout completions meet recovery criteria | EVD-USER-01 | Per SLI window and cohort |
+| 10:05 | Payment operations reconciled in defined cohort | EVD-PAY-01 | Per ledger/vendor snapshot |
+| 10:20 | IC reviews closure gates and residual risks | EVD-CLOSE-01 | Decision pending final sign-off if blockers remain |
 
-Không suy tự động “v2 gây lỗi” chỉ vì release gần mốc onset; giả thuyết retry cần trace, thử nghiệm và các bằng chứng đối lập. **Bằng chứng audit xác nhận deploy** khác với **bằng chứng nghiệp vụ xác nhận tác động**.
+Do not automatically infer "v2 caused the outage" just because the release sat near onset; retry hypotheses need traces, tests, and ruling out alternatives. **Audit evidence confirming deployment** differs from **business evidence confirming impact**.
 
-### 14.2. Lưu hai snapshot kết quả để không xóa lịch sử
+### 14.2. Preserve Two Outcome Snapshots Without Erasing History
 
-Giả sử cohort xác định được 2.400 logical checkout operations gốc, đã khử retries. Tại snapshot phục hồi 09:24:
+Suppose the cohort identifies 2,400 original deduplicated logical checkout operations. At the 09:24 recovery snapshot:
 
-| Kết quả | Số logical operations |
+| Outcome | Logical Operations |
 |---|---:|
-| Completed correctly | 1.590 |
+| Completed correctly | 1,590 |
 | Failed definitively | 510 |
 | Pending/unknown | 300 |
-| **Tổng cohort** | **2.400** |
+| **Total cohort** | **2,400** |
 
-Tại snapshot đối soát 10:05, trong 300 pending có 280 completed, 20 failed:
+At the 10:05 reconciliation snapshot, among the 300 pending: 280 completed, 20 failed:
 
-| Kết quả | Số logical operations |
+| Outcome | Logical Operations |
 |---|---:|
-| Completed correctly | 1.870 |
+| Completed correctly | 1,870 |
 | Failed definitively | 530 |
 | Pending/unknown | 0 |
-| **Tổng cohort không đổi** | **2.400** |
+| **Unchanged cohort total** | **2,400** |
 
-Hồ sơ phải giữ cả **snapshot 09:24** và **snapshot 10:05**, kèm `as_of`, query/ledger, logic phân loại, quyền xem và người đối soát. Không xóa nhóm 300 pending khỏi lịch sử như thể mọi thao tác đều có kết quả ngay. Trong 280 completed muộn, một số người vẫn đã chịu **tác động độ trễ** theo cam kết; không suy rằng họ “không bị ảnh hưởng”.
+The record must retain both **the 09:24 snapshot** and **the 10:05 snapshot**, with `as_of`, query/ledger, classification logic, view permissions, and reconciler. Never erase the 300 pending items from history as though every operation resolved instantly. Among the 280 late completions, some users suffered **latency impact** against commitments; do not classify them as "unaffected".
 
-Đặc biệt, 2.400 logical operations **không phải 2.400 khách hàng duy nhất** và không bao gồm những thao tác không tới được edge nếu nguồn dữ liệu không quan sát. Lưu giới hạn ấy cùng số liệu.
+Specifically, 2,400 logical operations **are not 2,400 unique customers**, nor do they include operations failing to reach the edge if unmeasured. Store those limits alongside the figures.
 
-### 14.3. Các bằng chứng cần giữ
+### 14.3. Evidence Artifacts to Retain
 
-| ID | Nội dung | Phân loại và nơi lưu phù hợp | Liên kết |
+| ID | Content | Classification and Storage Home | Link |
 |---|---|---|---|
-| EVD-EDGE-01 | Query edge SLI, bucket/region và onset ước tính | Internal metrics export | Timeline và impact |
-| EVD-ROUTE-01 | Traffic thực tới v1/v2 sau rollback | Ops restricted nếu có topology nội bộ | Decision MIT-ROLLBACK |
-| EVD-USER-01 | Valid completions trên operation gốc | Business SLI có kiểm soát | Recovery gate |
-| EVD-PAY-01 | Payment ledger/vendor reconciliation theo ID riêng | Data/Payment restricted | RISK-PAY, PAY-01 |
-| EVD-QUEUE-01 | Accepted/completed, oldest age, DLQ của report | Internal Ops | MIT-WORKER, REP-02 |
-| EVD-COMMS-01 | Status page và Support macro đã phát hành | Tùy public/internal | Communication gate |
-| EVD-CHANGE-01 | Revision/flag/worker change audit | Internal Ops | Fix/Mitigation |
-| EVD-CLOSE-01 | IC closure decision/ngoại lệ, version hồ sơ | Incident record có phân quyền | Tất cả closure gates |
+| EVD-EDGE-01 | Edge SLI query, buckets/regions, estimated onset | Internal metrics export | Timeline and impact |
+| EVD-ROUTE-01 | Live traffic to v1/v2 post-rollback | Ops restricted if internal topology included | Decision MIT-ROLLBACK |
+| EVD-USER-01 | Valid completions over original operations | Controlled business SLI | Recovery gate |
+| EVD-PAY-01 | Payment ledger/vendor reconciliation by private ID | Data/Payment restricted | RISK-PAY, PAY-01 |
+| EVD-QUEUE-01 | Accepted/completed, oldest age, report DLQ | Internal Ops | MIT-WORKER, REP-02 |
+| EVD-COMMS-01 | Published status page and Support macros | Public/internal per tier | Communication gate |
+| EVD-CHANGE-01 | Revision/flag/worker change audits | Internal Ops | Fix/Mitigation |
+| EVD-CLOSE-01 | IC closure decision/exceptions, record version | Access-controlled incident record | All closure gates |
 
-Không để chi tiết giao dịch nhạy cảm ở EVD-PAY-01 bị copy trực tiếp vào bảng incident chia sẻ rộng. **Chỉ lưu tổng hợp và link nguồn có phân quyền**.
+Never copy sensitive transaction details from EVD-PAY-01 into widely shared incident tables. **Store only aggregates and links to access-controlled sources.**
 
-### 14.4. Follow-up liên kết từ hồ sơ
+### 14.4. Follow-Ups Linked from the Record
 
-| Ticket | Vấn đề/đầu ra | DRI | DoD/bằng chứng cần có | Liên kết quan hệ |
+| Ticket | Issue/Deliverable | DRI | DoD/Required Evidence | Relationship Link |
 |---|---|---|---|---|
-| FIX-RETRY-01 | Retry budget/deadline được kiểm chứng production | Checkout Owner | Failure injection, canary, valid SLI và data guardrails | Addresses hypothesis/mitigation risk |
-| PAY-RECON-02 | Xử lý các payment exceptions | Payment Owner | Vendor/ledger match, idempotency và xử lý ngoại lệ | Resolves RISK-PAY, EVD-PAY-01 |
-| REP-DRAIN-03 | Job đã nhận hoàn tất hoặc có phương án hợp lệ | Reporting Owner | Accepted–completed–DLQ, oldest age và SLA | Removes MIT-WORKER safely |
-| OBS-ALERT-04 | Alert phát hiện retry amplification | Observability Owner | Test alert tới đúng on-call, query và runbook link | Prevents late detection |
-| RUNBOOK-05 | Quy trình rollback và validation đủ guardrail | SRE Operations Owner | Peer review và diễn tập có ghi kết quả | Updates incident response guide |
-| POST-06 | Postmortem không đổ lỗi | Facilitator | Timeline/evidence, findings, actions có DRI | Reviews incident |
+| FIX-RETRY-01 | Production-verified retry budget/deadlines | Checkout Owner | Failure injection, canary, valid SLIs, and data guardrails | Addresses hypothesis/mitigation risk |
+| PAY-RECON-02 | Resolve payment exceptions | Payment Owner | Vendor/ledger match, idempotency, and exception handling | Resolves RISK-PAY, EVD-PAY-01 |
+| REP-DRAIN-03 | Accepted jobs completed or validly settled | Reporting Owner | Accepted–completed–DLQ, oldest age, and SLA | Removes MIT-WORKER safely |
+| OBS-ALERT-04 | Alert detecting retry amplification | Observability Owner | Alert tested to right on-call, query, and runbook link | Prevents late detection |
+| RUNBOOK-05 | Rollback and validation procedure with guardrails | SRE Operations Owner | Peer review and documented drill | Updates incident response guide |
+| POST-06 | Blameless postmortem | Facilitator | Timeline/evidence, findings, actions with DRIs | Reviews incident |
 
-Không chuyển `FIX-RETRY-01` sang Done chỉ vì PR đã merged nếu chưa có bằng chứng production. Không gỡ MIT-WORKER đồng loạt nếu DB không đủ headroom. Không đánh dấu PAY-RECON-02 an toàn nếu vẫn có tác dụng tài chính chưa rõ và chưa được kiểm soát.
+Never mark `FIX-RETRY-01` Done just because a PR merged without production evidence. Never lift MIT-WORKER all at once without DB headroom. Never mark PAY-RECON-02 safe while uncertain financial side effects remain uncontrolled.
 
-### 14.5. Hai cách kết thúc có thể đúng theo policy
+### 14.5. Two Policy-Compliant Endings
 
-- **Policy yêu cầu fully restored:** giữ incident chưa đóng cho đến khi những chức năng trong phạm vi bắt buộc trở lại và rủi ro/dữ liệu đạt điều kiện.
-- **Policy cho phép closure với residual đã chấp thuận:** kết thúc ứng cứu chủ động khi luồng chính và tính đúng đắn đã an toàn, phần còn lại có owner, giới hạn, alert, deadline và phê duyệt cần thiết.
+- **Policy requiring full restoration:** keep the incident open until mandatory-scope features return and risks/data meet criteria.
+- **Policy allowing closure with accepted residuals:** close active response once core flow and correctness are safe, while remaining items have owners, limits, alerts, deadlines, and required approvals.
 
-Dù chọn cách nào, **bằng chứng và ownership không được biến mất khi đổi nhãn trạng thái**. Kết quả closure phải nêu rõ gate đạt, gate chưa đạt, ngoại lệ và người có thẩm quyền.
+Either way, **evidence and ownership must never vanish when switching status labels**. The closure record must explicitly note passed gates, unmet gates, exceptions, and authorized approvers.
 
-## 15. Mẫu cấu trúc thư mục và nguyên tắc đặt tên
+## 15. Sample Directory Structure and Naming Conventions
 
-Đây là **mô hình khái niệm**, không yêu cầu tạo folder thật trong hệ thống đang học. Trong sản phẩm cụ thể, dùng kho đã được tổ chức phê duyệt, không tùy tiện sao chép evidence nhạy cảm:
+This is a **conceptual model**, not a requirement to create literal folders in your learning environment. In real systems, use organizationally approved stores and never copy sensitive evidence casually:
 
 ```text
 INC-EXAMPLE-2406/
@@ -648,52 +648,52 @@ INC-EXAMPLE-2406/
     EVD-PAY-01-pointer.txt
 ```
 
-Không coi đường dẫn file là phương thức bảo mật: **quyền truy cập được thực thi ở storage**, và `restricted-references` chỉ chứa reference an toàn tới kho chuyên biệt, không chứa dữ liệu thanh toán raw. Nếu hệ thống dùng issue tracker/wiki/object storage với ID bất biến, có thể không cần cấu trúc thư mục như trên. Mục tiêu là **định danh, tính tìm được và kiểm soát vòng đời**.
+Do not treat file paths as security: **access control is enforced at storage**, and `restricted-references` holds only safe pointers to specialized stores, never raw payment data. If using an issue tracker/wiki/object storage with immutable IDs, folder hierarchies may be unnecessary. The goal is **identification, findability, and lifecycle control**.
 
-### Quy tắc đặt tên hữu ích
+### Useful Naming Rules
 
-- Incident ID ổn định, không lệ thuộc ngày đổi tên.
-- Evidence ID là duy nhất **trong phạm vi hồ sơ**, gắn mục đích rõ.
-- File export có version và loại dữ liệu, tránh `final-final-2.csv`.
-- Query/dashboard link dùng **time range tuyệt đối**.
-- Ghi timezone, as-of snapshot, revision của schema/query ở metadata.
-- Không đưa tên khách hàng, email, token hoặc transaction ID vào filename công khai.
-- Link ổn định hoặc có owner theo dõi khi hệ thống đổi URL/migrate.
+- Stable Incident ID, independent of renames.
+- Unique Evidence ID **within the record**, clearly tied to purpose.
+- Export files include versions and data types, avoiding `final-final-2.csv`.
+- Query/dashboard links use **absolute time ranges**.
+- Record timezone, snapshot `as_of`, and schema/query revisions in metadata.
+- Never put customer names, emails, tokens, or transaction IDs in public filenames.
+- Keep links stable or assign owners to update them during tool migrations.
 
-## 16. Mẫu evidence manifest và hồ sơ closure
+## 16. Sample Evidence Manifest and Closure Record
 
-YAML dưới đây là **mẫu ghi metadata minh họa, không phải cấu hình production hoặc công cụ chạy tự động**. Các trường cần ánh xạ sang chính sách và hệ thống quản lý tài liệu thực; các URL là tham chiếu mô tả, không phải đường dẫn thật.
+The YAML below is an **illustrative metadata template, not production configuration or an automated runner**. Fields must map to real organizational policies and document systems; URLs are descriptive placeholders, not real paths.
 
 ```yaml
 incident:
   id: "INC-EXAMPLE-2406"
   module: "DEVOPS_INCIDENT_MANAGEMENT"
-  chapter: "Đóng sự cố"
-  topic: "Lưu hồ sơ, bằng chứng và liên kết đến công việc khắc phục"
+  chapter: "Incident Closure"
+  topic: "Archiving records, evidence, and linking to remediation work"
   service: "checkout-platform"
   environment: "production"
-  severity: "Theo bảng SEV của tổ chức"
+  severity: "Per organization SEV scale"
   record_version: 1
   as_of: "2026-11-20T10:20:00Z"
   timezone: "UTC"
   status: "CLOSURE_REVIEW_PENDING_APPROVAL"
-  incident_commander: "IC theo ca"
+  incident_commander: "On-duty IC"
   scribe: "Incident recorder"
-  evidence_owner: "SRE/Observability được chỉ định"
+  evidence_owner: "Designated SRE/Observability"
   classification: "INTERNAL"
 
 scope:
   affected_journeys:
     - "Checkout"
-    - "Payment status của một tập operation được xác định"
+    - "Payment status for defined operation cohort"
   affected_regions:
     - "Region A"
   suspected_segments:
-    - "Client giữ session v2 sau rollback"
-    - "Requests không tới được edge: chưa đo"
+    - "Clients holding v2 sessions post-rollback"
+    - "Requests failing to reach edge: unmeasured"
   known_limitations:
-    - "Không suy operations thành users duy nhất"
-    - "Dữ liệu client-side không bao phủ toàn bộ người dùng"
+    - "Do not equate operations with unique users"
+    - "Client-side data does not cover all users"
 
 timeline:
   impact_onset:
@@ -710,13 +710,13 @@ timeline:
 
 impact_snapshots:
   - as_of: "2026-11-20T09:24:00Z"
-    cohort: "2.400 original logical checkout operations"
+    cohort: "2,400 original logical checkout operations"
     completed_correctly: 1590
     failed_definitively: 510
     pending_unknown: 300
     evidence: ["EVD-USER-01"]
   - as_of: "2026-11-20T10:05:00Z"
-    cohort: "Cùng tập 2.400 operations"
+    cohort: "Same 2,400 operations set"
     completed_correctly: 1870
     failed_definitively: 530
     pending_unknown: 0
@@ -727,48 +727,48 @@ evidence_manifest:
     type: "METRIC_QUERY_AND_SNAPSHOT"
     supports: ["IMPACT_ONSET", "SCOPE"]
     source_system: "Edge gateway / metrics"
-    query_reference: "Tên saved query/version thực tế khi có"
+    query_reference: "Actual saved query/version when available"
     time_range_utc: "2026-11-20T09:00:00Z..09:35:00Z"
     environment: "production"
     scope: "Region A / Checkout"
-    collected_at: "Timestamp lấy snapshot"
+    collected_at: "Snapshot capture timestamp"
     classification: "INTERNAL"
-    storage_reference: "Link artifact do kho được duyệt cấp"
-    content_sha256: "Điền checksum khi thực sự tính"
+    storage_reference: "Artifact link issued by approved repository"
+    content_sha256: "Fill checksum only when actually computed"
     limitations:
-      - "Không bao phủ client request không đến edge"
+      - "Does not cover client requests failing to reach edge"
 
   - id: "EVD-CHANGE-01"
     type: "DEPLOYMENT_AUDIT"
     supports: ["MITIGATION_APPLIED"]
     source_system: "Deployment/Change controller"
-    revision: "Build digest/config revision thực tế"
+    revision: "Actual build digest/config revision"
     observed_at: "2026-11-20T09:13:10Z"
     classification: "RESTRICTED_OPS"
-    storage_reference: "Audit link có phân quyền"
+    storage_reference: "Access-controlled audit link"
     limitations:
-      - "Controller accepted chưa chứng minh route effective"
+      - "Controller accepted does not prove route effective"
 
   - id: "EVD-USER-01"
     type: "BUSINESS_OUTCOME"
     supports: ["CORE_RECOVERY"]
     source_system: "Logical operation ledger + user SLI"
-    method: "Khử retry bằng operation key theo hợp đồng"
+    method: "Deduplicate retries via contractual operation key"
     snapshot_as_of: "2026-11-20T09:24:00Z"
     classification: "RESTRICTED_BUSINESS"
-    storage_reference: "Summary trong kho được duyệt"
+    storage_reference: "Summary in approved repository"
     limitations:
-      - "Pending được đối soát ở snapshot sau"
+      - "Pending items reconciled in subsequent snapshot"
 
   - id: "EVD-PAY-01"
     type: "RECONCILIATION"
     supports: ["DATA_SAFETY", "PENDING_RESOLUTION"]
-    source_system: "Payment ledger và provider status"
+    source_system: "Payment ledger and provider status"
     snapshot_as_of: "2026-11-20T10:05:00Z"
     classification: "RESTRICTED_PAYMENT"
-    storage_reference: "Reference tới hệ Data/Payment có quyền"
+    storage_reference: "Reference to authorized Data/Payment system"
     limitations:
-      - "Phạm vi đối soát theo cohort đã xác định"
+      - "Reconciliation scope bounded to defined cohort"
 
   - id: "EVD-CLOSE-01"
     type: "INCIDENT_DECISION"
@@ -780,10 +780,10 @@ evidence_manifest:
 
 decision_log:
   - id: "DEC-01"
-    decision: "Rollback checkout v2, giảm concurrency report"
+    decision: "Rollback checkout v2, throttle report concurrency"
     decided_at: "2026-11-20T09:12:30Z"
     authorized_by: "Incident Commander"
-    rationale: "Giảm retry và bảo vệ DB trong khi điều tra"
+    rationale: "Reduce retries and protect DB while investigating"
     evidence_seen: ["EVD-EDGE-01"]
     executed_as: ["MIT-ROLLBACK", "MIT-REPORT"]
     validation_evidence: ["EVD-CHANGE-01", "EVD-USER-01"]
@@ -791,82 +791,82 @@ decision_log:
 active_mitigations:
   - id: "MIT-REPORT"
     state_at_closure: "ACTIVE"
-    impact: "Báo cáo có thể chậm"
-    owner: "Reporting Owner phải xác nhận"
+    impact: "Reports may lag"
+    owner: "Reporting Owner must confirm"
     evidence: ["EVD-USER-01"]
-    review_at: "Mốc được owner và IC thống nhất"
-    restoration: "Nới worker theo bậc khi DB headroom an toàn"
+    review_at: "Milestone agreed by owner and IC"
+    restoration: "Step up worker concurrency when DB headroom safe"
     related_risks: ["RISK-BACKLOG-01"]
 
 residual_risks:
   - id: "RISK-BACKLOG-01"
-    scenario: "Backlog report vượt deadline/retention"
-    impact: "Báo cáo chậm hoặc thiếu"
+    scenario: "Report backlog misses deadline/retention"
+    impact: "Delayed or missing reports"
     controls: ["MIT-REPORT", "Queue oldest-age alert"]
     monitoring: "Oldest age, DLQ, accepted-completed ledger"
     owner: "Reporting Owner"
     acceptance_status: "PENDING_AUTHORIZED_REVIEW"
-    escalation: "Nếu có nguy cơ vi phạm SLA/retention"
+    escalation: "If SLA/retention breach threatens"
 
 follow_up_links:
   - ticket_id: "FIX-RETRY-01"
     relationship: "ADDRESSES_FAILURE_MECHANISM"
     accountable_owner: "Checkout Owner"
-    expected_outcome: "Fix retry verified in production"
-    acceptance: "Failure test, canary, business SLI, data guardrails"
+    expected_outcome: "Retry fix verified in production"
+    acceptance: "Fault tests, canary, business SLIs, data guardrails"
     source_evidence: ["EVD-EDGE-01", "EVD-USER-01"]
     status_at_closure: "VALIDATED_PREPROD_ONLY"
-    tracker_reference: "Link ticket thật"
+    tracker_reference: "Real ticket link"
   - ticket_id: "PAY-RECON-02"
     relationship: "RESOLVES_DATA_EXCEPTIONS"
     accountable_owner: "Payment Owner"
-    expected_outcome: "Đối soát transaction trong phạm vi"
-    acceptance: "Vendor/ledger match, audit và xử lý ngoại lệ"
+    expected_outcome: "Reconcile transactions within scope"
+    acceptance: "Vendor/ledger match, audit, and exception handling"
     source_evidence: ["EVD-PAY-01"]
-    tracker_reference: "Link ticket thật"
+    tracker_reference: "Real ticket link"
   - ticket_id: "REP-DRAIN-03"
     relationship: "REMOVES_MITIGATION_SAFELY"
     accountable_owner: "Reporting Owner"
-    expected_outcome: "Report backlog được xử lý và hạn chế được gỡ"
-    acceptance: "Accepted-completed, DLQ, DB headroom và SLI"
+    expected_outcome: "Report backlog drained and throttle lifted"
+    acceptance: "Accepted-completed, DLQ, DB headroom, and SLIs"
     linked_mitigation: "MIT-REPORT"
-    tracker_reference: "Link ticket thật"
+    tracker_reference: "Real ticket link"
 
 communications:
-  public_status: "Link thông báo với time/version thật"
-  support_handoff: "Link macro/FAQ với người nhận"
-  oncall_handoff: "Link runbook và acknowledgment"
-  message_as_of: "Timestamp của factsheet"
-  delivery_exceptions: "Ghi ngoại lệ có owner khi áp dụng"
+  public_status: "Notice link with real timestamp/version"
+  support_handoff: "Macro/FAQ link with recipient"
+  oncall_handoff: "Runbook link and acknowledgment"
+  message_as_of: "Factsheet timestamp"
+  delivery_exceptions: "Record exceptions with owner if applicable"
 
 security_and_retention:
-  repository: "Kho bằng chứng được tổ chức phê duyệt"
-  access_rule: "Least privilege, phân loại theo evidence"
-  retention_reference: "Policy ID do Data/Security/Legal xác nhận"
-  raw_logs_contain_secrets: "Phải kiểm tra và giới hạn quyền"
-  legal_hold: "Theo quyết định được ủy quyền nếu áp dụng"
-  deletion_or_archive: "Theo retention và quy trình chuyên môn"
+  repository: "Organizationally approved evidence store"
+  access_rule: "Least privilege, classified by evidence tier"
+  retention_reference: "Policy ID confirmed by Data/Security/Legal"
+  raw_logs_contain_secrets: "Must inspect and restrict access"
+  legal_hold: "Per authorized decision if applicable"
+  deletion_or_archive: "Per retention and specialized workflow"
 
 closure:
   required_gates:
-    - "Core user recovery và data safety có evidence"
-    - "Mitigations/rủi ro tồn có owner và guardrails"
-    - "Evidence manifest, links, quyền truy cập đủ"
-    - "Thông báo và handoff theo policy"
-    - "Follow-up tickets có DRI, DoD, review/escalation"
+    - "Core user recovery and data safety evidenced"
+    - "Mitigations/residual risks have owners and guardrails"
+    - "Evidence manifest, links, and access rights complete"
+    - "Notifications and handoffs per policy"
+    - "Follow-up tickets have DRI, DoD, review/escalation"
   decision: "PENDING_AUTHORIZED_APPROVAL"
-  decided_by: "IC hoặc vai trò được ủy quyền"
-  decided_at: "Timestamp khi được phê duyệt thật"
+  decided_by: "IC or authorized delegate"
+  decided_at: "Timestamp upon actual approval"
   record_version: 1
-  amendment_policy: "Version mới, delta, nguồn, approver và thời gian"
-  postmortem: "Link review và owner/follow-up"
+  amendment_policy: "New version, delta, source, approver, and time"
+  postmortem: "Review link and owner/follow-ups"
 ```
 
-Giá trị `PENDING` và các link mô tả trong mẫu **cố ý chưa được xác nhận**. Không đánh dấu hồ sơ thật là đã phê duyệt khi chỉ tạo YAML. Nếu tổ chức có schema chuẩn, dùng enum/field chính thức và bảo đảm tính nhất quán giữa evidence manifest và tracker.
+`PENDING` values and descriptive links in the template are **intentionally unconfirmed**. Never mark a real record approved just from generating YAML. If the organization has a standard schema, use official enums/fields and ensure consistency between the evidence manifest and tracker.
 
-## 17. Kiểm tra tính đầy đủ của hồ sơ bằng mã giả
+## 17. Checking Record Completeness via Pseudocode
 
-Đoạn Python dưới đây **không** sửa file hoặc đóng incident; chỉ minh họa cách phát hiện thiếu metadata, liên kết hoặc ownership. Kiểm tra cấu trúc không thay thế review chuyên môn về tính đúng đắn.
+The Python snippet below **does not** modify files or close incidents; it only illustrates catching missing metadata, broken links, or missing ownership. Structural checks never replace specialist review of correctness.
 
 ```python
 def review_archive(incident, evidence, followups):
@@ -916,196 +916,196 @@ def review_archive(incident, evidence, followups):
     }
 ```
 
-**Các giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- Một link có chuỗi không rỗng vẫn có thể là URL hỏng, hết quyền hoặc trỏ tới dashboard sai khoảng thời gian.
-- Checksum trùng không chứng minh nội dung thật, và bản export có thể chứa dữ liệu sai trước khi tạo hash.
-- Trường `data_safety_verified=true` có thể do con người điền nhầm; cần bằng chứng và domain review.
-- Một DRI có tên nhưng chưa có quyền truy cập hồ sơ hoặc không nhận việc thực chất vẫn là handoff thiếu.
-- Code chỉ kiểm tra cấu trúc; **quyết định đóng phải được người có thẩm quyền xác nhận theo policy**.
+- A non-empty link string can still be a broken URL, lack permissions, or point to the wrong time range.
+- Matching checksums do not prove real content, and exports may hold faulty data before hashing.
+- `data_safety_verified=true` can be ticked mistakenly by a human; requires evidence and domain review.
+- A named DRI lacking access rights or real acceptance is still an incomplete handoff.
+- Code checks structure only; **closure decisions must be confirmed by authorized humans per policy**.
 
-## 18. Checklist lưu trữ và liên kết trước closure
+## 18. Pre-Closure Archiving and Linking Checklist
 
-### 18.1. Nhận diện và timeline
+### 18.1. Identity and Timeline
 
-- [ ] Incident ID, service, environment, SEV, người chốt và thời điểm `as_of` đã ghi.
-- [ ] Onset, detection, declare, change applied/effective, recovery và closure có định nghĩa rõ.
-- [ ] Timestamp chuẩn timezone; event-time khác ingestion-time đã được làm rõ khi ảnh hưởng đến kết luận.
-- [ ] Mốc ước tính có khoảng sai số hoặc confidence; không ngụy tạo độ chính xác.
-- [ ] Facts, hypotheses và decisions được tách, có nguồn và thẩm quyền.
-- [ ] Các sự kiện/triệu chứng mới xuất hiện trong ứng cứu không bị mất khỏi timeline.
+- [ ] Incident ID, service, environment, SEV, finalizer, and `as_of` recorded.
+- [ ] Onset, detection, declaration, change applied/effective, recovery, and closure clearly defined.
+- [ ] Timestamps normalized with timezones; event-time vs. ingestion-time clarified where relevant to conclusions.
+- [ ] Estimated milestones carry uncertainty ranges or confidence; no fabricated precision.
+- [ ] Facts, hypotheses, and decisions separated, with sources and authority.
+- [ ] New events/symptoms emerging during response preserved in timeline.
 
-### 18.2. Bằng chứng và chất lượng dữ liệu
+### 18.2. Evidence and Data Quality
 
-- [ ] User journey SLI và tác động theo region/tenant/client được lưu với query, mẫu số và cửa sổ.
-- [ ] Original logical operations được phân biệt với HTTP retry attempts.
-- [ ] Completed/failed/pending/rejected và các snapshot đối soát có `as_of`.
-- [ ] Logs/traces/audit có evidence IDs, scope, source và sampling/telemetry gaps.
-- [ ] Hệ quả sau mitigation được ghi: downstream, queue oldest age, DLQ, dữ liệu và các nhóm ít traffic.
-- [ ] Link dashboard có absolute time range; nếu nguồn sắp hết retention đã đánh giá snapshot được phép.
-- [ ] Dữ liệu raw và derived được phân biệt, phép biến đổi/redaction có provenance.
-- [ ] Không kết luận “không mất dữ liệu” chỉ từ việc chưa thấy error trong log.
+- [ ] User journey SLIs and impact by region/tenant/client saved with queries, denominators, and windows.
+- [ ] Original logical operations distinguished from HTTP retry attempts.
+- [ ] Completed/failed/pending/rejected and reconciliation snapshots carry `as_of`.
+- [ ] Logs/traces/audits carry evidence IDs, scope, sources, and sampling/telemetry gaps.
+- [ ] Post-mitigation consequences captured: downstream, queue oldest age, DLQ, data, and low-traffic cohorts.
+- [ ] Dashboard links use absolute time ranges; approved snapshots evaluated if source retention expires soon.
+- [ ] Raw and derived data distinguished, with provenance on transformations/redactions.
+- [ ] Never concluded "no data loss" solely from seeing no errors in logs.
 
-### 18.3. Bảo mật, lưu giữ và toàn vẹn
+### 18.3. Security, Retention, and Integrity
 
-- [ ] Bằng chứng nhạy cảm ở kho đúng quyền; incident record chỉ chứa metadata/links cần thiết.
-- [ ] Không nhúng secret/token/PII/payment ID vào chat, filename hoặc tài liệu chung.
-- [ ] Retention được gắn policy/owner; không tự đặt thời hạn hoặc giữ vô thời hạn.
-- [ ] Nếu có yêu cầu legal hold, người có thẩm quyền đã quyết định và đường quản lý được ghi.
-- [ ] Bằng chứng quan trọng có version/integrity metadata khi phù hợp; không hiểu hash là bằng chứng xác thực nguồn.
-- [ ] Quyền truy cập người nhận sau handoff đã được kiểm tra, có kế hoạch nếu tài khoản nghỉ/chuyển đội.
+- [ ] Sensitive evidence stored in proper access-controlled repos; incident record holds only necessary metadata/links.
+- [ ] No secrets/tokens/PII/payment IDs embedded in chat, filenames, or shared documents.
+- [ ] Retention bound to policy/owner; neither guessed nor kept indefinitely.
+- [ ] If legal hold applies, authorized decision and governance path recorded.
+- [ ] Key evidence carries version/integrity metadata where appropriate; hashes not mistaken for origin authentication.
+- [ ] Recipient access verified post-handoff, with plans for departures/team changes.
 
-### 18.4. Liên kết với công việc khắc phục
+### 18.4. Links to Remediation Work
 
-- [ ] Mỗi active mitigation còn lý do, giá trị hiện tại, owner, điều kiện gỡ và guardrail.
-- [ ] Mỗi residual risk có scenario, tác động, monitor, owner, mức chấp nhận/hạn theo policy.
-- [ ] Mỗi finding có FIX/ACT tương ứng hoặc lý do không tạo item, tránh action vô chủ.
-- [ ] Fix tickets liên kết ngược incident và evidence, có DRI đã nhận việc, DoD và mốc review.
-- [ ] Không đánh dấu Done chỉ vì code merged/deploy accepted mà chưa kiểm chứng outcome.
-- [ ] Postmortem có đường tới timeline/evidence và action tracker; runbook/drill findings có owner.
-- [ ] Vendor/support cases còn mở có internal DRI và thông tin tiếp nhận.
+- [ ] Active mitigations retain rationale, current values, owner, removal preconditions, and guardrails.
+- [ ] Residual risks state scenario, impact, monitor, owner, and policy acceptance/deadline.
+- [ ] Every finding has a matching FIX/ACT or rationale for omitting, avoiding ownerless items.
+- [ ] Fix tickets link back to incident and evidence, with accepted DRI, DoD, and review date.
+- [ ] Never marked Done simply for merged code/accepted deploy without verifying outcome.
+- [ ] Postmortem links to timeline/evidence and action tracker; runbook/drill findings have owners.
+- [ ] Open vendor/support cases have internal DRIs and handoff info.
 
-### 18.5. Bàn giao, quyết định và vòng đời
+### 18.5. Handoff, Decisions, and Lifecycle
 
-- [ ] Hồ sơ có version, người chuẩn bị/duyệt, lý do closure và các gate đạt/chưa đạt.
-- [ ] Ca trực tiếp theo biết cách phát hiện và phản ứng khi sự cố tái phát.
-- [ ] Những link bắt buộc mở được cho đúng người nhận, không chỉ cho tài khoản người tạo.
-- [ ] Thông báo và status page cùng dùng dữ kiện đã được xác nhận.
-- [ ] Có cơ chế amendment khi bằng chứng muộn thay đổi timeline, tác động hoặc rủi ro.
-- [ ] Không có tác động dữ liệu/bảo mật đang diễn ra bị chuyển lén sang ticket thường.
-- [ ] IC hoặc người được ủy quyền đã phê duyệt closure theo policy; hồ sơ archive không tự thay quyết định đó.
+- [ ] Record includes version, preparer/approver, closure rationale, and gate pass/fail status.
+- [ ] Next shift knows how to detect and react on recurrence.
+- [ ] Mandatory links open for actual recipients, not only the creator's account.
+- [ ] Announcements and status page use the same verified facts.
+- [ ] Amendment process exists when late evidence alters timeline, impact, or risk.
+- [ ] No ongoing data/security harm quietly pushed into routine tickets.
+- [ ] IC or authorized delegate approved closure per policy; archiving alone does not replace that decision.
 
-## 19. Khi link hỏng hoặc bằng chứng không thể giữ mãi
+## 19. When Links Break or Evidence Cannot Stay Forever
 
-### 19.1. Link dashboard báo “Access denied”
+### 19.1. Dashboard Link Returns "Access Denied"
 
-**Không** tự đổi kho sang chế độ public. Kiểm tra ACL với owner, cung cấp quyền theo nguyên tắc least privilege cho reviewer phù hợp hoặc lưu **bản tổng hợp được duyệt** tại nơi người nhận có quyền. Trong incident record ghi link mới, thay đổi quyền và người xác minh; nếu bằng chứng chứa payment/PII, dùng luồng chuyên biệt.
+**Never** flip a repository to public. Check ACLs with the owner, grant least-privilege access to appropriate reviewers, or store an **approved aggregate** where recipients have access. Log the new link, permission change, and verifier in the incident record; if evidence holds payment/PII, use specialized workflows.
 
-### 19.2. Metrics đã hết retention
+### 19.2. Metrics Expired Past Retention
 
-Nếu snapshot không được lưu và metrics đã bị xóa theo policy, **không tự tạo lại số liệu từ trí nhớ**. Có thể dùng nguồn độc lập còn tồn (ledger, alert log, support tickets), ghi rõ giới hạn dữ liệu và mức độ chắc chắn. Với lần sau, bổ sung bước lưu approved aggregate/time range khi incident vẫn đang diễn ra và trước thời điểm retention nguồn hết.
+If no snapshot was saved and metrics were purged per policy, **never reconstruct numbers from memory**. Use surviving independent sources (ledgers, alert logs, support tickets), noting data limitations and certainty. Next time, capture approved aggregates/time ranges while the incident is active and before source retention expires.
 
-### 19.3. Ticket chuyển dự án hoặc repository bị đổi
+### 19.3. Ticket Moved Projects or Repository Renamed
 
-Link đến issue có thể thay đổi khi migrate; ID ổn định và mapping/redirect được sở hữu bởi team quản trị công cụ. Khi liên kết hỏng, cập nhật reference **có audit và lý do**, giữ thông tin ticket gốc để truy vết. Không tạo ticket mới rồi bỏ ticket cũ mà không nối quan hệ.
+Issue URLs can break during migrations; stable IDs and mapping/redirects are owned by tool admins. When links break, update references **with audit and rationale**, retaining the original ticket info for traceability. Never open a new ticket and abandon the old one unlinked.
 
-### 19.4. Một ảnh chụp màn hình thiếu ngữ cảnh
+### 19.4. A Contextless Screenshot
 
-Ảnh “CPU giảm về 20%” không cho biết host, region, thời điểm, workload hoặc user outcome. Nếu không tái dựng được query, ghi ảnh là **evidence có giới hạn** và không dùng nó đơn lẻ để chứng minh recovery. Bổ sung mốc từ alert/audit/SLI khi có thể.
+An image showing "CPU dropped to 20%" omits host, region, timestamp, workload, and user outcome. If the query cannot be reconstructed, mark the image **limited evidence** and never use it alone to prove recovery. Supplement with alert/audit/SLI timestamps where possible.
 
-### 19.5. Đã chia sẻ bản log chứa token
+### 19.5. Shared Logs Containing Tokens
 
-Không chỉ xóa vài dòng trong incident record rồi coi đã xử lý. Cần kích hoạt quy trình bảo vệ thông tin tương ứng: đánh giá phạm vi chia sẻ, hạn chế quyền, thu hồi/rotate secret khi phù hợp, xử lý bản sao và audit theo owner Security. Không công khai chi tiết token hay đường dẫn lộ trong postmortem rộng.
+Do not just delete a few lines in the incident record and consider it fixed. Trigger information-protection procedures: assess exposure scope, restrict access, revoke/rotate secrets where appropriate, clean up copies, and audit under the Security owner. Never expose token details or leaked paths in a broad postmortem.
 
-## 20. Postmortem không đổ lỗi dùng hồ sơ như thế nào?
+## 20. How Blameless Postmortems Use the Record
 
-Postmortem là quá trình **diễn giải và học tập từ bằng chứng**, không phải một bản sao incident chat. Có ba câu hỏi quan trọng:
+Postmortems are **evidence-based interpretation and learning**, not copies of incident chat. Three key questions:
 
-1. **Điều gì đã xảy ra?** Timeline/impact có nguồn, mốc và giới hạn được chốt.
-2. **Vì sao hệ thống cho phép điều đó xảy ra và kéo dài?** Điều kiện kiến trúc, cảnh báo, capacity, retry, quy trình, phụ thuộc và quyết định dưới thông tin chưa đầy đủ.
-3. **Ta sẽ thay đổi điều gì và xác minh ra sao?** Actions có DRI, deadline, DoD, bằng chứng và phương pháp kiểm thử.
+1. **What happened?** Timeline/impact sourced, timestamped, and bounded.
+2. **Why did the system allow it to happen and persist?** Architectural conditions, alerting, capacity, retries, processes, dependencies, and decisions made under incomplete information.
+3. **What will we change and how will we verify it?** Actions with DRI, deadline, DoD, evidence, and test methods.
 
-### Phân biệt kết luận và giả thuyết
+### Distinguishing Conclusions from Hypotheses
 
-Ví dụ:
+Example:
 
-- **Fact:** Alert checkout completion kích hoạt 09:06; rollback có hiệu lực 09:18.
-- **Observation:** Nhiều traces cho thấy Inventory timeout và Checkout retry.
-- **Hypothesis:** Retry amplification góp phần gây nghẽn DB.
-- **Validation needed:** Failure injection và so sánh retry policy trên cohort an toàn.
-- **Action:** FIX-RETRY-01, nghiệm thu bằng SLI người dùng và dữ liệu.
+- **Fact:** Checkout completion alert fired 09:06; rollback took effect 09:18.
+- **Observation:** Multiple traces show Inventory timeouts and Checkout retries.
+- **Hypothesis:** Retry amplification contributed to DB saturation.
+- **Validation needed:** Failure injection and retry policy comparison on a safe cohort.
+- **Action:** FIX-RETRY-01, accepted via user SLIs and data checks.
 
-Điều này tốt hơn câu “Developer X triển khai sai làm checkout sập” vì nó giúp đội sửa **điều kiện kỹ thuật và bảo vệ vận hành**, không quy kết cá nhân từ thông tin không đầy đủ.
+This is far better than "Developer X deployed a bug that crashed checkout" because it fixes **technical conditions and operational safeguards**, rather than blaming an individual from incomplete information.
 
-### Phần học tập không kết thúc tại việc xuất bản
+### Learning Does Not End at Publication
 
-Một postmortem có thể được phê duyệt nhưng FIX hoặc RUNBOOK chưa được nghiệm thu. Theo dõi các action qua tracker, liên kết ngược về finding và evidence. Khi một lần diễn tập phát hiện runbook failover không có bước fencing, tạo action mới với owner và kiểm chứng, không chỉ ghi “cần chú ý hơn”.
+A postmortem may be approved while FIX or RUNBOOK items remain unverified. Track actions in the tracker linked back to findings and evidence. When a drill reveals the failover runbook lacks a fencing step, open a new owned and verified action item rather than writing "pay closer attention".
 
-## 21. Cập nhật có kiểm soát khi xuất hiện bằng chứng muộn
+## 21. Controlled Amendments When Late Evidence Emerges
 
-Một số dữ liệu có thể tới **sau closure**: payment webhook, phản hồi khách hàng, report job hết TTL, audit mới hoặc kết quả đối soát làm thay đổi số operation thất bại.
+Some data arrives **after closure**: payment webhooks, customer feedback, report jobs expiring by TTL, new audits, or reconciliations altering failed operation counts.
 
-### Quy trình amendment
+### Amendment Workflow
 
 ```mermaid
 flowchart TD
-    A["Bằng chứng mới xuất hiện"] --> B["Owner kiểm tra nguồn, thời gian, quyền và integrity"]
-    B --> C{"Có hại đang diễn ra/tái phát?"}
-    C -->|Có| D["Kích hoạt lại ứng cứu hoặc escalation theo policy"]
-    C -->|Không| E["Xác định phần kết luận/scope cần thay đổi"]
-    D --> F["Cập nhật incident state qua thẩm quyền"]
+    A["New evidence emerges"] --> B["Owner checks source, timestamp, permissions, and integrity"]
+    B --> C{"Ongoing harm or recurrence?"}
+    C -->|Yes| D["Reactivate response or escalate per policy"]
+    C -->|No| E["Identify conclusions/scope needing change"]
+    D --> F["Update incident state via authority"]
     E --> F
-    F --> G["Tạo record version mới: delta, evidence ID, reason"]
-    G --> H["Review bởi Technical/Data/Comms tùy ảnh hưởng"]
-    H --> I{"Cần sửa thông báo hay ticket?"}
-    I -->|Có| J["Cập nhật kênh liên quan, giữ link phiên bản cũ"]
-    I -->|Không| K["Ghi lý do không cần cập nhật"]
-    J --> L["Archive amendment và notify owners"]
+    F --> G["Create new record version: delta, evidence ID, reason"]
+    G --> H["Review by Technical/Data/Comms based on impact"]
+    H --> I{"Notices or tickets need updating?"}
+    I -->|Yes| J["Update relevant channels, keep link to old version"]
+    I -->|No| K["Record reason no update needed"]
+    J --> L["Archive amendment and notify owners"]
     K --> L
 ```
 
-**Không sửa âm thầm bản gốc** để làm như đội đã biết mọi dữ kiện từ đầu. Một `v2` hoặc amendment nên ghi:
+**Never silently edit the original** to make it look as if the team knew everything upfront. A `v2` or amendment should capture:
 
-- Ai phát hiện bằng chứng mới, lúc nào và từ nguồn nào?
-- Điều gì thay đổi trong impact count, timeline, severity, customer notification hoặc residual risk?
-- Phiên bản trước đã kết luận gì và vì sao hợp lý với dữ kiện lúc ấy?
-- Ai phê duyệt bản sửa, kênh nào phải cập nhật, owner nào phải hành động?
-- Có cần reopen incident hoặc tạo incident liên kết để xử lý hại đang diễn ra không?
+- Who discovered the new evidence, when, and from which source?
+- What changed in impact counts, timeline, severity, customer notices, or residual risk?
+- What did the prior version conclude, and why was it reasonable given facts available then?
+- Who approved the amendment, which channels must update, and which owners must act?
+- Should the incident reopen or spawn a linked incident to handle ongoing harm?
 
-Việc có một amendment không đồng nghĩa hồ sơ cũ “không đáng tin”; ngược lại, **lịch sử minh bạch làm cho quyết định và độ chắc chắn của từng thời điểm có thể kiểm chứng**.
+Having an amendment does not mean the old record was "untrustworthy"; on the contrary, **transparent history makes decisions and point-in-time certainty auditable**.
 
-## 22. Bài tập tình huống
+## 22. Scenario Exercises
 
-**Tình huống A — Chỉ lưu link “Last 15m”.** Sau outage ba tuần, người viết postmortem mở dashboard đã gắn và chỉ thấy dữ liệu hôm nay. Không còn ảnh/snapshot, query đã đổi.
+**Scenario A — Saved only a "Last 15m" link.** Three weeks post-outage, the postmortem author opens the linked dashboard and sees today's data. No screenshots/snapshots exist and the query changed.
 
-*Gợi ý:* Hồ sơ thiếu provenance và retention planning. Tìm nguồn audit/metric còn lưu đúng policy; không tự dựng số từ trí nhớ. Bổ sung cơ chế lưu time range tuyệt đối, query revision và approved export trong các sự cố sau.
+*Hint:* The record lacked provenance and retention planning. Check surviving policy-retained audits/metrics; never invent numbers from memory. Add practices for absolute time ranges, query revisions, and approved exports in future incidents.
 
-**Tình huống B — Merge PR được đánh dấu “khắc phục hoàn tất”.** Fix retry đã được merge nhưng production vẫn chạy phiên bản rollback, feature flag còn OFF. Ticket `FIX-12` ghi Done.
+**Scenario B — PR merge marked "remediation complete".** Retry fix merged, yet production still runs the rollback and the feature flag stays OFF. Ticket `FIX-12` reads Done.
 
-*Gợi ý:* Bằng chứng chỉ hỗ trợ code ready/pre-prod validated, không phải production verified. Cập nhật DoD, liên kết deployment/canary evidence, giữ MIT và owner cho tới khi đủ điều kiện gỡ.
+*Hint:* Evidence only supports code ready/pre-prod validated, not production verified. Update DoD, link deploy/canary evidence, and keep MITs and owners until removal preconditions pass.
 
-**Tình huống C — Log chứa secret.** On-call copy nguyên request headers vào postmortem chia sẻ toàn công ty để minh họa timeout.
+**Scenario C — Logs contain secrets.** On-call pasted raw request headers into a company-wide postmortem to illustrate timeouts.
 
-*Gợi ý:* Đánh giá theo quy trình Security, hạn chế phân phối, xử lý secret khi phù hợp và tạo bản redacted có provenance. Không dựa vào việc xóa một tin nhắn để kết luận mọi bản sao đã an toàn.
+*Hint:* Handle per Security procedures, restrict distribution, rotate/revoke secrets if appropriate, and create a redacted copy with provenance. Never rely on deleting one message to assume all copies are safe.
 
-**Tình huống D — Queue trống nhưng report thiếu.** Sau khi resume worker, queue depth về 0; Accepted ledger có 60.000 jobs, completed chỉ 57.500, DLQ tăng.
+**Scenario D — Empty queue with missing reports.** Post-worker resume, queue depth hit 0; Accepted ledger shows 60,000 jobs, completed only 57,500, and DLQ climbed.
 
-*Gợi ý:* Không ghi “all jobs completed”. Gắn evidence accepted–completed–DLQ, retention/TTL, tìm 2.500 job chênh lệch và giao owner đối soát. Tác động đang gây hại có thể là blocker closure.
+*Hint:* Never write "all jobs completed". Attach accepted–completed–DLQ and retention/TTL evidence, locate the 2,500-job gap, and assign reconciliation. Active harmful impact may block closure.
 
-**Tình huống E — Hai nguồn mâu thuẫn thời gian.** Audit rollback 09:13 UTC; chat có câu “đã rollback” lúc 09:11; route metric cho thấy traffic đổi 09:18.
+**Scenario E — Two sources show conflicting times.** Rollback audit 09:13 UTC; chat says "rolled back" at 09:11; routing metrics show traffic shifted at 09:18.
 
-*Gợi ý:* Ghi riêng decision/intent, controller applied và effective traffic; kiểm tra timezone và semantics. Không chọn một mốc duy nhất cho tất cả câu hỏi.
+*Hint:* Record decision/intent, controller applied, and effective traffic separately; verify timezones and semantics. Never pick one timestamp to answer all questions.
 
-**Tình huống F — Payment pending được đối soát sau closure.** Bản closure có 100 pending; hai ngày sau vendor xác nhận 97 completed và 3 failed.
+**Scenario F — Pending payments reconciled post-closure.** Closure record listed 100 pending; two days later vendor confirms 97 completed and 3 failed.
 
-*Gợi ý:* Giữ snapshot closure, tạo amendment với `as_of` và nguồn vendor/ledger; cập nhật impact, Support/Customer nếu cần. Không âm thầm đổi bảng cũ để mất dấu việc người dùng đã chờ.
+*Hint:* Keep the closure snapshot, issue an amendment with `as_of` and vendor/ledger sources; update impact and Support/Customer notices if needed. Never silently overwrite the old table and erase the wait users endured.
 
-**Tình huống G — Reviewer không mở được evidence.** Ticket kiểm chứng fix trỏ tới kho restricted của người đã nghỉ; reviewer nhận 403.
+**Scenario G — Reviewer cannot open evidence.** Verification ticket points to a departed employee's restricted store; reviewer gets 403.
 
-*Gợi ý:* Kiểm tra access policy và chủ sở hữu kho, cấp quyền theo nhu cầu hoặc tạo approved summary; cập nhật link, owner và audit. Không đưa raw logs lên public để giải quyết 403.
+*Hint:* Check access policy and store owner, grant least-privilege access or create an approved summary; update link, owner, and audit trail. Never make raw logs public to solve a 403.
 
-**Tình huống H — Hash khớp nên tuyên bố log chắc chắn thật.** Một tệp log export có checksum SHA-256 hợp lệ với manifest; người viết kết luận nội dung không thể bị giả.
+**Scenario H — Matching hash cited as proof logs are authentic.** An exported log passes SHA-256 against the manifest; the author concludes the contents could never be forged.
 
-*Gợi ý:* Hash chỉ kiểm tra sự khác nhau của bytes từ lúc ghi giá trị hash, không tự chứng minh nguồn hoặc tính trung thực trước đó. Cần provenance, nguồn đáng tin, quyền truy cập, audit và chain-of-custody khi policy yêu cầu.
+*Hint:* Hashes only verify byte invariance since hashing, not origin or truthfulness beforehand. Provenance, trusted sources, access controls, audits, and chain-of-custody (where required) are needed.
 
-**Tình huống I — Residual risk không có owner.** Region B đang làm writer sau failover; region A chưa được đồng bộ. Incident record có link “DR follow-up” nhưng ticket chỉ gán cho team chung, không có mốc review.
+**Scenario I — Ownerless residual risk.** Region B acts as writer post-failover; region A is unsynced. Incident record links "DR follow-up", yet the ticket sits on a generic team with no review milestone.
 
-*Gợi ý:* DRI cụ thể hoặc vai trò on-call đã acknowledge, điều kiện writer/fencing, DR readiness, escalation và hạn rõ. Không đảo route để “đóng ticket” nếu data safety chưa xác minh.
+*Hint:* Assign a specific DRI or acknowledged on-call role, writer/fencing criteria, DR readiness, escalation, and clear deadline. Never flip routes just to "close tickets" without verifying data safety.
 
-**Tình huống J — Rủi ro bảo mật bị chép sang kênh rộng.** Một postmortem public mô tả chi tiết endpoint lỗi xác thực và danh sách user IDs để chứng minh phạm vi.
+**Scenario J — Security details copied to wide channels.** A public postmortem prints the auth-bug endpoint details and user ID list to prove scope.
 
-*Gợi ý:* Tách bản kỹ thuật restricted khỏi phần tóm tắt an toàn, tổng hợp tác động và xem quy trình Security/Privacy/Legal về tiết lộ. Bằng chứng đầy đủ vẫn có thể tồn tại trong kho phân quyền mà không phát tán chi tiết ra ngoài.
+*Hint:* Separate restricted technical records from safe summaries, aggregate impact, and follow Security/Privacy/Legal disclosure rules. Full evidence can live in access-controlled stores without public leaks.
 
-**Tình huống K — Một finding có hai ticket trùng nhau.** Postmortem tạo ACT-11 sửa retry, tuần sau Checkout tạo FIX-22 có cùng scope/DoD nhưng không liên kết.
+**Scenario K — Two duplicate tickets for one finding.** Postmortem created ACT-11 for retry fixes; next week Checkout filed FIX-22 with identical scope/DoD and no link.
 
-*Gợi ý:* Xác định nguồn tracker chuẩn, hợp nhất hoặc liên kết quan hệ, tránh hai DRI chờ nhau; giữ ID lịch sử và reference incident để audit. Một finding cần được theo dõi đến outcome kiểm chứng, không phải chỉ đến số lượng ticket.
+*Hint:* Establish the canonical tracker source, merge or link relationships so two DRIs do not wait on each other; preserve historical IDs and incident references for audit. Track each finding to a verified outcome, not ticket counts.
 
-**Tình huống L — Số tác động thay đổi sau khi sửa query.** Bản v1 báo 500 failed requests; bản query mới khử retry và chỉ còn 210 failed logical operations.
+**Scenario L — Impact count drops after fixing a query.** v1 reported 500 failed requests; the new deduplicated query shows 210 failed logical operations.
 
-*Gợi ý:* Không âm thầm thay 500 thành 210. Hai số đo **đơn vị khác nhau**; thêm amendment về methodology, numerator/denominator, query version và phạm vi, giải thích vì sao so sánh trực tiếp không hợp lệ.
+*Hint:* Never silently replace 500 with 210. Both numbers measure **different units**; add an amendment detailing methodology, numerator/denominator, query version, and scope, explaining why direct comparison is invalid.
 
-## Ghi nhớ
+## Takeaways
 
-**Lưu hồ sơ tốt không phải “đẩy mọi thứ vào một folder”.** Đó là xây **một đường truy vết đáng tin** từ *điều đã xảy ra → bằng chứng và giới hạn → quyết định và tác động → khôi phục và rủi ro → người chịu trách nhiệm → kết quả sửa chữa được nghiệm thu*. Bằng chứng phải có nguồn, thời gian, phạm vi, phương pháp, quyền truy cập và vòng đời; những kết luận chưa đủ cơ sở được đánh dấu chưa chắc chắn chứ không bị biến thành fact.
+**Good archiving is not "dumping everything into a folder".** It is building **a trustworthy audit trail** from *what happened → evidence and limits → decisions and impact → recovery and risks → accountable owners → accepted remediation outcomes*. Evidence must carry provenance, timestamps, scope, methodology, access rules, and lifecycle; unsupported conclusions stay marked uncertain rather than promoted to facts.
 
-Khi kết thúc Incident Command, hãy kiểm tra những link trọng yếu còn truy cập được cho **đúng người có quyền**, lưu snapshot hợp lệ trước khi nguồn hết retention, bảo vệ dữ liệu nhạy cảm, giữ timeline/closure version và nối từng mitigation, residual risk, fix, runbook, postmortem với **DRI và tiêu chí nghiệm thu**. Đóng ứng cứu không xóa trách nhiệm cải tiến; hồ sơ có thể kiểm chứng giúp tổ chức tiếp tục công việc, truyền thông chính xác và diễn tập an toàn — để bài học từ mỗi sự cố thực sự trở thành năng lực vận hành bền vững.
+When concluding Incident Command, verify critical links work for **the right authorized recipients**, save valid snapshots before source retention expires, safeguard sensitive data, preserve timeline/closure versions, and connect every mitigation, residual risk, fix, runbook, and postmortem to **a DRI and acceptance criteria**. Closing response does not erase improvement duties; auditable records let the organization continue work, communicate accurately, and drill safely—turning lessons from every incident into durable operational capability.

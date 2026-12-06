@@ -1,42 +1,42 @@
-# Quản lý thông tin phiên và tài nguyên gắn với kết nối
+# Managing Session Information and Connection-Bound Resources
 
-Một kết nối RSocket có thể tồn tại lâu và mang nhiều request hoặc stream đồng thời. Trong thời gian đó, server thường cần giữ một số thông tin chung cho peer đang kết nối, chẳng hạn danh tính đã xác thực, tenant, phiên bản client, khả năng được hỗ trợ và các tài nguyên phục vụ giao tiếp hai chiều. Những dữ liệu và tài nguyên này thuộc phạm vi của một phiên kết nối (connection session), không phải của riêng một request.
+An RSocket connection can be long-lived and carry many concurrent requests or streams. During that time, the server often needs to retain shared information for the connected peer, such as authenticated identity, tenant, client version, supported capabilities, and resources serving bidirectional communication. These data and resources belong to the scope of a connection session, not to an individual request.
 
-RSocket cung cấp frame SETUP để hai phía bắt đầu phiên và thỏa thuận các tham số giao tiếp. Ứng dụng có thể gửi dữ liệu khởi tạo trong SETUP, xác thực thông tin đó, tạo session context ở phía server rồi gắn các tài nguyên có cùng vòng đời với connection. Khi connection đóng, các tài nguyên này phải được giải phóng. Nếu client kết nối lại, đó là một phiên mới và server cần thiết lập lại context theo chính sách của hệ thống.
+RSocket provides the SETUP frame for both sides to start a session and agree on communication parameters. An application can send initialization data in SETUP, authenticate that information, create a server-side session context, and attach resources sharing the connection's lifecycle. When the connection closes, these resources must be released. If the client reconnects, that is a new session and the server must re-establish context per system policy.
 
-## 1. Phân biệt thông tin phiên và thông tin request
+## 1. Distinguishing Session Information from Request Information
 
-Một ứng dụng realtime thường có ba phạm vi dữ liệu:
+A realtime application typically has three data scopes:
 
-| Phạm vi | Ví dụ | Vòng đời |
+| Scope | Examples | Lifecycle |
 | --- | --- | --- |
-| Connection/session | Principal đã xác thực, tenant đã kiểm tra, client ID, phiên bản ứng dụng, capability, subscription dùng chung. | Từ khi SETUP được chấp nhận đến khi connection đóng. |
-| Request/stream | Route, correlation ID, dữ liệu nghiệp vụ, deadline, thông tin phân trang. | Trong một request hoặc stream cụ thể. |
-| Ứng dụng | Cấu hình chung, connection pool, service singleton, serializer. | Theo vòng đời ứng dụng hoặc bean. |
+| Connection/session | Authenticated principal, verified tenant, client ID, application version, capabilities, shared subscriptions. | From when SETUP is accepted until the connection closes. |
+| Request/stream | Route, correlation ID, business data, deadline, pagination info. | Within a specific request or stream. |
+| Application | Shared configuration, connection pools, singleton services, serializers. | Following the application or bean lifecycle. |
 
-Thông tin chỉ thay đổi theo từng request không nên được lưu thành trạng thái connection. Ví dụ, một client có thể gửi nhiều request tìm đơn hàng với các mã đơn hàng khác nhau; mỗi mã thuộc data của request. Ngược lại, tenant đã được xác thực và gắn với phiên có thể được dùng làm ngữ cảnh chung cho các request trên connection đó.
+Information that changes per request should not be stored as connection state. For example, a client can send multiple order-lookup requests with different order IDs; each ID belongs in the request's data. Conversely, a tenant that has been authenticated and bound to the session can be used as shared context for requests on that connection.
 
-Không nên đồng nhất connection với người dùng. Một người dùng có thể mở nhiều connection từ nhiều thiết bị hoặc tab trình duyệt. Mỗi connection có vòng đời và tài nguyên riêng, dù chúng cùng ánh xạ tới một principal. Vì vậy, cần phân biệt user ID, client ID và connection/session ID.
+Do not equate a connection with a user. One user may open multiple connections from different devices or browser tabs. Each connection has its own lifecycle and resources, even though they map to the same principal. Therefore, distinguish user ID, client ID, and connection/session ID.
 
-## 2. SETUP là điểm khởi đầu của phiên
+## 2. SETUP Is the Starting Point of a Session
 
-Trong RSocket, client gửi frame SETUP đầu tiên sau khi transport TCP hoặc WebSocket được thiết lập. SETUP khởi tạo phiên giao thức và mang các tham số như:
+In RSocket, the client sends the SETUP frame first after the TCP or WebSocket transport is established. SETUP initializes the protocol session and carries parameters such as:
 
-- Phiên bản giao thức RSocket.
-- Khoảng thời gian KEEPALIVE và thời gian tối đa cho phép không nhận frame.
-- Data MIME type mặc định cho payload.
-- Metadata MIME type mặc định cho metadata.
-- Các cờ tính năng như Resume hoặc Lease nếu được sử dụng.
-- Setup payload, có thể chứa data và metadata khởi tạo.
+- RSocket protocol version.
+- KEEPALIVE interval and maximum allowed duration without receiving frames.
+- Default data MIME type for payloads.
+- Default metadata MIME type for metadata.
+- Feature flags such as Resume or Lease if used.
+- Setup payload, which can contain initialization data and metadata.
 
-Setup payload phù hợp để truyền thông tin cần thiết khi bắt đầu một connection, ví dụ tên ứng dụng client, phiên bản giao thức nghiệp vụ, capability hoặc credential theo cơ chế xác thực đã thống nhất. Server có thể kiểm tra dữ liệu này trước khi chấp nhận phiên.
+Setup payload is suitable for passing information needed when starting a connection, such as client application name, business protocol version, capabilities, or credentials per the agreed authentication mechanism. The server can validate this data before accepting the session.
 
-Trình tự khái quát:
+General sequence:
 
 ~~~text
 Client                              Server
   |                                    |
-  |---- mở TCP / WebSocket ---------->|
+  |---- open TCP / WebSocket --------->|
   |                                    |
   |---- SETUP ------------------------>|
   |     data MIME type                 |
@@ -44,25 +44,25 @@ Client                              Server
   |     keepalive parameters           |
   |     setup payload                  |
   |                                    |
-  |                         kiểm tra SETUP
-  |                         xác thực / tạo context
+  |                         validate SETUP
+  |                         authenticate / create context
   |                                    |
   |<======= session READY ============>|
   |                                    |
   |---- request / stream ------------->|
   |<--- response / stream -------------|
   |                                    |
-  |---- đóng hoặc mất connection ----->|
-  |                         giải phóng tài nguyên
+  |---- close or lose connection ----->|
+  |                         release resources
 ~~~
 
-SETUP là thông điệp khởi tạo ở cấp connection, không phải một request nghiệp vụ thông thường. Data hoặc metadata trong SETUP không tự động được chèn vào mọi request tiếp theo. Nếu một giá trị cần thay đổi theo từng message, client phải gửi nó trong payload hoặc metadata của message tương ứng.
+SETUP is a connection-level initialization message, not a regular business request. Data or metadata in SETUP is not automatically injected into every subsequent request. If a value must vary per message, the client must send it in the corresponding message's payload or metadata.
 
-RSocket không dùng một frame SETUP_ACK riêng để xác nhận thành công. Ở phía client, API connect chỉ phát ra đối tượng RSocket sau khi quá trình thiết lập được chấp nhận; nếu setup bị từ chối, Publisher connect kết thúc bằng lỗi. Ở phía server, ứng dụng nhận sự kiện setup hoặc callback acceptor để xác thực và tạo responder.
+RSocket does not use a separate SETUP_ACK frame to confirm success. On the client side, the connect API emits the RSocket object only after setup is accepted; if setup is rejected, the connect Publisher terminates with an error. On the server side, the application receives a setup event or acceptor callback to authenticate and create a responder.
 
-## 3. Gửi thông tin khởi tạo từ client
+## 3. Sending Initialization Information from the Client
 
-Với Spring, <code>RSocketRequester.Builder</code> cho phép cấu hình data MIME type, metadata MIME type và dữ liệu gửi trong SETUP. Ví dụ dưới đây gửi một thông tin nhận diện client và capability:
+With Spring, <code>RSocketRequester.Builder</code> allows configuring data MIME type, metadata MIME type, and data sent in SETUP. The example below sends client identification info and capabilities:
 
 ~~~java
 MimeType compositeMimeType = MimeTypeUtils.parseMimeType(
@@ -88,17 +88,17 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .connect(TcpClientTransport.create("localhost", 7000));
 ~~~
 
-Trong ví dụ, route <code>client.connect</code> được dùng để định tuyến thông tin SETUP tới handler khởi tạo connection ở server. <code>ClientHello</code> là data của SETUP; <code>ClientContext</code> là một entry metadata có MIME type riêng. Metadata MIME type của phiên được đặt là Composite Metadata để có thể mang nhiều entry. Client và server phải thống nhất serializer, MIME type và cấu trúc của từng kiểu dữ liệu.
+In the example, route <code>client.connect</code> routes SETUP information to the connection-initialization handler on the server. <code>ClientHello</code> is SETUP data; <code>ClientContext</code> is a metadata entry with its own MIME type. The session's metadata MIME type is set to Composite Metadata so it can carry multiple entries. Client and server must agree on serializers, MIME types, and the structure of each data type.
 
-Đối với WebSocket, phần cấu hình setup payload tương tự; chỉ thay transport bằng WebSocket transport và địa chỉ endpoint tương ứng. Các tham số setup khác vẫn thuộc về phiên RSocket sau khi transport được mở.
+For WebSocket, setup payload configuration is similar; just replace the transport with a WebSocket transport and the corresponding endpoint address. Other setup parameters still belong to the RSocket session after the transport opens.
 
-Không nên gửi một object chứa toàn bộ cấu hình client, thông tin cá nhân và bí mật vào SETUP. Chỉ gửi các trường thực sự cần cho việc khởi tạo session. Credential nên dùng cơ chế xác thực RSocket/Spring Security tương ứng và phải được bảo vệ bằng TLS khi truyền qua mạng.
+Do not send an object containing full client configuration, personal data, and secrets in SETUP. Send only fields truly needed for session initialization. Credentials should use the appropriate RSocket/Spring Security authentication mechanism and must be protected by TLS when transmitted over the network.
 
-## 4. Xử lý SETUP ở phía server với Spring
+## 4. Handling SETUP on the Server with Spring
 
-Spring RSocket hỗ trợ <code>@ConnectMapping</code> để xử lý sự kiện thiết lập connection. Route của <code>@ConnectMapping</code> được đối chiếu với setup route mà client gửi. Handler có thể đọc setup data, xác minh thông tin ban đầu và từ chối connection nếu điều kiện khởi tạo không hợp lệ.
+Spring RSocket supports <code>@ConnectMapping</code> to handle connection setup events. The route of <code>@ConnectMapping</code> is matched against the setup route sent by the client. The handler can read setup data, verify initial info, and reject the connection if initialization conditions are invalid.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Controller
@@ -122,13 +122,13 @@ public class ClientConnectionController {
 }
 ~~~
 
-Method này được gọi trong giai đoạn connection setup. Nếu validation trả về lỗi, quá trình setup có thể bị từ chối và client không nhận được RSocket requester sẵn sàng. Không nên dùng <code>@ConnectMapping</code> để thực hiện công việc nghiệp vụ dài hoặc chờ một tác vụ không có giới hạn; setup cần hoàn tất nhanh để client có thể bắt đầu sử dụng session.
+This method is invoked during the connection setup phase. If validation returns an error, setup can be rejected and the client does not receive a ready RSocket requester. Do not use <code>@ConnectMapping</code> to perform long business work or wait on an unbounded task; setup must finish quickly so the client can begin using the session.
 
-<code>@ConnectMapping</code> phù hợp để kiểm tra thông tin khởi tạo và áp dụng chính sách ở tầng Spring. Nếu ứng dụng cần kiểm soát trực tiếp vòng đời của responder, connection-specific state hoặc tài nguyên cấp thấp, có thể dùng <code>SocketAcceptor</code> của RSocket Java. Cần chọn một nơi sở hữu rõ ràng việc tạo và giải phóng session context để tránh hai tầng cùng quản lý một tài nguyên.
+<code>@ConnectMapping</code> fits checking initialization information and applying policy at the Spring layer. If the application needs direct control over responder lifecycle, connection-specific state, or low-level resources, RSocket Java's <code>SocketAcceptor</code> can be used. Choose one clear owner for creating and releasing session context to avoid two layers managing the same resource.
 
-## 5. Tạo session context gắn với connection
+## 5. Creating a Connection-Bound Session Context
 
-Sau khi xác thực thành công, server có thể tạo một đối tượng context đại diện cho connection. Context thường chứa dữ liệu đã được kiểm tra và các tài nguyên có vòng đời không vượt quá connection:
+After successful authentication, the server can create a context object representing the connection. The context typically holds validated data and resources whose lifecycle does not exceed the connection:
 
 ~~~java
 public final class ConnectionSession {
@@ -175,13 +175,13 @@ public final class ConnectionSession {
 }
 ~~~
 
-Đây là ví dụ minh họa cách gom tài nguyên vào một owner. Các trường định danh nên được thiết lập một lần sau khi xác thực và không thay đổi tùy tiện trong suốt phiên. Các tài nguyên reactive được đăng ký vào <code>Disposable.Composite</code>; khi connection đóng, gọi <code>dispose()</code> để hủy các subscription thuộc phiên.
+This example illustrates grouping resources under a single owner. Identifying fields should be set once after authentication and not arbitrarily mutated during the session. Reactive resources are registered into <code>Disposable.Composite</code>; when the connection closes, calling <code>dispose()</code> cancels subscriptions belonging to the session.
 
-Không nên lưu trực tiếp token thô nếu chỉ cần danh tính đã xác thực. Hãy giữ principal hoặc một đối tượng identity tối thiểu theo chính sách bảo mật. Nếu cần lưu thông tin tenant, hãy lấy tenant đã được xác minh từ principal hoặc bước authorization, thay vì tin vào chuỗi tenant do client tự khai báo.
+Do not store raw tokens directly if only the authenticated identity is needed. Keep the principal or a minimal identity object according to security policy. If tenant info must be stored, obtain the verified tenant from the principal or authorization step rather than trusting a tenant string self-declared by the client.
 
-## 6. Gắn context và tài nguyên vào responder
+## 6. Binding Context and Resources to the Responder
 
-Ở tầng RSocket Java, <code>SocketAcceptor</code> nhận setup payload và socket dùng để gửi dữ liệu về phía client. Đây là điểm có thể xác thực thông tin setup, tạo session context và xây dựng responder riêng cho connection đó.
+At the RSocket Java layer, <code>SocketAcceptor</code> receives the setup payload and the socket used to send data toward the client. This is where you can authenticate setup info, create the session context, and build a dedicated responder for that connection.
 
 ~~~java
 SocketAcceptor acceptor = (setup, sendingSocket) ->
@@ -202,11 +202,11 @@ SocketAcceptor acceptor = (setup, sendingSocket) ->
         });
 ~~~
 
-<code>SessionResponder</code> là responder do ứng dụng triển khai; nó nhận <code>ConnectionSession</code> qua constructor và dùng context đó khi xử lý request. <code>sendingSocket</code> cho phép server khởi tạo tương tác ngược về client nếu ứng dụng cần giao tiếp hai chiều. Mỗi lần acceptor tạo một responder tương ứng với một connection, nhờ đó trạng thái của connection này không bị trộn với connection khác.
+<code>SessionResponder</code> is an application-implemented responder; it receives <code>ConnectionSession</code> via its constructor and uses that context when handling requests. <code>sendingSocket</code> allows the server to initiate interactions back toward the client if the application needs bidirectional communication. Each acceptor invocation creates a responder for one connection, preventing one connection's state from mixing with another's.
 
-Đoạn mã là khung tổ chức, các hàm <code>authenticate</code>, <code>sessionRegistry.open</code>, <code>sessionRegistry.close</code> và <code>SessionResponder</code> cần được triển khai theo mô hình bảo mật và nghiệp vụ của ứng dụng. Khi dùng Spring, có thể để framework xử lý routing và serialization, còn một thành phần quản lý session chịu trách nhiệm sở hữu context và resource cleanup.
+The snippet is an organizational skeleton; functions <code>authenticate</code>, <code>sessionRegistry.open</code>, <code>sessionRegistry.close</code>, and <code>SessionResponder</code> must be implemented according to the application's security and business model. When using Spring, you can let the framework handle routing and serialization while a session-management component owns context and resource cleanup.
 
-Một registry có thể dùng <code>ConcurrentMap</code> để tra cứu session theo connection ID:
+A registry can use a <code>ConcurrentMap</code> to look up sessions by connection ID:
 
 ~~~java
 public final class SessionRegistry {
@@ -239,40 +239,40 @@ public final class SessionRegistry {
 }
 ~~~
 
-Thao tác <code>remove</code> trước khi đóng giúp nhiều tín hiệu kết thúc lặp lại không giải phóng cùng session nhiều lần qua registry. Bản thân <code>ConnectionSession.close()</code> cũng nên idempotent để chống race condition giữa shutdown, timeout và lỗi transport.
+Performing <code>remove</code> before closing ensures repeated termination signals do not release the same session multiple times through the registry. <code>ConnectionSession.close()</code> itself should also be idempotent to guard against race conditions between shutdown, timeouts, and transport errors.
 
-## 7. Chọn tài nguyên nào nên gắn với connection?
+## 7. Choosing Which Resources Should Be Bound to a Connection
 
-Một tài nguyên chỉ nên gắn với connection nếu nó thực sự cần tồn tại trong suốt phiên và được dùng chung bởi các request thuộc phiên đó.
+A resource should only be bound to a connection if it genuinely needs to exist for the duration of the session and is shared across requests belonging to that session.
 
-| Tài nguyên | Có thể gắn với connection? | Lưu ý |
+| Resource | Bind to Connection? | Notes |
 | --- | --- | --- |
-| Danh tính đã xác thực và tenant đã kiểm tra | Có | Dùng làm ngữ cảnh bảo mật; vẫn kiểm tra quyền trên từng tài nguyên nghiệp vụ. |
-| Subscription theo dõi sự kiện dùng chung | Có | Hủy khi connection đóng hoặc khi client bỏ đăng ký. |
-| Sink gửi thông báo về một client | Có | Giới hạn buffer và xử lý subscriber chậm. |
-| Bộ đếm, metric theo connection | Có | Gắn nhãn bằng ID có kiểm soát, tránh cardinality quá cao. |
-| Cache nhỏ chỉ phục vụ session | Có, nếu có giới hạn | Có TTL hoặc giới hạn dung lượng và được xóa khi đóng. |
-| DTO của một request | Không | Chỉ tồn tại trong phạm vi xử lý request. |
-| Connection pool tới database | Không | Là tài nguyên dùng chung cấp ứng dụng, không tạo một pool cho mỗi RSocket session. |
-| Transaction database | Thông thường không | Không giữ transaction mở trong toàn bộ connection lâu dài. |
-| File descriptor hoặc buffer tạm của một message | Không | Giải phóng khi xử lý message hoàn tất. |
+| Authenticated identity and verified tenant | Yes | Use as security context; still check permissions on each business resource. |
+| Shared event-monitoring subscription | Yes | Cancel when connection closes or when client unsubscribes. |
+| Sink pushing notifications to a client | Yes | Bound buffers and handle slow subscribers. |
+| Per-connection counters, metrics | Yes | Tag with controlled IDs, avoiding excessive cardinality. |
+| Small session-only cache | Yes, if bounded | Give it a TTL or size cap and clear on close. |
+| DTO of a single request | No | Exists only within request-processing scope. |
+| Database connection pool | No | Application-level shared resource; do not create a pool per RSocket session. |
+| Database transaction | Generally no | Do not hold transactions open across a long-lived connection. |
+| File descriptor or temporary buffer of a message | No | Release once message processing finishes. |
 
-Việc gắn quá nhiều tài nguyên vào một connection có thể làm server tiêu thụ bộ nhớ tăng theo số client. Nếu mỗi connection giữ một subscription, buffer lớn và cache không giới hạn, số lượng client đồng thời sẽ quyết định trực tiếp mức tiêu thụ tài nguyên.
+Attaching too many resources to a connection can cause server memory usage to scale with client count. If each connection holds a subscription, large buffers, and unbounded caches, concurrent client count directly dictates resource consumption.
 
-Hãy xác định giới hạn số session, số subscription mỗi session, kích thước buffer và thời gian idle. Khi client mất mạng đột ngột, cleanup có thể chỉ diễn ra sau khi keepalive hoặc timeout phát hiện sự cố; do đó, tài nguyên session cần có giới hạn và timeout độc lập nếu cần.
+Set limits on session count, subscriptions per session, buffer sizes, and idle duration. When a client abruptly loses connectivity, cleanup may occur only after keepalive or timeout detects the failure; thus, session resources should have independent limits and timeouts if needed.
 
-## 8. Quản lý tài nguyên theo vòng đời
+## 8. Managing Resources Across the Lifecycle
 
-Vòng đời của một session context nên bám theo vòng đời connection:
+A session context's lifecycle should follow the connection lifecycle:
 
-1. **Tạo:** transport mở và SETUP được chấp nhận.
-2. **Xác thực:** kiểm tra credential, principal, tenant và policy của client.
-3. **Khởi tạo:** tạo session context và đăng ký các tài nguyên cần thiết.
-4. **Sử dụng:** nhiều request hoặc stream truy cập context trong giới hạn quyền.
-5. **Đóng:** connection hoàn tất, bị dispose, gặp lỗi hoặc timeout.
-6. **Dọn dẹp:** hủy subscription, đóng sink, xóa registry entry và giải phóng cache/buffer thuộc session.
+1. **Create:** transport opens and SETUP is accepted.
+2. **Authenticate:** verify credentials, principal, tenant, and client policy.
+3. **Initialize:** create session context and register needed resources.
+4. **Use:** multiple requests or streams access the context within permission boundaries.
+5. **Close:** connection completes, is disposed, errors, or times out.
+6. **Clean up:** cancel subscriptions, close sinks, remove registry entry, and free session caches/buffers.
 
-Một ví dụ quản lý subscription:
+An example of managing a subscription:
 
 ~~~java
 Disposable subscription = eventBus
@@ -282,89 +282,89 @@ Disposable subscription = eventBus
 session.addResource(subscription);
 ~~~
 
-Khi connection đóng, <code>session.close()</code> dispose subscription và ngừng việc gửi sự kiện cho client đó. Nếu <code>sendToClient</code> thực hiện request trên RSocket, cần xử lý lỗi gửi và kiểm tra trạng thái đóng; không nên để lỗi trong callback làm mất khả năng cleanup các tài nguyên còn lại.
+When the connection closes, <code>session.close()</code> disposes the subscription and stops sending events to that client. If <code>sendToClient</code> issues requests over RSocket, handle send errors and check closed state; do not allow an error in a callback to break cleanup of remaining resources.
 
-Không giữ một subscription toàn cục rồi phát dữ liệu của tất cả tenant tới mọi connection. Hãy lọc dữ liệu theo principal và tenant đã xác thực trước khi đưa vào luồng của từng session. Nếu một stream được chia sẻ giữa nhiều client, cần có cơ chế quản lý reference count và tách rõ vòng đời của stream dùng chung với vòng đời từng subscriber.
+Do not hold one global subscription and push data from all tenants to every connection. Filter data by authenticated principal and tenant before feeding into each session's stream. If a stream is shared among multiple clients, manage reference counts and cleanly separate the shared stream's lifecycle from each subscriber's lifecycle.
 
-## 9. Đóng connection và xử lý cleanup
+## 9. Closing Connections and Handling Cleanup
 
-Connection có thể kết thúc theo nhiều cách:
+A connection can end in several ways:
 
-- Client chủ động gọi dispose hoặc đóng transport.
-- Server chủ động đóng phiên khi shutdown hoặc thu hồi quyền truy cập.
-- Peer gửi tín hiệu đóng connection.
-- Transport bị ngắt do lỗi mạng, proxy hoặc tiến trình bị dừng.
-- KEEPALIVE phát hiện peer không còn phản hồi trong thời gian cho phép.
+- Client explicitly calls dispose or closes transport.
+- Server actively closes the session on shutdown or permission revocation.
+- Peer sends a connection close signal.
+- Transport drops due to network error, proxy, or process termination.
+- KEEPALIVE detects the peer stopped responding within the allowed window.
 
-Ứng dụng nên dùng một đường cleanup thống nhất cho các trường hợp này. Ví dụ, khi theo dõi <code>RSocket.onClose()</code>, callback cuối cùng có thể gọi <code>SessionRegistry.close(connectionId)</code>. Khi ứng dụng chủ động shutdown, cùng phương thức registry cũng được gọi. Cleanup phải an toàn khi được gọi nhiều lần.
+Applications should use one unified cleanup path for these cases. For instance, when observing <code>RSocket.onClose()</code>, the final callback can call <code>SessionRegistry.close(connectionId)</code>. When the application shuts down proactively, the same registry method is also called. Cleanup must be safe when invoked multiple times.
 
-Không nên dựa hoàn toàn vào sự kiện disconnect từ client. Client có thể tắt máy hoặc mất mạng mà không gửi thông điệp đóng có chủ đích. KEEPALIVE và timeout giúp server phát hiện session bị bỏ lại; đồng thời các tài nguyên có TTL hoặc giới hạn dung lượng giúp hệ thống không phụ thuộc vào một tín hiệu đóng hoàn hảo.
+Do not rely solely on disconnect events from the client. A client can power off or lose network without sending an intentional close message. KEEPALIVE and timeouts help the server detect abandoned sessions; meanwhile, resources with TTLs or size limits keep the system from depending on a perfect close signal.
 
-Nếu cần chờ các stream đang hoạt động kết thúc, hãy đặt thời hạn cụ thể. Khi hết thời hạn, hủy các tài nguyên còn lại rồi đóng session. Không chờ vô hạn vì một stream có thể không bao giờ hoàn tất.
+If you need to wait for active streams to finish, set a concrete deadline. Once the deadline expires, cancel remaining resources and close the session. Do not wait indefinitely because a stream may never complete.
 
-## 10. Reconnect tạo session mới
+## 10. Reconnecting Creates a New Session
 
-Khi client reconnect sau khi mất kết nối, transport và RSocket session mới được tạo. Server phải chạy lại quá trình SETUP, xác thực lại thông tin và tạo context mới. Connection ID mới giúp phân biệt session mới với session cũ.
+When a client reconnects after losing connectivity, a new transport and new RSocket session are created. The server must re-run SETUP, re-authenticate info, and create a new context. A new connection ID distinguishes the new session from the old session.
 
-Không nên mặc định các tài nguyên của session cũ được chuyển sang session mới. Các subscription, sink hoặc buffer gắn với connection cũ cần được đóng; client đăng ký lại những luồng mà nó vẫn cần. Nếu nghiệp vụ cần khôi phục trạng thái, hãy lưu trạng thái quan trọng ở tầng ứng dụng hoặc database với khóa ổn định, thay vì chỉ giữ trong object session.
+Do not assume resources from the old session carry over to the new session. Subscriptions, sinks, or buffers bound to the old connection must be closed; the client re-subscribes to the flows it still needs. If business logic requires state recovery, store critical state at the application layer or in a database under a stable key rather than keeping it solely inside the session object.
 
-Resume là một extension riêng của RSocket, có thể khôi phục một số trạng thái giao thức khi hai bên hỗ trợ và cấu hình phù hợp. Resume không biến mọi tài nguyên Java gắn với object connection cũ thành tài nguyên tự động sống tiếp. Ứng dụng vẫn cần xác định cách xử lý session context, subscription và side effect khi resume thành công hoặc thất bại.
+Resume is a separate RSocket extension that can restore some protocol state when both sides support and configure it properly. Resume does not turn every Java resource attached to an old connection object into a resource that automatically keeps living. The application still must define how to handle session context, subscriptions, and side effects when resume succeeds or fails.
 
-Nếu một người dùng mở hai thiết bị, hai connection có thể cùng được xác thực bởi một principal nhưng có hai connection context độc lập. Khi người dùng đăng xuất, hệ thống có thể cần thu hồi một connection cụ thể hoặc toàn bộ connection của principal đó; đây là chính sách quản lý phiên của ứng dụng.
+If one user opens two devices, the two connections can both be authenticated under one principal yet have two independent connection contexts. When the user logs out, the system may need to revoke a specific connection or all connections belonging to that principal; this is the application's session-management policy.
 
-## 11. Bảo mật thông tin phiên
+## 11. Securing Session Information
 
-Setup data và metadata đến từ client nên được xem là dữ liệu đầu vào không đáng tin cho đến khi được xác minh. Việc một client gửi tenant-42, role=ADMIN hoặc danh sách capability không chứng minh rằng client có quyền tương ứng.
+Setup data and metadata coming from the client must be treated as untrusted input until verified. A client sending tenant-42, role=ADMIN, or a list of capabilities does not prove the client holds those permissions.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Xác thực bằng cơ chế bảo mật phù hợp, chẳng hạn authentication metadata được Spring Security hỗ trợ.
-- Lấy principal từ kết quả xác thực của server, không tự dựng principal từ tên người dùng do client khai báo.
-- Ràng buộc tenant với danh tính đã xác thực và kiểm tra quyền trên từng tài nguyên.
-- Chỉ lưu các thông tin cần thiết trong session context; tránh giữ token thô hoặc bí mật lâu hơn cần thiết.
-- Giới hạn kích thước setup payload và metadata để tránh tiêu thụ tài nguyên bất thường.
-- Không ghi token, credential hoặc payload nhạy cảm vào log.
-- Có chính sách hết hạn và thu hồi phiên khi credential bị thu hồi hoặc người dùng bị khóa.
+- Authenticate using a proper security mechanism, such as authentication metadata supported by Spring Security.
+- Obtain the principal from the server's authentication result, rather than constructing a principal from a client-declared username.
+- Bind the tenant to the authenticated identity and verify permissions on each resource.
+- Store only necessary information in the session context; avoid keeping raw tokens or secrets longer than needed.
+- Bound setup payload and metadata sizes to prevent abnormal resource consumption.
+- Do not log tokens, credentials, or sensitive payloads.
+- Have expiration and revocation policies when credentials are revoked or users are locked.
 
-Setup payload là dữ liệu khởi tạo một connection, không phải một cơ chế authorization hoàn chỉnh. Những route nhạy cảm vẫn phải kiểm tra quyền khi được gọi, vì quyền có thể thay đổi trong khi connection vẫn đang mở.
+Setup payload is initialization data for a connection, not a complete authorization mechanism. Sensitive routes must still check permissions when invoked, because permissions can change while a connection remains open.
 
-## 12. Kiểm thử quản lý session và tài nguyên
+## 12. Testing Session and Resource Management
 
-Nên kiểm thử vòng đời của session context cùng với hành vi giao tiếp:
+Test the session context lifecycle alongside communication behavior:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| SETUP hợp lệ | Server xác thực và tạo đúng một session context. |
-| SETUP thiếu hoặc sai credential | Connection bị từ chối; không để lại session hoặc subscription. |
-| Tenant không hợp lệ | Không tạo context có quyền truy cập tenant đó. |
-| Nhiều connection cùng principal | Mỗi connection có context và resource riêng. |
-| Một connection đóng bình thường | Chỉ resource của connection đó được dispose và registry entry được xóa. |
-| Transport mất đột ngột | Cleanup diễn ra sau khi lỗi hoặc timeout được phát hiện. |
-| Cleanup được gọi nhiều lần | Không lỗi và không giải phóng nhầm tài nguyên của session khác. |
-| Client reconnect | Tạo connection ID và context mới; subscription cần thiết được khôi phục theo chính sách. |
-| Một stream bị hủy | Resource riêng của stream được giải phóng mà không đóng toàn bộ session nếu không cần. |
-| Server shutdown | Ngừng nhận session mới và giải phóng các session còn lại trong thời hạn cho phép. |
+| Valid SETUP | Server authenticates and creates exactly one session context. |
+| SETUP missing or invalid credentials | Connection is rejected; no session or subscription left behind. |
+| Invalid tenant | No context is created with access to that tenant. |
+| Multiple connections for same principal | Each connection has its own context and resources. |
+| One connection closes normally | Only that connection's resources are disposed and registry entry removed. |
+| Transport drops abruptly | Cleanup occurs after error or timeout is detected. |
+| Cleanup invoked multiple times | No error and no accidental release of another session's resources. |
+| Client reconnects | Creates new connection ID and context; needed subscriptions are restored per policy. |
+| One stream canceled | Stream-specific resources are released without closing the whole session if unnecessary. |
+| Server shutdown | Stops accepting new sessions and releases remaining sessions within the allowed deadline. |
 
-Có thể dùng integration test với RSocket server thật trên transport thử nghiệm và kiểm tra số session trong registry, số subscription còn hoạt động, cũng như việc <code>Disposable</code> được dispose. Với các luồng bất đồng bộ, dùng <code>StepVerifier</code> hoặc latch có timeout để tránh kiểm thử treo vô hạn.
+Integration tests with a real RSocket server over a test transport can check the session count in the registry, active subscription counts, and that <code>Disposable</code> instances are disposed. For asynchronous flows, use <code>StepVerifier</code> or timed latches to prevent tests from hanging indefinitely.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Lưu tenant hoặc principal toàn cục | Request từ các connection khác nhau có thể dùng nhầm context. | Tạo context riêng cho từng connection và kiểm tra quyền theo request. |
-| Tin setup data như danh tính đã xác thực | Client có thể tự khai báo tenant hoặc role giả. | Xác thực credential và lấy identity từ server security context. |
-| Đưa dữ liệu từng request vào session | Context cũ hoặc sai dữ liệu được tái sử dụng. | Giữ request data ở phạm vi message/stream. |
-| Không dispose subscription khi disconnect | Subscription và buffer tiếp tục giữ tài nguyên. | Gom resource vào session context và cleanup khi <code>onClose</code>. |
-| Cleanup không idempotent | Tín hiệu đóng lặp gây lỗi hoặc giải phóng nhầm. | Dùng registry remove nguyên tử và phương thức close an toàn khi gọi nhiều lần. |
-| Giữ transaction hoặc pool theo từng session | Tài nguyên tăng mạnh theo số connection. | Dùng pool cấp ứng dụng và transaction ngắn theo thao tác nghiệp vụ. |
-| Chuyển nguyên session object qua reconnect | Tài nguyên cũ có thể đã đóng hoặc không còn hợp lệ. | Tạo context mới và phục hồi trạng thái nghiệp vụ có kiểm soát. |
+| Storing tenant or principal globally | Requests from different connections can mix up contexts. | Create separate context per connection and check permissions per request. |
+| Trusting setup data as verified identity | Client can forge tenant or role claims. | Authenticate credentials and obtain identity from server security context. |
+| Putting per-request data into session | Stale or wrong data gets reused. | Keep request data scoped to message/stream. |
+| Not disposing subscriptions on disconnect | Subscriptions and buffers keep holding resources. | Collect resources in session context and clean up on <code>onClose</code>. |
+| Non-idempotent cleanup | Duplicate close signals cause errors or wrong releases. | Use atomic registry removal and a close method safe to call multiple times. |
+| Holding per-session transactions or pools | Resource usage spikes with connection count. | Use application-level pools and short transactions per business operation. |
+| Carrying session objects across reconnect | Old resources may already be closed or invalid. | Create a new context and recover business state in a controlled manner. |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- SETUP khởi tạo phiên RSocket và có thể mang setup data cùng metadata.
-- Thông tin phiên có vòng đời connection; dữ liệu nghiệp vụ từng lần gọi thuộc request hoặc stream.
-- Xác thực setup trước khi tạo context và chỉ lưu identity đã được server xác minh.
-- Mỗi connection nên có session context và tập tài nguyên riêng, có giới hạn rõ ràng.
-- Theo dõi <code>onClose()</code> và dùng một đường cleanup thống nhất để dispose subscription, sink và cache thuộc phiên.
-- Reconnect tạo session mới; ứng dụng phải xác thực và khởi tạo lại context.
-- Session context không thay thế authorization ở từng request, và không nên giữ transaction hoặc connection pool lâu dài theo từng client.
+- SETUP initializes an RSocket session and can carry setup data and metadata.
+- Session info has connection lifecycle; per-call business data belongs to the request or stream.
+- Authenticate setup before creating context and store only server-verified identity.
+- Each connection should have its own session context and bounded set of resources.
+- Observe <code>onClose()</code> and use a unified cleanup path to dispose session subscriptions, sinks, and caches.
+- Reconnect creates a new session; the application must re-authenticate and re-initialize context.
+- Session context does not replace per-request authorization, and per-client long-lived transactions or connection pools should not be held.

@@ -1,108 +1,108 @@
-# Theo dõi health endpoint và các phụ thuộc quan trọng
+# Monitoring Health Endpoints and Critical Dependencies
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt liveness, readiness và startup probe.
-- Xác định health endpoint có sẵn trong Backstage backend mới.
-- Cấu hình Kubernetes probes cho Backstage.
-- Phân loại dependency theo mức độ quan trọng đối với khả năng phục vụ request.
-- Thiết kế health check cho PostgreSQL, cache, identity provider, SCM và dịch vụ CI/CD.
-- Tùy biến Root Health Service khi cần đánh giá dependency riêng.
-- Tránh biến health check thành nguồn tạo tải hoặc gây restart dây chuyền.
-- Theo dõi metrics, traces và structured logs bằng OpenTelemetry.
-- Thiết lập alert và runbook để xử lý lỗi dependency.
+- Distinguish between liveness, readiness, and startup probes.
+- Identify the built-in health endpoints in the new Backstage backend.
+- Configure Kubernetes probes for Backstage.
+- Classify dependencies by criticality to request serving.
+- Design health checks for PostgreSQL, caches, identity providers, SCMs, and CI/CD services.
+- Customize the Root Health Service when custom dependency evaluation is needed.
+- Prevent health checks from becoming a source of load or triggering cascading restarts.
+- Monitor metrics, traces, and structured logs with OpenTelemetry.
+- Set up alerts and runbooks to handle dependency failures.
 
-## 1. Vì sao cần theo dõi health endpoint?
+## 1. Why Monitor Health Endpoints?
 
-Backstage là developer portal kết nối nhiều hệ thống: Software Catalog, PostgreSQL, identity provider, Git provider, CI/CD, container registry, object storage và các plugin nội bộ. Một instance có thể vẫn chạy process Node.js nhưng một số chức năng đã không thể phục vụ người dùng.
+Backstage is a developer portal connecting many systems: Software Catalog, PostgreSQL, identity providers, Git providers, CI/CD, container registries, object storage, and internal plugins. An instance may still have its Node.js process running while several capabilities can no longer serve users.
 
-Ví dụ:
+For example:
 
-- Backend process còn sống nhưng không kết nối được PostgreSQL.
-- Catalog vẫn nhận request nhưng ingestion queue bị backlog.
-- Trang entity mở được nhưng không tải được TechDocs từ object storage.
-- Plugin CI/CD trả lỗi vì API token hết hạn.
-- Sign-in mới thất bại do identity provider không phản hồi.
-- Một dependency chậm khiến connection pool cạn và các request khác bị timeout.
+- The backend process is alive but cannot connect to PostgreSQL.
+- Catalog still accepts requests, but the ingestion queue has a backlog.
+- Entity pages open, but TechDocs fails to load from object storage.
+- The CI/CD plugin returns errors because an API token expired.
+- New sign-ins fail because the identity provider is unresponsive.
+- A slow dependency exhausts the connection pool, causing other requests to time out.
 
-Health endpoint giúp orchestrator biết instance có thể nhận traffic hay cần được khởi động lại. Monitoring bổ sung thông tin về dependency, latency, lỗi và backlog để người vận hành tìm nguyên nhân.
+Health endpoints tell the orchestrator whether an instance can accept traffic or needs to be restarted. Monitoring adds information on dependencies, latency, errors, and backlogs so operators can find the root cause.
 
-Trong **DEVOPS_BACKSTAGE**, cần theo dõi đồng thời sức khỏe của portal và các tích hợp DevOps. Một endpoint trả HTTP 200 không có nghĩa tất cả chức năng của developer portal đều hoạt động tốt.
+In **DEVOPS_BACKSTAGE**, you must monitor both the health of the portal itself and its DevOps integrations. An endpoint returning HTTP 200 does not mean every capability of the developer portal is healthy.
 
-## 2. Phân biệt liveness, readiness và startup
+## 2. Distinguishing Liveness, Readiness, and Startup
 
-Ba loại probe có mục đích khác nhau:
+The three probe types serve different purposes:
 
-| Probe | Câu hỏi | Khi thất bại |
+| Probe | Question | When it fails |
 | --- | --- | --- |
-| Liveness | Process còn hoạt động và không bị kẹt nghiêm trọng? | Orchestrator có thể restart container |
-| Readiness | Instance hiện có thể nhận request mới? | Orchestrator ngừng gửi traffic tới instance |
-| Startup | Ứng dụng đã hoàn tất khởi động chưa? | Orchestrator tiếp tục chờ; chưa áp dụng liveness/readiness |
+| Liveness | Is the process still running and not severely wedged? | The orchestrator may restart the container |
+| Readiness | Can the instance currently accept new requests? | The orchestrator stops sending traffic to the instance |
+| Startup | Has the application finished starting up? | The orchestrator keeps waiting; liveness/readiness are not yet applied |
 
 ### 2.1. Liveness
 
-Liveness phản ánh khả năng sống của process. Endpoint nên kiểm tra những điều kiện cục bộ, nhanh và ổn định như:
+Liveness reflects whether the process is alive. The endpoint should check local, fast, and stable conditions such as:
 
-- HTTP server còn phản hồi.
-- Event loop không bị treo đến mức không xử lý được request.
-- Backend chưa rơi vào trạng thái shutdown.
+- The HTTP server is still responding.
+- The event loop is not blocked to the point of being unable to process requests.
+- The backend has not entered a shutdown state.
 
-Không nên để liveness phụ thuộc trực tiếp vào PostgreSQL, Git provider hoặc CI/CD API. Nếu PostgreSQL tạm thời mất kết nối, restart tất cả Backstage replicas thường không giải quyết được nguyên nhân; ngược lại, restart liên tục có thể làm hệ thống phục hồi chậm hơn.
+Do not make liveness depend directly on PostgreSQL, Git providers, or CI/CD APIs. If PostgreSQL temporarily loses connectivity, restarting all Backstage replicas rarely fixes the cause; on the contrary, repeated restarts can slow recovery.
 
 ### 2.2. Readiness
 
-Readiness cho biết instance có thể nhận traffic hay không. Có thể xét các dependency thực sự cần để phục vụ những request cốt lõi.
+Readiness indicates whether an instance can accept traffic. It can evaluate dependencies truly required to serve core requests.
 
-Ví dụ:
+For example:
 
-- PostgreSQL là dependency bắt buộc đối với backend cần đọc/ghi dữ liệu.
-- Identity provider có thể cần cho luồng đăng nhập mới, nhưng không nhất thiết phải làm toàn bộ portal ngừng nhận request nếu session hiện tại vẫn hoạt động.
-- Git provider có thể ảnh hưởng Catalog refresh hoặc đọc source, nhưng không nhất thiết làm trang Catalog đã có dữ liệu ngừng phục vụ.
-- CI/CD API có thể làm plugin deployment suy giảm, nhưng các plugin Catalog và TechDocs vẫn hoạt động.
+- PostgreSQL is a mandatory dependency for a backend that reads/writes data.
+- An identity provider may be needed for new logins, but does not necessarily need to stop the entire portal from accepting requests if existing sessions still work.
+- A Git provider can affect Catalog refresh or source reading, but does not necessarily stop already-cached Catalog pages from serving.
+- A CI/CD API failure may degrade the deployment plugin while Catalog and TechDocs plugins continue operating.
 
-Vì vậy, cần xác định rõ dependency nào thực sự làm instance không thể phục vụ request cốt lõi. Nếu một tích hợp chỉ ảnh hưởng một plugin, nên hiển thị trạng thái degraded của plugin đó thay vì đánh dấu toàn bộ backend không ready.
+Therefore, clearly identify which dependencies genuinely prevent an instance from serving core requests. If an integration affects only one plugin, expose a degraded status for that plugin instead of marking the entire backend not ready.
 
 ### 2.3. Startup
 
-Startup probe cho phép ứng dụng có thời gian khởi động dài mà không bị liveness probe restart quá sớm. Khi startup probe chưa thành công, Kubernetes chưa chạy readiness và liveness probe cho container đó.
+Startup probes give applications with long initialization times room to start without being restarted prematurely by the liveness probe. Until the startup probe succeeds, Kubernetes does not run readiness and liveness probes for that container.
 
-Với Backstage, có thể dùng endpoint liveness làm startup probe vì mục đích là chờ HTTP backend bắt đầu hoạt động. Sau khi startup thành công, readiness mới quyết định instance có thể nhận traffic.
+With Backstage, you can use the liveness endpoint as the startup probe because the goal is to wait for the HTTP backend to start responding. Once startup succeeds, readiness determines when the instance can accept traffic.
 
-## 3. Health endpoint có sẵn trong Backstage
+## 3. Built-in Health Endpoints in Backstage
 
-Với New Backend System từ Backstage v1.29.0, Root Health Service cung cấp hai endpoint tại root HTTP router:
+With the New Backend System starting from Backstage v1.29.0, the Root Health Service provides two endpoints on the root HTTP router:
 
-| Endpoint | Mục đích |
+| Endpoint | Purpose |
 | --- | --- |
-| `/.backstage/health/v1/readiness` | Kiểm tra backend đã sẵn sàng phục vụ traffic |
-| `/.backstage/health/v1/liveness` | Kiểm tra backend process còn hoạt động |
+| `/.backstage/health/v1/readiness` | Check whether the backend is ready to serve traffic |
+| `/.backstage/health/v1/liveness` | Check whether the backend process is still alive |
 
-Ví dụ gọi endpoint:
+Example calls:
 
 ~~~bash
 curl -i http://localhost:7007/.backstage/health/v1/readiness
 curl -i http://localhost:7007/.backstage/health/v1/liveness
 ~~~
 
-Root Health Service trả về HTTP status và JSON payload theo implementation đang dùng. Mặc định, root HTTP router expose các route này. Có thể thay implementation bằng cách cung cấp service factory cho `coreServices.rootHealth`. [Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/)
+The Root Health Service returns an HTTP status and JSON payload according to the active implementation. By default, the root HTTP router exposes these routes. You can swap the implementation by providing a service factory for `coreServices.rootHealth`. [Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/)
 
-**Không giả định rằng endpoint mặc định tự động kiểm tra mọi hệ thống bên ngoài.** Nó phản ánh trạng thái backend services theo implementation của Root Health Service. Nếu tổ chức cần kiểm tra một dependency riêng như database hoặc cache, hãy cấu hình health service phù hợp hoặc tạo endpoint dependency health riêng.
+**Do not assume the default endpoints automatically check every external system.** They reflect the state of backend services according to the Root Health Service implementation. If your organization needs to check a specific dependency such as a database or cache, configure an appropriate health service or create a dedicated dependency health endpoint.
 
-### 3.1. Phân biệt phiên bản backend
+### 3.1. Distinguishing Backend Versions
 
-| Backend | Cách health check |
+| Backend | Health check approach |
 | --- | --- |
-| New Backend từ v1.29.0 | Dùng Root Health Service với readiness/liveness endpoints |
-| New Backend trước v1.29.0 | Có thể cần tự đăng ký route health check |
-| Legacy Backend | Có thể có route `/healthcheck` hoặc route do ứng dụng tự tạo |
+| New Backend from v1.29.0 | Uses Root Health Service with readiness/liveness endpoints |
+| New Backend before v1.29.0 | May need to register custom health check routes |
+| Legacy Backend | May use `/healthcheck` or an application-defined route |
 
-Không copy endpoint của legacy backend sang ứng dụng mới mà không kiểm tra phiên bản và backend system. [Observability — Health Checks](https://backstage.io/docs/plugins/observability/)
+Do not copy legacy backend endpoints into a new application without checking the version and backend system. [Observability — Health Checks](https://backstage.io/docs/plugins/observability/)
 
-## 4. Cấu hình Kubernetes probes
+## 4. Configuring Kubernetes Probes
 
-Ví dụ deployment cho Backstage New Backend:
+Example deployment for the Backstage New Backend:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -148,122 +148,122 @@ spec:
             failureThreshold: 3
 ~~~
 
-Các giá trị trong ví dụ chỉ là điểm khởi đầu. Hãy đo startup duration và latency thực tế của Backstage trước khi chọn timeout, period và failure threshold.
+The values in the example are only a starting point. Measure Backstage's actual startup duration and latency before choosing timeout, period, and failure threshold values.
 
-### 4.1. Hiểu các tham số probe
+### 4.1. Understanding Probe Parameters
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `periodSeconds` | Khoảng cách giữa các lần probe |
-| `timeoutSeconds` | Thời gian tối đa chờ một lần probe |
-| `failureThreshold` | Số lần lỗi liên tiếp trước khi probe bị coi là thất bại |
-| `successThreshold` | Số lần thành công liên tiếp cần có để phục hồi readiness |
-| `initialDelaySeconds` | Thời gian chờ trước lần probe đầu tiên nếu không dùng startup probe |
+| `periodSeconds` | Interval between probes |
+| `timeoutSeconds` | Maximum time to wait for a single probe |
+| `failureThreshold` | Consecutive failures before the probe is considered failed |
+| `successThreshold` | Consecutive successes required to restore readiness |
+| `initialDelaySeconds` | Wait time before the first probe if startup probe is not used |
 
-Startup probe nên có ngưỡng đủ lớn để bao phủ thời gian khởi động bình thường và các biến động có thể dự đoán. Nếu quá ngắn, container có thể bị restart trước khi backend hoàn tất khởi tạo plugin hoặc database connection.
+The startup probe threshold should be large enough to cover normal startup time plus predictable variance. If it is too short, the container may be restarted before the backend finishes initializing plugins or database connections.
 
-### 4.2. Readiness và liveness không nên dùng cùng logic
+### 4.2. Readiness and Liveness Should Not Share the Same Logic
 
-Một dependency bị lỗi có thể làm readiness fail nhưng không nên làm liveness fail. Ví dụ, PostgreSQL tạm thời không phản hồi:
+A failing dependency may cause readiness to fail, but should not cause liveness to fail. For example, when PostgreSQL is temporarily unresponsive:
 
-- Readiness có thể chuyển sang unhealthy nếu instance không thể phục vụ các request quan trọng.
-- Liveness vẫn healthy vì process còn hoạt động và có thể phục hồi khi database trở lại.
-- Monitoring phát cảnh báo database connection failure và latency.
+- Readiness can transition to unhealthy if the instance cannot serve critical requests.
+- Liveness remains healthy because the process is still alive and can recover once the database returns.
+- Monitoring fires alerts on database connection failures and latency.
 
-Nếu cả readiness và liveness cùng kiểm tra PostgreSQL, Kubernetes có thể restart tất cả replicas trong lúc database đang gặp sự cố, tạo ra restart storm.
+If both readiness and liveness check PostgreSQL, Kubernetes may restart all replicas while the database is experiencing an incident, creating a restart storm.
 
-## 5. Phân loại các dependency quan trọng
+## 5. Classifying Critical Dependencies
 
-Không phải mọi tích hợp đều có cùng mức độ quan trọng. Hãy lập dependency inventory theo chức năng:
+Not every integration has the same criticality. Build a dependency inventory by function:
 
-| Dependency | Chức năng bị ảnh hưởng | Vai trò đối với readiness |
+| Dependency | Affected functionality | Role in readiness |
 | --- | --- | --- |
-| PostgreSQL | Catalog, plugin state, auth/session hoặc dữ liệu backend | Thường là critical nếu backend không thể phục vụ khi database mất |
-| Cache | Tăng tốc request, cache hoặc coordination tùy plugin | Critical chỉ khi plugin không có fallback an toàn |
-| Identity provider | Đăng nhập và làm mới identity | Thường theo dõi riêng; cân nhắc tác động đến session hiện có |
-| Git provider / SCM | Catalog ingestion, đọc source, TechDocs source | Thường degraded theo chức năng tích hợp |
-| CI/CD API | Build status, deployment action | Degraded cho plugin CI/CD |
-| Object storage | TechDocs, file hoặc artifact | Degraded cho chức năng cần storage |
-| Search engine | Search experience | Degraded cho search; Catalog có thể vẫn hoạt động |
-| Metrics/trace collector | Xuất telemetry | Thường không làm readiness fail; tránh mất telemetry khiến portal ngừng phục vụ |
+| PostgreSQL | Catalog, plugin state, auth/session, or backend data | Typically critical if backend cannot serve when database is lost |
+| Cache | Request acceleration, caching, or coordination depending on plugin | Critical only if plugins have no safe fallback |
+| Identity provider | Login and identity refresh | Typically monitored separately; consider impact on existing sessions |
+| Git provider / SCM | Catalog ingestion, reading source, TechDocs source | Typically degraded per integration feature |
+| CI/CD API | Build status, deployment actions | Degraded for the CI/CD plugin |
+| Object storage | TechDocs, files, or artifacts | Degraded for storage-dependent features |
+| Search engine | Search experience | Degraded for search; Catalog can continue operating |
+| Metrics/trace collector | Telemetry export | Should usually not fail readiness; avoid losing portal availability due to telemetry loss |
 
-### 5.1. Tạo dependency inventory
+### 5.1. Creating a Dependency Inventory
 
-Với mỗi dependency, ghi lại:
+For each dependency, document:
 
-- Tên dịch vụ và owner.
-- Plugin hoặc chức năng Backstage sử dụng.
-- Protocol, host và port.
-- Cơ chế xác thực.
-- Timeout và retry policy.
-- Mức độ critical.
-- Fallback khi dependency lỗi.
-- Metric cần theo dõi.
-- Runbook xử lý.
+- Service name and owner.
+- Backstage plugin or feature using it.
+- Protocol, host, and port.
+- Authentication mechanism.
+- Timeout and retry policy.
+- Criticality level.
+- Fallback when the dependency fails.
+- Metrics to monitor.
+- Remediation runbook.
 
-Ví dụ:
+Example:
 
-| Dependency | Criticality | Timeout mục tiêu | Fallback |
+| Dependency | Criticality | Target timeout | Fallback |
 | --- | --- | --- | --- |
-| PostgreSQL primary | Critical | 500–1000 ms cho health query | Không nhận request ghi; readiness fail nếu không thể phục vụ |
-| SCM API | Feature-critical | 1–3 s theo API call | Dùng dữ liệu Catalog hiện có, báo ingestion stale |
-| CI/CD API | Feature-critical | 2–5 s theo API call | Hiển thị trạng thái gần nhất và cảnh báo stale |
-| TechDocs object storage | Feature-critical | 1–3 s theo request | Trả lỗi riêng cho TechDocs |
-| OTLP collector | Observability | Bounded async export | Buffer/drop theo cấu hình; không block request chính |
+| PostgreSQL primary | Critical | 500–1000 ms for health query | Reject write requests; fail readiness if unable to serve |
+| SCM API | Feature-critical | 1–3 s per API call | Serve existing Catalog data, report stale ingestion |
+| CI/CD API | Feature-critical | 2–5 s per API call | Display last known status and stale warning |
+| TechDocs object storage | Feature-critical | 1–3 s per request | Return an error scoped to TechDocs |
+| OTLP collector | Observability | Bounded async export | Buffer/drop per config; do not block primary requests |
 
-Các con số là ví dụ để thiết kế SLO; cần điều chỉnh theo latency, network và SLA của từng hệ thống.
+These numbers are examples for designing SLOs; adjust them to match each system's latency, network, and SLA.
 
-## 6. Kiểm tra dependency có giới hạn
+## 6. Bounded Dependency Checks
 
-Health check cần nhanh, có timeout và tránh tạo tải lớn lên dependency.
+Health checks must be fast, have timeouts, and avoid putting heavy load on dependencies.
 
 ### 6.1. PostgreSQL
 
-Một database check thường dùng truy vấn nhẹ như `SELECT 1` qua connection pool hiện có. Không chạy migration, full table scan hoặc truy vấn nghiệp vụ nặng trong health endpoint.
+A database check typically runs a lightweight query such as `SELECT 1` through the existing connection pool. Do not run migrations, full table scans, or heavy business queries inside a health endpoint.
 
-Khi đánh giá PostgreSQL, theo dõi thêm:
+When evaluating PostgreSQL, also monitor:
 
-- Khả năng acquire connection từ pool.
+- Ability to acquire a connection from the pool.
 - Query latency.
 - Active/idle connections.
-- Connection acquisition timeout.
-- Database availability và failover state.
-- Transaction errors và lock waits.
+- Connection acquisition timeouts.
+- Database availability and failover state.
+- Transaction errors and lock waits.
 
-Một health query thành công không chứng minh database còn đủ dung lượng, replica đã đồng bộ hoặc mọi query nghiệp vụ đều hoạt động tốt. Cần metrics và alert chuyên biệt cho các tình trạng đó.
+A succeeding health query does not prove the database has sufficient capacity, replicas are in sync, or all business queries are performing well. Dedicated metrics and alerts are needed for those conditions.
 
 ### 6.2. Cache
 
-Nếu cache chỉ là lớp tăng tốc, mất cache có thể làm latency tăng nhưng không nhất thiết khiến toàn bộ portal unavailable. Nếu plugin dùng cache cho coordination hoặc trạng thái bắt buộc, hãy xác định rõ mức độ ảnh hưởng và fallback trước khi đưa vào readiness.
+If the cache is solely an acceleration layer, losing it may increase latency without necessarily making the entire portal unavailable. If a plugin relies on the cache for coordination or mandatory state, clearly define the impact and fallback before including it in readiness.
 
-Tránh flush cache hoặc chạy lệnh tốn kém trong probe. Dùng lệnh ping nhẹ hoặc kiểm tra client state theo khả năng của hệ thống cache.
+Avoid flushing caches or running expensive commands inside probes. Use a lightweight ping or inspect client state according to your cache system's capabilities.
 
-### 6.3. SCM và CI/CD APIs
+### 6.3. SCM and CI/CD APIs
 
-Không gọi Git provider hoặc CI/CD API liên tục mỗi lần Kubernetes probe chạy. Việc đó có thể tạo hàng chục request mỗi phút từ nhiều replicas, tiêu hao rate limit và làm tăng áp lực lên upstream khi hệ thống đang gặp sự cố.
+Do not call Git provider or CI/CD APIs continuously on every Kubernetes probe run. Doing so can generate dozens of requests per minute across multiple replicas, consume rate limits, and increase upstream pressure during an outage.
 
-Thay vào đó:
+Instead:
 
-- Dùng periodic health monitor với chu kỳ hợp lý.
-- Cache kết quả gần nhất và timestamp.
-- Theo dõi latency, timeout và HTTP error rate của request nghiệp vụ.
-- Hiển thị trạng thái riêng của plugin.
-- Giữ dữ liệu gần nhất nếu sản phẩm cho phép stale read.
+- Use a periodic health monitor with a sensible interval.
+- Cache the latest result and timestamp.
+- Monitor latency, timeouts, and HTTP error rates of business requests.
+- Surface per-plugin health status.
+- Retain the most recent data if the product permits stale reads.
 
-### 6.4. Identity provider
+### 6.4. Identity Provider
 
-Kiểm tra khả năng đăng nhập mới hoặc token exchange là một synthetic check riêng, có tài khoản test và quyền tối thiểu. Không thực hiện OAuth login đầy đủ trong mỗi readiness probe.
+Testing new logins or token exchange should be a separate synthetic check using a test account with minimal permissions. Do not perform a full OAuth login inside every readiness probe.
 
-Theo dõi token refresh failures, discovery endpoint availability và authentication error rate. Không ghi token hoặc credential vào log.
+Monitor token refresh failures, discovery endpoint availability, and authentication error rates. Do not log tokens or credentials.
 
-## 7. Tùy biến Root Health Service
+## 7. Customizing the Root Health Service
 
-New Backend cho phép thay implementation của Root Health Service thông qua service factory. Interface cung cấp hai phương thức:
+The New Backend allows replacing the Root Health Service implementation via a service factory. The interface provides two methods:
 
-- `getLiveness()` trả HTTP status và payload cho liveness.
-- `getReadiness()` trả HTTP status và payload cho readiness.
+- `getLiveness()` returns the HTTP status and payload for liveness.
+- `getReadiness()` returns the HTTP status and payload for readiness.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ~~~ts
 import {
@@ -308,11 +308,11 @@ backend.add(
 );
 ~~~
 
-`checkCriticalDependencies` là adapter do ứng dụng triển khai, không phải API có sẵn của Backstage. Hãy cung cấp cho nó các client/health checker được quản lý bởi ứng dụng, đặt timeout và giới hạn số dependency được kiểm tra. Không tạo connection mới hoặc gọi nhiều API bên ngoài không giới hạn trong mỗi probe.
+`checkCriticalDependencies` is an application-implemented adapter, not a built-in Backstage API. Provide it with application-managed clients/health checkers, enforce timeouts, and limit the number of dependencies checked. Do not open new connections or make unbounded external API calls on each probe.
 
-### 7.1. Giới hạn thời gian probe
+### 7.1. Bounding Probe Execution Time
 
-Mỗi checker nên có timeout độc lập. Ví dụ pseudocode:
+Each checker should have an independent timeout. Pseudocode example:
 
 ~~~ts
 type CheckResult = {
@@ -356,11 +356,11 @@ async function runCheck(
 }
 ~~~
 
-Checker phải tôn trọng AbortSignal hoặc tự cấu hình timeout ở driver/API client. AbortController không tự hủy một thư viện không hỗ trợ cancellation. Nếu checker không thể bị hủy, cần giới hạn concurrency và dùng circuit breaker/cache để tránh các lời gọi bị treo tích lũy.
+The checker must honor `AbortSignal` or configure a timeout on the driver/API client itself. `AbortController` will not automatically cancel a library that does not support cancellation. If a checker cannot be cancelled, limit concurrency and use a circuit breaker/cache to prevent hanging calls from accumulating.
 
-### 7.2. Cấu trúc payload có ích
+### 7.2. Useful Payload Structure
 
-Payload readiness nên cho operator biết dependency nào đang lỗi mà không tiết lộ secret:
+The readiness payload should tell operators which dependency is failing without exposing secrets:
 
 ~~~json
 {
@@ -380,11 +380,11 @@ Payload readiness nên cho operator biết dependency nào đang lỗi mà khôn
 }
 ~~~
 
-Không trả hostname nội bộ, connection string, token, stack trace hoặc thông tin hạ tầng nhạy cảm ra health endpoint công khai. Có thể giữ chi tiết trong structured logs và metrics có kiểm soát truy cập.
+Do not return internal hostnames, connection strings, tokens, stack traces, or sensitive infrastructure information on a public health endpoint. Keep details in access-controlled structured logs and metrics.
 
-## 8. Custom endpoint cho dependency health
+## 8. Custom Endpoint for Dependency Health
 
-Nếu không muốn thay toàn bộ Root Health Service, có thể tạo một endpoint riêng cho trạng thái dependency. Dùng root HTTP router để đăng ký route ở root:
+If you do not want to replace the entire Root Health Service, you can create a dedicated endpoint for dependency status. Use the root HTTP router to register a route at the root:
 
 ~~~ts
 import {
@@ -419,13 +419,13 @@ export const dependencyHealthPlugin = createBackendPlugin({
 });
 ~~~
 
-Đây là skeleton; hàm kiểm tra dependency cần được triển khai và inject phù hợp. Nếu dùng endpoint cho Kubernetes readiness, phải bảo đảm plugin được đăng ký trước khi probe bắt đầu và đường dẫn không xung đột với route khác.
+This is a skeleton; the dependency-checking function must be implemented and injected appropriately. If used for Kubernetes readiness, ensure the plugin is registered before probes start and that the path does not conflict with other routes.
 
-Health endpoint cần được bảo vệ theo kiến trúc mạng. Nếu cho phép unauthenticated để Kubernetes hoặc load balancer gọi, chỉ trả dữ liệu tối thiểu và giới hạn truy cập bằng network policy, security group hoặc ingress rule. Root Health mặc định không nên trở thành endpoint công khai hiển thị thông tin chi tiết.
+Health endpoints must be protected according to your network architecture. If left unauthenticated for Kubernetes or a load balancer to call, return minimal data and restrict access via network policies, security groups, or ingress rules. The default Root Health endpoint should not become a public endpoint exposing detailed internal information.
 
-## 9. Cấu hình header nhận diện health endpoint
+## 9. Configuring Health Endpoint Identification Headers
 
-Root HTTP router hỗ trợ thêm response headers cho health check thông qua cấu hình:
+The Root HTTP Router supports adding response headers for health checks via configuration:
 
 ~~~yaml
 backend:
@@ -435,23 +435,23 @@ backend:
       x-envoy-upstream-healthchecked-cluster: backstage
 ~~~
 
-Header định danh hữu ích trong môi trường có nhiều service, reverse proxy hoặc Envoy. Nó giúp xác nhận probe đang chạm đúng service mong muốn thay vì nhầm route hoặc upstream khác. [Root Health Service — Custom Headers](https://backstage.io/docs/backend-system/core-services/root-health/)
+Identifying headers are helpful in environments with multiple services, reverse proxies, or Envoy. They confirm that probes are hitting the intended service rather than a wrong route or different upstream. [Root Health Service — Custom Headers](https://backstage.io/docs/backend-system/core-services/root-health/)
 
-## 10. Theo dõi metrics, traces và logs
+## 10. Monitoring Metrics, Traces, and Logs
 
-Health endpoint cho biết trạng thái tại thời điểm probe. Để chẩn đoán nguyên nhân, cần kết hợp ba tín hiệu:
+Health endpoints report status at probe time. To diagnose root causes, combine all three signals:
 
-| Signal | Trả lời câu hỏi |
+| Signal | Question answered |
 | --- | --- |
-| Metrics | Hệ thống đang chậm hoặc lỗi ở mức nào? |
-| Traces | Request đi qua những plugin và dependency nào? |
-| Logs | Sự kiện hoặc lỗi cụ thể đã xảy ra là gì? |
+| Metrics | How slow or error-prone is the system? |
+| Traces | Which plugins and dependencies did a request traverse? |
+| Logs | What specific event or error occurred? |
 
-Backstage hỗ trợ OpenTelemetry trên backend. Có thể export metrics tới Prometheus và traces qua OTLP tới Jaeger hoặc collector tương thích. [Setup OpenTelemetry](https://backstage.io/docs/tutorials/setup-opentelemetry/)
+Backstage supports OpenTelemetry on the backend. You can export metrics to Prometheus and traces via OTLP to Jaeger or a compatible collector. [Setup OpenTelemetry](https://backstage.io/docs/tutorials/setup-opentelemetry/)
 
-### 10.1. Cài OpenTelemetry packages
+### 10.1. Installing OpenTelemetry Packages
 
-Ví dụ cài dependencies trong backend package:
+Example installing dependencies in the backend package:
 
 ~~~bash
 yarn --cwd packages/backend add \
@@ -462,9 +462,9 @@ yarn --cwd packages/backend add \
   @opentelemetry/exporter-trace-otlp-http
 ~~~
 
-### 10.2. Khởi tạo SDK trước khi import backend
+### 10.2. Initializing the SDK Before Importing the Backend
 
-Tạo `packages/backend/src/instrumentation.js`:
+Create `packages/backend/src/instrumentation.js`:
 
 ~~~js
 const { isMainThread } = require('node:worker_threads');
@@ -499,7 +499,7 @@ if (isMainThread) {
 }
 ~~~
 
-Nạp instrumentation trước khi backend import các thư viện cần instrument. Ví dụ trong `packages/backend/package.json`:
+Load the instrumentation before the backend imports the libraries to be instrumented. Example in `packages/backend/package.json`:
 
 ~~~json
 {
@@ -509,57 +509,57 @@ Nạp instrumentation trước khi backend import các thư viện cần instrum
 }
 ~~~
 
-Prometheus exporter mặc định chỉ listen trên localhost; ví dụ dùng `0.0.0.0` để Prometheus ở container/host khác scrape được. Nếu bật trên mọi network interface, cần giới hạn truy cập bằng Kubernetes Service, NetworkPolicy hoặc firewall. Không expose metrics endpoint ra Internet. [Setup OpenTelemetry](https://backstage.io/docs/tutorials/setup-opentelemetry/)
+By default, the Prometheus exporter listens only on localhost; the example uses `0.0.0.0` so Prometheus running in another container/host can scrape it. If bound on all network interfaces, restrict access with a Kubernetes Service, NetworkPolicy, or firewall. Never expose metrics endpoints to the Internet. [Setup OpenTelemetry](https://backstage.io/docs/tutorials/setup-opentelemetry/)
 
-## 11. Chọn metrics cần theo dõi
+## 11. Selecting Metrics to Monitor
 
-Các plugin Backstage phát ra metrics cho hoạt động và hiệu năng. Tên metric cụ thể có thể thay đổi theo plugin và phiên bản.
+Backstage plugins emit metrics for operations and performance. Exact metric names may vary by plugin and version.
 
-Ví dụ được tài liệu monitoring Backstage nêu:
+Examples cited in Backstage's monitoring documentation:
 
-| Metric | Ý nghĩa | Dấu hiệu cần theo dõi |
+| Metric | Meaning | Signs to watch |
 | --- | --- | --- |
-| `catalog_entities_count` | Tổng số entity trong Catalog | Sụt giảm bất thường hoặc tăng ngoài dự kiến |
-| `catalog.processed.entities.count` | Số entity đã xử lý | Ingestion không tiến triển |
-| `catalog.processing.duration` | Thời gian xử lý entity | Thời gian xử lý tăng |
-| `scaffolder.task.count` | Số Scaffolder tasks | Lượng task tăng hoặc thất bại |
-| `scaffolder.task.duration` | Thời gian chạy task | Task chậm hoặc backlog |
+| `catalog_entities_count` | Total number of entities in the Catalog | Unexpected drop or spike |
+| `catalog.processed.entities.count` | Number of entities processed | Ingestion not progressing |
+| `catalog.processing.duration` | Entity processing time | Increasing processing time |
+| `scaffolder.task.count` | Number of Scaffolder tasks | Rising task volume or failures |
+| `scaffolder.task.duration` | Task execution duration | Slow tasks or backlog |
 
-Ngoài metric của Backstage, nên theo dõi:
+In addition to Backstage metrics, monitor:
 
-- HTTP request rate, error rate và latency theo route/plugin.
-- PostgreSQL connection pool usage, query latency và connection errors.
-- Cache hit ratio, timeout và connection count.
-- Outbound request latency/error rate tới SCM, CI/CD và identity provider.
-- Catalog processing backlog và stale entities.
-- Scaffolder task queue depth và failure rate.
-- Event loop lag, CPU, memory, heap và garbage collection.
-- OTLP exporter queue/drop và collector availability.
+- HTTP request rate, error rate, and latency by route/plugin.
+- PostgreSQL connection pool usage, query latency, and connection errors.
+- Cache hit ratio, timeouts, and connection count.
+- Outbound request latency/error rate to SCM, CI/CD, and identity providers.
+- Catalog processing backlog and stale entities.
+- Scaffolder task queue depth and failure rate.
+- Event loop lag, CPU, memory, heap, and garbage collection.
+- OTLP exporter queue/drops and collector availability.
 
-Tránh label cardinality quá cao như user ID, entity ref hoặc raw URL trên metric. Dùng trace/log để lưu chi tiết theo request; metric chỉ nên dùng label có tập giá trị giới hạn.
+Avoid high-cardinality labels such as user ID, entity ref, or raw URL on metrics. Use traces/logs for per-request details; metrics should only use labels with bounded value sets.
 
-## 12. Dùng traces để tìm dependency chậm
+## 12. Using Traces to Find Slow Dependencies
 
-Một request mở trang entity có thể gọi:
+A request to open an entity page may call:
 
-1. Catalog API để lấy entity.
-2. Plugin CI/CD để lấy build status.
-3. Plugin Kubernetes để lấy deployment state.
-4. TechDocs backend để lấy metadata tài liệu.
+1. Catalog API to fetch the entity.
+2. CI/CD plugin to fetch build status.
+3. Kubernetes plugin to fetch deployment state.
+4. TechDocs backend to fetch documentation metadata.
 
-Trace giúp thấy thời gian ở từng span, xác định dependency nào làm request chậm hoặc lỗi. Khi instrument:
+Traces reveal the duration of each span, pinpointing which dependency is slowing down or failing the request. When instrumenting:
 
-- Propagate trace context qua HTTP calls khi upstream hỗ trợ.
-- Gắn plugin name và operation name.
-- Record exception và status của span.
-- Không đưa token, password hoặc dữ liệu nhạy cảm vào span attributes.
-- Dùng sampling phù hợp để tránh tăng chi phí và dung lượng telemetry.
+- Propagate trace context across HTTP calls when upstream supports it.
+- Attach plugin name and operation name.
+- Record exceptions and span status.
+- Do not put tokens, passwords, or sensitive data into span attributes.
+- Use appropriate sampling to avoid excessive telemetry cost and volume.
 
-Tracing Service của Backstage hiện được đánh dấu alpha trong Backend System; kiểm tra version và API stability trước khi dùng cho plugin production. Có thể dùng OpenTelemetry auto-instrumentation và API chuẩn khi chưa cần service abstraction mới. [Tracing Service](https://backstage.io/docs/backend-system/core-services/tracing/)
+Backstage's Tracing Service is currently marked alpha in the Backend System; check version and API stability before using it in production plugins. You can use OpenTelemetry auto-instrumentation and standard APIs when the new service abstraction is not yet needed. [Tracing Service](https://backstage.io/docs/backend-system/core-services/tracing/)
 
-## 13. Structured logs và correlation
+## 13. Structured Logs and Correlation
 
-Backend mới cung cấp logger service theo plugin và root logger. Log nên có context đủ để tìm request liên quan:
+The new backend provides a plugin-scoped logger service and a root logger. Logs should carry enough context to find the related request:
 
 ~~~ts
 import {
@@ -587,153 +587,153 @@ export const deploymentPlugin = createBackendPlugin({
 });
 ~~~
 
-Đây là ví dụ về structured logging; không log access token, connection string hoặc toàn bộ request body. Hãy dùng trace ID hoặc request ID để liên kết log với distributed trace nếu instrumentation cung cấp context tương ứng.
+This is an example of structured logging; do not log access tokens, connection strings, or full request bodies. Use a trace ID or request ID to link logs with distributed traces when instrumentation provides that context.
 
-Backstage backend mặc định phát structured JSON logs ra stdout. Các field như service, plugin, level và message giúp hệ thống log aggregation phân loại theo plugin. [Monitoring your deployment](https://backstage.io/docs/golden-path/deployment/monitoring/)
+Backstage backend emits structured JSON logs to stdout by default. Fields such as `service`, `plugin`, `level`, and `message` help log aggregation systems classify logs by plugin. [Monitoring your deployment](https://backstage.io/docs/golden-path/deployment/monitoring/)
 
-## 14. Thiết kế alert theo triệu chứng
+## 14. Designing Symptom-Based Alerts
 
-Không tạo alert chỉ vì một probe đơn lẻ thất bại. Dùng cửa sổ thời gian, số lần liên tiếp và tín hiệu bổ sung để giảm cảnh báo giả.
+Do not alert on a single failed probe. Use time windows, consecutive counts, and corroborating signals to reduce false alarms.
 
-| Triệu chứng | Signal | Hành động |
+| Symptom | Signal | Action |
 | --- | --- | --- |
-| Tất cả replicas NotReady | Readiness và dependency metrics | Kiểm tra PostgreSQL, startup và network |
-| Container restart liên tục | Liveness failure, restart count | Kiểm tra event loop, OOM và crash logs |
-| Catalog cập nhật chậm | Processing duration/backlog | Kiểm tra SCM, database và scheduler |
-| Scaffolder task tăng thời gian | Task duration và queue | Kiểm tra worker, SCM API và task steps |
-| Plugin CI/CD degraded | Outbound API errors | Kiểm tra token, rate limit và upstream status |
-| TechDocs không tải | Object storage latency/error | Kiểm tra credentials, bucket và network |
-| Login thất bại tăng | Auth error rate | Kiểm tra identity provider và token refresh |
-| Backend latency tăng | HTTP p95/p99 và traces | Tìm plugin hoặc dependency span chậm |
+| All replicas NotReady | Readiness and dependency metrics | Check PostgreSQL, startup, and network |
+| Container restarting repeatedly | Liveness failures, restart count | Check event loop, OOM, and crash logs |
+| Slow Catalog updates | Processing duration/backlog | Check SCM, database, and scheduler |
+| Scaffolder task duration rising | Task duration and queue | Check workers, SCM API, and task steps |
+| CI/CD plugin degraded | Outbound API errors | Check tokens, rate limits, and upstream status |
+| TechDocs not loading | Object storage latency/errors | Check credentials, bucket, and network |
+| Increasing login failures | Auth error rate | Check identity provider and token refresh |
+| Rising backend latency | HTTP p95/p99 and traces | Find slow plugin or dependency span |
 
-### 14.1. Gợi ý SLO
+### 14.1. Suggested SLOs
 
-Đặt SLO theo trải nghiệm người dùng thay vì chỉ theo trạng thái process:
+Base SLOs on user experience rather than process state alone:
 
-- Tỷ lệ request thành công của Catalog API.
-- p95/p99 latency cho trang entity.
-- Tỷ lệ Scaffolder task hoàn tất trong thời gian mục tiêu.
-- Tỷ lệ TechDocs page load thành công.
-- Thời gian Catalog xử lý một thay đổi SCM.
-- Tỷ lệ login thành công.
+- Catalog API request success ratio.
+- p95/p99 latency for entity pages.
+- Percentage of Scaffolder tasks completing within the target time.
+- TechDocs page load success ratio.
+- Time for Catalog to process an SCM change.
+- Login success ratio.
 
-Mỗi SLO cần service owner, measurement window, error budget và runbook. Đừng dùng một SLO duy nhất cho mọi plugin nếu dependency và mức độ quan trọng khác nhau.
+Every SLO needs a service owner, measurement window, error budget, and runbook. Do not use a single SLO across all plugins when dependencies and criticality differ.
 
-## 15. Troubleshooting health và dependency
+## 15. Troubleshooting Health and Dependencies
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| Readiness trả 503 | Backend service hoặc critical dependency chưa sẵn sàng | Xem payload health và logs |
-| Liveness trả 503 | Process/backend lifecycle lỗi hoặc custom liveness check quá chặt | Kiểm tra crash, event loop và shutdown |
-| Readiness fail khi SCM down | SCM bị đưa vào global readiness dù chỉ ảnh hưởng một plugin | Xem lại criticality và tách plugin health |
-| Container restart khi PostgreSQL down | Liveness đang phụ thuộc database | Chuyển database check sang readiness/monitoring |
-| Probe timeout | Timeout thấp hoặc health check làm truy vấn nặng | Đo probe latency, giảm query cost và đặt timeout |
-| Tất cả replicas probe fail cùng lúc | Dependency dùng chung hoặc network outage | Kiểm tra dependency central và network |
-| Catalog stale nhưng readiness healthy | Readiness không kiểm tra ingestion freshness | Theo dõi Catalog processing metrics và last-success timestamp |
-| Metrics không xuất hiện | SDK khởi tạo quá muộn hoặc exporter sai endpoint | Kiểm tra instrumentation preload và exporter logs |
-| Prometheus không scrape được | Exporter chỉ listen localhost hoặc network bị chặn | Kiểm tra bind address, port và NetworkPolicy |
-| Trace thiếu span outbound | Context không được propagate hoặc client chưa instrument | Kiểm tra HTTP instrumentation và propagator |
-| Health endpoint lộ thông tin nội bộ | Payload trả host, stack hoặc config nhạy cảm | Rút gọn payload và giới hạn network access |
+| Readiness returns 503 | Backend service or critical dependency not ready | Inspect health payload and logs |
+| Liveness returns 503 | Process/backend lifecycle error or overly strict custom liveness check | Check crashes, event loop, and shutdown |
+| Readiness fails when SCM is down | SCM was placed in global readiness despite affecting only one plugin | Review criticality and separate plugin health |
+| Containers restart when PostgreSQL is down | Liveness depends on the database | Move database check to readiness/monitoring |
+| Probe timeouts | Low timeout or health check runs heavy queries | Measure probe latency, reduce query cost, set timeouts |
+| All replicas fail probes simultaneously | Shared dependency or network outage | Check central dependencies and network |
+| Catalog stale while readiness is healthy | Readiness does not check ingestion freshness | Monitor Catalog processing metrics and last-success timestamp |
+| Metrics not appearing | SDK initialized too late or exporter endpoint misconfigured | Check instrumentation preload and exporter logs |
+| Prometheus cannot scrape | Exporter only listens on localhost or network blocked | Check bind address, port, and NetworkPolicy |
+| Traces missing outbound spans | Context not propagated or client uninstrumented | Check HTTP instrumentation and propagators |
+| Health endpoint leaks internal info | Payload returns host, stack, or sensitive config | Trim payload and restrict network access |
 
-## 16. Checklist production
+## 16. Production Checklist
 
-Trước khi triển khai Backstage:
+Before deploying Backstage:
 
-- [ ] Xác định backend system và phiên bản health endpoints.
-- [ ] Dùng readiness và liveness đúng mục đích.
-- [ ] Có startup probe nếu thời gian khởi động dài.
-- [ ] Liveness không phụ thuộc external services.
-- [ ] Readiness chỉ kiểm tra dependency thực sự critical.
-- [ ] Dependency checks có timeout và concurrency limit.
-- [ ] Không tạo connection hoặc request tốn kém mỗi lần probe.
-- [ ] Có dashboard metrics cho Catalog, Scaffolder và backend runtime.
-- [ ] Có traces để phân tích request chậm qua nhiều plugin.
-- [ ] Structured logs có plugin/component context và không chứa secrets.
-- [ ] Metrics endpoint không public.
-- [ ] Health payload không lộ thông tin nội bộ.
-- [ ] Có alert, owner và runbook cho dependency quan trọng.
-- [ ] Đã diễn tập database outage, SCM outage và identity provider outage.
+- [ ] Identify the backend system and health endpoint version.
+- [ ] Use readiness and liveness for their intended purposes.
+- [ ] Configure a startup probe if startup takes a long time.
+- [ ] Keep liveness independent of external services.
+- [ ] Have readiness check only truly critical dependencies.
+- [ ] Enforce timeouts and concurrency limits on dependency checks.
+- [ ] Avoid opening connections or making expensive requests on every probe.
+- [ ] Maintain metric dashboards for Catalog, Scaffolder, and backend runtime.
+- [ ] Have traces available to analyze slow requests across plugins.
+- [ ] Ensure structured logs include plugin/component context and contain no secrets.
+- [ ] Keep metrics endpoints non-public.
+- [ ] Ensure health payloads do not leak internal details.
+- [ ] Define alerts, owners, and runbooks for critical dependencies.
+- [ ] Rehearse database, SCM, and identity provider outages.
 
-## 17. Quy trình triển khai tham khảo
+## 17. Reference Implementation Workflow
 
-1. **Kiểm tra backend version:** xác định New Backend hay Legacy Backend và endpoint tương ứng.
-2. **Thiết lập probes:** cấu hình startup, readiness và liveness trong Kubernetes.
-3. **Lập dependency inventory:** liệt kê database, cache, identity, SCM, CI/CD, storage và search.
-4. **Phân loại criticality:** xác định dependency nào ảnh hưởng toàn instance và dependency nào chỉ ảnh hưởng một plugin.
-5. **Thiết kế checks:** dùng query/API nhẹ, timeout, cache và concurrency limit.
-6. **Tùy biến health service:** chỉ override Root Health Service khi cần logic bổ sung.
-7. **Bật telemetry:** cấu hình OpenTelemetry SDK, metrics exporter và trace exporter.
-8. **Chuẩn hóa logs:** thêm plugin/component context và correlation IDs.
-9. **Tạo dashboard:** theo dõi health, dependency latency, errors, backlog và resource usage.
-10. **Thiết lập alert:** gắn owner, threshold, SLO và runbook.
-11. **Diễn tập sự cố:** thử mất database, cache, SCM, CI/CD và object storage.
+1. **Check backend version:** identify whether it is the New Backend or Legacy Backend and note the corresponding endpoints.
+2. **Set up probes:** configure startup, readiness, and liveness in Kubernetes.
+3. **Create a dependency inventory:** list databases, caches, identity, SCM, CI/CD, storage, and search.
+4. **Classify criticality:** determine which dependencies affect the entire instance and which affect only a single plugin.
+5. **Design checks:** use lightweight queries/APIs, timeouts, caching, and concurrency limits.
+6. **Customize health service:** override Root Health Service only when additional logic is needed.
+7. **Enable telemetry:** configure the OpenTelemetry SDK, metrics exporter, and trace exporter.
+8. **Standardize logs:** add plugin/component context and correlation IDs.
+9. **Build dashboards:** track health, dependency latency, errors, backlogs, and resource usage.
+10. **Set up alerts:** attach owners, thresholds, SLOs, and runbooks.
+11. **Run failure drills:** simulate loss of database, cache, SCM, CI/CD, and object storage.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài tập A — Cấu hình health probes
+### Exercise A — Configuring Health Probes
 
-Backstage New Backend chạy trên Kubernetes với 3 replicas.
+Backstage New Backend runs on Kubernetes with 3 replicas.
 
-Yêu cầu:
+Requirements:
 
-1. Cấu hình startup probe dùng liveness endpoint.
-2. Cấu hình readiness và liveness endpoint riêng.
-3. Giải thích khi nào Kubernetes restart container và khi nào chỉ ngừng gửi traffic.
-4. Chọn failure threshold dựa trên startup time thực tế.
+1. Configure a startup probe using the liveness endpoint.
+2. Configure separate readiness and liveness endpoints.
+3. Explain when Kubernetes restarts the container versus when it only stops sending traffic.
+4. Choose a failure threshold based on actual startup time.
 
-### Bài tập B — Phân loại dependency
+### Exercise B — Classifying Dependencies
 
-Portal sử dụng PostgreSQL, Redis, GitHub, Jenkins, Keycloak và S3-compatible storage.
+The portal uses PostgreSQL, Redis, GitHub, Jenkins, Keycloak, and S3-compatible storage.
 
-Yêu cầu:
+Requirements:
 
-1. Phân loại dependency critical và feature-critical.
-2. Xác định dependency nào được đưa vào global readiness.
-3. Đề xuất fallback khi GitHub hoặc Jenkins không phản hồi.
-4. Xác định metrics và alert cho từng dependency.
+1. Classify critical and feature-critical dependencies.
+2. Determine which dependencies belong in global readiness.
+3. Propose fallbacks when GitHub or Jenkins is unresponsive.
+4. Define metrics and alerts for each dependency.
 
-### Bài tập C — Tùy biến readiness
+### Exercise C — Customizing Readiness
 
-Ứng dụng cần kiểm tra PostgreSQL và cache trước khi nhận traffic.
+The application must check PostgreSQL and cache before accepting traffic.
 
-Yêu cầu:
+Requirements:
 
-1. Triển khai Root Health Service custom hoặc dependency health endpoint.
-2. Giới hạn timeout cho mỗi checker.
-3. Trả HTTP 503 khi dependency critical không sẵn sàng.
-4. Không để lỗi SCM làm liveness fail.
+1. Implement a custom Root Health Service or a dependency health endpoint.
+2. Bound the timeout for each checker.
+3. Return HTTP 503 when a critical dependency is unavailable.
+4. Prevent an SCM outage from failing liveness.
 
-### Bài tập D — Bật OpenTelemetry
+### Exercise D — Enabling OpenTelemetry
 
-Backstage backend chưa xuất metrics hoặc traces.
+The Backstage backend does not yet export metrics or traces.
 
-Yêu cầu:
+Requirements:
 
-1. Cài OpenTelemetry Node SDK và exporters.
-2. Nạp instrumentation trước backend startup.
-3. Export metrics tới Prometheus và traces tới OTLP collector.
-4. Bảo vệ metrics endpoint bằng network policy.
-5. Kiểm tra metric Catalog và Scaffolder.
+1. Install the OpenTelemetry Node SDK and exporters.
+2. Load instrumentation prior to backend startup.
+3. Export metrics to Prometheus and traces to an OTLP collector.
+4. Protect the metrics endpoint with a network policy.
+5. Verify Catalog and Scaffolder metrics.
 
-### Bài tập E — Diễn tập sự cố dependency
+### Exercise E — Dependency Outage Drill
 
-Giả lập PostgreSQL outage và CI/CD API outage.
+Simulate a PostgreSQL outage and a CI/CD API outage.
 
-Yêu cầu:
+Requirements:
 
-1. Quan sát readiness, liveness và restart count.
-2. Xác nhận PostgreSQL outage không gây restart storm.
-3. Xác nhận CI/CD outage chỉ làm chức năng CI/CD degraded nếu các chức năng cốt lõi còn hoạt động.
-4. Dùng metrics, traces và logs để xác định nguyên nhân.
-5. Viết runbook phục hồi và tiêu chí đóng incident.
+1. Observe readiness, liveness, and restart count.
+2. Confirm a PostgreSQL outage does not trigger a restart storm.
+3. Confirm a CI/CD outage only degrades CI/CD features while core capabilities continue working.
+4. Use metrics, traces, and logs to identify the root cause.
+5. Write a recovery runbook and incident closure criteria.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Health endpoint và dependency monitoring có hai nhiệm vụ khác nhau. Liveness xác nhận process còn hoạt động; readiness xác nhận instance có thể nhận traffic; startup probe dành thời gian cho ứng dụng khởi động. Backstage New Backend từ v1.29 cung cấp Root Health Service với readiness và liveness endpoints.
+Health endpoints and dependency monitoring have two distinct roles. Liveness confirms the process is alive; readiness confirms the instance can accept traffic; startup probes give the application time to boot. Backstage New Backend from v1.29 provides the Root Health Service with readiness and liveness endpoints.
 
-Hãy phân loại dependency theo ảnh hưởng thực tế. Chỉ đưa dependency bắt buộc vào global readiness; theo dõi các tích hợp còn lại bằng plugin health, metrics, traces và logs. Probe cần nhanh, có timeout và không tạo tải lớn. Kết hợp health checks với OpenTelemetry, alert và runbook để phát hiện sớm sự cố mà không gây restart dây chuyền.
+Classify dependencies according to actual impact. Include only mandatory dependencies in global readiness; monitor remaining integrations through plugin health, metrics, traces, and logs. Probes must be fast, bounded by timeouts, and avoid generating heavy load. Combine health checks with OpenTelemetry, alerts, and runbooks to detect issues early without triggering cascading restarts.
 
-## Tài liệu chính thức để đối chiếu
+## Official Reference Documentation
 
 - [Backstage Root Health Service](https://backstage.io/docs/backend-system/core-services/root-health/)
 - [Backstage Monitoring your deployment](https://backstage.io/docs/golden-path/deployment/monitoring/)

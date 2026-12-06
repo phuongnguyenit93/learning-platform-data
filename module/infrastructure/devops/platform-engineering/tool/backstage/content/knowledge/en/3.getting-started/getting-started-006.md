@@ -1,78 +1,78 @@
-# Thử catalog, template và TechDocs mẫu
+# Trying Sample Catalog, Templates, and TechDocs
 
-> **Chương: Khởi tạo** — Bài thực hành dành cho `DEVOPS_BACKSTAGE`, module xây dựng cổng thông tin lập trình viên bằng Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates, TechDocs, phát triển plugin, tích hợp DevOps và quản lý danh tính. Mục tiêu là trải nghiệm ba chức năng nền tảng trước khi mở rộng thành portal tự phục vụ trong môi trường an toàn.
+> **Chapter: Getting Started** — Hands-on lab for `DEVOPS_BACKSTAGE`, the module for building a developer portal with Backstage combining Software Catalog, ownership metadata, Software Templates, TechDocs, plugin development, DevOps integrations, and identity management. The goal is to experience these three foundational capabilities before expanding into a self-service portal in a secure environment.
 
-## 1. Mục tiêu và đầu ra
+## 1. Objectives and Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tìm một Component trong **Software Catalog**; giải thích ý nghĩa tên, kind, type, lifecycle, tags và owner.
-2. Đăng ký entity mẫu, phân giải quan hệ sở hữu đến Group và nhận biết lỗi khi nguồn catalog chưa được xử lý.
-3. Chạy một **Software Template** đơn giản qua trang Create; theo dõi form, task, từng step và task log.
-4. Xem **TechDocs** gắn với Component; biết vai trò của annotation `backstage.io/techdocs-ref`, `mkdocs.yml` và thư mục `docs/`.
-5. Phân biệt việc nạp metadata vào Catalog, thực thi Scaffolder task và dựng/phát hành tài liệu TechDocs.
-6. Chẩn đoán các lỗi đăng ký entity, template, authentication, generator và publisher mà không làm lộ thông tin nhạy cảm.
+1. Locate a Component in the **Software Catalog** and explain the meaning of name, kind, type, lifecycle, tags, and owner.
+2. Register sample entities, resolve ownership relationships to a Group, and recognize errors when a catalog source has not been processed.
+3. Run a simple **Software Template** via the Create page; inspect the form, task, individual steps, and task logs.
+4. View **TechDocs** attached to a Component; understand the roles of the `backstage.io/techdocs-ref` annotation, `mkdocs.yml`, and the `docs/` folder.
+5. Distinguish between ingesting metadata into Catalog, executing Scaffolder tasks, and building/publishing TechDocs documentation.
+6. Diagnose entity registration, template, authentication, generator, and publisher errors without exposing sensitive information.
 
-Có hai cách trải nghiệm: **đường nhanh** dùng dữ liệu mẫu đã có trong portal và **đường chủ động** tạo các file ví dụ ngay trong project Backstage dùng để học. Các URL và đường dẫn bên dưới là minh họa; cần đối chiếu với phiên bản và cách triển khai thực tế.
+There are two ways to try these features: the **fast path** using sample data already present in the portal, and the **hands-on path** creating example files directly inside the Backstage project used for learning. URLs and paths below are illustrative; verify against your actual version and deployment.
 
-## 2. Nhận diện ba tính năng
+## 2. Recognizing the Three Capabilities
 
-| Tính năng | Đầu vào chính | Hành động ở portal | Đầu ra cần thấy |
+| Capability | Primary Inputs | Action in the Portal | Expected Output |
 |---|---|---|---|
-| Software Catalog | Entity YAML, catalog locations hoặc entity providers | Mở Catalog, tìm Component, xem owner | Entity page, metadata, relations |
-| Software Templates | Entity `kind: Template`, form schema, các actions của Scaffolder | Mở Create, điền form, chạy template | Task ID, log các step, trạng thái task |
-| TechDocs | Annotation của entity, `mkdocs.yml`, `docs/*.md`, builder/publisher | Mở Docs hoặc tab Docs của entity | Trang tài liệu và mục lục |
+| Software Catalog | Entity YAML, catalog locations, or entity providers | Open Catalog, search Component, inspect owner | Entity page, metadata, relations |
+| Software Templates | Entity `kind: Template`, form schema, Scaffolder actions | Open Create, fill out form, run template | Task ID, step logs, task status |
+| TechDocs | Entity annotation, `mkdocs.yml`, `docs/*.md`, builder/publisher | Open Docs or entity Docs tab | Documentation pages and table of contents |
 
 ```mermaid
 flowchart TD
-    U["Lập trình viên"] --> FE["Backstage frontend"]
+    U["Developer"] --> FE["Backstage frontend"]
     FE --> C["Catalog"]
     FE --> S["Create / Scaffolder"]
     FE --> D["TechDocs"]
     Y["Component, Group YAML"] --> C
     T["Template YAML"] --> C
     C -->|"Template entity"| S
-    C -->|"Component có annotation"| D
+    C -->|"Component with annotation"| D
     S --> TASK["Scaffolder task<br/>steps + logs"]
     MD["mkdocs.yml + docs/"] --> BUILD["Generator / Publisher"]
     BUILD --> D
 ```
 
-Một số hiểu lầm cần tránh:
+Common misconceptions to avoid:
 
-- Đăng ký `kind: Component` mô tả phần mềm với Catalog; bước này **không tự tạo repository hoặc deploy service**.
-- Đăng ký `kind: Template` làm template xuất hiện trong Create; chỉ khi người dùng chạy nó thì Scaffolder mới tạo task.
-- Thêm `backstage.io/techdocs-ref` giúp tìm nguồn tài liệu; trang Docs vẫn cần được xây dựng và xuất bản theo cấu hình.
-- `spec.owner` là metadata về trách nhiệm. Nó không thay thế quy tắc cấp quyền cho người dùng khi tạo repository hay chạy deployment.
+- Registering `kind: Component` describes software to the Catalog; it **does not create a repository or deploy a service**.
+- Registering `kind: Template` makes the template appear in Create; only when a user executes it does Scaffolder create a task.
+- Adding `backstage.io/techdocs-ref` identifies where docs live; the Docs page still needs to be built and published per configuration.
+- `spec.owner` is responsibility metadata. It does not replace authorization rules governing who may create repositories or trigger deployments.
 
-## 3. Chuẩn bị môi trường
+## 3. Preparing the Environment
 
-### 3.1 Bắt đầu từ một portal đang chạy
+### 3.1 Starting from a Running Portal
 
-Dùng một ứng dụng Backstage ở môi trường phát triển hoặc sandbox mà bạn được phép thao tác. Mở URL frontend và đăng nhập bằng cơ chế auth của môi trường. Nếu Backstage đã được cấp sẵn, bỏ qua bước tạo project.
+Use a Backstage application in a development or sandbox environment where you have permission to operate. Open the frontend URL and sign in using your environment's auth mechanism. If Backstage is already provisioned, skip project creation.
 
-Cách khởi tạo ứng dụng phổ biến khi cần project mới:
+Common initialization commands when a new project is needed:
 
 ```bash
 npx @backstage/create-app@latest
-# Chọn tên ứng dụng theo lời nhắc.
-cd <ten-ung-dung>
+# Choose an application name when prompted.
+cd <app-name>
 yarn dev
 ```
 
-Bạn cần Node.js, Yarn và các thành phần phụ thuộc phù hợp với phiên bản Backstage đang cài. Một Backstage dev setup thường phục vụ frontend tại `http://localhost:3000` và backend tại `http://localhost:7007`, nhưng phải xác nhận địa chỉ thực tế trong cấu hình và log khi khởi động. TechDocs có thể cần Docker hoặc MkDocs được cài trên máy backend.
+You need Node.js, Yarn, and dependencies matching your Backstage version. A Backstage dev setup typically serves the frontend at `http://localhost:3000` and backend at `http://localhost:7007`, though you should confirm actual addresses in config and startup logs. TechDocs may require Docker or MkDocs installed on the backend host.
 
-Kiểm tra giao diện có các mục **Catalog**, **Create** và **Docs**, hoặc route tương đương do nhóm tùy biến. Nếu thiếu một mục, cần kiểm tra plugin frontend/backend của tính năng tương ứng, không mặc định kết luận file YAML sai.
+Verify the UI displays **Catalog**, **Create**, and **Docs** navigation items, or equivalent customized routes. If a section is missing, inspect the corresponding frontend/backend plugins rather than immediately assuming YAML files are invalid.
 
-### 3.2 Phân biệt entity reference
+### 3.2 Understanding Entity References
 
-Entity thường được tham chiếu theo dạng:
+Entities are typically referenced in the form:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-Ví dụ trong bài:
+Examples in this lesson:
 
 ```text
 component:default/demo-payment
@@ -80,23 +80,23 @@ group:default/platform-team
 template:default/lab-hello-service
 ```
 
-`default` là namespace thường dùng khi không ghi tường minh. Kind và namespace là một phần của danh tính entity. Tên `metadata.name` nên ổn định và không trùng với entity khác cùng kind/namespace.
+`default` is the standard namespace when none is explicitly specified. Kind and namespace are part of an entity's identity. `metadata.name` should remain stable and unique within the same kind/namespace.
 
-### 3.3 Quan sát dữ liệu có sẵn trước
+### 3.3 Observing Existing Data First
 
-Nếu portal đã có dữ liệu demo:
+If the portal already contains demo data:
 
-1. Mở **Catalog**, lọc **Component**, chọn một service. Ghi lại Name, Type, Lifecycle, Owner và Tags.
-2. Bấm owner và kiểm tra entity Group/User tương ứng có tồn tại.
-3. Mở **Create**, chọn một template dành cho thử nghiệm; xem các trường trong form trước khi chạy. Không chạy template có thể tạo hạ tầng thật nếu chưa biết phạm vi tác động.
-4. Khi chạy template demo, quan sát task ID, danh sách step, log và trạng thái thành công/thất bại. Gửi task thành công chưa đồng nghĩa các step đã chạy xong.
-5. Mở **Docs**, chọn tài liệu mẫu. Nếu Component vừa xem có tab Docs, thử mở và đối chiếu nội dung với nguồn tài liệu.
+1. Open **Catalog**, filter by **Component**, and pick a service. Note Name, Type, Lifecycle, Owner, and Tags.
+2. Click the owner and verify whether the corresponding Group/User entity exists.
+3. Open **Create** and select a template intended for testing; inspect form fields before executing. Do not run templates capable of provisioning real infrastructure unless you know their impact scope.
+4. When running a demo template, watch the task ID, step list, logs, and success/failure status. Task submission succeeding does not mean all steps have finished executing.
+5. Open **Docs** and choose a sample document. If the Component you inspected has a Docs tab, open it and compare its rendered content with the source docs.
 
-Nếu một trong ba tính năng chưa có dữ liệu, làm bộ mẫu ở các mục tiếp theo.
+If any of the three capabilities lacks data, build the sample set in the next sections.
 
-## 4. Tạo một bộ dữ liệu mẫu có thể tái lập
+## 4. Creating a Reproducible Sample Dataset
 
-Trong monorepo Backstage dùng để học, tạo thư mục `examples/backstage-lab/` ở gốc ứng dụng:
+In your learning Backstage monorepo, create `examples/backstage-lab/` at the application root:
 
 ```text
 backstage-app/
@@ -116,16 +116,16 @@ backstage-app/
             └── template.yaml
 ```
 
-Các tên file dùng trong toàn bài là một bộ thống nhất. Entity Component và Group dùng chung owner; Component liên kết tới TechDocs; Template đơn giản chỉ ghi log tham số, đủ để quan sát quy trình Scaffolder mà không yêu cầu token GitHub hay CI.
+All filenames used throughout this lesson form one cohesive set. The Component and Group entities share ownership; the Component links to TechDocs; the simple Template only logs parameters, sufficient to observe the Scaffolder workflow without needing GitHub or CI tokens.
 
-### 4.1 Nhóm sở hữu: `group.yaml`
+### 4.1 Owning Group: `group.yaml`
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: platform-team
-  description: Nhóm nền tảng phụ trách portal thử nghiệm
+  description: Platform team responsible for the lab portal
 spec:
   type: team
   profile:
@@ -133,9 +133,9 @@ spec:
   children: []
 ```
 
-Entity này có tham chiếu `group:default/platform-team`. `spec.type` mô tả loại nhóm; `children: []` cho biết không khai báo nhóm con. Nó không tự đồng bộ membership với một nhà cung cấp danh tính. Trên portal thực tế, nếu Group đã được đồng bộ từ IdP, nên dùng entity hiện có và tránh trùng danh tính.
+This entity has the reference `group:default/platform-team`. `spec.type` describes the group type; `children: []` indicates no child groups are declared. It does not automatically sync membership from an identity provider. On a real portal, if the Group is already synced from an IdP, use the existing entity and avoid duplicate identities.
 
-### 4.2 Service trong Catalog: `catalog-info.yaml`
+### 4.2 Service in Catalog: `catalog-info.yaml`
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -143,7 +143,7 @@ kind: Component
 metadata:
   name: demo-payment
   title: Demo Payment Service
-  description: Service mô phỏng phục vụ bài thử Backstage
+  description: Simulated service for Backstage lab exercises
   tags:
     - demo
     - backstage
@@ -155,123 +155,123 @@ spec:
   owner: group:default/platform-team
 ```
 
-Ý nghĩa:
+Field breakdown:
 
-| Field | Nội dung | Kiểm tra trên giao diện |
+| Field | Content | Verify in UI |
 |---|---|---|
-| `kind: Component` | Entity mô tả thành phần phần mềm | Bộ lọc Component |
-| `metadata.name` | Định danh kỹ thuật `demo-payment` | Entity URL và metadata |
-| `metadata.title` | Tiêu đề dễ đọc | Demo Payment Service |
-| `metadata.tags` | Nhãn dùng tìm/lọc | `demo`, `backstage` |
-| `spec.type` | Loại thành phần | `service` |
-| `spec.lifecycle` | Vòng đời | `experimental` |
-| `spec.owner` | Nhóm chịu trách nhiệm | `group:default/platform-team` |
-| `backstage.io/techdocs-ref` | Thư mục nguồn tài liệu | Tab/link Docs khi TechDocs sẵn sàng |
+| `kind: Component` | Entity describing a software component | Component filter |
+| `metadata.name` | Technical identifier `demo-payment` | Entity URL and metadata |
+| `metadata.title` | Human-readable title | Demo Payment Service |
+| `metadata.tags` | Labels for search/filtering | `demo`, `backstage` |
+| `spec.type` | Component type | `service` |
+| `spec.lifecycle` | Lifecycle stage | `experimental` |
+| `spec.owner` | Responsible team | `group:default/platform-team` |
+| `backstage.io/techdocs-ref` | Documentation source directory | Docs tab/link when TechDocs is ready |
 
-Annotation `dir:.` chỉ thư mục chứa dữ liệu nguồn tài liệu, được diễn giải tương đối so với vị trí của entity descriptor. Vì vậy `mkdocs.yml` và thư mục `docs/` trong bài nằm cạnh `catalog-info.yaml`. Khi đăng ký nguồn theo cách khác, phải bảo đảm bộ xử lý TechDocs thực sự đọc được vị trí đó.
+The `dir:.` annotation points to the directory holding documentation source files, resolved relative to the entity descriptor's location. That is why `mkdocs.yml` and `docs/` sit alongside `catalog-info.yaml` in this lesson. When registering sources differently, verify that the TechDocs processor can actually read that location.
 
-**Thử đọc owner:** trang Component có thể hiển thị chữ `platform-team` ngay cả khi Group chưa được nạp. Hãy bấm liên kết owner để kiểm tra có trang Group tương ứng; nếu không, cần đăng ký `group.yaml` hoặc sửa tham chiếu.
+**Test reading owner:** A Component page can display the text `platform-team` even when the Group has not been ingested yet. Click the owner link to check whether the corresponding Group page exists; if not, register `group.yaml` or fix the reference.
 
-### 4.3 Template Scaffolder: `template/template.yaml`
+### 4.3 Scaffolder Template: `template/template.yaml`
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: lab-hello-service
-  title: Lab - Thu tham so dich vu
-  description: Template demo ghi log, khong tao tai nguyen ngoai
+  title: Lab - Test Service Parameters
+  description: Logging demo template, creates no external resources
   tags:
     - demo
 spec:
   owner: group:default/platform-team
   type: service
   parameters:
-    - title: Thông tin dịch vụ
+    - title: Service Information
       required:
         - name
       properties:
         name:
-          title: Tên dịch vụ
+          title: Service Name
           type: string
-          description: Dùng chữ thường, số và dấu gạch ngang
+          description: Use lowercase letters, numbers, and hyphens
           pattern: '^[a-z0-9][a-z0-9-]*$'
         description:
-          title: Mô tả
+          title: Description
           type: string
-          default: Dịch vụ thử nghiệm Backstage
+          default: Backstage lab service
   steps:
     - id: summary
-      name: Ghi log thông tin đã nhập
+      name: Log entered parameters
       action: debug:log
       input:
-        message: 'Đã nhận yêu cầu tạo dịch vụ ${{ parameters.name }}'
+        message: 'Received request to create service ${{ parameters.name }}'
 ```
 
-Cách đọc template:
+How to read the template:
 
-- `kind: Template` biến YAML thành một entity cho Catalog và một lựa chọn trong Create.
-- `parameters` mô tả form; `required` và `pattern` hạn chế đầu vào không hợp lệ.
-- `${{ parameters.name }}` thay bằng giá trị đã nhập khi action chạy.
-- `steps` là chuỗi công việc. `debug:log` ghi thông tin vào task log, không tạo repository, CI job hay entity mới.
-- Action phải có trên Scaffolder backend. Với backend đã tùy biến, kiểm tra danh sách action thực tế nếu gặp lỗi `Unknown action ID`.
+- `kind: Template` makes the YAML an entity in the Catalog and an option on Create.
+- `parameters` defines the form; `required` and `pattern` constrain invalid inputs.
+- `${{ parameters.name }}` substitutes the entered value when the action executes.
+- `steps` is the task sequence. `debug:log` writes messages to task logs without creating repositories, CI jobs, or new entities.
+- Actions must exist on the Scaffolder backend. On customized backends, inspect the registered action list if you hit `Unknown action ID`.
 
-Ví dụ không cần cấu hình provider Git vì không dùng `publish:github` hoặc action ghi ra hệ thống bên ngoài. Khi học xong, có thể thay action demo bằng chuỗi `fetch:template`, publish Git và `catalog:register` tùy quyền của môi trường.
+This example requires no Git provider configuration because it does not invoke `publish:github` or external write actions. Later, you can replace the demo action with `fetch:template`, Git publishing, and `catalog:register` according to environment permissions.
 
-### 4.4 Nguồn TechDocs: `mkdocs.yml` và Markdown
+### 4.4 TechDocs Source: `mkdocs.yml` and Markdown
 
-Tệp `examples/backstage-lab/mkdocs.yml`:
+File `examples/backstage-lab/mkdocs.yml`:
 
 ```yaml
 site_name: Demo Payment Service
 nav:
-  - Tổng quan: index.md
+  - Overview: index.md
   - Runbook: runbook.md
 plugins:
   - techdocs-core
 ```
 
-Tệp `examples/backstage-lab/docs/index.md`:
+File `examples/backstage-lab/docs/index.md`:
 
 ```markdown
 # Demo Payment Service
 
-Đây là tài liệu mẫu của module DEVOPS_BACKSTAGE.
+This is sample documentation for the DEVOPS_BACKSTAGE module.
 
-## Mục tiêu
+## Objectives
 
-- Tìm service trong Software Catalog.
-- Xác nhận owner là Platform Team.
-- Truy cập runbook từ trang entity.
+- Locate the service in Software Catalog.
+- Confirm owner is Platform Team.
+- Access the runbook from the entity page.
 
-[Đọc runbook](runbook.md)
+[Read runbook](runbook.md)
 ```
 
-Tệp `examples/backstage-lab/docs/runbook.md`:
+File `examples/backstage-lab/docs/runbook.md`:
 
 ```markdown
 # Runbook
 
-## Kiểm tra nhanh
+## Quick Check
 
-1. Mở Catalog và tìm Demo Payment Service.
-2. Xác nhận owner là platform-team.
-3. Mở tab Docs và đọc tài liệu này.
+1. Open Catalog and locate Demo Payment Service.
+2. Confirm owner is platform-team.
+3. Open the Docs tab and read this document.
 
-## Khi tài liệu không mở được
+## When Documentation Fails to Open
 
-- Kiểm tra annotation backstage.io/techdocs-ref.
-- Kiểm tra mkdocs.yml và thư mục docs/.
-- Kiểm tra log generator và publisher.
+- Check the backstage.io/techdocs-ref annotation.
+- Check mkdocs.yml and the docs/ folder.
+- Check generator and publisher logs.
 ```
 
-`mkdocs.yml` xác định tên site, cấu trúc navigation và plugin dựng TechDocs. Markdown trong `docs/` là dữ liệu nguồn; nó cần được generator xử lý và publisher cung cấp để frontend đọc được.
+`mkdocs.yml` defines the site name, navigation structure, and the TechDocs build plugin. Markdown files under `docs/` are source content; they must be processed by a generator and served by a publisher so the frontend can display them.
 
-## 5. Đăng ký Group, Component và Template vào Catalog
+## 5. Registering Group, Component, and Template in Catalog
 
-### 5.1 Cách trực tiếp: khai báo catalog locations
+### 5.1 Direct Method: Declaring Catalog Locations
 
-Trong cấu hình đang được **Backstage backend** nạp, thường là `app-config.yaml` hoặc file cấu hình dev đang sử dụng, bổ sung các mục sau vào danh sách `catalog.locations` hiện có:
+In the configuration loaded by the **Backstage backend**—typically `app-config.yaml` or your active dev config file—append these entries to the existing `catalog.locations` list:
 
 ```yaml
 catalog:
@@ -290,87 +290,87 @@ catalog:
         - allow: [Template]
 ```
 
-Đây là ví dụ cho monorepo thông dụng với backend làm việc từ `packages/backend`, nên cần kiểm tra cách backend diễn giải đường dẫn `../../examples/...`. Nếu backend chạy trong container/pod không có các file tương ứng, `type: file` sẽ không hoạt động cho dù file tồn tại trên laptop.
+This example targets a common monorepo where the backend runs from `packages/backend`, so verify how the backend resolves `../../examples/...` paths. If the backend runs inside a container/pod lacking those files, `type: file` will not work even though the files exist on your laptop.
 
-**Cách áp dụng:** gộp các location mới vào cùng `catalog.locations` hiện có; không nhân đôi khóa `catalog`/`locations` hoặc xóa location của project. Backend có thể cần khởi động lại để nhận cấu hình mới. Sau khi nhận cấu hình, Catalog xử lý entity bất đồng bộ nên giao diện có thể cập nhật sau một khoảng ngắn.
+**How to apply:** merge the new locations into the existing `catalog.locations` array; do not duplicate the `catalog`/`locations` keys or delete existing project locations. The backend may require a restart to pick up the new configuration. Afterward, Catalog processes entities asynchronously, so the UI may update after a brief moment.
 
-`rules` giới hạn những kind được chấp nhận từ location. Phần Group được nạp riêng để liên kết `owner` của Component và Template có thể phân giải. Không đăng ký trùng location nếu cùng dữ liệu đã có từ một provider khác.
+`rules` restricts which entity kinds are accepted from each location. The Group is loaded explicitly so `owner` links on the Component and Template resolve cleanly. Do not register duplicate locations if the same entities already come from another provider.
 
-### 5.2 Cách qua Git URL: đăng ký từ giao diện
+### 5.2 Git URL Method: Registering from the UI
 
-Nếu môi trường có Git integration và cho phép đăng ký qua giao diện, có thể commit bộ file vào repo sandbox rồi dùng **Catalog → Register Existing Component** (hoặc mục tương đương) để đăng ký URL của YAML nguồn.
+If the environment has Git integration and allows UI registration, you can commit these files to a sandbox repo and use **Catalog → Register Existing Component** (or equivalent) to register the source YAML URLs.
 
-1. Đảm bảo backend có quyền đọc repository và có thể nhận nội dung raw của `catalog-info.yaml`.
-2. Đăng ký URL YAML, xem màn hình preview/validation trước khi xác nhận.
-3. Đăng ký `group.yaml` và `template/template.yaml` theo quy trình quản trị tương ứng nếu policy cho phép.
-4. Kiểm tra entity xuất hiện ở Catalog và template xuất hiện ở Create.
-5. Giữ `mkdocs.yml` và `docs/` cùng cây nguồn tham chiếu bởi annotation để TechDocs có thể đọc được.
+1. Ensure the backend has read access to the repository and can fetch raw contents of `catalog-info.yaml`.
+2. Register the YAML URL and review the preview/validation screen before confirming.
+3. Register `group.yaml` and `template/template.yaml` through the appropriate administrative workflow if policies allow.
+4. Confirm entities appear in Catalog and the template appears in Create.
+5. Keep `mkdocs.yml` and `docs/` in the same source tree referenced by the annotation so TechDocs can read them.
 
-Một số portal giới hạn quyền register hoặc chỉ nhận entity từ provider/PR đã được duyệt. Trong trường hợp đó, dùng quy trình đăng ký đã được triển khai; không tự ý thêm quyền chỉ để thử.
+Some portals restrict registration permissions or only accept entities from approved providers or pull requests. In that case, follow the established registration workflow; do not grant extra permissions solely for experimentation.
 
-### 5.3 Kiểm tra Catalog
+### 5.3 Checking the Catalog
 
-Mở Catalog, lọc **Component**, tìm `demo-payment`. Một ứng dụng có thể dùng route tương tự:
+Open Catalog, filter by **Component**, and search for `demo-payment`. An application may use a route similar to:
 
 ```text
 /catalog/default/component/demo-payment
 ```
 
-Kết quả dự kiến: `Demo Payment Service`, Type `service`, Lifecycle `experimental`, hai tags và Owner `platform-team`. Bấm owner để xác nhận entity Group thực sự tồn tại. Kiểm tra annotation `backstage.io/techdocs-ref` bằng metadata hoặc Catalog API khi cần.
+Expected result: `Demo Payment Service`, Type `service`, Lifecycle `experimental`, two tags, and Owner `platform-team`. Click the owner to confirm the Group entity genuinely exists. Check the `backstage.io/techdocs-ref` annotation via metadata or the Catalog API when needed.
 
-Một API route tham khảo của Catalog:
+Reference Catalog API route:
 
 ```http
 GET /api/catalog/entities/by-name/component/default/demo-payment
 ```
 
-Endpoint thực tế có thể nằm ở host backend riêng và yêu cầu credentials hợp lệ. Đừng hardcode host từ ví dụ dev vào ứng dụng production.
+The actual endpoint may reside on a separate backend host and require valid credentials. Never hardcode dev hostnames into production applications.
 
-## 6. Chạy Software Template mẫu
+## 6. Running the Sample Software Template
 
-1. Mở **Create** và tìm template `Lab - Thu tham so dich vu` hoặc `lab-hello-service`.
-2. Kiểm tra form hiển thị `Tên dịch vụ` và `Mô tả`; tên là trường bắt buộc.
-3. Nhập `Demo Payment` để thấy kiểm tra mẫu ký tự; sau đó sửa thành `demo-reporting`.
-4. Bấm **Create** hoặc **Run** theo giao diện. Ghi lại Task ID khi Scaffolder nhận request.
-5. Mở log, tìm step `summary`. Kết quả mong đợi là dòng tương đương `Đã nhận yêu cầu tạo dịch vụ demo-reporting`.
-6. Xác nhận trạng thái cuối của task là thành công. Nếu thất bại, mở lỗi của step thay vì chỉ nhìn thông báo chung.
+1. Open **Create** and locate `Lab - Test Service Parameters` or `lab-hello-service`.
+2. Confirm the form displays `Service Name` and `Description`; name is required.
+3. Enter `Demo Payment` to observe pattern validation; then correct it to `demo-reporting`.
+4. Click **Create** or **Run** per the UI. Record the Task ID once Scaffolder accepts the request.
+5. Open the logs and find the `summary` step. Expected output is a line equivalent to `Received request to create service demo-reporting`.
+6. Verify the task's final status is succeeded. If it fails, inspect the failing step's error rather than looking only at a generic banner.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Dev as Lập trình viên
+    actor Dev as Developer
     participant UI as Create UI
     participant S as Scaffolder backend
     participant W as Task worker
-    Dev->>UI: Nhập name=demo-reporting
+    Dev->>UI: Enter name=demo-reporting
     UI->>S: Submit Template + parameters
     S-->>UI: taskId
-    S->>W: Chạy task
+    S->>W: Execute task
     W->>W: debug:log
-    W-->>S: Log + kết quả
-    UI->>S: Theo dõi trạng thái
+    W-->>S: Logs + result
+    UI->>S: Poll status
     S-->>UI: succeeded / failed
-    UI-->>Dev: Trang task + log
+    UI-->>Dev: Task page + logs
 ```
 
-**Điều cần rút ra:** việc nhìn thấy template trong Create chứng minh entity Template đã được Catalog nhận. Việc task chạy thành công chứng minh Scaffolder có thể tiếp nhận request và chạy action. Bộ mẫu này **không hề tạo repository hay Component mới**, vì `debug:log` chỉ ghi log.
+**Key takeaway:** Seeing the template in Create proves the Template entity was ingested by Catalog. The task succeeding proves Scaffolder can accept requests and run actions. This sample **does not create any repository or new Component**, because `debug:log` only writes logs.
 
-Một template tự phục vụ thực tế có thể thêm chuỗi action:
+A real self-service template might add an action chain like:
 
 ```text
-fetch:template (dựng skeleton có catalog-info.yaml + docs/)
-    -> publish:github hoặc action nhà cung cấp Git tương ứng
+fetch:template (scaffold skeleton with catalog-info.yaml + docs/)
+    -> publish:github or corresponding Git provider action
     -> catalog:register
-    -> output links tới repository / entity
+    -> output links to repository / entity
 ```
 
-Các bước publish phụ thuộc Git integration, permission và secret server side. Đừng thêm token vào template YAML hoặc tham số form hiển thị công khai.
+Publishing steps depend on Git integrations, permissions, and server-side secrets. Never place tokens inside template YAML or publicly visible form parameters.
 
-## 7. Mở TechDocs gắn với Component
+## 7. Opening TechDocs Attached to the Component
 
-### 7.1 Xác nhận backend có thể dựng và phát hành tài liệu
+### 7.1 Confirming the Backend Can Build and Publish Documentation
 
-TechDocs frontend và backend phải được cài/đăng ký, và hệ thống phải có generator/publisher phù hợp. Một cấu hình dev phổ biến, **chỉ dùng nếu môi trường hỗ trợ Docker**, là:
+TechDocs frontend and backend must be installed/registered, and the system needs an appropriate generator/publisher. A common dev configuration, **to be used only if the environment supports Docker**, is:
 
 ```yaml
 techdocs:
@@ -381,30 +381,30 @@ techdocs:
     type: local
 ```
 
-- `builder: local`: cho phép backend dựng tài liệu trong môi trường thử nghiệm.
-- `generator.runIn: docker`: cần Docker chạy được từ nơi backend đang chạy.
-- `publisher.type: local`: dùng storage local, phù hợp dev một instance; môi trường production nhiều replica thường cần object storage và CI build.
-- Nếu chọn `runIn: local` thay cho Docker, máy backend cần bộ MkDocs/`mkdocs-techdocs-core` tương thích.
+- `builder: local`: lets the backend build documentation in a lab environment.
+- `generator.runIn: docker`: requires Docker to be runnable from where the backend executes.
+- `publisher.type: local`: uses local storage, suitable for single-instance dev; multi-replica production typically requires object storage and CI builds.
+- If choosing `runIn: local` instead of Docker, the backend host needs compatible MkDocs/`mkdocs-techdocs-core` packages installed.
 
-Hãy gộp vào cấu hình `techdocs` hiện có, giữ mô hình build/publish của portal nếu nhóm đang dùng CI và storage dùng chung. Một đoạn YAML không tự cài plugin frontend/backend.
+Merge settings into the existing `techdocs` block, preserving your team's build/publish model if using CI and shared storage. A YAML snippet alone does not install frontend/backend plugins.
 
-### 7.2 Đọc trang mẫu và runbook
+### 7.2 Reading the Sample Page and Runbook
 
-1. Mở Catalog → `Demo Payment Service`.
-2. Chọn tab **Docs**, nếu ứng dụng đã thêm content route. Hoặc mở danh sách **Docs** và tìm entity này.
-3. Trang đầu nên có tiêu đề `Demo Payment Service`, nội dung và liên kết `Đọc runbook`.
-4. Mở **Runbook**, kiểm tra các bước tương ứng với service vừa xem.
-5. Nếu không thấy Docs, kiểm tra annotation và frontend TechDocs plugin; nếu thấy nhưng nội dung lỗi, kiểm tra nguồn, generator và publisher.
+1. Open Catalog → `Demo Payment Service`.
+2. Select the **Docs** tab if the app includes that content route, or open the **Docs** list and find this entity.
+3. The landing page should show the heading `Demo Payment Service`, body text, and the `Read runbook` link.
+4. Open **Runbook** and review the steps for the service.
+5. If Docs is missing, check the annotation and frontend TechDocs plugin; if it appears yet content fails, inspect the source files, generator, and publisher.
 
-Một route TechDocs frontend thường gặp:
+A typical TechDocs frontend route:
 
 ```text
 /docs/default/component/demo-payment
 ```
 
-Đây là route minh họa; portal có thể tùy biến. Việc Component hiện trong Catalog **không bảo đảm** tài liệu đã được dựng và publish.
+This route is illustrative; portals may customize it. Having a Component visible in Catalog **does not guarantee** its documentation has been built and published.
 
-### 7.3 Nguồn và output là hai lớp khác nhau
+### 7.3 Source and Output Are Two Separate Layers
 
 ```mermaid
 flowchart LR
@@ -412,99 +412,99 @@ flowchart LR
   B --> C["MkDocs / TechDocs generator"]
   C --> D["Publisher / Storage"]
   D --> E["TechDocs backend"]
-  E --> F["Trang Docs trên browser"]
+  E --> F["Docs page in browser"]
 ```
 
-Nếu sửa `docs/index.md` mà portal vẫn hiện nội dung cũ, hãy kiểm tra quá trình build/publish, thời điểm refresh, storage/cache và entity đang được mở. Catalog processing và TechDocs publishing là hai chu kỳ riêng.
+If editing `docs/index.md` leaves old content on the portal, inspect build/publish execution, refresh cadence, storage/cache, and which entity is open. Catalog processing and TechDocs publishing are two separate cycles.
 
-## 8. Thực hành cập nhật và quan sát
+## 8. Hands-On Updating and Observing
 
-Để chứng minh bạn hiểu nguồn dữ liệu của từng chức năng, làm hai thử nghiệm nhỏ:
+To verify you understand each capability's data source, perform two small experiments:
 
-**Thử nghiệm A — Catalog:** sửa `metadata.description` của `demo-payment` từ “Service mô phỏng...” thành “Service mô phỏng đã cập nhật”. Chờ Catalog ingest lại hoặc chạy cơ chế refresh được môi trường hỗ trợ; tải lại entity. Kiểm tra description mới. Đừng đổi `metadata.name` vì đó là danh tính entity.
+**Experiment A — Catalog:** Update `metadata.description` on `demo-payment` from "Simulated service..." to "Updated simulated service". Wait for Catalog re-ingestion or trigger the environment's supported refresh mechanism; reload the entity. Verify the updated description. Do not change `metadata.name`, as that defines entity identity.
 
-**Thử nghiệm B — TechDocs:** thêm vào `docs/index.md` một đoạn “Đây là phiên bản cập nhật lần 2”. Nếu backend dùng local builder, xác minh generator đã dựng lại; nếu dùng CI publisher, cho pipeline publish chạy theo quy trình nhóm. Mở lại trang Docs và kiểm tra nội dung.
+**Experiment B — TechDocs:** Add a line "This is updated version 2" to `docs/index.md`. If the backend uses a local builder, confirm the generator rebuilds; if using a CI publisher, run the publish pipeline per team workflow. Reopen the Docs page and verify the content.
 
-Khi catalog đã cập nhật nhưng Docs chưa đổi, đừng cho rằng một trong hai bị lỗi: chúng có thể dùng lịch làm mới và bộ lưu trữ khác nhau.
+When Catalog updates while Docs has not changed yet, do not assume either is broken: they may operate on different refresh schedules and storage backends.
 
-## 9. Lỗi thường gặp và trình tự khắc phục
+## 9. Common Errors and Troubleshooting Sequence
 
-| Triệu chứng | Kiểm tra trước tiên | Hướng xử lý |
+| Symptom | Check First | Resolution |
 |---|---|---|
-| Không thấy `demo-payment` | Catalog location, đường dẫn nguồn, backend log | Sửa target từ nơi backend chạy và xem lỗi ingestion |
-| Owner không mở được | Group chưa được nạp hoặc ref sai | Đăng ký `group.yaml`, đối chiếu `group:default/platform-team` |
-| Entity xung đột | Hai nguồn cung cấp cùng kind/namespace/name | Chọn một nguồn có thẩm quyền, bỏ đăng ký trùng |
-| Không thấy template ở Create | Template chưa nạp, rules chặn hoặc frontend Scaffolder thiếu | Kiểm tra Template trong Catalog, plugin và route |
-| Form không cho submit | `required` hoặc `pattern` không đạt | Dùng `demo-reporting` |
-| Task lỗi `Unknown action` | Backend chưa có `debug:log` | Kiểm tra action registry của Scaffolder |
-| Task đã submit nhưng chưa xong | Worker còn chạy hoặc step lỗi | Mở task log/trạng thái, không suy luận từ Task ID |
-| Không thấy tab Docs | Thiếu annotation hoặc frontend TechDocs content | Kiểm tra entity metadata và plugin frontend |
-| Docs 404 | Nguồn sai, chưa build/publish hoặc storage thiếu | Kiểm tra `dir:.`, `mkdocs.yml`, log generator/publisher |
-| Generator lỗi | Docker/MkDocs/techdocs-core chưa sẵn sàng | Kiểm tra môi trường generator và version |
-| Docs chưa cập nhật | CI publish chưa chạy, output cũ hoặc cache | Kiểm tra pipeline và publisher |
-| HTTP 401/403 | Không có credentials hoặc thiếu quyền | Kiểm tra auth và permission policy |
-| HTTP 502 / timeout | Backend không truy cập được Git/storage/downstream | Kiểm tra mạng, DNS, TLS và log backend |
+| `demo-payment` missing | Catalog locations, source path, backend logs | Fix target relative to where backend runs and check ingestion errors |
+| Owner link fails to open | Group not ingested or wrong ref | Register `group.yaml`, check `group:default/platform-team` |
+| Entity conflict | Two sources provide the same kind/namespace/name | Pick one authoritative source and remove duplicate registration |
+| Template missing in Create | Template not ingested, blocked by rules, or Scaffolder frontend missing | Check Template in Catalog, plugins, and routes |
+| Form refuses to submit | `required` or `pattern` failed validation | Use `demo-reporting` |
+| Task fails with `Unknown action` | Backend lacks `debug:log` | Inspect Scaffolder action registry |
+| Task submitted but incomplete | Worker still running or step failed | Open task logs/status; do not infer outcome from Task ID |
+| Docs tab missing | Missing annotation or frontend TechDocs content | Check entity metadata and frontend plugin |
+| Docs 404 | Wrong source, unbuilt/unpublished, or missing storage | Check `dir:.`, `mkdocs.yml`, generator/publisher logs |
+| Generator error | Docker/MkDocs/techdocs-core not ready | Check generator environment and versions |
+| Docs stale | CI publish hasn't run, old output, or cache | Inspect pipeline and publisher |
+| HTTP 401/403 | Missing credentials or insufficient permissions | Check auth and permission policies |
+| HTTP 502 / timeout | Backend cannot reach Git/storage/downstream | Inspect networking, DNS, TLS, and backend logs |
 
-Trình tự debug khuyến nghị:
+Recommended debugging order:
 
-1. Trong **Browser DevTools → Network**, xác định request hỏng, URL, method, status và response không nhạy cảm.
-2. Trên **backend**, kiểm tra plugin Catalog, Scaffolder hoặc TechDocs đang chạy và route được đăng ký.
-3. Theo chức năng: Catalog → location/entity processing; Template → task/step/action; Docs → nguồn Markdown → generator → publisher/storage.
-4. Với môi trường container, kiểm tra file và mạng từ **bên trong môi trường backend**. File có trên laptop chưa chắc tồn tại trong container.
-5. Kiểm tra xác thực và phân quyền ở backend. Tránh đăng Authorization header, token, cookies hoặc secret lên log hỗ trợ.
+1. In **Browser DevTools → Network**, identify the failing request, URL, method, status, and non-sensitive response.
+2. On the **backend**, verify Catalog, Scaffolder, or TechDocs plugins are running with routes registered.
+3. By feature: Catalog → location/entity processing; Template → task/step/action; Docs → Markdown source → generator → publisher/storage.
+4. For container environments, verify files and network connectivity from **inside the backend environment**. Files on your laptop are not necessarily present inside the container.
+5. Check authentication and authorization on the backend. Avoid posting Authorization headers, tokens, cookies, or secrets in support logs.
 
-## 10. Nối ba tính năng thành workflow tự phục vụ
+## 10. Connecting All Three Capabilities into a Self-Service Workflow
 
-Bộ mẫu đầu tiên cho phép đọc Component, chạy task demo và đọc TechDocs. Bước phát triển tiếp theo của **DEVOPS_BACKSTAGE** là tạo service có thật bằng Software Template:
+The initial sample set lets you read a Component, run a demo task, and read TechDocs. The next step in **DEVOPS_BACKSTAGE** is creating a real service via a Software Template:
 
 ```mermaid
 flowchart TD
-  U["Lập trình viên"] --> T["Chọn Software Template"]
-  T --> P["Nhập tham số + owner"]
+  U["Developer"] --> T["Select Software Template"]
+  T --> P["Enter parameters + owner"]
   P --> S["Scaffolder task"]
-  S --> F["Sinh skeleton repository<br/>catalog-info.yaml + mkdocs.yml + docs/"]
-  F --> G["Publish qua Git integration"]
+  S --> F["Generate repository skeleton<br/>catalog-info.yaml + mkdocs.yml + docs/"]
+  F --> G["Publish via Git integration"]
   G --> R["Catalog register / ingest"]
-  R --> C["Component + owner xuất hiện"]
-  G --> CI["CI build và publish TechDocs"]
-  CI --> D["Trang Docs trong entity"]
+  R --> C["Component + owner appear"]
+  G --> CI["CI builds and publishes TechDocs"]
+  CI --> D["Docs page on entity"]
 ```
 
-Những vấn đề cần thiết kế khi đưa vào production:
+Design considerations when moving to production:
 
-- **Danh tính và quyền:** người dùng nào được tạo service, chỉ định owner, chạy action Git và deploy?
-- **Quyền tối thiểu:** token publishing Git được cấp ở backend hoặc secret store, không đặt vào frontend bundle hoặc log task.
-- **Chống tạo trùng:** hai lần submit cùng tên cần quy tắc idempotency, kiểm tra tên repository và thông báo lỗi rõ.
-- **Lỗi giữa chừng:** nếu repo đã tạo nhưng `catalog:register` thất bại, cần biết tài nguyên đã tồn tại và thiết kế cơ chế retry/cleanup.
-- **Độ mới dữ liệu:** task tạo repo thành công không có nghĩa Catalog và TechDocs đã cập nhật; chúng có ingestion/publishing riêng.
-- **Quan sát:** giữ task ID, mã lỗi, correlation ID, log từng action và trạng thái pipeline để tìm lỗi xuyên suốt.
+- **Identity and permissions:** which users may create services, assign owners, execute Git actions, and deploy?
+- **Least privilege:** Git publishing tokens are provisioned on the backend or in a secret store, never placed in frontend bundles or task logs.
+- **Idempotency / duplicate prevention:** submitting the same name twice needs idempotency rules, repository name checks, and clear error messages.
+- **Partial failure handling:** if the repository is created yet `catalog:register` fails, you need to recognize the resource already exists and design retry/cleanup mechanisms.
+- **Data freshness:** a repo creation task succeeding does not mean Catalog and TechDocs are updated immediately; they have separate ingestion/publishing cycles.
+- **Observability:** retain task IDs, error codes, correlation IDs, per-action logs, and pipeline states for end-to-end troubleshooting.
 
-## 11. Checklist hoàn thành
+## 11. Completion Checklist
 
-- [ ] Truy cập được portal và xác định vị trí Catalog, Create, Docs (hoặc route tương đương).
-- [ ] `component:default/demo-payment` có đầy đủ tên, loại, lifecycle và tags.
-- [ ] Owner `group:default/platform-team` có entity Group và được liên kết đúng.
-- [ ] `template:default/lab-hello-service` xuất hiện trong Create.
-- [ ] Form từ chối tên không hợp lệ, chấp nhận `demo-reporting`.
-- [ ] Scaffolder tạo task, chạy step `summary` và có log mong đợi.
-- [ ] TechDocs hiển thị `docs/index.md` và điều hướng tới `runbook.md`.
-- [ ] Giải thích được vì sao Catalog đã nhận metadata nhưng Docs vẫn có thể chưa publish.
-- [ ] Phân biệt demo ghi log với template thực sự sinh source, publish Git và register entity.
-- [ ] Không xuất hiện secret/token trong YAML ví dụ, frontend hay log/ảnh chụp kiểm chứng.
+- [ ] Can access the portal and locate Catalog, Create, and Docs (or equivalent routes).
+- [ ] `component:default/demo-payment` displays complete name, type, lifecycle, and tags.
+- [ ] Owner `group:default/platform-team` has a Group entity and links properly.
+- [ ] `template:default/lab-hello-service` appears in Create.
+- [ ] Form rejects invalid names and accepts `demo-reporting`.
+- [ ] Scaffolder creates a task, executes the `summary` step, and outputs expected logs.
+- [ ] TechDocs displays `docs/index.md` and navigates to `runbook.md`.
+- [ ] Can explain why Catalog may already have metadata while Docs is still unpublished.
+- [ ] Can distinguish a logging demo from a template that generates source code, publishes to Git, and registers entities.
+- [ ] No secrets/tokens appear in example YAML, frontend code, or verification logs/screenshots.
 
-**Tiêu chí đạt:** bạn có bằng chứng từ UI hoặc log cho cả ba chức năng và giải thích được dữ liệu nguồn, xử lý backend và đầu ra tương ứng. Nếu thiếu plugin hoặc môi trường dựng TechDocs, ghi lại chính xác điểm thiếu thay vì đánh dấu thành công.
+**Pass Criteria:** You have UI or log evidence for all three features and can explain their source data, backend processing, and corresponding outputs. If a plugin or TechDocs build environment is missing, document the exact missing component instead of marking success.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. `metadata.name` và `metadata.title` khác nhau thế nào trên trang Catalog?
-2. Vì sao `spec.owner` hiển thị chữ platform-team chưa đủ chứng minh Group đã tồn tại?
-3. Khi template xuất hiện ở Create nhưng task chạy lỗi, bạn kiểm tra phần nào trước?
-4. `debug:log` có tạo repository `demo-reporting` không? Bước nào cần thêm để có repository?
-5. Vì sao file `docs/index.md` đã tồn tại nhưng trang Docs vẫn có thể trả 404?
-6. Thay đổi `catalog-info.yaml` và thay đổi `docs/index.md` đi qua những pipeline cập nhật nào?
-7. Bạn sẽ giải quyết thế nào khi người dùng tạo service thành công nhưng đăng ký Catalog thất bại?
+1. How do `metadata.name` and `metadata.title` differ on the Catalog page?
+2. Why is seeing `platform-team` in `spec.owner` insufficient to prove the Group entity exists?
+3. When a template appears in Create but the task fails during execution, what do you check first?
+4. Does `debug:log` create a `demo-reporting` repository? What steps must be added to create one?
+5. Why might `docs/index.md` exist yet the Docs page still returns 404?
+6. Through which update pipelines do edits to `catalog-info.yaml` versus `docs/index.md` travel?
+7. How would you handle a case where a user creates a service successfully yet Catalog registration fails?
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Backstage — Getting Started](https://backstage.io/docs/getting-started/)
 - [Software Catalog — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
@@ -514,4 +514,4 @@ Những vấn đề cần thiết kế khi đưa vào production:
 - [TechDocs — Getting Started](https://backstage.io/docs/features/techdocs/getting-started/)
 - [TechDocs — CI/CD Setup](https://backstage.io/docs/features/techdocs/configuring-ci-cd/)
 
-> **Lưu ý phiên bản:** Backstage có nhiều phiên bản backend/frontend và cách tổ chức plugin khác nhau; hãy đối chiếu phiên bản đang chạy, đặc biệt ở bước đăng ký Catalog location, danh sách Scaffolder actions và cấu hình TechDocs. Ví dụ được thiết kế cho thực hành sandbox và chưa bao gồm quy trình publish lên production.
+> **Version Note:** Backstage spans multiple backend/frontend versions and plugin packaging patterns; verify against your running version, especially for Catalog location registration, Scaffolder action lists, and TechDocs configuration. Examples are designed for sandbox practice and do not cover production publishing pipelines.

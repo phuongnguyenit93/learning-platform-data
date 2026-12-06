@@ -1,22 +1,22 @@
-# Cấu hình máy chủ TCP độc lập qua spring.rsocket.server
+# Configuring a Standalone TCP Server via spring.rsocket.server
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Boot có thể khởi động một RSocket server TCP độc lập cùng với ứng dụng. Server lắng nghe trên một cổng TCP riêng, nhận các request RSocket và định tuyến chúng tới handler Spring. Cách triển khai này phù hợp khi service Java cần giao tiếp realtime hoặc service-to-service mà không đi qua HTTP/WebSocket.
+Spring Boot can launch a standalone RSocket TCP server alongside your application. The server listens on a dedicated TCP port, receives RSocket requests, and routes them to Spring handlers. This deployment model fits when Java services require realtime or service-to-service communication without going through HTTP/WebSocket.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cổng HTTP của Spring Boot với cổng TCP của RSocket server.
-- Thêm dependency cần thiết để Spring Boot tự cấu hình RSocket server.
-- Cấu hình transport TCP và port bằng spring.rsocket.server.
-- Viết handler bằng @MessageMapping để nhận request RSocket.
-- Kết nối client bằng RSocketRequester qua TCP.
-- Kiểm tra server đã bind đúng địa chỉ và port.
-- Triển khai TCP endpoint trong môi trường container hoặc mạng nội bộ.
+- Distinguish Spring Boot's HTTP port from the RSocket server's TCP port.
+- Add the dependencies required for Spring Boot to auto-configure an RSocket server.
+- Configure the TCP transport and port using `spring.rsocket.server`.
+- Write handlers with `@MessageMapping` to receive RSocket requests.
+- Connect a client using `RSocketRequester` over TCP.
+- Verify that the server has bound to the expected address and port.
+- Deploy a TCP endpoint in container or internal network environments.
 
-## Máy chủ TCP độc lập là gì?
+## What Is a Standalone TCP Server?
 
-Một ứng dụng Spring Boot có thể đồng thời cung cấp HTTP endpoint và RSocket endpoint. Hai endpoint này có thể sử dụng hai cổng khác nhau:
+A Spring Boot application can simultaneously expose an HTTP endpoint and an RSocket endpoint. These two endpoints can use two different ports:
 
 ~~~mermaid
 flowchart TB
@@ -29,18 +29,18 @@ flowchart TB
     C2[RSocket client] --> RP
 ~~~
 
-Ví dụ:
+For example:
 
-- HTTP server lắng nghe ở port 8080 để cung cấp REST API, health endpoint hoặc trang quản trị.
-- RSocket server lắng nghe ở port 7000 để nhận request-response, fire-and-forget, request-stream và request-channel.
+- The HTTP server listens on port 8080 to serve REST APIs, health endpoints, or admin pages.
+- The RSocket server listens on port 7000 to receive request-response, fire-and-forget, request-stream, and request-channel interactions.
 
-Cụm từ **độc lập** có nghĩa RSocket TCP listener có transport và cổng riêng. Nó không phải endpoint WebSocket được nâng cấp từ HTTP server. Client RSocket TCP mở kết nối TCP trực tiếp đến host và port của RSocket server.
+The term **standalone** means the RSocket TCP listener has its own transport and port. It is not a WebSocket endpoint upgraded from the HTTP server. An RSocket TCP client opens a direct TCP connection to the RSocket server's host and port.
 
-Cổng HTTP được cấu hình bằng server.port. Cổng RSocket được cấu hình bằng spring.rsocket.server.port. Thay đổi một thuộc tính không tự động thay đổi thuộc tính còn lại.
+The HTTP port is configured via `server.port`. The RSocket port is configured via `spring.rsocket.server.port`. Changing one property does not automatically change the other.
 
-## Thêm dependency RSocket cho Spring Boot
+## Adding the RSocket Dependency to Spring Boot
 
-Với Maven, thêm starter RSocket vào ứng dụng:
+With Maven, add the RSocket starter to the application:
 
 ~~~xml
 <dependency>
@@ -49,15 +49,15 @@ Với Maven, thêm starter RSocket vào ứng dụng:
 </dependency>
 ~~~
 
-Nếu dự án đã dùng Spring Boot parent hoặc dependency management, để phiên bản starter được quản lý đồng bộ theo phiên bản Spring Boot của dự án. Không trộn tùy ý các phiên bản Spring Framework, RSocket và Reactor khác nhau.
+If the project uses the Spring Boot parent or dependency management, let the starter version be managed consistently with your project's Spring Boot version. Do not mix arbitrary versions of Spring Framework, RSocket, and Reactor.
 
-Starter cung cấp các thành phần cần thiết để Spring Boot tự cấu hình RSocket server và tích hợp message handler. Ứng dụng vẫn cần transport phù hợp cho TCP; cấu hình server và dependency phải tương thích với phiên bản Spring Boot đang sử dụng.
+The starter brings in the components needed for Spring Boot to auto-configure the RSocket server and integrate the message handler. The application still requires a suitable transport for TCP; server configuration and dependencies must be compatible with the Spring Boot version in use.
 
-Không cần tự tạo Netty server thủ công trong trường hợp thông thường. Spring Boot có thể tạo RSocket server từ cấu hình externalized và các handler được khai báo trong application context.
+Manual Netty server creation is unnecessary in normal cases. Spring Boot can create the RSocket server from externalized configuration and the handlers declared in the application context.
 
-## Cấu hình bằng application.yml
+## Configuring via application.yml
 
-Cấu hình tối thiểu để mở RSocket TCP server trên port 7000:
+Minimal configuration to open an RSocket TCP server on port 7000:
 
 ~~~yaml
 spring:
@@ -67,16 +67,16 @@ spring:
       port: 7000
 ~~~
 
-Hai thuộc tính quan trọng:
+Two key properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| spring.rsocket.server.transport | Chọn transport cho RSocket server; đặt tcp để mở TCP listener độc lập |
-| spring.rsocket.server.port | Port TCP mà RSocket server bind và lắng nghe |
+| `spring.rsocket.server.transport` | Selects the RSocket server transport; set `tcp` to open a standalone TCP listener |
+| `spring.rsocket.server.port` | The TCP port that the RSocket server binds and listens on |
 
-Với server độc lập, port là cấu hình bắt buộc. transport có giá trị mặc định là tcp trong Spring Boot; khai báo rõ transport giúp cấu hình dễ đọc và tránh nhầm với WebSocket.
+For a standalone server, `port` is required. `transport` defaults to `tcp` in Spring Boot; declaring `transport` explicitly makes configuration clearer and avoids confusion with WebSocket.
 
-Có thể đặt thêm địa chỉ bind nếu cần giới hạn interface mạng:
+You can also specify a bind address to restrict the network interface:
 
 ~~~yaml
 spring:
@@ -87,43 +87,43 @@ spring:
       port: 7000
 ~~~
 
-Khi bind vào 127.0.0.1, chỉ các tiến trình có thể truy cập loopback trên cùng môi trường mạng mới kết nối được. Khi chạy trong container, bind loopback bên trong container thường khiến client ở container hoặc máy khác không thể truy cập. Hãy chọn địa chỉ bind theo topology mạng và chính sách bảo mật của môi trường.
+When binding to `127.0.0.1`, only processes that can reach loopback within the same network namespace can connect. Inside containers, binding to loopback usually prevents clients in other containers or hosts from reaching the service. Choose the bind address based on network topology and environment security policies.
 
-Nếu cần nhận kết nối từ các interface của container hoặc máy chủ, cấu hình địa chỉ phù hợp với môi trường triển khai, đồng thời giới hạn truy cập bằng firewall, security group hoặc network policy.
+If the service needs to accept connections across container or host interfaces, configure a bind address suited to the deployment environment while restricting access with firewalls, security groups, or network policies.
 
-### Cấu hình bằng application.properties
+### Configuring via application.properties
 
-Cấu hình tương đương ở dạng properties:
+Equivalent configuration in properties format:
 
 ~~~properties
 spring.rsocket.server.transport=tcp
 spring.rsocket.server.port=7000
 ~~~
 
-Chỉ chọn một nguồn cấu hình chính cho cùng một môi trường để tránh khó xác định giá trị cuối cùng. Spring Boot có thể ghi đè cấu hình theo thứ tự ưu tiên của property source, ví dụ biến môi trường, tham số dòng lệnh hoặc file cấu hình profile.
+Use one primary configuration format per environment so the effective value remains easy to determine. Spring Boot can override properties according to its property source precedence, such as environment variables, command-line arguments, or profile-specific files.
 
-## Phân biệt TCP với WebSocket
+## Distinguishing TCP from WebSocket
 
-Spring Boot hỗ trợ nhiều transport RSocket. Với bài này, mục tiêu là TCP độc lập.
+Spring Boot supports multiple RSocket transports. In this lesson, the goal is standalone TCP.
 
-| Đặc điểm | TCP | WebSocket |
+| Characteristic | TCP | WebSocket |
 |---|---|---|
-| Cấu hình transport | tcp | websocket |
-| Cách client kết nối | TCP socket trực tiếp | WebSocket handshake qua HTTP |
-| Cổng thường dùng | Cổng TCP riêng của service | Có thể dùng cổng HTTP hoặc cổng riêng |
-| Client phù hợp | Java service, ứng dụng native có TCP | Trình duyệt và client hỗ trợ WebSocket |
-| Mapping path | Không dùng HTTP path | Có thể cấu hình mapping path |
-| Proxy/hạ tầng | Cần cho phép TCP tới port RSocket | Cần hỗ trợ HTTP Upgrade/WebSocket |
+| Transport property | `tcp` | `websocket` |
+| How clients connect | Direct TCP socket | WebSocket handshake over HTTP |
+| Typical port | Dedicated TCP port for the service | Can share HTTP port or use a dedicated port |
+| Suitable clients | Java services, native apps with TCP | Browsers and WebSocket-capable clients |
+| Mapping path | Does not use an HTTP path | Mapping path can be configured |
+| Proxy/infrastructure | Must permit TCP to the RSocket port | Must support HTTP Upgrade/WebSocket |
 
-Với TCP, không cấu hình mapping-path để thay cho route RSocket. Route được gửi trong metadata theo hợp đồng RSocket, rồi được ánh xạ tới handler như @MessageMapping.
+With TCP, do not configure `mapping-path` in place of RSocket routes. Routes are sent in metadata per the RSocket contract and mapped to handlers such as `@MessageMapping`.
 
-Trong ứng dụng WebFlux, Spring Boot có thể gắn RSocket WebSocket vào web server hiện có khi cấu hình mapping-path và transport là websocket, đồng thời không khai báo port RSocket độc lập. Bài này khai báo port và transport tcp nên server được khởi động như một listener riêng. Kiểu tích hợp WebSocket này cần Reactor Netty.
+In WebFlux applications, Spring Boot can attach RSocket WebSocket to the existing web server when `mapping-path` is configured with `transport: websocket` and no standalone RSocket port is specified. Because this lesson declares a `port` with `transport: tcp`, the server starts as a separate listener. That WebSocket integration mode requires Reactor Netty.
 
-Không thể dùng URL HTTP thông thường như http://host:7000 để gọi RSocket TCP. Client phải dùng RSocket transport tương ứng.
+Plain HTTP URLs like `http://host:7000` cannot be used to call RSocket TCP. Clients must use the corresponding RSocket transport.
 
-## Tạo handler nhận request
+## Creating Request Handlers
 
-Spring Messaging cho phép ánh xạ route RSocket vào method bằng @MessageMapping. Ví dụ server cung cấp route inventory.lookup:
+Spring Messaging maps RSocket routes to methods using `@MessageMapping`. Example server providing the `inventory.lookup` route:
 
 ~~~java
 package com.example.realtime;
@@ -156,16 +156,16 @@ class InventoryController {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- inventory.lookup là route logic mà client dùng để chọn handler.
-- InventoryRequest là payload data được deserialize thành object Java.
-- Mono<InventoryView> biểu diễn một kết quả bất đồng bộ.
-- Spring RSocket message handler quản lý việc gọi method và chuyển kết quả thành response.
+- `inventory.lookup` is the logical route clients use to select the handler.
+- `InventoryRequest` is the data payload deserialized into a Java object.
+- `Mono<InventoryView>` represents a single asynchronous result.
+- The Spring RSocket message handler manages method invocation and converts the result into a response.
 
-Route RSocket không phải URL path của HTTP controller. Không cần gắn @RestController hoặc @GetMapping cho method xử lý RSocket này.
+An RSocket route is not an HTTP controller URL path. Do not annotate these RSocket handler methods with `@RestController` or `@GetMapping`.
 
-Nếu service cần phát dữ liệu liên tục, handler có thể trả Flux:
+If the service needs to stream data continuously, the handler can return a `Flux`:
 
 ~~~java
 @MessageMapping("inventory.watch")
@@ -174,11 +174,11 @@ Flux<InventoryView> watch(InventoryWatchRequest request) {
 }
 ~~~
 
-Đây là request-stream: client gửi một request ban đầu và nhận nhiều response. Việc chọn kiểu tương tác phụ thuộc vào kiểu dữ liệu mà handler trả về và cách client gọi route.
+This is request-stream: the client sends one initial request and receives multiple responses. The interaction style depends on the handler's return type and how the client invokes the route.
 
-## Tạo ứng dụng Spring Boot
+## Creating the Spring Boot Application
 
-Một class khởi động thông thường:
+A standard bootstrap class:
 
 ~~~java
 package com.example.realtime;
@@ -195,9 +195,9 @@ public class RealtimeApplication {
 }
 ~~~
 
-Không cần thêm annotation riêng để bật một TCP listener nếu starter và cấu hình RSocket server đã được Spring Boot auto-configuration hỗ trợ. Đảm bảo controller nằm trong package được component scan và các dependency của handler được đăng ký thành bean.
+No extra annotation is needed to enable a TCP listener when the RSocket starter and server properties are supported by Spring Boot auto-configuration. Ensure controllers are within component-scan packages and handler dependencies are registered as beans.
 
-Ví dụ service:
+Example service:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -214,11 +214,11 @@ class InventoryService {
 }
 ~~~
 
-Đây là dữ liệu minh họa. Trong ứng dụng thật, service nên gọi repository hoặc nguồn dữ liệu phù hợp và giữ pipeline reactive nếu I/O hỗ trợ non-blocking.
+This is illustrative data. In real applications, services should call repositories or appropriate data sources and keep the pipeline reactive when I/O supports non-blocking execution.
 
-## Kết nối từ client bằng RSocketRequester
+## Connecting from a Client Using RSocketRequester
 
-Client Java có thể dùng RSocketRequester để kết nối TCP tới host và port mà server đang lắng nghe:
+A Java client can use `RSocketRequester` to connect over TCP to the host and port where the server is listening:
 
 ~~~java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -243,42 +243,42 @@ class InventoryClient {
 }
 ~~~
 
-Client chọn route inventory.lookup, gửi InventoryRequest và nhận một response được giải mã thành InventoryView.
+The client targets the `inventory.lookup` route, sends `InventoryRequest`, and receives a response decoded into `InventoryView`.
 
-RSocketRequester duy trì kết nối/session để thực hiện nhiều tương tác. Trong ứng dụng thực tế, hãy tạo và quản lý requester theo vòng đời phù hợp, đóng kết nối khi ứng dụng dừng và xử lý lỗi khi server không sẵn sàng.
+`RSocketRequester` maintains a connection/session across multiple interactions. In production applications, create and manage requesters according to an appropriate lifecycle, close connections on shutdown, and handle errors when the server is unavailable.
 
-Không tạo requester mới cho từng request nếu kiến trúc cần tái sử dụng một kết nối lâu dài. Việc mở quá nhiều connection có thể làm tăng chi phí socket, handshake, buffer và tài nguyên phía server.
+Do not create a new requester per request when the architecture calls for reusing a long-lived connection. Opening too many connections increases socket, handshake, buffer, and server-side resource overhead.
 
-## Kiểm tra server đã bind thành công
+## Verifying That the Server Bound Successfully
 
-Khi ứng dụng khởi động, kiểm tra log startup để xác nhận RSocket server đã bind đúng port. Nếu port đã được tiến trình khác sử dụng, server có thể không khởi động được hoặc application context thất bại.
+When the application starts, check startup logs to confirm the RSocket server bound to the expected port. If the port is already occupied by another process, the server may fail to start or the application context may fail.
 
-Một số bước kiểm tra:
+Verification steps:
 
-1. Xác nhận profile Spring Boot đang dùng đúng file cấu hình.
-2. Xác nhận spring.rsocket.server.transport có giá trị tcp.
-3. Xác nhận spring.rsocket.server.port là port dự kiến.
-4. Kiểm tra địa chỉ bind có cho phép client truy cập hay không.
-5. Kiểm tra port có bị chiếm bởi tiến trình khác không.
-6. Dùng client RSocket thử gọi route đã khai báo.
+1. Confirm the active Spring Boot profile uses the intended configuration file.
+2. Confirm `spring.rsocket.server.transport` is `tcp`.
+3. Confirm `spring.rsocket.server.port` matches the expected port.
+4. Check whether the bind address allows clients to connect.
+5. Check whether another process is holding the port.
+6. Use an RSocket client to test invoking a declared route.
 
-Có thể dùng lệnh hệ điều hành để kiểm tra socket đang lắng nghe, ví dụ trên Linux:
+You can use OS commands to verify the listening socket, for example on Linux:
 
 ~~~bash
 ss -lntp
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen -LocalPort 7000
 ~~~
 
-Lệnh này chỉ xác nhận có listener trên port. Nó không chứng minh RSocket SETUP thành công hoặc route nghiệp vụ hoạt động. Cần một client RSocket thực hiện kết nối và gửi request để kiểm tra end-to-end.
+These commands only confirm that a listener is bound to the port. They do not prove that RSocket SETUP succeeds or that business routes work. An actual RSocket client must connect and send a request for end-to-end verification.
 
-## Cấu hình port theo môi trường
+## Configuring Ports by Environment
 
-Không nên hard-code port khác nhau trong nhiều file cấu hình. Có thể dùng placeholder để đọc port từ biến môi trường:
+Avoid hardcoding different ports across multiple configuration files. Use placeholders to read the port from an environment variable:
 
 ~~~yaml
 spring:
@@ -288,21 +288,21 @@ spring:
       port: ${RSOCKET_PORT:7000}
 ~~~
 
-Trong môi trường chạy:
+In the runtime environment:
 
 ~~~bash
 RSOCKET_PORT=7000
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 $env:RSOCKET_PORT = "7000"
 ~~~
 
-Giá trị mặc định 7000 được dùng khi biến môi trường không tồn tại. Với môi trường staging và production, nên quản lý port trong cấu hình triển khai hoặc biến môi trường để tránh khác biệt giữa các máy.
+The default value `7000` is used when the environment variable is unset. In staging and production environments, manage the port via deployment configuration or environment variables to prevent machine-to-machine discrepancies.
 
-Nếu ứng dụng đồng thời có HTTP server:
+If the application also exposes an HTTP server:
 
 ~~~yaml
 server:
@@ -315,21 +315,21 @@ spring:
       port: 7000
 ~~~
 
-Hai listener có thể chạy đồng thời trong cùng ứng dụng. Hãy mở cả hai cổng trong cấu hình network nếu client cần truy cập từ bên ngoài, và chỉ công khai endpoint cần thiết.
+Both listeners can run simultaneously in the same application. Open both ports in network configuration if external clients require access, and expose only necessary endpoints.
 
-## Triển khai trong Docker và Kubernetes
+## Deploying in Docker and Kubernetes
 
-Khi chạy trong container, cần phân biệt port mà process bind bên trong container với port được publish hoặc expose ra ngoài.
+When running inside containers, distinguish the port the process binds inside the container from the port published or exposed externally.
 
-Ví dụ Docker:
+Docker example:
 
 ~~~bash
 docker run -p 7000:7000 my-rsocket-service
 ~~~
 
-Lệnh này ánh xạ TCP port 7000 trên host tới port 7000 trong container. Ứng dụng bên trong container cần bind vào interface có thể nhận lưu lượng từ network container, không chỉ loopback.
+This maps TCP port 7000 on the host to port 7000 inside the container. The application inside the container must bind to an interface capable of receiving traffic from the container network, not loopback alone.
 
-Với Kubernetes, Service cần khai báo port TCP tương ứng:
+In Kubernetes, the Service must declare the corresponding TCP port:
 
 ~~~yaml
 apiVersion: v1
@@ -346,45 +346,45 @@ spec:
       targetPort: 7000
 ~~~
 
-RSocket client trong cluster có thể kết nối qua DNS của Service, ví dụ inventory-rsocket:7000. Cần bảo đảm NetworkPolicy, firewall và service mesh (nếu có) cho phép TCP traffic. Không phải mọi HTTP ingress hoặc API gateway đều tự động hỗ trợ RSocket TCP.
+RSocket clients in the cluster can connect via the Service DNS name, such as `inventory-rsocket:7000`. Ensure NetworkPolicies, firewalls, and service meshes (if present) permit TCP traffic. Not every HTTP ingress or API gateway automatically supports raw RSocket TCP.
 
-## Bảo mật endpoint TCP
+## Securing the TCP Endpoint
 
-Một listener TCP mở trên network có thể được truy cập bởi các client có đường mạng tới nó. Không nên coi việc dùng port riêng là cơ chế bảo mật.
+A TCP listener open on the network can be reached by any client with network connectivity to it. Do not treat using a dedicated port as a security control.
 
-Hãy xác định:
+Determine:
 
-- Client nào được phép kết nối tới port RSocket.
-- Cách xác thực peer hoặc thông tin xác thực ở tầng RSocket.
-- Quyền truy cập cho từng route và từng loại thao tác.
-- Có cần TLS cho kết nối TCP hay không.
-- Firewall, security group và network policy cần cho phép những nguồn nào.
-- Cách xoay vòng credential và xử lý credential hết hạn.
+- Which clients are allowed to connect to the RSocket port.
+- How peers or credentials are authenticated at the RSocket layer.
+- Access permissions for each route and operation type.
+- Whether TLS is required for TCP connections.
+- Which sources firewalls, security groups, and network policies must permit.
+- How credentials are rotated and expired credentials are handled.
 
-Nếu bật TLS hoặc cấu hình xác thực, sử dụng API và property phù hợp với phiên bản Spring Boot/RSocket đang chạy. Không sao chép cấu hình SSL của HTTP server rồi giả định nó tự áp dụng cho RSocket TCP listener. Hai listener có thể có cấu hình bảo mật riêng.
+When enabling TLS or configuring authentication, use the APIs and properties appropriate for your Spring Boot/RSocket version. Do not copy HTTP server SSL settings and assume they automatically apply to the RSocket TCP listener. The two listeners can have separate security configurations.
 
-Không ghi token, mật khẩu hoặc payload nhạy cảm vào log. Kiểm tra quyền trong handler hoặc lớp service theo danh tính đã được xác thực; route không phải cơ chế authorization.
+Do not log tokens, passwords, or sensitive payloads. Enforce permissions inside handlers or the service layer based on the authenticated identity; route names are not an authorization mechanism.
 
-## Xử lý lỗi khởi động và kết nối
+## Troubleshooting Startup and Connection Errors
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| Application không khởi động | Port bị chiếm hoặc cấu hình transport không hợp lệ | Kiểm tra log bind, port và property theo profile |
-| Client connection refused | Server chưa lắng nghe hoặc sai host/port | Kiểm tra listener, container port mapping và firewall |
-| TCP kết nối được nhưng SETUP thất bại | Hai phía không tương thích hoặc lỗi setup/security | Kiểm tra MIME type, phiên bản, TLS và cấu hình protocol |
-| SETUP thành công nhưng route không được tìm thấy | Sai route hoặc handler không được component scan | Kiểm tra route metadata và @MessageMapping |
-| Client timeout | Handler chậm, server quá tải hoặc mạng có vấn đề | Kiểm tra log, latency, thread/event loop và downstream |
-| Chỉ truy cập được từ trong container | Bind address hoặc port publish chưa đúng | Kiểm tra địa chỉ bind và network mapping |
+| Application fails to start | Port already in use or invalid transport configuration | Check bind logs, port, and profile properties |
+| Client connection refused | Server not listening or wrong host/port | Check listener, container port mapping, and firewall |
+| TCP connects but SETUP fails | Peer incompatibility or setup/security error | Check MIME types, versions, TLS, and protocol configuration |
+| SETUP succeeds but route not found | Wrong route or handler missed by component scan | Check route metadata and `@MessageMapping` |
+| Client timeout | Slow handler, overloaded server, or network issue | Check logs, latency, threads/event loop, and downstream services |
+| Reachable only inside container | Wrong bind address or port not published | Check bind address and network mapping |
 
-Phân biệt lỗi ở từng lớp giúp tránh thay đổi cấu hình ngẫu nhiên. Connection refused xảy ra trước khi RSocket xử lý route; lỗi route chỉ xuất hiện sau khi kết nối/session đã được thiết lập.
+Separating errors by layer avoids guesswork. Connection refused happens before RSocket processes any routes; route errors appear only after the connection/session is established.
 
-## Kiểm thử tích hợp TCP
+## TCP Integration Testing
 
-Một kiểm thử tích hợp nên khởi động ứng dụng với cấu hình TCP, tạo client RSocketRequester tới port của server, gửi request và kiểm tra response.
+An integration test should start the application with TCP configuration, build an `RSocketRequester` client targeting the server port, send a request, and verify the response.
 
-Ví dụ luồng kiểm thử về mặt logic:
+Example test flow logic:
 
 ~~~java
 Mono<InventoryView> result = requester
@@ -400,34 +400,33 @@ StepVerifier.create(result)
     .verifyComplete();
 ~~~
 
-Kiểm thử cần xác nhận cả ba điều:
+Tests should verify all three things:
 
-- TCP listener thực sự nhận được kết nối.
-- RSocket SETUP thành công.
-- Route được định tuyến tới handler và trả về payload đúng.
+- The TCP listener actually accepts connections.
+- RSocket SETUP succeeds.
+- The route dispatches to the handler and returns the expected payload.
 
-Ngoài trường hợp thành công, hãy kiểm tra port sai, server dừng, route không tồn tại, payload không hợp lệ và timeout. Nếu dùng port động trong test, hãy lấy port được cấp thực tế từ cơ chế khởi động test của ứng dụng; không giả định cổng cố định luôn trống.
+In addition to happy paths, test wrong ports, stopped servers, unknown routes, invalid payloads, and timeouts. When using dynamic ports in tests, retrieve the actual assigned port from the application's test startup mechanism rather than assuming a fixed port is always free.
 
-## Checklist triển khai
+## Deployment Checklist
 
-Trước khi đưa RSocket TCP server vào môi trường dùng chung, hãy trả lời:
+Before deploying an RSocket TCP server to a shared environment, check:
 
-1. Starter RSocket có được khai báo và đồng bộ phiên bản Spring Boot không?
-2. spring.rsocket.server.transport đã đặt là tcp chưa?
-3. spring.rsocket.server.port có đúng với port mà client sẽ dùng không?
-4. Địa chỉ bind có phù hợp với máy local, container hoặc cluster không?
-5. HTTP port và RSocket port đã được phân biệt rõ chưa?
-6. Handler @MessageMapping nằm trong component scan và route đã thống nhất với client chưa?
-7. Firewall, Docker port mapping hoặc Kubernetes Service đã mở đúng TCP port chưa?
-8. TLS, xác thực và authorization được cấu hình cho endpoint RSocket chưa?
-9. Có health/observability phù hợp để theo dõi kết nối và lỗi handler không?
-10. Integration test đã kiểm tra TCP, SETUP và route end-to-end chưa?
+1. Is the RSocket starter declared and aligned with the Spring Boot version?
+2. Is `spring.rsocket.server.transport` set to `tcp`?
+3. Does `spring.rsocket.server.port` match the port clients will connect to?
+4. Is the bind address appropriate for local, container, or cluster networking?
+5. Are the HTTP port and RSocket port clearly separated?
+6. Are `@MessageMapping` handlers within component scan and routes aligned with clients?
+7. Have firewalls, Docker port mappings, or Kubernetes Services opened the right TCP port?
+8. Are TLS, authentication, and authorization configured for the RSocket endpoint?
+9. Is appropriate health/observability available to track connections and handler errors?
+10. Do integration tests verify TCP, SETUP, and routes end-to-end?
 
-Với spring.rsocket.server.transport=tcp và spring.rsocket.server.port, Spring Boot có thể mở một RSocket TCP listener độc lập bên cạnh HTTP server. Khi quản lý đúng port, địa chỉ bind, handler, network policy và bảo mật, service Java có thể cung cấp giao tiếp RSocket realtime trực tiếp cho các client phù hợp.
+With `spring.rsocket.server.transport=tcp` and `spring.rsocket.server.port`, Spring Boot can open a standalone RSocket TCP listener alongside the HTTP server. When port, bind address, handlers, network policies, and security are properly managed, Java services can deliver direct realtime RSocket communication to appropriate clients.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference: RSocket](https://docs.spring.io/spring-boot/reference/messaging/rsocket.html)
 - [Spring Boot 3.5: Common Application Properties — RSocket](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/)
 - [Spring Framework Reference: RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
-

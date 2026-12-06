@@ -1,6 +1,6 @@
-# Xử lý danh sách IN rỗng và danh sách tham số có độ dài thay đổi
+# Handling Empty IN Lists and Variable-Length Parameter Lists
 
-Trong **JDBC (Java Database Connectivity)**, một truy vấn thường cần lọc các bản ghi theo danh sách ID, mã sản phẩm hoặc trạng thái do ứng dụng cung cấp. Ví dụ: “Tìm các khách hàng có ID thuộc tập `[12, 35, 48]`”. SQL thường biểu diễn điều kiện này bằng `IN`:
+In **JDBC (Java Database Connectivity)**, queries often need to filter records by a list of IDs, product codes, or statuses provided by the application. For example: "Find customers whose ID is in `[12, 35, 48]`". SQL typically expresses this with `IN`:
 
 ~~~sql
 SELECT id, full_name
@@ -8,13 +8,13 @@ FROM customer
 WHERE id IN (12, 35, 48);
 ~~~
 
-Nhưng khi dùng `PreparedStatement`, ứng dụng không nên nối các giá trị đầu vào vào SQL. Thay vào đó, mỗi giá trị cần được **bind** qua một dấu `?`. Vấn đề xuất hiện khi số phần tử thay đổi: ba ID cần ba dấu `?`; một ID cần một dấu `?`; còn **không có ID nào** thì cần quyết định rõ ngữ nghĩa và tránh sinh `IN ()`.
+However, with `PreparedStatement`, the application should not concatenate input values into SQL. Instead, each value must be **bound** through a `?` marker. The challenge arises when the element count varies: three IDs require three `?` marks; one ID requires one `?`; and **zero IDs** requires deciding on clear semantics and avoiding generating `IN ()`.
 
-Bài thuộc chương **Truy vấn tham số** này hướng dẫn xây dựng danh sách marker an toàn, xử lý danh sách rỗng cho `SELECT` và lệnh sửa dữ liệu, phân biệt `IN` với `NOT IN`, kiểm soát `NULL` và lựa chọn phương án khi danh sách lớn. Trọng tâm là **ngữ nghĩa nghiệp vụ, cú pháp SQL hợp lệ và ranh giới tham số hóa trong JDBC**.
+This lesson from the **Parameterized Queries** chapter shows how to construct safe marker lists, handle empty lists for `SELECT` and data-modification statements, distinguish `IN` from `NOT IN`, control `NULL` behavior, and choose strategies for large lists. The focus is on **business semantics, valid SQL syntax, and parameterization boundaries in JDBC**.
 
-## 1. `IN` nhận một tập giá trị, còn `?` đại diện một giá trị
+## 1. `IN` takes a set of values, whereas `?` represents one value
 
-Với ba ID, câu SQL tham số hóa là:
+For three IDs, the parameterized SQL is:
 
 ~~~sql
 SELECT id, full_name
@@ -22,7 +22,7 @@ FROM customer
 WHERE id IN (?, ?, ?);
 ~~~
 
-Các lời gọi bind tương ứng:
+Corresponding bind calls:
 
 ~~~java
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -31,30 +31,30 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(3, 48L);
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Đọc hàng kết quả.
+            // Read result row.
         }
     }
 }
 ~~~
 
-Chỉ số tham số trong JDBC bắt đầu từ **1**. Dấu `?` đầu tiên ứng với `setLong(1, ...)`, dấu thứ hai với `setLong(2, ...)`, v.v.
+Parameter indices in JDBC start at **1**. The first `?` maps to `setLong(1, ...)`, the second to `setLong(2, ...)`, and so on.
 
-Một lỗi phổ biến là viết `IN (?)` và gắn cả danh sách dưới dạng một chuỗi:
+A common mistake is writing `IN (?)` and binding the entire list as one string:
 
 ~~~java
 String sql = "SELECT id FROM customer WHERE id IN (?)";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
-    ps.setString(1, "12,35,48"); // Không trở thành ba tham số SQL.
+    ps.setString(1, "12,35,48"); // Does not become three SQL parameters.
 }
 ~~~
 
-Ở đây SQL vẫn chỉ có **một** vị trí tham số. Chuỗi `"12,35,48"` là **một giá trị**, không tự được tách thành `12`, `35` và `48`. Driver/DBMS có thể báo lỗi kiểu dữ liệu, ép kiểu hoặc coi đó là một chuỗi, nhưng không nên kỳ vọng `IN (?)` tự bung danh sách theo JDBC tiêu chuẩn.
+Here the SQL still has only **one** parameter slot. The string `"12,35,48"` is **a single value**, not automatically split into `12`, `35`, and `48`. The driver/DBMS may raise a data-type error, cast it, or treat it as a single string, so never expect `IN (?)` to expand a list in standard JDBC.
 
-Tương tự, truyền trực tiếp `List<Long>` bằng `setObject(1, ids)` **không** phải cơ chế mở rộng `?` thành nhiều marker của JDBC. Nếu DBMS hỗ trợ kiểu SQL array hoặc table-valued parameter, cần dùng **API và cú pháp riêng được hỗ trợ**; nội dung đó khác với mở rộng danh sách `IN` thông thường.
+Similarly, passing a `List<Long>` directly via `setObject(1, ids)` is **not** a standard JDBC mechanism to expand `?` into multiple markers. If a DBMS supports SQL array types or table-valued parameters, you must use its **supported API and syntax**; that is distinct from expanding a standard `IN` list.
 
-## 2. Tạo đúng số dấu `?` cho danh sách thay đổi
+## 2. Generating the exact number of `?` marks for variable-length lists
 
-Với danh sách có `n` phần tử và `n > 0`, tạo đúng `n` marker bằng cách lặp lại chuỗi cố định `"?"`, sau đó bind lần lượt từng phần tử.
+For a list with `n` elements where `n > 0`, generate `n` markers by repeating the constant string `"?"`, then bind each element in turn.
 
 ~~~java
 import java.util.Collections;
@@ -71,46 +71,46 @@ System.out.println(sql);
 // SELECT id FROM customer WHERE id IN (?, ?, ?)
 ~~~
 
-Đoạn trên chỉ **ghép các ký tự SQL cố định** (`?`, dấu phẩy, dấu ngoặc), không chèn giá trị không tin cậy vào câu SQL. Chính các giá trị thật sẽ được truyền vào `PreparedStatement.setXxx(...)`.
+This snippet only **joins fixed SQL tokens** (`?`, commas, parentheses), never inserting untrusted values into the SQL statement. The actual values are passed via `PreparedStatement.setXxx(...)`.
 
-Số lượng marker phải khớp số giá trị được bind:
+The marker count must match the number of bound values:
 
-| Danh sách | Marker cần tạo | Các vị trí bind |
+| List | Markers to Generate | Bind Positions |
 | --- | --- | --- |
 | `[12]` | `?` | 1 |
 | `[12, 35]` | `?, ?` | 1, 2 |
 | `[12, 35, 48]` | `?, ?, ?` | 1, 2, 3 |
-| `[]` | **Không dựng `IN ()`** | Xử lý riêng theo ý nghĩa nghiệp vụ |
+| `[]` | **Do not build `IN ()`** | Handle separately per business meaning |
 
-Với `List<Long>` có phần tử null, `setLong` không thể truyền `null` do tham số Java `long` là kiểu nguyên thủy. Bài này áp dụng chính sách **ID phải khác null**; các trường hợp có giá trị SQL `NULL` được phân tích riêng bên dưới.
+If a `List<Long>` contains a null element, `setLong` cannot pass `null` because Java's `long` parameter is a primitive. This lesson enforces the policy that **IDs must be non-null**; cases involving SQL `NULL` values are analyzed separately below.
 
-## 3. Danh sách rỗng cần được xử lý như một quyết định nghiệp vụ
+## 3. Empty lists must be handled as a business decision
 
-Nhiều hệ quản trị không chấp nhận cú pháp:
+Many DBMSs reject the syntax:
 
 ~~~sql
--- Tránh sinh câu này:
+-- Avoid generating this:
 SELECT id FROM customer WHERE id IN ();
 ~~~
 
-Không nên phụ thuộc vào việc một DBMS cụ thể cho phép hay diễn giải `IN ()` ra sao. Điều quan trọng hơn là phân biệt **hai ý định khác nhau**:
+Do not rely on whether a particular DBMS accepts or how it interprets `IN ()`. More importantly, distinguish **two different intents**:
 
-1. **Người dùng yêu cầu tìm trong một tập ID xác định, nhưng tập đó rỗng.** Không có ID nào thỏa mãn, nên kết quả mong đợi là tập rỗng.
-2. **Người dùng không cung cấp bộ lọc ID.** Ứng dụng có thể muốn bỏ qua điều kiện `id IN ...`; đây là hành vi khác và phải được quy định rõ, nhất là với truy vấn nhiều tenant hoặc thao tác `UPDATE`/`DELETE`.
+1. **The user asked to search within a specified set of IDs, and that set is empty.** No ID can match, so the expected result is an empty set.
+2. **The user did not provide an ID filter.** The application may want to skip the `id IN ...` condition; this is different behavior and must be explicitly specified, especially for multi-tenant queries or `UPDATE`/`DELETE` operations.
 
-Đừng coi `null` và `[]` đồng nghĩa một cách vô thức. Một hợp đồng API có thể định nghĩa:
+Never casually equate `null` and `[]`. An API contract might define:
 
-| Giá trị bộ lọc | Ý nghĩa được chọn trong ví dụ |
+| Filter Value | Chosen Meaning in Example |
 | --- | --- |
-| `null` | Không cung cấp bộ lọc; có thể áp dụng logic truy vấn khác hoặc từ chối |
-| `[]` | Có cung cấp bộ lọc nhưng không có ID nào; trả kết quả rỗng |
-| `[12, 35]` | Chỉ lấy ID 12 và 35 |
+| `null` | No filter provided; may apply different query logic or reject |
+| `[]` | Filter provided with zero IDs; return empty result |
+| `[12, 35]` | Return only IDs 12 and 35 |
 
-Đây là **quy ước của ứng dụng**, không phải quy tắc mặc định của JDBC. Nếu API nghiệp vụ yêu cầu bộ lọc luôn có ít nhất một ID thì có thể từ chối danh sách rỗng bằng lỗi validation; nếu yêu cầu “tìm mọi phần tử thuộc tập rỗng” thì nên trả kết quả rỗng.
+This is an **application convention**, not a default JDBC rule. If a business API requires at least one ID, it can reject empty lists with a validation error; if it means "match everything in the empty set", it should return an empty result.
 
-### Cách A — Trả tập rỗng ngay trong Java
+### Approach A — Return an empty collection directly in Java
 
-Với truy vấn chỉ nhằm đọc những ID được chọn, có thể dừng sớm:
+For queries that only read selected IDs, you can short-circuit early:
 
 ~~~java
 if (ids.isEmpty()) {
@@ -118,11 +118,11 @@ if (ids.isEmpty()) {
 }
 ~~~
 
-Ưu điểm: không gọi DB vô ích, không sinh SQL sai cú pháp. Chỉ áp dụng khi trả tập rỗng **đúng hợp đồng** của phương thức. Nếu truy vấn còn tác động khác cần thực hiện, kiểm tra quyền hoặc ghi nhận dấu vết bắt buộc ở DB, không được bỏ qua những trách nhiệm đó một cách tùy tiện.
+Pros: avoids unnecessary DB round trips and avoids generating invalid SQL syntax. Only apply this when returning an empty collection **matches the method's contract**. If the query also performs other mandatory checks, authorization, or DB-level auditing, do not skip those responsibilities carelessly.
 
-### Cách B — Dùng biểu thức luôn sai khi cần một SQL hợp lệ
+### Approach B — Use an always-false expression when valid SQL is required
 
-Nếu xây dựng một truy vấn lớn và cần giữ cấu trúc SQL thực thi, có thể thay điều kiện `IN` rỗng bằng biểu thức cố định luôn sai:
+When constructing a larger query that needs an executable SQL structure, replace an empty `IN` condition with a fixed always-false predicate:
 
 ~~~sql
 SELECT id, full_name
@@ -131,7 +131,7 @@ WHERE tenant_id = ?
   AND 1 = 0;
 ~~~
 
-Với danh sách không rỗng, tạo:
+For a non-empty list, generate:
 
 ~~~sql
 SELECT id, full_name
@@ -140,13 +140,13 @@ WHERE tenant_id = ?
   AND id IN (?, ?, ?);
 ~~~
 
-Trong cả hai trường hợp vẫn phải bind `tenant_id` và giữ nguyên các điều kiện bắt buộc khác. `1 = 0` phù hợp với điều kiện “thuộc tập rỗng”; khi kết hợp nhiều biểu thức bằng `AND`/`OR`, hãy đặt ngoặc đúng và kiểm tra ý nghĩa của toàn bộ biểu thức.
+In both cases, still bind `tenant_id` and keep all other mandatory predicates. `1 = 0` matches the "belongs to empty set" condition; when combining multiple expressions with `AND`/`OR`, parenthesize properly and verify the entire expression's meaning.
 
-Không nên thay danh sách rỗng bằng `IN (NULL)` chỉ để tránh lỗi cú pháp. Trong SQL ba trị, phép so sánh với `NULL` có thể tạo **UNKNOWN**; biểu thức đó đặc biệt nguy hiểm nếu bị tái sử dụng cho `NOT IN`.
+Do not substitute `IN (NULL)` for an empty list merely to avoid a syntax error. In SQL three-valued logic, comparisons with `NULL` can produce **UNKNOWN**; that expression is especially dangerous if reused for `NOT IN`.
 
-## 4. Ví dụ hoàn chỉnh: tìm khách hàng theo danh sách ID
+## 4. Complete example: finding customers by an ID list
 
-Giả sử bảng `customer` có các cột `id`, `tenant_id`, `full_name`. Một phương thức nhận ID của tenant đã xác thực cùng danh sách ID cần tìm. Nó trả danh sách rỗng khi không có ID nào; với danh sách không rỗng, nó tạo marker động và bind mọi giá trị.
+Suppose table `customer` has columns `id`, `tenant_id`, and `full_name`. A method takes an authenticated tenant ID and a list of requested IDs. It returns an empty list when no IDs are provided; for a non-empty list, it generates dynamic markers and binds every value.
 
 ~~~java
 import java.sql.Connection;
@@ -182,13 +182,13 @@ public final class CustomerQueries {
         if (requestedIds.isEmpty()) {
             return List.of();
         }
-        // Giới hạn minh họa, cần điều chỉnh theo DBMS và nghiệp vụ.
+        // Illustrative limit; adjust to your DBMS and business needs.
         if (requestedIds.size() > 500) {
-            throw new IllegalArgumentException("Quá nhiều ID");
+            throw new IllegalArgumentException("Too many IDs");
         }
 
-        // Snapshot giúp số lượng marker khớp giá trị sẽ bind.
-        // List.copyOf cũng từ chối phần tử null.
+        // Snapshot ensures marker count matches the values bound.
+        // List.copyOf also rejects null elements.
         List<Long> ids = List.copyOf(requestedIds);
         String markers = String.join(", ",
                 Collections.nCopies(ids.size(), "?"));
@@ -217,9 +217,9 @@ public final class CustomerQueries {
 }
 ~~~
 
-Đoạn mã dùng `List.of`/`List.copyOf` (Java 9/10 trở lên). `connection` do bên gọi quản lý, vì vậy phương thức này đóng `PreparedStatement`/`ResultSet` nhưng **không tự đóng `Connection`**.
+This code uses `List.of`/`List.copyOf` (Java 9/10+). `connection` is managed by the caller, so this method closes `PreparedStatement`/`ResultSet` but **does not close `Connection`**.
 
-Với `authenticatedTenantId = 7` và `requestedIds = [12, 35, 48]`, câu lệnh thực tế có cấu trúc:
+With `authenticatedTenantId = 7` and `requestedIds = [12, 35, 48]`, the resulting SQL has the structure:
 
 ~~~sql
 SELECT id, full_name
@@ -228,22 +228,22 @@ WHERE tenant_id = ? AND id IN (?, ?, ?)
 ORDER BY id;
 ~~~
 
-Tham số lần lượt là:
+The parameters are bound in order:
 
-| Index JDBC | Giá trị | Ý nghĩa |
+| JDBC Index | Value | Meaning |
 | --- | --- | --- |
-| 1 | 7 | Tenant đã được xác thực |
-| 2 | 12 | ID đầu tiên |
-| 3 | 35 | ID thứ hai |
-| 4 | 48 | ID thứ ba |
+| 1 | 7 | Authenticated tenant |
+| 2 | 12 | First ID |
+| 3 | 35 | Second ID |
+| 4 | 48 | Third ID |
 
-**Lưu ý bảo mật:** `authenticatedTenantId` phải lấy từ ngữ cảnh xác thực/ủy quyền đáng tin cậy. Nếu dùng ID tenant do client tự gửi mà không xác minh, truy vấn vẫn có thể truy cập sai tenant dù mọi giá trị đã được bind an toàn.
+**Security note:** `authenticatedTenantId` must come from a trusted authentication/authorization context. Using a client-supplied tenant ID without verification still allows unauthorized cross-tenant access even when every value is safely bound.
 
-Trong một số hệ thống, ID trùng lặp như `[12, 12]` không cần tạo hai marker; có thể khử trùng lặp có chủ đích trước khi dựng SQL. `IN` dùng điều kiện thuộc tập, không bảo đảm kết quả xuất hiện theo thứ tự của danh sách đầu vào. Nếu cần giữ đúng thứ tự `[48, 12, 35]`, phải thiết kế sắp xếp rõ ràng ở Java hoặc bằng cơ chế SQL phù hợp DBMS.
+In some systems, duplicate IDs such as `[12, 12]` do not need two markers; you can deliberately deduplicate before building the SQL. `IN` checks set membership and does not guarantee results appear in the input list's order. If a specific order like `[48, 12, 35]` is needed, sort explicitly in Java or use a DBMS-appropriate SQL mechanism.
 
-## 5. Truy vấn có thêm tham số cố định: cách tránh lệch index
+## 5. Queries with additional fixed parameters: avoiding index drift
 
-Khi câu SQL gồm cả các điều kiện cố định và `IN` động, rất dễ bind sai vị trí. Ví dụ:
+When SQL combines fixed predicates and a dynamic `IN`, it is easy to bind at the wrong index. For example:
 
 ~~~sql
 SELECT id
@@ -254,7 +254,7 @@ WHERE tenant_id = ?
   AND created_at >= ?;
 ~~~
 
-Thứ tự bind phải khớp **thứ tự dấu `?` xuất hiện từ trái sang phải**:
+Binding order must match the **left-to-right order of `?` markers**:
 
 ~~~java
 String sql = "SELECT id FROM orders "
@@ -270,54 +270,54 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
     for (Long id : ids) {
         ps.setLong(index++, id);
     }
-    ps.setObject(index, createdSince); // Ví dụ LocalDateTime với cột TIMESTAMP.
+    ps.setObject(index, createdSince); // e.g., LocalDateTime for a TIMESTAMP column.
 
     try (ResultSet rs = ps.executeQuery()) {
-        // Đọc dữ liệu.
+        // Read data.
     }
 }
 ~~~
 
-Trong ví dụ, `markers` và `ids` được tạo/kiểm tra như phần trước; `createdSince` là giá trị `LocalDateTime` phù hợp khi cột `created_at` có nghĩa thời gian địa phương, driver hỗ trợ JDBC 4.2. Nếu cột lưu thời điểm tuyệt đối, hãy sử dụng kiểu thời gian và cách bind tương ứng với DBMS/driver.
+Here `markers` and `ids` are created and validated as before; `createdSince` is a `LocalDateTime` appropriate when `created_at` represents local time and the driver supports JDBC 4.2. If the column stores an absolute instant, use the temporal type and binding appropriate for your DBMS/driver.
 
-Biến `index` giúp tránh sai vị trí khi số ID thay đổi. Chú ý `index++` tăng chỉ số **sau** khi truyền vào `setXxx`. Không suy rằng `getParameterMetaData()` luôn là giải pháp kiểm tra số tham số: một số driver không hỗ trợ đầy đủ metadata hoặc cần hỏi DBMS, nên quản lý số marker và danh sách bind một cách minh bạch.
+The `index` variable prevents off-by-one or misaligned indices when the ID count changes. Notice `index++` increments **after** passing the index to `setXxx`. Do not rely on `getParameterMetaData()` as a universal way to count parameters: some drivers do not fully support metadata or must query the DBMS, so manage marker counts and binding lists explicitly.
 
-### Tạo SQL động an toàn không có nghĩa được nối dữ liệu vào SQL
+### Generating dynamic SQL safely does not mean concatenating data
 
 ~~~java
-// Không an toàn: ghép trực tiếp dữ liệu đầu vào.
+// Unsafe: directly concatenating input data.
 String unsafe = "WHERE id IN (" + rawIdsFromRequest + ")";
 
-// An toàn hơn: chỉ ghép các marker cố định.
+// Safer: only concatenating fixed markers.
 String markers = String.join(", ",
         Collections.nCopies(ids.size(), "?"));
 String safe = "WHERE id IN (" + markers + ")";
-// Sau đó bind từng ID qua PreparedStatement.
+// Then bind each ID via PreparedStatement.
 ~~~
 
-Ngay cả khi dữ liệu được kiểm tra là số, tạo và bind marker vẫn là cách rõ ràng, nhất quán và dễ kiểm tra hơn so với ghép các giá trị vào SQL.
+Even when values are validated as numbers, generating and binding markers remains clearer, more consistent, and easier to audit than interpolating values into SQL.
 
-## 6. `NOT IN` rỗng có ngữ nghĩa khác `IN` rỗng
+## 6. Empty `NOT IN` has different semantics from empty `IN`
 
-`IN` hỏi: “Giá trị có thuộc tập không?”. `NOT IN` hỏi: “Giá trị có nằm ngoài tập không?”.
+`IN` asks: "Is the value in the set?". `NOT IN` asks: "Is the value outside the set?".
 
-Theo ý nghĩa tập hợp thông thường:
+Under standard set semantics:
 
-| Điều kiện | Với danh sách `[]` | Cách thực hiện hợp lý nếu áp dụng đúng ý nghĩa tập hợp |
+| Condition | For Empty List `[]` | Reasonable Implementation Under Set Semantics |
 | --- | --- | --- |
-| `id IN ids` | Không có ID nào phù hợp | Trả rỗng hoặc `1 = 0` |
-| `id NOT IN ids` | Không có ID bị loại | **Bỏ điều kiện loại trừ** hoặc dùng điều kiện luôn đúng |
+| `id IN ids` | No ID matches | Return empty or `1 = 0` |
+| `id NOT IN ids` | No ID is excluded | **Omit the exclusion condition** or use an always-true condition |
 
-Ví dụ: tìm khách hàng trong tenant 7 nhưng bỏ qua các ID bị cấm. Nếu danh sách ID bị cấm rỗng, câu truy vấn thường phải giữ mọi khách hàng **mà tenant có quyền xem**, thay vì trả rỗng:
+For example: find customers in tenant 7 excluding banned IDs. If the banned ID list is empty, the query should typically keep all customers **the tenant is authorized to view**, rather than returning empty:
 
 ~~~sql
--- Không có ID cần loại trừ:
+-- No IDs to exclude:
 SELECT id, full_name
 FROM customer
 WHERE tenant_id = ?;
 ~~~
 
-Với danh sách loại trừ không rỗng:
+With a non-empty exclusion list:
 
 ~~~sql
 SELECT id, full_name
@@ -326,49 +326,49 @@ WHERE tenant_id = ?
   AND id NOT IN (?, ?);
 ~~~
 
-Quy tắc “bỏ `NOT IN` khi danh sách rỗng” chỉ áp dụng khi nghiệp vụ thật sự nói **“không loại trừ ID nào”**. Nếu API đòi ít nhất một ID hoặc có chính sách an toàn khác, phải tuân thủ hợp đồng đó.
+The rule "omit `NOT IN` when the list is empty" only applies when business logic genuinely says **"exclude no IDs"**. If the API requires at least one ID or has another safety policy, follow that contract.
 
-**Cảnh báo:** bỏ điều kiện `id NOT IN ...` không có nghĩa được bỏ điều kiện `tenant_id = ?`, trạng thái bản ghi hoặc mọi kiểm soát quyền khác. Cần tách bạch **bộ lọc tùy chọn** với **điều kiện quyền bắt buộc**.
+**Warning:** omitting `id NOT IN ...` never means omitting `tenant_id = ?`, record status, or any access-control predicates. Keep **optional filters** separate from **mandatory authorization conditions**.
 
-## 7. `NULL` khiến `IN`/`NOT IN` phức tạp hơn
+## 7. `NULL` makes `IN`/`NOT IN` more complex
 
-SQL sử dụng logic ba trị: **TRUE**, **FALSE** và **UNKNOWN**. So sánh bằng `=` hoặc `<>` với `NULL` thường cho `UNKNOWN`, và `WHERE` chỉ giữ những hàng có điều kiện là TRUE.
+SQL uses three-valued logic: **TRUE**, **FALSE**, and **UNKNOWN**. Comparisons using `=` or `<>` against `NULL` typically yield `UNKNOWN`, and `WHERE` only keeps rows where the condition evaluates to `TRUE`.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~sql
--- Cột id giả định không NULL.
+-- Assume column id is non-NULL.
 WHERE id IN (12, NULL)
 
--- Không đồng nghĩa với "loại 12, giữ mọi ID còn lại":
+-- Not equivalent to "exclude 12, keep all other IDs":
 WHERE id NOT IN (12, NULL)
 ~~~
 
-Với `id = 12`, `id IN (12, NULL)` là TRUE. Với một ID khác, điều kiện có thể là UNKNOWN thay vì FALSE; trong `WHERE` đều không chọn hàng. Đáng chú ý hơn, `id NOT IN (12, NULL)` không chọn các ID khác như bạn có thể mong đợi: các phép so sánh liên quan đến `NULL` dẫn đến UNKNOWN.
+When `id = 12`, `id IN (12, NULL)` is `TRUE`. For another ID, the condition can become `UNKNOWN` rather than `FALSE`; in `WHERE`, neither selects the row. More notably, `id NOT IN (12, NULL)` does not select other IDs as you might expect: comparisons involving `NULL` lead to `UNKNOWN`.
 
-| Biểu thức | `id = 12` | `id = 35` |
+| Expression | `id = 12` | `id = 35` |
 | --- | --- | --- |
 | `id IN (12, NULL)` | TRUE | UNKNOWN |
 | `id NOT IN (12, NULL)` | FALSE | UNKNOWN |
 | `id IN (12, 35)` | TRUE | TRUE |
 | `id NOT IN (12, 35)` | FALSE | FALSE |
 
-Vì vậy, phương thức tìm theo `List<Long>` ở ví dụ chính **từ chối phần tử Java null**, thay vì tự coi null là một ID hợp lệ.
+That is why the lookup method in our main example **rejects Java null elements**, instead of treating null as a valid ID.
 
-Nếu cần tìm các hàng có cột `nullable_code` là `NULL`, hãy mô hình hóa điều kiện đó **riêng**:
+If you need to find rows where a `nullable_code` column is `NULL`, model that condition **explicitly**:
 
 ~~~sql
--- Ví dụ: tìm code thuộc danh sách hoặc code NULL theo yêu cầu nghiệp vụ.
+-- Example: find codes in the list or NULL codes per business rules.
 WHERE (nullable_code IN (?, ?) OR nullable_code IS NULL)
 ~~~
 
-Không sử dụng `IN (NULL)` như một cách “thay thế an toàn” cho danh sách rỗng. Với `NOT IN`, lựa chọn này có thể làm toàn bộ truy vấn không trả hàng nào. Đối với cột bên trái có thể `NULL`, ngay cả `NOT IN` với danh sách **không có phần tử null** cũng thường không chọn các hàng mà cột đó là `NULL`; muốn giữ chúng cần có điều kiện `IS NULL` rõ ràng theo nghiệp vụ.
+Never use `IN (NULL)` as a "safe placeholder" for an empty list. With `NOT IN`, that choice can cause the entire query to return zero rows. When the left-hand column itself is nullable, even `NOT IN` with a **non-null list** generally will not match rows where that column is `NULL`; keeping them requires an explicit `IS NULL` condition as dictated by business logic.
 
-## 8. Danh sách rỗng trong `UPDATE` và `DELETE`
+## 8. Empty lists in `UPDATE` and `DELETE`
 
-Với `SELECT`, sinh điều kiện luôn sai thường chỉ làm kết quả rỗng. Với lệnh **thay đổi dữ liệu**, việc bỏ điều kiện sai cách có thể gây hậu quả lớn.
+With `SELECT`, an always-false predicate usually just yields zero rows. With **data-modifying** statements, omitting a condition improperly can have severe consequences.
 
-Giả sử cần xóa chính xác các khách hàng được chọn:
+Suppose you want to delete only the selected customers:
 
 ~~~sql
 DELETE FROM customer
@@ -376,14 +376,14 @@ WHERE tenant_id = ?
   AND id IN (?, ?);
 ~~~
 
-Nếu danh sách ID rỗng, **không được** đơn giản bỏ `AND id IN (...)` rồi chạy:
+If the ID list is empty, **never** simply drop `AND id IN (...)` and execute:
 
 ~~~sql
--- Nguy hiểm nếu ý định chỉ là xóa những ID đã chọn.
+-- Dangerous if the intent was only to delete selected IDs.
 DELETE FROM customer WHERE tenant_id = ?;
 ~~~
 
-Đoạn SQL trên có thể xóa **mọi khách hàng của tenant**. Với hợp đồng “chỉ cập nhật/xóa các ID trong danh sách”, cách dễ hiểu là trả `0` ngay, không chạy SQL:
+That SQL would delete **every customer of the tenant**. Under a contract meaning "update/delete only the IDs in the list", the clear approach is to return `0` immediately without running SQL:
 
 ~~~java
 public static int deleteSelected(
@@ -394,7 +394,7 @@ public static int deleteSelected(
         return 0;
     }
     if (ids.size() > 500) {
-        throw new IllegalArgumentException("Quá nhiều ID");
+        throw new IllegalArgumentException("Too many IDs");
     }
     List<Long> selected = List.copyOf(ids);
     String placeholders = String.join(", ",
@@ -412,75 +412,75 @@ public static int deleteSelected(
 }
 ~~~
 
-Các import `Connection`, `PreparedStatement`, `SQLException`, `List`, `Objects` và `Collections` tương tự ví dụ trước. Phương thức này chỉ minh họa cách xử lý danh sách rỗng; hệ thống thực còn phải kiểm tra quyền xóa, ràng buộc FK, giao dịch, ghi nhận audit và các quy tắc nghiệp vụ khác.
+Imports for `Connection`, `PreparedStatement`, `SQLException`, `List`, `Objects`, and `Collections` match the previous example. This method illustrates empty-list handling only; real systems must also verify delete permissions, FK constraints, transactions, auditing, and other business rules.
 
-Nếu nghiệp vụ **yêu cầu** tạo audit ngay cả khi không có ID nào, hãy xử lý audit độc lập và rõ ràng thay vì lặng lẽ bỏ qua.
+If business rules **require** writing an audit entry even when zero IDs are provided, handle auditing explicitly and independently rather than silently skipping it.
 
-## 9. Dùng bộ lọc tùy chọn mà không mở rộng phạm vi ngoài ý muốn
+## 9. Using optional filters without unintentionally widening scope
 
-Một API thường có nhiều điều kiện: tenant bắt buộc, trạng thái tùy chọn, danh sách ID tùy chọn. Khi dựng truy vấn, hãy đặt tên rõ ý nghĩa:
+An API often combines multiple predicates: mandatory tenant, optional status, optional ID list. When building queries, name meanings clearly:
 
 ~~~text
-authenticatedTenantId : bắt buộc, lấy từ ngữ cảnh đã xác thực
-statusFilter          : không cung cấp có thể nghĩa là mọi trạng thái
-selectedIds           : [] nghĩa là tập lựa chọn rỗng
-excludedIds           : [] nghĩa là không loại trừ gì
+authenticatedTenantId : mandatory, from authenticated context
+statusFilter          : omitted may mean any status
+selectedIds           : [] means empty selection set
+excludedIds           : [] means nothing excluded
 ~~~
 
-Có thể phát biểu quy tắc truy vấn như sau:
+The query rules can be expressed as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận selectedIds"] --> B{"Filter ID có được cung cấp?"}
-    B -->|"Không"| C["Áp dụng chính sách của API khi thiếu filter"]
-    B -->|"Có"| D{"Danh sách rỗng?"}
-    D -->|"Có"| E["SELECT: trả [] / WHERE 1=0; DML: no-op hoặc từ chối"]
-    D -->|"Không"| F["Tạo n dấu ? và bind n giá trị"]
-    C --> G["Luôn giữ các điều kiện quyền bắt buộc"]
+    A["Receive selectedIds"] --> B{"ID filter provided?"}
+    B -->|"No"| C["Apply API policy for missing filter"]
+    B -->|"Yes"| D{"Is list empty?"}
+    D -->|"Yes"| E["SELECT: return [] / WHERE 1=0; DML: no-op or reject"]
+    D -->|"No"| F["Generate n ? markers and bind n values"]
+    C --> G["Always preserve mandatory authorization predicates"]
     E --> G
     F --> G
 ~~~
 
-Tùy thiết kế, `null` có thể bị từ chối hoàn toàn, hoặc biểu diễn “không có filter”. Điều cốt lõi là **không biến danh sách rỗng thành truy vấn tất cả hàng** chỉ vì xử lý chuỗi SQL tiện hơn.
+Depending on design, `null` may be rejected outright or represent "no filter". The core rule is **never turn an empty list into a query matching all rows** just because string handling is more convenient.
 
-## 10. Giới hạn độ dài danh sách và số lượng tham số
+## 10. List length and parameter count limits
 
-Một câu `IN (?, ?, ..., ?)` dài có những chi phí thực tế:
+A long `IN (?, ?, ..., ?)` has real operational costs:
 
-- Một số DBMS giới hạn số biểu thức trong `IN`, tổng số tham số hoặc độ dài câu lệnh SQL.
-- SQL với số marker khác nhau có **văn bản khác nhau**, có thể khiến DBMS/driver cache hoặc chuẩn bị nhiều biến thể truy vấn.
-- Câu SQL dài hơn làm tăng chi phí parse/plan và kích thước thông điệp; số lượng ID rất lớn có thể khiến kế hoạch truy vấn kém.
-- Việc gửi nhiều giá trị trong một request cũng cần giới hạn tài nguyên, bất kể đã an toàn về SQL injection.
+- Some DBMSs cap the number of expressions in `IN`, total parameters, or SQL statement length.
+- SQL statements with different marker counts have **different text**, which can cause the DBMS/driver to cache or prepare many query variants.
+- Longer SQL increases parse/plan cost and message size; very large ID counts can lead to poor query plans.
+- Sending huge numbers of values in one request also requires resource limits regardless of SQL injection safety.
 
-Không có một con số tối đa chung cho **mọi** JDBC driver và DBMS. Giới hạn `500` trong ví dụ là **chính sách minh họa của ứng dụng**, không phải giới hạn của JDBC. Phải kiểm chứng giới hạn thực tế theo loại DBMS, phiên bản và môi trường.
+There is no single maximum number across **all** JDBC drivers and DBMSs. The `500` limit in the examples is an **illustrative application policy**, not a JDBC limit. Verify actual limits for your DBMS type, version, and environment.
 
-### Chia danh sách thành nhiều lượt truy vấn
+### Splitting lists into multiple queries (chunking)
 
-Khi không thể hoặc không nên bind tất cả ID trong một câu, có thể chia thành từng nhóm kích thước vừa phải:
+When you cannot or should not bind all IDs in one statement, you can split them into moderately sized chunks:
 
 ~~~java
-int chunkSize = 200; // Chính sách ví dụ, không phải giới hạn JDBC.
+int chunkSize = 200; // Illustrative policy, not a JDBC limit.
 for (int start = 0; start < ids.size(); start += chunkSize) {
     int end = Math.min(start + chunkSize, ids.size());
     List<Long> chunk = ids.subList(start, end);
 
-    // Gọi phương thức truy vấn theo chunk với marker và binding riêng.
-    // Gộp kết quả theo quy tắc nghiệp vụ, tránh ghi nhận trùng lặp.
+    // Call query method per chunk with its own markers and bindings.
+    // Merge results per business rules, avoiding duplicate entries.
 }
 ~~~
 
-Chia chunk có thể giúp tránh giới hạn marker, nhưng **không hoàn toàn tương đương** với một câu SQL lớn trong mọi tình huống:
+Chunking avoids marker limits, but is **not strictly equivalent** to a single large SQL statement in every scenario:
 
-- Nếu dữ liệu thay đổi giữa các lượt đọc, kết quả có thể quan sát các thời điểm khác nhau, tùy isolation/transaction.
-- `ORDER BY` trên từng chunk không tự tạo ra **thứ tự toàn cục**; phân trang `LIMIT/OFFSET` cũng không thể áp dụng độc lập rồi ghép một cách tùy tiện.
-- Với `UPDATE`/`DELETE`, nhiều lệnh có thể cần nằm trong **cùng transaction** để đảm bảo tính nguyên tử; mọi lỗi phải được xử lý theo ranh giới transaction.
-- Cần cân nhắc khử trùng lặp ID, giới hạn số truy vấn và tránh phát sinh quá nhiều lượt đi–về DBMS.
+- If data changes between reads, results may reflect different points in time depending on isolation/transactions.
+- Per-chunk `ORDER BY` does not produce a **global order**; `LIMIT/OFFSET` pagination cannot simply be applied per chunk and merged arbitrarily.
+- For `UPDATE`/`DELETE`, multiple statements may need to share the **same transaction** for atomicity; errors must be handled along transaction boundaries.
+- Consider deduplicating IDs, capping query counts, and avoiding excessive DB round trips.
 
-Đối với danh sách rất lớn hoặc các thao tác đòi hỏi join, ưu tiên đánh giá các cơ chế phù hợp DBMS thay vì tăng số marker không giới hạn.
+For very large lists or operations requiring joins, evaluate DBMS-appropriate mechanisms rather than growing marker counts without bound.
 
-## 11. Phương án PostgreSQL: mảng SQL với `ANY`
+## 11. PostgreSQL option: SQL arrays with `ANY`
 
-Đối với **PostgreSQL**, có thể truyền một mảng được bind làm **một tham số SQL array** và dùng toán tử `= ANY(...)` thay cho việc tạo nhiều dấu `?`. Đây là giải pháp **riêng của PostgreSQL**, không phải cơ chế mở rộng `IN (?)` chung cho JDBC.
+For **PostgreSQL**, you can bind an array as **one SQL array parameter** and use the `= ANY(...)` operator instead of generating many `?` marks. This is a **PostgreSQL-specific** solution, not a general JDBC `IN (?)` expansion feature.
 
 ~~~sql
 SELECT id, full_name
@@ -489,7 +489,7 @@ WHERE tenant_id = ?
   AND id = ANY (?::bigint[]);
 ~~~
 
-Ví dụ bind bằng `java.sql.Array`:
+Example binding via `java.sql.Array`:
 
 ~~~java
 import java.sql.Array;
@@ -504,7 +504,7 @@ public static void findByPostgresArray(
         Connection connection, long tenantId, List<Long> ids)
         throws SQLException {
     Objects.requireNonNull(ids, "ids");
-    // Không đưa null vào danh sách ID của ví dụ.
+    // Do not include nulls in the example ID list.
     Long[] values = List.copyOf(ids).toArray(new Long[0]);
 
     Array sqlArray = connection.createArrayOf("bigint", values);
@@ -516,7 +516,7 @@ public static void findByPostgresArray(
             ps.setArray(2, sqlArray);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    // Ánh xạ hàng kết quả.
+                    // Map result row.
                 }
             }
         }
@@ -526,26 +526,26 @@ public static void findByPostgresArray(
 }
 ~~~
 
-PostgreSQL có ngữ nghĩa **`x = ANY('{}'::bigint[])` là FALSE** khi mảng rỗng, nên cách này biểu diễn được bộ lọc `IN` rỗng mà không tạo `IN ()`. Tuy nhiên, với mảng chứa SQL `NULL`, việc so sánh có thể cho UNKNOWN, tương tự các vấn đề ở phần `NULL`.
+PostgreSQL evaluates **`x = ANY('{}'::bigint[])` as FALSE** for an empty array, so this represents an empty `IN` filter without generating `IN ()`. However, if an array contains SQL `NULL`, comparisons can yield `UNKNOWN`, similar to the `NULL` pitfalls above.
 
-`createArrayOf`, tên kiểu phần tử `"bigint"`, cú pháp `::bigint[]` và mức hỗ trợ `Array.free()` phải được kiểm chứng với driver. Tham số mảng có thể giảm số biến thể SQL do độ dài danh sách thay đổi, nhưng **không mặc nhiên hiệu năng tốt hơn trong mọi truy vấn**; vẫn cần thử trên dữ liệu và chỉ mục thực tế.
+`createArrayOf`, element type name `"bigint"`, `::bigint[]` syntax, and `Array.free()` support must be verified with the driver. Array parameters can reduce SQL text variants from varying list lengths, but **are not automatically faster for every query**; test against real data and indexes.
 
-Không áp dụng nguyên ví dụ này cho MySQL, SQL Server hoặc các DBMS khác mà không kiểm tra cú pháp và API tương ứng.
+Do not apply this example verbatim to MySQL, SQL Server, or other DBMSs without checking their corresponding syntax and APIs.
 
-## 12. Phương án khác cho danh sách lớn
+## 12. Alternative options for large lists
 
-Ngoài danh sách marker và mảng SQL, các DBMS có thể hỗ trợ những cách tổ chức khác:
+Beyond marker lists and SQL arrays, DBMSs support other ways to structure this:
 
-| Phương án | Phù hợp khi | Điều cần chú ý |
+| Option | Suitable When | What to Watch For |
 | --- | --- | --- |
-| **N marker `IN (?,...)`** | Danh sách nhỏ/vừa, cần tương thích JDBC rộng | Xử lý rỗng, giới hạn marker, biến thể SQL |
-| **SQL array + `ANY` / cú pháp riêng** | DBMS có hỗ trợ array phù hợp | API/kiểu SQL riêng; kiểm tra null/rỗng |
-| **Table-valued parameter** | DBMS/driver hỗ trợ tham số dạng bảng, chẳng hạn một số API SQL Server | Cơ chế nhà cung cấp, không phải JDBC chung |
-| **Temporary/staging table** | Danh sách rất lớn, cần join với các cột khác | Vòng đời bảng, transaction, dọn trạng thái phiên khi dùng pool |
-| **Join với bảng nghiệp vụ** | Tập ID đã nằm trong DB và có quan hệ dữ liệu rõ | Hạn chế chuyển ID ra Java rồi gửi ngược lại |
-| **Truy vấn theo chunk** | Cần giải pháp chuyển tiếp, gặp giới hạn tham số | Chi phí nhiều round-trip, thứ tự và nhất quán giao dịch |
+| **N markers `IN (?,...)`** | Small/medium lists, broad JDBC portability needed | Empty-list handling, marker limits, SQL variants |
+| **SQL array + `ANY` / vendor syntax** | DBMS supports array types well | Vendor-specific API/SQL types; null/empty checks |
+| **Table-valued parameter** | DBMS/driver supports table parameters (e.g., some SQL Server APIs) | Vendor mechanism, not generic JDBC |
+| **Temporary/staging table** | Very large lists, needing joins with other columns | Table lifecycle, transactions, session state cleanup with pools |
+| **Join with business table** | ID set already resides in DB with clear relations | Avoid fetching IDs to Java only to send them right back |
+| **Chunked queries** | Transitional solution when hitting parameter limits | Extra round trips, ordering, and transactional consistency |
 
-Ví dụ khi tập cần lọc đã có trong DB, một subquery thường rõ ràng hơn việc đọc ra `List<Long>` rồi tạo lại `IN` trong Java:
+For example, when the target set already lives in the DB, a subquery is often cleaner than reading a `List<Long>` into Java and rebuilding `IN`:
 
 ~~~sql
 SELECT c.id, c.full_name
@@ -558,51 +558,51 @@ WHERE c.tenant_id = ?
   );
 ~~~
 
-Ở ví dụ, cả hai tham số tenant phải được bind từ ngữ cảnh đã xác thực. Cấu trúc truy vấn và sự tồn tại của bảng `active_customer` chỉ mang tính minh họa.
+Here both tenant parameters must be bound from the authenticated context. The query structure and existence of `active_customer` are illustrative.
 
-Nếu sử dụng **temporary table** trên kết nối từ pool, cần hiểu DBMS có giữ bảng tạm qua commit hoặc lần mượn sau hay không. Việc đóng `Connection` logic thường chỉ trả kết nối vật lý về pool; tài nguyên phiên còn sót có thể gây ảnh hưởng đến request khác.
+If using a **temporary table** on pooled connections, understand whether the DBMS keeps temp tables across commits or subsequent checkouts. Closing a logical `Connection` usually only returns the physical connection to the pool; leftover session state can affect other requests.
 
-## 13. Kiểm thử các trường hợp biên
+## 13. Testing edge cases
 
-Không chỉ kiểm tra truy vấn có ba ID. Các tình huống sau giúp phát hiện lỗi SQL, lỗi index và sai ý nghĩa nghiệp vụ:
+Do not test only with three IDs. The following scenarios catch SQL syntax bugs, indexing bugs, and semantic errors:
 
-| Tình huống | Giá trị đầu vào | Kỳ vọng |
+| Scenario | Input Value | Expectation |
 | --- | --- | --- |
-| Tập rỗng cho `IN` | `[]` | Không sinh `IN ()`; trả rỗng hoặc điều kiện luôn sai |
-| Một ID | `[12]` | Đúng một marker; bind đúng ID |
-| Nhiều ID | `[12,35,48]` | Ba marker; không nối giá trị vào SQL |
-| ID trùng | `[12,12,35]` | Không tạo hàng trùng chỉ vì ID lặp trong `IN` |
-| Có phần tử null | `[12,null]` | Từ chối/định nghĩa lại theo hợp đồng, không âm thầm bỏ qua |
-| Không có bộ lọc | `null` | Hành vi khác `[]`, tuân thủ hợp đồng API |
-| `NOT IN` rỗng | `[]` | Không loại trừ ID nào, nhưng vẫn giữ điều kiện quyền |
-| `NOT IN` có null | `[12,null]` | Không chấp nhận kết quả ngoài dự kiến vì SQL UNKNOWN |
-| Tham số trước/sau `IN` | Tenant + IDs + thời gian | Index bind đúng thứ tự từ trái sang phải |
-| Danh sách vượt giới hạn | Nhiều nghìn ID | Từ chối, chunk hoặc dùng giải pháp DBMS được hỗ trợ |
-| Xóa theo danh sách rỗng | `[]` | Không chuyển thành `DELETE` toàn bộ tenant |
-| SQL array rỗng | Mảng rỗng trong DBMS hỗ trợ | Hành vi phù hợp tài liệu driver và yêu cầu nghiệp vụ |
+| Empty set for `IN` | `[]` | Does not produce `IN ()`; returns empty or always-false condition |
+| Single ID | `[12]` | Exactly one marker; binds that ID |
+| Multiple IDs | `[12,35,48]` | Three markers; no values concatenated into SQL |
+| Duplicate IDs | `[12,12,35]` | Does not produce duplicate rows solely from duplicate IDs in `IN` |
+| Null element present | `[12,null]` | Rejects/handles per contract instead of silently ignoring |
+| No filter | `null` | Distinct behavior from `[]`, honoring API contract |
+| Empty `NOT IN` | `[]` | Excludes no IDs while preserving authorization predicates |
+| `NOT IN` with null | `[12,null]` | Avoids unexpected empty results from SQL UNKNOWN |
+| Parameters before/after `IN` | Tenant + IDs + timestamp | Indices bound in exact left-to-right order |
+| List exceeds limit | Several thousand IDs | Rejected, chunked, or handled via supported DBMS feature |
+| Delete with empty list | `[]` | Does not turn into `DELETE` across entire tenant |
+| Empty SQL array | Empty array on supporting DBMS | Behavior matches driver docs and business rules |
 
-Với phép kiểm thử JDBC tích hợp, nên xác minh **cả dữ liệu thực tế và số hàng ảnh hưởng**, không chỉ kiểm tra câu SQL không phát sinh lỗi. Kiểm tra đường lỗi và rollback nếu dùng các thao tác sửa dữ liệu theo chunk.
+In JDBC integration tests, verify **both actual data and affected row counts**, not merely that the SQL throws no error. Test failure paths and rollbacks if modifying data in chunks.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao `IN (?)` với `setString(1, "12,35,48")` không tương đương `IN (?,?,?)`?
-2. Với danh sách `[]`, khi nào nên trả `List.of()` và khi nào nên tạo `WHERE 1=0`?
-3. Vì sao `[]` và “không cung cấp bộ lọc” phải được phân biệt?
-4. `NOT IN` với danh sách rỗng cần xử lý khác `IN` ra sao?
-5. Phần tử `NULL` làm thay đổi kết quả `NOT IN` như thế nào?
-6. Nếu SQL có hai tham số trước `IN` và một tham số sau `IN`, cách nào giúp tránh bind sai index?
-7. Khi nào chia chunk có thể làm thay đổi thứ tự, phân trang hoặc tính nhất quán?
-8. Giải pháp `= ANY(?)` với SQL array có phải tính năng mở rộng danh sách `IN` của JDBC tiêu chuẩn không?
+1. Why is `IN (?)` with `setString(1, "12,35,48")` not equivalent to `IN (?,?,?)`?
+2. For an empty list `[]`, when should you return `List.of()` and when should you emit `WHERE 1=0`?
+3. Why must `[]` and "no filter supplied" be distinguished?
+4. How should an empty `NOT IN` list be handled differently from `IN`?
+5. How does a `NULL` element alter the result of `NOT IN`?
+6. If SQL has two parameters before `IN` and one after `IN`, how can you avoid binding the wrong index?
+7. When can chunking affect ordering, pagination, or consistency?
+8. Is `= ANY(?)` with an SQL array a standard JDBC `IN` list-expansion feature?
 
-## 14. Quy tắc thực hành khi viết `IN` động bằng JDBC
+## 14. Best practices for writing dynamic `IN` with JDBC
 
-1. **Chốt hợp đồng đầu vào:** danh sách là bắt buộc hay tùy chọn; `null` và `[]` mang ý nghĩa gì?
-2. **Xử lý danh sách rỗng trước khi dựng SQL:** với `IN`, trả rỗng hoặc dùng điều kiện luôn sai khi hợp lý; với `NOT IN`, thường bỏ riêng điều kiện loại trừ.
-3. **Giữ các bộ lọc bắt buộc:** tenant, quyền truy cập, trạng thái và ràng buộc nghiệp vụ không được mất khi danh sách rỗng.
-4. **Tạo đúng số marker cố định:** `String.join(", ", Collections.nCopies(n, "?"))` cho `n > 0`.
-5. **Bind từng giá trị:** dùng `setLong`, `setString` hoặc kiểu JDBC tương ứng; đánh index từ **1** và tính cả các marker ở trước/sau danh sách.
-6. **Định nghĩa chính sách `NULL` rõ ràng:** từ chối phần tử null nếu ID không được null; dùng `IS NULL` khi thực sự cần tìm null.
-7. **Giới hạn kích thước đầu vào:** dựa vào khả năng DBMS/driver và nhu cầu thực tế; cân nhắc SQL array, bảng tạm hoặc join cho danh sách lớn.
-8. **Thử cả đọc và ghi:** đặc biệt kiểm tra không có tình huống `UPDATE`/`DELETE` rỗng vô tình mở rộng sang nhiều bản ghi.
+1. **Lock down the input contract:** is the list required or optional; what do `null` and `[]` mean?
+2. **Handle empty lists before building SQL:** for `IN`, return empty or use an always-false predicate when appropriate; for `NOT IN`, typically omit only the exclusion predicate.
+3. **Preserve mandatory filters:** tenant, access rights, status, and business constraints must not vanish when a list is empty.
+4. **Generate the exact count of fixed markers:** `String.join(", ", Collections.nCopies(n, "?"))` for `n > 0`.
+5. **Bind each value:** use `setLong`, `setString`, or the matching JDBC type; index from **1** accounting for markers before and after the list.
+6. **Define a clear `NULL` policy:** reject null elements if IDs cannot be null; use `IS NULL` when genuinely matching nulls.
+7. **Bound input size:** base limits on DBMS/driver capabilities and real needs; consider SQL arrays, temp tables, or joins for large lists.
+8. **Test both reads and writes:** explicitly verify that empty-list `UPDATE`/`DELETE` never broadens to unintended records.
 
-**Điểm cốt lõi:** `PreparedStatement` có thể bind **giá trị**, còn cấu trúc `IN` phải được tạo với đúng số vị trí tham số hoặc bằng một cơ chế dữ liệu tập hợp mà DBMS hỗ trợ. Xử lý danh sách rỗng theo đúng nghiệp vụ và giữ nguyên các điều kiện quyền giúp truy vấn JDBC vừa an toàn vừa có kết quả dễ dự đoán.
+**Core takeaway:** `PreparedStatement` binds **values**, while the `IN` structure must be built with the exact number of parameter slots or via a set-based mechanism supported by your DBMS. Handling empty lists faithfully to business semantics and keeping authorization predicates intact makes JDBC queries both safe and predictable.

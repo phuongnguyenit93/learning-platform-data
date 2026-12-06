@@ -1,24 +1,24 @@
-# Sử dụng lookup và query với nhận thức về nơi dữ liệu được đọc
+# Using lookup and query with Awareness of Where Data Is Read
 
-Trong Ansible, biến Jinja2 có thể đến từ inventory, facts của máy đích, kết quả module hoặc dữ liệu được **tra cứu trong lúc playbook chạy**. Hai hàm `lookup()` và `query()` giúp gọi **lookup plugin** để lấy dữ liệu từ file, biến môi trường, danh sách tên host, hệ thống quản lý bí mật hoặc những nguồn khác.
+In Ansible, Jinja2 variables can come from inventory, target host facts, module results, or data **looked up while the playbook runs**. The two functions `lookup()` and `query()` invoke **lookup plugins** to fetch data from files, environment variables, host lists, secret management systems, or other sources.
 
-Điểm dễ gây nhầm nhất là **lookup plugin được thực thi ở phía máy điều khiển Ansible (control node hoặc execution environment)**. Ví dụ, `lookup('ansible.builtin.file', '/etc/app.conf')` đọc file ở phía chạy Ansible; nó không tự SSH đến từng máy được quản lý để đọc `/etc/app.conf` của máy đó. Tương tự, `lookup('ansible.builtin.env', 'HOME')` đọc biến môi trường của tiến trình chạy Ansible, không phải `HOME` của tài khoản SSH trên managed node.
+The most common point of confusion is that **lookup plugins execute on the Ansible controller (control node or execution environment)**. For example, `lookup('ansible.builtin.file', '/etc/app.conf')` reads the file on the Ansible side; it does not SSH to each managed host to read that host's `/etc/app.conf`. Similarly, `lookup('ansible.builtin.env', 'HOME')` reads the environment variable of the Ansible process, not the SSH account's `HOME` on a managed node.
 
-Bài này thuộc phần **Jinja2** trong chương trình tự động hóa cấu hình hạ tầng bằng Ansible. Sau bài, bạn sẽ phân biệt được nơi dữ liệu được đọc, chọn đúng `lookup` hoặc `query`, dùng kết quả với `loop`, quản lý đường dẫn và bí mật, đồng thời kiểm tra dữ liệu đúng nguồn trước khi triển khai playbook trên nhiều host.
+This lesson belongs to the **Jinja2** section of the Ansible infrastructure configuration automation curriculum. After this lesson, you will be able to distinguish where data is read, choose between `lookup` and `query`, use results with `loop`, manage paths and secrets, and verify data from the right source before deploying playbooks across multiple hosts.
 
-## 1. Phân biệt nơi xử lý Jinja2 và nơi module thực thi
+## 1. Distinguishing Where Jinja2 Evaluates vs. Where Modules Execute
 
-Trong tình huống quản lý Linux qua SSH, mô hình đơn giản:
+In a typical Linux-over-SSH setup, the simplified model is:
 
 ```text
 Control node / Ansible Execution Environment
-  ├── Playbook, inventory, templates, collections
-  ├── Jinja2 đánh giá biểu thức và gọi lookup/query plugin
-  │     ├── lookup('ansible.builtin.file', ...): file ở phía control
-  │     ├── lookup('ansible.builtin.env', ...): environment ở phía control
-  │     └── query('ansible.builtin.fileglob', ...): file ở phía control
+  ├── Playbooks, inventory, templates, collections
+  ├── Jinja2 evaluates expressions and calls lookup/query plugins
+  │     ├── lookup('ansible.builtin.file', ...): file on control side
+  │     ├── lookup('ansible.builtin.env', ...): environment on control side
+  │     └── query('ansible.builtin.fileglob', ...): files on control side
   │
-  └── Connection plugin (ví dụ SSH)
+  └── Connection plugin (e.g., SSH)
           │
           ├── Managed node: web01
           │     ├── /etc/os-release
@@ -29,52 +29,52 @@ Control node / Ansible Execution Environment
                 └── ansible.builtin.slurp / stat / command ...
 ```
 
-Có hai câu hỏi khác nhau cần trả lời khi đọc một task:
+There are two separate questions to answer when reading a task:
 
-1. **Biểu thức Jinja2 lấy dữ liệu từ đâu?** Với lookup plugin thông thường, plugin chạy trên control node/EE. Tùy plugin, dữ liệu có thể là file hoặc biến môi trường cục bộ, hay thông tin lấy từ một dịch vụ bên ngoài mà control node kết nối tới.
-2. **Module thay đổi/quan sát tài nguyên ở đâu?** Với một task thông thường trong play chạy qua SSH, module như `ansible.builtin.stat` hoặc `ansible.builtin.slurp` thao tác trên managed node đang được xử lý.
+1. **Where does the Jinja2 expression read data from?** With typical lookup plugins, the plugin runs on the control node/EE. Depending on the plugin, data may come from local files or environment variables, or from an external service that the control node connects to.
+2. **Where does the module modify or inspect resources?** In a standard task within an SSH-managed play, modules such as `ansible.builtin.stat` or `ansible.builtin.slurp` operate on the managed node currently being processed.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Doc file tren control node vao bien
+- name: Read a file on the control node into a variable
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.file', '/etc/hostname') }}"
 
-- name: Kiem tra file tren managed node
+- name: Check a file on the managed node
   ansible.builtin.stat:
     path: /etc/hostname
   register: host_file
 ```
 
-Task đầu dùng file ở **control node**. Task thứ hai kiểm tra file ở **managed node** và lưu thông tin vào `host_file`. Nếu có ba managed nodes, task đầu có thể trả cùng một nội dung file cục bộ cho cả ba host, còn task sau trả kết quả riêng từ từng host.
+The first task reads a file on the **control node**. The second checks a file on the **managed node** and stores metadata in `host_file`. If there are three managed nodes, the first task may return the exact same local file content for all three hosts, while the second returns per-host results.
 
-**Lưu ý:** Mô hình trên nói về lookup và module trong cấu hình mặc định phổ biến. Các lookup plugin có thể liên hệ hệ thống ngoài (Vault, API, DNS...) qua mạng; dữ liệu không nhất thiết *được lưu* trên control node, nhưng quá trình gọi plugin diễn ra từ phía control node/EE.
+**Note:** This model describes common default configurations of lookups and modules. Lookup plugins can contact external systems (Vault, APIs, DNS, etc.) over the network; the data is not necessarily *stored* on the control node, yet the plugin invocation itself runs from the control node/EE.
 
-## 2. lookup() và query() giống và khác nhau thế nào?
+## 2. How Are `lookup()` and `query()` Similar and Different?
 
-Cả hai đều gọi **lookup plugin**, ví dụ:
+Both invoke **lookup plugins**, for example:
 
 ```jinja2
 {{ lookup('ansible.builtin.env', 'HOME') }}
 {{ query('ansible.builtin.fileglob', '/opt/configs/*.yml') }}
 ```
 
-Trong Ansible, `query()` được cung cấp như một cách gọi lookup plugin với kết quả **dạng danh sách**. `lookup()` theo mặc định thường trả kết quả **dạng chuỗi** phù hợp để chèn vào thông báo hoặc biến vô hướng; nếu plugin tạo nhiều phần tử, kiểu trả về mặc định có thể không phù hợp để đưa thẳng vào vòng lặp.
+In Ansible, `query()` is provided as a way to call a lookup plugin and always receive results **as a list**. `lookup()` by default typically returns results **as a string** suited for messages or scalar variables; when a plugin produces multiple items, its default return type may not fit directly into a loop.
 
-| Tiêu chí | `lookup()` | `query()` |
+| Criterion | `lookup()` | `query()` |
 | --- | --- | --- |
-| Công dụng | Tra cứu dữ liệu bằng lookup plugin | Tra cứu qua cùng hệ thống lookup plugin |
-| Dạng kết quả mặc định | Thường là chuỗi, phụ thuộc plugin và ngữ cảnh | Danh sách các kết quả |
-| Dùng trong `loop` | Dùng `wantlist=True` nếu cần danh sách | Thường là lựa chọn thuận tiện |
-| Ví dụ | `lookup('ansible.builtin.env', 'HOME')` | `query('ansible.builtin.fileglob', pattern)` |
-| Nơi plugin chạy | Phía control node/EE | Phía control node/EE |
-| Có tự kết nối SSH để đọc file máy đích? | Không | Không |
+| Purpose | Look up data via a lookup plugin | Look up via the same lookup plugin system |
+| Default return shape | Usually a string, depending on plugin and context | Always a list of results |
+| Use in `loop` | Pass `wantlist=True` if a list is needed | Usually the convenient choice |
+| Example | `lookup('ansible.builtin.env', 'HOME')` | `query('ansible.builtin.fileglob', pattern)` |
+| Where plugin runs | Control node/EE side | Control node/EE side |
+| Automatically SSHs to read target host files? | No | No |
 
-Khi muốn `lookup()` trả **danh sách**, dùng `wantlist=True`:
+When you want `lookup()` to return a **list**, pass `wantlist=True`:
 
 ```yaml
-- name: Lay danh sach file bang lookup
+- name: Get file list using lookup
   ansible.builtin.debug:
     msg: >-
       {{ lookup('ansible.builtin.fileglob',
@@ -82,32 +82,32 @@ Khi muốn `lookup()` trả **danh sách**, dùng `wantlist=True`:
                 wantlist=True) }}
 ```
 
-Cách này tương đương về mục đích nhận danh sách với:
+This is equivalent in list-returning purpose to:
 
 ```yaml
-- name: Lay danh sach file bang query
+- name: Get file list using query
   ansible.builtin.debug:
     msg: >-
       {{ query('ansible.builtin.fileglob',
                playbook_dir ~ '/files/*.txt') }}
 ```
 
-`query()` không phải là lệnh truy vấn SQL hay API riêng của Ansible. Nó vẫn dùng tên lookup plugin ở đối số đầu tiên và các tham số tương ứng với plugin đó.
+`query()` is not an SQL query or a separate Ansible API command. It still takes the lookup plugin name as its first argument along with that plugin's arguments.
 
-### 2.1. Chọn cách gọi theo nhu cầu thực tế
+### 2.1. Choosing Based on Practical Needs
 
-- **Một giá trị vô hướng:** `lookup('ansible.builtin.env', 'APP_ENV')` có thể phù hợp.
-- **Nhiều file, nhiều host hoặc nhiều phần tử cho `loop`:** ưu tiên `query(...)` hoặc `lookup(..., wantlist=True)`.
-- **Dữ liệu từ máy đích:** xem xét các module như `ansible.builtin.slurp`, `ansible.builtin.stat` hoặc `ansible.builtin.command`; chỉ dùng lookup phù hợp khi cần nguồn do lookup plugin cung cấp.
-- **Dữ liệu bí mật:** dùng lookup plugin/Vault hoặc cơ chế secret manager thích hợp, đồng thời bảo vệ đầu ra và quyền truy cập.
+- **A single scalar value:** `lookup('ansible.builtin.env', 'APP_ENV')` may fit well.
+- **Multiple files, hosts, or items for `loop`:** prefer `query(...)` or `lookup(..., wantlist=True)`.
+- **Data from target machines:** consider modules like `ansible.builtin.slurp`, `ansible.builtin.stat`, or `ansible.builtin.command`; use lookups only when you need a source provided by a lookup plugin.
+- **Secret data:** use Vault/secret manager lookup plugins or appropriate mechanisms, while protecting output and access rights.
 
-Đọc tài liệu **đúng lookup plugin** trước khi suy luận định dạng kết quả. Danh sách do `query()` trả về có thể chứa chuỗi, dictionary hoặc đối tượng theo ngữ nghĩa plugin; `query()` chỉ đảm bảo dạng bao ngoài là danh sách.
+Read the documentation for the **exact lookup plugin** before assuming its output format. The list returned by `query()` may contain strings, dictionaries, or objects depending on plugin semantics; `query()` only guarantees the outer container is a list.
 
-## 3. Đọc file trên control node bằng ansible.builtin.file
+## 3. Reading Control Node Files with `ansible.builtin.file`
 
-Một ví dụ rất phổ biến là sử dụng nội dung file cục bộ để tạo thông báo hoặc cấu hình.
+A very common use case is reading a local file's contents to build a message or configuration.
 
-Giả sử dự án:
+Suppose the project layout is:
 
 ```text
 ansible-jinja2-lab/
@@ -117,113 +117,113 @@ ansible-jinja2-lab/
     └── banner.txt
 ```
 
-Nội dung file `files/banner.txt`:
+Contents of `files/banner.txt`:
 
 ```text
-Ung dung demo-api - moi truong lab
+Demo-api application - lab environment
 ```
 
-Trong playbook, dùng:
+In the playbook:
 
 ```yaml
-- name: Lay noi dung banner tren control node
+- name: Read banner content on the control node
   ansible.builtin.set_fact:
     banner_content: >-
       {{ lookup('ansible.builtin.file', playbook_dir ~ '/files/banner.txt') }}
 
-- name: Hien thi banner
+- name: Display banner
   ansible.builtin.debug:
     var: banner_content
 ```
 
-`playbook_dir` là biến đặc biệt chứa thư mục của playbook; toán tử `~` trong Jinja2 nối chuỗi. Cách viết này làm rõ **đường dẫn file ở phía control node**. Plugin `ansible.builtin.file` đọc nội dung file thành chuỗi. Tùy tham số plugin, việc loại bỏ ký tự xuống dòng hoặc khoảng trắng ở đầu/cuối có thể xảy ra; đừng mặc định nó giữ nguyên từng byte.
+`playbook_dir` is a special variable holding the playbook's directory; the `~` operator in Jinja2 concatenates strings. This makes the **control-node file path** explicit. The `ansible.builtin.file` plugin reads the file contents as a string. Depending on plugin parameters, trailing newlines or leading/trailing whitespace may be stripped; do not assume byte-for-byte preservation.
 
-### 3.1. Đường dẫn tương đối và ngữ cảnh role
+### 3.1. Relative Paths and Role Context
 
-Viết `lookup('ansible.builtin.file', 'files/banner.txt')` thường hoạt động khi file nằm trong đường tìm kiếm mà Ansible xác định dựa trên **playbook hoặc role đang chạy**. Nó **không đơn giản đồng nghĩa** đường dẫn tương đối với nơi bạn đứng trong terminal.
+Writing `lookup('ansible.builtin.file', 'files/banner.txt')` usually works when the file lies in the search path Ansible resolves from the **running playbook or role**. It does **not simply mean** relative to your current terminal working directory.
 
-Khi refactor task vào role, đường tìm file có thể chịu ngữ cảnh role. Để tránh nhầm trong ví dụ lab, bài này dùng `playbook_dir ~ '/files/banner.txt'`. Với role tái sử dụng, hãy tận dụng cấu trúc file của role và cơ chế tìm đường dẫn đã được Ansible định nghĩa; khi cần có thể quan sát biến `ansible_search_path` để chẩn đoán.
+When refactoring tasks into a role, file search paths follow role context. To avoid confusion in lab examples, this lesson uses `playbook_dir ~ '/files/banner.txt'`. For reusable roles, leverage standard role file layouts and Ansible's defined search path resolution; when troubleshooting, you can inspect `ansible_search_path`.
 
-### 3.2. Kết hợp lookup với module copy
+### 3.2. Combining `lookup` with the `copy` Module
 
-Dùng nội dung file ở control node để tạo file trên managed node:
+Using a control-node file's contents to create a file on managed nodes:
 
 ```yaml
-- name: Ghi banner vao managed node
+- name: Write banner to managed node
   ansible.builtin.copy:
     dest: /tmp/demo-banner.txt
     content: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/banner.txt') }}"
     mode: "0644"
 ```
 
-**Luồng dữ liệu:** nội dung `files/banner.txt` được lookup đọc ở control node, Ansible truyền giá trị đó tới module `copy`, rồi module ghi file **trên managed node**. Hai bước này có vị trí thực thi khác nhau.
+**Data flow:** `files/banner.txt` is read by lookup on the control node, Ansible passes that value to `copy`, and the module writes the file **on the managed node**. These two steps execute in different places.
 
-Với nhu cầu **chỉ sao chép nguyên file**, cách ngắn và rõ hơn là dùng trực tiếp `ansible.builtin.copy` với `src` và `dest`:
+When you **only need to copy an existing file verbatim**, the shorter and clearer way is `ansible.builtin.copy` with `src` and `dest`:
 
 ```yaml
-- name: Sao chep file co san len managed node
+- name: Copy existing file to managed node
   ansible.builtin.copy:
     src: files/banner.txt
     dest: /tmp/demo-banner.txt
     mode: "0644"
 ```
 
-Không cần gọi `lookup('file')` cho mọi thao tác copy. Dùng lookup khi **thực sự cần nội dung file như một giá trị** để kết hợp vào template, biến hoặc biểu thức.
+You do not need `lookup('file')` for every copy operation. Use lookup when you **genuinely need the file's contents as a value** inside a template, variable, or expression.
 
-### 3.3. Lỗi thường gặp khi file không tồn tại
+### 3.3. Common Errors When a File Is Missing
 
-Nếu `files/banner.txt` chưa có trên control node, lookup `file` sẽ báo lỗi tìm file. Việc file có mặt trên managed node **không sửa được** lỗi này. Hãy kiểm tra:
+If `files/banner.txt` does not exist on the control node, the `file` lookup fails with a file-not-found error. Having the file on the managed node **does not fix** this error. Check:
 
-1. Vị trí file thực tế ở control node/EE.
-2. Thư mục playbook, role và `ansible_search_path`.
-3. Quyền đọc file của tiến trình chạy Ansible.
-4. Đường dẫn được tạo từ biến Jinja2 có đúng môi trường không.
+1. Actual file location on the control node/EE.
+2. Playbook directory, role, and `ansible_search_path`.
+3. Read permissions for the process running Ansible.
+4. Whether paths built from Jinja2 variables match the active environment.
 
-Không nên dùng một giá trị mặc định tùy tiện để che lỗi khi file là đầu vào bắt buộc của cấu hình.
+Do not use an arbitrary fallback value to mask errors when the file is a mandatory configuration input.
 
-## 4. Đọc biến môi trường của control node bằng ansible.builtin.env
+## 4. Reading Control Node Environment Variables with `ansible.builtin.env`
 
-Một lookup khác là `ansible.builtin.env`:
+Another common lookup is `ansible.builtin.env`:
 
 ```yaml
-- name: Xem HOME cua moi truong chay Ansible
+- name: View HOME of the Ansible execution environment
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.env', 'HOME') }}"
 ```
 
-Nó đọc `HOME` của **tiến trình đang chạy Ansible**. Trong CI hoặc Ansible Execution Environment dạng container, kết quả có thể là thư mục home **bên trong container/runner**, không phải thư mục home trên máy phát triển và không phải home của `ansible_user` trên managed node.
+It reads `HOME` of **the process running Ansible**. In CI or a containerized Ansible Execution Environment, the result may be the home directory **inside the container/runner**, not the home directory on your workstation and not `ansible_user`'s home on managed nodes.
 
-### 4.1. Biến môi trường không phải biến inventory
+### 4.1. Environment Variables Are Not Inventory Variables
 
-| Biểu thức | Dữ liệu đọc từ đâu? |
+| Expression | Where Data Is Read From |
 | --- | --- |
-| `lookup('ansible.builtin.env', 'HOME')` | Environment của tiến trình chạy Ansible ở control node/EE |
-| `ansible_user` | Biến cấu hình người dùng kết nối, có thể từ inventory và các nguồn ưu tiên khác |
-| `ansible_facts['env']` (nếu đã gather facts) | Fact về môi trường được thu thập từ **managed node** |
-| `inventory_hostname` | Tên host logic trong inventory |
+| `lookup('ansible.builtin.env', 'HOME')` | Environment of the Ansible process on the control node/EE |
+| `ansible_user` | Connection user configuration variable, from inventory and precedence sources |
+| `ansible_facts['env']` (if facts were gathered) | Environment facts collected from the **managed node** |
+| `inventory_hostname` | Logical host name in inventory |
 
-Đừng dùng giá trị của `lookup('env', 'HOME')` để suy luận đường dẫn home của tài khoản SSH `deploy` trên máy đích. Tương tự, biến môi trường của tiến trình Ansible trong CI có thể không giống biến môi trường của shell tương tác trên control node.
+Do not use `lookup('env', 'HOME')` to infer the home directory of SSH account `deploy` on target machines. Likewise, the Ansible process environment in CI may differ from an interactive shell on a control node.
 
-### 4.2. Xử lý biến môi trường thiếu
+### 4.2. Handling Missing Environment Variables
 
-Khi biến môi trường chưa được đặt, lookup `env` thường trả về chuỗi rỗng theo mặc định. Bạn có thể dùng:
+When an environment variable is unset, `env` lookup typically returns an empty string by default. You can use:
 
 ```yaml
-- name: Lay moi truong voi fallback
+- name: Read environment with fallback
   ansible.builtin.set_fact:
     target_env: >-
       {{ lookup('ansible.builtin.env', 'DEPLOY_ENV') | default('dev', true) }}
 ```
 
-Tham số `true` của filter `default` cho phép dùng fallback ngay cả khi đầu vào là chuỗi rỗng. Nếu `DEPLOY_ENV` bắt buộc, hãy dừng bằng `ansible.builtin.assert` thay vì tự chọn môi trường, đặc biệt khi thao tác có thể thay đổi hạ tầng.
+Passing `true` to `default` triggers the fallback even when the input is an empty string. If `DEPLOY_ENV` is mandatory, fail with `ansible.builtin.assert` instead of silently picking an environment, especially when tasks modify infrastructure.
 
-Với cấu hình nhạy cảm như môi trường production, nên xác định rõ nguồn giá trị và kiểm tra giá trị bằng whitelist `['dev', 'staging', 'prod']` trước khi xây đường dẫn hoặc chọn inventory.
+For sensitive configs such as production environments, identify the variable source explicitly and validate against an allowlist `['dev', 'staging', 'prod']` before building paths or choosing inventories.
 
-## 5. Dùng query() với fileglob và loop
+## 5. Using `query()` with `fileglob` and `loop`
 
-Một bài toán thường gặp là triển khai nhiều file cấu hình có sẵn trên control node. Lookup plugin `ansible.builtin.fileglob` tìm tên file khớp một mẫu glob **ở phía control node**.
+A frequent task is deploying multiple existing configuration files from the control node. Lookup plugin `ansible.builtin.fileglob` finds filenames matching a glob pattern **on the control node**.
 
-Giả sử dự án có:
+Suppose the project has:
 
 ```text
 ansible-jinja2-lab/
@@ -233,18 +233,18 @@ ansible-jinja2-lab/
     └── readme.txt
 ```
 
-Dùng `query()` để lấy **danh sách đường dẫn** file `.conf`:
+Use `query()` to get a **list of paths** to `.conf` files:
 
 ```yaml
-- name: Liet ke file cau hinh cuc bo
+- name: List local configuration files
   ansible.builtin.debug:
     msg: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"
 ```
 
-Dùng trong `loop`:
+Use inside `loop`:
 
 ```yaml
-- name: Chep cac file .conf tu control node len managed node
+- name: Copy .conf files from control node to managed nodes
   ansible.builtin.copy:
     src: "{{ item }}"
     dest: "/tmp/{{ item | basename }}"
@@ -252,161 +252,161 @@ Dùng trong `loop`:
   loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"
 ```
 
-Trong lệnh này:
+In this task:
 
-- `query('ansible.builtin.fileglob', ...)` trả danh sách các file phù hợp **ở control node**.
-- `loop` chạy task cho từng phần tử, biến `item` chứa đường dẫn file nguồn.
-- `ansible.builtin.copy` lấy `src` từ control node và ghi file `dest` **trên mỗi managed node được chọn**.
-- `basename` lấy tên file cuối cùng để đặt tên file đích.
+- `query('ansible.builtin.fileglob', ...)` returns a list of matching files **on the control node**.
+- `loop` runs the task for each item, with `item` holding the source file path.
+- `ansible.builtin.copy` reads `src` from the control node and writes `dest` **on each targeted managed node**.
+- `basename` extracts the final filename for the destination path.
 
-`fileglob` không phải lệnh liệt kê file trên managed node và không phải công cụ tìm đệ quy qua mọi thư mục con. Hãy kiểm tra mẫu glob và đường dẫn cụ thể trước khi dùng cho những thay đổi cấu hình.
+`fileglob` does not list files on managed nodes, nor does it search subdirectories recursively. Verify the glob pattern and exact path before applying configuration changes.
 
-### 5.1. Vì sao query phù hợp với loop?
+### 5.1. Why `query()` Fits `loop` Better
 
-Nếu viết:
+If you write:
 
 ```yaml
 loop: "{{ lookup('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"
 ```
 
-lookup mặc định thường trả **chuỗi** thay vì danh sách, làm `loop` không nhận được kiểu dữ liệu như mong đợi.
+default `lookup()` often returns a **string** instead of a list, so `loop` does not receive the expected data type.
 
-Hai cách được khuyến nghị:
+Two recommended approaches:
 
 ```yaml
-# Cach 1: query tra danh sach
+# Option 1: query returns a list
 loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"
 ```
 
 ```yaml
-# Cach 2: lookup kem wantlist
+# Option 2: lookup with wantlist
 loop: "{{ lookup('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf', wantlist=True) }}"
 ```
 
-Đây là lý do nhiều dự án chọn `query()` làm mặc định khi gọi lookup plugin để tạo dữ liệu cho `loop`.
+This is why many projects standardize on `query()` when calling lookup plugins to populate `loop`.
 
-### 5.2. Dữ liệu trong danh sách có thể khác nhau theo plugin
+### 5.2. List Element Shapes Vary by Plugin
 
-`query()` chỉ nói rằng **giá trị trả về là danh sách**. Ví dụ `fileglob` trả danh sách đường dẫn; `ansible.builtin.sequence` trả các phần tử của một dãy; plugin khác có thể trả object. Trước khi dùng `item.path` hay `item.name`, hãy kiểm tra dạng từng phần tử mà plugin thực sự trả về.
+`query()` only guarantees that **the returned value is a list**. For instance, `fileglob` returns a list of paths; `ansible.builtin.sequence` returns items of a sequence; other plugins may return objects. Before accessing `item.path` or `item.name`, verify what element structure the plugin actually returns.
 
-Ví dụ một dãy đơn giản độc lập với file trên đĩa:
+Example of a simple sequence independent of disk files:
 
 ```yaml
-- name: Hien thi ba so trong mot day
+- name: Display three numbers in a sequence
   ansible.builtin.debug:
-    msg: "Lan {{ item }}"
+    msg: "Run {{ item }}"
   loop: "{{ query('ansible.builtin.sequence', 'start=1 end=3') }}"
 ```
 
-Kết quả là ba lần hiển thị tương ứng các phần tử từ 1 đến 3. Để làm phép cộng hoặc so sánh số, chuyển kiểu theo mục đích vì phần tử của một số plugin có thể là chuỗi.
+This prints three messages for items 1 through 3. To perform math or numeric comparisons, cast types deliberately because items from some plugins can be strings.
 
-## 6. Đọc dữ liệu trên managed node: dùng module phù hợp
+## 6. Reading Data on Managed Nodes: Use the Right Module
 
-Đây là phần phân biệt quan trọng nhất.
+This is the most important distinction in this lesson.
 
-### 6.1. File trên control node và file trên managed node
+### 6.1. Files on the Control Node vs. Files on the Managed Node
 
-Giả sử trên control node có:
+Suppose the control node has:
 
 ```text
 /etc/demo-api/config.yml
 ```
 
-Và trên máy `web01` cũng có đường dẫn cùng tên. Hai file này có thể có **nội dung khác nhau**.
+And host `web01` also has a file at the same path. Those two files can have **completely different contents**.
 
 ```yaml
-- name: Doc file tren control node
+- name: Read file on the control node
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.file', '/etc/demo-api/config.yml') }}"
 
-- name: Kiem tra file tren web01
+- name: Check file on web01
   ansible.builtin.stat:
     path: /etc/demo-api/config.yml
   register: remote_config_stat
 ```
 
-Task `stat` chỉ cho bạn thuộc tính, sự tồn tại, checksum nếu có; nó **không trực tiếp trả nội dung file**. Muốn lấy nội dung file từ máy đích, sử dụng module `ansible.builtin.slurp` trong trường hợp phù hợp.
+`stat` only returns attributes, existence, and checksum if available; it **does not directly return file contents**. To retrieve file contents from a target host, use `ansible.builtin.slurp` where appropriate.
 
-### 6.2. Đọc nội dung từ managed node bằng slurp
+### 6.2. Reading Content from Managed Nodes with `slurp`
 
 ```yaml
-- name: Lay noi dung /etc/os-release tu tung host Linux
+- name: Fetch /etc/os-release content from each Linux host
   ansible.builtin.slurp:
     src: /etc/os-release
   register: remote_os_release
 
-- name: In dong dau sau khi giai ma
+- name: Print first line after decoding
   ansible.builtin.debug:
     msg: "{{ (remote_os_release.content | b64decode).splitlines()[0] }}"
 ```
 
-`slurp` đọc file **trên managed node** rồi trả nội dung được mã hóa base64 vào trường `content`. Filter `b64decode` trong Jinja2 giải mã về chuỗi để xử lý trên phía Ansible. Với file nhị phân, cần thận trọng vì giải mã thành chuỗi có thể không phù hợp; `slurp` cũng cần đủ bộ nhớ để giữ dữ liệu đã mã hóa.
+`slurp` reads the file **on the managed node** and returns base64-encoded contents in `content`. The `b64decode` Jinja2 filter decodes it to a string for processing in Ansible. For binary files, be careful since decoding to text may be inappropriate; `slurp` also needs enough memory to hold the encoded payload.
 
-Nếu đang nạp file nhạy cảm trên managed node, tránh `debug` nội dung và sử dụng `no_log: true` cho task cần bảo vệ đầu ra.
+If fetching sensitive files from managed nodes, avoid printing contents with `debug` and apply `no_log: true` on tasks requiring output protection.
 
-### 6.3. Dùng fetch nếu muốn đưa file về control node
+### 6.3. Use `fetch` to Copy Files Back to the Control Node
 
-Khi mục tiêu là **sao chép file từ managed node về control node**, dùng `ansible.builtin.fetch`:
+When the goal is **copying a file from a managed node to the control node**, use `ansible.builtin.fetch`:
 
 ```yaml
-- name: Lay file trang thai tu managed node ve control node
+- name: Pull status file from managed node to control node
   ansible.builtin.fetch:
     src: /etc/os-release
     dest: collected/
 ```
 
-Theo cách dùng mặc định, Ansible có thể tạo cấu trúc thư mục dưới `collected/` để phân biệt các host nguồn và đường dẫn tương ứng. `fetch` phục vụ thu thập file, còn `slurp` phù hợp khi bạn cần dữ liệu nội dung ngay trong biến của playbook.
+By default, Ansible creates subdirectories under `collected/` to separate source hosts and paths. `fetch` is for collecting files, whereas `slurp` fits cases where you need file contents directly in a playbook variable.
 
-| Nhu cầu | Cơ chế nên dùng | Nơi đọc dữ liệu |
+| Need | Recommended Mechanism | Where Data Is Read |
 | --- | --- | --- |
-| Lấy chuỗi từ `files/banner.txt` của dự án | `lookup('ansible.builtin.file', ...)` | Control node/EE |
-| Lấy biến môi trường của runner | `lookup('ansible.builtin.env', ...)` | Control node/EE |
-| Liệt kê các file theo glob của dự án | `query('ansible.builtin.fileglob', ...)` | Control node/EE |
-| Kiểm tra file `/etc/os-release` trên host | `ansible.builtin.stat` | Managed node |
-| Đọc nội dung file trên host vào biến | `ansible.builtin.slurp` | Managed node |
-| Sao chép file từ host về máy điều khiển | `ansible.builtin.fetch` | Managed node → Control node |
+| Read text from project's `files/banner.txt` | `lookup('ansible.builtin.file', ...)` | Control node/EE |
+| Read runner environment variable | `lookup('ansible.builtin.env', ...)` | Control node/EE |
+| List project files matching a glob | `query('ansible.builtin.fileglob', ...)` | Control node/EE |
+| Check `/etc/os-release` on a host | `ansible.builtin.stat` | Managed node |
+| Read host file contents into a variable | `ansible.builtin.slurp` | Managed node |
+| Copy a file from host to controller | `ansible.builtin.fetch` | Managed node → Control node |
 
-Vì sao điều này quan trọng? Nếu bạn viết playbook kiểm tra 100 máy nhưng dùng `lookup('file', '/etc/os-release')`, bạn có thể vô tình đọc **một file duy nhất ở control node** 100 lần rồi tưởng là đã kiểm tra hệ điều hành của 100 máy.
+Why does this matter? If you write a playbook auditing 100 servers using `lookup('file', '/etc/os-release')`, you would accidentally read **one file on the control node** 100 times and mistakenly believe you audited the OS of 100 servers.
 
-## 7. delegate_to, become và connection có thay nơi lookup đọc dữ liệu không?
+## 7. Do `delegate_to`, `become`, and Connection Settings Change Where Lookups Read Data?
 
-Một số task được `delegate_to` để chạy module trên host khác. Nhưng **lookup plugin vẫn được đánh giá từ phía Ansible control node/EE**, không tự chuyển quá trình đọc file cục bộ sang host được delegate.
+Some tasks use `delegate_to` to run a module on another host. Even so, **lookup plugins still evaluate on the Ansible control node/EE** and do not shift local file reads to the delegated host.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Thuc thi debug duoc delegate
+- name: Execute delegated debug task
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.env', 'HOME') }}"
   delegate_to: web02
 ```
 
-Biểu thức `lookup('env', 'HOME')` vẫn đọc biến môi trường **ở nơi Ansible đang chạy**. Việc delegate module/task không biến nó thành `HOME` của `web02`.
+`lookup('env', 'HOME')` still reads the environment variable **where Ansible itself runs**. Delegating the task/module does not turn it into `web02`'s `HOME`.
 
-Tương tự:
+Similarly:
 
 ```yaml
-- name: Kiem tra file voi become
+- name: Inspect file with become
   ansible.builtin.stat:
     path: /etc/shadow
   become: true
   register: protected_file
 ```
 
-`become: true` thay quyền thực thi module trên managed node theo cơ chế được cấu hình; nó **không cấp thêm quyền đọc file cục bộ của control node cho lookup plugin**.
+`become: true` changes module execution privileges on the managed node as configured; it **does not grant local file-read privileges on the control node to lookup plugins**.
 
-Một số điều cần phân biệt:
+Key distinctions:
 
-- `delegate_to` thay **host thực thi tác vụ/module** khi task và module hỗ trợ delegation; nó không biến lookup cục bộ thành đọc file từ host delegate.
-- `become` ảnh hưởng quyền ở **ngữ cảnh thực thi module được nâng quyền**; nó không thay đổi danh tính của tiến trình Ansible đang đọc file bằng lookup.
-- `ansible_connection=local` khiến module thông thường chạy tại control node; khi đó cả file của module và file của lookup có thể nằm trên cùng một máy. Điều này dễ che nhầm lẫn khi chuyển lab sang máy Linux được quản lý qua SSH.
-- Một lookup plugin kết nối dịch vụ bên ngoài vẫn thực hiện kết nối từ phía control node/EE theo cấu hình và quyền của plugin.
+- `delegate_to` changes the **host executing the task/module** when supported; it does not make local lookups read files from the delegated host.
+- `become` affects privileges in the **escalated module execution context**; it does not change the identity of the Ansible process running lookups.
+- `ansible_connection=local` runs ordinary modules on the control node; in that case both module files and lookup files live on the same machine. This can hide misconceptions when moving a lab to SSH-managed Linux hosts.
+- A lookup plugin querying an external service still connects from the control node/EE using the plugin's configuration and credentials.
 
-## 8. Kết hợp lookup với inventory, hostvars và biến Jinja2
+## 8. Combining Lookups with Inventory, `hostvars`, and Jinja2 Variables
 
-Lookup có thể dùng giá trị biến hiện tại để chọn file hoặc nguồn dữ liệu; khi một play chạy trên nhiều host, biểu thức được đánh giá trong ngữ cảnh biến của từng host.
+Lookups can use current variables to select files or data sources; when a play runs across multiple hosts, the expression evaluates in each host's variable context.
 
-Ví dụ inventory:
+Sample inventory:
 
 ```ini
 [web]
@@ -414,7 +414,7 @@ web01 ansible_host=192.0.2.11 environment_name=dev
 web02 ansible_host=192.0.2.12 environment_name=prod
 ```
 
-Thư mục dự án:
+Project directory:
 
 ```text
 ansible-jinja2-lab/
@@ -426,80 +426,80 @@ ansible-jinja2-lab/
 Task:
 
 ```yaml
-- name: Doc banner dung voi moi truong cua host
+- name: Read banner matching the host's environment
   ansible.builtin.set_fact:
     banner_for_host: >-
       {{ lookup('ansible.builtin.file',
                 playbook_dir ~ '/files/' ~ environment_name ~ '-banner.txt') }}
 ```
 
-Khi chạy trên `web01`, lookup có thể chọn `dev-banner.txt`; khi chạy trên `web02`, nó chọn `prod-banner.txt`. **Cả hai file vẫn được đọc trên control node**, chứ không nằm trên hai máy web.
+When running for `web01`, the lookup selects `dev-banner.txt`; for `web02`, it selects `prod-banner.txt`. **Both files are still read on the control node**, not stored on the two web servers.
 
-### 8.1. Kiểm tra biến trước khi ghép thành đường dẫn
+### 8.1. Validate Variables Before Constructing File Paths
 
-Không nên dùng trực tiếp một tên môi trường không kiểm soát để ghép đường dẫn file. Nên xác nhận trước:
+Do not concatenate an unchecked environment name directly into a file path. Validate first:
 
 ```yaml
-- name: Xac nhan moi truong duoc phep
+- name: Verify allowed environment
   ansible.builtin.assert:
     that:
       - environment_name in ['dev', 'prod']
-    fail_msg: "Chi chap nhan dev hoac prod"
+    fail_msg: "Only dev or prod is allowed"
 ```
 
-Sau đó mới gọi `lookup('file', ...)`. Điều này tránh lỗi chọn nhầm file và làm rõ phạm vi môi trường mà dự án cho phép.
+Only then invoke `lookup('file', ...)`. This prevents selecting wrong files and enforces the environments permitted by the project.
 
-### 8.2. Đọc danh sách host qua query
+### 8.2. Reading Host Lists via `query`
 
-Lookup plugin `ansible.builtin.inventory_hostnames` có thể tra tên host phù hợp một host pattern:
+The `ansible.builtin.inventory_hostnames` lookup plugin returns inventory hostnames matching a host pattern:
 
 ```yaml
-- name: Hien thi cac host trong nhom web
+- name: Display hosts in the web group
   ansible.builtin.debug:
     msg: "{{ query('ansible.builtin.inventory_hostnames', 'web') }}"
   run_once: true
 ```
 
-Đây là **danh sách tên inventory**, không phải tập IP được quét trên mạng. Trong nhiều trường hợp, bạn cũng có thể sử dụng biến đặc biệt `groups['web']` thay vì gọi lookup, nếu cấu trúc inventory hiện tại đã cung cấp dữ liệu cần thiết.
+This is a **list of inventory names**, not IPs scanned from the network. In many cases, you can also use the special variable `groups['web']` instead of calling a lookup if your inventory structure already provides what you need.
 
-Đừng suy luận `inventory_hostname` bằng `ansible_host`: tên host trong inventory là khóa logic; `ansible_host` là endpoint kết nối có thể thay đổi.
+Do not confuse `inventory_hostname` with `ansible_host`: the inventory hostname is the logical key; `ansible_host` is the connection endpoint, which can change.
 
-## 9. Bảo mật: lookup không tự làm dữ liệu trở nên an toàn
+## 9. Security: Lookups Do Not Automatically Make Data Safe
 
-Nhiều lookup plugin được dùng để truy xuất secret từ môi trường, Vault hoặc dịch vụ quản lý bí mật. Chúng vẫn cần được kiểm soát như bất kỳ nguồn dữ liệu nhạy cảm nào.
+Many lookup plugins retrieve secrets from environment variables, Vault, or secret managers. They still require strict controls like any sensitive data source.
 
-### 9.1. Tránh in secret trong debug hoặc log
+### 9.1. Avoid Printing Secrets in `debug` or Logs
 
-Không làm:
+Do not do:
 
 ```yaml
-# VI DU KHONG NEN DUNG VOI BI MAT THAT
-- name: In gia tri nhay cam
+# EXAMPLE TO AVOID WITH REAL SECRETS
+- name: Print sensitive value
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.env', 'APP_SECRET') }}"
 ```
 
-Thay vào đó, chỉ truyền bí mật đến task cần nó, hạn chế output bằng `no_log: true` khi thích hợp và dùng cơ chế quản lý bí mật như Ansible Vault hoặc secret manager của tổ chức.
+Instead, pass secrets only to tasks that need them, suppress output with `no_log: true` where appropriate, and use secret management tools such as Ansible Vault or your organization's secret manager.
 
-`no_log` giúp giảm dữ liệu lộ qua output task, nhưng không thay thế việc bảo vệ process environment, file, quyền sử dụng secret và hệ thống giám sát/log bên ngoài.
+`no_log` reduces exposure in task output, yet does not replace securing process environments, files, secret access controls, and external log/monitoring systems.
 
-### 9.2. Đường dẫn và lệnh được tạo từ biến
+### 9.2. Paths and Commands Built from Variables
 
-Nếu một plugin chấp nhận đường dẫn, biểu thức hoặc lệnh, hãy xem giá trị đầu vào có thể bị điều khiển hay không. Đặc biệt, plugin `ansible.builtin.pipe` có thể chạy một lệnh **trên control node**. Không được đưa chuỗi lệnh do người dùng hoặc dữ liệu không tin cậy tạo ra vào đó mà không có thiết kế bảo vệ phù hợp.
+If a plugin accepts a path, expression, or command, check whether inputs can be manipulated. In particular, `ansible.builtin.pipe` executes a command **on the control node**. Never pass user-supplied or untrusted strings into it without proper safeguards.
 
-Khi đặt giá trị lookup vào tham số lệnh shell trên managed node, cũng phải kiểm tra việc escaping và chọn module chuyên dụng thay cho shell nếu có thể. Dữ liệu do lookup trả về **không đương nhiên đáng tin cậy**, kể cả khi nó đến từ một hệ thống tích hợp.
+When placing lookup values into shell command parameters on managed nodes, ensure proper escaping and prefer dedicated modules over shell commands whenever possible. Values returned by lookups are **not automatically trusted**, even when retrieved from an integrated system.
 
-### 9.3. Khác biệt quyền giữa máy cục bộ và máy đích
+### 9.3. Privilege Differences Between Controller and Target Hosts
 
-Nếu lookup đọc file cục bộ, quyền kiểm soát là của tiến trình Ansible ở control node/EE. Nếu module `slurp` đọc file trên managed node, quyền truy cập phụ thuộc tài khoản thực thi module và cấu hình `become`.
+When a lookup reads a local file, permissions belong to the Ansible process on the control node/EE. When `slurp` reads a file on a managed node, access depends on the module execution user and `become` settings.
 
-Không nên khắc phục lỗi lookup `file` bằng cách thêm `become: true` rồi mong nó đọc được file của root trên controller: đây là hai ngữ cảnh quyền khác nhau.
+Do not try to fix a failing `file` lookup by adding `become: true` expecting it to read root-owned files on the controller: those are two separate privilege contexts.
 
-## 10. Thực hành: kiểm tra nơi dữ liệu thực sự được đọc
+## 10. Hands-On Lab: Verifying Where Data Is Actually Read
 
-Bài lab đầu tiên dùng **localhost** để bạn kiểm tra cú pháp lookup và query ngay cả khi chưa có VM. Sau đó có một bài đối chiếu qua SSH để thấy rõ khác biệt với managed node.
+The first lab uses **localhost** so you can test `lookup` and `query` syntax even without VMs. Afterward, an SSH comparison demonstrates the difference with a managed node.
 
-### 10.1. Tạo cấu trúc lab
+### 10.1. Create the Lab Structure
 
 ```text
 ansible-jinja2-lab/
@@ -521,7 +521,7 @@ localhost ansible_connection=local
 File `files/banner.txt`:
 
 ```text
-Cau hinh duoc quan ly tu control node
+Configuration managed from control node
 ```
 
 File `files/alpha.conf`:
@@ -536,60 +536,60 @@ File `files/beta.conf`:
 name=beta
 ```
 
-### 10.2. Viết playbook quan sát lookup/query
+### 10.2. Write a Playbook to Observe `lookup`/`query`
 
 File `site.yml`:
 
 ```yaml
 ---
-- name: Kiem tra lookup va query
+- name: Check lookup and query
   hosts: lab
   gather_facts: false
 
   tasks:
-    - name: Lay chuoi tu file tren controller
+    - name: Read string from file on controller
       ansible.builtin.set_fact:
         banner_text: >-
           {{ lookup('ansible.builtin.file',
                     playbook_dir ~ '/files/banner.txt') }}
 
-    - name: Lay danh sach file conf tren controller
+    - name: Get list of conf files on controller
       ansible.builtin.set_fact:
         conf_files: >-
           {{ query('ansible.builtin.fileglob',
                    playbook_dir ~ '/files/*.conf') }}
 
-    - name: Xac minh gia tri da doc
+    - name: Verify read values
       ansible.builtin.assert:
         that:
           - "'control node' in banner_text"
           - "conf_files | length == 2"
-        fail_msg: "Thieu banner hoac file *.conf trong thu muc files"
+        fail_msg: "Missing banner or *.conf files in files directory"
 
-    - name: In ket qua khong nhay cam
+    - name: Print non-sensitive results
       ansible.builtin.debug:
         msg:
           inventory_host: "{{ inventory_hostname }}"
           banner: "{{ banner_text }}"
           matched_files: "{{ conf_files | map('basename') | list }}"
 
-    - name: Duyet tung file conf bang query
+    - name: Loop over each conf file using query
       ansible.builtin.debug:
         msg: "File: {{ item | basename }}"
       loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"
 ```
 
-Những điểm cần quan sát:
+Things to observe:
 
-- `banner_text` chứa nội dung file `files/banner.txt` của control node.
-- `conf_files` là danh sách hai file `.conf` do `query('fileglob')` trả về.
-- Task `assert` kiểm tra dữ liệu mong đợi, không đổi cấu hình hệ thống.
-- `map('basename') | list` biến danh sách đường dẫn thành danh sách tên file dễ đọc.
-- Task cuối duyệt từng file bằng `loop`, không SSH để tìm file trên managed node.
+- `banner_text` holds the contents of `files/banner.txt` on the control node.
+- `conf_files` is a list of the two `.conf` files returned by `query('fileglob')`.
+- The `assert` task checks expected values without changing system configuration.
+- `map('basename') | list` converts paths into readable filenames.
+- The last task loops over each file via `loop` without SSHing to search for files on managed nodes.
 
-### 10.3. Kiểm tra và chạy
+### 10.3. Check and Run
 
-Từ thư mục `ansible-jinja2-lab/`:
+From `ansible-jinja2-lab/`:
 
 ```bash
 ansible --version
@@ -598,34 +598,34 @@ ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml
 ```
 
-Khi thành công, bạn sẽ thấy `assert` báo đạt, `banner` chứa câu "Cau hinh duoc quan ly tu control node" và `matched_files` chứa `alpha.conf`, `beta.conf`. Thứ tự hiện ra có thể thay đổi theo hệ thống file và callback; bài này chỉ kiểm tra số lượng và tên.
+On success, `assert` passes, `banner` shows `"Configuration managed from control node"`, and `matched_files` lists `alpha.conf` and `beta.conf`. Display order can vary by filesystem and callback plugin; this lab checks only count and names.
 
-Nếu chỉ chạy `--syntax-check`, bạn chưa kiểm chứng được các file đang tồn tại đúng đường dẫn hoặc dữ liệu trong chúng thỏa mãn điều kiện của bài lab. Việc lookup có thể xảy ra khi template được đánh giá **lúc thực thi**, nên chạy lab thật là bước kiểm chứng cần thiết.
+Running `--syntax-check` alone does not verify that the files exist at the right paths or satisfy lab assertions. Lookups run when templates evaluate **at runtime**, so executing the lab is necessary to verify behavior.
 
-### 10.4. Đối chiếu với managed node qua SSH
+### 10.4. Comparing Against a Managed Node over SSH
 
-Với một VM Linux thử nghiệm được phép quản lý, giả sử inventory bổ sung:
+With an authorized test Linux VM, suppose the inventory adds:
 
 ```ini
 [web]
 web01 ansible_host=192.0.2.11 ansible_user=deploy
 ```
 
-Địa chỉ `192.0.2.11` chỉ dùng minh họa; thay bằng VM lab thực. Tạo một playbook khác để chạy trên `web01`:
+`192.0.2.11` is illustrative; replace it with a real lab VM. Create another playbook targeting `web01`:
 
 ```yaml
 ---
-- name: Kiem tra file cua managed node
+- name: Inspect file on managed node
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Lay hostname tu file tren managed node
+    - name: Read hostname from file on managed node
       ansible.builtin.slurp:
         src: /etc/hostname
       register: remote_hostname_file
 
-    - name: So sanh hai nguon file
+    - name: Compare both file sources
       ansible.builtin.debug:
         msg:
           inventory_name: "{{ inventory_hostname }}"
@@ -633,116 +633,115 @@ web01 ansible_host=192.0.2.11 ansible_user=deploy
           managed_hostname: "{{ remote_hostname_file.content | b64decode | trim }}"
 ```
 
-`controller_file` lấy từ file của **control node**; `managed_hostname` lấy từ file của **web01**. Đây là bằng chứng trực tiếp rằng hai cơ chế đọc dữ liệu từ hai nơi khác nhau.
+`controller_file` comes from the **control node**; `managed_hostname` comes from **web01**. This provides direct proof that the two mechanisms read data from two different places.
 
-Với hệ thống cần bảo vệ dữ liệu, không dùng `debug` để in nội dung file nhạy cảm. Ví dụ này chọn banner lab và hostname để minh họa.
+For systems handling sensitive data, never use `debug` to print sensitive file contents. This example uses a lab banner and hostname for illustration.
 
-## 11. Các lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `lookup('file', '/etc/hostname')` trả tên máy điều khiển | `file` đọc trên control node, không đọc từ từng managed node | Dùng `slurp` hoặc module thích hợp nếu cần nội dung ở host đích |
-| `lookup('env', 'HOME')` khác `HOME` khi SSH vào host | Lookup đọc environment của runner/EE | Phân biệt env của control node với fact hoặc lệnh trên managed node |
-| `fileglob` trả danh sách rỗng | Pattern không khớp file trên control node hoặc sai ngữ cảnh đường dẫn | Kiểm tra đường dẫn, `playbook_dir`, quyền đọc và file hiện có |
-| `loop` báo cần list nhưng nhận string | Dùng `lookup()` mặc định với plugin trả nhiều phần tử | Dùng `query()` hoặc `lookup(..., wantlist=True)` |
-| `Could not locate file in lookup` | Sai đường dẫn tương đối, thiếu file, thiếu quyền đọc tại controller | Xem vị trí file trong playbook/role và `ansible_search_path` |
-| Lỗi lookup xảy ra dù SSH tới host thành công | Plugin bị lỗi khi chạy ở controller, độc lập với kết nối SSH của module | Kiểm tra controller/EE và nguồn dữ liệu của plugin |
-| `delegate_to` mà lookup vẫn đọc file cũ | Delegation không di chuyển lookup sang delegate host | Dùng module trên delegate host nếu cần file ở đó |
-| `become` không giúp lookup đọc được file | `become` áp dụng cho module phía managed node | Sửa quyền đọc tại controller hoặc chọn nguồn dữ liệu đúng |
-| Module `slurp` trả dữ liệu khó đọc | Nội dung được base64 encode | Dùng `b64decode` cho văn bản phù hợp; giữ an toàn khi hiển thị |
-| Lookup đọc được secret nhưng lộ qua log | Dùng `debug` hoặc diff/output không được bảo vệ | Tránh in secret, dùng `no_log` khi thích hợp và quản lý secret |
-| Chạy trên CI thì lookup báo thiếu file | File chưa được đưa vào runner/Execution Environment hoặc đường dẫn khác | Kiểm tra artifact, mount, checkout và collection/plugin path |
-| Lỗi `lookup plugin not found` | Sai FQCN, thiếu collection hoặc không đúng môi trường chạy Ansible | Kiểm tra `ansible-doc -t lookup <FQCN>`, `ansible-galaxy collection list` |
+| `lookup('file', '/etc/hostname')` returns controller name | `file` reads on control node, not each managed node | Use `slurp` or an appropriate module when target host contents are needed |
+| `lookup('env', 'HOME')` differs from SSH `HOME` | Lookup reads the runner/EE environment | Distinguish control-node env from managed-node facts or commands |
+| `fileglob` returns an empty list | Pattern matches no files on control node or wrong path context | Check path, `playbook_dir`, read permissions, and existing files |
+| `loop` complains it needs a list instead of a string | Used default `lookup()` with a multi-item plugin | Use `query()` or `lookup(..., wantlist=True)` |
+| `Could not locate file in lookup` | Wrong relative path, missing file, or missing read permission on controller | Check file placement in playbook/role and `ansible_search_path` |
+| Lookup fails even though SSH to host succeeds | Plugin runs and fails on controller independently of SSH | Inspect controller/EE and the plugin's data source |
+| With `delegate_to`, lookup still reads the old file | Delegation does not move lookups to the delegated host | Run a module on the delegated host if you need a file from there |
+| `become` does not let lookup read a file | `become` applies to managed-node module execution | Fix controller read permissions or choose the right data source |
+| `slurp` returns unreadable text | Content is base64-encoded | Decode suitable text with `b64decode`; handle safely when displaying |
+| Lookup fetches a secret and leaks it to logs | Unprotected `debug`, diff, or output | Avoid printing secrets, use `no_log` where appropriate, manage secrets properly |
+| Lookup reports missing file in CI | File not included in runner/EE or different path | Check artifacts, mounts, checkout, and collection/plugin paths |
+| `lookup plugin not found` error | Wrong FQCN, missing collection, or wrong Ansible environment | Check `ansible-doc -t lookup <FQCN>`, `ansible-galaxy collection list` |
 
-Khi chẩn đoán, hãy xác định thứ tự:
+Troubleshooting order:
 
 ```text
-Giá trị cần lấy là gì?
+What value is needed?
         |
         v
-Nó nằm trên control node, managed node hay dịch vụ ngoài?
+Does it live on the control node, managed node, or external service?
         |
-        +-- Control node/EE --> lookup/query phù hợp
+        +-- Control node/EE --> appropriate lookup/query
         |
-        +-- Managed node ---> module stat/slurp/fetch/command theo mục đích
+        +-- Managed node -----> stat/slurp/fetch/command module as needed
         |
-        +-- Dịch vụ ngoài --> lookup/collection hoặc API plugin thích hợp
-        |
-        v
-Đường dẫn, quyền, định dạng và kiểu dữ liệu
+        +-- External service -> appropriate lookup/collection or API plugin
         |
         v
-Dùng đúng kết quả string/list trong Jinja2, loop và module
+Paths, permissions, format, and data type
+        |
+        v
+Use string/list result properly in Jinja2, loop, and modules
 ```
 
-Đừng sửa biến `inventory_hostname` hay vô hiệu hóa kiểm tra SSH khi lỗi thực sự xuất phát từ việc lookup tìm sai file trên control node.
+Do not alter `inventory_hostname` or disable SSH verification when the real root cause is a lookup searching the wrong path on the control node.
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Assessment Exercises
 
-### Bài 1 — Xác định nguồn dữ liệu
+### Exercise 1 — Identifying the Data Source
 
-Một play chạy trên `web01` và `web02` với task:
+A play runs on `web01` and `web02` with task:
 
 ```yaml
-- name: Doc hostname bang file lookup
+- name: Read hostname using file lookup
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.file', '/etc/hostname') }}"
 ```
 
-**Câu hỏi:** Nó in hostname của `web01` và `web02` hay giá trị từ đâu?
+**Question:** Does it print the hostnames of `web01` and `web02`, or where does the value come from?
 
-**Đáp án:** Nó đọc file `/etc/hostname` tại control node/EE. Nếu cần hostname thực của từng host, hãy dùng facts phù hợp (ví dụ `ansible_facts['hostname']` sau khi gather facts) hoặc `slurp`/`command` trên host đích.
+**Answer:** It reads `/etc/hostname` on the control node/EE. To get each host's real hostname, use appropriate facts (e.g., `ansible_facts['hostname']` after gathering facts) or `slurp`/`command` on the target host.
 
-### Bài 2 — Query và loop
+### Exercise 2 — `query` and `loop`
 
 ```yaml
-- name: Lap qua cac file
+- name: Loop over files
   ansible.builtin.debug:
     msg: "{{ item }}"
   loop: "{{ query('ansible.builtin.fileglob', playbook_dir ~ '/files/*.conf') }}"
 ```
 
-**Câu hỏi:** Danh sách file lấy ở đâu? `item` là gì?
+**Question:** Where does the file list come from? What is `item`?
 
-**Đáp án:** Plugin liệt kê file khớp `*.conf` trên control node/EE. Mỗi `item` là một phần tử trong danh sách kết quả, với `fileglob` thường là đường dẫn file.
+**Answer:** The plugin lists files matching `*.conf` on the control node/EE. Each `item` is an element from the returned list—with `fileglob`, typically a file path.
 
-### Bài 3 — Đọc biến môi trường
+### Exercise 3 — Reading Environment Variables
 
-**Câu hỏi:** Nếu Ansible chạy trong CI container với `HOME=/runner`, còn SSH user trên host có `HOME=/home/deploy`, `lookup('ansible.builtin.env', 'HOME')` cho giá trị nào?
+**Question:** If Ansible runs inside a CI container with `HOME=/runner`, while the SSH user on hosts has `HOME=/home/deploy`, what value does `lookup('ansible.builtin.env', 'HOME')` return?
 
-**Đáp án:** Giá trị từ environment của tiến trình Ansible, ở đây là `/runner` nếu CI container đặt như mô tả.
+**Answer:** The value from the Ansible process environment, here `/runner` if the CI container is configured as described.
 
-### Bài 4 — Nhận dạng kiểu dữ liệu
+### Exercise 4 — Recognizing Data Types
 
-**Câu hỏi:** Trong `loop`, vì sao `query('ansible.builtin.fileglob', ...) ` thường hợp lý hơn `lookup('ansible.builtin.fileglob', ...)`?
+**Question:** In `loop`, why is `query('ansible.builtin.fileglob', ...)` usually better than `lookup('ansible.builtin.fileglob', ...)`?
 
-**Đáp án:** `loop` cần một danh sách. `query()` trả danh sách, còn `lookup()` mặc định thường trả chuỗi; cũng có thể dùng `lookup(..., wantlist=True)`.
+**Answer:** `loop` expects a list. `query()` returns a list, whereas `lookup()` by default typically returns a string; `lookup(..., wantlist=True)` is another option.
 
-### Bài 5 — Quyền và delegation
+### Exercise 5 — Privileges and Delegation
 
-**Câu hỏi:** Một task có `delegate_to: web02` và `become: true` gọi `lookup('ansible.builtin.file', '/root/secret.txt')`. Nó có tự đọc file root trên `web02` không?
+**Question:** A task with `delegate_to: web02` and `become: true` calls `lookup('ansible.builtin.file', '/root/secret.txt')`. Does it read root's file on `web02`?
 
-**Đáp án:** Không. Lookup vẫn được thực hiện từ phía control node/EE; quyền của tiến trình Ansible ở đó quyết định khả năng đọc file cục bộ. Nếu thật sự cần file trên host delegate, thiết kế một task dùng module phù hợp ở host đó và bảo vệ dữ liệu.
+**Answer:** No. Lookups still execute on the control node/EE; the Ansible process permissions there govern local file access. If you genuinely need a file from the delegated host, design a task using an appropriate module on that host and protect the data.
 
-### Bài 6 — Chọn đúng giải pháp
+### Exercise 6 — Choosing the Right Solution
 
-Bạn cần đọc `/etc/demo-api/app.conf` trên 50 máy và so sánh với cấu hình mong muốn trong repository.
+You need to read `/etc/demo-api/app.conf` on 50 hosts and compare it against the desired configuration in your repository.
 
-**Đề xuất:** Dùng file/tên biến trong repository làm **nguồn cấu hình mong muốn**. Lấy trạng thái thực tế ở từng managed node bằng module phù hợp (`stat`, `slurp` hoặc module chuyên dụng). So sánh kết quả trong playbook rồi dùng module có tính idempotent như `template`/`copy` khi cần áp dụng thay đổi có kiểm soát. Không dùng `lookup('file')` rồi coi đó là nội dung của tất cả managed nodes.
+**Recommendation:** Use files/variables in the repository as the **source of desired configuration**. Gather actual state on each managed node using an appropriate module (`stat`, `slurp`, or a specialized module). Compare in the playbook and use idempotent modules like `template`/`copy` when controlled updates are needed. Never use `lookup('file')` and treat it as the content of all managed nodes.
 
-## 13. Checklist trước khi dùng lookup/query trong dự án
+## 13. Checklist Before Using `lookup`/`query` in a Project
 
-- [ ] Xác định chính xác dữ liệu nằm ở **control node/EE**, **managed node** hay một **dịch vụ bên ngoài**.
-- [ ] Chọn đúng lookup plugin bằng FQCN và kiểm tra tài liệu, chẳng hạn `ansible-doc -t lookup ansible.builtin.file`.
-- [ ] Khi dùng `loop`, truyền **list** bằng `query()` hoặc `lookup(..., wantlist=True)`.
-- [ ] Với file cục bộ, kiểm tra đường dẫn trong ngữ cảnh playbook/role, có thể dùng `playbook_dir` và `ansible_search_path`.
-- [ ] Với file trên máy đích, dùng module như `stat`, `slurp` hoặc `fetch` theo nhu cầu.
-- [ ] Không giả định `delegate_to` hoặc `become` chuyển nơi lookup đọc file.
-- [ ] Xác minh biến môi trường của **runner/EE**, đặc biệt khi chạy trong CI hoặc container.
-- [ ] Dùng `assert` để kiểm tra các giá trị đầu vào có ảnh hưởng tới môi trường hoặc đường dẫn.
-- [ ] Tránh in secrets hoặc giá trị lookup nhạy cảm; bảo vệ log bằng `no_log` và quản lý bí mật phù hợp.
-- [ ] Phân biệt dữ liệu kết quả của plugin (chuỗi, danh sách, dictionary) trước khi dùng filter, vòng lặp hoặc module.
-- [ ] Đã thử trong lab, xem `--syntax-check`, chạy trên host giới hạn và dùng `--check --diff` khi kiểm tra tác vụ thay đổi mà module hỗ trợ.
+- [ ] Identify accurately whether data lives on the **control node/EE**, **managed node**, or an **external service**.
+- [ ] Pick the right lookup plugin by FQCN and check docs, e.g., `ansible-doc -t lookup ansible.builtin.file`.
+- [ ] For `loop`, pass a **list** using `query()` or `lookup(..., wantlist=True)`.
+- [ ] For local files, verify paths in playbook/role context, using `playbook_dir` and `ansible_search_path` if needed.
+- [ ] For files on target machines, use modules such as `stat`, `slurp`, or `fetch` as needed.
+- [ ] Do not assume `delegate_to` or `become` changes where a lookup reads files.
+- [ ] Verify the **runner/EE** environment variables, especially in CI or containers.
+- [ ] Use `assert` to validate input values affecting environments or paths.
+- [ ] Avoid printing secrets or sensitive lookup values; protect logs with `no_log` and proper secret management.
+- [ ] Check the plugin's return type (string, list, dictionary) before passing to filters, loops, or modules.
+- [ ] Test in a lab, run `--syntax-check`, limit to a single host, and inspect `--check --diff` on supported state-changing tasks.
 
-**Ghi nhớ:** `lookup()` và `query()` là cách Ansible dùng Jinja2 để tra cứu dữ liệu từ phía control node/Execution Environment. Tên plugin quyết định dữ liệu được lấy từ file, môi trường, inventory hay hệ thống ngoài. Hiểu đúng **nơi dữ liệu thực sự được đọc** sẽ giúp bạn thiết kế playbook, Jinja2, roles và quy trình kiểm tra cấu hình nhiều host chính xác, dễ tái lập và an toàn hơn.
-
+**Key takeaway:** `lookup()` and `query()` are how Ansible uses Jinja2 to look up data from the control node/Execution Environment. The plugin name determines whether data comes from files, environment variables, inventory, or external systems. Knowing accurately **where data is actually read** helps you design playbooks, Jinja2 templates, roles, and multi-host configuration checks that are accurate, reproducible, and safe.

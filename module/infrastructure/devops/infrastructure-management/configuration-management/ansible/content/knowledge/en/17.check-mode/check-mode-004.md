@@ -1,55 +1,55 @@
-# Phân biệt --syntax-check với xác minh hành vi thực tế
+# Distinguishing `--syntax-check` from Actual Behavior Verification
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Một playbook Ansible có thể **đúng cú pháp YAML nhưng vẫn triển khai sai**: inventory chọn nhầm host, biến Jinja2 tạo ra đường dẫn không mong muốn, tài khoản không có quyền, module không hỗ trợ tham số, dịch vụ không khởi động hoặc cấu hình mới khiến ứng dụng trả lỗi. Ngược lại, một lần chạy thành công trên localhost cũng chưa đủ chứng minh playbook an toàn khi chạy trên hàng trăm máy khác nhau.
+An Ansible playbook can be **valid YAML syntax yet still deploy incorrectly**: the inventory selects the wrong hosts, Jinja2 variables produce an unintended path, the account lacks permissions, a module rejects a parameter, a service fails to start, or the new configuration causes the application to return errors. Conversely, a successful run on localhost is also insufficient to prove a playbook is safe across hundreds of different machines.
 
-Bài học thuộc chương **Chế độ kiểm tra** trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**. Nội dung kết nối inventory, connection, playbook, modules, biến Jinja2, roles và collections với quy trình kiểm tra trước khi áp dụng thay đổi lên hạ tầng.
+This lesson belongs to the **Check Mode** chapter in the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module. It connects inventory, connections, playbooks, modules, Jinja2 variables, roles, and collections to a verification workflow prior to applying infrastructure changes.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác `ansible-playbook --syntax-check` kiểm tra những gì và không kiểm tra những gì.
-2. Phân biệt `--syntax-check`, `--list-hosts`, `--list-tasks`, `--check` và `--diff`.
-3. Dùng `assert`, `validate`, health check và kiểm thử trên môi trường thử nghiệm để xác minh hành vi.
-4. Nhận biết giới hạn của check mode, module không hỗ trợ check mode và các task phụ thuộc vào kết quả runtime.
-5. Xây dựng quy trình kiểm tra theo nhiều lớp, tăng dần mức độ gần với production.
-6. Đọc kết quả và quyết định khi nào được phép chuyển sang bước triển khai tiếp theo.
+1. Explain accurately what `ansible-playbook --syntax-check` checks and what it does not check.
+2. Distinguish `--syntax-check`, `--list-hosts`, `--list-tasks`, `--check`, and `--diff`.
+3. Use `assert`, `validate`, health checks, and test-environment runs to verify behavior.
+4. Recognize the limits of check mode, modules without check mode support, and tasks dependent on runtime results.
+5. Build a layered verification workflow that progressively gets closer to production.
+6. Interpret results and decide when it is permissible to proceed to the next deployment step.
 
-**Nguyên tắc:** mỗi phép kiểm tra chỉ cung cấp một loại bằng chứng. Không dùng một kết quả `syntax-check` thành công để kết luận rằng playbook sẽ kết nối được, dữ liệu đúng hoặc ứng dụng hoạt động.
+**Principle:** Each check provides only one kind of evidence. Never use a successful `syntax-check` result to conclude that a playbook can connect, has valid data, or will leave the application working.
 
-## 2. Các lớp kiểm tra và câu hỏi mà chúng trả lời
+## 2. Verification layers and the questions they answer
 
-| Lớp | Công cụ/biện pháp | Câu hỏi chính | Có chạy thay đổi thật? |
+| Layer | Tool/measure | Primary question | Applies real changes? |
 | --- | --- | --- | --- |
-| 1. Phân tích cú pháp | `--syntax-check` | Playbook có thể được parse và cấu trúc cơ bản có hợp lệ không? | Không chạy các task triển khai |
-| 2. Phạm vi thực thi | `--list-hosts`, `--list-tasks`, `ansible-inventory` | Sẽ nhắm host nào, task nào? | Không |
-| 3. Chất lượng tĩnh | `ansible-lint`, review, kiểm tra YAML | Có lỗi quy ước, cấu hình dễ gây lỗi hoặc vấn đề có thể phát hiện tĩnh không? | Không thực thi playbook |
-| 4. Mô phỏng | `--check`, `--diff` | Module có hỗ trợ dự đoán thay đổi gì? | Không với task được check mode hỗ trợ; không bảo đảm toàn play an toàn tuyệt đối |
-| 5. Ràng buộc dữ liệu | `assert`, `validate`, kiểm tra schema | Đầu vào và nội dung cấu hình có đáp ứng hợp đồng đã đặt ra không? | Tùy vị trí và module; validator thường chạy kiểm tra trên file tạm |
-| 6. Thực thi thử | Local lab, VM/staging, integration test | Module, quyền, kết nối và ứng dụng có thực sự hoạt động không? | Có thể có thay đổi trong môi trường thử |
-| 7. Xác nhận sau triển khai | Health check, metric, log, smoke test | Dịch vụ sau thay đổi có đạt tiêu chí vận hành không? | Có, sau khi thay đổi đã được áp dụng |
+| 1. Syntax parsing | `--syntax-check` | Can the playbook be parsed and is its basic structure valid? | Does not run deployment tasks |
+| 2. Execution scope | `--list-hosts`, `--list-tasks`, `ansible-inventory` | Which hosts and tasks will be targeted? | No |
+| 3. Static quality | `ansible-lint`, review, YAML checks | Are there convention violations, error-prone configs, or statically detectable issues? | Does not execute playbook |
+| 4. Simulation | `--check`, `--diff` | What changes do supporting modules predict? | No for check-mode-supported tasks; does not guarantee the entire play is completely safe |
+| 5. Data constraints | `assert`, `validate`, schema checks | Do inputs and config contents satisfy the defined contract? | Depends on placement and module; validators typically test a temporary file |
+| 6. Trial execution | Local lab, VM/staging, integration tests | Do modules, permissions, connections, and the application actually work? | May make changes in the test environment |
+| 7. Post-deployment confirmation | Health checks, metrics, logs, smoke tests | Does the service meet operational criteria after the change? | Yes, after changes have been applied |
 
-Một pipeline tốt không nhất thiết phải chạy mọi lớp cho mọi thay đổi. Nhưng phải chọn bằng chứng phù hợp với **mức tác động, phạm vi host, khả năng rollback và loại module**.
+A good pipeline does not necessarily run every layer for every change. However, it must select evidence appropriate to the **impact level, host scope, rollback capability, and module type**.
 
-## 3. `--syntax-check` kiểm tra điều gì?
+## 3. What does `--syntax-check` check?
 
-Lệnh:
+The command:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ```
 
-yêu cầu Ansible đọc playbook và thực hiện kiểm tra cú pháp/cấu trúc trước khi chạy các task. Nó hữu ích để phát hiện sớm các vấn đề như:
+instructs Ansible to read the playbook and perform syntax/structural checks before running tasks. It is helpful for catching issues early, such as:
 
-- YAML sai thụt lề hoặc mapping/list không hợp lệ.
-- Cấu trúc play/task sai định dạng.
-- Một số tên keyword hoặc cách khai báo không được Ansible chấp nhận.
-- Lỗi parse trong các phần playbook mà Ansible có thể nạp ở bước kiểm tra.
-- Một số lỗi tham chiếu role/include/import có thể phát hiện khi Ansible xử lý nội dung liên quan.
+- Invalid YAML indentation or malformed mappings/lists.
+- Malformed play/task structures.
+- Unrecognized keyword names or declarations rejected by Ansible.
+- Parse errors in parts of the playbook that Ansible can load during the check phase.
+- Some role/include/import reference errors detectable when Ansible processes the related content.
 
-Nếu lệnh kết thúc với mã thoát `0`, đó là bằng chứng rằng **bước syntax check đã qua** trong môi trường Ansible hiện tại. Đây chưa phải bằng chứng rằng task sẽ chạy thành công.
+If the command exits with code `0`, that is evidence the **syntax check step passed** in the current Ansible environment. It is not yet evidence that tasks will run successfully.
 
-### Ví dụ playbook sai cú pháp
+### Example of a playbook with a syntax error
 
 ```yaml
 ---
@@ -66,13 +66,13 @@ Nếu lệnh kết thúc với mã thoát `0`, đó là bằng chứng rằng **
        mode: '0755'
 ```
 
-Khóa `mode` bị thụt lề sai so với các tham số khác. Chạy:
+The `mode` key is misaligned relative to the other parameters. Running:
 
 ```bash
 ansible-playbook -i 'localhost,' broken.yml --syntax-check
 ```
 
-Ansible sẽ báo lỗi parse YAML hoặc cấu trúc tương ứng. Sửa lại:
+will cause Ansible to report a YAML parse or structural error. Fix it:
 
 ```yaml
 ---
@@ -89,9 +89,9 @@ Ansible sẽ báo lỗi parse YAML hoặc cấu trúc tương ứng. Sửa lại
         mode: '0755'
 ```
 
-Bây giờ cú pháp có thể qua kiểm tra, nhưng **chưa có thư mục nào được tạo** bởi lệnh `--syntax-check`.
+Now the syntax can pass validation, yet **no directory has been created** by `--syntax-check`.
 
-### Ví dụ cú pháp đúng nhưng cấu hình có thể sai
+### Example where syntax is valid but configuration may be wrong
 
 ```yaml
 - name: Tạo thư mục
@@ -101,58 +101,58 @@ Bây giờ cú pháp có thể qua kiểm tra, nhưng **chưa có thư mục nà
     mode: '0755'
 ```
 
-Cấu trúc trên hợp lệ. Tuy nhiên khi chạy thật có thể thất bại nếu user không có quyền ghi `/opt`. Hoặc task chạy thành công nhưng tạo thư mục ở máy không đúng do inventory/host pattern sai. Đây là các vấn đề thuộc **runtime và phạm vi thực thi**, không phải cú pháp YAML.
+The structure above is valid. However, a real run can fail if the user lacks write permission on `/opt`. Or the task succeeds yet creates the directory on the wrong machine due to an incorrect inventory/host pattern. These are **runtime and execution-scope issues**, not YAML syntax issues.
 
-## 4. Những điều `--syntax-check` không chứng minh
+## 4. What `--syntax-check` does NOT prove
 
-| Điều cần biết | Vì sao syntax check không đủ? | Cách xác minh phù hợp |
+| Question | Why syntax check is not enough | Appropriate verification |
 | --- | --- | --- |
-| Host có tồn tại và đúng phạm vi không | Parse playbook không chứng minh lựa chọn inventory như mong muốn | `ansible-inventory` và `--list-hosts` |
-| SSH/WinRM có kết nối được không | Syntax check không thực hiện phiên kết nối đầy đủ đến từng managed node | `ansible ping`, `wait_for_connection` hoặc chạy task thử |
-| Python/interpreter trên managed node có phù hợp không | Không chạy module từ xa để xác nhận runtime | Kiểm tra interpreter và chạy module thử trên host đại diện |
-| Biến có giá trị đúng không | Giá trị có thể đến từ inventory, Vault, extra vars hoặc facts chỉ có lúc chạy | `assert`, debug có kiểm soát và kiểm tra nguồn biến |
-| Module có chạy được trên OS đó không | Parse không chứng minh gói phụ thuộc, quyền và hành vi module | Chạy module trong lab/staging tương đương |
-| File cấu hình có hợp lệ không | YAML của playbook không phải cú pháp của file Nginx/JSON/systemd/application | `validate` hoặc công cụ kiểm tra riêng của ứng dụng |
-| Dịch vụ có khởi động và hoạt động không | Không thực thi task restart/reload hay request tới service | Health check, smoke test, log và metric |
-| Playbook có idempotent không | Không chạy hai lượt để so sánh trạng thái | Chạy thực trên môi trường thử và chạy lại để quan sát `changed` |
-| Tác vụ có tác dụng phụ an toàn không | Không đánh giá API, database hay lệnh ngoài | Test tích hợp, lock/idempotency và review vận hành |
-| Secret có bị lộ trong output không | Syntax check không mô phỏng toàn bộ log thực thi | Review `diff`/`no_log`, CI logs và secret handling |
+| Do hosts exist and match intended scope? | Parsing a playbook does not verify intended inventory selection | `ansible-inventory` and `--list-hosts` |
+| Can SSH/WinRM connect? | Syntax check does not open full sessions to each managed node | `ansible ping`, `wait_for_connection`, or trial task run |
+| Is Python/the interpreter on the managed node suitable? | Does not run remote modules to confirm runtime | Check interpreter and test module on a representative host |
+| Do variables hold the right values? | Values may come from inventory, Vault, extra vars, or runtime-only facts | `assert`, controlled debug, and variable source inspection |
+| Will the module run on that OS? | Parsing does not prove package dependencies, permissions, or module behavior | Run module in an equivalent lab/staging environment |
+| Is the config file valid? | Playbook YAML is not Nginx/JSON/systemd/application syntax | `validate` or the application's dedicated checker |
+| Will the service start and function? | Does not execute restart/reload tasks or send service requests | Health checks, smoke tests, logs, and metrics |
+| Is the playbook idempotent? | Does not run twice to compare state | Run for real in a test environment and re-run to observe `changed` |
+| Are task side effects safe? | Does not evaluate APIs, databases, or external commands | Integration tests, locking/idempotency, and operational review |
+| Could secrets leak in output? | Syntax check does not simulate full execution logs | Review `diff`/`no_log`, CI logs, and secret handling |
 
-Ngoài ra, các cấu trúc include/vars được giải quyết động ở runtime có thể khiến một số lỗi chỉ xuất hiện khi nhánh thực thi tương ứng được chạy. Kết quả syntax check không thay cho việc kiểm tra mọi inventory, biến và tổ hợp tham số có thể dùng trong môi trường thật.
+Furthermore, dynamic include/vars structures resolved at runtime can cause errors to appear only when the corresponding execution branch runs. A syntax check result does not replace testing every inventory, variable set, and parameter combination used in real environments.
 
-## 5. Kiểm tra phạm vi trước khi kiểm tra hành vi
+## 5. Checking scope before checking behavior
 
-Trước khi mô phỏng hoặc chạy task, cần biết play nhắm tới những máy nào. Một playbook đúng cú pháp vẫn có thể tác động nhầm production nếu inventory hoặc host pattern được chọn sai.
+Before simulating or running tasks, you need to know which machines the play targets. A syntactically valid playbook can still touch production by mistake if the wrong inventory or host pattern is selected.
 
-### 5.1. Kiểm tra inventory
+### 5.1. Checking inventory
 
 ```bash
 ansible-inventory -i inventory.ini --graph
 ansible-inventory -i inventory.ini --list
 ```
 
-- `--graph` giúp quan sát nhóm host và quan hệ inventory.
-- `--list` hiển thị dữ liệu inventory đã được Ansible xử lý; output có thể chứa địa chỉ, user và biến nhạy cảm nên cần kiểm soát log.
+- `--graph` helps visualize host groups and inventory relationships.
+- `--list` outputs inventory data processed by Ansible; output can contain addresses, users, and sensitive variables, so control logs accordingly.
 
-Khi dùng dynamic inventory, kiểm tra nguồn cloud/CMDB, filter và cache theo quy trình riêng. `--list` có thể gọi plugin hoặc API để tạo inventory, nên đây là bước có thể tương tác với nguồn bên ngoài dù chưa chạy task cấu hình.
+When using dynamic inventory, verify cloud/CMDB sources, filters, and caching per your workflow. `--list` can invoke plugins or APIs to build inventory, so this step can interact with external sources even before running configuration tasks.
 
-### 5.2. Kiểm tra host pattern
+### 5.2. Checking host pattern
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --list-hosts
 ```
 
-Lệnh này liệt kê host sẽ được chọn theo các play. Đối chiếu kết quả với danh sách đã phê duyệt. Không chạy tiếp khi một nhóm production, database hoặc host ngoài phạm vi xuất hiện ngoài dự kiến.
+This command lists hosts selected by the plays. Cross-check the output against the approved list. Do not proceed if an unexpected production group, database, or out-of-scope host appears.
 
-### 5.3. Kiểm tra task sẽ được nạp
+### 5.3. Checking tasks to be loaded
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --list-tasks
 ```
 
-Lệnh liệt kê task theo nội dung playbook/role mà Ansible có thể xác định ở giai đoạn đó. Với include động, một số task chỉ được nạp khi runtime có đủ điều kiện/biến, do vậy danh sách không phải luôn là bản đồ đầy đủ của mọi nhánh có thể chạy.
+This lists tasks from the playbook/roles that Ansible can resolve at that stage. With dynamic includes, some tasks are only loaded at runtime once conditions/variables are available, so the list is not always a complete map of every possible branch.
 
-### 5.4. Kết hợp thành preflight
+### 5.4. Combining into a preflight
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
@@ -160,32 +160,32 @@ ansible-playbook -i inventory.ini site.yml --list-hosts
 ansible-playbook -i inventory.ini site.yml --list-tasks
 ```
 
-Ba lệnh này lần lượt kiểm tra parse, phạm vi host và danh sách task có thể liệt kê. Chúng **không sửa cấu hình máy đích**, nhưng việc xử lý inventory động có thể tương tác với API/nguồn inventory như đã nêu.
+These three commands sequentially verify parsing, host scope, and listable tasks. They **do not modify target machine configuration**, though dynamic inventory processing can interact with external inventory APIs/sources as noted.
 
-## 6. `--check` không giống `--syntax-check`
+## 6. `--check` is not `--syntax-check`
 
-`--check` còn được gọi là **check mode** hoặc chế độ dự đoán. Nó yêu cầu các module hỗ trợ check mode mô phỏng xem có thay đổi cần thực hiện hay không mà không áp dụng thay đổi đó theo hành vi được hỗ trợ.
+`--check` is also called **check mode** or prediction mode. It asks modules that support check mode to simulate whether changes are needed without applying them according to supported behavior.
 
 ```bash
 ansible-playbook -i 'localhost,' site.yml --check
 ```
 
-So sánh:
+Comparison:
 
-| Thuộc tính | `--syntax-check` | `--check` |
+| Property | `--syntax-check` | `--check` |
 | --- | --- | --- |
-| Phân tích YAML/cấu trúc playbook | Có | Có khi playbook được nạp |
-| Thực hiện logic task | Không | Có với hành vi check-mode của task/module |
-| Kết nối và chạy module từ xa | Không phải xác minh đầy đủ | Có thể cần kết nối và chạy module theo check-mode |
-| Dự đoán trạng thái file | Không | Có nếu module hỗ trợ |
-| Bảo đảm không mọi tác dụng phụ | Không áp dụng vì task không chạy | Không; module/task không hỗ trợ có thể vẫn gây tác dụng |
-| Xác nhận ứng dụng hoạt động | Không | Không |
+| Parses YAML/playbook structure | Yes | Yes when playbook is loaded |
+| Executes task logic | No | Yes for task/module check-mode behavior |
+| Connects and runs modules remotely | Not a full verification | May connect and run modules in check mode |
+| Predicts file state | No | Yes if module supports it |
+| Guarantees zero side effects | Not applicable since tasks do not run | No; unsupported modules/tasks may still have effects |
+| Confirms application works | No | No |
 
-**Check mode không phải sandbox an toàn tuyệt đối.** Module có thể hỗ trợ đầy đủ, hỗ trợ một phần, hoặc không hỗ trợ. Những task dùng `command`/`shell`, plugin tùy biến, API bên ngoài và logic phụ thuộc biến đăng ký cần được đánh giá cẩn thận. Không giả định mọi task đều không có side effect chỉ vì lệnh có `--check`.
+**Check mode is not an absolute safety sandbox.** Modules can have full, partial, or no support. Tasks using `command`/`shell`, custom plugins, external APIs, and logic depending on registered variables must be evaluated carefully. Do not assume all tasks are free of side effects merely because `--check` was passed.
 
-### 6.1. Module hỗ trợ check mode
+### 6.1. Modules supporting check mode
 
-Các module khai báo trạng thái mong muốn như `ansible.builtin.copy`, `template` và `file` thường có thể dự đoán thay đổi. Ví dụ:
+Modules declaring desired state such as `ansible.builtin.copy`, `template`, and `file` can usually predict changes. Example:
 
 ```yaml
 - name: Dự đoán tạo thư mục
@@ -195,44 +195,44 @@ Các module khai báo trạng thái mong muốn như `ansible.builtin.copy`, `te
     mode: '0755'
 ```
 
-Chạy `--check` có thể báo task `changed` nếu thư mục chưa tồn tại, dù file system chưa được thay đổi thật. Trên một số task phụ thuộc kết quả task trước, check mode có thể không cung cấp đủ trạng thái giả lập để xác định kết quả tiếp theo.
+Running `--check` can report the task as `changed` if the directory does not exist yet, even though the filesystem has not actually been modified. On tasks that depend on prior task results, check mode may not provide enough simulated state to determine later outcomes.
 
-### 6.2. Module không hỗ trợ hoặc hỗ trợ hạn chế
+### 6.2. Unsupported or limited-support modules
 
-Một module không hỗ trợ check mode có thể bị bỏ qua trong lần chạy check hoặc không dự đoán tác động như bạn mong đợi. Một module hỗ trợ một phần có thể chỉ kiểm tra được một số trạng thái.
+A module without check mode support may be skipped during a check run or fail to predict impacts as expected. A partially supported module may only check certain states.
 
-Đọc tài liệu module, đặc biệt phần:
+Read module documentation, especially:
 
-- `Attributes` hoặc thông tin `check_mode`.
-- `diff_mode` nếu cần xem khác biệt.
-- `Support: full/partial/none` (tùy cách tài liệu hiển thị).
-- Tham số riêng và các hạn chế theo OS.
+- `Attributes` or `check_mode` info.
+- `diff_mode` if you need to view differences.
+- `Support: full/partial/none` (depending on how docs display it).
+- Specific parameters and OS-specific limitations.
 
-Không có một kết quả check mode duy nhất chứng minh tất cả module trong một playbook được mô phỏng đầy đủ.
+No single check mode result proves all modules in a playbook were fully simulated.
 
-## 7. `--diff` chỉ hiển thị khác biệt, không tự biến thành dry run
+## 7. `--diff` only shows differences; it does not turn a run into a dry run
 
-Dùng:
+Usage:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --diff
 ```
 
-`--diff` yêu cầu module có hỗ trợ trình bày khác biệt giữa trạng thái trước và sau. Nếu không kèm `--check`, playbook vẫn có thể **áp dụng thay đổi thật**.
+`--diff` asks modules that support it to show differences between before and after states. Without `--check`, the playbook can still **apply real changes**.
 
-| Lệnh | Mục đích | Có thay đổi thật? |
+| Command | Purpose | Applies real changes? |
 | --- | --- | --- |
-| `site.yml --diff` | Chạy và hiển thị diff | **Có thể có** |
-| `site.yml --check --diff` | Dự đoán và hiển thị diff dự kiến | Không đối với task được check mode hỗ trợ |
-| `site.yml --check` | Dự đoán trạng thái, không yêu cầu hiển thị nội dung diff | Không đối với task được hỗ trợ |
+| `site.yml --diff` | Run and display diff | **Possibly yes** |
+| `site.yml --check --diff` | Predict and display expected diff | No for check-mode-supported tasks |
+| `site.yml --check` | Predict state without requesting diff content | No for supported tasks |
 
-Diff có thể tiết lộ nội dung file cũ và mới, bao gồm password/token nếu task không được bảo vệ. Với task nhạy cảm, cân nhắc `diff: false` và `no_log: true` ở cấp task, kiểm tra log của controller/CI và tránh in registered results có secret.
+Diff can expose old and new file content, including passwords/tokens if tasks are unprotected. For sensitive tasks, consider `diff: false` and `no_log: true` at the task level, audit controller/CI logs, and avoid printing registered results containing secrets.
 
-**Không bật `--diff` toàn cục một cách tùy tiện** trên playbook chứa credential, private key, file Vault đã render hoặc cấu hình nội bộ nhạy cảm.
+**Do not enable `--diff` globally without caution** on playbooks containing credentials, private keys, rendered Vault files, or sensitive internal configurations.
 
-## 8. Vì sao check mode đôi khi không mô phỏng được chuỗi task?
+## 8. Why check mode sometimes cannot simulate a task chain
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
@@ -256,22 +256,22 @@ Ví dụ:
           - (generated.stdout | from_json).ready
 ```
 
-Ở lần chạy thật, task đầu có thể tạo `stdout` để task sau kiểm tra. Trong check mode, `command` có thể không chạy như thường lệ; biến `generated.stdout` có thể không có hoặc không phản ánh dữ liệu thật. Do vậy task `assert` sau đó có thể skip, fail vì undefined hoặc không chứng minh được logic runtime như mong muốn.
+In a real run, the first task produces `stdout` for the next task to validate. In check mode, `command` may not run as usual; `generated.stdout` may be absent or fail to reflect real data. Consequently, the subsequent `assert` task may be skipped, fail due to undefined variables, or fail to verify runtime logic as intended.
 
-Đây là ví dụ minh họa hạn chế của việc phụ thuộc vào dữ liệu sinh ra từ task không được thực thi trong check mode. Cách giải quyết:
+This illustrates the limitation of depending on data generated by a task that does not execute in check mode. Workarounds:
 
-- Kiểm tra độc lập biểu thức và dữ liệu đầu vào bằng fixture xác định.
-- Dùng `assert` để kiểm tra những biến đã có và hợp lệ.
-- Kiểm thử chuỗi task thực tế trên localhost/staging.
-- Không tự thêm default làm cho mọi giá trị thiếu thành hợp lệ; điều đó có thể che lỗi.
+- Independently test expressions and input data using deterministic fixtures.
+- Use `assert` to verify variables that already exist and are valid.
+- Test the real task chain on localhost/staging.
+- Do not add defaults that treat every missing value as valid; that can mask errors.
 
-Có thể dùng `check_mode` trong task để phát hiện hiện tại Ansible đang chạy mô phỏng hay thực thi bình thường; module có thể có logic riêng phù hợp từng chế độ.
+You can check `check_mode` in tasks to detect whether Ansible is currently simulating or executing normally; modules may implement mode-specific logic accordingly.
 
-## 9. Dùng `assert` để xác minh hợp đồng dữ liệu
+## 9. Using `assert` to enforce a data contract
 
-`--syntax-check` không kiểm tra nội dung biến có đúng ý nghĩa hay không. `ansible.builtin.assert` giúp dừng play sớm nếu điều kiện tiên quyết không đạt.
+`--syntax-check` does not verify whether variable values are semantically valid. `ansible.builtin.assert` stops a play early if preconditions fail.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
@@ -302,15 +302,15 @@ Ví dụ:
         fail_msg: "app_port phải là số nguyên từ 1 đến 65535"
 ```
 
-`assert` chạy trong quá trình thực thi task; `--syntax-check` không đánh giá các điều kiện trên dữ liệu runtime. Khi chạy bằng `--check`, assert vẫn có thể được thực hiện nếu biến cần thiết đã có, nhưng không chứng minh các task tạo ra dữ liệu trong runtime sẽ thành công.
+`assert` runs during task execution; `--syntax-check` does not evaluate conditions against runtime data. When run with `--check`, assert can still execute if the required variables are already present, though it does not prove runtime data-producing tasks will succeed.
 
-Với biến đến từ inventory, Vault, API hoặc extra vars, cần xác định nguồn và tính ưu tiên biến theo quy tắc Ansible; không chỉ kiểm tra tên biến đã tồn tại.
+For variables coming from inventory, Vault, APIs, or extra vars, verify variable sources and precedence according to Ansible rules—do not merely check that a variable name exists.
 
-## 10. Xác minh cấu hình bằng validator thực của ứng dụng
+## 10. Verifying config with the application's real validator
 
-Một file cấu hình có thể là YAML/JSON hợp lệ nhưng không đáp ứng schema ứng dụng. Nên dùng validator chuyên biệt khi module hỗ trợ.
+A config file can be valid YAML/JSON yet fail to match the application schema. Use a specialized validator when the module supports it.
 
-Ví dụ template Nginx:
+Nginx template example:
 
 ```yaml
 - name: Cài Nginx config sau khi test cú pháp
@@ -325,15 +325,15 @@ Ví dụ template Nginx:
   notify: Reload nginx
 ```
 
-`validate` của `copy`/`template` đưa đường dẫn file tạm vào vị trí `%s` và chạy chương trình kiểm tra trên **managed node**. Nếu validator thất bại, nội dung mới không được thay thế vào đích theo quy trình của module. Lệnh validator phải có trên máy đích và không được giả định có shell expansion, pipe hoặc redirection như bash.
+`validate` in `copy`/`template` substitutes the temporary file path at `%s` and runs the check program on the **managed node**. If the validator fails, the new content does not replace the destination according to module flow. The validator command must exist on the target machine and must not assume shell expansion, pipes, or redirection like bash.
 
-Validator chứng minh đúng phần nó kiểm tra, ví dụ cú pháp Nginx. Nó chưa chắc chứng minh kết nối upstream, chứng thư, quyền đọc file include hoặc request thật sẽ thành công. Cần bổ sung integration/health check phù hợp.
+A validator proves what it actually checks—for example, Nginx syntax. It does not necessarily prove upstream connectivity, certificates, include file read permissions, or real requests will succeed. Add appropriate integration/health checks.
 
-## 11. Thực hành: một quy trình kiểm tra tăng dần trên localhost
+## 11. Practice: a progressive verification workflow on localhost
 
-Lab này dùng module `debug`, `assert` và `copy` trên `localhost`. File ghi thử là `/tmp/ansible-check-mode-lab.txt`, không chứa secret; không restart dịch vụ và không cần SSH đến máy khác.
+This lab uses `debug`, `assert`, and `copy` modules on `localhost`. The test file written is `/tmp/ansible-check-mode-lab.txt`, containing no secrets; it restarts no services and requires no SSH to another machine.
 
-Tạo file `check-mode-lab.yml`:
+Create `check-mode-lab.yml`:
 
 ```yaml
 ---
@@ -379,76 +379,76 @@ Tạo file `check-mode-lab.yml`:
           - "destination={{ config_file.dest }}"
 ```
 
-### 11.1. Kiểm tra cú pháp trước
+### 11.1. Check syntax first
 
 ```bash
 ansible --version
 ansible-playbook -i 'localhost,' check-mode-lab.yml --syntax-check
 ```
 
-Lệnh không tạo file lab. Nếu cú pháp sai, dừng và sửa trước khi tiếp tục.
+The command does not create the lab file. If syntax is invalid, stop and fix before continuing.
 
-### 11.2. Xem phạm vi và task
+### 11.2. Inspect scope and tasks
 
 ```bash
 ansible-playbook -i 'localhost,' check-mode-lab.yml --list-hosts
 ansible-playbook -i 'localhost,' check-mode-lab.yml --list-tasks
 ```
 
-Kỳ vọng host được liệt kê là `localhost`; các task là assert, copy, assert và debug. Chưa có file được tạo bởi hai lệnh list này.
+Expected listed host is `localhost`; tasks are assert, copy, assert, and debug. No file has been created by these two list commands.
 
-### 11.3. Mô phỏng check mode
+### 11.3. Simulate check mode
 
 ```bash
 ansible-playbook -i 'localhost,' check-mode-lab.yml --check
 ```
 
-`assert` có thể xác minh các biến đã khai báo. `copy` trong check mode dự đoán có thay đổi nếu file chưa tồn tại, nhưng **không ghi file thật** nếu module hỗ trợ check mode. Assert sau copy phụ thuộc vào biến `register` mà copy trả trong chế độ mô phỏng; các trường có thể khác so với chạy thật. Nếu một kiểm tra phụ thuộc vào trạng thái file sau khi ghi, hãy xác minh ở lần chạy runtime riêng.
+`assert` can verify declared variables. In check mode, `copy` predicts a change if the file does not exist, yet **does not write the real file** if the module supports check mode. The assert after copy relies on the `register` variable returned by copy in simulation mode; fields may differ from a real run. If a check depends on file state after writing, verify it in a separate runtime run.
 
-### 11.4. Mô phỏng kèm diff
+### 11.4. Simulate with diff
 
 ```bash
 ansible-playbook -i 'localhost,' check-mode-lab.yml --check --diff
 ```
 
-Vì dữ liệu lab không nhạy cảm, có thể quan sát nội dung dự kiến. Không dùng lệnh tương tự trên playbook có secret nếu chưa tắt diff phù hợp.
+Because the lab data is non-sensitive, you can observe the predicted content. Do not run a similar command on playbooks with secrets unless diff is appropriately disabled.
 
-### 11.5. Chạy thật trong môi trường lab
-
-```bash
-ansible-playbook -i 'localhost,' check-mode-lab.yml
-```
-
-Lúc này module `copy` tạo file trong `/tmp`. Hai assert xác minh kết quả runtime và debug báo trạng thái.
-
-Chạy lại:
+### 11.5. Real run in the lab environment
 
 ```bash
 ansible-playbook -i 'localhost,' check-mode-lab.yml
 ```
 
-Nếu nội dung và mode đã đúng, `copy` thường báo `ok`/`changed: false`. Đây là một bằng chứng về idempotency trên môi trường lab. Nó không chứng minh cùng kết quả trên một OS khác, tài khoản khác hoặc filesystem khác.
+Now the `copy` module creates the file in `/tmp`. Both asserts verify runtime results and debug reports status.
 
-### 11.6. Thử dữ liệu sai
+Run again:
 
-Thay `app_port: "8080"` bằng `app_port: "eight"` rồi chạy lab. Task assert đầu tiên sẽ failed trước khi task copy được thực hiện. Sửa lại dữ liệu hợp lệ sau thử nghiệm.
+```bash
+ansible-playbook -i 'localhost,' check-mode-lab.yml
+```
 
-Điều này chứng minh `assert` có thể chặn đầu vào không đáp ứng hợp đồng. Nó khác `syntax-check`: cả hai cùng có ích nhưng kiểm tra hai lớp khác nhau.
+If content and mode are already correct, `copy` usually reports `ok`/`changed: false`. This is evidence of idempotency in the lab environment. It does not prove identical results on a different OS, account, or filesystem.
 
-## 12. Kiểm thử thực tế cho playbook nhiều host
+### 11.6. Testing invalid data
 
-Sau lab localhost, cần kiểm thử trên môi trường gần với production hơn:
+Replace `app_port: "8080"` with `app_port: "eight"` and run the lab. The first assert task fails before the copy task executes. Restore valid data after testing.
 
-1. **Chọn host đại diện:** có OS, phiên bản package, connection, user và quyền tương đương nhóm triển khai.
-2. **Dùng inventory và biến thực tế:** kiểm tra group_vars/host_vars, extra vars, Vault ID và collections đúng phiên bản.
-3. **Chạy preflight:** `--syntax-check`, `--list-hosts`, `--list-tasks` và kiểm tra nguồn inventory.
-4. **Chạy check mode:** chỉ xem kết quả như dự đoán của module hỗ trợ; ghi nhận task bị skip hoặc không thể dự đoán.
-5. **Chạy staging:** thực thi task trong môi trường có thể khôi phục, quan sát changed, log, handler và dịch vụ.
-6. **Kiểm tra sau thay đổi:** xác nhận file, permission, service state, API/health, metrics và log.
-7. **Chạy lại:** xem task có idempotent không; thay đổi lặp lại không được tạo drift hoặc restart vô hạn.
-8. **Mở rollout có kiểm soát:** giới hạn host, batch, cửa sổ thay đổi và ngưỡng dừng.
+This demonstrates `assert` can block inputs that violate the contract. It differs from `syntax-check`: both are useful, but they verify different layers.
 
-Ví dụ lệnh chọn một host đại diện:
+## 12. Real-world testing for multi-host playbooks
+
+After a localhost lab, test in an environment closer to production:
+
+1. **Pick a representative host:** matching the deployment group's OS, package versions, connection, user, and permissions.
+2. **Use realistic inventory and variables:** verify group_vars/host_vars, extra vars, Vault IDs, and exact collection versions.
+3. **Run preflight:** `--syntax-check`, `--list-hosts`, `--list-tasks`, and inspect inventory sources.
+4. **Run check mode:** treat results strictly as predictions from supporting modules; record tasks skipped or unpredictable.
+5. **Run in staging:** execute tasks in a recoverable environment, observing changed states, logs, handlers, and services.
+6. **Post-change checks:** verify files, permissions, service state, API/health, metrics, and logs.
+7. **Re-run:** check whether tasks are idempotent; repeated runs must not cause drift or endless restarts.
+8. **Open a controlled rollout:** limit hosts, batches, change windows, and stop thresholds.
+
+Example selecting a representative host:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --limit app01 --syntax-check
@@ -456,56 +456,56 @@ ansible-playbook -i inventory.ini site.yml --limit app01 --list-hosts
 ansible-playbook -i inventory.ini site.yml --limit app01 --check
 ```
 
-Lưu ý: `--limit` ảnh hưởng host được chọn khi chạy playbook; không thay thế review toàn bộ inventory. Khi đã qua staging và được phép triển khai, dùng batch phù hợp và health checks.
+Note: `--limit` affects which hosts are selected during playbook execution; it does not replace reviewing the entire inventory. Once staging passes and deployment is approved, use appropriate batching and health checks.
 
-## 13. `ansible-lint` và review tĩnh bổ sung
+## 13. `ansible-lint` and additional static review
 
-`--syntax-check` không kiểm tra mọi quy ước chất lượng. `ansible-lint` có thể phát hiện một số vấn đề về style, FQCN, task naming, risky shell usage và cấu trúc tùy rule set/version.
+`--syntax-check` does not check all quality conventions. `ansible-lint` can catch issues around style, FQCNs, task naming, risky shell usage, and structure depending on rule set/version.
 
-Chạy trong project đã cài ansible-lint:
+Run in a project with ansible-lint installed:
 
 ```bash
 ansible-lint
 ```
 
-Hoặc giới hạn file:
+Or target a specific file:
 
 ```bash
 ansible-lint site.yml
 ```
 
-Kết quả phụ thuộc phiên bản ansible-lint, cấu hình project, profile và rule được bật. Không nên tắt hàng loạt rule khi gặp cảnh báo; hãy hiểu nguyên nhân và điều chỉnh có chủ đích.
+Results depend on ansible-lint version, project configuration, profile, and enabled rules. Do not blindly disable rules when encountering warnings; understand the cause and adjust intentionally.
 
-Review thủ công vẫn cần thiết với:
+Manual review remains necessary for:
 
-- Host pattern và biến có thể mở rộng ngoài phạm vi dự kiến.
-- `become`, quyền file và secret handling.
-- Task `command`/`shell` có tác dụng phụ hoặc không idempotent.
-- Handler có thể restart nhiều service hoặc ảnh hưởng quorum.
-- Điều kiện `when`, loops và retry có thể bỏ qua hoặc nhân tác động.
-- Các task không hỗ trợ check mode hoặc dựa vào dữ liệu runtime.
-- `run_once`, `serial`, delegation và tác dụng phụ ở hệ thống bên ngoài.
+- Host patterns and variables that could expand beyond intended scope.
+- `become`, file permissions, and secret handling.
+- `command`/`shell` tasks with side effects or lack of idempotency.
+- Handlers that could restart multiple services or impact quorum.
+- `when` conditions, loops, and retries that could skip or multiply effects.
+- Tasks lacking check mode support or relying on runtime data.
+- `run_once`, `serial`, delegation, and side effects on external systems.
 
-## 14. Những ngộ nhận thường gặp
+## 14. Common misconceptions
 
-| Ngộ nhận | Thực tế | Cách khắc phục |
+| Misconception | Reality | Remedy |
 | --- | --- | --- |
-| Syntax check qua nghĩa playbook chạy được | Chỉ parse/cấu trúc; runtime, quyền, kết nối chưa được xác nhận | Chạy thêm inventory, check mode và staging |
-| Check mode giống sandbox | Module không hỗ trợ hoặc task ngoài Ansible vẫn có thể có tác dụng | Đọc check_mode support và kiểm thử riêng |
-| Có `--diff` là không thay đổi gì | Diff không tự dry-run; thiếu `--check` vẫn có thể thay file thật | Dùng `--check --diff` có kiểm soát |
-| Một task báo changed trong check mode nghĩa là đã đổi file | Đây là dự đoán | Chạy thật trong lab/staging để xác nhận |
-| Tất cả module đều hỗ trợ check mode | Support có thể full/partial/none | Tra tài liệu module cụ thể |
-| Assert pass nghĩa dịch vụ khỏe | Assert chỉ kiểm tra biểu thức/dữ liệu được đưa vào | Gọi health endpoint hoặc smoke test |
-| JSON/YAML syntax đúng nghĩa cấu hình đúng | Chưa xác nhận schema và ngữ nghĩa ứng dụng | Dùng validator chuyên biệt và integration test |
-| Chạy thành công lần đầu nghĩa idempotent | Cần chạy lại và so sánh kết quả | Chạy ít nhất hai lượt trên staging |
-| Chỉ cần test localhost là đủ | Môi trường OS, quyền, network và service có thể khác | Kiểm thử host đại diện và staging tương đương |
-| Log diff không chứa secret vì dùng Vault | Template được render thành plaintext ở runtime | `diff: false`, `no_log: true` và kiểm soát output |
+| Passing syntax check means the playbook works | Only parsing/structure; runtime, permissions, and connectivity are unverified | Also run inventory checks, check mode, and staging |
+| Check mode is like a sandbox | Unsupported modules or external tasks can still have effects | Inspect check_mode support and test separately |
+| Passing `--diff` means nothing changes | Diff does not automatically dry-run; omitting `--check` can still modify real files | Use `--check --diff` deliberately |
+| A task reporting changed in check mode changed the file | It is a prediction | Run for real in lab/staging to confirm |
+| Every module supports check mode | Support may be full, partial, or none | Check specific module documentation |
+| Assert passing means the service is healthy | Assert only checks the given expressions/data | Call health endpoints or run smoke tests |
+| Valid JSON/YAML syntax means valid config | Does not verify application schema and semantics | Use dedicated validators and integration tests |
+| Succeeding on first run means idempotent | Must re-run and compare results | Run at least twice on staging |
+| Testing on localhost is enough | OS, permissions, network, and services may differ | Test on a representative host and equivalent staging |
+| Diff logs won't contain secrets because Vault is used | Templates render plaintext at runtime | Use `diff: false`, `no_log: true`, and control output |
 
-## 15. Bài tập vận dụng có đáp án
+## 15. Applied exercises with answers
 
-### Bài 1. Phân biệt cú pháp và quyền
+### Exercise 1. Distinguishing syntax and permissions
 
-Playbook sau qua `--syntax-check` nhưng khi chạy thật lỗi permission:
+The following playbook passes `--syntax-check` but fails with a permission error on a real run:
 
 ```yaml
 - name: Tạo thư mục ứng dụng
@@ -514,76 +514,76 @@ Playbook sau qua `--syntax-check` nhưng khi chạy thật lỗi permission:
     state: directory
 ```
 
-**Câu hỏi:** Vì sao? Bổ sung cách xác minh.
+**Question:** Why? Add a verification approach.
 
-**Đáp án:** cú pháp đúng không chứng minh user có quyền ghi `/opt`. Cần kiểm tra connection user, quyền filesystem và có thể dùng `become: true` theo chính sách. Thực thi trên staging/host đại diện để xác nhận.
+**Answer:** Valid syntax does not prove the user has permission to write to `/opt`. Check connection user, filesystem permissions, and potentially use `become: true` per policy. Execute on staging / a representative host to confirm.
 
-### Bài 2. Chọn lệnh kiểm tra phù hợp
+### Exercise 2. Choosing the right check command
 
-Bạn cần biết playbook sẽ chọn những host nào, chưa cần chạy task.
+You need to know which hosts the playbook will select without running any tasks yet.
 
-**Đáp án:** dùng `ansible-playbook site.yml --list-hosts` và đối chiếu inventory; `--syntax-check` trả lời câu hỏi parse, không phải danh sách host.
+**Answer:** Use `ansible-playbook site.yml --list-hosts` and cross-check inventory; `--syntax-check` answers the parsing question, not the host list.
 
-### Bài 3. Check mode dự đoán changed
+### Exercise 3. Check mode predicts changed
 
-`copy` báo changed trong `--check` vì file chưa có. File có được tạo không?
+`copy` reports changed under `--check` because the file does not exist. Was the file created?
 
-**Đáp án:** không, nếu module hỗ trợ check mode như dự kiến. `changed` ở đây là dự đoán trạng thái sau nếu chạy thật, không phải bằng chứng file đã được ghi.
+**Answer:** No, assuming the module supports check mode as expected. `changed` here is a prediction of the resulting state if run for real, not proof the file was written.
 
-### Bài 4. Tại sao diff có thể thay đổi thật?
+### Exercise 4. Why diff can make real changes
 
-Bạn chạy:
+You run:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --diff
 ```
 
-**Đáp án:** `--diff` chỉ yêu cầu hiển thị khác biệt, không tự bật check mode. Playbook vẫn có thể thực hiện thay đổi; dùng `--check --diff` khi cần mô phỏng và module hỗ trợ.
+**Answer:** `--diff` only requests displaying differences; it does not enable check mode. The playbook can still apply changes; use `--check --diff` when simulation is needed and the module supports it.
 
-### Bài 5. Một assert pass có đủ không?
+### Exercise 5. Is a passing assert enough?
 
-Task assert xác nhận `app_port` trong dải 1–65535, nhưng application không bind được port.
+An assert task confirms `app_port` is in the range 1–65535, yet the application fails to bind the port.
 
-**Đáp án:** assert đã kiểm tra miền số theo điều kiện viết ra; nó không kiểm tra port có bị chiếm, quyền bind, firewall hoặc service startup. Cần kiểm thử ứng dụng và health check sau triển khai.
+**Answer:** Assert checked the numeric range as written; it did not check whether the port is already in use, bind privileges, firewall rules, or service startup. Test the application and run health checks after deployment.
 
-### Bài 6. Chuỗi task phụ thuộc register
+### Exercise 6. Task chain depending on register
 
-Task `command` tạo stdout, task sau parse JSON. Khi chạy `--check`, task sau lỗi biến undefined. Vì sao?
+A `command` task produces stdout, and the next task parses JSON. When running `--check`, the second task fails with an undefined variable. Why?
 
-**Đáp án:** command có thể không được thực thi trong check mode, nên `register` không có dữ liệu runtime như lần chạy thật. Cần kiểm tra fixture đầu vào riêng và chạy chuỗi task trên staging/local lab.
+**Answer:** command may not execute in check mode, so `register` lacks the runtime data of a real run. Validate input fixtures separately and test the task chain on staging / local lab.
 
-### Bài 7. Chọn bằng chứng cho file cấu hình
+### Exercise 7. Selecting evidence for a config file
 
-Bạn cần chắc file Nginx mới có cú pháp hợp lệ trước khi đặt vào đích.
+You need to be sure a new Nginx file has valid syntax before placing it at the destination.
 
-**Đáp án:** dùng `validate` trên task `template`/`copy` với lệnh `nginx -t` trỏ vào `%s`; sau đó reload theo handler và kiểm tra health. `--syntax-check` chỉ kiểm tra cú pháp playbook, không kiểm tra nội dung Nginx.
+**Answer:** Use `validate` on the `template`/`copy` task with `nginx -t` pointing to `%s`; then reload via handler and check health. `--syntax-check` only checks playbook syntax, not Nginx content.
 
-### Bài 8. Vì sao cần chạy lần hai?
+### Exercise 8. Why run a second time?
 
-Playbook copy file chạy thành công lần đầu. Có thể kết luận idempotent không?
+A file-copy playbook succeeds on the first run. Can you conclude it is idempotent?
 
-**Đáp án:** chưa. Chạy lại trên cùng trạng thái và xem có báo changed ngoài dự kiến hay không. Kiểm tra thêm handler, service và tài nguyên bên ngoài để xác định có tác dụng phụ lặp không.
+**Answer:** Not yet. Re-run against the same state and see if unexpected `changed` results appear. Also inspect handlers, services, and external resources to confirm there are no repeated side effects.
 
-### Checklist tự đánh giá
+### Self-assessment checklist
 
-- [ ] Tôi hiểu `--syntax-check` chỉ xác minh parse/cấu trúc cơ bản, không chạy task.
-- [ ] Tôi kiểm tra inventory và host pattern trước khi chạy.
-- [ ] Tôi phân biệt `--check` với `--diff` và không dùng diff một mình như dry run.
-- [ ] Tôi tra check-mode support của module trước khi tin vào kết quả dự đoán.
-- [ ] Tôi dùng `assert` để kiểm tra dữ liệu và `validate` để kiểm tra file theo công cụ thật.
-- [ ] Tôi kiểm tra kết nối, quyền, OS và dependency bằng staging hoặc host đại diện.
-- [ ] Tôi xác minh dịch vụ sau thay đổi bằng health check/log/metric.
-- [ ] Tôi chạy lại để quan sát idempotency và kiểm soát secret trong output.
+- [ ] I understand `--syntax-check` only verifies basic parsing/structure and does not run tasks.
+- [ ] I check inventory and host patterns before running.
+- [ ] I distinguish `--check` from `--diff` and do not use diff alone as a dry run.
+- [ ] I check module check-mode support before trusting predicted outcomes.
+- [ ] I use `assert` to validate data and `validate` to verify files with real tools.
+- [ ] I verify connectivity, permissions, OS, and dependencies via staging or a representative host.
+- [ ] I verify services after changes via health checks/logs/metrics.
+- [ ] I re-run to observe idempotency and control secrets in output.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official references
 
-1. [Ansible — ansible-playbook CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html): tùy chọn `--syntax-check`, `--list-hosts`, `--list-tasks`, `--check` và `--diff`.
-2. [Ansible — Validating tasks: check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): hành vi check/diff mode, giới hạn và `ansible_check_mode`.
-3. [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): keyword `check_mode`, `diff` và điều khiển task.
-4. [Ansible — Inventory plugins and ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): xem dữ liệu và cấu trúc inventory.
-5. [Ansible — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): xử lý failed/unreachable trong play.
-6. [`ansible.builtin.assert` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): xác minh biểu thức và điều kiện dữ liệu.
-7. [`ansible.builtin.template` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): `validate` và hỗ trợ check/diff mode.
-8. [Ansible Lint documentation](https://docs.ansible.com/projects/lint/): quy tắc kiểm tra tĩnh và cấu hình lint.
+1. [Ansible — ansible-playbook CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html): `--syntax-check`, `--list-hosts`, `--list-tasks`, `--check`, and `--diff` options.
+2. [Ansible — Validating tasks: check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): check/diff mode behavior, limits, and `ansible_check_mode`.
+3. [Ansible — Playbook Keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): `check_mode`, `diff`, and task control keywords.
+4. [Ansible — Inventory plugins and ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): inspecting inventory data and structure.
+5. [Ansible — Error handling](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html): handling failed/unreachable hosts in plays.
+6. [`ansible.builtin.assert` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html): verifying expressions and data conditions.
+7. [`ansible.builtin.template` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): `validate` and check/diff mode support.
+8. [Ansible Lint documentation](https://docs.ansible.com/projects/lint/): static check rules and lint configuration.
 
-**Nguyên tắc áp dụng:** `--syntax-check` trả lời “playbook có thể được parse không?”. `--check` trả lời “những module hỗ trợ dự đoán thay đổi gì?”. Xác minh hành vi thực tế còn cần kiểm tra đúng host, đúng biến, kết nối, quyền, validator, staging và health check. Hãy ghép các lớp bằng chứng phù hợp trước khi mở rộng rollout sang toàn bộ hạ tầng.
+**Practical rule:** `--syntax-check` answers "can the playbook be parsed?". `--check` answers "what changes do supporting modules predict?". Verifying real behavior still requires checking the right hosts, right variables, connectivity, permissions, validators, staging, and health checks. Combine the right layers of evidence before expanding a rollout across your entire infrastructure.

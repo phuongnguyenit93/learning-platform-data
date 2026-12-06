@@ -1,35 +1,35 @@
-# Xử lý theo lô và lỗi riêng của từng phần tử trong Spring Vault Transit
+# Batch Processing and Per-Item Errors in Spring Vault Transit
 
-## Mục tiêu và tình huống sử dụng
+## Objectives and Use Cases
 
-Trong **Spring Vault**, ứng dụng Java có thể gọi HashiCorp Vault qua `VaultTemplate` và `VaultTransitOperations` để mã hóa hoặc giải mã dữ liệu mà không cần giữ khóa mã hóa trong tiến trình ứng dụng. Khi một yêu cầu nghiệp vụ có nhiều giá trị cần xử lý, Transit cho phép gửi cả nhóm trong một lời gọi `batch_input`. Lợi ích chính là giảm số lần gọi mạng và chi phí xử lý từng HTTP request; **không nên hiểu batch là một giao dịch nguyên tử**.
+In **Spring Vault**, a Java application can invoke HashiCorp Vault through `VaultTemplate` and `VaultTransitOperations` to encrypt or decrypt data without holding encryption keys inside the application process. When a business request has multiple values to process, Transit allows sending the entire group in a single `batch_input` call. The main benefit is reducing network round trips and per-HTTP-request overhead; **a batch must not be treated as an atomic transaction**.
 
-Ví dụ: dịch vụ nhập 1.000 đơn hàng phải mã hóa thông tin người nhận. Nếu dữ liệu của một đơn hàng không hợp lệ, ứng dụng cần ghi nhận chính xác đơn đó, giữ kết quả hợp lệ đã xác nhận và xác định phần nào cần xử lý lại. Việc chỉ xem HTTP status hoặc chỉ bắt một ngoại lệ chung sẽ làm mất thông tin quan trọng về từng phần tử.
+For example, a service importing 1,000 orders must encrypt recipient information. If one order's data is invalid, the application must record that exact order, preserve confirmed valid results, and identify which items need reprocessing. Checking only the HTTP status or catching a single generic exception loses critical per-item information.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi **cả lời gọi** và lỗi **một phần tử** trong Transit batch.
-- Dùng API batch của Spring Vault cho `encrypt`, `decrypt` và `rewrap`, đối chiếu kết quả với đầu vào.
-- Hiểu `batch_input`, `batch_results`, `reference`, `error` và `partial_failure_response_code` của Vault HTTP API.
-- Thiết kế lưu kết quả, retry, giám sát và kiểm thử để không bỏ sót lỗi hoặc xử lý lặp thiếu kiểm soát.
+- Distinguish **request-level** errors from **per-item** errors in a Transit batch.
+- Use Spring Vault's batch API for `encrypt`, `decrypt`, and `rewrap`, correlating results back to inputs.
+- Understand `batch_input`, `batch_results`, `reference`, `error`, and `partial_failure_response_code` in the Vault HTTP API.
+- Design result persistence, retries, monitoring, and testing so errors are never dropped or retried uncontrollably.
 
-## 1. Giao ước batch của Transit
+## 1. The Transit Batch Contract
 
-Giả sử Transit được mount tại đường dẫn `transit` và đã có key `orders-key`:
+Assume Transit is mounted at `transit` and the key `orders-key` already exists:
 
-| Thao tác | Vault HTTP endpoint | Mảng đầu vào | Giá trị thành công từng phần tử |
+| Operation | Vault HTTP Endpoint | Input Array | Per-Item Success Value |
 |---|---|---|---|
-| Mã hóa | `POST /v1/transit/encrypt/orders-key` | `batch_input` chứa `plaintext` | `ciphertext` |
-| Giải mã | `POST /v1/transit/decrypt/orders-key` | `batch_input` chứa `ciphertext` | `plaintext` |
-| Mã hóa lại theo phiên bản khóa mới | `POST /v1/transit/rewrap/orders-key` | `batch_input` chứa `ciphertext` | `ciphertext` mới |
+| Encrypt | `POST /v1/transit/encrypt/orders-key` | `batch_input` containing `plaintext` | `ciphertext` |
+| Decrypt | `POST /v1/transit/decrypt/orders-key` | `batch_input` containing `ciphertext` | `plaintext` |
+| Re-encrypt to new key version | `POST /v1/transit/rewrap/orders-key` | `batch_input` containing `ciphertext` | New `ciphertext` |
 
-`plaintext` trong Vault HTTP API phải là **Base64 của chuỗi byte gốc**, không phải chuỗi ký tự đưa trực tiếp lên JSON. Kết quả `plaintext` khi giải mã cũng là Base64. Base64 chỉ là cách biểu diễn dữ liệu nhị phân, **không phải mã hóa bảo mật**. Ngược lại, `ciphertext` do Transit trả về thường có dạng `vault:v1:...`, cần lưu nguyên chuỗi để sử dụng về sau.
+In the Vault HTTP API, `plaintext` must be the **Base64 of the original byte sequence**, not a character string placed directly into JSON. The decrypted `plaintext` result is also Base64. Base64 is merely a binary data representation, **not security encryption**. Conversely, `ciphertext` returned by Transit typically looks like `vault:v1:...` and should be stored verbatim for future use.
 
-Ví dụ request mã hóa hai chuỗi `hello` và `world` (Base64 lần lượt là `aGVsbG8=` và `d29ybGQ=`):
+Example request encrypting two strings `hello` and `world` (Base64 `aGVsbG8=` and `d29ybGQ=` respectively):
 
 ```http
 POST /v1/transit/encrypt/orders-key HTTP/1.1
-X-Vault-Token: <token-do-phien-xac-thuc-cap>
+X-Vault-Token: <token-issued-by-auth-session>
 Content-Type: application/json
 
 {
@@ -40,7 +40,7 @@ Content-Type: application/json
 }
 ```
 
-Phản hồi thành công có cấu trúc `data.batch_results`. Ví dụ **minh họa cấu trúc** dưới đây sử dụng ciphertext rút gọn, không phải ciphertext có thể giải mã:
+A successful response has the `data.batch_results` structure. The **structural illustration** below uses shortened ciphertexts, not decryptable ciphertexts:
 
 ```json
 {
@@ -53,69 +53,69 @@ Phản hồi thành công có cấu trúc `data.batch_results`. Ví dụ **minh 
 }
 ```
 
-Vault **giữ nguyên thứ tự** của kết quả batch so với phần tử đầu vào. Trường `reference` là định danh do client tự đặt để đối chiếu kết quả và chỉ có ý nghĩa với request batch. Dù có `reference`, hệ thống vẫn nên kiểm tra số lượng phần tử và đối chiếu ID; không suy ra thứ tự từ thứ tự trả về của một cấu trúc map ở tầng nghiệp vụ.
+Vault **preserves the order** of batch results relative to the input items. The `reference` field is a client-assigned identifier for correlating results and is scoped only to that batch request. Even when `reference` is present, the system should verify the item count and cross-check IDs; do not infer order from the iteration order of a map structure at the business layer.
 
-Một key Transit có thể dùng cho nhiều phần tử trong một batch. Nếu key được tạo với cơ chế *derived*, mỗi phần tử phải cung cấp `context` tương ứng (Base64 ở HTTP API), và khi giải mã/rewrap phải dùng đúng context của dữ liệu đó. `context` thuộc đầu vào mật mã, không phải chỉ là nhãn để phân nhóm.
+One Transit key can be used for multiple items in a batch. If the key was created with the *derived* mechanism, each item must supply its corresponding `context` (Base64 in the HTTP API), and decryption/rewrap must use the exact context for that data. `context` is part of the cryptographic input, not merely a grouping label.
 
-### Batch không tương đương tính nguyên tử
+### Batch Does Not Equal Atomicity
 
-Khi một số phần tử thành công và một số phần tử lỗi, Vault có thể trả về kết quả riêng từng phần tử. Không có bảo đảm kiểu “thành công hết hoặc rollback hết”. Ứng dụng nên theo dõi trạng thái của từng đối tượng nghiệp vụ độc lập với kết quả của cả HTTP request.
+When some items succeed and some fail, Vault can return individual results per item. There is no "all-or-nothing / full rollback" guarantee. The application should track the state of each business object independently of the overall HTTP request outcome.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo batch có ID riêng] --> B[Vault Transit]
-    B --> C{Có phản hồi batch hợp lệ?}
-    C -->|Có| D[Đọc kết quả từng vị trí]
-    D --> E[Thành công: lưu ciphertext]
-    D --> F[Lỗi: lưu trạng thái và nguyên nhân đã chuẩn hóa]
-    C -->|Không| G[Không xác nhận kết quả của batch]
-    G --> H[Đối soát trước khi retry]
+    A[Application builds batch with unique IDs] --> B[Vault Transit]
+    B --> C{Valid batch response received?}
+    C -->|Yes| D[Read result at each position]
+    D --> E[Success: store ciphertext]
+    D --> F[Error: store normalized status and reason]
+    C -->|No| G[Batch outcome unconfirmed]
+    G --> H[Reconcile before retrying]
 ```
 
-## 2. Ba lớp lỗi cần tách biệt
+## 2. Three Error Classes to Separate
 
-**Lớp 1 — lỗi dữ liệu của phần tử.** Một phần tử có `ciphertext` sai định dạng, sai `context`, phiên bản khóa bị cấm giải mã hoặc dữ liệu Base64 không hợp lệ. Các phần tử còn lại có thể vẫn được xử lý. Với phản hồi batch đọc được, phần tử lỗi có trường `error` thay vì kết quả thành công. Chuỗi lỗi do Vault trả về là thông tin kỹ thuật; nên ánh xạ sang mã lỗi ứng dụng trước khi trả cho người dùng.
+**Class 1 — per-item data error.** One item has malformed `ciphertext`, wrong `context`, a disallowed key version for decryption, or invalid Base64 data. Remaining items can still be processed. In a readable batch response, the failed item carries an `error` field instead of a success value. The error string returned by Vault is technical information; map it to an application error code before surfacing to users.
 
-**Lớp 2 — lỗi ở mức request hoặc quyền truy cập.** Token hết hạn, policy không cho gọi `transit/decrypt/orders-key`, key không tồn tại, body JSON không hợp lệ, hoặc toàn bộ phần tử đều thất bại. Khi đó ứng dụng có thể nhận ngoại lệ từ client thay vì danh sách kết quả. Không được tự giả định các phần tử đã hoàn tất.
+**Class 2 — request-level or authorization error.** Expired token, policy denies `transit/decrypt/orders-key`, non-existent key, invalid JSON body, or every item failed. In this case the application may receive a client exception instead of a result list. Never assume any item completed.
 
-**Lớp 3 — lỗi truyền thông hoặc không xác định kết quả.** Timeout, reset kết nối, node Vault không sẵn sàng hoặc client bị hủy khi request đang chạy khiến ứng dụng không biết Vault đã xử lý đến đâu. Không ghi tất cả phần tử thành `FAILED` rồi gửi lại một cách mù quáng; trạng thái phù hợp ban đầu là `UNKNOWN`/`PENDING_RECONCILIATION`, có thể kiểm tra nơi lưu dữ liệu và quyết định retry có kiểm soát.
+**Class 3 — transport error or indeterminate outcome.** Timeout, connection reset, unavailable Vault node, or client cancellation mid-flight leaves the application uncertain how far Vault processed. Do not mark all items `FAILED` and blindly resend; the right initial state is `UNKNOWN`/`PENDING_RECONCILIATION`, allowing checks against storage before deciding on controlled retries.
 
-### Điểm dễ nhầm: HTTP 400 nhưng vẫn có phần tử thành công
+### Common Pitfall: HTTP 400 When Some Items Still Succeeded
 
-Theo Vault Transit HTTP API, khi **một số phần tử lỗi, số khác thành công**, mặc định Vault sử dụng HTTP **400**. Tùy cách xử lý lỗi HTTP của client, Spring Vault hoặc một tầng REST có thể ném ngoại lệ trước khi phần ứng dụng đọc được `batch_results`.
+Per the Vault Transit HTTP API, when **some items fail while others succeed**, Vault defaults to HTTP **400**. Depending on the client's HTTP error handling, Spring Vault or a REST layer may throw an exception before application code can read `batch_results`.
 
-Hai điểm cần nhớ:
+Two points to remember:
 
-1. **HTTP 400 không đủ để kết luận mọi phần tử đã thất bại.** Phải xét body phản hồi (nếu client tiếp cận được), và bảo toàn kết quả đã xác nhận.
-2. Với endpoint `encrypt` và `decrypt`, Vault hỗ trợ tham số top-level `partial_failure_response_code` để chọn mã HTTP khác cho trường hợp lỗi một phần. Ví dụ đặt `200` có thể giúp client nhận body và đọc `batch_results`; **HTTP 200 lúc này cũng không có nghĩa mọi phần tử đều thành công**. Nếu tất cả phần tử lỗi, Vault vẫn trả mã lỗi.
+1. **HTTP 400 is not sufficient to conclude every item failed.** Inspect the response body (if accessible to the client) and preserve confirmed results.
+2. For `encrypt` and `decrypt` endpoints, Vault supports the top-level parameter `partial_failure_response_code` to choose a different HTTP code for partial failures. For example, setting `200` lets the client receive the body and inspect `batch_results`; **HTTP 200 here also does not mean every item succeeded**. If all items fail, Vault still returns an error status.
 
-Không nên đổi `partial_failure_response_code` thành `200` chỉ để “né exception” mà không có mã kiểm tra `error` cho **từng** kết quả. Với dữ liệu nhạy cảm, lỗi giải mã có thể cảnh báo dữ liệu bị thay đổi, sai context hoặc truy cập sai phiên bản khóa và cần được điều tra.
+Do not change `partial_failure_response_code` to `200` just to "avoid exceptions" without code checking `error` on **every** result. For sensitive data, a decryption error can signal tampered data, wrong context, or access to an invalid key version and must be investigated.
 
-Ví dụ **minh họa** cho một phản hồi giải mã gồm một kết quả tốt và một kết quả sai:
+**Illustrative** example of a decrypt response containing one valid result and one error:
 
 ```json
 {
   "data": {
     "batch_results": [
       {"reference": "order-701", "plaintext": "aGVsbG8="},
-      {"reference": "order-702", "error": "<thong-diep-loi-tu-vault>"}
+      {"reference": "order-702", "error": "<error-message-from-vault>"}
     ]
   }
 }
 ```
 
-Trong ví dụ này, chỉ `order-701` có dữ liệu giải mã hợp lệ. `order-702` phải được giữ là lỗi riêng; không chuyển thành chuỗi rỗng, `null` ngầm hoặc dữ liệu mặc định để tiếp tục xử lý nghiệp vụ.
+In this example, only `order-701` has valid decrypted data. `order-702` must be kept as a distinct error; do not convert it to an empty string, implicit `null`, or default value to continue business processing.
 
-## 3. Thao tác batch bằng `VaultTemplate` và `VaultTransitOperations`
+## 3. Batch Operations with `VaultTemplate` and `VaultTransitOperations`
 
-Trong môi trường thực tế, tạo key Transit và cấp quyền cho workload trước khi chạy ứng dụng. Chẳng hạn, với Vault đã khởi tạo và một phiên quản trị **chỉ dùng lúc cấu hình**, có thể tạo key bằng:
+In real environments, create the Transit key and grant permissions to the workload before running the application. For example, with an initialized Vault and an admin session **used only during provisioning**, create the key via:
 
 ```bash
 vault secrets enable transit
 vault write -f transit/keys/orders-key
 ```
 
-Nếu mount `transit` đã tồn tại thì bỏ qua lệnh `vault secrets enable`. Ví dụ policy tối thiểu cho một ứng dụng cần mã hóa và giải mã:
+If the `transit` mount already exists, skip `vault secrets enable`. Example minimal policy for an application that needs both encryption and decryption:
 
 ```hcl
 path "transit/encrypt/orders-key" {
@@ -127,9 +127,9 @@ path "transit/decrypt/orders-key" {
 }
 ```
 
-Thêm `transit/rewrap/orders-key` với `update` khi thực sự cần rewrap. Nên xác thực ứng dụng bằng cơ chế phù hợp workload (ví dụ Kubernetes Auth, AppRole hoặc một phương thức được tổ chức quản lý), sử dụng token ngắn hạn và cấu hình `VaultTemplate`/session management của Spring Vault. Không nhúng root token vào mã nguồn.
+Add `transit/rewrap/orders-key` with `update` when rewrap is genuinely needed. Authenticate the application using a workload-appropriate mechanism (e.g., Kubernetes Auth, AppRole, or an organization-managed method), use short-lived tokens, and configure `VaultTemplate`/Spring Vault session management. Never embed root tokens in source code.
 
-Ví dụ Java sau giả định Spring đã có bean `VaultTemplate` và ứng dụng dùng Java 17+ cùng Spring Vault hỗ trợ các API batch:
+The Java example below assumes Spring already has a `VaultTemplate` bean and the application uses Java 17+ with Spring Vault supporting the batch APIs:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -171,13 +171,13 @@ public class TransitBatchService {
         try {
             results = transit.encrypt(KEY, request);
         } catch (VaultException ex) {
-            // Request thất bại hoặc không có kết quả batch đáng tin cậy.
-            // Bộ điều phối đặt trạng thái UNKNOWN và đối soát trước retry.
-            throw new IllegalStateException("Không xác nhận được batch Transit", ex);
+            // Request failed or no reliable batch result was returned.
+            // Orchestrator marks UNKNOWN and reconciles before retrying.
+            throw new IllegalStateException("Unable to confirm Transit batch", ex);
         }
 
         if (results == null || results.size() != inputs.size()) {
-            throw new IllegalStateException("Số kết quả Transit không khớp đầu vào");
+            throw new IllegalStateException("Transit result count does not match input");
         }
 
         List<OrderResult> output = new ArrayList<>(results.size());
@@ -189,8 +189,8 @@ public class TransitBatchService {
                 Ciphertext encrypted = Objects.requireNonNull(result.get());
                 output.add(new OrderResult(id, encrypted.getCiphertext(), null));
             } else {
-                // result.getCause() chứa nguyên nhân kỹ thuật cho telemetry.
-                // Không gọi result.get() khi isSuccessful() == false.
+                // result.getCause() holds the technical cause for telemetry.
+                // Do not call result.get() when isSuccessful() == false.
                 output.add(new OrderResult(id, null, "TRANSIT_ITEM_FAILED"));
             }
         }
@@ -199,24 +199,24 @@ public class TransitBatchService {
 }
 ```
 
-Điểm mấu chốt của đoạn mã:
+Key takeaways from this snippet:
 
-- `Plaintext.of(text, StandardCharsets.UTF_8)` chuyển ký tự sang byte đúng charset; Spring Vault lo khâu Base64 khi xây dựng payload HTTP. **Không Base64 lần thứ hai** nếu đã sử dụng `Plaintext`.
-- `encrypt(KEY, List<Plaintext>)` là một batch call của Transit; kết quả kiểu `List<VaultEncryptionResult>` cùng thứ tự đầu vào.
-- `isSuccessful()` được kiểm tra trước `get()`. Khi có lỗi riêng, `getCause()` cho biết ngoại lệ; `get()` có thể ném `VaultException` nếu gọi trên phần tử thất bại.
-- `id` nghiệp vụ giữ bên ngoài danh sách `Plaintext`, được đối chiếu qua chỉ số. Phần giao tiếp kiểu mạnh của Spring Vault không thay thế quy tắc kiểm tra `reference` khi dùng API JSON trực tiếp.
-- Ngoại lệ do cả request xảy ra **trước khi nhận danh sách** khác bản chất với `VaultEncryptionResult` thất bại ở một vị trí. Người gọi cần có nhánh xử lý và lưu trạng thái riêng cho hai trường hợp.
+- `Plaintext.of(text, StandardCharsets.UTF_8)` converts characters to bytes with the right charset; Spring Vault handles Base64 when building the HTTP payload. **Do not Base64-encode a second time** when using `Plaintext`.
+- `encrypt(KEY, List<Plaintext>)` is a Transit batch call; the resulting `List<VaultEncryptionResult>` matches input order.
+- `isSuccessful()` is checked before `get()`. On an individual error, `getCause()` exposes the exception; `get()` may throw `VaultException` if called on a failed element.
+- Business `id` is kept outside the `Plaintext` list and correlated by index. Spring Vault's strongly typed interface does not replace checking `reference` when using the JSON API directly.
+- An exception thrown for the entire request **before receiving the list** is fundamentally different from a failed `VaultEncryptionResult` at one index. Callers need separate handling and state persistence branches for the two cases.
 
-### Giải mã và rewrap batch
+### Batch Decryption and Rewrap
 
-Các chữ ký liên quan trong `VaultTransitOperations`:
+Relevant signatures on `VaultTransitOperations`:
 
 ```java
 List<VaultDecryptionResult> decrypt(String keyName, List<Ciphertext> batchRequest);
 List<VaultEncryptionResult> rewrap(String keyName, List<Ciphertext> batchRequest);
 ```
 
-Ví dụ giải mã sau khi đã có các ciphertext hợp lệ:
+Decryption example once valid ciphertexts are available:
 
 ```java
 List<Ciphertext> cipherBatch = encryptedValues.stream()
@@ -228,18 +228,18 @@ for (int i = 0; i < results.size(); i++) {
     VaultDecryptionResult item = results.get(i);
     if (item.isSuccessful()) {
         byte[] clearBytes = item.get().getPlaintext();
-        // Dùng clearBytes trực tiếp; chỉ decode UTF-8 khi dữ liệu gốc là văn bản.
+        // Use clearBytes directly; only decode UTF-8 when original data is text.
         String clearText = new String(clearBytes, StandardCharsets.UTF_8);
-        // Gắn clearText với ID đầu vào ở vị trí i và dùng trong phạm vi cần thiết.
+        // Associate clearText with the input ID at index i and use within authorized scope.
     } else {
-        // Gắn mã DECRYPT_FAILED với đúng ID tại vị trí i.
+        // Associate DECRYPT_FAILED with the exact ID at index i.
     }
 }
 ```
 
-Đoạn trên là **mảnh mã tích hợp**: `encryptedValues`, `transit`, việc lưu kết quả và các kiểm tra đầu vào được cung cấp bởi code ứng dụng. Với `rewrap`, gọi `transit.rewrap("orders-key", cipherBatch)` rồi kiểm tra từng `VaultEncryptionResult` tương tự mã hóa. Rewrap tạo ciphertext theo phiên bản khóa hiện hành mà không đưa plaintext về ứng dụng; không tự động cập nhật ciphertext đang lưu trong cơ sở dữ liệu.
+The snippet above is an **integration fragment**: `encryptedValues`, `transit`, result persistence, and input validation are provided by application code. For `rewrap`, call `transit.rewrap("orders-key", cipherBatch)` and inspect each `VaultEncryptionResult` similarly to encryption. Rewrap produces ciphertexts under the current key version without returning plaintext to the application; it does not automatically update ciphertexts stored in the database.
 
-Nếu khóa bật `derived`, có thể tạo context như sau và **cung cấp lại đúng context đó** khi giải mã:
+If the key has `derived` enabled, construct a context as follows and **supply that exact context again** on decryption:
 
 ```java
 var context = VaultTransitContext.fromContext(
@@ -250,13 +250,13 @@ Ciphertext encrypted = transit.encrypt("derived-orders-key", input);
 Plaintext decrypted = transit.decrypt("derived-orders-key", encrypted.with(context));
 ```
 
-Ở đây, `VaultTransitContext` thuộc package `org.springframework.vault.support`. Key `derived-orders-key` phải được **cấu hình từ trước** để dùng derivation; snippet chỉ minh họa cách gắn context, không tạo key đó.
+Here `VaultTransitContext` belongs to package `org.springframework.vault.support`. The `derived-orders-key` key must be **pre-configured** for derivation; the snippet only illustrates attaching context, not creating that key.
 
-## 4. Cần đọc lỗi từng phần tử từ HTTP API: dùng `VaultTemplate.write`
+## 4. Reading Per-Item Errors from the HTTP API: Using `VaultTemplate.write`
 
-API kiểu mạnh `VaultTransitOperations` tiện lợi cho tác vụ thông thường, nhưng không trực tiếp cho phép truyền tham số top-level `partial_failure_response_code`. Nếu yêu cầu nghiệp vụ cần đọc `batch_results` khi có lỗi một phần và muốn sử dụng HTTP 200 cho nhánh này, có thể gọi endpoint cụ thể bằng `VaultTemplate.write(path, body)` với phiên xác thực Spring Vault đã cấu hình.
+The strongly typed `VaultTransitOperations` API is convenient for common tasks, but does not directly expose passing the top-level `partial_failure_response_code` parameter. If business requirements need to inspect `batch_results` on partial failures and want HTTP 200 for that branch, call the specific endpoint using `VaultTemplate.write(path, body)` with the configured Spring Vault session.
 
-Ví dụ dưới đây gửi hai giá trị cần mã hóa và **chủ động kiểm tra từng result**. Các khai báo import cần thiết là `java.util.*`, `java.nio.charset.StandardCharsets`, `org.springframework.vault.core.VaultTemplate`, `org.springframework.vault.support.VaultResponse`:
+The example below sends two values to encrypt and **actively inspects each result**. Required imports are `java.util.*`, `java.nio.charset.StandardCharsets`, `org.springframework.vault.core.VaultTemplate`, `org.springframework.vault.support.VaultResponse`:
 
 ```java
 List<Map<String, Object>> batchInput = List.of(
@@ -273,99 +273,99 @@ Map<String, Object> body = Map.of(
 
 VaultResponse response = vaultTemplate.write("transit/encrypt/orders-key", body);
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Vault không trả data");
+    throw new IllegalStateException("Vault returned no data");
 }
 
 Object raw = response.getData().get("batch_results");
 if (!(raw instanceof List<?> batchResults)
         || batchResults.size() != batchInput.size()) {
-    throw new IllegalStateException("Thiếu hoặc sai số lượng batch_results");
+    throw new IllegalStateException("Missing or mismatched batch_results count");
 }
 
 for (int i = 0; i < batchResults.size(); i++) {
     if (!(batchResults.get(i) instanceof Map<?, ?> item)) {
-        throw new IllegalStateException("Batch item sai định dạng");
+        throw new IllegalStateException("Malformed batch item");
     }
 
     String expectedId = (String) batchInput.get(i).get("reference");
     if (!Objects.equals(expectedId, item.get("reference"))) {
-        throw new IllegalStateException("Kết quả không khớp reference");
+        throw new IllegalStateException("Result does not match reference");
     }
 
     if (item.get("error") instanceof String) {
-        // Lưu trạng thái FAILED của expectedId, mã hóa nguyên nhân để theo dõi.
+        // Persist FAILED state for expectedId, encoding the reason code for tracking.
     } else if (item.get("ciphertext") instanceof String ciphertext
             && !ciphertext.isBlank()) {
-        // Lưu ciphertext cho expectedId theo cơ chế ghi an toàn/idempotent.
+        // Persist ciphertext for expectedId using a safe/idempotent write mechanism.
     } else {
-        throw new IllegalStateException("Batch item không có kết quả hợp lệ");
+        throw new IllegalStateException("Batch item missing valid result");
     }
 }
 ```
 
-`VaultTemplate.write` có thể ném ngoại lệ trên các lỗi HTTP, ví dụ 403, 5xx, lỗi toàn bộ batch hoặc timeout; snippet chỉ minh họa **nhánh có phản hồi đọc được**. Trong ứng dụng thật, bọc lời gọi này bằng xử lý ngoại lệ của request, kiểm tra ID không trùng, giới hạn độ lớn batch và lưu trạng thái sao cho việc ghi một số kết quả rồi bị dừng giữa chừng vẫn có thể đối soát.
+`VaultTemplate.write` can throw exceptions on HTTP errors such as 403, 5xx, full-batch errors, or timeouts; the snippet only illustrates the **readable-response branch**. In a real application, wrap this call with request-level exception handling, enforce unique IDs, bound batch sizes, and persist state so partial writes interrupted midway can still be reconciled.
 
-Với endpoint `decrypt`, cách tiếp cận tương tự nhưng mỗi phần tử gửi `ciphertext` và nhánh thành công đọc `plaintext` Base64 rồi giải mã bằng `Base64.getDecoder().decode(...)`. Không chuyển mọi lỗi giải mã thành retry tự động: ciphertext bị sửa hoặc context sai là tình huống cần xem xét nguồn dữ liệu và tính toàn vẹn.
+For `decrypt`, the approach is similar except each item sends `ciphertext`, and the success branch reads Base64 `plaintext` and decodes it via `Base64.getDecoder().decode(...)`. Do not turn every decryption error into an automatic retry: tampered ciphertext or wrong context requires investigating the data source and integrity.
 
-## 5. Xử lý trạng thái, retry và hiệu năng
+## 5. State Management, Retries, and Performance
 
-Một thiết kế thực tế lưu trạng thái theo **ID của phần tử**, chẳng hạn `PENDING`, `SUCCEEDED`, `FAILED_VALIDATION`, `FAILED_CRYPTO`, `UNKNOWN`. Có thể ghi `batchId`, `itemId`, `attempt`, `operation`, `keyAlias`, `durationMs`, `reasonCode` và thời điểm cập nhật, nhưng tránh ghi plaintext, token, ciphertext đầy đủ hoặc body lỗi chứa dữ liệu nhạy cảm vào log.
+A practical design tracks state per **item ID**, such as `PENDING`, `SUCCEEDED`, `FAILED_VALIDATION`, `FAILED_CRYPTO`, `UNKNOWN`. You can record `batchId`, `itemId`, `attempt`, `operation`, `keyAlias`, `durationMs`, `reasonCode`, and update timestamp, while avoiding logging plaintext, tokens, full ciphertexts, or error bodies containing sensitive data.
 
-| Tình huống | Có thể kết luận | Hành động phù hợp |
+| Scenario | What Can Be Concluded | Appropriate Action |
 |---|---|---|
-| Đọc được `batch_results[i].ciphertext` hợp lệ | Phần tử mã hóa `i` thành công | Lưu ciphertext kèm ID và trạng thái thành công |
-| Đọc được `batch_results[i].error` | Chỉ phần tử `i` đã báo lỗi | Ghi mã lỗi, kiểm tra tính chất lỗi trước retry |
-| HTTP 400 với một số kết quả thành công | Có thể có kết quả hỗn hợp | Giữ phản hồi chi tiết nếu có; không đánh đồng tất cả phần tử |
-| HTTP 403 hoặc lỗi quyền truy cập | Workload không được phép thực hiện thao tác | Sửa authentication/policy; không retry dồn dập |
-| Timeout/đứt kết nối, không có phản hồi tin cậy | Chưa biết kết quả chính xác của request | Đặt `UNKNOWN`, đối soát trạng thái và retry có kiểm soát |
-| Tất cả phần tử lỗi hoặc body kết quả sai định dạng | Không có tập kết quả đã xác thực | Đánh dấu lỗi request, điều tra đầu vào/contract |
+| Valid `batch_results[i].ciphertext` read | Encryption of item `i` succeeded | Store ciphertext alongside ID and success status |
+| `batch_results[i].error` read | Only item `i` reported an error | Record error code, classify error before retrying |
+| HTTP 400 with some successful results | Mixed outcomes may exist | Preserve detailed response if available; do not treat all items identically |
+| HTTP 403 or access permission error | Workload is not permitted to perform operation | Fix authentication/policy; do not retry aggressively |
+| Timeout/connection drop, no reliable response | Exact outcome of request is unknown | Mark `UNKNOWN`, reconcile state, and retry with control |
+| All items fail or malformed response body | No verified result set exists | Mark request failure, investigate input/contract |
 
-Quy trình retry gợi ý:
+Recommended retry workflow:
 
-1. **Tạo `itemId` ổn định** và lưu bản ghi tác vụ trước khi gửi batch; chia dữ liệu thành các chunk vừa phải.
-2. **Xử lý phản hồi theo từng phần tử**; ghi thành công theo ID với cơ chế tránh ghi lặp (ví dụ unique key/upsert có điều kiện).
-3. **Phân loại lỗi**: dữ liệu đầu vào sai, context sai, key version bị cấm hoặc thiếu quyền thường cần sửa dữ liệu/cấu hình; 429/503 hoặc lỗi mạng có thể retry với exponential backoff và jitter trong giới hạn.
-4. **Chỉ gửi lại phần tử thực sự cần retry** sau đối soát. Với trạng thái `UNKNOWN`, ưu tiên kiểm tra cơ sở dữ liệu, hàng đợi và bản ghi tác vụ trước khi gọi lại.
-5. **Giới hạn số lần thử**, chuyển những phần tử vẫn lỗi sang hàng chờ kiểm tra, không để một phần tử làm nghẽn cả luồng xử lý.
+1. **Generate a stable `itemId`** and persist the task record before sending the batch; split data into moderately sized chunks.
+2. **Process the response per item**; persist successes by ID with duplicate-write protection (e.g., unique key / conditional upsert).
+3. **Classify errors**: invalid input data, wrong context, disallowed key version, or missing permissions typically require fixing data/configuration; 429/503 or network errors can be retried with bounded exponential backoff and jitter.
+4. **Resend only items that genuinely need retrying** after reconciliation. For `UNKNOWN` state, check the database, queue, and task records first before calling again.
+5. **Cap retry attempts**, routing persistently failing items to a dead-letter/review queue so one item does not stall the entire pipeline.
 
-Transit encryption thông thường có thể sinh **ciphertext khác nhau cho cùng plaintext** ở những lần gọi khác nhau. Vì thế, retry mã hóa không đảm bảo đầu ra y hệt lần trước. Tính idempotent phải được thực hiện ở **tầng lưu dữ liệu/ID nghiệp vụ**, không dựa vào việc so sánh hai ciphertext. Rewrap cũng cần quy tắc cập nhật có điều kiện để tránh ghi đè ciphertext mới bằng kết quả cũ khi có xử lý đồng thời.
+Standard Transit encryption can generate **different ciphertexts for the same plaintext** across separate calls. Thus, retrying an encryption does not guarantee identical output to the previous attempt. Idempotency must be enforced at the **data storage / business ID layer**, not by comparing two ciphertexts. Rewrap also needs conditional update rules to prevent overwriting newer ciphertext with older results under concurrent processing.
 
-### Chọn kích thước batch
+### Choosing Batch Size
 
-Số lượng phần tử mỗi batch là tham số vận hành cần đo đạc. Batch quá nhỏ làm tăng overhead của HTTP; batch quá lớn tăng bộ nhớ, kích thước body, thời gian chờ và phạm vi phải đối soát khi request lỗi. Vault HTTP API có giới hạn kích thước request mặc định **32 MB**, có thể cấu hình ở listener; đây không phải khuyến nghị gửi batch sát giới hạn đó.
+The number of items per batch is an operational parameter that must be measured. Batches that are too small increase HTTP overhead; batches that are too large increase memory, body size, wait times, and the blast radius needing reconciliation on request failure. Vault's HTTP API has a default request size limit of **32 MB**, configurable at the listener; this is not a recommendation to send batches close to that limit.
 
-Nên bắt đầu bằng một kích thước chunk vừa phải, đo `p50/p95/p99` latency, tỷ lệ lỗi từng item, kích thước request và mức tải Vault. Nếu có nhiều tenant hoặc key với chính sách khác nhau, gom batch phù hợp theo **key và yêu cầu context**, không trộn các tình huống phải dùng những policy/key không giống nhau trong cùng một endpoint.
+Start with a moderate chunk size, measure `p50/p95/p99` latency, per-item error rates, request sizes, and Vault load. If multiple tenants or keys have different policies, group batches cleanly by **key and context requirements**, without mixing scenarios that require different policies/keys in the same endpoint call.
 
-## 6. Giám sát và kiểm thử tích hợp
+## 6. Monitoring and Integration Testing
 
-Hệ thống nên có ít nhất các metric phân biệt `batch_request_total`, `transit_item_success_total`, `transit_item_failure_total`, `transit_batch_unknown_total`, `transit_request_duration` và số phần tử trên mỗi batch. Gắn nhãn theo operation, key alias được cho phép, loại lỗi đã chuẩn hóa; tránh nhãn là ID duy nhất của từng bản ghi để không gây bùng nổ cardinality.
+The system should expose at least metrics distinguishing `batch_request_total`, `transit_item_success_total`, `transit_item_failure_total`, `transit_batch_unknown_total`, `transit_request_duration`, and items per batch. Label by operation, approved key alias, and normalized error category; avoid per-record unique ID labels to prevent cardinality explosion.
 
-Ma trận kiểm thử với Vault thử nghiệm (dev server hoặc Testcontainers nếu hạ tầng hỗ trợ):
+Integration test matrix against a test Vault (dev server or Testcontainers if infrastructure supports it):
 
-| Kiểm thử | Điều cần khẳng định |
+| Test Case | What Must Be Verified |
 |---|---|
-| Mã hóa ba chuỗi hợp lệ rồi giải mã lại | Đủ ba kết quả, đúng thứ tự/ID, byte gốc khớp sau round-trip |
-| Batch giải mã gồm một ciphertext hợp lệ, một ciphertext không hợp lệ | Ghi nhận kết quả theo từng phần tử; không làm mất phần tử thành công nếu response đã được đọc |
-| Sử dụng `partial_failure_response_code: 200` với lỗi một phần | Bắt buộc vẫn kiểm tra `error` trên từng item dù HTTP 200 |
-| Tất cả phần tử sai | Ứng dụng xử lý lỗi cấp request; không giả định đã có danh sách hoàn chỉnh |
-| Token không có `transit/decrypt/<key>` | Trả lỗi quyền phù hợp, không retry kiểu mạng tạm thời |
-| Derived key với context đúng và context sai | Context đúng giải mã được; context sai phải bị xử lý như lỗi mật mã |
-| Kết quả trùng ID, thiếu phần tử hoặc sai `reference` giả lập | Phát hiện vi phạm contract và chặn lưu nhầm bản ghi |
-| Timeout sau khi request đã gửi | Chuyển sang trạng thái chưa xác nhận, không ghi thành công giả |
+| Encrypt three valid strings then decrypt back | All three results present, right order/IDs, original bytes match round-trip |
+| Decrypt batch with one valid and one invalid ciphertext | Record per-item results; do not lose the successful item if response is readable |
+| Use `partial_failure_response_code: 200` with partial failure | Must still check `error` on every item despite HTTP 200 |
+| All items invalid | Application handles request-level error; does not assume a complete list |
+| Token lacks `transit/decrypt/<key>` | Returns appropriate permission error, does not retry as transient network fault |
+| Derived key with right context and wrong context | Right context decrypts; wrong context must be treated as cryptographic error |
+| Simulated duplicate ID, missing element, or mismatched `reference` | Detects contract violation and prevents mis-saving records |
+| Timeout after request was sent | Transitions to unconfirmed state, does not record false success |
 
-Đối với bài thực hành, hãy thử mã hóa một batch bằng `VaultTransitOperations.encrypt`, giải mã lại bằng batch `decrypt`, rồi cố ý đưa một ciphertext sai vào lô giải mã. Quan sát cả **HTTP status**, `batch_results` (khi truy cập HTTP API) và kết quả `isSuccessful()` (khi Spring Vault trả danh sách). Cuối cùng, thử rút quyền `decrypt` của token workload để thấy sự khác biệt giữa lỗi từng phần tử và lỗi ủy quyền của cả request.
+For hands-on practice, encrypt a batch using `VaultTransitOperations.encrypt`, decrypt it back with batch `decrypt`, then intentionally include one invalid ciphertext in the decrypt batch. Observe **HTTP status**, `batch_results` (when accessing the HTTP API), and `isSuccessful()` results (when Spring Vault returns the list). Finally, revoke `decrypt` permission from the workload token to see the difference between per-item failures and request-wide authorization failures.
 
-## 7. Những quy tắc cần nhớ
+## 7. Key Rules to Remember
 
-- Batch của Transit giúp giảm số lời gọi mạng, nhưng **không có tính nguyên tử** và không tự xử lý retry.
-- `reference` trong HTTP API và ID nghiệp vụ phải được liên kết rõ ràng; các API batch kiểu mạnh của Spring Vault bảo toàn thứ tự kết quả để ứng dụng ghép với ID đầu vào.
-- **Kiểm tra trạng thái từng item**: `error` ở API JSON hoặc `isSuccessful()`/`getCause()` ở API Java; không chỉ dựa vào HTTP status.
-- `partial_failure_response_code` thay đổi cách HTTP báo lỗi một phần cho `encrypt`/`decrypt`; dù chọn `200`, ứng dụng vẫn phải tìm lỗi trong `batch_results`.
-- Khi không nhận được phản hồi tin cậy, lưu trạng thái chưa xác nhận, đối soát và retry có giới hạn; giữ token, plaintext và thông tin nhạy cảm khỏi log.
+- Transit batching reduces network calls, but **is not atomic** and does not handle retries automatically.
+- `reference` in the HTTP API and business IDs must be explicitly correlated; Spring Vault's strongly typed batch APIs preserve result ordering so the application can pair results with input IDs.
+- **Check per-item status**: `error` in the JSON API or `isSuccessful()`/`getCause()` in the Java API; never rely solely on HTTP status.
+- `partial_failure_response_code` changes how HTTP reports partial errors for `encrypt`/`decrypt`; even if `200` is chosen, the application must still check `batch_results` for errors.
+- When no reliable response is received, store an unconfirmed state, reconcile, and retry with bounds; keep tokens, plaintext, and sensitive details out of logs.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 1. [HashiCorp Vault — Transit secrets engine HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit): `batch_input`, `reference`, `batch_results`, `partial_failure_response_code`, `encrypt`/`decrypt`/`rewrap`.
-2. [Spring Vault — `VaultTransitOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html): API mã hóa, giải mã và rewrap theo lô.
-3. [Spring Vault — `AbstractResult`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/AbstractResult.html): `isSuccessful()`, `getCause()`, `get()` để đọc lỗi theo phần tử.
-4. [Spring Vault — `Plaintext`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Plaintext.html) và [`Ciphertext`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Ciphertext.html): biểu diễn đầu vào nhị phân, ciphertext và context.
+2. [Spring Vault — `VaultTransitOperations`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTransitOperations.html): batch encryption, decryption, and rewrap APIs.
+3. [Spring Vault — `AbstractResult`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/AbstractResult.html): `isSuccessful()`, `getCause()`, `get()` for reading per-item errors.
+4. [Spring Vault — `Plaintext`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Plaintext.html) and [`Ciphertext`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/Ciphertext.html): representing binary inputs, ciphertext, and context.

@@ -1,21 +1,21 @@
-# Đọc ghi CSV và XML bằng module tương ứng với hợp đồng tường minh
+# Reading and Writing CSV and XML with Dedicated Modules and Explicit Contracts
 
-Jackson có thể làm việc với nhiều định dạng dữ liệu ngoài JSON. Khi ứng dụng cần trao đổi bảng dữ liệu, module CSV cung cấp CsvMapper và CsvSchema; khi cần tài liệu có cấu trúc phần tử, thuộc tính và namespace, module XML cung cấp XmlMapper cùng các annotation chuyên biệt. Cả hai module đều tận dụng Jackson Databind để ánh xạ dữ liệu sang Java object, nhưng mô hình dữ liệu của CSV và XML khác nhau đáng kể.
+Jackson can work with many data formats beyond JSON. When an application needs to exchange tabular data, the CSV module provides `CsvMapper` and `CsvSchema`; when it needs documents with element hierarchies, attributes, and namespaces, the XML module provides `XmlMapper` along with specialized annotations. Both modules leverage Jackson Databind to map data to Java objects, yet the underlying data models of CSV and XML differ substantially.
 
-CSV thường biểu diễn một bảng phẳng gồm header và các dòng. Nó không có chuẩn thống nhất cho kiểu dữ liệu, null, nested object hay schema. Vì vậy, hợp đồng CSV phải quy định rõ tên cột, thứ tự, delimiter, quote, encoding, format của từng giá trị và cách xử lý dữ liệu thiếu.
+CSV generally represents a flat table of headers and rows. It has no universal standard for data types, nulls, nested objects, or schemas. Therefore, a CSV contract must explicitly specify column names, ordering, delimiter, quoting, encoding, per-value formatting, and how missing data is handled.
 
-XML biểu diễn cây phần tử, attribute, text, namespace và có thể có nội dung hỗn hợp. XmlMapper hỗ trợ ánh xạ phần lớn cấu trúc XML thông dụng sang POJO, nhưng XML không hoàn toàn tương đương với JSON object. Hợp đồng XML cần quy định root element, namespace URI, attribute/element, wrapper của collection, thứ tự phần tử khi XSD yêu cầu và quy tắc null.
+XML represents a tree of elements, attributes, text, namespaces, and potentially mixed content. `XmlMapper` maps most common XML structures to POJOs, yet XML is not identical to a JSON object. An XML contract must define the root element, namespace URIs, attributes vs. elements, collection wrappers, element ordering when required by XSD, and null conventions.
 
-Nguyên tắc xuyên suốt là: **định nghĩa hợp đồng trước, cấu hình mapper theo hợp đồng đó, rồi kiểm thử độc lập cả chiều đọc và chiều ghi**. Không nên để producer và consumer cùng dựa vào một schema suy luận ngầm rồi coi round-trip thành công là bằng chứng tương thích.
+The overarching rule is: **define the contract first, configure the mapper to match that contract, and test both reading and writing independently**. Never let producers and consumers rely on an implicitly inferred schema and treat a passing round-trip as proof of compatibility.
 
-## 1. Hai module và vai trò của chúng
+## 1. The Two Modules and Their Roles
 
-| Module | Artifact | Mapper chính | Mô hình dữ liệu |
+| Module | Artifact | Primary Mapper | Data Model |
 |---|---|---|---|
-| CSV | jackson-dataformat-csv | CsvMapper | Bảng gồm cột và dòng |
-| XML | jackson-dataformat-xml | XmlMapper | Cây element, attribute và text |
+| CSV | `jackson-dataformat-csv` | `CsvMapper` | Table of columns and rows |
+| XML | `jackson-dataformat-xml` | `XmlMapper` | Tree of elements, attributes, and text |
 
-Dependency Maven khi dùng Jackson BOM:
+Maven dependencies using the Jackson BOM:
 
 ~~~xml
 <dependencyManagement>
@@ -51,48 +51,48 @@ dependencies {
 }
 ~~~
 
-Dùng BOM hoặc dependency constraints để đồng bộ CSV/XML module với Jackson core, annotations và databind thuộc cùng release line. Không tự nâng riêng một dataformat module nếu chưa kiểm tra compatibility.
+Use a BOM or dependency constraints to align CSV/XML modules with Jackson core, annotations, and databind from the same release line. Never upgrade a single dataformat module independently without verifying compatibility.
 
-Module XML còn dựa vào StAX API và implementation để parse/generate XML. Tùy runtime và dependency set, ứng dụng có thể dùng StAX của JDK hoặc một implementation như Woodstox. Hãy kiểm tra dependency tree và cấu hình production, đặc biệt khi cần các tính năng parser hoặc giới hạn bảo mật cụ thể.
+The XML module also relies on the StAX API and an implementation to parse/generate XML. Depending on runtime and dependency sets, the application may use the JDK's StAX or an implementation like Woodstox. Check your dependency tree and production configuration, especially when requiring specific parser features or security limits.
 
-## 2. Hợp đồng dữ liệu là gì?
+## 2. What Is a Data Contract?
 
-Hợp đồng dữ liệu là thỏa thuận giữa bên tạo và bên nhận về cách biểu diễn và diễn giải dữ liệu. Với CSV và XML, hợp đồng cần chi tiết hơn tên Java class.
+A data contract is an agreement between producer and consumer on how data is represented and interpreted. For CSV and XML, the contract must specify more than Java class names.
 
-Một hợp đồng nên ghi rõ:
+A contract should specify:
 
-- Định dạng và phiên bản hợp đồng.
-- Encoding, thường là UTF-8.
-- Cấu trúc tài liệu hoặc record.
-- Tên field/cột chính xác.
-- Kiểu dữ liệu và cách biểu diễn trên wire.
-- Field bắt buộc, optional, nullable và default.
-- Cách xử lý field/cột không biết.
-- Quy tắc date/time, timezone, decimal và boolean.
-- Quy tắc escaping, quoting và whitespace.
-- Cách báo lỗi khi dữ liệu sai.
-- Chính sách tương thích khi thêm, bỏ hoặc đổi field.
+- Format and contract version.
+- Encoding, typically UTF-8.
+- Document or record structure.
+- Exact field/column names.
+- Data types and wire representations.
+- Required, optional, nullable, and default fields.
+- Handling of unknown fields/columns.
+- Rules for date/time, decimals, and booleans.
+- Escaping, quoting, and whitespace rules.
+- Error reporting on malformed data.
+- Compatibility policies when adding, removing, or changing fields.
 
-CSV không có schema tự mô tả bắt buộc. XML có thể đi kèm XSD, nhưng chỉ có XSD chưa đủ nếu ứng dụng còn có quy tắc nghiệp vụ như currency, quyền truy cập hoặc miền giá trị.
+CSV has no mandatory self-describing schema. XML may come with an XSD, yet an XSD alone is insufficient when the application also enforces business rules such as currencies, permissions, or value domains.
 
-## 3. Khi nào chọn CSV, khi nào chọn XML?
+## 3. When to Choose CSV vs. When to Choose XML?
 
-| Nhu cầu | CSV | XML |
+| Requirement | CSV | XML |
 |---|---|---|
-| Xuất dữ liệu dạng bảng | Rất phù hợp | Có thể làm nhưng dài hơn |
-| Trao đổi với spreadsheet | Phổ biến | Ít thuận tiện hơn |
-| Dữ liệu có object lồng nhau | Cần flatten hoặc quy ước riêng | Biểu diễn tự nhiên hơn |
-| Attribute và namespace | Không có khái niệm tương ứng | Hỗ trợ |
-| Schema chuẩn hóa | Cần hợp đồng riêng | Có thể dùng XSD |
-| Comment và mixed content | Không có cấu trúc tương đương | XML hỗ trợ, nhưng XmlMapper không phải editor round-trip |
-| Dữ liệu record lớn | Có thể đọc từng dòng/record | Có thể xử lý bằng StAX/token streaming |
-| Tương thích hệ thống cũ | Thường gặp trong export/import bảng | Thường gặp trong enterprise integration |
+| Exporting tabular data | Very suitable | Possible, though more verbose |
+| Exchanging with spreadsheets | Common | Less convenient |
+| Data with nested objects | Needs flattening or custom conventions | Represented naturally |
+| Attributes and namespaces | No equivalent concept | Supported |
+| Standardized schema | Requires custom contract | Can use XSD |
+| Comments and mixed content | No equivalent structure | Supported by XML, though `XmlMapper` is not a round-trip editor |
+| Large record datasets | Readable line-by-line/record-by-record | Processable via StAX/token streaming |
+| Legacy system integration | Common for tabular import/export | Common in enterprise integration |
 
-Chọn định dạng theo giao thức và consumer thực tế. Đừng chuyển một API JSON sang CSV chỉ vì CSV có vẻ nhẹ hơn nếu payload có cấu trúc lồng nhau, polymorphism hoặc metadata phức tạp.
+Pick the format matching the protocol and real consumers. Do not switch a JSON API to CSV just because CSV looks lighter if payloads have nesting, polymorphism, or rich metadata.
 
-## 4. Đọc và ghi CSV với CsvMapper
+## 4. Reading and Writing CSV with `CsvMapper`
 
-CsvMapper là mapper chuyên cho CSV, cung cấp databind API tương tự ObjectMapper. CsvSchema mô tả các cột, header và một số quy tắc format.
+`CsvMapper` is a mapper tailored for CSV, exposing a databind API similar to `ObjectMapper`. `CsvSchema` describes columns, headers, and format rules.
 
 ~~~java
 import com.fasterxml.jackson.dataformat.csv.CsvMapper;
@@ -101,7 +101,7 @@ import com.fasterxml.jackson.dataformat.csv.CsvSchema;
 CsvMapper csvMapper = new CsvMapper();
 ~~~
 
-Ví dụ một DTO phẳng:
+Example flat DTO:
 
 ~~~java
 public record OrderCsvRow(
@@ -120,7 +120,7 @@ ORD-100,An Nguyen,125.50,VND
 ORD-101,Binh Tran,90.00,VND
 ~~~
 
-Schema tường minh:
+Explicit schema:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -132,7 +132,7 @@ CsvSchema schema = CsvSchema.builder()
     .withHeader();
 ~~~
 
-Đọc một record:
+Reading one record:
 
 ~~~java
 OrderCsvRow row = csvMapper
@@ -141,17 +141,17 @@ OrderCsvRow row = csvMapper
     .readValue(input);
 ~~~
 
-Ghi một record:
+Writing one record:
 
 ~~~java
 csvMapper.writer(schema).writeValue(output, row);
 ~~~
 
-Schema định nghĩa cột và thứ tự rõ ràng. Annotation JsonProperty giúp property Java ánh xạ vào tên cột trong hợp đồng.
+The schema explicitly defines columns and order. `@JsonProperty` maps Java properties to contracted column names.
 
-## 5. Header CSV và schema động
+## 5. CSV Headers and Dynamic Schemas
 
-Khi file CSV có header do nguồn bên ngoài cung cấp, có thể dùng schema rỗng với header để CsvMapper đọc tên cột từ dòng đầu:
+When an external CSV file carries headers, an empty schema with header mode lets `CsvMapper` read column names from the first line:
 
 ~~~java
 CsvSchema readSchema = CsvSchema.emptySchema().withHeader();
@@ -162,7 +162,7 @@ MappingIterator<OrderCsvRow> rows = csvMapper
     .readValues(input);
 ~~~
 
-Đọc từng dòng:
+Reading row-by-row:
 
 ~~~java
 try (MappingIterator<OrderCsvRow> rows = csvMapper
@@ -177,19 +177,19 @@ try (MappingIterator<OrderCsvRow> rows = csvMapper
 }
 ~~~
 
-Cách này hữu ích khi thứ tự cột thay đổi nhưng header vẫn có tên ổn định. Tuy nhiên, không có nghĩa mọi header đều được chấp nhận. Consumer vẫn cần kiểm tra:
+This helps when column order varies while header names remain stable. However, it does not mean every header should be blindly accepted. Consumers still need to verify:
 
-- Header bắt buộc có mặt.
-- Không có header trùng.
-- Không có cột ngoài hợp đồng nếu policy strict.
-- Tên cột đúng chính tả và đúng case theo contract.
-- Cột không được hoán đổi ý nghĩa chỉ vì vị trí khác nhau.
+- Required headers are present.
+- No duplicate headers exist.
+- No out-of-contract columns exist under strict policies.
+- Column names match spelling and casing per contract.
+- Columns have not swapped meanings merely by shifting position.
 
-Nếu header không đáng tin, hãy xác thực header trước khi xử lý dòng dữ liệu. Có thể dùng schema tường minh với strict policy theo khả năng phiên bản module hoặc kiểm tra header bằng bước riêng.
+If headers come from untrusted sources, validate headers before processing data rows. You can enforce strict explicit schemas as supported by your module version or verify headers in a dedicated step.
 
-## 6. Vì sao không nên chỉ suy luận schema từ DTO?
+## 6. Why You Should Not Only Infer Schemas from DTOs
 
-CsvMapper có thể suy ra schema từ class:
+`CsvMapper` can infer a schema from a class:
 
 ~~~java
 CsvSchema schema = csvMapper
@@ -197,22 +197,22 @@ CsvSchema schema = csvMapper
     .withHeader();
 ~~~
 
-Cách này tiện cho export nội bộ hoặc trường hợp DTO chính là hợp đồng CSV. Nhưng schema suy luận có thể bị ảnh hưởng bởi:
+This is handy for internal exports or when the DTO itself defines the CSV contract. Yet inferred schemas can shift due to:
 
-- Thứ tự property do introspection hoặc annotation.
-- Naming strategy.
-- Thay đổi field/record component.
-- Getter mới được thêm.
-- Annotation mix-in.
-- Phiên bản Jackson hoặc module.
+- Property ordering from introspection or annotations.
+- Naming strategies.
+- Field/record component changes.
+- Newly added getters.
+- Mix-in annotations.
+- Jackson or module version changes.
 
-Với giao thức bên ngoài, nên định nghĩa CsvSchema rõ ràng và kiểm tra JSON/CSV fixture cố định. Nếu dùng schemaFor(), vẫn cần test header và thứ tự cột đã công bố.
+For external protocols, define `CsvSchema` explicitly and test against fixed CSV fixtures. Even if using `schemaFor()`, write tests pinning published headers and column ordering.
 
-## 7. Tùy chỉnh delimiter, quote và line ending
+## 7. Customizing Delimiters, Quotes, and Line Endings
 
-CSV không chỉ có một kiểu phân tách. Một số hệ thống dùng dấu phẩy, hệ thống khác dùng dấu chấm phẩy hoặc tab. Contract phải ghi rõ.
+CSV does not have a single separator style. Some systems use commas, others use semicolons or tabs. Contracts must specify this clearly.
 
-Ví dụ schema:
+Schema example:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -227,7 +227,7 @@ CsvSchema schema = CsvSchema.builder()
     .withLineSeparator("\r\n");
 ~~~
 
-Kết quả có thể có dạng:
+Output may look like:
 
 ~~~csv
 order_id;customer_name;total;currency
@@ -235,24 +235,24 @@ ORD-100;"An Nguyen";125.50;VND
 ORD-101;"Binh Tran";90.00;VND
 ~~~
 
-Các method cấu hình schema có thể khác theo version module. Hãy dùng API của Jackson CSV release line trong dự án và bảo vệ bằng fixture thực tế.
+Schema configuration methods can vary across module versions. Use the APIs from your project's Jackson CSV release line and guard with real fixtures.
 
-Quy tắc cần thống nhất:
+Rules to align on:
 
 - Column separator.
 - Quote character.
 - Escape character.
-- Line ending LF hay CRLF.
-- Có header hay không.
-- Khoảng trắng có được giữ hay trim.
-- Quy tắc quote field chứa delimiter, quote hoặc newline.
-- BOM có được phép ở đầu file hay không.
+- Line ending (LF or CRLF).
+- Whether headers are included.
+- Whether whitespace is preserved or trimmed.
+- Quoting rules for fields containing delimiters, quotes, or newlines.
+- Whether a BOM is allowed at the start of the file.
 
-Không tự tách dòng CSV bằng String.split(","). Một field có thể chứa dấu phẩy, dấu quote hoặc newline nếu được quote/escape đúng.
+Never split CSV lines using `String.split(",")`. A field can legitimately contain commas, quotes, or newlines when properly quoted/escaped.
 
-## 8. CSV là bảng phẳng: xử lý object lồng nhau
+## 8. CSV Is a Flat Table: Handling Nested Objects
 
-CSV không có object hoặc array lồng nhau như JSON. Nếu DTO có cấu trúc:
+CSV lacks nested objects or arrays like JSON. If a DTO has structure:
 
 ~~~java
 public record Address(String city, String street) {}
@@ -264,9 +264,9 @@ public record Customer(
 ) {}
 ~~~
 
-không nên mặc định rằng CsvMapper sẽ tạo ra một representation portable cho address. Các consumer CSV thường mong một bảng phẳng.
+do not assume `CsvMapper` will produce a portable representation for `address`. CSV consumers generally expect a flat table.
 
-Có thể thiết kế row DTO riêng:
+Design a dedicated row DTO:
 
 ~~~java
 public record CustomerCsvRow(
@@ -277,7 +277,7 @@ public record CustomerCsvRow(
 ) {}
 ~~~
 
-Mapping từ domain model sang row model:
+Mapping from domain model to row model:
 
 ~~~java
 CustomerCsvRow toCsvRow(Customer customer) {
@@ -290,7 +290,7 @@ CustomerCsvRow toCsvRow(Customer customer) {
 }
 ~~~
 
-Mapping ngược lại cũng cần explicit:
+Reverse mapping must also be explicit:
 
 ~~~java
 Customer fromCsvRow(CustomerCsvRow row) {
@@ -307,50 +307,50 @@ Customer fromCsvRow(CustomerCsvRow row) {
 }
 ~~~
 
-Row DTO là adapter cho hợp đồng CSV. Nó giúp domain model thay đổi mà không vô tình thay đổi tên cột hoặc cấu trúc file trao đổi.
+A row DTO acts as an adapter for the CSV contract. It allows domain models to change without accidentally altering column names or file structure.
 
-Nếu cần biểu diễn danh sách con, hãy quyết định một trong các cách: một dòng cho mỗi child với khóa cha lặp lại, nhiều file CSV liên kết bằng ID, hoặc một cột chứa format con được quy định riêng. Không tự nhét JSON vào một cột mà không ghi rõ encoding và schema của cột đó.
+To represent child lists, decide explicitly among: one row per child with repeated parent keys, multiple CSV files linked by ID, or a column carrying a separately specified sub-format. Never shove JSON into a CSV column without documenting that column's encoding and schema.
 
-## 9. Quy tắc giá trị trong CSV
+## 9. Value Rules in CSV
 
-CSV thường lưu giá trị dưới dạng text. Kiểu Java đích quyết định cách Jackson parse một giá trị, nhưng contract phải định nghĩa semantics.
+CSV normally stores values as text. Target Java types govern how Jackson parses values, yet the contract must define semantics.
 
-| Kiểu nghiệp vụ | Ví dụ wire value | Quy tắc cần chốt |
+| Business Type | Example Wire Value | Rules to Lock Down |
 |---|---|---|
-| Identifier | 000123 | Giữ dạng String, không bỏ số 0 đầu |
-| Integer | 42 | Miền giá trị và overflow |
-| Decimal | 125.50 | Decimal separator, scale và rounding |
-| Boolean | true | Có chấp nhận TRUE, yes/no, 1/0 không |
-| Date | 2026-11-12 | Pattern và timezone nếu có |
-| Timestamp | 2026-11-12T08:30:00Z | ISO format, UTC hay offset |
-| Enum | PAID | Wire code và unknown value |
-| Null | Quy ước riêng | Phân biệt null với empty string |
-| Empty | Chuỗi rỗng | Có nghĩa là xóa, chưa biết hay giá trị rỗng |
+| Identifier | `000123` | Keep as `String`; preserve leading zeros |
+| Integer | `42` | Value range and overflow |
+| Decimal | `125.50` | Decimal separator, scale, and rounding |
+| Boolean | `true` | Whether `TRUE`, `yes`/`no`, `1`/`0` are accepted |
+| Date | `2026-11-12` | Pattern and timezone if any |
+| Timestamp | `2026-11-12T08:30:00Z` | ISO format, UTC vs. offset |
+| Enum | `PAID` | Wire codes and unknown values |
+| Null | Explicit convention | Distinguish null from empty string |
+| Empty | Empty string | Means clear, unknown, or empty value |
 
-Không dùng locale mặc định của máy để parse decimal hoặc date. Một file có giá trị 1,234 có thể có nghĩa khác nhau tùy locale và delimiter. Contract nên quy định decimal point là dấu chấm hoặc một format cụ thể.
+Never rely on the machine's default locale to parse decimals or dates. A cell containing `1,234` can mean different things depending on locale and delimiter. Contracts should fix decimal points to `.` or another explicit format.
 
-### 9.1. Null, missing và empty trong CSV
+### 9.1. Null, Missing, and Empty in CSV
 
-CSV không có chuẩn phổ quát phân biệt null và empty string. Một ô rỗng có thể được hiểu là:
+CSV has no universal standard distinguishing `null` from empty strings. An empty cell may be interpreted as:
 
-- Giá trị string rỗng.
-- Giá trị null.
-- Field không được cung cấp.
-- Giá trị mặc định theo import policy.
+- Empty string value.
+- `null` value.
+- Missing field.
+- Default value per import policy.
 
-Nếu cần phân biệt null với empty string, có thể dùng sentinel được thống nhất, ví dụ \N hoặc một token dành riêng, rồi cấu hình CsvSchema null value nếu phiên bản module hỗ trợ. Sentinel phải được escape khi nó xuất hiện như dữ liệu thật.
+To distinguish `null` from empty strings, agree on a sentinel such as `\N` or a reserved token, and configure `CsvSchema` null value handling if supported by your module version. Sentinels must be escaped when they appear as literal data.
 
-Không tự suy diễn rằng ô trống luôn là null. Hãy có fixture cho ô rỗng, quoted empty, sentinel, cột thiếu và dòng thiếu giá trị.
+Never assume an empty cell always means `null`. Maintain fixtures covering blank cells, quoted empties, sentinels, missing columns, and short rows.
 
-### 9.2. Date/time và decimal
+### 9.2. Date/Time and Decimals
 
-Nếu dữ liệu CSV có timestamp, dùng format cố định như ISO-8601 và timezone rõ ràng. Có thể dùng JavaTimeModule hoặc serializer/deserializer riêng tùy cách CsvMapper và phiên bản module xử lý type.
+If CSV data includes timestamps, use a fixed format like ISO-8601 with explicit timezones. You can use `JavaTimeModule` or custom serializers/deserializers depending on how `CsvMapper` and your module version handle those types.
 
-Với BigDecimal, xác định scale có phải một phần hợp đồng không. 125.50 và 125.5 có cùng giá trị số nhưng biểu diễn khác scale. Nếu scale quan trọng trong báo cáo hoặc tài chính, test đúng lexical representation được ghi ra.
+For `BigDecimal`, decide whether scale is part of the contract. `125.50` and `125.5` are numerically equal yet have different scales. If scale matters in reports or finance, test the exact lexical representation emitted.
 
-## 10. Đọc nhiều dòng CSV theo từng record
+## 10. Reading Many CSV Rows Record-by-Record
 
-Với file lớn, dùng MappingIterator thay vì đọc toàn bộ thành List:
+For large files, use `MappingIterator` instead of reading everything into a `List`:
 
 ~~~java
 CsvSchema schema = CsvSchema.emptySchema().withHeader();
@@ -368,23 +368,23 @@ try (MappingIterator<OrderCsvRow> rows = csvMapper
 }
 ~~~
 
-MappingIterator đọc tuần tự từng record. Nhưng memory vẫn có thể tăng nếu importOne() lưu tất cả row vào một collection. Hãy xử lý theo batch, ghi database hoặc phát sự kiện từng phần.
+`MappingIterator` reads sequentially record-by-record. However, memory can still climb if `importOne()` retains every row in a collection. Process in batches, persist to a database, or emit events incrementally.
 
-Đối với dữ liệu lớn, cần giới hạn:
+For large datasets, limit:
 
-- Kích thước file.
-- Số cột.
-- Số dòng.
-- Độ dài field.
-- Kích thước batch.
-- Thời gian xử lý.
-- Số lỗi cho phép trước khi dừng.
+- File size.
+- Column count.
+- Row count.
+- Field length.
+- Batch size.
+- Processing time.
+- Maximum allowed errors before aborting.
 
-Quyết định xử lý lỗi theo dòng: dừng toàn bộ file, bỏ qua dòng lỗi có báo cáo, hay lưu vào error file. Đây là một phần của import contract.
+Decide row error handling: abort the entire file, skip bad rows with reporting, or route them to an error file. That is part of the import contract.
 
-## 11. Ghi nhiều dòng CSV
+## 11. Writing Many CSV Rows
 
-Dùng SequenceWriter để ghi từng row:
+Use `SequenceWriter` to write row-by-row:
 
 ~~~java
 CsvSchema schema = CsvSchema.builder()
@@ -404,33 +404,33 @@ try (SequenceWriter rows = writer.writeValues(output)) {
 }
 ~~~
 
-Cách này không cần tạo một String CSV khổng lồ trước khi ghi. Nó phù hợp với export theo cursor hoặc batch.
+This avoids building a giant CSV `String` prior to writing. It works cleanly with cursor-based or batched exports.
 
-Nếu dữ liệu nguồn là database cursor, bảo đảm cursor và output stream được đóng đúng lifecycle. Khi ghi lỗi giữa chừng, file có thể không hoàn chỉnh; nên ghi file tạm rồi đổi tên sau khi hoàn tất nếu cần tính nguyên tử.
+If the data source is a database cursor, ensure both cursor and output stream close properly. If writing fails mid-way, the file may be incomplete; write to a temporary file and rename upon completion when atomicity is needed.
 
-## 12. Kiểm tra CSV header và schema evolution
+## 12. Validating CSV Headers and Schema Evolution
 
-CSV thường được consumer đọc bằng tên cột hoặc vị trí cột. Hai cách này có tác động khác nhau:
+CSV files are typically read by column name or column position. The two behave differently:
 
-- Header-based: thứ tự có thể thay đổi nếu consumer map theo tên.
-- Position-based: thứ tự cột là một phần bắt buộc của hợp đồng.
+- Header-based: column order can shift if consumers map by name.
+- Position-based: column order is a mandatory part of the contract.
 
-Khi thay đổi schema:
+When evolving schemas:
 
-| Thay đổi | Rủi ro | Hướng xử lý |
+| Change | Risk | Mitigation |
 |---|---|---|
-| Thêm cột optional cuối | Consumer theo vị trí cũ có thể xử lý sai | Version hoặc quy tắc unknown column |
-| Đổi tên cột | Consumer theo tên không tìm thấy field | Giữ alias/import adapter hoặc version mới |
-| Đổi thứ tự cột | Consumer position-based bị lệch | Giữ thứ tự hoặc phát hành version mới |
-| Bỏ cột | Consumer cũ thiếu dữ liệu | Deprecation và migration |
-| Đổi format decimal/date | Parse sai hoặc mất precision | Contract version và fixture |
-| Đổi null sentinel | Null bị hiểu thành empty/string | Version và test dữ liệu cũ |
+| Adding optional trailing column | Position-based consumers may misread | Version or unknown-column rule |
+| Renaming a column | Name-based consumers miss the field | Keep alias/import adapter or bump version |
+| Reordering columns | Position-based consumers shift columns | Keep order or release new version |
+| Removing a column | Older consumers lose required data | Deprecation and migration |
+| Changing decimal/date format | Parse failures or precision loss | Contract versioning and fixtures |
+| Changing null sentinel | Null misread as empty/literal string | Version and test historical data |
 
-Đừng thêm cột vào file production mà không biết consumer xử lý unknown header ra sao. Một số consumer bỏ qua, một số fail, một số đọc theo vị trí và gán nhầm dữ liệu.
+Never add columns to production files without knowing how consumers handle unknown headers. Some ignore them, some fail, and some read positionally and map data to the wrong fields.
 
-## 13. XML với XmlMapper
+## 13. XML with `XmlMapper`
 
-Module XML cung cấp XmlMapper, là mapper mở rộng từ Jackson Databind để đọc/ghi XML:
+The XML module provides `XmlMapper`, an extension of Jackson Databind for reading/writing XML:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -438,34 +438,34 @@ import com.fasterxml.jackson.dataformat.xml.XmlMapper;
 XmlMapper xmlMapper = new XmlMapper();
 ~~~
 
-Đọc XML:
+Reading XML:
 
 ~~~java
 OrderXml order = xmlMapper.readValue(xml, OrderXml.class);
 ~~~
 
-Ghi XML:
+Writing XML:
 
 ~~~java
 String xml = xmlMapper.writeValueAsString(order);
 ~~~
 
-XmlMapper tái sử dụng nhiều annotation Jackson như JsonProperty, JsonIgnore, JsonInclude và custom serializer/deserializer, đồng thời cung cấp annotation riêng cho XML.
+`XmlMapper` reuses many Jackson annotations such as `@JsonProperty`, `@JsonIgnore`, `@JsonInclude`, and custom serializers/deserializers, while adding XML-specific annotations.
 
-XML có root element, element con, attribute, namespace và text node. Vì vậy, DTO XML cần mô tả cách mỗi property xuất hiện trong tài liệu.
+XML has root elements, child elements, attributes, namespaces, and text nodes. Therefore, XML DTOs must describe how each property appears in the document.
 
-## 14. Root element và XML property
+## 14. Root Elements and XML Properties
 
-Dùng @JacksonXmlRootElement để xác định tên root element:
+Use `@JacksonXmlRootElement` to specify the root element name:
 
 ~~~java
 @JacksonXmlRootElement(localName = "order")
 public class OrderXml {
-    // Properties và accessors
+    // Properties and accessors
 }
 ~~~
 
-Dùng @JacksonXmlProperty để đặt tên element hoặc attribute:
+Use `@JacksonXmlProperty` to name elements or attributes:
 
 ~~~java
 public class OrderXml {
@@ -497,7 +497,7 @@ public class OrderXml {
 }
 ~~~
 
-XML có thể có dạng:
+XML output looks like:
 
 ~~~xml
 <order id="ORD-100">
@@ -505,11 +505,11 @@ XML có thể có dạng:
 </order>
 ~~~
 
-Attribute và element không tương đương về semantics. Đừng đổi từ attribute sang element chỉ vì Java property vẫn có cùng tên.
+Attributes and elements are not semantically interchangeable. Do not switch from an attribute to an element just because the Java property keeps the same name.
 
-## 15. Collection wrapper trong XML
+## 15. Collection Wrappers in XML
 
-XML thường biểu diễn collection bằng wrapper element chứa các item:
+XML often represents collections using a wrapper element enclosing items:
 
 ~~~xml
 <order>
@@ -526,7 +526,7 @@ XML thường biểu diễn collection bằng wrapper element chứa các item:
 </order>
 ~~~
 
-Khai báo rõ wrapper và item:
+Declare wrapper and item names explicitly:
 
 ~~~java
 public class OrderXml {
@@ -539,7 +539,7 @@ public class OrderXml {
 }
 ~~~
 
-Nếu hợp đồng yêu cầu các item lặp trực tiếp dưới root, không có wrapper:
+If the contract requires items repeated directly under the parent without a wrapper:
 
 ~~~java
 @JacksonXmlElementWrapper(useWrapping = false)
@@ -547,27 +547,27 @@ Nếu hợp đồng yêu cầu các item lặp trực tiếp dưới root, khôn
 private List<OrderLineXml> lines;
 ~~~
 
-Cấu hình wrapper mặc định có thể khác kỳ vọng của consumer. Luôn khai báo rõ và giữ fixture XML để kiểm tra cấu trúc đầu ra.
+Default wrapper settings may differ from consumer expectations. Always declare explicitly and keep XML fixtures to verify output structure.
 
-## 16. Attribute, text và element
+## 16. Attributes, Text, and Elements
 
-Một XML element có thể chứa:
+An XML element can contain:
 
-- Attribute: metadata nằm trong thẻ mở.
-- Child element: phần tử con.
-- Text content: nội dung văn bản bên trong.
-- Mixed content: text xen kẽ với child element.
+- Attributes: metadata inside the opening tag.
+- Child elements: nested elements.
+- Text content: character data inside the element.
+- Mixed content: text interleaved with child elements.
 
-Jackson XML hỗ trợ các annotation:
+Jackson XML supports these annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| @JacksonXmlRootElement | Tên root element và namespace |
-| @JacksonXmlProperty | Tên element, namespace hoặc attribute |
-| @JacksonXmlElementWrapper | Wrapper của collection |
-| @JacksonXmlText | Ánh xạ property vào text content của element |
+| `@JacksonXmlRootElement` | Root element name and namespace |
+| `@JacksonXmlProperty` | Element, namespace, or attribute name |
+| `@JacksonXmlElementWrapper` | Collection wrapper |
+| `@JacksonXmlText` | Maps a property to the element's text content |
 
-Ví dụ text content:
+Text content example:
 
 ~~~java
 public class DescriptionXml {
@@ -594,13 +594,13 @@ XML:
 <description>Priority shipment</description>
 ~~~
 
-Mixed content phức tạp, chẳng hạn text xen giữa nhiều element con, không phải lúc nào cũng ánh xạ tự nhiên vào POJO. Nếu cần giữ nguyên thứ tự text/element, comment hoặc processing instruction, nên cân nhắc StAX/DOM hoặc công cụ XML chuyên dụng thay vì ép toàn bộ vào DTO.
+Complex mixed content — such as text interleaved among multiple child elements — does not always map naturally onto POJOs. When preserving exact text/element ordering, comments, or processing instructions, consider StAX/DOM or specialized XML tools rather than forcing everything into DTOs.
 
-## 17. Namespace trong XML
+## 17. Namespaces in XML
 
-Namespace URI là một phần của tên XML. Prefix chỉ là bí danh có thể thay đổi.
+A namespace URI is part of an XML name. A prefix is just a changeable alias.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <ord:order xmlns:ord="urn:example:orders" id="ORD-100">
@@ -608,7 +608,7 @@ Ví dụ:
 </ord:order>
 ~~~
 
-Có thể cấu hình namespace:
+Namespaces can be configured:
 
 ~~~java
 @JacksonXmlRootElement(
@@ -627,13 +627,13 @@ public class OrderXml {
 }
 ~~~
 
-Khi kiểm thử, ưu tiên xác nhận namespace URI và local name, không phụ thuộc prefix cụ thể do generator chọn. Hai tài liệu dùng prefix khác nhau nhưng cùng namespace URI có thể tương đương về XML semantics.
+In tests, prefer verifying namespace URIs and local names rather than depending on specific prefixes chosen by the generator. Two documents using different prefixes with the same namespace URI can be XML-semantically equivalent.
 
-Nếu schema dùng nhiều namespace, hãy khai báo rõ từng property và test với tài liệu thực từ đối tác.
+If schemas use multiple namespaces, declare each property explicitly and test against real partner documents.
 
-## 18. Thứ tự XML element
+## 18. XML Element Ordering
 
-Trong XML, thứ tự child element có thể là một phần của XSD sequence. Nếu consumer yêu cầu thứ tự, hãy định nghĩa rõ bằng property order hoặc cách ghi tương ứng:
+In XML, child element ordering can be enforced by an XSD `sequence`. If consumers require ordering, declare it explicitly via property ordering or equivalent serialization controls:
 
 ~~~java
 @JsonPropertyOrder({
@@ -647,15 +647,15 @@ public class OrderXml {
 }
 ~~~
 
-Property order là một phần output contract khi XSD hoặc consumer yêu cầu sequence cụ thể. Không nên dựa vào thứ tự field tình cờ trong class hoặc reflection.
+Property order becomes part of the output contract when XSD or consumers mandate a specific sequence. Never rely on accidental field order in classes or reflection.
 
-Nếu thứ tự không có ý nghĩa theo schema, test nên kiểm tra cấu trúc/giá trị thay vì so sánh chuỗi XML nguyên văn.
+If order carries no semantic weight in the schema, tests should verify structure and values rather than raw XML string comparison.
 
-## 19. XML attribute và element có kiểu dữ liệu
+## 19. Typed XML Attributes and Elements
 
-XML biểu diễn hầu hết giá trị dưới dạng lexical text. Jackson bind text vào kiểu Java theo target type và serializer/deserializer.
+XML represents nearly all values as lexical text. Jackson binds text into Java types based on target types and serializers/deserializers.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <product id="P-100">
@@ -687,13 +687,13 @@ public class ProductXml {
 }
 ~~~
 
-Nếu dùng Java Time, đăng ký JavaTimeModule tương thích với Jackson version. Date/time format trong XML cần được quy định rõ; không phụ thuộc locale hoặc timezone mặc định của JVM.
+If using Java Time, register a `JavaTimeModule` compatible with your Jackson version. Date/time formats in XML must be explicitly defined; never depend on default JVM locales or timezones.
 
-Với BigDecimal, xác định decimal point, scale và rounding. Với enum, xác định wire value, không mặc định rằng tên enum Java sẽ luôn là contract lâu dài.
+For `BigDecimal`, define decimal points, scale, and rounding. For enums, define wire values rather than assuming Java enum names remain the contract long-term.
 
-## 20. XML null, missing và empty element
+## 20. XML Null, Missing, and Empty Elements
 
-Các biểu diễn sau có semantics khác nhau:
+The following representations carry different semantics:
 
 ~~~xml
 <customer>
@@ -713,7 +713,7 @@ Các biểu diễn sau có semantics khác nhau:
 </customer>
 ~~~
 
-Một schema XML có thể còn dùng xsi:nil:
+An XML schema can also use `xsi:nil`:
 
 ~~~xml
 <customer xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -721,25 +721,25 @@ Một schema XML có thể còn dùng xsi:nil:
 </customer>
 ~~~
 
-Không nên giả định XmlMapper tự giữ nguyên mọi khác biệt giữa missing, empty và xsi:nil theo đúng nghiệp vụ. Behavior còn phụ thuộc type Java, annotation, module version và cấu hình parser/databind.
+Do not assume `XmlMapper` preserves every distinction among missing, empty, and `xsi:nil` matching business rules. Behavior depends on Java types, annotations, module version, and parser/databind configuration.
 
-Nếu hợp đồng cần phân biệt:
+If the contract must distinguish:
 
-- Element không xuất hiện.
-- Element rỗng.
-- Element có whitespace.
-- Element nil.
-- Element có giá trị.
+- Absent element.
+- Empty element.
+- Whitespace-only element.
+- Nil element.
+- Element with value.
 
-hãy tạo fixture riêng cho từng trường hợp và kiểm tra object sau deserialize cũng như XML được ghi ra. Có thể cần custom deserializer hoặc XML adapter nếu semantics phức tạp hơn mapping mặc định.
+create separate fixtures for each case and verify both deserialized objects and emitted XML. Custom deserializers or XML adapters may be needed if semantics go beyond default mapping.
 
-## 21. XSD và validation
+## 21. XSD and Validation
 
-XmlMapper đảm nhiệm data binding. Nó không tự thay thế bước validate tài liệu với XSD.
+`XmlMapper` performs data binding. It does not automatically replace validating documents against an XSD.
 
-Nếu hợp đồng XML có XSD, nên xác thực tài liệu theo schema ở boundary trước khi đưa vào business processing hoặc sau khi tạo XML trước khi phát hành.
+When an XML contract includes an XSD, validate documents against the schema at the boundary before business processing, or after generating XML prior to publishing.
 
-Ví dụ dùng JAXP:
+Example using JAXP:
 
 ~~~java
 SchemaFactory schemaFactory = SchemaFactory.newInstance(
@@ -755,25 +755,25 @@ Validator validator = schema.newValidator();
 validator.validate(new StreamSource(new StringReader(xml)));
 ~~~
 
-XSD có thể kiểm tra:
+XSD can validate:
 
-- Root element và namespace.
-- Element/attribute bắt buộc.
-- Thứ tự element theo sequence.
-- Kiểu dữ liệu lexical.
-- Min/max occurrence.
-- Enumeration và pattern.
-- Nillable/default/fixed theo schema.
+- Root element and namespace.
+- Required elements/attributes.
+- Sequence element ordering.
+- Lexical data types.
+- Min/max occurrences.
+- Enumerations and patterns.
+- Schema nillable/default/fixed rules.
 
-XSD không thay thế business validation. Ví dụ currency code có thể hợp lệ về pattern nhưng không được hỗ trợ trong một nghiệp vụ cụ thể.
+XSD does not replace business validation. For example, a currency code may match the pattern yet be unsupported in a specific business context.
 
-Khi load XSD từ nguồn bên ngoài, cần kiểm soát external schema access và nguồn import/include. Không cho validator tải schema tùy ý từ network nếu policy không cho phép.
+When loading external XSDs, restrict external schema access and import/include sources. Never allow validators to fetch arbitrary network schemas unless explicitly permitted by policy.
 
-## 22. XML security: DTD và external entity
+## 22. XML Security: DTDs and External Entities
 
-XML parser có thể hỗ trợ DTD và external entities. Nếu xử lý XML không tin cậy, cấu hình parser để vô hiệu hóa các tính năng không cần thiết nhằm giảm rủi ro XXE và truy cập tài nguyên ngoài ý muốn.
+XML parsers can support DTDs and external entities. When processing untrusted XML, configure parsers to disable unnecessary features to reduce XXE risks and unintended resource access.
 
-Ví dụ cấu hình StAX input factory:
+Example StAX input factory configuration:
 
 ~~~java
 XMLInputFactory inputFactory = XMLInputFactory.newFactory();
@@ -785,7 +785,7 @@ inputFactory.setProperty(
 );
 ~~~
 
-Sau đó truyền input factory đã cấu hình vào XmlFactory/XmlMapper theo API được hỗ trợ bởi Jackson XML version đang dùng:
+Then pass the configured input factory into `XmlFactory`/`XmlMapper` using the API supported by your Jackson XML version:
 
 ~~~java
 XmlFactory xmlFactory = XmlFactory.builder()
@@ -795,40 +795,40 @@ XmlFactory xmlFactory = XmlFactory.builder()
 XmlMapper xmlMapper = new XmlMapper(xmlFactory);
 ~~~
 
-Tên builder method và constructor có thể khác theo release line. Nếu StAX implementation không hỗ trợ property bảo mật, không âm thầm bỏ qua rồi tiếp tục parse dữ liệu không tin cậy; hãy xác nhận cấu hình tương đương hoặc dùng implementation đã được kiểm soát.
+Builder methods and constructor signatures can vary across release lines. If a StAX implementation lacks support for a security property, never silently ignore it and parse untrusted data; verify equivalent hardening settings or switch to a controlled implementation.
 
-Ngoài XXE, cần giới hạn:
+Beyond XXE, bound:
 
-- Kích thước tài liệu.
-- Độ sâu element.
-- Số lượng node/record.
-- Độ dài text.
-- Thời gian parse.
-- Kích thước sau giải nén.
-- Schema import/include và external resource.
+- Document size.
+- Element nesting depth.
+- Node/record counts.
+- Text length.
+- Parse time.
+- Decompressed size.
+- Schema import/include and external resources.
 
-Không bật DTD hoặc external entity chỉ vì một file legacy yêu cầu, nếu chưa có đánh giá và kiểm soát nguồn tài liệu.
+Never enable DTDs or external entities just because a legacy file asks for them without thoroughly evaluating and controlling the document source.
 
-## 23. CSV security và spreadsheet formula injection
+## 23. CSV Security and Spreadsheet Formula Injection
 
-CSV export thường được mở bằng spreadsheet. Một ô chứa dữ liệu bắt đầu bằng các ký tự như dấu bằng, cộng, trừ hoặc @ có thể bị spreadsheet diễn giải như công thức thay vì text, tùy ứng dụng.
+CSV exports are often opened in spreadsheets. A cell starting with characters such as `=`, `+`, `-`, or `@` may be interpreted by spreadsheets as a formula rather than plain text, depending on the spreadsheet application.
 
-Ví dụ dữ liệu do người dùng cung cấp:
+Example user-supplied data:
 
 ~~~csv
 customer_name,note
 An Nguyen,=HYPERLINK("https://example.invalid","open")
 ~~~
 
-Nếu export dữ liệu không tin cậy cho spreadsheet, cần có policy chống formula injection. Có thể prefix/escape các giá trị nguy hiểm theo quy tắc của consumer, nhưng thao tác này làm thay đổi representation nên phải được áp dụng có chủ đích cho spreadsheet export.
+If exporting untrusted data for spreadsheets, enforce an anti-formula-injection policy. You can prefix/escape risky values per consumer conventions, though this alters representation and must be applied intentionally to spreadsheet exports.
 
-Không tự động sửa dữ liệu CSV machine-to-machine nếu hợp đồng yêu cầu giữ nguyên giá trị. Tách rõ export dành cho spreadsheet với CSV dùng trong giao thức hệ thống.
+Never alter machine-to-machine CSV data if the contract demands verbatim values. Separate spreadsheet-targeted exports from system protocol CSVs.
 
-Cũng cần quote/escape đúng delimiter, quote và newline. Không tự nối chuỗi để tạo CSV vì có thể làm hỏng cấu trúc hoặc tạo injection.
+Always properly quote/escape delimiters, quotes, and newlines. Never concatenate strings to generate CSV, as that breaks structure or introduces injection bugs.
 
-## 24. Streaming với XML
+## 24. Streaming with XML
 
-XmlMapper có thể đọc từ InputStream:
+`XmlMapper` can read from an `InputStream`:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -836,7 +836,7 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Ghi ra OutputStream:
+Writing to an `OutputStream`:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -844,15 +844,15 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-Nhưng readValue(InputStream, LargeDocument.class) vẫn tạo toàn bộ object graph đích. Nếu XML chứa hàng triệu record và chỉ cần xử lý từng record, cần dùng StAX streaming hoặc parser API phù hợp thay vì bind toàn bộ document.
+However, `readValue(InputStream, LargeDocument.class)` still builds the entire target object graph. If XML contains millions of records and you only need per-record processing, use StAX streaming or appropriate parser APIs instead of binding the whole document.
 
-Jackson XML sử dụng StAX ở tầng parser/generator. Có thể tạo XMLStreamReader từ XMLInputFactory rồi dùng XmlMapper đọc một subtree/element theo nhu cầu; chi tiết API cần đối chiếu version module và test kỹ vì cursor position sau khi bind là một phần quan trọng của logic.
+Jackson XML builds on StAX at the parser/generator layer. You can create an `XMLStreamReader` from `XMLInputFactory` and use `XmlMapper` to read individual subtrees/elements as needed; check exact APIs against your module version and test carefully because cursor positioning after binding is critical.
 
-Khi cần kiểm soát memory chặt, xử lý theo từng record XML bằng StAX, validate boundary và chuyển từng record thành DTO. Không giữ tất cả record trong List nếu mục tiêu là streaming.
+For tight memory control, stream XML record-by-record via StAX, validate at the boundary, and map each record into a DTO. Never retain all records in a `List` when streaming.
 
-## 25. Streaming với CSV
+## 25. Streaming with CSV
 
-CsvMapper hỗ trợ đọc tuần tự bằng MappingIterator và ghi tuần tự bằng SequenceWriter. Đây thường là lựa chọn đơn giản cho bảng lớn.
+`CsvMapper` supports sequential reading via `MappingIterator` and sequential writing via `SequenceWriter`. This is usually the simplest option for large tables.
 
 ~~~text
 CSV file
@@ -870,7 +870,7 @@ MappingIterator<RowDto>
    +--> record error
 ~~~
 
-Đọc từng record:
+Reading record-by-record:
 
 ~~~java
 try (MappingIterator<OrderCsvRow> rows = csvMapper
@@ -885,7 +885,7 @@ try (MappingIterator<OrderCsvRow> rows = csvMapper
 }
 ~~~
 
-Ghi từng record:
+Writing record-by-record:
 
 ~~~java
 try (SequenceWriter rows = csvMapper
@@ -898,15 +898,15 @@ try (SequenceWriter rows = csvMapper
 }
 ~~~
 
-Streaming giảm nhu cầu giữ toàn bộ bảng trong bộ nhớ, nhưng ứng dụng vẫn cần kiểm soát số lượng lỗi, batch size và tài nguyên nguồn.
+Streaming avoids holding the whole table in memory, though the application must still control error counts, batch sizes, and source resources.
 
-## 26. Spring integration cho CSV và XML
+## 26. Spring Integration for CSV and XML
 
-Spring MVC có converter riêng cho XML trong hệ sinh thái Jackson, ví dụ MappingJackson2XmlHttpMessageConverter ở các stack dùng Jackson 2. Converter cần được đăng ký và cấu hình với XmlMapper phù hợp.
+Spring MVC has a dedicated XML converter in the Jackson ecosystem, such as `MappingJackson2XmlHttpMessageConverter` on Jackson 2 stacks. The converter must be registered and configured with an appropriate `XmlMapper`.
 
-CSV thường không được tự động hỗ trợ như JSON trong mọi cấu hình Spring Boot. Có thể tạo converter riêng hoặc xử lý file import/export tại service boundary bằng CsvMapper.
+CSV is typically not auto-supported like JSON across all Spring Boot setups. You can write a custom converter or handle file import/export at the service boundary using `CsvMapper`.
 
-Ví dụ converter XML:
+XML converter example:
 
 ~~~java
 @Bean
@@ -916,20 +916,20 @@ MappingJackson2XmlHttpMessageConverter xmlConverter(
 }
 ~~~
 
-API và package có thể khác giữa Spring Framework/Spring Boot major versions. Kiểm tra converter thực tế được đăng ký, Content-Type và Accept negotiation.
+Exact APIs and packages vary across Spring Framework/Spring Boot major versions. Verify registered converters, `Content-Type`, and `Accept` negotiation.
 
-Media type thường dùng:
+Common media types:
 
-| Định dạng | Content-Type thường gặp |
+| Format | Common `Content-Type` |
 |---|---|
-| CSV | text/csv; charset=UTF-8 |
-| XML | application/xml |
+| CSV | `text/csv; charset=UTF-8` |
+| XML | `application/xml` |
 
-Không gửi CSV bytes dưới Content-Type application/json hoặc XML text dưới Content-Type khác với contract. Nếu endpoint hỗ trợ nhiều representation, client và server phải thống nhất Accept/Content-Type, status code và lỗi khi format không được hỗ trợ.
+Never send CSV bytes under `Content-Type: application/json` or XML text under a non-contracted `Content-Type`. If an endpoint supports multiple representations, client and server must agree on `Accept`/`Content-Type`, status codes, and errors for unsupported formats.
 
-## 27. Kiểm thử CSV contract
+## 27. Testing CSV Contracts
 
-Nên giữ fixture CSV độc lập trong test resources:
+Keep independent CSV fixtures in test resources:
 
 ~~~csv
 order_id,customer_name,total,currency
@@ -937,7 +937,7 @@ ORD-100,"An Nguyen",125.50,VND
 ORD-101,"Binh, Tran",90.00,VND
 ~~~
 
-Test đọc:
+Read test:
 
 ~~~java
 @Test
@@ -959,30 +959,30 @@ void readsCsvFixtureWithQuotedDelimiter() throws Exception {
 }
 ~~~
 
-Test ghi nên so sánh output với fixture hoặc parse lại theo schema độc lập:
+Write tests should compare output against fixtures or re-parse with an independent schema:
 
 ~~~java
 String csv = csvMapper.writer(schema).writeValueAsString(row);
 ~~~
 
-Không chỉ assert round-trip với cùng mapper. Producer và consumer có thể cùng hiểu sai header hoặc null semantics theo một cách nhất quán.
+Never only assert round-trips with the same mapper. Producer and consumer could consistently misinterpret headers or null semantics in the exact same way.
 
-Các trường hợp cần test:
+Cases to test:
 
-- Header đúng tên và đúng thứ tự.
-- Cột bị thiếu hoặc dư.
-- Header trùng.
-- Field có delimiter, quote hoặc newline.
-- Unicode và UTF-8.
-- Empty string, null sentinel và missing value.
-- Date/time, decimal và boolean.
-- Dòng rỗng và dòng bị cắt cụt.
-- Field quá dài hoặc sai số cột.
-- Formula injection nếu export cho spreadsheet.
+- Exact header names and ordering.
+- Missing or extra columns.
+- Duplicate headers.
+- Fields containing delimiters, quotes, or newlines.
+- Unicode and UTF-8.
+- Empty strings, null sentinels, and missing values.
+- Blank lines and truncated rows.
+- Date/time, decimals, and booleans.
+- Oversized fields or wrong column counts.
+- Formula injection if exporting for spreadsheets.
 
-## 28. Kiểm thử XML contract
+## 28. Testing XML Contracts
 
-Giữ XML fixture độc lập:
+Keep independent XML fixtures:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -997,7 +997,7 @@ Giữ XML fixture độc lập:
 </order>
 ~~~
 
-Test đọc:
+Read test:
 
 ~~~java
 @Test
@@ -1011,31 +1011,31 @@ void readsXmlFixtureWithNamespaceAndWrappedCollection() throws Exception {
 }
 ~~~
 
-Test ghi:
+Write tests:
 
-- Parse output XML bằng XML parser.
-- Kiểm tra root local name và namespace URI.
-- Kiểm tra attribute và child element.
-- Kiểm tra wrapper và item element.
-- Kiểm tra thứ tự nếu XSD yêu cầu.
-- Validate output bằng XSD nếu contract có schema.
-- Không phụ thuộc prefix hoặc indentation nếu chúng không thuộc hợp đồng.
+- Parse output XML with an XML parser.
+- Assert root local name and namespace URI.
+- Assert attributes and child elements.
+- Assert wrapper and item elements.
+- Assert element order when XSD requires it.
+- Validate output against XSD if the contract includes a schema.
+- Avoid coupling to prefixes or indentation unless contracted.
 
-Test thêm:
+Additional tests:
 
-- Element missing, empty và xsi:nil.
-- Unknown element/attribute.
-- Namespace URI sai.
-- XML malformed hoặc truncated.
-- DTD/external entity bị từ chối.
-- Text có ký tự cần escape.
+- Missing, empty, and `xsi:nil` elements.
+- Unknown elements/attributes.
+- Wrong namespace URI.
+- Malformed or truncated XML.
+- DTD/external entity rejection.
+- Text containing escapable characters.
 - Unicode.
-- Date/time và decimal lexical format.
-- Collection rỗng và collection có nhiều phần tử.
+- Lexical date/time and decimal formats.
+- Empty collections and multi-element collections.
 
-## 29. Kiểm thử hai chiều độc lập
+## 29. Independent Bidirectional Testing
 
-Một round-trip:
+A round-trip:
 
 ~~~java
 T source = sample();
@@ -1044,101 +1044,100 @@ T restored = mapper.readValue(document, targetType);
 assertEquals(source, restored);
 ~~~
 
-chỉ chứng minh serializer và deserializer của cùng cấu hình có thể hiểu nhau. Nó không chứng minh tài liệu đúng với đối tác hoặc XSD đã công bố.
+only proves that the same configuration's serializer and deserializer understand each other. It does not prove documents conform to partner specs or published XSDs.
 
-Nên có:
+Maintain:
 
-1. Fixture do consumer/đối tác hoặc contract review cung cấp để test đọc.
-2. Expected document độc lập để test ghi.
-3. Schema validation nếu có XSD.
-4. Test lỗi và compatibility với tài liệu version cũ.
-5. Integration test qua HTTP/file/message boundary thực tế.
+1. Fixtures supplied by consumers/partners or contract reviews to test reading.
+2. Independent expected documents to test writing.
+3. Schema validation if XSD exists.
+4. Error tests and compatibility tests against older document versions.
+5. Integration tests through real HTTP/file/message boundaries.
 
-Với CSV, fixture phải cố định header, delimiter, quote, line ending và null representation. Với XML, fixture phải cố định namespace, root, attribute/element và collection wrapper.
+For CSV, fixtures must pin headers, delimiters, quotes, line endings, and null representations. For XML, fixtures must pin namespaces, root, attributes/elements, and collection wrappers.
 
-## 30. Quản lý version và schema evolution
+## 30. Version Management and Schema Evolution
 
-CSV và XML đều cần versioning. Không giả định việc thêm field luôn tương thích.
+Both CSV and XML require versioning. Never assume adding fields is always backward compatible.
 
-Có thể version bằng:
+Version via:
 
-- Version trong tên file hoặc metadata transport.
-- Header/schema version riêng cho CSV.
-- Attribute hoặc element version trong XML.
-- Endpoint/media type version.
-- Message envelope bên ngoài tài liệu.
+- Filenames or transport metadata.
+- Separate CSV header/schema version.
+- Version attributes or elements in XML.
+- Endpoint/media type versioning.
+- Outer message envelopes wrapping documents.
 
-Khi thay đổi contract, hãy phân loại:
+When modifying contracts, classify changes:
 
-| Thay đổi | CSV | XML |
+| Change | CSV | XML |
 |---|---|---|
-| Thêm optional field | Có thể phá consumer theo vị trí | Có thể phá XSD sequence hoặc strict consumer |
-| Đổi tên field | Đổi header | Đổi element/attribute name |
-| Đổi kiểu | Thay lexical value | Thay text/type/schema |
-| Thay null semantics | Ô rỗng/sentinel thay đổi | Empty/nil/missing thay đổi |
-| Đổi thứ tự | Có thể phá position-based reader | Có thể phá XSD sequence |
-| Thay namespace | Không áp dụng | Thay đổi identity của element |
+| Adding optional field | Can break positional consumers | Can break XSD sequence or strict consumers |
+| Renaming field | Changes header | Changes element/attribute name |
+| Changing type | Changes lexical value | Changes text/type/schema |
+| Changing null semantics | Empty cells/sentinels change | Empty/nil/missing change |
+| Changing order | Can break position-based readers | Can break XSD sequence |
+| Changing namespace | Not applicable | Changes element identity |
 
-Giữ fixture của version cũ và test consumer mới đọc được nếu chính sách backward compatibility yêu cầu. Không xóa cột hoặc element trước khi biết consumer nào còn dùng.
+Retain fixtures from old versions and test that newer consumers read them if backward compatibility is required. Never drop columns or elements until knowing which consumers still depend on them.
 
-## 31. Các lỗi thường gặp
+## 31. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Tách CSV bằng split dấu phẩy | Không xử lý quote/newline | Dùng CsvMapper/CsvSchema |
-| Chỉ dùng schemaFor() cho public contract | Schema phụ thuộc model introspection | Định nghĩa schema và fixture tường minh |
-| Header đổi thứ tự làm sai dữ liệu | Consumer map theo vị trí | Map theo header hoặc khóa thứ tự contract |
-| Ô rỗng bị coi là null ngoài ý muốn | CSV không chuẩn hóa null | Quy định sentinel và test |
-| Nested DTO không có representation ổn định | CSV là bảng phẳng | Dùng row DTO và flatten explicit |
-| Decimal/date phụ thuộc locale | Không quy định lexical format | Chốt decimal/date/time format |
-| Export CSV bị formula injection | Cell không tin cậy được spreadsheet thực thi | Policy escape cho spreadsheet export |
-| XML root sai tên | Không khai báo root rõ | @JacksonXmlRootElement |
-| List có wrapper ngoài ý muốn | Dựa vào default collection wrapping | @JacksonXmlElementWrapper tường minh |
-| Attribute thành element | Thiếu isAttribute=true | Khai báo XML property role |
-| Namespace prefix bị assert cứng | Nhầm prefix với namespace identity | Assert URI và local name |
-| XML output sai thứ tự | Không định nghĩa property order | @JsonPropertyOrder khi schema yêu cầu |
-| Mixed content bị mất | Ép XML phức tạp vào POJO | Dùng StAX/DOM hoặc XML-specific model |
-| XSD không được kiểm tra | Nhầm databind với schema validation | Validate riêng bằng Validator |
-| XML parser cho phép external entity | Thiếu hardening StAX | Tắt DTD/external entities |
-| Round-trip pass nhưng đối tác fail | Hai chiều cùng dùng giả định | Fixture độc lập và schema validation |
-| Đọc file lớn thành List | Materialize toàn bộ records | MappingIterator hoặc StAX streaming |
+| Splitting CSV on commas | Fails to handle quotes/newlines | Use `CsvMapper`/`CsvSchema` |
+| Using `schemaFor()` for public contracts | Schema depends on model introspection | Define explicit schemas and fixtures |
+| Reordered headers corrupt data | Consumer maps by column position | Map by header or lock contract order |
+| Empty cells unexpectedly treated as null | CSV lacks standardized null | Define sentinels and test |
+| Nested DTO lacks stable CSV representation | CSV is a flat table | Use flat row DTOs and explicit flattening |
+| Decimals/dates depend on locale | Unspecified lexical formats | Lock decimal/date/time formats |
+| CSV export vulnerable to formula injection | Untrusted cells executed by spreadsheets | Escape policy for spreadsheet exports |
+| Wrong XML root name | Root not explicitly declared | `@JacksonXmlRootElement` |
+| List gets unexpected wrapper | Relied on default collection wrapping | Explicit `@JacksonXmlElementWrapper` |
+| Attribute becomes element | Missing `isAttribute=true` | Declare XML property role |
+| Hardcoded assertions on namespace prefix | Confused prefix with namespace identity | Assert URI and local name |
+| Wrong XML output order | Property order undefined | `@JsonPropertyOrder` when schema requires |
+| Mixed content dropped | Forcing complex XML into POJOs | Use StAX/DOM or XML-specific models |
+| XSD left unvalidated | Confused databind with schema validation | Validate separately with `Validator` |
+| XML parser allows external entities | Missing StAX hardening | Disable DTDs/external entities |
+| Round-trip passes yet partner fails | Both sides share wrong assumptions | Independent fixtures and schema validation |
+| Reading huge files into a `List` | Materializing all records | `MappingIterator` or StAX streaming |
 
-## 32. Quy trình xây dựng hợp đồng CSV/XML
+## 32. Workflow for Building CSV/XML Contracts
 
-1. Xác định consumer và mục đích trao đổi.
-2. Chọn CSV cho bảng phẳng hoặc XML cho cây phần tử/namespace theo nhu cầu.
-3. Định nghĩa wire contract độc lập với Java DTO.
-4. Chốt encoding, media type và version.
-5. Với CSV, chốt header, thứ tự cột, delimiter, quote, line ending và null sentinel.
-6. Với XML, chốt root, namespace URI, attribute/element, wrapper, order và XSD.
-7. Tạo DTO adapter phù hợp với từng format.
-8. Dùng CsvMapper/CsvSchema hoặc XmlMapper/XML annotations tường minh.
-9. Cấu hình parser bảo mật và giới hạn kích thước.
-10. Xác định validation, unknown field và error policy.
-11. Dùng MappingIterator/SequenceWriter hoặc StAX cho dữ liệu lớn.
-12. Viết fixture độc lập cho cả đọc và ghi.
-13. Kiểm tra schema evolution và tài liệu version cũ.
-14. Test qua HTTP, file hoặc message adapter thực tế.
-15. Lưu hợp đồng, fixture và version cùng release.
+1. Identify consumers and exchange purposes.
+2. Choose CSV for flat tables or XML for element/namespace trees as needed.
+3. Define wire contracts independent of Java DTOs.
+4. Lock down encoding, media types, and versions.
+5. For CSV, lock headers, column order, delimiters, quotes, line endings, and null sentinels.
+6. For XML, lock root, namespace URIs, attributes/elements, wrappers, ordering, and XSD.
+7. Build dedicated DTO adapters for each format.
+8. Use explicit `CsvMapper`/`CsvSchema` or `XmlMapper`/XML annotations.
+9. Configure hardened parsers and size limits.
+10. Define validation, unknown-field, and error policies.
+11. Use `MappingIterator`/`SequenceWriter` or StAX for large data.
+12. Write independent fixtures for both reading and writing.
+13. Test schema evolution and older document versions.
+14. Test via real HTTP, file, or message adapters.
+15. Store contracts, fixtures, and versions alongside releases.
 
-## 33. Nguyên tắc nên giữ
+## 33. Principles to Keep
 
-- CSV và XML là hai mô hình dữ liệu khác nhau; không áp một cách mapping chung cho cả hai.
-- Dùng jackson-dataformat-csv với CsvMapper và CsvSchema.
-- Dùng jackson-dataformat-xml với XmlMapper và annotation XML.
-- Đồng bộ dataformat module với Jackson core/databind qua BOM hoặc constraints.
-- Định nghĩa CSV header, thứ tự cột, delimiter, quote và null semantics tường minh.
-- Dùng row DTO phẳng cho CSV; flatten nested object bằng adapter có chủ đích.
-- Không tự tách CSV bằng String.split().
-- Quy định date/time, decimal, boolean và identifier theo wire format cố định.
-- Có policy formula injection riêng cho CSV export dành cho spreadsheet.
-- Định nghĩa XML root, namespace URI, attribute/element và collection wrapper.
-- Dùng namespace URI làm identity, không phụ thuộc prefix.
-- Dùng XSD validation khi hợp đồng yêu cầu schema XML.
-- Không giả định XmlMapper bảo toàn comment, mixed content hoặc toàn bộ XML infoset.
-- Vô hiệu hóa DTD/external entities khi xử lý XML không tin cậy.
-- Phân biệt readValue(InputStream, DTO) với xử lý từng record; dùng MappingIterator hoặc StAX khi cần streaming.
-- Test fixture độc lập hai chiều, schema validation và compatibility.
+- CSV and XML are distinct data models; never force one shared mapping onto both.
+- Use `jackson-dataformat-csv` with `CsvMapper` and `CsvSchema`.
+- Use `jackson-dataformat-xml` with `XmlMapper` and XML annotations.
+- Align dataformat modules with Jackson core/databind via BOM or constraints.
+- Define CSV headers, column order, delimiters, quotes, and null semantics explicitly.
+- Use flat row DTOs for CSV; flatten nested objects with intentional adapters.
+- Never split CSV manually with `String.split()`.
+- Specify fixed wire formats for dates/times, decimals, booleans, and identifiers.
+- Enforce separate formula-injection policies for spreadsheet-targeted CSV exports.
+- Define XML roots, namespace URIs, attributes/elements, and collection wrappers.
+- Use namespace URIs as identity, never depending on prefixes.
+- Use XSD validation when contracts require XML schemas.
+- Do not assume `XmlMapper` preserves comments, mixed content, or the full XML infoset.
+- Disable DTDs/external entities when processing untrusted XML.
+- Distinguish `readValue(InputStream, DTO)` from record-by-record processing; use `MappingIterator` or StAX when streaming.
+- Test independent bidirectional fixtures, schema validation, and compatibility.
 
-Đọc ghi CSV và XML bằng module tương ứng giúp Jackson tái sử dụng databind mà vẫn tôn trọng đặc điểm của từng định dạng. CsvMapper cần một CsvSchema rõ ràng để giữ ổn định cột và quy tắc text; XmlMapper cần annotation và namespace rõ ràng để tạo đúng cây element/attribute. Khi hợp đồng được mô tả độc lập với DTO, có fixture thực tế, validation và chính sách bảo mật, producer và consumer có thể trao đổi dữ liệu ổn định ngay cả khi model Java bên trong thay đổi.
-
+Reading and writing CSV and XML with their dedicated modules lets Jackson reuse databind while respecting each format's characteristics. `CsvMapper` needs an explicit `CsvSchema` to keep columns and text rules stable; `XmlMapper` needs explicit annotations and namespaces to produce exact element/attribute trees. When contracts are defined independently of DTOs, backed by real fixtures, validation, and security policies, producers and consumers can exchange data reliably even as internal Java models evolve.

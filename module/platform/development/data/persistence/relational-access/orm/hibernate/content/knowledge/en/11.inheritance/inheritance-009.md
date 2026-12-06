@@ -1,10 +1,10 @@
-# Chọn kết hợp đối tượng thay vì kế thừa khi quan hệ nghiệp vụ không phù hợp
+# Choosing Object Composition Over Inheritance When Business Relationships Do Not Fit
 
-## 1. Bài toán thiết kế: dùng kế thừa vì có vài thuộc tính giống nhau?
+## 1. The Design Problem: Using Inheritance Just Because of a Few Shared Attributes?
 
-Trong Hibernate ORM, một hệ phân cấp entity có thể ánh xạ xuống database bằng `@Inheritance`, `@MappedSuperclass` hoặc các cơ chế riêng của provider. Khả năng đó không có nghĩa **mọi quan hệ giữa hai khái niệm nghiệp vụ đều nên dùng `extends`**.
+In Hibernate ORM, an entity hierarchy can be mapped to a database using `@Inheritance`, `@MappedSuperclass`, or provider-specific mechanisms. That capability does not mean **every relationship between two business concepts should use `extends`**.
 
-Ví dụ một hệ thống bán hàng có khách hàng, người bán và nhân viên kiểm duyệt. Cả ba đều có email, tên hiển thị và mật khẩu đăng nhập. Một thiết kế dễ nghĩ tới là:
+For instance, an e-commerce system has customers, sellers, and moderators. All three have an email, display name, and login password. A tempting design is:
 
 ```java
 @Entity
@@ -21,9 +21,9 @@ public class Seller extends Account { /* ... */ }
 public class Moderator extends Account { /* ... */ }
 ```
 
-Nhưng nếu cùng một tài khoản vừa mua hàng, vừa bán hàng, và sau đó được cấp quyền kiểm duyệt, hệ phân cấp trên đặt ra câu hỏi khó: **một object có thể “đổi lớp” từ `Customer` sang `Seller` khi dữ liệu nghiệp vụ thay đổi không?** Trong mô hình JPA thông thường, kiểu entity được quyết định bởi mapping/class/discriminator; cập nhật một field không biến instance `Customer` thành instance `Seller` hay làm nó trở thành cả hai subtype.
+Yet if the same account buys goods, sells goods, and is later granted moderation privileges, this hierarchy poses a hard question: **can an object “change classes” from `Customer` to `Seller` when business data changes?** In standard JPA models, entity type is determined by mapping/class/discriminator; updating a field neither turns a `Customer` instance into a `Seller` instance nor lets it be both subtypes simultaneously.
 
-Thiết kế thích hợp hơn có thể là:
+A more suitable design might be:
 
 ```text
                       Account
@@ -35,25 +35,25 @@ Thiết kế thích hợp hơn có thể là:
                      ├── SELLER
                      └── MODERATOR
 
-Một Account có thể có nhiều role đồng thời;
-việc cấp/thu hồi role không đổi loại entity Account.
+One Account can hold multiple roles simultaneously;
+granting/revoking a role does not change the Account entity type.
 ```
 
-Đó là **kết hợp đối tượng** (*composition/object composition*): cấu trúc và hành vi của một đối tượng hình thành từ các thành phần mà nó sở hữu hoặc tham chiếu. Trong thiết kế Java, composition thường biểu diễn quan hệ **HAS-A**, **USES-A**, **PLAYS-A-ROLE** hoặc **IS-CONFIGURED-BY**. Kế thừa chỉ phù hợp nếu có quan hệ **IS-A** thực sự, ổn định và có ngữ nghĩa thay thế được.
+That is **object composition**: an object's structure and behavior are formed from the components it owns or references. In Java design, composition commonly expresses **HAS-A**, **USES-A**, **PLAYS-A-ROLE**, or **IS-CONFIGURED-BY** relationships. Inheritance fits only when there is a true, stable, substitutable **IS-A** relationship.
 
-Nội dung bài tập trung vào cách nhận ra một hệ phân cấp Hibernate không phản ánh đúng domain, các lựa chọn thay thế bằng `@Embedded`, association và delegation, cùng cách bảo vệ định danh, transaction, cascade và truy vấn sau khi chuyển sang composition.
+This lesson focuses on recognizing when a Hibernate hierarchy misrepresents the domain, alternatives using `@Embedded`, associations, and delegation, and how to safeguard identity, transactions, cascades, and queries after moving to composition.
 
-## 2. IS-A và HAS-A khác nhau ở đâu?
+## 2. How Do IS-A and HAS-A Differ?
 
-Kế thừa kiểu lớp:
+Class inheritance:
 
 ```java
 class SpecialOrder extends Order {}
 ```
 
-ngụ ý `SpecialOrder` **là một** `Order` và có thể được sử dụng ở những nơi yêu cầu `Order` theo hợp đồng của lớp cha.
+implies `SpecialOrder` **is an** `Order` and can be used wherever an `Order` is expected under the parent class's contract.
 
-Kết hợp:
+Composition:
 
 ```java
 class Order {
@@ -61,31 +61,31 @@ class Order {
 }
 ```
 
-ngụ ý `Order` **có một** phương thức giao hàng. `DeliveryMethod` không phải là một subtype của Order, và việc thay đổi phương thức giao hàng không cần thay đổi bản chất của entity `Order`.
+implies `Order` **has a** delivery method. `DeliveryMethod` is not a subtype of Order, and changing the delivery method does not require changing the nature of the `Order` entity.
 
-| Câu hỏi | Nghiêng về kế thừa | Nghiêng về composition |
+| Question | Favors Inheritance | Favors Composition |
 |---|---|---|
-| “X là một Y” có đúng theo ngôn ngữ nghiệp vụ? | Có, không phải chỉ do dùng chung field | X chỉ có/đóng vai trò/sử dụng Y |
-| X có thay thế Y mà không vi phạm invariant không? | Có, theo hợp đồng hành vi | Hành vi tùy cấu hình hoặc phụ thuộc đối tượng cộng tác |
-| Vai trò/loại của một đối tượng có đổi trong vòng đời không? | Hiếm khi, loại mang tính định danh ổn định | Thường thay đổi, bật/tắt hoặc tồn tại đồng thời |
-| Có thể kết hợp nhiều đặc tính cùng lúc không? | Một nhánh subtype cố định đủ biểu diễn | Nhiều vai trò, chính sách, tùy chọn độc lập |
-| Có cần query đa hình các subtype cùng một identity domain không? | Có | Có thể query owner hoặc thành phần theo quan hệ |
-| Có chỉ trùng vài field hoặc một đoạn code không? | Đây **chưa đủ** lý do dùng `extends` | Dùng value object, component, service hoặc utility |
-| Thành phần có thể được chia sẻ bởi nhiều owner không? | Hiếm khi có ý nghĩa subtype | Association tới entity tham chiếu dùng chung |
+| Is “X is a Y” true in domain language? | Yes, not merely due to shared fields | X merely has / plays the role of / uses Y |
+| Can X substitute for Y without breaking invariants? | Yes, under behavioral contracts | Behavior depends on configuration or collaborating objects |
+| Does an object's role/type change during its lifecycle? | Rarely; type represents stable identity | Frequently changes, toggles, or coexists |
+| Can multiple traits combine simultaneously? | A single fixed subtype branch suffices | Multiple independent roles, policies, and options |
+| Are polymorphic queries across subtypes sharing a domain identity needed? | Yes | Can query owners or components via relationships |
+| Do they merely share a few fields or a piece of code? | **Not enough** reason to use `extends` | Use value objects, components, services, or utilities |
+| Can the component be shared across multiple owners? | Rarely makes sense as a subtype | Association to a shared reference entity |
 
-Hãy thử hai câu:
+Test these two questions:
 
-> “Một hóa đơn đã thanh toán **là một kiểu hóa đơn khác** hay là **một hóa đơn có trạng thái đã thanh toán**?”
+> “Is a paid invoice **a different kind of invoice**, or **an invoice in a paid state**?”
 
-> “Một sản phẩm được giao qua hãng vận chuyển A **là một subtype của Product** hay **có một cấu hình/đơn vị vận chuyển**?”
+> “Is a product shipped via carrier A **a subtype of Product**, or does it **have a shipping configuration/carrier**?”
 
-Thông thường, trạng thái và cấu hình nên là thuộc tính hoặc object liên kết của entity, trừ khi domain thực sự xác định các loại thực thể bất biến với invariant và vòng đời khác nhau.
+Ordinarily, state and configuration should be attributes or associated objects of an entity, unless the domain truly defines immutable entity kinds with distinct invariants and lifecycles.
 
-## 3. Nguyên tắc thay thế được quan trọng hơn việc dùng chung code
+## 3. Substitutability Matters More Than Code Reuse
 
-Nguyên tắc Liskov Substitution Principle (LSP) nhấn mạnh: đối tượng của subtype phải dùng được ở nơi cần supertype mà không làm sai kỳ vọng hợp đồng.
+The Liskov Substitution Principle (LSP) emphasizes that a subtype instance must be usable wherever its supertype is expected without violating contract expectations.
 
-Ví dụ không phù hợp:
+An ill-fitting example:
 
 ```java
 abstract class Payment {
@@ -96,14 +96,14 @@ class CashOnDeliveryPayment extends Payment {
     @Override
     void capture() {
         throw new UnsupportedOperationException(
-                "COD không capture qua cổng thanh toán");
+                "COD is not captured through a payment gateway");
     }
 }
 ```
 
-Nếu nghiệp vụ đã hứa rằng mọi `Payment.capture()` sẽ xử lý capture, subtype trên phá hợp đồng. Đưa `CashOnDeliveryPayment` vào hierarchy chỉ vì đều “liên quan tới thanh toán” khiến một API chung không còn có nghĩa nhất quán.
+If business logic promises every `Payment.capture()` processes capture, this subtype breaks the contract. Placing `CashOnDeliveryPayment` into the hierarchy just because both “relate to payments” leaves the shared API without a consistent meaning.
 
-Có thể biểu diễn giao dịch thanh toán bằng một entity `Payment` với trạng thái và **phương thức xử lý** được chọn từ một component/policy phù hợp:
+A payment transaction can instead be modeled as one `Payment` entity with state and a **processing method** chosen from an appropriate component/policy:
 
 ```text
 Payment (entity: id, amount, state, methodCode)
@@ -113,30 +113,30 @@ Payment (entity: id, amount, state, methodCode)
     │       ├── BANK_TRANSFER
     │       └── CASH_ON_DELIVERY
     │
-    └── Application service chọn processor hợp lệ
+    └── Application service selects the valid processor
              ├── CardProcessor
              ├── BankTransferProcessor
              └── CashOnDeliveryProcessor
 ```
 
-Nếu các method thực sự có hợp đồng khác nhau, hãy dùng các interface chính xác như `OnlineCapturablePaymentMethod`, `RefundablePaymentMethod` hoặc tách command `captureOnlinePayment` khỏi `markCashCollected`. Composition không có nghĩa phải tạo một interface khổng lồ bao gồm cả các operation không hợp lệ đối với một số thành phần.
+If methods genuinely have distinct contracts, use precise interfaces such as `OnlineCapturablePaymentMethod`, `RefundablePaymentMethod`, or separate the `captureOnlinePayment` command from `markCashCollected`. Composition does not mean creating one giant interface containing operations invalid for some components.
 
-### Một dấu hiệu thiết kế chưa tốt
+### A Sign of Poor Design
 
-Khi subclass phải override method chỉ để ném `UnsupportedOperationException`, thường xuyên kiểm tra `instanceof` để tránh lỗi, hoặc dùng cast về subtype trước khi gọi nghiệp vụ, hãy xem lại quan hệ IS-A. Có thể parent đang mô tả khái niệm quá rộng hoặc các đặc tính thực ra là vai trò/chính sách có thể kết hợp.
+When subclasses must override methods solely to throw `UnsupportedOperationException`, code constantly checks `instanceof` to avoid errors, or callers downcast to subtypes before invoking business logic, re-examine the IS-A relationship. The parent may describe an overly broad concept, or the traits may actually be composable roles/policies.
 
-## 4. Kế thừa entity trong Hibernate mang theo chi phí gì?
+## 4. What Costs Does Entity Inheritance Carry in Hibernate?
 
-Hibernate hỗ trợ một số chiến lược ánh xạ inheritance, mỗi chiến lược có tác động khác nhau lên schema và SQL:
+Hibernate supports several inheritance mapping strategies, each affecting schemas and SQL differently:
 
-| Chiến lược | Cấu trúc quan hệ | Lợi ích | Đánh đổi khi hierarchy không phù hợp |
+| Strategy | Relational Structure | Benefits | Trade-offs When Hierarchy Fits Poorly |
 |---|---|---|---|
-| `SINGLE_TABLE` | Một bảng cho toàn hierarchy, thường có discriminator | Query polymorphic đơn giản; không cần join subtype | Nhiều cột chỉ áp dụng cho từng subtype, nullability/constraint phức tạp |
-| `JOINED` | Bảng gốc và bảng riêng cho từng subtype; khóa liên kết theo ID | Chuẩn hóa các field đặc thù | Query subtype/polymorphic có join; chuyển loại entity không đơn giản |
-| `TABLE_PER_CLASS` | Mỗi concrete subtype có bảng riêng | Cột riêng rõ cho từng subtype | Query đa hình có thể cần UNION, identity generation và FK đến toàn hierarchy khó hơn |
-| `@MappedSuperclass` | Copy mapping field xuống bảng entity con; không tạo entity gốc | Tái sử dụng mapping của các field chung | Không có polymorphic entity query tới mapped superclass; vẫn là Java inheritance |
+| `SINGLE_TABLE` | One table for the whole hierarchy, usually with a discriminator | Simple polymorphic queries; no subtype joins needed | Many subtype-specific columns; complex nullability/constraints |
+| `JOINED` | Root table plus separate tables per subtype; linked by ID | Normalized specific fields | Subtype/polymorphic queries involve joins; switching entity types is awkward |
+| `TABLE_PER_CLASS` | Each concrete subtype has its own table | Clean separate columns per subtype | Polymorphic queries may need UNION; harder identity generation and hierarchy-wide FKs |
+| `@MappedSuperclass` | Copies field mappings down to child entity tables; creates no root entity | Reuses mappings for shared fields | No polymorphic entity queries against mapped superclass; still Java inheritance |
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.DiscriminatorColumn;
@@ -168,13 +168,13 @@ public class Letter extends Document {
 }
 ```
 
-Một câu truy vấn `select d from Document d` có thể trả cả `Report` và `Letter` theo runtime type được xác định từ mapping/discriminator. Điều này hợp lý **nếu một report thực sự là một document và một letter thực sự là một document**, cùng chung identity/lifecycle contract.
+A query `select d from Document d` can return both `Report` and `Letter` with runtime types resolved from mapping/discriminator. This makes sense **if a report truly is a document and a letter truly is a document**, sharing an identity/lifecycle contract.
 
-Nhưng nếu chỉ vì `Customer`, `Partner` và `Staff` có field `email` mà lập hierarchy, mọi thay đổi nghiệp vụ về vai trò buộc phải giải quyết ở tầng kiểu entity, discriminator hoặc migration. Chi phí này không mang lại giá trị nếu domain chỉ cần một Account cùng nhiều role.
+Yet building a hierarchy merely because `Customer`, `Partner`, and `Staff` all have an `email` field forces every role-related business change to be solved at the entity-type, discriminator, or migration level. That cost brings no value when the domain only needs one Account with multiple roles.
 
-### 4.1. @MappedSuperclass không phải một quan hệ domain tự động đúng
+### 4.1. @MappedSuperclass Is Not Automatically a Valid Domain Relationship
 
-Một lớp nền:
+A base class:
 
 ```java
 import jakarta.persistence.Column;
@@ -191,22 +191,22 @@ public abstract class AuditedEntity {
 }
 ```
 
-giúp tái sử dụng mapping chung trong nhiều entity. Tuy vậy, `AuditedEntity` không tự là một entity có bảng/ID để query đa hình, và dùng `extends AuditedEntity` không biến các entity thành một khái niệm nghiệp vụ chung.
+helps reuse shared mappings across multiple entities. Still, `AuditedEntity` is not itself an entity with a table/ID for polymorphic querying, and `extends AuditedEntity` does not turn those entities into one unified business concept.
 
-Khi chỉ tái sử dụng `createdBy`, `createdAt` hoặc những field audit, cân nhắc embedded component `AuditInfo` hoặc listener tùy yêu cầu. Chọn `@MappedSuperclass` khi muốn dùng chung **mapping kỹ thuật** một cách có chủ ý, không xem nó là bằng chứng cho quan hệ IS-A trong domain.
+When only reusing `createdBy`, `createdAt`, or audit fields, consider an embedded `AuditInfo` component or listener as needed. Choose `@MappedSuperclass` deliberately to share **technical mappings**, without mistaking it for proof of a domain IS-A relationship.
 
-### 4.2. Entity type không giống một trạng thái thay đổi được
+### 4.2. Entity Type Is Not Like a Mutable Status
 
-Với inheritance entity, discriminator hoặc bảng subtype biểu diễn **loại entity**. Một record đã được lưu là subtype nào thường không thể “đổi runtime class” bằng `setStatus()`. Muốn đổi subtype có thể phải tạo/xóa entity, cập nhật discriminator và dữ liệu subtype qua migration phức tạp, làm ảnh hưởng FK, cache, cascade và semantics của ID.
+In entity inheritance, the discriminator or subtype table represents the **entity type**. A record already persisted as one subtype normally cannot “change runtime class” via `setStatus()`. Switching subtypes may require deleting/creating entities and updating discriminators and subtype data through complex migrations, impacting FKs, caches, cascades, and ID semantics.
 
-Nếu trạng thái có thể thay đổi theo thời gian, mô hình state trong entity thường phản ánh đúng nghiệp vụ hơn.
+If status changes over time, modeling state inside the entity reflects the domain far better.
 
-## 5. Bài toán chính: không biến trạng thái hóa đơn thành các lớp con
+## 5. Core Case Study: Do Not Turn Invoice States into Subclasses
 
-Xét một hóa đơn chuyển lần lượt qua `DRAFT → ISSUED → PAID`, đôi khi `CANCELLED`. Thiết kế kém phù hợp:
+Consider an invoice progressing through `DRAFT → ISSUED → PAID`, and occasionally `CANCELLED`. An ill-suited design:
 
 ```java
-// Ví dụ phản diện:
+// Anti-pattern example:
 @Entity
 @Inheritance(strategy = InheritanceType.JOINED)
 public abstract class Invoice { /* ... */ }
@@ -221,17 +221,17 @@ public class IssuedInvoice extends Invoice { /* ... */ }
 public class PaidInvoice extends Invoice { /* ... */ }
 ```
 
-Vấn đề:
+Problems:
 
-- Một hóa đơn giữ cùng số chứng từ và identity trong suốt vòng đời; nó **không trở thành một thực thể mới** mỗi khi đổi trạng thái.
-- Query `Invoice` phải hiểu hierarchy dù các loại trên chỉ là một trục trạng thái.
-- Chuyển trạng thái trên cùng managed entity không thể đổi Java class từ `DraftInvoice` sang `PaidInvoice`.
-- Foreign key tới invoice và audit trail sẽ khó xử lý nếu ứng dụng phải xóa subtype cũ và tạo subtype mới.
-- Thêm trạng thái `OVERDUE` hoặc `PARTIALLY_PAID` khiến hierarchy phình ra.
+- An invoice keeps the same document number and identity throughout its lifecycle; it **does not become a new entity** on every status transition.
+- Querying `Invoice` must traverse the hierarchy even though those classes represent only a status axis.
+- Transitioning state on the same managed entity cannot change its Java class from `DraftInvoice` to `PaidInvoice`.
+- Foreign keys pointing to invoices and audit trails become painful if the application must delete the old subtype and create a new one.
+- Adding `OVERDUE` or `PARTIALLY_PAID` bloats the hierarchy.
 
-### 5.1. Model dùng một entity cùng trạng thái
+### 5.1. Modeling with One Entity and a Status
 
-DDL PostgreSQL minh họa:
+Illustrative PostgreSQL DDL:
 
 ```sql
 CREATE TABLE invoices (
@@ -301,7 +301,7 @@ public class Invoice {
                 || totalAmount == null || totalAmount.signum() < 0
                 || currencyCode == null || currencyCode.length() != 3) {
             throw new IllegalArgumentException(
-                    "Thông tin hóa đơn không hợp lệ");
+                    "Invalid invoice details");
         }
         this.invoiceNo = invoiceNo;
         this.totalAmount = totalAmount;
@@ -316,7 +316,7 @@ public class Invoice {
     public void issue() {
         if (status != InvoiceStatus.DRAFT) {
             throw new IllegalStateException(
-                    "Chỉ hóa đơn nháp mới được phát hành");
+                    "Only draft invoices can be issued");
         }
         status = InvoiceStatus.ISSUED;
     }
@@ -324,7 +324,7 @@ public class Invoice {
     public void markPaid() {
         if (status != InvoiceStatus.ISSUED) {
             throw new IllegalStateException(
-                    "Chỉ hóa đơn đã phát hành mới được thanh toán");
+                    "Only issued invoices can be paid");
         }
         status = InvoiceStatus.PAID;
     }
@@ -333,16 +333,16 @@ public class Invoice {
         if (status != InvoiceStatus.DRAFT
                 && status != InvoiceStatus.ISSUED) {
             throw new IllegalStateException(
-                    "Không thể hủy hóa đơn ở trạng thái hiện tại");
+                    "Cannot cancel invoice in current state");
         }
         status = InvoiceStatus.CANCELLED;
     }
 }
 ```
 
-Các class/enum ở trên thuộc package minh họa; trong Java thật, `InvoiceStatus` và `Invoice` public cần đặt trong file riêng cùng tên. Việc dùng enum với `@Enumerated(EnumType.STRING)` giúp giá trị database đọc được; khi đổi tên enum phải chuẩn bị migration tương ứng.
+The classes/enums above belong to an illustrative package; in real Java projects, public `InvoiceStatus` and `Invoice` must reside in separate files with matching names. Using an enum with `@Enumerated(EnumType.STRING)` keeps database values readable; renaming enum constants requires a matching migration.
 
-Trong transaction:
+In a transaction:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -352,19 +352,19 @@ import org.springframework.transaction.annotation.Transactional;
 public void payInvoice(Long invoiceId) {
     Invoice invoice = entityManager.find(Invoice.class, invoiceId);
     if (invoice == null) {
-        throw new IllegalArgumentException("Không tìm thấy hóa đơn");
+        throw new IllegalArgumentException("Invoice not found");
     }
     invoice.markPaid();
-    // Entity vẫn giữ id và runtime class Invoice.
-    // Hibernate dirty checking → UPDATE status, version khi flush/commit.
+    // Entity retains its id and runtime class Invoice.
+    // Hibernate dirty checking → UPDATE status, version on flush/commit.
 }
 ```
 
-Một entity giữ cùng `id` trong suốt vòng đời, `@Version` giúp phát hiện conflict khi hai transaction cập nhật cùng hóa đơn. Database vẫn cần những constraint/invariant phù hợp; nếu có nhiều đường ghi bỏ qua method, `markPaid()` ở Java không tự bảo vệ mọi thay đổi từ native SQL, bulk update hoặc hệ thống ngoài.
+One entity keeps the same `id` throughout its lifecycle, and `@Version` detects conflicts when two transactions update the same invoice concurrently. The database still requires suitable constraints/invariants; if multiple write paths bypass methods, Java's `markPaid()` alone cannot protect changes from native SQL, bulk updates, or external systems.
 
-### 5.2. Nếu các trạng thái có hành vi khác nhau rõ rệt thì sao?
+### 5.2. What If States Have Distinctly Different Behaviors?
 
-Vẫn có thể dùng **composition với policy/state object**:
+You can still use **composition with policy/state objects**:
 
 ```java
 public interface InvoiceActionPolicy {
@@ -389,28 +389,28 @@ public final class PaidInvoicePolicy implements InvoiceActionPolicy {
 }
 ```
 
-Đây là các **đối tượng hành vi Java thông thường**, không nhất thiết là `@Entity`. Service có thể chọn policy theo `InvoiceStatus` đã lưu. Hệ thống tránh tạo lớp con Hibernate cho mỗi trạng thái, nhưng vẫn có chỗ tổ chức logic phức tạp theo trạng thái.
+These are **regular Java behavior objects**, not necessarily `@Entity` classes. A service can select the policy from the stored `InvoiceStatus`. The system avoids creating Hibernate subclasses for each status while keeping complex per-state logic cleanly organized.
 
-Không giữ một reference policy Java bất kỳ trong field persistent của entity mà mong Hibernate tự ánh xạ nó. Nếu dùng field cho object xử lý runtime, có thể đặt `@Transient` khi phù hợp hoặc để service/domain layer tạo policy từ state được lưu.
+Do not hold an arbitrary Java policy reference in a persistent entity field expecting Hibernate to map it automatically. If holding a runtime handler field on the object, mark it `@Transient` where appropriate or let the service/domain layer resolve the policy from persisted state.
 
-## 6. Composition trong Hibernate gồm những hình thức nào?
+## 6. What Forms Does Composition Take in Hibernate?
 
-“Composition” trong thiết kế hướng đối tượng không tương đương duy nhất một annotation ORM. Một component có thể được nhúng như giá trị, là entity phụ thuộc, là entity chia sẻ hoặc là object service không được persist.
+“Composition” in object-oriented design does not correspond to a single ORM annotation. A component may be embedded as a value, be a dependent entity, be a shared entity, or be an unpersisted service object.
 
-| Quan hệ domain | Cách biểu diễn | Khi thích hợp | Ownership/lifecycle |
+| Domain Relationship | Representation | When Appropriate | Ownership/Lifecycle |
 |---|---|---|---|
-| Owner **có một giá trị** | `@Embedded` + `@Embeddable` | Địa chỉ, khoảng thời gian, giá trị tiền, cấu hình nhỏ | Giá trị sống theo owner; thường không có ID riêng |
-| Owner **có nhiều giá trị** | `@ElementCollection` | Danh sách tag, một vài số điện thoại | Các element thuộc owner; không có entity identity riêng |
-| Owner **có entity phụ thuộc** | `@OneToOne` hoặc `@OneToMany` | Hồ sơ phụ, dòng đơn hàng, thông tin phê duyệt có ID | Cân nhắc cascade/orphanRemoval theo domain |
-| Entity **tham chiếu entity dùng chung** | `@ManyToOne`, `@ManyToMany` | Loại tiền, vai trò, danh mục, nhà cung cấp | Không cascade remove tùy tiện tới entity dùng chung |
-| Owner **dùng hành vi khác nhau** | Java interface + strategy/delegation | Pricing, gửi thông báo, thanh toán qua provider | Service/container tạo và sở hữu; không nhất thiết là mapping |
-| Chỉ muốn dùng chung field/mapping | `@MappedSuperclass` hoặc embedded component | Audit fields, metadata | Lựa chọn kỹ thuật; không tự là domain subtype |
+| Owner **has one value** | `@Embedded` + `@Embeddable` | Address, date range, monetary amount, small config | Value lives with owner; usually has no separate ID |
+| Owner **has multiple values** | `@ElementCollection` | Tag list, a few phone numbers | Elements belong to owner; no separate entity identity |
+| Owner **has dependent entities** | `@OneToOne` or `@OneToMany` | Supplementary profile, order lines, approval record with ID | Evaluate cascade/orphanRemoval per domain |
+| Entity **references shared entity** | `@ManyToOne`, `@ManyToMany` | Currency, role, category, supplier | Do not cascade remove arbitrarily to shared entities |
+| Owner **uses varying behavior** | Java interface + strategy/delegation | Pricing, notifications, payment via providers | Created and owned by service/container; not necessarily mapped |
+| Only want to share fields/mappings | `@MappedSuperclass` or embedded component | Audit fields, metadata | Technical choice; not a domain subtype by itself |
 
-Khi nói “ưu tiên composition”, cần xác định **thành phần có identity và vòng đời riêng hay không**, có được chia sẻ giữa nhiều parent hay không, và liệu component cần được Hibernate quản lý như một entity hay chỉ là value object.
+When saying “favor composition,” clarify **whether the component has its own identity and lifecycle**, whether it is shared across multiple parents, and whether Hibernate should manage it as an entity or simply as a value object.
 
-## 7. @Embeddable: tách giá trị mà không tạo hierarchy entity
+## 7. @Embeddable: Extracting Values Without Creating an Entity Hierarchy
 
-Giả sử tài khoản cần lưu địa chỉ thanh toán. `Address` không phải một loại `Account`; Account **có một** Address.
+Suppose an account needs to store a billing address. `Address` is not a kind of `Account`; an Account **has an** Address.
 
 ```java
 package com.example.accounts.domain;
@@ -435,7 +435,7 @@ public class PostalAddress {
                          String postalCode) {
         if (street == null || street.isBlank()
                 || city == null || city.isBlank()) {
-            throw new IllegalArgumentException("Địa chỉ không hợp lệ");
+            throw new IllegalArgumentException("Invalid address");
         }
         this.street = street;
         this.city = city;
@@ -478,28 +478,28 @@ public class CustomerAccount {
 }
 ```
 
-Trong mapping cơ bản, các field của `PostalAddress` thường được lưu thành cột trên bảng `CustomerAccount`. Nếu cùng entity có hai địa chỉ (billing/shipping) cần dùng `@AttributeOverride(s)` để đặt tên cột không trùng. Không phải cứ `@Embeddable` là tự tạo một bảng riêng.
+In basic mappings, the fields of `PostalAddress` are stored as columns on the `CustomerAccount` table. If the same entity has two addresses (billing/shipping), use `@AttributeOverride(s)` to avoid column name collisions. `@Embeddable` does not automatically create a separate table.
 
-Giá trị nhúng thường **không có identity database độc lập**. Hai owner có địa chỉ giống nhau vẫn có hai bộ giá trị thuộc hai owner. Khi đổi địa chỉ, ứng dụng có thể thay toàn bộ `PostalAddress`; dirty checking của owner xử lý cập nhật trong transaction.
+Embedded values normally **have no independent database identity**. Two owners sharing an identical address still hold two distinct sets of values belonging to two owners. When changing an address, the application can replace the entire `PostalAddress`; the owner's dirty checking handles the update within the transaction.
 
-### Khi không nên dùng @Embedded
+### When Not to Use @Embedded
 
-Nếu địa chỉ:
+If an address:
 
-- Có ID được nhiều entity tham chiếu;
-- Có quy trình xác minh, lịch sử và quyền sửa riêng;
-- Cần phân trang, tìm kiếm và quản trị độc lập;
-- Có vòng đời không phụ thuộc trực tiếp owner;
+- Has an ID referenced by multiple entities;
+- Has its own verification workflow, history, and edit permissions;
+- Requires independent pagination, searching, and administration;
+- Has a lifecycle independent of the owner;
 
-thì `Address` có thể cần là entity riêng. Ngược lại, bản chụp địa chỉ giao hàng của một đơn hàng thường nên là value object để giữ đúng địa chỉ tại thời điểm đặt, thay vì liên kết động đến địa chỉ hiện tại của khách hàng.
+then `Address` may need to be a separate entity. Conversely, a shipping address snapshot on an order should typically be a value object so it preserves the exact address at placement time rather than dynamically linking to the customer's current address.
 
-### Value object “bất biến” và Hibernate
+### “Immutable” Value Objects and Hibernate
 
-Một `@Embeddable` có thể thiết kế API không có setter public và thay bằng instance mới. Nhưng trong mapping JPA truyền thống, provider vẫn cần cơ chế khởi tạo/điền field; không nên mặc nhiên dùng `final class` với mọi field `final` rồi cho rằng Hibernate phiên bản nào cũng xử lý được. Một số Hibernate version hỗ trợ record embeddable, nhưng khả năng đó phụ thuộc version/mapping và không có nghĩa record hợp làm `@Entity`.
+An `@Embeddable` can expose an API without public setters and be replaced with a new instance. However, in traditional JPA mappings, the provider still needs a way to instantiate/populate fields; do not blindly make a `final class` with all `final` fields assuming every Hibernate version handles it. Some Hibernate versions support record embeddables, though support depends on version/mapping and does not make records suitable as `@Entity`.
 
-## 8. Association: component có identity riêng
+## 8. Associations: Components with Their Own Identity
 
-Một order có thể gắn với **một phương thức giao hàng** được quản trị tập trung:
+An order can link to a centrally managed **delivery method**:
 
 ```text
 Order
@@ -511,7 +511,7 @@ Order
                                └── displayName
 ```
 
-Nếu `DeliveryMethod` là dữ liệu tham chiếu dùng chung cho nhiều order, `@ManyToOne` phù hợp hơn tạo subtype `ExpressOrder`, `StandardOrder`, `PickupOrder`:
+If `DeliveryMethod` is shared reference data across many orders, `@ManyToOne` fits far better than creating subtypes `ExpressOrder`, `StandardOrder`, `PickupOrder`:
 
 ```java
 @Entity
@@ -545,14 +545,14 @@ public class Order {
 
     public void chooseDeliveryMethod(DeliveryMethod method) {
         if (method == null) {
-            throw new IllegalArgumentException("Thiếu phương thức giao hàng");
+            throw new IllegalArgumentException("Missing delivery method");
         }
         this.deliveryMethod = method;
     }
 }
 ```
 
-DDL khái quát:
+General DDL:
 
 ```sql
 CREATE TABLE delivery_methods (
@@ -569,13 +569,13 @@ CREATE TABLE orders (
 );
 ```
 
-Mỗi order có thể đổi sang phương thức khác bằng cách thay FK trong transaction; runtime type của `Order` không đổi. Có thể thêm phương thức giao hàng mới bằng dữ liệu cấu hình nếu các quy tắc xử lý chung đã hỗ trợ. Nếu phát sinh thuật toán tính phí riêng, kết hợp với policy/service tương ứng thay vì lập thêm subtype Order cho từng nhà cung cấp.
+Each order can switch to another method by updating the FK in a transaction; the runtime type of `Order` never changes. New delivery methods can be added as configuration data when shared processing rules already support them. If specialized fee algorithms arise, pair them with appropriate policies/services instead of adding Order subtypes per carrier.
 
-**Không đặt `CascadeType.REMOVE`/`ALL` lên `Order.deliveryMethod` chỉ vì muốn Hibernate “lưu tất cả”**: `DeliveryMethod` là entity chia sẻ; xóa một Order không được xóa phương thức giao hàng mà các Order khác đang sử dụng.
+**Do not place `CascadeType.REMOVE`/`ALL` on `Order.deliveryMethod` just because you want Hibernate to “save everything”**: `DeliveryMethod` is a shared entity; deleting one Order must not delete a delivery method still used by other Orders.
 
-### Entity phụ thuộc thực sự: @OneToOne và orphanRemoval
+### Truly Dependent Entities: @OneToOne and orphanRemoval
 
-Khi component có ID/lifecycle phụ thuộc owner, `@OneToOne(cascade = ..., orphanRemoval = true)` có thể hợp lý. Ví dụ `Account` có `AccountProfile`, profile tồn tại chỉ khi tài khoản tồn tại.
+When a component has an ID/lifecycle dependent on the owner, `@OneToOne(cascade = ..., orphanRemoval = true)` can make sense. For example, `Account` has `AccountProfile`, where the profile exists only while the account exists.
 
 ```java
 @Entity
@@ -614,17 +614,17 @@ public class Account {
 }
 ```
 
-Đoạn trên minh họa association một-một và vòng đời phụ thuộc; trong thực tế cần quyết định vị trí FK (owner hay profile), nullability và thứ tự SQL khi thay profile có unique constraint. `orphanRemoval=true` có nghĩa profile cũ có thể bị xóa khi thay reference; chỉ dùng nếu profile **thật sự thuộc riêng Account và phải biến mất khi rời owner**.
+This snippet illustrates a one-to-one association and dependent lifecycle; in practice, decide FK placement (owner or profile), nullability, and SQL ordering when replacing profiles under a unique constraint. `orphanRemoval=true` means the old profile can be deleted when replaced; use it only if the profile **truly belongs exclusively to the Account and must disappear when detached from its owner**.
 
-Nếu profile cần được chuyển sang owner khác hoặc dùng chung, không chọn orphan removal như trên. Khi đó quan hệ và lifecycle phải được thiết kế khác.
+If the profile may transfer to another owner or be shared, do not choose orphan removal as shown above. Design the relationship and lifecycle differently in that case.
 
-## 9. Vai trò linh hoạt: Account có nhiều role thay vì các subtype
+## 9. Flexible Roles: Account with Multiple Roles Instead of Subtypes
 
-Quay lại ví dụ Account. Giả sử một user có thể đồng thời mua và bán, vai trò có thể được cấp/thu hồi. Khi đó role là **một thuộc tính/quan hệ động**, không phải một lớp con cố định.
+Returning to the Account example: suppose a user can simultaneously buy and sell, and roles can be granted/revoked. Here, a role is a **dynamic attribute/relationship**, not a fixed subclass.
 
-### 9.1. Cách đơn giản: enum role như tập hợp giá trị
+### 9.1. Simple Approach: Role Enum as a Value Set
 
-Nếu vai trò là danh sách nhỏ, ổn định, không cần metadata riêng:
+If roles are a small, stable list without per-assignment metadata:
 
 ```java
 public enum AccountRole {
@@ -662,7 +662,7 @@ public class Account {
 }
 ```
 
-Giả sử import `java.util.HashSet`, `Set`, `Objects` và các Jakarta annotations tương ứng. DDL:
+Assume imports for `java.util.HashSet`, `Set`, `Objects`, and the matching Jakarta annotations. DDL:
 
 ```sql
 CREATE TABLE accounts (
@@ -677,11 +677,11 @@ CREATE TABLE account_roles (
 );
 ```
 
-Một account có thể có nhiều role. Khi role bị thu hồi, Hibernate thay đổi collection table trong transaction. Đây là một tập hợp **giá trị** gắn với Account; từng role assignment không có entity ID riêng trong mô hình đơn giản này.
+One account can hold multiple roles. When a role is revoked, Hibernate updates the collection table within the transaction. This is a set of **values** attached to Account; individual role assignments have no separate entity ID in this simple model.
 
-### 9.2. Khi việc cấp role có metadata: entity liên kết
+### 9.2. When Role Grants Carry Metadata: Associative Entity
 
-Nếu cần biết **ai** cấp quyền, **khi nào**, **đến bao giờ**, hoặc quyền cần phê duyệt, mỗi lần cấp quyền có vòng đời riêng. Khi đó chuyển sang entity `RoleAssignment`:
+If you need to know **who** granted the privilege, **when**, **until when**, or require approval, each grant has its own lifecycle. Switch to a `RoleAssignment` entity:
 
 ```text
 Account (1)
@@ -749,21 +749,21 @@ public class RoleAssignment {
 }
 ```
 
-Ví dụ giả định có import `java.time.Instant`, `java.util.Objects`, các Jakarta annotations, và sử dụng entity `Account` phiên bản dành cho mô hình liên kết (thay collection giá trị `roles` bằng quan hệ đến assignments). **Không ánh xạ đồng thời hai mô hình trên cùng bảng chỉ để “hỗ trợ cả hai”**; đây là hai phương án thay thế nhau.
+This example assumes imports for `java.time.Instant`, `java.util.Objects`, Jakarta annotations, and an `Account` entity tailored to the association model (replacing the `roles` value collection with assignment relationships). **Do not map both models simultaneously onto the same tables just to “support both”**; they are two alternative designs.
 
-Nếu muốn lưu lịch sử cấp/thu hồi nhiều lần cùng một role, unique constraint trên `(account_id, role_code)` không còn phù hợp cho mọi row: cần xác định cách đánh dấu assignment active, bảng lịch sử riêng, partial unique index theo trạng thái hoặc ràng buộc khác tùy database.
+If you need to keep grant/revocation history across multiple cycles of the same role, a unique constraint on `(account_id, role_code)` across all rows no longer fits: decide how to mark active assignments, use a separate history table, a status-filtered partial unique index, or another constraint suited to your database.
 
-**Ưu thế của composition:** cấp role mới không yêu cầu thay runtime class hay discriminator của Account. Entity `RoleAssignment` có thể được truy vấn, kiểm tra hiệu lực và audit theo nhu cầu, trong khi Account giữ định danh ổn định.
+**Advantage of composition:** granting a new role does not require changing the runtime class or discriminator of Account. The `RoleAssignment` entity can be queried, checked for validity, and audited as needed while Account preserves a stable identity.
 
-### 9.3. Phân quyền không chỉ là có record role
+### 9.3. Authorization Is More Than Having a Role Record
 
-Role là dữ liệu đầu vào cho authorization; việc có quan hệ `Account → RoleAssignment` không tự chặn một HTTP request truy cập tài nguyên của người khác. Tầng security/service phải kiểm tra role hiệu lực, quyền trên đối tượng cụ thể, tenant và trạng thái account. Khi thu hồi role trong transaction, cache/token đã phát hành có thể cần chính sách đồng bộ riêng.
+Roles are inputs to authorization; having an `Account → RoleAssignment` relationship does not by itself block an HTTP request from accessing another user's resource. The security/service layer must verify active roles, object-level permissions, tenant scope, and account status. When a role is revoked in a transaction, already-issued caches/tokens may require a separate synchronization policy.
 
-## 10. Kết hợp thuật toán qua Strategy và delegation
+## 10. Composing Algorithms via Strategy and Delegation
 
-Không phải thành phần nào của domain cũng cần lưu thành bảng. Một sản phẩm có chính sách tính chiết khấu khác nhau có thể giữ cấu hình bền vững trong entity, còn thuật toán do Java object độc lập thực thi.
+Not every domain component needs to be stored as a table. A product with varying discount calculation policies can store persistent configuration in the entity while a standalone Java object executes the algorithm.
 
-Thiết kế kế thừa nhiều nhánh dễ phình:
+A multi-branch inheritance design bloats easily:
 
 ```text
 Product
@@ -773,9 +773,9 @@ Product
   └── NoDiscountProduct
 ```
 
-Nếu cùng một sản phẩm vừa có khuyến mãi theo mùa vừa có coupon, class hierarchy một chiều không biểu diễn tự nhiên các quy tắc có thể kết hợp. Nếu chỉ cần đổi chính sách mà không đổi identity sản phẩm, subtype lại càng bất tiện.
+If the same product has both a seasonal promotion and a coupon, a single-axis class hierarchy cannot naturally express combinable rules. If only the policy needs to change without altering the product's identity, subtypes are even more inconvenient.
 
-### 10.1. Value object lưu cấu hình
+### 10.1. Value Object Storing Configuration
 
 ```java
 public enum DiscountKind {
@@ -800,7 +800,7 @@ public class DiscountConfig {
                 || (kind == DiscountKind.PERCENTAGE
                     && value.compareTo(new BigDecimal("100")) > 0)) {
             throw new IllegalArgumentException(
-                    "Cấu hình chiết khấu không hợp lệ");
+                    "Invalid discount configuration");
         }
     }
 
@@ -809,9 +809,9 @@ public class DiscountConfig {
 }
 ```
 
-`DiscountConfig` là value object thuộc về sản phẩm hoặc một chương trình khuyến mãi, không cần trở thành subtype của `Product`. Các ví dụ Java giả định import `BigDecimal`, `Objects` và các annotation.
+`DiscountConfig` is a value object belonging to a product or promotion, with no need to become a subtype of `Product`. The Java snippets assume imports for `BigDecimal`, `Objects`, and annotations.
 
-### 10.2. Strategy xử lý hành vi
+### 10.2. Strategy Handling Behavior
 
 ```java
 import java.math.BigDecimal;
@@ -847,7 +847,7 @@ public final class NoDiscount implements DiscountPolicy {
 }
 ```
 
-Service chọn strategy từ persisted configuration:
+Service selecting a strategy from persisted configuration:
 
 ```java
 public final class PriceCalculator {
@@ -865,83 +865,83 @@ public final class PriceCalculator {
         DiscountPolicy policy = policies.get(config.getKind());
         if (policy == null) {
             throw new IllegalArgumentException(
-                    "Chính sách chiết khấu không được hỗ trợ");
+                    "Unsupported discount policy");
         }
         return policy.apply(original, config.getValue());
     }
 }
 ```
 
-Ví dụ giả định import `java.util.Map`, `BigDecimal`; kết quả tính tiền cần quy tắc rounding/currency chính xác ở tầng nghiệp vụ. Có thể dùng dependency injection thay `new` strategy trực tiếp.
+This snippet assumes imports for `java.util.Map`, `BigDecimal`; monetary calculations require exact business rounding/currency rules. Dependency injection can be used instead of instantiating strategies directly with `new`.
 
-Ở đây các subclass `PercentageDiscount`, `FixedAmountDiscount`, `NoDiscount` **là polymorphism Java hợp lệ** theo interface `DiscountPolicy`; nhưng chúng **không phải JPA entity inheritance hierarchy**. Dùng composition không có nghĩa loại bỏ mọi kế thừa hoặc interface; nó đặt tính đa hình ở đúng tầng trách nhiệm.
+Here, `PercentageDiscount`, `FixedAmountDiscount`, and `NoDiscount` **are valid Java polymorphism** under the `DiscountPolicy` interface; yet they are **not a JPA entity inheritance hierarchy**. Favoring composition does not mean eliminating all inheritance or interfaces; it places polymorphism at the right layer of responsibility.
 
-Nếu nhiều chính sách có thể xếp chồng, domain có thể lưu danh sách discount rule và một policy pipeline có thứ tự/điều kiện rõ ràng. Không tạo subclass entity cho mọi tổ hợp `SeasonalAndCouponAndMemberDiscountProduct`.
+If multiple policies can stack, the domain can persist a list of discount rules and use an ordered/conditional policy pipeline. Never create entity subclasses for every combination like `SeasonalAndCouponAndMemberDiscountProduct`.
 
-### 10.3. Chú ý ranh giới persist và runtime
+### 10.3. Note the Persistence vs. Runtime Boundary
 
-Nếu entity có field:
+If an entity has a field:
 
 ```java
 private DiscountPolicy discountPolicy;
 ```
 
-Hibernate không tự biết lưu một interface Java thành cột nào. Phương án thông thường là persist `DiscountConfig` hoặc quan hệ tới `DiscountRule @Entity`, rồi ở service ánh xạ dữ liệu đó sang policy Java. Nếu field chỉ dùng trong runtime, đánh dấu `@Transient` hoặc không đặt nó trong entity.
+Hibernate does not automatically know which column to persist a Java interface into. The standard approach is persisting `DiscountConfig` or an association to `DiscountRule @Entity`, and mapping that data to a Java policy in the service. If a field is used only at runtime, mark it `@Transient` or keep it out of the entity.
 
-## 11. Những dấu hiệu nghiệp vụ nên tránh inheritance entity
+## 11. Business Signs to Avoid Entity Inheritance
 
-### 11.1. Một đối tượng có nhiều vai trò cùng lúc
+### 11.1. One Object Holds Multiple Roles Simultaneously
 
-Một Account đồng thời là buyer và seller; một Employee đồng thời là manager và reviewer. Kế thừa đơn lớp `Buyer extends Account` và `Seller extends Account` không biểu diễn trực tiếp trạng thái đồng thời. Dùng role assignment hoặc capability relationship.
+An Account is simultaneously a buyer and a seller; an Employee is simultaneously a manager and a reviewer. Single inheritance `Buyer extends Account` and `Seller extends Account` cannot directly represent concurrent states. Use role assignments or capability relationships.
 
-### 11.2. Loại được chọn khi cấu hình, rồi thường xuyên thay đổi
+### 11.2. Type Is Selected as Configuration and Changes Frequently
 
-Một Order đổi từ standard shipping sang express, một Product đổi pricing plan, một Invoice đi qua các trạng thái. Với cùng identity, trường dữ liệu/association thay đổi hợp lý hơn việc “đổi class”.
+An Order switches from standard shipping to express, a Product changes pricing plans, or an Invoice progresses through states. Keeping the same identity while updating data fields or associations makes far more sense than “changing class.”
 
-### 11.3. Các đặc tính độc lập kết hợp với nhau
+### 11.3. Independent Traits Combine Together
 
-Product có shipping type, tax category, discount policy và warranty plan. Bốn trục đó độc lập. Nếu tạo subtype cho mọi tổ hợp, số loại tăng theo tích số lựa chọn:
+A Product has a shipping type, tax category, discount policy, and warranty plan. Those four axes are orthogonal. Creating a subtype for every combination multiplies classes by the product of choices:
 
 ```text
-4 loại shipping × 3 tax categories × 5 discount plans
-    = 60 tổ hợp subtype tiềm năng
+4 shipping types × 3 tax categories × 5 discount plans
+    = 60 potential subtype combinations
 ```
 
-Composition thể hiện mỗi trục bằng thành phần hoặc thuộc tính riêng, giảm số class và giúp thay từng chính sách độc lập.
+Composition models each axis as its own component or attribute, cutting class count and letting each policy change independently.
 
-### 11.4. Subclass chỉ khác một boolean hoặc vài field
+### 11.4. Subclasses Differ Only by a Boolean or a Few Fields
 
-`PremiumCustomer extends Customer` chỉ vì có `premium=true` là tín hiệu nên xem lại. Nếu trạng thái premium có thể được cấp, gia hạn hoặc hết hạn, có thể dùng `Membership`/`Subscription` entity hoặc value object. Nếu PremiumCustomer thực sự là một loại customer có contract vĩnh viễn và vòng đời riêng, kế thừa có thể vẫn hợp lý; cần quyết định theo domain.
+`PremiumCustomer extends Customer` solely because of `premium=true` is a signal to re-evaluate. If premium status can be granted, renewed, or expired, use a `Membership`/`Subscription` entity or value object. If PremiumCustomer is genuinely a distinct customer type with a permanent contract and separate lifecycle, inheritance may still fit; decide from the domain.
 
-### 11.5. Subclass thường xuyên cast/instanceof
+### 11.5. Callers Constantly Cast or Check `instanceof`
 
-Nếu mọi nơi sử dụng:
+If everywhere in code looks like:
 
 ```java
 if (order instanceof ExpressOrder) {
-    // Lấy provider
+    // Retrieve carrier
 } else if (order instanceof PickupOrder) {
-    // Lấy cửa hàng nhận
+    // Retrieve pickup store
 }
 ```
 
-và các nhánh chỉ phân biệt phương thức giao hàng, entity có thể nên giữ `DeliveryOption` và truyền việc xử lý cho strategy. Nếu subtype có contract thật sự khác nhau, polymorphism qua method/interface phù hợp có thể tốt; chỉ việc `instanceof` xuất hiện nhiều nơi là một tín hiệu xem xét, chưa phải bằng chứng tuyệt đối.
+and the branches merely distinguish delivery methods, the entity should probably hold a `DeliveryOption` and delegate processing to a strategy. If subtypes truly have different contracts, polymorphism via appropriate methods/interfaces works well; frequent `instanceof` checks are a warning sign to inspect, even if not absolute proof on their own.
 
-### 11.6. Subclass chỉ để dùng chung các cột
+### 11.6. Subclasses Exist Only to Share Columns
 
-`Person`, `Company` và `Warehouse` đều có địa chỉ nhưng không cùng một quan hệ IS-A. Hãy tạo `PostalAddress @Embeddable` hoặc `Address @Entity` dùng chung theo yêu cầu identity. Tránh đặt tất cả dưới `AddressOwnerEntity` chỉ để tái sử dụng ba field.
+`Person`, `Company`, and `Warehouse` all have addresses yet share no IS-A relationship. Create a shared `PostalAddress @Embeddable` or `Address @Entity` depending on identity needs. Avoid placing all three under `AddressOwnerEntity` merely to reuse three fields.
 
-## 12. Khi nào inheritance vẫn là lựa chọn đúng?
+## 12. When Is Inheritance Still the Right Choice?
 
-Ưu tiên composition **không có nghĩa mọi entity inheritance đều sai**. Một hierarchy hữu ích khi:
+Favoring composition **does not mean all entity inheritance is wrong**. A hierarchy is valuable when:
 
-1. Các subtype thực sự là các dạng của cùng một entity concept, có chung identity/lifecycle contract.
-2. Runtime type của đối tượng ổn định sau khi tạo.
-3. Query đa hình và quan hệ đến superclass là nhu cầu thật.
-4. Hành vi subtype tuân thủ hợp đồng của superclass.
-5. Số subtype và cấu trúc thuộc tính tương đối ổn định; chiến lược database mapping có chi phí chấp nhận được.
+1. Subtypes are genuinely forms of the same entity concept, sharing an identity/lifecycle contract.
+2. An object's runtime type remains stable after creation.
+3. Polymorphic queries and relationships to the superclass are real requirements.
+4. Subtype behavior adheres to the superclass contract.
+5. Subtype count and attribute structures are relatively stable, and the database mapping strategy has acceptable cost.
 
-Ví dụ một hệ thống quản lý tài sản có `Asset` và các subtype `VehicleAsset`, `BuildingAsset`, `EquipmentAsset`. Nếu nghiệp vụ coi chúng là các loại tài sản khác nhau, mỗi loại có metadata và quy tắc định giá riêng, type không thay đổi và báo cáo cần query tất cả Asset, Hibernate inheritance có thể phù hợp.
+For instance, an asset management system has `Asset` with subtypes `VehicleAsset`, `BuildingAsset`, and `EquipmentAsset`. If the business treats them as distinct asset kinds, each with its own metadata and valuation rules, fixed types, and reporting querying all Assets, Hibernate inheritance can fit well.
 
 ```java
 @Entity
@@ -966,71 +966,71 @@ public class BuildingAsset extends Asset {
 }
 ```
 
-Ở đây `VehicleAsset` *là một* `Asset` có identity ổn định. Tuy nhiên nếu tài sản chỉ có “cấu hình bảo hiểm” hoặc “đơn vị vận hành” khác nhau, những phần đó nên là association/policy của Asset, không phải một hierarchy con khác cho mọi kết hợp.
+Here, `VehicleAsset` *is an* `Asset` with a stable identity. Still, if assets merely differ by “insurance configuration” or “operating unit,” those parts belong as associations/policies of Asset rather than sub-hierarchies for every combination.
 
-### Kế thừa và composition có thể cùng tồn tại
+### Inheritance and Composition Can Coexist
 
 ```text
 Asset (@Inheritance JOINED)
   ├── VehicleAsset
   └── BuildingAsset
 
-Mỗi Asset:
+Each Asset:
   ├── has Owner (@ManyToOne)
   ├── has AuditInfo (@Embedded)
   ├── has MaintenanceRecords (@OneToMany)
   └── uses ValuationPolicy (Java service/strategy)
 ```
 
-Đây thường là thiết kế thực tế: inheritance chỉ mô tả **taxonomy thật sự**, còn quan hệ và hành vi biến đổi được thể hiện bằng composition.
+This is often the practical design: inheritance models only the **true taxonomy**, while relationships and mutable behavior are expressed through composition.
 
-## 13. Hibernate identity: vì sao composition giữ vòng đời ổn định hơn?
+## 13. Hibernate Identity: Why Composition Preserves a More Stable Lifecycle
 
-Hibernate dùng identifier mapping của một entity để ánh xạ hàng database tới managed object trong persistence context. Trong cùng `Session`, Hibernate thường trả cùng Java instance khi lấy cùng entity type và ID. Với hierarchy kế thừa, runtime entity type được ánh xạ theo mapping/discriminator, tham gia persistence context và được sử dụng trong polymorphic query.
+Hibernate uses an entity's identifier mapping to map database rows to managed objects in the persistence context. Within the same `Session`, Hibernate normally returns the same Java instance when retrieving the same entity type and ID. In an inheritance hierarchy, the runtime entity type is mapped via mapping/discriminator, participates in the persistence context, and appears in polymorphic queries.
 
-Khi một business role hoặc state đổi:
+When a business role or state changes:
 
 ```text
-KẾ THỪA THEO TRẠNG THÁI:
+STATE VIA INHERITANCE:
   DraftInvoice(id=10)
-          │ "đã thanh toán"
+          │ "paid"
           ▼
-  PaidInvoice(id=10) ?   ← Java object/class không tự biến dạng.
+  PaidInvoice(id=10) ?   ← Java object/class cannot morph itself.
 
-COMPOSITION THEO TRẠNG THÁI:
+STATE VIA COMPOSITION:
   Invoice(id=10, status=DRAFT)
-          │ markPaid() sau các bước hợp lệ
+          │ markPaid() after valid checks
           ▼
   Invoice(id=10, status=PAID)
-                          ← Cùng entity identity và class.
+                          ← Same entity identity and class.
 ```
 
-Tương tự, Account được cấp thêm role không cần xóa Account cũ rồi tạo subtype mới, nên những FK từ Orders/Profiles/Messages đến Account vẫn giữ nguyên.
+Similarly, an Account granted an extra role does not need the old Account deleted and a new subtype created, so FKs from Orders/Profiles/Messages to Account remain intact.
 
-### Natural key và business attribute
+### Natural Keys and Business Attributes
 
-Một doanh nghiệp có thể muốn gắn vai trò người bán theo số đăng ký kinh doanh. Dù đây là business key, việc role thay đổi không nên ảnh hưởng primary key của Account. Một surrogate `account_id` ổn định cùng bảng `seller_profiles` hoặc `role_assignments` cho phép bổ sung dữ liệu người bán theo nhu cầu.
+A business may want to tie a seller role to a business registration number. Even as a business key, role changes should not alter Account's primary key. A stable surrogate `account_id` paired with `seller_profiles` or `role_assignments` tables lets seller data be attached as needed.
 
-Không chọn inheritance chỉ để nhóm lại những record có nhiều cột trùng; hãy đặt identity và vòng đời trước, sau đó mới quyết định cấu trúc class.
+Never pick inheritance solely to group records sharing overlapping columns; establish identity and lifecycle first, then decide the class structure.
 
-## 14. Composition không loại bỏ vấn đề cascade và ownership
+## 14. Composition Does Not Eliminate Cascade and Ownership Concerns
 
-Khi tách thành phần thành entity riêng, phải xác định ai sở hữu quan hệ và lúc nào được xóa component.
+When splitting components into separate entities, define who owns the relationship and when components may be deleted.
 
-| Quan hệ | Hướng mapping | Cascade thường cân nhắc | Nguy cơ nếu sai |
+| Relationship | Mapping Direction | Cascades Typically Considered | Risks If Misconfigured |
 |---|---|---|---|
-| Order có OrderLines, dòng chỉ sống trong order | `@OneToMany(mappedBy=...)` + `@ManyToOne` phía con | `PERSIST`, `REMOVE`/`orphanRemoval` nếu domain cho phép | Xóa child không mong muốn, quên cập nhật FK phía owning side |
-| Order tham chiếu DeliveryMethod dùng chung | `@ManyToOne` | Thường không cascade remove | Xóa phương thức dùng chung làm hỏng các Order khác |
-| Account có Profile thuộc riêng | `@OneToOne` | `PERSIST`, có thể `orphanRemoval` | Profile cũ bị xóa dù còn cần lịch sử/chuyển owner |
-| Account có RoleAssignment | `@OneToMany` hoặc query child trực tiếp | Theo chính sách lịch sử/thu hồi | Mất audit nếu xóa vật lý assignment |
-| Article gắn Tags dùng chung | `@ManyToMany` hoặc association entity | Tránh `REMOVE` tới Tag | Xóa Tag được các Article khác dùng |
-| Account có Address value | `@Embedded` | Không có entity cascade độc lập | Dùng address thay đổi động cho lịch sử không phù hợp |
+| Order has OrderLines living only inside the order | `@OneToMany(mappedBy=...)` + `@ManyToOne` on child | `PERSIST`, `REMOVE`/`orphanRemoval` if domain permits | Unintended child deletion, forgetting to update FK on owning side |
+| Order references shared DeliveryMethod | `@ManyToOne` | Usually no cascade remove | Deleting shared method breaks other Orders |
+| Account has exclusive Profile | `@OneToOne` | `PERSIST`, possibly `orphanRemoval` | Old profile deleted even if history/owner transfer is needed |
+| Account has RoleAssignments | `@OneToMany` or direct child queries | Follows retention/revocation policy | Losing audit trail if assignments are physically deleted |
+| Article tagged with shared Tags | `@ManyToMany` or associative entity | Avoid `REMOVE` toward Tag | Deleting Tags used by other Articles |
+| Account has Address value | `@Embedded` | No independent entity cascade | Mutating shared address breaks historical snapshots |
 
-**Owning side:** với quan hệ hai chiều, phía nắm FK hoặc join table quyết định việc Hibernate ghi quan hệ. Ví dụ `OrderLine.order` là phía sở hữu FK trong `@OneToMany(mappedBy="order")`. Khi thêm/xóa child, helper method nên cập nhật cả collection cha và reference con để đồ thị trong memory nhất quán.
+**Owning side:** in bidirectional relationships, the side holding the FK or join table governs how Hibernate persists the link. For example, `OrderLine.order` owns the FK in `@OneToMany(mappedBy="order")`. When adding/removing children, helper methods should update both the parent collection and child reference so the in-memory graph stays consistent.
 
-**Orphan removal:** chỉ nên dùng nếu việc một component bị tách khỏi owner thật sự có nghĩa nó phải bị xóa. Nếu role assignment cần giữ lịch sử để audit, có thể dùng `revokedAt`/trạng thái hiệu lực thay vì `orphanRemoval=true`.
+**Orphan removal:** use only if detaching a component from its owner genuinely means it must be deleted. If role assignments must preserve audit history, use `revokedAt`/active status rather than `orphanRemoval=true`.
 
-### Ví dụ helper đồng bộ hai phía
+### Example of Bidirectional Synchronization Helpers
 
 ```java
 @Entity
@@ -1072,19 +1072,19 @@ public class PurchaseLine {
 }
 ```
 
-Các class trên là ví dụ khái niệm với imports được lược bớt. Khi có `orphanRemoval=true`, việc tách child khỏi parent làm Hibernate xử lý xóa orphan ở flush, dù field `order` trong Java tạm null. Không áp dụng cùng helper để “gỡ liên kết nhưng vẫn giữ row” khi FK là `NOT NULL`.
+The classes above are conceptual examples with imports omitted. With `orphanRemoval=true`, detaching a child from the parent triggers orphan deletion on flush even if Java's `order` field is temporarily null. Do not use the same helper to “unlink while keeping the row” when the FK is `NOT NULL`.
 
-## 15. Fetch plan: composition không tự làm SQL nhanh hơn
+## 15. Fetch Plans: Composition Does Not Automatically Make SQL Faster
 
-Một hệ phân cấp `JOINED` có thể tạo join đến các bảng subtype, trong khi composition tạo join đến các entity liên quan khi query/fetch cần. Chuyển sang composition giúp mô hình linh hoạt hơn, nhưng không miễn phí về hiệu năng:
+A `JOINED` hierarchy can produce joins to subtype tables, whereas composition produces joins to related entities when queries/fetches require them. Moving to composition makes the model more flexible, yet is not free in performance:
 
-- Quan hệ `@ManyToOne` mặc định trong JPA là `EAGER` nếu không chỉ rõ; nhiều association eager có thể kéo thêm bảng/SQL không cần thiết.
-- Dùng `fetch = LAZY` cho association thích hợp giúp trì hoãn tải, nhưng khi truy cập nhiều proxy trong vòng lặp có thể phát sinh **N+1 query**.
-- `JOIN FETCH` hữu ích khi cần một quan hệ cụ thể, nhưng fetch collection lớn hoặc nhiều collection cùng lúc có thể làm số row tăng mạnh.
-- Trả trực tiếp entity graph cho JSON serializer có thể làm serializer truy cập lazy association ngoài ý muốn.
-- Second-level cache, batch fetching và entity graph là công cụ tối ưu sau khi xác định đúng dữ liệu cần dùng.
+- `@ManyToOne` defaults to `EAGER` in JPA unless specified otherwise; too many eager associations can pull in unnecessary tables/SQL.
+- Using `fetch = LAZY` on suitable associations defers loading, yet accessing many proxies in a loop can cause **N+1 queries**.
+- `JOIN FETCH` helps when a specific relationship is needed, though fetching large collections or multiple collections at once can explode row counts.
+- Passing entity graphs directly to a JSON serializer can cause the serializer to trigger lazy associations unintentionally.
+- Second-level caching, batch fetching, and entity graphs are tuning tools after identifying the exact data needed.
 
-Ví dụ query lấy đơn hàng và tên phương thức giao hàng để hiển thị:
+Example query fetching orders and delivery method names for display:
 
 ```java
 public record OrderListRow(
@@ -1103,52 +1103,52 @@ List<OrderListRow> rows = em.createQuery(
         .getResultList();
 ```
 
-Giả định record `OrderListRow` nằm trong package `com.example.read` và các entity mapping có trường được truy cập. Constructor projection chỉ chọn hai giá trị cần hiển thị, không phải nạp toàn bộ graph của `Order`, `DeliveryMethod` và các collection khác. Cần có index thích hợp và phân trang có thứ tự ổn định.
+Assume record `OrderListRow` lives in package `com.example.read` and entity mappings have the accessed fields. Constructor projections select only the two values needed for display instead of loading the entire graph of `Order`, `DeliveryMethod`, and other collections. Ensure proper indexes and deterministic pagination ordering.
 
-### Không dùng inheritance để né một phép join
+### Do Not Use Inheritance to Dodge One Join
 
-Một số thiết kế gộp `DeliveryMethod` thành subtype của Order chỉ vì muốn tránh FK join. Nhưng chi phí query phải cân với chi phí diễn đạt sai domain: subtype explosion, migration phức tạp, khó thay role/configuration và khó tái sử dụng method ở nhiều order.
+Some designs fold `DeliveryMethod` into subtypes of Order just to avoid an FK join. Yet query cost must be weighed against misrepresenting the domain: subtype explosion, complex migrations, difficulty changing roles/configurations, and difficulty reusing methods across orders.
 
-Nếu đọc nhiều lần một vài giá trị hiển thị, có thể chọn projection, read model hoặc denormalize một thuộc tính có kiểm soát. Không thay đổi ontology của domain chỉ để loại bỏ một phép JOIN chưa được đo.
+If a few display values are read repeatedly, choose projections, read models, or controlled denormalization of an attribute. Do not distort domain ontology just to eliminate an unmeasured JOIN.
 
-## 16. Transaction và concurrency sau khi tách component
+## 16. Transactions and Concurrency After Splitting Components
 
-Khi một entity mang nhiều thành phần, ranh giới transaction phải bao phủ những thay đổi cần nguyên tử. Ví dụ cấp role `SELLER` cần tạo `RoleAssignment` và thiết lập hồ sơ người bán:
+When an entity spans multiple components, transaction boundaries must enclose changes that must be atomic. For example, granting the `SELLER` role requires creating a `RoleAssignment` and setting up a seller profile:
 
 ```text
 begin transaction
-    ├── kiểm tra Account có đủ điều kiện
-    ├── thêm RoleAssignment(accountId, SELLER)
-    ├── tạo/cập nhật SellerProfile
+    ├── verify Account is eligible
+    ├── insert RoleAssignment(accountId, SELLER)
+    ├── create/update SellerProfile
     └── commit
 
-Nếu một bước lỗi → rollback toàn bộ thay đổi DB cùng transaction.
+If any step fails → roll back all DB changes in the same transaction.
 ```
 
-Nếu chạy thành hai service method mỗi method tự commit riêng, một method thành công rồi method kia thất bại có thể để account ở trạng thái nghiệp vụ không nhất quán.
+Running this as two separate service methods each committing independently risks leaving the account in an inconsistent business state if the first succeeds and the second fails.
 
-### 16.1. @Version ở owner có tự bảo vệ mọi association không?
+### 16.1. Does `@Version` on the Owner Automatically Protect Every Association?
 
-Không nên giả định. Nếu `Account` có `@Version` nhưng transaction chỉ `INSERT` một `RoleAssignment` qua entity child, version của Account **không nhất thiết được tăng** vì bản thân Account không có field được update. Tương tự, thay `OrderLine.quantity` không nhất thiết tăng `Order.version`.
+Do not assume so. If `Account` has `@Version` yet a transaction only `INSERT`s a `RoleAssignment` via the child entity, Account's version **is not necessarily incremented** because no field on Account itself was updated. Similarly, changing `OrderLine.quantity` does not necessarily increment `Order.version`.
 
-Khi invariant nằm trên toàn aggregate, cần protocol nhất quán:
+When an invariant spans the whole aggregate, establish a consistent protocol:
 
-- Khóa owner bằng `PESSIMISTIC_WRITE` trong tất cả đường ghi cần serialize.
-- Dùng optimistic locking và chủ động tăng/check version owner theo thiết kế.
-- Đặt unique/foreign-key/check constraint thích hợp ở database để chặn race condition.
-- Giới hạn transaction và xử lý ngoại lệ do constraint/lock/timeout phát sinh.
+- Lock the owner with `PESSIMISTIC_WRITE` in all write paths requiring serialization.
+- Use optimistic locking and explicitly increment/verify the owner's version per design.
+- Place appropriate unique/foreign-key/check constraints in the database to prevent race conditions.
+- Keep transactions bounded and handle constraint/lock/timeout exceptions.
 
-Ví dụ nếu mỗi Account chỉ có một assignment active cho một role, unique constraint theo mô hình trạng thái hiệu lực là lớp bảo vệ bắt buộc. Hai transaction cùng kiểm tra “chưa có role” rồi cùng insert vẫn có thể cạnh tranh; kiểm tra ở Java không thay thế constraint.
+For instance, if each Account can have at most one active assignment per role, a unique constraint matching the active-status model is mandatory protection. Two transactions both checking “no role yet” and inserting concurrently can still race; Java checks do not replace constraints.
 
-### 16.2. Composition với dịch vụ ngoài
+### 16.2. Composition with External Services
 
-Nếu Invoice có PaymentProvider và nghiệp vụ vừa commit SQL vừa gọi API thanh toán bên ngoài, rollback Hibernate không thể “hoàn tác” một giao dịch đã xác nhận ở provider. Composition chỉ giúp tổ chức hành vi; nó không tự tạo distributed transaction. Có thể cần idempotency key, transactional outbox, saga hoặc cơ chế đối soát theo yêu cầu.
+If Invoice has a PaymentProvider and a business action both commits SQL and calls an external payment API, rolling back Hibernate cannot “undo” a transaction already confirmed at the provider. Composition organizes behavior; it does not create distributed transactions. Idempotency keys, transactional outboxes, sagas, or reconciliation workflows may be needed depending on requirements.
 
-## 17. Migration từ hierarchy không phù hợp sang composition
+## 17. Migrating from an Ill-Fitting Hierarchy to Composition
 
-Chuyển mô hình kế thừa đã có dữ liệu không chỉ là sửa Java class. Phải giữ identity, FK, lịch sử và hỗ trợ rolling deployment nếu nhiều phiên bản ứng dụng chạy đồng thời.
+Transforming an existing inheritance model with live data is more than editing Java classes. Identity, FKs, history, and rolling-deployment compatibility across concurrent application versions must be preserved.
 
-Giả sử schema cũ dùng `JOINED`:
+Suppose the legacy schema uses `JOINED`:
 
 ```text
 accounts(id, email, ...)
@@ -1157,7 +1157,7 @@ accounts(id, email, ...)
   └── moderators(account_id PK/FK, ...)
 ```
 
-Mục tiêu:
+Target:
 
 ```text
 accounts(id, email, ...)
@@ -1165,135 +1165,135 @@ account_roles(account_id, role_code, ...)
 seller_profiles(id, account_id, ...)
 ```
 
-Trong mô hình cũ, một account thuộc subtype cụ thể; trong mô hình mới, account có nhiều role. Phải quyết định account hiện có nhận role nào, và giữ những field riêng của seller/customer ở đâu.
+In the old model, an account belonged to one specific subtype; in the new model, an account holds multiple roles. Decide which roles existing accounts receive, and where seller/customer-specific fields belong.
 
-### 17.1. Các bước triển khai
+### 17.1. Rollout Steps
 
-1. **Xác định quy tắc domain mới.** Role nào có thể đồng thời? Khi role bị thu hồi có xóa profile không? Dữ liệu lịch sử có phải giữ không?
-2. **Thêm schema mới bằng migration.** Tạo bảng role assignment/profile, FK, unique constraint, index và các giá trị mặc định hợp lệ; không phá bảng cũ ngay.
-3. **Backfill dữ liệu.** Từ mỗi subtype cũ sinh role và dữ liệu profile tương ứng; giữ nguyên `accounts.id` để FK của các bảng nghiệp vụ không phải thay đổi.
-4. **Đối chiếu dữ liệu.** Kiểm tra số account, role mapping, dữ liệu liên kết, bản ghi thiếu và xung đột uniqueness. Xác định rõ cách xử lý account bị mất subtype hoặc dữ liệu legacy sai.
-5. **Chuyển đường đọc.** Service mới query role/profile thay vì discriminator. Dùng DTO/adapter khi cần giữ API contract trong giai đoạn chuyển đổi.
-6. **Chuyển đường ghi.** Command tạo/cấp/thu hồi role ghi vào schema mới; có kế hoạch tương thích nếu triển khai rolling và app cũ vẫn ghi schema cũ.
-7. **Cutover và dọn cũ.** Chỉ bỏ mapping/bảng subtype sau khi mọi instance mới, dữ liệu và job phụ trợ đã chuyển hết. Giữ kế hoạch rollback phù hợp với loại migration.
+1. **Define the new domain rules.** Which roles can coexist? When a role is revoked, is the profile deleted? Must historical data be retained?
+2. **Add new schema via migration.** Create role assignment/profile tables, FKs, unique constraints, indexes, and valid defaults; do not drop old tables yet.
+3. **Backfill data.** Derive roles and profile data from each old subtype; preserve `accounts.id` so business table FKs need not change.
+4. **Reconcile data.** Verify account counts, role mappings, linked data, missing records, and uniqueness conflicts. Define how to handle accounts missing subtypes or corrupt legacy data.
+5. **Switch read paths.** New services query roles/profiles instead of discriminators. Use DTOs/adapters if API contracts must remain compatible during transition.
+6. **Switch write paths.** Commands creating/granting/revoking roles write to the new schema; plan compatibility if rolling deployments keep old app versions writing the old schema.
+7. **Cut over and clean up.** Drop old subtype mappings/tables only after all new instances, data, and auxiliary jobs have migrated. Maintain an appropriate rollback plan for the migration type.
 
-Nếu dùng `SINGLE_TABLE` trước đó, migration có thể chuyển discriminator sang role assignment và đưa các cột subtype sang bảng profile hoặc giữ trong owner theo quyết định. Nếu một record thuộc nhiều role cùng lúc nhưng schema cũ chỉ cho một discriminator, dữ liệu mới không thể được biểu diễn đầy đủ trên phiên bản app cũ; phải giải quyết compatibility trước khi mở chức năng nhiều role.
+If `SINGLE_TABLE` was used previously, migrations can convert discriminators into role assignments and move subtype columns to profile tables or retain them on the owner as decided. If a record gains multiple simultaneous roles while the old schema allows only one discriminator, new data cannot be fully represented on old app versions; resolve compatibility before enabling multi-role features.
 
-### 17.2. Những gì cần tránh
+### 17.2. Things to Avoid
 
-- Không “đổi class entity trong memory” rồi mong Hibernate tự sửa discriminator và bảng subtype.
-- Không xóa subtype table trước khi backfill/cutover dữ liệu đã được kiểm soát.
-- Không áp dụng `cascade = ALL` lên tất cả các quan hệ mới vì sẽ dẫn tới xóa dữ liệu dùng chung.
-- Không dựa vào `merge()` một graph detached có dữ liệu thiếu để thực hiện migration domain.
-- Không để hai mapping ORM khác nhau ghi cùng một bảng theo hai semantics đối nghịch trong thời gian dài.
+- Do not “change the entity class in memory” hoping Hibernate updates discriminators and subtype tables.
+- Do not drop subtype tables before backfills and cutover are verified.
+- Do not apply `cascade = ALL` blindly to every new relationship, risking deletion of shared data.
+- Do not rely on `merge()` of a partially populated detached graph to perform domain migrations.
+- Do not leave two different ORM mappings writing to the same table under conflicting semantics for long periods.
 
-Migration không nhất thiết phải thay đổi primary key của Account. Giữ identity ổn định là một lợi ích lớn của mô hình composition: phần thay đổi là dữ liệu vai trò và liên kết, không phải đối tượng Account đã được các nghiệp vụ khác tham chiếu.
+Migrations do not necessarily require changing Account's primary key. Keeping identity stable is a major benefit of composition: what changes is role and association data, not the Account object referenced by other domains.
 
-## 18. Các tình huống lựa chọn thực tế
+## 18. Practical Decision Scenarios
 
-### A. Product có nhiều đặc tính thay đổi độc lập
+### A. Product with Many Independently Changing Traits
 
-Một sản phẩm có loại thuế, chính sách vận chuyển, cấu hình bảo hành và chiến dịch khuyến mãi. Không tạo mọi tổ hợp `TaxableDiscountedExpressProduct`. Dùng `Product @Entity` cùng `TaxCategory`, `DeliveryOption`, `WarrantyPlan` và các policy; quan hệ dùng `@Embedded` hay association tùy identity/lifecycle.
+A product has a tax category, shipping policy, warranty plan, and promotional campaign. Do not create every combination `TaxableDiscountedExpressProduct`. Use `Product @Entity` with `TaxCategory`, `DeliveryOption`, `WarrantyPlan`, and policies; map relationships with `@Embedded` or associations depending on identity/lifecycle.
 
-### B. User có nhiều quyền và role
+### B. User with Multiple Privileges and Roles
 
-Role được cấp, hết hạn, thu hồi và có thể đồng thời. Dùng account + role assignments. Nếu quyền chỉ là vài enum ổn định và không cần metadata, `@ElementCollection` có thể đủ; nếu cần audit, status, người cấp, dùng entity liên kết.
+Roles are granted, expire, get revoked, and can coexist. Use account + role assignments. If privileges are just a few stable enums without metadata, `@ElementCollection` may suffice; if audit, status, or granter tracking is needed, use an associative entity.
 
-### C. Invoice trải qua vòng đời
+### C. Invoice Progressing Through a Lifecycle
 
-Trạng thái DRAFT/ISSUED/PAID là state của cùng hóa đơn. Dùng một entity với `@Enumerated(EnumType.STRING)`, domain methods và `@Version`. Hành vi thay đổi theo state có thể dùng policy/state object không được persist như subtype entity.
+DRAFT/ISSUED/PAID states belong to the same invoice. Use one entity with `@Enumerated(EnumType.STRING)`, domain methods, and `@Version`. State-dependent behavior can use policy/state objects not persisted as entity subtypes.
 
-### D. Nhiều loại tài sản có cùng identity domain
+### D. Multiple Asset Types Sharing a Domain Identity
 
-`VehicleAsset` và `BuildingAsset` có thể là subtype thật của `Asset` nếu chúng luôn là loại tài sản ổn định với hợp đồng chung. Dùng Hibernate inheritance khi query đa hình và mapping phù hợp; các thông tin như owner, bảo hiểm và định giá vẫn dùng composition.
+`VehicleAsset` and `BuildingAsset` can be true subtypes of `Asset` if they are always stable asset kinds with a shared contract. Use Hibernate inheritance when polymorphic queries and mappings fit; details such as owner, insurance, and valuation still use composition.
 
-### E. Order có nhiều dòng hàng
+### E. Order with Multiple Line Items
 
-Một dòng hàng không phải “một kiểu Order”. Dùng `OrderLine @Entity` với `@ManyToOne Order`, query theo FK và helper phù hợp nếu có collection hai chiều. Với hàng nghìn dòng, không bắt Order luôn giữ toàn bộ list; phân trang child độc lập.
+A line item is not “a kind of Order.” Use `OrderLine @Entity` with `@ManyToOne Order`, querying by FK and using proper helpers if maintaining a bidirectional collection. With thousands of lines, do not force Order to always load the entire list; paginate child items independently.
 
-### F. Nhiều phương thức thanh toán
+### F. Multiple Payment Methods
 
-Phương thức thanh toán không phải một subtype của Payment Transaction trong mọi domain. Có thể lưu `methodCode` và liên kết thông tin tài khoản/provider; dùng processor strategy ở service. Nếu domain có các subtype Payment thật sự khác nhau, hãy phân tích hợp đồng capture/refund/lifecycle trước khi chọn inheritance.
+A payment method is not a subtype of Payment Transaction in every domain. You can store `methodCode` and link account/provider details, using processor strategies in services. If a domain genuinely has distinct Payment subtypes, analyze capture/refund/lifecycle contracts before choosing inheritance.
 
-### G. Customer và Vendor có cùng thông tin pháp lý
+### G. Customer and Vendor Sharing Legal Details
 
-Nếu một tổ chức vừa là customer vừa là vendor, hierarchy `Customer extends Party` / `Vendor extends Party` một chiều gây khó. Có thể mô hình `Party @Entity` cùng `CustomerRelationship`, `VendorRelationship` hoặc các role assignment. Địa chỉ pháp lý là `@Embedded` hoặc entity địa chỉ tùy nhu cầu lịch sử và dùng chung.
+If an organization is both a customer and a vendor, a single-axis `Customer extends Party` / `Vendor extends Party` hierarchy causes friction. Model `Party @Entity` with `CustomerRelationship`, `VendorRelationship`, or role assignments. Legal addresses are `@Embedded` or address entities depending on history and sharing needs.
 
-### H. Báo cáo nhiều loại chứng từ
+### H. Reporting Across Multiple Document Types
 
-Nếu tất cả `Invoice`, `Receipt` và `CreditNote` thật sự là `FinancialDocument` với ID/lifecycle chung và hệ thống cần query đa hình, inheritance có thể đúng. Nếu chúng chỉ cần một giao diện báo cáo chung, có thể dùng projection `DocumentListRow`/union SQL hoặc read model mà không ép tất cả bảng thành một entity hierarchy.
+If `Invoice`, `Receipt`, and `CreditNote` are all genuinely `FinancialDocument`s with shared ID/lifecycle and the system needs polymorphic queries, inheritance may be right. If they merely share a reporting view, use a `DocumentListRow` projection / union SQL or a read model without forcing all tables into one entity hierarchy.
 
-## 19. Những lỗi thường gặp khi chuyển sang composition
+## 19. Common Pitfalls When Moving to Composition
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remediation |
 |---|---|---|
-| Một Account bị “đóng băng” ở role ban đầu | Đã chọn `Customer extends Account` như một trạng thái | Đưa role sang value/association có thể cấp/thu hồi |
-| Query polymorphic phải join nhiều bảng subtype chỉ để đọc vài field chung | Hierarchy `JOINED` không phản ánh nhu cầu query | Xem lại identity domain; projection hoặc composition khi phù hợp |
-| Một Order phải có hàng chục subtype cho shipping/tax/discount | Nhiều trục tính chất độc lập được mã hóa bằng class | Kết hợp các component/policy riêng |
-| Hibernate không biết persist một strategy interface | Nhầm runtime behavior object với persistent state | Lưu config/type/association, tạo policy ở service |
-| Xóa Order vô tình xóa DeliveryMethod | Cascade REMOVE sang shared entity | Không cascade remove tới reference data |
-| Thay một embedded value nhưng không thấy dữ liệu | Owner detached hoặc transaction chưa commit | Tải managed owner và cập nhật trong transaction |
-| N+1 sau khi chuyển @ManyToOne | Truy cập lazy association trong vòng lặp | Query DTO/projection hoặc fetch plan rõ ràng |
-| Role mới được cấp nhưng permission check vẫn cũ | Cache/token hoặc state authorization chưa đồng bộ | Thiết kế hiệu lực, refresh/invalidation và ranh giới bảo mật |
-| Hai request cùng cấp một role gây trùng | Chỉ kiểm tra tồn tại ở Java | Unique constraint, transaction và xử lý conflict |
-| @Version của Account không đổi khi sửa RoleAssignment | Chỉ child entity bị update | Áp dụng protocol aggregate locking/version thống nhất |
-| Migration làm mất FK lịch sử | Xóa/tạo lại entity khi đổi subtype | Giữ account ID, backfill và cutover có kiểm soát |
-| Dùng @Embedded cho component cần được tìm/xóa độc lập | Value object không có entity ID | Đổi sang entity association nếu có identity riêng |
-| Orphan removal xóa dữ liệu audit | Mô hình lifecycle “thu hồi” bị nhầm thành “xóa” | Dùng trạng thái/retention hoặc archive |
-| Thêm nhiều flag vào owner thay cho subtype nhưng logic rối | Trộn quá nhiều trách nhiệm vào entity | Tách value object, policy/service và aggregate boundary hợp lý |
+| An Account gets “frozen” in its initial role | Chose `Customer extends Account` as if it were a state | Move roles to grantable/revocable values or associations |
+| Polymorphic queries join many subtype tables just to read a few shared fields | `JOINED` hierarchy poorly matches query needs | Revisit domain identity; use projections or composition where appropriate |
+| Order ends up with dozens of subtypes for shipping/tax/discount | Multiple independent trait axes encoded as classes | Compose separate components/policies |
+| Hibernate does not know how to persist a strategy interface | Confused runtime behavior object with persistent state | Persist config/type/association; instantiate policy in service |
+| Deleting Order accidentally deletes DeliveryMethod | Cascade REMOVE toward shared entity | Never cascade remove to reference data |
+| Replacing an embedded value does not persist changes | Detached owner or uncommitted transaction | Load managed owner and update inside transaction |
+| N+1 after switching to `@ManyToOne` | Accessing lazy associations inside loops | Use DTO/projection queries or explicit fetch plans |
+| New role granted yet permission checks stay stale | Unsynchronized caches/tokens or authorization state | Design validity windows, refresh/invalidation, and security boundaries |
+| Two requests grant the same role concurrently causing duplicates | Existence checked only in Java | Enforce unique constraints, transactions, and conflict handling |
+| Account's `@Version` stays unchanged when editing RoleAssignment | Only child entity was updated | Apply a consistent aggregate locking/versioning protocol |
+| Migration breaks historical FKs | Deleted and recreated entities when switching subtypes | Preserve account IDs, backfill, and execute controlled cutover |
+| Used `@Embedded` for components needing independent search/deletion | Value objects lack entity IDs | Switch to entity associations if independent identity is needed |
+| Orphan removal deletes audit records | “Revoke” lifecycle mistaken for “delete” | Use status/retention or archiving instead |
+| Adding many flags to owner instead of subtypes creates messy logic | Too many responsibilities crammed into one entity | Extract value objects, policies/services, and clean aggregate boundaries |
 
-## 20. Một quy trình ra quyết định cho kiến trúc Hibernate
+## 20. A Decision Process for Hibernate Architecture
 
-Khi định thêm `extends SomeEntity`, hãy trả lời lần lượt:
+Before adding `extends SomeEntity`, answer in order:
 
-**1. Đây có phải quan hệ IS-A thật sự?** Nếu chỉ vì hai class có `id`, `name`, `address` hay cùng cần audit, đó chưa đủ lý do cho entity inheritance.
+**1. Is this genuinely an IS-A relationship?** Simply sharing `id`, `name`, `address`, or audit needs is not sufficient reason for entity inheritance.
 
-**2. Subtype có thay thế được superclass?** Các method chung có hợp đồng đúng cho mọi subtype không? Có subtype phải ném `UnsupportedOperationException` cho thao tác được coi là chung không?
+**2. Is the subtype substitutable for the superclass?** Do shared methods hold a valid contract for every subtype? Does any subtype have to throw `UnsupportedOperationException` on a supposedly shared operation?
 
-**3. Loại có thay đổi trong vòng đời không?** Nếu user có thể thành seller, invoice thành paid, order đổi shipping method, đây là dấu hiệu dùng state/role/association.
+**3. Can the kind change over its lifecycle?** If a user can become a seller, an invoice becomes paid, or an order changes shipping methods, that points to state/role/association.
 
-**4. Các đặc tính có đồng thời hoặc độc lập không?** Nếu một object có nhiều role/strategy tùy ý, composition giúp tránh nổ số lượng subtype.
+**4. Are traits concurrent or orthogonal?** If an object has arbitrary combinations of roles/strategies, composition prevents subtype explosion.
 
-**5. Component có identity riêng không?** Giá trị thuần dùng `@Embeddable`; entity phụ thuộc dùng `@OneToOne`/`@OneToMany`; dữ liệu tham chiếu dùng `@ManyToOne`; hành vi dùng strategy không nhất thiết persist.
+**5. Does the component have its own identity?** Pure values use `@Embeddable`; dependent entities use `@OneToOne`/`@OneToMany`; reference data uses `@ManyToOne`; behavior uses strategies that need not be persisted.
 
-**6. Ai sở hữu lifecycle?** Cần quyết định cascade/orphanRemoval, FK ownership, soft delete/audit. Đừng cấp cascade REMOVE cho entity dùng chung.
+**6. Who owns the lifecycle?** Decide cascade/orphanRemoval, FK ownership, soft delete/audit. Never enable cascade REMOVE toward shared entities.
 
-**7. Ranh giới transaction nào giữ invariant?** Nếu owner và component phải đổi cùng nhau, quản lý chung transaction; xác định version/lock/constraint cho concurrent changes.
+**7. Which transaction boundary preserves invariants?** If owner and component must change together, manage them in the same transaction; define versioning/locking/constraints for concurrent modifications.
 
-**8. Những query quan trọng là gì?** Cần query đa hình trên superclass hay query owner/association? Đo SQL và chọn fetch plan/projection thay vì đoán inheritance luôn nhanh hoặc composition luôn chậm.
+**8. What are the critical queries?** Do you need polymorphic queries on a superclass or owner/association queries? Measure SQL and choose fetch plans/projections instead of guessing inheritance is always fast or composition always slow.
 
-**9. Nếu sau này domain đổi, thiết kế nào dễ mở rộng đúng nghĩa?** Thêm role hoặc policy mới nên là thêm dữ liệu/strategy, nếu những đặc tính đó không làm thay entity identity.
+**9. If the domain evolves later, which design scales cleanly?** Adding a new role or policy should mean adding data/strategies whenever those traits do not alter entity identity.
 
-**10. Nếu hệ thống đã có dữ liệu, migration có giữ ID/FK không?** Thiết kế schema song song, backfill, chuyển đường đọc/ghi và dọn phần cũ theo quy trình.
+**10. If the system already holds live data, do migrations preserve IDs/FKs?** Design parallel schemas, backfill, switch read/write paths, and clean up legacy parts methodically.
 
-## 21. Sơ đồ tổng hợp
+## 21. Summary Decision Flowchart
 
 ```text
-                    Hai khái niệm có chung dữ liệu/hành vi
+                    Two concepts share data/behavior
                                       │
-                              Có đúng IS-A?
+                               Is it true IS-A?
                             ┌─────────┴─────────┐
                             │                   │
-                           CÓ                  KHÔNG
+                           YES                  NO
                             │                   │
-                   Subtype có thay được          ▼
-                   superclass theo contract?  HAS-A / ROLE / STATE /
-                            │                  USES-A / SHARES-A
+                   Can subtype substitute        ▼
+                   superclass per contract?  HAS-A / ROLE / STATE /
+                            │                 USES-A / SHARES-A
                       ┌─────┴─────┐             │
-                     CÓ          KHÔNG          ▼
-                      │            │      Thành phần cần lưu DB?
+                     YES          NO            ▼
+                      │            │      Must component be stored in DB?
                       │       Composition        │
                       ▼                    ┌─────┴─────┐
-              Runtime type ổn định?        CÓ         KHÔNG
+              Stable runtime type?        YES          NO
                   ┌───┴───┐                │            │
-                 CÓ      KHÔNG             ▼            ▼
-                  │        │       Có entity identity?  Java strategy,
+                 YES      NO               ▼            ▼
+                  │        │       Has entity identity? Java strategy,
                   │    State/role              │        service, policy
                   │    composition       ┌─────┴──────┐
                   ▼                      │            │
-             Cân nhắc @Inheritance     KHÔNG         CÓ
-             SINGLE_TABLE / JOINED      │            │
-             / TABLE_PER_CLASS          ▼            ▼
+             Consider @Inheritance      NO           YES
+             SINGLE_TABLE / JOINED       │            │
+             / TABLE_PER_CLASS           ▼            ▼
                                   @Embedded /     Association
                                   @ElementCollection @OneToOne /
                                                     @ManyToOne /
@@ -1301,8 +1301,8 @@ Khi định thêm `extends SomeEntity`, hãy trả lời lần lượt:
                                                          │
                                                          ▼
                                               Cascade, FK, fetch,
-                                              version và transaction
-                                              theo vòng đời domain
+                                              version, and transaction
+                                              aligned to domain lifecycle
 ```
 
-Khi quan hệ nghiệp vụ là **có một thành phần, đóng một vai trò, mang một trạng thái hoặc sử dụng một chính sách**, composition thường giữ đúng ý nghĩa hơn entity inheritance. Hibernate cung cấp cả value mapping, entity association và cơ chế giao dịch để hiện thực hóa thiết kế đó. Kế thừa vẫn hữu ích cho những subtype **thật sự là một dạng của cùng thực thể**, có hợp đồng và identity ổn định; phần còn lại nên được biểu diễn bằng thành phần và quan hệ phù hợp với vòng đời nghiệp vụ.
+When the business relationship is **having a component, playing a role, carrying a state, or using a policy**, composition preserves clearer meaning than entity inheritance. Hibernate provides value mappings, entity associations, and transaction mechanisms to implement that design. Inheritance remains valuable for subtypes that **genuinely represent kinds of the same entity**, with stable contracts and identities; everything else belongs in components and relationships aligned with the business lifecycle.

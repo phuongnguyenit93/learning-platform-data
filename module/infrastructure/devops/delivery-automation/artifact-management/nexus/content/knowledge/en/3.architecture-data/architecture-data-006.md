@@ -1,123 +1,123 @@
-# Xác định cổng giao diện quản trị và endpoint giao thức kho
+# Identifying the Admin UI Port and Repository Protocol Endpoints
 
-## 1. Mục tiêu và bối cảnh kiến trúc
+## 1. Objectives and Architectural Context
 
-Khi triển khai **Sonatype Nexus Repository 3** cho hệ thống build và phát hành, nhóm vận hành thường nhận hai câu hỏi tưởng như giống nhau:
+When deploying **Sonatype Nexus Repository 3** for build and release systems, operations teams frequently receive two questions that look similar at first glance:
 
-- “Đăng nhập giao diện quản trị Nexus ở cổng nào?”
-- “Maven, npm và Docker phải truy cập endpoint nào để tải hoặc phát hành artifact?”
+- “Which port do we use to log in to the Nexus admin UI?”
+- “Which endpoint must Maven, npm, and Docker use to download or publish artifacts?”
 
-Hai câu trả lời có liên quan nhưng **không đồng nhất**. Nexus có một **cổng ứng dụng web** dùng cho giao diện, REST API và nhiều giao thức repository dựa trên HTTP; từng repository lại có **đường dẫn và vai trò riêng**. Docker Registry sử dụng quy ước endpoint của Docker Registry HTTP API V2 và thường được đưa ra bằng **Docker connector hoặc reverse proxy** riêng.
+The two answers are related, yet **not identical**. Nexus has an **application web port** serving the UI, REST API, and many HTTP-based repository protocols; each repository also has its own **path and role**. Docker Registry follows the **Docker Registry HTTP API V2** endpoint convention and is commonly exposed via a dedicated **Docker connector or reverse proxy**.
 
-Trong chương **Kiến trúc và dữ liệu**, việc xác định đúng cổng và endpoint là bước đầu để xây dựng dịch vụ artifact dùng chung: developer truy cập đúng kho, CI publish vào hosted repository, công cụ triển khai pull đúng phiên bản, còn đội vận hành có thể hạn chế quyền truy cập giao diện và theo dõi luồng dữ liệu.
+In the **Architecture and Data** chapter, accurately identifying ports and endpoints is the first step toward building a shared artifact service: developers hit the right repositories, CI publishes to hosted repositories, deployment tools pull exact versions, and operations can restrict UI access while monitoring data flows.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **port**, **base URL**, **repository path** và **protocol endpoint**.
-2. Xác định cổng web mặc định của Nexus và cổng thực tế sau proxy, container hoặc Kubernetes.
-3. Lập bảng ánh xạ endpoint cho **Maven, npm, Docker**, tách **download** và **publish**.
-4. Kiểm tra từng endpoint bằng client/giao thức phù hợp, phân biệt lỗi mạng, xác thực và sai repository.
-5. Thiết kế URL dễ duy trì khi Nexus phục vụ nhiều nhóm qua HTTPS.
+1. Distinguish **port**, **base URL**, **repository path**, and **protocol endpoint**.
+2. Identify Nexus’s default web port and the effective ports behind proxies, containers, or Kubernetes.
+3. Build an endpoint mapping table for **Maven, npm, and Docker**, separating **download** and **publish**.
+4. Test each endpoint with the appropriate client/protocol, distinguishing network errors, authentication failures, and wrong repositories.
+5. Design maintainable URLs when Nexus serves multiple teams over HTTPS.
 
-> Các hostname, tên repository và cổng connector trong bài là **ví dụ minh họa**, không phải cấu hình hiện có của một hệ thống cụ thể. Hãy lấy cấu hình thực tế từ Nexus và lớp mạng đang triển khai trước khi công bố endpoint cho người dùng.
+> Hostnames, repository names, and connector ports in this lesson are **illustrative examples**, not the existing configuration of any specific environment. Always inspect actual configuration from Nexus and your deployed network layer before publishing endpoints to users.
 
-## 2. Phân biệt bốn khái niệm cần ghi nhớ
+## 2. Distinguishing Four Key Concepts
 
-### 2.1. Port và endpoint
+### 2.1. Port and Endpoint
 
-**Port** là số cổng TCP nơi một tiến trình hoặc lớp mạng nhận kết nối. Ví dụ, một bản cài Nexus Repository 3 thường phục vụ giao diện HTTP trên cổng ứng dụng mặc định **8081**.
+A **Port** is the TCP port number on which a process or network layer accepts connections. For instance, a Nexus Repository 3 installation typically serves its HTTP UI on the default application port **8081**.
 
-**Base URL** là địa chỉ gốc mà người dùng hoặc client thấy, có thể gồm scheme, hostname, port và context path. Ví dụ:
+The **Base URL** is the root address seen by users or clients, potentially including scheme, hostname, port, and context path. Examples:
 
 ~~~text
 http://nexus-lab.internal:8081/
 https://nexus.example.internal/
 ~~~
 
-Ở ví dụ thứ hai, client kết nối tới cổng HTTPS mặc định **443**, trong khi reverse proxy có thể chuyển tiếp vào cổng **8081** của Nexus ở mạng nội bộ. Vì vậy, không thể kết luận “người dùng phải mở cổng 8081” chỉ vì tiến trình Nexus đang lắng nghe tại 8081.
+In the second example, the client connects to the default HTTPS port **443**, while a reverse proxy forwards traffic to Nexus port **8081** on the internal network. Thus, you cannot conclude “users must open port 8081” simply because the Nexus process listens on 8081.
 
-**Repository path** xác định kho chứa gói, thường theo mẫu:
+A **Repository path** identifies a package store, usually following the pattern:
 
 ~~~text
 https://nexus.example.internal/repository/<repository-name>/
 ~~~
 
-**Protocol endpoint** là địa chỉ mà công cụ cụ thể hiểu để trao đổi theo giao thức của nó. Maven và npm có thể sử dụng repository path trên; Docker client cần endpoint tuân theo **Docker Registry API V2**, chẳng hạn `https://docker-push.example.internal/v2/`.
+A **Protocol endpoint** is the address understood by a specific tool to speak its protocol. Maven and npm can use the repository path above; Docker clients need an endpoint conforming to the **Docker Registry API V2**, such as `https://docker-push.example.internal/v2/`.
 
-### 2.2. Một dịch vụ có nhiều bề mặt truy cập
+### 2.2. One Service with Multiple Access Surfaces
 
-| Bề mặt | Ví dụ URL công khai | Đối tượng sử dụng |
+| Surface | Example public URL | Target consumers |
 | --- | --- | --- |
-| Giao diện web | `https://nexus.example.internal/` | Người dùng được phân quyền, quản trị viên |
-| Nexus REST API | `https://nexus.example.internal/service/rest/v1/...` | Công cụ tự động hóa, vận hành; tùy API cần xác thực |
-| Maven group để tải | `https://nexus.example.internal/repository/maven-public/` | Maven, Gradle và CI |
-| Maven hosted để publish | `https://nexus.example.internal/repository/maven-releases/` | Pipeline phát hành |
-| npm group để cài đặt | `https://nexus.example.internal/repository/npm-group/` | npm client, runner |
-| npm hosted để publish | `https://nexus.example.internal/repository/npm-hosted/` | Pipeline phát hành package |
-| Docker group để pull | `https://docker-read.example.internal/v2/` | Docker/OCI client |
-| Docker hosted để push | `https://docker-push.example.internal/v2/` | Docker/OCI publisher |
+| Web UI | `https://nexus.example.internal/` | Authorized users, administrators |
+| Nexus REST API | `https://nexus.example.internal/service/rest/v1/...` | Automation tools, operations; authentication required depending on API |
+| Maven group for downloads | `https://nexus.example.internal/repository/maven-public/` | Maven, Gradle, and CI |
+| Maven hosted for publishing | `https://nexus.example.internal/repository/maven-releases/` | Release pipelines |
+| npm group for installs | `https://nexus.example.internal/repository/npm-group/` | npm clients, runners |
+| npm hosted for publishing | `https://nexus.example.internal/repository/npm-hosted/` | Package release pipelines |
+| Docker group for pulls | `https://docker-read.example.internal/v2/` | Docker/OCI clients |
+| Docker hosted for pushes | `https://docker-push.example.internal/v2/` | Docker/OCI publishers |
 
-Đường dẫn REST API **không phải** nơi Maven deploy hay npm publish. Tương tự, việc mở trang web Nexus thành công **không chứng minh** mọi endpoint package và quyền publish đều hoạt động.
+The REST API path **is not** where Maven deploys or npm publishes. Likewise, opening the Nexus web page successfully **does not prove** all package endpoints and publish permissions work.
 
-## 3. Cổng mặc định 8081 và cổng bên ngoài
+## 3. Default Port 8081 vs. External Ports
 
-### 3.1. Cổng ứng dụng Nexus
+### 3.1. Nexus Application Port
 
-Với cấu hình phổ biến của **Nexus Repository 3**, ứng dụng web mặc định lắng nghe trên TCP **8081**. Cổng này phục vụ trang giao diện, API và các đường dẫn repository HTTP mà Nexus hỗ trợ.
+In standard **Nexus Repository 3** setups, the web application listens by default on TCP **8081**. This port serves the UI, APIs, and HTTP repository paths supported by Nexus.
 
-Trong môi trường cài đặt trực tiếp, tệp cấu hình `nexus.properties` nằm trong khu vực dữ liệu/cấu hình phù hợp với bản triển khai; một giá trị thường gặp là:
+In direct host installations, `nexus.properties` resides in the deployment’s data/config area; a common setting is:
 
 ~~~properties
 application-port=8081
 ~~~
 
-Vị trí và cách quản lý cấu hình có thể khác nhau theo phiên bản, package hoặc mô hình container. Không nên suy ra cổng đang chạy từ giá trị mặc định nếu dịch vụ đã được tùy chỉnh. Kiểm tra cả cấu hình thực tế và cổng tiến trình đang lắng nghe.
+Configuration location and management vary by version, package, or container model. Do not deduce the running port from defaults if the service was customized. Inspect both actual configuration and active listening ports.
 
-Nếu triển khai bằng container, hãy phân biệt:
+In container deployments, distinguish:
 
-- **Container port:** cổng mà tiến trình Nexus lắng nghe bên trong container, thường 8081.
-- **Host port:** cổng mà runtime container công bố ra mạng máy chủ, có thể là 8081 hoặc một số khác.
-- **Public port:** cổng client thật sự kết nối, thường là 443 khi có HTTPS reverse proxy hoặc ingress.
+- **Container port:** the port the Nexus process listens on inside the container, typically 8081.
+- **Host port:** the port published by the container runtime to the host network, which may be 8081 or another number.
+- **Public port:** the port clients actually connect to, commonly 443 behind an HTTPS reverse proxy or ingress.
 
-Ví dụ, ánh xạ `127.0.0.1:8081 → container:8081` chỉ dùng được từ chính máy host; để cho máy khác truy cập phải có tuyến mạng hoặc reverse proxy phù hợp. Trong Kubernetes, thêm hai lớp **Service port/targetPort** và **Ingress/Gateway** vào đường đi.
+For example, mapping `127.0.0.1:8081 → container:8081` is reachable only from the host itself; external machines require a suitable network route or reverse proxy. In Kubernetes, **Service port/targetPort** and **Ingress/Gateway** add two more layers to the path.
 
-### 3.2. Vì sao có HTTPS 443 khi Nexus chạy 8081?
+### 3.2. Why Use HTTPS 443 When Nexus Listens on 8081?
 
-Trong vận hành production, một cấu trúc thường gặp là:
+In production operations, a common topology is:
 
 ~~~mermaid
 flowchart LR
     Dev["Developer / CI / CD"] -->|"HTTPS :443"| LB["DNS + reverse proxy / ingress"]
-    LB -->|"HTTP nội bộ :8081"| NX["Nexus Repository 3"]
+    LB -->|"Internal HTTP :8081"| NX["Nexus Repository 3"]
     NX --> DB["Metadata / database"]
     NX --> BS["Blob stores"]
-    NX -->|"HTTPS outbound"| UP["Registry upstream"]
+    NX -->|"HTTPS outbound"| UP["Upstream registries"]
 
-    DockerC["Docker / OCI client"] -->|"HTTPS :443"| DR["Reverse proxy registry"]
-    DR -->|"HTTP :5001 hoặc :5002 (ví dụ)"| NX
+    DockerC["Docker / OCI client"] -->|"HTTPS :443"| DR["Registry reverse proxy"]
+    DR -->|"HTTP :5001 or :5002 (example)"| NX
 ~~~
 
-Sơ đồ dùng cổng **5001/5002 làm ví dụ cho Docker connectors do quản trị viên tạo**, không phải cổng mặc định được bật sẵn. Có thể đặt proxy trên cùng hoặc khác máy với Nexus. Nếu kết nối giữa proxy và Nexus đi qua vùng mạng không đáng tin cậy, thiết kế mã hóa TLS cả chặng nội bộ thay vì mặc định dùng HTTP.
+The diagram uses **5001/5002 as examples of administrator-created Docker connectors**, not pre-enabled default ports. The proxy may sit on the same host as Nexus or a separate host. If traffic between proxy and Nexus crosses an untrusted network, design TLS encryption for the internal hop as well rather than defaulting to plain HTTP.
 
-Cấu trúc trên đem lại địa chỉ bên ngoài ổn định, quản lý chứng chỉ TLS tập trung và giúp đổi cổng backend mà không bắt mọi dự án sửa pipeline.
+This topology provides stable external addresses, centralized TLS certificate management, and lets you change backend ports without forcing every project to modify pipelines.
 
-### 3.3. Cổng truy cập UI không phải một “cổng admin” chuyên biệt
+### 3.3. The UI Port Is Not a Dedicated “Admin Port”
 
-Khi nói “cổng giao diện quản trị”, cần hiểu đó là **điểm mở giao diện web**. Người dùng thấy cùng giao diện nhưng các chức năng thay đổi theo tài khoản/quyền. Cổng HTTP 8081 **không mặc nhiên chỉ dành cho admin**; nếu không có proxy hoặc cấu hình khác, client Maven/npm cũng có thể lấy gói qua đường dẫn repository trên chính cổng này.
+When people say “admin UI port,” remember it is simply the **entry point to the web interface**. Users load the same UI, while visible features vary by account/permissions. HTTP port 8081 **is not inherently admin-only**; without a proxy or separate configuration, Maven/npm clients can also fetch packages via repository paths on that same port.
 
-Muốn giới hạn quản trị, cần xem xét đường mạng, xác thực, phân quyền và cách đưa giao diện/API ra ngoài. Không nên coi việc đổi cổng 8081 thành một số khác là biện pháp bảo mật đầy đủ.
+To restrict administrative access, evaluate network paths, authentication, authorization, and how UI/APIs are exposed externally. Simply changing port 8081 to another number should not be treated as sufficient security.
 
-## 4. Hosted, proxy, group quyết định URL đọc và ghi
+## 4. Hosted, Proxy, and Group Determine Read and Write URLs
 
-Trước khi lập endpoint, phải biết **repository loại gì** và **định dạng gì**:
+Before compiling endpoints, know **each repository’s type** and **format**:
 
-| Repository type | Chức năng | Client nên sử dụng thế nào |
+| Repository type | Function | How should clients use it? |
 | --- | --- | --- |
-| **Hosted** | Lưu artifact nội bộ do nhóm phát hành | Publish vào đây; có thể đọc trực tiếp nếu được phân quyền |
-| **Proxy** | Cache nội dung từ upstream bên ngoài | Thường được consumer truy cập thông qua group |
-| **Group** | Gom nhiều repository **cùng định dạng** thành một điểm đọc | Dùng làm endpoint chung để resolve/pull; không phải nơi publish |
+| **Hosted** | Stores internal artifacts released by teams | Publish here; can be read directly if authorized |
+| **Proxy** | Caches content from an external upstream | Typically accessed by consumers through a group |
+| **Group** | Combines multiple repositories **of the same format** into one read endpoint | Use as unified endpoint to resolve/pull; not a publish target |
 
-Ví dụ Maven:
+Maven example:
 
 ~~~text
 maven-releases   (hosted) ──┐
@@ -128,82 +128,82 @@ CI deploy release ─────────> maven-releases (WRITE)
 CI deploy snapshot ────────> maven-snapshots (WRITE)
 ~~~
 
-Cả `maven-releases` và `maven-snapshots` đều là hosted; `maven-public` là một group. Group không cung cấp API publish Maven tương đương hosted. Với npm và Docker cũng cần tách đường **đọc qua group** với **ghi vào hosted**.
+Both `maven-releases` and `maven-snapshots` are hosted; `maven-public` is a group. A group does not expose a Maven publish API equivalent to hosted. For npm and Docker as well, separate **reading via group** from **writing to hosted**.
 
-Tên `maven-public`, `maven-releases`, `docker-read` và những tên tương tự là **quy ước đặt tên**. Nexus cho phép người quản trị tạo tên khác; endpoint phải dùng chính xác **repository name** đã cấu hình.
+Names like `maven-public`, `maven-releases`, and `docker-read` are **naming conventions**. Nexus allows administrators to choose different names; endpoints must use the exact configured **repository name**.
 
-## 5. Thiết kế bảng ánh xạ cổng và endpoint
+## 5. Designing a Port and Endpoint Mapping Table
 
-Giả sử một tổ chức chọn URL giao diện `https://nexus.example.internal/` và hai hostname Docker riêng. Bảng thiết kế ban đầu có thể như sau:
+Suppose an organization chooses UI URL `https://nexus.example.internal/` and two dedicated Docker hostnames. An initial design table might look like:
 
-| Mục đích | URL client sử dụng | Repository đích | Cổng Nexus phía trong |
+| Purpose | Client-facing URL | Target repository | Internal Nexus port |
 | --- | --- | --- | --- |
-| Truy cập UI | `https://nexus.example.internal/` | Giao diện ứng dụng | 8081 |
-| Sử dụng REST API | `https://nexus.example.internal/service/rest/v1/...` | API ứng dụng | 8081 |
+| Access UI | `https://nexus.example.internal/` | Application UI | 8081 |
+| Use REST API | `https://nexus.example.internal/service/rest/v1/...` | Application API | 8081 |
 | Maven resolve | `https://nexus.example.internal/repository/maven-public/` | maven-public (group) | 8081 |
 | Maven release deploy | `https://nexus.example.internal/repository/maven-releases/` | maven-releases (hosted) | 8081 |
 | Maven snapshot deploy | `https://nexus.example.internal/repository/maven-snapshots/` | maven-snapshots (hosted) | 8081 |
 | npm install | `https://nexus.example.internal/repository/npm-group/` | npm-group (group) | 8081 |
 | npm publish | `https://nexus.example.internal/repository/npm-hosted/` | npm-hosted (hosted) | 8081 |
-| Docker pull | `https://docker-read.example.internal/` | docker-group | 5002, **ví dụ connector** |
-| Docker push | `https://docker-push.example.internal/` | docker-hosted | 5001, **ví dụ connector** |
+| Docker pull | `https://docker-read.example.internal/` | docker-group | 5002, **example connector** |
+| Docker push | `https://docker-push.example.internal/` | docker-hosted | 5001, **example connector** |
 
-Mọi URL HTTPS trong bảng đều dùng **cổng công khai 443** khi client không chỉ định port. Docker connector và số cổng được khai báo trong cấu hình repository rồi liên kết với proxy và firewall; nếu không khai báo thì chúng **không tồn tại**.
+Every HTTPS URL in the table uses **public port 443** when the client omits a port. Docker connectors and port numbers must be declared in repository configuration and linked to proxies and firewalls; if undeclared, they **do not exist**.
 
-Một bản bàn giao endpoint nên ghi ít nhất: `environment`, `scheme`, `hostname`, `publicPort`, `path` hoặc `registryHost`, định dạng, repository type, quyền đọc/ghi, lớp reverse proxy, backend port, owner và phương thức kiểm tra. Nhờ đó nhóm ứng dụng không phải suy đoán URL qua ảnh chụp giao diện.
+An endpoint handoff sheet should record at minimum: `environment`, `scheme`, `hostname`, `publicPort`, `path` or `registryHost`, format, repository type, read/write permissions, reverse proxy layer, backend port, owner, and verification method. That spares application teams from guessing URLs from UI screenshots.
 
-## 6. Cách xác định cổng và URL thực tế trên một hệ thống
+## 6. How to Identify Actual Ports and URLs on a System
 
-Không dùng một giá trị cấu hình đơn lẻ làm đáp án cuối cùng. Hãy kiểm tra từ **Nexus ra đến client**:
+Do not rely on a single configuration value as the final answer. Verify from **Nexus outward to the client**:
 
-### Bước 1: Xác nhận địa chỉ giao diện đang dùng
+### Step 1: Confirm the Active UI Address
 
-Trên máy quản trị hoặc trình duyệt được cấp quyền, mở hostname dịch vụ được công bố. Ghi rõ scheme và cổng:
+From an admin workstation or authorized browser, open the published service hostname. Record the scheme and port explicitly:
 
 ~~~text
 http://nexus-lab.internal:8081/
 https://nexus.example.internal/
 ~~~
 
-Nếu truy cập bằng `https://...` không có cổng tường minh, client mặc định dùng 443. Nếu ứng dụng được cài dưới context path riêng, phải ghi cả tiền tố đó và kiểm tra nó nhất quán qua proxy. Các ví dụ còn lại trong bài giả định Nexus được phục vụ tại đường dẫn gốc `/`.
+When accessed via `https://...` without an explicit port, clients default to 443. If the application is served under a custom context path, record that prefix and verify consistency through the proxy. Remaining examples in this lesson assume Nexus is served at root `/`.
 
-### Bước 2: Đối chiếu cấu hình Nexus
+### Step 2: Cross-Check Nexus Configuration
 
-Trong giao diện quản lý **Repositories** của Nexus, kiểm tra danh sách repository, **format**, **type**, **name** và URL/connector tương ứng. Với Maven và npm, kiểm tra URL có dạng `/repository/<name>/`. Với Docker, kiểm tra từng kho có **HTTP/HTTPS connector** hay được công bố qua reverse proxy theo hostname nào.
+In Nexus’s **Repositories** admin screen, inspect the repository list, **format**, **type**, **name**, and corresponding URL/connector. For Maven and npm, verify URLs follow `/repository/<name>/`. For Docker, check whether each repo uses an **HTTP/HTTPS connector** or is exposed via reverse proxy under a specific hostname.
 
-Cũng phải kiểm tra dữ liệu cấu hình phía triển khai: cổng ứng dụng Nexus, host/container port mapping và thiết lập proxy/ingress. Đừng sử dụng trực tiếp một connector Docker chưa được mở trong firewall rồi mặc định cho rằng client ngoài mạng truy cập được.
+Also verify deployment-level configuration: Nexus application port, host/container port mappings, and proxy/ingress settings. Do not point directly to a Docker connector that has not been opened in the firewall and assume external clients can reach it.
 
-### Bước 3: Kiểm tra lớp mạng
+### Step 3: Inspect the Network Layer
 
-Tùy cách vận hành, những lệnh đọc trạng thái sau giúp tìm cổng thật, không thay thế phép thử từ client:
+Depending on your environment, these read-only status commands help locate actual ports, though they do not replace testing from a client:
 
 ~~~bash
-# Trên Linux: xem tiến trình đang lắng nghe trên TCP.
+# On Linux: check processes listening on TCP.
 ss -lnt
 
-# Nếu chạy container Docker: xem cổng được publish ra host.
+# If running in a Docker container: inspect ports published to the host.
 docker ps --format "table {{.Names}}\t{{.Ports}}"
 
-# Trong Kubernetes: kiểm tra cách Service ánh xạ port/targetPort.
+# In Kubernetes: check how the Service maps port/targetPort.
 kubectl get svc -n <namespace>
 kubectl get ingress -n <namespace>
 ~~~
 
-Các lệnh dùng `<namespace>` là ký hiệu cần thay bằng tên namespace; danh sách tài nguyên Kubernetes phụ thuộc môi trường. Với Kubernetes hiện đại cũng có thể sử dụng Gateway/HTTPRoute thay Ingress. Nếu chạy trên Windows hoặc hệ quản trị khác, dùng công cụ liệt kê listener và service tương ứng.
+`<namespace>` is a placeholder to replace with your actual namespace; exact Kubernetes resources vary by environment. Modern Kubernetes clusters may also use Gateway/HTTPRoute instead of Ingress. On Windows or other platforms, use the corresponding listener and service inspection tools.
 
-### Bước 4: Kiểm thử từ đúng vị trí người dùng
+### Step 4: Test from the Actual User Location
 
-Mở URL từ ít nhất một runner CI và một máy client có cùng điều kiện mạng với người dùng dự kiến. Xác nhận DNS, kết nối TCP, bắt tay TLS, HTTP response và quyền repository. Việc kiểm thử chỉ trên chính máy chủ Nexus có thể bỏ sót lỗi firewall, proxy, SNI hoặc truststore.
+Reach the URL from at least one CI runner and one client workstation sharing the network conditions of intended users. Verify DNS, TCP connectivity, TLS handshake, HTTP response, and repository permissions. Testing only on the Nexus host itself can miss firewall, proxy, SNI, or truststore issues.
 
-### Bước 5: Ghi lại và công bố nguồn sự thật
+### Step 5: Document and Publish the Source of Truth
 
-Ghi **URL công khai dùng cho client** làm dữ liệu cấu hình được hỗ trợ chính thức, cùng ngày kiểm chứng và người sở hữu. Cổng backend 8081 hoặc Docker connector là chi tiết vận hành; chỉ đưa vào tài liệu hạ tầng nếu nhóm cần quản trị. Khi đổi cổng backend, dùng reverse proxy để giữ URL công khai ổn định khi có thể.
+Record the **public client-facing URLs** as the officially supported configuration, alongside verification date and owner. Backend port 8081 or Docker connector ports are operational details; include them in infrastructure docs only if teams manage them. When changing backend ports, use the reverse proxy to keep public URLs stable wherever possible.
 
-## 7. Endpoint Maven: mirror để tải, hosted để phát hành
+## 7. Maven Endpoints: Mirror for Downloads, Hosted for Releases
 
-### 7.1. Dạng URL Maven
+### 7.1. Maven URL Forms
 
-Maven dùng đường dẫn dưới `/repository/<repository-name>/`. Ví dụ:
+Maven uses paths under `/repository/<repository-name>/`. Examples:
 
 ~~~text
 GET https://nexus.example.internal/repository/maven-public/
@@ -211,23 +211,23 @@ PUT https://nexus.example.internal/repository/maven-releases/
 PUT https://nexus.example.internal/repository/maven-snapshots/
 ~~~
 
-Dòng `GET`/`PUT` thể hiện vai trò đọc/ghi, **không phải yêu cầu gửi HTTP trực tiếp vào gốc repository**. Maven tự phát sinh đường dẫn tệp theo tọa độ `groupId:artifactId:version`. Với:
+`GET`/`PUT` indicate read/write roles, **not direct HTTP calls to the repository root**. Maven constructs file paths from `groupId:artifactId:version`. For:
 
 ~~~text
 org.apache.commons:commons-lang3:3.14.0
 ~~~
 
-đường dẫn POM tương ứng trong repository Maven là:
+the corresponding POM path in a Maven repository is:
 
 ~~~text
 /repository/maven-public/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom
 ~~~
 
-Đường dẫn này giúp kiểm tra rõ repository group có truy xuất được một artifact hợp lệ; chỉ mở `/repository/maven-public/` và thấy 404/403 không đủ để kết luận mọi package trong kho bị lỗi, vì các endpoint gốc có thể không cung cấp directory listing.
+This path lets you verify cleanly whether a group repository can retrieve a valid artifact; visiting `/repository/maven-public/` and seeing 404/403 is insufficient to conclude all packages in the repo are broken, as root endpoints may not offer directory listings.
 
-### 7.2. Maven settings: URL đọc
+### 7.2. Maven Settings: Read URL
 
-Ví dụ rút gọn trong `settings.xml`:
+Abbreviated example in `settings.xml`:
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -241,11 +241,11 @@ Ví dụ rút gọn trong `settings.xml`:
 </settings>
 ~~~
 
-`mirrorOf=*` chỉ phù hợp khi Nexus group/proxy bao phủ những repository dự án cần; với kho đặc thù hoặc yêu cầu routing riêng, phải điều chỉnh mirror pattern và repository configuration. Nếu group yêu cầu xác thực, tạo thông tin `<server>` có **ID khớp với mirror ID**, và lấy bí mật từ cơ chế an toàn của máy/CI.
+`mirrorOf=*` is only appropriate when the Nexus group/proxy covers every repository projects need; for specialized repos or custom routing requirements, adjust mirror patterns and repository configuration. If the group requires authentication, define a `<server>` whose **ID matches the mirror ID**, sourcing secrets from your machine/CI secure store.
 
-### 7.3. Maven POM: URL ghi
+### 7.3. Maven POM: Write URL
 
-Trong `pom.xml` của producer:
+In the producer’s `pom.xml`:
 
 ~~~xml
 <distributionManagement>
@@ -260,79 +260,79 @@ Trong `pom.xml` của producer:
 </distributionManagement>
 ~~~
 
-Maven chọn `snapshotRepository` cho phiên bản kết thúc bằng `-SNAPSHOT` và `repository` cho bản release. Khai báo server credentials với ID `nexus-releases` và `nexus-snapshots` ở nơi quản lý Maven settings/CI secrets. Không đưa mật khẩu vào POM hoặc repository Git.
+Maven selects `snapshotRepository` for versions ending in `-SNAPSHOT` and `repository` for releases. Declare server credentials with IDs `nexus-releases` and `nexus-snapshots` in Maven settings / CI secrets. Never store passwords in `pom.xml` or Git repositories.
 
-**Lỗi thường gặp:** lấy URL group `maven-public` cho `distributionManagement`. Pipeline cần deploy vào **hosted** vì group là điểm đọc, còn policy release/snapshot áp dụng trên hosted tương ứng.
+**Common error:** placing the group URL `maven-public` into `distributionManagement`. Pipelines must deploy to **hosted** because groups are read endpoints, and release/snapshot policies apply to their respective hosted repositories.
 
-## 8. Endpoint npm: registry đọc và registry publish
+## 8. npm Endpoints: Read Registry and Publish Registry
 
-npm cũng làm việc với URL repository path chuẩn của Nexus, nhưng dùng giao thức npm Registry chứ không phải Maven:
+npm also uses Nexus’s standard repository path URLs, speaking the npm Registry protocol rather than Maven:
 
 ~~~text
 https://nexus.example.internal/repository/npm-group/
 https://nexus.example.internal/repository/npm-hosted/
 ~~~
 
-Ví dụ `.npmrc` cho dependency resolution:
+Example `.npmrc` for dependency resolution:
 
 ~~~ini
 registry=https://nexus.example.internal/repository/npm-group/
 ~~~
 
-Để publish package nội bộ, chỉ định hosted registry và cơ chế xác thực của npm đã được cấu hình cho CI:
+To publish internal packages, specify the hosted registry and the npm authentication mechanism configured for CI:
 
 ~~~bash
 npm publish --registry=https://nexus.example.internal/repository/npm-hosted/
 ~~~
 
-Có thể cấu hình registry riêng cho một package scope nội bộ nếu cần chia tách artifact công khai và riêng tư. Token và credentials phải được đưa vào bằng cơ chế được hỗ trợ, ví dụ secret variable/secret file cấp quyền hạn chế; không commit token thật vào `.npmrc`.
+A separate registry can be configured for an internal package scope when separating public and private artifacts. Tokens and credentials must be injected via supported mechanisms such as restricted secret variables/files; never commit real tokens into `.npmrc`.
 
-Nếu `npm install` chạy được nhưng `npm publish` thất bại, hãy xem đúng URL **hosted**, quyền publish và thiết lập auth; hai lệnh có mục tiêu khác nhau.
+If `npm install` works while `npm publish` fails, check the **hosted** URL, publish permissions, and auth setup; the two commands target different repositories.
 
-## 9. Docker Registry: cổng connector và đường dẫn `/v2/`
+## 9. Docker Registry: Connector Ports and `/v2/` Paths
 
-### 9.1. Vì sao Docker khác Maven/npm?
+### 9.1. Why Does Docker Differ from Maven/npm?
 
-Docker client mong muốn registry có dạng:
+Docker clients expect a registry reference of the form:
 
 ~~~text
 docker-push.example.internal/team/billing-api:1.2.3
 ~~~
 
-Client liên hệ API registry qua:
+The client contacts the registry API at:
 
 ~~~text
 https://docker-push.example.internal/v2/
 ~~~
 
-Docker không dùng URL Maven-style như:
+Docker does not accept a Maven-style URL such as:
 
 ~~~text
 https://nexus.example.internal/repository/docker-hosted/
 ~~~
 
-làm tên registry chuẩn trong `docker login`, `docker push` hoặc `docker pull`. Đó là nguyên nhân cấu hình “web UI vào được nhưng Docker báo lỗi” rất phổ biến.
+as a standard registry name in `docker login`, `docker push`, or `docker pull`. That is a very common cause of “the web UI works, yet Docker throws errors.”
 
-### 9.2. Hai cách đưa Docker repository ra mạng
+### 9.2. Two Ways to Expose Docker Repositories
 
-**Cách A — Docker connector riêng:** trên từng Docker repository, bật connector HTTP hoặc HTTPS và đặt cổng không trùng nhau, ví dụ `5001` cho `docker-hosted` và `5002` cho `docker-group`. Phải có đường mạng và ánh xạ container/host tương ứng. Khi client kết nối trực tiếp qua port công bố, URL có thể là `registry.internal:5001`.
+**Option A — Dedicated Docker connector:** on each Docker repository, enable an HTTP or HTTPS connector with non-overlapping ports—such as `5001` for `docker-hosted` and `5002` for `docker-group`. Proper network paths and container/host port mappings must exist. When clients connect directly via published port, the URL may be `registry.internal:5001`.
 
-**Cách B — Reverse proxy theo hostname:** client dùng `docker-push.example.internal:443` và `docker-read.example.internal:443`; reverse proxy định tuyến mỗi hostname tới đúng Docker connector hoặc endpoint backend được Nexus/version hỗ trợ. Ví dụ:
+**Option B — Hostname-based reverse proxy:** clients use `docker-push.example.internal:443` and `docker-read.example.internal:443`; the reverse proxy routes each hostname to the right Docker connector or backend endpoint supported by your Nexus version. Example:
 
 ~~~text
-Client                                       Backend Nexus (minh họa)
+Client                                       Nexus Backend (illustrative)
 docker-push.example.internal:443  -------->  docker-hosted  connector :5001
 docker-read.example.internal:443  -------->  docker-group   connector :5002
 nexus.example.internal:443        -------->  web UI / Maven / npm :8081
 ~~~
 
-Các cổng 5001/5002 ở đây là lựa chọn của người quản trị. Không cấu hình cổng thì Nexus không tự lắng nghe trên các số đó. Trong container, nếu connector lắng nghe ở `5001` nhưng port không được publish hoặc đi qua proxy, client ngoài container sẽ không kết nối được.
+Ports 5001/5002 here are administrator choices. Without configuring ports, Nexus will not automatically listen on those numbers. In containers, if the connector listens on `5001` without publishing the port or routing through a proxy, external clients cannot connect.
 
-Một Docker group thường dùng cho **pull** image từ hosted/proxy; pipeline **push** tới Docker hosted. Với nhiều Docker repository hoặc nhiều môi trường, tách hostname/connector giúp giảm nhầm lẫn giữa nhóm quyền và routing.
+A Docker group is typically used to **pull** images from hosted/proxy; pipelines **push** to Docker hosted. With multiple Docker repositories or environments, separating hostnames/connectors helps prevent confusion between permission groups and routing.
 
-### 9.3. Docker login, push, pull
+### 9.3. Docker Login, Push, Pull
 
-Giả định `docker-push.example.internal` đã có TLS hợp lệ và đi đến Docker hosted:
+Assuming `docker-push.example.internal` has valid TLS and routes to Docker hosted:
 
 ~~~bash
 docker login docker-push.example.internal
@@ -340,22 +340,22 @@ docker tag billing-api:1.2.3 docker-push.example.internal/team/billing-api:1.2.3
 docker push docker-push.example.internal/team/billing-api:1.2.3
 ~~~
 
-Máy consumer có thể pull qua Docker group được công bố ở hostname khác, nếu group chứa hosted và tài khoản có quyền đọc:
+Consumer hosts can pull via the Docker group exposed on another hostname, provided the group includes hosted and the account has read permission:
 
 ~~~bash
 docker login docker-read.example.internal
 docker pull docker-read.example.internal/team/billing-api:1.2.3
 ~~~
 
-Docker registry thường dùng **Bearer token challenge** khi yêu cầu xác thực. Nexus cần có cơ chế realm phù hợp, ví dụ **Docker Bearer Token Realm** theo hướng dẫn bản cài. Khi gọi `GET /v2/`, phản hồi **401 kèm `WWW-Authenticate`** có thể là bước xác thực bình thường, không nhất thiết là lỗi cấu hình. Lệnh `docker login` và hoạt động pull/push mới kiểm tra đầy đủ vòng xác thực.
+Docker registries commonly use a **Bearer token challenge** when authentication is required. Nexus needs an appropriate realm enabled, such as the **Docker Bearer Token Realm** per your release’s documentation. When calling `GET /v2/`, a **401 response with `WWW-Authenticate`** can be a normal authentication handshake rather than a misconfiguration. Running `docker login` and actual pull/push operations tests the full authentication cycle.
 
-### 9.4. HTTPS, chứng chỉ và reverse proxy
+### 9.4. HTTPS, Certificates, and Reverse Proxy
 
-Client Docker đặc biệt nhạy với hostname, scheme và chứng chỉ TLS. Đảm bảo chứng chỉ bao phủ tên registry và client tin cậy chuỗi CA. Reverse proxy cần chuyển đúng `Host`, scheme/forwarded headers, hỗ trợ truyền request body lớn và có timeout phù hợp cho việc upload layer. Điều chỉnh giới hạn kích thước upload ở proxy nếu image lớn; kiểm tra log cả proxy và Nexus khi lỗi xảy ra.
+Docker clients are particularly strict about hostnames, schemes, and TLS certificates. Ensure certificates cover the registry name and clients trust the CA chain. The reverse proxy must forward `Host`, scheme/forwarded headers properly, allow large request bodies, and use adequate timeouts for layer uploads. Adjust proxy upload size limits for large images; inspect both proxy and Nexus logs when failures occur.
 
-Trong production, ưu tiên HTTPS thay vì buộc từng client cấu hình `insecure-registries`. Đừng sửa cấu hình bảo mật trên toàn bộ developer/runner chỉ để bỏ qua lỗi chứng chỉ có thể sửa ở server.
+In production, prefer HTTPS rather than forcing every client to configure `insecure-registries`. Do not weaken security settings across all developer machines and runners just to bypass certificate issues fixable on the server.
 
-## 10. Một sơ đồ kết nối đủ cho ba hệ sinh thái
+## 10. One Connectivity Diagram Covering All Three Ecosystems
 
 ~~~mermaid
 flowchart TB
@@ -367,14 +367,14 @@ flowchart TB
     Pipe["CI publisher"]
   end
 
-  subgraph Edge["Đường vào HTTPS công khai"]
+  subgraph Edge["Public HTTPS entrypoints"]
     Main["nexus.example.internal:443"]
     Read["docker-read.example.internal:443"]
     Push["docker-push.example.internal:443"]
   end
 
   subgraph NX["Nexus Repository 3"]
-    Web["Ứng dụng Nexus :8081"]
+    Web["Nexus application :8081"]
     MR["maven-public / releases / snapshots"]
     NR["npm-group / npm-hosted"]
     DG["Docker group connector :5002"]
@@ -395,116 +395,116 @@ flowchart TB
   Push --> DH
 ~~~
 
-Sơ đồ nhấn mạnh rằng **hostname và port bên ngoài** là hợp đồng giao tiếp của người dùng; **port backend và repository type** là quyết định kiến trúc bên trong. Khi công ty thay proxy hoặc cách đóng gói Nexus, nên giữ hợp đồng bên ngoài càng ổn định càng tốt.
+This diagram emphasizes that **external hostnames and ports** form the user communication contract; **backend ports and repository types** are internal architectural decisions. When changing proxies or Nexus packaging, keep the external contract as stable as possible.
 
-## 11. Kiểm tra endpoint theo lớp
+## 11. Testing Endpoints Layer by Layer
 
-Thay các hostname bằng địa chỉ thực và chạy phép thử từ đúng mạng của consumer/CI. Không sử dụng credential thật trong câu lệnh có thể bị lưu lịch sử hoặc log CI.
+Replace hostnames with real addresses and run tests from the actual consumer/CI network. Never embed real credentials in commands that may be saved in shell history or CI logs.
 
-### 11.1. Kiểm tra DNS, HTTPS và UI
+### 11.1. Testing DNS, HTTPS, and UI
 
 ~~~bash
 curl -I https://nexus.example.internal/
 ~~~
 
-HTTP `200`, `301` hoặc `302` có thể cho thấy server đang trả lời; cần kiểm tra đích redirect, scheme HTTPS và certificate. HTTP `401/403` có thể đến từ lớp xác thực/ACL; kiểm tra theo tài khoản được phép thay vì kết luận Nexus bị sập. Lỗi DNS, TCP timeout hoặc TLS handshake không phải lỗi tọa độ Maven.
+HTTP `200`, `301`, or `302` indicates the server is responding; inspect redirect targets, HTTPS scheme, and certificates. HTTP `401/403` may come from authentication/ACL layers; verify with an authorized account rather than concluding Nexus is down. DNS errors, TCP timeouts, or TLS handshake failures are not Maven coordinate errors.
 
-### 11.2. Kiểm tra Maven bằng một tệp tồn tại
+### 11.2. Testing Maven Using an Existing File
 
 ~~~bash
 curl -I "https://nexus.example.internal/repository/maven-public/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom"
 ~~~
 
-Nếu group gồm một Maven Central proxy hoạt động và cho phép đọc, thường nhận `200`. Nếu private repo bắt buộc xác thực, `401` chưa đủ để xem là hỏng; hãy lặp lại bằng cơ chế xác thực an toàn của môi trường. `404` cần đối chiếu path, name, version, group members và khả năng proxy lấy từ upstream. Với client Maven, phép thử xác nhận cuối cùng là một dự án **build thành công** với settings đã cấp.
+If the group includes a working Maven Central proxy with read access allowed, you typically receive `200`. If a private repo enforces authentication, `401` alone does not prove it is broken; repeat using your environment’s secure auth mechanism. `404` requires checking path, name, version, group members, and proxy upstream connectivity. For Maven clients, the final confirmation test is a project **building successfully** with the provided settings.
 
-### 11.3. Kiểm tra npm registry
+### 11.3. Testing the npm Registry
 
 ~~~bash
 npm ping --registry=https://nexus.example.internal/repository/npm-group/
 ~~~
 
-Tùy chính sách và phiên bản, kiểm tra này có thể cần credential; phép thử thực tế nên dùng `npm view <package>@<version>` hoặc `npm install` với package đã biết tồn tại. Khi kiểm tra publish phải dùng endpoint hosted và tài khoản publisher; một `npm ping` thành công **không chứng minh có quyền publish**.
+Depending on policy and version, this check may require credentials; a realistic test should use `npm view <package>@<version>` or `npm install` on a package known to exist. When testing publish, use the hosted endpoint and publisher account; a successful `npm ping` **does not prove publish permission**.
 
-### 11.4. Kiểm tra Docker V2
+### 11.4. Testing Docker V2
 
 ~~~bash
 curl -i https://docker-read.example.internal/v2/
 ~~~
 
-Các kết quả cần phân biệt:
+Outcomes to distinguish:
 
-| Phản hồi | Ý nghĩa có thể | Bước tiếp theo |
+| Response | Possible meaning | Next step |
 | --- | --- | --- |
-| `200 OK` | Endpoint V2 trả lời không cần challenge tại bước đó | Thử pull image có thật |
-| `401 Unauthorized` + `WWW-Authenticate` | Registry yêu cầu luồng xác thực | Dùng `docker login`/pull với quyền đúng |
-| `404 Not Found` | Proxy sai upstream/path hoặc chưa tới Docker registry | Kiểm tra routing hostname, connector và URL `/v2/` |
-| `502/504` | Gateway không kết nối được backend hoặc timeout | Kiểm tra proxy log, listener backend, timeout |
-| TLS/certificate error | Hostname/CA/chứng chỉ không hợp lệ | Sửa chứng chỉ, trust chain hoặc SNI |
+| `200 OK` | V2 endpoint responded without requiring a challenge at this step | Test pulling a real image |
+| `401 Unauthorized` + `WWW-Authenticate` | Registry requires authentication flow | Run `docker login`/pull with appropriate permissions |
+| `404 Not Found` | Proxy points to wrong upstream/path or has not reached Docker registry | Check hostname routing, connector, and `/v2/` URL |
+| `502/504` | Gateway cannot reach backend or timed out | Check proxy logs, backend listeners, timeouts |
+| TLS/certificate error | Invalid hostname/CA/certificate | Fix certificate, trust chain, or SNI |
 
-Nếu request tới `/v2/` lại trả HTML của giao diện Nexus, rất có thể hostname Docker đang bị chuyển vào endpoint web/UI thay vì Docker connector.
+If a request to `/v2/` returns Nexus UI HTML instead, the Docker hostname is likely being routed to the web/UI endpoint rather than the Docker connector.
 
-### 11.5. Kiểm tra publish riêng với download
+### 11.5. Testing Publish Separately from Download
 
-Một danh mục phép thử nghiệm thu nên gồm ít nhất bốn hướng:
+An acceptance test checklist should cover at least four paths:
 
-1. **Maven read** từ group: Maven resolve được artifact.
-2. **Maven write** vào hosted: CI publish release/snapshot đúng nơi.
-3. **npm install/publish**: đọc qua group, ghi vào hosted.
-4. **Docker pull/push**: kéo image qua group endpoint, đẩy image tới hosted endpoint.
+1. **Maven read** from group: Maven resolves artifacts.
+2. **Maven write** to hosted: CI publishes releases/snapshots to the right place.
+3. **npm install/publish**: read via group, write to hosted.
+4. **Docker pull/push**: pull images via group endpoint, push images to hosted endpoint.
 
-Thử cả tài khoản **chỉ đọc** để xác nhận không thể ghi. Thử tài khoản publisher không có quyền ghi các repository khác. Việc một hostname mở được chỉ xác nhận lớp kết nối, không thay thế các phép thử quyền và giao thức.
+Also test a **read-only** account to confirm it cannot write, and verify publisher accounts lack write access to unintended repositories. Being able to open a hostname only confirms network connectivity, not permissions or protocol compliance.
 
-## 12. Phân tích lỗi theo nguyên nhân gốc
+## 12. Root-Cause Error Analysis
 
-| Hiện tượng | Nhận định ban đầu | Kiểm tra ưu tiên |
+| Symptom | Initial assessment | Priority checks |
 | --- | --- | --- |
-| UI chạy ở `:8081`, nhưng URL HTTPS không mở | Reverse proxy/ingress, DNS, firewall hoặc TLS | Client → proxy → backend:8081 |
-| UI mở được, Maven `404` | Sai repository path, group name, version hoặc group không có member mong đợi | URL thực trong Nexus và đường dẫn một POM có thật |
-| Maven tải được nhưng deploy `400/405/409` | Trỏ vào group hoặc chính sách hosted từ chối | `distributionManagement`, version policy, redeploy policy |
-| npm `install` được nhưng `publish` bị từ chối | Đang publish vào group hoặc thiếu quyền | Hosted registry, token, quyền upload |
-| Docker `/v2/` trả HTML/404 | Request tới UI hoặc định tuyến sai connector | DNS/hostname, proxy rule, Docker connector |
-| Docker `/v2/` trả `401` | Có thể là challenge xác thực bình thường | `WWW-Authenticate`, Docker realm, `docker login` |
-| Docker push bị `413` hoặc timeout | Giới hạn body size, timeout proxy hoặc thiếu tài nguyên | Proxy error/access log, Nexus log, dung lượng |
-| Docker push thành công nhưng pull từ hostname đọc thất bại | Docker group chưa gồm hosted, quyền đọc hoặc routing sai | Members, endpoint đọc, image path/tag |
-| CI nhận `403` | Tài khoản bị hạn chế quyền | Role/privilege trên đúng repository, không nâng lên admin tùy tiện |
-| URL công khai bị redirect về `http://...:8081` | Scheme/Host/base URL/forwarded headers cấu hình chưa thống nhất | Reverse proxy forwarding và cấu hình URL của Nexus |
-| Container đã mở cổng nhưng máy khác timeout | Publish port tới loopback, firewall hoặc sai network path | Host bind address, port mapping, ACL, load balancer |
+| UI works on `:8081`, yet HTTPS URL fails to open | Reverse proxy/ingress, DNS, firewall, or TLS | Client → proxy → backend:8081 |
+| UI opens, Maven returns `404` | Wrong repository path, group name, version, or missing group member | Real URL in Nexus and path to a known POM |
+| Maven downloads work, yet deploy returns `400/405/409` | Pointing at a group or rejected by hosted policy | `distributionManagement`, version policy, redeploy policy |
+| `npm install` works, yet `npm publish` is rejected | Publishing to group or missing permission | Hosted registry, token, upload privileges |
+| Docker `/v2/` returns HTML/404 | Request hits UI or routes to wrong connector | DNS/hostname, proxy rules, Docker connector |
+| Docker `/v2/` returns `401` | May be a normal auth challenge | `WWW-Authenticate`, Docker realm, `docker login` |
+| Docker push hits `413` or timeout | Body size limit, proxy timeout, or resource exhaustion | Proxy error/access logs, Nexus logs, disk capacity |
+| Docker push succeeds, yet pull from read hostname fails | Docker group lacks hosted member, missing read permission, or bad routing | Members, read endpoint, image path/tag |
+| CI receives `403` | Account lacks required privileges | Role/privilege on the exact repo; do not casually elevate to admin |
+| Public URL redirects to `http://...:8081` | Scheme/Host/base URL/forwarded headers misconfigured inconsistently | Reverse proxy forwarding and Nexus URL settings |
+| Container exposed port, yet remote hosts time out | Port bound to loopback, firewall, or wrong network path | Host bind address, port mapping, ACL, load balancer |
 
-Khi có lỗi, ghi lại **client**, thời điểm, hostname, public port, HTTP status, repository format/type, artifact hoặc image name và chính sách xác thực. Nếu cần chia sẻ log, xóa token, cookie hoặc header `Authorization`. Tách lỗi DNS/TCP/TLS, HTTP routing, repository policy và RBAC sẽ giúp tránh sửa cấu hình ngẫu nhiên.
+When errors occur, record **client**, timestamp, hostname, public port, HTTP status, repository format/type, artifact or image name, and authentication mechanism. Before sharing logs, strip tokens, cookies, and `Authorization` headers. Separating DNS/TCP/TLS, HTTP routing, repository policy, and RBAC avoids blind configuration changes.
 
-## 13. Bảo mật và khả năng vận hành lâu dài
+## 13. Security and Long-Term Maintainability
 
-Dịch vụ Nexus dùng chung cần phân biệt **đường vào** với **quyền được thực hiện hành động**:
+A shared Nexus service must distinguish **entry path** from **permitted actions**:
 
-- **TLS:** ưu tiên `https://` cho UI, Maven, npm và Docker; xác minh chứng chỉ với runner thật.
-- **Ít quyền nhất:** consumer chỉ đọc, CI publisher chỉ ghi vào hosted được giao, admin quản trị riêng.
-- **Không đưa port nội bộ ra ngoài khi không cần:** ví dụ cho phép người dùng qua proxy 443, hạn chế truy cập trực tiếp port 8081 và connectors theo sơ đồ mạng.
-- **Log truy cập:** giữ đủ thông tin xác định request nào đi vào URL nào, tránh log bí mật.
-- **Giới hạn và timeout:** đặt phù hợp kích thước upload Maven/npm/Docker và mức tải của CI.
-- **Giám sát endpoint:** health web không đồng nghĩa Docker push/Maven deploy khỏe; nên có smoke test theo các giao thức trọng yếu.
-- **Quản lý thay đổi:** đổi hostname, port, group member hoặc connector đều có thể phá build; ghi rõ owner và kiểm thử client trước/sau khi thay đổi.
-- **Sao lưu và khôi phục:** khi chuyển máy phải khôi phục được cả metadata, blob store và cấu hình mạng/endpoint theo kiến trúc triển khai; URL phía client nên được giữ ổn định nếu có thể.
+- **TLS:** prefer `https://` for UI, Maven, npm, and Docker; verify certificates from real runners.
+- **Least privilege:** consumers read-only, CI publishers write-only to assigned hosted repos, separate admin accounts.
+- **Do not expose internal ports unnecessarily:** e.g., route users via proxy 443 and restrict direct access to port 8081 and connectors per network design.
+- **Access logs:** capture enough info to trace which request hit which URL without logging secrets.
+- **Limits and timeouts:** size appropriately for Maven/npm/Docker uploads and CI concurrency.
+- **Endpoint monitoring:** web UI health does not guarantee Docker push / Maven deploy health; run smoke tests for critical protocols.
+- **Change management:** changing hostnames, ports, group members, or connectors can break builds; document owners and test clients before and after changes.
+- **Backup and restore:** when migrating hosts, restore metadata, blob stores, and network/endpoint configurations per deployment architecture; keep client-facing URLs stable if possible.
 
-Cần kiểm tra các tính năng được hỗ trợ theo **phiên bản và gói Nexus đang dùng**, đặc biệt với cơ chế Docker connector, realm, phương thức auth và các khả năng quản trị nâng cao. Tài liệu này tập trung vào phương pháp xác định endpoint; nó không xác nhận trạng thái hoặc cấu hình của một máy Nexus cụ thể.
+Verify supported features for your **Nexus version and edition**, particularly regarding Docker connectors, realms, auth methods, and advanced admin capabilities. This guide focuses on endpoint identification methodology; it does not assert the live state or configuration of any particular Nexus host.
 
-## 14. Tình huống thực hành: xuất bản bảng endpoint cho ba nhóm
+## 14. Practice Scenario: Publishing an Endpoint Table for Three Teams
 
-**Bối cảnh:** tổ chức có một Nexus Repository nội bộ. Nhóm Java dùng Maven, nhóm frontend dùng npm, nhóm backend triển khai Docker image. Nexus chạy ứng dụng web cổng 8081; hạ tầng định dùng HTTPS 443 bên ngoài. Người quản trị đã cấu hình Maven releases/snapshots/group, npm hosted/group và Docker hosted/group.
+**Context:** an organization runs an internal Nexus Repository. The Java team uses Maven, the frontend team uses npm, and the backend team deploys Docker images. Nexus listens on web port 8081; infrastructure plans to expose HTTPS 443 externally. Administrators configured Maven releases/snapshots/group, npm hosted/group, and Docker hosted/group.
 
-**Yêu cầu:** xây dựng bảng endpoint có thể bàn giao cho từng nhóm, bao gồm chính xác cột sau:
+**Requirement:** build a handoff-ready endpoint table for each team containing these exact columns:
 
-| Cột cần điền | Nội dung |
+| Column to fill | Content |
 | --- | --- |
-| Client/mục đích | Browser admin, Maven read/deploy, npm install/publish, Docker pull/push |
-| Host + public port | Tên miền và cổng client kết nối thực tế |
-| Protocol/path | `/repository/<name>/` hay Docker `/v2/` |
-| Repository | Tên, format và hosted/proxy/group |
-| Backend | Port app 8081 hay connector Docker, service/ingress liên quan |
-| Quyền | Anonymous read, read user, publisher, admin hoặc cơ chế thực tế |
-| Phép thử | Câu lệnh/đường dẫn và HTTP response hoặc kết quả build kỳ vọng |
-| Owner | Nhóm chịu trách nhiệm khi thay đổi endpoint |
+| Client/purpose | Browser admin, Maven read/deploy, npm install/publish, Docker pull/push |
+| Host + public port | Domain name and port the client actually connects to |
+| Protocol/path | `/repository/<name>/` or Docker `/v2/` |
+| Repository | Name, format, and hosted/proxy/group |
+| Backend | App port 8081 or Docker connector, relevant service/ingress |
+| Permissions | Anonymous read, read user, publisher, admin, or actual mechanism |
+| Verification test | Command/path and expected HTTP response or build outcome |
+| Owner | Team responsible for endpoint changes |
 
-**Một đáp án thiết kế tham khảo:**
+**Reference design solution:**
 
 ~~~text
 Browser      https://nexus.example.internal/                              -> UI :8081
@@ -516,17 +516,17 @@ Docker pull  docker-read.example.internal                                  -> gr
 Docker push  docker-push.example.internal                                  -> hosted connector :5001
 ~~~
 
-Bổ sung `maven-snapshots` cho producer phát hành snapshot. Hai Docker host ở ví dụ truy cập công khai qua **HTTPS 443**, còn 5001/5002 là port backend **do người quản trị lựa chọn và đã cấu hình**.
+Add `maven-snapshots` for snapshot producers. Both Docker hosts in the example are accessed publicly over **HTTPS 443**, while 5001/5002 are backend ports **chosen and configured by the administrator**.
 
-**Kiểm chứng:** từ runner CI thử Maven resolve một POM, npm install một package đã biết, Docker login/pull một image đã biết, rồi publish package/image thử nghiệm vào đúng hosted với tài khoản chuyên dụng. Ghi response và kết quả có kiểm soát; xóa artifact thử nghiệm chỉ theo chính sách quản lý repository được phép.
+**Verification:** from a CI runner, test resolving a Maven POM, installing a known npm package, running Docker login/pull on a known image, then publishing test packages/images to the right hosted repos with dedicated accounts. Record responses and outcomes in a controlled manner; delete test artifacts only under approved repository management policies.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Nếu tiến trình Nexus lắng nghe 8081 nhưng người dùng vào `https://nexus.example.internal/`, client đang kết nối TCP tới cổng nào?
-2. Vì sao một repository Maven group có URL `/repository/maven-public/` nhưng không nên là đích `mvn deploy`?
-3. Vì sao không thể lấy nguyên URL `/repository/docker-hosted/` đưa vào tên image Docker khi `push`?
-4. HTTP `401` khi gọi `GET /v2/` có luôn chứng minh Docker registry bị lỗi không? Cần kiểm tra thêm gì?
-5. Một client npm tải package thành công nhưng không publish được: bạn sẽ kiểm tra endpoint, quyền và token theo thứ tự nào?
-6. Khi đổi port backend của Nexus, làm thế nào để pipeline của hàng chục nhóm không phải đổi URL?
+1. If the Nexus process listens on 8081 yet users visit `https://nexus.example.internal/`, which TCP port does the client connect to?
+2. Why does a Maven group repository have URL `/repository/maven-public/` yet should not be the target of `mvn deploy`?
+3. Why can you not place `/repository/docker-hosted/` directly into a Docker image name when running `push`?
+4. Does HTTP `401` on `GET /v2/` always prove the Docker registry is broken? What else must be checked?
+5. An npm client installs packages fine yet fails to publish: in what order would you check endpoint, permissions, and tokens?
+6. When changing Nexus’s backend port, how can you avoid making dozens of team pipelines update their URLs?
 
-**Tiêu chí hoàn thành bài:** người học lập được bản đồ **public URL → lớp mạng → Nexus application/connector → đúng repository**, có phép thử đọc/ghi riêng theo Maven, npm và Docker, và phân biệt được lỗi port với lỗi endpoint giao thức hoặc quyền truy cập.
+**Lesson completion criteria:** learners can map **public URL → network layer → Nexus application/connector → exact repository**, maintain separate read/write tests for Maven, npm, and Docker, and distinguish port errors from protocol endpoint or permission errors.

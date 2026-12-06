@@ -1,110 +1,110 @@
-# Keystore và chứng thư phía client khi cần
+# Keystores and Client Certificates When Needed
 
-## 1. Khi nào ứng dụng Spring Vault cần chứng thư client?
+## 1. When Does a Spring Vault Application Need a Client Certificate?
 
-Ứng dụng Java dùng **Spring Vault** thường truy cập **HashiCorp Vault** qua HTTPS để xác thực theo workload và dùng `VaultTemplate` với KV secrets, token/lease, Transit encryption, PKI. Trong kết nối HTTPS thông thường, **máy chủ Vault xuất trình chứng thư** để Java xác minh danh tính máy chủ. Java cần **truststore** chứa CA tin cậy nhưng không nhất thiết cần chứng thư riêng của client.
+A Java application using **Spring Vault** usually accesses **HashiCorp Vault** over HTTPS for workload authentication and uses `VaultTemplate` for KV secrets, tokens/leases, Transit encryption, and PKI. In a standard HTTPS connection, **the Vault server presents a certificate** so Java can verify the server's identity. Java needs a **truststore** holding trusted CAs, but does not necessarily need its own client certificate.
 
-Một số hệ thống yêu cầu thêm **mutual TLS (mTLS)**: cả máy chủ lẫn ứng dụng đều chứng minh danh tính bằng chứng thư X.509. Lúc này, Java phải có **client certificate** và **private key** tương ứng. Trong triển khai Java, chúng thường được quản lý dưới dạng một **keystore**, chẳng hạn tệp PKCS#12 (`.p12`).
+Some environments also require **mutual TLS (mTLS)**: both the server and the application prove their identities using X.509 certificates. In that case, Java must have a **client certificate** and its matching **private key**. In Java deployments, these are typically managed as a **keystore**, such as a PKCS#12 (`.p12`) file.
 
-Điều quan trọng là phân biệt ba lớp:
+It is important to distinguish three layers:
 
-| Lớp | Mục đích | Thành phần thường dùng |
+| Layer | Purpose | Typical Components |
 | --- | --- | --- |
-| **HTTPS xác minh server** | Java xác định mình đang nối đúng Vault/proxy được tin cậy. | Truststore của Java; kiểm tra chuỗi CA và SAN/hostname của server. |
-| **mTLS xác minh client** | Vault listener hoặc gateway xác định Java đang sở hữu private key hợp lệ. | Keystore client có private key và certificate chain; CA tin cậy ở phía server. |
-| **Vault authentication & policy** | Vault xác định workload được nhận token nào và có quyền đọc/ghi API path nào. | Kubernetes, AppRole, token hoặc Vault certificate auth; policy và token/lease. |
+| **Server-verifying HTTPS** | Java verifies it is talking to the right trusted Vault/proxy. | Java truststore; checking CA chain and server SAN/hostname. |
+| **Client-verifying mTLS** | Vault listener or gateway verifies Java possesses a valid private key. | Client keystore with private key and certificate chain; trusted CA on the server side. |
+| **Vault authentication & policy** | Vault determines which token the workload receives and which API paths it can read/write. | Kubernetes, AppRole, token, or Vault certificate auth; policies and tokens/leases. |
 
-**mTLS thành công không mặc nhiên cấp quyền truy cập Vault.** Vault vẫn cần một cơ chế authentication phù hợp và token/policy để cho phép API như `/v1/secret/data/...`, Transit hoặc PKI. Ngược lại, token Vault hợp lệ không thể giúp client vượt qua một TLS listener bắt buộc chứng thư client nếu Java chưa xuất trình chứng thư đúng.
+**Succeeding at mTLS does not automatically grant Vault access.** Vault still needs an appropriate authentication mechanism and token/policy to authorize APIs such as `/v1/secret/data/...`, Transit, or PKI. Conversely, a valid Vault token cannot get a client past a TLS listener that mandates a client certificate unless Java presents a valid certificate.
 
-## 2. Luồng xác minh hai chiều
+## 2. Two-Way Verification Flow
 
 ```text
- Java / Spring Vault                       Vault TLS listener hoặc gateway
+ Java / Spring Vault                       Vault TLS listener or gateway
  ┌───────────────────┐                     ┌─────────────────────────┐
  │ truststore: CA    │                     │ server certificate + key│
  │ keystore: cert+key│                     │ trusted client CA       │
  └───────────────────┘                     └─────────────────────────┘
            │                                           │
            │────────── TLS ClientHello ───────────────►│
-           │◄──────── server certificate ─────────────│
-           │  Xác minh CA, thời hạn, SAN/hostname      │
-           │◄──────── yêu cầu client certificate ─────│
+           │◄──────── server certificate ──────────────│
+           │  Verify CA, validity, SAN/hostname        │
+           │◄──────── request client certificate ──────│
            │────────── client certificate ────────────►│
-           │────────── chứng minh sở hữu private key ─►│
-           │  Server xác minh chain, chứng thư client  │
-           │◄════════ kết nối TLS được thiết lập ═════│
+           │────────── prove private key possession ──►│
+           │  Server verifies chain, client cert       │
+           │◄════════ TLS connection established ══════│
            │────────── HTTP Vault API /v1/... ────────►│
-           │                 AuthN + policy tại Vault  │
+           │                 AuthN + policy at Vault   │
 ```
 
-Sơ đồ diễn giải logic của TLS handshake; thứ tự, các thông điệp và cách chứng minh sở hữu khóa có khác biệt giữa các phiên bản TLS. **Private key không được gửi qua mạng** trong quá trình bắt tay.
+This diagram illustrates the logical flow of the TLS handshake; exact message ordering and proof-of-possession steps differ across TLS versions. **The private key is never sent over the network** during the handshake.
 
-Ở một kết nối HTTPS có mTLS, client thực hiện hai vai trò độc lập:
+In an HTTPS connection with mTLS, the client performs two independent roles:
 
-1. **Xác minh server:** dùng truststore, kiểm tra chuỗi CA và **hostname trong URL** khớp với Subject Alternative Name (SAN) của chứng thư server.
-2. **Chứng minh danh tính client:** khi server yêu cầu, chọn chứng thư phù hợp trong keystore và dùng private key để chứng minh quyền sở hữu.
+1. **Server verification:** uses the truststore, checks the CA chain, and checks that **the hostname in the URL** matches a Subject Alternative Name (SAN) on the server certificate.
+2. **Client identity proof:** when requested by the server, selects the appropriate certificate in the keystore and uses the private key to prove possession.
 
-Chứng thư client không thay cho việc Java xác minh chứng thư server. Trong hệ thống dùng cả hai hướng TLS, hai phía thường có **CA/trust anchor riêng**, mặc dù một tổ chức có thể quản lý chúng trong cùng hạ tầng PKI.
+A client certificate does not replace Java verifying the server certificate. In systems using two-way TLS, the two sides often have **separate CAs/trust anchors**, even if an organization manages both within the same PKI infrastructure.
 
-## 3. Truststore, keystore và certificate chain có gì khác?
+## 3. How Do Truststores, Keystores, and Certificate Chains Differ?
 
-### 3.1. Tệp keystore client chứa những gì?
+### 3.1. What Does a Client Keystore File Contain?
 
-Một keystore PKCS#12 cho mTLS thường cần ít nhất:
+A PKCS#12 keystore for mTLS typically needs at least:
 
-- **Private key entry:** private key thuộc về đúng workload Java; không xuất hiện trong source code, log hay file công khai.
-- **Leaf client certificate:** chứng thư X.509 chứa public key tương ứng và danh tính được CA cấp cho workload.
-- **Certificate chain:** các chứng thư intermediate CA cần thiết để phía server dựng chuỗi tin cậy.
+- **Private key entry:** the private key belonging to that exact Java workload; never placed in source code, logs, or public files.
+- **Leaf client certificate:** the X.509 certificate holding the matching public key and workload identity issued by the CA.
+- **Certificate chain:** any intermediate CA certificates required for the server to build the trust chain.
 
-Ví dụ:
+For example:
 
 ```text
 vault-client.p12
 └── alias: payments-worker
-    ├── private key                        [bí mật]
+    ├── private key                        [secret]
     └── certificate chain
-        ├── leaf: CN=payments-worker       [chứng thư client]
-        └── issuing intermediate CA        [nếu có]
+        ├── leaf: CN=payments-worker       [client certificate]
+        └── issuing intermediate CA        [if any]
 
-vault-truststore.p12                       [phía Java tin server]
+vault-truststore.p12                       [Java trusts server]
 └── alias: vault-server-root
-    └── CA dùng xác minh Vault/proxy        [chứng thư CA công khai]
+    └── CA used to verify Vault/proxy      [public CA certificate]
 ```
 
-**Keystore** phục vụ việc *xuất trình danh tính client*; **truststore** phục vụ việc *xác minh danh tính server*. Đừng chỉ copy `vault-truststore.p12` rồi kỳ vọng Java có thể xuất trình chứng thư client: một truststore chỉ chứa CA thường **không có private key** để tham gia mTLS.
+A **keystore** is for *presenting client identity*; a **truststore** is for *verifying server identity*. Do not simply copy `vault-truststore.p12` and expect Java to present a client certificate: a CA-only truststore usually **has no private key** to participate in mTLS.
 
-Một keystore cũng có thể chứa nhiều alias/client identity. TLS client phải chọn đúng alias phù hợp với CA được server chấp nhận, thuật toán chữ ký và cấu hình chứng thư. Với một ứng dụng chỉ cần một danh tính client, dùng keystore riêng có **một private-key entry** giúp giảm rủi ro chọn nhầm.
+A keystore can also hold multiple aliases/client identities. The TLS client must pick the alias compatible with the CAs accepted by the server, signature algorithms, and certificate parameters. For an application needing only one client identity, using a dedicated keystore with **a single private-key entry** reduces the risk of picking the wrong one.
 
-### 3.2. Các yêu cầu của chứng thư client
+### 3.2. Client Certificate Requirements
 
-Chứng thư phải được cấp theo chính sách PKI của môi trường. Khi đánh giá một chứng thư dùng cho TLS client authentication, cần kiểm tra:
+The certificate must be issued under the environment's PKI policy. When evaluating a certificate for TLS client authentication, check:
 
-| Thuộc tính | Điều cần kiểm tra |
+| Attribute | What to Check |
 | --- | --- |
-| Public/private key | Public key trong chứng thư khớp private key của workload. |
-| Issuer/chain | Server hoặc gateway tin CA phát hành; intermediate chain được cung cấp đầy đủ. |
-| Validity | Chứng thư chưa hết hạn và chưa tới thời điểm bắt đầu hiệu lực; đồng hồ hệ thống đúng. |
-| Extended Key Usage (EKU) | Khi EKU được áp dụng, phải cho phép **TLS Web Client Authentication** (`clientAuth`). |
-| Key Usage | Phù hợp thuật toán và yêu cầu chữ ký cho TLS client authentication. |
-| Identity | Subject/SAN và ràng buộc nhận diện khớp chính sách của server hoặc Vault certificate auth. |
-| Thu hồi chứng thư | Cách kiểm tra revocation/CRL hoặc OCSP tùy hạ tầng PKI và cấu hình bên xác minh. |
+| Public/private key | The public key in the certificate matches the workload's private key. |
+| Issuer/chain | The server or gateway trusts the issuing CA; the full intermediate chain is supplied. |
+| Validity | The certificate has not expired and is past its `notBefore` time; system clocks are synchronized. |
+| Extended Key Usage (EKU) | When EKU is present, it must allow **TLS Web Client Authentication** (`clientAuth`). |
+| Key Usage | Matches the algorithm and signing requirements for TLS client authentication. |
+| Identity | Subject/SAN and identity bindings match the server's or Vault certificate auth's policy. |
+| Certificate revocation | Revocation checking via CRL or OCSP depends on the PKI infrastructure and verifier settings. |
 
-Không dùng chứng thư server chỉ vì nó có thể xuất khẩu sang PKCS#12. Chứng thư server thường được cấp cho mục đích `serverAuth`; một chứng thư dùng cho `clientAuth` cần được cấp và kiểm soát theo quy trình quản lý danh tính workload.
+Do not use a server certificate simply because it can be exported to PKCS#12. Server certificates are usually issued for `serverAuth`; a certificate used for `clientAuth` must be issued and controlled through workload identity management.
 
-### 3.3. Chứng thư client không phải Vault token
+### 3.3. A Client Certificate Is Not a Vault Token
 
-Một chứng thư mTLS xác minh quyền sở hữu private key tại **lớp TLS**. Một **Vault token** là credential riêng do Vault quản lý, có policy và vòng đời TTL/renewal/revocation. Nếu đăng nhập bằng **Vault certificate authentication method**, Vault có thể dùng chứng thư TLS client để cấp **Vault token**, sau đó các lời gọi KV/Transit/PKI tiếp tục được cấp quyền theo token.
+An mTLS certificate proves private-key possession at the **TLS layer**. A **Vault token** is a separate credential managed by Vault, with its own policies and TTL/renewal/revocation lifecycle. When logging in via the **Vault certificate authentication method**, Vault can use the TLS client certificate to issue a **Vault token**, and subsequent KV/Transit/PKI calls are authorized by that token.
 
-Do đó, thời hạn chứng thư X.509 và thời hạn Vault token là **hai vòng đời độc lập**. Xoay chứng thư không tự gia hạn token đang tồn tại, và gia hạn token không kéo dài thời gian hiệu lực của chứng thư.
+Therefore, X.509 certificate validity and Vault token lifetime are **two independent lifecycles**. Rotating the certificate does not automatically renew an active token, and renewing a token does not extend the certificate's expiration date.
 
-## 4. Hai cách sử dụng mTLS với Vault
+## 4. Two Ways to Use mTLS with Vault
 
-### Trường hợp A — mTLS để bảo vệ đường truyền, xác thực Vault bằng cách khác
+### Case A — mTLS Protects Transport, Vault Authenticates Another Way
 
-Môi trường yêu cầu mọi ứng dụng kết nối HTTPS đến Vault phải xuất trình chứng thư. Java dùng keystore để hoàn tất TLS handshake, sau đó dùng một cơ chế Vault auth khác, ví dụ AppRole hoặc Kubernetes authentication, để nhận token.
+The environment requires every application connecting to Vault over HTTPS to present a certificate. Java uses its keystore to complete the TLS handshake, then uses another Vault auth method, such as AppRole or Kubernetes authentication, to obtain a token.
 
 ```text
-Java keystore -> mTLS listener kiểm tra client certificate -> HTTPS thành công
+Java keystore -> mTLS listener verifies client certificate -> HTTPS succeeds
                                                         │
                                                         ▼
                                          Kubernetes/AppRole login
@@ -113,39 +113,39 @@ Java keystore -> mTLS listener kiểm tra client certificate -> HTTPS thành cô
                                          Vault token + policy
                                                         │
                                                         ▼
-                                         VaultTemplate gọi KV/Transit/PKI
+                                         VaultTemplate calls KV/Transit/PKI
 ```
 
-Ở đây **bật mTLS không đồng nghĩa phải chọn `CERT` authentication** trong Spring Cloud Vault. Client certificate chỉ là yêu cầu transport; Vault authentication vẫn do cơ chế được lựa chọn quyết định.
+Here, **enabling mTLS does not mean you must select `CERT` authentication** in Spring Cloud Vault. The client certificate is merely a transport requirement; Vault authentication is still governed by whichever auth method you chose.
 
-### Trường hợp B — Dùng chứng thư client để đăng nhập Vault
+### Case B — Using the Client Certificate to Log In to Vault
 
-Vault có **certificate authentication method** (`cert`). Nếu auth method được bật và cấu hình ràng buộc danh tính chứng thư/CA với policy, client có thể dùng chứng thư đã xuất trình ở TLS để thực hiện login và nhận token.
+Vault has a **certificate authentication method** (`cert`). If that auth method is enabled and configured to bind certificate/CA identities to policies, a client can use the certificate presented during TLS to log in and obtain a token.
 
-Điều kiện cần kiểm tra:
+Conditions to verify:
 
-1. Listener/gateway thực sự truyền đến Vault ngữ cảnh TLS client certificate đúng theo mô hình được hỗ trợ.
-2. Vault `cert` auth method đã được bật tại **mount path** phù hợp và có cấu hình tin cậy/ràng buộc chứng thư đúng workload.
-3. Chứng thư client khớp các điều kiện của auth method; policy gán cho token giới hạn các API path cần thiết.
-4. Spring Vault/Spring Cloud Vault dùng đúng cơ chế certificate authentication, thay vì chỉ cấu hình keystore rồi giả định đã login.
+1. The listener/gateway actually forwards the TLS client certificate context to Vault in a supported manner.
+2. Vault's `cert` auth method is enabled at the appropriate **mount path** and configured with trust/identity constraints for the workload.
+3. The client certificate satisfies the auth method's constraints; policies attached to the resulting token restrict access to needed API paths.
+4. Spring Vault/Spring Cloud Vault uses the proper certificate authentication mechanism, rather than configuring a keystore alone and assuming login happens automatically.
 
-**Lưu ý:** tin một CA có nhiều chứng thư không tự tạo được nguyên tắc phân quyền theo từng workload. Nếu phía Vault cert auth cho phép cả một CA, phải ràng buộc thêm danh tính chứng thư theo chính sách đã thiết kế (chẳng hạn subject hoặc SAN/thuộc tính được hỗ trợ), tránh cấp quyền rộng ngoài mục tiêu. Mức kiểm soát cụ thể tùy cấu hình cert auth và phiên bản Vault.
+**Note:** trusting a CA that issues many certificates does not automatically enforce per-workload authorization. If Vault cert auth accepts an entire CA, bind specific certificate identity attributes according to your security design (such as subject or supported SAN/attribute constraints) to avoid granting overly broad access. Exact controls depend on cert auth settings and Vault version.
 
-## 5. Chuẩn bị keystore PKCS#12 từ chứng thư được cấp
+## 5. Preparing a PKCS#12 Keystore from Issued Certificates
 
-Giả sử nhóm PKI đã cấp cho workload Java ba tệp:
+Suppose the PKI team issues three files to the Java workload:
 
 ```text
-client.crt                # chứng thư client
-client-key.pem            # private key tương ứng (bí mật)
-client-issuing-chain.pem  # chuỗi CA trung gian cho chứng thư client
+client.crt                # client certificate
+client-key.pem            # matching private key (secret)
+client-issuing-chain.pem  # intermediate CA chain for the client certificate
 ```
 
-Đây là **đầu vào được cấp hợp lệ**, không phải tệp có sẵn trong dự án. Trước khi dùng, cần xác minh thông tin cấp phát, danh tính workload, mục đích `clientAuth`, tính hợp lệ của chuỗi CA và quyền truy cập vào private key.
+These are **valid issued inputs**, not files pre-existing in the project. Before using them, verify issuance details, workload identity, `clientAuth` usage, CA chain validity, and private-key file permissions.
 
-### 5.1. Đóng gói vào PKCS#12
+### 5.1. Packaging into PKCS#12
 
-Với OpenSSL, có thể tạo keystore chứa private key và certificate chain:
+With OpenSSL, you can bundle the private key and certificate chain into a keystore:
 
 ```bash
 openssl pkcs12 -export \
@@ -156,28 +156,28 @@ openssl pkcs12 -export \
   -out vault-client.p12
 ```
 
-OpenSSL sẽ hỏi mật khẩu bảo vệ keystore theo cơ chế của lệnh. **Không điền mật khẩu thật trực tiếp vào source code, tài liệu hoặc tham số `-passout` để bị lưu trong shell history.** Với môi trường tự động hóa, mật khẩu/khóa phải được phân phối bằng cơ chế quản lý bí mật phù hợp và quyền file tối thiểu.
+OpenSSL will prompt for a keystore password according to the command's prompt mechanism. **Never hardcode real passwords in source code, documentation, or `-passout` flags that get saved in shell history.** In automated environments, passwords/keys must be distributed through a proper secrets manager with least-privilege file permissions.
 
-Trong thực tế, một PKI có thể bàn giao sẵn PKCS#12; khi đó không cần xuất private key ra PEM chỉ để đóng gói lại. Nên ưu tiên quy trình khiến private key ít bị di chuyển và sao chép nhất.
+In practice, a PKI may deliver a PKCS#12 directly; in that case there is no need to export the private key to PEM only to repackage it. Prefer workflows that minimize moving and copying the private key.
 
-### 5.2. Kiểm tra alias và loại entry
+### 5.2. Checking Alias and Entry Type
 
 ```bash
 keytool -list -v -storetype PKCS12 -keystore vault-client.p12
 ```
 
-Kiểm tra:
+Check:
 
-- Alias mong muốn (ví dụ `payments-worker`) tồn tại.
-- `Entry type` của danh tính client là **`PrivateKeyEntry`**, không chỉ là `trustedCertEntry`.
-- Certificate chain và issuer hợp lệ; ngày hết hạn và EKU phù hợp.
-- Không có chứng thư/khóa của workload khác vô tình được đóng gói chung.
+- The expected alias (e.g., `payments-worker`) is present.
+- The `Entry type` for the client identity is **`PrivateKeyEntry`**, not just `trustedCertEntry`.
+- The certificate chain and issuer are valid; expiration dates and EKU match expectations.
+- No certificates/keys from another workload were accidentally bundled together.
 
-Chỉ đọc thông tin chứng thư từ lệnh trên; đừng đưa toàn bộ stdout, tệp PKCS#12, private key hoặc mật khẩu vào hệ thống log/chia sẻ không kiểm soát.
+Only inspect certificate metadata from that command; never dump full stdout, `.p12` files, private keys, or passwords into uncontrolled logs or shared systems.
 
-### 5.3. Đưa chứng thư CA của server vào truststore
+### 5.3. Adding the Server CA Certificate to a Truststore
 
-Nếu Vault hoặc ingress dùng CA nội bộ chưa được JVM tin, chuẩn bị một truststore **riêng** cho việc xác minh phía server:
+If Vault or the ingress uses an internal CA not yet trusted by the JVM, prepare a **separate** truststore for server verification:
 
 ```bash
 keytool -importcert \
@@ -187,27 +187,27 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-Tệp `vault-server-root-ca.pem` phải được xác minh nguồn/fingerprint bằng kênh quản trị độc lập trước khi nhập. Cấu hình server có thể phải gửi thêm intermediate chain. **Không lấy private key của CA hoặc Vault server** để cài đặt lên máy ứng dụng.
+`vault-server-root-ca.pem` must have its source and fingerprint verified via an independent administrative channel before importing. The server may also need to send the intermediate chain. **Never copy the CA's or Vault server's private key** onto the application host.
 
-Nếu Vault API nằm sau ingress kết thúc TLS, CA mà Java cần tin là **CA ký chứng thư HTTPS của ingress**, còn client certificate được ingress kiểm tra theo cấu hình mTLS của nó. Nếu ingress chỉ chuyển tiếp TLS (passthrough), Vault listener mới là phía trực tiếp nhận và xác minh chứng thư client.
+If the Vault API sits behind a TLS-terminating ingress, the CA Java must trust is **the CA that signed the ingress's HTTPS certificate**, and the client certificate is checked by the ingress per its mTLS settings. If the ingress uses TLS passthrough, the Vault listener directly receives and verifies the client certificate.
 
-## 6. Cấu hình JSSE cho Spring Vault trực tiếp
+## 6. JSSE Configuration for Direct Spring Vault
 
-Khi ứng dụng sử dụng HTTP transport dựa trên JSSE mặc định, có thể cung cấp cấu hình keystore và truststore qua **JVM system properties**:
+When the application uses the default JSSE-based HTTP transport, keystore and truststore settings can be supplied via **JVM system properties**:
 
 ```text
 -Djavax.net.ssl.keyStore=/etc/vault/tls/vault-client.p12
 -Djavax.net.ssl.keyStoreType=PKCS12
--Djavax.net.ssl.keyStorePassword=<mật-khẩu-keystore>
+-Djavax.net.ssl.keyStorePassword=<keystore-password>
 
 -Djavax.net.ssl.trustStore=/etc/vault/tls/vault-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
--Djavax.net.ssl.trustStorePassword=<mật-khẩu-truststore>
+-Djavax.net.ssl.trustStorePassword=<truststore-password>
 ```
 
-Các chuỗi trong dấu `<...>` là placeholder, **không phải giá trị mật khẩu thật**. Nhiều môi trường ghi lại Java command line/process arguments, nên cần thiết kế cách truyền bí mật tránh lộ mật khẩu. Với yêu cầu cách ly tốt hơn, tạo `SSLContext` riêng từ keystore/truststore và gắn vào **HTTP client chỉ dành cho Vault**, thay vì đặt cấu hình toàn JVM.
+Strings in `<...>` are placeholders, **not real password values**. Many environments log Java command lines/process arguments, so design secret injection to avoid exposing passwords. For stronger isolation, build a dedicated `SSLContext` from the keystore/truststore and attach it to a **Vault-only HTTP client** rather than setting JVM-wide properties.
 
-Ví dụ tạo `VaultTemplate` với một request factory dùng HTTPS mặc định của Java:
+Example creating `VaultTemplate` with a request factory using Java's default HTTPS:
 
 ```java
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -226,29 +226,29 @@ SimpleClientHttpRequestFactory requestFactory =
 requestFactory.setConnectTimeout(3_000);
 requestFactory.setReadTimeout(10_000);
 
-// Ví dụ: transport yêu cầu mTLS, còn Vault xác thực bằng token.
+// Example: transport requires mTLS, while Vault authenticates via token.
 String token = System.getenv("VAULT_TOKEN");
 if (token == null || token.isBlank()) {
-    throw new IllegalStateException("VAULT_TOKEN chưa được cấp");
+    throw new IllegalStateException("VAULT_TOKEN has not been provided");
 }
 ClientAuthentication authentication = new TokenAuthentication(token);
 VaultTemplate vaultTemplate =
         new VaultTemplate(endpoint, authentication, requestFactory);
 ```
 
-Đoạn mã minh họa **Trường hợp A**: chứng thư client và private key được JSSE dùng trong TLS handshake; `TokenAuthentication` là cơ chế cung cấp Vault token riêng. Với hệ thống thật, token có thể do Kubernetes/AppRole login và session manager lấy/gia hạn thay vì truyền một token tĩnh từ môi trường.
+This snippet illustrates **Case A**: the client certificate and private key are used by JSSE during the TLS handshake, while `TokenAuthentication` supplies a separate Vault token. In real systems, tokens are typically obtained and renewed by Kubernetes/AppRole login and a session manager rather than passing a static token from the environment.
 
-Các điểm cần kiểm tra khi chạy:
+Runtime checks to perform:
 
-- `SimpleClientHttpRequestFactory` mặc định dùng cơ chế HTTPS của Java; JVM properties ở trên áp dụng khi request factory/client không tự thay `SSLContext`.
-- HTTP client có SSL context riêng (ví dụ Apache HttpClient tùy chỉnh) **không nhất thiết** đọc các properties trên.
-- Nếu keyStore có nhiều private-key entry, Java có thể cần cấu hình **key selection/alias** rõ ràng bằng client TLS phù hợp.
-- Truststore luôn cần xác minh **hostname/SAN** của Vault; keystore client không thay thế yêu cầu đó.
-- Tác vụ login, token renewal hay lease renewal có thể sử dụng HTTP client khác với `VaultTemplate` tự tạo; cần kiểm tra tất cả đường gọi thực tế.
+- `SimpleClientHttpRequestFactory` uses Java's default HTTPS stack; the JVM properties above apply when the request factory/client does not override `SSLContext`.
+- HTTP clients with their own SSL context (such as a custom Apache HttpClient) **do not necessarily** read those properties.
+- If the keystore holds multiple private-key entries, Java may require explicit **key selection/alias** configuration via an appropriate TLS client setup.
+- The truststore is always needed to verify Vault's **hostname/SAN**; a client keystore does not replace that requirement.
+- Login, token renewal, or lease renewal tasks may use a different HTTP client than a manually created `VaultTemplate`; inspect all actual call paths.
 
-## 7. Spring Cloud Vault và certificate authentication
+## 7. Spring Cloud Vault and Certificate Authentication
 
-Nếu dự án dùng **Spring Cloud Vault** với tích hợp SSL và auth tự động của phiên bản đang triển khai, có thể khai báo các tệp client/server certificate thông qua cấu hình tương ứng:
+If your project uses **Spring Cloud Vault** with the SSL and auth auto-configuration supported by your deployed version, you can declare client/server certificate files via the corresponding configuration:
 
 ```yaml
 spring:
@@ -262,9 +262,9 @@ spring:
         trust-store-password: "${VAULT_TRUSTSTORE_PASSWORD}"
 ```
 
-Đây là **cấu hình TLS client**: keystore cung cấp danh tính client khi TLS server yêu cầu, còn truststore để xác minh server. Nó **không bắt buộc** sử dụng Vault certificate authentication; cơ chế login có thể là Kubernetes, AppRole hoặc lựa chọn khác phù hợp với ứng dụng.
+This is **TLS client configuration**: the keystore supplies the client identity when requested by the TLS server, and the truststore verifies the server. It **does not require** using Vault certificate authentication; the login method can be Kubernetes, AppRole, or another option suited to the application.
 
-Khi Vault được cấu hình để **đăng nhập bằng chứng thư client** (Trường hợp B), Spring Cloud Vault ở các phiên bản hỗ trợ có thể sử dụng:
+When Vault is configured to **log in using the client certificate** (Case B), supported versions of Spring Cloud Vault can use:
 
 ```yaml
 spring:
@@ -279,84 +279,84 @@ spring:
         trust-store-password: "${VAULT_TRUSTSTORE_PASSWORD}"
 ```
 
-`authentication: CERT` chỉ có thể hoạt động nếu **Vault cert auth method đã được bật và cấu hình** cho danh tính client. Nếu auth method được mount ở đường dẫn khác mặc định, phải khai báo đường dẫn authentication tương ứng theo **thuộc tính được hỗ trợ bởi phiên bản Spring Cloud Vault**.
+`authentication: CERT` can only work if the **Vault cert auth method is enabled and configured** for the client identity. If the auth method is mounted at a non-default path, configure the authentication path using the **property supported by your Spring Cloud Vault version**.
 
-Đặc biệt:
+In particular:
 
-- `spring.cloud.vault.ssl.*` là cấu hình **Spring Cloud Vault**, không tự có tác dụng với ứng dụng chỉ thêm `spring-vault-core`.
-- Chứng thư client chỉ được trình khi TLS peer yêu cầu và transport thực sự nhận được cấu hình keystore.
-- Việc import cấu hình bằng `spring.config.import: "vault://"` (nếu dùng) là cơ chế Config Data; nó không phải scheme TLS và không thay cho `https://` trong `uri`.
-- Mật khẩu và private key phải được bảo vệ bằng hệ thống quản lý bí mật; không commit tệp PKCS#12 chứa private key vào Git.
+- `spring.cloud.vault.ssl.*` is **Spring Cloud Vault** configuration and has no automatic effect in an app that only includes `spring-vault-core`.
+- The client certificate is only presented when requested by the TLS peer and when the transport actually receives the keystore configuration.
+- Importing configuration with `spring.config.import: "vault://"` (if used) is the Config Data mechanism; it is not a TLS scheme and does not replace `https://` in `uri`.
+- Passwords and private keys must be protected by a secrets manager; never commit `.p12` files containing private keys to Git.
 
-## 8. Phía Vault hoặc gateway phải cấu hình điều gì?
+## 8. What Must Be Configured on the Vault or Gateway Side?
 
-### 8.1. Vault listener nhận client certificate
+### 8.1. Vault Listener Accepting Client Certificates
 
-Một TLS listener của Vault có thể được cấu hình để yêu cầu và xác minh client certificate. Ví dụ HCL **minh họa phía server**:
+A Vault TLS listener can be configured to require and verify client certificates. **Illustrative server-side** HCL example:
 
 ```hcl
 listener "tcp" {
-  address                        = "0.0.0.0:8200"
-  tls_cert_file                  = "/etc/vault/tls/server-fullchain.pem"
-  tls_key_file                   = "/etc/vault/tls/server-key.pem"
-  tls_client_ca_file             = "/etc/vault/tls/trusted-client-ca.pem"
+  address                            = "0.0.0.0:8200"
+  tls_cert_file                      = "/etc/vault/tls/server-fullchain.pem"
+  tls_key_file                       = "/etc/vault/tls/server-key.pem"
+  tls_client_ca_file                 = "/etc/vault/tls/trusted-client-ca.pem"
   tls_require_and_verify_client_cert = "true"
 }
 ```
 
-Trong đó:
+Where:
 
-- `tls_cert_file`/`tls_key_file`: danh tính **server** để Java xác minh qua HTTPS.
-- `tls_client_ca_file`: CA mà listener sử dụng để xác minh chứng thư **client**.
-- `tls_require_and_verify_client_cert`: bật yêu cầu xác minh client certificate tại lớp TLS khi triển khai muốn áp dụng mTLS bắt buộc.
+- `tls_cert_file`/`tls_key_file`: the **server** identity verified by Java over HTTPS.
+- `tls_client_ca_file`: the CA the listener uses to verify **client** certificates.
+- `tls_require_and_verify_client_cert`: enables mandatory client certificate verification at the TLS layer when enforcing mTLS.
 
-Ví dụ này chỉ nói về **lớp transport**. Cấu hình Vault certificate authentication và policy nằm ở cơ chế auth riêng; listener xác minh chứng thư không tự cấp token có quyền truy cập bí mật. Cần kiểm tra chính xác tùy chọn listener và chính sách đang áp dụng trên **phiên bản Vault thực tế** trước khi triển khai.
+This example covers only the **transport layer**. Vault certificate authentication and policies live in the auth configuration; a listener verifying a certificate does not by itself issue a token with access to secrets. Verify exact listener options and active policies on your **actual Vault version** before deploying.
 
-### 8.2. Mô hình có reverse proxy/ingress
+### 8.2. Reverse Proxy/Ingress Architecture
 
 ```text
-Java ── mTLS ──► Gateway ── TLS/HTTP riêng ──► Vault
-      client cert được          Vault có thể KHÔNG nhìn thấy
-      gateway xác minh          TLS client cert của Java
+Java ── mTLS ──► Gateway ── separate TLS/HTTP ──► Vault
+      client cert verified          Vault may NOT see
+      by the gateway                Java's TLS client cert
 ```
 
-Nếu gateway **kết thúc TLS**, phía gateway là nơi nhận và kiểm tra chứng thư client của Java. Vault backend thường không nhìn thấy chứng thư TLS nguyên bản của Java. Do đó:
+If the gateway **terminates TLS**, the gateway receives and checks Java's client certificate. The Vault backend normally never sees Java's original TLS client certificate. Consequently:
 
-- Nếu mTLS chỉ bảo vệ **điểm vào**, gateway có thể cưỡng chế client certificate, còn ứng dụng tiếp tục dùng Kubernetes/AppRole/token để login Vault.
-- Nếu Vault **cert auth** phải xác minh chứng thư client, cần một kiến trúc bảo toàn ngữ cảnh chứng thư theo cách **được Vault hỗ trợ và tin cậy**, hoặc TLS passthrough đến Vault. Đừng giả định gắn một HTTP header tự do chứa chứng thư là đủ an toàn hoặc được Vault tự động chấp nhận.
-- Nếu gateway kết nối HTTPS tới Vault, gateway cũng phải xác minh certificate/SAN của Vault backend theo cấu hình riêng.
+- If mTLS only protects the **entry point**, the gateway can enforce client certificates while the application continues using Kubernetes/AppRole/token to log into Vault.
+- If Vault **cert auth** must verify the client certificate, you need an architecture that preserves certificate context in a way **supported and trusted by Vault**, or TLS passthrough to Vault. Never assume forwarding an arbitrary HTTP header with a certificate is secure or automatically accepted by Vault.
+- If the gateway connects to Vault over HTTPS, the gateway must also verify the Vault backend's certificate/SAN per its own configuration.
 
-## 9. Lỗi thường gặp và cách phân biệt
+## 9. Common Errors and How to Distinguish Them
 
-| Biểu hiện | Khả năng cần kiểm tra | Cách xử lý |
+| Symptom | Likely Cause to Check | How to Fix |
 | --- | --- | --- |
-| `PKIX path building failed` ở Java | Java không tin CA ký chứng thư **server** hoặc chain server thiếu intermediate. | Kiểm tra truststore Java, CA của endpoint HTTPS và chain phía server. |
-| `No subject alternative ... matching` | Host trong URI Java không khớp SAN của chứng thư server. | Sửa hostname hoặc cấp đúng chứng thư server; không tắt hostname verification. |
-| TLS `certificate_required` / `bad_certificate` | Server yêu cầu client certificate nhưng client thiếu, không dùng được hoặc certificate bị từ chối. | Xem keystore client, alias, private key, chain, EKU và CA được server chấp nhận. |
-| TLS `unknown_ca` từ phía server | Server/gateway không tin CA đã cấp chứng thư client. | Kiểm tra `tls_client_ca_file` hoặc cấu hình trust client của gateway. |
-| Không chọn được client certificate | Keystore chỉ có `trustedCertEntry`, alias sai hoặc thuật toán không phù hợp. | Xác minh `PrivateKeyEntry`, chain, key và cấu hình key selection. |
-| mTLS thành công nhưng Vault `403` | Thiếu token, token hết hạn, policy hoặc namespace không đúng. | Kiểm tra Vault authentication/policy, không thay keystore để sửa lỗi 403. |
-| Vault cert login thất bại | Auth method chưa bật/mount sai hoặc chứng thư không khớp cấu hình cert auth. | Kiểm tra auth mount, ràng buộc identity và chứng thư client được Vault nhìn thấy. |
-| Java lỗi nhưng `curl` hoạt động | `curl` và Java dùng các kho CA/certificate, key selection khác nhau. | Kiểm tra cấu hình SSL context của HTTP client Java thực tế. |
-| Chỉ một số replica lỗi sau khi đổi cert | Truststore/keystore hoặc SSL context chưa được cập nhật đồng bộ. | Xác minh rollout, chứng thư nạp trong từng Pod, pool/handshake mới. |
+| `PKIX path building failed` in Java | Java does not trust the **server** certificate's CA or server chain lacks an intermediate. | Inspect Java's truststore, the HTTPS endpoint's CA, and the server chain. |
+| `No subject alternative ... matching` | Host in Java's URI does not match the server certificate's SAN. | Fix the hostname or issue a proper server certificate; never disable hostname verification. |
+| TLS `certificate_required` / `bad_certificate` | Server requires a client cert, but the client lacks one, cannot use it, or the cert is rejected. | Check client keystore, alias, private key, chain, EKU, and server-accepted CAs. |
+| TLS `unknown_ca` from the server | Server/gateway does not trust the CA that issued the client certificate. | Check `tls_client_ca_file` or the gateway's client-trust configuration. |
+| Cannot select client certificate | Keystore only has `trustedCertEntry`, wrong alias, or incompatible algorithm. | Verify `PrivateKeyEntry`, chain, key, and key-selection settings. |
+| mTLS succeeds, Vault returns `403` | Missing token, expired token, wrong policy, or wrong namespace. | Check Vault authentication/policy; changing the keystore will not fix 403. |
+| Vault cert login fails | Auth method not enabled/mounted at wrong path, or cert fails auth constraints. | Check auth mount, identity constraints, and the client cert Vault sees. |
+| Java fails while `curl` works | `curl` and Java use different CA stores, certificates, or key selection. | Inspect the SSL context config of the actual Java HTTP client. |
+| Only some replicas fail after cert rotation | Truststore/keystore or SSL context not updated uniformly. | Verify rollout, certificates loaded in each Pod, and fresh pools/handshakes. |
 
-Một lỗi TLS xuất hiện **trước** khi gửi API Vault khác với response HTTP `401/403/404` được Vault trả về sau khi HTTPS đã thành công. Khi gỡ lỗi, ưu tiên giữ **nguyên nhân gốc** của exception và thông tin endpoint, nhưng không log token, private key, password hoặc response secrets.
+A TLS error occurring **before** the Vault API request is sent differs from an HTTP `401/403/404` response returned by Vault after HTTPS succeeds. When debugging, preserve the exception's **root cause** and endpoint details, while never logging tokens, private keys, passwords, or secret responses.
 
-## 10. Kiểm tra client certificate bằng công cụ
+## 10. Inspecting Client Certificates with Tools
 
-### 10.1. Xem chứng thư, không xuất private key
+### 10.1. Inspect the Certificate Without Exporting the Private Key
 
-Nếu có tệp PEM chứng thư client:
+If you have the client certificate PEM file:
 
 ```bash
 openssl x509 -in client.crt -noout -subject -issuer -dates -ext extendedKeyUsage -fingerprint -sha256
 ```
 
-Nếu đang dùng PKCS#12, dùng `keytool -list -v` như mục 5.2 để xem alias, loại entry và chain. Xác minh fingerprint/cấp phát với bên quản lý danh tính; không dựa vào tên tệp để suy ra chứng thư thuộc workload nào.
+If using PKCS#12, run `keytool -list -v` as shown in section 5.2 to inspect aliases, entry types, and the chain. Verify the fingerprint/issuance with the identity provider; never infer which workload a certificate belongs to from its filename.
 
-### 10.2. Thử mTLS với endpoint Vault
+### 10.2. Testing mTLS Against the Vault Endpoint
 
-Khi có certificate và private key riêng biệt ở môi trường thử nghiệm, có thể kiểm tra kết nối bằng:
+When separate certificate and private key files are available in a test environment, test connectivity with:
 
 ```bash
 curl --verbose \
@@ -366,9 +366,9 @@ curl --verbose \
   "https://vault.example.internal:8200/v1/sys/health"
 ```
 
-`--cacert` dùng để **tin server**, còn `--cert`/`--key` dùng để **chứng minh danh tính client**. `/v1/sys/health` có thể trả mã khác `200` tùy node standby/sealed/uninitialized; cần phân biệt trạng thái Vault với lỗi TLS. Lệnh `curl` thành công **không chứng minh** `VaultTemplate` đã nạp đúng keystore/truststore và chọn đúng alias.
+`--cacert` is for **trusting the server**, while `--cert`/`--key` are for **proving client identity**. `/v1/sys/health` may return a status code other than `200` depending on standby/sealed/uninitialized state; distinguish Vault state from TLS errors. A passing `curl` command **does not prove** `VaultTemplate` loaded the right keystore/truststore and picked the right alias.
 
-Một kiểm tra sâu hơn với OpenSSL:
+A deeper check with OpenSSL:
 
 ```bash
 openssl s_client \
@@ -381,52 +381,52 @@ openssl s_client \
   -verify_return_error
 ```
 
-Lệnh này xác minh chuỗi server và hostname theo cơ chế OpenSSL, đồng thời cung cấp client certificate khi được yêu cầu. Việc phía server **chấp nhận danh tính client và cấp quyền Vault** còn phải kiểm tra riêng. Quản lý file private key với quyền truy cập hạn chế và tránh gửi log lệnh chứa thông tin nhạy cảm ra bên ngoài.
+This verifies the server chain and hostname using OpenSSL while presenting the client certificate when requested. Whether the server **accepts the client identity and grants Vault access** must be verified separately. Restrict access to private key files and avoid sending command logs containing sensitive details outside secure boundaries.
 
-### 10.3. Xác minh trong chính ứng dụng Java
+### 10.3. Verifying Inside the Java Application Itself
 
-Trong môi trường kiểm thử có mTLS thực, gọi cùng endpoint bằng chính `VaultTemplate`/HTTP client của ứng dụng. Có thể bật tạm debug của JSSE:
+In an environment with real mTLS, call the same endpoint using the application's actual `VaultTemplate`/HTTP client. You can temporarily enable JSSE debugging:
 
 ```text
 -Djavax.net.debug=ssl,handshake,keymanager,trustmanager
 ```
 
-Debug giúp xem quá trình chọn client certificate và xác minh chuỗi tin cậy. Log handshake có thể dài và chứa metadata hệ thống, nên chỉ dùng tạm trong môi trường được kiểm soát; không bật tràn lan trong production.
+Debug output shows client certificate selection and trust chain verification. Handshake logs can be verbose and contain system metadata, so use them only temporarily in controlled environments; never leave them widely enabled in production.
 
-Kiểm thử tích hợp nên có các trường hợp:
+Integration tests should cover:
 
-1. **Không cung cấp client certificate** khi listener bắt buộc mTLS → TLS bị từ chối.
-2. **Certificate đúng CA, đúng mục đích và còn hạn** → TLS handshake hoàn tất.
-3. **Private key không khớp hoặc keystore thiếu `PrivateKeyEntry`** → client không xác thực thành công.
-4. **Certificate đã hết hạn/CA không tin cậy** → listener/gateway từ chối client.
-5. **TLS thành công nhưng policy Vault không đủ** → HTTP authorization thất bại; phân loại đúng.
-6. **Dùng Vault cert auth** → login tạo token chỉ khi chứng thư và ràng buộc danh tính thỏa điều kiện.
-7. **Xoay chứng thư client** → request và token/lease renewal vẫn hoạt động theo thiết kế sau khi HTTP client nạp cấu hình mới.
+1. **No client certificate supplied** when the listener enforces mTLS → TLS is rejected.
+2. **Valid CA, valid purpose, and unexpired certificate** → TLS handshake completes.
+3. **Mismatched private key or keystore missing `PrivateKeyEntry`** → client fails authentication.
+4. **Expired certificate / untrusted CA** → listener/gateway rejects client.
+5. **TLS succeeds but Vault policy is insufficient** → HTTP authorization fails; categorized properly.
+6. **Using Vault cert auth** → login issues a token only when certificate and identity bindings match.
+7. **Client certificate rotation** → requests and token/lease renewals continue working as designed after the HTTP client loads new config.
 
-## 11. Xoay chứng thư client, bảo vệ khóa và vận hành
+## 11. Client Certificate Rotation, Key Protection, and Operations
 
-Keystore chứa **private key** nên cần kiểm soát chặt hơn truststore chỉ chứa CA:
+Because a keystore holds a **private key**, it requires stricter controls than a CA-only truststore:
 
-- Phân phối bằng cơ chế quản lý secret/volume bảo mật, hạn chế quyền đọc ở runtime và hạn chế bản sao.
-- Không commit `.p12`, private-key PEM hoặc mật khẩu keystore vào repository; cân nhắc key không xuất khẩu hoặc cơ chế lưu khóa chuyên dụng khi môi trường yêu cầu.
-- Cấp chứng thư cho từng workload với danh tính, EKU và quyền tối thiểu; tránh chia sẻ cùng một private key giữa các dịch vụ.
-- Theo dõi ngày hết hạn chứng thư và rủi ro thu hồi, chuẩn bị kế hoạch thay trước thời điểm expiry.
-- Giữ giai đoạn chuyển tiếp CA/certificate khi phù hợp, đồng bộ server trust và các client instance trước khi thu hồi certificate cũ.
+- Distribute via a secure secrets/volume mechanism, restrict runtime read permissions, and minimize copies.
+- Never commit `.p12`, private-key PEM, or keystore passwords to repositories; consider non-exportable keys or dedicated key storage if required by the environment.
+- Issue per-workload certificates with minimal identity, EKU, and privileges; avoid sharing the same private key across services.
+- Monitor certificate expiration dates and revocation risks, and plan replacement ahead of expiry.
+- Maintain a CA/certificate overlap window where appropriate, synchronizing server trust and all client instances before revoking old certificates.
 
-**Thay tệp keystore trên disk chưa chắc làm HTTP client Java nạp private key mới.** Nhiều `SSLContext` và HTTP connection pool giữ key material trong bộ nhớ; một kết nối TLS đang mở cũng có thể tiếp tục được dùng lại. Cần kiểm tra khả năng reload được hỗ trợ, hoặc tái tạo HTTP client/khởi động lại ứng dụng theo rollout có kiểm soát để chứng thư mới được dùng trong handshake.
+**Replacing the keystore file on disk does not guarantee the Java HTTP client loads the new private key.** Many `SSLContext` instances and HTTP connection pools cache key material in memory, and an already-open TLS connection can continue to be reused. Verify whether live reload is supported, or recreate the HTTP client/restart the application via a controlled rollout so the new certificate is used in handshakes.
 
-Khi sử dụng Vault certificate auth, kế hoạch xoay còn phải xét **cấu hình cert auth** và các Vault token đã cấp. Đừng nhầm một token còn TTL với việc chứng thư sắp hết hạn: TLS handshake mới có thể thất bại dù token đã được cấp trước đó vẫn còn hợp lệ.
+When using Vault certificate auth, rotation plans must also account for **cert auth configuration** and already-issued Vault tokens. Do not confuse remaining token TTL with an expiring certificate: new TLS handshakes can fail even while a previously issued token remains valid.
 
-## 12. Tình huống tự luyện
+## 12. Self-Practice Scenarios
 
-**Tình huống A — Keystore chỉ có CA:** Java đã có `vault-truststore.p12` nhưng Vault listener yêu cầu mTLS và báo `certificate_required`. Nguyên nhân là Java chưa có chứng thư client kèm private key để xuất trình; nhập thêm CA vào truststore không giải quyết việc này.
+**Scenario A — Keystore contains only CAs:** Java already has `vault-truststore.p12`, yet the Vault listener enforces mTLS and returns `certificate_required`. The cause is that Java lacks a client certificate and matching private key to present; importing more CAs into the truststore will not fix this.
 
-**Tình huống B — Có PKCS#12, Vault vẫn trả 403:** TLS handshake hoàn tất vì gateway tin client certificate, nhưng Vault từ chối đọc KV. Cần kiểm tra cơ chế login, Vault token, policy và đúng path KV v1/v2; đây là lỗi quyền ở tầng Vault chứ không phải dấu hiệu thiếu private key.
+**Scenario B — PKCS#12 configured, Vault still returns 403:** The TLS handshake succeeds because the gateway trusts the client certificate, yet Vault denies reading KV. Check the login mechanism, Vault token, policy, and exact KV v1/v2 path; this is a Vault-layer authorization error, not a missing private key.
 
-**Tình huống C — `authentication: CERT` phía sau ingress:** Gateway kết thúc mTLS và không chuyển nguyên ngữ cảnh certificate cho Vault. Vault cert auth có thể không nhận được danh tính cần dùng để login. Cần thiết kế TLS passthrough hoặc kiến trúc auth được Vault hỗ trợ; nếu mTLS chỉ ở gateway, chọn một cơ chế Vault auth độc lập phù hợp.
+**Scenario C — `authentication: CERT` behind an ingress:** The gateway terminates mTLS and does not preserve certificate context to Vault. Vault cert auth may not receive the identity needed for login. Design TLS passthrough or a Vault-supported auth architecture; if mTLS only lives at the gateway, choose an appropriate independent Vault auth method.
 
-**Tình huống D — Xoay client CA không đồng bộ:** Một số replica dùng chứng thư do CA mới ký, nhưng Vault listener chỉ tin CA cũ. Các replica mới bị từ chối handshake. Phải cập nhật cấu hình CA tin cậy phía listener/gateway, bảo đảm giai đoạn chồng lấn theo chính sách rồi mới chuyển toàn bộ client.
+**Scenario D — Unsynchronized client CA rotation:** Some replicas use certificates signed by the new CA, while the Vault listener only trusts the old CA. New replicas fail the handshake. Update the trusted CA configuration on the listener/gateway, enforce a policy-compliant overlap period, and then migrate all clients.
 
-### Ghi nhớ
+### Key Takeaway
 
-Với Spring Vault, **truststore xác minh Vault**, còn **keystore chứa client certificate và private key để Java chứng minh danh tính khi server yêu cầu mTLS**. Chỉ sử dụng Vault certificate authentication nếu Vault đã hỗ trợ, nhận được danh tính certificate cần thiết và có mapping sang policy phù hợp. Hãy kiểm tra chứng thư có `PrivateKeyEntry`, chain, mục đích `clientAuth`, thời hạn, quyền truy cập private key và khả năng reload khi xoay chứng thư; sau đó kiểm thử riêng TLS handshake, Vault login và quyền KV/token/lease/Transit/PKI.
+In Spring Vault, the **truststore verifies Vault**, while the **keystore holds the client certificate and private key so Java can prove its identity when the server enforces mTLS**. Only use Vault certificate authentication if Vault supports it, receives the required certificate identity, and maps it to appropriate policies. Verify that the certificate has a `PrivateKeyEntry`, complete chain, `clientAuth` EKU, valid dates, protected private-key permissions, and rotation reload behavior; then separately verify the TLS handshake, Vault login, and KV/token/lease/Transit/PKI permissions.

@@ -1,37 +1,37 @@
-# Không tìm thấy thuộc tính getter hoặc setter phù hợp
+# No Matching Getter or Setter Found for Property
 
-MyBatis cần đọc thuộc tính Java khi tạo SQL và gán tham số, đồng thời cần tạo đối tượng rồi ghi dữ liệu khi ánh xạ kết quả. Nếu tên thuộc tính trong mapper không khớp cấu trúc đối tượng thực tế, lỗi có thể xuất hiện dưới dạng “không có getter”, “không có setter” hoặc “không thể gán thuộc tính”.
+MyBatis needs to read Java properties when building SQL and binding parameters, and also needs to instantiate objects and write data when mapping results. If a property name in the mapper does not match the actual object structure, errors can surface as "no getter", "no setter", or "could not set property".
 
-Bài học thuộc chương **Chẩn đoán lỗi** của module **MYBATIS**. Mục tiêu là xác định MyBatis đang đọc hay ghi đối tượng nào, phân biệt tên cột SQL với tên thuộc tính Java, và sửa đúng đường dẫn thuộc tính trong Mapper, SQL động, `resultMap` hoặc cấu hình generated key.
+This lesson belongs to the **Error Diagnostics** chapter of the **MYBATIS** module. The goal is to determine which object MyBatis is reading or writing, distinguish SQL column names from Java property names, and fix property paths in the Mapper, dynamic SQL, `resultMap`, or generated-key configuration.
 
-## 1. Hai chiều truy cập thuộc tính
+## 1. Two directions of property access
 
-Một lời gọi mapper có hai chiều xử lý chính:
+A mapper call has two primary processing directions:
 
 ```text
-Đối tượng đầu vào
-  -> đọc thuộc tính
-  -> tạo SQL động và gán tham số JDBC
-  -> cơ sở dữ liệu
-  -> đọc ResultSet
-  -> tạo đối tượng và ghi thuộc tính kết quả
+Input object
+  -> read properties
+  -> build dynamic SQL and bind JDBC parameters
+  -> database
+  -> read ResultSet
+  -> instantiate object and write result properties
 ```
 
-Ngoài ra, thao tác insert có thể ghi generated key trở lại đối tượng đầu vào. Vì vậy, lỗi setter không nhất thiết thuộc về một truy vấn SELECT.
+Additionally, an insert operation may write a generated key back onto the input object. Thus, a setter error does not necessarily belong to a `SELECT` query.
 
-| Vị trí sử dụng | MyBatis thường cần làm gì? | Ví dụ |
+| Usage location | What MyBatis typically needs to do | Example |
 | --- | --- | --- |
-| `#{user.name}` | Đọc thuộc tính đầu vào để bind tham số | Đọc `name` của tham số `user` |
-| `<if test="filter.active != null">` | Đánh giá biểu thức trên đầu vào | Đọc `active` của `filter` |
-| `<result property="displayName" column="display_name"/>` | Ghi kết quả vào đối tượng | Gán cột cho thuộc tính Java |
-| `keyProperty="user.id"` | Ghi generated key về đầu vào | Gán id sau insert |
-| Constructor mapping | Đưa giá trị vào constructor | Khởi tạo đối tượng bất biến |
+| `#{user.name}` | Read input property to bind parameter | Read `name` of parameter `user` |
+| `<if test="filter.active != null">` | Evaluate expression on input | Read `active` of `filter` |
+| `<result property="displayName" column="display_name"/>` | Write result onto object | Assign column to Java property |
+| `keyProperty="user.id"` | Write generated key back to input | Assign id after insert |
+| Constructor mapping | Pass values into constructor | Initialize immutable object |
 
-Muốn sửa nhanh, trước hết xác định chiều truy cập. Thêm setter vào DTO kết quả không chữa được một đường dẫn tham số sai ở `#{...}`.
+To fix quickly, identify the access direction first. Adding a setter to a result DTO will not fix an incorrect parameter path in `#{...}`.
 
-## 2. Property trong mapper là tên thuộc tính Java
+## 2. Property in a mapper is a Java property name
 
-Giả sử lớp Java có:
+Suppose the Java class has:
 
 ```java
 public class User {
@@ -47,9 +47,9 @@ public class User {
 }
 ```
 
-Tên thuộc tính là `displayName`, không phải `getDisplayName`, `setDisplayName` hay `display_name`.
+The property name is `displayName`, not `getDisplayName`, `setDisplayName`, or `display_name`.
 
-Cách tham chiếu đúng:
+Correct references:
 
 ```xml
 #{displayName}
@@ -59,7 +59,7 @@ Cách tham chiếu đúng:
 <result property="displayName" column="display_name"/>
 ```
 
-Cách dễ gây lỗi:
+Error-prone references:
 
 ```xml
 #{getDisplayName}
@@ -69,28 +69,28 @@ Cách dễ gây lỗi:
 <result property="display_name" column="display_name"/>
 ```
 
-Trong `resultMap`, `property` thuộc mô hình Java; `column` thuộc tập kết quả SQL. Hai phía có thể khác tên và được nối bằng mapping rõ ràng.
+In a `resultMap`, `property` belongs to the Java model; `column` belongs to the SQL result set. The two sides can have different names connected by explicit mapping.
 
-`mapUnderscoreToCamelCase` hỗ trợ ánh xạ tự động tên cột như `display_name` sang `displayName`. Nó không tự sửa tên tham số `#{display_name}` thành `#{displayName}`, không đổi tên property trong biểu thức SQL động và không làm cho một thuộc tính Java chưa tồn tại xuất hiện.
+`mapUnderscoreToCamelCase` assists automatic mapping of column names such as `display_name` to `displayName`. It does not rewrite parameter names like `#{display_name}` to `#{displayName}`, does not rename properties in dynamic SQL expressions, and cannot make a nonexistent Java property appear.
 
-Tên thuộc tính có phân biệt chữ hoa, chữ thường trong nhiều đường truy cập. Không dựa vào việc một cơ chế ánh xạ tự động tìm tên linh hoạt để kết luận mọi tham chiếu property đều không phân biệt hoa thường.
+Property names are case-sensitive in many access paths. Do not rely on flexible name lookup in one auto-mapping mechanism to conclude that all property references are case-insensitive.
 
-## 3. “Không có getter” không luôn có nghĩa là thiếu một method getX
+## 3. "No getter" does not always mean a getX method is missing
 
-MyBatis có lớp phản chiếu và wrapper để làm việc với bean, trường dữ liệu, map và các kiểu đối tượng khác. Với bean thông thường, cơ chế phản chiếu có thể dùng trường làm đường truy cập khi không có accessor phù hợp, tùy cấu trúc lớp và khả năng truy cập ở môi trường chạy.
+MyBatis has reflection and wrapper classes for working with beans, fields, maps, and other object types. For ordinary beans, reflection may fall back to field access when no suitable accessor exists, depending on class structure and runtime accessibility.
 
-Vì vậy, cần tránh hai kết luận cực đoan:
+Therefore, avoid two extreme conclusions:
 
-- “Không khai báo getter/setter thì MyBatis chắc chắn không chạy.”
-- “MyBatis truy cập được field nên mọi DTO đều không cần hợp đồng truy cập rõ ràng.”
+- "Without declared getters/setters, MyBatis definitely cannot run."
+- "MyBatis can access fields, so DTOs never need clear access contracts."
 
-Khi xuất hiện thông báo thiếu getter, ý nghĩa thực tế là MyBatis không giải quyết được một đường đọc phù hợp cho tên property trên loại đối tượng đang xử lý. Nguyên nhân có thể là sai tên, sai đối tượng, sai đường dẫn hoặc cấu trúc accessor không tương thích.
+When a missing-getter message appears, the real meaning is that MyBatis could not resolve a valid read path for that property name on the object type being processed. The cause can be a misspelled name, wrong object, wrong path, or incompatible accessor structure.
 
-Dùng JavaBean accessor rõ ràng là lựa chọn dễ đọc và dễ kiểm tra cho DTO có thể thay đổi. Với đối tượng bất biến, nên thiết kế constructor mapping thay vì dựa vào khả năng sửa field bằng reflection.
+Using explicit JavaBean accessors is a readable, verifiable choice for mutable DTOs. For immutable objects, design constructor mapping instead of relying on reflective field mutation.
 
-## 4. Đọc thông báo để biết đối tượng nào bị truy cập sai
+## 4. Reading the message to know which object is accessed wrongly
 
-Các đoạn thông báo thường gặp:
+Common message fragments:
 
 ```text
 There is no getter for property named 'userName' in 'class com.example.User'
@@ -104,22 +104,22 @@ There is no setter for property named 'display_name' in 'class com.example.User'
 Could not set property 'id' of 'class com.example.User' with value ...
 ```
 
-Thông báo thứ ba không đồng nghĩa thiếu setter. Nó cũng có thể do sai kiểu, giá trị không phù hợp hoặc code trong setter ném lỗi.
+The third message is not synonymous with a missing setter. It can also be caused by a type mismatch, invalid value, or code inside the setter throwing an exception.
 
-Ghi lại ít nhất bốn thông tin:
+Record at least four pieces of information:
 
-1. Tên property hoặc đường dẫn đang thất bại.
-2. Lớp Java mà MyBatis thực sự đang truy cập.
-3. Statement hoặc mapper liên quan.
-4. Nguyên nhân sâu hơn, nếu có.
+1. The property name or path that failed.
+2. The Java class MyBatis was actually accessing.
+3. The statement or mapper involved.
+4. Any deeper cause, if present.
 
-Nếu bạn nghĩ mapper đang nhận `UserFilter` nhưng lỗi nhắc đến `Long`, hãy ưu tiên điều tra hình dạng tham số. Nếu lỗi nhắc DTO khác với DTO dự kiến, kiểm tra `resultType`, `resultMap`, type alias và kiểu generic của method.
+If you think the mapper receives `UserFilter` yet the error mentions `Long`, prioritize investigating the parameter shape. If the error mentions a different DTO than expected, check `resultType`, `resultMap`, type aliases, and the method's generic return type.
 
-Trong Spring Boot, ngoại lệ này có thể bị bọc bởi lỗi truy cập dữ liệu hoặc lỗi service. Đọc tiếp cause đến `ReflectionException`, lỗi đánh giá biểu thức hoặc ngoại lệ thực sự từ setter/constructor.
+In Spring Boot, this exception may be wrapped by a data-access or service error. Follow the cause down to `ReflectionException`, expression evaluation errors, or the actual exception from a setter or constructor.
 
-## 5. Hình dạng tham số quyết định đường dẫn property
+## 5. Parameter shape determines the property path
 
-### 5.1. Một bean không có @Param
+### 5.1. A single bean without @Param
 
 Interface:
 
@@ -127,17 +127,17 @@ Interface:
 User find(UserFilter filter);
 ```
 
-Nếu `UserFilter` có thuộc tính `email`, cách tham chiếu thông thường là:
+If `UserFilter` has property `email`, the usual reference is:
 
 ```xml
 WHERE email = #{email}
 ```
 
-Tên biến Java `filter` trong chữ ký không tự tạo một tầng bắt buộc tên `filter` cho trường hợp một bean thông thường không có `@Param`.
+The Java variable name `filter` in the signature does not automatically create a mandatory `filter` prefix when passing a single ordinary bean without `@Param`.
 
-Dùng `#{filter.email}` trong khi đối tượng gốc chính là `UserFilter` khiến hệ thống có thể tìm thuộc tính `filter` bên trong `UserFilter`. Nếu thuộc tính đó không tồn tại, lỗi xuất hiện dù lớp có getter `getEmail()` hoàn toàn đúng.
+Using `#{filter.email}` when the root object itself is `UserFilter` causes the engine to look for a `filter` property inside `UserFilter`. If that property does not exist, an error occurs even when the class has a completely valid `getEmail()` getter.
 
-### 5.2. Một bean có @Param
+### 5.2. A single bean with @Param
 
 Interface:
 
@@ -145,23 +145,23 @@ Interface:
 User find(@Param("filter") UserFilter filter);
 ```
 
-Lúc này dùng tên đã khai báo:
+Now use the declared name:
 
 ```xml
 WHERE email = #{filter.email}
 ```
 
-Đường dẫn gồm hai bước:
+The path has two steps:
 
 ```text
-tham số tên filter -> thuộc tính email của UserFilter
+parameter named filter -> email property of UserFilter
 ```
 
-Nếu vừa thêm `@Param("filter")` vào interface nhưng không sửa XML từ `#{email}` sang `#{filter.email}`, lỗi có thể chuyển thành không tìm thấy tham số. Cần sửa hợp đồng ở cả hai đầu.
+If `@Param("filter")` was just added to the interface without changing XML from `#{email}` to `#{filter.email}`, the error may shift to parameter not found. Both ends of the contract must be updated.
 
-### 5.3. Nhiều tham số
+### 5.3. Multiple parameters
 
-Nên đặt tên rõ ràng:
+Use explicit names:
 
 ```java
 List<User> search(
@@ -176,15 +176,15 @@ XML:
 WHERE email = #{filter.email}
 ```
 
-Giá trị `#{limit}` là tham số độc lập; `#{filter.limit}` chỉ đúng nếu chính bean có thuộc tính `limit` và bạn có ý định dùng nó.
+`#{limit}` is an independent parameter; `#{filter.limit}` is only valid if the bean itself has a `limit` property and you intend to read it.
 
-MyBatis có cơ chế tên mặc định và có thể dùng tên tham số thực theo cấu hình, thông tin biên dịch. Với nhiều tham số, `@Param` giúp đường dẫn không phụ thuộc các chi tiết đó.
+MyBatis has default naming rules and can use actual parameter names depending on settings and compilation info. With multiple parameters, `@Param` prevents paths from depending on those details.
 
-### 5.4. Tham số scalar và Map
+### 5.4. Scalar parameters and Maps
 
-Một tham số scalar như `Long` không phải DTO chứa thuộc tính `id`. Với một tham số đơn giản, MyBatis có thể bind trực tiếp giá trị thông qua TypeHandler. Vì vậy, không suy luận rằng mọi tên xuất hiện trong `#{...}` của trường hợp scalar đều chứng minh có một property tương ứng.
+A scalar parameter such as `Long` is not a DTO containing an `id` property. For a single simple parameter, MyBatis can bind the value directly through a TypeHandler. Thus, do not infer that every name appearing in `#{...}` for a scalar proves a matching property exists.
 
-Để hợp đồng dễ hiểu, có thể dùng:
+To keep the contract clear, use:
 
 ```java
 User findById(@Param("id") long id);
@@ -194,11 +194,11 @@ User findById(@Param("id") long id);
 WHERE id = #{id}
 ```
 
-Với `Map`, các đoạn đường dẫn thường là key của map, không phải getter JavaBean. Key thiếu có thể trả về `null` hoặc gây lỗi theo loại map/wrapper và ngữ cảnh. Không thêm getter vào DTO để sửa một key map bị viết sai.
+With a `Map`, path segments are typically map keys, not JavaBean getters. A missing key may return `null` or raise an error depending on map/wrapper type and context. Do not add getters to a DTO to fix a misspelled map key.
 
-## 6. SQL động và foreach có thể đổi đối tượng đang được đọc
+## 6. Dynamic SQL and foreach can change the object being read
 
-### 6.1. Biểu thức if phải khớp tên tham số
+### 6.1. if expressions must match parameter names
 
 ```java
 List<User> search(@Param("filter") UserFilter filter);
@@ -218,11 +218,11 @@ XML:
 </select>
 ```
 
-Có hai nơi cần nhất quán: biểu thức `test` và placeholder `#{...}`. Sửa một nơi nhưng bỏ quên nơi còn lại có thể khiến lỗi chỉ xảy ra với một nhánh đầu vào.
+Two places must stay consistent: the `test` expression and the `#{...}` placeholder. Fixing one while forgetting the other can cause errors only on certain input branches.
 
-Kiểm tra `null` xử lý trường hợp đối tượng chưa có giá trị. Nó không sửa lỗi property viết sai. Ví dụ `filter.dispayName` vẫn là lỗi hợp đồng thuộc tính, dù đã có điều kiện `filter != null`.
+A `null` check handles the case where the object has no value. It does not fix a misspelled property name. For example, `filter.dispayName` remains a property contract error despite the `filter != null` guard.
 
-### 6.2. item trong foreach là một đối tượng khác
+### 6.2. item in foreach is a different object
 
 Interface:
 
@@ -230,7 +230,7 @@ Interface:
 int insertMany(@Param("users") List<User> users);
 ```
 
-XML minh họa cho database hỗ trợ cú pháp insert nhiều hàng này:
+Illustrative XML for a database supporting multi-row insert syntax:
 
 ```xml
 <insert id="insertMany">
@@ -242,13 +242,13 @@ XML minh họa cho database hỗ trợ cú pháp insert nhiều hàng này:
 </insert>
 ```
 
-Trong vòng lặp, `user` là một phần tử `User`, còn `users` là danh sách. `#{users.displayName}` cố đọc thuộc tính từ sai đối tượng. Nếu phần tử thực tế của danh sách lại là kiểu khác dự kiến, lỗi cũng có thể xuất hiện tại đây.
+Inside the loop, `user` is a single `User` element, whereas `users` is the list. `#{users.displayName}` tries to read the property from the wrong object. If the actual elements of the list turn out to be a different type than expected, an error can occur here as well.
 
-Không sửa bằng cách đổi mọi tên thành `list` hoặc `item` theo một ví dụ tìm thấy ở nơi khác. Tên đúng phải theo `@Param`, `collection` và `item` của mapper đang chạy.
+Do not fix this by changing all names to `list` or `item` based on an example found elsewhere. The right names must match `@Param`, `collection`, and `item` of the running mapper.
 
-## 7. Lỗi setter trong resultMap
+## 7. Setter errors in resultMap
 
-Giả sử DTO có property `displayName`, nhưng mapping ghi:
+Suppose a DTO has property `displayName`, yet the mapping writes:
 
 ```xml
 <resultMap id="userResult" type="com.example.user.User">
@@ -257,30 +257,30 @@ Giả sử DTO có property `displayName`, nhưng mapping ghi:
 </resultMap>
 ```
 
-Nếu `User` không có đường ghi property `userName`, lỗi có thể xuất hiện lúc xây dựng hoặc sử dụng mapping, tùy phần thông tin cần phân giải. Sửa bằng tên Java đúng:
+If `User` has no write path for `userName`, an error can surface when building or using the mapping, depending on what metadata needs resolution. Fix with the right Java name:
 
 ```xml
 <result property="displayName" column="display_name"/>
 ```
 
-Các trường hợp cần kiểm tra tiếp:
+Further cases to check:
 
-| Tình huống | Hướng sửa |
+| Situation | Fix direction |
 | --- | --- |
-| Property viết sai | Đồng bộ tên với mô hình Java |
-| Mapper dùng nhầm DTO | Sửa `type`, `resultType`, type alias hoặc chữ ký method |
-| DTO bất biến | Dùng constructor mapping phù hợp |
-| Nested association dùng nhầm type | Kiểm tra kiểu của đối tượng con và mapping lồng nhau |
-| Cột trả về khác kiểu dự kiến | Sửa SQL, kiểu Java hoặc TypeHandler theo hợp đồng dữ liệu |
-| Setter ném ngoại lệ | Đọc cause và xử lý điều kiện mà setter yêu cầu |
+| Misspelled property | Synchronize the name with the Java model |
+| Mapper uses the wrong DTO | Fix `type`, `resultType`, type alias, or method signature |
+| Immutable DTO | Use appropriate constructor mapping |
+| Nested association uses wrong type | Check the child object type and nested mapping |
+| Column returns different type than expected | Fix SQL, Java type, or TypeHandler per data contract |
+| Setter throws an exception | Read the cause and handle the condition the setter requires |
 
-`javaType` hoặc `jdbcType` không tạo ra setter chưa tồn tại. Các thuộc tính đó cung cấp thông tin kiểu cho mapping; chúng không sửa tên property.
+`javaType` or `jdbcType` do not create a nonexistent setter. Those attributes supply type metadata for mapping; they do not fix property names.
 
-## 8. Có setter nhưng vẫn không gán được
+## 8. A setter exists yet assignment still fails
 
-### 8.1. Chữ ký accessor không nhất quán
+### 8.1. Inconsistent accessor signatures
 
-Một cặp dễ hiểu là:
+An easy-to-follow pair is:
 
 ```java
 public Long getId() {
@@ -292,15 +292,15 @@ public void setId(Long id) {
 }
 ```
 
-Nếu getter trả `Long` nhưng setter nhận kiểu không liên quan, hoặc có nhiều setter overload khó phân giải, cơ chế phản chiếu có thể không xác định được đường truy cập thống nhất.
+If the getter returns `Long` while the setter takes an unrelated type, or there are overloaded setters that are ambiguous to resolve, reflection may fail to identify a consistent access path.
 
-Ưu tiên một cặp getter/setter rõ ràng cho mỗi property. Nếu buộc phải có overload vì thiết kế khác, kiểm tra xem MyBatis nhận diện loại property nào và có thể chuyển giá trị JDBC sang loại đó không.
+Prefer one clear getter/setter pair per property. If overloading is forced by another design requirement, verify which property type MyBatis recognizes and whether JDBC values can convert to that type.
 
-Với boolean, đặt tên theo quy ước bean, chẳng hạn field `active` đi cùng `isActive()` và `setActive(boolean)` cho kiểu nguyên thủy. Đừng mặc định field tên `isActive` sẽ khiến property có cùng tên trong mọi công cụ sinh accessor.
+For booleans, name according to bean conventions—for example, field `active` paired with `isActive()` and `setActive(boolean)` for primitives. Do not assume a field named `isActive` yields the same property name across all accessor generators.
 
-Tên viết tắt như `URL` cũng có quy tắc chữ hoa riêng của JavaBean. Hãy đối chiếu accessor được biên dịch thực tế và thống nhất tên property trong mapper thay vì suy đoán từ tên field.
+Acronyms such as `URL` also have specific JavaBean capitalization rules. Check the compiled accessors and align the mapper's property name rather than guessing from field names.
 
-### 8.2. Setter có logic và từ chối dữ liệu
+### 8.2. Setter contains validation logic and rejects data
 
 ```java
 public void setAge(int age) {
@@ -311,17 +311,17 @@ public void setAge(int age) {
 }
 ```
 
-Nếu database trả `age = -1`, lớp bọc có thể nói không thể gán property `age`. Setter tồn tại, nhưng chính logic trong setter thất bại. Thêm một setter khác hoặc đổi tên mapping sẽ che lệch vấn đề.
+If the database returns `age = -1`, the wrapper may say it cannot set property `age`. The setter exists, yet the logic inside the setter fails. Adding another setter or renaming the mapping would obscure the issue.
 
-Cần xác định dữ liệu không hợp lệ, mô hình Java quá chặt so với hợp đồng database hay câu SQL đang chọn nhầm giá trị. Ngoại lệ từ reflection có thể có lớp bọc như `InvocationTargetException`; đọc cause để thấy `IllegalArgumentException` thực sự.
+Determine whether the data is invalid, the Java model is stricter than the database contract, or the SQL selects the wrong value. Reflection exceptions may wrap the failure in `InvocationTargetException`; read the cause to see the actual `IllegalArgumentException`.
 
-### 8.3. Kiểu nguyên thủy và null
+### 8.3. Primitives and null
 
-`int` không biểu diễn `null`; `Integer` có thể. Khi cột cho phép `NULL`, hãy chọn kiểu Java theo ý nghĩa nghiệp vụ. MyBatis có quy tắc riêng về việc gọi setter khi giá trị null, và cấu hình như `callSettersOnNulls` không biến primitive thành kiểu nullable.
+`int` cannot represent `null`; `Integer` can. When a column allows `NULL`, choose the Java type according to business semantics. MyBatis has specific rules for invoking setters on null values, and settings like `callSettersOnNulls` do not turn primitives into nullable types.
 
-Không coi mọi giá trị mặc định `0` hoặc `false` là bằng chứng ánh xạ đúng. Có thể giá trị chưa được gán hoặc setter không được gọi trong nhánh xử lý null. Cần kiểm tra cả dữ liệu trả về và cấu trúc DTO.
+Do not treat every default value `0` or `false` as proof of valid mapping. The value might never have been assigned or the setter might not have been called on the null branch. Check both returned data and DTO structure.
 
-## 9. Generated key là một đường ghi vào tham số
+## 9. Generated keys are a write path into the parameter
 
 Interface:
 
@@ -329,7 +329,7 @@ Interface:
 int insert(@Param("user") User user);
 ```
 
-XML minh họa, giả định database và driver hỗ trợ lấy generated key theo cấu hình này:
+Illustrative XML, assuming the database and driver support retrieving generated keys under this configuration:
 
 ```xml
 <insert id="insert"
@@ -340,23 +340,23 @@ XML minh họa, giả định database và driver hỗ trợ lấy generated key
 </insert>
 ```
 
-`keyProperty` là đường dẫn thuộc tính Java được nhận generated key. Với tham số đã đặt tên `user`, đường dẫn đầy đủ `user.id` giúp chỉ rõ đối tượng cần cập nhật.
+`keyProperty` is the Java property path receiving the generated key. With a parameter named `user`, the full path `user.id` specifies the target object to update.
 
-Các lỗi cần phân biệt:
+Errors to distinguish:
 
-- Không tìm đúng tham số `user`.
-- Đối tượng `User` không có đường ghi `id` phù hợp.
-- Kiểu generated key không tương thích với `id`.
-- Driver/database không trả key theo cách dự kiến.
-- `keyColumn` cần thiết trong cấu hình cụ thể nhưng chưa được chỉ rõ đúng.
+- Could not find parameter `user`.
+- `User` object lacks a valid write path for `id`.
+- Generated key type is incompatible with `id`.
+- Driver/database did not return keys as expected.
+- `keyColumn` is required in a specific configuration but was not specified accurately.
 
-Đổi tên cột database không tự sửa đường dẫn `keyProperty`. Ngược lại, thêm setter cho `id` không giải quyết việc driver chưa trả generated key.
+Renaming the database column does not automatically fix a `keyProperty` path. Conversely, adding a setter for `id` does not solve a driver not returning generated keys.
 
-Với đối tượng bất biến, cần thiết kế cách nhận id rõ ràng, chẳng hạn truy vấn trả về dữ liệu thích hợp hoặc tạo đối tượng mới từ kết quả theo khả năng của database và MyBatis đang dùng. Không mặc định cơ chế ghi key trở lại bean có thể cập nhật mọi loại đối tượng.
+For immutable objects, design an explicit way to receive the id, such as a query returning the appropriate data or constructing a new object from results as supported by the database and MyBatis version. Do not assume key-writeback works by mutating every object kind.
 
-## 10. Constructor mapping cho đối tượng bất biến
+## 10. Constructor mapping for immutable objects
 
-Một DTO bất biến có thể không có setter theo chủ đích:
+An immutable DTO may intentionally have no setters:
 
 ```java
 package com.example.user;
@@ -380,7 +380,7 @@ public final class UserView {
 }
 ```
 
-Có thể ánh xạ bằng constructor:
+It can be mapped using a constructor:
 
 ```xml
 <resultMap id="userViewResult" type="com.example.user.UserView">
@@ -391,29 +391,29 @@ Có thể ánh xạ bằng constructor:
 </resultMap>
 ```
 
-Ví dụ dùng thứ tự argument tương ứng constructor đã khai báo. Nếu dùng ánh xạ theo tên tham số constructor, cần bảo đảm cấu hình, annotation hoặc thông tin tên trong bytecode đáp ứng cách MyBatis phiên bản đó phân giải.
+This example relies on argument order matching the declared constructor. If mapping by constructor parameter name, ensure compiler configuration, annotations, or bytecode parameter metadata match how that MyBatis version resolves names.
 
-Với record hoặc kiểu bất biến khác, khả năng nhận diện constructor phụ thuộc phiên bản MyBatis và cấu trúc kiểu. Nguyên tắc vẫn là cung cấp đường khởi tạo phù hợp, không thêm setter chỉ để làm mất thông báo trong khi phá thiết kế bất biến.
+For records or other immutable types, constructor detection depends on the MyBatis version and type structure. The principle remains providing a valid construction path rather than adding setters merely to silence errors while breaking immutability.
 
-## 11. Lombok, code sinh và class thực tế lúc chạy
+## 11. Lombok, generated code, and actual classes at runtime
 
-Khi dùng Lombok, IDE có thể hiển thị accessor dự kiến nhưng bytecode được build hoặc artifact triển khai không chứa method như mong đợi. Các nguyên nhân cần kiểm tra gồm annotation processing, cấu hình build, artifact cũ và accessor sinh theo chế độ fluent.
+When using Lombok, the IDE may show expected accessors while the built bytecode or deployed artifact lacks the expected methods. Causes to check include annotation processing, build configuration, stale artifacts, and fluent-style generated accessors.
 
-Ví dụ, accessor dạng `displayName()` không giống một getter JavaBean thông thường `getDisplayName()` đối với mọi công cụ phản chiếu. Dù MyBatis có thể dùng field trong một số trường hợp, không nên suy ra cấu trúc accessor đã tương thích chỉ vì ứng dụng biên dịch.
+For example, a fluent accessor like `displayName()` is not identical to a standard JavaBean getter `getDisplayName()` for every reflection tool. Even though MyBatis can use fields in certain cases, do not assume accessor structure is compatible merely because the application compiles.
 
-Hướng kiểm tra:
+Check sequence:
 
-1. Xác định class thực tế trong thông báo lỗi.
-2. Xem getter/setter hoặc constructor mà artifact đã biên dịch cung cấp.
-3. Đối chiếu tên và kiểu với mapper.
-4. Kiểm tra ứng dụng có đang chạy bản JAR cũ hoặc class trùng từ dependency không.
-5. Sau khi sửa, build lại và kiểm thử đúng mapper gây lỗi.
+1. Identify the exact class named in the error message.
+2. Inspect the getters/setters or constructors present in the compiled artifact.
+3. Compare names and types against the mapper.
+4. Check whether the application is running an old JAR or a duplicate class from a dependency.
+5. After fixing, rebuild and test the exact failing mapper.
 
-Không cần tắt toàn bộ cơ chế sinh code khi nguyên nhân chỉ là property viết sai trong XML. Ngược lại, sửa XML nhiều lần không giúp nếu runtime vẫn dùng class cũ.
+Do not disable all code generation when the root cause is simply a misspelled property in XML. Conversely, repeatedly editing XML will not help if runtime still loads an old class.
 
-## 12. Ví dụ nhất quán từ đầu vào đến đầu ra
+## 12. Consistent end-to-end example
 
-DTO có thể thay đổi:
+Mutable DTO:
 
 ```java
 package com.example.user;
@@ -486,27 +486,27 @@ Mapper XML:
 </mapper>
 ```
 
-Ví dụ giả định `app_user.id` được database sinh và JDBC driver hỗ trợ lấy generated key. Các hợp đồng được nối rõ ràng:
+This example assumes `app_user.id` is database-generated and the JDBC driver supports generated-key retrieval. The contracts connect cleanly:
 
-| Hợp đồng | Tên tương ứng |
+| Contract | Matching names |
 | --- | --- |
-| Tham số tìm kiếm | `@Param("id")` ↔ `#{id}` |
-| Bean đầu vào insert | `@Param("user")` ↔ `#{user.displayName}` |
-| Nơi nhận key | `keyProperty="user.id"` ↔ `User.setId(Long)` |
-| Cột kết quả | `display_name` ↔ `property="displayName"` |
-| Thuộc tính kết quả | `displayName` ↔ `User.setDisplayName(String)` |
+| Search parameter | `@Param("id")` ↔ `#{id}` |
+| Insert input bean | `@Param("user")` ↔ `#{user.displayName}` |
+| Key target | `keyProperty="user.id"` ↔ `User.setId(Long)` |
+| Result column | `display_name` ↔ `property="displayName"` |
+| Result property | `displayName` ↔ `User.setDisplayName(String)` |
 
-## 13. Quy trình sửa lỗi có bằng chứng
+## 13. Evidence-based fixing workflow
 
-1. Đọc nguyên nhân sâu nhất và ghi lại tên property, class, statement.
-2. Xác định thao tác đọc tham số, đánh giá SQL động, ghi kết quả hay gán generated key.
-3. Viết lại hình dạng tham số thực tế từ chữ ký mapper và `@Param`.
-4. Đối chiếu từng đoạn của đường dẫn property với đúng đối tượng tại đoạn đó.
-5. Nếu là đầu ra, đối chiếu cột, alias, `resultMap`, loại DTO và đường khởi tạo/ghi dữ liệu.
-6. Nếu accessor tồn tại, đọc tiếp lỗi kiểu dữ liệu hoặc ngoại lệ trong accessor.
-7. Kiểm tra artifact runtime khi mã nguồn và thông báo lỗi không khớp nhau.
-8. Chạy lại mapper với dữ liệu đại diện và kiểm tra giá trị, không chỉ kiểm tra hết exception.
+1. Read the deepest cause and record the property name, class, and statement.
+2. Identify whether the operation reads parameters, evaluates dynamic SQL, writes results, or assigns generated keys.
+3. Sketch out the actual parameter shape from the mapper signature and `@Param`.
+4. Match each segment of the property path against the exact object at that segment.
+5. On the output side, check columns, aliases, `resultMap`, DTO type, and construction/write path.
+6. If the accessor exists, read further for type mismatches or exceptions thrown inside the accessor.
+7. Inspect the runtime artifact whenever source code and error messages disagree.
+8. Re-run the mapper with representative data and assert actual values, not just the absence of exceptions.
 
-Kiểm thử nên bao phủ nhánh có và không có điều kiện SQL động, dữ liệu `NULL` nếu hợp đồng cho phép, phần tử collection thực tế và generated key nếu mapper dùng nó. Những ca này xác minh đường truy cập thuộc tính mà một lần khởi động ứng dụng chưa chắc đã sử dụng.
+Tests should cover branches with and without dynamic SQL conditions, `NULL` values when allowed by contract, real collection elements, and generated keys if the mapper uses them. These cases exercise property access paths that a single application startup may never trigger.
 
-Lỗi getter/setter thường là dấu hiệu một hợp đồng tên hoặc kiểu đã bị lệch giữa Java và mapper. Khi xác định đúng đối tượng và đúng chiều truy cập, việc sửa thường rõ ràng: đồng bộ đường dẫn, chọn đúng DTO, cung cấp accessor phù hợp hoặc dùng constructor mapping theo thiết kế của đối tượng.
+Getter/setter errors usually signal that a naming or type contract drifted between Java and the mapper. Once the exact object and access direction are identified, the fix is straightforward: align the path, select the right DTO, provide the proper accessor, or use constructor mapping according to the object's design.

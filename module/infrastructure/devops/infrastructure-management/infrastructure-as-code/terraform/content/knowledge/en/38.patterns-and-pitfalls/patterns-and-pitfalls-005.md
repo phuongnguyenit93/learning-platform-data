@@ -1,113 +1,113 @@
-# Tránh một state quá rộng hoặc quá nhiều state phụ thuộc vòng lặp
+# Avoiding Overly Broad States or Cyclic Dependencies Between Many States
 
-Trong chương **Mẫu thiết kế và lỗi thường gặp** của module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, bài học này trình bày cách chọn ranh giới Terraform state để hệ thống có thể thay đổi, vận hành và khôi phục một cách có kiểm soát. Một state quá rộng khiến nhiều nhóm và nhiều vòng đời triển khai dùng chung khóa, quyền truy cập và phạm vi ảnh hưởng. Ngược lại, chia state quá nhỏ có thể tạo ra mạng lưới phụ thuộc chặt chẽ, buộc các pipeline phải chạy theo thứ tự phức tạp và thậm chí tạo ra vòng lặp giữa các state.
+In the **Patterns and Pitfalls** chapter of the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this lesson covers how to choose Terraform state boundaries so a system can be changed, operated, and recovered in a controlled manner. An overly broad state forces multiple teams and deployment lifecycles to share a single lock, access permissions, and blast radius. Conversely, splitting states too finely can create a dense web of dependencies, forcing pipelines to run in complex sequences and even introducing cycles between states.
 
-Thiết kế tốt cần cân bằng ba yếu tố: mỗi state có một phạm vi sở hữu rõ ràng, các state trao đổi với nhau qua hợp đồng đầu ra ổn định, và quan hệ phụ thuộc giữa chúng tạo thành đồ thị có hướng không chu trình (DAG). Terraform xây dựng đồ thị phụ thuộc trong từng lần plan của một state; các state độc lập không tự chia sẻ một đồ thị triển khai chung. Vì vậy, ranh giới state cũng là ranh giới điều phối, bảo mật, khóa và khôi phục mà nhóm phải chủ động thiết kế.
+Good design balances three factors: each state has a clear scope of ownership, states exchange data through stable output contracts, and dependency relationships between them form a directed acyclic graph (DAG). Terraform builds a dependency graph within a single plan run of one state; independent states do not automatically share a unified deployment graph. Therefore, state boundaries are also coordination, security, locking, and recovery boundaries that teams must design intentionally.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích tác động của state quá rộng và state bị phân mảnh quá mức.
-- Chọn ranh giới state dựa trên vòng đời, quyền sở hữu, tần suất thay đổi, bảo mật và phụ thuộc.
-- Phân biệt module Terraform với state và hiểu giới hạn của CLI workspace.
-- Thiết kế luồng phụ thuộc một chiều, nhận diện và tháo gỡ phụ thuộc vòng giữa các state.
-- Chia sẻ dữ liệu giữa state qua output có hợp đồng rõ ràng và lựa chọn cơ chế phù hợp với yêu cầu bảo mật.
-- Lập kế hoạch tách hoặc gộp state, kiểm tra plan và tránh để hai state cùng quản lý một tài nguyên.
+- Explain the impact of overly broad states and overly fragmented states.
+- Choose state boundaries based on lifecycle, ownership, change frequency, security, and dependencies.
+- Distinguish Terraform modules from state and understand the limitations of CLI workspaces.
+- Design unidirectional dependency flows, and identify and untangle cyclic dependencies between states.
+- Share data across states through outputs with clear contracts and select mechanisms matching security requirements.
+- Plan state splits or merges, inspect plans, and prevent two states from managing the same resource.
 
-## 1. State là ranh giới quản lý và vận hành
+## 1. State as a management and operational boundary
 
-Terraform state ánh xạ địa chỉ tài nguyên trong cấu hình tới đối tượng thực tế trên nền tảng đích. State còn lưu các thuộc tính cần thiết để Terraform lập kế hoạch thay đổi. Mỗi lần `plan`, `apply`, refresh hoặc thao tác state đều làm việc với state của root module và backend đang được chọn.
+Terraform state maps resource addresses in configuration to real-world objects on target platforms. State also records attributes needed for Terraform to plan changes. Every `plan`, `apply`, refresh, or state command operates against the state of the currently selected root module and backend.
 
-Khi nhiều thành phần không liên quan cùng nằm trong một state, một thay đổi nhỏ có thể phải chờ khóa của toàn bộ state. Người có quyền đọc state có thể nhìn thấy dữ liệu của nhiều hệ thống hơn mức cần thiết. Một lỗi trong quá trình apply hoặc một lần khôi phục state cũng có thể ảnh hưởng tới nhiều nhóm tài nguyên cùng lúc.
+When unrelated components reside in the same state, a minor change may have to wait for the lock of the entire state. Anyone with state read access may see data from more systems than necessary. A failure during apply or a state restore can affect multiple resource groups at once.
 
-Khi mỗi nhóm tài nguyên được tách thành một state riêng dù chúng có quan hệ phụ thuộc dày đặc, nhóm vận hành phải quản lý nhiều backend key, quyền truy cập, pipeline, bản sao lưu và lịch triển khai. Thay đổi ở một state có thể yêu cầu cập nhật liên tiếp các state khác. Nếu các state tham chiếu đầu ra của nhau theo hai chiều, việc triển khai sẽ tạo thành vòng phụ thuộc mà không có thứ tự an toàn.
+When every small resource group is split into its own state despite dense interdependencies, operations teams must manage numerous backend keys, access permissions, pipelines, backups, and deployment schedules. A change in one state may trigger cascading updates across other states. If states reference each other's outputs bidirectionally, deployments form a dependency cycle with no safe ordering.
 
-| Thiết kế | Lợi ích | Chi phí hoặc rủi ro |
+| Design | Benefits | Costs or risks |
 |---|---|---|
-| Một state lớn cho nhiều hệ thống | Ít backend key và ít bước điều phối | Khóa dùng chung, quyền đọc rộng, plan lớn, phạm vi sự cố và khôi phục lớn |
-| Một state cho từng tài nguyên nhỏ | Phạm vi mỗi state hẹp | Quá nhiều hợp đồng liên kết, pipeline phức tạp, nhiều thao tác đồng bộ và khó thay đổi cùng lúc |
-| State theo ranh giới sở hữu và vòng đời | Phạm vi thay đổi và quyền truy cập rõ, phụ thuộc có thể tổ chức thành DAG | Cần thiết kế hợp đồng giữa các state và quy trình triển khai theo lớp |
+| One large state for multiple systems | Fewer backend keys and fewer coordination steps | Shared lock, broad read permissions, large plans, wide incident and recovery blast radius |
+| One state per small resource | Narrow scope per state | Excessive interface contracts, complex pipelines, many synchronization steps, hard to change atomically |
+| State aligned with ownership and lifecycle boundaries | Clear change scope and access control; dependencies can form a DAG | Requires designing inter-state contracts and layered deployment workflows |
 
-Không có số lượng state tối ưu cho mọi hệ thống. Ranh giới hợp lý là nơi một nhóm có thể quản lý một tập tài nguyên có vòng đời và trách nhiệm tương đối thống nhất, đồng thời cung cấp những giá trị ổn định cho các nhóm phụ thuộc.
+There is no universal optimal number of states for every system. A sound boundary is where one team can manage a set of resources with a relatively cohesive lifecycle and responsibility while providing stable values to dependent teams.
 
-## 2. Chọn ranh giới state theo tiêu chí nào?
+## 2. Which criteria guide state boundaries?
 
-Không nên tách state chỉ vì một loại tài nguyên có một block HCL riêng, hoặc gộp tất cả vào một state chỉ để giảm số thư mục. Hãy đánh giá các tiêu chí sau cùng nhau.
+Do not split state merely because a resource type has its own HCL block, or merge everything into one state just to reduce directory count. Evaluate the following criteria together.
 
-### Vòng đời và tần suất thay đổi
+### Lifecycle and rate of change
 
-Những tài nguyên thường được tạo, nâng cấp và hủy cùng nhau có thể phù hợp trong một state. Ví dụ, một cụm ứng dụng và các thành phần gắn chặt với cụm đó có thể được quản lý cùng nhau nếu cùng nhóm sở hữu và cùng quy trình phát hành.
+Resources typically created, upgraded, and destroyed together can fit well in a single state. For example, an application cluster and tightly coupled components can be managed together if they share an owning team and release process.
 
-Ngược lại, mạng nền tảng dùng chung cho nhiều ứng dụng thường có vòng đời dài hơn. Thay đổi cấu hình ứng dụng hàng ngày không nên buộc pipeline phải lập kế hoạch trên toàn bộ mạng nền tảng. Tách mạng thành state riêng giúp nhóm ứng dụng nhận các ID mạng đã được công bố và không cần có quyền ghi vào state của mạng.
+Conversely, a shared foundational network serving many applications usually has a longer lifecycle. Daily application configuration changes should not force pipelines to plan across the entire core network. Separating the network into its own state allows application teams to consume published network IDs without needing write access to the network state.
 
-### Quyền sở hữu và quyền truy cập
+### Ownership and access permissions
 
-State là một đơn vị bảo mật quan trọng vì state có thể chứa giá trị nhạy cảm. Nếu hai nhóm có quyền đọc khác nhau, hoặc một nhóm được phép thay đổi nhưng nhóm kia chỉ được sử dụng đầu ra, nên cân nhắc tách state. Quyền đọc state từ xa có thể rộng hơn quyền xem một vài output được công bố trong mã Terraform.
+State is an important security unit because it can contain sensitive values. If two teams have different read permissions, or one team is allowed to modify resources while another only consumes outputs, consider splitting state. Remote state read access can be broader than viewing a handful of outputs published in Terraform code.
 
-Ranh giới sở hữu cần trả lời được: nhóm nào chịu trách nhiệm thay đổi tài nguyên, ai được chạy apply, ai xử lý drift, ai sao lưu và ai khôi phục khi có sự cố. Một tài nguyên không nên đồng thời thuộc quyền quản lý của hai state.
+Ownership boundaries must answer: which team is responsible for modifying resources, who can run `apply`, who handles drift, who takes backups, and who performs recovery during an incident. A single resource should never simultaneously be managed by two states.
 
-### Phụ thuộc và khả năng thay đổi độc lập
+### Dependencies and independent changeability
 
-Các tài nguyên có quan hệ phụ thuộc dày đặc, cần thay đổi nguyên tử hoặc thường xuyên được cập nhật cùng nhau có thể nên ở cùng một state. Các thành phần có thể tiêu thụ thông tin ổn định qua output hoặc API và thay đổi độc lập phù hợp hơn với các state khác nhau.
+Resources with dense dependencies that require atomic changes or frequent joint updates often belong in the same state. Components that can consume stable information via outputs or APIs and evolve independently are better suited to separate states.
 
-Nếu tách hai tài nguyên mà hầu như lần nào thay đổi tài nguyên A cũng phải cập nhật B, việc tách có thể chỉ chuyển độ phức tạp từ đồ thị Terraform sang pipeline. Hãy xem xét lại ranh giới hoặc tạo một giao diện ổn định giữa chúng.
+If splitting two resources means nearly every change to resource A also requires updating B, the split may simply shift complexity from the Terraform graph into the pipeline. Re-evaluate the boundary or establish a stable interface between them.
 
-### Quy mô, khóa và phạm vi sự cố
+### Scale, locking, and blast radius
 
-State lớn có thể làm tăng thời gian đọc, refresh và lập kế hoạch, đồng thời tăng khả năng nhiều người phải chờ cùng một khóa. Tách state theo nhóm thay đổi độc lập giúp giảm cạnh tranh khóa và giới hạn tác động của một lần apply. Tuy nhiên, mỗi state mới cũng cần backend, chính sách truy cập, retention, cảnh báo và quy trình phục hồi tương ứng.
+Large states can increase read, refresh, and planning times, as well as the likelihood of operators waiting on the same lock. Splitting states by independently changing groups reduces lock contention and limits the impact of a single apply. However, each new state also requires its own backend, access policy, retention, alerting, and recovery procedure.
 
-### Môi trường và yêu cầu tuân thủ
+### Environments and compliance requirements
 
-Development, staging và production thường cần state riêng để phân tách quyền, dữ liệu và lịch triển khai. Nếu các môi trường cần tài khoản cloud, subscription, project, vùng hoặc chính sách mã hóa khác nhau, dùng backend key và quyền truy cập độc lập. Chỉ đổi CLI workspace không tạo ra ranh giới bảo mật tương đương với các backend hoặc tài khoản được tách biệt.
+Development, staging, and production typically need separate states to isolate permissions, data, and deployment schedules. When environments require distinct cloud accounts, subscriptions, projects, regions, or encryption policies, use independent backend keys and access permissions. Simply switching CLI workspaces does not provide a security boundary equivalent to isolated backends or accounts.
 
-## 3. Module, workspace và state có vai trò khác nhau
+## 3. Modules, workspaces, and states serve different roles
 
-Ba khái niệm này thường bị nhầm lẫn khi thiết kế dự án:
+These three concepts are often confused during project design:
 
-| Khái niệm | Giải quyết vấn đề gì? | Có tạo state độc lập không? |
+| Concept | What problem does it solve? | Does it create an independent state? |
 |---|---|---|
-| Module | Tổ chức và tái sử dụng cấu hình HCL | Không. Module con thông thường dùng chung state của root module |
-| CLI workspace | Dùng nhiều state cho cùng một cấu hình và backend | Có state riêng theo workspace, nhưng không tự tạo ranh giới quyền truy cập hoặc vòng đời độc lập |
-| Backend key/root configuration riêng | Tách nơi lưu state và quy trình vận hành | Có, nếu cấu hình backend và quyền được thiết kế độc lập |
+| Module | Organizes and reuses HCL configuration | No. Child modules normally share the root module's state |
+| CLI workspace | Uses multiple states for the same configuration and backend | Creates per-workspace state, but does not automatically create independent access boundaries or lifecycles |
+| Separate backend key / root configuration | Separates state storage and operational workflows | Yes, when backend configs and permissions are designed independently |
 
-Chia một cấu hình lớn thành nhiều module giúp mã dễ đọc và tái sử dụng, nhưng không làm giảm phạm vi state. Nếu các module cùng được gọi từ một root module, Terraform vẫn lập một đồ thị và ghi vào cùng state. Muốn có ranh giới state độc lập, cần có các root configuration hoặc đơn vị triển khai riêng, mỗi đơn vị dùng backend key và quyền truy cập phù hợp.
+Splitting a large configuration into multiple modules improves readability and reuse, but does not shrink state scope. If modules are called from the same root module, Terraform still builds a single graph and writes to the same state. To achieve independent state boundaries, you need separate root configurations or deployment units, each using appropriate backend keys and access controls.
 
-CLI workspace có ích khi cùng một cấu hình được triển khai thành các bản sao tương tự trong một backend. Tuy nhiên, các workspace thường dùng chung cấu hình backend, cơ chế xác thực và quyền truy cập lưu trữ. Workspace không phải ranh giới bảo mật mạnh cho các môi trường có yêu cầu phân quyền khác nhau. Cần kiểm tra mô hình workspace của dự án trước khi chọn nó làm ranh giới môi trường.
+CLI workspaces are helpful when the same configuration is deployed as similar replicas in one backend. However, workspaces typically share backend configurations, authentication mechanisms, and storage access permissions. Workspaces are not a strong security boundary for environments with differing access control requirements. Review your project's workspace model before choosing it as an environment boundary.
 
-## 4. Thiết kế đồ thị phụ thuộc một chiều
+## 4. Designing a unidirectional dependency graph
 
-Khi tách state, hãy vẽ quan hệ phụ thuộc trước khi tạo backend key. Một cấu trúc phổ biến là các lớp nền tảng có vòng đời dài cung cấp thông tin cho các lớp phía trên:
+When splitting states, sketch the dependency relationships before creating backend keys. A common structure has long-lived foundational layers feeding information to upper layers:
 
 ```mermaid
 flowchart TD
-    A[Foundation: tài khoản, DNS zone, danh tính dùng chung] --> B[Network: VPC, subnet, route]
-    B --> C[Platform: cluster, node pool, add-on]
-    C --> D[Workloads: namespace, ứng dụng, dịch vụ]
+    A[Foundation: accounts, DNS zones, shared identities] --> B[Network: VPC, subnets, routes]
+    B --> C[Platform: cluster, node pools, add-ons]
+    C --> D[Workloads: namespaces, applications, services]
     A --> D
 ```
 
-Trong sơ đồ này, mỗi state công bố một tập đầu ra cần thiết cho lớp kế tiếp. Thay đổi mạng có thể yêu cầu đánh giá lại platform, nhưng thay đổi workload thông thường không cần sửa state mạng. Pipeline triển khai theo thứ tự từ nền tảng lên workload; khi hủy, thứ tự thường đi ngược lại sau khi đã xử lý các thành phần phụ thuộc.
+In this diagram, each state publishes a set of outputs required by the next layer. Network changes may require re-evaluating the platform layer, while workload changes normally do not touch the network state. Pipelines deploy from foundation up to workloads; during teardown, the order generally runs in reverse after dependent components are handled.
 
-Một đồ thị phụ thuộc tốt có các đặc điểm:
+Characteristics of a healthy dependency graph:
 
-- Các mũi tên thể hiện rõ state nào cung cấp thông tin cho state nào.
-- Quan hệ phụ thuộc chủ yếu đi theo một chiều, từ lớp nền tảng tới lớp tiêu thụ.
-- Đầu ra giữa các state có số lượng nhỏ, ý nghĩa rõ và ít thay đổi.
-- Không có hai state phải đọc output của nhau để cùng hoàn thành một lần triển khai.
-- Mỗi tài nguyên có một state sở hữu duy nhất.
+- Arrows clearly show which state supplies information to which state.
+- Dependency relationships flow primarily in one direction, from foundational layers to consuming layers.
+- Inter-state outputs are small in number, clear in meaning, and infrequently changed.
+- No two states need to read each other's outputs to complete a single deployment.
+- Every resource has a single owning state.
 
-Terraform tự xây dựng dependency graph trong phạm vi một lần plan. Nếu state `platform` đọc output của state `network`, Terraform không tự đảm bảo pipeline đã apply `network` phiên bản mới nhất trước khi chạy `platform`. Đó là trách nhiệm của bộ điều phối CI/CD hoặc quy trình phát hành. Tách state đồng nghĩa với việc phải thiết kế thứ tự triển khai và cách xử lý lỗi giữa các bước.
+Terraform automatically builds its dependency graph within a single plan run. If the `platform` state reads outputs from the `network` state, Terraform does not automatically ensure the pipeline applied the latest version of `network` before running `platform`. That is the responsibility of the CI/CD orchestrator or release workflow. Splitting state means you must design deployment ordering and cross-step failure handling.
 
-## 5. Chia sẻ dữ liệu giữa các state qua hợp đồng đầu ra
+## 5. Sharing data across states via output contracts
 
-State nguồn nên công bố những thông tin mà state tiêu thụ thực sự cần. Ví dụ, state mạng có thể cung cấp VPC ID và danh sách subnet riêng tư cho state triển khai cluster.
+The producer state should publish only what consuming states actually need. For example, the network state can provide the VPC ID and list of private subnets to a cluster deployment state.
 
-Trong root configuration của state mạng:
+In the root configuration of the network state:
 
 ```hcl
 output "network_contract" {
-  description = "Thông tin mạng được công bố cho các state tiêu thụ"
+  description = "Network details published for consuming states"
   value = {
     vpc_id             = aws_vpc.main.id
     private_subnet_ids = aws_subnet.private[*].id
@@ -115,17 +115,17 @@ output "network_contract" {
 }
 ```
 
-Trong root configuration của state cluster:
+In the root configuration of the cluster state:
 
 ```hcl
 variable "state_bucket" {
   type        = string
-  description = "Bucket lưu Terraform state của nền tảng"
+  description = "Bucket storing platform Terraform state"
 }
 
 variable "aws_region" {
   type        = string
-  description = "Vùng chứa state và hạ tầng"
+  description = "Region hosting state and infrastructure"
 }
 
 data "terraform_remote_state" "network" {
@@ -146,105 +146,105 @@ module "cluster" {
 }
 ```
 
-Ví dụ minh họa một state mạng lưu ở S3 và một state cluster đọc output của nó. Cần cấu hình xác thực backend theo môi trường chạy, không nhúng access key hoặc secret vào HCL. Root module tiêu thụ cần được chạy sau khi state mạng đã được khởi tạo và có output tương ứng.
+This example illustrates a network state stored in S3 and a cluster state reading its output. Backend authentication must be configured according to the runtime environment; never embed access keys or secrets in HCL. The consuming root module must run after the network state has been initialized and populated with the corresponding outputs.
 
-`terraform_remote_state` thuận tiện để đọc output, nhưng người dùng dữ liệu nguồn cần có quyền đọc object state. Trong nhiều backend, quyền đó đồng nghĩa có thể đọc toàn bộ nội dung state, bao gồm các giá trị nhạy cảm không được công bố thành output. Nếu các nhóm có mức tin cậy khác nhau, hãy cân nhắc một giao diện dữ liệu hẹp hơn như tham số trong Parameter Store, DNS, secret manager, API nội bộ hoặc data source của provider. Không xuất bí mật trong output chỉ để truyền giữa các state.
+`terraform_remote_state` is convenient for reading outputs, but the consumer needs permission to read the state object. In many backends, that permission grants read access to the entire state contents, including sensitive values not exposed as outputs. If teams have differing trust levels, consider a narrower data interface such as Parameter Store parameters, DNS, a secret manager, an internal API, or provider data sources. Never export secrets in outputs simply to pass them between states.
 
-### Hợp đồng output cần ổn định
+### Output contracts must remain stable
 
-Output giữa các state là một giao diện mà state tiêu thụ phụ thuộc vào. Hãy đặt tên có ý nghĩa, mô tả mục đích, giữ kiểu dữ liệu rõ ràng và chỉ công bố các trường cần thiết. Thay đổi tên output hoặc cấu trúc object có thể làm hỏng consumer dù tài nguyên nền tảng vẫn hoạt động.
+Inter-state outputs form an interface that consuming states depend on. Use meaningful names, document purposes, maintain clear data types, and publish only necessary fields. Renaming an output or altering an object's structure can break consumers even while the underlying infrastructure remains healthy.
 
-Khi cần thay đổi hợp đồng, có thể triển khai theo giai đoạn: thêm output mới, cập nhật consumer để đọc output mới, xác nhận các consumer đã chuyển đổi, rồi mới xóa output cũ. Với các thay đổi lớn, ghi rõ phiên bản hợp đồng hoặc duy trì hai dạng output trong thời gian chuyển tiếp.
+When a contract change is required, roll it out in phases: add the new output, update consumers to read the new output, confirm all consumers have switched over, and only then remove the old output. For major changes, version the contract explicitly or keep both formats during a transition period.
 
-Không nên dùng output để chia sẻ dữ liệu chỉ vì tiện. Nếu consumer có thể tra cứu một tài nguyên ổn định bằng data source và có quyền phù hợp, việc tra cứu trực tiếp có thể giảm sự phụ thuộc vào cấu trúc state nguồn. Tuy nhiên, cần chọn một nguồn sự thật duy nhất và tránh để cấu hình vừa đọc output vừa tự tra cứu cùng một tài nguyên theo cách không nhất quán.
+Do not use outputs to share data merely out of convenience. If a consumer can query a stable resource using a data source with appropriate permissions, direct lookup can reduce coupling to the producer state's structure. However, pick a single source of truth and avoid configurations that both read outputs and independently look up the same resource inconsistently.
 
-## 6. Nhận diện và tháo gỡ phụ thuộc vòng
+## 6. Identifying and breaking cyclic dependencies
 
-Phụ thuộc vòng xuất hiện khi hai state cần thông tin của nhau để triển khai. Ví dụ, state `network` xuất subnet ID cho state `platform`, trong khi state `network` lại cần một role ARN chỉ được tạo trong state `platform` để hoàn tất cấu hình mạng. Khi đó:
+Cyclic dependencies occur when two states need information from each other in order to deploy. For example, the `network` state exports subnet IDs to the `platform` state, while the `network` state also needs a role ARN created only in the `platform` state to complete network configuration. In that case:
 
 ```mermaid
 flowchart LR
-    A[State network] -->|subnet IDs| B[State platform]
+    A[Network state] -->|subnet IDs| B[Platform state]
     B -->|role ARN| A
 ```
 
-Không có thứ tự triển khai nào giải quyết được vòng lặp này nếu cả hai đầu ra đều chỉ có sau khi state tương ứng apply thành công. Chạy `network` trước thì thiếu role ARN; chạy `platform` trước thì thiếu subnet ID. Retry pipeline không giải quyết được thiết kế vòng.
+No deployment order can resolve this loop if both outputs become available only after their respective states apply successfully. Running `network` first lacks the role ARN; running `platform` first lacks the subnet IDs. Retrying pipelines cannot fix a cyclic design.
 
-### Cách 1: Tách thành phần dùng chung thành state nền tảng
+### Approach 1: Extract shared components into a foundational state
 
-Nếu cả hai state cần một tài nguyên dùng chung, đưa quyền sở hữu tài nguyên đó vào một state nền tảng có vòng đời phù hợp. Hai state tiêu thụ cùng đọc đầu ra từ state nền tảng; state nền tảng không đọc ngược output của consumer.
+If both states need a shared resource, move ownership of that resource into a foundational state with an appropriate lifecycle. Both consuming states read outputs from the foundational state; the foundational state never reads consumer outputs back.
 
-Ví dụ, nếu nhiều ứng dụng cần private DNS zone, state foundation sở hữu zone và công bố zone ID. Các state ứng dụng tạo record của riêng mình trong zone đó. Foundation không cần đọc địa chỉ IP hay tên service do ứng dụng tạo ra để tiếp tục tồn tại.
+For example, if multiple applications need a private DNS zone, the foundation state owns the zone and publishes the zone ID. Application states create their own records inside that zone. Foundation does not need to read IP addresses or service names created by applications in order to exist.
 
-### Cách 2: Đảo chiều trách nhiệm sở hữu
+### Approach 2: Reverse ownership responsibility
 
-Đôi khi vòng lặp xuất hiện vì một state đang quản lý tài nguyên thuộc về nhóm khác. Hãy chuyển quyền sở hữu sang state có vòng đời và trách nhiệm phù hợp hơn. Ví dụ, state mạng không nên phải quản lý IAM role chỉ dành cho một workload nếu role đó có thể thuộc state danh tính hoặc workload.
+Sometimes a cycle happens because one state is managing a resource that belongs to a different group. Transfer ownership to the state whose lifecycle and responsibility fit better. For example, the network state should not have to manage an IAM role dedicated solely to a workload if that role belongs in an identity or workload state.
 
-### Cách 3: Truyền đầu vào ở thời điểm triển khai
+### Approach 3: Supply inputs at deployment time
 
-Nếu một giá trị không cần được state nguồn quản lý, có thể truyền nó vào consumer từ pipeline, hệ thống cấu hình hoặc API được kiểm soát. Điều này phù hợp với dữ liệu môi trường hoặc định danh đã được cấp bởi quy trình khác. Cần ghi rõ nguồn sự thật, xác thực kiểu và kiểm tra giá trị trước khi plan.
+If a value does not need to be managed by the producer state, it can be passed into the consumer by the pipeline, configuration system, or a controlled API. This suits environment metadata or identifiers provisioned by another process. Document the source of truth, validate types, and verify values before planning.
 
-### Cách 4: Dùng data source để tra cứu tài nguyên ổn định
+### Approach 4: Use data sources to look up stable resources
 
-Consumer có thể dùng data source của provider để tra cứu một tài nguyên đã tồn tại, thay vì đọc toàn bộ state của producer. Cách này hữu ích khi tài nguyên có tên hoặc ID ổn định và API có thể truy vấn. Tuy nhiên, cần đảm bảo quyền đọc, bộ lọc đủ cụ thể và kết quả không mơ hồ giữa các môi trường.
+A consumer can use a provider data source to look up an existing resource instead of reading the entire producer state. This works when the resource has a stable name or ID and the API can query it. Ensure read permissions, sufficiently specific filters, and unambiguous results across environments.
 
-Không giải quyết phụ thuộc vòng bằng cách sao chép thủ công output giữa các file `.tfvars` mà không có quy trình đồng bộ. Cách làm đó chỉ che giấu vòng lặp, tạo ra giá trị cũ và làm mất dấu nguồn sự thật.
+Never break a cyclic dependency by manually copying outputs across `.tfvars` files without a synchronization process. That only hides the loop, produces stale values, and obscures the source of truth.
 
-## 7. Dấu hiệu một dự án đang gộp hoặc tách state chưa hợp lý
+## 7. Signs that a project is merging or splitting states poorly
 
-| Dấu hiệu quan sát được | Vấn đề có thể có | Hướng xem xét |
+| Observable symptom | Potential issue | Direction to investigate |
 |---|---|---|
-| Pipeline thường xuyên chờ state lock dù thay đổi ở các hệ thống khác nhau | Nhiều nhóm dùng chung state lớn | Tách theo nhóm sở hữu và vòng đời độc lập |
-| Plan mất nhiều thời gian dù thay đổi rất nhỏ | State chứa nhiều tài nguyên không liên quan hoặc refresh quá rộng | Xem lại phạm vi root module và ranh giới state |
-| Một nhóm cần quyền đọc state của nhiều hệ thống chỉ để lấy một ID | Hợp đồng giữa các state quá rộng | Công bố dữ liệu hẹp qua output hoặc hệ thống cấu hình |
-| Thay đổi một output làm hỏng nhiều pipeline | Consumer phụ thuộc chặt vào cấu trúc output | Ổn định hợp đồng, thêm output mới theo giai đoạn |
-| Một lần triển khai cần chạy nhiều state theo chuỗi dài | Phân mảnh quá mức hoặc phụ thuộc quá dày | Gộp các thành phần cùng vòng đời hoặc giảm số cạnh phụ thuộc |
-| Hai state đọc output của nhau | Phụ thuộc vòng | Tách tài nguyên chung hoặc chuyển trách nhiệm sở hữu |
-| Hai state cùng khai báo một tài nguyên thực tế | Trùng quyền sở hữu | Chọn một state duy nhất và lập kế hoạch chuyển ownership |
-| Một thay đổi ở dev có thể tác động tới production | Ranh giới môi trường hoặc quyền chưa tách tốt | Tách backend, key, credentials và pipeline theo môi trường |
+| Pipelines frequently wait on state locks despite changes to different systems | Multiple teams share an overly large state | Split by owning team and independent lifecycle |
+| Plans take a long time even for tiny changes | State contains many unrelated resources or overly broad refresh | Review root module scope and state boundaries |
+| A team needs read access to many systems' states just to get one ID | Inter-state contract is too broad | Publish narrow data via outputs or a configuration system |
+| Changing one output breaks multiple pipelines | Consumers tightly coupled to output structure | Stabilize contracts, add new outputs in phases |
+| One deployment requires running a long chain of states | Over-fragmentation or dense coupling | Merge components with the same lifecycle or reduce dependency edges |
+| Two states read each other's outputs | Cyclic dependency | Extract shared resources or reassign ownership |
+| Two states declare the same physical resource | Overlapping ownership | Choose a single owning state and plan an ownership transfer |
+| A change in dev can impact production | Poorly isolated environment boundaries or permissions | Separate backends, keys, credentials, and pipelines per environment |
 
-Không nên dùng số lượng tài nguyên hay số dòng HCL làm tiêu chí duy nhất. Một state có nhiều tài nguyên vẫn có thể hợp lý nếu chúng thuộc cùng một hệ thống và thay đổi cùng nhau. Một state nhỏ cũng có thể thiết kế kém nếu nó cần đọc nhiều output, phụ thuộc vào nhiều pipeline và không có khả năng triển khai độc lập.
+Do not use resource count or HCL line count as the sole criterion. A state with many resources can still be reasonable if they belong to the same system and change together. Conversely, a small state can still be poorly designed if it reads numerous outputs, depends on many pipelines, and cannot deploy independently.
 
-## 8. Quy trình tách state an toàn
+## 8. Safe state-splitting procedure
 
-Tách state là thay đổi quyền sở hữu Terraform đối với các tài nguyên đang tồn tại. Nếu thực hiện thiếu kiểm soát, Terraform có thể đề xuất tạo lại hoặc xóa tài nguyên, hoặc hai state có thể cùng quản lý một đối tượng. Hãy thực hiện theo trình tự:
+Splitting state changes Terraform ownership over existing resources. If performed without controls, Terraform may propose recreating or deleting resources, or two states may end up managing the same object. Follow this sequence:
 
-1. **Kiểm kê state hiện tại.** Ghi lại backend, workspace, lineage, serial, danh sách resource address, ID thực tế, module, dependency và nhóm đang sở hữu.
-2. **Chọn ranh giới mới.** Xác định tài nguyên nào thuộc state nguồn, state đích, và đầu ra nào cần công bố. Vẽ DAG mới để phát hiện phụ thuộc vòng trước khi thay đổi cấu hình.
-3. **Chuẩn bị consumer và producer.** Tạo hợp đồng output tối thiểu, quyền đọc cần thiết và thứ tự triển khai. Không công bố dữ liệu bí mật.
-4. **Đóng băng các writer.** Tạm dừng apply và các thao tác state liên quan. Xác nhận lock đã được giải phóng theo quy trình và không có pipeline khác đang chạy.
-5. **Sao lưu và ghi nhận metadata.** Giữ bản state đầy đủ trước khi chuyển, bảo vệ file và ghi lại lineage/serial để có thể đối chiếu.
-6. **Chuyển quyền sở hữu tài nguyên.** Dùng quy trình di chuyển state hoặc import phù hợp với backend và phiên bản Terraform. Nếu chuyển bằng import, phải phối hợp việc thêm tài nguyên vào state đích và bỏ ánh xạ khỏi state nguồn để cuối cùng chỉ còn một state quản lý đối tượng. Không chạy apply ở cả hai state trong giai đoạn chuyển tiếp.
-7. **Kiểm tra riêng từng state.** Plan state nguồn để xác nhận nó không còn định tạo, thay thế hoặc xóa tài nguyên đã chuyển. Plan state đích để xác nhận các tài nguyên được nhận diện đúng và không bị đề xuất tạo mới ngoài dự kiến.
-8. **Kiểm tra điều phối.** Chạy thử pipeline theo thứ tự DAG, xác nhận output producer đã tồn tại trước khi consumer chạy và đánh giá cách xử lý khi một bước thất bại.
-9. **Mở lại triển khai và lưu hồ sơ.** Ghi lại state ownership mới, backend key, output contract, quyền truy cập và kế hoạch quay lui. Chỉ mở lại các writer sau khi hai phía đã được xác minh.
+1. **Inventory the current state.** Record backend, workspace, lineage, serial, resource addresses, real-world IDs, modules, dependencies, and current owning teams.
+2. **Define new boundaries.** Determine which resources stay in the source state, which move to the target state, and which outputs must be published. Sketch the new DAG to detect cycles before editing configuration.
+3. **Prepare consumers and producers.** Create minimal output contracts, required read permissions, and deployment order. Never expose secret data.
+4. **Freeze writers.** Pause applies and related state operations. Confirm locks are released through proper procedures and no other pipelines are running.
+5. **Back up and record metadata.** Save a complete state backup before moving, protect the file, and record lineage/serial for verification.
+6. **Transfer resource ownership.** Use state move or import workflows appropriate for your backend and Terraform version. If migrating via import, coordinate adding the resource to the target state and removing the binding from the source state so only one state ultimately manages the object. Never run `apply` in either state during the transition window.
+7. **Verify each state independently.** Plan the source state to confirm it no longer tries to create, replace, or destroy moved resources. Plan the target state to confirm resources are recognized properly and not proposed for unexpected creation.
+8. **Verify orchestration.** Test pipelines in DAG order, confirm producer outputs exist before consumers run, and evaluate failure handling between steps.
+9. **Reopen deployments and document.** Record new state ownership, backend keys, output contracts, access permissions, and rollback plans. Re-enable writers only after both sides are verified.
 
-Nếu chỉ đổi địa chỉ tài nguyên trong cùng một state khi tái cấu trúc module, `moved` block hoặc `terraform state mv` có thể giúp giữ nguyên ánh xạ. Đây là refactor địa chỉ trong state; nó không tự tạo backend hay ranh giới state mới. Di chuyển tài nguyên giữa hai backend độc lập cần quy trình riêng và phải theo dõi việc chuyển ownership ở cả hai phía.
+If you are only renaming resource addresses within the same state during module refactoring, `moved` blocks or `terraform state mv` can preserve mappings. That is an in-state address refactor; it does not create a new backend or state boundary by itself. Moving resources between two independent backends requires a dedicated workflow and tracking ownership transfer on both sides.
 
-## 9. Ví dụ lựa chọn kiến trúc
+## 9. Architecture selection example
 
-Một nhóm quản lý nền tảng AWS cho nhiều sản phẩm. Mạng VPC và subnet thay đổi vài lần mỗi năm, Kubernetes cluster được nâng cấp theo lịch nền tảng, còn ứng dụng phát hành nhiều lần mỗi tuần. Ba nhóm có quyền truy cập và lịch triển khai khác nhau.
+A platform team manages AWS infrastructure for several products. VPCs and subnets change a few times a year, Kubernetes clusters are upgraded on a platform schedule, and applications release multiple times a week. Three teams have different access permissions and deployment schedules.
 
-Một cấu trúc hợp lý có thể gồm:
+A sound structure could include:
 
-| State | Tài nguyên sở hữu | Output công bố |
+| State | Owned resources | Published outputs |
 |---|---|---|
-| `foundation-prod` | Tài nguyên dùng chung, DNS zone, cấu hình nền tảng tài khoản | Zone ID, định danh nền tảng cần thiết |
-| `network-prod` | VPC, subnet, route, gateway, security boundary dùng chung | VPC ID, subnet IDs, thông tin mạng ổn định |
-| `platform-prod` | Kubernetes cluster, node pool, add-on nền tảng | Cluster endpoint/ID và thông tin kết nối không bí mật cần thiết |
-| `orders-prod` | Namespace, service và tài nguyên hạ tầng riêng của ứng dụng orders | Endpoint hoặc định danh dịch vụ được công bố |
-| `billing-prod` | Namespace, service và tài nguyên hạ tầng riêng của ứng dụng billing | Endpoint hoặc định danh dịch vụ được công bố |
+| `foundation-prod` | Shared resources, DNS zones, account-level platform config | Zone IDs, required platform identifiers |
+| `network-prod` | VPC, subnets, routes, gateways, shared security boundaries | VPC ID, subnet IDs, stable network metadata |
+| `platform-prod` | Kubernetes cluster, node pools, platform add-ons | Cluster endpoint/ID and required non-secret connection details |
+| `orders-prod` | Namespaces, services, and dedicated infrastructure for orders app | Published service endpoints or identifiers |
+| `billing-prod` | Namespaces, services, and dedicated infrastructure for billing app | Published service endpoints or identifiers |
 
-Các ứng dụng tiêu thụ thông tin mạng và platform theo hợp đồng. Thay đổi cấu hình `orders` không cần khóa state `billing`. Nhóm network có thể cập nhật subnet mà không phải quản lý cấu hình ứng dụng. Pipeline thực hiện foundation trước network, network trước platform và platform trước workload. Nếu một workload cần thông tin của workload khác, hãy đánh giá xem đó có phải dữ liệu dịch vụ nên được trao đổi qua DNS hoặc service registry hay không, thay vì buộc hai Terraform state phụ thuộc trực tiếp vào nhau.
+Applications consume network and platform information via contracts. Changing the `orders` configuration does not lock the `billing` state. The network team can update subnets without managing application configs. Pipelines run foundation before network, network before platform, and platform before workloads. If one workload needs details from another workload, evaluate whether that service metadata should be exchanged via DNS or a service registry rather than forcing two Terraform states to depend directly on each other.
 
-Kiến trúc này chỉ là ví dụ. Nếu một sản phẩm có một nhóm nhỏ sở hữu cả mạng, cluster và workload, thay đổi cùng một lịch và cần triển khai đồng bộ, gộp một số lớp có thể đơn giản hơn. Quyết định nên dựa trên quyền sở hữu, vòng đời, bảo mật và cấu trúc phụ thuộc thực tế.
+This architecture is only an example. If a product has a small team owning networking, cluster, and workloads together, changing on the same schedule and requiring synchronized deployments, merging some layers may be simpler. Decisions should rest on actual ownership, lifecycle, security, and dependency structure.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-1. Vì sao chia một root module thành nhiều module con không tự làm giảm phạm vi Terraform state?
-2. Trong trường hợp nào một state lớn làm tăng rủi ro vận hành và bảo mật?
-3. Vì sao tách mỗi tài nguyên thành một state riêng có thể làm quy trình triển khai phức tạp hơn?
-4. Nếu state `network` cần output từ `platform` trong khi `platform` cũng cần output từ `network`, có thể tháo gỡ vòng phụ thuộc bằng những cách nào?
-5. Khi tách tài nguyên sang state mới, cần xác minh điều gì để tránh hai state cùng quản lý một đối tượng?
+1. Why does splitting a root module into multiple child modules not automatically reduce Terraform state scope?
+2. Under what circumstances does a large state increase operational and security risks?
+3. Why can splitting every single resource into its own state complicate deployment workflows?
+4. If the `network` state needs an output from `platform` while `platform` also needs an output from `network`, what ways can break the dependency cycle?
+5. When moving resources to a new state, what must be verified to avoid having two states manage the same object?
 
-Hãy chọn ranh giới state theo quyền sở hữu và vòng đời của tài nguyên. Giữ các phụ thuộc giữa state đi theo một chiều, công bố dữ liệu qua hợp đồng ổn định và kiểm tra cả state nguồn lẫn state đích trước khi mở lại pipeline. Cách tổ chức đó giúp Terraform quản lý hạ tầng có thể mở rộng mà vẫn giữ được khả năng kiểm soát thay đổi và khôi phục.
+Choose state boundaries according to resource ownership and lifecycle. Keep inter-state dependencies unidirectional, publish data through stable contracts, and verify both source and target states before reopening pipelines. That organization lets Terraform manage scalable infrastructure while preserving change control and recoverability.

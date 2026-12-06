@@ -1,85 +1,85 @@
-# Xung đột tín hiệu khi phối hợp HPA với VPA
+# Signal Conflicts When Combining HPA and VPA
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo nguyên tắc **trạng thái mong muốn** và **vận hành an toàn**.
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, learners master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; and practice deploying, updating, monitoring, and troubleshooting workloads based on **desired state** and **safe operations**.
 
-Trong chương **Tự động mở rộng**, một câu hỏi quan trọng là: **Có thể dùng Horizontal Pod Autoscaler (HPA) và Vertical Pod Autoscaler (VPA) cho cùng workload không?**
+In the **Autoscaling** chapter, a key question is: **Can you use both Horizontal Pod Autoscaler (HPA) and Vertical Pod Autoscaler (VPA) on the same workload?**
 
-Câu trả lời không đơn thuần là “có” hay “không”. Cả hai có thể tồn tại, nhưng nếu HPA dựa vào **CPU utilization tính theo CPU request**, còn VPA đồng thời tự động thay đổi **CPU request**, hai controller có thể tác động vào **cùng một phép đo theo hai hướng khác nhau**. Hệ thống có thể dao động số Pod, thay đổi kích thước Pod bất ngờ hoặc tạo áp lực scheduler/cluster mà không cải thiện độ trễ thực tế.
+The answer is not simply "yes" or "no." Both can coexist, yet if HPA relies on **CPU utilization computed against CPU requests** while VPA simultaneously modifies **CPU requests**, both controllers act on **the same ratio from two opposite sides**. The system may oscillate replica counts, unexpectedly resize Pods, or pressure the scheduler and cluster without improving real latency.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả khác biệt giữa **scale out/in** của HPA và **scale up/down per Pod** của VPA.
-2. Giải thích công thức quyết định replica của HPA và vì sao CPU request nằm ở **mẫu số** của CPU utilization.
-3. Phân tích xung đột điều khiển khi VPA thay CPU request trong khi HPA dùng CPU `averageUtilization`.
-4. Phân biệt **xung đột trực tiếp về metric** với **tác động gián tiếp** qua scheduler, Cluster Autoscaler, quota, PodDisruptionBudget và giới hạn CPU/memory.
-5. Lựa chọn mô hình ít xung đột: **VPA Off + HPA CPU**, **VPA memory-only + HPA CPU**, hoặc **HPA dùng metric không phụ thuộc request + VPA có kiểm soát**.
-6. Nêu giới hạn và rủi ro của các `updateMode` VPA: `Off`, `Initial`, `Recreate`, `Auto` và cơ chế cập nhật tại chỗ khi platform hỗ trợ.
-7. Đọc `kubectl describe hpa`, `kubectl top pods`, requests/limits của Pod và khuyến nghị VPA để chẩn đoán nguyên nhân thay vì chỉ tăng `maxReplicas`.
-8. Thực hành triển khai một HPA CPU và một VPA **chỉ khuyến nghị** trong namespace lab riêng; mô phỏng số liệu và kiểm tra thay đổi theo thời gian mà không để cả hai tự điều chỉnh CPU request cùng lúc.
+1. Describe the difference between HPA **scale out/in** and VPA **per-Pod scale up/down**.
+2. Explain HPA's replica formula and why CPU request sits in the **denominator** of CPU utilization.
+3. Analyze control conflicts when VPA changes CPU requests while HPA uses CPU `averageUtilization`.
+4. Distinguish **direct metric conflicts** from **indirect coupling** via the scheduler, Cluster Autoscaler, quotas, PodDisruptionBudgets, and CPU/memory limits.
+5. Choose low-conflict patterns: **VPA `Off` + CPU HPA**, **memory-only VPA + CPU HPA**, or **HPA on request-independent metrics + controlled VPA**.
+6. State the limits and risks of VPA `updateMode` values: `Off`, `Initial`, `Recreate`, `Auto`, and in-place updates when supported by the platform.
+7. Inspect `kubectl describe hpa`, `kubectl top pods`, Pod requests/limits, and VPA recommendations to diagnose root causes instead of just raising `maxReplicas`.
+8. Practice deploying a CPU HPA and a **recommendation-only** VPA in a dedicated lab namespace; run paper math scenarios over time without letting both controllers fight over CPU requests simultaneously.
 
-> **Phạm vi an toàn:** HPA là tính năng tích hợp sẵn trong Kubernetes; VPA thường cần **CRD và các thành phần VPA cài riêng**. Không giả định cluster có sẵn VPA, Metrics Server hoặc adapter metric nâng cao. Bài lab **không tự cài controller/CRD**, không tự bật VPA thay CPU request của workload đang được HPA CPU điều khiển, không phá Pod production để “thấy autoscaling”. Các manifest chỉ áp trên namespace và quota lab được cấp phép.
+> **Safety scope:** HPA is built into Kubernetes; VPA typically requires **separately installed CRDs and VPA components**. Never assume a cluster already has VPA, Metrics Server, or advanced metrics adapters. This lab **does not install controllers/CRDs**, does not enable VPA to alter CPU requests on a workload already driven by a CPU HPA, and never disrupts production Pods just to "watch autoscaling." Apply manifests strictly within authorized lab namespaces and quotas.
 
-## 1. Ba câu hỏi mà ba loại autoscaler trả lời
+## 1. Three questions answered by three autoscalers
 
-Một workload thường có ba loại “kích thước”:
+A workload typically has three dimensions of "size":
 
-1. **Mỗi Pod cần bao nhiêu tài nguyên?** — CPU/memory requests và limits.
-2. **Cần bao nhiêu Pod?** — số replica.
-3. **Cluster cần bao nhiêu node/capacity?** — năng lực chạy các Pod đã được tạo.
+1. **How many resources does each Pod need?** — CPU/memory requests and limits.
+2. **How many Pods are needed?** — replica count.
+3. **How many nodes/capacity does the cluster need?** — compute to run the created Pods.
 
-Các cơ chế phổ biến tương ứng:
+The corresponding mechanisms:
 
-| Thành phần | Quyết định chính | Đầu vào điển hình | Đối tượng bị thay đổi |
+| Component | Primary decision | Typical inputs | Modified target |
 | --- | --- | --- | --- |
-| **HPA** | Số replica của workload | CPU/memory utilization, resource value, custom/external metrics | `scale` subresource, ví dụ Deployment replicas |
-| **VPA** | CPU/memory request/limit **trên mỗi container/Pod** | Thống kê sử dụng tài nguyên lịch sử, chính sách min/max, workload characteristics | Pod resources tại admission/update, tùy VPA mode/controller |
-| **Cluster Autoscaler / node provisioning** | Số/lớp node khả dụng | Pod Pending do tài nguyên, yêu cầu scheduler, giới hạn node group | Node groups / nodes |
+| **HPA** | Workload replica count | CPU/memory utilization, resource values, custom/external metrics | `scale` subresource, e.g., Deployment replicas |
+| **VPA** | CPU/memory requests/limits **per container/Pod** | Historical resource usage, min/max policies, workload traits | Pod resources at admission/update, per VPA mode/controller |
+| **Cluster Autoscaler / node provisioning** | Available node count/classes | Resource-Pending Pods, scheduler constraints, node group bounds | Node groups / nodes |
 
-HPA và VPA không phải “hai phiên bản của cùng một nút tăng tài nguyên”. Chúng điều chỉnh **hai biến khác nhau** và quan sát metric với **độ trễ khác nhau**.
+HPA and VPA are not "two versions of the same scale-up button." They control **two distinct variables** and observe metrics with **different latencies**.
 
-### 1.1. Sơ đồ vòng điều khiển
+### 1.1. Control loop diagram
 
 ```mermaid
 flowchart LR
-    U["Lưu lượng và workload"]
+    U["Traffic and workload"]
     P["Pod(s)\nCPU usage, memory usage"]
     M["Metrics Server / metrics adapters"]
-    H["HPA controller\nchỉnh replicas"]
-    V["VPA recommender\nđề xuất requests"]
-    A["VPA admission/updater\nkhi mode cho phép"]
+    H["HPA controller\nadjusts replicas"]
+    V["VPA recommender\nproposes requests"]
+    A["VPA admission/updater\nwhen mode permits"]
     D["Deployment/ReplicaSet"]
-    S["Scheduler + quota\nnode capacity"]
-    C["Node autoscaler\nkhi Pod unschedulable"]
+    S["Scheduler + quotas\nnode capacity"]
+    C["Node autoscaler\nwhen Pods unschedulable"]
     U --> P
     P --> M
     M --> H
     P --> V
     V --> A
-    A -->|"có thể tạo Pod mới/chỉnh resources"| P
+    A -->|"can create new Pods/edit resources"| P
     H -->|"scale"| D --> P
     P --> S
     S --> C
-    C -. "thêm/bớt node theo điều kiện" .-> S
+    C -. "add/remove nodes per conditions" .-> S
 ```
 
-**Mấu chốt:** VPA có thể làm thay đổi CPU requests là biến được dùng trong tỷ lệ CPU utilization của HPA. Khi VPA tạo thay đổi resources hoặc Pod thay thế, HPA lại quan sát một quần thể Pod mới. Hai controller có thể trở thành hai vòng điều khiển **liên kết**, thay vì hai tối ưu hóa độc lập.
+**Core insight:** VPA can modify CPU requests, which is an input to HPA's CPU utilization ratio. When VPA alters resources or replaces Pods, HPA observes a changed Pod population. The two controllers become **coupled control loops** rather than independent optimizers.
 
-### 1.2. Ví dụ ứng dụng xử lý đơn hàng
+### 1.2. Order-processing application example
 
-Một worker xử lý thông điệp từ queue:
+A worker processes queue messages:
 
-- HPA thấy queue tăng dài, tăng từ 3 lên 8 replica.
-- VPA thấy mỗi worker dùng CPU sát request, đề xuất CPU request cao hơn.
-- Scheduler cần đủ node cho 8 Pod mới với requests cao hơn.
-- Node autoscaler có thể phải tăng capacity.
+- HPA sees the queue grow and scales from 3 to 8 replicas.
+- VPA sees each worker running near its CPU request and recommends a higher CPU request.
+- The scheduler needs enough node capacity for 8 larger Pods.
+- The node autoscaler may have to add nodes.
 
-Nếu HPA dùng **queue length**, việc VPA sửa CPU request không trực tiếp đổi công thức queue metric, dù capacity/scheduling vẫn bị ảnh hưởng. Nếu HPA dùng **CPU utilization**, VPA tăng CPU request có thể làm **tỷ lệ utilization giảm ngay cả khi CPU usage chưa đổi**. Đó là kiểu xung đột trọng tâm của bài này.
+If HPA uses **queue length**, VPA changing CPU requests does not directly alter the queue formula, though scheduling/capacity are still affected. If HPA uses **CPU utilization**, VPA raising CPU requests can **drop the utilization percentage even when CPU usage has not changed**. That is the central conflict covered in this lesson.
 
-## 2. HPA đo CPU như thế nào?
+## 2. How does HPA measure CPU?
 
-HPA thường khai báo:
+HPA typically declares:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -103,30 +103,30 @@ spec:
           averageUtilization: 60
 ```
 
-Đoạn này là **minh họa**, không áp nguyên vào cluster nếu chưa có namespace/Deployment. Ý nghĩa của `averageUtilization: 60` là mục tiêu CPU utilization trung bình khoảng **60% so với CPU requests**, không phải “60% của toàn bộ CPU node” hoặc “60% CPU limit”.
+This snippet is **illustrative**; do not apply directly unless the namespace and Deployment exist. `averageUtilization: 60` targets average CPU utilization around **60% of CPU requests**, not "60% of total node CPU" or "60% of the CPU limit."
 
-### 2.1. CPU utilization có mẫu số là CPU request
+### 2.1. CPU utilization has CPU request in the denominator
 
-Ví dụ cho một Pod:
+Example for one Pod:
 
 ```text
-CPU request của container: 500m = 0,5 CPU
-CPU usage thực đo:         400m = 0,4 CPU
+Container CPU request: 500m = 0.5 CPU
+Observed CPU usage:    400m = 0.4 CPU
 
 CPU utilization = 400m / 500m × 100% = 80%
 ```
 
-Nếu CPU request tăng lên 800m, **giữ nguyên CPU usage 400m** trong tình huống giả định:
+If CPU request increases to 800m while **keeping CPU usage at 400m** in a controlled comparison:
 
 ```text
 CPU utilization = 400m / 800m × 100% = 50%
 ```
 
-Không có dòng code ứng dụng nào vừa chạy nhanh hơn; chỉ **mẫu số của metric đã đổi**.
+Not a single line of application code ran faster; only **the metric's denominator changed**.
 
-### 2.2. Công thức replica của HPA
+### 2.2. HPA replica formula
 
-Trong trường hợp cơ bản:
+In the basic case:
 
 ```text
 desiredReplicas = ceil(
@@ -134,71 +134,71 @@ desiredReplicas = ceil(
 )
 ```
 
-Với CPU utilization mục tiêu 60%:
+With a 60% CPU utilization target:
 
 ```text
-currentReplicas       = 4
-current CPU utilization= 80%
-target utilization    = 60%
+currentReplicas        = 4
+current CPU utilization = 80%
+target utilization     = 60%
 
-desiredReplicas = ceil(4 × 80 / 60) = ceil(5,333...) = 6
+desiredReplicas = ceil(4 × 80 / 60) = ceil(5.333...) = 6
 ```
 
-HPA sau đó còn chịu `minReplicas`, `maxReplicas`, tolerance, readiness/missing metrics logic, stabilization và scaling policies. Công thức trên diễn giải **cơ chế chính**, không phải lời hứa số replica luôn đổi tức thì.
+HPA then enforces `minReplicas`, `maxReplicas`, tolerance, readiness/missing-metric rules, stabilization, and scaling policies. The formula illustrates the **core mechanism**, not a guarantee that replicas change immediately.
 
-### 2.3. Resource metrics khác nhau
+### 2.3. Different HPA metric types
 
-| Mẫu HPA metric | Mục tiêu | Có phụ thuộc resource request không? |
+| HPA metric type | Target | Depends on resource requests? |
 | --- | --- | --- |
-| CPU `type: Utilization` | Trung bình tỷ lệ CPU usage / CPU request | **Có — trực tiếp** |
-| Memory `type: Utilization` | Trung bình tỷ lệ memory usage / memory request | **Có — trực tiếp** |
-| CPU `type: AverageValue` | CPU usage tuyệt đối trung bình mỗi Pod, ví dụ `300m` | **Không dùng CPU request làm mẫu số** |
-| Memory `type: AverageValue` | Memory usage tuyệt đối trung bình mỗi Pod, ví dụ `256Mi` | **Không dùng memory request làm mẫu số** |
-| Custom metric | Theo phép đo/adapter và `Value`/`AverageValue` | Tùy thiết kế metric; không mặc nhiên phụ thuộc request |
-| External metric | Ví dụ queue length, backlog, traffic metric | Không trực tiếp phụ thuộc CPU request, nhưng có thể chịu ảnh hưởng gián tiếp |
+| CPU `type: Utilization` | Average ratio of CPU usage / CPU request | **Yes — directly** |
+| Memory `type: Utilization` | Average ratio of memory usage / memory request | **Yes — directly** |
+| CPU `type: AverageValue` | Absolute average CPU usage per Pod, e.g., `300m` | **Does not use CPU request as denominator** |
+| Memory `type: AverageValue` | Absolute average memory usage per Pod, e.g., `256Mi` | **Does not use memory request as denominator** |
+| Custom metric | Per measurement/adapter and `Value`/`AverageValue` | Depends on metric design; not request-dependent by default |
+| External metric | E.g., queue length, backlog, traffic metric | Not directly dependent on CPU request, though indirectly coupled |
 
-**Nhầm lẫn hay gặp:** `averageUtilization: 60` không có cùng nghĩa với `averageValue: "600m"`. Một bên là **tỷ lệ trên requests**, bên kia là **giá trị CPU tuyệt đối**.
+**Common confusion:** `averageUtilization: 60` does not mean `averageValue: "600m"`. One is a **ratio relative to requests**, while the other is an **absolute CPU amount**.
 
-### 2.4. Khi container không có CPU request
+### 2.4. When a container lacks a CPU request
 
-Với HPA dùng CPU `Utilization`, thiếu CPU request ở container liên quan có thể khiến HPA **không tính được utilization hợp lệ**, vì không có mẫu số. HPA có thể hiển thị metric là unknown và các condition/event về missing request hoặc metric không dùng được.
+For an HPA using CPU `Utilization`, omitting a CPU request on a relevant container can prevent HPA from **calculating a valid utilization** due to the missing denominator. HPA may display `<unknown>` and emit conditions/events about missing requests or unusable metrics.
 
 ```yaml
-# Container request CPU cần có khi dùng CPU utilization-based HPA.
+# Container CPU request required when using CPU utilization-based HPA.
 resources:
   requests:
     cpu: "200m"
     memory: "128Mi"
 ```
 
-Việc Pod có CPU limit hoặc node còn dư CPU **không thay thế** CPU request cho phép đo này. Với Pod nhiều container, cần đánh giá cách HPA lấy resource usage/request tổng và các metric type tương ứng.
+Having a CPU limit or spare node CPU **does not substitute** for a CPU request here. For multi-container Pods, evaluate how HPA aggregates container usage/requests and consider appropriate metric types.
 
-### 2.5. CPU limit có thể làm méo tín hiệu
+### 2.5. CPU limits can distort the signal
 
-Nếu CPU limit quá thấp, container có thể bị **CPU throttling**. Khi backlog/latency tăng, CPU usage được báo có thể bị giới hạn bởi quota. HPA CPU utilization không nhất thiết thấy đúng nhu cầu CPU **chưa được phục vụ**.
+If a CPU limit is too low, the container experiences **CPU throttling**. While backlogs and latency climb, reported CPU usage gets capped by the quota. Utilization-based CPU HPA may not see the **unserved CPU demand**.
 
-Ví dụ:
+Example:
 
 ```text
 Request: 100m
 Limit:   150m
-Nhu cầu ứng dụng khi tải cao: 500m
-CPU usage thực đạt: ~150m do throttling
+App demand under high load: 500m
+Actual CPU usage observed: ~150m due to throttling
 ```
 
-HPA có thể quan sát usage thấp hơn demand thật; lúc đó phải xem **throttling, latency, queue depth và saturation**, không chỉ sửa CPU target hoặc tăng replica một cách mù quáng. VPA thay request/limit cũng có thể thay đổi pattern này.
+HPA observes usage lower than true demand; inspect **throttling, latency, queue depth, and saturation** rather than blindly tweaking CPU targets or adding replicas. VPA altering requests/limits can shift this pattern too.
 
-## 3. VPA điều chỉnh tài nguyên theo mỗi Pod như thế nào?
+## 3. How does VPA adjust per-Pod resources?
 
-Vertical Pod Autoscaler thường gồm các thành phần:
+Vertical Pod Autoscaler typically includes:
 
-- **Recommender:** quan sát lịch sử sử dụng tài nguyên và tạo khuyến nghị requests.
-- **Updater:** quyết định những Pod nào cần cập nhật khi mode cho phép; tùy implementation có thể yêu cầu Pod được tạo lại.
-- **Admission controller:** áp khuyến nghị tài nguyên khi Pod mới được tạo, theo policy/mode hỗ trợ.
+- **Recommender:** observes historical resource usage and computes request recommendations.
+- **Updater:** decides which Pods need updating when the mode allows; depending on implementation, may trigger Pod recreation.
+- **Admission controller:** applies recommended resources when new Pods are created, per supported policies/modes.
 
-VPA thường sử dụng nhóm API `autoscaling.k8s.io` thông qua **CRD**; không mặc định có sẵn trên mọi Kubernetes cluster.
+VPA normally uses the `autoscaling.k8s.io` API group via **CRDs**; it is not installed out of the box on every Kubernetes cluster.
 
-### 3.1. Manifest VPA tối thiểu
+### 3.1. Minimal VPA manifest
 
 ```yaml
 apiVersion: autoscaling.k8s.io/v1
@@ -215,14 +215,14 @@ spec:
     updateMode: "Off"
 ```
 
-Với `updateMode: "Off"`, VPA **khuyến nghị nhưng không tự thay đổi resources của Pod**. Đây là mode đặc biệt hữu ích khi HPA CPU đang chạy và bạn muốn nghiên cứu kích thước Pod mà không tạo feedback loop tự động.
+With `updateMode: "Off"`, VPA **recommends without modifying Pod resources**. This mode is especially helpful when CPU HPA is running and you want to study Pod sizing without introducing an automatic feedback loop.
 
-### 3.2. Khuyến nghị VPA cần được đọc đúng
+### 3.2. Reading VPA recommendations accurately
 
-Một VPA có thể cung cấp status dạng:
+A VPA status may look like:
 
 ```yaml
-# DỮ LIỆU MINH HỌA, không phải object đầy đủ.
+# ILLUSTRATIVE DATA, not a complete object.
 status:
   recommendation:
     containerRecommendations:
@@ -241,87 +241,87 @@ status:
           memory: "180Mi"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `target`: khuyến nghị tài nguyên mục tiêu theo mô hình/giới hạn được áp dụng.
-- `lowerBound`, `upperBound`: vùng khuyến nghị/độ tin cậy theo thuật toán, **không phải hard SLO**.
-- `uncappedTarget`: khuyến nghị trước khi chịu một số giới hạn policy; có thể cao hơn `target` khi có `maxAllowed`.
+- `target`: target resource recommendation per model and applied bounds.
+- `lowerBound`, `upperBound`: algorithmic confidence/recommendation bounds, **not hard SLOs**.
+- `uncappedTarget`: recommendation before policy caps; can exceed `target` when `maxAllowed` caps it.
 
-Các trường hiện diện, cách tính và ý nghĩa chính xác có thể thay đổi theo phiên bản VPA; **đừng suy ra cấp phát ngay** chỉ vì status có `target`. Cần kiểm tra **Pod.spec.containers[].resources** sau admission/update để biết requests đang thực tế có gì.
+Present fields, math, and exact meanings vary by VPA version; **never assume resources are applied** merely because `target` exists in status. Inspect live **`Pod.spec.containers[].resources`** after admission/update to verify actual requests.
 
-### 3.3. Các chế độ cập nhật VPA
+### 3.3. VPA update modes
 
-| `updateMode` | Tác động điển hình | Lưu ý |
+| `updateMode` | Typical effect | Notes |
 | --- | --- | --- |
-| `Off` | Chỉ cung cấp recommendation | Phù hợp làm quan sát/an toàn trước khi chấp nhận thay đổi |
-| `Initial` | Áp tài nguyên khi **Pod được tạo**, không chủ động chỉnh Pod đang chạy | Vẫn có thể đổi requests trong rollout, reschedule hoặc HPA scale-out |
-| `Recreate` | Có thể yêu cầu **evict/tạo lại Pod** để áp requests/limits | Gây gián đoạn, chờ PDB và scheduler |
-| `Auto` | Chế độ cập nhật tự động theo behavior của bản VPA | Ở nhiều phiên bản lịch sử tương tự Recreate; **không suy ra luôn in-place** |
-| `InPlaceOrRecreate` | Ưu tiên in-place resize khi platform/phiên bản hỗ trợ, có thể fallback recreate | Phụ thuộc Kubernetes/VPA feature support và constraints, phải kiểm thử |
+| `Off` | Generates recommendations only | Safe for observation before accepting changes |
+| `Initial` | Applies resources at **Pod creation**, leaves running Pods alone | Still changes requests on rollouts, reschedules, or HPA scale-outs |
+| `Recreate` | Can **evict/recreate Pods** to apply requests/limits | Causes disruption; depends on PDBs and scheduler |
+| `Auto` | Automatic update per VPA version behavior | Historically similar to `Recreate` in many releases; **never assume in-place** |
+| `InPlaceOrRecreate` | Prefers in-place resize when platform/version supports it, falling back to recreate | Depends on Kubernetes/VPA feature support and constraints; test carefully |
 
-**Không hardcode một mô tả updateMode cho mọi version.** VPA là hệ controller/CRD cài riêng, cập nhật tại chỗ của Pod resources và các mode mới phụ thuộc phiên bản Kubernetes, feature gates và CSI/runtime support. Đọc **CRD/schema và tài liệu của bản VPA thật** trước khi bật mode cập nhật.
+**Do not hardcode one `updateMode` description across all versions.** VPA is a separately installed CRD/controller system, and in-place Pod resizing and newer modes depend on Kubernetes versions, feature gates, and CSI/runtime support. Inspect your cluster's **actual CRD/schema and release docs** before enabling mutating modes.
 
-### 3.4. VPA sửa requests không đồng nghĩa Pod lập tức có nhiều CPU
+### 3.4. VPA updating requests does not instantly give a Pod more CPU
 
-CPU request là cơ sở scheduler reservation và ảnh hưởng đến CPU shares; **CPU limit**, quota, capacity node và application parallelism quyết định những điều khác. Tăng request có thể:
+CPU request drives scheduler reservations and CPU shares; **CPU limits**, quotas, node capacity, and app parallelism govern execution. Increasing requests can:
 
-- Giảm utilization ratio của HPA ngay khi usage giữ nguyên.
-- Làm Pod **khó schedule** hơn trên node còn ít allocatable CPU.
-- Làm namespace vượt **ResourceQuota** nếu tăng requests quá lớn.
-- Thay đổi QoS class nếu requests/limits thay đổi theo quan hệ tương ứng.
-- Tăng chi phí hoặc kích hoạt node autoscaler khi nhiều Pod trở thành Pending.
-- Không giảm latency nếu bottleneck thật là database, network hoặc I/O.
+- Drop HPA's utilization ratio even while usage stays flat.
+- Make Pods **harder to schedule** onto nodes with tight allocatable CPU.
+- Push a namespace over its **ResourceQuota** if requests grow too large.
+- Change QoS classes when request/limit relationships shift.
+- Raise costs or trigger node autoscaling as Pods go Pending.
+- Fail to improve latency when the real bottleneck is a database, network, or I/O.
 
-Với memory, VPA có thể đổi request và/hoặc limit tùy `controlledValues`/policy. Thay memory request/limit không đảm bảo hết OOM nếu ứng dụng có memory leak hoặc dữ liệu tăng vô hạn.
+For memory, VPA may adjust requests and/or limits depending on `controlledValues`/policy. Changing memory requests/limits does not prevent OOMs if the app leaks memory or processes unbounded data.
 
-## 4. Xung đột trực tiếp: CPU request vừa là “đầu ra” VPA vừa là “mẫu số” HPA
+## 4. Direct conflict: CPU request is both VPA's "output" and HPA's "denominator"
 
-Giả sử Deployment có 4 Pod và HPA CPU utilization mục tiêu `60%`.
+Suppose a Deployment has 4 Pods and an HPA CPU utilization target of `60%`.
 
-### 4.1. Trước khi VPA can thiệp
-
-```text
-Số Pod                 = 4
-CPU request mỗi Pod    = 500m
-CPU usage mỗi Pod      = 400m
-CPU utilization        = 400 / 500 = 80%
-HPA target             = 60%
-
-HPA đề xuất = ceil(4 × 80 / 60) = 6 Pod
-```
-
-### 4.2. VPA nâng request nhưng tải chưa đổi
-
-Giả sử VPA tăng request mỗi Pod lên `800m` vì lịch sử sử dụng cao. Trong phép so sánh này, **giữ số Pod và CPU usage không đổi** để cô lập tác động của mẫu số:
+### 4.1. Before VPA intervenes
 
 ```text
-Số Pod                 = 4
-CPU request mỗi Pod    = 800m
-CPU usage mỗi Pod      = 400m (giả định không đổi)
-CPU utilization        = 400 / 800 = 50%
-HPA target             = 60%
+Pod count            = 4
+CPU request per Pod  = 500m
+CPU usage per Pod    = 400m
+CPU utilization      = 400 / 500 = 80%
+HPA target           = 60%
 
-HPA đề xuất = ceil(4 × 50 / 60) = 4 Pod
+HPA recommendation = ceil(4 × 80 / 60) = 6 Pods
 ```
 
-Hai quyết định khác nhau (**6** và **4** Pod) xuất hiện dù **CPU usage không đổi**. Thay đổi này đến từ phép đo đã đổi mẫu số, chứ không chứng minh demand biến mất.
+### 4.2. VPA raises requests while load stays unchanged
 
-### 4.3. VPA hạ request lại có thể đẩy HPA scale-out
+Suppose VPA raises each Pod's CPU request to `800m` based on historical peaks. In this comparison, **hold Pod count and CPU usage constant** to isolate the denominator effect:
 
-Giả sử VPA hạ CPU request còn `250m` trong khi mức dùng giả định vẫn là `400m`:
+```text
+Pod count            = 4
+CPU request per Pod  = 800m
+CPU usage per Pod    = 400m (held constant for comparison)
+CPU utilization      = 400 / 800 = 50%
+HPA target           = 60%
+
+HPA recommendation = ceil(4 × 50 / 60) = 4 Pods
+```
+
+Two different decisions (**6** vs. **4** Pods) appear despite **identical CPU usage**. The shift came purely from altering the denominator, not from disappearing demand.
+
+### 4.3. VPA lowering requests can push HPA to scale out
+
+Suppose VPA lowers CPU request to `250m` while assumed usage remains `400m`:
 
 ```text
 CPU utilization = 400 / 250 = 160%
-HPA đề xuất = ceil(4 × 160 / 60) = 11 Pod
+HPA recommendation = ceil(4 × 160 / 60) = 11 Pods
 ```
 
-Nếu HPA `maxReplicas: 10`, kết quả sẽ bị giới hạn ở **10**. Trong hệ thống thật, HPA còn có tolerance, stabilization, readiness/missing metric adjustments và CPU usage có thể thay đổi theo replica. Nhưng **hướng tác động** rất rõ: giảm request làm utilization tăng và có thể kéo HPA mở rộng.
+If HPA sets `maxReplicas: 10`, it caps at **10**. In live clusters, tolerance, stabilization, readiness/missing-metric rules, and per-replica usage changes also participate. Still, the **direction of influence** is clear: shrinking requests raises utilization and pushes HPA toward scaling out.
 
-### 4.4. Bảng “what-if” với cùng mức CPU usage
+### 4.4. "What-if" table with identical CPU usage
 
-> **Giả định để minh họa:** Bốn Pod, mỗi Pod sử dụng CPU 400m, HPA target 60%. Không coi nhu cầu CPU trên mỗi Pod là cố định khi số replica thay đổi trong production.
+> **Illustrative assumption:** Four Pods, each using 400m CPU, HPA target 60%. Do not assume per-Pod CPU demand stays constant when replica counts change in production.
 
-| CPU request mỗi Pod | CPU usage mỗi Pod | Utilization | HPA đề xuất trước khi giới hạn min/max |
+| CPU request per Pod | CPU usage per Pod | Utilization | HPA recommendation before min/max bounds |
 | ---: | ---: | ---: | ---: |
 | `250m` | `400m` | 160% | 11 |
 | `400m` | `400m` | 100% | 7 |
@@ -329,61 +329,61 @@ Nếu HPA `maxReplicas: 10`, kết quả sẽ bị giới hạn ở **10**. Tron
 | `800m` | `400m` | 50% | 4 |
 | `1000m` | `400m` | 40% | 3 |
 
-Tất cả số replica đều xuất phát từ cùng lượng CPU giả định. VPA càng tăng request, HPA CPU utilization càng có khuynh hướng đề xuất ít replica hơn — **ngay cả khi lưu lượng chưa giảm**.
+Every row stems from the same assumed CPU consumption. The higher VPA raises requests, the fewer replicas CPU-utilization HPA tends to want—**even when traffic has not dropped**.
 
-### 4.5. Vòng feedback có thể hình thành như thế nào?
+### 4.5. How a feedback loop can form
 
 ```mermaid
 flowchart TD
-    A["Tải tăng / CPU usage cao"]
-    B["HPA thấy CPU utilization cao\nscale out"]
-    C["Tải chia sang nhiều Pod\nusage per Pod có thể giảm"]
-    D["VPA quan sát lịch sử,\nđề xuất request mới"]
-    E["VPA tăng hoặc giảm CPU requests"]
-    F["Tỷ lệ usage/request của HPA thay đổi"]
-    G["HPA scale in hoặc out theo tỷ lệ mới"]
+    A["Load rises / high CPU usage"]
+    B["HPA sees high CPU utilization\nscales out"]
+    C["Load spreads across more Pods\nper-Pod usage may drop"]
+    D["VPA observes history,\nproposes new requests"]
+    E["VPA raises or lowers CPU requests"]
+    F["HPA usage/request ratio shifts"]
+    G["HPA scales in or out on the new ratio"]
     A --> B --> C --> D --> E --> F --> G
-    G -. "làm thay đổi số Pod,\nload distribution, metric" .-> C
+    G -. "changes Pod count,\nload distribution, metrics" .-> C
 ```
 
-VPA có thể cân đối requests để phù hợp lịch sử tải, còn HPA cố đạt một **tỷ lệ** utilization. Nếu cả hai cùng cố tối ưu biến liên quan, sẽ có nhiều độ trễ:
+VPA adjusts requests to fit historical usage, while HPA chases a utilization **ratio**. With both tuning coupled variables, multiple delays enter:
 
-1. Độ trễ đo CPU usage/metrics scrape.
-2. Chu kỳ reconcile của HPA.
-3. Window/statistics của VPA recommender.
-4. Thời gian admission, resize hoặc evict/tạo Pod.
-5. Thời gian scheduler/CSI/network cho Pod Ready.
-6. Thời gian load balancer phân phối tải, cache/connection reuse ổn định.
+1. CPU measurement and metrics scrape lag.
+2. HPA reconcile interval.
+3. VPA recommender history window/statistics.
+4. Admission, resize, or Pod eviction/recreation time.
+5. Scheduler/CSI/network time to Pod Ready.
+6. Load balancer redistribution and cache/connection stabilization.
 
-Những delay này có thể làm controller phản ứng với **trạng thái cũ** khi trạng thái mới chưa ổn định, gây **oscillation/churn**. Không phải hai controller luôn oscillate; vấn đề là cấu hình thiếu tách biệt có thể tạo **vòng điều khiển khó dự đoán**.
+These delays cause controllers to react to **stale state** before changes settle, triggering **oscillation/churn**. The controllers do not always oscillate—the danger is that unseparated loops create **unpredictable control dynamics**.
 
-### 4.6. Một kết quả HPA scale-down có thể là ảo giác
+### 4.6. An HPA scale-down can be an illusion
 
-Giả sử VPA tăng CPU request từ 250m lên 500m. CPU usage ổn định 200m:
+Suppose VPA raises CPU request from 250m to 500m while CPU usage holds steady at 200m:
 
 ```text
-Trước: 200/250 = 80% utilization
-Sau:   200/500 = 40% utilization
+Before: 200/250 = 80% utilization
+After:  200/500 = 40% utilization
 ```
 
-HPA muốn scale-down vì utilization thấp hơn target. Nhưng người dùng có thể vẫn đang nhận 1000 requests/second và latency vẫn như cũ. Scale-down quá mạnh có thể làm **CPU thực mỗi Pod tăng trở lại**, khiến HPA scale-out sau đó.
+HPA wants to scale down because utilization sits below target. Yet users may still be sending 1,000 requests/second with unchanged latency. Scaling down aggressively can drive **actual per-Pod CPU back up**, forcing HPA to scale out again later.
 
-**Nguyên tắc:** CPU utilization là một tín hiệu tốt khi requests được điều chỉnh có chủ đích, nhưng là tín hiệu nguy hiểm để phối hợp với một controller khác **liên tục thay requests** mà không có cơ chế tránh xung đột.
+**Rule of thumb:** CPU utilization works well when requests are changed intentionally, but pairing it with a controller **continuously mutating requests** without conflict-avoidance rules is risky.
 
-## 5. Những dạng xung đột và tác động gián tiếp cần phân biệt
+## 5. Types of conflicts and indirect effects to distinguish
 
-### 5.1. HPA CPU utilization + VPA CPU tự động: trực tiếp nhất
+### 5.1. CPU utilization HPA + automatic CPU VPA: most direct
 
 ```text
-HPA input: CPU usage / CPU request
+HPA input:  CPU usage / CPU request
 VPA output: CPU request
 ```
 
-Đây là cặp có vòng feedback **trực tiếp**. Tránh để VPA tự động chỉnh CPU request cùng lúc với HPA dùng CPU utilization cho **cùng workload**, trừ khi platform đã thiết kế, kiểm thử và quan sát rõ điều kiện đặc thù.
+This pair forms a **direct feedback loop**. Avoid having VPA automatically adjust CPU requests at the same time as a CPU-utilization HPA on **the same workload**, unless the platform has explicitly engineered, tested, and monitored the combination.
 
-### 5.2. HPA memory utilization + VPA memory tự động: tương tự
+### 5.2. Memory utilization HPA + automatic memory VPA: similar
 
-Nếu HPA dựa vào:
+If HPA uses:
 
 ```yaml
 metrics:
@@ -395,27 +395,27 @@ metrics:
         averageUtilization: 70
 ```
 
-thì VPA thay memory request sẽ đổi mẫu số của memory utilization. Đây cũng là xung đột trực tiếp.
+then VPA modifying memory requests shifts memory utilization's denominator—another direct conflict.
 
-Khác CPU, **memory không giảm nhanh khi giảm tải** đối với nhiều runtime (cache, heap, GC). Memory-based HPA có thể scale kém nhạy hoặc giữ replica cao nếu ứng dụng giữ vùng nhớ đã cấp phát. Khi phối hợp với VPA, cần hiểu metric working set/usage của runtime, `OOMKilled`, memory limits và GC.
+Unlike CPU, **memory rarely drops quickly when load falls** across many runtimes (caches, heaps, GC). Memory-based HPA can be sluggish or hold replicas high if apps retain allocated memory. Combining it with VPA requires understanding runtime working set/usage, `OOMKilled`, memory limits, and GC.
 
-### 5.3. HPA CPU utilization + VPA chỉ chỉnh memory: không cùng mẫu số CPU
+### 5.3. CPU utilization HPA + memory-only VPA: no shared CPU denominator
 
-Nếu VPA **chỉ** thay memory requests, CPU request được giữ cố định, nên nó **không trực tiếp đổi mẫu số của CPU HPA**. Đây là một kiểu phối hợp thường ít xung đột hơn.
+If VPA **only** modifies memory requests, CPU requests stay fixed, so VPA **does not directly alter CPU HPA's denominator**. This pairing usually has less conflict.
 
-Tuy nhiên:
+Still:
 
-- Pod tăng memory request có thể không schedule được trên node hiện tại.
-- Kích thước memory limit thay đổi có thể ảnh hưởng GC/app behavior và gián tiếp đổi CPU usage.
-- VPA có thể tạo Pod mới hoặc gây disruption tùy updateMode.
-- HPA scale-out thêm Pods làm tổng memory reservations tăng.
-- ResourceQuota và node capacity vẫn là giới hạn.
+- Pods with higher memory requests may fail to schedule onto existing nodes.
+- Changing memory limits can alter GC/app behavior and indirectly shift CPU usage.
+- VPA may recreate Pods or cause disruptions depending on `updateMode`.
+- HPA scaling out adds Pods and raises total memory reservations.
+- `ResourceQuota` and node capacity remain hard bounds.
 
-**“Không xung đột trực tiếp” không đồng nghĩa “không cần kiểm thử”.**
+**"No direct conflict" does not mean "no testing needed."**
 
-### 5.4. HPA CPU AverageValue + VPA CPU: tránh mẫu số nhưng vẫn liên kết
+### 5.4. CPU `AverageValue` HPA + CPU VPA: avoids denominator, yet still coupled
 
-HPA có thể đặt mục tiêu CPU usage tuyệt đối:
+HPA can target absolute CPU usage:
 
 ```yaml
 metrics:
@@ -427,32 +427,32 @@ metrics:
         averageValue: "300m"
 ```
 
-Khác `Utilization`, giá trị `300m` ở đây không chia cho CPU request. Vì vậy VPA tăng CPU request **không trực tiếp** làm HPA metric từ 80% thành 50%.
+Unlike `Utilization`, `300m` does not divide by CPU request. Thus VPA raising CPU requests **does not directly** flip the HPA reading from 80% to 50%.
 
-Nhưng VPA chỉnh CPU request/limit có thể đổi **CPU usage khả dụng**, CPU throttling, placement, số Pod Ready, tốc độ xử lý và metric. Điều này tạo **liên kết gián tiếp**, không phải cách “miễn nhiễm xung đột” tuyệt đối.
+However, VPA changing CPU requests/limits can change **available CPU**, CPU throttling, placement, Ready Pod counts, processing speed, and metrics—creating **indirect coupling**, not total immunity.
 
-### 5.5. HPA queue/custom/external metric + VPA: tách tín hiệu tốt hơn
+### 5.5. Queue/custom/external metric HPA + VPA: cleaner signal separation
 
-Với worker xử lý hàng đợi:
+For queue workers:
 
 ```text
-HPA input: backlog / queue length / incoming work rate
-VPA output: CPU/memory requests dựa trên lịch sử
+HPA input:  backlog / queue length / incoming work rate
+VPA output: CPU/memory requests from historical usage
 ```
 
-Metric backlog không trực tiếp lấy CPU request làm mẫu số. Đây là mô hình có thể phù hợp nếu:
+Backlog metrics do not divide by CPU requests. This pattern fits well when:
 
-- Adapter metrics/KEDA hoặc hệ thống đo custom/external metrics đã được cấp phép và giám sát.
-- Metric đại diện đúng lượng công việc, không bị stale.
-- Requests/limits không khiến Pod Pending quá lâu hoặc bị throttling.
-- HPA behavior, maxReplicas và node capacity được giới hạn.
-- VPA mode có kế hoạch bảo vệ availability (PDB, rollout, downtime budget).
+- Metrics adapters/KEDA or custom/external metrics pipelines are authorized and monitored.
+- The metric faithfully tracks pending work without staleness.
+- Requests/limits avoid long Pending delays or severe throttling.
+- HPA behavior, `maxReplicas`, and node capacity are bounded.
+- VPA's update mode protects availability (PDBs, rollouts, downtime budget).
 
-**Còn tác động gián tiếp:** VPA tăng kích thước mỗi Pod → scheduler cần capacity → số Pod Ready có thể thấp hơn mong muốn → queue vẫn cao → HPA tiếp tục đòi nhiều replica. Cần theo dõi `desiredReplicas`, `readyReplicas` và Pod Pending, không chỉ giá trị queue.
+**Indirect coupling remains:** VPA enlarges each Pod → scheduler needs more room → fewer Pods may become Ready → queue stays high → HPA demands even more replicas. Monitor `desiredReplicas`, `readyReplicas`, and Pending Pods—not just queue depth.
 
-## 6. VPA `updateMode` quyết định rủi ro disruption
+## 6. VPA `updateMode` determines disruption risk
 
-### 6.1. `Off` — quan sát để làm baseline
+### 6.1. `Off` — observe to build a baseline
 
 ```yaml
 spec:
@@ -460,119 +460,119 @@ spec:
     updateMode: "Off"
 ```
 
-VPA tiếp tục tính recommendation nhưng không tự chỉnh Pod resources. Bạn có thể:
+VPA still computes recommendations without mutating Pod resources. You can:
 
-1. Đọc khuyến nghị theo giờ/ngày/chu kỳ traffic.
-2. Đối chiếu HPA current/desired replicas.
-3. Quan sát CPU usage, throttling, memory working set, OOM, latency.
-4. Lập kế hoạch sửa requests/limits trong GitOps.
-5. Test ở staging trước khi rollout.
+1. Read recommendations across hours, days, and traffic cycles.
+2. Compare them against HPA current/desired replicas.
+3. Track CPU usage, throttling, memory working set, OOMs, and latency.
+4. Plan requests/limits updates in GitOps.
+5. Test in staging prior to rollout.
 
-Đây là lựa chọn **an toàn và dễ giải thích nhất** khi đang có HPA CPU utilization trong production.
+This is the **safest and easiest-to-reason-about option** alongside an active production CPU-utilization HPA.
 
-### 6.2. `Initial` — tưởng an toàn nhưng vẫn có coupling theo lần tạo Pod
+### 6.2. `Initial` — seemingly quiet, yet still coupled at Pod creation
 
-VPA `Initial` thường áp resources khi Pod **được tạo mới**. Pod đang chạy không bị VPA updater chủ động evict chỉ để thay size. Tuy nhiên HPA vẫn có thể scale-out:
+VPA `Initial` applies resources when Pods are **newly created**. Running Pods are not evicted by VPA updater just to resize. However, HPA still scales out:
 
 ```text
-Trước scale-out: Pod cũ request 200m
-VPA cập nhật khuyến nghị lên 500m
-HPA scale-out: Pod mới có thể nhận request 500m
+Before scale-out: old Pods request 200m
+VPA updates recommendation to 500m
+HPA scales out: new Pods may receive 500m request
 ```
 
-Trong thời gian chuyển tiếp, các Pod thuộc **cùng Deployment** có thể có requests khác nhau. HPA tính resource utilization dựa trên metric/request của các Pod phù hợp, nên quần thể không đồng nhất có thể làm việc giải thích kết quả khó hơn.
+During transitions, Pods in the **same Deployment** can carry mixed requests. HPA computes resource utilization across eligible Pods, making heterogeneous populations harder to predict.
 
-Khi Deployment rollout hoặc Pod lỗi, số Pod dùng requests mới tăng dần, khiến HPA behavior tiếp tục thay đổi. `Initial` **giảm churn do VPA updater**, chứ không loại bỏ hoàn toàn xung đột tín hiệu nếu VPA chỉnh CPU request.
+As rollouts or Pod crashes occur, more Pods adopt new requests, shifting HPA behavior further. `Initial` **curbs VPA updater churn**, yet does not eliminate signal conflict if VPA alters CPU requests.
 
-### 6.3. `Recreate` — có thể gây eviction và mất capacity tạm thời
+### 6.3. `Recreate` — triggers evictions and temporary capacity loss
 
-Với chế độ updater được phép evict:
+When the updater is permitted to evict:
 
-- Pod có thể bị terminate và controller tạo Pod mới nhận resources từ VPA.
-- Nếu Pod mới lớn hơn, scheduler có thể không tìm được node đủ capacity.
-- Nếu PDB ngăn eviction, update có thể chậm hoặc không diễn ra.
-- Nếu readiness/startup chậm, số Pod Ready giảm trong quá trình đổi size.
-- HPA có thể thấy CPU metrics thiếu/thay đổi và phản ứng thêm.
+- Pods are terminated and replaced with VPA-sized Pods.
+- If new Pods are larger, the scheduler may fail to find nodes with capacity.
+- If PDBs block eviction, updates stall or skip.
+- If startup/readiness is slow, Ready Pod count dips during resizing.
+- HPA may observe missing/changing CPU metrics and react further.
 
-Đối với stateful workload, quá trình evict còn phụ thuộc volume attach/detach, leader election, quorum và session draining. **Không bật Recreate chỉ vì muốn requests “đúng khuyến nghị nhanh hơn”.**
+For stateful workloads, eviction involves volume attach/detach, leader election, quorum, and session draining. **Never enable `Recreate` merely to make requests match recommendations faster.**
 
-### 6.4. `Auto` và in-place resize cần kiểm tra phiên bản thật
+### 6.4. `Auto` and in-place resize require checking actual version behavior
 
-Một số VPA version định nghĩa `Auto` tương tự cơ chế tái tạo Pod; các phiên bản/bản phân phối có thể hỗ trợ tùy chọn cập nhật tại chỗ theo Kubernetes `InPlacePodVerticalScaling` và các điều kiện khác.
+Some VPA versions define `Auto` identically to Pod recreation; newer releases/distributions may support optional in-place updates via Kubernetes `InPlacePodVerticalScaling` and related conditions.
 
-Trước khi dùng:
+Before using:
 
 ```bash
 kubectl api-resources --api-group=autoscaling.k8s.io
 kubectl get verticalpodautoscalers -A
 ```
 
-Lệnh có thể báo resource không tồn tại nếu VPA chưa được cài. Nếu có, hãy hỏi platform về **VPA version, update modes được CRD chấp nhận, admission/updater health và in-place resize behavior**.
+Commands may return unknown resource type if VPA is not installed. If present, ask the platform team for the **VPA version, CRD-supported update modes, admission/updater health, and in-place resize behavior**.
 
-Không dùng `kubectl edit` đổi hàng loạt VPA sang `Auto` và giả định không có Pod restart.
+Never run `kubectl edit` to flip VPAs to `Auto` across workloads assuming zero Pod restarts.
 
-### 6.5. PDB không phải lá chắn cho mọi disruption
+### 6.5. PDBs do not shield against every disruption
 
-`PodDisruptionBudget` có thể giới hạn một số **voluntary disruptions** như eviction qua API, theo các điều kiện áp dụng. Nhưng:
+A `PodDisruptionBudget` can limit certain **voluntary disruptions** like API evictions under applicable conditions. However:
 
-- PDB không ngăn node failure, OOM kill hoặc mọi kiểu Pod replacement.
-- PDB quá chặt có thể khiến VPA updater không thể áp khuyến nghị.
-- HPA minReplicas quá thấp và VPA eviction đồng thời có thể ảnh hưởng availability.
-- Dù Pod đã được tạo lại, thời gian Ready và giao dịch đang xử lý vẫn cần ứng dụng quản lý.
+- PDBs do not stop node failures, OOM kills, or every Pod replacement mechanism.
+- Overly tight PDBs can prevent VPA updater from applying recommendations.
+- Low HPA `minReplicas` combined with VPA evictions can hurt availability.
+- Even when Pods recreate cleanly, startup time and in-flight transactions still require app handling.
 
-Thiết kế phải phối hợp PDB, Deployment strategy, `terminationGracePeriodSeconds`, `preStop`/drain nếu cần, retries và HPA behavior.
+Design PDBs, Deployment strategies, `terminationGracePeriodSeconds`, `preStop`/draining, retries, and HPA behavior together.
 
-## 7. HPA và VPA liên kết với Scheduler, ResourceQuota và Cluster Autoscaler
+## 7. How HPA and VPA interact with Scheduler, ResourceQuota, and Cluster Autoscaler
 
-### 7.1. HPA scale-out khi VPA nâng requests
+### 7.1. HPA scaling out when VPA raises requests
 
-Giả sử:
+Suppose:
 
 ```text
-HPA mong muốn: 10 Pod
-CPU request trước VPA: 200m/Pod   → tổng request 2 CPU
-CPU request sau VPA:   800m/Pod   → tổng request 8 CPU
+HPA desired: 10 Pods
+CPU request before VPA: 200m/Pod → 2 CPU total
+CPU request after VPA:  800m/Pod → 8 CPU total
 ```
 
-Kubernetes phải tìm capacity cho tổng requests. Nếu node pool chỉ có đủ chỗ cho 3 CPU requests:
+Kubernetes must find capacity for total requests. If the node pool only has room for 3 CPU:
 
-- Một số Pod có thể `Pending` với `FailedScheduling`.
-- HPA `desiredReplicas=10` nhưng `readyReplicas` thấp hơn.
-- Node autoscaler có thể tạo thêm node **nếu được cài, node group/quota/topology hỗ trợ**.
-- Nếu maxNodes, cloud quota, zone/taints/affinity hay PV topology hạn chế, scale-out **không thể thành công** chỉ bằng việc tăng HPA replicas.
+- Some Pods go `Pending` with `FailedScheduling`.
+- HPA shows `desiredReplicas=10` while `readyReplicas` lags behind.
+- A node autoscaler may add nodes **if installed and node group/quota/topology permit**.
+- If `maxNodes`, cloud quotas, zones/taints/affinity, or PV topology block it, scale-out **cannot succeed** by bumping HPA replicas alone.
 
-### 7.2. VPA có thể khiến bin packing xấu đi
+### 7.2. VPA can worsen bin packing
 
-Một workload trước đó đặt 5 Pods/node có thể chỉ đặt 2 Pods/node sau khi memory request tăng. Dù traffic không đổi, số node và chi phí tăng.
+A workload previously packing 5 Pods/node might fit only 2 Pods/node after a memory request increase. Even at identical traffic, node count and spend rise.
 
-Vì vậy khi đánh giá VPA recommendations cần xem:
+Therefore, when evaluating VPA recommendations, check:
 
-- `allocatable` CPU/memory trên node và actual requested totals.
-- Pod packing, fragmentation và topology constraints.
-- Quota theo namespace và `LimitRange` defaults/min/max.
-- Overcommit policy, CPU limit throttling, memory OOM risk.
-- Pod priority/preemption nếu cluster dùng.
+- Node `allocatable` CPU/memory vs. total allocated requests.
+- Pod packing, fragmentation, and topology constraints.
+- Namespace `ResourceQuota` and `LimitRange` defaults/min/max.
+- Overcommit policies, CPU throttling, and OOM risk.
+- Pod priority/preemption if enabled.
 
-**Không xem tăng request là “miễn phí” chỉ vì CPU usage đo được không tăng.** Request là tín hiệu quan trọng với scheduler.
+**Never treat raising requests as "free" just because actual CPU usage did not change.** Requests govern scheduler accounting.
 
-### 7.3. Scale-in và node scale-down có độ trễ riêng
+### 7.3. Scale-in and node scale-down have separate lags
 
-HPA giảm replicas không nhất thiết làm node giảm ngay:
+HPA reducing replicas does not shrink nodes right away:
 
-1. Pod có termination grace.
-2. Workload khác đang dùng node.
-3. PDB/eviction restrictions có thể ngăn drain.
-4. PV topology, local storage và node affinity cản việc di chuyển.
-5. Node autoscaler có stabilization/cooldown riêng.
+1. Pods honor termination grace periods.
+2. Other workloads may keep nodes occupied.
+3. PDB/eviction rules may block draining.
+4. PV topology, local storage, and node affinity may pin Pods.
+5. Node autoscalers enforce their own stabilization/cooldowns.
 
-Nếu HPA và VPA điều chỉnh quá thường xuyên, có thể tạo **chi phí node churn và disruption**, thay vì tiết kiệm tài nguyên.
+If HPA and VPA adjust too aggressively, they can cause **node churn and disruption** instead of resource savings.
 
-### 7.4. Khi CPU request và limit cùng bị cập nhật
+### 7.4. When both CPU requests and limits are updated
 
-Một số policy VPA cho phép kiểm soát:
+Some VPA policies configure:
 
 ```yaml
-# Trích đoạn minh họa; cần kiểm tra schema VPA của cluster.
+# Illustrative snippet; verify your cluster's VPA CRD schema.
 resourcePolicy:
   containerPolicies:
     - containerName: web
@@ -582,46 +582,46 @@ resourcePolicy:
       controlledValues: RequestsOnly
 ```
 
-`RequestsOnly` cho thấy ý định chỉ cập nhật requests, còn `RequestsAndLimits` có thể tác động cả giới hạn tùy semantics của VPA hiện hành. Chọn policy nào phải xét:
+`RequestsOnly` indicates intent to adjust only requests, whereas `RequestsAndLimits` can adjust limits too per VPA semantics. When choosing a policy:
 
-- Không để request vượt limit hiện có gây Pod không hợp lệ.
-- Không làm memory limit thấp hơn nhu cầu thật gây OOM.
-- Không làm CPU limit tăng vô hạn nếu tổ chức dùng quota/throttling controls.
-- Đảm bảo namespace `ResourceQuota`, `LimitRange` và admission policy nhất quán.
+- Ensure requests never exceed existing limits, which makes Pods invalid.
+- Ensure memory limits do not fall below true demand, causing OOMs.
+- Ensure CPU limits do not grow unbounded if the org relies on quota/throttling controls.
+- Keep namespace `ResourceQuota`, `LimitRange`, and admission policies aligned.
 
-Ví dụ trên **chưa là manifest VPA đầy đủ** và không được tự apply vào workload thật khi chưa kiểm chứng tài nguyên/container name/version.
+The snippet above **is not a complete VPA manifest** and should not be applied to real workloads without verifying resource names, container names, and versions.
 
-## 8. Các cách phối hợp HPA và VPA có kiểm soát
+## 8. Controlled patterns for combining HPA and VPA
 
-### 8.1. Cách A — HPA CPU hoạt động, VPA chỉ gợi ý
+### 8.1. Pattern A — Active CPU HPA with recommendation-only VPA
 
-**Phù hợp khi:** ứng dụng đã dùng HPA CPU utilization và đội vận hành muốn tối ưu CPU/memory requests mà không làm HPA tự điều chỉnh theo mẫu số liên tục.
+**Best when:** the app already uses CPU-utilization HPA and operations wants to tune CPU/memory requests without continually shifting HPA's denominator.
 
 ```text
-HPA: CPU Utilization → điều chỉnh số Pod
-VPA: Off             → quan sát/khuyến nghị CPU và memory
-GitOps review        → cập nhật requests theo một rollout có kiểm thử
+HPA: CPU Utilization → adjusts Pod count
+VPA: Off             → observes/recommends CPU and memory
+GitOps review        → updates requests via tested rollout
 ```
 
-Ưu điểm:
+Pros:
 
-- Không có VPA updater âm thầm đổi CPU requests.
-- Dễ biết thay đổi requests nào gây đổi HPA behavior.
-- Có thể kiểm tra hiệu năng và quota trước production.
+- No VPA updater silently altering CPU requests.
+- Easy to trace which request change shifted HPA behavior.
+- Performance and quotas can be tested before production.
 
-Đánh đổi:
+Trade-offs:
 
-- Requests cần được cập nhật thủ công/qua pipeline.
-- Không tự thích ứng với thay đổi profile tài nguyên nhanh như VPA auto.
+- Requests are updated manually/via pipeline.
+- Does not adapt to sudden resource-profile shifts as fast as automatic VPA.
 
-**Đây là mặc định khởi đầu được khuyến nghị trong bài học.**
+**This is the recommended starting pattern in this lesson.**
 
-### 8.2. Cách B — HPA CPU, VPA chỉ chỉnh memory
+### 8.2. Pattern B — CPU HPA with memory-only VPA
 
-**Phù hợp khi:** CPU request được giữ ổn định để HPA CPU utilization dùng, nhưng memory needs thay đổi theo workload và VPA đã được triển khai an toàn.
+**Best when:** CPU requests stay fixed for CPU-utilization HPA, while memory demands vary and VPA is deployed safely.
 
 ```yaml
-# CHỈ MINH HỌA resourcePolicy; kết hợp với VPA đầy đủ và mode đã phê duyệt.
+# ILLUSTRATIVE resourcePolicy ONLY; pair with full VPA and approved updateMode.
 resourcePolicy:
   containerPolicies:
     - containerName: web
@@ -630,67 +630,67 @@ resourcePolicy:
       controlledValues: RequestsOnly
 ```
 
-Điểm then chốt: `controlledResources: ["memory"]` làm VPA **không điều khiển CPU request** của container ấy; HPA CPU utilization không chịu tác động mẫu số **trực tiếp** từ VPA.
+Key point: `controlledResources: ["memory"]` keeps VPA **from touching the container's CPU request**, eliminating **direct** denominator interference with CPU HPA.
 
-Tuy nhiên cần:
+Still verify:
 
-1. Kiểm tra memory request/limit hợp lệ và profile OOM.
-2. Test VPA updateMode: Pod có bị evict/recreate không.
-3. Xem tác động scheduling và capacity khi memory request tăng.
-4. Kiểm tra HPA CPU usage vẫn phản ánh demand thật khi memory pressure/GC thay đổi.
-5. Quan sát cả HPA metrics và VPA recommendation qua vài chu kỳ traffic.
+1. Valid memory request/limit relationships and OOM profile.
+2. VPA `updateMode` impact: will Pods be evicted/recreated?
+3. Scheduling and node capacity when memory requests rise.
+4. Whether CPU usage still reflects true load when memory pressure/GC changes.
+5. Both HPA metrics and VPA recommendations across multiple traffic cycles.
 
-### 8.3. Cách C — HPA custom/external metric, VPA chỉnh resources
+### 8.3. Pattern C — Custom/external metric HPA with VPA managing resources
 
-**Phù hợp khi:** số replica cần theo queue depth, request rate, p95 latency-aware business metric hoặc lượng công việc, còn VPA quản lý tài nguyên per Pod.
+**Best when:** replicas should track queue depth, request rate, or latency-aware business signals while VPA sizes per-Pod resources.
 
-Ưu điểm là metric HPA **không trực tiếp phụ thuộc CPU/memory requests**, nếu thiết kế đúng. Đánh đổi:
+The advantage is that HPA's metric **does not directly divide by CPU/memory requests** when properly designed. Trade-offs:
 
-- Cần metrics adapter/KEDA hoặc hệ thống tương ứng.
-- Phải kiểm tra metric freshness, cardinality, permissions và failure behavior.
-- Một queue metric có thể tăng vì backend dependency chậm chứ không phải thiếu CPU.
-- VPA tăng resource request có thể khiến replicas mới không schedule.
-- Replica tăng có thể gây áp lực database/queue partitions/downstream API.
+- Requires metrics adapters/KEDA or equivalent.
+- Must monitor metric freshness, cardinality, permissions, and failure behavior.
+- Queue depth can rise because a downstream dependency slowed down, not due to Pod CPU exhaustion.
+- VPA enlarging requests can leave new replicas Pending.
+- More replicas can overwhelm databases, queue partitions, or downstream APIs.
 
-**Không mặc định mọi custom metric đều tốt.** Một metric sai cũng tạo vòng điều khiển phản tác dụng, chỉ là vòng đó không xuất phát trực tiếp từ mẫu số CPU request.
+**Do not assume every custom metric is automatically safe.** A poorly chosen metric can still create a harmful feedback loop, just not through the CPU request denominator.
 
-### 8.4. Cách D — HPA CPU AverageValue, VPA CPU với hạn mức
+### 8.4. Pattern D — CPU `AverageValue` HPA with bounded CPU VPA
 
-Có thể loại bỏ **tác động mẫu số trực tiếp** bằng metric CPU `AverageValue`. Nhưng VPA vẫn có thể đổi CPU limits, Pod placement và usage, nên:
+Using CPU `AverageValue` removes the **direct denominator effect**. Still, VPA can alter CPU limits, Pod placement, and CPU usage, so you need:
 
-- Cần giới hạn `minAllowed/maxAllowed` hợp lý.
-- Cần giám sát throttling và latency.
-- Cần maxReplicas/cost bounds và node capacity.
-- Cần thử các kịch bản scale-out/in và Pod replacement.
+- Sensible `minAllowed`/`maxAllowed` bounds.
+- Throttling and latency monitoring.
+- `maxReplicas`/cost bounds and node capacity checks.
+- Testing for scale-out/in and Pod replacement scenarios.
 
-Đây không phải lựa chọn ưu tiên khi có thể dùng VPA Off hoặc tách CPU/memory rõ hơn. Không thay metric HPA trên production chỉ để “né xung đột” mà chưa khảo sát hành vi workload.
+This is not the first choice when VPA `Off` or CPU/memory separation works cleanly. Do not swap production HPA metrics merely to "dodge a conflict" without profiling workload behavior.
 
-### 8.5. Ma trận quyết định
+### 8.5. Decision matrix
 
-| Cấu hình | Xung đột request–utilization trực tiếp | Rủi ro chính | Khuyến nghị |
+| Configuration | Direct request–utilization conflict | Primary risk | Recommendation |
 | --- | --- | --- | --- |
-| HPA CPU `Utilization` + VPA `Off` | Không có cập nhật request tự động | Requests phải review thủ công | **Dễ vận hành, nên khởi đầu** |
-| HPA CPU `Utilization` + VPA memory-only | Không trực tiếp qua CPU request | Memory/scheduler/recreation gián tiếp | Có thể dùng sau kiểm thử |
-| HPA CPU `Utilization` + VPA CPU `Auto/Recreate` | **Có** | Feedback loop, eviction, Pending Pods | **Tránh mặc định** |
-| HPA memory `Utilization` + VPA memory tự động | **Có** | Memory ratio và Pod churn | **Tránh mặc định** |
-| HPA CPU `AverageValue` + VPA CPU | Không trực tiếp qua CPU request | Throttling, node capacity, disruption | Có thể xem xét có điều kiện |
-| HPA queue/external + VPA CPU/memory | Không trực tiếp qua request denominator | Metric quality, scheduling, scaling costs | Phù hợp với workload và platform |
-| Chỉ HPA | Không có VPA controller can thiệp | Per-Pod sizing có thể sai | Hữu ích cho stateless CPU-bound |
-| Chỉ VPA | Không có HPA replica feedback | Không mở rộng replica theo traffic | Hữu ích cho workload ít cần scale-out |
+| CPU `Utilization` HPA + VPA `Off` | No automatic request mutation | Requests must be reviewed manually | **Easy to operate; recommended starting point** |
+| CPU `Utilization` HPA + memory-only VPA | Not directly via CPU request | Indirect memory/scheduler/recreation effects | Usable after testing |
+| CPU `Utilization` HPA + CPU `Auto`/`Recreate` VPA | **Yes** | Feedback loop, evictions, Pending Pods | **Avoid by default** |
+| Memory `Utilization` HPA + automatic memory VPA | **Yes** | Memory ratio distortion and Pod churn | **Avoid by default** |
+| CPU `AverageValue` HPA + CPU VPA | Not directly via CPU request | Throttling, node capacity, disruption | Conditional use only |
+| Queue/external HPA + CPU/memory VPA | Not directly via request denominator | Metric quality, scheduling, scaling cost | Fits workload and platform capabilities |
+| HPA only | No VPA controller interference | Per-Pod sizing may be suboptimal | Good for CPU-bound stateless apps |
+| VPA only | No HPA replica feedback | No horizontal scaling on traffic | Good for workloads not needing scale-out |
 
-## 9. Thời gian, ổn định hóa và tránh ra quyết định từ một snapshot
+## 9. Timing, stabilization, and avoiding single-snapshot decisions
 
-### 9.1. HPA không scale theo từng CPU spike tức thời
+### 9.1. HPA does not scale on every instantaneous CPU spike
 
-HPA có thể áp:
+HPA applies:
 
-- Chu kỳ thu thập metrics.
-- Tolerance quanh target để tránh chỉnh liên tục.
-- Điều chỉnh với CPU usage khi Pod mới chưa Ready hoặc metric thiếu.
-- `behavior.scaleUp` / `behavior.scaleDown` policies và stabilization windows.
-- Giới hạn `minReplicas`/`maxReplicas`.
+- Metrics collection windows.
+- Tolerance bands around targets to avoid constant adjustments.
+- Conservative handling when new Pods are unready or metrics are missing.
+- `behavior.scaleUp` / `behavior.scaleDown` policies and stabilization windows.
+- `minReplicas`/`maxReplicas` caps.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```yaml
 behavior:
@@ -708,67 +708,67 @@ behavior:
         periodSeconds: 60
 ```
 
-Đây là **trích đoạn `HPA.spec.behavior`**, không phải một cấu hình “chuẩn tối ưu” cho mọi ứng dụng. Nó có thể giảm tốc độ scaling nhưng **không giải quyết căn nguyên** khi HPA CPU request denominator vẫn bị VPA điều chỉnh tự động.
+This is an **`HPA.spec.behavior` snippet**, not a universally "optimal" setting for every app. It paces scaling, yet **does not fix the root cause** if HPA's CPU request denominator is still being mutated automatically by VPA.
 
-### 9.2. VPA recommendation có lịch sử và độ trễ
+### 9.2. VPA recommendations carry history and lag
 
-Một khuyến nghị tài nguyên:
+A resource recommendation:
 
-- Có thể phản ánh các ngày tải cao/thấp trước.
-- Có thể không ổn định khi workload mới, Pod ít hoặc metrics thiếu.
-- Có thể bị policy minAllowed/maxAllowed chặn.
-- Có thể thay đổi sau khi HPA tăng/giảm replicas vì mỗi Pod nhận lưu lượng khác.
-- Có thể bị nhiễu bởi startup spikes, CPU throttling, OOM events hoặc memory caches.
+- May reflect high or low load from earlier days.
+- May be noisy for brand-new workloads, few Pods, or missing metrics.
+- May be clipped by `minAllowed`/`maxAllowed` policies.
+- May shift after HPA scales replicas up or down because per-Pod traffic changes.
+- May be skewed by startup spikes, CPU throttling, OOM events, or memory caches.
 
-Đừng nhận một giá trị `target.cpu: 700m` đầu tiên sau vài phút làm chân lý. Đọc cả **trend** và điều kiện vận hành.
+Do not treat the first `target.cpu: 700m` seen after a few minutes as absolute truth. Inspect **trends** and operational context.
 
-### 9.3. “Rung” replica không phải luôn do HPA sai
+### 9.3. Replica "oscillation" is not always HPA's fault
 
-Triệu chứng:
+Symptom:
 
 ```text
-09:00 HPA: 4 -> 7 Pod
+09:00 HPA: 4 -> 7 Pods
 09:10 VPA: CPU request 300m -> 700m
-09:15 HPA: 7 -> 4 Pod
-09:30 CPU utilization tăng trở lại
-09:32 HPA: 4 -> 7 Pod
+09:15 HPA: 7 -> 4 Pods
+09:30 CPU utilization climbs again
+09:32 HPA: 4 -> 7 Pods
 ```
 
-Chuỗi trên là **ví dụ giả định**, không phải behavior bắt buộc. Trước khi kết luận:
+This sequence is **hypothetical**, not guaranteed behavior. Before concluding:
 
-1. Ghi timeline `HPA desired/current replicas`.
-2. Ghi CPU usage và **CPU requests thực của từng Pod**, không chỉ Deployment template.
-3. Đọc VPA recommendations, update mode, Pod creation timestamps.
-4. Kiểm tra HPA metrics/status/conditions, missing metrics, node capacity.
-5. Xem traffic rate/queue/latency để xác định demand thật.
-6. Kiểm tra rollout, ConfigMap/Secret changes, readiness, throttling.
+1. Capture a timeline of `HPA desired/current replicas`.
+2. Capture CPU usage and **actual CPU requests of each Pod**, not just the Deployment template.
+3. Inspect VPA recommendations, update mode, and Pod creation timestamps.
+4. Check HPA metrics/status/conditions, missing metrics, and node capacity.
+5. Check traffic rate, queue depth, and latency to gauge real demand.
+6. Check rollouts, ConfigMap/Secret changes, readiness, and throttling.
 
-Nếu utilization giảm cùng lúc requests tăng nhưng request rate không đổi, đó là bằng chứng đáng nghi **request denominator** đã ảnh hưởng quyết định HPA.
+If utilization drops at the exact time requests rise while request rate stays flat, that is strong evidence the **request denominator** drove HPA's decision.
 
-## 10. Lab — HPA CPU cùng VPA `Off` trong namespace riêng
+## 10. Lab — CPU HPA with VPA `Off` in an isolated namespace
 
-Mục tiêu lab:
+Lab goals:
 
-- Thấy HPA dùng CPU utilization cần CPU request.
-- Thấy VPA ở `Off` tạo recommendation (khi đã cài) **nhưng không tự thay requests**.
-- Đọc khác biệt giữa `Pod.spec.resources.requests` và `VPA.status.recommendation`.
-- Dùng bảng số liệu để suy luận vì sao **không** bật VPA CPU `Auto/Recreate` trên cùng CPU HPA mà chưa kiểm thử.
+- See that CPU-utilization HPA requires CPU requests.
+- See that VPA in `Off` mode produces recommendations (when installed) **without mutating requests**.
+- Observe the difference between `Pod.spec.resources.requests` and `VPA.status.recommendation`.
+- Use manual number tables to reason why you should **not** turn on CPU `Auto`/`Recreate` VPA alongside a CPU HPA without testing.
 
-**Lab không cần tạo tải mạnh hoặc đạt maxReplicas.** Một HPA đứng yên khi workload nhàn rỗi vẫn là kết quả có ý nghĩa; thực hành chính là **hiểu đo đạc và quan hệ giữa controller**.
+**This lab does not require heavy load or hitting `maxReplicas`.** An idle HPA holding steady is still a valid outcome; the goal is **measuring and understanding controller relationships**.
 
-### 10.1. Preflight và quyền
+### 10.1. Preflight and permissions
 
-Đảm bảo:
+Verify:
 
-1. Cluster lab được phép tạo namespace, Deployment, Service, HPA.
-2. API `autoscaling/v2` hoạt động.
-3. Có **Metrics Server** hoặc nguồn resource metrics cung cấp CPU usage cho HPA; xác minh bằng `kubectl top`.
-4. VPA CRD và recommender/updater/admission được platform cài nếu muốn phần VPA. Nếu không, vẫn làm phần HPA và bài tập tính tay, **không tự cài VPA**.
-5. Image `busybox:1.36` có thể được tải từ registry được phê duyệt và phù hợp node.
-6. Có đủ capacity/quota cho tối đa **4 Pods lab**, mỗi Pod request CPU 100m, memory 32Mi.
-7. Namespace tên `autoscale-hpa-vpa-lab` chưa có owner khác; không dùng namespace production.
+1. The lab cluster permits creating namespaces, Deployments, Services, and HPAs.
+2. `autoscaling/v2` API is enabled.
+3. **Metrics Server** or another resource metrics provider supplies CPU usage to HPA; verify via `kubectl top`.
+4. VPA CRDs and recommender/updater/admission are installed by the platform if doing the VPA portion. If not, still complete the HPA portion and paper exercises—**never install VPA yourself**.
+5. Image `busybox:1.36` can be pulled from an approved registry onto compatible nodes.
+6. Capacity/quota supports up to **4 lab Pods**, each requesting 100m CPU and 32Mi memory.
+7. Namespace `autoscale-hpa-vpa-lab` has no other owner; never use production namespaces.
 
-Kiểm tra context và metrics:
+Check context and metrics:
 
 ```bash
 kubectl config current-context
@@ -779,33 +779,33 @@ kubectl top nodes
 kubectl top pods -A
 ```
 
-`kubectl top` có thể bị từ chối do RBAC hoặc thiếu Metrics Server. Nếu resource CPU metrics chưa sẵn sàng, đừng kết luận HPA/VPA logic sai; giải quyết theo quy trình platform hoặc chỉ làm phần manifest/what-if.
+`kubectl top` may be denied by RBAC or a missing Metrics Server. If CPU resource metrics are unavailable, do not blame HPA/VPA logic; handle via platform processes or run the manifest/what-if exercises only.
 
-Kiểm tra VPA API **nếu muốn tạo VPA**:
+Check VPA APIs **before creating a VPA**:
 
 ```bash
 kubectl api-resources --api-group=autoscaling.k8s.io
 ```
 
-Nếu không thấy `verticalpodautoscalers`, dừng **riêng bước tạo VPA**; không cài CRD/controller hay cấp cluster-admin cho bài lab.
+If `verticalpodautoscalers` is absent, skip **only the VPA creation step**; never install CRDs/controllers or grant `cluster-admin` for this lab.
 
-Kiểm tra namespace trước khi tạo:
+Check the namespace before creating it:
 
 ```bash
 kubectl get namespace autoscale-hpa-vpa-lab
 ```
 
-Chỉ khi namespace chưa có và bạn được phép:
+Only if it does not exist and you are authorized:
 
 ```bash
 kubectl create namespace autoscale-hpa-vpa-lab
 ```
 
-Nếu tên đã có người dùng, chọn một namespace riêng khác và sửa **tất cả** tên namespace dưới đây trước khi áp.
+If the name is already taken, choose another isolated namespace and update **all** namespace references below before applying.
 
-### 10.2. Tạo Deployment và Service minh họa
+### 10.2. Create the sample Deployment and Service
 
-Tạo file `autoscaling-demo-app.yaml`:
+Create `autoscaling-demo-app.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -870,17 +870,17 @@ spec:
       protocol: TCP
 ```
 
-Đặc điểm thiết kế:
+Design notes:
 
-- Hai Pod ban đầu, cùng CPU request **100m**, memory request **32Mi**.
-- Mỗi Pod có CPU limit **300m** để giới hạn tài nguyên lab.
-- Server trả một chuỗi đơn giản, không nhận dữ liệu khách hàng.
-- Không có Secret, PVC, hostNetwork, privileged Pod hay quyền Kubernetes API.
-- Service **ClusterIP**, không mở Ingress/LoadBalancer công khai.
+- Two initial Pods, each requesting **100m** CPU and **32Mi** memory.
+- Each Pod has a **300m** CPU limit to bound lab usage.
+- The server returns a static string and handles no customer data.
+- No Secrets, PVCs, `hostNetwork`, privileged Pods, or Kubernetes API privileges.
+- `ClusterIP` Service only, no public Ingress or LoadBalancer.
 
-**Lưu ý:** BusyBox `httpd` gần như không tốn CPU khi không có request. HPA có thể không tự scale up trong lab; đó là hành vi bình thường. Không áp dụng một vòng lặp CPU vô hạn trên cluster dùng chung để “ép” kết quả.
+**Note:** BusyBox `httpd` uses almost zero CPU when idle. HPA will likely stay at 2 replicas in the lab, which is completely normal. Never run an infinite CPU loop on a shared cluster just to "force" scaling.
 
-Kiểm tra:
+Verify:
 
 ```bash
 kubectl apply --dry-run=server -f autoscaling-demo-app.yaml
@@ -893,11 +893,11 @@ kubectl get deployment,replicaset,pods,service \
   -n autoscale-hpa-vpa-lab -o wide
 ```
 
-Nếu image pull, resource quota, security admission hoặc scheduler fail, xử lý trước khi gắn HPA/VPA. Không sửa HPA target để che lỗi Pod Pending.
+If image pulls, resource quotas, security admission, or scheduling fail, resolve those before attaching HPA/VPA. Never tweak HPA targets to mask Pending Pods.
 
-### 10.3. Tạo HPA CPU utilization
+### 10.3. Create the CPU utilization HPA
 
-Tạo file `autoscaling-demo-hpa.yaml`:
+Create `autoscaling-demo-hpa.yaml`:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -924,13 +924,13 @@ spec:
       stabilizationWindowSeconds: 300
 ```
 
-Mục đích:
+Purpose:
 
-- Mục tiêu **60% CPU request**, không phải CPU limit.
-- Tối thiểu 2 replica, tối đa 4 replica để hạn chế blast radius/cost.
-- Giữ `scaleDown.stabilizationWindowSeconds: 300` như một minh họa ổn định hóa; đây **không** phải cách khắc phục feedback loop gốc.
+- Target **60% of CPU request**, not CPU limit.
+- Minimum 2 replicas, maximum 4 replicas to limit blast radius/cost.
+- Keeps `scaleDown.stabilizationWindowSeconds: 300` as a stabilization example; this is **not** a fix for the underlying denominator feedback loop.
 
-Áp:
+Apply:
 
 ```bash
 kubectl apply --dry-run=server -f autoscaling-demo-hpa.yaml
@@ -941,9 +941,9 @@ kubectl describe hpa hpa-vpa-demo -n autoscale-hpa-vpa-lab
 kubectl top pods -n autoscale-hpa-vpa-lab
 ```
 
-HPA có thể hiển thị CPU `<unknown>` hoặc `0%/60%` trong giai đoạn đầu khi metric chưa đủ, Pod mới chưa Ready hoặc nguồn metric cập nhật chậm. Không kết luận lỗi chỉ từ một lần đọc ngay sau apply.
+HPA may initially show `<unknown>` or `0%/60%` while metrics converge, new Pods settle, or sources update slowly. Do not declare a failure from one read right after apply.
 
-### 10.4. Kiểm tra requests **thực trên Pod**
+### 10.4. Inspect **actual requests on Pods**
 
 ```bash
 kubectl get deployment hpa-vpa-demo \
@@ -953,7 +953,7 @@ kubectl get pods -n autoscale-hpa-vpa-lab \
   -l app=hpa-vpa-demo -o yaml
 ```
 
-Đọc với từng Pod:
+Check per Pod:
 
 ```text
 spec.containers[].name
@@ -963,11 +963,11 @@ spec.containers[].resources.limits.cpu
 spec.containers[].resources.limits.memory
 ```
 
-**Quan trọng:** với VPA ở mode khác `Off`, Pod được tạo tại thời điểm khác nhau có thể có requests khác nhau. Xem riêng Pod spec thay vì chỉ đọc Deployment template; admission-time mutation có thể khiến Pod resources khác template.
+**Important:** when VPA runs in any mode other than `Off`, Pods created at different times may hold different requests. Always inspect individual Pod specs rather than only the Deployment template, because admission-time mutation can make live Pod resources differ from the template.
 
-### 10.5. Tạo VPA **Off** chỉ khi CRD/controller đã có
+### 10.5. Create VPA **`Off`** only if CRD/controller exist
 
-Nếu preflight đã xác minh VPA API/controller hoạt động, tạo file `autoscaling-demo-vpa-off.yaml`:
+If preflight confirmed VPA APIs/controllers are healthy, create `autoscaling-demo-vpa-off.yaml`:
 
 ```yaml
 apiVersion: autoscaling.k8s.io/v1
@@ -984,7 +984,7 @@ spec:
     updateMode: "Off"
 ```
 
-Áp:
+Apply:
 
 ```bash
 kubectl apply --dry-run=server -f autoscaling-demo-vpa-off.yaml
@@ -998,13 +998,13 @@ kubectl get verticalpodautoscaler hpa-vpa-recommendation \
   -n autoscale-hpa-vpa-lab -o yaml
 ```
 
-**Kỳ vọng:** `updateMode: "Off"` nên VPA không tự chỉnh requests/limits của Pod. Recommendation có thể **chưa xuất hiện ngay** nếu cần thêm dữ liệu/histogram, workload mới hoặc recommender chưa sẵn sàng.
+**Expected:** `updateMode: "Off"` means VPA does not alter Pod requests/limits. Recommendations may **not appear immediately** while histograms build, workloads settle, or the recommender gathers data.
 
-Nếu VPA CRD hiện diện nhưng không có recommendation, cần kiểm tra controller health/metrics và logs **theo quyền platform**, không tự đổi sang `Auto` để ép khuyến nghị.
+If the VPA CRD exists yet recommendations never populate, inspect controller health/metrics and logs **within platform permissions**—never switch to `Auto` to force recommendations.
 
-### 10.6. Theo dõi theo thời gian
+### 10.6. Monitor over time
 
-Các lệnh dùng theo chu kỳ khi cần:
+Run periodically as needed:
 
 ```bash
 kubectl get hpa hpa-vpa-demo -n autoscale-hpa-vpa-lab
@@ -1019,44 +1019,44 @@ kubectl get events -n autoscale-hpa-vpa-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu VPA có:
+If VPA exists:
 
 ```bash
 kubectl get verticalpodautoscaler hpa-vpa-recommendation \
   -n autoscale-hpa-vpa-lab -o yaml
 ```
 
-Ghi nhận:
+Record:
 
-| Mốc quan sát | Số Pod Ready | HPA current/desired | CPU usage | CPU request | VPA target CPU |
+| Observation point | Ready Pods | HPA current/desired | CPU usage | CPU request | VPA target CPU |
 | --- | --- | --- | --- | --- | --- |
-| Lần 1 | Đọc thực tế | Đọc thực tế | `kubectl top` | Pod spec | VPA status nếu có |
-| Lần 2 | Đọc thực tế | Đọc thực tế | `kubectl top` | Pod spec | VPA status nếu có |
-| Lần 3 | Đọc thực tế | Đọc thực tế | `kubectl top` | Pod spec | VPA status nếu có |
+| Check 1 | Read actual | Read actual | `kubectl top` | Pod spec | VPA status if present |
+| Check 2 | Read actual | Read actual | `kubectl top` | Pod spec | VPA status if present |
+| Check 3 | Read actual | Read actual | `kubectl top` | Pod spec | VPA status if present |
 
-Không tự điền số “80%” khi app nhàn rỗi; metric thực có thể rất thấp và HPA giữ nguyên 2 replicas. Kết quả lab quan trọng là **nhìn đúng nguồn dữ liệu**.
+Do not invent "80%" when the app is idle; actual readings may be tiny while HPA stays at 2 replicas. The real lesson objective is **reading the authoritative data sources**.
 
-### 10.7. Thử HTTP nội bộ mà không mở public
+### 10.7. Internal HTTP check without public exposure
 
-Nếu nền tảng cho phép port-forward:
+If the platform permits port-forwarding:
 
 ```bash
-# Giữ terminal này mở trong khi test.
+# Keep this terminal open while testing.
 kubectl port-forward -n autoscale-hpa-vpa-lab \
   service/hpa-vpa-demo 18080:8080
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 curl -i http://127.0.0.1:18080/
 ```
 
-Kỳ vọng body `autoscaling-hpa-vpa-demo`. Một vài request HTTP như vậy **không bảo đảm CPU đủ cao để HPA scale-out**. Mục tiêu là xác nhận Service/app hoạt động; không dùng port-forward làm load test hiệu năng production.
+Expected body: `autoscaling-hpa-vpa-demo`. A few HTTP requests like this **will not generate enough CPU for HPA scale-out**. The goal is verifying Service/app connectivity; never use port-forward for production load testing.
 
-### 10.8. Thực hành tính tay thay vì bật VPA Auto
+### 10.8. Hand-calculation exercise instead of enabling VPA `Auto`
 
-Dùng các giả định **không thay đổi Deployment thật**:
+Use these assumptions **without altering the live Deployment**:
 
 ```text
 HPA:
@@ -1065,39 +1065,39 @@ HPA:
   minReplicas = 2
   maxReplicas = 4
 
-Trường hợp A:
+Case A:
   usage / Pod = 80m
   request / Pod = 100m
   utilization = 80%
   desired = ceil(2 × 80 / 60) = 3
 
-Trường hợp B (VPA hypothetically tăng request lên 200m):
-  usage / Pod = 80m (giữ nguyên để so sánh)
+Case B (VPA hypothetically raises request to 200m):
+  usage / Pod = 80m (held constant for comparison)
   utilization = 40%
   desired raw = ceil(2 × 40 / 60) = 2
 
-Trường hợp C (VPA hypothetically hạ request còn 50m):
+Case C (VPA hypothetically lowers request to 50m):
   usage / Pod = 80m
   utilization = 160%
   desired raw = ceil(2 × 160 / 60) = 6
-  HPA bị maxReplicas=4 giới hạn còn 4
+  HPA capped at maxReplicas=4 → 4
 ```
 
-Trong lab thật, quyết định không nhất thiết bằng số tính tay vì có tolerance/stabilization, missing metrics và CPU usage thay đổi. Nhưng ví dụ chứng minh **CPU request là một đầu vào có thể thay đổi kết quả HPA khi dùng Utilization**.
+In a live lab, real decisions also depend on tolerance/stabilization, missing metrics, and shifting CPU usage. Still, the math proves **CPU request is an input capable of changing Utilization HPA outcomes**.
 
-### 10.9. Nếu muốn thử VPA memory-only
+### 10.9. Optional memory-only VPA experiment
 
-Đây là **thiết kế có điều kiện**, không phải bước bắt buộc của lab. Chỉ dùng khi platform đã:
+This is a **conditional design**, not a mandatory lab step. Use only when the platform:
 
-- Hỗ trợ `resourcePolicy.containerPolicies[].controlledResources` đúng schema.
-- Xác nhận cách updateMode áp memory requests/limits và ảnh hưởng restart.
-- Có capacity, PDB/availability budget, limit policies rõ.
-- Kiểm thử staging trước khi dùng trên workload thật.
+- Supports `resourcePolicy.containerPolicies[].controlledResources` in its VPA schema.
+- Clarifies how `updateMode` applies memory requests/limits and restarts.
+- Has capacity, PDB/availability budgets, and clear limit policies.
+- Validates in staging before touching real workloads.
 
-Ví dụ:
+Example:
 
 ```yaml
-# MINH HỌA: không apply đồng thời với lab VPA Off khi chưa chuyển đổi có kiểm soát.
+# ILLUSTRATIVE: do not apply alongside the lab Off VPA without controlled handoff.
 apiVersion: autoscaling.k8s.io/v1
 kind: VerticalPodAutoscaler
 metadata:
@@ -1118,34 +1118,34 @@ spec:
         controlledValues: RequestsOnly
 ```
 
-Ví dụ **vẫn dùng `Off`**, chỉ giới hạn khuyến nghị vào memory. Muốn tự động cập nhật memory cần đổi mode theo **quy trình platform và kiểm tra schema**, và trước hết phải **loại bỏ VPA khác cùng điều khiển target** để tránh ownership conflict. Không tạo hai VPA tự động cùng target.
+This example **still uses `Off`**, scoping recommendations strictly to memory. Automating memory updates requires changing the mode through **platform governance and schema checks**, and first **removing any other VPA targeting the same workload** to avoid ownership conflicts. Never run two mutating VPAs on one target.
 
-### 10.10. Dọn tài nguyên lab an toàn
+### 10.10. Safe lab resource cleanup
 
-Nếu đã tạo VPA Off:
+If you created the `Off` VPA:
 
 ```bash
 kubectl delete -f autoscaling-demo-vpa-off.yaml
 ```
 
-Sau đó dọn HPA **trước**, rồi Deployment/Service:
+Then delete the HPA **first**, followed by the Deployment and Service:
 
 ```bash
 kubectl delete -f autoscaling-demo-hpa.yaml
 kubectl delete -f autoscaling-demo-app.yaml
 ```
 
-Chỉ nếu namespace do bạn tạo riêng và không có resource khác:
+Only if you created the namespace exclusively and it holds no other resources:
 
 ```bash
 kubectl delete namespace autoscale-hpa-vpa-lab
 ```
 
-Không xóa Metrics Server, VPA CRDs/controller hoặc node autoscaler toàn cluster. Nếu đang có HPA/VPA ngoài bài lab trong namespace cùng tên, **không xóa namespace** và chỉ dọn chính những resources do bạn tạo.
+Never delete Metrics Server, VPA CRDs/controllers, or cluster-wide node autoscalers. If non-lab HPAs/VPAs exist in the same namespace, **do not delete the namespace**—delete only the exact resources you created.
 
-## 11. Troubleshooting: phân biệt “HPA không scale” với “VPA thay requests”
+## 11. Troubleshooting: separating "HPA not scaling" from "VPA changing requests"
 
-### 11.1. Quy trình kiểm tra ngắn
+### 11.1. Short inspection workflow
 
 ```bash
 kubectl config current-context
@@ -1160,7 +1160,7 @@ kubectl get events -n NAMESPACE \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu VPA được cài và bạn có quyền:
+If VPA is installed and you have permission:
 
 ```bash
 kubectl get verticalpodautoscalers -n NAMESPACE
@@ -1168,39 +1168,39 @@ kubectl describe verticalpodautoscaler VPA_NAME -n NAMESPACE
 kubectl get verticalpodautoscaler VPA_NAME -n NAMESPACE -o yaml
 ```
 
-**Không phải cluster nào cũng có VPA API**. Nếu `kubectl get verticalpodautoscalers` báo unknown resource, trước hết xác minh platform có cài VPA; không cho rằng VPA không hoạt động chỉ từ tên resource tự đoán.
+**Not every cluster has the VPA API**. If `kubectl get verticalpodautoscalers` reports an unknown resource, verify whether the platform installed VPA before assuming VPA is broken from a guessed resource name.
 
-### 11.2. Các dấu hiệu phổ biến
+### 11.2. Common symptoms
 
-| Triệu chứng | Khả năng | Hướng kiểm tra |
+| Symptom | Possibilities | What to inspect |
 | --- | --- | --- |
-| HPA `unknown` CPU metrics | Metrics Server lỗi/thiếu, Pod chưa Ready, thiếu CPU request | `kubectl top`, HPA conditions/Events, Pod requests |
-| CPU usage tương đương nhưng HPA muốn ít replica hơn sau rollout | CPU requests của Pod mới cao hơn | So CPU usage/request trước-sau và VPA admission |
-| Replicas dao động dù traffic ổn định | VPA CPU changes, HPA stabilization, Pod readiness, demand per Pod | Timeline requests + HPA metrics + traffic |
-| HPA `desiredReplicas > readyReplicas` | Pods Pending, startup lâu, image, quota, VPA requests quá cao | `describe pods`, scheduler Events, resource quota |
-| VPA khuyến nghị cao nhưng Pod requests không đổi | `updateMode: Off` hoặc policy/PDB/Updater constraints | Đây có thể là **hành vi đúng**, đọc mode |
-| VPA mới tạo chưa có recommendation | Thiếu lịch sử usage hoặc recommender chưa xử lý | Metric availability, VPA status, controller health |
-| VPA evict làm mất Pod Ready | Mode updater, PDB, Deployment strategy, startup time | Events/Pod age/availability metrics |
-| Pod Pending sau VPA update | Requests vượt node allocatable/quota hoặc affinity/topology | Pod Events, requests, node capacity, autoscaler |
-| CPU latency cao nhưng HPA không tăng | CPU throttling, metric sai, bottleneck I/O/DB | Throttling/latency/queue, HPA target |
-| Scale out nhiều nhưng DB/backend quá tải | Horizontal scale vượt capacity downstream | Rate limiting, concurrency/backpressure, downstream SLO |
-| HPA và VPA cùng sửa không thấy trong Deployment template | VPA admission mutate Pod lúc create | So Deployment template với Pod resource specs |
-| VPA update bị chặn | PDB, minReplicas, updater availability, quota | VPA mode, Events/PDB, platform docs |
-| HPA scaling liên tục dù VPA Off | Demand thực biến động hoặc HPA metric không phù hợp | HPA conditions/traffic, không đổ lỗi VPA |
+| HPA `<unknown>` CPU metrics | Metrics Server down/missing, unready Pods, missing CPU requests | `kubectl top`, HPA conditions/Events, Pod requests |
+| Same CPU usage yet HPA wants fewer replicas after rollout | New Pods carry higher CPU requests | Compare CPU usage/requests before vs. after and VPA admission |
+| Replicas oscillate despite steady traffic | VPA CPU edits, HPA stabilization, Pod readiness, per-Pod demand | Timeline of requests + HPA metrics + traffic |
+| HPA `desiredReplicas > readyReplicas` | Pending Pods, slow startup, images, quotas, VPA requests too high | `describe pods`, scheduler Events, resource quotas |
+| High VPA recommendation yet Pod requests unchanged | `updateMode: Off` or policy/PDB/updater limits | May be **expected behavior**; check `updateMode` |
+| Newly created VPA lacks recommendations | Insufficient usage history or recommender lagging | Metric availability, VPA status, controller health |
+| VPA evictions reduce Ready Pods | Updater mode, PDB, Deployment strategy, startup time | Events, Pod age, availability metrics |
+| Pods Pending after VPA update | Requests exceed node allocatable/quotas or affinity/topology | Pod Events, requests, node capacity, autoscaler |
+| High CPU latency yet HPA stays flat | CPU throttling, wrong metric, I/O/DB bottleneck | Throttling/latency/queues, HPA targets |
+| Scaling out overloads DB/backends | Horizontal scale exceeds downstream capacity | Rate limiting, concurrency/backpressure, downstream SLOs |
+| Both HPA and VPA active yet Deployment template looks unchanged | VPA admission mutates Pods at creation | Compare Deployment template against live Pod resource specs |
+| VPA updates appear blocked | PDB, `minReplicas`, updater health, quotas | VPA mode, Events/PDBs, platform docs |
+| HPA keeps scaling despite VPA `Off` | Real demand fluctuates or wrong HPA metric | HPA conditions/traffic; do not blame VPA |
 
-### 11.3. HPA conditions cần đọc
+### 11.3. HPA conditions to read
 
-Trong HPA status thường có các condition như:
+HPA status normally includes:
 
-- `AbleToScale`: controller có khả năng lấy scale target và tính toán theo trạng thái không?
-- `ScalingActive`: có metric dùng được để quyết định scale không?
-- `ScalingLimited`: replicas mong muốn có bị chặn bởi min/max hoặc scaling policy không?
+- `AbleToScale`: can the controller read the scale target and compute scaling?
+- `ScalingActive`: is there a usable metric to drive scaling?
+- `ScalingLimited`: are desired replicas constrained by min/max bounds or scaling policies?
 
-Tên reason/message cụ thể phụ thuộc trạng thái và phiên bản. Ví dụ `ScalingLimited=True` có thể do đã chạm `maxReplicas`, **không nhất thiết do metrics-server lỗi**.
+Specific reasons/messages vary by state and version. For example, `ScalingLimited=True` can mean hitting `maxReplicas`, **not necessarily a metrics-server error**.
 
-### 11.4. Đọc Pod resources chứ không chỉ Deployment template
+### 11.4. Read Pod resources, not just the Deployment template
 
-Ví dụ Pod cũ và mới có thể khác:
+Old and new Pods can differ:
 
 ```text
 Pod web-abc   CPU request = 200m
@@ -1208,242 +1208,242 @@ Pod web-def   CPU request = 400m
 Pod web-ghi   CPU request = 500m
 ```
 
-Khi VPA `Initial` hoặc admission áp requests tại Pod creation, Deployment template có thể chưa đổi. HPA tính metric dựa trên requests **thực ở Pod**. Vì vậy:
+When VPA `Initial` or admission mutates requests at Pod creation, the Deployment template stays unchanged. HPA evaluates metrics using **actual Pod requests**. Therefore:
 
-1. Xác định Pod nào đang được Deployment chọn.
-2. Đọc requests/limits của từng container.
-3. So với VPA recommendation và Pod creation time.
-4. So usage cùng giai đoạn và traffic.
+1. Identify which Pods the Deployment currently owns.
+2. Read per-container requests/limits on each Pod.
+3. Cross-check against VPA recommendations and Pod creation times.
+4. Compare against usage and traffic over the same window.
 
-Không lấy requests trên một Pod đại diện cho toàn bộ workload nếu đang rollout/reschedule.
+Never treat one Pod's requests as representative of the entire workload during rollouts or reschedules.
 
-### 11.5. VPA không chủ động chỉnh CPU nhưng HPA vẫn dao động
+### 11.5. VPA is not mutating CPU, yet HPA still oscillates
 
-Nếu VPA `Off`, nó không có updater tự thay CPU requests. Khi HPA replica vẫn dao động, cần tìm:
+With VPA `Off`, its updater does not modify CPU requests. If HPA replicas still flap, look at:
 
-- Traffic burstiness, request rate theo giờ.
-- CPU initialization spikes, garbage collection và container readiness.
-- Tolerance/stabilization behavior.
-- Metrics delay hoặc missing datapoints.
-- HPA dùng nhiều metrics; scale-out thường lấy đề xuất lớn nhất giữa các metric hợp lệ và scale-down có xử lý lỗi metrics thận trọng.
-- App dependency latency hoặc throttling.
+- Traffic burstiness and hourly request rates.
+- CPU initialization spikes, GC, and container readiness.
+- Tolerance and stabilization settings.
+- Metric lag or missing datapoints.
+- Multi-metric HPAs (scale-out picks the largest valid recommendation while scale-down treats missing metrics conservatively).
+- Downstream dependency latency or CPU throttling.
 
-**Không kết luận mọi HPA flapping là xung đột HPA–VPA** chỉ vì có VPA object tồn tại.
+**Never blame all HPA flapping on HPA–VPA conflict** simply because a VPA object exists.
 
-### 11.6. Xung đột có thể bị che bởi `maxReplicas`
+### 11.6. Conflicts can be masked by `maxReplicas`
 
-Ví dụ HPA muốn 11 replicas nhưng bị `maxReplicas: 4` chặn. Nhìn số replica luôn 4 có thể tưởng hệ thống ổn định; thật ra:
+Suppose HPA wants 11 replicas yet is capped at `maxReplicas: 4`. Seeing replicas steady at 4 looks calm on a chart, while underneath:
 
-- CPU utilization cao.
-- VPA request có thể quá thấp.
-- CPU throttling/latency tăng.
-- HPA không còn dư khả năng scale.
+- CPU utilization stays high.
+- VPA requests may be too low.
+- CPU throttling and latency climb.
+- HPA has zero remaining scale-out headroom.
 
-Đọc `ScalingLimited`, utilization, backlog và SLO. Không tăng `maxReplicas` vô hạn vì sẽ chuyển áp lực lên node/DB/downstream.
+Inspect `ScalingLimited`, utilization, backlogs, and SLOs. Never raise `maxReplicas` blindly, which just shifts pressure onto nodes, DBs, and downstreams.
 
-## 12. Runbook khi phát hiện tín hiệu HPA–VPA xung đột
+## 12. Runbook when detecting HPA–VPA signal conflicts
 
-### Bước 1 — Xác nhận có đúng một mục tiêu scale
+### Step 1 — Confirm both target the exact same workload
 
-Ghi lại Deployment/StatefulSet, HPA `scaleTargetRef`, VPA `targetRef`, namespace, names và versions. Không chỉnh nhầm hai workload khác nhau chỉ vì tên giống.
+Record Deployment/StatefulSet, HPA `scaleTargetRef`, VPA `targetRef`, namespace, names, and versions. Do not mix up similarly named workloads.
 
-### Bước 2 — Xác định cả hai đang điều khiển gì
+### Step 2 — Identify what each controller is adjusting
 
-| Câu hỏi | Cần đọc |
+| Question | Where to read |
 | --- | --- |
-| HPA dùng CPU/memory Utilization hay AverageValue? | `HPA.spec.metrics` |
-| HPA còn metrics khác không? | `HPA.spec.metrics[]` và status |
-| VPA ở mode nào? | `VPA.spec.updatePolicy.updateMode` |
-| VPA có thể chỉnh CPU không? | `VPA.resourcePolicy.containerPolicies[].controlledResources` |
-| VPA đang chỉ recommend hay update Pod? | VPA status, Pod resource history, Events |
-| Có hai VPA cùng target không? | Danh sách VPA trong namespace |
-| Có KEDA/Operator/controller khác điều khiển replicas không? | HPA owner refs và platform inventory |
+| Does HPA use CPU/memory `Utilization` or `AverageValue`? | `HPA.spec.metrics` |
+| Does HPA declare additional metrics? | `HPA.spec.metrics[]` and status |
+| What mode is VPA using? | `VPA.spec.updatePolicy.updateMode` |
+| Can VPA modify CPU? | `VPA.resourcePolicy.containerPolicies[].controlledResources` |
+| Is VPA recommending only or updating Pods? | VPA status, Pod resource history, Events |
+| Are two VPAs pointing at the same target? | VPA list in the namespace |
+| Does KEDA or another operator/controller manage replicas? | HPA `ownerReferences` and platform inventory |
 
-### Bước 3 — Thu thập timeline chung
+### Step 3 — Build a unified timeline
 
-Tối thiểu:
+At minimum collect:
 
-- HPA replicas desired/current/ready.
-- CPU/memory usage **và requests thực** trên từng Pod.
-- VPA recommendation target/lower/upper cùng thời gian.
+- HPA desired/current/ready replicas.
+- CPU/memory usage **and actual requests** per Pod.
+- VPA target/lower/upper recommendations over the same timestamps.
 - Pod creation/termination/eviction Events.
 - Deployment rollout/image/config changes.
 - Traffic rate, queue/backlog, latency/error rate.
-- Cluster node capacity, Pending Pods, Quota/PDB.
+- Cluster node capacity, Pending Pods, Quotas/PDBs.
 
-Nếu chỉ có HPA replicas và CPU utilization %, bạn có thể bỏ qua nguyên nhân VPA đã thay **mẫu số**.
+If you look only at HPA replicas and CPU utilization %, you can completely miss that VPA shifted the **denominator**.
 
-### Bước 4 — Chọn biện pháp ổn định hóa ưu tiên tính liên tục
+### Step 4 — Choose a continuity-first stabilization action
 
-Các hướng tùy tình huống, cần phê duyệt:
+Options depending on situation (with approval):
 
-1. **Giữ HPA CPU, chuyển VPA sang `Off`** để dừng thay requests tự động, sau khi đánh giá policy/Pod hiện tại.
-2. Nếu muốn VPA tiếp tục cập nhật, **giới hạn VPA chỉ memory** khi HPA dùng CPU Utilization, đồng thời đánh giá scheduling/memory limit.
-3. Nếu nghiệp vụ phù hợp, chuyển HPA sang queue/custom/external metric đã xác minh, rồi test trước khi cho VPA chỉnh CPU.
-4. Cân chỉnh HPA `behavior` để giảm churn nhưng không dùng như biện pháp duy nhất.
-5. Tạm thời giới hạn rollout/evictions theo runbook, đảm bảo đủ Pod Ready và capacity.
+1. **Keep CPU HPA and switch VPA to `Off`** to halt automatic request changes after reviewing current Pods/policies.
+2. If automated VPA updates must continue, **restrict VPA to memory only** while HPA uses CPU Utilization, after checking scheduling and memory limits.
+3. Where business logic fits, move HPA to a verified queue/custom/external metric and test before letting VPA tune CPU.
+4. Tune HPA `behavior` to damp churn, though never as the sole fix.
+5. Temporarily limit rollouts/evictions per runbook, preserving Ready Pods and capacity.
 
-**Không đồng thời tắt cả HPA và VPA trên production theo phản xạ** nếu workload cần autoscaling để chịu tải; trước hết xác định hậu quả về capacity, SLO và kế hoạch rollback.
+**Never reflexively turn off both HPA and VPA in production** if the workload relies on autoscaling for traffic; verify capacity impact, SLOs, and rollback steps first.
 
-### Bước 5 — Kiểm chứng sau thay đổi
+### Step 5 — Verify after changes
 
-Quan sát đủ chu kỳ tải:
+Observe across full load cycles:
 
-- Requests/limits không còn thay đổi ngoài dự định.
-- HPA CPU utilization có tương quan với traffic/latency.
-- Số Pod Ready theo kịp desired replicas.
-- Không còn eviction/update churn bất thường.
-- ResourceQuota/Cluster Autoscaler/node capacity nằm trong ngân sách.
-- Error rate và business SLO không xấu đi.
+- Requests/limits stop changing unexpectedly.
+- HPA CPU utilization correlates with traffic/latency.
+- Ready Pods keep pace with desired replicas.
+- Eviction/update churn stops.
+- `ResourceQuota`, Cluster Autoscaler, and node capacity stay within budget.
+- Error rates and business SLOs do not degrade.
 
-Giữ bằng chứng trước/sau để tránh kết luận thành công chỉ vì một biểu đồ replica “phẳng” trong vài phút.
+Keep before/after evidence rather than declaring victory from a flat replica graph over a few minutes.
 
-## 13. Bài tập thiết kế theo bốn tình huống
+## 13. Design exercises across four scenarios
 
-### 13.1. API stateless chịu tải CPU burst
+### 13.1. Stateless API with bursty CPU traffic
 
-**Bối cảnh:** một REST API CPU-bound, request rate thay đổi; hiện HPA CPU `60%`, requests CPU do đội dev set.
+**Context:** a CPU-bound REST API with varying request rates; currently using a 60% CPU HPA with dev-configured CPU requests.
 
-**Đề xuất:** giữ HPA CPU, tạo VPA `Off` để quan sát CPU/memory recommendations; cải thiện CPU requests qua canary/rollout có giám sát.
+**Proposal:** keep CPU HPA, create an `Off` VPA to gather CPU/memory recommendations, and refine CPU requests via monitored canary/rollouts.
 
-**Vì sao:** tránh feedback loop trực tiếp; CPU-based HPA có tín hiệu thích hợp nếu request tương đối ổn định và không bị CPU throttling nghiêm trọng.
+**Why:** avoids direct feedback loops; CPU-based HPA provides a good signal when per-request cost is steady and severe CPU throttling is absent.
 
-**Điều cần test:** rps/latency, scale-up time, CPU throttling, utilization sau thay requests, rollout/pod readiness.
+**What to test:** RPS/latency, scale-up lag, CPU throttling, post-change utilization, rollout/Pod readiness.
 
-### 13.2. Worker lấy job từ queue
+### 13.2. Queue job worker
 
-**Bối cảnh:** worker xử lý background tasks, CPU usage thấp khi không có job nhưng queue có thể tăng rất nhanh.
+**Context:** background worker with low idle CPU whose queue can surge rapidly.
 
-**Đề xuất:** xem HPA theo queue length/external metric (hoặc giải pháp scale theo queue đã được platform phê duyệt); VPA điều chỉnh resources có kiểm soát.
+**Proposal:** evaluate queue-length/external-metric HPA (or platform-approved queue scaler) alongside controlled VPA resource sizing.
 
-**Vì sao:** backlog phản ánh nhu cầu còn chờ tốt hơn CPU utilization trong một số workload I/O-bound hoặc chịu giới hạn concurrency.
+**Why:** backlog reflects waiting work better than CPU utilization for I/O-bound or concurrency-limited workers.
 
-**Rủi ro:** scale quá nhiều worker làm DB/third-party API throttled; queue metric stale; mỗi Pod lớn hơn không schedule được.
+**Risks:** scaling too many workers throttles DBs/third-party APIs; stale queue metrics; larger Pods failing to schedule.
 
-### 13.3. Ứng dụng JVM giữ memory cao
+### 13.3. JVM app holding high memory
 
-**Bối cảnh:** CPU tăng theo traffic nhưng JVM heap/cache giữ memory cao lâu sau peak. Đang có HPA memory Utilization và VPA memory auto.
+**Context:** CPU tracks traffic while JVM heap/caches stay elevated long after peaks. Currently running memory-Utilization HPA plus automatic memory VPA.
 
-**Nguy cơ:** VPA tăng memory requests làm HPA memory utilization giảm; HPA scale-in; memory per Pod lại tăng theo load/cache, tạo oscillation. Memory usage chưa chắc giảm theo rps.
+**Hazard:** VPA raising memory requests shrinks HPA memory utilization; HPA scales in; per-Pod memory then climbs again under load/caches, triggering oscillation. Memory usage may not fall with RPS.
 
-**Đề xuất:** review metric HPA (CPU/throughput/queue), xác định heap và working set, VPA memory policy cùng limits rõ, test OOM/GC và capacity.
+**Proposal:** revisit HPA metrics (CPU/throughput/queue), profile heap and working set, set VPA memory policies with explicit limits, and test OOM/GC and capacity.
 
-### 13.4. Database StatefulSet nhiều replica
+### 13.4. Multi-replica StatefulSet database
 
-**Bối cảnh:** PostgreSQL/Redis cluster với PVC RWO riêng, leader/quorum, PDB và storage topology.
+**Context:** PostgreSQL/Redis cluster with per-Pod RWO PVCs, leader/quorum, PDBs, and storage topology.
 
-**Nguy cơ:** VPA Recreate evict Pod đồng thời làm gián đoạn quorum hoặc attach/detach lâu; HPA scale replica không đồng nghĩa database tự thêm replica dữ liệu nhất quán.
+**Hazard:** VPA `Recreate` evicting Pods simultaneously disrupts quorum or incurs long detach/attach delays; HPA scaling replicas does not automatically add consistent database shards/replicas.
 
-**Đề xuất:** dùng operator/database-native scaling và tài liệu VPA compatibility phù hợp; có maintenance windows, backup/PITR, leader failover và kiểm tra storage/topology. Không áp cùng công thức HPA Deployment stateless cho StatefulSet dữ liệu quan trọng.
+**Proposal:** use operator/database-native scaling and VPA compatibility guidance; schedule maintenance windows, backups/PITR, controlled leader failovers, and check storage/topology. Never apply stateless Deployment HPA formulas to critical StatefulSet databases.
 
-## 14. Những ngộ nhận cần tránh
+## 14. Misconceptions to avoid
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “HPA và VPA tối ưu hai biến độc lập nên luôn chạy chung được.” | Requests do VPA điều chỉnh có thể là mẫu số metric HPA. |
-| “CPU utilization 80% nghĩa Pod dùng 80% CPU node.” | HPA CPU Utilization tính theo **CPU request**. |
-| “VPA tăng CPU request nghĩa ứng dụng đã dùng CPU nhiều hơn.” | Usage có thể không đổi, chỉ denominator đổi. |
-| “HPA scale-in sau VPA tăng request chứng minh traffic giảm.” | Có thể là ảo giác utilization giảm. |
-| “HPA CPU AverageValue hoàn toàn không chịu VPA.” | Tránh mẫu số trực tiếp, nhưng vẫn ảnh hưởng usage/limits/scheduling. |
-| “VPA chỉ chỉnh memory thì không có tác động lên HPA CPU.” | Không trực tiếp, nhưng memory/GC/scheduler/eviction có thể tác động gián tiếp. |
-| “VPA Initial không bao giờ tương tác HPA.” | HPA scale-out tạo Pod mới có thể dùng requests VPA mới. |
-| “VPA Off không làm gì.” | VPA Off vẫn có thể cung cấp recommendation hữu ích. |
-| “VPA Auto chắc chắn thay resources in-place.” | Behavior theo phiên bản/mode; có thể phải Recreate/evict. |
-| “Có VPA resource tức Kubernetes cài sẵn mọi thành phần.” | VPA là CRD/controller cài riêng, cần recommender/updater/admission tương ứng. |
-| “Pod requests cao hơn thì scheduler sẽ chạy nhanh hơn.” | Requests chủ yếu liên quan reservation/scheduling; latency tùy ứng dụng/limits/CPU thực. |
-| “HPA desiredReplicas=10 nghĩa có 10 Pod Ready.” | Scheduler/quota/CSI/image/readiness có thể khiến Pod Pending. |
-| “PDB ngăn mọi Pod restart.” | PDB chỉ áp với một số voluntary disruptions; không chặn node failure/OOM. |
-| “HPA stabilization chữa nguyên nhân VPA xung đột.” | Chỉ giảm churn, không xóa dependency metric/request. |
-| “Cứ tăng maxReplicas sẽ hết latency.” | Có thể thiếu node, tắc database, quota hoặc downstream. |
-| “Ba Pod đủ tải thì database cũng chịu gấp ba request.” | Phải xét bottleneck và khả năng của downstream. |
-| “HPA unknown metrics nghĩa application không có CPU.” | Có thể thiếu metrics-server, requests hoặc Pod chưa Ready. |
-| “Deployment template chứa requests thực của mọi Pod.” | VPA admission có thể mutate resources Pod lúc tạo. |
-| “Cứ tạo hai VPA cho cùng Deployment để chia CPU/memory.” | Ownership/update conflict có thể xảy ra; cần thiết kế một chính sách rõ. |
-| “Pod mới lớn hơn thì node autoscaler chắc chắn thêm node.” | Còn giới hạn node group, quota, topology, thời gian scale. |
+| "HPA and VPA optimize independent variables so they always run cleanly together." | Requests mutated by VPA can sit in HPA's metric denominator. |
+| "80% CPU utilization means Pods use 80% of node CPU." | HPA CPU Utilization is relative to **CPU requests**. |
+| "VPA raising CPU request means the app started using more CPU." | Usage may be unchanged; only the denominator changed. |
+| "HPA scaling in after VPA raised requests proves traffic fell." | It can be an illusion from lowered utilization percentage. |
+| "CPU `AverageValue` HPA is completely immune to VPA." | Avoids the direct denominator, yet still interacts via usage/limits/scheduling. |
+| "Memory-only VPA has zero effect on CPU HPA." | No direct denominator overlap, yet memory/GC/scheduling/evictions still couple indirectly. |
+| "VPA `Initial` never interacts with HPA." | HPA scale-out creates new Pods that can receive updated VPA requests. |
+| "VPA `Off` does nothing." | VPA `Off` still generates actionable recommendations. |
+| "VPA `Auto` guarantees in-place resizing." | Behavior depends on version/mode; it may evict/recreate Pods. |
+| "Having a VPA resource means Kubernetes ships all VPA components." | VPA uses separately installed CRDs/controllers requiring recommender/updater/admission. |
+| "Higher Pod requests make the scheduler or app run faster." | Requests govern reservation/scheduling; latency depends on app, limits, and actual CPU. |
+| "HPA `desiredReplicas=10` means 10 Ready Pods exist." | Scheduler/quotas/CSI/images/readiness can leave Pods Pending. |
+| "PDB blocks every Pod restart." | PDB only applies to certain voluntary disruptions; never blocks node crashes or OOMs. |
+| "Tuning HPA stabilization cures VPA conflicts." | Only damps churn; does not sever the metric/request coupling. |
+| "Raising `maxReplicas` fixes high latency." | Could still lack nodes, hit DB bottlenecks, quotas, or downstream limits. |
+| "If three Pods handle load, the database can handle triple requests." | Always verify downstream capacity and bottlenecks. |
+| "HPA `<unknown>` metrics mean the app uses zero CPU." | Could mean missing metrics-server, missing requests, or unready Pods. |
+| "The Deployment template always shows every Pod's real requests." | VPA admission can mutate Pod resources at creation time. |
+| "Create two VPAs on one Deployment to split CPU and memory." | Causes ownership/update conflicts; define one unified policy. |
+| "If Pods grow larger, the node autoscaler will definitely add nodes." | Still constrained by node group bounds, quotas, topology, and scale-up lag. |
 
-## 15. Checklist trước khi phối hợp HPA và VPA
+## 15. Checklist before combining HPA and VPA
 
-### 15.1. Metrics và mục tiêu
+### 15.1. Metrics and targets
 
-- [ ] Xác định **HPA đang dùng metric nào**: CPU/memory Utilization, AverageValue, custom hay external.
-- [ ] Nếu dùng Utilization, biết rõ **resource request nào nằm ở mẫu số**.
-- [ ] Đã xác nhận CPU/memory requests có đầy đủ, hợp lệ cho các container.
-- [ ] VPA `controlledResources` có đụng tài nguyên HPA Utilization đang dùng không?
-- [ ] Biết VPA đang `Off`, `Initial`, `Recreate`, `Auto` hay mode khác theo version.
-- [ ] Không nhầm VPA recommendation với requests thực tế trên Pod.
-- [ ] Có dashboard về raw CPU usage, requests/limits, CPU throttling, memory, OOM và latency.
-- [ ] Có metric nghiệp vụ (rps, queue, p95 latency, error rate), không chỉ % CPU.
-- [ ] Biết missing metrics, Pod initialization và HPA tolerance/stabilization ảnh hưởng phép tính.
+- [ ] Identify **which metric HPA uses**: CPU/memory `Utilization`, `AverageValue`, custom, or external.
+- [ ] If using `Utilization`, verify **which resource request sits in the denominator**.
+- [ ] Confirm valid CPU/memory requests exist on all relevant containers.
+- [ ] Check whether VPA `controlledResources` touches the same resource used by HPA `Utilization`.
+- [ ] Verify whether VPA runs in `Off`, `Initial`, `Recreate`, `Auto`, or another version-specific mode.
+- [ ] Do not confuse VPA recommendations with actual Pod requests.
+- [ ] Monitor raw CPU usage, requests/limits, CPU throttling, memory, OOMs, and latency.
+- [ ] Track business metrics (RPS, queues, p95 latency, error rates), not just CPU %.
+- [ ] Account for missing metrics, Pod initialization, and HPA tolerance/stabilization.
 
-### 15.2. Năng lực và availability
+### 15.2. Capacity and availability
 
-- [ ] HPA `minReplicas/maxReplicas` phù hợp capacity và ngân sách.
-- [ ] Đã kiểm tra scheduler, node allocatable, ResourceQuota, LimitRange và topology.
-- [ ] Có dự phòng node phù hợp hoặc node autoscaler có giới hạn/lead time rõ.
-- [ ] Nếu VPA có eviction/update, đã kiểm tra PDB, readiness và graceful termination.
-- [ ] Đã xác định tác động lên StatefulSet/PVC/quorum nếu workload stateful.
-- [ ] Không để VPA updateCPU auto làm HPA CPU Utilization thay mẫu số ngoài kiểm soát.
-- [ ] Nếu dùng VPA memory-only, kiểm tra memory limits, GC, OOM, Pod churn và scheduling.
-- [ ] Nếu HPA dùng external metric, đã kiểm tra adapter, freshness, metric semantics và fallback.
-- [ ] Cân nhắc capacity/bottleneck của DB/queue/downstream khi scale replicas.
+- [ ] Ensure HPA `minReplicas`/`maxReplicas` align with capacity and budget.
+- [ ] Check scheduler capacity, node allocatable, `ResourceQuota`, `LimitRange`, and topology.
+- [ ] Ensure node headroom or a node autoscaler with clear limits and lead times.
+- [ ] If VPA can evict/update, validate PDBs, readiness, and graceful termination.
+- [ ] Assess impacts on StatefulSets/PVCs/quorum for stateful workloads.
+- [ ] Prevent automatic VPA CPU updates from destabilizing a CPU-Utilization HPA denominator.
+- [ ] For memory-only VPA, check memory limits, GC, OOMs, Pod churn, and scheduling.
+- [ ] For external-metric HPA, verify adapters, freshness, metric semantics, and fallbacks.
+- [ ] Check DB/queue/downstream capacity and bottlenecks at max replica count.
 
-### 15.3. Quy trình triển khai và khắc phục
+### 15.3. Rollout and remediation workflow
 
-- [ ] Đã xác nhận kubeconfig context, namespace, workload owner.
-- [ ] Biết VPA CRD/controller có sẵn hay không; không tự cài cluster-wide thành phần trên production.
-- [ ] Chạy VPA `Off` để lấy baseline trước khi bật cập nhật tự động.
-- [ ] Đã có canary/staging test cho thay đổi requests/limits hoặc HPA metrics.
-- [ ] Đã đo timeline replica/requests/usage/traffic trước và sau thay đổi.
-- [ ] Có giám sát Pending Pods, eviction, rollout churn và Cluster Autoscaler activity.
-- [ ] Giới hạn blast radius bằng maxReplicas, minAllowed/maxAllowed và quota hợp lý.
-- [ ] Không chỉ dựa `kubectl apply` thành công để tuyên bố autoscaling hoạt động.
-- [ ] Có kế hoạch rollback bảo vệ availability, cập nhật GitOps/Helm/Operator source of truth.
-- [ ] Người trực incident biết phân biệt **request denominator** với **demand thật**.
+- [ ] Verify kubeconfig context, namespace, and workload owner.
+- [ ] Confirm whether VPA CRDs/controllers are installed; never install cluster-wide components in production labs.
+- [ ] Run VPA `Off` to gather baselines before enabling automated updates.
+- [ ] Run canary/staging tests for any request/limit or HPA metric change.
+- [ ] Capture replica/request/usage/traffic timelines before and after changes.
+- [ ] Monitor Pending Pods, evictions, rollout churn, and Cluster Autoscaler activity.
+- [ ] Bound blast radius with `maxReplicas`, `minAllowed`/`maxAllowed`, and quotas.
+- [ ] Never declare autoscaling working from `kubectl apply` alone.
+- [ ] Keep an availability-preserving rollback plan updating GitOps/Helm/Operator sources of truth.
+- [ ] Ensure on-call responders distinguish **request denominator shifts** from **real demand shifts**.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. HPA và VPA điều chỉnh biến nào của workload?
-2. Vì sao CPU `averageUtilization` phụ thuộc CPU request?
-3. Pod dùng 400m CPU, request 500m: utilization là bao nhiêu?
-4. Nếu giữ usage 400m nhưng request tăng 800m, utilization thành bao nhiêu?
-5. Với 4 Pod, metric 80%, target 60%, công thức cơ bản HPA đề xuất mấy Pod?
-6. Với 4 Pod, metric 50%, target 60%, công thức đề xuất mấy Pod?
-7. Vì sao kết quả ở câu 5 và 6 khác nhau có thể không phản ánh traffic đổi?
-8. HPA `AverageValue: 300m` khác `averageUtilization: 60` thế nào?
-9. VPA `Off` có đưa recommendation không?
-10. VPA `Initial` có thể thay CPU request khi HPA scale-out tạo Pod mới không?
-11. Vì sao VPA `Recreate` có thể làm HPA thấy missing metrics hoặc ít Pod Ready hơn?
-12. VPA `Auto` có mặc định bảo đảm cập nhật in-place trên mọi cluster không?
-13. Có thể đặt HPA memory Utilization và VPA memory auto mà không có vòng denominator không?
-14. VPA memory-only kết hợp HPA CPU có thể ảnh hưởng scheduling thế nào?
-15. HPA custom queue metric có trực tiếp chia cho CPU request không?
-16. Vì sao metric queue vẫn cần test khi dùng với VPA?
-17. Nếu VPA tăng CPU request từ 200m lên 800m cho 10 Pod, tổng CPU requested đổi từ bao nhiêu tới bao nhiêu?
-18. HPA desiredReplicas=10 nhưng chỉ 4 Pod Ready có những nguyên nhân nào?
-19. Vì sao CPU throttling có thể làm CPU HPA đánh giá chưa đúng demand thật?
-20. Khi HPA CPU hiển thị `unknown`, cần xem metric source và field nào?
-21. Vì sao Deployment template có thể khác Pod CPU request thật?
-22. `ScalingLimited=True` có thể có ý nghĩa gì?
-23. PDB có thể làm chậm VPA update không? Có ngăn mọi lỗi Pod không?
-24. Khi VPA Off nhưng HPA vẫn flapping, có nên quy hết nguyên nhân cho VPA không?
-25. Vì sao sửa HPA stabilization window chưa xử lý tận gốc xung đột CPU denominator?
-26. Khi một workload dùng cả HPA CPU và VPA CPU Auto, ba tín hiệu tối thiểu nào nên thu thập theo timeline?
-27. Với app JVM, tại sao memory-based HPA có thể khó diễn giải?
-28. VPA CPU recommendation nên được áp thẳng lên mọi Pod production không cần test?
-29. Khi CPU request cao hơn, Kubernetes có tự bảo đảm latency thấp hơn không?
-30. Tại sao tăng maxReplicas có thể đẩy lỗi sang database/downstream?
-31. Vì sao VPA không phải resource có sẵn trên mọi cluster Kubernetes?
-32. Bài lab tạo VPA `Off` đã chứng minh điều gì và **chưa** chứng minh điều gì?
-33. Nếu muốn tách tín hiệu, ba chiến lược phối hợp ít xung đột thường gặp là gì?
-34. Vì sao một Pod Pending sau VPA update có thể kích hoạt Cluster Autoscaler nhưng vẫn không được chạy?
-35. Trước khi chuyển VPA từ Off sang Recreate/Auto, cần kiểm tra điều gì về availability, mode và quyền?
+1. Which workload variables do HPA and VPA each adjust?
+2. Why does CPU `averageUtilization` depend on CPU request?
+3. A Pod uses 400m CPU with a 500m request: what is utilization?
+4. If usage stays 400m while request rises to 800m, what does utilization become?
+5. With 4 Pods, metric 80%, and target 60%, how many Pods does HPA's basic formula suggest?
+6. With 4 Pods, metric 50%, and target 60%, how many Pods does the formula suggest?
+7. Why might the answers to questions 5 and 6 differ even when traffic has not changed?
+8. How does HPA `AverageValue: 300m` differ from `averageUtilization: 60`?
+9. Does VPA `Off` still produce recommendations?
+10. Can VPA `Initial` alter CPU requests when HPA scale-out creates new Pods?
+11. Why can VPA `Recreate` cause HPA to see missing metrics or fewer Ready Pods?
+12. Does VPA `Auto` guarantee in-place updates on every cluster by default?
+13. Can you pair memory-Utilization HPA with automatic memory VPA without a denominator loop?
+14. How can memory-only VPA combined with CPU HPA still affect scheduling?
+15. Does a custom queue-metric HPA divide directly by CPU requests?
+16. Why do queue metrics still need testing when paired with VPA?
+17. If VPA raises CPU requests from 200m to 800m across 10 Pods, how does total requested CPU change?
+18. What causes HPA `desiredReplicas=10` when only 4 Pods are Ready?
+19. Why can CPU throttling prevent CPU HPA from seeing real demand?
+20. When CPU HPA shows `unknown`, which metric sources and fields should you check?
+21. Why might a Deployment template differ from live Pod CPU requests?
+22. What can `ScalingLimited=True` indicate?
+23. Can a PDB slow down VPA updates? Does it prevent all Pod failures?
+24. When VPA is `Off` yet HPA still flaps, should you blame VPA?
+25. Why does tuning HPA's stabilization window fail to solve a CPU denominator conflict at its root?
+26. When a workload runs both CPU HPA and `Auto` CPU VPA, which three signals at minimum belong on one timeline?
+27. Why can memory-based HPA be hard to interpret for JVM apps?
+28. Should VPA CPU recommendations be rolled out straight to all production Pods without testing?
+29. When CPU request is higher, does Kubernetes automatically guarantee lower latency?
+30. Why can raising `maxReplicas` push failures into databases/downstreams?
+31. Why is VPA not available out of the box on every Kubernetes cluster?
+32. What did the VPA `Off` lab prove, and what did it **not** prove?
+33. To decouple signals, what are the three common low-conflict combination patterns?
+34. Why might a Pod left Pending after a VPA update trigger Cluster Autoscaler yet still fail to run?
+35. Before moving VPA from `Off` to `Recreate`/`Auto`, what must you verify regarding availability, modes, and permissions?
 
-**Gợi ý trả lời:** (1) HPA chỉnh replicas, VPA chỉnh requests/limits mỗi Pod theo mode; (2) CPU usage chia CPU request; (3) 80%; (4) 50%; (5) 6; (6) 4; (7) mẫu số đổi; (8) CPU usage tuyệt đối so với tỷ lệ request; (9) có nếu recommender có dữ liệu; (10) có thể; (11) eviction/recreation; (12) không; (13) không, vẫn có xung đột trực tiếp; (14) tăng memory request có thể làm Pod Pending/đòi node mới; (15) không trực tiếp; (16) metric quality, backlog và scheduling; (17) từ 2 CPU lên 8 CPU; (18) resource quota, node capacity, scheduler, image, readiness; (19) usage bị limit thấp hơn CPU demand; (20) Metrics Server, readiness, CPU requests, HPA conditions; (21) admission-time VPA mutation; (22) chạm min/max hoặc scaling policy; (23) có thể, nhưng PDB không ngăn failure/OOM; (24) không; (25) chỉ ổn định phản ứng, metric/request vẫn liên kết; (26) CPU usage, CPU request từng Pod, HPA replicas/metrics và VPA recommendations; (27) heap/cache không giảm ngay khi tải thấp; (28) không, cần review, staging và SLO; (29) không; (30) mở rộng concurrency khiến downstream bão hòa; (31) VPA CRDs/controllers cài riêng; (32) quan sát recommendation không thay Pod, chưa chứng minh Auto an toàn; (33) VPA Off+HPA CPU, VPA memory-only+HPA CPU, HPA external/custom+VPA có kiểm soát; (34) còn quota/topology/maxNodes/driver limits; (35) schema/version, PDB, rollout, capacity, quota, rollback và traffic/SLO.
+**Answer hints:** (1) HPA adjusts replicas; VPA adjusts per-Pod requests/limits per mode; (2) CPU usage divided by CPU request; (3) 80%; (4) 50%; (5) 6; (6) 4; (7) the denominator changed; (8) absolute CPU usage vs. percentage of request; (9) yes, when the recommender has data; (10) yes, it can; (11) eviction/recreation; (12) no; (13) no, direct conflict remains; (14) higher memory requests can leave Pods Pending or require new nodes; (15) not directly; (16) metric quality, backlogs, and scheduling; (17) from 2 CPU to 8 CPU; (18) resource quotas, node capacity, scheduler, images, readiness; (19) usage gets capped by limit below demand; (20) Metrics Server, readiness, CPU requests, HPA conditions; (21) admission-time VPA mutation; (22) hitting min/max or scaling policies; (23) yes, though PDB does not block crashes/OOMs; (24) no; (25) only smooths reaction; metric and request remain coupled; (26) CPU usage, per-Pod CPU requests, HPA replicas/metrics, and VPA recommendations; (27) heaps/caches do not drop immediately on low load; (28) no, requires review, staging, and SLO checks; (29) no; (30) higher concurrency saturates downstreams; (31) VPA CRDs/controllers are installed separately; (32) proved recommendations appear without mutating Pods; did not prove `Auto` is safe; (33) VPA `Off` + CPU HPA, memory-only VPA + CPU HPA, external/custom HPA + controlled VPA; (34) quotas, topology, `maxNodes`, or driver limits; (35) schema/version, PDBs, rollouts, capacity, quotas, rollback, and traffic/SLOs.
 
-## Tổng kết
+## Summary
 
-**HPA và VPA không mặc nhiên độc lập.** Khi HPA dùng **CPU utilization = CPU usage / CPU request**, VPA lại điều chỉnh **CPU request**, metric HPA có thể thay đổi **chỉ vì mẫu số đổi**, ngay cả khi CPU usage và lưu lượng không đổi trong phép so sánh. Vòng phản hồi này, cộng với độ trễ của metrics, Pod creation, scheduler và load distribution, có thể dẫn đến scale-out/scale-in khó dự đoán.
+**HPA and VPA are not independent by default.** When HPA computes **CPU utilization = CPU usage / CPU request** while VPA alters **CPU request**, HPA's metric shifts **simply because the denominator moved**—even when CPU usage and traffic remained constant in a controlled comparison. This feedback loop, combined with delays in metrics, Pod creation, scheduling, and load redistribution, can drive unpredictable scale-out/scale-in oscillation.
 
-Để phối hợp an toàn, ưu tiên **tách tín hiệu và quyền điều khiển**: cho VPA chạy `Off` để khuyến nghị trong khi HPA CPU hoạt động; hoặc cho VPA chỉ quản lý **memory** khi HPA dựa vào CPU; hoặc dùng một **custom/external metric** phản ánh nhu cầu nghiệp vụ cho HPA và quản lý VPA có điều kiện. Những lựa chọn tránh xung đột mẫu số trực tiếp vẫn phải kiểm chứng scheduling, quota, Pod churn, CPU throttling, PDB và capacity của hệ thống phụ thuộc.
+To combine them safely, prioritize **separating signals and control ownership**: run VPA in `Off` mode for recommendations while CPU HPA manages replicas; or restrict VPA to **memory** when HPA scales on CPU; or move HPA to a **custom/external metric** tied to business demand while governing VPA carefully. Even patterns free of direct denominator conflicts still require testing scheduling, quotas, Pod churn, CPU throttling, PDBs, and downstream capacity.
 
-Khi khắc phục sự cố, hãy đọc cùng lúc **HPA metrics/conditions/replicas → CPU/memory usage và requests thực của từng Pod → VPA recommendation/updateMode → Pod Events/scheduler/node autoscaler → latency/queue/error rate**. Đừng chỉ thấy phần trăm CPU giảm rồi kết luận ứng dụng đã hết tải. Chỉ khi cách scale-out và scale-up cùng phục vụ **SLO nghiệp vụ, tính ổn định và chi phí trong giới hạn được phê duyệt**, việc kết hợp HPA với VPA mới mang lại giá trị vận hành thực sự.
+When troubleshooting, inspect together: **HPA metrics/conditions/replicas → actual per-Pod CPU/memory usage and requests → VPA recommendations/`updateMode` → Pod Events/scheduler/node autoscaler → latency/queues/error rates**. Never assume a lower CPU percentage means the application is under less load. Only when horizontal and vertical scaling both serve **business SLOs, stability, and approved budgets** does combining HPA and VPA deliver real operational value.

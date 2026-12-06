@@ -1,59 +1,59 @@
-# Quản lý migration dữ liệu cùng phiên bản ứng dụng
+# Managing Data Migrations Alongside Application Versions
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ cho lập trình viên. Các backend plugin lưu cấu hình, trạng thái tác vụ, lịch sử triển khai và metadata tích hợp trong database. Khi schema thay đổi, đội Platform phải triển khai migration cùng phiên bản ứng dụng sao cho dữ liệu được bảo toàn và các backend instance đang chạy vẫn tương thích trong suốt quá trình nâng cấp.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience for developers. Backend plugins store configuration, task status, deployment history, and integration metadata in databases. When schemas change, the Platform team must deploy migrations alongside application versions so data is preserved and running backend instances remain compatible throughout the upgrade.
 
-Migration dữ liệu là một phần của release. Một phiên bản ứng dụng mới có thể cần thêm bảng, cột, index, constraint hoặc chuyển đổi dữ liệu cũ. Nếu migration chạy sai thời điểm, chạy lặp, không tương thích với code cũ hoặc không có kế hoạch phục hồi, portal có thể ngừng hoạt động dù image ứng dụng đã build thành công.
+Data migration is part of a release. A new application version may need new tables, columns, indexes, constraints, or transformations of legacy data. If migrations run at the wrong time, run repeatedly, break compatibility with old code, or lack a recovery plan, the portal can go down even though the application image built cleanly.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Hiểu vai trò của Database Service và Knex trong Backstage backend plugin.
-2. Phân biệt phiên bản ứng dụng với phiên bản schema/database migration.
-3. Tạo và chạy migration bằng Knex.
-4. Đóng gói migration files cùng backend plugin.
-5. Lập kế hoạch tương thích schema khi rolling deployment.
-6. Dùng chiến lược expand–migrate–contract để tránh downtime.
-7. Chọn thời điểm chạy migration: plugin startup hay migration job riêng.
-8. Quản lý migration lock, transaction, backfill và rollback.
-9. Kiểm thử nâng cấp từ schema cũ và xác minh dữ liệu sau migration.
+1. Understand the role of Database Service and Knex in Backstage backend plugins.
+2. Distinguish application versions from schema/database migration versions.
+3. Create and run migrations using Knex.
+4. Package migration files with backend plugins.
+5. Plan schema compatibility during rolling deployments.
+6. Use the expand–migrate–contract strategy to avoid downtime.
+7. Choose migration execution timing: plugin startup vs. a dedicated migration job.
+8. Manage migration locks, transactions, backfills, and rollbacks.
+9. Test upgrades from older schemas and verify data post-migration.
 
-## 2. Vì sao phải quản lý migration cùng phiên bản ứng dụng?
+## 2. Why Manage Migrations Alongside Application Versions?
 
-Ứng dụng và database có vòng đời khác nhau:
+Applications and databases have different lifecycles:
 
-- **Phiên bản ứng dụng** xác định code, dependency, API và cách plugin đọc/ghi dữ liệu.
-- **Phiên bản schema** xác định cấu trúc bảng, cột, index, constraint và kiểu dữ liệu hiện có.
-- **Migration history** ghi nhận những thay đổi schema nào đã được áp dụng vào database.
+- **Application version** defines code, dependencies, APIs, and how a plugin reads/writes data.
+- **Schema version** defines existing tables, columns, indexes, constraints, and data types.
+- **Migration history** records which schema changes have been applied to the database.
 
-Ba thứ này liên quan chặt chẽ nhưng không phải một. Deploy image mới không tự động làm schema thay đổi; ngược lại, chạy migration không có nghĩa tất cả backend instance đã chuyển sang code mới.
+These three are closely linked but not identical. Deploying a new image does not automatically change the schema; conversely, running a migration does not mean all backend instances have switched to the new code.
 
-Ví dụ, Release Insights hiện lưu tên môi trường trong cột `environment_name`. Phiên bản mới muốn dùng cột `environment`:
+For example, Release Insights currently stores the environment name in column `environment_name`. The new version wants to use column `environment`:
 
-1. Code cũ chỉ đọc/ghi `environment_name`.
-2. Migration thêm cột `environment`.
-3. Code mới bắt đầu ghi cả hai cột và đọc dữ liệu theo quy tắc tương thích.
-4. Dữ liệu cũ được backfill sang cột mới.
-5. Sau khi toàn bộ instance cũ đã được gỡ bỏ, code chuyển sang chỉ dùng cột mới.
-6. Một migration sau đó mới xóa cột cũ.
+1. Old code only reads/writes `environment_name`.
+2. A migration adds column `environment`.
+3. New code begins writing both columns and reads data using compatibility rules.
+4. Legacy data is backfilled into the new column.
+5. Once all old instances are decommissioned, code switches to using only the new column.
+6. A subsequent migration drops the old column.
 
-Nếu xóa cột cũ ngay khi deploy code mới, instance cũ đang chạy trong rolling update có thể gặp lỗi SQL. Vì vậy, schema phải tương thích với tất cả phiên bản ứng dụng có thể cùng tồn tại trong thời gian rollout và rollback.
+If the old column is dropped immediately when deploying new code, running old instances during a rolling update may encounter SQL errors. Therefore, the schema must stay compatible with every application version that can coexist during rollout and rollback.
 
-## 3. Database Service trong Backstage
+## 3. Database Service in Backstage
 
-Backend system cung cấp `coreServices.database` để plugin truy cập database thông qua Knex. Database Service có các đặc điểm:
+The Backend System provides `coreServices.database` for plugins to access databases via Knex. The Database Service has these characteristics:
 
-- Cấp một Knex client theo scope của plugin.
-- Giúp mỗi plugin có logical database riêng để giảm xung đột dữ liệu.
-- Xử lý kết nối theo cấu hình `backend.database`.
-- Có thể tạo logical database theo quy tắc của backend operator.
-- Không tự quản lý schema migration cho plugin.
+- Provides a Knex client scoped to the plugin.
+- Gives each plugin its own logical database to reduce data conflicts.
+- Handles connections according to `backend.database` configuration.
+- Can create logical databases according to backend operator rules.
+- Does not manage schema migrations automatically for plugins.
 
-Nếu không cấu hình `backend.database`, plugin có thể nhận một SQLite 3 database chạy trong memory. Dữ liệu trong database này mất khi service restart. Cơ chế này hữu ích cho local development và test; production cần cấu hình database bền vững.
+If `backend.database` is unconfigured, a plugin may receive an in-memory SQLite 3 database. Data in that database is lost when the service restarts. This mechanism is useful for local development and testing; production requires configuring a persistent database.
 
-### 3.1. Cấu hình database production
+### 3.1. Production Database Configuration
 
-Ví dụ dùng PostgreSQL:
+Example using PostgreSQL:
 
 ~~~yaml
 backend:
@@ -67,38 +67,38 @@ backend:
       database: backstage
 ~~~
 
-Các giá trị kết nối được đưa vào qua environment/secret manager của môi trường triển khai. Không commit password hoặc connection string chứa secret vào repository.
+Connection values are supplied via deployment environment variables or a secret manager. Do not commit passwords or connection strings containing secrets to the repository.
 
-PostgreSQL là lựa chọn production phổ biến trong Backstage. SQLite in-memory phù hợp cho local test. Nếu dùng database engine khác, phải kiểm thử migration trên đúng engine đó vì cú pháp DDL, transaction, index và locking có thể khác nhau.
+PostgreSQL is a common production choice in Backstage. In-memory SQLite suits local tests. If using another database engine, test migrations on that exact engine because DDL syntax, transactions, indexes, and locking can differ.
 
-### 3.2. Database isolation theo plugin
+### 3.2. Per-Plugin Database Isolation
 
-Database Service cấp database client trong ngữ cảnh plugin. Vì vậy:
+Database Service provides a database client within a plugin's context. Therefore:
 
-- Plugin không nên đọc trực tiếp bảng nội bộ của plugin khác.
-- Không dựa vào tên bảng của plugin khác như một API.
-- Mỗi plugin tự sở hữu migration history và schema của mình.
-- Module chạy trong logical database của plugin đích cần đặt tên bảng và migration bookkeeping riêng để tránh va chạm.
+- Plugins should not read another plugin's internal tables directly.
+- Do not rely on another plugin's table names as an API.
+- Each plugin owns its own migration history and schema.
+- A module running inside a target plugin's logical database should use a separate prefix for its tables and migration bookkeeping to avoid collisions.
 
-Nếu một module Catalog bổ sung bảng vào logical database của Catalog, hãy dùng prefix riêng cho bảng và migration state table. Không dùng chung tên migration table mặc định với plugin đích nếu cả hai có bộ migration độc lập.
+If a Catalog module adds tables to Catalog's logical database, use a dedicated prefix for its tables and migration state table. Do not share the target plugin's default migration table name if both maintain independent migration sets.
 
-## 4. Migration là trách nhiệm của plugin
+## 4. Migrations Are the Plugin's Responsibility
 
-Backstage Database Service cung cấp Knex client, nhưng framework không tự định nghĩa hoặc chạy migration schema cho mọi plugin. Plugin phải:
+Backstage Database Service provides a Knex client, but the framework does not automatically define or execute schema migrations for every plugin. A plugin must:
 
-1. Lưu migration files trong package.
-2. Lấy Knex client qua `database.getClient()`.
-3. Xác định thư mục migration trong package.
-4. Gọi `knex.migrate.latest()` hoặc công cụ migration đã chọn.
-5. Chỉ khởi tạo logic phụ thuộc schema sau khi migration cần thiết đã hoàn tất.
+1. Store migration files inside its package.
+2. Obtain the Knex client via `database.getClient()`.
+3. Locate the migrations directory within the package.
+4. Invoke `knex.migrate.latest()` or its chosen migration tool.
+5. Initialize logic depending on the schema only after required migrations finish.
 
-Knex là lựa chọn phổ biến của các plugin Backstage. Có thể dùng công cụ khác nếu có lý do kỹ thuật rõ ràng, nhưng cần bảo đảm migration history, locking, transaction, đóng gói và kiểm soát release tương đương.
+Knex is the standard choice among Backstage plugins. Another tool may be used if there is a clear technical justification, provided equivalent migration history, locking, transactions, packaging, and release controls are ensured.
 
-## 5. Tạo migration với Knex
+## 5. Creating Migrations with Knex
 
-### 5.1. Cấu trúc package
+### 5.1. Package Structure
 
-Ví dụ package backend:
+Example backend package:
 
 ~~~text
 plugins/release-history-backend/
@@ -113,22 +113,22 @@ plugins/release-history-backend/
         └── ReleaseHistoryStore.ts
 ~~~
 
-Mỗi migration là một thay đổi nhỏ, có thứ tự và tên duy nhất. Thường dùng timestamp cùng mô tả ngắn để dễ sắp xếp và tra cứu.
+Each migration is a small, ordered, uniquely named change. Timestamps paired with brief descriptions are commonly used for sorting and lookup.
 
-### 5.2. Tạo file migration
+### 5.2. Creating Migration Files
 
-Trong workspace Backstage:
+In a Backstage workspace:
 
 ~~~sh
 yarn workspace @internal/plugin-release-history-backend add knex
 yarn workspace @internal/plugin-release-history-backend knex migrate:make create_release_history --migrations-directory ./migrations
 ~~~
 
-Lệnh đầu thêm Knex vào package cần dùng API/types hoặc CLI. Lệnh thứ hai tạo migration file mới trong thư mục migrations. Có thể tạo file thủ công nếu team có generator riêng, nhưng vẫn cần giữ quy ước đặt tên và định dạng mà Knex nhận diện.
+The first command adds Knex to the package needing its API/types or CLI. The second creates a new migration file in the `migrations` directory. Files can be created manually if the team uses a custom generator, while preserving naming conventions and formats recognized by Knex.
 
-### 5.3. Viết migration up/down
+### 5.3. Writing `up`/`down` Migrations
 
-Migration đầu tiên tạo bảng lịch sử release:
+The first migration creates the release history table:
 
 ~~~js
 // migrations/20261101090000_create_release_history.js
@@ -151,9 +151,9 @@ exports.down = async function down(knex) {
 };
 ~~~
 
-`up` áp dụng thay đổi schema; `down` hoàn tác migration tương ứng. Nên viết `down` có thể đảo ngược với migration `up` trong môi trường development/test. Tuy nhiên, không được mặc định rằng mọi migration production đều có thể rollback an toàn sau khi ứng dụng đã ghi dữ liệu theo schema mới.
+`up` applies schema changes; `down` reverts the corresponding migration. Write `down` to cleanly reverse `up` in development/test environments. However, never assume every production migration can be safely rolled back once the application has written data under the new schema.
 
-Migration thứ hai mở rộng schema bằng cột môi trường mới và trạng thái:
+The second migration expands the schema with new environment and status columns:
 
 ~~~js
 // migrations/20261115120000_add_environment_and_status.js
@@ -172,22 +172,22 @@ exports.down = async function down(knex) {
 };
 ~~~
 
-Đặt cột mới nullable ở giai đoạn expand giúp code cũ tiếp tục insert mà không cần biết cột mới. Chỉ thêm NOT NULL sau khi dữ liệu đã được backfill và mọi writer đã cung cấp giá trị.
+Making new columns nullable during the expand phase allows old code to continue inserting without knowing about the new columns. Add `NOT NULL` only after data has been backfilled and every writer supplies a value.
 
-### 5.4. Không sửa migration đã phát hành
+### 5.4. Never Edit Released Migrations
 
-Khi migration đã chạy trên bất kỳ môi trường dùng chung nào:
+Once a migration has run in any shared environment:
 
-- Không đổi nội dung file migration cũ.
-- Không đổi tên file đã được ghi nhận trong migration history.
-- Không xóa file cũ khỏi package.
-- Tạo migration mới để sửa schema tiếp theo.
+- Do not modify the contents of old migration files.
+- Do not rename files already recorded in migration history.
+- Do not delete old files from the package.
+- Create a new migration to make subsequent schema changes.
 
-Knex lưu migration đã chạy trong bảng lịch sử, thường là `knex_migrations`. Bảng này giúp công cụ biết file nào đã hoàn tất và batch nào đã được áp dụng. Nếu sửa file cũ sau khi production đã chạy, các môi trường có thể có cùng migration name nhưng schema khác nhau.
+Knex stores executed migrations in a history table, typically `knex_migrations`. This table lets the tool know which files completed and which batches were applied. Editing an old file after it ran in production can leave environments with the same migration name but different schemas.
 
-## 6. Gắn migration vào backend plugin
+## 6. Integrating Migrations into a Backend Plugin
 
-Plugin lấy database service, resolve thư mục migration từ package và chạy migration:
+The plugin retrieves the database service, resolves the migrations directory from its package, and runs migrations:
 
 ~~~ts
 import {
@@ -227,11 +227,11 @@ export const releaseHistoryPlugin = createBackendPlugin({
 });
 ~~~
 
-Thứ tự rất quan trọng: plugin chạy migration cần thiết trước khi tạo service hoặc đăng ký route có thể truy vấn schema mới. Nếu migration thất bại, init cần thất bại để backend không báo plugin đã sẵn sàng trong khi database chưa đúng cấu trúc.
+Order matters: the plugin runs required migrations before instantiating services or registering routes that may query the new schema. If a migration fails, `init` must fail so the backend does not report the plugin ready while the database has an invalid structure.
 
-### 6.1. Đóng gói thư mục migrations
+### 6.1. Packaging the `migrations` Directory
 
-Khi package được publish hoặc đóng vào backend image, migration files phải có trong artifact. Trong `package.json`:
+When the package is published or bundled into a backend image, migration files must be included in the artifact. In `package.json`:
 
 ~~~json
 {
@@ -242,61 +242,61 @@ Khi package được publish hoặc đóng vào backend image, migration files p
 }
 ~~~
 
-Nếu thiếu thư mục `migrations` trong package artifact, local development có thể chạy được nhưng production image không tìm thấy file để thực thi. Hãy kiểm tra nội dung package tarball hoặc container image trong CI.
+If `migrations` is missing from the package artifact, local development may work while the production image fails to find files to execute. Inspect package tarballs or container image contents in CI.
 
-### 6.2. Bỏ qua migration khi database read-only
+### 6.2. Skipping Migrations on Read-Only Databases
 
-Database Service có thuộc tính `database.migrations?.skip`. Plugin có thể tôn trọng thuộc tính này khi migration được quản lý bởi quy trình triển khai riêng hoặc database connection chỉ có quyền đọc.
+Database Service exposes `database.migrations?.skip`. A plugin can honor this property when migrations are managed by a separate deployment workflow or the database connection is read-only.
 
-Không bật skip để che giấu migration lỗi. Nếu plugin cần schema version mới mà migration chưa chạy, ứng dụng có thể khởi động nhưng lỗi ở request đầu tiên. Pipeline phải xác minh migration đã hoàn tất trước khi deploy code phụ thuộc vào schema mới.
+Do not enable skip to hide failing migrations. If a plugin expects a new schema version and migrations have not run, the application may start but fail on the first request. The pipeline must verify migrations completed before deploying code that depends on the new schema.
 
-## 7. Knex migration history, transaction và lock
+## 7. Knex Migration History, Transactions, and Locks
 
-Knex dùng migration history để theo dõi migration đã áp dụng và migration còn chờ. Một số thao tác thường dùng:
+Knex uses migration history to track applied and pending migrations. Common operations:
 
-| API/CLI | Công dụng |
+| API/CLI | Purpose |
 | --- | --- |
-| `knex.migrate.latest()` | Chạy tất cả migration chưa được áp dụng |
-| `knex.migrate.list()` | Liệt kê migration đã chạy và đang chờ |
-| `knex.migrate.currentVersion()` | Đọc migration version hiện tại |
-| `knex.migrate.rollback()` | Hoàn tác batch migration gần nhất |
-| `knex.migrate.up()` | Chạy migration tiếp theo hoặc migration chỉ định |
-| `knex.migrate.down()` | Hoàn tác migration cuối hoặc migration chỉ định |
+| `knex.migrate.latest()` | Run all unapplied migrations |
+| `knex.migrate.list()` | List completed and pending migrations |
+| `knex.migrate.currentVersion()` | Read the current migration version |
+| `knex.migrate.rollback()` | Revert the most recent migration batch |
+| `knex.migrate.up()` | Run the next or specified migration |
+| `knex.migrate.down()` | Revert the last or specified migration |
 
-Knex chạy từng migration trong transaction theo mặc định nếu database/DDL hỗ trợ. Transaction giúp migration thất bại không để lại một phần thay đổi trong nhiều trường hợp. Một số DDL hoặc thao tác index đặc thù không chạy được trong transaction; chỉ tắt transaction cho migration đó khi đã kiểm tra giới hạn của database engine.
+Knex runs each migration inside a transaction by default if the database/DDL supports it. Transactions help prevent failed migrations from leaving partial changes in many cases. Some specialized DDL or index operations cannot run inside a transaction; disable transactions for such a migration only after checking database engine constraints.
 
-### 7.1. Migration lock
+### 7.1. Migration Locks
 
-Knex sử dụng lock table để tránh nhiều process chạy cùng một batch migration đồng thời. Process lấy lock trước khi chạy migration; process khác phải chờ lock được giải phóng.
+Knex uses a lock table to prevent multiple processes from running the same migration batch simultaneously. A process acquires the lock before running migrations; other processes wait for the lock to be released.
 
-Lock giúp giảm nguy cơ hai replica cùng áp dụng một migration. Tuy vậy, lock không thay thế quy trình release có kiểm soát:
+Locking reduces the risk of two replicas applying the same migration concurrently. However, locks do not replace a controlled release workflow:
 
-- Migration dài có thể khiến các replica khác chờ trong startup.
-- Nếu process crash khi giữ lock, migration có thể bị chặn cho tới khi lock được xử lý.
-- DDL có thể giữ lock trên bảng nghiệp vụ và ảnh hưởng request đang chạy.
-- Một migration có thể chạy thành công nhưng code cũ không tương thích với schema mới.
+- Long migrations can cause other replicas to wait during startup.
+- If a process crashes while holding the lock, migrations may remain blocked until the lock is resolved.
+- DDL can hold locks on business tables and impact live requests.
+- A migration may succeed while old code is incompatible with the new schema.
 
-Nếu đã xác minh không còn migration process đang chạy nhưng Knex báo migration lock bị kẹt, có thể dùng `knex migrate:unlock` theo quy trình vận hành của Knex. Không xóa lock table thủ công hoặc unlock khi migration vẫn đang chạy.
+If you have verified no migration process is running yet Knex reports a stuck migration lock, you can run `knex migrate:unlock` following Knex operational procedures. Never delete the lock table manually or unlock while a migration is still running.
 
-## 8. Phiên bản ứng dụng và schema compatibility
+## 8. Application Versions and Schema Compatibility
 
-Không nên gắn một migration duy nhất với một phiên bản app rồi giả định rollback app sẽ tự rollback schema. Cần xác định tập schema mà mỗi phiên bản code có thể đọc/ghi.
+Avoid tying a single migration strictly to a single app version and assuming an app rollback automatically rolls back the schema. Determine which set of schemas each code version can read and write.
 
-Ví dụ:
+For example:
 
-| Giai đoạn | App version | Schema version | Hành vi |
+| Phase | App Version | Schema Version | Behavior |
 | --- | --- | --- | --- |
-| Ban đầu | v1 | S1 | Chỉ dùng `environment_name` |
-| Expand | v1 | S2 | Schema có cả `environment_name` và `environment`; code v1 vẫn hoạt động |
-| Dual-write | v2 | S2 | Code v2 ghi cả hai cột, đọc fallback tương thích |
-| Switch read | v3 | S2 | Code v3 đọc `environment`; có thể tiếp tục ghi cả hai trong thời gian rollback |
-| Contract | v4 | S3 | Schema bỏ cột cũ sau khi không còn app cũ |
+| Initial | v1 | S1 | Uses only `environment_name` |
+| Expand | v1 | S2 | Schema has both `environment_name` and `environment`; v1 code still works |
+| Dual-write | v2 | S2 | v2 code writes both columns, reads with compatible fallback |
+| Switch read | v3 | S2 | v3 code reads `environment`; may keep writing both during rollback window |
+| Contract | v4 | S3 | Schema drops old column after no old app remains |
 
-Trong rolling deployment, v1 và v2 có thể cùng chạy trong một khoảng thời gian. Vì vậy S2 phải tương thích với cả hai. Chỉ khi v1/v2 không còn instance và hết thời gian rollback mới nên loại bỏ cấu trúc cũ.
+During a rolling deployment, v1 and v2 may run concurrently for a period. Therefore S2 must be compatible with both. Only after no v1/v2 instances remain and the rollback window has elapsed should the legacy structure be removed.
 
-### 8.1. Expand–migrate–contract
+### 8.1. Expand–Migrate–Contract
 
-Chiến lược này chia thay đổi không tương thích thành các release nhỏ:
+This strategy breaks breaking changes into small releases:
 
 ~~~mermaid
 flowchart LR
@@ -308,40 +308,40 @@ flowchart LR
   F --> G["Contract S3<br/>drop legacy column"]
 ~~~
 
-**Expand:** thêm bảng/cột/index mới theo cách code cũ vẫn chạy được. Tránh xóa hoặc rename trực tiếp đối tượng mà code cũ đang dùng.
+**Expand:** add new tables/columns/indexes so old code continues working. Avoid directly deleting or renaming objects used by old code.
 
-**Migrate:** triển khai code hỗ trợ cả schema cũ và mới; dual-write nếu cần; backfill dữ liệu cũ theo batch; xác minh số lượng và tính đúng đắn.
+**Migrate:** deploy code supporting both old and new schemas; dual-write if needed; backfill legacy data in batches; verify counts and correctness.
 
-**Contract:** sau khi mọi instance cũ đã được gỡ bỏ và không còn cần rollback về code cũ, mới xóa cột/bảng/index cũ.
+**Contract:** after all old instances are removed and rollback to old code is no longer needed, drop the legacy columns/tables/indexes.
 
-### 8.2. Vì sao không rename hoặc drop ngay?
+### 8.2. Why Not Rename or Drop Immediately?
 
-Giả sử app v1 truy vấn `environment_name`. Nếu migration rename cột thành `environment` trước khi mọi instance v1 dừng, request từ instance cũ sẽ lỗi. Nếu deploy app v2 trước migration, code mới truy vấn cột chưa tồn tại và cũng lỗi.
+Suppose app v1 queries `environment_name`. If a migration renames the column to `environment` before all v1 instances stop, requests from old instances will fail. If app v2 is deployed before the migration, new code queries a nonexistent column and also fails.
 
-Expand–contract tạo một giai đoạn schema chứa cả hai cấu trúc, cho phép code cũ và code mới cùng hoạt động trong lúc rollout.
+Expand–contract establishes a phase where the schema contains both structures, allowing old and new code to operate concurrently during rollout.
 
-## 9. Backfill dữ liệu lớn
+## 9. Backfilling Large Datasets
 
-Migration schema và data backfill có đặc điểm vận hành khác nhau:
+Schema migrations and data backfills have different operational characteristics:
 
-- **Schema migration:** thêm cột, bảng, index hoặc constraint; thường cần hoàn tất trước khi code mới dùng cấu trúc.
-- **Data backfill:** đọc và chuyển đổi nhiều bản ghi hiện có; có thể mất nhiều phút/giờ và gây tải lên database.
+- **Schema migration:** adds columns, tables, indexes, or constraints; typically must finish before new code uses the structure.
+- **Data backfill:** reads and transforms many existing records; can take minutes/hours and place load on the database.
 
-Với bảng nhỏ, backfill có thể nằm trong migration nếu transaction và thời gian chạy được kiểm soát. Với bảng lớn, nên tách thành job có thể chạy lại:
+For small tables, backfills can live inside a migration if transactions and runtime are controlled. For large tables, separate them into retryable jobs:
 
-1. Chia dữ liệu thành batch theo primary key hoặc cursor ổn định.
-2. Mỗi batch xử lý số lượng giới hạn.
-3. Ghi checkpoint hoặc watermark để biết đã tới đâu.
-4. Thiết kế thao tác idempotent để chạy lại không làm sai dữ liệu.
-5. Giới hạn tốc độ để không cạnh tranh connection với request production.
-6. Ghi progress, số bản ghi thành công và số lỗi.
-7. Có thể pause/resume và retry những bản ghi lỗi.
+1. Split data into batches by primary key or stable cursor.
+2. Process a bounded count per batch.
+3. Record a checkpoint or watermark to track progress.
+4. Design operations to be idempotent so reruns do not corrupt data.
+5. Throttle rate to avoid competing for connections with production requests.
+6. Log progress, succeeded count, and error count.
+7. Support pausing/resuming and retrying failed records.
 
-Không chạy một câu lệnh update toàn bảng trong startup của mọi backend replica nếu nó có thể khóa bảng lâu hoặc làm readiness timeout. Tác vụ backfill lớn nên được vận hành như một job có lịch, có giám sát và có quyền database phù hợp.
+Do not run a full-table update statement during startup of every backend replica if it can lock the table for a long time or cause readiness timeouts. Large backfills should be operated as scheduled, monitored jobs with appropriate database permissions.
 
-### 9.1. Ví dụ backfill theo batch
+### 9.1. Batch Backfill Example
 
-Ví dụ minh họa cách xử lý theo dải ID:
+Illustrative example processing by ID range:
 
 ~~~ts
 import type { Knex } from 'knex';
@@ -375,146 +375,146 @@ async function backfillEnvironment(knex: Knex) {
 }
 ~~~
 
-Đây là khung minh họa, cần điều chỉnh theo kiểu primary key, thứ tự sort và mức tải của database thực tế. Điều kiện `whereNull('environment')` giúp chạy lại không ghi đè dữ liệu đã được chuyển đổi hoặc cập nhật bởi code mới.
+This is an illustrative skeleton and must be adapted to your primary key type, sort order, and actual database load. The `whereNull('environment')` condition ensures reruns do not overwrite data already converted or updated by new code.
 
-Nếu bảng có ID không tuần tự hoặc dữ liệu được thêm trong khi backfill, cần xác định snapshot/cutoff hoặc dùng watermark và một lượt reconciliation cuối để không bỏ sót bản ghi mới.
+If a table has non-sequential IDs or records are inserted during backfill, define a snapshot/cutoff or use a watermark plus a final reconciliation pass so no new records are missed.
 
-## 10. Chọn thời điểm chạy migration
+## 10. Choosing Migration Execution Timing
 
-Có hai mô hình triển khai phổ biến.
+There are two common deployment patterns.
 
-### 10.1. Migration trong plugin startup
+### 10.1. Migrations at Plugin Startup
 
-Plugin gọi `knex.migrate.latest()` trong `init`. Ưu điểm:
+The plugin calls `knex.migrate.latest()` inside `init`. Pros:
 
-- Đơn giản, không cần bước triển khai riêng.
-- Plugin không đăng ký route trước khi schema sẵn sàng.
-- Knex lock bảo vệ các process cùng chạy migration.
-- Phù hợp plugin nhỏ, migration nhanh và tương thích ngược.
+- Simple, no extra deployment step needed.
+- Plugin does not register routes before the schema is ready.
+- Knex locks protect processes running migrations concurrently.
+- Fits small plugins with fast, backward-compatible migrations.
 
-Hạn chế:
+Cons:
 
-- Nhiều replica có thể cùng chờ lock.
-- Startup/readiness có thể bị kéo dài bởi migration.
-- App runtime cần quyền DDL trên database.
-- Khó kiểm soát riêng thời gian chạy migration và rollout ứng dụng.
+- Multiple replicas may wait on the lock concurrently.
+- Startup/readiness probes can be delayed by migrations.
+- App runtime needs DDL privileges on the database.
+- Harder to control migration timing separately from application rollout.
 
-### 10.2. Migration job riêng trong pipeline
+### 10.2. Dedicated Migration Job in the Pipeline
 
-Pipeline chạy một job duy nhất dùng cùng release artifact để áp dụng migration trước khi cập nhật backend replicas.
+The pipeline runs a single job using the same release artifact to apply migrations before updating backend replicas.
 
-Ưu điểm:
+Pros:
 
-- Chủ động chọn thời điểm và giới hạn concurrency.
-- Có log, approval, timeout và kết quả riêng.
-- Có thể dùng database credential chỉ có quyền DDL cho migration job.
-- Backend runtime có thể chỉ cần quyền đọc/ghi dữ liệu sau khi schema sẵn sàng.
-- Phù hợp schema lớn, nhiều replica hoặc cần release có kiểm soát.
+- Full control over timing and concurrency limits.
+- Dedicated logs, approvals, timeouts, and outcomes.
+- Can use database credentials restricted to DDL privileges for the migration job.
+- Backend runtime may only need read/write data permissions once the schema is ready.
+- Fits large schemas, multiple replicas, or controlled releases.
 
-Hạn chế là pipeline phải bảo đảm migration job hoàn tất trước khi deploy code cần schema mới. Cần xử lý rõ khi job thất bại và không tiếp tục rollout app.
+Cons: the pipeline must guarantee the migration job completes before deploying code needing the new schema. Failure handling must explicitly halt the app rollout.
 
-### 10.3. Khuyến nghị lựa chọn
+### 10.3. Selection Recommendations
 
-| Tình huống | Mô hình phù hợp |
+| Scenario | Suitable Model |
 | --- | --- |
-| Local development, plugin nhỏ | Migration trong startup |
-| Một backend replica, migration nhanh | Startup migration có thể phù hợp |
-| Nhiều replica production | Migration job riêng thường dễ kiểm soát hơn |
-| Backfill lớn hoặc DDL lâu | Job chuyên biệt, có checkpoint/monitoring |
-| Database read-only với app runtime | Migration job riêng và `migrations.skip` nếu plugin hỗ trợ |
-| Thay đổi phá vỡ tương thích | Expand–contract hoặc maintenance window có kế hoạch |
+| Local development, small plugins | Startup migrations |
+| Single backend replica, fast migrations | Startup migrations can work |
+| Multi-replica production | Dedicated migration job is usually easier to control |
+| Large backfills or slow DDL | Dedicated job with checkpoints/monitoring |
+| Read-only database for app runtime | Dedicated migration job and `migrations.skip` if supported by plugin |
+| Breaking changes | Expand–contract or planned maintenance window |
 
-Dù chọn mô hình nào, chỉ nên có một quy trình release chịu trách nhiệm xác nhận schema đã đạt version cần thiết trước khi bật code mới.
+Whichever model you choose, a single release workflow should be responsible for verifying the schema has reached the required version before enabling new code.
 
-## 11. Đồng bộ migration với release pipeline
+## 11. Synchronizing Migrations with the Release Pipeline
 
-Một release production nên có thứ tự rõ ràng:
+A production release should follow a clear order:
 
-1. **Build:** build frontend/backend artifact và đóng gói migration files.
-2. **Validate:** chạy lint, test, kiểm tra migration list và compatibility.
-3. **Backup:** xác nhận backup/snapshot database gần nhất và khả năng restore.
-4. **Preflight:** kiểm tra kết nối, quyền database, dung lượng, lock và thời gian dự kiến.
-5. **Migrate:** chạy migration job hoặc cho plugin startup chạy migration theo policy.
-6. **Verify schema:** kiểm tra migration history, bảng/cột/index và số lượng dữ liệu cần thiết.
-7. **Deploy app:** rollout backend trước hoặc cùng frontend theo compatibility contract.
-8. **Canary:** kiểm tra API, log, error rate, query và dữ liệu mới.
-9. **Complete:** mở rộng rollout và cập nhật release record.
+1. **Build:** build frontend/backend artifacts and package migration files.
+2. **Validate:** run lint, tests, check migration list, and verify compatibility.
+3. **Backup:** confirm the latest database backup/snapshot and restore capability.
+4. **Preflight:** check connectivity, database privileges, disk space, locks, and estimated duration.
+5. **Migrate:** execute the migration job or let plugin startup run migrations per policy.
+6. **Verify schema:** verify migration history, tables/columns/indexes, and required record counts.
+7. **Deploy app:** roll out backend before or with frontend per compatibility contract.
+8. **Canary:** check APIs, logs, error rates, queries, and new data.
+9. **Complete:** expand rollout and update the release record.
 
-### 11.1. Release manifest
+### 11.1. Release Manifest
 
-Nên lưu cùng release:
+Store alongside each release:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Application version | `devops-backstage-2026.11.30.2` |
 | Plugin package version | `@internal/plugin-release-history-backend@1.4.0` |
 | Database engine | PostgreSQL |
 | Required schema | `release-history: 20261115120000` |
-| Migration artifact | SHA hoặc image digest chứa migration files |
-| Migration mode | startup hoặc dedicated job |
-| Compatibility | App v1.4 tương thích schema S2/S3 |
-| Rollback target | App v1.3 tương thích schema S2 |
+| Migration artifact | SHA or image digest containing migration files |
+| Migration mode | startup or dedicated job |
+| Compatibility | App v1.4 compatible with schema S2/S3 |
+| Rollback target | App v1.3 compatible with schema S2 |
 | Verification | migration list + smoke test |
 
-Schema version có thể được xác định từ migration ledger của Knex; release manifest giúp biết phiên bản ứng dụng nào yêu cầu migration nào và phiên bản nào còn tương thích.
+Schema version can be determined from Knex's migration ledger; the release manifest identifies which application version requires which migration and which versions remain compatible.
 
-### 11.2. Kiểm soát rollout khi migration thất bại
+### 11.2. Controlling Rollout When a Migration Fails
 
-Nếu migration job thất bại:
+If the migration job fails:
 
-- Không tiếp tục deploy app version phụ thuộc schema mới.
-- Giữ app version hiện tại nếu schema vẫn tương thích.
-- Thu thập migration name, error, transaction status và lock state.
-- Xác minh migration đã rollback transaction hay để lại thay đổi một phần.
-- Sửa lỗi bằng migration mới hoặc forward-fix theo tình trạng database.
-- Chỉ chạy lại khi đã xác nhận trạng thái schema và lock.
+- Do not proceed with deploying the app version that depends on the new schema.
+- Keep the current app version running if the schema remains compatible.
+- Collect migration name, error, transaction status, and lock state.
+- Verify whether the migration rolled back its transaction or left partial changes.
+- Fix the issue via a new migration or forward-fix matching database state.
+- Only rerun after confirming schema and lock state.
 
-Không xóa migration ledger row để ép chạy lại nếu chưa hiểu thay đổi đã được áp dụng tới đâu. Cần đối chiếu schema thực tế với migration history trước khi can thiệp.
+Do not delete rows from the migration ledger to force a rerun without understanding how far changes were applied. Reconcile actual schema against migration history before intervening.
 
-## 12. Rollback ứng dụng và rollback database
+## 12. Application Rollback vs. Database Rollback
 
-Rollback app và rollback schema là hai quyết định khác nhau:
+App rollback and schema rollback are two separate decisions:
 
-| Tình huống | Hướng xử lý |
+| Situation | Approach |
 | --- | --- |
-| App mới lỗi, schema vẫn backward-compatible | Rollback app, giữ schema mở rộng |
-| Migration thêm nullable column/table | Thường có thể giữ schema mới khi rollback app |
-| Migration đã backfill dữ liệu | Giữ dữ liệu mới; không xóa ngược nếu app cũ không bị ảnh hưởng |
-| Migration drop/rename cột cũ | Không thể rollback app cũ an toàn nếu schema không còn cột đó |
-| Migration chuyển đổi dữ liệu mất thông tin | Cần backup/restore hoặc forward-fix; `down` có thể không khôi phục được dữ liệu |
+| New app fails, schema stays backward-compatible | Roll back app, keep expanded schema |
+| Migration added nullable column/table | Usually safe to keep new schema when rolling back app |
+| Migration already backfilled data | Keep new data; do not reverse-delete if old app is unaffected |
+| Migration dropped/renamed old column | Cannot safely roll back old app if schema no longer has that column |
+| Migration transformed data destructively | Requires backup/restore or forward-fix; `down` may not restore lost data |
 
-Trong production, ưu tiên **roll forward** khi migration đã thay đổi dữ liệu hoặc đã có app mới ghi dữ liệu. Migration `down` hữu ích trong development/test và cho một số thay đổi schema đảo ngược đơn giản, nhưng không thay thế backup.
+In production, prefer **roll forward** when a migration has modified data or new app instances have already written data. `down` migrations are useful in development/test and for simple reversible schema changes, but they do not replace backups.
 
-Trước release có DDL nguy hiểm:
+Before releases with risky DDL:
 
-- Backup/snapshot và thử restore.
-- Đánh giá lock duration, table size và index build.
-- Kiểm tra migration trên bản sao dữ liệu gần production.
-- Xác định app versions tương thích trước/sau migration.
-- Chuẩn bị forward-fix nếu không thể rollback an toàn.
+- Take a backup/snapshot and test restore.
+- Assess lock duration, table size, and index builds.
+- Test migrations on a near-production copy of the data.
+- Identify compatible app versions before/after the migration.
+- Prepare a forward-fix if safe rollback is not possible.
 
-Không chạy `rollback --all` trên production như cách khắc phục mặc định. Lệnh đó có thể xóa cấu trúc cần thiết hoặc làm mất dữ liệu.
+Do not run `rollback --all` in production as a default recovery step. That command can destroy required structures or cause data loss.
 
-## 13. Kiểm thử migration
+## 13. Testing Migrations
 
-Mỗi thay đổi schema cần được kiểm tra từ cả database mới và database đã có dữ liệu:
+Every schema change should be tested from both a fresh database and an existing populated database:
 
-| Kiểm thử | Mục tiêu |
+| Test | Goal |
 | --- | --- |
-| Fresh install | Toàn bộ migration chạy từ database trống |
-| Upgrade path | Database từ release cũ nâng cấp tới schema mới |
-| Migration history | Knex nhận đúng migration đã chạy và còn pending |
-| Data integrity | Số lượng, quan hệ và giá trị sau migration đúng |
-| Idempotent backfill | Chạy lại job không làm hỏng dữ liệu |
-| Rollback dev/test | `down` đưa schema về trạng thái mong đợi |
-| Compatibility | Code cũ hoạt động với schema expand |
-| Multi-replica | Nhiều process không chạy đồng thời cùng batch ngoài ý muốn |
-| Database dialect | Migration chạy trên engine production |
-| Performance | Thời gian và lock duration chấp nhận được |
+| Fresh install | All migrations run from an empty database |
+| Upgrade path | Database from older release upgrades to new schema |
+| Migration history | Knex accurately records executed and pending migrations |
+| Data integrity | Row counts, relations, and values are accurate after migration |
+| Idempotent backfill | Re-running the job does not corrupt data |
+| Dev/test rollback | `down` returns schema to expected state |
+| Compatibility | Old code works against the expanded schema |
+| Multi-replica | Multiple processes do not unexpectedly run the same batch concurrently |
+| Database dialect | Migrations run on the production engine |
+| Performance | Execution time and lock duration are acceptable |
 
-### 13.1. Dùng Knex để kiểm tra migration
+### 13.1. Using Knex to Inspect Migrations
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ~~~sh
 knex migrate:list
@@ -522,34 +522,34 @@ knex migrate:latest
 knex migrate:rollback
 ~~~
 
-Chỉ chạy rollback trong database test/development hoặc môi trường đã có kế hoạch rõ. Trong production, migration job nên ghi lại tên migration đã chạy, batch, thời gian bắt đầu/kết thúc và kết quả.
+Run rollbacks only in test/development databases or environments with an explicit plan. In production, migration jobs should record executed migration names, batch, start/end times, and outcomes.
 
-### 13.2. Test với backend test utilities
+### 13.2. Testing with Backend Test Utilities
 
-Backstage có `@backstage/backend-test-utils` và `TestDatabases` để kiểm thử plugin với database test. Có thể:
+Backstage provides `@backstage/backend-test-utils` and `TestDatabases` to test plugins against test databases. You can:
 
-- Khởi tạo plugin bằng test backend harness.
-- Dùng SQLite cho test nhanh.
-- Chạy thêm PostgreSQL Testcontainer nếu PostgreSQL là production engine.
-- Kiểm tra migration từ trạng thái trống.
-- Tạo schema version cũ rồi áp dụng migration mới.
-- Xác minh query/service vẫn hoạt động sau migration.
+- Boot the plugin using the test backend harness.
+- Use SQLite for fast tests.
+- Run additional PostgreSQL Testcontainers if PostgreSQL is your production engine.
+- Test migrations from a clean slate.
+- Create an older schema version and then apply new migrations.
+- Verify queries/services continue working after migrations.
 
-SQLite và PostgreSQL có khác biệt về DDL, locking, type và index. Test SQLite không đủ để chứng minh migration PostgreSQL production sẽ an toàn.
+SQLite and PostgreSQL differ in DDL, locking, types, and indexes. SQLite tests alone are insufficient to prove production PostgreSQL migrations will be safe.
 
-## 14. Tối ưu migration cho database production
+## 14. Optimizing Migrations for Production Databases
 
-Một số thay đổi cần cân nhắc theo kích thước bảng và engine:
+Certain changes require care depending on table size and engine:
 
-- Thêm nullable column thường dễ triển khai hơn thêm NOT NULL ngay lập tức.
-- Backfill theo batch thay vì cập nhật hàng triệu row trong một transaction dài.
-- Tạo index trên bảng lớn cần đánh giá lock; PostgreSQL có `CREATE INDEX CONCURRENTLY` nhưng thao tác này không chạy trong transaction mặc định.
-- Khi một migration phải chạy ngoài transaction, khai báo rõ cấu hình transaction cho migration đó và test riêng.
-- Tránh thay đổi kiểu dữ liệu hoặc constraint trong cùng release với nhiều thay đổi code khó rollback.
-- Dùng timeout phù hợp cho lock và statement; theo dõi replication lag nếu database có replica.
-- Chạy migration khi tải thấp nếu DDL có thể ảnh hưởng latency.
+- Adding nullable columns is usually easier to deploy than adding `NOT NULL` immediately.
+- Backfill in batches rather than updating millions of rows in one long transaction.
+- Creating indexes on large tables requires evaluating locks; PostgreSQL offers `CREATE INDEX CONCURRENTLY`, though it cannot run inside a default transaction.
+- When a migration must run outside a transaction, explicitly declare its transaction configuration and test separately.
+- Avoid changing column types or constraints in the same release as complex hard-to-rollback code changes.
+- Use appropriate lock and statement timeouts; monitor replication lag if the database has replicas.
+- Run migrations during low traffic when DDL may impact latency.
 
-Ví dụ Knex migration cần tắt transaction cho một thao tác PostgreSQL đặc thù:
+Example Knex migration disabling transactions for a PostgreSQL-specific operation:
 
 ~~~js
 exports.up = async function up(knex) {
@@ -567,87 +567,87 @@ exports.down = async function down(knex) {
 exports.config = { transaction: false };
 ~~~
 
-Đây là ví dụ riêng cho PostgreSQL. Không copy nguyên câu lệnh sang SQLite/MySQL. Trước khi dùng, kiểm tra phiên bản PostgreSQL, quyền, khả năng chạy đồng thời và cách Knex xử lý transaction trong môi trường của bạn.
+This example is specific to PostgreSQL. Do not copy these statements verbatim to SQLite/MySQL. Before using, verify your PostgreSQL version, privileges, concurrency behavior, and how Knex handles transactions in your environment.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Plugin không tìm thấy migration directory | Migration files không nằm trong package artifact hoặc resolve path sai | Kiểm tra `resolvePackagePath` và `package.json` files |
-| App báo thiếu table/column sau deploy | Migration chưa chạy hoặc bị skip | Kiểm tra `database.migrations?.skip` và Knex migration history |
-| Nhiều replica chờ startup | Các instance cùng chạy `migrate.latest()` hoặc migration dài | Xem lock; cân nhắc migration job riêng |
-| Migration báo already locked | Process trước crash hoặc lock chưa được giải phóng | Xác minh không có migration đang chạy rồi mới unlock |
-| Migration chạy local nhưng fail production | Khác database engine, quyền hoặc DDL behavior | Test trên cùng engine và quyền tương tự production |
-| App cũ lỗi sau migration | Schema thay đổi không backward-compatible | Roll forward schema compatible hoặc rollback app chỉ khi schema cho phép |
-| Migration history khác schema thật | File migration bị sửa/xóa hoặc can thiệp ledger | Đối chiếu schema và ledger, lập kế hoạch repair có kiểm soát |
-| Backfill chạy quá lâu | Batch lớn, thiếu index hoặc lock contention | Giảm batch, thêm checkpoint, đo query plan và chạy job riêng |
-| Data mới bị ghi đè khi backfill | Backfill không idempotent hoặc không có điều kiện | Dùng điều kiện cập nhật, cutoff và reconciliation |
-| Rollback làm mất dữ liệu | `down` drop bảng/cột sau khi app đã ghi dữ liệu mới | Ưu tiên forward-fix/restore; không rollback tự động |
-| Package phát hành thiếu migration files | `files` whitelist chỉ gồm `dist` | Thêm `migrations` vào package files và kiểm tra artifact |
+| Plugin cannot find migrations directory | Migration files missing from package artifact or wrong resolve path | Check `resolvePackagePath` and `package.json` `files` |
+| App reports missing table/column after deploy | Migrations did not run or were skipped | Check `database.migrations?.skip` and Knex migration history |
+| Multiple replicas hang at startup | Instances running `migrate.latest()` together or slow migration | Check locks; consider a dedicated migration job |
+| Migration reports already locked | Previous process crashed or lock wasn't released | Verify no migration is running before unlocking |
+| Migration works locally but fails in production | Different database engine, privileges, or DDL behavior | Test on the same engine and privileges as production |
+| Old app errors after migration | Non-backward-compatible schema change | Roll forward compatible schema or roll back app only if schema permits |
+| Migration history differs from actual schema | Migration file edited/deleted or ledger modified | Reconcile schema and ledger; plan controlled repair |
+| Backfill runs too long | Large batches, missing index, or lock contention | Reduce batch size, add checkpoints, inspect query plan, run as separate job |
+| New data overwritten by backfill | Non-idempotent backfill or missing guard condition | Use conditional updates, cutoff, and reconciliation |
+| Rollback causes data loss | `down` dropped tables/columns after new app wrote data | Prefer forward-fix/restore; avoid automatic rollback |
+| Released package missing migration files | `files` whitelist only includes `dist` | Add `migrations` to package `files` and verify artifact |
 
-### Quy trình chẩn đoán
+### Diagnostic Workflow
 
-1. Ghi nhận application version, plugin package version và database engine.
-2. Kiểm tra backend log để tìm migration name và lỗi đầu tiên.
-3. Đọc Knex migration list/history.
-4. Kiểm tra schema thực tế trong database.
-5. Xác minh lock table và process migration đang chạy.
-6. Đối chiếu migration artifact trong image/package.
-7. Xác định app versions đang chạy có tương thích với schema hiện tại không.
-8. Chọn forward-fix, rollback app hoặc restore theo dữ liệu thực tế.
-9. Chỉ tiếp tục rollout khi migration và smoke test đã đạt.
+1. Record application version, plugin package version, and database engine.
+2. Check backend logs for the migration name and first error.
+3. Read Knex migration list/history.
+4. Inspect the actual schema in the database.
+5. Check the lock table and active migration processes.
+6. Verify migration artifacts inside the image/package.
+7. Determine whether running app versions are compatible with the current schema.
+8. Choose forward-fix, app rollback, or restore based on actual data state.
+9. Proceed with rollout only after migrations and smoke tests pass.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-**Tình huống:** Plugin `release-history` của DEVOPS_BACKSTAGE lưu lịch sử release trong PostgreSQL. Phiên bản v1 dùng cột `environment_name`. Phiên bản v2 muốn đổi sang `environment` và bổ sung `status`. Portal chạy ba backend replicas và dùng rolling deployment.
+**Scenario:** The `release-history` plugin of DEVOPS_BACKSTAGE stores release history in PostgreSQL. Version v1 uses the `environment_name` column. Version v2 wants to switch to `environment` and add `status`. The portal runs three backend replicas and uses rolling deployments.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Cấu hình Database Service cho PostgreSQL.
-2. Tạo migration ban đầu để tạo bảng `release_history`.
-3. Tạo migration expand thêm cột `environment` nullable và `status` nullable.
-4. Cập nhật code v2 để đọc fallback và dual-write hai cột môi trường.
-5. Viết backfill job theo batch, có checkpoint và điều kiện idempotent.
-6. Kiểm thử v1 với schema expand S2.
-7. Kiểm thử v2 với cả dữ liệu cũ và dữ liệu mới.
-8. Triển khai migration job trước khi rolling deploy v2.
-9. Xác minh Knex migration history và data integrity sau backfill.
-10. Chuyển code sang chỉ đọc cột mới trong release kế tiếp.
-11. Chỉ tạo contract migration drop cột cũ sau khi v1 không còn instance và rollback window đã kết thúc.
-12. Thử rollback app v2 về v1 khi schema vẫn còn cả hai cột.
-13. Kiểm thử migration trên PostgreSQL Testcontainer.
-14. Viết runbook xử lý migration lock và migration failure.
+1. Configure Database Service for PostgreSQL.
+2. Create the initial migration creating the `release_history` table.
+3. Create an expand migration adding nullable `environment` and nullable `status` columns.
+4. Update v2 code to read with fallback and dual-write both environment columns.
+5. Write a batch backfill job with checkpoints and idempotent conditions.
+6. Test v1 against expand schema S2.
+7. Test v2 with both old and new data.
+8. Run the migration job prior to rolling deploy of v2.
+9. Verify Knex migration history and data integrity after backfill.
+10. Switch code to read only the new column in the next release.
+11. Create the contract migration dropping the old column only after no v1 instances remain and the rollback window ends.
+12. Test rolling back app v2 to v1 while the schema still retains both columns.
+13. Test migrations on a PostgreSQL Testcontainer.
+14. Write a runbook handling migration locks and migration failures.
 
-**Tiêu chí hoàn thành:** Không có thời điểm nào app v1 chạy trên schema đã xóa cột cũ; dữ liệu cũ được backfill đầy đủ; migration job chỉ chạy một lần theo release; code và schema có compatibility matrix; rollback app không cần rollback schema trong giai đoạn expand.
+**Completion criteria:** At no point does app v1 run against a schema with the old column dropped; legacy data is fully backfilled; the migration job runs once per release; code and schema have a compatibility matrix; rolling back the app does not require rolling back the schema during the expand phase.
 
-## 17. Checklist trước production
+## 17. Pre-Production Checklist
 
-- [ ] Database Service được cấu hình cho database bền vững.
-- [ ] Không dùng SQLite in-memory làm database production.
-- [ ] Plugin sở hữu schema và migration của riêng mình.
-- [ ] Migration file có tên duy nhất, có thứ tự và không sửa sau khi phát hành.
-- [ ] `up` và `down` được kiểm tra trong môi trường test.
-- [ ] Migration files được đóng gói trong package artifact.
-- [ ] Plugin dùng `resolvePackagePath` để tìm migration directory.
-- [ ] `database.migrations?.skip` chỉ bật khi migration được quản lý ở nơi khác.
-- [ ] Schema migration hoàn tất trước khi code mới phụ thuộc schema được rollout.
-- [ ] App versions đang cùng chạy tương thích với schema hiện tại.
-- [ ] Thay đổi breaking dùng expand–migrate–contract.
-- [ ] Backfill lớn có batch, checkpoint, retry và monitoring.
-- [ ] Migration lock/transaction và timeout được hiểu rõ.
-- [ ] DDL trên bảng lớn được kiểm tra lock duration.
-- [ ] Backup/snapshot và restore procedure đã được xác minh.
-- [ ] Rollback app và rollback database có kế hoạch riêng.
-- [ ] Có migration job riêng khi production cần kiểm soát rollout.
-- [ ] CI kiểm tra fresh install, upgrade path và production database dialect.
-- [ ] Release manifest ghi app version, plugin version và required schema.
-- [ ] Có runbook migration failure, stale lock và forward-fix.
+- [ ] Database Service is configured for a persistent database.
+- [ ] In-memory SQLite is not used as the production database.
+- [ ] The plugin owns its own schema and migrations.
+- [ ] Migration files have unique, ordered names and are not edited after release.
+- [ ] `up` and `down` are tested in a test environment.
+- [ ] Migration files are packaged inside the package artifact.
+- [ ] Plugin uses `resolvePackagePath` to locate the migrations directory.
+- [ ] `database.migrations?.skip` is enabled only when migrations are managed elsewhere.
+- [ ] Schema migrations finish before rolling out code depending on the schema.
+- [ ] Concurrently running app versions are compatible with the current schema.
+- [ ] Breaking changes use expand–migrate–contract.
+- [ ] Large backfills use batches, checkpoints, retries, and monitoring.
+- [ ] Migration locks/transactions and timeouts are well understood.
+- [ ] DDL on large tables is checked for lock duration.
+- [ ] Backup/snapshot and restore procedures are verified.
+- [ ] App rollback and database rollback have separate plans.
+- [ ] A dedicated migration job is used when production requires rollout control.
+- [ ] CI tests fresh install, upgrade path, and production database dialect.
+- [ ] Release manifest records app version, plugin version, and required schema.
+- [ ] Runbooks exist for migration failures, stale locks, and forward-fixes.
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-Backstage Database Service cung cấp Knex client theo scope plugin, nhưng plugin chịu trách nhiệm quản lý schema migration. Knex migration history ghi nhận thay đổi đã chạy; migration lock giúp tránh nhiều process áp dụng cùng batch đồng thời. Phiên bản ứng dụng và phiên bản schema phải được quản lý như hai trục riêng: mỗi release cần biết code tương thích với schema nào. Khi rolling deployment, dùng **expand–migrate–contract** để code cũ và mới cùng chạy được trong giai đoạn chuyển đổi; backfill dữ liệu lớn theo batch và có thể chạy lại; chỉ contract sau khi instance cũ và rollback window đã kết thúc. Với DEVOPS_BACKSTAGE, đồng bộ migration artifact, release manifest, backup, verification và rollout gate giúp nâng cấp plugin mà không làm gián đoạn developer portal hoặc mất dữ liệu.
+Backstage Database Service supplies a plugin-scoped Knex client, but plugins are responsible for managing schema migrations. Knex migration history tracks applied changes; migration locks help prevent multiple processes from applying the same batch simultaneously. Application versions and schema versions must be managed as two separate axes: each release must know which schemas the code supports. During rolling deployments, use **expand–migrate–contract** so old and new code run together during transition; backfill large datasets in batches safely and retryably; contract only after old instances and the rollback window expire. For DEVOPS_BACKSTAGE, synchronizing migration artifacts, release manifests, backups, verification, and rollout gates lets you upgrade plugins without disrupting the developer portal or losing data.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Database Service](https://backstage.io/docs/backend-system/core-services/database/)
 - [Backstage — Persisting your TODOs](https://backstage.io/docs/golden-path/plugins/backend/persistence/)

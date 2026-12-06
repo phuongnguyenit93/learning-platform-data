@@ -1,222 +1,222 @@
-# Khoanh vùng thành phần thuộc trách nhiệm vận hành của nhóm
+# Scoping Components Under the Team's Operational Responsibility
 
-Trong Operational Readiness Review (ORR), một câu hỏi phải được trả lời rõ ràng là: **khi một thành phần trong dịch vụ production gặp sự cố, nhóm nào chịu trách nhiệm vận hành và nhóm nào hỗ trợ?** Câu trả lời không thể chỉ dựa vào việc nhóm nào viết mã nguồn. Một dịch vụ còn có tiến trình chạy nền, cơ sở dữ liệu, hàng đợi, cấu hình, hạ tầng triển khai, hệ thống quan sát và các dịch vụ phụ thuộc. Mỗi thành phần cần có người chịu trách nhiệm phù hợp với công việc thực tế mà thành phần đó đòi hỏi.
+In an Operational Readiness Review (ORR), one question must be answered clearly: **when a component in a production service fails, which team holds operational responsibility and which team provides support?** The answer cannot rely solely on who wrote the source code. A service also includes background processes, databases, queues, configurations, deployment infrastructure, observability systems, and dependent services. Each component needs an owner suited to the actual operational work that component demands.
 
-Khoanh vùng trách nhiệm vận hành giúp nhóm biết mình phải theo dõi điều gì, nhận cảnh báo nào, có quyền truy cập nào, cần chuẩn bị runbook nào và phải phối hợp với ai khi xảy ra sự cố. Kết quả của bài học này là một bản kiểm kê thành phần cùng ma trận trách nhiệm đủ rõ để đưa vào hồ sơ dịch vụ và dùng làm bằng chứng trong ORR.
+Scoping operational responsibility helps the team know what to monitor, which alerts to receive, what access permissions they need, which runbooks to prepare, and who to coordinate with during an incident. The outcome of this lesson is a component inventory and a responsibility matrix clear enough to include in the service profile and use as evidence in an ORR.
 
-## 1. Phân biệt ranh giới dịch vụ và ranh giới trách nhiệm
+## 1. Distinguishing service boundaries from responsibility boundaries
 
-**Ranh giới dịch vụ** mô tả những gì tạo nên dịch vụ và đường đi của một yêu cầu: điểm truy cập, ứng dụng, tiến trình nền, dữ liệu, tích hợp và nền tảng chạy dịch vụ. Ranh giới này trả lời câu hỏi “dịch vụ gồm những thành phần nào?”.
+**Service boundaries** describe what constitutes the service and the path of a request: entry points, applications, background processes, data, integrations, and the hosting platform. This boundary answers "which components make up the service?"
 
-**Ranh giới trách nhiệm vận hành** xác định nhóm chịu trách nhiệm cho từng hoạt động trong vòng đời production: triển khai, cấu hình, giám sát, xử lý cảnh báo, ứng phó sự cố, khôi phục, bảo mật và quản lý năng lực. Ranh giới này trả lời câu hỏi “ai phải hành động khi cần vận hành thành phần đó?”.
+**Operational responsibility boundaries** define which team is responsible for each activity in the production lifecycle: deployment, configuration, monitoring, alert handling, incident response, recovery, security, and capacity management. This boundary answers "who must act when operating that component?"
 
-Hai ranh giới có liên quan nhưng không nhất thiết trùng nhau. Nhóm phát triển có thể sở hữu mã nguồn và hành vi của một API, trong khi nhóm nền tảng vận hành cụm Kubernetes nơi API chạy. Với cơ sở dữ liệu được quản lý, nhóm dữ liệu có thể chịu trách nhiệm về dịch vụ cơ sở dữ liệu và sao lưu, còn nhóm ứng dụng chịu trách nhiệm về schema, truy vấn và khả năng tương thích của ứng dụng. Cần ghi rõ phần việc của mỗi bên thay vì gán toàn bộ thành phần cho một nhóm theo tên gọi.
+The two boundaries are related but do not necessarily overlap. The development team may own the code and behavior of an API, while the platform team operates the Kubernetes cluster where the API runs. For a managed database, the data team may own the database service and backups, while the application team owns the schema, queries, and application compatibility. Record each party's work explicitly instead of assigning an entire component to one team by name alone.
 
-Một thành phần được xem là đã có chủ sở hữu vận hành khi có thể xác định được:
+A component is considered to have an operational owner when you can identify:
 
-- Nhóm chịu trách nhiệm cuối cùng khi thành phần ảnh hưởng đến production.
-- Người hoặc kênh trực vận hành nhận cảnh báo và tiếp nhận sự cố.
-- Các hoạt động mà nhóm đó thực hiện, cùng những việc cần chuyển cho nhóm khác.
-- Quyền truy cập, công cụ và tài liệu cần thiết để thực hiện trách nhiệm.
-- Đầu mối phối hợp và quy trình chuyển cấp khi vượt quá phạm vi xử lý.
+- The team ultimately accountable when the component affects production.
+- The on-call person or channel receiving alerts and taking incidents.
+- The activities that team performs, along with work handed off to other teams.
+- The access permissions, tools, and documentation needed to carry out responsibilities.
+- Coordination contacts and escalation procedures when an issue exceeds their scope.
 
-## 2. Nguyên tắc xác định quyền sở hữu
+## 2. Principles for defining ownership
 
-### Một trách nhiệm phải có một đầu mối chịu trách nhiệm cuối cùng
+### Every responsibility must have one accountable owner
 
-Nhiều nhóm có thể cùng tham gia xử lý, nhưng mỗi hoạt động cần một nhóm hoặc vai trò chịu trách nhiệm cuối cùng (Accountable). Cụm từ “các nhóm cùng chịu trách nhiệm” không đủ để định tuyến cảnh báo hoặc quyết định trong sự cố. Nếu có nhiều bên tham gia, phải ghi rõ ai điều phối, ai thực hiện và ai được tham vấn.
+Multiple teams may participate in handling an issue, but each activity needs one ultimately accountable team or role (Accountable). Saying "teams share responsibility" is insufficient for routing alerts or making decisions during an incident. If multiple parties are involved, state clearly who coordinates, who executes, and who is consulted.
 
-### Gán trách nhiệm theo công việc vận hành
+### Assign responsibility based on operational work
 
-Không suy ra quyền sở hữu chỉ từ tên repository, sơ đồ tổ chức hoặc người tạo ra thành phần. Hãy xem ai có khả năng và quyền hạn để triển khai, thay đổi cấu hình, xem telemetry, khôi phục dữ liệu, xử lý lỗi và gọi hỗ trợ. Nếu một nhóm bị giao trách nhiệm nhưng không có quyền truy cập hoặc năng lực cần thiết, ranh giới đó chưa khả thi.
+Do not infer ownership solely from repository names, org charts, or who originally created the component. Check who has the capability and authority to deploy, modify configuration, view telemetry, restore data, handle errors, and engage support. If a team is assigned responsibility without the necessary access or capability, that boundary is not viable.
 
-### Tách trách nhiệm dịch vụ khỏi trách nhiệm nền tảng
+### Separate service responsibility from platform responsibility
 
-Nhóm sở hữu dịch vụ thường chịu trách nhiệm về hành vi ứng dụng, mức độ hoàn thành giao dịch, lỗi nghiệp vụ, SLI/SLO của dịch vụ và cách ứng dụng phản ứng khi phụ thuộc bị lỗi. Nhóm nền tảng thường chịu trách nhiệm về khả năng vận hành của nền tảng dùng chung như cụm chạy, mạng, hệ thống triển khai hoặc dịch vụ telemetry. Phạm vi thực tế phụ thuộc mô hình tổ chức; điều cần thiết là ghi rõ hợp đồng giữa hai bên.
+The service-owning team is typically responsible for application behavior, transaction completion, business errors, service SLIs/SLOs, and how the application reacts when dependencies fail. The platform team is typically responsible for the operability of shared platforms such as compute clusters, networking, deployment systems, or telemetry services. Actual scope depends on the organizational model; what matters is documenting the agreement between both sides.
 
-### Phụ thuộc bên ngoài vẫn cần chủ sở hữu nội bộ
+### External dependencies still need an internal owner
 
-Nhà cung cấp có thể chịu trách nhiệm vận hành hệ thống bên ngoài, nhưng nhóm sở hữu dịch vụ vẫn phải quản lý tích hợp: thông tin liên hệ hỗ trợ, timeout, retry, giới hạn sử dụng, theo dõi lỗi, phương án suy giảm chức năng và cách truyền thông khi nhà cung cấp gián đoạn. Không được để một phụ thuộc quan trọng xuất hiện trên sơ đồ mà không có nhóm nội bộ theo dõi tác động của nó.
+A vendor may operate an external system, but the service-owning team must still manage the integration: support contact info, timeouts, retries, usage limits, error tracking, degraded-mode fallbacks, and communication during vendor outages. Never leave a critical dependency on a diagram without an internal team tracking its impact.
 
-### Quyền sở hữu phải được duy trì khi dịch vụ thay đổi
+### Ownership must be maintained as the service evolves
 
-Thêm worker, chuyển cơ sở dữ liệu, đổi nhà cung cấp hoặc chuyển workload sang nền tảng mới đều có thể làm thay đổi trách nhiệm. Bản kiểm kê phải được cập nhật trong quy trình thay đổi kiến trúc và trước mỗi lần bàn giao vận hành quan trọng.
+Adding workers, migrating databases, switching vendors, or moving workloads to a new platform can all shift responsibilities. The inventory must be updated during architectural change processes and prior to every major operational handover.
 
-## 3. Kiểm kê toàn bộ thành phần tham gia vào production
+## 3. Inventorying all components involved in production
 
-Bắt đầu từ một luồng sử dụng thực tế và lần theo đường đi của yêu cầu đến khi hoàn tất. Đừng chỉ đọc danh sách repository: một repository có thể tạo ra nhiều workload, và một workload có thể phụ thuộc vào nhiều dịch vụ được quản lý độc lập.
+Start from an actual usage flow and trace the request path to completion. Do not just read a list of repositories: one repository can produce multiple workloads, and one workload can depend on multiple independently managed services.
 
-| Nhóm thành phần | Ví dụ cần kiểm kê | Câu hỏi vận hành |
+| Component category | Examples to inventory | Operational questions |
 |---|---|---|
-| Điểm truy cập | DNS, CDN, WAF, load balancer, ingress, API gateway | Ai quản lý định tuyến, chứng chỉ, giới hạn lưu lượng và xử lý lỗi tại điểm vào? |
-| Thành phần ứng dụng | API, web app, service, thư viện chạy cùng ứng dụng | Ai phát hành phiên bản, xử lý lỗi ứng dụng và chịu trách nhiệm về SLO dịch vụ? |
-| Tiến trình nền | Worker, consumer, scheduler, cron job | Ai theo dõi backlog, retry, dead-letter queue, lịch chạy và tác vụ bị treo? |
-| Dữ liệu và trạng thái | Database, object storage, cache, search index | Ai quản lý schema, dung lượng, sao lưu, khôi phục, tính nhất quán và vòng đời dữ liệu? |
-| Giao tiếp bất đồng bộ | Message broker, queue, event bus, topic | Ai vận hành broker; ai chịu trách nhiệm về producer, consumer, thứ tự và xử lý thông điệp lỗi? |
-| Nền tảng chạy | Kubernetes, VM, container runtime, service mesh | Ai quản lý cluster, node, scheduler, policy, nâng cấp và năng lực nền tảng? |
-| Cấu hình và bí mật | Environment, feature flag, secret, certificate | Ai phê duyệt thay đổi, cấp quyền, xoay vòng và xử lý cấu hình sai? |
-| Phân phối phần mềm | Repository, CI/CD, artifact registry, deployment pipeline | Ai duy trì pipeline, quyền phát hành, rollback và tính toàn vẹn của artifact? |
-| Quan sát và cảnh báo | Log, metric, trace, dashboard, alert rule | Ai bảo đảm tín hiệu tồn tại, ngưỡng có ý nghĩa và cảnh báo đến đúng người trực? |
-| Bảo mật và liên tục | IAM, audit log, backup, restore, disaster recovery | Ai xử lý quyền truy cập, bản vá, kiểm tra khôi phục và kế hoạch phục hồi? |
-| Phụ thuộc bên ngoài | Payment API, email/SMS provider, SaaS, dịch vụ đối tác | Ai theo dõi tình trạng, quản lý hợp đồng hỗ trợ và kích hoạt phương án dự phòng? |
+| Entry points | DNS, CDN, WAF, load balancer, ingress, API gateway | Who manages routing, certificates, rate limits, and edge error handling? |
+| Application components | API, web app, service, co-deployed libraries | Who releases versions, handles application errors, and owns service SLOs? |
+| Background processes | Worker, consumer, scheduler, cron job | Who monitors backlog, retries, dead-letter queues, schedules, and stuck jobs? |
+| Data and state | Database, object storage, cache, search index | Who manages schema, capacity, backups, restores, consistency, and data lifecycle? |
+| Asynchronous messaging | Message broker, queue, event bus, topic | Who operates the broker; who owns producers, consumers, ordering, and poison-message handling? |
+| Runtime platform | Kubernetes, VM, container runtime, service mesh | Who manages clusters, nodes, schedulers, policies, upgrades, and platform capacity? |
+| Configuration and secrets | Environment variables, feature flags, secrets, certificates | Who approves changes, grants permissions, rotates secrets, and handles misconfigurations? |
+| Software delivery | Repository, CI/CD, artifact registry, deployment pipeline | Who maintains pipelines, release permissions, rollbacks, and artifact integrity? |
+| Observability and alerting | Logs, metrics, traces, dashboards, alert rules | Who ensures signals exist, thresholds are meaningful, and alerts reach the right on-call? |
+| Security and continuity | IAM, audit logs, backup, restore, disaster recovery | Who handles access permissions, patches, restore testing, and recovery plans? |
+| External dependencies | Payment API, email/SMS provider, SaaS, partner services | Who monitors status, manages support contracts, and triggers fallback plans? |
 
-Với mỗi thành phần, ghi ít nhất tên và chức năng, môi trường hoặc workload sử dụng, mức độ quan trọng, nhóm sở hữu, các nhóm hỗ trợ và liên kết đến bằng chứng. Nếu một thành phần có nhiều phần vận hành độc lập, hãy tách thành các mục riêng. Ví dụ, “message broker” và “consumer của dịch vụ” không nên bị gộp nếu chúng do hai nhóm khác nhau vận hành.
+For each component, record at least its name and function, environment or workload using it, criticality, owning team, supporting teams, and links to evidence. If a component has multiple independently operated parts, split them into separate entries. For example, "message broker" and "service consumer" should not be merged if they are operated by two different teams.
 
-### Lần theo cả luồng đồng bộ và bất đồng bộ
+### Trace both synchronous and asynchronous flows
 
-Một API có thể trả về thành công sau khi ghi sự kiện vào queue, trong khi worker xử lý sự kiện vài phút sau đó. Nếu chỉ kiểm kê API, nhóm sẽ bỏ sót worker, queue, dead-letter queue và cơ chế phát lại thông điệp. Tương tự, một yêu cầu có thể đi qua CDN, WAF, ingress và API gateway trước khi đến ứng dụng. Các điểm trung gian này có thể thuộc nhóm vận hành khác và đều có thể gây gián đoạn.
+An API may return success after writing an event to a queue, while a worker processes the event minutes later. If you only inventory the API, the team will miss the worker, queue, dead-letter queue, and message replay mechanisms. Similarly, a request may traverse CDN, WAF, ingress, and API gateway before reaching the application. These intermediaries may belong to other operations teams and can all cause disruptions.
 
-Hãy kiểm tra cả đường đi bình thường lẫn đường đi khi lỗi: timeout, retry, failover, chuyển vùng, phát lại sự kiện, rollback và khôi phục dữ liệu. Thành phần chỉ xuất hiện trong kịch bản lỗi vẫn cần được ghi nhận nếu nó ảnh hưởng đến khả năng phục hồi.
+Examine both normal paths and failure paths: timeouts, retries, failover, regional switchover, event replay, rollbacks, and data recovery. Components that only appear in failure scenarios still need to be recorded if they affect recoverability.
 
-## 4. Phân loại mô hình sở hữu
+## 4. Classifying ownership models
 
-Có thể phân loại mỗi thành phần theo một trong bốn mô hình sau để tránh nhầm lẫn giữa “sở hữu dịch vụ” và “trực tiếp vận hành hạ tầng”.
+Each component can be classified under one of the following four models to avoid confusing "service ownership" with "direct infrastructure operation."
 
-| Mô hình | Ý nghĩa | Ví dụ |
+| Model | Meaning | Example |
 |---|---|---|
-| Nhóm dịch vụ trực tiếp vận hành | Nhóm sở hữu cả hành vi thành phần và các thao tác production được giao | Nhóm ứng dụng quản lý API, worker, cấu hình ứng dụng và cảnh báo lỗi nghiệp vụ |
-| Nhóm dịch vụ sở hữu, nhóm nền tảng vận hành | Nhóm dịch vụ chịu trách nhiệm kết quả của workload; nhóm nền tảng vận hành lớp hạ tầng dùng chung | Nhóm ứng dụng sở hữu deployment và SLO API; nhóm nền tảng quản lý Kubernetes cluster |
-| Nhóm chuyên trách vận hành thành phần dùng chung | Một nhóm nền tảng, dữ liệu hoặc bảo mật chịu trách nhiệm cho dịch vụ dùng chung; nhóm ứng dụng quản lý cách tích hợp và mức tiêu thụ | Nhóm dữ liệu vận hành database service; nhóm ứng dụng quản lý schema và truy vấn |
-| Nhà cung cấp bên ngoài | Nhà cung cấp vận hành hệ thống; một nhóm nội bộ vẫn sở hữu rủi ro tích hợp và điều phối | Nhà cung cấp vận hành payment API; nhóm thanh toán nội bộ theo dõi lỗi, timeout và phương án suy giảm |
+| Service team operates directly | The team owns both component behavior and assigned production operations | Application team manages API, workers, app config, and business error alerts |
+| Service team owns, platform team operates | The service team is accountable for workload outcomes; the platform team operates the shared infrastructure layer | Application team owns deployment and API SLOs; platform team manages Kubernetes cluster |
+| Dedicated team operates shared component | A platform, data, or security team owns the shared service; the application team manages integration and consumption | Data team operates database service; application team manages schema and queries |
+| External vendor | The vendor operates the system; an internal team still owns integration risk and coordination | Vendor operates payment API; internal payments team monitors errors, timeouts, and degradation plans |
 
-Nếu chưa xác định được mô hình, hãy ghi trạng thái “chưa có chủ sở hữu” và xử lý như một khoảng trống readiness. Không tự gán một nhóm chỉ vì nhóm đó đang gần thành phần nhất.
+If a model has not yet been determined, mark the status as "unowned" and treat it as a readiness gap. Never arbitrarily assign a team just because that team sits closest to the component.
 
-## 5. Lập ma trận trách nhiệm theo hoạt động
+## 5. Building an activity-based responsibility matrix
 
-Danh sách thành phần cho biết dịch vụ gồm những gì; ma trận trách nhiệm cho biết ai làm gì. Nên dùng RACI hoặc một bảng trách nhiệm tương đương:
+The component list tells you what makes up the service; the responsibility matrix tells you who does what. Use RACI or an equivalent responsibility table:
 
-- **R — Responsible:** trực tiếp thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng và bảo đảm công việc được hoàn tất. Mỗi hoạt động nên có đúng một A.
-- **C — Consulted:** được tham vấn trước hoặc trong khi thực hiện.
-- **I — Informed:** được thông báo về kết quả hoặc thay đổi.
+- **R — Responsible:** directly performs the work.
+- **A — Accountable:** ultimately accountable and ensures the work is completed. Each activity should have exactly one A.
+- **C — Consulted:** consulted before or during execution.
+- **I — Informed:** notified of results or changes.
 
-Ví dụ dưới đây minh họa một dịch vụ đặt hàng chạy trên Kubernetes, dùng PostgreSQL và queue. Tên nhóm chỉ mang tính minh họa; khi áp dụng cần thay bằng nhóm và vai trò thực tế của tổ chức.
+The example below illustrates an order service running on Kubernetes, using PostgreSQL and a queue. Team names are illustrative; when applying this, replace them with your organization's actual teams and roles.
 
-| Hoạt động | Nhóm dịch vụ đặt hàng | Nhóm nền tảng | Nhóm dữ liệu | Ghi chú về ranh giới |
+| Activity | Order Service Team | Platform Team | Data Team | Boundary Notes |
 |---|---:|---:|---:|---|
-| Sửa lỗi nghiệp vụ trong API và worker | A/R | I | C | Nhóm dịch vụ sở hữu hành vi ứng dụng |
-| Phát hành phiên bản ứng dụng | A/R | C | I | Nhóm nền tảng hỗ trợ cơ chế triển khai nếu cần |
-| Vận hành Kubernetes cluster và node | I | A/R | I | Nhóm dịch vụ vẫn theo dõi sức khỏe workload |
-| Quản lý schema và migration | A/R | I | C | Phối hợp với nhóm dữ liệu để tránh ảnh hưởng hệ thống dùng chung |
-| Sao lưu và khôi phục PostgreSQL service | I | I | A/R | Nhóm dịch vụ phải biết RPO/RTO và kiểm chứng khả năng khôi phục của ứng dụng |
-| Theo dõi backlog và xử lý thông điệp lỗi | A/R | C | I | Nhóm dịch vụ sở hữu logic consumer; chủ sở hữu broker hỗ trợ sự cố nền tảng |
-| Theo dõi tình trạng broker dùng chung | I | A/R | I | Nếu có nhóm messaging riêng, thay vai trò nền tảng bằng nhóm đó |
-| Cảnh báo SLO API và luồng đặt hàng | A/R | C | C | Cảnh báo phải đến đúng lịch trực của nhóm dịch vụ |
-| Nâng cấp hệ thống telemetry dùng chung | I | A/R | I | Nhóm dịch vụ vẫn duy trì dashboard và alert rule của dịch vụ |
-| Ứng phó sự cố toàn dịch vụ | A/R | R/C | R/C | Nhóm dịch vụ điều phối; nhóm chuyên trách xử lý phần thuộc phạm vi của họ |
+| Fix business bugs in API and worker | A/R | I | C | Service team owns application behavior |
+| Release application versions | A/R | C | I | Platform team supports deployment mechanisms if needed |
+| Operate Kubernetes cluster and nodes | I | A/R | I | Service team still monitors workload health |
+| Manage schema and migrations | A/R | I | C | Coordinate with data team to avoid impacting shared systems |
+| Back up and restore PostgreSQL service | I | I | A/R | Service team must know RPO/RTO and verify app recovery capability |
+| Monitor backlog and handle failed messages | A/R | C | I | Service team owns consumer logic; broker owner assists with platform incidents |
+| Monitor shared broker health | I | A/R | I | If there is a dedicated messaging team, replace platform role with that team |
+| Alert on API SLOs and order flow | A/R | C | C | Alerts must route to the service team's on-call schedule |
+| Upgrade shared telemetry system | I | A/R | I | Service team still maintains its own dashboards and alert rules |
+| Respond to service-wide incidents | A/R | R/C | R/C | Service team coordinates; specialist teams handle parts within their scope |
 
-Ma trận này không thay thế quy trình ứng phó sự cố. Nó giúp các nhóm thống nhất trước ai điều phối, ai thao tác trên thành phần và ai cần được thông báo. Nếu tổ chức có incident commander riêng, hãy ghi vai trò đó trong quy trình sự cố và liên kết từ ma trận.
+This matrix does not replace the incident response process. It helps teams agree beforehand on who coordinates, who operates on components, and who needs to be notified. If the organization has a dedicated incident commander, document that role in the incident process and link to it from the matrix.
 
-## 6. Ví dụ: xác định ranh giới cho một dịch vụ đặt hàng
+## 6. Example: defining boundaries for an order service
 
-Giả sử luồng đặt hàng gồm API nhận yêu cầu, PostgreSQL lưu đơn, queue phát sự kiện và worker gửi thông tin sang nhà cung cấp thanh toán. Bản đồ trách nhiệm có thể được mô tả như sau:
+Suppose the ordering flow consists of an API receiving requests, PostgreSQL storing orders, a queue publishing events, and a worker sending details to a payment provider. The responsibility map can be described as follows:
 
-| Thành phần | Chủ sở hữu vận hành | Phần việc của nhóm dịch vụ | Bên phối hợp |
+| Component | Operational Owner | Service Team's Work | Coordinating Parties |
 |---|---|---|---|
-| Order API và worker | Nhóm dịch vụ đặt hàng | Phát hành, theo dõi lỗi, xử lý retry, duy trì runbook và SLO | Nhóm nền tảng hỗ trợ runtime |
-| Kubernetes cluster | Nhóm nền tảng | Theo dõi trạng thái pod, resource request/limit và ảnh hưởng của workload | Nhóm nền tảng xử lý node và cluster |
-| PostgreSQL service | Nhóm dữ liệu | Quản lý schema, migration, truy vấn và kiểm tra tương thích | Nhóm dữ liệu xử lý backup, restore và vận hành database |
-| Queue dùng chung | Nhóm nền tảng hoặc nhóm messaging | Quản lý consumer, idempotency, retry policy và dead-letter handling | Chủ sở hữu broker xử lý năng lực và tình trạng broker |
-| Payment API | Nhà cung cấp bên ngoài; nhóm dịch vụ là đầu mối nội bộ | Theo dõi tỷ lệ lỗi, timeout, giới hạn gọi, fallback và liên hệ hỗ trợ | Nhà cung cấp xử lý sự cố phía họ |
-| Dashboard và alert rule của luồng đặt hàng | Nhóm dịch vụ đặt hàng | Định nghĩa tín hiệu, ngưỡng, định tuyến cảnh báo và cập nhật runbook | Nhóm nền tảng vận hành hệ thống thu thập telemetry |
+| Order API and worker | Order Service Team | Releases, error monitoring, retry handling, maintaining runbooks and SLOs | Platform team supporting runtime |
+| Kubernetes cluster | Platform Team | Monitors pod status, resource requests/limits, and workload impact | Platform team handles nodes and cluster |
+| PostgreSQL service | Data Team | Manages schema, migrations, queries, and compatibility checks | Data team handles backups, restores, and database operations |
+| Shared queue | Platform or Messaging Team | Manages consumers, idempotency, retry policy, and dead-letter handling | Broker owner handles capacity and broker health |
+| Payment API | External vendor; service team is internal contact | Monitors error rates, timeouts, rate limits, fallbacks, and engages support | Vendor handles incidents on their side |
+| Order flow dashboards and alert rules | Order Service Team | Defines signals, thresholds, alert routing, and updates runbooks | Platform team operates telemetry collection system |
 
-Giả sử backlog của queue tăng nhanh và đơn hàng bị xử lý chậm. Nhóm dịch vụ nhận cảnh báo từ SLI về độ trễ xử lý đơn, kiểm tra tốc độ consumer, lỗi ứng dụng và dead-letter queue. Nếu metric cho thấy broker không khả dụng, nhóm dịch vụ chuyển sự cố cho chủ sở hữu broker theo kênh đã thống nhất, đồng thời tiếp tục điều phối tác động lên khách hàng và kiểm tra khả năng phục hồi của worker. Như vậy, ranh giới được xác định theo từng lớp công việc; sự cố vẫn có một đầu mối điều phối rõ ràng.
+Suppose the queue backlog grows rapidly and orders are processed slowly. The service team receives an alert from the order processing latency SLI and checks consumer throughput, application errors, and the dead-letter queue. If metrics show the broker is unavailable, the service team escalates the incident to the broker owner via the agreed channel while continuing to coordinate customer impact and checking worker recovery capability. Thus, boundaries are defined per layer of work, while incidents still have one clear coordinating owner.
 
-## 7. Ghi nhận quyền sở hữu thành hồ sơ có thể kiểm chứng
+## 7. Documenting ownership into a verifiable profile
 
-Không để ma trận chỉ tồn tại trong ghi chú của một cá nhân. Hồ sơ dịch vụ nên có một bản kiểm kê có thể tra cứu, với các trường tối thiểu sau:
+Do not let the matrix exist only in someone's personal notes. The service profile should include a searchable inventory with at least the following fields:
 
-| Trường | Nội dung cần ghi |
+| Field | Information to record |
 |---|---|
-| Component ID và tên | Tên ổn định để liên kết với sơ đồ, cảnh báo và ticket |
-| Vai trò trong dịch vụ | Thành phần làm gì và luồng nào sử dụng nó |
-| Môi trường và mức độ quan trọng | Production/staging, vùng triển khai, mức ảnh hưởng khi lỗi |
-| Operational owner | Nhóm chịu trách nhiệm cuối cùng |
-| Responsible contacts | Kênh trực, nhóm hỗ trợ và cách chuyển cấp |
-| Phạm vi trách nhiệm | Triển khai, cấu hình, giám sát, ứng phó, khôi phục, bảo mật hoặc năng lực |
-| Phụ thuộc và giao diện | Thành phần upstream/downstream, API hoặc hợp đồng vận hành liên quan |
-| Bằng chứng | Repository, pipeline, dashboard, alert, runbook, lịch trực, tài liệu backup/restore |
-| Ngày xác nhận và người xác nhận | Thời điểm các nhóm thống nhất quyền sở hữu |
+| Component ID and name | Stable name for linking with diagrams, alerts, and tickets |
+| Role in the service | What the component does and which flows use it |
+| Environment and criticality | Production/staging, deployment region, failure impact level |
+| Operational owner | Ultimately accountable team |
+| Responsible contacts | On-call channel, support team, and escalation path |
+| Scope of responsibility | Deployment, configuration, monitoring, response, recovery, security, or capacity |
+| Dependencies and interfaces | Upstream/downstream components, APIs, or relevant operational agreements |
+| Evidence | Repository, pipeline, dashboard, alerts, runbook, on-call schedule, backup/restore docs |
+| Confirmation date and confirmer | When teams agreed on ownership |
 
-Các bằng chứng cần truy cập được khi diễn ra sự cố. Một tên nhóm trong bảng chưa đủ nếu không có lịch trực, kênh liên hệ hoặc quy trình chuyển cấp đang hoạt động. Một runbook cũng chưa đủ nếu nhóm được giao không có quyền thực hiện các bước trong đó.
+Evidence must be accessible during an incident. A team name in a table is not enough without an active on-call schedule, contact channel, or escalation procedure. A runbook is also insufficient if the assigned team lacks permissions to execute its steps.
 
-Trong ORR, có thể đối chiếu hồ sơ với các nguồn sau:
+During an ORR, the profile can be cross-checked against these sources:
 
-- Service catalog hoặc hồ sơ dịch vụ: tên dịch vụ, owner, mức độ quan trọng và kênh hỗ trợ.
-- Sơ đồ kiến trúc và dependency map: các workload, luồng dữ liệu, tích hợp và thành phần dùng chung.
-- Repository và pipeline: nhóm duy trì mã nguồn, quyền phát hành, quy trình rollback.
-- Dashboard và alert rule: tín hiệu vận hành, người nhận cảnh báo và liên kết runbook.
-- Runbook và lịch trực: thao tác xử lý, quyền truy cập, người trực và tuyến chuyển cấp.
-- Hồ sơ dữ liệu: chính sách backup, kết quả thử restore, RPO/RTO và người chịu trách nhiệm.
-- Hợp đồng hoặc tài liệu nhà cung cấp: SLA, kênh hỗ trợ, giới hạn dịch vụ và phương án khi nhà cung cấp gián đoạn.
+- Service catalog or service profile: service name, owner, criticality, and support channels.
+- Architecture diagrams and dependency maps: workloads, data flows, integrations, and shared components.
+- Repositories and pipelines: code-maintaining teams, release permissions, rollback procedures.
+- Dashboards and alert rules: operational signals, alert recipients, and runbook links.
+- Runbooks and on-call schedules: remediation steps, access permissions, on-call responders, and escalation paths.
+- Data records: backup policies, restore test results, RPO/RTO, and responsible owners.
+- Vendor contracts or documentation: SLAs, support channels, service limits, and plans for vendor outages.
 
-## 8. Cách tổ chức buổi xác nhận quyền sở hữu
+## 8. How to run an ownership confirmation session
 
-Một buổi rà soát ngắn với các nhóm liên quan có thể đi theo trình tự sau:
+A short review session with relevant teams can follow this sequence:
 
-1. **Chọn một luồng nghiệp vụ quan trọng.** Bắt đầu từ hành động của người dùng và lần theo request, dữ liệu, sự kiện cùng các phụ thuộc đến khi luồng hoàn tất.
-2. **Đối chiếu với môi trường production.** Kiểm tra workload, job, tài nguyên và dịch vụ thực sự được triển khai; cập nhật các thành phần bị bỏ sót trên sơ đồ.
-3. **Tách thành phần theo đơn vị vận hành.** Tách những phần có owner, lịch trực, quy trình thay đổi hoặc cơ chế khôi phục khác nhau.
-4. **Gán owner theo từng hoạt động.** Hỏi ai phát hành, ai nhận cảnh báo, ai xử lý, ai khôi phục và ai chuyển cấp. Ghi một đầu mối Accountable cho mỗi hoạt động.
-5. **Kiểm chứng khả năng thực hiện.** Xác nhận nhóm có quyền truy cập, công cụ, runbook và người trực phù hợp. Kiểm tra một cảnh báo mẫu hoặc diễn tập bàn giao nếu cần.
-6. **Giải quyết khoảng trống.** Ghi owner còn thiếu, trách nhiệm chồng lấn, phụ thuộc chưa có đầu mối và quyết định cần cấp quản lý.
-7. **Xác nhận và cập nhật hồ sơ.** Đại diện các nhóm xác nhận phạm vi; cập nhật service catalog, sơ đồ, ma trận và các liên kết bằng chứng.
+1. **Select a critical business flow.** Start from a user action and trace requests, data, events, and dependencies until completion.
+2. **Cross-check against production.** Inspect actually deployed workloads, jobs, resources, and services; update components missing from diagrams.
+3. **Split components by operational unit.** Separate parts that have different owners, on-call schedules, change procedures, or recovery mechanisms.
+4. **Assign owners per activity.** Ask who releases, who receives alerts, who troubleshoots, who restores, and who escalates. Record one Accountable owner for each activity.
+5. **Verify execution capability.** Confirm the team has appropriate access, tools, runbooks, and on-call coverage. Test a sample alert or run a handover drill if needed.
+6. **Resolve gaps.** Document missing owners, overlapping responsibilities, unowned dependencies, and decisions requiring management sign-off.
+7. **Confirm and update the profile.** Team representatives confirm scope; update the service catalog, diagrams, matrix, and evidence links.
 
-Trong buổi rà soát, hãy đặt câu hỏi theo tình huống thay vì chỉ hỏi “nhóm nào sở hữu thành phần này?”:
+During the review session, ask scenario-based questions rather than just "which team owns this component?":
 
-- Khi API trả về lỗi 5xx, ai nhận cảnh báo đầu tiên và ai có quyền rollback?
-- Khi worker ngừng tiêu thụ queue, ai kiểm tra consumer và ai kiểm tra broker?
-- Khi database hết dung lượng, ai mở rộng tài nguyên và ai xử lý dữ liệu hoặc truy vấn gây tăng trưởng?
-- Khi secret hết hạn, ai nhận thông báo, ai xoay vòng và ai xác nhận ứng dụng đã dùng secret mới?
-- Khi nhà cung cấp bên ngoài gián đoạn, ai kích hoạt fallback và ai cập nhật tình trạng cho các bên liên quan?
-- Khi cần khôi phục dữ liệu, ai thực hiện restore, ai kiểm tra tính đúng đắn nghiệp vụ và ai quyết định cho phép dịch vụ hoạt động lại?
+- When the API returns 5xx errors, who receives the first alert and who has permission to roll back?
+- When workers stop consuming from the queue, who checks the consumer and who checks the broker?
+- When the database runs out of storage, who scales resources and who addresses the data or queries driving growth?
+- When a secret expires, who gets notified, who rotates it, and who confirms the application picked up the new secret?
+- When an external vendor has an outage, who activates the fallback and who updates stakeholders?
+- When data recovery is needed, who performs the restore, who validates business correctness, and who authorizes bringing the service back online?
 
-Những câu hỏi này giúp phát hiện khoảng trống giữa trách nhiệm trên giấy và khả năng xử lý thực tế.
+These questions uncover gaps between ownership on paper and actual ability to act.
 
-## 9. Tiêu chí hoàn tất và các khoảng trống phải xử lý
+## 9. Completion criteria and gaps that must be addressed
 
-Phần khoanh vùng trách nhiệm có thể được xem là sẵn sàng để đưa vào ORR khi:
+Ownership scoping can be considered ready for ORR when:
 
-- Tất cả thành phần ảnh hưởng đến production đã xuất hiện trong inventory và dependency map.
-- Mỗi thành phần có owner vận hành hoặc có mô tả rõ ràng về chủ sở hữu bên ngoài cùng đầu mối nội bộ quản lý phụ thuộc.
-- Các hoạt động quan trọng có một đầu mối Accountable; vai trò thực hiện, tham vấn và thông báo đã rõ.
-- Nhóm nhận cảnh báo có lịch trực, kênh liên hệ, quyền truy cập và runbook phù hợp.
-- Trách nhiệm giữa nhóm dịch vụ, nhóm nền tảng và nhóm chuyên trách không có khoảng trống hoặc chồng lấn chưa được giải quyết.
-- Có bằng chứng để kiểm tra owner và phạm vi trách nhiệm; các nhóm liên quan đã xác nhận.
+- All components affecting production appear in the inventory and dependency map.
+- Every component has an operational owner or a clear description of the external owner plus an internal contact managing the dependency.
+- Critical activities have one Accountable owner; responsible, consulted, and informed roles are clear.
+- Alert-receiving teams have appropriate on-call schedules, contact channels, access permissions, and runbooks.
+- Responsibilities among service teams, platform teams, and specialist teams have no unresolved gaps or overlaps.
+- Evidence exists to verify owners and responsibility scope; relevant teams have confirmed.
 
-Các tình huống sau cần được ghi thành blocker hoặc rủi ro cần quyết định trước khi triển khai:
+The following situations must be recorded as blockers or risks requiring decisions prior to deployment:
 
-- Thành phần production quan trọng chưa có owner hoặc không biết liên hệ ai khi xảy ra sự cố.
-- Cảnh báo đi đến một nhóm không trực hoặc không có quyền xử lý.
-- Có trách nhiệm khôi phục dữ liệu nhưng chưa rõ ai thực hiện, ai xác nhận kết quả hoặc chưa có bằng chứng thử restore.
-- Một phụ thuộc quan trọng không có đầu mối nội bộ, kênh hỗ trợ hoặc phương án khi lỗi.
-- Nhiều nhóm cùng nhận trách nhiệm nhưng không có người điều phối và quyền quyết định rõ ràng.
-- Nhóm chịu trách nhiệm không có quyền truy cập, công cụ hoặc năng lực để thực hiện runbook.
+- A critical production component has no owner or nobody knows who to contact during an incident.
+- Alerts go to a team that is not on call or lacks permission to remediate.
+- Data recovery responsibility exists, but it is unclear who executes, who validates results, or there is no restore test evidence.
+- A critical dependency has no internal contact, support channel, or failure plan.
+- Multiple teams claim responsibility without a clear coordinator and decision authority.
+- The accountable team lacks access, tools, or capability to execute the runbook.
 
-Nếu chấp nhận một khoảng trống có thời hạn, hồ sơ phải nêu rõ người chịu rủi ro, hành động giảm thiểu, hạn hoàn tất và điều kiện phải hoàn tất trước mốc nào. Không đánh dấu một thành phần là “đã có owner” chỉ vì đã tạo ticket giao việc.
+If accepting a time-bound gap, the profile must specify the risk acceptor, mitigation actions, due date, and milestone before which it must be closed. Never mark a component as "owned" merely because an assignment ticket was created.
 
-## 10. Những sai lầm thường gặp
+## 10. Common pitfalls
 
-**Chỉ liệt kê repository.** Repository không phản ánh đầy đủ workload, job, queue, dữ liệu và hạ tầng đang chạy. Hãy kiểm kê từ luồng production và đối chiếu với tài nguyên triển khai.
+**Listing only repositories.** Repositories do not fully reflect running workloads, jobs, queues, data, and infrastructure. Inventory from production flows and cross-check against deployed resources.
 
-**Đồng nhất người phát triển với người vận hành mọi lớp.** Nhóm ứng dụng có thể sở hữu hành vi dịch vụ nhưng không có quyền quản trị cluster hoặc database service. Phân rã trách nhiệm theo từng hoạt động và thỏa thuận điểm bàn giao.
+**Equating developers with operators across all layers.** Application teams may own service behavior without having admin privileges on clusters or database services. Break down responsibilities by activity and agree on handoff points.
 
-**Ghi “Platform chịu trách nhiệm tất cả”.** Nhóm nền tảng có thể vận hành hạ tầng, nhưng thường không thể quyết định lỗi nghiệp vụ, tính đúng đắn dữ liệu hay cách ứng dụng suy giảm chức năng. Hãy giữ trách nhiệm dịch vụ ở nhóm hiểu hành vi của dịch vụ.
+**Writing "Platform owns everything."** The platform team can operate infrastructure, but usually cannot decide on business errors, data correctness, or how the application degrades gracefully. Keep service responsibilities with the team that understands service behavior.
 
-**Gọi một phụ thuộc bên ngoài là “không thuộc phạm vi”.** Nhà cung cấp vận hành hệ thống của họ, nhưng nhóm nội bộ vẫn phải quản lý tác động, cảnh báo, fallback và giao tiếp hỗ trợ.
+**Calling an external dependency "out of scope."** Vendors operate their systems, yet the internal team must still manage impact, alerts, fallbacks, and support communications.
 
-**Có owner nhưng thiếu khả năng hành động.** Nếu nhóm không nhận alert, không có quyền truy cập hoặc runbook không dùng được, quyền sở hữu chỉ tồn tại trên tài liệu. Cần kiểm tra đường đi từ cảnh báo đến hành động thực tế.
+**Having an owner without ability to act.** If the team does not receive alerts, lacks access, or has an unusable runbook, ownership exists only on paper. Verify the path from alert to actual action.
 
-**Không cập nhật sau thay đổi.** Thành phần mới hoặc thay đổi nhà cung cấp có thể làm mất hiệu lực ma trận cũ. Gắn việc cập nhật owner và dependency map vào quy trình thay đổi dịch vụ.
+**Failing to update after changes.** New components or vendor changes can invalidate an old matrix. Tie owner and dependency map updates into the service change process.
 
-## 11. Mẫu kiểm kê dùng trong ORR
+## 11. Inventory template for ORR
 
-Có thể dùng bảng rút gọn dưới đây để bắt đầu; mỗi dòng là một thành phần hoặc một phần vận hành có owner riêng.
+You can use the condensed table below as a starting point; each row represents a component or operational unit with a distinct owner.
 
-| Thành phần | Vai trò/luồng liên quan | Owner vận hành | Hoạt động owner chịu trách nhiệm | Nhóm hỗ trợ/chuyển cấp | Cảnh báo và runbook | Bằng chứng/xác nhận |
+| Component | Related role/flow | Operational owner | Activities owner is accountable for | Support/escalation team | Alerts and runbooks | Evidence/confirmation |
 |---|---|---|---|---|---|---|
-| Order API | Nhận và tạo đơn | Nhóm dịch vụ | Phát hành, lỗi ứng dụng, SLO, rollback | Nhóm nền tảng | Alert API 5xx; runbook API | Dashboard, pipeline, lịch trực |
-| PostgreSQL | Lưu trạng thái đơn | Nhóm dữ liệu | Backup, restore, vận hành database | Nhóm dịch vụ | Alert dung lượng; runbook DB | Chính sách backup, kết quả restore |
-| Queue consumer | Xử lý sự kiện đơn | Nhóm dịch vụ | Consumer lag, retry, dead-letter, phát lại | Nhóm messaging | Alert backlog; runbook worker | Dashboard queue, hướng dẫn replay |
+| Order API | Receive and create orders | Service Team | Releases, app errors, SLOs, rollbacks | Platform Team | API 5xx alert; API runbook | Dashboard, pipeline, on-call schedule |
+| PostgreSQL | Store order state | Data Team | Backups, restores, database operations | Service Team | Capacity alert; DB runbook | Backup policy, restore results |
+| Queue consumer | Process order events | Service Team | Consumer lag, retries, dead-letter, replay | Messaging Team | Backlog alert; worker runbook | Queue dashboard, replay guide |
 
-Trước khi chốt hồ sơ, thay các ví dụ bằng thành phần và tên nhóm thực tế, bổ sung mọi workload còn thiếu, rồi yêu cầu các owner xác nhận. Bản kiểm kê này là đầu vào cho quyết định ORR: nhóm có biết mình đang vận hành những gì, có đủ năng lực xử lý và có thể gọi đúng người khi dịch vụ gặp sự cố hay không.
+Before finalizing the profile, replace examples with actual components and team names, add any missing workloads, and obtain confirmation from owners. This inventory serves as input for the ORR decision: whether the team knows what it is operating, has sufficient capability to handle issues, and can reach the right people when the service experiences an incident.

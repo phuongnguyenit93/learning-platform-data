@@ -1,134 +1,134 @@
-# Lập ma trận phiên bản Java, Hibernate, Jakarta Persistence, Spring và cơ sở dữ liệu
+# Building a Compatibility Matrix for Java, Hibernate, Jakarta Persistence, Spring, and Databases
 
-Một dự án Java có thể build thành công nhưng vẫn lỗi khi chạy vì các thành phần persistence không cùng một thế hệ. Ví dụ: ứng dụng dùng Spring Boot 3, Hibernate 6 và Jakarta Persistence, nhưng một thư viện nội bộ vẫn import javax.persistence.Entity; hoặc ứng dụng đã nâng JDK nhưng JDBC driver cũ không hỗ trợ runtime mới; hoặc Hibernate sinh SQL khác khiến database version hiện tại không hiểu một tính năng.
+A Java project can build successfully yet fail at runtime because its persistence components belong to different generations. For example: an application uses Spring Boot 3, Hibernate 6, and Jakarta Persistence, but an internal library still imports `javax.persistence.Entity`; or the application has upgraded the JDK, but an old JDBC driver does not support the new runtime; or Hibernate generates different SQL such that the current database version does not understand a feature.
 
-Để kiểm soát rủi ro đó, nhóm cần một **ma trận tương thích phiên bản** (*version compatibility matrix*). Ma trận ghi rõ tổ hợp Java runtime/compiler, Spring Boot/Spring Framework, Hibernate ORM, Jakarta Persistence API, JDBC driver và database server đã được hỗ trợ hoặc kiểm thử. Nó giúp trả lời:
+To control that risk, a team needs a **version compatibility matrix**. The matrix records which combinations of Java runtime/compiler, Spring Boot/Spring Framework, Hibernate ORM, Jakarta Persistence API, JDBC driver, and database server are supported or tested. It helps answer:
 
-- Phiên bản Java tối thiểu và phiên bản Java được CI kiểm thử là gì?
-- Spring Boot BOM quản lý Spring Framework, Hibernate và Jakarta Persistence ở phiên bản nào?
-- Hibernate provider đang triển khai thế hệ javax.persistence hay jakarta.persistence?
-- JDBC driver có hỗ trợ cả Java runtime và database server đang dùng không?
-- Database dialect, SQL features, migration tool và Testcontainers có tương thích không?
-- Tổ hợp nào là production-supported, tổ hợp nào chỉ mới compile hoặc smoke-test?
-- Khi nâng cấp, phải thay đổi thành phần nào trước và cần kiểm chứng những ranh giới nào?
+- What is the minimum Java version, and which Java version is tested by CI?
+- Which versions of Spring Framework, Hibernate, and Jakarta Persistence does the Spring Boot BOM manage?
+- Is the Hibernate provider implementing the `javax.persistence` generation or the `jakarta.persistence` generation?
+- Does the JDBC driver support both the Java runtime and the database server in use?
+- Are the database dialect, SQL features, migration tool, and Testcontainers compatible?
+- Which combinations are production-supported, and which are only compiled or smoke-tested?
+- When upgrading, which component must change first, and which boundaries need verification?
 
-Bài thuộc chương **Nâng cấp và tương thích** trong module Data Persistence Relational Access ORM Hibernate. Trọng tâm là **lập, duy trì và sử dụng ma trận**, không phải chọn một con số phiên bản “mới nhất” rồi giả định mọi thành phần còn lại sẽ tương thích.
+This lesson belongs to the **Upgrade and Compatibility** chapter in the Data Persistence Relational Access ORM Hibernate module. The focus is on **creating, maintaining, and using the matrix**, not picking a "latest" version number and assuming every other component will be compatible.
 
 ---
 
-## 1. Vì sao phải lập ma trận?
+## 1. Why Must You Build a Matrix?
 
-Một ứng dụng persistence không chỉ có một dependency Hibernate. Stack điển hình:
+A persistence application does not have just a single Hibernate dependency. A typical stack:
 
 ~~~text
 JDK / Java runtime
   └─ Spring Boot
        └─ Spring Framework
-            └─ Spring Data JPA (nếu dùng)
+            └─ Spring Data JPA (if used)
                  └─ Hibernate ORM
                       └─ Jakarta Persistence API
                            └─ JDBC driver
                                 └─ Database server
 ~~~
 
-Ngoài ra còn có Hibernate Envers, Hibernate Validator, connection pool, migration tool, build plugins, bytecode enhancement, observability, Testcontainers và runtime container.
+There are also Hibernate Envers, Hibernate Validator, connection pool, migration tool, build plugins, bytecode enhancement, observability, Testcontainers, and the runtime container.
 
-Các thành phần có quan hệ phụ thuộc và compatibility khác nhau:
+The components have different dependency and compatibility relationships:
 
-- Spring Boot quản lý dependency versions thông qua BOM.
-- Hibernate ORM triển khai một phiên bản Jakarta Persistence cụ thể.
-- Hibernate Envers cần cùng dòng phiên bản với Hibernate ORM.
-- JDBC driver có yêu cầu Java runtime riêng.
-- Database server phải hỗ trợ SQL và features mà Hibernate/dialect sử dụng.
-- Java compiler target, runtime JDK và bytecode của dependencies phải tương thích.
+- Spring Boot manages dependency versions through its BOM.
+- Hibernate ORM implements a specific Jakarta Persistence version.
+- Hibernate Envers needs to be on the same version line as Hibernate ORM.
+- The JDBC driver has its own Java runtime requirements.
+- The database server must support the SQL and features used by Hibernate/dialect.
+- The Java compiler target, runtime JDK, and dependency bytecode must be compatible.
 
-### 1.1. Dependency tree không phải ma trận tương thích
+### 1.1. A Dependency Tree Is Not a Compatibility Matrix
 
-Dependency tree trả lời: **Build thực tế đã resolve những artifact và version nào?**
+A dependency tree answers: **Which artifacts and versions did the actual build resolve?**
 
-Ma trận trả lời: **Tổ hợp đó có được nhà cung cấp hỗ trợ và dự án kiểm thử trên môi trường mục tiêu hay không?**
+A matrix answers: **Is that combination vendor-supported and project-tested on the target environment?**
 
-Ứng dụng có thể resolve thành công Hibernate 6.x và Jakarta Persistence API 3.x nhưng runtime vẫn lỗi vì một thư viện khác cung cấp javax.persistence, hoặc Spring integration được viết cho Hibernate API cũ.
+An application can successfully resolve Hibernate 6.x and Jakarta Persistence API 3.x yet still fail at runtime because another library provides `javax.persistence`, or Spring integration was written for an older Hibernate API.
 
-### 1.2. Compile được không có nghĩa chạy đúng
+### 1.2. Compiling Successfully Does Not Mean Running Correctly
 
-Một số lỗi chỉ xuất hiện lúc runtime:
+Some errors only appear at runtime:
 
-- NoSuchMethodError, NoClassDefFoundError.
-- ClassNotFoundException do package namespace đổi.
-- AbstractMethodError do SPI/interface khác phiên bản.
-- Hibernate bootstrap không nhận dialect/property cũ.
-- JDBC driver không hỗ trợ server authentication/TLS protocol.
-- Database không hiểu SQL syntax hoặc function được sinh ra.
-- Schema validation phát hiện type/sequence behavior khác.
-- Spring transaction manager và Hibernate integration không đồng bộ.
-- Bytecode enhancement plugin không khớp ORM version.
+- `NoSuchMethodError`, `NoClassDefFoundError`.
+- `ClassNotFoundException` due to package namespace changes.
+- `AbstractMethodError` due to differing SPI/interface versions.
+- Hibernate bootstrap failing to recognize an old dialect/property.
+- The JDBC driver not supporting the server authentication/TLS protocol.
+- The database not understanding the generated SQL syntax or function.
+- Schema validation detecting different type/sequence behavior.
+- Spring transaction manager and Hibernate integration being out of sync.
+- The bytecode enhancement plugin not matching the ORM version.
 
-### 1.3. Ma trận là tài liệu vận hành
+### 1.3. The Matrix Is an Operational Document
 
-Ma trận phải được cập nhật khi nâng Java LTS, Spring Boot, Hibernate ORM/Envers, chuyển namespace javax sang jakarta, đổi JDBC driver/database major version, thêm dialect/tenant routing hoặc thay Testcontainers/database image.
+The matrix must be updated when upgrading Java LTS, Spring Boot, Hibernate ORM/Envers, migrating the `javax` namespace to `jakarta`, changing JDBC driver/database major versions, adding a dialect/tenant routing, or changing Testcontainers/database images.
 
-Không nên chỉ viết ma trận một lần trong tài liệu kiến trúc rồi để nó lỗi thời.
+You should not write the matrix once in an architecture document and leave it to become outdated.
 
-## 2. Phân biệt các loại tương thích
+## 2. Distinguishing Types of Compatibility
 
-Một ô trong ma trận không chỉ có trạng thái “compatible” hoặc “incompatible”. Cần biết đang nói về loại tương thích nào.
+A cell in the matrix does not just have a "compatible" or "incompatible" status. You need to know which type of compatibility is being discussed.
 
-| Loại | Câu hỏi | Ví dụ bằng chứng |
+| Type | Question | Example evidence |
 | --- | --- | --- |
-| Source compatibility | Code compile được với API này không? | Maven/Gradle compile |
-| Binary compatibility | Bytecode đã compile có chạy với library mới không? | Runtime tests, linkage checks |
-| Platform compatibility | JDK, servlet container, module system có hỗ trợ không? | Runtime startup |
-| Specification compatibility | Provider có triển khai Persistence API version tương ứng không? | Hibernate release docs/TCK statements |
-| Framework integration | Spring integration có hỗ trợ provider/version này không? | Boot BOM, Spring docs |
-| JDBC compatibility | Driver hỗ trợ Java runtime/database server không? | Driver support matrix |
-| SQL/dialect compatibility | Database hiểu SQL/types/features được dùng không? | Integration tests/EXPLAIN/schema tests |
-| Operational compatibility | Pool, TLS, authentication, replication, backup có hoạt động không? | Environment tests |
-| Support lifecycle | Thành phần còn được bảo trì/security fixes không? | Vendor lifecycle policy |
-| Project-tested compatibility | Tổ hợp đã qua CI và staging của dự án chưa? | CI matrix/release evidence |
+| Source compatibility | Does the code compile against this API? | Maven/Gradle compile |
+| Binary compatibility | Does already-compiled bytecode run with the new library? | Runtime tests, linkage checks |
+| Platform compatibility | Do the JDK, servlet container, and module system support it? | Runtime startup |
+| Specification compatibility | Does the provider implement the corresponding Persistence API version? | Hibernate release docs/TCK statements |
+| Framework integration | Does Spring integration support this provider/version? | Boot BOM, Spring docs |
+| JDBC compatibility | Does the driver support the Java runtime/database server? | Driver support matrix |
+| SQL/dialect compatibility | Does the database understand the SQL/types/features used? | Integration tests/EXPLAIN/schema tests |
+| Operational compatibility | Do the pool, TLS, authentication, replication, and backup work? | Environment tests |
+| Support lifecycle | Is the component still maintained/receiving security fixes? | Vendor lifecycle policy |
+| Project-tested compatibility | Has the combination passed the project's CI and staging? | CI matrix/release evidence |
 
-### 2.1. Supported khác tested
+### 2.1. Supported Differs from Tested
 
-- **Vendor-supported:** nhà cung cấp tuyên bố hỗ trợ tổ hợp.
-- **Project-tested:** dự án đã chạy test trên tổ hợp.
-- **Production-certified:** quy trình nội bộ đã xác nhận tổ hợp đủ điều kiện production.
-- **Compile-only:** chỉ xác nhận source/build, chưa xác nhận runtime.
-- **Experimental:** đang đánh giá, không dùng production.
-- **Blocked:** đã biết không tương thích hoặc không còn được chấp nhận.
+- **Vendor-supported:** the vendor states that the combination is supported.
+- **Project-tested:** the project has run tests on the combination.
+- **Production-certified:** internal processes have confirmed the combination qualifies for production.
+- **Compile-only:** only source/build is confirmed, not runtime.
+- **Experimental:** under evaluation, not for production use.
+- **Blocked:** known to be incompatible or no longer acceptable.
 
-Một tổ hợp vendor-supported vẫn có thể lỗi do application mapping, query, database extensions hoặc cấu hình riêng. Một tổ hợp chạy được trong một test đơn lẻ cũng không có nghĩa vendor hỗ trợ.
+A vendor-supported combination can still fail due to application mapping, queries, database extensions, or custom configuration. A combination that passes a single test does not mean it is vendor-supported either.
 
-### 2.2. Không suy ra tương thích bắc cầu
+### 2.2. Do Not Infer Transitive Compatibility
 
-Nếu Spring Boot hỗ trợ Java 17 và Hibernate hỗ trợ Java 17, không tự động kết luận mọi phiên bản Hibernate đều được Spring Boot line đó hỗ trợ. Tương thích phải xét **tổ hợp cụ thể** và integration layer, không chỉ từng thành phần đứng riêng.
+If Spring Boot supports Java 17 and Hibernate supports Java 17, do not automatically conclude that every Hibernate version is supported by that Spring Boot line. Compatibility must examine the **specific combination** and the integration layer, not just each component in isolation.
 
-## 3. Các trục phải có trong ma trận
+## 3. Required Axes in the Matrix
 
-Một ma trận thực dụng nên có ít nhất những trục sau:
+A practical matrix should include at least the following axes:
 
-| Trục | Cần ghi |
+| Axis | What to record |
 | --- | --- |
-| Java | JDK build, minimum runtime, production runtime, compiler release |
-| Spring Boot | Release line, patch được quản lý |
-| Spring Framework | Version do Boot BOM quản lý |
-| Spring Data JPA | Version nếu ứng dụng dùng |
+| Java | Build JDK, minimum runtime, production runtime, compiler release |
+| Spring Boot | Release line, managed patch |
+| Spring Framework | Version managed by Boot BOM |
+| Spring Data JPA | Version if used by the application |
 | Hibernate ORM | Core provider version |
-| Jakarta Persistence | API artifact/version và namespace |
-| Hibernate Envers | Version khớp Hibernate core |
+| Jakarta Persistence | API artifact/version and namespace |
+| Hibernate Envers | Version matching Hibernate core |
 | JDBC driver | Artifact, version, Java/server compatibility |
 | Database | Product, major/minor, extensions, configuration |
 | Dialect | Dialect class/auto-detection behavior |
-| Connection pool | HikariCP hoặc provider khác |
-| Migration | Flyway/Liquibase và schema version |
+| Connection pool | HikariCP or other provider |
+| Migration | Flyway/Liquibase and schema version |
 | Build | Maven/Gradle, compiler plugin, test plugin |
 | Runtime | OS/container/application server |
 | Test | Testcontainers image, integration test profile |
 | Status | Supported/tested/experimental/blocked |
 | Evidence | Release notes, support docs, CI run, incident record |
 
-### 3.1. Ghi rõ phạm vi phiên bản
+### 3.1. Specify Exact Version Ranges
 
-Đừng viết:
+Do not write:
 
 ~~~text
 Java: 17+
@@ -136,7 +136,7 @@ Hibernate: 6
 Database: PostgreSQL
 ~~~
 
-Hãy viết rõ:
+Write clearly:
 
 ~~~text
 Java runtime: 17 (Temurin distribution)
@@ -150,15 +150,15 @@ Database: PostgreSQL 16.x
 Test database: same major line, pinned image digest
 ~~~
 
-Dấu x trong ví dụ chỉ biểu thị release line; production lockfile/build phải chứa exact patch version.
+The `x` in the example only denotes a release line; the production lockfile/build must contain the exact patch version.
 
-## 4. Hai namespace Persistence: javax và jakarta
+## 4. Two Persistence Namespaces: javax and jakarta
 
-Đây là một ranh giới lớn khi nâng từ hệ Java EE cũ sang Jakarta EE.
+This is a major boundary when upgrading from legacy Java EE to Jakarta EE.
 
-### 4.1. Trước Jakarta EE 9
+### 4.1. Before Jakarta EE 9
 
-Code JPA thường import:
+JPA code typically imports:
 
 ~~~java
 import javax.persistence.Entity;
@@ -167,11 +167,11 @@ import javax.persistence.ManyToOne;
 import javax.persistence.Version;
 ~~~
 
-Các API thuộc package javax.persistence, ví dụ JPA 2.2.
+The APIs belong to the `javax.persistence` package, for example JPA 2.2.
 
-### 4.2. Từ Jakarta EE 9
+### 4.2. From Jakarta EE 9 Onward
 
-Namespace đổi thành:
+The namespace changed to:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -180,13 +180,13 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Version;
 ~~~
 
-Jakarta Persistence 3.x dùng jakarta.persistence.
+Jakarta Persistence 3.x uses `jakarta.persistence`.
 
-### 4.3. Đây là binary/source break, không chỉ đổi tên dependency
+### 4.3. This Is a Binary/Source Break, Not Just a Dependency Rename
 
-javax.persistence.Entity và jakarta.persistence.Entity là hai class khác nhau. Java không coi chúng là cùng một annotation dù tên đơn giản giống nhau.
+`javax.persistence.Entity` and `jakarta.persistence.Entity` are two different classes. Java does not treat them as the same annotation even though their simple names match.
 
-Nếu một entity import javax.persistence.Entity nhưng Hibernate 6/Jakarta stack tìm jakarta.persistence.Entity, entity có thể không được nhận diện đúng như mong đợi.
+If an entity imports `javax.persistence.Entity` while a Hibernate 6/Jakarta stack looks for `jakarta.persistence.Entity`, the entity may not be recognized as expected.
 
 ~~~java
 // Legacy namespace
@@ -196,37 +196,37 @@ import javax.persistence.Entity;
 import jakarta.persistence.Entity;
 ~~~
 
-Không thể sửa vấn đề chỉ bằng cách đặt cả hai API JAR vào classpath. Hai namespace không thay thế nhau.
+You cannot fix the issue simply by putting both API JARs on the classpath. The two namespaces are not interchangeable.
 
-### 4.4. Quy tắc thế hệ thường gặp
+### 4.4. Common Generation Rules
 
-| Thế hệ stack | Persistence namespace | Ghi chú |
+| Stack generation | Persistence namespace | Notes |
 | --- | --- | --- |
-| Spring Boot 2.x / Spring 5.x | javax.persistence | Dòng legacy Java EE/JPA |
-| Spring Boot 3.x / Spring 6.x | jakarta.persistence | Jakarta EE 9+ namespace |
-| Hibernate ORM 5.6 | JPA 2.2 / javax.persistence | Dòng Hibernate 5 legacy |
-| Hibernate ORM 6.x | Jakarta Persistence 3.x | Kiểm tra mức API cụ thể theo minor |
-| Hibernate ORM 7.x | Jakarta Persistence 3.2 line | Kiểm tra Java minimum và integration theo minor |
+| Spring Boot 2.x / Spring 5.x | `javax.persistence` | Legacy Java EE/JPA line |
+| Spring Boot 3.x / Spring 6.x | `jakarta.persistence` | Jakarta EE 9+ namespace |
+| Hibernate ORM 5.6 | JPA 2.2 / `javax.persistence` | Legacy Hibernate 5 line |
+| Hibernate ORM 6.x | Jakarta Persistence 3.x | Check exact API level per minor |
+| Hibernate ORM 7.x | Jakarta Persistence 3.2 line | Check Java minimum and integration per minor |
 
-Đây là **bản đồ thế hệ**, không phải danh sách đầy đủ mọi minor/patch hoặc bảo đảm mọi combination Boot/Hibernate được hỗ trợ.
+This is a **generation map**, not an exhaustive list of every minor/patch or a guarantee that every Boot/Hibernate combination is supported.
 
-### 4.5. Không để hai namespace cùng tồn tại trong domain model
+### 4.5. Do Not Let Both Namespaces Coexist in the Domain Model
 
-Một thư viện nội bộ dùng javax.persistence có thể làm migration khó khăn. Cần tìm entity classes, @Embeddable, @MappedSuperclass, attribute converters, persistence listeners, repository signatures, custom Hibernate types, validation annotations, servlet APIs, XML mapping và reflection code tìm annotation theo class name.
+An internal library using `javax.persistence` can make migration difficult. You need to find entity classes, `@Embeddable`, `@MappedSuperclass`, attribute converters, persistence listeners, repository signatures, custom Hibernate types, validation annotations, servlet APIs, XML mappings, and reflection code that looks up annotations by class name.
 
-Đừng chỉ thay import trong entity classes rồi kết luận đã chuyển xong. Một số Java SE packages vẫn dùng namespace javax, ví dụ javax.sql, javax.crypto và javax.net; chỉ chuyển những Jakarta EE APIs đã đổi namespace.
+Do not just replace imports in entity classes and conclude the migration is complete. Some Java SE packages still use the `javax` namespace, such as `javax.sql`, `javax.crypto`, and `javax.net`; only migrate the Jakarta EE APIs whose namespaces changed.
 
-## 5. Java version: runtime, compiler và dependency bytecode
+## 5. Java Version: Runtime, Compiler, and Dependency Bytecode
 
-Java version trong ma trận cần phân biệt:
+The Java version in the matrix needs to distinguish:
 
-1. JDK dùng build.
-2. Compiler source/target hoặc --release.
-3. Java runtime production.
-4. Minimum Java runtime của từng library.
-5. Java runtime trong CI/test/production container.
+1. JDK used to build.
+2. Compiler source/target or `--release`.
+3. Production Java runtime.
+4. Minimum Java runtime of each library.
+5. Java runtime in CI/test/production containers.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <properties>
@@ -235,7 +235,7 @@ Ví dụ Maven:
 </properties>
 ~~~
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 java {
@@ -249,39 +249,39 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-### 5.1. source, target và release
+### 5.1. source, target, and release
 
-- **source**: cú pháp Java được compiler chấp nhận.
-- **target**: bytecode target.
-- **release**: đồng thời ràng buộc language/API surface theo Java release tương ứng.
+- **source**: the Java syntax accepted by the compiler.
+- **target**: the bytecode target.
+- **release**: simultaneously constrains the language/API surface to the corresponding Java release.
 
-Với build hiện đại, --release thường giúp tránh compile trên JDK mới nhưng vô tình dùng API không tồn tại ở runtime cũ.
+With modern builds, `--release` helps avoid compiling on a newer JDK while accidentally using an API that does not exist in an older runtime.
 
-### 5.2. JDK build mới không tự làm app tương thích runtime cũ
+### 5.2. A Newer Build JDK Does Not Automatically Make the App Compatible with Older Runtimes
 
-Một ứng dụng compile với JDK 21 nhưng dùng API Java 21 sẽ không chạy trên Java 17 chỉ vì class files có thể được cấu hình target thấp trong một số phần. --release 17 giới hạn API compile, nhưng dependencies cũng phải có bytecode/runtime requirements phù hợp.
+An application compiled with JDK 21 that uses Java 21 APIs will not run on Java 17 merely because class files can be configured with a lower target in some parts. `--release 17` restricts the compile API surface, but dependencies must also have matching bytecode/runtime requirements.
 
-### 5.3. Bytecode version
+### 5.3. Bytecode Version
 
-Java class file có major version. Runtime cũ không đọc được class file mới hơn và có thể báo:
+A Java class file has a major version. An older runtime cannot read newer class files and may report:
 
 ~~~text
 UnsupportedClassVersionError
 ~~~
 
-Vì vậy kiểm tra bytecode của dependencies quan trọng, nhất là libraries mới và build plugins.
+Therefore, checking dependency bytecode is important, especially for new libraries and build plugins.
 
-### 5.4. LTS và patch updates
+### 5.4. LTS and Patch Updates
 
-Java 8, 11, 17, 21 là những mốc LTS quen thuộc; việc chọn runtime cần theo support policy của tổ chức, vendor và nền tảng triển khai. Patch updates trong cùng LTS vẫn cần kiểm thử TLS, GC, JIT, security provider và container behavior.
+Java 8, 11, 17, and 21 are familiar LTS milestones; runtime selection must follow the support policy of the organization, vendor, and deployment platform. Patch updates within the same LTS still require testing TLS, GC, JIT, security providers, and container behavior.
 
-Không ghi “Java 17” rồi bỏ qua distribution/patch nếu production cần reproducibility.
+Do not write "Java 17" and omit the distribution/patch if production requires reproducibility.
 
-## 6. Spring Boot, Spring Framework và dependency management
+## 6. Spring Boot, Spring Framework, and Dependency Management
 
-Spring Boot không chỉ là một thư viện; nó quản lý một tập dependency versions đã được tích hợp với nhau.
+Spring Boot is not just a library; it manages a set of dependency versions that have been integrated together.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <parent>
@@ -299,56 +299,56 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Đây là ví dụ minh họa Boot 3.3.0, không phải khuyến nghị dùng patch đó cho production. Khi đã dùng Boot parent/BOM, thông thường không cần khai báo version thủ công cho Hibernate/Spring dependencies mà BOM quản lý.
+This is an example illustrating Boot 3.3.0, not a recommendation to use that patch in production. When using the Boot parent/BOM, you normally do not declare manual versions for Hibernate/Spring dependencies managed by the BOM.
 
-### 6.1. Spring Boot BOM là điểm xuất phát của ma trận
+### 6.1. The Spring Boot BOM Is the Starting Point of the Matrix
 
-BOM quản lý một tập version đã được release train phối hợp. Trước khi override Hibernate, Spring Framework, Jakarta APIs hoặc HikariCP, phải biết version mặc định do BOM chọn, lý do cần override, compatibility statement của Boot line, integration tests sẽ chứng minh gì và kế hoạch bỏ override khi Boot cập nhật BOM.
+The BOM manages a set of versions coordinated by the release train. Before overriding Hibernate, Spring Framework, Jakarta APIs, or HikariCP, you must know the default version selected by the BOM, the reason for the override, the compatibility statement of the Boot line, what integration tests will prove, and the plan to remove the override when Boot updates its BOM.
 
-### 6.2. Representative release-line map
+### 6.2. Representative Release-Line Map
 
-Bảng sau giúp nhận diện các thế hệ phổ biến. Nó **không thay thế dependency tree của patch version cụ thể** và không tuyên bố mọi patch trong release line đều tương đương.
+The following table helps identify common generations. It **does not replace the dependency tree of a specific patch version** and does not claim all patches in a release line are equivalent.
 
-| Spring Boot line | Spring Framework line | Hibernate ORM line thường được quản lý | Java baseline của Boot line | Persistence namespace |
+| Spring Boot line | Spring Framework line | Typically managed Hibernate ORM line | Java baseline of Boot line | Persistence namespace |
 | --- | --- | --- | --- | --- |
-| 2.7.x | 5.3.x | 5.6.x | Java 8+ | javax.persistence / JPA 2.2 |
-| 3.0.x | 6.0.x | 6.1.x | Java 17+ | jakarta.persistence |
-| 3.1.x | 6.0.x | 6.2.x | Java 17+ | jakarta.persistence |
-| 3.2.x | 6.1.x | 6.3.x | Java 17+ | jakarta.persistence |
-| 3.3.x | 6.1.x | 6.5.x | Java 17+ | jakarta.persistence |
-| 3.4.x | 6.2.x | 6.6.x | Java 17+ | jakarta.persistence |
-| 3.5.x | 6.2.x | 6.6.x line | Java 17+ | jakarta.persistence |
+| 2.7.x | 5.3.x | 5.6.x | Java 8+ | `javax.persistence` / JPA 2.2 |
+| 3.0.x | 6.0.x | 6.1.x | Java 17+ | `jakarta.persistence` |
+| 3.1.x | 6.0.x | 6.2.x | Java 17+ | `jakarta.persistence` |
+| 3.2.x | 6.1.x | 6.3.x | Java 17+ | `jakarta.persistence` |
+| 3.3.x | 6.1.x | 6.5.x | Java 17+ | `jakarta.persistence` |
+| 3.4.x | 6.2.x | 6.6.x | Java 17+ | `jakarta.persistence` |
+| 3.5.x | 6.2.x | 6.6.x line | Java 17+ | `jakarta.persistence` |
 
-Các version trên là **mốc đại diện để hiểu release train**, không phải cam kết mọi patch Boot 3.x resolve đúng một patch Hibernate duy nhất. Hãy đọc dependency management của chính Boot patch đang dùng và lưu kết quả thực tế vào ma trận dự án.
+These versions are **representative milestones for understanding the release train**, not a guarantee that every Boot 3.x patch resolves the exact same Hibernate patch. Read the dependency management of the actual Boot patch you use and record the actual result in the project matrix.
 
-### 6.3. Spring Framework không nên override riêng tùy tiện
+### 6.3. Do Not Arbitrarily Override Spring Framework Independently
 
-Một Boot release line tích hợp Spring Framework modules theo một bộ version. Nếu override spring-core, spring-context, spring-orm, spring-tx riêng lẻ, có thể tạo tập module Spring lệch version.
+A Boot release line integrates Spring Framework modules as a coordinated version set. Overriding `spring-core`, `spring-context`, `spring-orm`, or `spring-tx` individually can create a mismatched set of Spring modules.
 
-Nếu cần Spring Framework mới hơn, trước tiên kiểm tra Boot release line tương ứng hoặc có quyết định quản lý dependency có kiểm thử rõ.
+If a newer Spring Framework is needed, first check the corresponding Boot release line or make a well-tested dependency management decision.
 
-### 6.4. Spring Data JPA cũng là một trục riêng
+### 6.4. Spring Data JPA Is Also a Separate Axis
 
-Spring Data JPA có version line gắn với Spring Data release train và Boot BOM. Nó tích hợp với Jakarta Persistence/Hibernate nhưng không phải Hibernate.
+Spring Data JPA has a version line tied to the Spring Data release train and Boot BOM. It integrates with Jakarta Persistence/Hibernate, but it is not Hibernate.
 
-Cần ghi version thực tế của spring-data-jpa, spring-data-commons, spring-orm và spring-tx. Không tự nâng riêng Spring Data JPA qua nhiều release train vì API repository/query implementation có thể đổi.
+Record the actual versions of `spring-data-jpa`, `spring-data-commons`, `spring-orm`, and `spring-tx`. Do not upgrade Spring Data JPA independently across multiple release trains because repository/query implementation APIs may change.
 
-## 7. Hibernate ORM và Jakarta Persistence API
+## 7. Hibernate ORM and Jakarta Persistence API
 
-Hibernate ORM là provider thực thi Jakarta Persistence. API version và provider version phải phù hợp.
+Hibernate ORM is the provider that implements Jakarta Persistence. The API version and provider version must match.
 
-### 7.1. Representative Hibernate generations
+### 7.1. Representative Hibernate Generations
 
-| Hibernate ORM generation | Java baseline khái quát | Persistence API generation | Namespace | Ghi chú |
+| Hibernate ORM generation | General Java baseline | Persistence API generation | Namespace | Notes |
 | --- | --- | --- | --- | --- |
-| 5.6.x | Java 8+ | JPA 2.2 | javax.persistence | Legacy line; kiểm tra support lifecycle |
-| 6.0–6.1 | Java 11+ theo dòng Hibernate 6 ban đầu | Jakarta Persistence 3.0 generation | jakarta.persistence | API/behavior migration lớn từ Hibernate 5 |
-| 6.2–6.6 | Java 11+ theo Hibernate 6 line; Boot 3 thường yêu cầu Java 17 | Jakarta Persistence 3.1 generation | jakarta.persistence | Các minor bổ sung behavior/features |
-| 7.x | Java 17+ theo dòng Hibernate 7 | Jakarta Persistence 3.2 generation | jakarta.persistence | Xác nhận exact minor/provider integration |
+| 5.6.x | Java 8+ | JPA 2.2 | `javax.persistence` | Legacy line; check support lifecycle |
+| 6.0–6.1 | Java 11+ per early Hibernate 6 line | Jakarta Persistence 3.0 generation | `jakarta.persistence` | Major API/behavior migration from Hibernate 5 |
+| 6.2–6.6 | Java 11+ per Hibernate 6 line; Boot 3 typically requires Java 17 | Jakarta Persistence 3.1 generation | `jakarta.persistence` | Minor releases add behaviors/features |
+| 7.x | Java 17+ per Hibernate 7 line | Jakarta Persistence 3.2 generation | `jakarta.persistence` | Verify exact minor/provider integration |
 
-Minimum Java của Hibernate không nhất thiết là minimum Java của ứng dụng: nếu Boot line yêu cầu Java 17 thì toàn stack phải chạy ít nhất Java 17 dù Hibernate artifact riêng có thể chạy trên Java thấp hơn.
+Hibernate's minimum Java version is not necessarily the application's minimum Java version: if the Boot line requires Java 17, the entire stack must run on at least Java 17 even if the standalone Hibernate artifact could run on an older Java version.
 
-### 7.2. Không tự pin jakarta.persistence-api khác provider
+### 7.2. Do Not Pin jakarta.persistence-api Differently from the Provider
 
 ~~~xml
 <dependency>
@@ -358,11 +358,11 @@ Minimum Java của Hibernate không nhất thiết là minimum Java của ứng 
 </dependency>
 ~~~
 
-Dependency explicit có thể ghi đè version được provider/framework release train quản lý. Chỉ làm khi có lý do và xác minh provider support API đó.
+An explicit dependency can override the version managed by the provider/framework release train. Only do this with a clear reason and after verifying that the provider supports that API.
 
-Với Spring Boot, ưu tiên BOM; với ứng dụng container-managed, kiểm tra API do container cung cấp để tránh duplicate/conflicting classes.
+With Spring Boot, prefer the BOM; with container-managed applications, check the API provided by the container to avoid duplicate/conflicting classes.
 
-### 7.3. Hibernate ORM và Envers phải được căn chỉnh
+### 7.3. Hibernate ORM and Envers Must Be Aligned
 
 ~~~xml
 <dependency>
@@ -376,120 +376,120 @@ Với Spring Boot, ưu tiên BOM; với ứng dụng container-managed, kiểm t
 </dependency>
 ~~~
 
-Trong dự án Boot, BOM thường quản lý version. Nếu khai báo thủ công, giữ Hibernate Envers cùng version line với Hibernate core trừ khi tài liệu chính thức của release chỉ rõ cấu hình khác.
+In Boot projects, the BOM normally manages the versions. If declared manually, keep Hibernate Envers on the same version line as Hibernate core unless the official release documentation explicitly specifies otherwise.
 
-Các module Hibernate bổ sung như spatial, community dialects và processor cũng cần xem compatibility của đúng dòng release.
+Additional Hibernate modules such as spatial, community dialects, and processor also need compatibility checked for the exact release line.
 
-### 7.4. Hibernate 5 sang 6 không phải patch upgrade
+### 7.4. Hibernate 5 to 6 Is Not a Patch Upgrade
 
-Những thay đổi có thể ảnh hưởng:
+Changes that can have an impact:
 
-- javax.persistence sang jakarta.persistence.
-- Hibernate internal APIs và SPI.
-- Type system và custom UserType/BasicType.
-- SQL dialects và function registration.
+- `javax.persistence` to `jakarta.persistence`.
+- Hibernate internal APIs and SPI.
+- Type system and custom `UserType`/`BasicType`.
+- SQL dialects and function registration.
 - Identifier generation.
-- Query/HQL parsing và behavior.
+- Query/HQL parsing and behavior.
 - Criteria/metadata APIs.
 - Schema tooling.
-- Logging categories và configuration properties.
+- Logging categories and configuration properties.
 - Bytecode enhancement.
 - Cache integration.
 - Envers mappings/query behavior.
 
-Nếu ứng dụng dùng custom Hibernate types, listeners, interceptors, dialect subclasses hoặc code gọi org.hibernate internals, cần inventory riêng.
+If the application uses custom Hibernate types, listeners, interceptors, dialect subclasses, or code calling `org.hibernate` internals, a dedicated inventory is required.
 
-## 8. Cách đọc ma trận ví dụ cho Spring Boot
+## 8. How to Read Example Matrices for Spring Boot
 
-Có thể xây các profile đại diện:
+You can construct representative profiles:
 
-### 8.1. Legacy profile: Boot 2.7
+### 8.1. Legacy Profile: Boot 2.7
 
-| Thành phần | Giá trị đại diện |
+| Component | Representative value |
 | --- | --- |
-| Java | 8/11/17 tùy deployment/support policy của patch |
+| Java | 8/11/17 depending on patch deployment/support policy |
 | Spring Boot | 2.7.x |
 | Spring Framework | 5.3.x |
 | Hibernate ORM | 5.6.x |
 | JPA API | 2.2 |
-| Namespace | javax.persistence |
-| Envers | Cùng Hibernate 5.6 line |
-| JDBC | Driver được xác nhận cho JDK + DB server |
-| DB | Major version được dự án hỗ trợ/test |
-| Trạng thái | Legacy/maintenance theo lifecycle của tổ chức |
+| Namespace | `javax.persistence` |
+| Envers | Same Hibernate 5.6 line |
+| JDBC | Driver confirmed for JDK + DB server |
+| DB | Major version supported/tested by the project |
+| Status | Legacy/maintenance per organization lifecycle |
 
-Đây là baseline để nhận diện hệ cũ; không suy ra Boot 2.7 còn được vendor hỗ trợ miễn phí hoặc an toàn production ở thời điểm triển khai.
+This is a baseline for identifying legacy systems; do not assume Boot 2.7 still has free vendor support or is production-safe at deployment time.
 
-### 8.2. Jakarta migration profile: Boot 3.0/3.1
+### 8.2. Jakarta Migration Profile: Boot 3.0/3.1
 
-| Thành phần | Giá trị đại diện |
+| Component | Representative value |
 | --- | --- |
 | Java | 17+ |
-| Spring Boot | 3.0.x hoặc 3.1.x |
+| Spring Boot | 3.0.x or 3.1.x |
 | Spring Framework | 6.0.x |
-| Hibernate ORM | 6.1.x hoặc 6.2.x theo Boot line |
-| Persistence API | Jakarta Persistence 3.x theo provider |
-| Namespace | jakarta.persistence |
-| Envers | Cùng Hibernate ORM line |
-| JDBC | Driver hỗ trợ Java 17 và DB mục tiêu |
-| DB | Giữ nguyên major ban đầu trong migration đầu tiên nếu có thể |
+| Hibernate ORM | 6.1.x or 6.2.x per Boot line |
+| Persistence API | Jakarta Persistence 3.x per provider |
+| Namespace | `jakarta.persistence` |
+| Envers | Same Hibernate ORM line |
+| JDBC | Driver supporting Java 17 and target DB |
+| DB | Keep the initial major version in the first migration if possible |
 
-Điểm lớn nhất là chuyển namespace và integration stack. Tách migration này khỏi thay đổi database major version giúp thu hẹp phạm vi lỗi.
+The biggest part is migrating the namespace and integration stack. Separating this migration from a database major version change narrows the failure scope.
 
-### 8.3. Boot 3.2–3.5 profile
+### 8.3. Boot 3.2–3.5 Profile
 
-Các release lines này tiếp tục nâng Spring Framework/Hibernate trong hệ Jakarta. Dùng BOM của Boot patch thực tế để xác định exact versions; đừng dựa vào bảng đại diện để override dependencies.
+These release lines continue upgrading Spring Framework/Hibernate within the Jakarta ecosystem. Use the actual Boot patch's BOM to determine exact versions; do not rely on representative tables to override dependencies.
 
-### 8.4. Hibernate 7 profile
+### 8.4. Hibernate 7 Profile
 
-Nếu cần Hibernate ORM 7/Jakarta Persistence 3.2, trước tiên xác định Spring Boot/Spring Framework line có chính thức quản lý provider đó hay không. Nếu chưa, đây là integration decision riêng cần proof-of-concept, compatibility tests và support ownership. Không chỉ đổi hibernate-core version trong một Boot 3 project rồi tuyên bố đã lên Hibernate 7.
+If Hibernate ORM 7/Jakarta Persistence 3.2 is needed, first check whether the Spring Boot/Spring Framework line officially manages that provider. If not, this is a separate integration decision requiring a proof-of-concept, compatibility tests, and support ownership. Do not just change the `hibernate-core` version in a Boot 3 project and declare it upgraded to Hibernate 7.
 
-## 9. Database và JDBC driver là hai trục khác nhau
+## 9. Database and JDBC Driver Are Two Different Axes
 
-Một ma trận thường chỉ ghi “PostgreSQL 16” hoặc “Oracle 19c” rồi bỏ qua driver. Điều đó chưa đủ.
+A matrix often lists only "PostgreSQL 16" or "Oracle 19c" and omits the driver. That is not enough.
 
-### 9.1. JDBC driver cần tương thích với cả hai phía
+### 9.1. The JDBC Driver Must Be Compatible with Both Sides
 
-Driver phải đáp ứng Java runtime version, database server major/minor, JDBC specification level cần dùng, TLS/certificate/authentication, connection pooling behavior, SQL type mapping, prepared statement behavior, generated keys, sequences, batching, LOBs và failover/replication features nếu dùng.
+The driver must satisfy the Java runtime version, database server major/minor, required JDBC specification level, TLS/certificate/authentication, connection pooling behavior, SQL type mapping, prepared statement behavior, generated keys, sequences, batching, LOBs, and failover/replication features if used.
 
-Driver mới có thể hỗ trợ Java runtime mới nhưng có behavior khác với DB server cũ; driver cũ có thể kết nối được nhưng thiếu hỗ trợ tính năng server mới.
+A new driver may support a new Java runtime but behave differently against an old DB server; an old driver may connect yet lack support for new server features.
 
-### 9.2. Database server version
+### 9.2. Database Server Version
 
-Cần ghi product/vendor, major/minor/patch, deployment flavor, extensions/plugins, collation/encoding/timezone, compatibility/SQL mode, authentication/TLS policy, replication/HA topology và server parameters ảnh hưởng ORM.
+Record the product/vendor, major/minor/patch, deployment flavor, extensions/plugins, collation/encoding/timezone, compatibility/SQL mode, authentication/TLS policy, replication/HA topology, and server parameters affecting the ORM.
 
-Không dùng một dòng “MySQL” cho mọi MySQL/MariaDB/Aurora-compatible engine. Tương thích giao thức không đồng nghĩa mọi SQL semantics giống nhau.
+Do not use a single "MySQL" row for every MySQL/MariaDB/Aurora-compatible engine. Protocol compatibility does not mean identical SQL semantics.
 
-### 9.3. Representative database matrix
+### 9.3. Representative Database Matrix
 
-Bảng sau là **mẫu cách ghi**, không phải tuyên bố support chính thức cho mọi tổ hợp Hibernate/driver:
+The following table is a **formatting example**, not an official support claim for every Hibernate/driver combination:
 
-| Database | Server line mẫu | JDBC driver artifact mẫu | Những điểm cần xác minh |
+| Database | Example server line | Example JDBC driver artifact | Points to verify |
 | --- | --- | --- | --- |
-| PostgreSQL | 15/16/17 | org.postgresql:postgresql | Driver support Java/server, sequences, JSON/JSONB, arrays, timezone, cursor fetch, SSL |
-| MySQL | 8.0/8.4 | com.mysql:mysql-connector-j | SQL mode, collations, generated keys, timezone, JSON, authentication, TLS |
-| MariaDB | 10.11/11.x | org.mariadb.jdbc:mariadb-java-client | Phân biệt driver MariaDB với MySQL Connector/J, dialect, sequence/identity, JSON behavior |
-| Microsoft SQL Server | 2019/2022 | com.microsoft.sqlserver:mssql-jdbc | Java runtime classifier/support, datetime types, identity, snapshot isolation, TLS |
-| Oracle Database | 19c/21c/23ai tùy tổ chức | com.oracle.database.jdbc:ojdbc11 hoặc artifact phù hợp | JDK requirement, driver/database interoperability, NUMBER/DATE/TIMESTAMP, LOB, sequences |
+| PostgreSQL | 15/16/17 | `org.postgresql:postgresql` | Driver Java/server support, sequences, JSON/JSONB, arrays, timezone, cursor fetch, SSL |
+| MySQL | 8.0/8.4 | `com.mysql:mysql-connector-j` | SQL mode, collations, generated keys, timezone, JSON, authentication, TLS |
+| MariaDB | 10.11/11.x | `org.mariadb.jdbc:mariadb-java-client` | Distinguish MariaDB driver from MySQL Connector/J, dialect, sequence/identity, JSON behavior |
+| Microsoft SQL Server | 2019/2022 | `com.microsoft.sqlserver:mssql-jdbc` | Java runtime classifier/support, datetime types, identity, snapshot isolation, TLS |
+| Oracle Database | 19c/21c/23ai per organization | `com.oracle.database.jdbc:ojdbc11` or suitable artifact | JDK requirement, driver/database interoperability, NUMBER/DATE/TIMESTAMP, LOB, sequences |
 
-Version driver cụ thể phải được pin theo official driver compatibility matrix và chính sách security patch của dự án. Không chọn version chỉ vì nó là version mới nhất trên Maven Central.
+The exact driver version must be pinned according to the official driver compatibility matrix and the project's security patch policy. Do not pick a version solely because it is the latest on Maven Central.
 
-### 9.4. Không mặc định mọi dialect tương thích
+### 9.4. Do Not Assume Every Dialect Is Compatible
 
-Hibernate 6 có thay đổi đáng kể về dialect architecture và khả năng auto-detect dựa trên database metadata. Một số dialect class cũ đã được tổ chức lại hoặc chuyển sang module riêng.
+Hibernate 6 introduced significant changes to dialect architecture and auto-detection based on database metadata. Some legacy dialect classes were reorganized or moved to separate modules.
 
-Hãy kiểm tra database version có được dialect hỗ trợ không, Hibernate có auto-detect dialect phù hợp không, custom dialect có dùng internal APIs đã đổi không, SQL functions/types được app sử dụng có được đăng ký không và community dialect module có cần thêm không.
+Verify whether the database version is supported by the dialect, whether Hibernate auto-detects the appropriate dialect, whether a custom dialect uses changed internal APIs, whether SQL functions/types used by the app are registered, and whether the community dialect module needs to be added.
 
-Đừng copy org.hibernate.dialect.PostgreSQL95Dialect từ bài hướng dẫn cũ vào Hibernate 6 mà không kiểm tra class đó còn tồn tại/hợp lệ trong version mục tiêu.
+Do not copy `org.hibernate.dialect.PostgreSQL95Dialect` from an old tutorial into Hibernate 6 without checking whether that class still exists/is valid in the target version.
 
-## 10. Mẫu ma trận dự án đầy đủ
+## 10. Complete Project Matrix Template
 
-Một bảng trung tâm có thể trông như sau:
+A central table can look like this:
 
-| Dimension | Production hiện tại | Target upgrade | Bằng chứng bắt buộc |
+| Dimension | Current production | Target upgrade | Required evidence |
 | --- | --- | --- | --- |
 | JDK distribution | Temurin 17, patch pinned | Temurin 21, patch pinned | Runtime smoke, TLS, GC, JFR |
-| Compiler release | 17 | 17 hoặc 21 theo policy | Reproducible build |
+| Compiler release | 17 | 17 or 21 per policy | Reproducible build |
 | Spring Boot | 3.2.x exact patch | 3.4.x exact patch | Boot release notes, CI |
 | Spring Framework | BOM-managed 6.1.x | BOM-managed 6.2.x | Boot dependency management |
 | Spring Data JPA | BOM-managed | BOM-managed | Repository integration tests |
@@ -503,31 +503,31 @@ Một bảng trung tâm có thể trông như sau:
 | Test database | Testcontainers image pinned | Target DB image pinned | Integration suite |
 | Status | Production certified | Candidate | Sign-off/evidence |
 
-Các version ở đây chỉ là **ví dụ cách ghi current/target**. Dự án phải thay bằng actual resolved versions; không copy thành dependency policy.
+The versions here are only **examples of recording current/target**. A project must replace them with actual resolved versions; do not copy them as a dependency policy.
 
-### 10.1. Thêm status rõ ràng
+### 10.1. Add Explicit Statuses
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| SUPPORTED | Vendor/platform tuyên bố hỗ trợ |
-| TESTED | CI/integration test của dự án đã chạy |
-| CERTIFIED | Đã qua acceptance/staging và được phê duyệt production |
-| EXPERIMENTAL | Đang thử nghiệm, không production |
-| BLOCKED | Không tương thích hoặc có rủi ro chưa xử lý |
-| EOL | Hết vòng đời theo policy |
-| UNKNOWN | Chưa có bằng chứng |
+| SUPPORTED | Vendor/platform declares support |
+| TESTED | The project's CI/integration tests ran |
+| CERTIFIED | Passed acceptance/staging and approved for production |
+| EXPERIMENTAL | Under trial, not for production |
+| BLOCKED | Incompatible or has unresolved risks |
+| EOL | End of life per policy |
+| UNKNOWN | No evidence yet |
 
-Có thể ghi nhiều trạng thái theo dimension: vendor=SUPPORTED, project=TESTED, production=NOT_CERTIFIED.
+Multiple statuses can be recorded per dimension: `vendor=SUPPORTED`, `project=TESTED`, `production=NOT_CERTIFIED`.
 
-### 10.2. Gắn evidence link
+### 10.2. Attach Evidence Links
 
-Mỗi quyết định quan trọng nên có official support matrix URL/version, release notes/migration guide, build scan/dependency tree artifact, CI workflow/run ID, integration test report, database image digest và ADR/ticket chấp thuận exception.
+Every key decision should include an official support matrix URL/version, release notes/migration guide, build scan/dependency tree artifact, CI workflow/run ID, integration test report, database image digest, and exception approval ADR/ticket.
 
-Không chỉ ghi “team đã test” mà không có commit/run hoặc test scope.
+Do not just write "team tested" without a commit/run or test scope.
 
-## 11. Cách lấy version thực tế từ Maven
+## 11. Obtaining Actual Versions from Maven
 
-### 11.1. Kiểm tra parent/BOM
+### 11.1. Check parent/BOM
 
 ~~~xml
 <parent>
@@ -537,7 +537,7 @@ Không chỉ ghi “team đã test” mà không có commit/run hoặc test scop
 </parent>
 ~~~
 
-Nếu dùng dependency management riêng, kiểm tra import BOM:
+If using separate dependency management, check the BOM import:
 
 ~~~xml
 <dependencyManagement>
@@ -553,7 +553,7 @@ Nếu dùng dependency management riêng, kiểm tra import BOM:
 </dependencyManagement>
 ~~~
 
-### 11.2. Dependency tree
+### 11.2. Dependency Tree
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.hibernate.orm:hibernate-core
@@ -562,7 +562,7 @@ mvn dependency:tree -Dincludes=org.springframework:spring-orm
 mvn dependency:tree -Dincludes=org.postgresql:postgresql
 ~~~
 
-Xem cả transitive dependencies và version conflict/omitted nodes. Không chỉ đọc version trong pom.xml vì BOM/transitive dependency có thể quyết định version thực tế.
+Inspect both transitive dependencies and version conflicts/omitted nodes. Do not read only the versions in `pom.xml`, because the BOM/transitive dependencies can determine the actual version.
 
 ### 11.3. Effective POM
 
@@ -570,11 +570,11 @@ Xem cả transitive dependencies và version conflict/omitted nodes. Không ch�
 mvn help:effective-pom
 ~~~
 
-Effective POM giúp thấy dependency management sau khi parent/profiles/properties được áp dụng.
+The effective POM shows dependency management after parent/profiles/properties are applied.
 
-### 11.4. Dependency convergence
+### 11.4. Dependency Convergence
 
-Maven Enforcer có thể kiểm tra dependency convergence/upper bounds theo policy dự án. Ví dụ:
+Maven Enforcer can check dependency convergence/upper bounds per project policy. Example:
 
 ~~~xml
 <plugin>
@@ -596,11 +596,11 @@ Maven Enforcer có thể kiểm tra dependency convergence/upper bounds theo pol
 </plugin>
 ~~~
 
-Rule có thể cần exclusions/exception được ghi nhận. Không thêm Enforcer rồi bỏ qua failures bằng cách disable rule vô thời hạn.
+The rule may require documented exclusions/exceptions. Do not add Enforcer and then ignore failures by disabling the rule indefinitely.
 
-## 12. Cách lấy version thực tế từ Gradle
+## 12. Obtaining Actual Versions from Gradle
 
-### 12.1. Dependency constraints/BOM
+### 12.1. Dependency Constraints/BOM
 
 ~~~kotlin
 dependencies {
@@ -611,9 +611,9 @@ dependencies {
 }
 ~~~
 
-Trong dự án dùng Spring Boot Gradle plugin, dependency management có thể được thiết lập theo cách khác. Tránh import cùng BOM nhiều lần với version conflict.
+In projects using the Spring Boot Gradle plugin, dependency management may be configured differently. Avoid importing the same BOM multiple times with conflicting versions.
 
-### 12.2. Dependency insight
+### 12.2. Dependency Insight
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -622,35 +622,35 @@ Trong dự án dùng Spring Boot Gradle plugin, dependency management có thể 
   --configuration runtimeClasspath
 ~~~
 
-Dùng dependencyInsight để biết dependency nào kéo version, version nào được chọn và tại sao.
+Use `dependencyInsight` to see which dependency pulls in a version, which version was selected, and why.
 
 ### 12.3. Locking
 
-Gradle dependency locking có thể pin resolved versions để build reproducible. Khi update lockfile, review thay đổi có chủ đích và chạy compatibility tests; lockfile không tự chứng minh version tương thích.
+Gradle dependency locking can pin resolved versions for reproducible builds. When updating the lockfile, review intentional changes and run compatibility tests; a lockfile by itself does not prove versions are compatible.
 
-## 13. Ma trận Java × Spring Boot × Hibernate
+## 13. Java × Spring Boot × Hibernate Matrix
 
-Đừng tạo toàn bộ tích Descartes của mọi phiên bản Java, Boot, Hibernate. Hãy chỉ liệt kê các tổ hợp có ý nghĩa và được hỗ trợ.
+Do not build the full Cartesian product of every Java, Boot, and Hibernate version. List only meaningful, supported combinations.
 
-Ví dụ:
+Example:
 
 | Java runtime | Boot 2.7 / Spring 5.3 | Boot 3.1 / Spring 6.0 | Boot 3.3 / Spring 6.1 | Boot 3.4 / Spring 6.2 |
 | --- | --- | --- | --- | --- |
-| Java 8 | Legacy candidate; kiểm tra exact patch | Không | Không | Không |
-| Java 11 | Legacy candidate; kiểm tra support | Không với Boot 3 | Không | Không |
-| Java 17 | Có thể chạy theo support của Boot 2.7 patch | Candidate | Candidate | Candidate |
-| Java 21 | Kiểm tra Boot 2.7 support/tested patch | Candidate theo Boot line | Candidate | Candidate |
-| Java 25 | Không suy ra hỗ trợ | Kiểm tra vendor line | Kiểm tra vendor line | Kiểm tra vendor line |
+| Java 8 | Legacy candidate; check exact patch | No | No | No |
+| Java 11 | Legacy candidate; check support | No for Boot 3 | No | No |
+| Java 17 | Can run depending on Boot 2.7 patch support | Candidate | Candidate | Candidate |
+| Java 21 | Check Boot 2.7 support/tested patch | Candidate per Boot line | Candidate | Candidate |
+| Java 25 | Do not infer support | Check vendor line | Check vendor line | Check vendor line |
 
-Bảng này chỉ minh họa cách đánh dấu candidate/blocked; Java compatibility cần dựa vào exact Spring Boot patch và JDK vendor policy.
+This table only illustrates how to mark candidate/blocked; Java compatibility must be based on the exact Spring Boot patch and JDK vendor policy.
 
-### 13.1. Dấu X phải có lý do
+### 13.1. An X Must Have a Reason
 
-Một ô NO có thể do framework yêu cầu Java cao hơn, namespace Persistence không tương thích, vendor không support, app đã dùng API không có ở runtime, CI không còn test hoặc database driver không support.
+A `No` cell may be because the framework requires a newer Java version, the Persistence namespace is incompatible, the vendor does not support it, the app already uses APIs absent in that runtime, CI no longer tests it, or the database driver does not support it.
 
-Ghi lý do và evidence, đừng chỉ đặt dấu X.
+Record the reason and evidence, do not just put an X.
 
-### 13.2. Tách minimum supported và tested JDK
+### 13.2. Separate Minimum Supported and Tested JDK
 
 ~~~text
 Minimum runtime by framework: 17
@@ -659,27 +659,27 @@ Production runtime: 21
 Developer local runtime: 21
 ~~~
 
-Nếu vendor hỗ trợ Java 17 nhưng dự án chỉ CI-test Java 21, không ghi “Java 17 tested”.
+If the vendor supports Java 17 but the project only CI-tests Java 21, do not record "Java 17 tested".
 
-## 14. Database × driver × Hibernate dialect matrix
+## 14. Database × Driver × Hibernate Dialect Matrix
 
-Một database matrix nên có từng environment/server version và driver version.
+A database matrix should include each environment/server version and driver version.
 
 | Database server | JDBC driver | Hibernate line | Dialect | Test focus |
 | --- | --- | --- | --- | --- |
-| PostgreSQL 15 | PostgreSQL JDBC pinned | Hibernate 6.6.x | Auto-detect hoặc dialect phù hợp | JSONB, arrays, sequences, timestamps, locking |
-| PostgreSQL 16 | PostgreSQL JDBC pinned | Hibernate 6.6.x | Auto-detect hoặc dialect phù hợp | DDL, generated keys, query plans, isolation |
+| PostgreSQL 15 | PostgreSQL JDBC pinned | Hibernate 6.6.x | Auto-detect or suitable dialect | JSONB, arrays, sequences, timestamps, locking |
+| PostgreSQL 16 | PostgreSQL JDBC pinned | Hibernate 6.6.x | Auto-detect or suitable dialect | DDL, generated keys, query plans, isolation |
 | MySQL 8.0 | MySQL Connector/J pinned | Hibernate 6.6.x | MySQL dialect line | SQL mode, collation, timezone, identity |
 | SQL Server 2022 | Microsoft JDBC pinned | Hibernate 6.6.x | SQL Server dialect line | datetime precision, pagination, locking |
 | Oracle 19c | Oracle JDBC pinned | Hibernate 6.6.x | Oracle dialect line | NUMBER mapping, sequences, LOB, pagination |
 
-Đây là matrix **project-test example**, không phải vendor guarantee. Thay các version mẫu bằng tổ hợp server/driver/provider thực tế.
+This is a **project-test example** matrix, not a vendor guarantee. Replace the sample versions with actual server/driver/provider combinations.
 
-### 14.1. Test các kiểu dữ liệu quan trọng
+### 14.1. Test Important Data Types
 
 - UUID.
-- BigDecimal precision/scale.
-- Instant, OffsetDateTime, LocalDateTime.
+- `BigDecimal` precision/scale.
+- `Instant`, `OffsetDateTime`, `LocalDateTime`.
 - Boolean representation.
 - JSON/JSONB.
 - Arrays.
@@ -692,47 +692,47 @@ Một database matrix nên có từng environment/server version và driver vers
 - Null ordering.
 - Numeric overflow/rounding.
 
-### 14.2. Test SQL semantics, không chỉ schema create
+### 14.2. Test SQL Semantics, Not Just Schema Creation
 
-Một schema có thể được Hibernate tạo thành công nhưng query behavior khác: pagination syntax, LIMIT/OFFSET hoặc FETCH FIRST, window functions, RETURNING/generated keys, locking clauses, batch insert, upsert/merge, JSON operators/functions, case-insensitive search và timezone conversions.
+A schema may be created successfully by Hibernate while query behavior differs: pagination syntax, `LIMIT`/`OFFSET` or `FETCH FIRST`, window functions, `RETURNING`/generated keys, locking clauses, batch insert, upsert/merge, JSON operators/functions, case-insensitive search, and timezone conversions.
 
-### 14.3. Dialect không sửa database server version
+### 14.3. A Dialect Does Not Upgrade the Database Server Version
 
-Hibernate dialect biết cách sinh SQL phù hợp database family/version, nhưng không nâng cấp database. Nếu app dùng một SQL feature chỉ có trong DB major mới, đặt dialect class cũ không làm feature xuất hiện.
+The Hibernate dialect knows how to generate SQL matching the database family/version, but it does not upgrade the database. If the app uses an SQL feature available only in a newer DB major version, setting a newer/different dialect class does not make the feature appear on an older server.
 
-## 15. Các dependency đặc biệt cần căn chỉnh
+## 15. Special Dependencies That Need Alignment
 
 ### 15.1. Hibernate Envers
 
-- Dùng cùng release line với Hibernate ORM.
-- Kiểm tra revision entity annotations/imports theo namespace.
-- Test audit table schema và query behavior.
-- Test Audited mappings, relation audit, custom revision listener.
-- Kiểm tra migration từ schema cũ.
+- Use the same release line as Hibernate ORM.
+- Check revision entity annotations/imports for the namespace.
+- Test audit table schema and query behavior.
+- Test `@Audited` mappings, relation auditing, and custom revision listeners.
+- Check migration from old schemas.
 
 ### 15.2. Hibernate Validator
 
-Validator và Jakarta Validation API là trục khác với Persistence API. Từ thế hệ Jakarta, annotation namespace cũng có thể chuyển từ javax.validation sang jakarta.validation. Không suy rằng chỉ đổi persistence imports là xong.
+Validator and the Jakarta Validation API are a different axis from the Persistence API. From the Jakarta generation onward, the annotation namespace can also shift from `javax.validation` to `jakarta.validation`. Do not assume changing only persistence imports is enough.
 
 ### 15.3. HikariCP
 
-Boot thường quản lý HikariCP version. Nếu override, kiểm tra Java baseline, JDBC driver behavior, pool metrics và transaction manager. Một Hikari upgrade có thể ảnh hưởng connection lifecycle/validation nhưng không thay database driver compatibility.
+Boot typically manages the HikariCP version. If overriding, check the Java baseline, JDBC driver behavior, pool metrics, and transaction manager. A Hikari upgrade can affect connection lifecycle/validation but does not change database driver compatibility.
 
 ### 15.4. Flyway/Liquibase
 
-Migration tool cần hỗ trợ Java runtime, database server và syntax migrations. Kiểm tra database support module/artifact nếu tool yêu cầu, version driver mà migration tool sử dụng, locking/history table behavior, baseline/repair/rollback policy và generated DDL so với Hibernate schema validation.
+The migration tool must support the Java runtime, database server, and migration syntax. Check any database support module/artifact required by the tool, the driver version used by the migration tool, locking/history table behavior, baseline/repair/rollback policy, and generated DDL compared against Hibernate schema validation.
 
 ### 15.5. Testcontainers
 
-Testcontainers cần Docker/runtime environment, module image và JDBC driver tương thích. Pin image theo major/minor hoặc digest để CI không tự thay database version khi upstream tag thay đổi.
+Testcontainers needs a compatible Docker/runtime environment, module image, and JDBC driver. Pin the image by major/minor or digest so CI does not silently change the database version when upstream tags move.
 
-### 15.6. Bytecode enhancement
+### 15.6. Bytecode Enhancement
 
-Nếu build dùng Hibernate enhancement plugin, plugin version phải được căn chỉnh với Hibernate line và Maven/Gradle build. Enhancement chạy sai version có thể tạo bytecode không phù hợp hoặc bỏ sót enhancement settings.
+If the build uses the Hibernate enhancement plugin, the plugin version must be aligned with the Hibernate line and Maven/Gradle build. Enhancement running on the wrong version can produce incompatible bytecode or omit enhancement settings.
 
-## 16. Ma trận theo feature, không chỉ theo artifact
+## 16. Feature-Based Matrix, Not Just Artifact-Based
 
-Một tổ hợp version có thể khởi động được nhưng một feature quan trọng chưa được kiểm chứng. Thêm bảng feature compatibility:
+A version combination may start up while an important feature remains unverified. Add a feature compatibility table:
 
 | Feature | Java | Spring | Hibernate | Persistence API | Database/driver | Status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -743,23 +743,23 @@ Một tổ hợp version có thể khởi động được nhưng một feature 
 | Multi-tenancy | JDK 21 | Boot 3.4 | ORM 6.6 | Jakarta 3.1 | PostgreSQL 16 | Tested |
 | StatelessSession | JDK 21 | Boot 3.4 | ORM 6.6 | Jakarta 3.1 | PostgreSQL 16 | Not used |
 
-Các trạng thái phải phản ánh test suite thực tế. Không ghi Tested chỉ vì framework có feature.
+Statuses must reflect the actual test suite. Do not mark Tested just because the framework provides the feature.
 
-### 16.1. Vì sao feature matrix hữu ích?
+### 16.1. Why Is a Feature Matrix Useful?
 
-Một nâng cấp có thể không phá CRUD nhưng thay đổi Envers revision behavior, query result ordering, sequence allocation, batch insert, custom type mapping, multi-tenant routing, LOB handling, lock timeout hoặc second-level cache serialization.
+An upgrade may leave basic CRUD intact while changing Envers revision behavior, query result ordering, sequence allocation, batch insert, custom type mapping, multi-tenant routing, LOB handling, lock timeouts, or second-level cache serialization.
 
-Feature matrix giúp QA tập trung vào những contract ứng dụng thật sự dùng.
+A feature matrix helps QA focus on the contracts the application actually uses.
 
-## 17. Dependency alignment: tránh tự tạo version conflict
+## 17. Dependency Alignment: Avoiding Self-Inflicted Version Conflicts
 
-### 17.1. Ưu tiên một BOM làm nguồn quản lý chính
+### 17.1. Prefer One BOM as the Primary Management Source
 
-Với Spring Boot, dùng Spring Boot parent hoặc Boot BOM; không pin thủ công Spring/Hibernate modules nếu không cần; ghi exception/override trong dependency policy; kiểm tra effective POM/runtimeClasspath sau resolve.
+With Spring Boot, use the Spring Boot parent or Boot BOM; do not manually pin Spring/Hibernate modules unnecessarily; record exceptions/overrides in the dependency policy; inspect the effective POM/`runtimeClasspath` after resolution.
 
-### 17.2. Không override một module Hibernate đơn lẻ
+### 17.2. Do Not Override a Single Hibernate Module in Isolation
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~xml
 <dependency>
@@ -769,34 +769,34 @@ Ví dụ rủi ro:
 </dependency>
 ~~~
 
-trong khi Envers hoặc dialect modules vẫn ở version cũ do BOM/explicit dependency khác. Hibernate modules có thể phụ thuộc API nội bộ; hãy align version.
+while Envers or dialect modules stay on an older version due to the BOM or another explicit dependency. Hibernate modules can depend on internal APIs; keep versions aligned.
 
-### 17.3. Không có hai Persistence API jars không chủ đích
+### 17.3. Avoid Two Unintended Persistence API JARs
 
-Kiểm tra dependency tree để phát hiện đồng thời:
+Check the dependency tree to detect both simultaneously:
 
 ~~~text
 javax.persistence:javax.persistence-api
 jakarta.persistence:jakarta.persistence-api
 ~~~
 
-Có thể một legacy dependency kéo javax.persistence. Không xóa bừa vì thư viện đó có thể thực sự cần API cũ; cần nâng/loại/thay thư viện hoặc cách ly module.
+A legacy dependency may pull in `javax.persistence`. Do not remove it blindly because that library might actually require the old API; upgrade/replace the library or isolate the module.
 
-### 17.4. Không ép tất cả transitive versions bằng exclusions vô điều kiện
+### 17.4. Do Not Force All Transitive Versions with Unconditional Exclusions
 
-Exclusion có thể làm build compile nhưng runtime thiếu class. Khi loại một transitive dependency, ghi lý do và kiểm tra runtime linkage.
+An exclusion can make the build compile while missing classes at runtime. When excluding a transitive dependency, document the reason and verify runtime linkage.
 
-### 17.5. Dùng dependency analysis như tín hiệu
+### 17.5. Use Dependency Analysis as a Signal
 
-Các công cụ hữu ích: Maven dependency:tree, Maven help:effective-pom, Maven Enforcer, Gradle dependencies/dependencyInsight, Gradle dependency locking, SBOM generation và dependency scanners.
+Useful tools: Maven `dependency:tree`, Maven `help:effective-pom`, Maven Enforcer, Gradle `dependencies`/`dependencyInsight`, Gradle dependency locking, SBOM generation, and dependency scanners.
 
-Tool báo dependency unused/conflict không thay thế review framework compatibility.
+Tools reporting unused/conflicting dependencies do not replace framework compatibility review.
 
-## 18. Lập ma trận CI
+## 18. Building a CI Matrix
 
-Một ma trận CI hữu ích chỉ kiểm thử tổ hợp có mục đích, không chạy mọi combination có thể.
+A useful CI matrix tests only purposeful combinations, not every possible combination.
 
-Ví dụ GitHub Actions matrix minh họa:
+Illustrative GitHub Actions matrix example:
 
 ~~~yaml
 strategy:
@@ -819,80 +819,80 @@ steps:
   - run: ./mvnw -B verify
 ~~~
 
-Đây là skeleton; thực tế cần service container/Testcontainers, credentials an toàn và matrix expression hợp lệ theo workflow hoàn chỉnh.
+This is a skeleton; in practice you need service containers/Testcontainers, secure credentials, and valid matrix expressions per a complete workflow.
 
-### 18.1. Chọn matrix theo mục tiêu
+### 18.1. Choose the Matrix by Goal
 
-- **Minimum JDK:** kiểm tra runtime thấp nhất được hỗ trợ.
-- **Production JDK:** kiểm tra đúng JDK triển khai.
-- **Database min/max:** kiểm tra database versions còn được hỗ trợ.
-- **Target upgrade:** kiểm tra candidate stack.
-- **Cross-version smoke:** chạy migration/compatibility suite khi thay đổi major.
+- **Minimum JDK:** verify the lowest supported runtime.
+- **Production JDK:** verify the exact deployed JDK.
+- **Database min/max:** verify still-supported database versions.
+- **Target upgrade:** verify the candidate stack.
+- **Cross-version smoke:** run a migration/compatibility suite on major changes.
 
-Không cần chạy toàn bộ test suite trên mọi JDK/database combination nếu chi phí quá cao; có thể phân tầng smoke/integration/full tests.
+You do not need to run the entire test suite on every JDK/database combination if cost is too high; you can tier smoke/integration/full tests.
 
-### 18.2. Ma trận build không nên dùng floating tags
+### 18.2. Build Matrices Should Not Use Floating Tags
 
-Ví dụ postgres:latest làm CI có thể đổi database major bất ngờ. Pin image tag cụ thể, tốt hơn là digest khi cần reproducibility.
+For example, `postgres:latest` can cause CI to unexpectedly change the database major version. Pin a specific image tag, or better yet a digest when reproducibility is required.
 
-Tương tự, không dùng 1.+, 6.+, latest.release cho dependency production nếu yêu cầu build tái lập.
+Similarly, do not use `1.+`, `6.+`, or `latest.release` for production dependencies if reproducible builds are required.
 
-### 18.3. Matrix phải có test runtime thực
+### 18.3. The Matrix Must Have Real Runtime Tests
 
-Một compile-only job không đủ. Ít nhất cần application context startup, Hibernate metadata/bootstrap, connection acquisition, schema validation/migration, CRUD transaction, query pagination/sorting, optimistic locking, rollback, batch writes, Envers nếu dùng, native SQL/custom types và connection pool shutdown/restart.
+A compile-only job is not enough. At minimum you need application context startup, Hibernate metadata/bootstrap, connection acquisition, schema validation/migration, CRUD transactions, query pagination/sorting, optimistic locking, rollback, batch writes, Envers if used, native SQL/custom types, and connection pool shutdown/restart.
 
-## 19. Chiến lược nâng cấp: thay đổi theo từng ranh giới
+## 19. Upgrade Strategy: Change Across One Boundary at a Time
 
-Không nâng Java, Spring Boot, Hibernate, JDBC driver và database major trong một bước nếu không có lý do bắt buộc. Khi tất cả đổi cùng lúc, failure attribution rất khó.
+Do not upgrade Java, Spring Boot, Hibernate, the JDBC driver, and the database major version in a single step unless there is a compelling reason. When everything changes at once, failure attribution becomes very difficult.
 
-### 19.1. Inventory trước khi nâng
+### 19.1. Inventory Before Upgrading
 
-Lập danh sách JDK và vendor/patch, Spring Boot/Spring Framework/Spring Data, Hibernate modules và custom integrations, javax.* imports, JPA XML mappings, custom Hibernate types/dialects/listeners, JDBC driver, DB server/extensions, migration tool, Testcontainers, connection pool settings, runtime container/server và native SQL/stored procedures.
+List JDK and vendor/patch, Spring Boot/Spring Framework/Spring Data, Hibernate modules and custom integrations, `javax.*` imports, JPA XML mappings, custom Hibernate types/dialects/listeners, JDBC driver, DB server/extensions, migration tool, Testcontainers, connection pool settings, runtime container/server, and native SQL/stored procedures.
 
-### 19.2. Chọn một target stack đã được support
+### 19.2. Choose a Supported Target Stack
 
-Đọc compatibility requirements của Boot line mục tiêu và dependency management. Chốt JDK, database và driver target trước khi chỉnh code.
+Read the compatibility requirements and dependency management of the target Boot line. Lock in the target JDK, database, and driver before editing code.
 
-### 19.3. Nâng JDK trong stack hiện tại khi có thể
+### 19.3. Upgrade the JDK Within the Current Stack When Possible
 
-Tách thay đổi JDK khỏi major framework migration để phát hiện lỗi Java runtime/TLS/GC/build plugins độc lập. Nếu JDK hiện tại đã EOL hoặc target framework yêu cầu JDK cao hơn, lên kế hoạch chuyển trước hoặc đồng thời có kiểm soát.
+Separate the JDK change from the major framework migration to detect Java runtime/TLS/GC/build plugin errors independently. If the current JDK is already EOL or the target framework requires a higher JDK, plan the transition beforehand or in a controlled simultaneous phase.
 
-### 19.4. Chuyển namespace javax sang jakarta
+### 19.4. Migrate javax to jakarta Namespace
 
-Đây là migration code và library ecosystem: source imports, servlet/filter APIs, validation APIs, persistence annotations, XML descriptors, custom integrations và generated code.
+This is a code and library ecosystem migration: source imports, servlet/filter APIs, validation APIs, persistence annotations, XML descriptors, custom integrations, and generated code.
 
-Dùng IDE/refactoring/search có kiểm soát, rồi compile và test runtime. Không thay thế toàn bộ chuỗi javax. vì một số Java SE packages vẫn hợp lệ; chỉ chuyển những Jakarta EE APIs đã đổi namespace.
+Use controlled IDE/refactoring/search tools, then compile and run runtime tests. Do not replace every occurrence of `javax.` because some Java SE packages remain valid; only migrate the Jakarta EE APIs that changed namespace.
 
-### 19.5. Nâng Spring Boot/Hibernate cùng release train
+### 19.5. Upgrade Spring Boot/Hibernate Together on the Release Train
 
-Ưu tiên Boot BOM quản lý Spring/Hibernate. Sau khi upgrade, đọc migration guides và sửa custom Hibernate APIs/types/dialects.
+Prefer the Boot BOM to manage Spring/Hibernate. After upgrading, read the migration guides and fix custom Hibernate APIs/types/dialects.
 
-### 19.6. Giữ database major cố định trong lần đầu nếu có thể
+### 19.6. Keep the Database Major Version Fixed Initially If Possible
 
-Nâng ORM/framework trước trên DB hiện tại đã được target Hibernate hỗ trợ. Sau đó nâng DB/driver riêng. Nếu phải nâng cả hai vì support lifecycle, chia phases và test mỗi cặp.
+Upgrade the ORM/framework first on the current DB already supported by the target Hibernate. Then upgrade the DB/driver separately. If both must be upgraded due to support lifecycle, split into phases and test each pair.
 
-### 19.7. Upgrade driver có thể độc lập nhưng cần test
+### 19.7. Driver Upgrades Can Be Independent but Need Testing
 
-JDBC driver là điểm kết nối giữa runtime và DB. Thay driver có thể đổi TLS/authentication, type mapping, generated keys, fetch/cursor behavior, prepared statement caching và exception codes. Pin exact driver patch và test transaction/LOB/batching.
+The JDBC driver is the bridge between runtime and DB. Changing the driver can affect TLS/authentication, type mapping, generated keys, fetch/cursor behavior, prepared statement caching, and exception codes. Pin the exact driver patch and test transactions/LOBs/batching.
 
-## 20. Thứ tự nâng cấp mẫu: Boot 2.7 sang Boot 3.x
+## 20. Sample Upgrade Sequence: Boot 2.7 to Boot 3.x
 
 ~~~mermaid
 flowchart TD
-    A["Inventory + dependency matrix"] --> B["Chọn JDK/DB target được hỗ trợ"]
-    B --> C["Nâng JDK và build plugins"]
-    C --> D["Chuyển javax APIs sang jakarta"]
-    D --> E["Nâng Spring Boot/Spring Framework"]
-    E --> F["Nâng Hibernate ORM + Envers theo BOM"]
-    F --> G["Nâng JDBC driver và xác minh DB dialect"]
+    A["Inventory + dependency matrix"] --> B["Choose supported JDK/DB target"]
+    B --> C["Upgrade JDK and build plugins"]
+    C --> D["Migrate javax APIs to jakarta"]
+    D --> E["Upgrade Spring Boot/Spring Framework"]
+    E --> F["Upgrade Hibernate ORM + Envers via BOM"]
+    F --> G["Upgrade JDBC driver and verify DB dialect"]
     G --> H["Schema/query/transaction integration tests"]
     H --> I["Staging load + rollback rehearsal"]
     I --> J["Production rollout"]
 ~~~
 
-Một số dự án có thể cần chuyển namespace và Boot trong cùng branch vì dependency constraints; vẫn nên tách commits/phases để review và bisect được.
+Some projects may need to migrate the namespace and Boot in the same branch due to dependency constraints; still split commits/phases so they can be reviewed and bisected.
 
-### 20.1. Tìm imports legacy
+### 20.1. Find Legacy Imports
 
 ~~~bash
 grep -R "javax.persistence" src
@@ -900,95 +900,95 @@ grep -R "javax.validation" src
 grep -R "javax.servlet" src
 ~~~
 
-Trong PowerShell có thể dùng:
+In PowerShell you can use:
 
 ~~~powershell
 Get-ChildItem -Recurse -File -Include *.java,*.xml |
     Select-String -Pattern 'javax\.persistence|javax\.validation|javax\.servlet'
 ~~~
 
-Review kết quả, không replace mọi javax package.
+Review the results; do not replace every `javax` package.
 
-### 20.2. Kiểm tra API usage nội bộ Hibernate
+### 20.2. Inspect Hibernate Internal API Usage
 
-Tìm code gọi các package như org.hibernate.type.*, org.hibernate.dialect.*, org.hibernate.boot.*, org.hibernate.engine.*, org.hibernate.event.* và org.hibernate.query.*.
+Find code calling packages such as `org.hibernate.type.*`, `org.hibernate.dialect.*`, `org.hibernate.boot.*`, `org.hibernate.engine.*`, `org.hibernate.event.*`, and `org.hibernate.query.*`.
 
-Không phải mọi usage đều internal hoặc bị break, nhưng custom type/dialect/SPI thường có migration cost cao hơn JPA-standard code.
+Not every usage is internal or breaking, but custom types/dialects/SPIs typically have a higher migration cost than JPA-standard code.
 
-### 20.3. Test schema generation/validation
+### 20.3. Test Schema Generation/Validation
 
-Không để ddl-auto=update tự âm thầm thay schema production trong một major upgrade. Dùng migration scripts có review, sau đó chạy Hibernate schema validation/metadata checks theo policy.
+Do not let `ddl-auto=update` silently alter the production schema during a major upgrade. Use reviewed migration scripts, then run Hibernate schema validation/metadata checks per policy.
 
-## 21. Kiểm thử database compatibility
+## 21. Testing Database Compatibility
 
-### 21.1. Test trên cùng database engine
+### 21.1. Test on the Same Database Engine
 
-H2 không thay thế PostgreSQL/MySQL/SQL Server/Oracle để chứng minh SQL compatibility. Các database có khác biệt về types, identity/sequence, JSON, collation, locking/isolation, null ordering, pagination, timestamp precision, DDL syntax, constraints/indexes, generated keys và transaction behavior.
+H2 does not replace PostgreSQL/MySQL/SQL Server/Oracle to prove SQL compatibility. Databases differ in types, identity/sequence, JSON, collation, locking/isolation, null ordering, pagination, timestamp precision, DDL syntax, constraints/indexes, generated keys, and transaction behavior.
 
-Dùng Testcontainers hoặc môi trường DB thật phù hợp với production engine/major.
+Use Testcontainers or a real DB environment matching the production engine/major version.
 
-### 21.2. Schema migration tests
+### 21.2. Schema Migration Tests
 
-Một migration test nên:
+A migration test should:
 
-1. Tạo database trống ở đúng version.
-2. Chạy toàn bộ migrations từ baseline.
-3. Kiểm tra schema metadata.
-4. Bootstrap Hibernate với schema validation.
-5. Chạy CRUD và query tests.
-6. Kiểm tra constraints/indexes/triggers.
-7. Kiểm tra upgrade từ version schema cũ.
-8. Kiểm tra rollback/forward-fix policy.
+1. Create an empty database at the exact version.
+2. Run all migrations from the baseline.
+3. Inspect schema metadata.
+4. Bootstrap Hibernate with schema validation.
+5. Run CRUD and query tests.
+6. Verify constraints/indexes/triggers.
+7. Test upgrading from older schema versions.
+8. Verify rollback/forward-fix policy.
 
-### 21.3. Không chỉ test fresh database
+### 21.3. Do Not Test Only a Fresh Database
 
-Một hệ thống đang production có schema history và dữ liệu cũ. Cần test fresh install, upgrade từ schema version gần nhất, upgrade từ schema version còn được hỗ trợ, large table/index migration, existing Envers audit data, null/default/backfill và mixed application versions trong rolling deployment nếu hỗ trợ.
+A production system has schema history and existing data. Test fresh installs, upgrades from the most recent schema version, upgrades from still-supported schema versions, large table/index migrations, existing Envers audit data, nulls/defaults/backfills, and mixed application versions during rolling deployments if supported.
 
-### 21.4. Test dữ liệu biên
+### 21.4. Test Boundary Data
 
 - Unicode/collation.
 - Max decimal precision.
-- Timestamp daylight saving/timezone.
-- Large LOB.
+- Daylight saving/timezone timestamps.
+- Large LOBs.
 - Empty/null strings.
-- Large batch.
+- Large batches.
 - Duplicate keys.
 - Concurrent updates.
-- Deadlock/lock timeout.
-- Transaction rollback.
+- Deadlocks/lock timeouts.
+- Transaction rollbacks.
 - Connection loss/retry.
 
-## 22. JDBC driver và connection pool compatibility
+## 22. JDBC Driver and Connection Pool Compatibility
 
-Driver upgrade cần test authentication mechanism, TLS certificates/ciphers, DNS/failover behavior, connection validation, prepared statement caching, fetch size/cursor, generated keys, batch update counts, LOB streaming, timezone properties, exception SQLState/vendor codes, socket/read/login timeouts và network interruption during commit.
+A driver upgrade needs testing for authentication mechanisms, TLS certificates/ciphers, DNS/failover behavior, connection validation, prepared statement caching, fetch size/cursors, generated keys, batch update counts, LOB streaming, timezone properties, exception SQLState/vendor codes, socket/read/login timeouts, and network interruption during commit.
 
-### 22.1. HikariCP không che được driver incompatibility
+### 22.1. HikariCP Cannot Mask Driver Incompatibility
 
-Một pool có thể tạo connection thành công nhưng query/LOB/authentication/failover vẫn lỗi. Test full transaction lifecycle, không chỉ health check SELECT 1.
+A pool may establish connections successfully while queries/LOBs/authentication/failover still fail. Test the full transaction lifecycle, not just a `SELECT 1` health check.
 
-### 22.2. Connection lifetime và server policy
+### 22.2. Connection Lifetime and Server Policy
 
-Kiểm tra DB/proxy/load balancer idle timeout, TCP keepalive, pool maxLifetime và validation policy. Driver mới có thể đổi default connection behavior.
+Check DB/proxy/load balancer idle timeouts, TCP keepalive, pool `maxLifetime`, and validation policy. A new driver may change default connection behavior.
 
-### 22.3. Failover và commit uncertainty
+### 22.3. Failover and Commit Uncertainty
 
-Khi DB failover xảy ra giữa COMMIT và response, client có thể không biết transaction đã commit hay chưa. Ma trận nên có failure/retry test và business idempotency policy.
+When DB failover happens between `COMMIT` and the response, the client may not know whether the transaction committed. The matrix should include failure/retry tests and a business idempotency policy.
 
-## 23. Support lifecycle và security
+## 23. Support Lifecycle and Security
 
-Một tổ hợp có thể tương thích kỹ thuật nhưng không còn được bảo trì.
+A combination may be technically compatible yet no longer maintained.
 
-Ma trận nên có vendor support end date, community support/EOL, security maintenance status, runtime patch cadence, database extended support status, JDBC driver support status và internal exception/waiver expiry.
+The matrix should track vendor support end dates, community support/EOL, security maintenance status, runtime patch cadence, database extended support status, JDBC driver support status, and internal exception/waiver expiry.
 
-### 23.1. Không chỉ nhìn major version
+### 23.1. Do Not Look Only at the Major Version
 
-Một patch cũ trong release line vẫn có thể chứa CVE hoặc bug được sửa ở patch mới. Pin version giúp reproducible nhưng phải có quy trình cập nhật security patches.
+An older patch in a release line may still contain CVEs or bugs fixed in newer patches. Pinning versions helps reproducibility, but there must be a process for applying security patches.
 
 ### 23.2. SBOM
 
-Generate Software Bill of Materials để biết ứng dụng thực sự ship artifact nào, kể cả transitive dependencies. SBOM hỗ trợ security review, license review và incident response; nó không tự chứng minh compatibility.
+Generate a Software Bill of Materials to know which artifacts the application actually ships, including transitive dependencies. An SBOM supports security reviews, license reviews, and incident response; it does not prove compatibility on its own.
 
-### 23.3. Exception phải có owner và ngày hết hạn
+### 23.3. Exceptions Must Have an Owner and Expiration Date
 
 ~~~text
 Component: legacy JDBC driver
@@ -1000,27 +1000,27 @@ Review date: 2026-12-15
 Exit plan: upgrade to supported driver line
 ~~~
 
-Không để “temporary override” tồn tại vô thời hạn.
+Do not let a "temporary override" exist indefinitely.
 
-## 24. Ma trận production, staging, local và CI
+## 24. Production, Staging, Local, and CI Matrices
 
-Môi trường khác nhau có thể làm test mất giá trị.
+Differing environments can invalidate test results.
 
-| Môi trường | Java | DB | Driver | Vai trò |
+| Environment | Java | DB | Driver | Role |
 | --- | --- | --- | --- | --- |
-| Developer local | JDK 21 | PostgreSQL container 16 | Pinned driver | Feedback nhanh |
-| CI minimum | JDK 17 | PostgreSQL 15 | Pinned driver | Kiểm tra minimum supported |
-| CI production candidate | JDK 21 | PostgreSQL 16 | Pinned driver | Kiểm tra target production |
-| Staging | JDK 21 patch production | Same DB major/config class | Same driver | Load/operational validation |
+| Developer local | JDK 21 | PostgreSQL container 16 | Pinned driver | Fast feedback |
+| CI minimum | JDK 17 | PostgreSQL 15 | Pinned driver | Verify minimum supported |
+| CI production candidate | JDK 21 | PostgreSQL 16 | Pinned driver | Verify production target |
+| Staging | Production JDK 21 patch | Same DB major/config class | Same driver | Load/operational validation |
 | Production | Exact approved runtime | Managed PostgreSQL 16 | Exact approved driver | Certified combination |
 
-Không cần mọi môi trường dùng cùng patch database nếu có lý do, nhưng phải biết chính xác khác biệt và đảm bảo staging phản ánh các behavior quan trọng của production.
+Not every environment needs the exact same database patch if there is a reason, but you must know the exact differences and ensure staging reflects critical production behaviors.
 
-### 24.1. Local H2 vẫn có chỗ dùng
+### 24.1. Local H2 Still Has a Place
 
-H2 phù hợp cho một số unit/repository smoke tests nhanh, nhưng không được coi là bằng chứng thay thế database compatibility. Giữ một bộ integration suite chạy engine thật.
+H2 is suitable for some fast unit/repository smoke tests, but it must not be treated as proof of database compatibility. Keep an integration suite running against the real engine.
 
-### 24.2. Testcontainers pin image
+### 24.2. Pin Testcontainers Images
 
 ~~~java
 @Testcontainers
@@ -1032,11 +1032,11 @@ class OrderRepositoryIT {
 }
 ~~~
 
-Tag cụ thể ở ví dụ cần được thay bằng version/digest đã được tổ chức chấp thuận. Không dùng postgres:latest.
+The specific tag in the example should be replaced by a version/digest approved by the organization. Do not use `postgres:latest`.
 
-## 25. Quản lý version matrix như code
+## 25. Managing the Version Matrix as Code
 
-Một file YAML/JSON có thể lưu trạng thái:
+A YAML/JSON file can store the state:
 
 ~~~yaml
 matrixVersion: 1
@@ -1063,81 +1063,81 @@ profiles:
       production: "CERTIFIED"
 ~~~
 
-Giá trị bom-managed là cách diễn đạt khái niệm; trong machine-readable matrix cần export exact resolved version từ build.
+Values like `bom-managed` are conceptual expressions; in a machine-readable matrix you should export the exact resolved version from the build.
 
-### 25.1. Tách desired state và observed state
+### 25.1. Separate Desired State and Observed State
 
-- **Desired:** version dự án định dùng.
-- **Resolved:** dependency resolver đã chọn.
-- **Runtime observed:** class/package/database thực tế khi chạy.
-- **Certified:** tổ hợp đã qua gate.
+- **Desired:** the version the project intends to use.
+- **Resolved:** what the dependency resolver selected.
+- **Runtime observed:** the actual classes/packages/database at runtime.
+- **Certified:** the combination that passed the gate.
 
-Nếu chỉ lưu desired versions, transitive override có thể khiến production chạy một tổ hợp khác.
+If you only store desired versions, transitive overrides can cause production to run a different combination.
 
-### 25.2. Tự động tạo report
+### 25.2. Automated Report Generation
 
-CI có thể resolve Maven/Gradle dependency graph, extract JDK version và compiler release, ghi database image/version, generate SBOM, compare với approved matrix, fail build khi có unapproved override và upload report/evidence.
+CI can resolve the Maven/Gradle dependency graph, extract the JDK version and compiler release, record the database image/version, generate an SBOM, compare against the approved matrix, fail the build on unapproved overrides, and upload reports/evidence.
 
-Không nhất thiết tự động suy mọi compatibility; tool có thể phát hiện drift, còn quyết định support cần evidence.
+You do not need to infer every compatibility rule automatically; tools can detect drift, while support decisions require evidence.
 
-### 25.3. Review matrix trong dependency PR
+### 25.3. Review the Matrix in Dependency PRs
 
-Mỗi PR nâng Spring Boot/Hibernate/JDBC nên có version before/after, BOM diff, dependency tree diff, release notes, namespace/API changes, test results, database/driver compatibility evidence và rollback plan.
+Every PR upgrading Spring Boot/Hibernate/JDBC should include before/after versions, BOM diff, dependency tree diff, release notes, namespace/API changes, test results, database/driver compatibility evidence, and a rollback plan.
 
-## 26. Những anti-pattern khi lập ma trận
+## 26. Anti-Patterns When Building a Matrix
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-pattern | Risk | Fix |
 | --- | --- | --- |
-| Chỉ ghi Java và Hibernate | Bỏ qua Spring/JPA/driver/DB | Ghi toàn stack |
-| Ghi latest | Không reproducible | Pin exact versions |
-| Chỉ kiểm tra compile | Lỗi runtime/integration | Startup + DB integration tests |
-| Coi javax và jakarta thay thế nhau | Entity không được nhận diện | Chọn một namespace theo stack |
-| Override Hibernate ngoài Boot BOM | Spring/Hibernate integration lệch | Dùng BOM hoặc exception có test |
-| Nâng ORM và DB cùng lúc | Khó xác định root cause | Chia phases |
-| Dùng H2 làm bằng chứng DB support | SQL semantics khác production | Test engine thật |
-| Chỉ test fresh schema | Upgrade dữ liệu cũ có thể fail | Test migration từ production-like schema |
-| Không pin Testcontainers image | CI tự đổi DB version | Pin tag/digest |
-| Chỉ ghi vendor-supported | App-specific features chưa test | Thêm project-tested/certified |
-| Bỏ qua driver | TLS/types/failover lỗi | Driver là một dimension |
-| Dùng dialect class từ blog cũ | Class/API đã đổi | Đối chiếu Hibernate version |
-| Không ghi EOL | Stack cũ không còn security fixes | Lifecycle column + owner |
-| Chỉ giữ desired versions | Runtime drift | Resolve/report actual versions |
-| Bỏ qua custom Hibernate APIs | Migration compile/runtime failures | Inventory custom SPI/types/dialects |
-| Không có rollback rehearsal | Upgrade không có đường lui | Test rollback/forward recovery |
+| Recording only Java and Hibernate | Misses Spring/JPA/driver/DB | Record the full stack |
+| Recording `latest` | Not reproducible | Pin exact versions |
+| Checking compile only | Runtime/integration failures | Startup + DB integration tests |
+| Treating `javax` and `jakarta` as interchangeable | Entities not recognized | Choose one namespace per stack |
+| Overriding Hibernate outside the Boot BOM | Spring/Hibernate integration mismatch | Use BOM or tested exception |
+| Upgrading ORM and DB simultaneously | Hard to isolate root cause | Split into phases |
+| Using H2 as proof of DB support | SQL semantics differ from production | Test the real engine |
+| Testing only fresh schemas | Upgrades on legacy data can fail | Test migration from production-like schema |
+| Not pinning Testcontainers images | CI silently changes DB version | Pin tag/digest |
+| Recording only vendor-supported | App-specific features untested | Add project-tested/certified |
+| Ignoring the driver | TLS/types/failover failures | Make driver a dimension |
+| Using dialect classes from old blogs | Class/API changed | Cross-check Hibernate version |
+| Not recording EOL | Old stack lacks security fixes | Lifecycle column + owner |
+| Keeping only desired versions | Runtime drift | Resolve/report actual versions |
+| Ignoring custom Hibernate APIs | Migration compile/runtime failures | Inventory custom SPI/types/dialects |
+| No rollback rehearsal | Upgrade has no way back | Test rollback/forward recovery |
 
-## 27. Quy trình lập ma trận từ một dự án hiện có
+## 27. Process for Building a Matrix from an Existing Project
 
-### Bước 1 — Thu thập actual versions
+### Step 1 — Collect Actual Versions
 
-JDK vendor/version của build và production, Maven/Gradle wrapper, Spring Boot parent/plugin/BOM, effective dependency versions, Hibernate core và module artifacts, Persistence API JAR/namespace, JDBC driver, database server, connection pool, migration/test dependencies.
+Build and production JDK vendor/version, Maven/Gradle wrapper, Spring Boot parent/plugin/BOM, effective dependency versions, Hibernate core and module artifacts, Persistence API JAR/namespace, JDBC driver, database server, connection pool, and migration/test dependencies.
 
-### Bước 2 — Vẽ dependency relationships
+### Step 2 — Map Dependency Relationships
 
-Đánh dấu thành phần nào được Boot BOM quản lý, thành phần nào do ứng dụng pin, thành phần nào do container/database cung cấp.
+Mark which components are managed by the Boot BOM, which are pinned by the application, and which are provided by the container/database.
 
-### Bước 3 — Đối chiếu support matrices
+### Step 3 — Cross-Check Support Matrices
 
-Tra tài liệu release chính thức của JDK, Spring Boot, Spring Framework, Hibernate, Jakarta Persistence, JDBC driver và database. Ghi release/document version cùng ngày xác minh.
+Consult official release documentation for the JDK, Spring Boot, Spring Framework, Hibernate, Jakarta Persistence, JDBC driver, and database. Record the release/document version and verification date.
 
-### Bước 4 — Phân loại hard boundaries
+### Step 4 — Classify Hard Boundaries
 
-Java minimum/runtime bytecode, javax versus jakarta, Hibernate provider API level, Spring Boot managed versions, JDBC driver/server pair và database SQL/dialect features.
+Java minimum/runtime bytecode, `javax` versus `jakarta`, Hibernate provider API level, Spring Boot managed versions, JDBC driver/server pair, and database SQL/dialect features.
 
-### Bước 5 — Tạo project-tested matrix
+### Step 5 — Create the Project-Tested Matrix
 
-Chạy build, startup, migration, CRUD, transaction, query, Envers/custom mappings và failure tests trên tổ hợp mục tiêu.
+Run build, startup, migration, CRUD, transaction, query, Envers/custom mappings, and failure tests on the target combination.
 
-### Bước 6 — Ghi status và owner
+### Step 6 — Record Status and Owner
 
-Mỗi tổ hợp có status, evidence, owner, review date và exception/exit plan.
+Each combination has a status, evidence, owner, review date, and exception/exit plan.
 
-### Bước 7 — Đưa vào CI/dependency update workflow
+### Step 7 — Integrate into CI/Dependency Update Workflows
 
-Tự động phát hiện drift và yêu cầu review khi dependency/DB/JDK thay đổi.
+Automatically detect drift and require review when dependencies/DB/JDK change.
 
-## 28. Ví dụ một quyết định nâng cấp
+## 28. Example of an Upgrade Decision
 
-Giả sử dự án hiện tại:
+Suppose the current project is:
 
 ~~~text
 Java 11
@@ -1149,7 +1149,7 @@ PostgreSQL 14
 PostgreSQL JDBC driver pinned
 ~~~
 
-Mục tiêu:
+Target:
 
 ~~~text
 Java 21
@@ -1161,24 +1161,24 @@ PostgreSQL 16
 Supported JDBC driver line
 ~~~
 
-### 28.1. Các thay đổi chính
+### 28.1. Key Changes
 
-1. Java runtime tăng lên 21.
-2. Spring Boot/Spring Framework major generation đổi.
-3. javax.persistence chuyển sang jakarta.persistence.
-4. Hibernate 5.6 chuyển sang Hibernate 6.6.
-5. Custom Hibernate types/dialects/listeners cần migration.
-6. JDBC driver được cập nhật theo support matrix.
-7. Database 14 lên 16.
-8. Migration scripts và Testcontainers images đổi.
-9. Envers schema/query behavior phải được xác minh.
+1. Java runtime increases to 21.
+2. Spring Boot/Spring Framework major generation changes.
+3. `javax.persistence` migrates to `jakarta.persistence`.
+4. Hibernate 5.6 moves to Hibernate 6.6.
+5. Custom Hibernate types/dialects/listeners require migration.
+6. JDBC driver is updated per the support matrix.
+7. Database moves from 14 to 16.
+8. Migration scripts and Testcontainers images change.
+9. Envers schema/query behavior must be verified.
 
-### 28.2. Chia phase
+### 28.2. Phase Breakdown
 
-| Phase | Thay đổi | Gate |
+| Phase | Change | Gate |
 | --- | --- | --- |
 | 0 | Inventory + current baseline | Dependency/SBOM/report |
-| 1 | JDK upgrade trong stack cũ nếu được hỗ trợ | Build/runtime/GC/TLS |
+| 1 | JDK upgrade within old stack if supported | Build/runtime/GC/TLS |
 | 2 | Namespace migration | Compile + entity bootstrap |
 | 3 | Boot 3/Hibernate 6 upgrade | ORM integration suite |
 | 4 | JDBC driver update | Connection/CRUD/LOB/batch/failover |
@@ -1186,13 +1186,13 @@ Supported JDBC driver line
 | 6 | Staging/canary | SLO + operational checks |
 | 7 | Production rollout | Rollback/forward-fix ready |
 
-Thứ tự cụ thể phụ thuộc dependency constraints và support windows. Có thể phải gộp phase 2/3 nhưng vẫn giữ evidence riêng.
+The exact order depends on dependency constraints and support windows. Phases 2 and 3 may need to be combined while still keeping separate evidence.
 
-### 28.3. Những test bắt buộc cho persistence
+### 28.3. Mandatory Persistence Tests
 
-- Entity scanning và metadata bootstrap.
+- Entity scanning and metadata bootstrap.
 - ID generation: identity/sequence/table.
-- Embeddable, converters, inheritance.
+- Embeddables, converters, inheritance.
 - JPQL/HQL/Criteria queries.
 - Native SQL.
 - Pagination/sorting.
@@ -1202,175 +1202,175 @@ Thứ tự cụ thể phụ thuộc dependency constraints và support windows. 
 - Transaction propagation/rollback.
 - LOB/JSON/UUID/time types.
 - Envers revisions/relations.
-- Multi-tenancy nếu dùng.
-- Schema validation và migration.
+- Multi-tenancy if used.
+- Schema validation and migration.
 - Connection pool under load.
 - Database failover/retry.
 
-### 28.4. Rollback không đơn giản là redeploy code cũ
+### 28.4. Rollback Is Not Simply Redeploying Old Code
 
-Nếu app mới đã chạy migration schema không tương thích với app cũ, redeploy code cũ có thể thất bại. Dùng expand-contract migrations khi cần rolling deploy:
+If the new app has run schema migrations incompatible with the old app, redeploying old code can fail. Use expand-contract migrations when rolling deployments are required:
 
-1. Thêm schema structures tương thích cả app cũ và mới.
-2. Deploy code đọc/ghi theo giai đoạn.
-3. Backfill dữ liệu.
-4. Chuyển traffic/feature flag.
-5. Chỉ xóa schema cũ sau khi rollback window kết thúc.
+1. Add schema structures compatible with both old and new apps.
+2. Deploy read/write code in stages.
+3. Backfill data.
+4. Switch traffic/feature flags.
+5. Drop old schema structures only after the rollback window closes.
 
-Đối với database major upgrade, rollback có thể cần restore/replica/snapshot hoặc forward fix; không giả định downgrade server luôn an toàn.
+For a database major upgrade, rollback may require restore/replica/snapshot or a forward fix; do not assume downgrading the server is always safe.
 
-## 29. Checklist duyệt một version upgrade PR
+## 29. Checklist for Reviewing a Version Upgrade PR
 
-- [ ] JDK build/runtime/version được ghi rõ.
-- [ ] Java compiler release khớp target policy.
-- [ ] Spring Boot release line được hỗ trợ trên JDK đó.
-- [ ] Spring Framework/Spring Data được BOM quản lý nhất quán.
-- [ ] Hibernate ORM phù hợp Boot/provider integration.
-- [ ] Jakarta Persistence API khớp namespace/provider.
-- [ ] Không còn dependency javax.persistence ngoài ý muốn.
-- [ ] Hibernate Envers/module versions được align.
-- [ ] Custom types/dialects/listeners đã được kiểm tra.
-- [ ] JDBC driver hỗ trợ Java runtime và DB server.
-- [ ] Database major/minor nằm trong support policy.
-- [ ] Dialect/SQL features được xác minh.
-- [ ] Flyway/Liquibase migration được test.
-- [ ] Testcontainers image pin.
+- [ ] JDK build/runtime/version is clearly recorded.
+- [ ] Java compiler release matches target policy.
+- [ ] Spring Boot release line is supported on that JDK.
+- [ ] Spring Framework/Spring Data are consistently managed by the BOM.
+- [ ] Hibernate ORM matches Boot/provider integration.
+- [ ] Jakarta Persistence API matches namespace/provider.
+- [ ] No unintended `javax.persistence` dependencies remain.
+- [ ] Hibernate Envers/module versions are aligned.
+- [ ] Custom types/dialects/listeners have been checked.
+- [ ] JDBC driver supports the Java runtime and DB server.
+- [ ] Database major/minor is within support policy.
+- [ ] Dialect/SQL features are verified.
+- [ ] Flyway/Liquibase migrations are tested.
+- [ ] Testcontainers image is pinned.
 - [ ] CRUD/query/transaction/locking/batch tests pass.
-- [ ] Envers/custom mappings pass nếu có.
-- [ ] Load/connection pool/failover tests phù hợp.
-- [ ] Dependency tree/SBOM diff được review.
-- [ ] EOL/security lifecycle được cập nhật.
-- [ ] Staging/canary và rollback/forward-fix plan sẵn sàng.
-- [ ] Matrix/evidence/owner/review date được cập nhật.
+- [ ] Envers/custom mappings pass if applicable.
+- [ ] Load/connection pool/failover tests are appropriate.
+- [ ] Dependency tree/SBOM diff is reviewed.
+- [ ] EOL/security lifecycle is updated.
+- [ ] Staging/canary and rollback/forward-fix plan are ready.
+- [ ] Matrix/evidence/owner/review date are updated.
 
-## 30. Bài tập thực hành
+## 30. Practice Exercises
 
-### Bài 1 — Phân biệt matrix và dependency tree
+### Exercise 1 — Distinguishing Matrix and Dependency Tree
 
-Dependency tree cho thấy Hibernate 6.6 và Jakarta Persistence API 3.1. Vì sao chưa đủ để kết luận ứng dụng production-compatible?
+The dependency tree shows Hibernate 6.6 and Jakarta Persistence API 3.1. Why is that not enough to conclude the application is production-compatible?
 
-### Bài 2 — javax và jakarta
+### Exercise 2 — javax and jakarta
 
-Một entity import javax.persistence.Entity chạy với Spring Boot 3/Hibernate 6. Giải thích tại sao hai annotation cùng tên vẫn không tương thích. Nêu những file/artefacts cần tìm khi migration.
+An entity importing `javax.persistence.Entity` runs with Spring Boot 3/Hibernate 6. Explain why two annotations with the same name are still incompatible. List the files/artifacts to inspect during migration.
 
-### Bài 3 — Java baseline
+### Exercise 3 — Java Baseline
 
-Hibernate provider yêu cầu Java 11 nhưng Spring Boot line yêu cầu Java 17. Runtime tối thiểu của ứng dụng là bao nhiêu? Vì sao?
+The Hibernate provider requires Java 11, while the Spring Boot line requires Java 17. What is the application's minimum runtime? Why?
 
-### Bài 4 — BOM override
+### Exercise 4 — BOM Override
 
-Một dự án Boot 3.3 override hibernate-core sang version khác nhưng Envers vẫn theo BOM. Những lỗi nào có thể xảy ra? Cách quản lý alignment?
+A Boot 3.3 project overrides `hibernate-core` to a different version while Envers remains on the BOM. What errors could occur? How should alignment be managed?
 
-### Bài 5 — Spring Data JPA
+### Exercise 5 — Spring Data JPA
 
-Vì sao Spring Data JPA phải là một dimension riêng trong matrix dù nó dùng Hibernate làm provider?
+Why must Spring Data JPA be a separate dimension in the matrix even though it uses Hibernate as its provider?
 
-### Bài 6 — JDBC driver
+### Exercise 6 — JDBC Driver
 
-Driver kết nối được PostgreSQL nhưng chưa được kiểm thử với Java runtime mới. Những tính năng nào cần test ngoài SELECT 1?
+The driver connects to PostgreSQL but has not been tested with the new Java runtime. Which features must be tested beyond `SELECT 1`?
 
-### Bài 7 — Database version
+### Exercise 7 — Database Version
 
-Hibernate dialect hỗ trợ PostgreSQL family nhưng ứng dụng cần một function chỉ có ở server major mới. Dialect có thể làm server cũ hỗ trợ function đó không?
+The Hibernate dialect supports the PostgreSQL family, but the application needs a function available only in a newer server major version. Can the dialect make the older server support that function?
 
-### Bài 8 — Ma trận representative
+### Exercise 8 — Representative Matrix
 
-Lập một matrix cho Boot 2.7/Java 11/Hibernate 5.6 và Boot 3.4/Java 21/Hibernate 6.6, ghi namespace và các điểm migration.
+Build a matrix for Boot 2.7/Java 11/Hibernate 5.6 and Boot 3.4/Java 21/Hibernate 6.6, recording namespaces and migration points.
 
-### Bài 9 — H2
+### Exercise 9 — H2
 
-Một test suite chạy qua H2. Vì sao chưa chứng minh query/locking/type behavior đúng trên PostgreSQL production?
+A test suite passes on H2. Why does that not prove query/locking/type behavior is correct on production PostgreSQL?
 
-### Bài 10 — Testcontainers
+### Exercise 10 — Testcontainers
 
-Tại sao dùng postgres:latest làm CI image gây rủi ro? Cách pin database image?
+Why does using `postgres:latest` as a CI image create risk? How do you pin a database image?
 
-### Bài 11 — Hibernate 5 → 6
+### Exercise 11 — Hibernate 5 → 6
 
-Liệt kê năm nhóm custom integrations có thể bị ảnh hưởng khi nâng major Hibernate.
+List five categories of custom integrations that can be affected by a Hibernate major upgrade.
 
-### Bài 12 — Envers
+### Exercise 12 — Envers
 
-Vì sao Envers nên align version với Hibernate ORM? Nêu test cases cần chạy khi nâng.
+Why should Envers align its version with Hibernate ORM? Name test cases to run when upgrading.
 
-### Bài 13 — Java compiler
+### Exercise 13 — Java Compiler
 
-Giải thích khác nhau giữa source, target và --release. Vì sao --release giúp kiểm soát API surface?
+Explain the difference between `source`, `target`, and `--release`. Why does `--release` help control the API surface?
 
-### Bài 14 — Vendor-supported vs project-tested
+### Exercise 14 — Vendor-Supported vs Project-Tested
 
-Một vendor tuyên bố hỗ trợ Java 21 nhưng CI dự án chỉ chạy Java 17. Ma trận nên ghi trạng thái thế nào?
+A vendor declares support for Java 21, but project CI only runs Java 17. How should the matrix record the status?
 
-### Bài 15 — Database driver pair
+### Exercise 15 — Database Driver Pair
 
-Thiết kế các cột cần có để ghi compatibility giữa database server, JDBC driver và Java runtime.
+Design the columns needed to record compatibility across database server, JDBC driver, and Java runtime.
 
-### Bài 16 — Dependency convergence
+### Exercise 16 — Dependency Convergence
 
-Một project có hai version jakarta.persistence-api được kéo transitive. Những công cụ nào giúp tìm nguyên nhân và vì sao không nên chỉ thêm exclusion tùy tiện?
+A project has two versions of `jakarta.persistence-api` pulled transitively. Which tools help find the cause, and why should you not just add arbitrary exclusions?
 
-### Bài 17 — Schema migration
+### Exercise 17 — Schema Migration
 
-Một ORM upgrade làm thay đổi DDL. Tại sao không nên dựa vào ddl-auto=update ở production? Thiết kế migration test.
+An ORM upgrade changes DDL. Why should you not rely on `ddl-auto=update` in production? Design a migration test.
 
-### Bài 18 — Upgrade sequencing
+### Exercise 18 — Upgrade Sequencing
 
-Dự án muốn nâng đồng thời JDK, Boot, Hibernate, driver và DB. Vì sao chia phases giúp giảm thời gian điều tra sự cố?
+A project wants to upgrade JDK, Boot, Hibernate, driver, and DB simultaneously. Why does splitting into phases reduce incident investigation time?
 
-### Bài 19 — Feature matrix
+### Exercise 19 — Feature Matrix
 
-Một stack đã qua CRUD tests nhưng chưa test Envers và multi-tenancy. Status hai features đó nên là gì? Vì sao không gắn nhãn toàn stack CERTIFIED?
+A stack passed CRUD tests but has not tested Envers and multi-tenancy. What should the status of those two features be? Why not label the entire stack CERTIFIED?
 
-### Bài 20 — Support lifecycle
+### Exercise 20 — Support Lifecycle
 
-Một tổ hợp vẫn chạy nhưng Hibernate line đã EOL. Những rủi ro nào cần ghi trong matrix và exception record?
+A combination still runs, but the Hibernate line is EOL. What risks should be recorded in the matrix and exception record?
 
-### Bài 21 — Rolling deployment
+### Exercise 21 — Rolling Deployment
 
-Một migration xóa column cũ ngay khi app mới được deploy. Vì sao app cũ còn chạy có thể lỗi? Mô tả expand-contract.
+A migration drops an old column immediately when the new app is deployed. Why might the still-running old app fail? Describe expand-contract.
 
-### Bài 22 — Version drift
+### Exercise 22 — Version Drift
 
-Ma trận desired ghi Hibernate 6.6 nhưng production runtime resolve 6.5 do dependency override. Cần kiểm tra ở đâu và cập nhật artifact nào?
+The desired matrix lists Hibernate 6.6, but production runtime resolves 6.5 due to a dependency override. Where should you inspect and which artifact should you update?
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **Bài 1:** Cần Boot/Spring integration, namespace, Java, driver/server pair, runtime tests và project evidence.
-- **Bài 2:** Là hai binary types khác nhau; tìm imports, XML, generated code, listeners, custom integrations và transitive APIs.
-- **Bài 3:** Java 17 vì constraint cao nhất trong stack quyết định minimum runtime.
-- **Bài 4:** NoSuchMethodError, SPI incompatibility, linkage/runtime errors; dùng BOM hoặc align tất cả Hibernate modules.
-- **Bài 5:** Repository/query implementation và Spring integration có release train/API compatibility riêng.
-- **Bài 6:** TLS/auth, batch, generated keys, LOB, timezone, fetch/cursor, failover, exception codes.
-- **Bài 7:** Không; dialect sinh SQL nhưng server phải thực thi feature.
-- **Bài 8:** Boot 2.7 thường javax/JPA 2.2/Hibernate 5.6; Boot 3.4 jakarta/JPA 3.1/Hibernate 6.6 line, exact versions theo BOM.
-- **Bài 9:** SQL dialect, type mapping, locks, isolation, sequences, JSON và pagination khác engine.
-- **Bài 10:** Tag floating khiến DB version đổi không kiểm soát; pin tag/digest.
-- **Bài 11:** Custom types, dialects, event listeners, interceptors, boot metadata/query APIs, enhancement.
-- **Bài 12:** Module dùng provider APIs; test revision creation, relation auditing, deletes, schema and query.
-- **Bài 13:** Source controls syntax, target controls bytecode, release also restricts platform APIs.
-- **Bài 14:** vendor=SUPPORTED, project=NOT_TESTED; không ghi CERTIFIED.
-- **Bài 15:** Product/server version, driver artifact/version, Java runtime, JDBC level, TLS/auth, features, status/evidence.
-- **Bài 16:** Maven dependency tree/effective POM hoặc Gradle dependencyInsight; exclusions có thể làm thiếu runtime classes.
-- **Bài 17:** DDL changes cần reviewed migration, schema validation và upgrade tests trên dữ liệu cũ.
-- **Bài 18:** Giữ phạm vi biến đổi nhỏ giúp gán lỗi cho một boundary và rollback độc lập.
-- **Bài 19:** NOT_TESTED/UNKNOWN; chưa đủ bằng chứng để certify feature.
-- **Bài 20:** Security fixes/support, operational risk, exception owner/expiry/exit plan.
-- **Bài 21:** App cũ vẫn query column đã bị xóa; giữ schema backward-compatible qua expand-contract.
-- **Bài 22:** Dependency resolution, BOM override, lockfile/container artifact; update matrix từ actual resolved runtime.
+- **Exercise 1:** You also need Boot/Spring integration, namespace, Java, driver/server pair, runtime tests, and project evidence.
+- **Exercise 2:** They are two distinct binary types; check imports, XML, generated code, listeners, custom integrations, and transitive APIs.
+- **Exercise 3:** Java 17 because the highest constraint in the stack determines the minimum runtime.
+- **Exercise 4:** `NoSuchMethodError`, SPI incompatibility, linkage/runtime errors; use the BOM or align all Hibernate modules.
+- **Exercise 5:** Repository/query implementations and Spring integration have their own release train/API compatibility.
+- **Exercise 6:** TLS/auth, batching, generated keys, LOBs, timezone, fetch/cursor, failover, exception codes.
+- **Exercise 7:** No; the dialect generates SQL, but the server must execute the feature.
+- **Exercise 8:** Boot 2.7 typically uses `javax`/JPA 2.2/Hibernate 5.6; Boot 3.4 uses `jakarta`/JPA 3.1/Hibernate 6.6 line, with exact versions per BOM.
+- **Exercise 9:** SQL dialect, type mapping, locks, isolation, sequences, JSON, and pagination differ across engines.
+- **Exercise 10:** Floating tags cause uncontrolled DB version changes; pin the tag/digest.
+- **Exercise 11:** Custom types, dialects, event listeners, interceptors, boot metadata/query APIs, enhancement.
+- **Exercise 12:** The module uses provider APIs; test revision creation, relation auditing, deletes, schema, and queries.
+- **Exercise 13:** `source` controls syntax, `target` controls bytecode, and `release` also restricts platform APIs.
+- **Exercise 14:** `vendor=SUPPORTED`, `project=NOT_TESTED`; do not mark `CERTIFIED`.
+- **Exercise 15:** Product/server version, driver artifact/version, Java runtime, JDBC level, TLS/auth, features, status/evidence.
+- **Exercise 16:** Maven dependency tree/effective POM or Gradle `dependencyInsight`; exclusions can cause missing runtime classes.
+- **Exercise 17:** DDL changes require reviewed migrations, schema validation, and upgrade tests on legacy data.
+- **Exercise 18:** Keeping the change scope small helps attribute failures to a single boundary and roll back independently.
+- **Exercise 19:** `NOT_TESTED`/`UNKNOWN`; there is insufficient evidence to certify the features.
+- **Exercise 20:** Security fixes/support, operational risk, exception owner/expiry/exit plan.
+- **Exercise 21:** The old app still queries the dropped column; keep the schema backward-compatible via expand-contract.
+- **Exercise 22:** Dependency resolution, BOM override, lockfile/container artifact; update the matrix from the actual resolved runtime.
 
 ---
 
-## Tổng kết
+## Summary
 
-**Ma trận phiên bản là hợp đồng tương thích có bằng chứng giữa Java, Spring, Hibernate, Jakarta Persistence, JDBC driver và database.**
+**A version matrix is an evidence-backed compatibility contract between Java, Spring, Hibernate, Jakarta Persistence, the JDBC driver, and the database.**
 
-1. Ghi rõ **Java build/runtime/compiler**, không chỉ ghi một con số JDK.
-2. Dùng **Spring Boot BOM** làm nguồn dependency management chính khi dự án dùng Boot; kiểm tra exact versions thực tế sau resolve.
-3. Phân biệt javax.persistence (JPA 2.x legacy) và jakarta.persistence (Jakarta Persistence 3.x). Đây là namespace/binary boundary thực sự.
-4. Align Hibernate ORM, Envers và các Hibernate modules; kiểm tra Spring Data/Spring Framework integration.
-5. Xem **JDBC driver và database server là một cặp**, đồng thời kiểm tra Java runtime, TLS/authentication, SQL types và operational behavior.
-6. Xây cả component matrix lẫn feature matrix; phân biệt vendor-supported, project-tested và production-certified.
-7. Tự động phát hiện dependency drift trong CI, pin database images, lưu evidence và lifecycle status.
-8. Nâng cấp theo phases, test schema/data cũ và chuẩn bị rollback hoặc forward-fix trước production rollout.
+1. Specify **Java build/runtime/compiler**, not just a single JDK number.
+2. Use the **Spring Boot BOM** as the primary dependency management source when using Boot; verify exact resolved versions.
+3. Distinguish `javax.persistence` (legacy JPA 2.x) from `jakarta.persistence` (Jakarta Persistence 3.x). This is a real namespace/binary boundary.
+4. Align Hibernate ORM, Envers, and Hibernate modules; check Spring Data/Spring Framework integration.
+5. Treat the **JDBC driver and database server as a pair**, and test Java runtime, TLS/authentication, SQL types, and operational behavior.
+6. Build both a component matrix and a feature matrix; distinguish vendor-supported, project-tested, and production-certified.
+7. Automatically detect dependency drift in CI, pin database images, store evidence, and track lifecycle status.
+8. Upgrade in phases, test legacy schemas/data, and prepare rollback or forward-fix before production rollout.
 
-**Một tổ hợp chỉ nên được coi là production-ready khi phiên bản đã được xác định chính xác, các thành phần nằm trong support policy, và những persistence features mà ứng dụng thật sự sử dụng đã qua kiểm thử trên database/driver/runtime đại diện cho production.**
+**A combination should only be considered production-ready when exact versions are identified, all components are within support policy, and the persistence features the application actually uses have passed testing on a production-representative database, driver, and runtime.**

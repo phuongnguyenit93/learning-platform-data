@@ -1,38 +1,38 @@
-# TransportContext và truy cập thông tin phương tiện truyền tải khi cần
+# TransportContext and Accessing Transport Information When Needed
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Header và ngữ cảnh** của module **SPRING_WEB_SERVICES**, bài này làm rõ cách Spring Web Services (Spring-WS) cho phép truy cập thông tin của **phương tiện truyền tải** bên dưới thông điệp SOAP, đặc biệt trong ứng dụng SOAP/HTTP chạy trên Servlet container.
+Within the **Headers and Context** chapter of the **SPRING_WEB_SERVICES** module, this lesson clarifies how Spring Web Services (Spring-WS) exposes information from the **underlying transport** beneath a SOAP message, particularly in SOAP/HTTP applications running on a Servlet container.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **SOAP Envelope/Header**, **HTTP headers**, **MessageContext**, **TransportContext** và **SecurityContext** theo đúng trách nhiệm.
-2. Sử dụng `TransportContextHolder.getTransportContext()`, `TransportContext.getConnection()` và `HttpServletConnection` để truy cập `HttpServletRequest` hoặc `HttpServletResponse` khi thực sự cần.
-3. Đọc an toàn các metadata như địa chỉ peer, HTTP method, request URI, correlation header, đồng thời hiểu giới hạn và ý nghĩa thực sự của từng giá trị.
-4. Tránh `NullPointerException`/`ClassCastException` khi transport context vắng mặt, khi chạy không qua HTTP Servlet hoặc trong unit test.
-5. Thiết kế adapter/interceptor gom logic đọc transport metadata thay vì đưa `HttpServletRequest` vào domain service hoặc xử lý trực tiếp trong mọi SOAP endpoint.
-6. Hiểu cơ chế gắn context với thread, vòng đời request, tác động của tác vụ bất đồng bộ và những nguy cơ khi truyền `TransportContext` sang thread khác.
-7. Phân biệt metadata được client/gateway tự khai với **danh tính đã xác thực**, không dùng `X-Forwarded-For` hoặc `X-User-Id` làm bằng chứng phân quyền.
-8. Xây dựng unit test cho lớp truy cập transport và integration test cho SOAP endpoint, HTTP gateway, TLS/mTLS và WS-Security theo đúng phạm vi mỗi bài test.
+1. Distinguish **SOAP Envelope/Header**, **HTTP headers**, **MessageContext**, **TransportContext**, and **SecurityContext** by their proper responsibilities.
+2. Use `TransportContextHolder.getTransportContext()`, `TransportContext.getConnection()`, and `HttpServletConnection` to access `HttpServletRequest` or `HttpServletResponse` when truly needed.
+3. Safely read metadata such as peer address, HTTP method, request URI, and correlation headers while understanding the limits and true semantics of each value.
+4. Avoid `NullPointerException`/`ClassCastException` when transport context is absent, when not running over HTTP Servlet, or inside unit tests.
+5. Design an adapter/interceptor encapsulating transport metadata access rather than injecting `HttpServletRequest` into domain services or handling it directly inside every SOAP endpoint.
+6. Understand thread-bound context mechanics, request lifecycles, async task impacts, and the risks of passing `TransportContext` across threads.
+7. Distinguish client/gateway self-declared metadata from **authenticated identity**, never using `X-Forwarded-For` or `X-User-Id` as proof for authorization.
+8. Write unit tests for transport-reading layers and integration tests for SOAP endpoints, HTTP gateways, TLS/mTLS, and WS-Security within each test's proper scope.
 
-## 1. Tại sao một SOAP service đôi khi vẫn cần thông tin HTTP?
+## 1. Why Does a SOAP Service Sometimes Still Need HTTP Information?
 
-Trong thiết kế SOAP theo hướng **contract-first**, các operation và payload được mô tả trong **WSDL/XSD**, còn client/server trao đổi thông điệp SOAP theo hợp đồng. Spring-WS cố gắng giữ phần xử lý nghiệp vụ **không phụ thuộc phương tiện truyền tải**: cùng ý nghĩa thông điệp có thể được trao đổi qua HTTP hoặc một phương tiện khác nếu stack và triển khai hỗ trợ.
+In **contract-first** SOAP design, operations and payloads are described in **WSDL/XSD**, and clients/servers exchange SOAP messages per contract. Spring-WS strives to keep business processing **transport-agnostic**: the same message semantics can be exchanged over HTTP or another transport if the stack and deployment support it.
 
-Tuy nhiên, trong thực tế vận hành doanh nghiệp, ta có thể cần:
+In enterprise operations, however, you may need to:
 
-- Đọc **địa chỉ peer** để điều tra sự cố hoặc phân tích an ninh, với nhận thức rõ về proxy.
-- Lấy **request URI, HTTP method** hoặc thông tin Servlet để kiểm tra cấu hình gateway/quan sát.
-- Lấy **correlation ID** từ HTTP header do đối tác gửi, kiểm tra định dạng rồi liên kết với trace của server.
-- Thêm một **HTTP response header** như `X-Request-ID` cho client hỗ trợ truy vết.
-- Truy cập metadata về **connection** hoặc **transport** phục vụ adapter tích hợp đặc thù.
-- Phân biệt lỗi xảy ra ở **HTTP/TLS transport** với lỗi nghiệp vụ trả qua **SOAP Fault**.
+- Read the **peer address** for incident investigation or security analysis, while understanding proxy behavior.
+- Inspect **request URI, HTTP method**, or Servlet details to verify gateway configuration or observability.
+- Read a **correlation ID** from a partner-sent HTTP header, validate its format, and link it to server traces.
+- Add an **HTTP response header** such as `X-Request-ID` for client-side troubleshooting.
+- Access **connection** or **transport** metadata for specialized integration adapters.
+- Distinguish errors occurring at **HTTP/TLS transport** from business errors returned via **SOAP Fault**.
 
-Spring-WS cung cấp **`TransportContext`** cho nhu cầu này. Nhưng đó là một **lối thoát có kiểm soát khỏi abstraction SOAP**, không phải cách mặc định để truy cập dữ liệu nghiệp vụ hoặc ra quyết định phân quyền.
+Spring-WS provides **`TransportContext`** for this purpose. Yet it is a **controlled escape hatch out of the SOAP abstraction**, not the default way to read business data or make authorization decisions.
 
-### 1.1. Ví dụ dễ nhầm
+### 1.1. Easily Confused Example
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -43,7 +43,7 @@ X-Correlation-ID: client-req-000042
 X-Tenant-ID: tenant-a
 ```
 
-và SOAP Body:
+and SOAP Body:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -51,27 +51,27 @@ và SOAP Body:
 </ord:GetOrderRequest>
 ```
 
-Các giá trị ở đây **không có cùng ý nghĩa**:
+These values **do not carry the same semantics**:
 
-- `SOAPAction` là metadata của SOAP/HTTP binding, có thể được dùng làm chỉ dấu định tuyến.
-- `X-Correlation-ID` là nhãn truy vết do client cung cấp; bản thân nó **không chứng minh danh tính**.
-- `X-Tenant-ID` do client tự khai, **không đủ để cấp quyền** đọc dữ liệu tenant-a.
-- `GetOrderRequest` là phần tử nghiệp vụ thuộc **XSD** và có thể dùng để định tuyến bằng `@PayloadRoot`.
-- Danh tính đã xác thực phải đến từ một **security boundary đáng tin** như mTLS/WS-Security/token đã kiểm tra và được ứng dụng phân quyền riêng.
+- `SOAPAction` is SOAP/HTTP binding metadata that may serve as a routing hint.
+- `X-Correlation-ID` is a client-supplied tracing label; by itself it **proves no identity**.
+- `X-Tenant-ID` is client-declared, **insufficient to grant access** to tenant-a data.
+- `GetOrderRequest` is an **XSD** business element usable for routing via `@PayloadRoot`.
+- Authenticated identity must come from a **trusted security boundary** such as mTLS/WS-Security/verified tokens, followed by application-level authorization.
 
-## 2. Bốn loại ngữ cảnh thường gặp
+## 2. Four Common Context Types
 
-| Thành phần | Chứa hoặc đại diện cho | Cách truy cập thường gặp | Không nên dùng làm |
+| Component | Holds or Represents | Typical Access Path | Should Never Be Used As |
 | --- | --- | --- | --- |
-| **SOAP Header** | WS-Security, WS-Addressing, metadata SOAP theo namespace của từng header | `SoapMessage.getSoapHeader()`, SOAP-specific API, interceptor | HTTP header hoặc bằng chứng quyền chưa được xác minh |
-| **`MessageContext`** | Request/response `WebServiceMessage` và các thuộc tính của một cuộc trao đổi SOAP | Được truyền vào `EndpointInterceptor` và các thành phần dispatcher | Nơi mặc định chứa thông tin HTTP Servlet hoặc security principal |
-| **`TransportContext`** | `WebServiceConnection` đang được xử lý ở tầng transport | `TransportContextHolder.getTransportContext()` → `getConnection()` | Nguồn xác thực/phân quyền mặc định; dữ liệu nghiệp vụ |
-| **Servlet request/response** | HTTP method, URI, peer address, headers, status và response headers | Qua `HttpServletConnection` trong SOAP/HTTP servlet, hoặc Servlet Filter | Thay thế việc đọc SOAP Body và xử lý WS-Security |
-| **Authenticated security context** | Principal/claims đã được xác minh theo cấu hình bảo mật | API security context/provider tin cậy trong kiến trúc ứng dụng | Sao chép trực tiếp từ header tự khai |
+| **SOAP Header** | WS-Security, WS-Addressing, per-namespace SOAP metadata | `SoapMessage.getSoapHeader()`, SOAP-specific APIs, interceptors | HTTP headers or unverified proof of permissions |
+| **`MessageContext`** | Request/response `WebServiceMessage` and per-exchange properties | Passed to `EndpointInterceptor` and dispatcher components | Default container for HTTP Servlet details or security principals |
+| **`TransportContext`** | Active `WebServiceConnection` at the transport layer | `TransportContextHolder.getTransportContext()` → `getConnection()` | Default authn/authz source; business data |
+| **Servlet request/response** | HTTP method, URI, peer address, headers, status, and response headers | Via `HttpServletConnection` in SOAP/HTTP servlet, or Servlet Filter | Replacement for reading SOAP Body and WS-Security checks |
+| **Authenticated security context** | Verified principal/claims per security config | Trusted security context/provider in app architecture | Copied directly from self-declared headers |
 
-**Mối quan hệ:** Một `MessageContext` đại diện cho cuộc trao đổi SOAP ở mức thông điệp; `TransportContext` cho biết **kết nối bên dưới** khi có. Hai khái niệm cùng hiện diện trong nhiều lời gọi nhưng **không đồng nhất**.
+**Relationship:** A `MessageContext` represents the SOAP exchange at the message level; `TransportContext` exposes the **underlying connection** when available. Both coexist in many calls yet are **not identical**.
 
-### 2.1. Sơ đồ lớp xử lý
+### 2.1. Processing Layer Diagram
 
 ```mermaid
 flowchart TD
@@ -86,24 +86,24 @@ flowchart TD
     Interceptors --> Adapter["EndpointAdapter + JAXB"]
     Adapter --> Endpoint["@Endpoint / @PayloadRoot"]
     Endpoint --> Service["Application service / domain"]
-    TC -. "Truy cập khi thật sự cần" .-> Interceptors
-    TC -. "Adapter transport, tránh đưa sâu vào domain" .-> Endpoint
+    TC -. "Access only when truly needed" .-> Interceptors
+    TC -. "Transport adapter, keep out of domain" .-> Endpoint
     Security["Verified security identity"] --> Service
 ```
 
-Đường chấm minh họa **khả năng đọc context**, không bắt buộc mọi endpoint phải dùng TransportContext. Đường đi chính của nghiệp vụ vẫn là **SOAP payload → JAXB → application service**.
+Dashed arrows depict **optional context access**, not a requirement for every endpoint to use `TransportContext`. The primary business flow remains **SOAP payload → JAXB → application service**.
 
-## 3. API nền tảng của `TransportContext`
+## 3. Core `TransportContext` APIs
 
 ### 3.1. `TransportContextHolder`
 
-Spring-WS có class:
+Spring-WS provides:
 
 ```java
 org.springframework.ws.transport.context.TransportContextHolder
 ```
 
-Các phương thức cần biết:
+Key methods:
 
 ```java
 TransportContext context =
@@ -112,11 +112,11 @@ TransportContext context =
 TransportContextHolder.setTransportContext(context);
 ```
 
-- `getTransportContext()` trả về context liên kết với **thread hiện tại**, hoặc `null` nếu không có.
-- `setTransportContext(...)` liên kết context với thread; truyền `null` có thể dùng để xóa liên kết trong **test/khung quản lý ngữ cảnh**.
-- Trong request bình thường, **Spring-WS transport infrastructure** quản lý context. Code endpoint không nên tự gắn context tùy ý để “làm cho có”.
+- `getTransportContext()` returns the context bound to the **current thread**, or `null` if none exists.
+- `setTransportContext(...)` binds a context to the thread; passing `null` clears the binding in **tests/context-management frameworks**.
+- During normal requests, **Spring-WS transport infrastructure** manages the context. Endpoint code should not bind arbitrary contexts just "for convenience".
 
-**Điểm cần chú ý về vòng đời:** Tài liệu API mô tả context được liên kết với thread và có thể được **kế thừa bởi child threads**. Điều này không có nghĩa có thể giữ hoặc tái sử dụng kết nối/`HttpServletRequest` trong background job. Bản tin và request/response thuộc **vòng đời yêu cầu**, có thể đã hoàn tất hoặc bị đóng khi thread phụ sử dụng.
+**Lifecycle warning:** API documentation notes that the context is thread-bound and may be **inherited by child threads**. This does not mean you can retain or reuse the connection/`HttpServletRequest` in a background job. The message and request/response belong to the **request lifecycle** and may be finished or closed by the time a background thread uses them.
 
 ### 3.2. `TransportContext`
 
@@ -130,11 +130,11 @@ public interface TransportContext {
 }
 ```
 
-Đoạn code là biểu diễn rút gọn chữ ký interface. `TransportContext` không tự chứa `getHeader("X-...")` hoặc `getRemoteAddr()`. Bạn lấy `WebServiceConnection`, rồi xử lý theo **loại connection thực tế**.
+This snippet abbreviates the interface signature. `TransportContext` itself does not have `getHeader("X-...")` or `getRemoteAddr()`. You obtain `WebServiceConnection` and handle it according to the **actual connection type**.
 
 ### 3.3. `WebServiceConnection`
 
-`WebServiceConnection` là abstraction transport của Spring-WS, có các phương thức cấp cơ sở như:
+`WebServiceConnection` is Spring-WS's transport abstraction with low-level methods such as:
 
 ```java
 URI getUri() throws URISyntaxException;
@@ -146,27 +146,27 @@ String getErrorMessage() throws IOException;
 void close() throws IOException;
 ```
 
-Các chữ ký trên chỉ được liệt kê để nhận diện API; **không gọi `send/receive/close` thủ công** trong endpoint đang được `MessageDispatcher` quản lý. Làm vậy có thể phá vòng đời SOAP response hoặc stream mà framework sử dụng.
+These signatures are listed strictly for API recognition; **never call `send/receive/close` manually** inside an endpoint managed by `MessageDispatcher`. Doing so can corrupt the SOAP response lifecycle or streams used by the framework.
 
-Connection có thể là:
+A connection may be:
 
-- **`HttpServletConnection`**: Spring-WS hoạt động ở phía server dựa trên Servlet API.
-- **`HttpExchangeConnection`**: HTTP server ở môi trường khác, không phải Servlet.
-- **HTTP client connection** như `HttpUrlConnection` hoặc `HttpComponents5Connection` khi ứng dụng gọi dịch vụ ngoài.
-- **JMS connection** khi trao đổi thông điệp qua JMS.
-- Các implementation khác tùy cấu hình transport, phiên bản Spring-WS và dependency.
+- **`HttpServletConnection`**: server-side Spring-WS running on the Servlet API.
+- **`HttpExchangeConnection`**: HTTP server in a non-Servlet environment.
+- **HTTP client connections** such as `HttpUrlConnection` or `HttpComponents5Connection` when calling external services.
+- **JMS connections** when exchanging messages over JMS.
+- Other implementations depending on transport config, Spring-WS version, and dependencies.
 
-Do vậy, `WebServiceConnection` **không luôn luôn là `HttpServletConnection`**.
+Therefore, `WebServiceConnection` is **not always an `HttpServletConnection`**.
 
 ### 3.4. `HttpServletConnection`
 
-Khi transport thực tế là Spring-WS SOAP/HTTP servlet, class:
+When the active transport is Spring-WS SOAP/HTTP servlet, the class:
 
 ```java
 org.springframework.ws.transport.http.HttpServletConnection
 ```
 
-có các API quan trọng:
+provides key APIs:
 
 ```java
 HttpServletRequest getHttpServletRequest();
@@ -179,15 +179,15 @@ void addResponseHeader(String name, String value)
         throws IOException;
 ```
 
-Với **Spring-WS 4.x**, `HttpServletRequest` và `HttpServletResponse` là các kiểu **`jakarta.servlet.http.*`**. Code dùng `javax.servlet.http.*` của thế hệ cũ không tương thích trực tiếp.
+With **Spring-WS 4.x**, `HttpServletRequest` and `HttpServletResponse` are **`jakarta.servlet.http.*`** types. Legacy code using `javax.servlet.http.*` is not directly compatible.
 
-**Không tự khởi tạo `HttpServletConnection` bằng `new` trong endpoint:** constructor không phải API công khai để ứng dụng tạo transport thật. Framework tạo kết nối phù hợp; trong unit test có thể **mock interface/class**, không cần dựng connection thật.
+**Never instantiate `HttpServletConnection` with `new` inside endpoints:** its constructor is not a public API for applications to build real transports. The framework creates the proper connection; in unit tests, **mock the interface/class** instead of constructing a real connection.
 
-## 4. Truy cập HTTP request an toàn, có kiểm tra kiểu
+## 4. Safe, Type-Checked Access to HTTP Requests
 
-### 4.1. Ví dụ tối thiểu trong endpoint hoặc interceptor
+### 4.1. Minimal Example in an Endpoint or Interceptor
 
-Đây là đoạn truy cập kiểu an toàn với Java 17+:
+Type-safe access with Java 17+:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -213,17 +213,17 @@ if (context != null) {
         String correlationHeader =
                 request.getHeader("X-Correlation-ID");
 
-        // Dùng làm metadata/observability sau khi validate.
-        // KHÔNG xem correlationHeader hay peerAddress là danh tính.
+        // Use as metadata/observability after validation.
+        // DO NOT treat correlationHeader or peerAddress as identity.
     }
 }
 ```
 
-Đoạn code giả định chạy **trong phạm vi xử lý request** do Spring-WS quản lý. Khi chạy test gọi method trực tiếp, `TransportContextHolder.getTransportContext()` có thể trả `null`. Nếu code được gọi ở JMS transport, type check không match và không có `HttpServletRequest`.
+This snippet assumes execution **within a request scope** managed by Spring-WS. In unit tests calling methods directly, `TransportContextHolder.getTransportContext()` can return `null`. If invoked over JMS transport, the type check fails and no `HttpServletRequest` exists.
 
-### 4.2. Vì sao phải tránh cast thẳng?
+### 4.2. Why Avoid Unchecked Casts?
 
-**Không an toàn:**
+**Unsafe:**
 
 ```java
 HttpServletConnection connection =
@@ -231,32 +231,32 @@ HttpServletConnection connection =
         TransportContextHolder.getTransportContext().getConnection();
 ```
 
-Có ít nhất hai lỗi:
+There are at least two failure modes:
 
-1. `getTransportContext()` có thể trả `null` → `NullPointerException`.
-2. Connection có thể là JMS hoặc HTTP client type khác → `ClassCastException`.
+1. `getTransportContext()` can return `null` → `NullPointerException`.
+2. The connection can be JMS or another HTTP client type → `ClassCastException`.
 
-**An toàn hơn:** check `null`, check `instanceof`, rồi **có chiến lược rõ khi transport không phù hợp**: không thu metadata tùy chọn, hoặc báo lỗi cấu hình nếu application thật sự yêu cầu chạy qua Servlet.
+**Safer:** check `null`, check `instanceof`, and **define a clear strategy when transport is unavailable**: omit optional metadata, or fail loudly on misconfiguration if the application strictly requires Servlet execution.
 
-### 4.3. `getRemoteAddr()` có ý nghĩa gì?
+### 4.3. What Does `getRemoteAddr()` Mean?
 
-`HttpServletRequest.getRemoteAddr()` thường là **địa chỉ mạng của peer kết nối trực tiếp tới servlet container**. Nếu request đi qua reverse proxy hoặc gateway, giá trị có thể là **địa chỉ của proxy**, không phải IP người dùng gốc.
+`HttpServletRequest.getRemoteAddr()` typically returns the **network address of the peer directly connected to the servlet container**. If requests traverse a reverse proxy or gateway, this value can be the **proxy's address**, not the end user's IP.
 
-Không suy ra:
+Never infer:
 
 ```text
-getRemoteAddr() == IP người dùng cuối
-getRemoteAddr() == danh tính xác thực
-getRemoteAddr() == tenant hợp lệ
+getRemoteAddr() == end user's IP
+getRemoteAddr() == authenticated identity
+getRemoteAddr() == authorized tenant
 ```
 
-Tất cả đều là những kết luận **không được bảo đảm**. IP có thể dùng cho quan sát hoặc một lớp kiểm soát mạng có thiết kế đúng, nhưng **không đủ thay authentication/authorization của SOAP operation và dữ liệu**.
+All of those conclusions are **unwarranted**. IP addresses may aid observability or a properly engineered network control layer, yet **cannot replace authentication/authorization for SOAP operations and data**.
 
-## 5. Trích metadata qua một adapter nhỏ, dễ kiểm thử
+## 5. Extracting Metadata via a Small, Testable Adapter
 
-Để không phải gọi `TransportContextHolder` trực tiếp trong mọi `@Endpoint`, tạo một abstraction chuyên trách.
+To avoid calling `TransportContextHolder` directly in every `@Endpoint`, create a dedicated abstraction.
 
-### 5.1. DTO bất biến chứa snapshot
+### 5.1. Immutable DTO Holding a Snapshot
 
 **`HttpRequestSnapshot.java`**
 
@@ -273,9 +273,9 @@ public record HttpRequestSnapshot(
 }
 ```
 
-Ở đây dùng `Optional<String>` để biểu thị header client có thể vắng mặt hoặc sai định dạng. `peerAddress`, `method` và `requestPath` chỉ là metadata; không mang theo `HttpServletRequest`, stream hoặc connection.
+`Optional<String>` expresses that the client header may be absent or malformed. `peerAddress`, `method`, and `requestPath` are purely metadata; do not retain `HttpServletRequest`, streams, or connections.
 
-### 5.2. Interface cho code gọi
+### 5.2. Interface for Callers
 
 **`RequestTransportReader.java`**
 
@@ -289,9 +289,9 @@ public interface RequestTransportReader {
 }
 ```
 
-Điểm có ích: endpoint hoặc interceptor phụ thuộc vào **interface của lớp biên**, không phụ thuộc trực tiếp `TransportContextHolder`. Unit test có thể dùng fake reader.
+Benefit: endpoints or interceptors depend on a **boundary interface**, not directly on `TransportContextHolder`. Unit tests can supply a fake reader.
 
-### 5.3. Implementation đọc từ Spring-WS transport
+### 5.3. Implementation Reading from Spring-WS Transport
 
 **`SpringWsRequestTransportReader.java`**
 
@@ -348,33 +348,33 @@ public final class SpringWsRequestTransportReader
 }
 ```
 
-Giải thích:
+Explanation:
 
-- **Optional.empty()** nghĩa là không có HTTP Servlet request trong context hiện tại; không tự tạo một `HttpServletRequest` giả.
-- `instanceof` tránh giả định loại transport.
-- Không lấy `request.getInputStream()` để đọc lại SOAP Envelope; framework đang quản lý stream đó.
-- Correlation ID được giới hạn ký tự/độ dài để giảm nguy cơ log injection hoặc tràn log. Dù hợp lệ cú pháp, nó vẫn **là dữ liệu do client gửi**.
-- Không đưa toàn bộ `HttpServletRequest` vào record hoặc cache; snapshot chứa thông tin đã chọn và không giữ connection sống qua request.
+- **`Optional.empty()`** means no HTTP Servlet request exists in the current context; never fabricate a dummy `HttpServletRequest`.
+- `instanceof` avoids assuming the transport type.
+- Never call `request.getInputStream()` to re-read the SOAP Envelope; the framework owns that stream.
+- The correlation ID restricts characters and length to mitigate log injection or log flooding. Even when syntactically valid, it remains **client-sent data**.
+- Never store the entire `HttpServletRequest` in the record or cache; the snapshot holds selected values without keeping connections alive beyond the request.
 
-**Điều kiện:** ví dụ dùng Java 17+ và Jakarta Servlet API phù hợp với Spring-WS 4.x; nếu chạy stack cũ phải kiểm tra API/namespace tương ứng. Các class tách thành **ba file Java** đúng như tiêu đề từng mục.
+**Conditions:** this example uses Java 17+ and the Jakarta Servlet API compatible with Spring-WS 4.x; on older stacks, verify the corresponding API/namespace. Place the classes into **three Java files** matching each section heading.
 
-### 5.4. Khi nào dùng Optional và khi nào fail fast?
+### 5.4. When to Return Optional vs Fail Fast?
 
-| Nhu cầu | Hành vi hợp lý |
+| Requirement | Reasonable Behavior |
 | --- | --- |
-| Thu thập peer IP tùy chọn để debug | Trả `Optional.empty()` nếu context không có HTTP. |
-| Chạy unit test endpoint không dựng Servlet | Fake reader trả metadata mẫu hoặc `Optional.empty()`. |
-| Dịch vụ bắt buộc chỉ nhận SOAP/HTTP Servlet | Kiểm tra điều kiện tại cấu hình/transport boundary, báo lỗi rõ khi chạy sai. |
-| Chính sách xác thực cần chứng chỉ mTLS | **Không** coi `Optional.empty()` là “caller anonymous có quyền thấp”; cần security layer fail closed theo chính sách. |
-| Tác vụ chạy qua JMS | Không ép loại connection HTTP; dùng adapter transport khác hoặc bỏ metadata HTTP. |
+| Collecting optional peer IP for debugging | Return `Optional.empty()` if context lacks HTTP. |
+| Running endpoint unit tests without Servlet | Fake reader returns sample metadata or `Optional.empty()`. |
+| Service strictly requires SOAP/HTTP Servlet | Enforce at config/transport boundary; fail clearly if misconfigured. |
+| Authentication policy requires mTLS cert | **Never** treat `Optional.empty()` as "low-privilege anonymous caller"; security layer must fail closed per policy. |
+| Task running over JMS | Never force HTTP connection type; use a transport-specific adapter or omit HTTP metadata. |
 
-Một quy tắc quan trọng: **metadata tùy chọn có thể vắng mặt**, nhưng **chứng cứ bảo mật bắt buộc không được “mặc định thành hợp lệ” khi vắng mặt**.
+An important rule: **optional metadata may be absent**, but **mandatory security proof must never "default to valid" when absent**.
 
-## 6. Dùng transport metadata ở đâu để giữ endpoint gọn?
+## 6. Where Should Transport Metadata Be Used to Keep Endpoints Clean?
 
-Với Spring-WS contract-first, endpoint nên tập trung vào JAXB request/response và use case.
+In contract-first Spring-WS, endpoints should focus on JAXB requests/responses and use cases.
 
-Ví dụ `OrderEndpoint`:
+Example `OrderEndpoint`:
 
 ```java
 @Endpoint
@@ -402,36 +402,36 @@ public class OrderEndpoint {
 }
 ```
 
-Đây là khung endpoint giả định lớp JAXB và service đã có. **Không cần TransportContext** khi thao tác chỉ cần dữ liệu nghiệp vụ và identity từ security layer.
+This endpoint skeleton assumes JAXB classes and services exist. **`TransportContext` is unnecessary** when an operation only needs business data and security-layer identity.
 
-Khi cần lưu vết request, có thể:
+When request tracing is needed, you can:
 
-1. Dùng **`EndpointInterceptor`** để xử lý correlation/observability dùng chung cho nhiều operation.
-2. Dùng **`RequestTransportReader`** ở một adapter/transport-aware component.
-3. Truyền một DTO metadata **đã được lọc** vào audit/tracing component nếu cần; không đưa raw servlet request vào domain.
-4. Dùng giải pháp observability/security được tổ chức hỗ trợ thay vì tự triển khai cho từng endpoint.
+1. Use an **`EndpointInterceptor`** to handle shared correlation/observability across operations.
+2. Use **`RequestTransportReader`** inside a transport-aware adapter component.
+3. Pass a **filtered** metadata DTO into audit/tracing components if required; never pass raw servlet requests into the domain.
+4. Use organization-approved observability/security solutions instead of reinventing them per endpoint.
 
-### 6.1. Khi nào endpoint được phép đọc transport?
+### 6.1. When May an Endpoint Read Transport Data?
 
-Đôi khi một operation cần biết một metadata giao tiếp cụ thể, ví dụ đối tác yêu cầu đưa request correlation ID vào quá trình audit. Khi ấy endpoint có thể gọi một **application-facing abstraction** đã được thiết kế, ví dụ `RequestTraceProvider.currentTrace()`.
+Occasionally an operation needs specific communication metadata, such as a partner requiring the request correlation ID in audit logs. The endpoint can then invoke a designed **application-facing abstraction**, such as `RequestTraceProvider.currentTrace()`.
 
-Tuy nhiên, không nên:
+However, avoid:
 
-- Gắn `HttpServletRequest` thành dependency trực tiếp của domain service.
-- Đọc `X-Tenant-ID` rồi cấp quyền vì “header được lấy qua TransportContext”.
-- Phụ thuộc `TransportContextHolder` từ entity, repository hoặc scheduled job.
-- Lưu `WebServiceConnection` làm field của singleton `@Endpoint`.
-- Buộc mọi use case phải biết HTTP dù hợp đồng SOAP cũng được dùng qua JMS.
+- Making `HttpServletRequest` a direct dependency of domain services.
+- Reading `X-Tenant-ID` and granting permissions because "the header came from `TransportContext`".
+- Depending on `TransportContextHolder` inside entities, repositories, or scheduled jobs.
+- Storing `WebServiceConnection` as a field on a singleton `@Endpoint`.
+- Forcing every use case to know about HTTP even when the SOAP contract also runs over JMS.
 
-Đặt transport-specific code **ở rìa ứng dụng** giúp unit test và nâng cấp Spring-WS dễ hơn.
+Keeping transport-specific code **at the application edge** makes unit testing and Spring-WS upgrades far easier.
 
-## 7. `MessageContext` không phải `TransportContext`
+## 7. `MessageContext` Is Not `TransportContext`
 
-Một số người thấy hai tên cùng có “Context” nên nghĩ chúng chứa chung metadata. Không đúng.
+Seeing "Context" in both names leads some developers to think they hold the same metadata. That is incorrect.
 
 ### 7.1. `MessageContext`
 
-Spring-WS `MessageContext` chứa:
+Spring-WS `MessageContext` holds:
 
 ```java
 WebServiceMessage getRequest();
@@ -442,44 +442,44 @@ Object getProperty(String name);
 void setProperty(String name, Object value);
 ```
 
-Đây là bản tóm tắt API để học ý nghĩa. Với `MessageContext`, interceptor có thể làm việc với request/response SOAP, truyền thuộc tính giữa các bước của cùng một lần xử lý.
+This API summary highlights its purpose. With `MessageContext`, interceptors work with SOAP request/response messages and pass properties across steps of a single invocation.
 
 ### 7.2. `TransportContext`
 
-`TransportContext` có:
+`TransportContext` provides:
 
 ```java
 WebServiceConnection getConnection();
 ```
 
-Nó gắn với kết nối transport, **không trực tiếp cung cấp payload JAXB hoặc SOAP Header**.
+It binds to the transport connection and **does not directly expose JAXB payloads or SOAP Headers**.
 
-### 7.3. Ví dụ sử dụng đúng
+### 7.3. Proper Usage Examples
 
 ```text
-Nhu cầu: kiểm tra SOAP Header wsse:Security
+Need: verify SOAP Header wsse:Security
     → SOAP message + WSS4J security interceptor.
 
-Nhu cầu: kiểm tra SOAP Body request theo XSD
+Need: validate SOAP Body request against XSD
     → Payload validation interceptor.
 
-Nhu cầu: biết request đến từ địa chỉ peer nào
+Need: know which peer IP sent the request
     → TransportContext + HttpServletConnection,
-      sau đó coi IP là metadata, không phải identity.
+      treating IP strictly as metadata, not identity.
 
-Nhu cầu: gắn trace ID cho các interceptor cùng request
-    → MessageContext property hoặc tracing context phù hợp.
+Need: share trace ID across interceptors in the same request
+    → MessageContext property or compatible tracing context.
 
-Nhu cầu: xác định quyền tenant
+Need: determine tenant permissions
     → Authenticated principal + authorization service,
-      không phải raw HTTP header.
+      not raw HTTP headers.
 ```
 
-## 8. Phân biệt SOAP Header và HTTP Header
+## 8. Distinguishing SOAP Headers and HTTP Headers
 
-Một yêu cầu SOAP/HTTP có **ít nhất hai tầng header**.
+A SOAP/HTTP request has **at least two header layers**.
 
-### 8.1. HTTP header là một phần của transport
+### 8.1. HTTP Headers Are Part of Transport
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -489,9 +489,9 @@ SOAPAction: "urn:example:orders:v1/GetOrder"
 X-Correlation-ID: partner-request-42
 ```
 
-Đây là metadata của **HTTP**. Có thể đọc `X-Correlation-ID` bằng `HttpServletRequest.getHeader(...)` khi đang xử lý trong servlet.
+These are **HTTP** metadata. `X-Correlation-ID` can be read with `HttpServletRequest.getHeader(...)` during servlet processing.
 
-### 8.2. SOAP Header nằm trong XML Envelope
+### 8.2. SOAP Headers Live Inside the XML Envelope
 
 ```xml
 <soap:Envelope
@@ -511,28 +511,28 @@ X-Correlation-ID: partner-request-42
 </soap:Envelope>
 ```
 
-`wsa:Action` là **SOAP Header** theo WS-Addressing. Nó không phải HTTP header `SOAPAction`, dù cả hai có thể cùng diễn đạt hành động.
+`wsa:Action` is a WS-Addressing **SOAP Header**. It is not the HTTP `SOAPAction` header, even when both express the same action.
 
-**`soap:mustUnderstand="1"` không biến Action thành dữ liệu đã được ký hay đã xác thực.** Một node nhận phải xử lý header được nhắm tới theo quy tắc SOAP; việc kiểm tra chữ ký/token vẫn do security stack thực hiện.
+**`soap:mustUnderstand="1"` does not make Action signed or authenticated.** A receiving node must process targeted headers per SOAP rules; verifying signatures/tokens remains the security stack's job.
 
-### 8.3. Chọn API theo lớp dữ liệu
+### 8.3. Choosing APIs by Data Layer
 
-| Muốn truy cập | API nên cân nhắc |
+| What You Want to Access | API to Consider |
 | --- | --- |
 | SOAP payload | `@RequestPayload`, JAXB, `MessageContext.getRequest()`. |
-| SOAP Header block | `SoapMessage.getSoapHeader()`, SOAP header APIs, `@SoapHeader` nếu phương thức hỗ trợ, interceptor. |
-| HTTP request header | `HttpServletRequest.getHeader(...)` qua `HttpServletConnection`, hoặc Servlet Filter. |
-| HTTP response header | `HttpServletConnection.addResponseHeader(...)` hoặc `HttpServletResponse` khi còn ghi được. |
-| Authenticated principal | Security context/provider đã xác minh theo cơ chế tổ chức. |
-| Thông tin request/response được interceptor truyền nội bộ | `MessageContext.setProperty/getProperty`. |
+| SOAP Header block | `SoapMessage.getSoapHeader()`, SOAP header APIs, `@SoapHeader` if supported by method, interceptors. |
+| HTTP request header | `HttpServletRequest.getHeader(...)` via `HttpServletConnection`, or Servlet Filter. |
+| HTTP response header | `HttpServletConnection.addResponseHeader(...)` or `HttpServletResponse` before commit. |
+| Authenticated principal | Verified security context/provider per organization standards. |
+| Request/response metadata passed internally between interceptors | `MessageContext.setProperty/getProperty`. |
 
-Không dùng DOM/XPath để tìm một HTTP header; HTTP header **không nằm trong XML Envelope**. Ngược lại, không tìm `wsse:Security` bằng `request.getHeader("wsse:Security")`.
+Never use DOM/XPath to look for an HTTP header; HTTP headers **do not exist in the XML Envelope**. Conversely, never look for `wsse:Security` using `request.getHeader("wsse:Security")`.
 
-## 9. Tạo correlation ID server-side và trả về HTTP response header
+## 9. Generating a Server-Side Correlation ID and Returning an HTTP Response Header
 
-Một ví dụ sử dụng transport context hợp lý là **truy vết request**. Để phân biệt ID do client cung cấp và ID của server, ta có thể **tự sinh ID nội bộ**.
+A sound use of transport context is **request tracing**. To keep client-provided IDs distinct from server IDs, **generate an internal ID**.
 
-### 9.1. Interceptor gắn request ID
+### 9.1. Request-ID Interceptor
 
 **`RequestIdInterceptor.java`**
 
@@ -575,17 +575,17 @@ public final class RequestIdInterceptor
 }
 ```
 
-Ở đây:
+Here:
 
-1. `UUID.randomUUID()` tạo **nhãn trace nội bộ**, không có nghĩa đây là token đăng nhập hay cơ chế chống replay.
-2. `MessageContext.setProperty(...)` truyền ID cho các thành phần ở **cùng message processing** nếu cần.
-3. `HttpServletConnection.addResponseHeader(...)` thêm metadata HTTP để đối tác tham chiếu khi báo lỗi.
-4. Khi không có HTTP servlet transport, code **không ném `ClassCastException`**, vẫn có request ID nội bộ.
-5. `handleRequest` của một `EndpointInterceptor` chạy sau khi mapping đã tìm được endpoint; **nó không bao phủ mọi lỗi** xảy ra trước mapping/parse hoặc ở gateway.
+1. `UUID.randomUUID()` generates an **internal trace label**, not a login token or replay-protection mechanism.
+2. `MessageContext.setProperty(...)` passes the ID to components in the **same message processing cycle** if needed.
+3. `HttpServletConnection.addResponseHeader(...)` attaches HTTP metadata so partners can reference it when reporting errors.
+4. When no HTTP servlet transport exists, the code **does not throw `ClassCastException`** and still produces the internal request ID.
+5. An `EndpointInterceptor`'s `handleRequest` runs after mapping finds an endpoint; **it does not cover errors** occurring before mapping/parsing or at a gateway.
 
-Nếu tổ chức cần request ID cho **cả lỗi chưa có SOAP endpoint** hoặc cho tất cả HTTP requests, có thể chọn **Servlet Filter** hoặc cơ chế gateway để gắn ID sớm hơn. Không mặc định interceptor Spring-WS đủ phủ mọi trường hợp.
+If the organization requires a request ID even on **errors before a SOAP endpoint runs** or across all HTTP requests, place a **Servlet Filter** or gateway policy earlier in the stack. Do not assume a Spring-WS interceptor covers all cases.
 
-### 9.2. Đăng ký interceptor
+### 9.2. Registering the Interceptor
 
 ```java
 package com.example.orders.soap.transport;
@@ -609,26 +609,26 @@ public class SoapTransportConfiguration implements WsConfigurer {
 }
 ```
 
-Trong ứng dụng thật, cần bảo đảm cấu hình SOAP servlet, endpoint mapping, JAXB và các interceptor bảo mật/validation khác được đăng ký đúng. `RequestIdInterceptor` chỉ phụ trách tracing, **không thực hiện authentication**.
+In real applications, ensure the SOAP servlet, endpoint mappings, JAXB, and other security/validation interceptors are properly configured. `RequestIdInterceptor` handles tracing only and **performs no authentication**.
 
-**Chú ý HTTP response:** HTTP headers chỉ có thể thêm khi response **chưa bị commit**. Đừng sửa `Content-Length`, `Content-Type` hoặc status code một cách tùy tiện từ endpoint; SOAP message factory/transport chịu trách nhiệm lớn cho các giá trị đó. Kiểm thử header thực bằng HTTP client, vì `MockWebServiceClient` không tạo response HTTP thật.
+**HTTP response note:** HTTP headers can only be added **before the response is committed**. Never arbitrarily alter `Content-Length`, `Content-Type`, or status codes from endpoints; the SOAP message factory/transport largely manages them. Test real headers with an HTTP client, because `MockWebServiceClient` does not emit real HTTP responses.
 
-### 9.3. Nếu muốn giữ client correlation ID
+### 9.3. If Retaining Client Correlation IDs
 
-Có thể ghi hai nhãn riêng:
+Record two separate labels:
 
 ```text
-clientCorrelationId  = giá trị X-Correlation-ID đã kiểm tra cú pháp
-serverRequestId      = UUID do server tự tạo
+clientCorrelationId  = syntax-validated X-Correlation-ID value
+serverRequestId      = server-generated UUID
 ```
 
-Không dùng giá trị client làm khóa duy nhất của audit trail nếu client được quyền lặp/chỉnh nó. Đừng ghi log toàn bộ header vì chúng có thể chứa `Authorization`, cookie, token hoặc dữ liệu cá nhân.
+Never use the client's value as a unique audit-trail key if clients are able to repeat or forge it. Never log all headers verbatim since they can contain `Authorization`, cookies, tokens, or personal data.
 
-## 10. Reverse proxy, Forwarded headers và địa chỉ client
+## 10. Reverse Proxies, Forwarded Headers, and Client Addresses
 
-Đây là phần dễ sai nhất khi truy cập thông tin transport.
+This is the most error-prone area when reading transport metadata.
 
-### 10.1. Mô hình thực tế
+### 10.1. Real-World Topology
 
 ```text
 SOAP client (198.51.100.17)
@@ -637,14 +637,14 @@ SOAP client (198.51.100.17)
     v
 Gateway (10.0.0.10)
     |
-    | HTTP/TLS nội bộ
+    | Internal HTTP/TLS
     v
 Spring-WS backend (10.0.0.20)
 ```
 
-Trong ví dụ minh họa, `request.getRemoteAddr()` trên backend có thể là `10.0.0.10` — peer gateway — chứ không phải `198.51.100.17`.
+In this example, `request.getRemoteAddr()` on the backend may return `10.0.0.10` — the gateway peer — rather than `198.51.100.17`.
 
-Gateway có thể thêm:
+The gateway may add:
 
 ```http
 X-Forwarded-For: 198.51.100.17
@@ -652,87 +652,87 @@ X-Forwarded-Proto: https
 X-Forwarded-Host: api.example.com
 ```
 
-Nhưng các header này **không đáng tin nếu backend chấp nhận trực tiếp từ mạng client** hoặc gateway không xóa/ghi đè những giá trị caller tự gửi.
+Yet these headers are **untrusted if the backend accepts direct connections from client networks** or if the gateway fails to strip/overwrite caller-supplied values.
 
-### 10.2. Điều kiện để xử lý forwarded metadata an toàn
+### 10.2. Conditions for Safe Forwarded Metadata Handling
 
-1. Backend chỉ được truy cập từ proxy/gateway tin cậy hoặc có cách xác minh nguồn đáng tin.
-2. Gateway **xóa/ghi đè** các forwarded headers mà client có thể tự đặt; cấu hình xử lý nhiều hop rõ ràng.
-3. Hợp đồng giữa gateway và backend xác định hop tin cậy, độ dài header, số lượng hop và phương thức chuẩn hóa.
-4. Kết nối gateway→backend được bảo vệ nếu có dữ liệu/identity nhạy cảm.
-5. Nếu hệ thống cấu hình forwarded-header support ở framework/container, phải xác nhận **thành phần nào xử lý** và nó có làm thay đổi `getRemoteAddr()`/`getScheme()`/`isSecure()` không.
-6. Không dùng một forwarded header đơn độc như bằng chứng caller đã xác thực.
+1. The backend is reachable only from trusted proxies/gateways or verifies trusted sources.
+2. The gateway **strips/overwrites** forwarded headers that clients might spoof, with explicit multi-hop rules.
+3. The gateway–backend contract defines trusted hops, header lengths, hop count, and normalization rules.
+4. The gateway→backend link is secured when sensitive data/identities flow over it.
+5. If forwarded-header support is enabled in the framework/container, confirm **which component processes it** and whether it mutates `getRemoteAddr()`/`getScheme()`/`isSecure()`.
+6. Never use a lone forwarded header as proof of an authenticated caller.
 
-**Điểm quan trọng:** Có thể bật chức năng xử lý `Forwarded`/`X-Forwarded-*` ở Servlet container hoặc Spring Boot; nhưng **bật mà không kiểm soát proxy tin cậy** có thể làm dữ liệu spoofable trông như địa chỉ client thật.
+**Key point:** Enabling `Forwarded`/`X-Forwarded-*` handling in the Servlet container or Spring Boot **without restricting trusted proxies** can make spoofable data appear as the real client address.
 
-### 10.3. Phân biệt IP và danh tính
+### 10.3. Distinguishing IP from Identity
 
-| Giá trị | Có thể biểu thị | Không chứng minh |
+| Value | Can Indicate | Does Not Prove |
 | --- | --- | --- |
-| `getRemoteAddr()` | IP peer mà Servlet request đang thấy. | Danh tính người dùng, chứng chỉ hợp lệ, quyền tenant. |
-| `X-Forwarded-For` | Chuỗi địa chỉ mà proxy khai báo. | IP client gốc nếu chain không đáng tin. |
-| `X-Forwarded-Client-Cert` | Thông tin chứng chỉ được proxy khai báo. | Chứng chỉ client đã được backend xác minh nếu không có trust boundary rõ. |
-| `request.getUserPrincipal()` | Principal do Servlet security layer cung cấp nếu cấu hình. | Tự động có authn cho mọi ứng dụng SOAP; authorization resource. |
-| `wsse:Security` | SOAP header mang thông tin bảo mật. | Chữ ký/token đã xác minh chỉ vì header tồn tại. |
+| `getRemoteAddr()` | Peer IP observed by the Servlet request. | User identity, valid certificate, tenant permissions. |
+| `X-Forwarded-For` | Address chain reported by proxies. | Original client IP if the chain is untrusted. |
+| `X-Forwarded-Client-Cert` | Certificate details forwarded by a proxy. | Client certificate verified by backend without an explicit trust boundary. |
+| `request.getUserPrincipal()` | Principal supplied by Servlet security layer if configured. | Automatic authn across all SOAP endpoints; resource authorization. |
+| `wsse:Security` | SOAP header carrying security structures. | Verified signature/token merely from header presence. |
 
-Nếu cần phân quyền, phải có cơ chế xác thực/ủy quyền riêng. **TransportContext không phải security context**.
+Authorization requires dedicated authentication/authorization mechanisms. **`TransportContext` is not a security context.**
 
-## 11. TLS/mTLS và chứng chỉ: đọc metadata nào là hợp lý?
+## 11. TLS/mTLS and Certificates: Which Metadata Makes Sense to Read?
 
-TLS và mTLS hoạt động tại **kênh truyền**. Khi servlet container trực tiếp xử lý TLS:
+TLS and mTLS operate at the **transport channel**. When the servlet container terminates TLS directly:
 
-- `HttpServletRequest.isSecure()` có thể phản ánh request sử dụng kết nối bảo mật ở góc nhìn container.
-- `HttpServletRequest.getScheme()` hoặc cổng có thể giúp chẩn đoán cấu hình routing.
-- Metadata về chứng chỉ client có thể được container cung cấp qua cơ chế Servlet/TLS tùy cấu hình.
+- `HttpServletRequest.isSecure()` can indicate the request arrived over a secure connection from the container's perspective.
+- `HttpServletRequest.getScheme()` or port can help diagnose routing configuration.
+- Client certificate metadata may be exposed by the container via Servlet/TLS attributes per config.
 
-Tuy nhiên, khi TLS được **kết thúc tại gateway**, backend có thể không nhìn thấy phiên TLS hay chứng chỉ client gốc. Một số metadata chỉ được chuyển tiếp qua giao thức nội bộ được thiết kế riêng.
+However, when TLS is **terminated at a gateway**, the backend may not see the original TLS session or client certificate. Certain metadata is forwarded only via a specifically designed internal protocol.
 
-**Không đưa ra kết luận** “`request.isSecure() == true` thì người gọi đã được xác thực”. TLS xác thực server và bảo vệ kênh; mTLS xác thực peer client nếu cấu hình đúng; **quyền nghiệp vụ** vẫn cần kiểm tra riêng.
+**Never conclude** "`request.isSecure() == true` means the caller is authenticated." TLS authenticates the server and protects the channel; mTLS authenticates the client peer when properly configured; **business permissions** still require separate verification.
 
-### 11.1. Không dùng TransportContext để tự xác minh chữ ký XML
+### 11.1. Never Use TransportContext to Manually Verify XML Signatures
 
-WS-Security có thể ký SOAP Body/Header ở mức **thông điệp**. Việc xác minh chữ ký, certificate trust, canonicalization, timestamp, nonce và signed parts nên giao cho **security interceptor/stack** được duy trì (ví dụ Spring-WS kết hợp WSS4J) cùng security profile đã thống nhất.
+WS-Security can sign SOAP Body/Headers at the **message level**. Verifying signatures, certificate trust, canonicalization, timestamps, nonces, and signed parts belongs to a maintained **security interceptor/stack** (e.g., Spring-WS with WSS4J) following an agreed security profile.
 
-Cố gắng đọc `X-Cert` qua `HttpServletRequest.getHeader()` rồi tự coi đó là certificate đã xác minh là một sai lầm nghiêm trọng. Header tự khai chỉ là **dữ liệu**, trừ khi đã có kênh/proxy/kiểm chứng đáng tin bảo đảm nguồn gốc và ý nghĩa.
+Trying to read `X-Cert` via `HttpServletRequest.getHeader()` and treating it as a verified certificate is a critical flaw. A self-declared header is merely **raw data** unless a trusted channel/proxy/verifier guarantees its origin and semantics.
 
-### 11.2. Phần phải được bảo vệ có thể không nằm ở transport
+### 11.2. What Must Be Protected May Not Reside in Transport
 
-Với kịch bản client→gateway→backend, TLS tại một hop không tự động bảo vệ thông điệp **xuyên qua gateway**. Nếu hợp đồng yêu cầu end-to-end integrity/authenticity giữa client và backend, cần đánh giá WS-Security chữ ký ở mức thông điệp theo chính sách.
+In a client→gateway→backend flow, single-hop TLS does not automatically protect the message **end-to-end across the gateway**. If the contract requires end-to-end integrity/authenticity between client and backend, evaluate message-level WS-Security signatures per policy.
 
-SOAP Header như `wsa:Action`, `wsa:To`, `wsse:Security` phải được xử lý theo ngữ nghĩa của chính chúng. `TransportContext` chỉ cho phép truy cập connection; nó **không biến bất kỳ header SOAP/HTTP nào thành chứng cứ tin cậy**.
+SOAP Headers such as `wsa:Action`, `wsa:To`, and `wsse:Security` must be processed according to their own semantics. `TransportContext` only exposes the connection; it **does not turn any SOAP/HTTP header into trusted evidence**.
 
-## 12. Bối cảnh thread: khi nào TransportContext không còn sử dụng an toàn?
+## 12. Thread Context: When Is TransportContext No Longer Safe to Use?
 
-`TransportContextHolder` liên kết context với thread và tài liệu API mô tả khả năng **kế thừa ở child threads**. Điều này dễ gây hiểu nhầm khi dùng `@Async`, `CompletableFuture` hoặc thread pool.
+`TransportContextHolder` binds context to a thread, and its API documentation mentions **inheritance by child threads**. This easily causes misunderstandings when using `@Async`, `CompletableFuture`, or thread pools.
 
-### 12.1. Mô hình đúng
+### 12.1. Correct Model
 
 ```text
-HTTP/SOAP request bắt đầu
-  ├─ Spring-WS gắn transport context cho xử lý hiện tại
-  ├─ Endpoint/interceptor có thể đọc metadata transport
-  ├─ Copy dữ liệu CẦN THIẾT sang immutable snapshot
-  ├─ Chuyển snapshot cho tác vụ bất đồng bộ (nếu thực sự cần)
-  └─ HTTP/SOAP request kết thúc; connection/servlet lifecycle kết thúc
+HTTP/SOAP request begins
+  ├─ Spring-WS binds transport context for current processing
+  ├─ Endpoint/interceptor may read transport metadata
+  ├─ Copy NEEDED data into an immutable snapshot
+  ├─ Pass snapshot to async task (only if truly needed)
+  └─ HTTP/SOAP request ends; connection/servlet lifecycle terminates
 ```
 
-### 12.2. Mô hình rủi ro
+### 12.2. Risky Model
 
 ```java
-// Anti-pattern: không nên truyền object gắn với vòng đời HTTP.
+// Anti-pattern: never pass objects tied to the HTTP lifecycle.
 TransportContext context =
         TransportContextHolder.getTransportContext();
 
 executor.submit(() -> {
-    // Đến lúc này HTTP request có thể đã đóng/response đã commit.
+    // By now the HTTP request may be closed / response committed.
     WebServiceConnection connection = context.getConnection();
-    // Sử dụng connection hoặc HttpServletRequest ở đây là rủi ro.
+    // Using connection or HttpServletRequest here is hazardous.
 });
 ```
 
-Ví dụ có thể ném `NullPointerException` ngay nếu context vắng mặt, hoặc gây lỗi vòng đời/request concurrency sau khi request kết thúc. Một thread pool cũng có thể **tái sử dụng worker threads**; không dựa vào việc context sẽ tự được truyền sang hoặc dọn sạch đúng cách ở mọi trường hợp.
+This snippet can immediately throw `NullPointerException` if context is absent, or cause lifecycle/concurrency bugs after the request finishes. A thread pool also **reuses worker threads**; never rely on context always propagating or cleaning itself up properly across arbitrary pools.
 
-**Giải pháp:** sao chép dữ liệu cần thiết:
+**Solution:** copy only needed data:
 
 ```java
 Optional<HttpRequestSnapshot> snapshot =
@@ -740,42 +740,42 @@ Optional<HttpRequestSnapshot> snapshot =
 
 executor.submit(() -> {
     snapshot.ifPresent(meta -> {
-        // Chỉ dùng metadata đã tách khỏi Servlet/connection.
-        // Không xem peerAddress/correlation ID là danh tính.
+        // Use only metadata detached from Servlet/connection.
+        // Never treat peerAddress/correlation ID as identity.
         recordAsyncTrace(meta);
     });
 });
 ```
 
-Đây là đoạn minh họa; `transportReader`, `executor` và `recordAsyncTrace` do ứng dụng định nghĩa. Không nên dùng snapshot IP/correlation ID để **thay authentication context**. Nếu tác vụ bất đồng bộ cần quyền, truyền một **identity/authorization assertion có kiểm soát** theo kiến trúc bảo mật và kiểm tra lại quyền tại ranh giới cần thiết.
+This is an illustrative snippet; `transportReader`, `executor`, and `recordAsyncTrace` are application-defined. Never use IP/correlation ID snapshots as a **substitute for authentication context**. If an async task requires permissions, pass a **controlled identity/authorization assertion** per security architecture and re-verify permissions at necessary boundaries.
 
-### 12.3. Không tự set context trong production logic
+### 12.3. Do Not Manually Set Context in Production Logic
 
-`TransportContextHolder.setTransportContext(...)` là API thấp dùng bởi hạ tầng và có thể phục vụ unit test. Tự tạo context và giữ nó trong thread pool, static field hoặc bean singleton có thể gây rò rỉ giữa requests.
+`TransportContextHolder.setTransportContext(...)` is a low-level API used by infrastructure and helpful in unit tests. Creating contexts yourself and retaining them in thread pools, static fields, or singleton beans can leak state across requests.
 
-Trong ứng dụng production, hãy để framework quản lý vòng đời hoặc sử dụng **abstraction request metadata** do adapter tạo. Đặc biệt không dùng context này làm biến toàn cục để chia sẻ danh tính người gọi.
+In production applications, let the framework manage the lifecycle or use an adapter-produced **request metadata abstraction**. Above all, never use this context as a global variable to share caller identities.
 
-## 13. Ứng dụng không qua HTTP Servlet thì sao?
+## 13. What About Non-HTTP Servlet Applications?
 
-Spring-WS hỗ trợ nhiều transport abstraction. Nếu server được tích hợp với JMS hoặc một HTTP server không dùng Servlet, `TransportContext` vẫn có thể tồn tại nhưng kết nối thực tế **không phải `HttpServletConnection`**.
+Spring-WS supports multiple transport abstractions. If a server runs over JMS or a non-Servlet HTTP server, `TransportContext` may still exist, yet the underlying connection **is not `HttpServletConnection`**.
 
-### 13.1. HTTP-specific code phải có ranh giới rõ
+### 13.1. HTTP-Specific Code Must Have Clear Boundaries
 
 ```java
 TransportContext context =
         TransportContextHolder.getTransportContext();
 
 if (context == null) {
-    // Không có context trong scope hiện tại.
+    // No context in current scope.
 } else if (context.getConnection()
         instanceof HttpServletConnection servlet) {
-    // Có thể lấy HttpServletRequest/HttpServletResponse.
+    // Safe to obtain HttpServletRequest/HttpServletResponse.
 } else {
-    // Không phải Servlet transport: tránh giả định HTTP headers.
+    // Non-Servlet transport: avoid assuming HTTP headers.
 }
 ```
 
-Nếu hệ thống cần cung cấp cùng một metadata trừu tượng cho SOAP/HTTP và SOAP/JMS, hãy định nghĩa interface như:
+If a system must supply a unified metadata abstraction for both SOAP/HTTP and SOAP/JMS, define an interface such as:
 
 ```java
 public interface InvocationMetadataProvider {
@@ -783,39 +783,39 @@ public interface InvocationMetadataProvider {
 }
 ```
 
-và triển khai **mỗi transport một adapter**; trong đó `InvocationMetadata` chỉ mang các khái niệm thật sự chung (ví dụ server-generated trace ID), còn metadata đặc thù HTTP/JMS nằm ở adapter tương ứng.
+and implement **one adapter per transport**; `InvocationMetadata` carries only genuinely shared concepts (e.g., server-generated trace IDs), while HTTP/JMS-specific details stay inside their respective adapters.
 
-### 13.2. Có thể dùng `connection.getUri()` không?
+### 13.2. Can You Use `connection.getUri()`?
 
-`WebServiceConnection.getUri()` cho biết URI của connection theo implementation. Nó không bảo đảm đó là **URL public** mà client ngoài Internet đã gọi, đặc biệt sau reverse proxy hoặc trong transport không phải HTTP.
+`WebServiceConnection.getUri()` returns the connection's URI per its implementation. It does not guarantee that it equals the **public URL** called by an external Internet client, especially behind reverse proxies or over non-HTTP transports.
 
-Không dùng URI này làm sự thật duy nhất để:
+Never use this URI as the sole source of truth to:
 
-- Sinh `soap:address` trong WSDL mà không tính gateway.
-- Cấp quyền dựa trên hostname do client có thể ảnh hưởng.
-- Xác định tenant chỉ bằng Host header chưa đáng tin.
-- Tự xây URL redirect khi chưa có chính sách canonical URL.
+- Generate `soap:address` in WSDL without accounting for gateways.
+- Grant permissions based on a client-influenced hostname.
+- Determine tenant solely from an untrusted Host header.
+- Construct redirect URLs without a canonical URL policy.
 
-Đối với WSDL công bố, kiểm tra `MessageDispatcherServlet`, cấu hình transform address và proxy headers của đúng phiên bản hệ thống.
+For published WSDLs, verify `MessageDispatcherServlet`, address-transformation settings, and proxy headers for your exact stack version.
 
-## 14. Phía SOAP client: TransportContext không phải `HttpServletRequest`
+## 14. On the SOAP Client Side: TransportContext Is Not `HttpServletRequest`
 
-Một Spring-WS application có thể vừa làm **SOAP server** vừa gọi một SOAP service khác bằng `WebServiceTemplate`.
+A Spring-WS application can act both as a **SOAP server** and call another SOAP service using `WebServiceTemplate`.
 
-Ở phía client, connection có thể là `HttpUrlConnection`, `HttpComponents5Connection` hoặc sender-specific implementation. Nó **không phải** `HttpServletConnection` của servlet phía server.
+On the client side, the connection may be `HttpUrlConnection`, `HttpComponents5Connection`, or a sender-specific implementation. It is **not** a server-side servlet `HttpServletConnection`.
 
-### 14.1. Chọn công cụ theo việc cần làm
+### 14.1. Choosing Tools by Task
 
-| Nhu cầu phía client | Giải pháp nên xem |
+| Client-Side Need | Solution to Consider |
 | --- | --- |
-| Gửi payload XML/JAXB | `WebServiceTemplate` và marshaller/unmarshaller hoặc callback phù hợp. |
-| Đặt SOAP 1.1 SOAPAction | `SoapMessage.setSoapAction(...)` trong `WebServiceMessageCallback` khi dùng SOAP message. |
-| Thêm SOAP Header nghiệp vụ | SOAP APIs/callback hoặc `ClientInterceptor`. |
-| Đặt HTTP header transport tùy biến | Cấu hình `WebServiceMessageSender`/HTTP client cụ thể và request interceptors phù hợp phiên bản. |
-| Cấu hình TLS/mTLS, connection pooling, timeout | HTTP client/message sender và trust/key material do chính sách quản lý. |
-| Đọc HTTP response header | API connection/sender HTTP hoặc interceptor tầng HTTP hỗ trợ; không dùng Servlet request. |
+| Send XML/JAXB payload | `WebServiceTemplate` with marshaller/unmarshaller or matching callback. |
+| Set SOAP 1.1 SOAPAction | `SoapMessage.setSoapAction(...)` inside `WebServiceMessageCallback` for SOAP messages. |
+| Add business SOAP Header | SOAP APIs/callback or `ClientInterceptor`. |
+| Set custom HTTP transport headers | Configure `WebServiceMessageSender`/concrete HTTP client and version-appropriate request interceptors. |
+| Configure TLS/mTLS, connection pooling, timeouts | HTTP client/message sender and policy-managed trust/key material. |
+| Read HTTP response headers | HTTP sender/connection API or HTTP-layer interceptor; never Servlet request. |
 
-Ví dụ callback chỉ đặt SOAPAction ở cấp SOAP:
+Callback example setting only SOAP-level SOAPAction:
 
 ```java
 import org.springframework.ws.WebServiceMessage;
@@ -830,15 +830,15 @@ WebServiceMessageCallback setAction = message -> {
 };
 ```
 
-`WebServiceMessageCallback` làm việc với **SOAP message**; không cung cấp `HttpServletRequest`. Khi cần một HTTP header riêng như `X-Correlation-ID`, hãy thiết kế theo HTTP sender đang dùng thay vì ép kiểu connection servlet hoặc sử dụng SOAP Header giả để thay cho HTTP.
+`WebServiceMessageCallback` operates on the **SOAP message**; it does not expose `HttpServletRequest`. When a custom HTTP header such as `X-Correlation-ID` is needed, configure the active HTTP sender rather than casting to a servlet connection or abusing a SOAP Header to substitute for HTTP.
 
-**Chú ý:** Giới hạn quyền truy cập transport, thời điểm tạo connection và loại connection thay đổi theo `WebServiceTemplate`/message sender. Không giả định `TransportContextHolder` luôn có context trong mọi callback/client interceptor.
+**Note:** transport access restrictions, connection creation timing, and connection types vary by `WebServiceTemplate`/message sender. Never assume `TransportContextHolder` always holds a context inside every callback/client interceptor.
 
-## 15. Truy cập HTTP response: khi nào được phép?
+## 15. Accessing the HTTP Response: When Is It Allowed?
 
-`HttpServletConnection` cung cấp `getHttpServletResponse()` và `addResponseHeader(...)`. Trong các tình huống cần trả metadata thuần HTTP, nên làm **sớm khi response chưa commit**, và không đụng vào luồng SOAP do framework quản lý.
+`HttpServletConnection` exposes `getHttpServletResponse()` and `addResponseHeader(...)`. When returning pure HTTP metadata is required, do it **early before the response is committed**, and avoid interfering with the framework-managed SOAP stream.
 
-### 15.1. Thêm correlation header an toàn
+### 15.1. Safely Adding a Correlation Header
 
 ```java
 TransportContext context =
@@ -853,36 +853,36 @@ if (context != null
 }
 ```
 
-Đoạn ví dụ giả định `serverGeneratedRequestId` đã được tạo và kiểm tra, ngữ cảnh đang trong request handler/interceptor, và đã xử lý `IOException` nếu phát sinh.
+This example assumes `serverGeneratedRequestId` has been generated and validated, execution is inside a request handler/interceptor, and any `IOException` is handled.
 
-### 15.2. Những thứ không nên tự sửa
+### 15.2. Things You Should Not Modify Manually
 
-- `Content-Type`: SOAP 1.1 có thể dùng `text/xml`; SOAP 1.2 thường dùng `application/soap+xml`. Tự đổi tùy ý có thể khiến client parse sai.
-- `Content-Length`: framework/container quản lý theo byte thực và streaming; tính thủ công sai gây lỗi truyền tải.
-- `Transfer-Encoding` hoặc connection headers: để HTTP stack quản lý.
-- HTTP status của SOAP Fault: cần hiểu phiên bản SOAP và binding; đừng đặt `200 OK` khi lỗi chưa được xử lý chỉ để qua gateway.
-- Response body output stream: không ghi nội dung tùy ý song song với Spring-WS SOAP message serializer.
-- Headers an ninh như HSTS/CSP: phải được thiết kế thống nhất ở filter/gateway, không gắn bừa ở từng endpoint.
+- `Content-Type`: SOAP 1.1 may use `text/xml`; SOAP 1.2 typically uses `application/soap+xml`. Changing it arbitrarily can break client parsing.
+- `Content-Length`: managed by framework/container per actual bytes and streaming; manual calculation errors corrupt transmission.
+- `Transfer-Encoding` or connection headers: leave to the HTTP stack.
+- HTTP status of SOAP Faults: understand SOAP version and binding rules; never force `200 OK` on unhandled errors just to pass a gateway.
+- Response body output stream: never write arbitrary bytes alongside Spring-WS's SOAP message serializer.
+- Security headers such as HSTS/CSP: enforce consistently in filters/gateways rather than ad-hoc per endpoint.
 
-**Nguyên tắc:** nếu cần kiểm soát toàn bộ HTTP lifecycle (kể cả lỗi chưa parse được SOAP), **Servlet Filter hoặc gateway** thường là điểm đặt chính sách phù hợp hơn endpoint/interceptor.
+**Principle:** when you must govern the entire HTTP lifecycle (including errors before SOAP parsing), a **Servlet Filter or gateway** is usually a more appropriate policy point than an endpoint/interceptor.
 
-## 16. Bảo mật: metadata transport phải được phân loại theo mức tin cậy
+## 16. Security: Transport Metadata Must Be Classified by Trust Level
 
-Một kỹ thuật quan trọng là **phân loại nguồn dữ liệu**:
+A key technique is **classifying data sources**:
 
-| Nguồn | Ví dụ | Mức tin cậy mặc định |
+| Source | Example | Default Trust Level |
 | --- | --- | --- |
-| SOAP Body từ client | `tenantId`, `userId`, `documentId` | **Untrusted input**; XSD validation không biến nó thành identity. |
-| HTTP header từ client | `X-User-Id`, `X-Role`, `X-Correlation-ID` | **Untrusted input**; chỉ dùng sau kiểm tra theo mục đích. |
-| Forwarded headers | `X-Forwarded-For`, `Forwarded` | Chỉ đáng tin khi có **trusted proxy boundary** đã cấu hình. |
-| SOAP WS-Security Header | `wsse:Security` và token/chữ ký | Chỉ đáng tin **sau khi** security stack xác minh đúng profile, signed parts và certificate trust. |
-| Servlet principal | `getUserPrincipal()` | Chỉ có nghĩa khi Servlet/Spring Security authentication đã được cấu hình và hoàn tất. |
-| mTLS peer identity | Client certificate đã được TLS stack xác minh | Cơ sở xác thực peer của hop TLS; vẫn phải mapping sang quyền. |
-| Server-generated correlation ID | `X-Request-ID` do server tạo | Phù hợp truy vết; **không phải** security credential hay proof-of-freshness. |
+| SOAP Body from client | `tenantId`, `userId`, `documentId` | **Untrusted input**; XSD validation does not turn it into identity. |
+| HTTP header from client | `X-User-Id`, `X-Role`, `X-Correlation-ID` | **Untrusted input**; use only after purpose-specific validation. |
+| Forwarded headers | `X-Forwarded-For`, `Forwarded` | Trusted only behind a configured **trusted proxy boundary**. |
+| SOAP WS-Security Header | `wsse:Security` and tokens/signatures | Trusted **only after** the security stack verifies profile, signed parts, and certificate trust. |
+| Servlet principal | `getUserPrincipal()` | Meaningful only when Servlet/Spring Security authn is configured and complete. |
+| mTLS peer identity | Client certificate verified by TLS stack | Establishes peer authn for the TLS hop; still must map to permissions. |
+| Server-generated correlation ID | Server-issued `X-Request-ID` | Suitable for tracing; **not** a security credential or proof of freshness. |
 
-### 16.1. Một ví dụ tấn công phân quyền sai
+### 16.1. Example of a Broken Authorization Attack
 
-**Thiết kế sai:**
+**Flawed design:**
 
 ```java
 String tenantId = request.getHeader("X-Tenant-ID");
@@ -891,42 +891,42 @@ Order order = repository.findByTenantIdAndId(
         tenantId,
         payload.getOrderId());
 
-// Không kiểm tra caller có quyền truy cập tenantId!
+// Fails to check whether caller is authorized for tenantId!
 return mapper.toResponse(order);
 ```
 
-Bất kỳ client nào có thể thay header nếu endpoint cho phép. Lỗi ở đây là **Broken Object Level Authorization**/truy cập xuyên tenant, không phải lỗi `TransportContextHolder`.
+Any client can change that header if the endpoint accepts it. The vulnerability is **Broken Object Level Authorization** / cross-tenant access, not a bug in `TransportContextHolder`.
 
-**Thiết kế đúng về nguyên tắc:**
+**Sound design in principle:**
 
 ```text
 HTTP/SOAP request
-    → XSD/WS-Security/TLS authentication phù hợp
+    → appropriate XSD/WS-Security/TLS authentication
     → verified principal
-    → requested tenant/resource từ payload
+    → requested tenant/resource from payload
     → application authorization check
-    → repository scoped theo tenant
-    → response hoặc SOAP Fault an toàn
+    → tenant-scoped repository query
+    → safe response or SOAP Fault
 ```
 
-**Điều kiện:** Những phần tử trên không có thứ tự cố định tuyệt đối ở mọi kiến trúc; điều không được thay đổi là **không cho phép hiệu ứng nghiệp vụ hoặc lộ dữ liệu trước khi các điều kiện bảo mật cần thiết đạt**.
+**Condition:** these elements do not have an identical fixed order in every architecture; what must never change is **no business side effects or data exposure before required security checks succeed**.
 
-### 16.2. Không log quá nhiều thông tin transport
+### 16.2. Avoid Over-Logging Transport Details
 
-Địa chỉ IP, Host, URI path hoặc headers có thể là **dữ liệu cá nhân, dữ liệu khách hàng hoặc thông tin hạ tầng**. Nên:
+IP addresses, Host headers, URI paths, or headers may constitute **personal data, customer data, or infrastructure details**. You should:
 
-- Chỉ ghi các trường thật sự cần cho điều tra sự cố.
-- Lọc ký tự và giới hạn độ dài correlation ID, User-Agent và forwarded strings trước khi log.
-- Không log `Authorization`, cookie/session token, WS-Security token hoặc toàn SOAP body theo mặc định.
-- Áp dụng retention, masking và phân quyền đọc log.
-- Có trace ID do server tạo để không phụ thuộc hoàn toàn vào chuỗi client cung cấp.
-- Tránh dùng IP như khóa định danh người dùng hoặc bằng chứng chống replay.
+- Log only fields genuinely needed for troubleshooting.
+- Sanitize characters and cap lengths for correlation IDs, User-Agent, and forwarded strings before logging.
+- Never log `Authorization`, cookies/session tokens, WS-Security tokens, or full SOAP bodies by default.
+- Apply retention, masking, and log access controls.
+- Maintain a server-generated trace ID so you do not rely solely on client-supplied strings.
+- Avoid using IP addresses as user identifiers or anti-replay proof.
 
-## 17. Unit test lớp đọc transport bằng Mockito và Spring Test
+## 17. Unit Testing Transport Readers with Mockito and Spring Test
 
-Để test `SpringWsRequestTransportReader` độc lập khỏi HTTP socket, có thể **tạm gắn một TransportContext giả** vào thread test. Vì `HttpServletConnection` có constructor protected, dùng Mockito tạo mock và `MockHttpServletRequest` cung cấp dữ liệu Servlet.
+To test `SpringWsRequestTransportReader` independently of an HTTP socket, **temporarily bind a fake `TransportContext`** to the test thread. Because `HttpServletConnection` has a protected constructor, mock it with Mockito and supply Servlet data via `MockHttpServletRequest`.
 
-### 17.1. Test đọc metadata hợp lệ
+### 17.1. Testing Reading Valid Metadata
 
 ```java
 package com.example.orders.soap.transport;
@@ -982,11 +982,11 @@ class SpringWsRequestTransportReaderTest {
 }
 ```
 
-Test này cần JUnit Jupiter, Mockito và Spring Test (`MockHttpServletRequest`), và những lớp đã tạo ở phần 5.
+This test requires JUnit Jupiter, Mockito, Spring Test (`MockHttpServletRequest`), and the classes created in section 5.
 
-**Vì sao `finally` quan trọng?** `TransportContextHolder` là thread-bound holder. Nếu không hoàn nguyên context sau test, test khác chạy trên cùng thread có thể đọc nhầm transport giả, gây flaky tests hoặc rò trạng thái.
+**Why is `finally` critical?** `TransportContextHolder` is thread-bound. Failing to restore the context after a test can cause subsequent tests on the same thread to read stale mock transports, leading to flaky tests or state leaks.
 
-### 17.2. Test khi context vắng mặt
+### 17.2. Testing Absent Context
 
 ```java
 @Test
@@ -1004,11 +1004,11 @@ void returnsEmptyOutsideTransportScope() {
 }
 ```
 
-Đây là method bổ sung vào test class ở trên; không phải file độc lập.
+This method belongs inside the test class above, not as a standalone file.
 
-### 17.3. Test khi không phải Servlet transport
+### 17.3. Testing Non-Servlet Transport
 
-Có thể mock một `WebServiceConnection` chung, đặt vào `DefaultTransportContext`, rồi xác nhận reader trả `Optional.empty()`:
+Mock a generic `WebServiceConnection`, bind it in `DefaultTransportContext`, and verify the reader returns `Optional.empty()`:
 
 ```java
 WebServiceConnection nonServlet =
@@ -1027,36 +1027,36 @@ try {
 }
 ```
 
-Phần này cần import `org.springframework.ws.transport.WebServiceConnection` và các static imports JUnit/Mockito như test trước đó. Mục đích là chứng minh **code không cast vô điều kiện sang Servlet**.
+This snippet requires importing `org.springframework.ws.transport.WebServiceConnection` and the same JUnit/Mockito static imports as the previous test. Its goal is to prove **code never casts unconditionally to Servlet**.
 
-### 17.4. Test correlation ID sai định dạng
+### 17.4. Testing Malformed Correlation IDs
 
-Thử các giá trị:
+Test these values:
 
 ```text
-null                     → Optional.empty()
-client-42                → accepted
-x.y_z-01                 → accepted
-chuỗi chứa CR/LF         → Optional.empty()
-chuỗi trên 64 ký tự      → Optional.empty()
-chuỗi có khoảng trắng    → Optional.empty()
+null                         → Optional.empty()
+client-42                    → accepted
+x.y_z-01                     → accepted
+string containing CR/LF      → Optional.empty()
+string over 64 characters    → Optional.empty()
+string containing spaces     → Optional.empty()
 ```
 
-Test không phải bằng chứng caller đã xác thực. Nó chỉ kiểm tra **input validation cho mục tiêu observability**.
+This test does not prove caller authentication. It verifies only **input validation for observability**.
 
-## 18. Kiểm thử SOAP pipeline và transport thật là hai việc khác nhau
+## 18. Testing the SOAP Pipeline vs Testing Real Transport Are Different
 
 ### 18.1. `MockWebServiceClient`
 
-`MockWebServiceClient` được dùng để kiểm tra `MessageDispatcher`/endpoint mapping, JAXB serialization, interceptor, SOAP response và SOAP Fault trong ApplicationContext.
+`MockWebServiceClient` tests `MessageDispatcher`/endpoint mappings, JAXB serialization, interceptors, SOAP responses, and SOAP Faults within an `ApplicationContext`.
 
-Điều **nó không nhất thiết cung cấp** là một HTTP Servlet connection như production. Vì vậy, unit test gọi code đọc `TransportContextHolder` có thể nhận `null` hoặc một context không chứa `HttpServletConnection`.
+What **it does not necessarily provide** is a production-like HTTP Servlet connection. Consequently, unit tests invoking code that reads `TransportContextHolder` may observe `null` or a context without `HttpServletConnection`.
 
-Đừng sửa test để buộc mọi SOAP request phải có servlet chỉ nhằm làm test pass. Giữ logic SOAP độc lập HTTP và test adapter đọc transport **riêng** như phần 17.
+Never modify tests to force a servlet onto every SOAP request just to make tests pass. Keep SOAP logic HTTP-independent and test the transport reader **separately** as in section 17.
 
-### 18.2. Kiểm thử HTTP thực
+### 18.2. Real HTTP Testing
 
-Một integration test với server Spring Boot chạy trên cổng thực có thể gửi:
+An integration test against a Spring Boot server running on a real port can send:
 
 ```http
 POST /ws/orders HTTP/1.1
@@ -1066,185 +1066,184 @@ SOAPAction: "urn:example:orders:v1/GetOrder"
 X-Correlation-ID: client-42
 ```
 
-cùng SOAP Envelope hợp lệ, rồi xác nhận:
+with a valid SOAP Envelope, and confirm:
 
-- Body được định tuyến đến đúng `@Endpoint`.
-- SOAP response hoặc Fault đúng XSD/WSDL và SOAP version.
-- Header `X-Request-ID` được server trả về nếu interceptor/filter đã cấu hình.
-- Metadata peer/method/path được ghi theo chính sách; không lộ token trong log.
-- Request sai SOAPAction, HTTP Content-Type, SOAP version hoặc body size bị xử lý đúng thỏa thuận.
-- Khi đi qua reverse proxy, IP/scheme/host được diễn giải phù hợp và không tin forwarded header giả.
-- Khi bật mTLS/WS-Security, yêu cầu thiếu/sai chứng cứ bảo mật bị từ chối.
+- The Body routes to the expected `@Endpoint`.
+- The SOAP response or Fault conforms to XSD/WSDL and SOAP version.
+- The `X-Request-ID` header is returned by the server if the interceptor/filter is configured.
+- Peer/method/path metadata is logged per policy without leaking tokens.
+- Requests with invalid SOAPAction, HTTP Content-Type, SOAP version, or body size are handled per agreement.
+- Behind a reverse proxy, IP/scheme/host are interpreted correctly and spoofed forwarded headers are ignored.
+- When mTLS/WS-Security is enabled, requests missing/failing security credentials are rejected.
 
-**Không lấy `MockWebServiceClient` làm phép thử mTLS hoặc HTTP proxy headers**. Nó xử lý SOAP pipeline mà không cần socket HTTP thật.
+**Do not use `MockWebServiceClient` to test mTLS or HTTP proxy headers.** It exercises the SOAP pipeline without real HTTP sockets.
 
-### 18.3. Bảng test ranh giới
+### 18.3. Boundary Test Table
 
-| Kiểm thử | Đầu vào/điều kiện | Kỳ vọng |
+| Test | Input/Condition | Expectation |
 | --- | --- | --- |
-| HTTP Servlet bình thường | `HttpServletConnection` với method/path/remoteAddr | Reader trả snapshot. |
-| Không có context | `TransportContextHolder` trả `null` | Reader trả empty, không NPE. |
-| JMS/transport khác | Connection không phải `HttpServletConnection` | Reader trả empty, không ClassCastException. |
-| Correlation header hợp lệ | `X-Correlation-ID: client-42` | Được giữ làm metadata tùy chọn. |
-| Correlation header độc hại | CRLF/quá dài | Không dùng nguyên văn; bị loại theo policy. |
-| Request từ gateway | `getRemoteAddr()` là IP gateway | Không gọi nó là IP gốc khi chưa có trust proxy. |
-| Forwarded header spoofing | Caller trực tiếp đặt `X-Forwarded-For` | Không dùng làm chứng cứ xác thực/quyền. |
-| Identity header spoofing | `X-Tenant-ID: admin` | Không cấp quyền dựa vào header. |
-| Interceptor trả response header | `X-Request-ID` do server tạo | Có thể quan sát qua HTTP khi response chưa commit. |
-| XML không parse được | Lỗi trước khi endpoint/interceptor chạy | Lỗi transport/stack phù hợp; interceptor không được giả định luôn chạy. |
-| SOAP Header WS-Security thiếu chữ ký | Body XML vẫn hợp lệ | Security layer từ chối theo policy, không để endpoint thực thi nghiệp vụ. |
-| Request đã kết thúc rồi chạy background | Worker nhận snapshot, không nhận Servlet request | Không truy cập live connection hoặc thread-bound context cũ. |
-| SOAP client dùng WebServiceTemplate | Client connection không phải server Servlet | Dùng sender/callback phù hợp, không cast sang `HttpServletConnection`. |
+| Normal HTTP Servlet | `HttpServletConnection` with method/path/remoteAddr | Reader returns snapshot. |
+| Absent context | `TransportContextHolder` returns `null` | Reader returns empty, no NPE. |
+| JMS/other transport | Connection is not `HttpServletConnection` | Reader returns empty, no ClassCastException. |
+| Valid correlation header | `X-Correlation-ID: client-42` | Retained as optional metadata. |
+| Malicious correlation header | CRLF/oversized | Not used verbatim; dropped per policy. |
+| Request from gateway | `getRemoteAddr()` is gateway IP | Not labeled original client IP without trusted proxy. |
+| Forwarded header spoofing | Direct caller sets `X-Forwarded-For` | Not used as authn/authz proof. |
+| Identity header spoofing | `X-Tenant-ID: admin` | No privileges granted based on header. |
+| Interceptor adds response header | Server-generated `X-Request-ID` | Observable over HTTP before response commit. |
+| Unparseable XML | Fails before endpoint/interceptor runs | Proper transport/stack error; never assume interceptor ran. |
+| WS-Security SOAP Header missing signature | Body XML still schema-valid | Security layer rejects per policy; endpoint business logic skipped. |
+| Background work after request finishes | Worker receives snapshot, not Servlet request | No access to live connection or stale thread-bound context. |
+| SOAP client via `WebServiceTemplate` | Client connection is not server Servlet | Uses appropriate sender/callback; no cast to `HttpServletConnection`. |
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common Design Mistakes
 
-### 19.1. Cast trực tiếp sang HTTP Servlet
+### 19.1. Casting Directly to HTTP Servlet
 
 ```java
 (HttpServletConnection) ctx.getConnection()
 ```
 
-Chỉ an toàn khi bạn **biết chắc** connection type và context không null; nên check kiểu. Một module SOAP đa transport sẽ gặp lỗi khi tái sử dụng code này.
+Safe only when you are **certain** of connection type and non-null context; always type-check. A multi-transport SOAP module breaks when reusing unchecked casts.
 
-### 19.2. Mang `HttpServletRequest` vào domain service
+### 19.2. Passing `HttpServletRequest` into Domain Services
 
-Điều này khiến quy tắc nghiệp vụ phụ thuộc HTTP, khó test với fake service, không thể tái sử dụng cho SOAP/JMS và làm lộ ranh giới transport.
+This couples business rules to HTTP, complicates testing with fakes, blocks reuse on SOAP/JMS, and leaks transport boundaries.
 
-**Thay bằng:** truyền dữ liệu nghiệp vụ và authenticated principal theo kiểu rõ ràng; metadata transport chỉ đi tới observability/audit component khi cần.
+**Replace with:** passing business data and authenticated principals via explicit types; transport metadata goes only to observability/audit components when needed.
 
-### 19.3. Dùng HTTP header để giả mạo danh tính
+### 19.3. Using HTTP Headers to Spoof Identity
 
-`X-User-Id`, `X-Role`, `X-Tenant-ID` và forwarded client certificate đều có thể bị caller tự khai nếu hệ thống không đặt ranh giới tin cậy.
+`X-User-Id`, `X-Role`, `X-Tenant-ID`, and forwarded client certificates can all be forged by callers unless the system enforces a strict trust boundary.
 
-**Thay bằng:** bảo vệ gateway/backend, xác minh identity theo security profile, phân quyền operation/tenant/resource ở application service.
+**Replace with:** securing gateway/backend links, verifying identity per security profile, and authorizing operations/tenants/resources in application services.
 
-### 19.4. Truyền `TransportContext` sang thread pool
+### 19.4. Passing `TransportContext` to a Thread Pool
 
-Một connection gắn với request không sống mãi; worker async không nên giữ hoặc đóng connection đó. Thread context có thể kế thừa ở child thread nhưng không tạo ra bảo đảm lifecycle.
+Request-bound connections do not live forever; async workers must not hold or close them. Thread contexts may be inherited by child threads without guaranteeing lifecycle safety.
 
-**Thay bằng:** snapshot metadata bất biến và giao nhiệm vụ đúng scope.
+**Replace with:** immutable metadata snapshots and properly scoped tasks.
 
-### 19.5. Đọc lại request body từ Servlet stream
+### 19.5. Re-Reading Request Body from Servlet Stream
 
-SOAP stack có thể đã tiêu thụ/parse input stream. Tự đọc `request.getInputStream()` từ endpoint để ghi log hoặc xác minh XML dễ làm sai pipeline, tốn bộ nhớ và lộ dữ liệu nhạy cảm.
+The SOAP stack may have already consumed/parsed the input stream. Calling `request.getInputStream()` from an endpoint to log or inspect XML easily breaks the pipeline, wastes memory, and leaks sensitive data.
 
-**Thay bằng:** SOAP APIs/interceptor chuyên trách và log theo chính sách; nếu thật sự cần capture raw bytes, thiết kế ở gateway/filter với giới hạn và kiểm soát riêng.
+**Replace with:** dedicated SOAP APIs/interceptors and policy-governed logging; if raw bytes must genuinely be captured, do so at a bounded, controlled gateway/filter.
 
-### 19.6. Sửa HTTP status thay vì trả SOAP Fault đúng hợp đồng
+### 19.6. Overwriting HTTP Status Instead of Returning Contract SOAP Faults
 
-HTTP error và SOAP Fault là hai tầng khác nhau. Nếu một domain exception cần SOAP Fault detail theo WSDL, hãy cấu hình `EndpointExceptionResolver`/SOAP Fault mapper. Đừng tự gửi `response.setStatus(200)` hoặc ghi XML thủ công từ endpoint.
+HTTP errors and SOAP Faults belong to two different layers. If a domain exception requires a WSDL-defined SOAP Fault detail, configure `EndpointExceptionResolver`/SOAP Fault mappers. Never call `response.setStatus(200)` or manually write raw XML from an endpoint.
 
-### 19.7. “Thấy context trong unit test thì production cũng luôn có”
+### 19.7. "Context Existed in Unit Tests, So Production Always Has It"
 
-Sai. Test tự gắn context bằng `setTransportContext` có thể che lỗi. Production đi qua loại connection khác hoặc bối cảnh khác sẽ có giá trị khác. Code vẫn cần null/type guards.
+False. Tests calling `setTransportContext` manually can mask bugs. Production traffic over another connection type or context behaves differently. Code still needs null/type guards.
 
-### 19.8. “Gắn correlation ID thì chống được replay”
+### 19.8. "Adding a Correlation ID Prevents Replay Attacks"
 
-Không. Correlation ID chỉ để liên kết trace. Chống replay WS-Security cần timestamp, nonce/message identifier đã được xác thực, trạng thái chống lặp và quy tắc idempotency phù hợp.
+No. A correlation ID merely links traces. WS-Security replay protection requires verified timestamps, authenticated nonces/message identifiers, deduplication state, and proper idempotency rules.
 
-## 20. Bài tập thực hành và đáp án
+## 20. Hands-On Exercises and Answers
 
-### Bài 1. Chọn API
+### Exercise 1. Choosing the Right API
 
-Một endpoint SOAP cần đọc phần tử `customerId` trong Body và HTTP header `X-Correlation-ID`. Nên dùng API nào cho từng dữ liệu?
+A SOAP endpoint needs to read `customerId` from the Body and HTTP header `X-Correlation-ID`. Which API should be used for each?
 
-**Đáp án:** `customerId` được đọc từ SOAP payload qua JAXB/`@RequestPayload` theo XSD; `X-Correlation-ID` được đọc từ HTTP transport qua `HttpServletRequest.getHeader(...)` khi connection là `HttpServletConnection`, tốt nhất bọc trong transport adapter. Không tìm HTTP header bằng XPath trên SOAP Body.
+**Answer:** `customerId` is read from the SOAP payload via JAXB/`@RequestPayload` per XSD; `X-Correlation-ID` is read from HTTP transport via `HttpServletRequest.getHeader(...)` when the connection is `HttpServletConnection`, ideally wrapped in a transport adapter. Never search for an HTTP header with XPath on the SOAP Body.
 
-### Bài 2. Context vắng mặt
+### Exercise 2. Absent Context
 
-`TransportContextHolder.getTransportContext()` trả `null` trong unit test endpoint. Có nên sửa production code bằng cách tự tạo `HttpServletConnection`?
+`TransportContextHolder.getTransportContext()` returns `null` in an endpoint unit test. Should you fix production code by manually instantiating `HttpServletConnection`?
 
-**Đáp án:** Không. Đây là hậu quả hợp lý khi test không có transport. Hãy bọc logic đọc context có `null` check, trả `Optional.empty()` hoặc tiêm reader fake; nếu cần integration test HTTP thì khởi động môi trường HTTP thật.
+**Answer:** No. That is expected when running tests without a transport. Wrap context access with `null` checks returning `Optional.empty()` or inject a fake reader; if HTTP integration testing is needed, start a real HTTP test environment.
 
-### Bài 3. Sai kiểu connection
+### Exercise 3. Wrong Connection Type
 
-Application nhận SOAP qua JMS. Tại sao cast `(HttpServletConnection) context.getConnection()` có thể lỗi?
+An application receives SOAP over JMS. Why can `(HttpServletConnection) context.getConnection()` fail?
 
-**Đáp án:** `WebServiceConnection` là abstraction đa transport; connection JMS không phải Servlet. Cần `instanceof` hoặc adapter đặc thù cho transport, không giả định HTTP Servlet.
+**Answer:** `WebServiceConnection` is a multi-transport abstraction; a JMS connection is not a Servlet. Use `instanceof` or transport-specific adapters instead of assuming HTTP Servlet.
 
-### Bài 4. IP qua gateway
+### Exercise 4. IP Behind a Gateway
 
-Trong hệ thống client→gateway→backend, `getRemoteAddr()` ở backend trả IP gateway. Lập trình viên muốn dùng `X-Forwarded-For` làm danh tính người dùng. Có đúng không?
+In a client→gateway→backend system, `getRemoteAddr()` on the backend returns the gateway IP. A developer wants to use `X-Forwarded-For` as user identity. Is this valid?
 
-**Đáp án:** Không. `getRemoteAddr()` thường chỉ peer trực tiếp; forwarded headers có thể bị giả mạo nếu không được xử lý qua trusted proxy. Ngay cả IP client gốc đã xác định cũng không thay authentication/authorization.
+**Answer:** No. `getRemoteAddr()` normally reflects the direct peer; forwarded headers can be spoofed unless handled through a trusted proxy. Even a verified original client IP never substitutes for authentication/authorization.
 
-### Bài 5. SOAP Header khác HTTP Header
+### Exercise 5. SOAP Headers vs HTTP Headers
 
-`wsse:Security` và `SOAPAction` nằm ở đâu? `mustUnderstand` có xác minh chữ ký không?
+Where do `wsse:Security` and `SOAPAction` live? Does `mustUnderstand` verify signatures?
 
-**Đáp án:** `wsse:Security` là SOAP Header bên trong Envelope; `SOAPAction` của SOAP 1.1 là HTTP header. `mustUnderstand` chỉ quy định trách nhiệm xử lý SOAP header, không tự xác minh chữ ký hay token.
+**Answer:** `wsse:Security` is a SOAP Header inside the Envelope; SOAP 1.1's `SOAPAction` is an HTTP header. `mustUnderstand` only governs SOAP header processing obligations; it does not verify signatures or tokens.
 
-### Bài 6. Context và thread
+### Exercise 6. Context and Threads
 
-Một `@Endpoint` gửi `HttpServletRequest` vào `CompletableFuture` để log sau 10 giây. Vấn đề gì có thể xảy ra?
+An `@Endpoint` passes `HttpServletRequest` into a `CompletableFuture` to log after 10 seconds. What can go wrong?
 
-**Đáp án:** Request/response có thể đã kết thúc; object kết nối không còn hợp lệ hoặc state không an toàn qua thread. Nên snapshot dữ liệu tối thiểu trước khi enqueue và không truyền request/context sống sang background.
+**Answer:** The request/response may have already completed; connection objects become invalid or thread-unsafe. Snapshot minimal metadata before enqueuing and never pass live requests/contexts to background tasks.
 
-### Bài 7. Viết unit test
+### Exercise 7. Writing Unit Tests
 
-Muốn kiểm tra method `readCurrentHttpRequest()` trong `SpringWsRequestTransportReader` mà không chạy HTTP server, cần gì?
+How can you test `readCurrentHttpRequest()` in `SpringWsRequestTransportReader` without starting an HTTP server?
 
-**Đáp án:** Mock `HttpServletConnection`, dùng `MockHttpServletRequest`, đặt `DefaultTransportContext` vào `TransportContextHolder` trong phạm vi `try/finally`, sau test hoàn nguyên context. Thêm case vắng context và non-servlet connection.
+**Answer:** Mock `HttpServletConnection`, use `MockHttpServletRequest`, bind `DefaultTransportContext` into `TransportContextHolder` within a `try/finally` block, and restore the previous context afterward. Add cases for absent context and non-servlet connections.
 
-### Bài 8. Response header
+### Exercise 8. Response Headers
 
-Muốn trả `X-Request-ID` cho SOAP client để tra cứu log. Đặt ở đâu và lưu ý gì?
+You want to return `X-Request-ID` to the SOAP client for log lookup. Where should you set it and what are the caveats?
 
-**Đáp án:** Có thể đặt ở `EndpointInterceptor.handleRequest` bằng `HttpServletConnection.addResponseHeader(...)` khi response chưa commit, hoặc ở Servlet Filter/gateway nếu cần bao phủ lỗi trước dispatch. ID nên do server sinh hoặc kiểm soát. Test qua HTTP thật để xác minh.
+**Answer:** Set it in `EndpointInterceptor.handleRequest` via `HttpServletConnection.addResponseHeader(...)` before response commit, or in a Servlet Filter/gateway if pre-dispatch errors must also be covered. Generate or control the ID server-side and verify over real HTTP.
 
-### Bài 9. Chứng chỉ và authorization
+### Exercise 9. Certificates and Authorization
 
-Một proxy đưa `X-Forwarded-Client-Cert` vào HTTP request của backend. Backend có được mặc định coi chuỗi đó là chứng chỉ hợp lệ và cấp quyền mọi tenant không?
+A proxy injects `X-Forwarded-Client-Cert` into backend HTTP requests. May the backend assume that string is a valid certificate and grant access to all tenants?
 
-**Đáp án:** Không. Cần bảo đảm proxy là nguồn đáng tin, chống header spoofing/bypass, xác minh danh tính được truyền qua boundary phù hợp, sau đó phân quyền trên operation/tenant/resource. Certificate trust và authorization là hai kiểm tra riêng.
+**Answer:** No. Ensure the proxy is a trusted source, prevent header spoofing/bypass, verify the identity propagated across the proper boundary, and then authorize per operation/tenant/resource. Certificate trust and authorization are two distinct checks.
 
-### Bài 10. Kiểm tra sau khi đổi transport
+### Exercise 10. Checking After Adding a Transport
 
-Ứng dụng trước dùng HTTP Servlet, nay thêm JMS receiver nhưng service nghiệp vụ không thay đổi. Module nào nên thay nhiều nhất?
+An application previously used HTTP Servlet and now adds a JMS receiver while business services remain unchanged. Which module should change the most?
 
-**Đáp án:** Transport adapter/observability là nơi xử lý khác biệt của HTTP và JMS. SOAP endpoint/domain nên tiếp tục dùng cùng payload/use case khi hợp đồng phù hợp. Những đoạn code cast HTTP trong domain phải được tách ra để không làm hỏng JMS path.
+**Answer:** Transport adapters/observability should absorb differences between HTTP and JMS. SOAP endpoints/domains continue using the same payloads/use cases when the contract aligns. Any HTTP casts inside the domain must be extracted so the JMS path does not break.
 
-## 21. Checklist trước khi dùng `TransportContext` trong production
+## 21. Pre-Production Checklist for Using `TransportContext`
 
-- [ ] Có lý do rõ ràng cần truy cập transport; ưu tiên XSD/JAXB/SOAP APIs cho dữ liệu SOAP.
-- [ ] `TransportContextHolder.getTransportContext()` được kiểm tra `null`.
-- [ ] Connection được kiểm tra `instanceof` trước khi dùng `HttpServletConnection`.
-- [ ] Dùng đúng `jakarta.servlet.http.*` trong Spring-WS 4.x hoặc kiểm tra API của nhánh đang triển khai.
-- [ ] Không gọi `send/receive/close` trên connection mà dispatcher đang quản lý.
-- [ ] Không đọc lại SOAP input stream trực tiếp từ Servlet request trong endpoint.
-- [ ] Không giữ `TransportContext`/`WebServiceConnection`/`HttpServletRequest` trong singleton hoặc tác vụ async.
-- [ ] Metadata được snapshot, chuẩn hóa và giới hạn kích thước/ký tự trước khi log/truyền tiếp.
-- [ ] `getRemoteAddr()` được hiểu là peer theo góc nhìn container, không mặc định là IP client gốc.
-- [ ] Forwarded headers chỉ được tin sau khi cấu hình trusted proxy và chống bypass/spoofing.
-- [ ] Không cấp quyền dựa trên HTTP Header, correlation ID hoặc địa chỉ IP chưa xác minh.
-- [ ] SOAP Header và HTTP Header được xử lý bằng API đúng tầng.
-- [ ] TLS/mTLS, WS-Security, certificate trust và authorization được cấu hình/kiểm thử độc lập.
-- [ ] HTTP response headers được thêm khi response chưa commit; không tự sửa SOAP transport status/body tùy ý.
-- [ ] Code truy cập transport nằm ở adapter/interceptor, không lây lan vào domain.
-- [ ] Có unit test cho HTTP, context vắng, non-HTTP, header không hợp lệ và cleanup `TransportContextHolder`.
-- [ ] Có integration test HTTP/proxy/mTLS thực khi môi trường yêu cầu.
-- [ ] WSDL/XSD và SOAP Fault vẫn tuân thủ hợp đồng sau khi thêm transport metadata.
+- [ ] Clear justification exists to access transport; XSD/JAXB/SOAP APIs remain primary for SOAP data.
+- [ ] `TransportContextHolder.getTransportContext()` is checked for `null`.
+- [ ] Connection is checked with `instanceof` before using `HttpServletConnection`.
+- [ ] `jakarta.servlet.http.*` is used consistently with Spring-WS 4.x, or target branch APIs are verified.
+- [ ] Never call `send/receive/close` on connections managed by the dispatcher.
+- [ ] Never re-read the SOAP input stream directly from Servlet requests inside endpoints.
+- [ ] Never retain `TransportContext`/`WebServiceConnection`/`HttpServletRequest` in singletons or async tasks.
+- [ ] Metadata is snapshotted, sanitized, and length/character-bounded before logging or forwarding.
+- [ ] `getRemoteAddr()` is understood as the container's peer, never assumed to be the original client IP.
+- [ ] Forwarded headers are trusted only after configuring trusted proxies and anti-spoofing/bypass rules.
+- [ ] Permissions are never granted based on unverified HTTP Headers, correlation IDs, or IP addresses.
+- [ ] SOAP Headers and HTTP Headers are handled via layer-appropriate APIs.
+- [ ] TLS/mTLS, WS-Security, certificate trust, and authorization are configured and tested independently.
+- [ ] HTTP response headers are added before commit; SOAP transport status/body are not mutated arbitrarily.
+- [ ] Transport-access code stays inside adapters/interceptors without leaking into the domain.
+- [ ] Unit tests cover HTTP, absent context, non-HTTP transport, invalid headers, and `TransportContextHolder` cleanup.
+- [ ] Real HTTP/proxy/mTLS integration tests exist when required by the environment.
+- [ ] WSDL/XSD and SOAP Faults remain contract-compliant after adding transport metadata.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-Những tài liệu nên đối chiếu theo phiên bản Spring-WS/Spring Boot trong dự án:
+Consult documentation matching your project's Spring-WS/Spring Boot version:
 
-1. [Spring Web Services Reference — TransportContext](https://docs.spring.io/spring-ws/docs/4.1.0/reference/pdf/index.pdf) — phân biệt message context với transport context và ví dụ đọc `HttpServletRequest`.
-2. [Spring-WS API — TransportContextHolder](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/context/TransportContextHolder.html) — context gắn thread, `getTransportContext` và `setTransportContext`.
+1. [Spring Web Services Reference — TransportContext](https://docs.spring.io/spring-ws/docs/4.1.0/reference/pdf/index.pdf) — distinguishing message context from transport context and example reading `HttpServletRequest`.
+2. [Spring-WS API — TransportContextHolder](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/context/TransportContextHolder.html) — thread-bound context, `getTransportContext`, and `setTransportContext`.
 3. [Spring-WS API — TransportContext](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/transport/context/TransportContext.html) — `getConnection()`.
-4. [Spring-WS API — WebServiceConnection](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/WebServiceConnection.html) — abstraction connection, `getUri()` và vòng đời.
-5. [Spring-WS API — HttpServletConnection](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpServletConnection.html) — Servlet request/response, request/response headers.
-6. [Spring-WS API — MessageContext](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/context/MessageContext.html) — SOAP request/response và context properties.
-7. [Spring-WS API — EndpointInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html) — `handleRequest`, `handleResponse`, `handleFault` và `afterCompletion`.
-8. [Spring-WS API — EndpointInterceptorAdapter](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/interceptor/EndpointInterceptorAdapter.html) — lớp nền với các method mặc định.
-9. [Spring Security Reference](https://docs.spring.io/spring-security/reference/) — xác thực principal và phân quyền trong ứng dụng Spring.
-10. [Spring Boot Reference — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html) — cấu hình SOAP endpoint và WSDL publication theo nhánh Boot hiện hành.
+4. [Spring-WS API — WebServiceConnection](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/WebServiceConnection.html) — connection abstraction, `getUri()`, and lifecycle.
+5. [Spring-WS API — HttpServletConnection](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpServletConnection.html) — Servlet request/response and request/response headers.
+6. [Spring-WS API — MessageContext](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/context/MessageContext.html) — SOAP request/response and context properties.
+7. [Spring-WS API — EndpointInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html) — `handleRequest`, `handleResponse`, `handleFault`, and `afterCompletion`.
+8. [Spring-WS API — EndpointInterceptorAdapter](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/interceptor/EndpointInterceptorAdapter.html) — base class with default methods.
+9. [Spring Security Reference](https://docs.spring.io/spring-security/reference/) — principal authentication and authorization in Spring applications.
+10. [Spring Boot Reference — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html) — SOAP endpoint configuration and WSDL publication per current Boot branch.
 
-**Phạm vi phiên bản:** Các tên API Java ở bài này được đối chiếu với **Spring-WS 4.1.4**. Nếu dùng Spring-WS 5.x, một transport không phải HTTP Servlet hoặc Spring Boot có thay đổi cơ chế auto-configuration, cần kiểm tra tài liệu đúng phiên bản trước khi sử dụng nguyên mẫu code.
+**Version scope:** Java API names in this lesson were verified against **Spring-WS 4.1.4**. If using Spring-WS 5.x, a non-Servlet HTTP transport, or a Spring Boot version with changed auto-configuration, verify documentation for your exact version before adopting code templates.
 
-## Tổng kết
+## Summary
 
-**`TransportContext` cho phép nhìn xuống phương tiện truyền tải bên dưới SOAP thông qua `WebServiceConnection`.** Với SOAP/HTTP chạy bằng Servlet, có thể lấy `HttpServletRequest`/`HttpServletResponse` qua `HttpServletConnection` để đọc metadata hoặc thêm response header khi thật sự cần. Nhưng context có thể không tồn tại hoặc dùng một connection loại khác; mọi code phải kiểm tra vòng đời, `null` và kiểu transport.
+**`TransportContext` lets you inspect the underlying transport beneath SOAP through `WebServiceConnection`.** For Servlet-based SOAP/HTTP, you can obtain `HttpServletRequest`/`HttpServletResponse` via `HttpServletConnection` to read metadata or add response headers when truly needed. However, the context may be absent or backed by a different connection type; all code must guard against lifecycle boundaries, `null`, and transport types.
 
-Đối với Spring Web Services theo hướng **contract-first**, hãy ưu tiên **SOAP payload/JAXB** cho dữ liệu nghiệp vụ, **SOAP Header APIs/WS-Security** cho header thông điệp và bảo mật, **TransportContext** cho thông tin transport, và **authenticated security context + application authorization** cho quyết định quyền. Giữ việc đọc transport trong adapter/interceptor, kiểm thử cả trường hợp không có context và qua HTTP/gateway thực tế, đồng thời không nhầm correlation ID, forwarded headers, IP hoặc SOAPAction với chứng cứ xác thực.
-
+For **contract-first** Spring Web Services, favor **SOAP payload/JAXB** for business data, **SOAP Header APIs/WS-Security** for message headers and message security, **TransportContext** for transport metadata, and **authenticated security context + application authorization** for access decisions. Confine transport access to adapters/interceptors, test both absent-context and real HTTP/gateway paths, and never mistake correlation IDs, forwarded headers, IPs, or SOAPAction for authentication evidence.

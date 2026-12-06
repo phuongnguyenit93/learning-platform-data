@@ -1,52 +1,52 @@
-# Những kiến thức Java, JSON và I/O cần có
+# Essential Java, JSON, and I/O Prerequisites
 
-Jackson giúp chương trình Java chuyển đổi dữ liệu giữa đối tượng trong bộ nhớ và định dạng JSON. Để sử dụng Jackson đúng cách, trước hết cần hiểu ba nền tảng: cách Java biểu diễn dữ liệu bằng kiểu và đối tượng, cách JSON biểu diễn dữ liệu bằng văn bản, và cách Java đọc hoặc ghi dữ liệu qua tệp, luồng hay bộ nhớ. Khi nắm được ba phần này, ta có thể hiểu vì sao một thuộc tính được ghi thành một khóa JSON, vì sao một giá trị không đọc được vào trường Java, hoặc vì sao cùng một nội dung JSON có thể được đọc từ chuỗi, tệp và mạng.
+Jackson helps Java programs convert data between in-memory objects and the JSON format. To use Jackson properly, you first need to understand three foundations: how Java represents data with types and objects, how JSON represents data as text, and how Java reads or writes data via files, streams, or memory. Once you grasp these three parts, it becomes clear why a property is written as a given JSON key, why a value fails to read into a Java field, or why the same JSON content can be read from strings, files, and networks.
 
-## 1. Jackson nằm ở đâu trong quá trình xử lý dữ liệu?
+## 1. Where Does Jackson Fit in Data Processing?
 
-Một ứng dụng thường làm việc với đối tượng Java. Khi cần lưu trữ hoặc trao đổi dữ liệu, ứng dụng chuyển đối tượng đó thành JSON. Ở chiều ngược lại, ứng dụng nhận JSON rồi chuyển nó thành đối tượng để xử lý nghiệp vụ.
+An application typically works with Java objects. When it needs to store or exchange data, the application converts that object into JSON. In the reverse direction, the application receives JSON and converts it into objects for business processing.
 
 ```mermaid
 flowchart LR
-    A[Đối tượng Java] -->|Serialization| B[JSON text]
-    B -->|Encoding UTF-8| C[Bytes]
-    C --> D[Tệp, HTTP hoặc message]
-    D --> E[Bytes hoặc InputStream]
-    E -->|Đọc JSON| B2[JSON text / token]
-    B2 -->|Deserialization| F[Đối tượng Java]
+    A[Java Object] -->|Serialization| B[JSON text]
+    B -->|UTF-8 Encoding| C[Bytes]
+    C --> D[File, HTTP, or message]
+    D --> E[Bytes or InputStream]
+    E -->|Read JSON| B2[JSON text / tokens]
+    B2 -->|Deserialization| F[Java Object]
 ```
 
-Hai chiều chuyển đổi có tên gọi riêng:
+The two conversion directions have distinct names:
 
-- **Serialization**: chuyển dữ liệu Java thành JSON. Ví dụ, một đối tượng `Customer` được ghi thành `{"name":"An","age":25}`.
-- **Deserialization**: đọc JSON và tạo lại dữ liệu Java. Ví dụ, JSON trên được ánh xạ thành một đối tượng `Customer`.
+- **Serialization**: converting Java data into JSON. For example, a `Customer` object is written as `{"name":"An","age":25}`.
+- **Deserialization**: reading JSON and reconstructing Java data. For example, the JSON above is mapped into a `Customer` object.
 
-Jackson đảm nhiệm việc phân tích cú pháp JSON và ánh xạ dữ liệu. Java I/O đảm nhiệm việc đưa dữ liệu đến hoặc đi từ nguồn lưu trữ. Hai trách nhiệm này liên quan với nhau nhưng không đồng nhất: Jackson có thể đọc JSON từ một `InputStream`, còn `InputStream` không hiểu cấu trúc đối tượng JSON.
+Jackson handles JSON parsing and data mapping. Java I/O handles moving data to or from storage or transport sources. These two responsibilities are related but not identical: Jackson can read JSON from an `InputStream`, while `InputStream` has no understanding of JSON object structure.
 
-Ví dụ API cơ bản:
+Basic API example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 
-// Đối tượng Java -> chuỗi JSON
+// Java object -> JSON string
 String json = mapper.writeValueAsString(customer);
 
-// Chuỗi JSON -> đối tượng Java
+// JSON string -> Java object
 Customer restored = mapper.readValue(json, Customer.class);
 ```
 
-`ObjectMapper` thuộc Jackson Databind. Nó phối hợp bộ phân tích JSON của Jackson Core với cơ chế ánh xạ kiểu dữ liệu Java.
+`ObjectMapper` belongs to Jackson Databind. It coordinates Jackson Core's JSON parser with Java data-type mapping.
 
-## 2. Nền tảng Java cần biết
+## 2. Java Foundations to Know
 
-### 2.1. Kiểu dữ liệu và giá trị null
+### 2.1. Data types and null values
 
-Java có hai nhóm kiểu cơ bản:
+Java has two fundamental categories of types:
 
-- **Primitive types**: `int`, `long`, `double`, `boolean`, `char` và các kiểu số nguyên, số thực còn lại. Biến primitive luôn có một giá trị thuộc kiểu đó; trường instance chưa được gán có giá trị mặc định như `0`, `false` hoặc `\u0000`.
-- **Reference types**: lớp, interface, mảng, enum, record và các kiểu đối tượng khác. Biến reference có thể trỏ đến một đối tượng hoặc mang giá trị `null`.
+- **Primitive types**: `int`, `long`, `double`, `boolean`, `char`, and the remaining integer and floating-point types. A primitive variable always holds a value of that type; unassigned instance fields receive default values such as `0`, `false`, or `\u0000`.
+- **Reference types**: classes, interfaces, arrays, enums, records, and other object types. A reference variable can point to an object or hold `null`.
 
-Các lớp bao như `Integer`, `Long`, `Double` và `Boolean` là reference types. Vì vậy, `int` và `Integer` có hành vi khác nhau khi dữ liệu vắng mặt hoặc mang `null`.
+Wrapper classes such as `Integer`, `Long`, `Double`, and `Boolean` are reference types. Therefore, `int` and `Integer` behave differently when data is absent or `null`.
 
 ```java
 public class Account {
@@ -56,13 +56,13 @@ public class Account {
 }
 ```
 
-Nếu JSON không cung cấp `retryCount`, trường primitive thường giữ giá trị mặc định `0`. Nếu JSON không cung cấp `limit`, trường reference thường giữ `null`. Khi JSON ghi rõ `"limit": null`, Jackson cũng cần ánh xạ giá trị null vào trường đó. Cách xử lý null đối với primitive và các cấu hình ép kiểu có thể làm thay đổi kết quả, vì vậy không nên xem `0`, `null` và thuộc tính không xuất hiện là cùng một trạng thái.
+If JSON does not supply `retryCount`, the primitive field typically retains its default value `0`. If JSON does not supply `limit`, the reference field typically remains `null`. When JSON explicitly specifies `"limit": null`, Jackson also maps `null` into that field. Null-handling settings for primitives and coercion rules can alter the outcome, so do not treat `0`, `null`, and an omitted property as the exact same state.
 
-Khi một thuộc tính có thể thực sự chưa biết hoặc không có giá trị, kiểu bao như `Integer` thường diễn đạt ý nghĩa đó rõ hơn `int`. Khi thuộc tính bắt buộc phải có, ứng dụng nên kiểm tra dữ liệu sau khi ánh xạ thay vì dựa vào giá trị mặc định.
+When a property can genuinely be unknown or have no value, wrapper types like `Integer` usually express that intent more clearly than `int`. When a property is required, the application should validate data after mapping rather than relying on defaults.
 
-### 2.2. Lớp, trường và JavaBean property
+### 2.2. Classes, fields, and JavaBean properties
 
-Một lớp Java mô tả cấu trúc đối tượng. Trường (`field`) là nơi lưu trạng thái; constructor tạo đối tượng; getter và setter cung cấp cách đọc, cập nhật thuộc tính.
+A Java class describes object structure. Fields store state; constructors instantiate objects; getters and setters provide ways to read and update properties.
 
 ```java
 public class Customer {
@@ -95,20 +95,20 @@ public class Customer {
 }
 ```
 
-Theo quy ước JavaBean, `getName()` và `setName(...)` mô tả property `name`; `getAge()` và `setAge(...)` mô tả property `age`. Jackson thường dựa vào getter, setter, constructor và field theo quy tắc introspection cùng cấu hình visibility để tìm thuộc tính cần ghi hoặc đọc. Do đó:
+By JavaBean convention, `getName()` and `setName(...)` describe the `name` property; `getAge()` and `setAge(...)` describe the `age` property. Jackson typically relies on getters, setters, constructors, and fields according to introspection rules and visibility configuration to discover properties to read or write. Consequently:
 
-- Một field `private` không tự động đồng nghĩa với việc Jackson luôn đọc hoặc ghi được field đó trong mọi cấu hình.
-- Getter có thể làm thuộc tính xuất hiện trong JSON dù tên field khác.
-- Setter hoặc constructor phù hợp giúp Jackson đưa giá trị JSON vào đối tượng.
-- Tên property JSON có thể khác tên field Java khi dùng annotation hoặc naming strategy.
+- A `private` field does not automatically mean Jackson can always read or write that field under every configuration.
+- A getter can cause a property to appear in JSON even if the underlying field name differs.
+- Suitable setters or constructors let Jackson populate JSON values into the object.
+- The JSON property name can differ from the Java field name when using annotations or a naming strategy.
 
-Khi một thuộc tính không xuất hiện như mong đợi, hãy xác định Jackson đang nhìn thấy getter, setter, field hay tham số constructor nào trước khi thay đổi cấu hình visibility.
+When a property does not appear as expected, check which getters, setters, fields, or constructor parameters Jackson actually sees before changing visibility settings.
 
-### 2.3. Constructor, đối tượng bất biến và record
+### 2.3. Constructors, immutable objects, and records
 
-Đối với một JavaBean thông thường, cách dễ hiểu nhất là có constructor không tham số và setter cho các thuộc tính có thể thay đổi. Jackson tạo đối tượng rồi gán từng thuộc tính.
+For a standard JavaBean, the most straightforward pattern is a no-argument constructor with setters for mutable properties. Jackson creates the object and assigns each property.
 
-Đối tượng bất biến thường không cung cấp setter. Dữ liệu được truyền vào constructor và các trường chỉ đọc sau khi tạo. Jackson có thể dùng constructor hoặc factory method được nhận diện để tạo đối tượng; annotation như `@JsonCreator` và `@JsonProperty` giúp chỉ rõ cách ánh xạ khi cần.
+Immutable objects typically do not provide setters. Data is passed to a constructor and fields are read-only after creation. Jackson can use a recognized constructor or factory method to create the object; annotations such as `@JsonCreator` and `@JsonProperty` help specify mapping when needed.
 
 ```java
 public class Money {
@@ -133,28 +133,28 @@ public class Money {
 }
 ```
 
-Record biểu diễn dữ liệu theo dạng ngắn gọn và bất biến:
+Records represent data concisely and immutably:
 
 ```java
 public record CustomerView(String name, int age) {
 }
 ```
 
-Các phiên bản Jackson hiện đại hỗ trợ Java record. Tuy nhiên, khả năng ánh xạ constructor, module và kiểu Java mới vẫn phụ thuộc phiên bản Jackson đang dùng. Khi làm việc trong dự án, cần đối chiếu phiên bản thư viện thực tế thay vì giả định mọi phiên bản đều có cùng khả năng.
+Modern Jackson versions support Java records. However, support for constructors, modules, and newer Java types still depends on the Jackson version in use. In real projects, check against the actual library version rather than assuming every version shares the same capabilities.
 
-### 2.4. Collection, Map, mảng và kiểu lồng nhau
+### 2.4. Collections, Maps, arrays, and nested types
 
-Dữ liệu thực tế thường gồm nhiều đối tượng hoặc cấu trúc lồng nhau. Java cung cấp các kiểu phổ biến sau:
+Real-world data often consists of multiple objects or nested structures. Java provides these common types:
 
-| Kiểu Java | Ý nghĩa | Dạng JSON thường gặp |
+| Java Type | Meaning | Typical JSON Form |
 |---|---|---|
-| `List<T>` | Danh sách có thứ tự | Array `[...]` |
-| `Set<T>` | Tập hợp phần tử duy nhất | Array `[...]` |
-| `T[]` | Mảng | Array `[...]` |
-| `Map<String, T>` | Các cặp khóa và giá trị | Object `{...}` |
-| Một class hoặc record | Một cấu trúc dữ liệu | Object `{...}` |
+| `List<T>` | Ordered list | Array `[...]` |
+| `Set<T>` | Set of unique elements | Array `[...]` |
+| `T[]` | Array | Array `[...]` |
+| `Map<String, T>` | Key-value pairs | Object `{...}` |
+| A class or record | A data structure | Object `{...}` |
 
-Ví dụ:
+Example:
 
 ```java
 public class Order {
@@ -163,11 +163,11 @@ public class Order {
     private List<String> tags;
     private Map<String, Integer> itemQuantities;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructor, getters, and setters omitted.
 }
 ```
 
-Đối tượng `Order` có thể được biểu diễn bằng JSON lồng nhau:
+An `Order` object can be represented with nested JSON:
 
 ```json
 {
@@ -184,19 +184,19 @@ public class Order {
 }
 ```
 
-Trong JSON, tên khóa của object luôn là chuỗi. Vì thế, `Map<String, Integer>` là lựa chọn tự nhiên cho object JSON có các khóa văn bản. Map dùng khóa kiểu khác có thể cần cơ chế chuyển đổi khóa riêng và không phải cấu trúc JSON nào cũng biểu diễn được một cách trực tiếp.
+In JSON, object key names are always strings. Therefore, `Map<String, Integer>` is a natural fit for a JSON object with textual keys. Maps with other key types may require custom key converters, and not every structure can be represented directly in JSON.
 
-### 2.5. Generic và type erasure
+### 2.5. Generics and type erasure
 
-Generic giúp Java giữ thông tin kiểu ở thời điểm biên dịch. Ví dụ, `List<CustomerView>` cho biết danh sách chứa `CustomerView`. Tuy nhiên, Java sử dụng type erasure nên một số thông tin generic không còn đầy đủ ở runtime. Khi gọi:
+Generics allow Java to retain type information at compile time. For example, `List<CustomerView>` indicates the list holds `CustomerView`. However, Java uses type erasure, so some generic information is no longer fully present at runtime. When calling:
 
 ```java
 List<CustomerView> customers = mapper.readValue(json, List.class);
 ```
 
-Jackson chỉ được cung cấp `List.class`, không biết phần tử cần tạo là `CustomerView`. Kết quả có thể là danh sách các map thay vì danh sách `CustomerView`.
+Jackson is only given `List.class` and does not know elements should be `CustomerView`. The result may be a list of maps instead of a list of `CustomerView`.
 
-Để giữ thông tin generic, dùng `TypeReference`:
+To preserve generic information, use `TypeReference`:
 
 ```java
 List<CustomerView> customers = mapper.readValue(
@@ -205,11 +205,11 @@ List<CustomerView> customers = mapper.readValue(
 );
 ```
 
-Với cấu trúc generic phức tạp hoặc kiểu được xây dựng động, Jackson còn cung cấp `JavaType` thông qua `TypeFactory`. Điểm cốt lõi là phải truyền đủ kiểu đích cho Jackson; `List.class` một mình không mô tả được kiểu phần tử.
+For complex generic structures or dynamically built types, Jackson also provides `JavaType` via `TypeFactory`. The core point is to supply the full target type to Jackson; `List.class` alone does not describe the element type.
 
-### 2.6. Enum, ngày giờ và kiểu số
+### 2.6. Enums, dates/times, and numeric types
 
-Enum thường đại diện cho một tập giá trị có giới hạn:
+Enums typically represent a finite set of values:
 
 ```java
 public enum OrderStatus {
@@ -219,42 +219,42 @@ public enum OrderStatus {
 }
 ```
 
-JSON có thể biểu diễn enum bằng chuỗi như `"PAID"`. Tên enum trong Java và giá trị trao đổi bên ngoài cần ổn định; nếu API dùng mã khác tên hằng Java, có thể khai báo quy tắc ánh xạ bằng annotation.
+JSON can represent enums as strings such as `"PAID"`. Java enum names and external exchange values should remain stable; if an API uses codes different from Java constant names, mapping rules can be declared with annotations.
 
-Các kiểu ngày giờ như `LocalDate`, `LocalDateTime`, `Instant` thuộc Java Time API. Chúng thường được biểu diễn bằng chuỗi theo định dạng đã thống nhất, chẳng hạn ISO-8601. Để ánh xạ các kiểu này, dự án thường cần module `jackson-datatype-jsr310` và đăng ký `JavaTimeModule` hoặc cơ chế tìm module phù hợp. Định dạng ngày giờ, múi giờ và ý nghĩa của thời điểm phải được thống nhất giữa bên gửi và bên nhận.
+Date and time types such as `LocalDate`, `LocalDateTime`, and `Instant` belong to the Java Time API. They are typically represented as strings in an agreed format, such as ISO-8601. To map these types, projects generally need the `jackson-datatype-jsr310` module and must register `JavaTimeModule` or an appropriate module discovery mechanism. Date/time formats, time zones, and timestamp semantics must be agreed upon between sender and receiver.
 
-Với dữ liệu tiền tệ hoặc số thập phân cần giữ độ chính xác, nên cân nhắc `BigDecimal`. `float` và `double` dùng biểu diễn dấu phẩy động nhị phân nên có thể không giữ chính xác mọi số thập phân. Chẳng hạn, phép tính với `0.1` và `0.2` bằng `double` có thể cho kết quả hiển thị không đúng như phép tính thập phân thông thường.
+For monetary data or decimal numbers requiring precision, consider `BigDecimal`. `float` and `double` use binary floating-point representation and may not represent every decimal fraction exactly. For example, arithmetic with `0.1` and `0.2` using `double` can produce displayed results that differ from ordinary decimal arithmetic.
 
-### 2.7. Annotation và reflection ở mức khái niệm
+### 2.7. Annotations and reflection conceptually
 
-Annotation gắn metadata vào class, field, method hoặc tham số. Jackson dùng annotation để điều khiển cách ánh xạ, ví dụ:
+Annotations attach metadata to classes, fields, methods, or parameters. Jackson uses annotations to control mapping behavior, for example:
 
-- `@JsonProperty`: chỉ định tên property trong JSON.
-- `@JsonIgnore`: bỏ qua một property trong quá trình ánh xạ theo phạm vi áp dụng.
-- `@JsonCreator`: chỉ định constructor hoặc factory method dùng để tạo đối tượng.
-- `@JsonFormat`: chỉ định định dạng cho một số kiểu dữ liệu.
-- `@JsonInclude`: điều khiển điều kiện đưa property vào JSON khi ghi.
+- `@JsonProperty`: specifies the property name in JSON.
+- `@JsonIgnore`: ignores a property during mapping within its scope.
+- `@JsonCreator`: specifies the constructor or factory method used to instantiate the object.
+- `@JsonFormat`: specifies formatting for certain data types.
+- `@JsonInclude`: controls conditions for including a property in JSON when writing.
 
-Reflection là khả năng kiểm tra metadata và cấu trúc class trong runtime. Jackson dùng cơ chế introspection/reflection để tìm thuộc tính và cách tạo đối tượng. Người dùng Jackson không cần tự viết reflection cho thao tác thông thường, nhưng hiểu khái niệm này giúp giải thích vì sao visibility, constructor, getter, setter và annotation ảnh hưởng đến kết quả.
+Reflection is the ability to inspect class metadata and structure at runtime. Jackson uses introspection/reflection to discover properties and ways to instantiate objects. Jackson users do not need to write reflection code for typical operations, but understanding the concept explains why visibility, constructors, getters, setters, and annotations affect results.
 
-## 3. Nền tảng JSON cần biết
+## 3. JSON Foundations to Know
 
-### 3.1. JSON là định dạng văn bản có cấu trúc
+### 3.1. JSON is a structured text format
 
-JSON (JavaScript Object Notation) là định dạng trao đổi dữ liệu dạng văn bản. JSON không phải object Java, cũng không phải byte stream. Một JSON document có cú pháp và các kiểu giá trị xác định.
+JSON (JavaScript Object Notation) is a text-based data exchange format. JSON is neither a Java object nor a byte stream. A JSON document has well-defined syntax and value types.
 
-JSON có sáu nhóm giá trị:
+JSON has six value categories:
 
-| Kiểu JSON | Ví dụ | Ý nghĩa |
+| JSON Type | Example | Meaning |
 |---|---|---|
-| Object | `{"name":"An"}` | Tập hợp cặp khóa và giá trị |
-| Array | `[1, 2, 3]` | Danh sách giá trị có thứ tự |
-| String | `"hello"` | Văn bản nằm trong dấu ngoặc kép |
-| Number | `25`, `-3.5` | Số nguyên hoặc số thập phân |
-| Boolean | `true`, `false` | Giá trị logic |
-| Null | `null` | Không có giá trị |
+| Object | `{"name":"An"}` | Collection of key-value pairs |
+| Array | `[1, 2, 3]` | Ordered list of values |
+| String | `"hello"` | Text enclosed in double quotes |
+| Number | `25`, `-3.5` | Integer or decimal number |
+| Boolean | `true`, `false` | Logical value |
+| Null | `null` | Absence of a value |
 
-Object và array có thể lồng nhau tùy ý:
+Objects and arrays can be arbitrarily nested:
 
 ```json
 {
@@ -268,41 +268,41 @@ Object và array có thể lồng nhau tùy ý:
 }
 ```
 
-Trong object, mỗi khóa phải là string và được đặt trong dấu ngoặc kép. Cặp khóa và giá trị được phân tách bằng dấu hai chấm; các cặp được phân tách bằng dấu phẩy. Array dùng dấu ngoặc vuông và dấu phẩy để phân tách phần tử. JSON chuẩn không cho phép dấu phẩy thừa ở cuối, comment hoặc khóa không có dấu ngoặc kép.
+In an object, each key must be a string enclosed in double quotes. Keys and values are separated by colons; pairs are separated by commas. Arrays use square brackets and commas to separate elements. Standard JSON does not allow trailing commas, comments, or unquoted keys.
 
-### 3.2. Quy tắc của string và escape
+### 3.2. String rules and escaping
 
-String JSON luôn dùng dấu ngoặc kép. Các ký tự điều khiển hoặc ký tự đặc biệt phải được escape. Một số dạng thường gặp:
+JSON strings always use double quotes. Control characters or special characters must be escaped. Common forms include:
 
-| Ký hiệu | Ý nghĩa |
+| Escape Sequence | Meaning |
 |---|---|
-| `\"` | Dấu ngoặc kép nằm trong string |
-| `\\` | Dấu gạch chéo ngược |
-| `\n` | Xuống dòng |
-| `\r` | Về đầu dòng |
+| `\"` | Double quote inside a string |
+| `\\` | Backslash |
+| `\n` | Newline |
+| `\r` | Carriage return |
 | `\t` | Tab |
-| `\uXXXX` | Ký tự Unicode theo mã hex |
+| `\uXXXX` | Unicode character by hex code |
 
-Ví dụ:
+Example:
 
 ```json
 {
-  "message": "Dòng thứ nhất\nDòng thứ hai",
-  "quote": "Bạn ấy nói: \"Xin chào\""
+  "message": "First line\nSecond line",
+  "quote": "She said: \"Hello\""
 }
 ```
 
-Không nên tự nối chuỗi để tạo JSON. Nếu giá trị chứa dấu ngoặc kép, dấu gạch chéo hoặc ký tự điều khiển, việc nối chuỗi thủ công dễ tạo ra JSON sai cú pháp hoặc làm thay đổi dữ liệu. Hãy để Jackson tạo JSON và escape đúng quy tắc.
+Do not build JSON by concatenating strings manually. If a value contains double quotes, backslashes, or control characters, manual concatenation easily produces malformed JSON or corrupts data. Let Jackson generate JSON and apply proper escaping rules.
 
-### 3.3. Number trong JSON không mang kiểu Java
+### 3.3. Numbers in JSON do not carry Java types
 
-JSON có một kiểu number về mặt cú pháp. JSON không ghi rõ một giá trị là `int`, `long`, `double` hay `BigDecimal`. Kiểu Java cuối cùng phụ thuộc kiểu đích mà ứng dụng yêu cầu và quy tắc chuyển đổi của Jackson.
+JSON has a single syntactic number type. JSON does not indicate whether a value is an `int`, `long`, `double`, or `BigDecimal`. The resulting Java type depends on the target type requested by the application and Jackson's conversion rules.
 
-Ví dụ, `123` có thể được ánh xạ vào `int`, `long` hoặc `BigInteger`; `12.50` có thể được ánh xạ vào `double` hoặc `BigDecimal`. Nếu cần độ chính xác thập phân, hãy chọn kiểu Java phù hợp và kiểm soát cách chuyển đổi. JSON chuẩn cũng không định nghĩa `NaN`, `Infinity` hoặc `-Infinity` là number hợp lệ.
+For example, `123` can be mapped into `int`, `long`, or `BigInteger`; `12.50` can be mapped into `double` or `BigDecimal`. If decimal precision is required, pick the appropriate Java type and control conversion. Standard JSON also does not define `NaN`, `Infinity`, or `-Infinity` as valid numbers.
 
-### 3.4. Phân biệt thuộc tính vắng mặt, null và giá trị rỗng
+### 3.4. Distinguishing absent properties, null, and empty values
 
-Ba trạng thái sau khác nhau:
+The following three states differ:
 
 ```json
 {}
@@ -316,52 +316,52 @@ Ba trạng thái sau khác nhau:
 {"nickname": ""}
 ```
 
-- **Vắng mặt**: document không có khóa `nickname`.
-- **Null**: khóa có mặt và giá trị là `null`.
-- **Chuỗi rỗng**: khóa có mặt và giá trị là string có độ dài bằng 0.
+- **Absent**: the document has no `nickname` key.
+- **Null**: the key is present and its value is `null`.
+- **Empty string**: the key is present and its value is a string of length 0.
 
-Tương tự, array rỗng `[]` khác `null`, và object rỗng `{}` khác thuộc tính không xuất hiện. Sự khác biệt này có ý nghĩa trong API cập nhật dữ liệu: vắng mặt có thể mang nghĩa giữ nguyên giá trị cũ, trong khi null có thể mang nghĩa xóa giá trị. Ý nghĩa cụ thể do hợp đồng API quyết định.
+Similarly, an empty array `[]` differs from `null`, and an empty object `{}` differs from an omitted property. This distinction matters in data-update APIs: an absent field may mean keeping the existing value, while `null` may mean clearing the value. Exact semantics are defined by the API contract.
 
-Khi đọc JSON bằng tree model, có thể dùng `JsonNode` để kiểm tra cấu trúc và phân biệt node thiếu với node null. Khi ánh xạ thẳng vào POJO, cần thiết kế kiểu và quy tắc cập nhật sao cho không làm mất thông tin mà nghiệp vụ cần.
+When reading JSON with the tree model, you can use `JsonNode` to inspect structure and distinguish missing nodes from null nodes. When mapping directly to a POJO, design types and update rules so business-critical distinctions are not lost.
 
-### 3.5. JSON không định nghĩa class, method hoặc quan hệ đối tượng Java
+### 3.5. JSON does not define Java classes, methods, or object references
 
-JSON chỉ mô tả dữ liệu. Nó không mang constructor Java, method, access modifier, generic declaration hay logic nghiệp vụ. Ví dụ, JSON:
+JSON describes data only. It carries no Java constructors, methods, access modifiers, generic declarations, or business logic. For example, the JSON:
 
 ```json
 {"name":"An","age":25}
 ```
 
-không tự nói rằng dữ liệu này phải trở thành `Customer`, `CustomerView` hay `Map<String, Object>`. Ứng dụng cung cấp kiểu đích khi deserialization. Cùng một JSON có thể được đọc thành nhiều kiểu Java khác nhau nếu cấu trúc tương thích.
+does not itself state that this data must become `Customer`, `CustomerView`, or `Map<String, Object>`. The application supplies the target type during deserialization. The same JSON can be read into multiple different Java types if their structures are compatible.
 
-JSON cũng không tự biểu diễn được mọi đặc tính của object graph. Chẳng hạn, hai field Java cùng tham chiếu một object có thể được ghi thành hai object JSON độc lập; quan hệ tham chiếu dùng chung không tự được giữ lại. Quan hệ vòng (object A tham chiếu B, B lại tham chiếu A) cần thiết kế xử lý riêng, nếu không quá trình ghi có thể gặp lỗi hoặc đệ quy không kết thúc. Các annotation về identity/reference của Jackson có thể giải quyết một số mô hình, nhưng phải lựa chọn theo hợp đồng dữ liệu.
+JSON also does not natively represent every aspect of an object graph. For instance, two Java fields referencing the same object may be written as two independent JSON objects; shared reference identity is not automatically preserved. Circular references (object A references B, and B references A) require explicit handling design, or writing may fail or recurse indefinitely. Jackson's identity/reference annotations can address certain models, but must be chosen according to the data contract.
 
-## 4. Nền tảng Java I/O cần biết
+## 4. Java I/O Foundations to Know
 
-### 4.1. Byte và character là hai khái niệm khác nhau
+### 4.1. Bytes and characters are two different concepts
 
-Máy tính lưu trữ và truyền dữ liệu dưới dạng byte. Khi xử lý văn bản, chương trình cần một bảng mã để chuyển giữa byte và character. UTF-8 là encoding phổ biến cho JSON.
+Computers store and transmit data as bytes. When processing text, a program needs a character encoding to translate between bytes and characters. UTF-8 is the standard encoding for JSON.
 
-Java phân biệt hai nhóm API I/O:
+Java separates two groups of I/O APIs:
 
-| Nhóm | Kiểu tiêu biểu | Làm việc với |
+| Group | Typical Types | Works With |
 |---|---|---|
-| Byte stream | `InputStream`, `OutputStream` | Byte thô |
-| Character stream | `Reader`, `Writer` | Ký tự văn bản |
+| Byte streams | `InputStream`, `OutputStream` | Raw bytes |
+| Character streams | `Reader`, `Writer` | Text characters |
 
-`FileInputStream` và `FileOutputStream` là các ví dụ byte stream. `InputStreamReader` chuyển byte thành character theo một charset; `OutputStreamWriter` chuyển character thành byte theo charset.
+`FileInputStream` and `FileOutputStream` are examples of byte streams. `InputStreamReader` converts bytes into characters according to a charset; `OutputStreamWriter` converts characters into bytes according to a charset.
 
-JSON là văn bản, nhưng khi lưu trong tệp hoặc truyền qua mạng, JSON thường được mã hóa thành byte. Vì vậy cần phân biệt:
+JSON is text, but when stored in files or transmitted over a network, JSON is typically encoded into bytes. Therefore, distinguish:
 
-1. Nội dung JSON, ví dụ `{"name":"An"}`.
-2. Các ký tự của nội dung JSON.
-3. Byte được tạo ra khi mã hóa các ký tự bằng UTF-8.
+1. JSON content, e.g., `{"name":"An"}`.
+2. Characters of the JSON content.
+3. Bytes produced by encoding those characters in UTF-8.
 
-Một chuỗi Java (`String`) chứa văn bản theo mô hình ký tự của Java, không phải một mảng byte UTF-8. Khi cần byte, phải encode; khi nhận byte, phải decode bằng đúng charset.
+A Java `String` holds text in Java's character model, not a UTF-8 byte array. When bytes are needed, encode; when bytes are received, decode using the matching charset.
 
-### 4.2. InputStream và OutputStream
+### 4.2. InputStream and OutputStream
 
-`InputStream` đọc byte từ nguồn. Nguồn có thể là tệp, kết nối mạng, bộ nhớ hoặc một nguồn dữ liệu khác. `OutputStream` ghi byte đến đích.
+`InputStream` reads bytes from a source. The source may be a file, network connection, memory buffer, or another source. `OutputStream` writes bytes to a destination.
 
 ```java
 Path inputPath = Path.of("data", "customer.json");
@@ -377,13 +377,13 @@ try (OutputStream output = Files.newOutputStream(outputPath)) {
 }
 ```
 
-Trong ví dụ, `Files.newInputStream(...)` mở nguồn byte, còn `ObjectMapper.readValue(...)` phân tích JSON và tạo `Customer`. Ở chiều ghi, `ObjectMapper.writeValue(...)` tạo JSON và ghi byte ra output stream.
+In this example, `Files.newInputStream(...)` opens a byte source, and `ObjectMapper.readValue(...)` parses JSON and creates `Customer`. In the write direction, `ObjectMapper.writeValue(...)` generates JSON and writes bytes to the output stream.
 
-Đọc từ `InputStream` hữu ích khi dữ liệu đến từ HTTP request, message broker hoặc tệp. Ghi vào `OutputStream` hữu ích khi tạo HTTP response, ghi tệp hoặc gửi dữ liệu đến một thành phần khác. Luồng là nguồn/đích dữ liệu; nó không tự biết schema Java.
+Reading from `InputStream` is useful when data arrives from an HTTP request, message broker, or file. Writing to `OutputStream` is useful when producing an HTTP response, writing a file, or sending data to another component. Streams are data sources/destinations; they have no awareness of Java schemas.
 
-### 4.3. Reader và Writer
+### 4.3. Reader and Writer
 
-`Reader` đọc character, còn `Writer` ghi character. Khi nguồn đã là văn bản, hoặc ứng dụng muốn tự kiểm soát bước decode/encode, có thể dùng nhóm API này.
+`Reader` reads characters, while `Writer` writes characters. When the source is already text, or the application wants direct control over decoding/encoding, you can use this API group.
 
 ```java
 Path path = Path.of("data", "customer.json");
@@ -397,25 +397,25 @@ try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
 }
 ```
 
-Ở đây charset UTF-8 được chỉ định rõ tại bước mở reader/writer. Nếu đọc byte bằng một charset khác với charset đã dùng để ghi, ký tự có dấu hoặc ký tự ngoài ASCII có thể bị sai.
+Here, the UTF-8 charset is explicitly specified when opening the reader/writer. If bytes are read with a different charset than the one used to write them, accented or non-ASCII characters can become corrupted.
 
-### 4.4. Path, Files và thao tác với tệp
+### 4.4. Path, Files, and file operations
 
-Trong Java hiện đại, `Path` mô tả đường dẫn và `Files` cung cấp các thao tác phổ biến trên tệp, thư mục và stream:
+In modern Java, `Path` describes a filesystem path and `Files` provides common operations on files, directories, and streams:
 
-- `Path.of(...)`: tạo đường dẫn.
-- `Files.newInputStream(...)`: mở luồng đọc byte.
-- `Files.newOutputStream(...)`: mở luồng ghi byte.
-- `Files.newBufferedReader(...)`: mở reader có buffering.
-- `Files.newBufferedWriter(...)`: mở writer có buffering.
-- `Files.readString(...)`: đọc nội dung tệp thành `String`.
-- `Files.writeString(...)`: ghi `String` vào tệp.
+- `Path.of(...)`: creates a path.
+- `Files.newInputStream(...)`: opens a byte input stream.
+- `Files.newOutputStream(...)`: opens a byte output stream.
+- `Files.newBufferedReader(...)`: opens a buffered reader.
+- `Files.newBufferedWriter(...)`: opens a buffered writer.
+- `Files.readString(...)`: reads file contents into a `String`.
+- `Files.writeString(...)`: writes a `String` to a file.
 
-Đọc toàn bộ tệp thành `String` thuận tiện với JSON nhỏ. Với dữ liệu lớn, dùng stream giúp tránh giữ toàn bộ nội dung JSON trong bộ nhớ cùng lúc. Cần chọn API theo kích thước dữ liệu và nhu cầu xử lý.
+Reading an entire file into a `String` is convenient for small JSON payloads. For large data, using streams avoids holding the entire JSON content in memory at once. Choose the API based on data size and processing requirements.
 
-### 4.5. try-with-resources và quyền sở hữu tài nguyên
+### 4.5. try-with-resources and resource ownership
 
-Stream, reader và writer thường giữ tài nguyên hệ thống như file descriptor hoặc socket. Chúng cần được đóng sau khi dùng. `try-with-resources` tự gọi `close()` kể cả khi có exception:
+Streams, readers, and writers typically hold system resources such as file descriptors or sockets. They must be closed after use. `try-with-resources` automatically invokes `close()` even when an exception occurs:
 
 ```java
 try (InputStream input = Files.newInputStream(path)) {
@@ -423,36 +423,36 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Khi dùng Jackson với stream, hãy xác định rõ thành phần nào chịu trách nhiệm mở và đóng stream. Một số cấu hình mặc định của Jackson generator/parser có thể đóng nguồn hoặc đích khi hoàn tất. Nếu stream được chia sẻ hoặc cần tiếp tục sử dụng sau thao tác ánh xạ, hãy kiểm tra hành vi và cấu hình auto-close tương ứng của phiên bản đang dùng.
+When using Jackson with streams, determine clearly which component owns opening and closing the stream. Some default configurations of Jackson generators/parsers can close the source or destination upon completion. If a stream is shared or must remain usable after mapping, verify the corresponding auto-close behavior and settings for your version.
 
-Không nên bỏ qua việc đóng stream. Rò rỉ tài nguyên có thể khiến ứng dụng cạn file descriptor, giữ kết nối lâu hơn cần thiết hoặc làm khó việc thay thế/xóa tệp trên một số hệ điều hành.
+Never neglect closing streams. Resource leaks can exhaust file descriptors, keep connections open longer than needed, or prevent replacing/deleting files on certain operating systems.
 
-### 4.6. Exception trong I/O
+### 4.6. Exceptions in I/O
 
-Các thao tác I/O có thể thất bại do tệp không tồn tại, không đủ quyền, ổ đĩa gặp sự cố, kết nối bị ngắt hoặc dữ liệu không hợp lệ. Java biểu diễn nhiều lỗi I/O bằng `IOException` và các lớp con.
+I/O operations can fail due to missing files, insufficient permissions, disk failures, dropped connections, or invalid data. Java represents many I/O errors with `IOException` and its subclasses.
 
-Jackson cũng có thể ném exception khi JSON sai cú pháp hoặc không ánh xạ được vào kiểu đích. `JsonProcessingException` là một nhánh exception quen thuộc trong API Jackson; lỗi đọc/ghi stream cũng có thể liên quan đến `IOException`.
+Jackson can also throw exceptions when JSON has invalid syntax or cannot map to the target type. `JsonProcessingException` is a familiar exception hierarchy in the Jackson API; stream read/write failures can also involve `IOException`.
 
 ```java
 try {
     Customer customer = mapper.readValue(json, Customer.class);
-    // Tiếp tục xử lý customer sau khi đã kiểm tra dữ liệu cần thiết.
+    // Continue processing customer after validating required data.
 } catch (JsonProcessingException e) {
-    // JSON sai cú pháp hoặc không phù hợp với kiểu đích.
-    throw new IllegalArgumentException("Customer JSON không hợp lệ", e);
+    // Malformed JSON or incompatible with the target type.
+    throw new IllegalArgumentException("Invalid Customer JSON", e);
 } catch (IOException e) {
-    // Lỗi khi đọc nguồn I/O.
-    throw new UncheckedIOException("Không thể đọc dữ liệu", e);
+    // Error reading from the I/O source.
+    throw new UncheckedIOException("Unable to read data", e);
 }
 ```
 
-Ví dụ minh họa cách phân loại lỗi; kiểu exception cụ thể phụ thuộc overload đang gọi. Trong ứng dụng thực tế, nên giữ nguyên nguyên nhân (`cause`), bổ sung ngữ cảnh hữu ích và quyết định rõ lỗi nào có thể phục hồi. Không nên bắt exception rồi bỏ qua, vì chương trình có thể tiếp tục với dữ liệu thiếu hoặc trạng thái sai.
+This example illustrates error categorization; specific exception types depend on the overload invoked. In real applications, preserve the original `cause`, add useful context, and clearly decide which errors are recoverable. Never catch an exception and ignore it, as the program may continue with missing data or corrupted state.
 
-## 5. Ghép Java, JSON và I/O khi dùng Jackson
+## 5. Combining Java, JSON, and I/O When Using Jackson
 
-### 5.1. Dùng chuỗi khi dữ liệu đã ở trong bộ nhớ
+### 5.1. Using strings when data is already in memory
 
-Nếu JSON đã có trong `String`, có thể dùng trực tiếp:
+If JSON is already in a `String`, you can use it directly:
 
 ```java
 String json = """
@@ -466,11 +466,11 @@ Customer customer = mapper.readValue(json, Customer.class);
 String output = mapper.writeValueAsString(customer);
 ```
 
-Đây là cách thuận tiện cho ví dụ nhỏ, unit test hoặc khi một thành phần khác đã tạo sẵn chuỗi JSON. Tuy nhiên, nếu dữ liệu đến từ tệp hoặc mạng, không nhất thiết phải đọc toàn bộ thành chuỗi trước; có thể truyền stream trực tiếp cho Jackson.
+This is convenient for small examples, unit tests, or when another component has already produced a JSON string. However, if data comes from a file or network, you do not need to read everything into a string first; you can pass the stream directly to Jackson.
 
-### 5.2. Chọn kiểu đích khi deserialization
+### 5.2. Selecting the target type during deserialization
 
-Jackson cần biết kiểu Java muốn tạo. Với một class cụ thể, truyền `Customer.class`. Với collection generic, truyền `TypeReference` hoặc `JavaType`.
+Jackson needs to know which Java type to instantiate. For a concrete class, pass `Customer.class`. For a generic collection, pass `TypeReference` or `JavaType`.
 
 ```java
 Customer customer = mapper.readValue(json, Customer.class);
@@ -481,7 +481,7 @@ List<Customer> customers = mapper.readValue(
 );
 ```
 
-Với JSON có cấu trúc thay đổi hoặc chưa biết kiểu đích, có thể dùng tree model:
+For JSON with varying structure or an unknown target type, you can use the tree model:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -489,76 +489,76 @@ String name = root.path("name").asText();
 int age = root.path("age").asInt();
 ```
 
-Tree model biểu diễn JSON bằng các node như object, array, text, number, boolean và null. Nó hữu ích khi cần kiểm tra một vài trường, xử lý dữ liệu động hoặc chuyển đổi có điều kiện mà chưa muốn định nghĩa POJO. Nếu schema đã rõ và ổn định, ánh xạ vào class/record thường giúp code có kiểu rõ ràng hơn.
+The tree model represents JSON as nodes such as object, array, text, number, boolean, and null. It is useful when inspecting a few fields, processing dynamic data, or performing conditional conversions without defining POJOs upfront. When the schema is clear and stable, mapping into classes/records usually produces more strongly typed code.
 
-### 5.3. Ba cách làm việc với JSON trong Jackson
+### 5.3. Three ways to work with JSON in Jackson
 
-Jackson cung cấp các mức trừu tượng khác nhau:
+Jackson provides different levels of abstraction:
 
-| Cách làm | Thành phần thường dùng | Khi phù hợp |
+| Approach | Typical Components | When Appropriate |
 |---|---|---|
-| Data Binding | `ObjectMapper`, POJO, record | Schema đã biết, muốn chuyển trực tiếp giữa JSON và kiểu Java |
-| Tree Model | `JsonNode`, `ObjectNode`, `ArrayNode` | Cần duyệt hoặc sửa cấu trúc JSON linh hoạt |
-| Streaming API | `JsonParser`, `JsonGenerator` | Dữ liệu lớn hoặc cần kiểm soát từng token để tiết kiệm bộ nhớ |
+| Data Binding | `ObjectMapper`, POJOs, records | Known schema; direct conversion between JSON and Java types |
+| Tree Model | `JsonNode`, `ObjectNode`, `ArrayNode` | Need to traverse or modify JSON structures flexibly |
+| Streaming API | `JsonParser`, `JsonGenerator` | Large data or token-level control to conserve memory |
 
-Data Binding là điểm bắt đầu phổ biến. Tree Model hữu ích khi cấu trúc đầu vào không cố định. Streaming API phù hợp với dữ liệu rất lớn hoặc pipeline cần xử lý tuần tự; nó đòi hỏi người viết quản lý token và trạng thái parser/generator rõ hơn.
+Data Binding is the common starting point. Tree Model is useful when input structure is not fixed. Streaming API fits very large data or pipelines requiring sequential processing; it requires the developer to manage tokens and parser/generator state more explicitly.
 
-### 5.4. Cấu hình ObjectMapper
+### 5.4. Configuring ObjectMapper
 
-`ObjectMapper` điều khiển nhiều quy tắc ánh xạ: tên property, cách xử lý null, unknown property, ngày giờ, enum, kiểu polymorphic và module mở rộng. Cấu hình cần phản ánh hợp đồng dữ liệu của ứng dụng.
+`ObjectMapper` controls many mapping rules: property names, null handling, unknown properties, dates/times, enums, polymorphic types, and extension modules. Configuration should reflect the application's data contract.
 
-Ví dụ, annotation có thể đặt tên JSON khác tên Java:
+For example, annotations can set a JSON name different from the Java name:
 
 ```java
 public class Customer {
     @JsonProperty("full_name")
     private String name;
 
-    // Constructor, getter và setter.
+    // Constructor, getters, and setters.
 }
 ```
 
-Khi đó, JSON dùng khóa `full_name`, còn code Java vẫn dùng tên `name`. Cách đặt tên cần nhất quán để tránh một chiều ghi dùng tên này nhưng chiều đọc lại mong đợi tên khác.
+Here, JSON uses the key `full_name`, while Java code keeps using `name`. Naming should be consistent so that one side does not write one name while the reading side expects another.
 
-Thông thường, ứng dụng nên tạo và cấu hình `ObjectMapper` một lần rồi tái sử dụng. Hãy hoàn tất cấu hình trước khi mapper được nhiều luồng sử dụng; tránh thay đổi cấu hình trong lúc các thao tác ánh xạ đang diễn ra. Các module cần thiết, chẳng hạn module Java Time, phải có trên classpath và được đăng ký theo cách dự án lựa chọn.
+Typically, an application should create and configure `ObjectMapper` once and reuse it. Complete configuration before the mapper is used by multiple threads; avoid mutating settings while mapping operations are running. Required modules, such as the Java Time module, must be on the classpath and registered according to your project's conventions.
 
-## 6. Những tình huống dễ gây nhầm lẫn
+## 6. Situations That Easily Cause Confusion
 
-### 6.1. JSON hợp lệ nhưng không khớp kiểu Java
+### 6.1. Valid JSON that does not match Java types
 
-Một JSON document có thể đúng cú pháp nhưng không phù hợp với class đích. Ví dụ, trường `age` có thể chứa string trong khi class khai báo `int`. Đây là lỗi ánh xạ kiểu, khác với lỗi cú pháp JSON. Khi xử lý lỗi, cần phân biệt hai nguyên nhân để tìm đúng chỗ cần sửa: dữ liệu đầu vào hay mô hình Java/hợp đồng API.
+A JSON document can be syntactically valid yet incompatible with the target class. For example, an `age` field might contain a string while the class declares `int`. This is a type-mapping error, distinct from a JSON syntax error. When handling errors, distinguish both causes to locate the right fix: input data vs. Java model/API contract.
 
-### 6.2. Tên JSON và tên property Java không trùng nhau
+### 6.2. Mismatched JSON names and Java property names
 
-JSON có `full_name` nhưng class chỉ có property `name`. Nếu không có annotation hoặc naming strategy phù hợp, Jackson có thể không ánh xạ theo ý muốn. Hãy kiểm tra tên property mà Jackson nhận diện, naming strategy đang cấu hình và annotation trên class.
+JSON has `full_name` while the class only has property `name`. Without an annotation or matching naming strategy, Jackson may not map as intended. Check which property names Jackson detects, the configured naming strategy, and annotations on the class.
 
-### 6.3. Thiếu constructor hoặc creator phù hợp
+### 6.3. Missing suitable constructor or creator
 
-Một class chỉ có constructor nhận tham số, không có setter và không có creator mà Jackson nhận diện được có thể không được tạo theo cách mong muốn. Với class bất biến, hãy khai báo rõ constructor/factory method và tên tham số bằng cơ chế được phiên bản Jackson hỗ trợ.
+A class with only a parameterized constructor, no setters, and no creator recognized by Jackson may fail to instantiate as intended. For immutable classes, explicitly declare constructors/factory methods and parameter names using mechanisms supported by your Jackson version.
 
-### 6.4. Mất thông tin generic
+### 6.4. Losing generic type information
 
-Đọc `List.class` không đủ để nói rằng phần tử phải là `Customer`. Dùng `TypeReference<List<Customer>>` hoặc `JavaType` để giữ kiểu phần tử. Vấn đề này thường xuất hiện khi dữ liệu JSON là một collection hoặc map lồng nhau.
+Reading `List.class` is not enough to indicate that elements must be `Customer`. Use `TypeReference<List<Customer>>` or `JavaType` to retain element types. This issue often arises when JSON data is a nested collection or map.
 
-### 6.5. Nhầm byte với ký tự
+### 6.5. Confusing bytes with characters
 
-JSON có thể trông đúng khi chỉ chứa ASCII nhưng bị lỗi khi có tiếng Việt hoặc ký tự Unicode nếu encode/decode không cùng charset. Hãy dùng UTF-8 nhất quán và chỉ định charset rõ khi tự chuyển đổi giữa byte và text.
+JSON may look fine when containing only ASCII yet break on Vietnamese or Unicode characters if encoding and decoding use mismatched charsets. Use UTF-8 consistently and specify the charset explicitly when converting between bytes and text manually.
 
-### 6.6. Dùng double cho dữ liệu cần độ chính xác
+### 6.6. Using double for data requiring precision
 
-`double` phù hợp với nhiều phép tính khoa học nhưng không phải lựa chọn mặc định tốt cho tiền tệ. Nếu giá trị thập phân phải được giữ chính xác, hãy cân nhắc `BigDecimal`, quy định scale/rounding và kiểm tra cách JSON được ánh xạ.
+`double` suits many scientific computations but is not a good default for currency. When decimal values must be preserved accurately, consider `BigDecimal`, specify scale/rounding rules, and verify how JSON values are mapped.
 
-### 6.7. Vòng tham chiếu và dữ liệu lồng quá sâu
+### 6.7. Circular references and overly deep nesting
 
-Object graph Java có thể chứa vòng tham chiếu hoặc độ sâu lớn. JSON là cấu trúc cây nên không tự thể hiện được tham chiếu vòng như object graph. Cần thiết kế DTO phù hợp, dùng cơ chế identity/reference khi thật sự cần, và giới hạn kích thước/độ sâu đầu vào theo yêu cầu ứng dụng.
+Java object graphs can contain circular references or deep nesting. Because JSON is a tree structure, it cannot natively represent circular references like an object graph. Design appropriate DTOs, use identity/reference mechanisms only when truly needed, and bound input size and depth according to application requirements.
 
-### 6.8. Deserialization dữ liệu không đáng tin cậy
+### 6.8. Deserializing untrusted data
 
-Khi nhận JSON từ bên ngoài, cần xác định rõ kiểu đích, validate dữ liệu và giới hạn kích thước đầu vào. Không bật cơ chế polymorphic/default typing rộng một cách tùy tiện cho dữ liệu không đáng tin cậy; cấu hình kiểu quá rộng có thể tạo rủi ro bảo mật. Chỉ cho phép các kiểu con đã được kiểm soát khi nghiệp vụ thực sự cần polymorphism.
+When receiving JSON from external sources, specify target types explicitly, validate data, and enforce input size limits. Do not broadly enable polymorphic/default typing arbitrarily on untrusted data; overly permissive type configuration can introduce security risks. Only allow controlled subtypes when business logic genuinely requires polymorphism.
 
-## 7. Ví dụ tổng hợp
+## 7. Comprehensive Example
 
-Ví dụ dưới đây minh họa một DTO đơn giản, ghi thành JSON và đọc lại từ tệp. Các import Jackson cần thiết gồm `ObjectMapper`, `JsonProperty` nếu dùng annotation, cùng `java.nio.file` và `java.io`.
+The example below demonstrates a simple DTO written as JSON and read back from a file. Required Jackson imports include `ObjectMapper`, `JsonProperty` if annotated, along with `java.nio.file` and `java.io`.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -578,12 +578,12 @@ public class CustomerFileExample {
 
         Path path = Path.of("customer.json");
 
-        // Serialization: Java object -> JSON bytes trong tệp.
+        // Serialization: Java object -> JSON bytes in file.
         try (OutputStream output = Files.newOutputStream(path)) {
             mapper.writeValue(output, customer);
         }
 
-        // Deserialization: JSON bytes từ tệp -> Java object.
+        // Deserialization: JSON bytes from file -> Java object.
         try (InputStream input = Files.newInputStream(path)) {
             Customer restored = mapper.readValue(input, Customer.class);
             System.out.println(restored.name());
@@ -593,31 +593,31 @@ public class CustomerFileExample {
 }
 ```
 
-Luồng xử lý có thể đọc theo từng bước:
+The processing flow can be read step by step:
 
-1. `Customer` là kiểu Java mô tả dữ liệu cần trao đổi.
-2. `ObjectMapper.writeValue(...)` đọc các thuộc tính của đối tượng và tạo JSON.
-3. JSON được ghi ra `OutputStream`; tệp lưu byte chứ không lưu trực tiếp object Java.
-4. `Files.newInputStream(...)` mở lại tệp dưới dạng byte stream.
-5. `ObjectMapper.readValue(..., Customer.class)` phân tích JSON, dùng kiểu đích `Customer` và tạo đối tượng mới.
-6. `try-with-resources` đảm bảo stream được đóng khi kết thúc phạm vi.
+1. `Customer` is the Java type describing the data to exchange.
+2. `ObjectMapper.writeValue(...)` reads the object's properties and generates JSON.
+3. JSON is written to `OutputStream`; the file stores bytes rather than Java objects directly.
+4. `Files.newInputStream(...)` reopens the file as a byte stream.
+5. `ObjectMapper.readValue(..., Customer.class)` parses JSON, uses target type `Customer`, and creates a new object.
+6. `try-with-resources` ensures streams are closed when exiting scope.
 
-Trong ứng dụng thật, cần xử lý riêng lỗi I/O và lỗi ánh xạ, kiểm tra dữ liệu sau khi đọc, cấu hình module cho các kiểu đặc biệt và đặt đường dẫn theo môi trường triển khai. Ví dụ trên tập trung vào mối liên hệ giữa kiểu Java, JSON và I/O.
+In real applications, handle I/O errors and mapping errors separately, validate data after reading, configure modules for specialized types, and set paths according to the deployment environment. The example above focuses on the relationship between Java types, JSON, and I/O.
 
-## 8. Kiến thức nên nắm trước khi học sâu về Jackson
+## 8. Prerequisites to Master Before Diving Deep into Jackson
 
-Trước khi đi vào annotation, custom serializer/deserializer hoặc cấu hình nâng cao, hãy chắc rằng mình có thể giải thích và thực hiện các việc sau:
+Before moving into annotations, custom serializers/deserializers, or advanced configuration, make sure you can explain and perform the following:
 
-- Phân biệt primitive với wrapper, đặc biệt là `int` với `Integer` và giá trị `null`.
-- Đọc một class Java và nhận ra field, constructor, getter, setter, enum, record và collection.
-- Giải thích vì sao `List<Customer>` cần giữ thông tin generic khi deserialization.
-- Nhận diện object, array, string, number, boolean và null trong JSON.
-- Phân biệt property không xuất hiện, property có giá trị null và property có giá trị rỗng.
-- Giải thích vì sao JSON đúng cú pháp vẫn có thể không ánh xạ được vào một class Java.
-- Phân biệt byte stream với character stream; biết khi nào dùng `InputStream`/`OutputStream` và `Reader`/`Writer`.
-- Chỉ định UTF-8 khi chuyển giữa byte và văn bản, đặc biệt với dữ liệu tiếng Việt.
-- Dùng `Path`, `Files` và `try-with-resources` để đọc/ghi tệp an toàn.
-- Phân biệt lỗi cú pháp/ánh xạ JSON với lỗi I/O và không bỏ qua exception.
-- Hiểu sự khác nhau giữa Data Binding, Tree Model và Streaming API ở mức mục đích sử dụng.
+- Distinguish primitives from wrappers, especially `int` vs. `Integer` and `null` values.
+- Read a Java class and identify fields, constructors, getters, setters, enums, records, and collections.
+- Explain why `List<Customer>` needs generic type preservation during deserialization.
+- Identify object, array, string, number, boolean, and null in JSON.
+- Distinguish absent properties, null properties, and empty values.
+- Explain why syntactically valid JSON can still fail to map into a Java class.
+- Distinguish byte streams from character streams; know when to use `InputStream`/`OutputStream` vs. `Reader`/`Writer`.
+- Specify UTF-8 when converting between bytes and text, especially with Vietnamese or Unicode text.
+- Use `Path`, `Files`, and `try-with-resources` to read/write files safely.
+- Distinguish JSON syntax/mapping errors from I/O errors and never ignore exceptions.
+- Understand the differences among Data Binding, Tree Model, and Streaming API in intended use.
 
-Khi các nền tảng này đã rõ, những tính năng của Jackson như `@JsonProperty`, `@JsonCreator`, `@JsonIgnore`, `@JsonFormat`, `JsonNode`, `TypeReference`, custom serializer và custom deserializer sẽ dễ hiểu hơn: mỗi tính năng đều giải quyết một vấn đề cụ thể trong việc chuyển đổi giữa mô hình dữ liệu Java, cấu trúc JSON và nguồn/đích I/O.
+Once these foundations are clear, Jackson features such as `@JsonProperty`, `@JsonCreator`, `@JsonIgnore`, `@JsonFormat`, `JsonNode`, `TypeReference`, custom serializers, and custom deserializers become much easier to grasp: each feature solves a specific problem in converting between Java data models, JSON structures, and I/O sources/destinations.

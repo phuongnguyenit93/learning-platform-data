@@ -1,56 +1,56 @@
-# Các thuật ngữ cốt lõi và trình tự học JDBC
+# Core Terminology and Learning Sequence for JDBC
 
-**JDBC (Java Database Connectivity)** là API tiêu chuẩn của Java để làm việc với cơ sở dữ liệu quan hệ: mở kết nối, gửi câu lệnh SQL, nhận dữ liệu, kiểm soát giao dịch và xử lý lỗi. Khi mới học, người đọc thường gặp nhiều tên gọi gần giống nhau như *driver*, *connection*, *statement*, *result set*, *transaction* và *data source*. Nếu chưa phân biệt vai trò của chúng, rất dễ học API theo kiểu nhớ từng lệnh mà không hiểu một truy vấn đã đi từ chương trình Java tới cơ sở dữ liệu như thế nào.
+**JDBC (Java Database Connectivity)** is Java's standard API for working with relational databases: opening connections, sending SQL statements, receiving data, controlling transactions, and handling errors. When starting out, learners often encounter similar-sounding terms like *driver*, *connection*, *statement*, *result set*, *transaction*, and *data source*. Without distinguishing their roles, it is easy to memorize individual API calls without understanding how a query travels from a Java program to the database.
 
-Bài thuộc chương **Nền tảng** này xây dựng một bản đồ thuật ngữ và lộ trình học có thứ tự. Mục tiêu là giúp bạn đọc mã JDBC, tự viết một thao tác dữ liệu nhỏ và biết cần học tiếp phần nào khi chương trình gặp vấn đề về độ đúng, bảo mật hoặc hiệu năng.
+This lesson in the **Foundation** chapter builds a terminology map and an ordered learning path. The goal is to help you read JDBC code, write a small data operation yourself, and know what to learn next when a program faces correctness, security, or performance issues.
 
-## 1. Nắm mô hình tổng thể trước khi nhớ tên lớp
+## 1. Grasp the Big Picture Before Memorizing Class Names
 
-Một ứng dụng Java có thể cần tìm khách hàng, thêm đơn hàng hoặc chuyển tiền giữa hai tài khoản. Dữ liệu được quản lý bởi **DBMS (Database Management System, hệ quản trị cơ sở dữ liệu)**, ví dụ PostgreSQL, MySQL hoặc một hệ quản trị quan hệ khác. Java không trực tiếp sửa tệp dữ liệu của DBMS; ứng dụng gửi yêu cầu qua giao thức mà DBMS hỗ trợ.
+A Java application may need to look up customers, insert orders, or transfer money between two accounts. Data is managed by a **DBMS (Database Management System)** such as PostgreSQL, MySQL, or another relational system. Java does not directly edit the DBMS's data files; the application sends requests over a protocol supported by the DBMS.
 
-JDBC cung cấp **giao diện lập trình chung** để ứng dụng không phải tự hiện thực giao thức của từng DBMS. Nhà cung cấp driver viết một thư viện cụ thể để kết nối JDBC với hệ quản trị tương ứng.
+JDBC provides a **common programming interface** so the application does not have to implement each DBMS's wire protocol itself. Driver vendors write concrete libraries to connect JDBC to their respective DBMSs.
 
 ~~~mermaid
 flowchart TD
-    A["Mã Java: service / repository"] --> B["JDBC API: java.sql / javax.sql"]
-    B --> C["JDBC driver tương ứng DBMS"]
-    C --> D["Kết nối và giao thức DBMS"]
-    D --> E[("Cơ sở dữ liệu quan hệ")]
+    A["Java code: service / repository"] --> B["JDBC API: java.sql / javax.sql"]
+    B --> C["DBMS-specific JDBC driver"]
+    C --> D["Connection and DBMS protocol"]
+    D --> E[("Relational database")]
     E --> D
     D --> C
     C --> B
     B --> A
 ~~~
 
-Trong một thao tác đọc dữ liệu, luồng điển hình là:
+In a data-reading operation, the typical flow is:
 
-1. Ứng dụng có một kết nối tới DBMS, thường lấy qua `DataSource` hoặc `DriverManager`.
-2. Ứng dụng tạo `PreparedStatement` cho SQL và gắn các giá trị cần truy vấn.
-3. Driver chuyển yêu cầu theo giao thức DBMS.
-4. DBMS kiểm tra quyền, phân tích và thực thi SQL, rồi trả kết quả.
-5. Ứng dụng đọc từng hàng qua `ResultSet` và chuyển dữ liệu sang đối tượng Java.
-6. Tài nguyên JDBC được đóng hoặc kết nối được trả về pool để dùng lại.
+1. The application acquires a connection to the DBMS, usually via `DataSource` or `DriverManager`.
+2. The application creates a `PreparedStatement` for the SQL and binds query values.
+3. The driver forwards the request using the DBMS protocol.
+4. The DBMS checks permissions, parses and executes the SQL, and returns results.
+5. The application reads each row through `ResultSet` and maps data into Java objects.
+6. JDBC resources are closed or the connection is returned to the pool for reuse.
 
-Điểm quan trọng: **JDBC là lớp giao tiếp; SQL quyết định dữ liệu cần đọc/sửa; DBMS thực hiện lưu trữ và đảm bảo các quy tắc dữ liệu**.
+Key point: **JDBC is the communication layer; SQL specifies what data to read/modify; the DBMS handles storage and enforces data rules**.
 
-## 2. Bộ thuật ngữ về dữ liệu quan hệ
+## 2. Relational Data Terminology
 
-Trước khi gọi JDBC, cần biết mình đang truy cập đối tượng gì trong DBMS.
+Before calling JDBC, you need to know what objects you are accessing inside the DBMS.
 
-| Thuật ngữ | Ý nghĩa | Ví dụ trong ứng dụng bán hàng |
+| Term | Meaning | Example in a Sales App |
 | --- | --- | --- |
-| **Database** (cơ sở dữ liệu) | Tập dữ liệu được DBMS quản lý | Dữ liệu của hệ thống đặt hàng |
-| **Schema** | Không gian/định nghĩa cấu trúc đối tượng trong DB; cách tổ chức tùy DBMS | Schema `sales` chứa bảng đơn hàng |
-| **Table** (bảng) | Tập hàng có các cột đã định nghĩa | `customer`, `orders` |
-| **Row / Record** (hàng / bản ghi) | Một phần tử dữ liệu trong bảng | Một khách hàng có `id = 42` |
-| **Column** (cột) | Thuộc tính có kiểu dữ liệu | `customer_id`, `email`, `created_at` |
-| **SQL data type** | Kiểu dữ liệu cột mà DBMS hiểu | `BIGINT`, `VARCHAR`, `DECIMAL`, `DATE` |
-| **Primary key (PK)** | Khóa chính xác định duy nhất một hàng | `customer.id` |
-| **Foreign key (FK)** | Ràng buộc tham chiếu tới khóa ở bảng khác | `orders.customer_id` tham chiếu `customer.id` |
-| **Constraint** | Quy tắc DB bắt buộc dữ liệu thỏa mãn | `NOT NULL`, `UNIQUE`, `CHECK`, FK |
-| **Index** | Cấu trúc hỗ trợ tìm kiếm/sắp xếp trong một số trường hợp | Chỉ mục trên `customer.email` |
+| **Database** | Collection of data managed by a DBMS | Data for the ordering system |
+| **Schema** | Namespace/structural definition of objects inside a DB; organization varies by DBMS | Schema `sales` containing order tables |
+| **Table** | Collection of rows sharing defined columns | `customer`, `orders` |
+| **Row / Record** | A single data entry in a table | A customer with `id = 42` |
+| **Column** | Attribute with a data type | `customer_id`, `email`, `created_at` |
+| **SQL data type** | Column data type understood by the DBMS | `BIGINT`, `VARCHAR`, `DECIMAL`, `DATE` |
+| **Primary key (PK)** | Key uniquely identifying one row | `customer.id` |
+| **Foreign key (FK)** | Constraint referencing a key in another table | `orders.customer_id` referencing `customer.id` |
+| **Constraint** | Rule the DB requires data to satisfy | `NOT NULL`, `UNIQUE`, `CHECK`, FK |
+| **Index** | Structure supporting faster search/sorting in certain cases | Index on `customer.email` |
 
-Một lược đồ minh họa:
+An illustrative schema:
 
 ~~~sql
 CREATE TABLE customer (
@@ -67,69 +67,69 @@ CREATE TABLE orders (
 );
 ~~~
 
-Đây là SQL minh họa: cách tự sinh khóa, tên kiểu, câu lệnh tạo chỉ mục và một số ràng buộc có thể khác giữa các DBMS. Người học nên kiểm tra cú pháp theo hệ quản trị đang sử dụng.
+This is illustrative SQL: key generation syntax, type names, index statements, and some constraints can vary across DBMSs. Always check syntax for the DBMS you use.
 
-### SQL và CRUD
+### SQL and CRUD
 
-**SQL (Structured Query Language)** là ngôn ngữ truy vấn và thao tác cơ sở dữ liệu quan hệ. Trong giai đoạn nhập môn, cần phân biệt hai nhóm thực hành:
+**SQL (Structured Query Language)** is the language for querying and manipulating relational databases. At the introductory stage, distinguish these common operations:
 
-| Hành động CRUD | SQL thông dụng | Điều cần hiểu |
+| CRUD Action | Typical SQL | What to Understand |
 | --- | --- | --- |
-| **Create** (tạo hàng dữ liệu) | `INSERT INTO ... VALUES ...` | Thêm hàng, kiểm tra khóa/ràng buộc |
-| **Read** (đọc) | `SELECT ... FROM ... WHERE ...` | Lọc và lấy cột cần thiết |
-| **Update** (cập nhật) | `UPDATE ... SET ... WHERE ...` | Thay đổi hàng thỏa điều kiện |
-| **Delete** (xóa) | `DELETE FROM ... WHERE ...` | Xóa hàng thỏa điều kiện |
+| **Create** (insert rows) | `INSERT INTO ... VALUES ...` | Insert rows, validate keys/constraints |
+| **Read** | `SELECT ... FROM ... WHERE ...` | Filter and select needed columns |
+| **Update** | `UPDATE ... SET ... WHERE ...` | Modify rows matching the predicate |
+| **Delete** | `DELETE FROM ... WHERE ...` | Remove rows matching the predicate |
 
-CRUD là cách nói về thao tác dữ liệu, **không phải** tên bốn lớp JDBC. Ngoài SQL thao tác dữ liệu, bạn còn gặp **DDL** (*Data Definition Language* như `CREATE TABLE`, `ALTER TABLE`) để thay đổi cấu trúc. Tên nhóm thuật ngữ là cách phân loại để học; các DBMS có thể khác nhau về việc DDL tham gia transaction như thế nào.
+CRUD is a way to describe data operations, **not** the names of four JDBC classes. Beyond data manipulation SQL, you will also encounter **DDL** (*Data Definition Language* such as `CREATE TABLE`, `ALTER TABLE`) for altering structure. Category names are for learning; DBMSs can differ in how DDL participates in transactions.
 
-## 3. Bộ thuật ngữ về JDBC và trách nhiệm của từng đối tượng
+## 3. JDBC Terminology and Each Object's Responsibility
 
-Các lớp và interface quan trọng nằm chủ yếu trong `java.sql`; `DataSource` nằm trong `javax.sql`.
+Core classes and interfaces reside mostly in `java.sql`; `DataSource` resides in `javax.sql`.
 
-| Thành phần | Vai trò chính | Khi nào gặp? |
+| Component | Primary Role | When Encountered? |
 | --- | --- | --- |
-| **JDBC API** | Hợp đồng Java dùng để tương tác với dữ liệu quan hệ | Mọi chương trình dùng JDBC |
-| **JDBC driver** | Thư viện hiện thực giao tiếp JDBC với DBMS cụ thể | Cấu hình dependency khi bắt đầu dự án |
-| **JDBC URL** | Chuỗi xác định kiểu driver và vị trí cơ sở dữ liệu | `jdbc:postgresql://localhost:5432/shop` |
-| **`DriverManager`** | Tìm driver phù hợp và tạo kết nối | Ví dụ nhập môn, công cụ nhỏ |
-| **`DataSource`** | Trừu tượng cung cấp kết nối; thường kết hợp pool | Ứng dụng dịch vụ, ứng dụng web |
-| **`Connection`** | Một phiên/kết nối logic tới DBMS, gắn với giao dịch | Trước khi chạy SQL |
-| **`Statement`** | Thực thi chuỗi SQL được cung cấp | SQL cố định; cần thận trọng với nối chuỗi |
-| **`PreparedStatement`** | Thực thi SQL có các vị trí tham số `?` | Hầu hết truy vấn có đầu vào |
-| **`CallableStatement`** | Gọi stored procedure theo cú pháp driver/DBMS hỗ trợ | Ứng dụng dùng procedure |
-| **`ResultSet`** | Tập kết quả đọc theo con trỏ từ câu `SELECT` | Khi duyệt các hàng kết quả |
-| **`SQLException`** | Ngoại lệ cho lỗi JDBC/SQL | Khi kết nối/truy vấn có vấn đề |
-| **`DatabaseMetaData`** | Thông tin về DBMS/driver, bảng, khả năng hỗ trợ | Công cụ kiểm tra hoặc lập trình động |
-| **`ResultSetMetaData`** | Thông tin các cột của kết quả truy vấn | Đọc danh sách cột/tên/kiểu |
+| **JDBC API** | Java contract for interacting with relational data | Every program using JDBC |
+| **JDBC driver** | Library implementing JDBC communication for a specific DBMS | Configuring dependencies when setting up a project |
+| **JDBC URL** | String identifying driver type and database location | `jdbc:postgresql://localhost:5432/shop` |
+| **`DriverManager`** | Finds matching driver and creates a connection | Introductory examples, small tools |
+| **`DataSource`** | Abstraction supplying connections; commonly paired with a pool | Service applications, web apps |
+| **`Connection`** | A logical session/connection to the DBMS, tied to transactions | Before running SQL |
+| **`Statement`** | Executes a provided SQL string | Fixed SQL; be cautious with string concatenation |
+| **`PreparedStatement`** | Executes SQL containing `?` parameter markers | Almost all queries with inputs |
+| **`CallableStatement`** | Calls stored procedures per driver/DBMS-supported syntax | Apps using stored procedures |
+| **`ResultSet`** | Cursor-based result set from a `SELECT` | Iterating result rows |
+| **`SQLException`** | Exception for JDBC/SQL failures | Connection or query issues |
+| **`DatabaseMetaData`** | Info on DBMS/driver, tables, supported features | Inspection tools or dynamic programming |
+| **`ResultSetMetaData`** | Info on query result columns | Reading column lists/names/types |
 
-Trong bảng, **driver** là thư viện được thêm vào runtime của ứng dụng; **Connection**, **PreparedStatement** và **ResultSet** là những đối tượng mà mã Java làm việc khi đã chạy.
+In this table, the **driver** is a library added to the application runtime; **Connection**, **PreparedStatement**, and **ResultSet** are objects your Java code interacts with at runtime.
 
-### Phân biệt `DriverManager`, `DataSource` và connection pool
+### Distinguishing `DriverManager`, `DataSource`, and a Connection Pool
 
-- `DriverManager.getConnection(...)` yêu cầu tạo kết nối dựa trên URL và thông tin xác thực. Phù hợp để học cơ chế JDBC ở quy mô nhỏ.
-- `DataSource.getConnection()` lấy kết nối qua một đối tượng đã được cấu hình. Mã ứng dụng phụ thuộc vào interface `DataSource` thay vì rải URL và credential tại nhiều nơi.
-- **Connection pool** là cơ chế giữ và tái sử dụng kết nối để giảm chi phí tạo kết nối mới. Nhiều `DataSource` triển khai pool, nhưng **không phải mọi `DataSource` đều tự động có pool**.
+- `DriverManager.getConnection(...)` creates a connection from a URL and credentials. Good for learning JDBC mechanics on a small scale.
+- `DataSource.getConnection()` acquires a connection via a preconfigured object. Application code depends on the `DataSource` interface instead of scattering URLs and credentials everywhere.
+- **Connection pool** is a mechanism that holds and reuses connections to reduce the cost of opening new connections. Many `DataSource` implementations provide pooling, yet **not every `DataSource` automatically has a pool**.
 
-Một `Connection` lấy từ pool thường được **trả lại pool khi gọi `close()`**, thay vì đóng kết nối vật lý ngay. Mã ứng dụng vẫn có trách nhiệm đóng theo hợp đồng để không làm cạn pool.
+A `Connection` borrowed from a pool is normally **returned to the pool when `close()` is called**, rather than closing the physical connection right away. Application code must still close it per contract so the pool does not run dry.
 
-## 4. Các phương thức thực thi SQL thường bị nhầm
+## 4. Commonly Confused SQL Execution Methods
 
-`PreparedStatement` kế thừa các khả năng từ `Statement`, nhưng các phương thức thực thi có ý nghĩa khác nhau.
+`PreparedStatement` inherits capabilities from `Statement`, but the execution methods have distinct meanings.
 
-| Phương thức | Mục đích chính | Kết quả |
+| Method | Primary Purpose | Result |
 | --- | --- | --- |
-| `executeQuery()` | Truy vấn trả một `ResultSet`, thường là `SELECT` | `ResultSet` |
-| `executeUpdate()` | `INSERT`, `UPDATE`, `DELETE` và một số lệnh DDL | Số hàng bị ảnh hưởng hoặc giá trị theo hợp đồng JDBC |
-| `execute()` | SQL có thể trả result set, update count hoặc nhiều kết quả | `boolean` chỉ ra kết quả đầu tiên có phải `ResultSet` không |
-| `addBatch()` / `executeBatch()` | Gom nhiều lần thao tác để thực thi batch | Mảng kết quả cho các lệnh |
+| `executeQuery()` | Query returning one `ResultSet`, usually `SELECT` | `ResultSet` |
+| `executeUpdate()` | `INSERT`, `UPDATE`, `DELETE`, and some DDL commands | Affected row count or value per JDBC contract |
+| `execute()` | SQL that may return a result set, update count, or multiple results | `boolean` indicating whether the first result is a `ResultSet` |
+| `addBatch()` / `executeBatch()` | Groups repeated operations for batch execution | Array of results for the commands |
 
-Không nên hiểu `executeUpdate()` luôn trả số hàng bằng 1, hoặc `execute() == false` luôn có nghĩa truy vấn thất bại. Với `execute()`, `false` có thể có nghĩa kết quả đầu tiên là update count hoặc không có kết quả; phải kiểm tra `getUpdateCount()`/`getResultSet()` khi dùng API này.
+Never assume `executeUpdate()` always returns 1, or that `execute() == false` means the query failed. For `execute()`, `false` can mean the first result is an update count or there is no result; you must inspect `getUpdateCount()`/`getResultSet()` when using this API.
 
-Khi bắt đầu, hãy sử dụng `executeQuery()` cho truy vấn đọc và `executeUpdate()` cho thao tác cập nhật; chỉ học `execute()` khi thực sự gặp câu lệnh có nhiều kiểu kết quả.
+When starting out, use `executeQuery()` for read queries and `executeUpdate()` for updates; learn `execute()` only when you encounter statements with multiple result shapes.
 
-## 5. Chu kỳ sống tối thiểu của một thao tác JDBC
+## 5. Minimal Lifecycle of a JDBC Operation
 
-Hãy hình dung ứng dụng cần tìm tên khách hàng theo ID. Đầu vào đến từ ứng dụng, được gắn vào SQL và kết quả trả về từ DBMS.
+Imagine an application needs to find a customer's name by ID. Input comes from the application, gets bound to SQL, and results come back from the DBMS.
 
 ~~~mermaid
 sequenceDiagram
@@ -137,22 +137,22 @@ sequenceDiagram
     participant JDBC as JDBC driver
     participant DB as Database server
     App->>JDBC: getConnection(...)
-    JDBC->>DB: Mở kết nối và xác thực
-    DB-->>JDBC: Kết nối sẵn sàng
+    JDBC->>DB: Open connection and authenticate
+    DB-->>JDBC: Connection ready
     JDBC-->>App: Connection
-    App->>JDBC: prepareStatement(SQL có ?)
+    App->>JDBC: prepareStatement(SQL with ?)
     App->>JDBC: setLong(1, customerId)
     App->>JDBC: executeQuery()
-    JDBC->>DB: Thực thi truy vấn với tham số
-    DB-->>JDBC: Các hàng kết quả
+    JDBC->>DB: Execute query with parameter
+    DB-->>JDBC: Result rows
     JDBC-->>App: ResultSet
     App->>App: while (rs.next()) / rs.getString(...)
-    App->>JDBC: close() tài nguyên
+    App->>JDBC: close() resources
 ~~~
 
-### Ví dụ Java đầy đủ
+### Complete Java Example
 
-Ví dụ dưới đây giả định một bảng `customer(id, full_name, email)` đã tồn tại, driver của DBMS đã có trong classpath/runtime và các biến môi trường `JDBC_URL`, `DB_USER`, `DB_PASSWORD` đã được cấu hình.
+The example below assumes a `customer(id, full_name, email)` table already exists, the DBMS driver is on the classpath/runtime, and environment variables `JDBC_URL`, `DB_USER`, and `DB_PASSWORD` are configured.
 
 ~~~java
 import java.sql.Connection;
@@ -186,7 +186,7 @@ public class CustomerLookup {
                     String email = rs.getString("email");
                     System.out.println(id + " - " + name + " - " + email);
                 } else {
-                    System.out.println("Không tìm thấy khách hàng");
+                    System.out.println("Customer not found");
                 }
             }
         }
@@ -194,53 +194,53 @@ public class CustomerLookup {
 }
 ~~~
 
-Ví dụ dùng **text block** (`"""`) của Java 15 trở lên; có thể thay bằng chuỗi SQL thông thường nếu dùng Java cũ hơn. Trong ứng dụng thực tế, hãy kiểm tra cấu hình đầu vào trước khi mở kết nối và xử lý `SQLException` tại ranh giới phù hợp. Không nhúng password thật vào mã nguồn.
+This example uses Java 15+ **text blocks** (`"""`); replace them with ordinary strings on older Java versions. In real applications, validate input configuration before opening connections and handle `SQLException` at an appropriate boundary. Never embed real passwords in source code.
 
-Từ đoạn này cần hiểu những chi tiết nhỏ nhưng rất hay gặp:
+From this snippet, pay attention to small yet frequent details:
 
-1. `Connection` gắn với một phiên làm việc DB và phải được đóng đúng lúc.
-2. `?` là vị trí tham số; `ps.setLong(1, 42L)` đặt giá trị **đầu tiên**. Chỉ số tham số JDBC bắt đầu từ **1**.
-3. `ResultSet` ban đầu đứng **trước hàng đầu tiên**. Gọi `rs.next()` để chuyển tới hàng; hàm trả `false` nếu không còn hàng.
-4. `getLong("id")` và `getString("full_name")` đọc cột của hàng hiện tại; tên cột phải khớp kết quả SQL.
-5. `try-with-resources` tự đóng `ResultSet`, `PreparedStatement` và `Connection` theo thứ tự ngược lúc khai báo/mở tài nguyên.
-6. Driver JDBC hiện đại thường được phát hiện qua cơ chế service provider khi dependency có mặt. Việc phải gọi thủ công `Class.forName("...Driver")` là kiến thức hữu ích cho ứng dụng/driver cũ, không phải bước bắt buộc cho mọi ứng dụng hiện đại.
+1. `Connection` represents a DB session and must be closed promptly.
+2. `?` is a parameter slot; `ps.setLong(1, 42L)` sets the **first** value. JDBC parameter indices start at **1**.
+3. `ResultSet` starts **before the first row**. Call `rs.next()` to advance to a row; it returns `false` when no rows remain.
+4. `getLong("id")` and `getString("full_name")` read columns of the current row; column names must match the SQL result.
+5. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` in reverse order of declaration/acquisition.
+6. Modern JDBC drivers are normally discovered via the service provider mechanism when the dependency is present. Calling `Class.forName("...Driver")` manually is useful knowledge for older apps/drivers, not a mandatory step for modern applications.
 
-### Vì sao nên dùng `PreparedStatement`?
+### Why Should You Use `PreparedStatement`?
 
-Khi SQL nhận dữ liệu bên ngoài, hãy truyền dữ liệu bằng các hàm `setString`, `setLong`, `setObject`… Điều này giữ ranh giới giữa **cú pháp truy vấn** và **giá trị đầu vào**, tránh SQL injection kiểu nối chuỗi.
+When SQL accepts external data, pass that data using `setString`, `setLong`, `setObject`, etc. This keeps a boundary between **query syntax** and **input values**, preventing string-concatenation SQL injection.
 
 ~~~java
-// Không an toàn: đầu vào trở thành một phần câu SQL.
+// Unsafe: input becomes part of the SQL statement.
 String unsafe = "SELECT id FROM customer WHERE email = '" + email + "'";
 
-// An toàn cho giá trị email: SQL giữ nguyên cấu trúc.
+// Safe for email values: SQL structure stays fixed.
 String safe = "SELECT id FROM customer WHERE email = ?";
 try (PreparedStatement ps = connection.prepareStatement(safe)) {
     ps.setString(1, email);
     try (ResultSet rs = ps.executeQuery()) {
-        // Xử lý dữ liệu...
+        // Process data...
     }
 }
 ~~~
 
-Tham số `?` chỉ đại diện cho **giá trị**, không thay thế tên bảng, tên cột, từ khóa `ASC`/`DESC` hoặc cả đoạn SQL. Khi phần cấu trúc phải thay đổi, ánh xạ lựa chọn của người dùng sang **danh sách tên/cú pháp đã định nghĩa sẵn**, rồi vẫn bind mọi giá trị còn lại.
+A `?` parameter represents only a **value**, not a table name, column name, `ASC`/`DESC` keyword, or full SQL clause. When structural parts must vary, map user choices against a **predefined allowlist of names/syntax**, and still bind all remaining values.
 
-## 6. Phân biệt kiểu dữ liệu Java và SQL
+## 6. Distinguishing Java and SQL Data Types
 
-DBMS có hệ kiểu riêng; mã Java cũng có hệ kiểu riêng. JDBC chịu trách nhiệm giúp truyền/nhận giá trị qua hai phía, nhưng ứng dụng phải chọn kiểu có ý nghĩa phù hợp.
+The DBMS has its own type system; Java code has its own type system. JDBC transmits values between the two sides, while the application must pick types with matching semantics.
 
-| Ý nghĩa dữ liệu | Kiểu SQL thường gặp | Kiểu Java thường dùng | Lưu ý |
+| Data Meaning | Common SQL Type | Common Java Type | Notes |
 | --- | --- | --- | --- |
-| Mã định danh số nguyên lớn | `BIGINT` | `long` / `Long` | Kiểm tra miền giá trị và NULL |
-| Tên, email | `VARCHAR` | `String` | Kiểm tra độ dài và mã hóa |
-| Giá tiền/giá trị thập phân chính xác | `DECIMAL(p,s)` | `BigDecimal` | Tránh dùng `double` khi cần số thập phân chính xác |
-| Cờ đúng/sai | `BOOLEAN` nếu DB hỗ trợ | `boolean` / `Boolean` | Cách lưu boolean khác nhau theo DB |
-| Ngày lịch | `DATE` | `LocalDate` | Không tự mang múi giờ |
-| Giờ trên đồng hồ | `TIME` | `LocalTime` | Không tự xác định thời điểm |
-| Ngày giờ không có múi giờ | `TIMESTAMP` | `LocalDateTime` | Phải có quy ước nếu muốn diễn giải như mốc UTC |
-| Mốc thời gian có offset theo SQL | `TIMESTAMP WITH TIME ZONE` nếu DB hỗ trợ | `OffsetDateTime` | Đổi sang `Instant` theo nghiệp vụ |
+| Large integer identifier | `BIGINT` | `long` / `Long` | Check range and NULL |
+| Name, email | `VARCHAR` | `String` | Check length and encoding |
+| Exact price/decimal value | `DECIMAL(p,s)` | `BigDecimal` | Avoid `double` when exact decimals are required |
+| Boolean flag | `BOOLEAN` if supported by DB | `boolean` / `Boolean` | Boolean storage differs across DBs |
+| Calendar date | `DATE` | `LocalDate` | Carries no time zone |
+| Wall-clock time | `TIME` | `LocalTime` | Does not identify an instant |
+| Date-time without time zone | `TIMESTAMP` | `LocalDateTime` | Requires convention if interpreted as UTC |
+| Offset timestamp in SQL | `TIMESTAMP WITH TIME ZONE` if supported by DB | `OffsetDateTime` | Convert to `Instant` per business rules |
 
-Các kiểu `java.time` tiêu chuẩn được JDBC 4.2 hỗ trợ ở những ánh xạ nhất định, nhưng khả năng cụ thể cần kiểm tra với phiên bản driver và DBMS đang dùng. Ví dụ:
+Standard `java.time` types are supported by JDBC 4.2 for specific mappings, though exact support should be verified against your driver and DBMS versions. Example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -253,20 +253,20 @@ String sql = """
 
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, 101L);
-    ps.setString(2, "Sổ tay");
+    ps.setString(2, "Notebook");
     ps.setBigDecimal(3, new BigDecimal("25.50"));
     ps.setObject(4, LocalDate.of(2026, 11, 16));
     ps.executeUpdate();
 }
 ~~~
 
-Điều cần học không chỉ là tên hàm `setXxx`: bạn còn phải phân biệt `NULL` với giá trị mặc định, độ chính xác của số/giờ, và cách driver chuyển đổi dữ liệu. Đặc biệt, gọi `rs.getInt(...)`/`rs.getLong(...)` trên cột SQL `NULL` có thể trả về giá trị nguyên thủy `0`; sử dụng `rs.wasNull()` nếu cần phân biệt null, hoặc dùng ánh xạ đối tượng phù hợp.
+What matters is not just `setXxx` method names: you must also distinguish `NULL` from default values, numeric/temporal precision, and how the driver converts data. In particular, calling `rs.getInt(...)`/`rs.getLong(...)` on a SQL `NULL` column returns primitive `0`; use `rs.wasNull()` to distinguish null, or use appropriate object mapping.
 
-## 7. Giao dịch, tự động commit và tính nhất quán
+## 7. Transactions, Auto-commit, and Consistency
 
-**Transaction (giao dịch)** là một đơn vị gồm một hoặc nhiều thao tác được xử lý theo ranh giới commit/rollback. Trong JDBC, thông thường `Connection` mặc định ở chế độ **auto-commit**: mỗi câu SQL hoàn tất sẽ được commit theo quy tắc của driver/DBMS.
+A **transaction** is a unit comprising one or more operations governed by commit/rollback boundaries. In JDBC, a `Connection` usually defaults to **auto-commit** mode: each completed SQL statement is committed according to driver/DBMS rules.
 
-Khi nghiệp vụ yêu cầu nhiều câu lệnh **cùng thành công hoặc cùng thất bại**, hãy tắt auto-commit trong phạm vi giao dịch:
+When business logic requires multiple statements to **all succeed or all fail together**, disable auto-commit for the transaction scope:
 
 ~~~java
 import java.sql.Connection;
@@ -280,7 +280,7 @@ public static void transfer(
         java.math.BigDecimal amount
 ) throws SQLException {
     if (amount.signum() <= 0 || fromAccount == toAccount) {
-        throw new IllegalArgumentException("Giao dịch không hợp lệ");
+        throw new IllegalArgumentException("Invalid transaction");
     }
 
     boolean originalAutoCommit = connection.getAutoCommit();
@@ -297,7 +297,7 @@ public static void transfer(
             debit.setLong(2, fromAccount);
             debit.setBigDecimal(3, amount);
             if (debit.executeUpdate() != 1) {
-                throw new SQLException("Tài khoản nguồn không đủ tiền hoặc không tồn tại");
+                throw new SQLException("Source account has insufficient funds or does not exist");
             }
         }
 
@@ -310,7 +310,7 @@ public static void transfer(
             credit.setBigDecimal(1, amount);
             credit.setLong(2, toAccount);
             if (credit.executeUpdate() != 1) {
-                throw new SQLException("Tài khoản đích không tồn tại");
+                throw new SQLException("Destination account does not exist");
             }
         }
 
@@ -328,78 +328,78 @@ public static void transfer(
 }
 ~~~
 
-Ví dụ minh họa cách tổ chức hai thay đổi trong một transaction; để dùng thực tế còn phải xác định đặc tính DBMS, isolation, khóa, deadlock, thứ tự thao tác, ràng buộc và chiến lược retry. Đặc biệt, nếu lỗi khôi phục `autoCommit` xảy ra, ngoại lệ đó cũng cần được hệ thống giám sát phù hợp.
+This example demonstrates organizing two modifications inside one transaction; real-world use also requires determining DBMS traits, isolation, locking, deadlocks, operation ordering, constraints, and retry strategies. Specifically, if restoring `autoCommit` throws an error, that exception must also be monitored appropriately.
 
-Các thuật ngữ giao dịch nên học theo thứ tự:
+Transaction terms to learn in order:
 
-- **Commit:** xác nhận những thay đổi của transaction.
-- **Rollback:** hủy thay đổi chưa commit trong transaction hiện tại.
-- **ACID:** bốn thuộc tính *Atomicity, Consistency, Isolation, Durability* thường dùng để mô tả giao dịch của DBMS quan hệ.
-- **Isolation level:** mức cô lập ảnh hưởng tới những gì transaction có thể quan sát từ giao dịch khác; ví dụ `READ_COMMITTED` hoặc `SERIALIZABLE`.
-- **Lock / Deadlock:** cơ chế đồng bộ truy cập cạnh tranh và tình huống các giao dịch chờ nhau.
-- **Savepoint:** điểm khôi phục trong transaction nếu DB/driver hỗ trợ.
+- **Commit:** confirm the transaction's changes.
+- **Rollback:** undo uncommitted changes in the current transaction.
+- **ACID:** the four properties *Atomicity, Consistency, Isolation, Durability* commonly used to describe relational DBMS transactions.
+- **Isolation level:** isolation setting affecting what a transaction can observe from other transactions; for example, `READ_COMMITTED` or `SERIALIZABLE`.
+- **Lock / Deadlock:** concurrency synchronization mechanism and situations where transactions wait on each other.
+- **Savepoint:** a recovery point within a transaction if supported by the DB/driver.
 
-Chưa cần nhớ mọi hiện tượng cô lập ngay từ đầu. Trước tiên hãy biết **khi nào phải tắt auto-commit, khi nào commit và cách rollback khi lỗi**.
+You do not need to memorize every isolation phenomenon upfront. First, learn **when to disable auto-commit, when to commit, and how to roll back on failure**.
 
-## 8. Xử lý lỗi, tài nguyên và giới hạn hiệu năng
+## 8. Error Handling, Resources, and Performance Boundaries
 
-### `SQLException` chứa gì?
+### What Does `SQLException` Contain?
 
-Lỗi có thể xuất hiện khi kết nối, chuẩn bị statement, bind sai kiểu, thực thi SQL hoặc đọc `ResultSet`. `SQLException` cung cấp thông điệp, **SQLState** (mã phân loại lỗi theo chuẩn/quy ước), mã lỗi riêng của nhà cung cấp và đôi khi có ngoại lệ liên kết.
+Errors can arise when connecting, preparing statements, binding wrong types, executing SQL, or reading `ResultSet`. `SQLException` provides a message, **SQLState** (a standard/conventional error classification code), a vendor-specific error code, and sometimes chained exceptions.
 
 ~~~java
 try (Connection connection =
              DriverManager.getConnection(url, user, password)) {
-    // Thực hiện thao tác JDBC.
+    // Perform JDBC operations.
 } catch (SQLException ex) {
     System.err.println("SQLState: " + ex.getSQLState());
     System.err.println("Vendor code: " + ex.getErrorCode());
-    // Tại tầng phù hợp: ghi log có kiểm soát và chuyển lỗi sang ngữ cảnh nghiệp vụ.
+    // At the right layer: log safely and translate error to business context.
     throw ex;
 }
 ~~~
 
-Không giả định mọi `SQLState` đều được driver cung cấp hoặc có cùng ý nghĩa ở mọi DBMS; kiểm tra tài liệu khi triển khai chính sách retry. Không trả trực tiếp SQL, chi tiết schema hoặc credential trong phản hồi API cho người dùng cuối.
+Never assume every `SQLState` is populated by the driver or means the same thing across every DBMS; consult documentation when implementing retry policies. Never expose raw SQL, schema details, or credentials in API responses to end users.
 
-### `try-with-resources` và kết nối rò rỉ
+### `try-with-resources` and Connection Leaks
 
-`Connection`, `Statement`/`PreparedStatement` và `ResultSet` là tài nguyên có vòng đời. Nếu quên đóng, ứng dụng có thể cạn kết nối, giữ cursor/tài nguyên trên DBMS hoặc làm hệ thống chậm dần. Dùng `try-with-resources` làm mặc định và đặt tài nguyên trong phạm vi ngắn nhất hợp lý.
+`Connection`, `Statement`/`PreparedStatement`, and `ResultSet` are lifecycle-bound resources. Forgetting to close them can exhaust connections, hold server cursors/resources, or steadily degrade the system. Make `try-with-resources` your default and keep resource scopes as short as practical.
 
-Không nên chia sẻ một `Connection` duy nhất cho mọi request hoặc mọi thread nếu không có hợp đồng rõ ràng về thread-safety; thông thường ứng dụng lấy kết nối từ `DataSource` cho một đơn vị công việc rồi trả lại pool.
+Never share a single `Connection` across all requests or threads without a clear thread-safety contract; applications normally borrow a connection from `DataSource` for one unit of work and return it to the pool.
 
-### Hiệu năng: những tên gọi nên nhận diện
+### Performance: Terms to Recognize
 
-| Thuật ngữ | Ý nghĩa cần nhớ ở giai đoạn đầu |
+| Term | Early-Stage Meaning to Remember |
 | --- | --- |
-| **Connection pool** | Tái sử dụng kết nối, giảm chi phí thiết lập |
-| **Batch processing** | Gom các thao tác lặp lại, có thể giảm số lượt trao đổi với DB |
-| **Fetch size** | Gợi ý lượng hàng được lấy mỗi lượt; cách thực hiện phụ thuộc driver/DB |
-| **Query timeout** | Giới hạn thời gian thực thi theo cơ chế JDBC/driver; cần kiểm chứng hành vi |
-| **Index / execution plan** | DBMS chọn cách tìm dữ liệu; `EXPLAIN` là công cụ khảo sát tùy hệ quản trị |
-| **N+1 query problem** | Nhiều truy vấn nhỏ lặp lại khi duyệt danh sách; cần thiết kế truy vấn hợp lý |
+| **Connection pool** | Reuses connections, cutting setup overhead |
+| **Batch processing** | Groups repeated operations, potentially cutting DB round-trips |
+| **Fetch size** | Hints how many rows to fetch per trip; behavior depends on driver/DB |
+| **Query timeout** | Bounds execution duration via JDBC/driver mechanism; verify actual behavior |
+| **Index / execution plan** | How the DBMS locates data; `EXPLAIN` is a diagnostic tool depending on DBMS |
+| **N+1 query problem** | Many small repeated queries when iterating a list; requires better query design |
 
-Đừng tối ưu quá sớm bằng cách tạo một câu SQL khổng lồ hoặc giữ kết nối vô hạn. Đầu tiên hãy làm cho kết quả **đúng, an toàn và tài nguyên được đóng**; sau đó đo đạc truy vấn và xem xét batch, pool, index, fetch size.
+Avoid premature optimization by crafting giant SQL queries or holding connections indefinitely. First make results **correct, safe, and resource-clean**; then measure queries and evaluate batching, pooling, indexes, and fetch size.
 
-## 9. Trình tự học JDBC theo từng chặng
+## 9. Step-by-Step JDBC Learning Sequence
 
-Học JDBC hiệu quả nhất khi mỗi giai đoạn có một **kết quả có thể chạy và kiểm chứng**. Các chặng dưới đây đi từ nền tảng quan hệ tới thao tác nhiều bước và vận hành.
+Learning JDBC works best when every stage yields a **runnable, verifiable result**. The stages below progress from relational foundations to multi-step operations and production readiness.
 
-| Chặng | Kiến thức cần học | Bài thực hành nhỏ | Tiêu chí đạt |
+| Stage | Topics to Learn | Mini Exercise | Completion Criteria |
 | --- | --- | --- | --- |
-| **1. SQL và mô hình dữ liệu** | Bảng/cột, PK/FK, `SELECT`/`INSERT`/`UPDATE`/`DELETE` | Tạo hai bảng `customer` và `orders`, viết truy vấn lọc | Hiểu các hàng bị ảnh hưởng và ràng buộc |
-| **2. Driver và kết nối** | JDBC URL, dependency driver, `DriverManager`, `DataSource` | Kết nối DB và chạy `SELECT 1` nếu DB hỗ trợ | Kết nối được; phân biệt lỗi URL/credential/driver |
-| **3. Truy vấn an toàn** | `PreparedStatement`, marker `?`, `ResultSet` | Tìm khách theo ID/email và thêm khách | Không nối dữ liệu request vào SQL; đóng tài nguyên |
-| **4. Ánh xạ dữ liệu** | `setXxx`/`getXxx`, SQL `NULL`, `BigDecimal`, `java.time` | Ánh xạ một hàng sang đối tượng Java | Không làm mất ý nghĩa kiểu dữ liệu |
-| **5. CRUD hoàn chỉnh** | DAO/repository, khóa sinh, số hàng ảnh hưởng, batch cơ bản | Thêm/sửa/xóa một đơn hàng và kiểm tra kết quả | Rõ đầu vào, đầu ra, trường hợp không tìm thấy |
-| **6. Giao dịch** | Auto-commit, commit/rollback, ACID, isolation | Cập nhật hai bảng trong một transaction | Lỗi ở thao tác sau có thể rollback thao tác trước |
-| **7. Độ tin cậy và hiệu năng** | `SQLException`, SQLState, timeout, pool, index, fetch size | Chạy nhiều thao tác và đo số truy vấn/thời gian | Không rò rỉ kết nối, có log và kiểm soát lỗi |
-| **8. Bảo mật và hoàn thiện** | Phân quyền DB, SQL injection, giới hạn dữ liệu, secret | Rà soát toàn bộ câu SQL động và quyền DB | Giá trị được bind, cú pháp động có whitelist |
+| **1. SQL and data modeling** | Tables/columns, PK/FK, `SELECT`/`INSERT`/`UPDATE`/`DELETE` | Create `customer` and `orders` tables, write filter queries | Understand affected rows and constraints |
+| **2. Driver and connection** | JDBC URL, driver dependency, `DriverManager`, `DataSource` | Connect to DB and run `SELECT 1` if supported | Connects reliably; can distinguish URL/credential/driver errors |
+| **3. Safe querying** | `PreparedStatement`, `?` markers, `ResultSet` | Find customer by ID/email and insert customer | Never concatenates request data into SQL; closes resources |
+| **4. Data mapping** | `setXxx`/`getXxx`, SQL `NULL`, `BigDecimal`, `java.time` | Map a row to a Java object | Preserves data type semantics |
+| **5. Complete CRUD** | DAO/repository, generated keys, affected count, basic batch | Insert/update/delete an order and verify result | Clear inputs, outputs, and not-found handling |
+| **6. Transactions** | Auto-commit, commit/rollback, ACID, isolation | Update two tables inside one transaction | Failure on second step rolls back first step |
+| **7. Reliability and performance** | `SQLException`, SQLState, timeout, pool, index, fetch size | Run multiple operations and measure query count/duration | No connection leaks, proper logging, error control |
+| **8. Security and hardening** | DB privileges, SQL injection, data limits, secrets | Audit all dynamic SQL and DB permissions | Values bound safely, dynamic syntax allowlisted |
 
-Các chặng có thể học xen kẽ khi thực hành, nhưng **kết nối thành công không có nghĩa là đã nắm JDBC**. Bạn cần viết được một truy vấn có tham số, hiểu `ResultSet`, biết đóng tài nguyên và xử lý transaction trước khi chuyển sang tối ưu.
+Stages can overlap during practice, yet **connecting successfully does not mean you know JDBC**. You must be able to write parameterized queries, understand `ResultSet`, close resources cleanly, and manage transactions before moving on to optimization.
 
-### Chặng 1: SQL phải vững ở những câu đơn giản
+### Stage 1: Be Solid on Simple SQL
 
-Đặt mục tiêu giải thích được:
+Aim to explain:
 
 ~~~sql
 SELECT c.id, c.full_name, o.total_amount
@@ -409,30 +409,30 @@ WHERE c.id = ?
 ORDER BY o.id DESC
 ~~~
 
-Bạn cần biết `JOIN` kết hợp bảng, `WHERE` lọc hàng, `ORDER BY` sắp xếp và `?` sẽ được JDBC gắn bằng tham số. Nếu chưa phân biệt được các phần này, rất dễ quy lỗi SQL thành lỗi driver.
+You should understand that `JOIN` combines tables, `WHERE` filters rows, `ORDER BY` sorts, and `?` will be bound with a parameter by JDBC. Without distinguishing those parts, it is easy to mistake a SQL bug for a driver error.
 
-### Chặng 2–3: Đọc mã JDBC theo thứ tự thực thi
+### Stages 2–3: Read JDBC Code in Execution Order
 
-Khi thấy một phương thức truy cập DB, tự hỏi:
+When reading a DB access method, ask:
 
-1. Kết nối đến từ đâu? `DriverManager` hay `DataSource`?
-2. SQL là chuỗi cố định hay có nối chuỗi động?
-3. `PreparedStatement` có bao nhiêu dấu `?`? Các giá trị đã bind đủ và đúng thứ tự chưa?
-4. Phương thức được gọi là `executeQuery`, `executeUpdate` hay `execute`?
-5. `ResultSet` có được duyệt bằng `next()` và đọc đúng kiểu không?
-6. Mọi tài nguyên có được đóng ngay cả khi phát sinh lỗi không?
+1. Where does the connection come from? `DriverManager` or `DataSource`?
+2. Is the SQL a fixed string or dynamically concatenated?
+3. How many `?` markers does `PreparedStatement` have? Are all values bound in the right order?
+4. Is `executeQuery`, `executeUpdate`, or `execute` called?
+5. Is `ResultSet` traversed via `next()` and read with matching types?
+6. Are all resources closed even when errors occur?
 
-Thực hành tốt là viết một phương thức trả `Optional<Customer>` hoặc kết quả tương đương để thể hiện trường hợp không có bản ghi, thay vì trả đối tượng với các trường giả định.
+A good habit is writing methods that return `Optional<Customer>` or an equivalent type to represent missing records, instead of returning placeholder objects with dummy fields.
 
-### Chặng 4–5: Gắn dữ liệu DB với mô hình Java
+### Stages 4–5: Connect DB Data to Java Models
 
-Ví dụ một đối tượng miền dữ liệu đơn giản:
+Example of a simple domain object:
 
 ~~~java
 public record Customer(long id, String fullName, String email) {}
 ~~~
 
-Java `record` yêu cầu Java 16 trở lên. Sau khi đọc thành công hàng từ `ResultSet`, có thể tạo:
+Java `record` requires Java 16 or newer. After reading a row from `ResultSet`, construct:
 
 ~~~java
 Customer customer = new Customer(
@@ -442,83 +442,83 @@ Customer customer = new Customer(
 );
 ~~~
 
-Chọn kiểu trả về mang ý nghĩa nghiệp vụ và quy ước xử lý `NULL` rõ ràng. Không nên để đối tượng `ResultSet` thoát ra ngoài khối đã đóng `Connection`/`Statement` vì việc truy cập kết quả sau khi đóng tài nguyên có thể thất bại.
+Choose meaningful business return types and clear `NULL` rules. Never let `ResultSet` escape the block where `Connection`/`Statement` were closed, because reading results after closing resources can fail.
 
-### Chặng 6–8: Nâng chất lượng mã thực tế
+### Stages 6–8: Raise Code to Production Quality
 
-Khi đã làm được CRUD, tạo bài thử có lỗi giữa hai câu `UPDATE` để quan sát rollback. Sau đó thử truy vấn với dữ liệu chứa dấu nháy đơn, chạy nhiều request liên tiếp để phát hiện cạn pool, xem số hàng ảnh hưởng và tìm các câu SQL chậm.
+Once CRUD works, test a failure between two `UPDATE` statements to observe rollback. Next, test input containing a single quote like `O'Connor`, run repeated concurrent requests to detect pool exhaustion, inspect affected row counts, and identify slow SQL queries.
 
-Đối với ứng dụng lớn, có thể tổ chức:
+For larger applications, organize layers as:
 
 ~~~text
 HTTP/API layer
     |
-Service (quy tắc nghiệp vụ, ranh giới transaction)
+Service (business rules, transaction boundaries)
     |
-Repository / DAO (SQL, tham số, ánh xạ kết quả)
+Repository / DAO (SQL, parameters, result mapping)
     |
 DataSource / JDBC driver
     |
 DBMS
 ~~~
 
-**DAO (Data Access Object)** và **Repository** là cách tổ chức mã truy cập dữ liệu; chúng không phải lớp bắt buộc của JDBC. Framework có thể quản lý connection, transaction hoặc mapper, nhưng bạn vẫn cần hiểu các khái niệm JDBC bên dưới để chẩn đoán lỗi.
+**DAO (Data Access Object)** and **Repository** are ways to organize data access code; they are not mandatory JDBC classes. Frameworks can manage connections, transactions, or mappers, yet you still need the underlying JDBC concepts to diagnose failures.
 
-## 10. Bảng phân biệt những cặp thuật ngữ thường nhầm
+## 10. Table Distinguishing Commonly Confused Terms
 
-| Dễ nhầm | Phân biệt đúng |
+| Easily Confused | Accurate Distinction |
 | --- | --- |
-| **JDBC API và JDBC driver** | API là hợp đồng Java; driver là thư viện hiện thực cho DBMS |
-| **DBMS và database** | DBMS là hệ thống quản lý; database là dữ liệu và cấu trúc được quản lý |
-| **`Connection` và connection pool** | `Connection` là đối tượng phiên làm việc; pool quản lý và tái sử dụng nhiều kết nối |
-| **`Statement` và `PreparedStatement`** | `PreparedStatement` hỗ trợ marker và bind giá trị; `Statement` thực thi SQL text |
-| **`PreparedStatement` và `ResultSet`** | Statement gửi lệnh; ResultSet cho phép đọc hàng của kết quả |
-| **SQL `NULL` và Java `null`** | SQL `NULL` có logic ba trị; Java `null` là vắng tham chiếu |
-| **`executeQuery()` và `executeUpdate()`** | Một bên trả `ResultSet`; bên kia trả update count |
-| **`commit()` và `close()`** | Commit xác nhận transaction; close giải phóng/trả kết nối, không thay thế quy tắc commit |
-| **`LocalDateTime` và `Instant`** | Một bên là ngày giờ địa phương chưa gắn zone; bên kia là một thời điểm tuyệt đối |
-| **JDBC và ORM (ví dụ JPA)** | JDBC trực tiếp điều phối SQL/kết nối; ORM quản lý ánh xạ đối tượng–quan hệ ở tầng trừu tượng cao hơn |
+| **JDBC API vs. JDBC driver** | The API is the Java contract; the driver is the DBMS-specific implementation library |
+| **DBMS vs. database** | The DBMS is the management system; the database is the managed data and structure |
+| **`Connection` vs. connection pool** | `Connection` is a session object; the pool manages and reuses multiple connections |
+| **`Statement` vs. `PreparedStatement`** | `PreparedStatement` supports parameter markers and value binding; `Statement` runs raw SQL text |
+| **`PreparedStatement` vs. `ResultSet`** | Statement sends commands; ResultSet reads returned rows |
+| **SQL `NULL` vs. Java `null`** | SQL `NULL` uses three-valued logic; Java `null` is an absent object reference |
+| **`executeQuery()` vs. `executeUpdate()`** | One returns a `ResultSet`; the other returns an update count |
+| **`commit()` vs. `close()`** | Commit confirms a transaction; close releases/returns a connection and does not replace commit rules |
+| **`LocalDateTime` vs. `Instant`** | One is a zone-less local date-time; the other is an absolute point on the timeline |
+| **JDBC vs. ORM (e.g., JPA)** | JDBC coordinates SQL/connections directly; ORM manages object–relational mapping at a higher abstraction level |
 
-JDBC thông thường là API **đồng bộ, chặn luồng** trong quá trình truy cập DB. Không nên hiểu nó đồng nghĩa với cơ chế truy cập không chặn hoặc reactive; những cơ chế đó có API và hợp đồng thực thi riêng.
+JDBC is normally a **synchronous, thread-blocking** API during DB access. Do not equate it with non-blocking or reactive access mechanisms; those have separate APIs and execution contracts.
 
-## 11. Những lỗi nhập môn và cách tìm nguyên nhân
+## 11. Beginner Mistakes and How to Find Root Causes
 
-| Triệu chứng | Câu hỏi kiểm tra đầu tiên |
+| Symptom | First Diagnostic Question |
 | --- | --- |
-| Không thể kết nối DB | URL, host/port, DB đang chạy, quyền mạng và credential có đúng không? |
-| “No suitable driver” | Driver JDBC phù hợp đã có trong runtime/classpath? JDBC URL đúng loại? |
-| Sai số lượng tham số | Có đủ lời gọi `setXxx` với index bắt đầu từ 1? |
-| SQL syntax error | Cú pháp SQL đúng theo DBMS? Có ghép chuỗi vào SQL? |
-| Truy vấn trả 0 hàng | Điều kiện `WHERE`, dữ liệu và transaction hiện tại có đúng? |
-| `ResultSet` không đọc được | Đã gọi `rs.next()` trước `getXxx`? Statement/connection đã bị đóng? |
-| Dữ liệu `NULL` thành `0` | Đã kiểm tra `rs.wasNull()` hoặc dùng kiểu nullable? |
-| `UPDATE` báo thành công nhưng dữ liệu không đổi | Update count thực tế là bao nhiêu, đã commit chưa, đang dùng đúng DB/schema? |
-| Lỗi khi dùng chung connection | Có chia sẻ connection không phù hợp giữa thread/request? Transaction chưa kết thúc? |
-| Hết connection trong pool | Có rò rỉ connection, giao dịch quá dài hoặc pool quá nhỏ so với tải? |
+| Cannot connect to DB | Are URL, host/port, DB server status, network permissions, and credentials correct? |
+| "No suitable driver" | Is the right JDBC driver on the runtime/classpath? Does the JDBC URL prefix match? |
+| Wrong parameter count | Are there enough `setXxx` calls starting at index 1? |
+| SQL syntax error | Is the SQL syntax valid for this DBMS? Was string concatenation used? |
+| Query returns 0 rows | Are the `WHERE` filter, existing data, and current transaction state right? |
+| Cannot read `ResultSet` | Was `rs.next()` called before `getXxx`? Was the statement/connection closed? |
+| `NULL` turns into `0` | Did you check `rs.wasNull()` or use a nullable type? |
+| `UPDATE` succeeds yet data unchanged | What was the actual update count, did it commit, and are you connected to the right DB/schema? |
+| Errors when sharing a connection | Is a connection improperly shared across threads/requests? Is a transaction still open? |
+| Connection pool exhausted | Are connections leaking, transactions running too long, or is the pool too small for load? |
 
-Một số lỗi không nằm ở JDBC: SQL sai logic, index thiếu, bảng chưa có dữ liệu hoặc ràng buộc DB không cho phép thay đổi. Dùng nhật ký có kiểm soát, SQLState, thông tin driver/DBMS và dữ liệu kiểm thử nhỏ để khoanh vùng, thay vì sửa ngẫu nhiên phần Java.
+Some bugs do not lie in JDBC: wrong SQL logic, missing indexes, empty tables, or DB constraints blocking modifications. Use controlled logs, SQLState, driver/DBMS diagnostics, and small test datasets to isolate causes instead of randomly tweaking Java code.
 
-## 12. Bài thực hành tổng hợp: “Sổ khách hàng”
+## 12. Capstone Practice Exercise: "Customer Directory"
 
-Sau khi đọc xong, hãy xây dựng một ứng dụng console hoặc một lớp DAO với bảng `customer` đã tạo ở phần đầu.
+After reading this lesson, build a console application or DAO class for the `customer` table defined at the beginning.
 
-**Yêu cầu tối thiểu:**
+**Minimum requirements:**
 
-1. Kết nối DB bằng driver JDBC tương ứng; lấy URL/user/password từ cấu hình môi trường.
-2. Viết hàm thêm khách hàng bằng `PreparedStatement`, sử dụng tham số cho `id`, `full_name` và `email`.
-3. Viết hàm tìm khách theo `id`, trả kết quả rõ ràng khi không tìm thấy.
-4. Viết hàm đổi email theo `id`; kiểm tra update count để nhận biết bản ghi có tồn tại hay không.
-5. Viết hàm xóa khách theo `id`; thử trường hợp bị ràng buộc FK chặn.
-6. Đảm bảo mọi `Connection`, `PreparedStatement` và `ResultSet` được đóng đúng cách.
-7. Thử input tên `O'Connor` và email chứa ký tự lạ để chắc chắn dữ liệu được bind an toàn.
-8. Thử thực thi hai câu thay đổi trong một transaction; cố ý gây lỗi ở câu sau và kiểm tra rollback.
+1. Connect to the DB using the appropriate JDBC driver; load URL/user/password from environment configuration.
+2. Write a method to insert a customer with `PreparedStatement`, parameterizing `id`, `full_name`, and `email`.
+3. Write a method to find a customer by `id`, returning a clear result when not found.
+4. Write a method to update email by `id`; inspect the update count to detect whether the record exists.
+5. Write a method to delete a customer by `id`; test a case blocked by a foreign key constraint.
+6. Ensure every `Connection`, `PreparedStatement`, and `ResultSet` is closed properly.
+7. Test with input name `O'Connor` and an email with special characters to verify safe binding.
+8. Run two modifying statements in one transaction; intentionally trigger an error on the second statement and verify rollback.
 
-**Tự đánh giá bằng năm câu hỏi:**
+**Self-assessment with five questions:**
 
-1. Vai trò của JDBC API khác JDBC driver ở đâu?
-2. Vì sao `PreparedStatement` giúp ngăn SQL injection nhưng không cho phép dùng `?` để thay tên cột?
-3. `ResultSet` đứng ở đâu trước lần gọi `next()` đầu tiên?
-4. Khi nào cần tắt `autoCommit` và gọi `rollback()`?
-5. Vì sao chương trình cần đóng `Connection` ngay cả khi kết nối đến từ pool?
+1. How does the role of the JDBC API differ from that of the JDBC driver?
+2. Why does `PreparedStatement` help prevent SQL injection, yet not allow `?` to replace a column name?
+3. Where is `ResultSet` positioned before the first `next()` call?
+4. When must you disable `autoCommit` and call `rollback()`?
+5. Why must a program close `Connection` even when it came from a pool?
 
-Nếu trả lời được các câu hỏi này và chạy được bài thực hành, bạn đã có nền tảng để học sâu các chủ đề tiếp theo của JDBC: **driver và kết nối, CRUD và truy vấn nâng cao, ánh xạ kiểu dữ liệu, transaction/isolation, batch, xử lý lỗi, tối ưu hiệu năng và bảo mật**. Các chủ đề nâng cao đều quay lại những thành phần cốt lõi vừa học: SQL, `Connection`, `PreparedStatement`, `ResultSet` và ranh giới transaction.
+If you can answer these questions and run the practice exercise, you have the foundation to dive deeper into upcoming JDBC topics: **drivers and connections, CRUD and advanced querying, data type mapping, transactions/isolation, batching, error handling, performance tuning, and security**. Every advanced topic returns to the core building blocks you just learned: SQL, `Connection`, `PreparedStatement`, `ResultSet`, and transaction boundaries.

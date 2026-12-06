@@ -1,74 +1,74 @@
-# Xây dựng quy tắc về vùng triển khai, mã hóa, nhãn và tài nguyên cho phép
+# Building Rules for Deployment Regions, Encryption, Tags, and Allowed Resources
 
-## Mục tiêu
+## Objectives
 
-Một cấu hình Terraform có thể hợp lệ về cú pháp và vẫn vi phạm tiêu chuẩn của tổ chức: triển khai workload production vào region chưa được phê duyệt, tạo storage không bật encryption, thiếu nhãn owner/cost center hoặc sử dụng loại tài nguyên có chi phí và rủi ro vượt giới hạn. Những yêu cầu này cần được chuyển thành quy tắc có thể kiểm tra tự động trước khi thay đổi được áp dụng.
+A Terraform configuration can be syntactically valid and still violate organizational standards: deploying production workloads into an unapproved region, creating storage without encryption enabled, missing owner/cost center tags, or using resource types whose cost and risk exceed limits. These requirements need to be turned into rules that can be checked automatically before changes are applied.
 
-Policy-as-code giúp mô tả guardrail bằng mã và thực thi nhất quán trên nhiều repository, module hoặc workspace. Terraform vẫn cần validation và precondition ở gần cấu hình để phản hồi lỗi đầu vào sớm; tổ chức có thể dùng Sentinel, Open Policy Agent (OPA), Conftest hoặc policy gate trong CI/CD để kiểm soát các chuẩn chung. Với chi phí, cost estimation và quy tắc về loại/kích cỡ tài nguyên giúp reviewer nhận diện thay đổi tốn kém trước apply.
+Policy-as-code expresses guardrails as code and enforces them consistently across multiple repositories, modules, or workspaces. Terraform still needs validation and preconditions close to the configuration for early input feedback; organizations can use Sentinel, Open Policy Agent (OPA), Conftest, or CI/CD policy gates to enforce shared standards. For costs, cost estimation and resource type/size rules help reviewers identify expensive changes before apply.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Chính sách và chi phí`, bài này tập trung xây dựng quy tắc về region, encryption, tagging và allowlist tài nguyên để mọi thay đổi được kiểm tra trước khi triển khai.
+This lesson belongs to the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module. The module guides hands-on infrastructure management with Terraform and HCL, from providers, resources, and modules to the `plan`/`apply` workflow and dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployments. Within the `Policies and Costs` chapter, this lesson focuses on building rules for regions, encryption, tagging, and resource allowlists so every change is checked before deployment.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Phân biệt validation ở cấp module với policy áp dụng ở cấp tổ chức.
-- Chuyển yêu cầu vùng triển khai, encryption, nhãn và loại tài nguyên thành guardrail có thể kiểm tra.
-- Chọn nơi thực thi policy: Terraform configuration, HCP Terraform policy set hoặc CI policy gate.
-- Đọc plan JSON và nhận biết các giới hạn do unknown values, provider schema và resource type khác nhau.
-- Thiết kế policy advisory và mandatory, cùng quy trình exception có thời hạn.
-- Kết hợp cost estimation, ngưỡng chi phí và review thay đổi lớn.
-- Kiểm thử policy bằng các trường hợp pass, fail và dữ liệu chưa xác định.
-- Tổ chức policy versioning, rollout và audit trong CI/CD.
+- Distinguish module-level validation from organization-wide policies.
+- Translate deployment region, encryption, tagging, and resource type requirements into testable guardrails.
+- Choose where to enforce policies: Terraform configuration, HCP Terraform policy sets, or CI policy gates.
+- Read plan JSON and recognize limitations caused by unknown values, provider schemas, and differing resource types.
+- Design advisory and mandatory policies along with a time-bound exception process.
+- Combine cost estimation, cost thresholds, and review of major changes.
+- Test policies using pass, fail, and unknown-data cases.
+- Organize policy versioning, rollout, and auditing in CI/CD.
 
-## Guardrail là gì và nên đặt ở đâu?
+## What Is a Guardrail and Where Should It Live?
 
-Guardrail là một quy tắc giới hạn những cấu hình hoặc thay đổi được phép triển khai. Một quy tắc tốt có phạm vi rõ, có thể kiểm tra, có owner và định nghĩa hành vi khi không đủ dữ liệu để kết luận.
+A guardrail is a rule that restricts which configurations or changes are permitted for deployment. A good rule has a clear scope, is testable, has an owner, and defines behavior when there is insufficient data to conclude.
 
-Không phải mọi quy tắc đều thuộc cùng một lớp:
+Not all rules belong in the same layer:
 
-| Lớp | Phạm vi | Ví dụ | Vai trò |
+| Layer | Scope | Example | Role |
 |---|---|---|---|
-| Variable validation | Input của module/root module | Region thuộc danh sách module hỗ trợ | Phản hồi lỗi input gần nơi khai báo |
-| Preconditions/postconditions | Điều kiện trước/sau resource hoặc data source | Production phải bật encryption trước khi tạo resource | Bảo vệ bất biến gắn với cấu hình cụ thể |
-| Module design | Resource được tạo bởi module dùng chung | Module storage luôn cấu hình versioning và encryption | Cung cấp mặc định an toàn, giảm khả năng cấu hình sai |
-| Policy-as-code | Nhiều module/repository/workspace | Cấm region không được tổ chức phê duyệt | Thực thi chuẩn chung ở cấp tổ chức |
-| Cost gate | Plan hoặc dữ liệu ước tính chi phí | Yêu cầu approval nếu monthly delta vượt ngưỡng | Đưa tác động tài chính vào quyết định triển khai |
-| Runtime governance | Tài nguyên thực sau triển khai | Theo dõi tag/encryption/drift ngoài Terraform | Phát hiện thay đổi và vi phạm sau apply |
+| Variable validation | Module/root module inputs | Region belongs to the module's supported list | Provide input error feedback close to declaration |
+| Preconditions/postconditions | Pre/post conditions on resources or data sources | Production must enable encryption before creating resource | Protect invariants tied to specific configurations |
+| Module design | Resources created by shared modules | Storage module always configures versioning and encryption | Provide safe defaults, reduce misconfiguration |
+| Policy-as-code | Multiple modules/repositories/workspaces | Prohibit regions not approved by the organization | Enforce shared standards at the organizational level |
+| Cost gate | Plan or cost estimate data | Require approval if monthly delta exceeds threshold | Incorporate financial impact into deployment decisions |
+| Runtime governance | Actual resources after deployment | Monitor tags/encryption/drift outside Terraform | Detect changes and violations after apply |
 
-Validation trong module không thể thay thế policy tổ chức vì một repository có thể bỏ qua module đó hoặc khai báo resource trực tiếp. Ngược lại, policy tổ chức không nên gánh mọi lỗi input đơn giản mà module có thể phát hiện sớm.
+In-module validation cannot replace organizational policies because a repository can bypass that module or declare resources directly. Conversely, organizational policies should not carry every simple input error that a module can catch early.
 
-## Xác định policy từ yêu cầu tổ chức
+## Defining Policies from Organizational Requirements
 
-Trước khi viết Sentinel/OPA, chuyển yêu cầu tự nhiên thành một bảng quy tắc. Ví dụ:
+Before writing Sentinel/OPA, translate natural-language requirements into a rules table. For example:
 
-| Chủ đề | Quy tắc | Phạm vi | Hành vi khi vi phạm |
+| Topic | Rule | Scope | Behavior on Violation |
 |---|---|---|---|
-| Region | Workload production chỉ triển khai tại `ap-southeast-1` hoặc `ap-southeast-2` | Workspace production và mọi resource thuộc phạm vi | Mandatory |
-| Encryption | Storage chứa dữ liệu phải bật encryption bằng key được phê duyệt | Storage resource có hỗ trợ encryption | Mandatory |
-| Tag | Resource phải có `Owner`, `Environment`, `CostCenter` | Resource type hỗ trợ tag | Mandatory; exception có lý do |
-| Resource allowlist | Chỉ dùng resource type và SKU nằm trong danh mục chuẩn | Managed resource do Terraform tạo | Mandatory hoặc advisory theo giai đoạn rollout |
-| Public exposure | Không mở public access nếu chưa có exception | Network/storage/database | Mandatory |
-| Cost | Tăng chi phí dự kiến vượt ngưỡng cần approval | Workspace hoặc môi trường được chỉ định | Approval gate |
+| Region | Production workloads deploy only to `ap-southeast-1` or `ap-southeast-2` | Production workspaces and all resources in scope | Mandatory |
+| Encryption | Storage holding data must enable encryption with an approved key | Encryption-capable storage resources | Mandatory |
+| Tag | Resources must have `Owner`, `Environment`, `CostCenter` | Resource types supporting tags | Mandatory; exceptions require justification |
+| Resource allowlist | Use only resource types and SKUs in the standard catalog | Managed resources created by Terraform | Mandatory or advisory per rollout phase |
+| Public exposure | Do not open public access without an exception | Network/storage/database | Mandatory |
+| Cost | Estimated cost increases above threshold require approval | Designated workspaces or environments | Approval gate |
 
-Mỗi policy cần trả lời:
+Every policy needs to answer:
 
-1. Ai sở hữu và phê duyệt thay đổi quy tắc?
-2. Áp dụng cho môi trường, account, project hay workspace nào?
-3. Dữ liệu kiểm tra lấy từ HCL, plan JSON, policy input hay cost estimate?
-4. Nếu thuộc tính unknown hoặc không có trong schema, xử lý thế nào?
-5. Vi phạm là cảnh báo, chặn apply hay yêu cầu người duyệt?
-6. Exception được cấp bởi ai, có thời hạn bao lâu và lưu audit ở đâu?
+1. Who owns and approves changes to the rule?
+2. Which environments, accounts, projects, or workspaces does it apply to?
+3. Is inspection data taken from HCL, plan JSON, policy input, or cost estimates?
+4. If an attribute is unknown or absent from the schema, how is it handled?
+5. Is a violation a warning, an apply block, or an approval requirement?
+6. Who grants exceptions, how long do they last, and where is the audit trail stored?
 
-Không viết policy trước khi xác định rõ các câu hỏi này. Nếu phạm vi không rõ, một policy có thể chặn nhầm workload hợp lệ hoặc bỏ lọt resource quan trọng.
+Do not write a policy before clearly answering these questions. If the scope is unclear, a policy can mistakenly block valid workloads or let important resources slip through.
 
-## Kiểm soát vùng triển khai
+## Controlling Deployment Regions
 
-### Validation ở cấp module
+### Module-Level Validation
 
-Module có thể kiểm tra input region để developer nhận lỗi sớm:
+A module can check the region input so developers receive errors early:
 
 ```hcl
 variable "deployment_region" {
-  description = "Region được phép cho module này."
+  description = "Allowed region for this module."
   type        = string
 
   validation {
@@ -76,12 +76,12 @@ variable "deployment_region" {
       ["ap-southeast-1", "ap-southeast-2"],
       var.deployment_region
     )
-    error_message = "Chỉ hỗ trợ ap-southeast-1 và ap-southeast-2."
+    error_message = "Only ap-southeast-1 and ap-southeast-2 are supported."
   }
 }
 ```
 
-Root module truyền biến vào provider:
+The root module passes the variable to the provider:
 
 ```hcl
 provider "aws" {
@@ -89,13 +89,13 @@ provider "aws" {
 }
 ```
 
-Validation này bảo vệ contract của module. Nếu một repository khai báo provider/resource bên ngoài module hoặc dùng provider alias khác, validation không tự kiểm soát được toàn bộ cấu hình. Vì vậy, tổ chức cần policy tập trung để kiểm tra region của các workspace và resource thuộc phạm vi.
+This validation protects the module's contract. If a repository declares providers/resources outside the module or uses another provider alias, validation cannot control the entire configuration on its own. Therefore, the organization needs a centralized policy to check regions across workspaces and resources in scope.
 
-### Phân biệt region của provider và region của resource
+### Distinguishing Provider Region from Resource Region
 
-Một số provider chọn region ở provider configuration; một số resource có thuộc tính region riêng hoặc có thể tham chiếu provider alias. Không nên giả định mọi resource đều có field `region`. Policy cần hiểu provider schema/configuration hoặc dùng metadata đã chuẩn hóa từ pipeline.
+Some providers select the region in the provider configuration; some resources have their own region attribute or can reference a provider alias. Do not assume every resource has a `region` field. Policies must understand provider schemas/configurations or use normalized metadata from the pipeline.
 
-Ví dụ cấu hình nhiều region:
+Example multi-region configuration:
 
 ```hcl
 provider "aws" {
@@ -114,19 +114,19 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Policy cần xem resource gắn với provider configuration nào. Chỉ kiểm tra một biến `region` ở root module có thể bỏ sót alias hoặc child module có provider mapping khác.
+A policy needs to inspect which provider configuration a resource is attached to. Checking only a single `region` variable in the root module can miss aliases or child modules with different provider mappings.
 
-### Quy tắc region ở cấp tổ chức
+### Organization-Level Region Rules
 
-Với HCP Terraform, policy set có thể được gắn vào phạm vi workspace/project phù hợp để áp dụng cùng một chuẩn cho nhiều nhóm. Sentinel có thể sử dụng dữ liệu cấu hình và plan theo import được hỗ trợ; OPA/Conftest có thể kiểm tra plan JSON hoặc input đã được chuẩn hóa trong CI. Cần chọn đúng dữ liệu để xác định provider configuration và resource location.
+With HCP Terraform, a policy set can be attached to the appropriate workspace/project scope to apply the same standard across multiple teams. Sentinel can use configuration and plan data via supported imports; OPA/Conftest can inspect plan JSON or normalized input in CI. Choose the right data to determine provider configurations and resource locations.
 
-Không nên viết một policy chỉ tìm chuỗi region trong toàn bộ JSON hoặc source code. Cách đó có thể khớp nhầm comment, biến không được dùng hoặc một resource không liên quan. Policy phải kiểm tra giá trị có liên hệ với resource/provider thực sự được plan.
+Do not write a policy that simply searches for a region string across the entire JSON or source code. That approach can falsely match comments, unused variables, or an unrelated resource. A policy must check values associated with the resources/providers actually being planned.
 
-## Bắt buộc encryption
+## Enforcing Encryption
 
-Encryption policy nên gắn với loại dữ liệu và resource. Ví dụ, storage chứa log hoặc backup cần encryption at rest bằng key được phê duyệt; database có thể cần encryption khi lưu và khi truyền; object storage có thể cần cả encryption, versioning và public access block.
+Encryption policies should be tied to data and resource types. For example, storage holding logs or backups needs encryption at rest with an approved key; databases may need encryption both at rest and in transit; object storage may need encryption, versioning, and a public access block.
 
-Ví dụ cấu hình S3 bucket và server-side encryption bằng KMS:
+Example configuration for an S3 bucket and server-side encryption using KMS:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -155,45 +155,45 @@ resource "aws_s3_bucket_public_access_block" "logs" {
 }
 ```
 
-Ví dụ minh họa cấu hình AWS provider; cần kiểm tra phiên bản provider và yêu cầu của dịch vụ. Policy có thể yêu cầu encryption resource tương ứng, thuật toán được phép và key thuộc danh mục tổ chức. Không nên chỉ kiểm tra `encrypted = true` chung chung nếu provider dùng nhiều resource/field khác nhau.
+This example illustrates AWS provider configuration; check the provider version and service requirements. A policy can require the corresponding encryption resource, allowed algorithms, and a key belonging to the organization's catalog. Do not just check `encrypted = true` generically if providers use different resources/fields.
 
-### Encryption không chỉ là một boolean
+### Encryption Is More Than a Boolean
 
-Một policy encryption đầy đủ có thể cần xác minh:
+A complete encryption policy may need to verify:
 
-- Resource có bật encryption at rest hay không.
-- Thuật toán hoặc loại key có nằm trong danh sách cho phép không.
-- Key có thuộc account/project/region được phê duyệt không.
-- Key policy có cho workload cần thiết sử dụng không.
-- Rotation và lifecycle của key có đáp ứng chuẩn không.
-- Public access và transport encryption có được kiểm soát riêng không.
+- Whether the resource has encryption at rest enabled.
+- Whether the algorithm or key type is in the allowed list.
+- Whether the key belongs to an approved account/project/region.
+- Whether the key policy permits the required workload to use it.
+- Whether key rotation and lifecycle meet standards.
+- Whether public access and transport encryption are controlled separately.
 
-Encryption at rest không thay thế TLS, access control hoặc quản lý key. Policy cần phân biệt các yêu cầu đó thay vì gộp chúng thành một điều kiện duy nhất.
+Encryption at rest does not replace TLS, access control, or key management. Policies should separate those requirements rather than collapsing them into a single condition.
 
-### Phát hiện cấu hình encryption không đầy đủ
+### Detecting Incomplete Encryption Configurations
 
-Khi kiểm tra plan, một resource có thể chưa có thuộc tính encryption trong `change.after` vì resource/provider biểu diễn encryption bằng resource liên kết riêng. Ví dụ S3 encryption có thể là một resource độc lập gắn với bucket. Policy phải kiểm tra cả resource liên quan và quan hệ giữa chúng, hoặc kiểm tra cấu hình cấp account nếu dịch vụ áp dụng default encryption.
+When inspecting a plan, a resource might not have an encryption attribute in `change.after` because the resource/provider represents encryption via a separate linked resource. For example, S3 encryption can be an independent resource attached to the bucket. The policy must inspect both the related resource and the relationship between them, or check account-level settings if the service applies default encryption.
 
-Không kết luận storage an toàn chỉ vì không thấy field `encrypted = false`. Trường bị thiếu hoặc unknown cần được xử lý theo schema cụ thể và policy phải có test chứng minh trường hợp đó.
+Do not conclude storage is safe simply because `encrypted = false` is absent. Missing or unknown fields must be handled according to the specific schema, and the policy must have tests proving that case.
 
-## Bắt buộc nhãn (tags/labels)
+## Enforcing Tags (Tags/Labels)
 
-Nhãn giúp xác định owner, môi trường, chi phí và mục đích của tài nguyên. Một bộ nhãn phổ biến:
+Tags help identify a resource's owner, environment, cost, and purpose. A common tag set:
 
-| Nhãn | Mục đích | Ví dụ |
+| Tag | Purpose | Example |
 |---|---|---|
-| `Owner` | Nhóm hoặc cá nhân chịu trách nhiệm | `platform-team` |
-| `Environment` | Môi trường | `dev`, `staging`, `prod` |
-| `CostCenter` | Mã phân bổ chi phí | `CC-042` |
-| `Application` | Dịch vụ sử dụng tài nguyên | `orders-api` |
-| `ManagedBy` | Công cụ quản lý | `terraform` |
-| `DataClassification` | Mức phân loại dữ liệu | `internal`, `confidential` |
+| `Owner` | Accountable team or individual | `platform-team` |
+| `Environment` | Environment | `dev`, `staging`, `prod` |
+| `CostCenter` | Cost allocation code | `CC-042` |
+| `Application` | Service using the resource | `orders-api` |
+| `ManagedBy` | Management tool | `terraform` |
+| `DataClassification` | Data classification level | `internal`, `confidential` |
 
-Không dùng tag để chứa password, token, email cá nhân hoặc dữ liệu nhạy cảm. Tag thường được hiển thị qua API, billing export, inventory và công cụ quản trị.
+Do not use tags to store passwords, tokens, personal emails, or sensitive data. Tags are commonly exposed via APIs, billing exports, inventories, and management tools.
 
-### Gắn default tags bằng provider
+### Applying Default Tags via the Provider
 
-AWS provider hỗ trợ `default_tags` để thêm nhãn mặc định vào resource tương thích:
+The AWS provider supports `default_tags` to add default tags to compatible resources:
 
 ```hcl
 provider "aws" {
@@ -210,9 +210,9 @@ provider "aws" {
 }
 ```
 
-Default tags giảm lặp lại trong resource blocks nhưng không bảo đảm mọi loại resource đều hỗ trợ tags hoặc mọi tag value đều hợp lệ. Một số resource/provider có ngoại lệ, tag có thể bị override và module có thể dùng provider alias khác. Policy tập trung vẫn cần kiểm tra các resource type có hỗ trợ tag.
+Default tags reduce repetition in resource blocks but do not guarantee that every resource type supports tags or that every tag value is valid. Some resources/providers have exceptions, tags can be overridden, and modules may use different provider aliases. Centralized policies still need to check taggable resource types.
 
-### Kiểm tra input tag ở module
+### Checking Tag Inputs in Modules
 
 ```hcl
 variable "owner" {
@@ -220,7 +220,7 @@ variable "owner" {
 
   validation {
     condition     = length(trimspace(var.owner)) > 0
-    error_message = "owner không được để trống."
+    error_message = "owner must not be empty."
   }
 }
 
@@ -229,43 +229,43 @@ variable "environment" {
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 }
 ```
 
-Validation bảo đảm input của module có giá trị hợp lệ. Policy-as-code có thể kiểm tra tag thực tế trong plan để phát hiện resource không nhận default tags, bị override hoặc được tạo ngoài module chuẩn.
+Validation ensures module inputs have valid values. Policy-as-code can inspect actual tags in the plan to catch resources that did not receive default tags, were overridden, or were created outside standard modules.
 
-## Allowlist và denylist tài nguyên
+## Resource Allowlists and Denylists
 
-Resource allowlist xác định loại resource, SKU, instance class hoặc dịch vụ được phép sử dụng. Ví dụ tổ chức có thể chỉ cho phép:
+A resource allowlist defines which resource types, SKUs, instance classes, or services are permitted. For example, an organization may only allow:
 
-- Managed database thuộc các engine đã phê duyệt.
-- Instance class có kích thước và hiệu năng phù hợp.
-- Storage class có encryption và lifecycle policy.
-- Network resource theo kiến trúc hub-and-spoke.
-- Dịch vụ có audit log và backup phù hợp.
+- Managed databases on approved engines.
+- Instance classes with appropriate size and performance.
+- Storage classes with encryption and lifecycle policies.
+- Network resources following a hub-and-spoke architecture.
+- Services with appropriate audit logging and backup.
 
-Denylist thường dùng để cấm rõ những loại tài nguyên hoặc cấu hình có rủi ro cao. Tuy nhiên, denylist dễ bỏ sót loại mới khi provider bổ sung resource. Allowlist có tính fail-closed tốt hơn nhưng cần quy trình cập nhật khi có resource type mới.
+Denylists are typically used to explicitly forbid high-risk resource types or configurations. However, denylists easily miss new types as providers add resources. Allowlists provide better fail-closed behavior, though they require an update process when new resource types are needed.
 
-### Phạm vi allowlist
+### Allowlist Scope
 
-| Loại quy tắc | Ví dụ | Dữ liệu cần kiểm tra |
+| Rule Type | Example | Data to Inspect |
 |---|---|---|
-| Resource type | Chỉ cho phép `aws_s3_bucket`, `aws_iam_role` và một số type đã duyệt | `resource_changes[].type` và `mode` |
-| Instance/SKU | Chỉ cho phép instance family được chuẩn hóa | Thuộc tính `instance_type` hoặc SKU cụ thể |
-| Image | Chỉ dùng image/AMI từ publisher được phê duyệt | ID, owner, metadata hoặc data source result |
-| Network exposure | Không cho phép ingress `0.0.0.0/0` trên port quản trị | Rule và nested ingress attributes |
-| Region | Chỉ cho phép region trong danh sách | Provider configuration/resource location đã resolve |
-| Encryption key | Chỉ dùng key ARN thuộc account/region được duyệt | KMS key reference và resource relationship |
+| Resource type | Allow only `aws_s3_bucket`, `aws_iam_role`, and select approved types | `resource_changes[].type` and `mode` |
+| Instance/SKU | Allow only standardized instance families | `instance_type` or specific SKU attribute |
+| Image | Use only images/AMIs from approved publishers | ID, owner, metadata, or data source result |
+| Network exposure | Disallow `0.0.0.0/0` ingress on administrative ports | Rules and nested ingress attributes |
+| Region | Allow only listed regions | Resolved provider configuration/resource location |
+| Encryption key | Use only key ARNs in approved accounts/regions | KMS key references and resource relationships |
 
-Allowlist cần tính đến resource type do module bên thứ ba tạo ra, data source, ephemeral resource và resource được import. Xác định rõ policy áp dụng cho managed resource, data source hay cả hai.
+Allowlists must account for resource types created by third-party modules, data sources, ephemeral resources, and imported resources. Clearly define whether a policy applies to managed resources, data sources, or both.
 
-## Policy-as-code với OPA/Conftest
+## Policy-as-Code with OPA/Conftest
 
-OPA có thể kiểm tra Terraform plan JSON được tạo từ saved plan. Quy trình phổ biến là tạo plan, xuất JSON bằng `terraform show -json`, rồi đưa JSON vào policy engine. Plan JSON có thể chứa thông tin nhạy cảm; lưu và xử lý file như artifact bảo mật.
+OPA can inspect Terraform plan JSON generated from a saved plan. A common workflow is to create a plan, export JSON with `terraform show -json`, and pass the JSON to the policy engine. Plan JSON can contain sensitive information; store and handle the file as a security artifact.
 
-Ví dụ policy Rego minh họa allowlist cho managed resource được tạo mới:
+Example Rego policy illustrating an allowlist for newly created managed resources:
 
 ```rego
 package terraform.guardrails
@@ -283,15 +283,15 @@ deny contains msg if {
   rc.mode == "managed"
   rc.change.actions[_] == "create"
   not allowed_resource_types[rc.type]
-  msg := sprintf("Resource type %q chưa nằm trong allowlist", [rc.type])
+  msg := sprintf("Resource type %q is not in the allowlist", [rc.type])
 }
 ```
 
-Policy này chỉ minh họa việc kiểm tra resource type tạo mới. Trong môi trường thực, tổ chức cần quyết định cách xử lý update, replace, import, module address, provider source và các resource type ngoại lệ. Một allowlist cứng có thể chặn cả resource mới hợp lệ; cần quy trình review để cập nhật danh sách.
+This policy only illustrates checking newly created resource types. In a real environment, the organization needs to decide how to handle updates, replacements, imports, module addresses, provider sources, and exception resource types. A rigid allowlist can block valid new resources; a review process is needed to update the list.
 
-### Policy yêu cầu tag
+### Policy Requiring Tags
 
-Ví dụ kiểm tra tag `Owner` và `CostCenter` cho resource type hỗ trợ thuộc tính `tags`:
+Example checking `Owner` and `CostCenter` tags for resource types supporting the `tags` attribute:
 
 ```rego
 package terraform.guardrails
@@ -309,7 +309,7 @@ deny contains msg if {
   rc.type in tagged_resource_types
   tags := object.get(rc.change.after, "tags", {})
   not object.get(tags, "Owner", "")
-  msg := sprintf("%s thiếu tag Owner", [rc.address])
+  msg := sprintf("%s is missing the Owner tag", [rc.address])
 }
 
 deny contains msg if {
@@ -319,85 +319,85 @@ deny contains msg if {
   rc.type in tagged_resource_types
   tags := object.get(rc.change.after, "tags", {})
   not object.get(tags, "CostCenter", "")
-  msg := sprintf("%s thiếu tag CostCenter", [rc.address])
+  msg := sprintf("%s is missing the CostCenter tag", [rc.address])
 }
 ```
 
-Đây là Rego v1 minh họa; cần kiểm tra cú pháp theo phiên bản OPA đang chạy và schema plan JSON thực tế. Policy cần mở rộng cho update/replace theo yêu cầu. Với resource có tag unknown trong plan, `after` có thể chưa cung cấp giá trị; hãy xác định rõ fail-closed, yêu cầu review hay cho phép một exception có kiểm soát.
+This is illustrative Rego v1; verify syntax against your running OPA version and actual plan JSON schema. Policies should be extended to update/replace as required. For resources with unknown tags in the plan, `after` may not provide values yet; clearly decide between fail-closed, requiring review, or permitting a controlled exception.
 
-### Unknown values và xử lý an toàn
+### Unknown Values and Safe Handling
 
-Terraform plan có thể chứa thuộc tính chưa biết cho tới apply. Plan JSON cung cấp thông tin `after_unknown` để biểu diễn những phần chưa xác định. Không nên coi giá trị unknown là giá trị hợp lệ hoặc mặc định pass.
+A Terraform plan may contain attributes that remain unknown until apply. Plan JSON provides `after_unknown` information to represent undetermined fields. Never treat an unknown value as valid or pass by default.
 
-Với từng policy:
+For each policy:
 
-- Nếu thuộc tính quan trọng phải biết trước apply, fail closed hoặc yêu cầu approval bổ sung.
-- Nếu giá trị chỉ được provider tạo sau apply, kiểm tra bằng postcondition/runtime policy phù hợp.
-- Nếu resource type không có thuộc tính đó, dùng schema-aware exception thay vì bỏ qua mọi resource.
-- Nếu policy không đủ dữ liệu để kết luận, trả trạng thái `indeterminate`/review theo khả năng engine, không giả mạo kết quả pass.
+- If a critical attribute must be known before apply, fail closed or require additional approval.
+- If a value is only generated by the provider after apply, verify it using an appropriate postcondition/runtime policy.
+- If a resource type does not have that attribute, use a schema-aware exception instead of skipping all resources.
+- If the policy lacks sufficient data to conclude, return an `indeterminate`/review status per engine capability rather than faking a pass result.
 
-Policy engine cần được test bằng plan có known, unknown, null, thiếu field và nested object. Đây là các trường hợp thường làm policy viết đơn giản hoạt động sai.
+Policy engines should be tested with plans containing known, unknown, null, missing fields, and nested objects. These are the cases that commonly cause simply written policies to misbehave.
 
-## Sentinel trong HCP Terraform và Terraform Enterprise
+## Sentinel in HCP Terraform and Terraform Enterprise
 
-Sentinel là policy-as-code framework có thể được tích hợp vào quy trình run của HCP Terraform/Terraform Enterprise. Policy có thể sử dụng dữ liệu từ plan, cấu hình và run context qua các import được hỗ trợ, chẳng hạn `tfplan/v2`, `tfconfig/v2` và `tfrun`.
+Sentinel is a policy-as-code framework that can be integrated into the run workflow of HCP Terraform/Terraform Enterprise. Policies can use data from plans, configurations, and run context via supported imports such as `tfplan/v2`, `tfconfig/v2`, and `tfrun`.
 
-Một policy set có thể áp dụng cho nhiều workspace theo phạm vi organization/project/workspace tùy cấu hình và quyền của gói dịch vụ. Điều này giúp nhóm platform duy trì cùng một chuẩn region, encryption, tags và resource type mà không cần sao chép logic vào mọi repository.
+A policy set can be applied to multiple workspaces at organization/project/workspace scope depending on configuration and service tier entitlements. This helps platform teams maintain consistent region, encryption, tag, and resource type standards without duplicating logic across every repository.
 
-Mức enforcement thường gồm:
+Enforcement levels typically include:
 
-- **Advisory:** báo vi phạm để nhóm biết; tùy cấu hình, run có thể tiếp tục.
-- **Soft-mandatory:** chặn theo mặc định nhưng có cơ chế override bởi người có quyền phù hợp.
-- **Hard-mandatory:** không cho phép override thông thường; cần sửa cấu hình hoặc policy theo quy trình quản trị.
+- **Advisory:** reports violations so teams are aware; depending on configuration, the run may continue.
+- **Soft-mandatory:** blocks by default but provides an override mechanism for authorized users.
+- **Hard-mandatory:** does not allow normal overrides; the configuration or policy must be fixed through the governance process.
 
-Tên mức enforcement và khả năng override phụ thuộc nền tảng/phiên bản. Không nên dựa vào tên gọi trong tài liệu nội bộ; hãy xác minh chính sách đang cấu hình trên organization và kiểm tra ai có quyền override.
+Enforcement level names and override capabilities depend on the platform/version. Do not rely solely on names in internal docs; verify the policies configured in your organization and check who holds override permissions.
 
-Sentinel policy có thể kiểm tra resource actions, thuộc tính sau plan, cấu hình provider và run metadata. Cần chọn đúng import và cấu trúc dữ liệu; không giả định `tfplan/v2` luôn có đầy đủ giá trị của mọi thuộc tính provider.
+Sentinel policies can inspect resource actions, post-plan attributes, provider configurations, and run metadata. Choose the right imports and data structures; do not assume `tfplan/v2` always contains complete values for every provider attribute.
 
-## Kiểm soát chi phí bằng cost estimation
+## Controlling Costs with Cost Estimation
 
-Policy về vùng, encryption và tags giảm rủi ro vận hành; policy chi phí giúp phát hiện thay đổi làm tăng chi phí trước khi apply. Cost estimation có thể cung cấp ước tính chi phí hàng tháng hoặc mức thay đổi dự kiến dựa trên resource trong plan và dữ liệu pricing được hỗ trợ.
+Region, encryption, and tag policies reduce operational risk; cost policies help catch changes that increase spend before apply. Cost estimation can provide an estimated monthly cost or expected delta based on resources in the plan and supported pricing data.
 
-Ước tính không phải hóa đơn thực tế. Chi phí thực tế còn phụ thuộc thời gian chạy, traffic, I/O, data transfer, storage growth, discount, reserved capacity, license, region pricing và cách sử dụng dịch vụ. Resource hoặc thuộc tính không được công cụ hỗ trợ có thể không xuất hiện đầy đủ trong estimate.
+An estimate is not an actual bill. Actual costs also depend on runtime duration, traffic, I/O, data transfer, storage growth, discounts, reserved capacity, licenses, regional pricing, and how services are used. Unsupported resources or attributes may not appear fully in the estimate.
 
-### Các loại ngưỡng chi phí
+### Types of Cost Thresholds
 
-| Ngưỡng | Ý nghĩa | Cách xử lý |
+| Threshold | Meaning | Handling |
 |---|---|---|
-| Absolute monthly estimate | Tổng chi phí ước tính sau thay đổi vượt mức cho môi trường | Yêu cầu reviewer/owner xác nhận |
-| Monthly delta | Chi phí tăng thêm so với trạng thái trước | Mandatory approval khi vượt ngưỡng |
-| Resource-level limit | Một resource type/SKU có chi phí cao hơn chuẩn | Cấm hoặc yêu cầu exception |
-| Environment budget | Tổng ngân sách được phân bổ cho workspace/project | Chặn triển khai hoặc escalates theo chính sách |
-| Cost anomaly | Estimate tăng bất thường so với lịch sử | Yêu cầu phân tích nguyên nhân |
+| Absolute monthly estimate | Total estimated cost after the change exceeds the environment limit | Require reviewer/owner confirmation |
+| Monthly delta | Additional cost compared to the previous state | Mandatory approval when threshold is exceeded |
+| Resource-level limit | A resource type/SKU has higher cost than standard | Prohibit or require an exception |
+| Environment budget | Total budget allocated to the workspace/project | Block deployment or escalate per policy |
+| Cost anomaly | Estimate increases abnormally compared to history | Require root-cause analysis |
 
-Ví dụ chính sách tham khảo:
+Reference policy examples:
 
-- Development: tăng chi phí dự kiến trên 200 USD/tháng cần team owner duyệt.
-- Staging: không tạo resource GPU hoặc database tier lớn nếu chưa có exception.
-- Production: mọi thay đổi làm tăng trên 1.000 USD/tháng cần finance/platform approval.
-- Tài nguyên không có estimate đáng tin cậy phải được đánh dấu để review thủ công.
+- Development: estimated cost increase above 200 USD/month requires team owner approval.
+- Staging: do not create GPU resources or large database tiers without an exception.
+- Production: any change increasing cost by more than 1,000 USD/month requires finance/platform approval.
+- Resources without a reliable estimate must be flagged for manual review.
 
-Các số trên chỉ là ví dụ. Mỗi tổ chức cần chọn ngưỡng theo ngân sách, đơn vị tiền tệ, mô hình chargeback và mức rủi ro.
+These numbers are examples only. Each organization must choose thresholds based on its budget, currency, chargeback model, and risk tolerance.
 
-### Cost estimation và budget không giống nhau
+### Cost Estimation and Budgets Are Not the Same
 
-Cost estimation dự báo tác động của plan. Budget/actual cost theo dõi chi tiêu thực tế trong account hoặc billing system. Một plan có estimate thấp vẫn có thể tạo chi phí lớn nếu workload scale, traffic tăng hoặc lưu trữ tích lũy.
+Cost estimation forecasts the impact of a plan. Budgets/actual costs track real spending in an account or billing system. A plan with a low estimate can still incur high costs if workload scale, traffic, or storage accumulation grows.
 
-Kết hợp các lớp:
+Combine the layers:
 
-1. Plan cost estimation để phát hiện thay đổi trước apply.
-2. Policy giới hạn loại resource/SKU và kích thước không được phép.
-3. Budget alert theo account/project để theo dõi chi tiêu thực tế.
-4. Tag `CostCenter`, `Application`, `Environment` để phân bổ chi phí.
-5. Review định kỳ và anomaly detection sau triển khai.
+1. Plan cost estimation to detect changes before apply.
+2. Policies restricting disallowed resource types/SKUs and sizes.
+3. Account/project budget alerts to monitor actual spend.
+4. `CostCenter`, `Application`, and `Environment` tags for cost allocation.
+5. Periodic reviews and anomaly detection after deployment.
 
-### Khi estimate thiếu dữ liệu
+### When Estimate Data Is Missing
 
-Nếu cost estimation không hỗ trợ resource hoặc thiếu input, không coi mức estimate bằng 0 là chi phí bằng 0. Đánh dấu resource là chưa ước tính được, yêu cầu owner đánh giá bằng pricing calculator hoặc dữ liệu billing phù hợp. Với thay đổi lớn, cần ghi assumptions và phạm vi estimate để reviewer hiểu giới hạn.
+If cost estimation does not support a resource or lacks inputs, do not treat a 0 estimate as zero cost. Mark the resource as unestimated and require the owner to evaluate it using a pricing calculator or appropriate billing data. For major changes, document assumptions and estimate scope so reviewers understand the limitations.
 
-## Kết hợp policy và cost gate trong pipeline
+## Combining Policy and Cost Gates in a Pipeline
 
-Một pipeline có thể tổ chức như sau:
+A pipeline can be organized as follows:
 
 ```text
 Pull request
@@ -429,141 +429,141 @@ Human review and apply
 Post-deploy compliance and cost monitoring
 ```
 
-PR không tin cậy không nên được cấp credential production hoặc quyền đọc state chỉ để tạo plan. Tạo plan trong trusted context theo ranh giới bảo mật của tổ chức, hoặc dùng sandbox không chứa dữ liệu production. Plan JSON và cost artifact có thể chứa metadata nhạy cảm; bảo vệ chúng như artifact nội bộ.
+Untrusted PRs should not be given production credentials or state read permissions just to generate a plan. Generate plans in a trusted context within the organization's security boundary, or use a sandbox containing no production data. Plan JSON and cost artifacts may contain sensitive metadata; protect them as internal artifacts.
 
-### Cổng kiểm soát cần có
+### Essential Control Gates
 
-- Static validation phát hiện lỗi cấu hình cơ bản.
-- Policy gate kiểm tra chuẩn organization.
-- Cost gate yêu cầu review khi estimate vượt ngưỡng.
-- Approval gắn với commit, plan và workspace cụ thể.
-- Apply chỉ dùng plan đã được duyệt và state còn phù hợp.
-- Runtime compliance kiểm tra drift hoặc vi phạm xuất hiện sau apply.
+- Static validation catches basic configuration errors.
+- Policy gate checks organizational standards.
+- Cost gate requires review when estimates exceed thresholds.
+- Approvals are tied to a specific commit, plan, and workspace.
+- Apply uses only the approved plan and still-valid state.
+- Runtime compliance checks for drift or violations appearing after apply.
 
-Không để cùng một workflow tự đánh giá policy, tự cấp exception và tự apply production mà không có separation of duties nếu tổ chức yêu cầu phê duyệt độc lập.
+Do not allow the same workflow to evaluate policies, grant its own exceptions, and apply to production without separation of duties if the organization requires independent approval.
 
-## Advisory, mandatory và exception governance
+## Advisory, Mandatory, and Exception Governance
 
-Không phải policy nào cũng nên bắt đầu ở chế độ chặn. Khi tổ chức chưa có inventory đầy đủ, có thể triển khai advisory để đo tỷ lệ vi phạm và tìm ngoại lệ hợp lệ. Sau khi chuẩn hóa dữ liệu và test policy, chuyển các quy tắc quan trọng sang mandatory theo lộ trình.
+Not every policy should start in blocking mode. When an organization lacks a complete inventory, it can deploy in advisory mode to measure violation rates and identify valid exemptions. After standardizing data and testing the policy, promote critical rules to mandatory on a schedule.
 
-| Giai đoạn | Cách làm | Mục đích |
+| Phase | Approach | Purpose |
 |---|---|---|
-| Discover | Chạy advisory, thu thập vi phạm | Hiểu hiện trạng và resource legacy |
-| Normalize | Bổ sung tag, module, provider defaults và owner | Chuẩn hóa dữ liệu để policy có thể đánh giá |
-| Pilot | Mandatory trên nhóm workspace thử nghiệm | Kiểm chứng tác động và quy trình exception |
-| Enforce | Mandatory theo môi trường/phạm vi | Bảo đảm quy tắc được thực thi |
-| Review | Đánh giá false positive, exception và policy version | Duy trì độ chính xác và phù hợp |
+| Discover | Run advisory, collect violations | Understand current state and legacy resources |
+| Normalize | Add tags, modules, provider defaults, and owners | Standardize data so policies can evaluate cleanly |
+| Pilot | Mandatory on a pilot group of workspaces | Validate impact and exception workflow |
+| Enforce | Mandatory per environment/scope | Ensure rules are enforced |
+| Review | Evaluate false positives, exceptions, and policy versions | Maintain accuracy and relevance |
 
-### Exception có kiểm soát
+### Controlled Exceptions
 
-Một số workload có thể cần region đặc biệt, public endpoint, resource type mới hoặc thời gian migration chưa đáp ứng encryption. Exception cần có:
+Some workloads may need a special region, public endpoint, new resource type, or migration period before meeting encryption standards. An exception needs:
 
-- Resource address hoặc phạm vi workspace cụ thể.
-- Policy được miễn và lý do nghiệp vụ.
-- Rủi ro đã đánh giá cùng biện pháp bù trừ.
-- Owner chịu trách nhiệm và người phê duyệt.
-- Ticket/record liên kết.
-- Thời điểm bắt đầu và ngày hết hạn.
-- Điều kiện đóng exception và cách kiểm tra sau đó.
+- Specific resource address or workspace scope.
+- Policy being exempted and business justification.
+- Assessed risk along with compensating controls.
+- Accountable owner and approver.
+- Linked ticket/record.
+- Start time and expiration date.
+- Closing criteria and post-expiry verification method.
 
-Không tạo exception toàn organization khi chỉ một resource cần miễn. Không dùng biến `skip_policy = true` do chính PR kiểm soát để tự bỏ qua guardrail. Ngoại lệ phải được cấp từ nguồn tin cậy và có audit trail.
+Do not create an organization-wide exception when only one resource needs exemption. Do not use a `skip_policy = true` variable controlled by the PR itself to bypass guardrails. Exceptions must be issued from a trusted source and have an audit trail.
 
-## Kiểm thử policy
+## Testing Policies
 
-Policy là mã và cần test trước khi áp dụng mandatory. Một bộ test nên có:
+Policies are code and need testing before mandatory enforcement. A test suite should include:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Region nằm trong allowlist | Pass |
-| Region ngoài allowlist | Deny hoặc approval theo policy |
-| Resource có encryption và key hợp lệ | Pass |
-| Resource thiếu encryption | Deny |
-| Resource có tag Owner/CostCenter đầy đủ | Pass |
-| Resource thiếu tag bắt buộc | Deny |
-| Resource type trong allowlist | Pass |
-| Resource type chưa được duyệt | Deny hoặc review |
-| Plan có unknown ở thuộc tính quan trọng | Fail closed hoặc indeterminate theo thiết kế |
-| Resource type không hỗ trợ tags/encryption | Áp dụng exception theo schema đã định nghĩa |
-| Resource bị replace hoặc import | Được kiểm tra theo action/mode policy đã quy định |
-| Cost estimate vượt ngưỡng | Yêu cầu approval hoặc deny theo policy |
-| Cost estimate không có dữ liệu | Review thủ công, không coi là zero cost |
+| Region within allowlist | Pass |
+| Region outside allowlist | Deny or approval per policy |
+| Resource with encryption and valid key | Pass |
+| Resource missing encryption | Deny |
+| Resource with complete Owner/CostCenter tags | Pass |
+| Resource missing required tags | Deny |
+| Resource type in allowlist | Pass |
+| Unapproved resource type | Deny or review |
+| Plan with unknown in critical attribute | Fail closed or indeterminate by design |
+| Resource type not supporting tags/encryption | Apply schema-defined exception |
+| Replaced or imported resource | Checked per policy-defined action/mode |
+| Cost estimate above threshold | Require approval or deny per policy |
+| Cost estimate missing data | Manual review, do not treat as zero cost |
 
-Với OPA, dùng test file Rego và các plan JSON fixture đã làm sạch. Với Sentinel, dùng bộ test phù hợp với imports và mock data của framework. Không đưa secret thật hoặc raw production state vào fixture policy.
+With OPA, use Rego test files and sanitized plan JSON fixtures. With Sentinel, use the test suite compatible with the framework's imports and mock data. Never place real secrets or raw production state into policy fixtures.
 
-### Test false positive và false negative
+### Testing False Positives and False Negatives
 
-- False positive: policy chặn resource hợp lệ do thiếu schema exception hoặc đọc sai provider alias.
-- False negative: policy bỏ qua resource vì field unknown, resource type chưa nằm trong danh sách kiểm tra hoặc chỉ kiểm tra action create mà bỏ update/replace.
+- False positive: policy blocks a valid resource due to a missing schema exception or misreading a provider alias.
+- False negative: policy skips a resource because a field is unknown, the resource type is not in the check list, or it checks only the create action while ignoring update/replace.
 
-Review cả hai loại trước khi chuyển mandatory. Theo dõi policy failure theo workspace, resource type, policy version và exception reason để phát hiện quy tắc không còn phù hợp.
+Review both categories before switching to mandatory. Track policy failures by workspace, resource type, policy version, and exception reason to detect rules that are no longer appropriate.
 
-## Quản lý policy như một sản phẩm nội bộ
+## Managing Policies as an Internal Product
 
-Policy cần versioning và quy trình phát hành tương tự module Terraform:
+Policies need versioning and a release process similar to Terraform modules:
 
-- Lưu source policy trong repository được bảo vệ.
-- Pin phiên bản policy bundle hoặc policy set khi có thể.
-- Review thay đổi bởi platform/security owner.
-- Có test fixture và expected result cho mỗi policy.
-- Phát hành advisory trước khi enforce nếu ảnh hưởng rộng.
-- Ghi version policy vào run metadata/audit.
-- Có rollback policy version nếu phát hiện false positive nghiêm trọng.
-- Công bố cách yêu cầu exception và người liên hệ.
+- Store policy sources in a protected repository.
+- Pin policy bundle or policy set versions when possible.
+- Require changes to be reviewed by platform/security owners.
+- Maintain test fixtures and expected results for each policy.
+- Release in advisory mode before enforcing if impact is broad.
+- Record policy version in run metadata/audit logs.
+- Have a policy version rollback procedure if severe false positives occur.
+- Publish how to request an exception and who to contact.
 
-Không thay đổi policy mandatory trực tiếp mà không có thông báo và đánh giá impact. Một policy lỗi có thể chặn nhiều team cùng lúc hoặc cho phép một thay đổi nguy hiểm lọt qua.
+Do not modify mandatory policies directly without notice and impact assessment. A broken policy can block multiple teams at once or let a dangerous change slip through.
 
-## Lỗi thường gặp và cách xử lý
+## Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Region ngoài danh sách vẫn được plan | Chỉ validate một biến hoặc bỏ sót provider alias | Kiểm tra provider configuration và resource mapping trong plan/config |
-| Policy encryption không phát hiện bucket thiếu mã hóa | Encryption được khai báo bằng resource liên kết hoặc default account setting | Kiểm tra relationship và schema resource phù hợp |
-| Tag có trong provider default nhưng policy vẫn báo thiếu | Resource type không hỗ trợ tag, provider alias khác hoặc tag bị override | Kiểm tra schema, provider mapping và planned tags; thêm exception có căn cứ |
-| Policy chặn resource legacy | Allowlist chỉ xét create hoặc chưa có migration exception | Phân loại create/update/delete/replace và triển khai advisory/pilot |
-| Unknown value bị coi là pass | Policy chỉ kiểm tra giá trị đã biết, không xét `after_unknown` | Thêm trạng thái indeterminate/fail-closed cho thuộc tính quan trọng |
-| OPA policy đọc sai field | Plan JSON schema hoặc nested attribute khác dự kiến | Dùng fixture đúng Terraform/provider version và test từng resource type |
-| Cost estimate bằng 0 dù resource tốn phí | Resource không được hỗ trợ hoặc thiếu dữ liệu pricing | Đánh dấu unsupported và yêu cầu estimate thủ công |
-| Chi phí thực tế vượt estimate | Traffic, data transfer, runtime hoặc storage growth khác giả định | Kết hợp billing budget, anomaly detection và review usage |
-| Exception tồn tại vô thời hạn | Không có expiry/owner hoặc policy không kiểm tra ticket | Bắt buộc owner, approval, expiry và rà soát định kỳ |
-| Policy advisory bị hiểu nhầm là gate | Reviewer không phân biệt warning với mandatory | Ghi rõ enforcement mode trong report và pipeline status |
-| Policy thay đổi làm hàng loạt run thất bại | Không có rollout/pilot hoặc version pin | Phát hành theo nhóm, thông báo trước và có rollback policy |
+| Out-of-list region still planned | Only validated one variable or missed provider alias | Inspect provider configuration and resource mapping in plan/config |
+| Encryption policy misses unencrypted bucket | Encryption is declared as a linked resource or default account setting | Check relationships and appropriate resource schema |
+| Tag is in provider defaults but policy reports missing | Resource type does not support tags, uses a different provider alias, or tag was overridden | Check schema, provider mapping, and planned tags; add a justified exception |
+| Policy blocks legacy resources | Allowlist checks only create or lacks migration exception | Classify create/update/delete/replace and run advisory/pilot |
+| Unknown value treated as pass | Policy checks only known values, ignoring `after_unknown` | Add indeterminate/fail-closed handling for critical attributes |
+| OPA policy reads wrong field | Plan JSON schema or nested attribute differs from expectation | Use fixtures matching Terraform/provider version and test each resource type |
+| Cost estimate is 0 for a paid resource | Unsupported resource or missing pricing data | Mark unsupported and require a manual estimate |
+| Actual costs exceed estimate | Traffic, data transfer, runtime, or storage growth differs from assumptions | Combine billing budgets, anomaly detection, and usage reviews |
+| Exceptions exist indefinitely | No expiry/owner or policy does not check ticket | Enforce owner, approval, expiry, and periodic reviews |
+| Advisory policy mistaken for a gate | Reviewers do not distinguish warnings from mandatory checks | Clearly state enforcement mode in reports and pipeline status |
+| Policy change breaks many runs | No rollout/pilot or version pinning | Release in cohorts, notify beforehand, and maintain policy rollback |
 
-## Checklist review policy và chi phí
+## Policy and Cost Review Checklist
 
-- [ ] Mỗi policy có owner, mục đích và phạm vi workspace/resource rõ ràng.
-- [ ] Region được kiểm tra theo provider configuration/resource thực tế, gồm cả alias.
-- [ ] Encryption được kiểm tra theo resource schema và yêu cầu key cụ thể.
-- [ ] Tag bắt buộc có tên, format, owner và giá trị hợp lệ.
-- [ ] Resource allowlist/denylist xác định rõ create, update, replace, import và data source.
-- [ ] Unknown values và thuộc tính không có trong schema được xử lý rõ.
-- [ ] Policy test có pass, fail, unknown, null và ngoại lệ.
-- [ ] Enforcement mode là advisory, soft-mandatory hay hard-mandatory theo mục đích.
-- [ ] Exception có phạm vi hẹp, owner, approval, ticket và expiry.
-- [ ] Cost estimation được hiểu là dự báo, không phải hóa đơn hoặc budget actual.
-- [ ] Resource không có estimate được đánh dấu để review thủ công.
-- [ ] Cost threshold phân biệt tổng chi phí, monthly delta và resource-level limit.
-- [ ] CI artifact/plan JSON được bảo vệ và gắn với đúng commit/run.
-- [ ] Policy version được review, test, rollout và audit.
-- [ ] Có runtime compliance/billing monitoring sau apply.
+- [ ] Every policy has a clear owner, purpose, and workspace/resource scope.
+- [ ] Regions are verified against actual provider configurations/resources, including aliases.
+- [ ] Encryption is checked against resource schemas and specific key requirements.
+- [ ] Required tags have valid names, formats, owners, and values.
+- [ ] Resource allowlists/denylists clearly specify create, update, replace, import, and data sources.
+- [ ] Unknown values and attributes absent from schemas are handled explicitly.
+- [ ] Policy tests cover pass, fail, unknown, null, and exceptions.
+- [ ] Enforcement mode is advisory, soft-mandatory, or hard-mandatory as intended.
+- [ ] Exceptions have narrow scope, owner, approval, ticket, and expiry.
+- [ ] Cost estimation is understood as a forecast, not an invoice or budget actual.
+- [ ] Resources without estimates are flagged for manual review.
+- [ ] Cost thresholds distinguish total cost, monthly delta, and resource-level limits.
+- [ ] CI artifacts/plan JSON are protected and tied to the exact commit/run.
+- [ ] Policy versions are reviewed, tested, rolled out, and audited.
+- [ ] Runtime compliance/billing monitoring exists after apply.
 
-## Bài tự kiểm tra
+## Self-Check Exercises
 
-1. Variable validation khác policy-as-code ở phạm vi và khả năng thực thi như thế nào?
-2. Vì sao kiểm tra một biến `region` duy nhất có thể bỏ sót provider alias?
-3. Encryption policy cần kiểm tra những thuộc tính nào ngoài một boolean?
-4. Vì sao `default_tags` không bảo đảm mọi resource đều có đầy đủ tag?
-5. Allowlist khác denylist ở khả năng xử lý resource type mới như thế nào?
-6. `after_unknown` trong Terraform plan JSON ảnh hưởng đến policy decision ra sao?
-7. Advisory và mandatory enforcement khác nhau như thế nào?
-8. Vì sao cost estimation không thể thay thế budget monitoring và billing actuals?
-9. Một exception policy cần có những thông tin nào để audit?
-10. Cần test những trường hợp nào trước khi chuyển policy từ advisory sang mandatory?
+1. How does variable validation differ from policy-as-code in scope and enforceability?
+2. Why might checking a single `region` variable miss a provider alias?
+3. What attributes beyond a boolean might an encryption policy need to inspect?
+4. Why does `default_tags` not guarantee every resource has complete tags?
+5. How does an allowlist differ from a denylist in handling new resource types?
+6. How does `after_unknown` in Terraform plan JSON affect policy decisions?
+7. How do advisory and mandatory enforcement differ?
+8. Why can cost estimation not replace budget monitoring and billing actuals?
+9. What information does a policy exception need for auditing?
+10. What cases must be tested before promoting a policy from advisory to mandatory?
 
-Bạn hoàn thành bài khi có thể chuyển yêu cầu bảo mật/chi phí thành quy tắc có thể kiểm tra, chọn đúng dữ liệu từ HCL hoặc plan, xử lý unknown/exception có chủ đích và giải thích vì sao một thay đổi được pass, cảnh báo, yêu cầu approval hoặc bị chặn.
+You have completed this lesson when you can translate security/cost requirements into testable rules, select the right data from HCL or plans, handle unknowns/exceptions intentionally, and explain why a change is passed, warned, sent for approval, or blocked.
 
-Trong Terraform, module validation giúp developer sửa input sớm; policy-as-code giúp tổ chức áp dụng cùng chuẩn region, encryption, tags và resource allowlist; cost estimation giúp review tác động tài chính trước apply. Hãy test policy với plan thực tế, xử lý unknown theo mức rủi ro, triển khai advisory trước khi enforce rộng và quản lý exception có thời hạn. Kết hợp các guardrail trước apply với billing/compliance monitoring sau triển khai để duy trì kiểm soát xuyên suốt vòng đời hạ tầng.
+In Terraform, module validation helps developers fix inputs early; policy-as-code helps organizations apply consistent region, encryption, tagging, and resource allowlist standards; and cost estimation helps review financial impact before apply. Test policies against realistic plans, handle unknowns according to risk, roll out advisory before enforcing broadly, and manage time-bound exceptions. Combine pre-apply guardrails with post-deployment billing/compliance monitoring to maintain control across the entire infrastructure lifecycle.
 
-## Tài liệu tham khảo
+## References
 
 - [HCP Terraform: Policy enforcement](https://developer.hashicorp.com/terraform/cloud-docs/policy-enforcement)
 - [Sentinel: Terraform imports](https://developer.hashicorp.com/sentinel/docs/terraform)

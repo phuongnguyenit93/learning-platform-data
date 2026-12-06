@@ -1,80 +1,80 @@
-# Chạy kiểm thử trong giai đoạn dựng hoặc container tạm
+# Running Tests During Build Stages or Ephemeral Containers
 
-Một pipeline CI/CD có thể **build image thành công nhưng ứng dụng vẫn lỗi**: mã nguồn biên dịch được nhưng kiểm thử đơn vị thất bại, image runtime thiếu dependency, service không mở đúng cổng hoặc container chỉ chạy trên máy lập trình nhờ một thư mục bind mount. Vì vậy, kiểm thử Docker không chỉ là chạy lệnh `docker build`, mà phải chứng minh **đúng mã nguồn, đúng artifact, đúng môi trường và đúng điều kiện phát hành**.
+A CI/CD pipeline can **build an image successfully while the application is still broken**: source code compiles, yet unit tests fail; the runtime image lacks a dependency; the service fails to listen on the right port; or the container only works on a developer's laptop because of a bind-mounted directory. Therefore, Docker testing is not just running `docker build`—it must prove **the right source code, the right artifact, the right environment, and the right release conditions**.
 
-Có hai cách bổ trợ nhau:
+There are two complementary approaches:
 
-1. **Kiểm thử ngay trong quá trình dựng** bằng một Dockerfile stage tên `test` có `RUN` chạy bộ kiểm thử. BuildKit dừng build nếu lệnh trả về exit code khác 0; image runtime chỉ được phát hành sau khi vượt qua cổng kiểm tra đã cấu hình.
-2. **Kiểm thử bằng container tạm** từ source mount hoặc từ **image thực tế sẽ phát hành**, dùng `docker run --rm` hay `docker compose run --rm`. Cách này đánh giá hành vi khi container chạy, network, environment, healthcheck và quan hệ với các dịch vụ phụ thuộc.
+1. **Testing during the build process** via a Dockerfile stage named `test` containing a `RUN` step that executes the test suite. BuildKit halts the build if the command returns a non-zero exit code; the runtime image is only released after passing the configured check gate.
+2. **Testing via an ephemeral container** from mounted source or from the **actual image to be released**, using `docker run --rm` or `docker compose run --rm`. This evaluates container runtime behavior, networking, environment, healthchecks, and interactions with dependent services.
 
-Hai cách **không hoàn toàn thay thế nhau**. Test chạy lúc dựng thường thích hợp cho unit tests, compile/lint và kiểm thử tương đối độc lập môi trường. Container tạm thích hợp cho smoke tests, integration tests hoặc contract tests cần mạng và các service phụ trợ. Một pipeline tốt có thể dùng cả hai, kết hợp bảo mật secrets, cơ chế cache, exit code, logs, image digest và cleanup có kiểm soát.
+The two approaches **do not fully replace each other**. Build-time tests suit unit tests, compile/lint checks, and relatively environment-independent tests. Ephemeral containers suit smoke tests, integration tests, or contract tests needing networks and auxiliary services. A good pipeline can use both, combining secret security, caching behavior, exit codes, logs, image digests, and controlled cleanup.
 
-Bài thuộc chương **Tích hợp CI/CD** của module Docker (`DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`), liên hệ Dockerfile, BuildKit/Buildx, Compose, images/layers, networking, volume, giới hạn tài nguyên, bảo mật chuỗi cung ứng và vận hành. Ví dụ thực hành dùng **Python chuẩn thư viện** để người học có thể tự kiểm chứng mà không phụ thuộc package registry riêng, database production hoặc credential thật.
+This lesson belongs to the **CI/CD Integration** chapter of the Docker module (`DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`), connecting Dockerfiles, BuildKit/Buildx, Compose, images/layers, networking, volumes, resource limits, supply-chain security, and operations. Practical examples use the **Python standard library** so learners can verify everything without depending on a private package registry, production database, or real credentials.
 
-> **Phạm vi an toàn:** Chỉ chạy các thao tác tạo image/container trong Docker Engine hoặc CI runner được phép. Không chạy thử nghiệm gây lỗi trên production hoặc container đang phục vụ người dùng. Không mount Docker socket, host devices, host root filesystem hoặc production secrets cho bài lab. Các lệnh dọn chỉ nhắm tới container/image/project **do chính bài lab tạo**, không sử dụng `docker system prune` hoặc `docker compose down -v`.
+> **Safety Scope:** Only create images/containers in an authorized Docker Engine or CI runner. Never run failure-inducing experiments on production or user-facing containers. Do not mount the Docker socket, host devices, host root filesystem, or production secrets for lab exercises. Cleanup commands target only containers/images/projects **created by the lab itself**; never run `docker system prune` or `docker compose down -v`.
 
-## 1. Kết quả học tập và câu hỏi quyết định
+## 1. Learning Outcomes and Decision Questions
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích test trong **build stage** khác test trong **one-off container** ở dữ liệu đầu vào, thời điểm chạy, quyền truy cập và đầu ra.
-2. Tạo Dockerfile multi-stage với `base → test → runtime`; thiết kế đúng dependency graph để **runtime build thực sự phụ thuộc vào test stage**.
-3. Sử dụng `docker buildx build --target test`, `--target runtime`, `--progress=plain`, `--load` và hiểu khi nào BuildKit tái sử dụng cache.
-4. Dùng `docker run --rm` và `docker compose run --rm -T` để chạy kiểm thử tạm, giữ exit status và dọn đúng phạm vi.
-5. Thiết kế smoke/integration test có `depends_on: condition: service_healthy` hoặc cơ chế retry/bounded timeout thích hợp.
-6. Đưa test vào pipeline sao cho **test thất bại không push/deploy artifact**, đồng thời không cho source từ pull request chưa tin cậy truy cập credentials của release.
-7. Phân tích những giới hạn của test trong `RUN`: cache hit, mạng, thời gian, platform, non-determinism và rò secrets qua logs.
-8. Xác định bằng chứng cho một build “đã kiểm thử”: source revision, test report, image ID/digest, container image ID, runtime health và policy phê duyệt.
+1. Explain how testing in a **build stage** differs from testing in a **one-off container** in inputs, execution timing, access permissions, and outputs.
+2. Create a multi-stage Dockerfile with `base → test → runtime`; design the dependency graph so the **runtime build genuinely depends on the test stage**.
+3. Use `docker buildx build --target test`, `--target runtime`, `--progress=plain`, `--load`, and understand when BuildKit reuses cache.
+4. Use `docker run --rm` and `docker compose run --rm -T` to run ephemeral tests, preserve exit status, and clean up within proper scope.
+5. Design smoke/integration tests with `depends_on: condition: service_healthy` or appropriate retry/bounded-timeout mechanisms.
+6. Integrate tests into a pipeline so **failing tests prevent pushing/deploying artifacts**, while preventing untrusted pull-request source from accessing release credentials.
+7. Analyze limitations of testing in `RUN`: cache hits, networking, time, platform, non-determinism, and secret leakage through logs.
+8. Identify evidence for a "tested" build: source revision, test report, image ID/digest, container image ID, runtime health, and approval policy.
 
-## 2. Những loại kiểm thử nào nên chạy ở đâu?
+## 2. Which Types of Tests Should Run Where?
 
-| Loại kiểm thử | Đầu vào và phụ thuộc | Vị trí thường phù hợp | Bằng chứng cần giữ |
+| Test Type | Inputs and Dependencies | Typically Suitable Location | Evidence to Retain |
 | --- | --- | --- | --- |
-| Lint/static checks | Source/Dockerfile, linter đã pin | CI job hoặc `RUN` trong stage `lint` | Warnings/errors, version linter |
-| Unit test | Hàm/lớp, mocked dependencies | `RUN` ở stage `test` hoặc `docker run --rm` | Exit code, test report, coverage |
-| Compile/type checking | Compiler và dependency lockfile | Build stage trước runtime | Binary/JAR/artifact hash |
-| Integration test | API + database/cache/queue thử nghiệm | One-off test container + Compose services | Logs từng service, test exit code |
-| Contract/API test | Image/service với network endpoint | Container tạm hoặc isolated Compose project | Response schema/HTTP status |
-| Smoke test image | **Chính image sắp phát hành** | `docker run --rm` hoặc Compose one-off | Image ID/digest + result |
-| End-to-end test | Nhiều service, auth sandbox, browser | Test environment/CI runner cô lập | Screenshots/logs đã lọc secrets, test report |
-| Security image scan | Image/SBOM và vulnerability database | CI policy gate sau build | Scanner version, policy và findings |
-| Performance/load test | Workload đủ tài nguyên, dữ liệu mô phỏng | Môi trường riêng, không ép trực tiếp production | Baseline, p95/p99 và thresholds |
+| Lint/static checks | Source/Dockerfile, pinned linter | CI job or `RUN` in `lint` stage | Warnings/errors, linter version |
+| Unit tests | Functions/classes, mocked dependencies | `RUN` in `test` stage or `docker run --rm` | Exit code, test report, coverage |
+| Compile/type checking | Compiler and dependency lockfile | Build stage before runtime | Binary/JAR/artifact hash |
+| Integration tests | API + test database/cache/queue | One-off test container + Compose services | Per-service logs, test exit code |
+| Contract/API tests | Image/service with network endpoint | Ephemeral container or isolated Compose project | Response schema/HTTP status |
+| Image smoke test | **Exact image about to be released** | `docker run --rm` or Compose one-off | Image ID/digest + result |
+| End-to-end tests | Multiple services, sandbox auth, browser | Isolated test environment/CI runner | Redacted screenshots/logs, test report |
+| Security image scan | Image/SBOM and vulnerability database | CI policy gate after build | Scanner version, policy, and findings |
+| Performance/load tests | Sufficiently resourced workload, synthetic data | Dedicated environment, never directly stressing production | Baseline, p95/p99, and thresholds |
 
-**Không phải cứ chạy mọi test trong Dockerfile là tốt.** Một test gọi API ngoài, đọc đồng hồ thực hay dùng database thay đổi có thể tạo **kết quả không tái lập**, khó kiểm soát cache và cần quyền mạng mà builder không nên có. Ngược lại, unit test độc lập mà mỗi CI job phải tạo cả stack database thường chậm và phức tạp không cần thiết.
+**Running every test inside a Dockerfile is not always good.** A test calling external APIs, reading the real clock, or using a mutable database can produce **non-reproducible results**, complicate cache control, and require network access a builder should not have. Conversely, spinning up an entire database stack on every CI job just for standalone unit tests is unnecessarily slow and complex.
 
-### 2.1. Hai cổng kiểm tra chính trong pipeline
+### 2.1. Two Primary Check Gates in a Pipeline
 
 ```mermaid
 flowchart LR
     SRC["Source revision + lockfile"] --> TESTSTAGE["BuildKit test stage<br/>unit/lint/compile"]
-    TESTSTAGE -->|PASS| RUNTIME["Build runtime image<br/>artifact tối thiểu"]
-    TESTSTAGE -->|FAIL| STOP1["FAIL CI<br/>không publish"]
+    TESTSTAGE -->|PASS| RUNTIME["Build runtime image<br/>minimal artifact"]
+    TESTSTAGE -->|FAIL| STOP1["FAIL CI<br/>do not publish"]
     RUNTIME --> TEMP["One-off container<br/>smoke/integration"]
-    TEMP -->|FAIL| STOP2["FAIL CI<br/>không deploy"]
-    TEMP -->|PASS| META["Scan/SBOM/provenance<br/>ghi digest"]
+    TEMP -->|FAIL| STOP2["FAIL CI<br/>do not deploy"]
+    TEMP -->|PASS| META["Scan/SBOM/provenance<br/>record digest"]
     META --> RELEASE["Publish/promote/deploy<br/>trusted branch"]
 ```
 
-**Một cổng kiểm thử chỉ thực sự bảo vệ release khi nhánh phát hành phụ thuộc vào kết quả đó.** Nếu pipeline vẫn push dù lệnh test trả nonzero, hoặc production build không phụ thuộc test stage, thì có “bài test” nhưng **không có test gate**.
+**A test gate only protects a release when the release path depends on its result.** If a pipeline still pushes when the test command returns non-zero, or the production build does not depend on the test stage, you have "tests" but **no test gate**.
 
-## 3. Phương án A — kiểm thử trong Dockerfile multi-stage
+## 3. Approach A — Testing in a Multi-Stage Dockerfile
 
-Dockerfile có thể chia thành những giai đoạn độc lập hoặc có quan hệ phụ thuộc:
+A Dockerfile can be split into independent or interdependent stages:
 
-- `base`: môi trường và source đầu vào.
-- `test`: chạy các kiểm thử bắt buộc, trả nonzero nếu thất bại.
-- `runtime`: image được dùng khi triển khai, không cần mang toàn bộ source tests và test tools.
+- `base`: environment and input source.
+- `test`: runs mandatory tests, returning non-zero on failure.
+- `runtime`: image used for deployment, without carrying the full test suite or test tools.
 
 ```mermaid
 flowchart TD
     BASE["FROM python:3.13-slim AS base<br/>COPY app.py + tests"] --> TEST["FROM base AS test<br/>RUN unittest → exit 0/1"]
-    BASE --> OTHER["Những input runtime cần thiết"]
-    TEST -->|COPY --from=test /test-passed| RUNTIME["runtime stage<br/>chỉ app.py + dấu kiểm tra nhỏ"]
+    BASE --> OTHER["Required runtime inputs"]
+    TEST -->|COPY --from=test /test-passed| RUNTIME["runtime stage<br/>only app.py + small check marker"]
     OTHER --> RUNTIME
-    TEST -->|nonzero| FAILED["Build FAILED<br/>không có runtime image mới"]
+    TEST -->|nonzero| FAILED["Build FAILED<br/>no new runtime image"]
 ```
 
-### 3.1. Cách RUN biến kiểm thử thành build gate
+### 3.1. How `RUN` Turns Testing into a Build Gate
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -83,18 +83,18 @@ WORKDIR /src
 COPY app.py .
 COPY tests/ ./tests/
 
-# Nonzero exit khiến BuildKit dừng target này.
+# Non-zero exit causes BuildKit to halt this target.
 RUN python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Nếu một assertion thất bại, `python -m unittest` kết thúc nonzero → Dockerfile `RUN` thất bại → `docker buildx build --target test` không thành công. Phần xuất image ở **lần build đó** không diễn ra. Image/cache **đã tồn tại từ build trước** không bị xóa tự động; phải phân biệt artifact cũ và artifact mới khi đánh giá kết quả.
+If an assertion fails, `python -m unittest` exits non-zero → Dockerfile `RUN` fails → `docker buildx build --target test` fails. Image export for **that build** does not happen. Existing images/caches **from previous builds** are not automatically deleted; distinguish old artifacts from new ones when evaluating results.
 
-### 3.2. Bẫy: test stage không nằm trong dependency graph của runtime
+### 3.2. Trap: Test Stage Not in Runtime's Dependency Graph
 
-Một mẫu Dockerfile **chưa đủ bảo vệ release**:
+A Dockerfile pattern **insufficient to protect a release**:
 
 ```dockerfile
-# CHỈ MINH HỌA ANTI-PATTERN.
+# ANTI-PATTERN ILLUSTRATION ONLY.
 FROM python:3.13-slim AS base
 WORKDIR /src
 COPY app.py .
@@ -107,29 +107,29 @@ FROM base AS runtime
 CMD ["python", "app.py"]
 ```
 
-Nếu chạy `docker build --target runtime .`, BuildKit chỉ cần các stages **runtime phụ thuộc**. Stage `test` ở đây là một nhánh không có ai dùng, nên **có thể hoàn toàn bị bỏ qua**. Việc Dockerfile chứa `RUN unittest` **không chứng minh** image runtime đã chạy tests.
+When running `docker build --target runtime .`, BuildKit only builds stages that **runtime depends on**. Here, the `test` stage is an unused branch and **can be completely skipped**. Having `RUN unittest` inside the Dockerfile **does not prove** the runtime image ran tests.
 
-Có hai cách gate phổ biến:
+Two common ways to enforce the gate:
 
-1. **Gate tại CI workflow:** chạy riêng `build --target test` (phải thành công), sau đó mới chạy `build --target runtime`; đảm bảo pipeline fail-fast và không dùng `continue-on-error`.
-2. **Gate bằng dependency graph:** runtime stage **phụ thuộc trực tiếp vào test stage**, ví dụ copy một file xác nhận chỉ được tạo sau khi tests PASS. Khi build runtime cần đầu ra đó, test stage phải được giải quyết trước.
+1. **Gate in the CI workflow:** explicitly run `build --target test` (must succeed), and only then run `build --target runtime`; ensure the pipeline fails fast and does not set `continue-on-error`.
+2. **Gate via dependency graph:** the runtime stage **depends directly on the test stage**, for example by copying a confirmation file created only after tests PASS. Because building runtime requires that output, the test stage must be resolved first.
 
-**Không nhầm bản ghi PASS với chứng thực bảo mật.** Một marker file chỉ chứng minh đường đi Dockerfile được thực hiện theo cấu hình được tin cậy; nó không thay thế code review, test runner integrity, image signing hay provenance.
+**Do not confuse a PASS marker file with a security attestation.** A marker file only proves the Dockerfile path executed under a trusted configuration; it does not replace code review, test runner integrity, image signing, or provenance.
 
-### 3.3. Chọn phương án theo nhu cầu
+### 3.3. Choosing Based on Needs
 
-| Tiêu chí | CI chạy target `test` rồi target `runtime` | Runtime phụ thuộc `test` |
+| Criterion | CI Runs `test` Target Then `runtime` Target | Runtime Depends on `test` |
 | --- | --- | --- |
-| Test gate | Được đảm bảo bởi thứ tự/status CI jobs | Có trong Dockerfile build graph |
-| Chạy trực tiếp `docker build --target runtime` | Có thể bỏ qua test nếu CI không kiểm soát | Phải giải dependency test trước |
-| Dễ chia nhiều loại test | Dễ tách lint, unit, integration jobs | Dễ gate các test độc lập môi trường |
-| Khi dùng BuildKit cache | Test stage có thể cache hit | Test stage có thể cache hit |
-| Khi test cần database/service | CI orchestration/container tạm phù hợp hơn | `RUN` trong builder thường kém phù hợp |
-| Runtime image tối giản | Dễ giữ tối giản | Có thể dùng marker nhỏ hoặc bind mount từ test stage, không copy test framework |
+| Test gate | Enforced by CI job order/status | Built into Dockerfile build graph |
+| Running `docker build --target runtime` directly | Can skip tests if CI does not enforce | Must resolve test dependency first |
+| Splitting multiple test types | Easy to separate lint, unit, integration jobs | Easy to gate environment-independent tests |
+| With BuildKit cache | Test stage can cache hit | Test stage can cache hit |
+| When tests need database/services | CI orchestration/one-off container fits better | `RUN` inside builder is generally a poor fit |
+| Minimal runtime image | Easy to keep minimal | Can use small marker or bind mount from test stage without copying test framework |
 
-## 4. Bài lab tự chứa: một dịch vụ Python nhỏ và unit tests
+## 4. Self-Contained Lab: A Small Python Service and Unit Tests
 
-Đây là **bài lab chuẩn dùng xuyên suốt các phần tiếp theo**. Tạo một thư mục mới, ví dụ `ci-container-tests-lab`, có cấu trúc:
+This is the **standard lab used throughout the following sections**. Create a new directory, e.g. `ci-container-tests-lab`, with this structure:
 
 ```text
 ci-container-tests-lab/
@@ -137,12 +137,12 @@ ci-container-tests-lab/
 ├── app.py
 ├── tests/
 │   └── test_app.py
-└── compose.yaml       # Tạo thêm ở mục 8 khi thử integration
+└── compose.yaml       # Created later in Section 8 for integration testing
 ```
 
-Không có file `requirements.txt` vì ví dụ chỉ dùng **Python standard library**. Để tránh build context rác, không đặt thư mục lab bên trong repository lớn nếu không cần.
+There is no `requirements.txt` because the example uses only the **Python standard library**. To avoid junk in the build context, do not place the lab directory inside a large repository unnecessarily.
 
-### 4.1. app.py — HTTP service đơn giản với logic tách riêng
+### 4.1. `app.py` — Simple HTTP Service with Separated Logic
 
 ```python
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -181,9 +181,9 @@ if __name__ == "__main__":
     server.serve_forever()
 ```
 
-Tách `greeting()` khỏi server giúp unit tests xác minh logic mà không cần mở port, tạo HTTP client hoặc khởi động background process. `/health` dành cho smoke/integration test ở các phần sau.
+Separating `greeting()` from the server lets unit tests verify logic without opening ports, creating an HTTP client, or starting a background process. `/health` is used for smoke/integration tests in later sections.
 
-### 4.2. tests/test_app.py — bài test độc lập mạng
+### 4.2. `tests/test_app.py` — Network-Independent Test Suite
 
 ```python
 import unittest
@@ -206,9 +206,9 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-Bộ test này không cần network, secrets, database và không ghi dữ liệu lâu dài. Nó phù hợp cả khi chạy trong BuildKit `RUN` và khi chạy bằng container tạm.
+This test suite requires no network, secrets, or database and writes no persistent data. It works both inside BuildKit `RUN` and inside an ephemeral container.
 
-### 4.3. Dockerfile hoàn chỉnh: test là dependency của runtime
+### 4.3. Complete Dockerfile: `test` as a Dependency of `runtime`
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -228,8 +228,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY --from=base /src/app.py /app/app.py
 
-# Runtime phụ thuộc test stage: marker chỉ có sau unit tests PASS.
-# File nhỏ này là bằng chứng build graph, KHÔNG phải chứng thực mật mã.
+# Runtime depends on test stage: marker only exists after unit tests PASS.
+# This small file is build-graph evidence, NOT a cryptographic attestation.
 COPY --from=test /test-passed /app/.unit-tests-passed
 
 USER 10001:10001
@@ -237,24 +237,24 @@ EXPOSE 8080
 CMD ["python", "/app/app.py"]
 ```
 
-**Những điểm quan trọng:**
+**Key Points:**
 
-- Stage `base` chứa source và tests; stage `test` gọi unittest.
-- Phép `&&` bảo đảm file `/test-passed` chỉ được ghi sau khi lệnh test trả exit code 0. Nếu test fail, step `RUN` fail và không có marker mới.
-- Stage `runtime` sử dụng `COPY --from=test`, nên BuildKit phải giải dependency của `test` khi build runtime; đây là khác biệt cố ý với anti-pattern ở mục 3.
-- Runtime **không copy thư mục `tests/`**, không cần development test runner ngoài Python chuẩn.
-- Image runtime mang một marker công khai nhỏ `.unit-tests-passed`, không chứa secrets; nếu muốn bỏ hoàn toàn marker, có thể thiết kế build-graph binding bằng BuildKit bind mount từ stage test thay vì `COPY`.
-- `USER 10001:10001` là minh họa non-root; HTTP cổng 8080 không đòi quyền bind cổng đặc quyền. Image production thật cần pin base digest và review quyền trên filesystem.
+- The `base` stage holds source and tests; the `test` stage invokes unittest.
+- `&&` ensures `/test-passed` is written only after the test command exits 0. If a test fails, `RUN` fails and no new marker is created.
+- The `runtime` stage uses `COPY --from=test`, forcing BuildKit to resolve the `test` dependency when building runtime; this is the intentional contrast to the anti-pattern in Section 3.
+- Runtime **does not copy `tests/`** and needs no development test runner beyond standard Python.
+- The runtime image carries a small public marker `.unit-tests-passed` containing no secrets; if you want to omit the marker entirely, you can bind the build graph using a BuildKit bind mount from the test stage instead of `COPY`.
+- `USER 10001:10001` illustrates non-root execution; HTTP port 8080 requires no privileged bind capability. Real production images must pin the base digest and review filesystem permissions.
 
-### 4.4. Build chỉ stage test
+### 4.4. Build Only the `test` Stage
 
-Trong thư mục lab:
+In the lab directory:
 
 ```bash
 docker context show
 docker buildx ls
 
-# Build đến stage test; lệnh RUN unittest phải PASS hoặc cache hit hợp lệ.
+# Build up to the test stage; RUN unittest must PASS or hit valid cache.
 docker buildx build \
   --target test \
   --progress=plain \
@@ -262,9 +262,9 @@ docker buildx build \
   --load .
 ```
 
-BuildKit sẽ in kết quả unittest khi step được thực thi. Kỳ vọng có **3 tests PASS**. Với selected builder không auto-load image, `--load` giúp bạn có tag `ci-test-demo:test` trong Docker Engine local; điều này **không cần thiết để `RUN unittest` chạy**, nhưng hữu ích nếu muốn kiểm tra image test stage như một artifact tạm. Tùy backend, image multi-platform có giới hạn với `--load`.
+BuildKit prints unittest output when the step executes. Expect **3 tests PASS**. With a selected builder that does not auto-load images, `--load` places the `ci-test-demo:test` tag in the local Docker Engine; this is **not required for `RUN unittest` to execute**, but is useful if you want to inspect the test stage image as a temporary artifact. Depending on the backend, multi-platform images have limitations with `--load`.
 
-### 4.5. Build runtime: test gate trong Dockerfile vẫn được giữ
+### 4.5. Build `runtime`: The Dockerfile Test Gate Still Holds
 
 ```bash
 docker buildx build \
@@ -278,21 +278,21 @@ docker run --rm --entrypoint cat ci-test-demo:runtime \
   /app/.unit-tests-passed
 ```
 
-Kỳ vọng image có marker `passed`; image runtime chỉ chứa `app.py` và marker liên quan trong `/app`, **không có thư mục tests của bài lab**. Do stage `test` đã chạy ở build trước, BuildKit có thể báo `CACHED`; đó không phải chứng cứ pipeline “bỏ qua” test stage, mà là kết quả cache được dùng khi inputs khớp.
+Expect the image to contain the `passed` marker; the runtime image contains only `app.py` and the marker in `/app`, **without the lab's `tests` directory**. Because the `test` stage ran in the previous build, BuildKit may report `CACHED`; this is not evidence that the pipeline "skipped" the test stage, but rather that cache was reused when inputs matched.
 
-### 4.6. Cố ý làm test fail để thấy build gate hoạt động
+### 4.6. Intentionally Fail a Test to Observe the Build Gate
 
-Trên **bản sao lab** (không sửa mã nguồn production), đổi assertion trong `test_whitespace_is_trimmed` thành giá trị sai, ví dụ:
+On **the lab copy** (never edit production source code), change the assertion in `test_whitespace_is_trimmed` to an incorrect value, for example:
 
 ```python
-# Chỉ sửa tạm một dòng trong tests/test_app.py của lab:
-self.assertEqual(greeting("  An  "), "Sai cố ý")
+# Temporarily edit one line in the lab's tests/test_app.py:
+self.assertEqual(greeting("  An  "), "Intentional failure")
 ```
 
-Sau đó:
+Then:
 
 ```bash
-# Dự kiến command trả nonzero, không tạo image runtime mới.
+# Command is expected to return non-zero; no new runtime image is produced.
 docker buildx build \
   --target runtime \
   --progress=plain \
@@ -300,31 +300,31 @@ docker buildx build \
   --load .
 ```
 
-Quan sát log có `AssertionError`, `FAILED` và build thất bại. **Không được suy image cũ đã biến mất**: nếu tag `ci-test-demo:runtime` đã có từ lần build PASS, Docker có thể vẫn giữ image cũ. Pipeline phải **dừng và không push/deploy** khi build command nonzero; không được tái sử dụng tag cũ như thể vừa kiểm thử thành công.
+Observe `AssertionError`, `FAILED`, and build failure in the logs. **Do not assume the old image disappeared**: if tag `ci-test-demo:runtime` already existed from an earlier PASS build, Docker may retain the old image. The pipeline must **stop and neither push nor deploy** when the build command exits non-zero; never reuse an old tag as if it had just passed testing.
 
-Khôi phục assertion đúng trước các lab tiếp theo. Vì file `tests/test_app.py` thực sự thay đổi, cache của test step phải được xem lại theo input `COPY tests/`.
+Restore the correct assertion before subsequent labs. Because `tests/test_app.py` actually changed, the test step's cache must be re-evaluated based on the `COPY tests/` input.
 
-## 5. Build cache: khi nào kiểm thử chạy lại, khi nào không?
+## 5. Build Cache: When Do Tests Re-Run, and When Do They Not?
 
-BuildKit cache là tính năng tăng tốc. Nếu nội dung source, tests, image base và inputs ảnh hưởng đến bước `RUN` không đổi, build thứ hai **có thể tái sử dụng kết quả test PASS cũ** và không thực thi unittest lần nữa.
+BuildKit cache is a speedup feature. If source content, tests, base image, and inputs affecting the `RUN` step are unchanged, a second build **may reuse the prior PASS test result** without executing unittest again.
 
-| Thay đổi | Có cần chạy lại test stage? | Giải thích |
+| Change | Re-Runs Test Stage? | Explanation |
 | --- | --- | --- |
-| Sửa `app.py` | Thường có | Input `COPY app.py` của base đổi |
-| Sửa `tests/test_app.py` | Thường có | `COPY tests/` đổi |
-| Chỉ đổi thời gian hệ thống | Không nhất thiết | Clock không tự nằm trong cache key |
-| Chỉ `touch` không đổi file content | Không nhất thiết | `mtime` không phải đầu vào checksum cho `COPY` |
-| Test gọi HTTP endpoint bên ngoài thay đổi | Không tự bảo đảm | External response không phải input tự khai báo |
-| Đổi giá trị BuildKit secret | Không tự bảo đảm | Nội dung secret mount không tham gia cache checksum |
-| Thay lockfile đúng path/context | Có, nếu là input thực của stage | Rebuild dependency và test graph tương ứng |
-| CI đổi sang Buildx builder khác | Có thể cache miss | Cache được quản lý theo builder/backends |
+| Edit `app.py` | Usually yes | Base's `COPY app.py` input changed |
+| Edit `tests/test_app.py` | Usually yes | `COPY tests/` changed |
+| Change system clock only | Not necessarily | Clock is not part of the cache key by default |
+| `touch` without changing file content | Not necessarily | `mtime` is not a checksum input for `COPY` |
+| Test calls external HTTP endpoint that changed | Not guaranteed | External responses are not declared inputs |
+| Change BuildKit secret value | Not guaranteed | Secret mount content does not participate in cache checksum |
+| Change lockfile at expected path/context | Yes, if an actual stage input | Rebuilds dependency and test graph accordingly |
+| CI switches to a different Buildx builder | Possible cache miss | Cache is managed per builder/backend |
 
-**Nhìn thấy `CACHED` không đồng nghĩa kiểm thử sai.** Với các unit tests không phụ thuộc dữ liệu ngoài, cache PASS có thể hợp lệ. Với integration tests phụ thuộc hệ thống ngoài, tests về trạng thái mới nhất thường nên chạy ở **container tạm sau khi build**, nơi việc thực thi mỗi lần dễ kiểm soát hơn.
+**Seeing `CACHED` does not mean testing is invalid.** For unit tests with no external data dependencies, a cached PASS can be valid. For integration tests depending on external systems or latest state, tests should generally run in an **ephemeral container after build**, where per-run execution is easier to control.
 
-### 5.1. Buộc chạy lại một stage để kiểm chứng
+### 5.1. Force Re-Running a Stage to Verify
 
 ```bash
-# Bỏ cache cho riêng stage tên test.
+# Bypass cache specifically for the stage named test.
 docker buildx build \
   --no-cache-filter test \
   --target runtime \
@@ -333,26 +333,26 @@ docker buildx build \
   --load .
 ```
 
-`--no-cache-filter test` chỉ áp vào named stage đã chỉ định, trong khi những phần không cần invalidate có thể vẫn reuse cache. Điều này hẹp hơn `--no-cache` của cả build, và **khác hẳn xóa builder cache** bằng `docker builder prune` hay `docker buildx prune`.
+`--no-cache-filter test` applies only to the named stage specified, while parts that do not need invalidation can still reuse cache. This is narrower than `--no-cache` for the whole build, and **completely different from clearing builder cache** with `docker builder prune` or `docker buildx prune`.
 
-### 5.2. Hiểu đúng ý nghĩa test “đã chạy”
+### 5.2. Properly Interpreting "Tests Ran"
 
-Trong báo cáo CI, phân biệt:
+In CI reports, distinguish:
 
-- **Executed PASS:** step test thực thi và trả 0 trong lần build này.
-- **Cache-reused PASS:** BuildKit tái sử dụng output từ bước có cache key khớp.
-- **Not in graph:** target runtime không phụ thuộc test stage; stage test không được yêu cầu.
-- **Suppressed failure:** test thật sự fail nhưng pipeline bỏ qua exit code hoặc dùng `|| true`.
+- **Executed PASS:** the test step executed and returned 0 during this build.
+- **Cache-reused PASS:** BuildKit reused output from a step with a matching cache key.
+- **Not in graph:** the runtime target does not depend on the test stage; the test stage was not requested.
+- **Suppressed failure:** tests actually failed, yet the pipeline ignored the exit code or used `|| true`.
 
-Nếu policy yêu cầu integration tests **phải thực thi ở mọi commit**, đừng nhét chúng vào một `RUN` có thể được cache rồi giả định đã chạy lại. Dùng CI job/one-off container bắt buộc hoặc invalidate có chọn lọc theo policy.
+If policy requires integration tests **to execute on every commit**, do not bury them in a cacheable `RUN` and assume they re-ran. Use a mandatory CI job/one-off container or selective policy-based invalidation.
 
-## 6. Phương án B — test bằng container tạm từ source code
+## 6. Approach B — Testing with an Ephemeral Container from Source Code
 
-Thay vì lồng toàn bộ tests vào Dockerfile, CI có thể chạy một container với runtime/test toolchain, bind mount source **read-only**, rồi tự dọn container khi lệnh kết thúc.
+Instead of embedding all tests in the Dockerfile, CI can run a container with the runtime/test toolchain, bind-mount source **read-only**, and remove the container automatically when the command exits.
 
 ```bash
-# Chạy trong thư mục lab, Bash trên Linux/macOS/WSL.
-# Không mount Docker socket; không dùng dữ liệu/credential production.
+# Run in the lab directory, Bash on Linux/macOS/WSL.
+# Do not mount Docker socket; do not use production data/credentials.
 docker run --rm \
   --network none \
   --read-only \
@@ -369,29 +369,29 @@ docker run --rm \
   python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-**Tác dụng từng phần:**
+**Purpose of each flag:**
 
-- `--rm`: tự xóa one-off container khi tiến trình kết thúc; không xóa source trên host.
-- `--network none`: test logic không cần network, giảm phụ thuộc và bề mặt kết nối.
-- `--mount ... readonly`: container đọc source trong thư mục lab, không được sửa source qua mount đó.
-- `--read-only` + `--tmpfs /tmp`: root filesystem không ghi tùy ý; cấp chỗ tạm riêng.
-- `--user 10001:10001`, `--cap-drop ALL`, `no-new-privileges`: giảm quyền cho test process.
-- `--memory` và `--pids-limit`: hạn chế tài nguyên nếu kernel/daemon hỗ trợ.
+- `--rm`: automatically deletes the one-off container when the process exits; does not delete host source.
+- `--network none`: tests logic needing no network, reducing dependencies and attack surface.
+- `--mount ... readonly`: container reads source in the lab directory and cannot modify source through that mount.
+- `--read-only` + `--tmpfs /tmp`: prevents arbitrary writes to root filesystem while providing a dedicated scratch space.
+- `--user 10001:10001`, `--cap-drop ALL`, `no-new-privileges`: reduces privileges for the test process.
+- `--memory` and `--pids-limit`: constrains resources if supported by kernel/daemon.
 
-**Giới hạn quan trọng:** Container vẫn dùng kernel Docker host/VM và đây **không phải sandbox chống mã độc mạnh**. Đừng chạy untrusted code với production credentials hoặc trên shared daemon có đặc quyền cao chỉ vì có `--rm`. Read-only mount phải xem quyền đọc trên host; developer có thể chứa secrets ngoài ý muốn trong source tree. Với Docker remote, đường dẫn bind source được resolve **trên daemon host**, không phải laptop điều khiển; chọn đúng Docker context.
+**Important limitation:** The container still shares the Docker host/VM kernel and is **not a strong malware sandbox**. Never run untrusted code with production credentials or on a highly privileged shared daemon just because `--rm` is set. Read-only mounts depend on host read permissions; developers can accidentally leave secrets in the source tree. With remote Docker, the bind source path resolves **on the daemon host**, not on the controlling laptop; select the right Docker context.
 
-### 6.1. Lệnh test trả exit code ra sao?
+### 6.1. How Test Commands Return Exit Codes
 
-Theo Docker CLI, `docker run` chạy container ở foreground, thông thường trả exit status tương ứng với process trong container (một số mã đặc biệt 125/126/127 phản ánh lỗi Docker CLI/runtime/không tìm thấy command). Với unittest:
+Per Docker CLI semantics, `docker run` runs a foreground container and normally returns the exit status of the containerized process (special codes 125/126/127 reflect Docker CLI/runtime/command-not-found errors). For unittest:
 
-| Tình huống | Exit status mong đợi | Quyết định CI |
+| Situation | Expected Exit Status | CI Decision |
 | --- | --- | --- |
-| Mọi assertions PASS | `0` | Cho phép bước tiếp theo |
-| Assertion/import error trong Python unittest | Khác `0` (thường 1) | Fail job |
-| Image/daemon/command không khởi chạy được | Khác `0` (ví dụ 125/126/127) | Fail job và phân loại infrastructure/config |
-| Container bị OOM/time limit | Khác `0` hoặc bị runner timeout | Fail job, giữ diagnostic evidence |
+| All assertions PASS | `0` | Allow next step |
+| Assertion/import error in Python unittest | Non-zero (usually 1) | Fail job |
+| Image/daemon/command fails to start | Non-zero (e.g., 125/126/127) | Fail job and classify as infrastructure/config |
+| Container OOM/time limit hit | Non-zero or runner timeout | Fail job, preserve diagnostic evidence |
 
-CI chỉ đáng tin khi **không vô tình nuốt mã lỗi**. Ví dụ Bash:
+CI is trustworthy only when it **does not accidentally swallow error codes**. Bash example:
 
 ```bash
 set -euo pipefail
@@ -405,19 +405,19 @@ docker run --rm \
 echo "Test passed; may proceed to the next CI gate."
 ```
 
-Nếu test fail, Bash dừng trước dòng `echo` do `set -e`. **Không** viết `docker run ... || true`, `exit 0` trong test script, hoặc thêm `continue-on-error: true` cho một gate bắt buộc.
+If tests fail, Bash stops before `echo` because of `set -e`. **Never** write `docker run ... || true`, `exit 0` in a test script, or add `continue-on-error: true` to a mandatory gate.
 
-### 6.2. Container --rm không tự dọn tất cả tài nguyên khác
+### 6.2. `--rm` Containers Do Not Automatically Clean Up All Other Resources
 
-`docker run --rm` dọn đối tượng container và anonymous volumes của container theo semantics Docker khi exit, nhưng **không tự dọn** named volumes, bind-mounted directories, images, networks riêng hoặc external resources mà test đã tạo. Nếu đã ghi dữ liệu vào một named volume/DB service, dữ liệu có thể còn sau khi test container biến mất.
+`docker run --rm` removes the container object and its anonymous volumes per Docker's exit semantics, but **does not automatically remove** named volumes, bind-mounted directories, images, separate networks, or external resources created by tests. If tests wrote data to a named volume or DB service, that data can remain after the test container disappears.
 
-Để giữ log khi thất bại, CI cần thu stdout/stderr/report **trước khi container bị xóa**; không dựa vào việc chạy `docker logs` trên container đã xóa bằng `--rm`.
+To preserve logs on failure, CI must collect stdout/stderr/reports **before the container is deleted**; do not rely on running `docker logs` against a container already removed by `--rm`.
 
-## 7. Kiểm thử chính image runtime, không chỉ source
+## 7. Testing the Actual Runtime Image, Not Just Source
 
-Test bằng `python:3.13-slim` với bind-mounted source chứng minh source tương thích với Python, nhưng **chưa chắc** image runtime đã chứa đúng file, working directory, non-root permissions, dependencies, entrypoint hoặc port.
+Testing `python:3.13-slim` with bind-mounted source proves source compatibility with Python, but **does not guarantee** the runtime image has the right files, working directory, non-root permissions, dependencies, entrypoint, or port.
 
-Sau khi build `ci-test-demo:runtime`, chạy một kiểm thử ngắn trực tiếp từ image đó:
+After building `ci-test-demo:runtime`, run a quick check directly from that image:
 
 ```bash
 docker run --rm \
@@ -427,29 +427,29 @@ docker run --rm \
   -c 'from app import greeting; assert greeting("  An  ") == "Xin chào, An!"'
 ```
 
-Lệnh ghi đè entrypoint để chạy một assertion nhanh trong **runtime image**. Image được tạo ở mục 4 chứa `/app/app.py` và có `WORKDIR /app` nên import `app` hoạt động. Nếu code/permissions/runtime thiếu, process sẽ trả nonzero.
+This overrides the entrypoint to run a quick assertion inside the **runtime image**. The image built in Section 4 has `/app/app.py` and `WORKDIR /app`, so `import app` works. If code/permissions/runtime are missing, the process returns non-zero.
 
-**Hạn chế:** `--entrypoint python` bỏ qua `CMD/ENTRYPOINT` khởi động dịch vụ; vì vậy đây **chưa phải kiểm thử startup/port thật**. Cần thêm smoke test bằng HTTP từ một container khác hoặc từ một client trong network đúng, như mục 8.
+**Limitation:** `--entrypoint python` bypasses the service's startup `CMD/ENTRYPOINT`; thus this is **not yet a real startup/port test**. Add an HTTP smoke test from another container or a client on the appropriate network, as in Section 8.
 
-### 7.1. Test chính artifact nào sẽ được push?
+### 7.1. Testing the Exact Artifact That Will Be Pushed
 
-Nếu kiểm thử tag `ci-test-demo:runtime` rồi build **lại** bằng Dockerfile khác, build args khác hoặc mutable base image mới khi push, thì artifact cuối có thể không giống artifact vừa test.
+If you test tag `ci-test-demo:runtime` and then **rebuild** with a different Dockerfile, different build args, or a newer mutable base image when pushing, the final artifact may differ from what was tested.
 
-Luồng an toàn:
+Safe flow:
 
-1. Build image **một lần** với source revision/base/dependencies được kiểm soát.
-2. Chạy tests trên **image ID hoặc digest** của artifact đó.
-3. Scan/SBOM/provenance và push/promote **chính artifact đã kiểm tra**.
-4. Deploy bằng **immutable digest**, không dựa vào tag tùy ý có thể bị chuyển.
-5. Xác minh container tại môi trường đích đang chạy image/digest tương ứng.
+1. Build the image **once** with controlled source revision/base/dependencies.
+2. Run tests against that artifact's **image ID or digest**.
+3. Scan/SBOM/provenance and push/promote the **exact verified artifact**.
+4. Deploy by **immutable digest**, never relying on a tag that can move.
+5. Verify the target environment container runs the matching image/digest.
 
-Với Buildx multi-platform, image index và per-platform manifests khác nhau; test một runtime `linux/amd64` **không tự chứng minh** binary trên `linux/arm64` đã được thực thi và kiểm thử. Thiết kế test matrix phù hợp nền tảng đích.
+With multi-platform Buildx, the image index and per-platform manifests differ; testing a `linux/amd64` runtime **does not prove** the `linux/arm64` binary has been executed and tested. Design a test matrix matching target platforms.
 
-## 8. Kiểm thử HTTP thực tế bằng Docker Compose one-off service
+## 8. Realistic HTTP Testing with a Docker Compose One-Off Service
 
-**Mục tiêu:** Start `app` từ runtime image đã build, đợi healthcheck đạt, rồi chạy một service `smoke` **một lần** để gọi HTTP qua Docker network. Các kiểm thử này không cần publish cổng từ container app ra host, nên tránh va chạm cổng 8080 trên CI runner.
+**Goal:** Start `app` from the built runtime image, wait for its healthcheck to pass, and run a **one-off** `smoke` service to send HTTP requests over the Docker network. These tests do not need to publish the app container's port to the host, avoiding port 8080 collisions on CI runners.
 
-### 8.1. compose.yaml trong cùng thư mục lab
+### 8.1. `compose.yaml` in the Same Lab Directory
 
 ```yaml
 services:
@@ -492,114 +492,114 @@ services:
         print("SMOKE_TEST_PASS")
 ```
 
-**Phân tích model:**
+**Model Analysis:**
 
-- `app` build stage `runtime`; Dockerfile runtime có dependency tới test stage, nên unit tests cũng là build gate.
-- Healthcheck chạy **bên trong app container** với `localhost` của chính container đó; không yêu cầu publish cổng.
-- `smoke` là service chỉ dùng kiểm thử; `profiles: ["test"]` tránh khởi chạy trong `docker compose up` thông thường khi profile không bật.
-- `depends_on: condition: service_healthy` yêu cầu Compose đợi healthcheck của `app` trước khi chạy `smoke`. Điều này chỉ chứng minh readiness tối thiểu của endpoint; không chứng minh mọi dependency nghiệp vụ đã khỏe.
-- One-off test container gọi `http://app:8080` qua **service name DNS** trong Compose network, không phải `localhost` của test container.
-- Python script `assert` nonzero khi response sai. Với Python tối ưu `-O`, `assert` có thể bị loại bỏ; mẫu lab dùng Python mặc định. Ở dự án thực hãy dùng test runner/explicit checks thay vì assertions vô điều kiện trong sản phẩm.
+- `app` builds the `runtime` stage; the runtime Dockerfile depends on the test stage, so unit tests are also a build gate.
+- The healthcheck runs **inside the app container** against its own `localhost`; no host port publishing is required.
+- `smoke` is a test-only service; `profiles: ["test"]` prevents it from starting during normal `docker compose up` when the profile is disabled.
+- `depends_on: condition: service_healthy` tells Compose to wait for `app`'s healthcheck before running `smoke`. This proves minimal endpoint readiness; it does not prove every business dependency is healthy.
+- The one-off test container calls `http://app:8080` via **service name DNS** on the Compose network, not the test container's `localhost`.
+- The Python script raises `assert` non-zero on a bad response. Under Python `-O` optimization, `assert` can be stripped; the lab uses default Python. In real projects, use a test runner/explicit checks instead of unconditional assertions in production code.
 
-### 8.2. Kiểm tra model rồi thực thi đúng project lab
+### 8.2. Validate the Model and Run on the Exact Lab Project
 
 ```bash
 docker compose -p ci-test-lab config
 
-# Build stage runtime; unit tests thất bại thì build dừng.
+# Build runtime stage; if unit tests fail, build halts.
 docker compose -p ci-test-lab build app
 
-# Start app và đợi healthcheck trong phạm vi service của lab.
+# Start app and wait for healthcheck within the lab service scope.
 docker compose -p ci-test-lab up -d app
 docker compose -p ci-test-lab ps
 
-# One-off test; trả exit code của Python và xóa test container khi xong.
+# One-off test; returns Python's exit code and removes test container when done.
 docker compose -p ci-test-lab run --rm -T smoke
 ```
 
-Kỳ vọng `SMOKE_TEST_PASS` và exit code 0. Cú pháp `docker compose run --rm -T smoke` chạy một container mới dựa vào cấu hình service, rồi xóa nó sau khi kết thúc. Vì `smoke` có dependency, Compose sẽ đảm bảo dependency phù hợp theo semantics của `depends_on`; việc chạy `app` rõ ràng trước đó giúp người học kiểm tra logs/health.
+Expect `SMOKE_TEST_PASS` and exit code 0. `docker compose run --rm -T smoke` starts a new container from the service configuration and deletes it upon completion. Because `smoke` has a dependency, Compose ensures the dependency per `depends_on` semantics; starting `app` explicitly beforehand lets learners inspect logs/health.
 
-**Không dùng `docker compose exec app` làm thay thế hoàn toàn:** `exec` chạy process bổ sung trong **container app đang tồn tại**, trong khi `run` tạo container **mới** dùng service config. Với một test suite làm thay đổi filesystem, isolation và cleanup khác nhau.
+**Do not use `docker compose exec app` as a full replacement:** `exec` runs an extra process inside the **existing app container**, whereas `run` creates a **new** container using the service config. For a test suite that modifies the filesystem, isolation and cleanup differ.
 
-### 8.3. Test fail thì CI phải fail
+### 8.3. When Tests Fail, CI Must Fail
 
-Đổi giá trị expected từ `Xin chào, An!` sang chuỗi sai trong **compose.yaml của lab**, sau đó chạy:
+Change the expected value from `Xin chào, An!` to a wrong string in the **lab's `compose.yaml`**, then run:
 
 ```bash
-# Dự kiến exit nonzero, CI phải dừng bước phát hành.
+# Expected non-zero exit; CI must halt release steps.
 docker compose -p ci-test-lab run --rm -T smoke
 ```
 
-Bạn sẽ thấy traceback hoặc assertion failure thay vì `SMOKE_TEST_PASS`. Khôi phục expected đúng rồi chạy lại. **Không sửa service thực** và không dùng `docker compose run -d` nếu cần pipeline kiểm tra exit code: detached mode trả về sau khi khởi động container, không chờ process test hoàn thành theo cách mong muốn.
+You will see a traceback or assertion failure instead of `SMOKE_TEST_PASS`. Restore the right expected value and rerun. **Do not modify the real service** and do not use `docker compose run -d` when the pipeline needs to inspect the exit code: detached mode returns after starting the container rather than waiting for the test process to finish as intended.
 
-### 8.4. Những khác biệt quan trọng của docker compose run
+### 8.4. Key Differences of `docker compose run`
 
-| Tùy chọn | Hành vi | Khi dùng |
+| Option | Behavior | When to Use |
 | --- | --- | --- |
-| `run SERVICE COMMAND` | Tạo one-off container, COMMAND ghi đè **command** của service | Tests/maintenance jobs |
-| `--rm` | Tự dọn one-off container sau exit, override restart policy tương ứng | Test CI không cần giữ container |
-| `-T` | Không cấp pseudo-TTY | CI non-interactive, log gọn |
-| `--no-deps` | Không tự start linked/dependent services | Unit test độc lập hoặc deps đã có và không cần thay đổi |
-| `--service-ports` | Publish ports khai báo trên service | Chỉ khi test bắt buộc truy cập qua host port |
-| `-p/--publish` | Publish cổng riêng cho one-off container | Cần kiểm thử từ host với mapping cụ thể |
-| `--build` | Build image trước khi chạy | Muốn tránh dùng image cũ trong test |
-| `--entrypoint` | Ghi đè entrypoint | Tool/test runner khác với service entrypoint |
-| `-e/--env` | Cấp runtime env cho one-off container | Cấu hình test không nhạy cảm; secrets cần cơ chế phù hợp |
+| `run SERVICE COMMAND` | Creates one-off container; COMMAND overrides service **command** | Tests/maintenance jobs |
+| `--rm` | Removes one-off container on exit, overriding matching restart policy | CI tests that do not need to keep the container |
+| `-T` | Disables pseudo-TTY allocation | Non-interactive CI, clean logs |
+| `--no-deps` | Does not automatically start linked/dependent services | Standalone unit tests or pre-started unchanged deps |
+| `--service-ports` | Publishes ports declared on the service | Only when tests must access via host port |
+| `-p/--publish` | Publishes specific ports for the one-off container | Testing from host with explicit mapping |
+| `--build` | Builds image before running | Avoiding stale images during tests |
+| `--entrypoint` | Overrides entrypoint | Running a tool/test runner different from service entrypoint |
+| `-e/--env` | Supplies runtime env to one-off container | Non-sensitive test config; secrets need proper handling |
 
-Mặc định `docker compose run` **không publish các ports của service** để tránh xung đột với container app đã chạy. Trong Compose network, `smoke` vẫn truy cập `app:8080` trực tiếp nếu networking cho phép; không cần `-p 8080:8080`.
+By default, `docker compose run` **does not publish service ports** to avoid conflicting with an already running app container. On the Compose network, `smoke` can still reach `app:8080` directly if networking permits; `-p 8080:8080` is unnecessary.
 
-### 8.5. Dọn đúng tài nguyên của bài lab
+### 8.5. Clean Up Only Lab Resources
 
 ```bash
-# Dừng/xóa app và network do project lab tạo.
+# Stop/remove app and network created by the lab project.
 docker compose -p ci-test-lab down
 
-# Chỉ xóa các image của lab nếu không còn service/container tham chiếu.
+# Remove lab images only if no service/container references them.
 docker image rm ci-test-demo:runtime ci-test-demo:test
 ```
 
-Không có database volume trong ví dụ. **Không chạy `down -v`** theo thói quen; trong dự án thật tùy chọn này có thể xóa volumes chứa dữ liệu cần giữ. Nếu runner bị hủy giữa chừng, nên có cleanup trong `finally`/`if: always()` với project name riêng cho mỗi job để tránh đụng job khác.
+There is no database volume in this example. **Never run `down -v` out of habit**; in real projects that flag can delete volumes holding data to keep. If a runner is canceled mid-run, run cleanup in `finally`/`if: always()` with a unique per-job project name to avoid colliding with other jobs.
 
-## 9. Khi nào dùng docker compose run, exec và up?
+## 9. When to Use `docker compose run`, `exec`, and `up`?
 
-Các lệnh đều có thể chạy command bên trong container, nhưng **tác động khác nhau**:
+All of these commands can run a command inside a container, but their **effects differ**:
 
-| Lệnh | Tạo container mới? | Có dùng container đang chạy? | Phù hợp cho |
+| Command | Creates New Container? | Uses Running Container? | Best For |
 | --- | --- | --- | --- |
-| `docker run --rm IMAGE CMD` | **Có**, một container độc lập | Không | Unit/smoke test không cần Compose topology |
-| `docker compose run --rm SERVICE CMD` | **Có**, one-off container từ service config | Không (trừ dependencies có thể được start) | Unit/integration test, migration có kiểm soát |
-| `docker compose exec -T SERVICE CMD` | Không, process mới trong container hiện có | **Có** | Diagnostic read-only, health/maintenance command |
-| `docker compose up -d SERVICE` | Tạo/recreate service containers khi cần | Chạy các service của model | Chuẩn bị dependencies cho integration test |
-| `docker compose up --abort-on-container-exit --exit-code-from TEST` | Tạo các service containers theo model | Quản lý vòng đời một nhóm test services | Test job dạng service trong Compose; dễ thu thập exit code |
+| `docker run --rm IMAGE CMD` | **Yes**, a standalone container | No | Unit/smoke tests not needing Compose topology |
+| `docker compose run --rm SERVICE CMD` | **Yes**, one-off container from service config | No (except dependencies may be started) | Unit/integration tests, controlled migrations |
+| `docker compose exec -T SERVICE CMD` | No, new process in existing container | **Yes** | Read-only diagnostics, health/maintenance commands |
+| `docker compose up -d SERVICE` | Creates/recreates service containers as needed | Runs modeled services | Preparing dependencies for integration tests |
+| `docker compose up --abort-on-container-exit --exit-code-from TEST` | Creates modeled service containers | Manages lifecycle of a group of test services | Service-style test job in Compose; easy exit code capture |
 
-**Không chạy integration test destructive bên trong một service container production bằng `exec`.** Nếu tests tạo bảng, đổi cấu hình hoặc sửa filesystem, chúng có thể tác động dữ liệu runtime thật. Cần dùng database/queue/namespace thử nghiệm riêng và credentials có giới hạn.
+**Never run destructive integration tests inside a production service container using `exec`.** If tests create tables, alter config, or modify the filesystem, they can impact live runtime data. Use isolated test databases/queues/namespaces and scoped credentials.
 
-### 9.1. Test command và ENTRYPOINT có thể tương tác bất ngờ
+### 9.1. Test Commands and `ENTRYPOINT` Can Interact Unexpectedly
 
-`docker compose run SERVICE COMMAND` ghi đè **command** của service, nhưng không mặc định ghi đè **entrypoint**. Nếu image có:
+`docker compose run SERVICE COMMAND` overrides the service's **command**, not by default its **entrypoint**. If an image has:
 
 ```dockerfile
 ENTRYPOINT ["python", "/app/app.py"]
 CMD ["--port", "8080"]
 ```
 
-thì `docker compose run app python -m unittest` không nhất thiết chạy Python test suite như mong muốn: command được truyền vào entrypoint hiện có, ví dụ thành arguments cho `app.py`. Khi đó cần một service `tests` với command/entrypoint riêng, hoặc dùng:
+then `docker compose run app python -m unittest` will not necessarily run the Python test suite as intended: the command is passed to the existing entrypoint, e.g., as arguments to `app.py`. You need a separate `tests` service with its own command/entrypoint, or:
 
 ```bash
-# Chỉ ví dụ cho image có module test suite phù hợp.
+# Example only for images that actually contain the test suite module.
 docker compose -p PROJECT run --rm -T \
   --entrypoint python app \
   -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-**Nhưng runtime image tối giản không nhất thiết chứa tests/**. Nếu unit tests chỉ có trong build stage thì phải chạy target `test` hoặc một test image riêng; đừng nghĩ đổi entrypoint sẽ tạo ra các file không có trong image.
+**However, a minimal runtime image does not necessarily contain `tests/`.** If unit tests exist only in the build stage, run the `test` target or a separate test image; do not expect changing the entrypoint to materialize files absent from the image.
 
-### 9.2. Dùng up --exit-code-from cho test-as-service
+### 9.2. Using `up --exit-code-from` for Test-as-a-Service
 
-Trong pipeline kiểm thử tách biệt, có thể để một `tests` service chạy xong và trả exit code. Docker Compose hỗ trợ:
+In an isolated test pipeline, a `tests` service can run to completion and return its exit code. Docker Compose supports:
 
 ```text
-# Minh họa. Chỉ dùng khi Compose file thực sự có service tests.
+# Illustration. Use only when the Compose file actually defines a tests service.
 docker compose -p unique-ci-project up \
   --build \
   --abort-on-container-exit \
@@ -607,47 +607,47 @@ docker compose -p unique-ci-project up \
   tests
 ```
 
-`--exit-code-from tests` làm Compose dùng exit status của service `tests` theo semantics của CLI, đồng thời ngắt những containers còn lại khi một container thoát. Tùy cấu trúc services, phải bảo đảm **tests là đúng service kết thúc với exit code cần kiểm tra**, không có background/test process tự trả 0 trước khi assertions hoàn thành.
+`--exit-code-from tests` makes Compose return the exit status of the `tests` service per CLI semantics, while stopping remaining containers when one exits. Depending on service structure, ensure **`tests` is indeed the service exiting with the status to check**, and no background/test process returns 0 before assertions finish.
 
-Với ví dụ lab ở mục 8, `docker compose run --rm -T smoke` đơn giản hơn và tránh nhầm lẫn về điều kiện ngắt multi-service.
+For the lab in Section 8, `docker compose run --rm -T smoke` is simpler and avoids confusion over multi-service abort conditions.
 
-## 10. Test cần database, queue hoặc API phụ trợ: thiết kế cô lập
+## 10. Tests Requiring a Database, Queue, or Auxiliary API: Isolated Design
 
-Khi ứng dụng cần PostgreSQL, Redis hoặc queue để chạy integration tests, có thể dùng một project Compose **dành riêng cho CI job**:
+When an application needs PostgreSQL, Redis, or a queue for integration tests, use a Compose project **dedicated to that CI job**:
 
 ```mermaid
 flowchart TD
-    RUNNER["CI runner / project riêng"] --> API["Container API<br/>image đang được kiểm thử"]
+    RUNNER["CI runner / dedicated project"] --> API["API container<br/>image under test"]
     RUNNER --> TEST["One-off test runner<br/>exit 0/nonzero"]
-    DB["Database thử nghiệm<br/>schema + dữ liệu fixture"] --> API
+    DB["Test database<br/>schema + fixture data"] --> API
     DB --> TEST
-    QUEUE["Queue/cache thử nghiệm"] --> API
+    QUEUE["Test queue/cache"] --> API
     TEST -->|HTTP/service DNS| API
-    TEST --> REPORT["JUnit/log/report đã lọc secrets"]
-    API --> CLEAN["docker compose down<br/>theo project name"]
+    TEST --> REPORT["Secret-scrubbed JUnit/log/report"]
+    API --> CLEAN["docker compose down<br/>by project name"]
     DB --> CLEAN
     TEST --> CLEAN
 ```
 
-Điều kiện an toàn:
+Safety conditions:
 
-1. **Cấp project name riêng cho mỗi CI job**; nếu shared runner chạy đồng thời hai pull requests, dùng build/run ID không trùng nhau, tránh `ci-test-lab` cố định trong production CI.
-2. **Không tái sử dụng database volume production**. Test dùng ephemeral database hoặc datastore được chuẩn bị riêng, dữ liệu fixture không chứa PII/secrets thật.
-3. **Dùng Compose network nội bộ**. Test runner gọi `db:5432`, `api:8080`; không cần publish database port cho host nếu không có client ngoài network.
-4. **Đợi service sẵn sàng, không chỉ container đang chạy.** `depends_on: condition: service_healthy` hoặc retry với timeout cụ thể; `depends_on` không phải cơ chế bảo đảm database migration đã xong nếu healthcheck không kiểm tra điều đó.
-5. **Giới hạn retries và timeouts.** Một test treo vô hạn là pipeline không có tín hiệu đáng tin, kể cả khi không fail.
-6. **Giữ logs/các report trước cleanup**, loại token và dữ liệu nhạy cảm. Dọn service containers/network đúng scope khi job hoàn thành.
-7. **Kiểm tra dependency isolation:** test code không được tự động connect tới endpoint production do biến môi trường/kết nối mặc định bị bỏ trống.
+1. **Assign a unique project name per CI job**; if a shared runner runs two pull requests concurrently, use non-colliding build/run IDs rather than a static `ci-test-lab` in production CI.
+2. **Never reuse production database volumes**. Tests use an ephemeral database or dedicated datastore with synthetic fixtures containing no real PII/secrets.
+3. **Use an internal Compose network**. The test runner calls `db:5432` and `api:8080`; avoid publishing the database port to the host unless an external client requires it.
+4. **Wait for service readiness, not just container running state.** Use `depends_on: condition: service_healthy` or bounded retries with timeout; `depends_on` does not guarantee database migrations finished unless the healthcheck checks it.
+5. **Bound retries and timeouts.** A test that hangs forever yields no trustworthy pipeline signal even if it never fails.
+6. **Collect logs/reports before cleanup**, stripping tokens and sensitive data. Clean up job-scoped containers/networks when the job completes.
+7. **Verify dependency isolation:** test code must not fall back to connecting to a production endpoint when an environment variable/connection string is empty.
 
-### 10.1. Vì sao sleep 10 không phải readiness check?
+### 10.1. Why `sleep 10` Is Not a Readiness Check
 
 ```bash
-# DỄ GIÒN, không khuyến nghị làm readiness gate.
+# FRAGILE, not recommended as a readiness gate.
 sleep 10
 docker compose -p PROJECT run --rm -T integration-tests
 ```
 
-Trên runner nhanh, service có thể ready sau 1 giây và CI đợi lãng phí; trên runner chậm hoặc khi image vừa được pull, 10 giây chưa đủ. Thay bằng healthcheck hợp lý cộng timeout và fail rõ ràng:
+On a fast runner, the service might be ready in 1 second and CI wastes time waiting; on a slow runner or cold image pull, 10 seconds is not enough. Replace with a proper healthcheck plus bounded timeout and explicit failure:
 
 ```yaml
 services:
@@ -673,19 +673,19 @@ services:
       DB_NAME: ci_db
 ```
 
-Đây là **mẫu mô hình**: `example/test-runner:review-only` chưa phải image dùng để chạy; phải thay bằng test runner thật của dự án. Giá trị password **chỉ là chuỗi demo, không phải credential thật**; khi test dùng dữ liệu nhạy cảm/đám mây thật, cấp secrets từ secret manager. Để tránh lưu trữ dữ liệu lâu dài, dùng project/network riêng và storage policy/cleanup phù hợp.
+This is a **model template**: `example/test-runner:review-only` is not a runnable image; replace it with the project's actual test runner. The password value is **for demo illustration only, not a real credential**; when tests use real/cloud sensitive data, inject secrets from a secret manager. To prevent persistent accumulation, use isolated projects/networks and proper storage/cleanup policies.
 
-### 10.2. Test container kết thúc nhưng database vẫn đang chạy
+### 10.2. Test Container Exits While the Database Keeps Running
 
-One-off test container được xóa bởi `--rm`, nhưng dependency container được Compose khởi động có thể **vẫn tiếp tục chạy**. Phải dùng `docker compose -p PROJECT down` hoặc cleanup của CI job đúng project sau khi lấy logs.
+The one-off test container is removed by `--rm`, but dependency containers started by Compose may **continue running**. Run `docker compose -p PROJECT down` or job-scoped CI cleanup after collecting logs.
 
-**Không dùng cùng một project name cho unit tests và hệ thống dev của đồng nghiệp**, vì `down` có thể dỡ services của người khác trong cùng project. Cũng không ép `down -v` trên môi trường có database cần giữ; với ephemeral test project chỉ xóa volumes khi owner xác nhận dữ liệu hoàn toàn có thể bỏ.
+**Do not share the same project name across unit tests and a teammate's dev stack**, as `down` would tear down their services in that project. Also avoid blindly forcing `down -v` in environments holding persistent databases; for ephemeral test projects, remove volumes only when the owner confirms all data is disposable.
 
-## 11. CI job mẫu bằng GitHub Actions: build gate + smoke gate
+## 11. Sample GitHub Actions CI Job: Build Gate + Smoke Gate
 
-Ví dụ dưới đây áp dụng cho **đúng bộ file lab Python ở mục 4 và Compose ở mục 8**, chạy trên GitHub-hosted Ubuntu runner. Nó không đăng nhập registry, không push image, không deploy và **không dùng credentials**; vì vậy có thể dùng làm mẫu kiểm thử cho pull requests khi tổ chức đã xác minh trust model của runner.
+The example below applies to the **exact Python lab files from Section 4 and Compose file from Section 8**, running on a GitHub-hosted Ubuntu runner. It performs no registry login, no image push, no deploy, and **uses no credentials**; therefore it can serve as a pull-request test template once the organization verifies the runner trust model.
 
-Tạo workflow, ví dụ `.github/workflows/container-tests.yml` trong repository **của người học**:
+Create the workflow, e.g., `.github/workflows/container-tests.yml` in the **learner's repository**:
 
 ```yaml
 name: Container tests
@@ -739,49 +739,49 @@ jobs:
         run: docker compose -p ci-example down
 ```
 
-**Lưu ý để triển khai thật:**
+**Notes for real deployment:**
 
-- Các action tags (`checkout@v4`, `setup-buildx-action@v4`) là ví dụ phiên bản; tổ chức nên **pin commit SHA** của actions theo security policy và kiểm tra tính tương thích với thời điểm sử dụng.
-- Buildx được cấu hình trước; `--load` giúp runtime image có mặt trong Docker Engine của runner cho `docker run`. Compose sau đó build cùng source và tag cho bài lab; trên production CI cần quản lý rõ **artifact ID** để tránh “test image A, publish image B”.
-- Bước test trả nonzero sẽ làm job thất bại; các bước thông thường phía sau không được chạy. Diagnostic/cleanup với `if: failure()`/`if: always()` vẫn có thể chạy.
-- `|| true` **chỉ dùng ở bước thu thập diagnostics không bắt buộc**, không được dùng ở các bước test gate.
-- GitHub-hosted runner thường là ephemeral, nhưng nếu chuyển sang **self-hosted/shared runner** cần project name và tag **duy nhất theo job**, không dùng `ci-example` cố định cho job đồng thời, đồng thời cô lập Docker daemon và dữ liệu. Ví dụ trên Bash của GitHub Actions có thể đặt `CI_TAG="ci-test-demo:${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"` và `CI_PROJECT="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"`, sau đó dùng chúng **đồng bộ** trong mọi lệnh build/Compose/cleanup của job.
-- Workflow này **không push/deploy**. Release nên là workflow/job riêng chỉ chạy trên trusted branch hoặc có approval, và dùng **chính image digest đã qua tests** với provenance/scan/signatures theo chính sách.
-- Các lệnh shell đã viết theo Bash của Linux runner; chuyển sang PowerShell/Windows containers phải đổi cú pháp và đánh giá platform.
+- Action tags (`checkout@v4`, `setup-buildx-action@v4`) are version examples; organizations should **pin commit SHAs** of actions per security policy and verify compatibility at time of use.
+- Buildx is configured upfront; `--load` makes the runtime image available in the runner's Docker Engine for `docker run`. Compose then builds the same source and tag for the lab; in production CI, explicitly track **artifact IDs** to avoid "test image A, publish image B".
+- A non-zero test step fails the job; normal subsequent steps do not run. Diagnostics/cleanup under `if: failure()`/`if: always()` still run.
+- Use `|| true` **only in optional diagnostic collection steps**, never on test gate steps.
+- GitHub-hosted runners are typically ephemeral, but if switching to a **self-hosted/shared runner**, use **per-job unique** project names and tags instead of a static `ci-example` for concurrent jobs, and isolate the Docker daemon and data. For example, in GitHub Actions Bash you can set `CI_TAG="ci-test-demo:${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"` and `CI_PROJECT="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"`, then use them **consistently** across every build/Compose/cleanup command in that job.
+- This workflow **does not push/deploy**. Release should be a separate workflow/job running only on a trusted branch or after approval, using the **exact image digest that passed tests** along with provenance/scan/signatures per policy.
+- Shell commands are written for Linux runner Bash; switching to PowerShell/Windows containers requires adjusting syntax and evaluating platform differences.
 
-### 11.1. Gate thất bại phải chặn release như thế nào?
+### 11.1. How Must a Failing Gate Block Release?
 
 ```mermaid
 flowchart TD
     CHECKOUT["Checkout commit SHA"] --> BUNIT["Build runtime<br/>test stage dependency"]
-    BUNIT -->|nonzero| FAIL["FAIL job<br/>không push/deploy"]
+    BUNIT -->|nonzero| FAIL["FAIL job<br/>no push/deploy"]
     BUNIT -->|0| BSMOKE["Container runtime smoke"]
     BSMOKE -->|nonzero| FAIL
     BSMOKE -->|0| INTEG["Compose integration smoke"]
     INTEG -->|nonzero| FAIL
     INTEG -->|0| SCAN["Scan/SBOM/provenance<br/>policy gate"]
-    SCAN -->|PASS + trusted approval| SHIP["Push/promote digest<br/>deploy có rollback"]
+    SCAN -->|PASS + trusted approval| SHIP["Push/promote digest<br/>deploy with rollback"]
     SCAN -->|FAIL| FAIL
     FAIL --> CLEAN["Gather logs + cleanup"]
 ```
 
-Một job khác phụ thuộc vào test job có thể khai báo `needs: test`; khi `test` thất bại, release job sẽ không được kích hoạt theo điều kiện mặc định. Tuy nhiên, **configuration của pipeline vẫn phải được review**: nếu dùng điều kiện `always()`, `continue-on-error` hoặc cơ chế retry không đúng, release gate có thể bị vô hiệu hóa.
+A downstream job depending on the test job can declare `needs: test`; when `test` fails, the release job is not triggered by default. Still, **pipeline configuration must be reviewed**: misusing `always()`, `continue-on-error`, or improper retry logic can silently bypass the release gate.
 
-### 11.2. Đừng trao production secrets cho PR tests
+### 11.2. Never Give Production Secrets to PR Tests
 
-Một build stage hoặc test runner có quyền đọc source/script từ một pull request chưa được duyệt có thể thực thi code tùy ý của contributor. Vì vậy:
+A build stage or test runner reading source/scripts from an unapproved pull request can execute arbitrary contributor code. Therefore:
 
-1. PR tests dùng dependencies công khai hoặc credentials **giả/giới hạn chặt**, không dùng deploy token, cloud production keys hay Docker daemon socket rootful.
-2. Chỉ cấp short-lived read-only credentials để tải private dependencies cho **trusted jobs** đã qua approval và với scope nhỏ nhất.
-3. Nếu BuildKit cần secret trong `RUN`, dùng `--secret`/`RUN --mount=type=secret`, không dùng `ARG`/`ENV`; **RUN code vẫn có thể exfiltrate secret** nếu không đáng tin.
-4. Giữ release/signing credentials ngoài build/test jobs từ untrusted source; chỉ cấp cho job phát hành ở trust boundary riêng.
-5. Cache read/write và runner host cũng là tài sản nhạy cảm: không cho PR ghi đè cache mà protected branch/release import mà không có policy.
+1. PR tests use public dependencies or **dummy/strictly scoped** credentials—never deploy tokens, cloud production keys, or a rootful Docker daemon socket.
+2. Grant short-lived read-only credentials for fetching private dependencies only to **trusted jobs** past approval, with minimal scope.
+3. If BuildKit needs a secret during `RUN`, use `--secret`/`RUN --mount=type=secret`, never `ARG`/`ENV`; **RUN code can still exfiltrate secrets** if untrusted.
+4. Keep release/signing credentials out of build/test jobs running untrusted source; provide them only to the release job in a separate trust boundary.
+5. Cache read/write access and runner hosts are also sensitive assets: do not allow PRs to overwrite caches imported by protected branches/releases without policy controls.
 
-## 12. Java/Maven, Node/npm và Go: chuyển mô hình test stage sang dự án thật
+## 12. Java/Maven, Node/npm, and Go: Applying the Test Stage Pattern to Real Projects
 
-### 12.1. Java/Maven: test khi build, runtime chỉ cần JAR
+### 12.1. Java/Maven: Test During Build, Runtime Needs Only the JAR
 
-Mẫu có tiền điều kiện project đã có Maven Wrapper, `pom.xml`, `.mvn` và source/tests hợp lệ:
+Template assuming the project already has Maven Wrapper, `pom.xml`, `.mvn`, and valid source/tests:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -802,17 +802,17 @@ RUN ./mvnw -B -DskipTests package
 FROM eclipse-temurin:21-jre-jammy AS runtime
 WORKDIR /app
 COPY --from=package /src/target/app.jar /app/app.jar
-# Runtime phải có dependency đến test stage.
+# Runtime must depend on the test stage.
 COPY --from=test /test-passed /app/.unit-tests-passed
 USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-**Điều kiện quan trọng:** `target/app.jar` chỉ là tên minh họa; project thật có thể tạo JAR khác, Spring Boot executable JAR hoặc nhiều modules. Tránh chạy `test` trong stage riêng rồi build `package` không liên quan tới stage test và tưởng runtime đã gate. Mẫu dùng marker để ràng buộc stage. Trong một project thật, có thể dùng `mvn verify` ở build test stage, tạo artifact đã kiểm thử rồi chỉ `COPY` từ stage đó sang runtime để tránh compile hai lần.
+**Important conditions:** `target/app.jar` is an illustrative name; real projects may produce a differently named JAR, a Spring Boot executable JAR, or multiple modules. Avoid running `test` in a separate stage while building `package` independently of `test` and assuming runtime is gated. This template uses a marker to enforce stage dependency. In a real project, you might run `mvn verify` in a build-test stage, produce the tested artifact, and `COPY` only from that stage to runtime to avoid compiling twice.
 
-**Đừng dùng `-DskipTests` để phát hành khi không có cổng kiểm thử bắt buộc khác.** Với Maven, cách skip compile/execution của tests có các semantics riêng (`-DskipTests` và `-Dmaven.test.skip=true` không đồng nghĩa); phải hiểu plugin và báo cáo CI thực tế.
+**Never use `-DskipTests` for release unless another mandatory test gate covers it.** With Maven, skipping test compilation versus execution has distinct semantics (`-DskipTests` and `-Dmaven.test.skip=true` are not identical); understand your plugins and actual CI reports.
 
-### 12.2. Node/npm: lockfile và lifecycle scripts
+### 12.2. Node/npm: Lockfiles and Lifecycle Scripts
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -829,16 +829,16 @@ RUN npm test
 FROM test AS build
 RUN npm run build
 
-# Runtime stage phải dùng đúng artifacts từ stage đã qua test.
+# Runtime stage must take artifacts from the tested stage.
 FROM node:22-alpine AS runtime
 WORKDIR /app
 COPY --from=build /app/dist /app/dist
 CMD ["node", "/app/dist/main.js"]
 ```
 
-Đây là **mẫu phác thảo**: cần `package.json` có scripts `test/build`, `dist/main.js` tồn tại và các production dependencies được bundle/copy đúng. Một số ứng dụng cần `node_modules` ở runtime; nếu không được bundle, image này sẽ lỗi startup dù unit tests qua. `npm ci` chạy package lifecycle scripts, nên **không chạy dependencies không đáng tin cùng secrets/runner đặc quyền**.
+This is a **sketch**: `package.json` must define `test` and `build` scripts, `dist/main.js` must exist, and any runtime `node_modules` needed if not bundled must be copied properly—otherwise the image will fail startup despite passing unit tests. `npm ci` runs package lifecycle scripts, so **never run untrusted dependencies alongside secrets or privileged runners**.
 
-### 12.3. Go: unit tests trước binary runtime
+### 12.3. Go: Unit Tests Before the Runtime Binary
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -856,41 +856,41 @@ USER 65532:65532
 ENTRYPOINT ["/app"]
 ```
 
-**Đây không phải lab tự chứa**: project phải có module, `./cmd/app` và các imports phù hợp. Trên `scratch`, binary phụ thuộc thư viện động, CA certificates hoặc timezone files có thể lỗi; `CGO_ENABLED=0` chỉ là một bước hướng tới binary tĩnh, không bảo đảm mọi nhu cầu runtime. Kiểm thử chính image cuối trong container tạm vẫn cần thiết.
+**This is not a self-contained lab**: the project must have its module, `./cmd/app`, and valid imports. On `scratch`, binaries needing dynamic libraries, CA certificates, or timezone data can fail; `CGO_ENABLED=0` is one step toward a static binary, not a guarantee for every runtime need. Testing the final image in an ephemeral container remains necessary.
 
-### 12.4. Vì sao test trong image build stage chưa đủ?
+### 12.4. Why Build-Stage Tests Are Not Enough
 
-Các ví dụ Java/Node/Go có thể pass unit tests nhưng fail khi runtime không có:
+The Java/Node/Go examples above can pass unit tests yet fail at runtime due to missing:
 
-- Các thư viện native, CA certificates, timezone/locale, fonts hoặc executable dependencies.
-- Quyền non-root đối với files/directories.
-- Environment variable, port binding và volume permissions.
-- DNS và network reachability tới dependencies.
-- Đúng target platform và kiến trúc CPU khi cross-build.
+- Native libraries, CA certificates, timezone/locale, fonts, or executable dependencies.
+- Non-root permissions on files/directories.
+- Environment variables, port bindings, and volume permissions.
+- DNS and network reachability to dependencies.
+- Matching target platform and CPU architecture when cross-building.
 
-Vì vậy thêm **smoke test thực tế của runtime image** trước khi publish/promote, đặc biệt với multi-stage hoặc distroless/scratch images.
+Therefore, add a **real smoke test of the runtime image** before publishing/promoting, especially for multi-stage, distroless, or `scratch` images.
 
-## 13. Giới hạn thời gian, tài nguyên và tính lặp lại của test
+## 13. Time Limits, Resource Limits, and Test Repeatability
 
-Một pipeline “test đã bắt đầu” nhưng không bao giờ kết thúc cũng là pipeline lỗi. Xác định timeouts và resource budgets cho cả **BuildKit test stage**, **one-off container** và **CI job**.
+A pipeline whose "tests started" but never finish is also a broken pipeline. Define timeouts and resource budgets for the **BuildKit test stage**, **one-off containers**, and the **CI job**.
 
-| Rủi ro | Triệu chứng | Phòng vệ |
+| Risk | Symptom | Defense |
 | --- | --- | --- |
-| Integration test treo | Job chạy vô hạn khi DB/HTTP không trả lời | Timeout từng request + deadline cả job |
-| Thiếu RAM | Process bị OOM, exit 137 hoặc container/task bị kill | Memory budget phù hợp; log OOM state |
-| Thiếu CPU/worker threads | Test lâu/chập chờn trên shared runner | CPU limit/reservation đúng nhu cầu và parallelism có kiểm soát |
-| Shared test database | Tests ảnh hưởng nhau, dữ liệu từ job trước | Project/job isolation + fixture reset |
-| Phụ thuộc clock/timezone | Test pass local nhưng fail CI | Clock abstraction, timezone rõ và mốc thời gian cố định |
-| Random seed | Test không ổn định | Seed có thể ghi lại, deterministic fixtures |
-| Dựa vào network Internet | Registry/API ngoài gián đoạn, rate limit | Stub/mocks cho unit, integration sandbox rõ |
-| Arch/platform mismatch | amd64 pass, arm64 fail | Test matrix trên target platforms |
-| Artifact dùng mutable tag | Build test image A nhưng deploy image B | Pin digest và promote artifact đã kiểm tra |
-| Cache reuse ngoài mong đợi | Test trong RUN không chạy lại | Nhìn `CACHED`; làm fresh validation ở container tạm |
+| Hanging integration test | Job runs indefinitely when DB/HTTP stops responding | Per-request timeout + overall job deadline |
+| Insufficient RAM | Process OOMs, exit 137, or container/task killed | Appropriate memory budget; log OOM state |
+| Insufficient CPU/worker threads | Slow/flaky tests on shared runners | Right-sized CPU limits/reservations and controlled parallelism |
+| Shared test database | Tests interfere with each other, leftover data from prior jobs | Per-project/job isolation + fixture reset |
+| Clock/timezone dependence | Passes locally, fails in CI | Clock abstraction, explicit timezone, fixed test timestamps |
+| Random seed | Flaky tests | Recordable seed, deterministic fixtures |
+| Public Internet dependency | External registry/API outages, rate limits | Stubs/mocks for unit tests, dedicated integration sandbox |
+| Arch/platform mismatch | Passes on amd64, fails on arm64 | Test matrix across target platforms |
+| Artifact using mutable tag | Tests image A, deploys image B | Pin digest and promote the verified artifact |
+| Unexpected cache reuse | `RUN` test does not re-execute | Check for `CACHED`; perform fresh validation in ephemeral container |
 
-### 13.1. Giới hạn tài nguyên container tạm
+### 13.1. Resource Limits on Ephemeral Containers
 
 ```bash
-# Ví dụ test runtime image với giới hạn quyền/tài nguyên.
+# Example testing runtime image with restricted privileges/resources.
 docker run --rm \
   --network none \
   --memory 256m \
@@ -905,170 +905,170 @@ docker run --rm \
   -c 'from app import greeting; assert greeting("") == "Xin chào, bạn!"'
 ```
 
-Các giới hạn chỉ là giá trị **lab nhỏ**. Với Java build hoặc integration suite nhiều threads, áp dụng `256m` một cách máy móc có thể tạo lỗi OOM giả hoặc làm CI bất ổn. Tách cấu hình test giới hạn tài nguyên khỏi cấu hình production, nhưng vẫn kiểm tra ứng dụng trong budget phù hợp.
+These limits are **small lab values**. For a Java build or multi-threaded integration suite, blindly applying `256m` can trigger false OOM failures and flaky CI. Separate test resource limits from production configs while still validating the app within an appropriate budget.
 
-### 13.2. Timeout và exit code phải được thiết kế cùng nhau
+### 13.2. Timeouts and Exit Codes Must Be Designed Together
 
-Trong CI:
+In CI:
 
 ```bash
 set -euo pipefail
 
-# Chỉ chạy trong Linux runner có GNU coreutils timeout.
+# Runs on Linux runners with GNU coreutils timeout.
 timeout 60s docker run --rm \
   --network none \
   --entrypoint python ci-test-demo:runtime \
   -c 'from app import greeting; assert greeting("CI") == "Xin chào, CI!"'
 ```
 
-Trên GNU `timeout`, timeout có thể trả exit 124 (hoặc status khác khi signal tùy tùy chọn); trên macOS/PowerShell cần công cụ/CI timeout tương ứng. Khi timeout ngắt **client CLI**, một workload container chạy lâu hơn có thể cần bước cleanup riêng nếu không nhận/hoàn tất signal như mong đợi; đặt tên/container ID duy nhất và quản lý lifecycle.
+With GNU `timeout`, timing out typically exits 124 (or another status depending on signal options); on macOS/PowerShell use the corresponding tool/CI timeout. When a timeout interrupts the **client CLI**, a long-running workload container may need separate cleanup if it does not receive/handle the signal as expected; assign unique container names/IDs and manage their lifecycle.
 
-CI nên dùng **job-level timeout** song song với **request-level timeout**, không chỉ dựa vào một `sleep` cố định.
+CI should combine **job-level timeouts** with **request-level timeouts** instead of relying on fixed `sleep` calls.
 
-## 14. Exit status, logs và test reports: tiêu chí PASS có bằng chứng
+## 14. Exit Status, Logs, and Test Reports: Evidence-Based PASS Criteria
 
-**Ba nguồn thông tin khác nhau:**
+**Three distinct information sources:**
 
-1. **Exit code:** điều kiện máy có thể dùng để pass/fail gate.
-2. **Stdout/stderr:** giúp điều tra khi assertions thất bại, image pull lỗi hoặc service chưa ready.
-3. **Test report/artifact:** JUnit XML, coverage, traces hoặc screenshot giúp thống kê/test history, nhưng phải quản lý dữ liệu nhạy cảm và retention.
+1. **Exit code:** machine-checkable condition for pass/fail gates.
+2. **Stdout/stderr:** aids investigation when assertions fail, image pulls fail, or services are not ready.
+3. **Test report/artifact:** JUnit XML, coverage, traces, or screenshots for history/analytics, requiring sensitive-data and retention management.
 
-### 14.1. Đừng nuốt nonzero trong shell pipeline
+### 14.1. Never Swallow Non-Zero in a Shell Pipeline
 
 ```bash
-# KHÔNG NÊN: nếu không có pipefail, status có thể thuộc tee thay vì test.
+# AVOID: without pipefail, status may come from tee instead of the test.
 docker run --rm IMAGE test-command 2>&1 | tee test.log
 
-# Bash an toàn hơn cho CI:
+# Safer Bash for CI:
 set -o pipefail
 docker run --rm IMAGE test-command 2>&1 | tee test.log
 ```
 
-`IMAGE test-command` là cú pháp minh họa, không chạy nếu chưa có image test tương ứng. Nếu dùng shell không hỗ trợ `pipefail`, ghi output bằng tính năng native của CI hoặc thu và kiểm tra exit code từ process nguồn. Đừng dùng `|| true` trên test gate.
+`IMAGE test-command` is illustrative syntax and will not run without a matching test image. In shells without `pipefail`, capture output via native CI logging or collect and check the source process's exit code directly. Never put `|| true` on a test gate.
 
-### 14.2. Nếu cần lưu report sau khi container --rm
+### 14.2. Saving Reports After a `--rm` Container Exits
 
-Test runner có thể ghi report ra **một đường dẫn bind mount riêng** được CI quản lý, ví dụ:
+A test runner can write reports to a **dedicated CI-managed bind mount path**, for example:
 
 ```bash
-# Chỉ minh họa; trước đó CI tạo thư mục ./test-results và cấp quyền hợp lệ.
+# Illustrative only; CI creates ./test-results with valid permissions beforehand.
 docker run --rm \
   --mount "type=bind,source=$(pwd)/test-results,target=/reports" \
   test-runner:local \
   test-command --report /reports/results.xml
 ```
 
-Lệnh giả định `test-runner:local` có test tool hỗ trợ `--report`, không phải ví dụ chạy được trực tiếp với stdlib unittest. `--rm` chỉ dọn container; file report trên bind mount **vẫn còn trên host** để upload thành CI artifact.
+This assumes `test-runner:local` supports `--report`; it is not runnable directly with stdlib unittest. `--rm` only deletes the container; report files on the bind mount **remain on the host** for CI artifact upload.
 
-Với code từ nguồn chưa tin cậy, writable bind mount là quyền ghi lên host path của runner: chỉ mount **thư mục reports riêng không chứa secrets**, với owner/permissions và retention rõ ràng.
+With untrusted code, a writable bind mount grants write access to a host path on the runner: mount only a **dedicated reports directory containing no secrets**, with clear ownership/permissions and retention.
 
-### 14.3. Kết quả test không có nghĩa dữ liệu trong log được phép công khai
+### 14.3. Passing Tests Do Not Mean Log Data Is Safe to Publish
 
-Stack traces, request/response bodies, environment dumps, configuration paths, tokens và database fixtures có thể lọt vào test logs. Giới hạn log verbosity, mask secrets, kiểm soát access retention và không gửi raw `docker inspect` với toàn bộ env lên PR comment công khai. Trong failure diagnostics, chỉ thu fields/log lines cần thiết.
+Stack traces, request/response bodies, environment dumps, configuration paths, tokens, and database fixtures can leak into test logs. Limit log verbosity, mask secrets, control access and retention, and never post raw `docker inspect` output with full environment variables on a public PR comment. For failure diagnostics, collect only the necessary fields/log lines.
 
-## 15. Những lỗi thường gặp khi chạy tests trong CI Docker
+## 15. Common Pitfalls When Running Tests in Docker CI
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xác minh và xử lý |
+| Symptom | Common Cause | How to Verify and Fix |
 | --- | --- | --- |
-| `docker build --target runtime` PASS dù unit test lỗi | Test stage độc lập, runtime không phụ thuộc | Kiểm tra `FROM/COPY --from` graph hoặc CI test job bắt buộc |
-| Test đã sửa nhưng build log ghi `CACHED` | Cache key không đổi, build context sai hoặc test file không được COPY | `--progress=plain`, `.dockerignore`, thử `--no-cache-filter test` |
-| Docker `RUN` fail nhưng pipeline vẫn tiếp tục | Script `|| true`, missing `set -e`, CI `continue-on-error` | Kiểm tra exit status và gate dependency |
-| Build test target PASS nhưng runtime image chạy lỗi | Thiếu dependencies/runtime config, non-root permissions, entrypoint/port sai | Smoke test chính image runtime, đọc logs |
-| `docker run` không tìm thấy image local | Buildx builder không xuất image vào local store | `--load` hoặc `--push` đúng đích, inspect image |
-| App test HTTP từ một container khác tới `localhost:8080` bị lỗi | Localhost là test container, không phải app container | Gọi `http://app:8080` trên Compose network |
-| `compose run` không publish ports | Hành vi mặc định để tránh va chạm | Không cần publish nếu các containers cùng network; dùng `--service-ports` chỉ khi cần |
-| `compose run app test` chạy server thay vì test | ENTRYPOINT không bị thay bởi COMMAND | `--entrypoint` hoặc test service riêng |
-| `compose run --no-deps` không thấy DB | Bỏ qua startup dependencies | Chỉ dùng cho test độc lập hoặc deps được quản lý riêng |
-| Service ở trạng thái Running nhưng test kết nối thất bại | Startup chưa ready hoặc healthcheck sai | `service_healthy`, retries/timeout và logs |
-| Unit tests PASS local nhưng CI Permission denied | Non-root user không đọc source/bind path hoặc ghi vào rootfs readonly | Kiểm tra ownership, tmpfs/writable report path |
-| Test kết thúc nonzero nhưng job PASS | `tee`/pipeline che status, script ignore error | `set -o pipefail`, kiểm tra status |
-| Build xong nhưng result report biến mất | Container `--rm` và report chỉ ở writable layer | Dùng test reporter với bind mount/CI artifact path riêng |
-| Hai CI jobs ảnh hưởng dữ liệu nhau | Shared Compose project/network/DB volumes | Project name và dataset riêng theo job |
-| DB tests không sạch sau job | `--rm` chỉ xóa test container, không xóa DB service | Cleanup project; volume policy có phê duyệt |
-| Node/JVM/Go build OOM | Memory cap hoặc parallelism quá thấp | Xem OOM/exit status, điều chỉnh CI resources |
-| Test image không đúng platform | Chỉ test amd64, release cả arm64 | Matrix test theo platform, kiểm tra manifest/digest |
-| Token/credential lộ qua test log | Code in env/HTTP headers, bật debug, CI artifacts công khai | Rotate secrets, tắt logging nhạy cảm, review trust boundary |
-| Image push dù test fail | Release không phụ thuộc test job hoặc điều kiện `always` sai | Chặn release bằng workflow dependency/policy |
-| `docker compose down` xóa nhầm service team khác | Cùng project name trên shared daemon | Unique project name, context verification, owner review |
+| `docker build --target runtime` PASSes even when unit tests fail | Test stage is independent; runtime does not depend on it | Inspect `FROM/COPY --from` graph or enforce mandatory CI test job |
+| Tests were modified yet build log shows `CACHED` | Cache key unchanged, wrong build context, or test files not COPYed | Check `--progress=plain`, `.dockerignore`, try `--no-cache-filter test` |
+| Docker `RUN` fails yet pipeline continues | Script `|| true`, missing `set -e`, CI `continue-on-error` | Inspect exit status and gate dependencies |
+| Building `test` target PASSes yet runtime image fails | Missing runtime deps/config, non-root permissions, wrong entrypoint/port | Smoke-test actual runtime image, read logs |
+| `docker run` cannot find local image | Buildx builder did not export image to local store | Use `--load` or `--push` appropriately, inspect image |
+| HTTP test from another container to `localhost:8080` fails | Localhost is the test container, not the app container | Call `http://app:8080` on the Compose network |
+| `compose run` does not publish ports | Default behavior to prevent port collisions | Publishing is unnecessary when containers share a network; use `--service-ports` only if required |
+| `compose run app test` starts server instead of test | ENTRYPOINT is not overridden by COMMAND | Use `--entrypoint` or a dedicated test service |
+| `compose run --no-deps` cannot reach DB | Skipped startup dependencies | Use only for standalone tests or externally managed deps |
+| Service is Running yet test connection fails | Startup not ready or misconfigured healthcheck | Use `service_healthy`, retries/timeouts, and logs |
+| Unit tests PASS locally, CI hits Permission denied | Non-root user cannot read source/bind path or write read-only rootfs | Check ownership, tmpfs/writable report path |
+| Tests exit non-zero yet job PASSes | `tee`/pipeline masks status, script ignores error | Enable `set -o pipefail`, verify status |
+| Build finishes yet result report vanishes | Container used `--rm` and report lived only in writable layer | Configure test reporter to write to dedicated bind mount/CI artifact path |
+| Two CI jobs corrupt each other's data | Shared Compose project/network/DB volumes | Use per-job unique project names and datasets |
+| DB tests leave state behind after job | `--rm` deletes only the test container, not the DB service | Run project cleanup; follow approved volume policy |
+| Node/JVM/Go build OOMs | Memory cap too low or parallelism too high | Inspect OOM/exit status, tune CI resources |
+| Tested image has wrong platform | Tested only amd64, released arm64 too | Run per-platform test matrix, check manifest/digest |
+| Token/credential leaked in test log | Code prints env/HTTP headers, debug enabled, public CI artifacts | Rotate secrets, disable sensitive logging, review trust boundary |
+| Image pushed despite test failure | Release job does not depend on test job or `always` condition misused | Block release via workflow dependency/policy |
+| `docker compose down` removes another team's service | Same project name on a shared daemon | Unique project names, context check, owner review |
 
-### 15.1. Playbook xử lý theo thứ tự ít tác động
+### 15.1. Low-Impact Triage Playbook
 
 ```mermaid
 flowchart TD
-    A["CI test failed"] --> B{"Build stage hay<br/>one-off container?"}
-    B -->|"Build stage"| C["Đọc BuildKit RUN step,<br/>test output, stage graph"]
-    B -->|"One-off"| D["Đọc exit code và logs,<br/>runtime image ID"]
-    C --> E{"Test thật sự chạy hay CACHED?"}
-    E -->|"CACHED"| F["Kiểm tra source/context,<br/>test inputs; invalidate scope nhỏ"]
-    E -->|"Executed"| G["Sửa assertion/code/<br/>deps; không bỏ qua fail"]
-    D --> H{"Process test chạy<br/>đúng image, network?"}
-    H -->|"Không"| I["Sửa entrypoint, --load,<br/>service DNS, readiness"]
-    H -->|"Có"| J["Sửa application/test fixture,<br/>timeouts/resources"]
-    F --> K["Build + test lại<br/>đúng source revision"]
+    A["CI test failed"] --> B{"Build stage or<br/>one-off container?"}
+    B -->|"Build stage"| C["Read BuildKit RUN step,<br/>test output, stage graph"]
+    B -->|"One-off"| D["Read exit code and logs,<br/>runtime image ID"]
+    C --> E{"Did test actually run or CACHED?"}
+    E -->|"CACHED"| F["Check source/context,<br/>test inputs; narrow invalidation"]
+    E -->|"Executed"| G["Fix assertion/code/<br/>deps; never ignore failure"]
+    D --> H{"Did test process run right<br/>image, network?"}
+    H -->|"No"| I["Fix entrypoint, --load,<br/>service DNS, readiness"]
+    H -->|"Yes"| J["Fix app/test fixture,<br/>timeouts/resources"]
+    F --> K["Rebuild + retest<br/>exact source revision"]
     G --> K
     I --> K
     J --> K
-    K --> L["Ghi evidence, cleanup,<br/>chỉ promote nếu PASS"]
+    K --> L["Record evidence, cleanup,<br/>promote only on PASS"]
 ```
 
-Đừng sửa lỗi bằng cách xóa tất cả caches/volumes hoặc bật `--privileged`. Hãy lấy bằng chứng từ **step, image ID, exit code, namespace/network, service health và log** rồi sửa đúng tầng.
+Never fix an error by wiping all caches/volumes or enabling `--privileged`. Gather evidence from **the step, image ID, exit code, namespace/network, service health, and logs**, then fix the exact layer at fault.
 
-## 16. Bảo mật chuỗi cung ứng và quyền chạy Docker tests
+## 16. Supply-Chain Security and Privileges for Docker Tests
 
-Kiểm thử Docker **thực thi code**: Dockerfile `RUN`, package install scripts, test runner và image entrypoint đều là bề mặt có thể chạy code chưa tin cậy. Cần hiểu trust boundary:
+Docker testing **executes code**: Dockerfile `RUN`, package install scripts, test runners, and image entrypoints are all surfaces capable of running untrusted code. Understand the trust boundaries:
 
-| Tài sản | Rủi ro | Khuyến nghị |
+| Asset | Risk | Recommendation |
 | --- | --- | --- |
-| Rootful Docker socket/daemon | Process có quyền API rộng có thể tạo mounts/containers đặc quyền | Không mount socket vào test container; dùng runner cô lập |
-| CI cloud credentials | Test code bị sửa có thể exfiltrate | Không cấp cho PR chưa duyệt; OIDC/credentials ngắn hạn |
-| Registry write credentials | Test job có thể push/ghi đè image/tag | Tách job test và release; read-only khi chỉ pull |
-| Build cache export | Cache chứa artifacts riêng, có thể ảnh hưởng supply-chain integrity | Scope theo trusted branches/tenants, ACL và retention |
-| Filesystem của runner | Writable bind mounts có thể bị test sửa | Read-only source, reports dir riêng, ephemeral workspace |
-| Host networking/devices | Mở rộng quyền test không cần thiết | Không dùng `--network host`, `--privileged` hoặc host devices cho test thường |
-| Sensitive fixtures | Test log/dump có thể chứa dữ liệu thật | Dùng synthetic datasets và scrub output |
-| Public image tags | Mutable tag có thể thay artifact sau test | Pin digest, record SBOM/provenance/signatures |
+| Rootful Docker socket/daemon | Process with broad API access can create privileged mounts/containers | Do not mount socket into test containers; use isolated runners |
+| CI cloud credentials | Modified test code can exfiltrate them | Withhold from unapproved PRs; use short-lived OIDC/credentials |
+| Registry write credentials | Test job could push/overwrite images/tags | Separate test and release jobs; pull-only when only reading |
+| Build cache export | Cache contains private artifacts and can affect supply-chain integrity | Scope by trusted branches/tenants, ACLs, and retention |
+| Runner filesystem | Writable bind mounts can be modified by tests | Read-only source, dedicated reports dir, ephemeral workspace |
+| Host networking/devices | Unnecessarily expands test privileges | Do not use `--network host`, `--privileged`, or host devices for routine tests |
+| Sensitive fixtures | Test logs/dumps could expose real data | Use synthetic datasets and scrub outputs |
+| Public image tags | Mutable tags can swap artifacts after testing | Pin digests, record SBOM/provenance/signatures |
 
-### 16.1. Test trong build stage không tự được cấp bí mật an toàn
+### 16.1. Build-Stage Tests Do Not Automatically Handle Secrets Safely
 
-Nếu stage `test` cần tải private dependency, dùng **BuildKit secret/SSH mounts đúng bước cần thiết**, không ghi token vào `ARG`, `ENV`, `COPY` hoặc shell trace. Tuy nhiên, **RUN được cấp secret vẫn có thể copy/log/gửi secret ra network** nếu Dockerfile/script không đáng tin. Không giải quyết điều này chỉ bằng secret mount.
+If the `test` stage needs private dependencies, use **BuildKit secret/SSH mounts only in the required step**—never place tokens in `ARG`, `ENV`, `COPY`, or shell traces. However, **a `RUN` given a secret can still copy/log/exfiltrate it over the network** if the Dockerfile/script is untrusted. Secret mounts alone do not solve untrusted code.
 
-### 16.2. Docker build không phải cơ chế sandbox đủ mạnh cho mã độc cố ý
+### 16.2. `docker build` Is Not a Sandbox Strong Enough for Intentional Malware
 
-Người kiểm soát Dockerfile/test scripts có thể tận dụng quyền của build environment, mạng, cache và mọi secrets được cấp. Runner dành cho PR không đáng tin nên là **ephemeral, không chứa secrets production**, có chính sách network/cache/registry chặt; không sử dụng Docker socket rootful được chia sẻ với production workloads.
+Anyone controlling the Dockerfile/test scripts can leverage the build environment's privileges, network, cache, and any provided secrets. Runners for untrusted PRs should be **ephemeral, free of production secrets**, and governed by strict network/cache/registry policies; never use a rootful Docker socket shared with production workloads.
 
-**Non-root user, read-only rootfs, seccomp và `no-new-privileges` giúp giảm rủi ro cho code test bình thường, nhưng không biến container thành VM cô lập kernel tuyệt đối.**
+**Non-root users, read-only rootfs, seccomp, and `no-new-privileges` reduce risk for ordinary test code, but do not turn a container into a full kernel-isolated VM.**
 
-### 16.3. Quản lý data tests và cleanup khi sự cố
+### 16.3. Test Data Management and Incident Cleanup
 
-- Database fixtures dùng dữ liệu giả hoặc đã được phép sử dụng; không clone dữ liệu production có PII để chạy tự động trên PR.
-- CI logs được giữ đủ lâu để chẩn đoán, nhưng secret/token phải được che; không xuất raw environment dumps.
-- Docker Compose project names, networks, volumes của CI phải có owner, labels và scope phù hợp.
-- Bài test có mục đích thao tác dữ liệu (migration, delete) cần resource disposable; không chạy vào endpoint production do fallback env.
-- Sau job, dọn **đúng project** và kiểm tra orphan resources; không dùng daemon-wide prune khi có nhiều team dùng chung.
+- Database fixtures use synthetic or explicitly approved data; never clone production data containing PII for automated PR runs.
+- Retain CI logs long enough for diagnostics, but mask secrets/tokens; never dump raw environments.
+- CI Docker Compose project names, networks, and volumes must carry proper owners, labels, and scope.
+- Tests that manipulate data (migrations, deletes) require disposable resources; never allow empty fallback env vars to hit a production endpoint.
+- After the job, clean up **only that project** and check for orphan resources; never run daemon-wide prune on multi-team hosts.
 
-## 17. Kiến trúc pipeline để bảo đảm artifact được kiểm thử là artifact phát hành
+## 17. Pipeline Architecture Ensuring the Tested Artifact Is the Released Artifact
 
-Một pipeline release đáng tin không chỉ PASS unit tests mà còn phải giữ được **identity của artifact**:
+A trustworthy release pipeline must not merely pass unit tests; it must preserve **artifact identity**:
 
 ```mermaid
 flowchart TD
     SOURCE["Commit SHA / source lockfile"] --> BUILD["Build runtime image<br/>test stage gate"]
-    BUILD --> ID["Artifact ID/digest<br/>ghi vào CI metadata"]
-    ID --> SMOKE["Smoke trên chính image/digest"]
+    BUILD --> ID["Artifact ID/digest<br/>recorded in CI metadata"]
+    ID --> SMOKE["Smoke test exact image/digest"]
     SMOKE --> SECURITY["Security scan / SBOM<br/>provenance + policy"]
-    SECURITY --> PROMOTE["Promote cùng artifact<br/>trusted release job"]
-    PROMOTE --> DEPLOY["Deploy pin digest"]
+    SECURITY --> PROMOTE["Promote same artifact<br/>trusted release job"]
+    PROMOTE --> DEPLOY["Deploy pinned digest"]
     DEPLOY --> VERIFY["Verify container digest<br/>health + SLO"]
-    BUILD -->|FAIL| STOP["Không release"]
+    BUILD -->|FAIL| STOP["Do not release"]
     SMOKE -->|FAIL| STOP
     SECURITY -->|FAIL| STOP
 ```
 
-Nếu release flow buộc build lại image cho nhiều platforms, **không tuyên bố đã kiểm thử mọi image bytes** chỉ vì một stage `linux/amd64` đã PASS. Lúc đó phải có policy về reproducibility, test matrix hoặc artifact promotion theo per-platform digest, cùng provenance của mỗi build output.
+If the release flow rebuilds images for multiple platforms, **never claim every image byte was tested** just because a `linux/amd64` stage passed. Require a reproducibility policy, a test matrix, or per-platform digest promotion with provenance per build output.
 
-### 17.1. Giá trị của build checks và static analysis
+### 17.1. Value of Build Checks and Static Analysis
 
-Docker BuildKit có `docker build --check .` để phát hiện một số lỗi/best-practice violations trong Dockerfile. Đây là **kiểm tra cấu hình build**, **không thực thi unit tests** và không thay `RUN python -m unittest` hoặc smoke test image runtime.
+Docker BuildKit provides `docker build --check .` to catch certain Dockerfile errors and best-practice violations. This is a **build configuration check**, **does not run unit tests**, and does not replace `RUN python -m unittest` or runtime image smoke tests.
 
 ```bash
 docker build --check .
@@ -1077,122 +1077,122 @@ docker run --rm --network none --entrypoint python ci-test-demo:runtime \
   -c 'from app import greeting; assert greeting("CI") == "Xin chào, CI!"'
 ```
 
-Những lệnh trên phục vụ các lớp kiểm chứng khác nhau: **static check → test stage/build graph → runtime smoke test**. CI còn cần unit/integration coverage thực tế, dependency scan và artifact verification theo SLA.
+These commands serve distinct verification layers: **static check → test stage/build graph → runtime smoke test**. CI still requires real unit/integration coverage, dependency scans, and artifact verification per SLA.
 
-### 17.2. Phân biệt build success, test success và deploy success
+### 17.2. Distinguishing Build Success, Test Success, and Deploy Success
 
-| Tuyên bố | Bằng chứng tối thiểu | Không chứng minh |
+| Claim | Minimum Evidence | Does Not Prove |
 | --- | --- | --- |
-| **Image build được** | Build CLI exit 0, có image output | Application hoạt động hoặc tests PASS nếu stage không bị gate |
-| **Unit tests PASS** | Lệnh test exit 0 hoặc cache hit được policy chấp nhận | Runtime image đủ dependencies/permissions |
-| **Runtime smoke PASS** | Chạy image ID/digest, endpoint trả đúng | Integration toàn hệ thống hoặc chịu tải production |
-| **Integration tests PASS** | Dependencies thử nghiệm, assertions và exit 0 | Production data/traffic giống hệt sandbox |
-| **Artifact được phát hành** | Registry digest, provenance/signature và release approval | Đã triển khai đúng nơi |
-| **Deployment khỏe** | Running digest, health endpoint, metrics/error budgets | Dữ liệu an toàn nếu backup/replication chưa kiểm chứng |
+| **Image builds** | Build CLI exits 0, image output exists | App works or tests PASS if stage is ungated |
+| **Unit tests PASS** | Test command exits 0 or policy-accepted cache hit | Runtime image has required deps/permissions |
+| **Runtime smoke PASS** | Ran image ID/digest, endpoint returned expected result | Full system integration or production load handling |
+| **Integration tests PASS** | Test dependencies, assertions, and exit 0 | Production data/traffic matches sandbox identically |
+| **Artifact released** | Registry digest, provenance/signature, release approval | Deployed to the right target |
+| **Deployment healthy** | Running digest, health endpoint, metrics/error budgets | Data safety if backups/replication are unverified |
 
-**Không lấy số lượng kiểm thử chạy thành công làm cam kết tuyệt đối an toàn.** Chất lượng test phụ thuộc coverage, trust của CI, tính lặp lại và khả năng quan sát hệ thống thực.
+**Never equate test count with an absolute safety guarantee.** Test quality depends on coverage, CI trust, repeatability, and real-system observability.
 
-## 18. Checklist triển khai kiểm thử Docker trong CI/CD
+## 18. Checklist for Implementing Docker Testing in CI/CD
 
-| Câu hỏi review | Tiêu chí nên đạt |
+| Review Question | Target Criterion |
 | --- | --- |
-| Source revision và build context đúng? | Checkout immutable commit, context/Dockerfile có kiểm chứng |
-| Unit tests chạy ở đâu? | Stage `test` hoặc one-off runner có exit gate |
-| Runtime có thực sự phụ thuộc test gate? | CI job dependency hoặc Dockerfile stage dependency rõ ràng |
-| Test stage có bị BuildKit skip không? | Xem build graph/`--target` và `--progress=plain` |
-| Cache reuse có được phép không? | Unit deterministic có thể cached; integration live thực thi theo policy |
-| Đang test đúng runtime image chưa? | Image ID/digest, platform, entrypoint/user/port được ghi nhận |
-| Test runner có được xóa sau chạy? | `--rm`, cleanup job đúng resource scope |
-| Exit code được giữ nguyên? | Không `|| true`/`continue-on-error` trên gate |
-| Reports/logs có được giữ không? | JUnit/coverage/logs redacted, CI artifact/retention rõ |
-| Dependencies có cô lập? | Compose network/project riêng, synthetic DB fixture |
-| Service có đợi readiness? | Healthcheck/retry+timeout, không `sleep` cố định |
-| Resource limits/timeouts hợp lý? | Memory/CPU/PIDs, job/request timeout, không gây flaky giả |
-| CI concurrency có va chạm? | Unique project names/tags/ports/volumes theo job |
-| Secret trust boundary an toàn? | Không production secrets cho PR, không mount Docker socket |
-| Multi-platform cần test gì? | Matrix/target architecture strategy và digest xác định |
-| Image phát hành có đúng là image đã kiểm thử? | Promote exact digest, không build/retag thiếu kiểm soát |
-| Cleanup có giữ dữ liệu quan trọng? | Dọn project lab, không prune/down -v trên storage ngoài scope |
-| Có thể rollback? | Image digest cũ, restore/migration plan, app health verification |
+| Are source revision and build context accurate? | Checked out immutable commit; context/Dockerfile verified |
+| Where do unit tests run? | `test` stage or one-off runner with exit gate |
+| Does runtime truly depend on the test gate? | Explicit CI job dependency or Dockerfile stage dependency |
+| Can BuildKit skip the test stage? | Checked build graph/`--target` and `--progress=plain` |
+| Is cache reuse permitted? | Deterministic unit tests may cache; live integration runs per policy |
+| Are you testing the exact runtime image? | Image ID/digest, platform, entrypoint/user/port recorded |
+| Is the test runner deleted after running? | `--rm`, job-scoped resource cleanup |
+| Are exit codes preserved? | No `|| true`/`continue-on-error` on gates |
+| Are reports/logs retained? | Redacted JUnit/coverage/logs, clear CI artifact/retention |
+| Are dependencies isolated? | Dedicated Compose network/project, synthetic DB fixtures |
+| Do services wait for readiness? | Healthcheck/retry+timeout, no fixed `sleep` |
+| Are resource limits/timeouts sensible? | Memory/CPU/PIDs, job/request timeouts without false flakiness |
+| Can concurrent CI runs collide? | Unique per-job project names/tags/ports/volumes |
+| Is the secret trust boundary safe? | No production secrets for PRs, no Docker socket mounts |
+| What multi-platform testing is needed? | Target architecture matrix/strategy and verified digests |
+| Is the released image the tested image? | Promote exact digest, no uncontrolled rebuild/retag |
+| Does cleanup preserve important data? | Clean lab project only; no prune/`down -v` on out-of-scope storage |
+| Is rollback possible? | Previous image digest, restore/migration plan, app health check |
 
-## 19. Bài tập thực hành và câu hỏi tự đánh giá
+## 19. Practice Exercises and Self-Assessment Questions
 
-### 19.1. Bài thực hành có kiểm soát
+### 19.1. Controlled Practice Exercises
 
-1. Tạo ba file `app.py`, `tests/test_app.py` và `Dockerfile` ở mục 4. Giải thích vì sao có thể chạy unit tests mà không cần Internet hoặc database.
-2. Build `--target test` và lưu output `--progress=plain`. Chỉ rõ lệnh nào đã chạy assertions và exit status 0 thể hiện ở đâu.
-3. Build `--target runtime`; xác minh marker `.unit-tests-passed` và so sánh nội dung runtime image với test stage.
-4. Tạm sửa một assertion trong lab để fail, build runtime lại; giải thích tại sao artifact cũ có thể còn dù lần build mới thất bại.
-5. Chạy `--no-cache-filter test` cho runtime; phân biệt executed test với cache-reused test.
-6. Chạy unit tests bằng `docker run --rm --network none` từ source bind mount read-only. Nêu lý do read-only, non-root và resource limits giúp giảm rủi ro.
-7. Chạy smoke test từ **runtime image** bằng `--entrypoint python`, sau đó chỉ ra vì sao chưa chứng minh HTTP server đã mở port 8080.
-8. Thêm `compose.yaml` ở mục 8, chạy `docker compose build app`, `up -d app` và `run --rm -T smoke`. Xác minh `SMOKE_TEST_PASS`.
-9. Đổi expected response trong smoke container thành chuỗi sai và xem exit status; khôi phục lại giá trị đúng.
-10. So sánh `docker compose run`, `exec` và `up --exit-code-from` cho một integration suite tự viết.
-11. Thiết kế Compose project tạm với database thử nghiệm. Nêu điều kiện healthcheck và cách dọn đúng scope mà không xóa dữ liệu của ứng dụng khác.
-12. Chuyển mẫu GitHub Actions sang một CI platform khác (GitLab/Jenkins/Azure), giữ nguyên **build gate → smoke gate → cleanup → release trên trusted branch**.
-13. Viết phương án test matrix cho `linux/amd64` và `linux/arm64`, phân biệt việc chỉ compile cross-platform với thật sự chạy binary/container trên architecture mục tiêu.
-14. Thiết kế một cảnh báo nếu test runner trả nonzero nhưng pipeline lại status success; đề xuất sửa `pipefail`/`needs` và luồng CI job.
-15. Tạo checklist review cho CI chạy PR từ fork: source code trust, Docker daemon/socket, secrets, registry permissions và cache writes.
-16. Đề xuất cách lưu JUnit XML/report trên bind mount **thư mục kết quả riêng**, trong khi vẫn dùng `--rm` và không làm lộ credentials.
+1. Create `app.py`, `tests/test_app.py`, and `Dockerfile` from Section 4. Explain why unit tests can run without Internet or a database.
+2. Build `--target test` and save `--progress=plain` output. Identify which command ran the assertions and where exit status 0 appears.
+3. Build `--target runtime`; verify the `.unit-tests-passed` marker and compare runtime image contents with the test stage.
+4. Temporarily modify an assertion in the lab to fail and rebuild runtime; explain why the old artifact may remain even when the new build fails.
+5. Run `--no-cache-filter test` for runtime; distinguish executed tests from cache-reused tests.
+6. Run unit tests via `docker run --rm --network none` from a read-only source bind mount. Explain how read-only, non-root, and resource limits reduce risk.
+7. Run a smoke test from the **runtime image** with `--entrypoint python`, then explain why that does not prove the HTTP server opens port 8080.
+8. Add `compose.yaml` from Section 8, run `docker compose build app`, `up -d app`, and `run --rm -T smoke`. Verify `SMOKE_TEST_PASS`.
+9. Change the expected response in the smoke container to an incorrect string and inspect the exit status; restore the right value.
+10. Compare `docker compose run`, `exec`, and `up --exit-code-from` for an integration suite you write.
+11. Design an ephemeral Compose project with a test database. Specify healthcheck conditions and scoped cleanup that will not delete other apps' data.
+12. Port the GitHub Actions sample to another CI platform (GitLab/Jenkins/Azure), keeping **build gate → smoke gate → cleanup → release on trusted branch**.
+13. Write a test matrix plan for `linux/amd64` and `linux/arm64`, distinguishing cross-platform compilation from actually running the binary/container on the target architecture.
+14. Design an alert for when a test runner exits non-zero yet the pipeline reports success; propose fixes via `pipefail`/`needs` and CI job flow.
+15. Create a review checklist for CI running fork PRs: source code trust, Docker daemon/socket, secrets, registry permissions, and cache writes.
+16. Propose a way to save JUnit XML/reports on a bind-mounted **dedicated results directory** while still using `--rm` and avoiding credential leaks.
 
-### 19.2. Câu hỏi suy luận
+### 19.2. Reasoning Questions
 
-1. Vì sao `docker build` thành công không tự bảo đảm unit tests đã chạy?
-2. Test stage có trong Dockerfile nhưng runtime không phụ thuộc nó; BuildKit có bắt buộc chạy stage đó không?
-3. Hai cách biến test thành release gate là gì? Ưu/nhược của từng cách?
-4. `RUN unittest` trả nonzero sẽ ảnh hưởng build như thế nào? Image tag từ lần build trước có bị xóa tự động không?
-5. Vì sao `RUN` báo `CACHED` có thể vẫn hợp lệ cho unit test deterministic nhưng không phù hợp cho test API bên ngoài?
-6. `--no-cache-filter test` khác `docker builder prune` thế nào?
-7. Vì sao dùng `docker run --rm` kiểm thử source mount chưa chứng minh image runtime là đúng?
-8. Vì sao nên test **chính image digest** sẽ phát hành, thay vì build lại từ mutable tag sau test?
-9. `docker compose run --rm smoke` có tự publish các cổng service không? Test container nên gọi service khác bằng hostname nào?
-10. Khác biệt giữa `docker compose run` và `docker compose exec` là gì?
-11. `--no-deps` có tác động gì khi test phụ thuộc database chưa được start?
-12. Vì sao `depends_on` theo thứ tự startup chưa đủ khi test cần DB sẵn sàng?
-13. Khi container test bị xóa bằng `--rm`, named volume và files trên bind mount có tự mất không?
-14. Tại sao `--entrypoint python` kiểm thử hàm không thay thế kiểm thử server startup?
-15. Exit code của test process, Docker CLI errors và lỗi network/daemon nên được phân biệt ra sao?
-16. Vì sao `docker run ... | tee log.txt` có thể khiến test fail nhưng shell trả 0 nếu thiếu `pipefail`?
-17. Buildx `--load` và `--push` khác nhau ở output nào?
-18. Vì sao test amd64 PASS không tự bảo đảm runtime image arm64 PASS?
-19. Rủi ro nào phát sinh khi test Dockerfile/source chưa tin cậy trên runner có Docker socket rootful và secrets release?
-20. Một pipeline chỉ có `docker build --check` có thể được gọi là đã kiểm thử nghiệp vụ không?
-21. Vì sao CI integration tests cần project name/fixture/volume riêng cho từng job?
-22. Release job phải phụ thuộc vào những bằng chứng tối thiểu nào để bảo đảm “test fail thì không deploy”?
+1. Why does a successful `docker build` not automatically guarantee unit tests ran?
+2. If a `test` stage exists in the Dockerfile but `runtime` does not depend on it, is BuildKit required to run that stage?
+3. What are two ways to make tests a release gate? What are their pros/cons?
+4. How does a non-zero exit from `RUN unittest` affect the build? Is a tag from a previous build automatically deleted?
+5. Why can `RUN` reporting `CACHED` be valid for deterministic unit tests yet unsuitable for tests calling external APIs?
+6. How does `--no-cache-filter test` differ from `docker builder prune`?
+7. Why does testing a source mount with `docker run --rm` not prove the runtime image is correct?
+8. Why should you test the **exact image digest** to be released instead of rebuilding from a mutable tag after testing?
+9. Does `docker compose run --rm smoke` automatically publish service ports? Which hostname should the test container use to call another service?
+10. What is the difference between `docker compose run` and `docker compose exec`?
+11. What effect does `--no-deps` have when tests depend on an unstarted database?
+12. Why is startup-order `depends_on` insufficient when tests need a ready DB?
+13. When a test container is deleted via `--rm`, are named volumes and files on bind mounts automatically removed?
+14. Why does testing a function via `--entrypoint python` not replace testing server startup?
+15. How should test process exit codes, Docker CLI errors, and network/daemon errors be distinguished?
+16. Why can `docker run ... | tee log.txt` allow a failing test to make the shell exit 0 if `pipefail` is absent?
+17. How do Buildx `--load` and `--push` differ in output?
+18. Why does an amd64 PASS not automatically prove an arm64 runtime image PASSes?
+19. What risks arise when testing untrusted Dockerfile/source on a runner with a rootful Docker socket and release secrets?
+20. Can a pipeline running only `docker build --check` be considered to have tested business logic?
+21. Why do CI integration tests need per-job project names/fixtures/volumes?
+22. What minimum evidence must a release job depend on to ensure "failing tests block deployment"?
 
-## 20. Tổng kết và tài liệu tham khảo
+## 20. Summary and References
 
-### 20.1. Bảng quyết định nhanh
+### 20.1. Quick Decision Table
 
-| Câu hỏi | Lựa chọn khởi đầu tốt |
+| Question | Good Starting Choice |
 | --- | --- |
-| Test unit thuần, không network? | `RUN` trong stage `test` hoặc one-off `docker run --rm --network none` |
-| Muốn Dockerfile tự gate runtime build? | Tạo dependency `runtime → test` có kiểm chứng |
-| Muốn CI tách unit và image build? | `build --target test` PASS rồi mới `build --target runtime` |
-| Cần test chính image runtime? | `docker run --rm IMAGE` và smoke test entrypoint/port |
-| Cần DB/queue/API phụ trợ? | Compose project riêng, healthcheck và `run --rm -T tests` |
-| Tests cần chạy lại mọi lần? | One-off runner hoặc invalidation stage theo policy; không mặc định dựa cache |
-| Muốn CI fail khi assertions fail? | Propagate exit status, `pipefail` và release dependencies |
-| Muốn giảm rủi ro test code? | Runner cô lập, non-root, read-only, no socket/secrets production |
-| Muốn giữ report sau --rm? | CI artifact/report bind mount có quyền hạn riêng |
-| Muốn publish? | Chỉ sau gates PASS, promote **artifact digest đã kiểm thử** |
+| Pure unit tests, no network? | `RUN` in `test` stage or one-off `docker run --rm --network none` |
+| Want Dockerfile itself to gate runtime build? | Create a verified `runtime → test` dependency |
+| Want CI to separate unit tests and image build? | `build --target test` PASSes first, then `build --target runtime` |
+| Need to test the actual runtime image? | `docker run --rm IMAGE` and entrypoint/port smoke test |
+| Need auxiliary DB/queue/API? | Dedicated Compose project, healthcheck, and `run --rm -T tests` |
+| Tests must re-run every single time? | One-off runner or policy-based stage invalidation; never rely blindly on cache |
+| Want CI to fail when assertions fail? | Propagate exit status, `pipefail`, and release job dependencies |
+| Want to reduce risk from test code? | Isolated runner, non-root, read-only, no production socket/secrets |
+| Want to retain reports after `--rm`? | CI artifact/scoped report bind mount |
+| Ready to publish? | Only after gates PASS, promote the **tested artifact digest** |
 
-**Kết luận:** **Test trong Dockerfile stage** giúp bắt lỗi sớm và có thể biến kiểm thử thành dependency bắt buộc của runtime image; **test bằng container tạm** kiểm tra chính image thực thi và các dependency/network trong môi trường gần thực tế. Phương án đáng tin cậy là kết hợp **exit code làm gate**, **logs/reports làm bằng chứng**, **artifact digest làm danh tính phát hành**, **cache được hiểu đúng**, và **cleanup/secret isolation được kiểm soát**. Không đánh đồng “build thành công” với “ứng dụng đủ điều kiện phát hành”.
+**Conclusion:** **Testing in a Dockerfile stage** catches defects early and can make tests a mandatory dependency of the runtime image; **testing in ephemeral containers** verifies the actual runnable image and dependencies/networking in a realistic environment. A reliable strategy combines **exit codes as gates**, **logs/reports as evidence**, **artifact digests as release identity**, **accurate understanding of cache**, and **controlled cleanup/secret isolation**. Never equate "build succeeded" with "ready for release".
 
-### 20.2. Tài liệu Docker chính thức
+### 20.2. Official Docker Documentation
 
-- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): stages, `--target`, khác biệt stage không cần thiết trong BuildKit.
-- [Docker Docs — Docker Build GitHub Actions: Test before push](https://docs.docker.com/build/ci/github-actions/test-before-push/): quy trình build image, test rồi mới push.
-- [Docker Docs — Buildx build CLI](https://docs.docker.com/reference/cli/docker/buildx/build/): `--target`, `--load`, `--push`, `--progress` và cache controls.
-- [Docker Docs — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): khi `RUN/COPY` có thể cache hit, `mtime` và secrets.
-- [Docker Docs — Build checks](https://docs.docker.com/build/checks/): `docker build --check` kiểm tra cấu hình Dockerfile chứ không thực thi application tests.
-- [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--rm`, exit status, volumes và giới hạn runtime.
+- [Docker Docs — Multi-stage builds](https://docs.docker.com/build/building/multi-stage/): stages, `--target`, how BuildKit treats unused stages.
+- [Docker Docs — Docker Build GitHub Actions: Test before push](https://docs.docker.com/build/ci/github-actions/test-before-push/): workflow to build, test, and only then push.
+- [Docker Docs — Buildx build CLI](https://docs.docker.com/reference/cli/docker/buildx/build/): `--target`, `--load`, `--push`, `--progress`, and cache controls.
+- [Docker Docs — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/): when `RUN/COPY` cache-hit, `mtime`, and secrets.
+- [Docker Docs — Build checks](https://docs.docker.com/build/checks/): `docker build --check` validates Dockerfile configuration rather than executing application tests.
+- [Docker CLI — docker container run](https://docs.docker.com/reference/cli/docker/container/run/): `--rm`, exit status, volumes, and runtime limits.
 - [Docker CLI — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/): one-off command, `--rm`, `-T`, `--no-deps`, service ports, entrypoint.
-- [Docker CLI — docker compose exec](https://docs.docker.com/reference/cli/docker/compose/exec/): chạy command trong container đã hoạt động.
+- [Docker CLI — docker compose exec](https://docs.docker.com/reference/cli/docker/compose/exec/): running commands inside an already running container.
 - [Docker CLI — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): `--build`, `--abort-on-container-exit`, `--exit-code-from`.
-- [Docker Compose — Startup order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on` và `service_healthy`.
+- [Docker Compose — Startup order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on` and `service_healthy`.
 - [Docker Docs — Docker Build GitHub Actions](https://docs.docker.com/build/ci/github-actions/): Buildx setup, build-push-action, build/test/push workflows.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): secret/SSH mounts cho trusted builds.
-- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): capabilities/namespaces và giới hạn trust container.
-- [Docker Docs — Supply-chain attestations](https://docs.docker.com/build/metadata/attestations/): SBOM/provenance của images.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/): secret/SSH mounts for trusted builds.
+- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): capabilities/namespaces and container trust boundaries.
+- [Docker Docs — Supply-chain attestations](https://docs.docker.com/build/metadata/attestations/): SBOM/provenance for images.

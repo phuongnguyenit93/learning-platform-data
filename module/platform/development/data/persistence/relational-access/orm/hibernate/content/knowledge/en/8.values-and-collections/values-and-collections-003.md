@@ -1,8 +1,8 @@
-# Giá trị nhúng nhiều tầng và cách xử lý `null` trong Hibernate
+# Multi-Level Embedded Values and `null` Handling in Hibernate
 
-Trong Hibernate/JPA, `@Embeddable` và `@Embedded` cho phép gom nhiều thuộc tính có liên quan thành một **giá trị có cấu trúc** (*value object*) mà vẫn lưu chúng trong bảng của entity sở hữu. Một giá trị nhúng cũng có thể chứa **một giá trị nhúng khác**, tạo thành cấu trúc nhiều tầng.
+In Hibernate/JPA, `@Embeddable` and `@Embedded` let you group related attributes into a **structured value** (*value object*) while still storing them in the owning entity's table. An embedded value can also contain **another embedded value**, creating a multi-level structure.
 
-Ví dụ, một khách hàng có địa chỉ giao hàng; địa chỉ bao gồm tên đường, thành phố và tọa độ địa lý; tọa độ lại gồm vĩ độ, kinh độ:
+For example, a customer has a shipping address; the address includes street line, city, and geographic coordinates; the coordinates include latitude and longitude:
 
 ```text
 Customer (entity)
@@ -14,21 +14,21 @@ Customer (entity)
         └── longitude: BigDecimal
 ```
 
-Ở phía Java, mô hình có nhiều lớp; trong kiểu ánh xạ `@Embedded` truyền thống, **tất cả các trường cơ bản này vẫn có thể nằm trong cùng một hàng của bảng `customer`**. Điều cần đặc biệt chú ý là cơ sở dữ liệu chỉ thấy từng cột và các giá trị `NULL`, còn chương trình Java phân biệt đối tượng nhúng bằng `null` với đối tượng đã khởi tạo nhưng có các thành phần bằng `null`. Sự phân biệt này không phải lúc nào cũng giữ nguyên được khi đọc lại một hàng từ database.
+On the Java side, the model has multiple classes; in traditional `@Embedded` mapping, **all of these basic fields can still reside in the same row of the `customer` table**. What deserves special attention is that the database sees only individual columns and `NULL` values, whereas Java code distinguishes a `null` embedded object from an instantiated object whose components are `null`. That distinction cannot always be preserved when reading a row back from the database.
 
-Bài này đi từ cách ánh xạ các tầng nhúng, cách đặt tên cột, đến quy tắc xử lý `null` ở tầng Java, Hibernate, validation và schema SQL.
+This lesson walks through mapping nested levels, naming columns, and `null` handling rules across Java, Hibernate, validation, and SQL schemas.
 
-## 1. Giá trị nhúng khác entity như thế nào?
+## 1. How do embedded values differ from entities?
 
-Một **entity** có định danh riêng và được Hibernate theo dõi trong persistence context. Ví dụ `Customer` có khóa chính `id`.
+An **entity** has its own identifier and is tracked by Hibernate in the persistence context. For example, `Customer` has primary key `id`.
 
-Một **embeddable** mô tả một nhóm thuộc tính thuộc về entity:
+An **embeddable** describes a group of attributes belonging to an entity:
 
-- Không có định danh entity riêng chỉ vì được gắn `@Embeddable`.
-- Không cần bảng riêng trong cách ánh xạ `@Embedded` thông thường.
-- Được lưu, cập nhật và xóa theo vòng đời của entity chứa nó.
-- Có thể xuất hiện nhiều lần trong một entity hoặc được lồng vào một embeddable khác.
-- Có thể có quy tắc giá trị như `equals()`/`hashCode()`, nhưng việc xác định identity của hàng dữ liệu vẫn nằm ở entity chủ.
+- Does not have its own entity identifier simply because it is annotated with `@Embeddable`.
+- Does not require a separate table in standard `@Embedded` mapping.
+- Is saved, updated, and deleted according to the lifecycle of its containing entity.
+- Can appear multiple times within an entity or be nested inside another embeddable.
+- Can implement value rules like `equals()`/`hashCode()`, but identifying the data row still rests with the owning entity.
 
 ```mermaid
 flowchart TD
@@ -38,18 +38,18 @@ flowchart TD
     B --> E["GeoPoint @Embeddable<br/>geo"]
     E --> F["latitude"]
     E --> G["longitude"]
-    A --> H["Bảng customer<br/>id, shipping_line1, shipping_city,<br/>shipping_latitude, shipping_longitude"]
+    A --> H["Table customer<br/>id, shipping_line1, shipping_city,<br/>shipping_latitude, shipping_longitude"]
 ```
 
-Không gọi `entityManager.persist(address)` cho một `Address` nhúng đơn thuần. Ứng dụng persist hoặc cập nhật `Customer`, và Hibernate đồng bộ các cột của `Address`/`GeoPoint` theo mapping.
+Do not call `entityManager.persist(address)` for a simple embedded `Address`. The application persists or updates `Customer`, and Hibernate synchronizes the columns of `Address`/`GeoPoint` according to the mapping.
 
-Cần phân biệt với `@ElementCollection`: nếu entity chứa **danh sách** các giá trị nhúng, JPA thường sử dụng collection table riêng. Phần chính của bài này tập trung vào một thuộc tính `@Embedded` đơn lẻ có các tầng giá trị bên trong.
+Distinguish this from `@ElementCollection`: if an entity holds a **list** of embedded values, JPA typically uses a separate collection table. The main focus of this lesson is a single `@Embedded` attribute with nested value levels inside it.
 
-## 2. Ví dụ hoàn chỉnh: `Customer → Address → GeoPoint`
+## 2. Complete example: `Customer → Address → GeoPoint`
 
-Ba lớp dưới đây minh họa một entity sở hữu hai tầng embeddable. Chúng sử dụng Jakarta Persistence và kiểu dữ liệu `BigDecimal` phù hợp để biểu diễn tọa độ có độ chính xác xác định.
+The three classes below illustrate an entity owning two levels of embeddables. They use Jakarta Persistence and `BigDecimal` suitable for representing coordinates with fixed precision.
 
-### 2.1. Tầng trong cùng: `GeoPoint`
+### 2.1. Innermost level: `GeoPoint`
 
 ```java
 import jakarta.persistence.Column;
@@ -67,7 +67,7 @@ public class GeoPoint {
     private BigDecimal longitude;
 
     protected GeoPoint() {
-        // Cho Hibernate/JPA khởi tạo object khi đọc dữ liệu.
+        // For Hibernate/JPA to instantiate the object when reading data.
     }
 
     public GeoPoint(BigDecimal latitude, BigDecimal longitude) {
@@ -99,11 +99,11 @@ public class GeoPoint {
 }
 ```
 
-`GeoPoint` không có `@Entity`, `@Id` hay repository riêng. Nó chỉ biểu diễn hai giá trị.
+`GeoPoint` has no `@Entity`, `@Id`, or dedicated repository. It simply represents two values.
 
-`equals/hashCode` có thể hữu ích nếu muốn so sánh hai value object theo nội dung. Khi dùng `BigDecimal`, cần ý thức rằng `BigDecimal.equals` còn xét cả `scale` (ví dụ `1.0` khác `1.00` về `equals`); nếu nghiệp vụ cần xem chúng bằng nhau, phải chuẩn hóa giá trị hoặc lựa chọn quy tắc equality nhất quán. Đây là quyết định của domain, không phải cơ chế tự động của `@Embeddable`.
+`equals/hashCode` can be useful when comparing two value objects by content. When using `BigDecimal`, keep in mind that `BigDecimal.equals` considers `scale` as well (e.g., `1.0` differs from `1.00` under `equals`); if the domain needs to treat them as equal, normalize values or choose consistent equality rules. That is a domain decision, not an automatic mechanism of `@Embeddable`.
 
-### 2.2. Tầng giữa: `Address` chứa `GeoPoint`
+### 2.2. Middle level: `Address` containing `GeoPoint`
 
 ```java
 import jakarta.persistence.Column;
@@ -161,9 +161,9 @@ public class Address {
 }
 ```
 
-`Address` có một trường `geo` cũng là embeddable. Vì vậy, từ entity có thể đi theo đường dẫn Java `customer.getShippingAddress().getGeo().getLatitude()`, nhưng chỉ khi các giá trị trung gian khác `null`.
+`Address` has a `geo` field that is also an embeddable. Thus, from the entity you can navigate the Java path `customer.getShippingAddress().getGeo().getLatitude()`, provided intermediate values are non-null.
 
-### 2.3. Tầng ngoài: `Customer` chứa `Address`
+### 2.3. Outer level: `Customer` containing `Address`
 
 ```java
 import jakarta.persistence.AttributeOverride;
@@ -222,9 +222,9 @@ public class Customer {
 }
 ```
 
-`@Embedded` nói rằng `Address` là một giá trị được nhúng trong `Customer`. `@AttributeOverrides` đặt tên cột ở **bảng chứa cuối cùng**. Những chuỗi `"geo.latitude"` và `"geo.longitude"` là **đường dẫn thuộc tính lồng nhau**, không phải tên cột có dấu chấm.
+`@Embedded` states that `Address` is an embedded value in `Customer`. `@AttributeOverrides` names the columns in **the final containing table**. The strings `"geo.latitude"` and `"geo.longitude"` are **nested property paths**, not column names with dots.
 
-Ví dụ Java:
+Java example:
 
 ```java
 GeoPoint coordinates = new GeoPoint(
@@ -242,7 +242,7 @@ Customer customer = new Customer(42L, address);
 entityManager.persist(customer);
 ```
 
-Bảng đích có thể được tạo tương đương như sau:
+The target table can be created equivalently as:
 
 ```sql
 CREATE TABLE customer (
@@ -254,19 +254,19 @@ CREATE TABLE customer (
 );
 ```
 
-Dữ liệu một hàng:
+A single row of data:
 
 | `id` | `shipping_line1` | `shipping_city` | `shipping_latitude` | `shipping_longitude` |
 |---:|---|---|---:|---:|
 | 42 | 12 Nguyen Hue | Ho Chi Minh City | 10.7769000 | 106.7009000 |
 
-**Có ba lớp Java nhưng vẫn chỉ một hàng của bảng `customer`.** Tầng lồng trong không tự tạo foreign key, khóa chính hoặc bảng `geo_point`.
+**There are three Java classes, yet still only one row in the `customer` table.** Nested levels do not automatically create foreign keys, primary keys, or a `geo_point` table.
 
-## 3. Mapping nhiều tầng hoạt động ra sao?
+## 3. How does multi-level mapping work?
 
-Khi khởi động persistence unit, Hibernate đọc metadata từ `@Entity`, `@Embedded` và `@Embeddable` để xác định tập các thuộc tính có thể lưu xuống database.
+When bootstrapping the persistence unit, Hibernate reads metadata from `@Entity`, `@Embedded`, and `@Embeddable` to determine the set of attributes that can be persisted to the database.
 
-Với ví dụ trên:
+In the example above:
 
 ```text
 Customer.id                              -> customer.id
@@ -276,18 +276,18 @@ Customer.shippingAddress.geo.latitude    -> customer.shipping_latitude
 Customer.shippingAddress.geo.longitude   -> customer.shipping_longitude
 ```
 
-Lưu ý về hai không gian tên:
+Note the two namespaces:
 
-1. **Đường dẫn Java** dùng trong domain và JPQL: `shippingAddress.geo.latitude`.
-2. **Tên cột SQL** dùng trong database: `shipping_latitude`.
+1. **Java path** used in the domain and JPQL: `shippingAddress.geo.latitude`.
+2. **SQL column name** used in the database: `shipping_latitude`.
 
-Cách đặt tên cột cuối cùng còn có thể bị ảnh hưởng bởi physical naming strategy, quote identifier và Hibernate Dialect. Việc dùng `@Column`/`@AttributeOverride` tường minh giúp xác định ý định mapping, nhưng cần kiểm tra quy ước đặt tên thực tế của dự án.
+Final column naming may also be affected by physical naming strategies, identifier quoting, and the Hibernate Dialect. Using explicit `@Column`/`@AttributeOverride` clarifies mapping intent, though you should check the project's actual naming conventions.
 
-Hibernate theo dõi các thuộc tính của entity và đồng bộ chúng qua `flush`/transaction. Một giá trị nhúng được thay thế có thể dẫn đến cập nhật những cột tương ứng của bảng entity chủ; không có lệnh `INSERT` riêng cho embeddable đơn lẻ.
+Hibernate tracks the entity's attributes and synchronizes them via `flush`/transaction. Replacing an embedded value can lead to updating the corresponding columns in the owning entity's table; there is no separate `INSERT` for a single embeddable.
 
-## 4. `@AttributeOverride` với cấu trúc nhiều tầng
+## 4. `@AttributeOverride` with multi-level structures
 
-Khi một embeddable được dùng ở nhiều vị trí, các tên cột mặc định có thể va chạm. Chẳng hạn `Customer` đồng thời có địa chỉ giao hàng và địa chỉ thanh toán:
+When an embeddable is used in multiple places, default column names can collide. For example, `Customer` has both a shipping address and a billing address:
 
 ```java
 @Embedded
@@ -297,11 +297,11 @@ private Address shippingAddress;
 private Address billingAddress;
 ```
 
-Cả hai `Address` cùng có `line1`, `city`, `geo.latitude` và `geo.longitude`. Nếu Hibernate suy ra tên cột giống nhau cho hai vị trí, có thể xảy ra lỗi trùng mapping cột hoặc chúng ánh xạ sai ý định.
+Both `Address` fields share `line1`, `city`, `geo.latitude`, and `geo.longitude`. If Hibernate infers the same column names for both sites, a duplicate column mapping error or unintended mapping can occur.
 
-### 4.1. Ghi đè độc lập cho từng vị trí nhúng
+### 4.1. Overriding each embedded site independently
 
-Một cách rõ ràng là đặt tên cho từng vị trí:
+A clear approach is to name each site explicitly:
 
 ```java
 @Embedded
@@ -339,11 +339,11 @@ private Address shippingAddress;
 private Address billingAddress;
 ```
 
-Bảng `customer` khi đó có hai nhóm cột độc lập, mặc dù chúng dùng cùng lớp Java `Address`. Đoạn code là phần mapping đặt trong entity, cần bổ sung những import như `Embedded`, `AttributeOverrides`, `AttributeOverride` và `Column` theo các ví dụ trước.
+The `customer` table then has two independent groups of columns, even though they use the same `Address` Java class. The code snippet shows the mapping inside the entity; include imports such as `Embedded`, `AttributeOverrides`, `AttributeOverride`, and `Column` as in earlier examples.
 
-### 4.2. Đường dẫn trong `@AttributeOverride`
+### 4.2. Paths in `@AttributeOverride`
 
-Đối với hai tầng embeddable:
+For two levels of embeddables:
 
 ```text
 Address
@@ -351,7 +351,7 @@ Address
     └── latitude
 ```
 
-Khi đặt override trên thuộc tính `Address` được nhúng vào `Customer`:
+When placing the override on the `Address` field embedded in `Customer`:
 
 ```java
 @AttributeOverride(
@@ -360,9 +360,9 @@ Khi đặt override trên thuộc tính `Address` được nhúng vào `Customer
 )
 ```
 
-Giá trị `name` bắt đầu từ **bên trong embeddable đang được ghi đè**. Không viết `name = "shippingAddress.geo.latitude"` ngay trên chính field `shippingAddress`, vì đây không phải đường dẫn tương đối đúng tại vị trí đó.
+The `name` value starts **inside the embeddable being overridden**. Do not write `name = "shippingAddress.geo.latitude"` directly on the `shippingAddress` field itself, because that is not the correct relative path at that position.
 
-Nếu muốn ghi đè ngay tại field `geo` bên trong `Address`, đường dẫn có thể chỉ cần `"latitude"`:
+If you want to override right on the `geo` field inside `Address`, the path can just be `"latitude"`:
 
 ```java
 @Embedded
@@ -377,25 +377,25 @@ Nếu muốn ghi đè ngay tại field `geo` bên trong `Address`, đường d�
 private GeoPoint geo;
 ```
 
-Cách này phù hợp khi mọi vị trí sử dụng `Address` cần chung tên cột cho `geo`. Nếu entity nhúng nhiều `Address` vào cùng bảng, vẫn cần xử lý va chạm tên tại các vị trí tương ứng.
+This suits cases where every place using `Address` shares the same column names for `geo`. If an entity embeds multiple `Address` fields into the same table, name collisions still need to be resolved at those corresponding sites.
 
-### 4.3. Tên cột và chiến lược đặt tên
+### 4.3. Column names and naming strategies
 
-Hibernate có thể dùng implicit naming strategy và physical naming strategy để tạo tên cột từ đường dẫn thuộc tính. Tuy nhiên, mức độ “bao gồm tên thuộc tính cha trong tên cột” phụ thuộc chiến lược đã chọn. Nếu database có schema hiện hữu hoặc cần giữ tên cột qua nhiều phiên bản ứng dụng, khai báo override rõ ràng thường dễ theo dõi hơn việc trông chờ vào tên suy diễn.
+Hibernate can use an implicit naming strategy and a physical naming strategy to derive column names from property paths. However, whether "parent attribute names are included in the column name" depends on the chosen strategy. If the database has an existing schema or column names must stay stable across application versions, explicit overrides are usually easier to follow than relying on inferred names.
 
-Một lỗi phổ biến là đổi tên `geo` thành `coordinates` trong Java mà không để ý các cấu hình `@AttributeOverride(name = "geo.latitude")` cần cập nhật theo đường dẫn mới.
+A common mistake is renaming `geo` to `coordinates` in Java without noticing that `@AttributeOverride(name = "geo.latitude")` annotations must be updated to the new path.
 
-## 5. `null` ở từng cấp có ý nghĩa khác nhau
+## 5. `null` at each level carries a different meaning
 
-Đây là trọng tâm của giá trị nhúng nhiều tầng. Xét ba trạng thái Java sau:
+This is the core issue with multi-level embedded values. Consider three Java states:
 
-**Trạng thái A — Không có địa chỉ:**
+**State A — No address:**
 
 ```java
 Customer c = new Customer(42L, null);
 ```
 
-**Trạng thái B — Có `Address` nhưng không có tọa độ:**
+**State B — Has `Address` without coordinates:**
 
 ```java
 Customer c = new Customer(
@@ -404,7 +404,7 @@ Customer c = new Customer(
 );
 ```
 
-**Trạng thái C — Có `GeoPoint` nhưng hai trường bên trong bằng `null`:**
+**State C — Has `GeoPoint` with both inner fields `null`:**
 
 ```java
 Customer c = new Customer(
@@ -417,46 +417,46 @@ Customer c = new Customer(
 );
 ```
 
-Các trạng thái này khác nhau trong Java, nhưng khi ghi xuống bảng theo mô hình cột phẳng, chúng có thể có biểu diễn giống nhau ở một số cột.
+These states are distinct in Java, yet when written to a table under a flat-column model, some columns can produce identical representations.
 
-| Trạng thái Java | `shipping_line1` | `shipping_city` | `shipping_latitude` | `shipping_longitude` |
+| Java state | `shipping_line1` | `shipping_city` | `shipping_latitude` | `shipping_longitude` |
 |---|---|---|---|---|
 | A: `shippingAddress == null` | `NULL` | `NULL` | `NULL` | `NULL` |
-| B: `shippingAddress != null`, `geo == null` | Có giá trị | Có giá trị | `NULL` | `NULL` |
-| C: `geo = new GeoPoint(null, null)` | Có giá trị | Có giá trị | `NULL` | `NULL` |
+| B: `shippingAddress != null`, `geo == null` | Has value | Has value | `NULL` | `NULL` |
+| C: `geo = new GeoPoint(null, null)` | Has value | Has value | `NULL` | `NULL` |
 
-**B và C có thể trở thành chính xác cùng một hàng SQL.** Tại thời điểm đọc lại, Hibernate không có một cột riêng nào cho biết trước đó `geo` là `null` hay là một object có hai trường `null`.
+**B and C can become the exact same SQL row.** When reading back, Hibernate has no separate column indicating whether `geo` was previously `null` or an object with two `null` fields.
 
-Điều này dẫn đến quy tắc thiết kế quan trọng: **đừng dựa vào khác biệt giữa “không có embeddable” và “embeddable rỗng hoàn toàn” nếu mô hình lưu trữ không có thông tin để phân biệt**.
+This leads to an important design rule: **do not rely on the difference between "no embeddable" and "completely empty embeddable" if the storage model lacks the information to distinguish them**.
 
-### 5.1. Khi tất cả cột của một embeddable là `NULL`
+### 5.1. When all columns of an embeddable are `NULL`
 
-Trong những cấu hình Hibernate truyền thống, một nhóm cột nhúng đều `NULL` có thể được dựng thành thuộc tính embeddable bằng `null` khi tải từ database. Hành vi cụ thể có thể phụ thuộc phiên bản Hibernate, kiểu embeddable, instantiator và các chi tiết mapping.
+In traditional Hibernate configurations, a group of embedded columns that are all `NULL` may be materialized as a `null` embeddable attribute when loaded from the database. Specific behavior can depend on Hibernate version, embeddable type, instantiator, and mapping details.
 
-Ví dụ:
+Example:
 
 ```java
 Customer loaded = entityManager.find(Customer.class, 42L);
 
-// Không nên giả định getShippingAddress() luôn khác null.
+// Do not assume getShippingAddress() is always non-null.
 Address address = loaded.getShippingAddress();
 ```
 
-JPA không cung cấp một cột mặc định đánh dấu object nhúng có hiện diện hay không. Vì vậy, không thiết kế nghiệp vụ phụ thuộc vào việc Hibernate bắt buộc giữ lại một instance rỗng với mọi trường `null` sau vòng đọc/ghi database.
+JPA does not provide a default column marking whether an embedded object is present or not. Therefore, do not design domain logic that depends on Hibernate strictly preserving an empty instance with all-`null` fields across a database round-trip.
 
-Với trường nhúng nhiều tầng, vấn đề xuất hiện **ở từng tầng**: `Address` có dữ liệu nhưng `GeoPoint` toàn cột `NULL` có thể dẫn đến `address.getGeo() == null` sau khi tải.
+With multi-level embedded fields, this issue occurs **at each level**: `Address` may have data while `GeoPoint` has all-`NULL` columns, which can result in `address.getGeo() == null` after loading.
 
-### 5.2. Khi chỉ một số cột bằng `NULL`
+### 5.2. When only some columns are `NULL`
 
-Giả sử cột địa chỉ có `shipping_line1 = '12 Nguyen Hue'` nhưng `shipping_city = NULL`. Database đã biểu diễn một địa chỉ **thiếu thông tin**. Nếu domain yêu cầu thành phố bắt buộc, đây là trạng thái không hợp lệ cần bị chặn bằng validation và constraint.
+Suppose the address columns have `shipping_line1 = '12 Nguyen Hue'` but `shipping_city = NULL`. The database now represents an **incomplete** address. If the domain requires a city, this is an invalid state that should be prevented with validation and constraints.
 
-Tương tự, `shipping_latitude = 10.7769` nhưng `shipping_longitude = NULL` có thể biểu diễn một tọa độ thiếu cặp còn lại. Hibernate không tự hiểu quy tắc “hai giá trị phải cùng tồn tại hoặc cùng vắng mặt”; muốn có quy tắc đó phải thể hiện ở domain/schema.
+Similarly, `shipping_latitude = 10.7769` with `shipping_longitude = NULL` can represent a coordinate missing its counterpart. Hibernate does not automatically understand the rule "both values must exist together or be absent together"; enforcing such rules must be expressed in the domain and schema.
 
-### 5.3. Vì sao `@Embedded` không giống `Optional<Address>`?
+### 5.3. Why `@Embedded` is not the same as `Optional<Address>`
 
-Không nên tùy tiện khai báo trường entity là `Optional<Address>` để giải quyết vấn đề null. `Optional` chủ yếu là kiểu biểu diễn kết quả có thể vắng mặt ở API Java; nó không phải một đảm bảo rằng Hibernate/JPA sẽ có mapping trực tiếp ổn định cho mọi trường `@Embedded Optional<T>`.
+Do not arbitrarily declare an entity field as `Optional<Address>` to solve nullability. `Optional` is primarily a Java API type for representing possibly absent results; it is not a guarantee that Hibernate/JPA will provide stable direct mapping for every `@Embedded Optional<T>` field.
 
-Một cách đơn giản là giữ field `Address shippingAddress` có thể `null` và cung cấp method đọc phù hợp:
+A simpler approach is to keep the `Address shippingAddress` field nullable and provide an appropriate accessor method:
 
 ```java
 public java.util.Optional<Address> shippingAddress() {
@@ -464,11 +464,11 @@ public java.util.Optional<Address> shippingAddress() {
 }
 ```
 
-Ở đây, field được Hibernate mapping vẫn là `Address`, còn method trả `Optional` là API tiện ích cho mã nghiệp vụ.
+Here, the Hibernate-mapped field remains `Address`, while the method returning `Optional` is a convenience API for business code.
 
-## 6. Cách truy cập an toàn khi các tầng có thể `null`
+## 6. Safe access when levels can be `null`
 
-Đoạn code sau có thể ném `NullPointerException`:
+The following code can throw a `NullPointerException`:
 
 ```java
 BigDecimal latitude = customer
@@ -477,9 +477,9 @@ BigDecimal latitude = customer
     .getLatitude();
 ```
 
-Nếu không có địa chỉ hoặc chưa có tọa độ, một getter trung gian trả `null`.
+If there is no address or no coordinates yet, an intermediate getter returns `null`.
 
-### 6.1. Kiểm tra từng tầng
+### 6.1. Checking level by level
 
 ```java
 Address address = customer.getShippingAddress();
@@ -494,7 +494,7 @@ if (address != null) {
 }
 ```
 
-### 6.2. Trả một giá trị có thể vắng mặt
+### 6.2. Returning a potentially absent value
 
 ```java
 public static java.util.Optional<BigDecimal> latitudeOf(Customer customer) {
@@ -505,51 +505,51 @@ public static java.util.Optional<BigDecimal> latitudeOf(Customer customer) {
 }
 ```
 
-Khi dùng:
+When used:
 
 ```java
 BigDecimal latitude = latitudeOf(customer).orElse(null);
 ```
 
-Đoạn code này chỉ xử lý khả năng vắng mặt ở **tầng Java**; nó không thay đổi cách Hibernate lưu `NULL` trong database.
+This snippet only handles absence at the **Java layer**; it does not change how Hibernate stores `NULL` in the database.
 
-### 6.3. “Null Object” không phải lúc nào cũng phù hợp
+### 6.3. "Null Object" is not always appropriate
 
-Có thể tạo một `Address.empty()` hay `GeoPoint.unknown()` để tránh việc phải kiểm tra `null`. Nhưng phải xác định liệu object rỗng đó:
+You could create an `Address.empty()` or `GeoPoint.unknown()` to avoid null checks. However, you must determine whether that empty object:
 
-- Có ngữ nghĩa nghiệp vụ riêng hay không.
-- Có thể lưu và đọc lại mà không mất thông tin “đã khởi tạo” hay không.
-- Có tương thích với các constraint và cách Hibernate tái dựng embeddable hay không.
+- Has distinct domain semantics.
+- Can be persisted and read back without losing the "initialized" distinction.
+- Is compatible with constraints and how Hibernate reconstructs embeddables.
 
-Nếu toàn bộ thuộc tính của object rỗng được ghi là SQL `NULL`, thông tin khác biệt có thể mất. Trả một object giả định `GeoPoint(0, 0)` cũng không phù hợp nếu `(0, 0)` là một tọa độ địa lý hợp lệ, chứ không phải giá trị “không biết”.
+If all properties of an empty object are written as SQL `NULL`, the distinction can be lost. Returning a synthetic object like `GeoPoint(0, 0)` is also unsuitable if `(0, 0)` is a valid geographic coordinate rather than an "unknown" sentinel.
 
-## 7. Thiết kế quy tắc null: tùy chọn hoàn toàn hay bắt buộc đủ phần?
+## 7. Designing null rules: fully optional or strictly complete?
 
-Không có một quy tắc null thích hợp cho tất cả embeddable. Nên bắt đầu từ ý nghĩa nghiệp vụ rồi phản ánh vào Java và SQL.
+There is no single null rule suited to every embeddable. Start from the domain meaning and reflect it into Java and SQL.
 
-### 7.1. Trường hợp địa chỉ là tùy chọn
+### 7.1. When the address is optional
 
-Một khách hàng mới có thể chưa có địa chỉ giao hàng:
+A new customer may not have a shipping address yet:
 
 ```text
 shippingAddress = null
-  -> các cột địa chỉ được phép NULL
+  -> address columns are allowed to be NULL
 ```
 
-Khi địa chỉ hiện diện, domain có thể yêu cầu `line1` và `city` khác `null`, còn `geo` vẫn được phép vắng mặt.
+When an address is present, the domain may require `line1` and `city` to be non-null, while `geo` can still be absent.
 
-Với trường hợp này, có thể dùng Bean Validation:
+For this case, Bean Validation can be used:
 
 ```java
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 
-// Trong Customer:
+// Inside Customer:
 @Valid
 @Embedded
 private Address shippingAddress;
 
-// Trong Address:
+// Inside Address:
 @NotBlank
 private String line1;
 
@@ -561,13 +561,13 @@ private String city;
 private GeoPoint geo;
 ```
 
-`@Valid` yêu cầu validation đi sâu vào object được lồng khi việc kiểm tra được kích hoạt. Nếu `shippingAddress == null`, việc cascade validation không tự coi đó là lỗi; muốn bắt buộc có địa chỉ, cần thêm `@NotNull` trên field tương ứng.
+`@Valid` instructs validation to cascade into the nested object when validation is triggered. If `shippingAddress == null`, cascade validation does not treat it as an error; to make the address mandatory, add `@NotNull` on the corresponding field.
 
-Các annotation validation như `@NotBlank` đòi hỏi Jakarta Bean Validation implementation và cơ chế kích hoạt validation phù hợp. **Không xem annotation validation là thay thế hoàn toàn cho constraint database.**
+Validation annotations like `@NotBlank` require a Jakarta Bean Validation implementation and an appropriate validation trigger mechanism. **Do not treat validation annotations as a complete replacement for database constraints.**
 
-### 7.2. Trường hợp địa chỉ là bắt buộc
+### 7.2. When the address is mandatory
 
-Nếu mọi khách hàng phải có địa chỉ, mô hình có thể khai báo:
+If every customer must have an address, the model can declare:
 
 ```java
 @NotNull
@@ -576,7 +576,7 @@ Nếu mọi khách hàng phải có địa chỉ, mô hình có thể khai báo:
 private Address shippingAddress;
 ```
 
-Và trong `Address`:
+And inside `Address`:
 
 ```java
 @NotBlank
@@ -586,7 +586,7 @@ private String line1;
 private String city;
 ```
 
-Ở database, nên có constraint tương ứng trên những cột bắt buộc:
+In the database, add corresponding constraints on the required columns:
 
 ```sql
 CREATE TABLE customer (
@@ -598,13 +598,13 @@ CREATE TABLE customer (
 );
 ```
 
-Đặt `@Column(nullable = false)` ở các field cần thiết giúp mô tả yêu cầu schema; còn ràng buộc `NOT NULL` thực tế trong database mới bảo vệ dữ liệu trước mọi đường ghi, kể cả SQL trực tiếp ngoài Hibernate.
+Placing `@Column(nullable = false)` on necessary fields documents schema requirements; actual `NOT NULL` constraints in the database protect data across all write paths, including direct SQL outside Hibernate.
 
-### 7.3. Trường hợp “có đủ bộ hoặc không có gì”
+### 7.3. The "all-or-nothing" case
 
-Một yêu cầu khác: nếu có địa chỉ thì phải có cả dòng địa chỉ và thành phố; còn nếu chưa có địa chỉ, cả hai cột được phép `NULL`.
+Another requirement: if an address exists, both the street line and city must be present; if there is no address yet, both columns are allowed to be `NULL`.
 
-Trong PostgreSQL và những DBMS hỗ trợ `CHECK` tương tự, có thể dùng:
+In PostgreSQL and DBMSs supporting similar `CHECK` constraints, you can use:
 
 ```sql
 ALTER TABLE customer
@@ -616,9 +616,9 @@ CHECK (
 );
 ```
 
-Điều này ngăn trạng thái “có địa chỉ nhưng thiếu một trong hai phần” ở mức SQL. Nếu còn yêu cầu chuỗi không được rỗng hoặc chỉ chứa khoảng trắng, cần thêm kiểm tra phù hợp. `NOT NULL` chỉ kiểm tra `NULL`, không tự cấm chuỗi rỗng.
+This prevents the "address present but missing one of the two parts" state at the SQL level. If strings must also not be empty or whitespace-only, add appropriate checks. `NOT NULL` only checks for `NULL`; it does not forbid empty strings.
 
-Với tọa độ tùy chọn, cặp vĩ độ/kinh độ có thể được ràng buộc tương tự:
+For optional coordinates, the latitude/longitude pair can be constrained similarly:
 
 ```sql
 ALTER TABLE customer
@@ -630,7 +630,7 @@ CHECK (
 );
 ```
 
-Muốn kiểm tra miền tọa độ, có thể bổ sung:
+To validate coordinate ranges, you can add:
 
 ```sql
 ALTER TABLE customer
@@ -648,18 +648,18 @@ CHECK (
 );
 ```
 
-Các DDL trên chỉ minh họa. Cần áp dụng theo hệ quản trị, dialect, migration tool và quy tắc dữ liệu của dự án.
+The DDLs above are illustrative. Adapt them to your DBMS, dialect, migration tool, and project data rules.
 
-## 8. Những điểm khác nhau giữa Java null và SQL NULL
+## 8. Differences between Java null and SQL NULL
 
-Giả sử thực hiện:
+Suppose you execute:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 customer.changeShippingAddress(null);
 ```
 
-Trong một transaction hợp lệ, khi Hibernate flush những thay đổi, các cột thuộc giá trị nhúng có thể được cập nhật thành `NULL`:
+Inside a valid transaction, when Hibernate flushes changes, the embedded value's columns can be updated to `NULL`:
 
 ```sql
 UPDATE customer
@@ -670,25 +670,25 @@ SET shipping_line1 = NULL,
 WHERE id = 42;
 ```
 
-SQL thực tế được Hibernate sinh có thể khác, chẳng hạn cập nhật thêm các cột khác tùy cấu hình dirty checking/dynamic update. Điểm cần hiểu là **không có “bản ghi Address” riêng để xóa** khi dùng `@Embedded` trong cùng bảng.
+The exact SQL generated by Hibernate may differ, for instance updating additional columns depending on dirty checking/dynamic update configuration. The point to understand is that **there is no separate "Address record" to delete** when using `@Embedded` in the same table.
 
-Ngược lại, nếu đọc các cột địa chỉ đều `NULL`, không có một cờ mặc định cho biết ở lần ghi trước Java dùng `shippingAddress = null` hay `new Address(null, null, null)`.
+Conversely, when reading back all-`NULL` address columns, there is no default flag indicating whether the previous Java write used `shippingAddress = null` or `new Address(null, null, null)`.
 
-| Khái niệm | Trong Java | Trong SQL của một bảng phẳng |
+| Concept | In Java | In flat-table SQL |
 |---|---|---|
-| Không có object địa chỉ | `shippingAddress == null` | Các cột địa chỉ thường là `NULL` |
-| Có object địa chỉ, mọi field null | `new Address(null, null, null)` | Cũng có thể là tất cả cột `NULL` |
-| Có địa chỉ, chưa có tọa độ | `address.getGeo() == null` | Hai cột tọa độ thường là `NULL` |
-| Có GeoPoint với hai field null | `new GeoPoint(null, null)` | Hai cột tọa độ cũng là `NULL` |
-| Có cặp tọa độ | `new GeoPoint(lat, lon)` | Hai cột nhận giá trị cụ thể |
+| No address object | `shippingAddress == null` | Address columns are typically `NULL` |
+| Address object, all fields null | `new Address(null, null, null)` | Can also be all `NULL` columns |
+| Address present, no coordinates | `address.getGeo() == null` | Both coordinate columns are typically `NULL` |
+| GeoPoint with two null fields | `new GeoPoint(null, null)` | Both coordinate columns are also `NULL` |
+| Coordinate pair present | `new GeoPoint(lat, lon)` | Both columns hold concrete values |
 
-Muốn bảo tồn sự khác biệt giữa những trạng thái Java trùng biểu diễn, cần thêm **thông tin lưu trữ** hoặc thay đổi mô hình.
+To preserve distinctions between Java states with identical representations, add **stored state information** or change the model.
 
-### 8.1. Dùng cột trạng thái hiện diện khi thật sự cần phân biệt
+### 8.1. Using a presence state column when differentiation is truly needed
 
-Nếu nghiệp vụ yêu cầu phân biệt “chưa khai báo địa chỉ” và “đã khai báo địa chỉ nhưng dữ liệu đang trống”, một giải pháp là lưu thông tin trạng thái tường minh.
+If the business requires distinguishing "address not yet declared" from "address declared but data currently empty", one solution is storing explicit state information.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```sql
 ALTER TABLE customer
@@ -696,17 +696,17 @@ ADD COLUMN shipping_address_state VARCHAR(20) NOT NULL
 DEFAULT 'ABSENT';
 ```
 
-Những giá trị nghiệp vụ có thể là `ABSENT`, `DRAFT`, `COMPLETE`. Đối tượng Java nên có trường trạng thái tương ứng và kiểm tra nó cùng các trường địa chỉ.
+Domain values might be `ABSENT`, `DRAFT`, `COMPLETE`. The Java object should have a corresponding status field and check it alongside the address fields.
 
-Lưu ý: chỉ thêm cờ **ở entity** không tự khiến Hibernate giữ một instance `Address` rỗng sau khi tải. Cờ giúp ứng dụng **biết ý nghĩa nghiệp vụ** và tái tạo DTO/value object khi cần; cơ chế dựng embeddable từ toàn bộ cột `NULL` vẫn phụ thuộc mapping/provider.
+Note: merely adding a flag **on the entity** does not make Hibernate keep an empty `Address` instance after loading. The flag helps the application **know the domain meaning** and reconstruct DTOs/value objects when needed; how an embeddable is instantiated from all-`NULL` columns still depends on mapping/provider behavior.
 
-Nếu sự tồn tại và vòng đời độc lập của “địa chỉ nháp” có ý nghĩa mạnh, một entity `AddressRecord` với khóa riêng và quan hệ `@OneToOne`/`@ManyToOne` có thể phù hợp hơn việc ép toàn bộ trạng thái vào một embeddable phẳng.
+If the existence and independent lifecycle of a "draft address" carry strong domain meaning, an `AddressRecord` entity with its own key and a `@OneToOne`/`@ManyToOne` relationship may fit better than forcing all state into a flat embeddable.
 
-## 9. Truy vấn JPQL/HQL qua nhiều tầng nhúng
+## 9. JPQL/HQL queries across multiple embedded levels
 
-JPQL sử dụng tên entity và đường dẫn thuộc tính Java, không sử dụng tên cột SQL.
+JPQL uses entity names and Java property paths, not SQL column names.
 
-Với `Customer.shippingAddress.geo.latitude`:
+With `Customer.shippingAddress.geo.latitude`:
 
 ```java
 List<Customer> customers = entityManager.createQuery(
@@ -718,7 +718,7 @@ List<Customer> customers = entityManager.createQuery(
 .getResultList();
 ```
 
-Hibernate có thể sinh SQL tương đương về mặt điều kiện:
+Hibernate can generate semantically equivalent SQL for the condition:
 
 ```sql
 SELECT ...
@@ -726,7 +726,7 @@ FROM customer c
 WHERE c.shipping_city = ?;
 ```
 
-Lọc theo giá trị nested:
+Filtering on nested values:
 
 ```java
 List<Customer> inNorth = entityManager.createQuery(
@@ -738,9 +738,9 @@ List<Customer> inNorth = entityManager.createQuery(
 .getResultList();
 ```
 
-### 9.1. Kiểm tra null trong JPQL
+### 9.1. Checking null in JPQL
 
-Để tìm khách hàng chưa có thành phố giao hàng:
+To find customers without a shipping city:
 
 ```java
 List<Customer> noCity = entityManager.createQuery(
@@ -750,9 +750,9 @@ List<Customer> noCity = entityManager.createQuery(
 ).getResultList();
 ```
 
-Biểu thức kiểm tra ở đây là **thuộc tính cơ bản** `city`, tương ứng một cột SQL. Điều kiện sẽ khớp cả những hàng có địa chỉ hoàn toàn trống và những hàng địa chỉ thiếu thành phố.
+The predicate here checks the **basic attribute** `city`, corresponding to one SQL column. The condition matches both rows with completely empty addresses and rows missing the city.
 
-Nếu muốn tìm khách hàng chưa có **bất kỳ cột địa chỉ** nào, có thể lọc các thuộc tính cơ bản:
+If you want to find customers with **no address columns set**, you can filter on the basic attributes:
 
 ```java
 List<Customer> noAddressColumns = entityManager.createQuery(
@@ -765,13 +765,13 @@ List<Customer> noAddressColumns = entityManager.createQuery(
 ).getResultList();
 ```
 
-Đây là một định nghĩa theo **giá trị các cột**; nó không chứng minh rằng trước đó Java đã đặt `shippingAddress = null`. Hơn nữa, với dữ liệu cho phép toàn bộ field null như một trạng thái “địa chỉ nháp”, điều kiện này sẽ không phân biệt được “nháp” với “không có”.
+This is a definition based on **column values**; it does not prove Java previously set `shippingAddress = null`. Furthermore, with data allowing all-null fields as a "draft address" state, this condition will not distinguish "draft" from "absent".
 
-Không nên dựa vào cách viết `c.shippingAddress is null` như một phép kiểm tra di động cho toàn bộ embeddable khi chưa xác minh khả năng hỗ trợ và ngữ nghĩa trên provider/phiên bản Hibernate đang dùng. So sánh toàn bộ embeddable có thể có giới hạn hoặc quy tắc khác với so sánh thuộc tính cơ bản.
+Do not rely on writing `c.shippingAddress is null` as a portable check for the entire embeddable without verifying support and semantics on your specific provider and Hibernate version. Whole-embeddable comparisons may have limitations or different rules from basic attribute comparisons.
 
 ### 9.2. Criteria API
 
-Có thể đi qua từng tầng trong Criteria API:
+You can traverse each level in the Criteria API:
 
 ```java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -789,13 +789,13 @@ List<Customer> result =
         entityManager.createQuery(query).getResultList();
 ```
 
-Để dùng đoạn này, ứng dụng cần import các kiểu `CriteriaBuilder`, `CriteriaQuery` và `Root` từ `jakarta.persistence.criteria`. Với metamodel sinh tự động, có thể dùng các thuộc tính metamodel để giảm lỗi do viết nhầm tên String.
+To use this snippet, the application needs to import `CriteriaBuilder`, `CriteriaQuery`, and `Root` from `jakarta.persistence.criteria`. With a generated metamodel, metamodel attributes can reduce typos from String property names.
 
-## 10. Cập nhật giá trị nhúng nhiều tầng
+## 10. Updating multi-level embedded values
 
-### 10.1. Thay toàn bộ value object
+### 10.1. Replacing the whole value object
 
-Một cách thiết kế dễ hiểu là tạo một `Address` mới khi có thay đổi:
+An easy-to-follow design is creating a new `Address` when changes occur:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
@@ -814,13 +814,13 @@ Address newAddress = new Address(
 customer.changeShippingAddress(newAddress);
 ```
 
-Nếu entity đang được quản lý trong transaction, Hibernate có thể phát hiện thay đổi và đồng bộ các cột phù hợp ở thời điểm flush.
+If the entity is managed inside a transaction, Hibernate can detect the change and synchronize the appropriate columns at flush time.
 
-Cách thay toàn bộ value object giúp tránh việc một `Address`/`GeoPoint` có thể biến đổi rồi vô tình được chia sẻ giữa nhiều entity. Đồng thời nó cho phép constructor/factory kiểm soát invariant như “vĩ độ và kinh độ cùng có hoặc cùng vắng”.
+Replacing the entire value object helps avoid mutable `Address`/`GeoPoint` objects being accidentally shared across multiple entities. It also lets constructors/factories enforce invariants such as "latitude and longitude must both be present or both absent."
 
-### 10.2. Thay riêng tầng bên trong
+### 10.2. Replacing only the inner level
 
-Nếu muốn đổi tọa độ mà giữ nguyên thông tin đường/phố, có thể xây dựng lại `Address` với cùng dữ liệu cơ bản:
+If you want to change coordinates while keeping the street/city details, you can rebuild `Address` with the same basic data:
 
 ```java
 Address oldAddress = customer.getShippingAddress();
@@ -839,46 +839,46 @@ if (oldAddress != null) {
 }
 ```
 
-Mô hình này phù hợp khi bạn chủ động thiết kế value object bất biến về ngữ nghĩa. Nếu dùng setter để sửa trực tiếp `customer.getShippingAddress().getGeo().setLatitude(...)`, cần kiểm tra null ở từng tầng và bảo đảm Hibernate nhận ra thay đổi của kiểu dữ liệu liên quan; với các kiểu cơ bản chuẩn, Hibernate có cơ chế dirty checking, nhưng không nên lạm dụng object mutable được chia sẻ.
+This pattern fits when you intentionally design semantically immutable value objects. If you use setters to mutate `customer.getShippingAddress().getGeo().setLatitude(...)` directly, you must check for null at every level and ensure Hibernate detects changes on the relevant data types; for standard basic types Hibernate has dirty checking, but shared mutable objects should not be overused.
 
-### 10.3. Thay `Address` bằng `null` là một thay đổi dữ liệu
+### 10.3. Setting `Address` to `null` is a data change
 
 ```java
 customer.changeShippingAddress(null);
 ```
 
-Tại lần đồng bộ sau, Hibernate sẽ phải phản ánh việc vắng mặt giá trị nhúng vào các cột tương ứng, trong phạm vi constraint cho phép. Nếu database đánh dấu `shipping_line1 NOT NULL`, thao tác sẽ bị từ chối khi các cột bắt buộc bị đặt `NULL`. Đó là vấn đề **bất nhất giữa chính sách nullable Java và schema** cần xử lý trước khi triển khai.
+On the next sync, Hibernate must reflect the absence of the embedded value into the corresponding columns, within existing constraint limits. If the database marks `shipping_line1 NOT NULL`, the operation will be rejected when required columns are set to `NULL`. This is a **mismatch between Java nullability policy and schema** that must be resolved before deployment.
 
-### 10.4. Không dùng `merge` như cách “sửa null”
+### 10.4. Do not use `merge` as a way to "patch nulls"
 
-`EntityManager.merge` xử lý trạng thái detached entity theo quy tắc JPA. Nó không phải công cụ bảo đảm “không ghi những field null”. Nếu object detached chứa `shippingAddress = null`, tùy mapping và dữ liệu, `merge` có thể đồng bộ sự vắng mặt đó lên managed entity.
+`EntityManager.merge` handles detached entity state according to JPA rules. It is not a tool to guarantee "do not write null fields". If a detached object has `shippingAddress = null`, depending on mapping and data, `merge` may sync that absence onto the managed entity.
 
-Khi cập nhật một phần từ HTTP PATCH hoặc form nhập liệu, nên phân biệt rõ:
+When performing partial updates from HTTP PATCH or input forms, clearly distinguish:
 
-- Trường **không được gửi lên**: giữ giá trị cũ.
-- Trường được gửi với **`null` có chủ đích**: xóa giá trị nếu được phép.
-- Trường được gửi với object cụ thể: cập nhật theo quy tắc domain.
+- Field **omitted from the payload**: keep the old value.
+- Field **explicitly sent as `null`**: clear the value if allowed.
+- Field **sent with a concrete object**: update according to domain rules.
 
-Không thể phân biệt ba trạng thái này chỉ bằng DTO có các field nullable thông thường nếu lớp transport không giữ thông tin “field có xuất hiện trong request hay không”.
+You cannot distinguish these three states using a regular DTO with nullable fields alone if the transport layer does not track whether a field was present in the request.
 
-## 11. Validation nhiều tầng và thứ tự kiểm soát dữ liệu
+## 11. Multi-level validation and order of data checks
 
-Giả sử quy tắc nghiệp vụ:
+Suppose the business rules are:
 
-- `shippingAddress` có thể vắng mặt.
-- Nếu có `shippingAddress`, `line1` và `city` phải có nội dung.
-- `geo` có thể vắng mặt.
-- Nếu có `geo`, hai giá trị tọa độ phải tồn tại đồng thời và nằm trong miền hợp lệ.
+- `shippingAddress` may be absent.
+- If `shippingAddress` is present, `line1` and `city` must have content.
+- `geo` may be absent.
+- If `geo` is present, both coordinate values must exist together and lie within valid ranges.
 
-Có thể dùng validation cascade:
+Validation cascade can be used:
 
 ```java
-// Trong Customer:
+// Inside Customer:
 @Valid
 @Embedded
 private Address shippingAddress;
 
-// Trong Address:
+// Inside Address:
 @NotBlank
 private String line1;
 
@@ -889,7 +889,7 @@ private String city;
 @Embedded
 private GeoPoint geo;
 
-// Trong GeoPoint:
+// Inside GeoPoint:
 @NotNull
 @DecimalMin("-90.0")
 @DecimalMax("90.0")
@@ -901,95 +901,95 @@ private BigDecimal latitude;
 private BigDecimal longitude;
 ```
 
-Các annotation `@NotBlank`, `@NotNull`, `@DecimalMin` và `@DecimalMax` thuộc `jakarta.validation.constraints`. `@Valid` thuộc `jakarta.validation`.
+`@NotBlank`, `@NotNull`, `@DecimalMin`, and `@DecimalMax` belong to `jakarta.validation.constraints`. `@Valid` belongs to `jakarta.validation`.
 
-Nếu một `GeoPoint` hiện diện, validation sẽ đi sâu đến `latitude`/`longitude` để kiểm tra. Nếu `geo == null` và không có `@NotNull` trên field `geo`, validator có thể bỏ qua object vắng mặt, đúng với yêu cầu “tọa độ tùy chọn”.
+If a `GeoPoint` is present, validation descends into `latitude`/`longitude`. If `geo == null` and there is no `@NotNull` on `geo`, the validator can skip the absent object, matching the "optional coordinates" requirement.
 
-Các tầng bảo vệ dữ liệu có vai trò bổ sung:
+Layers of data protection play complementary roles:
 
-| Tầng | Ví dụ | Bảo đảm |
+| Layer | Example | Guarantee |
 |---|---|---|
-| Constructor/factory của value object | Từ chối tọa độ thiếu một thành phần | Bảo vệ dữ liệu được tạo qua domain API |
-| Bean Validation | `@Valid`, `@NotBlank`, `@NotNull` | Phát hiện sai trước hoặc trong chu kỳ persist khi được kích hoạt |
-| Mapping JPA | `@Column(nullable = false)` | Khai báo ý định schema, có thể ảnh hưởng DDL/kiểm tra theo provider |
-| Constraint SQL | `NOT NULL`, `CHECK` | Bảo vệ dữ liệu cả khi có tác nhân ghi trực tiếp ngoài ứng dụng |
-| Migration | Đồng bộ cột và constraint giữa môi trường | Giữ schema triển khai phù hợp với mô hình đã chọn |
+| Value object constructor/factory | Rejects coordinates missing one component | Protects data created via domain APIs |
+| Bean Validation | `@Valid`, `@NotBlank`, `@NotNull` | Catches invalid data before or during the persist cycle when enabled |
+| JPA Mapping | `@Column(nullable = false)` | Declares schema intent, may affect DDL/checks depending on provider |
+| SQL Constraints | `NOT NULL`, `CHECK` | Protects data even when written directly outside the application |
+| Migration | Synchronizes columns and constraints across environments | Keeps deployed schema aligned with the chosen model |
 
-Không để toàn bộ quy tắc phụ thuộc vào validator Java nếu database còn được ghi từ job, API hoặc công cụ quản trị khác.
+Do not let all rules rely solely on Java validators if the database is also written to by jobs, APIs, or admin tools.
 
-## 12. Nguy cơ của cấu trúc nhúng quá sâu
+## 12. Risks of overly deep embedded structures
 
-Nhúng hai hay ba tầng thường phù hợp khi mỗi tầng thực sự là một nhóm giá trị rõ nghĩa. Nhưng quá nhiều tầng có thể gây một số vấn đề:
+Two or three embedded levels are often appropriate when each level is a clearly meaningful value group. Too many levels can cause issues:
 
-1. **Đường dẫn dài:** `customer.getProfile().getContact().getAddress().getGeo().getLatitude()` đòi hỏi kiểm tra null ở nhiều vị trí.
-2. **Va chạm tên cột:** dùng cùng embeddable nhiều lần có thể cần nhiều `@AttributeOverride`.
-3. **Quy tắc nullable khó kiểm soát:** không rõ tầng nào được phép vắng mặt, tầng nào bắt buộc đủ các trường.
-4. **Migration rủi ro:** thay đổi cấu trúc Java có thể kéo theo nhiều tên cột hoặc đường dẫn mapping.
-5. **Giới hạn của bảng phẳng:** cột ngày càng nhiều, nhiều nhóm cột `NULL`; quan hệ hoặc collection có thể phù hợp hơn.
-6. **Tái sử dụng quá mức:** hai value object dùng chung lớp nhưng khác quy tắc nullable hoặc vòng đời có thể phải tách thành kiểu/domain riêng.
+1. **Long paths:** `customer.getProfile().getContact().getAddress().getGeo().getLatitude()` requires null checks at many points.
+2. **Column name collisions:** reusing the same embeddable multiple times can require many `@AttributeOverride` entries.
+3. **Hard-to-manage nullability rules:** unclear which level may be absent and which level requires all fields.
+4. **Risky migrations:** changing the Java structure can affect many column names or mapping paths.
+5. **Limits of flat tables:** columns keep growing with many groups of `NULL` columns; relationships or collections may be more suitable.
+6. **Over-reuse:** two value objects sharing a class but differing in nullability rules or lifecycle may need to be split into separate types/domains.
 
-Ví dụ, nếu `GeoPoint` xuất hiện trong `ShippingAddress`, `BillingAddress` và `WarehouseAddress`, hãy xác định liệu cả ba có cùng ngữ nghĩa và ràng buộc hay không trước khi dùng chung một lớp và tập mapping.
+For instance, if `GeoPoint` appears in `ShippingAddress`, `BillingAddress`, and `WarehouseAddress`, check whether all three share the same semantics and constraints before sharing one class and mapping set.
 
-Một dấu hiệu nên xem lại thiết kế là khi nhóm “giá trị nhúng” cần:
+Signs to reconsider the design are when an "embedded value group" needs:
 
-- Một khóa chính hoặc version riêng.
-- Được tham chiếu từ nhiều entity khác bằng foreign key.
-- Có vòng đời độc lập với entity cha.
-- Có danh sách nhiều phần tử hoặc lịch sử thay đổi riêng.
+- Its own primary key or version.
+- To be referenced from multiple other entities via foreign keys.
+- An independent lifecycle from the parent entity.
+- A list of many elements or its own change history.
 
-Khi đó, mô hình `@Entity` + quan hệ, hoặc `@ElementCollection` nếu phù hợp, có thể phản ánh cấu trúc dữ liệu tốt hơn.
+In such cases, an `@Entity` + relationship model, or `@ElementCollection` if suitable, can represent the data structure better.
 
-## 13. Vấn đề phiên bản Hibernate và khả năng tạo embeddable rỗng
+## 13. Hibernate version issues and empty embeddable creation
 
-Hibernate có các cơ chế khởi tạo embeddable khác nhau qua từng phiên bản. Có những tùy chọn và tính năng triển khai riêng từng được dùng để tác động cách provider tạo object nhúng khi tất cả cột là `NULL`. Không nên mặc định một property cũ còn hiệu lực hoặc hành vi cụ thể là chuẩn Jakarta Persistence cho mọi phiên bản.
+Hibernate has had different embeddable instantiation mechanisms across versions. Certain implementation properties and features were previously used to influence how the provider constructs an embedded object when all columns are `NULL`. Do not assume an old property still works or that a specific behavior is a Jakarta Persistence standard across all versions.
 
-Một số phiên bản Hibernate hiện đại cho phép tùy chỉnh cách khởi tạo embeddable (*embeddable instantiator*) trong những tình huống cần thiết, nhưng đây là phần mở rộng đặc thù của Hibernate và phải đối chiếu với đúng phiên bản đang chạy. Nếu ứng dụng cần phân biệt object vắng mặt với object rỗng **về mặt nghiệp vụ**, việc thêm dữ liệu trạng thái ở schema/domain thường rõ ràng và bền vững hơn chỉ dựa vào cơ chế khởi tạo object của provider.
+Some modern Hibernate versions allow customizing how embeddables are instantiated (*embeddable instantiator*) when needed, but this is a Hibernate-specific extension and must be checked against the exact running version. If the application needs to distinguish an absent object from an empty object **at the business level**, adding state data in the schema/domain is usually clearer and more durable than relying on provider object-creation mechanics.
 
-Tương tự, khả năng sử dụng Java `record` hoặc constructor đặc biệt cho `@Embeddable` thay đổi theo phiên bản Hibernate và tính di động JPA. Các ví dụ trong bài dùng lớp Java thường với constructor không tham số để diễn đạt cách ánh xạ dễ áp dụng rộng rãi.
+Similarly, support for Java `record` types or special constructors on `@Embeddable` varies by Hibernate version and JPA portability. The examples in this lesson use regular Java classes with no-arg constructors to express mappings broadly applicable across setups.
 
-## 14. Phân biệt nested embeddable với JSON, quan hệ và collection
+## 14. Distinguishing nested embeddables from JSON, relationships, and collections
 
-| Cách lưu | Ví dụ Java | Biểu diễn SQL thường gặp | Khi phù hợp |
+| Storage approach | Java example | Typical SQL representation | When appropriate |
 |---|---|---|---|
-| `@Embedded` đơn | `Customer.address` | Các cột của `customer` | Giá trị có cấu trúc, gắn vòng đời với entity |
-| Nested `@Embedded` | `Customer.address.geo` | Cột phẳng của `customer` | Nhóm nhiều tầng, ít thay đổi cấu trúc |
-| `@ElementCollection` của embeddable | `Customer.previousAddresses` | Một collection table | Nhiều phần tử không cần identity entity riêng |
-| `@OneToOne` đến entity | `Customer.addressRecord` | Bảng liên quan với FK | Đối tượng có vòng đời/identity riêng |
-| JSON column | `Customer.extraSettings` | Một cột JSON/JSONB tùy DBMS | Dữ liệu tài liệu/cấu trúc linh hoạt khi dialect hỗ trợ |
+| Single `@Embedded` | `Customer.address` | Columns of `customer` | Structured value whose lifecycle is tied to the entity |
+| Nested `@Embedded` | `Customer.address.geo` | Flat columns of `customer` | Multi-level grouping with infrequent structural changes |
+| `@ElementCollection` of embeddable | `Customer.previousAddresses` | A collection table | Multiple elements without independent entity identity |
+| `@OneToOne` to entity | `Customer.addressRecord` | Related table with FK | Object with independent lifecycle/identity |
+| JSON column | `Customer.extraSettings` | A JSON/JSONB column depending on DBMS | Flexible document/structured data when dialect supports it |
 
-Không suy ra rằng có **nhiều tầng Java** đồng nghĩa với **nhiều bảng SQL**. Với giá trị nhúng tiêu chuẩn, cấu trúc lớp và cấu trúc database là hai mô hình khác nhau: lớp có thể lồng sâu trong khi các cột được trải phẳng ra bảng của entity.
+Do not infer that **multiple Java levels** means **multiple SQL tables**. With standard embedded values, the class structure and database structure are two different models: classes can be deeply nested while columns are flattened into the entity's table.
 
-Khi dùng `@ElementCollection` với embeddable, các vấn đề tên cột và null vẫn cần được thiết kế, nhưng collection có bảng và lifecycle riêng nên cách truy vấn, cập nhật và constraint khác với một `@Embedded` trực tiếp.
+When using `@ElementCollection` with embeddables, column naming and null issues still require design, but the collection has its own table and lifecycle, so querying, updating, and constraints differ from a direct `@Embedded`.
 
-## 15. Chẩn đoán những lỗi thường gặp
+## 15. Diagnosing common errors
 
-| Triệu chứng | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `NullPointerException` khi truy cập `address.geo.latitude` | `address` hoặc `geo` có thể `null` sau khi tải | Kiểm tra từng tầng, thiết kế API vắng mặt rõ ràng |
-| Object nhúng rỗng trước khi lưu nhưng thành `null` sau khi đọc lại | Các cột liên quan đều SQL `NULL`, không có dấu hiệu hiện diện riêng | Xác định nhu cầu phân biệt; bổ sung trạng thái lưu trữ nếu cần |
-| Hibernate báo trùng tên cột khi nhúng hai `Address` | Hai embeddable ánh xạ cùng cột | Dùng `@AttributeOverrides` tại từng vị trí hoặc đổi naming strategy |
-| Lỗi không nhận diện đường dẫn override | Viết sai `"geo.latitude"` hoặc đổi tên field Java | Sửa đường dẫn tương đối đúng theo cấu trúc embeddable |
-| `NOT NULL` violation khi xóa địa chỉ | Database cấm giá trị `NULL` nhưng Java cho phép `shippingAddress = null` | Thống nhất domain và constraint, migrate schema nếu thay đổi yêu cầu |
-| Tọa độ có latitude nhưng longitude null | Thiếu kiểm tra toàn bộ cặp giá trị | Validation ở domain và SQL `CHECK` |
-| Truy vấn JPQL không tìm thấy property | Dùng tên cột SQL thay đường dẫn Java | Viết `c.shippingAddress.geo.latitude` |
-| Cập nhật từ DTO làm mất địa chỉ cũ | DTO field không có dữ liệu bị diễn giải thành `null` và ghi đè | Phân biệt absent field với explicit null trong cập nhật một phần |
-| Đổi tên property Java làm query hoặc override lỗi | Mapping trỏ đường dẫn cũ | Cập nhật đồng bộ annotation, repository và JPQL |
-| Schema validator báo cột không khớp | Tên kiểu/cột được suy ra khác DDL hiện có | Kiểm tra naming strategy, override, migration và dialect |
+| `NullPointerException` when accessing `address.geo.latitude` | `address` or `geo` can be `null` after loading | Check at each level; design an explicit absence API |
+| Embedded object was empty before saving but became `null` after reading back | Related columns are all SQL `NULL`, with no separate presence marker | Decide if distinguishing is needed; add stored state if necessary |
+| Hibernate reports duplicate column names when embedding two `Address` fields | Two embeddables map to the same columns | Use `@AttributeOverrides` at each site or change naming strategy |
+| Override path not recognized | Mistyped `"geo.latitude"` or renamed Java field | Fix relative path to match the embeddable structure |
+| `NOT NULL` violation when clearing address | Database forbids `NULL` while Java allows `shippingAddress = null` | Align domain and constraints; migrate schema if requirements change |
+| Coordinates have latitude but null longitude | Missing validation across the pair | Domain validation and SQL `CHECK` constraint |
+| JPQL query fails to find property | Using SQL column name instead of Java path | Write `c.shippingAddress.geo.latitude` |
+| Updating from DTO wipes old address | Missing DTO field interpreted as `null` and overwritten | Distinguish absent fields from explicit nulls in partial updates |
+| Renaming Java property breaks queries or overrides | Mapping still points to old path | Synchronize annotations, repositories, and JPQL |
+| Schema validator reports column mismatch | Inferred column name/type differs from existing DDL | Check naming strategy, overrides, migrations, and dialect |
 
-Một chuỗi kiểm tra thực tế:
+A practical diagnostic sequence:
 
-1. Xác định object Java đang có trạng thái gì ở từng tầng trước khi persist hoặc flush.
-2. Xem mapping `@Embedded` và các `@AttributeOverride` để tìm ra cột đích.
-3. Kiểm tra giá trị thực tế của từng cột bằng SQL.
-4. Phân biệt dữ liệu thiếu với hành vi khởi tạo embeddable khi đọc.
-5. Xác nhận constraint, validation và quy tắc “đủ bộ hoặc vắng mặt” đã thống nhất.
-6. Nếu lỗi chỉ xuất hiện sau lần nâng cấp Hibernate, xem sự khác biệt trong behavior của phiên bản cụ thể.
+1. Check the Java object's state at each level before persisting or flushing.
+2. Inspect `@Embedded` mappings and `@AttributeOverride` annotations to locate target columns.
+3. Query actual column values via SQL.
+4. Distinguish missing data from embeddable initialization behavior on read.
+5. Verify that constraints, validation, and "all-or-absent" rules are aligned.
+6. If the issue appeared only after a Hibernate upgrade, check behavioral differences in that specific version.
 
-Tránh kết luận rằng `@Embedded` “làm mất dữ liệu” chỉ vì một getter trả `null`. Cần kiểm tra **giá trị các cột** và cách ứng dụng suy diễn ý nghĩa của những giá trị đó.
+Avoid concluding that `@Embedded` "loses data" merely because a getter returns `null`. Inspect the **column values** and how the application interprets their meaning.
 
-## 16. Bài thực hành: thông tin liên hệ nhiều tầng
+## 16. Practice exercise: multi-level contact information
 
-Bài toán: mỗi `Employee` có thông tin liên hệ tùy chọn. Liên hệ chứa email và địa chỉ; địa chỉ chứa vị trí địa lý. Cơ sở dữ liệu mong muốn:
+Problem: each `Employee` has optional contact information. Contact contains an email and an address; the address contains geographic coordinates. Desired database layout:
 
 ```text
 employee
@@ -1001,7 +1001,7 @@ employee
   contact_longitude
 ```
 
-Một mô hình Java:
+A Java model:
 
 ```java
 @Embeddable
@@ -1022,19 +1022,19 @@ public class Employee {
 }
 ```
 
-`Address` ở đây là lớp chứa `line1`, `city` và `GeoPoint geo` được giới thiệu ở trên; cần bổ sung constructor, accessor và mapping thích hợp trong mã ứng dụng thực tế.
+`Address` here is the class containing `line1`, `city`, and `GeoPoint geo` introduced earlier; add constructors, accessors, and appropriate mappings in real application code.
 
-### Yêu cầu
+### Requirements
 
-1. Cấu hình tên cột `contact_email`, `contact_street`, `contact_city`, `contact_latitude`, `contact_longitude` bằng override.
-2. Cho phép `Employee.contact = null`, nhưng khi `contact` tồn tại thì email không được rỗng.
-3. Nếu địa chỉ có tọa độ, latitude và longitude phải cùng tồn tại.
-4. Viết JPQL tìm nhân viên có `contact.address.city = "Da Nang"`.
-5. Giải thích vì sao `contact = null` và `new ContactDetails(null, null)` có thể đọc lại giống nhau nếu mọi cột SQL liên quan đều `NULL`.
+1. Configure column names `contact_email`, `contact_street`, `contact_city`, `contact_latitude`, `contact_longitude` using overrides.
+2. Allow `Employee.contact = null`, but when `contact` exists, email must not be blank.
+3. If the address has coordinates, latitude and longitude must exist together.
+4. Write a JPQL query to find employees with `contact.address.city = "Da Nang"`.
+5. Explain why `contact = null` and `new ContactDetails(null, null)` can read back identically if all related SQL columns are `NULL`.
 
-### Gợi ý giải
+### Solution hints
 
-Đặt override trên trường `contact` trong `Employee`:
+Place overrides on the `contact` field in `Employee`:
 
 ```java
 @Embedded
@@ -1058,7 +1058,7 @@ public class Employee {
 private ContactDetails contact;
 ```
 
-Đối với email, dùng `@Valid` trên `Employee.contact` và `@NotBlank` trên `ContactDetails.email`. Muốn validation tiếp tục vào `ContactDetails.address` và `Address.geo`, thêm `@Valid` tại các field tương ứng. Để ràng buộc cặp tọa độ, có thể dùng `@NotNull` trên từng giá trị bên trong `GeoPoint` (khi object `geo` có mặt) và constraint SQL kiểm tra cặp cùng có/cùng không.
+For email, use `@Valid` on `Employee.contact` and `@NotBlank` on `ContactDetails.email`. To cascade validation into `ContactDetails.address` and `Address.geo`, add `@Valid` on the corresponding fields. To constrain the coordinate pair, use `@NotNull` on each value inside `GeoPoint` (when the `geo` object is present) and an SQL constraint enforcing all-present or all-absent.
 
 JPQL:
 
@@ -1071,19 +1071,19 @@ List<Employee> employees = entityManager.createQuery(
  .getResultList();
 ```
 
-Với yêu cầu số 5, nếu mọi cột `contact_*` đều `NULL`, SQL không có cột mặc định phân biệt object `ContactDetails` có được khởi tạo trong Java hay không. Nếu phải duy trì sự phân biệt đó trong dữ liệu lâu dài, cần lưu thêm trạng thái ở schema/domain và quyết định cách tái tạo object khi đọc.
+For requirement 5, if all `contact_*` columns are `NULL`, SQL has no default column distinguishing whether the `ContactDetails` object was instantiated in Java or not. If that distinction must persist long-term, store additional state in the schema/domain and decide how to reconstruct the object on read.
 
-## 17. Những nguyên tắc cần nhớ
+## 17. Key principles to remember
 
-- **`@Embeddable` có thể chứa `@Embedded` khác**, tạo mô hình giá trị nhúng nhiều tầng mà không nhất thiết tạo thêm bảng.
-- **Đường dẫn Java và tên cột SQL là hai thứ khác nhau.** Dùng `@AttributeOverride` với đường dẫn lồng nhau như `"geo.latitude"` khi cần đổi tên cột.
-- **Dùng chung cùng một embeddable ở nhiều vị trí** đòi hỏi xử lý khả năng trùng tên cột.
-- **`null` có thể xuất hiện ở nhiều cấp:** toàn bộ `Address`, một `GeoPoint` bên trong hoặc từng field của `GeoPoint`.
-- **Các object Java khác nhau có thể cho cùng một biểu diễn SQL.** Đặc biệt, embeddable rỗng toàn bộ không có cờ hiện diện mặc định.
-- **Không giả định Hibernate sẽ tái tạo một object nhúng rỗng theo đúng hình dạng Java ban đầu** khi tất cả cột của nó đều `NULL`.
-- **Xác định chính sách nullable bằng nghiệp vụ**, rồi phản ánh nhất quán trong constructor/factory, Bean Validation, mapping và constraint database.
-- **Truy cập nested value phải xử lý nullable ở các tầng trung gian** để tránh `NullPointerException`.
-- **Đổi giá trị nhúng là đổi các cột của entity chủ**; cần thực hiện trong transaction và vòng đời persistence context phù hợp.
-- **Khi cần định danh hoặc vòng đời riêng**, cân nhắc entity/relationship thay cho việc lồng embeddable quá sâu.
+- **`@Embeddable` can contain another `@Embedded`**, creating a multi-level embedded value model without necessarily creating extra tables.
+- **Java paths and SQL column names are two different things.** Use `@AttributeOverride` with nested paths like `"geo.latitude"` when renaming columns.
+- **Sharing the same embeddable in multiple places** requires handling potential column name collisions.
+- **`null` can occur at multiple levels:** the whole `Address`, an inner `GeoPoint`, or individual fields of `GeoPoint`.
+- **Different Java objects can produce the same SQL representation.** In particular, a completely empty embeddable has no default presence flag.
+- **Do not assume Hibernate will reconstruct an empty embedded object in its exact original Java form** when all of its columns are `NULL`.
+- **Define nullability policies from the domain**, then reflect them consistently in constructors/factories, Bean Validation, mappings, and database constraints.
+- **Accessing nested values must handle nullability at intermediate levels** to avoid `NullPointerException`.
+- **Changing an embedded value changes columns of the owning entity**; perform changes within an appropriate transaction and persistence context lifecycle.
+- **When independent identity or lifecycle is needed**, consider an entity/relationship instead of nesting embeddables too deeply.
 
-Cách tiếp cận bền vững là mô hình hóa rõ: **tầng nào là một giá trị có nghĩa, tầng nào được phép vắng mặt, thông tin nào cần giữ sau khi ghi và đọc database**. Sau đó mới chọn annotation, đường dẫn override và constraint. Khi những quyết định này nhất quán, Hibernate có thể ánh xạ các value object nhiều tầng một cách dễ hiểu mà không làm nhập nhằng ý nghĩa của `null`.
+A sustainable approach is to model clearly: **which level is a meaningful value, which level is allowed to be absent, and what information must survive writing to and reading from the database**. Only then choose annotations, override paths, and constraints. When these decisions are consistent, Hibernate can map multi-level value objects cleanly without making the meaning of `null` ambiguous.

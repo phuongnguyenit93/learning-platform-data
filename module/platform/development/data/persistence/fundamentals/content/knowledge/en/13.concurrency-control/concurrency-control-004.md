@@ -1,14 +1,14 @@
-# Khóa lạc quan bằng cột phiên bản
+# Version-Based Optimistic Locking
 
-Một người dùng mở màn hình chỉnh sửa tài liệu. Trong khi người đó còn đọc và sửa, một đồng nghiệp đã cập nhật cùng tài liệu rồi lưu. Nếu thao tác lưu của người đầu tiên ghi đè toàn bộ bản ghi, nội dung mới của đồng nghiệp có thể biến mất mà ứng dụng không báo lỗi. Tình huống tương tự xuất hiện khi hai yêu cầu cùng giảm tồn kho hoặc khi nhiều tiến trình cùng cập nhật một bản ghi nghiệp vụ.
+A user opens a document edit screen. While they are still reading and editing, a colleague updates the same document and saves it. If the first user's save overwrites the entire record, the colleague's new content may vanish without any error reported by the application. A similar situation arises when two requests simultaneously decrement stock or when multiple processes update the same business record.
 
-**Khóa lạc quan bằng cột phiên bản** (*version-based optimistic locking*) giải quyết vấn đề này bằng một quy tắc đơn giản: **chỉ cho phép cập nhật khi bản ghi vẫn có đúng phiên bản mà tác vụ đã đọc**. Nếu ai đó đã sửa trước, lần ghi sau được báo là xung đột; ứng dụng có cơ hội tải lại dữ liệu, tính lại, gộp thay đổi hoặc yêu cầu người dùng quyết định.
+**Version-based optimistic locking** solves this with a simple rule: **allow an update only if the record still has the exact version the task read**. If someone else modified it first, the later write is flagged as a conflict; the application gets an opportunity to reload the data, recompute, merge changes, or ask the user to decide.
 
-Bài thuộc chương **Kiểm soát đồng thời** của module **DATA_PERSISTENCE_FUNDAMENTALS**, tập trung vào thiết kế persistence an toàn cho Java bằng SQL, JDBC và JPA. Cần phân biệt việc phát hiện xung đột của ứng dụng với mức cô lập và cơ chế khóa bên trong cơ sở dữ liệu: chúng bổ trợ cho nhau nhưng không đồng nhất.
+This lesson belongs to the **Concurrency Control** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, focusing on safe Java persistence design with SQL, JDBC, and JPA. Application-level conflict detection must be distinguished from database isolation levels and internal locking mechanisms: they complement each other rather than being identical.
 
-## 1. Từ mất cập nhật đến khóa lạc quan
+## 1. From Lost Updates to Optimistic Locking
 
-Giả sử bảng `products` chứa một dòng:
+Suppose the `products` table contains a row:
 
 ```text
 id = 42
@@ -16,15 +16,15 @@ stock = 10
 version = 7
 ```
 
-Hai giao dịch A và B cùng đọc giá trị trên, mỗi giao dịch muốn xuất 2 sản phẩm. Cả hai đều tính được `newStock = 8`. Nếu mỗi giao dịch chỉ thực hiện:
+Two transactions A and B both read these values, each intending to ship 2 items. Both compute `newStock = 8`. If each only runs:
 
 ```sql
 UPDATE products SET stock = 8 WHERE id = 42;
 ```
 
-và hệ quản trị cho phép cả hai cập nhật thành công, kết quả cuối là `stock = 8` dù đã xác nhận hai lần xuất, tổng cộng 4 sản phẩm. Đây là **lost update**: lần ghi thứ hai dùng dữ liệu cũ và ghi đè hiệu quả của lần ghi trước.
+and the DBMS allows both updates to succeed, the final result is `stock = 8` despite confirming two shipments totaling 4 items. This is a **lost update**: the second write uses stale data and overwrites the effect of the first write.
 
-Thêm một điều kiện kiểm tra phiên bản:
+Add a version check condition:
 
 ```sql
 UPDATE products
@@ -34,36 +34,36 @@ WHERE id = 42
   AND version = 7;
 ```
 
-Lúc này chỉ tác vụ đầu tiên cập nhật thành công và tăng `version` từ `7` thành `8`. Tác vụ thứ hai dùng điều kiện `version = 7` sẽ không còn tìm thấy dòng phù hợp sau khi thay đổi của tác vụ đầu được xác nhận. Kết quả ghi của B là **0 dòng**, hoặc trong một số hệ/mức cô lập là lỗi xung đột giao dịch cần rollback.
+Now only the first task updates successfully and advances `version` from `7` to `8`. The second task using `version = 7` will no longer find a matching row once the first task's change is confirmed. B's write yields **0 rows**, or in some engines/isolation levels a transaction conflict error requiring rollback.
 
-Nếu B muốn xuất thêm 2 sản phẩm, nó có thể tải lại `stock = 8, version = 8`, kiểm tra nghiệp vụ và thử thao tác mới để đưa tồn kho xuống `6`. Với màn hình sửa văn bản, việc tự động ghi lại nội dung cũ thường không phù hợp: cần thông báo cho người dùng hoặc gộp thay đổi có chủ đích.
+If B still wants to ship 2 items, it can reload `stock = 8, version = 8`, re-evaluate business rules, and attempt a new operation bringing stock down to `6`. For a document edit screen, automatically re-saving old text is usually inappropriate: notify the user or merge changes intentionally.
 
-### Lịch thực thi có kiểm tra phiên bản
+### Execution Schedule with Version Checking
 
 ```mermaid
 sequenceDiagram
-    participant A as Tác vụ A
+    participant A as Task A
     participant DB as Database
-    participant B as Tác vụ B
+    participant B as Task B
     A->>DB: SELECT stock, version
     DB-->>A: 10, 7
     B->>DB: SELECT stock, version
     DB-->>B: 10, 7
     A->>DB: UPDATE ... WHERE version = 7
-    DB-->>A: 1 dòng; version thành 8
+    DB-->>A: 1 row; version becomes 8
     A->>DB: COMMIT
     B->>DB: UPDATE ... WHERE version = 7
-    DB-->>B: 0 dòng hoặc lỗi xung đột
-    Note over B: Hủy tác vụ cũ; tải lại và quyết định xử lý
+    DB-->>B: 0 rows or conflict error
+    Note over B: Discard stale attempt; reload and decide handling
 ```
 
-Các bước trên chỉ minh họa kết quả logic. Tại thời điểm hai cập nhật thực sự đồng thời, hệ quản trị có thể cho một thao tác chờ khóa hoặc báo lỗi serialization; không nên suy rằng mọi DB đều trả `0` trong mọi mức cô lập. Điểm quan trọng là **không chấp nhận cả hai lần ghi dựa trên cùng phiên bản cũ**.
+These steps only illustrate the logical outcome. When two updates are truly concurrent, the DBMS may make one operation wait on a lock or report a serialization error; do not assume every DB returns `0` under every isolation level. The key point is **never accepting both writes based on the same stale version**.
 
-## 2. Cột `version` có vai trò gì?
+## 2. What Role Does the `version` Column Play?
 
-`version` là một dấu mốc thay đổi của **một bản ghi hoặc một đơn vị dữ liệu được bảo vệ**. Mỗi lần sửa hợp lệ, ứng dụng hoặc ORM làm phiên bản tiến lên. Một tác vụ ghi mang theo phiên bản nó đã thấy; database dùng phiên bản đó để quyết định liệu dữ liệu còn phù hợp để sửa hay không.
+`version` is a change marker for **a record or protected unit of data**. With each valid modification, the application or ORM advances the version. A write operation carries the version it observed; the database uses that version to decide whether the data is still eligible for modification.
 
-Ví dụ thiết kế bảng:
+Example table design:
 
 ```sql
 CREATE TABLE products (
@@ -74,23 +74,23 @@ CREATE TABLE products (
 );
 ```
 
-Nguyên tắc cần giữ:
+Principles to maintain:
 
-1. **Mỗi bản ghi có phiên bản khởi tạo hợp lệ**, chẳng hạn `0`, và `version` không được `NULL` nếu dùng để so khớp bằng `=`.
-2. **Mọi đường ghi cần được kiểm soát**: khi cập nhật dữ liệu nằm trong phạm vi bảo vệ, phải kiểm tra phiên bản cũ và tăng phiên bản nếu ghi thành công. Script quản trị, native SQL, batch job và ORM đều phải tuân thủ cùng quy tắc.
-3. **So sánh và cập nhật phải là một thao tác nguyên tử tại database**. Không đủ nếu ứng dụng `SELECT version` rồi tự quyết định `UPDATE` ở một câu riêng mà thiếu điều kiện `WHERE version = ?`.
-4. **Phiên bản không phải thời gian thực**. Số `8` chỉ có nghĩa bản ghi đã tiến thêm một phiên so với `7`; không thể dùng nó để suy ra thời điểm cập nhật giữa nhiều bảng hoặc nhiều cơ sở dữ liệu.
-5. **Phạm vi phiên bản phải khớp với bất biến cần bảo vệ**. Một phiên bản trên hàng `products` bảo vệ hàng đó; nó không tự bảo vệ các ràng buộc trải qua nhiều hàng nếu các giao dịch cập nhật những hàng khác nhau.
+1. **Every record has a valid initial version**, such as `0`, and `version` must not be `NULL` if matched with `=`.
+2. **Every write path must be controlled**: when updating protected data, check the old version and increment it upon successful write. Admin scripts, native SQL, batch jobs, and ORMs must all follow the same rule.
+3. **Comparing and updating must be an atomic operation at the database**. Having the application `SELECT version` and then run a separate `UPDATE` lacking `WHERE version = ?` is insufficient.
+4. **Version is not real time**. The number `8` only means the record advanced one version beyond `7`; it cannot be used to deduce update timestamps across multiple tables or databases.
+5. **Version scope must match the invariant being protected**. A version on a `products` row protects that row; it does not automatically protect multi-row constraints if transactions update different rows.
 
-Chọn `BIGINT` giúp có không gian phiên bản lớn cho các hệ thống ghi thường xuyên. Cần một chính sách xử lý trường hợp vượt giới hạn số hoặc tái tạo bản ghi với ID cũ; trên thực tế nên tránh reset phiên bản làm một tác vụ cũ vô tình trùng điều kiện với bản ghi mới.
+Choosing `BIGINT` provides a large version space for write-heavy systems. Have a policy for integer overflow or recreating records with old IDs; in practice, avoid resetting versions such that a stale request accidentally matches a newly created record's predicate.
 
-### Vì sao không chỉ dùng `updated_at`?
+### Why Not Just Use `updated_at`?
 
-Một số hệ thống kiểm tra `updated_at` thay cho `version`, nhưng timestamp có các rủi ro: độ phân giải không đủ để phân biệt hai lần ghi gần nhau, thay đổi đồng hồ, và cách biểu diễn/làm tròn thời gian giữa ứng dụng với database. Có thể sử dụng timestamp nếu cơ chế so sánh được định nghĩa chặt chẽ và DB bảo đảm nó thay đổi phù hợp, nhưng **cột version số nguyên** thường rõ ràng hơn cho kiểm soát đồng thời.
+Some systems check `updated_at` instead of `version`, but timestamps carry risks: insufficient resolution to distinguish two close writes, clock drift/adjustments, and time representation/rounding differences between the application and database. Timestamps can work if comparison rules are strictly defined and the DB guarantees appropriate updates, yet an **integer version column** is generally clearer for concurrency control.
 
-## 3. Phép ghi cốt lõi: compare-and-swap tại database
+## 3. The Core Write: Compare-and-Swap at the Database
 
-Một mẫu SQL tổng quát:
+A general SQL pattern:
 
 ```sql
 UPDATE documents
@@ -101,15 +101,15 @@ WHERE id = :documentId
   AND version = :expectedVersion;
 ```
 
-Đây là ý tưởng **compare-and-swap (CAS)**: so phiên bản mong đợi, chỉ thay dữ liệu và tiến phiên bản khi điều kiện còn đúng. Database xử lý việc xét `WHERE` và cập nhật trong một câu SQL, không có khoảng trống để một thao tác Java chen vào giữa hai bước đó.
+This is the **compare-and-swap (CAS)** idea: check the expected version, and only apply new data and advance the version while the condition holds. The database evaluates `WHERE` and applies the update in one SQL statement, leaving no gap for another Java operation to slip between the two steps.
 
-| Số dòng bị ảnh hưởng | Cách hiểu | Việc ứng dụng nên làm |
+| Affected Rows | Interpretation | What the Application Should Do |
 | --- | --- | --- |
-| `1` | Đã cập nhật đúng một dòng thỏa ID và phiên bản | Tiếp tục nghiệp vụ trong transaction và commit khi mọi bước đạt |
-| `0` | Bản ghi không tồn tại, đã đổi phiên bản hoặc không thỏa điều kiện phụ | Xem là chưa cập nhật; xác định loại lỗi nếu cần, rồi báo xung đột/không tìm thấy/điều kiện nghiệp vụ |
-| Lớn hơn `1` | Bất thường khi `id` là khóa duy nhất | Kiểm tra lược đồ hoặc câu SQL; không âm thầm coi là thành công |
+| `1` | Updated exact one row matching ID and version | Continue business steps in transaction and commit when all succeed |
+| `0` | Record missing, version changed, or secondary condition failed | Treat as not updated; diagnose cause if needed, then report conflict / not found / business rule failure |
+| Greater than `1` | Abnormal when `id` is a unique key | Inspect schema or SQL statement; never silently treat as success |
 
-Một `UPDATE` có điều kiện nghiệp vụ còn có thể bảo vệ tồn kho:
+A business-conditional `UPDATE` can also guard inventory:
 
 ```sql
 UPDATE products
@@ -120,35 +120,35 @@ WHERE id = :productId
   AND stock >= :quantity;
 ```
 
-Nếu `UPDATE` ảnh hưởng `0` dòng, chưa thể kết luận chắc chắn “đã có người sửa”: có thể là hết hàng hoặc ID không tồn tại. Để trả lỗi chi tiết, ứng dụng có thể tải trạng thái mới sau khi rollback hoặc trong một giao dịch phù hợp, rồi diễn giải. Trạng thái đọc lại vẫn có thể thay đổi ngay sau đó; **kết quả CAS** mới là quyết định chính xác về việc lần ghi vừa rồi có được chấp nhận hay không.
+If the `UPDATE` affects `0` rows, you cannot immediately conclude "someone else edited it": it could be out of stock or a missing ID. To return a detailed error, the application can load the current state after rollback or inside an appropriate transaction, then interpret it. The re-read state can still change right afterward; the **CAS result** is the authoritative decision on whether that write was accepted.
 
-### Khóa lạc quan có nghĩa không dùng khóa?
+### Does Optimistic Locking Mean Using No Locks?
 
-Không. Một câu `UPDATE` vẫn sử dụng các cơ chế đồng bộ nội bộ của database (thường gồm khóa ghi hoặc phát hiện xung đột). “Lạc quan” nghĩa là **ứng dụng không chủ động khóa bản ghi từ lúc đọc để dành quyền ghi cho mình**; nó giả định xung đột hiếm, rồi kiểm tra điều kiện khi thực sự ghi.
+No. An `UPDATE` still uses the database's internal synchronization mechanisms (typically write locks or conflict detection). "Optimistic" means **the application does not proactively lock the record at read time to reserve write rights for itself**; it assumes conflicts are rare and checks the condition when actually writing.
 
-## 4. So sánh ba cách cập nhật cùng một dữ liệu
+## 4. Comparing Three Ways to Update the Same Data
 
-| Cách làm | Hành vi khi nhiều yêu cầu cạnh tranh | Phù hợp khi |
+| Approach | Behavior Under Competing Requests | Suitable When |
 | --- | --- | --- |
-| **Đọc rồi ghi giá trị tuyệt đối**, không kiểm tra phiên bản | Có thể mất cập nhật tùy isolation/engine | Chỉ khi nghiệp vụ chấp nhận “lần ghi sau thắng” hoặc đã có cơ chế bảo vệ khác |
-| **Cập nhật nguyên tử**: `SET counter = counter + 1` | Database phối hợp phép tăng/giảm mà không dựa vào bản đọc cũ ở Java | Bộ đếm, tồn kho có điều kiện, phép tăng/giảm đơn giản |
-| **Khóa lạc quan bằng version** | Phát hiện khi người khác đã sửa kể từ bản đọc; một lần ghi cũ phải bị từ chối | Chỉnh sửa biểu mẫu, nhiều trường phụ thuộc nhau, trạng thái phải không bị ghi đè |
+| **Read then write absolute value**, no version check | Can lose updates depending on isolation/engine | Only when business rules accept "last write wins" or another safeguard exists |
+| **Atomic update**: `SET counter = counter + 1` | Database coordinates increments/decrements without relying on stale Java reads | Counters, conditional stock, simple increments/decrements |
+| **Version-based optimistic locking** | Detects when someone else edited since read; stale write must be rejected | Form edits, interdependent fields, state that must not be overwritten |
 
-Ví dụ, tăng số lượt xem thường chỉ cần:
+For example, incrementing view counts usually only needs:
 
 ```sql
 UPDATE articles SET view_count = view_count + 1 WHERE id = :id;
 ```
 
-Thêm kiểm tra version cho **mọi** lượt xem có thể làm nhiều tác vụ thất bại không cần thiết khi bản ghi quá nóng. Ngược lại, nếu người dùng đã xem một biểu mẫu rồi chỉnh sửa nhiều trường, câu `UPDATE` dựa trên `expectedVersion` cho phép phát hiện sự thay đổi diễn ra trong thời gian họ thao tác.
+Adding a version check to **every** view count update can cause unnecessary failures on hot records. Conversely, if a user viewed a form and edited multiple fields, an `UPDATE` based on `expectedVersion` detects changes made while they were working.
 
-Cách tốt nhất phụ thuộc vào **ý nghĩa nghiệp vụ**, không chỉ vào việc viết ít câu SQL.
+The best approach depends on **business semantics**, not just writing fewer SQL statements.
 
-## 5. Ví dụ Java/JDBC: cập nhật tài liệu có kiểm tra phiên bản
+## 5. Java/JDBC Example: Updating a Document with Version Checking
 
-Giả sử bảng `documents(id, title, version)` có `id` là khóa chính, `version BIGINT NOT NULL`. Một API đã cung cấp cho người dùng phiên bản của tài liệu khi họ mở màn hình chỉnh sửa. Khi lưu, người dùng gửi lại `id`, `newTitle` và `expectedVersion`.
+Suppose `documents(id, title, version)` has `id` as primary key and `version BIGINT NOT NULL`. An API supplied the document's version when the user opened the edit screen. Upon saving, the user sends back `id`, `newTitle`, and `expectedVersion`.
 
-Đoạn sau sử dụng **một câu cập nhật có điều kiện**, rồi ghi lịch sử thay đổi **trong cùng giao dịch**. Việc ghi lịch sử là ví dụ cho thấy cơ chế version có thể nằm trong một transaction bao trùm nhiều câu SQL. Cấu trúc bảng lịch sử được giả định là `document_history(document_id, title, resulting_version)`.
+The following uses **a conditional update**, then records change history **within the same transaction**. Recording history illustrates how versioning fits inside a multi-statement transaction. The history table structure is assumed to be `document_history(document_id, title, resulting_version)`.
 
 ```java
 import java.sql.Connection;
@@ -168,7 +168,7 @@ public final class DocumentService {
             throws SQLException {
         if (id <= 0 || expectedVersion < 0 ||
                 newTitle == null || newTitle.isBlank()) {
-            throw new IllegalArgumentException("Dữ liệu yêu cầu không hợp lệ");
+            throw new IllegalArgumentException("Invalid request data");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -183,7 +183,7 @@ public final class DocumentService {
                     update.setLong(3, expectedVersion);
                     if (update.executeUpdate() != 1) {
                         throw new OptimisticConflictException(
-                                "Tài liệu không còn ở phiên bản đã đọc");
+                                "Document is no longer at the version read");
                     }
                 }
 
@@ -217,20 +217,20 @@ public final class DocumentService {
 }
 ```
 
-Điểm cần chú ý:
+Key points to note:
 
-- `expectedVersion` đến từ **bản dữ liệu người dùng đã đọc trước đó**, không phải một lần lấy version mới rồi bỏ qua thời điểm người dùng bắt đầu sửa. Nếu service luôn đọc version mới nhất và ghi ngay, nó có thể không phát hiện rằng form phía người dùng đã cũ.
-- Kiểm tra `executeUpdate()` là bắt buộc. Nếu bỏ qua số dòng cập nhật, service có thể ghi lịch sử hoặc trả thành công dù tài liệu không thay đổi.
-- Tăng `version` trong chính câu `UPDATE` giúp thao tác kiểm tra và thay đổi diễn ra cùng nhau.
-- Lịch sử và bản ghi chính phải được commit/rollback chung. Nếu ghi lịch sử lỗi, thay đổi tiêu đề cũng bị rollback.
-- `try-with-resources` đóng statement và connection. Với connection pool, hệ thống phải bảo đảm connection được trả lại ở trạng thái phù hợp để tái sử dụng.
-- Ví dụ giả định phiên bản không ở sát giới hạn `BIGINT`, bảng lịch sử có thiết kế phù hợp và một yêu cầu `rename` chỉ được gọi sau khi đã kiểm tra quyền truy cập.
+- `expectedVersion` comes from **the data the user read earlier**, not a fresh version lookup that ignores when the user started editing. If the service always reads the latest version and writes immediately, it may fail to notice the user's form was stale.
+- Checking `executeUpdate()` is mandatory. Ignoring the updated row count lets the service write history or return success even when the document did not change.
+- Incrementing `version` inside the `UPDATE` itself performs checking and updating together.
+- The history row and main record must commit/roll back together. If writing history fails, the title change is rolled back too.
+- `try-with-resources` closes statements and the connection. With a connection pool, ensure connections return in a clean state for reuse.
+- The example assumes version is nowhere near the `BIGINT` limit, the history table is appropriately designed, and `rename` is only called after authorization checks.
 
-Nếu database trả lỗi serialization hoặc deadlock thay vì `0` dòng, nhánh `SQLException` cũng rollback. Chương trình phải phân loại lỗi để quyết định nên báo xung đột, retry hay chuyển lỗi hạ tầng. Lỗi xảy ra đúng lúc `commit()` có thể làm trạng thái commit **không rõ**; với nghiệp vụ quan trọng cần mã yêu cầu duy nhất và cơ chế đối soát trước khi thử lại.
+If the database returns a serialization or deadlock error instead of `0` rows, the `SQLException` branch rolls back as well. The program must classify errors to decide whether to report a conflict, retry, or propagate an infrastructure failure. An error occurring right at `commit()` can leave the commit status **indeterminate**; critical operations need unique request IDs and reconciliation before retrying.
 
-## 6. JPA/Hibernate: `@Version` tự quản lý phiên bản
+## 6. JPA/Hibernate: `@Version` Automatic Version Management
 
-Jakarta Persistence cung cấp annotation `@Version` để ORM theo dõi và kiểm tra phiên bản khi cập nhật hoặc xóa entity có quản lý.
+Jakarta Persistence provides the `@Version` annotation so the ORM tracks and verifies versions when updating or deleting managed entities.
 
 ```java
 import jakarta.persistence.Entity;
@@ -247,20 +247,20 @@ public class Document {
     @Version
     private Long version;
 
-    protected Document() { } // Dành cho JPA
+    protected Document() { } // For JPA
 
     public Long getVersion() { return version; }
 
     public void rename(String newTitle) {
         if (newTitle == null || newTitle.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không hợp lệ");
+            throw new IllegalArgumentException("Invalid title");
         }
         this.title = newTitle;
     }
 }
 ```
 
-Khi entity được quản lý bị thay đổi, provider thường tạo cập nhật có điều kiện tương đương:
+When a managed entity is modified, the provider typically generates a conditional update equivalent to:
 
 ```sql
 UPDATE documents
@@ -268,13 +268,13 @@ SET title = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu không có dòng nào phù hợp, JPA provider phát hiện xung đột phiên bản và có thể ném `OptimisticLockException` (hoặc một ngoại lệ tương ứng đã được framework chuyển đổi). Ngoại lệ có thể xuất hiện **lúc flush hoặc commit**, không nhất thiết ngay tại lệnh gán trường.
+If no row matches, the JPA provider detects a version conflict and may throw `OptimisticLockException` (or a corresponding framework-translated exception). The exception may surface **at flush or commit time**, not necessarily at the field-assignment line.
 
-### Phân biệt xung đột giữa hai request với dữ liệu cũ trên trình duyệt
+### Distinguishing Two-Request Contention from Stale Browser Form Data
 
-Giả sử người dùng mở form vào sáng thứ Hai với `version = 12`, nhưng tài liệu đã được một người khác sửa lên phiên bản `13` vào buổi chiều. Đến tối người đầu mới bấm lưu. Nếu service gọi `find()` lấy bản mới nhất `version = 13` rồi áp tiêu đề cũ từ form, ORM có thể thấy không có transaction nào khác cạnh tranh trong **thời gian ngắn của request lưu** và cho commit thành công.
+Suppose a user opens a form on Monday morning at `version = 12`, but someone else edits the document to version `13` in the afternoon. In the evening, the first user hits save. If the service calls `find()` to fetch the latest `version = 13` and applies the old title from the form, the ORM may see no competing transaction during **the brief save request** and let the commit succeed.
 
-Do đó, nếu cần bảo vệ thời gian **người dùng chỉnh sửa**, endpoint phải truyền phiên bản đã đọc trên form và service phải kiểm tra nó:
+Therefore, to protect **user editing time**, the endpoint must pass the version read on the form and the service must verify it:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -290,104 +290,104 @@ public class DocumentApplicationService {
     public void rename(long id, String title, long expectedVersion) {
         Document document = em.find(Document.class, id);
         if (document == null) {
-            throw new IllegalArgumentException("Không tìm thấy tài liệu");
+            throw new IllegalArgumentException("Document not found");
         }
         if (!Objects.equals(document.getVersion(), expectedVersion)) {
-            throw new IllegalStateException("Dữ liệu trên form đã cũ");
+            throw new IllegalStateException("Form data is stale");
         }
         document.rename(title);
-        // Provider kiểm tra version thêm lần nữa khi flush/commit.
+        // Provider checks version once more on flush/commit.
     }
 }
 ```
 
-Trong ví dụ, `@Transactional` là `jakarta.transaction.Transactional`; với Spring có thể dùng `org.springframework.transaction.annotation.Transactional` và transaction manager tương ứng. Class service cần được container quản lý đúng cấu hình. So sánh version từ client phát hiện form cũ, còn điều kiện version của ORM khi flush/commit chặn giao dịch khác sửa trong lúc request đang chạy.
+In this snippet, `@Transactional` is `jakarta.transaction.Transactional`; with Spring, you can use `org.springframework.transaction.annotation.Transactional` and a suitable transaction manager. The service class must be properly container-managed. Comparing the client-supplied version catches stale forms, while the ORM's version predicate at flush/commit blocks concurrent transactions during the request.
 
-**Không tự tăng `version` bằng mã Java khi dùng entity `@Version` được quản lý**, trừ khi đang dùng một cơ chế được provider cho phép rõ ràng. ORM có trách nhiệm quản lý cột này. Khi ứng dụng dùng native SQL hoặc bulk update riêng, không nên mặc định provider sẽ tăng version hoặc đồng bộ trạng thái entity đang được giữ trong persistence context.
+**Never manually increment `@Version` in Java code on a managed entity**, unless using a mechanism explicitly permitted by the provider. The ORM owns that column. When using native SQL or bulk updates separately, do not assume the provider will increment versions or synchronize entities currently held in the persistence context.
 
-## 7. Xử lý xung đột: thông báo, gộp hay thử lại?
+## 7. Handling Conflicts: Notify, Merge, or Retry?
 
-Phát hiện xung đột chỉ là **bước đầu tiên**. Phản ứng tiếp theo phải dựa trên ý nghĩa nghiệp vụ.
+Detecting a conflict is only **the first step**. The response must follow business semantics.
 
-| Nghiệp vụ | Xử lý phù hợp khi version thay đổi | Vì sao |
+| Business Case | Appropriate Handling When Version Changes | Why |
 | --- | --- | --- |
-| Người dùng chỉnh sửa mô tả dài | Hiển thị dữ liệu mới, cho so sánh/gộp và xác nhận | Tự động ghi lại nội dung cũ có thể xóa sửa đổi của người khác |
-| Trừ tồn kho một số lượng | Tải số lượng và version mới, kiểm tra đủ hàng rồi tính lại | Giá trị mới phụ thuộc trạng thái mới nhất |
-| Cập nhật trạng thái đơn hàng | Kiểm tra lại chuyển trạng thái có còn hợp lệ không | Trạng thái có thể đã chuyển từ `PENDING` sang `CANCELLED` |
-| Tăng bộ đếm | Cân nhắc cập nhật SQL nguyên tử thay vì CAS version | Retry khi xung đột liên tục có thể tốn hơn phép tăng đơn giản |
-| Yêu cầu tạo thanh toán hoặc gửi email | Tra cứu theo mã yêu cầu và xử lý idempotent trước khi retry | Không được tạo hiệu ứng phụ trùng lặp |
+| User editing a long description | Show latest data, allow compare/merge and confirmation | Automatically re-saving stale text could wipe out someone else's edits |
+| Deducting inventory quantity | Load latest quantity and version, re-verify stock, and recompute | New value depends on the latest state |
+| Updating order status | Re-check whether the state transition is still valid | Status may have moved from `PENDING` to `CANCELLED` |
+| Incrementing a counter | Consider atomic SQL update instead of version CAS | Retrying under constant contention can cost more than a simple increment |
+| Payment or email request | Look up by request ID and handle idempotently before retrying | Must not create duplicate side effects |
 
-Một quy trình quyết định thường là:
+A typical decision flow:
 
 ```mermaid
 flowchart TD
-    A[Đọc bản ghi và version] --> B[Tính thay đổi]
-    B --> C[UPDATE với expectedVersion]
-    C --> D{Cập nhật thành công?}
-    D -- Có --> E[Commit và xác nhận]
-    D -- Không --> F[Rollback và xác định xung đột]
-    F --> G{Có thể tự tính lại an toàn?}
-    G -- Không --> H[Trả 409/412 hoặc giao diện giải quyết xung đột]
-    G -- Có --> I{Còn ngân sách retry?}
-    I -- Không --> J[Trả lỗi xung đột để xử lý sau]
-    I -- Có --> K[Đọc lại ở transaction mới]
+    A[Read record and version] --> B[Compute changes]
+    B --> C[UPDATE with expectedVersion]
+    C --> D{Update succeeded?}
+    D -- Yes --> E[Commit and confirm]
+    D -- No --> F[Rollback and identify conflict]
+    F --> G{Safe to recompute automatically?}
+    G -- No --> H[Return 409/412 or conflict resolution UI]
+    G -- Yes --> I{Retry budget remaining?}
+    I -- No --> J[Return conflict error for later handling]
+    I -- Yes --> K[Re-read in a new transaction]
     K --> B
 ```
 
-**Không được** thay điều kiện `WHERE version = :expectedVersion` bằng version mới nhất chỉ để buộc thao tác cũ “thành công”. Làm như vậy bỏ mất ý nghĩa của optimistic locking.
+**Never** swap `WHERE version = :expectedVersion` with the latest version just to force a stale operation to "succeed." Doing so defeats the purpose of optimistic locking.
 
-### Retry phải có điều kiện
+### Retries Must Be Conditional
 
-Với thao tác có thể tính lại như “giảm kho 1 đơn vị” và không có hiệu ứng bên ngoài, có thể dùng vòng retry hữu hạn:
+For recomputable operations like "deduct 1 unit of stock" without external side effects, a bounded retry loop can be used:
 
-1. Bắt đầu một **transaction mới** cho mỗi lần thử.
-2. Đọc dữ liệu và phiên bản hiện tại, kiểm tra lại bất biến nghiệp vụ.
-3. Thực hiện ghi CAS và các cập nhật liên quan, commit nếu hợp lệ.
-4. Nếu là lỗi xung đột có thể retry, rollback, chờ một khoảng nhỏ có *jitter* nếu cần rồi thử lại.
-5. Dừng sau số lần đã định và trả kết quả có thể xử lý; không retry vô hạn.
+1. Start a **new transaction** for each attempt.
+2. Re-read current data and version, and re-verify business invariants.
+3. Execute the CAS write and related updates; commit if valid.
+4. On a retryable conflict error, roll back, wait briefly with *jitter* if needed, and retry.
+5. Stop after the configured limit and return a handleable error; never retry infinitely.
 
-Trong Spring, tránh retry bằng vòng lặp nằm **bên trong một phương thức `@Transactional` đã lỗi**: transaction hiện tại có thể đã bị đánh dấu rollback-only hoặc persistence context đang không còn nhất quán. Retry nên được điều phối ngoài ranh giới transaction, mỗi lần gọi đi vào một transaction mới.
+In Spring, avoid retrying via a loop **inside an already-failed `@Transactional` method**: the current transaction may already be marked rollback-only or the persistence context may be inconsistent. Retries should be orchestrated outside the transaction boundary, with each invocation entering a new transaction.
 
-Một số lỗi khóa/serialization có thể được DB trả về dưới dạng ngoại lệ khác với lỗi version 0 dòng. Phân loại theo hệ DB và driver/framework, không lấy mọi `SQLException` làm tín hiệu để retry.
+Some lock/serialization errors may be returned by the DB as exceptions rather than a 0-row version mismatch. Classify by DB engine and driver/framework rather than treating every `SQLException` as a retry signal.
 
-## 8. Tương tác với isolation level và khóa của database
+## 8. Interaction with Isolation Levels and Database Locks
 
-Optimistic locking vận hành **trên** cơ chế transaction của database. Khi nhiều phiên cùng chạy, một update có điều kiện vẫn phải tương tác với khóa, snapshot và quy tắc phát hiện xung đột của engine.
+Optimistic locking runs **on top of** database transaction mechanisms. When multiple sessions run concurrently, a conditional update still interacts with engine locks, snapshots, and conflict-detection rules.
 
-| Bối cảnh | Hành vi cần hiểu |
+| Context | Behavior to Understand |
 | --- | --- |
-| `READ COMMITTED` | Một câu `UPDATE ... WHERE version = ?` thường có thể chờ giao dịch đang sửa cùng dòng, rồi xét lại điều kiện theo cơ chế của engine; một writer cũ có thể cập nhật 0 dòng |
-| `REPEATABLE READ` | Cách xử lý xung đột khác nhau giữa các hệ DB; PostgreSQL có thể báo serialization failure trong khi các engine khác dùng quy tắc snapshot/locking khác |
-| `SERIALIZABLE` | DB bảo vệ kết quả tương đương một lịch tuần tự của các giao dịch đã commit nhưng có thể phải từ chối giao dịch, khiến ứng dụng cần retry |
-| `SELECT ... FOR UPDATE` | Là một cách khóa bi quan ở thời điểm đọc; tạo hành vi chờ/khóa khác với kiểm tra version khi ghi |
+| `READ COMMITTED` | `UPDATE ... WHERE version = ?` can often wait for a transaction editing the same row, then re-evaluate the predicate per engine rules; a stale writer can update 0 rows |
+| `REPEATABLE READ` | Conflict handling differs across DBs; PostgreSQL can raise a serialization failure while other engines follow different snapshot/locking rules |
+| `SERIALIZABLE` | The DB protects outcomes equivalent to a serial schedule of committed transactions, yet may abort transactions, requiring application retries |
+| `SELECT ... FOR UPDATE` | Pessimistic locking at read time; produces wait/lock behavior different from checking version at write time |
 
-Điều quan trọng là **không dựa vào tên mức cô lập để bỏ qua kiểm tra phiên bản** khi use case yêu cầu phát hiện việc dữ liệu thay đổi kể từ lúc người dùng mở form. Một giao dịch `SERIALIZABLE` khi lưu vẫn có thể đọc phiên bản mới nhất và hợp lệ về mặt lịch tuần tự, trong khi form người dùng đã cũ từ nhiều phút trước. `expectedVersion` giữ thông tin về bản mà người dùng đã xem.
+Crucially, **do not rely on isolation level names to skip version checks** when a use case must detect edits made since the user opened a form. A `SERIALIZABLE` transaction on save can still read the latest version and be perfectly serializable, while the user's form has been stale for minutes. `expectedVersion` preserves which version the user actually saw.
 
-Đồng thời, không nên gọi optimistic locking là bảo đảm giao dịch phân tán. Một hàng `version` ở database A không thể tự chặn một dịch vụ khác cập nhật ở database B mà không có giao thức phối hợp.
+Likewise, never call optimistic locking a distributed transaction guarantee. A `version` row in database A cannot stop another service from updating database B without a coordination protocol.
 
-## 9. Phạm vi bảo vệ: một bản ghi, nhiều trường, nhiều bản ghi
+## 9. Scope of Protection: Single Record, Multiple Fields, Multiple Records
 
-### Cập nhật hai trường khác nhau trên cùng bản ghi
+### Updating Two Different Fields on the Same Record
 
-Giả sử hai tác vụ cùng mở hồ sơ khách hàng `version = 4`. A sửa tên, B sửa số điện thoại. Dù hai trường khác nhau, nếu cả hai dùng cùng `version`, chỉ một tác vụ cập nhật ngay được; tác vụ còn lại gặp xung đột. Đó là **xung đột thô ở cấp hàng**: an toàn trước ghi đè toàn bản ghi, nhưng có thể làm giảm khả năng cập nhật đồng thời.
+Suppose two tasks both open customer profile `version = 4`. A edits the name; B edits the phone number. Even though the fields differ, if both use the same `version`, only one task succeeds immediately while the other hits a conflict. That is **coarse row-level contention**: safe against full-record overwrites, yet potentially reducing concurrent updates.
 
-Nếu cần cho phép các trường độc lập thay đổi mà không xung đột, có thể:
+If independent fields must be updatable without conflicting, you can:
 
-- Chỉ cập nhật đúng cột thực sự thay đổi bằng câu SQL có điều kiện thích hợp.
-- Tách các nhóm dữ liệu độc lập thành những hàng hoặc aggregate có ranh giới phiên bản riêng.
-- Áp chính sách gộp thay đổi xác định rõ khi có nhiều chỉnh sửa song song.
+- Update only the actually changed columns using appropriate conditional SQL.
+- Split independent data groups into separate rows or aggregates with their own version boundaries.
+- Apply an explicit merge policy for parallel edits.
 
-Mỗi lựa chọn phải giữ các quy tắc liên trường. Nếu `startDate <= endDate`, việc cho hai trường này cập nhật hoàn toàn độc lập có thể phá vỡ bất biến.
+Every choice must preserve cross-field rules. If `startDate <= endDate`, allowing those two fields to update completely independently could violate the invariant.
 
-### Ràng buộc trải nhiều bản ghi
+### Constraints Spanning Multiple Records
 
-Hai bác sĩ có cùng lịch trực. Mỗi người thấy vẫn còn người kia đang trực, rồi cập nhật trạng thái **của chính mình** thành nghỉ. Nếu mỗi hàng có một `version`, cả hai cập nhật có thể thành công vì chúng sửa **hai hàng khác nhau**, trong khi quy tắc “phải còn ít nhất một bác sĩ trực” đã bị phá vỡ. Đây là ví dụ **write skew**.
+Two doctors share an on-call schedule. Each sees the other still on call and updates **their own** status to off call. If each row has its own `version`, both updates can succeed because they touch **two different rows**, breaking the rule "at least one doctor must stay on call." This is an example of **write skew**.
 
-Để bảo vệ bất biến nhiều hàng, cần dùng thêm cơ chế phù hợp: kiểm tra ở cùng điểm tranh chấp (chẳng hạn một hàng đại diện cho lịch trực), khóa các hàng liên quan, ràng buộc DB có thể biểu diễn, hoặc transaction `SERIALIZABLE` cùng xử lý retry. Version trên một hàng chỉ bảo vệ phạm vi hàng đó.
+To protect multi-row invariants, add an appropriate mechanism: check at a single contention point (such as a row representing the shift schedule), lock related rows, expressible DB constraints, or `SERIALIZABLE` transactions with retry handling. A row-level version protects only that row's scope.
 
-### Xóa bản ghi
+### Deleting Records
 
-Nếu muốn tránh xóa một tài liệu đã có người khác sửa, cũng có thể áp CAS:
+If you want to avoid deleting a document someone else edited, you can also apply CAS:
 
 ```sql
 DELETE FROM documents
@@ -395,21 +395,21 @@ WHERE id = :documentId
   AND version = :expectedVersion;
 ```
 
-Kiểm tra số dòng xóa tương tự `UPDATE`. Với xóa mềm, cập nhật `deleted = TRUE, version = version + 1` theo điều kiện version phù hợp. Nếu dùng ORM, kiểm tra semantics `@Version` cho thao tác `remove` theo provider.
+Check the deleted row count just like `UPDATE`. For soft deletes, update `deleted = TRUE, version = version + 1` with the matching version check. If using an ORM, verify `@Version` semantics for `remove` operations per your provider.
 
-## 10. Bulk update, SQL ngoài ORM và migration
+## 10. Bulk Updates, Non-ORM SQL, and Migrations
 
-Một nguyên nhân phổ biến làm version mất tác dụng là **một đường ghi không tăng version**.
+A frequent cause of broken versioning is **a write path that does not increment version**.
 
-Ví dụ trong một ứng dụng JPA có `@Version`, một batch job chạy SQL:
+For example, in a JPA app with `@Version`, a batch job runs SQL:
 
 ```sql
-UPDATE documents SET title = 'Tên chuẩn hóa' WHERE id = 42;
+UPDATE documents SET title = 'Normalized Title' WHERE id = 42;
 ```
 
-Nếu câu này **không thay đổi `version`**, một người dùng vẫn đang giữ `expectedVersion = 5` có thể ghi CAS với `version = 5` thành công, dù dữ liệu đã bị batch job sửa. Cơ chế bảo vệ đã bị bỏ qua.
+If this statement **leaves `version` untouched**, a user still holding `expectedVersion = 5` can execute a CAS write with `version = 5` successfully, even though the batch job altered the data. The protection was bypassed.
 
-Đường ghi bên ngoài ORM phải tuân thủ quy tắc phiên bản:
+Write paths outside the ORM must honor the version rule:
 
 ```sql
 UPDATE documents
@@ -419,38 +419,38 @@ WHERE id = :documentId
   AND version = :expectedVersion;
 ```
 
-Nếu job cố ý ghi đè theo chính sách quản trị, ít nhất nó vẫn phải **tăng version** để các client cũ biết dữ liệu đã đổi. Cần tránh một nửa hệ thống dùng version còn nửa kia bỏ qua nó.
+If an administrative job intentionally overwrites data by policy, it must at least **increment `version`** so stale clients learn the data changed. Avoid half the system using versions while the other half ignores them.
 
-Các vấn đề thường gặp khi triển khai:
+Common deployment pitfalls:
 
-| Tình huống | Nguy cơ | Cách xử lý |
+| Situation | Risk | Mitigation |
 | --- | --- | --- |
-| JPQL bulk `UPDATE` hoặc native SQL | Có thể đi vòng qua dirty checking và kiểm tra `@Version` của entity | Thêm điều kiện/tăng version chủ động; kiểm soát persistence context |
-| Batch job thay đổi nhiều hàng | Bỏ qua phiên bản hoặc gây xung đột hàng loạt | Quy định chính sách update và retry rõ ràng cho từng loại job |
-| Cache giữ entity cũ | Cache trả giá trị/version không còn mới | Đồng bộ/invalidate cache theo cơ chế của ứng dụng; CAS vẫn là hàng rào cuối |
-| Import dữ liệu có sẵn | Cột version `NULL` hoặc thiếu thống nhất | Migration thêm cột, backfill, đặt `NOT NULL` và kiểm tra đường ghi |
-| Tạo lại bản ghi cùng ID | Tác vụ cũ có thể trùng version khởi tạo mới | Xem xét ID không tái sử dụng, generation token hoặc chiến lược tombstone |
-| Tự sửa `@Version` trên managed entity | Trạng thái quản lý của ORM có thể không nhất quán | Để provider quản lý version khi qua JPA; xử lý SQL ngoài ORM theo quy tắc riêng |
+| JPQL bulk `UPDATE` or native SQL | Can bypass entity dirty checking and `@Version` checks | Explicitly add version predicates/increments; manage persistence context |
+| Batch jobs updating many rows | Skip versions or trigger mass conflicts | Define clear update and retry policies per job type |
+| Caches holding stale entities | Cache serves outdated values/versions | Sync/invalidate cache per app mechanism; CAS remains final guard |
+| Importing existing data | `NULL` or inconsistent version columns | Migration adds column, backfills, sets `NOT NULL`, audits write paths |
+| Recreating records with same ID | Stale task can match newly initialized version | Consider non-reusable IDs, generation tokens, or tombstone strategies |
+| Manually editing `@Version` on managed entity | ORM managed state can become inconsistent | Let provider manage version through JPA; handle external SQL separately |
 
-Khi thêm cột `version` cho bảng đang hoạt động, cần xem xét migration cuốn chiếu giữa các phiên bản ứng dụng. Một giai đoạn mà instance cũ vẫn cập nhật không tăng version có thể làm tính năng mới mất bảo đảm. Nên có kế hoạch tương thích và kiểm soát toàn bộ writer trước khi coi optimistic locking là đã được triển khai đầy đủ.
+When adding a `version` column to a live table, consider rolling migrations across application versions. A window where older instances still update without incrementing version can undermine the new guarantee. Plan compatibility and audit all writers before considering optimistic locking fully rolled out.
 
-## 11. API và trải nghiệm người dùng khi dữ liệu đã cũ
+## 11. APIs and User Experience When Data Is Stale
 
-Khi người dùng sửa dữ liệu trong nhiều phút, version cần đi từ bước đọc dữ liệu đến bước gửi lệnh cập nhật.
+When users edit data over several minutes, the version must travel from data read through update submission.
 
-Ví dụ một API tự thiết kế trả dữ liệu như sau:
+For example, a custom API returns:
 
 ```json
 {
   "id": 42,
-  "title": "Bản nháp",
+  "title": "Draft",
   "version": 7
 }
 ```
 
-Khi lưu, client gửi lại `expectedVersion = 7`. Server dùng nó trong điều kiện `WHERE`; nếu có xung đột, server trả mã lỗi phù hợp cùng thông tin để client tải lại. Không nên “chữa” xung đột bằng cách để server đọc version mới nhất rồi ghi nội dung cũ lên trên.
+On save, the client sends back `expectedVersion = 7`. The server puts it in the `WHERE` predicate; on conflict, the server returns an appropriate error status plus data for the client to reload. Do not "fix" conflicts by having the server read the latest version and overwrite it with stale content.
 
-HTTP còn có cơ chế **conditional request** với `ETag` và `If-Match`. Ví dụ:
+HTTP also offers **conditional requests** using `ETag` and `If-Match`. For example:
 
 ```http
 GET /documents/42
@@ -459,98 +459,98 @@ HTTP/1.1 200 OK
 ETag: "document-42-v7"
 ```
 
-Sau đó:
+Then:
 
 ```http
 PUT /documents/42
 If-Match: "document-42-v7"
 Content-Type: application/json
 
-{"title":"Bản đề xuất mới"}
+{"title":"New proposal"}
 ```
 
-Server ánh xạ ETag mạnh đã phát hành sang trạng thái tài nguyên tương ứng và chỉ chấp nhận cập nhật khi điều kiện còn đúng. Với precondition `If-Match` không còn đúng, phản hồi phổ biến theo HTTP là **`412 Precondition Failed`**; khi API dùng trường version tự định nghĩa, **`409 Conflict`** cũng thường phù hợp cho xung đột nghiệp vụ. Nếu API yêu cầu mọi cập nhật phải có precondition, có thể dùng **`428 Precondition Required`** cho yêu cầu thiếu điều kiện.
+The server maps the issued strong ETag to the corresponding resource state and accepts the update only while the precondition holds. When `If-Match` no longer matches, the standard HTTP response is **`412 Precondition Failed`**; when an API uses custom version fields, **`409 Conflict`** is also commonly appropriate for business conflicts. If the API requires preconditions on every update, **`428 Precondition Required`** can indicate missing conditions.
 
-ETag là validator cho **biểu diễn tài nguyên HTTP**; cách ánh xạ nó sang version database cần được thiết kế cẩn thận. Một ETag phụ thuộc phiên bản, quyền, nội dung biểu diễn hoặc encoding theo thiết kế của API, và `If-Match` sử dụng quy tắc so sánh mạnh. Không nên coi chuỗi ví dụ trên là chuẩn chung bắt buộc cho mọi API.
+ETag is a validator for an **HTTP resource representation**; mapping it to database versions requires careful design. An ETag may depend on version, permissions, representation content, or encoding per API design, and `If-Match` uses strong comparison rules. Do not treat the example string above as a mandatory universal format.
 
-Với tài liệu có thể bị sửa song song, giao diện nên trình bày rõ **bản người dùng đang sửa**, **bản mới nhất** và lựa chọn hợp lý (tải lại, sao chép chỉnh sửa, giải quyết xung đột). Một lỗi 409/412 mà không giữ bản nháp của người dùng sẽ khiến cơ chế đồng thời an toàn về dữ liệu nhưng trải nghiệm không tốt.
+For collaboratively edited documents, the UI should clearly present **what the user edited**, **the latest version**, and sensible actions (reload, copy edits, resolve conflicts). Returning a 409/412 while discarding the user's draft keeps data safe at the expense of poor user experience.
 
-## 12. Giám sát xung đột và hiệu năng
+## 12. Monitoring Conflicts and Performance
 
-Optimistic locking không giữ khóa dài từ lúc người dùng đọc dữ liệu cho đến khi họ bấm lưu. Tuy nhiên, nó vẫn có chi phí:
+Optimistic locking avoids holding long locks from the moment a user reads data until they click save. Still, it has costs:
 
-- Phải lưu cột version và tăng version khi ghi.
-- Các yêu cầu có version cũ phải xử lý thất bại, tải lại hoặc tính lại.
-- Bản ghi nóng có thể tạo tỷ lệ conflict cao; retry liên tục làm tăng SQL và độ trễ.
-- Transaction vẫn cần được thiết kế ngắn. Một lần ghi CAS không xóa bỏ nhu cầu giải phóng connection, rollback lỗi và giám sát lock wait.
+- Storing the version column and incrementing it on writes.
+- Stale-version requests must handle failure, reload, or recompute.
+- Hot records can experience high conflict rates; repeated retries increase SQL load and latency.
+- Transactions still need to be short. A CAS write does not remove the need to release connections, roll back errors, and monitor lock waits.
 
-Các chỉ số nên theo dõi theo use case:
+Metrics to track per use case:
 
-| Chỉ số | Câu hỏi giúp trả lời |
+| Metric | Question It Helps Answer |
 | --- | --- |
-| Số và tỷ lệ xung đột optimistic lock | Người dùng/tác vụ có thường đụng cùng bản ghi không? |
-| Số lần retry và tỷ lệ retry thành công | Retry có thực sự giải quyết vấn đề hay chỉ tăng tải? |
-| Độ trễ p95/p99 của cập nhật | Xung đột và lần thử thêm ảnh hưởng người dùng ra sao? |
-| Số `UPDATE` ảnh hưởng 0 dòng | Có nhiều dữ liệu cũ, điều kiện nghiệp vụ không đạt hoặc ID sai? |
-| Deadlock, serialization failure, lock wait | Có tranh chấp ở mức DB ngoài kiểm tra version không? |
-| Tỷ lệ hoàn tất chỉnh sửa sau khi gặp conflict | Người dùng có thể khôi phục/gộp bản nháp hay thường bỏ cuộc? |
+| Optimistic lock conflict count & rate | Are users/tasks frequently colliding on the same records? |
+| Retry counts & retry success rate | Are retries resolving conflicts or merely adding load? |
+| Update p95/p99 latency | How do conflicts and extra attempts affect users? |
+| `UPDATE` 0-row count | Are there many stale reads, unmet business conditions, or bad IDs? |
+| Deadlocks, serialization failures, lock waits | Is there DB-level contention beyond version checks? |
+| Edit completion rate after conflicts | Can users recover/merge drafts or do they usually abandon? |
 
-Không phải mọi `UPDATE` 0 dòng là lỗi version; muốn đo tỷ lệ conflict chính xác cần phân loại nguyên nhân. Log nên có correlation ID, loại nghiệp vụ, ID tài nguyên, expected version, mã lỗi và thời gian, đồng thời tránh ghi nội dung nhạy cảm.
+Not every 0-row `UPDATE` is a version conflict; measuring conflict rates accurately requires classifying causes. Logs should include correlation ID, operation type, resource ID, expected version, error code, and timing while avoiding sensitive payloads.
 
-## 13. Kiểm thử đúng cơ chế version-based optimistic locking
+## 13. Properly Testing Version-Based Optimistic Locking
 
-Một unit test kiểm tra câu SQL có chứa chữ `version` là chưa đủ. Cần ít nhất một bài kiểm thử tích hợp trên database thực, với hai kết nối hoặc hai transaction độc lập, để kiểm tra hành vi ghi cạnh tranh.
+A unit test checking that a SQL string contains the word `version` is not enough. You need at least an integration test against a real database, using two independent connections or transactions, to verify competing write behavior.
 
-### Kịch bản hai tác vụ cùng sửa một hàng
+### Scenario: Two Tasks Editing the Same Row
 
-1. Khởi tạo `documents(id=42, title='A', version=7)`.
-2. Tác vụ T1 và T2 cùng đọc `version=7`.
-3. T1 cập nhật theo điều kiện `WHERE version=7`, ghi `title='B'` rồi commit.
-4. T2 thử cập nhật bằng `version=7` để ghi `title='C'`.
-5. T2 phải bị từ chối (`0` dòng, lỗi optimistic lock hoặc serialization failure tùy engine/isolation), sau đó rollback nếu cần.
-6. Đọc lại: dữ liệu phải giữ `title='B'`, version mới là `8` trong mô hình tăng mỗi lần ghi một đơn vị.
+1. Initialize `documents(id=42, title='A', version=7)`.
+2. Tasks T1 and T2 both read `version=7`.
+3. T1 updates with `WHERE version=7`, writes `title='B'`, and commits.
+4. T2 tries to update with `version=7` to write `title='C'`.
+5. T2 must be rejected (`0` rows, optimistic lock exception, or serialization failure depending on engine/isolation), then rolled back if needed.
+6. Re-read: data must retain `title='B'`, with new version `8` under a +1-per-write model.
 
-### Kịch bản xung đột với biểu mẫu cũ
+### Scenario: Conflict with a Stale Form
 
-Người dùng đã mở `version=7`. Sau đó một request khác cập nhật lên `8` và commit. Request lưu của người dùng đi vào một **transaction hoàn toàn mới**, nhưng vẫn gửi `expectedVersion=7`. Kết quả phải là xung đột. Kịch bản này đặc biệt quan trọng với service sử dụng JPA vì nó kiểm tra việc **truyền phiên bản từ client**, chứ không chỉ cơ chế ORM phát hiện hai request đồng thời trong vài mili giây.
+A user opened `version=7`. Another request then updates it to `8` and commits. The user's save request enters a **brand-new transaction** still passing `expectedVersion=7`. The result must be a conflict. This scenario is vital for JPA services because it tests **passing version from the client**, not just the ORM catching two overlapping requests within milliseconds.
 
-### Kịch bản lỗi giữa các bước của transaction
+### Scenario: Failure Mid-Transaction
 
-Nếu thay đổi bản ghi chính và ghi audit cùng transaction, chủ động khiến câu `INSERT` audit thất bại. Sau rollback, `title` và `version` đều phải giữ nguyên. Không được để bản ghi chính tăng phiên bản nhưng nghiệp vụ liên quan chưa hoàn tất.
+If updating the main record and writing an audit row share a transaction, deliberately force the audit `INSERT` to fail. After rollback, both `title` and `version` must remain unchanged. The main record must never advance its version while related business steps failed to complete.
 
-### Kịch bản đường ghi bỏ qua ORM
+### Scenario: Write Path Bypassing ORM
 
-Cho một truy vấn batch/native SQL sửa bản ghi, sau đó thử cập nhật bằng version cũ. Nếu batch job là writer hợp lệ, phiên bản cần đã tăng để yêu cầu cũ thất bại. Đây là cách phát hiện lỗ hổng thường bị bỏ qua khi chỉ test repository JPA.
+Have a batch/native SQL query modify the record, then try updating with the old version. If the batch job is a valid writer, the version must have incremented so the stale request fails. This catches gaps often missed when testing only JPA repositories.
 
-### Kịch bản retry
+### Scenario: Retries
 
-Tạo xung đột có kiểm soát rồi xác minh việc retry:
+Induce a controlled conflict and verify retry behavior:
 
-- Mở **transaction mới** cho lần thử tiếp theo.
-- Đọc lại phiên bản và dữ liệu trước khi tính lại.
-- Dừng đúng giới hạn số lần và trả lỗi phù hợp khi liên tục tranh chấp.
-- Không tạo hai bản ghi nghiệp vụ hoặc phát hai hiệu ứng bên ngoài vì retry.
+- Open a **new transaction** for the next attempt.
+- Re-read version and data before recomputing.
+- Stop at the retry limit and return an appropriate error under sustained contention.
+- Never create duplicate business records or trigger duplicate external side effects due to retries.
 
-Có thể dùng `CountDownLatch` hoặc barrier trong Java để điều khiển thứ tự đọc và ghi; tránh phụ thuộc hoàn toàn vào `Thread.sleep()` để tạo race. Testcontainers hoặc database tích hợp cùng loại với môi trường triển khai giúp xác minh semantics đúng của engine.
+Use `CountDownLatch` or barriers in Java to control read/write ordering; avoid relying solely on `Thread.sleep()` to induce races. Testcontainers or an integration database matching your deployment engine helps verify exact engine semantics.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `SELECT version` rồi `UPDATE` không có `WHERE version` | Có khoảng xen kẽ giữa kiểm tra và ghi | Kết hợp so sánh phiên bản ngay trong câu ghi |
-| Không kiểm tra số dòng cập nhật | Xung đột bị báo thành công | Xử lý `0` dòng và rollback/phân loại rõ |
-| Chỉ dùng `@Version` nhưng không nhận version của form từ client | Có thể ghi đè thay đổi xảy ra trong thời gian người dùng sửa | Truyền `expectedVersion` và so trước khi chỉnh entity |
-| Native SQL/bulk job sửa dữ liệu nhưng không tăng version | Các client cũ vẫn vượt qua CAS | Đồng nhất quy tắc ghi giữa mọi writer |
-| Retry xung đột mà không đọc lại | Lặp lại thao tác trên bản cũ, tiếp tục thất bại | Tạo transaction mới, đọc và tính lại |
-| Retry thanh toán, email hoặc gọi ngoài DB như một phần của vòng lặp | Hiệu ứng bên ngoài có thể bị lặp | Idempotency, outbox hoặc điều phối riêng |
-| Dùng một version để bảo vệ bất biến trên nhiều hàng không liên quan | Vẫn có thể gặp write skew | Bổ sung khóa/ràng buộc/Serializable hoặc điểm tranh chấp chung |
-| Coi version là đồng hồ hoặc số thứ tự toàn hệ thống | Suy diễn sai thời gian/thứ tự giữa bản ghi | Hiểu version chỉ theo đơn vị dữ liệu được bảo vệ |
-| Tăng version chỉ ở một số loại cập nhật | Đường ghi khác không được phát hiện | Thống nhất phạm vi bảo vệ và mọi đường ghi |
-| Luôn tăng mức cô lập lên `SERIALIZABLE` để thay version trên form | Tăng chi phí nhưng không lưu được bản form mà người dùng đã đọc trước request | Dùng expectedVersion cho lịch sử chỉnh sửa; chọn isolation riêng cho giao dịch |
+| `SELECT version` then `UPDATE` without `WHERE version` | Gap exists between checking and writing | Combine version comparison directly into the write statement |
+| Ignoring updated row count | Conflicts reported as success | Handle `0` rows and roll back / classify explicitly |
+| Using `@Version` without accepting form version from client | Can overwrite edits made while user was editing | Pass `expectedVersion` and compare before mutating the entity |
+| Native SQL / bulk jobs updating data without incrementing version | Stale clients still pass CAS | Standardize write rules across all writers |
+| Retrying conflict without re-reading | Repeats stale operation and keeps failing | Start a new transaction, re-read, and recompute |
+| Retrying payments, emails, or external calls inside retry loop | External side effects can duplicate | Idempotency, outbox, or separate coordination |
+| Using one version to guard invariants across unrelated rows | Write skew can still happen | Add locks/constraints/Serializable or a shared contention point |
+| Treating version as a clock or system-wide sequence | Wrongly inferring timing/ordering across records | Understand version applies only to the protected unit of data |
+| Incrementing version only on certain update types | Other write paths go undetected | Unify protection scope and all write paths |
+| Raising isolation to `SERIALIZABLE` to replace form versions | Adds cost without tracking what form the user read before the request | Use `expectedVersion` for edit history; choose transaction isolation separately |
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-Giả sử bảng:
+Suppose a table:
 
 ```sql
 CREATE TABLE tickets (
@@ -562,17 +562,17 @@ CREATE TABLE tickets (
 INSERT INTO tickets(id, available, version) VALUES (100, 5, 3);
 ```
 
-Hai yêu cầu U1 và U2 đều muốn giữ **4 vé**, cùng đã đọc `available=5, version=3`.
+Two requests U1 and U2 both want to reserve **4 tickets**, and both read `available=5, version=3`.
 
-**Câu hỏi**
+**Questions**
 
-1. Viết câu `UPDATE` bảo đảm chỉ giữ vé nếu `version` vẫn đúng và còn đủ vé.
-2. Nếu U1 cập nhật và commit trước, phiên bản và số vé còn lại là bao nhiêu?
-3. Khi U2 dùng `expectedVersion=3`, điều gì xảy ra?
-4. U2 có nên lấy version mới rồi cố giữ tiếp 4 vé mà bỏ qua điều kiện số vé còn lại không?
-5. Khi ghi bản ghi `reservations` sau khi trừ vé, cần đặt các thao tác trong ranh giới giao dịch như thế nào?
+1. Write an `UPDATE` statement ensuring tickets are reserved only if `version` still matches and enough tickets remain.
+2. If U1 updates and commits first, what are the remaining tickets and version?
+3. When U2 uses `expectedVersion=3`, what happens?
+4. Should U2 fetch the new version and try reserving 4 tickets again while ignoring the remaining ticket condition?
+5. When inserting into `reservations` after deducting tickets, how must the operations be placed inside transaction boundaries?
 
-**Gợi ý lời giải**
+**Solution Hints**
 
 ```sql
 UPDATE tickets
@@ -583,16 +583,16 @@ WHERE id = :ticketId
   AND available >= :quantity;
 ```
 
-U1 truyền `quantity=4, ticketId=100, expectedVersion=3` và cập nhật thành công đúng một dòng: `available=1, version=4`. U2 với version cũ không thể được chấp nhận và phải nhận xung đột hoặc lỗi tương đương. Sau khi tải lại, U2 thấy chỉ còn **1** vé; yêu cầu giữ 4 vé không còn hợp lệ, nên phải thông báo hết chỗ. Việc trừ vé và tạo reservation cần **cùng một transaction**, kèm ràng buộc ID yêu cầu duy nhất để tránh giữ vé trùng khi request được gửi lại.
+U1 passes `quantity=4, ticketId=100, expectedVersion=3` and updates exactly one row: `available=1, version=4`. U2 with the stale version cannot be accepted and must receive a conflict or equivalent error. After reloading, U2 sees only **1** ticket left; the request for 4 tickets is no longer valid, so it must report sold out / insufficient tickets. Deducting tickets and creating the reservation must share **one transaction**, paired with a unique request ID constraint to prevent duplicate reservations on replayed requests.
 
-## 16. Những điều cần ghi nhớ
+## 16. Things to Remember
 
-- **Version là dấu mốc của bản ghi đã đọc.** Chỉ cập nhật khi `expectedVersion` vẫn bằng version hiện tại.
-- **CAS trong một câu SQL** (`UPDATE ... WHERE id = ? AND version = ?`) bảo vệ khoảng trống giữa việc kiểm tra và ghi; phải tăng phiên bản và kiểm tra số dòng cập nhật.
-- **JPA `@Version`** quản lý phiên bản của entity, nhưng với form mở lâu phải truyền version từ client để phát hiện dữ liệu cũ **trước thời điểm request lưu**.
-- **Xung đột được phát hiện không phải là một cập nhật thành công.** Cần báo lỗi, gộp thay đổi hoặc đọc lại và thử lại an toàn trong transaction mới.
-- **Mọi đường ghi** (ORM, JDBC, native SQL, job, migration) phải tuân thủ cùng chính sách phiên bản.
-- **Một version bảo vệ phạm vi dữ liệu tương ứng**, không mặc nhiên giữ nguyên bất biến giữa nhiều hàng hoặc giữa các hệ thống.
-- **Chọn đúng công cụ:** với phép tăng/giảm đơn giản có thể ưu tiên SQL atomic; với chỉnh sửa dựa trên bản đã đọc ưu tiên version; với logic cần giữ khóa có thể dùng pessimistic locking; với ràng buộc nhiều hàng cần chiến lược cô lập phù hợp.
+- **Version marks the record as read.** Update only when `expectedVersion` still equals the current version.
+- **CAS in a single SQL statement** (`UPDATE ... WHERE id = ? AND version = ?`) closes the gap between checking and writing; you must increment version and check affected rows.
+- **JPA `@Version`** manages entity versions, yet long-lived forms must pass client versions to detect stale data **from before the save request**.
+- **A detected conflict is not a successful update.** Report the error, merge changes, or re-read and retry safely in a fresh transaction.
+- **All write paths** (ORM, JDBC, native SQL, jobs, migrations) must follow the same versioning policy.
+- **A version protects its matching data scope**, without automatically maintaining invariants across multiple rows or systems.
+- **Pick the right tool:** prefer atomic SQL for simple increments/decrements; prefer version checks for edits based on prior reads; use pessimistic locking when locks must be held; use suitable isolation strategies for multi-row rules.
 
-Khóa lạc quan giúp ứng dụng Java phát hiện và xử lý một thay đổi xảy ra **kể từ lúc dữ liệu được đọc**, mà không phải giữ khóa trong toàn bộ thời gian người dùng hoặc tiến trình suy nghĩ. Chất lượng thiết kế phụ thuộc vào việc xác định đúng phạm vi phiên bản, truyền phiên bản qua các tầng, xử lý xung đột có chủ đích và kiểm tra lại bằng các giao dịch cạnh tranh thật.
+Optimistic locking lets Java applications detect and handle changes occurring **since data was read**, without holding locks the entire time a user or process is thinking. Design quality hinges on defining the right version scope, propagating versions across layers, handling conflicts deliberately, and verifying behavior under real concurrent transactions.

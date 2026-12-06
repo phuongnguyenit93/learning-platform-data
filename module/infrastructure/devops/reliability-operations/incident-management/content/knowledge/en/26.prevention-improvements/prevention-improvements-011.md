@@ -1,159 +1,166 @@
-# Tổng hợp sự cố lặp lại để xử lý vấn đề mang tính hệ thống
+# Aggregating Recurring Incidents to Address Systemic Issues
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Giải thích vì sao cần tổng hợp incident lặp lại ở cấp hệ thống thay vì chỉ đóng từng incident riêng lẻ.
-2. Phân biệt incident lặp lại, incident tái mở, incident liên quan, cùng triệu chứng nhưng khác cơ chế và các lần phát sinh độc lập.
-3. Chuẩn hóa dữ liệu incident để so sánh được giữa dịch vụ, team, region, customer journey và khoảng thời gian.
-4. Xây dựng taxonomy và nhóm incident theo failure mode, causal factor, dependency, control gap, impact và điều kiện vận hành.
-5. Dùng cả dữ liệu định lượng và định tính để phát hiện pattern; nhận biết giới hạn của số lượng incident thô, ticket count và dashboard aggregate.
-6. Phân tích xu hướng theo exposure, traffic, customer base, release/change, service criticality và mức độ tác động.
-7. Nhận diện systemic issue, common-cause failure, latent condition, recurring control gap và risk concentration.
-8. Xác minh pattern bằng evidence, so sánh incident cùng loại và xem xét giả thuyết thay thế trước khi kết luận.
-9. Ưu tiên vấn đề theo likelihood, impact, recurrence, blast radius, detectability, control strength và chi phí/rủi ro remediation.
-10. Chuyển pattern thành portfolio cải tiến có owner, sponsor, dependency, due date, acceptance criteria và bằng chứng hiệu quả.
-11. Quản lý remediation xuyên nhiều team/service, tránh duplicate actions, action đóng hình thức hoặc chuyển rủi ro sang nơi khác.
-12. Theo dõi leading/lagging indicators để xác minh vấn đề mang tính hệ thống đã giảm, không chỉ đếm số action đã hoàn thành.
-13. Tổ chức review định kỳ, chia sẻ lessons learned và cập nhật taxonomy, runbook, monitoring, architecture và training.
-14. Viết kết luận không đổ lỗi, nêu rõ dữ liệu, uncertainty, phạm vi và quyết định ưu tiên.
+1. Explain why recurring incidents must be aggregated at the system level rather than only closing individual incidents.
+2. Distinguish recurring incidents, reopened incidents, related incidents, shared symptoms with different mechanisms, and independent occurrences.
+3. Standardize incident data for comparisons across services, teams, regions, customer journeys, and time windows.
+4. Build taxonomies and group incidents by failure mode, causal factor, dependency, control gap, impact, and operating conditions.
+5. Use both quantitative and qualitative data to spot patterns while recognizing the limits of raw incident counts, ticket counts, and aggregate dashboards.
+6. Analyze trends adjusted by exposure, traffic, customer base, releases/changes, service criticality, and impact magnitude.
+7. Identify systemic issues, common-cause failures, latent conditions, recurring control gaps, and risk concentration.
+8. Verify patterns with evidence, compare incidents of the same family, and consider alternative hypotheses before concluding.
+9. Prioritize issues by likelihood, impact, recurrence, blast radius, detectability, control strength, and remediation cost/risk.
+10. Convert patterns into improvement portfolios with owners, sponsors, dependencies, due dates, acceptance criteria, and effectiveness evidence.
+11. Manage remediation across teams and services, avoiding duplicate actions, superficial closures, or shifting risk elsewhere.
+12. Track leading/lagging indicators to prove systemic issues decreased rather than merely counting completed actions.
+13. Run periodic reviews, share lessons learned, and update taxonomies, runbooks, monitoring, architecture, and training.
+14. Write blameless conclusions detailing data, uncertainty, scope, and priority decisions.
 
-Bài thuộc chương **Cải tiến phòng ngừa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **tổng hợp sự cố lặp lại để xử lý vấn đề mang tính hệ thống**, chuyển từ học tập ở từng incident sang giảm rủi ro trên toàn bộ dịch vụ và tổ chức.
+This lesson belongs to the **Prevention and Improvements** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification, alongside emergency communications, blameless postmortems, runbook improvements, and response drills. This lesson focuses on **aggregating recurring incidents to address systemic issues**, shifting from single-incident learning to organization-wide risk reduction.
 
-> **Nguyên tắc:** Sự cố lặp lại là tín hiệu cần điều tra, không phải bằng chứng tự động rằng mọi lần có cùng nguyên nhân. Hãy chuẩn hóa dữ liệu, phân nhóm theo cơ chế và điều kiện, kiểm chứng pattern, rồi đầu tư vào kiểm soát có thể giảm likelihood hoặc impact. Đừng tối ưu số incident bằng cách đổi cách ghi nhận hoặc chia nhỏ severity.
+> **Principle:** Recurring incidents are signals to investigate, not automatic proof that every event shares the same cause. Standardize data, group by mechanism and conditions, verify patterns, and invest in controls that lower likelihood or impact. Never optimize incident counts by changing how events are recorded or splitting severities.
 
-Incident ID, service, metric, mốc thời gian, số liệu và tình huống trong bài là **ví dụ giả định phục vụ đào tạo**. Không xem đây là ngưỡng vận hành, risk appetite hoặc policy mặc định. Tổ chức cần sử dụng taxonomy, retention, access control, severity model và governance thực tế của mình.
+Incident IDs, services, metrics, timelines, figures, and scenarios in this lesson are **hypothetical training examples**. Do not treat them as default operating thresholds, risk appetites, or policies. Organizations must use their own taxonomies, retention rules, access controls, severity models, and governance.
 
 ---
 
-## 1. Vì sao cần tổng hợp sự cố lặp lại?
+## 1. Why Aggregate Recurring Incidents?
 
-Mỗi incident có thể được xử lý thành công nhưng nguyên nhân hoặc điều kiện góp phần vẫn còn tồn tại. Nếu tổ chức chỉ tập trung khôi phục dịch vụ và đóng từng record, cùng một failure mode có thể tiếp tục xuất hiện ở nhiều service, region, tenant hoặc team.
+Individual incidents may be resolved cleanly while the underlying cause or contributing conditions remain. If an organization only restores service and closes individual records, the same failure mode can keep surfacing across services, regions, tenants, or teams.
 
-Ví dụ:
-- Nhiều service gặp timeout khi một dependency chậm.
-- Các lần deploy khác nhau đều gây lỗi do rollout thiếu guardrail.
-- Queue backlog xuất hiện ở nhiều hệ thống do retry và concurrency không được kiểm soát.
-- Customer impact tăng vì alert không theo dõi user journey.
-- Handoff giữa ca trực làm chậm escalation trong nhiều incident.
-- Nhiều postmortem đề xuất “cải thiện monitoring” nhưng không có owner hoặc acceptance criteria.
+Examples:
 
-Tổng hợp sự cố giúp phát hiện các mẫu chung, xác định nơi đầu tư cải tiến có tác động rộng và tránh xử lý từng triệu chứng riêng lẻ.
+- Multiple services time out when a single dependency slows down.
+- Different deployments repeatedly cause errors due to unguarded rollouts.
+- Queue backlogs appear across systems due to uncontrolled retries and concurrency.
+- Customer impact grows because alerts fail to track user journeys.
+- Shift handovers slow escalation across multiple incidents.
+- Multiple postmortems propose "improve monitoring" without owners or acceptance criteria.
 
-### 1.1. Từ incident riêng lẻ tới systemic pattern
+Aggregating incidents reveals shared patterns, pinpoints high-leverage improvement investments, and prevents treating individual symptoms piecemeal.
 
-Một incident riêng cho biết điều gì đã xảy ra trong một bối cảnh cụ thể. Nhiều incident được phân tích cùng nhau có thể cho thấy:
-- Một control gap tồn tại trên nhiều service.
-- Một dependency là điểm tập trung rủi ro.
-- Một quy trình thay đổi thiếu bước xác minh.
-- Một loại alert không phát hiện partial failure.
-- Một nhóm dịch vụ có capacity model tương tự và cùng dễ quá tải.
-- Một action từ postmortem cũ không được triển khai hoặc không hiệu quả.
+### 1.1. From Individual Incidents to Systemic Patterns
 
-Systemic pattern thường nằm ở thiết kế, tiêu chuẩn, tooling, dependency, ownership hoặc cách tổ chức vận hành.
+A single incident shows what happened in one context. Analyzing multiple incidents together can uncover:
 
-### 1.2. Không phải incident nào lặp cũng có cùng nguyên nhân
+- A control gap spanning multiple services.
+- A dependency acting as a point of risk concentration.
+- A change process missing verification steps.
+- An alert class failing to catch partial failures.
+- Services sharing similar capacity models and overload behaviors.
+- Old postmortem actions never implemented or proven ineffective.
 
-Cùng một triệu chứng “HTTP 500 tăng” có thể do:
-- Deployment regression.
-- Dependency outage.
+Systemic patterns usually reside in design, standards, tooling, dependencies, ownership, or operational structure.
+
+### 1.2. Not Every Repeating Incident Has the Same Cause
+
+The same symptom—"elevated HTTP 500s"—can stem from:
+
+- Deployment regressions.
+- Dependency outages.
 - Database saturation.
-- Bad input hoặc data corruption.
-- Certificate/config expiry.
+- Bad inputs or data corruption.
+- Certificate/config expiries.
 - Capacity exhaustion.
-- Security control hoặc rate limit.
+- Security controls or rate limits.
 
-Ngược lại, cùng một nguyên nhân hệ thống có thể tạo ra các triệu chứng khác nhau ở nhiều service. Vì vậy, không nhóm incident chỉ dựa vào title hoặc một metric.
+Conversely, one systemic cause can produce different symptoms across services. Never group incidents solely by title or a single metric.
 
-### 1.3. Mục tiêu là giảm rủi ro, không làm đẹp thống kê
+### 1.3. The Goal Is Risk Reduction, Not Pretty Statistics
 
-Không nên:
-- Chia một incident thành nhiều record để làm giảm severity.
-- Gộp nhiều incident khác cơ chế để tạo một pattern lớn.
-- Tránh ghi incident vì đã có workaround.
-- Đóng action item chỉ để cải thiện completion rate.
-- Chỉ chọn vấn đề dễ sửa, bỏ qua rủi ro lớn.
+Avoid:
 
-Đo hiệu quả bằng mức giảm likelihood, impact, duration và exposure; đồng thời kiểm tra khả năng phát hiện, cô lập và phục hồi.
+- Splitting one incident into multiple records to lower severity.
+- Merging incidents with different mechanisms to manufacture a big pattern.
+- Skipping incident records when a workaround exists.
+- Closing action items just to boost completion rates.
+- Fixing only easy issues while ignoring major risks.
 
-## 2. Phân biệt các loại sự kiện trước khi tổng hợp
+Measure success by drops in likelihood, impact, duration, and exposure, alongside stronger detection, isolation, and recovery.
 
-Dữ liệu cần phân biệt các loại record để tránh đếm trùng hoặc suy ra recurrence sai.
+## 2. Distinguishing Event Types Before Aggregating
 
-| Loại | Ý nghĩa | Cách xử lý khi phân tích |
+Data must separate record types to avoid double counting or wrong recurrence conclusions.
+
+| Type | Meaning | How to Handle in Analysis |
 | --- | --- | --- |
-| **New incident** | Một lần phát sinh mới có incident lifecycle riêng | Ghi nhận như một event độc lập. |
-| **Recurring incident** | Incident mới có failure mode hoặc systemic factor tương tự incident trước | Liên kết với incident family/pattern sau khi kiểm chứng. |
-| **Reopened incident** | Incident cũ được mở lại vì impact chưa kết thúc hoặc tái xuất hiện theo policy | Giữ liên kết lifecycle; không tự đếm thành incident mới. |
-| **Related incident** | Có liên quan về dependency, change, customer hoặc timeline nhưng chưa chứng minh cùng cause | Liên kết để điều tra, không gộp kết luận. |
-| **Duplicate record** | Nhiều record mô tả cùng một event do nhiều kênh báo | Deduplicate theo quy tắc, giữ source references. |
-| **Near miss** | Failure/unsafe condition được phát hiện trước khi tạo impact đáng kể | Đưa vào risk learning nếu taxonomy cho phép. |
-| **Service request/customer case** | Một ticket hoặc complaint chưa chắc là incident độc lập | Liên kết với incident hoặc phân loại riêng. |
-| **Problem record** | Vấn đề nền cần điều tra và remediation xuyên nhiều incident | Dùng làm container cho systemic analysis/actions. |
+| **New incident** | New occurrence with its own incident lifecycle | Count as an independent event. |
+| **Recurring incident** | New incident with a similar failure mode or systemic factor as a prior incident | Link to an incident family/pattern after verification. |
+| **Reopened incident** | Prior incident reopened because impact had not ended or reappeared per policy | Keep lifecycle linkage; do not auto-count as a new incident. |
+| **Related incident** | Linked by dependency, change, customer, or timeline without proven shared cause | Link for investigation; do not merge conclusions. |
+| **Duplicate record** | Multiple records describing the same event from multiple reporting channels | Deduplicate by rule while preserving source references. |
+| **Near miss** | Failure/unsafe condition caught before significant impact | Include in risk learning if taxonomy allows. |
+| **Service request/customer case** | Ticket or complaint that may not be an independent incident | Link to an incident or classify separately. |
+| **Problem record** | Underlying issue requiring cross-incident investigation and remediation | Container for systemic analysis and actions. |
 
-### 2.1. Recurrence khác reopen
+### 2.1. Recurrence vs. Reopen
 
-- Reopen: cùng incident chưa thực sự kết thúc hoặc cần tiếp tục theo policy.
-- Recurrence: một event mới xảy ra sau incident trước.
-- Related: có mối liên hệ cần kiểm tra nhưng chưa chứng minh cùng failure mode.
+- Reopen: the same incident never fully ended or resumed under policy.
+- Recurrence: a new event occurring after a prior incident.
+- Related: a connection worth checking without proven shared failure mode.
 
-Phân biệt này ảnh hưởng tới MTTR, incident frequency, recurrence rate và ownership. Không đổi định nghĩa giữa các báo cáo.
+This distinction affects MTTR, incident frequency, recurrence rate, and ownership. Keep definitions consistent across reports.
 
-### 2.2. Nhiều alert không nhất thiết là nhiều incident
+### 2.2. Many Alerts Do Not Equal Many Incidents
 
-Một outage có thể tạo hàng trăm alert, ticket và customer reports. Nếu mỗi alert được tính như một incident, số liệu sẽ phóng đại. Ngược lại, một incident kéo dài nhiều ngày không nên bị gộp thành một event duy nhất nếu policy xác định các failure mới độc lập.
+One outage can generate hundreds of alerts, tickets, and customer reports. Counting every alert as an incident inflates statistics. Conversely, a multi-day incident should not be lumped into one event if policy defines independent new failures separately.
 
-### 2.3. Liên kết thay vì ép gộp
+### 2.3. Link Instead of Forcing Merges
 
-Có thể dùng:
-- Parent/child incident.
+Use:
+
+- Parent/child incidents.
 - Related incident IDs.
-- Problem record.
-- Change/dependency reference.
-- Failure mode tag.
-- Causal factor tag.
+- Problem records.
+- Change/dependency references.
+- Failure-mode tags.
+- Causal-factor tags.
 
-Giữ nguyên record gốc và tạo liên kết để bảo toàn timeline, severity, customer scope và ownership.
+Preserve original records and create links to retain timelines, severities, customer scopes, and ownership.
 
-## 3. Chuẩn hóa dữ liệu incident
+## 3. Standardizing Incident Data
 
-Tổng hợp chỉ đáng tin khi record có các trường đủ nhất quán. Không cần mọi incident có mọi trường, nhưng phải biết dữ liệu nào thiếu và cách xử lý.
+Aggregation is trustworthy only when records use consistent fields. Not every incident needs every field, yet missing data and its handling must be transparent.
 
-### 3.1. Bộ trường dữ liệu gợi ý
+### 3.1. Suggested Field Set
 
-| Nhóm | Trường |
+| Group | Fields |
 | --- | --- |
 | Identity | Incident ID, parent/related IDs, record type, title. |
 | Time | Start, detection, declaration, mitigation, recovery, resolution, timezone. |
 | Scope | Service, component, region, tenant segment, user journey, dependency. |
 | Severity | Severity at declaration, peak severity, changes and rationale. |
-| Impact | Availability, latency, data, transaction, security, business/customer impact. |
-| Detection | Alert/source, time to detect, monitoring coverage, customer report. |
-| Response | IC, roles, mitigation, escalation, handoff, communication. |
+| Impact | Availability, latency, data, transactions, security, business/customer impact. |
+| Detection | Alert/source, time to detect, monitoring coverage, customer reports. |
+| Response | IC, roles, mitigation, escalation, handovers, communication. |
 | Cause | Trigger, mechanism, causal factors, control gaps, confidence, unknowns. |
-| Change | Release, config, infrastructure, vendor/partner, maintenance references. |
+| Change | Releases, configs, infrastructure, vendor/partner, maintenance references. |
 | Recovery | Criteria, evidence, partial recovery, follow-up workstreams. |
-| Learning | Lessons, action IDs, owners, due dates, verification state. |
+| Learning | Lessons, action IDs, owners, due dates, verification states. |
 | Classification | Taxonomy tags, recurrence family, data sensitivity, record quality. |
 
-### 3.2. Chuẩn hóa tên và taxonomy
+### 3.2. Standardizing Names and Taxonomies
 
-Ví dụ:
-- Service name dùng canonical identifier.
-- Region theo danh mục thống nhất.
-- Component có owner.
-- Severity dùng cùng policy/version.
-- Failure mode chọn từ taxonomy có hướng dẫn.
-- Causal factor tách khỏi symptom.
-- Root cause confidence ghi riêng.
-- Timestamp có timezone và semantics.
+Examples:
 
-Không dựa vào free-text title để tự động kết luận recurrence nếu không có bước kiểm chứng.
+- Service names use canonical identifiers.
+- Regions come from a unified catalog.
+- Components have owners.
+- Severities follow a consistent policy/version.
+- Failure modes come from a guided taxonomy.
+- Causal factors stay separate from symptoms.
+- Root-cause confidence is recorded separately.
+- Timestamps carry timezones and semantics.
 
-### 3.3. Chuẩn hóa thời gian
+Never rely on free-text titles to automatically infer recurrence without verification.
 
-Phân biệt:
+### 3.3. Standardizing Timestamps
+
+Distinguish:
+
 - Event start time.
 - First detected time.
 - Incident declared time.
@@ -161,11 +168,12 @@ Phân biệt:
 - Recovery criteria reached.
 - Resolved/closed time.
 
-Nếu chỉ có khoảng thời gian ước tính, ghi range và source. Không tạo timestamp chính xác giả.
+When only an estimate exists, record a range and source. Never invent false precision.
 
-### 3.4. Ghi dữ liệu thiếu
+### 3.4. Recording Missing Data
 
-Các trạng thái có thể gồm:
+Allowed states can include:
+
 - Confirmed.
 - Estimated.
 - Unknown.
@@ -173,15 +181,16 @@ Các trạng thái có thể gồm:
 - Not applicable.
 - Restricted.
 
-Không biến Unknown thành zero hoặc Not affected. Dữ liệu thiếu có thể là một systemic observability gap cần cải thiện.
+Never turn `Unknown` into zero or `Not affected`. Missing data may itself signal a systemic observability gap.
 
-## 4. Xây dựng taxonomy để nhóm incident
+## 4. Building a Taxonomy to Group Incidents
 
-Taxonomy là bộ phân loại chung giúp so sánh record. Nó cần đủ ổn định để phân tích xu hướng nhưng đủ linh hoạt để phản ánh failure mode mới.
+A taxonomy is a shared classification scheme enabling record comparison. It must be stable enough for trend analysis yet flexible enough for new failure modes.
 
-### 4.1. Phân loại theo symptom
+### 4.1. Classifying by Symptom
 
-Ví dụ:
+Examples:
+
 - Timeout.
 - Elevated error rate.
 - Latency degradation.
@@ -191,11 +200,12 @@ Ví dụ:
 - Capacity exhaustion.
 - Deployment/configuration failure.
 
-Symptom hữu ích cho detection/trend nhưng chưa đủ để suy ra nguyên nhân.
+Symptoms help with detection and high-level trends yet cannot establish root causes.
 
-### 4.2. Phân loại theo failure mode/mechanism
+### 4.2. Classifying by Failure Mode / Mechanism
 
-Ví dụ:
+Examples:
+
 - Connection pool exhaustion.
 - Retry amplification.
 - Cache stampede.
@@ -209,22 +219,23 @@ Ví dụ:
 - Queue poison message.
 - Identity/session state mismatch.
 
-Đây thường là lớp hữu ích để nhóm các incident có cơ chế tương tự.
+This is typically the most useful layer for grouping incidents with shared mechanisms.
 
-### 4.3. Phân loại theo causal factor/control gap
+### 4.3. Classifying by Causal Factor / Control Gap
 
-Ví dụ:
+Examples:
+
 - Missing capacity guardrail.
 - Incomplete synthetic coverage.
-- Alert threshold không gắn với user journey.
-- Rollout không có canary/automatic stop.
-- Runbook thiếu stop condition.
-- Ownership/escalation không rõ.
-- Retry budget không được kiểm soát.
-- Data validation/reconciliation thiếu.
-- Dependency risk không được theo dõi.
+- Alert thresholds disconnected from user journeys.
+- Rollout lacking canary/automatic stop.
+- Runbook missing stop conditions.
+- Unclear ownership/escalation.
+- Uncontrolled retry budget.
+- Missing data validation/reconciliation.
+- Unmonitored dependency risk.
 
-### 4.4. Phân loại theo điều kiện và impact
+### 4.4. Classifying by Conditions and Impact
 
 - Service criticality.
 - Customer/tenant segment.
@@ -235,190 +246,200 @@ Ví dụ:
 - Blast radius.
 - Recovery complexity.
 - Security/privacy relevance.
-- Time-of-day/traffic pattern nếu có ý nghĩa.
+- Time-of-day/traffic pattern where meaningful.
 
-### 4.5. Dùng nhiều nhãn thay vì một nhãn duy nhất
+### 4.5. Use Multiple Tags Rather Than One Label
 
-Một incident có thể có:
+One incident may carry:
+
 - Symptom: timeout.
 - Mechanism: connection pool exhaustion.
 - Trigger: dependency latency.
 - Contributing factor: retry amplification.
-- Control gap: thiếu saturation alert.
+- Control gap: missing saturation alert.
 - Impact: Checkout Mobile APAC.
 - Recovery factor: traffic shift.
 
-Nếu chỉ chọn một category, mất thông tin về quan hệ và cơ hội cải tiến.
+Forcing a single category erases relationships and improvement opportunities.
 
-### 4.6. Quản lý taxonomy
+### 4.6. Governing the Taxonomy
 
-Mỗi tag cần:
-- Tên và định nghĩa.
+Each tag needs:
+
+- Name and definition.
 - Inclusion/exclusion criteria.
-- Ví dụ.
+- Examples.
 - Owner.
 - Version/effective date.
-- Quy trình thêm/sửa/deprecate.
-- Mapping cho tag cũ.
+- Process to add, edit, or deprecate.
+- Mapping from deprecated tags.
 
-Không tạo quá nhiều tag gần nghĩa khiến người ghi chọn tùy ý. Không đổi nghĩa tag mà không cập nhật lịch sử hoặc mapping.
+Avoid proliferating near-synonym tags that people pick arbitrarily. Never redefine tags without updating history or mappings.
 
-## 5. Xác định incident family và nhóm theo pattern
+## 5. Defining Incident Families and Grouping by Pattern
 
-Incident family là tập các incident có một đặc điểm chung đủ ý nghĩa để phân tích cùng nhau. Có thể nhóm theo failure mode, dependency, control gap hoặc business journey.
+An incident family is a set of incidents sharing a meaningful trait worth analyzing together—by failure mode, dependency, control gap, or business journey.
 
-### 5.1. Các chiều grouping
+### 5.1. Grouping Dimensions
 
-- Cùng failure mode/mechanism.
-- Cùng dependency hoặc shared platform.
-- Cùng change/release pattern.
-- Cùng control gap.
-- Cùng service/user journey.
-- Cùng operational process.
-- Cùng customer impact pattern.
-- Cùng environmental condition.
+- Same failure mode/mechanism.
+- Same dependency or shared platform.
+- Same change/release pattern.
+- Same control gap.
+- Same service/user journey.
+- Same operational process.
+- Same customer impact pattern.
+- Same environmental condition.
 
-### 5.2. Ví dụ grouping
+### 5.2. Grouping Example
 
-| Incident | Symptom | Mechanism được xác minh | Systemic factor | Family |
+| Incident | Symptom | Verified Mechanism | Systemic Factor | Family |
 | --- | --- | --- | --- | --- |
-| INC-101 | Checkout timeout | Connection pool exhaustion | Retry budget thiếu guardrail | Retry/pool saturation |
-| INC-118 | API latency | Connection pool exhaustion | Retry budget thiếu guardrail | Retry/pool saturation |
-| INC-132 | Queue delay | Consumer concurrency làm DB saturation | Shared capacity guardrail thiếu | Shared dependency saturation |
+| INC-101 | Checkout timeout | Connection pool exhaustion | Retry budget lacks guardrail | Retry/pool saturation |
+| INC-118 | API latency | Connection pool exhaustion | Retry budget lacks guardrail | Retry/pool saturation |
+| INC-132 | Queue delay | Consumer concurrency saturates DB | Missing shared capacity guardrail | Shared dependency saturation |
 | INC-141 | Checkout error | Certificate expired | Expiry ownership/alert gap | Certificate lifecycle |
 
-INC-101 và INC-118 có thể cùng family. INC-132 có thể liên quan tới capacity nhưng cơ chế khác. Không gộp chỉ vì cùng “latency”.
+`INC-101` and `INC-118` fit the same family. `INC-132` involves capacity yet has a distinct mechanism. Never merge solely on "latency."
 
-### 5.3. Grouping là giả thuyết cần kiểm chứng
+### 5.3. Grouping Is a Hypothesis to Verify
 
-Khi đưa một incident vào family, ghi:
-- Tiêu chí match.
-- Evidence hỗ trợ.
-- Điểm khác biệt.
+When assigning an incident to a family, record:
+
+- Matching criteria.
+- Supporting evidence.
+- Differences.
 - Confidence.
 - Reviewer.
-- Thời điểm phân loại.
+- Classification timestamp.
 
-Một incident có thể thuộc nhiều family nếu có nhiều causal factors, nhưng tránh đếm lặp khi tính frequency. Định nghĩa metric rõ: unique incidents, family memberships hay causal links.
+An incident may belong to multiple families when multiple causal factors apply, yet avoid double counting in frequency metrics. State explicitly whether metrics count unique incidents, family memberships, or causal links.
 
-### 5.4. Không để taxonomy thay thế điều tra
+### 5.4. Do Not Let Taxonomy Replace Investigation
 
-Tag “database” không chứng minh database là root cause. Tag “deployment” không chứng minh deployment gây lỗi. Grouping giúp tìm candidate patterns; investigation mới xác nhận quan hệ.
+A `database` tag does not prove the database is root cause. A `deployment` tag does not prove a deployment caused the failure. Grouping surfaces candidate patterns; investigation confirms causality.
 
-## 6. Phát hiện recurrence bằng dữ liệu định lượng
+## 6. Detecting Recurrence with Quantitative Data
 
-Dữ liệu định lượng giúp nhận ra tần suất, xu hướng, duration và mức impact. Nhưng số liệu cần denominator và context.
+Quantitative data reveals frequency, trends, duration, and impact scale—yet numbers require denominators and context.
 
-### 6.1. Các chỉ số cơ bản
+### 6.1. Core Metrics
 
 - Number of incidents by family.
-- Number of unique incidents per service.
-- Recurrence count after remediation.
+- Unique incidents per service.
+- Recurrence count post-remediation.
 - Time between related incidents.
 - Customer-impacting incident count.
 - Duration and customer-impact minutes.
 - Peak severity and severity distribution.
-- Time to detect, mitigate and recover.
+- Time to detect, mitigate, and recover.
 - Repeat failure rate by change/dependency.
 - Action overdue/reopened rate.
 
-### 6.2. Dùng denominator phù hợp
+### 6.2. Use Appropriate Denominators
 
-Số incident tăng có thể do:
-- Traffic hoặc user base tăng.
-- Telemetry/detection tốt hơn.
-- Incident reporting discipline được cải thiện.
-- Service portfolio mở rộng.
-- Severity/definition thay đổi.
-- Thực sự có failure rate tăng.
+Rising incident counts can reflect:
 
-Nếu traffic tăng gấp đôi và incident count tăng 20%, exposure-adjusted rate có thể giảm. Nếu số tenant tăng, nên xem incident trên tenant-month hoặc customer exposure khi dữ liệu phù hợp.
+- Growing traffic or user base.
+- Better telemetry and detection.
+- Improved incident reporting discipline.
+- Expanded service portfolio.
+- Changed severity definitions.
+- Genuine increase in failure rate.
 
-### 6.3. Ví dụ tỷ lệ theo exposure
+If traffic doubles while incident count rises 20%, the exposure-adjusted rate may have dropped. As tenant counts grow, consider incidents per tenant-month or per unit of customer exposure when data permits.
 
-Giả sử:
-- Quý trước: 8 incident trong 80 triệu request.
-- Quý này: 10 incident trong 200 triệu request.
+### 6.3. Exposure-Adjusted Rate Example
 
-Số incident thô tăng từ 8 lên 10, nhưng số incident trên mỗi 10 triệu request giảm từ 1 xuống 0,5. Điều đó không tự chứng minh rủi ro giảm: severity, impact, customer distribution và detection coverage vẫn cần xem xét.
+Suppose:
 
-### 6.4. Phân tích time series
+- Last quarter: 8 incidents across 80 million requests.
+- This quarter: 10 incidents across 200 million requests.
 
-Theo dõi:
-- Rolling window.
-- Seasonal pattern.
+Raw incidents rose from 8 to 10, while incidents per 10 million requests fell from 1.0 to 0.5. That alone does not prove risk fell: severity, impact, customer distribution, and detection coverage still require review.
+
+### 6.4. Time-Series Analysis
+
+Watch:
+
+- Rolling windows.
+- Seasonal patterns.
 - Change/release windows.
 - Peak traffic periods.
 - Dependency/vendor events.
 - Before/after remediation.
-- Service lifecycle changes.
+- Service lifecycle transitions.
 
-Tránh so sánh hai khoảng thời gian có exposure hoặc taxonomy khác nhau mà không điều chỉnh.
+Avoid comparing two periods with different exposures or taxonomies without adjustment.
 
-### 6.5. Không cộng các số không tương đương
+### 6.5. Never Add Incomparable Numbers
 
-Không cộng:
-- Alert count với incident count.
-- Request failures với unique customers.
-- Reopened incident với new incident nếu metric không định nghĩa.
-- Customer tickets với affected tenants.
-- Action items với verified risk reduction.
+Never add:
 
-Mỗi chart phải ghi unit, scope, denominator, time window và definition.
+- Alert counts with incident counts.
+- Request failures with unique customers.
+- Reopened incidents with new incidents unless defined.
+- Customer tickets with affected tenants.
+- Action items with verified risk reduction.
 
-## 7. Phát hiện pattern định tính
+Every chart must display unit, scope, denominator, time window, and definition.
 
-Không phải systemic issue nào cũng thể hiện qua tần suất cao. Một near miss nghiêm trọng hoặc một incident có blast radius rất lớn có thể cho thấy control gap cần xử lý ngay.
+## 7. Detecting Qualitative Patterns
 
-### 7.1. Nguồn định tính
+Not every systemic issue shows up as high frequency. A severe near miss or a single high-blast-radius incident can expose a control gap needing immediate action.
+
+### 7.1. Qualitative Sources
 
 - Postmortems.
 - Decision logs.
-- Support/customer themes.
+- Support and customer themes.
 - On-call feedback.
 - Runbook gaps.
 - Exercise/debrief findings.
-- Change review.
+- Change reviews.
 - Vendor/partner reports.
 - Security/privacy reviews.
 - Audit findings.
 - Near misses.
 
-### 7.2. Tìm các chủ đề lặp lại
+### 7.2. Spotting Recurring Themes
 
-Ví dụ:
-- “Không biết ai là owner” xuất hiện ở nhiều incident.
-- “Không có dashboard theo tenant” lặp lại.
-- “Rollback không an toàn vì schema đã migrate” lặp lại.
-- “Không rõ transaction state” xuất hiện ở nhiều workflow.
-- “Support nhận guidance muộn” lặp lại.
-- “Alert không actionable” xuất hiện trong nhiều team.
+Examples:
 
-Đây là tín hiệu để mở problem record hoặc systemic review.
+- "Unknown owner" appears across multiple incidents.
+- "No per-tenant dashboard" recurs.
+- "Rollback unsafe due to migrated schema" recurs.
+- "Transaction state unclear" appears across workflows.
+- "Support received guidance late" recurs.
+- "Alerts not actionable" appears across teams.
 
-### 7.3. Phân tích ngôn ngữ cần reviewer
+These are signals to open a problem record or systemic review.
 
-Từ khóa trong postmortem có thể hỗ trợ tìm kiếm, nhưng ngữ cảnh quan trọng. Cụm “database timeout” có thể chỉ là symptom trong một report và causal mechanism trong report khác. Không tự động gắn root cause chỉ bằng text matching.
+### 7.3. Text Analysis Requires Human Review
 
-### 7.4. Near miss và weak signals
+Keywords in postmortems aid search, yet context matters. "Database timeout" might be a symptom in one report and a causal mechanism in another. Never assign root causes via keyword matching alone.
 
-Near miss có thể báo hiệu control đang yếu dù chưa tạo incident. Thu thập:
-- Guardrail gần chạm ngưỡng.
-- Manual intervention tránh được impact.
-- Failover không được thử.
-- Alert bị bỏ qua do noise.
-- Dependency gần hết capacity.
-- Credential/certificate sắp hết hạn nhưng chưa có owner.
+### 7.4. Near Misses and Weak Signals
 
-Tôn trọng reporting culture: không phạt người báo near miss; dùng thông tin để giảm risk.
+Near misses reveal weakening controls before an incident occurs. Collect:
 
-## 8. Phân tích common-cause và systemic issue
+- Guardrails nearly breached.
+- Manual interventions that averted impact.
+- Untested failovers.
+- Alerts ignored due to noise.
+- Dependencies nearing capacity exhaustion.
+- Expiring credentials/certificates lacking owners.
 
-Một systemic issue có thể tạo nhiều incident khác nhau hoặc làm một incident lan rộng hơn. Cần phân biệt common cause với sự trùng hợp.
+Protect reporting culture: never penalize people who report near misses; use the signal to reduce risk.
 
-### 8.1. Common-cause failure
+## 8. Common-Cause and Systemic Issue Analysis
 
-Nhiều thành phần tưởng như độc lập cùng thất bại do phụ thuộc chung:
+A systemic issue can trigger multiple distinct incidents or widen a single incident's blast radius. Distinguish common causes from coincidence.
+
+### 8.1. Common-Cause Failures
+
+Seemingly independent components fail together due to a shared dependency:
+
 - Shared identity provider.
 - Shared database cluster.
 - Shared network/control plane.
@@ -427,57 +448,59 @@ Nhiều thành phần tưởng như độc lập cùng thất bại do phụ thu
 - Common deployment pipeline.
 - Shared observability platform.
 
-Một redundancy design có thể không độc lập nếu các thành phần dự phòng dùng chung failure domain.
+Redundant designs are not independent if backups share a failure domain.
 
-### 8.2. Systemic issue thường xuất hiện ở đâu?
+### 8.2. Where Systemic Issues Often Hide
 
-- Architecture: shared dependency, coupling, single failure domain.
-- Engineering standards: retry, timeout, circuit breaker, schema compatibility.
-- Delivery: rollout, rollback, change validation.
-- Operations: monitoring, alert routing, runbook, on-call coverage.
+- Architecture: shared dependencies, tight coupling, single failure domains.
+- Engineering standards: retries, timeouts, circuit breakers, schema compatibility.
+- Delivery: rollouts, rollbacks, change validation.
+- Operations: monitoring, alert routing, runbooks, on-call coverage.
 - Data: idempotency, reconciliation, backup/restore.
 - Governance: ownership, risk acceptance, capacity planning.
-- People/process: handoff, training, decision authority, workload.
+- People/process: handovers, training, decision authority, workload.
 
-### 8.3. Xác minh systemic hypothesis
+### 8.3. Verifying a Systemic Hypothesis
 
-1. Xác định incident family và common factor giả định.
-2. Chọn incident đại diện và incident không match.
-3. So sánh timeline, mechanism, config và evidence.
-4. Xác định shared dependency/control.
-5. Kiểm tra causal pathway.
-6. Tìm evidence phản bác.
-7. Xác định scope ảnh hưởng tiềm tàng ngoài incident đã xảy ra.
-8. Ghi confidence và phạm vi cần điều tra tiếp.
+1. Define the incident family and hypothesized common factor.
+2. Select representative matching incidents and non-matching incidents.
+3. Compare timelines, mechanisms, configs, and evidence.
+4. Identify the shared dependency or control.
+5. Trace the causal pathway.
+6. Actively search for counter-evidence.
+7. Scope potential exposure beyond incidents that already occurred.
+8. Record confidence and open investigation questions.
 
-### 8.4. Phân biệt common symptom với common cause
+### 8.4. Distinguishing Common Symptoms from Common Causes
 
-Nhiều service có latency tăng trong một đợt traffic spike không nhất thiết có cùng nguyên nhân. Có thể một dependency chung, nhưng cũng có thể mỗi service có bottleneck khác nhau. Cần evidence về dependency và mechanism.
+Multiple services showing elevated latency during a traffic spike may not share one root cause. They might hit a shared dependency, or each service might have its own bottleneck. Gather dependency and mechanism evidence.
 
-### 8.5. Systemic issue có thể nằm ngoài team incident
+### 8.5. Systemic Issues Often Live Outside the Incident Team
 
-Nếu nhiều team dùng chung deployment platform hoặc identity service, remediation cần owner cấp platform hoặc governance. Đừng giao mọi action cho team bị ảnh hưởng nếu họ không có quyền thay đổi control chung.
+If multiple teams share a deployment platform or identity service, remediation requires a platform-level or governance owner. Do not assign shared-control fixes to consumer teams lacking authority over the shared component.
 
-## 9. Tìm pattern trong thay đổi và dependency
+## 9. Finding Patterns in Changes and Dependencies
 
-Một số recurrence gắn với release, configuration, vendor hoặc shared dependency.
+Some recurrence ties directly to releases, configs, vendors, or shared dependencies.
 
-### 9.1. Change-related analysis
+### 9.1. Change-Related Analysis
 
-So sánh:
-- Incident trước/sau release.
-- Change failure rate theo loại thay đổi.
+Compare:
+
+- Pre/post-release incidents.
+- Change failure rate by change type.
 - Rollback frequency.
 - Schema/config compatibility.
 - Canary coverage.
-- Change window và traffic profile.
-- Approval/evidence/validation.
+- Change windows and traffic profiles.
+- Approvals, evidence, and validation.
 
-Temporal correlation là điểm bắt đầu, không phải bằng chứng nhân quả.
+Temporal correlation is a starting clue, not causal proof.
 
-### 9.2. Dependency analysis
+### 9.2. Dependency Analysis
 
-Ghi:
+Document:
+
 - Dependency/service owner.
 - Consumer services.
 - Criticality.
@@ -489,11 +512,11 @@ Ghi:
 - Fallback behavior.
 - Recovery/failback readiness.
 
-Một dependency có thể tạo risk tập trung dù từng incident riêng lẻ có vẻ nhỏ.
+One dependency can concentrate massive risk even when individual incidents appear small.
 
-### 9.3. Dependency graph
+### 9.3. Dependency Graphs
 
-Sơ đồ giúp nhận biết node có nhiều consumer hoặc đường phụ thuộc chung. Nhưng graph cần owner và evidence về runtime dependency; không suy từ kiến trúc tài liệu đã cũ.
+Graphs highlight nodes with many consumers or shared paths. Graphs need owners and runtime dependency evidence—never rely solely on stale architecture diagrams.
 
 ```mermaid
 flowchart TD
@@ -506,13 +529,13 @@ flowchart TD
     O --> A["On-call Detection"]
 ```
 
-Ví dụ này cho thấy một shared service và lifecycle process có thể ảnh hưởng nhiều consumer. Trong hệ thống thật cần xác minh dependency, ownership và failure domains.
+This example shows how one shared service and lifecycle process can affect multiple consumers. In real systems, verify runtime dependencies, ownership, and failure domains.
 
-## 10. Xác định recurrence có ý nghĩa
+## 10. Identifying Meaningful Recurrence
 
-Một pattern có ý nghĩa khi có thể thay đổi quyết định hoặc đầu tư. Không phải mọi nhóm nhỏ đều cần một chương trình cải tiến lớn.
+A pattern is meaningful when it can change decisions or investments. Not every small cluster warrants a major program.
 
-### 10.1. Các yếu tố đánh giá
+### 10.1. Evaluation Factors
 
 - Frequency.
 - Severity/impact.
@@ -525,33 +548,34 @@ Một pattern có ý nghĩa khi có thể thay đổi quyết định hoặc đ�
 - Exposure/denominator.
 - Remediation feasibility.
 - Cost of recurrence.
-- Confidence in common mechanism.
+- Confidence in the shared mechanism.
 
-### 10.2. Tần suất thấp vẫn có thể là risk cao
+### 10.2. Low Frequency Can Still Be High Risk
 
-Một incident hiếm nhưng gây mất dữ liệu hoặc ảnh hưởng toàn bộ authentication có thể ưu tiên cao hơn nhiều lỗi nhỏ lặp lại. Risk prioritization không chỉ là đếm số lần.
+A rare incident causing data loss or breaking authentication everywhere can outrank frequent minor bugs. Risk prioritization is not simple counting.
 
-### 10.3. Tần suất cao nhưng impact nhỏ vẫn cần xem xét
+### 10.3. High Frequency with Low Impact Still Matters
 
-Một lỗi nhỏ lặp lại có thể tạo:
-- Tổng customer effort lớn.
-- Support load cao.
+Frequent minor issues can create:
+
+- Large cumulative customer effort.
+- Heavy support load.
 - Alert fatigue.
 - Manual toil.
-- Rủi ro tăng khi traffic lớn.
-- Mất niềm tin.
+- Escalating risk under higher traffic.
+- Eroded trust.
 
-Tổng hợp theo customer-impact minutes, case volume, operational toil hoặc exposure phù hợp.
+Aggregate by customer-impact minutes, case volume, operational toil, or exposure.
 
-### 10.4. Không đặt ngưỡng chung cho mọi service
+### 10.4. Avoid Uniform Thresholds Across All Services
 
-Service criticality, business context, regulatory exposure và risk appetite khác nhau. Dùng risk model của tổ chức, không áp dụng một số incident/tháng làm ngưỡng cứng cho mọi nhóm.
+Service criticality, business context, regulatory exposure, and risk appetite differ. Apply your organization's risk model rather than enforcing one fixed incident-per-month threshold across every team.
 
-## 11. Ưu tiên systemic issues
+## 11. Prioritizing Systemic Issues
 
-Sau khi có candidate patterns, cần xếp thứ tự xử lý theo rủi ro và khả năng tác động.
+Once candidate patterns are identified, rank them by risk and leverage.
 
-### 11.1. Risk dimensions
+### 11.1. Risk Dimensions
 
 - Likelihood/recurrence probability.
 - Impact/severity.
@@ -560,47 +584,48 @@ Sau khi có candidate patterns, cần xếp thứ tự xử lý theo rủi ro v�
 - Detectability.
 - Containment/recovery capability.
 - Data/security/compliance consequences.
-- Common dependency concentration.
+- Common-dependency concentration.
 - Existing control strength.
 - Remediation complexity and risk.
 
-### 11.2. Ma trận ưu tiên tham khảo
+### 11.2. Reference Priority Matrix
 
-| Priority | Tín hiệu | Hướng xử lý |
+| Priority | Signals | Action Direction |
 | --- | --- | --- |
-| Critical | Có thể gây mất dữ liệu, security impact, outage diện rộng hoặc recurrence đang tăng nhanh | Escalate ngay, containment/risk reduction và sponsor rõ. |
-| High | Nhiều incident cùng failure mode hoặc control gap ảnh hưởng critical service | Tạo systemic problem, owner liên team, milestone và review định kỳ. |
-| Medium | Pattern lặp lại với impact giới hạn nhưng tạo toil/customer effort | Đưa vào improvement backlog có owner và target. |
-| Low/Monitor | Pattern chưa đủ evidence hoặc impact thấp, control hiện tại vẫn hiệu quả | Thu thập dữ liệu, đặt trigger và review lại. |
+| Critical | Potential data loss, security impact, wide outage, or rapidly rising recurrence | Escalate immediately, containment/risk reduction, explicit sponsor. |
+| High | Multiple incidents with shared failure mode or control gap hitting critical services | Open systemic problem, cross-team owner, milestones, periodic reviews. |
+| Medium | Repeating pattern with bounded impact yet causing toil/customer effort | Schedule in improvement backlog with owner and target. |
+| Low/Monitor | Weak evidence or low impact while current controls hold | Gather data, set triggers, and review later. |
 
-Đây là hướng dẫn định tính. Dùng scoring model và escalation policy của tổ chức nếu có.
+This is qualitative guidance. Use your organization's scoring model and escalation policy where defined.
 
-### 11.3. Tách risk priority khỏi action priority
+### 11.3. Separate Risk Priority from Action Priority
 
-Một vấn đề có risk cao nhưng giải pháp lớn cần nhiều tháng. Có thể cần:
+A high-risk issue may require a multi-month architectural fix. Break it into:
+
 - Immediate containment.
-- Short-term guardrail.
-- Long-term architecture change.
+- Short-term guardrails.
+- Long-term architectural change.
 - Monitoring/validation.
-- Explicit risk acceptance nếu chưa thể sửa.
+- Explicit risk acceptance if unfixable right away.
 
-Không để action phức tạp khiến tổ chức bỏ qua biện pháp giảm rủi ro ngắn hạn.
+Never let a complex long-term fix stop the organization from deploying short-term risk reduction.
 
-### 11.4. Đánh giá confidence
+### 11.4. Evaluate Confidence
 
-Một pattern có impact cao nhưng evidence yếu vẫn cần investigation nhanh. Đừng chờ confidence hoàn hảo nếu downside lớn; hãy ghi uncertainty và chọn hành động reversible/containment phù hợp.
+A high-impact pattern with weak evidence still needs fast investigation. Do not wait for 100% certainty when downside is huge; document uncertainty and apply reversible containment.
 
-## 12. Từ pattern tới problem record
+## 12. From Pattern to Problem Record
 
-Một systemic issue nên có một record làm điểm tập trung cho investigation, decisions và remediation xuyên nhiều incident.
+A systemic issue needs a single record anchoring cross-incident investigation, decisions, and remediation.
 
-### 12.1. Problem record cần gì?
+### 12.1. What a Problem Record Needs
 
 - Problem ID/title.
 - Related incident IDs.
 - Observed pattern.
-- Scope/service/dependency.
-- Evidence và confidence.
+- Scope/services/dependencies.
+- Evidence and confidence.
 - Risk statement.
 - Causal hypotheses.
 - Known controls/gaps.
@@ -613,15 +638,16 @@ Một systemic issue nên có một record làm điểm tập trung cho investig
 - Residual risk.
 - Review cadence/status.
 
-### 12.2. Ví dụ problem statement
+### 12.2. Example Problem Statement
 
-“Trong sáu tháng gần đây, bốn service có incident timeout liên quan tới shared identity dependency. Hai incident làm gián đoạn login ở nhiều tenant. Evidence hiện tại cho thấy certificate rotation và alert ownership là các yếu tố cần điều tra; chưa đủ cơ sở kết luận cả bốn incident có cùng mechanism. Cần xác minh dependency lifecycle, rotation controls và consumer fallback.”
+> "Over the past six months, four services experienced timeout incidents tied to the shared identity dependency. Two incidents disrupted login across multiple tenants. Current evidence points to certificate rotation and alert ownership as factors to investigate; there is not yet enough basis to conclude all four incidents share the exact same mechanism. We need to verify dependency lifecycle, rotation controls, and consumer fallbacks."
 
-Câu này nêu pattern, impact và uncertainty, không giả định cùng một nguyên nhân.
+This states the pattern, impact, and uncertainty without assuming one premature cause.
 
-### 12.3. Liên kết incident với problem
+### 12.3. Linking Incidents to Problems
 
-Mỗi incident giữ timeline và impact riêng. Problem record liên kết:
+Each incident keeps its own timeline and impact. The problem record links:
+
 - Incident IDs.
 - Common factors.
 - Evidence references.
@@ -629,30 +655,30 @@ Mỗi incident giữ timeline và impact riêng. Problem record liên kết:
 - Residual risks.
 - Follow-up outcomes.
 
-Khi có incident mới, đánh giá có thuộc problem family hay không và cập nhật record.
+When a new incident happens, check whether it belongs to the problem family and update the record.
 
-## 13. Thiết kế remediation portfolio
+## 13. Designing a Remediation Portfolio
 
-Một systemic issue thường cần nhiều action ở các lớp khác nhau. Không phải một ticket đơn lẻ.
+A systemic issue usually needs multiple layered actions rather than a single ticket.
 
-### 13.1. Các lớp remediation
+### 13.1. Remediation Layers
 
 **Immediate containment**
-- Giới hạn blast radius.
-- Tạm dừng một behavior nguy hiểm.
-- Thêm manual check/approval có thời hạn.
-- Tăng monitoring hoặc on-call coverage.
+- Bound blast radius.
+- Pause hazardous behavior.
+- Add time-bounded manual checks/approvals.
+- Increase monitoring or on-call coverage.
 
-**Short-term control**
-- Alert/guardrail.
-- Retry budget/rate limit.
-- Safer rollout.
+**Short-term controls**
+- Alerts/guardrails.
+- Retry budgets/rate limits.
+- Safer rollouts.
 - Certificate/backup/expiry monitoring.
-- Runbook/ownership.
+- Runbooks/ownership.
 
 **Long-term engineering**
 - Decoupling.
-- Bulkhead/isolation.
+- Bulkheads/isolation.
 - Capacity architecture.
 - Resilience/failover.
 - Data consistency/idempotency.
@@ -661,79 +687,79 @@ Một systemic issue thường cần nhiều action ở các lớp khác nhau. K
 **Organizational**
 - Shared standards.
 - Platform ownership.
-- Review cadence.
+- Review cadences.
 - Training/exercises.
 - Vendor/partner governance.
 
-### 13.2. Mỗi action phải map tới causal factor
+### 13.2. Map Every Action to a Causal Factor
 
-| Causal factor | Action | Expected risk reduction |
+| Causal Factor | Action | Expected Risk Reduction |
 | --- | --- | --- |
-| Retry amplification | Chuẩn hóa retry budget/backoff và test | Giảm load amplification. |
-| Shared dependency single failure domain | Tăng isolation/fallback hoặc giảm coupling | Giảm blast radius. |
-| Alert không theo user journey | Thêm synthetic/business-level signal | Giảm time to detect. |
-| Rollback thiếu an toàn | Compatibility checks và rollback rehearsal | Giảm change-related recovery risk. |
-| Certificate expiry ownership mơ hồ | Inventory, owner, expiry alert và rotation automation | Giảm outage do expiry. |
-| Runbook thiếu stop conditions | Bổ sung triggers, owner, rollback và exercise | Giảm thời gian ra quyết định. |
+| Retry amplification | Standardize retry budgets/backoff and tests | Cuts load amplification. |
+| Shared dependency single failure domain | Add isolation/fallbacks or reduce coupling | Shrinks blast radius. |
+| Alerts ignore user journeys | Add synthetic/business-level signals | Cuts time to detect. |
+| Unsafe rollback | Compatibility checks and rollback rehearsals | Cuts change-related recovery risk. |
+| Ambiguous certificate expiry ownership | Inventory, owners, expiry alerts, rotation automation | Cuts expiry outages. |
+| Runbooks lack stop conditions | Add triggers, owners, rollbacks, and drills | Cuts decision delay. |
 
-### 13.3. Tránh remediation chỉ xử lý triệu chứng
+### 13.3. Avoid Symptom-Only Remediation
 
-Restart service có thể khôi phục tạm thời nhưng không xử lý pool exhaustion. Tăng timeout có thể giảm lỗi hiển thị nhưng kéo dài resource occupancy. Tăng capacity có thể che query inefficiency và tạo chi phí. Mỗi action cần nêu causal factor mà nó tác động.
+Restarting a service restores temporarily yet never solves pool exhaustion. Raising timeouts hides errors yet extends resource occupancy. Adding capacity can mask inefficient queries and inflate cost. State which causal factor every action modifies.
 
-### 13.4. Phân lớp theo thời gian
+### 13.4. Layer by Time Horizon
 
-- 0–24 giờ hoặc theo mức khẩn: containment và stop risk.
-- Ngắn hạn: guardrails, alert, runbook, configuration.
-- Trung hạn: test, automation, capacity changes.
-- Dài hạn: architecture, platform, governance.
+- 0–24 hours or by urgency: containment and stopping active risk.
+- Short-term: guardrails, alerts, runbooks, configs.
+- Medium-term: tests, automation, capacity changes.
+- Long-term: architecture, platforms, governance.
 
-Mốc thực tế phải dựa vào risk, authority và khả năng triển khai; không dùng thời gian minh họa làm SLA.
+Actual milestones must reflect risk, authority, and implementation capacity—never treat illustrative horizons as fixed SLAs.
 
-## 14. Quản lý ownership xuyên team
+## 14. Managing Cross-Team Ownership
 
-Systemic issue thường vượt ranh giới một team. Cần phân biệt người chịu trách nhiệm cuối với các team thực hiện từng action.
+Systemic issues frequently span teams. Distinguish the person accountable for overall progress from teams executing individual actions.
 
-### 14.1. Vai trò
+### 14.1. Roles
 
-- **Problem Owner:** chịu trách nhiệm tiến độ và chất lượng xử lý problem.
-- **Executive/Service Sponsor:** cấp authority, ưu tiên và nguồn lực.
-- **Technical Owner:** thiết kế giải pháp và xác minh kỹ thuật.
-- **Service Owners:** đánh giá impact trên từng service.
-- **Platform/Dependency Owner:** xử lý control chung.
-- **Risk/Security/Data Owner:** review risk chuyên môn.
-- **Action Owner:** thực hiện một action cụ thể.
-- **Verifier:** xác minh acceptance criteria độc lập khi cần.
-- **Postmortem/Problem Review Board:** xem xét priority và residual risk.
+- **Problem Owner:** accountable for problem progress and quality.
+- **Executive/Service Sponsor:** grants authority, priority, and capacity.
+- **Technical Owner:** designs solutions and technical verification.
+- **Service Owners:** assess impact per service.
+- **Platform/Dependency Owner:** fixes shared controls.
+- **Risk/Security/Data Owner:** domain-specific risk reviews.
+- **Action Owner:** executes a specific action.
+- **Verifier:** independently verifies acceptance criteria where needed.
+- **Postmortem/Problem Review Board:** reviews priorities and residual risk.
 
-### 14.2. RACI tham khảo
+### 14.2. Reference RACI
 
-R = thực hiện; A = chịu trách nhiệm cuối; C = tham vấn; I = được thông báo.
+R = Responsible; A = Accountable; C = Consulted; I = Informed.
 
-| Hoạt động | Problem Owner | Service/Platform Owner | Risk/Security/Data | Sponsor | Action Owner | Verifier |
+| Activity | Problem Owner | Service/Platform Owner | Risk/Security/Data | Sponsor | Action Owner | Verifier |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác nhận pattern | A/R | R | C | I | I | C |
-| Đánh giá risk | R | C | A/C theo domain | I | I | C |
-| Chọn strategy | R | R | C | A khi vượt authority | C | I |
-| Thực hiện action | A | C | C | I | R | I |
+| Confirm pattern | A/R | R | C | I | I | C |
+| Assess risk | R | C | A/C by domain | I | I | C |
+| Select strategy | R | R | C | A when exceeding authority | C | I |
+| Execute action | A | C | C | I | R | I |
 | Verify action | C | C | C | I | I | A/R |
-| Chấp nhận residual risk | R | C | C | A theo policy | I | I |
-| Đóng problem | R | C | C | A theo governance | I | C |
+| Accept residual risk | R | C | C | A per policy | I | I |
+| Close problem | R | C | C | A per governance | I | C |
 
-Mỗi hoạt động thực tế cần một A rõ. RACI không thay authority matrix hoặc change policy.
+Every real activity needs one clear `A`. RACI does not replace authority matrices or change policies.
 
-### 14.3. Khi team không có quyền sửa systemic control
+### 14.3. When a Team Lacks Authority to Fix a Systemic Control
 
-Escalate tới platform/service sponsor, architecture governance hoặc risk owner. Không giao action cho team consumer nếu họ không kiểm soát shared dependency.
+Escalate to platform/service sponsors, architecture governance, or risk owners. Never assign shared-dependency fixes to consumer teams lacking control over the dependency.
 
-### 14.4. Tránh action ownership tập thể
+### 14.4. Avoid Collective Action Ownership
 
-“Platform team” không đủ cụ thể nếu không có named owner/role, due date và acceptance criteria. Một action có thể có nhiều contributor nhưng cần một accountable owner.
+"Platform team" is too vague without a named owner/role, due date, and acceptance criteria. An action can have multiple contributors yet must have one accountable owner.
 
-## 15. Acceptance criteria và xác minh hiệu quả
+## 15. Acceptance Criteria and Verifying Effectiveness
 
-Action “Done” chưa chứng minh recurrence risk đã giảm. Cần kiểm tra control thực sự hoạt động trong điều kiện liên quan.
+A `Done` action does not prove recurrence risk fell. Verify the control works under relevant conditions.
 
-### 15.1. Các trạng thái action
+### 15.1. Action States
 
 - Proposed.
 - Approved.
@@ -745,68 +771,71 @@ Action “Done” chưa chứng minh recurrence risk đã giảm. Cần kiểm t
 - Risk accepted.
 - Cancelled.
 
-Không gộp Implemented và Verified.
+Never conflate `Implemented` with `Verified`.
 
-### 15.2. Acceptance criteria tốt
+### 15.2. Good Acceptance Criteria
 
-Ví dụ action: “Thêm alert theo Checkout end-to-end success.”
+Example action: "Add alert for Checkout end-to-end success."
 
 Acceptance criteria:
-- Signal bao phủ các client/region trong scope.
-- Alert có owner và routing.
-- Threshold/window được review theo SLO.
-- Exercise xác nhận alert phát khi synthetic failure xảy ra.
-- False positive/noise được đánh giá.
-- Runbook liên kết và được kiểm tra.
-- Service owner ký xác nhận.
 
-### 15.3. Xác minh sau triển khai
+- Signal covers all clients/regions in scope.
+- Alert has an owner and routing.
+- Threshold/window reviewed against SLO.
+- Exercise confirms alert fires on synthetic failure.
+- False positives/noise evaluated.
+- Runbook linked and tested.
+- Service owner signs off.
 
-Dùng:
-- Test/chaos/game day có kiểm soát.
-- Synthetic failure.
-- Load/capacity test.
-- Rollback rehearsal.
-- Runbook exercise.
-- Alert delivery test.
-- Production metrics theo exposure.
-- Review incident mới sau khi action được triển khai.
+### 15.3. Post-Deployment Verification
 
-Không cố tình gây outage production chỉ để chứng minh action nếu có môi trường hoặc cách thử an toàn hơn.
+Use:
 
-### 15.4. Đánh giá hiệu quả theo thời gian
+- Controlled tests/chaos/game days.
+- Synthetic failures.
+- Load/capacity tests.
+- Rollback rehearsals.
+- Runbook exercises.
+- Alert delivery tests.
+- Exposure-adjusted production metrics.
+- Reviews of any new incidents post-deployment.
 
-Một action có thể pass test ban đầu nhưng không giữ hiệu quả khi traffic, architecture hoặc dependency thay đổi. Đặt review date và trigger để kiểm tra lại.
+Never deliberately cause a production outage to prove an action works when safer environments or tests exist.
 
-## 16. Đo hiệu quả systemic improvement
+### 15.4. Evaluating Effectiveness Over Time
 
-Đừng chỉ báo cáo số action đóng. Cần theo dõi cả risk outcome.
+An action can pass initial tests yet lose effectiveness as traffic, architecture, or dependencies evolve. Set review dates and retest triggers.
 
-### 16.1. Leading indicators
+## 16. Measuring Systemic Improvement Effectiveness
 
-- Coverage của synthetic/critical journey.
-- Tỷ lệ service áp dụng retry budget.
-- Tỷ lệ dependency có owner và expiry inventory.
-- Tỷ lệ critical runbook có stop/rollback criteria.
+Do not report closed action counts alone. Track risk outcomes too.
+
+### 16.1. Leading Indicators
+
+- Synthetic/critical-journey coverage.
+- Share of services enforcing retry budgets.
+- Share of dependencies with owners and expiry inventories.
+- Share of critical runbooks with stop/rollback criteria.
 - Alert routing/ACK success.
 - Canary/rollback rehearsal coverage.
-- Capacity headroom và dependency mapping.
+- Capacity headroom and dependency mapping.
 - Action verification coverage.
 
-### 16.2. Lagging indicators
+### 16.2. Lagging Indicators
 
-- Recurrence rate theo failure family.
+- Recurrence rate by failure family.
 - Customer-impacting incident frequency.
 - Duration/impact minutes.
 - Severity distribution.
-- Repeat incidents sau remediation.
+- Repeat incidents post-remediation.
 - Time to detect/mitigate/recover.
-- Data reconciliation/duplicate rate.
-- Support case volume do cùng failure mode.
+- Data reconciliation/duplicate rates.
+- Support case volume from the same failure mode.
 
-### 16.3. Đo theo exposure
+### 16.3. Measuring by Exposure
 
-Khi có thể, tính:
+Where feasible, compute:
+
 - Incidents per million requests.
 - Incidents per tenant-month.
 - Customer-impact minutes per active customer.
@@ -814,145 +843,148 @@ Khi có thể, tính:
 - Failure rate per dependency call.
 - Recurrence per service operating month.
 
-Nêu rõ denominator, cohort, time window và missing data. Không so sánh metric có definition khác nhau.
+Document denominators, cohorts, time windows, and missing data. Never compare metrics with mismatched definitions.
 
-### 16.4. Kiểm tra side effects
+### 16.4. Checking Side Effects
 
-Remediation có thể:
-- Tăng latency.
-- Tăng cost.
-- Giảm feature availability.
-- Tạo alert noise.
-- Chuyển tải sang dependency khác.
-- Tạo manual toil.
-- Làm một nhóm customer bị thiệt hơn.
+Remediation can:
 
-Đo cả risk reduction và unintended consequences.
+- Raise latency.
+- Raise cost.
+- Lower feature availability.
+- Create alert noise.
+- Shift load to another dependency.
+- Create manual toil.
+- Disadvantage a specific customer cohort.
 
-## 17. Tránh kết luận sai từ dữ liệu recurrence
+Measure both risk reduction and unintended consequences.
 
-### 17.1. Reporting bias
+## 17. Avoiding False Conclusions from Recurrence Data
 
-Một team ghi incident đầy đủ hơn có thể có số incident cao hơn. Điều này không có nghĩa service kém tin cậy hơn.
+### 17.1. Reporting Bias
 
-### 17.2. Detection bias
+A team that records incidents thoroughly may show higher incident counts. That does not mean its service is less reliable.
 
-Sau khi thêm monitoring, incident count có thể tăng vì phát hiện được nhiều event nhỏ trước đây không được ghi nhận.
+### 17.2. Detection Bias
 
-### 17.3. Severity drift
+After adding monitoring, incident counts may rise because previously invisible partial failures are now caught.
 
-Severity definition hoặc cách áp dụng thay đổi làm trend không so sánh trực tiếp được. Ghi version của policy và chuẩn hóa khi phân tích lịch sử.
+### 17.3. Severity Drift
 
-### 17.4. Survivorship bias
+Changes to severity definitions or how they are applied break direct historical comparisons. Record policy versions and normalize historical analyses.
 
-Chỉ phân tích incident đã tạo ticket có thể bỏ qua near misses hoặc failure được workaround trước khi escalate. Thu thập thêm weak signals nếu muốn hiểu risk.
+### 17.4. Survivorship Bias
 
-### 17.5. Small sample size
+Analyzing only ticketed incidents misses near misses or faults mitigated by workarounds before escalation. Collect weak signals too for a fuller risk picture.
 
-Hai incident giống nhau chưa đủ để kết luận một pattern phổ biến. Tuy nhiên, nếu impact tiềm tàng rất lớn, vẫn có thể cần action phòng ngừa. Ghi confidence và rationale.
+### 17.5. Small Sample Size
 
-### 17.6. Correlation vs causation
+Two similar incidents are not enough to declare a widespread trend. Still, if potential impact is severe, preventive action may be warranted. Document confidence and rationale.
 
-Nhiều incident xảy ra sau một loại release không chứng minh release là nguyên nhân. Kiểm tra change diff, mechanism, comparison group và alternative explanations.
+### 17.6. Correlation vs. Causation
 
-### 17.7. Simpson's paradox và aggregate masking
+Multiple incidents occurring after a type of release do not prove releases caused them. Inspect change diffs, mechanisms, comparison groups, and alternative explanations.
 
-Tỷ lệ tổng thể có thể cải thiện trong khi một segment quan trọng xấu đi do mix traffic thay đổi. Phân tích theo service, region, tenant tier và workload khi có ý nghĩa.
+### 17.7. Simpson's Paradox and Aggregate Masking
 
-## 18. Review cadence và governance
+Overall rates may improve while one critical segment worsens due to shifting traffic mix. Slice by service, region, tenant tier, and workload where meaningful.
 
-Systemic improvement cần một nhịp review ổn định để pattern không biến mất sau khi incident nóng kết thúc.
+## 18. Review Cadence and Governance
 
-### 18.1. Các loại review
+Systemic improvements require a steady review cadence so patterns do not fade once the immediate incident cools down.
 
-- **Per-incident review:** sau mỗi major incident, cập nhật tags/factors/actions.
-- **Periodic trend review:** xem recurrence theo family/service/dependency.
-- **Problem review:** theo dõi systemic problem và remediation portfolio.
-- **Risk review:** xem residual risk, overdue actions và accepted risk.
-- **Exercise/debrief review:** thêm near misses và control performance.
-- **Leadership review:** quyết định nguồn lực và cross-team priority.
+### 18.1. Review Types
 
-### 18.2. Agenda review gợi ý
+- **Per-incident review:** post-major-incident, update tags, factors, and actions.
+- **Periodic trend review:** inspect recurrence by family, service, and dependency.
+- **Problem review:** track systemic problems and remediation portfolios.
+- **Risk review:** inspect residual risks, overdue actions, and accepted risks.
+- **Exercise/debrief review:** incorporate near misses and control performance.
+- **Leadership review:** decide capacity and cross-team priorities.
 
-1. Incident/near-miss mới.
-2. Family có recurrence tăng.
-3. Exposure-adjusted trend.
-4. Common dependencies/control gaps.
+### 18.2. Suggested Review Agenda
+
+1. New incidents and near misses.
+2. Families with rising recurrence.
+3. Exposure-adjusted trends.
+4. Common dependencies and control gaps.
 5. High-risk systemic problems.
-6. Actions overdue hoặc chưa verified.
-7. Residual risk/exception.
-8. Side effects của remediation.
-9. Decisions cần sponsor.
-10. Lessons cần cập nhật runbook/training.
+6. Overdue or unverified actions.
+7. Residual risks and exceptions.
+8. Remediation side effects.
+9. Decisions needing sponsors.
+10. Lessons requiring runbook/training updates.
 
-### 18.3. Khi nào cần mở systemic problem?
+### 18.3. When to Open a Systemic Problem
 
-- Nhiều incident cùng causal factor.
-- Một incident có blast radius hoặc risk rất lớn.
-- Một control gap tồn tại trên nhiều service.
-- Một dependency tạo common-cause risk.
-- Một action từ incident cũ không hiệu quả.
-- Near miss cho thấy barrier có thể thất bại.
-- Một vấn đề lặp lại dù đã có workaround.
+- Multiple incidents share a causal factor.
+- One incident has massive blast radius or risk.
+- A control gap spans multiple services.
+- One dependency creates common-cause risk.
+- An action from an earlier incident proved ineffective.
+- A near miss shows a barrier could fail.
+- An issue keeps recurring despite a workaround.
 
-Không cần chờ một con số incident cố định nếu risk cao.
+Do not wait for a fixed incident quota if risk is high.
 
-### 18.4. Khi nào có thể đóng problem?
+### 18.4. When Can a Problem Close?
 
-- Root/systemic factors đã được xử lý trong scope.
-- Actions đạt acceptance criteria và được verify.
-- Metrics/monitoring có thể phát hiện recurrence.
-- Residual risk được chấp nhận đúng authority.
-- Service owners nhận handoff và runbook đã cập nhật.
-- Có kế hoạch theo dõi sau đóng.
-- Không còn action critical thiếu owner.
+- Root/systemic factors are addressed across the scope.
+- Actions passed acceptance criteria and verification.
+- Metrics/monitoring can detect recurrence.
+- Residual risk is accepted by the right authority.
+- Service owners accepted handover and runbooks are updated.
+- Post-closure monitoring plan exists.
+- No critical action lacks an owner.
 
-Đóng problem không có nghĩa risk bằng zero. Ghi residual risk và trigger reopen.
+Closing a problem does not mean zero risk. Record residual risk and reopen triggers.
 
-## 19. Cập nhật knowledge, runbook và tiêu chuẩn dùng chung
+## 19. Updating Knowledge, Runbooks, and Shared Standards
 
-Một pattern chỉ thực sự được xử lý khi lessons đi vào cách tổ chức thiết kế và vận hành.
+A pattern is truly resolved only when lessons enter how the organization designs and operates.
 
-### 19.1. Các tài sản cần xem xét
+### 19.1. Assets to Review
 
-- Runbook và playbook.
+- Runbooks and playbooks.
 - Service standards.
-- Architecture reference.
-- Alert catalog.
+- Architecture references.
+- Alert catalogs.
 - SLO/SLI definitions.
 - Retry/timeout/circuit-breaker standards.
-- Capacity model.
-- Change/rollback procedure.
-- Dependency inventory.
-- Certificate/secret lifecycle.
+- Capacity models.
+- Change/rollback procedures.
+- Dependency inventories.
+- Certificate/secret lifecycles.
 - Data recovery/reconciliation.
-- Training và incident exercises.
+- Training and incident exercises.
 
-### 19.2. Tránh tài liệu hóa mà không kiểm chứng
+### 19.2. Avoid Undocumented or Untested Updates
 
-Sau khi cập nhật runbook:
-- Có owner.
-- Có version/effective date.
-- Có reviewer.
-- Có exercise hoặc tabletop.
-- Người trực có quyền truy cập.
-- Link trong alert/on-call tool hoạt động.
-- Nội dung có stop/rollback/escalation criteria.
+After updating a runbook:
 
-### 19.3. Chia sẻ lessons across teams
+- Assign an owner.
+- Record version/effective date.
+- Require a reviewer.
+- Run an exercise or tabletop.
+- Confirm responders have access.
+- Verify links inside alert/on-call tools work.
+- Include stop, rollback, and escalation criteria.
 
-Dùng pattern review hoặc engineering forum để chia sẻ:
+### 19.3. Sharing Lessons Across Teams
+
+Use pattern reviews or engineering forums to share:
+
 - Failure mode.
-- Điều kiện góp phần.
+- Contributing conditions.
 - Evidence.
-- Control gap.
+- Control gaps.
 - Remediation.
-- Các service có exposure tương tự.
-- Cách áp dụng và giới hạn.
+- Services with similar exposure.
+- How to apply and limitations.
 
-Không chia sẻ customer-confidential hoặc security-sensitive details vượt quyền.
+Never share customer-confidential or security-sensitive details beyond authorized audiences.
 
-## 20. Mẫu systemic problem register
+## 20. Systemic Problem Register Template
 
 ```yaml
 problem_id: PRB-2026-014
@@ -1006,9 +1038,9 @@ review:
   residual_risk_owner: "<risk-owner>"
 ```
 
-Mẫu giả định để học. Không dùng incident ID, owner, priority hoặc state mẫu làm dữ liệu thực.
+This is a hypothetical learning template. Never use sample incident IDs, owners, priorities, or states as live operational data.
 
-## 21. Mẫu recurrence analysis worksheet
+## 21. Recurrence Analysis Worksheet Template
 
 ```yaml
 recurrence_review:
@@ -1047,300 +1079,303 @@ recurrence_review:
     next_review: "<date>"
 ```
 
-Worksheet phải giữ definition và denominator. Không điền zero khi chưa tính hoặc thiếu dữ liệu.
+The worksheet must preserve definitions and denominators. Never enter zero when a value is uncalculated or data is missing.
 
-## 22. Tình huống xuyên suốt: timeout lặp lại trên nhiều service
+## 22. End-to-End Scenario: Recurring Timeouts Across Multiple Services
 
-Tình huống **mô phỏng**: Trong một quý, Checkout, Customer API và Partner API đều có incident timeout. Một số incident có shared identity dependency chậm; một số khác do query riêng của từng service. Các report ban đầu đều gắn tag “database/latency”.
+**Simulated scenario:** Over one quarter, Checkout, Customer API, and Partner API all suffered timeout incidents. Some stemmed from a slow shared identity dependency; others stemmed from individual service queries. Initial reports all carried the tag `database/latency`.
 
-### 22.1. Chuẩn hóa và grouping
+### 22.1. Normalization and Grouping
 
-Sau khi review:
-- INC-101: Checkout timeout do shared identity connection pool.
-- INC-118: Customer API timeout cùng dependency/failure mode.
-- INC-127: Partner API timeout do query lock riêng.
-- INC-146: Checkout timeout sau retry amplification.
+After review:
 
-INC-101, INC-118 và có thể INC-146 thuộc một family sau khi xác minh. INC-127 không được gộp chỉ vì cùng symptom.
+- `INC-101`: Checkout timeout caused by shared identity connection pool.
+- `INC-118`: Customer API timeout from the same dependency and failure mode.
+- `INC-127`: Partner API timeout caused by its own query lock.
+- `INC-146`: Checkout timeout following retry amplification.
 
-### 22.2. Systemic hypothesis
+`INC-101`, `INC-118`, and potentially `INC-146` belong to one family once verified. `INC-127` must not be merged solely due to a shared symptom.
 
-“Shared identity dependency có thể là điểm tập trung risk cho một số critical journeys; retry behavior và alert coverage làm tăng impact.”
+### 22.2. Systemic Hypothesis
 
-Evidence cần:
+> "The shared identity dependency may be a point of risk concentration for critical journeys; retry behavior and alert coverage amplify impact."
+
+Evidence needed:
+
 - Runtime dependency traces.
 - Connection pool telemetry.
 - Retry metrics.
 - Service/tenant scope.
 - Incident timelines.
-- Comparison với consumer không bị ảnh hưởng.
+- Comparison against unaffected consumers.
 
-### 22.3. Portfolio cải tiến
+### 22.3. Improvement Portfolio
 
-- Retry budget/standard chung.
-- Pool saturation guardrail.
-- End-to-end alert theo consumer journey.
-- Dependency inventory và owner.
-- Capacity/failover exercise.
-- Runbook cho partial dependency failure.
-- Adoption tracking theo service.
+- Shared retry budget and standard.
+- Pool saturation guardrails.
+- End-to-end alerts by consumer journey.
+- Dependency inventory and owners.
+- Capacity/failover exercises.
+- Runbooks for partial dependency failure.
+- Adoption tracking by service.
 
-### 22.4. Kiểm tra hiệu quả
+### 22.4. Verifying Effectiveness
 
-Theo dõi recurrence rate theo exposure, journey success, dependency saturation, time to detect và action adoption. Không chỉ báo cáo số action đã đóng.
+Track exposure-adjusted recurrence rate, journey success, dependency saturation, time to detect, and action adoption—not merely closed ticket counts.
 
-## 23. Tình huống đối trọng: số incident tăng sau khi monitoring tốt hơn
+## 23. Counter-Example: Incident Count Rises After Better Monitoring
 
-Một team triển khai synthetic tests và alert mới. Incident record tăng gấp đôi trong tháng tiếp theo, nhưng nhiều record là partial failure trước đây không được phát hiện.
+A team rolls out synthetic tests and new alerts. Incident records double the next month, yet many records reflect partial failures that previously went undetected.
 
-### 23.1. Phân tích đúng
+### 23.1. Correct Analysis
 
-- Tách newly detected events khỏi newly introduced failures.
-- So sánh detection coverage trước/sau.
-- Xem customer impact và severity.
-- Kiểm tra event deduplication.
-- Tính rate theo exposure.
-- Xem incident family và false positives.
+- Separate newly detected events from newly introduced failures.
+- Compare detection coverage before vs. after.
+- Inspect customer impact and severity.
+- Check event deduplication.
+- Compute exposure-adjusted rates.
+- Review incident families and false positives.
 
-### 23.2. Kết luận
+### 23.2. Conclusion
 
-Incident count tăng có thể phản ánh visibility tốt hơn. Không kết luận reliability giảm chỉ từ count. Đồng thời, không tự kết luận reliability đã cải thiện: cần xem actual customer impact, failure rate và control effectiveness.
+Rising incident counts can reflect better visibility. Do not conclude reliability dropped from counts alone. Equally, do not assume reliability improved without verifying actual customer impact, failure rates, and control effectiveness.
 
-## 24. Tình huống đối trọng: một incident hiếm nhưng systemic risk rất cao
+## 24. Counter-Example: A Rare Incident with High Systemic Risk
 
-Một lần certificate expiry làm gián đoạn authentication trên nhiều service. Đây là lần đầu ghi nhận incident, nhưng inventory cho thấy nhiều certificate khác có lifecycle/ownership tương tự.
+A single certificate expiry disrupts authentication across multiple services. Although it is the first recorded incident, an inventory reveals many other certificates share the same lifecycle and ownership blind spot.
 
-### 24.1. Vì sao cần xử lý systemic issue ngay?
+### 24.1. Why Address the Systemic Issue Immediately?
 
 - Shared lifecycle process.
-- Nhiều certificate có cùng blind spot.
-- Failure có thể tái diễn ở nhiều thời điểm.
-- Authentication là critical dependency.
-- Impact tiềm tàng rộng hơn incident đã xảy ra.
+- Many certificates share the same blind spot.
+- Failures could recur at staggered times.
+- Authentication is a critical dependency.
+- Potential blast radius far exceeds the single observed incident.
 
-### 24.2. Hành động
+### 24.2. Actions
 
-- Inventory certificate/owner/expiry.
-- Kiểm tra rotation automation.
-- Alert theo expiry và renewal status.
-- Test renewal/rollback.
-- Xác định exception và residual risk.
-- Review toàn bộ service phụ thuộc.
-- Đưa vào problem register và governance review.
+- Inventory certificates, owners, and expiries.
+- Inspect rotation automation.
+- Alert on expiry and renewal status.
+- Test renewal and rollback.
+- Identify exceptions and residual risk.
+- Review all dependent services.
+- Log in the problem register and governance review.
 
-Không cần đợi nhiều incident lặp lại mới xử lý một control gap có blast radius lớn.
+Never wait for multiple repeat incidents before fixing a control gap with large potential blast radius.
 
-## 25. Tình huống đối trọng: remediation hoàn tất nhưng recurrence vẫn xảy ra
+## 25. Counter-Example: Remediation Completed Yet Recurrence Continues
 
-Một action “tăng database capacity” đã được đánh dấu Done. Hai tháng sau incident tương tự xuất hiện.
+An action to "increase database capacity" was marked Done. Two months later, a similar incident occurs.
 
-### 25.1. Các khả năng
+### 25.1. Possible Explanations
 
-- Action chỉ xử lý symptom.
-- Workload tăng vượt capacity mới.
-- Bottleneck thực nằm ở lock/query/retry.
-- Chỉ một service áp dụng action.
-- Acceptance criteria không kiểm tra failure mode.
-- Monitoring không xác nhận hiệu quả.
-- Incident mới có mechanism khác nhưng cùng symptom.
+- The action treated only a symptom.
+- Workload outgrew the added capacity.
+- The real bottleneck was locks, queries, or retries.
+- Only one service adopted the change.
+- Acceptance criteria never tested the failure mode.
+- Monitoring failed to confirm effectiveness.
+- The new incident has a different mechanism with the same symptom.
 
-### 25.2. Cách xử lý
+### 25.2. How to Handle
 
-1. Liên kết incident mới với problem/action cũ.
-2. Xác minh action đã triển khai và scope adoption.
-3. Kiểm tra mechanism có giống nhau không.
-4. Review acceptance criteria và verification evidence.
-5. Đánh giá side effects và exposure.
-6. Reopen problem hoặc tạo problem mới theo policy.
-7. Cập nhật owner/sponsor và strategy.
-8. Ghi bài học về chất lượng remediation.
+1. Link the new incident to the old problem and action.
+2. Verify deployment and adoption scope.
+3. Check whether the mechanism matches.
+4. Review acceptance criteria and verification evidence.
+5. Assess side effects and exposure.
+6. Reopen the problem or open a new one per policy.
+7. Update owners, sponsors, and strategy.
+8. Record lessons on remediation quality.
 
-Không đổ lỗi cho action owner nếu hệ thống review/acceptance đã không kiểm tra đúng outcome.
+Never blame the action owner if the review/acceptance system failed to test the right outcome.
 
-## 26. Những phản mẫu thường gặp
+## 26. Common Anti-Patterns
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-Pattern | Risk | Better Practice |
 | --- | --- | --- |
-| Nhóm theo title/symptom duy nhất | Gộp các cause khác nhau | Dùng mechanism, causal factors và evidence. |
-| Đếm alert thành incident | Phóng đại recurrence | Deduplicate và giữ source links. |
-| Gộp reopen với recurrence | Sai MTTR/frequency | Phân biệt lifecycle và event mới. |
-| Dùng incident count không denominator | Bỏ qua exposure/detection change | Rate theo request, tenant, deployment hoặc exposure. |
-| Xem tag là root cause | Nhãn phân loại bị coi như kết luận | Xác minh mechanism và causal link. |
-| Chỉ xem incident lớn | Bỏ weak signals/near misses | Thu thập near miss và control warnings. |
-| Chỉ ưu tiên incident nhiều lần | Bỏ qua low-frequency/high-impact risk | Risk-based prioritization. |
-| Action “cải thiện monitoring” chung chung | Không thể nghiệm thu | Nêu signal, owner, routing, test và criteria. |
-| Đóng action khi code merge | Chưa xác minh control | Tách Implemented và Verified. |
-| Giao systemic issue cho team consumer | Team không có quyền sửa dependency | Owner/sponsor ở cấp platform. |
-| Chỉ sửa một service | Shared risk vẫn còn ở service khác | Adoption tracking theo toàn bộ scope. |
-| Không đo side effects | Risk chuyển sang component khác | Đo end-to-end và dependency impact. |
-| Tạo quá nhiều taxonomy tags | Phân loại không nhất quán | Taxonomy có owner/version/criteria. |
-| Ép mọi incident vào một family | Mất khác biệt quan trọng | Cho phép related/uncertain classification. |
-| Đổ lỗi cho team có nhiều incident | Làm giảm reporting culture | Điều chỉnh theo exposure, criticality và detection. |
+| Grouping solely by title/symptom | Conflates distinct causes | Use mechanisms, causal factors, and evidence. |
+| Counting alerts as incidents | Inflates recurrence | Deduplicate and retain source links. |
+| Mixing reopens with recurrences | Skews MTTR/frequency | Separate lifecycle events from new incidents. |
+| Using raw counts without denominators | Ignores exposure/detection changes | Normalize by requests, tenants, deployments, or exposure. |
+| Treating tags as root causes | Classification labels mistaken for conclusions | Verify mechanisms and causal links. |
+| Reviewing only major incidents | Misses weak signals and near misses | Collect near misses and control warnings. |
+| Prioritizing only frequent issues | Neglects low-frequency/high-impact risks | Risk-based prioritization. |
+| Generic "improve monitoring" actions | Unverifiable | Specify signals, owners, routing, tests, and criteria. |
+| Closing actions on code merge | Unverified controls | Separate `Implemented` and `Verified`. |
+| Assigning systemic fixes to consumer teams | Teams lack authority over dependencies | Platform-level owners and sponsors. |
+| Fixing only one service | Shared risk persists across peers | Track adoption across full scope. |
+| Ignoring side effects | Risk shifts to other components | Measure end-to-end and dependency impact. |
+| Over-creating taxonomy tags | Inconsistent classification | Governed taxonomy with owners/versions/criteria. |
+| Forcing every incident into a family | Hides important distinctions | Allow related/uncertain classifications. |
+| Blaming teams with high incident counts | Suppresses reporting culture | Adjust for exposure, criticality, and detection. |
 
-## 27. Checklist tổng hợp sự cố lặp lại
+## 27. Recurring Incident Aggregation Checklist
 
-**Dữ liệu đầu vào:**
+**Input Data:**
 
-- [ ] Incident record có ID, scope, timestamps và severity.
-- [ ] Reopened, duplicate, related và new incident được phân biệt.
-- [ ] Taxonomy có definition/version.
-- [ ] Fact/hypothesis/unknown được tách.
-- [ ] Data gaps và sensitivity được ghi.
+- [ ] Incident records include IDs, scopes, timestamps, and severities.
+- [ ] Reopened, duplicate, related, and new incidents are distinguished.
+- [ ] Taxonomy has definitions and versions.
+- [ ] Facts, hypotheses, and unknowns are separated.
+- [ ] Data gaps and sensitivity are recorded.
 
-**Grouping và analysis:**
+**Grouping and Analysis:**
 
-- [ ] Grouping dựa trên mechanism/failure mode hoặc systemic factor.
-- [ ] Symptom không bị coi là root cause.
-- [ ] Có evidence hỗ trợ và phản bác.
-- [ ] Dependency/shared failure domain được kiểm tra.
-- [ ] Near misses và qualitative themes được xem xét.
-- [ ] Trend có denominator và time window.
-- [ ] Reporting/detection/severity drift được xem xét.
-- [ ] Risk và confidence được nêu riêng.
+- [ ] Grouping relies on mechanisms/failure modes or systemic factors.
+- [ ] Symptoms are never treated as root causes.
+- [ ] Supporting and counter-evidence are collected.
+- [ ] Dependencies and shared failure domains are examined.
+- [ ] Near misses and qualitative themes are included.
+- [ ] Trends include denominators and time windows.
+- [ ] Reporting, detection, and severity drift are accounted for.
+- [ ] Risk and confidence are stated separately.
 
-**Prioritization và remediation:**
+**Prioritization and Remediation:**
 
-- [ ] Problem record có owner/sponsor.
-- [ ] Priority dựa trên likelihood/impact/exposure/blast radius.
-- [ ] Có immediate containment và long-term actions nếu cần.
-- [ ] Mỗi action map tới causal factor/control gap.
-- [ ] Owner, due date, dependency và acceptance criteria rõ.
-- [ ] Implemented và Verified được phân biệt.
-- [ ] Residual risk có authority chấp nhận.
+- [ ] Problem record has an owner and sponsor.
+- [ ] Priority reflects likelihood, impact, exposure, and blast radius.
+- [ ] Immediate containment and long-term actions exist where needed.
+- [ ] Every action maps to a causal factor/control gap.
+- [ ] Owners, due dates, dependencies, and acceptance criteria are clear.
+- [ ] `Implemented` and `Verified` are kept separate.
+- [ ] Residual risk has authorized acceptance.
 
-**Governance và verification:**
+**Governance and Verification:**
 
-- [ ] Review cadence được thiết lập.
-- [ ] Metrics leading/lagging được theo dõi.
-- [ ] Denominator/definition nhất quán.
-- [ ] Side effects được kiểm tra.
-- [ ] Runbook/standards/training được cập nhật.
-- [ ] Adoption được xác minh trên toàn scope.
-- [ ] Incident mới có trigger reopen/review.
-- [ ] Lessons được chia sẻ đúng audience.
+- [ ] Review cadence is established.
+- [ ] Leading and lagging indicators are tracked.
+- [ ] Denominators and definitions stay consistent.
+- [ ] Side effects are checked.
+- [ ] Runbooks, standards, and training are updated.
+- [ ] Adoption is verified across the entire scope.
+- [ ] New incidents trigger reopens or reviews.
+- [ ] Lessons are shared with the right audiences.
 
-## 28. Bài tập thực hành và gợi ý đáp án
+## 28. Practice Exercises and Suggested Answers
 
-### Bài tập A — Phân biệt recurrence và reopen
+### Exercise A — Distinguishing Recurrence and Reopen
 
-Một incident được đánh dấu Resolved. Sau 20 phút, cùng impact xuất hiện lại do mitigation không ổn định. Một tuần sau, một deployment mới gây cùng failure mode.
+An incident is marked Resolved. Twenty minutes later, the same impact returns because the mitigation was unstable. One week later, a new deployment triggers the same failure mode.
 
-**Yêu cầu:** Phân loại hai lần phát sinh.
+**Task:** Classify both occurrences.
 
-*Gợi ý đáp án:* Lần đầu có thể là reopen/continuation theo policy vì cùng incident window và mitigation chưa ổn định; lần sau là incident mới có liên quan/recurrence nếu lifecycle độc lập. Ghi rõ policy và liên kết records.
+*Suggested answer:* The first may be a reopen/continuation per policy since it falls in the same incident window with unstable mitigation; the second is a new related/recurring incident with an independent lifecycle. Document policy and link records.
 
-### Bài tập B — Grouping theo mechanism
+### Exercise B — Grouping by Mechanism
 
-Năm incident có symptom latency. Hai incident do connection pool exhaustion, một do DNS, một do query lock và một chưa rõ.
+Five incidents share a latency symptom: two from connection pool exhaustion, one from DNS, one from a query lock, and one unknown.
 
-**Yêu cầu:** Tạo family.
+**Task:** Form families.
 
-*Gợi ý đáp án:* Nhóm hai incident connection pool; DNS và query lock thành family riêng nếu có evidence; incident unknown giữ provisional/uncategorized và investigation owner. Không gộp cả năm.
+*Suggested answer:* Group the two connection-pool incidents; keep DNS and query lock in separate families if evidenced; leave the unknown incident provisional/uncategorized with an investigation owner. Do not lump all five together.
 
-### Bài tập C — Denominator
+### Exercise C — Denominators
 
-Incident count tăng từ 6 lên 9, nhưng traffic tăng gấp đôi và monitoring coverage tăng.
+Incident count rose from 6 to 9, while traffic doubled and monitoring coverage expanded.
 
-**Yêu cầu:** Nêu dữ liệu cần trước khi kết luận reliability giảm.
+**Task:** List data needed before concluding reliability fell.
 
-*Gợi ý đáp án:* Request/tenant exposure, incident definition, detection coverage, severity/impact, unique event count, time window và family distribution. Tính rate phù hợp, so sánh segment và customer impact.
+*Suggested answer:* Request/tenant exposure, incident definitions, detection coverage, severities/impact, unique event counts, time windows, and family distributions. Compute exposure-adjusted rates and compare segments and customer impact.
 
-### Bài tập D — Common-cause hypothesis
+### Exercise D — Common-Cause Hypothesis
 
-Checkout và Customer API cùng timeout khi identity dependency chậm.
+Checkout and Customer API both time out when the identity dependency slows down.
 
-**Yêu cầu:** Liệt kê evidence để xác minh shared cause.
+**Task:** List evidence needed to verify a shared cause.
 
-*Gợi ý đáp án:* Runtime traces, dependency metrics, connection pool, timeline, consumer configuration, comparison với unaffected services, retry behavior và change records. Không chỉ dựa vào cùng thời điểm.
+*Suggested answer:* Runtime traces, dependency metrics, connection pools, timelines, consumer configs, comparisons against unaffected services, retry behavior, and change records—never rely on timing coincidence alone.
 
-### Bài tập E — Near miss
+### Exercise E — Near Misses
 
-Certificate sắp hết hạn được phát hiện trong manual review; chưa có outage. Nhiều certificate khác không có owner rõ.
+An expiring certificate is caught during a manual review with no outage yet. Several other certificates lack clear owners.
 
-**Yêu cầu:** Có nên tạo systemic problem không?
+**Task:** Should a systemic problem be opened?
 
-*Gợi ý đáp án:* Có thể, vì common lifecycle control gap và blast radius tiềm tàng. Inventory, owner, expiry monitoring, rotation automation, test và residual risk review.
+*Suggested answer:* Yes, likely warranted given the shared lifecycle control gap and potential blast radius. Inventory certificates, assign owners, add expiry monitoring, automate rotation, test, and review residual risk.
 
-### Bài tập F — Action không hiệu quả
+### Exercise F — Ineffective Action
 
-Một action tăng capacity đã Verified, nhưng recurrence vẫn xảy ra do retry amplification.
+A capacity-increase action was marked Verified, yet recurrence continued due to retry amplification.
 
-**Yêu cầu:** Xử lý problem record.
+**Task:** How should the problem record be handled?
 
-*Gợi ý đáp án:* Giữ action capacity trong history; xác minh mechanism mới/cùng mechanism; thêm retry control action; review risk/portfolio và acceptance criteria; không xóa action cũ hoặc quy lỗi cá nhân.
+*Suggested answer:* Keep the capacity action in history; verify whether the mechanism is the same or new; add retry-control actions; review risks, portfolio, and acceptance criteria; never delete the old action or blame individuals.
 
-### Bài tập G — Prioritization
+### Exercise G — Prioritization
 
-Pattern A có 10 incident nhỏ/tháng; Pattern B có một incident có khả năng gây data corruption trên shared service.
+Pattern A causes 10 minor incidents/month; Pattern B caused one incident risking data corruption on a shared service.
 
-**Yêu cầu:** So sánh priority.
+**Task:** Compare priorities.
 
-*Gợi ý đáp án:* Không ưu tiên chỉ theo count. Pattern B có thể critical/high do impact, blast radius và data risk; Pattern A vẫn cần xử lý theo cumulative toil/customer effort. Dùng risk model và authority.
+*Suggested answer:* Never prioritize by count alone. Pattern B may be critical/high due to impact, blast radius, and data risk; Pattern A still merits attention for cumulative toil/customer effort. Apply your risk model and authority.
 
-### Bài tập H — Systemic remediation portfolio
+### Exercise H — Systemic Remediation Portfolio
 
-Một retry/pool saturation family xuất hiện ở ba service.
+A retry/pool-saturation family appears across three services.
 
-**Yêu cầu:** Tạo tối thiểu bốn actions thuộc các lớp khác nhau.
+**Task:** Propose at least four actions across different layers.
 
-*Gợi ý đáp án:* Shared retry standard; pool saturation alert; load/chaos exercise; runbook stop condition; platform owner/sponsor; adoption tracking theo service. Mỗi action có owner, due date, acceptance criteria và verifier.
+*Suggested answer:* Shared retry standard; pool-saturation alerts; load/chaos exercises; runbook stop conditions; platform owner/sponsor; service-by-service adoption tracking. Each action requires an owner, due date, acceptance criteria, and verifier.
 
-### Bài tập I — Diễn tập recurrence review
+### Exercise I — Recurrence Review Drill
 
-Chia nhóm thành Problem Owner, SRE, Service Owners, Platform/Dependency Owner, Support, Data/Security Reviewer, Sponsor và Scribe. Người hướng dẫn cung cấp:
+Divide into Problem Owner, SRE, Service Owners, Platform/Dependency Owner, Support, Data/Security Reviewer, Sponsor, and Scribe. Facilitator supplies:
 
-1. Ba incident Checkout timeout với severity khác nhau.
-2. Hai incident Customer API timeout cùng thời điểm.
-3. Một record là duplicate alert.
-4. Một incident cũ được reopen.
-5. Monitoring mới làm số incident tăng.
-6. Một near miss certificate expiry.
-7. Postmortem gắn tag “database” nhưng evidence chỉ ra retry amplification.
-8. Action tăng capacity đã Done nhưng recurrence vẫn xảy ra.
-9. Một shared dependency chưa có owner.
-10. Một incident low-frequency có data integrity risk cao.
-11. Hai service dùng taxonomy version khác nhau.
-12. Sponsor yêu cầu ưu tiên remediation trong quý.
+1. Three Checkout timeout incidents of varying severity.
+2. Two Customer API timeout incidents at the same timestamp.
+3. One record that is a duplicate alert.
+4. One reopened prior incident.
+5. New monitoring increasing incident counts.
+6. One certificate-expiry near miss.
+7. A postmortem tagged `database` whose evidence shows retry amplification.
+8. A Done capacity action followed by recurrence.
+9. One unowned shared dependency.
+10. One low-frequency incident carrying high data-integrity risk.
+11. Two services using different taxonomy versions.
+12. A sponsor requesting quarterly remediation prioritization.
 
-Nhóm phải:
-- Chuẩn hóa record và phân biệt event types.
-- Xây taxonomy/grouping.
-- Tính trend với denominator.
-- Xác minh common-cause hypotheses.
-- Xếp priority theo risk.
-- Tạo problem record và remediation portfolio.
-- Gán ownership/sponsor và acceptance criteria.
-- Chọn leading/lagging indicators.
-- Thiết lập review cadence và reopen triggers.
+The group must:
 
-**Tiêu chí đánh giá:** Không gộp theo symptom; không đếm trùng; trend có denominator; systemic hypothesis có evidence; risk priority hợp lý; action có owner/criteria; effectiveness được verify; residual risk minh bạch.
+- Standardize records and separate event types.
+- Build taxonomy/grouping.
+- Calculate exposure-adjusted trends.
+- Verify common-cause hypotheses.
+- Rank priorities by risk.
+- Create a problem record and remediation portfolio.
+- Assign owners/sponsors and acceptance criteria.
+- Choose leading/lagging indicators.
+- Set review cadences and reopen triggers.
 
-## 29. Câu hỏi ôn tập
+**Evaluation criteria:** No grouping by symptom; no double counting; trends include denominators; systemic hypotheses cite evidence; sound risk prioritization; actions carry owners/criteria; effectiveness verified; transparent residual risk.
 
-1. Vì sao cần tổng hợp incident thay vì chỉ xử lý từng record?
-2. Recurring incident khác reopened incident và related incident thế nào?
-3. Vì sao alert count không đồng nghĩa incident count?
-4. Những trường nào cần chuẩn hóa để so sánh incident?
-5. Symptom, mechanism, trigger, contributing factor và control gap khác nhau thế nào?
-6. Vì sao taxonomy cần definition, owner và version?
-7. Làm thế nào nhóm incident theo failure mode mà không gộp sai?
-8. Incident family khác problem record thế nào?
-9. Vì sao cần denominator khi phân tích recurrence?
-10. Detection/reporting bias có thể làm incident trend sai ra sao?
-11. Near miss đóng góp gì cho systemic analysis?
-12. Common-cause failure là gì?
-13. Làm thế nào kiểm tra shared dependency risk?
-14. Vì sao incident ít nhưng impact lớn vẫn có thể ưu tiên cao?
-15. Risk priority khác action priority thế nào?
-16. Một problem record cần những trường nào?
-17. Remediation portfolio gồm những lớp hành động nào?
-18. Làm sao tránh action “cải thiện monitoring” quá chung?
-19. Implemented khác Verified thế nào?
-20. Leading indicators và lagging indicators khác nhau ra sao?
-21. Làm thế nào phát hiện remediation có side effects?
-22. Review cadence cần những loại review nào?
-23. Khi nào nên mở hoặc đóng systemic problem?
-24. Postmortem không đổ lỗi cần tránh các hành vi nào khi tổng hợp recurrence?
-25. Làm sao chứng minh systemic risk đã giảm thay vì chỉ đếm action đã đóng?
+## 29. Review Questions
 
-**Kết quả mong đợi:** Người học có thể **tổng hợp sự cố lặp lại để xử lý vấn đề mang tính hệ thống** bằng cách chuẩn hóa record, phân biệt recurrence/reopen/related events, nhóm theo failure mode và causal factors, phân tích trend có denominator, xác minh common-cause hypotheses và ưu tiên theo risk. Các pattern được chuyển thành problem record và remediation portfolio có owner, sponsor, acceptance criteria, verification và residual-risk governance. Tổ chức theo dõi cả leading/lagging indicators, cập nhật runbook/standards và xác minh risk reduction trên toàn bộ service scope, thay vì chỉ đóng từng incident riêng lẻ.
+1. Why aggregate incidents rather than only handling individual records?
+2. How does a recurring incident differ from a reopened incident or related incident?
+3. Why does alert count not equal incident count?
+4. Which fields must be standardized to compare incidents?
+5. How do symptom, mechanism, trigger, contributing factor, and control gap differ?
+6. Why does a taxonomy need definitions, owners, and versions?
+7. How do you group incidents by failure mode without mis-merging?
+8. How does an incident family differ from a problem record?
+9. Why are denominators required when analyzing recurrence?
+10. How can detection and reporting biases distort incident trends?
+11. What do near misses contribute to systemic analysis?
+12. What is a common-cause failure?
+13. How do you verify shared-dependency risk?
+14. Why can an infrequent yet high-impact incident still carry high priority?
+15. How does risk priority differ from action priority?
+16. Which fields belong in a problem record?
+17. Which action layers make up a remediation portfolio?
+18. How do you avoid vague "improve monitoring" actions?
+19. How does `Implemented` differ from `Verified`?
+20. How do leading indicators differ from lagging indicators?
+21. How do you detect remediation side effects?
+22. Which review types belong in a review cadence?
+23. When should a systemic problem be opened or closed?
+24. Which behaviors must blameless postmortems avoid when aggregating recurrence?
+25. How do you prove systemic risk fell rather than merely counting closed actions?
+
+**Expected outcome:** Learners can **aggregate recurring incidents to address systemic issues** by standardizing records, separating recurring/reopened/related events, grouping by failure mode and causal factors, analyzing exposure-adjusted trends, verifying common-cause hypotheses, and prioritizing by risk. Patterns are turned into problem records and remediation portfolios with owners, sponsors, acceptance criteria, verification, and residual-risk governance. Organizations track leading and lagging indicators, update runbooks and standards, and verify risk reduction across the full service scope rather than merely closing one incident at a time.

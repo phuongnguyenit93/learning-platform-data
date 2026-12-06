@@ -1,39 +1,39 @@
-# Thao tác theo lô và kiểm tra kết quả từng mục
+# Batch Operations and Per-Item Result Inspection
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng Java có thể cần mã hóa hàng nghìn trường dữ liệu nhạy cảm khi nhập dữ liệu, di trú cơ sở dữ liệu, xoay vòng khóa hoặc xử lý thông điệp. Nếu mỗi mục tạo một HTTP request đến HashiCorp Vault, chi phí mạng và thời gian chờ có thể tăng đáng kể. Ngược lại, nếu gộp nhiều mục vào một request mà chỉ kiểm tra mã HTTP, chương trình dễ bỏ sót **một số mục đã thất bại**, hoặc bỏ mất những mục đã thành công khi cả request được gắn mã lỗi.
+A Java application may need to encrypt thousands of sensitive data fields during data ingestion, database migration, key rotation, or message processing. If every item triggers a separate HTTP request to HashiCorp Vault, network overhead and latency can rise dramatically. Conversely, if multiple items are combined into one request and the code only inspects the HTTP status code, the program can easily miss **specific items that failed**—or lose successful items when the overall request is flagged with an error code.
 
-Trong module **Spring Vault (SPRING_VAULT)**, ứng dụng Java dùng `VaultTemplate`/`VaultOperations`, authentication theo workload và Vault policy để truy cập các secrets engine. Bài này thuộc chương **Engine mở rộng**, giải thích cách thực hiện **thao tác theo lô và kiểm tra kết quả từng mục**, lấy **Transit batch API** làm ví dụ chính.
+In the **Spring Vault (SPRING_VAULT)** module, Java applications use `VaultTemplate`/`VaultOperations`, workload authentication, and Vault policies to access secrets engines. This lesson belongs to the **Extended Engines** chapter and explains how to perform **batch operations and inspect per-item results**, using the **Transit batch API** as the primary example.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-- Phân biệt API batch do engine cung cấp với việc Java tự lặp qua nhiều HTTP request.
-- Sử dụng `batch_input`, `batch_results` và `reference` trong Transit.
-- Xác định lỗi từng mục, lỗi toàn request và kết quả thành công một phần.
-- Gọi batch qua Spring Vault, ánh xạ chính xác kết quả với bản ghi nguồn.
-- Xử lý retry, phân quyền, giám sát, timeout và kiểm thử tích hợp một cách an toàn.
+- Distinguish engine-provided batch APIs from Java looping over multiple HTTP requests.
+- Use `batch_input`, `batch_results`, and `reference` in Transit.
+- Identify per-item errors, whole-request errors, and partial-success outcomes.
+- Invoke batches via Spring Vault and accurately correlate results back to source records.
+- Handle retries, authorization, monitoring, timeouts, and integration testing safely.
 
-## 2. Thao tác theo lô không có cùng ý nghĩa ở mọi engine
+## 2. Batch Operations Do Not Share the Same Meaning Across All Engines
 
-Vault có nhiều loại secrets engine. Không thể mặc định mọi endpoint hỗ trợ một trường chung `batch_input`. Phải đọc hợp đồng của từng API trước khi áp dụng.
+Vault has many kinds of secrets engines. You cannot assume every endpoint supports a generic `batch_input` field. Always read each API's contract before applying it.
 
-| Kiểu thực hiện | Cơ chế | Điểm cần chú ý |
+| Execution Style | Mechanism | Key Considerations |
 | --- | --- | --- |
-| **Batch API trong engine** | Một request chứa nhiều item và nhận nhiều kết quả | Có thể có lỗi trên từng item; cần kiểm tra response schema |
-| **Batch do ứng dụng tự điều phối** | Java gửi nhiều request đơn lẻ, có giới hạn song song | Mỗi request có status, timeout, lease và retry riêng |
-| **Workflow nhiều secrets engine** | Ví dụ đọc KV, mã hóa Transit rồi cấp PKI | Không tự có giao dịch nguyên tử giữa các engine |
-| **Batch cập nhật cơ sở dữ liệu** | JDBC batch sau khi gọi Vault | Thành công của Vault không bảo đảm DB đã commit |
+| **In-engine batch API** | One request carries multiple items and returns multiple results | Individual items may fail; inspect response schema carefully |
+| **Application-orchestrated batch** | Java sends multiple single requests with bounded concurrency | Each request has its own status, timeout, lease, and retry |
+| **Multi-engine workflow** | E.g., read KV, Transit-encrypt, then issue PKI | No automatic atomic transaction across engines |
+| **Batch database update** | JDBC batch after calling Vault | Vault success does not guarantee the DB committed |
 
-**Transit** hỗ trợ `batch_input` ở các endpoint như `encrypt`, `decrypt` và `rewrap`. Một số thao tác HMAC/chữ ký cũng hỗ trợ xử lý theo lô nhưng trường đầu vào và đầu ra khác nhau. Trong khi đó, **KV** không cung cấp cùng một API batch đa path tổng quát; nếu cần đọc nhiều secret, ứng dụng phải điều phối theo API tương ứng. **PKI** và **dynamic secrets** có thể tạo chứng thư, token/lease hoặc credential mới; khi tự gửi nhiều request, lỗi và retry phải xét riêng từng credential.
+**Transit** supports `batch_input` on endpoints such as `encrypt`, `decrypt`, and `rewrap`. Some HMAC/signing operations also support batching, though input and output fields differ. Meanwhile, **KV** does not provide an analogous generic multi-path batch API; to read multiple secrets, applications must orchestrate per the corresponding API. **PKI** and **dynamic secrets** can issue new certificates, tokens/leases, or credentials; when sending multiple requests yourself, errors and retries must be evaluated per individual credential.
 
-Bài này sử dụng Transit để làm rõ mô hình kết quả từng mục, sau đó rút ra nguyên tắc áp dụng rộng hơn.
+This lesson uses Transit to clarify the per-item result model and then generalizes the principles.
 
-## 3. Request và response batch của Transit
+## 3. Transit Batch Request and Response
 
-### 3.1. Gửi nhiều giá trị tới cùng một key
+### 3.1. Sending Multiple Values to the Same Key
 
-Giả sử quản trị viên đã bật Transit tại mount `transit` và tạo khóa `orders-pii`. Workload có policy gọi endpoint mã hóa. Request:
+Suppose an administrator has enabled Transit at mount `transit` and created the key `orders-pii`. The workload has a policy permitting calls to the encrypt endpoint. Request:
 
 ~~~http
 POST /v1/transit/encrypt/orders-pii
@@ -49,11 +49,11 @@ Content-Type: application/json
 }
 ~~~
 
-Mỗi `plaintext` là **Base64 của byte dữ liệu gốc**: ví dụ `YWxpY2U=` biểu diễn `alice`. Base64 chỉ là cách biểu diễn byte trong JSON, **không bảo mật dữ liệu**. Với dữ liệu văn bản, dùng UTF-8 nhất quán; với dữ liệu nhị phân, encode trực tiếp `byte[]`.
+Each `plaintext` is **Base64 of the raw input bytes**: for example, `YWxpY2U=` represents `alice`. Base64 is only a byte encoding for JSON; it **provides no data confidentiality**. For text data, use UTF-8 consistently; for binary data, Base64-encode `byte[]` directly.
 
-`reference` là mã do phía ứng dụng cung cấp, được Vault đưa vào kết quả tương ứng. Dùng mã bản ghi không nhạy cảm, duy nhất trong lô; không đưa email, token hay bản rõ vào reference.
+`reference` is an application-supplied identifier echoed by Vault in the corresponding result. Use non-sensitive record IDs unique within the batch; never put emails, tokens, or plaintexts into `reference`.
 
-Một response minh họa:
+An illustrative response:
 
 ~~~json
 {
@@ -67,35 +67,35 @@ Một response minh họa:
 }
 ~~~
 
-Các chuỗi `<A>`, `<B>`, `<C>` chỉ là placeholder, không phải ciphertext thật. Vault trả ciphertext dạng `vault:v1:...` (phiên bản key có thể khác).
+Strings `<A>`, `<B>`, and `<C>` are placeholders, not real ciphertexts. Vault returns ciphertexts formatted as `vault:v1:...` (the key version may differ).
 
-**Bất biến quan trọng:** Transit giữ **thứ tự** `batch_results` tương ứng với `batch_input`. Nếu dùng `reference`, kết quả cũng mang giá trị đó. Ứng dụng nên kiểm tra **độ dài mảng, thứ tự và reference**, sau đó mới ghi kết quả về đúng bản ghi. Nếu thiếu item, sai reference hoặc response hỏng, phải chặn việc cập nhật dữ liệu.
+**Critical invariant:** Transit preserves the **order** of `batch_results` matching `batch_input`. If `reference` is provided, each result carries it back. Applications should verify **array length, ordering, and `reference`** before writing results back to records. If items are missing, references mismatch, or the response is malformed, abort data updates.
 
-### 3.2. Một batch không phải transaction nguyên tử
+### 3.2. A Batch Is Not an Atomic Transaction
 
-Một batch có thể gồm mục thành công và mục lỗi, chẳng hạn một mục có Base64 sai hoặc thiếu `context` của khóa dẫn xuất. Không được coi một request là all-or-nothing. Phía Java cần phân loại **từng mục**, ngay cả khi toàn lô dùng chung một mã HTTP.
+A batch can contain both successful and failed items—for instance, one item having invalid Base64 or missing a derived key's `context`. Never treat a batch request as all-or-nothing. Java code must classify **each item individually**, even when the entire batch shares one HTTP status code.
 
 ~~~mermaid
 flowchart TD
-    A[Đọc các item cần xử lý] --> B[Chia lô theo key và thao tác]
-    B --> C[Gửi Vault batch_input]
-    C --> D{Nhận phản hồi có thể đọc?}
-    D -- Không/timeout --> U[UNKNOWN: đối soát request]
-    D -- Có --> E[Đọc data.batch_results]
-    E --> F[So khớp số lượng, vị trí, reference]
-    F --> G{Mỗi item trả gì?}
-    G -- ciphertext/plaintext hợp lệ --> H[SUCCEEDED: lưu item]
-    G -- error --> I[FAILED_INPUT: phân loại và xử lý]
-    G -- Thiếu/sai schema --> U
-    H --> J[Ghi trạng thái và metrics từng item]
+    A[Read items to process] --> B[Group batches by key and operation]
+    B --> C[Send Vault batch_input]
+    C --> D{Readable response received?}
+    D -- No/timeout --> U[UNKNOWN: reconcile request]
+    D -- Yes --> E[Read data.batch_results]
+    E --> F[Verify count, index, and reference]
+    F --> G{What did each item return?}
+    G -- valid ciphertext/plaintext --> H[SUCCEEDED: persist item]
+    G -- error --> I[FAILED_INPUT: classify and handle]
+    G -- Missing/malformed schema --> U
+    H --> J[Record per-item status and metrics]
     I --> J
 ~~~
 
-## 4. Kiểm tra kết quả và lỗi của từng phần tử
+## 4. Inspecting Per-Element Results and Errors
 
-### 4.1. Response thành công một phần
+### 4.1. Partial-Success Response
 
-Ví dụ mục thứ hai lỗi, nhưng mục thứ nhất và thứ ba đã có ciphertext:
+For example, the second item fails while the first and third receive ciphertexts:
 
 ~~~json
 {
@@ -118,11 +118,11 @@ Ví dụ mục thứ hai lỗi, nhưng mục thứ nhất và thứ ba đã có 
 }
 ~~~
 
-Thông điệp `invalid input` ở đây chỉ mang tính minh họa. Tên trường `error` là điểm cần kiểm tra; nội dung lỗi cụ thể có thể thay đổi theo phiên bản Vault. Với mục thành công, phải kiểm tra `ciphertext` là chuỗi hợp lệ. Với mục có `error`, không lưu ciphertext giả hoặc đánh dấu thành công.
+The message `invalid input` here is illustrative. The `error` field is what you must check; exact error strings may vary across Vault versions. For successful items, verify `ciphertext` is a valid string. For items containing `error`, never store a dummy ciphertext or mark them as succeeded.
 
-### 4.2. Phân biệt HTTP status và trạng thái mỗi item
+### 4.2. Distinguishing HTTP Status from Per-Item Status
 
-Trên các endpoint Transit hỗ trợ `partial_failure_response_code`, nếu chỉ một số item thất bại, **HTTP 400 có thể được trả theo mặc định**, mặc dù response chứa kết quả thành công của những item khác. Có thể yêu cầu một mã khác, ví dụ **207**, để xử lý partial failure:
+On Transit endpoints supporting `partial_failure_response_code`, if only some items fail, **HTTP 400 may be returned by default**, even though the response contains successful results for other items. You can request another status code, such as **207**, to handle partial failures:
 
 ~~~json
 {
@@ -135,33 +135,33 @@ Trên các endpoint Transit hỗ trợ `partial_failure_response_code`, nếu ch
 }
 ~~~
 
-Điều này **không** có nghĩa mọi lỗi sẽ nhận HTTP 207. Nếu tất cả phần tử lỗi, key/mount sai, token hết hạn, policy không cho phép hoặc request bị từ chối trước khi xử lý, Vault vẫn có thể trả mã lỗi HTTP thông thường.
+This **does not** mean every failure returns HTTP 207. If all items fail, the key/mount is wrong, the token expired, the policy denies access, or the request is rejected before processing, Vault can still return standard HTTP error status codes.
 
-| Quan sát | Điều có thể kết luận | Xử lý cần thiết |
+| Observation | What Can Be Concluded | Required Handling |
 | --- | --- | --- |
-| HTTP 2xx và mọi mục trong `batch_results` hợp lệ | Đã có kết quả từng mục theo response | Lưu các mục đã xác minh |
-| HTTP 207 và có cả `ciphertext`/`error` | Partial failure trên API có hỗ trợ mã này | Tách thành công/thất bại từng mục |
-| HTTP 400 nhưng body có `batch_results` | Có thể đã xử lý thành công một số mục | Đọc body trước khi quyết định retry |
-| HTTP 400/403/404 không có results hợp lệ | Lỗi ở mức request hoặc cấu hình | Không phán đoán trạng thái từng mục |
-| HTTP 429/5xx hoặc timeout | Hạ tầng lỗi hoặc trạng thái không chắc chắn | Giữ `UNKNOWN` và đối soát |
-| Thiếu item, sai reference hoặc response hỏng | Không thể ánh xạ an toàn | Không ghi kết quả vào DB |
+| HTTP 2xx and every entry in `batch_results` is valid | Per-item results obtained per response | Persist verified items |
+| HTTP 207 containing both `ciphertext`/`error` | Partial failure on an API supporting this status | Separate per-item successes and failures |
+| HTTP 400 yet body contains `batch_results` | Some items may have been processed successfully | Read body before deciding on retries |
+| HTTP 400/403/404 with no valid results | Request-level or configuration failure | Do not infer per-item completion states |
+| HTTP 429/5xx or timeout | Infrastructure failure or uncertain state | Keep as `UNKNOWN` and reconcile |
+| Missing items, reference mismatch, or corrupted response | Cannot map results safely | Do not write results to DB |
 
-**Lưu ý về Spring Vault:** nhiều HTTP client ném exception với status 400 trước khi code nghiệp vụ đọc response body. Do đó dùng `partial_failure_response_code=207` khi endpoint và phiên bản đã xác minh hỗ trợ, hoặc cấu hình cách đọc body lỗi phù hợp. Không được bắt exception rồi retry toàn lô mà không xem xét phần đã xử lý.
+**Spring Vault note:** many HTTP clients throw an exception on HTTP 400 before business code reads the response body. Therefore, use `partial_failure_response_code=207` where verified supported by the endpoint and version, or configure error-body reading appropriately. Never catch an exception and blindly retry the entire batch without checking what already succeeded.
 
-### 4.3. Lỗi đầu vào và lỗi toàn request
+### 4.3. Input Errors vs. Whole-Request Errors
 
-Một mục lỗi Base64 là tình huống khác hẳn token thiếu policy. Cách xử lý thường là:
+A single item with bad Base64 is completely different from a token lacking policy permissions. Typical handling:
 
-- **Lỗi input per item:** sửa input/context/ciphertext của đúng mục và retry mục đó nếu thích hợp.
-- **Lỗi auth, key hoặc mount:** dừng cả lô, kiểm tra workload authentication và cấu hình; không tự cấp quyền rộng hơn.
-- **Lỗi mạng/tải:** retry có backoff và giới hạn sau khi đánh giá trạng thái trước đó.
-- **Sai schema/ghép sai reference:** báo lỗi hợp đồng; đặc biệt cần tránh gán ciphertext của khách hàng này cho khách hàng khác.
+- **Per-item input error:** fix that item's input/context/ciphertext and retry only that item if appropriate.
+- **Auth, key, or mount error:** halt the entire batch, inspect workload authentication and configuration; never broaden permissions blindly.
+- **Network/load error:** retry with backoff and limits after evaluating prior state.
+- **Schema/reference mismatch:** raise a contract error; above all, prevent assigning one customer's ciphertext to another customer.
 
-## 5. Spring Vault: adapter mã hóa theo lô
+## 5. Spring Vault: Batch Encryption Adapter
 
-Ví dụ Java 17+ dùng `VaultOperations`, do `VaultTemplate` triển khai. Client phải được cấu hình TLS, endpoint HTTPS và `ClientAuthentication` theo workload. Phía Java truyền path **không có prefix `/v1/`**.
+Java 17+ example using `VaultOperations`, implemented by `VaultTemplate`. The client must be configured with TLS, HTTPS endpoint, and workload `ClientAuthentication`. Java passes paths **without the `/v1/` prefix**.
 
-### 5.1. Định nghĩa dữ liệu
+### 5.1. Data Definitions
 
 ~~~java
 package com.example.orders.crypto;
@@ -175,9 +175,9 @@ public record EncryptOutcome(
         String errorCategory) {}
 ~~~
 
-ID phải ổn định, duy nhất trong lô và không nhạy cảm. `errorCategory` là nhãn chuẩn hóa thay vì nguyên văn lỗi từ Vault.
+IDs must be stable, unique within the batch, and non-sensitive. `errorCategory` is a normalized label rather than a raw error string from Vault.
 
-### 5.2. Gửi batch và kiểm tra tất cả mục
+### 5.2. Sending the Batch and Validating Every Item
 
 ~~~java
 package com.example.orders.crypto;
@@ -234,8 +234,8 @@ public final class TransitBatchEncryptionService {
                     "plaintext", b64));
         }
 
-        // Endpoint Transit hỗ trợ trả HTTP 207 khi một phần thất bại.
-        // Lỗi toàn request vẫn có thể khiến Spring Vault throw.
+        // Transit endpoint supports returning HTTP 207 on partial failures.
+        // Request-level errors can still cause Spring Vault to throw.
         VaultResponse response = vault.write(
                 ENCRYPT_PATH,
                 Map.of(
@@ -286,25 +286,25 @@ public final class TransitBatchEncryptionService {
 }
 ~~~
 
-Phần quan trọng là **đối chiếu kích thước và reference trước khi trả kết quả**. Trong trường hợp `batch_results` không đúng cấu trúc, adapter ném exception, để tầng điều phối không vô tình ghi sai dữ liệu.
+The crucial part is **verifying size and `reference` before returning results**. If `batch_results` has an invalid structure, the adapter throws an exception so the orchestrating layer never accidentally persists mismatched data.
 
-Giới hạn 100 item chỉ là **ngưỡng ví dụ do ứng dụng lựa chọn**, không phải giới hạn mặc định của Vault. Trong production cần giới hạn cả **kích thước byte request** và số batch đồng thời.
+The limit of 100 items is only an **application-chosen example threshold**, not a default Vault limit. In production, bound both **request byte size** and concurrent batch count.
 
-Ví dụ cố ý chưa triển khai tầng retry/DB. Nếu HTTP 400 trả body partial failure, một cấu hình Spring Vault mặc định có thể ném exception; cần cơ chế đọc body lỗi của REST client hoặc dùng 207 theo API/version trước khi có thể phân loại từng item. Mọi ngoại lệ trước khi đọc kết quả phải được ghi nhận là trạng thái **chưa đủ bằng chứng**, không tự gán tất cả item thất bại.
+The retry/DB layers are intentionally omitted from this example. If HTTP 400 returns a partial-failure body, a default Spring Vault setup may throw an exception; you need either REST client error-body handling or 207 per API/version before classifying per item. Any exception before reading results must be recorded as **insufficient evidence**, never automatically marking all items as failed.
 
-### 5.3. Ghi kết quả vào cơ sở dữ liệu
+### 5.3. Writing Results to the Database
 
 ~~~java
 List<EncryptInput> items = List.of(
-        new EncryptInput("c101", "An"),
-        new EncryptInput("c102", "Bình"),
-        new EncryptInput("c103", "Chi"));
+        new EncryptInput("c101", "Alice"),
+        new EncryptInput("c102", "Bob"),
+        new EncryptInput("c103", "Carol"));
 
 List<EncryptOutcome> results = batchService.encryptBatch(items);
 
 for (EncryptOutcome result : results) {
     if (result.success()) {
-        // Chỉ cập nhật đúng bản ghi theo itemId.
+        // Update only the matching record by itemId.
         repository.saveEncryptedValue(
                 result.itemId(), result.ciphertext());
     } else {
@@ -314,11 +314,11 @@ for (EncryptOutcome result : results) {
 }
 ~~~
 
-Đây là phác thảo của tầng nghiệp vụ, `repository` là interface do ứng dụng tự xây dựng. Hãy dùng transaction/optimistic locking khi lưu để tránh ghi đè các cập nhật đồng thời. Nếu Vault đã trả thành công nhưng DB ghi lỗi, phải ghi nhận tình huống này để xử lý lại an toàn.
+This outlines the business layer, where `repository` is an application-defined interface. Use transactions/optimistic locking when saving to avoid overwriting concurrent updates. If Vault succeeded yet the DB write failed, record that state to recover safely.
 
-## 6. Các thao tác batch khác: decrypt, rewrap, HMAC
+## 6. Other Batch Operations: Decrypt, Rewrap, HMAC
 
-Với **batch decrypt**, request dùng field `ciphertext`:
+For **batch decrypt**, the request uses the `ciphertext` field:
 
 ~~~json
 {
@@ -330,22 +330,22 @@ Với **batch decrypt**, request dùng field `ciphertext`:
 }
 ~~~
 
-Endpoint là `POST /v1/transit/decrypt/orders-pii`. Kết quả thành công trong `batch_results[i].plaintext` là Base64 của byte đã giải mã. Chỉ chuyển sang UTF-8 nếu dữ liệu ban đầu thật sự là văn bản. Không trả chuỗi rỗng cho item lỗi.
+The endpoint is `POST /v1/transit/decrypt/orders-pii`. Successful items in `batch_results[i].plaintext` hold Base64 of the decrypted bytes. Convert to UTF-8 only if the original data was genuinely text. Never return an empty string for a failed item.
 
-Với **batch rewrap**, endpoint `POST /v1/transit/rewrap/orders-pii` nhận ciphertext cũ và trả ciphertext mới theo key version đang được sử dụng. Vault xử lý giải mã/mã hóa lại nội bộ; response rewrap không đưa plaintext về ứng dụng. Một job migration có thể chỉ cần quyền `rewrap` rồi ghi ciphertext mới bằng optimistic locking.
+For **batch rewrap**, `POST /v1/transit/rewrap/orders-pii` accepts old ciphertexts and returns new ciphertexts encrypted under the current key version. Vault performs decryption/re-encryption internally; the rewrap response never returns plaintext to the application. A migration job may need only `rewrap` permission and persist new ciphertexts using optimistic locking.
 
-| API | Input mỗi mục | Output thành công | Quyền Vault tối thiểu |
+| API | Per-Item Input | Success Output | Minimum Vault Permission |
 | --- | --- | --- | --- |
-| `transit/encrypt/orders-pii` | `plaintext` Base64 | `ciphertext` | `update` trên encrypt |
-| `transit/decrypt/orders-pii` | `ciphertext` | `plaintext` Base64 | `update` trên decrypt |
-| `transit/rewrap/orders-pii` | `ciphertext` cũ | `ciphertext` mới | `update` trên rewrap |
-| Transit HMAC/sign | `input` Base64 và tham số riêng | `hmac` hoặc `signature` | Quyền tương ứng endpoint |
+| `transit/encrypt/orders-pii` | Base64 `plaintext` | `ciphertext` | `update` on encrypt |
+| `transit/decrypt/orders-pii` | `ciphertext` | Base64 `plaintext` | `update` on decrypt |
+| `transit/rewrap/orders-pii` | old `ciphertext` | new `ciphertext` | `update` on rewrap |
+| Transit HMAC/sign | Base64 `input` and specific params | `hmac` or `signature` | Corresponding endpoint permission |
 
-Không được xem kết quả HMAC/sign như ciphertext, cũng không suy luận mọi endpoint cùng hỗ trợ các tham số giống nhau. Với **derived keys**, từng mục phải cung cấp `context` Base64 đúng với dữ liệu đã mã hóa. Nếu dùng **convergent encryption**, cần đánh giá rủi ro rò rỉ thông tin về các giá trị trùng nhau và yêu cầu nonce riêng; không bật chế độ này chỉ để tiện tìm kiếm dữ liệu.
+Never treat HMAC/sign outputs as ciphertexts, and do not assume all endpoints support identical parameters. For **derived keys**, every item must pass the exact Base64 `context` used during encryption. If using **convergent encryption**, assess leakage risks for duplicate values and require distinct nonces; never enable this mode merely to make data searchable.
 
-## 7. Phân quyền và danh tính workload
+## 7. Authorization and Workload Identity
 
-Batch vẫn chịu kiểm soát của Vault policy. Job chỉ mã hóa nên có quyền tối thiểu:
+Batches remain subject to Vault policies. An encrypt-only job should receive minimal permission:
 
 ~~~hcl
 path "transit/encrypt/orders-pii" {
@@ -353,7 +353,7 @@ path "transit/encrypt/orders-pii" {
 }
 ~~~
 
-Job chỉ rewrap dùng policy riêng:
+A rewrap-only job uses a separate policy:
 
 ~~~hcl
 path "transit/rewrap/orders-pii" {
@@ -361,102 +361,102 @@ path "transit/rewrap/orders-pii" {
 }
 ~~~
 
-Một job mã hóa không cần quyền quản lý `transit/keys/*` và không cần quyền decrypt nếu không có nghiệp vụ giải mã. Trong Kubernetes, dùng danh tính ServiceAccount và Kubernetes auth role để cấp token Vault theo workload; trong các môi trường khác cân nhắc AppRole hoặc JWT/OIDC. Không hardcode token root hoặc để token trong log/CI artifact.
+An encryption job does not need permission to manage `transit/keys/*` and does not need decrypt permission unless business logic requires decryption. On Kubernetes, use ServiceAccount identities and a Kubernetes auth role to issue workload Vault tokens; in other environments, consider AppRole or JWT/OIDC. Never hardcode root tokens or expose tokens in logs or CI artifacts.
 
-**TTL của Vault authentication token** quyết định khi nào workload được gọi Vault. Nó khác với key version Transit và **lease của dynamic secrets** ở các engine khác. Với job chạy dài, cần quản lý token renewal/re-login và phân loại 403 là lỗi quyền/xác thực ở **mức request**.
+The **TTL of the Vault authentication token** governs when the workload may call Vault. It is distinct from Transit key versions and **dynamic secret leases** in other engines. For long-running jobs, manage token renewal/re-login and classify HTTP 403 as a **request-level** auth/permission failure.
 
-## 8. Retry theo mục và trạng thái nhất quán
+## 8. Per-Item Retries and Consistent State
 
-### 8.1. Không retry cả batch mà bỏ qua kết quả cũ
+### 8.1. Never Retry the Whole Batch While Discarding Prior Results
 
-Transit encrypt mặc định dùng nonce ngẫu nhiên, nên mã hóa cùng plaintext hai lần có thể tạo **ciphertext khác nhau**. Retry tùy tiện có thể ghi đè ciphertext trước đó và gây mất vết audit. Với API PKI hoặc cấp dynamic credential, retry còn có thể tạo nhiều chứng thư/lease. Vì vậy phải xét **tác dụng phụ của từng API**, không dùng chung một quy tắc retry mù cho tất cả engine.
+Transit encryption uses random nonces by default, so encrypting the same plaintext twice can yield **different ciphertexts**. Blind retries can overwrite previously stored ciphertexts and break audit trails. For PKI or dynamic credential APIs, retries can even create duplicate certificates or leases. Always consider **each API's side effects** rather than applying a blind shared retry rule across all engines.
 
-Nên lưu trạng thái theo `jobId` + `itemId`:
+Persist state keyed by `jobId` + `itemId`:
 
-| Trạng thái | Ý nghĩa | Bước tiếp theo |
+| State | Meaning | Next Step |
 | --- | --- | --- |
-| `PENDING` | Chưa gửi | Chọn vào batch |
-| `IN_FLIGHT` | Đã gửi, đang chờ | Ngăn worker khác xử lý trùng |
-| `SUCCEEDED` | Có kết quả hợp lệ và đã lưu | Không xử lý lại nếu không có yêu cầu mới |
-| `FAILED_INPUT` | Lỗi dữ liệu của mục | Sửa input, chỉ thử lại mục tương ứng |
-| `FAILED_AUTH_OR_CONFIG` | Lỗi policy/key/mount của request | Dừng job, sửa cấu hình |
-| `UNKNOWN` | Timeout hoặc không có kết quả đáng tin | Đối soát trước khi retry |
-| `PERSIST_FAILED` | Vault trả thành công, DB chưa lưu | Khôi phục kết quả hoặc xử lý lại có điều kiện |
+| `PENDING` | Not yet sent | Pick into a batch |
+| `IN_FLIGHT` | Sent, awaiting response | Prevent duplicate processing by other workers |
+| `SUCCEEDED` | Valid result received and persisted | Do not reprocess unless newly requested |
+| `FAILED_INPUT` | Per-item data error | Fix input and retry only that item |
+| `FAILED_AUTH_OR_CONFIG` | Request-level policy/key/mount error | Stop job and fix configuration |
+| `UNKNOWN` | Timeout or untrusted response | Reconcile before retrying |
+| `PERSIST_FAILED` | Vault succeeded, DB save failed | Recover result or reprocess conditionally |
 
-Ví dụ job đã encrypt 90/100 mục, 10 mục sai Base64. Chỉ 10 mục cần sửa rồi gửi lại, không cần gộp 90 mục thành công vào batch mới. Nếu timeout trước khi nhận response, không biết chắc Vault đã hoàn thành mục nào: với encrypt có thể lập kế hoạch tính lại có kiểm soát và không ghi đè sai; với thao tác sinh lease/certificate cần quy trình đối soát nghiêm ngặt hơn.
+For example, a job encrypts 90/100 items while 10 items have bad Base64. Only those 10 items need fixing and resending—never bundle the 90 already-succeeded items into the new batch. If a timeout occurs before receiving the response, you do not know which items Vault completed: for encryption, plan controlled recomputation without corrupting overwrites; for operations that issue leases/certificates, enforce stricter reconciliation.
 
-### 8.2. Ánh xạ kết quả là yêu cầu an toàn dữ liệu
+### 8.2. Result Correlation Is a Data-Safety Requirement
 
-Nếu lô chứa dữ liệu của nhiều khách hàng, gán ciphertext sai khách hàng là lỗi nghiêm trọng dù Vault đã mã hóa đúng. Phải:
+If a batch mixes data from multiple customers, assigning a ciphertext to the wrong customer is a severe bug even though Vault encrypted properly. You must:
 
-1. Tạo ID duy nhất không nhạy cảm cho mỗi mục, lưu cùng trạng thái job.
-2. So khớp số lượng, index và reference của response.
-3. Chặn cập nhật DB nếu response thiếu/méo hoặc bị gán sai.
-4. Dùng version check hoặc compare-and-set khi cập nhật bản ghi.
-5. Tránh lưu plaintext trong bảng staging, log hoặc metadata của job.
+1. Generate a unique, non-sensitive ID per item and persist it with job state.
+2. Match response length, index, and `reference`.
+3. Block DB updates if the response is missing, malformed, or mismatched.
+4. Use version checks or compare-and-set when updating records.
+5. Avoid storing plaintext in staging tables, logs, or job metadata.
 
-## 9. Kích thước batch, timeout và giới hạn tài nguyên
+## 9. Batch Size, Timeouts, and Resource Limits
 
-Một batch rất lớn có thể làm tăng độ trễ, kích thước body, bộ nhớ và thời gian một request chiếm tài nguyên Vault. Việc chọn batch size cần đo bằng dữ liệu thật.
+Very large batches increase latency, payload size, memory consumption, and the duration a single request occupies Vault resources. Choose batch sizes based on measurements with realistic data.
 
-- **Giới hạn theo byte và số mục**: tính cả Base64/JSON overhead; không giả định Vault chấp nhận mọi kích thước.
-- **Nhóm theo key/operation**: một request `transit/encrypt/orders-pii` xử lý một key, không trộn item của key khác.
-- **Backpressure**: giới hạn số batch song song, tránh làm Vault hoặc DB quá tải.
-- **Timeout thực tế**: đo p50/p95/p99 theo kích thước batch, đặt timeout theo SLA và xử lý kết quả không xác định.
-- **Không lộ dữ liệu**: plaintext, SecretID, token, private key không được ghi vào metrics label, URL, log hoặc exception trả ra ngoài.
-- **Đối với payload lớn**: cân nhắc envelope encryption với data encryption key, thay vì gửi lượng lớn dữ liệu qua Transit request.
+- **Bound by bytes and item count**: include Base64/JSON overhead; never assume Vault accepts arbitrarily large bodies.
+- **Group by key/operation**: a single `transit/encrypt/orders-pii` call targets one key; never mix items for different keys.
+- **Backpressure**: cap concurrent batches to avoid overloading Vault or the DB.
+- **Realistic timeouts**: measure p50/p95/p99 across batch sizes, set timeouts per SLA, and handle indeterminate outcomes.
+- **No data leakage**: plaintexts, SecretIDs, tokens, and private keys must never appear in metric labels, URLs, logs, or external exceptions.
+- **For large payloads**: consider envelope encryption with a data encryption key rather than pushing huge payloads directly through Transit requests.
 
-## 10. Metrics, audit và chẩn đoán
+## 10. Metrics, Auditing, and Diagnostics
 
-Cần theo dõi **hai tầng**: request-level và item-level. Một request có một item lỗi và 99 item thành công không nên bị biến thành “100 item thất bại”.
+Monitor at **two levels**: request-level and item-level. One request with 1 failed item and 99 successful items must never be reported as "100 failed items."
 
-| Chỉ số gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 | --- | --- |
-| `vault_batch_requests_total` | Số request theo engine, operation, HTTP status |
-| `vault_batch_items_total` | Số item theo SUCCEEDED/FAILED_INPUT/UNKNOWN |
-| `vault_batch_partial_failures_total` | Số batch có cả thành công và lỗi |
-| `vault_batch_size` | Số mục trong lô |
+| `vault_batch_requests_total` | Request count by engine, operation, and HTTP status |
+| `vault_batch_items_total` | Item count by SUCCEEDED/FAILED_INPUT/UNKNOWN |
+| `vault_batch_partial_failures_total` | Batches containing both successes and failures |
+| `vault_batch_size` | Number of items per batch |
 | `vault_batch_latency_seconds` | p50/p95/p99 latency |
-| `vault_batch_retries_total` | Retry theo nguyên nhân |
-| `vault_auth_errors_total` | Lỗi token/policy ở mức request |
+| `vault_batch_retries_total` | Retries by cause |
+| `vault_auth_errors_total` | Request-level token/policy errors |
 
-Đây là tên metric đề xuất của ứng dụng, không phải metric mặc định của Vault. Tránh đưa `itemId`, token hoặc ciphertext vào metrics label vì rò rỉ và cardinality cao.
+These are suggested application metric names, not built-in Vault metrics. Never put `itemId`, tokens, or ciphertexts into metric labels due to data leakage and high cardinality.
 
-Các lỗi thường gặp:
+Common errors:
 
-- **400**: dữ liệu sai; với Transit batch có thể có partial results trong body.
-- **403**: workload thiếu quyền, token hết hạn hoặc role sai.
-- **404**: mount/key/endpoint sai.
-- **429/5xx**: rate limiting hoặc Vault/hạ tầng trục trặc, cần retry hữu hạn.
-- **Timeout**: trạng thái request chưa rõ, không coi mặc nhiên tất cả chưa xử lý.
-- **Schema/reference mismatch**: rủi ro ghi sai dữ liệu, cần báo lỗi và dừng ghi DB.
+- **400**: invalid input; with Transit batches, partial results may exist in the body.
+- **403**: workload lacks permission, expired token, or wrong role.
+- **404**: wrong mount, key, or endpoint.
+- **429/5xx**: rate limiting or Vault/infra disruption; requires bounded retries.
+- **Timeout**: request outcome indeterminate; never assume nothing was processed.
+- **Schema/reference mismatch**: risk of data corruption; raise an error and halt DB writes.
 
-Đối chiếu sự kiện từ audit Vault và log ứng dụng theo `jobId`, timestamp và loại operation; không cần log request chứa plaintext. Thời gian sống token, lease và giới hạn key rotation phải được giám sát riêng.
+Correlate Vault audit events and application logs by `jobId`, timestamp, and operation type; there is no need to log plaintext-bearing requests. Token lifetimes, leases, and key rotation limits must be monitored separately.
 
-## 11. Kiểm thử tích hợp và tình huống lỗi
+## 11. Integration Testing and Failure Scenarios
 
-Unit test có thể kiểm tra mapping và state machine, nhưng phải có **integration test với Vault test cô lập** để kiểm tra hợp đồng batch thực và policy. Không dùng credential production trong test.
+Unit tests can verify mapping and state machines, but **integration tests against an isolated test Vault** are essential to verify actual batch contracts and policies. Never use production credentials in tests.
 
-Các tình huống cần kiểm chứng:
+Scenarios to verify:
 
-1. **Tất cả mục hợp lệ**: gửi ba chuỗi Unicode, nhận ba ciphertext, reference đúng và decrypt round-trip chính xác.
-2. **Một mục lỗi**: chèn một Base64 không hợp lệ giữa hai item hợp lệ, kiểm tra per-item error và các item khác vẫn thành công.
-3. **Partial HTTP status**: xác minh hành vi mặc định 400 và khi đặt `partial_failure_response_code=207` trên phiên bản Vault đang dùng.
-4. **Tất cả mục lỗi**: bảo đảm code không xem request là thành công chỉ do đã chỉ định 207.
-5. **Sai quyền**: token chỉ encrypt không được decrypt hoặc rewrap.
-6. **Rotation và rewrap**: encrypt ở key version cũ, rotate, batch rewrap, decrypt vẫn đúng.
-7. **Sai reference/độ dài**: dùng fake response để kiểm tra mapper từ chối và không lưu sai dữ liệu.
-8. **Timeout và DB write failure**: đánh dấu UNKNOWN hoặc PERSIST_FAILED, không tự làm mất kết quả cũ.
-9. **Load test**: đo batch size, throughput, concurrency và latency trong Vault test.
+1. **All items valid**: send three Unicode strings, receive three ciphertexts, verify references and accurate decrypt round-trip.
+2. **One bad item**: place invalid Base64 between two valid items; confirm per-item error while the other items still succeed.
+3. **Partial HTTP status**: verify default 400 behavior and `partial_failure_response_code=207` on your Vault version.
+4. **All items invalid**: ensure code does not treat the request as successful merely because 207 was specified.
+5. **Insufficient permissions**: an encrypt-only token cannot call decrypt or rewrap.
+6. **Rotation and rewrap**: encrypt under an old key version, rotate, batch-rewrap, and verify decryption still succeeds.
+7. **Reference/length mismatch**: use a synthetic response to confirm the mapper rejects it and writes no corrupted data.
+8. **Timeout and DB write failure**: mark `UNKNOWN` or `PERSIST_FAILED` without wiping previously succeeded results.
+9. **Load test**: measure batch size, throughput, concurrency, and latency against test Vault.
 
-Phác thảo JUnit 5 + AssertJ:
+JUnit 5 + AssertJ sketch:
 
 ~~~java
 @Test
 void batchEncryptPreservesReferences() {
     List<EncryptInput> inputs = List.of(
-            new EncryptInput("row-a", "Xin chào"),
-            new EncryptInput("row-b", "Dữ liệu"));
+            new EncryptInput("row-a", "Hello"),
+            new EncryptInput("row-b", "Data"));
 
     List<EncryptOutcome> results = batchService.encryptBatch(inputs);
 
@@ -470,35 +470,35 @@ void batchEncryptPreservesReferences() {
 }
 ~~~
 
-Đây là phần test mẫu; bean Spring Vault, khóa test và fixture Vault phải được dự án cung cấp. Test quan trọng nhất cho chủ đề là **một item lỗi nhưng các item hợp lệ vẫn ghép đúng kết quả**.
+This is a test sketch; Spring Vault beans, test keys, and Vault fixtures must be supplied by the project. The most critical test for this topic is **one item failing while valid items still map cleanly to their results**.
 
-## 12. Bài thực hành: mã hóa danh sách khách hàng
+## 12. Practice Exercise: Encrypting a Customer List
 
-**Bối cảnh:** job Java cần mã hóa trường thông tin cá nhân của 5.000 khách hàng trước khi ghi vào kho dữ liệu mới.
+**Context:** a Java job needs to encrypt a personal data field for 5,000 customers before writing to a new data store.
 
-1. Trong Vault test, tạo Transit key `orders-pii` và workload policy chỉ cho phép encrypt.
-2. Lấy 20 bản ghi test, tạo `reference` ổn định và chia thành batch nhỏ.
-3. Gọi Spring Vault với `batch_input` và cấu hình mã partial failure có kiểm chứng.
-4. Chèn một giá trị Base64 lỗi trong request test thủ công; xác minh cả HTTP status và `batch_results`.
-5. Ghi ciphertext của những mục thành công theo ID; giữ riêng những item thất bại để sửa dữ liệu.
-6. Giả lập lỗi 403, timeout, reference trùng và lỗi DB khi lưu; xác minh job xử lý an toàn.
-7. Đo throughput, latency và tỷ lệ lỗi khi thay đổi kích thước batch, không log plaintext.
+1. In test Vault, create Transit key `orders-pii` and a workload policy permitting only encrypt.
+2. Take 20 test records, generate stable `reference` values, and split into small batches.
+3. Call Spring Vault with `batch_input` and verify the partial-failure status code setting.
+4. Inject one invalid Base64 value in a manual test request; inspect both the HTTP status and `batch_results`.
+5. Persist ciphertexts of successful items by ID; isolate failed items for data remediation.
+6. Simulate 403 errors, timeouts, duplicate references, and DB save errors; verify safe job handling.
+7. Measure throughput, latency, and error rates as batch size varies without logging plaintext.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao một batch HTTP 400 vẫn có thể chứa các item đã mã hóa thành công?
-2. Vì sao phải kiểm tra cả index và `reference`?
-3. Khi một item có `error`, có nên đánh dấu toàn bộ batch thất bại không?
-4. `partial_failure_response_code=207` giải quyết vấn đề gì và không giải quyết vấn đề gì?
-5. Vì sao batch Transit không bảo đảm cập nhật DB nguyên tử?
-6. Vì sao policy encrypt và policy decrypt nên tách riêng?
-7. Khi timeout, thông tin nào quyết định retry có an toàn không?
-8. Vì sao không thể mặc định KV, PKI hay dynamic secrets có API batch giống Transit?
+1. Why can an HTTP 400 batch response still contain successfully encrypted items?
+2. Why should you check both index and `reference`?
+3. When one item reports `error`, should you mark the entire batch as failed?
+4. What does `partial_failure_response_code=207` solve, and what does it not solve?
+5. Why does a Transit batch not guarantee atomic DB updates?
+6. Why should encrypt and decrypt policies be separated?
+7. Upon a timeout, what information determines whether retrying is safe?
+8. Why can't you assume KV, PKI, or dynamic secrets share Transit's batch API?
 
-## 13. Tổng kết
+## 13. Summary
 
-**Thao tác theo lô** làm giảm số HTTP request đến Vault nhưng đòi hỏi kiểm tra **đến từng phần tử**. Với Transit, `batch_input` chứa các mục cần xử lý, `batch_results` phản hồi theo thứ tự, `reference` hỗ trợ ghép kết quả và `error` đánh dấu mục lỗi. HTTP status, kể cả 207 hoặc 400, không thay thế việc đọc từng phần tử.
+**Batch operations** reduce HTTP round trips to Vault, yet demand **per-element result inspection**. In Transit, `batch_input` carries items to process, `batch_results` responds in order, `reference` aids correlation, and `error` flags failed items. HTTP status codes—even 207 or 400—never replace reading every element.
 
-Trong **Spring Vault**, dùng `VaultTemplate`/`VaultOperations` với authentication theo workload, policy tối thiểu, kiểm tra schema và reference, retry có chọn lọc, trạng thái UNKNOWN và integration test. Khi mở rộng sang engine khác, luôn đối chiếu lại hợp đồng của endpoint và vòng đời token/lease/secret tương ứng.
+In **Spring Vault**, use `VaultTemplate`/`VaultOperations` with workload authentication, least-privilege policies, schema and reference verification, selective retries, `UNKNOWN` state tracking, and integration tests. When extending to other engines, always verify each endpoint's contract and corresponding token/lease/secret lifecycle.
 
-**Tài liệu API:** [HashiCorp Vault Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit). Đối chiếu `batch_input`, `batch_results` và `partial_failure_response_code` theo phiên bản Vault đang triển khai.
+**API Reference:** [HashiCorp Vault Transit HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/transit). Verify `batch_input`, `batch_results`, and `partial_failure_response_code` against your deployed Vault version.

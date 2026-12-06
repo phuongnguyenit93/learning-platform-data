@@ -1,99 +1,99 @@
-# Hot partition, key lệch và cách phân tán tải
+# Hot Partitions, Skewed Keys, and Load Distribution Strategies
 
-Trong Kafka, topic được chia thành các partition để producer có thể ghi song song và consumer group có thể xử lý song song. Nhưng việc tạo nhiều partition không tự động làm tải phân bố đều. Nếu phần lớn sự kiện mang cùng một key, partitioner sẽ thường định tuyến chúng về cùng một partition. Partition đó có thể trở thành **hot partition**: tốc độ ghi, dung lượng dữ liệu hoặc lượng công việc xử lý cao hơn đáng kể so với các partition còn lại.
+In Kafka, a topic is split into partitions so producers can write in parallel and consumer groups can process in parallel. However, creating many partitions does not automatically distribute load evenly. If most events carry the same key, the partitioner will consistently route them to the same partition. That partition can become a **hot partition**: write rate, data volume, or processing workload is significantly higher than on the remaining partitions.
 
-Hiện tượng này thường xuất hiện khi một tenant lớn, một tài khoản phổ biến, một sản phẩm bán chạy hoặc một thiết bị gửi dữ liệu với tần suất vượt xa phần còn lại. Muốn xử lý đúng, cần phân biệt nguyên nhân lệch tải, hiểu yêu cầu ordering của nghiệp vụ và chọn cách phân vùng phù hợp. Trong hệ thống event streaming với Apache Kafka và Java/Spring Kafka, thiết kế key là quyết định kiến trúc ảnh hưởng trực tiếp đến thông lượng, độ trễ và khả năng mở rộng.
+This phenomenon commonly appears when one large tenant, popular account, top-selling product, or chatty device emits data far more frequently than the rest. Handling it properly requires distinguishing the cause of load skew, understanding business ordering requirements, and choosing an appropriate partitioning strategy. In event streaming systems using Apache Kafka and Java/Spring Kafka, key design is an architectural decision that directly impacts throughput, latency, and scalability.
 
-## 1. Hot partition là gì?
+## 1. What Is a Hot Partition?
 
-Một partition được xem là nóng khi nó nhận hoặc phục vụ tải cao hơn đáng kể so với các partition khác trong cùng topic. Tải có thể được đo theo nhiều cách:
+A partition is considered hot when it receives or serves significantly higher load than other partitions in the same topic. Load can be measured in several ways:
 
-- Số record ghi vào mỗi giây.
-- Số byte ghi vào mỗi giây.
-- Dung lượng log tăng theo thời gian.
-- Tốc độ fetch và lượng dữ liệu consumer phải xử lý.
-- Consumer lag và thời gian xử lý record.
+- Records written per second.
+- Bytes written per second.
+- Log storage growth over time.
+- Fetch rate and data volume consumers must process.
+- Consumer lag and record processing time.
 
-Không nên chỉ đếm record. Một partition nhận 1.000 record/giây với payload 1 KB có thể nhẹ hơn partition nhận 500 record/giây với payload 100 KB. Hãy theo dõi cả record rate và byte rate.
+Do not count only records. A partition receiving 1,000 records/second with 1 KB payloads can be lighter than a partition receiving 500 records/second with 100 KB payloads. Track both record rate and byte rate.
 
-Ví dụ topic `orders` có 4 partition. Một tenant lớn chiếm 70% tổng sự kiện và producer dùng `tenantId` làm key. Tất cả sự kiện của tenant đó được gửi đến cùng một partition. Ba partition còn lại có thể tương đối nhàn rỗi trong khi partition chứa tenant lớn tăng lag liên tục.
+For example, suppose topic `orders` has 4 partitions. One large tenant accounts for 70% of total events and the producer uses `tenantId` as the key. All events for that tenant go to the same partition. The other three partitions remain relatively idle while the partition holding the large tenant accumulates rising lag.
 
 ```mermaid
 flowchart TB
-    P[Producer gửi sự kiện] --> K{Key = tenantId}
+    P[Producer sends events] --> K{Key = tenantId}
     K -->|tenant-small-A| A[Partition 0]
     K -->|tenant-small-B| B[Partition 1]
     K -->|tenant-small-C| C[Partition 2]
     K -->|tenant-large| D[Partition 3 - HOT]
-    A --> CA[Consumer xử lý bình thường]
-    B --> CB[Consumer xử lý bình thường]
-    C --> CC[Consumer xử lý bình thường]
-    D --> CD[Consumer chậm, lag tăng]
+    A --> CA[Consumer processes normally]
+    B --> CB[Consumer processes normally]
+    C --> CC[Consumer processes normally]
+    D --> CD[Consumer slows down, lag rises]
 ```
 
-Hot partition không nhất thiết có nghĩa broker bị lỗi. Nó là dấu hiệu tải không cân bằng. Nếu kéo dài, partition nóng có thể làm tăng độ trễ producer, consumer lag, thời gian phục hồi và áp lực đĩa/mạng trên broker đang làm leader.
+A hot partition does not necessarily mean a broker is broken. It is a symptom of imbalanced load. Left unaddressed, a hot partition can increase producer latency, consumer lag, recovery times, and disk/network pressure on the leader broker.
 
-## 2. Phân biệt key skew, partition skew và broker skew
+## 2. Distinguishing Key Skew, Partition Skew, and Broker Skew
 
-Ba khái niệm liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Hiện tượng | Biểu hiện | Nguyên nhân thường gặp |
+| Phenomenon | Symptom | Common Causes |
 | --- | --- | --- |
-| Key skew | Một vài key có tần suất xuất hiện vượt xa các key khác. | Một tenant, account, device hoặc product tạo nhiều sự kiện. |
-| Partition skew | Một hoặc vài partition có record rate/byte rate cao hơn phần còn lại. | Key skew, chỉ định partition trực tiếp, partitioner tùy chỉnh hoặc dữ liệu phân phối không đều. |
-| Broker skew | Một broker chịu nhiều traffic, request hoặc dung lượng hơn các broker khác. | Leader của nhiều partition nóng nằm trên cùng broker, replica phân bố lệch hoặc tài nguyên broker không đồng đều. |
+| Key skew | A few keys appear far more frequently than others. | One tenant, account, device, or product generates high event volume. |
+| Partition skew | One or a few partitions show higher record/byte rates than the rest. | Key skew, explicit partition assignment, custom partitioner, or unevenly distributed data. |
+| Broker skew | One broker carries more traffic, requests, or disk usage than other brokers. | Leaders of multiple hot partitions sit on the same broker, imbalanced replicas, or uneven broker resources. |
 
-Một key có lưu lượng cao thường làm nóng partition mà key đó ánh xạ tới. Nhưng broker skew cũng có thể xảy ra khi nhiều partition có tải vừa phải cùng có leader trên một broker. Ngược lại, một partition nóng vẫn có thể làm broker leader của nó quá tải dù các broker khác còn dư tài nguyên.
+A high-traffic key typically heats up the partition it maps to. However, broker skew can also happen when several moderately loaded partitions share leaders on one broker. Conversely, a single hot partition can overload its leader broker even while other brokers have spare capacity.
 
-Ngoài ra, consumer chậm không phải lúc nào cũng do partition nóng. Một partition có thể nhận tải bình thường nhưng consumer xử lý chậm vì gọi API ngoài, truy vấn cơ sở dữ liệu, lock contention hoặc logic nghiệp vụ tốn CPU. Cần xác định bottleneck nằm ở producer, broker, network hay consumer trước khi đổi cách partition.
+Furthermore, a slow consumer is not always caused by a hot partition. A partition may receive normal load while its consumer runs slowly due to external API calls, database queries, lock contention, or CPU-heavy business logic. Determine whether the bottleneck sits at the producer, broker, network, or consumer before changing partitioning.
 
-## 3. Vì sao key có thể làm lệch tải?
+## 3. Why Can Keys Skew Load?
 
-Producer thường chọn partition theo key. Với partitioner mặc định của Java producer, key sau khi serialize được băm để xác định partition. Các record có cùng key thường đi đến cùng partition khi số partition và cấu hình định tuyến không đổi.
+Producers typically choose partitions by key. With the Java producer's default partitioner, the serialized key is hashed to pick a partition. Records with the same key usually go to the same partition as long as partition count and routing config stay constant.
 
-Cách này rất hữu ích để bảo toàn thứ tự theo thực thể. Ví dụ, tất cả sự kiện của một đơn hàng dùng `orderId` làm key sẽ nằm cùng partition. Nhưng nếu dùng `tenantId` làm key, toàn bộ sự kiện của tenant đó có thể tập trung vào một partition, dù tenant có hàng nghìn đơn hàng hoặc thiết bị.
+This is very useful for preserving per-entity order. For example, all events for an order keyed by `orderId` stay in the same partition. Yet if `tenantId` is used as the key, every event for that tenant concentrates into one partition—even if the tenant has thousands of orders or devices.
 
-Một số nguyên nhân phổ biến:
+Common causes include:
 
-1. **Key có tần suất không đồng đều.** Một tenant lớn phát sinh hàng triệu sự kiện, trong khi nhiều tenant khác chỉ phát sinh vài trăm.
-2. **Key có cardinality thấp.** Ứng dụng chỉ dùng một số ít giá trị như `status`, `country` hoặc `eventType`; nhiều record dồn vào một nhóm key.
-3. **Chọn key quá rộng.** Dùng `tenantId` khi nghiệp vụ chỉ cần giữ thứ tự theo `orderId` khiến các đơn hàng không liên quan bị gom vào một partition.
-4. **Chỉ định partition cố định.** Ứng dụng truyền cùng một partition cho nhiều record hoặc custom partitioner có logic lệch.
-5. **Payload có kích thước không đồng đều.** Record rate có thể khá đều nhưng một partition nhận payload lớn khiến byte rate và chi phí xử lý tăng.
-6. **Phân phối leader/replica chưa cân bằng.** Lưu lượng có thể tập trung trên broker do vị trí leader, ngay cả khi số partition trên mỗi broker tương tự nhau.
+1. **Uneven key frequencies.** One large tenant emits millions of events while many smaller tenants emit only a few hundred.
+2. **Low-cardinality keys.** The application uses only a handful of values such as `status`, `country`, or `eventType`; many records pile into a small set of keys.
+3. **Overly broad key scope.** Using `tenantId` when business logic only needs ordering by `orderId` bundles unrelated orders into one partition.
+4. **Hardcoded partition assignment.** The application passes the same explicit partition for many records, or a custom partitioner has skewed logic.
+5. **Uneven payload sizes.** Record rates may look balanced, yet one partition receives huge payloads that spike byte rate and processing cost.
+6. **Imbalanced leader/replica placement.** Traffic concentrates on one broker due to leader locations even when partition counts per broker look similar.
 
-### Ví dụ chọn key chưa phù hợp
+### Example of an Unsuitable Key Choice
 
-Giả sử topic lưu sự kiện đơn hàng của nhiều tenant:
+Suppose a topic stores order events across multiple tenants:
 
-| Tenant | Số sự kiện/giây |
+| Tenant | Events/Second |
 | --- | ---: |
 | tenant-A | 100 |
 | tenant-B | 120 |
 | tenant-C | 80 |
-| tenant-MEGA | 8.000 |
+| tenant-MEGA | 8,000 |
 
-Nếu dùng `tenantId` làm key, mọi sự kiện của `tenant-MEGA` cùng về một partition. Việc tăng topic từ 4 lên 16 partition không tự chia một key thành 16 luồng. Cùng một key vẫn ánh xạ đến một partition tại một thời điểm.
+Using `tenantId` as the key funnels every event from `tenant-MEGA` into one partition. Expanding the topic from 4 to 16 partitions does not split one key into 16 streams. The same key still maps to one partition at a time.
 
-Nếu nghiệp vụ cần thứ tự theo đơn hàng, `orderId` thường là key tốt hơn `tenantId`: các đơn hàng khác nhau có thể được phân phối qua nhiều partition, trong khi các cập nhật của cùng đơn hàng vẫn được giữ cùng partition.
+If business logic needs per-order ordering, `orderId` is usually a better key than `tenantId`: different orders spread across multiple partitions, while updates to the same order stay on the same partition.
 
-## 4. Nhận diện partition nóng bằng số liệu
+## 4. Identifying Hot Partitions Using Metrics
 
-Đừng kết luận một partition nóng chỉ từ số lượng record trong một lần quan sát. Hãy so sánh theo khoảng thời gian và theo nhiều chỉ số.
+Do not conclude a partition is hot from a single record-count snapshot. Compare across time windows and across multiple metrics.
 
-### Các chỉ số nên theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Ý nghĩa khi điều tra |
+| Metric | Investigation Insight |
 | --- | --- |
-| Record rate theo partition | Partition nào nhận nhiều sự kiện nhất. |
-| Byte rate theo partition | Partition nào nhận nhiều dữ liệu nhất; hữu ích khi kích thước payload khác nhau. |
-| Log size theo partition | Partition nào tăng dung lượng nhanh hoặc đang chiếm nhiều đĩa. |
-| Consumer lag theo partition | Partition nào có lượng record chưa xử lý tăng liên tục. |
-| Produce/fetch request latency | Producer hoặc consumer có đang chịu độ trễ cao không. |
-| Leader và ISR | Partition nóng đang có leader ở broker nào; replica có theo kịp không. |
-| CPU, disk I/O, network theo broker | Xác định broker hay tài nguyên nào là nút thắt. |
+| Per-partition record rate | Which partition receives the most events. |
+| Per-partition byte rate | Which partition receives the most data; vital when payload sizes vary. |
+| Per-partition log size | Which partition grows fastest or consumes the most disk. |
+| Per-partition consumer lag | Which partition has a steadily growing backlog of unprocessed records. |
+| Produce/fetch request latency | Whether producers or consumers are experiencing high latency. |
+| Leader and ISR | Which broker leads the hot partition and whether replicas keep up. |
+| Per-broker CPU, disk I/O, network | Identifies which broker or resource is the bottleneck. |
 
-Một số metric Kafka mặc định là cấp client, topic hoặc broker, không phải metric lưu lượng chi tiết cho từng partition. Có thể cần kết hợp JMX/metrics exporter, công cụ quan sát của nền tảng, số liệu consumer group và instrumentation trong ứng dụng để thu thập record/byte rate theo partition. Lệnh mô tả consumer group hữu ích để xem lag theo partition:
+Some default Kafka metrics operate at the client, topic, or broker level rather than exposing granular per-partition traffic. You may need JMX/metrics exporters, platform observability tools, consumer group metrics, and application instrumentation to collect per-partition record/byte rates. The consumer group describe command helps inspect per-partition lag:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -102,7 +102,7 @@ kafka-consumer-groups.sh \
   --group order-projection
 ```
 
-Lệnh này cho biết offset hiện tại, log end offset và lag theo partition đối với group; nó không trực tiếp đo record rate hay byte rate. Để kiểm tra vị trí leader, replica và ISR của topic:
+This command reports current offset, log end offset, and lag per partition for the group; it does not directly measure record rate or byte rate. To inspect leader, replica, and ISR placement for a topic:
 
 ```bash
 kafka-topics.sh \
@@ -111,61 +111,61 @@ kafka-topics.sh \
   --topic orders
 ```
 
-### Định lượng mức lệch
+### Quantifying Skew
 
-Gọi `R_i` là record rate hoặc byte rate của partition thứ `i`, có `N` partition:
+Let `R_i` be the record rate or byte rate of partition `i`, across `N` partitions:
 
 ```text
 average = (R_1 + R_2 + ... + R_N) / N
 skew_ratio = max(R_i) / average
 ```
 
-Ví dụ bốn partition có byte rate lần lượt là 10, 12, 9 và 49 MB/s:
+For example, four partitions with byte rates of 10, 12, 9, and 49 MB/s:
 
-- Trung bình là 20 MB/s.
-- Partition lớn nhất là 49 MB/s.
-- Skew ratio là 49 / 20 = 2,45.
+- Average is 20 MB/s.
+- Hottest partition is 49 MB/s.
+- Skew ratio is 49 / 20 = 2.45.
 
-Partition lớn nhất đang nhận khoảng 2,45 lần mức trung bình. Đây là tín hiệu cần điều tra, không phải ngưỡng cảnh báo áp dụng cho mọi hệ thống. Hãy đặt ngưỡng dựa trên tải nền, năng lực broker, SLA và xu hướng lag.
+The hottest partition receives roughly 2.45 times the average. This is an investigation signal, not a universal alert threshold for every system. Set thresholds based on baseline load, broker capacity, SLAs, and lag trends.
 
-Cũng cần kiểm tra theo thời gian. Một partition có thể nóng trong vài phút do chiến dịch bán hàng, sau đó trở lại bình thường. Nếu chỉ nhìn tổng dung lượng log hoặc một snapshot, có thể nhầm tải tích lũy với tốc độ hiện tại.
+Also examine behavior over time. A partition may run hot for a few minutes during a flash sale and then return to normal. Looking only at total log size or a single snapshot can confuse accumulated volume with current throughput.
 
-## 5. Chọn key theo phạm vi ordering cần bảo toàn
+## 5. Choosing Keys Based on Required Ordering Scope
 
-Cách khắc phục bền vững thường bắt đầu từ việc chọn lại key theo đúng bất biến nghiệp vụ.
+Sustainable fixes usually begin by re-selecting the key to match actual business invariants.
 
-| Nhu cầu ordering | Key thường phù hợp | Hệ quả |
+| Ordering Requirement | Typical Suitable Key | Consequence |
 | --- | --- | --- |
-| Giữ thứ tự cập nhật của một đơn hàng | `orderId` | Các đơn hàng khác nhau có thể chạy song song. |
-| Giữ thứ tự giao dịch của một tài khoản | `accountId` | Một tài khoản có lưu lượng rất lớn vẫn có thể thành hot key. |
-| Giữ thứ tự của một thiết bị | `deviceId` | Nhiều thiết bị có thể phân phối qua nhiều partition. |
-| Giữ thứ tự của từng kho trong một tenant | `tenantId + warehouseId` | Các kho của tenant có thể chạy song song; không còn thứ tự toàn tenant. |
-| Không cần ordering theo thực thể | Key null hoặc khóa phân phối phù hợp | Tăng khả năng phân tán, nhưng ứng dụng không có ordering theo key. |
+| Keep updates for one order ordered | `orderId` | Different orders can run in parallel. |
+| Keep transactions for one account ordered | `accountId` | A very active account can still become a hot key. |
+| Keep events for one device ordered | `deviceId` | Many devices distribute across partitions. |
+| Keep updates per warehouse within a tenant ordered | `tenantId + warehouseId` | Different warehouses for the tenant run in parallel; no tenant-wide order. |
+| No per-entity ordering needed | Null key or suitable distribution key | Maximizes spread, though applications get no key-based ordering. |
 
-Không nên chọn key chỉ để đạt số partition phân bố đẹp. Key phải phản ánh phạm vi mà nghiệp vụ cần xử lý tuần tự. Nếu thay key từ `tenantId` sang `orderId`, hãy xác nhận consumer không dựa vào thứ tự tổng thể của tenant.
+Never choose a key merely to make partition counts look evenly balanced. Keys must reflect the scope business logic needs serialized. When switching a key from `tenantId` to `orderId`, confirm consumers do not rely on tenant-wide total order.
 
-Một key có nhiều giá trị khác nhau cũng chưa chắc phân phối đều. Nếu một key chiếm 80% lưu lượng và hàng triệu key còn lại chia nhau 20%, tổng số key rất lớn vẫn có thể tồn tại một partition nóng. Cần xem tần suất theo key (heavy hitters), không chỉ đếm số lượng key duy nhất.
+High key cardinality alone also does not guarantee even distribution. If one key accounts for 80% of traffic while millions of remaining keys share 20%, a hot partition will still exist despite millions of distinct keys. Examine per-key frequency (heavy hitters), not just unique key count.
 
-## 6. Các chiến lược phân tán tải
+## 6. Load Distribution Strategies
 
-### 6.1. Dùng key chi tiết hơn
+### 6.1. Use a More Granular Key
 
-Nếu nghiệp vụ cần ordering theo đơn hàng, hãy dùng `orderId` thay vì `tenantId`. Đây thường là cách đơn giản nhất để chia tải theo các thực thể độc lập.
+If business logic needs ordering per order, use `orderId` instead of `tenantId`. This is typically the simplest way to spread load across independent entities.
 
-Ví dụ:
+For example:
 
-- Trước: `key = tenantId`
-- Sau: `key = tenantId + "#" + orderId`
+- Before: `key = tenantId`
+- After: `key = tenantId + "#" + orderId`
 
-Nếu `orderId` đã duy nhất toàn hệ thống, chỉ dùng `orderId` cũng có thể đủ. Dùng composite key khi cần namespace hoặc phân biệt cùng một ID giữa các tenant.
+If `orderId` is already globally unique, using `orderId` alone may suffice. Use a composite key when namespacing or distinguishing identical IDs across tenants is required.
 
-Cách này không phân tán được một thực thể đơn lẻ có lưu lượng quá lớn. Nếu mọi record vẫn có cùng `orderId`, chúng vẫn vào cùng partition.
+This does not spread a single high-traffic entity. If all records still share the same `orderId`, they still enter one partition.
 
-### 6.2. Shard một key nóng bằng khóa con ổn định
+### 6.2. Shard a Hot Key Using a Stable Sub-Key
 
-Khi một tenant có rất nhiều đơn hàng và yêu cầu chỉ cần giữ thứ tự theo từng đơn hàng, có thể chia tenant thành nhiều shard dựa trên `orderId`. Các sự kiện của cùng đơn hàng luôn dùng cùng shard; các đơn hàng khác nhau có thể phân phối qua nhiều shard.
+When one tenant has many orders and ordering is only required per order, the tenant can be split into multiple shards derived from `orderId`. Events for the same order always get the same shard; different orders spread across shards.
 
-Ví dụ với 16 shard:
+Example with 16 shards:
 
 ```java
 int shardCount = 16;
@@ -173,68 +173,68 @@ int shard = Math.floorMod(orderId.hashCode(), shardCount);
 String key = tenantId + "#" + shard;
 ```
 
-Các record của một đơn hàng có cùng `orderId` sẽ tạo ra cùng shard. Tuy nhiên, các đơn hàng khác nhau có thể chung shard và không có thứ tự tổng thể giữa chúng. Partitioner tiếp tục hash composite key để chọn partition; cần kiểm tra phân bố thực tế vì nhiều shard có thể vẫn hash vào cùng partition nếu số partition hoặc cách chọn shard không phù hợp.
+Records for an order with the same `orderId` always compute the same shard. However, different orders may share a shard and have no total ordering across shards. The partitioner still hashes the composite key to pick a partition; verify actual distribution because multiple shards can still hash to the same partition depending on partition count and shard choice.
 
-Đây là một thay đổi hợp đồng dữ liệu. Consumer cần biết shard được tính thế nào nếu phải tái tạo key hoặc tổng hợp dữ liệu. Số shard nên được cấu hình rõ ràng, ổn định và thay đổi có kế hoạch; đổi số shard có thể làm sự kiện mới của cùng một thực thể chuyển sang partition khác.
+This is a data-contract change. Consumers must know how shards are computed if they reconstruct keys or aggregate data. Shard count should be explicitly configured, kept stable, and changed deliberately; changing the shard count can send new events for the same entity to a different partition.
 
-### 6.3. Dùng key null khi không cần ordering theo key
+### 6.3. Use Null Keys When Key Ordering Is Unnecessary
 
-Nếu record không cần thứ tự theo một thực thể, có thể không đặt key để producer phân phối record bằng chiến lược dành cho record không key. Java producer mặc định có cơ chế sticky partitioning cho record null key nhằm gom batch hiệu quả, sau đó chuyển partition theo chiến lược của client.
+If records do not require per-entity ordering, omit the key so the producer distributes records using its keyless strategy. The default Java producer uses sticky partitioning for null-key records to pack batches efficiently before rotating partitions per client policy.
 
-Cách này có thể cải thiện phân phối khi key đang gây lệch, nhưng consumer không thể dựa vào ordering theo key. Chỉ sử dụng khi nghiệp vụ cho phép xử lý các sự kiện độc lập hoặc có cơ chế sắp xếp/đồng bộ khác.
+This can smooth distribution when keys cause skew, yet consumers lose key-based ordering guarantees. Use it only when business logic permits independent event processing or has another sorting/synchronization mechanism.
 
-### 6.4. Tách luồng của tenant hoặc workload đặc biệt
+### 6.4. Isolate Heavy Tenants or Special Workloads into Separate Topics
 
-Nếu một tenant hoặc nhóm sự kiện có lưu lượng lớn và đặc tính vận hành khác hẳn phần còn lại, có thể tách sang topic riêng. Topic riêng cho phép cấu hình partition, retention, quota, ACL và consumer độc lập.
+If a tenant or event group generates massive traffic with operational characteristics distinct from the rest, isolate it into a dedicated topic. Separate topics allow independent partition counts, retention, quotas, ACLs, and consumers.
 
-Ví dụ:
+For example:
 
-- `orders-standard`: phần lớn tenant có lưu lượng vừa phải.
-- `orders-large-tenant`: tenant có lưu lượng rất lớn và cần consumer pool riêng.
+- `orders-standard`: most tenants with moderate traffic.
+- `orders-large-tenant`: heavy tenant requiring a dedicated consumer pool.
 
-Tách topic giúp cô lập noisy neighbor và quản lý tải độc lập. Tuy nhiên, số topic, partition, ACL, dashboard và quy trình vận hành sẽ tăng. Cần có tiêu chí chuyển tenant vào/ra luồng riêng, tránh tạo topic cho từng khách hàng nếu số lượng quá lớn.
+Topic isolation contains noisy neighbors and enables independent load management. However, topic counts, partitions, ACLs, dashboards, and operational overhead increase. Define clear criteria for moving tenants in or out of dedicated streams, and avoid one-topic-per-customer if customer counts are large.
 
-### 6.5. Tăng số partition khi có đủ key độc lập
+### 6.5. Increase Partition Count When Sufficient Independent Keys Exist
 
-Tăng số partition có thể tăng khả năng song song của consumer group và tạo thêm đích phân phối cho nhiều key khác nhau. Nhưng tăng partition không tự giải quyết hot key: một key vẫn được ánh xạ tới một partition tại một thời điểm.
+Increasing partitions can raise consumer group parallelism and give distinct keys more destinations. However, increasing partitions never solves a hot key: one key still maps to one partition at a time.
 
-Ngoài ra, khi số partition thay đổi, phép hash-to-partition có thể cho kết quả khác. Record cũ vẫn ở partition cũ, record mới có thể sang partition khác. Nếu hệ thống dựa vào ordering theo key trong suốt vòng đời dữ liệu, phải đánh giá kỹ việc mở rộng partition.
+Additionally, when partition count changes, hash-to-partition results can change. Old records stay in old partitions while new records may move to new partitions. If the system relies on per-key ordering across the data lifecycle, carefully evaluate partition scaling.
 
-### 6.6. Cân bằng leader và replica giữa các broker
+### 6.6. Rebalance Leaders and Replicas Across Brokers
 
-Nếu vấn đề chính là broker skew, có thể xem xét reassignment partition hoặc cân bằng leader để phân phối tải broker. Việc này giúp broker ít nóng hơn khi nhiều partition leader đang tập trung ở một nơi.
+If the root issue is broker skew, consider partition reassignment or leader balancing to distribute broker load. This relieves overloaded brokers when too many partition leaders sit on one node.
 
-Tuy nhiên, di chuyển một partition nóng sang broker khác chỉ chuyển vị trí chịu tải. Nó không chia nhỏ lưu lượng của chính partition đó. Nếu bottleneck là một hot key trong một partition, cần xử lý ở thiết kế key hoặc kiến trúc luồng dữ liệu.
+However, moving a hot partition to another broker only relocates the load. It does not subdivide that partition's traffic. If the bottleneck is a hot key inside one partition, fix it via key design or stream architecture.
 
-## 7. Đánh đổi quan trọng: phân tán tải và thứ tự
+## 7. The Core Trade-Off: Load Distribution vs. Ordering
 
-Kafka bảo đảm thứ tự trong một partition. Khi chia một key nóng thành nhiều shard, các record của cùng shard vẫn có thứ tự, nhưng thứ tự giữa các shard không được bảo đảm.
+Kafka guarantees order within one partition. When splitting a hot key into multiple shards, records within the same shard remain ordered, while ordering across shards is not guaranteed.
 
-Ví dụ tenant có 16 shard:
+Example tenant with 16 shards:
 
-- Đơn hàng A thuộc shard 3.
-- Đơn hàng B thuộc shard 11.
-- Sự kiện của A và B có thể được xử lý song song.
-- Không thể kết luận sự kiện của A luôn được xử lý trước B chỉ vì timestamp của A nhỏ hơn.
+- Order A maps to shard 3.
+- Order B maps to shard 11.
+- Events for A and B can be processed in parallel.
+- You cannot assume A's event is always processed before B's solely because A's timestamp is earlier.
 
-Nếu nghiệp vụ yêu cầu thứ tự toàn tenant, việc phân tán toàn bộ tenant thành nhiều partition sẽ làm mất bảo đảm đó. Cần xác định liệu thật sự cần ordering toàn tenant hay chỉ cần ordering theo đơn hàng, tài khoản hoặc thực thể nhỏ hơn.
+If business logic requires strict tenant-wide ordering, spreading the whole tenant across multiple partitions breaks that guarantee. Verify whether tenant-wide ordering is truly required or whether ordering per order, account, or finer entity suffices.
 
-Khi bắt buộc phải có thứ tự toàn cục, các lựa chọn thường là chấp nhận một luồng tuần tự có giới hạn throughput, dùng một bộ điều phối/sequencer cấp phát thứ tự, hoặc thiết kế lại nghiệp vụ thành các luồng độc lập rồi tổng hợp kết quả. Không có cấu hình partitioner nào vừa chia một chuỗi phụ thuộc tuần tự sang nhiều partition vừa giữ được thứ tự tổng thể tự động.
+When global ordering is genuinely mandatory, options typically include accepting a single sequential stream with bounded throughput, using a sequencer/coordinator to assign order, or redesigning business flows into independent streams followed by result aggregation. No partitioner configuration can split a sequentially dependent chain across multiple partitions while automatically preserving total order.
 
-### Tổng hợp lại sau khi fan-out
+### Re-Aggregating After Fan-Out
 
-Một kiến trúc phổ biến là chia luồng đầu vào theo shard để xử lý song song, rồi dùng Kafka Streams hoặc consumer tổng hợp kết quả. Nhưng nếu bước cuối phải cập nhật một trạng thái duy nhất theo cùng key nóng, bước tổng hợp có thể lại trở thành hot partition.
+A common pattern is sharding an input stream for parallel processing and then using Kafka Streams or a consumer to aggregate results. Yet if the final step must update a single state under the same hot key, that aggregation step can itself become a hot partition.
 
-Để tránh dồn nút thắt về cuối, hãy xem xét:
+To avoid pushing the bottleneck downstream, consider:
 
-- Dùng windowed aggregation nếu nghiệp vụ cho phép tổng hợp theo cửa sổ thời gian.
-- Duy trì trạng thái riêng theo shard và chỉ hợp nhất khi cần truy vấn.
-- Tạo snapshot hoặc kết quả tổng hợp theo lịch thay vì đồng bộ mọi sự kiện.
-- Dùng một bước merge tuần tự có kiểm soát nếu kết quả cuối bắt buộc có thứ tự.
+- Windowed aggregation if business rules allow time-windowed summaries.
+- Maintaining per-shard state and merging only at query time.
+- Generating snapshots or rollups on a schedule instead of synchronously on every event.
+- Using a controlled sequential merge step if final output strictly requires total ordering.
 
-## 8. Ví dụ triển khai với Java/Spring Kafka
+## 8. Implementation Example with Java/Spring Kafka
 
-Giả sử một tenant lớn có hàng nghìn đơn hàng. Yêu cầu là giữ thứ tự sự kiện trong từng đơn hàng, nhưng không cần thứ tự toàn tenant. Ta dùng `tenantId` kết hợp shard tính từ `orderId`.
+Suppose a large tenant has thousands of orders. The requirement is per-order event ordering without needing tenant-wide order. Combine `tenantId` with a shard computed from `orderId`.
 
 ```java
 public record OrderEvent(
@@ -274,13 +274,13 @@ public class OrderEventPublisher {
 }
 ```
 
-Các sự kiện của cùng `orderId` luôn tính ra cùng shard và cùng key. Nhiều đơn hàng trong cùng tenant có thể được phân phối qua các shard. Partitioner mặc định hash key để chọn partition.
+Events with the same `orderId` always produce the same shard and key. Different orders within the same tenant distribute across shards. The default partitioner hashes the key to choose a partition.
 
-Ví dụ này chỉ phù hợp khi ordering theo từng đơn hàng. Nếu yêu cầu ordering theo tenant, cách chia shard sẽ không đáp ứng. Trong production, nên đưa shard count vào cấu hình có quản lý phiên bản, ghi nhận shard vào log/metric để debug và kiểm tra phân bố thực tế trước khi chuyển traffic.
+This example fits only when ordering is per order. If tenant-wide ordering is required, sharding violates that constraint. In production, externalize shard count as versioned configuration, log/emit shard metrics for debugging, and verify actual distribution before shifting traffic.
 
-### Giữ key và dùng một trường sharding riêng
+### Keeping Business Keys Separate from Sharding Keys
 
-Một lựa chọn khác là lưu `orderId` trong value nhưng dùng composite key để partition:
+Another option is keeping `orderId` inside the value while using a composite key for partitioning:
 
 ```text
 Kafka key: tenantId#shard
@@ -292,96 +292,95 @@ Value:
 }
 ```
 
-Consumer cần dùng `orderId` trong payload để cập nhật trạng thái đúng đơn hàng. Không được giả định Kafka key luôn bằng ID nghiệp vụ chính sau khi đã áp dụng sharding.
+Consumers must read `orderId` from the payload to update the right order's state. Never assume the Kafka key always equals the primary business ID once sharding is introduced.
 
-## 9. Những biện pháp không giải quyết được hot key
+## 9. Actions That Do Not Fix Hot Keys
 
-| Biện pháp | Vì sao chưa đủ |
+| Action | Why It Is Insufficient |
 | --- | --- |
-| Chỉ tăng partition count | Cùng một key vẫn ánh xạ về một partition tại một thời điểm. |
-| Chỉ tăng số consumer | Trong cùng consumer group, một partition chỉ được gán cho tối đa một consumer tại một thời điểm; consumer mới không tự chia một partition thành nhiều luồng. |
-| Chỉ tăng `batch.size` hoặc `linger.ms` | Có thể cải thiện hiệu quả request nhưng không phân tán tải ghi của key nóng. |
-| Chỉ bật compression | Giảm byte truyền/lưu trong một số workload, nhưng không chia tải xử lý; còn có thể tăng CPU. |
-| Chỉ di chuyển leader sang broker khác | Chuyển broker chịu tải, không chia nhỏ partition nóng. |
-| Đổi key ngẫu nhiên tùy tiện | Có thể phân tán tải nhưng làm mất ordering theo thực thể và gây khó khăn khi retry/tổng hợp. |
+| Only increasing partition count | The same key still maps to one partition at a time. |
+| Only adding more consumers | Within one consumer group, a partition is assigned to at most one consumer at a time; extra consumers cannot split one partition into multiple threads. |
+| Only increasing `batch.size` or `linger.ms` | Improves request efficiency, but does not distribute write load of a hot key. |
+| Only enabling compression | Reduces transmitted/stored bytes in some workloads, but does not split processing load; may raise CPU usage. |
+| Only moving the leader to another broker | Moves which broker bears the load, without splitting the hot partition. |
+| Adding random suffixes to keys arbitrarily | Spreads load, yet breaks per-entity ordering and complicates retries/aggregation. |
 
-Những biện pháp trên vẫn có ích cho các vấn đề khác. Ví dụ tăng consumer có ích khi có nhiều partition chưa được khai thác; compression có ích khi network hoặc disk là nút thắt. Nhưng phải xác định đúng nguyên nhân trước khi chọn biện pháp.
+Those measures still help other bottlenecks—for instance, adding consumers helps when underutilized partitions exist, and compression helps when network or disk is saturated. Always diagnose the true root cause before choosing a fix.
 
-## 10. Quy trình xử lý hot partition trong production
+## 10. Production Hot-Partition Remediation Runbook
 
-Có thể áp dụng quy trình sau để giảm rủi ro khi thay đổi hệ thống đang chạy:
+Follow these steps to reduce risk when modifying a live system:
 
-1. **Xác định phạm vi:** ghi nhận topic, partition, broker leader, consumer group và thời gian bắt đầu có dấu hiệu nóng.
-2. **Đo tải:** so sánh record rate, byte rate, log growth và lag theo partition; xác định metric nào đang lệch.
-3. **Tìm heavy hitter:** thống kê tần suất key ở ứng dụng hoặc pipeline quan sát. Tránh log toàn bộ payload nếu dữ liệu nhạy cảm; chỉ cần key đã được che/mã hóa phù hợp và số đếm.
-4. **Xác nhận ordering:** hỏi rõ nghiệp vụ cần thứ tự theo tenant, account, order, device hay chỉ cần từng record độc lập.
-5. **Chọn chiến lược:** re-key, composite key, shard ổn định, tách topic, tăng partition hoặc cân bằng broker tùy nguyên nhân.
-6. **Đánh giá migration:** xác định consumer cũ/new key, khả năng record của cùng thực thể nằm ở partition khác nhau, cách xử lý replay và duplicate.
-7. **Thử nghiệm:** chạy tải đại diện với phân bố key giống production; đo p95/p99 latency, byte rate, lag, CPU, disk và network.
-8. **Triển khai có kiểm soát:** chuyển một phần traffic, theo dõi skew ratio và lag, sau đó mới mở rộng.
-9. **Xác minh sau thay đổi:** kiểm tra thứ tự theo phạm vi đã cam kết, số lượng record, duplicate, lỗi deserialize và khả năng replay.
+1. **Scope the issue:** record the topic, partition, leader broker, consumer group, and when heat symptoms started.
+2. **Measure load:** compare record rate, byte rate, log growth, and lag across partitions; pinpoint which metric is skewed.
+3. **Identify heavy hitters:** sample key frequencies in the application or observability pipeline. Avoid logging full payloads if sensitive; log masked/hashed keys and counts only.
+4. **Confirm ordering:** verify whether business logic requires ordering by tenant, account, order, device, or independent records.
+5. **Choose a strategy:** re-key, composite key, stable sharding, topic isolation, partition scaling, or broker rebalancing depending on root cause.
+6. **Assess migration:** plan how consumers handle old/new keys, events for the same entity split across partitions, replays, and duplicates.
+7. **Load test:** run representative traffic with production-like key skew; measure p95/p99 latency, byte rate, lag, CPU, disk, and network.
+8. **Roll out gradually:** shift a portion of traffic, monitor skew ratio and lag, then expand.
+9. **Verify post-change:** confirm ordering within committed boundaries, record counts, duplicates, deserialization errors, and replay readiness.
 
-Nếu chỉ cần giảm áp lực tức thời, có thể áp dụng rate limiting ở producer, backpressure ở tầng nhận sự kiện hoặc cô lập tenant gây tải lớn. Đây là biện pháp giảm sốc trong khi thiết kế lại key/luồng dữ liệu; cần theo dõi hàng đợi và thời gian trễ để tránh đẩy backlog sang hệ thống khác.
+For immediate pressure relief, you can apply producer rate limiting, backpressure at ingestion, or isolate the heavy tenant. These are shock absorbers while redesigning keys or streams; monitor upstream queues and latency so backlogs do not simply spill into another system.
 
-## 11. Bài thực hành: mô phỏng key skew và so sánh sharding
+## 11. Hands-On Lab: Simulating Key Skew and Comparing Sharding
 
-Thực hiện trên cluster thử nghiệm với topic `orders-skew-lab` có 12 partition. Tạo producer phát sự kiện với phân bố:
+Run on a test cluster with topic `orders-skew-lab` configured with 12 partitions. Build a producer emitting events with this distribution:
 
-- 90% record thuộc tenant `tenant-MEGA`.
-- 10% record còn lại chia đều cho nhiều tenant nhỏ.
-- Mỗi tenant có nhiều `orderId`.
-- Dùng payload có kích thước tương đương để so sánh record rate và byte rate.
+- 90% of records belong to `tenant-MEGA`.
+- 10% of remaining records split evenly across many smaller tenants.
+- Each tenant has many `orderId`s.
+- Use comparable payload sizes so record rate and byte rate are comparable.
 
-### Lượt A: key theo tenant
+### Run A: Tenant Key
 
-Gửi record với key:
+Send records with key:
 
 ```text
 key = tenantId
 ```
 
-Quan sát partition nhận dữ liệu của tenant-MEGA, record rate và consumer lag. Ghi lại skew ratio.
+Observe which partition receives `tenant-MEGA` data, record rates, and consumer lag. Record the skew ratio.
 
-### Lượt B: key theo đơn hàng
+### Run B: Order Key
 
-Gửi cùng tập sự kiện với key:
+Send the same event set with key:
 
 ```text
 key = tenantId + "#" + orderId
 ```
 
-Kiểm tra sự kiện cùng đơn hàng có còn nằm cùng partition không, và tải của tenant-MEGA đã phân phối qua bao nhiêu partition.
+Check whether events for the same order remain on the same partition, and across how many partitions `tenant-MEGA`'s load spreads.
 
-### Lượt C: key theo shard
+### Run C: Sharded Key
 
-Dùng 16 shard ổn định được tính từ `orderId`:
+Use 16 stable shards computed from `orderId`:
 
 ```text
 shard = floorMod(hash(orderId), 16)
 key = tenantId + "#" + shard
 ```
 
-So sánh tải partition và xác minh thứ tự theo đơn hàng. Lưu ý 16 shard không đảm bảo mỗi shard tương ứng một partition riêng; partitioner còn hash key và số partition của topic quyết định kết quả cuối.
+Compare partition load and verify per-order ordering. Note that 16 shards do not guarantee each shard maps to a distinct partition; the partitioner still hashes the key and modulo by the topic's partition count determines placement.
 
-### Bảng ghi kết quả
+### Results Table
 
-| Cách chọn key | Partition nóng nhất (record/s) | Partition trung bình (record/s) | Skew ratio | Ordering được bảo toàn |
+| Keying Strategy | Hottest Partition (records/s) | Average Partition (records/s) | Skew Ratio | Preserved Ordering |
 | --- | ---: | ---: | ---: | --- |
-| `tenantId` | — | — | — | Theo tenant |
-| `tenantId#orderId` | — | — | — | Theo đơn hàng |
-| `tenantId#shard` | — | — | — | Theo shard; cùng đơn hàng cùng shard |
+| `tenantId` | — | — | — | Per tenant |
+| `tenantId#orderId` | — | — | — | Per order |
+| `tenantId#shard` | — | — | — | Per shard; same order shares shard |
 
-Điền số liệu từ lần chạy thực tế. Ngoài skew ratio, hãy so sánh p99 producer latency, consumer lag, CPU broker/consumer và thời gian xử lý. Một cách phân vùng chỉ được xem là phù hợp khi tải được phân phối tốt hơn mà vẫn đáp ứng đúng yêu cầu ordering và khả năng truy vấn của ứng dụng.
+Fill in metrics from actual runs. Beyond skew ratio, compare p99 producer latency, consumer lag, broker/consumer CPU, and processing time. A partitioning strategy is suitable only when load distributes more evenly while still honoring business ordering and query requirements.
 
-## 12. Những điểm cần nhớ
+## 12. Key Takeaways
 
-- Hot partition là partition nhận hoặc phục vụ tải cao hơn đáng kể so với các partition còn lại; cần đo cả record rate, byte rate, log growth và consumer lag.
-- Key skew xảy ra khi một số key có tần suất vượt trội. Hash partitioner không cân bằng theo trọng số traffic của key.
-- Tăng partition count không tự chia một hot key; cùng key vẫn đi về một partition tại một thời điểm.
-- Chọn key theo phạm vi ordering thực sự cần bảo toàn. Nếu chỉ cần thứ tự theo đơn hàng, dùng `orderId` thường phù hợp hơn `tenantId`.
-- Sharding một key nóng có thể tăng song song nhưng làm mất thứ tự giữa các shard. Chỉ áp dụng khi nghiệp vụ cho phép.
-- Cân bằng leader giúp xử lý broker skew, nhưng không chia nhỏ tải của một partition nóng.
-- Đo tải, xác định heavy hitter, kiểm tra ordering và thử nghiệm với phân bố dữ liệu thực tế trước khi thay đổi production.
+- A hot partition receives or serves significantly higher load than sibling partitions; measure record rate, byte rate, log growth, and consumer lag together.
+- Key skew happens when a few keys dominate frequency. Hash partitioners do not balance by traffic weight per key.
+- Increasing partition counts never splits a single hot key; identical keys still route to one partition at a time.
+- Choose keys according to the ordering scope truly needed. If only per-order order is required, `orderId` typically fits better than `tenantId`.
+- Sharding a hot key increases parallelism at the cost of losing order across shards. Apply only when business rules allow.
+- Leader balancing resolves broker skew, not the load of a single hot partition.
+- Measure load, identify heavy hitters, verify ordering, and test with realistic data distributions before modifying production.
 
-Phân tán tải trong Kafka là bài toán cân bằng giữa khả năng song song và thứ tự sự kiện. Một thiết kế tốt bắt đầu từ câu hỏi nghiệp vụ cần giữ thứ tự ở cấp nào, sau đó mới chọn key, số shard và số partition. Khi key phản ánh đúng đơn vị xử lý độc lập, Kafka có thể khai thác nhiều partition hiệu quả mà không làm sai ngữ nghĩa của luồng sự kiện.
-
+Distributing load in Kafka is a balancing act between parallelism and event ordering. Good design starts by asking at what level business logic needs ordering, then chooses keys, shard counts, and partition counts accordingly. When keys reflect true independent processing units, Kafka exploits multiple partitions effectively without breaking stream semantics.

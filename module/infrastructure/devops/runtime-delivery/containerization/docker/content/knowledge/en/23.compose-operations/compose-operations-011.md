@@ -1,50 +1,50 @@
-# Giới hạn của Compose trên một máy đối với tính sẵn sàng và điều phối nhiều máy
+# Single-Host Limitations of Compose for High Availability and Multi-Host Orchestration
 
-Bạn có một ứng dụng web chạy bằng Docker Compose trên một máy chủ. Khi một container bị lỗi, cấu hình `restart: unless-stopped` có thể giúp Docker Engine khởi động lại tiến trình đó. Để tăng khả năng chịu lỗi, bạn chạy `docker compose up -d --scale api=3` và thấy ba container API đều hoạt động. Tuy nhiên, khi ổ đĩa của máy chủ hỏng, máy mất điện hoặc kết nối mạng của host bị cắt, **cả ba replica cùng mất khả năng phục vụ**. Việc tăng số lượng container **trên cùng máy** không tự biến hệ thống thành cụm có tính sẵn sàng cao.
+You run a web application with Docker Compose on a single server. When one container crashes, `restart: unless-stopped` lets Docker Engine restart that process. To improve fault tolerance, you run `docker compose up -d --scale api=3` and see three API containers running. Yet when the server's disk fails, power drops, or host networking is severed, **all three replicas go down together**. Increasing container count **on the same machine** does not turn a setup into a high-availability cluster.
 
-Một nhầm lẫn khác: bạn chạy Docker CLI trên laptop, trỏ đến server A rồi triển khai Compose; sau đó trỏ đến server B và triển khai cùng file. Hai server đều có container, nhưng chúng **không tự tạo thành một cluster**, không chia sẻ DNS service, không tự đồng bộ named volume và không có bộ điều phối chuyển workload từ A sang B khi một máy mất kết nối.
+Another common misconception: you run the Docker CLI from your laptop targeting server A to deploy Compose, then point to server B and deploy the same file. Both servers now run containers, yet they **do not form a cluster**, do not share service DNS, do not sync named volumes, and have no scheduler shifting workloads from A to B if one machine goes offline.
 
-Bài học thuộc chương **Vận hành Compose** của module Docker. Nó giải thích chính xác những gì Docker Compose có thể làm tốt trên một Docker Engine, những gì Compose không tự cung cấp về **high availability (HA)** và **multi-host orchestration**, cũng như những thành phần bổ sung cần có trước khi tuyên bố một dịch vụ đáp ứng mục tiêu sẵn sàng ở môi trường production.
+This lesson belongs to the **Compose Operations** chapter of the Docker module. It explains accurately what Docker Compose does well on a single Docker Engine, what Compose does not provide out of the box regarding **high availability (HA)** and **multi-host orchestration**, and which additional components are required before claiming a production service meets availability targets.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định phạm vi quản lý của một Compose project và phân biệt **Docker CLI**, **Docker Engine**, **host**, **container**, **service** và **cluster**.
-2. Giải thích vì sao nhiều replica trên cùng host không loại bỏ **single point of failure** ở cấp host, storage hoặc network.
-3. Phân biệt `restart` policy, `healthcheck`, `depends_on`, `up --wait`, `--scale` và một cơ chế điều phối multi-host thực sự.
-4. Đánh giá yêu cầu load balancing, service discovery, placement, rescheduling, rolling update và failover khi triển khai trên nhiều máy.
-5. Hiểu giới hạn của bridge network, named/local volume, bind mount và port publishing ở phạm vi một Docker daemon.
-6. So sánh Compose single-host với Docker Swarm, Kubernetes hoặc nền tảng managed container về tính sẵn sàng và phân bố workload.
-7. Thực hành scale hai replica trên một host, quan sát DNS, container ID và tác động khi một replica bị dừng **mà không làm gián đoạn Docker daemon**.
-8. Thiết kế checklist HA theo loại lỗi, availability target, RTO/RPO, dữ liệu bền vững, health/readiness và quy trình khôi phục.
+1. Define the management scope of a Compose project and distinguish **Docker CLI**, **Docker Engine**, **host**, **container**, **service**, and **cluster**.
+2. Explain why multiple replicas on the same host do not eliminate **single points of failure** at the host, storage, or network tier.
+3. Distinguish `restart` policies, `healthcheck`, `depends_on`, `up --wait`, `--scale`, and true multi-host orchestration.
+4. Evaluate load balancing, service discovery, placement, rescheduling, rolling updates, and failover requirements across multiple machines.
+5. Understand the boundaries of bridge networks, local/named volumes, bind mounts, and port publishing within one Docker daemon.
+6. Compare single-host Compose against Docker Swarm, Kubernetes, and managed container platforms on availability and workload distribution.
+7. Practice scaling two replicas on one host, observing DNS, container IDs, and the impact of stopping one replica **without disrupting the Docker daemon**.
+8. Design an HA checklist organized by failure domain, availability target, RTO/RPO, persistent data, health/readiness, and recovery procedures.
 
-## 1. Phạm vi cơ bản: Compose mô tả ứng dụng, không mặc định là cluster scheduler
+## 1. Core Scope: Compose Describes an Application, Not a Cluster Scheduler
 
-Docker Compose đọc một hoặc nhiều file cấu hình, tạo **project model** gồm services, networks, volumes, configs và tài nguyên liên quan rồi điều khiển một **Docker Engine endpoint** theo context đang chọn.
+Docker Compose reads one or more configuration files, builds a **project model** of services, networks, volumes, configs, and related resources, and drives **one selected Docker Engine endpoint** per active context.
 
 ```mermaid
 flowchart TD
-    C["Docker CLI + Docker Compose"] --> E["Một Docker Engine endpoint được chọn"]
-    E --> S1["Container API 1"]
-    E --> S2["Container API 2"]
-    E --> DB["Container database"]
-    E --> N["Docker networks của daemon"]
-    E --> V["Volumes / storage của daemon"]
+    C["Docker CLI + Docker Compose"] --> E["One selected Docker Engine endpoint"]
+    E --> S1["API Container 1"]
+    E --> S2["API Container 2"]
+    E --> DB["Database Container"]
+    E --> N["Daemon Docker networks"]
+    E --> V["Daemon volumes / storage"]
 ```
 
-Với triển khai thông thường bằng `docker compose up`:
+In standard `docker compose up` deployments:
 
-- Compose **không tự tổ chức nhiều Docker Engines thành cluster**.
-- Compose không có bộ lập lịch mặc định để chọn host A/B/C khi tạo từng replica.
-- Compose không tự chuyển một container đang ở host A sang host B khi A hỏng.
-- Một user-defined **bridge network** thường giới hạn trong Docker Engine host của nó.
-- Named volume dùng local driver thường lưu dữ liệu theo host/backend tương ứng, không tự đồng bộ giữa nhiều máy.
-- `docker compose up -d` không mặc nhiên cấu hình một load balancer có health-aware failover.
+- Compose **does not organize multiple Docker Engines into a cluster**.
+- Compose lacks a default scheduler picking host A/B/C for individual replicas.
+- Compose does not migrate running containers from host A to host B when A fails.
+- A user-defined **bridge network** is normally scoped to its single Docker Engine host.
+- Named volumes using the `local` driver store data on that host/backend rather than syncing across machines.
+- `docker compose up -d` does not automatically configure an HA load balancer with health-aware failover.
 
-**Điểm quan trọng:** Compose có thể điều khiển **Docker Engine ở xa** thông qua Docker context/SSH hoặc cấu hình CLI phù hợp. Điều đó không đổi phạm vi thành một cluster: lệnh vẫn nhắm vào endpoint/daemon đã chọn, chứ không lập lịch containers qua một tập host.
+**Key point:** Compose can manage a **remote Docker Engine** over a Docker context/SSH or CLI config. That does not turn the scope into a cluster: commands still target that single selected endpoint/daemon rather than scheduling containers across a fleet of hosts.
 
-### Kiểm tra endpoint thật trước khi thao tác
+### Verify the Real Endpoint Before Acting
 
 ```bash
 docker context show
@@ -54,123 +54,123 @@ docker compose ls
 docker compose ps --all
 ```
 
-Các lệnh này giúp tránh thao tác nhầm vào một daemon hoặc project khác. Với remote context, đường dẫn bind mount, cổng publish và dung lượng đĩa liên quan đến **máy chạy daemon**, không nhất thiết là máy đang gõ Docker CLI.
+These commands prevent touching the wrong daemon or project. With a remote context, bind mount paths, published ports, and disk usage apply to **the machine running the daemon**, not necessarily the laptop running the Docker CLI.
 
-### Một từ “host” có thể chỉ nhiều môi trường
+### One Word "Host" Covers Different Topologies
 
-Trong Docker Desktop, daemon thường chạy trong môi trường Linux backend/VM; từ góc nhìn Compose, containers vẫn được tạo trên endpoint ấy. Trong CI, một runner có thể điều khiển daemon khác. Trong Docker Engine Linux native, CLI và daemon thường cùng host, nhưng điều đó chỉ là cách bố trí phổ biến, không phải điều kiện bắt buộc.
+In Docker Desktop, the daemon usually runs inside a Linux VM/backend; from Compose's perspective, containers run on that endpoint. In CI, a runner may talk to another daemon. On native Linux Docker Engine, CLI and daemon often share the same host, though that is merely a common layout, not a requirement.
 
-Trước khi thiết kế HA, hãy vẽ rõ **failure domain**: process, container, daemon, máy ảo/máy vật lý, ổ đĩa, switch, zone và endpoint mà người dùng thực sự truy cập.
+Before designing HA, map out every **failure domain**: process, container, daemon, VM/physical server, disk, switch, availability zone, and the exact user-facing endpoint.
 
-## 2. Khái niệm: availability, resilience và failover không phải cùng một điều
+## 2. Concepts: Availability, Resilience, and Failover Are Not Identical
 
-**Availability (tính sẵn sàng)** hỏi: tại một thời điểm hoặc trong một khoảng đo, dịch vụ có đáp ứng yêu cầu được định nghĩa hay không? Thường được đo bằng tỉ lệ request thành công, thời gian uptime hoặc SLO cụ thể.
+**Availability** asks: at a given instant or over a measurement window, does the service meet its defined contract? Usually measured by request success ratio, uptime percentage, or specific SLOs.
 
-**Resilience (khả năng chống chịu/phục hồi)** hỏi: khi thành phần lỗi, hệ thống còn phục vụ được bao nhiêu, tự phục hồi thế nào và mất bao lâu?
+**Resilience** asks: when a component fails, how much capacity remains, how does the system recover, and how long does recovery take?
 
-**Failover (chuyển sang thành phần thay thế)** là cơ chế chuyển lưu lượng hoặc vai trò sang instance/node còn hoạt động khi một thành phần gặp sự cố.
+**Failover** is the mechanism shifting traffic or active roles to a healthy standby/node when a component fails.
 
-Ví dụ:
+Examples:
 
-- Docker restart một container sau khi process exit là **phục hồi tại cùng host**.
-- Reverse proxy bỏ một backend unhealthy và chuyển request sang replica khỏe là **failover ở lớp traffic**.
-- Scheduler chạy replica mới trên host B khi host A không còn hoạt động là **rescheduling nhiều host**.
-- Database replica nhận quyền ghi sau lỗi primary là **data-plane failover**, đòi cơ chế nhất quán và chống split-brain; không được suy ra từ `docker compose up`.
+- Docker restarting a container after process exit is **same-host process recovery**.
+- A reverse proxy dropping an unhealthy backend and routing to healthy replicas is **traffic-tier failover**.
+- A scheduler launching a replacement replica on host B when host A dies is **multi-host rescheduling**.
+- A standby database replica promoting to primary after primary loss is **data-plane failover**, requiring consistency guarantees and split-brain protection—never something inferred from `docker compose up`.
 
-Một hệ thống có thể có một trong các cơ chế trên mà thiếu các cơ chế còn lại.
+A system can possess one of these mechanisms while lacking the others.
 
-### Những chỉ số cần chốt trước khi thiết kế
+### Metrics to Define Before Designing
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ dùng trong thiết kế |
+| Concept | Question to Answer | Design Example |
 | --- | --- | --- |
-| **SLO** | “Thành công” nghĩa là HTTP 2xx/3xx, latency hay hoàn tất giao dịch? | 99,9% request hợp lệ phục vụ trong ngưỡng thời gian |
-| **RTO** | Sau sự cố tối đa bao lâu phải phục hồi dịch vụ? | Đặt mục tiêu theo nhu cầu nghiệp vụ, không đoán từ số replica |
-| **RPO** | Có thể mất tối đa bao nhiêu dữ liệu đã ghi trước sự cố? | Cần xét replication/backup, không chỉ restart container |
-| **Failure domain** | Mất container, host, rack hay zone thì điều gì xảy ra? | Hai replica cùng host vẫn chung rủi ro mất host |
-| **Capacity headroom** | Một node mất thì node còn lại đủ CPU/RAM/I/O không? | Không đủ tài nguyên có thể khiến failover cũng lỗi |
-| **Recovery owner** | Ai phát hiện, điều phối và xác nhận đã phục hồi? | Docker restart policy, external scheduler, on-call hoặc runbook |
+| **SLO** | What counts as "success" (HTTP 2xx/3xx, latency, completed transactions)? | 99.9% of valid requests served within latency budget |
+| **RTO** | Maximum tolerable recovery time after an outage? | Set from business needs, not guessed from replica count |
+| **RPO** | Maximum tolerable data loss window before failure? | Requires replication/backups, not container restarts |
+| **Failure domain** | What happens when losing a container, host, rack, or zone? | Two replicas on one host share host-loss risk |
+| **Capacity headroom** | If one node fails, do surviving nodes have enough CPU/RAM/I/O? | Insufficient headroom causes cascading failover crashes |
+| **Recovery owner** | Who detects, coordinates, and verifies recovery? | Docker restart policy, external scheduler, on-call, or runbook |
 
-Không đặt mục tiêu “HA” bằng số container mà không nói rõ loại lỗi cần chịu được và thời gian phục hồi mong muốn.
+Never define an "HA" target purely by container count without stating which failure types must be survived and within what recovery bounds.
 
-## 3. Một, hai hay ba container trên một máy vẫn chung điểm lỗi
+## 3. One, Two, or Three Containers on One Host Still Share One Point of Failure
 
-Giả sử tất cả service containers nằm trên cùng một Docker Engine:
+Suppose all service containers run on a single Docker Engine:
 
 ```mermaid
 flowchart TB
-    U["Người dùng"] --> H["Host A / Docker Engine"]
+    U["Users"] --> H["Host A / Docker Engine"]
     H --> A1["API replica 1"]
     H --> A2["API replica 2"]
     H --> A3["API replica 3"]
     H --> L["Local volume / host filesystem"]
-    P["Mất nguồn / ổ đĩa / NIC / daemon"] -. "Ảnh hưởng chung" .-> H
+    P["Power / disk / NIC / daemon loss"] -. "Shared blast radius" .-> H
 ```
 
-Ba replica có thể giúp trong một số tình huống:
+Three replicas can help in specific scenarios:
 
-- Một process chết nhưng các replica khác vẫn chạy.
-- Một replica đang restart hoặc warm-up, những replica khác có thể tiếp tục xử lý.
-- Phân bổ tải CPU/connection khi tài nguyên host đủ và có cơ chế phân phối request phù hợp.
-- Thử nhiều phiên bản hoặc triển khai có kiểm soát **trên cùng host**, nếu có cách route traffic đúng.
+- One process crashes while the other replicas stay up.
+- One replica is restarting or warming up while others keep serving.
+- Spreading CPU/connection load when host capacity suffices and proper traffic distribution exists.
+- Testing versions or controlled rollouts **on the same host** with proper traffic routing.
 
-Nhưng cả ba cùng phụ thuộc:
+Yet all three share dependencies on:
 
-- Nguồn điện/host hoặc VM.
-- Docker daemon, kernel và cgroup/network stack của host.
-- Host NIC, bridge/firewall hoặc đường mạng ra người dùng.
-- Cùng filesystem/đĩa hoặc storage backend nếu được bố trí như vậy.
-- Bản thân host có đủ CPU/RAM/IO để chạy mọi replica.
+- Server power and host OS / VM.
+- The Docker daemon, host kernel, cgroups, and host network stack.
+- Host NIC, bridge/firewall, and upstream network paths to users.
+- The same underlying filesystem/disk or storage backend if configured locally.
+- Total host CPU/RAM/I/O capacity across all replicas combined.
 
-### Bảng lỗi và giới hạn phục hồi
+### Failure Type and Recovery Matrix
 
-| Loại lỗi | Nhiều replica cùng host có thể giúp? | Điểm còn thiếu |
+| Failure Type | Can Same-Host Replicas Help? | What Is Still Missing? |
 | --- | --- | --- |
-| Process API replica 1 bị crash | **Có thể**, nếu traffic còn route tới replica khỏe | Health-aware load balancing và restart policy |
-| Một container bị stop ngoài ý muốn | **Có thể**, nếu có replica khác và traffic routing thích hợp | Cần phát hiện và phục hồi replica bị mất |
-| API bị lỗi cấu hình chung ở mọi replica | Thường **không** | Cần release validation/rollback và tránh lỗi đồng loạt |
-| Docker daemon bị gián đoạn | Không bảo đảm | Không có scheduler chuyển containers sang host khác |
-| Host mất nguồn | **Không** | Tất cả replica trên host đó đều mất |
-| Ổ đĩa lưu local volume hỏng | **Không** đối với dữ liệu trên ổ đó | Backup/replication/storage fault tolerance |
-| Host network interface hoặc switch lỗi | **Không** cho client không còn đường đến host | Đa host, routing/load balancer/failover |
-| Cả zone/datacenter lỗi | **Không** | Phân bố qua các failure domains tương ứng |
-| Dependency chung (database) lỗi | Có thể **không** | Phải có HA của dependency và degrade policy |
+| API replica 1 process crashes | **Potentially**, if traffic routes to healthy replicas | Health-aware load balancing and restart policy |
+| One container stopped accidentally | **Potentially**, if other replicas and routing exist | Detection and restoration of missing replica |
+| Bad config affects all API replicas | Usually **no** | Release validation/rollback and blast-radius limits |
+| Docker daemon disrupted | No guarantee | Scheduler to move containers to another host |
+| Host loses power | **No** | Every replica on that host goes down |
+| Disk holding local volume fails | **No** for data on that disk | Backups, replication, or fault-tolerant storage |
+| Host NIC or switch fails | **No** when clients lose host reachability | Multiple hosts, routing/load balancer/failover |
+| Entire zone/datacenter outage | **No** | Distribution across corresponding failure domains |
+| Shared dependency (database) fails | Potentially **no** | Dependency HA and graceful degradation policies |
 
-**Kết luận:** số replica không có ý nghĩa HA cấp host nếu scheduler, network ingress, state và các replica vẫn cùng một điểm lỗi.
+**Conclusion:** replica count provides zero host-level HA if the scheduler, ingress, state, and replicas all share one failure domain.
 
-## 4. Compose làm được những gì để cải thiện vận hành một host?
+## 4. What Does Compose Do Well to Improve Single-Host Operations?
 
-Compose vẫn rất hữu ích cho một môi trường production quy mô nhỏ hoặc development nếu yêu cầu được xác định đúng.
+Compose remains very useful for small-scale production or development when requirements are scoped honestly.
 
-| Khả năng Compose/Engine | Giá trị thực tế | Ranh giới |
+| Compose / Engine Capability | Practical Value | Boundary |
 | --- | --- | --- |
-| File Compose khai báo services, networks, volumes | Dễ tái tạo stack theo phiên bản và review thay đổi | Không phải cluster state store |
-| `docker compose up -d` | Tạo/recreate/start services theo model | Không tự phân bổ sang nhiều Docker hosts |
-| `--scale SERVICE=N` | Chạy nhiều containers của service trên daemon đó | Không loại bỏ lỗi chung của host |
-| `restart: unless-stopped` / `always` | Docker Engine có thể khởi động lại container trên **cùng host** theo chính sách | Không chuyển workload tới host khác |
-| `healthcheck` | Quan sát container healthy/unhealthy | Standalone Docker không tự restart chỉ do unhealthy |
-| `depends_on: condition: service_healthy` | Điều phối thứ tự khởi động ban đầu | Không giám sát dependency liên tục |
-| `docker compose up --wait` | Đợi running/healthy theo healthchecks đã khai báo khi hỗ trợ | Không phải gateway tự động rút instance khi lỗi |
-| Networks, DNS service | Giao tiếp trong project/daemon phù hợp | Bridge không phải multi-host overlay |
-| Volumes/bind mounts | Lưu trữ bền vững qua recreate ở backend tương ứng | Không tự replicate database sang node khác |
-| Profiles/override files/`config` | Mô tả môi trường, kiểm soát thay đổi | Không thay deployment controller tự động |
+| Compose YAML for services, networks, volumes | Reproducible versioned stacks and reviewable diffs | Not a cluster state store |
+| `docker compose up -d` | Creates/recreates/starts services per model | Does not distribute across multiple Docker hosts |
+| `--scale SERVICE=N` | Runs multiple containers on that daemon | Does not remove single-host failure |
+| `restart: unless-stopped` / `always` | Docker Engine restarts exited containers on **the same host** per policy | Does not reschedule to another host |
+| `healthcheck` | Exposes `healthy`/`unhealthy` status | Standalone Docker does not auto-restart solely on `unhealthy` |
+| `depends_on: condition: service_healthy` | Coordinates initial startup order | Does not continuously police dependency health |
+| `docker compose up --wait` | Waits for running/healthy per declared healthchecks where supported | Not a gateway removing failing backends |
+| Networks, service DNS | Intra-project/daemon communication | Bridge is not a multi-host overlay |
+| Volumes / bind mounts | Data persistence across container recreations on that backend | Does not replicate databases across nodes |
+| Profiles / override files / `config` | Environment parameterization and change review | Not an automated deployment controller |
 
-Một Compose stack có thể đáp ứng **mục tiêu đơn giản** và được vận hành tin cậy nếu thiết kế host, dữ liệu, giám sát, backup và khôi phục phù hợp. Vấn đề là **không gắn nhãn “HA nhiều host” cho những tính năng này**.
+A Compose stack can serve **modest availability goals** reliably when hosts, data, monitoring, backups, and recovery runbooks are well-managed. The mistake is **labeling those features "multi-host HA."**
 
-### File Compose là ý định; Engine mới quản lý container
+### Compose Files Express Intent; the Engine Manages Containers
 
-Sau khi gọi `docker compose up -d`, Compose CLI không nhất thiết chạy thường trú như một control plane. Docker Engine tiếp tục quản lý containers đã tạo theo những cấu hình như restart policy.
+After `docker compose up -d` exits, the Compose CLI does not stay resident as an active control plane. Docker Engine manages the created containers via settings such as restart policies.
 
-Vì vậy, chỉ ghi `restart: always` trong Compose không có nghĩa một service controller đang liên tục quan sát desired replica count rồi tạo container thay thế ở node khác. Hai mô hình này khác nhau về cơ chế điều phối.
+Thus writing `restart: always` in Compose does not mean a continuous service controller watches desired replica counts to recreate lost instances on another node. The two orchestration models work fundamentally differently.
 
-## 5. `--scale`: nhiều bản sao trên cùng một Docker Engine
+## 5. `--scale`: Multiple Replicas on One Docker Engine
 
-Một service có thể tăng số lượng containers:
+A service can scale container counts:
 
 ```bash
 docker compose up -d --scale api=3 api
 ```
 
-Trong Compose local thông thường, lệnh tạo/duy trì số lượng container service `api` theo cấu hình mà **daemon được chọn** thực thi. Bạn có thể thấy:
+In typical local Compose, this creates/maintains `api` containers on **the selected daemon**. You may see:
 
 ```text
 compose-project-api-1
@@ -178,23 +178,23 @@ compose-project-api-2
 compose-project-api-3
 ```
 
-Đây là tên minh họa; prefix project và tên thực tế phụ thuộc Compose configuration. Cả ba containers có thể dùng chung một user-defined bridge network, nhưng đó vẫn là network **trong phạm vi daemon host**.
+These are illustrative names; prefixes and naming vary by Compose configuration. All three can attach to one user-defined bridge network, yet that remains a network **scoped to that single daemon host**.
 
-### Không bắt buộc có ba container là ba đường phục vụ
+### Three Containers Do Not Automatically Mean Balanced Serving Paths
 
-Để HTTP requests thực sự được phân bố, hệ thống còn cần:
+For HTTP requests to distribute reliably, the system also needs:
 
-1. Một địa chỉ endpoint mà client dùng ổn định.
-2. Cách tìm các replicas đang phục vụ.
-3. Load balancer/reverse proxy hoặc một cơ chế client-side balancing.
-4. Readiness/health policy để tránh gửi lưu lượng vào replica chưa sẵn sàng.
-5. Xử lý connection draining, retry và stateful sessions.
+1. A stable endpoint address for clients.
+2. Discovery of healthy serving replicas.
+3. A load balancer / reverse proxy or client-side balancing.
+4. Readiness/health policies excluding unready replicas.
+5. Connection draining, bounded retries, and stateless/shared sessions.
 
-Docker DNS trên user-defined network có thể trả về các endpoint của service theo topology hiện có. Nhưng **một bản ghi DNS hoặc nhiều IP không tự bảo đảm cân bằng tải công bằng, health-aware và không gián đoạn**. Client HTTP giữ connection lâu, DNS caching, timeout và lựa chọn backend đều ảnh hưởng kết quả.
+Docker DNS on a user-defined network can return service endpoints matching current topology. Yet **DNS records or multiple IPs alone do not guarantee fair, health-aware, zero-disruption load balancing**. Long-lived HTTP connections, DNS caching, timeouts, and client selection rules all alter actual behavior.
 
-### Cổng host cố định có thể chặn scaling
+### Fixed Host Ports Block Scaling
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -204,19 +204,19 @@ services:
       - "127.0.0.1:18080:8080"
 ```
 
-Nếu scale nhiều replica cùng muốn publish **chính một host port 18080**, chúng có thể xung đột vì nhiều containers không thể cùng bind một host address/port theo cách thông thường.
+Scaling multiple replicas all claiming **the exact same host port 18080** triggers conflicts because multiple containers cannot bind one host IP:port normally.
 
-Các cách thiết kế thay thế:
+Alternative designs:
 
-- Không publish port của từng API replica ra host; dùng ingress/reverse proxy có network chung và publish **cổng của proxy**.
-- Sử dụng những host ports khác nhau hoặc cơ chế cấp port tự động nếu thực sự cần truy cập từng replica.
-- Chọn nền tảng orchestrator có ingress/service routing phù hợp khi triển khai đa host.
+- Omit host `ports` on individual API replicas; share a network with an ingress/reverse proxy and publish **only the proxy's ports**.
+- Use distinct host ports or dynamic port allocation if per-replica access is truly required.
+- Adopt an orchestrator with multi-host ingress/service routing when spanning machines.
 
-**Đừng chọn cách publish thêm nhiều port tùy tiện rồi coi đó là HA.** Client còn phải biết địa chỉ nào sẵn sàng và chuyển khi một endpoint lỗi.
+**Never publish arbitrary extra host ports and call it HA.** Clients still need to know which endpoints are healthy and fail over when one breaks.
 
-## 6. Restart policy giúp phục hồi process, không bảo vệ khỏi mất host
+## 6. Restart Policies Help Process Recovery, Not Host Loss
 
-Trong Compose:
+In Compose:
 
 ```yaml
 services:
@@ -225,44 +225,44 @@ services:
     restart: unless-stopped
 ```
 
-`restart: unless-stopped` là chính sách Docker Engine cho container, không phải cơ chế đặt replica sang node khác. Khi process exit hoặc daemon/host khởi động lại theo điều kiện chính sách, Engine có thể khởi động lại container trên **cùng môi trường host**, nếu dữ liệu và tài nguyên cần thiết còn hoạt động.
+`restart: unless-stopped` is a Docker Engine container policy, not cross-node rescheduling. When a process exits or the daemon/host reboots per policy rules, the Engine restarts the container on **the same host**, provided storage and host resources remain intact.
 
-### Những điều restart policy không cung cấp
+### What Restart Policies Do Not Provide
 
-- Không tạo container tương đương trên một server khác khi host mất điện.
-- Không thay thế hoặc sửa database/volume hỏng.
-- Không xác định ứng dụng đã sẵn sàng nhận HTTP requests.
-- Không tự “sửa” một container đang chạy nhưng trả `unhealthy` khi process chính chưa thoát.
-- Không bảo đảm rằng một dependency bị lỗi sẽ phục hồi chỉ vì API restart.
-- Không thay thế load balancer hay chính sách phân phối traffic.
+- Never spin up an equivalent container on another server when a host loses power.
+- Never replace or repair corrupted databases/volumes.
+- Never verify whether an app is ready to handle HTTP traffic.
+- Never "fix" a running container reporting `unhealthy` while its main process stays alive.
+- Never ensure a broken dependency recovers just because the API restarts.
+- Never substitute for load balancers or traffic routing.
 
-### `restart` trong Compose lại là một khái niệm khác
+### `docker compose restart` Is a Different Concept
 
-Lệnh:
+The command:
 
 ```bash
 docker compose restart api
 ```
 
-chủ động stop/start service container đang tồn tại. Nó không tạo lại container để áp dụng image/environment mới và không tạo failover multi-host. Thuộc tính `restart:` trong YAML là **restart policy**; lệnh `docker compose restart` là **thao tác thủ công**. Đừng lẫn hai đối tượng này.
+manually stops and starts the existing service container. It neither recreates containers with new images/env nor provides multi-host failover. `restart:` in YAML is a **restart policy**; `docker compose restart` is a **manual CLI action**. Never confuse the two.
 
-### Khi nào restart có ích?
+### When Do Restarts Help?
 
-| Sự cố | Restart trên cùng host có thể giúp? | Điều kiện |
+| Incident | Can Same-Host Restart Help? | Condition |
 | --- | --- | --- |
-| Process crash do lỗi tạm thời | Có thể | Không lặp crash vô hạn; cần log/monitor |
-| Lỗi memory transient sau khi đã xử lý nguyên nhân | Có thể | Resource đủ, không tiếp tục OOM |
-| Host reboot bình thường | Có thể | Engine/container được quản lý khởi động đúng |
-| Database unreachable vì firewall | Thường không | Phải sửa network/auth trước |
-| Volume permission sai | Không | Phải sửa UID/GID/ACL/LSM |
-| Host mất nguồn dài hạn | Không | Cần host/node khác hoặc kế hoạch DR |
-| Toàn bộ network của host lỗi | Không | Cần đường mạng/địa điểm thay thế |
+| Process crashes from transient bug | Potentially | Not crash-looping endlessly; logs/monitoring active |
+| Transient memory spike after root cause fixed | Potentially | Host has headroom, not hitting OOM repeatedly |
+| Planned host reboot | Potentially | Engine/containers configured to start cleanly |
+| Database unreachable due to firewall | Usually no | Must fix networking/auth first |
+| Wrong volume permissions | No | Must fix UID/GID/ACLs/LSM |
+| Extended host power loss | No | Requires another host/node or DR plan |
+| Complete host network outage | No | Requires alternate network path/location |
 
-Nếu cần bảo đảm service còn chạy khi **host biến mất**, phải có một failure domain khác sẵn sàng phục vụ hoặc có bộ điều phối khởi động thay thế và dữ liệu/route đi theo nó.
+If services must survive **losing the host**, workloads must span an independent failure domain or rely on an orchestrator shifting both compute and data/routes.
 
-## 7. Healthcheck là tín hiệu, không tự tạo HA
+## 7. Healthchecks Are Signals, Not Automatic HA
 
-Ví dụ Compose:
+Compose example:
 
 ```yaml
 services:
@@ -276,11 +276,11 @@ services:
       start_period: 30s
 ```
 
-Đây là cấu hình minh họa: image thực tế phải có lệnh `/app healthcheck` và lệnh đó phải trả đúng exit code.
+This is an illustrative template: the real image must contain `/app healthcheck` returning proper exit codes.
 
-Healthcheck giúp phân biệt `starting`, `healthy` và `unhealthy`. Nhưng **Docker Engine standalone không tự động restart một container chỉ vì health status chuyển sang unhealthy**. Port đã publish cũng **không bị Docker tự chặn** chỉ vì healthcheck fail.
+Healthchecks distinguish `starting`, `healthy`, and `unhealthy`. Yet **standalone Docker Engine does not automatically restart a container solely because health status turns `unhealthy`**. Nor does Docker automatically close published ports when healthchecks fail.
 
-### `depends_on` chỉ hỗ trợ giai đoạn khởi động
+### `depends_on` Only Assists During Startup
 
 ```yaml
 services:
@@ -290,34 +290,34 @@ services:
         condition: service_healthy
 ```
 
-Compose có thể chờ `db` healthy trước khi khởi động `api` khi service db có healthcheck phù hợp và phiên bản Compose hỗ trợ.
+Compose waits for `db` to report `healthy` before starting `api` when `db` defines a healthcheck and the Compose version supports it.
 
-Nhưng nếu DB bị mất sau khi cả stack đã chạy:
+Yet if the DB fails after startup finishes:
 
-- `api` không tự được di chuyển sang host khác.
-- Compose không tự dừng toàn bộ requests tới API.
-- `depends_on` không tự vận hành như một controller liên tục thay thế replica.
-- Ứng dụng vẫn cần timeout, bounded retries, reconnect và degrade policy.
+- `api` is not automatically moved to another host.
+- Compose does not block incoming requests to the API.
+- `depends_on` does not act as a continuous controller replacing replicas.
+- The app still needs timeouts, bounded retries, reconnect logic, and graceful degradation.
 
-### `up --wait` cũng không phải availability controller
+### `up --wait` Is Also Not an Availability Controller
 
 ```bash
 docker compose up -d --wait
 ```
 
-Khi được hỗ trợ, Compose chờ các services đạt trạng thái **running/healthy** theo cấu hình. Nó không tương đương với việc có một thành phần giám sát liên tục và tự đổi đường đi request sau khi lệnh CLI kết thúc.
+Where supported, Compose waits until services report **running/healthy** per config. That is not equivalent to a continuous supervisor rerouting traffic after the CLI exits.
 
-Muốn HA thực sự cần xác định **ai đọc tín hiệu readiness**, **ai rút endpoint lỗi khỏi serving pool**, **ai thay replica đã mất**, và **ai thông báo sự cố**.
+Real HA requires defining **who reads readiness signals**, **who drains failing endpoints from serving pools**, **who replaces lost replicas**, and **who alerts on incidents**.
 
-## 8. Network: một user-defined bridge không trải qua nhiều máy
+## 8. Networking: A User-Defined Bridge Does Not Span Machines
 
-Trên Docker Engine, mạng bridge được tạo bằng:
+On Docker Engine, a bridge created with:
 
 ```bash
 docker network create app_front
 ```
 
-là một network ở **daemon host đó**. Nếu bạn chạy lệnh tương tự trên host B, mạng cùng tên `app_front` ở B **không tự là cùng một mạng Layer 2/L3** với mạng ở host A.
+exists solely on **that daemon host**. Running the same command on host B creates a separate `app_front` on B—it **is not automatically the same Layer 2/L3 network** as host A's.
 
 ```mermaid
 flowchart LR
@@ -327,26 +327,26 @@ flowchart LR
     subgraph "Host B"
       B1["API B"] --- BB["bridge: app_front"]
     end
-    BA -. "Không tự kết nối vì trùng tên" .- BB
+    BA -. "Does not auto-connect despite matching name" .- BB
 ```
 
-Hệ quả:
+Implications:
 
-- Docker embedded DNS trong user-defined bridge thường có phạm vi theo network/daemon.
-- Container ở host A không mặc nhiên phân giải và truy cập container ở host B qua tên Compose service.
-- `ports` publish trên **host có container đó**, không tự sinh một địa chỉ toàn cluster.
-- Gateway/NAT/firewall của mỗi host cần cấu hình theo network thực tế nếu thiết kế kết nối ngoài.
-- Một container có nhiều network trên host A vẫn không tự kết nối thành một overlay đa host.
+- Docker embedded DNS on user-defined bridges is normally scoped per network/daemon.
+- Containers on host A cannot automatically resolve and reach containers on host B by Compose service name.
+- `ports` publishes on **the host running that container**, not a cluster-wide virtual IP.
+- Each host's gateway/NAT/firewall must be configured around real network topology for cross-host links.
+- Attaching multiple networks on host A does not create a multi-host overlay.
 
-### Docker overlay khác bridge
+### Docker Overlay Differs from Bridge
 
-Docker Engine cung cấp **overlay network** cho kịch bản nhiều hosts khi có hạ tầng hỗ trợ, điển hình là Docker Swarm. Overlay cần các node tham gia cluster, discovery/control plane, network ports, routing và policy phù hợp.
+Docker Engine supports **overlay networks** for multi-host clusters when backed by supporting infrastructure, notably Docker Swarm. Overlays require cluster nodes, discovery/control planes, required network ports, routing, and policies.
 
-**Không thể biến hai Compose projects trên hai Docker Engines thành cluster chỉ bằng cách đổi `driver: bridge` thành `driver: overlay`** mà không triển khai hạ tầng multi-host tương ứng.
+**You cannot turn two Compose projects on two Docker Engines into a cluster simply by changing `driver: bridge` to `driver: overlay`** without standing up the underlying multi-host orchestration infrastructure.
 
-### Remote Docker context chỉ đổi nơi thực thi
+### Remote Docker Context Only Switches Where Commands Execute
 
-Ví dụ mang tính minh họa:
+Illustrative example:
 
 ```bash
 docker context ls
@@ -354,13 +354,13 @@ docker --context server-a compose ps
 docker --context server-b compose ps
 ```
 
-Hai lệnh liệt kê trạng thái ở **hai endpoints khác nhau**. Việc chọn context không tạo một desired state chung cho server A và B. Nếu mỗi server chạy một Compose stack, cần **một cơ chế vận hành phía trên** để quản lý deployment, routing, data consistency và failover giữa chúng.
+These inspect **two separate endpoints**. Selecting a context creates no shared desired state across servers A and B. Running separate Compose stacks per server requires an **external management layer** to coordinate deployments, routing, data consistency, and failover.
 
-## 9. Dữ liệu: named volume cục bộ không tự HA
+## 9. Data: Local Named Volumes Are Not Automatically HA
 
-Vấn đề availability trở nên khó hơn khi ứng dụng có state.
+Availability grows far harder when applications hold state.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -373,60 +373,60 @@ volumes:
   pgdata:
 ```
 
-Với local volume driver thông thường, `pgdata` giữ dữ liệu của PostgreSQL theo storage backend **trên host chạy daemon**. Khi recreate container trên **cùng host** với **cùng volume**, dữ liệu vẫn có thể được gắn lại. Nhưng nếu chạy Compose cùng tên volume trên host B, `pgdata` bên B **không tự chứa database của A**.
+With the standard `local` volume driver, `pgdata` stores PostgreSQL data on the storage backend **of the daemon host**. Recreating the container on **the same host** with **the same volume** reattaches the data. Yet running the same Compose file on host B creates a blank `pgdata` on B—**not A's database**.
 
-### Ba tầng “dữ liệu bền vững” dễ nhầm
+### Three Commonly Confused "Data Persistence" Tiers
 
-| Tầng | Khả năng có thể đạt | Điều chưa được bảo đảm |
+| Tier | What It Achieves | What Is Not Guaranteed |
 | --- | --- | --- |
-| Container `down/up`, named volume còn | Dữ liệu sống qua vòng đời container trên backend đó | Không bảo vệ khỏi mất volume/host |
-| Host reboot, volume storage còn | Có thể mount và đọc lại dữ liệu nếu storage hoạt động | Không có host thay thế khi máy không thể khởi động |
-| Host hoặc disk hỏng | Cần backup, replication hoặc storage fault tolerance | Local volume đơn thuần không tự phục hồi |
-| DB primary lỗi nhưng replica còn | Có thể failover nếu DB được triển khai replication đúng | Không có DB replication chỉ từ `--scale db=2` |
+| Container `down`/`up`, named volume intact | Data outlives container lifecycle on that backend | Protection against volume deletion or host loss |
+| Host reboot, volume storage intact | Data remounts if storage recovers cleanly | Another host taking over if the machine won't boot |
+| Host or disk failure | Requires backups, replication, or fault-tolerant storage | Plain local volumes cannot self-heal |
+| Primary DB fails while replica survives | Failover possible if DB replication is properly configured | `--scale db=2` creates zero DB replication |
 
-**Cảnh báo:** không scale hai container PostgreSQL độc lập rồi gắn chúng vào cùng một volume data directory để “tạo HA”. Việc nhiều tiến trình DB ghi cùng thư mục dữ liệu mà không có cơ chế cluster/lock phù hợp có thể làm hỏng dữ liệu.
+**Warning:** never scale two independent PostgreSQL containers pointing at the same local volume data directory to "build HA." Concurrent uncoordinated writes to one database data directory cause corruption.
 
-### Các lựa chọn khi cần stateful HA
+### Options When Stateful HA Is Required
 
-- Dùng một database managed service có replication, backups và failover theo hợp đồng dịch vụ.
-- Triển khai database cluster đúng phần mềm/kiến trúc: replication mode, quorum, failover và fencing được kiểm chứng.
-- Chọn storage backend có tính sẵn sàng theo yêu cầu, nhưng vẫn phải xử lý **application/database consistency**.
-- Định nghĩa RPO/RTO và **thử khôi phục từ backup** thay vì chỉ kiểm tra có bản sao.
-- Với file object hoặc upload, cân nhắc object storage/replicated storage phù hợp thay vì copy thủ công giữa hai local named volumes.
+- Use a managed database service providing replication, backups, and SLA-backed failover.
+- Deploy a proper clustered database architecture: verified replication mode, quorum, failover, and fencing.
+- Choose fault-tolerant storage backends while still addressing **application/database consistency**.
+- Define RPO/RTO and **test restores from backups** instead of merely checking that backup files exist.
+- For uploads/objects, use object storage or replicated storage rather than manually copying between local named volumes.
 
-**Storage HA và application HA là hai bài toán liên quan nhưng không thể thay thế nhau.**
+**Storage HA and application HA are coupled problems—neither substitutes for the other.**
 
-## 10. Điều phối nhiều máy cần thêm những năng lực nào?
+## 10. What Capabilities Does Multi-Host Orchestration Add?
 
-Một hệ thống multi-host có mục tiêu sẵn sàng cao thường cần nhiều thành phần hợp tác:
+A multi-host HA system typically coordinates multiple capabilities:
 
-| Năng lực | Tại sao cần? | Compose single-host có tự cung cấp? |
+| Capability | Why Needed? | Provided Automatically by Single-Host Compose? |
 | --- | --- | --- |
-| **Cluster membership** | Biết node nào còn sống, node nào lỗi | **Không** |
-| **Scheduler/placement** | Chọn node chạy từng replica theo tài nguyên và ràng buộc | **Không** |
-| **Desired state reconciliation** | Khi replica/node mất, tạo bản thay thế trên node phù hợp | **Không ở cấp cluster** |
-| **Service discovery đa node** | Client tìm được endpoint service ở các node khác nhau | **Không mặc định** |
-| **Ingress/load balancing** | Chuyển traffic tới instance khỏe | **Không tự tạo gateway HA** |
-| **Health/readiness gates** | Không gửi request đến instance chưa sẵn sàng | Cần gateway/orchestrator tích hợp rõ |
-| **Rolling updates/rollback** | Cập nhật có giới hạn gián đoạn và đường quay lại | Compose `up` không là rollout controller phân tán đầy đủ |
-| **Secrets và policy đa node** | Cấp và thu hồi quyền có kiểm soát | Cần nền tảng hoặc cơ chế bên ngoài |
-| **Shared/replicated storage** | Giữ dữ liệu khi một node mất | Local volumes không tự replicate |
-| **Observability và alerting** | Phát hiện outage, đo SLO, báo on-call | Cần metrics/log/alerts bổ sung |
-| **Control-plane HA** | Bộ điều phối vẫn hoạt động khi một control node mất | Compose CLI không có control plane cluster |
+| **Cluster membership** | Track live vs. failed nodes | **No** |
+| **Scheduler / placement** | Place replicas across nodes per resources and constraints | **No** |
+| **Desired-state reconciliation** | Recreate lost replicas on healthy nodes | **No at cluster level** |
+| **Multi-node service discovery** | Clients locate endpoints across nodes | **No by default** |
+| **Ingress / load balancing** | Route traffic only to healthy instances | **No HA gateway created automatically** |
+| **Health / readiness gates** | Keep traffic off unready instances | Requires explicit gateway/orchestrator integration |
+| **Rolling updates / rollbacks** | Update with bounded disruption and safe revert | Compose `up` is not a full distributed rollout controller |
+| **Multi-node secrets and policy** | Distribute and revoke credentials safely | Needs platform or external secret management |
+| **Shared / replicated storage** | Keep data available when a node drops | Local volumes do not replicate automatically |
+| **Observability and alerting** | Detect outages, track SLOs, page on-call | Requires extra metrics/logs/alerting |
+| **Control-plane HA** | Keep orchestration alive if one control node fails | Compose CLI has no clustered control plane |
 
-Một số ứng dụng có thể chấp nhận downtime ngắn và **khôi phục thủ công**, khi đó Compose trên một host có thể là lựa chọn hợp lý. Tuy nhiên, nếu yêu cầu là **tự động chịu lỗi máy chủ**, ít nhất scheduler/failover, ingress và stateful strategy phải được thiết kế rõ ràng.
+Some applications tolerate brief outages and **manual recovery**, making single-host Compose a practical choice. However, if **automated host-failure survival** is required, scheduling/failover, ingress, and stateful strategies must be explicitly architected.
 
-## 11. Lab an toàn: hai replica trong một Compose project
+## 11. Safe Lab: Two Replicas in One Compose Project
 
-Bài lab này chứng minh điều Compose làm tốt: scale service thành hai containers trên cùng daemon và cho một client trên cùng network truy cập service. Sau đó bạn **dừng đúng một container lab**, quan sát replica còn lại, và khôi phục bằng lệnh Compose.
+This lab demonstrates what Compose does well: scaling a service to two containers on one daemon and reaching it from a client on the same network. You will then **stop one lab container**, observe the surviving replica, and restore the count with Compose.
 
-Bài lab **không yêu cầu dừng Docker daemon, tắt VM, cắt mạng host hay xóa volume**. Chúng ta **không giả lập mất cả host** vì điều đó gây tác động rộng và không cần thiết để chứng minh giới hạn kiến trúc.
+This lab **never asks you to stop the Docker daemon, shut down VMs, cut host networking, or delete volumes**. We **do not simulate whole-host loss** because that is needlessly disruptive for proving an architectural boundary.
 
-Yêu cầu: Docker Engine hoặc Docker Desktop hỗ trợ Linux containers; Docker Compose V2; quyền tải image `python:3.12-alpine`; shell Bash/WSL cho đoạn chọn container ID ở dưới. Lab không mở host port và không tạo named volume.
+Requirements: Docker Engine or Docker Desktop supporting Linux containers; Docker Compose V2; permission to pull `python:3.12-alpine`; Bash/WSL shell for selecting a container ID below. The lab opens no host ports and creates no named volumes.
 
-### 11.1. Tạo file `compose.yaml` riêng cho lab
+### 11.1. Create a Dedicated `compose.yaml`
 
-Dùng thư mục trống, tạo:
+In an empty directory, create:
 
 ```yaml
 name: compose-ha-boundary-lab
@@ -462,17 +462,17 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Giải thích:
+Explanation:
 
-- `api` là HTTP server đơn giản, phản hồi trang danh sách từ `/tmp`; không lưu dữ liệu nghiệp vụ.
-- `api` **không khai báo `ports`**, nên các replica không xung đột host port; `expose` chỉ ghi metadata cổng dùng trong network, không tự publish.
-- `probe` là service dùng để tạo container one-off kiểm tra DNS/HTTP trong cùng project network.
-- `restart: "no"` giúp thấy rõ trạng thái của một container bị dừng trong bài lab; production có thể chọn chính sách restart khác sau khi đánh giá.
-- Healthcheck đánh giá endpoint HTTP ngay trong container, nhưng không tự tạo chính sách reschedule multi-host.
+- `api` is a simple HTTP server listing `/tmp`; stores no business data.
+- `api` **declares no `ports`**, avoiding host-port collisions across replicas; `expose` documents internal ports only and publishes nothing.
+- `probe` provides a same-network service for launching one-off DNS/HTTP tests.
+- `restart: "no"` keeps a stopped container stopped so its state is clearly visible in the lab; production services choose restart policies after evaluation.
+- Healthcheck probes HTTP locally inside each container without providing multi-host rescheduling.
 
-### 11.2. Xác nhận đúng project và đúng Docker context
+### 11.2. Confirm the Right Project and Docker Context
 
-Trước khi tạo bất kỳ container nào:
+Before creating containers:
 
 ```bash
 docker context show
@@ -481,9 +481,9 @@ docker compose config --services
 docker compose ps --all
 ```
 
-Nếu tên project `compose-ha-boundary-lab` đã thuộc công việc khác hoặc có containers đang tồn tại, **đổi top-level `name` và kiểm tra lại**. Không dùng lệnh xóa/prune để “dọn tên” khi chưa xác định chủ sở hữu.
+If `compose-ha-boundary-lab` already exists or holds containers from other work, **change top-level `name` and re-check**. Never delete/prune unfamiliar containers to free a name.
 
-### 11.3. Scale hai replica của service API
+### 11.3. Scale the API Service to Two Replicas
 
 ```bash
 docker compose up -d --scale api=2 api
@@ -491,161 +491,161 @@ docker compose ps --all
 docker compose ps -q api
 ```
 
-Kết quả mong đợi: có **hai service containers API** với container IDs riêng, cùng thuộc project `compose-ha-boundary-lab` và Docker daemon/context đang chọn.
+Expected: **two API service containers** with distinct container IDs, both under project `compose-ha-boundary-lab` on the active daemon/context.
 
-Quan sát network:
+Inspect networks:
 
 ```bash
 docker compose ps
 docker network ls
 ```
 
-Compose thường tạo một default network cho project. Tên thực tế có thể mang prefix project; không hardcode tên network nếu chưa kiểm tra.
+Compose creates a default project network whose actual name includes the project prefix; verify exact names before hardcoding anything.
 
-Để xem chính xác attachments:
+Inspect exact network attachments:
 
 ```bash
-# Lấy một container ID từ docker compose ps -q api rồi thay vào đây.
+# Substitute a real container ID from docker compose ps -q api.
 docker inspect CONTAINER_ID \
   --format '{{json .NetworkSettings.Networks}}'
 ```
 
-**Chưa có bằng chứng HA cấp host nào ở đây**: cả hai containers đang ở một Docker Engine endpoint.
+**No host-level HA exists here**: both containers sit on one Docker Engine endpoint.
 
-### 11.4. Kiểm tra DNS và HTTP từ một one-off container
+### 11.4. Test DNS and HTTP from a One-Off Container
 
-Compose có thể cho service `probe` dùng network của project mà không cần chạy nó lâu dài:
+Compose lets `probe` join the project network without running permanently:
 
 ```bash
 docker compose run --rm --no-deps probe python -c \
   'import socket; print(sorted({x[4][0] for x in socket.getaddrinfo("api", 8000, type=socket.SOCK_STREAM)}))'
 ```
 
-Ở môi trường có user-defined network và DNS hoạt động đúng, tên `api` có thể phân giải thành **nhiều địa chỉ IP** của các endpoints hiện hoạt. Số lượng/thứ tự IP trả về là chi tiết runtime, có thể thay đổi sau recreate và giữa các phiên bản. **Không suy rằng một DNS response nhiều IP tự tạo health-aware load balancing**.
+On a working user-defined network with embedded DNS, `api` resolves to **multiple IP addresses** matching active endpoints. Exact counts/ordering are runtime details that shift across recreations and versions. **Do not infer that multi-IP DNS automatically provides health-aware load balancing.**
 
-Thử HTTP:
+Test HTTP:
 
 ```bash
 docker compose run --rm --no-deps probe python -c \
   'import urllib.request; print(urllib.request.urlopen("http://api:8000/", timeout=3).status)'
 ```
 
-Kỳ vọng nhận HTTP status `200` khi ít nhất một endpoint phục vụ được và tên service phân giải/định tuyến đúng trong lab.
+Expect HTTP status `200` when at least one endpoint serves and service name resolution/routing works.
 
-Nếu container vẫn đang warm-up và request fail ở lần thử đầu, xem:
+If containers are still warming up and the first attempt fails, check:
 
 ```bash
 docker compose ps --all
 docker compose logs --tail 30 api
 ```
 
-và thử lại sau khi service healthy; không coi mọi lần TCP timeout là bằng chứng Compose không hỗ trợ networking.
+and retry once healthy; do not blame Compose networking prematurely on an initial TCP timeout.
 
-### 11.5. Dừng **một** replica lab, không dừng cả Docker host
+### 11.5. Stop **One** Lab Replica Without Stopping the Docker Host
 
-Trong Bash/WSL, chỉ khi đã xác nhận đúng project và container IDs:
+In Bash/WSL, after confirming exact project and container IDs:
 
 ```bash
 ONE=$(docker compose ps -q api | head -n 1)
 
-# Kiểm tra ID không rỗng và đúng tài nguyên lab trước khi dừng.
+# Confirm ID is non-empty and belongs strictly to the lab before stopping.
 printf 'Chosen API container: %s\n' "$ONE"
 
 docker stop "$ONE"
 docker compose ps --all
 ```
 
-Đây là **thao tác dừng một service container của lab**, không dừng Docker daemon hoặc host. Với `restart: "no"`, Docker Engine không tự khởi động lại chỉ vì container đã stop. Replica còn lại có thể vẫn phục vụ HTTP.
+This **stops one lab service container**, leaving the Docker daemon and host untouched. With `restart: "no"`, Docker Engine leaves it stopped. The remaining replica can continue serving HTTP.
 
-Thử từ one-off container mới:
+Test from a fresh one-off container:
 
 ```bash
 docker compose run --rm --no-deps probe python -c \
   'import urllib.request; print(urllib.request.urlopen("http://api:8000/", timeout=3).status)'
 ```
 
-Bạn có thể nhận 200 từ replica còn hoạt động. Nếu DNS/endpoint chưa cập nhật hoặc kết nối fail tạm thời, hãy kiểm tra containers hiện có và retry sau khi đã quan sát topology thực tế. **Thành công của phép thử không chứng minh có failover khi mất host**: cả client lẫn server hiện vẫn đang phụ thuộc Docker daemon đó.
+You should see 200 from the surviving replica. If DNS/endpoints lag briefly, check active containers and retry. **This test passing does not prove host-failure failover**: both client and server still rely on the same single Docker daemon.
 
-### 11.6. Khôi phục số replica bằng Compose
+### 11.6. Restore Replica Count with Compose
 
 ```bash
 docker compose up -d --scale api=2 api
 docker compose ps --all
 ```
 
-Lệnh được người vận hành chủ động gọi để đưa project về trạng thái mong muốn ở **cùng host**. Compose có thể start lại container đã dừng hoặc tạo container theo tình huống; không suy rằng nó đang chạy một scheduler phân tán tự quan sát lỗi host khi CLI không hoạt động.
+The operator manually runs this command to reconcile the project on **the same host**. Compose restarts or creates the missing container; do not mistake this for a distributed controller continuously monitoring hosts when no CLI is running.
 
-Một hệ thống có restart policy phù hợp có thể tự phục hồi process crash trên host; lab chọn `restart: "no"` để không trộn cơ chế restart với scale.
+A suitable restart policy can automatically recover process crashes on the same host; the lab chose `restart: "no"` to separate restart behavior from scaling.
 
-### 11.7. Dọn đúng project lab
+### 11.7. Clean Up Only the Lab Project
 
 ```bash
 docker compose down
 ```
 
-Ví dụ không khai báo named volume và không xóa Docker images dùng chung. Không cần `docker compose down -v`, `docker system prune` hoặc dừng Docker service.
+This example uses no named volumes and deletes no shared Docker images. No `docker compose down -v`, `docker system prune`, or stopping the Docker service is needed.
 
-**Kết luận lab:** Compose có thể tạo nhiều replica, DNS nội bộ và thực hiện reconciliation **khi một lệnh `up` được gọi**. Nó không tự có cluster membership hay cơ chế chuyển workload sang host khác nếu cả Docker host không thể hoạt động.
+**Lab takeaway:** Compose handles multi-replica creation, internal DNS, and reconciliation **when `up` is invoked**. It provides no cluster membership or automatic cross-host failover if the entire Docker host fails.
 
-## 12. Vì sao “tăng replica” không tự là zero-downtime deployment?
+## 12. Why "Adding Replicas" Is Not Zero-Downtime Deployment
 
-Một nhóm sử dụng:
+A team runs:
 
 ```bash
 docker compose up -d --scale api=2 api
 ```
 
-rồi tin rằng khi cập nhật image bằng:
+and assumes that updating images via:
 
 ```bash
 docker compose up -d --build api
 ```
 
-Compose chắc chắn thay từng replica, giữ một replica sẵn sàng nhận request và rollback tự động nếu lỗi.
+automatically swaps replicas one by one, keeps one ready to serve traffic, and rolls back on failure.
 
-**Không thể suy ra điều đó.** Compose `up` có cơ chế create/recreate khi image hoặc configuration thay đổi, nhưng nó không mặc nhiên cung cấp đầy đủ chính sách rolling update phân tán với:
+**That cannot be assumed.** Compose `up` creates/recreates containers when images or configs change, yet does not provide full distributed rolling-update controls such as:
 
-- `maxUnavailable`/`maxSurge` ở cấp nhiều node theo ngân sách sẵn sàng.
-- Phát hiện lỗi rollout và rollback tự động đầy đủ.
-- Điều phối load balancer rút endpoint trước khi terminate container.
-- Placement để các replicas không nằm cùng failure domain.
-- Duy trì desired state xuyên qua node failure.
+- Multi-node `maxUnavailable`/`maxSurge` availability budgets.
+- Automated rollout failure detection and full rollback.
+- Load balancer endpoint draining before container termination.
+- Anti-affinity placement across distinct failure domains.
+- Desired-state maintenance across node failures.
 
-### Một quy trình triển khai đáng tin cậy cần gì?
+### What Does a Reliable Deployment Workflow Require?
 
 ```text
-Xác định release → kiểm tra Compose config
-                  → build/pull image theo digest
-                  → chuẩn bị dependencies/migrations
-                  → khởi động instance mới
-                  → đợi readiness thật
-                  → chuyển một phần hoặc toàn bộ traffic
-                  → drain instance cũ
-                  → quan sát SLO/error rates
-                  → rollback nếu cần
+Define release → validate Compose config
+               → build/pull image by digest
+               → prepare dependencies/migrations
+               → start new instance
+               → wait for real readiness
+               → shift partial or full traffic
+               → drain old instance
+               → monitor SLOs / error rates
+               → roll back if needed
 ```
 
-Có thể thực hiện một số bước thủ công bằng Compose cộng một reverse proxy và scripts trong môi trường đơn giản. Nhưng khi yêu cầu **tự động, đa host, không gián đoạn có kiểm chứng**, nên lựa chọn orchestrator hoặc nền tảng deployment hỗ trợ rõ các hành vi này.
+Simple environments can automate parts of this with Compose, a reverse proxy, and scripts. When **automated, multi-host, verified zero-downtime** is required, adopt an orchestrator or deployment platform explicitly supporting those primitives.
 
-### Healthcheck và DNS không thay thế gateway
+### Healthchecks and DNS Do Not Replace a Gateway
 
-`healthcheck` tạo trạng thái container; DNS giúp tìm endpoint. Không phải mọi reverse proxy tự động đọc Docker health status hoặc loại container unhealthy khỏi upstream. Cần kiểm tra **sản phẩm, phiên bản, dynamic discovery và policy** của gateway thực sự được sử dụng.
+`healthcheck` tracks container status; DNS resolves endpoints. Not every reverse proxy reads Docker health status automatically or excludes unhealthy containers from upstream pools. Verify the **actual gateway product, version, dynamic discovery, and policies** you deploy.
 
-## 13. So sánh Compose, Swarm, Kubernetes và nền tảng managed
+## 13. Comparing Compose, Swarm, Kubernetes, and Managed Platforms
 
-| Lựa chọn | Phạm vi điều phối | Khả năng liên quan HA | Chi phí/độ phức tạp phải tính |
+| Option | Orchestration Scope | HA Capabilities | Operational Cost / Complexity |
 | --- | --- | --- | --- |
-| **Docker Compose trên một Engine** | Services của project trên daemon được chọn | Restart cùng host, scale local, health signal | Dễ vận hành, nhưng giới hạn ở failure domain host |
-| **Compose triển khai riêng trên nhiều Engines** | Mỗi lần gọi điều khiển một endpoint; không có cluster chung | Có thể dựng nhiều bản ứng dụng **nếu thêm cơ chế ngoài** | Cần tự quản lý routing, deploy đồng bộ, state, failover |
-| **Docker Swarm mode** | Cluster Docker nodes với manager/worker | Service desired state, scheduling, rescheduling, overlay/ingress theo cấu hình | Cần manager quorum, security, storage, rolling updates, vận hành cluster |
-| **Kubernetes** | Cluster nodes qua control plane/scheduler/controllers | ReplicaSets/Deployments, readiness, Services, rescheduling và nhiều primitives HA | Độ phức tạp lớn hơn; phải thiết kế control plane, CNI, CSI và policies |
-| **Managed container platform** | Theo khả năng và hợp đồng của nhà cung cấp | Có thể cung cấp scheduling, ingress, scaling, zone-level HA | Chi phí, giới hạn nền tảng, vendor-specific semantics, shared responsibility |
+| **Single-Engine Docker Compose** | Project services on one daemon | Same-host restarts, local scaling, health signals | Simple to run, yet bound to single-host failure domain |
+| **Separate Compose per Engine** | Each invocation targets one endpoint; no shared cluster | Multi-instance possible **with external layers** | Must build external routing, synchronized deploys, state, failover |
+| **Docker Swarm mode** | Cluster of manager/worker Docker nodes | Service desired state, scheduling, rescheduling, overlay/ingress per config | Requires manager quorum, security, storage, rolling updates, cluster ops |
+| **Kubernetes** | Node cluster via control plane/scheduler/controllers | ReplicaSets/Deployments, readiness, Services, rescheduling, HA primitives | Higher complexity; must manage control plane, CNI, CSI, and policies |
+| **Managed container platform** | Per provider capabilities and SLA | Scheduling, ingress, scaling, zone-level HA | Cost, platform limits, vendor semantics, shared responsibility |
 
-Bảng so sánh theo **tính năng có thể cấu hình**, không phải tuyên bố “bật Swarm/Kubernetes là ứng dụng tự HA”. Một database đơn lẻ với storage thiếu replication hoặc một ingress chỉ có một endpoint vẫn có thể là single point of failure trên một cluster được quản lý tốt.
+This table compares **configurable capabilities**, not a claim that "turning on Swarm/Kubernetes makes every app HA." A single unreplicated database or single-point ingress remains a single point of failure even on a well-run cluster.
 
-### Docker Swarm cần những gì?
+### What Does Docker Swarm Require?
 
-Docker Swarm mode cung cấp cụm managers/workers, service desired state, scheduling và mạng overlay khi được cấu hình. Ví dụ lệnh tìm hiểu (không chạy trong lab này):
+Docker Swarm mode provides manager/worker clusters, desired-state services, scheduling, and overlay networks when configured. Exploratory commands (do not run in this lab):
 
 ```bash
 docker node ls
@@ -653,80 +653,80 @@ docker service ls
 docker service ps SERVICE
 ```
 
-Các lệnh yêu cầu Docker Engine đang tham gia Swarm và quyền phù hợp; chúng không hoạt động như kiểm tra cluster trên một daemon Compose thông thường.
+These require an active Swarm node and proper privileges; they do not turn a standalone Compose daemon into a cluster.
 
-Trong Swarm, `docker stack deploy` là một workflow triển khai khác với `docker compose up`. Nó sử dụng **cách diễn giải file Compose có phạm vi hỗ trợ riêng**, không bảo đảm mọi trường và behavior của Compose V2 đều tương đương. Cần xác minh compatibility của keys, image distribution, secrets, volumes và networking trước khi chuyển hệ thống.
+In Swarm, `docker stack deploy` is a different workflow from `docker compose up`. It interprets a **supported subset of Compose fields**, with no guarantee every Compose V2 key behaves identically. Verify key compatibility, image distribution, secrets, volumes, and networking before migrating.
 
-### Kubernetes không tiêu thụ nguyên trạng Compose file để tạo HA
+### Kubernetes Does Not Consume Compose Files Verbatim for HA
 
-Kubernetes có các đối tượng riêng như Deployment, Service, Ingress/Gateway, StatefulSet, ConfigMap/Secret, PersistentVolumeClaim và probes. Việc chuyển đổi từ Compose file sang Kubernetes manifests/Helm charts là **một quá trình thiết kế**. Công cụ chuyển đổi tự động có thể giúp tạo bản nháp nhưng không tự giải quyết storage replication, load balancing, policies hay availability targets.
+Kubernetes defines separate objects: Deployment, Service, Ingress/Gateway, StatefulSet, ConfigMap/Secret, PersistentVolumeClaim, and probes. Translating Compose YAML to Kubernetes manifests or Helm charts is an **architectural design task**. Automated converters yield rough drafts, yet never solve storage replication, load balancing, policies, or availability targets automatically.
 
-### Khi nào Compose single-host vẫn hợp lý?
+### When Is Single-Host Compose Still Reasonable?
 
-- Môi trường development và integration testing.
-- Công cụ nội bộ, demo, lab và workload chấp nhận downtime khi host lỗi.
-- Dịch vụ nhỏ có RTO cho phép **khôi phục thủ công** và backup rõ ràng.
-- Thành phần được quản trị qua một VM/host nhưng có external managed database và kế hoạch DR phù hợp.
+- Development and integration testing environments.
+- Internal tools, demos, labs, and workloads accepting downtime on host failure.
+- Small services whose RTO permits **manual recovery** backed by clear backups.
+- Components on one VM paired with an external managed database and a tested DR plan.
 
-Không bắt buộc chọn orchestrator phức tạp cho mọi ứng dụng; yêu cầu sản phẩm và rủi ro kinh doanh quyết định mức đầu tư.
+Not every app warrants a complex orchestrator; product requirements and business risk determine the right investment.
 
-## 14. Kiến trúc HA nhiều host: cần thiết kế cả đường traffic lẫn dữ liệu
+## 14. Multi-Host HA Architecture: Designing Both Traffic and Data Paths
 
-Một kiến trúc tham khảo gồm hai host chạy service stateless, một layer ingress và backend dữ liệu có HA riêng:
+A reference architecture with two hosts running stateless services, an ingress tier, and an independently HA data backend:
 
 ```mermaid
 flowchart TB
-    U["Clients / Users"] --> G["Load balancer / gateway có health checks"]
+    U["Clients / Users"] --> G["Load balancer / gateway with healthchecks"]
     G --> A["Host A: API replicas"]
     G --> B["Host B: API replicas"]
-    A --> DB["Database cluster / managed DB HA"]
+    A --> DB["Database cluster / managed HA DB"]
     B --> DB
-    A --> OBJ["Object storage / shared state phù hợp"]
+    A --> OBJ["Object storage / suitable shared state"]
     B --> OBJ
     M["Scheduler / deployment controller"] -. "Placement / reconciliation" .-> A
     M -. "Placement / reconciliation" .-> B
 ```
 
-Sơ đồ này là **mục tiêu kiến trúc**, không phải thứ tự động có sau khi tạo hai file Compose trên A và B.
+This diagram is an **architectural target**, not something you automatically get by copying a Compose file onto hosts A and B.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. **Ingress có HA không?** Nếu chỉ một load balancer VM, nó là một single point of failure.
-2. **Các replica có nằm trên các failure domains khác nhau không?** Hai container trên cùng hypervisor hoặc cùng storage có thể cùng lỗi.
-3. **Ai phát hiện host A mất?** Dùng heartbeat/cluster membership/health monitoring nào?
-4. **Ai tạo replica thay thế và trên node nào?** Có đủ capacity và image/secret/network không?
-5. **Client dùng endpoint nào?** Có DNS, VIP, gateway, retry và timeout phù hợp không?
-6. **Session state ở đâu?** Nếu lưu RAM local trên replica, failover có thể làm mất phiên.
-7. **Database có HA thật không?** Replication, quorum, failover, fencing và RPO được đảm bảo thế nào?
-8. **Observability và runbook ở đâu?** Ai biết hệ thống đã phục hồi và xác nhận data consistency?
-9. **Tác động của sự cố zone nào được chấp nhận?** Một vùng lỗi duy nhất có thể bao gồm nhiều VM khác nhau.
+1. **Is ingress HA?** A single load balancer VM is itself a single point of failure.
+2. **Do replicas span distinct failure domains?** Two containers on the same hypervisor or shared SAN can fail together.
+3. **Who detects that host A died?** Which heartbeat, cluster membership, or health monitor triggers action?
+4. **Who launches replacement replicas and where?** Do remaining nodes have capacity, images, secrets, and networks?
+5. **Which endpoint do clients use?** Are DNS, VIPs, gateways, retries, and timeouts configured properly?
+6. **Where does session state live?** In-memory per-replica sessions drop during failover.
+7. **Is the database truly HA?** How are replication, quorum, failover, fencing, and RPO guaranteed?
+8. **Where are observability and runbooks?** Who confirms recovery and data consistency?
+9. **Which zone-failure impact is acceptable?** One availability zone can hold many separate VMs.
 
-**Lưu ý:** chỉ hai host không tự bảo đảm control-plane quorum hoặc an toàn cho failover stateful. Số node và cấu trúc quorum phụ thuộc hệ thống điều phối/database; không chọn bằng một công thức chung cho mọi loại cluster.
+**Note:** two hosts alone do not guarantee control-plane quorum or safe stateful failover. Node counts and quorum rules depend on the specific orchestrator/database—never pick node counts with one universal formula.
 
-## 15. Sẵn sàng cao cho stateless khác stateful
+## 15. Stateless vs. Stateful High Availability
 
-### Stateless services
+### Stateless Services
 
-API chỉ xử lý request và lưu state bền vững ở external service thường dễ scale/failover hơn. Khi một replica mất, load balancer có thể chuyển request sang replica khác nếu:
+APIs that process requests while storing durable state externally scale and fail over much more cleanly. When one replica drops, a load balancer routes traffic to survivors provided:
 
-- Replica còn lại đã ready.
-- Nó có quyền/secret để xử lý request.
-- Database/cache/shared state còn reachable.
-- Retry không gây tạo đơn hàng hoặc giao dịch trùng.
-- Request đang chạy có chiến lược timeout/drain phù hợp.
+- Surviving replicas pass readiness.
+- They hold required permissions/secrets.
+- External DBs/caches/state remain reachable.
+- Retries avoid duplicate orders or transactions.
+- In-flight requests have proper timeout/drain handling.
 
-### Stateful services
+### Stateful Services
 
-Database, queue, object store cục bộ hoặc dịch vụ chứa durable state yêu cầu thêm:
+Databases, queues, local object stores, or durable-state services additionally require:
 
-- Consistency model (synchronous/asynchronous replication).
-- Kế hoạch nhận vai trò primary/leader khi lỗi.
-- Quorum/fencing nếu cần, tránh **split-brain**.
-- Snapshot/backup với quy trình restore đã thử.
-- Quản lý storage attachment khi node bị mất mạng nhưng thực chất vẫn còn ghi được.
-- RTO/RPO được đo qua kịch bản thực nghiệm.
+- Explicit consistency model (sync vs. async replication).
+- Primary/leader promotion rules on failure.
+- Quorum/fencing where needed to prevent **split-brain**.
+- Tested snapshots/backups and verified restore workflows.
+- Storage attachment safety if a partitioned node keeps writing.
+- Measured RTO/RPO verified through failure drills.
 
-### Anti-pattern: shared volume không có nghĩa “cluster”
+### Anti-Pattern: Shared Volume Does Not Mean "Cluster"
 
 ```text
 Host A: database process A ─┐
@@ -734,48 +734,48 @@ Host A: database process A ─┐
 Host B: database process B ─┘
 ```
 
-Nếu ứng dụng database không thiết kế cho nhiều tiến trình ghi chung một data directory, cách này có thể gây corruption. Một network filesystem được gắn ở cả A/B **không thay thế** database replication và leader election.
+If a database isn't designed for multi-node concurrent writes to one data directory, this causes corruption. Mounting a network filesystem on both A and B **never replaces** database replication and leader election.
 
-**Quy tắc:** mọi dữ liệu cần sống qua node failure phải có **quyền sở hữu, replication/backup và quy trình khôi phục được kiểm chứng**. Compose không tự cung cấp những cơ chế dữ liệu này.
+**Rule:** any data that must survive node loss needs **clear ownership, replication/backups, and tested recovery procedures**. Compose supplies none of those storage guarantees automatically.
 
-## 16. Availability của người dùng còn phụ thuộc gateway và đường đi end-to-end
+## 16. User Availability Also Depends on Gateways and the End-to-End Path
 
-Một container `healthy` không chứng minh service đang phục vụ thành công qua:
+A `healthy` container does not prove users receive valid responses across:
 
 ```text
 Client → DNS → CDN/LB → Firewall → Ingress → API → DB/Queue/Cache
 ```
 
-Có thể tất cả API containers đều khỏe, nhưng ingress certificate hết hạn, DNS sai hoặc database down, khiến yêu cầu thực tế thất bại.
+Every API container can report `healthy` while an expired ingress TLS certificate, bad DNS record, or down database breaks every user call.
 
-### Phân biệt các loại health
+### Distinguishing Health Check Layers
 
-| Lớp | Kiểm tra gì? | Dùng để làm gì? |
+| Layer | What It Tests | Used For |
 | --- | --- | --- |
-| Process | Tiến trình còn tồn tại? | Phát hiện crash |
-| Liveness | Ứng dụng còn phản hồi cơ bản? | Quyết định phục hồi process khi phù hợp |
-| Readiness | Instance có thể nhận request mới? | Đưa/rút endpoint khỏi serving pool |
-| Dependency | DB, cache, queue phù hợp mục tiêu? | Xác định khả năng xử lý nghiệp vụ |
-| External synthetic test | Client giả lập đi qua gateway thật | Đánh giá dịch vụ nhìn từ người dùng |
-| Data consistency check | Dữ liệu còn đúng sau failover? | Xác minh RPO/RTO và integrity |
+| Process | Is the process alive? | Detecting crashes |
+| Liveness | Does the app respond minimally? | Restarting stuck processes where appropriate |
+| Readiness | Can this instance accept new requests? | Adding/removing endpoints from serving pools |
+| Dependency | Are DB, cache, and queues usable? | Determining business processing capability |
+| External synthetic test | Simulated client hitting the real gateway | Measuring user-facing availability |
+| Data consistency check | Is data intact after failover? | Verifying RPO/RTO and integrity |
 
-Compose `healthcheck` cung cấp một health signal ở mức container. Nếu orchestrator/gateway không sử dụng tín hiệu ấy để điều khiển routing, **traffic vẫn có thể đến container chưa sẵn sàng** qua cổng publish.
+Compose `healthcheck` provides only a container-level health signal. Unless a gateway/orchestrator consumes it for routing, **traffic still hits unready containers** on published ports.
 
-### Cần thử một kịch bản lỗi có kiểm soát
+### Testing Controlled Failure Scenarios
 
-Trong môi trường staging được cấp phép, kiểm tra các tình huống theo cấp độ:
+In an authorized staging environment, test failures by tier:
 
-- Một container exit, replica khác có phục vụ không?
-- API instance mất readiness, gateway có loại nó khỏi pool không?
-- Host mất network, traffic có chuyển sang host khác không?
-- Một volume/storage backend lỗi, dữ liệu và backup phục hồi ra sao?
-- DNS/gateway/certificate đổi, client có retry đúng không?
+- One container exits—do remaining replicas keep serving?
+- An API instance loses readiness—does the gateway drop it from the pool?
+- A host loses network connectivity—does traffic route to another host?
+- A volume/storage backend fails—how do data and backups restore?
+- DNS/gateway/certificates rotate—do clients retry properly?
 
-**Không tiến hành thử phá nguồn điện, tắt daemon production, xóa volume thật hoặc làm hỏng network chung chỉ vì muốn chứng minh HA.** Dùng staging/VM cô lập và kế hoạch kiểm thử có giới hạn tác động.
+**Never pull power, kill production daemons, wipe real volumes, or break shared networks just to "prove HA."** Use isolated staging/VMs and bounded failure drills.
 
-## 17. Triển khai qua nhiều host nhưng chưa có orchestrator: phải làm rõ phần “tự quản”
+## 17. Multi-Host Without an Orchestrator: Clarifying the "Self-Managed" Burden
 
-Một số tổ chức chọn cách chạy Compose **riêng trên từng VM** và đặt reverse proxy/load balancer bên ngoài. Đây có thể là một kiến trúc vận hành hợp lệ khi nhu cầu đơn giản, nhưng cần mô tả trung thực:
+Some teams run Compose **independently on separate VMs** behind an external reverse proxy/load balancer. That can be a valid architecture for simple needs, provided you acknowledge what you manage yourselves:
 
 ```text
 VM A: docker compose up -d     VM B: docker compose up -d
@@ -783,37 +783,37 @@ VM A: docker compose up -d     VM B: docker compose up -d
                   external gateway
 ```
 
-Để nó hoạt động ổn định, tổ chức phải tự triển khai:
+To operate reliably, your team must build and run:
 
-1. Automation phát hành **cùng image digest/config** tới các máy.
-2. Inventory và monitoring của từng VM/daemon.
-3. Cấu hình ingress route, active health checks và endpoint removal.
-4. Capacity dự phòng nếu một VM mất.
-5. Chính sách restart tại từng host và **khôi phục khi cả host chết**.
-6. Secrets, firewall và network routes trên các hosts.
-7. Shared state/session/database strategy.
-8. Log aggregation, alerting và rollback.
-9. Thử failover định kỳ trên staging.
+1. Automation deploying **identical image digests/configs** across hosts.
+2. Per-VM/daemon inventory and health monitoring.
+3. Ingress routing, active healthchecks, and automatic endpoint removal.
+4. Spare capacity across VMs if one dies.
+5. Host-level restart policies and **full-host replacement/recovery**.
+6. Secrets distribution, firewalls, and inter-host network routes.
+7. Shared state, session, and database HA strategies.
+8. Centralized log aggregation, alerting, and rollback automation.
+9. Periodic staging failover drills.
 
-Điều này là **HA được xây bằng nhiều thành phần bên ngoài Compose**, không phải tính năng multi-host scheduling tự phát sinh từ Compose.
+This is **HA built out of external components around Compose**, not native multi-host scheduling inside Compose.
 
-### Nguy cơ drift
+### Configuration Drift Risk
 
-Hai VM có thể cùng file YAML nhưng khác:
+Two VMs with identical YAML files can still diverge on:
 
-- Docker Compose/Engine version.
-- Shell variables, `.env` hoặc `--env-file`.
-- Local image tag/digest đã kéo.
-- Bind mount source path và file permissions.
-- Kernel/network driver/firewall.
-- Dung lượng đĩa, plugin volume, DNS.
-- Config/secrets được cấp.
+- Docker Compose / Engine versions.
+- Shell variables, `.env`, or `--env-file`.
+- Cached local image tags/digests.
+- Bind mount source paths and permissions.
+- Kernel, network drivers, and firewalls.
+- Disk space, volume plugins, and DNS.
+- Provisioned configs and secrets.
 
-Vì vậy chỉ copy `compose.yaml` không đủ để đảm bảo hai instance tương đương. Nên quản trị bằng IaC, CI/CD, immutable artifacts và kiểm tra release metadata.
+Merely copying `compose.yaml` never guarantees two hosts behave identically. Govern with IaC, CI/CD, immutable artifacts, and release metadata verification.
 
-## 18. `deploy:` trong Compose không biến một daemon thành multi-node scheduler
+## 18. `deploy:` in Compose Does Not Turn One Daemon into a Multi-Node Scheduler
 
-Compose Specification có phần `deploy` với các thuộc tính liên quan đến replicas, placement, update/rollback và tài nguyên. Một ví dụ minh họa ý định:
+The Compose Specification includes a `deploy` section covering replicas, placement, updates/rollbacks, and resources. Illustrative intent:
 
 ```yaml
 services:
@@ -826,109 +826,109 @@ services:
           - node.role == worker
 ```
 
-**Đừng suy ra rằng `docker compose up` trên một Docker Engine standalone sẽ tự tìm ba worker nodes chỉ vì file có `deploy.placement`.** Hỗ trợ/ý nghĩa của các thuộc tính `deploy` phụ thuộc backend và cách chạy; một số trường có thể được Compose local xử lý một phần, một số chỉ có ý nghĩa trong môi trường orchestrator hỗ trợ.
+**Never assume `docker compose up` on standalone Docker Engine discovers three worker nodes just because `deploy.placement` appears in YAML.** Support and interpretation of `deploy` fields depend on backend and execution mode; local Compose handles a subset while others apply only in supporting orchestrators.
 
-Để triển khai multi-host thực sự:
+For true multi-host orchestration:
 
-- Xác định platform (Swarm, Kubernetes, managed orchestrator...).
-- Chuyển cấu hình theo **workflow và API được platform đó hỗ trợ**.
-- Kiểm tra placement, replica distribution, rolling update, storage và ingress bằng quan sát runtime.
-- Không chỉ tin rằng cú pháp YAML được parser chấp nhận có nghĩa scheduler đã hoạt động.
+- Pick the platform (Swarm, Kubernetes, managed orchestrator, etc.).
+- Translate configs into **workflows and APIs supported by that platform**.
+- Verify placement, replica spread, rolling updates, storage, and ingress at runtime.
+- Never assume YAML parser acceptance means a scheduler is active.
 
-### `--scale` và `deploy.replicas` không chứng minh placement đa host
+### `--scale` and `deploy.replicas` Do Not Prove Cross-Host Placement
 
-`docker compose up --scale api=3` có thể tạo ba containers trên daemon đang được chọn. Một cấu hình khai báo replica count cũng không tự có cross-host scheduler nếu chỉ dùng Compose local.
+`docker compose up --scale api=3` creates three containers on the selected daemon. Declaring replica counts creates no cross-host scheduler in standalone local Compose.
 
-Muốn biết các replicas thật sự chạy ở đâu, phải có danh sách node/placements của platform, không chỉ kết quả `docker compose ps` ở một host.
+To verify where replicas actually run, inspect the platform's node/placement view rather than `docker compose ps` on a single host.
 
-## 19. Nhiều host cần thiết kế cả bảo mật và chuỗi cung ứng
+## 19. Multi-Host Security and Supply-Chain Design
 
-Một hệ thống đa máy mở thêm các ranh giới bảo mật:
+Spanning multiple machines expands security boundaries:
 
-- **Image distribution:** mỗi node phải kéo đúng image/digest từ registry được tin cậy; tag mutable có thể khiến các máy chạy build khác nhau.
-- **Credentials:** token registry, database và secrets phải được cấp trên từng node theo quyền tối thiểu, có rotation/revocation.
-- **Control plane:** Docker socket/API là quyền quản trị rất cao; không mở TCP Docker API không có xác thực chỉ để “Compose điều khiển từ xa”.
-- **Network segmentation:** chỉ mở những ports cần cho ingress, inter-node overlay và storage theo platform; dùng TLS/mTLS khi thích hợp.
-- **Node trust:** attacker chiếm một node có thể tác động service và dữ liệu của node đó; cần runtime hardening, host patches và audit.
-- **Backup:** bản sao image không thay thế backup dữ liệu; cần bảo vệ encryption keys, access controls và restore test.
-- **Policy consistency:** cùng container nhưng khác firewall/SELinux/AppArmor/userns có thể cho hành vi khác nhau.
-- **Logging:** logs/metrics cần tập trung và có giới hạn retention để phân tích host failure, không chỉ nằm trên ổ đĩa của node vừa hỏng.
-- **Least privilege:** không chạy mọi service với `--privileged`, mount Docker socket hoặc dùng host networking chỉ để làm cho multi-host dễ hơn.
-- **Supply-chain provenance:** build bằng BuildKit/CI có provenance/SBOM khi phù hợp, ký/xác minh artifacts theo quy trình tổ chức.
+- **Image distribution:** every node must pull exact trusted image digests; mutable tags cause mixed builds across hosts.
+- **Credentials:** registry tokens, DB credentials, and secrets must follow least privilege per node with rotation/revocation.
+- **Control plane:** Docker sockets/APIs hold root-equivalent host control; never expose unauthenticated TCP Docker APIs just for "remote Compose."
+- **Network segmentation:** expose only ports required for ingress, inter-node overlays, and storage; enforce TLS/mTLS where appropriate.
+- **Node trust:** compromising one node threatens workloads/data on it; apply runtime hardening, host patching, and auditing.
+- **Backups:** container image copies do not replace data backups; protect encryption keys, access controls, and restore drills.
+- **Policy consistency:** identical containers behave differently across mismatched firewalls, SELinux, AppArmor, or user namespaces.
+- **Logging:** ship logs/metrics centrally with retention limits so node failures do not destroy forensic evidence on dead disks.
+- **Least privilege:** never use `--privileged`, Docker socket mounts, or host networking everywhere just to simplify multi-host wiring.
+- **Supply-chain provenance:** build via BuildKit/CI with SBOMs/provenance where appropriate, signing and verifying artifacts per policy.
 
-HA chỉ có ý nghĩa khi quá trình failover không mở một đường tắt phá vỡ các ranh giới bảo mật và nhất quán dữ liệu.
+HA only succeeds if failover never punches holes through security boundaries or data integrity.
 
-## 20. Checklist đánh giá trước khi chọn Compose hay orchestrator
+## 20. Evaluation Checklist: Compose vs. Orchestrator
 
-Sử dụng checklist sau để ra quyết định kiến trúc:
+Use this checklist to guide architectural choices:
 
-| Câu hỏi | Nếu câu trả lời là “Có” | Tác động đến lựa chọn |
+| Question | If Answer Is "Yes" | Architectural Implication |
 | --- | --- | --- |
-| Dịch vụ có được phép downtime khi host lỗi không? | Có | Compose single-host có thể phù hợp với recovery plan |
-| Cần tiếp tục phục vụ khi **một host biến mất**? | Có | Cần instance ở host khác và routing/failover |
-| Có yêu cầu automated replacement khi node mất? | Có | Cần scheduler/controller hoặc automation tương đương |
-| Cần rolling update/rollback không gián đoạn? | Có | Cần điều phối readiness, ingress và rollout |
-| Có persistent database hoặc queue? | Có | Cần HA strategy riêng cho stateful services |
-| Cần mở rộng qua nhiều máy hoặc nhiều zones? | Có | Cần networking/discovery/placement đa node |
-| Có RTO/RPO được cam kết? | Có | Phải đo bằng thử nghiệm và thiết kế DR/replication |
-| Có đội vận hành đủ năng lực quản trị cluster? | Không | Cân nhắc managed platform hoặc phạm vi đơn giản hơn |
-| Sẵn sàng trả chi phí tài nguyên dự phòng? | Không | Không thể cam kết HA vượt failure domain mà không có capacity |
-| Có giám sát và runbook phục hồi? | Không | Cần xây tối thiểu trước khi tuyên bố hệ thống sẵn sàng cao |
+| Can the service tolerate downtime on host failure? | Yes | Single-host Compose with a recovery plan may fit |
+| Must serving continue when **a host disappears**? | Yes | Needs instances on another host plus routing/failover |
+| Is automated replacement required on node loss? | Yes | Needs a scheduler/controller or equivalent automation |
+| Are zero-downtime rolling updates/rollbacks required? | Yes | Needs coordinated readiness, ingress, and rollout control |
+| Is there a persistent database or queue? | Yes | Needs dedicated stateful HA strategy |
+| Must capacity scale across multiple machines/zones? | Yes | Needs multi-node networking/discovery/placement |
+| Are strict RTO/RPO committed in SLAs? | Yes | Must measure via drills and design DR/replication |
+| Does the team have capacity to run a cluster? | (If No) | Consider managed platforms or simpler scope |
+| Is budget approved for redundant standby capacity? | (If No) | Cannot guarantee cross-domain HA without spare capacity |
+| Are monitoring and recovery runbooks in place? | (If No) | Build baseline ops before claiming HA |
 
-### Một lộ trình tiến hóa hợp lý
+### A Pragmatic Evolution Path
 
-1. **Compose local ổn định:** image reproducible, healthchecks, volumes và logs đúng.
-2. **Một host được quản lý tốt:** restart policy, backup, disk monitoring, bảo mật và runbook.
-3. **Tách state khỏi container/host:** managed DB hoặc storage/backup có HA theo nhu cầu.
-4. **Thêm ingress và nhiều instances:** thử request routing, sticky sessions và readiness.
-5. **Phân tán failure domains:** nhiều nodes/zones, placement, networking và ingress phù hợp.
-6. **Đưa vào orchestration/automation:** scheduling, desired state, rollout, secrets, metrics.
-7. **Thử sự cố có kiểm soát:** đo RTO/RPO thật, sửa các single points of failure còn lại.
+1. **Solid local Compose:** reproducible images, healthchecks, proper volumes, and structured logs.
+2. **Well-managed single host:** restart policies, backups, disk alerts, hardening, and runbooks.
+3. **Decouple state from host/container:** managed DBs or HA storage/backups as needed.
+4. **Add ingress and multiple instances:** validate request routing, session strategy, and readiness.
+5. **Distribute failure domains:** multiple nodes/zones, placement, networking, and HA ingress.
+6. **Adopt orchestration/automation:** scheduling, desired state, rollouts, secrets, and metrics.
+7. **Run controlled failure drills:** measure real RTO/RPO and eliminate hidden single points of failure.
 
-Lộ trình này không bắt buộc đi qua tất cả bước theo thứ tự cứng; lựa chọn dựa trên SLO, ngân sách và năng lực đội ngũ.
+You do not have to walk every step rigidly; match investments to SLOs, budgets, and team maturity.
 
-## 21. Chẩn đoán khi tưởng đã HA nhưng vẫn downtime
+## 21. Troubleshooting When "We Thought We Had HA" Yet Still Suffered Downtime
 
-### Một sơ đồ phân loại
+### Triage Diagram
 
 ```mermaid
 flowchart TD
-    A["Service downtime dù có nhiều replicas"] --> B{"Các replicas nằm ở đâu?"}
-    B -->|"Cùng host"| C["Kiểm tra host/daemon/network/storage shared failure"]
-    B -->|"Nhiều hosts"| D["Kiểm tra gateway, node health và routing"]
-    C --> E{"Host còn sống?"}
-    E -->|"Không"| F["Compose single-host không có node failover"]
-    E -->|"Có"| G["Health, restart policy, capacity, published ports"]
-    D --> H{"Backend còn healthy/ready?"}
-    H -->|"Không"| I["Scheduler/reschedule và dependency/state"]
-    H -->|"Có"| J["Ingress/DNS/TLS/connection draining"]
-    G --> K["Đo thời gian phục hồi và sửa chính sách"]
+    A["Service downtime despite multiple replicas"] --> B{"Where are replicas running?"}
+    B -->|"Same host"| C["Check host/daemon/network/storage shared failure"]
+    B -->|"Multiple hosts"| D["Check gateway, node health, and routing"]
+    C --> E{"Is the host alive?"}
+    E -->|"No"| F["Single-host Compose lacks node failover"]
+    E -->|"Yes"| G["Health, restart policy, capacity, published ports"]
+    D --> H{"Are backends healthy/ready?"}
+    H -->|"No"| I["Scheduler/rescheduling and dependency/state"]
+    H -->|"Yes"| J["Ingress/DNS/TLS/connection draining"]
+    G --> K["Measure recovery time and fix policy"]
     I --> K
     J --> K
 ```
 
-### Triệu chứng và hướng kiểm tra
+### Symptoms and Next Steps
 
-| Triệu chứng | Nguyên nhân có thể | Bước tiếp theo |
+| Symptom | Likely Cause | Next Step |
 | --- | --- | --- |
-| `--scale api=3` nhưng host mất là toàn bộ app mất | Ba replicas trên một daemon | Thiết kế placement multi-host và external ingress |
-| Container unhealthy nhưng vẫn nhận HTTP | Docker health status không tự rút published port | Gateway/readiness policy, kiểm tra từ client |
-| Một replica exit, không có replacement | Restart policy chưa phù hợp hoặc không có controller | `docker inspect .HostConfig.RestartPolicy`, logs, deployment policy |
-| Host reboot, service không tự lên | Engine, restart policy, dependencies, volumes, host service | Kiểm tra Engine startup, container status và boot dependencies |
-| Compose project A/B trên hai máy nhưng không thấy nhau qua service name | Bridge/DNS scope local | Dùng external service discovery, overlay/ingress theo platform |
-| Scale 2 báo bind port đã được sử dụng | Các replicas publish cùng fixed host port | Đưa host port về proxy hoặc cơ chế cấp port phù hợp |
-| Scale DB thành 2 nhưng dữ liệu lệch nhau | Hai local volumes độc lập hoặc không có replication | Thiết kế database HA, không sửa bằng cách bind chung data dir |
-| Container thay host nhưng mất uploads | File nằm ở local volume/bind mount của host trước | Object/shared storage/replication và restore |
-| `up --wait` thành công nhưng client còn 503 | Probe không bao quát path/gateway/dependencies thật | End-to-end smoke test, readiness policy |
-| `deploy.placement` có trong YAML nhưng mọi replica cùng node | Không có backend cluster scheduler theo ý định | Kiểm tra cách triển khai và tính năng platform |
-| Load balancer gửi request tới node chết | Health/endpoint removal không được cấu hình đúng | Active checks, timeout, draining, DNS/route |
-| Cả hai nodes chạy cùng tag nhưng hành vi khác | Tag mutable, biến env, image digest/config drift | Kiểm tra digest và resolved configuration |
-| Failover DB gây lỗi ghi trùng | Retry không idempotent hoặc split-brain | Idempotency keys, fencing, transaction strategy |
-| Monitoring báo Up nhưng người dùng lỗi | Chỉ có process liveness, chưa có synthetic test | Đo SLO ở đường client → gateway → app |
-| Một zone outage vẫn làm mất cluster | All nodes/storage/control plane ở cùng zone | Phân bố failure domains theo SLO |
-| Sau cluster failover hệ thống thiếu RAM/CPU | Không để headroom cho node failure | Capacity planning và thử tải khi mất node |
+| `--scale api=3` yet host loss kills entire app | All three replicas on one daemon | Multi-host placement and external ingress |
+| Unhealthy container keeps receiving HTTP | Docker health doesn't close published ports | Gateway/readiness policy; test client path |
+| Replica exited with no replacement | Unsuitable restart policy or no controller | `docker inspect .HostConfig.RestartPolicy`, logs, deploy policy |
+| Host reboots yet service stays down | Engine startup, policy, deps, volumes, host service | Check Engine boot startup, container state, dependencies |
+| Compose A/B on two hosts can't resolve each other by service name | Bridge/DNS scoped per daemon | External discovery, overlay, or platform ingress |
+| Scaling to 2 fails with port already allocated | Replicas bind same fixed host port | Move host port to proxy or use dynamic ports |
+| Scaling DB to 2 leaves divergent data | Two isolated local volumes or no replication | Proper DB HA; never bind one data dir across writers |
+| Container shifts hosts and loses uploads | Files lived in old host's local volume/bind mount | Object/shared/replicated storage and restores |
+| `up --wait` passed yet clients hit 503 | Probe missed real gateway/path/dependencies | End-to-end smoke tests and readiness policy |
+| `deploy.placement` in YAML yet all replicas on one node | No cluster scheduler backing the invocation | Verify deployment tool and platform support |
+| Load balancer sends traffic to dead node | Healthchecks/endpoint removal misconfigured | Active probes, timeouts, draining, DNS/routing |
+| Two nodes share tag yet behave differently | Mutable tag, env, image digest/config drift | Check exact digests and resolved config |
+| DB failover caused duplicate writes | Non-idempotent retries or split-brain | Idempotency keys, fencing, transaction design |
+| Monitoring says Up while users fail | Process liveness only, no synthetic tests | Measure client → gateway → app SLOs |
+| One zone outage drops the whole cluster | All nodes/storage/control plane in one zone | Spread failure domains per SLO |
+| Post-failover cluster runs out of RAM/CPU | Zero headroom left for node loss | Capacity planning and load testing degraded state |
 
-### Bộ lệnh quan sát trên đúng daemon
+### Observation Commands on the Target Daemon
 
 ```bash
 docker context show
@@ -940,7 +940,7 @@ docker compose logs --tail 100 api
 docker compose images
 ```
 
-Nếu cần inspect một container cụ thể:
+To inspect a specific container:
 
 ```bash
 docker inspect CONTAINER_ID \
@@ -950,96 +950,96 @@ docker inspect CONTAINER_ID \
   --format '{{json .NetworkSettings.Networks}}'
 ```
 
-**Đừng tự thay `CONTAINER_ID` bằng tên service khi chưa kiểm tra số replicas.** Một service có thể có nhiều containers, và lệnh Docker inspect chỉ tác động đến những container IDs/names cụ thể.
+**Never substitute a service name for `CONTAINER_ID` without checking replica counts.** A service can have multiple containers, and `docker inspect` targets specific container IDs/names.
 
-Các lệnh có thể hiển thị metadata nhạy cảm về image, network, volumes hoặc credentials trong cấu hình; giới hạn chia sẻ log/config trong hệ thống có yêu cầu bảo mật.
+These commands can display sensitive metadata about images, networks, volumes, or config credentials; restrict sharing logs/configs under security policies.
 
-## 22. Các hiểu nhầm thường gặp
+## 22. Common Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Claim | True or False? | Explanation |
 | --- | --- | --- |
-| “Chạy `docker compose up --scale api=3` là đã có HA cấp host.” | **Sai** | Các replicas có thể cùng một host/failure domain |
-| “Compose mặc định chọn host khác nếu host hiện tại hết RAM.” | **Sai** | Không có scheduler cluster mặc định |
-| “Docker context server-a và server-b cùng tên project là một cluster.” | **Sai** | Context chọn endpoint quản trị riêng |
-| “Docker bridge cùng tên trên hai máy là cùng network.” | **Sai** | Bridge không tự trải qua nhiều daemons |
-| “Named volume cùng tên trên hai hosts tự có cùng dữ liệu.” | **Sai** | Local volumes độc lập nếu không có storage replication |
-| “`restart: always` có thể hồi sinh container trên node khác.” | **Sai** | Chính sách restart của Engine tại host hiện có |
-| “Docker healthcheck unhealthy tự đóng cổng publish.” | **Sai** | Cần gateway/orchestrator dùng readiness policy |
-| “`depends_on` giúp dependency luôn healthy trọn vòng đời.” | **Sai** | Chủ yếu là điều kiện khởi động |
-| “`up --wait` tương đương load balancer HA.” | **Sai** | Chỉ đợi trạng thái lúc triển khai |
-| “`expose: 8000` tự mở port trên host.” | **Sai** | Chỉ mô tả cổng container, không publish |
-| “DNS có nhiều A records thì HTTP load balancing luôn công bằng và khỏe.” | **Sai** | Cần discovery, health, connection/timeout policy |
-| “Scale hai PostgreSQL containers ghi cùng local volume là DB HA.” | **Sai và nguy hiểm** | Có rủi ro corruption, thiếu replication/leader control |
-| “Có Kubernetes nghĩa mọi ứng dụng tự HA.” | **Sai** | Ứng dụng, data, ingress và zones vẫn cần thiết kế |
-| “`docker stack deploy` và `docker compose up` hỗ trợ mọi key giống nhau.” | **Sai** | Khác workflow/backend/compatibility |
-| “Multi-host HA không cần capacity dự phòng.” | **Sai** | Node còn lại phải đủ năng lực chịu tải |
-| “Backup và replica đồng nghĩa.” | **Sai** | Replica phục vụ continuity; backup phục vụ khôi phục theo RPO |
-| “Không có downtime khi thử một container exit nghĩa host failover đã đạt.” | **Sai** | Chỉ chứng minh một kịch bản lỗi phạm vi nhỏ |
-| “Compose single-host vô dụng trong production.” | **Sai** | Vẫn phù hợp khi rủi ro/RTO cho phép và vận hành tốt |
+| "Running `docker compose up --scale api=3` gives host-level HA." | **False** | Replicas still share one host/failure domain |
+| "Compose auto-picks another host if current host runs out of RAM." | **False** | No built-in cluster scheduler exists |
+| "Contexts `server-a` and `server-b` with the same project name form a cluster." | **False** | Contexts target separate management endpoints |
+| "Same-named Docker bridges on two machines are one network." | **False** | Bridges do not span multiple daemons automatically |
+| "Same-named local volumes on two hosts share data." | **False** | Local volumes are isolated without storage replication |
+| "`restart: always` revives a container on another node." | **False** | Engine restart policies operate solely on the current host |
+| "Unhealthy Docker healthcheck closes published ports." | **False** | Requires a gateway/orchestrator enforcing readiness |
+| "`depends_on` keeps dependencies healthy for life." | **False** | Primarily governs startup conditions |
+| "`up --wait` equals an HA load balancer." | **False** | Waits only during deployment invocation |
+| "`expose: 8000` publishes port on the host." | **False** | Only documents container port; publishes nothing |
+| "Multi-A-record DNS guarantees fair, healthy HTTP load balancing." | **False** | Requires discovery, health, and connection/timeout policies |
+| "Scaling two PostgreSQL containers on one local volume gives DB HA." | **False and dangerous** | Risks corruption without replication/leader control |
+| "Using Kubernetes makes every app automatically HA." | **False** | App, data, ingress, and zone design are still required |
+| "`docker stack deploy` and `docker compose up` support identical keys." | **False** | Differ in workflow, backend, and compatibility |
+| "Multi-host HA needs no spare headroom." | **False** | Surviving nodes must absorb failed nodes' load |
+| "Backups and replicas are interchangeable." | **False** | Replicas serve continuity; backups serve RPO recovery |
+| "Zero downtime when stopping one container proves host failover works." | **False** | Proves only a narrow container-level fault |
+| "Single-host Compose is useless in production." | **False** | Viable when risk/RTO allow and ops hygiene is strong |
 
-## 23. Bài tập và câu hỏi tự kiểm tra
+## 23. Exercises and Self-Check Questions
 
-**Bài 1 – Ba replica, một máy.** API được scale lên ba containers bằng `docker compose up -d --scale api=3`, tất cả ở VM A. Khi VM A mất điện, dịch vụ còn đáp ứng request được không? Cần thay đổi những thành phần nào để đáp ứng lỗi cấp host?
+**Exercise 1 – Three replicas, one host.** An API is scaled to three containers with `docker compose up -d --scale api=3`, all on VM A. When VM A loses power, can the service keep answering requests? Which components must change to survive host-level failure?
 
-**Bài 2 – Health.** Container API bị đánh dấu `unhealthy` nhưng process vẫn running và port vẫn publish. Tại sao Compose không tự rút port? Gateway cần được cấu hình ra sao?
+**Exercise 2 – Health.** An API container becomes `unhealthy`, yet its process keeps running and its port stays published. Why doesn't Compose automatically pull the port? How should a gateway be configured?
 
-**Bài 3 – Bridge hai máy.** Host A và B cùng có network tên `back_net`, container service `api` cũng cùng tên. Tại sao hai container không tự truy cập nhau bằng DNS service name? Những loại giải pháp nào có thể nối chúng?
+**Exercise 3 – Two-host bridges.** Hosts A and B both define a network `back_net` and a service `api`. Why can't containers resolve each other across hosts via service DNS? What solutions connect them?
 
-**Bài 4 – Restart.** `restart: unless-stopped` giúp gì khi process API crash? Điều gì xảy ra nếu cả host hỏng ổ đĩa và không thể boot? Phân biệt recovery tại host với failover sang host khác.
+**Exercise 4 – Restarts.** How does `restart: unless-stopped` help when an API process crashes? What happens if the host disk dies and won't boot? Contrast local recovery with cross-host failover.
 
-**Bài 5 – Data.** Một database PostgreSQL đang dùng local named volume `dbdata` ở host A. Bạn mang cùng file Compose sang host B. Dữ liệu DB có tự có ở B không? Nên làm gì nếu RPO gần bằng 0 là yêu cầu bắt buộc?
+**Exercise 5 – Data.** PostgreSQL uses local named volume `dbdata` on host A. You copy the same Compose file to host B. Does host B automatically hold host A's DB data? What is required if near-zero RPO is mandatory?
 
-**Bài 6 – Port scale.** Service có `ports: ["18080:8080"]`. Vì sao scale hai replica trên cùng host có thể lỗi? Đề xuất thiết kế proxy/ingress phù hợp.
+**Exercise 6 – Port scaling.** A service declares `ports: ["18080:8080"]`. Why does scaling to two replicas on one host fail? Propose an appropriate proxy/ingress design.
 
-**Bài 7 – Deploy field.** File Compose có `deploy.replicas: 3` và `deploy.placement.constraints`. Tại sao điều đó chưa chứng minh workload được đặt trên ba nodes? Bạn kiểm tra ở đâu?
+**Exercise 7 – Deploy fields.** A Compose file contains `deploy.replicas: 3` and `deploy.placement.constraints`. Why doesn't that prove workloads run across three nodes? Where do you verify?
 
-**Bài 8 – Failover app và DB.** API trên hai hosts nhưng cùng kết nối tới một PostgreSQL không có replication. Thành phần nào vẫn là single point of failure? Vì sao API HA không đồng nghĩa toàn dịch vụ HA?
+**Exercise 8 – App vs. DB failover.** APIs run on two hosts while both connect to one unreplicated PostgreSQL instance. What remains the single point of failure? Why isn't API HA equal to service HA?
 
-**Bài 9 – RTO/RPO.** Dịch vụ cho phép gián đoạn tối đa 5 phút và mất dữ liệu tối đa 1 phút. Bạn cần đo kiểm chứng những quy trình nào ngoài `docker compose ps`?
+**Exercise 9 – RTO/RPO.** A service allows at most 5 minutes of downtime and 1 minute of data loss. Beyond `docker compose ps`, what processes must you measure and test?
 
-**Bài 10 – Compose trên nhiều VM.** Team chạy `docker --context a compose up -d` và `docker --context b compose up -d`. Tại sao vẫn phải quản trị release consistency, ingress, secrets, monitoring và storage riêng?
+**Exercise 10 – Compose across VMs.** A team runs `docker --context a compose up -d` and `docker --context b compose up -d`. Why must they still manage release consistency, ingress, secrets, monitoring, and storage externally?
 
-**Bài 11 – Rollout.** Team cập nhật image bằng `docker compose up -d --build` khi có hai replicas trên một host. Có thể bảo đảm zero-downtime không? Nêu ít nhất bốn yếu tố phải kiểm tra.
+**Exercise 11 – Rollouts.** A team updates images via `docker compose up -d --build` with two replicas on one host. Is zero downtime guaranteed? List at least four factors to verify.
 
-**Bài 12 – Lab.** Trong bài thực hành, một replica API bị stop nhưng probe vẫn gọi HTTP 200. Điều gì đã được chứng minh, và điều gì **chưa** được chứng minh về HA?
+**Exercise 12 – Lab.** In the lab, stopping one API replica still allowed `probe` to get HTTP 200. What was proven, and what was **not** proven about HA?
 
-**Bài 13 – Chọn nền tảng.** Một service nội bộ chấp nhận downtime vài giờ khi host gặp sự cố và có backup mỗi ngày. Một dịch vụ thanh toán yêu cầu chịu lỗi một availability zone. Cùng dùng Compose single-host có phù hợp cho cả hai không? Vì sao?
+**Exercise 13 – Choosing a platform.** An internal tool tolerates hours of downtime on host failure with daily backups. A payment service must survive losing an availability zone. Does single-host Compose fit both? Why?
 
-**Bài 14 – Security.** Tổ chức mở Docker TCP socket của mọi host cho một automation không xác thực để tự reschedule containers. Rủi ro nào phát sinh và cách kiểm soát tốt hơn?
+**Exercise 14 – Security.** An organization opens unauthenticated Docker TCP sockets on every host so automation can reschedule containers. What risks arise, and what safer controls exist?
 
-### Đáp án định hướng
+### Suggested Answers
 
-1. Không. Mất VM A là mất cả ba. Cần replicas ở host khác, gateway/health-aware routing, scheduler hoặc quy trình failover, external state/backup và capacity dự phòng.
-2. Docker health status không tự chặn published port. Gateway hoặc orchestrator cần đọc readiness/active checks rồi loại endpoint lỗi khỏi pool.
-3. Bridge/DNS local theo daemon. Dùng overlay/platform multi-host hoặc service discovery + routing/ingress được thiết kế.
-4. Restart policy có thể khởi động lại process/container trên host theo điều kiện, không chuyển nó sang host B; host hỏng cần node khác hoặc recovery plan.
-5. Không. Volume cùng tên ở B không tự có dữ liệu A. Cần replication/HA DB đúng công nghệ, test failover và đồng bộ dữ liệu theo RPO, cùng backup độc lập.
-6. Hai containers tranh cùng địa chỉ/cổng host. Dùng reverse proxy publish một cổng trước replicas hoặc cơ chế ingress phù hợp.
-7. Compose local không tự có cluster placement. Kiểm tra backend orchestrator thực tế, node placements, runtime replicas và support của các trường `deploy`.
-8. PostgreSQL đơn lẻ là điểm lỗi chung. Phải thiết kế database HA, storage, backups và service recovery riêng.
-9. Đo phát hiện lỗi, promotion/route switching, thời gian phục hồi thực, dữ liệu commit gần thời điểm lỗi, restore/replication lag và integrity.
-10. Mỗi context là một daemon; các deployment không tự thành cluster. Phải có lớp điều phối, routing, storage/security/observability ngoài Compose.
-11. Không bảo đảm. Cần readiness, gateway endpoint removal, connection draining, rollout concurrency, giữ đủ replicas và rollback/test.
-12. Chứng minh một replica có thể phục vụ khi replica kia dừng trên cùng daemon; chưa chứng minh host/network/storage failover hay HA DB/ingress.
-13. Có thể phù hợp cho service chấp nhận khôi phục thủ công, không phù hợp nếu yêu cầu chịu lỗi zone mà không có multi-zone design và orchestration.
-14. Docker socket/API có đặc quyền quản trị rất cao; cần xác thực TLS/SSH/identity, hạn chế quyền/network, audit và nền tảng orchestrator được vận hành an toàn.
+1. No. Losing VM A loses all three. Requires replicas on other hosts, health-aware gateway/routing, scheduler or failover automation, external state/backups, and spare capacity.
+2. Docker health status does not close published ports. Gateways/orchestrators must read readiness/active checks and remove failing backends from pools.
+3. Bridge/DNS are daemon-local. Use overlay/multi-host platforms or explicit external service discovery and routing/ingress.
+4. Restart policies can revive processes/containers on the same host per conditions, never shifting them to host B; dead hosts require other nodes or DR plans.
+5. No. Identically named volumes on B never auto-receive A's data. Needs technology-appropriate DB replication/HA, tested failover within RPO, and independent backups.
+6. Two containers contend on the same host IP:port. Put a reverse proxy publishing one port in front of replicas or use platform ingress.
+7. Local Compose lacks cluster placement. Inspect the actual orchestrator backend, node placements, runtime replicas, and `deploy` field support.
+8. The standalone PostgreSQL instance is the shared point of failure. Design dedicated DB HA, storage, backups, and recovery.
+9. Measure fault detection, promotion/route switchover, actual recovery duration, recent commit durability, restore/replication lag, and data integrity.
+10. Each context targets an independent daemon; they do not form a cluster. Orchestration, routing, storage, security, and observability layers outside Compose are required.
+11. Not guaranteed. Must check readiness, gateway endpoint removal, connection draining, rollout concurrency, replica headroom, and rollback/testing.
+12. Proved one replica serves when another stops on the same daemon; did not prove host/network/storage failover or DB/ingress HA.
+13. Fits the tool accepting manual recovery; unsuitable for zone-fault tolerance without multi-zone design and orchestration.
+14. Docker socket/API carries root-equivalent privileges; enforce TLS/SSH/identity auth, network/RBAC restrictions, auditing, and properly secured orchestrators.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Compose overview](https://docs.docker.com/compose/): mục đích và phạm vi Docker Compose.
-- [Docker Docs – Compose in production](https://docs.docker.com/compose/how-tos/production/): vận hành Compose, config và các lựa chọn triển khai.
-- [Docker CLI – docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): create/recreate/scale/wait và các flags liên quan.
-- [Docker Docs – Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): restart policies của Docker Engine.
-- [Docker Docs – Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): phạm vi user-defined bridge.
-- [Docker Docs – Overlay network driver](https://docs.docker.com/engine/network/drivers/overlay/): mạng đa host khi có hạ tầng phù hợp.
-- [Docker Docs – Swarm mode services](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): service desired state và scheduling.
-- [Docker Docs – Deploy a stack to a Swarm](https://docs.docker.com/engine/swarm/stack-deploy/): workflow stack deploy, lưu ý compatibility.
-- [Docker Compose Specification – Deploy](https://docs.docker.com/reference/compose-file/deploy/): `deploy` và phạm vi hỗ trợ theo implementation.
+- [Docker Docs – Compose overview](https://docs.docker.com/compose/): purpose and scope of Docker Compose.
+- [Docker Docs – Compose in production](https://docs.docker.com/compose/how-tos/production/): Compose operations, configs, and deployment considerations.
+- [Docker CLI – docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/): create/recreate/scale/wait and related flags.
+- [Docker Docs – Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/): Docker Engine restart policies.
+- [Docker Docs – Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/): scope of user-defined bridges.
+- [Docker Docs – Overlay network driver](https://docs.docker.com/engine/network/drivers/overlay/): multi-host networking when backed by cluster infrastructure.
+- [Docker Docs – Swarm mode services](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): service desired state and scheduling.
+- [Docker Docs – Deploy a stack to a Swarm](https://docs.docker.com/engine/swarm/stack-deploy/): stack deploy workflow and compatibility notes.
+- [Docker Compose Specification – Deploy](https://docs.docker.com/reference/compose-file/deploy/): `deploy` and implementation-dependent support.
 
-## Kết luận
+## Conclusion
 
-**Docker Compose rất hữu ích để mô tả và vận hành nhiều container trên một Docker Engine, nhưng bản thân nó không phải hệ thống điều phối cluster nhiều máy.** `--scale` có thể tạo nhiều replicas trên cùng host; `restart` policy có thể giúp phục hồi process; `healthcheck` và `up --wait` cung cấp tín hiệu và điều kiện khởi động. **Không cơ chế nào trong số đó tự loại bỏ sự cố toàn host, tự replicate local volume hoặc tự phân phối container qua nhiều nodes.**
+**Docker Compose excels at defining and operating multi-container apps on a single Docker Engine, yet it is not a multi-host cluster orchestrator.** `--scale` runs multiple replicas on the same host; `restart` policies recover exited processes locally; `healthcheck` and `up --wait` expose health signals and startup waits. **None of those automatically survive whole-host outages, replicate local volumes, or schedule containers across nodes.**
 
-Muốn đạt HA có ý nghĩa, phải xác định mục tiêu SLO/RTO/RPO và failure domain, rồi thiết kế đầy đủ **nhiều nơi chạy, ingress/load balancing, readiness, scheduler/desired-state reconciliation, data replication/backup, capacity dự phòng và kiểm thử khôi phục**. Docker Swarm, Kubernetes hoặc managed platform có thể cung cấp một phần những năng lực này, nhưng ứng dụng và dữ liệu vẫn cần kiến trúc phù hợp.
+Meaningful HA starts by defining SLO/RTO/RPO and failure domains, then designing **multi-domain compute, ingress/load balancing, readiness gates, desired-state reconciliation, data replication/backups, spare capacity, and tested recovery drills**. Docker Swarm, Kubernetes, or managed platforms supply pieces of that foundation, yet applications and data still require intentional architecture.
 
-Với yêu cầu đơn giản, Compose single-host cùng backup, giám sát và runbook có thể là lựa chọn kinh tế, dễ bảo trì. Với yêu cầu **chịu lỗi một máy hoặc một zone**, cần kiến trúc nhiều failure domains và kiểm chứng failover thực tế thay vì chỉ đếm số container đang chạy.
+For simpler needs, single-host Compose paired with backups, monitoring, and solid runbooks is economical and maintainable. Whenever surviving **host or zone loss** is mandatory, build multi-domain redundancy and test real failover instead of merely counting running containers.

@@ -1,43 +1,43 @@
-# Chuẩn bị thư mục dự án, trình soạn thảo YAML và công cụ dòng lệnh cho Docker Compose
+# Preparing the Project Directory, YAML Editor, and Command-Line Tools for Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Cài đặt và môi trường  
-> **Đề bài:** Chuẩn bị thư mục dự án, trình soạn thảo YAML và công cụ dòng lệnh
+> **Chapter:** Installation and Environment  
+> **Topic:** Preparing the project directory, YAML editor, and command-line tools
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác nhận Docker Engine, Docker CLI và Docker Compose plugin đã hoạt động.
-2. Tạo thư mục dự án với `compose.yaml`, tệp mẫu cấu hình, biến môi trường và secret.
-3. Sử dụng trình soạn thảo YAML để viết cấu hình đúng cấp thụt lề và phát hiện lỗi trước khi chạy.
-4. Dựng, quan sát, dừng và khởi tạo lại một stack hai service bằng lệnh Compose.
-5. Xử lý lỗi phổ biến về daemon, cổng, đường dẫn, biến môi trường, secret và dữ liệu trong volume.
+1. Confirm that Docker Engine, Docker CLI, and the Docker Compose plugin are working.
+2. Create a project directory with `compose.yaml`, configuration templates, environment variables, and a secret.
+3. Use a YAML editor to write properly indented configurations and catch errors before running.
+4. Start, inspect, stop, and recreate a two-service stack using Compose commands.
+5. Troubleshoot common issues involving the daemon, ports, paths, environment variables, secrets, and volume data.
 
-## 1. Kiểm tra các công cụ cần thiết
+## 1. Checking Required Tools
 
-Docker Compose mô tả toàn bộ ứng dụng nhiều container bằng một tệp YAML, rồi yêu cầu Docker Engine tạo container, network và volume. Vì vậy máy làm việc cần đủ bốn thành phần sau:
+Docker Compose describes an entire multi-container application in a YAML file, then instructs Docker Engine to create containers, networks, and volumes. Therefore, your workstation needs the following four components:
 
-| Thành phần | Nhiệm vụ | Cách kiểm tra |
+| Component | Role | How to verify |
 | --- | --- | --- |
-| **Docker Engine/daemon** | Chạy container, quản lý image, network và volume | `docker info` |
-| **Docker CLI** | Gửi lệnh đến Docker Engine | `docker --version` |
-| **Docker Compose plugin** | Phân tích Compose YAML và quản lý stack | `docker compose version` |
-| **Editor và terminal** | Soạn YAML, chạy lệnh, xem log và kiểm tra môi trường | VS Code hoặc editor tương đương; PowerShell, Bash, Zsh |
+| **Docker Engine/daemon** | Runs containers and manages images, networks, and volumes | `docker info` |
+| **Docker CLI** | Sends commands to Docker Engine | `docker --version` |
+| **Docker Compose plugin** | Parses Compose YAML and manages stacks | `docker compose version` |
+| **Editor and terminal** | Authors YAML, runs commands, views logs, and inspects the environment | VS Code or equivalent editor; PowerShell, Bash, Zsh |
 
-Trong tài liệu hiện đại, dùng **`docker compose`** với dấu cách. `docker-compose` có dấu gạch nối là lệnh của công cụ độc lập đời cũ, vẫn có thể thấy trong hướng dẫn trước đây.
+In modern documentation, use **`docker compose`** with a space. Hyphenated `docker-compose` is the command of the legacy standalone tool, still seen in older guides.
 
-### 1.1. Lưu ý theo hệ điều hành
+### 1.1. OS-specific notes
 
-**Windows:** Docker Desktop thường dùng backend WSL 2 để chạy Linux container. Khởi động Docker Desktop, chờ Engine sẵn sàng, sau đó dùng Windows Terminal, PowerShell hoặc shell WSL. Nếu phát triển chủ yếu bên trong WSL, đặt mã nguồn trong filesystem Linux của WSL thường thuận tiện hơn cho bind mount và thao tác tệp.
+**Windows:** Docker Desktop typically uses the WSL 2 backend to run Linux containers. Start Docker Desktop, wait for the Engine to be ready, then use Windows Terminal, PowerShell, or a WSL shell. If you develop primarily inside WSL, keeping source code in the WSL Linux filesystem is usually more convenient for bind mounts and file operations.
 
-**macOS:** Docker Desktop cung cấp Docker Engine qua máy ảo Linux và Compose plugin. Mở Docker Desktop trước khi chạy lệnh từ Terminal.
+**macOS:** Docker Desktop provides Docker Engine via a Linux VM along with the Compose plugin. Open Docker Desktop before running commands from Terminal.
 
-**Linux:** cài Docker Engine và Compose plugin phù hợp với bản phân phối, bảo đảm daemon hoạt động và tài khoản có quyền gọi Docker. Quyền thuộc nhóm `docker` gần tương đương quyền root trên máy; cấu hình quyền theo chính sách quản trị hoặc dùng Docker rootless nếu môi trường đã hỗ trợ.
+**Linux:** install Docker Engine and the Compose plugin appropriate for your distribution, ensuring the daemon is active and your account has permission to call Docker. Membership in the `docker` group is nearly equivalent to root privileges on the machine; configure permissions per administrative policy or use rootless Docker if supported in your environment.
 
-Lưu ý: chỉ chạy được `docker --version` **không chứng minh** Engine đang hoạt động. Phải kiểm tra riêng khả năng kết nối tới daemon.
+Note: `docker --version` working alone **does not prove** the Engine is running. You must separately verify connectivity to the daemon.
 
-### 1.2. Xác nhận từ terminal
+### 1.2. Verifying from the terminal
 
 ~~~bash
 docker --version
@@ -46,38 +46,38 @@ docker info
 docker context show
 ~~~
 
-- `docker --version`: xác nhận CLI nằm trên `PATH`.
-- `docker compose version`: xác nhận plugin Compose sẵn sàng.
-- `docker info`: xác nhận CLI kết nối thành công đến Docker Engine.
-- `docker context show`: cho biết Docker context hiện hành. Nếu context trỏ đến Engine từ xa, nơi tạo container và nơi mount tệp có thể khác máy đang gõ lệnh.
+- `docker --version`: confirms the CLI is on `PATH`.
+- `docker compose version`: confirms the Compose plugin is ready.
+- `docker info`: confirms the CLI connects successfully to Docker Engine.
+- `docker context show`: shows the active Docker context. If the context points to a remote Engine, where containers are created and where files are mounted may differ from the machine running commands.
 
-Nếu Engine đã chạy và có thể tải image từ registry:
+If the Engine is running and can pull images from the registry:
 
 ~~~bash
 docker run --rm hello-world
 ~~~
 
-Đây là phép thử khả năng tạo container. Docker có thể cần tải image ở lần đầu; `--rm` tự xóa container khi hoàn tất. Trong môi trường có proxy hoặc registry riêng, cần cấu hình mạng theo quy định của tổ chức.
+This tests container creation capability. Docker may pull the image on the first run; `--rm` removes the container automatically when finished. In environments with a proxy or private registry, configure networking according to your organization's rules.
 
-## 2. Tổ chức thư mục dự án
+## 2. Organizing the Project Directory
 
-Với ứng dụng nhiều container, hãy giữ các tệp khai báo trong một thư mục rõ ràng để cả nhóm và CI dùng chung:
+For multi-container applications, keep declarative files in a clear directory structure shared by the team and CI:
 
 ~~~text
 compose-lab/
-├── compose.yaml            # Khai báo các service và tài nguyên Compose
-├── .env.example            # Mẫu cấu hình không nhạy cảm
-├── .env                    # Giá trị riêng của máy/môi trường
-├── .gitignore              # Các tệp cần loại trừ khỏi Git
+├── compose.yaml            # Declares services and Compose resources
+├── .env.example            # Non-sensitive configuration template
+├── .env                    # Machine/environment-specific values
+├── .gitignore              # Files to exclude from Git
 └── secrets/
-    └── db_password.txt     # Secret dùng riêng cho bài thực hành
+    └── db_password.txt     # Secret used solely for this practice lab
 ~~~
 
-Trong các bài sau, có thể thêm `app/`, `Dockerfile`, migration, script khởi tạo dữ liệu và các tệp Compose bổ sung cho dev/test. Bài này chuẩn bị bộ khung để kiểm tra cấu hình và công cụ.
+In subsequent lessons, you can add `app/`, `Dockerfile`, migrations, initialization scripts, and additional Compose files for dev/test. This lesson sets up the skeleton to test configuration and tooling.
 
-### 2.1. Tạo bằng Bash/Zsh
+### 2.1. Create with Bash/Zsh
 
-Trên Linux, macOS hoặc trong WSL:
+On Linux, macOS, or inside WSL:
 
 ~~~bash
 mkdir -p compose-lab/secrets
@@ -86,9 +86,9 @@ touch compose.yaml .env.example .gitignore
 pwd
 ~~~
 
-### 2.2. Tạo bằng PowerShell
+### 2.2. Create with PowerShell
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path compose-lab\secrets | Out-Null
@@ -97,33 +97,33 @@ New-Item -ItemType File -Force -Path compose.yaml,.env.example,.gitignore | Out-
 Get-Location
 ~~~
 
-Các lệnh phía sau giả định terminal đang nằm tại thư mục `compose-lab`. Compose hỗ trợ tên tệp chuẩn `compose.yaml`/`compose.yml`. Với tệp tên khác, chỉ định rõ bằng `-f`, ví dụ:
+Subsequent commands assume the terminal is inside the `compose-lab` directory. Compose supports the standard filenames `compose.yaml`/`compose.yml`. For differently named files, specify them explicitly with `-f`, for example:
 
 ~~~bash
 docker compose -f ./compose.yaml config
 ~~~
 
-Nên chọn tên thư mục và file dễ nhớ, tránh khoảng trắng hay ký tự đặc biệt không cần thiết. Đường dẫn như `./secrets/db_password.txt` phải phản ánh đúng cấu trúc dự án.
+Choose clear directory and file names, avoiding spaces or unnecessary special characters. Paths such as `./secrets/db_password.txt` must accurately reflect the project structure.
 
-## 3. Chuẩn bị trình soạn thảo YAML
+## 3. Preparing the YAML Editor
 
-YAML biểu diễn dữ liệu bằng mapping, danh sách và mức thụt lề. Lỗi một cấp thụt lề có thể làm `image`, `ports` hoặc `environment` nằm sai vị trí. Editor tốt giúp phát hiện sớm vấn đề này.
+YAML represents data through mappings, lists, and indentation levels. Being off by one indentation level can place `image`, `ports`, or `environment` in the wrong scope. A good editor helps catch these errors early.
 
-### 3.1. Thiết lập editor
+### 3.1. Configuring the editor
 
-Ví dụ với Visual Studio Code:
+Example with Visual Studio Code:
 
-1. Cài tiện ích **YAML** (chẳng hạn YAML của Red Hat) để có syntax highlighting, tự hoàn thành và hỗ trợ JSON Schema.
-2. Có thể cài tiện ích Docker để hỗ trợ Dockerfile và thao tác container.
-3. Chọn **spaces** thay cho tab, thông thường 2 spaces mỗi cấp.
-4. Bật hiển thị khoảng trắng để dễ thấy lỗi, lưu file dưới định dạng UTF-8.
-5. Nếu editor hỗ trợ, liên kết `compose.yaml` với schema của Docker Compose Specification để kiểm tra trường cấu hình.
+1. Install the **YAML** extension (such as Red Hat's YAML extension) for syntax highlighting, autocompletion, and JSON Schema support.
+2. Optionally install the Docker extension for Dockerfile and container support.
+3. Choose **spaces** instead of tabs, typically 2 spaces per level.
+4. Enable visible whitespace characters to spot mistakes easily, and save files as UTF-8.
+5. If your editor supports it, associate `compose.yaml` with the Docker Compose Specification schema to validate configuration fields.
 
-Schema/editor chỉ giúp phát hiện một lớp lỗi tĩnh. Việc image có thể tải, cổng có rảnh và service có khỏe hay không vẫn cần kiểm tra bằng Docker/Compose.
+Schemas/editors only catch static errors. Whether images can be pulled, ports are free, and services are healthy still requires testing with Docker/Compose.
 
-### 3.2. Đọc đúng cấu trúc
+### 3.2. Reading the structure correctly
 
-Đúng:
+Correct:
 
 ~~~yaml
 services:
@@ -133,33 +133,33 @@ services:
       - "127.0.0.1:8080:80"
 ~~~
 
-Sai:
+Incorrect:
 
 ~~~yaml
 services:
   web:
-  image: nginx:alpine   # image không nằm dưới web
+  image: nginx:alpine   # image is not nested under web
 ~~~
 
-`services` là khóa cấp gốc; `web` là service; `image` và `ports` thuộc service đó. Dấu `-` biểu thị một phần tử trong danh sách. Nên đặt cấu hình `ports` trong dấu nháy để biểu thị chuỗi rõ ràng. YAML không dùng tab đầu dòng để thụt lề.
+`services` is a root-level key; `web` is a service; `image` and `ports` belong to that service. The `-` marks a list item. Enclose `ports` mappings in quotes to represent strings unambiguously. YAML does not allow leading tabs for indentation.
 
-Một số cú pháp cần nhớ:
+Key syntax patterns to remember:
 
-| Cú pháp | Ví dụ | Ý nghĩa |
+| Syntax | Example | Meaning |
 | --- | --- | --- |
-| Mapping | `image: nginx:alpine` | Cặp khóa/giá trị |
-| Danh sách | `- backend` | Một phần tử danh sách |
-| Chuỗi có nháy | `"5432"` | Giữ nguyên kiểu chuỗi |
-| Nội suy Compose | `${PORT:-8080}` | Đọc biến từ môi trường hoặc dùng mặc định |
-| Đường dẫn | `./secrets/db_password.txt` | Đường dẫn file tương đối |
+| Mapping | `image: nginx:alpine` | Key/value pair |
+| List | `- backend` | List element |
+| Quoted string | `"5432"` | Preserves string type |
+| Compose interpolation | `${PORT:-8080}` | Reads environment variable or uses default |
+| Path | `./secrets/db_password.txt` | Relative file path |
 
-Không cần khai báo `version:` ở đầu tệp. Compose Specification hiện đại không còn yêu cầu trường này; trường đó đã lỗi thời.
+Do not add `version:` at the top of the file. The modern Compose Specification no longer requires this field; it is obsolete.
 
-## 4. Chuẩn bị biến môi trường và secret
+## 4. Preparing Environment Variables and Secrets
 
-### 4.1. Mẫu cấu hình chia sẻ
+### 4.1. Shared configuration template
 
-Nội dung `.env.example`:
+Contents of `.env.example`:
 
 ~~~dotenv
 ADMINER_PORT=8080
@@ -167,7 +167,7 @@ DB_USER=app
 DB_NAME=appdb
 ~~~
 
-Sao chép thành `.env`:
+Copy to `.env`:
 
 Bash/Zsh:
 
@@ -181,13 +181,13 @@ PowerShell:
 Copy-Item .env.example .env
 ~~~
 
-Compose đọc `.env` để nội suy biểu thức như `${ADMINER_PORT:-8080}` trong YAML. Điều này **khác** với việc truyền biến vào container: muốn ứng dụng nhận biến, cần khai báo dưới `environment` hoặc `env_file` của service. Không đưa mật khẩu thật vào `.env.example`.
+Compose reads `.env` to interpolate expressions such as `${ADMINER_PORT:-8080}` in YAML. This is **different** from passing variables into a container: for the application to receive variables, declare them under the service's `environment` or `env_file`. Never put real passwords in `.env.example`.
 
-### 4.2. Chuẩn bị secret dạng tệp
+### 4.2. Preparing a file-based secret
 
-Bài thực hành dùng PostgreSQL, image hỗ trợ `POSTGRES_PASSWORD_FILE` để đọc mật khẩu từ tệp được Compose cấp bên trong container.
+This practice uses PostgreSQL, whose image supports `POSTGRES_PASSWORD_FILE` to read the password from a file provisioned by Compose inside the container.
 
-Tạo `secrets/db_password.txt` với mật khẩu chỉ dành cho môi trường phát triển cục bộ.
+Create `secrets/db_password.txt` with a password intended only for local development.
 
 Bash/Zsh:
 
@@ -205,26 +205,26 @@ PowerShell:
 )
 ~~~
 
-Cách viết này tránh thêm BOM hoặc xuống dòng ngoài ý muốn. Khi chạy, Compose cấp secret vào `/run/secrets/db_password` theo khai báo của service.
+This avoids adding a BOM or unintended trailing newlines. When running, Compose mounts the secret at `/run/secrets/db_password` as declared by the service.
 
-Secret có nguồn là tệp trên host **không tự được mã hóa**. Hãy kiểm soát quyền đọc file và dùng hệ thống quản lý secret phù hợp với môi trường thật.
+Secrets sourced from host files **are not automatically encrypted**. Control file read permissions and use an appropriate secrets management system for real environments.
 
-### 4.3. Loại trừ tệp riêng khỏi Git
+### 4.3. Excluding private files from Git
 
-Nội dung `.gitignore`:
+Contents of `.gitignore`:
 
 ~~~gitignore
 .env
 secrets/
 ~~~
 
-Commit `compose.yaml` và `.env.example` để có cấu hình chung; không commit `.env` hoặc `secrets/`. Trong CI, cấp mật khẩu qua cơ chế quản lý secret của nền tảng, không dùng lại dữ liệu bí mật từ laptop.
+Commit `compose.yaml` and `.env.example` for shared configuration; do not commit `.env` or `secrets/`. In CI, provide passwords via your platform's secret management mechanism rather than reusing laptop secrets.
 
-## 5. Tạo cấu hình Compose thử nghiệm
+## 5. Creating a Test Compose Configuration
 
-Để xác nhận công cụ hoạt động và cấu trúc dự án dùng được, dựng một stack hai service: **PostgreSQL** lưu dữ liệu và **Adminer** cung cấp giao diện web đăng nhập database. Ví dụ minh họa `service`, `network`, `volume`, nội suy biến, `secrets`, `healthcheck` và `depends_on`.
+To confirm the tools work and the project layout is usable, build a two-service stack: **PostgreSQL** to store data and **Adminer** to provide a web interface for logging into the database. This example demonstrates `service`, `network`, `volume`, variable interpolation, `secrets`, `healthcheck`, and `depends_on`.
 
-Điền vào `compose.yaml`:
+Populate `compose.yaml`:
 
 ~~~yaml
 services:
@@ -270,29 +270,29 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Cách đọc:
+How to read it:
 
-- `services` gồm `db` và `adminer`; mỗi service có image riêng.
-- `db` không publish cổng ra host; Adminer kết nối database qua hostname **`db`** trong network `backend`.
-- `ports` chỉ đưa Adminer ra địa chỉ loopback của host `127.0.0.1`, giúp dùng từ trình duyệt trên máy thực hành.
-- `environment` truyền biến vào container; biểu thức `${DB_USER:-app}` được Compose nội suy từ môi trường hoặc `.env`.
-- `POSTGRES_PASSWORD_FILE` yêu cầu PostgreSQL đọc tệp secret trong container. Khối `secrets` cấp gốc xác định tệp nguồn, service phải được cấp quyền dùng secret này.
-- `db_data` là named volume chứa dữ liệu PostgreSQL và được giữ lại khi xóa container thông thường.
-- `healthcheck` dùng `pg_isready` kiểm tra PostgreSQL chấp nhận kết nối. `depends_on` với `service_healthy` chờ trạng thái đó khi khởi tạo Adminer.
-- Cặp ký hiệu `$$` trong healthcheck dùng để thoát nội suy của Compose, nhờ vậy shell bên trong container có thể sử dụng các biến môi trường PostgreSQL.
+- `services` contains `db` and `adminer`; each service has its own image.
+- `db` does not publish ports to the host; Adminer connects to the database via hostname **`db`** on the `backend` network.
+- `ports` exposes Adminer only on the host loopback address `127.0.0.1`, making it accessible from a browser on the practice machine.
+- `environment` passes variables into the container; expressions like `${DB_USER:-app}` are interpolated by Compose from the environment or `.env`.
+- `POSTGRES_PASSWORD_FILE` instructs PostgreSQL to read the secret file inside the container. The top-level `secrets` block defines the source file, and the service must be granted access to that secret.
+- `db_data` is a named volume storing PostgreSQL data and is preserved across normal container removals.
+- `healthcheck` runs `pg_isready` to verify PostgreSQL accepts connections. `depends_on` with `service_healthy` waits for that status before starting Adminer.
+- The `$$` pair in the healthcheck escapes Compose interpolation so the shell inside the container can expand the PostgreSQL environment variables.
 
-`pg_isready` chỉ kiểm tra database có sẵn sàng nhận kết nối, không xác minh mật khẩu đăng nhập. Bước đăng nhập Adminer sẽ kiểm tra tài khoản thực tế.
+`pg_isready` only verifies that the database is ready to accept connections; it does not validate login credentials. Logging in via Adminer verifies the actual account.
 
-Ví dụ chọn `adminer:latest` để dễ thực hành. Đối với CI hoặc stack cần tái tạo nghiêm ngặt, hãy thay bằng image tag/digest cố định đã kiểm thử, vì `latest` có thể thay đổi theo thời gian.
+This example uses `adminer:latest` for ease of practice. For CI or strictly reproducible stacks, replace it with a pinned, tested image tag or digest, since `latest` can change over time.
 
-### Sơ đồ luồng
+### Flow diagram
 
 ~~~mermaid
 flowchart LR
     T["Editor/terminal"] --> C["compose.yaml + .env"]
     C --> CLI["docker compose"]
     CLI --> E["Docker Engine"]
-    H["Trình duyệt :8080"] --> A["adminer"]
+    H["Browser :8080"] --> A["adminer"]
     A -->|"db:5432"| D["PostgreSQL"]
     D --- V[("Volume db_data")]
     S["Secret file"] -.-> D
@@ -303,11 +303,11 @@ flowchart LR
     E --> B
 ~~~
 
-## 6. Làm quen công cụ dòng lệnh Compose
+## 6. Getting Familiar with Compose CLI Tools
 
-Chạy các lệnh trong thư mục `compose-lab`.
+Run these commands inside the `compose-lab` directory.
 
-### 6.1. Kiểm tra YAML
+### 6.1. Validate YAML
 
 ~~~bash
 docker compose config --quiet
@@ -315,13 +315,13 @@ docker compose config --services
 docker compose config --images
 ~~~
 
-- `config --quiet` kiểm tra Compose có phân tích được cấu hình không; thành công thường không in nội dung.
-- `config --services` liệt kê `db` và `adminer`.
-- `config --images` liệt kê image của stack.
+- `config --quiet` checks whether Compose can parse the configuration; on success it typically prints nothing.
+- `config --services` lists `db` and `adminer`.
+- `config --images` lists the images in the stack.
 
-Có thể dùng `docker compose config` để xem cấu hình đã được nội suy. Đầu ra có thể lộ giá trị nhạy cảm nếu dự án khai báo chúng qua biến; không dán nguyên đầu ra ra bên ngoài khi chưa kiểm tra.
+You can run `docker compose config` to view the interpolated configuration. Output may expose sensitive values if the project injects them via variables; do not paste raw output externally without reviewing it first.
 
-### 6.2. Khởi động stack
+### 6.2. Start the stack
 
 ~~~bash
 docker compose up -d
@@ -330,35 +330,35 @@ docker compose logs --tail=50 db
 docker compose logs --tail=50 adminer
 ~~~
 
-`up -d` tải image nếu cần, tạo network/volume và chạy container nền. `ps` cho biết service đã chạy hay còn lỗi. Khi DB healthy và Adminer đang chạy, mở trình duyệt tại:
+`up -d` pulls images if needed, creates networks/volumes, and runs containers in the background. `ps` shows whether services are running or failing. Once DB is healthy and Adminer is running, open a browser to:
 
 ~~~text
 http://127.0.0.1:8080
 ~~~
 
-Ở màn hình đăng nhập Adminer:
+On the Adminer login screen:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | System | PostgreSQL |
 | Server | `db` |
-| Username | `app` hoặc giá trị `DB_USER` |
-| Password | Nội dung `secrets/db_password.txt` |
-| Database | `appdb` hoặc giá trị `DB_NAME` |
+| Username | `app` or the `DB_USER` value |
+| Password | Contents of `secrets/db_password.txt` |
+| Database | `appdb` or the `DB_NAME` value |
 
-Trong container Adminer, `localhost` chỉ Adminer; tên service `db` mới là địa chỉ database trên mạng Docker.
+Inside the Adminer container, `localhost` refers to Adminer itself; the service name `db` is the database address on the Docker network.
 
-Kiểm tra PostgreSQL từ CLI:
+Verify PostgreSQL from the CLI:
 
 ~~~bash
 docker compose exec db pg_isready -U app -d appdb
 ~~~
 
-Nếu đã thay `DB_USER` hoặc `DB_NAME` trước lần khởi tạo database, thay `app` và `appdb` trong lệnh kiểm tra tương ứng.
+If you changed `DB_USER` or `DB_NAME` before initializing the database, substitute `app` and `appdb` in the check command accordingly.
 
-### 6.3. Đổi cổng host
+### 6.3. Change the host port
 
-Nếu cổng 8080 đã được sử dụng, sửa `.env`:
+If port 8080 is already in use, edit `.env`:
 
 ~~~dotenv
 ADMINER_PORT=8081
@@ -366,16 +366,16 @@ DB_USER=app
 DB_NAME=appdb
 ~~~
 
-Chạy lại:
+Re-run:
 
 ~~~bash
 docker compose up -d
 docker compose ps
 ~~~
 
-Sau đó truy cập `http://127.0.0.1:8081`. Cổng Adminer trong container vẫn là 8080; `.env` chỉ thay cổng publish ra máy host.
+Then visit `http://127.0.0.1:8081`. Adminer's port inside the container remains 8080; `.env` only changes the port published to the host.
 
-### 6.4. Dừng, chạy lại và dọn stack
+### 6.4. Stop, restart, and clean up the stack
 
 ~~~bash
 docker compose stop
@@ -383,11 +383,11 @@ docker compose start
 docker compose down
 ~~~
 
-`stop` dừng container hiện có; `start` chạy lại chúng. `down` xóa container và network của stack nhưng **không xóa named volume theo mặc định**. Khi `up -d` trở lại, database có thể dùng tiếp dữ liệu ở `db_data`.
+`stop` halts existing containers; `start` starts them again. `down` removes the stack's containers and networks, but **does not remove named volumes by default**. When you run `up -d` again, the database can reuse the data in `db_data`.
 
-**Không dùng `docker compose down -v` khi muốn giữ dữ liệu.** Tùy chọn `-v` yêu cầu xóa cả named volume của project.
+**Do not run `docker compose down -v` when you want to keep data.** The `-v` option deletes the project's named volumes as well.
 
-### 6.5. Tách các lượt chạy bằng project name
+### 6.5. Isolate runs with project names
 
 ~~~bash
 docker compose -p demo-a up -d
@@ -395,25 +395,25 @@ docker compose -p demo-a ps
 docker compose -p demo-a down
 ~~~
 
-Giữ cùng `-p` cho một lượt chạy. Thay tên project đồng nghĩa thao tác trên một stack khác. Nhiều stack khác project vẫn có thể xung đột nếu cùng publish một cổng host.
+Keep the same `-p` for a given run. Changing the project name operates on a separate stack. Multiple stacks with different project names can still conflict if they publish the same host port.
 
-## 7. Xử lý sự cố lúc thiết lập
+## 7. Setup Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `docker: command not found` / `docker is not recognized` | Docker CLI chưa cài hoặc chưa nằm trên `PATH` | Kiểm tra cài đặt Docker, mở lại terminal |
-| `docker: 'compose' is not a docker command` | Thiếu Compose plugin | Cài plugin tương thích rồi chạy `docker compose version` |
-| `Cannot connect to the Docker daemon` | Engine/Desktop chưa chạy hoặc context sai | Kiểm tra `docker info`, `docker context show` và trạng thái Engine |
-| `permission denied` khi truy cập Docker socket trên Linux | Quyền tài khoản chưa phù hợp | Sử dụng cơ chế cấp quyền/rootless đã được chấp thuận |
-| `yaml: line ... did not find expected key` | Sai thụt lề, dùng tab, thiếu dấu `:` hoặc nháy | Soát lại YAML trong editor, chạy `config --quiet` |
-| `service ... has neither an image nor a build context` | `image` đặt sai cấp hoặc thiếu | Đặt `image` bên trong service tương ứng |
-| `secret ... file does not exist` | Sai đường dẫn hoặc chưa tạo secret | Kiểm tra `secrets/db_password.txt` trong project |
-| `port is already allocated` | Cổng host 8080 đang bị chiếm | Đổi `ADMINER_PORT` và chạy lại `up -d` |
-| Adminer không vào được PostgreSQL | Nhập `localhost` thay `db`, DB chưa khỏe hoặc sai tài khoản | Dùng server `db`, xem `ps` và `logs db` |
-| Đổi mật khẩu trong file nhưng không đăng nhập được | PostgreSQL đã được khởi tạo trong volume với mật khẩu cũ | Đổi password bằng PostgreSQL; không tự xóa volume có dữ liệu cần giữ |
-| Chạy hai stack bị trùng tài nguyên | Cùng project name hoặc host port | Chọn `-p` và cổng host riêng |
+| `docker: command not found` / `docker is not recognized` | Docker CLI not installed or not on `PATH` | Verify Docker installation, open a new terminal |
+| `docker: 'compose' is not a docker command` | Missing Compose plugin | Install a compatible plugin and run `docker compose version` |
+| `Cannot connect to the Docker daemon` | Engine/Desktop stopped or wrong context | Check `docker info`, `docker context show`, and Engine status |
+| `permission denied` accessing Docker socket on Linux | Account lacks proper permissions | Use the approved permission mechanism or rootless setup |
+| `yaml: line ... did not find expected key` | Bad indentation, tabs used, missing `:` or quotes | Review YAML in the editor, run `config --quiet` |
+| `service ... has neither an image nor a build context` | `image` is indented at the wrong level or missing | Place `image` nested under the respective service |
+| `secret ... file does not exist` | Wrong path or secret not yet created | Check `secrets/db_password.txt` in the project |
+| `port is already allocated` | Host port 8080 is already in use | Change `ADMINER_PORT` and re-run `up -d` |
+| Adminer cannot reach PostgreSQL | Entered `localhost` instead of `db`, DB unhealthy, or wrong credentials | Use server `db`, check `ps` and `logs db` |
+| Changed password in file but login fails | PostgreSQL already initialized in volume with the old password | Change the password inside PostgreSQL; do not blindly delete volumes containing data you want to keep |
+| Two stacks collide on resources | Same project name or host port | Pick distinct `-p` and host ports |
 
-Có thể chẩn đoán theo thứ tự sau:
+You can diagnose in this order:
 
 ~~~text
 docker compose version
@@ -431,33 +431,33 @@ docker compose ps
 docker compose logs --tail=50 <service>
 ~~~
 
-Nếu hai bước đầu lỗi, cần xử lý CLI/Engine. Nếu `config` lỗi, xem YAML, biến và tệp đầu vào. Nếu container đã chạy nhưng ứng dụng có vấn đề, xem log và kiểm tra từ bên trong bằng `docker compose exec`.
+If either of the first two steps fails, fix the CLI/Engine. If `config` fails, inspect the YAML, variables, and input files. If containers are running yet the application has issues, inspect logs and check from inside via `docker compose exec`.
 
-## 8. Quy ước giúp môi trường phát triển và kiểm thử có thể tái tạo
+## 8. Conventions for Reproducible Development and Testing Environments
 
-| Loại dữ liệu | Ví dụ | Cách quản lý |
+| Data type | Examples | Management approach |
 | --- | --- | --- |
-| Cấu hình chung | `compose.yaml`, `.env.example` | Commit vào Git, review thay đổi |
-| Biến riêng theo môi trường | `.env` | Sinh từ mẫu, đặt riêng theo máy và CI |
-| Secret | `secrets/db_password.txt` | Không commit; quản lý quyền và nguồn cấp secret |
-| Dữ liệu bền vững | Volume `db_data` | Có chính sách backup, reset và vòng đời dữ liệu |
-| Kết quả build | Image của ứng dụng | Pin tag/digest, dùng lockfile dependency |
+| Shared configuration | `compose.yaml`, `.env.example` | Commit to Git, review changes |
+| Environment-specific variables | `.env` | Generated from template, configured per machine and CI |
+| Secrets | `secrets/db_password.txt` | Do not commit; manage permissions and secret sources |
+| Persistent data | Volume `db_data` | Maintain backup, reset, and data lifecycle policies |
+| Build artifacts | Application images | Pin tags/digests, use dependency lockfiles |
 
-Compose lưu lại **cách ghép các container** nhưng không tự khóa mọi phiên bản và mọi trạng thái. Để hai lần chạy có kết quả gần nhau, cần đồng nhất image/digest, cấu hình đầu vào, dữ liệu khởi tạo, project name và Docker context. Với kiểm thử tích hợp, nên có bước kiểm tra cú pháp `docker compose config --quiet`, sau đó kiểm tra health và một tương tác thật qua các service.
+Compose captures **how containers are wired together**, not every version and state automatically. For two runs to behave consistently, align image tags/digests, input configuration, seed data, project name, and Docker context. For integration testing, include a `docker compose config --quiet` syntax check, followed by health checks and a real interaction across services.
 
-Phân biệt **máy host** và **container** là nguyên tắc quan trọng: terminal host chạy `docker compose`; `docker compose exec` thực thi lệnh trong container; `localhost` trong hai môi trường chỉ những đối tượng khác nhau.
+Distinguishing the **host machine** from a **container** is a key principle: the host terminal runs `docker compose`; `docker compose exec` runs commands inside a container; `localhost` in the two environments refers to different targets.
 
-## 9. Bài tập cuối bài
+## 9. End-of-Lesson Exercises
 
-1. Chạy `docker --version`, `docker compose version`, `docker info`, `docker context show`; giải thích ý nghĩa từng lệnh.
-2. Tạo thư mục `compose-lab`, tệp cấu hình và secret theo cấu trúc bài học; xác nhận editor sử dụng spaces.
-3. Chạy `docker compose config --quiet`. Cố ý làm sai thụt lề của `image`, quan sát lỗi, sửa và chạy kiểm tra lại.
-4. Chạy `docker compose up -d` và `ps`; đăng nhập Adminer từ trình duyệt vào service `db`.
-5. Đổi `ADMINER_PORT` từ 8080 thành 8081 trong `.env`, khởi tạo lại stack và xác nhận cổng mới.
-6. Chạy `down` rồi `up -d`; giải thích vì sao volume `db_data` được giữ và khi nào `down -v` có thể gây mất dữ liệu.
+1. Run `docker --version`, `docker compose version`, `docker info`, and `docker context show`; explain what each command checks.
+2. Create the `compose-lab` directory, configuration files, and secret following the lesson layout; confirm your editor uses spaces.
+3. Run `docker compose config --quiet`. Intentionally break the indentation of `image`, observe the error, fix it, and re-verify.
+4. Run `docker compose up -d` and `ps`; log into the `db` service from Adminer in your browser.
+5. Change `ADMINER_PORT` from 8080 to 8081 in `.env`, recreate the stack, and confirm the new port.
+6. Run `down` then `up -d`; explain why the `db_data` volume is preserved and when `down -v` can cause data loss.
 
-**Tiêu chí hoàn thành:** Từ terminal tại thư mục dự án, bạn kiểm tra được Docker/Compose, xác thực YAML, dựng và quan sát stack, kết nối hai service qua DNS Docker, thay cấu hình host port bằng `.env` và dọn stack mà không vô tình xóa dữ liệu database.
+**Completion criteria:** From a terminal in the project directory, you can verify Docker/Compose, validate YAML, start and inspect the stack, connect the two services over Docker DNS, change the host port via `.env`, and tear down the stack without accidentally deleting database data.
 
-## Kết luận
+## Conclusion
 
-Công việc chuẩn bị Docker Compose gồm xác nhận CLI giao tiếp được với Engine, thống nhất cấu trúc thư mục, cấu hình editor hiểu YAML và tách rõ cấu hình dùng chung, biến theo môi trường, secret và dữ liệu bền vững. Khi các bước này ổn định, bạn có nền tảng để tiếp tục xây dựng stack phát triển hoặc kiểm thử tích hợp với nhiều service, network, volume, healthcheck và cơ chế xử lý phụ thuộc có thể tái tạo.
+Preparing for Docker Compose involves verifying CLI-to-Engine communication, standardizing directory layout, configuring a YAML-aware editor, and cleanly separating shared configuration, environment variables, secrets, and persistent data. Once these steps are solid, you have the foundation to build reproducible multi-service development or integration-test stacks with networks, volumes, healthchecks, and dependency handling.

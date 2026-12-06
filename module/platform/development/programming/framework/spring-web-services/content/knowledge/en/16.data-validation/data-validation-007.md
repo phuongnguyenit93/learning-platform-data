@@ -1,52 +1,52 @@
-# Kiểm tra quy tắc liên trường và điều kiện nghiệp vụ sau khi đọc XML
+# Cross-Field Validation and Business Rules After XML Parsing
 
-## 1. Vì sao XML hợp lệ chưa chắc là yêu cầu hợp lệ?
+## 1. Why Is Schema-Valid XML Not Necessarily a Valid Request?
 
-Trong dịch vụ SOAP xây dựng bằng **Spring Web Services (Spring-WS)** theo hướng **contract-first**, XSD giúp các hệ thống thống nhất hình dạng XML: tên phần tử, namespace, thứ tự, kiểu dữ liệu, trường bắt buộc và một số ràng buộc giá trị. JAXB/OXM đọc XML và tạo object Java. Nhưng **cả hai bước đó chưa đủ để xác nhận một yêu cầu có thể thực hiện về mặt nghiệp vụ**.
+In a **contract-first** SOAP service built with **Spring Web Services (Spring-WS)**, the XSD lets systems agree on XML shape: element names, namespaces, order, datatypes, required fields, and certain value facets. JAXB/OXM reads the XML and instantiates Java objects. Yet **neither step is sufficient to verify that a request is valid from a business standpoint**.
 
-Ví dụ một lời gọi tạo vận đơn có các trường:
+For example, consider a shipment-creation call with these fields:
 
-- `deliveryMode = HOME`: giao đến địa chỉ.
-- `deliveryAddress`: địa chỉ nhận, tùy chọn ở mức schema.
-- `pickupPointCode`: điểm đến nhận tại quầy, cũng tùy chọn.
-- `declaredValue`: giá trị khai báo.
-- `codAmount`: số tiền thu hộ, có thể vắng mặt.
-- `pickupWindowStart` và `pickupWindowEnd`: khoảng thời gian dự kiến.
+- `deliveryMode = HOME`: deliver to a street address.
+- `deliveryAddress`: destination address, optional at the schema level.
+- `pickupPointCode`: counter pickup location code, also optional.
+- `declaredValue`: declared package value.
+- `codAmount`: cash-on-delivery amount, may be omitted.
+- `pickupWindowStart` and `pickupWindowEnd`: scheduled pickup time window.
 
-XSD có thể nói `deliveryAddress` và `pickupPointCode` đều là optional. Tuy nhiên nghiệp vụ lại quy định:
+The XSD may allow both `deliveryAddress` and `pickupPointCode` to be optional. Yet business rules stipulate:
 
-1. Nếu `HOME` thì phải có `deliveryAddress`, và không được khai báo `pickupPointCode`.
-2. Nếu `PICKUP` thì phải có `pickupPointCode`, và không gửi `deliveryAddress`.
-3. Nếu có `codAmount`, số tiền đó phải dương và không vượt `declaredValue`.
-4. `pickupWindowEnd` phải sau `pickupWindowStart`.
-5. Tài khoản đang gửi phải còn hoạt động, có quyền tạo vận đơn và được phép dùng điểm giao/nhận được yêu cầu.
+1. If `HOME`, `deliveryAddress` must be present and `pickupPointCode` must be omitted.
+2. If `PICKUP`, `pickupPointCode` must be present and `deliveryAddress` must be omitted.
+3. If `codAmount` is provided, it must be positive and cannot exceed `declaredValue`.
+4. `pickupWindowEnd` must be strictly after `pickupWindowStart`.
+5. The sending account must be active, authorized to create shipments, and permitted to use the requested pickup/delivery point.
 
-Các quy tắc 1–4 là **validation liên trường**. Quy tắc 5 là **validation theo trạng thái và chính sách nghiệp vụ**; nó có thể cần truy vấn dữ liệu và xác thực danh tính caller. Không nên trông đợi một XSD validator hoặc JAXB unmarshaller thực hiện tất cả.
+Rules 1–4 are **cross-field validation**. Rule 5 is **stateful business policy validation**; it may require querying persisted data and verifying caller identity. You should not expect an XSD validator or JAXB unmarshaller to enforce all of these.
 
-Bài thuộc chương **Kiểm tra dữ liệu** của module **SPRING_WEB_SERVICES**, tiếp nối thiết kế XSD/WSDL, JAXB, SOAP endpoint/client và đặt việc xác thực, xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ vào đúng ranh giới.
+This lesson belongs to the **Data Validation** chapter of the **SPRING_WEB_SERVICES** module, building upon XSD/WSDL design, JAXB, SOAP endpoints/clients, and placing validation, SOAP Fault handling, interceptors, XML security, WS-Security, and certificates on the right boundaries.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt kiểm tra well-formed XML, SOAP protocol, XSD, object-level, cross-field và điều kiện nghiệp vụ có trạng thái.
-2. Thiết kế command/model Java độc lập với JAXB để kiểm tra liên trường sau unmarshal.
-3. Viết bộ validator tích lũy lỗi, sử dụng `BigDecimal` và `Instant` đúng ngữ nghĩa.
-4. Lựa chọn giữa validation thủ công, **Jakarta Validation class-level constraint** và quy tắc trong domain/application service.
-5. Đặt schema validation, mapper, validator, authorization và transaction đúng vị trí trong Spring-WS.
-6. Ánh xạ lỗi thành **SOAP Fault có cấu trúc theo WSDL** mà không làm lộ thông tin nội bộ.
-7. Thiết kế test matrix kiểm tra các trường hợp kết hợp, lỗi stateful, concurrency, SOAP security và client interoperability.
+1. Distinguish well-formed XML, SOAP protocol, XSD, object-level, cross-field, and stateful business checks.
+2. Design a JAXB-independent Java command/model for post-unmarshal cross-field validation.
+3. Write an error-accumulating validator using `BigDecimal` and `Instant` with proper semantics.
+4. Choose among manual validation, **Jakarta Validation class-level constraints**, and rules inside domain/application services.
+5. Place schema validation, mappers, validators, authorization, and transactions properly within Spring-WS.
+6. Map errors to **WSDL-structured SOAP Faults** without leaking internal information.
+7. Design a test matrix covering combinatorial cases, stateful errors, concurrency, SOAP security, and client interoperability.
 
-## 2. Các tầng validation không thay thế nhau
+## 2. Validation Layers Do Not Replace One Another
 
-Một SOAP request đi qua nhiều lớp kiểm soát:
+A SOAP request passes through multiple control layers:
 
 ```mermaid
 flowchart TD
-    A[HTTP(S) request bytes] --> B[Transport, TLS/mTLS, giới hạn kích thước]
+    A[HTTP(S) request bytes] --> B[Transport, TLS/mTLS, size limits]
     B --> C[SOAP Envelope/Header/Body parsing]
-    C --> D[XSD payload validation nếu đã cấu hình]
-    D --> E[JAXB/OXM unmarshal thành contract object]
+    C --> D[XSD payload validation if configured]
+    D --> E[JAXB/OXM unmarshal into contract object]
     E --> F[Contract Mapper -> Application Command]
     F --> G[Cross-field validation]
     G --> H[Caller identity + authorization]
@@ -55,69 +55,69 @@ flowchart TD
     J --> K[Response/typed Fault mapping]
 ```
 
-Sơ đồ diễn giải **ranh giới trách nhiệm**; thứ tự thực tế của authentication, SOAP interceptors, schema validation và unmarshalling phụ thuộc cấu hình Spring-WS. Chẳng hạn WS-Security phải được xác minh trước khi ứng dụng *tin* dữ liệu/header đã ký, trong khi SOAP parser cần đọc thông điệp để tìm phần tử cần xác minh.
+This diagram illustrates **responsibility boundaries**; the exact runtime sequence of authentication, SOAP interceptors, schema validation, and unmarshalling depends on Spring-WS configuration. For instance, WS-Security must verify signatures before the application *trusts* signed data/headers, while the SOAP parser must read the message to locate the elements to verify.
 
-| Tầng | Câu hỏi | Công cụ/vị trí điển hình | Ví dụ lỗi |
+| Layer | Question | Typical Tool / Location | Example Errors |
 | --- | --- | --- | --- |
-| XML well-formed | XML có đóng/mở thẻ, namespace và encoding hợp lệ? | XML parser/message factory | Thẻ không đóng, khai báo namespace sai |
-| SOAP protocol | Envelope, role, `mustUnderstand`, SOAP version có đúng? | SOAP stack/interceptor | SOAP 1.2 gửi vào binding chỉ hỗ trợ SOAP 1.1 |
-| XSD/contract | XML có đúng QName, `xs:sequence`, kiểu và cardinality? | Schema validator, `PayloadValidatingInterceptor` | Thiếu `requestId`, `xs:decimal` không hợp lệ |
-| Mapping | Có thể chuyển contract XML thành Java command? | JAXB/OXM + mapper | Timezone không xác định trong chính sách UTC |
-| **Cross-field** | Tập hợp các trường có nhất quán với nhau? | Command validator, class-level constraint | `HOME` đồng thời có `pickupPointCode` |
-| **Business policy/state** | Thao tác có được phép trong trạng thái hiện tại? | Application/domain service | Tài khoản khóa; pickup point tạm ngừng |
-| Security/authorization | Caller là ai và được quyền thao tác với tài nguyên nào? | TLS/WS-Security + authorization | Caller thuộc tenant A gửi account của tenant B |
-| Persistence/integrity | Dữ liệu còn thỏa invariant lúc commit? | Transaction, DB constraints, idempotency | Hai request cùng tạo vận đơn trùng ID |
+| Well-formed XML | Valid open/close tags, namespaces, encoding? | XML parser/message factory | Unclosed tag, malformed namespace declaration |
+| SOAP protocol | Valid Envelope, role, `mustUnderstand`, SOAP version? | SOAP stack/interceptor | SOAP 1.2 sent to SOAP 1.1-only binding |
+| XSD/contract | Valid QNames, `xs:sequence`, types, cardinality? | Schema validator, `PayloadValidatingInterceptor` | Missing `requestId`, invalid `xs:decimal` |
+| Mapping | Can contract XML map to a Java command? | JAXB/OXM + mapper | Missing timezone under a UTC policy |
+| **Cross-field** | Are fields mutually consistent? | Command validator, class-level constraint | `HOME` combined with `pickupPointCode` |
+| **Business policy/state** | Is the action allowed in current system state? | Application/domain service | Account locked; pickup point suspended |
+| Security/authorization | Who is the caller and which resources may they access? | TLS/WS-Security + authorization | Caller in tenant A submits tenant B's account |
+| Persistence/integrity | Do invariants hold at commit time? | Transactions, DB constraints, idempotency | Two concurrent requests creating duplicate shipment IDs |
 
-**Điểm mấu chốt:** JAXB unmarshal thành công chỉ chứng minh khả năng ánh xạ trong điều kiện hiện tại; nó **không mặc định kích hoạt** toàn bộ XSD validation, Jakarta Validation hay quy tắc nghiệp vụ.
+**Key takeaway:** successful JAXB unmarshalling only proves mapping succeeded under current settings; it **does not automatically trigger** full XSD validation, Jakarta Validation, or business rules.
 
-## 3. Quy tắc đơn trường, liên trường và có trạng thái
+## 3. Single-Field, Cross-Field, and Stateful Rules
 
-### 3.1. Quy tắc đơn trường
+### 3.1. Single-Field Rules
 
-Chỉ cần một giá trị:
+Require inspecting only one value:
 
-- `requestId` không rỗng.
+- `requestId` is non-empty.
 - `declaredValue > 0`.
-- `currency` thuộc danh sách mã tiền tệ được hỗ trợ.
-- `deliveryMode` thuộc `HOME` hoặc `PICKUP`.
+- `currency` is in the supported currency list.
+- `deliveryMode` is `HOME` or `PICKUP`.
 
-Một phần có thể thể hiện trực tiếp bằng XSD facets như `minLength`, `enumeration` hoặc `minInclusive`. Có thể bổ sung Jakarta Validation `@NotNull`, `@DecimalMin`, `@Pattern` trong Java nếu cần.
+Part of this can be expressed directly via XSD facets such as `minLength`, `enumeration`, or `minInclusive`. Jakarta Validation annotations like `@NotNull`, `@DecimalMin`, and `@Pattern` can supplement in Java where needed.
 
-### 3.2. Quy tắc liên trường
+### 3.2. Cross-Field Rules
 
-Cần nhìn nhiều giá trị trong **cùng command**:
+Require inspecting multiple values within **the same command**:
 
-- `HOME` yêu cầu địa chỉ, cấm mã điểm lấy hàng.
-- `PICKUP` yêu cầu mã điểm lấy hàng, cấm địa chỉ.
+- `HOME` requires an address and forbids a pickup point code.
+- `PICKUP` requires a pickup point code and forbids an address.
 - `codAmount <= declaredValue`.
 - `pickupWindowStart < pickupWindowEnd`.
-- Nếu đồng tiền là `VND`, chính sách có thể yêu cầu số tiền nguyên (phải xác nhận quy ước kinh doanh; không giả định cho mọi loại tiền).
+- If the currency is `VND`, business policy might require whole integer amounts (confirm business conventions; never assume across all currencies).
 
-Một validator trên trường `codAmount` đơn lẻ không thể biết `declaredValue`, nên cần validator trên **object tổng thể** hoặc một phương thức biết cả hai trường.
+A validator attached solely to `codAmount` cannot inspect `declaredValue`, so you need a validator over the **whole object** or a method seeing both fields.
 
-### 3.3. Quy tắc cần trạng thái bên ngoài
+### 3.3. Rules Requiring External State
 
-Cần tham chiếu trạng thái thay đổi theo thời gian:
+Require consulting time-varying system state:
 
-- Tài khoản còn hoạt động?
-- Caller có quyền trên account?
-- Điểm giao nhận đang mở, còn công suất?
-- Có bị vượt hạn mức COD theo khách hàng?
-- `requestId` này đã xử lý với payload khác chưa?
+- Is the account active?
+- Does the caller have permission on the account?
+- Is the pickup/delivery point open and within capacity?
+- Would this exceed the customer's COD limit?
+- Has this `requestId` already been processed with a different payload?
 
-Những quy tắc này không phù hợp để nhét vào JAXB annotation hoặc một class-level bean validator thuần túy nếu chúng phụ thuộc repository, transaction và race conditions.
+Such rules do not belong inside JAXB annotations or pure class-level bean validators when they depend on repositories, transactions, and race conditions.
 
-### 3.4. Quy tắc kết hợp trường và trạng thái
+### 3.4. Rules Combining Fields and State
 
-Ví dụ:
+For example:
 
-> Khi `deliveryMode=PICKUP` thì `pickupPointCode` không được rỗng (liên trường), và điểm đó phải được tài khoản này phép sử dụng ở thời điểm tiếp nhận (stateful).
+> When `deliveryMode=PICKUP`, `pickupPointCode` must be non-empty (cross-field), and that point must be enabled for this account at intake time (stateful).
 
-Hai kiểm tra nên **tách riêng** để trả lỗi dễ hiểu và bảo đảm hiệu năng: từ chối cấu trúc sai trước khi thực hiện truy vấn trạng thái, đồng thời kiểm tra quyền và trạng thái trước khi ghi dữ liệu.
+Keep the two checks **separate** for clear error reporting and performance: reject structural contradictions before querying database state, and enforce permissions and state checks before writing data.
 
-## 4. XSD ví dụ: CreateShipmentRequest
+## 4. Example XSD: `CreateShipmentRequest`
 
-Giả sử namespace contract `urn:example:shipment:v1` và SOAP 1.1 document/literal. XSD sau cố ý cho phép một số trường optional, vì việc chúng có bắt buộc **hay không phụ thuộc các trường khác**.
+Assume contract namespace `urn:example:shipment:v1` and SOAP 1.1 document/literal. The following XSD intentionally marks several fields optional because whether they are required **depends on other fields**.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -180,20 +180,20 @@ Giả sử namespace contract `urn:example:shipment:v1` và SOAP 1.1 document/li
 </xs:schema>
 ```
 
-Cần phân biệt:
+Important distinctions:
 
-- `xs:sequence` kiểm soát thứ tự XML, **không** bảo đảm `pickupWindowEnd` sau `pickupWindowStart`.
-- `minOccurs="0"` cho phép phần tử vắng mặt. Nó không đồng nghĩa với `nillable="true"`; ví dụ này **không** cho `xsi:nil="true"` trên hai trường optional.
-- `xs:decimal` bảo đảm biểu diễn số thập phân hợp lệ, nhưng không tự cấm âm hoặc kiểm tra `codAmount <= declaredValue`.
-- `xs:dateTime` bảo đảm cú pháp thời gian, nhưng trong XSD 1.0 **không mặc nhiên yêu cầu timezone**. Nếu nghiệp vụ cần so sánh các thời điểm tuyệt đối, phải có chính sách timezone rõ.
-- `xs:token` chuẩn hóa whitespace theo schema, nhưng điều kiện dữ liệu trong Java vẫn nên được kiểm tra độc lập khi cần.
-- Việc JAXB generated class có setter/getter không đồng nghĩa setter kiểm tra các ràng buộc trên.
+- `xs:sequence` enforces XML tag ordering; it does **not** ensure `pickupWindowEnd` is after `pickupWindowStart`.
+- `minOccurs="0"` allows omitting the element. It is not synonymous with `nillable="true"`; this example does **not** allow `xsi:nil="true"` on those optional fields.
+- `xs:decimal` ensures valid decimal syntax, not non-negativity or `codAmount <= declaredValue`.
+- `xs:dateTime` ensures timestamp syntax, yet in XSD 1.0 **does not require a timezone by default**. If business logic compares absolute instants, define an explicit timezone policy.
+- `xs:token` normalizes whitespace per schema rules, yet data conditions in Java should still be verified independently when needed.
+- Generated JAXB setters/getters do not enforce the cross-field rules above.
 
-Nếu hai kiểu giao hàng quá khác nhau, có thể thiết kế XSD bằng `xs:choice`, typed extension hoặc các global elements khác nhau. Tuy nhiên `xs:choice` chỉ giới hạn lựa chọn cấu trúc; nó không tự liên kết giá trị `deliveryMode=HOME` với branch địa chỉ theo cách tùy ý trong XSD 1.0.
+If two delivery modes diverge drastically, you can design the XSD with `xs:choice`, typed extensions, or separate global elements. However, `xs:choice` only constrains structural branches; in XSD 1.0 it does not arbitrarily bind `deliveryMode=HOME` to the address branch.
 
-## 5. XML hợp lệ về schema nhưng sai liên trường
+## 5. Schema-Valid XML with Cross-Field Errors
 
-Request sau có QName, kiểu và thứ tự đúng XSD ở mục 4, nhưng không nhất quán về nghiệp vụ:
+The following request has QNames, datatypes, and order compliant with section 4's XSD, yet is internally inconsistent:
 
 ```xml
 <soapenv:Envelope
@@ -219,15 +219,15 @@ Request sau có QName, kiểu và thứ tự đúng XSD ở mục 4, nhưng khô
 </soapenv:Envelope>
 ```
 
-Ở đây có **ba lỗi liên trường**:
+There are **three cross-field errors** here:
 
-1. `HOME` không được gửi `pickupPointCode`.
-2. `700000` tiền COD lớn hơn `500000` giá trị khai báo.
-3. Giờ kết thúc 14:00 đứng trước giờ bắt đầu 15:00 (cùng timezone).
+1. `HOME` must not include `pickupPointCode`.
+2. `700000` COD exceeds `500000` declared value.
+3. End time 14:00 precedes start time 15:00 (same timezone).
 
-Một validator chỉ kiểm XML với schema trên sẽ không kết luận được ba điều này. Nếu server vẫn tạo vận đơn, việc nhận XML đúng cấu trúc đã bị nhầm với chấp nhận yêu cầu đúng nghiệp vụ.
+A validator checking only against the schema above cannot catch these three issues. If the server still creates the shipment, structurally valid XML was mistaken for a business-valid request.
 
-### 5.1. Request hợp lệ hơn về nội dung
+### 5.1. A Content-Valid Request
 
 ```xml
 <sh:CreateShipmentRequest
@@ -247,11 +247,11 @@ Một validator chỉ kiểm XML với schema trên sẽ không kết luận đ�
 </sh:CreateShipmentRequest>
 ```
 
-Đây là **Body payload**, chưa có SOAP Envelope; có thể dùng làm fixture trong Spring-WS `MockWebServiceClient`. Request này thỏa các quan hệ liên trường đã nêu, nhưng vẫn có thể bị từ chối do quyền tài khoản, công suất dịch vụ, hạn mức hay trạng thái hệ thống.
+This is a **Body payload** without a SOAP Envelope; it works as a fixture in Spring-WS `MockWebServiceClient`. It satisfies all stated cross-field relationships, yet could still be rejected due to account permissions, service capacity, limits, or system state.
 
-## 6. Kiến trúc sau unmarshalling: contract DTO → command → policy
+## 6. Post-Unmarshalling Architecture: Contract DTO → Command → Policy
 
-Nên tách object JAXB công khai và command/domain model:
+Separate public JAXB objects from command/domain models:
 
 ```mermaid
 flowchart TD
@@ -265,30 +265,30 @@ flowchart TD
     H --> I[Transaction/Repository]
     I --> J[ShipmentReceipt]
     J --> K[Response Mapper]
-    K --> L[SOAP Body hoặc SOAP Fault]
+    K --> L[SOAP Body or SOAP Fault]
 ```
 
-### 6.1. Vì sao không đặt mọi rule vào JAXB class?
+### 6.1. Why Not Put Every Rule Inside JAXB Classes?
 
-Generated JAXB classes là đầu ra của XJC và có thể thay đổi khi XSD, binding file hoặc generator thay đổi. Việc sửa tay chúng sẽ bị ghi đè khi sinh mã lại. Việc dùng chúng làm domain model khiến business service phụ thuộc XML/QName và khó tách nhiều version hợp đồng.
+Generated JAXB classes are XJC build outputs that change whenever the XSD, binding files, or generator changes. Manual edits get overwritten on regeneration. Using them as domain models couples business services to XML/QNames and makes supporting multiple contract versions harder.
 
-Ngược lại, một `CreateShipmentCommand` không phụ thuộc Spring-WS hay JAXB cho phép unit test quy tắc liên trường **không cần khởi tạo SOAP stack**.
+Conversely, a `CreateShipmentCommand` independent of Spring-WS and JAXB lets you unit test cross-field rules **without booting the SOAP stack**.
 
-### 6.2. Thứ tự thường dùng
+### 6.2. Typical Execution Order
 
-1. Phân tích SOAP request an toàn và áp dụng XSD validation nếu đã cấu hình.
-2. Unmarshal phần tử XML sang JAXB contract object.
-3. Mapper chuyển kiểu và chuẩn hóa dữ liệu có chủ đích; loại bỏ những dữ liệu không được contract cho phép.
-4. Validator kiểm tra các quan hệ giữa fields; trả kết quả hoặc lỗi có cấu trúc.
-5. Xác thực caller và kiểm tra authorization/stateful policy ở boundary phù hợp (security có thể xác minh sớm hơn bước 1–4).
-6. Thực hiện giao dịch và bảo vệ invariant trong transaction/DB.
-7. Ánh xạ kết quả hoặc lỗi sang SOAP response/Fault theo WSDL.
+1. Parse the SOAP request safely and run XSD validation if configured.
+2. Unmarshal XML elements into JAXB contract objects.
+3. Map types and perform intentional normalization; reject contract-disallowed values.
+4. Run the validator over cross-field relationships; return results or structured errors.
+5. Authenticate the caller and enforce authorization/stateful policies at the right boundary (security verification may run earlier than steps 1–4).
+6. Execute the transaction and enforce invariants in transaction/DB boundaries.
+7. Map outcomes or errors to SOAP responses/Faults per the WSDL.
 
-Không nên chạy một service gọi database nhiều lần trước khi phát hiện các lỗi cross-field cơ bản; nhưng cũng không nên dựa vào việc request đã “qua bước 4” để bỏ authorization.
+Never run a service making multiple database queries before catching basic cross-field errors; equally, never skip authorization simply because a request "passed step 4".
 
-## 7. Định nghĩa command độc lập với JAXB
+## 7. Defining a JAXB-Independent Command
 
-Một cách biểu diễn trong Java 17:
+One representation in Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -315,23 +315,23 @@ public record CreateShipmentCommand(
         Instant pickupWindowEnd) {}
 ```
 
-Đây là **command model** ở application boundary, không phải JAXB class do XJC sinh. Các khai báo `public enum` và `public record` trong ví dụ cần được tách thành các file Java tương ứng nếu sử dụng trực tiếp trong project. Các field được giữ nullable tại giai đoạn này để bộ validator có thể tổng hợp lỗi một cách có kiểm soát. Sau validation, use case có thể tạo một domain value object có invariant mạnh hơn.
+This is a **command model** at the application boundary, not an XJC-generated JAXB class. Split the `public enum` and `public record` declarations into separate Java files when used directly in a project. Fields stay nullable at this stage so the validator can collect errors in a controlled manner. After validation, the use case can construct stricter domain value objects.
 
-### 7.1. Khi nào đưa dữ liệu vào value object?
+### 7.1. When to Wrap Data in Value Objects?
 
-Có thể tạo `Money(amount, currency)` với invariant một tiền tệ hợp lệ, hoặc `PickupWindow(start, end)` chỉ cho phép khoảng thời gian dương.
+You can construct `Money(amount, currency)` enforcing valid currency invariants, or `PickupWindow(start, end)` allowing only positive durations.
 
-Lợi ích:
+Benefits:
 
-- Những domain objects đã tạo xong luôn thỏa invariant nội bộ.
-- Không lặp kiểm tra `start < end` ở mọi method.
-- Code nghiệp vụ sử dụng các kiểu có ý nghĩa thay vì `String` và `BigDecimal` rời rạc.
+- Constructed domain objects always uphold internal invariants.
+- No need to repeat `start < end` checks in every method.
+- Business logic operates on meaningful types instead of loose `String` and `BigDecimal` values.
 
-Tuy nhiên, khi cần **tổng hợp nhiều lỗi cùng lúc**, nên kiểm tra input thô trước khi tạo những value object ném exception sớm. Không nên tạo value object với trạng thái bất hợp lệ chỉ để giữ đủ lỗi.
+However, when **accumulating multiple errors at once**, validate raw input before constructing value objects that fail fast via exceptions. Never create a value object in an invalid state just to hold errors.
 
-## 8. Mapper: từ JAXB XML sang command
+## 8. Mapper: From JAXB XML to Command
 
-Một ví dụ mapper mang tính định hướng:
+An illustrative mapper:
 
 ```java
 import java.time.Instant;
@@ -396,37 +396,37 @@ public final class CreateShipmentMapper {
 }
 ```
 
-**Đây là ví dụ mapper**, giả định generated JAXB classes có các getters tương ứng, `DeliveryModeType` được sinh dưới dạng enum có `value()`, `xs:dateTime` là `XMLGregorianCalendar`. Tên package/getters có thể khác theo XJC/binding. `ContractMappingException` là exception ứng dụng cần định nghĩa; trong dự án thực tế lỗi mapping nên có **mã ổn định** và không chứa XML nhạy cảm.
+**This is an illustrative mapper**, assuming generated JAXB classes expose matching getters, `DeliveryModeType` is generated as an enum with `value()`, and `xs:dateTime` maps to `XMLGregorianCalendar`. Actual packages/getters vary with XJC/bindings. `ContractMappingException` is an application exception to define; in real projects mapping errors should carry **stable codes** and never embed sensitive XML.
 
-Hai quyết định quan trọng:
+Two important decisions:
 
-- Quy đổi timezone thành `Instant` **chỉ khi value có timezone rõ**. Nếu contract chấp nhận `xs:dateTime` không offset, phải thiết kế quy tắc diễn giải trong một timezone đã thỏa thuận — đừng âm thầm lấy timezone máy chủ.
-- Quy đổi mã tiền tệ sang uppercase ở boundary là quyết định normalization được công bố. Không tự normalize ID, mã tenant hay token bí mật theo cách có thể tạo collision nếu contract không cho phép.
+- Convert to `Instant` **only when the value carries an explicit timezone**. If the contract allows offset-less `xs:dateTime`, define an explicit rule interpreting it in an agreed timezone—never silently assume the server's local timezone.
+- Uppercasing currency codes at the boundary is an explicit normalization decision. Never silently normalize IDs, tenant codes, or secret tokens in ways that create collisions unless permitted by the contract.
 
-### 8.1. Nguy cơ “mapper tự chữa dữ liệu”
+### 8.1. Risk of a "Self-Healing Mapper"
 
-Một mapper có thể vô tình làm mất lỗi liên trường:
+A mapper can accidentally mask cross-field errors:
 
 ```java
-// Anti-pattern: âm thầm bỏ dữ liệu mâu thuẫn
+// Anti-pattern: silently dropping conflicting data
 if (mode == DeliveryMode.HOME) {
     pickupPointCode = null;
 }
 ```
 
-Nếu client gửi `HOME` kèm `pickupPointCode`, server nên từ chối hoặc ghi nhận theo chính sách, không âm thầm bỏ trường rồi trả “thành công” trừ khi contract thực sự cho phép sự sửa chữa đó. Việc tự sửa dữ liệu che giấu bug client và tạo khác biệt khó phát hiện giữa các nền tảng.
+If a client sends `HOME` along with `pickupPointCode`, the server should reject or flag it per policy rather than silently dropping the field and returning "success" unless the contract explicitly permits that coercion. Silent repair hides client bugs and creates subtle cross-platform discrepancies.
 
-### 8.2. Khi mapping thất bại trước cross-field validator
+### 8.2. When Mapping Fails Before the Cross-Field Validator
 
-Ví dụ timezone không có offset hoặc enum không thể ánh xạ, mapper có thể ném lỗi có mã `INVALID_DATETIME`/`INVALID_ENUM`. Nếu muốn tổng hợp nhiều lỗi, thay cách ném exception bằng kết quả mapping chứa issues; nhưng không tạo command với các kiểu dữ liệu được đoán sai.
+For example, an offset-less timestamp or unmappable enum can cause the mapper to throw an error with code `INVALID_DATETIME`/`INVALID_ENUM`. To accumulate multiple errors, return a mapping result containing issues instead of throwing; never build a command with guessed values.
 
-Không được catch mọi exception JAXB rồi tự đổi thành business rejection: XML parser error/namespace error có ngữ nghĩa khác với một lệnh nghiệp vụ bị từ chối.
+Never catch all JAXB exceptions and turn them into business rejections: an XML parser or namespace error has different semantics from a rejected business command.
 
-## 9. Validator liên trường thủ công: dễ nhìn và dễ kiểm thử
+## 9. Manual Cross-Field Validator: Clear and Easy to Test
 
-Với nhóm quy tắc nhỏ, một validator Java thuần thường rõ ràng hơn đưa mọi logic vào annotation.
+For focused rule sets, a plain Java validator is often clearer than burying logic inside annotations.
 
-### 9.1. Định dạng kết quả lỗi
+### 9.1. Error Result Format
 
 ```java
 public record ValidationIssue(
@@ -434,9 +434,9 @@ public record ValidationIssue(
         String code) {}
 ```
 
-`fieldPath` trỏ đến tên field trong public contract hoặc một path đã được quy định rõ; `code` là mã máy đọc được, ổn định qua phiên bản. Không đưa raw field value, SQL, stack trace, secret hoặc thông tin quyền truy cập của khách hàng khác vào lỗi trả client.
+`fieldPath` points to the public contract field name or an explicitly documented path; `code` is a machine-readable code stable across versions. Never include raw field values, SQL, stack traces, secrets, or other customers' access details in errors returned to clients.
 
-### 9.2. Ví dụ validation thuần Java
+### 9.2. Plain Java Validation Example
 
 ```java
 import java.math.BigDecimal;
@@ -510,13 +510,13 @@ public final class ShipmentCommandValidator {
 }
 ```
 
-Các import/class nằm trong ví dụ; cần đặt các record/enum ở package application và viết test trước khi sử dụng production. Validator giả định command không null; caller chịu trách nhiệm không truyền null toàn bộ.
+Imports and classes are inline for illustration; place records/enums in application packages and write tests before production use. The validator assumes the command itself is non-null; callers must not pass a null command.
 
-**Chính sách `codAmount`:** absence nghĩa là không yêu cầu COD; nếu hiện diện phải > 0. Nếu business cho phép amount bằng 0 để diễn đạt “không COD”, phải đổi quy tắc và công bố rõ. Đây là quyết định hợp đồng, không phải hành vi mặc định của `BigDecimal` hay XSD.
+**`codAmount` policy:** absence means no COD requested; if present, it must be `> 0`. If the business permits `0` to mean "no COD", update the rule and document it explicitly. That is a contract decision, not default `BigDecimal` or XSD behavior.
 
-### 9.3. Vì sao dùng `BigDecimal.compareTo`?
+### 9.3. Why Use `BigDecimal.compareTo`?
 
-`BigDecimal.equals` còn xét scale:
+`BigDecimal.equals` also checks scale:
 
 ```java
 new BigDecimal("100.0").equals(
@@ -526,53 +526,53 @@ new BigDecimal("100.0").compareTo(
         new BigDecimal("100.00"));  // 0
 ```
 
-So sánh số tiền theo giá trị số học thường dùng `compareTo`, sau đó xử lý đơn vị tiền tệ và rounding ở tầng policy. Không chuyển `xs:decimal` thành `double` khi cần giữ độ chính xác tiền tệ.
+Monetary comparisons by numeric value should use `compareTo`, with currency and rounding handled at the policy layer. Never convert `xs:decimal` to `double` when monetary precision matters.
 
-### 9.4. Lỗi nên trả một hay nhiều?
+### 9.4. Return One Error or Many?
 
-Tích lũy nhiều lỗi giúp client sửa request trong một lần thay vì gửi đi gửi lại từng trường. Nhưng cần giới hạn số issue và loại dữ liệu được trả để tránh lạm dụng hoặc làm lộ thông tin.
+Accumulating multiple errors lets clients fix requests in a single pass instead of playing whack-a-mole field by field. However, cap issue counts and restrict returned data to prevent abuse or information leakage.
 
-Một số tình huống nên **dừng sớm**:
+Certain conditions should **fail fast**:
 
-- XML parser/security lỗi nghiêm trọng.
-- Token/chữ ký không hợp lệ.
-- Không xác định được tenant/caller đáng tin.
-- Request vượt giới hạn kích thước.
+- Severe XML parser/security errors.
+- Invalid tokens/signatures.
+- No trusted tenant/caller identity.
+- Request exceeds size limits.
 
-Việc tiếp tục kiểm cross-field sau khi security fail có thể tạo thêm công việc không cần thiết hoặc làm lộ quy tắc nội bộ.
+Continuing cross-field checks after security failure wastes work and can leak internal business rules.
 
-## 10. Ma trận quy tắc liên trường cho ví dụ
+## 10. Cross-Field Rule Matrix for the Example
 
-| `deliveryMode` | `deliveryAddress` | `pickupPointCode` | Kết quả |
+| `deliveryMode` | `deliveryAddress` | `pickupPointCode` | Result |
 | --- | --- | --- | --- |
-| HOME | Có | Vắng | Hợp lệ theo quy tắc lựa chọn |
-| HOME | Vắng | Vắng | `ADDRESS_REQUIRED` |
-| HOME | Có | Có | `PICKUP_POINT_FORBIDDEN` |
-| HOME | Vắng | Có | Hai lỗi: thiếu địa chỉ và cấm pickup |
-| PICKUP | Vắng | Có | Hợp lệ theo quy tắc lựa chọn |
-| PICKUP | Có | Có | `ADDRESS_FORBIDDEN` |
-| PICKUP | Vắng | Vắng | `PICKUP_POINT_REQUIRED` |
-| PICKUP | Có | Vắng | Hai lỗi: thiếu pickup và cấm địa chỉ |
+| HOME | Present | Absent | Valid per choice rule |
+| HOME | Absent | Absent | `ADDRESS_REQUIRED` |
+| HOME | Present | Present | `PICKUP_POINT_FORBIDDEN` |
+| HOME | Absent | Present | Two errors: address required and pickup forbidden |
+| PICKUP | Absent | Present | Valid per choice rule |
+| PICKUP | Present | Present | `ADDRESS_FORBIDDEN` |
+| PICKUP | Absent | Absent | `PICKUP_POINT_REQUIRED` |
+| PICKUP | Present | Absent | Two errors: pickup required and address forbidden |
 
-Thử tất cả các tổ hợp có ý nghĩa, không chỉ happy path. Với `deliveryMode` có enum mở rộng sau này, cần chính sách khi nhận giá trị không nhận diện được; không mặc định chuyển sang HOME hoặc PICKUP.
+Test every meaningful combination, not just happy paths. If `deliveryMode` gains future enum values, define behavior for unrecognized values; never default silently to HOME or PICKUP.
 
-| `declaredValue` | `codAmount` | Kết quả |
+| `declaredValue` | `codAmount` | Result |
 | --- | --- | --- |
-| 500000 | Vắng | Hợp lệ nếu non-COD |
-| 500000 | 300000 | Hợp lệ |
-| 500000 | 500000 | Hợp lệ theo chính sách `<=` |
+| 500000 | Absent | Valid if non-COD |
+| 500000 | 300000 | Valid |
+| 500000 | 500000 | Valid per `<=` policy |
 | 500000 | 700000 | `COD_EXCEEDS_DECLARED_VALUE` |
 | 500000 | 0 | `COD_NOT_POSITIVE` |
 | 500000 | -1 | `COD_NOT_POSITIVE` |
-| 0 | Vắng | `DECLARED_VALUE_NOT_POSITIVE` |
+| 0 | Absent | `DECLARED_VALUE_NOT_POSITIVE` |
 
-Thời gian cũng cần ma trận: start < end, start = end, start > end; hai timestamps cùng thời điểm nhưng offset khác nhau; timezone không có; thời điểm nằm ngoài lịch hoạt động của chi nhánh.
+Time windows also need a matrix: start < end, start = end, start > end; two timestamps representing the same instant with different offsets; missing timezone; times outside branch operating hours.
 
-## 11. Jakarta Validation cho quy tắc trên nhiều thuộc tính
+## 11. Jakarta Validation for Multi-Property Rules
 
-Nếu ứng dụng đã dùng **Jakarta Validation**, có thể khai báo **class-level constraint** trên command/DTO để kiểm tra các field cùng nhau. Đừng nhầm class-level validation với **cross-parameter constraint**: loại thứ hai dùng để kiểm tra nhiều tham số của *một method/constructor*, còn ở đây các giá trị nằm trong *một command object*.
+If the application already uses **Jakarta Validation**, you can define a **class-level constraint** on the command/DTO to check fields together. Do not confuse class-level validation with **cross-parameter constraints**: the latter validates multiple parameters of *a method/constructor*, whereas here values reside in *one command object*.
 
-### 11.1. Khai báo annotation class-level
+### 11.1. Declaring a Class-Level Annotation
 
 ```java
 import jakarta.validation.Constraint;
@@ -596,7 +596,7 @@ public @interface ConsistentDeliveryChoice {
 }
 ```
 
-### 11.2. Áp dụng trên command
+### 11.2. Applying to the Command
 
 ```java
 @ConsistentDeliveryChoice
@@ -613,9 +613,9 @@ public record CreateShipmentCommand(
         Instant pickupWindowEnd) {}
 ```
 
-Đây là cùng command ở mục 7 nhưng có annotation class-level bổ sung; **không tạo hai record trùng tên trong cùng project**. Các kiểu/import giữ nguyên.
+This is the same command from section 7 with the class-level annotation added; **do not create two duplicate records with the same name in one project**. Types and imports remain identical.
 
-### 11.3. Triển khai validator
+### 11.3. Implementing the Validator
 
 ```java
 import jakarta.validation.ConstraintValidator;
@@ -631,7 +631,7 @@ public final class DeliveryChoiceValidator
             ConstraintValidatorContext context) {
 
         if (value == null || value.deliveryMode() == null) {
-            return true; // Null/mode required được kiểm riêng.
+            return true; // Null/required mode checked separately.
         }
 
         boolean addressPresent = value.deliveryAddress() != null;
@@ -654,11 +654,11 @@ public final class DeliveryChoiceValidator
 }
 ```
 
-**Giới hạn của ví dụ:** Cả validator thủ công lẫn class-level validator đều coi `pickupPointCode != null` là **phần tử đã hiện diện** vì mapper giữ nguyên sự khác biệt giữa absent và empty. Khi ở chế độ PICKUP, một chuỗi rỗng vẫn cần bị từ chối bằng kiểm tra `isBlank()` ở field-level/validator thủ công. Khi triển khai, phải thống nhất chính sách **absent/empty/nil** và không tự normalize chuỗi rỗng thành `null` nếu làm mất tín hiệu dữ liệu sai.
+**Example limitation:** both the manual validator and class-level validator treat `pickupPointCode != null` as **element present** because the mapper preserves the distinction between absent and empty. In `PICKUP` mode, an empty string still needs rejection via `isBlank()` in a field-level check or manual validator. Standardize your **absent/empty/nil** policy and do not coerce empty strings to `null` if doing so hides bad input signals.
 
-### 11.4. Kích hoạt validation tường minh
+### 11.4. Triggering Validation Explicitly
 
-Khai báo annotation **không tự làm validate**. Cần gọi `jakarta.validation.Validator` (hoặc tích hợp method validation đã kiểm chứng):
+Declaring an annotation **does not run validation**. Call `jakarta.validation.Validator` explicitly (or integrate verified method validation):
 
 ```java
 import jakarta.validation.ConstraintViolation;
@@ -685,33 +685,33 @@ public final class BeanValidatedCommandGuard {
 }
 ```
 
-`CommandValidationException` là exception ứng dụng cần định nghĩa; khi client cần **mã lỗi ổn định** chứ không phải message template, hãy quy ước ánh xạ validation metadata sang mã domain riêng, không coi mọi template của thư viện là hợp đồng công khai.
+`CommandValidationException` is an application exception to define; when clients expect **stable error codes** rather than message templates, map validation metadata to explicit domain codes instead of treating library templates as public contracts.
 
-Trong một Spring-WS `@Endpoint`, **không giả định thêm `@Valid` vào `@RequestPayload` tự động kích hoạt đầy đủ Jakarta Validation như một REST controller dùng Spring MVC**. Phải xác minh argument resolver/method validation thực tế hoặc gọi validator tường minh sau mapping.
+In a Spring-WS `@Endpoint`, **do not assume adding `@Valid` to `@RequestPayload` automatically triggers full Jakarta Validation like a Spring MVC REST controller**. Verify your actual argument resolvers/method validation or invoke the validator explicitly after mapping.
 
-### 11.5. Khi nào chọn Jakarta Validation?
+### 11.5. When to Choose Jakarta Validation?
 
-Phù hợp khi:
+Good fit when:
 
-- Nhiều command/DTO có constraint tĩnh giống nhau.
-- Muốn dùng `@NotNull`, `@Size`, `@DecimalMin`, group và class-level constraints thống nhất.
-- Có provider Jakarta Validation được cấu hình và đã test.
-- Rule chủ yếu phụ thuộc dữ liệu hiện diện trong một object.
+- Many commands/DTOs share identical static constraints.
+- You want consistent `@NotNull`, `@Size`, `@DecimalMin`, groups, and class-level constraints.
+- A Jakarta Validation provider is configured and tested.
+- Rules primarily inspect values present within one object.
 
-Không nên lạm dụng để nhúng database queries, network calls hoặc transaction phụ thuộc trạng thái vào một `ConstraintValidator`. Những việc này thường thuộc application/domain policy.
+Avoid abusing `ConstraintValidator` to embed database queries, network calls, or state-dependent transactions. Those belong in application/domain policies.
 
-## 12. Quy tắc nghiệp vụ có trạng thái: kiểm sau cross-field
+## 12. Stateful Business Rules: Checked After Cross-Field Validation
 
-Giả sử cross-field validator trả danh sách rỗng. Yêu cầu vẫn có thể không được phép nếu:
+Even if the cross-field validator returns an empty list, a request may still be disallowed if:
 
-- Account đang bị khóa.
-- Điểm PICKUP đã ngừng phục vụ.
-- Caller không có quyền truy cập account.
-- Hạn mức COD của account đã hết.
-- Request ID bị dùng lại với payload khác.
-- Thời gian chọn không thuộc giờ hoạt động hoặc đã quá hạn.
+- The account is locked.
+- The `PICKUP` point is out of service.
+- The caller lacks permission to access the account.
+- The account's COD limit is exhausted.
+- The request ID was reused with a different payload.
+- The chosen time is outside operating hours or already in the past.
 
-### 12.1. Application service minh họa
+### 12.1. Illustrative Application Service
 
 ```java
 public final class CreateShipmentApplicationService
@@ -766,51 +766,51 @@ public final class CreateShipmentApplicationService
 }
 ```
 
-Đây là **mẫu kiến trúc**, không phải code runnable độc lập: `AccountRepository`, `PickupPointRepository`, `ShipmentRepository`, `ShipmentAuthorization`, `AuthenticatedCaller`, `ShipmentReceipt` và các method tương ứng là abstraction cần xây dựng. `@Transactional` thuộc Spring transaction khi được cấu hình; nếu project không sử dụng transaction manager phù hợp, annotation không tự bảo đảm atomicity.
+This is an **architectural template**, not standalone runnable code: `AccountRepository`, `PickupPointRepository`, `ShipmentRepository`, `ShipmentAuthorization`, `AuthenticatedCaller`, `ShipmentReceipt`, and their methods are abstractions you must implement. `@Transactional` relies on Spring transaction management being configured; without an active transaction manager, the annotation alone does not guarantee atomicity.
 
-### 12.2. Security context không phải trường XML tự khai
+### 12.2. Security Context Is Not a Self-Declared XML Field
 
-`caller` phải được xác thực bởi cơ chế tin cậy, ví dụ WS-Security, TLS/mTLS hoặc security integration đã được kiểm chứng. `accountId` trong SOAP Body là **đối tượng caller muốn thao tác**, không phải bằng chứng có quyền trên account đó.
+`caller` must be authenticated by a trusted mechanism such as WS-Security, TLS/mTLS, or verified security integration. `accountId` inside the SOAP Body is **the target resource the caller wants to act on**, not proof of authority over that account.
 
-Một request cross-field hợp lệ vẫn cần authorization. Không nên đi tìm account rồi trả “account không tồn tại” cho người không có quyền nếu điều đó làm lộ dữ liệu tenant khác; thứ tự và thông tin trả về phải tuân thủ threat model.
+A cross-field-valid request still needs authorization. Never look up an account and return "account does not exist" to an unauthorized caller if doing so leaks cross-tenant existence; error ordering and disclosure must follow your threat model.
 
-### 12.3. “Check rồi write” có race condition
+### 12.3. "Check-Then-Write" Has Race Conditions
 
-Nếu kiểm `pickupPoint` còn chỗ ở thời điểm T1 rồi ghi shipment ở T2 mà không có concurrency control, hai request đồng thời có thể cùng “thấy còn chỗ” và vượt công suất.
+If you check `pickupPoint` capacity at T1 and write the shipment at T2 without concurrency control, two concurrent requests can both "see capacity available" and overbook.
 
-Cần phối hợp:
+Coordinate:
 
-- Transaction có phạm vi hợp lý.
-- Lock/optimistic version hoặc constraint phù hợp.
-- Quy tắc idempotency và unique key.
-- Xử lý conflict khi commit với mã lỗi ứng dụng có cấu trúc.
-- Không giữ transaction trong lúc chờ network call lâu nếu có thể tránh.
+- Properly scoped transactions.
+- Appropriate locks, optimistic versioning, or database constraints.
+- Idempotency rules and unique keys.
+- Conflict handling at commit time with structured application error codes.
+- Avoiding holding transactions open across slow network calls whenever possible.
 
-**Validation là một phần của bảo vệ invariant, nhưng không thay thế được constraint và concurrency control ở database.**
+**Validation helps protect invariants, yet cannot replace database constraints and concurrency controls.**
 
-## 13. Điều kiện thời gian: hai thời điểm và thời điểm hiện tại
+## 13. Time Conditions: Comparing Two Timestamps and Current Time
 
-Cross-field rule `end > start` nên dùng **thời điểm tuyệt đối** nếu hai giá trị có offset:
+The cross-field rule `end > start` should compare **absolute instants** when timestamps carry offsets:
 
 ```text
 2026-12-03T14:00:00+07:00
 2026-12-03T08:00:00+01:00
 ```
 
-Hai biểu diễn trên là **cùng một Instant** (07:00 UTC); với chính sách yêu cầu khoảng thời gian dương thì invalid, dù giờ trên mặt đồng hồ khác nhau.
+Both representations denote the **exact same `Instant`** (07:00 UTC); under a policy requiring a strictly positive duration, this is invalid even though wall-clock times differ.
 
-### 13.1. Không so sánh chuỗi XML
+### 13.1. Do Not Compare XML Strings Lexicographically
 
 ```java
-// Sai: thứ tự từ điển không biểu diễn chắc chắn thứ tự thời gian.
+// Wrong: lexicographical order does not reliably reflect chronological order.
 boolean valid = startXml.compareTo(endXml) < 0;
 ```
 
-Hãy parse thành `Instant` hoặc kiểu temporal có timezone rõ rồi dùng `isAfter`/`isBefore`.
+Parse into `Instant` or timezone-aware temporal types and use `isAfter`/`isBefore`.
 
-### 13.2. Quy tắc phụ thuộc thời điểm hiện tại
+### 13.2. Rules Depending on Current Time
 
-Ví dụ doanh nghiệp yêu cầu `pickupWindowStart` không được sớm hơn hiện tại và không được muộn quá 30 ngày. Rule này cần dùng một `Clock` inject được:
+For example, the business requires `pickupWindowStart` to be no earlier than now and no more than 30 days out. Inject a `Clock`:
 
 ```java
 import java.time.Clock;
@@ -832,43 +832,43 @@ public final class PickupWindowPolicy {
 }
 ```
 
-Bài tập kiểm thử nên dùng `Clock.fixed(...)` để không phụ thuộc vào giờ thật. Trong nghiệp vụ có timezone địa phương và DST, quy tắc như “giờ mở cửa 08:00–17:00 tại địa phương” cần dùng `ZoneId` của địa điểm, **không** chỉ `Instant` và duration toàn cục.
+Unit tests should use `Clock.fixed(...)` to avoid flakiness from wall-clock time. For rules involving local timezones and DST—such as "local operating hours 08:00–17:00"—use the location's `ZoneId` rather than global `Instant` + duration alone.
 
-### 13.3. Thời gian cũng có concurrency
+### 13.3. Time Windows Also Face Concurrency
 
-Một slot giao hàng hợp lệ khi validate có thể bị đặt hết khi commit. Policy cần có cơ chế reservation/locking hoặc kết quả `WINDOW_UNAVAILABLE` nếu không còn chỗ. Không “pass validation” rồi ngầm đảm bảo slot đã được giữ.
+A delivery slot valid at validation time may fill up by commit time. Policy must support reservation/locking or return `WINDOW_UNAVAILABLE` if capacity runs out. Never "pass validation" and implicitly assume the slot is already reserved.
 
-## 14. Số tiền, tiền tệ và đơn vị dữ liệu
+## 14. Monetary Amounts, Currencies, and Units
 
-Một rule `codAmount <= declaredValue` chỉ có nghĩa khi **hai giá trị có cùng currency và đơn vị**.
+A rule `codAmount <= declaredValue` is only meaningful when **both amounts share the same currency and unit**.
 
-Nếu XSD có một `currency` áp dụng cho cả hai khoản tiền, phải ghi rõ điều đó trong contract. Nếu từng khoản có currency riêng, không thể so sánh số trực tiếp khi chưa xác định quy tắc chuyển đổi tiền và tỷ giá, thời điểm áp dụng.
+If the XSD defines one `currency` covering both amounts, state that explicitly in the contract. If each amount carries its own currency, you cannot compare raw numbers without defining exchange-rate conversion rules and effective timestamps.
 
-### 14.1. Các điểm cần thống nhất
+### 14.1. Decisions to Standardize
 
-- Sử dụng `BigDecimal` cho tiền; tránh `double`.
-- Kiểm tra scale/rounding theo currency policy; ví dụ một hệ thống chỉ hỗ trợ số nguyên VND, nhưng không giả định mọi đơn vị tiền tệ đều có cùng số chữ số thập phân.
-- Quyết định liệu `codAmount=0` có hợp lệ hay phải bỏ element.
-- Kiểm tra hạn mức COD bằng chính sách tài khoản; đừng hardcode mọi account cùng một hạn mức.
-- Không dùng `BigDecimal.equals` để kiểm tra hai giá trị tiền có cùng số học nếu scale có thể khác.
-- Đặt giới hạn kích thước số để tránh chi phí xử lý quá lớn hoặc overflow ở downstream; XSD `totalDigits`/`fractionDigits` có thể giúp kiểm ở tầng contract.
+- Use `BigDecimal` for money; avoid `double`.
+- Check scale/rounding per currency policy; e.g., a system might allow only whole integers for VND, without assuming all currencies share the same decimal places.
+- Decide whether `codAmount=0` is valid or the element must be omitted.
+- Enforce COD limits via account policy; never hardcode one global limit for all accounts.
+- Never use `BigDecimal.equals` to check numeric equality across potentially differing scales.
+- Bound numeric size to prevent excessive processing cost or downstream overflow; XSD `totalDigits`/`fractionDigits` help enforce bounds at the contract layer.
 
-### 14.2. Quy tắc nên thuộc đâu?
+### 14.2. Where Should Each Rule Live?
 
-| Rule | Lớp phù hợp |
+| Rule | Appropriate Layer |
 | --- | --- |
-| `declaredValue` có cú pháp decimal | XSD/JAXB parsing |
+| `declaredValue` has valid decimal syntax | XSD/JAXB parsing |
 | `declaredValue > 0` | Field/domain validation |
 | `codAmount <= declaredValue` | Cross-field validation |
-| Account có được bật COD không | Stateful business policy |
-| Account còn hạn mức COD không | Stateful/transactional policy |
-| Số tiền lưu xuống DB không vượt khả năng của cột | Persistence constraint/conversion |
+| Is COD enabled on the account? | Stateful business policy |
+| Does the account have remaining COD limit? | Stateful/transactional policy |
+| Stored amount fits database column precision | Persistence constraint/conversion |
 
-Không gộp tất cả thành một annotation khó debug hoặc một câu `if` duy nhất trong endpoint.
+Do not collapse all of these into one opaque annotation or a single giant `if` block inside the endpoint.
 
-## 15. Đặt bước kiểm tra vào Spring-WS endpoint
+## 15. Placing Validation Steps in a Spring-WS Endpoint
 
-Một endpoint gọn có thể nhận JAXB request rồi chuyển sang command:
+A lean endpoint receives the JAXB request and delegates to a command:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -913,22 +913,22 @@ public final class CreateShipmentEndpoint {
 }
 ```
 
-Các types `CreateShipmentRequest`/`CreateShipmentResponse` được giả định là generated JAXB classes từ XSD; có thể cần `JAXBElement<T>` theo cấu trúc schema/codegen. Các interfaces application/security/mappers trong ví dụ cần triển khai trong project. Spring-WS endpoint argument/return value adapters phải hỗ trợ JAXB model, không tự có đầy đủ chỉ vì khai báo XSD.
+`CreateShipmentRequest` and `CreateShipmentResponse` are assumed to be XJC-generated JAXB classes from the XSD; `JAXBElement<T>` may be needed depending on schema/codegen structure. Application/security/mapper interfaces in the snippet must be implemented in the project. Spring-WS endpoint argument/return-value adapters must support the JAXB model—declaring the XSD alone does not wire them automatically.
 
-**Endpoint không tự**:
+**The endpoint itself must not:**
 
-- Mở SQL connection.
-- Tạo `JAXBContext` theo request.
-- Gọi service trạng thái rồi bỏ qua transaction/invariant.
-- Đặt HTTP 400 hoặc ghép SOAP Fault XML bằng string.
-- Tin rằng `@RequestPayload` tự chạy Jakarta Validation.
-- Coi account ID trong XML là caller identity.
+- Open raw SQL connections.
+- Construct a `JAXBContext` per request.
+- Call stateful services while bypassing transactions/invariants.
+- Hardcode HTTP 400 or concatenate SOAP Fault XML strings manually.
+- Assume `@RequestPayload` automatically triggers Jakarta Validation.
+- Treat an account ID in XML as caller identity.
 
-Bước validator có thể được application use case thực hiện như mục 12; nếu muốn chặn cross-field lỗi **trước khi gọi use case**, có thể inject một `CreateShipmentCommandValidator` ở adapter, nhưng vẫn cần giữ những invariant trọng yếu ở application/domain để không bị bypass bởi các entrypoints khác.
+The validator step can run inside the application use case as in section 12; to reject cross-field errors **before invoking the use case**, inject a `CreateShipmentCommandValidator` in the adapter while keeping core invariants in the application/domain layer so other entry points cannot bypass them.
 
-## 16. Schema validation với Spring-WS interceptor: quan trọng nhưng khác nghiệp vụ
+## 16. Schema Validation with Spring-WS Interceptors: Important, Yet Distinct from Business Logic
 
-Spring-WS có `PayloadValidatingInterceptor` để validate XML payload với schema. Một cấu hình minh họa:
+Spring-WS provides `PayloadValidatingInterceptor` to validate XML payloads against a schema. Example configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -952,9 +952,9 @@ public class ShipmentXmlValidationConfig {
 }
 ```
 
-Đây là **một bean interceptor**, chưa tự nối vào chain. Cần đăng ký nó với `WsConfigurer.addInterceptors(...)` hoặc cấu hình Spring-WS tương ứng để thực sự chạy. Cấu hình cụ thể có thể khác theo version framework; kiểm tra cả request và response XML thật.
+This is **an interceptor bean**, not yet wired into the chain. Register it via `WsConfigurer.addInterceptors(...)` or equivalent Spring-WS configuration for it to execute. Exact API details can vary by framework version; test with real request and response XML.
 
-Ví dụ đăng ký:
+Example registration:
 
 ```java
 import java.util.List;
@@ -982,39 +982,39 @@ public class SoapEndpointInterceptorConfig implements WsConfigurer {
 }
 ```
 
-Với nhiều version XSD, phải bảo đảm schema set/interceptor lựa chọn đúng version, tránh vô tình dùng v2 schema để validate payload v1. Khi có import/includes, các schema phụ thuộc phải được resolve an toàn.
+With multiple XSD versions, ensure the schema set/interceptor selects the right version and never validates a v1 payload against a v2 schema. When imports/includes exist, resolve dependent schemas securely.
 
-### 16.1. Interceptor kiểm cái gì?
+### 16.1. What Does the Interceptor Check?
 
-Theo tài liệu API của Spring-WS, interceptor này kiểm **payload XML** dựa trên schema và có thể dừng chuỗi xử lý khi payload invalid. Mặc định nó kiểm request; `setValidateResponse(true)` cho phép kiểm response (không áp dụng cho response SOAP Fault).
+Per Spring-WS API documentation, this interceptor validates the **payload XML** against the schema and can halt processing when a payload is invalid. By default it validates requests; `setValidateResponse(true)` enables response validation (not applied to SOAP Fault responses).
 
-Nhưng nó **không** tự truy vấn account, kiểm tra quyền tenant, COD limit hoặc quan hệ `end > start` nếu các rule ấy không được XSD mô tả.
+However, it **does not** query accounts, check tenant permissions, verify COD limits, or enforce `end > start` if those rules are not expressed in the XSD.
 
-### 16.2. Không tự mặc định response validation đã bật
+### 16.2. Do Not Assume Response Validation Is Enabled by Default
 
-Để giảm rủi ro code server marshal sai XSD, nên cân nhắc kiểm response trong test/CI và khi vận hành nếu phù hợp hiệu năng. Tuy nhiên bật validation ở runtime có chi phí và có thể khiến response hỏng phát hiện muộn; kiểm thử contract trước deploy vẫn cần thiết.
+To reduce the risk of server code marshalling XSD-invalid responses, enable response validation in tests/CI and in runtime when performance permits. Runtime validation adds overhead and catches broken responses late; pre-deploy contract tests remain essential.
 
-### 16.3. XSD 1.1 `xs:assert` có giải quyết mọi thứ không?
+### 16.3. Does XSD 1.1 `xs:assert` Solve Everything?
 
-XSD 1.1 hỗ trợ assertions có thể mô tả một số quan hệ liên trường. Nhưng các validator trong SOAP stacks không mặc nhiên hỗ trợ XSD 1.1 đồng nhất. Nhiều toolchain JAXB/XJC và client doanh nghiệp tập trung XSD 1.0.
+XSD 1.1 supports assertions capable of expressing certain cross-field constraints. However, validators across SOAP stacks do not uniformly support XSD 1.1. Many JAXB/XJC toolchains and enterprise clients target XSD 1.0.
 
-Nếu ưu tiên khả năng tương tác đa nền tảng, thường nên giữ hợp đồng XSD 1.0 có cấu trúc rõ và thực thi **business validation trong Java/application layer**, đồng thời công bố rule trong contract documentation và kiểm thử đối tác.
+When cross-platform interoperability is a priority, keep contracts in clean XSD 1.0 and enforce **business validation in the Java/application layer**, documenting rules in contract docs and partner test suites.
 
-## 17. SOAP Fault có cấu trúc cho lỗi liên trường
+## 17. Structured SOAP Faults for Cross-Field Errors
 
-Một client SOAP cần phân biệt:
+A SOAP client needs to distinguish:
 
-1. XML/schema error: thông điệp không tuân hợp đồng cấu trúc.
-2. Cross-field request error: các trường hợp lệ về kiểu nhưng mâu thuẫn.
-3. Business rejection: trạng thái/quyền/hạn mức làm lệnh không được chấp thuận.
-4. Technical failure: database, downstream hoặc xử lý nội bộ thất bại.
-5. Transport failure: TLS/connection/timeout, có thể **không có SOAP response**.
+1. XML/schema error: message breaks the structural contract.
+2. Cross-field request error: fields have valid types yet contradict one another.
+3. Business rejection: state/permissions/limits disallow the command.
+4. Technical failure: database, downstream, or internal failure.
+5. Transport failure: TLS/connection/timeout, potentially **with no SOAP response**.
 
-Không nên biến mọi lỗi thành một `Internal Server Error` hoặc trả response “thành công” với ID giả.
+Never turn every error into `Internal Server Error` or return a "success" response with a dummy ID.
 
-### 17.1. Mô hình lỗi máy đọc được
+### 17.1. Machine-Readable Error Model
 
-Trong ứng dụng:
+In the application:
 
 ```java
 public record ValidationIssue(
@@ -1037,11 +1037,11 @@ public final class CommandValidationException
 }
 ```
 
-Đây là cùng `ValidationIssue` đã khai báo ở mục 9; không tạo thêm record trùng tên. Nên giới hạn issues và loại code/path được đưa ra client; thông báo exception không chứa dữ liệu XML thô.
+This reuses the `ValidationIssue` declared in section 9; do not create a duplicate record. Cap issues and restrict exposed codes/paths; the exception message itself must contain no raw XML data.
 
-### 17.2. XSD Fault detail minh họa
+### 17.2. Illustrative Fault Detail XSD
 
-Đặt phần tử này vào **cùng XSD namespace v1** hoặc một schema fault namespace được công bố và import rõ:
+Place this element inside the **same v1 XSD namespace** or an explicitly published and imported fault schema namespace:
 
 ```xml
 <xs:element name="ShipmentFaultDetail">
@@ -1070,9 +1070,9 @@ public final class CommandValidationException
 </xs:element>
 ```
 
-Đây là **trích đoạn bên trong `xs:schema`**, không phải file XSD độc lập. Việc khai báo element chưa đủ: WSDL 1.1 cần `wsdl:message` có part trỏ đến `ShipmentFaultDetail`, `wsdl:fault` trong portType và `soap:fault` trong binding phù hợp. Spring-WS cũng cần exception resolver/custom fault detail writer tương ứng; không tự phát typed detail chỉ vì XSD tồn tại.
+This is a **snippet inside `xs:schema`**, not a standalone XSD file. Declaring the element alone is insufficient: WSDL 1.1 requires a `wsdl:message` part pointing to `ShipmentFaultDetail`, `wsdl:fault` in the `portType`, and `soap:fault` in the binding. Spring-WS also needs a matching exception resolver/custom fault detail writer; typed details are not emitted automatically just because the XSD defines them.
 
-### 17.3. SOAP 1.1 Fault ví dụ
+### 17.3. Example SOAP 1.1 Fault
 
 ```xml
 <soapenv:Envelope
@@ -1107,80 +1107,80 @@ public final class CommandValidationException
 </soapenv:Envelope>
 ```
 
-SOAP 1.1 Fault có `faultcode`/`faultstring` và tùy chọn `detail`; SOAP 1.2 dùng `Code`, `Reason` và `Detail` với namespace/định dạng khác. Không gửi nguyên Fault SOAP 1.1 vào một SOAP 1.2 binding.
+SOAP 1.1 Faults use `faultcode`/`faultstring` and optional `detail`; SOAP 1.2 uses `Code`, `Reason`, and `Detail` with a different namespace and structure. Never send a raw SOAP 1.1 Fault over a SOAP 1.2 binding.
 
-### 17.4. Lỗi nào là Client/Sender, lỗi nào là Server/Receiver?
+### 17.4. Which Errors Are `Client`/`Sender`, and Which Are `Server`/`Receiver`?
 
-| Loại | Ví dụ | Hướng ánh xạ |
+| Category | Example | Mapping Guidance |
 | --- | --- | --- |
-| Payload sai schema | Sai `xs:decimal`, thiếu required | SOAP 1.1 `Client` / SOAP 1.2 `Sender` nếu policy báo Fault |
-| Cross-field invalid | HOME + pickup point, COD > declared | Client/Sender với typed detail nếu WSDL quy định |
-| Business state conflict | Pickup point hết công suất, account locked | Phụ thuộc định nghĩa hợp đồng: typed business Fault hoặc response `REJECTED` |
-| Backend unavailable | DB timeout, downstream lỗi | Server/Receiver hoặc lỗi kỹ thuật có policy retry |
-| TLS/HTTP timeout | Không có SOAP response | Client phải phân loại là transport/unknown outcome |
+| Schema-invalid payload | Invalid `xs:decimal`, missing required field | SOAP 1.1 `Client` / SOAP 1.2 `Sender` if policy emits Fault |
+| Cross-field invalid | HOME + pickup point, COD > declared | `Client`/`Sender` with typed detail if specified by WSDL |
+| Business state conflict | Pickup point full, account locked | Depends on contract: typed business Fault or `REJECTED` response |
+| Backend unavailable | DB timeout, downstream error | `Server`/`Receiver` or technical error with retry policy |
+| TLS/HTTP timeout | No SOAP response | Client must classify as transport/unknown outcome |
 
-Với lỗi authorization, tránh trả chi tiết sự tồn tại của account không thuộc caller. Trong những trường hợp cần bảo mật, mapping lỗi có thể không phân biệt công khai giữa “không tồn tại” và “không có quyền”.
+For authorization errors, avoid revealing whether an unowned account exists. In security-sensitive scenarios, public error mapping may intentionally blur "not found" and "unauthorized".
 
-### 17.5. Spring-WS Fault resolver
+### 17.5. Spring-WS Fault Resolvers
 
-Có thể dùng `EndpointExceptionResolver`/`SoapFaultMappingExceptionResolver` để phân loại exception thành SOAP Fault, và custom logic để tạo `detail` đúng XML/XSD. Không để một exception Java như `DataIntegrityViolationException` hoặc `NullPointerException` tự đi thẳng thành tên lớp/stack trace công khai.
+Use `EndpointExceptionResolver`/`SoapFaultMappingExceptionResolver` to classify exceptions into SOAP Faults, and custom logic to build XSD-compliant `detail` XML. Never let Java exceptions like `DataIntegrityViolationException` or `NullPointerException` expose raw class names or stack traces publicly.
 
-Lỗi sinh ra ở XML validation interceptor có thể có đường xử lý khác lỗi application exception. Test từng loại bằng SOAP message thực, không chỉ unit test method mapper.
+Errors raised by the XML validation interceptor can follow a different handling path than application exceptions. Test every category with real SOAP messages, not just unit tests on mapper methods.
 
-## 18. Chọn validate ở client hay server?
+## 18. Validating on the Client vs. the Server
 
-Với SOAP client Java/JAXB hoặc client .NET, có thể áp dụng validation trước khi gửi để giảm request sai:
+In Java/JAXB or .NET SOAP clients, pre-send validation helps reduce bad requests:
 
-- Kiểm schema/XSD phù hợp.
-- Kiểm một số field-level và cross-field tĩnh.
-- Hiển thị lỗi sớm cho người nhập.
-- Đóng gói SOAPAction, headers và WS-Security theo WSDL/policy.
+- Check against the appropriate schema/XSD.
+- Check static field-level and cross-field rules.
+- Surface early feedback to end users.
+- Package `SOAPAction`, headers, and WS-Security per WSDL/policy.
 
-Nhưng **server là nơi quyết định cuối cùng**. Một client có thể dùng code cũ, bypass validation, gửi XML thủ công hoặc bị sửa đổi trên đường truyền. Server vẫn cần kiểm dữ liệu và authorization/invariant.
+However, **the server is the final authority**. A client may run old code, skip validation, craft raw XML, or encounter tampering in transit. The server must still validate data, authorization, and invariants.
 
-### 18.1. Chính sách không chia sẻ được chỉ bằng XSD
+### 18.1. Policies Not Conveyed by XSD Alone
 
-Nếu v1/v2 và client Java/.NET/Python cùng phải hiểu “HOME không được kèm pickup point”, nên:
+If v1/v2 and Java/.NET/Python clients must all understand "HOME cannot include a pickup point":
 
-1. Ghi rule rõ trong contract documentation/version changelog.
-2. Duy trì ma trận test XML cho từng rule.
-3. Cung cấp business code ổn định và hướng dẫn client action.
-4. Không kỳ vọng client sinh code từ WSDL tự hiểu điều kiện không được XSD thể hiện.
-5. Nếu dùng `xs:assert`, xác minh cả hai phía thực sự hỗ trợ XSD 1.1; nếu không thì vẫn cần logic riêng.
+1. Document the rule clearly in contract docs and version changelogs.
+2. Maintain an XML test matrix covering each rule.
+3. Return stable business codes and actionable client guidance.
+4. Never expect WSDL-generated clients to infer rules absent from the XSD.
+5. If using `xs:assert`, confirm both sides genuinely support XSD 1.1; otherwise explicit logic is still required.
 
-## 19. Security: XML đúng không đồng nghĩa được tin cậy
+## 19. Security: Valid XML Does Not Mean Trusted
 
-Bất kỳ request nào qua SOAP boundary đều là dữ liệu ngoài cho đến khi được kiểm chứng.
+Any request crossing the SOAP boundary is untrusted external input until verified.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| XML entity expansion, external entities, SSRF qua schema references | Cấu hình parser/schema resolver an toàn, hạn chế DTD/external entity, import đáng tin |
-| Payload cực lớn hoặc giá trị decimal bất thường | Giới hạn kích thước/độ sâu/độ dài, kiểm nguồn và tài nguyên |
-| WS-Security signature giả hoặc timestamp hết hạn | Security interceptor xác minh chữ ký, token, thời gian, replay theo policy |
-| Caller được xác thực nhưng sửa `accountId` | Application authorization trên tài nguyên thực |
-| Idempotency key bị reuse với payload khác | Scoped key + payload fingerprint + unique constraint/transaction |
-| Lộ thông tin trong Fault detail | Chỉ trả mã công khai, path được phép, correlation ID; giữ chi tiết trong audit nội bộ |
-| Thay đổi SOAP Body sau khi xác minh chữ ký | Bảo đảm phần dùng trong nghiệp vụ là phần đã được xác thực theo WS-Security policy |
+| XML entity expansion, external entities, SSRF via schema refs | Harden parser/schema resolver, restrict DTDs/external entities, trusted imports |
+| Oversized payload or extreme decimal values | Cap size/depth/length, bound inputs and resources |
+| Forged WS-Security signature or expired timestamp | Security interceptor verifies signature, token, time, replay per policy |
+| Authenticated caller alters `accountId` | Application authorization on the actual target resource |
+| Reused idempotency key with different payload | Scoped key + payload fingerprint + unique constraint/transaction |
+| Sensitive data leaked in Fault detail | Return only public codes, allowlisted paths, correlation ID; keep details in internal audit |
+| SOAP Body altered after signature verification | Ensure business logic consumes the exact XML verified by WS-Security policy |
 
-Validation liên trường **không phải cơ chế xác thực**. XML có chữ ký hợp lệ vẫn có thể vi phạm quy tắc nghiệp vụ; một account ID có chữ ký cũng không có nghĩa caller được phép thao tác với account ấy.
+Cross-field validation **is not an authentication mechanism**. Validly signed XML can still break business rules; a signed account ID does not prove the caller is authorized to act on that account.
 
-### 19.1. Không trộn SOAP Header và Body validation
+### 19.1. Do Not Mix Up SOAP Header and Body Validation
 
-SOAP Header có thể chứa correlation ID, token, WS-Addressing hoặc custom context. `PayloadValidatingInterceptor` chủ yếu xác minh **payload Body**; không mặc định validate đầy đủ mọi custom Header hay WS-Security.
+SOAP Headers can carry correlation IDs, tokens, WS-Addressing, or custom context. `PayloadValidatingInterceptor` primarily validates the **Body payload**; it does not automatically validate arbitrary custom Headers or WS-Security.
 
-Nếu business cross-field cần một field trong Header (ví dụ tenantCode) và một field trong Body (accountId), hãy:
+If a business cross-field rule combines a Header field (e.g., `tenantCode`) and a Body field (`accountId`):
 
-- Đọc Header ở SOAP boundary bằng `@SoapHeader`/interceptor khi phù hợp.
-- Xác minh Header có đúng QName/schema, signature và targeting policy.
-- Chuyển dữ liệu đã kiểm tra thành application context.
-- Kiểm authorization và quan hệ Header–Body tại use case.
-- Không tin Header client khai báo chỉ vì JAXB unmarshal được nó.
+- Read the Header at the SOAP boundary via `@SoapHeader`/interceptor as appropriate.
+- Verify the Header's QName/schema, signature, and targeting policy.
+- Transfer verified metadata into application context.
+- Enforce authorization and Header–Body consistency inside the use case.
+- Never trust a client-supplied Header merely because JAXB unmarshalled it.
 
-## 20. Kiểm thử: unit, contract và trạng thái thật
+## 20. Testing: Unit, Contract, and Live State
 
-### 20.1. Unit test cross-field validator
+### 20.1. Unit Testing the Cross-Field Validator
 
-Không cần SOAP runtime để kiểm thử:
+No SOAP runtime is required:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1218,11 +1218,11 @@ class ShipmentCommandValidatorTest {
 }
 ```
 
-Test này làm rõ **bộ validator tự trả codes**; không cần thử JAXB hay HTTP để chứng minh logic liên trường. Nên bổ sung các test HOME/PICKUP happy path, absent/present, equal amount, equal timestamps và currency invalid.
+This test verifies that **the validator returns the expected codes** without needing JAXB or HTTP to prove cross-field logic. Add tests for HOME/PICKUP happy paths, absent vs. present fields, equal amounts, equal timestamps, and invalid currencies.
 
-### 20.2. Unit test bằng `Clock.fixed`
+### 20.2. Unit Testing with `Clock.fixed`
 
-Với business policy có “ngày hiện tại”, dùng `Clock.fixed` trong test:
+For business policies referencing "current time", inject `Clock.fixed` in tests:
 
 ```java
 Clock fixed = Clock.fixed(
@@ -1237,26 +1237,26 @@ assertFalse(policy.isAcceptable(
         Instant.parse("2026-11-30T23:00:00Z")));
 ```
 
-Không dựa vào đồng hồ hệ thống hoặc timezone của CI, vì test sẽ trở nên không ổn định.
+Never rely on the system clock or CI machine timezone, which makes tests flaky.
 
-### 20.3. Schema/JAXB tests
+### 20.3. Schema/JAXB Tests
 
-Test bộ XML với:
+Test XML fixtures for:
 
-- Root QName đúng/sai.
-- `xs:sequence` đúng/sai.
-- Thiếu `requestId` hoặc `accountId`.
-- `declaredValue` chứa chữ.
-- `codAmount` âm: có thể hợp lệ cú pháp XSD nhưng lỗi domain.
-- Timezone có/không, nhiều offset khác nhau.
-- `deliveryAddress` absent, empty element hoặc `xsi:nil` khi schema không cho nil.
-- JAXB root class trực tiếp hoặc `JAXBElement<T>` tùy generated model.
+- Valid/invalid root QNames.
+- Valid/invalid `xs:sequence`.
+- Missing `requestId` or `accountId`.
+- Non-numeric `declaredValue`.
+- Negative `codAmount`: syntactically valid per XSD yet rejected by domain validation.
+- Present vs. missing timezone, and differing offsets.
+- `deliveryAddress` absent, empty element, or `xsi:nil` when disallowed by schema.
+- Direct JAXB root class vs. `JAXBElement<T>` depending on generated model.
 
-Round-trip Java → XML → Java hữu ích, nhưng **không đủ**; cả marshal và unmarshal có thể dùng cùng quy tắc sai mà vẫn round-trip. Phải validate với XSD đã phát hành và so QName thật.
+Java → XML → Java round-tripping is useful, yet **insufficient**; both marshalling and unmarshalling could share the same wrong assumption. Always validate against the published XSD and verify actual QNames.
 
-### 20.4. Spring-WS endpoint/Fault test
+### 20.4. Spring-WS Endpoint/Fault Tests
 
-Spring-WS có các test utility như `MockWebServiceClient` để gửi SOAP payload vào application context:
+Spring-WS offers test utilities such as `MockWebServiceClient` to send SOAP payloads into the application context:
 
 ```java
 MockWebServiceClient client =
@@ -1269,167 +1269,167 @@ client.sendRequest(
         payload(new StringSource(expectedResponsePayload)));
 ```
 
-Đây là **khung integration test**, giả định application context, `validXmlPayload` và `expectedResponsePayload` cùng static imports thích hợp đã có. Với invalid cross-field, test phải mong đợi **SOAP Fault theo mapping của dự án**, kiểm tra `detail`/code/path nếu WSDL công bố, không giả định mọi exception tự biến thành typed Fault.
+This is an **integration test skeleton**, assuming the application context, `validXmlPayload`, `expectedResponsePayload`, and static imports are set up. For cross-field errors, assert the **project's mapped SOAP Fault**, inspecting `detail`/codes/paths if published in the WSDL rather than assuming every exception automatically becomes a typed Fault.
 
-### 20.5. Test ma trận end-to-end
+### 20.5. End-to-End Test Matrix
 
-| Input/kịch bản | Tầng dự kiến phát hiện | Kết quả mong đợi |
+| Input / Scenario | Expected Detecting Layer | Expected Outcome |
 | --- | --- | --- |
-| XML không well-formed | Parser | Chặn trước endpoint, không gọi use case |
-| Root namespace sai | SOAP mapping/schema | Không định tuyến nhầm handler |
-| `declaredValue=abc` | XSD/JAXB | Lỗi kiểu XML, không ghi dữ liệu |
-| HOME thiếu address | Cross-field | `ADDRESS_REQUIRED` |
-| HOME có cả address và pickup code | Cross-field | `PICKUP_POINT_FORBIDDEN` |
-| PICKUP thiếu pickup code | Cross-field | `PICKUP_POINT_REQUIRED` |
+| Non-well-formed XML | Parser | Blocked before endpoint; use case not called |
+| Wrong root namespace | SOAP mapping/schema | Never routed to wrong handler |
+| `declaredValue=abc` | XSD/JAXB | XML type error; no data written |
+| HOME missing address | Cross-field | `ADDRESS_REQUIRED` |
+| HOME with both address and pickup code | Cross-field | `PICKUP_POINT_FORBIDDEN` |
+| PICKUP missing pickup code | Cross-field | `PICKUP_POINT_REQUIRED` |
 | COD > declared | Cross-field | `COD_EXCEEDS_DECLARED_VALUE` |
-| COD âm hoặc 0 khi hiện diện | Cross-field | `COD_NOT_POSITIVE` |
+| Negative or zero COD when present | Cross-field | `COD_NOT_POSITIVE` |
 | Start == end | Cross-field | `PICKUP_WINDOW_INVALID` |
-| Start/end lệch offset nhưng cùng instant | Cross-field | `PICKUP_WINDOW_INVALID` |
-| Timezone không có | Mapper/policy | Mã lỗi thời gian ổn định |
-| Caller không có quyền trên account | Authorization | Từ chối không lộ dữ liệu tenant khác |
-| Pickup point hết công suất | Stateful/transaction | Business rejection hoặc conflict theo WSDL |
-| Hai request đồng thời chiếm slot cuối | DB/transaction | Một hoặc nhiều request bị từ chối theo invariant, không overbooking |
-| Retry cùng request ID và payload | Idempotency | Không tạo vận đơn hai lần |
-| Retry cùng ID, payload khác | Idempotency | Conflict có mã ổn định |
-| WS-Security sai chữ ký/timestamp | Security | Không gọi nghiệp vụ |
-| Java client và client .NET | Interoperability | Hiểu cùng XML, typed Fault và rule đã công bố |
+| Different offsets representing same instant | Cross-field | `PICKUP_WINDOW_INVALID` |
+| Missing timezone | Mapper/policy | Stable timestamp error code |
+| Caller unauthorized for account | Authorization | Rejected without leaking cross-tenant data |
+| Pickup point at capacity | Stateful/transaction | Business rejection or conflict per WSDL |
+| Two concurrent requests claiming final slot | DB/transaction | One or more rejected per invariant; no overbooking |
+| Retry with same request ID and payload | Idempotency | No duplicate shipment created |
+| Retry with same ID, different payload | Idempotency | Conflict with stable code |
+| WS-Security invalid signature/timestamp | Security | Business logic never runs |
+| Java client and .NET client | Interoperability | Both understand identical XML, typed Faults, and published rules |
 
-### 20.6. Có cần thử từng tổ hợp?
+### 20.6. Must Every Combination Be Tested?
 
-Với ba nhóm trạng thái có nhiều tổ hợp, dùng **table-driven tests**, boundary-value analysis và property-based testing nếu phù hợp. Ưu tiên test mọi nhánh có tác dụng phụ và lỗi bảo mật; pairwise tests có thể giảm số case nhưng không thay thế kiểm invariant quan trọng.
+For three stateful dimensions with many combinations, use **table-driven tests**, boundary-value analysis, and property-based testing where helpful. Prioritize testing every side-effecting branch and security boundary; pairwise testing reduces case counts yet does not replace verifying critical invariants.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Mistakes
 
-### 21.1. Tin rằng schema validation đã kiểm đủ nghiệp vụ
+### 21.1. Believing Schema Validation Covers Business Rules
 
-`minOccurs` và `xs:decimal` không kiểm `HOME ⇒ address required` hoặc số tiền COD không vượt giá trị khai báo.
+`minOccurs` and `xs:decimal` cannot enforce `HOME ⇒ address required` or `codAmount <= declaredValue`.
 
-**Sửa:** cross-field validator ở application boundary, stateful policy trong use case; test XML hợp lệ theo XSD nhưng bị từ chối vì rule.
+**Fix:** add a cross-field validator at the application boundary and stateful policies inside the use case; test XSD-valid XML that gets rejected for rule violations.
 
-### 21.2. Chèn validation vào setter của JAXB generated class
+### 21.2. Putting Validation Inside Generated JAXB Setters
 
-Lần chạy XJC sau có thể xóa code, gây lỗi khi unmarshal và làm logic nghiệp vụ dính contract model.
+Future XJC runs overwrite edits, break unmarshalling, and tangle business logic with contract models.
 
-**Sửa:** mapper + validator/domain value object; không sửa generated sources.
+**Fix:** use a mapper + validator/domain value objects; never hand-edit generated sources.
 
-### 21.3. Dùng `@Valid` nhưng không kích hoạt validation
+### 21.3. Using `@Valid` Without Enabling Validation
 
-Trong một số stack, annotation chỉ có tác dụng khi có resolver/AOP/method validation phù hợp. SOAP endpoint không tự giống REST MVC.
+In many stacks, the annotation only fires when matching resolvers/AOP/method validation are active. SOAP endpoints do not behave like Spring MVC REST controllers out of the box.
 
-**Sửa:** gọi `Validator.validate(...)` tường minh hoặc kiểm chứng tích hợp; test một invalid request thật phải bị từ chối.
+**Fix:** invoke `Validator.validate(...)` explicitly or verify via integration tests that real invalid requests are rejected.
 
-### 21.4. Validation trong controller nhưng entrypoint khác bỏ qua
+### 21.4. Validating in the Endpoint While Other Entry Points Bypass It
 
-SOAP endpoint kiểm cross-field, nhưng scheduled job/message consumer gọi trực tiếp service và tạo dữ liệu invalid.
+The SOAP endpoint checks cross-field rules, yet a scheduled job or message consumer calls the service directly and persists invalid data.
 
-**Sửa:** invariant trọng yếu nằm trong application/domain use case hoặc domain value object; boundary validation giúp thông báo lỗi sớm nhưng không là lớp bảo vệ duy nhất.
+**Fix:** enforce core invariants inside the application/domain use case or domain value objects; boundary validation surfaces errors early, not as the sole safeguard.
 
-### 21.5. Bỏ authorization vì đã validate fields
+### 21.5. Skipping Authorization Because Fields Passed Validation
 
-Caller có thể gửi XML hoàn toàn hợp lệ nhưng account ID thuộc người khác.
+A caller can send completely valid XML targeting someone else's account ID.
 
-**Sửa:** xác thực caller và kiểm quyền trên tài nguyên thật; không tin tenant/account được client tự khai.
+**Fix:** authenticate callers and authorize against actual resources; never trust client-declared tenant/account IDs.
 
-### 21.6. So sánh tiền bằng `double` hoặc `BigDecimal.equals`
+### 21.6. Comparing Money with `double` or `BigDecimal.equals`
 
-Sai khác dấu phẩy động hoặc scale gây lỗi điều kiện.
+Floating-point drift or scale differences break conditions.
 
-**Sửa:** `BigDecimal.compareTo` và Money policy theo currency.
+**Fix:** use `BigDecimal.compareTo` and currency-specific `Money` policies.
 
-### 21.7. So sánh `xs:dateTime` như chuỗi
+### 21.7. Comparing `xs:dateTime` as Strings
 
-Hai offset có thể đại diện cùng một thời điểm.
+Two different offsets can represent the exact same instant.
 
-**Sửa:** parse timezone rõ, so `Instant`, inject `Clock` cho rule phụ thuộc now.
+**Fix:** parse explicit timezones, compare `Instant`s, and inject `Clock` for "now"-dependent rules.
 
-### 21.8. Validate rồi ghi mà không xử lý race
+### 21.8. Validating Then Writing Without Race Handling
 
-Slot còn trống khi check nhưng hết chỗ khi commit.
+A slot looks available during validation yet fills up before commit.
 
-**Sửa:** transaction, locking/constraint, retry conflict có giới hạn, idempotency.
+**Fix:** use transactions, locking/constraints, bounded conflict retries, and idempotency.
 
-### 21.9. Dùng một SOAP Fault `Server` cho mọi lỗi
+### 21.9. Returning One Generic `Server` SOAP Fault for Everything
 
-Client không biết sửa request hay retry; server có nguy cơ lộ message exception nội bộ.
+Clients cannot tell whether to fix input or retry; the server risks exposing internal exception messages.
 
-**Sửa:** error taxonomy, typed detail theo WSDL, mã ổn định và log nội bộ an toàn.
+**Fix:** maintain an error taxonomy, WSDL typed details, stable codes, and safe internal logs.
 
-### 21.10. Âm thầm sửa request mâu thuẫn
+### 21.10. Silently Repairing Contradictory Requests
 
-Server tự xóa `pickupPointCode` khi deliveryMode HOME, khiến client tưởng dữ liệu gửi là hợp lệ.
+The server silently clears `pickupPointCode` when `deliveryMode` is `HOME`, letting clients believe their input was valid.
 
-**Sửa:** thống nhất normalization được phép, còn mâu thuẫn có ý nghĩa phải báo lỗi.
+**Fix:** document permitted normalizations and fail loudly on meaningful contradictions.
 
-## 22. Quy trình triển khai đề xuất
+## 22. Recommended Implementation Workflow
 
-1. **Thiết kế contract**: chốt XSD/WSDL global elements, QName, kiểu dữ liệu, SOAP version và typed Fault.
-2. **Phân loại rule**: đánh dấu XSD, đơn trường, liên trường, phụ thuộc context/state hoặc security.
-3. **Sinh JAXB** từ XSD bằng Maven/Gradle trong build, không sửa generated classes.
-4. **Cấu hình schema validation** trên Spring-WS boundary và kiểm tra interceptor thực sự chạy.
-5. **Tạo mapper** từ contract model sang command types, xử lý timezone/currency có chủ đích.
-6. **Tạo cross-field validator** với error codes + field paths; tích lũy lỗi an toàn.
-7. **Tạo domain/application policies** kiểm quyền, trạng thái tài khoản, hạn mức và công suất dịch vụ.
-8. **Bảo vệ transaction/invariant** bằng DB constraints, lock/version/idempotency khi cần.
-9. **Ánh xạ lỗi có cấu trúc** theo WSDL Fault hoặc response nghiệp vụ đã định nghĩa; không phát tán exception Java.
-10. **Kiểm thử unit + XML contract + SOAP integration** cho invalid/valid/stateful/concurrency.
-11. **Thử client khác nền tảng** để xác minh SOAP Fault detail, xsi:nil/absent, decimal/timezone và version.
-12. **Theo dõi production** với metrics và correlation IDs, không ghi XML/token nhạy cảm mặc định.
+1. **Design the contract**: lock XSD/WSDL global elements, QNames, datatypes, SOAP version, and typed Faults.
+2. **Classify rules**: tag each rule as XSD, single-field, cross-field, context/state-dependent, or security.
+3. **Generate JAXB** from XSD in Maven/Gradle builds; never edit generated classes.
+4. **Configure schema validation** at the Spring-WS boundary and verify the interceptor actually runs.
+5. **Write mappers** from contract models to command types, handling timezones and currencies deliberately.
+6. **Write cross-field validators** returning stable error codes + field paths, accumulating errors safely.
+7. **Implement domain/application policies** enforcing authorization, account status, limits, and capacity.
+8. **Protect transactions/invariants** with DB constraints, locks/versions, and idempotency where needed.
+9. **Map structured errors** to WSDL Faults or defined business responses; never expose raw Java exceptions.
+10. **Test unit + XML contract + SOAP integration** across invalid, valid, stateful, and concurrent scenarios.
+11. **Test cross-platform clients** to verify SOAP Fault details, `xsi:nil`/absent handling, decimals/timezones, and versioning.
+12. **Monitor production** with metrics and correlation IDs, without logging sensitive XML or tokens by default.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài tập 1 — Nhận diện ranh giới validation
+### Exercise 1 — Identifying Validation Boundaries
 
-Cho các trường `deliveryMode`, `deliveryAddress`, `pickupPointCode`, `codAmount`, `accountId` và `pickupWindowEnd`. Liệt kê ít nhất 10 quy tắc và phân loại thành XSD, cross-field, stateful hay security. Giải thích rule nào không thể bảo đảm chỉ bằng schema validation.
+Given fields `deliveryMode`, `deliveryAddress`, `pickupPointCode`, `codAmount`, `accountId`, and `pickupWindowEnd`, list at least 10 rules and classify them as XSD, cross-field, stateful, or security. Explain which rules cannot be guaranteed by schema validation alone.
 
-### Bài tập 2 — Viết validator thuần Java
+### Exercise 2 — Writing a Plain Java Validator
 
-Từ `ShipmentCommandValidator` ở mục 9, bổ sung kiểm `requestId`/`accountId` không rỗng, địa chỉ HOME không có city rỗng, khoảng thời gian không dài quá 4 giờ và `codAmount` chỉ được dùng ở những account đã bật COD (tách rule cuối vào stateful policy). Tạo table-driven tests cho các tổ hợp.
+Starting from `ShipmentCommandValidator` in section 9, add checks that `requestId`/`accountId` are non-blank, `HOME` addresses have a non-blank `city`, the pickup window does not exceed 4 hours, and `codAmount` is only permitted on COD-enabled accounts (placing the last rule in a stateful policy). Write table-driven tests for the combinations.
 
-### Bài tập 3 — Jakarta class-level constraint
+### Exercise 3 — Jakarta Class-Level Constraint
 
-Viết `@ConsistentDeliveryChoice`, kiểm tra rằng `PICKUP` phải có pickupPointCode, `HOME` phải có address và hai field không cùng xuất hiện. Dùng `Validator.validate(...)` trong test; điều chỉnh để nhận diện **field hiện diện nhưng chuỗi rỗng** khác với field vắng mặt.
+Implement `@ConsistentDeliveryChoice`, ensuring `PICKUP` has `pickupPointCode`, `HOME` has `deliveryAddress`, and both cannot appear together. Use `Validator.validate(...)` in tests; adjust it to distinguish **present-but-blank strings** from absent fields.
 
-### Bài tập 4 — Timezone và tiền tệ
+### Exercise 4 — Timezones and Currencies
 
-Tạo hai `xs:dateTime` khác offset nhưng cùng instant; chứng minh kiểm `end.isAfter(start)` từ chối nếu bằng nhau. So sánh `BigDecimal("100.0")` và `BigDecimal("100.00")` với `equals`/`compareTo`; giải thích việc kiểm currency và scale.
+Construct two `xs:dateTime` values with different offsets representing the same instant; prove `end.isAfter(start)` rejects equality. Compare `BigDecimal("100.0")` and `BigDecimal("100.00")` using `equals` vs. `compareTo`; explain currency and scale checks.
 
-### Bài tập 5 — Typed SOAP Fault
+### Exercise 5 — Typed SOAP Fault
 
-Bổ sung `ShipmentFaultDetail` vào XSD/WSDL, cấu hình exception-to-Fault mapping và test khi input HOME có pickup code. Client phải đọc `SHIPMENT_FIELDS_INCONSISTENT` với `PICKUP_POINT_FORBIDDEN` và field path, không đọc stack trace Java.
+Add `ShipmentFaultDetail` to the XSD/WSDL, configure exception-to-Fault mapping, and test `HOME` input containing a pickup code. Clients must receive `SHIPMENT_FIELDS_INCONSISTENT` with `PICKUP_POINT_FORBIDDEN` and the field path, not a Java stack trace.
 
-### Bài tập 6 — Race condition, idempotency, authorization
+### Exercise 6 — Race Conditions, Idempotency, Authorization
 
-Mô phỏng hai requests đồng thời đặt slot cuối cùng, retry sau timeout cùng request ID, và caller tenant A gửi account tenant B. Viết test chứng minh không overbook, không tạo hai shipment và không lộ dữ liệu chéo tenant.
+Simulate two concurrent requests claiming the last slot, a post-timeout retry with the same request ID, and a caller in tenant A submitting tenant B's account. Write tests proving no overbooking occurs, no duplicate shipment is created, and no cross-tenant data leaks.
 
-## 24. Checklist review
+## 24. Review Checklist
 
-- [ ] XSD/WSDL và QName phản ánh đúng contract, có schema import và version rõ.
-- [ ] Schema validation đã được cấu hình và kiểm chứng, không chỉ có XSD file.
-- [ ] JAXB/OXM mapping không được coi là business validation.
-- [ ] Mapper bảo toàn ý nghĩa absent, empty, nil, decimal và timezone; không tự sửa dữ liệu mâu thuẫn.
-- [ ] Cross-field rules có ví dụ đầy đủ, error code ổn định và field path đúng contract.
-- [ ] Validator dùng `BigDecimal`/`Instant`, không dùng `double` hoặc so dateTime bằng string.
-- [ ] Jakarta Validation, nếu sử dụng, được kích hoạt rõ; không mặc định `@Valid` trên SOAP đủ.
-- [ ] Business policies có trạng thái được kiểm trong application/domain, không nhét database queries vào JAXB.
-- [ ] Caller identity và authorization tách khỏi giá trị account/tenant client tự khai.
-- [ ] Transaction, unique constraints, lock/version và idempotency bảo vệ invariant khi concurrency.
-- [ ] Lỗi invalid XML, cross-field, business rejection, technical failure và transport timeout được phân biệt.
-- [ ] Typed SOAP Fault detail có XSD/WSDL và resolver thực, không chỉ tạo exception Java.
-- [ ] XML parser, WS-Security signature/token và certificate trust theo policy được kiểm thử.
-- [ ] Unit, contract, endpoint/Fault và interoperability tests phủ cả nhánh lỗi lẫn happy path.
-- [ ] Không lộ XML nhạy cảm hoặc stack trace trong Fault/log; metrics tránh high-cardinality labels.
+- [ ] XSD/WSDL and QNames accurately reflect the contract, with explicit schema imports and versions.
+- [ ] Schema validation is configured and verified, not merely an XSD file sitting on disk.
+- [ ] JAXB/OXM mapping is not mistaken for business validation.
+- [ ] Mappers preserve absent, empty, nil, decimal, and timezone semantics without silently repairing contradictory data.
+- [ ] Cross-field rules have comprehensive examples, stable error codes, and contract-aligned field paths.
+- [ ] Validators use `BigDecimal`/`Instant`, avoiding `double` and string-based timestamp comparisons.
+- [ ] Jakarta Validation, if used, is explicitly triggered rather than assuming `@Valid` works automatically on SOAP.
+- [ ] Stateful business policies live in application/domain layers instead of embedding DB queries in JAXB.
+- [ ] Caller identity and authorization are decoupled from client-declared account/tenant IDs.
+- [ ] Transactions, unique constraints, locking/versioning, and idempotency protect invariants under concurrency.
+- [ ] Malformed XML, cross-field errors, business rejections, technical failures, and transport timeouts are cleanly distinguished.
+- [ ] Typed SOAP Fault details have real XSD/WSDL declarations and resolvers, not just Java exceptions.
+- [ ] XML parsers, WS-Security signatures/tokens, and certificate trust are tested per policy.
+- [ ] Unit, contract, endpoint/Fault, and interoperability tests cover both failure and happy paths.
+- [ ] No sensitive XML or stack traces leak in Faults/logs; metrics avoid high-cardinality labels.
 
-## 25. Tài liệu đối chiếu
+## 25. References
 
-- [Spring Web Services — PayloadValidatingInterceptor (mã nguồn chính thức)](https://github.com/spring-projects/spring-ws/blob/main/spring-ws-core/src/main/java/org/springframework/ws/soap/server/endpoint/interceptor/PayloadValidatingInterceptor.java): mô tả kiểm payload dựa trên schema, cấu hình kiểm request/response và cách interceptor xử lý XML không hợp lệ.
-- [Jakarta Validation 3.1 — Đặc tả chính thức](https://jakarta.ee/specifications/bean-validation/3.1/jakarta-validation-spec-3.1.html): class-level constraints, cross-parameter constraints, cơ chế kích hoạt validation, validation groups và kiểm tra trên Java objects.
-- [W3C XML Schema 1.0 Structures](https://www.w3.org/TR/xmlschema-1/): cơ chế định nghĩa kiểu dữ liệu phức hợp, phần tử, `xs:sequence`, `minOccurs` và validation theo cấu trúc.
-- [W3C SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/): thông điệp SOAP, Fault và các quy tắc xử lý theo giao thức (đối chiếu riêng với SOAP 1.1 nếu dịch vụ dùng SOAP 1.1).
+- [Spring Web Services — PayloadValidatingInterceptor (official source)](https://github.com/spring-projects/spring-ws/blob/main/spring-ws-core/src/main/java/org/springframework/ws/soap/server/endpoint/interceptor/PayloadValidatingInterceptor.java): describes schema-based payload validation, request/response validation flags, and invalid-XML handling.
+- [Jakarta Validation 3.1 — Official Specification](https://jakarta.ee/specifications/bean-validation/3.1/jakarta-validation-spec-3.1.html): class-level constraints, cross-parameter constraints, validation activation, groups, and validating Java objects.
+- [W3C XML Schema 1.0 Structures](https://www.w3.org/TR/xmlschema-1/): complex datatypes, elements, `xs:sequence`, `minOccurs`, and structural validation.
+- [W3C SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/): SOAP messages, Faults, and protocol processing rules (cross-check SOAP 1.1 separately if your service uses SOAP 1.1).
 
-Các tài liệu này giúp xác minh semantics của từng lớp; chúng không thay thế XSD/WSDL, quy tắc nghiệp vụ và security policy đã được hai hệ thống ký kết. Ví dụ được viết cho cách tiếp cận Java/Jakarta hiện đại; cần kiểm tra tương thích phiên bản Spring-WS/JAXB/validator thực tế trước khi dùng trong production.
+These references clarify the semantics of each layer; they do not replace the signed XSD/WSDL, business rules, and security policies agreed upon between two systems. Examples use modern Java/Jakarta idioms; verify version compatibility across your Spring-WS/JAXB/validator runtime before production deployment.
 
-## 26. Tổng kết
+## 26. Summary
 
-**Kiểm tra dữ liệu sau khi đọc XML không dừng ở XSD hoặc JAXB.** XSD mô tả cấu trúc; JAXB tạo contract object; mapper chuyển thành command; **cross-field validation** xác minh các quan hệ giữa trường; **application/domain policy** xác minh quyền, trạng thái và invariant khi thực thi. Những bước này giải quyết các câu hỏi khác nhau và phải phối hợp.
+**Data validation after XML parsing does not stop at XSD or JAXB.** XSD defines structure; JAXB builds contract objects; mappers produce commands; **cross-field validation** verifies relationships across fields; and **application/domain policies** enforce permissions, state, and execution invariants. Each step answers a distinct question and must work together.
 
-Trong Spring Web Services theo hướng contract-first, hãy giữ `@Endpoint` mỏng, không trộn XML parser với nghiệp vụ, thiết kế quy tắc có mã lỗi ổn định, công bố typed SOAP Fault khi cần và bảo vệ dữ liệu bằng authorization/transaction/idempotency. Kiểm thử XML hợp lệ về schema nhưng **sai liên trường**, cùng các tình huống concurrency và client khác nền tảng, là cách chứng minh dịch vụ SOAP đáp ứng hợp đồng và an toàn khi vận hành trong doanh nghiệp.
+In contract-first Spring Web Services, keep `@Endpoint` thin, separate XML parsing from business logic, design rules with stable error codes, publish typed SOAP Faults where needed, and protect data with authorization, transactions, and idempotency. Testing schema-valid XML that has **cross-field errors**, alongside concurrency and cross-platform clients, proves your SOAP service satisfies its contract and operates safely in production.

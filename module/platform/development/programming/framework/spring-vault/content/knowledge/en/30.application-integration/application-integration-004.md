@@ -1,19 +1,19 @@
-# Quản lý nhiều danh tính, namespace và mount trong cùng ứng dụng
+# Managing Multiple Identities, Namespaces, and Mounts in One Application
 
-Một ứng dụng Java sử dụng **Spring Vault** đôi khi phải truy cập nhiều miền dữ liệu: đọc cấu hình của dịch vụ đơn hàng, nhận thông tin kết nối của hệ thống thanh toán, gọi Transit để mã hóa dữ liệu và lấy chứng chỉ từ PKI. Những thao tác này có thể nằm trong **nhiều namespace, nhiều secrets engine mount** và được thực hiện dưới **những danh tính Vault khác nhau**. Nếu ứng dụng chỉ dùng một `VaultTemplate` và một token quá rộng quyền, lỗi chọn đường dẫn hoặc nhầm tenant có thể khiến bí mật của một miền bị dùng ở miền khác.
+A Java application using **Spring Vault** sometimes needs to access multiple data domains: reading configuration for an order service, retrieving connection credentials for a billing system, calling Transit to encrypt data, and fetching certificates from PKI. These operations may reside across **multiple namespaces, multiple secrets engine mounts**, and execute under **different Vault identities**. If the application relies on a single `VaultTemplate` and an overly permissive token, a path-selection bug or tenant mix-up can cause secrets from one domain to be used in another.
 
-Bài thuộc chương **Tích hợp ứng dụng** của module `SPRING_VAULT`. Nội dung hướng dẫn phân biệt ba chiều **identity – namespace – mount**, thiết kế các client có phạm vi rõ ràng, gọi KV/Transit/PKI qua `VaultTemplate`, quản lý token/lease, kiểm thử phân quyền và vận hành an toàn. Namespace trong ví dụ là tính năng của **Vault Enterprise hoặc HCP Vault Dedicated**; nếu dùng Vault Community, vẫn có thể áp dụng cách phân tách danh tính và mount trong một namespace sẵn có.
+This lesson belongs to the **Application Integration** chapter of the `SPRING_VAULT` module. It covers separating the three dimensions—**identity, namespace, and mount**—designing clearly scoped clients, calling KV/Transit/PKI via `VaultTemplate`, managing tokens/leases, testing authorization, and operating safely. Namespaces in the examples are a feature of **Vault Enterprise or HCP Vault Dedicated**; if using Vault Community, you can still apply the same separation of identities and mounts within an existing namespace.
 
-## 1. Ba chiều cấu hình không thể thay thế cho nhau
+## 1. Three Non-Interchangeable Configuration Dimensions
 
-| Thành phần | Câu hỏi nó trả lời | Ví dụ | Rủi ro nếu cấu hình sai |
+| Component | Question it answers | Example | Risk if misconfigured |
 | --- | --- | --- | --- |
-| **Danh tính / token** | Ai đang gọi Vault và được phép làm gì? | Workload `order-api`, role `billing-reader` | Cấp quyền quá rộng, dùng nhầm token hoặc không thu hồi được đúng phiên. |
-| **Namespace** | Request được xử lý trong miền Vault nào? | `commerce/`, `finance/` | Đọc sai miền, login sai auth mount, hoặc thất bại dù path đúng. |
-| **Mount path** | API thuộc secrets engine hoặc auth method nào? | `config/` (KV v2), `transit-pay/` (Transit), `auth/kubernetes/` | Gọi nhầm backend, nhầm KV v1/v2, áp policy sai path. |
-| **Endpoint** | Kết nối tới Vault cluster nào? | `https://vault.example.internal:8200` | Chạy nhầm môi trường, lỗi TLS hoặc mất kết nối. |
+| **Identity / token** | Who is calling Vault and what are they permitted to do? | Workload `order-api`, role `billing-reader` | Over-privileged access, wrong token used, or inability to revoke the right session. |
+| **Namespace** | Which Vault domain handles the request? | `commerce/`, `finance/` | Reading the wrong domain, logging into the wrong auth mount, or failing despite a valid path. |
+| **Mount path** | Which secrets engine or auth method serves the API? | `config/` (KV v2), `transit-pay/` (Transit), `auth/kubernetes/` | Calling the wrong backend, mixing KV v1/v2, or writing policies against the wrong path. |
+| **Endpoint** | Which Vault cluster are we connecting to? | `https://vault.example.internal:8200` | Hitting the wrong environment, TLS errors, or loss of connectivity. |
 
-**Một request thực tế có ít nhất bốn tọa độ:** endpoint + namespace + token/danh tính + đường dẫn API. Ví dụ:
+**A real request has at least four coordinates:** endpoint + namespace + token/identity + API path. For example:
 
 ```text
 Endpoint:    https://vault.example.internal:8200
@@ -23,7 +23,7 @@ API path:    config/data/app/runtime
 Method:      GET
 ```
 
-Một request khác trong cùng tiến trình:
+Another request inside the same process:
 
 ```text
 Endpoint:    https://vault.example.internal:8200
@@ -33,11 +33,11 @@ API path:    config/data/app/runtime
 Method:      GET
 ```
 
-Dù `config/data/app/runtime` giống hệt nhau, **namespace và token khác nhau** nên kết quả truy cập và chính sách cũng khác nhau.
+Even though `config/data/app/runtime` is identical, **the namespace and token differ**, so access results and policies also differ.
 
 ```mermaid
 flowchart LR
-    APP["Ứng dụng Spring Boot"] --> ORDER["Orders VaultOperations"]
+    APP["Spring Boot Application"] --> ORDER["Orders VaultOperations"]
     APP --> BILL["Billing VaultOperations"]
     ORDER --> OID["Identity order-api"]
     ORDER --> ONS["Namespace commerce/"]
@@ -51,35 +51,35 @@ flowchart LR
     BID -.-> BCFG
 ```
 
-Sơ đồ thể hiện **phạm vi logic**, không khẳng định mỗi backend cần một kết nối TCP riêng. Nhiều client có thể cùng gọi một Vault cluster và dùng chung hạ tầng HTTP được cấu hình bảo mật, nhưng **token, namespace và lifecycle session không được lẫn nhau**.
+The diagram depicts **logical scope**, not a requirement that each backend use a separate TCP connection. Multiple clients can hit the same Vault cluster and share securely configured HTTP infrastructure, but **tokens, namespaces, and session lifecycles must never bleed into one another**.
 
-## 2. Khi nào cần nhiều danh tính Vault?
+## 2. When Do You Need Multiple Vault Identities?
 
-Một ứng dụng có nhiều chức năng chưa chắc cần nhiều token. Có hai hướng thiết kế:
+Having multiple features in one application does not automatically require multiple tokens. There are three design options:
 
-| Thiết kế | Phù hợp khi | Điểm cần cân nhắc |
+| Design | Best fit when | Trade-offs |
 | --- | --- | --- |
-| **Một workload identity, policy tối thiểu** | Cùng một trust boundary, cùng vòng đời, cần quyền trên vài mount | Đơn giản hơn; phạm vi thiệt hại bằng tổng quyền đã cấp cho workload. |
-| **Nhiều identity/session riêng** | Cần phân tách quyền giữa chức năng, tài khoản hoặc namespace; login và TTL khác nhau | Phức tạp hơn; mọi identity đều tồn tại trong cùng tiến trình nếu không tách service. |
-| **Tách thành nhiều service/process** | Miền dữ liệu có yêu cầu cô lập mạnh hoặc trách nhiệm vận hành khác biệt | Phân ranh tốt hơn; có thêm chi phí giao tiếp và triển khai. |
+| **Single workload identity, minimal policy** | Same trust boundary, shared lifecycle, permissions across a few mounts | Simpler; blast radius equals the sum of permissions granted to the workload. |
+| **Multiple separate identities/sessions** | Need permission isolation across features, accounts, or namespaces; distinct logins and TTLs | More complex; all identities still live inside the same process unless services are split. |
+| **Split into separate services/processes** | Data domains require strong isolation or distinct operational ownership | Cleaner boundary; adds inter-service communication and deployment overhead. |
 
-**Nhiều bean `VaultTemplate` không tự tạo ra ranh giới bảo mật ở cấp tiến trình.** Nếu một process bị chiếm quyền chạy mã, các token đã nạp trong process có thể bị lạm dụng. Khi hai miền có ràng buộc tin cậy nghiêm ngặt, nên tách thành hai workload với service account riêng thay vì chỉ tạo hai bean.
+**Multiple `VaultTemplate` beans do not create a process-level security boundary.** If a process suffers code execution, any tokens loaded in memory can be abused. When two domains have strict trust separation, split them into two workloads with distinct service accounts rather than just creating two beans.
 
-Với nhiều danh tính trong một ứng dụng, cần làm rõ:
+With multiple identities inside one application, clarify:
 
-1. Identity nào được khởi tạo bằng AppRole/Kubernetes/IAM hoặc phương thức workload tương đương?
-2. Token của identity đó gắn với namespace nào, có policy nào và TTL/renewal ra sao?
-3. Có cho phép một identity gọi API ở namespace cha/con hoặc cross-namespace theo cơ chế được quản trị cho phép hay không?
-4. Ai quyết định sử dụng identity nào cho một thao tác nghiệp vụ? Đây phải là logic server tin cậy, không lấy tùy ý từ tham số người dùng.
-5. Nếu một identity bị thu hồi, các chức năng khác có tiếp tục hoạt động theo đúng quy tắc phụ thuộc hay không?
+1. Which identity initializes via AppRole / Kubernetes / IAM or equivalent workload auth?
+2. Which namespace does each identity's token belong to, what policies does it carry, and what are its TTL/renewal rules?
+3. Is an identity permitted to call parent/child or cross-namespace APIs under administrator-approved rules?
+4. Who decides which identity a business operation uses? This must be trusted server logic, never chosen arbitrarily from user parameters.
+5. If one identity is revoked, should other features continue running per dependency rules?
 
-Danh tính cấp cho workload nên có quyền **nhỏ nhất đủ dùng**. Không dùng token `root`, token admin namespace hay token của người quản trị để đơn giản hóa ứng dụng.
+Workload identities must follow **least privilege**. Never use a `root` token, namespace admin token, or human operator token just to simplify application setup.
 
-## 3. Namespace: phạm vi cô lập của Vault Enterprise
+## 3. Namespace: Vault Enterprise Isolation Scope
 
-Vault Enterprise namespaces cung cấp không gian logic riêng cho secrets engines, auth methods, ACL policies, identity entities/groups và tokens. Namespace được xác định bằng `X-Vault-Namespace` hoặc bằng đường dẫn API đủ điều kiện; khi dùng Spring Vault, nên chọn một quy tắc nhất quán cho client.
+Vault Enterprise namespaces provide isolated logical spaces for secrets engines, auth methods, ACL policies, identity entities/groups, and tokens. A namespace is specified via `X-Vault-Namespace` or a fully qualified API path; with Spring Vault, pick one consistent convention for the client.
 
-Ví dụ HTTP request đến một mount KV trong namespace `commerce/`:
+Example HTTP request to a KV mount inside namespace `commerce/`:
 
 ```http
 GET /v1/config/data/app/runtime HTTP/1.1
@@ -88,7 +88,7 @@ X-Vault-Namespace: commerce
 X-Vault-Token: <token-of-order-api>
 ```
 
-Với namespace `finance/`, đường dẫn API có thể giống hệt:
+For namespace `finance/`, the API path can look identical:
 
 ```http
 GET /v1/config/data/app/runtime HTTP/1.1
@@ -97,48 +97,48 @@ X-Vault-Namespace: finance
 X-Vault-Token: <token-of-billing-reader>
 ```
 
-**Namespace không được suy ra tự động từ tên mount** `config`. Header hoặc full path quyết định nơi Vault định tuyến request. Khi có nested namespace, ví dụ `organization/commerce`, cần cung cấp đường dẫn namespace đầy đủ tương ứng với listener và chính sách triển khai.
+**Namespace is not automatically inferred from mount name** `config`. The header or full path determines where Vault routes the request. For nested namespaces such as `organization/commerce`, supply the full namespace path matching the listener and deployment policy.
 
-Các lưu ý thực tế:
+Practical notes:
 
-- **Vault Community** không cung cấp Enterprise namespaces; đừng cấu hình header namespace rồi kỳ vọng có cô lập tenant như Enterprise.
-- Với **HCP Vault Dedicated**, namespace quản trị trên cùng thường là `admin`, nên đường dẫn thực tế có thể là `admin/commerce`; không mặc định mọi cụm có top-level `root` giống Vault Enterprise tự quản.
-- Bên gọi phải có token/danh tính được cho phép trong ngữ cảnh namespace tương ứng. Cấu hình header đúng **không tự cấp quyền**.
-- Namespace có thể có auth mount `auth/kubernetes/` hoặc `auth/approle/` riêng; việc login cũng cần diễn ra ở đúng ngữ cảnh, không chỉ các request đọc secret sau khi đã login.
-- Một số endpoint `sys/` có giới hạn namespace, đặc biệt endpoint quản trị cấp cụm. Không dùng token ứng dụng để thử các thao tác quản trị đó.
+- **Vault Community** does not support Enterprise namespaces; do not configure a namespace header expecting Enterprise-grade tenant isolation.
+- On **HCP Vault Dedicated**, the top-level admin namespace is typically `admin`, so the effective path may be `admin/commerce`; never assume every cluster uses a top-level `root` like self-managed Vault Enterprise.
+- The caller must hold a token/identity authorized inside the target namespace. Setting the header correctly **does not grant permission**.
+- Namespaces may have their own `auth/kubernetes/` or `auth/approle/` mounts; login requests must also execute in the right namespace context, not only subsequent secret reads.
+- Certain `sys/` endpoints are namespace-restricted, especially cluster-wide administrative endpoints. Never use application tokens to attempt administrative operations.
 
-### Dùng CLI để kiểm chứng ngữ cảnh
+### Verifying Context with the CLI
 
-Giả sử namespace `commerce` và `finance` đã được tạo bởi đội vận hành, hai CLI session sử dụng danh tính thích hợp:
+Assuming operations has created namespaces `commerce` and `finance`, two CLI sessions using appropriate identities:
 
 ```bash
-# Đọc metadata namespace/mount trên môi trường Enterprise test.
+# Inspect namespace/mount metadata in an Enterprise test environment.
 VAULT_NAMESPACE=commerce vault secrets list
 VAULT_NAMESPACE=finance  vault secrets list
 
-# Hai mount cùng tên config có thể chứa dữ liệu khác nhau.
+# Two mounts with the same name "config" can hold different data.
 VAULT_NAMESPACE=commerce vault kv get -mount=config app/runtime
 VAULT_NAMESPACE=finance  vault kv get -mount=config app/runtime
 ```
 
-Các lệnh sẽ thành công **chỉ khi** token CLI có quyền tương ứng với namespace và đường dẫn. Không dùng kết quả của root token để kết luận workload cũng đọc được. Nếu login qua CLI với từng identity, phải kiểm tra token gắn với namespace mà lệnh thực sự gửi đến.
+These commands succeed **only if** the CLI token holds permissions for the corresponding namespace and path. Never use a root token's output to conclude that a workload can read the path. When logging in via CLI per identity, verify which namespace the token belongs to and where commands are sent.
 
-## 4. Mount: auth mount khác secrets engine mount
+## 4. Mount: Auth Mounts vs. Secrets Engine Mounts
 
-Trong Vault, mount là đường dẫn đăng ký một backend. Hai nhóm dễ bị nhầm:
+In Vault, a mount is the path where a backend is registered. Two categories are easily confused:
 
-| Loại mount | Ví dụ | API điển hình | Dùng để |
+| Mount type | Examples | Typical API | Used for |
 | --- | --- | --- | --- |
-| **Authentication** | `auth/kubernetes/`, `auth/approle-billing/` | `auth/kubernetes/login` | Xác thực workload, cấp Vault token. |
-| **KV v1** | `legacy-config/` | `legacy-config/app/runtime` | Lưu key/value không versioned. |
-| **KV v2** | `config/` | `config/data/app/runtime` | Quản lý các phiên bản secret; API đọc/ghi chứa `/data/`. |
-| **Transit** | `transit-pay/` | `transit-pay/encrypt/orders` | Mã hóa/giải mã mà Vault giữ vật liệu khóa. |
-| **PKI** | `pki-internal/` | `pki-internal/issue/order-service` | Cấp chứng chỉ từ role cấu hình. |
-| **Database** | `db-creds/` | `db-creds/creds/report-reader` | Cấp credential động kèm lease. |
+| **Authentication** | `auth/kubernetes/`, `auth/approle-billing/` | `auth/kubernetes/login` | Authenticating workloads and issuing Vault tokens. |
+| **KV v1** | `legacy-config/` | `legacy-config/app/runtime` | Storing unversioned key/value pairs. |
+| **KV v2** | `config/` | `config/data/app/runtime` | Versioned secrets; read/write APIs include `/data/`. |
+| **Transit** | `transit-pay/` | `transit-pay/encrypt/orders` | Encrypting/decrypting while Vault retains key material. |
+| **PKI** | `pki-internal/` | `pki-internal/issue/order-service` | Issuing certificates from a configured role. |
+| **Database** | `db-creds/` | `db-creds/creds/report-reader` | Issuing leased dynamic credentials. |
 
-Một tổ chức có thể dùng `config/` ở **hai namespace**, và `transit-pay/` trong một namespace. Cũng có thể có `config/` và `config-secondary/` trong cùng namespace; **mỗi mount là một backend logic độc lập**.
+An organization might have `config/` in **both namespaces** and `transit-pay/` in one namespace. A single namespace can also host `config/` and `config-secondary/`; **each mount is an independent logical backend**.
 
-Đặc biệt với KV v2:
+Specifically for KV v2:
 
 ```text
 CLI:       vault kv get -mount=config app/runtime
@@ -146,25 +146,25 @@ HTTP GET:  /v1/config/data/app/runtime
 Vault ACL: path "config/data/app/runtime" { capabilities = ["read"] }
 ```
 
-Khi dùng `opsForKeyValue("config", KeyValueBackend.KV_2)`, Spring Vault tự xử lý prefix `/data/` của KV v2. **Không truyền** `"config/data/app/runtime"` vào `get(...)` vì thư viện sẽ ghép path theo mount và API version.
+When using `opsForKeyValue("config", KeyValueBackend.KV_2)`, Spring Vault handles the KV v2 `/data/` prefix automatically. **Never pass** `"config/data/app/runtime"` into `get(...)`, because the library builds the path from the mount and API version.
 
-### Policy gắn với namespace và mount
+### Policies Scoped by Namespace and Mount
 
-Ví dụ policy dành cho identity `order-api` trong **namespace `commerce`**:
+Example policy for identity `order-api` in **namespace `commerce`**:
 
 ```hcl
-# Đọc duy nhất cấu hình của dịch vụ đơn hàng.
+# Read only the order service configuration.
 path "config/data/app/runtime" {
   capabilities = ["read"]
 }
 
-# Mã hóa dữ liệu bằng Transit; không có quyền quản trị khóa.
+# Encrypt data via Transit; no key administration rights.
 path "transit-pay/encrypt/orders" {
   capabilities = ["update"]
 }
 ```
 
-Policy của `billing-reader` trong **namespace `finance`**:
+Policy for `billing-reader` in **namespace `finance`**:
 
 ```hcl
 path "config/data/app/runtime" {
@@ -176,26 +176,26 @@ path "db-creds/creds/report-reader" {
 }
 ```
 
-Các đoạn HCL có thể chứa **cùng đường dẫn tương đối** nhưng thuộc hai namespace khác nhau. Chính sách thực tế cần được viết và gắn trong namespace đúng (hoặc theo mô hình chính sách cấp cha được quản trị cho phép). Không dùng wildcard kiểu `config/*` hoặc `secret/*` chỉ để giảm công định nghĩa.
+The HCL blocks can share **identical relative paths** while belonging to two different namespaces. Actual policies must be authored and attached in the right namespace (or under an admin-approved parent policy model). Never use wildcards like `config/*` or `secret/*` merely to save typing.
 
-## 5. Ánh xạ chức năng ứng dụng sang ngữ cảnh Vault
+## 5. Mapping Application Features to Vault Contexts
 
-Trước khi viết code, tạo bảng ánh xạ chỉ gồm giá trị cấu hình đáng tin cậy:
+Before writing code, build a mapping table using only trusted configuration values:
 
-| Chức năng | Vault namespace | Workload identity | Mount | Quyền được dùng |
+| Feature | Vault namespace | Workload identity | Mount | Effective permission |
 | --- | --- | --- | --- | --- |
-| Đọc cấu hình đơn hàng | `commerce` | `order-api` | `config` (KV v2) | `read config/data/app/runtime` |
-| Mã hóa tham chiếu đơn hàng | `commerce` | `order-api` | `transit-pay` | `update transit-pay/encrypt/orders` |
-| Đọc cấu hình báo cáo | `finance` | `billing-reader` | `config` (KV v2) | `read config/data/app/runtime` |
-| Lấy credential DB báo cáo | `finance` | `billing-reader` | `db-creds` | `read db-creds/creds/report-reader` |
+| Read order config | `commerce` | `order-api` | `config` (KV v2) | `read config/data/app/runtime` |
+| Encrypt order reference | `commerce` | `order-api` | `transit-pay` | `update transit-pay/encrypt/orders` |
+| Read reporting config | `finance` | `billing-reader` | `config` (KV v2) | `read config/data/app/runtime` |
+| Fetch reporting DB creds | `finance` | `billing-reader` | `db-creds` | `read db-creds/creds/report-reader` |
 
-Từ bảng này, một thao tác nghiệp vụ có thể chọn **ngữ cảnh cố định**: `orderService.readConfig()` dùng `ordersVault`, `billingService.readConfig()` dùng `billingVault`. Nếu sau này mở rộng tenant theo cơ chế động, cần registry được cấp phát và kiểm soát thay vì ghép namespace/mount từ request tùy ý.
+From this table, each business operation picks a **fixed context**: `orderService.readConfig()` uses `ordersVault`, while `billingService.readConfig()` uses `billingVault`. If dynamic tenants are added later, use a provisioned and audited registry rather than building namespaces/mounts from arbitrary request input.
 
-Việc chọn ngữ cảnh là **quyết định do server kiểm soát**. Người dùng không được gửi `"namespace": "finance"` để buộc ứng dụng dùng token của `billing-reader` nếu họ chỉ được quyền xem đơn hàng.
+Context selection is a **server-controlled decision**. A user must never be able to submit `"namespace": "finance"` to trick the application into using `billing-reader`'s token when they are only authorized to view orders.
 
-## 6. Tạo hai `VaultTemplate` độc lập trong Spring Vault 4.1
+## 6. Creating Two Independent `VaultTemplate` Beans in Spring Vault 4.1
 
-Ví dụ dưới đây sử dụng **Spring Vault 4.1+** với `VaultClient.builder().defaultNamespace(...)` và `VaultTemplate(VaultClient, ClientAuthentication)`. Để minh họa ngắn gọn, mỗi danh tính dùng **token thử nghiệm được cung cấp từ bên ngoài**. Trong hệ thống thật, hãy thay bằng AppRole/Kubernetes/IAM authentication theo workload và cấu hình session manager phù hợp.
+The example below uses **Spring Vault 4.1+** with `VaultClient.builder().defaultNamespace(...)` and `VaultTemplate(VaultClient, ClientAuthentication)`. For brevity, each identity uses an **externally provided test token**. In real systems, replace that with AppRole/Kubernetes/IAM workload authentication and an appropriate session manager.
 
 ```java
 import java.net.URI;
@@ -229,7 +229,7 @@ public class MultiVaultClientsConfiguration {
         return scopedTemplate(uri, namespace, token);
     }
 
-    // Helper chỉ phục vụ ví dụ integration test với token có sẵn.
+    // Helper strictly for integration test examples using pre-supplied tokens.
     private static VaultOperations scopedTemplate(
             URI uri, String namespace, String token) {
 
@@ -247,7 +247,7 @@ public class MultiVaultClientsConfiguration {
 }
 ```
 
-Cấu hình mẫu:
+Sample configuration:
 
 ```yaml
 app:
@@ -261,18 +261,18 @@ app:
       token: ${BILLING_VAULT_TOKEN}
 ```
 
-**Chỉ đặt các biến token này trong môi trường thử nghiệm hoặc secret source của môi trường chạy.** Không commit token hoặc đặt token thật trong `application.yml` của repository. Đây là mô hình minh họa để thấy rõ **hai identity và hai namespace**; ở production, việc dùng token tĩnh làm giảm khả năng rotation/renewal và có thể làm lộ credential.
+**Place these token variables only in test environments or runtime secret sources.** Never commit tokens or place real tokens into `application.yml` in a repository. This illustration highlights **two identities and two namespaces**; in production, static tokens limit rotation/renewal and increase credential exposure risk.
 
-Lợi ích của cấu hình trên:
+Benefits of this setup:
 
-1. Bean `ordersVault` luôn gửi `X-Vault-Namespace: commerce` với token được cấp cho identity `order-api`.
-2. Bean `billingVault` luôn gửi `X-Vault-Namespace: finance` với token được cấp cho identity `billing-reader`.
-3. Cả hai cùng endpoint nhưng **không chia sẻ cùng `SessionManager` hoặc token**.
-4. `VaultClient` có thể tái sử dụng giữa các thread cho cùng scope; không sửa default namespace trong lúc xử lý request.
+1. Bean `ordersVault` always sends `X-Vault-Namespace: commerce` with the token issued to identity `order-api`.
+2. Bean `billingVault` always sends `X-Vault-Namespace: finance` with the token issued to identity `billing-reader`.
+3. Both target the same endpoint while **sharing neither `SessionManager` nor token**.
+4. `VaultClient` can be reused across threads within its scope; never mutate its default namespace while handling requests.
 
-Lưu ý: `VaultClient`/builder API trên thuộc **Spring Vault 4.1+**. Nếu dự án đang dùng Spring Vault 3.x, cần dùng cơ chế tạo `RestTemplate`/client với namespace header của phiên bản đó, hoặc cấu hình Spring Cloud Vault cho **một default namespace**. Không sao chép thẳng API 4.1 vào dự án 3.x khi chưa đối chiếu phiên bản thực tế.
+Note: the `VaultClient`/builder API above is from **Spring Vault 4.1+**. If a project uses Spring Vault 3.x, use that version's `RestTemplate`/client namespace-header configuration, or configure Spring Cloud Vault for a **single default namespace**. Do not copy 4.1 APIs straight into a 3.x project without checking the actual version.
 
-### Đọc KV v2 qua bean có tên rõ ràng
+### Reading KV v2 Through Explicitly Named Beans
 
 ```java
 import java.util.Map;
@@ -319,13 +319,13 @@ public class ApplicationSecretReaders {
 }
 ```
 
-`get("app/runtime")` là **đường dẫn tương đối bên trong mount**. Cùng biểu thức Java nhưng khác `VaultOperations` sẽ đọc hai secret riêng vì namespace và token khác nhau. Khi nhận giá trị từ Vault, validate schema dữ liệu trước khi dùng, không log response hoặc trường chứa mật khẩu/API key.
+`get("app/runtime")` is a **relative path inside the mount**. The exact same Java expression targeting a different `VaultOperations` reads a separate secret because the namespace and token differ. Validate returned schema fields before use, and never log the response or password/API key fields.
 
-Nếu cả hai loại dữ liệu nằm **trong cùng một namespace và identity**, có thể tái sử dụng cùng `VaultOperations` nhưng chọn mount khác qua `opsForKeyValue("config-a", KV_2)` và `opsForKeyValue("config-b", KV_2)`. Chỉ cần nhiều client khi phạm vi danh tính/namespace/lifecycle thực sự khác nhau.
+If both datasets reside **in the same namespace and under the same identity**, you can reuse one `VaultOperations` and simply vary the mount via `opsForKeyValue("config-a", KV_2)` and `opsForKeyValue("config-b", KV_2)`. Multiple clients are only needed when identity, namespace, or session lifecycle truly differ.
 
-## 7. Kết hợp nhiều secrets engine trong cùng namespace
+## 7. Combining Multiple Secrets Engines in the Same Namespace
 
-Ví dụ một identity tại namespace `commerce` được dùng để đọc KV và gọi Transit qua hai mount riêng:
+Example where an identity in namespace `commerce` reads KV and calls Transit across two mounts:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -363,46 +363,46 @@ public class OrderReferenceEncryption {
 }
 ```
 
-Cần phân biệt rõ **mount path** và **key name**: trong `transit-pay/encrypt/orders`, `transit-pay` là mount, `orders` là tên key. Tương tự, `pki-internal/issue/order-service` gồm mount `pki-internal` và role `order-service`. Không đặt tên key, role hoặc mount tùy ý từ input client chưa qua danh sách cho phép.
+Clearly distinguish **mount path** from **key name**: in `transit-pay/encrypt/orders`, `transit-pay` is the mount and `orders` is the key name. Similarly, `pki-internal/issue/order-service` consists of mount `pki-internal` and role `order-service`. Never construct key names, roles, or mounts from unvalidated client input outside an allowlist.
 
-Spring Vault có typed API để giảm việc tự nối path (`opsForTransit("transit-pay")`, `opsForPki("pki-internal")`, `opsForKeyValue("config", KV_2)`). Ví dụ `write` trực tiếp ở trên chủ ý làm rõ request HTTP tương ứng. Transit nhận plaintext dạng Base64 và Vault giữ vật liệu khóa; bí mật nghiệp vụ vẫn phải được bảo vệ trong bộ nhớ và trong log.
+Spring Vault offers typed APIs to avoid manual path concatenation (`opsForTransit("transit-pay")`, `opsForPki("pki-internal")`, `opsForKeyValue("config", KV_2)`). Direct `write` above intentionally highlights the underlying HTTP request. Transit expects Base64-encoded plaintext while Vault retains key material; business secrets must still be protected in memory and logs.
 
-## 8. Quản lý `ClientAuthentication` và vòng đời token cho từng scope
+## 8. Managing `ClientAuthentication` and Token Lifecycles per Scope
 
-Ví dụ token tĩnh ở mục 6 chỉ thích hợp làm **test fixture**. Với workload thật, mỗi scope nên có chiến lược xác thực và quản lý token riêng:
+Static tokens in Section 6 are strictly **test fixtures**. For real workloads, each scope should have its own authentication and token management strategy:
 
-- **Kubernetes auth:** ràng buộc role với service account, namespace Kubernetes và audience phù hợp. Kubernetes namespace **không phải** Vault Enterprise namespace.
-- **AppRole:** dành cho workload có quy trình cấp RoleID/SecretID; bảo vệ SecretID, có thể dùng response wrapping để bàn giao.
-- **Cloud IAM/AWS/GCP/Azure:** tận dụng danh tính được cấp bởi nền tảng, giảm nhu cầu phân phát token Vault có sẵn.
-- **Vault Agent:** có thể xử lý authentication/token refresh cho workload, nhưng phải đánh giá mô hình agent khi một process cần hai identity khác nhau.
+- **Kubernetes auth:** bind roles to the appropriate service account, Kubernetes namespace, and audience. A Kubernetes namespace is **not** a Vault Enterprise namespace.
+- **AppRole:** for workloads with provisioned RoleID/SecretID pipelines; protect SecretID and consider response wrapping for delivery.
+- **Cloud IAM (AWS/GCP/Azure):** leverage platform-issued identities, eliminating static Vault tokens.
+- **Vault Agent:** can handle workload authentication and token renewal, though you must evaluate agent topology if one process requires two distinct identities.
 
-Spring Vault có `ClientAuthentication` và `SessionManager`. Với token renewable, `LifecycleAwareSessionManager` có thể gia hạn token; khi không thể gia hạn, cần quy trình login lại. **Mỗi identity phải có session lifecycle riêng** để tránh một token được tái sử dụng cho nhiều namespace/role. Không dùng chung một biến toàn cục kiểu `currentVaultToken` rồi thay đổi nó theo request.
+Spring Vault provides `ClientAuthentication` and `SessionManager`. For renewable tokens, `LifecycleAwareSessionManager` renews tokens and handles re-login when renewal is no longer possible. **Each identity must have its own session lifecycle** so a single token is never reused across multiple namespaces or roles. Never store a shared mutable global like `currentVaultToken` and swap it per request.
 
-Khi một AppRole/k8s auth mount nằm trong namespace khác, **login request cũng phải dùng namespace và auth path đúng**, trước khi VaultTemplate sử dụng token mới cấp cho các request tiếp theo. Với `VaultClient.builder().defaultNamespace(...)`, namespace mặc định áp dụng cho request đi qua client được tạo. Nếu authentication implementation tạo HTTP client riêng, phải cấu hình cùng namespace cho kênh login, không giả định mọi implementation kế thừa header từ `VaultTemplate`.
+When an AppRole or Kubernetes auth mount resides in another namespace, **the login request itself must also target the right namespace and auth path** before `VaultTemplate` uses the issued token for subsequent calls. With `VaultClient.builder().defaultNamespace(...)`, the default namespace applies to requests sent through that built client. If an authentication implementation creates its own HTTP client, configure the same namespace on the login channel as well—do not assume every implementation inherits headers from `VaultTemplate`.
 
-**Lease động** từ database/PKI cũng cần theo dõi phạm vi: `lease_id`, namespace, danh tính và mount phát hành. Nếu dùng `SecretLeaseContainer` hoặc bộ phận tự quản lý lease, nên sở hữu instance/lifecycle theo scope, tránh renew/revoke nhầm lease của namespace khác. Khóa quản lý cache có thể là tổ hợp `(endpoint, namespace, identity, mount, path)` thay vì chỉ `path`.
+**Dynamic leases** from database or PKI engines also require scope tracking: `lease_id`, namespace, identity, and issuing mount. If using `SecretLeaseContainer` or custom lease tracking, own separate instances/lifecycles per scope so you never renew or revoke a lease belonging to another namespace. Cache/tracking keys can be scoped by `(endpoint, namespace, identity, mount, path)` rather than `path` alone.
 
-## 9. Router ngữ cảnh: khóa chặt quyền chọn identity
+## 9. Context Router: Locking Down Identity Selection
 
-Một thiết kế gây rủi ro là controller nhận trực tiếp:
+A dangerous anti-pattern is a controller directly accepting:
 
 ```java
-// Không sử dụng cách này:
+// Never do this:
 // clientSuppliedNamespace + clientSuppliedMount + clientSuppliedKey
-//   → chọn một token quyền cao rồi gọi Vault.
+//   → selects a privileged token and calls Vault.
 ```
 
-Người dùng có thể sửa `namespace` hoặc `mount` để ứng dụng trở thành *confused deputy*: ứng dụng có quyền đọc nhiều miền, rồi thực hiện một thao tác trái phép thay mặt người gọi ít quyền.
+A caller could alter `namespace` or `mount`, turning the application into a *confused deputy*: the application holds permissions across multiple domains and performs unauthorized operations on behalf of a lower-privileged caller.
 
-Một cách an toàn hơn là lập bản đồ nghiệp vụ với các giá trị cố định:
+A safer pattern maps business actions to fixed configurations:
 
-Dùng enum hoặc registry chỉ có scope được provision trước; vẫn phải kiểm tra quyền của principal trước khi dùng scope đó.
+Use an enum or registry containing only pre-provisioned scopes, while still checking principal authorization before using any scope.
 
-Với mô hình đa tenant số lượng lớn, một registry có thể ánh xạ **tenant đã xác thực** sang context Vault đã provisioned. Registry cần có danh sách cho phép, vòng đời cập nhật, audit và giới hạn số client/session được tạo. Tránh tạo một `VaultTemplate` mới cho từng request vì sẽ gây bùng nổ session, socket, token và tác vụ renewal.
+In large multi-tenant systems, a registry can map an **authenticated tenant** to a provisioned Vault context. That registry needs an allowlist, update lifecycle, auditing, and caps on created clients/sessions. Avoid creating a brand-new `VaultTemplate` per request, as that causes explosion of sessions, sockets, tokens, and renewal tasks.
 
-## 10. Spring Cloud Vault và nhiều namespace: giới hạn của cấu hình mặc định
+## 10. Spring Cloud Vault and Multiple Namespaces: Limits of Default Configuration
 
-Nếu sử dụng **Spring Cloud Vault Config** để tải `PropertySource` khi ứng dụng khởi động, tùy chọn:
+When using **Spring Cloud Vault Config** to load `PropertySource` values at startup, setting:
 
 ```yaml
 spring:
@@ -411,28 +411,28 @@ spring:
       namespace: commerce
 ```
 
-sẽ cấu hình header `X-Vault-Namespace` cho các request được Spring Cloud Vault quản lý trong **ngữ cảnh mặc định**. Điều này phù hợp khi một ứng dụng dùng **một** namespace chính.
+configures the `X-Vault-Namespace` header for requests managed by Spring Cloud Vault in the **default context**. This works cleanly when an application operates within **one** primary namespace.
 
-Để vừa tải cấu hình ở `commerce`, vừa đọc tài nguyên runtime ở `finance`, cần thiết kế **client runtime thứ hai** với namespace/auth riêng như phần 6, hoặc tách dịch vụ nếu chính sách yêu cầu. Đừng giả định chỉ khai báo hai khóa `spring.cloud.vault.namespace` hoặc thay property này trong lúc chạy sẽ tự sinh hai phiên xác thực độc lập.
+To both load startup config from `commerce` and read runtime resources from `finance`, build a **second runtime client** with its own namespace and authentication as shown in Section 6—or split into separate services if policy dictates. Never assume declaring two `spring.cloud.vault.namespace` entries or mutating the property at runtime automatically spawns two independent auth sessions.
 
-Spring Cloud Vault hỗ trợ nhiều secret backend/mount cho cấu hình, nhưng đó vẫn là vấn đề khác với nhiều identity. Mỗi backend mount được đọc bằng danh tính mà Spring Cloud Vault sử dụng; thêm backend **không tạo một workload identity mới**.
+Spring Cloud Vault supports multiple configuration secret backends/mounts, which is separate from multiple identities. Every backend mount is read using Spring Cloud Vault's configured identity; adding another backend **does not create a new workload identity**.
 
-## 11. Bảng lỗi phổ biến và cách xác minh
+## 11. Common Errors and How to Verify
 
-| Triệu chứng | Kiểm tra | Cách xử lý |
+| Symptom | Check | Fix |
 | --- | --- | --- |
-| 403 trên KV/Transit | Token, policy, method và namespace đúng chưa? | Thu hẹp/sửa ACL tại scope phù hợp; không thêm quyền wildcard. |
-| 404 dù secret tồn tại | Có nhầm namespace, mount, KV v1/v2 hoặc path? | Đối chiếu API path và metadata mount. |
-| Login bị từ chối | Auth mount, role và namespace của **request login**? | Sửa kênh authentication tương ứng, không đổi token scope khác. |
-| Token/lease hết hạn | SessionManager riêng còn renew/re-login được không? | Theo dõi lifecycle và thu hồi đúng scope. |
-| Một client đọc dữ liệu miền khác | Có token quyền rộng hoặc router cho client chọn scope? | Giới hạn ACL, sửa quyền nghiệp vụ và thử lại bằng workload token. |
-| Timeout/5xx | Mạng, Vault cluster hay proxy? | Retry có giới hạn; không nhầm với lỗi quyền. |
+| 403 on KV/Transit | Are token, policy, HTTP method, and namespace all right? | Tighten/fix ACL in the proper scope; never add wildcard rights. |
+| 404 even though secret exists | Wrong namespace, mount, KV v1/v2, or path? | Cross-check API path and mount metadata. |
+| Login rejected | Auth mount, role, and namespace of the **login request**? | Fix the authentication channel; do not swap in another scope's token. |
+| Token/lease expired | Can the scope's `SessionManager` still renew/re-login? | Monitor lifecycle and revoke in the matching scope. |
+| One client reads another domain's data | Overly broad token or router letting clients choose scope? | Restrict ACLs, enforce business authorization, re-test with workload token. |
+| Timeout / 5xx | Network, Vault cluster, or proxy? | Bounded retries; do not confuse with permission failures. |
 
-Đặt alias scope trong log và trace, không ghi token hoặc nội dung secret. Khi kiểm thử truy cập chéo, phải có positive control cho cả hai identity để tránh coi lỗi mạng/auth là bằng chứng cách ly.
+Log and trace a non-sensitive `scope_alias`, never tokens or secret contents. When testing cross-domain denial, include positive controls for both identities so a network or auth failure isn't mistaken for isolation.
 
-## 12. Kiểm thử tích hợp bằng Vault thật
+## 12. Integration Testing Against a Real Vault
 
-Với Vault Enterprise/HCP test có namespace `commerce`, `finance`, hai identity và KV mount `config` ở mỗi miền, tạo dữ liệu **giả** khác nhau:
+Against a test Vault Enterprise/HCP instance with `commerce` and `finance` namespaces, two identities, and a `config` KV mount in each, seed distinct **dummy** data:
 
 ```bash
 VAULT_NAMESPACE=commerce vault kv put -mount=config app/runtime \
@@ -442,24 +442,24 @@ VAULT_NAMESPACE=finance vault kv put -mount=config app/runtime \
   db-host=billing-db.test
 ```
 
-Sau đó dùng **token của từng workload**, không dùng token quản trị, chạy ma trận:
+Then run the matrix using **each workload's own token** (never an admin token):
 
-| Mã test | Hành động | Kỳ vọng |
+| Test ID | Action | Expected |
 | --- | --- | --- |
-| M01 | `ordersVault` đọc `config/app/runtime` | Nhận `orders-db.test`. |
-| M02 | `billingVault` đọc cùng path | Nhận `billing-db.test`. |
-| M03 | `ordersVault` đọc path bị cấm trong `commerce` | Bị từ chối quyền; không nhận secret. |
-| M04 | Dùng token orders để gọi namespace `finance` | Bị từ chối theo policy/namespace setup; tuyệt đối không nhận dữ liệu finance. |
-| M05 | Gọi KV v2 bằng raw path thiếu `/data/` | Thất bại hoặc khác endpoint mong đợi; không coi là lỗi Vault toàn cục. |
-| M06 | Dùng đúng `ordersVault` nhưng sai Transit mount | Thất bại có phân loại rõ. |
-| M07 | Thu hồi hoặc hết hạn token billing | Orders vẫn hoạt động; billing báo lỗi đúng scope. |
-| M08 | Làm mất kết nối Vault cho một client | Không ghi đè token/namespace của client còn lại. |
-| M09 | Khởi động lại ứng dụng | Hai client nhận đúng token/session và namespace trước khi dùng. |
-| M10 | Principal thiếu quyền chọn BILLING_CONFIG | Ứng dụng từ chối **trước** khi gọi Vault. |
-| M11 | Mount `config` ở hai namespace cùng tên | Không trộn cache, path, dữ liệu hoặc audit. |
-| M12 | Lease động được cấp và revoke đúng scope | Không renew/revoke nhầm lease của miền khác. |
+| M01 | `ordersVault` reads `config/app/runtime` | Receives `orders-db.test`. |
+| M02 | `billingVault` reads the same path | Receives `billing-db.test`. |
+| M03 | `ordersVault` reads a forbidden path in `commerce` | Permission denied; receives no secret. |
+| M04 | Use orders token to call `finance` namespace | Rejected by policy/namespace setup; strictly no finance data. |
+| M05 | Call KV v2 using raw path without `/data/` | Fails or hits unexpected endpoint; not treated as global Vault error. |
+| M06 | Valid `ordersVault` with wrong Transit mount | Fails with clear classification. |
+| M07 | Revoke or expire billing token | Orders keeps working; billing reports scoped error. |
+| M08 | Interrupt Vault connectivity for one client | Never overwrites the other client's token/namespace. |
+| M09 | Restart application | Both clients initialize with proper token/session and namespace before use. |
+| M10 | Principal lacks permission to choose `BILLING_CONFIG` | Application rejects **before** calling Vault. |
+| M11 | Same-named `config` mount in two namespaces | No mixing of caches, paths, data, or audit trails. |
+| M12 | Dynamic lease issued and revoked in proper scope | Never renews/revokes the other domain's lease. |
 
-Một JUnit 5 integration test đơn giản, giả sử các bean đã được cấu hình như mục 6 và dữ liệu giả đã được chuẩn bị:
+A simple JUnit 5 integration test assuming beans are configured as in Section 6 and dummy data is seeded:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -485,26 +485,26 @@ class MultiVaultScopeIntegrationTest {
 }
 ```
 
-Test trên **chưa đủ** để chứng minh ACL từ chối truy cập chéo; cần bổ sung test âm bằng token orders trên namespace finance, đồng thời dùng positive control riêng cho finance. Nếu request âm ném exception vì timeout/403 do auth sai/cluster down, không được báo pass cho đặc tính cô lập namespace.
+The test above **is not sufficient** to prove ACLs deny cross-namespace access; add negative tests using the orders token against the finance namespace along with a separate positive control for finance. If a negative test fails due to timeout or broken auth/cluster downtime, never report namespace isolation as passing.
 
-Với **Vault Community**, thực hiện các bài test **nhiều mount/nhiều danh tính trong cùng namespace** và bỏ các test yêu cầu Enterprise namespaces. Không giả lập namespace bằng cách thêm chuỗi `"finance/"` vào secret path rồi kết luận đã kiểm thử isolation của Vault Enterprise.
+On **Vault Community**, run tests for **multiple mounts and multiple identities within one namespace** and skip Enterprise-namespace tests. Never simulate namespaces by prepending `"finance/"` to a secret path and claiming Vault Enterprise isolation is tested.
 
-## 13. Quan sát, vận hành và chiến lược thay đổi
+## 13. Observability, Operations, and Migration Strategy
 
-Theo dõi login/renewal, TTL token và lease, latency, lỗi 403/404 theo `scope_alias` và backend. Dùng nhãn không nhạy cảm; không ghi token, SecretID, plaintext hay ciphertext.
+Monitor login/renewal, token and lease TTLs, latency, and 403/404 errors by `scope_alias` and backend. Use non-sensitive labels; never record tokens, SecretIDs, plaintext, or ciphertext.
 
-Khi chuyển sang namespace/mount mới, provision auth role và ACL trước, kiểm thử bằng token workload, chuyển dữ liệu theo backend, rồi cập nhật mapping cố định. Thu hồi quyền cũ sau xác minh. **Không fallback âm thầm** về namespace cũ vì sẽ che giấu lỗi migration hoặc phá vỡ phân quyền.
+When migrating to a new namespace or mount, provision auth roles and ACLs first, test with workload tokens, migrate backend data, then update fixed mappings. Revoke old permissions after verification. **Never silently fall back** to the old namespace, as that hides migration bugs and breaks authorization boundaries.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Identity** quyết định quyền; **namespace** định vị miền logic; **mount** định vị backend.
-- Dùng `VaultTemplate`/session riêng theo scope; kiểm tra quyền ở ứng dụng và Vault ACL.
-- KV v2 có prefix HTTP `/data/`; `opsForKeyValue("config", KV_2)` tự xử lý prefix. Namespace thực sự cần Vault Enterprise/HCP Dedicated.
-- Kiểm thử truy cập chéo bằng workload token và quản lý vòng đời token/lease.
+- **Identity** determines permissions; **namespace** selects the logical domain; **mount** selects the backend.
+- Maintain separate `VaultTemplate`/sessions per scope; enforce authorization in both the application and Vault ACLs.
+- KV v2 uses the `/data/` HTTP prefix; `opsForKeyValue("config", KV_2)` handles it automatically. Real namespaces require Vault Enterprise/HCP Dedicated.
+- Test cross-domain access with workload tokens and manage token/lease lifecycles per scope.
 
-## Tài liệu tham khảo
+## References
 
-- HashiCorp Vault — [Namespaces](https://developer.hashicorp.com/vault/docs/enterprise/namespaces) và [Best practices for namespaces and mount paths](https://developer.hashicorp.com/vault/docs/enterprise/namespaces/namespace-structure).
-- HashiCorp Vault — [HTTP API](https://developer.hashicorp.com/vault/api-docs), [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2) và [Policies](https://developer.hashicorp.com/vault/docs/concepts/policies).
-- Spring Vault — [Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html), [VaultTemplate API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html) và [Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
+- HashiCorp Vault — [Namespaces](https://developer.hashicorp.com/vault/docs/enterprise/namespaces) and [Best practices for namespaces and mount paths](https://developer.hashicorp.com/vault/docs/enterprise/namespaces/namespace-structure).
+- HashiCorp Vault — [HTTP API](https://developer.hashicorp.com/vault/api-docs), [KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2), and [Policies](https://developer.hashicorp.com/vault/docs/concepts/policies).
+- Spring Vault — [Vault Client Access](https://docs.spring.io/spring-vault/reference/vault/vault-client.html), [VaultTemplate API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html), and [Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 - Spring Cloud Vault — [Enterprise namespace configuration](https://docs.spring.io/spring-cloud-vault/docs/current/reference/html/index.html#vault.enterprise-namespace-support).

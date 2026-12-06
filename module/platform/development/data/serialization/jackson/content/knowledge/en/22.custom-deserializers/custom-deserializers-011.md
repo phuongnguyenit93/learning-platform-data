@@ -1,25 +1,25 @@
-# Bảo toàn bất biến và giới hạn dữ liệu khi tạo đối tượng
+# Preserving Invariants and Data Limits When Constructing Objects
 
-Một deserializer không chỉ chuyển JSON thành object Java. Nó còn là ranh giới nơi dữ liệu bên ngoài đi vào mô hình của ứng dụng. Nếu deserializer tạo ra object thiếu trường bắt buộc, chứa số âm ở nơi chỉ cho phép số dương, có collection quá lớn hoặc phá vỡ quan hệ giữa các thuộc tính, lỗi có thể lan sâu vào service và database trước khi được phát hiện.
+A deserializer does more than turn JSON into a Java object. It is also the boundary where external data enters the application's model. If a deserializer produces an object missing required fields, containing negative numbers where only positive numbers are allowed, holding an oversized collection, or breaking relationships between attributes, the error can propagate deep into services and databases before being detected.
 
-Với Jackson, có thể dùng custom JsonDeserializer để kiểm soát quá trình đọc token, kiểm tra dữ liệu và chỉ tạo object sau khi đã xác nhận các điều kiện cần thiết. Tuy nhiên, bất biến quan trọng vẫn nên được bảo vệ ở constructor hoặc factory của domain model. Cách này bảo đảm object hợp lệ dù nó được tạo từ JSON, từ code Java khác hay từ một nguồn dữ liệu khác.
+With Jackson, a custom JsonDeserializer can control token reading, validate data, and construct the object only after verifying required conditions. However, important invariants should still be enforced in the domain model's constructor or factory. This guarantees the object stays valid whether created from JSON, from other Java code, or from another data source.
 
-Một thiết kế tốt kết hợp nhiều lớp bảo vệ: giới hạn kích thước request ở HTTP boundary, giới hạn độ sâu và độ dài token ở Jackson Core, giới hạn số phần tử và quan hệ dữ liệu trong custom deserializer, rồi xác nhận bất biến cuối cùng ở constructor/domain layer. Không nên chỉ dựa vào một lớp duy nhất để ngăn payload lớn hoặc dữ liệu sai.
+A solid design combines multiple layers of defense: request size limits at the HTTP boundary, depth and token-length limits in Jackson Core, element counts and cross-field constraints in the custom deserializer, and final invariant enforcement in the constructor/domain layer. Never rely on a single layer to block oversized payloads or invalid data.
 
-## 1. Bất biến của object là gì?
+## 1. What Is an Object Invariant?
 
-Bất biến (invariant) là điều kiện phải luôn đúng đối với một object ở trạng thái hợp lệ. Nó có thể là điều kiện trên một thuộc tính hoặc quan hệ giữa nhiều thuộc tính.
+An invariant is a condition that must always hold true for an object in a valid state. It can be a condition on a single attribute or a relationship across multiple attributes.
 
-Ví dụ với một đơn hàng:
+For example, for an order:
 
-- Mã đơn hàng phải có giá trị và không vượt quá độ dài cho phép.
-- Danh sách mặt hàng không được null hoặc rỗng.
-- Mỗi mặt hàng phải có mã SKU hợp lệ.
-- Số lượng của mỗi mặt hàng phải lớn hơn 0 và không vượt quá giới hạn nghiệp vụ.
-- Tổng số đơn vị hàng không được vượt ngưỡng cho phép.
-- Không được có hai mặt hàng trùng khóa nếu contract yêu cầu SKU duy nhất.
+- Order ID must have a value and not exceed the allowed length.
+- Item list must not be null or empty.
+- Each item must have a valid SKU.
+- Quantity of each item must be greater than 0 and not exceed business limits.
+- Total number of units must not exceed the allowed threshold.
+- Two items cannot share the same key if the contract requires unique SKUs.
 
-Các điều kiện này khác với việc JSON có cú pháp hợp lệ. Payload sau là JSON hợp lệ:
+These conditions differ from JSON being syntactically valid. The following payload is valid JSON:
 
 ```json
 {
@@ -30,27 +30,27 @@ Các điều kiện này khác với việc JSON có cú pháp hợp lệ. Paylo
 }
 ```
 
-Nhưng nó không thể tạo thành một đơn hàng hợp lệ. JSON parser chỉ xác nhận cấu trúc và token; domain model mới biết các điều kiện nghiệp vụ.
+Yet it cannot produce a valid order. The JSON parser only validates syntax and tokens; the domain model knows the business conditions.
 
-### 1.1. Phân loại điều kiện cần bảo vệ
+### 1.1. Classifying Conditions to Enforce
 
-| Nhóm | Ví dụ | Nơi kiểm tra phù hợp |
+| Category | Example | Appropriate Check Layer |
 |---|---|---|
-| Cấu trúc | Root phải là object; items phải là array | Deserializer/parser |
-| Presence | orderId và items phải xuất hiện | Deserializer hoặc creator validation |
-| Kiểu dữ liệu | quantity phải là integer | Deserializer/databinding |
-| Giới hạn | SKU tối đa 32 ký tự; tối đa 100 item | Parser/deserializer và domain constructor |
-| Quan hệ | Tổng quantity không vượt 10.000 | Domain constructor/factory |
-| Nghiệp vụ | Trạng thái đơn chỉ được chuyển theo quy tắc cho phép | Service/domain method |
-| Tài nguyên | Request body tối đa một số byte; nesting không quá sâu | HTTP server và Jackson Core |
+| Structure | Root must be an object; items must be an array | Deserializer/parser |
+| Presence | orderId and items must appear | Deserializer or creator validation |
+| Data type | quantity must be an integer | Deserializer/databinding |
+| Limits | SKU max 32 chars; max 100 items | Parser/deserializer and domain constructor |
+| Relationships | Total quantity must not exceed 10,000 | Domain constructor/factory |
+| Business rules | Order status can only transition by allowed rules | Service/domain method |
+| Resources | Max request body bytes; bounded nesting depth | HTTP server and Jackson Core |
 
-Đặt validation đúng tầng giúp thông báo lỗi rõ ràng và tránh để dữ liệu sai đi vào phần còn lại của hệ thống.
+Placing validation in the right layer keeps error messages clear and stops invalid data from entering the rest of the system.
 
-## 2. Bảo vệ bất biến ở constructor hoặc factory
+## 2. Enforcing Invariants in Constructors or Factories
 
-Custom deserializer có thể kiểm tra trước khi tạo object, nhưng không nên là nơi duy nhất bảo vệ domain invariant. Một service khác có thể gọi constructor trực tiếp mà không đi qua Jackson.
+A custom deserializer can validate before creating an object, yet it should not be the only place enforcing domain invariants. Another service might call the constructor directly without going through Jackson.
 
-Ví dụ dùng Java record:
+Example using a Java record:
 
 ```java
 public record OrderItem(String sku, int quantity) {
@@ -71,9 +71,9 @@ public record OrderItem(String sku, int quantity) {
 }
 ```
 
-Constructor compact của record xác nhận điều kiện trước khi object được tạo. Việc chuẩn hóa sku bằng trim() được thực hiện có chủ đích; nếu contract yêu cầu giữ nguyên khoảng trắng thì không nên tự chuẩn hóa.
+The record's compact constructor validates conditions before the object is created. Normalizing sku with trim() is done intentionally; if the contract requires preserving whitespace, do not normalize automatically.
 
-Đơn hàng:
+Order:
 
 ```java
 public record OrderCommand(String orderId, List<OrderItem> items) {
@@ -114,29 +114,29 @@ public record OrderCommand(String orderId, List<OrderItem> items) {
 }
 ```
 
-List.copyOf tạo snapshot không thể sửa qua reference được trả ra và từ chối phần tử null. Vì thế object không bị thay đổi bất ngờ nếu caller sửa list ban đầu sau khi tạo đơn hàng.
+List.copyOf creates an unmodifiable snapshot from the returned reference and rejects null elements. Consequently, the object cannot change unexpectedly if the caller mutates the original list after creating the order.
 
-Với Java class thông thường, áp dụng nguyên tắc tương tự trong constructor hoặc static factory. Không để object ở trạng thái nửa hợp lệ rồi yêu cầu mọi caller nhớ gọi một phương thức validate() sau đó.
+For regular Java classes, apply the same principle in constructors or static factories. Never leave an object in a half-valid state and expect every caller to remember to call a validate() method afterward.
 
-## 3. Vì sao cần custom deserializer?
+## 3. Why Use a Custom Deserializer?
 
-Jackson có thể deserialize nhiều model qua constructor, record creator hoặc setter mà không cần custom code. Nên ưu tiên databinding thông thường khi mapping đơn giản và các annotation/validation hiện có đủ diễn tả contract.
+Jackson can deserialize many models via constructors, record creators, or setters without custom code. Prefer standard databinding when mapping is simple and existing annotations/validation express the contract clearly.
 
-Custom JsonDeserializer hữu ích khi cần:
+A custom JsonDeserializer is useful when you need to:
 
-- Đọc dữ liệu theo luồng và giới hạn số phần tử trước khi tạo collection lớn.
-- Phân biệt field bị thiếu, explicit null và giá trị rỗng.
-- Kiểm tra duplicate property.
-- Kiểm tra kiểu token chính xác, không chấp nhận coercion ngoài ý muốn.
-- Kiểm tra quan hệ giữa nhiều field trước khi gọi constructor.
-- Chuyển đổi một schema JSON đặc biệt thành domain object bất biến.
-- Trả lỗi mapping tại ranh giới JSON với thông tin field phù hợp.
+- Stream data and cap element counts before allocating large collections.
+- Distinguish missing fields, explicit null, and empty values.
+- Check for duplicate properties.
+- Enforce exact token types without unintended coercion.
+- Check relationships across multiple fields before calling the constructor.
+- Convert a specialized JSON schema into an immutable domain object.
+- Return mapping errors at the JSON boundary with relevant field information.
 
-Không nên viết custom deserializer chỉ để thay thế một mapping đơn giản mà JsonCreator, record constructor hoặc Bean Validation đã xử lý rõ ràng. Custom code có nhiều trách nhiệm hơn: theo dõi token, xử lý null, field lạ, lỗi cú pháp, giới hạn và trạng thái parser.
+Do not write a custom deserializer solely to replace simple mapping that JsonCreator, record constructors, or Bean Validation already handle cleanly. Custom code carries extra responsibilities: tracking tokens, handling nulls, unknown fields, syntax errors, limits, and parser state.
 
-## 4. Mẫu custom deserializer đọc object theo token
+## 4. Custom Deserializer Pattern Reading an Object Token by Token
 
-Giả sử request có dạng:
+Suppose a request has the shape:
 
 ```json
 {
@@ -148,19 +148,19 @@ Giả sử request có dạng:
 }
 ```
 
-Deserializer cần:
+The deserializer needs to:
 
-1. Xác nhận root là object.
-2. Đọc property theo tên, không phụ thuộc thứ tự.
-3. Từ chối field bắt buộc bị thiếu hoặc null.
-4. Giới hạn số phần tử trước khi thêm vào list.
-5. Kiểm tra token type và range trước khi chuyển thành kiểu Java.
-6. Chỉ tạo OrderCommand sau khi object đã đọc xong.
-7. Để constructor domain kiểm tra lại bất biến tổng thể.
+1. Verify the root is an object.
+2. Read properties by name regardless of order.
+3. Reject missing or null required fields.
+4. Cap element counts before adding to the list.
+5. Check token types and ranges before converting to Java types.
+6. Construct OrderCommand only after finishing reading the object.
+7. Let the domain constructor re-verify overall invariants.
 
-### 4.1. Custom deserializer
+### 4.1. Custom Deserializer
 
-Ví dụ dưới đây xử lý cả OrderCommand và OrderItem trong cùng một class để có thể kiểm soát số phần tử trước khi tạo từng item:
+The example below handles both OrderCommand and OrderItem in the same class so element limits can be enforced before constructing each item:
 
 ```java
 public final class OrderCommandDeserializer
@@ -386,13 +386,13 @@ public final class OrderCommandDeserializer
 }
 ```
 
-Deserializer xác nhận các field bắt buộc xuất hiện đúng một lần. Nó không chấp nhận quantity là chuỗi "2" hoặc số thập phân 2.0, dù một số cấu hình databinding có thể hỗ trợ coercion. Với command API, kiểm tra token type nghiêm ngặt giúp tránh client gửi sai schema mà vẫn được chấp nhận.
+The deserializer verifies that required fields appear exactly once. It rejects quantity as the string "2" or floating-point 2.0, even though some databinding configurations might support coercion. For command APIs, strict token-type checking prevents clients sending the wrong schema from being accepted.
 
-getTextLength() cho phép kiểm tra độ dài token string trước getText(). Tuy nhiên, parser vẫn phải đọc token từ input; giới hạn cấp Jackson Core và giới hạn byte của request vẫn cần thiết để ngăn dữ liệu quá lớn trước khi custom code được gọi.
+getTextLength() allows checking the length of a string token before getText(). However, the parser still has to read the token from input; Jackson Core-level limits and request byte limits remain necessary to block oversized data before custom code runs.
 
-### 4.2. Đăng ký custom deserializer
+### 4.2. Registering the Custom Deserializer
 
-Đăng ký qua SimpleModule:
+Register via SimpleModule:
 
 ```java
 SimpleModule module = new SimpleModule("order-input");
@@ -402,19 +402,19 @@ ObjectMapper mapper = new ObjectMapper()
     .registerModule(module);
 ```
 
-Sau đó:
+Then:
 
 ```java
 OrderCommand command = mapper.readValue(json, OrderCommand.class);
 ```
 
-Custom deserializer cấp trên tự đọc từng item, vì vậy không cần đăng ký deserializer riêng cho OrderItem trong ví dụ này. Nếu chuyển sang context.readValue(parser, OrderItem.class), hãy đăng ký deserializer của OrderItem để Jackson chọn đúng implementation.
+The top-level custom deserializer reads each item itself, so there is no need to register a separate deserializer for OrderItem in this example. If you switch to context.readValue(parser, OrderItem.class), register OrderItem's deserializer so Jackson chooses the right implementation.
 
-## 5. Giới hạn dữ liệu ở Jackson Core
+## 5. Limiting Data in Jackson Core
 
-Kiểm tra trong custom deserializer chỉ chạy sau khi parser đã đọc tới token tương ứng. Vì vậy, cần giới hạn token ở lớp parser để tránh chuỗi, số hoặc cấu trúc lồng quá lớn.
+Checks inside a custom deserializer run only after the parser has read up to the corresponding token. Therefore, limit tokens at the parser layer to block oversized strings, numbers, or deeply nested structures.
 
-Từ Jackson Core 2.15, có thể dùng StreamReadConstraints để giới hạn một số thuộc tính của input:
+Starting from Jackson Core 2.15, you can use StreamReadConstraints to cap several input properties:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -431,38 +431,38 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Giới hạn | Tác dụng |
+| Limit | Effect |
 |---|---|
-| maxNestingDepth | Giới hạn độ sâu object/array lồng nhau. |
-| maxStringLength | Giới hạn độ dài string token. |
-| maxNumberLength | Giới hạn độ dài biểu diễn số. |
-| STRICT_DUPLICATE_DETECTION | Báo lỗi khi cùng tên field xuất hiện lặp trong một object. |
+| maxNestingDepth | Caps the depth of nested objects/arrays. |
+| maxStringLength | Caps the length of string tokens. |
+| maxNumberLength | Caps the length of numeric representations. |
+| STRICT_DUPLICATE_DETECTION | Reports an error when the same field name appears repeatedly in an object. |
 
-Các giới hạn này giúp parser từ chối input vượt ngưỡng trước khi databinding tạo object tương ứng. Tên API và khả năng cấu hình phụ thuộc Jackson Core version; hãy dùng cùng dòng version tương thích giữa jackson-core, jackson-databind và module liên quan.
+These constraints allow the parser to reject out-of-bounds inputs before databinding instantiates objects. Exact API names and capabilities depend on the Jackson Core version; align compatible versions across jackson-core, jackson-databind, and related modules.
 
-StreamReadConstraints không thay thế giới hạn số phần tử của array, số entry trong map, số object trong batch hoặc kích thước request body. Các giới hạn nghiệp vụ đó cần được kiểm tra ở deserializer/service và HTTP boundary.
+StreamReadConstraints does not replace limits on array element counts, map entry counts, objects per batch, or request body size. Those business limits must be checked in the deserializer/service and at the HTTP boundary.
 
-## 6. Giới hạn request body ở HTTP boundary
+## 6. Limiting Request Body Size at the HTTP Boundary
 
-Giới hạn parser không đồng nghĩa giới hạn tổng số byte mà client có thể gửi. Một request có thể chứa nhiều token nhỏ nhưng tổng payload vẫn rất lớn.
+Parser limits do not equal limiting total bytes a client can send. A request can contain many small tokens while still having a huge total payload.
 
-Nên có giới hạn tại HTTP server hoặc API gateway:
+Enforce limits at the HTTP server or API gateway:
 
 - Maximum request body bytes.
-- Read timeout hoặc request timeout.
-- Giới hạn số request đồng thời theo năng lực hệ thống.
-- Giới hạn upload riêng cho endpoint nhận file/binary.
-- Rate limit hoặc quota phù hợp với client.
+- Read timeout or request timeout.
+- Concurrent request limits aligned with system capacity.
+- Separate upload limits for endpoints receiving files/binaries.
+- Appropriate client rate limits or quotas.
 
-Ví dụ cấu hình giới hạn request trong Spring Boot phụ thuộc loại endpoint, servlet container và phiên bản framework. Không nên giả định StreamReadConstraints.maxStringLength giới hạn toàn bộ request body. Hãy cấu hình body size ở server/container/gateway theo cơ chế mà ứng dụng đang dùng.
+How request limits are configured in Spring Boot depends on endpoint type, servlet container, and framework version. Do not assume StreamReadConstraints.maxStringLength bounds the entire request body. Configure body size at the server/container/gateway using the mechanism your application uses.
 
-Đối với InputStream, không đọc toàn bộ body vào byte[] chỉ để kiểm tra size nếu payload có thể lớn. Dùng giới hạn ở tầng server hoặc một bounded stream để từ chối khi vượt số byte cho phép.
+For an InputStream, do not read the entire body into a byte[] just to check size if payloads can be large. Rely on server-level limits or a bounded stream to reject once the byte limit is exceeded.
 
-## 7. Giới hạn collection trước khi cấp phát bộ nhớ
+## 7. Limiting Collections Before Memory Allocation
 
-Một lỗi thường gặp là đọc toàn bộ array thành list rồi mới kiểm tra:
+A common mistake is reading an entire array into a list and checking afterward:
 
 ```java
 List<Item> items = mapper.readValue(
@@ -475,9 +475,9 @@ if (items.size() > MAX_ITEMS) {
 }
 ```
 
-Kiểm tra này quá muộn: Jackson đã tạo toàn bộ list và từng item trước khi phát hiện giới hạn. Với payload lớn, chi phí bộ nhớ đã phát sinh.
+This check runs too late: Jackson has already created the whole list and every item before hitting the limit. For large payloads, the memory cost has already been incurred.
 
-Thay vào đó, đọc từng phần tử và kiểm tra trước khi thêm:
+Instead, read element by element and check before adding:
 
 ```java
 List<Item> items = new ArrayList<>();
@@ -492,11 +492,11 @@ while (parser.nextToken() != JsonToken.END_ARRAY) {
 }
 ```
 
-Không cấp phát trước theo kích thước do client gửi nếu chưa xác thực. Ví dụ new ArrayList<>(clientProvidedCount) có thể yêu cầu một lượng bộ nhớ lớn ngay lập tức. Nếu cần tối ưu, dùng capacity nhỏ có giới hạn hoặc cấu trúc tăng dần.
+Do not pre-allocate using a size sent by the client if unverified. For example, new ArrayList<>(clientProvidedCount) can request a massive allocation immediately. When optimizing, use a small bounded initial capacity or a dynamically growing structure.
 
-### 7.1. Giới hạn tổng số phần tử trong cấu trúc lồng
+### 7.1. Limiting Total Elements Across Nested Structures
 
-Giới hạn 100 phần tử ở mỗi array có thể vẫn cho phép số object rất lớn nếu payload có nhiều array lồng hoặc nhiều record. Có thể cần thêm ngân sách tổng:
+Capping each array at 100 elements can still allow huge object counts if a payload has many nested arrays or many records. An overall budget may be needed:
 
 ```java
 final class ReadBudget {
@@ -515,24 +515,24 @@ final class ReadBudget {
 }
 ```
 
-Trước khi tạo mỗi phần tử, gọi budget.consumeItem(parser). Với object graph lớn, có thể quản lý thêm ngân sách tổng cho số node, map entry hoặc nested object. Budget nên có phạm vi một lần deserialize/request, không dùng biến static hoặc mutable singleton vì các request có thể chạy đồng thời.
+Before creating each element, call budget.consumeItem(parser). For large object graphs, you can also maintain overall budgets for node count, map entries, or nested objects. The budget should be scoped to a single deserialization/request; never use a static variable or mutable singleton since requests can run concurrently.
 
-## 8. Giới hạn string và number
+## 8. Limiting Strings and Numbers
 
-Độ dài string có thể ảnh hưởng bộ nhớ, thời gian xử lý, index database và log. Giới hạn cần dựa trên semantics của từng field:
+String length can affect memory, processing time, database indexes, and logs. Limits should be based on the semantics of each field:
 
-| Field | Ví dụ giới hạn | Lý do |
+| Field | Example Limit | Reason |
 |---|---:|---|
-| Order ID | 64 ký tự | Khóa định danh |
-| SKU | 32 ký tự | Mã hàng |
-| Display name | 120 ký tự | Nội dung hiển thị |
-| Free-text note | 2.000 ký tự | Trường văn bản dài |
+| Order ID | 64 characters | Identifier key |
+| SKU | 32 characters | Item code |
+| Display name | 120 characters | Displayed content |
+| Free-text note | 2,000 characters | Long text field |
 
-Không nên áp một giới hạn duy nhất cho mọi string. Tên người dùng, mã định danh, nội dung mô tả và token có quy tắc khác nhau.
+Do not apply one blanket limit to every string. Usernames, identifiers, descriptive text, and tokens have different rules.
 
-### 8.1. Kiểm tra trước khi tạo chuỗi lớn hơn
+### 8.1. Checking Before Materializing Large Strings
 
-Trong custom deserializer, khi parser đang ở VALUE_STRING, có thể kiểm tra getTextLength() trước getText():
+Inside a custom deserializer, while the parser is on VALUE_STRING, you can check getTextLength() before getText():
 
 ```java
 if (parser.currentToken() != JsonToken.VALUE_STRING) {
@@ -545,11 +545,11 @@ if (parser.getTextLength() > MAX_NAME_LENGTH) {
 String name = parser.getText();
 ```
 
-Đây là kiểm tra bổ sung ở tầng field. Giới hạn maxStringLength ở StreamReadConstraints vẫn cần thiết để parser từ chối token quá lớn trước khi logic field chạy.
+This is an extra field-layer check. The maxStringLength limit in StreamReadConstraints is still necessary so the parser rejects oversized tokens before field logic runs.
 
-### 8.2. Kiểm tra số nguyên và overflow
+### 8.2. Checking Integers and Overflow
 
-Không chuyển số tùy ý sang int mà không kiểm tra range:
+Do not convert arbitrary numbers to int without checking range:
 
 ```java
 if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
@@ -564,13 +564,13 @@ if (value < 1 || value > 1_000) {
 int quantity = Math.toIntExact(value);
 ```
 
-getLongValue() có thể ném lỗi input/coercion nếu số vượt phạm vi long. Không nên bắt lỗi rồi thay bằng 0 hoặc một giá trị mặc định vì điều đó che giấu dữ liệu sai.
+getLongValue() can throw an input/coercion error if the number exceeds long range. Do not catch it and substitute 0 or a default value, as that masks invalid data.
 
-Với tiền hoặc decimal chính xác, dùng BigDecimal, giới hạn precision/scale theo contract và không chuyển qua double. Với phép cộng tổng số lượng hoặc tổng tiền, dùng Math.addExact hoặc kiểm tra overflow trước khi cộng.
+For money or exact decimals, use BigDecimal, enforce precision/scale limits per contract, and do not go through double. When summing total quantities or amounts, use Math.addExact or check for overflow before adding.
 
-## 9. Giới hạn độ sâu và tránh đệ quy không kiểm soát
+## 9. Limiting Depth and Avoiding Unbounded Recursion
 
-Payload có thể chứa object/array lồng rất sâu:
+Payloads can contain deeply nested objects/arrays:
 
 ```json
 {
@@ -586,23 +586,23 @@ Payload có thể chứa object/array lồng rất sâu:
 }
 ```
 
-Với cấu trúc do client kiểm soát, độ sâu lớn có thể tiêu tốn stack, CPU và bộ nhớ. StreamReadConstraints.maxNestingDepth giúp parser giới hạn độ sâu cấu trúc JSON.
+For client-controlled structures, extreme depth can exhaust stack, CPU, and memory. StreamReadConstraints.maxNestingDepth lets the parser limit JSON structural depth.
 
-Nếu custom deserializer tự gọi đệ quy để đọc node lồng, cần có giới hạn riêng hoặc dựa vào parser constraint. Không xây dựng recursion từ một số depth client gửi mà không kiểm tra.
+If a custom deserializer invokes itself recursively to read nested nodes, maintain an explicit limit or rely on parser constraints. Never drive recursion depth from an unchecked number sent by the client.
 
-Khi schema có cấu trúc lồng không giới hạn theo nghiệp vụ, cân nhắc:
+When a schema has business-unbounded nesting, consider:
 
-- Giới hạn depth.
-- Giới hạn tổng node.
-- Giới hạn tổng string/number token.
-- Giới hạn số phần tử mỗi collection.
-- Giới hạn tổng phần tử toàn document.
+- Depth limit.
+- Total node limit.
+- Total string/number token limit.
+- Per-collection element limit.
+- Document-wide total element limit.
 
-Một giới hạn riêng lẻ không đủ nếu các chiều còn lại vẫn không bị giới hạn.
+A single isolated limit is insufficient if other dimensions remain unbounded.
 
-## 10. Duplicate property và tính nhất quán
+## 10. Duplicate Properties and Consistency
 
-JSON có thể chứa tên property lặp:
+JSON may contain repeated property names:
 
 ```json
 {
@@ -611,9 +611,9 @@ JSON có thể chứa tên property lặp:
 }
 ```
 
-Nếu parser hoặc databinding chấp nhận duplicate theo kiểu giá trị sau ghi đè giá trị trước, các lớp hệ thống khác có thể diễn giải khác nhau. Điều này đặc biệt nguy hiểm khi một proxy, chữ ký request, validator và service không thống nhất cách chọn giá trị.
+If a parser or databinding allows duplicates with last-write-wins semantics, different layers of the system may interpret them differently. This is especially dangerous when a proxy, request signer, validator, and service disagree on which value wins.
 
-Bật strict duplicate detection:
+Enable strict duplicate detection:
 
 ```java
 JsonFactory factory = JsonFactory.builder()
@@ -621,13 +621,13 @@ JsonFactory factory = JsonFactory.builder()
     .build();
 ```
 
-Trong custom deserializer, vẫn có thể giữ cờ seen cho field bắt buộc để thông báo lỗi domain cụ thể. Strict duplicate detection áp dụng ở parser và phát hiện duplicate ở object; cờ seen giúp code deserializer nêu rõ property nào không được xuất hiện nhiều lần.
+Inside a custom deserializer, you can still maintain seen flags for required fields to report domain-specific error messages. Strict duplicate detection runs at the parser level and catches object-level duplicates; seen flags help deserializer code specify which property may not appear multiple times.
 
-Không dùng duplicate field như một cách ghi đè giá trị cũ trong command. Nếu contract cần patch hoặc merge, thiết kế field/operation riêng thay vì dựa vào thứ tự xuất hiện của cùng một tên property.
+Do not use duplicate fields as a way to overwrite old values in a command. If the contract needs patching or merging, design dedicated fields/operations rather than relying on the order of repeated property names.
 
-## 11. Missing, null và default không được nhập làm một
+## 11. Missing, Null, and Default Must Not Be Conflated
 
-Khi tạo object, ba trường hợp sau khác nhau:
+When constructing an object, these three cases differ:
 
 ```json
 {}
@@ -641,17 +641,17 @@ Khi tạo object, ba trường hợp sau khác nhau:
 { "note": "" }
 ```
 
-- Missing: client không gửi property.
-- Explicit null: client gửi property nhưng không có giá trị.
-- Empty: client gửi giá trị rỗng.
+- Missing: client did not send the property.
+- Explicit null: client sent the property with no value.
+- Empty: client sent an empty value.
 
-Trong custom deserializer, dùng cờ seen riêng:
+In a custom deserializer, use a separate seen flag:
 
 ```java
 boolean noteSeen = false;
 String note = null;
 
-// Khi đọc field note:
+// When reading field note:
 noteSeen = true;
 if (valueToken == JsonToken.VALUE_NULL) {
     note = null;
@@ -662,21 +662,21 @@ if (valueToken == JsonToken.VALUE_NULL) {
 }
 ```
 
-Sau khi đọc xong:
+After reading:
 
-- Nếu noteSeen là false, giữ default hoặc báo lỗi theo contract.
-- Nếu noteSeen là true và note là null, xử lý explicit null.
-- Nếu note là chuỗi rỗng, xử lý empty theo quy tắc riêng.
+- If noteSeen is false, keep the default or report an error per contract.
+- If noteSeen is true and note is null, handle explicit null.
+- If note is an empty string, handle empty per its own rule.
 
-Đối với lệnh PATCH, missing thường có nghĩa không thay đổi; explicit null có thể có nghĩa xóa giá trị; empty string là một giá trị được gửi. Nếu gộp cả ba thành null, ứng dụng có thể vô tình xóa dữ liệu.
+For PATCH commands, missing typically means leave unchanged; explicit null may mean clear the value; an empty string is an explicitly sent value. Collapsing all three to null can accidentally erase data.
 
-## 12. Unknown field: strict hay bỏ qua?
+## 12. Unknown Fields: Strict or Skip?
 
-Custom deserializer phải quyết định điều gì xảy ra khi gặp property không có trong contract.
+A custom deserializer must decide what happens when it encounters a property not in the contract.
 
-### 12.1. Từ chối unknown field
+### 12.1. Rejecting Unknown Fields
 
-Với command thay đổi dữ liệu, từ chối field lạ thường giúp phát hiện sai tên hoặc sai version sớm:
+For commands that mutate state, rejecting unknown fields catches misspelled names or version mismatches early:
 
 ```java
 default -> throw JsonMappingException.from(
@@ -684,27 +684,27 @@ default -> throw JsonMappingException.from(
 );
 ```
 
-Không đưa giá trị field lạ vào domain object nếu ứng dụng không có semantics cho nó.
+Do not put unknown field values into domain objects if the application has no semantics for them.
 
-### 12.2. Bỏ qua unknown field
+### 12.2. Skipping Unknown Fields
 
-Với consumer đọc response hoặc event cần forward compatibility, có thể bỏ qua value:
+For consumers reading responses or events that require forward compatibility, you can skip the value:
 
 ```java
 default -> parser.skipChildren();
 ```
 
-skipChildren() tiêu thụ toàn bộ object/array lồng của value hiện tại, giúp parser quay lại đúng ranh giới object cha. Chỉ gọi nextToken() một lần không đủ nếu value là cấu trúc lồng.
+skipChildren() consumes any nested object/array for the current value, returning the parser cleanly to the parent object boundary. Calling nextToken() once is not enough if the value is a nested structure.
 
-Nếu cần giữ field lạ, có thể đọc value thành JsonNode và lưu vào extension map. Tuy nhiên, điều này tạo object tree và tăng bộ nhớ; hãy áp giới hạn kích thước, số field và số node nếu payload không đáng tin cậy.
+If unknown fields must be retained, you can read the value as JsonNode and store it in an extension map. However, doing so allocates an object tree and increases memory; apply size, field-count, and node-count limits if the payload is untrusted.
 
-### 12.3. Không bỏ qua field bắt buộc bị đổi tên
+### 12.3. Do Not Ignore Renamed Required Fields
 
-Ignore unknown không có nghĩa payload luôn hợp lệ. Nếu producer đổi orderId thành id, deserializer cũ có thể bỏ qua id rồi báo thiếu orderId. Đây là hành vi tốt hơn việc tự đoán hai field có cùng semantics. Dùng alias hoặc version mapping có chủ đích nếu contract hỗ trợ tên cũ và mới.
+Ignore-unknown does not mean every payload succeeds. If a producer renames orderId to id, an older deserializer may skip id and then report orderId missing. That is better than guessing that two fields share the same semantics. Use explicit aliases or version mapping if the contract supports both old and new names.
 
-## 13. Bean Validation bổ sung sau deserialize
+## 13. Supplemental Bean Validation After Deserialization
 
-Bean Validation có thể kiểm tra constraint trên object sau khi Jackson tạo nó:
+Bean Validation can verify constraints on an object after Jackson constructs it:
 
 ```java
 public record CreateUserRequest(
@@ -722,24 +722,24 @@ public record CreateUserRequest(
 ) {}
 ```
 
-Trong Spring MVC, @Valid hoặc @Validated có thể kích hoạt validation cho request DTO tùy method signature và cấu hình framework.
+In Spring MVC, @Valid or @Validated can trigger validation for request DTOs depending on method signatures and framework configuration.
 
-Bean Validation hữu ích cho constraint trên thuộc tính và một số class-level constraint. Nhưng validation chạy sau khi object đã được tạo; nó không thay thế giới hạn request bytes, parser string length hoặc giới hạn collection trước khi cấp phát. Với collection cực lớn, việc deserialize toàn bộ rồi mới chạy @Size(max = ...) có thể đã tiêu tốn bộ nhớ.
+Bean Validation is helpful for property constraints and certain class-level constraints. However, validation runs after the object has been constructed; it does not replace request byte limits, parser string-length limits, or pre-allocation collection limits. For huge collections, deserializing everything first before running @Size(max = ...) will already have consumed memory.
 
-Có thể kết hợp:
+They can be combined:
 
-1. Jackson Core constraints để giới hạn token và nesting.
-2. Custom deserializer để giới hạn collection trong lúc đọc.
-3. Constructor/domain factory để bảo vệ invariant mọi đường tạo object.
-4. Bean Validation để diễn tả constraint và trả lỗi có cấu trúc ở API layer.
+1. Jackson Core constraints to limit tokens and nesting.
+2. Custom deserializers to cap collections while reading.
+3. Constructors/domain factories to protect invariants across all creation paths.
+4. Bean Validation to express constraints and return structured errors at the API layer.
 
-Không nhân đôi mọi quy tắc ở tất cả các tầng nếu không cần thiết. Chọn một nơi làm nguồn chuẩn cho từng invariant, còn các tầng khác chỉ đặt guard cần thiết để bảo vệ tài nguyên hoặc chuyển lỗi phù hợp.
+Do not duplicate every rule at all layers unnecessarily. Pick one authoritative place for each invariant, and put only necessary resource-protection or error-translation guards in other layers.
 
-## 14. Không để validation làm lộ dữ liệu hoặc gây log quá lớn
+## 14. Do Not Let Validation Leak Data or Bloat Logs
 
-Khi dữ liệu sai, lỗi nên chỉ rõ field và điều kiện bị vi phạm, nhưng không cần ghi toàn bộ giá trị đầu vào.
+When data is invalid, errors should identify the field and violated condition without dumping the entire input value.
 
-Thông báo phù hợp:
+Appropriate messages:
 
 ```text
 items: too many elements (maximum 100)
@@ -747,11 +747,11 @@ orderId: value is too long (maximum 64 characters)
 quantity: must be between 1 and 1000
 ```
 
-Tránh thông báo chứa toàn bộ token hoặc raw request. Log toàn bộ payload có thể làm lộ token, thông tin cá nhân hoặc dữ liệu thanh toán; đồng thời một payload rất lớn có thể làm log system bị quá tải. Ghi tên field, loại lỗi, request correlation ID và kích thước/metadata cần thiết. Nếu cần lưu payload để điều tra, áp chính sách bảo vệ dữ liệu, retention và access control riêng.
+Avoid messages containing whole tokens or raw requests. Logging full payloads can expose tokens, personal data, or payment details, while very large payloads can overload logging systems. Log field name, error kind, request correlation ID, and relevant sizes/metadata. If payloads must be archived for investigation, apply separate data-protection, retention, and access-control policies.
 
-## 15. Kiểm soát số lượng object trong batch hoặc stream
+## 15. Controlling Object Counts in Batches or Streams
 
-Một endpoint có thể nhận một array gồm nhiều đơn hàng:
+An endpoint may receive an array of multiple orders:
 
 ```json
 [
@@ -760,9 +760,9 @@ Một endpoint có thể nhận một array gồm nhiều đơn hàng:
 ]
 ```
 
-Giới hạn item bên trong từng đơn hàng chưa đủ. Cần giới hạn số đơn hàng trong batch và tổng item trên toàn batch.
+Limiting items inside each order is not enough. You must also cap the number of orders in the batch and total items across the entire batch.
 
-Ví dụ đọc array root theo streaming:
+Streaming root array example:
 
 ```java
 List<OrderCommand> batch = new ArrayList<>();
@@ -789,15 +789,15 @@ while (parser.nextToken() != JsonToken.END_ARRAY) {
 }
 ```
 
-Ví dụ này giới hạn số order trước khi deserialize từng order. Tổng item được kiểm tra sau khi mỗi order được tạo; nếu cần dừng sớm hơn, hãy truyền một ReadBudget theo phạm vi lần đọc vào deserializer để tiêu thụ ngân sách cho từng item ngay khi token được đọc.
+This example caps the order count before deserializing each order. Total items is checked after each order is created; to stop even earlier, pass a per-read ReadBudget into the deserializer so budget is consumed for each item as tokens are read.
 
-Không dùng biến static để đếm quota giữa các request. Mỗi request hoặc batch phải có budget riêng để không tạo race condition hoặc làm request này ảnh hưởng request khác.
+Never use static variables to count quotas across requests. Every request or batch must have its own budget to avoid race conditions or cross-request interference.
 
-## 16. Kiểm thử invariant và giới hạn
+## 16. Testing Invariants and Limits
 
-Test nên kiểm tra cả payload hợp lệ, payload biên và payload vượt giới hạn.
+Tests should cover valid payloads, boundary payloads, and over-limit payloads.
 
-### 16.1. Payload hợp lệ tạo object bất biến
+### 16.1. Valid Payload Creates an Immutable Object
 
 ```java
 @Test
@@ -823,54 +823,54 @@ void readsValidOrder() throws Exception {
 }
 ```
 
-### 16.2. Field bắt buộc bị thiếu hoặc null
+### 16.2. Missing or Null Required Fields
 
-Kiểm tra riêng:
+Test separately:
 
-- Không có orderId.
-- orderId là null.
-- orderId là chuỗi rỗng hoặc chỉ có whitespace.
-- Không có items.
-- items là null.
-- items là array rỗng.
+- Missing orderId.
+- orderId is null.
+- orderId is empty string or whitespace-only.
+- Missing items.
+- items is null.
+- items is an empty array.
 
-Mỗi trường hợp nên trả lỗi tương ứng với contract; không để tất cả trở thành object với giá trị Java mặc định.
+Each case should produce the error matching the contract rather than collapsing into objects with Java defaults.
 
-### 16.3. Kiểm tra số lượng phần tử tại ranh giới
+### 16.3. Testing Element Counts at Boundaries
 
-Test với:
+Test with:
 
-- Đúng 100 item: được chấp nhận nếu các điều kiện khác hợp lệ.
-- 101 item: bị từ chối trước khi thêm item thứ 101.
-- Array rất lớn: parser dừng sớm khi vượt quota.
-- Batch có số order tối đa và vượt tối đa.
+- Exactly 100 items: accepted if all other conditions hold.
+- 101 items: rejected before adding the 101st item.
+- Very large array: parser stops early when quota is exceeded.
+- Batch with maximum orders and exceeding maximum.
 
-### 16.4. Kiểm tra độ dài string và range số
+### 16.4. Testing String Lengths and Numeric Ranges
 
 Test:
 
-- SKU đúng 32 ký tự.
-- SKU dài 33 ký tự.
-- Order ID đúng 64 và dài 65 ký tự.
-- Quantity bằng 1 và 1.000.
-- Quantity bằng 0, âm hoặc 1.001.
-- Number vượt phạm vi long.
-- Decimal được gửi cho field yêu cầu integer.
+- SKU of exactly 32 characters.
+- SKU of 33 characters.
+- Order ID of 64 and 65 characters.
+- Quantity equal to 1 and 1,000.
+- Quantity equal to 0, negative, or 1,001.
+- Number outside long range.
+- Decimal sent for a field requiring integer.
 
-### 16.5. Kiểm tra parser constraints
+### 16.5. Testing Parser Constraints
 
-Tạo JsonFactory với giới hạn test nhỏ, rồi xác nhận:
+Create a JsonFactory with small test limits and verify:
 
-- String token vượt maxStringLength bị từ chối.
-- Number token vượt maxNumberLength bị từ chối.
-- Object/array vượt maxNestingDepth bị từ chối.
-- Duplicate property bị từ chối khi bật strict duplicate detection.
+- String tokens exceeding maxStringLength are rejected.
+- Number tokens exceeding maxNumberLength are rejected.
+- Objects/arrays exceeding maxNestingDepth are rejected.
+- Duplicate properties are rejected when strict duplicate detection is enabled.
 
-Các test này nên dùng đúng Jackson Core version được quản lý trong dự án.
+These tests should run against the exact Jackson Core version managed in the project.
 
-### 16.6. Kiểm tra invariant khi tạo object trực tiếp
+### 16.6. Testing Invariants When Constructing Objects Directly
 
-Gọi constructor/factory từ Java với dữ liệu sai để bảo đảm domain model tự bảo vệ:
+Call constructors/factories from Java with invalid data to verify the domain model protects itself:
 
 ```java
 assertThrows(
@@ -884,36 +884,36 @@ assertThrows(
 );
 ```
 
-Test này chứng minh invariant không phụ thuộc vào việc object được tạo qua Jackson.
+This test proves invariants do not depend on the object being created through Jackson.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Object không hợp lệ lọt vào service | Chỉ kiểm tra cú pháp JSON | Xác nhận required field và domain invariant trước khi trả object. |
-| List quá lớn làm tăng memory | Deserialize toàn bộ rồi mới kiểm tra size | Đếm và từ chối trước khi thêm phần tử vượt giới hạn. |
-| Chuỗi khổng lồ gây áp lực bộ nhớ | Chỉ kiểm tra độ dài sau khi gọi getText() | Dùng parser constraints và kiểm tra getTextLength() trước. |
-| Số bị tràn hoặc bị ép kiểu | Dùng getIntValue()/coercion không kiểm tra | Kiểm tra token type, đọc kiểu rộng hơn và xác nhận range. |
-| Null và missing bị gộp | Chỉ kiểm tra giá trị Java cuối cùng | Theo dõi cờ seen riêng cho từng field cần phân biệt. |
-| Duplicate field ghi đè dữ liệu | Parser không bật duplicate detection | Bật strict duplicate detection và/hoặc theo dõi field đã đọc. |
-| Constructor có thể tạo object nửa hợp lệ | Validation nằm ngoài domain constructor | Bảo vệ invariant trong constructor/factory. |
-| Request body vẫn quá lớn dù token constraints có giới hạn | Nhầm giới hạn token với giới hạn toàn request | Đặt body size/time limit tại HTTP server hoặc gateway. |
-| Request này tiêu thụ quota của request khác | Dùng counter/budget static | Tạo budget riêng theo lần deserialize/request. |
-| Log chứa dữ liệu nhạy cảm | Ghi toàn bộ payload khi mapping lỗi | Log metadata và lỗi field, không log raw body mặc định. |
+| Invalid objects reach services | Only checked JSON syntax | Verify required fields and domain invariants before returning the object. |
+| Huge lists spike memory | Deserialized everything before checking size | Count and reject before adding elements past the limit. |
+| Massive strings pressure memory | Checked length only after calling getText() | Use parser constraints and check getTextLength() first. |
+| Numbers overflow or coerce unexpectedly | Used getIntValue()/coercion unchecked | Check token type, read wider type, and validate range. |
+| Null and missing are conflated | Checked only final Java value | Maintain separate seen flags for fields requiring distinction. |
+| Duplicate fields overwrite data | Parser did not enable duplicate detection | Enable strict duplicate detection and/or track seen fields. |
+| Constructors can create half-valid objects | Validation lived outside domain constructors | Enforce invariants in constructors/factories. |
+| Request bodies still too large despite token limits | Confused token limits with whole-request limits | Set body size/time limits at HTTP server or gateway. |
+| One request consumes another request's quota | Used static counters/budgets | Create a separate budget per deserialization/request. |
+| Logs contain sensitive data | Logged full payload on mapping errors | Log metadata and field errors, not raw bodies by default. |
 
-## 18. Quy trình triển khai
+## 18. Implementation Workflow
 
-1. Liệt kê invariant của object: required field, range, quan hệ giữa field và trạng thái hợp lệ.
-2. Đặt invariant cốt lõi trong constructor hoặc factory để mọi đường tạo object đều được bảo vệ.
-3. Chỉ viết custom deserializer khi cần kiểm soát token, presence, collection hoặc schema phức tạp.
-4. Kiểm tra root token, field name, token type, missing, explicit null và duplicate.
-5. Giới hạn string, number, collection, batch và tổng số node trước khi cấp phát vượt ngưỡng.
-6. Cấu hình StreamReadConstraints cho nesting, string length và number length ở Jackson Core.
-7. Đặt giới hạn request body và timeout ở HTTP server/gateway.
-8. Chọn rõ chính sách unknown field: reject, skip hoặc capture.
-9. Chỉ tạo domain object sau khi các điều kiện đầu vào cần thiết đã được xác nhận.
-10. Kết hợp Bean Validation ở API boundary khi phù hợp, nhưng không dùng nó thay cho giới hạn tài nguyên trước deserialize.
-11. Trả lỗi có field/constraint rõ ràng nhưng không ghi raw payload nhạy cảm vào log.
-12. Test giá trị biên, payload vượt giới hạn, duplicate, null/missing và tạo object trực tiếp.
+1. List object invariants: required fields, ranges, cross-field relationships, and valid states.
+2. Put core invariants in constructors or factories so every object creation path is protected.
+3. Write a custom deserializer only when you need control over tokens, presence, collections, or complex schemas.
+4. Validate root token, field names, token types, missing, explicit null, and duplicates.
+5. Limit strings, numbers, collections, batches, and total node counts before allocating beyond thresholds.
+6. Configure StreamReadConstraints for nesting, string length, and number length in Jackson Core.
+7. Configure request body limits and timeouts at the HTTP server/gateway.
+8. Pick a clear unknown-field policy: reject, skip, or capture.
+9. Construct domain objects only after required input conditions have been verified.
+10. Combine Bean Validation at the API boundary when appropriate, without using it as a substitute for pre-deserialization resource limits.
+11. Return errors identifying fields and constraints clearly without logging sensitive raw payloads.
+12. Test boundary values, over-limit payloads, duplicates, null/missing, and direct object construction.
 
-Bảo toàn bất biến khi deserialize cần nhiều lớp bảo vệ phối hợp. Jackson Core giới hạn hình dạng và kích thước token; custom deserializer kiểm soát cách đọc field và collection; constructor/factory bảo đảm domain object luôn hợp lệ; HTTP boundary giới hạn tổng request. Khi đặt mỗi quy tắc ở đúng tầng và từ chối dữ liệu vượt ngưỡng trước khi tạo object lớn, ứng dụng vừa giữ được tính đúng đắn của domain model vừa giảm rủi ro tiêu thụ tài nguyên quá mức.
+Preserving invariants during deserialization requires multiple coordinated layers of defense. Jackson Core constrains token shapes and sizes; custom deserializers control field and collection reading; constructors/factories ensure domain objects remain valid; the HTTP boundary caps overall requests. Putting each rule in its proper layer and rejecting out-of-bounds data before building large objects preserves domain correctness while reducing the risk of excessive resource consumption.

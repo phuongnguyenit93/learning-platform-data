@@ -1,29 +1,29 @@
-# Dữ liệu nhạy cảm trong URL, trường HTTP, cookie và log
+# Sensitive Data in URLs, HTTP Fields, Cookies, and Logs
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Sau khi hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân loại **dữ liệu nhạy cảm** trong hành trình HTTP request–response: mật khẩu, token, session ID, API key, thông tin cá nhân, dữ liệu tài chính và định danh nội bộ.
-2. Phân biệt **URL scheme/host/path/query/fragment**, xác định phần nào được gửi trong HTTP request và phần nào có thể bị ghi trong lịch sử, log, analytics, redirect hoặc `Referer`.
-3. Giải thích vì sao HTTPS bảo vệ byte HTTP trên **một chặng TLS** nhưng **không xóa dữ liệu** khỏi access log, proxy, CDN, browser history, cache hoặc application memory.
-4. Dùng header `Authorization`, `Cookie`, `Set-Cookie` và các cơ chế xác thực đúng hợp đồng, không vô tình đưa credential vào URL hay thông tin chẩn đoán.
-5. Cấu hình cookie với `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` và tuổi thọ phù hợp; hiểu giới hạn của từng thuộc tính.
-6. Thiết kế **logging và tracing theo allowlist**: ghi thông tin cần vận hành nhưng tránh raw URL, credential, body, token, query, cookie và thông tin định danh không cần thiết.
-7. Ngăn dữ liệu rò qua redirect, `Location`, `Referer`, caching, error responses, monitoring, APM, distributed tracing và các lớp proxy.
-8. Viết ví dụ Java `HttpClient` và handler HTTP với kiểm soát URI, redirect và log an toàn; thực hành quan sát bằng `curl` mà không đưa secret thật vào terminal.
-9. Xây threat model, phân công trách nhiệm giữ dữ liệu, đặt retention/access policy và kiểm thử các tình huống lộ lọt phổ biến.
-10. Hiểu quan hệ giữa bảo mật HTTP với retry/idempotency, authentication/authorization, cache và các phiên bản giao thức.
+1. Classify **sensitive data** across the HTTP request–response lifecycle: passwords, tokens, session IDs, API keys, personal data, financial data, and internal identifiers.
+2. Distinguish **URL scheme/host/path/query/fragment**, identifying which parts are sent in HTTP requests and which may be recorded in history, logs, analytics, redirects, or `Referer`.
+3. Explain why HTTPS protects HTTP bytes on **a TLS hop** but **does not erase data** from access logs, proxies, CDNs, browser history, caches, or application memory.
+4. Use `Authorization`, `Cookie`, `Set-Cookie`, and authentication mechanisms per contract without accidentally placing credentials in URLs or diagnostics.
+5. Configure cookies with appropriate `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, and lifetimes; understand the limits of each attribute.
+6. Design **allowlist-based logging and tracing**: record operational necessities while avoiding raw URLs, credentials, bodies, tokens, queries, cookies, and unnecessary identifiers.
+7. Prevent data leaks via redirects, `Location`, `Referer`, caching, error responses, monitoring, APM, distributed tracing, and proxy layers.
+8. Write Java `HttpClient` and HTTP handler examples with URI, redirect, and safe logging controls; practice inspecting with `curl` without exposing real secrets in terminals.
+9. Build a threat model, assign data-custody responsibilities, set retention/access policies, and test common leakage scenarios.
+10. Understand the relationship between HTTP security and retry/idempotency, authentication/authorization, caching, and protocol versions.
 
-Bài thuộc chương **Bảo mật HTTP**, module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Module giải thích toàn bộ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; đồng thời luyện phân tích cache, redirect, content negotiation và lỗi truyền tải để client–server giao tiếp đúng ngữ nghĩa.
+This lesson belongs to the **HTTP Security** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module explains the full HTTP request–response journey via URLs, methods, status codes, headers, bodies, protocol versions, and connections; while practicing caching, redirects, content negotiation, and transport errors so client–server communication remains semantically sound.
 
-> **Nguyên tắc trung tâm:** Dữ liệu nhạy cảm không trở nên an toàn chỉ vì request là `https://` hoặc vì token nằm trong một header thay vì query. Cần kiểm soát **nơi dữ liệu được đặt**, **ai có thể đọc sau khi TLS kết thúc**, **nơi dữ liệu bị ghi lại**, **thời hạn tồn tại** và **quyền truy cập vào bản sao của nó**.
+> **Central Principle:** Sensitive data does not become safe merely because the request is `https://` or because a token sits in a header instead of a query string. You must control **where data is placed**, **who can read it after TLS terminates**, **where copies are recorded**, **how long copies persist**, and **who has access to those copies**.
 
 ---
 
-## 1. Tình huống mở đầu: “Đã có HTTPS, sao token vẫn lộ?”
+## 1. Opening Scenario: "We Have HTTPS, Why Did the Token Still Leak?"
 
-Một ứng dụng gửi:
+An application sends:
 
 ```http
 GET /reports/2026?access_token=TOKEN_DEMO_NOT_REAL HTTP/1.1
@@ -31,78 +31,78 @@ Host: api.example.test
 Accept: application/json
 ```
 
-qua HTTPS hợp lệ. Dữ liệu trong path và query được mã hóa trên chặng TLS, nhưng access log ở gateway có thể ghi:
+over valid HTTPS. Path and query data are encrypted on the TLS hop, but the gateway access log may record:
 
 ```text
 2026-11-29 GET /reports/2026?access_token=TOKEN_DEMO_NOT_REAL 200
 ```
 
-Sau đó log được chuyển vào hệ thống tìm kiếm chung, một nhân viên có quyền xem dashboard có thể nhìn thấy token, hoặc một ticket support sao chép cả dòng log.
+Then logs are shipped to a shared search system, an employee with dashboard access sees the token, or a support ticket copies the entire log line.
 
-Ở đây **TLS không bị phá**. Secret rò rỉ **sau khi request được giải mã tại một endpoint hợp lệ**.
+Here **TLS was not broken**. The secret leaked **after the request was decrypted at a legitimate endpoint**.
 
-### Chuỗi lan truyền rủi ro
+### Risk Propagation Chain
 
 ```mermaid
 flowchart LR
     C[Client] -- "HTTPS" --> G[API gateway]
-    G --> L[Access log có raw URL]
+    G --> L[Access log with raw URL]
     L --> A[Log aggregation]
-    A --> D[Dashboard và alert]
-    D --> T[Support ticket / ảnh chụp]
+    A --> D[Dashboard and alerts]
+    D --> T[Support ticket / screenshot]
     G --> S[Application]
 ```
 
-Một giá trị nhạy cảm có thể xuất hiện ở nhiều bản sao độc lập:
+A single sensitive value can spawn multiple independent copies:
 
-- Request mà client đã tạo.
-- Browser history hoặc link được copy.
-- Reverse proxy access log.
-- Application request log.
+- The request generated by the client.
+- Browser history or copied links.
+- Reverse proxy access logs.
+- Application request logs.
 - Tracing/APM.
-- Error report hoặc support ticket.
-- Hệ thống backup/retention.
+- Error reports or support tickets.
+- Backup/retention systems.
 
-**Bảo vệ phải bắt đầu từ thiết kế payload và logging**, không chỉ từ cấu hình TLS.
+**Protection must start with payload and logging design**, not solely TLS configuration.
 
-## 2. Thế nào là dữ liệu nhạy cảm?
+## 2. What Counts as Sensitive Data?
 
-“Nhạy cảm” phụ thuộc ngữ cảnh, quyền riêng tư, mô hình đe dọa và chính sách tổ chức.
+"Sensitive" depends on context, privacy, threat model, and organizational policy.
 
-| Nhóm | Ví dụ | Rủi ro chính |
+| Category | Examples | Primary Risk |
 | --- | --- | --- |
-| **Bí mật xác thực** | Password, bearer token, refresh token, API key | Bị dùng để mạo danh |
-| **Định danh phiên** | Session ID, cookie xác thực, CSRF token | Chiếm phiên hoặc phá quy trình bảo vệ |
-| **Thông tin cá nhân** | Email, số điện thoại, địa chỉ, mã học viên | Rò riêng tư, liên kết định danh |
-| **Thông tin tài chính** | Số tài khoản, dữ liệu thanh toán, giao dịch | Gian lận và rủi ro tuân thủ |
-| **Thông tin sức khỏe/sinh trắc** | Hồ sơ bệnh án, dữ liệu y tế | Xâm phạm dữ liệu đặc biệt nhạy cảm |
-| **Thông tin nội bộ** | Tenant ID, topology nội bộ, internal URL, khóa tích hợp | Mở rộng bề mặt tấn công |
-| **Nội dung có bảo mật** | File bài nộp chưa công bố, tài liệu riêng, ảnh cá nhân | Lộ nội dung, vi phạm phân quyền |
-| **Metadata liên kết danh tính** | IP, user agent, trace ID kèm user ID | Theo dõi, liên kết hoạt động |
+| **Authentication secrets** | Passwords, bearer tokens, refresh tokens, API keys | Used for impersonation |
+| **Session identifiers** | Session IDs, auth cookies, CSRF tokens | Session hijacking or bypassing protections |
+| **Personal data (PII)** | Email, phone number, address, student ID | Privacy exposure, identity correlation |
+| **Financial data** | Account numbers, payment details, transactions | Fraud and compliance risk |
+| **Health/biometric data** | Medical records, health metrics | Exposure of highly sensitive data |
+| **Internal info** | Tenant IDs, internal topology, internal URLs, integration keys | Expands attack surface |
+| **Confidential content** | Unpublished submissions, private docs, personal photos | Content exposure, authorization breach |
+| **Identity-linking metadata** | IP, user agent, trace ID paired with user ID | Tracking, activity correlation |
 
-### Không đồng nhất “có vẻ không bí mật” với “được phép log”
+### Do Not Equate "Looks Non-Secret" with "Safe to Log"
 
-Một ID như `user-42` không phải password, nhưng khi gắn với:
+An ID like `user-42` is not a password, yet when paired with:
 
 ```text
 GET /mental-health-records/user-42
 ```
 
-nó có thể tiết lộ thông tin rất nhạy cảm qua **đường dẫn**, kể cả không có body.
+it can disclose highly sensitive information purely through **the path**, even without a body.
 
-### Nguyên tắc tối thiểu hóa
+### Minimization Principle
 
-Trước khi đưa một giá trị vào HTTP message hoặc log, hãy hỏi:
+Before placing a value in an HTTP message or log, ask:
 
-1. Giá trị này có cần thiết cho thao tác không?
-2. Có thể thay bằng identifier ngẫu nhiên hoặc route template không?
-3. Có cần lưu nó sau khi request kết thúc không?
-4. Ai được quyền đọc?
-5. Khi bị lộ, có thể thu hồi hoặc giảm quyền không?
+1. Is this value necessary for the operation?
+2. Can it be replaced by an opaque random identifier or route template?
+3. Does it need to be stored after the request completes?
+4. Who is authorized to read it?
+5. If leaked, can it be revoked or downgraded?
 
-## 3. Bản đồ những vị trí dễ chứa dữ liệu nhạy cảm
+## 3. Map of Locations Prone to Carrying Sensitive Data
 
-Một HTTP request có nhiều vị trí:
+An HTTP request has multiple locations:
 
 ```http
 POST /accounts/42/change-email?debug=false HTTP/1.1
@@ -115,117 +115,117 @@ X-Request-ID: req-789
 {"newEmail":"learner@example.test"}
 ```
 
-| Vị trí | Dữ liệu có thể xuất hiện | Điều cần kiểm soát |
+| Location | Data That May Appear | What to Control |
 | --- | --- | --- |
-| Scheme/authority | Hostname, port, userinfo URI | Đúng HTTPS và host được phép |
-| Path | ID tài nguyên, đôi khi email/token | Route design, log redaction |
-| Query | Filter, search term, token nếu thiết kế sai | Tránh secret; log/Referer policy |
-| Header xác thực | Bearer, Basic, API key | TLS, không log/forward sai |
-| `Cookie` | Session ID, preference, tracking ID | Secure/HttpOnly/SameSite/scope |
-| Request body | Mật khẩu mới, PII, tài liệu | Không dump, validation/encryption |
-| Response header | `Set-Cookie`, `Location`, debug headers | Không lộ secret, cache policy |
-| Response body | Profile, invoice, error details | Authorization, không log bừa |
-| Log/trace | Request metadata và value copy | Allowlist, retention, access |
+| Scheme/authority | Hostname, port, URI userinfo | Enforce HTTPS and allowed hosts |
+| Path | Resource IDs, sometimes email/tokens | Route design, log redaction |
+| Query | Filters, search terms, tokens if misdesigned | Avoid secrets; log/Referer policies |
+| Auth headers | Bearer, Basic, API keys | TLS, no logging/improper forwarding |
+| `Cookie` | Session ID, preferences, tracking ID | Secure/HttpOnly/SameSite/scope |
+| Request body | New password, PII, documents | No raw dumps, validation/encryption |
+| Response headers | `Set-Cookie`, `Location`, debug headers | No leaked secrets, cache policy |
+| Response body | Profiles, invoices, error details | Authorization, no indiscriminate logging |
+| Logs/traces | Request metadata and copied values | Allowlists, retention, access controls |
 
-Dữ liệu thường đi qua nhiều tầng, vì thế **một trường được coi là bảo mật trên mạng vẫn có thể bị lộ tại endpoint**.
+Data typically traverses many layers, so **a field protected on the wire can still leak at an endpoint**.
 
-## 4. Anatomy của URL: đâu là phần đi vào HTTP request?
+## 4. Anatomy of a URL: Which Parts Enter the HTTP Request?
 
-Ví dụ:
+Example:
 
 ```text
 https://api.example.test:443/users/42?expand=progress#section-2
 ```
 
-| Thành phần | Giá trị | Có trong HTTP request tới origin? |
+| Component | Value | Sent in HTTP Request to Origin? |
 | --- | --- | --- |
-| Scheme | `https` | Quyết định kết nối/TLS; không tự là path |
-| Authority | `api.example.test:443` | Dùng định tuyến, `Host`/`:authority` |
-| Path | `/users/42` | Có |
-| Query | `expand=progress` | Có |
-| Fragment | `section-2` | **Không** được gửi trong request target HTTP |
+| Scheme | `https` | Determines connection/TLS; not itself part of the path |
+| Authority | `api.example.test:443` | Used for routing, `Host`/`:authority` |
+| Path | `/users/42` | Yes |
+| Query | `expand=progress` | Yes |
+| Fragment | `section-2` | **No**, not sent in the HTTP request-target |
 
-### Fragment là trường hợp thường bị nhầm
+### Fragment Is Commonly Misunderstood
 
-`#section-2` do client/browser xử lý và **không được gửi như một phần request target đến server HTTP**.
+`#section-2` is handled by the client/browser and **is not sent as part of the request-target to the HTTP server**.
 
-Nhưng không nên coi fragment là một “kho bí mật an toàn”:
+However, do not treat the fragment as a "safe secret vault":
 
-- JavaScript trong trang có thể đọc fragment qua URL/location.
-- Browser history/bookmark có thể lưu URL có fragment.
-- Client code/analytics có thể chủ động copy fragment sang request khác.
-- Extension hoặc phần mềm trên thiết bị có thể truy cập.
-- Fragment có thể xuất hiện khi người dùng copy link hoặc gửi ảnh màn hình.
+- JavaScript on the page can read the fragment via URL/location APIs.
+- Browser history/bookmarks can save URLs with fragments.
+- Client code/analytics can actively copy fragments into other requests.
+- Extensions or software on the device can access it.
+- Fragments can appear when users copy links or take screenshots.
 
-Theo ngữ nghĩa HTTP, `Referer` thông thường không chứa fragment. Nhưng **secret trong fragment vẫn có thể bị client-side code làm lộ**.
+Per HTTP semantics, standard `Referer` strips fragments. Still, **secrets in fragments can be leaked by client-side code**.
 
-## 5. HTTPS mã hóa path và query trên dây, nhưng không che khỏi mọi hệ thống
+## 5. HTTPS Encrypts Path and Query on the Wire, But Does Not Hide Them from Every System
 
-Một request HTTPS:
+An HTTPS request:
 
 ```http
 GET /search?q=private-topic HTTP/1.1
 Host: api.example.test
 ```
 
-có HTTP request target nằm trong payload được TLS bảo vệ trên kết nối phù hợp. Người quan sát mạng ngoài thường không đọc được path/query chỉ từ packet mã hóa.
+has its HTTP request-target inside the TLS-protected payload on a proper connection. Outside network observers usually cannot read the path/query from encrypted packets alone.
 
-Tuy nhiên:
+However:
 
-- TLS endpoint thấy path và query ở dạng rõ.
-- Reverse proxy có thể ghi raw `request_uri`.
-- Application framework có thể log request URL.
-- Analytics có thể gửi `location.href`.
-- Browser history ghi URL.
-- Đường dẫn được chép vào email/chat/ticket.
-- Link preview/shortener có thể xử lý URL theo cách riêng.
-- `Referer` có thể gửi URL hoặc một phần URL tới đích điều hướng theo policy.
+- The TLS endpoint sees the path and query in plaintext.
+- Reverse proxies may log raw `request_uri`.
+- Application frameworks may log the request URL.
+- Analytics may report `location.href`.
+- Browser history records the URL.
+- Links get pasted into emails/chats/tickets.
+- Link previews/shorteners may process the URL differently.
+- `Referer` may send the full or partial URL to navigation targets per policy.
 
-**HTTPS bảo vệ byte khi truyền giữa hai TLS peers; nó không biến URL thành dữ liệu chỉ tồn tại trong bộ nhớ của người dùng.**
+**HTTPS protects bytes in transit between two TLS peers; it does not turn a URL into ephemeral user-only memory.**
 
-## 6. Vì sao không đưa password, bearer token hoặc API key vào query?
+## 6. Why Avoid Putting Passwords, Bearer Tokens, or API Keys in Queries?
 
-Một mẫu nên tránh:
+A pattern to avoid:
 
 ```text
 https://api.example.test/export?api_key=SECRET_KEY
 ```
 
-Vấn đề không chỉ là HTTPS:
+The issue goes beyond HTTPS:
 
-1. URL có thể được lưu trong history.
-2. Proxy/server access logs thường lưu request target.
-3. Metrics labels hoặc tracing có thể lưu full URL.
-4. Link được copy có thể phát tán secret.
-5. Các cấu hình `Referer` có thể tiết lộ path/query tới trang khác.
-6. Một số cache có thể lưu response theo URL.
-7. Error message có thể nhắc lại request URI.
-8. Secret tồn tại ở nhiều nơi khiến rotation/phản ứng sự cố khó hơn.
+1. URLs can be stored in history.
+2. Proxy/server access logs routinely store the request-target.
+3. Metric labels or traces may capture full URLs.
+4. Copied links spread the secret.
+5. `Referer` configurations can reveal paths/queries to external sites.
+6. Some caches store responses keyed by URL.
+7. Error messages may echo the request URI.
+8. Secrets existing in many places complicate rotation/incident response.
 
-### Phương án ưu tiên
+### Preferred Approaches
 
-- Dùng cơ chế xác thực được API công bố, thường là `Authorization` với HTTPS.
-- Nếu một ứng dụng cần signed URL có token trong query (ví dụ tải object), coi URL ấy là **bearer capability**, giảm quyền, thời hạn ngắn, giới hạn scope, bảo vệ log và quản trị việc chia sẻ.
-- Không coi “token ở query” an toàn chỉ vì tên biến là `signature` hay `downloadId`.
-- Không chuyển secret sang path rồi nghĩ nó sẽ không bị log.
+- Use the API's designated authentication mechanism, typically `Authorization` over HTTPS.
+- If an application requires signed URLs with query tokens (e.g., object downloads), treat the URL as a **bearer capability**: minimal scope, short expiry, limited permissions, protected logs, and controlled sharing.
+- Do not assume "query tokens are safe" just because the parameter is named `signature` or `downloadId`.
+- Do not move secrets into the path assuming they won't be logged.
 
-## 7. Query, path và request body: không có vị trí nào miễn nhiễm tuyệt đối
+## 7. Query, Path, and Request Body: No Location Is Completely Immune
 
-Cùng một giá trị có thể được truyền qua:
+The same value can be passed via:
 
 ```http
 GET /users/learner%40example.test HTTP/1.1
 Host: api.example.test
 ```
 
-hoặc:
+or:
 
 ```http
 GET /users?email=learner%40example.test HTTP/1.1
 Host: api.example.test
 ```
 
-hoặc:
+or:
 
 ```http
 POST /users/search HTTP/1.1
@@ -235,55 +235,55 @@ Content-Type: application/json
 {"email":"learner@example.test"}
 ```
 
-### Lựa chọn tốt hơn là gì?
+### Better Choices
 
-- Với hoạt động tra cứu, path/query có thể phù hợp semantics, nhưng **tránh đưa PII trực tiếp vào route** khi có lựa chọn tốt.
-- Body `POST` có thể giảm một số rủi ro đặc trưng của URL, nhưng vẫn lộ nếu framework/APM ghi body.
-- Tạo API không phải cứ đổi GET thành POST là bảo mật hơn: còn phải xem cache behavior, access control, idempotency, log và retry.
-- URI parameter mang **opaque random resource ID** có thể giúp tránh biểu lộ dữ liệu, nhưng ID vẫn phải được authorization theo user/tenant.
+- For lookup operations, path/query may fit HTTP semantics, yet **avoid putting raw PII directly into routes** when better alternatives exist.
+- A `POST` body avoids URL-specific leaks, but still leaks if frameworks/APMs capture bodies.
+- Switching GET to POST alone does not make an API secure: you must still consider cache behavior, access control, idempotency, logs, and retries.
+- URI parameters carrying **opaque random resource IDs** help avoid exposing data, though IDs still require user/tenant authorization.
 
-### Tránh suy luận quá rộng
+### Avoid Overgeneralizing
 
-Một HTTP method không tự quy định dữ liệu có bị log hay không. Chính sách thu thập và xử lý dữ liệu ở **mọi tầng** mới quyết định.
+An HTTP method does not determine whether data gets logged. Collection and handling policies across **every layer** determine that.
 
-## 8. `Referer`: vì sao một URL nhạy cảm có thể đi sang request khác?
+## 8. `Referer`: Why Can a Sensitive URL Travel to Another Request?
 
-Giả sử browser hiển thị:
+Suppose a browser displays:
 
 ```text
 https://app.example.test/recover?token=RESET_TOKEN
 ```
 
-Trang chứa liên kết ngoài. Khi người dùng điều hướng, browser có thể gửi header `Referer` tới đích theo referrer policy đang áp dụng.
+The page contains an external link. When the user navigates, the browser may send a `Referer` header to the target per the active referrer policy.
 
-### Referrer policy thay đổi lượng thông tin lộ
+### Referrer Policies Vary How Much Information Leaks
 
-| Policy | Hành vi khái niệm |
+| Policy | Conceptual Behavior |
 | --- | --- |
-| `no-referrer` | Không gửi `Referer` |
-| `origin` | Chỉ gửi origin |
-| `strict-origin` | Gửi origin khi mức an toàn cho phép |
-| `strict-origin-when-cross-origin` | Có thể gửi full URL trong same-origin, origin khi cross-origin cùng mức an toàn, không gửi downgrade HTTPS→HTTP |
-| `same-origin` | Không gửi cross-origin referrer |
-| `unsafe-url` | Có thể gửi nhiều thành phần URL kể cả path/query trong những ngữ cảnh cho phép; không nên dùng cho trang nhạy cảm |
+| `no-referrer` | Sends no `Referer` |
+| `origin` | Sends origin only |
+| `strict-origin` | Sends origin when security level allows |
+| `strict-origin-when-cross-origin` | May send full URL same-origin, origin cross-origin at equal security, none on HTTPS→HTTP downgrade |
+| `same-origin` | Does not send cross-origin referrer |
+| `unsafe-url` | May send full URL including path/query in permitted contexts; avoid on sensitive pages |
 
-Nhiều browser hiện đại có mặc định gần với `strict-origin-when-cross-origin`, nhưng hành vi còn phụ thuộc browser, response policy, HTML attribute và môi trường. **Không dựa vào default để cho phép bí mật nằm trong query.**
+Many modern browsers default close to `strict-origin-when-cross-origin`, though behavior varies by browser, response policy, HTML attributes, and environment. **Do not rely on defaults to excuse putting secrets in queries.**
 
-### Fragment không nằm trong Referer HTTP thông thường
+### Fragments Are Absent from Standard HTTP Referer
 
-Trong quá trình sinh referrer, fragment và một số thông tin nhạy cảm như userinfo bị loại theo các quy tắc áp dụng. Tuy nhiên, client-side analytics tự gửi `location.href` có thể bỏ qua lớp bảo vệ referrer policy.
+During referrer generation, fragments and sensitive parts like userinfo are stripped per applicable rules. However, client-side analytics manually reporting `location.href` can bypass referrer policy protections.
 
-### Header nên cân nhắc
+### Header to Consider
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-cho trang rất nhạy cảm, hoặc policy cân bằng theo mục đích. Đây là **lớp giảm rủi ro**, không phải lý do để đặt reset token dài hạn trong URL.
+for highly sensitive pages, or a policy balanced to purpose. This is a **risk-reduction layer**, not an excuse to put long-lived reset tokens in URLs.
 
-## 9. Signed URL và link một lần: chấp nhận rủi ro theo hợp đồng
+## 9. Signed URLs and One-Time Links: Accepting Risk Under Contract
 
-Một số workflow cần một URL có khả năng cấp quyền hạn chế:
+Some workflows require a capability-bearing URL:
 
 ```text
 https://downloads.example.test/object/abc
@@ -291,32 +291,32 @@ https://downloads.example.test/object/abc
     &expires=<timestamp>
 ```
 
-Ví dụ:
+Examples:
 
-- Tải tệp từ object storage theo signed URL.
-- Link xác nhận email hoặc đặt lại mật khẩu.
-- Link truy cập một lần vào tài nguyên riêng.
+- Downloading a file from object storage via signed URL.
+- Email confirmation or password reset links.
+- One-time access links to private resources.
 
-### Điều kiện bảo vệ
+### Protection Conditions
 
-1. Dùng HTTPS với certificate validation.
-2. Scope tối thiểu: đối tượng và method được phép.
-3. Thời hạn ngắn phù hợp.
-4. Chống sử dụng lại khi workflow yêu cầu *single use*.
-5. Không gắn quyền quá rộng vào URL.
-6. Không log raw query hoặc chia sẻ link ngoài phạm vi.
-7. Dùng `Referrer-Policy` chặt cho trang có token.
-8. Tránh load third-party resources không cần thiết trên trang chứa token.
-9. Chỉ hiển thị nội dung nhạy cảm sau khi kiểm tra thêm nếu threat model cần.
-10. Có cơ chế thu hồi/rotation hoặc giảm quyền.
+1. Use HTTPS with certificate validation.
+2. Minimal scope: permitted object and method only.
+3. Appropriately short lifetime.
+4. Enforce single-use replay prevention when required by the workflow.
+5. Do not attach overly broad permissions to the URL.
+6. Do not log raw queries or share links out of scope.
+7. Apply a strict `Referrer-Policy` on pages displaying the token.
+8. Avoid loading unnecessary third-party resources on token-bearing pages.
+9. Display sensitive content only after additional verification if required by the threat model.
+10. Provide revocation/rotation or privilege reduction mechanisms.
 
-### Không có loại “signed URL mặc định an toàn”
+### There Is No "Inherently Safe Signed URL"
 
-Các nhà cung cấp khác nhau có quy tắc canonicalization, signature, expiry và quyền khác nhau. Một URL ký số có thể được chia sẻ lại trong thời gian còn hiệu lực; **chữ ký không ngăn người cầm URL sử dụng theo scope được cấp**.
+Different providers have different canonicalization, signature, expiry, and permission rules. A signed URL can still be shared while valid; **a signature does not stop anyone holding the URL from exercising its granted scope**.
 
-## 10. Authorization header: đặt credential đúng nơi chưa đủ
+## 10. The `Authorization` Header: Putting Credentials in the Right Place Isn't Enough
 
-Một API thường dùng:
+An API typically uses:
 
 ```http
 GET /profile HTTP/1.1
@@ -325,17 +325,17 @@ Authorization: Bearer <redacted>
 Accept: application/json
 ```
 
-Nếu credential là bearer token, **ai nắm giữ token hợp lệ có thể được server nhận diện theo các điều kiện khác**. Vì thế:
+If the credential is a bearer token, **anyone possessing a valid token may be recognized by the server under applicable conditions**. Therefore:
 
-- Chỉ gửi qua HTTPS đúng danh tính host.
-- Scope token theo client/audience/permission.
-- Có expiry/rotation/revocation phù hợp.
-- Không log raw header.
-- Không đưa token vào query hay `User-Agent`.
-- Không forward tới hostname khác do redirect tùy tiện.
-- Không đưa token vào lỗi, stack trace hoặc tracing attribute.
+- Send only over HTTPS to verified host identities.
+- Scope tokens to client/audience/permissions.
+- Enforce appropriate expiry/rotation/revocation.
+- Never log raw headers.
+- Never place tokens in queries or `User-Agent`.
+- Never forward to different hostnames via unverified redirects.
+- Never expose tokens in errors, stack traces, or tracing attributes.
 
-### Kiểm tra trước khi gửi
+### Pre-Send Checklist
 
 ```text
 scheme == https
@@ -346,78 +346,78 @@ redirect policy == explicit
 logging policy == sanitized
 ```
 
-Token ở `Authorization` vẫn là **plaintext tại TLS endpoint sau giải mã**. Cần bảo vệ ở server/gateway/log như một secret.
+Tokens in `Authorization` are still **plaintext at the TLS endpoint after decryption**. Protect them at servers/gateways/logs like any secret.
 
-## 11. `Basic` không phải mã hóa mật khẩu
+## 11. `Basic` Is Not Password Encryption
 
-Một HTTP Basic credential có thể có dạng:
+An HTTP Basic credential looks like:
 
 ```http
 Authorization: Basic <base64-username-colon-password>
 ```
 
-**Base64 là encoding, không phải encryption.** Nếu ai đọc được header, việc giải mã username/password theo định dạng Basic không có độ khó mật mã.
+**Base64 is encoding, not encryption.** Anyone reading the header can decode the username/password with zero cryptographic difficulty.
 
-### Khi dùng Basic
+### When Using Basic
 
-- Chỉ dùng theo hợp đồng và TLS được xác thực.
-- Không in header ra log.
-- Không cho credential vào URL userinfo.
-- Không lặp vô hạn request có mật khẩu khi nhận `401`.
-- Không đưa Basic credential tới một host mới mà chưa kiểm tra.
-- Ưu tiên những cơ chế authentication phù hợp với ứng dụng và threat model.
+- Use only per contract over authenticated TLS.
+- Never print the header to logs.
+- Never put credentials in URL userinfo.
+- Do not retry requests with passwords infinitely upon `401`.
+- Never send Basic credentials to a new host without verification.
+- Prefer authentication mechanisms suited to the application and threat model.
 
-### URI userinfo là rủi ro
+### URI Userinfo Is a Risk
 
 ```text
 https://user:password@api.example.test/resource
 ```
 
-Nên tránh. Một số công cụ, browser, history, error handling hoặc telemetry có thể xử lý userinfo ngoài ý muốn, và hỗ trợ tùy client. Sử dụng cấu hình authentication chính thức thay vì nhúng secret vào URL.
+Avoid this. Tools, browsers, history, error handling, or telemetry may handle userinfo unexpectedly, and client support varies. Use formal authentication configuration instead of embedding secrets in URLs.
 
-## 12. Các header nhạy cảm khác
+## 12. Other Sensitive Headers
 
-| Header | Dữ liệu có thể nhạy cảm | Cách xử lý |
+| Header | Potentially Sensitive Data | Handling |
 | --- | --- | --- |
-| `Authorization` | Bearer/Basic/other credentials | Không log; giới hạn forwarding |
-| `Proxy-Authorization` | Credential gửi tới proxy | Bảo vệ tại proxy; không gửi nhầm origin |
-| `Cookie` | Session ID, tracking ID | Không dump giá trị |
-| `Set-Cookie` | Session ID, flags | Log cờ policy nếu cần, không log giá trị |
-| `X-API-Key` | API key theo hợp đồng riêng | Coi như secret |
-| `X-Auth-Token` | Token custom | Coi như secret |
-| `X-CSRF-Token` | CSRF defense token | Tránh ghi giá trị vào log |
-| `X-Signature` | Chữ ký của request | Xem scope, replay policy và rủi ro lộ metadata |
-| `Referer` | URL trước, có thể chứa query | Cân nhắc chỉ lưu origin hoặc loại bỏ |
-| `User-Agent` | Client/device metadata | Có thể nhận diện/khơi lộ môi trường |
-| `X-Forwarded-For` | Client IP hoặc chuỗi proxy | Quyền riêng tư + nguồn tin cậy |
-| `Baggage` | Trace propagation attributes | Không đưa PII/token vào baggage |
+| `Authorization` | Bearer/Basic/other credentials | Do not log; restrict forwarding |
+| `Proxy-Authorization` | Proxy credentials | Protect at proxy; do not forward mistakenly to origin |
+| `Cookie` | Session IDs, tracking IDs | Do not dump values |
+| `Set-Cookie` | Session IDs, flags | Log policy flags if needed, never values |
+| `X-API-Key` | Custom API keys | Treat as secret |
+| `X-Auth-Token` | Custom tokens | Treat as secret |
+| `X-CSRF-Token` | CSRF defense token | Avoid logging values |
+| `X-Signature` | Request signatures | Review scope, replay policy, and metadata leakage |
+| `Referer` | Previous URL, may contain query | Consider keeping origin only or omitting |
+| `User-Agent` | Client/device metadata | Can fingerprint/expose environment |
+| `X-Forwarded-For` | Client IP or proxy chain | Privacy + trust source controls |
+| `Baggage` | Trace propagation attributes | Never put PII/tokens in baggage |
 
-### Trường hợp tên header do API tự đặt
+### Custom API Header Names
 
-Không có danh sách tên **bí mật duy nhất cho mọi hệ thống**. Một endpoint có thể dùng `X-Session-Secret` hoặc `X-Client-Token`. Logging nên ưu tiên **allowlist những trường được phép** hơn là chỉ blacklist vài tên quen thuộc.
+There is no **universal fixed list of secret header names**. An endpoint might use `X-Session-Secret` or `X-Client-Token`. Logging should favor **an allowlist of permitted fields** rather than blacklisting a handful of familiar names.
 
-## 13. Ngữ nghĩa HTTP/2 và HTTP/3 không làm header trở nên công khai hơn
+## 13. HTTP/2 and HTTP/3 Semantics Do Not Make Headers More Public—Nor Safer to Log
 
-HTTP/2 và HTTP/3 mã hóa/gom HTTP fields theo cách framing và header compression khác HTTP/1.1. Nhưng:
+HTTP/2 and HTTP/3 encode/pack HTTP fields using different framing and header compression than HTTP/1.1. However:
 
-- `Authorization` vẫn là credential nhạy cảm.
-- `Cookie` vẫn cần bảo vệ.
-- `:path` có thể chứa query.
-- `:authority` định danh target của HTTP request.
-- Compression không phải encryption.
-- Khi dùng HTTPS, TLS/QUIC bảo vệ dữ liệu trên hop tương ứng.
+- `Authorization` remains a sensitive credential.
+- `Cookie` still requires protection.
+- `:path` can still contain queries.
+- `:authority` identifies the HTTP request target.
+- Compression is not encryption.
+- Over HTTPS, TLS/QUIC protects data on the respective hop.
 
-### Đừng dùng HPACK/QPACK làm lý do bỏ log redaction
+### Do Not Use HPACK/QPACK as an Excuse to Skip Log Redaction
 
-Header compression chỉ giúp biểu diễn thông điệp hiệu quả; nó không thay đổi dữ liệu nào được phép lưu ở access log sau khi proxy/server giải mã.
+Header compression only makes wire representation efficient; it does not change what may be stored in access logs after the proxy/server decrypts messages.
 
-### Metadata còn lộ ngoài TLS
+### Metadata Exposed Outside TLS
 
-IP, port, timing, kích thước traffic và một số DNS/SNI metadata có thể bị quan sát tùy cách triển khai. HSTS, TLS 1.3 và HTTP/3 **không thay thế** việc giảm dữ liệu nhạy cảm ở ứng dụng.
+IP, port, timing, traffic size, and some DNS/SNI metadata remain observable depending on deployment. HSTS, TLS 1.3, and HTTP/3 **do not replace** sensitive data minimization in applications.
 
-## 14. Cookie là gì và vì sao session cookie đặc biệt quan trọng?
+## 14. What Is a Cookie and Why Are Session Cookies Especially Critical?
 
-Server có thể trả:
+A server may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -427,7 +427,7 @@ Content-Type: application/json
 {"signedIn":true}
 ```
 
-Browser quản lý cookie theo các thuộc tính, sau đó có thể gửi:
+The browser manages the cookie per attributes, then sends:
 
 ```http
 GET /profile HTTP/1.1
@@ -435,140 +435,140 @@ Host: app.example.test
 Cookie: session=<opaque-random>
 ```
 
-Nếu `session` là một **bearer session identifier**, ai chiếm được giá trị hợp lệ có thể mạo danh phiên theo chính sách server.
+If `session` is a **bearer session identifier**, anyone obtaining a valid value can impersonate the session per server policy.
 
-### Cookie không chỉ chứa preference
+### Cookies Contain More Than Preferences
 
-- Session ID.
-- CSRF token trong một số thiết kế.
-- Tùy chọn ngôn ngữ/giao diện.
-- Identifier analytics.
-- A/B test assignment.
-- Dữ liệu ứng dụng mã hóa hoặc ký số theo contract.
+- Session IDs.
+- CSRF tokens in some designs.
+- Language/UI preferences.
+- Analytics identifiers.
+- A/B test assignments.
+- Application data encrypted or signed per contract.
 
-**Không log toàn bộ `Cookie` chỉ vì phần lớn cookie có vẻ vô hại.**
+**Do not log the entire `Cookie` header just because most cookies look harmless.**
 
-## 15. `Secure`: cookie chỉ đi qua secure transport theo browser policy
+## 15. `Secure`: Cookie Only Travels Over Secure Transport per Browser Policy
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: session=<opaque>; Path=/; Secure; HttpOnly
 ```
 
-Thuộc tính `Secure` yêu cầu browser chỉ gửi cookie qua kênh được coi là bảo mật theo quy tắc cookie/user agent.
+The `Secure` attribute instructs browsers to send the cookie only over channels deemed secure per cookie/user-agent rules.
 
-### Cần nhớ
+### Remember
 
-- `Secure` giúp tránh cookie bị gửi qua HTTP cleartext trong điều kiện thông thường.
-- HSTS **không thay thế** `Secure`.
-- Browser có một số xử lý đặc biệt với `localhost`/môi trường phát triển; không suy từ đó ra production.
-- `Secure` không ngăn script độc hại thực hiện các request từ một origin bị XSS.
-- `Secure` không mã hóa giá trị cookie **khi nó được lưu** trong cookie jar.
+- `Secure` helps prevent cookies from traveling over cleartext HTTP under normal conditions.
+- HSTS **does not replace** `Secure`.
+- Browsers have special handling for `localhost`/dev environments; do not extrapolate that to production.
+- `Secure` does not stop malicious scripts from sending requests from an XSS-compromised origin.
+- `Secure` does not encrypt cookie values **at rest** inside the cookie jar.
 
-### Hành động đúng
+### Proper Action
 
-Đối với session cookie sản xuất, dùng HTTPS, `Secure`, session lifecycle và kiểm soát origin/domain. Không thử “chữa lỗi cookie không gửi” bằng cách bỏ `Secure` trên production.
+For production session cookies, use HTTPS, `Secure`, session lifecycle management, and origin/domain controls. Never try to "fix a cookie not being sent" by removing `Secure` in production.
 
-## 16. `HttpOnly` và giới hạn của nó
+## 16. `HttpOnly` and Its Limits
 
 ```http
 Set-Cookie: session=<opaque>; HttpOnly; Secure; Path=/
 ```
 
-`HttpOnly` khiến các API JavaScript như `document.cookie` không đọc trực tiếp cookie ấy trong những browser tuân thủ.
+`HttpOnly` prevents JavaScript APIs like `document.cookie` from directly reading the cookie in compliant browsers.
 
-### Nhưng không phải chống XSS tuyệt đối
+### Not Absolute XSS Protection
 
-Script độc hại chạy cùng origin vẫn có thể:
+Malicious scripts running in the same origin can still:
 
-- Gửi request được browser đính cookie theo các chính sách liên quan.
-- Đọc dữ liệu DOM mà script có quyền đọc.
-- Lấy response API same-origin nếu không có ràng buộc bổ sung.
-- Thay giao diện hoặc thao tác của người dùng.
-- Exfiltrate dữ liệu khác mà script truy cập được.
+- Issue requests to which the browser attaches cookies per applicable policies.
+- Read DOM data accessible to the script.
+- Read same-origin API responses lacking additional constraints.
+- Alter UI or user actions.
+- Exfiltrate other data accessible to the script.
 
-Vì vậy `HttpOnly` giảm **nguy cơ lấy trộm chính giá trị session cookie qua JavaScript**, chứ không khiến XSS trở nên vô hại.
+Thus `HttpOnly` reduces **the risk of stealing the raw session cookie value via JavaScript**, without rendering XSS harmless.
 
-### Token trong local storage và cookie
+### Tokens in Local Storage vs. Cookies
 
-Các lựa chọn lưu token trên browser có trade-off khác nhau về XSS, CSRF, vòng đời và cách gửi tự động. Không có một quy tắc “mọi token luôn phải vào localStorage” hay “mọi token vào cookie là hết rủi ro”. Chọn theo kiến trúc và threat model.
+Browser token storage options involve trade-offs across XSS, CSRF, lifecycles, and automatic attachment. There is no single rule that "all tokens belong in localStorage" or "putting tokens in cookies removes all risks." Choose per architecture and threat model.
 
-## 17. `SameSite`: giới hạn bối cảnh gửi cookie
+## 17. `SameSite`: Restricting the Context in Which Cookies Are Sent
 
-Ba giá trị thường gặp:
+Three common values:
 
-| Thuộc tính | Ý nghĩa tổng quát | Lưu ý |
+| Attribute | General Meaning | Notes |
 | --- | --- | --- |
-| `SameSite=Strict` | Chặt hơn với các ngữ cảnh cross-site | Có thể ảnh hưởng điều hướng hợp lệ |
-| `SameSite=Lax` | Hỗ trợ một số điều hướng top-level an toàn | Không thay CSRF defense hoàn chỉnh |
-| `SameSite=None` | Cho phép những trường hợp cross-site phù hợp | Thường yêu cầu `Secure` trong browser hiện đại |
+| `SameSite=Strict` | Stricter on cross-site contexts | May impact legitimate cross-site navigation flows |
+| `SameSite=Lax` | Supports certain safe top-level navigations | Does not replace full CSRF defenses |
+| `SameSite=None` | Allows applicable cross-site cases | Typically requires `Secure` in modern browsers |
 
-### “Site” không đồng nghĩa “origin”
+### "Site" Is Not Synonymous with "Origin"
 
-Một origin gồm **scheme + host + port**. Khái niệm site trong cookie thường dựa trên scheme và registrable domain theo chính sách hiện đại; các subdomain có thể cùng site nhưng khác origin.
+An origin comprises **scheme + host + port**. Cookie "site" typically relies on scheme and registrable domain under modern policies; subdomains can be same-site while being cross-origin.
 
-### SameSite không phải authorization
+### SameSite Is Not Authorization
 
-Nếu user A và user B dùng cùng ứng dụng, SameSite không ngăn user A truy cập URL của user B khi server thiếu object-level authorization.
+If user A and user B use the same app, SameSite does not stop user A from accessing user B's URLs when the server lacks object-level authorization.
 
-### CSRF vẫn cần thiết?
+### Is CSRF Defense Still Needed?
 
-Với action thay đổi trạng thái, có thể cần CSRF token, kiểm tra `Origin`/`Referer` phù hợp, safe method semantics và chính sách cookie. `SameSite` là một lớp giảm rủi ro trong defense in depth.
+State-changing actions may still need CSRF tokens, `Origin`/`Referer` checks, safe method semantics, and cookie policies. `SameSite` is one mitigation layer in defense in depth.
 
-## 18. `Domain`, host-only cookie và phạm vi chia sẻ giữa subdomain
+## 18. `Domain`, Host-Only Cookies, and Sharing Scope Across Subdomains
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: session=<opaque>; Secure; HttpOnly; Path=/
 ```
 
-Khi **không có `Domain`**, cookie thường là **host-only**, được gắn với host đã đặt.
+When **`Domain` is omitted**, cookies are typically **host-only**, bound solely to the host that set them.
 
-Nếu dùng:
+If you use:
 
 ```http
 Set-Cookie: session=<opaque>; Domain=example.test; Path=/; Secure; HttpOnly
 ```
 
-cookie có thể được gửi tới những subdomain phù hợp theo quy tắc cookie.
+the cookie can be sent to matching subdomains per cookie rules.
 
-### Rủi ro mở rộng phạm vi
+### Risks of Widening Scope
 
-- Nhiều subdomain có thể nhận session cookie không cần thiết.
-- Một subdomain yếu có thể trở thành đường tấn công.
-- Các đội sở hữu subdomain khác nhau có thể vô tình chia sẻ credential.
-- Cookie name collision/shadowing có thể tạo hành vi khó đoán.
+- Many subdomains receive session cookies unnecessarily.
+- A weak subdomain becomes an attack vector.
+- Different teams owning different subdomains inadvertently share credentials.
+- Cookie name collisions/shadowing cause unpredictable behavior.
 
-**Chỉ khai báo `Domain` khi cần chia sẻ cookie xuyên host thực sự.** Nếu không cần, ưu tiên host-only cookie để thu hẹp phạm vi.
+**Only specify `Domain` when cross-host cookie sharing is genuinely required.** Otherwise, prefer host-only cookies to minimize scope.
 
-### Không đặt `Domain` cho public suffix tùy ý
+### Do Not Set `Domain` on Arbitrary Public Suffixes
 
-Trình duyệt áp các quy tắc từ chối cookie trên public suffix/miền không phù hợp. Không nghĩ một site có thể đặt `Domain=com` để nhận cookie toàn Internet.
+Browsers enforce rules rejecting cookies on public suffixes/inappropriate domains. Do not imagine a site can set `Domain=com` to receive cookies across the Internet.
 
-## 19. `Path` không phải ranh giới bảo mật đủ mạnh
+## 19. `Path` Is Not a Strong Security Boundary
 
-Cookie:
+A cookie:
 
 ```http
 Set-Cookie: session=<opaque>; Path=/admin; Secure; HttpOnly
 ```
 
-sẽ áp các quy tắc gửi cookie theo path. Nhưng `Path` không nên được dùng như một **cơ chế tách quyền** giữa các ứng dụng không tin cậy trên cùng host.
+applies path-based sending rules. However, `Path` should not be used as a **privilege isolation boundary** between untrusted apps on the same host.
 
-### Vì sao?
+### Why?
 
-- Nhiều endpoint cùng host có thể tương tác qua trình duyệt và shared origin.
-- Script cùng origin có thể gây request vào path khác.
-- Cookie scope và name collision có thể phức tạp.
-- Server vẫn phải làm authentication/authorization.
+- Multiple endpoints on the same host can interact via the browser and shared origin.
+- Scripts in the same origin can trigger requests to other paths.
+- Cookie scoping and name collisions can become complex.
+- The server must still enforce authentication/authorization.
 
-**Nếu hai ứng dụng cần trust boundary khác nhau, hãy xem xét host/origin, token scope và chính sách ứng dụng riêng**, không chỉ gắn `Path=/admin`.
+**If two applications need separate trust boundaries, consider distinct hosts/origins, token scopes, and app-specific policies**, not just `Path=/admin`.
 
-## 20. Cookie prefixes giảm lỗi cấu hình
+## 20. Cookie Prefixes Reduce Configuration Errors
 
-Các prefix được browser hỗ trợ áp ràng buộc bổ sung.
+Browser-enforced prefixes apply additional constraints.
 
 ### `__Secure-`
 
@@ -576,7 +576,7 @@ Các prefix được browser hỗ trợ áp ràng buộc bổ sung.
 Set-Cookie: __Secure-session=<opaque>; Secure; Path=/; HttpOnly
 ```
 
-Prefix `__Secure-` yêu cầu điều kiện secure origin và thuộc tính `Secure` theo quy tắc browser hỗ trợ.
+The `__Secure-` prefix requires a secure origin and the `Secure` attribute in supporting browsers.
 
 ### `__Host-`
 
@@ -584,91 +584,91 @@ Prefix `__Secure-` yêu cầu điều kiện secure origin và thuộc tính `Se
 Set-Cookie: __Host-session=<opaque>; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-`__Host-` yêu cầu, theo quy tắc cookie prefix tương ứng:
+`__Host-` requires, per prefix rules:
 
 - `Secure`.
-- Được đặt từ secure origin.
+- Set from a secure origin.
 - `Path=/`.
-- **Không có `Domain`**.
+- **No `Domain` attribute**.
 
-Nhờ đó nó giúp giảm rủi ro mở rộng phạm vi cookie sang các host con ngoài ý muốn.
+This helps reduce the risk of unintentionally widening cookie scope to subhosts.
 
-### Prefix không thay cơ chế khác
+### Prefixes Do Not Replace Other Controls
 
-- Không tự mã hóa cookie value.
-- Không xác thực user.
-- Không ngăn XSS/CSRF.
-- Không chứng minh server có authorization đúng.
-- Không ngăn server hoặc proxy ghi `Set-Cookie` vào log.
+- Do not encrypt the cookie value.
+- Do not authenticate the user.
+- Do not prevent XSS/CSRF.
+- Do not prove server authorization is correct.
+- Do not stop servers or proxies from logging `Set-Cookie`.
 
-## 21. Session ID nên là giá trị opaque và có vòng đời rõ ràng
+## 21. Session IDs Should Be Opaque Values with Clear Lifecycles
 
-Một session cookie tốt thường chứa một identifier khó đoán, không phải dữ liệu hồ sơ trực tiếp:
+A well-designed session cookie holds an unpredictable identifier, not raw profile data:
 
 ```text
 session=<random-opaque-value>
 ```
 
-Server lưu hoặc xác minh state theo một cơ chế được thiết kế an toàn.
+The server stores or verifies state via a securely designed mechanism.
 
-### Tránh cookie chứa PII thô
+### Avoid Cookies Containing Raw PII
 
 ```http
 Set-Cookie: user_email=learner@example.test
 ```
 
-Có thể lộ dữ liệu cá nhân tới những chặng/điểm lưu trữ cookie không cần thiết. Nếu ứng dụng cần preference không nhạy cảm, vẫn phải cân nhắc purpose và retention.
+This can expose personal data to unnecessary cookie storage points and hops. Even for non-sensitive preferences, consider purpose and retention.
 
-### Vòng đời
+### Lifecycle
 
-- Phát session ID mới ở thời điểm phù hợp (ví dụ sau đăng nhập/quyền thay đổi).
-- Invalidate sau logout hoặc sự kiện an ninh.
-- Đặt idle/absolute expiry theo chính sách.
-- Chặn session fixation và token replay theo threat model.
-- Có cơ chế thu hồi/rotation.
-- Không log full session ID; nếu cần liên kết chẩn đoán, dùng một correlation reference riêng, không có khả năng xác thực.
+- Issue fresh session IDs at appropriate times (e.g., after login/privilege change).
+- Invalidate on logout or security events.
+- Enforce idle/absolute expiries per policy.
+- Prevent session fixation and token replay per threat model.
+- Provide revocation/rotation mechanisms.
+- Never log full session IDs; if correlation is needed for diagnostics, use a separate non-authenticating correlation reference.
 
-## 22. JWT trong cookie/header: payload thường đọc được
+## 22. JWTs in Cookies/Headers: Payloads Are Usually Readable
 
-Một JWT thông dụng theo compact JWS có các phần base64url:
+A common compact JWS JWT consists of base64url parts:
 
 ```text
 <encoded-header>.<encoded-payload>.<signature>
 ```
 
-Nó có thể được **ký**, nhưng payload không mặc định được **mã hóa**.
+It may be **signed**, yet the payload is not **encrypted** by default.
 
-### Ngộ nhận
+### Misconception
 
 ```text
-JWT dùng Base64URL nên người xem cookie không biết userId/email.
+JWT uses Base64URL, so anyone viewing the cookie cannot tell userId/email.
 ```
 
-Sai. Nếu payload chứa PII, người có token thường có thể giải mã biểu diễn và đọc claims ngay cả khi không có signing key.
+False. If the payload contains PII, anyone possessing the token can typically decode the representation and read claims even without the signing key.
 
-### Thiết kế đúng
+### Proper Design
 
-- Chỉ đặt claims thật sự cần thiết.
-- Không nhét password, API key hay dữ liệu bí mật vào claims đọc được.
-- Xác minh chữ ký, issuer, audience, expiry và policy.
-- Giới hạn độ tuổi, scope và kích thước.
-- Nếu cần confidentiality payload, dùng cơ chế mã hóa phù hợp, nhưng vẫn phải xem logging/endpoint.
-- Cookie/Authorization chứa JWT vẫn là credential, cần che giá trị khi log.
+- Include only truly necessary claims.
+- Never put passwords, API keys, or secrets in readable claims.
+- Verify signature, issuer, audience, expiry, and policy.
+- Limit lifetime, scope, and size.
+- If payload confidentiality is needed, use proper encryption mechanisms, while still guarding logs/endpoints.
+- Cookies/`Authorization` holding JWTs remain credentials and must be redacted in logs.
 
-## 23. `Set-Cookie` trong response log cũng là một đường rò
+## 23. `Set-Cookie` in Response Logs Is Also a Leak Path
 
-Nhiều nhóm chỉ nghĩ đến request `Cookie` mà quên response `Set-Cookie`.
+Many teams think only about request `Cookie` headers and forget response `Set-Cookie`.
 
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: __Host-session=<opaque>; Secure; HttpOnly; Path=/
 ```
 
-Nếu APM hoặc reverse proxy log **tất cả response headers**, session vừa cấp có thể xuất hiện trong log.
+If an APM or reverse proxy logs **all response headers**, newly issued sessions appear in logs.
 
-### Chỉ log metadata không chứa secret
+### Log Only Non-Secret Metadata
 
-Nếu cần kiểm tra cookie policy, có thể ghi:
+If auditing cookie policies, you can log:
 
 ```json
 {
@@ -680,47 +680,47 @@ Nếu cần kiểm tra cookie policy, có thể ghi:
 }
 ```
 
-Không ghi `Set-Cookie` nguyên văn. Với nhiều cookie, làm việc trên mô hình parser an toàn theo từng header field, tránh split đơn giản làm hỏng giá trị/thuộc tính.
+Never log `Set-Cookie` verbatim. For multiple cookies, operate on a safe per-header-field parser model, avoiding naive string splits that corrupt values/attributes.
 
-### Nếu vẫn cần điều tra session
+### If Session Investigation Is Still Necessary
 
-Dùng session record reference hoặc token fingerprint được tạo có kiểm soát và không có khả năng xác thực, hạn chế access/retention. **Không lưu SHA-256 của một password ngắn rồi coi là ẩn danh**, vì giá trị có entropy thấp có thể bị dò.
+Use a controlled session record reference or non-authenticating token fingerprint with restricted access/retention. **Do not hash a short password with SHA-256 and consider it anonymized**, as low-entropy inputs can be guessed.
 
-## 24. Header `Location` có thể làm lộ dữ liệu qua redirect
+## 24. The `Location` Header Can Leak Data via Redirects
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://external.example.test/finish?token=SECRET_TOKEN
 ```
 
-Dù response ban đầu đi qua HTTPS:
+Even though the initial response came over HTTPS:
 
-- Browser sẽ điều hướng tới URL mới và có thể ghi history.
-- Destination server nhận query token.
-- Log của destination có thể ghi nguyên URL.
-- Link có thể bị sao chép/chia sẻ.
-- Nếu target không được tin cậy, credential có thể lộ.
+- The browser navigates to the new URL and may record history.
+- The destination server receives the query token.
+- Destination logs may record the full URL.
+- The link can be copied/shared.
+- If the target is untrusted, credentials leak.
 
-### Redirect sang hostname khác
+### Redirecting to Another Hostname
 
-Client cần đánh giá:
+The client must evaluate:
 
-1. Scheme của `Location` có phải HTTPS không?
-2. Host có nằm trong danh sách tin cậy không?
-3. Có cần gửi `Authorization`/`Cookie` sang đích mới không? **Mặc định không tự cấp quyền**.
-4. Status `301`/`302`/`303` hay `307`/`308` có làm thay đổi method/body không?
-5. URL có đưa sensitive parameters vào `Location` không?
-6. Có giới hạn số redirect và deadline không?
+1. Is `Location`'s scheme HTTPS?
+2. Is the host on the trusted list?
+3. Should `Authorization`/`Cookie` be sent to the new target? **Do not authorize by default.**
+4. Do `301`/`302`/`303` vs. `307`/`308` alter method/body?
+5. Does the URL embed sensitive parameters in `Location`?
+6. Are redirect counts and deadlines bounded?
 
-### Không tự “giữ token bằng cách thêm vào URL mới”
+### Do Not "Preserve Tokens by Appending Them to the New URL"
 
-Nếu cần duy trì authentication qua redirect, dùng flow được thiết kế chuyên biệt: audience/scoped credential, short-lived one-time code, PKCE/state khi áp dụng, hoặc giữ request tại cùng trust boundary; không tự nối bearer token vào query.
+If authentication must span a redirect, use purpose-built flows: audience/scoped credentials, short-lived one-time codes, PKCE/state where applicable, or keep requests within the same trust boundary—never append bearer tokens to query strings.
 
-## 25. Authorization header trong redirect: nơi rất dễ vượt ranh giới tin cậy
+## 25. The `Authorization` Header in Redirects: Easy to Cross Trust Boundaries
 
-Một client gửi:
+A client sends:
 
 ```http
 GET /download HTTP/1.1
@@ -728,29 +728,29 @@ Host: api.example.test
 Authorization: Bearer <redacted>
 ```
 
-Server trả:
+The server returns:
 
 ```http
 HTTP/1.1 307 Temporary Redirect
 Location: https://files.other-example.test/resource
 ```
 
-Nếu client tự gửi lại `Authorization` nguyên vẹn sang host mới, **token của API cũ có thể tới một hệ thống không được phép nhận nó**.
+If the client automatically resends `Authorization` intact to the new host, **the old API's token may reach a system not authorized to receive it**.
 
-### Quy tắc an toàn
+### Safety Rules
 
-- Xét lại **origin và audience** khi redirect.
-- Không tin rằng target được ủy quyền chỉ vì URL do server ban đầu trả.
-- Với `307`/`308`, body được giữ khi follow nên còn rủi ro gửi dữ liệu nhạy cảm.
-- Không tự follow HTTPS→HTTP downgrade với credential/body nhạy cảm.
-- Dùng allowlist rõ ràng hoặc redirect policy có kiểm soát.
-- Test hành vi của HTTP client/SDK cụ thể; không giả định mọi thư viện xử lý giống nhau.
+- Re-evaluate **origin and audience** on redirect.
+- Do not assume a target is authorized just because the initial server returned its URL.
+- With `307`/`308`, preserving the body when following also risks sending sensitive data.
+- Never auto-follow HTTPS→HTTP downgrades carrying sensitive credentials/bodies.
+- Use explicit allowlists or controlled redirect policies.
+- Test the exact behavior of your HTTP client/SDK; do not assume all libraries behave identically.
 
-**Một server hợp lệ có thể bị khai thác open redirect.** Vì vậy cả client và server đều cần kiểm soát destination.
+**A legitimate server can suffer an open redirect vulnerability.** Therefore both clients and servers must validate destinations.
 
-## 26. Request body và response body: dữ liệu không ở URL vẫn có thể bị lộ
+## 26. Request and Response Bodies: Data Outside URLs Can Still Leak
 
-Body thường chứa dữ liệu nhạy cảm:
+Bodies frequently hold sensitive data:
 
 ```http
 POST /profiles/42 HTTP/1.1
@@ -760,25 +760,25 @@ Content-Type: application/json
 {"email":"learner@example.test","phone":"+84000000000"}
 ```
 
-Các rủi ro thường gặp:
+Common risks:
 
-- Debug middleware in raw JSON.
-- APM capture request/response body.
-- Error handler gửi lại input trong response.
-- Upload multipart bị lưu tạm không có access control.
-- Proxy buffer tệp xuống đĩa.
-- Trace span attribute ghi payload.
-- Test fixture lẫn credential production.
-- Dead-letter queue chứa cả original message.
-- Crash dump chứa body trong memory.
+- Debug middleware printing raw JSON.
+- APM capturing request/response bodies.
+- Error handlers echoing input back in responses.
+- Multipart uploads saved temporarily without access controls.
+- Proxies buffering files to disk.
+- Trace span attributes recording payloads.
+- Test fixtures containing production credentials.
+- Dead-letter queues retaining full original messages.
+- Crash dumps containing bodies in memory.
 
-### “POST body không nằm trong history” là nhận xét chưa đủ
+### "POST Bodies Aren't in History" Is Incomplete Reasoning
 
-Body có thể ít xuất hiện trong browser URL history hơn query, nhưng **nhiều hệ thống ở backend có thể ghi nó**. Vì vậy vẫn cần data minimization, logging allowlist, encryption-at-rest theo threat model và kiểm soát retention.
+Bodies may appear less in browser URL history than queries, yet **many backend systems can record them**. Data minimization, logging allowlists, encryption-at-rest per threat model, and retention controls are still required.
 
-## 27. Multipart/form-data và file upload
+## 27. Multipart/form-data and File Uploads
 
-Một request:
+A request:
 
 ```http
 POST /attachments HTTP/1.1
@@ -793,18 +793,18 @@ Content-Type: application/pdf
 --EXAMPLE--
 ```
 
-Đặc biệt chú ý:
+Pay special attention:
 
-- `filename` có thể tiết lộ loại hồ sơ.
-- Metadata và tên field có thể nhạy cảm.
-- Nội dung file thường rất nhạy cảm.
-- Gateway có thể buffer body xuống storage tạm.
-- Antivirus/scanning service có thể có thêm bản sao.
-- Error logs có thể in tên file/part.
-- Retention cần bao gồm storage tạm và quarantine.
-- Không đưa raw multipart body vào structured logging.
+- `filename` can reveal document type.
+- Metadata and field names can be sensitive.
+- File content is often highly sensitive.
+- Gateways may buffer bodies to temporary storage.
+- Antivirus/scanning services may retain extra copies.
+- Error logs may print filenames/parts.
+- Retention must cover temp storage and quarantine.
+- Never place raw multipart bodies in structured logs.
 
-### Ghi log phù hợp
+### Appropriate Logging
 
 ```json
 {
@@ -816,11 +816,11 @@ Content-Type: application/pdf
 }
 ```
 
-Cần cân nhắc cả metadata: size/content type và sự kiện upload đôi khi cũng là thông tin nhạy cảm tùy ngữ cảnh.
+Consider metadata too: size/content type and upload events themselves can be sensitive depending on context.
 
-## 28. `Cache-Control` và nguy cơ lưu dữ liệu cá nhân
+## 28. `Cache-Control` and Risks of Storing Personal Data
 
-Một response hồ sơ:
+A profile response:
 
 ```http
 HTTP/1.1 200 OK
@@ -830,72 +830,72 @@ Cache-Control: private, no-store
 {"email":"learner@example.test"}
 ```
 
-### Hiểu đúng các chỉ thị
+### Understanding Directives Properly
 
-| Chỉ thị | Tác dụng khái niệm |
+| Directive | Conceptual Effect |
 | --- | --- |
-| `no-store` | Yêu cầu các cache tuân thủ không lưu request/response phù hợp |
-| `private` | Chỉ cho private cache lưu; shared cache không được lưu response theo quy tắc |
-| `no-cache` | Cho phép lưu nhưng phải revalidate trước khi sử dụng trong bối cảnh áp dụng |
-| `max-age` | Điều khiển thời gian fresh của representation |
-| `public` | Cho phép lưu trong shared cache trong những điều kiện phù hợp |
+| `no-store` | Instructs compliant caches not to store matching requests/responses |
+| `private` | Allows private caches only; shared caches must not store per rules |
+| `no-cache` | Allows storage, but requires revalidation before reuse in applicable contexts |
+| `max-age` | Controls representation freshness duration |
+| `public` | Allows storage in shared caches under appropriate conditions |
 
-### `no-store` không phải lệnh xóa mọi bản sao
+### `no-store` Is Not a Command to Erase All Copies
 
-Nó không tự động xóa:
+It does not automatically erase:
 
 - Access logs.
 - Application logs.
-- Screenshot.
+- Screenshots.
 - APM traces.
 - Browser memory.
 - Database records.
-- Files do code ứng dụng tự ghi.
-- Bản sao đã được một hệ thống khác xử lý ngoài HTTP cache.
+- Files written by application code.
+- Copies processed by other systems outside HTTP caches.
 
-### Response có `Set-Cookie` hoặc `Authorization` cần đánh giá cache
+### Responses with `Set-Cookie` or `Authorization` Need Cache Review
 
-HTTP caching có các quy tắc riêng cho response của request có `Authorization` và việc chia sẻ giữa caches. Không suy “có auth header nên mọi proxy không bao giờ cache”; cấu hình `Cache-Control`, Vary, CDN policy và personalization phải được kiểm tra thực tế.
+HTTP caching has specific rules for responses to requests with `Authorization` and shared-cache eligibility. Never assume "because there is an auth header, no proxy will ever cache it"; verify `Cache-Control`, `Vary`, CDN policies, and personalization behavior in practice.
 
-## 29. `Vary` và cache key không thay thế kiểm tra quyền
+## 29. `Vary` and Cache Keys Do Not Replace Access Checks
 
-Một API có thể trả dữ liệu theo ngôn ngữ:
+An API may return localized data:
 
 ```http
 Vary: Accept-Language
 ```
 
-Hoặc theo một request header khác theo hợp đồng.
+or vary by another request header per contract.
 
-### Rủi ro
+### Risk
 
-Nếu shared cache dùng **khóa quá rộng** và trả response cá nhân hóa của user A cho user B, dữ liệu lộ dù cả hai dùng HTTPS.
+If a shared cache uses **too broad a key** and serves user A's personalized response to user B, data leaks even though both use HTTPS.
 
-### Những điều phải kiểm tra
+### Things to Verify
 
-- Response có cá nhân hóa không?
-- Shared cache có được phép lưu không?
-- Authenticated responses có policy đúng không?
-- Cache key có phụ thuộc tenant/user khi được phép cache không?
-- CDN có bỏ cookie/authorization khi tính cache key không?
-- Có `Vary` phù hợp với representation negotiation không?
-- Cache purge và invalidation có đi đúng scope không?
+- Is the response personalized?
+- Are shared caches permitted to store it?
+- Do authenticated responses have appropriate policies?
+- Is the cache key partitioned by tenant/user when caching is permitted?
+- Does the CDN strip cookies/authorization when computing cache keys?
+- Does `Vary` match representation negotiation?
+- Do cache purges and invalidations apply to the right scope?
 
-Không xem `Vary: Cookie` là phương án thay thế đơn giản cho `private`/`no-store` và authorization; một cookie string dài còn gây cardinality và side effect khó quản lý.
+Do not treat `Vary: Cookie` as a simple substitute for `private`/`no-store` and authorization; long cookie strings also cause high cardinality and hard-to-manage side effects.
 
-## 30. Access log: raw request URI là nguồn rò phổ biến
+## 30. Access Logs: Raw Request URIs Are a Common Leak Source
 
-Một access log mặc định có thể ghi:
+A default access log might record:
 
 ```text
 203.0.113.7 - - [time] "GET /recover?token=RESET_TOKEN HTTP/1.1" 200
 ```
 
-Trong hệ thống học tập, các path/query còn có thể chứa user ID, email, mã lớp, từ khóa tìm kiếm hoặc object ID.
+In learning platforms, paths/queries can also contain user IDs, emails, class codes, search keywords, or object IDs.
 
-### Logging tối thiểu, có cấu trúc
+### Minimal, Structured Logging
 
-Thay vì:
+Instead of:
 
 ```json
 {
@@ -905,7 +905,7 @@ Thay vì:
 }
 ```
 
-hãy cân nhắc:
+consider:
 
 ```json
 {
@@ -918,23 +918,23 @@ hãy cân nhắc:
 }
 ```
 
-### Ghi route template, không ghi path có PII
+### Log Route Templates, Not Paths Containing PII
 
 ```text
 GET /users/42/medical-records
 ```
 
-có thể được ghi dưới dạng:
+can be logged as:
 
 ```text
 GET /users/{userId}/medical-records
 ```
 
-Nhưng ngay cả **tên route** có thể tiết lộ loại hoạt động nhạy cảm khi ghép với user ID; phải giới hạn quyền truy cập log.
+Yet even **the route name** can reveal sensitive activity when paired with a user ID; restrict access to logs.
 
-## 31. Allowlist logging tốt hơn blacklist logging
+## 31. Allowlist Logging Is Better Than Blacklist Logging
 
-Một blacklist có thể:
+A blacklist might do:
 
 ```text
 redact Authorization
@@ -942,19 +942,19 @@ redact Cookie
 redact Password
 ```
 
-nhưng bỏ sót:
+while missing:
 
 - `X-API-Key`.
 - `X-Session-Token`.
 - `X-Client-Secret`.
 - `X-Forwarded-User`.
 - Query `reset_code`.
-- Header nội bộ không có tên quen thuộc.
-- Token nằm trong một field JSON mới.
+- Unfamiliar internal header names.
+- Tokens in new JSON fields.
 
-### Allowlist logging
+### Allowlist Logging
 
-Thay vì ghi mọi field rồi cố lọc, định nghĩa **chính xác trường nào được ghi**:
+Instead of logging everything and trying to scrub, define **exactly which fields are permitted**:
 
 ```text
 Allowed:
@@ -963,8 +963,8 @@ Allowed:
     routeTemplate
     status
     durationBucket
-    traceId được tạo theo policy
-    errorCode được chuẩn hóa
+    policy-generated traceId
+    normalized errorCode
     requestSizeBucket
 
 Not allowed by default:
@@ -979,69 +979,69 @@ Not allowed by default:
     raw exception message
 ```
 
-### Logging thực tế có thể cần dữ liệu thêm
+### Real Operations May Need Extra Data
 
-Nếu điều tra gian lận hoặc audit cần trường cụ thể, dùng một pipeline chuyên biệt với justification, access/retention và redaction riêng. Không nới tất cả request logs chỉ vì một trường hợp hiếm cần điều tra.
+If fraud investigation or auditing requires specific fields, use a dedicated pipeline with justification, separate access/retention, and redaction. Do not loosen all request logs for rare investigative cases.
 
-## 32. Redaction, masking, tokenization và hashing khác nhau
+## 32. Redaction, Masking, Tokenization, and Hashing Differ
 
-| Kỹ thuật | Ý nghĩa | Lưu ý |
+| Technique | Meaning | Caveats |
 | --- | --- | --- |
-| **Redaction** | Loại bỏ giá trị nhạy cảm | Ví dụ `Authorization: [REDACTED]` |
-| **Masking** | Che một phần | Có thể còn khả năng nhận diện |
-| **Tokenization** | Thay bằng token tham chiếu quản trị riêng | Token map cũng phải được bảo vệ |
-| **Hashing** | Hàm băm một chiều theo thuật toán | Không bảo đảm ẩn danh với input entropy thấp |
-| **HMAC/pseudonymous ID** | Định danh có khóa để liên kết theo policy | Key/retention và khả năng liên kết vẫn cần quản trị |
-| **Aggregation** | Chỉ lưu số liệu tổng hợp | Phải xem nhóm nhỏ/rare events có gây nhận diện không |
+| **Redaction** | Removes sensitive value | e.g., `Authorization: [REDACTED]` |
+| **Masking** | Partially hides value | May still allow identification |
+| **Tokenization** | Replaces with managed reference token | Token map must also be protected |
+| **Hashing** | One-way algorithmic digest | Does not guarantee anonymity for low-entropy inputs |
+| **HMAC/pseudonymous ID** | Keyed identifier for policy-governed correlation | Key/retention and linkability still need governance |
+| **Aggregation** | Stores aggregate metrics only | Watch whether small groups/rare events allow re-identification |
 
-### Tại sao băm email trực tiếp chưa chắc an toàn?
+### Why Is Hashing Emails Directly Unsafe?
 
-Email thường có không gian đoán tương đối dễ. Một hash không có bí mật có thể bị kiểm tra bằng dictionary các email ứng viên.
+Emails generally have a relatively guessable space. An unkeyed hash can be checked via a dictionary of candidate emails.
 
-### Tại sao chỉ che 4 ký tự cuối có thể không đủ?
+### Why Is Masking All But the Last 4 Characters Sometimes Insufficient?
 
-Tùy loại dữ liệu, bốn ký tự cuối vẫn có thể dùng kết hợp với thông tin khác để nhận diện. Mức masking phù hợp phụ thuộc mục đích và threat model.
+Depending on data type, the last four characters combined with other information can still identify someone. Appropriate masking levels depend on purpose and threat model.
 
-**“Không còn thấy plaintext” không đồng nghĩa dữ liệu đã được ẩn danh hoàn toàn.**
+**"Plaintext is no longer visible" does not mean data is fully anonymized.**
 
-## 33. Redact tại nguồn, trước khi gửi tới log sink
+## 33. Redact at the Source, Before Reaching the Log Sink
 
-Một kiến trúc log:
+A logging architecture:
 
 ```mermaid
 flowchart LR
     R[HTTP Request] --> A[Application]
-    A --> F[Sanitize theo allowlist]
+    A --> F[Sanitize per allowlist]
     F --> L[Structured log]
     L --> P[Collector]
     P --> D[Log storage/dashboard]
-    A --> M[Metrics có nhãn giới hạn]
+    A --> M[Metrics with bounded labels]
 ```
 
-### Vì sao redact càng sớm càng tốt?
+### Why Redact as Early as Possible?
 
-Nếu raw secret đã được ghi vào log agent rồi mới redact ở dashboard:
+If raw secrets are handed to a log agent and only redacted in the dashboard:
 
-- Collector có thể đã lưu bản gốc.
-- Bản gốc có thể đi qua queue.
-- Trace export đã gửi ra ngoài.
-- Backup của log chứa secret.
-- Người có quyền vào tầng trước redaction vẫn đọc được.
+- The collector may have already stored the original.
+- The original may have traversed queues.
+- Trace exporters may have shipped it externally.
+- Log backups contain the secret.
+- Anyone with access prior to dashboard redaction can read it.
 
-### Trách nhiệm từng nơi
+### Responsibilities Across Layers
 
-- **Client:** không log token/URL nhạy cảm và không nhúng secret vào URI.
-- **Gateway:** không ghi raw query/headers.
-- **Application:** log event fields đã chuẩn hóa.
-- **Collector:** áp thêm defense-in-depth filters.
-- **Storage/dashboard:** RBAC, audit, retention, encryption.
-- **Support:** không chép raw traffic vào ticket.
+- **Client:** do not log sensitive tokens/URLs and never embed secrets in URIs.
+- **Gateway:** do not record raw queries/headers.
+- **Application:** log normalized event fields.
+- **Collector:** apply defense-in-depth filters.
+- **Storage/dashboard:** RBAC, auditing, retention, encryption.
+- **Support:** never paste raw traffic into tickets.
 
-Không nên dựa duy nhất vào một bộ lọc cuối pipeline.
+Never rely solely on a single filter at the end of the pipeline.
 
-## 34. Error response không được phản chiếu secret
+## 34. Error Responses Must Not Echo Secrets
 
-Một ví dụ sai:
+An incorrect example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -1052,15 +1052,15 @@ Content-Type: application/json
 }
 ```
 
-Response lỗi có thể bị:
+Error responses can be:
 
-- Client log.
-- Gateway cache sai chính sách.
-- User chụp màn hình.
-- Support ticket ghi nguyên.
-- Monitoring thu thập.
+- Logged by clients.
+- Mis-cached by gateways.
+- Screenshotted by users.
+- Copied verbatim into support tickets.
+- Harvested by monitoring.
 
-### Error response phù hợp hơn
+### Better Error Response
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -1075,15 +1075,15 @@ Cache-Control: no-store
 }
 ```
 
-`instance` ở đây là một reference **không chứa credential**. Nếu cần thông tin nội bộ, lưu mã lỗi/request reference và dùng logging sanitizer để hỗ trợ truy vết.
+`instance` here is a reference **containing no credentials**. If internal details are needed, store an error code/request reference and use a logging sanitizer for traceability.
 
-### Không lộ chi tiết xác thực trong 401/403
+### Do Not Expose Auth Details in 401/403
 
-Không nên gửi raw token, thông tin người dùng khác hoặc stack trace qua error body. Vẫn có thể dùng `WWW-Authenticate` theo giao thức, nhưng các giá trị chi tiết phải được xem xét để không tiết lộ secrets.
+Do not return raw tokens, other users' info, or stack traces in error bodies. `WWW-Authenticate` can still be used per protocol, though its parameter details should be reviewed to avoid leaking secrets.
 
-## 35. Logs, APM và distributed tracing: mỗi công cụ có thể sao chép dữ liệu
+## 35. Logs, APM, and Distributed Tracing: Every Tool Can Duplicate Data
 
-Một request đi qua:
+A request traverses:
 
 ```text
 Browser -> CDN -> Gateway -> Service A -> Service B -> DB
@@ -1091,41 +1091,41 @@ Browser -> CDN -> Gateway -> Service A -> Service B -> DB
                  logs      APM spans    tracing attributes
 ```
 
-Các công cụ observability có thể thu:
+Observability tools may collect:
 
 - Full URL path/query.
 - HTTP request/response headers.
-- HTTP body.
-- DB statement và parameters.
+- HTTP bodies.
+- DB statements and parameters.
 - `User-Agent`, IP, tenant ID.
-- Exception message/stack.
+- Exception messages/stacks.
 - Tracing baggage.
-- Message queue payload.
+- Message queue payloads.
 
-### Cách thiết kế an toàn
+### Safe Design Practices
 
-1. Không đính raw token hoặc email vào span name.
-2. Dùng route template trong tên span, không dùng `/users/42`.
-3. Chỉ thêm attributes đã đánh giá và redact.
-4. Không truyền PII/credential trong `baggage`.
-5. Không gắn user ID thô làm metric label khi không cần thiết.
-6. Tránh độ lớn/cardinality không giới hạn từ query/path.
-7. Giới hạn retention và quyền truy cập logs/traces riêng.
-8. Kiểm tra collector/exporter khi đổi instrumentation library.
+1. Never embed raw tokens or emails in span names.
+2. Use route templates in span names, never `/users/42`.
+3. Add only reviewed and redacted attributes.
+4. Never pass PII/credentials in `baggage`.
+5. Avoid raw user IDs as metric labels when unnecessary.
+6. Avoid unbounded cardinality from queries/paths.
+7. Restrict retention and access to logs/traces separately.
+8. Audit collectors/exporters whenever changing instrumentation libraries.
 
-### Trace ID không phải session token
+### Trace IDs Are Not Session Tokens
 
-Trace ID giúp liên kết các bước chẩn đoán; **không dùng nó để cấp quyền truy cập dữ liệu** và không coi trace ID do client gửi là nguồn đáng tin cậy cho authorization.
+Trace IDs correlate diagnostic steps; **never use them to grant data access** and never treat client-supplied trace IDs as trusted sources for authorization.
 
-## 36. HTTP request ID và correlation ID: hữu ích nhưng cần thiết kế
+## 36. HTTP Request IDs and Correlation IDs: Useful, Yet Needs Design
 
-Một gateway có thể thêm:
+A gateway can add:
 
 ```http
 X-Request-ID: req-2f9a
 ```
 
-Và log:
+And log:
 
 ```json
 {
@@ -1135,83 +1135,83 @@ Và log:
 }
 ```
 
-### Những nguyên tắc
+### Principles
 
-- Correlation ID nên không chứa email, số điện thoại hoặc token.
-- Nếu client gửi ID tự do, validate độ dài/format trước khi ghi.
-- Không cho ID không tin cậy gây log injection hoặc oversize.
-- Có thể tạo ID nội bộ mới ở trust boundary.
-- Dùng `traceparent` theo tiêu chuẩn tracing khi phù hợp, nhưng không lấy giá trị làm bằng chứng danh tính user.
-- Nếu cần liên kết tới user, dùng khóa tham chiếu đã được bảo vệ theo chính sách riêng.
+- Correlation IDs should not contain emails, phone numbers, or tokens.
+- If accepting free-form client IDs, validate length/format before logging.
+- Never allow untrusted IDs to cause log injection or oversize issues.
+- Consider generating fresh internal IDs at trust boundaries.
+- Use `traceparent` per tracing standards where appropriate, without treating its value as proof of user identity.
+- If linking to users is needed, use protected reference keys per policy.
 
-### Không nhúng credential vào trace
+### Do Not Embed Credentials in Traces
 
 ```text
 traceId = "user@example.test|BearerToken"
 ```
 
-là anti-pattern: trace thường được chia sẻ rộng hơn dữ liệu authentication.
+is an anti-pattern: traces are typically shared much more widely than authentication data.
 
-## 37. Log injection: dữ liệu không tin cậy có thể phá cấu trúc log
+## 37. Log Injection: Untrusted Data Can Corrupt Log Structure
 
-Một attacker có thể gửi query hoặc header chứa ký tự xuống dòng:
+An attacker can send a query or header containing newline characters:
 
 ```text
 GET /search?q=hello%0AFAKE_ADMIN_LOGIN
 ```
 
-Nếu logger ghép chuỗi mà không encode đúng, output có thể trông như hai log entries riêng.
+If a logger concatenates strings without proper encoding, the output can appear as two separate log entries.
 
-### Chống log injection
+### Preventing Log Injection
 
-- Dùng structured logging có JSON encoding đúng.
-- Không viết raw request line vào output không escape.
-- Giới hạn chiều dài và loại ký tự cho các trường chẩn đoán.
-- Không tin `User-Agent`, `Referer`, `X-Request-ID` do client gửi.
-- Dùng route template thay raw path.
-- Không dùng input của user để quyết định severity hoặc audit identity.
+- Use structured logging with proper JSON encoding.
+- Never write raw request lines unescaped to output.
+- Enforce length and character-type limits on diagnostic fields.
+- Never trust client-sent `User-Agent`, `Referer`, or `X-Request-ID`.
+- Use route templates instead of raw paths.
+- Never let user input dictate log severity or audit identity.
 
-### Bảo mật không chỉ là che token
+### Security Is More Than Hiding Tokens
 
-Log integrity quan trọng cho incident response. Kẻ tấn công gây giả log có thể che dấu hành vi hoặc đánh lừa vận hành ngay cả khi không lấy được secret.
+Log integrity is vital for incident response. An attacker forging log entries can hide activity or mislead operators even without stealing secrets.
 
-## 38. Reverse proxy và CDN: ranh giới TLS termination
+## 38. Reverse Proxies and CDNs: TLS Termination Boundaries
 
 ```mermaid
 flowchart LR
     C[Client] -- "TLS 1" --> E[CDN/Edge]
-    E -- "TLS 2 hoặc HTTP" --> G[Gateway]
-    G -- "TLS 3 hoặc HTTP" --> A[App]
+    E -- "TLS 2 or HTTP" --> G[Gateway]
+    G -- "TLS 3 or HTTP" --> A[App]
     E --> EL[Edge logs]
     G --> GL[Gateway logs]
     A --> AL[Application logs]
 ```
 
-### Những điều cần hiểu
+### Key Points
 
-- TLS bảo vệ payload **trên mỗi hop có TLS đúng**.
-- CDN/gateway khi terminate TLS có thể đọc full HTTP request.
-- Edge access logs có thể lưu query, cookie, user agent.
-- Service mesh/mTLS bảo vệ kết nối giữa workloads nhưng không tự xóa plaintext ở service.
-- HTTP nội bộ không tự an toàn chỉ vì “trong VPC”.
-- Nếu proxy log request body để debug, nó có thể tạo bản sao bí mật trước khi application kịp redact.
+- TLS protects payloads **on each hop with valid TLS**.
+- When terminating TLS, CDNs/gateways can read the full HTTP request.
+- Edge access logs can capture queries, cookies, and user agents.
+- Service mesh/mTLS protects connections between workloads, but does not erase plaintext inside services.
+- Internal HTTP is not automatically safe just because it is "inside a VPC."
+- If a proxy logs request bodies for debugging, it can capture secret copies before the application ever redacts them.
 
-### Chính sách mỗi hop
+### Per-Hop Policies
 
-| Hop/thành phần | Câu hỏi bảo mật |
+| Hop/Component | Security Question |
 | --- | --- |
-| Client → Edge | Certificate đúng? URL/query có secret không? |
-| Edge → Gateway | TLS và peer verification có phù hợp threat model không? |
-| Gateway | Có lọc raw URI/header/body trước log không? |
-| Application | Có redaction lỗi/stack và tenant authorization không? |
-| Queue/DB | Payload được lưu trong bao lâu, ai đọc được? |
-| Telemetry | Collector có nhận token hoặc body không? |
+| Client → Edge | Valid certificate? Are URL/query free of secrets? |
+| Edge → Gateway | Do TLS and peer verification fit the threat model? |
+| Gateway | Are raw URIs/headers/bodies scrubbed before logging? |
+| Application | Are error/stack redaction and tenant authorization enforced? |
+| Queue/DB | How long are payloads kept, and who can read them? |
+| Telemetry | Do collectors receive tokens or bodies? |
 
-Hãy vẽ chính xác đường đi thay vì chỉ nói “request dùng HTTPS”.
+Diagram the exact data flow rather than merely saying "requests use HTTPS."
 
-## 39. `Forwarded` / `X-Forwarded-*` cũng có dữ liệu nhạy cảm
+## 39. `Forwarded` / `X-Forwarded-*` Also Carry Sensitive Data
 
-Một request qua proxy có thể chứa:
+A proxied request may contain:
 
 ```http
 Forwarded: for=203.0.113.7;proto=https;host=api.example.test
@@ -1219,25 +1219,25 @@ X-Forwarded-For: 203.0.113.7
 X-Forwarded-Proto: https
 ```
 
-`X-Forwarded-For` có thể chứa địa chỉ IP liên quan người dùng; IP có thể là dữ liệu cá nhân/định danh tùy ngữ cảnh.
+`X-Forwarded-For` can carry user-related IP addresses; IPs can be personal/identifying data depending on context.
 
-### Hai bài toán tách biệt
+### Two Separate Problems
 
-1. **Trust:** Client ngoài Internet có thể tự đặt forwarded headers giả. Chỉ tin các giá trị do proxy tin cậy quản lý.
-2. **Privacy:** Dù IP thật, không phải mọi dashboard/nhân viên đều cần xem địa chỉ IP đầy đủ và lưu vô hạn.
+1. **Trust:** External Internet clients can inject fake forwarded headers. Only trust values managed by trusted proxies.
+2. **Privacy:** Even for real IPs, not every dashboard/employee needs full IP addresses retained indefinitely.
 
-### Cách giảm rủi ro
+### Risk Reduction
 
-- Strip/overwrite forwarded headers từ nguồn không tin cậy tại edge.
-- Chỉ giữ những hop cần thiết.
-- Hạn chế/quy định log IP theo mục đích, retention.
-- Mask hoặc aggregate IP nếu không cần chính xác.
-- Không dùng IP đơn độc làm bằng chứng xác thực user.
-- Kiểm tra `X-Forwarded-Host`/scheme trong URL generation để tránh host-header injection và open redirect.
+- Strip/overwrite forwarded headers from untrusted sources at the edge.
+- Retain only necessary hops.
+- Restrict/govern IP logging by purpose and retention.
+- Mask or aggregate IPs when exact precision isn't needed.
+- Never use IP alone as proof of user authentication.
+- Validate `X-Forwarded-Host`/scheme in URL generation to prevent host-header injection and open redirects.
 
-## 40. Retry, idempotency key và log có thể nhân bản dữ liệu nhạy cảm
+## 40. Retries, Idempotency Keys, and Logs Can Multiply Sensitive Data
 
-Một request:
+A request:
 
 ```http
 POST /payments HTTP/1.1
@@ -1249,57 +1249,57 @@ Content-Type: application/json
 {"amount":100000,"currency":"VND"}
 ```
 
-Nếu client/gateway/service mỗi tầng retry, một logical operation có thể xuất hiện ở rất nhiều access logs/traces.
+If client, gateway, and services each retry, a single logical operation can appear in numerous access logs/traces.
 
-### Hai nguy cơ
+### Two Risks
 
-- **Traffic/log amplification:** bản sao token/body/URI xuất hiện ở nhiều attempts và nhiều hệ thống.
-- **Business effect duplication:** cùng `POST` có thể tạo giao dịch trùng nếu không có idempotency contract.
+- **Traffic/log amplification:** copies of tokens/bodies/URIs appear across many attempts and systems.
+- **Business effect duplication:** the same `POST` can create duplicate transactions without an idempotency contract.
 
-### Idempotency key có phải secret?
+### Is an Idempotency Key a Secret?
 
-Thông thường key là **operation identifier**, không tự là credential. Tuy nhiên nó có thể cho biết quan hệ giữa các giao dịch hoặc chứa thông tin nhạy cảm nếu ứng dụng tạo key sai (email, số tiền, số tài khoản).
+Typically the key is an **operation identifier**, not a credential itself. However, it can reveal relationships between transactions or contain sensitive data if poorly constructed by the app (emails, amounts, account numbers).
 
-- Dùng key ngẫu nhiên/opaque, scoped và ổn định cho một logical operation.
-- Không tạo key chứa PII.
-- Hạn chế log nếu có thể liên kết danh tính.
-- Không coi key là authorization token.
-- Tuân TTL/fingerprint/server dedup.
+- Use random/opaque keys, scoped and stable per logical operation.
+- Do not embed PII in keys.
+- Restrict logging if keys can correlate identities.
+- Never treat the key as an authorization token.
+- Enforce TTLs/fingerprints/server deduplication.
 
-## 41. Secret có thể rò từ môi trường phát triển và công cụ chẩn đoán
+## 41. Secrets Can Leak from Development Environments and Diagnostic Tools
 
-Các kênh ít được chú ý:
+Often-overlooked channels:
 
-- `curl -v` in các request headers trong một số ngữ cảnh.
-- `curl --trace` hoặc `--trace-ascii` ghi wire-level data chi tiết, có thể gồm token/body.
-- Shell history lưu lệnh có secret literal.
-- Process arguments/environment có thể bị lộ theo quyền trên máy.
-- IDE HTTP client history và request collection.
-- Browser DevTools Network export (HAR) có thể chứa headers/cookies/response bodies.
-- HTTP proxy debugging tools lưu bản sao request.
-- Screenshot/video bug report.
-- CI logs in URL hoặc token.
-- Exception message của SDK có kèm URI nguyên vẹn.
+- `curl -v` prints request headers in some contexts.
+- `curl --trace` or `--trace-ascii` writes detailed wire-level data, potentially including tokens/bodies.
+- Shell history stores commands with literal secrets.
+- Process arguments/environments can be exposed depending on machine permissions.
+- IDE HTTP client histories and request collections.
+- Browser DevTools Network exports (HAR) can hold headers/cookies/response bodies.
+- HTTP debugging proxies save request copies.
+- Bug report screenshots/videos.
+- CI logs printing URLs or tokens.
+- SDK exception messages containing full URIs.
 
-### Thực hành
+### Practices
 
-- Dùng credential giả/demo trong tài liệu.
-- Không chia sẻ raw HAR/trace mà chưa redact.
-- Không copy full `Authorization` vào ticket.
-- Dùng secret manager/credential store theo policy.
-- Hạn chế command-line token literal.
-- Dọn credential khỏi test fixtures/repository và rotate khi lộ.
-- Không bật body logging trên production chỉ để debug nhanh mà không có kiểm soát.
+- Use dummy/demo credentials in documentation.
+- Never share raw HARs/traces without sanitization.
+- Never paste full `Authorization` headers into tickets.
+- Use secret managers/credential stores per policy.
+- Avoid literal tokens on command lines.
+- Scrub credentials from test fixtures/repositories and rotate if exposed.
+- Never turn on production body logging for quick debugging without controls.
 
-## 42. Java `HttpClient`: chặn credential qua HTTP và redirect không rõ đích
+## 42. Java `HttpClient`: Blocking Credentials Over HTTP and Unapproved Redirects
 
-Đoạn mã Java 11+ minh họa:
+Java 11+ illustrative code:
 
-- Chỉ chấp nhận `https://` và host được phép.
-- Không cho URI có userinfo.
-- Không follow redirect tự động.
-- Không in `Authorization`/request URI đầy đủ khi có lỗi.
-- Log một route label đã kiểm soát thay raw query.
+- Accepts only `https://` and approved hosts.
+- Disallows userinfo in URIs.
+- Disables automatic redirects.
+- Never prints `Authorization` or full request URIs on error.
+- Logs a controlled route label instead of raw queries.
 
 ```java
 import java.io.IOException;
@@ -1361,8 +1361,8 @@ public final class SafeHttpDataClient {
             HttpResponse<String> response = CLIENT.send(
                 request, HttpResponse.BodyHandlers.ofString());
 
-            // Chỉ in metadata được duyệt;
-            // KHÔNG log response.body(), token, uri.toString().
+            // Print only approved metadata;
+            // DO NOT log response.body(), token, uri.toString().
             System.out.printf(
                 "route=/profiles/me method=GET status=%d%n",
                 response.statusCode());
@@ -1374,8 +1374,8 @@ public final class SafeHttpDataClient {
             }
             return response;
         } catch (IOException ex) {
-            // Có thể gửi loại lỗi đã phân loại tới telemetry;
-            // không dump ex.getMessage() nếu nó có thể chứa URI.
+            // Can emit classified error category to telemetry;
+            // do not dump ex.getMessage() if it may contain the URI.
             System.err.println(
                 "route=/profiles/me transportError=true");
             throw ex;
@@ -1393,25 +1393,25 @@ public final class SafeHttpDataClient {
         URI uri = URI.create(
             "https://api.example.test/profiles/me");
 
-        // api.example.test chỉ là host minh họa.
-        // Không có server thật được giả định trong bài học.
+        // api.example.test is an illustrative host only.
+        // No live server is assumed in this lesson.
         getProfile(uri, token);
     }
 }
 ```
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-- Host allowlist và HTTPS scheme không thay TLS certificate validation; Java phải giữ peer verification bình thường.
-- Code không có flow refresh token, HTTP status classification, retry budget hoặc CSRF context.
-- Không log exception message để tránh lộ URI/headers từ exception của thư viện; trong production cần logger/sanitizer có mã lỗi chuẩn.
-- Trả `HttpResponse<String>` về caller nghĩa body vẫn tồn tại trong ứng dụng; caller phải kiểm soát hiển thị/log và retention.
-- Không tự follow redirect chỉ là một lựa chọn an toàn để minh họa; production có thể follow có kiểm soát theo hợp đồng.
-- Không coi môi trường biến là secret store tuyệt đối; môi trường thực tế cần cơ chế quản lý credential phù hợp.
+- Host allowlists and HTTPS schemes do not replace TLS certificate validation; Java must retain normal peer verification.
+- The code omits token refresh flows, HTTP status classification, retry budgets, and CSRF context.
+- Avoid logging exception messages to prevent exposing URIs/headers from library exceptions; production requires loggers/sanitizers with standardized error codes.
+- Returning `HttpResponse<String>` to callers keeps the body in app memory; callers must control display/logging and retention.
+- Disabling auto-redirects is a safe illustrative choice; production may follow redirects under contract controls.
+- Do not treat environment variables as absolute secret stores; real environments need proper credential management.
 
-## 43. Java server: logging theo route template và mã lỗi
+## 43. Java Server: Logging by Route Template and Error Code
 
-Ví dụ Java dùng `com.sun.net.httpserver.HttpServer` cho một **server minh họa local**. Mục tiêu là thể hiện **không log raw URI, query, Authorization, Cookie hoặc body**.
+This Java example uses `com.sun.net.httpserver.HttpServer` for a **local demonstration server**. The goal is to show **not logging raw URIs, queries, Authorization, Cookies, or bodies**.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -1429,8 +1429,8 @@ public final class SafeAccessLogDemo {
         String requestId = UUID.randomUUID().toString();
         String method = exchange.getRequestMethod();
 
-        // Demo không thực hiện authentication thực.
-        // Không triển khai endpoint public theo mẫu này.
+        // Demo performs no real authentication.
+        // Do not deploy public endpoints using this template.
         int status = "GET".equals(method) ? 200 : 405;
 
         String body = status == 200
@@ -1456,9 +1456,9 @@ public final class SafeAccessLogDemo {
             long elapsedMs =
                 (System.nanoTime() - started) / 1_000_000L;
 
-            // Route cố định được code xác định.
-            // Tuyệt đối không chèn raw getRequestURI() hoặc
-            // requestHeaders.getFirst("Authorization") vào log.
+            // Fixed route determined by code.
+            // Never insert raw getRequestURI() or
+            // requestHeaders.getFirst("Authorization") into logs.
             System.out.printf(
                 "requestId=%s route=/profiles/me method=%s"
                 + " status=%d durationMs=%d%n",
@@ -1486,29 +1486,29 @@ public final class SafeAccessLogDemo {
 }
 ```
 
-### Phạm vi an toàn
+### Safe Scope
 
-- Server demo chạy **HTTP trên loopback** cho mục đích code minh họa, không xử lý secret thật; production phải có HTTPS/mTLS, auth và access control phù hợp.
-- `HttpServer.createContext` có routing đơn giản; cần bảo đảm không vô tình cho path không dự kiến dùng cùng handler trong code thật.
-- `X-Request-ID` được tạo mới nội bộ; không dùng raw ID từ bên ngoài làm bằng chứng identity.
-- Logger thật nên là structured logger, có giới hạn retention và quyền đọc.
-- Phải bảo vệ cả exception logging trong framework/server stack, không chỉ dòng `System.out.printf` do ứng dụng viết.
-- Đừng đọc hoặc dump body chỉ để debug.
+- The demo server runs **HTTP on loopback** for illustration only, handling no real secrets; production requires HTTPS/mTLS, auth, and access controls.
+- `HttpServer.createContext` uses simple prefix routing; ensure unexpected paths don't accidentally hit the same handler in real code.
+- `X-Request-ID` is freshly generated internally; never use external raw IDs as proof of identity.
+- Real loggers should be structured loggers with retention limits and read access controls.
+- Protect exception logging in frameworks/server stacks too, not just application `System.out.printf` lines.
+- Do not read or dump bodies just for debugging.
 
-## 44. `curl` và DevTools: kiểm tra mà không làm rò secret thật
+## 44. `curl` and DevTools: Inspecting Without Leaking Real Secrets
 
-Dùng endpoint giả lập `https://api.example.test` với chứng chỉ hợp lệ của môi trường test. Các lệnh bên dưới chỉ minh họa.
+Use the simulated endpoint `https://api.example.test` with a valid certificate in your test environment. Commands below are illustrative only.
 
-### 44.1. Xem HTTP response headers test
+### 44.1. Viewing Test HTTP Response Headers
 
 ```bash
 curl -I \
   https://api.example.test/health
 ```
 
-`-I` gửi HEAD; server có thể trả behavior khác GET. Không dùng `-I` để suy cookie/body của mọi method.
+`-I` sends HEAD; servers may return different behavior than GET. Do not use `-I` to infer cookies/bodies for all methods.
 
-### 44.2. Kiểm tra redirect mà không có credential
+### 44.2. Checking Redirects Without Credentials
 
 ```bash
 curl -i \
@@ -1516,9 +1516,9 @@ curl -i \
   https://api.example.test/redirect-test
 ```
 
-Quan sát `Location` và đảm bảo không có token/query nhạy cảm.
+Inspect `Location` and ensure there are no tokens/sensitive queries.
 
-### 44.3. Giới hạn scheme khi follow redirect
+### 44.3. Restricting Scheme When Following Redirects
 
 ```bash
 curl -v \
@@ -1529,32 +1529,32 @@ curl -v \
   https://api.example.test/public-test
 ```
 
-Lệnh `-v` ở đây chỉ dành cho **public endpoint và dữ liệu test**. Nếu có bearer token hoặc cookie, verbose output có thể chứa header nhạy cảm.
+`-v` here is strictly for **public endpoints and test data**. With bearer tokens or cookies, verbose output can print sensitive headers.
 
-### 44.4. Không dùng trace/verbose với secret thật
+### 44.4. Do Not Use Trace/Verbose with Real Secrets
 
 ```bash
-# Rủi ro nếu có secret:
+# Risky if containing real secrets:
 # curl --trace-ascii /tmp/http-debug.txt \
 #   -H 'Authorization: Bearer REAL_SECRET' \
 #   https://api.example.test/private
 ```
 
-Không in real token vào terminal, command history hoặc file trace. Nếu cần debug production, dùng telemetry đã redact/allowlist.
+Never print real tokens to terminals, command histories, or trace files. For production debugging, use redacted/allowlisted telemetry.
 
 ### 44.5. DevTools Network / HAR
 
-Trong môi trường test:
+In a test environment:
 
-- Kiểm tra URL query, `Authorization`, `Cookie`, `Set-Cookie`.
-- Kiểm tra `Location` và `Referer` khi redirect.
-- Kiểm tra `Cache-Control` cho response riêng tư.
-- Kiểm tra JS analytics có gửi full `location.href` không.
-- Trước khi chia sẻ HAR, sử dụng cơ chế **sanitize** được kiểm chứng; HAR có thể chứa body và credentials.
+- Check URL queries, `Authorization`, `Cookie`, and `Set-Cookie`.
+- Check `Location` and `Referer` during redirects.
+- Check `Cache-Control` for private responses.
+- Check whether JS analytics sends full `location.href`.
+- Before sharing a HAR file, use a verified **sanitization** process; HAR files can hold bodies and credentials.
 
-## 45. Threat model: dữ liệu nhạy cảm chạy qua nhiều ranh giới
+## 45. Threat Model: Sensitive Data Crossing Multiple Boundaries
 
-Một hệ thống học tập giả định:
+A hypothetical learning platform:
 
 ```mermaid
 flowchart TD
@@ -1570,116 +1570,116 @@ flowchart TD
     AP --> LO
 ```
 
-### Tài sản
+### Assets
 
-- Session cookie và access token.
-- Bài nộp/điểm số của người học.
-- Email/số điện thoại/hồ sơ.
-- Dữ liệu thanh toán.
-- Tài liệu riêng.
-- Khóa tích hợp và endpoint nội bộ.
+- Session cookies and access tokens.
+- Learner submissions/grades.
+- Emails/phone numbers/profiles.
+- Payment data.
+- Private documents.
+- Integration keys and internal endpoints.
 
-### Rủi ro theo vị trí
+### Risks by Location
 
-| Ranh giới | Nguy cơ | Kiểm soát |
+| Boundary | Threat | Control |
 | --- | --- | --- |
-| Client | Link, history, DevTools, local storage | Không đặt secret trong URL; bảo vệ credential |
-| Browser → Edge | Nghe lén/MITM | HTTPS và certificate validation; HSTS khi phù hợp |
-| Edge | Access log raw query/cookie | Allowlist, scrub, RBAC |
-| Gateway | Redirect/forward secret sai host | Allowlist target, validate headers |
-| App | Body/exception log và BOLA/IDOR | Authorization + logging sanitizer |
-| Cache/CDN | Trả dữ liệu A cho B | `private`/`no-store`, cache key review |
-| Queue/DB | Lưu payload quá lâu | Access, encryption, retention |
-| APM/Tracing | Token/PII trong attributes | Semantic conventions an toàn, filters |
-| Support | Copy HAR/screenshot | Secure workflow, redaction, TTL |
+| Client | Links, history, DevTools, local storage | Never put secrets in URLs; protect credentials |
+| Browser → Edge | Eavesdropping/MITM | HTTPS and certificate validation; HSTS where appropriate |
+| Edge | Access log raw queries/cookies | Allowlists, scrubbing, RBAC |
+| Gateway | Redirect/forward secrets to wrong host | Target allowlists, header validation |
+| App | Body/exception logs and BOLA/IDOR | Authorization + logging sanitizers |
+| Cache/CDN | Serve A's data to B | `private`/`no-store`, cache key reviews |
+| Queue/DB | Excessive payload retention | Access controls, encryption, retention |
+| APM/Tracing | Tokens/PII in attributes | Safe semantic conventions, filters |
+| Support | Copying HARs/screenshots | Secure workflows, redaction, TTL |
 
-**Threat model cho phép chọn kiểm soát theo nơi dữ liệu thật sự xuất hiện**, thay vì dùng một câu “đã bật HTTPS”.
+**A threat model lets you place controls where data actually surfaces**, rather than relying on a blanket "HTTPS is on."
 
-## 46. Chính sách lưu giữ, quyền truy cập và xử lý sự cố
+## 46. Retention, Access Control, and Incident Response Policies
 
-Không phải chỉ “ẩn dữ liệu khi ghi” là xong. Các bản sao có thể tồn tại trong logs và backups lâu sau khi request kết thúc.
+"Hiding data when writing" is not enough. Copies can linger in logs and backups long after a request finishes.
 
-### Chính sách cần xác định
+### Policies to Define
 
-- Mục đích thu thập từng trường.
-- Chủ sở hữu dữ liệu và hệ thống log.
-- Thời hạn giữ.
-- Danh sách vai trò có quyền xem/export.
-- Cơ chế audit truy cập.
-- Cơ chế giảm độ chính xác hoặc aggregate.
-- Cách xóa/khôi phục và xử lý backup.
-- Quy tắc hỗ trợ điều tra bảo mật.
-- Quy trình phát hiện, phân loại và phản ứng khi credential lộ.
+- Collection purpose for each field.
+- Owner of data and logging systems.
+- Retention period.
+- Roles permitted to view/export.
+- Access auditing mechanisms.
+- Precision reduction or aggregation rules.
+- Deletion/recovery and backup handling procedures.
+- Security investigation support rules.
+- Detection, triage, and response procedures when credentials leak.
 
-### Khi phát hiện token đã vào log
+### When a Token Is Found in Logs
 
-1. Đánh giá loại secret, quyền và phạm vi.
-2. **Thu hồi/rotate credential** theo quy trình nếu cần.
-3. Ngăn ghi thêm bằng cách sửa logging/source.
-4. Hạn chế truy cập tới nơi đã chứa secret.
-5. Xem ingestion/export/backup để xác định bản sao.
-6. Theo dõi dấu hiệu token bị sử dụng bất thường.
-7. Xử lý cleanup/retention theo chính sách và yêu cầu liên quan.
-8. Ghi nhận incident và kiểm thử regression.
+1. Assess secret type, permissions, and scope.
+2. **Revoke/rotate the credential** per procedure if needed.
+3. Stop further logging by fixing the logging source.
+4. Restrict access to systems already holding the secret.
+5. Check ingestion/exports/backups to identify copies.
+6. Monitor for anomalous token usage.
+7. Execute cleanup/retention per policy and applicable requirements.
+8. Document the incident and run regression tests.
 
-Không tuyên bố có thể “xóa hoàn toàn khỏi mọi backup ngay lập tức” khi hệ thống không hỗ trợ điều đó.
+Never claim you can "immediately erase it from every backup" when the system does not support that capability.
 
-## 47. Ma trận 50 tình huống kiểm thử
+## 47. 50-Case Test Matrix
 
-| Ca | Tình huống | Điều cần xác minh |
+| Case | Scenario | What to Verify |
 | --- | --- | --- |
-| T1 | Bearer token trong query | Thiết kế từ chối hoặc coi URL như capability được bảo vệ |
-| T2 | API key trong path | Không log path raw; tránh thiết kế ấy |
-| T3 | Fragment chứa token | Không gửi qua HTTP request target, nhưng không để JS/analytics phát tán |
-| T4 | Full URL bị ghi vào access log | Sanitize theo route/query allowlist |
-| T5 | Same-origin navigation trên URL có query nhạy cảm | Kiểm soát `Referer` |
-| T6 | Cross-origin navigation | Referrer policy phù hợp, không đưa secret vào URL |
-| T7 | `Referrer-Policy: no-referrer` | Không gửi Referer theo contract |
-| T8 | Signed URL quá hạn | Từ chối truy cập |
-| T9 | Signed URL bị copy sang người khác | Giới hạn scope/expiry/revocation |
-| T10 | API gửi Basic qua HTTP | Chặn trước khi gửi |
-| T11 | Header `Authorization` đi tới gateway | Không log raw value |
-| T12 | `Proxy-Authorization` | Không gửi nhầm tới origin |
-| T13 | Custom `X-API-Key` | Allowlist logger không ghi value |
-| T14 | `Cookie` trên request | Không dump |
-| T15 | `Set-Cookie` trên response | Không ghi session ID |
-| T16 | Session cookie thiếu `Secure` | Phát hiện trong production |
-| T17 | Cookie có `HttpOnly` | JS không đọc cookie qua document.cookie |
-| T18 | XSS cùng origin có HttpOnly cookie | Vẫn kiểm thử các tác dụng XSS khác |
-| T19 | `SameSite=None` | Có `Secure` và CSRF model phù hợp |
-| T20 | Cookie `Domain` quá rộng | Không gửi credential tới host không cần |
-| T21 | Cookie không có `Domain` | Host-only theo đúng policy |
-| T22 | Cookie `Path=/admin` | Không coi Path là authorization boundary |
-| T23 | `__Host-` cookie | Secure, Path=/, không Domain |
-| T24 | JWT chứa email claim | Không nghĩ Base64URL là mã hóa |
-| T25 | API trả `302 Location` kèm token | Không rò query token |
-| T26 | Redirect tới host khác | Không forward bearer tự động |
-| T27 | Redirect HTTPS→HTTP | Không gửi credential/body nhạy cảm |
-| T28 | `307`/`308` với POST body | Kiểm tra replayability và destination |
-| T29 | Response profile có `no-store` | Compliant cache không lưu; log vẫn được kiểm soát riêng |
-| T30 | CDN cache của user A trả user B | Cache isolation/authorization đúng |
-| T31 | `Vary` thiếu khi content negotiation | Không trộn representation |
-| T32 | Body JSON chứa PII | Không capture raw trong logs/APM |
-| T33 | Multipart filename nhạy cảm | Không log filename thô |
-| T34 | File upload được proxy buffer | Temporary storage/retention bảo vệ |
-| T35 | Error response phản chiếu token | Không có secret trong response |
-| T36 | Exception message chứa raw URL | Sanitized error telemetry |
-| T37 | Log collector nhận raw credential | Redact tại nguồn trước collector |
-| T38 | Trace span name dùng `/users/42` | Dùng route template |
-| T39 | `baggage` mang email/token | Chặn/sanitize |
-| T40 | `X-Request-ID` do client gửi chứa newline | Không log injection |
-| T41 | `X-Forwarded-For` chứa IP | Privacy/retention và proxy trust |
-| T42 | Client spoof `X-Forwarded-Proto` | Trusted proxy strip/overwrite |
-| T43 | HTTP/2 `:path` chứa secret | Không log pseudo-header raw |
-| T44 | Retry storm nhiều tầng | Không tạo nhiều bản sao secret trong telemetry |
-| T45 | `Idempotency-Key` chứa email | Yêu cầu opaque stable operation key |
-| T46 | `curl -v` dùng token thật | Không phát tán trong terminal/ticket |
-| T47 | HAR có cookies/Authorization | Sanitize trước chia sẻ |
-| T48 | Support screenshot chứa raw URL | Không để token và PII trong URL |
-| T49 | Credential lộ trong historical log | Incident rotation + xử lý bản sao |
-| T50 | Log analytics RBAC quá rộng | Giới hạn vai trò, audit và retention |
+| T1 | Bearer token in query | Design rejects or treats URL as protected capability |
+| T2 | API key in path | Do not log raw path; avoid this design |
+| T3 | Fragment contains token | Not sent in HTTP request-target, yet prevent JS/analytics leaks |
+| T4 | Full URL written to access log | Sanitize by route/query allowlist |
+| T5 | Same-origin navigation on URL with sensitive query | Control `Referer` |
+| T6 | Cross-origin navigation | Appropriate referrer policy; keep secrets out of URLs |
+| T7 | `Referrer-Policy: no-referrer` | Sends no Referer per contract |
+| T8 | Expired signed URL | Access rejected |
+| T9 | Signed URL copied to someone else | Scope/expiry/revocation limits |
+| T10 | API sends Basic over HTTP | Blocked prior to sending |
+| T11 | `Authorization` header reaches gateway | Raw value not logged |
+| T12 | `Proxy-Authorization` | Not mistakenly forwarded to origin |
+| T13 | Custom `X-API-Key` | Allowlist logger omits value |
+| T14 | `Cookie` on request | Not dumped |
+| T15 | `Set-Cookie` on response | Session ID not logged |
+| T16 | Session cookie missing `Secure` | Caught in production checks |
+| T17 | Cookie has `HttpOnly` | JS cannot read cookie via `document.cookie` |
+| T18 | Same-origin XSS with HttpOnly cookie | Still test other XSS impacts |
+| T19 | `SameSite=None` | Has `Secure` and proper CSRF model |
+| T20 | Overly broad cookie `Domain` | Credentials not sent to unnecessary hosts |
+| T21 | Cookie without `Domain` | Host-only per policy |
+| T22 | Cookie `Path=/admin` | Do not treat Path as authorization boundary |
+| T23 | `__Host-` cookie | `Secure`, `Path=/`, no `Domain` |
+| T24 | JWT contains email claim | Do not assume Base64URL is encryption |
+| T25 | API returns `302 Location` with token | No query token leakage |
+| T26 | Redirect to another host | Bearer token not auto-forwarded |
+| T27 | HTTPS→HTTP redirect | No sensitive credentials/bodies sent |
+| T28 | `307`/`308` with POST body | Check replayability and destination |
+| T29 | Profile response has `no-store` | Compliant caches do not store; logs governed separately |
+| T30 | CDN serves user A's cache to user B | Proper cache isolation/authorization |
+| T31 | Missing `Vary` during content negotiation | Representations do not mix |
+| T32 | JSON body contains PII | Not captured raw in logs/APM |
+| T33 | Sensitive multipart filename | Raw filename not logged |
+| T34 | File upload buffered by proxy | Temp storage/retention protected |
+| T35 | Error response echoes token | No secrets in responses |
+| T36 | Exception message contains raw URL | Sanitized error telemetry |
+| T37 | Log collector receives raw credentials | Redact at source before collector |
+| T38 | Trace span name uses `/users/42` | Use route template |
+| T39 | `baggage` carries email/token | Blocked/sanitized |
+| T40 | Client-sent `X-Request-ID` with newline | No log injection |
+| T41 | `X-Forwarded-For` contains IP | Privacy/retention and proxy trust |
+| T42 | Client spoofs `X-Forwarded-Proto` | Trusted proxy strips/overwrites |
+| T43 | HTTP/2 `:path` contains secret | Do not log raw pseudo-headers |
+| T44 | Multi-layer retry storm | Do not multiply secret copies in telemetry |
+| T45 | `Idempotency-Key` contains email | Require opaque stable operation keys |
+| T46 | `curl -v` used with real token | Do not leak in terminals/tickets |
+| T47 | HAR contains cookies/Authorization | Sanitize before sharing |
+| T48 | Support screenshot shows raw URL | Keep tokens and PII out of URLs |
+| T49 | Credential leaked in historical logs | Incident rotation + copy handling |
+| T50 | Overly broad log analytics RBAC | Restrict roles, audit, and retention |
 
-### Các assertion ở nhiều tầng
+### Multi-Layer Assertions
 
 ```text
 noSecretsInRequestTargets()
@@ -1695,187 +1695,187 @@ logsContainRouteTemplatesNotRawIdentifiers()
 logsAndTelemetryRespectRetentionAndAccessPolicy()
 ```
 
-Các dòng trên là **giả mã mô tả mong đợi kiểm thử**, không phải API của một test framework.
+These lines are **pseudocode describing test expectations**, not an API of a test framework.
 
-## 48. Checklist code review bảo mật dữ liệu HTTP
+## 48. Code Review Checklist for HTTP Data Security
 
-### URL và request
+### URL and Request
 
-- [ ] Không đưa password, access token, refresh token hoặc API key vào URL.
-- [ ] Signed URL, nếu cần, có scope và expiry ngắn.
-- [ ] Không đặt PII thô trong path nếu có thể dùng ID opaque.
-- [ ] Fragment không được hiểu là kho bí mật.
-- [ ] Client dùng HTTPS đúng host và TLS certificate validation.
-- [ ] Redirect không chuyển credential sang host/scheme không được phép.
-- [ ] `Referer` policy được chọn theo mức nhạy cảm của trang.
-- [ ] Input/body được validate và không dump vào log.
+- [ ] Never place passwords, access tokens, refresh tokens, or API keys in URLs.
+- [ ] Signed URLs, if needed, have tight scopes and short expiries.
+- [ ] Avoid raw PII in paths when opaque IDs work.
+- [ ] Do not treat fragments as secret vaults.
+- [ ] Clients use HTTPS with valid hosts and TLS certificate validation.
+- [ ] Redirects never transfer credentials to unauthorized hosts/schemes.
+- [ ] `Referrer-Policy` aligns with page sensitivity.
+- [ ] Inputs/bodies are validated and never dumped to logs.
 
-### Header và cookie
+### Headers and Cookies
 
-- [ ] `Authorization`/`Proxy-Authorization`/API-key headers không được log.
-- [ ] `Cookie` và `Set-Cookie` không được log nguyên văn.
-- [ ] Session cookie dùng `Secure`/`HttpOnly`/`SameSite` theo threat model.
-- [ ] `Domain`/`Path` được giới hạn và không dùng thay authorization.
-- [ ] `__Host-`/`__Secure-` prefix được dùng đúng khi phù hợp.
-- [ ] Session identifiers opaque, vòng đời ngắn và có revocation.
-- [ ] JWT claims không chứa secret hoặc PII không cần thiết.
-- [ ] Forwarded headers chỉ được tin từ proxy quản trị.
+- [ ] `Authorization`/`Proxy-Authorization`/API-key headers are never logged.
+- [ ] `Cookie` and `Set-Cookie` are never logged verbatim.
+- [ ] Session cookies use `Secure`/`HttpOnly`/`SameSite` per threat model.
+- [ ] `Domain`/`Path` are minimized and never used as authorization.
+- [ ] `__Host-`/`__Secure-` prefixes are used where appropriate.
+- [ ] Session identifiers are opaque, short-lived, and revocable.
+- [ ] JWT claims exclude secrets and unnecessary PII.
+- [ ] Forwarded headers are trusted only from managed proxies.
 
-### Cache, log và tracing
+### Cache, Logs, and Tracing
 
-- [ ] Response riêng tư có cache policy phù hợp.
-- [ ] Không log raw query/path/header/body.
-- [ ] Dùng route templates và fields allowlist.
-- [ ] Error response/exception không phản chiếu secret.
-- [ ] Metrics labels không chứa PII và không có cardinality vô hạn.
-- [ ] Trace baggage/span attributes không chứa credential.
-- [ ] Redaction thực hiện ở nguồn trước exporter/collector.
-- [ ] Log storage có RBAC, audit, encryption và retention hợp lý.
-- [ ] Quy trình chia sẻ HAR/support ticket có sanitization.
-- [ ] Có bài test regression khi thêm SDK/proxy/APM mới.
+- [ ] Private responses carry appropriate cache policies.
+- [ ] Raw queries/paths/headers/bodies are not logged.
+- [ ] Route templates and field allowlists are used.
+- [ ] Error responses/exceptions do not echo secrets.
+- [ ] Metric labels contain no PII and avoid unbounded cardinality.
+- [ ] Trace baggage/span attributes contain no credentials.
+- [ ] Redaction occurs at the source before exporters/collectors.
+- [ ] Log storage enforces RBAC, auditing, encryption, and reasonable retention.
+- [ ] Workflows for sharing HARs/support tickets include sanitization.
+- [ ] Regression tests run whenever adding new SDKs/proxies/APMs.
 
-## 49. Những hiểu nhầm thường gặp
+## 49. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “HTTPS làm URL hoàn toàn bí mật.” | URL path/query trong TLS nhưng còn history/log/Referer/analytics |
-| “Query không được mã hóa khi HTTPS.” | Query là một phần HTTP request target được bảo vệ trên TLS hop |
-| “Fragment được gửi tới server theo HTTP.” | Fragment không nằm trong request target |
-| “Đặt secret trong fragment là hoàn toàn an toàn.” | JS/history/analytics có thể đọc hoặc phát tán |
-| “Chuyển token từ query sang path là an toàn.” | Path thường bị access log ghi |
-| “POST body không bao giờ bị log.” | Middleware/APM/proxy có thể capture |
-| “Authorization là header nên không thể rò.” | TLS endpoint/log có thể đọc |
-| “Basic chỉ cần base64 là đủ.” | Base64 không mã hóa |
-| “Session cookie có Secure nên không cần TLS validation.” | Phải xác thực đúng server |
-| “HttpOnly giải quyết toàn bộ XSS.” | XSS vẫn có thể gây request/tác dụng khác |
-| “SameSite tự giải quyết CSRF trong mọi tình huống.” | Cần threat model và CSRF defenses phù hợp |
-| “Cookie Path ngăn truy cập trái phép.” | Path chỉ scope cookie, không phải authorization |
-| “Cookie Domain rộng luôn tiện hơn.” | Mở rộng exposure tới subdomains |
-| “JWT được ký thì payload bí mật.” | JWS payload base64url có thể đọc |
-| “Set-Cookie là response nên log được.” | Nó có thể chứa session secret |
-| “Referrer-Policy mặc định luôn không lộ query.” | Same-origin và browser settings có thể khác |
-| “Signed URL không cần coi là bearer token.” | Người cầm URL có thể sử dụng trong scope/expiry |
-| “HTTPS redirect có thể gửi token tới mọi host.” | Redirect crossing trust boundary cần review |
-| “Cache-Control no-store xóa logs.” | Chỉ tác động tới compliant HTTP caches |
-| “Vary thay authorization.” | Không |
-| “Log có hash email là dữ liệu vô danh tuyệt đối.” | Hash entropy thấp có thể bị dò |
-| “Blacklist ba tên header là đủ.” | Custom headers/fields dễ bị bỏ sót |
-| “Che secret ở dashboard là đủ.” | Collector và log storage có thể đã lưu bản gốc |
-| “Trace ID có thể dùng làm auth token.” | Không, ID chỉ phục vụ correlation |
-| “Baggage thích hợp để mang token xuyên service.” | Baggage dễ lan sang nhiều hệ thống |
-| “X-Forwarded-For luôn là IP thật.” | Header có thể bị giả nếu proxy không quản lý |
-| “Log injection chỉ là vấn đề trình bày.” | Có thể ảnh hưởng điều tra/audit |
-| “File upload chỉ có body, không có metadata nhạy cảm.” | Filename, content type và part metadata cũng có thể nhạy cảm |
-| “Không có duplicate payment nghĩa retry không có rủi ro.” | Request/log có thể bị nhân bản |
-| “Bảo mật kết thúc khi request nhận `200`.” | Bản sao có thể còn ở cache/log/backup |
+| "HTTPS makes the URL completely secret." | URL path/query are in TLS, but still appear in history/logs/Referer/analytics |
+| "Queries aren't encrypted under HTTPS." | Queries are part of the HTTP request-target protected on TLS hops |
+| "Fragments are sent to the server over HTTP." | Fragments are not included in the request-target |
+| "Putting secrets in fragments is completely safe." | JS/history/analytics can read or propagate them |
+| "Moving tokens from query to path makes them safe." | Paths are routinely captured in access logs |
+| "POST bodies are never logged." | Middleware/APMs/proxies can capture them |
+| "Authorization is a header so it can't leak." | TLS endpoints/logs can read it |
+| "Basic just needs base64 and it's fine." | Base64 is not encryption |
+| "Session cookies with Secure don't need TLS validation." | Still must authenticate the real server |
+| "HttpOnly solves all XSS." | XSS can still issue requests and cause harm |
+| "SameSite solves CSRF in every situation." | Still need threat model and appropriate CSRF defenses |
+| "Cookie Path blocks unauthorized access." | Path only scopes cookies, not authorization |
+| "Wide cookie Domain is always more convenient." | Expands exposure across subdomains |
+| "A signed JWT has a secret payload." | JWS base64url payloads are readable |
+| "Set-Cookie is a response so it's safe to log." | It can contain newly issued session secrets |
+| "Default Referrer-Policy never leaks queries." | Same-origin and browser settings vary |
+| "Signed URLs don't need bearer-token treatment." | Anyone holding the URL can use its scope/expiry |
+| "HTTPS redirects can send tokens to any host." | Cross-boundary redirects require review |
+| "Cache-Control no-store deletes logs." | Affects compliant HTTP caches only |
+| "Vary replaces authorization." | No |
+| "Logs with hashed emails are completely anonymous." | Low-entropy hashes can be dictionary-searched |
+| "Blacklisting three header names is enough." | Custom headers/fields are easily missed |
+| "Masking secrets in the dashboard is enough." | Collectors and storage may hold raw copies |
+| "Trace IDs can serve as auth tokens." | No, IDs are for correlation only |
+| "Baggage is suitable for passing tokens across services." | Baggage propagates widely across systems |
+| "X-Forwarded-For is always the real IP." | Headers can be spoofed if unmanaged by proxies |
+| "Log injection is just a formatting issue." | Can compromise investigations/audits |
+| "File uploads only have sensitive bodies, not metadata." | Filenames, content types, and part metadata can also be sensitive |
+| "No duplicate payment means retries have no risk." | Requests/logs can still be amplified |
+| "Security ends when a request gets `200`." | Copies can linger in caches/logs/backups |
 
-## 50. Câu hỏi và bài tập tự kiểm tra
+## 50. Self-Check Questions and Exercises
 
-**Câu 1.** Vì sao request HTTPS có token trong query vẫn có rủi ro?
+**Question 1.** Why does an HTTPS request with a token in the query still pose risks?
 
-**Câu 2.** Path/query/fragment khác nhau thế nào về việc gửi tới HTTP origin?
+**Question 2.** How do path, query, and fragment differ in what is sent to the HTTP origin?
 
-**Câu 3.** Có thể coi fragment là nơi an toàn để lưu bearer token dài hạn không? Vì sao?
+**Question 3.** Can fragments be considered safe storage for long-lived bearer tokens? Why or why not?
 
-**Câu 4.** Vì sao chuyển password từ URL sang body không tự giải quyết vấn đề log?
+**Question 4.** Why does moving passwords from URLs to bodies not automatically solve logging risks?
 
-**Câu 5.** `Referer` có thể gửi thông tin nào và `Referrer-Policy: no-referrer` giúp gì?
+**Question 5.** What information can `Referer` send, and how does `Referrer-Policy: no-referrer` help?
 
-**Câu 6.** Một signed URL cần những ràng buộc nào để giảm rủi ro?
+**Question 6.** What constraints should a signed URL have to reduce risk?
 
-**Câu 7.** Vì sao `Authorization: Basic ...` không phải mã hóa mật khẩu?
+**Question 7.** Why is `Authorization: Basic ...` not password encryption?
 
-**Câu 8.** Nêu bốn header ngoài `Authorization` có thể chứa dữ liệu nhạy cảm.
+**Question 8.** Name four headers besides `Authorization` that can contain sensitive data.
 
-**Câu 9.** `Secure`, `HttpOnly` và `SameSite` giải quyết ba nhóm rủi ro nào?
+**Question 9.** Which three risk groups do `Secure`, `HttpOnly`, and `SameSite` address?
 
-**Câu 10.** Vì sao `HttpOnly` không làm XSS vô hại?
+**Question 10.** Why does `HttpOnly` not make XSS harmless?
 
-**Câu 11.** `Domain` và host-only cookie khác nhau thế nào về phạm vi gửi?
+**Question 11.** How do `Domain` cookies and host-only cookies differ in sending scope?
 
-**Câu 12.** `Path=/admin` có đủ để tách quyền giữa hai ứng dụng không?
+**Question 12.** Is `Path=/admin` enough to isolate permissions between two applications?
 
-**Câu 13.** Cookie prefix `__Host-` đòi những điều kiện gì?
+**Question 13.** What conditions does the `__Host-` cookie prefix require?
 
-**Câu 14.** Vì sao một JWS JWT được ký vẫn có thể làm lộ email trong payload?
+**Question 14.** Why can a signed JWS JWT still expose an email in its payload?
 
-**Câu 15.** Log `Set-Cookie` có thể nguy hiểm như log `Cookie` không?
+**Question 15.** Can logging `Set-Cookie` be as dangerous as logging `Cookie`?
 
-**Câu 16.** Khi redirect sang hostname mới, phải đánh giá điều gì trước khi chuyển token?
+**Question 16.** When redirecting to a new hostname, what must be evaluated before forwarding tokens?
 
-**Câu 17.** `307` và `308` liên quan thế nào đến body nhạy cảm?
+**Question 17.** How do `307` and `308` relate to sensitive bodies?
 
-**Câu 18.** Phân biệt `private`, `no-store`, `no-cache` trong HTTP caching.
+**Question 18.** Distinguish `private`, `no-store`, and `no-cache` in HTTP caching.
 
-**Câu 19.** `Cache-Control: no-store` có xóa access log và APM trace không?
+**Question 19.** Does `Cache-Control: no-store` erase access logs and APM traces?
 
-**Câu 20.** Vì sao `Vary` không thay authorization trong shared cache?
+**Question 20.** Why does `Vary` not replace authorization in shared caches?
 
-**Câu 21.** Allowlist logging an toàn hơn blacklist ở điểm nào?
+**Question 21.** How is allowlist logging safer than blacklist logging?
 
-**Câu 22.** Tại sao hash thô email có thể vẫn cho phép nhận diện?
+**Question 22.** Why might raw email hashes still allow re-identification?
 
-**Câu 23.** Vì sao cần redact trước log collector chứ không chỉ tại dashboard?
+**Question 23.** Why must redaction happen before the log collector rather than only at the dashboard?
 
-**Câu 24.** Một error response trả raw URL chứa token nguy hiểm như thế nào?
+**Question 24.** How is an error response returning a raw URL containing a token dangerous?
 
-**Câu 25.** Vì sao không nên đưa PII hoặc bearer token vào tracing `baggage`?
+**Question 25.** Why should PII or bearer tokens not be placed in tracing `baggage`?
 
-**Câu 26.** `X-Request-ID` do client tự đặt cần kiểm tra điều gì?
+**Question 26.** What must be validated on a client-supplied `X-Request-ID`?
 
-**Câu 27.** Gateway và service đều dùng HTTPS/mTLS, vì sao APM vẫn có thể đọc token?
+**Question 27.** Gateway and service both use HTTPS/mTLS—why can APM still read tokens?
 
-**Câu 28.** `curl -v`/`--trace-ascii` và HAR có thể gây lộ gì?
+**Question 28.** What can `curl -v`/`--trace-ascii` and HAR files leak?
 
-**Câu 29.** Một `POST /payments` bị retry nhiều tầng; nêu hai loại amplification cần phòng tránh.
+**Question 29.** A `POST /payments` is retried across multiple layers; name two types of amplification to prevent.
 
-**Câu 30.** Nêu sáu bước cơ bản khi phát hiện access token xuất hiện trong historical logs.
+**Question 30.** List six basic steps when discovering an access token in historical logs.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Vì URL có thể vào history, access logs, tracing, link sharing và referrer theo policy dù HTTP payload được TLS bảo vệ trên dây.
-2. Path/query nằm trong request target; fragment không được gửi tới HTTP origin theo cách thông thường.
-3. Không; script, history, extensions và analytics có thể đọc hoặc truyền lại.
-4. Body vẫn có thể được middleware, APM, error handler hoặc proxy capture.
-5. Referer chứa thông tin trang nguồn theo policy; `no-referrer` ngăn gửi header referrer.
-6. HTTPS, scope tối thiểu, TTL ngắn, single-use khi cần, không log raw query, giảm chia sẻ, có revocation.
-7. Basic chỉ mã hóa biểu diễn username/password bằng Base64, dễ giải mã.
-8. Ví dụ `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`, `X-CSRF-Token`, `Referer`.
-9. Secure giới hạn gửi qua secure transport; HttpOnly hạn chế JS đọc; SameSite điều chỉnh gửi cookie cross-site.
-10. Script XSS vẫn có thể thực hiện request và đọc dữ liệu mà script có quyền.
-11. Không có Domain thường chỉ gửi cho host đặt; Domain phù hợp có thể tới subdomains.
-12. Không; Path là scope cookie, còn quyền cần authz và ranh giới ứng dụng/origin.
-13. Secure, secure origin, Path=/ và không có Domain theo quy tắc prefix.
-14. JWS signature bảo vệ toàn vẹn/xác thực, không mặc định mã hóa payload base64url.
-15. Có; `Set-Cookie` có thể chứa giá trị session vừa cấp.
+1. URLs can enter history, access logs, tracing, link sharing, and referrers per policy even though HTTP payloads are TLS-protected on the wire.
+2. Path/query are part of the request-target; fragments are not normally sent to the HTTP origin.
+3. No; scripts, history, extensions, and analytics can read or retransmit them.
+4. Bodies can still be captured by middleware, APMs, error handlers, or proxies.
+5. Referer carries source page info per policy; `no-referrer` suppresses sending the referrer header.
+6. HTTPS, minimal scope, short TTL, single-use when needed, no raw query logging, minimal sharing, revocation support.
+7. Basic merely encodes the username/password representation in Base64, which is trivial to decode.
+8. Examples: `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`, `X-CSRF-Token`, `Referer`.
+9. `Secure` restricts to secure transport; `HttpOnly` restricts JS reading; `SameSite` regulates cross-site cookie sending.
+10. XSS scripts can still issue requests and read data the script has access to.
+11. Without `Domain`, sent only to the setting host; with `Domain`, may be sent to matching subdomains.
+12. No; `Path` is cookie scoping, whereas permissions require authz and app/origin boundaries.
+13. `Secure`, secure origin, `Path=/`, and no `Domain` per prefix rules.
+14. JWS signatures protect integrity/authenticity, without encrypting the base64url payload by default.
+15. Yes; `Set-Cookie` can contain newly issued session values.
 16. Scheme, host allowlist, audience/scope, credential forwarding, TLS validation, method/body.
-17. Chúng giữ method và body khi follow, nên có thể gửi lại dữ liệu tới target khác.
-18. Private hạn chế shared cache; no-store yêu cầu không lưu; no-cache cho phép lưu nhưng yêu cầu revalidation theo ngữ nghĩa.
-19. Không; no-store không phải cơ chế xóa logs/traces/backup.
-20. Cache key không phải authorization; response cần phân vùng phù hợp và kiểm tra quyền.
-21. Chỉ ghi những field được duyệt, không phụ thuộc biết hết tên secret mới.
-22. Email có entropy/không gian đoán hữu hạn, hash có thể bị thử với dictionary.
-23. Vì raw logs có thể đã được gửi/lưu qua exporter/collector trước khi dashboard che.
-24. Client, support và cache/log ở nhiều tầng có thể sao chép token.
-25. Baggage lan truyền xuyên dịch vụ và thường được telemetry ghi/forward.
-26. Độ dài, ký tự, format, uniqueness/trust boundary, chống log injection và không dùng làm auth.
-27. Từng TLS endpoint giải mã HTTP; APM instrument ở endpoint có thể capture plaintext.
-28. Credentials, cookies, URL query, headers, body và response riêng tư.
-29. Traffic/log amplification và duplicate business effects; cần retry budget, idempotency và data minimization.
-30. Ví dụ: xác định secret/scope, rotate/revoke, sửa logging nguồn, giới hạn truy cập logs, điều tra các bản sao/export, giám sát misuse và cleanup theo policy.
+17. They preserve method and body when followed, potentially resending data to another target.
+18. `private` restricts shared caches; `no-store` forbids storage; `no-cache` allows storage but requires revalidation per semantics.
+19. No; `no-store` does not erase logs/traces/backups.
+20. Cache keys are not authorization; responses require proper partitioning and permission checks.
+21. Records only approved fields rather than relying on knowing every new secret name.
+22. Emails have finite/guessable entropy, allowing dictionary attacks against hashes.
+23. Raw logs may already be shipped/stored via exporters/collectors before dashboard masking runs.
+24. Clients, support teams, and caches/logs at multiple layers can duplicate the token.
+25. Baggage propagates across services and is routinely logged/forwarded by telemetry.
+26. Length, characters, format, uniqueness/trust boundary, log-injection defense, and never using it as auth.
+27. Each TLS endpoint decrypts HTTP; APM instrumentation at the endpoint can capture plaintext.
+28. Credentials, cookies, URL queries, headers, bodies, and private responses.
+29. Traffic/log amplification and duplicate business effects; requires retry budgets, idempotency, and data minimization.
+30. For example: identify secret/scope, rotate/revoke, fix logging source, restrict log access, inspect copies/exports, monitor misuse, and clean up per policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **HTTPS bảo vệ payload trong một kết nối TLS, không bảo vệ tự động browser history, URL được copy, gateway logs, APM, support tickets hay backup.**
-- **Không đặt password, bearer token, API key vào path/query.** Signed URLs là trường hợp đặc biệt phải được coi như bearer capabilities có scope/expiry chặt.
-- **Fragment không đi vào HTTP request target**, nhưng vẫn có thể bị JavaScript, history hoặc analytics làm lộ.
-- **Authorization, Cookie và Set-Cookie đều có thể chứa credential**; không log nguyên văn. Basic dùng Base64, JWT JWS payload thường đọc được.
-- **Cookie `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` và prefix giải quyết những rủi ro khác nhau**; không thay authentication/authorization, chống XSS/CSRF hay kiểm soát session lifecycle.
-- **Redirect/Location và Referer tạo thêm đường truyền dữ liệu**; hạn chế đích, scheme, forwarding credential và thông tin trong URL.
-- **`Cache-Control: no-store` không xóa logs.** Cache, tracing, log và storage có chính sách bảo vệ riêng.
-- **Ghi log theo allowlist và route template**; redaction nên thực hiện tại nguồn trước khi exporter/collector nhận dữ liệu.
-- **API gateway/CDN/TLS termination là những nơi có quyền nhìn thấy HTTP plaintext** và phải được đánh giá theo trust boundary.
-- **Retry có thể nhân số bản sao secret trong telemetry**; idempotency bảo vệ nghiệp vụ nhưng không loại bỏ rủi ro lưu thông tin.
-- **Logs/traces/HAR/terminal là tài sản nhạy cảm**, cần RBAC, audit, retention, encryption và quy trình xử lý khi secret lộ.
+- **HTTPS protects payloads on a TLS connection; it does not automatically protect browser history, copied URLs, gateway logs, APMs, support tickets, or backups.**
+- **Never put passwords, bearer tokens, or API keys in paths/queries.** Signed URLs are a special case that must be treated as tightly scoped, short-lived bearer capabilities.
+- **Fragments do not enter the HTTP request-target**, yet can still be exposed by JavaScript, history, or analytics.
+- **Authorization, Cookie, and Set-Cookie can all hold credentials**; never log them verbatim. Basic uses Base64, and JWS JWT payloads are normally readable.
+- **Cookie `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, and prefixes solve distinct risks**; they do not replace authentication/authorization, XSS/CSRF defenses, or session lifecycle management.
+- **Redirects/`Location` and `Referer` create additional data flows**; constrain targets, schemes, credential forwarding, and URL contents.
+- **`Cache-Control: no-store` does not erase logs.** Caches, tracing, logs, and storage require separate protection policies.
+- **Log using allowlists and route templates**; perform redaction at the source before exporters/collectors receive data.
+- **API gateways/CDNs/TLS termination points see plaintext HTTP** and must be evaluated as trust boundaries.
+- **Retries can multiply secret copies in telemetry**; idempotency protects business state but does not eliminate information storage risks.
+- **Logs/traces/HARs/terminals are sensitive assets**, requiring RBAC, auditing, retention limits, encryption, and secret-exposure incident procedures.
 
-Khi đọc hoặc thiết kế một HTTP request, hãy theo dấu giá trị nhạy cảm **từ client → URL/header/cookie/body → TLS endpoint → gateway/service → cache/log/trace → support/backup**. Ở mỗi điểm, xác định **ai có thể đọc**, **vì sao cần lưu**, **lưu trong bao lâu** và **có cách tránh lưu giá trị gốc hay không**. Đó là cách bảo vệ dữ liệu nhạy cảm xuyên suốt hành trình HTTP request–response.
+When reading or designing an HTTP request, trace sensitive values **from client → URL/headers/cookies/body → TLS endpoint → gateway/service → cache/log/trace → support/backup**. At each point, determine **who can read it**, **why it needs to be stored**, **for how long**, and **whether storing the raw value can be avoided**. That is how to protect sensitive data throughout the HTTP request–response journey.

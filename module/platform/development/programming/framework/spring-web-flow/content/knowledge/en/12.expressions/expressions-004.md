@@ -1,39 +1,39 @@
-# Tham chiếu Spring bean và gọi phương thức trong biểu thức Web Flow
+# Referencing Spring Beans and Invoking Methods in Web Flow Expressions
 
-> **Chương:** Biểu thức  
+> **Chapter:** Expressions  
 > **Module:** SPRING_WEB_FLOW  
-> **Mục tiêu:** Biết cách gọi Spring bean từ flow definition bằng biểu thức, truyền dữ liệu theo scope, nhận kết quả, xử lý event và exception; phân biệt việc đọc dữ liệu với hành động ghi nghiệp vụ; cấu hình, bảo mật và kiểm thử các biểu thức trong hành trình web nhiều bước.
+> **Objective:** Learn how to invoke Spring beans from flow definitions using expressions, pass data across scopes, receive results, handle events and exceptions; distinguish reading data from business write actions; configure, secure, and test expressions in multi-step web journeys.
 
-## 1. Bài toán: định nghĩa flow cần gọi code Java
+## 1. The Problem: Flow Definitions Need to Call Java Code
 
-Hãy xét một quy trình **đặt lịch tư vấn**:
+Consider a **consultation booking** workflow:
 
-1. Người dùng chọn khung giờ tại `chooseSlot`.
-2. Web Flow kiểm tra điều kiện cho phép xem lại.
-3. Người dùng xác nhận tại `review`.
-4. Service tạo booking, hoặc trả về lý do chưa thể đặt.
+1. The user selects a time slot at `chooseSlot`.
+2. Web Flow checks eligibility to proceed to review.
+3. The user confirms at `review`.
+4. The service creates the booking, or returns the reason why it cannot be booked yet.
 
-XML flow rất thích hợp để mô tả **state**, **event** và **transition**, nhưng không nên chứa các phép truy vấn, giao dịch hay quy tắc nghiệp vụ phức tạp. Những phần này thường thuộc các Spring bean đã được quản lý bởi ApplicationContext.
+Flow XML is well suited for describing **states**, **events**, and **transitions**, but should not contain queries, transactions, or complex business rules. Those parts typically belong in Spring beans managed by the `ApplicationContext`.
 
-Thay vì nhúng nghiệp vụ vào XML, ta khai báo biểu thức:
+Instead of embedding business logic in XML, we declare an expression:
 
 ~~~xml
 <evaluate expression="bookingCatalog.findAvailableSlots()"
           result="viewScope.availableSlots"/>
 ~~~
 
-Biểu thức yêu cầu Web Flow tìm bean mang tên `bookingCatalog`, gọi method `findAvailableSlots()` và gán giá trị trả về vào `viewScope.availableSlots`. Nó là **điểm nối giữa flow definition và logic ứng dụng**, không phải một đoạn Java được viết trực tiếp vào XML.
+The expression instructs Web Flow to look up the bean named `bookingCatalog`, call `findAvailableSlots()`, and assign the return value to `viewScope.availableSlots`. It serves as the **bridge between the flow definition and application logic**, not Java code written directly inside XML.
 
-Điểm cần ghi nhớ:
+Points to remember:
 
-- **Spring bean** cung cấp implementation và các dependency.
-- **Expression** xác định bean, method, tham số và có thể cả nơi nhận kết quả.
-- **FlowExecutor** đánh giá expression tại mốc được khai báo.
-- **Event/transition** quyết định bước tiếp theo, không dựa vào tên method đơn thuần.
+- **Spring beans** provide the implementation and dependencies.
+- **Expressions** specify the bean, method, arguments, and optionally where to store the result.
+- **FlowExecutor** evaluates the expression at the declared lifecycle hook.
+- **Events/transitions** determine the next step, rather than relying solely on method names.
 
-## 2. Expression tham chiếu bean hoạt động thế nào?
+## 2. How Do Bean-Referencing Expressions Work?
 
-Trong một thiết lập Spring Web Flow điển hình, biểu thức có thể truy cập các bean từ Spring ApplicationContext nhờ cơ chế phân giải biến và bean của Web Flow.
+In a typical Spring Web Flow setup, expressions can access beans from the Spring `ApplicationContext` through Web Flow's variable and bean resolution mechanism.
 
 ~~~text
 Spring ApplicationContext
@@ -48,28 +48,28 @@ Flow definition
            |
            v
 Web Flow expression evaluator
-  -> phân giải "bookingAction"
-  -> chọn method "submit"
-  -> phân giải tham số "requestContext"
-  -> gọi method
-  -> trả kết quả cho action-state/flow
+  -> resolves "bookingAction"
+  -> selects method "submit"
+  -> resolves parameter "requestContext"
+  -> invokes method
+  -> returns result to action-state/flow
 ~~~
 
-Các khái niệm quan trọng:
+Key concepts:
 
-| Phần biểu thức | Ý nghĩa | Ví dụ |
+| Expression Part | Meaning | Example |
 | --- | --- | --- |
-| Tên bean | Định danh một đối tượng được Spring quản lý | `bookingCatalog` |
-| Truy cập thuộc tính | Đọc một property của đối tượng/scope | `flowScope.booking.slotId` |
-| Lời gọi method | Thực hiện method có tham số | `bookingPolicy.canReview(flowScope.booking)` |
-| Biến ngữ cảnh | Dữ liệu của execution/request | `requestContext`, `flowScope` |
-| Kết quả | Giá trị được trả về sau đánh giá | `List<SlotView>`, `boolean`, `Event` |
+| Bean name | Identifies a Spring-managed object | `bookingCatalog` |
+| Property access | Reads a property of an object/scope | `flowScope.booking.slotId` |
+| Method invocation | Executes a method with arguments | `bookingPolicy.canReview(flowScope.booking)` |
+| Context variable | Execution/request data | `requestContext`, `flowScope` |
+| Result | Value returned after evaluation | `List<SlotView>`, `boolean`, `Event` |
 
-**Lưu ý về cú pháp:** Spring Web Flow có các phiên bản và cơ chế biểu thức khác nhau trong hệ sinh thái Spring. Những biểu thức như `bookingService.load(...)` trong tài liệu Web Flow được phân giải theo **evaluation context của Web Flow**; không nên tự động thay bằng cú pháp tham chiếu bean `@bookingService` chỉ vì đã gặp cú pháp đó trong một ứng dụng SpEL độc lập. Cấu hình expression parser và phiên bản thư viện quyết định cú pháp thực sự được hỗ trợ.
+**Syntax note:** Spring Web Flow has different versions and expression mechanisms across the Spring ecosystem. Expressions like `bookingService.load(...)` in Web Flow documentation are resolved using **Web Flow's evaluation context**; do not automatically replace them with the `@bookingService` bean-reference syntax just because you saw that syntax in a standalone SpEL application. The expression parser configuration and library version determine the actual supported syntax.
 
-### 2.1. Bean name và class name là hai thứ khác nhau
+### 2.1. Bean Name and Class Name Are Two Different Things
 
-Giả sử Spring có:
+Suppose Spring has:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -77,87 +77,87 @@ import org.springframework.stereotype.Service;
 @Service("bookingCatalog")
 public class DefaultBookingCatalog {
     public java.util.List<SlotView> findAvailableSlots() {
-        // Ví dụ: trả dữ liệu chỉ đọc để hiển thị.
+        // Example: returns read-only data for display.
         return java.util.Collections.emptyList();
     }
 }
 ~~~
 
-Trong XML, tham chiếu là `bookingCatalog`, **không phải** `DefaultBookingCatalog`. Class và method trên chỉ là ví dụ minh họa; `SlotView` là kiểu ứng dụng tự định nghĩa.
+In XML, the reference is `bookingCatalog`, **not** `DefaultBookingCatalog`. The class and method above are illustrative examples; `SlotView` is an application-defined type.
 
-Nếu dùng `@Component` không khai báo tên, Spring thường suy tên bean theo quy tắc đặt tên mặc định. Tuy nhiên, đối với flow được duy trì lâu dài, **đặt tên bean rõ ràng và nhất quán** thường dễ đọc hơn khi viết biểu thức.
+If using `@Component` without specifying a name, Spring typically derives the bean name using default naming rules. However, for long-lived flows, **explicit and consistent bean names** usually make expressions easier to read.
 
-### 2.2. Bean phải nằm trong ApplicationContext được Web Flow nhìn thấy
+### 2.2. The Bean Must Reside in an ApplicationContext Visible to Web Flow
 
-Một class Java được tạo bằng `new`, hoặc một bean chỉ tồn tại trong ApplicationContext không nằm trong phạm vi phân giải của Web Flow, sẽ không tự nhiên được tìm thấy từ expression.
+A Java class instantiated with `new`, or a bean that only exists in an `ApplicationContext` outside Web Flow's resolution scope, will not automatically be found by expressions.
 
-Khi debug lỗi “không tìm thấy bean”, hãy xác nhận:
+When debugging a "bean not found" error, verify:
 
-1. Bean đã được đăng ký qua annotation scan hoặc cấu hình Spring chưa?
-2. Tên bean có trùng chính xác tên trong expression không?
-3. FlowBuilderServices/FlowExecutor/registry đang dùng ApplicationContext nào?
-4. Có nhiều application context cha/con khiến bean không nằm trong vùng nhìn thấy không?
-5. Có bean hoặc biến khác cùng tên gây hiểu nhầm khi tra cứu không?
+1. Was the bean registered via annotation scanning or Spring configuration?
+2. Does the bean name match the name in the expression exactly?
+3. Which `ApplicationContext` are `FlowBuilderServices`/`FlowExecutor`/the registry using?
+4. Are parent/child application contexts hiding the bean from Web Flow's visibility?
+5. Is there another bean or variable with the same name causing lookup ambiguity?
 
-## 3. Phân biệt bean và biến trong flow scope
+## 3. Distinguishing Beans and Variables in Flow Scope
 
-Một flow execution có nhiều scope. Ví dụ:
+A flow execution has multiple scopes. For example:
 
 ~~~text
-bookingService           -> bean Spring (logic nghiệp vụ)
-bookingCatalog           -> bean Spring (đọc dữ liệu)
-flowScope.booking        -> bản nháp của execution hiện tại
-viewScope.availableSlots -> dữ liệu riêng cho view hiện tại
-requestParameters.slotId -> chuỗi tham số HTTP
-requestContext           -> ngữ cảnh thực thi Web Flow
+bookingService           -> Spring bean (business logic)
+bookingCatalog           -> Spring bean (data reading)
+flowScope.booking        -> draft for the current execution
+viewScope.availableSlots -> data specific to the current view
+requestParameters.slotId -> HTTP parameter string
+requestContext           -> Web Flow execution context
 ~~~
 
-| Thành phần | Ai quản lý? | Vòng đời | Dùng để làm gì? |
+| Component | Managed By | Lifecycle | Used For |
 | --- | --- | --- | --- |
-| Spring bean | Spring container | Theo scope của bean, thường singleton | Chứa service, policy, action, converter |
-| `flowScope` | Web Flow | Trong một flow execution | Giữ DTO/bản nháp qua nhiều state |
-| `viewScope` | Web Flow | Trong lúc view-state đang hoạt động | Dữ liệu dành riêng màn hình |
-| `requestScope` | Web Flow | Trong lần xử lý request | Dữ liệu ngắn hạn |
-| `conversationScope` | Web Flow | Trong conversation, có thể liên quan flow/subflow | Dữ liệu chia sẻ theo thiết kế |
-| `requestParameters` | HTTP request | Một request | Nhận dữ liệu thô từ trình duyệt |
+| Spring bean | Spring container | Follows bean scope, usually singleton | Holds services, policies, actions, converters |
+| `flowScope` | Web Flow | Within a single flow execution | Holds DTOs/drafts across multiple states |
+| `viewScope` | Web Flow | While a view-state is active | Screen-specific temporary data |
+| `requestScope` | Web Flow | During a single request cycle | Short-lived data |
+| `conversationScope` | Web Flow | Within a conversation, may span flow/subflows | Shared data by design |
+| `requestParameters` | HTTP request | Single request | Receiving raw input from browser |
 
-Một **bean singleton** có thể được gọi từ nhiều flow execution đồng thời. Vì vậy, không đặt bản nháp của từng người dùng vào field có thể thay đổi của singleton service.
+A **singleton bean** can be invoked concurrently by multiple flow executions. Therefore, never store per-user drafts in a mutable field on a singleton service.
 
-**Sai hướng:**
+**Wrong approach:**
 
 ~~~java
 @Service("bookingService")
 public class BookingServiceImpl {
-    private BookingDraft currentBooking; // Không an toàn khi dùng chung.
+    private BookingDraft currentBooking; // Unsafe when shared concurrently.
 }
 ~~~
 
-**Hướng phù hợp:** giữ `BookingDraft` trong flow execution, truyền nó vào method service khi cần. Service thường không giữ dữ liệu tạm của từng trình duyệt trong instance field.
+**Proper approach:** keep `BookingDraft` inside the flow execution and pass it into service methods when needed. Services should generally avoid holding per-browser temporary state in instance fields.
 
-### 3.1. Vì sao nên tham chiếu scope tường minh?
+### 3.1. Why Reference Scopes Explicitly?
 
-Trong ví dụ và các flow phức tạp, `flowScope.booking` rõ nghĩa hơn một tên `booking` đơn lẻ khi cần phân biệt với bean hoặc biến cùng tên. Tùy vị trí expression và cơ chế phân giải biến, Web Flow có thể hỗ trợ tên ngắn; nhưng cách viết tường minh làm giảm sự mơ hồ và giúp người đọc thấy vòng đời dữ liệu.
+In examples and complex flows, `flowScope.booking` is clearer than a bare `booking` when disambiguating from a bean or variable of the same name. Depending on expression location and variable resolution rules, Web Flow may support short names; however, explicit scoping reduces ambiguity and makes the data's lifecycle immediately visible to readers.
 
-## 4. Các vị trí thường dùng expression gọi bean
+## 4. Common Places Where Expressions Invoke Beans
 
-Web Flow đánh giá biểu thức khi execution đi tới **điểm móc** được khai báo. Cùng một method có thể chạy số lần khác nhau tùy đặt ở đâu.
+Web Flow evaluates expressions when execution reaches the declared **hook point**. The same method may run a different number of times depending on where it is placed.
 
-| Vị trí | Khi nào thực hiện? | Việc phù hợp |
+| Location | When Executed? | Suitable Tasks |
 | --- | --- | --- |
-| `on-start` | Khi khởi động flow | Khởi tạo bản nháp, request ID |
-| `on-entry` | Khi vào một state | Chuẩn bị dữ liệu cho bước đó |
-| `on-render` | Khi view được chuẩn bị render theo cơ chế Web Flow | Nạp thông tin hiển thị có thể thay đổi |
-| `transition` | Khi transition được chấp nhận | Chuẩn bị summary hoặc dữ liệu phụ thuộc event |
-| `action-state` | Khi flow đi vào state thực thi action | Gọi service và phát outcome |
-| `decision-state` | Khi kiểm tra điều kiện rẽ nhánh | Gọi policy đọc dữ liệu, trả boolean |
-| `on-end` | Khi kết thúc flow | Dọn tài nguyên tạm phù hợp |
+| `on-start` | When the flow starts | Initializing drafts, request IDs |
+| `on-entry` | When entering a state | Preparing data for that step |
+| `on-render` | When the view is prepared to render per Web Flow's lifecycle | Loading display data that may change |
+| `transition` | When a transition is accepted | Preparing summary or event-dependent data |
+| `action-state` | When the flow enters an action execution state | Calling services and emitting an outcome |
+| `decision-state` | When evaluating a branching condition | Calling a read-only policy, returning a boolean |
+| `on-end` | When the flow ends | Cleaning up appropriate temporary resources |
 
-Không nên đặt thao tác **tạo đơn** trong `on-render`, vì view có thể được render nhiều lần do refresh hoặc quay lại. Một action có side effect phải được đặt ở bước nghiệp vụ có thể quản lý kết quả và retry, chẳng hạn `action-state reserve`.
+Do not place an **order creation** operation inside `on-render`, because a view can be re-rendered multiple times due to page refreshes or navigating back. An action with side effects must be placed in a business step that manages outcomes and retries, such as `action-state reserve`.
 
-### 4.1. Cùng một expression, mốc thực thi khác nhau
+### 4.1. Same Expression Pattern, Different Execution Hooks
 
 ~~~xml
-<!-- Gọi khi bắt đầu flow. -->
+<!-- Called when the flow starts. -->
 <on-start>
     <evaluate expression="bookingService.newDraft()"
               result="flowScope.booking"/>
@@ -165,7 +165,7 @@ Không nên đặt thao tác **tạo đơn** trong `on-render`, vì view có th�
 ~~~
 
 ~~~xml
-<!-- Gọi khi chuẩn bị render view-state. -->
+<!-- Called when preparing to render the view-state. -->
 <on-render>
     <evaluate expression="bookingCatalog.findAvailableSlots()"
               result="viewScope.availableSlots"/>
@@ -173,18 +173,18 @@ Không nên đặt thao tác **tạo đơn** trong `on-render`, vì view có th�
 ~~~
 
 ~~~xml
-<!-- Gọi khi action-state reserve được kích hoạt. -->
+<!-- Called when action-state reserve is triggered. -->
 <action-state id="reserve">
     <evaluate expression="bookingAction.submit(requestContext)"/>
     <transition on="booked" to="completed"/>
 </action-state>
 ~~~
 
-**Mốc thực thi là một phần của yêu cầu nghiệp vụ**. Việc viết đúng tên bean và method vẫn chưa đủ nếu đặt expression vào thời điểm không phù hợp.
+**The execution hook is part of the business requirement.** Getting the bean and method names right is not enough if the expression is placed at the wrong lifecycle point.
 
-## 5. Ví dụ hoàn chỉnh: bean + expression + state + event
+## 5. Complete Example: Bean + Expression + State + Event
 
-Đoạn XML sau mô tả một flow đặt lịch rút gọn. `BookingDraft`, các bean Java, view, validator và cấu hình Spring MVC/Web Flow cần được ứng dụng cung cấp.
+The following XML snippet describes a simplified booking flow. `BookingDraft`, Java beans, views, validators, and Spring MVC/Web Flow configuration must be supplied by the application.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -195,7 +195,7 @@ Không nên đặt thao tác **tạo đơn** trong `on-render`, vì view có th�
           http://www.springframework.org/schema/webflow/spring-webflow.xsd"
       start-state="chooseSlot">
 
-    <!-- Mỗi execution có bản nháp riêng. -->
+    <!-- Each execution gets its own draft. -->
     <on-start>
         <evaluate expression="bookingService.newDraft()"
                   result="flowScope.booking"/>
@@ -250,55 +250,55 @@ Không nên đặt thao tác **tạo đơn** trong `on-render`, vì view có th�
 </flow>
 ~~~
 
-Flow cho thấy ba cách dùng method:
+The flow illustrates three ways methods are used:
 
-1. **Tạo dữ liệu:** `bookingService.newDraft()` trả một object, được gán vào `flowScope.booking`.
-2. **Đọc/kiểm tra dữ liệu:** `bookingCatalog.findAvailableSlots()` trả danh sách, còn `bookingPolicy.canReview(...)` trả boolean để quyết định nhánh.
-3. **Thực hiện nghiệp vụ:** `bookingAction.submit(requestContext)` trả một `Event` có ID tương ứng với transition trong `action-state`.
+1. **Creating data:** `bookingService.newDraft()` returns an object assigned to `flowScope.booking`.
+2. **Reading/checking data:** `bookingCatalog.findAvailableSlots()` returns a list, while `bookingPolicy.canReview(...)` returns a boolean to decide the branch.
+3. **Executing business logic:** `bookingAction.submit(requestContext)` returns an `Event` whose ID matches a transition in the `action-state`.
 
-Các outcome `booked`, `slotUnavailable`, `statusUnknown` chỉ là các event do ứng dụng định nghĩa, **không phải loại exception được Web Flow tự tạo**.
+The outcomes `booked`, `slotUnavailable`, and `statusUnknown` are simply application-defined events, **not exception types automatically generated by Web Flow**.
 
-### 5.1. Hành trình request dưới góc nhìn expression
+### 5.1. Request Journey from the Expression Perspective
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant F as FlowExecutor
     participant C as bookingCatalog
     participant P as bookingPolicy
     participant A as bookingAction
     participant S as bookingService
 
-    U->>B: Mở /booking
-    B->>F: GET khởi tạo flow
+    U->>B: Open /booking
+    B->>F: GET start flow
     F->>S: newDraft()
     S-->>F: BookingDraft
     F->>C: findAvailableSlots()
-    C-->>F: Danh sách slot
-    F-->>B: Trang chooseSlot
+    C-->>F: List of slots
+    F-->>B: chooseSlot page
 
-    U->>B: Nhập dữ liệu và Next
+    U->>B: Enter data and Next
     B->>F: POST event=next
     F->>F: Bind/validate model
     F->>P: canReview(booking)
     P-->>F: true
-    F-->>B: Trang review
+    F-->>B: review page
 
-    U->>B: Nhấn Confirm
+    U->>B: Click Confirm
     B->>F: POST event=confirm
     F->>A: submit(requestContext)
     A->>S: reserveOnce(booking)
     S-->>A: BookingOutcome
     A-->>F: Event booked/slotUnavailable/statusUnknown
-    F-->>B: View hoặc redirect theo transition
+    F-->>B: View or redirect per transition
 ~~~
 
-Sơ đồ mô tả **thứ tự logic** chứ không xác định mọi chi tiết HTTP redirect, số lần render hay thứ tự callback. Cấu hình view rendering, repository và phiên bản Web Flow có thể làm phát sinh request bổ sung.
+The diagram depicts **logical ordering**, not every HTTP redirect detail, render count, or callback order. View rendering configuration, repositories, and Web Flow versions may introduce additional requests.
 
-## 6. Ví dụ Java: khai báo Spring bean được gọi từ flow
+## 6. Java Example: Declaring Spring Beans Invoked from the Flow
 
-Để XML ở trên có thể phân giải, ứng dụng cần đăng ký các bean với tên mà expression sử dụng.
+For the XML above to resolve, the application must register beans under the names referenced by the expressions.
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -315,10 +315,10 @@ public class BookingServiceImpl implements BookingService {
 
     @Override
     public BookingOutcome reserveOnce(BookingDraft draft) {
-        // Thực tế: xác thực quyền, validate cuối,
-        // transaction và idempotency bằng requestId.
+        // In practice: verify permissions, final validation,
+        // transaction, and idempotency via requestId.
         throw new UnsupportedOperationException(
-                "Ví dụ phải được ứng dụng triển khai");
+                "Example must be implemented by the application");
     }
 }
 ~~~
@@ -374,58 +374,58 @@ public class BookingAction {
     }
 
     public Event checkStatus(RequestContext context) {
-        // Ví dụ cần tự triển khai: chỉ đọc/đối soát bằng requestId.
+        // Example requiring application implementation: read/reconcile by requestId only.
         return new Event(this, "pending");
     }
 }
 ~~~
 
-`BookingDraft`, `BookingOutcome`, `BookingService`, `SlotView` và `bookingCatalog` là thành phần minh họa do ứng dụng tự định nghĩa. Để có ứng dụng chạy được, phải triển khai chúng và nối Spring/Web Flow theo phiên bản đang sử dụng.
+`BookingDraft`, `BookingOutcome`, `BookingService`, `SlotView`, and `bookingCatalog` are illustrative application-defined components. For a runnable application, implement them and wire Spring/Web Flow according to your version.
 
-### 6.1. Spring dependency injection vẫn hoạt động
+### 6.1. Spring Dependency Injection Still Applies
 
-Mặc dù XML gọi `bookingAction.submit(...)`, bản thân `BookingAction` vẫn là một Spring bean, có dependency `BookingService` được truyền qua constructor. Web Flow không phải tự tạo object mới hoặc tự quản lý connection database.
+Even though XML invokes `bookingAction.submit(...)`, `BookingAction` itself remains a Spring bean whose `BookingService` dependency is constructor-injected. Web Flow does not need to instantiate objects itself or manage database connections directly.
 
-Điều này cho phép:
+This enables:
 
-- Thay implementation service trong test.
-- Dùng transaction và security interceptor ở ranh giới service phù hợp.
-- Chia sẻ service cho MVC controller/API và flow mà không sao chép nghiệp vụ.
-- Giữ flow XML chủ yếu là **bản đồ điều hướng**.
+- Swapping service implementations in tests.
+- Applying transaction and security interceptors at appropriate service boundaries.
+- Sharing services across MVC controllers/APIs and flows without duplicating business logic.
+- Keeping flow XML primarily as a **navigation map**.
 
-### 6.2. Cẩn thận với @Transactional
+### 6.2. Be Careful with @Transactional
 
-Nếu `reserveOnce` ghi database, transaction nên được thiết kế tại **service** và được gọi qua bean/proxy được Spring quản lý. Gọi cùng method nội bộ trên `this` có thể bỏ qua proxy của Spring trong một số cấu hình.
+If `reserveOnce` writes to a database, the transaction should be designed at the **service** boundary and invoked through a Spring-managed bean/proxy. Calling the same method internally on `this` can bypass Spring proxies in certain setups.
 
-Không mở transaction trong `on-start` để giữ liên tục đến `review`; người dùng có thể dừng nhập form lâu và flow được tạm dừng giữa nhiều request HTTP.
+Do not open a database transaction in `on-start` to span through `review`; users may pause mid-form for a long time, and the flow pauses across multiple HTTP requests.
 
-## 7. Truyền tham số vào method
+## 7. Passing Arguments to Methods
 
-Biểu thức có thể truyền literal, dữ liệu từ scope hoặc ngữ cảnh request:
+Expressions can pass literals, data from scopes, or the request context:
 
 ~~~xml
-<!-- Truyền dữ liệu đã bind vào model. -->
+<!-- Pass data already bound to the model. -->
 <evaluate expression="bookingPolicy.canReview(flowScope.booking)"/>
 
-<!-- Truyền chuỗi cố định, chỉ để minh họa method không ghi dữ liệu. -->
+<!-- Pass a static string, solely to illustrate a non-mutating lookup method. -->
 <evaluate expression="bookingCatalog.findByCategory('CONSULTING')"
           result="viewScope.categories"/>
 
-<!-- Truyền chính RequestContext khi action cần điều phối message/scope. -->
+<!-- Pass RequestContext itself when the action needs to coordinate messages/scopes. -->
 <evaluate expression="bookingAction.submit(requestContext)"/>
 ~~~
 
-Không phải method nào cũng cần cả `RequestContext`. Nếu chỉ cần `BookingDraft`, dùng method có tham số đúng kiểu và viết logic thuần Java sẽ dễ unit test hơn.
+Not every method needs the full `RequestContext`. If a method only needs `BookingDraft`, taking a strongly typed parameter in plain Java makes unit testing much easier.
 
-### 7.1. Truyền giá trị đã chuyển kiểu thay vì chuỗi thô
+### 7.1. Pass Converted Values Rather Than Raw Strings
 
-Giả sử form gửi:
+Suppose a form submits:
 
 ~~~text
 attendees=3&slotId=550e8400-e29b-41d4-a716-446655440000
 ~~~
 
-Việc binding từ HTTP sang `BookingDraft` nên diễn ra ở `view-state`, với converter/validator rõ ràng. Sau đó service nhận DTO typed:
+Binding from HTTP into `BookingDraft` should occur in the `view-state`, with explicit converters/validators. The service then receives a typed DTO:
 
 ~~~java
 public boolean canReview(BookingDraft draft) {
@@ -434,24 +434,24 @@ public boolean canReview(BookingDraft draft) {
 }
 ~~~
 
-Tránh gọi trực tiếp một service nhạy cảm bằng chuỗi `requestParameters.attendees` rồi tự coi đó là số đã được xác thực. `requestParameters` chứa dữ liệu không đáng tin và chỉ thuộc request hiện tại.
+Avoid passing `requestParameters.attendees` directly to a sensitive service and assuming it is an already-validated number. `requestParameters` contains untrusted data belonging only to the current request.
 
-### 7.2. Quá tải phương thức và null
+### 7.2. Method Overloading and Nulls
 
-Nếu bean có nhiều overload:
+If a bean has multiple overloads:
 
 ~~~java
 public Quote estimate(Integer attendees) { /* ... */ }
 public Quote estimate(String attendees)  { /* ... */ }
 ~~~
 
-Expression evaluator phải chọn method từ kiểu tham số thực tế; khi giá trị `null` hoặc dạng chuỗi chưa convert, việc phân giải có thể không như mong đợi. Đối với API gọi từ flow, nên ưu tiên **method rõ tên, ít overload và tham số typed**.
+The expression evaluator must select a method based on runtime argument types; when a value is `null` or an unconverted string, resolution may behave unexpectedly. For APIs called from flows, prefer **distinct method names, minimal overloading, and typed parameters**.
 
-Một property như `flowScope.booking.slotId` có thể là `null` nếu chưa được khởi tạo. Không để expression truy cập sâu vào null rồi hiển thị stack trace ra giao diện. Kiểm tra ràng buộc tại binder/validator và tạo nhánh từ chối phù hợp.
+A property such as `flowScope.booking.slotId` may be `null` if not yet initialized. Do not let expressions dereference deep null chains and expose stack traces to the UI. Enforce constraints at the binder/validator and provide an appropriate rejection path.
 
-## 8. Nhận kết quả trả về: result và scope
+## 8. Receiving Return Values: result and Scopes
 
-Method có thể trả dữ liệu thay vì event. Với `<evaluate>`, thuộc tính `result` biểu thị nơi lưu kết quả theo cú pháp framework:
+Methods can return data instead of an event. With `<evaluate>`, the `result` attribute specifies where to store the return value using framework syntax:
 
 ~~~xml
 <on-start>
@@ -467,27 +467,27 @@ Method có thể trả dữ liệu thay vì event. Với `<evaluate>`, thuộc t
 </on-render>
 ~~~
 
-| Loại kết quả | Vị trí điển hình | Vì sao |
+| Result Type | Typical Location | Why |
 | --- | --- | --- |
-| Bản nháp của flow | `flowScope.booking` | Cần qua nhiều state |
-| Danh sách slot hiển thị | `viewScope.availableSlots` | Chỉ cần khi ở view hiện tại |
-| Thông điệp/tính toán ngắn hạn | `requestScope` hoặc cơ chế message | Không cần giữ lâu |
-| Mã booking đã được commit | Database; flowScope chỉ giữ ID để hiển thị | Kết quả nghiệp vụ bền vững độc lập execution |
+| Flow draft | `flowScope.booking` | Needed across multiple states |
+| Slot list for display | `viewScope.availableSlots` | Needed only while in the current view |
+| Short-lived message/calculation | `requestScope` or message mechanism | Does not need long retention |
+| Committed booking ID | Database; `flowScope` only holds the ID for display | Durable business result independent of execution |
 
-**Không phải mọi kết quả đều nên đưa vào flowScope**. Danh sách dữ liệu lớn, connection, entity JPA còn attached hoặc tài nguyên mạng không phù hợp lưu trong snapshot execution. Giữ DTO nhỏ hoặc ID và truy vấn lại khi cần.
+**Not every result belongs in `flowScope`.** Large collections, connections, attached JPA entities, or network resources are unsuitable for storing in execution snapshots. Keep compact DTOs or IDs and re-query when necessary.
 
-### 8.1. Phân biệt result dữ liệu và Event điều hướng
+### 8.1. Distinguishing Data results from Navigation Events
 
-Hai ví dụ:
+Two examples:
 
 ~~~xml
-<!-- Lấy dữ liệu: lưu List vào viewScope. -->
+<!-- Fetch data: store List in viewScope. -->
 <evaluate expression="bookingCatalog.findAvailableSlots()"
           result="viewScope.availableSlots"/>
 ~~~
 
 ~~~xml
-<!-- Lấy outcome: action-state dùng Event chọn transition. -->
+<!-- Obtain outcome: action-state uses Event to choose transition. -->
 <action-state id="reserve">
     <evaluate expression="bookingAction.submit(requestContext)"/>
     <transition on="booked" to="completed"/>
@@ -495,11 +495,11 @@ Hai ví dụ:
 </action-state>
 ~~~
 
-Nếu method trả một `Event`, `action-state` có thể dùng event ID để chọn transition. Nếu method trả dữ liệu danh sách, **dữ liệu đó không tự tạo một state đích có ý nghĩa nghiệp vụ**. Hãy đặt method ở đúng vị trí và hiểu hợp đồng giá trị trả về.
+If a method returns an `Event`, `action-state` can use the event ID to choose a transition. If a method returns a list of data, **that data does not automatically produce a meaningful destination state**. Place methods in the right hooks and understand their return contracts.
 
-## 9. Method trong decision-state nên là phép kiểm tra
+## 9. Methods in decision-state Should Be Read-Only Checks
 
-`decision-state` thích hợp khi hướng đi có thể được xác định bằng một điều kiện rõ ràng:
+`decision-state` is appropriate when the direction can be determined by a clear condition:
 
 ~~~xml
 <decision-state id="checkReviewEligibility">
@@ -509,50 +509,50 @@ Nếu method trả một `Event`, `action-state` có thể dùng event ID để 
 </decision-state>
 ~~~
 
-Method `canReview` nên **không tạo booking, không gửi email, không thay đổi balance**. Nó cần phản ánh một điều kiện có thể kiểm tra lại mà không tạo side effect.
+The `canReview` method should **not create a booking, send an email, or modify balances**. It must reflect a condition that can be re-evaluated without side effects.
 
-Tại sao? Flow có thể được tiếp tục từ snapshot, thử lại hoặc đi qua decision-state thêm lần nữa. Nếu `canReview` ngầm ghi dữ liệu, request replay có thể tạo kết quả không mong muốn.
+Why? A flow may be resumed from a snapshot, retried, or pass through the `decision-state` again. If `canReview` silently writes data, request replays could produce unintended consequences.
 
-### 9.1. Kiểm tra ở decision-state không thay thế kiểm tra cuối
+### 9.1. Decision-State Checks Do Not Replace Final Verification
 
-Giả sử `canReview` đã trả `true` vì khung giờ còn trống. Đến lúc người dùng nhấn Confirm vài phút sau, khung giờ có thể đã bị người khác đặt.
+Suppose `canReview` returned `true` because a slot was open. By the time the user clicks Confirm minutes later, someone else might have booked that slot.
 
-Vì vậy:
+Therefore:
 
-- Decision giúp điều hướng và trải nghiệm.
-- Service `reserveOnce` vẫn kiểm tra **điều kiện hiện tại** trong transaction thích hợp.
-- Khi không còn chỗ, action phát `slotUnavailable` để flow trở lại `chooseSlot`.
+- Decisions guide routing and user experience.
+- The `reserveOnce` service must still check **current conditions** inside a proper transaction.
+- When no space remains, the action emits `slotUnavailable` so the flow returns to `chooseSlot`.
 
-**Một biểu thức đúng không đồng nghĩa giao dịch đã an toàn.**
+**A true expression does not mean the transaction is safe.**
 
-### 9.2. Khi nào method nên trả boolean, khi nào trả Event?
+### 9.2. When Should a Method Return Boolean vs. Event?
 
-| Nhu cầu | Đầu ra nên cân nhắc | Cơ chế |
+| Need | Output to Consider | Mechanism |
 | --- | --- | --- |
-| “Đủ dữ liệu để xem lại chưa?” | Boolean | `decision-state` |
-| “Tạo booking được hay không?” | Outcome rõ nghĩa rồi chuyển thành `Event` | `action-state` |
-| “Lấy danh sách slot để render” | Collection/DTO | `evaluate result=...` |
-| “Chuẩn bị bản nháp” | DTO mới | `on-start` với `result` |
+| "Is there enough data to review?" | Boolean | `decision-state` |
+| "Can the booking be created or not?" | Meaningful outcome mapped to `Event` | `action-state` |
+| "Fetch slot list to render" | Collection/DTO | `evaluate result=...` |
+| "Prepare draft" | New DTO | `on-start` with `result` |
 
-Tránh dùng boolean “true/false” cho một nghiệp vụ có ba hoặc bốn outcome khác nhau, vì sẽ mất thông tin phục hồi quan trọng.
+Avoid using a boolean "true/false" for a business operation with three or four distinct outcomes, as vital recovery information is lost.
 
-## 10. Hành động có side effect chỉ chạy ở nơi phù hợp
+## 10. Actions with Side Effects Only Run in Appropriate Places
 
-Một method Java được gọi từ expression là **một lời gọi method thực sự**, không phải phép mô tả trừu tượng. Nó có thể ghi database, gọi API bên ngoài, gửi email hoặc ném exception.
+A Java method invoked from an expression is **a real method call**, not an abstract description. It can write to a database, call external APIs, send emails, or throw exceptions.
 
-| Vị trí | Có nên thực hiện tác vụ ghi quan trọng? | Lý do |
+| Location | Should Important Writes Run Here? | Reason |
 | --- | --- | --- |
-| `on-render` | Không nên | View có thể render lại |
-| `decision-state` | Không nên | Điều kiện có thể được đánh giá nhiều lần |
-| `on-entry` của form | Thường không nên | Quay lại form có thể chạy lại |
-| Action trên transition Next | Chỉ nếu có chủ đích và bảo vệ replay | Next thường là điều hướng |
-| `action-state reserve` | Phù hợp nếu bảo vệ idempotency | Có outcome và nhánh phục hồi rõ ràng |
-| `on-end` | Không nên là nguồn duy nhất của side effect sống còn | Kết thúc flow không phải transaction/outbox |
+| `on-render` | No | View may re-render repeatedly |
+| `decision-state` | No | Condition may be evaluated multiple times |
+| Form `on-entry` | Usually no | Navigating back to the form may re-run it |
+| Action on a Next transition | Only if intentional and replay-protected | Next is usually navigation |
+| `action-state reserve` | Suitable if idempotency is protected | Has clear outcomes and recovery branches |
+| `on-end` | Should not be the sole source of critical side effects | Flow completion is not a transaction/outbox |
 
-Ví dụ thao tác ghi dễ gặp lỗi:
+Example of an error-prone write operation:
 
 ~~~xml
-<!-- KHÔNG NÊN: chỉ render review cũng tạo booking. -->
+<!-- DO NOT: merely rendering review also creates a booking. -->
 <view-state id="review" view="booking/review">
     <on-render>
         <evaluate expression="bookingService.reserveOnce(flowScope.booking)"/>
@@ -560,46 +560,46 @@ Ví dụ thao tác ghi dễ gặp lỗi:
 </view-state>
 ~~~
 
-Thay vào đó, để event `confirm` dẫn tới action-state và gọi service **chống trùng**.
+Instead, have the `confirm` event lead to an `action-state` and call a **duplicate-protected** service.
 
-### 10.1. Idempotency độc lập với execution key
+### 10.1. Idempotency Independent of the Execution Key
 
-Nếu response sau commit bị mất, người dùng có thể submit lại từ trang cũ. Execution key của Web Flow dùng cho việc tiếp tục flow/snapshot; **không nên dùng nó làm khóa idempotency nghiệp vụ**.
+If the response after a commit is lost, the user may resubmit from the old page. Web Flow's execution key is used for resuming flows/snapshots; **do not use it as a business idempotency key**.
 
-Một `requestId` bền vững của thao tác đặt lịch nên được tạo **một lần** trong bản nháp, được truyền đến `reserveOnce` và được bảo vệ bằng unique constraint thích hợp trong database.
+A durable `requestId` for the booking attempt should be generated **once** in the draft, passed to `reserveOnce`, and protected by an appropriate unique constraint in the database.
 
-Khi service biết request đã thành công trước đó, nên trả lại **booking ID cũ**. Khi chưa thể xác định commit, action cần trả `statusUnknown` và cho tra cứu/đối soát thay vì khẳng định thất bại.
+When the service recognizes that a request already succeeded earlier, it should return the **existing booking ID**. When commit status cannot be confirmed, the action must return `statusUnknown` and support lookup/reconciliation instead of claiming failure.
 
-## 11. Xử lý exception khi expression không chạy được
+## 11. Handling Exceptions When Expressions Fail to Run
 
-Lời gọi method qua expression có thể thất bại ở nhiều tầng:
+Method calls via expressions can fail at multiple layers:
 
-1. **Không tìm thấy bean:** `bookingAction` không có trong ApplicationContext.
-2. **Sai method hoặc chữ ký:** typo, số tham số sai, overload không phù hợp.
-3. **Không chuyển được kiểu tham số:** method cần ID typed nhưng nhận chuỗi sai dạng.
-4. **Null ở đường dẫn property:** `flowScope.booking` chưa có.
-5. **Exception từ method:** service timeout, lỗi cấu hình, vi phạm ràng buộc.
-6. **Không khớp Event/transition:** action trả outcome không có đường đi trong XML.
+1. **Bean not found:** `bookingAction` is missing from `ApplicationContext`.
+2. **Wrong method or signature:** typo, wrong argument count, unsuitable overload.
+3. **Unable to convert parameter type:** method expects a typed ID but receives a malformed string.
+4. **Null in property path:** `flowScope.booking` is not yet set.
+5. **Exception from method:** service timeout, configuration error, constraint violation.
+6. **Event/transition mismatch:** action returns an outcome with no matching path in XML.
 
-Không nên coi tất cả là “người dùng nhập sai”.
+Do not treat all of these as "user input error."
 
-### 11.1. Phân loại lỗi để phục hồi đúng
+### 11.1. Classifying Errors for Proper Recovery
 
-| Lỗi | Tầng chịu trách nhiệm | Hướng xử lý |
+| Error | Responsible Layer | Resolution Approach |
 | --- | --- | --- |
-| Field form sai kiểu | Binder/converter/validator | Giữ view-state, báo lỗi field |
-| Khung giờ vừa bị chiếm | Domain service | Outcome `SLOT_UNAVAILABLE`, action trả `slotUnavailable` |
-| Bean không tồn tại | Wiring/config | Lỗi kỹ thuật; sửa cấu hình, không retry mù |
-| Method không có chữ ký phù hợp | Code/definition | Lỗi triển khai; kiểm thử và sửa expression |
-| Timeout trước thao tác ghi, chắc chắn không có side effect | Service/adapter | Có thể đưa tới nhánh thử lại có kiểm soát |
-| Timeout sau lệnh ghi, kết quả chưa biết | Service/adapter | `statusUnknown`, tra cứu theo requestId |
-| Lỗi lập trình bất ngờ | Exception handler | Log/trace an toàn, không giả mạo business event |
+| Form field has wrong type | Binder/converter/validator | Stay in view-state, display field error |
+| Time slot was just taken | Domain service | Outcome `SLOT_UNAVAILABLE`, action returns `slotUnavailable` |
+| Bean does not exist | Wiring/config | Technical error; fix config, do not blindly retry |
+| Method has no matching signature | Code/definition | Implementation bug; test and fix expression |
+| Timeout before write, guaranteed no side effect | Service/adapter | Can route to controlled retry branch |
+| Timeout after write command, result unknown | Service/adapter | `statusUnknown`, query by `requestId` |
+| Unexpected programming error | Exception handler | Log/trace safely, do not fake a business event |
 
-**Exception Java không tự biến thành event `error`** chỉ vì XML khai báo `<transition on="error">`. Action phải phát event có chủ đích sau khi phân loại được outcome, hoặc để cơ chế exception handler của Web Flow/MVC xử lý lỗi kỹ thuật.
+**A Java exception does not automatically become an `error` event** just because XML declares `<transition on="error">`. The action must emit an intentional event after classifying the outcome, or let Web Flow/MVC's exception handler handle technical errors.
 
-### 11.2. Thông báo qua MessageContext
+### 11.2. Messaging via MessageContext
 
-Khi service đã kết luận một outcome nghiệp vụ, action có thể tạo message:
+Once the service determines a business outcome, the action can add a message:
 
 ~~~java
 context.getMessageContext().addMessage(
@@ -607,97 +607,97 @@ context.getMessageContext().addMessage(
         .error()
         .source("slotId")
         .code("booking.slot.unavailable")
-        .defaultText("Khung giờ đã hết. Vui lòng chọn lại.")
+        .defaultText("That time slot is no longer available. Please choose another.")
         .build()
 );
 return new Event(this, "slotUnavailable");
 ~~~
 
-`MessageContext` dùng để giải thích cho người dùng, còn `Event` dùng để điều hướng. Cần kiểm tra vòng đời message khi action-state chuyển sang view-state khác, đặc biệt nếu có redirect, để thông báo thực sự đến đúng màn hình.
+`MessageContext` explains the situation to the user, while `Event` drives navigation. Verify message lifecycles when an `action-state` transitions to another `view-state`, especially across redirects, to ensure the message actually reaches the intended screen.
 
-## 12. Bean, expression và bảo mật
+## 12. Beans, Expressions, and Security
 
-Expression có khả năng gọi method nên cần được xem như **một phần code ứng dụng đáng tin**, không phải mẫu chuỗi do người dùng kiểm soát.
+Expressions can invoke methods, so they must be treated as **trusted application code**, not user-controlled string templates.
 
-### 12.1. Không ghép input HTTP thành expression
+### 12.1. Never Concatenate HTTP Input into an Expression
 
-**Không an toàn:**
+**Unsafe:**
 
 ~~~text
 expression = "bookingService." + requestParameters.methodName + "(...)"
 ~~~
 
-Hệ thống không được cho client chọn tên bean hoặc method được thực thi. **Expression text phải cố định trong flow definition do dự án kiểm soát**, còn dữ liệu người dùng chỉ được truyền như **giá trị** qua binder và model đã validate.
+The system must never let clients choose which bean or method name gets executed. **Expression text must be static inside developer-controlled flow definitions**, while user input is passed strictly as **values** through validated binders and models.
 
-Ví dụ tốt:
+Good example:
 
 ~~~xml
 <evaluate expression="bookingPolicy.canReview(flowScope.booking)"/>
 ~~~
 
-Tên method `canReview` cố định. Người dùng có thể thay đổi dữ liệu `booking` thông qua field được phép, nhưng không thể quyết định framework sẽ gọi method nào chỉ bằng request parameter.
+The method name `canReview` is fixed. Users can modify `booking` fields via allowed bindings, but cannot dictate which method the framework calls simply via a request parameter.
 
-### 12.2. Bean được tìm thấy không có nghĩa người dùng được phép gọi
+### 12.2. Finding a Bean Does Not Mean the User Is Authorized to Call It
 
-Một service có thể được dùng cả từ MVC API lẫn Web Flow. Quyền thực hiện nghiệp vụ cần được kiểm tra ở **service/security boundary**, không chỉ dựa trên việc người dùng đã đi qua đúng state.
+A service may be shared by both MVC APIs and Web Flow. Authorization to perform business actions must be checked at the **service/security boundary**, not merely assumed because the user navigated through the right state.
 
-Trước khi tạo booking:
+Before creating a booking:
 
-- Kiểm tra người dùng đã xác thực và có quyền đối với tài nguyên.
-- Kiểm tra lại giá, số chỗ, điều kiện hiện hành, dữ liệu typed.
-- Thực hiện transaction và cơ chế chống trùng.
-- Không tin `slotId` hay `attendees` chỉ vì chúng đã được conversion.
+- Verify the user is authenticated and authorized for the resource.
+- Re-check prices, capacity, current conditions, and typed data.
+- Execute within a transaction with duplicate protection.
+- Do not trust `slotId` or `attendees` solely because they passed conversion.
 
-Một client có thể tự sửa `_eventId` hoặc gửi request từ snapshot cũ. **Transition có cấu trúc tốt không thay thế phân quyền nghiệp vụ**.
+A client can tamper with `_eventId` or submit requests from an old snapshot. **Well-structured transitions do not replace business authorization.**
 
-### 12.3. Đừng ghi log tham số nhạy cảm
+### 12.3. Do Not Log Sensitive Parameters
 
-Khi debug expression, nên log **flow ID, state ID, tên bean/method và mã lỗi có kiểm soát**, không log toàn bộ `flowScope`, tham số request hay credential. Nếu ghi nguyên expression có chứa literal nhạy cảm, cũng phải che giấu phù hợp.
+When debugging expressions, log **flow ID, state ID, bean/method name, and controlled error codes**, rather than dumping all of `flowScope`, request parameters, or credentials. If logging an expression containing sensitive literals, mask them appropriately.
 
-## 13. Hiệu năng: method có thể được gọi nhiều lần
+## 13. Performance: Methods May Be Invoked Multiple Times
 
-Một expression có thể chạy trong cùng một execution nhiều lần:
+An expression can execute several times within a single execution:
 
-- Người dùng quay về state cũ.
-- View được render lại sau validation error.
-- Trình duyệt refresh/retry request.
-- Nhiều tab dùng chung execution hoặc snapshot hợp lệ.
-- Flow chạy subflow rồi quay về state cha.
+- User navigates back to an earlier state.
+- View re-renders after a validation error.
+- Browser refreshes or retries a request.
+- Multiple tabs share an execution or valid snapshot.
+- Flow calls a subflow and returns to the parent state.
 
-Vì vậy, cần phân biệt:
+Accordingly, differentiate designs:
 
-| Loại method | Thiết kế nên có |
+| Method Type | Recommended Design |
 | --- | --- |
-| `findAvailableSlots()` | Đọc dữ liệu, có giới hạn truy vấn; có thể cache phù hợp |
-| `canReview(draft)` | Nhẹ, không side effect, xác định trong cùng ngữ cảnh |
-| `newDraft()` | Khởi tạo ở mốc rõ ràng, không chạy lại khi render |
-| `reserveOnce(draft)` | Idempotent, transaction ngắn, trả outcome rõ |
+| `findAvailableSlots()` | Read-only, bounded query; suitable for caching where appropriate |
+| `canReview(draft)` | Lightweight, side-effect-free, deterministic within the same context |
+| `newDraft()` | Initialized at a clear hook, not re-run on render |
+| `reserveOnce(draft)` | Idempotent, short transaction, clear outcome |
 
-### 13.1. Cân nhắc on-entry và on-render
+### 13.1. Weighing on-entry vs. on-render
 
-`on-entry` phù hợp nếu dữ liệu chỉ cần nạp khi **đi vào state**. `on-render` phù hợp nếu cần tính lại mỗi lần render. Nhưng nếu danh sách khung giờ được truy vấn từ API chậm, gọi trong on-render có thể khiến validation error hoặc refresh làm tăng số lần truy vấn.
+`on-entry` fits when data only needs loading upon **entering the state**. `on-render` fits when it must be recomputed on every render. However, if the slot list comes from a slow API, calling it in `on-render` can amplify queries during validation errors or refreshes.
 
-Lựa chọn mốc theo trải nghiệm mong muốn, cache/timeout và độ mới của dữ liệu. Dù UI hiển thị slot còn trống, service vẫn cần kiểm tra lại khi commit.
+Choose the hook based on desired UX, caching/timeouts, and data freshness. Even if the UI shows a slot as available, the service still needs to re-verify at commit time.
 
-### 13.2. Không giữ kết nối hoặc entity sống lâu trong scope
+### 13.2. Do Not Keep Connections or Long-Lived Entities in Scopes
 
-Nếu `bookingCatalog.findAvailableSlots()` trả một tập entity JPA đang attached, lưu nó dài hạn trong `flowScope` có thể gây lỗi serialization/snapshot và dữ liệu lỗi thời. Nên trả DTO nhỏ gọn và chỉ giữ ID cần thiết.
+If `bookingCatalog.findAvailableSlots()` returns a set of attached JPA entities, storing them long-term in `flowScope` can cause serialization/snapshot failures and stale data. Return compact DTOs and retain only needed IDs.
 
-## 14. Biểu thức ở flow cha và subflow
+## 14. Expressions in Parent Flows and Subflows
 
-Một flow chính có thể gọi `verifyContact` để xác minh liên hệ:
+A main flow may invoke `verifyContact` to verify contact details:
 
 ~~~mermaid
 flowchart TD
-    P["Flow cha: review"] --> S["subflow-state verifyContact"]
-    S --> V["Flow con: enterCode"]
-    V -->|"verified"| R["Flow cha: reserve"]
-    V -->|"cancelled"| C["Flow cha: review"]
+    P["Parent flow: review"] --> S["subflow-state verifyContact"]
+    S --> V["Subflow: enterCode"]
+    V -->|"verified"| R["Parent flow: reserve"]
+    V -->|"cancelled"| C["Parent flow: review"]
 ~~~
 
-Bean Spring như `verificationService` có thể được dùng trong flow con, nhưng **scope của flow cha và flow con không đồng nhất**. Không nên giả định `flowScope.booking` ở flow con là cùng biến trực tiếp với flow cha.
+Spring beans like `verificationService` can be used in the subflow, yet **parent and subflow scopes are not identical**. Do not assume `flowScope.booking` in a subflow refers directly to the parent flow's variable.
 
-Hãy thiết kế **input/output** của subflow rõ ràng:
+Design subflow **input/output** explicitly:
 
 ~~~xml
 <subflow-state id="verifyContact" subflow="verifyContact">
@@ -707,29 +707,29 @@ Hãy thiết kế **input/output** của subflow rõ ràng:
 </subflow-state>
 ~~~
 
-Flow con cần khai báo input tương ứng và tự gọi bean xác minh bằng expression. Khi cần trả token/kết quả, dùng output hợp đồng được khai báo và kiểm tra ở flow cha. Đừng để bean singleton giữ “email hiện tại” của mọi user.
+The subflow must declare matching inputs and call the verification bean via its own expressions. When returning tokens/results, use declared output contracts and inspect them in the parent flow. Never store a user's "current email" inside a singleton bean.
 
-## 15. Kiểm thử bean resolution và method invocation
+## 15. Testing Bean Resolution and Method Invocation
 
-**Unit test của service** không đủ để chứng minh XML flow gọi đúng bean/method. Một bộ kiểm thử nên xác minh cả wiring, event và transition.
+**Service unit tests** are not enough to prove that flow XML invokes the right beans/methods. A test suite should verify wiring, events, and transitions together.
 
-| Cấp kiểm thử | Kịch bản | Kết quả cần đạt |
+| Test Level | Scenario | Required Result |
 | --- | --- | --- |
-| Bean context test | Có `bookingAction`, `bookingPolicy`, `bookingCatalog` | Bean được resolve đúng tên |
-| Unit policy | `canReview(validDraft)` | Trả true, không ghi database |
-| Unit action | Service trả `SLOT_UNAVAILABLE` | Action trả Event `slotUnavailable` |
-| Flow test | Bắt đầu flow | `newDraft()` được gọi, `flowScope.booking` có dữ liệu |
-| Flow test | Enter/render `chooseSlot` | `findAvailableSlots()` được gọi tại mốc dự kiến |
-| Flow test | `next` với form hợp lệ | `canReview(...)` chọn state review |
-| Flow test | `next` với dữ liệu không hợp lệ | Binding/validation giữ view-state |
-| Flow test | `confirm` khi còn chỗ | `booked` dẫn tới completed |
-| Flow test | `confirm` khi hết chỗ | `slotUnavailable` dẫn tới chooseSlot |
-| Flow test | Action trả event không khai báo | Test phát hiện lỗi contract XML/action |
-| Integration | Gọi method qua proxy service | Transaction/security hoạt động |
-| Integration | Submit cùng request ID hai lần | Không tạo booking trùng |
-| Security | Client sửa event và field ngoài whitelist | Không vượt quyền hoặc mass assignment |
+| Bean context test | `bookingAction`, `bookingPolicy`, `bookingCatalog` present | Beans resolve by exact name |
+| Policy unit test | `canReview(validDraft)` | Returns true, no database writes |
+| Action unit test | Service returns `SLOT_UNAVAILABLE` | Action returns Event `slotUnavailable` |
+| Flow test | Start flow | `newDraft()` called, `flowScope.booking` populated |
+| Flow test | Enter/render `chooseSlot` | `findAvailableSlots()` called at expected hook |
+| Flow test | `next` with valid form | `canReview(...)` selects `review` state |
+| Flow test | `next` with invalid data | Binding/validation keeps user in view-state |
+| Flow test | `confirm` when slot available | `booked` leads to `completed` |
+| Flow test | `confirm` when slot unavailable | `slotUnavailable` leads to `chooseSlot` |
+| Flow test | Action returns undeclared event | Test catches XML/action contract mismatch |
+| Integration | Call method through service proxy | Transactions/security active |
+| Integration | Submit same request ID twice | No duplicate booking created |
+| Security | Client alters event and non-whitelisted fields | No privilege escalation or mass assignment |
 
-### 15.1. Unit test expression nghiệp vụ khác với flow test
+### 15.1. Business Expression Unit Tests Differ from Flow Tests
 
 Pseudocode:
 
@@ -741,7 +741,7 @@ event = bookingAction.submit(requestContextWith(draft))
 assert event.id == "slotUnavailable"
 ~~~
 
-Test này chỉ xác minh action tạo event đúng. Cần test tiếp:
+This test only verifies that the action creates the right event. Next, test the flow:
 
 ~~~text
 flow = start("booking")
@@ -755,36 +755,36 @@ submit(flow, event="confirm", serviceOutcome=SLOT_UNAVAILABLE)
 assert state(flow) == "chooseSlot"
 ~~~
 
-Đây là **pseudocode**, không phải API Java chạy nguyên văn. Test thực tế cần dùng cơ sở kiểm thử tương thích phiên bản Web Flow và context bean được cấu hình thật.
+This is **pseudocode**, not runnable Java API syntax. Real tests must use the testing harness compatible with your Web Flow version and configured Spring beans.
 
-### 15.2. Test đối với method bị rename
+### 15.2. Testing Against Renamed Methods
 
-Một lỗi thường xảy ra khi refactor Java từ `findAvailableSlots()` thành `listAvailableSlots()` mà không cập nhật XML. Do biểu thức có thể chỉ được giải quyết khi flow chạy đến một state cụ thể, ứng dụng có thể khởi động bình thường nhưng lỗi khi người dùng mở trang đó.
+A frequent bug occurs when refactoring Java from `findAvailableSlots()` to `listAvailableSlots()` without updating XML. Since expressions may only be resolved when a flow reaches a particular state, the application can start normally and only fail when a user opens that page.
 
-Nên có integration test đi qua **mọi state quan trọng**, bao gồm nhánh lỗi và subflow, để phát hiện:
+Have integration tests traverse **all critical states**, including error branches and subflows, to catch:
 
-- Sai tên bean.
-- Sai tên method hoặc chữ ký tham số.
-- Sai return type/outcome.
-- Null path trong scope.
-- Event Java trả về nhưng XML thiếu transition.
+- Wrong bean names.
+- Wrong method names or parameter signatures.
+- Wrong return types/outcomes.
+- Null paths in scope.
+- Events returned by Java that lack transitions in XML.
 
-## 16. Cách chẩn đoán khi expression không hoạt động
+## 16. Diagnosing When Expressions Fail to Work
 
-Khi thấy lỗi “expression evaluation failed” hoặc flow không chuyển state, hãy kiểm tra theo thứ tự:
+When seeing "expression evaluation failed" or a flow failing to transition, check in order:
 
-1. **Đã vào đúng state chưa?** Validation có thể chặn việc chuyển tiếp trước khi method dự kiến được gọi.
-2. **Expression nằm ở mốc nào?** `on-start`, `on-entry`, `on-render`, transition hay action-state?
-3. **Bean có tồn tại trong context mà Web Flow dùng không?** Tên trong XML có đúng chính tả?
-4. **Method có public và chữ ký phù hợp không?** Tham số typed, overload hoặc `null` có gây sai resolution không?
-5. **Dữ liệu scope có được tạo chưa?** `flowScope.booking` có còn tồn tại khi resume execution?
-6. **Converter/validator có chạy đúng không?** Input từ HTTP đã thành `BookingDraft` hợp lệ?
-7. **Method trả gì?** Collection, boolean, Event hay exception?
-8. **Action-state có transition cho event đó không?** Event `statusUnknown` có đường đi tương ứng?
-9. **Service có transaction và phân quyền phù hợp không?** Exception do Spring proxy/security có thể xảy ra khi gọi.
-10. **Session/execution có hết hạn không?** Nếu key cũ không khôi phục được, method có thể chưa hề được gọi.
+1. **Did it reach the right state?** Validation may block transitioning before the expected method is called.
+2. **Which hook holds the expression?** `on-start`, `on-entry`, `on-render`, transition, or `action-state`?
+3. **Does the bean exist in the context used by Web Flow?** Is the name in XML spelled accurately?
+4. **Is the method public with a matching signature?** Could typed parameters, overloads, or `null` cause resolution failure?
+5. **Has scope data been created yet?** Does `flowScope.booking` still exist when resuming execution?
+6. **Did converters/validators run properly?** Did HTTP input turn into a valid `BookingDraft`?
+7. **What did the method return?** Collection, boolean, `Event`, or exception?
+8. **Does the `action-state` declare a transition for that event?** Does `statusUnknown` have a path?
+9. **Does the service have proper transaction and authorization setup?** Exceptions from Spring proxies/security can occur on invocation.
+10. **Did the session/execution expire?** If an old key cannot be restored, the method may never have been called.
 
-Một trace hữu ích (đã ẩn dữ liệu riêng tư):
+A useful trace (with private data masked):
 
 ~~~text
 flow=booking
@@ -796,46 +796,46 @@ outcome=slotUnavailable
 nextState=chooseSlot
 ~~~
 
-Đây là **định dạng log minh họa**, không phải output mặc định do Spring Web Flow phát ra.
+This is an **illustrative log format**, not default output emitted by Spring Web Flow.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-**Gọi method ghi ở on-render.** Một lượt refresh có thể tạo side effect thêm lần nữa. Đặt thao tác ghi trong action-state với idempotency.
+**Calling write methods in `on-render`.** A page refresh can trigger the side effect again. Place write operations in an `action-state` with idempotency.
 
-**Dùng bean singleton làm bộ nhớ của form.** Các flow execution khác nhau có thể ghi đè dữ liệu của nhau. Giữ draft ở scope của execution.
+**Using a singleton bean as form storage.** Concurrent flow executions can overwrite each other's data. Keep drafts in execution scopes.
 
-**Cho client chọn tên bean/method.** Ghép request parameter thành expression tạo rủi ro thực thi ngoài ý định. Expression phải được tin cậy và cố định.
+**Letting clients pick bean/method names.** Concatenating request parameters into expressions creates unintended execution risks. Expressions must be trusted and static.
 
-**Coi quyết định ở decision-state là bất biến mãi mãi.** Điều kiện nghiệp vụ thay đổi theo thời gian; service phải kiểm tra lại tại commit.
+**Treating a `decision-state` check as permanently immutable.** Business conditions change over time; the service must re-verify at commit time.
 
-**Dùng một method trả boolean cho tất cả outcome.** Không phân biệt được thành công, hết chỗ và kết quả ghi chưa xác định. Cần outcome/Event có ý nghĩa.
+**Using a single boolean-returning method for all outcomes.** Cannot distinguish success, sold-out slots, and unknown write outcomes. Use meaningful outcomes/`Event`s.
 
-**Đăng ký bean ở MVC context nhưng quên context của Web Flow.** Mã compile thành công nhưng expression không tìm thấy bean lúc chạy. Test wiring thật.
+**Registering a bean in the MVC context while forgetting Web Flow's context.** Code compiles fine, yet expressions fail to find the bean at runtime. Test actual wiring.
 
-**Chỉ xem xét chuỗi URL mà bỏ validation.** RequestParameters không phải dữ liệu typed/đáng tin. Bind và validate form trước khi gọi service.
+**Inspecting raw URL strings while skipping validation.** `requestParameters` is neither typed nor trusted data. Bind and validate forms before calling services.
 
-**Nhầm message với event.** Message dùng hiển thị cho người dùng; Event dùng chọn transition.
+**Confusing messages with events.** Messages display feedback to users; `Event`s select transitions.
 
-**Bắt mọi exception rồi trả event retry.** Timeout có thể xảy ra sau khi ghi. Phải phân loại và bảo vệ transaction/idempotency.
+**Catching every exception and returning a retry event.** A timeout may happen after the write committed. Classify errors and guard transactions/idempotency.
 
-**Lưu collection hoặc entity quá lớn trong flowScope.** Tăng kích thước snapshot và nguy cơ lỗi thời. Giữ dữ liệu nhỏ gọn.
+**Storing huge collections or entities in `flowScope`.** Increases snapshot size and risks stale state. Keep data compact.
 
-## 18. Bài thực hành: gọi bean đúng lúc trong flow checkout
+## 18. Practice Exercise: Invoking Beans at the Right Time in a Checkout Flow
 
-Thiết kế flow `checkout` gồm `cart → delivery → review → submit → completed`. Spring có các bean `checkoutDraftFactory`, `shippingCatalog`, `checkoutPolicy`, `checkoutAction` và `checkoutService`.
+Design a `checkout` flow consisting of `cart → delivery → review → submit → completed`. Spring provides the beans `checkoutDraftFactory`, `shippingCatalog`, `checkoutPolicy`, `checkoutAction`, and `checkoutService`.
 
-Yêu cầu:
+Requirements:
 
-1. Khi flow bắt đầu, gọi `checkoutDraftFactory.create()` và lưu kết quả vào `flowScope.checkout`.
-2. Tại bước delivery, gọi `shippingCatalog.availableMethods(...)` để lấy danh sách vận chuyển, lưu vào viewScope.
-3. Tại review, dùng một policy method trả boolean để kiểm tra điều kiện đi tới bước xác nhận; không tạo đơn khi chỉ render view.
-4. Khi submit, gọi `checkoutAction.submit(requestContext)`; trả các event `placed`, `outOfStock` và `statusUnknown`.
-5. Khi `outOfStock`, chuyển về cart để sửa số lượng. Khi `statusUnknown`, cho người dùng tra cứu theo request ID, không tạo đơn mới mù quáng.
-6. Đăng ký bean bằng Spring và đảm bảo XML tham chiếu đúng bean name.
-7. Viết integration test cố tình rename một method để phát hiện lỗi expression.
-8. Viết test hai request `confirm` đồng thời để chứng minh database không tạo đơn trùng.
+1. When the flow starts, call `checkoutDraftFactory.create()` and store the result in `flowScope.checkout`.
+2. At the `delivery` step, call `shippingCatalog.availableMethods(...)` to get shipping options and store them in `viewScope`.
+3. At `review`, use a boolean-returning policy method to check eligibility to proceed to confirmation; do not create an order merely by rendering the view.
+4. On `submit`, invoke `checkoutAction.submit(requestContext)`; emit events `placed`, `outOfStock`, and `statusUnknown`.
+5. On `outOfStock`, transition back to `cart` to adjust quantities. On `statusUnknown`, let the user query status by request ID rather than blindly creating a new order.
+6. Register the beans with Spring and ensure XML references exact bean names.
+7. Write an integration test that intentionally renames a method to catch the expression error.
+8. Write a test sending two concurrent `confirm` requests to prove the database does not create duplicate orders.
 
-**Gợi ý khung XML:**
+**XML Skeleton Hint:**
 
 ~~~xml
 <on-start>
@@ -843,7 +843,7 @@ Yêu cầu:
               result="flowScope.checkout"/>
 </on-start>
 
-<!-- Đặt trong view-state delivery -->
+<!-- Place inside view-state delivery -->
 <on-render>
     <evaluate expression="shippingCatalog.availableMethods(flowScope.checkout)"
               result="viewScope.shippingMethods"/>
@@ -857,23 +857,23 @@ Yêu cầu:
 </action-state>
 ~~~
 
-Đoạn trên là **các mảnh XML minh họa**, chưa phải flow hoàn chỉnh; cần đặt ở đúng vị trí trong flow definition và khai báo đầy đủ state, bean, converter, validation, security và đường phục hồi.
+These are **illustrative XML fragments**, not a complete flow; place them appropriately in a flow definition and declare full states, beans, converters, validation, security, and recovery paths.
 
-**Tiêu chí đánh giá:** chỉ những method đúng trách nhiệm được gọi tại đúng mốc; một flow có thể resume qua nhiều request mà không mất bản nháp; các event đều có transition; quyền và transaction nằm ở service; expression không lấy tên method từ dữ liệu do người dùng gửi.
+**Evaluation criteria:** only methods matching each responsibility are invoked at the right hooks; a flow can resume across multiple requests without losing its draft; every event has a transition; authorization and transactions live in the service; expressions never take method names from user-submitted data.
 
-## 19. Tổng kết và câu hỏi tự kiểm tra
+## 19. Summary and Self-Check Questions
 
-Trong Spring Web Flow, expression giúp **tham chiếu Spring bean và gọi method** tại những mốc xác định của flow. Kết quả trả về có thể là **dữ liệu** lưu vào scope, **boolean** cho decision-state hoặc **Event** giúp action-state chọn transition. Bean do Spring quản lý; dữ liệu người dùng thuộc flow execution; HTTP request mang chuỗi chưa đáng tin cần binding/validation trước khi vào service.
+In Spring Web Flow, expressions **reference Spring beans and invoke methods** at defined flow hooks. Return values can be **data** stored into scope, a **boolean** for a `decision-state`, or an **Event** helping an `action-state` pick a transition. Beans are managed by Spring; user data belongs to the flow execution; HTTP requests carry untrusted strings requiring binding/validation before reaching services.
 
-Hãy dùng biểu thức **cố định và dễ đọc**, đặt method ở đúng lifecycle, giữ logic nghiệp vụ và transaction trong service, đồng thời kiểm thử khả năng tìm bean, kiểu tham số, outcome và phục hồi. Tránh xem expression như đường tắt để bỏ qua phân quyền, idempotency hoặc các bước form validation.
+Use **static, readable expressions**, place methods at the right lifecycle hooks, keep business logic and transactions in services, and test bean lookup, parameter types, outcomes, and recovery. Avoid treating expressions as a shortcut to bypass authorization, idempotency, or form validation.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Trong `bookingCatalog.findAvailableSlots()`, phần nào là tên Spring bean, phần nào là tên method?
-2. Vì sao tham chiếu `flowScope.booking` khác với tham chiếu `bookingService`?
-3. Lời gọi trong `on-render` có thể xảy ra lại khi nào, và tác vụ nào không nên đặt ở đó?
-4. `result="viewScope.availableSlots"` có tác dụng gì? Khi nào nên dùng `flowScope` thay vì `viewScope`?
-5. Vì sao `bookingPolicy.canReview(...)` phù hợp với decision-state hơn method tạo booking?
-6. Khi action trả Event `statusUnknown` nhưng XML không khai báo transition đó, cần sửa phần nào?
-7. Vì sao expression dùng dữ liệu người dùng làm **tham số** khác về bảo mật với việc ghép dữ liệu người dùng vào **tên method**?
-8. Những test nào chứng minh bean resolution đúng, và những test nào mới chứng minh thao tác ghi không bị lặp?
+1. In `bookingCatalog.findAvailableSlots()`, which part is the Spring bean name and which part is the method name?
+2. Why is referencing `flowScope.booking` different from referencing `bookingService`?
+3. When can an `on-render` invocation re-run, and which operations must not be placed there?
+4. What does `result="viewScope.availableSlots"` do? When should `flowScope` be used instead of `viewScope`?
+5. Why is `bookingPolicy.canReview(...)` more suitable for a `decision-state` than a booking-creation method?
+6. When an action returns the `statusUnknown` event but XML lacks that transition, what needs to be fixed?
+7. Why is passing user data as a **method argument** different in security terms from concatenating user data into a **method name**?
+8. Which tests prove bean resolution is correct, and which tests prove write operations are not duplicated?

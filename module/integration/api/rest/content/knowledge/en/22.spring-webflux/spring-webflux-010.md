@@ -1,45 +1,45 @@
-# WebTestClient để kiểm thử API phản ứng
+# WebTestClient for Testing Reactive APIs
 
-## 1. Vì sao WebFlux cần kiểm thử theo hợp đồng HTTP *và* dòng dữ liệu?
+## 1. Why Does WebFlux Need Testing for Both HTTP Contracts *and* Data Streams?
 
-Unit test Reactor chưa bảo đảm REST API đúng: client còn quan sát **URI, method, status, header, JSON, quyền và các sự kiện theo thời gian**. Lỗi binding, serialization hay security filter có thể nằm ngoài service test.
+Reactor unit tests alone do not guarantee a REST API is right: clients also observe **URIs, methods, statuses, headers, JSON, permissions, and events over time**. Binding, serialization, or security filter bugs can sit outside service tests.
 
-`WebTestClient` thuộc Spring Test, dùng **gửi request và kiểm tra HTTP response**, từ JSON hữu hạn tới SSE dài hạn; có chế độ mock không mở socket và chế độ gọi server thật.
+`WebTestClient` belongs to Spring Test and is used to **send requests and assert HTTP responses**, from finite JSON payloads to long-lived SSE streams; it offers mock modes without opening sockets as well as real-server HTTP modes.
 
 ~~~text
   WebTestClient
        |
-       +-- bindToController(...)        --> mock server, controller nhỏ
+       +-- bindToController(...)        --> mock server, small controller
        +-- bindToApplicationContext(...) --> mock server, WebFlux context
-       +-- bindToServer().baseUrl(...)  --> HTTP server thật
+       +-- bindToServer().baseUrl(...)  --> real HTTP server
 
   HTTP status/header/body/stream   +   Reactor StepVerifier
              |                                |
-     hợp đồng phía client          signals / completion / cancellation
+       client-side contract           signals / completion / cancellation
 ~~~
 
-Bài thuộc chương **Spring WebFlux** của **INTEGRATION_API_REST**, áp dụng thiết kế REST resource/URI/method/status và hợp đồng dữ liệu, phân trang, cache, idempotency, bảo mật. Trọng tâm là **kiểm thử API**, không dạy lại Reactor.
+This lesson belongs to the **Spring WebFlux** chapter of **INTEGRATION_API_REST**, applying REST resource/URI/method/status design and data contracts, pagination, caching, idempotency, and security. The focus is on **API testing**, not re-teaching Reactor.
 
-Bạn sẽ dùng `@WebFluxTest`/`@SpringBootTest`, kiểm tra JSON/Problem Details, security, SSE, timeout và hủy subscription, tránh test quá yếu hoặc `block()` sai chỗ.
+You will use `@WebFluxTest`/`@SpringBootTest` to verify JSON/Problem Details, security, SSE, timeouts, and subscription cancellation while avoiding overly weak assertions or misplaced `block()` calls.
 
-## 2. WebTestClient thực sự chạy đến đâu?
+## 2. How Far Does `WebTestClient` Actually Run?
 
-| Cách tạo client | Phạm vi | Dùng khi nào | Giới hạn |
+| Client Creation | Scope | When to Use | Limitations |
 |---|---|---|---|
-| `WebTestClient.bindToController(controller)` | Controller + WebFlux infrastructure tối thiểu | Binding, serializer, status của một handler | Không tự bao gồm toàn bộ filter/security/config ứng dụng |
-| `WebTestClient.bindToRouterFunction(router)` | Functional routing với handler phù hợp | Kiểm tra `RouterFunction`, predicate, handler | Phụ thuộc những filter/codec được đăng ký cho test |
-| `WebTestClient.bindToApplicationContext(context)` | WebFlux `ApplicationContext`, mock request/response | Mapping, advice, converter và filters trong context | Không mở socket; không kiểm tra cấu hình network/server |
-| `@WebFluxTest` + injected `WebTestClient` | MVC-like slice của WebFlux (controller-focused) | Test nhanh controller + JSON + advice + security tùy cấu hình | Service/repository thường cần mock; không thay integration test |
-| `bindToServer()` hoặc `@SpringBootTest(RANDOM_PORT)` | HTTP server thực | Filters, proxy behavior gần thực, serialization, security integration | Chậm hơn; dữ liệu/port/dependency cần cô lập |
+| `WebTestClient.bindToController(controller)` | Controller + minimal WebFlux infrastructure | Binding, serializer, status of one handler | Does not include full app filters, security, or config |
+| `WebTestClient.bindToRouterFunction(router)` | Functional routing with target handlers | Checking `RouterFunction`, predicates, handlers | Only includes filters/codecs registered for the test |
+| `WebTestClient.bindToApplicationContext(context)` | WebFlux `ApplicationContext`, mock request/response | Mappings, advice, converters, and context filters | No socket opened; does not test network/server settings |
+| `@WebFluxTest` + injected `WebTestClient` | MVC-like WebFlux slice (controller-focused) | Fast tests for controllers + JSON + advice + configured security | Services/repositories usually mocked; does not replace integration tests |
+| `bindToServer()` or `@SpringBootTest(RANDOM_PORT)` | Real HTTP server | Filters, realistic proxy-like behavior, serialization, full security | Slower; data/ports/dependencies need isolation |
 
-**Phân biệt:** `WebTestClient` không chỉ dùng cho WebFlux controller. Client này cũng có thể test server HTTP khác nếu dùng `bindToServer`. Ngược lại, `@WebMvcTest` và `MockMvc` là bộ công cụ cho **Spring MVC**, không nên hoán đổi với `@WebFluxTest` để “giữ nguyên test” khi ứng dụng đã chuyển stack.
+**Distinction:** `WebTestClient` is not limited to WebFlux controllers—it can test any HTTP server via `bindToServer`. Conversely, `@WebMvcTest` and `MockMvc` are **Spring MVC** tools and should not be swapped with `@WebFluxTest` just to "keep old tests unchanged" after switching stacks.
 
-### 2.1. Maven/Gradle cho ví dụ
+### 2.1. Maven/Gradle for Examples
 
-Ví dụ dùng **Java 17+, Spring Boot 3.x, WebFlux**, phiên bản dependencies theo Boot BOM:
+Examples use **Java 17+, Spring Boot 3.x, WebFlux**, with dependency versions managed by the Boot BOM:
 
 ~~~xml
-<!-- Trích đoạn dependencies trong pom.xml có Spring Boot parent/BOM -->
+<!-- Dependency snippet in pom.xml with Spring Boot parent/BOM -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-webflux</artifactId>
@@ -62,7 +62,7 @@ Ví dụ dùng **Java 17+, Spring Boot 3.x, WebFlux**, phiên bản dependencies
 ~~~
 
 ~~~groovy
-// build.gradle (phiên bản do Spring Boot dependency management quản lý)
+// build.gradle (versions managed by Spring Boot dependency management)
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webflux'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
@@ -71,9 +71,9 @@ dependencies {
 }
 ~~~
 
-Với JWT thêm `spring-boot-starter-security` và `spring-boot-starter-oauth2-resource-server`. Test fake token **không thay thế** xác minh JWT runtime.
+For JWT, add `spring-boot-starter-security` and `spring-boot-starter-oauth2-resource-server`. Mock-token tests **do not replace** runtime JWT verification.
 
-### 2.2. Hình thức một HTTP test
+### 2.2. Anatomy of an HTTP Test
 
 ~~~java
 client.get()
@@ -86,11 +86,11 @@ client.get()
     .jsonPath("$.id").isEqualTo("o-42");
 ~~~
 
-`exchange()` thực thi request. Đừng chỉ kiểm tra `isOk()`: schema, header hoặc tenant sai vẫn có thể trả 200.
+`exchange()` executes the request. Never stop at `isOk()`: broken schemas, headers, or wrong-tenant data can still return 200.
 
-## 3. Ứng dụng mẫu: truy vấn đơn và dòng sự kiện SSE
+## 3. Sample Application: Querying Orders and SSE Event Streams
 
-Giả sử một API có ba endpoint:
+Suppose an API exposes three endpoints:
 
 ~~~http
 GET /v1/orders/o-42 HTTP/1.1
@@ -106,9 +106,9 @@ Authorization: Bearer <access-token>
 Accept: text/event-stream
 ~~~
 
-Khi đọc chi tiết, nếu đơn tồn tại và người gọi có quyền, API trả `200` cùng JSON. Khi đọc collection, `Flux<OrderView>` được mã hóa thành JSON array nếu response là `application/json`. Khi đăng ký sự kiện, API phát `text/event-stream` có thể **không bao giờ tự kết thúc**.
+When reading details, if the order exists and the caller is authorized, the API returns `200` with JSON. When reading collections, `Flux<OrderView>` is encoded as a JSON array for `application/json`. When subscribing to events, the API emits `text/event-stream`, which may **never terminate on its own**.
 
-### 3.1. DTO và service phản ứng
+### 3.1. DTOs and Reactive Service
 
 ~~~java
 record OrderView(String id, String status, int itemCount) {}
@@ -121,9 +121,9 @@ interface OrderQueryService {
 }
 ~~~
 
-`actorId` phải đến từ principal đã xác thực, không phải `?actorId=...`. Service/repository phải lọc tenant/owner; `Mono.empty()` từ truy vấn scoped có thể thành 404 trung tính.
+`actorId` must come from the authenticated principal, never `?actorId=...`. The service/repository must filter by tenant/owner; `Mono.empty()` from a scoped lookup can map to a neutral 404.
 
-### 3.2. Annotated WebFlux controller
+### 3.2. Annotated WebFlux Controller
 
 ~~~java
 @RestController
@@ -167,15 +167,15 @@ class ReactiveOrderController {
 }
 ~~~
 
-Mã là **khung minh họa**: cần import, hiện thực service/exception và security; `Jwt` phải được resource server xác thực. Không dùng Authorization giả trong test không có security filter để kết luận đã xác thực.
+This code is an **illustrative skeleton**: it needs imports, service/exception implementations, and security; `Jwt` must be verified by the resource server. Never pass a fake `Authorization` header in a test without security filters and conclude authentication works.
 
-Lỗi `limit` → 400; resource không thấy → 404; `Flux.empty()` cho collection → **200 với `[]`**; SSE cần xử lý hủy kết nối. Quyền truy cập được xử lý riêng ở Mục 9.
+Invalid `limit` -> 400; resource absent -> 404; `Flux.empty()` for collections -> **200 with `[]`**; SSE must handle connection cancellation. Access control is covered separately in Section 9.
 
-## 4. Mức 1: bindToController và bindToRouterFunction
+## 4. Level 1: `bindToController` and `bindToRouterFunction`
 
-Hai chế độ này hữu ích khi muốn cô lập một controller hoặc functional route khỏi khởi động toàn ứng dụng. Test chạy qua hạ tầng WebFlux mock, **không cần port HTTP thật**.
+These two modes isolate a single controller or functional route from booting the entire application. Tests run over mock WebFlux infrastructure **without opening a real HTTP port**.
 
-### 4.1. Controller đơn giản không phụ thuộc bảo mật
+### 4.1. Simple Controller Without Security Dependencies
 
 ~~~java
 @RestController
@@ -206,11 +206,11 @@ class GreetingControllerTest {
 }
 ~~~
 
-`bindToController` **không tự mang theo toàn bộ security, advice, codec tùy biến** của ứng dụng. Muốn kiểm chứng các lớp này, đăng ký chúng cho test hoặc dùng application context.
+`bindToController` **does not automatically include application security, advice, or custom codecs**. To verify those layers, register them explicitly in the test or bind to an application context.
 
-### 4.2. Functional routing
+### 4.2. Functional Routing
 
-WebFlux hỗ trợ `RouterFunction` bên cạnh annotation controllers. Test một route nhỏ:
+WebFlux supports `RouterFunction` alongside annotated controllers. Testing a small route:
 
 ~~~java
 RouterFunction<ServerResponse> route = RouterFunctions.route(
@@ -229,13 +229,13 @@ client.get().uri("/v1/health")
     .jsonPath("$.status").isEqualTo("UP");
 ~~~
 
-Route có filter/authorization riêng phải đăng ký chúng trong test; test bỏ filter dễ **pass giả**.
+Routes relying on filters or authorization must register them in the test; omitting filters leads to **false passes**.
 
-## 5. Mức 2: @WebFluxTest cho controller và HTTP contract
+## 5. Level 2: `@WebFluxTest` for Controllers and HTTP Contracts
 
-`@WebFluxTest` là **test slice**: dựng phần WebFlux liên quan đến controller, message converters, validation và một số thành phần web; thông thường **không tải toàn bộ repository/service**. Mock dependency để test deterministic. Ví dụ dùng Spring Boot **3.5.x** với `@MockitoBean` (Spring Test hiện đại); các dự án Boot cũ thường dùng `@MockBean` theo phiên bản tương ứng.
+`@WebFluxTest` is a **test slice**: it starts the WebFlux components tied to controllers, message converters, validation, and selected web infrastructure, while normally **skipping full repositories/services**. Mock dependencies for deterministic tests. Examples use Spring Boot **3.5.x** with `@MockitoBean` (modern Spring Test); older Boot versions use `@MockBean` accordingly.
 
-### 5.1. Test GET với principal đã được mô phỏng
+### 5.1. Testing GET with a Mocked Principal
 
 ~~~java
 @WebFluxTest(ReactiveOrderController.class)
@@ -265,11 +265,11 @@ class ReactiveOrderControllerTest {
 }
 ~~~
 
-`mockJwt()` từ `spring-security-test` dành cho mock reactive request; `ReactiveApiSecurityConfig` là cấu hình test ở Mục 9. Khi tự dựng client từ context, gắn `.apply(springSecurity())`; **mockJwt không có giá trị chứng minh bảo mật** nếu filter bị bỏ qua.
+`mockJwt()` from `spring-security-test` mocks the reactive request authentication; `ReactiveApiSecurityConfig` is the test config from Section 9. When building a client manually from an application context, apply `.apply(springSecurity())`; **`mockJwt` proves nothing about security** if filters are absent.
 
-### 5.2. 404 khác JSON null
+### 5.2. 404 Differs from JSON `null`
 
-Khi service không thấy đơn trong scope được phép:
+When the service finds no order within authorized scope:
 
 ~~~java
 @Test
@@ -285,9 +285,9 @@ void invisibleOrderDoesNotLeakItsExistence() {
 }
 ~~~
 
-`Mono.empty()` mock chỉ chứng minh mapping thành 404. Cần integration test service/repository với hai tenant để xác nhận không rò BOLA/IDOR.
+Mocking `Mono.empty()` proves only the 404 mapping. Write service/repository integration tests with two tenants to verify there is no BOLA/IDOR leak.
 
-### 5.3. Collection, query binding và status lỗi
+### 5.3. Collections, Query Binding, and Error Statuses
 
 ~~~java
 @Test
@@ -314,15 +314,15 @@ void listBindsQueryAndSerializesFluxAsArray() {
 }
 ~~~
 
-Nếu JSONPath `$.length()` không được hỗ trợ, dùng `expectBodyList(OrderView.class).hasSize(2)`. Chỉ assert thứ tự khi hợp đồng cam kết sort; pagination cần sort ổn định và test cursor.
+If JSONPath `$.length()` is unsupported, use `expectBodyList(OrderView.class).hasSize(2)`. Assert item order only if the contract guarantees sorting; pagination needs deterministic sorting and cursor tests.
 
 ~~~text
 GET /v1/orders?limit=abc
-→ Spring WebFlux không chuyển "abc" thành int
-→ 400 Bad Request; không gọi service
+→ Spring WebFlux fails to convert "abc" to int
+→ 400 Bad Request; service is not called
 ~~~
 
-Test conversion lỗi:
+Conversion failure test:
 
 ~~~java
 @Test
@@ -336,13 +336,13 @@ void invalidLimitIsRejectedBeforeService() {
 }
 ~~~
 
-Nếu `@ControllerAdvice` có xử lý lỗi `InvalidLimitException` thành 400 với Problem Details, hãy `@Import` advice trong test slice; khác biệt giữa binding lỗi `limit=abc` và domain validation `limit=1000` nên được kiểm tra riêng. Test không được im lặng dùng response mặc định của framework nếu hợp đồng công bố body lỗi cụ thể.
+If `@ControllerAdvice` maps `InvalidLimitException` to 400 with Problem Details, `@Import` the advice into the test slice; test binding errors (`limit=abc`) separately from domain validation (`limit=1000`). Never silently accept framework default error bodies if your contract publishes a custom error schema.
 
-## 6. Mức 3: bindToApplicationContext và server thực
+## 6. Level 3: `bindToApplicationContext` and Real Servers
 
-### 6.1. bindToApplicationContext
+### 6.1. `bindToApplicationContext`
 
-Khi muốn có message codecs, filters, exception handlers và bean wiring của WebFlux context mà vẫn không mở port:
+When you want WebFlux context codecs, filters, exception handlers, and bean wiring without opening a port:
 
 ~~~java
 @Autowired ApplicationContext context;
@@ -355,9 +355,9 @@ WebTestClient client = WebTestClient
     .build();
 ~~~
 
-`.apply(springSecurity())` cần WebFlux security config trong context. Test slice nhanh nhưng có thể thiếu filter/bean khác; muốn toàn cấu hình dùng `@SpringBootTest`.
+`.apply(springSecurity())` requires WebFlux security config in the context. Slice tests are fast but may omit other filters/beans; for full configuration, use `@SpringBootTest`.
 
-### 6.2. SpringBootTest với RANDOM_PORT
+### 6.2. `SpringBootTest` with `RANDOM_PORT`
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -374,22 +374,22 @@ class ReactiveOrderHttpIT {
 }
 ~~~
 
-Trên cấu hình WebFlux tương thích, `@AutoConfigureWebTestClient` cung cấp client kết nối đến server theo test setup; kiểm tra host/port và autoconfiguration của **đúng Spring Boot version** nếu custom network test. Ở chế độ **RANDOM_PORT**, request đi qua HTTP server thực, nên `mockJwt()` vốn dành cho mock server không đại diện cho request HTTP đã ký. Để test 200/403 trên server thật, cung cấp bearer token hợp lệ cho test resource server hoặc dùng auth backend/test issuer có kiểm soát; không đưa token production vào test.
+On compatible WebFlux setups, `@AutoConfigureWebTestClient` injects a client bound to the test server; check host/port and autoconfiguration for your **exact Spring Boot version** if customizing network tests. In **RANDOM_PORT** mode, requests hit a real HTTP server, so `mockJwt()` (meant for mock servers) does not represent a signed HTTP request. To test 200/403 on a real server, supply valid bearer tokens for your test resource server or use a controlled test auth issuer; never place production tokens in tests.
 
-Test server thật nên dùng dependency cô lập: database test, broker fake, container có vòng đời rõ, hoặc contract stub khi thích hợp. Nếu repository/hạ tầng chưa sẵn sàng, dùng `@WebFluxTest` cho controller và integration test riêng cho persistence, không biến bài test HTTP thành unit test với tất cả thành phần thật không thể khởi động.
+Real-server tests should use isolated dependencies: test databases, fake brokers, lifecycle-managed containers, or contract stubs as appropriate. If repositories/infrastructure are not ready, use `@WebFluxTest` for controllers and separate persistence integration tests rather than forcing full HTTP tests with unbootable external dependencies.
 
-## 7. Kiểm thử response lỗi và Problem Details
+## 7. Testing Error Responses and Problem Details
 
-Spring WebFlux có đường xử lý input khác Spring MVC Servlet. Ví dụ:
+Spring WebFlux has different input-handling paths from Spring MVC Servlet. For example:
 
-- `@RequestParam int limit` với `limit=abc` có thể dẫn tới `ServerWebInputException` vì conversion thất bại.
-- `@Valid @RequestBody Mono<CreateOrderRequest>` có dữ liệu không hợp lệ có thể dẫn tới `WebExchangeBindException`.
-- JSON hỏng có thể gây lỗi decoder/message reading khác trong chuỗi `ServerWebInputException`.
-- Lỗi domain `InvalidLimitException` hoặc `OrderConflictException` do ứng dụng định nghĩa phải được ánh xạ bằng handler phù hợp.
+- `@RequestParam int limit` with `limit=abc` may throw `ServerWebInputException` on conversion failure.
+- `@Valid @RequestBody Mono<CreateOrderRequest>` with invalid data may throw `WebExchangeBindException`.
+- Malformed JSON can trigger decoder/message-reading errors in the `ServerWebInputException` hierarchy.
+- Application-defined domain errors such as `InvalidLimitException` or `OrderConflictException` must be mapped by appropriate handlers.
 
-**Không bê nguyên danh sách exception của Spring MVC vào WebFlux** rồi tin rằng mọi test sẽ chạy qua cùng handler. Cùng HTTP 400 nhưng nguyên nhân và đường xử lý khác; cần test theo **status, content type và application error code**, không phụ thuộc message nội bộ của framework.
+**Never copy Spring MVC's exception list verbatim into WebFlux** assuming every test hits the same handler. The status may still be HTTP 400, yet the cause and handling path differ; assert **status, content type, and application error code**, never framework-internal messages.
 
-### 7.1. Advice trả lỗi HTTP có cấu trúc
+### 7.1. Advice Returning Structured HTTP Errors
 
 ~~~java
 @RestControllerAdvice
@@ -398,7 +398,7 @@ class ReactiveApiErrors {
     ResponseEntity<ProblemDetail> invalidLimit() {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(
             HttpStatus.BAD_REQUEST,
-            "limit phải nằm trong khoảng 1 đến 100.");
+            "limit must be between 1 and 100.");
         detail.setType(URI.create(
             "https://api.example.com/problems/invalid-limit"));
         detail.setProperty("code", "INVALID_LIMIT");
@@ -411,9 +411,9 @@ class ReactiveApiErrors {
 }
 ~~~
 
-Đây là một handler tối giản, **chưa** xử lý tất cả lỗi binding/decoder/security. Trong `@WebFluxTest` cần đăng ký advice (nếu slice chưa tự chọn) để test đúng response production; trong `bindToController` có thể khai báo `.controllerAdvice(new ReactiveApiErrors())` theo API test builder. Với ứng dụng yêu cầu Problem Details thống nhất, cần bổ sung handler và cấu hình Spring Security tương ứng.
+This is a minimal handler that **does not yet** cover all binding, decoder, or security errors. In `@WebFluxTest`, register the advice (if the slice does not pick it up automatically) so responses match production; in `bindToController`, pass `.controllerAdvice(new ReactiveApiErrors())` on the builder. Applications requiring consistent Problem Details also need handlers and configuration for Spring Security.
 
-### 7.2. Test status, content type và error code
+### 7.2. Asserting Status, Content Type, and Error Code
 
 ~~~java
 @Test
@@ -433,15 +433,15 @@ void outOfRangeLimitReturnsProblemDetail() {
 }
 ~~~
 
-Đối với lỗi nghiệp vụ có dữ liệu hợp lệ, ví dụ `POST /v1/orders` khi giỏ đã checkout, test `409 Conflict` cùng mã `ORDER_ALREADY_SUBMITTED`; nếu client gửi `If-Match` cũ, test `412 Precondition Failed` theo HTTP precondition, không thay bằng 409 tùy tiện. Thực thi đúng phải chứng minh **không có side effect**, không chỉ body JSON trông giống lỗi.
+For business errors with valid payloads—such as `POST /v1/orders` on an already-checked-out cart—assert `409 Conflict` with code `ORDER_ALREADY_SUBMITTED`; if the client sends a stale `If-Match`, assert `412 Precondition Failed` per HTTP preconditions rather than substituting 409 arbitrarily. Correct enforcement must verify **no side effects occurred**, not just that the JSON body looks like an error.
 
-## 8. Luồng SSE: dùng StepVerifier thay vì chờ body kết thúc
+## 8. SSE Streams: Use `StepVerifier` Instead of Waiting for Body Completion
 
-Với SSE, response có `Content-Type: text/event-stream` và có thể phát nhiều sự kiện vô hạn. Gọi `expectBodyList(...).hasSize(n)` rồi chờ luồng kết thúc sẽ **treo** nếu publisher không hoàn thành. Hãy lấy `FluxExchangeResult<T>` và kiểm tra các signal quan trọng bằng `StepVerifier`, có **thời hạn tối đa** và **cancel**.
+With SSE, responses carry `Content-Type: text/event-stream` and may emit infinitely. Calling `expectBodyList(...).hasSize(n)` to wait for stream completion will **hang** if the publisher never completes. Obtain `FluxExchangeResult<T>` and assert key signals using `StepVerifier` with an explicit **timeout** and **cancellation**.
 
-### 8.1. Luồng sự kiện mẫu
+### 8.1. Sample Event Stream
 
-Giả sử service phát một event rồi giữ kết nối để chờ event mới:
+Suppose the service emits one event and keeps the connection open waiting for future events:
 
 ~~~java
 when(service.eventsVisibleTo("u-17"))
@@ -449,7 +449,7 @@ when(service.eventsVisibleTo("u-17"))
         .concatWith(Flux.never()));
 ~~~
 
-### 8.2. Test event, payload và chủ động hủy subscription
+### 8.2. Testing Events, Payloads, and Explicit Subscription Cancellation
 
 ~~~java
 @Test
@@ -481,9 +481,9 @@ void sseSendsExpectedEventAndCanBeCancelled() {
 }
 ~~~
 
-Ở đây `ServerSentEvent<OrderEvent>` giữ metadata `event` và `data`. Cần cùng codec/JSON config ở test và production; nếu app chỉ phát chuỗi `data:...`, test bằng kiểu tương ứng thay vì ép object. `returnResult(...)` **không bắt buộc stream hoàn thành**; `StepVerifier` lấy phần đầu rồi chủ động cancel.
+Here `ServerSentEvent<OrderEvent>` captures `event` metadata and `data`. Match codec/JSON configs between test and production; if the app emits plain `data:...` strings, test with the matching type rather than forcing an object type. `returnResult(...)` **does not require the stream to complete**; `StepVerifier` reads the first item and explicitly cancels.
 
-### 8.3. Test cancellation chạm tới upstream
+### 8.3. Testing Cancellation Reaching Upstream
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -493,18 +493,18 @@ Flux<OrderEvent> source = Flux
     .doOnCancel(() -> cancelled.set(true));
 
 when(service.eventsVisibleTo("u-17")).thenReturn(source);
-// Chạy request SSE và StepVerifier.thenCancel() như trên.
-// Sau verify, assertTrue(cancelled.get()) khi test đã quan sát
-// tín hiệu hủy tới upstream trong setup có kiểm soát.
+// Execute the SSE request and StepVerifier.thenCancel() as above.
+// After verify, assertTrue(cancelled.get()) once the test observes
+// cancellation reaching upstream in a controlled setup.
 ~~~
 
-Test cancellation chứng minh server không giữ subscription vô hạn sau khi client rời đi; trong môi trường network thật còn cần kiểm chứng cleanup subscription khi TCP disconnect, proxy timeout và shutdown. Nếu endpoint gửi heartbeat, test nên chấp nhận heartbeat hợp lệ mà vẫn xác nhận event nghiệp vụ đúng thứ tự.
+Cancellation tests prove the server does not hold subscriptions forever after clients depart; in real network environments, also verify subscription cleanup under TCP disconnects, proxy timeouts, and shutdowns. If the endpoint emits heartbeats, tests should allow valid heartbeats while still asserting business event ordering.
 
-### 8.4. Timeout và backpressure
+### 8.4. Timeouts and Backpressure
 
-`responseTimeout` của `WebTestClient` giúp tránh chờ mãi để nhận response; `StepVerifier.verify(Duration)` giúp tránh chờ vô hạn cho các signal tiếp theo. **Hai timeout không cùng ý nghĩa**. Reactive Streams dùng demand/backpressure ở tầng publisher, nhưng SSE chạy trên HTTP và có buffering/flush; một unit test `request(1)` không tự chứng minh mọi proxy/mobile client đều không bị tràn bộ nhớ.
+`WebTestClient`'s `responseTimeout` avoids hanging while waiting for the response; `StepVerifier.verify(Duration)` avoids hanging while waiting for subsequent signals. **These two timeouts mean different things**. Reactive Streams uses demand/backpressure at the publisher layer, whereas SSE runs over HTTP with buffering and flushing; a `request(1)` unit test does not prove proxies or mobile clients cannot suffer buffer bloat.
 
-Khi cần test chuỗi bị trì hoãn, `StepVerifier.withVirtualTime(...)` hữu ích **ở mức publisher/service thuần Reactor**:
+To test delayed sequences, `StepVerifier.withVirtualTime(...)` is helpful **at the pure-Reactor publisher/service level**:
 
 ~~~java
 StepVerifier.withVirtualTime(
@@ -515,11 +515,11 @@ StepVerifier.withVirtualTime(
     .verifyComplete();
 ~~~
 
-Tạo publisher **trong supplier** để scheduler ảo có hiệu lực. Không giả định virtual time có thể tua thời gian của **socket HTTP thật, database hoặc external server**; với WebTestClient streaming qua HTTP cần test timeout thực tế có giới hạn và điều khiển clock của các component sở hữu lịch nếu cần.
+Create the publisher **inside the supplier** so the virtual scheduler takes effect. Never assume virtual time can fast-forward **real HTTP sockets, databases, or external servers**; HTTP streaming with `WebTestClient` requires bounded real-time timeouts and controllable clocks inside schedule-owning components if needed.
 
-## 9. Bảo mật: test filter, quyền và cách ly tenant
+## 9. Security: Testing Filters, Permissions, and Tenant Isolation
 
-Một HTTP test trả `200` không chứng minh đã kiểm tra quyền. Ở ứng dụng phản ứng, Spring Security dùng `SecurityWebFilterChain`; cấu hình test cần chứa các filter thực sự muốn kiểm thử. Một cấu hình **tối thiểu cho test slice**:
+An HTTP test returning `200` does not prove permissions were enforced. In reactive apps, Spring Security uses `SecurityWebFilterChain`; test configs must include the actual filters under test. A **minimal configuration for slice tests**:
 
 ~~~java
 @Configuration
@@ -536,83 +536,83 @@ class ReactiveApiSecurityConfig {
 }
 ~~~
 
-Cấu hình này chỉ yêu cầu đăng nhập cho đường dẫn đơn hàng, **chưa định nghĩa JWT decoder hay quyền chi tiết**, nên chỉ là ví dụ để `mockJwt()` test filter. Production phải thêm resource server JWT verification, audience/issuer validation, quyền đọc/sửa và cách ly tenant; không lấy config test tối giản để thay security thật.
+This configuration only requires authentication on order paths and **does not yet define a JWT decoder or granular authorities**, so it is only an example allowing `mockJwt()` to exercise filters. Production needs resource-server JWT verification, audience/issuer validation, read/write permissions, and tenant isolation; never replace real security with minimal test configs.
 
-### 9.1. Những ca cần chạy
+### 9.1. Essential Test Cases
 
-- **401:** không có authentication, endpoint yêu cầu đăng nhập. Nếu bật resource server trong integration test, kiểm tra token rỗng/hết hạn/sai chữ ký.
-- **403:** principal hợp lệ nhưng không có authority theo policy; test `hasAuthority("SCOPE_orders.write")` cho endpoint ghi hoặc method security. Đừng chỉ mock service trả 403 mà bỏ kiểm tra filter/authorization thật.
-- **404 trung tính:** resource thuộc tenant khác không được phép tiết lộ; kiểm tra JSON/body không chứa ID, tenant hay trạng thái ngoại phạm vi.
-- **200:** actor có quyền xem đúng resource; bảo đảm server chỉ truyền dữ liệu của actor/tenant đó.
+- **401:** unauthenticated request to a protected endpoint. When resource-server support is active in integration tests, also test empty, expired, and tampered-signature tokens.
+- **403:** valid principal lacking the policy authority; test `hasAuthority("SCOPE_orders.write")` on write endpoints or method security. Never mock the service to return 403 while skipping filter/authorization checks.
+- **Neutral 404:** resources belonging to another tenant must never be disclosed; verify JSON/body leaks no IDs, tenants, or out-of-scope states.
+- **200:** authorized actor reads the right resource; ensure the server returns only that actor/tenant's data.
 
-`mockJwt()` đưa principal vào **mock request** của Spring Security Test, không tự kiểm tra token bằng khóa công khai. Khi cần xác nhận **JWT runtime**, phải dùng test HTTP thực hoặc filter integration test với `ReactiveJwtDecoder` được kiểm soát; tuyệt đối không dùng token production. Test cookie/session authentication còn phải kiểm tra CSRF với POST/PATCH/DELETE, không tự tắt CSRF vì WebFlux là reactive.
+`mockJwt()` injects a principal into Spring Security Test's **mock request** without verifying tokens with public keys. To verify **runtime JWT handling**, run real HTTP tests or filter integration tests with a controlled `ReactiveJwtDecoder`; never use production tokens. Cookie/session auth tests must also verify CSRF on `POST`/`PATCH`/`DELETE`—never disable CSRF merely because WebFlux is reactive.
 
-## 10. Đúng reactive: subscription, blocking và lỗi xảy ra muộn
+## 10. Being Truly Reactive: Subscriptions, Blocking, and Late Errors
 
-### 10.1. Controller không nên gọi block()
+### 10.1. Controllers Should Not Call `block()`
 
-Sai:
+Wrong:
 
 ~~~java
 @GetMapping("/v1/orders/{id}")
 OrderView get(@PathVariable String id) {
-    return service.findById(id).block(); // Có thể chặn event-loop.
+    return service.findById(id).block(); // May block the event loop.
 }
 ~~~
 
-Đúng: trả `Mono<OrderView>` hoặc `Mono<ResponseEntity<OrderView>>`, để WebFlux subscribe/ghi response theo chuỗi reactive. `WebTestClient` test status/body giúp kiểm tra output, nhưng **không tự chứng minh** mọi repository call là non-blocking. Muốn phát hiện blocking trong reactive thread, có thể bổ sung BlockHound trong môi trường test được cấu hình tương thích, đo event-loop latency, và integration test ở tải phù hợp; không dựa vào một unit test 200 để suy kết luận về hiệu năng.
+Right: return `Mono<OrderView>` or `Mono<ResponseEntity<OrderView>>` so WebFlux subscribes and writes the response reactively. `WebTestClient` status/body tests verify output, yet **do not automatically prove** repository calls are non-blocking. To catch blocking on reactive threads, add `BlockHound` in compatible test environments, measure event-loop latency, and run integration tests under realistic load; never infer performance from a 200 unit test.
 
-### 10.2. Đừng giấu lỗi xảy ra sau khi đã commit HTTP response
+### 10.2. Do Not Hide Errors Occurring After HTTP Response Commit
 
-Với response streaming, server có thể đã phát `200 OK` rồi publisher mới lỗi. Khi header đã gửi, không thể đổi status thành 500 một cách tin cậy. Test stream cần assert **onError**, thứ tự sự kiện, cleanup và policy retry/notification riêng; nếu API dùng SSE, có thể phát event lỗi theo hợp đồng thay vì giả định status cuối luôn phản ánh toàn bộ outcome.
+With streaming responses, the server may have sent `200 OK` before the publisher errors. Once headers are committed, status cannot reliably be changed to 500. Stream tests must assert **onError**, event ordering, cleanup, and explicit retry/notification policies; for SSE, emit a contracted error event rather than assuming the final HTTP status reflects the whole outcome.
 
-`StepVerifier` ở mức service là nơi kiểm tra `onNext`, `onError`, `onComplete` và cancellation. `WebTestClient` ở mức HTTP kiểm tra encoding, headers, security và dữ liệu client thực nhận. **Kết hợp hai lớp**, không dùng lớp này thay thế hoàn toàn lớp kia.
+`StepVerifier` at the service layer tests `onNext`, `onError`, `onComplete`, and cancellation. `WebTestClient` at the HTTP layer tests encoding, headers, security, and what clients actually receive. **Combine both layers**; neither completely replaces the other.
 
-## 11. Ma trận kiểm thử tối thiểu
+## 11. Minimum Test Matrix
 
-| Ca | Request/tình huống | Assertion quan trọng |
+| Case | Request / Scenario | Key Assertion |
 |---|---|---|
-| W01 | GET đơn hợp lệ | `200` + JSON schema/ID/status đúng |
-| W02 | GET đơn không tồn tại/không được phép thấy | `404`, không lộ metadata |
-| W03 | GET collection có `status`/`limit` | Bind query đúng, JSON array, giới hạn/định dạng |
-| W04 | Query `limit=abc` | `400` conversion, service không chạy |
-| W05 | `limit=1000` | `400` Problem Details và error code |
-| W06 | Resource không có credential | `401` qua security chain |
-| W07 | Principal thiếu authority | `403` (test cả filter và policy) |
-| W08 | Principal tenant B yêu cầu đơn tenant A | Không đọc được dữ liệu A; không rò ID |
-| W09 | GET SSE nhận event hợp lệ | `text/event-stream` + event/data được decode |
-| W10 | SSE không kết thúc | Test chỉ lấy event cần thiết rồi `thenCancel` với timeout |
-| W11 | SSE publisher lỗi sau event | Test signal/error và không kỳ vọng đổi HTTP status đã commit |
-| W12 | Client timeout/disconnect | Upstream được hủy hoặc cleanup theo contract |
-| W13 | Service `Mono.empty()` vs `Flux.empty()` | Detail 404; collection 200 + array rỗng |
-| W14 | POST idempotent/retry nếu API hỗ trợ | Không tạo hai side effect, status/body theo hợp đồng |
+| W01 | GET valid order | `200` + accurate JSON schema/ID/status |
+| W02 | GET missing or hidden order | `404`, no metadata leaked |
+| W03 | GET collection with `status`/`limit` | Proper query binding, JSON array, bounds/format |
+| W04 | Query `limit=abc` | `400` conversion failure, service not invoked |
+| W05 | `limit=1000` | `400` Problem Details and error code |
+| W06 | Protected resource without credentials | `401` via security chain |
+| W07 | Principal missing authority | `403` (test both filter and policy) |
+| W08 | Tenant B principal requests Tenant A order | Cannot read A's data; no ID leaked |
+| W09 | GET SSE receives valid event | `text/event-stream` + decoded event/data |
+| W10 | Non-terminating SSE | Test takes needed events then `thenCancel` with timeout |
+| W11 | SSE publisher errors after an event | Assert error signal; do not expect committed status to change |
+| W12 | Client timeout/disconnect | Upstream cancelled or cleaned up per contract |
+| W13 | Service `Mono.empty()` vs. `Flux.empty()` | Detail 404; collection 200 + empty array |
+| W14 | Idempotent POST/retry if supported | Single side effect; status/body per contract |
 
-**Kiểm thử bảo mật và đồng thời cần dữ liệu thật ở tầng phù hợp.** Mock controller chỉ chứng minh cách HTTP mapping phản ứng với kết quả mock; test repository/service phải xác minh tenant-scoped query, optimistic lock, transaction và bất biến nghiệp vụ. Khi test đồng thời, dùng môi trường DB gần production thay vì suy ra từ test với `Flux.just(...)`.
+**Security and concurrency tests require real data at the appropriate layer.** Mocking controllers proves only HTTP mapping against mock outcomes; repository/service tests must verify tenant-scoped queries, optimistic locks, transactions, and business invariants. Test concurrency against a production-like database rather than extrapolating from `Flux.just(...)`.
 
-## 12. Bài tập áp dụng và checklist
+## 12. Practice Exercise and Checklist
 
-**Đề bài:** xây API:
+**Problem:** Build the API:
 
 ~~~text
 GET /v1/jobs/{id}          -> Mono<JobView>
 GET /v1/jobs/{id}/events   -> Flux<ServerSentEvent<JobEvent>>
 ~~~
 
-Job thuộc tenant của người tạo. Endpoint trạng thái trả 404 nếu không thấy; SSE có heartbeat, có thể chạy vô hạn. Hãy chọn cấp độ test và nêu các assertions cần thiết.
+Jobs belong to the creator's tenant. The status endpoint returns 404 when absent; SSE emits heartbeats and may run indefinitely. Select the test levels and list the required assertions.
 
-**Lời giải gợi ý:** dùng `@WebFluxTest` + `@MockitoBean` để kiểm tra GET `200`, JSON của job và `404` cho `Mono.empty()`; đưa `mockJwt()` vào mock security chain để kiểm tra principal, nhưng test tenant isolation với service/repository thực. Với SSE dùng `WebTestClient` nhận `text/event-stream`, `returnResult(ParameterizedTypeReference<ServerSentEvent<JobEvent>>)` và `StepVerifier` xác nhận event, heartbeat và `thenCancel().verify(Duration...)`. Thêm test 401/403, ngắt kết nối và lỗi stream. Dùng `@SpringBootTest(RANDOM_PORT)` cho vòng kiểm chứng security/codec qua HTTP thật; không dùng virtual time để giả lập socket.
+**Suggested Solution:** Use `@WebFluxTest` + `@MockitoBean` to verify `200` GET, job JSON, and `404` on `Mono.empty()`; include `mockJwt()` in the mock security chain to verify principal handling, while testing tenant isolation with a real service/repository. For SSE, use `WebTestClient` accepting `text/event-stream`, `returnResult(ParameterizedTypeReference<ServerSentEvent<JobEvent>>)`, and `StepVerifier` to assert events, heartbeats, and `thenCancel().verify(Duration...)`. Add tests for 401/403, disconnects, and stream errors. Use `@SpringBootTest(RANDOM_PORT)` to verify security/codecs over real HTTP; never use virtual time to simulate sockets.
 
-**Checklist trước khi merge:**
+**Pre-merge Checklist:**
 
-- [ ] Chọn đúng `bindToController`, `@WebFluxTest`, `bindToApplicationContext` hoặc `RANDOM_PORT` theo ranh giới cần kiểm chứng.
-- [ ] Kiểm tra **status, header, JSON field/schema**, không chỉ `isOk()`.
-- [ ] Kiểm tra mapping `Mono.empty()`/`Flux.empty()` và lỗi binding/domain rõ nghĩa.
-- [ ] SSE test có **timeout và cancel**, không chờ một stream vô hạn kết thúc.
-- [ ] Security filter được gắn trong test; có ca 401/403/cross-tenant, không chỉ `mockJwt()`.
-- [ ] Test blocking/late error/cancellation ở lớp reactive thích hợp.
-- [ ] Bảo đảm kết quả deterministic, mock dữ liệu theo mỗi test và không dùng sleep tùy tiện.
-- [ ] OpenAPI và response runtime thống nhất với path, status, authorization, media type.
+- [ ] Selected the right mode (`bindToController`, `@WebFluxTest`, `bindToApplicationContext`, or `RANDOM_PORT`) for the boundary under test.
+- [ ] Asserted **status, headers, and JSON fields/schema**, not just `isOk()`.
+- [ ] Verified `Mono.empty()`/`Flux.empty()` mappings and explicit binding/domain errors.
+- [ ] SSE tests enforce **timeouts and cancellation**, never waiting for an infinite stream to end.
+- [ ] Security filters attached in tests; includes 401/403/cross-tenant cases beyond `mockJwt()`.
+- [ ] Tested blocking, late errors, and cancellation at the appropriate reactive layer.
+- [ ] Deterministic results, isolated per-test data/mocks, no arbitrary sleeps.
+- [ ] OpenAPI matches runtime paths, statuses, authorization, and media types.
 
-**Tài liệu tham khảo:** [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html), [Spring WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html), [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html), [Spring Security — Reactive testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html), [Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
+**References:** [Spring Framework — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html), [Spring WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux.html), [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html), [Spring Security — Reactive testing](https://docs.spring.io/spring-security/reference/reactive/test/index.html), [Reactor — Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
 
-**Kết luận:** `WebTestClient` kiểm tra **API phản ứng từ góc nhìn HTTP**, còn `StepVerifier` kiểm tra các **signal của Publisher**. Chọn đúng phạm vi test, xác minh status/body/security và chủ động quản lý những dòng vô hạn sẽ giúp phát hiện cả lỗi REST contract lẫn lỗi streaming mà một test service đơn giản dễ bỏ sót.
+**Conclusion:** `WebTestClient` tests **reactive APIs from the HTTP perspective**, whereas `StepVerifier` tests **Publisher signals**. Picking the right test scope, verifying status/body/security, and actively managing infinite streams catches both REST contract regressions and streaming bugs that simple service tests easily miss.

@@ -1,44 +1,44 @@
-# Quản lý cấu hình môi trường, địa chỉ dịch vụ và thông tin bí mật
+# Managing Environment Configuration, Service Addresses, and Secrets
 
-Ứng dụng RSocket thường chạy ở nhiều môi trường như máy cá nhân, kiểm thử, staging và production. Mỗi môi trường có thể dùng địa chỉ server, cổng, transport, timeout, giới hạn tài nguyên và thông tin xác thực khác nhau. Nếu các giá trị này được ghi trực tiếp trong source code hoặc rải rác trong nhiều service, việc triển khai dễ sai cấu hình và có nguy cơ làm lộ thông tin bí mật.
+RSocket applications commonly run across multiple environments such as local machines, testing, staging, and production. Each environment may use different server addresses, ports, transports, timeouts, resource limits, and authentication credentials. Hardcoding these values in source code or scattering them across services leads to misconfigured deployments and risks exposing secrets.
 
-Spring Boot cung cấp externalized configuration để tách cấu hình khỏi code. Ứng dụng đọc giá trị từ `application.yml`, profile, biến môi trường, system property, command line hoặc nguồn cấu hình ngoài. `@ConfigurationProperties` gom các giá trị liên quan thành một kiểu Java có thể kiểm tra và validate khi khởi động. Với RSocket, cách làm này giúp quản lý địa chỉ TCP/WebSocket, cấu hình server, endpoint của service khác, timeout và giới hạn payload một cách nhất quán.
+Spring Boot provides externalized configuration to separate configuration from code. Applications read values from `application.yml`, profiles, environment variables, system properties, command-line arguments, or external configuration sources. `@ConfigurationProperties` groups related settings into a typed Java model that can be checked and validated at startup. For RSocket, this enables consistent management of TCP/WebSocket addresses, server settings, downstream service endpoints, timeouts, and payload limits.
 
-## 1. Vì sao cần tách cấu hình khỏi source code?
+## 1. Why Separate Configuration from Source Code?
 
-Một ứng dụng realtime có thể giữ nhiều kết nối và stream trong thời gian dài. Thay đổi địa chỉ server hoặc credential thường là việc triển khai/vận hành, không phải thay đổi logic nghiệp vụ. Tách cấu hình giúp:
+A realtime application may hold many connections and streams open for long periods. Changing a server address or credential is normally a deployment/operational task rather than a business logic change. Separating configuration lets you:
 
-- Dùng cùng một artifact cho nhiều môi trường, chỉ thay đổi giá trị cấu hình.
-- Đổi địa chỉ service mà không sửa và build lại code.
-- Quản lý TCP hoặc WebSocket theo từng môi trường.
-- Đặt timeout, giới hạn payload và concurrency theo năng lực hạ tầng.
-- Lưu thông tin xác thực trong secret store hoặc nguồn được bảo vệ.
-- Validate cấu hình sớm để ứng dụng thất bại ngay khi khởi động nếu endpoint sai hoặc thiếu trường bắt buộc.
-- Kiểm tra và audit thay đổi cấu hình mà không phải đọc diff của logic nghiệp vụ.
+- Reuse the exact same build artifact across multiple environments by changing only configuration values.
+- Update service addresses without modifying and rebuilding source code.
+- Manage TCP or WebSocket transport settings per environment.
+- Set timeouts, payload limits, and concurrency according to infrastructure capacity.
+- Store credentials in a secret store or protected source.
+- Validate configuration early so the application fails fast at startup if an endpoint is invalid or a required field is missing.
+- Review and audit configuration changes without reading through business logic diffs.
 
-Ví dụ, cùng một service `device-gateway` có thể chạy ở local với `localhost:7000`, ở staging với DNS nội bộ và ở production với địa chỉ service trong cluster. Handler `devices.status` và `DeviceService` không cần biết địa chỉ nào đang được sử dụng.
+For example, the same `device-gateway` service can run locally on `localhost:7000`, in staging using internal DNS, and in production using a cluster service address. The `devices.status` handler and `DeviceService` do not need to know which address is being used.
 
-## 2. Các nguồn cấu hình của Spring Boot
+## 2. Spring Boot Configuration Sources
 
-Spring Boot tổng hợp cấu hình từ nhiều nguồn. Các nguồn có thứ tự ưu tiên; giá trị ở nguồn ưu tiên cao hơn có thể ghi đè giá trị ở nguồn thấp hơn. Trong vận hành, những nguồn thường dùng gồm:
+Spring Boot aggregates configuration from multiple sources. These sources have a precedence order; values from higher-precedence sources override values from lower-precedence ones. In operations, commonly used sources include:
 
-| Nguồn | Ví dụ | Trường hợp sử dụng |
+| Source | Example | Use Case |
 |---|---|---|
-| File mặc định | `application.yml` | Giá trị chung, không nhạy cảm |
-| File theo profile | `application-prod.yml` | Giá trị riêng cho production |
-| File cấu hình ngoài | Thư mục `config/` hoặc file được import | Cấu hình do môi trường triển khai quản lý |
-| Biến môi trường | `APP_RSOCKET_REMOTE_HOST` | Container, Kubernetes, CI/CD |
-| System property | `-Dapp.rsocket.remote.port=7001` | Tham số JVM |
-| Command-line argument | `--app.rsocket.remote.port=7001` | Override khi chạy ứng dụng |
-| Config tree / secret mount | File trong `/run/secrets/` | Đưa secret vào container từ secret manager |
+| Default file | `application.yml` | Common, non-sensitive defaults |
+| Profile-specific file | `application-prod.yml` | Production-specific values |
+| External config file | `config/` directory or imported file | Configuration managed by deployment environment |
+| Environment variable | `APP_RSOCKET_REMOTE_HOST` | Containers, Kubernetes, CI/CD |
+| System property | `-Dapp.rsocket.remote.port=7001` | JVM arguments |
+| Command-line argument | `--app.rsocket.remote.port=7001` | Runtime overrides |
+| Config tree / secret mount | Files in `/run/secrets/` | Injecting secrets into containers from a secret manager |
 
-Một quy tắc vận hành hữu ích là đặt mặc định an toàn và không nhạy cảm trong `application.yml`; đặt giá trị khác biệt theo môi trường trong profile hoặc nguồn cấu hình ngoài; đưa credential vào secret store hoặc secret mount. Không lưu token, password hay private key trong file cấu hình được commit vào repository.
+A useful operational rule is to place safe, non-sensitive defaults in `application.yml`, environment-specific overrides in profiles or external sources, and credentials in a secret store or secret mount. Never store tokens, passwords, or private keys in configuration files committed to a repository.
 
-Các nguồn cấu hình có thể ghi đè nhau. Vì vậy, khi một endpoint không đúng như mong đợi, hãy kiểm tra profile đang hoạt động và nguồn override như environment variable, JVM argument hoặc command line. Không nên giả định giá trị trong `application.yml` luôn là giá trị cuối cùng.
+Configuration sources can override one another. Therefore, when an endpoint behaves unexpectedly, inspect the active profile and higher-precedence overrides such as environment variables, JVM arguments, or command-line flags. Never assume the value in `application.yml` is always the effective value.
 
-## 3. Dùng profile cho local, test, staging và production
+## 3. Using Profiles for Local, Test, Staging, and Production
 
-Profile cho phép chọn một nhóm cấu hình theo môi trường. Ví dụ, `application.yml` chứa giá trị mặc định:
+Profiles allow selecting a group of settings per environment. For example, `application.yml` holds defaults:
 
 ```yaml
 spring:
@@ -57,7 +57,7 @@ app:
       max-concurrent-streams: 100
 ```
 
-File `application-local.yml` có thể giữ endpoint trên máy cá nhân:
+`application-local.yml` can keep the local machine endpoint:
 
 ```yaml
 app:
@@ -67,7 +67,7 @@ app:
       port: 7001
 ```
 
-File `application-prod.yml` có thể chỉ định DNS của service production:
+`application-prod.yml` can specify the production service DNS:
 
 ```yaml
 app:
@@ -81,26 +81,26 @@ app:
       max-concurrent-streams: 500
 ```
 
-Kích hoạt profile bằng biến môi trường:
+Activate a profile via environment variable:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "prod"
 java -jar device-gateway.jar
 ```
 
-Hoặc truyền khi chạy:
+Or pass it at launch:
 
 ```bash
 java -jar device-gateway.jar --spring.profiles.active=staging
 ```
 
-Profile chỉ chọn cấu hình. Nó không tự tạo môi trường mạng, DNS hoặc credential tương ứng. Endpoint production chỉ hoạt động khi deployment cung cấp route mạng và quyền truy cập phù hợp.
+A profile only selects configuration. It does not automatically provision the network environment, DNS, or credentials. A production endpoint only works when the deployment supplies the network routing and access permissions.
 
-## 4. Quản lý địa chỉ server RSocket
+## 4. Managing RSocket Server Addresses
 
-Địa chỉ cần cấu hình phụ thuộc vào vai trò của ứng dụng.
+Which address to configure depends on the application's role.
 
-**Server listener** là địa chỉ/cổng mà tiến trình bind để nhận kết nối. Với TCP, ví dụ:
+**Server listener** is the address/port the process binds to accept incoming connections. For TCP, for example:
 
 ```yaml
 spring:
@@ -110,7 +110,7 @@ spring:
       port: 7000
 ```
 
-Với WebSocket, server thường được phục vụ qua web server và một mapping path:
+For WebSocket, the server is typically exposed through the web server and a mapping path:
 
 ```yaml
 spring:
@@ -123,15 +123,15 @@ server:
   port: 8080
 ```
 
-Các cấu hình trên là hai lựa chọn transport, không phải hai server tự động cùng chạy trên một cổng. Hãy chọn transport phù hợp và kiểm tra phiên bản Spring Boot cùng web stack đang sử dụng.
+These two snippets represent two transport options, not two servers automatically running on the same port. Choose the right transport and verify your Spring Boot version and web stack.
 
-**Remote endpoint** là địa chỉ client dùng để kết nối đến server. Đây là cấu hình riêng của ứng dụng gọi đi, ví dụ `app.rsocket.remote.host` và `app.rsocket.remote.port`. Đừng nhầm địa chỉ bind với địa chỉ client cần gọi. Trong container, server có thể bind `0.0.0.0` để lắng nghe trên các interface; client thường kết nối qua DNS/service name, không dùng `0.0.0.0` làm địa chỉ đích.
+**Remote endpoint** is the address a client uses to connect to a server. This is separate configuration for outbound callers, such as `app.rsocket.remote.host` and `app.rsocket.remote.port`. Do not confuse the bind address with the target address clients call. In containers, a server may bind `0.0.0.0` to listen across interfaces; clients typically connect via DNS/service name rather than targeting `0.0.0.0`.
 
-Với Kubernetes hoặc nền tảng có service discovery, nên dùng DNS ổn định của service thay vì IP của một pod cụ thể. Pod có thể được thay thế hoặc đổi IP khi rollout; service name giúp client tiếp tục dùng cùng endpoint logic.
+In Kubernetes or platforms with service discovery, use stable service DNS names instead of individual pod IPs. Pods may be replaced or change IPs during rollouts; service names let clients continue using the same logical endpoint.
 
-## 5. Cấu hình địa chỉ remote bằng `@ConfigurationProperties`
+## 5. Configuring Remote Addresses with `@ConfigurationProperties`
 
-Không nên đọc từng biến môi trường bằng `System.getenv()` rải rác trong service. Hãy gom các giá trị liên quan thành một properties class có kiểu dữ liệu rõ ràng.
+Avoid scattering `System.getenv()` calls across services. Group related settings into a strongly typed properties class.
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -159,7 +159,7 @@ public record RSocketRemoteProperties(
 }
 ```
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng hoặc `@EnableConfigurationProperties(RSocketRemoteProperties.class)` trong lớp cấu hình:
+Register properties with `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(RSocketRemoteProperties.class)` on a configuration class:
 
 ```java
 @SpringBootApplication
@@ -171,13 +171,13 @@ public class DeviceGatewayApplication {
 }
 ```
 
-Validation giúp ứng dụng từ chối cấu hình thiếu host, transport không hợp lệ hoặc port ngoài phạm vi ngay lúc khởi động. Nếu transport là WebSocket, có thể bổ sung kiểm tra điều kiện `websocketUri` bắt buộc bằng custom validator hoặc tách properties theo từng transport. Không để lỗi cấu hình chỉ xuất hiện khi request đầu tiên được gửi.
+Validation rejects missing hosts, invalid transports, or out-of-range ports immediately at startup. If the transport is WebSocket, you can add a conditional check requiring `websocketUri` using a custom validator or split properties by transport. Never let configuration errors surface only when the first request arrives.
 
-Các trường `Duration` được Spring Boot bind từ dạng dễ đọc như `3s`, `500ms` hoặc `1m`. Hãy chọn đơn vị và giới hạn rõ ràng, tránh dùng số nguyên không có đơn vị cho timeout.
+`Duration` fields are bound by Spring Boot from readable strings like `3s`, `500ms`, or `1m`. Use explicit units and clear bounds rather than unitless integers for timeouts.
 
-## 6. Tạo RSocket client từ cấu hình
+## 6. Building an RSocket Client from Configuration
 
-Service hoặc factory tạo client nên nhận properties qua constructor. Ví dụ dưới đây trả về `Mono<RSocketRequester>` để quá trình kết nối vẫn bất đồng bộ:
+Services or factories creating clients should inject properties through constructors. The example below returns `Mono<RSocketRequester>` so connection setup remains asynchronous:
 
 ```java
 import java.net.URI;
@@ -206,13 +206,13 @@ public class RemoteRSocketConnector {
 }
 ```
 
-Ví dụ minh họa việc chọn transport theo cấu hình. Với WebSocket, `websocketUri` cần là URI đầy đủ, ví dụ `ws://host:port/rsocket` hoặc `wss://host/rsocket`, theo cách deployment expose endpoint. Với TCP, dùng host và port riêng. Nếu ứng dụng dùng TLS, credential hoặc setup metadata, hãy bổ sung cấu hình và cơ chế bảo mật phù hợp; không ghép token vào URI.
+The example demonstrates selecting a transport based on configuration. With WebSocket, `websocketUri` must be a complete URI such as `ws://host:port/rsocket` or `wss://host/rsocket`, matching how the deployment exposes the endpoint. With TCP, separate host and port are used. If the application uses TLS, credentials, or setup metadata, add the appropriate security configuration and mechanisms; never embed tokens into URIs.
 
-Trong ứng dụng thật, không gọi `connect()` cho từng request. Một component quản lý connection nên tạo, theo dõi `onClose()`, reconnect theo chính sách và dispose khi application dừng. Nếu nhiều caller cùng cần kết nối, hãy chia sẻ connection theo lifecycle owner thay vì mỗi caller tự tạo socket.
+In real applications, do not call `connect()` for every request. A connection management component should create the connection, monitor `onClose()`, reconnect per policy, and dispose on application shutdown. When multiple callers need the connection, share it under a lifecycle owner instead of having each caller open its own socket.
 
-## 7. Biến môi trường và relaxed binding
+## 7. Environment Variables and Relaxed Binding
 
-Spring Boot hỗ trợ relaxed binding giữa tên property và biến môi trường. Quy tắc thường dùng là viết hoa, thay dấu chấm bằng dấu gạch dưới và bỏ dấu gạch ngang.
+Spring Boot supports relaxed binding between property names and environment variables. The standard rule is uppercase letters, replacing dots with underscores and removing hyphens.
 
 | Property | Environment variable |
 |---|---|
@@ -223,7 +223,7 @@ Spring Boot hỗ trợ relaxed binding giữa tên property và biến môi trư
 | `spring.rsocket.server.port` | `SPRING_RSOCKET_SERVER_PORT` |
 | `spring.profiles.active` | `SPRING_PROFILES_ACTIVE` |
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 $env:APP_RSOCKET_REMOTE_HOST = "rsocket-gateway.internal"
@@ -232,7 +232,7 @@ $env:APP_RSOCKET_REMOTE_CONNECTTIMEOUT = "2s"
 $env:SPRING_PROFILES_ACTIVE = "staging"
 ```
 
-Ví dụ Bash:
+Bash example:
 
 ```bash
 export APP_RSOCKET_REMOTE_HOST=rsocket-gateway.internal
@@ -241,20 +241,20 @@ export APP_RSOCKET_REMOTE_CONNECTTIMEOUT=2s
 export SPRING_PROFILES_ACTIVE=staging
 ```
 
-Tên biến môi trường cần tuân theo quy tắc binding của Spring Boot; không tự thêm dấu gạch ngang vào tên biến. Khi có nghi ngờ, kiểm tra binding trong test cấu hình hoặc tài liệu của phiên bản Spring Boot dự án đang dùng.
+Environment variable names must follow Spring Boot's binding rules; do not add extra underscores where hyphens were removed. When unsure, verify binding in configuration tests or the documentation of your project's Spring Boot version.
 
-## 8. Đưa thông tin bí mật vào ứng dụng
+## 8. Supplying Secrets to the Application
 
-Secret là dữ liệu cần được bảo vệ, ví dụ:
+Secrets are sensitive values requiring protection, such as:
 
-- Password hoặc token dùng để xác thực RSocket peer.
-- Private key, certificate hoặc credential của hệ thống ngoài.
-- API key của dịch vụ thanh toán, message broker hoặc thiết bị.
-- Khóa mã hóa hoặc thông tin dùng để ký token.
+- Passwords or tokens used to authenticate RSocket peers.
+- Private keys, certificates, or external system credentials.
+- API keys for payment providers, message brokers, or devices.
+- Encryption keys or token-signing secrets.
 
-Không đặt secret thật trong `application.yml`, `application-prod.yml`, Dockerfile, file `.env` được commit hoặc mã nguồn. Không đưa secret vào URL, route, DTO nghiệp vụ hoặc log. Dùng secret manager của nền tảng, Kubernetes Secret được mount có kiểm soát, Docker Secret hoặc hệ thống quản lý bí mật tương đương.
+Never place real secrets in `application.yml`, `application-prod.yml`, Dockerfiles, committed `.env` files, or source code. Never put secrets in URLs, routes, business DTOs, or logs. Use your platform's secret manager, controlled Kubernetes Secret mounts, Docker Secrets, or an equivalent secret management system.
 
-Với môi trường đơn giản, biến môi trường có thể là một cách inject secret:
+For simple environments, environment variables can inject secrets:
 
 ```yaml
 app:
@@ -263,29 +263,29 @@ app:
       token: ${RSOCKET_AUTH_TOKEN}
 ```
 
-Không đặt default token trong placeholder. Nếu credential là bắt buộc mà không được cung cấp, ứng dụng nên fail fast thay vì âm thầm dùng một giá trị rỗng hoặc giá trị phát triển.
+Do not provide a default token in the placeholder. If a credential is required and missing, the application should fail fast instead of silently falling back to an empty string or development value.
 
-Ví dụ PowerShell cho phiên chạy local:
+PowerShell example for a local run:
 
 ```powershell
 $env:RSOCKET_AUTH_TOKEN = "<secret-provided-outside-source-control>"
 java -jar device-gateway.jar
 ```
 
-Trong môi trường production, ưu tiên secret manager hoặc cơ chế inject secret của nền tảng. Biến môi trường có thể bị lộ qua cấu hình process, dump hoặc công cụ quản trị nếu quyền truy cập không được giới hạn.
+In production, prefer a secret manager or platform secret injection mechanism. Environment variables can be exposed through process listings, dumps, or admin tools if access permissions are not strictly restricted.
 
-## 9. Dùng config tree cho secret được mount thành file
+## 9. Using Config Trees for File-Mounted Secrets
 
-Spring Boot hỗ trợ config tree để đọc mỗi file trong một thư mục như một property. Đây là cách phù hợp khi nền tảng mount secret thành file trong container.
+Spring Boot supports config trees to read each file in a directory as a property. This fits well when platforms mount secrets as files inside containers.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 /run/secrets/
 └── app.rsocket.auth.token
 ```
 
-File `app.rsocket.auth.token` chứa token do secret manager hoặc nền tảng cấp. Khai báo import:
+The `app.rsocket.auth.token` file holds the token provisioned by the secret manager or platform. Declare the import:
 
 ```yaml
 spring:
@@ -293,13 +293,13 @@ spring:
     import: "optional:configtree:/run/secrets/"
 ```
 
-Tên file được dùng làm tên property, nên nội dung file được bind vào `app.rsocket.auth.token`. Nếu secret bắt buộc, hãy bỏ `optional:` để ứng dụng không khởi động khi thư mục hoặc file secret không có. Quyền đọc thư mục và file phải được giới hạn cho user chạy ứng dụng.
+The filename becomes the property name, so the file's contents bind to `app.rsocket.auth.token`. If the secret is mandatory, omit `optional:` so the application refuses to start if the directory or secret file is absent. File and directory read permissions must be restricted to the application's runtime user.
 
-Config tree chỉ là cách nạp giá trị; nó không tự tạo, mã hóa hoặc xoay vòng secret. Việc cấp phát, cập nhật và thu hồi vẫn do secret manager hoặc nền tảng triển khai chịu trách nhiệm.
+A config tree only loads values; it does not generate, encrypt, or rotate secrets. Provisioning, updating, and revoking secrets remain the responsibility of the secret manager or deployment platform.
 
-## 10. Bind secret vào cấu hình và sử dụng an toàn
+## 10. Binding Secrets Safely into Configuration
 
-Có thể bind token vào properties class riêng:
+You can bind tokens into a dedicated properties class:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -313,32 +313,32 @@ public record RSocketAuthProperties(
 ) {}
 ```
 
-Đăng ký class bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`. Service xác thực chỉ nên nhận secret qua dependency cần thiết; không truyền token qua các tầng không sử dụng nó.
+Register the class via `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`. Only the authentication service should receive the secret dependency; avoid passing tokens through layers that do not need them.
 
-Khi tạo setup metadata hoặc header xác thực, dùng định dạng đã thống nhất giữa hai peer và bảo vệ transport bằng TLS khi cần. Không ghi token ra log, exception message, metric label hoặc trace baggage. Tránh trả secret trong DTO response hoặc expose nó qua endpoint quản trị.
+When constructing setup metadata or authentication headers, follow the format agreed upon between peers and protect the transport with TLS as needed. Never write tokens to logs, exception messages, metric labels, or trace baggage. Never return secrets in response DTOs or expose them via management endpoints.
 
-Các endpoint Actuator có thể hiển thị thông tin môi trường hoặc configuration tùy endpoint và cấu hình. Hạn chế quyền truy cập, không expose các endpoint nhạy cảm ra mạng công cộng và cấu hình masking phù hợp. Masking không thay thế việc không lưu secret ở nơi không an toàn.
+Actuator endpoints can expose environment or configuration details depending on the endpoint and settings. Restrict access, never expose sensitive endpoints on public networks, and configure proper masking. Masking does not substitute for avoiding storing secrets in insecure places.
 
-## 11. Xoay vòng credential và cập nhật endpoint
+## 11. Rotating Credentials and Updating Endpoints
 
-Secret có vòng đời: được cấp, sử dụng, xoay vòng, thu hồi và hết hạn. Với RSocket connection dài hạn, thay đổi token trong secret store không nhất thiết tự cập nhật connection đã được thiết lập. Cần xác định cách client sử dụng credential mới.
+Secrets have a lifecycle: issued, used, rotated, revoked, and expired. With long-lived RSocket connections, updating a token in the secret store does not automatically update an already-established connection. Define how clients adopt new credentials.
 
-Một quy trình rotation có thể gồm:
+A rotation workflow may include:
 
-1. Cấp credential mới trong secret manager.
-2. Cập nhật secret mount hoặc nguồn cấu hình của instance.
-3. Tạo connection mới bằng credential mới trong khi credential cũ còn hiệu lực nếu chính sách cho phép overlap.
-4. Kiểm tra kết nối mới hoạt động và chuyển request sang connection mới.
-5. Drain rồi dispose connection cũ.
-6. Thu hồi credential cũ sau khi các instance đã chuyển đổi.
+1. Issue a new credential in the secret manager.
+2. Update the instance's secret mount or configuration source.
+3. Open a new connection with the new credential while the old credential remains valid if overlap is permitted.
+4. Verify the new connection works and shift requests to the new connection.
+5. Drain and dispose the old connection.
+6. Revoke the old credential once instances have cut over.
 
-Nếu credential bị thu hồi khẩn cấp, có thể phải đóng connection hiện tại và yêu cầu xác thực lại. Không ghi credential mới/cũ vào log khi điều tra.
+In an emergency revocation, existing connections may need to be closed immediately, forcing re-authentication. Never log old or new credentials during investigation.
 
-Đổi địa chỉ remote cũng cần chính sách tương tự: tạo connection tới endpoint mới, kiểm tra health/handshake, chuyển traffic, rồi đóng connection cũ. Không thay đổi DNS hoặc config và giả định mọi connection TCP đang mở sẽ tự chuyển sang địa chỉ mới.
+Changing a remote address requires a similar policy: connect to the new endpoint, verify health/handshake, shift traffic, and close the old connection. Do not update DNS or config and assume open TCP connections will automatically migrate to the new address.
 
-## 12. Timeout, giới hạn và cấu hình an toàn
+## 12. Timeouts, Limits, and Safe Configuration
 
-Không chỉ địa chỉ và secret cần externalize. Các giới hạn vận hành cũng nên được cấu hình theo môi trường:
+Not only addresses and secrets need externalization. Operational limits should also be configured per environment:
 
 ```yaml
 app:
@@ -351,62 +351,62 @@ app:
       request-timeout: 5s
 ```
 
-Các giá trị là ví dụ, không phải mặc định phù hợp cho mọi hệ thống. Hãy validate giới hạn dương, chọn timeout theo latency mục tiêu và đặt giới hạn payload theo route. Không tăng max payload chỉ để khắc phục lỗi gửi dữ liệu lớn; cân nhắc application-level streaming/chunking.
+These values are examples, not universal defaults. Validate positive limits, choose timeouts based on target latency, and scope payload limits per route. Do not raise max payload limits solely to work around sending oversized data; consider application-level streaming or chunking.
 
-Một cấu hình an toàn nên có:
+A safe configuration should include:
 
-- Timeout kết nối, request và stream phù hợp với từng loại tương tác.
-- Giới hạn kích thước frame, payload, metadata và dữ liệu sau giải nén.
-- Giới hạn số connection, stream, concurrency và queue.
-- TLS và xác thực khi giao tiếp qua mạng không đáng tin cậy.
-- DNS/service discovery ổn định thay vì địa chỉ IP ephemeral.
-- Secret không có default và không được ghi log.
-- Validation cấu hình ngay khi startup.
+- Connect, request, and stream timeouts tailored to each interaction type.
+- Size limits for frames, payloads, metadata, and decompressed data.
+- Limits on connections, streams, concurrency, and queues.
+- TLS and authentication when communicating across untrusted networks.
+- Stable DNS/service discovery rather than ephemeral IP addresses.
+- Secrets with no defaults and never logged.
+- Startup configuration validation.
 
-## 13. Những lỗi cấu hình thường gặp
+## 13. Common Configuration Mistakes
 
-- Hardcode `localhost` trong production; trong container, `localhost` thường trỏ về chính container hiện tại.
-- Dùng IP của pod thay vì DNS/service name ổn định.
-- Nhầm `0.0.0.0` là địa chỉ client có thể kết nối.
-- Ghi token vào `application-prod.yml` hoặc commit file `.env`.
-- Dùng cùng một credential cho local, staging và production.
-- Đặt default secret trong placeholder khiến ứng dụng vẫn khởi động với credential không an toàn.
-- Không biết environment variable nào đang ghi đè profile config.
-- Đổi secret nhưng không tạo lại hoặc xác thực lại connection dài hạn.
-- Thay endpoint nhưng vẫn gửi request qua connection cũ.
-- Dùng `server.shutdown: graceful` và cho rằng nó tự drain mọi RSocket TCP listener tự tạo.
-- Không validate port, timeout hoặc giới hạn payload khi khởi động.
-- Expose Actuator environment/configuration endpoint mà không giới hạn quyền truy cập.
+- Hardcoding `localhost` in production; inside containers, `localhost` refers to the container itself.
+- Using a pod IP instead of a stable DNS/service name.
+- Mistaking `0.0.0.0` for an address clients can connect to.
+- Putting tokens in `application-prod.yml` or committing `.env` files.
+- Reusing the same credentials across local, staging, and production.
+- Setting default secrets in placeholders, letting the app boot with insecure credentials.
+- Not knowing which environment variable is overriding a profile config.
+- Rotating a secret without recreating or re-authenticating long-lived connections.
+- Changing an endpoint while continuing to send requests over an old connection.
+- Using `server.shutdown: graceful` and assuming it automatically drains custom-built RSocket TCP listeners.
+- Skipping startup validation for ports, timeouts, or payload limits.
+- Exposing Actuator environment/config endpoints without access control.
 
-## 14. Kiểm thử và quan sát cấu hình
+## 14. Testing and Observing Configuration
 
-Kiểm thử cấu hình nên bao gồm:
+Configuration tests should cover:
 
-1. Profile local/staging/production nạp đúng endpoint tương ứng.
-2. Environment variable ghi đè giá trị trong file theo đúng quy tắc.
-3. Port ngoài phạm vi hoặc host rỗng khiến startup thất bại.
-4. Thiếu secret bắt buộc khiến startup thất bại rõ ràng.
-5. Config tree đọc đúng secret file và không yêu cầu secret phải nằm trong source tree.
-6. Client chọn đúng TCP hoặc WebSocket theo transport property.
-7. Địa chỉ WebSocket có scheme và path phù hợp.
-8. Rotation tạo connection mới, chuyển traffic và đóng connection cũ.
-9. Endpoint sai hoặc DNS không phân giải được tạo lỗi có thể quan sát mà không log secret.
+1. Local/staging/production profiles load their respective endpoints.
+2. Environment variables override file values according to binding rules.
+3. Out-of-range ports or blank hosts cause startup failure.
+4. Missing required secrets fail startup clearly.
+5. Config trees read secret files properly without requiring secrets in the source tree.
+6. The client chooses TCP or WebSocket according to the transport property.
+7. WebSocket addresses have valid schemes and paths.
+8. Rotation opens a new connection, shifts traffic, and closes the old connection.
+9. Invalid endpoints or unresolvable DNS emit observable errors without logging secrets.
 
-Có thể dùng `ApplicationContextRunner` hoặc `@SpringBootTest` để kiểm tra binding và validation của `@ConfigurationProperties`. Test không nên phụ thuộc vào secret production; dùng giá trị giả trong môi trường test. Kiểm thử kết nối thật có thể dùng server RSocket cục bộ hoặc test container với endpoint tách biệt.
+You can use `ApplicationContextRunner` or `@SpringBootTest` to verify `@ConfigurationProperties` binding and validation. Tests must not rely on production secrets; use dummy values in test environments. Real connection tests can target a local RSocket server or test container with isolated endpoints.
 
-Trong vận hành, theo dõi profile đang hoạt động, endpoint đã chuẩn hóa (không chứa credential), transport, thời gian kết nối, số lần reconnect, lỗi DNS/TLS/authentication và thời điểm credential được xoay vòng. Không ghi giá trị token hoặc toàn bộ environment vào log. Nếu cần hiển thị cấu hình, chỉ hiển thị trường không nhạy cảm và giới hạn quyền truy cập.
+In operations, monitor the active profile, sanitized endpoint (without credentials), transport, connection duration, reconnect counts, DNS/TLS/authentication errors, and credential rotation timestamps. Never log raw tokens or dump the full environment. If configuration must be displayed, display only non-sensitive fields behind strict access controls.
 
-## 15. Quy tắc thiết kế
+## 15. Design Rules
 
-1. Để giá trị chung, không nhạy cảm trong `application.yml`; dùng profile và nguồn ngoài cho từng môi trường.
-2. Dùng `@ConfigurationProperties` để gom cấu hình có kiểu dữ liệu và validate lúc startup.
-3. Tách server bind address khỏi remote endpoint mà client sử dụng.
-4. Dùng DNS/service name ổn định; tránh hardcode IP của instance hoặc pod.
-5. Chọn TCP/WebSocket theo transport và cấu hình riêng endpoint tương ứng.
-6. Đưa token, password và private key vào secret manager, secret mount hoặc nguồn inject được bảo vệ.
-7. Không đặt default cho secret bắt buộc; fail fast khi thiếu credential.
-8. Không log secret hoặc expose qua Actuator endpoint không được bảo vệ.
-9. Có quy trình rotation credential và thay endpoint cho connection dài hạn.
-10. Kiểm thử profile, override, validation, kết nối và rotation trong môi trường gần production.
+1. Keep common, non-sensitive values in `application.yml`; use profiles and external sources per environment.
+2. Use `@ConfigurationProperties` to group typed configuration and validate it at startup.
+3. Separate the server bind address from the remote endpoint clients connect to.
+4. Use stable DNS/service names; avoid hardcoding instance or pod IPs.
+5. Select TCP/WebSocket via transport properties and configure the matching endpoint settings.
+6. Store tokens, passwords, and private keys in secret managers, secret mounts, or protected injection sources.
+7. Omit defaults on required secrets; fail fast when credentials are missing.
+8. Never log secrets or expose them via unprotected Actuator endpoints.
+9. Maintain a credential rotation and endpoint cutover procedure for long-lived connections.
+10. Test profiles, overrides, validation, connections, and rotation in production-like environments.
 
-Externalized configuration giúp một ứng dụng RSocket Spring Boot chạy cùng một bộ code ở nhiều môi trường, còn `@ConfigurationProperties` tạo ranh giới rõ ràng giữa cấu hình và logic. Khi địa chỉ service được quản lý bằng DNS/profile, secret được cấp từ nguồn an toàn và credential có quy trình rotation, hệ thống realtime có thể thay đổi môi trường triển khai mà không phải sửa nghiệp vụ hoặc làm lộ thông tin nhạy cảm.
+Externalized configuration lets a Spring Boot RSocket application run the same codebase across environments, while `@ConfigurationProperties` establishes a clear boundary between configuration and business logic. When service addresses are managed via DNS/profiles, secrets come from secure sources, and credentials follow a rotation workflow, realtime systems can move across deployment environments without altering business code or leaking sensitive information.

@@ -1,81 +1,81 @@
-# Idempotent producer và transactional producer khác nhau thế nào
+# How Idempotent Producers and Transactional Producers Differ
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này phân biệt hai cơ chế bảo đảm ở phía producer: **idempotent producer** và **transactional producer**.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understand topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implement Java/Spring Kafka event flows, handle retries, ordering, and transactions; integrate Kafka Connect/Streams; and monitor, optimize, and recover clusters. This lesson distinguishes two producer-side guarantee mechanisms: **idempotent producer** and **transactional producer**.
 
-Idempotent producer giúp Kafka nhận diện request gửi lại do retry để tránh ghi trùng record trong phạm vi một producer identity và partition. Transactional producer dùng transaction coordinator để nhóm nhiều thao tác Kafka thành một đơn vị commit hoặc abort, có thể bao gồm output records trên nhiều partition và consumer offsets. Transactional producer có sử dụng cơ chế idempotence, nhưng idempotence đơn thuần không tạo ra transaction nhiều partition.
+An idempotent producer helps Kafka recognize resent requests caused by retries to avoid writing duplicate records within the scope of a producer identity and partition. A transactional producer uses a transaction coordinator to group multiple Kafka operations into a single commit or abort unit, which can include output records across multiple partitions and consumer offsets. A transactional producer uses idempotence, but idempotence alone does not create a multi-partition transaction.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích duplicate có thể xuất hiện khi producer retry sau timeout.
-- Mô tả cách Producer ID, producer epoch và sequence number hỗ trợ idempotence.
-- Xác định phạm vi bảo đảm và giới hạn của idempotent producer.
-- Giải thích transactional.id, transaction coordinator và transaction marker.
-- Phân biệt retry idempotent với commit/abort transaction.
-- So sánh phạm vi nguyên tử của idempotent producer và transactional producer.
-- Viết Java producer bật idempotence và Java transactional producer.
-- Kết hợp output records với consumer offsets bằng sendOffsetsToTransaction().
-- Cấu hình và sử dụng transaction với Spring Kafka.
-- Nhận diện vì sao Kafka transaction không tự mở rộng sang database hoặc HTTP API bên ngoài.
+- Explain how duplicates can appear when a producer retries after a timeout.
+- Describe how Producer ID, producer epoch, and sequence number support idempotence.
+- Identify the guarantee scope and limitations of an idempotent producer.
+- Explain `transactional.id`, transaction coordinator, and transaction markers.
+- Distinguish idempotent retries from transaction commit/abort.
+- Compare the atomicity scope of an idempotent producer and a transactional producer.
+- Write a Java producer with idempotence enabled and a Java transactional producer.
+- Combine output records with consumer offsets using `sendOffsetsToTransaction()`.
+- Configure and use transactions with Spring Kafka.
+- Recognize why Kafka transactions do not automatically extend to external databases or HTTP APIs.
 
-## 2. Vì sao cần hai cơ chế khác nhau?
+## 2. Why are two different mechanisms needed?
 
-Giả sử một ứng dụng phát event OrderCreated đến topic orders. Producer gửi record, broker ghi thành công nhưng response bị mất trên đường về. Producer thấy timeout và không biết broker đã ghi hay chưa.
+Suppose an application emits an `OrderCreated` event to the `orders` topic. The producer sends the record, the broker writes it successfully, but the response is lost on the return path. The producer sees a timeout and does not know whether the broker wrote the record or not.
 
-Nếu producer gửi lại record như một request mới, broker có thể ghi thêm một bản sao. Idempotent producer giải quyết trường hợp retry giao thức này bằng cách nhận diện request dựa trên producer identity và sequence number.
+If the producer resends the record as a new request, the broker could write another copy. An idempotent producer solves this protocol retry case by identifying the request based on producer identity and sequence number.
 
-Một bài toán khác phức tạp hơn: ứng dụng đọc event từ topic orders, xử lý rồi ghi event sang topic shipments. Đồng thời, ứng dụng phải commit offset đầu vào. Nếu output đã ghi nhưng offset đầu vào chưa commit, khi ứng dụng restart, event đầu vào có thể được đọc lại và tạo output trùng. Nếu offset được commit trước khi output thành công, ứng dụng có thể bỏ mất output.
+Another problem is more complex: the application reads events from the `orders` topic, processes them, and writes events to the `shipments` topic. At the same time, the application must commit input offsets. If output is written while the input offset is not committed, when the application restarts, the input event may be re-read and produce duplicate output. If the offset is committed before the output succeeds, the application may lose output.
 
-Transactional producer giải quyết bài toán này bằng cách đưa output records và consumer offsets vào cùng một Kafka transaction. Kafka quyết định commit hoặc abort toàn bộ nhóm thao tác đó.
+A transactional producer solves this problem by placing output records and consumer offsets into the same Kafka transaction. Kafka decides to commit or abort that entire group of operations.
 
-Hai cơ chế xử lý hai phạm vi khác nhau:
+The two mechanisms handle two different scopes:
 
-- Idempotence: một request gửi lại do retry không tạo thêm bản ghi trùng trong phạm vi Kafka producer protocol.
-- Transaction: nhiều thao tác Kafka được commit hoặc abort như một đơn vị.
+- Idempotence: a resent request due to retry does not create extra duplicate records within the Kafka producer protocol scope.
+- Transaction: multiple Kafka operations are committed or aborted as a single unit.
 
-## 3. Duplicate xảy ra khi producer retry như thế nào?
+## 3. How do duplicates happen when a producer retries?
 
-Giả sử producer gửi record R đến partition orders-0:
+Suppose a producer sends record R to partition `orders-0`:
 
 ~~~text
-1. Producer gửi request chứa R.
-2. Leader append R tại offset 100.
-3. Broker gửi response thành công.
-4. Response bị mất do network.
-5. Producer không nhận được response và timeout.
-6. Producer gửi lại request.
+1. Producer sends request containing R.
+2. Leader appends R at offset 100.
+3. Broker sends success response.
+4. Response is lost due to network.
+5. Producer does not receive response and times out.
+6. Producer resends request.
 ~~~
 
-Nếu broker không nhận diện request gửi lại, R có thể được append lần nữa tại offset 101. Consumer sẽ nhìn thấy hai record dù ứng dụng chỉ định gửi một lần.
+If the broker does not recognize the resent request, R may be appended again at offset 101. Consumers will see two records even though the application intended to send once.
 
-Đây là tình huống **ambiguous outcome**: producer không biết request trước đã được broker ghi hay chưa. Retry là cần thiết để phục hồi khi lỗi tạm thời, nhưng retry không có cơ chế nhận diện có thể tạo duplicate.
+This is an **ambiguous outcome** situation: the producer does not know whether the previous request was already written by the broker. Retrying is necessary to recover from transient errors, but retrying without an identification mechanism can create duplicates.
 
-Cần phân biệt hai kiểu lặp:
+Two types of duplication must be distinguished:
 
-- **Protocol retry duplicate:** cùng một request được gửi lại vì timeout hoặc lỗi mạng. Idempotent producer được thiết kế để xử lý tình huống này.
-- **Application duplicate:** ứng dụng gọi send() hai lần cho cùng một sự kiện nghiệp vụ, hoặc chạy lại công việc sau restart bằng một producer identity mới. Idempotent producer không tự suy luận rằng hai lần send đó đại diện cho cùng một nghiệp vụ.
+- **Protocol retry duplicate:** the same request is resent due to a timeout or network error. An idempotent producer is designed to handle this situation.
+- **Application duplicate:** the application calls `send()` twice for the same business event, or reruns work after a restart using a new producer identity. An idempotent producer does not automatically infer that those two `send()` calls represent the same business action.
 
-Nếu nghiệp vụ có event ID như order-event-123, consumer hoặc hệ thống đích vẫn có thể cần deduplication theo event ID.
+If the business domain has an event ID such as `order-event-123`, the consumer or target system may still need deduplication by event ID.
 
-## 4. Idempotent producer là gì?
+## 4. What is an idempotent producer?
 
-**Idempotent producer** là Kafka producer sử dụng định danh producer và sequence number để broker phát hiện request retry đã được ghi trước đó. Khi cùng một batch được gửi lại theo đúng protocol, broker không append thêm một bản sao của batch đó.
+An **idempotent producer** is a Kafka producer that uses a producer identifier and sequence number so the broker can detect retry requests that were already written earlier. When the same batch is resent according to the protocol, the broker does not append another copy of that batch.
 
-Idempotence tập trung vào việc bảo vệ thao tác ghi của một producer lên các partition. Nó không nhóm nhiều partition thành một transaction nguyên tử.
+Idempotence focuses on protecting a producer's write operations to partitions. It does not group multiple partitions into an atomic transaction.
 
-### 4.1. Các thành phần chính
+### 4.1. Key components
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Producer ID (PID) | Định danh producer ở cấp giao thức Kafka. |
-| Producer epoch | Thế hệ của producer, giúp phân biệt phiên producer hiện tại và phiên cũ. |
-| Sequence number | Số thứ tự batch record của producer trên từng partition. |
-| Partition leader | Theo dõi trạng thái producer và sequence để nhận diện batch hợp lệ hoặc batch retry. |
+| Producer ID (PID) | Producer identifier at the Kafka protocol level. |
+| Producer epoch | Producer generation, helping distinguish the current producer session from old sessions. |
+| Sequence number | Sequence number of the producer's record batches per partition. |
+| Partition leader | Tracks producer state and sequence to identify valid batches or retry batches. |
 
-Sequence number được theo dõi theo producer identity và partition. Broker dùng nó để phát hiện batch mới, batch gửi lại và các trường hợp sequence không hợp lệ.
+Sequence numbers are tracked per producer identity and partition. The broker uses them to detect new batches, resent batches, and invalid sequence cases.
 
-### 4.2. Luồng retry với idempotent producer
+### 4.2. Retry flow with an idempotent producer
 
 ~~~mermaid
 sequenceDiagram
@@ -83,40 +83,40 @@ sequenceDiagram
     participant L as Partition Leader
 
     P->>L: Produce batch (PID, epoch, sequence=10)
-    L->>L: Append batch tại offset 100
-    L--xP: Response bị mất
-    P->>L: Retry cùng batch, sequence=10
-    L->>L: Nhận diện batch đã append
-    L-->>P: Trả kết quả mà không append duplicate
+    L->>L: Append batch at offset 100
+    L--xP: Response lost
+    P->>L: Retry same batch, sequence=10
+    L->>L: Recognize batch already appended
+    L-->>P: Return result without appending duplicate
 ~~~
 
-Broker nhận ra request retry dựa trên metadata producer và sequence. Request retry không được ghi thêm một lần nữa.
+The broker recognizes the retry request based on producer metadata and sequence. The retry request is not written a second time.
 
-### 4.3. Idempotence bảo đảm điều gì?
+### 4.3. What does idempotence guarantee?
 
-Khi được cấu hình và sử dụng đúng:
+When configured and used properly:
 
-- Retry của producer không tạo duplicate do cùng batch được gửi lại.
-- Thứ tự ghi trong partition được bảo vệ khi request retry.
-- Producer có thể phục hồi một số lỗi tạm thời mà không tạo thêm bản ghi do retry.
-- Ứng dụng có thể kết hợp idempotence với acks=all để tăng độ tin cậy khi ghi.
+- Producer retries do not create duplicates from resending the same batch.
+- Write order within a partition is preserved during request retries.
+- The producer can recover from certain transient errors without creating extra records from retries.
+- Applications can combine idempotence with `acks=all` to increase write reliability.
 
-### 4.4. Idempotence không bảo đảm điều gì?
+### 4.4. What does idempotence not guarantee?
 
-Idempotent producer không tự bảo đảm:
+An idempotent producer does not automatically guarantee:
 
-- Hai lần gọi send() riêng biệt cho cùng một event nghiệp vụ chỉ tạo một record.
-- Duplicate do ứng dụng chủ động gửi lại sau restart luôn được loại bỏ.
-- Ghi nhiều topic/partition có tính nguyên tử.
-- Consumer xử lý record đúng một lần.
-- Database và Kafka cùng commit hoặc rollback.
-- HTTP API bên ngoài chỉ được gọi một lần.
+- Two separate `send()` calls for the same business event produce only one record.
+- Duplicates caused by the application actively resending after restart are always eliminated.
+- Writes across multiple topics/partitions are atomic.
+- Consumers process records exactly once.
+- A database and Kafka commit or roll back together.
+- External HTTP APIs are called only once.
 
-Phạm vi bảo đảm của idempotence gắn với producer protocol và producer identity mà Kafka quản lý. Nếu ứng dụng tạo một producer identity mới rồi gửi lại cùng dữ liệu, broker không có cơ sở để mặc định coi đó là retry của phiên trước.
+Idempotence's guarantee scope is tied to the producer protocol and producer identity managed by Kafka. If an application creates a new producer identity and resends the same data, the broker has no basis to assume it is a retry of the previous session.
 
-## 5. Cấu hình idempotent producer trong Java
+## 5. Configuring an idempotent producer in Java
 
-Ví dụ producer gửi event vào topic orders:
+Example producer sending an event to the `orders` topic:
 
 ~~~java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -175,65 +175,65 @@ public class IdempotentOrderProducer {
 }
 ~~~
 
-Các cấu hình quan trọng:
+Important configurations:
 
-- enable.idempotence=true bật cơ chế idempotent producer.
-- acks=all yêu cầu xác nhận theo ISR.
-- retries cho phép thử lại request khi lỗi được phân loại là có thể retry.
-- max.in.flight.requests.per.connection phải nằm trong giới hạn tương thích với idempotence; Kafka client hiện đại hỗ trợ tối đa 5.
+- `enable.idempotence=true` enables the idempotent producer mechanism.
+- `acks=all` requires acknowledgment according to ISR.
+- `retries` allows retrying requests when errors are classified as retriable.
+- `max.in.flight.requests.per.connection` must be within limits compatible with idempotence; modern Kafka clients support up to 5.
 
-Trong các phiên bản Kafka client hiện đại, idempotence có thể được bật mặc định khi các cấu hình tương thích. Tuy nhiên, nên khai báo rõ khi đây là yêu cầu durability của ứng dụng và xác minh effective configuration theo đúng phiên bản client đang chạy.
+In modern Kafka client versions, idempotence may be enabled by default when compatible configurations are set. However, declare it explicitly when it is a durability requirement of the application and verify the effective configuration for the exact client version running.
 
-## 6. Transactional producer là gì?
+## 6. What is a transactional producer?
 
-**Transactional producer** là producer có thể gom nhiều thao tác ghi Kafka thành một transaction. Kafka transaction coordinator theo dõi vòng đời transaction và quyết định commit hoặc abort.
+A **transactional producer** is a producer that can group multiple Kafka write operations into a transaction. The Kafka transaction coordinator tracks the transaction lifecycle and decides whether to commit or abort.
 
-Transactional producer sử dụng idempotence để bảo vệ việc ghi trong transaction, đồng thời bổ sung:
+A transactional producer uses idempotence to protect writes within the transaction, and also adds:
 
-- transactional.id ổn định cho logical producer.
-- Transaction coordinator.
-- Transaction state log.
-- Danh sách partition tham gia.
-- Transaction marker commit/abort.
-- Cơ chế read_committed để consumer chỉ nhận dữ liệu đã commit.
+- A stable `transactional.id` for a logical producer.
+- A transaction coordinator.
+- A transaction state log.
+- A list of participating partitions.
+- Commit/abort transaction markers.
+- The `read_committed` mechanism so consumers only receive committed data.
 
-Transaction có thể bao gồm record trên nhiều topic và partition. Consumer cấu hình read_committed sẽ không nhận record thuộc transaction đã abort hoặc transaction chưa hoàn tất vượt qua Last Stable Offset.
+A transaction can span records across multiple topics and partitions. Consumers configured with `read_committed` will not receive records belonging to aborted transactions or unfinished transactions past the Last Stable Offset.
 
 ### 6.1. transactional.id
 
-transactional.id là định danh ổn định của một logical transactional producer. Coordinator dùng nó để xác định trạng thái giao dịch và quản lý producer epoch.
+`transactional.id` is the stable identifier of a logical transactional producer. The coordinator uses it to identify transaction state and manage producer epoch.
 
-Ví dụ:
+Example:
 
 ~~~properties
 transactional.id=orders-publisher-instance-1
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- Mỗi producer instance đang hoạt động độc lập phải có transactional.id riêng.
-- Khi cùng logical producer khởi động lại, transactional.id cần được giữ ổn định để Kafka có thể khôi phục và fence phiên cũ.
-- Nếu hai producer đồng thời dùng cùng transactional.id, producer mới có thể làm producer cũ bị fence.
-- Không tạo transactional.id ngẫu nhiên ở mỗi lần khởi động nếu muốn giữ danh tính logical producer qua restart.
+- Each independently active producer instance must have its own `transactional.id`.
+- When the same logical producer restarts, `transactional.id` should remain stable so Kafka can recover and fence the old session.
+- If two producers concurrently use the same `transactional.id`, the new producer can fence the old producer.
+- Do not generate a random `transactional.id` on every startup if you want to preserve logical producer identity across restarts.
 
-transactional.id khác group.id. Group ID định danh consumer group; transactional.id định danh producer tham gia giao dịch.
+`transactional.id` differs from `group.id`. A Group ID identifies a consumer group; `transactional.id` identifies a producer participating in transactions.
 
 ### 6.2. Transaction coordinator
 
-Transaction coordinator là broker chịu trách nhiệm điều phối transaction cho transactional.id. Kafka ánh xạ transactional.id đến partition tương ứng của topic nội bộ __transaction_state. Broker leader của partition đó đảm nhận vai trò coordinator.
+The transaction coordinator is the broker responsible for coordinating transactions for a `transactional.id`. Kafka maps `transactional.id` to a corresponding partition of the internal topic `__transaction_state`. The leader broker of that partition assumes the coordinator role.
 
-Coordinator theo dõi:
+The coordinator tracks:
 
-- Producer ID và epoch.
+- Producer ID and epoch.
 - Transaction timeout.
-- Trạng thái transaction.
-- Các topic-partition tham gia.
-- Quyết định commit hoặc abort.
-- Tiến độ ghi transaction marker.
+- Transaction state.
+- Participating topic-partitions.
+- Commit or abort decision.
+- Progress of writing transaction markers.
 
-Producer vẫn gửi record trực tiếp đến leader của partition dữ liệu. Coordinator quản lý metadata và quyết định transaction; nó không gom toàn bộ payload record qua một broker trung tâm.
+The producer still sends records directly to each data partition's leader. The coordinator manages metadata and transaction decisions; it does not funnel all record payloads through a central broker.
 
-### 6.3. Luồng commit transaction
+### 6.3. Transaction commit flow
 
 ~~~mermaid
 sequenceDiagram
@@ -245,56 +245,56 @@ sequenceDiagram
 
     P->>TC: initTransactions()
     P->>P: beginTransaction()
-    P->>L1: Ghi output record
-    P->>L2: Ghi output record
+    P->>L1: Write output record
+    P->>L2: Write output record
     P->>TC: commitTransaction()
-    TC->>TS: Ghi PrepareCommit
+    TC->>TS: Write PrepareCommit
     TC->>L1: WriteTxnMarkers(COMMIT)
     TC->>L2: WriteTxnMarkers(COMMIT)
-    L1-->>TC: Marker được ghi
-    L2-->>TC: Marker được ghi
-    TC->>TS: Ghi CompleteCommit
-    TC-->>P: Commit hoàn tất
+    L1-->>TC: Marker written
+    L2-->>TC: Marker written
+    TC->>TS: Write CompleteCommit
+    TC-->>P: Commit completed
 ~~~
 
-Luồng khái quát:
+High-level flow:
 
-1. Producer gọi initTransactions() để đăng ký transactional.id.
-2. Producer gọi beginTransaction().
-3. Producer gửi record đến một hoặc nhiều partition.
-4. Coordinator ghi nhận các partition tham gia.
-5. Producer gọi commitTransaction().
-6. Coordinator ghi quyết định commit vào transaction state log.
-7. Coordinator yêu cầu các partition ghi commit marker.
-8. Khi transaction hoàn tất, producer nhận kết quả commit.
+1. The producer calls `initTransactions()` to register `transactional.id`.
+2. The producer calls `beginTransaction()`.
+3. The producer sends records to one or more partitions.
+4. The coordinator records participating partitions.
+5. The producer calls `commitTransaction()`.
+6. The coordinator writes the commit decision to the transaction state log.
+7. The coordinator instructs partitions to write commit markers.
+8. When the transaction finishes, the producer receives the commit result.
 
-Nếu ứng dụng gọi abortTransaction(), coordinator điều phối ghi abort marker. Consumer read_committed sẽ bỏ qua record thuộc transaction bị abort.
+If the application calls `abortTransaction()`, the coordinator coordinates writing abort markers. `read_committed` consumers ignore records belonging to aborted transactions.
 
-## 7. So sánh trực tiếp idempotent và transactional producer
+## 7. Direct comparison: idempotent vs. transactional producer
 
-| Tiêu chí | Idempotent producer | Transactional producer |
+| Criterion | Idempotent producer | Transactional producer |
 |---|---|---|
-| Mục tiêu chính | Tránh duplicate do retry của cùng producer protocol | Commit/abort nhiều thao tác Kafka như một đơn vị |
-| Định danh | Producer ID và epoch do Kafka quản lý | transactional.id kết hợp producer ID và epoch |
-| Sequence number | Có | Có, vì transaction producer dùng idempotence |
-| Một partition | Có | Có |
-| Nhiều partition | Không tạo atomicity giữa partition | Có thể nhóm nhiều partition trong một transaction |
-| Nhiều topic | Có thể gửi đến nhiều topic nhưng từng lần ghi không nguyên tử chung | Có thể commit/abort record trên nhiều topic |
-| Consumer offsets | Không tự đưa offsets vào cùng thao tác ghi | Có thể dùng sendOffsetsToTransaction() |
-| Transaction coordinator | Không cần transaction coordinator cho idempotence đơn thuần | Cần transaction coordinator |
-| Commit/abort | Không có API transaction | Có begin, commit và abort |
-| Consumer read_committed | Không bắt buộc | Cần khi consumer chỉ muốn thấy transaction đã commit |
-| Exactly-once trong Kafka | Chống duplicate do retry ở producer; chưa đủ cho consume-transform-produce | Hỗ trợ exactly-once consume-transform-produce khi output và offsets cùng transaction |
+| Primary goal | Avoid duplicates from retries of the same producer protocol | Commit/abort multiple Kafka operations as a single unit |
+| Identity | Producer ID and epoch managed by Kafka | `transactional.id` combined with producer ID and epoch |
+| Sequence number | Yes | Yes, because transactional producer uses idempotence |
+| Single partition | Yes | Yes |
+| Multiple partitions | Does not provide cross-partition atomicity | Can group multiple partitions in one transaction |
+| Multiple topics | Can send to multiple topics, but individual writes are not jointly atomic | Can commit/abort records across multiple topics |
+| Consumer offsets | Does not automatically include offsets in the same write | Can use `sendOffsetsToTransaction()` |
+| Transaction coordinator | No transaction coordinator needed for pure idempotence | Requires transaction coordinator |
+| Commit/abort | No transaction API | Has begin, commit, and abort |
+| Consumer `read_committed` | Not required | Needed when consumers should only see committed transactions |
+| Exactly-once within Kafka | Prevents producer retry duplicates; insufficient alone for consume-transform-produce | Supports exactly-once consume-transform-produce when output and offsets share a transaction |
 
-**Kết luận lựa chọn:** nếu ứng dụng chỉ cần chống duplicate do producer retry, idempotent producer thường đủ. Nếu ứng dụng cần nhiều output Kafka và consumer offsets cùng thành công hoặc cùng bị hủy, cần transactional producer.
+**Selection takeaway:** if the application only needs protection against duplicates from producer retries, an idempotent producer is usually enough. If the application needs multiple Kafka outputs and consumer offsets to succeed or be canceled together, a transactional producer is needed.
 
-## 8. Vì sao transactional producer bao gồm idempotence?
+## 8. Why does a transactional producer include idempotence?
 
-Transactional producer phải gửi record đến nhiều partition và có thể retry request trong lúc transaction đang diễn ra. Nếu retry tạo duplicate, kết quả transaction cũng có thể sai.
+A transactional producer must send records to multiple partitions and may retry requests while a transaction is in progress. If retries created duplicates, the transaction result could also be wrong.
 
-Vì thế transactional producer sử dụng các cơ chế producer ID, epoch và sequence number của idempotence. Transaction bổ sung khả năng điều phối commit/abort trên nhiều partition.
+Therefore, a transactional producer uses idempotence's producer ID, epoch, and sequence number mechanisms. Transactions add the ability to coordinate commit/abort across multiple partitions.
 
-Có thể hình dung:
+You can visualize it as:
 
 ~~~text
 Idempotent producer:
@@ -302,25 +302,25 @@ Idempotent producer:
        |
   Sequence per partition
        |
-  Retry không append duplicate
+  Retries do not append duplicates
 
 Transactional producer:
   Producer identity + epoch
        |
   Transaction coordinator
        |
-  Nhiều partition tham gia
+  Multiple participating partitions
        |
-  Commit hoặc Abort toàn transaction
+  Commit or Abort entire transaction
        |
-  Consumer read_committed quan sát kết quả
+  read_committed consumer observes result
 ~~~
 
-Không cần bật hai cơ chế như hai producer riêng biệt. Khi cấu hình transactional.id, Kafka producer sử dụng các cơ chế idempotence cần thiết cho transaction. Nên kiểm tra effective configuration theo phiên bản Kafka client.
+You do not need to enable both mechanisms as two separate producers. When `transactional.id` is configured, the Kafka producer uses the idempotence mechanisms required for transactions. Verify the effective configuration according to your Kafka client version.
 
-## 9. Ví dụ transactional producer bằng Java
+## 9. Java transactional producer example
 
-Ví dụ gửi hai event vào hai topic trong cùng transaction:
+Example sending two events to two topics within the same transaction:
 
 ~~~java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -397,29 +397,29 @@ public class TransactionalOrderProducer {
 }
 ~~~
 
-Các bước cần nhớ:
+Key steps to remember:
 
-- transactional.id phải ổn định và duy nhất giữa các producer instance hoạt động đồng thời.
-- initTransactions() khởi tạo producer và đăng ký với coordinator.
-- beginTransaction() bắt đầu transaction.
-- send() thêm record vào transaction.
-- commitTransaction() xác nhận toàn bộ transaction.
-- abortTransaction() hủy transaction nếu ứng dụng quyết định không commit.
+- `transactional.id` must be stable and unique across concurrently active producer instances.
+- `initTransactions()` initializes the producer and registers with the coordinator.
+- `beginTransaction()` starts the transaction.
+- `send()` adds records to the transaction.
+- `commitTransaction()` confirms the entire transaction.
+- `abortTransaction()` cancels the transaction if the application decides not to commit.
 
-Trong production, cần phân biệt lỗi retryable và lỗi fatal. Producer bị fence không được tiếp tục sử dụng. Nếu commitTransaction() gặp timeout hoặc lỗi không rõ kết quả, không nên tự suy đoán transaction đã commit hay abort; cần xử lý theo semantics và exception của Kafka client đang dùng.
+In production, distinguish retriable errors from fatal errors. A fenced producer must not continue to be used. If `commitTransaction()` encounters a timeout or an error with an unknown outcome, do not guess whether the transaction committed or aborted; handle it according to the semantics and exceptions of the Kafka client in use.
 
-## 10. Consumer phải dùng read_committed khi cần kết quả transaction
+## 10. Consumers must use read_committed when needing transaction results
 
-Transactional producer ghi record trước khi transaction được quyết định. Trong thời gian transaction chưa hoàn tất, consumer read_uncommitted có thể nhìn thấy các record đó.
+A transactional producer writes records before the transaction is decided. While the transaction is unfinished, `read_uncommitted` consumers can see those records.
 
-Consumer read_committed chỉ trả về:
+A `read_committed` consumer only returns:
 
-- Record không thuộc transaction.
-- Record thuộc transaction đã commit.
+- Non-transactional records.
+- Records belonging to committed transactions.
 
-Nó bỏ qua record thuộc transaction đã abort và không đọc vượt qua Last Stable Offset khi còn transaction chưa hoàn tất sớm nhất trong partition.
+It skips records belonging to aborted transactions and does not read past the Last Stable Offset while the earliest unfinished transaction in the partition remains open.
 
-Cấu hình Java:
+Java configuration:
 
 ~~~java
 Properties properties = new Properties();
@@ -446,25 +446,25 @@ properties.put(
 );
 ~~~
 
-Nếu consumer dùng read_uncommitted, nó có thể xử lý record thuộc transaction sau đó bị abort. Vì vậy, read_committed là một phần quan trọng của luồng consume-transform-produce exactly-once trong Kafka.
+If a consumer uses `read_uncommitted`, it may process records belonging to a transaction that is later aborted. Therefore, `read_committed` is an essential part of an exactly-once consume-transform-produce flow in Kafka.
 
 ## 11. Exactly-once consume-transform-produce
 
-Một ứng dụng xử lý event thường cần:
+An event-processing application typically needs to:
 
-1. Đọc record đầu vào từ topic orders.
-2. Biến đổi dữ liệu.
-3. Ghi record đầu ra sang topic shipments.
-4. Commit offset đầu vào để không đọc lại record đã xử lý.
+1. Read input records from the `orders` topic.
+2. Transform the data.
+3. Write output records to the `shipments` topic.
+4. Commit input offsets so processed records are not re-read.
 
-Nếu output và offset không được commit cùng nhau, có thể xảy ra hai tình huống:
+If output and offsets are not committed together, two situations can occur:
 
-- Output commit trước, offset chưa commit: restart có thể đọc lại input và tạo output trùng.
-- Offset commit trước, output chưa commit: restart có thể bỏ qua input dù output chưa được tạo.
+- Output commits first, offset not committed: a restart can re-read input and produce duplicate output.
+- Offset commits first, output not committed: a restart can skip input even though output was never created.
 
-Kafka transaction cho phép gửi output records và consumer offsets trong cùng transaction.
+Kafka transactions allow sending output records and consumer offsets in the same transaction.
 
-### 11.1. Luồng xử lý
+### 11.1. Processing flow
 
 ~~~mermaid
 sequenceDiagram
@@ -475,16 +475,16 @@ sequenceDiagram
 
     C->>K: poll input records
     C->>P: beginTransaction()
-    P->>K: Ghi output records
+    P->>K: Write output records
     C->>P: sendOffsetsToTransaction()
     P->>TC: commitTransaction()
-    TC->>K: Commit output và offsets
-    TC-->>P: Transaction hoàn tất
+    TC->>K: Commit output and offsets
+    TC-->>P: Transaction completed
 ~~~
 
-Nếu transaction commit thành công, output records và offsets đầu vào được xác nhận trong cùng transaction. Nếu abort, output bị loại khỏi kết quả read_committed và input offset không được commit trong transaction đó.
+If the transaction commits successfully, output records and input offsets are confirmed in the same transaction. If aborted, output is excluded from `read_committed` results and input offsets are not committed by that transaction.
 
-### 11.2. Ví dụ Java
+### 11.2. Java example
 
 ~~~java
 ConsumerRecords<String, String> records =
@@ -538,26 +538,26 @@ if (!records.isEmpty()) {
 }
 ~~~
 
-Đây là ví dụ minh họa cho một batch xử lý tuần tự. Ứng dụng production cần quản lý consumer rebalance, transaction timeout, retry, producer fencing và các lỗi fatal. Khi partition bị thu hồi trong lúc xử lý, ứng dụng phải phối hợp dừng công việc và không commit offset của assignment đã mất.
+This is an illustrative example for a sequential batch. Production applications must manage consumer rebalances, transaction timeouts, retries, producer fencing, and fatal errors. When a partition is revoked during processing, the application must coordinate stopping work and must not commit offsets for a lost assignment.
 
-Nếu consumer xử lý song song, chỉ đưa vào transaction offset tiếp theo sau chuỗi record liên tục đã hoàn tất cho từng partition. Không commit vượt qua record còn đang xử lý.
+If the consumer processes in parallel, include in the transaction only the next offset after the contiguous sequence of completed records per partition. Do not commit past records that are still in flight.
 
-### 11.3. Điều kiện để đạt exactly-once trong Kafka
+### 11.3. Conditions to achieve exactly-once within Kafka
 
-- Output records được gửi qua transactional producer.
-- Consumer offsets được đưa vào cùng transaction bằng sendOffsetsToTransaction().
-- Transaction được commit/abort theo kết quả xử lý.
-- Consumer downstream dùng read_committed nếu chỉ chấp nhận output đã commit.
-- Ứng dụng quản lý rebalance và partition assignment đúng cách.
-- Side effect ngoài Kafka được xử lý bằng cơ chế riêng.
+- Output records are sent via a transactional producer.
+- Consumer offsets are included in the same transaction via `sendOffsetsToTransaction()`.
+- Transactions are committed/aborted according to processing outcomes.
+- Downstream consumers use `read_committed` if they only accept committed output.
+- The application properly manages rebalances and partition assignments.
+- Side effects outside Kafka are handled by a separate mechanism.
 
-Exactly-once ở đây nói về kết quả trong luồng Kafka được transaction bảo vệ. Nó không tự mở rộng sang mọi hệ thống mà ứng dụng gọi.
+Exactly-once here refers to results within the Kafka flow protected by transactions. It does not automatically extend to every system the application calls.
 
-## 12. Cấu hình Spring Kafka
+## 12. Spring Kafka configuration
 
-Spring Kafka hỗ trợ transaction thông qua transactional ProducerFactory, KafkaTemplate và KafkaTransactionManager.
+Spring Kafka supports transactions through a transactional `ProducerFactory`, `KafkaTemplate`, and `KafkaTransactionManager`.
 
-Ví dụ cấu hình trong application.yml:
+Example configuration in `application.yml`:
 
 ~~~yaml
 spring:
@@ -573,11 +573,11 @@ spring:
         isolation.level: read_committed
 ~~~
 
-transaction-id-prefix cần tạo ra transactional.id duy nhất cho mỗi producer instance. Ví dụ, có thể thêm mã instance do môi trường triển khai cấp vào prefix; không dùng cùng một prefix gây trùng transactional.id giữa các instance hoạt động độc lập.
+`transaction-id-prefix` must generate a unique `transactional.id` for each producer instance. For example, you can include an instance identifier supplied by the deployment environment in the prefix; do not use the same prefix causing `transactional.id` collisions across independently active instances.
 
-Spring Kafka có thể tạo transactional producer và quản lý transaction cho KafkaTemplate.
+Spring Kafka can create transactional producers and manage transactions for `KafkaTemplate`.
 
-Ví dụ gửi nhiều record trong một transaction:
+Example sending multiple records in a transaction:
 
 ~~~java
 @Service
@@ -615,235 +615,234 @@ public class OrderEventPublisher {
 }
 ~~~
 
-Nếu callback hoàn thành bình thường, transaction được commit. Nếu callback ném exception, framework abort transaction theo cơ chế transaction được cấu hình.
+If the callback completes normally, the transaction is committed. If the callback throws an exception, the framework aborts the transaction according to the configured transaction mechanism.
 
-Với @KafkaListener, Spring Kafka có thể kết hợp xử lý listener và Kafka transaction. Cần cấu hình transaction manager, listener container, AckMode và error handler phù hợp với phiên bản Spring Kafka. Không nên giả định annotation @Transactional tự động tạo một distributed transaction giữa Kafka và database.
+With `@KafkaListener`, Spring Kafka can combine listener processing and Kafka transactions. Configure the transaction manager, listener container, `AckMode`, and error handler appropriately for your Spring Kafka version. Do not assume the `@Transactional` annotation automatically creates a distributed transaction between Kafka and a database.
 
-## 13. Transactional producer và producer fencing
+## 13. Transactional producer and producer fencing
 
-transactional.id cho phép Kafka nhận diện logical producer qua restart. Khi một producer mới khởi tạo với cùng transactional.id, coordinator có thể tăng producer epoch để fence phiên cũ.
+`transactional.id` allows Kafka to recognize a logical producer across restarts. When a new producer initializes with the same `transactional.id`, the coordinator can increment the producer epoch to fence the old session.
 
-Ví dụ:
+Example:
 
 ~~~text
 Instance A:
   transactional.id = orders-publisher-1
   producer epoch = 3
 
-Instance B khởi động với cùng transactional.id:
-  coordinator cấp epoch mới = 4
+Instance B starts with the same transactional.id:
+  coordinator assigns new epoch = 4
 
-Instance A tiếp tục gửi:
-  request mang epoch 3 bị từ chối
-  Producer A bị fence
+Instance A continues sending:
+  request carrying epoch 3 is rejected
+  Producer A is fenced
 ~~~
 
-Fencing ngăn hai instance cùng điều khiển transaction với một transactional.id. Đây là cơ chế bảo vệ tính nhất quán của transaction.
+Fencing prevents two instances from controlling transactions with the same `transactional.id`. This is a mechanism to protect transaction consistency.
 
-Một số lỗi liên quan:
+Related errors:
 
-- ProducerFencedException: producer cũ bị producer mới thay thế.
-- InvalidProducerEpochException: epoch không còn hợp lệ.
-- TransactionalIdAuthorizationException: producer không có quyền dùng transactional.id.
-- CoordinatorNotAvailableException: coordinator tạm thời không sẵn sàng.
-- TimeoutException: request hoặc transaction vượt quá thời gian chờ.
+- `ProducerFencedException`: the old producer was replaced by a new producer.
+- `InvalidProducerEpochException`: the epoch is no longer valid.
+- `TransactionalIdAuthorizationException`: the producer lacks permission to use `transactional.id`.
+- `CoordinatorNotAvailableException`: the coordinator is temporarily unavailable.
+- `TimeoutException`: the request or transaction exceeded the wait timeout.
 
-Nếu producer bị fence, hãy đóng instance đó và kiểm tra transactional.id có bị trùng giữa các instance không. Không retry vô hạn trên cùng producer đã bị fence.
+If a producer is fenced, close that instance and check whether `transactional.id` is duplicated across instances. Do not retry indefinitely on a producer that has already been fenced.
 
-## 14. Timeout và vận hành transaction
+## 14. Timeouts and operating transactions
 
-Transaction cần được giới hạn thời gian để coordinator có thể xử lý producer bị treo.
+Transactions must be time-bounded so the coordinator can handle hung producers.
 
-Các cấu hình liên quan:
+Related configurations:
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| transactional.id | Định danh logical producer. |
-| transaction.timeout.ms | Thời gian producer yêu cầu cho một transaction. |
-| transaction.max.timeout.ms | Giới hạn trên broker cho transaction timeout. |
-| transaction.state.log.replication.factor | Replication factor của topic nội bộ __transaction_state. |
-| transaction.state.log.min.isr | Min ISR của transaction state log. |
-| transactional.id.expiration.ms | Thời gian metadata transactional.id không hoạt động trước khi đủ điều kiện hết hạn. |
+| `transactional.id` | Identifier of the logical producer. |
+| `transaction.timeout.ms` | Duration requested by the producer for a transaction. |
+| `transaction.max.timeout.ms` | Upper limit on the broker for transaction timeout. |
+| `transaction.state.log.replication.factor` | Replication factor of the internal `__transaction_state` topic. |
+| `transaction.state.log.min.isr` | Min ISR of the transaction state log. |
+| `transactional.id.expiration.ms` | Inactivity duration of `transactional.id` metadata before becoming eligible for expiration. |
 
-Nguyên tắc vận hành:
+Operational principles:
 
-1. Giữ transaction ngắn và có giới hạn.
-2. Không gọi HTTP API chậm hoặc chờ người dùng trong khi transaction đang mở.
-3. Chọn transaction timeout phù hợp với batch size và độ trễ broker.
-4. Bảo đảm __transaction_state có replication phù hợp.
-5. Theo dõi transaction duration, commit rate, abort rate và timeout.
-6. Theo dõi coordinator errors và producer fencing.
-7. Dùng transactional.id ổn định nhưng duy nhất giữa các producer instance.
-8. Có quy trình xử lý lỗi khi commit hoặc abort không hoàn tất đúng thời hạn.
+1. Keep transactions short and bounded.
+2. Do not call slow HTTP APIs or wait for users while a transaction is open.
+3. Choose a transaction timeout suitable for batch size and broker latency.
+4. Ensure `__transaction_state` has appropriate replication.
+5. Monitor transaction duration, commit rate, abort rate, and timeouts.
+6. Monitor coordinator errors and producer fencing.
+7. Use a `transactional.id` that is stable yet unique across producer instances.
+8. Have an error-handling procedure when commit or abort does not complete on time.
 
-Transaction kéo dài có thể giữ Last Stable Offset ở một vị trí, khiến consumer read_committed chưa đọc được record phía sau trên partition liên quan.
+Long-running transactions can hold the Last Stable Offset at one position, preventing `read_committed` consumers from reading subsequent records on the affected partitions.
 
-## 15. Kafka transaction không bao gồm database hoặc HTTP API
+## 15. Kafka transactions do not include databases or HTTP APIs
 
-Một hiểu nhầm phổ biến là transactional producer làm cho toàn bộ nghiệp vụ trở thành exactly-once. Thực tế, Kafka transaction chỉ quản lý những thao tác Kafka được đưa vào transaction.
+A common misconception is that a transactional producer makes the entire business operation exactly-once. In reality, Kafka transactions only manage Kafka operations included in the transaction.
 
-Ví dụ:
+Example:
 
-1. Ứng dụng cập nhật PostgreSQL.
-2. Ứng dụng gửi OrderCreated đến Kafka.
-3. Kafka transaction commit thành công.
+1. Application updates PostgreSQL.
+2. Application sends `OrderCreated` to Kafka.
+3. Kafka transaction commits successfully.
 
-Nếu database commit nhưng Kafka transaction abort, database và Kafka có thể lệch nhau. Transaction coordinator của Kafka không thể rollback transaction PostgreSQL thông thường.
+If the database commits while the Kafka transaction aborts, the database and Kafka can diverge. Kafka's transaction coordinator cannot roll back a normal PostgreSQL transaction.
 
 ### 15.1. Transactional outbox
 
-Một cách xử lý phổ biến là transactional outbox:
+A common approach is the transactional outbox:
 
-1. Trong cùng transaction database, ứng dụng cập nhật bảng nghiệp vụ và ghi một outbox event.
-2. CDC connector hoặc relay đọc outbox.
-3. Relay phát event lên Kafka.
-4. Consumer downstream xử lý event idempotent.
+1. In the same database transaction, the application updates the business table and writes an outbox event.
+2. A CDC connector or relay reads the outbox.
+3. The relay publishes events to Kafka.
+4. Downstream consumers process events idempotently.
 
-Database bảo đảm cập nhật nghiệp vụ và outbox row cùng commit. Kafka nhận event từ outbox qua một luồng truyền riêng có khả năng retry.
+The database guarantees the business update and outbox row commit together. Kafka receives events from the outbox via a separate delivery flow capable of retrying.
 
-### 15.2. Idempotent consumer và inbox
+### 15.2. Idempotent consumer and inbox
 
-Nếu consumer gọi API hoặc ghi database bên ngoài Kafka, hãy thiết kế xử lý idempotent:
+If a consumer calls APIs or writes to databases outside Kafka, design idempotent processing:
 
-- Dùng event ID ổn định.
-- Lưu event ID đã xử lý trong database.
-- Dùng unique constraint hoặc inbox table để chống xử lý trùng.
-- Gộp cập nhật nghiệp vụ và ghi nhận event ID trong cùng transaction database.
+- Use a stable event ID.
+- Store processed event IDs in the database.
+- Use a unique constraint or inbox table to prevent duplicate processing.
+- Combine the business update and recording the event ID in the same database transaction.
 
 ### 15.3. Saga
 
-Với workflow trải qua nhiều dịch vụ, có thể dùng saga để phối hợp các bước nghiệp vụ và hành động bù trừ. Saga không tạo một transaction ACID xuyên suốt, nhưng giúp quản lý trạng thái khi một bước thất bại sau khi bước trước đã commit.
+For workflows spanning multiple services, you can use a saga to coordinate business steps and compensating actions. A saga does not create an overarching ACID transaction, but helps manage state when a step fails after a previous step has already committed.
 
-## 16. Bảng lựa chọn cơ chế
+## 16. Mechanism selection table
 
-| Yêu cầu | Idempotent producer | Transactional producer |
+| Requirement | Idempotent producer | Transactional producer |
 |---|---|---|
-| Retry do timeout không tạo duplicate protocol | Có | Có, vì transaction producer dùng idempotence |
-| Gửi một record vào một partition | Có | Có |
-| Ghi nhiều partition nguyên tử | Không | Có |
-| Commit output cùng consumer offsets | Không | Có |
-| Consumer chỉ thấy transaction đã commit | Không cần cho idempotence đơn thuần | Dùng read_committed |
-| Chống ứng dụng gửi lại cùng event ID sau restart | Cần deduplication nghiệp vụ | Vẫn cần nếu gửi lại thành transaction mới |
-| Bao gồm database transaction | Không | Không tự động |
-| Độ phức tạp vận hành | Thấp hơn | Cao hơn do coordinator và transaction lifecycle |
+| Retries due to timeout do not create protocol duplicates | Yes | Yes, because transactional producers use idempotence |
+| Send one record to one partition | Yes | Yes |
+| Atomic writes across multiple partitions | No | Yes |
+| Commit output alongside consumer offsets | No | Yes |
+| Consumers only see committed transactions | Not needed for pure idempotence | Use `read_committed` |
+| Prevent application from resending same event ID after restart | Requires business deduplication | Still needed if resent as a new transaction |
+| Include database transactions | No | Not automatically |
+| Operational complexity | Lower | Higher due to coordinator and transaction lifecycle |
 
-Chọn idempotent producer nếu yêu cầu chỉ là bảo vệ retry trong Kafka producer protocol. Chọn transactional producer nếu cần commit/abort nhiều thao tác Kafka cùng nhau. Không thêm transaction chỉ vì muốn chống retry duplicate; transaction làm tăng yêu cầu vận hành và quản lý trạng thái.
+Choose an idempotent producer if the requirement is only protecting against retries in the Kafka producer protocol. Choose a transactional producer if you need to commit/abort multiple Kafka operations together. Do not add transactions just to prevent retry duplicates; transactions increase operational and state-management requirements.
 
 ## 17. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Record duplicate sau retry | Idempotence tắt hoặc retry được thực hiện như một lần send nghiệp vụ mới. | Bật idempotence và kiểm tra producer identity; dùng event ID nếu cần dedup nghiệp vụ. |
-| Producer bị ProducerFencedException | Hai instance dùng cùng transactional.id. | Bảo đảm transactional.id duy nhất giữa instance đồng thời và ổn định qua restart của cùng logical producer. |
-| Transaction timeout | Transaction mở quá lâu hoặc producer không hoàn tất commit/abort. | Giảm thời gian xử lý trong transaction và kiểm tra timeout. |
-| CoordinatorNotAvailableException | Broker coordinator failover hoặc chưa sẵn sàng. | Kiểm tra broker, leader của __transaction_state và retry theo client policy. |
-| Consumer nhìn thấy record bị abort | Consumer đang dùng read_uncommitted. | Chuyển sang read_committed nếu chỉ cần dữ liệu đã commit. |
-| Output trùng khi consume-transform-produce | Output và input offsets không được đưa vào cùng transaction. | Dùng sendOffsetsToTransaction() và commit transaction chung. |
-| Transaction không commit được | Partition thiếu ISR, coordinator lỗi hoặc producer đã bị fence. | Kiểm tra ISR, broker logs, coordinator errors và producer epoch. |
-| Database và Kafka lệch trạng thái | Ứng dụng giả định Kafka transaction bao gồm database. | Dùng transactional outbox, CDC, inbox hoặc saga. |
+| Duplicate records after retry | Idempotence disabled or retry executed as a new business send | Enable idempotence and check producer identity; use event ID if business dedup is needed |
+| Producer throws `ProducerFencedException` | Two instances use the same `transactional.id` | Ensure `transactional.id` is unique across concurrent instances and stable across restarts of the same logical producer |
+| Transaction timeout | Transaction open too long or producer failed to finish commit/abort | Reduce processing time inside transaction and check timeout |
+| `CoordinatorNotAvailableException` | Coordinator broker failover or not yet ready | Check brokers, `__transaction_state` leader, and retry per client policy |
+| Consumer sees aborted records | Consumer is using `read_uncommitted` | Switch to `read_committed` if only committed data is needed |
+| Duplicate output in consume-transform-produce | Output and input offsets were not included in the same transaction | Use `sendOffsetsToTransaction()` and commit a shared transaction |
+| Transaction cannot commit | Partition lacks ISR, coordinator error, or producer already fenced | Check ISR, broker logs, coordinator errors, and producer epoch |
+| Database and Kafka state out of sync | Application assumed Kafka transaction covers the database | Use transactional outbox, CDC, inbox, or saga |
 
-## 18. Checklist triển khai production
+## 18. Production deployment checklist
 
-Trước khi đưa producer vào production, hãy xác nhận:
+Before deploying a producer to production, confirm:
 
-1. Yêu cầu thực sự là chống retry duplicate hay atomicity nhiều thao tác?
-2. Idempotent producer đã được bật và cấu hình tương thích chưa?
-3. Producer dùng acks=all khi yêu cầu durability cao chưa?
-4. transactional.id có ổn định và duy nhất giữa các instance chưa?
-5. Transaction timeout có phù hợp với thời gian xử lý không?
-6. Producer có xử lý ProducerFencedException đúng cách không?
-7. Consumer downstream có dùng read_committed khi cần không?
-8. Consume-transform-produce có gửi input offsets vào transaction không?
-9. Consumer có commit offset liên tục sau record đã xử lý không?
-10. __transaction_state có replication và min ISR phù hợp không?
-11. Transaction duration, abort rate và coordinator errors có được giám sát không?
-12. Side effect database hoặc HTTP có cơ chế outbox/inbox/idempotency riêng không?
-13. Có kiểm thử broker failover, producer restart và transaction timeout trong môi trường lab không?
+1. Is the real requirement preventing retry duplicates or multi-operation atomicity?
+2. Is idempotent producer enabled with compatible configurations?
+3. Does the producer use `acks=all` when high durability is required?
+4. Is `transactional.id` stable and unique across instances?
+5. Does the transaction timeout match processing duration?
+6. Does the producer handle `ProducerFencedException` properly?
+7. Do downstream consumers use `read_committed` when needed?
+8. Does consume-transform-produce send input offsets into the transaction?
+9. Does the consumer commit contiguous offsets only after processed records?
+10. Does `__transaction_state` have suitable replication and min ISR?
+11. Are transaction duration, abort rate, and coordinator errors monitored?
+12. Do database or HTTP side effects have separate outbox/inbox/idempotency mechanisms?
+13. Were broker failover, producer restarts, and transaction timeouts tested in a lab environment?
 
-## 19. Bài tập thực hành
+## 19. Hands-on exercises
 
-### Bài 1: Quan sát retry với idempotent producer
+### Exercise 1: Observe retries with an idempotent producer
 
-1. Tạo topic orders-lab có một partition.
-2. Viết producer bật enable.idempotence=true.
-3. Gửi record và quan sát callback hoặc metadata offset.
-4. Tạo lỗi mạng ngắn trong môi trường lab để producer phải retry.
-5. Kiểm tra log và số record được append.
-6. Tắt idempotence trong một lần chạy thử và so sánh hành vi retry.
-7. Giải thích vì sao application-level resend vẫn có thể tạo duplicate.
+1. Create a topic `orders-lab` with one partition.
+2. Write a producer with `enable.idempotence=true`.
+3. Send records and observe callbacks or offset metadata.
+4. Introduce a brief network disruption in the lab environment to force producer retries.
+5. Check logs and the number of appended records.
+6. Disable idempotence in a test run and compare retry behavior.
+7. Explain why application-level resends can still create duplicates.
 
-### Bài 2: Ghi nhiều topic bằng transaction
+### Exercise 2: Write to multiple topics using a transaction
 
-1. Tạo topic payment.events và orders.events.
-2. Viết transactional producer với transactional.id cố định.
-3. Gửi một record vào mỗi topic trong cùng transaction.
-4. Commit transaction và đọc bằng consumer read_committed.
-5. Chạy lại nhưng chủ động abort trước commit.
-6. So sánh kết quả read_committed và read_uncommitted.
+1. Create topics `payment.events` and `orders.events`.
+2. Write a transactional producer with a fixed `transactional.id`.
+3. Send one record to each topic within the same transaction.
+4. Commit the transaction and read using a `read_committed` consumer.
+5. Run again, intentionally aborting before commit.
+6. Compare `read_committed` and `read_uncommitted` results.
 
-### Bài 3: Producer fencing
+### Exercise 3: Producer fencing
 
-1. Khởi chạy producer A với transactional.id là orders-publisher-1.
-2. Khởi chạy producer B với cùng transactional.id.
-3. Quan sát producer A bị fence khi tiếp tục thao tác.
-4. Giải thích vai trò producer epoch và vì sao mỗi instance đồng thời cần ID riêng.
+1. Start producer A with `transactional.id` set to `orders-publisher-1`.
+2. Start producer B with the same `transactional.id`.
+3. Observe producer A getting fenced when it continues operating.
+4. Explain the role of producer epoch and why each concurrent instance needs its own ID.
 
-### Bài 4: Exactly-once consume-transform-produce
+### Exercise 4: Exactly-once consume-transform-produce
 
-1. Tạo topic input.orders và output.shipments.
-2. Consumer đọc batch từ input.orders.
-3. Producer bắt đầu transaction và ghi output.
-4. Gọi sendOffsetsToTransaction() với offset tiếp theo của mỗi partition.
-5. Commit transaction.
-6. Restart ứng dụng ở các thời điểm khác nhau để kiểm tra output và input offset.
-7. Dùng consumer read_committed xác nhận chỉ nhìn thấy output đã commit.
+1. Create topics `input.orders` and `output.shipments`.
+2. Have the consumer read a batch from `input.orders`.
+3. Have the producer start a transaction and write output.
+4. Call `sendOffsetsToTransaction()` with the next offset of each partition.
+5. Commit the transaction.
+6. Restart the application at different points to inspect output and input offsets.
+7. Use a `read_committed` consumer to confirm only committed output is seen.
 
-### Bài 5: Kafka và database
+### Exercise 5: Kafka and database
 
-Thiết kế một luồng tạo đơn hàng có cập nhật PostgreSQL và phát event Kafka. Chỉ ra tình huống database commit nhưng Kafka abort. Đề xuất transactional outbox và giải thích vì sao Kafka transaction không tự giải quyết được vấn đề này.
+Design an order-creation flow that updates PostgreSQL and emits a Kafka event. Point out a scenario where the database commits while Kafka aborts. Propose a transactional outbox and explain why a Kafka transaction alone cannot solve this problem.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Vì sao producer timeout có thể dẫn đến duplicate?
-2. Producer ID, epoch và sequence number có vai trò gì?
-3. Idempotent producer ngăn loại duplicate nào?
-4. Vì sao idempotence không loại bỏ hai lần send riêng biệt cho cùng event ID?
-5. Transactional.id khác group.id như thế nào?
-6. Transaction coordinator quản lý thông tin gì?
-7. Vì sao transactional producer sử dụng idempotence?
-8. Transaction marker được ghi ở đâu?
-9. read_committed khác read_uncommitted như thế nào?
-10. Vì sao output records và consumer offsets cần nằm trong cùng transaction?
-11. sendOffsetsToTransaction() nhận offset nào: offset record cuối hay offset tiếp theo cần đọc?
-12. ProducerFencedException xảy ra trong tình huống nào?
-13. Kafka transaction có bao gồm PostgreSQL transaction không?
-14. Transactional outbox giải quyết khoảng trống nhất quán nào?
-15. Khi nào nên chọn idempotent producer thay vì transactional producer?
+1. Why can a producer timeout lead to duplicates?
+2. What roles do Producer ID, epoch, and sequence number play?
+3. What type of duplicates does an idempotent producer prevent?
+4. Why does idempotence not eliminate two separate sends for the same event ID?
+5. How does `transactional.id` differ from `group.id`?
+6. What information does the transaction coordinator manage?
+7. Why does a transactional producer use idempotence?
+8. Where are transaction markers written?
+9. How does `read_committed` differ from `read_uncommitted`?
+10. Why do output records and consumer offsets need to be in the same transaction?
+11. Which offset does `sendOffsetsToTransaction()` take: the last record's offset or the next offset to read?
+12. In what situation does `ProducerFencedException` occur?
+13. Does a Kafka transaction include a PostgreSQL transaction?
+14. What consistency gap does the transactional outbox solve?
+15. When should you choose an idempotent producer instead of a transactional producer?
 
-## Kết luận
+## Conclusion
 
-Idempotent producer bảo vệ thao tác ghi trước duplicate phát sinh từ retry của cùng producer protocol bằng Producer ID, epoch và sequence number. Nó phù hợp khi ứng dụng cần gửi record tin cậy hơn mà không cần gom nhiều thao tác thành một transaction.
+An idempotent producer protects write operations against duplicates arising from retries of the same producer protocol using Producer ID, epoch, and sequence number. It is suitable when an application needs more reliable record delivery without grouping multiple operations into one transaction.
 
-Transactional producer sử dụng idempotence và bổ sung transactional.id, transaction coordinator, transaction marker cùng commit/abort. Nó có thể nhóm record trên nhiều partition và consumer offsets thành một đơn vị Kafka transaction. Để consumer chỉ nhận dữ liệu đã commit, cần dùng read_committed.
+A transactional producer uses idempotence and adds `transactional.id`, transaction coordinator, transaction markers, and commit/abort. It can group records across multiple partitions and consumer offsets into one Kafka transaction unit. For consumers to receive only committed data, `read_committed` must be used.
 
-Hai cơ chế không thay thế hoàn toàn cho nhau. Idempotence xử lý retry ở tầng producer; transaction xử lý atomicity trong phạm vi Kafka. Khi nghiệp vụ còn cập nhật database hoặc gọi dịch vụ bên ngoài, cần thêm transactional outbox, inbox, idempotency hoặc saga để phối hợp trạng thái.
+The two mechanisms do not completely replace each other. Idempotence handles producer-level retries; transactions handle atomicity within Kafka's scope. When business logic also updates a database or calls external services, add transactional outbox, inbox, idempotency, or sagas to coordinate state.
 
-## Thuật ngữ cần nhớ
+## Key terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Idempotent producer | Producer dùng PID, epoch và sequence để broker nhận diện request retry. |
-| Transactional producer | Producer có thể commit/abort nhiều thao tác Kafka trong một transaction. |
-| Producer ID (PID) | Định danh producer ở cấp giao thức Kafka. |
-| Producer epoch | Thế hệ producer dùng để fence phiên cũ. |
-| Sequence number | Số thứ tự batch record của producer trên từng partition. |
-| transactional.id | Định danh ổn định của logical transactional producer. |
-| Transaction coordinator | Broker điều phối vòng đời transaction. |
-| __transaction_state | Topic nội bộ lưu metadata và trạng thái transaction. |
-| Transaction marker | Control record đánh dấu commit hoặc abort trên partition. |
-| Producer fencing | Cơ chế ngăn producer cũ tiếp tục ghi sau khi bị thay thế. |
-| read_committed | Isolation level chỉ trả về record ngoài transaction hoặc thuộc transaction đã commit. |
-| sendOffsetsToTransaction() | Đưa consumer offsets vào cùng Kafka transaction với output records. |
-| Transactional outbox | Mẫu ghi event vào outbox cùng transaction database rồi phát sang Kafka. |
-| Exactly-once processing | Bảo đảm kết quả xử lý không bị nhân đôi trong phạm vi được transaction bảo vệ. |
-
+| Idempotent producer | Producer using PID, epoch, and sequence so brokers recognize retry requests. |
+| Transactional producer | Producer capable of committing/aborting multiple Kafka operations in one transaction. |
+| Producer ID (PID) | Producer identifier at the Kafka protocol level. |
+| Producer epoch | Producer generation used to fence old sessions. |
+| Sequence number | Sequence number of the producer's record batches per partition. |
+| `transactional.id` | Stable identifier of a logical transactional producer. |
+| Transaction coordinator | Broker coordinating the transaction lifecycle. |
+| `__transaction_state` | Internal topic storing transaction metadata and state. |
+| Transaction marker | Control record marking commit or abort on a partition. |
+| Producer fencing | Mechanism preventing an old producer from continuing to write after being replaced. |
+| `read_committed` | Isolation level returning only non-transactional records or records belonging to committed transactions. |
+| `sendOffsetsToTransaction()` | Includes consumer offsets in the same Kafka transaction as output records. |
+| Transactional outbox | Pattern writing events to an outbox in the same database transaction and publishing them to Kafka. |
+| Exactly-once processing | Guarantee that processing results are not duplicated within the scope protected by transactions. |

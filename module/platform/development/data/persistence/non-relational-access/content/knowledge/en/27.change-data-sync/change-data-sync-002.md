@@ -1,58 +1,58 @@
-# Phân biệt change stream, CDC, stream sự kiện và thông báo không lưu bền
+# Distinguishing Change Streams, CDC, Event Streams, and Ephemeral Notifications
 
-Giả sử một nền tảng học tập Java lưu khóa học trong MongoDB, dùng Redis cho cache, Cassandra để ghi dữ liệu theo khóa, Neo4j để truy vấn quan hệ và Elasticsearch/OpenSearch để tìm kiếm. Khi khóa học đổi tiêu đề từ **“Java cơ bản”** thành **“Java và bảo mật”**, hệ thống muốn **xóa cache**, **cập nhật chỉ mục tìm kiếm**, **gửi tín hiệu tới dịch vụ gợi ý**, đồng thời có thể cần **phát lại các thay đổi** sau một giờ hệ thống tìm kiếm bị ngừng.
+Suppose a Java learning platform stores courses in MongoDB, uses Redis for caching, Cassandra for keyed writes, Neo4j for relationship queries, and Elasticsearch/OpenSearch for search. When a course changes its title from **"Java Basics"** to **"Java and Security"**, the system wants to **invalidate the cache**, **update the search index**, **notify the recommendation service**, and also be able to **replay changes** after the search system has been down for an hour.
 
-Có nhiều cơ chế nghe giống nhau: **change stream**, **change data capture (CDC)**, **event stream** và **thông báo không lưu bền** như Redis Pub/Sub. Nhưng chúng không đồng nghĩa:
+Several mechanisms sound similar: **change streams**, **change data capture (CDC)**, **event streams**, and **ephemeral notifications** such as Redis Pub/Sub. Yet they are not synonymous:
 
-- Một **change stream** là một API/luồng quan sát thay đổi của nguồn dữ liệu, ví dụ **MongoDB Change Streams**. Nó có thể sử dụng dữ liệu thay đổi được ghi trong log nội bộ database, nhưng không tự thay thế một hàng đợi lưu bền cho mọi consumer.
-- **CDC** là nhóm kỹ thuật thu nhận những thay đổi đã xảy ra trong datastore, chẳng hạn đọc oplog/WAL/binlog hoặc sử dụng native change stream. CDC có thể tạo ra record thay đổi **trước/sau**, không nhất thiết là một **business event** có ý nghĩa nghiệp vụ.
-- Một **stream sự kiện (event stream)** biểu diễn các sự kiện được phát và tiêu thụ theo thời gian. Khi chạy trên **durable log/broker** có chính sách retention, offsets và cơ chế replay, consumer có thể đọc lại trong cửa sổ lưu giữ. Nhưng không phải stream nào cũng lưu bền.
-- Một **thông báo không lưu bền (ephemeral notification)** thường chỉ đẩy tới subscriber **đang kết nối tại thời điểm phát**. Nếu consumer offline, thông báo có thể mất và không có log lịch sử để đọc lại.
+- A **change stream** is an API/stream for observing changes in a data source, such as **MongoDB Change Streams**. It may use change data recorded in the database's internal log, but does not automatically replace a durable queue for every consumer.
+- **CDC** is a family of techniques for capturing changes that have occurred in a datastore, such as reading oplog/WAL/binlog or using a native change stream. CDC can produce **before/after** change records, not necessarily a **business event** with domain meaning.
+- An **event stream** represents events emitted and consumed over time. When backed by a **durable log/broker** with retention policies, offsets, and replay mechanisms, consumers can re-read within the retention window. However, not every stream is durable.
+- An **ephemeral notification** typically pushes only to subscribers **connected at the moment of emission**. If a consumer is offline, the notification can be lost and there is no historical log to replay.
 
-**Điểm mấu chốt: nguồn phát hiện thay đổi và khả năng lưu bền của kênh phân phối là hai trục khác nhau.** CDC có thể được xuất vào Kafka, Redis Streams hoặc một transport khác; một business event có thể được ghi vào outbox rồi xuất ra durable broker; hoặc một thay đổi chỉ được báo bằng Pub/Sub để cập nhật UI thời gian thực. Cần xác định rõ **điều gì tuyệt đối không được mất** và **khả năng khôi phục từ thời điểm nào** trước khi chọn công nghệ.
+**Core point: where changes are detected and how durably the delivery channel retains them are two independent axes.** CDC can be exported into Kafka, Redis Streams, or another transport; a business event can be written to an outbox and published to a durable broker; or a change can simply be signaled over Pub/Sub to refresh a real-time UI. You must explicitly define **what must never be lost** and **from what point recovery must be possible** before choosing a technology.
 
-Bài thuộc chương **Thay đổi và đồng bộ** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Trong bối cảnh ứng dụng Java truy cập NoSQL document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra và Neo4j, bài giải thích cơ chế bắt thay đổi, lưu trữ và phân phối sự kiện, bảo đảm khi retry/consumer offline, cập nhật search/cache/read model, xử lý xóa, giao dịch, tính nhất quán và vận hành.
+This lesson belongs to the **Change and Data Synchronization** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Within the context of Java applications accessing NoSQL document, key-value, wide-column, and graph stores via MongoDB, Redis, Cassandra, and Neo4j, this lesson explains mechanisms for capturing changes, storing and distributing events, ensuring guarantees under retries/offline consumers, updating search/cache/read models, handling deletes, transactions, consistency, and operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **thay đổi dữ liệu cấp lưu trữ**, **business/domain event**, **delivery message** và **notification**.
-- Xác định vai trò và giới hạn của MongoDB Change Streams, CDC connectors, Kafka-style durable logs, Redis Streams và Redis Pub/Sub.
-- Giải thích **retention, checkpoint, offset, resume token, ack, pending entries, replay, ordering scope, at-most-once và at-least-once**.
-- Nhận biết “đã ghi primary database” khác với “event đã được phát”, “consumer đã xử lý” và “read model đã cập nhật”.
-- Thiết kế **transactional outbox**, initial snapshot + catch-up, idempotency, event versioning, delete/tombstone và reconciliation.
-- Viết Java adapter mẫu cho MongoDB Change Streams và Redis Pub/Sub/Streams, đồng thời kiểm tra các giới hạn trước production.
-- Xây quy trình phục hồi và test mất kết nối/consumer crash/replay phù hợp với SLO đồng bộ.
+- Distinguish **storage-level data changes**, **business/domain events**, **delivery messages**, and **notifications**.
+- Identify the roles and limits of MongoDB Change Streams, CDC connectors, Kafka-style durable logs, Redis Streams, and Redis Pub/Sub.
+- Explain **retention, checkpoints, offsets, resume tokens, acks, pending entries, replay, ordering scope, at-most-once, and at-least-once**.
+- Recognize that "written to the primary database" differs from "event emitted", "consumer processed", and "read model updated".
+- Design **transactional outbox**, initial snapshot + catch-up, idempotency, event versioning, delete/tombstone handling, and reconciliation.
+- Write sample Java adapters for MongoDB Change Streams and Redis Pub/Sub/Streams, while verifying constraints before production.
+- Build recovery procedures and test disconnects/consumer crashes/replays aligned with sync SLOs.
 
-## 1. Một thay đổi có thể đi qua bốn lớp khác nhau
+## 1. A Change Can Pass Through Four Distinct Layers
 
-Hãy phân biệt:
+Let us separate them:
 
 ~~~text
-Nguồn sự thật
-  MongoDB Course đổi title, revision 18
+Source of truth
+  MongoDB Course changes title, revision 18
        |
        v
-Phát hiện thay đổi
-  MongoDB Change Stream hoặc CDC connector
+Change detection
+  MongoDB Change Stream or CDC connector
        |
        v
-Đóng gói và phân phối
+Packaging and distribution
   Kafka topic / Redis Stream / outbox relay
        |
        v
-Consumer nghiệp vụ
+Business consumers
   Search indexer / cache invalidator / recommendation projector
        |
        v
-Read models và các side effects
-  Elasticsearch index / Redis cache / giao diện
+Read models and side effects
+  Elasticsearch index / Redis cache / UI
 ~~~
 
-**Không phải mọi hệ thống phải có đủ bốn lớp.** Một cache invalidation nhẹ có thể đi trực tiếp từ service sang Redis Pub/Sub. Một ứng dụng đơn giản có thể đọc MongoDB Change Stream trực tiếp rồi cập nhật Elasticsearch. Nhưng khi cần **không mất event, nhiều consumer độc lập, phát lại nhiều ngày và khôi phục có kiểm toán**, hệ thống thường cần thêm một **durable event log/outbox** hoặc cơ chế lưu bền có bảo đảm tương đương.
+**Not every system needs all four layers.** Lightweight cache invalidation can go directly from the service to Redis Pub/Sub. A simple application might read a MongoDB Change Stream directly and update Elasticsearch. However, when you need **zero lost events, multiple independent consumers, multi-day replay, and auditable recovery**, the system typically needs a **durable event log/outbox** or a storage mechanism with equivalent guarantees.
 
-### 1.1. Phân biệt trạng thái nghiệp vụ và thông tin thay đổi
+### 1.1. Distinguishing Business State from Change Information
 
-Ví dụ source:
+Source example:
 
 ~~~json
 {
@@ -64,7 +64,7 @@ Ví dụ source:
 }
 ~~~
 
-Một **CDC/change-stream record** có thể nói:
+A **CDC/change-stream record** might state:
 
 ~~~json
 {
@@ -82,9 +82,9 @@ Một **CDC/change-stream record** có thể nói:
 }
 ~~~
 
-Đây là **payload giản lược minh họa** theo ý nghĩa MongoDB change event; event thật có metadata như **_id resume token**, namespace, clusterTime và các trường phụ thuộc operation/options/version. CDC record diễn tả **điều gì đã đổi trong database**.
+This is an **illustrative simplified payload** matching MongoDB change event semantics; real events carry metadata such as **_id resume token**, namespace, clusterTime, and fields depending on operation/options/version. A CDC record describes **what changed in the database**.
 
-Một **domain event** được ứng dụng thiết kế có thể là:
+An application-designed **domain event** might look like:
 
 ~~~json
 {
@@ -98,96 +98,96 @@ Một **domain event** được ứng dụng thiết kế có thể là:
 }
 ~~~
 
-Domain event diễn đạt **sự kiện có ý nghĩa trong ngôn ngữ nghiệp vụ**, không chỉ “field status đã đổi”. Một UPDATE nhiều field có thể liên quan một hành động nghiệp vụ, nhưng **không phải mọi UPDATE đều là event domain**, và một business event có thể đòi thêm ngữ cảnh không nằm trong row change.
+A domain event expresses a **meaningful event in the business language**, not merely "the status field changed". A multi-field UPDATE may relate to a business action, yet **not every UPDATE is a domain event**, and a business event may require context not present in the row change.
 
-### 1.2. Nguồn sự thật và consumer phải có ranh giới rõ
+### 1.2. Source of Truth and Consumers Must Have Clear Boundaries
 
-Trong hệ thống này:
+In this system:
 
-| Thành phần | Vai trò | Độ nhất quán điển hình |
+| Component | Role | Typical Consistency |
 | --- | --- | --- |
-| MongoDB Course aggregate | Nguồn có thẩm quyền về khóa học | Theo read/write/transaction semantics được chọn |
-| Redis cache | Bản sao để đọc nhanh | Có thể stale, TTL/invalidation |
-| Elasticsearch/OpenSearch | Search projection | Eventual consistency do lag/refresh |
-| Neo4j graph projection | Quan hệ dẫn xuất nếu được đồng bộ | Có thể trễ theo event |
-| Kafka/Redis Streams | Vận chuyển/lưu sự kiện | Phụ thuộc acks, retention, durability/replication config |
-| Redis Pub/Sub | Thông báo thời gian thực | Mất khi subscriber không nghe, không replay lịch sử |
+| MongoDB Course aggregate | Authoritative source for courses | Per chosen read/write/transaction semantics |
+| Redis cache | Copy for fast reads | Can be stale, TTL/invalidation |
+| Elasticsearch/OpenSearch | Search projection | Eventual consistency due to lag/refresh |
+| Neo4j graph projection | Derived relationships if synced | Can lag behind events |
+| Kafka/Redis Streams | Event transport/storage | Depends on acks, retention, durability/replication config |
+| Redis Pub/Sub | Real-time notifications | Lost when subscriber is not listening; no history replay |
 
-Một event vừa phát **không đồng nghĩa search index đã cập nhật**, và search hit mới xuất hiện **không chứng minh quyền/trạng thái hiện hành**. Các endpoint cấp quyền, thanh toán hoặc tải nội dung vẫn phải kiểm tra nguồn có thẩm quyền.
+An event just emitted **does not mean the search index is updated**, and a search hit appearing **does not prove current permissions/state**. Endpoints granting access, processing payments, or downloading content must still verify against the authoritative source.
 
-## 2. Bảng so sánh bốn khái niệm
+## 2. Comparison Table of the Four Concepts
 
-| Câu hỏi | Change stream | CDC | Durable event stream | Ephemeral notification |
+| Question | Change stream | CDC | Durable event stream | Ephemeral notification |
 | --- | --- | --- | --- | --- |
-| Bản chất | API/luồng quan sát thay đổi nguồn | Kỹ thuật thu thay đổi từ dữ liệu/log | Luồng record có lưu giữ/offset/replay | Tín hiệu gửi cho listeners hiện tại |
-| Phần dữ liệu chính | Insert/update/delete và metadata | Row/document changes, snapshot/log positions | Business events hoặc change records | ID, hint, invalidation signal |
-| Nguồn tạo | Native DB API | Log-based, trigger, native API, polling tùy hệ | Application/outbox/CDC connector/producer | Producer gửi trực tiếp |
-| Lưu bền sau phát | Theo log của nguồn, retention hữu hạn | **Không tự bảo đảm**, tùy sink | Có khi broker/storage cấu hình durability phù hợp | Thường **không** |
-| Đọc lại sau offline | Chỉ trong cửa sổ resume/log còn hợp lệ | Tùy source/checkpoint/sink | Theo retention, offsets và quyền | Không có lịch sử để replay |
-| Delivery semantics | Tùy cursor/token và xử lý consumer | Tùy connector và checkpoint | Tùy broker/consumer ack/commit | Thường best-effort/at-most-once |
-| Ordering | Tùy source và topology | Tùy partition/log connector | Thường theo partition/key, không global | Thời gian nhận không là global order |
-| Xử lý gap dài | Snapshot/reconcile khi log hết hạn | Bootstrap hoặc resnapshot | Retention/replay hoặc resnapshot | Không khôi phục từ kênh này |
-| Ví dụ | MongoDB Change Streams | Debezium từ DB log, Mongo change capture | Kafka topic, Redis Stream theo cấu hình phù hợp | Redis Pub/Sub, WebSocket notification không có replay |
-| Use case | Đồng bộ gần nguồn, audit/change feed | Tạo pipeline thay đổi dữ liệu | Nhiều consumers, replay, projection | Thông báo UI, invalidate cache có repair |
+| Nature | API/stream observing source changes | Technique for capturing changes from data/logs | Stream of records with retention/offsets/replay | Signal pushed to current listeners |
+| Primary data | Insert/update/delete and metadata | Row/document changes, snapshot/log positions | Business events or change records | ID, hint, invalidation signal |
+| Origin | Native DB API | Log-based, trigger, native API, polling depending on system | Application/outbox/CDC connector/producer | Producer sends directly |
+| Durable after emission | Per source log, finite retention | **Not guaranteed by itself**, depends on sink | Yes when broker/storage is configured for durability | Usually **no** |
+| Re-read after offline | Only while resume/log window remains valid | Depends on source/checkpoint/sink | Per retention, offsets, and permissions | No history to replay |
+| Delivery semantics | Depends on cursor/token and consumer handling | Depends on connector and checkpoint | Depends on broker/consumer ack/commit | Usually best-effort/at-most-once |
+| Ordering | Depends on source and topology | Depends on connector partitions/logs | Usually per partition/key, not global | Arrival time is not global order |
+| Handling long gaps | Snapshot/reconcile when log expires | Bootstrap or resnapshot | Retention/replay or resnapshot | Cannot recover from this channel |
+| Examples | MongoDB Change Streams | Debezium from DB logs, Mongo change capture | Kafka topic, appropriately configured Redis Stream | Redis Pub/Sub, WebSocket notifications without replay |
+| Use cases | Near-source sync, audit/change feed | Building data-change pipelines | Multiple consumers, replay, projections | UI alerts, cache invalidation with repair |
 
-**Đây không phải bốn loại công nghệ loại trừ nhau.** MongoDB Change Streams là một API có thể được dùng như **nguồn CDC**. CDC connector có thể **publish vào durable event stream**. Một consumer durable event stream lại có thể gửi Redis Pub/Sub để báo UI “dữ liệu mới, hãy fetch lại”.
+**These are not four mutually exclusive technologies.** MongoDB Change Streams is an API that can serve as a **CDC source**. A CDC connector can **publish into a durable event stream**. A consumer of a durable event stream can in turn send a Redis Pub/Sub message to tell the UI "new data is available, please refetch".
 
-### 2.1. Ba trục thiết kế nên hỏi độc lập
+### 2.1. Three Design Axes to Ask Independently
 
-1. **Nguồn gốc**: thay đổi được bắt từ database log, từ outbox được ghi trong transaction, hay application chủ động phát domain event?
-2. **Lưu giữ và replay**: dữ liệu được lưu bền ở đâu, bao lâu, ai giữ checkpoint, consumer offline có đọc lại được không?
-3. **Ngữ nghĩa và hậu quả**: record là diff dữ liệu, business event, command, hay chỉ thông báo gợi ý; mất/nhận trùng/đảo thứ tự có gây sai nghiệp vụ không?
+1. **Origin:** is the change captured from a database log, from an outbox written inside a transaction, or does the application explicitly emit a domain event?
+2. **Retention and replay:** where is data durably stored, for how long, who holds the checkpoint, and can an offline consumer re-read?
+3. **Semantics and impact:** is the record a data diff, business event, command, or merely a hint notification; do loss, duplicates, or reordering break business correctness?
 
-Ví dụ “làm mới danh sách khóa học trên browser” có thể chấp nhận mất một notification vì trang sẽ refresh lại. Nhưng “đồng bộ sự kiện CourseRevoked để gỡ nội dung khỏi search index” có thể cần replay và xác nhận mạnh hơn; chỉ dùng Pub/Sub ephemeral là một rủi ro về quyền truy cập.
+For example, "refresh the course list in the browser" can tolerate losing a notification because the page will refresh anyway. However, "sync the CourseRevoked event to remove content from the search index" may require replay and stronger guarantees; relying solely on ephemeral Pub/Sub poses an access-control risk.
 
-## 3. Change stream: nhìn thấy thay đổi từ database
+## 3. Change Stream: Seeing Changes from the Database
 
-**MongoDB Change Streams** là native API để theo dõi những biến đổi dữ liệu được MongoDB ghi nhận, thông qua aggregate **$changeStream** và các driver watch methods. Trong mô hình triển khai phổ biến, change streams dựa trên log replication của MongoDB và yêu cầu **replica set hoặc sharded cluster** với cấu hình/phiên bản phù hợp.
+**MongoDB Change Streams** is the native API for watching data mutations recorded by MongoDB, via the **$changeStream** aggregation stage and driver watch methods. In common deployments, change streams rely on MongoDB's replication log and require a **replica set or sharded cluster** with compatible configuration/versions.
 
-Một event thông thường có thể mang:
+A typical event may carry:
 
-- **Operation type**: insert, update, replace, delete, invalidate và các loại khác tùy server version.
-- **Document key**: khóa xác định document nguồn.
-- **Namespace**: database/collection tương ứng.
-- **Cluster time** và metadata phục vụ quan sát thứ tự theo semantics nguồn.
-- **Resume token**: giá trị opaque trong trường **_id** của change stream event.
-- **Full document** nếu cấu hình cho phép/được hỗ trợ, với caveat về thời điểm truy vấn.
-- **Update description**: những trường được sửa/xóa theo sự kiện update.
+- **Operation type:** insert, update, replace, delete, invalidate, and other types depending on server version.
+- **Document key:** key identifying the source document.
+- **Namespace:** corresponding database/collection.
+- **Cluster time** and metadata for observing order under source semantics.
+- **Resume token:** an opaque value in the **_id** field of the change stream event.
+- **Full document** if configuration permits/supports it, with query-timing caveats.
+- **Update description:** fields modified/removed in an update event.
 
-Điều quan trọng: **change stream không phải một Kafka topic**. Consumer không thể mặc định quay lại một sự kiện bất kỳ sau nhiều tháng chỉ từ resume token. Khi oplog/log dữ liệu cần resume không còn hoặc stream bị invalidated, việc tiếp tục từ token có thể thất bại; cần **rebuild/snapshot/reconciliation**.
+Crucially: **a change stream is not a Kafka topic**. Consumers cannot assume they can rewind to an arbitrary event months later using only a resume token. Once the oplog/log data needed to resume is gone or the stream is invalidated, resuming from that token can fail; **rebuild/snapshot/reconciliation** is required.
 
-### 3.1. Resume token là vị trí kỹ thuật, không phải business ID
+### 3.1. A Resume Token Is a Technical Position, Not a Business ID
 
-Resume token giúp driver/server xác định chỗ tiếp tục theo API. Nhưng:
+A resume token helps the driver/server locate where to continue per the API. However:
 
-- Nó là **opaque**: không tự parse rồi suy business revision, epoch hay tenant.
-- Không tự bảo đảm tồn tại mãi mãi; bị giới hạn bởi log retention/stream validity.
-- Không nên lưu chung với eventId như thể chúng có cùng định danh/ngữ nghĩa.
-- Lưu checkpoint trước khi consumer side effect thành công có thể làm mất dữ liệu khi process crash.
-- Lưu checkpoint sau side effect thành công có thể dẫn tới **at-least-once** (xử lý trùng nếu crash trước checkpoint).
-- Nếu consumer xử lý nhiều event song song, phải bảo vệ thứ tự/checkpoint theo **contiguous progress**, không chỉ checkpoint event hoàn thành nhanh nhất.
+- It is **opaque**: do not parse it to infer business revision, epoch, or tenant.
+- It is not guaranteed to remain valid forever; it is bounded by log retention/stream validity.
+- It should not be stored interchangeably with `eventId` as if they shared the same identity/semantics.
+- Saving a checkpoint before the consumer side effect succeeds can lose data on a process crash.
+- Saving a checkpoint after the side effect succeeds can result in **at-least-once** (duplicate processing if crashing before checkpoint).
+- If a consumer processes multiple events concurrently, it must protect ordering/checkpointing by **contiguous progress**, not simply checkpointing whichever event finishes fastest.
 
-### 3.2. Một native change stream có cần broker ở giữa không?
+### 3.2. Does a Native Change Stream Need a Broker in Between?
 
-Không bắt buộc. Worker có thể xem MongoDB change stream trực tiếp và cập nhật Redis/Elasticsearch. Nhưng nếu nhiều consumer cần replay độc lập hoặc consumer down lâu hơn oplog window, một durable broker/outbox thường hợp lý hơn. **Một change stream không đồng nghĩa log CDC lịch sử vô hạn và không thay thế bảo đảm của một broker lưu bền.**
+Not necessarily. A worker can watch a MongoDB change stream directly and update Redis/Elasticsearch. However, if multiple consumers need independent replay or a consumer stays down longer than the oplog window, a durable broker/outbox is usually more appropriate. **A change stream does not equal an infinite historical CDC log and does not replace the guarantees of a durable broker.**
 
-## 4. CDC: kỹ thuật bắt thay đổi, không phải đồng nghĩa với business event
+## 4. CDC: A Technique for Capturing Changes, Not Synonymous with Business Events
 
-**Change Data Capture (CDC)** là một khái niệm rộng: thu nhận insert/update/delete từ hệ lưu trữ để đưa sang một nơi khác. Các hướng thường thấy:
+**Change Data Capture (CDC)** is a broad concept: capturing inserts/updates/deletes from a datastore to send elsewhere. Common approaches:
 
-| Cách CDC | Ưu điểm | Hạn chế/tradeoff |
+| CDC Approach | Pros | Limitations / Trade-offs |
 | --- | --- | --- |
-| **Log-based CDC** | Đọc thay đổi đã commit từ WAL/binlog/oplog theo khả năng nguồn, tránh scan mọi bản ghi | Retention, quyền đọc log, schema evolution, checkpoint và recovery |
-| **Native change stream** | API chính thức từ DB, driver tích hợp | Phụ thuộc version, oplog/change history, invalidation, options |
-| **Trigger-based** | Có thể ghi record khi bảng/document thay đổi | Tăng overhead đường ghi, phụ thuộc DB trigger support |
-| **Polling theo updatedAt/version** | Dễ triển khai khi DB không có change feed tốt | Có thể bỏ sót xóa, timestamp trùng, scan lớn, race |
-| **Application transactional outbox** | Chủ động chọn event nghiệp vụ, gắn chặt với transaction nguồn nếu được hỗ trợ | Phải vận hành relay, outbox cleanup, dedup và schema |
+| **Log-based CDC** | Reads committed changes from WAL/binlog/oplog per source capability, avoiding scanning all records | Retention, log-read permissions, schema evolution, checkpointing, and recovery |
+| **Native change stream** | Official DB API, driver-integrated | Version-dependent, oplog/change history, invalidation, options |
+| **Trigger-based** | Can write records when a table/document changes | Write-path overhead, depends on DB trigger support |
+| **Polling by updatedAt/version** | Easy to implement when DB lacks a good change feed | Can miss deletes, duplicate timestamps, large scans, races |
+| **Application transactional outbox** | Explicitly selects business events, tightly bound to source transaction when supported | Must operate relay, outbox cleanup, dedup, and schema |
 
-**Không mọi datastore trong module hỗ trợ mọi phương án.** MongoDB Change Streams là ví dụ native, một số phiên bản/tính năng Cassandra có cơ chế CDC với quy trình tiêu thụ/retention khác; DynamoDB Streams cung cấp stream thay đổi theo chính sách lưu giữ và API riêng; Neo4j CDC có tính năng và giới hạn phụ thuộc phiên bản/edition. Không lấy API MongoDB watch áp nguyên vẹn cho Cassandra hoặc Neo4j.
+**Not every datastore in this module supports every option.** MongoDB Change Streams is a native example; certain Cassandra versions/features have CDC mechanisms with different consumption/retention workflows; DynamoDB Streams provides change streams with specific retention policies and APIs; Neo4j CDC has features and limits depending on version/edition. Do not apply MongoDB's watch API verbatim to Cassandra or Neo4j.
 
-### 4.1. CDC record là thay đổi vật lý/logical tùy connector
+### 4.1. A CDC Record Is a Physical/Logical Change Depending on the Connector
 
-Một update dữ liệu có thể được biểu diễn là:
+A data update might be represented as:
 
 ~~~json
 {
@@ -204,29 +204,29 @@ Một update dữ liệu có thể được biểu diễn là:
 }
 ~~~
 
-Đây là **envelope khái niệm** để phân biệt before/after, không phải payload có thể dùng ngay cho mọi Debezium connector hoặc source. Có những connector chỉ cung cấp key và modified fields; **before image/full document** còn phụ thuộc nguồn, cấu hình, snapshot, update semantics và retention.
+This is a **conceptual envelope** to distinguish before/after, not a payload usable as-is for every Debezium connector or source. Some connectors only provide the key and modified fields; **before images/full documents** also depend on source, configuration, snapshots, update semantics, and retention.
 
-Từ CDC **status DRAFT → PUBLISHED**, ứng dụng có thể suy ra business event CoursePublished, nhưng không nên suy bừa từ mỗi thao tác vật lý. Một update được chạy để sửa dữ liệu lỗi, migration, retry hoặc một workflow phát lại có thể mang ngữ nghĩa khác. Nếu domain consumer cần sự kiện nghiệp vụ chính xác, **application outbox/domain event thường biểu diễn ý định rõ hơn raw CDC**.
+From CDC **status DRAFT → PUBLISHED**, the application might infer the business event `CoursePublished`, yet it should not blindly infer that from every physical operation. An update run to fix corrupt data, migrate, retry, or replay a workflow may carry different semantics. If domain consumers need accurate business events, **an application outbox/domain event usually expresses intent far more clearly than raw CDC**.
 
-### 4.2. CDC có tính đến trạng thái ban đầu không?
+### 4.2. Does CDC Account for Initial State?
 
-Không mặc định. Nếu connector bắt đầu lúc 10:00, dữ liệu đã tồn tại từ hôm trước **không tự xuất hiện như thay đổi mới**, trừ khi pipeline có **initial snapshot/backfill** hoặc connector phát snapshot records theo cấu hình. Một projection mới thường cần:
+Not by default. If a connector starts at 10:00, data that already existed from the day before **does not automatically appear as new changes**, unless the pipeline performs an **initial snapshot/backfill** or the connector emits snapshot records per configuration. A new projection usually needs:
 
 ~~~text
-1. Chụp snapshot/backfill ở điểm nguồn xác định.
-2. Ghi nhận log position/resume point tương ứng.
-3. Tiếp nhận/catch up các thay đổi xảy ra lúc backfill.
-4. Giải quyết event đến sai thứ tự và delete trong backfill.
-5. Đối soát projection và chuyển hướng đọc.
+1. Capture a snapshot/backfill at a defined source point.
+2. Record the corresponding log position/resume point.
+3. Consume/catch up changes occurring during backfill.
+4. Resolve out-of-order events and deletes during backfill.
+5. Reconcile the projection and switch read routing.
 ~~~
 
-**Snapshot + live stream không đơn giản là đọc lần lượt hai tập rồi nối vào nhau.** Nếu source thay đổi ngay giữa việc đọc snapshot và bật stream, có thể có gap hoặc duplicate. Cần dùng khả năng **consistent snapshot + log position** của connector/DB, hoặc một giao thức watermark/version/reconciliation được kiểm chứng.
+**Snapshot + live stream is not simply reading two sets sequentially and concatenating them.** If the source changes between reading the snapshot and enabling the stream, gaps or duplicates can occur. You must use the connector/DB's **consistent snapshot + log position** capability, or a verified watermark/version/reconciliation protocol.
 
-## 5. Durable event stream: lưu sự kiện để nhiều consumer tự theo dõi tiến độ
+## 5. Durable Event Streams: Retaining Events So Consumers Track Their Own Progress
 
-Khi có yêu cầu **consumer được phép ngừng trong một khoảng thời gian rồi đọc lại**, cần một kênh có log/bộ nhớ lưu giữ phù hợp. Kafka là ví dụ điển hình của **append-only event log** phân vùng; Redis Streams cũng cung cấp lưu entries, IDs và consumer groups trong Redis, nhưng độ bền phụ thuộc cấu hình persistence/replication/failover và retention/trimming.
+When requirements state **a consumer may be stopped for a period and then re-read**, you need a channel with suitable log/storage retention. Kafka is a classic example of a partitioned **append-only event log**; Redis Streams also provides stored entries, IDs, and consumer groups inside Redis, though durability depends on persistence/replication/failover configuration and retention/trimming.
 
-Một record trong Kafka topic có thể có:
+A record in a Kafka topic may have:
 
 ~~~text
 topic:    course-events
@@ -236,9 +236,9 @@ partition: 3
 offset:    50981
 ~~~
 
-Đây là ví dụ khái niệm: topic, partition và offset là metadata của broker; **eventId/aggregateRevision** do ứng dụng định nghĩa. Số partition không phải số thứ tự nghiệp vụ xuyên toàn hệ. Trong Kafka, consumer group có thể theo dõi vị trí đọc; sự kiện được lưu theo retention/compaction cho tới khi bị xóa khỏi log theo chính sách. **Commit offset không xóa record ra khỏi Kafka topic**, cũng không chứng minh side effect ở Elasticsearch đã hoàn tất nếu code commit sai thời điểm.
+This is a conceptual example: topic, partition, and offset are broker metadata; **eventId/aggregateRevision** are defined by the application. The partition number is not a system-wide business sequence number. In Kafka, a consumer group can track read positions; events are retained per retention/compaction policies until removed from the log. **Committing an offset does not delete the record from the Kafka topic**, nor does it prove a side effect in Elasticsearch has completed if code commits at the wrong time.
 
-### 5.1. Consumer độc lập và phát lại
+### 5.1. Independent Consumers and Replay
 
 ~~~mermaid
 flowchart LR
@@ -251,137 +251,137 @@ flowchart LR
     E --> H["Neo4j projection"]
 ~~~
 
-Mỗi group có vị trí tiêu thụ riêng theo cơ chế của broker. Worker Search có thể down rồi bắt kịp trong cửa sổ lưu giữ, trong khi Analytics vẫn hoạt động. Khi thêm một consumer mới, **khả năng replay từ đầu** chỉ đúng nếu log còn các events cần thiết theo retention/compaction policy; nếu không, phải dùng snapshot/backfill.
+Each group has its own consumption position per broker mechanics. The Search worker can go down and catch up within the retention window while Analytics continues running. When adding a new consumer, **replay capability from the beginning** holds only if the log still retains the needed events under its retention/compaction policy; otherwise, snapshot/backfill is required.
 
-### 5.2. Event stream không đồng nghĩa nghiệp vụ exactly-once
+### 5.2. Event Streams Do Not Equal Business Exactly-Once
 
-Các mô hình delivery thường gặp:
+Common delivery models:
 
-| Mô hình | Ý nghĩa ở ranh giới cụ thể | Rủi ro |
+| Model | Meaning at a Specific Boundary | Risk |
 | --- | --- | --- |
-| **At-most-once** | Có thể nhận một lần hoặc không nhận, thường không retry khi mất | Mất event |
-| **At-least-once** | Có retry/replay đến khi xử lý theo chính sách; cùng event có thể được nhận nhiều lần | Duplicate side effects |
-| **Exactly-once** trong phạm vi hỗ trợ | Bảo đảm ở ranh giới và giao thức xác định, ví dụ giao dịch đọc/ghi log của một broker | Không tự bảo đảm transaction với mọi database bên ngoài |
+| **At-most-once** | May be received once or not at all; typically no retry on loss | Event loss |
+| **At-least-once** | Retried/replayed until processed per policy; same event may arrive multiple times | Duplicate side effects |
+| **Exactly-once** within supported scope | Guaranteed within a defined boundary and protocol, e.g., transactional log read/write in a single broker | Does not automatically guarantee transactions with arbitrary external databases |
 
-**Kafka có các cơ chế idempotent producer và transactions**, nhưng điều đó **không tạo atomicity tự động giữa Kafka consumer offset và MongoDB/Elasticsearch/Redis write**. Nếu một consumer cập nhật search index xong rồi crash trước khi commit offset, event có thể xuất hiện lại. Đây là **đường xử lý at-least-once**, cần deterministic ID và idempotent/version-aware processing.
+**Kafka has idempotent producers and transactions**, yet that **does not create automatic atomicity between a Kafka consumer offset and a MongoDB/Elasticsearch/Redis write**. If a consumer updates the search index and crashes before committing its offset, the event can reappear. This is an **at-least-once processing path**, requiring deterministic IDs and idempotent/version-aware processing.
 
-### 5.3. Ordering chỉ có phạm vi
+### 5.3. Ordering Has a Scope
 
-Một topic partition thường có thứ tự append theo offset, nhưng:
+A topic partition generally has append order by offset, but:
 
-- Không có **total order** được bảo đảm xuyên mọi partitions.
-- Hai aggregates khác key có thể được xử lý song song khác thứ tự.
-- Một aggregate đổi partition do key khác/partitioner thay có thể mất kỳ vọng ordering cũ.
-- Consumer dùng async worker pool có thể **hoàn thành** các events khác thứ tự dù đã **nhận** theo thứ tự.
-- Retried events có thể tới sau một version mới hơn.
+- There is no guaranteed **total order** across all partitions.
+- Two aggregates with different keys can be processed concurrently out of order.
+- An aggregate changing partitions due to a different key/partitioner change can lose prior ordering expectations.
+- Consumers using async worker pools can **complete** events out of order even if **received** in order.
+- Retried events can arrive after a newer version.
 
-Khi đồng bộ một Course aggregate, thường chọn partition key ổn định như **tenantId + courseId** để giữ thứ tự liên quan trong một partition, đồng thời sử dụng **aggregateRevision tăng đơn điệu** ở nguồn để chống race/replay. Nếu throughput lớn, thiết kế phân phối hot keys cẩn thận.
+When syncing a Course aggregate, you typically choose a stable partition key like **tenantId + courseId** to keep related order in one partition, while using a **monotonically increasing `aggregateRevision`** at the source to prevent races/replays. At high throughput, design hot-key distribution carefully.
 
-## 6. Redis Pub/Sub: tín hiệu tức thời, không phải kho lịch sử
+## 6. Redis Pub/Sub: Ephemeral Signals, Not a History Store
 
-**Redis Pub/Sub** phát message đến những subscriber đang đăng ký channel. Đây là công cụ hữu ích cho thông báo ngắn, chẳng hạn “khóa course-100 đã thay đổi, hãy fetch lại” hoặc “đẩy sự kiện UI tới một connection hiện có”.
+**Redis Pub/Sub** broadcasts messages to subscribers currently subscribed to a channel. It is useful for brief notifications, such as "course-100 changed, refetch it" or "push a UI event to an active connection".
 
 ~~~text
 Publisher:
   PUBLISH course.changed "org-42/course-100"
 
-Subscriber A: đang kết nối => nhận (nếu đường truyền bình thường).
-Subscriber B: mất kết nối    => không có lịch sử để đọc lại.
-Subscriber C: subscribe sau => không được phát lại message cũ.
+Subscriber A: connected    => receives (under normal network conditions).
+Subscriber B: disconnected => no history to re-read.
+Subscriber C: subscribes later => old messages are not replayed.
 ~~~
 
-Trong Redis Pub/Sub thông thường, **không có persisted message ID, consumer group pending list hay offset cho replay**. Người gửi thấy số lượng subscribers trong kết quả PUBLISH (tùy lệnh/topology) **không chứng minh các subscriber đã xử lý thành công**. Đây là cơ chế phân phối best-effort/at-most-once theo ngữ cảnh hoạt động, không nên là nguồn duy nhất để thực hiện một side effect bắt buộc.
+In standard Redis Pub/Sub, **there are no persisted message IDs, consumer group pending lists, or offsets for replay**. The publisher seeing a subscriber count in the `PUBLISH` return value (per command/topology) **does not prove subscribers processed the message successfully**. This is an operationally best-effort/at-most-once distribution mechanism and should not be the sole source for executing a mandatory side effect.
 
-### 6.1. Khi nào Pub/Sub phù hợp?
+### 6.1. When Is Pub/Sub Appropriate?
 
-| Use case | Có thể dùng Redis Pub/Sub? | Vì sao |
+| Use Case | Can Redis Pub/Sub Be Used? | Why |
 | --- | --- | --- |
-| Báo UI “có khóa học mới” | Có | User có thể refresh/fetch hiện trạng |
-| Cache invalidation có TTL/repair | Có, nếu chấp nhận stale window | Mất thông báo được sửa nhờ TTL/reconcile |
-| Tín hiệu đánh thức background worker | Có, nếu worker vẫn có durable queue để đọc | Message chỉ là hint, không phải nguồn sự thật |
-| Ghi nhận thanh toán bắt buộc | Không nên làm kênh duy nhất | Subscriber offline có thể mất message |
-| Đồng bộ xóa dữ liệu nhạy cảm bắt buộc | Không nên làm kênh duy nhất | Không replay khi consumer down |
-| Rebuild toàn bộ search index từ lịch sử | Không | Không có log events |
+| Notify UI "new course available" | Yes | User can refresh/fetch current state |
+| Cache invalidation with TTL/repair | Yes, if a stale window is acceptable | Missed notifications are repaired by TTL/reconcile |
+| Signal to wake a background worker | Yes, if the worker still reads from a durable queue | Message is just a hint, not the source of truth |
+| Mandatory payment recording | Should not be the sole channel | Offline subscribers can lose messages |
+| Mandatory sync of sensitive data deletion | Should not be the sole channel | No replay when consumer is down |
+| Rebuild entire search index from history | No | No event log |
 
-**Thông báo không lưu bền có thể được dùng bổ sung cho durable event stream**: worker lưu sự kiện vào broker/outbox, rồi Pub/Sub chỉ gửi “có event mới” để UI/worker wake up. Nếu mất hint, worker vẫn đọc từ durable store theo lịch/checkpoint.
+**Ephemeral notifications can complement a durable event stream**: a worker saves events to a broker/outbox, and Pub/Sub merely sends "new event available" to wake UIs/workers. If the hint is lost, the worker still reads from the durable store on schedule/checkpoint.
 
-### 6.2. Phân biệt WebSocket/SSE với nơi lưu sự kiện
+### 6.2. Distinguishing WebSocket/SSE from Event Storage
 
-**WebSocket và Server-Sent Events (SSE)** là phương tiện giao tiếp client/server. Chúng không tự có event history bền vững. SSE có trường **id** và browser có thể gửi **Last-Event-ID**, nhưng khả năng resume thực sự phụ thuộc **server có lưu event theo ID và còn khả năng replay hay không**. Nếu backend chỉ forward Redis Pub/Sub, Last-Event-ID không thể hồi sinh thông báo đã mất.
+**WebSocket and Server-Sent Events (SSE)** are client/server communication transports. They do not inherently provide durable event history. SSE has an **id** field and browsers can send **Last-Event-ID**, yet actual resume capability depends on **whether the server stores events by ID and can still replay them**. If the backend merely forwards Redis Pub/Sub, `Last-Event-ID` cannot resurrect lost notifications.
 
-## 7. Redis Streams: có entry IDs, consumer groups và ACK
+## 7. Redis Streams: Has Entry IDs, Consumer Groups, and ACKs
 
-**Redis Streams** khác **Redis Pub/Sub** ở khả năng lưu các entries vào một stream key, cung cấp stream IDs và các lệnh như **XADD, XREAD, XREADGROUP, XACK, XPENDING, XCLAIM/XAUTOCLAIM** tùy phiên bản. Redis Streams có thể là một kênh sự kiện cần consumer phục hồi, nhưng phải thiết kế **persistence, retention, pending entries, failover và trimming**.
+**Redis Streams** differs from **Redis Pub/Sub** in its ability to store entries under a stream key, providing stream IDs and commands such as **XADD, XREAD, XREADGROUP, XACK, XPENDING, XCLAIM/XAUTOCLAIM** depending on version. Redis Streams can serve as an event channel requiring consumer recovery, provided you design **persistence, retention, pending entries, failover, and trimming**.
 
 ~~~text
 XADD course-events * eventId evt-9001 type CoursePublished courseId course-100
 XGROUP CREATE course-events search-group 0 MKSTREAM
 XREADGROUP GROUP search-group worker-1 COUNT 10 STREAMS course-events >
-... worker xử lý projection ...
+... worker processes projection ...
 XACK course-events search-group <entry-id>
 ~~~
 
-Đây là **chuỗi lệnh minh họa** chứ không phải một transaction xuyên database và Redis. XREADGROUP với **>** nhận các entries mới chưa được giao cho group theo semantics consumer groups; một message đã giao nhưng chưa ACK nằm trong **Pending Entries List (PEL)** và cần recovery. **XACK** đánh dấu đã xử lý trong nhóm, không xóa entry khỏi stream. Nếu stream được trim/delete trước khi xử lý, lịch sử có thể mất ngay cả khi có consumer groups.
+This is an **illustrative command sequence**, not a cross-database-and-Redis transaction. `XREADGROUP` with **`>`** receives new entries not yet delivered to the group per consumer group semantics; a message delivered but not yet ACKed stays in the **Pending Entries List (PEL)** and requires recovery. **`XACK`** marks it processed within the group, without deleting the entry from the stream. If the stream is trimmed/deleted before processing, history can be lost even when using consumer groups.
 
-### 7.1. Redis Streams không phải Kafka theo một đổi tên
+### 7.1. Redis Streams Is Not Kafka Under Another Name
 
-| Điểm | Redis Streams | Kafka-style durable topic |
+| Aspect | Redis Streams | Kafka-style durable topic |
 | --- | --- | --- |
-| Định danh | Redis Stream ID (thường ms-sequence) | Topic-partition-offset |
-| Consumer group | Có, pending/ack/reclaim | Có, assignment/committed offsets |
-| Lưu trữ | Redis memory + persistence theo config | Broker log storage/retention/replication config |
-| Replay | Đọc stream ID/consumer group semantics khi entry còn | Seek/reset offsets khi records còn |
-| Xóa lịch sử | XTRIM/MAXLEN/MINID/DEL tùy thao tác | Retention/compaction/delete policy |
-| Failover/durability | Phụ thuộc AOF/RDB, replication, acknowledgement/failover | Phụ thuộc acks/replication/min ISR/retention và vận hành |
-| Phân vùng/thứ tự | Theo stream key/entry IDs | Theo partition/key |
+| Identifier | Redis Stream ID (typically ms-sequence) | Topic-partition-offset |
+| Consumer groups | Yes, pending/ack/reclaim | Yes, assignment/committed offsets |
+| Storage | Redis memory + persistence per config | Broker log storage/retention/replication config |
+| Replay | Read by stream ID/consumer group semantics while entries exist | Seek/reset offsets while records exist |
+| History deletion | XTRIM/MAXLEN/MINID/DEL depending on operation | Retention/compaction/delete policy |
+| Failover/durability | Depends on AOF/RDB, replication, acknowledgement/failover | Depends on acks/replication/min ISR/retention and operations |
+| Partitioning/ordering | Per stream key/entry IDs | Per partition/key |
 
-Đây là so sánh **tính năng và mô hình**, không khẳng định một cấu hình Redis Streams đạt độ bền ngang mọi cấu hình Kafka. Muốn dùng Redis Streams cho event nghiệp vụ quan trọng, phải xem xét **độ bền của Redis write**, chính sách AOF fsync/RDB, failover, eviction/memory policy và khả năng phục hồi khi crash. Không đánh đồng **XADD trả thành công** với một transaction bền vững xuyên hệ.
+This is a comparison of **features and models**, not a claim that any Redis Streams configuration equals the durability of any Kafka configuration. To use Redis Streams for critical business events, examine **Redis write durability**, AOF fsync/RDB policy, failover, eviction/memory policy, and crash recovery. Do not equate **`XADD` returning success** with a cross-system durable transaction.
 
-### 7.2. Các trạng thái sau khi tiêu thụ
+### 7.2. States After Consumption
 
 ~~~mermaid
 flowchart TD
-    A["XADD: entry trong stream"] --> B["XREADGROUP: giao cho consumer"]
-    B --> C["Pending entry (chưa ACK)"]
-    C --> D{"Xử lý thành công?"}
-    D -- "Có" --> E["XACK"]
-    D -- "Crash / timeout" --> F["Pending giữ lại nếu entry còn"]
-    F --> G["Consumer khác claim theo chính sách"]
+    A["XADD: entry in stream"] --> B["XREADGROUP: delivered to consumer"]
+    B --> C["Pending entry (unACKed)"]
+    C --> D{"Processing succeeded?"}
+    D -- "Yes" --> E["XACK"]
+    D -- "Crash / timeout" --> F["Kept pending while entry remains"]
+    F --> G["Another consumer claims per policy"]
     G --> D
 ~~~
 
-Worker crash sau khi cập nhật Elasticsearch nhưng trước **XACK** → message còn pending và có thể được xử lý lại. Do đó cần **idempotent consumer**. Ngược lại, **XACK trước khi cập nhật thành công** → worker có thể bỏ lỡ side effect khi crash.
+Worker crashes after updating Elasticsearch but before **`XACK`** → the message remains pending and can be reprocessed. Thus an **idempotent consumer** is required. Conversely, **`XACK` before the update succeeds** → the worker can miss the side effect on a crash.
 
-**Pending entries không tự được xử lý lại chỉ bằng cách luôn XREADGROUP với >.** Cần quy trình đọc PEL/reclaim, ví dụ XPENDING và XAUTOCLAIM phù hợp Redis version, xác định idle threshold, giới hạn số lần retry, DLQ/poison message policy và ownership.
+**Pending entries are not automatically reprocessed by endlessly calling `XREADGROUP` with `>`.** You need a procedure to read the PEL/reclaim—such as `XPENDING` and `XAUTOCLAIM` matching your Redis version—defining idle thresholds, retry limits, DLQ/poison message policies, and ownership.
 
-## 8. Không lưu bền, lưu bền ở đâu và lâu bao lâu?
+## 8. Ephemeral vs. Durable: Where and How Long?
 
-Đặt câu hỏi **“dữ liệu event tồn tại sau crash của thành phần nào?”** cụ thể hơn “nền tảng này có durable không”.
+Asking **"after which component's crash does event data survive?"** is more concrete than asking "is this platform durable?".
 
-| Sự cố | MongoDB Change Stream | Kafka-style topic | Redis Stream | Redis Pub/Sub |
+| Failure | MongoDB Change Stream | Kafka-style topic | Redis Stream | Redis Pub/Sub |
 | --- | --- | --- | --- | --- |
-| Consumer process restart | Có thể resume nếu token/log còn hợp lệ | Có thể đọc từ offset khi log còn | Có thể đọc từ ID/PEL nếu entries còn | Mất messages khi offline |
-| Consumer down lâu | Resume có thể thất bại khi oplog trôi | Phụ thuộc retention/log compaction | Phụ thuộc trim/persistence | Không replay |
-| Broker/database crash | Phụ thuộc durability/replica/transaction nguồn | Phụ thuộc acks, replication, storage config | Phụ thuộc AOF/RDB/replica/failover | Không có lịch sử |
-| Consumer nhận trùng | Có thể khi checkpoint sau side effect | Có thể khi commit offset sau side effect | Có thể sau crash trước XACK | Có thể không replay; không có dedup mặc định |
-| Đọc toàn bộ lịch sử nhiều tháng | Không bảo đảm | Khi retention phù hợp hoặc archive | Khi retention/storage phù hợp | Không |
+| Consumer process restart | Can resume if token/log remains valid | Can read from offset while log remains | Can read from ID/PEL while entries remain | Messages lost while offline |
+| Consumer down for a long time | Resume may fail when oplog rolls over | Depends on retention/log compaction | Depends on trim/persistence | No replay |
+| Broker/database crash | Depends on source durability/replica/transaction | Depends on acks, replication, storage config | Depends on AOF/RDB/replica/failover | No history |
+| Consumer receives duplicates | Possible when checkpointing after side effect | Possible when committing offset after side effect | Possible after crash before XACK | No replay; no default dedup |
+| Reading months of full history | Not guaranteed | When retention fits or archived | When retention/storage fits | No |
 
-**At-least-once không có nghĩa “không bao giờ mất event” trong mọi sự cố.** Nó chỉ là một bảo đảm ở ranh giới xác định và phụ thuộc record đã được lưu đúng, retention còn, offset/checkpoint không sai, broker còn hoạt động và recovery được vận hành. Khi consumer offline lâu hơn nguồn lưu giữ, phải có cách **snapshot/reconciliation**.
+**At-least-once does not mean "never lose an event under any failure".** It is a guarantee within defined boundaries and depends on the record being persisted properly, retention remaining, offsets/checkpoints being sound, the broker staying operational, and recovery being operated. When a consumer is offline longer than source retention, you need **snapshot/reconciliation**.
 
-### 8.1. Ack, commit, checkpoint và resume khác nhau
+### 8.1. Ack, Commit, Checkpoint, and Resume Differ
 
-- **Ack**: consumer xác nhận một message với broker/group, ví dụ XACK.
-- **Commit offset**: consumer lưu một vị trí tiến độ trong một log phân vùng.
-- **Checkpoint**: ứng dụng/connector ghi một mốc xử lý bền vững, ví dụ resume token.
-- **Resume**: thử tiếp tục từ mốc đã lưu trong phạm vi hỗ trợ.
+- **Ack:** consumer confirms a message to the broker/group, e.g., `XACK`.
+- **Commit offset:** consumer saves a progress position in a partitioned log.
+- **Checkpoint:** application/connector writes a durable processing mark, e.g., a resume token.
+- **Resume:** attempts to continue from a saved mark within supported scope.
 
-Các hành động này **không tự chứng minh side effect đã bền vững**, trừ khi quy trình đã bảo đảm đúng thứ tự/transaction boundary. Với consumer đồng bộ search index, checkpoint chỉ sau khi write/commit side effect theo contract; với xử lý nhiều sự kiện song song, checkpoint theo **contiguous processed position** để không vượt những event cũ còn lỗi.
+These actions **do not themselves prove the side effect is durable**, unless the workflow enforces the proper ordering/transaction boundary. For a consumer syncing a search index, checkpoint only after writing/committing the side effect per contract; when processing multiple events in parallel, checkpoint at the **contiguous processed position** so you do not skip older failing events.
 
-## 9. Java và MongoDB Change Streams: đọc thay đổi từ nguồn
+## 9. Java and MongoDB Change Streams: Reading Changes from the Source
 
-Trong một ứng dụng Java có MongoDB replica set, một worker có thể theo dõi một collection bằng **watch()**. Có synchronous và Reactive Streams MongoDB drivers. Cùng tên method nhưng kiểu trả về/execution semantics khác nhau.
+In a Java application with a MongoDB replica set, a worker can watch a collection using **`watch()`**. There are synchronous and Reactive Streams MongoDB drivers. Method names match, yet return types/execution semantics differ.
 
-### 9.1. Synchronous MongoDB Java Driver: cursor có thể chặn thread
+### 9.1. Synchronous MongoDB Java Driver: Cursor Can Block the Thread
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -403,7 +403,7 @@ public final class SyncCourseChangeReader {
             while (cursor.hasNext()) {
                 ChangeStreamDocument<Document> event =
                     cursor.next();
-                // Không chỉ log rồi bỏ event:
+                // Do not just log and drop the event:
                 processOne(event);
             }
         }
@@ -411,14 +411,14 @@ public final class SyncCourseChangeReader {
 
     private void processOne(
             ChangeStreamDocument<Document> event) {
-        // Adapter ứng dụng: xử lý, checkpoint, retry.
+        // Application adapter: process, checkpoint, retry.
     }
 }
 ~~~
 
-Đây là **skeleton để đọc API**, chưa có reconnect/backoff, resume token store và graceful shutdown. **hasNext()/next()** có thể chờ batch mới, vì vậy **không chạy loop trên WebFlux/Netty event loop**. Nếu cần dùng synchronous API, vận hành trên worker/dedicated thread có lifecycle rõ, không tạo một MongoClient trên mỗi event.
+This is a **skeleton for reading the API**, without reconnect/backoff, a resume token store, or graceful shutdown. **`hasNext()/next()`** can wait for a new batch, so **do not run this loop on the WebFlux/Netty event loop**. If using the synchronous API, run it on a worker/dedicated thread with an explicit lifecycle, and do not create a new `MongoClient` per event.
 
-**processOne** không được xem là xử lý thành công nếu nó chỉ enqueue một tác vụ không bền vững rồi return. Nếu checkpoint ngay lúc đó, worker crash có thể làm mất event chưa áp dụng tới projection.
+**`processOne`** must not be considered successful if it merely enqueues an ephemeral task and returns. If you checkpoint immediately at that point, a worker crash can lose events not yet applied to the projection.
 
 ### 9.2. MongoDB Reactive Streams Driver + Reactor
 
@@ -461,20 +461,20 @@ public final class ReactiveCourseChangeReader {
 }
 ~~~
 
-**CourseProjector** và **ChangeCheckpointStore** là interface giả định của application. **projector.apply** và **checkpoint.save** phải trả **Mono<Void>** biểu diễn kết quả đã được xác nhận theo hợp đồng, và chính các implementation này không nên chặn event loop. Với **concatMap**, ví dụ xử lý tuần tự trong một subscription, giúp đơn giản hóa thứ tự checkpoint; đổi sang **flatMap** song song cần thiết kế lại contiguous checkpoint.
+**`CourseProjector`** and **`ChangeCheckpointStore`** are hypothetical application interfaces. **`projector.apply`** and **`checkpoint.save`** must return **`Mono<Void>`** representing the confirmed result per contract, and those implementations themselves must not block the event loop. With **`concatMap`**, the example processes sequentially within one subscription, simplifying checkpoint order; switching to parallel **`flatMap`** requires redesigning for contiguous checkpoints.
 
-Lưu ý quan trọng:
+Important notes:
 
-- **fullDocument(UPDATE_LOOKUP)** có thể lấy **document hiện hành tại thời điểm lookup**, không nhất thiết là trạng thái đúng ngay tại thời điểm sự kiện update nếu document đã bị sửa tiếp; không dùng nó làm immutable event snapshot khi cần lịch sử chính xác.
-- Đối với **delete**, fullDocument có thể không có document; dùng documentKey, operationType và metadata phù hợp.
-- **Resume token** là **BsonDocument opaque**; phải serialize/restore đúng kiểu và lưu sau khi side effect đã thành công.
-- Có thể có **invalidate** hoặc lỗi resume khi namespace đổi/xóa hoặc log quá cũ; phải xây recovery policy, không retry token hết hạn vô hạn.
-- Đoạn mẫu bắt đầu watch theo vị trí mặc định khi subscribe; **chưa tự load checkpoint/resumeAfter**, chưa giải quyết initial snapshot, retry, backoff, loss window hoặc auth.
-- MongoDB Change Streams yêu cầu deployment/privileges phù hợp và cần kiểm tra đúng phiên bản server/driver.
+- **`fullDocument(UPDATE_LOOKUP)`** can fetch the **current document at lookup time**, not necessarily the exact state at the update event if the document was modified again; do not use it as an immutable event snapshot when exact history is required.
+- For **`delete`**, `fullDocument` may lack a document; use `documentKey`, `operationType`, and appropriate metadata.
+- **Resume token** is an **opaque `BsonDocument`**; must be serialized/restored with exact types and saved after the side effect succeeds.
+- **`invalidate`** or resume errors can occur when a namespace changes/drops or logs are too old; build a recovery policy rather than retrying an expired token forever.
+- The snippet starts watching at the default position on subscribe; **it does not yet load checkpoint/`resumeAfter`**, nor handle initial snapshot, retry, backoff, loss windows, or auth.
+- MongoDB Change Streams requires suitable deployment/privileges and verification against the exact server/driver versions.
 
-### 9.3. Resume từ checkpoint đã lưu
+### 9.3. Resuming from a Saved Checkpoint
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~java
 import org.bson.BsonDocument;
@@ -490,16 +490,16 @@ if (storedResumeToken != null) {
     publisher = publisher.resumeAfter(storedResumeToken);
 }
 
-// Flux.from(publisher) cho phép xử lý event tiếp theo.
+// Flux.from(publisher) allows processing subsequent events.
 ~~~
 
-Đây là **fragment minh họa**, biến **collection** và **storedResumeToken: BsonDocument** do adapter cung cấp. Một resume token được lưu đúng định dạng không bảo đảm server còn log tương ứng. Cần phân biệt lỗi connection tạm thời với lỗi **history lost/invalid resume token**; với loại sau thường phải **rebuild snapshot/catch-up** theo quy trình riêng.
+This is an **illustrative fragment**; variables **`collection`** and **`storedResumeToken: BsonDocument`** are provided by the adapter. A properly formatted saved resume token does not guarantee the server still holds the corresponding log. Distinguish transient connection errors from **history lost/invalid resume token** errors; the latter usually requires a **snapshot rebuild/catch-up** under a separate procedure.
 
-**Không xây cơ chế khôi phục bằng cách âm thầm bỏ resume token cũ và bắt đầu từ “now”** nếu pipeline đòi không mất sự kiện: các thay đổi trong khoảng offline sẽ bị bỏ qua. Chỉ chấp nhận việc “bắt đầu mới” nếu nghiệp vụ cho phép mất hoặc sau khi đã backfill/reconcile.
+**Do not build recovery by silently discarding the old resume token and starting from "now"** if the pipeline requires no lost events: changes during the offline period will be skipped. Accept "starting fresh" only if business rules allow loss or after backfill/reconciliation has run.
 
-### 9.4. Java checkpoint store phải bền vững và có quan hệ với side effect
+### 9.4. Java Checkpoint Store Must Be Durable and Tied to Side Effects
 
-Một checkpoint interface có thể là:
+A checkpoint interface could be:
 
 ~~~java
 import org.bson.BsonDocument;
@@ -517,11 +517,11 @@ public interface CourseProjector {
 }
 ~~~
 
-Đây là **interface mẫu**, cần thống nhất cách store xác định consumerId trong **save** khi sản phẩm triển khai; có thể sửa contract thành save(consumerId, token). Vấn đề quan trọng hơn tên signature: checkpoint phải **bền vững** và cập nhật theo thứ tự thích hợp. Nếu cùng event được reprocess sau crash, consumer phải **idempotent**.
+These are **sample interfaces**; standardize how the store identifies `consumerId` in **`save`** in production (e.g., changing the contract to `save(consumerId, token)`). More important than method signatures: the checkpoint must be **durable** and updated in the proper order. If the same event is reprocessed after a crash, the consumer must be **idempotent**.
 
-## 10. Java và Redis Pub/Sub: không có API replay
+## 10. Java and Redis Pub/Sub: No Replay API
 
-Với Jedis synchronous API, có thể publish/subcribe như sau (tên class/method cần khóa theo version thư viện):
+With Jedis's synchronous API, you can publish/subscribe as follows (class/method names must be locked to the library version):
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -543,7 +543,7 @@ public final class CourseNoticeSubscriber {
 }
 ~~~
 
-**subscribe** trong ví dụ Jedis synchronous là lời gọi chờ trên thread đang gọi; đừng đặt trong WebFlux event-loop callback. Ví dụ cũng chỉ minh họa API, **chưa xử lý TLS/auth, reconnect, shutdown hay parsing**. Trong production không in raw event chứa PII vào log.
+**`subscribe`** in the Jedis synchronous example is a blocking call on the calling thread; do not put it in a WebFlux event-loop callback. The example also only illustrates the API, **without handling TLS/auth, reconnect, shutdown, or parsing**. In production, do not print raw events containing PII to logs.
 
 Producer:
 
@@ -555,11 +555,11 @@ try (Jedis jedis = new Jedis("localhost", 6379)) {
 }
 ~~~
 
-Nếu subscriber bị ngắt kết nối khi producer publish, **không có offset hoặc persisted entry để nó đọc bù**. Sau reconnect, subscriber nhận các notices mới. Vì vậy một consumer thực hiện side effect quan trọng không nên phụ thuộc duy nhất vào Pub/Sub.
+If the subscriber disconnects while the producer publishes, **there is no offset or persisted entry for it to catch up**. After reconnecting, the subscriber receives new notices. Therefore, a consumer performing critical side effects should not rely solely on Pub/Sub.
 
-### 10.1. Pub/Sub phù hợp làm invalidation hint
+### 10.1. Pub/Sub Fits as an Invalidation Hint
 
-Thiết kế cache có thể gửi:
+A cache design can send:
 
 ~~~json
 {
@@ -570,18 +570,18 @@ Thiết kế cache có thể gửi:
 }
 ~~~
 
-Subscriber khi nhận thì **không tin payload là trạng thái mới nhất**, mà dùng business key để invalidation hoặc fetch lại từ source. Nếu miss notification, **TTL** và reconciliation bảo vệ khỏi stale vô hạn. Với thay đổi quyền/visibility nhạy cảm, chỉ TTL dài + Pub/Sub có thể không đạt yêu cầu; cân nhắc nguồn quyết định quyền hiện hành hoặc durable invalidation.
+Upon receiving it, the subscriber **does not trust the payload as the latest state**, instead using the business key to invalidate or refetch from the source. If a notification is missed, **TTL** and reconciliation protect against infinite staleness. For sensitive permission/visibility changes, long TTL + Pub/Sub alone may not meet requirements; check the authoritative permission source or use durable invalidation.
 
-### 10.2. Hai nhầm lẫn của Pub/Sub
+### 10.2. Two Misconceptions About Pub/Sub
 
-- **PUBLISH thành công** không đồng nghĩa mọi subscriber nhận và xử lý thành công.
-- Một **message ID do ứng dụng tự thêm trong JSON** không tạo ra replay nếu không có một storage/log lưu các messages theo ID.
+- **`PUBLISH` succeeding** does not mean every subscriber received and processed it successfully.
+- An **application-added message ID inside JSON** does not create replay if there is no storage/log retaining messages by ID.
 
-Muốn bảo đảm khôi phục, phải có durable event store/queue (Redis Streams, Kafka, outbox hoặc cơ chế khác với config phù hợp) hoặc chấp nhận việc mất notification và có repair mechanism.
+To guarantee recovery, you must have a durable event store/queue (Redis Streams, Kafka, outbox, or another mechanism with appropriate config) or accept message loss with a repair mechanism.
 
-## 11. Java và Redis Streams: ACK sau xử lý, không phải trước
+## 11. Java and Redis Streams: ACK After Processing, Not Before
 
-Redis Streams thường được vận hành với consumer group. Một giao thức consumer tối giản:
+Redis Streams are usually operated with consumer groups. A minimal consumer protocol:
 
 ~~~text
 Producer:
@@ -590,40 +590,40 @@ Producer:
 Worker:
   XREADGROUP GROUP search-group search-1
              COUNT 10 BLOCK 1000 STREAMS course-events >
-  for mỗi entry:
-      validate event schema và tenant
-      update search index idempotent theo tenant/course/revision
-      nếu success: XACK course-events search-group entry-id
-      nếu transient error: giữ pending để retry/reclaim
-      nếu poison event: ghi DLQ bền vững rồi xử lý policy
+  for each entry:
+      validate event schema and tenant
+      update search index idempotently by tenant/course/revision
+      if success: XACK course-events search-group entry-id
+      if transient error: keep pending for retry/reclaim
+      if poison event: write durable DLQ then apply policy
 
 Recovery:
-  XPENDING ... để xem unacked entries
-  XAUTOCLAIM ... theo idle time/Redis version
-  process retry theo giới hạn, rồi XACK khi success
+  XPENDING ... to inspect unacked entries
+  XAUTOCLAIM ... per idle time/Redis version
+  process retries up to limit, then XACK on success
 ~~~
 
-**Đây là pseudocode giao thức**, không phải một đoạn shell có thể chạy nguyên khối. Các lệnh cần đúng cú pháp/điều kiện Redis instance và consumer group tồn tại. **XACK** xác nhận ở group nhưng không xóa stream entry. Stream được trim theo retention; nếu trim quá sớm, group có thể không còn dữ liệu để recover.
+**This is protocol pseudocode**, not a runnable shell script. Commands require exact syntax/conditions for your Redis instance and an existing consumer group. **`XACK`** confirms within the group but does not delete the stream entry. The stream is trimmed per retention; if trimmed too early, the group may have no data left to recover.
 
-### 11.1. Crash window của Redis Streams
+### 11.1. Crash Windows of Redis Streams
 
-| Thời điểm crash | Tình trạng | Phải xử lý |
+| Crash Timing | Status | Must Handle |
 | --- | --- | --- |
-| Trước XREADGROUP | Event còn trong stream nếu lưu bền/retention | Consumer có thể đọc |
-| Sau XREADGROUP, trước side effect | Event pending | Claim và xử lý lại |
-| Sau cập nhật search, trước XACK | Search có thể đã cập nhật, event pending | Retry idempotent; không ghi trùng/đảo revision |
-| Sau XACK | Group coi đã xử lý | Reconcile nếu side effect thật chưa bền |
-| Entry bị trim trước khi xử lý | Lịch sử có thể mất | Báo data gap và snapshot/rebuild |
+| Before XREADGROUP | Event remains in stream if durable/retained | Consumer can read it |
+| After XREADGROUP, before side effect | Event pending | Claim and reprocess |
+| After search update, before XACK | Search may be updated, event pending | Idempotent retry; no duplicate/regressed revision |
+| After XACK | Group considers it processed | Reconcile if actual side effect was not durable |
+| Entry trimmed before processing | History may be lost | Report data gap and snapshot/rebuild |
 
-Trên một Redis cluster không cấu hình durability phù hợp, producer thấy XADD trả lời không bảo đảm entry vẫn còn sau crash/failover. **Lưu bền là thuộc tính của deployment**, không chỉ thuộc lệnh XADD.
+On a Redis cluster without proper durability configuration, a producer seeing `XADD` reply does not guarantee the entry survives a crash/failover. **Durability is a property of the deployment**, not just of the `XADD` command.
 
-### 11.2. Khi không nên dùng Redis Streams
+### 11.2. When Not to Use Redis Streams
 
-Nếu cần giữ nhiều năm sự kiện lớn, tái xử lý lịch sử dài, nhiều consumer groups phức tạp hoặc tải vượt RAM/độ bền Redis chấp nhận được, có thể nên dùng broker/log chuyên biệt hoặc object archive. Ngược lại, một workload vừa phải với Redis Streams cấu hình persistence/retention và repair rõ ràng có thể phù hợp. Chọn từ **RPO/RTO, SLO, dung lượng, số consumer và operational expertise**, không từ nhãn “stream”.
+If you need to retain years of large events, reprocess long histories, support many complex consumer groups, or handle volumes exceeding acceptable Redis RAM/durability, a dedicated broker/log or object archive may be better. Conversely, a moderate workload using Redis Streams with proper persistence/retention and clear repair paths can fit well. Choose based on **RPO/RTO, SLO, capacity, consumer count, and operational expertise**, not the word "stream".
 
-## 12. Java và Kafka-style consumer: commit offset đúng lúc
+## 12. Java and Kafka-Style Consumers: Commit Offsets at the Right Time
 
-Một worker Search sử dụng Kafka clients có thể đọc records tuần tự theo batch và **chỉ commit khi tất cả records cần cam kết đã được xử lý xong**:
+A Search worker using Kafka clients can read records sequentially in batches and **commit only after all required records are processed**:
 
 ~~~java
 import java.time.Duration;
@@ -657,7 +657,7 @@ public final class CourseEventConsumer {
                         record.key(), record.value());
                 }
 
-                // Chỉ sau khi toàn batch đã xử lý thành công.
+                // Only after the entire batch has succeeded.
                 consumer.commitSync();
             }
         } finally {
@@ -667,35 +667,35 @@ public final class CourseEventConsumer {
 }
 ~~~
 
-**CourseIndexWriter** là adapter do ứng dụng định nghĩa và **applyIdempotent** phải báo thành công sau khi downstream đã xử lý tới độ bền mà contract yêu cầu. Mẫu này giả định cấu hình consumer có **enable.auto.commit=false**, xử lý đồng bộ tuần tự, một thread dùng KafkaConsumer và không catch lỗi để giả success. Nó không tự hoàn chỉnh các vấn đề như rebalance, wakeup/shutdown, partial batch failure, long processing vượt max.poll.interval.ms, DLQ, partition-wise commits, backpressure và metrics.
+**`CourseIndexWriter`** is an application-defined adapter and **`applyIdempotent`** must report success only after downstream processing reaches the contract's required durability. This sample assumes consumer config **`enable.auto.commit=false`**, synchronous sequential processing, single-thread `KafkaConsumer` usage, and no error-swallowing to fake success. It does not handle rebalances, wakeup/shutdown, partial batch failures, long processing exceeding `max.poll.interval.ms`, DLQs, partition-wise commits, backpressure, or metrics.
 
-Crash sau khi indexWriter thành công, trước commitSync → các records có thể được giao lại. **Lưu offset không cùng atomic transaction với Elasticsearch write**, vì vậy indexer phải idempotent/version-aware. Nếu chạy xử lý song song, không commit offset vượt records chưa xong ở partition đó; phải track **contiguous processed offsets** riêng.
+Crash after `indexWriter` succeeds and before `commitSync` → records may be redelivered. **Storing the offset is not in the same atomic transaction as the Elasticsearch write**, so the indexer must be idempotent/version-aware. When running parallel processing, do not commit offsets past unfinished records in that partition; track **contiguous processed offsets** separately.
 
-### 12.1. Không dùng một consumer group cho mọi projection độc lập
+### 12.1. Do Not Share One Consumer Group Across Independent Projections
 
-Nếu Search và Analytics cần **mỗi bên đọc tất cả events**, dùng **consumer groups riêng** trong mô hình Kafka. Hai worker trong cùng một group thường chia partitions cho cùng workload, không phải mỗi worker đều nhận mọi event. Với Redis Streams, consumer group cũng phân phối entries giữa các consumers trong cùng group; các nhóm khác nhau có vị trí riêng.
+If Search and Analytics **each need to read all events**, use **separate consumer groups** in the Kafka model. Two workers in the same group normally split partitions for the same workload rather than each receiving every event. With Redis Streams, a consumer group likewise distributes entries among consumers in that group; different groups track independent positions.
 
-## 13. Transactional outbox: giải quyết khoảng trống giữa DB commit và publish
+## 13. Transactional Outbox: Closing the Gap Between DB Commit and Publish
 
-Giả sử API Java thực hiện:
+Suppose a Java API executes:
 
 ~~~text
-1. MongoDB Course update thành công.
-2. Java gọi producer.send(Kafka/Redis Streams).
-3. Producer báo thành công.
+1. MongoDB Course update succeeds.
+2. Java calls producer.send(Kafka/Redis Streams).
+3. Producer reports success.
 4. HTTP response 200.
 ~~~
 
-Đây là **dual-write xuyên hai hệ độc lập**. Nếu process crash ngay sau bước 1 và trước bước 2, trạng thái source đã đổi nhưng consumer không nhận event. Nếu producer thành công trước khi DB commit và DB rollback, consumer lại thấy event cho một thay đổi **chưa xảy ra**. Không có một transaction tự động giữa hai tài nguyên chỉ vì code gọi chúng trong cùng một method.
+This is a **dual-write across two independent systems**. If the process crashes right after step 1 and before step 2, the source state changed yet the consumer never receives an event. If the producer succeeds before the DB commits and the DB rolls back, the consumer sees an event for a change **that never happened**. There is no automatic transaction between two resources just because code invokes them in the same method.
 
-**Transactional outbox** giải quyết khoảng trống này bằng cách ghi **thay đổi nghiệp vụ** và **bản ghi outbox** trong cùng phạm vi transaction của **source datastore**, sau đó một relay độc lập phát outbox ra broker.
+**Transactional outbox** closes this gap by writing the **business change** and the **outbox record** within the same transaction scope of the **source datastore**, after which an independent relay publishes outbox records to the broker.
 
 ~~~mermaid
 flowchart LR
-    A["HTTP đổi Course"] --> B["MongoDB transaction"]
+    A["HTTP updates Course"] --> B["MongoDB transaction"]
     B --> C["Update Course revision 18"]
     B --> D["Insert outbox event evt-9001"]
-    C --> E["Commit cùng outbox"]
+    C --> E["Commit with outbox"]
     D --> E
     E --> F["Outbox relay poll/CDC"]
     F --> G["Durable broker"]
@@ -705,9 +705,9 @@ flowchart LR
     I --> K["Neo4j"]
 ~~~
 
-Sơ đồ mô tả **một source transaction trong MongoDB**, không phải một transaction phân tán bao trùm Kafka/Neo4j/Elasticsearch.
+The diagram depicts **a single source transaction in MongoDB**, not a distributed transaction spanning Kafka/Neo4j/Elasticsearch.
 
-### 13.1. Mẫu outbox record
+### 13.1. Sample Outbox Record
 
 ~~~json
 {
@@ -727,20 +727,20 @@ Sơ đồ mô tả **một source transaction trong MongoDB**, không phải m�
 }
 ~~~
 
-Đây là **schema ứng dụng tự thiết kế**, không phải một document phải có mọi trường theo một chuẩn cố định. Một thiết kế khác có thể lưu ID + revision rồi relay/consumer hydrate lại source. Cần phân biệt:
+This is an **application-designed schema**, not a rigid document format required to carry every field. Another design might store ID + revision and let the relay/consumer hydrate from the source. Distinguish:
 
-- **eventId**: định danh phát lại/dedup của một logical event.
-- **aggregateId + tenantId**: xác định object nghiệp vụ.
-- **aggregateRevision**: version tăng đơn điệu cho aggregate khi source hỗ trợ.
-- **schemaVersion**: version của event envelope/payload, không phải version dữ liệu Course.
-- **createdAt**: hữu ích quan sát lag, **không thay được ordering/version key**.
-- **publicationStatus**: state quản lý relay; không phải sự thật rằng search index đã cập nhật.
+- **`eventId`**: replay/dedup identifier of a logical event.
+- **`aggregateId + tenantId`**: identifies the business object.
+- **`aggregateRevision`**: monotonically increasing version for the aggregate when source supports it.
+- **`schemaVersion`**: version of the event envelope/payload, not the Course data version.
+- **`createdAt`**: useful for observing lag; **cannot replace the ordering/version key**.
+- **`publicationStatus`**: relay management state; not proof that the search index has updated.
 
-Outbox không nên chứa secrets, raw payment information hay PII không cần cho consumers. Khi cần xóa dữ liệu cá nhân, phải có chính sách retention/purge cho outbox, durable broker, DLQ và backups phù hợp.
+Outboxes should not contain secrets, raw payment information, or PII unneeded by consumers. When personal data must be erased, establish retention/purge policies for the outbox, durable broker, DLQ, and backups accordingly.
 
-### 13.2. Java: ghi aggregate và outbox trong một MongoDB transaction
+### 13.2. Java: Writing the Aggregate and Outbox in One MongoDB Transaction
 
-Ví dụ dưới sử dụng **MongoDB synchronous Java Driver** và hai collections trong cùng MongoDB deployment có hỗ trợ transaction. Không chạy trực tiếp đoạn này trên WebFlux/Netty event loop; dùng service imperative, offload hoặc reactive transaction API tương ứng.
+The example below uses the **MongoDB synchronous Java Driver** and two collections in the same MongoDB deployment supporting transactions. Do not run this directly on the WebFlux/Netty event loop; use an imperative service, offloading, or the corresponding reactive transaction API.
 
 ~~~java
 import com.mongodb.client.ClientSession;
@@ -806,55 +806,55 @@ public final class CoursePublishWithOutbox {
 }
 ~~~
 
-**Đây là ví dụ nguyên lý, không phải production-ready transaction handler.** Cần có:
+**This is a conceptual example, not a production-ready transaction handler.** Needed:
 
-- MongoDB **replica set/sharded deployment** và cấu hình transaction/write concern phù hợp.
-- **eventId ổn định** cho một logical action, lý tưởng do request idempotency/business operation xác định; không tạo một ID mới mỗi lần retry bên ngoài.
-- Quy tắc retry transaction/unknown commit result theo driver/documentation; **withTransaction có thể chạy callback lại** trong các trường hợp retry.
-- Unique constraints/index theo tenantId/courseId và outbox eventId, xử lý duplicate/conflict.
-- Không gọi HTTP, gửi broker, email, thanh toán hoặc side effect ngoài DB **bên trong callback transaction** vì callback có thể được thực thi lại.
-- Kiểm tra authorization trước khi thay đổi course và validation của source state.
-- Retention/purge outbox có kiểm soát và metrics sự kiện pending quá hạn.
+- MongoDB **replica set/sharded deployment** and proper transaction/write concern configuration.
+- **Stable `eventId`** for a logical action, ideally determined by request idempotency/business operation; do not generate a new ID on each external retry.
+- Transaction retry/unknown commit result rules per driver/documentation; **`withTransaction` may re-run the callback** during retries.
+- Unique constraints/indexes on `tenantId`/`courseId` and outbox `eventId`, handling duplicates/conflicts.
+- Do not make HTTP calls, send to brokers, send emails, process payments, or trigger external side effects **inside the transaction callback** because the callback can be re-executed.
+- Authorization checks before modifying the course and validation of source state.
+- Controlled outbox retention/purge and metrics for overdue pending events.
 
-**Atomicity chỉ bao phủ Course update và outbox insert trong cùng MongoDB transaction.** Relay gửi ra broker và các projector ở những DB khác diễn ra sau commit, theo eventual consistency.
+**Atomicity covers only the Course update and outbox insert in the same MongoDB transaction.** Relaying to the broker and projecting to other DBs happen post-commit under eventual consistency.
 
-### 13.3. Relay: send thành công rồi crash vẫn có duplicate
+### 13.3. Relay: Succeeding on Send Then Crashing Still Produces Duplicates
 
-Luồng:
+Flow:
 
 ~~~text
 Outbox event PENDING
-  -> relay đọc
-  -> publish event vào Kafka/Redis Streams
-  -> broker xác nhận
-  -> relay đánh dấu SENT/checkpoint
+  -> relay reads
+  -> publishes event to Kafka/Redis Streams
+  -> broker confirms
+  -> relay marks SENT/checkpoint
 ~~~
 
-Nếu relay crash **sau publish nhưng trước đánh dấu SENT**, event sẽ được publish lại. Đây là lý do outbox thường cung cấp **ít nhất một lần** theo điều kiện lưu bền, chứ không hứa exactly-once xuyên mọi hệ. Consumer phải dùng **eventId, deterministic target ID, revision/version và các phương pháp dedup**.
+If the relay crashes **after publishing but before marking SENT**, the event will be published again. This is why outboxes generally provide **at-least-once** under durable conditions rather than promising cross-system exactly-once. Consumers must use **`eventId`, deterministic target IDs, revisions/versions, and dedup methods**.
 
-Nếu relay đánh dấu SENT **trước publish**, crash có thể khiến event bị mất. Không đảo thứ tự vì muốn tránh duplicate. Ưu tiên duplicate có thể xử lý idempotently hơn mất event không thể khôi phục.
+If the relay marks SENT **before publishing**, a crash can lose the event. Never reverse the order just to avoid duplicates. Prefer idempotently handleable duplicates over unrecoverable event loss.
 
-### 13.4. Outbox có nhất thiết phải relay qua CDC?
+### 13.4. Must an Outbox Be Relayed via CDC?
 
-Không. Relay có thể **poll một outbox collection** với claim/lease, hoặc CDC connector đọc các insert/update outbox từ DB log. **Outbox là mô hình ghi atomic trong source**, CDC là **cách phát hiện/phát bản ghi đã commit**, còn Kafka/Redis Streams là **kênh tiêu thụ**.
+No. A relay can **poll an outbox collection** using claims/leases, or a CDC connector can read outbox inserts/updates from the DB log. **Outbox is the atomic write pattern at the source**, CDC is **a way to detect/emit committed records**, and Kafka/Redis Streams is the **consumption channel**.
 
-Khi poll outbox:
+When polling the outbox:
 
-- Có index theo trạng thái/createdAt và limit để tránh scan lớn.
-- Có lease/claim hoặc quy tắc phân phối để nhiều workers không xử lý xung đột ngoài dự tính.
-- Có backoff và trạng thái failed/poison events, không giữ transaction DB suốt lúc gửi broker.
-- Khi cleanup, không xóa outbox records quá sớm trước retention, audit và yêu cầu replay.
+- Index on status/`createdAt` and use a limit to avoid full scans.
+- Use leases/claims or partitioning rules so multiple workers do not contend unexpectedly.
+- Use backoff and failed/poison states without holding a DB transaction open while sending to the broker.
+- On cleanup, do not delete outbox records too early before retention, audit, and replay needs.
 
-Khi CDC outbox:
+When CDC-ing the outbox:
 
-- Cần filter outbox đúng namespace/schema.
-- Có initial snapshot/snapshot mode được hiểu rõ để tránh publish lại lịch sử ngoài ý muốn.
-- Relay/connector checkpoint sau khi sink đạt bảo đảm cần thiết.
-- Có chiến lược khi nguồn log mất và không còn resume được.
+- Filter the outbox on the right namespace/schema.
+- Understand the initial snapshot/snapshot mode to avoid unintended historical republishing.
+- Relay/connector checkpoints only after the sink achieves required guarantees.
+- Have a strategy when the source log is lost and can no longer be resumed.
 
-## 14. Initial snapshot + live changes: tránh gap trong lúc bootstrap
+## 14. Initial Snapshot + Live Changes: Avoiding Gaps During Bootstrap
 
-Giả sử Search index mới bắt đầu từ rỗng, primary DB có 1 triệu Course documents. Nếu chỉ nghe change stream từ thời điểm này, 1 triệu khóa học cũ **không tự xuất hiện**. Nếu chỉ scan source trong 3 giờ rồi bật stream khi scan xong, các thay đổi trong 3 giờ có thể bị bỏ qua.
+Suppose a new Search index starts empty while the primary DB has 1 million Course documents. Watching the change stream from now will **not automatically populate** the 1 million existing courses. Scanning the source for 3 hours and turning on the stream afterward can miss changes during those 3 hours.
 
 ~~~mermaid
 sequenceDiagram
@@ -862,113 +862,113 @@ sequenceDiagram
     participant Feed as Change feed
     participant Backfill as Snapshot job
     participant Search as Search index v2
-    DB->>Feed: Ghi nhận điểm bắt đầu L
-    DB->>Backfill: Đọc snapshot/source
-    Backfill->>Search: Upsert documents với revision
-    DB->>Feed: Thay đổi trong lúc backfill
-    Feed->>Search: Replay từ L theo version
-    Backfill->>Search: Đối soát IDs/revisions/deletes
-    Search-->>Backfill: Ready sau catch-up
+    DB->>Feed: Record starting point L
+    DB->>Backfill: Read snapshot/source
+    Backfill->>Search: Upsert documents with revision
+    DB->>Feed: Changes during backfill
+    Feed->>Search: Replay from L by version
+    Backfill->>Search: Reconcile IDs/revisions/deletes
+    Search-->>Backfill: Ready after catch-up
 ~~~
 
-Sơ đồ mô tả ý tưởng. Để xây thành hệ thống thật, phải **chọn một thuật toán consistent snapshot + log offset** được source/connector hỗ trợ, hoặc chiến lược scan/reconcile với revision đủ mạnh. Một change-stream resume point không tự cho phép MongoDB snapshot read ở “cùng thời điểm” nếu bạn chưa cấu hình read concern/transaction hay snapshot mechanism đúng.
+This sequence illustrates the idea. To build a real system, **choose a consistent snapshot + log offset algorithm** supported by the source/connector, or a scan/reconcile strategy with strong revisions. A change-stream resume point does not automatically grant a MongoDB snapshot read at the "exact same moment" without configuring read concern/transactions or proper snapshot mechanisms.
 
-### 14.1. Race phổ biến khi backfill
+### 14.1. Common Race During Backfill
 
 ~~~text
-T1: Backfill đọc Course v17, title cũ.
-T2: Source cập nhật Course v18, title mới.
-T3: Live consumer ghi search doc v18.
-T4: Backfill chậm ghi search doc v17 -> title bị cũ trở lại.
+T1: Backfill reads Course v17, old title.
+T2: Source updates Course v18, new title.
+T3: Live consumer writes search doc v18.
+T4: Slow backfill writes search doc v17 -> title reverts to old.
 ~~~
 
-Không giải quyết bằng việc “chờ backfill xong rồi phát stream” nếu retention/ordering không bảo đảm. Cần **version-aware upsert**, hoặc tuần tự hóa/catch-up/reconciliation đúng thiết kế. Định nghĩa version tăng đơn điệu cho mỗi (tenantId, courseId), và chỉ cho phép snapshot/event mới hơn ghi đè.
+Do not solve this by "waiting for backfill to finish before emitting the stream" if retention/ordering is not guaranteed. You need **version-aware upserts**, or properly designed serialization/catch-up/reconciliation. Define a monotonically increasing version per `(tenantId, courseId)`, and allow only newer snapshots/events to overwrite.
 
-### 14.2. Deletes không xuất hiện trong snapshot
+### 14.2. Deletes Do Not Appear in Snapshots
 
-Khi một Course bị xóa giữa lúc snapshot và live catch-up, nó không còn trong lần scan nguồn nhưng search v2 có thể đã nhận bản sao cũ. Pipeline cần **delete/tombstone events** và kiểm chứng rằng không có document đã xóa bị hồi sinh. Đối với quyền/PRIVATE, đây không chỉ là lỗi UX mà có thể gây lộ metadata/nguồn truy cập.
+When a Course is deleted between snapshot and live catch-up, it is absent from the source scan yet search v2 may have received an older copy. The pipeline needs **delete/tombstone events** and verification that deleted documents are not resurrected. For permissions/PRIVATE data, this is not merely a UX bug—it can leak metadata/access.
 
-### 14.3. Khi log hết hạn phải làm gì?
+### 14.3. What to Do When Logs Expire?
 
-Nếu consumer down lâu hơn oplog retention hoặc Kafka/Redis Streams retention và không còn thể replay:
+If a consumer is down longer than oplog retention or Kafka/Redis Streams retention and can no longer replay:
 
-1. **Phát hiện gap**: dựa vào lỗi resume, offset out-of-range, missing entries, revision drift, age/backlog metrics.
-2. **Không âm thầm skip** sang vị trí mới nếu pipeline quan trọng.
-3. Tạm ngừng hoặc giới hạn side effects có nguy cơ sai; quyết định fail-safe theo business impact.
-4. Chạy **snapshot/reindex/reconcile** từ source có thẩm quyền.
-5. Bắt kịp event mới qua một điểm chuyển giao có kiểm soát.
-6. Kiểm chứng counts, revisions, deletes, tenant visibility, và chỉ sau đó đánh dấu healthy.
+1. **Detect the gap**: based on resume errors, out-of-range offsets, missing entries, revision drift, or age/backlog metrics.
+2. **Do not silently skip** ahead to the new position if the pipeline is critical.
+3. Pause or restrict side effects at risk of corruption; choose fail-safe behavior per business impact.
+4. Run **snapshot/reindex/reconcile** from the authoritative source.
+5. Catch up new events through a controlled handoff point.
+6. Verify counts, revisions, deletes, and tenant visibility, and only then mark healthy.
 
-Không có một protocol khôi phục duy nhất phù hợp mọi datastore: MongoDB, DynamoDB Streams, Cassandra CDC và Neo4j CDC có retention, checkpoint, topology và cơ chế snapshot khác nhau.
+There is no single recovery protocol for every datastore: MongoDB, DynamoDB Streams, Cassandra CDC, and Neo4j CDC have different retention, checkpoints, topologies, and snapshot mechanisms.
 
-## 15. Duplicates, out-of-order và idempotent consumers
+## 15. Duplicates, Out-of-Order Events, and Idempotent Consumers
 
-Khi dùng CDC/change stream/durable broker, **xử lý trùng** không chỉ có thể xảy ra mà thường là một phần dự kiến của cơ chế phục hồi:
+When using CDC/change streams/durable brokers, **duplicate processing** is not just possible—it is an expected part of recovery:
 
 ~~~text
 Event E18 = CourseUpdated(revision=18)
 
 Consumer:
-  nhận E18
-  ghi Elasticsearch doc revision=18 thành công
-  crash trước checkpoint/ack
+  receives E18
+  writes Elasticsearch doc revision=18 successfully
+  crashes before checkpoint/ack
 
 Restart:
-  nhận E18 thêm lần nữa
-  -> phải trả về kết quả tương đương như đã xử lý một lần.
+  receives E18 again
+  -> must yield an equivalent outcome to processing once.
 ~~~
 
-Nếu mỗi lần nhận event đều tạo một search document với **random ID**, một Course sẽ có nhiều hits. Nếu mỗi lần event đều chạy **INCR viewCount**, kết quả sẽ sai. Đặt nguyên tắc:
+If every event arrival creates a search document with a **random ID**, one Course gets multiple hits. If every arrival runs **`INCR viewCount`**, the count will be wrong. Establish rules:
 
-1. **Business key ổn định**: (tenantId, aggregateType, aggregateId).
-2. **Event ID ổn định**: retry/relay không sinh ID mới cho cùng logical event.
-3. **Revision/sequence ổn định**: version tăng đơn điệu theo aggregate hoặc một ordering scheme có hợp đồng rõ.
-4. **Operation idempotent**: upsert theo deterministic ID/version, hoặc dedup table/conditional write.
-5. **Side effects riêng**: gửi email, trừ tiền, phát notification có operation ID/dedup và giao thức riêng.
-6. **Checkpoint sau success**: tiến độ lưu sau khi xác nhận side effect theo contract.
+1. **Stable business key**: `(tenantId, aggregateType, aggregateId)`.
+2. **Stable Event ID**: retries/relays do not generate new IDs for the same logical event.
+3. **Stable revision/sequence**: monotonically increasing per aggregate or an explicitly contracted ordering scheme.
+4. **Idempotent operations**: upsert by deterministic ID/version, or dedup table/conditional write.
+5. **Separate side effects**: emails, charges, notifications have their own operation IDs/dedup and protocols.
+6. **Checkpoint after success**: progress saved only after confirming side effects per contract.
 
-### 15.1. Dùng revision thay vì thời gian nhận event
+### 15.1. Use Revision Instead of Event Receipt Time
 
 ~~~text
 Source Course:
   v18: title = "Java căn bản"
   v19: title = "Java bảo mật"
 
-Worker B xử lý v19 nhanh -> Search = v19
-Worker A xử lý v18 muộn -> Search = v18 nếu upsert vô điều kiện
+Worker B processes v19 fast -> Search = v19
+Worker A processes v18 slow -> Search = v18 if unconditional upsert
 ~~~
 
-**Event order** tại broker chỉ giúp trong phạm vi partition/consumer. Một consumer có nhiều workers, retry hoặc pipeline rebuild vẫn có thể xử lý sai thứ tự. Với read model, có thể dùng conditional compare-and-set theo **revision** hoặc external versioning phù hợp engine. Quan trọng là không cho v18 ghi đè v19.
+**Event order** at the broker only helps within a partition/consumer scope. A consumer with multiple workers, retries, or rebuild pipelines can still process out of order. For read models, use conditional compare-and-set by **revision** or engine-appropriate external versioning. The key is never letting v18 overwrite v19.
 
-Không dùng **occurredAt** làm version duy nhất nếu clock của producers khác nhau hoặc timestamp không đủ độ phân giải. Nếu không có revision tại source, cần thiết kế một ordering/watermark bền vững, có thể gồm source log position và aggregate identity, nhưng phải hiểu các giới hạn của nguồn.
+Do not use **`occurredAt`** as the sole version if producer clocks differ or timestamp precision is insufficient. If the source lacks a revision, design a durable ordering/watermark scheme—potentially combining source log position and aggregate identity—while understanding the source's limits.
 
-### 15.2. Sự kiện DELETE và tombstone
+### 15.2. DELETE Events and Tombstones
 
-Một ca nguy hiểm:
+A dangerous case:
 
 ~~~text
 v18 Course = PUBLISHED
 v19 Course = PRIVATE / DELETE
 
-Worker xử lý v19 trước -> gỡ Course khỏi search.
-Worker xử lý lại v18 -> upsert Course cũ.
+Worker processes v19 first -> removes Course from search.
+Worker reprocesses v18 later -> upserts old Course.
 
-Hậu quả: nội dung đã ẩn xuất hiện lại trong tìm kiếm.
+Consequence: hidden content reappears in search.
 ~~~
 
-Giải pháp có thể bao gồm:
+Solutions can include:
 
-- **Tombstone record** chứa business key + revision tại projection state hoặc nơi có thể replay bền vững.
-- Conditional write chỉ áp event mới hơn revision cuối được chấp nhận.
-- Consumer hydrate source hiện hành trước khi cho phép public projection; đặc biệt với quyền.
-- Reconcile định kỳ, so sánh source/projection và xử lý xóa.
-- Khi bootstrap index mới, bảo vệ không cho snapshot cũ hồi sinh item đã delete.
+- A **tombstone record** carrying business key + revision in projection state or a durably replayable store.
+- Conditional writes applying events only if newer than the last accepted revision.
+- Consumers hydrating current source state before allowing a public projection, especially for permissions.
+- Periodic reconciliation comparing source vs. projection and applying deletes.
+- When bootstrapping a new index, guarding against old snapshots resurrecting deleted items.
 
-**Không dựa vào version metadata của một search engine như một tombstone vĩnh viễn.** Với một số cách versioning/delete, history bị giới hạn thời gian lưu; sau reindex hoặc cleanup, delayed old event có thể hồi sinh document. Khi tính đúng quan trọng, cần một **durable revision watermark** hoặc cơ chế source verification cho DELETE/PRIVATE.
+**Do not rely on a search engine's internal version metadata as a permanent tombstone.** Under some versioning/delete schemes, history retention is limited; after reindexing or cleanup, delayed old events can resurrect documents. When correctness is critical, keep a **durable revision watermark** or source-verification mechanism for DELETE/PRIVATE.
 
-### 15.3. Kafka log compaction tombstone khác tombstone nghiệp vụ
+### 15.3. Kafka Log Compaction Tombstones Differ from Business Tombstones
 
-Trong một **compacted Kafka topic**, tombstone có thể là **record có key và null value** để biểu diễn xóa key trong compaction protocol. Nó khác với domain event:
+In a **compacted Kafka topic**, a tombstone can be a **record with a key and a null value** representing key deletion in the compaction protocol. It differs from a domain event:
 
 ~~~json
 {
@@ -979,11 +979,11 @@ Trong một **compacted Kafka topic**, tombstone có thể là **record có key 
 }
 ~~~
 
-Một topic có thể dùng full event envelopes và xóa record theo retention, hoặc dùng state changelog với null tombstones theo compaction. Chọn mô hình rõ; **đừng coi việc xóa record khỏi broker tương đương xóa Course ở source**, và đừng coi retention của tombstone như khả năng giữ delete watermark mãi mãi.
+A topic may use full event envelopes deleted by retention, or a state changelog with null tombstones under compaction. Pick a clear model; **do not equate removing a record from the broker with deleting the Course at the source**, and do not assume tombstone retention keeps delete watermarks forever.
 
-### 15.4. Consumer xử lý event trùng nhưng gửi email trùng
+### 15.4. Consumer Deduplicates Search Yet Sends Duplicate Emails
 
-Giả sử indexer có tác vụ:
+Suppose an indexer does:
 
 ~~~text
 apply search projection
@@ -991,26 +991,26 @@ send notification email
 save checkpoint
 ~~~
 
-Nếu crash sau gửi email, retry sẽ gửi lần nữa dù search upsert idempotent. Điều đó chứng tỏ **idempotency phải được xét theo từng side effect**, không phải chỉ theo search document ID. Với email, thanh toán và quyền truy cập, thiết kế operation ledger/dedup key và trạng thái phù hợp hoặc tách sang một outbox chuyên trách.
+If it crashes after sending the email, a retry will send the email again even though the search upsert is idempotent. This demonstrates that **idempotency must be evaluated per side effect**, not just by search document ID. For emails, payments, and access rights, design an operation ledger/dedup key and status, or offload to a dedicated outbox.
 
-## 16. Khác nhau giữa source change, domain event và command
+## 16. Differences Among Source Changes, Domain Events, and Commands
 
-Ba loại message dễ bị gọi chung là “event” nhưng mang hợp đồng khác:
+Three message types often loosely called "events" carry different contracts:
 
-| Loại | Ví dụ | Ý nghĩa | Câu hỏi cần hỏi |
+| Type | Example | Meaning | Question to Ask |
 | --- | --- | --- | --- |
-| **CDC/source change** | Course document updated fields | Một write vào source đã xảy ra | Có đủ dữ liệu để cập nhật projection? |
-| **Domain event** | CoursePublished v18 | Một thay đổi nghiệp vụ đã xảy ra | Định nghĩa event type/version và invariants? |
-| **Command** | PublishCourse(courseId) | Yêu cầu thực hiện hành động, có thể bị từ chối | Ai sở hữu hành động, idempotency và response? |
-| **Notification/hint** | CourseChanged(courseId) | Nên kiểm tra lại trạng thái | Có thể mất mà không sai lâu dài? |
+| **CDC/source change** | Course document updated fields | A write to the source occurred | Is there enough data to update the projection? |
+| **Domain event** | CoursePublished v18 | A business change occurred | Are event type/version and invariants defined? |
+| **Command** | PublishCourse(courseId) | Request to perform an action; may be rejected | Who owns the action, idempotency, and response? |
+| **Notification/hint** | CourseChanged(courseId) | Should re-check state | Can it be lost without long-term error? |
 
-Một **command** không phải bằng chứng hành động đã thành công. Một **notification** không cần chứa full state. Một **CDC record** có thể là update do migration và không diễn đạt trực tiếp domain action. Một **domain event** chỉ nên phát khi nghiệp vụ đã được commit theo giao thức định nghĩa.
+A **command** is not proof the action succeeded. A **notification** does not need to carry full state. A **CDC record** might be a migration update rather than a direct domain action. A **domain event** should only be emitted once the business action has committed per the defined protocol.
 
-### 16.1. Event-carried state transfer hay fetch nguồn?
+### 16.1. Event-Carried State Transfer or Source Fetch?
 
-Có hai cách cập nhật projection từ event:
+Two ways to update a projection from an event:
 
-**Cách A — Event mang đủ projection fields:**
+**Option A — Event carries sufficient projection fields:**
 
 ~~~json
 {
@@ -1026,9 +1026,9 @@ Có hai cách cập nhật projection từ event:
 }
 ~~~
 
-**Ưu điểm:** consumer không cần fetch source cho mỗi event; có dữ liệu gắn với revision. **Đánh đổi:** nhiều dữ liệu hơn ở broker, thay schema khó hơn, dễ nhân bản nội dung nhạy cảm; cập nhật projection cần tách whitelist field.
+**Pros:** consumers do not need to fetch the source for each event; data matches the revision. **Trade-off:** larger messages in the broker, harder schema changes, easier to duplicate sensitive data; updating projections requires an explicit field allowlist.
 
-**Cách B — Event chỉ mang key + revision:**
+**Option B — Event carries only key + revision:**
 
 ~~~json
 {
@@ -1039,17 +1039,17 @@ Có hai cách cập nhật projection từ event:
 }
 ~~~
 
-**Ưu điểm:** event nhỏ, schema ổn định hơn; consumer fetch current source. **Đánh đổi:** tăng DB reads, source có thể đã sang revision 19 khi consumer xử lý event v18, hoặc document đã xóa. Consumer phải có giao thức **hydrate current state + apply latest revision**, không nhầm read snapshot hiện hành với dữ liệu lịch sử chính xác ở revision v18.
+**Pros:** small events, more stable schema; consumers fetch the current source. **Trade-off:** increases DB reads, source may already be at revision 19 when the consumer processes event v18, or the document may be deleted. Consumers need a **hydrate current state + apply latest revision** protocol, not mistaking the current read snapshot for exact historical data at revision v18.
 
-### 16.2. Thông báo chỉ là hint phù hợp khi có đường tái dựng
+### 16.2. Hint Notifications Work Only with a Reconstruction Path
 
-Nếu browser chỉ cần báo “dữ liệu đã đổi, hãy GET lại”, một Pub/Sub notification ngắn có thể đủ. Nếu Search indexer cần rebuild một index mới từ lịch sử có thứ tự, một hint không lưu bền không đủ. Phân loại message theo **hậu quả nếu mất**, không theo việc payload trông giống JSON event.
+If the browser only needs "data changed, GET again", a brief Pub/Sub notification may suffice. If the Search indexer must rebuild a new index from ordered history, an ephemeral hint is insufficient. Classify messages by **the consequence of loss**, not by whether the payload looks like a JSON event.
 
-## 17. Schema evolution: source thay đổi không được làm vỡ mọi consumer
+## 17. Schema Evolution: Source Changes Must Not Break Every Consumer
 
-Một nguồn MongoDB có thể đổi field **title** sang **displayName**; một CDC connector có thể phát thêm metadata; một domain event có thể phát triển từ v1 sang v2. Mọi consumer phải có chiến lược tương thích.
+A MongoDB source may rename **title** to **displayName**; a CDC connector may add metadata; a domain event may evolve from v1 to v2. Every consumer needs a compatibility strategy.
 
-### 17.1. Event envelope độc lập với aggregate version
+### 17.1. Event Envelope Is Independent of Aggregate Version
 
 ~~~json
 {
@@ -1067,114 +1067,114 @@ Một nguồn MongoDB có thể đổi field **title** sang **displayName**; m�
 }
 ~~~
 
-**schemaVersion=2** nói về **format** của payload, còn **aggregateRevision=19** nói về **lần thay đổi dữ liệu của Course**. Không dùng schemaVersion làm ordering key.
+**`schemaVersion=2`** describes the payload **format**, whereas **`aggregateRevision=19`** tracks the **Course data mutation number**. Do not use `schemaVersion` as an ordering key.
 
-### 17.2. Quy tắc tương thích
+### 17.2. Compatibility Rules
 
-- Định nghĩa **required/optional fields**, defaults và quy tắc null/missing.
-- Dùng schema registry hoặc hợp đồng versioned JSON/Avro/Protobuf khi phù hợp.
-- Consumer v1 có thể xử lý v2 không? Nếu không, cần deploy tương thích theo nhiều giai đoạn.
-- Nếu CDC nguồn đổi kiểu BSON/JSON (String → UUID/ObjectId, timestamp seconds → millis), consumer phải chuyển đổi có kiểm chứng.
-- Không đổi ý nghĩa của một event type cũ một cách âm thầm; cân nhắc event type/version mới.
-- Giữ event IDs, business IDs và tenant IDs ổn định qua migration.
-- Reprocess/replay dữ liệu lịch sử phải có **decoder cho schema cũ** trong retention window.
-- Với breaking change ở projection mapping/analyzer, tạo index version mới, backfill và chuyển alias sau catch-up.
+- Define **required/optional fields**, defaults, and null/missing rules.
+- Use a schema registry or versioned JSON/Avro/Protobuf contracts when appropriate.
+- Can a v1 consumer handle v2? If not, use multi-phase compatible deployments.
+- If source CDC changes BSON/JSON types (String → UUID/ObjectId, timestamp seconds → millis), consumers must convert with verification.
+- Never silently change the meaning of an old event type; consider a new event type/version.
+- Keep event IDs, business IDs, and tenant IDs stable across migrations.
+- Reprocessing/replaying historical data requires **decoders for older schemas** within the retention window.
+- For breaking changes in projection mappings/analyzers, create a new index version, backfill, and switch the alias after catch-up.
 
-### 17.3. Event không phải nơi lưu secrets để “tiện cho consumer”
+### 17.3. Events Are Not a Place to Dump Secrets for "Consumer Convenience"
 
-CDC có thể sao chép những field nguồn nhạy cảm mà domain event không cần. Trước khi đưa vào broker:
+CDC can copy sensitive source fields that domain events do not need. Before publishing to a broker:
 
-1. Chọn đúng fields theo data minimization.
-2. Áp controls bảo mật transport/storage, TLS, credentials và ACL.
-3. Quy định quyền topic/channel/consumer group theo service.
-4. Mask/loại PII trong logs, DLQ, metrics và traces.
-5. Thiết kế delete/retention cho log, snapshots và backups; một delete ở nguồn không tự xóa mọi event cũ.
+1. Select only necessary fields per data minimization.
+2. Apply transport/storage security controls, TLS, credentials, and ACLs.
+3. Enforce topic/channel/consumer-group permissions per service.
+4. Mask/strip PII in logs, DLQs, metrics, and traces.
+5. Design delete/retention policies for logs, snapshots, and backups; a source delete does not automatically erase old events.
 
-Nếu một event chứa trạng thái **PRIVATE**, việc broker có ACL không tự chứng minh API dùng projection đã ngừng trả dữ liệu cũ. Cần visibility validation ở read side và consumer lag monitoring.
+If an event carries **`PRIVATE`** status, broker ACLs alone do not prove the projection API stopped serving old data. Read-side visibility validation and consumer lag monitoring are required.
 
-## 18. Bảo đảm giao dịch và nhất quán xuyên nhiều hệ
+## 18. Transaction and Consistency Guarantees Across Multiple Systems
 
-Một pipeline có ít nhất ba mốc:
+A pipeline has at least these milestones:
 
 ~~~text
 T0: MongoDB Course commit.
-T1: CDC/outbox event published vào broker.
-T2: Consumer ghi search index thành công.
-T3: Search index refresh, người dùng query nhìn thấy dữ liệu.
+T1: CDC/outbox event published to broker.
+T2: Consumer writes search index successfully.
+T3: Search index refreshes, user queries see data.
 ~~~
 
-**T0 ≠ T1 ≠ T2 ≠ T3.** Dù các bước đều hoạt động đúng, chúng có thể lệch nhau. Một API không được khẳng định “Course đã publish nên search luôn nhìn thấy ngay” nếu pipeline có latency.
+**T0 ≠ T1 ≠ T2 ≠ T3.** Even when every step works properly, they can diverge in time. An API must not assert "Course was published so search always sees it immediately" if the pipeline has latency.
 
-### 18.1. Bảo đảm ở từng điểm
+### 18.1. Guarantees at Each Point
 
-| Ranh giới | Điều có thể bảo đảm | Không tự bảo đảm |
+| Boundary | What Can Be Guaranteed | What Is Not Automatically Guaranteed |
 | --- | --- | --- |
-| Source transaction commit | Thay đổi nghiệp vụ và outbox cùng commit nếu transaction đúng | Event đã ở broker hoặc search |
-| Change stream nhận event | Nguồn ghi log/thay đổi được quan sát | Consumer đã ghi read model |
-| Broker publish ack | Broker xác nhận theo acks/durability config | Mọi consumer đã xử lý |
-| Consumer poll/XREADGROUP | Worker đã nhận message | Side effect đã thành công |
-| Consumer XACK/offset commit | Tiến độ theo group/consumer được ghi | Độ bền của DB ngoài nếu code ack sai |
-| Search index write ack | Search engine xác nhận operation theo API | Document lập tức searchable ở mọi query |
-| Search refresh | Tài liệu có thể hiển thị trong search theo NRT semantics | Source vẫn còn cho phép truy cập |
+| Source transaction commit | Business mutation and outbox commit together if transaction is valid | Event is already in broker or search |
+| Change stream receives event | Source write/change log is observed | Consumer has written read model |
+| Broker publish ack | Broker confirmed per acks/durability config | All consumers have processed |
+| Consumer poll/XREADGROUP | Worker received message | Side effect succeeded |
+| Consumer XACK/offset commit | Progress recorded per group/consumer | External DB durability if code acks wrongly |
+| Search index write ack | Search engine accepted operation per API | Document immediately searchable in all queries |
+| Search refresh | Document can appear in search per NRT semantics | Source still permits access |
 
-Không có một lời hứa **“exactly-once end-to-end giữa mọi NoSQL systems”** chỉ từ việc bật một tùy chọn broker. Cần transactional boundaries, idempotent consumers và reconciliation theo mỗi side effect.
+There is no **"end-to-end exactly-once across all NoSQL systems"** just from flipping a broker setting. You need transactional boundaries, idempotent consumers, and reconciliation per side effect.
 
-### 18.2. Transactional outbox không thay thế access control
+### 18.2. Transactional Outbox Does Not Replace Access Control
 
-Outbox đảm bảo event không tách khỏi source commit trong phạm vi transaction, nhưng một consumer bị trễ vẫn có thể trả dữ liệu PUBLISHED đã bị chuyển PRIVATE ở nguồn. Đối với download nội dung hoặc hành động tài chính, tiếp tục kiểm tra authorization và current state ở nguồn.
+An outbox ensures the event does not detach from the source commit within the transaction scope, yet a lagging consumer can still serve `PUBLISHED` data that was set to `PRIVATE` at the source. For content downloads or financial actions, continue verifying authorization and current state at the source.
 
-## 19. Chọn cơ chế theo mức độ quan trọng và khả năng phục hồi
+## 19. Choosing Mechanisms by Criticality and Recoverability
 
-Không có một câu trả lời “chọn Kafka cho mọi thứ” hoặc “Redis Pub/Sub nhanh nhất nên đủ”. Hãy bắt đầu từ **tính đúng nếu một event bị mất**:
+There is no one-size-fits-all answer like "pick Kafka for everything" or "Redis Pub/Sub is fastest so it's enough". Start from **correctness if an event is lost**:
 
-| Nhu cầu | Cơ chế thường phù hợp | Lý do |
+| Need | Usually Suitable Mechanism | Reason |
 | --- | --- | --- |
-| Browser hiển thị dấu hiệu “course có cập nhật” | Redis Pub/Sub, WebSocket/SSE notification | Mất hint có thể được sửa bằng fetch lại |
-| Cache invalidation với TTL ngắn, có lazy refresh | Pub/Sub + TTL/periodic refresh | Mất notification không làm stale vô hạn nếu policy đúng |
-| Search index phải bắt kịp MongoDB trong một khoảng ngắn | MongoDB Change Streams/CDC + checkpoint/reconcile | Bắt dữ liệu đã commit, phải xử lý oplog gap |
-| Nhiều projection độc lập cần replay | CDC/outbox → Kafka-style durable topic | Retention, consumer groups độc lập, replay theo offset |
-| Hàng đợi ứng dụng nhỏ/vừa đã có Redis, cần ack/reclaim | Redis Streams với persistence/retention đúng | Stream IDs, consumer groups, pending list |
-| Phát domain event gắn với transaction Course | Transactional outbox → relay → broker | Tránh khoảng trống dual-write |
-| Tái tạo toàn bộ read model mới | Source snapshot + event catch-up | Lịch sử event có thể không đủ nếu retention hạn chế |
-| Đồng bộ quyền/PRIVATE nhạy cảm | Durable change path + revision/delete + source authorization | Mất event có thể thành rò dữ liệu |
-| Thông báo “worker nên quét queue ngay” | Pub/Sub có thể dùng làm hint | Hàng đợi bền vững vẫn là nguồn công việc |
-| Ghi transaction tài chính giữa nhiều DB | Outbox/saga/ledger/idempotency | Không dựa vào Pub/Sub hoặc broker như distributed ACID |
+| Browser shows "course updated" badge | Redis Pub/Sub, WebSocket/SSE notification | Lost hint can be fixed by refetching |
+| Short-TTL cache invalidation with lazy refresh | Pub/Sub + TTL/periodic refresh | Missed notification does not stay stale forever under proper policy |
+| Search index catching up to MongoDB quickly | MongoDB Change Streams/CDC + checkpoint/reconcile | Captures committed data; must handle oplog gaps |
+| Multiple independent projections needing replay | CDC/outbox → Kafka-style durable topic | Retention, independent consumer groups, offset replay |
+| Small/medium app queue already on Redis needing ack/reclaim | Redis Streams with proper persistence/retention | Stream IDs, consumer groups, pending list |
+| Emit domain events tied to Course transactions | Transactional outbox → relay → broker | Avoids dual-write gap |
+| Rebuild an entire new read model | Source snapshot + event catch-up | Event history may be insufficient under bounded retention |
+| Syncing sensitive permissions/PRIVATE status | Durable change path + revision/delete + source authorization | Lost events can cause data leaks |
+| Notify "worker should scan queue now" | Pub/Sub usable as a hint | Durable queue remains the source of work |
+| Financial transactions across multiple DBs | Outbox/saga/ledger/idempotency | Do not rely on Pub/Sub or brokers as distributed ACID |
 
-### 19.1. Câu hỏi thiết kế cần trả lời trước khi chọn
+### 19.1. Design Questions to Answer Before Selecting
 
-1. **Mất một event có được phép không?** Nếu có, thời gian stale tối đa và cơ chế tự sửa là gì?
-2. **Consumer có thể offline bao lâu?** 1 phút, 1 giờ, 1 tuần? Log retention thực tế có đáp ứng không?
-3. **Ai có trách nhiệm phát lại?** Driver/connector, broker consumer, outbox relay hay reconciler?
-4. **Có cần bootstrap dữ liệu lịch sử không?** Nếu có, snapshot consistency và cutover làm thế nào?
-5. **Nhiều consumer có cần đọc cùng event độc lập?** Groups/partitions/checkpoints được tổ chức ra sao?
-6. **Tính thứ tự cần tới mức nào?** Theo một aggregate, tenant, partition hay toàn hệ?
-7. **Event có thể đến trùng hoặc muộn không?** Phương pháp idempotency/versioning là gì?
-8. **Có thay đổi DELETE/PRIVATE không?** Làm sao chặn delayed old event hồi sinh dữ liệu?
-9. **Nếu broker mất lịch sử thì sao?** Có source-of-truth, reconciliation, full rebuild và runbook không?
-10. **Ai sở hữu schema và quyền?** Có data minimization, ACL, retention, tenant isolation không?
+1. **Is losing an event acceptable?** If yes, what is the max stale time and self-healing mechanism?
+2. **How long can a consumer be offline?** 1 minute, 1 hour, 1 week? Does actual log retention cover it?
+3. **Who is responsible for replay?** Driver/connector, broker consumer, outbox relay, or reconciler?
+4. **Is bootstrapping historical data needed?** If yes, how are snapshot consistency and cutover handled?
+5. **Do multiple consumers need to read the same event independently?** How are groups/partitions/checkpoints organized?
+6. **What level of ordering is required?** Per aggregate, tenant, partition, or system-wide?
+7. **Can events arrive duplicated or late?** What is the idempotency/versioning approach?
+8. **Are there DELETE/PRIVATE changes?** How do you stop delayed old events from resurrecting data?
+9. **What if the broker loses history?** Is there a source of truth, reconciliation, full rebuild, and runbook?
+10. **Who owns the schema and permissions?** Are data minimization, ACLs, retention, and tenant isolation enforced?
 
-### 19.2. Decision tree đơn giản
+### 19.2. Simple Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu đổi: cần báo consumer"] --> B{"Mất notification có gây sai nghiệp vụ?"}
-    B -- "Không, có refresh/reconcile" --> C["Ephemeral notification có thể phù hợp"]
-    B -- "Có hoặc không chắc" --> D{"Thay đổi gắn với source commit?"}
-    D -- "Có" --> E["CDC/change stream hoặc transactional outbox"]
-    D -- "Business event chủ động" --> F["Outbox/domain event producer có durable contract"]
-    E --> G{"Nhiều consumers cần replay độc lập?"}
+    A["Data changes: need to notify consumers"] --> B{"Does losing notification cause business error?"}
+    B -- "No, has refresh/reconcile" --> C["Ephemeral notification may fit"]
+    B -- "Yes or unsure" --> D{"Is change tied to source commit?"}
+    D -- "Yes" --> E["CDC/change stream or transactional outbox"]
+    D -- "Explicit business event" --> F["Outbox/domain event producer with durable contract"]
+    E --> G{"Multiple consumers need independent replay?"}
     F --> G
-    G -- "Có" --> H["Durable event log/broker + groups + retention"]
-    G -- "Không, source retention đủ" --> I["Direct CDC consumer + checkpoint/reconcile"]
-    H --> J["Idempotent projection + ack/commit sau success"]
+    G -- "Yes" --> H["Durable event log/broker + groups + retention"]
+    G -- "No, source retention suffices" --> I["Direct CDC consumer + checkpoint/reconcile"]
+    H --> J["Idempotent projection + ack/commit after success"]
     I --> J
 ~~~
 
-Đây là **hướng lựa chọn**, không thay thử nghiệm vận hành. Ví dụ direct CDC có thể đủ cho một consumer nhỏ, nhưng yêu cầu recovery dài có thể khiến durable broker trở thành cần thiết. Với Redis Streams, phải đánh giá durability/retention theo triển khai, không chỉ thấy từ “Streams”.
+This is a **selection guide**, not a substitute for operational testing. For instance, direct CDC may suffice for a small single consumer, while long recovery requirements can make a durable broker necessary. With Redis Streams, evaluate durability/retention per deployment rather than just seeing the word "Streams".
 
-## 20. Quy trình theo dõi: quan sát lag, mất event và drift
+## 20. Monitoring Workflow: Observing Lag, Event Loss, and Drift
 
-Một pipeline có thể vẫn trả HTTP 200 trên source API trong khi Search hoặc Graph projector đã ngừng nhiều giờ. **Không chỉ đo “producer đã gửi thành công”**; cần đo end-to-end:
+A pipeline can still return HTTP 200 on the source API while the Search or Graph projector has been stopped for hours. **Do not measure only "producer sent successfully"**; measure end-to-end:
 
 ~~~text
 Source commit time:        T0
@@ -1189,28 +1189,28 @@ Consumer lag:      T3 - T2
 Read-model lag:    T4 - T0
 ~~~
 
-Tất cả timestamp lag này cần đo với **nguồn clock, timestamp semantic và sampling** nhất quán. Không dùng event **occurredAt** do client tự cung cấp làm nguồn thời gian đáng tin duy nhất nếu clocks không đồng bộ. Với search index, **T3 (index write ack) có thể trước T4 (search refresh)**.
+All these lag timestamps must be measured with consistent **clock sources, timestamp semantics, and sampling**. Do not rely solely on client-supplied event **`occurredAt`** if clocks are unsynchronized. For a search index, **T3 (index write ack) can precede T4 (search refresh)**.
 
-### 20.1. Metrics quan trọng
+### 20.1. Key Metrics
 
-| Metric | Nó cảnh báo điều gì? |
+| Metric | What Does It Warn About? |
 | --- | --- |
-| **Oldest unprocessed event age** | Event cũ nhất chưa xử lý còn kẹt |
-| **Checkpoint/resume position age** | Reader đã dừng hoặc tụt so với nguồn |
-| **Broker consumer lag** | Chênh offset/message, cần kết hợp age và throughput |
-| **Outbox pending count/age** | Relay không phát hoặc không xác nhận |
-| **Redis Streams XPENDING counts/idle** | Pending entries không được ACK/reclaim |
-| **DLQ age/size** | Poison messages cần điều tra/sửa |
-| **Duplicate/stale event rate** | Relay/retry/out-of-order vượt kỳ vọng |
-| **Version gap/revision drift** | Projection lệch với source-of-truth |
-| **Consumer error/429/5xx** | Downstream quá tải hoặc sai contract |
-| **Log retention remaining** | Nguy cơ mất khả năng replay trước khi bắt kịp |
-| **Reconnect/resume failures** | Mất kết nối, token invalid, oplog lag |
-| **Delete/PRIVATE propagation lag** | Rủi ro dữ liệu cần thu hồi vẫn còn hiển thị |
+| **Oldest unprocessed event age** | Oldest unprocessed event stuck in pipeline |
+| **Checkpoint/resume position age** | Reader stopped or falling behind source |
+| **Broker consumer lag** | Offset/message gap; combine with age and throughput |
+| **Outbox pending count/age** | Relay failing to emit or confirm |
+| **Redis Streams XPENDING counts/idle** | Pending entries not ACKed/reclaimed |
+| **DLQ age/size** | Poison messages needing investigation/fix |
+| **Duplicate/stale event rate** | Relays/retries/out-of-order exceeding expectations |
+| **Version gap/revision drift** | Projection diverging from source of truth |
+| **Consumer error/429/5xx** | Downstream overloaded or contract mismatch |
+| **Log retention remaining** | Risk of losing replay capability before catching up |
+| **Reconnect/resume failures** | Disconnects, invalid tokens, oplog lag |
+| **Delete/PRIVATE propagation lag** | Risk of revoked data remaining visible |
 
-**Consumer lag theo số records chưa đủ:** 10.000 records có thể là 1 giây hoặc 1 ngày công việc tùy throughput và kích thước record. Kết hợp lag theo **thời gian**, bytes/s, retry count, PEL và rate processing.
+**Consumer lag in record count alone is insufficient:** 10,000 records might be 1 second or 1 day of work depending on throughput and record size. Combine lag by **time**, bytes/s, retry count, PEL, and processing rate.
 
-### 20.2. SLO minh họa
+### 20.2. Illustrative SLOs
 
 ~~~text
 Search indexing lag p95:     <= 10 seconds
@@ -1220,116 +1220,116 @@ DLQ active backlog:          trigger investigation
 Unauthorized metadata leak:  zero accepted incidents
 ~~~
 
-Đây là **SLO ví dụ để thảo luận**, không phải giới hạn cố định của MongoDB/Redis/Kafka. Quy định ngưỡng theo mức độ rủi ro. Đối với **PRIVATE/delete**, việc cho phép một độ trễ cụ thể cần được review theo yêu cầu bảo mật của hệ thống; nơi không được chậm thì **đọc quyền hiện hành từ source** hoặc dùng fail-closed.
+These are **example SLOs for discussion**, not fixed limits of MongoDB/Redis/Kafka. Set thresholds by risk level. For **PRIVATE/delete**, allowing any specific delay must be reviewed against system security requirements; where zero delay is required, **read current permissions from the source** or fail closed.
 
-### 20.3. Metrics/trace không được làm lộ PII
+### 20.3. Metrics/Traces Must Not Leak PII
 
-Không đưa tenantId, courseId, email hay resume token raw làm metric labels cardinality cao và có nguy cơ lộ dữ liệu. Log **eventId, hashed business key, event type/version, correlation ID, consumer group, partition/offset/checkpoint đã sanitize**, latency và error classification; cấu hình quyền audit riêng khi cần giữ dữ liệu đầy đủ phục vụ điều tra.
+Do not put `tenantId`, `courseId`, email, or raw resume tokens into high-cardinality metric labels that risk data exposure. Log **eventId, hashed business key, event type/version, correlation ID, consumer group, sanitized partition/offset/checkpoint**, latency, and error classification; configure separate audit permissions when full data must be retained for investigation.
 
-## 21. Phục hồi: runbook sau khi consumer down quá retention
+## 21. Recovery: Runbook After Consumer Down Longer Than Retention
 
-Tình huống: search indexer ngừng 2 ngày; khi chạy lại, MongoDB Change Stream báo không thể resume từ token vì lịch sử đã bị cắt.
+Scenario: the search indexer stops for 2 days; upon restart, the MongoDB Change Stream reports it cannot resume from the token because history was truncated.
 
-**Runbook đề xuất:**
+**Recommended runbook:**
 
-1. **Xác nhận mức độ ảnh hưởng**: consumer nào, từ revision/checkpoint nào, thuộc tenant/index nào, thời gian mất kết nối.
-2. **Không tự skip tới token mới nhất** và đánh dấu healthy nếu cần bảo đảm không mất cập nhật.
-3. **Bảo vệ dữ liệu nhạy cảm**: quyết định tạm khóa một số đường search/access hoặc kiểm tra source ở thời điểm đọc, tùy chính sách.
-4. **Tạo nguồn phục hồi**: snapshot/backfill từ primary DB, có version watermark hoặc cơ chế snapshot nhất quán.
-5. **Chạy catch-up các thay đổi mới** với ordering/ID/tombstones và khả năng retry.
-6. **So sánh source và projection**: counts, sampled IDs, revisions, deletes, tenant visibility; phát hiện drift.
-7. **Chuyển traffic/alias hoặc bật consumer lại** khi đã chứng minh projection đủ mới/đúng.
-8. **Kiểm tra lại alert thresholds và log retention**: vì sao offline vượt cửa sổ, tăng capacity/retention/recovery automation nếu cần.
-9. **Ghi báo cáo sự cố và học được**: checkpoint policy, recovery duration, side effects bị lặp, security impact.
+1. **Confirm impact scope**: which consumer, from which revision/checkpoint, which tenant/index, and disconnection duration.
+2. **Do not skip ahead to the latest token** and mark healthy if zero-loss guarantees are required.
+3. **Protect sensitive data**: decide whether to temporarily block certain search/access paths or verify at the source on read, per policy.
+4. **Create recovery source**: snapshot/backfill from the primary DB, using a version watermark or consistent snapshot mechanism.
+5. **Catch up new changes** with proper ordering/IDs/tombstones and retry handling.
+6. **Compare source and projection**: counts, sampled IDs, revisions, deletes, tenant visibility; detect drift.
+7. **Switch traffic/alias or re-enable consumer** once the projection is proven sufficiently fresh/accurate.
+8. **Review alert thresholds and log retention**: why offline exceeded the window; increase capacity/retention/recovery automation if needed.
+9. **Document incident report and lessons learned**: checkpoint policy, recovery duration, duplicated side effects, security impact.
 
-**Reconciliation không phải một SELECT COUNT(*) rồi kết luận đúng.** Cùng số lượng documents nhưng một document thiếu và một document dư vẫn cho count bằng nhau; cần đối soát business keys/revisions/delete state và sample hoặc hash/range comparisons theo thiết kế.
+**Reconciliation is not running `SELECT COUNT(*)` and declaring correctness.** Having the same document count while one document is missing and one extra exists still yields equal counts; reconcile business keys/revisions/delete state and sample or hash/range compare by design.
 
-### 21.1. Khi DLQ có poison event
+### 21.1. When the DLQ Has a Poison Event
 
-Một record schemaVersion không được decoder hỗ trợ hoặc document vượt giới hạn mapping có thể gây lỗi lặp lại:
+A record with a `schemaVersion` unsupported by the decoder or a document exceeding mapping limits can cause repeated failures:
 
-- Không retry payload lỗi schema vô hạn trên hot loop.
-- Ghi **DLQ bền vững** cùng eventId, source position, error class, sanitized payload/reference và thời gian.
-- Quyết định **có được tiếp tục checkpoint qua event lỗi hay không**: nếu đây là sự kiện bắt buộc cho một aggregate, skip có thể gây mất tính đúng; DLQ không tự sửa projection.
-- Sau khi sửa decoder/mapping, replay với eventId/revision gốc.
-- Theo dõi DLQ age và đảm bảo retention đủ cho thời gian sửa lỗi.
+- Do not retry schema-invalid payloads endlessly in a hot loop.
+- Write to a **durable DLQ** with `eventId`, source position, error class, sanitized payload/reference, and timestamp.
+- Decide **whether the checkpoint may advance past the failing event**: if it is a mandatory event for an aggregate, skipping can break correctness; the DLQ does not fix the projection by itself.
+- After fixing the decoder/mapping, replay using the original `eventId`/revision.
+- Monitor DLQ age and ensure retention covers repair time.
 
-**Gửi DLQ thành công trước khi ACK nguồn** là điều kiện cần nếu policy cho phép tách poison event, nhưng còn phải xem transaction/ack boundary để không mất cả event lẫn DLQ record trong crash window. Không coi “đã lưu vào DLQ” là “đã áp side effect nghiệp vụ”.
+**Writing to the DLQ successfully before acking the source** is a necessary condition if policy allows quarantining poison events, yet transaction/ack boundaries must still be checked so neither the event nor the DLQ record is lost in a crash window. Do not treat "saved to DLQ" as "business side effect applied".
 
-## 22. Bảo mật và nhiều tenant trong pipeline thay đổi
+## 22. Security and Multi-Tenancy in the Change Pipeline
 
-Nếu một durable broker chứa events của nhiều tổ chức, quyền sử dụng topic/group cũng quan trọng như quyền đọc DB:
+If a durable broker carries events from multiple organizations, topic/group access control is as important as DB read permissions:
 
-- **Producer ACL:** chỉ service sở hữu dữ liệu được publish vào topic/channel tương ứng.
-- **Consumer ACL:** worker Search không tự có quyền đọc dữ liệu thanh toán/PII của Analytics.
-- **Payload minimization:** publish key, revision, field được phép; tránh full source BSON chứa secrets.
-- **Tenant isolation:** luôn kiểm tra tenant ở source, event envelope, projection write và consumer query.
-- **Event provenance:** không coi một JSON Pub/Sub có type CourseDeleted do bất kỳ client nào gửi là bằng chứng hợp lệ.
-- **Idempotency replay:** eventId/aggregate key không cho phép consumer thực hiện side effect vào tenant khác.
-- **DLQ/storage encryption:** logs, snapshots và backups giữ bản sao event nhạy cảm.
-- **Schema migration:** kiểm soát compatibility và decoder fallback.
-- **Revocation:** việc user bị thu hồi quyền không được dựa chỉ trên pipeline eventual consistency nếu có yêu cầu deny ngay.
+- **Producer ACL:** only the service owning the data may publish to the corresponding topic/channel.
+- **Consumer ACL:** the Search worker must not automatically have permission to read Analytics payment/PII data.
+- **Payload minimization:** publish keys, revisions, and allowed fields; avoid full source BSON containing secrets.
+- **Tenant isolation:** always validate tenant at source, event envelope, projection write, and consumer query.
+- **Event provenance:** never accept a Pub/Sub JSON claiming `CourseDeleted` sent by an arbitrary client as valid proof.
+- **Idempotency replay:** an eventId/aggregate key must never let a consumer apply side effects into a different tenant.
+- **DLQ/storage encryption:** logs, snapshots, and backups hold copies of sensitive events.
+- **Schema migration:** enforce compatibility and decoder fallbacks.
+- **Revocation:** revoking user access must not rely solely on eventual-consistency pipelines if immediate denial is required.
 
-### 22.1. Thứ tự event và quyền truy cập
+### 22.1. Event Ordering and Access Rights
 
 ~~~text
-v19: PUBLISHED -> PRIVATE (gỡ quyền ngay tại source)
-v20: PRIVATE -> PUBLISHED (cấp quyền lại)
+v19: PUBLISHED -> PRIVATE (revokes access immediately at source)
+v20: PRIVATE -> PUBLISHED (grants access again)
 
-Consumer nhận v20 trước v19:
-  nếu áp v19 sau: search sẽ ẩn sai trạng thái mới nhất.
+Consumer receives v20 before v19:
+  if v19 applies later: search wrongly hides the newest state.
 
-Consumer nhận v19 trước v20:
-  nếu v19 bị mất: search có thể lộ trạng thái cũ tùy thời gian.
+Consumer receives v19 before v20:
+  if v19 is lost: search may temporarily expose the old state.
 ~~~
 
-**Revision-based compare-and-set** và source verification giúp đạt trạng thái cuối đúng. Trong thời gian lag, endpoint nhạy cảm vẫn cần kiểm tra quyền hiện hành. Không dùng Pub/Sub không lưu bền làm cơ chế duy nhất chuyển chính sách quyền.
+**Revision-based compare-and-set** and source verification help achieve the right final state. During lag windows, sensitive endpoints still need to check current permissions. Do not use non-durable Pub/Sub as the sole mechanism for propagating permission policies.
 
-## 23. Các kiểm thử quan trọng hơn việc “message có được nhận”
+## 23. Tests More Important Than "Was the Message Received?"
 
-Unit test một handler xử lý payload JSON là cần thiết, nhưng không kiểm tra được crash window, oplog retention, topic offsets hoặc Redis PEL. Cần kiểm thử theo ranh giới:
+Unit testing a handler that parses a JSON payload is necessary, yet it does not test crash windows, oplog retention, topic offsets, or Redis PELs. Test across boundaries:
 
-| Tầng test | Mục tiêu | Tình huống |
+| Test Layer | Goal | Scenarios |
 | --- | --- | --- |
-| **Schema contract** | Event v1/v2 và field optional | Unknown version, missing tenantId, invalid revision |
-| **Source transaction** | Course và outbox atomic | Rollback transaction, duplicate eventId, revision conflict |
-| **Change capture** | Resume/checkpoint | Restart reader, transient disconnection, invalid token |
-| **Broker consumer** | ACK/offset đúng | Crash trước/sau side effect, rebalance, partial batch |
-| **Redis Streams** | PEL/reclaim | Consumer crash trước XACK, XAUTOCLAIM, trim |
-| **Redis Pub/Sub** | Không replay khi offline | Subscriber disconnect, publish, reconnect |
-| **Projection** | Idempotent/out-of-order | v18 sau v19, duplicate evt, tombstone |
-| **Bootstrap** | Snapshot/live cutover | Update/delete trong lúc backfill |
+| **Schema contract** | Event v1/v2 and optional fields | Unknown version, missing tenantId, invalid revision |
+| **Source transaction** | Course and outbox atomicity | Transaction rollback, duplicate eventId, revision conflict |
+| **Change capture** | Resume/checkpoint | Reader restart, transient disconnect, invalid token |
+| **Broker consumer** | Proper ACK/offset | Crash before/after side effect, rebalance, partial batch |
+| **Redis Streams** | PEL/reclaim | Consumer crash before XACK, XAUTOCLAIM, trim |
+| **Redis Pub/Sub** | No replay when offline | Subscriber disconnect, publish, reconnect |
+| **Projection** | Idempotent/out-of-order | v18 after v19, duplicate evt, tombstone |
+| **Bootstrap** | Snapshot/live cutover | Update/delete during backfill |
 | **Security** | Tenant/visibility | Pub/Sub forged event, wrong-tenant message, PRIVATE |
-| **Load/recovery** | Lag và tài nguyên | Consumer dừng lâu, backlog lớn, downstream 429 |
+| **Load/recovery** | Lag and resources | Long consumer outage, large backlog, downstream 429 |
 
-### 23.1. Test Pub/Sub offline
+### 23.1. Testing Pub/Sub Offline
 
 ~~~text
-1. Subscriber A nhận thông báo COURSE_CHANGED v17.
-2. Ngắt A.
-3. Publisher gửi v18 vào Redis Pub/Sub.
-4. Kết nối lại A.
-5. Kiểm tra A KHÔNG nhận v18 chỉ vì đã reconnect.
-6. A fetch current state từ source/repair path.
+1. Subscriber A receives notification COURSE_CHANGED v17.
+2. Disconnect A.
+3. Publisher sends v18 to Redis Pub/Sub.
+4. Reconnect A.
+5. Verify A does NOT receive v18 merely by reconnecting.
+6. A fetches current state from source/repair path.
 ~~~
 
-**Kỳ vọng:** mất thông báo là hành vi của mô hình, không phải bug trong test. Nếu nghiệp vụ không chấp nhận, cần thay kênh hoặc bổ sung durable event path.
+**Expectation:** losing notifications is expected behavior of the model, not a bug in the test. If business rules cannot tolerate it, switch channels or add a durable event path.
 
-### 23.2. Test durable stream crash sau side effect
+### 23.2. Testing Durable Stream Crash After Side Effect
 
 ~~~text
 1. XADD/produce event E18.
-2. Worker nhận E18.
-3. Worker cập nhật search projection v18.
-4. Kill worker trước XACK/commit offset.
-5. Worker khởi động lại/reclaim.
-6. E18 có thể được xử lý lần nữa.
-7. Search có đúng một document tại revision 18.
+2. Worker receives E18.
+3. Worker updates search projection v18.
+4. Kill worker before XACK/offset commit.
+5. Worker restarts/reclaims.
+6. E18 may be processed again.
+7. Search holds exactly one document at revision 18.
 ~~~
 
-**Kỳ vọng:** duplicate event không tạo duplicate projection; checkpoint được cập nhật đúng sau success. Với external versioning kiểu reject equal, handler phải nhận diện equal-version duplicate một cách phù hợp; không retry conflict vô hạn.
+**Expectation:** duplicate events do not produce duplicate projections; checkpoints are updated properly after success. With external versioning that rejects equal versions, the handler must recognize equal-version duplicates appropriately rather than retrying conflicts forever.
 
-### 23.3. Test out-of-order và delete
+### 23.3. Testing Out-of-Order and Delete
 
 ~~~text
 Source:
@@ -1337,265 +1337,265 @@ Source:
   E19 = CoursePrivate
 
 Consumer:
-  xử lý E19 trước, xóa khỏi public index;
-  xử lý lại E18 sau.
+  processes E19 first, removes from public index;
+  reprocesses E18 afterward.
 
-Kỳ vọng:
-  document không được xuất hiện lại.
+Expectation:
+  document must not reappear.
 ~~~
 
-Kiểm tra cả trường hợp **tombstone đã qua thời hạn retention của search engine**, hoặc rebuild index mới chưa có delete watermark. Không chỉ test trong vài giây ngay sau DELETE.
+Also test when **tombstones have passed the search engine's retention window**, or when rebuilding a new index without delete watermarks. Do not test only within a few seconds right after DELETE.
 
-### 23.4. Test snapshot/CDC race
+### 23.4. Testing Snapshot/CDC Race
 
 ~~~text
-Backfill đọc Course v17.
-Source update v18.
-Live worker ghi v18.
-Backfill ghi v17 sau.
+Backfill reads Course v17.
+Source updates v18.
+Live worker writes v18.
+Backfill writes v17 afterward.
 
-Kỳ vọng search v18 vẫn thắng.
+Expectation: search v18 still wins.
 ~~~
 
-Thử thêm source DELETE trong khi backfill và một event log quá hạn cần snapshot lại. Nếu chỉ test happy path có ít records, sẽ dễ bỏ sót race phát sinh khi quét hàng triệu documents.
+Also test source DELETE during backfill and expired event logs requiring re-snapshot. Testing only small happy-path datasets easily misses races that surface when scanning millions of documents.
 
-### 23.5. Không thử phá dữ liệu trên production
+### 23.5. Never Test Destructive Failures on Production
 
-Integration/fault tests cần test environment với Redis persistence/replica, MongoDB replica set và broker config tương đương đủ mức để tái hiện. Không kill production database hoặc thay log retention của cluster thật chỉ để kiểm chứng. Tách dữ liệu test, topic namespace và secrets theo nguyên tắc least privilege.
+Integration/fault tests require a test environment with Redis persistence/replicas, a MongoDB replica set, and sufficiently equivalent broker configuration to reproduce issues. Do not kill production databases or alter real cluster log retention merely to verify behavior. Isolate test data, topic namespaces, and secrets under least privilege.
 
-## 24. Bảng khắc phục sự cố
+## 24. Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| MongoDB change stream không nhận event | Không ở replica set/sharded deployment phù hợp, permission/watch sai namespace, writer chưa commit | Xác minh deployment, quyền, watch scope, read preference/server config |
-| Resume từ token cũ báo lỗi | Oplog history bị cắt, namespace invalidated hoặc token sai | Phân loại lỗi; backfill/rebuild thay vì skip |
-| Change stream nhận update nhưng fullDocument là bản mới hơn | UPDATE_LOOKUP fetch current document sau thay đổi khác | Dùng revision/patch event semantics, pre/post images khi có hỗ trợ |
-| Consumer thấy chỉ dữ liệu mới, thiếu toàn bộ dữ liệu cũ | Chưa bootstrap snapshot | Snapshot + catch-up có watermark |
-| Redis Pub/Sub subscriber offline mất message | Kênh không có history | Chấp nhận hint + repair hoặc dùng durable stream |
-| XADD thành công nhưng failover mất entries | Redis persistence/replication/ack durability config không đáp ứng | Review AOF/RDB, replication/failover và RPO |
-| Redis Streams PEL tăng mãi | Worker crash, quên XACK, thiếu reclaim, poison event | XPENDING/XAUTOCLAIM, DLQ, retry policy |
-| Redis Stream bị trim trước khi consumer đọc | Retention quá ngắn hoặc trimming sai | Kéo retention, tăng capacity, snapshot/reconcile |
-| Kafka consumer nhận lại record sau restart | Offset commit sau side effect; crash trước commit | Thiết kế idempotent consumer/version |
-| Một event làm cả Kafka partition đứng | Poison message, xử lý không phân loại | DLQ/recovery với checkpoint policy có trách nhiệm |
-| Analytics chỉ thấy một phần messages khi dùng chung group với Search | Hai workloads trong cùng consumer group được chia partition | Groups độc lập cho projections |
-| Event đến đúng thứ tự nhưng search update ngược | Parallel worker hoàn thành khác thứ tự | Revision/CAS, per-key serialization |
-| Event CourseDeleted nhưng search vẫn còn | Consumer lag, skip/delete failed, replay bug | Đo delete lag, reconcile và source authorization |
-| Outbox pending tăng liên tục | Relay lỗi, broker down, lease/retry bug | Monitor pending age, retry bounded, backpressure |
-| Source commit thành công nhưng không có outbox | Ghi outbox ngoài transaction hoặc nhánh code bỏ sót | Atomic transaction + coverage tests |
-| Consumer lag về 0 nhưng dữ liệu sai | Checkpoint quá sớm, projection lỗi mapping hoặc stale event | Revision reconciliation, DLQ audit, repair |
-| Backfill làm hồi sinh document cũ | Snapshot v17 ghi sau event v18/v19 | Conditional version + tombstone watermark |
-| CDC payload đổi cấu trúc làm consumer crash | Schema breaking change, decoder không tương thích | Versioned schema, rollout, DLQ/replay |
-| Dashboard chỉ đo event count mà không thấy chậm | Thiếu age/oldest event metrics | Thêm end-to-end lag, p95/p99 freshness |
-| Topic event chứa PII ngoài nhu cầu | CDC raw payload được forward toàn bộ | Projection whitelist, ACL, retention, scrub logs |
+| MongoDB change stream receives no events | Not on appropriate replica set/sharded deployment, wrong permissions/watch namespace, uncommitted writes | Verify deployment, permissions, watch scope, read preference/server config |
+| Resuming from old token errors | Oplog history truncated, namespace invalidated, or corrupt token | Classify error; backfill/rebuild instead of skipping |
+| Change stream receives update but fullDocument is newer | UPDATE_LOOKUP fetches current document after another change | Use revision/patch event semantics, pre/post images when supported |
+| Consumer sees only new data, missing all old data | Snapshot not bootstrapped | Snapshot + catch-up with watermark |
+| Redis Pub/Sub offline subscriber misses messages | Channel has no history | Accept hint + repair or use a durable stream |
+| XADD succeeds yet failover loses entries | Redis persistence/replication/ack durability config insufficient | Review AOF/RDB, replication/failover, and RPO |
+| Redis Streams PEL grows endlessly | Worker crash, forgot XACK, missing reclaim, poison event | XPENDING/XAUTOCLAIM, DLQ, retry policy |
+| Redis Stream trimmed before consumer reads | Retention too short or misconfigured trimming | Extend retention, increase capacity, snapshot/reconcile |
+| Kafka consumer receives record again after restart | Offset committed after side effect; crash before commit | Design idempotent/versioned consumer |
+| One event stalls an entire Kafka partition | Poison message, unclassified error handling | DLQ/recovery with responsible checkpoint policy |
+| Analytics sees only part of messages when sharing group with Search | Two workloads in the same consumer group split partitions | Independent groups per projection |
+| Events arrive in order yet search updates out of order | Parallel workers finishing out of order | Revision/CAS, per-key serialization |
+| CourseDeleted emitted yet search still shows it | Consumer lag, skipped/failed delete, replay bug | Measure delete lag, reconcile, and check source authorization |
+| Outbox pending grows continuously | Relay failing, broker down, lease/retry bug | Monitor pending age, bounded retries, backpressure |
+| Source commits yet no outbox record exists | Outbox written outside transaction or missed code path | Atomic transaction + coverage tests |
+| Consumer lag is 0 yet data is wrong | Premature checkpoint, projection mapping bug, or stale event | Revision reconciliation, DLQ audit, repair |
+| Backfill resurrects old documents | Snapshot v17 written after event v18/v19 | Conditional version + tombstone watermark |
+| CDC payload structure change crashes consumer | Breaking schema change, incompatible decoder | Versioned schema, rollout, DLQ/replay |
+| Dashboard shows event count without seeing slowness | Missing age/oldest-event metrics | Add end-to-end lag, p95/p99 freshness |
+| Event topic contains unneeded PII | Full raw CDC payload forwarded | Projection whitelist, ACL, retention, scrub logs |
 
-### 24.1. Một consumer không được đo healthy chỉ vì process đang chạy
+### 24.1. A Consumer Cannot Be Measured Healthy Merely Because the Process Is Running
 
-Worker có thể **alive** và vẫn poll broker nhưng mọi event đều bị ghi DLQ, projection bị từ chối vì mapping lỗi, hoặc ghi checkpoint trước khi side effect thành công. Health cần phản ánh **tiến độ hữu ích**:
+A worker can be **alive** and still polling the broker while every event goes to DLQ, projections are rejected due to mapping errors, or checkpoints advance before side effects succeed. Health must reflect **useful progress**:
 
-- Có apply thành công bao nhiêu event trong khoảng thời gian gần nhất?
-- Event age/oldest lag có giảm không?
-- Last successful projection revision có gần source không?
-- DLQ/retry backlog có được xử lý?
-- Có private/deleted items bị hồi sinh?
+- How many events were applied successfully recently?
+- Are event age/oldest lag decreasing?
+- Is the last successful projection revision close to the source?
+- Are DLQ/retry backlogs being resolved?
+- Are any private/deleted items being resurrected?
 
-**Liveness và correctness là hai chỉ số khác nhau.**
+**Liveness and correctness are two different metrics.**
 
-## 25. Checklist thiết kế pipeline thay đổi
+## 25. Change Pipeline Design Checklist
 
-- Đã phân biệt **CDC/source change**, **domain event**, **command** và **ephemeral notification**?
-- Biết kênh phát hiện thay đổi là **Mongo Change Stream, CDC connector hay application outbox**?
-- Có xác định **source of truth** và transaction boundary?
-- Event mất có được phép không, nếu có cơ chế repair và thời gian stale tối đa?
-- Broker/stream có **persistence, retention, replication, acknowledgement policy** phù hợp?
-- Consumer offline dài nhất bao lâu; log có đủ cửa sổ replay?
-- MongoDB Change Streams có đúng deployment/permission và resume policy?
-- Checkpoint/resume token/offset **không được commit trước side effect success**?
-- Consumer group được chia đúng theo workloads/independent projections?
-- Redis Pub/Sub có chỉ được dùng cho hint/UI hoặc use case cho phép mất?
-- Redis Streams có chiến lược **XACK, XPENDING/XAUTOCLAIM, trimming, DLQ**?
-- Kafka partitions/keys bảo toàn **ordering scope** cần thiết?
-- Event có **eventId, tenantId, aggregateId, revision, schemaVersion** được định nghĩa đúng?
-- Có giải pháp **duplicate/retry/out-of-order** cho từng side effect?
-- DELETE/PRIVATE có tombstone/watermark, chống stale resurrection?
-- Có initial snapshot/backfill và **catch-up** nếu cần rebuild từ đầu?
-- Nếu log history quá hạn, có runbook **gap detection + reconciliation** thay vì skip?
-- Outbox ghi **atomic** với thay đổi primary database trong transaction thực được hỗ trợ?
-- Relay có xử lý **publish success rồi crash trước checkpoint**?
-- Có giới hạn retry/backoff, transient vs poison errors và DLQ durable?
-- Schema evolution có contract cho v1/v2 và replay dữ liệu lịch sử?
-- Events, logs, DLQ, snapshots chỉ chứa field cần thiết, không rò PII?
-- Quyền topic/stream/tenant được kiểm tra ở producer/consumer?
-- Có monitoring **end-to-end lag, oldest event, PEL, pending outbox, drift, DLQ**?
-- Đã test outage, consumer restart, snapshot/update/delete races, duplicate/out-of-order và recovery?
-- Không nhầm **broker ACK** với **projector đã xử lý**, hay **index write ACK** với **search đã nhìn thấy**?
+- Distinguished **CDC/source change**, **domain event**, **command**, and **ephemeral notification**?
+- Know whether the detection channel is **Mongo Change Stream, CDC connector, or application outbox**?
+- Identified **source of truth** and transaction boundaries?
+- Is event loss permitted; if so, what is the repair mechanism and max stale time?
+- Does the broker/stream have suitable **persistence, retention, replication, and acknowledgement policies**?
+- What is the longest consumer downtime; does the log have enough replay window?
+- Do MongoDB Change Streams have the right deployment/permissions and resume policy?
+- Checkpoints/resume tokens/offsets **never committed before side effect success**?
+- Consumer groups properly separated per workload/independent projection?
+- Redis Pub/Sub used only for hints/UI or loss-tolerant use cases?
+- Redis Streams has **XACK, XPENDING/XAUTOCLAIM, trimming, DLQ** strategies?
+- Kafka partitions/keys preserve the required **ordering scope**?
+- Events properly define **`eventId`, `tenantId`, `aggregateId`, `revision`, `schemaVersion`**?
+- Solutions in place for **duplicates/retries/out-of-order** per side effect?
+- DELETE/PRIVATE handled with tombstones/watermarks to prevent stale resurrection?
+- Initial snapshot/backfill and **catch-up** ready if rebuilding from scratch?
+- When log history expires, is there a **gap detection + reconciliation** runbook instead of skipping?
+- Outbox written **atomically** with primary DB changes in a real supported transaction?
+- Relay handles **publish success followed by crash before checkpoint**?
+- Retry/backoff limits, transient vs. poison error handling, and durable DLQ?
+- Schema evolution contracted for v1/v2 and historical data replay?
+- Events, logs, DLQs, and snapshots contain only needed fields without leaking PII?
+- Topic/stream/tenant permissions checked at producers/consumers?
+- Monitoring for **end-to-end lag, oldest event, PEL, pending outbox, drift, DLQ**?
+- Tested outages, consumer restarts, snapshot/update/delete races, duplicates/out-of-order, and recovery?
+- Never confuse **broker ACK** with **projector processed**, or **index write ACK** with **search-visible**?
 
-## 26. Những hiểu lầm phổ biến
+## 26. Common Misconceptions
 
-**“CDC và Change Streams là hai công nghệ hoàn toàn tách biệt.”** Không. Change stream của database có thể là một cách triển khai CDC; CDC là khái niệm rộng hơn.
+**"CDC and Change Streams are two completely separate technologies."** No. A database's change stream can be one implementation of CDC; CDC is the broader concept.
 
-**“CDC record đồng nghĩa CoursePublished domain event.”** Không. CDC có thể chỉ là status field update; domain semantics cần app contract.
+**"A CDC record equals a CoursePublished domain event."** No. CDC may only be a status field update; domain semantics require an app contract.
 
-**“Event stream luôn lưu bền.”** Không. Event có thể chảy qua Pub/Sub không lưu giữ; durability thuộc transport/storage và configuration.
+**"An event stream is always durable."** No. Events can flow over non-retaining Pub/Sub; durability belongs to the transport/storage and its configuration.
 
-**“MongoDB change stream resume token có thể dùng lại mãi.”** Không. Resume phụ thuộc log còn tương ứng và stream validity.
+**"MongoDB change stream resume tokens can be reused forever."** No. Resuming depends on the corresponding log remaining and stream validity.
 
-**“Chỉ cần watch MongoDB là các course đã có từ tháng trước xuất hiện trong index mới.”** Không. Cần snapshot/backfill.
+**"Just watching MongoDB makes courses from last month appear in a new index."** No. Snapshot/backfill is required.
 
-**“Bật change stream rồi scan database lúc nào cũng không mất/gấp đôi event.”** Không. Snapshot/stream handoff cần watermark và handling race.
+**"Enabling a change stream and scanning the database never loses or duplicates events."** No. Snapshot/stream handoffs need watermarks and race handling.
 
-**“Redis Pub/Sub PUBLISH trả về số subscribers nghĩa đã xử lý thành công.”** Không. Không có xử lý ACK/replay mặc định.
+**"Redis Pub/Sub PUBLISH returning the subscriber count means all subscribers succeeded."** No. There is no default processing ACK/replay.
 
-**“Đưa eventId vào JSON Pub/Sub tạo được replay.”** Không. Nếu không có nơi lưu lịch sử, eventId chỉ là dữ liệu trong message.
+**"Putting an eventId in Pub/Sub JSON creates replay."** No. Without history storage, `eventId` is just data inside the message.
 
-**“Redis Streams XADD tự bảo đảm chống mất event sau mọi failover.”** Không. Phụ thuộc persistence/replication và RPO.
+**"Redis Streams XADD automatically prevents event loss across all failovers."** No. It depends on persistence/replication and RPO.
 
-**“Redis Streams XACK xóa record khỏi stream.”** Không. XACK xác nhận trong consumer group, entry vẫn có thể còn cho tới trim/delete.
+**"Redis Streams XACK deletes the record from the stream."** No. `XACK` confirms within the consumer group; the entry remains until trimmed/deleted.
 
-**“Chỉ cần XREADGROUP với > là xử lý lại mọi pending.”** Không. Pending/reclaim cần giao thức riêng.
+**"Just using XREADGROUP with `>` reprocesses all pending entries."** No. Pending/reclaiming needs a separate protocol.
 
-**“Kafka commit offset nghĩa Elasticsearch đã ghi bền.”** Chỉ khi code đã liên kết đúng thứ tự/contract; bản thân commit offset không kiểm tra DB ngoài.
+**"Kafka commit offset means Elasticsearch durably wrote it."** Only if code tied the order/contract properly; committing an offset itself does not inspect external DBs.
 
-**“Kafka exactly-once tự bao trùm MongoDB/Redis/Neo4j.”** Không. Các bảo đảm có phạm vi; external side effects phải idempotent/reconcile.
+**"Kafka exactly-once automatically covers MongoDB/Redis/Neo4j."** No. Guarantees have scope; external side effects must be idempotent/reconciled.
 
-**“Mỗi Kafka consumer trong một group nhận đủ tất cả events.”** Không. Các consumers của cùng group chia work theo partitions.
+**"Every Kafka consumer in one group receives all events."** No. Consumers in the same group share work across partitions.
 
-**“Kafka bảo đảm toàn bộ events mọi partitions có thứ tự toàn cục.”** Không. Ordering có phạm vi partition.
+**"Kafka guarantees global order across all partitions."** No. Ordering is per-partition.
 
-**“Có aggregate revision rồi là event chắc chắn đến theo thứ tự.”** Không. Revision giúp **phát hiện/xử lý** out-of-order, không bắt transport truyền đúng thứ tự.
+**"Having an aggregate revision guarantees events arrive in order."** No. Revisions help **detect/handle** out-of-order events; they do not force the transport to deliver in order.
 
-**“Dùng timestamp làm version sẽ luôn giải quyết race.”** Không. Clock skew, resolution và thời điểm ghi/nhận có thể làm sai.
+**"Using timestamps as versions always resolves races."** No. Clock skew, resolution, and write/receipt timing can break it.
 
-**“Delete khỏi index rồi thì event cũ không bao giờ hồi sinh document.”** Không. Cần durable tombstone/watermark và cơ chế versioning phù hợp.
+**"Once deleted from the index, old events can never resurrect a document."** No. Durable tombstones/watermarks and proper versioning are required.
 
-**“Transactional outbox nghĩa broker publish cũng nằm trong transaction MongoDB.”** Không. Outbox chỉ atomic trong source; relay là bước sau commit.
+**"Transactional outbox means broker publish is also inside the MongoDB transaction."** No. Outbox is only atomic at the source; relaying happens post-commit.
 
-**“Relay không thể publish duplicate nếu có outbox.”** Sai. Crash sau broker ACK nhưng trước checkpoint có thể tạo duplicate.
+**"The relay cannot publish duplicates if an outbox is used."** False. Crashing after broker ACK but before checkpointing can produce duplicates.
 
-**“Một event bị đưa DLQ nghĩa nghiệp vụ đã được thực hiện.”** Không. DLQ chỉ giữ lỗi để can thiệp; tính đúng vẫn cần repair.
+**"An event sent to the DLQ means the business action was performed."** No. A DLQ merely holds errors for intervention; correctness still requires repair.
 
-**“Consumer lag bằng 0 tức search index đã đúng.”** Không. Có thể checkpoint sai, skip poison event hoặc apply stale version.
+**"Consumer lag equals 0 means the search index is right."** No. Premature checkpoints, skipped poison events, or stale versions may have been applied.
 
-**“Một lần đọc count bằng nhau chứng minh projection đúng.”** Không. Có thể có item thừa/thiếu bù nhau.
+**"Equal read counts prove the projection is right."** No. Missing and extra items can cancel each other out.
 
-**“Delete nguồn xóa luôn dữ liệu trong broker/snapshots.”** Không. Retention/xóa trên bản sao cần kế hoạch riêng.
+**"Source deletion also removes data in brokers/snapshots."** No. Retention/erasure on copies requires separate planning.
 
-**“SSE Last-Event-ID tự khôi phục được event Redis Pub/Sub đã mất.”** Không. Server phải có history tương ứng để replay.
+**"SSE Last-Event-ID automatically recovers lost Redis Pub/Sub events."** No. The server must keep corresponding history to replay.
 
-**“Chỉ cần nhiều consumer workers là sửa được mọi lag.”** Không. DB sink, hot partition, ordering, pool và rate limits có thể là nút thắt.
+**"Just adding more consumer workers fixes any lag."** No. Sink DBs, hot partitions, ordering, pools, and rate limits can be bottlenecks.
 
-## 27. Bài tập tình huống
+## 27. Scenario Exercises
 
-**Câu 1 — Phân loại.** Một service Java nghe MongoDB Change Stream để biết trường title thay đổi. Đây là CDC, domain event, durable broker hay ephemeral notification? Có thể thuộc nhiều loại không?
+**Q1 — Classification.** A Java service listens to a MongoDB Change Stream to detect title changes. Is this CDC, a domain event, a durable broker, or an ephemeral notification? Can it belong to multiple categories?
 
-**Câu 2 — Domain semantics.** MongoDB CDC trả bản ghi update status DRAFT → PUBLISHED. Vì sao không nên suy mọi update tương tự đều là CoursePublished domain event nếu chưa có hợp đồng nghiệp vụ?
+**Q2 — Domain semantics.** MongoDB CDC emits a record updating status DRAFT → PUBLISHED. Why shouldn't every similar update automatically be treated as a `CoursePublished` domain event without a business contract?
 
-**Câu 3 — Redis Pub/Sub offline.** Subscriber mất kết nối 15 phút, trong lúc đó producer PUBLISH 100 notifications. Sau khi kết nối lại có thể nhận 100 thông báo cũ không?
+**Q3 — Redis Pub/Sub offline.** A subscriber disconnects for 15 minutes while a producer PUBLISHes 100 notifications. After reconnecting, can it receive the 100 old notices?
 
-**Câu 4 — SSE Last-Event-ID.** Một WebSocket/SSE gateway chỉ forward Redis Pub/Sub nhưng frontend gửi Last-Event-ID khi reconnect. Nó có phát lại các events bị mất không?
+**Q4 — SSE Last-Event-ID.** A WebSocket/SSE gateway merely forwards Redis Pub/Sub, yet the frontend sends `Last-Event-ID` on reconnect. Will it replay lost events?
 
-**Câu 5 — Source snapshot.** Một index mới được tạo sau khi MongoDB đã có 10 triệu Course documents. Chỉ watch từ lúc index tạo có xây lại toàn bộ index được không?
+**Q5 — Source snapshot.** A new index is created after MongoDB already has 10 million Course documents. Can watching only from index creation rebuild the entire index?
 
-**Câu 6 — Oplog retention.** Indexer MongoDB down lâu hơn retention của log. ResumeAfter token cũ thất bại. Có nên bỏ token và bắt đầu tại hiện tại để pipeline xanh ngay không?
+**Q6 — Oplog retention.** A MongoDB indexer goes down longer than log retention. `resumeAfter` with the old token fails. Should you discard the token and start at current time so the pipeline turns green immediately?
 
-**Câu 7 — Full document lookup.** MongoDB UPDATE_LOOKUP của sự kiện update v18 trả document đã ở revision v19. Vì sao và consumer nên ghi version nào?
+**Q7 — Full document lookup.** MongoDB `UPDATE_LOOKUP` for update event v18 returns a document already at revision v19. Why, and which version should the consumer record?
 
-**Câu 8 — CDC vs event stream.** Một Debezium connector đọc log dữ liệu rồi publish các change records vào Kafka. Cơ chế nào là CDC, cơ chế nào là durable event stream?
+**Q8 — CDC vs. event stream.** A Debezium connector reads database logs and publishes change records to Kafka. Which mechanism is CDC, and which is the durable event stream?
 
-**Câu 9 — Kafka group.** Search và Analytics dùng cùng một consumer group. Analytics không thấy một số events mà Search thấy. Tại sao?
+**Q9 — Kafka group.** Search and Analytics share the same consumer group. Analytics misses some events that Search sees. Why?
 
-**Câu 10 — Kafka partition order.** Producer gửi Course v18 và v19 lên các partitions khác nhau vì key thay đổi. Có bảo đảm consumer luôn áp v18 trước v19 không?
+**Q10 — Kafka partition order.** A producer sends Course v18 and v19 to different partitions because the key changed. Is the consumer guaranteed to apply v18 before v19?
 
-**Câu 11 — Kafka offset.** Worker cập nhật search thành công, crash trước khi commitSync. Điều gì xảy ra sau restart và consumer cần tính chất gì?
+**Q11 — Kafka offset.** A worker updates search successfully and crashes before `commitSync`. What happens after restart and what property must the consumer have?
 
-**Câu 12 — Early commit.** Worker commit offset ngay sau poll nhưng chưa ghi search. Nó crash. Rủi ro?
+**Q12 — Early commit.** A worker commits its offset right after polling before writing to search. It crashes. What is the risk?
 
-**Câu 13 — Redis XACK.** Worker XREADGROUP, cập nhật search thành công và XACK. XACK có xóa stream entry không?
+**Q13 — Redis XACK.** A worker runs `XREADGROUP`, updates search successfully, and runs `XACK`. Does `XACK` delete the stream entry?
 
-**Câu 14 — Pending Redis entry.** Worker crash sau XREADGROUP nhưng trước XACK. Consumer mới chỉ dùng XREADGROUP với >. Có tự nhận lại pending đó không?
+**Q14 — Pending Redis entry.** A worker crashes after `XREADGROUP` but before `XACK`. A new consumer only calls `XREADGROUP` with `>`. Does it automatically receive that pending entry?
 
-**Câu 15 — Redis durability.** Ứng dụng dùng XADD cho events quan trọng nhưng Redis không có persistence phù hợp. XADD trả thành công có đủ kết luận mất điện không làm mất event?
+**Q15 — Redis durability.** An app uses `XADD` for critical events, yet Redis lacks proper persistence. Does `XADD` returning success suffice to conclude a power outage will not lose events?
 
-**Câu 16 — Dual write.** API cập nhật MongoDB rồi gửi Kafka. Crash giữa hai bước làm gì? Transactional outbox giúp như thế nào?
+**Q16 — Dual write.** An API updates MongoDB and then sends to Kafka. What does a crash between the two steps do? How does transactional outbox help?
 
-**Câu 17 — Relay duplicate.** Outbox relay gửi event lên broker thành công rồi crash trước khi đánh dấu SENT. Khi chạy lại điều gì có thể xảy ra?
+**Q17 — Relay duplicate.** An outbox relay publishes an event to the broker successfully and crashes before marking SENT. On restart, what can happen?
 
-**Câu 18 — Outbox transaction.** Developer insert outbox trước, commit, sau đó update Course ngoài transaction và update thất bại. Có đúng pattern không?
+**Q18 — Outbox transaction.** A developer inserts the outbox first, commits, then updates Course outside the transaction and the update fails. Is this the right pattern?
 
-**Câu 19 — Checkpoint.** Change stream consumer lưu resume token rồi mới cập nhật Elasticsearch. Process crash giữa hai lệnh. Rủi ro nào?
+**Q19 — Checkpoint.** A change stream consumer saves the resume token first and then updates Elasticsearch. The process crashes between the two commands. What is the risk?
 
-**Câu 20 — Parallel processing.** Consumer xử lý record offsets 100, 101, 102 song song. Offset 102 xong trước, 101 lỗi. Có nên checkpoint sau 102?
+**Q20 — Parallel processing.** A consumer processes record offsets 100, 101, 102 in parallel. Offset 102 finishes first; 101 errors. Should it checkpoint past 102?
 
-**Câu 21 — Revisions.** Course v18 rồi v19. Worker v19 ghi trước; worker v18 chạy chậm ghi sau. Dùng giải pháp nào bảo vệ trạng thái cuối?
+**Q21 — Revisions.** Course v18 then v19. Worker v19 writes first; slow worker v18 writes afterward. Which solution protects the final state?
 
-**Câu 22 — Delete.** v19 gỡ khóa học khỏi public index, sau đó replay v18 làm document hiện lại. Làm sao bảo vệ lâu dài?
+**Q22 — Delete.** v19 removes a course from the public index; later replaying v18 makes the document reappear. How do you protect long-term?
 
-**Câu 23 — Backfill race.** Snapshot job đọc v17, event consumer ghi v18, snapshot job đến muộn ghi v17. Cần gì?
+**Q23 — Backfill race.** A snapshot job reads v17, an event consumer writes v18, and the snapshot job arrives late to write v17. What is needed?
 
-**Câu 24 — Schema version.** Event schemaVersion=3 và aggregateRevision=100. Trường nào dùng kiểm tra decoder, trường nào dùng ordering business aggregate?
+**Q24 — Schema version.** An event has `schemaVersion=3` and `aggregateRevision=100`. Which field checks the decoder, and which orders the business aggregate?
 
-**Câu 25 — PII.** CDC connector publish nguyên MongoDB document chứa email và ghi chú nội bộ ra shared broker topic. Có nguy cơ gì và sửa thế nào?
+**Q25 — PII.** A CDC connector publishes the entire MongoDB document containing emails and internal notes to a shared broker topic. What are the risks and fixes?
 
-**Câu 26 — Cache invalidation.** Ứng dụng chấp nhận cache stale tối đa 30 giây và có TTL tương ứng, dùng Pub/Sub để invalidate sớm. Có thể phù hợp không?
+**Q26 — Cache invalidation.** An application tolerates up to 30 seconds of cache staleness with a matching TTL and uses Pub/Sub for early invalidation. Can this be appropriate?
 
-**Câu 27 — Authorization.** Course chuyển PRIVATE tại primary DB, search index trễ 5 giây. Endpoint download chỉ tin search hit. Đúng không?
+**Q27 — Authorization.** A Course switches to `PRIVATE` in the primary DB, while the search index lags by 5 seconds. The download endpoint trusts the search hit alone. Is this right?
 
-**Câu 28 — End-to-end lag.** Outbox relay publish trong 20 ms nhưng consumer search chờ 15 phút và refresh sau đó. SLO “publish latency dưới 100 ms” có chứng minh UI mới nhất không?
+**Q28 — End-to-end lag.** Outbox relay publishes in 20 ms, yet the search consumer waits 15 minutes and refreshes afterward. Does an SLO of "publish latency under 100 ms" prove the UI is up to date?
 
-**Câu 29 — DLQ.** Consumer đưa event mapping lỗi vào DLQ, ACK nguồn và tiếp tục. Tại sao không được đánh dấu projection đã đúng chỉ nhờ DLQ?
+**Q29 — DLQ.** A consumer moves a mapping-error event to the DLQ, ACKs the source, and continues. Why shouldn't the projection be marked correct just because of the DLQ?
 
-**Câu 30 — Recovery.** Kafka retention chỉ giữ 2 ngày nhưng consumer down 1 tuần. Hướng khôi phục khi không còn records cần đọc?
+**Q30 — Recovery.** Kafka retention only holds 2 days, yet a consumer is down for 1 week. What is the recovery path when the needed records are gone?
 
-**Câu 31 — Kafka exactly-once.** Hệ dùng Kafka transactions cho producer, consumer vẫn cập nhật Neo4j ngoài Kafka transaction. Có thể khẳng định chính xác một lần xuyên cả hai không?
+**Q31 — Kafka exactly-once.** A system uses Kafka transactions for producers, while the consumer still updates Neo4j outside Kafka transactions. Can you claim exactly-once across both?
 
-**Câu 32 — Redis Streams vs Pub/Sub.** Một nhóm cần nhiều consumers cùng nhóm chia công việc, ACK sau xử lý và recover worker crash. Redis nào phù hợp hơn và cần cấu hình gì?
+**Q32 — Redis Streams vs. Pub/Sub.** A team needs multiple consumers in a group sharing work, ACKing after processing, and recovering crashed workers. Which Redis feature fits better and what config is needed?
 
-**Câu 33 — Native change stream.** Hai consumers trực tiếp xem MongoDB change stream, mỗi bên có resume token. Làm thế nào tránh một consumer lag khiến mất khả năng resume?
+**Q33 — Native change stream.** Two consumers directly watch a MongoDB change stream, each with its own resume token. How do you avoid one lagging consumer losing resume capability?
 
-**Câu 34 — CDC polling.** Một job dùng updatedAt > lastSeen để đồng bộ nhưng source hard-delete record. Vì sao nó có thể bỏ sót thao tác xóa?
+**Q34 — CDC polling.** A job uses `updatedAt > lastSeen` to sync, yet the source hard-deletes a record. Why can it miss the delete operation?
 
-**Câu 35 — Consumer lag.** Dashboard cho biết consumer lag=0 nhưng search chứa dữ liệu sai revision. Những điều gì có thể đã xảy ra?
+**Q35 — Consumer lag.** The dashboard reports consumer lag=0, yet search contains wrong-revision data. What could have happened?
 
-**Câu 36 — Event ordering.** Vì sao eventId và timestamp không thể mặc định thay aggregateRevision hoặc source ordering key?
+**Q36 — Event ordering.** Why can't `eventId` and timestamps replace `aggregateRevision` or a source ordering key by default?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. MongoDB Change Streams là **native change-stream API** và có thể được dùng làm **nguồn CDC**; nó không tự là một broker lưu lịch sử vô hạn, và record không mặc định là domain event.
-2. CDC thấy **thao tác cập nhật ở storage**, có thể do migration, manual repair hoặc workflow khác; một domain event cần định nghĩa rõ ý nghĩa/nguyên nhân nghiệp vụ và commit boundary.
-3. **Không.** Pub/Sub thường chỉ gửi tới subscriber đang kết nối; không có log lịch sử để replay khi subscriber reconnect.
-4. **Không.** Last-Event-ID chỉ có ý nghĩa replay khi gateway/server có durable history theo ID; forward Pub/Sub đơn thuần không đủ.
-5. **Không.** Live change feed chỉ có thay đổi trong cửa sổ theo dõi; cần snapshot/backfill từ nguồn và catch-up changes đúng thuật toán.
-6. **Không nếu cần bảo đảm không mất.** Phát hiện gap, snapshot/rebuild/reconcile, catch up đúng watermark rồi mới báo pipeline healthy.
-7. UPDATE_LOOKUP có thể đọc **current state sau event**, không phải immutable snapshot v18. Cần xác định revision của document thực tế và dùng version-aware processing hoặc event payload/preimages phù hợp.
-8. **Debezium/log reader là CDC**, còn Kafka topic là kênh durable event stream theo cấu hình. CDC record và event log message có thể là cùng payload nhưng khác vai trò.
-9. Trong cùng group, partitions được **phân phối** cho các consumers. Dùng groups riêng để mỗi projection nhận toàn bộ topic theo retention/assignment.
-10. **Không.** Kafka ordering có phạm vi partition; chọn stable key cho aggregate và xử lý revision khi cần.
-11. Record có thể được phát lại; index writer phải **idempotent/version-aware** bằng business ID, eventId/revision.
-12. Offset vượt việc xử lý thực tế, crash có thể làm record **không được xử lý lại** theo group; rủi ro mất side effect.
-13. **Không.** XACK đánh dấu acknowledged trong group, entry còn ở stream tới khi trim/delete.
-14. **Không mặc định.** Pending cần xem qua PEL/reclaim, ví dụ XPENDING/XAUTOCLAIM theo Redis version/idle threshold.
-15. **Không.** Cần Redis persistence/replication/failover/ack config có RPO phù hợp; chỉ XADD trả lời không đủ bảo đảm mọi sự cố.
-16. Source đã commit nhưng event chưa publish, gây thiếu đồng bộ. **Outbox ghi thay đổi và event cùng source transaction**, relay sẽ phát sau commit.
-17. Event có thể publish **lặp lại**. Consumer cần dedup/idempotency thay vì giả định relay exactly-once.
-18. **Không.** Outbox và thay đổi nghiệp vụ phải nằm trong cùng transaction được source hỗ trợ; nếu không có event giả hoặc mất event.
-19. Checkpoint được lưu quá sớm; crash khiến event không được replay nhưng search chưa cập nhật. Đặt checkpoint sau success và dự phòng retry duplicate.
-20. **Không** nếu 101 chưa xong: checkpoint vượt nó tạo gap. Track contiguous progress theo partition/stream, xử lý partial failures.
-21. Dùng **aggregateRevision tăng đơn điệu**, conditional compare-and-set/external versioning và deterministic search ID. Event cũ không thắng revision mới.
-22. Dùng **durable delete watermark/tombstone**, source-state verification và replay/reindex protocol; không chỉ dựa version metadata tạm của search engine.
-23. Dùng version-aware snapshot writes và live catch-up với watermark; chỉ áp snapshot khi không mới hơn current revision.
-24. **schemaVersion** dùng chọn decoder/schema compatibility; **aggregateRevision** dùng version ordering trong một aggregate.
-25. Rủi ro phát tán PII qua broker, logs, DLQ và backups. Whitelist projection fields, mask/loại dữ liệu, TLS/ACL, retention/xóa theo policy.
-26. **Có thể.** Pub/Sub chỉ giúp refresh sớm, TTL/repair là cơ chế bảo vệ khi mất notification; xác nhận stale window thực sự đạt yêu cầu.
-27. **Không.** Search là projection eventual; download phải xác nhận quyền/trạng thái hiện hành ở source-of-truth hoặc một hệ quyền có bảo đảm phù hợp.
-28. **Không.** Publish latency đo T1/T2; người dùng nhìn thấy sau consumer apply và refresh T4. Đo end-to-end source-to-visible lag.
-29. DLQ giữ message lỗi để repair, **không áp projection**. Phải xử lý lại hoặc có cơ chế consistency/fail-safe trước khi đánh dấu đúng.
-30. Phải **rebuild từ source snapshot**, replay phần log còn nếu có, xử lý revision/delete và reconcile; không tự reset offset rồi giả không mất dữ liệu.
-31. **Không.** Kafka transactions chỉ bảo đảm trong phạm vi Kafka được cấu hình; Neo4j side effect ngoài transaction cần idempotency/operationId/reconciliation.
-32. **Redis Streams** phù hợp hơn: XREADGROUP/XACK/PEL/reclaim, nhưng cần persistence, retention, failover, bounded consumers và DLQ đúng cấu hình.
-33. Monitor lag/oldest event từng consumer, tăng oplog window nếu cần, hoặc xuất sang durable broker với retention và recovery/reconcile phù hợp. Resume token của mỗi consumer vẫn có giới hạn.
-34. Hard delete xóa bản ghi nên không còn row với updatedAt mới để polling nhìn thấy. Cần soft-delete/tombstone, CDC log hoặc delete feed có bảo đảm.
-35. Có thể commit/checkpoint trước apply, bỏ qua poison event, sai schema/mapping, mất event giữa snapshot/live, áp stale version hoặc delete bị hồi sinh; reconcile theo IDs/revisions/deletes.
-36. **eventId** nhận diện message; **timestamp** chịu clock skew và độ phân giải. AggregateRevision/log position có hợp đồng thứ tự rõ hơn theo đúng phạm vi.
+1. MongoDB Change Streams is a **native change-stream API** and can be used as a **CDC source**; it is not an infinitely retained broker itself, and records are not domain events by default.
+2. CDC sees a **storage update operation**, which could stem from a migration, manual repair, or another workflow; a domain event requires clearly defined business meaning/cause and commit boundaries.
+3. **No.** Pub/Sub usually sends only to connected subscribers; there is no historical log to replay when a subscriber reconnects.
+4. **No.** `Last-Event-ID` only enables replay when the gateway/server keeps durable history by ID; merely forwarding Pub/Sub is not enough.
+5. **No.** A live change feed only holds changes within its watch window; you need a source snapshot/backfill and properly sequenced catch-up changes.
+6. **No if zero-loss is required.** Detect the gap, snapshot/rebuild/reconcile, catch up to the right watermark, and only then mark the pipeline healthy.
+7. `UPDATE_LOOKUP` can read the **current state after the event**, not an immutable v18 snapshot. Identify the actual document's revision and use version-aware processing or proper event payloads/pre-images.
+8. **Debezium/log reader is CDC**, while the Kafka topic is the configured durable event stream channel. The CDC record and event log message may carry the same payload yet play different roles.
+9. Within the same group, partitions are **distributed** among consumers. Use separate groups so each projection receives the whole topic per retention/assignment.
+10. **No.** Kafka ordering is per-partition; pick a stable key per aggregate and handle revisions when needed.
+11. The record may be replayed; the index writer must be **idempotent/version-aware** using business ID, `eventId`/revision.
+12. The offset overtakes actual processing; a crash can prevent the record from **being reprocessed** by the group, risking lost side effects.
+13. **No.** `XACK` marks acknowledged in the group; the entry stays in the stream until trimmed/deleted.
+14. **Not by default.** Pending items must be inspected via PEL/reclaim, e.g., `XPENDING`/`XAUTOCLAIM` per Redis version/idle threshold.
+15. **No.** Redis persistence/replication/failover/ack configs with suitable RPO are required; `XADD` replying alone is insufficient against all failures.
+16. The source committed yet the event was not published, causing desync. **Outbox writes the change and event in the same source transaction**, and the relay publishes post-commit.
+17. The event may be published **again**. Consumers need dedup/idempotency rather than assuming an exactly-once relay.
+18. **No.** Outbox and business change must be inside the same source-supported transaction; otherwise phantom events or lost events occur.
+19. The checkpoint was saved too early; a crash prevents event replay while search remains un-updated. Place checkpoints after success and prepare for duplicate retries.
+20. **No** if 101 is unfinished: checkpointing past it creates a gap. Track contiguous progress per partition/stream and handle partial failures.
+21. Use a monotonically increasing **`aggregateRevision`**, conditional compare-and-set/external versioning, and deterministic search IDs. Older events cannot beat newer revisions.
+22. Use **durable delete watermarks/tombstones**, source-state verification, and replay/reindex protocols; do not rely solely on temporary search-engine version metadata.
+23. Use version-aware snapshot writes and live catch-up with watermarks; apply snapshots only if not older than the current revision.
+24. **`schemaVersion`** selects decoder/schema compatibility; **`aggregateRevision`** orders changes within an aggregate.
+25. Risk of leaking PII across brokers, logs, DLQs, and backups. Whitelist projection fields, mask/strip data, use TLS/ACL, and enforce retention/deletion policies.
+26. **Possibly.** Pub/Sub only accelerates refreshes while TTL/repair protects against lost notifications; verify the actual stale window meets requirements.
+27. **No.** Search is an eventual projection; downloads must verify current permissions/state at the source of truth or an access system with fitting guarantees.
+28. **No.** Publish latency measures T1/T2; users see data after consumer apply and refresh T4. Measure end-to-end source-to-visible lag.
+29. The DLQ holds failing messages for repair; **it does not apply the projection**. Reprocess or enforce consistency/fail-safe handling before marking correct.
+30. Must **rebuild from a source snapshot**, replay any remaining log if available, handle revisions/deletes, and reconcile; do not reset offsets and pretend no data was lost.
+31. **No.** Kafka transactions guarantee only within configured Kafka scope; Neo4j side effects outside the transaction need idempotency/`operationId`/reconciliation.
+32. **Redis Streams** fits better: `XREADGROUP`/`XACK`/PEL/reclaim, provided persistence, retention, failover, bounded consumers, and DLQs are configured properly.
+33. Monitor lag/oldest event per consumer, enlarge the oplog window if needed, or export to a durable broker with appropriate retention and recovery/reconcile. Each consumer's resume token still has limits.
+34. Hard deletes remove records, leaving no row with a newer `updatedAt` for polling to see. You need soft-delete/tombstones, CDC logs, or a guaranteed delete feed.
+35. Commits/checkpoints may have happened before apply, poison events skipped, schema/mapping wrong, events lost between snapshot/live, stale versions applied, or deletes resurrected; reconcile by IDs/revisions/deletes.
+36. **`eventId`** identifies a message; **timestamps** suffer clock skew and resolution limits. `aggregateRevision`/log positions provide clearer ordering contracts within their scope.
 
-## Ghi nhớ
+## Takeaways
 
-**Change stream, CDC, event stream và thông báo không lưu bền mô tả những tầng và bảo đảm khác nhau.** Change stream là cách quan sát thay đổi từ database; CDC là kỹ thuật bắt thay đổi đã commit; durable event stream là kênh lưu giữ records với retention/checkpoint/replay; Redis Pub/Sub là ví dụ thông báo tức thời có thể mất khi subscriber offline. Trong ứng dụng Java kết hợp MongoDB, Redis, Cassandra, Neo4j và search index, hãy xác định trước **source-of-truth, điểm commit, mức mất dữ liệu cho phép, khả năng replay, event identity/version và thời gian recovery**. Với cập nhật quan trọng, thường cần **outbox hoặc CDC có checkpoint, durable transport khi phù hợp, idempotent/version-aware consumers, snapshot + catch-up, delete tombstones và reconciliation**. Cuối cùng, đo **source-to-visible lag**, phân quyền event/tenant và kiểm thử crash/reconnect/replay thay vì kết luận thành công chỉ vì publisher hay consumer đã nhận một message.
+**Change streams, CDC, event streams, and ephemeral notifications describe different layers and guarantees.** A change stream is a way to observe changes from a database; CDC is a technique for capturing committed changes; a durable event stream is a channel retaining records with retention/checkpoints/replay; Redis Pub/Sub is an example of ephemeral notifications that can be lost when subscribers are offline. In a Java application combining MongoDB, Redis, Cassandra, Neo4j, and a search index, identify upfront the **source of truth, commit points, acceptable data loss, replay capability, event identity/version, and recovery time**. For critical updates, you typically need **outbox or checkpointed CDC, durable transport where appropriate, idempotent/version-aware consumers, snapshot + catch-up, delete tombstones, and reconciliation**. Finally, measure **source-to-visible lag**, enforce event/tenant permissions, and test crashes/reconnects/replays instead of declaring success just because a publisher or consumer received a message.

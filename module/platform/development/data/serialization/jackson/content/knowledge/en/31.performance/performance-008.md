@@ -1,14 +1,14 @@
-# Đánh giá module tăng tốc theo dòng phiên bản và môi trường Java
+# Evaluating Accelerator Modules by Version Train and Java Environment
 
-Jackson Databind phải thực hiện nhiều bước khi chuyển đổi object: introspect kiểu, tìm property, tạo serializer/deserializer, đọc hoặc ghi token và truy cập getter, setter, field hay constructor. Với ứng dụng xử lý nhiều JSON, chi phí truy cập property có thể trở thành một phần đáng kể của CPU. Jackson có các module bổ sung như Afterburner và Blackbird để tối ưu một số đường truy cập này.
+Jackson Databind executes several steps when converting objects: introspecting types, discovering properties, building serializers/deserializers, reading or writing tokens, and accessing getters, setters, fields, or constructors. In applications processing heavy JSON volume, property-access cost can become a noticeable portion of CPU time. Jackson offers add-on modules such as Afterburner and Blackbird to optimize some of these access paths.
 
-Tuy nhiên, không có module tăng tốc nào luôn nhanh hơn trong mọi ứng dụng. Kết quả phụ thuộc phiên bản Jackson, phiên bản Java, JIT, kiến trúc CPU, kiểu model, cấu trúc payload, tỷ lệ serialize/deserialze và cấu hình mapper. Một module có thể cải thiện throughput trên JDK này nhưng không tạo khác biệt trên JDK khác; một tối ưu có thể không phù hợp với native image, JPMS hoặc model dùng nhiều reflection/custom serializer.
+However, no accelerator module is guaranteed faster in every application. Results depend on Jackson version, Java version, JIT, CPU architecture, model types, payload structure, serialize/deserialize ratio, and mapper configuration. A module may boost throughput on one JDK while making no difference on another; an optimization may be unsuitable for native image, JPMS, or models relying heavily on custom reflection/serializers.
 
-Vì vậy, đánh giá module tăng tốc cần kết hợp ba việc: hiểu cơ chế và giới hạn tương thích của module, benchmark trên đúng dòng Jackson/JDK sẽ triển khai, và xác nhận kết quả chuyển đổi vẫn đúng với JSON contract của ứng dụng. Không chọn module chỉ dựa trên một con số benchmark tổng quát hoặc một bài viết cũ.
+Therefore, evaluating an accelerator module requires three steps: understanding the module's mechanism and compatibility limits, benchmarking on the exact Jackson/JDK train you will deploy, and verifying that conversion results remain faithful to your application's JSON contract. Do not pick a module solely from a generic benchmark figure or an old blog post.
 
-## 1. Jackson tiêu tốn thời gian ở những bước nào?
+## 1. Where Does Jackson Spend Time?
 
-Một lần deserialize thường đi qua các bước:
+A deserialization typically traverses these steps:
 
 ```text
 JSON bytes / InputStream
@@ -17,28 +17,28 @@ JSON bytes / InputStream
 Jackson Core parser
         |
         v
-Databind tìm deserializer cho target type
+Databind resolves deserializer for target type
         |
         v
-Đọc token và chuyển kiểu dữ liệu
+Read tokens and convert data types
         |
         v
-Truy cập constructor / setter / field
+Access constructor / setter / field
         |
         v
 Java object
 ```
 
-Serialize đi theo chiều ngược lại:
+Serialization goes in the reverse direction:
 
 ```text
 Java object
      |
      v
-Databind tìm serializer
+Databind resolves serializer
      |
      v
-Đọc getter / field / property accessor
+Read getter / field / property accessor
      |
      v
 Jackson Core generator
@@ -47,33 +47,33 @@ Jackson Core generator
 JSON bytes / OutputStream
 ```
 
-Trong ứng dụng thực tế, thời gian có thể đến từ nhiều nơi:
+In real applications, time can come from several places:
 
-- Parse và generate token ở Jackson Core.
-- Introspection, xây dựng và cache serializer/deserializer.
-- Gọi getter, setter, field accessor và constructor.
-- Chuyển đổi date/time, enum, number, polymorphic type hoặc custom value.
-- Cấp phát object, collection, buffer và chuỗi.
-- I/O, compression, network, logging và xử lý nghiệp vụ xung quanh.
+- Parsing and generating tokens in Jackson Core.
+- Introspecting, building, and caching serializers/deserializers.
+- Calling getters, setters, field accessors, and constructors.
+- Converting date/time, enums, numbers, polymorphic types, or custom values.
+- Allocating objects, collections, buffers, and strings.
+- Surrounding I/O, compression, network, logging, and business logic.
 
-Afterburner và Blackbird tập trung chủ yếu vào tối ưu một số thao tác truy cập property/creator trong Databind. Chúng không loại bỏ chi phí đọc toàn bộ bytes, network, compression, allocation của object graph hoặc business logic. Nếu ứng dụng mất phần lớn thời gian ở I/O hay database, module tăng tốc property access có thể tạo ra khác biệt rất nhỏ ở end-to-end latency.
+Afterburner and Blackbird focus primarily on optimizing certain property/creator access operations in Databind. They do not eliminate reading raw bytes, networking, compression, object-graph allocation, or business logic. If an application spends most of its time in I/O or the database, a property-access accelerator module may make very little difference to end-to-end latency.
 
-## 2. Các module tăng tốc thường gặp
+## 2. Common Accelerator Modules
 
-Hai module thường được nhắc đến trong Jackson 2.x là:
+Two commonly mentioned modules in Jackson 2.x are:
 
-| Module | Cơ chế khái quát | Mục tiêu |
+| Module | General Mechanism | Goal |
 |---|---|---|
-| `jackson-module-afterburner` | Tạo bytecode/accessor tối ưu cho một số thao tác property | Giảm chi phí gọi getter/setter/field và một số đường binding |
-| `jackson-module-blackbird` | Dùng MethodHandle và cơ chế liên kết của JVM để tối ưu một số accessor | Tối ưu property access trên các JVM hiện đại, đặc biệt từ Java 9 trở lên |
+| `jackson-module-afterburner` | Generates optimized bytecode/accessors for certain property operations | Reduce getter/setter/field call overhead and some binding paths |
+| `jackson-module-blackbird` | Uses `MethodHandle` and JVM linkage mechanisms to optimize certain accessors | Optimize property access on modern JVMs, especially Java 9 and later |
 
-Đây là các mô tả cơ chế ở mức khái quát. Chi tiết implementation, phạm vi tối ưu, hỗ trợ kiểu model và trạng thái bảo trì phải được xác nhận trong tài liệu của đúng module version đang dùng.
+These are high-level descriptions. Implementation details, optimization scope, supported model types, and maintenance status must be confirmed in the documentation for the exact module version in use.
 
 ### 2.1. Afterburner
 
-Afterburner là module Jackson lâu đời, được thiết kế để tăng tốc Databind bằng cách tạo bytecode truy cập trực tiếp hơn vào property thay vì đi qua một số đường reflection thông thường.
+Afterburner is a long-standing Jackson module designed to speed up Databind by generating bytecode for more direct property access rather than going through some standard reflection paths.
 
-Đăng ký trong Jackson 2.x:
+Registering in Jackson 2.x:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -83,15 +83,15 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new AfterburnerModule());
 ```
 
-Afterburner có thể hữu ích với model bean có nhiều getter/setter và đường binding tương thích với module. Tuy nhiên, bytecode generation và quyền truy cập member chịu ảnh hưởng bởi class loader, visibility và hệ thống module của JVM. Với class nằm trong named module hoặc package không mở cho truy cập phản chiếu/bytecode cần thiết, module có thể không tối ưu được một số property hoặc phát sinh cảnh báo/lỗi truy cập tùy cấu hình.
+Afterburner can help bean models with many getters/setters and module-compatible binding paths. However, bytecode generation and member access are affected by class loaders, visibility, and the JVM module system. For classes inside named modules or packages not opened for required reflective/bytecode access, the module may fail to optimize certain properties or raise access warnings/errors depending on configuration.
 
-Không nên mặc định rằng thêm `--add-opens` rộng cho toàn bộ ứng dụng là cách xử lý đúng. Trước hết hãy kiểm tra lỗi cụ thể, member nào cần truy cập và tài liệu của module. Mở package chỉ nên là quyết định có phạm vi hẹp, được đánh giá theo chính sách bảo mật và runtime.
+Do not assume adding broad `--add-opens` flags across the entire application is the right fix. First inspect the exact error, which members need access, and the module's documentation. Opening packages should only be a narrow decision evaluated against security and runtime policies.
 
 ### 2.2. Blackbird
 
-Blackbird là module tối ưu Databind được giới thiệu trong dòng Jackson 2.x hiện đại (từ 2.12). Module sử dụng MethodHandle và cơ chế liên kết của JVM để tăng tốc một số đường truy cập property. Nó được thiết kế cho Java 9 trở lên và thường là ứng viên cần benchmark trên các runtime Java hiện đại.
+Blackbird is a Databind optimization module introduced in modern Jackson 2.x releases (since 2.12). The module uses `MethodHandle` and JVM linkage mechanisms to accelerate certain property-access paths. It is designed for Java 9 and later and is typically the candidate to benchmark on modern Java runtimes.
 
-Đăng ký:
+Registration:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -101,25 +101,25 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(new BlackbirdModule());
 ```
 
-Blackbird không phải một nút “tăng tốc mọi thứ”. Lợi ích phụ thuộc model, JDK, JIT và phần công việc thực sự nằm ở property access. Một số đường binding đặc biệt hoặc custom serializer/deserializer có thể không được tối ưu theo cách giống bean property thông thường.
+Blackbird is not a "make everything faster" switch. Benefits depend on models, JDK, JIT, and how much work actually lies in property access. Specialized binding paths or custom serializers/deserializers may not be optimized the same way as standard bean properties.
 
-### 2.3. Không coi Afterburner và Blackbird là hai module bắt buộc phải đăng ký cùng nhau
+### 2.3. Do Not Treat Afterburner and Blackbird as Two Modules to Register Together
 
-Hai module giải quyết vùng tối ưu gần nhau. Không nên đăng ký cả hai trên cùng mapper rồi kết luận module nào nhanh hơn hoặc mong chúng cộng dồn hiệu năng. Module có thể cùng tác động đến accessor construction và serializer/deserializer caching; thứ tự đăng ký và implementation version có thể ảnh hưởng hành vi.
+Both modules address overlapping optimization areas. Do not register both on the same mapper and then try to deduce which is faster or expect their speedups to stack. Both modules can affect accessor construction and serializer/deserializer caching; registration order and implementation version may alter behavior.
 
-Để so sánh công bằng, tạo ba mapper độc lập:
+For a fair comparison, build three independent mappers:
 
-1. Baseline: không có module tăng tốc.
-2. Afterburner: chỉ đăng ký Afterburner.
-3. Blackbird: chỉ đăng ký Blackbird (trên JDK được module hỗ trợ).
+1. Baseline: no accelerator module.
+2. Afterburner: only Afterburner registered.
+3. Blackbird: only Blackbird registered (on a supported JDK).
 
-Chỉ thử kết hợp module nếu tài liệu của version đang dùng xác nhận trường hợp đó được hỗ trợ và ứng dụng có nhu cầu cụ thể. Khi benchmark, không dùng kết quả của mapper đăng ký cả hai làm đại diện cho từng module riêng lẻ.
+Only test combining modules if your version's documentation confirms that case is supported and your application has a specific need. When benchmarking, never treat a mapper with both registered as representative of either module individually.
 
-## 3. Đọc đúng dòng phiên bản Jackson trước khi chọn module
+## 3. Check the Exact Jackson Release Train Before Choosing a Module
 
-Jackson gồm nhiều artifact có liên quan: `jackson-core`, `jackson-databind`, `jackson-annotations` và các module mở rộng. Module tăng tốc cần tương thích với dòng release của các thành phần Databind mà ứng dụng đang chạy.
+Jackson comprises multiple related artifacts: `jackson-core`, `jackson-databind`, `jackson-annotations`, and extension modules. An accelerator module must match the release train of the Databind components the application runs.
 
-Với Jackson 2.x, nên quản lý version bằng Jackson BOM:
+For Jackson 2.x, manage versions via the Jackson BOM:
 
 ```xml
 <dependencyManagement>
@@ -146,140 +146,140 @@ Với Jackson 2.x, nên quản lý version bằng Jackson BOM:
 </dependencies>
 ```
 
-Nếu thử Afterburner, thay artifact tương ứng hoặc tạo profile riêng. Không ghim một module vào version khác release train với Databind chỉ vì Maven vẫn giải quyết được dependency.
+When testing Afterburner, swap in the corresponding artifact or create a separate profile. Do not pin a module to a different release train from Databind simply because Maven resolves the dependency.
 
-### 3.1. Kiểm tra dependency thực tế, không chỉ nhìn file build
+### 3.1. Verify the Actual Resolved Dependencies, Not Just the Build File
 
-Version trong `pom.xml` hoặc `build.gradle` có thể bị dependency bắc cầu, dependency constraints hoặc platform BOM ghi đè. Trước khi benchmark, xác nhận runtime classpath:
+Versions in `pom.xml` or `build.gradle` can be overridden by transitive dependencies, dependency constraints, or platform BOMs. Before benchmarking, verify the runtime classpath:
 
 ```bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency jackson-module-blackbird --configuration runtimeClasspath
 ```
 
-Ghi lại version của:
+Record the versions of:
 
 - `jackson-core`.
 - `jackson-databind`.
 - `jackson-annotations`.
-- Module tăng tốc đang thử.
-- Các module khác như Java Time, Kotlin, XML, CBOR hoặc YAML nếu chúng tham gia workload.
+- The accelerator module under test.
+- Other modules such as Java Time, Kotlin, XML, CBOR, or YAML if they participate in the workload.
 
-Nếu các artifact Jackson lệch version, kết quả benchmark có thể phản ánh vấn đề dependency hoặc hành vi không được hỗ trợ thay vì hiệu năng module. Cũng cần kiểm tra không có hai version cùng xuất hiện trên classpath.
+If Jackson artifacts have mismatched versions, benchmark results may reflect dependency issues or unsupported behavior rather than module performance. Also verify two versions do not appear simultaneously on the classpath.
 
-### 3.2. Dòng Jackson 2.x và 3.x là hai ranh giới tương thích riêng
+### 3.2. Jackson 2.x and 3.x Are Separate Compatibility Boundaries
 
-Không giả định một module build cho Jackson 2.x sẽ dùng nguyên dependency, package hoặc API trên Jackson 3.x. Major version có thể thay đổi baseline Java, namespace package, artifact coordinates, module availability và API builder.
+Do not assume a module built for Jackson 2.x keeps identical dependencies, packages, or APIs on Jackson 3.x. A major version can change Java baselines, package namespaces, artifact coordinates, module availability, and builder APIs.
 
-Khi chuyển sang Jackson 3.x:
+When moving to Jackson 3.x:
 
-- Dùng BOM và hướng dẫn migration của đúng major version.
-- Xác nhận module tăng tốc có artifact tương ứng và được duy trì cho dòng đó.
-- Kiểm tra package import và API đăng ký module theo tài liệu version.
-- Chạy lại toàn bộ benchmark trên JDK baseline của ứng dụng.
-- Chạy correctness tests với model thật, đặc biệt custom serializer/deserializer và polymorphic binding.
+- Use the BOM and migration guide for the exact major version.
+- Confirm the accelerator module has a corresponding artifact and is maintained for that line.
+- Verify package imports and module-registration APIs against version documentation.
+- Re-run all benchmarks on the application's JDK baseline.
+- Run correctness tests with real models, especially custom serializers/deserializers and polymorphic binding.
 
-Không copy nguyên ví dụ `com.fasterxml.jackson...` của Jackson 2.x sang major version mới mà không kiểm tra tài liệu. Tên module giống nhau không bảo đảm binary compatibility.
+Do not copy `com.fasterxml.jackson...` examples from Jackson 2.x verbatim into a new major version without checking the docs. Identical module names do not guarantee binary compatibility.
 
-## 4. Ma trận đánh giá theo môi trường Java
+## 4. Evaluation Matrix by Java Environment
 
-Khả năng dùng và hiệu quả của module phụ thuộc JDK. Một ma trận khởi đầu có thể như sau:
+Module usability and effectiveness depend on the JDK. An initial matrix can look like:
 
-| Môi trường | Ứng viên cần xem xét | Điểm cần kiểm tra |
+| Environment | Candidates to Consider | Points to Verify |
 |---|---|---|
-| Java 8 với Jackson 2.x | Baseline và Afterburner nếu module/version hỗ trợ | Blackbird yêu cầu Java 9+; kiểm tra bytecode/access behavior và kết quả thực tế |
-| Java 11 với Jackson 2.x | Baseline, Afterburner, Blackbird | MethodHandle behavior, JPMS access, warmup và throughput |
-| Java 17/21 với Jackson 2.x | Baseline, Blackbird và Afterburner như một đối chứng | Strong encapsulation, class loader, cảnh báo truy cập và hiệu năng JIT |
-| Java 17+ với Jackson 3.x | Baseline và module được hỗ trợ trong release train 3.x | API/package/artifact thay đổi và baseline runtime mới |
-| GraalVM Native Image | Baseline native và module chỉ khi có hỗ trợ rõ ràng | Runtime code generation, reflection metadata, build-time analysis và binary size |
-| Container/Serverless | Các cấu hình thực sự triển khai | CPU quota, cold start, memory limit và concurrency |
+| Java 8 with Jackson 2.x | Baseline, and Afterburner if supported by module/version | Blackbird requires Java 9+; verify bytecode/access behavior and real results |
+| Java 11 with Jackson 2.x | Baseline, Afterburner, Blackbird | `MethodHandle` behavior, JPMS access, warmup, and throughput |
+| Java 17/21 with Jackson 2.x | Baseline, Blackbird, and Afterburner as a control | Strong encapsulation, class loaders, access warnings, and JIT performance |
+| Java 17+ with Jackson 3.x | Baseline and modules supported in the 3.x release train | API/package/artifact changes and new runtime baseline |
+| GraalVM Native Image | Native baseline, and a module only with explicit support | Runtime code generation, reflection metadata, build-time analysis, and binary size |
+| Container/Serverless | Configurations actually deployed | CPU quota, cold start, memory limit, and concurrency |
 
-Đây là ma trận lựa chọn để thử nghiệm, không phải tuyên bố mọi tổ hợp đều được module hỗ trợ. Trước khi thêm dependency, kiểm tra README/Javadoc/release notes của artifact đúng version và chạy thử trên JDK đích.
+This is an experimental selection matrix, not a claim that every combination is supported by every module. Before adding dependencies, check the README/Javadoc/release notes of the exact artifact version and test on the target JDK.
 
 ### 4.1. Java 8
 
-Blackbird được thiết kế cho Java 9 trở lên nên không phải lựa chọn cho runtime Java 8. Với ứng dụng còn ở Java 8, có thể benchmark Afterburner nếu phiên bản Jackson và module đang dùng hỗ trợ tổ hợp đó.
+Blackbird is designed for Java 9 and later, so it is not an option on Java 8 runtimes. For applications still on Java 8, you can benchmark Afterburner if the Jackson and module versions in use support that combination.
 
-Đừng nâng module riêng lẻ vượt khỏi mức tương thích với Jackson/JDK của ứng dụng. Nếu ứng dụng vẫn cần Java 8 vì một dependency hoặc nền tảng cũ, baseline có thể là lựa chọn ổn định hơn một module tối ưu ít mang lại lợi ích.
+Do not upgrade a standalone module past compatibility with the application's Jackson/JDK versions. If an application remains on Java 8 due to a legacy dependency or platform, the baseline may be a safer choice than an optimization module offering little gain.
 
-### 4.2. Java 11, 17 và các runtime mới hơn
+### 4.2. Java 11, 17, and Newer Runtimes
 
-Trên Java 9+, module system (JPMS) và thay đổi về encapsulation có thể ảnh hưởng đến cách thư viện truy cập member. Blackbird dùng MethodHandle và cơ chế JVM hiện đại; Afterburner dùng bytecode generation. Không thể kết luận chỉ từ tên JDK rằng module nào luôn nhanh hơn.
+On Java 9+, the module system (JPMS) and encapsulation changes can affect how libraries access members. Blackbird uses `MethodHandle` and modern JVM mechanisms; Afterburner uses bytecode generation. You cannot deduce from the JDK version alone which module is always faster.
 
-Benchmark phải chạy trên đúng vendor, version và flags của JVM production. Ví dụ Java 17 HotSpot với G1 có thể cho kết quả khác Java 21 với ZGC hoặc một build JVM khác. Cũng cần quan sát warning/error về reflective access và package access, không bỏ qua chỉ vì benchmark vẫn chạy.
+Benchmarks must run on the exact vendor, version, and flags of the production JVM. For instance, Java 17 HotSpot with G1 can behave differently from Java 21 with ZGC or another JVM build. Watch for reflective-access and package-access warnings/errors as well, rather than ignoring them simply because the benchmark runs.
 
-### 4.3. GraalVM Native Image và môi trường AOT
+### 4.3. GraalVM Native Image and AOT Environments
 
-Module dựa trên runtime bytecode generation hoặc reflection động có thể không phù hợp với native image nếu không được hỗ trợ hoặc không có metadata cần thiết. Native image có mô hình build-time reachability khác JVM JIT thông thường.
+Modules relying on runtime bytecode generation or dynamic reflection may be unsuitable for native image unless explicitly supported or accompanied by required metadata. Native image has a build-time reachability model distinct from standard JVM JIT.
 
-Nếu ứng dụng build native:
+If the application builds natively:
 
-- Kiểm tra tài liệu module về Native Image support.
-- Build và chạy native executable thật; benchmark JVM mode không thay thế được.
-- Kiểm tra reflection/configuration metadata và dynamic class generation.
-- Đo startup time, binary size, memory footprint và throughput riêng.
-- So sánh baseline không module với module trong chính native executable.
+- Check module documentation for Native Image support.
+- Build and run the actual native executable; JVM-mode benchmarks are no substitute.
+- Check reflection/configuration metadata and dynamic class generation.
+- Measure startup time, binary size, memory footprint, and throughput separately.
+- Compare the module-free baseline against the module inside the native executable itself.
 
-Không thêm module tăng tốc chỉ vì nó cải thiện benchmark trên HotSpot. Nếu native build không hỗ trợ hoặc cần cấu hình phức tạp không đáng giá, baseline có thể phù hợp hơn.
+Do not add an accelerator module solely because it speeds up a HotSpot benchmark. If native builds lack support or demand disproportionate configuration complexity, the baseline may be better.
 
-## 5. Vì sao cùng module cho kết quả khác nhau giữa JDK?
+## 5. Why Does the Same Module Yield Different Results Across JDKs?
 
-JVM có thể tối ưu method call, inline getter/setter, compile hot code và quản lý allocation khác nhau theo version, vendor, flags và workload. Một đường truy cập đã được JIT tối ưu tốt có thể khiến lợi ích của module nhỏ hơn dự kiến.
+JVMs optimize method calls, inline getters/setters, compile hot code, and manage allocations differently across versions, vendors, flags, and workloads. An access path already well-optimized by the JIT can leave smaller room for module gains.
 
-Các yếu tố quan trọng:
+Key factors:
 
-- **JIT warmup:** code chưa được compile tối ưu ở những vòng đầu.
-- **Method inlining:** getter đơn giản có thể được JVM inline.
-- **MethodHandle optimization:** hiệu quả phụ thuộc cách JVM liên kết và tối ưu handle.
-- **Class loading:** module sinh class hoặc tạo accessor có thể làm tăng chi phí startup.
-- **JPMS:** quyền truy cập package/member có thể khác giữa classpath và module path.
-- **GC và allocation:** module giảm một số chi phí call không đồng nghĩa giảm số object được tạo.
-- **CPU architecture:** x86-64 và ARM64 có thể có profile và hiệu năng khác.
-- **Container limits:** CPU quota và throttling có thể làm kết quả dao động.
+- **JIT warmup:** code is not yet optimally compiled during early iterations.
+- **Method inlining:** simple getters may be inlined by the JVM.
+- **`MethodHandle` optimization:** gains depend on how the JVM links and optimizes handles.
+- **Class loading:** modules generating classes or accessors can add startup overhead.
+- **JPMS:** package/member access rules can differ between classpath and module path.
+- **GC and allocation:** reducing call overhead does not necessarily reduce created objects.
+- **CPU architecture:** x86-64 and ARM64 can exhibit different profiles and performance.
+- **Container limits:** CPU quotas and throttling can cause fluctuating results.
 
-Vì vậy, hãy benchmark cùng JDK vendor/version và cùng runtime flags với production. Không lấy kết quả từ máy laptop làm kết luận cuối cùng cho container chạy trên ARM hoặc CPU quota thấp.
+Therefore, benchmark with the exact production JDK vendor/version and runtime flags. Never treat laptop measurements as final conclusions for containers running on ARM or low CPU quotas.
 
-## 6. Xác định workload trước khi benchmark
+## 6. Characterize Your Workload Before Benchmarking
 
-Trước khi chọn module, cần hiểu ứng dụng thực sự làm gì với Jackson. Không benchmark một POJO nhỏ rồi suy ra toàn bộ hệ thống sẽ nhanh hơn.
+Before picking a module, understand what your application actually does with Jackson. Never benchmark a tiny POJO and assume the whole system will speed up.
 
-Thu thập các đặc điểm:
+Collect characteristics:
 
-- Tỷ lệ deserialize/serialize, ví dụ 80% read và 20% write.
-- Payload trung bình và p95/p99 theo bytes.
-- Số lượng property và kiểu dữ liệu.
-- Tỷ lệ collection, nested object và polymorphic type.
-- Số model mutable bean, record, immutable constructor và Kotlin data class.
-- Tỷ lệ custom serializer/deserializer.
-- Số lần dùng annotation, mix-in, views và naming strategy.
-- Mapper có được chia sẻ hay tạo mới thường xuyên.
-- Throughput và latency hiện tại.
-- Phần CPU thực tế dành cho Jackson theo profiler.
+- Deserialize/serialize ratio, e.g., 80% read and 20% write.
+- Average and p95/p99 payload size in bytes.
+- Property count and data types.
+- Proportion of collections, nested objects, and polymorphic types.
+- Counts of mutable beans, records, immutable constructors, and Kotlin data classes.
+- Proportion of custom serializers/deserializers.
+- Usage of annotations, mix-ins, views, and naming strategies.
+- Whether the mapper is shared or recreated frequently.
+- Current throughput and latency.
+- Actual CPU percentage spent inside Jackson according to a profiler.
 
-Nếu ứng dụng bị giới hạn bởi network, database hoặc compression, tối ưu getter/setter có thể không thay đổi đáng kể request latency. Hãy dùng profiling để xác nhận Jackson là hotspot trước khi thêm module.
+If an application is bounded by network, database, or compression, optimizing getters/setters may not noticeably move request latency. Use profiling to confirm Jackson is a hotspot before adding a module.
 
-## 7. Thiết kế benchmark công bằng
+## 7. Designing a Fair Benchmark
 
-Một benchmark có ý nghĩa cần giữ nguyên mọi yếu tố ngoài module đang so sánh:
+A meaningful benchmark keeps everything constant except the module under comparison:
 
-1. Cùng JDK vendor/version và JVM flags.
-2. Cùng Jackson release train và cùng model.
-3. Cùng payload bytes, cùng object input và cùng feature configuration.
-4. Cùng tỷ lệ serialize/deserialze và cùng số lượng property.
-5. Mapper được tạo một lần trong setup, không tạo mapper cho mỗi operation.
-6. Có warmup để JIT và Jackson serializer/deserializer cache ổn định.
-7. Dùng nhiều fork để giảm ảnh hưởng trạng thái JVM.
-8. Đo allocation/GC bên cạnh throughput hoặc latency.
-9. Chạy trên môi trường gần production.
-10. Lặp lại với payload và model đại diện cho ứng dụng.
+1. Same JDK vendor/version and JVM flags.
+2. Same Jackson release train and same models.
+3. Same payload bytes, object inputs, and feature configuration.
+4. Same serialize/deserialize ratio and property counts.
+5. Mapper created once in setup, not created per operation.
+6. Warmup included so JIT and Jackson serializer/deserializer caches stabilize.
+7. Multiple forks used to reduce JVM state interference.
+8. Allocation/GC measured alongside throughput or latency.
+9. Executed in a production-like environment.
+10. Repeated with payloads and models representative of the application.
 
-Không benchmark như sau:
+Do not benchmark like this:
 
 ```java
 @Benchmark
@@ -289,13 +289,13 @@ public byte[] serialize() throws Exception {
 }
 ```
 
-Đoạn này chủ yếu đo chi phí tạo mapper và khởi tạo cache, không phản ánh mapper được tái sử dụng trong server. Nếu startup/cold start là mục tiêu, hãy đo riêng một benchmark cold-start có tên rõ ràng.
+That snippet mostly measures mapper construction and cache initialization, not a server reusing its mapper. If startup/cold start is the goal, write a separate, clearly named cold-start benchmark.
 
-## 8. Dùng JMH thay vì đo thời gian bằng `System.nanoTime()` đơn giản
+## 8. Use JMH Instead of Simple `System.nanoTime()` Timing
 
-JMH là harness benchmark cho JVM, có hỗ trợ warmup, measurement iteration, fork và cơ chế giảm một số sai lệch do compiler/JIT. Thêm dependency benchmark riêng, không đưa JMH vào runtime application artifact.
+JMH is a JVM benchmarking harness supporting warmup, measurement iterations, forks, and safeguards against certain compiler/JIT distortions. Add a dedicated benchmark dependency; never ship JMH inside runtime application artifacts.
 
-Ví dụ Maven dependency:
+Example Maven dependency:
 
 ```xml
 <dependency>
@@ -312,11 +312,11 @@ Ví dụ Maven dependency:
 </dependency>
 ```
 
-Trong dự án thật, cấu hình annotation processor và plugin chạy JMH theo hướng dẫn của JMH. Không cần đặt JMH vào code production chỉ để đo hiệu năng.
+In a real project, configure the annotation processor and runner plugin per JMH documentation. There is no need to place JMH inside production code just to measure performance.
 
-### 8.1. Một benchmark đọc JSON
+### 8.1. A JSON Read Benchmark
 
-Ví dụ dưới đây chạy cùng một workload với mapper baseline, Afterburner hoặc Blackbird. Chỉ chọn `blackbird` trên JDK/module version được hỗ trợ.
+The example below runs the same workload with baseline, Afterburner, or Blackbird mappers. Select `blackbird` only on supported JDK/module versions.
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -362,7 +362,7 @@ public class JacksonReadBenchmark {
 
         reader = mapper.readerFor(BenchmarkUser.class);
 
-        // Đọc trước một lần để phát hiện lỗi cấu hình và khởi tạo cache.
+        // Pre-read once to catch configuration errors and populate cache.
         reader.readValue(json);
     }
 
@@ -384,11 +384,11 @@ public record BenchmarkUser(
 }
 ```
 
-Đây là mẫu cấu trúc benchmark; khi chạy thực tế, kiểm tra module có hỗ trợ model record và JDK đang dùng. Nếu muốn đo bean mutable, thêm một model có getter/setter. Không dùng một record duy nhất để kết luận cho mọi kiểu model.
+This is a benchmark structural template; when running in practice, verify the module supports `record` models and the JDK in use. To measure mutable beans, add a model with getters/setters. Never conclude for all model styles from a single record.
 
-### 8.2. Benchmark serialize riêng
+### 8.2. Separate Serialization Benchmark
 
-Serialize cần một benchmark riêng với object đã tạo sẵn:
+Serialization needs its own benchmark with a pre-built object:
 
 ```java
 @State(Scope.Thread)
@@ -426,242 +426,242 @@ public class JacksonWriteBenchmark {
 }
 ```
 
-Benchmark đọc và ghi riêng giúp xác định module có lợi ở chiều nào. Một ứng dụng read-heavy có thể có kết quả khác ứng dụng write-heavy.
+Separate read and write benchmarks show which direction the module actually benefits. A read-heavy application may see different results than a write-heavy application.
 
-### 8.3. Vì sao dùng `ObjectReader` và `ObjectWriter`?
+### 8.3. Why Use `ObjectReader` and `ObjectWriter`?
 
-Reader/writer được tạo trong setup để không tính chi phí tạo cấu hình ở mỗi operation. Chúng cũng thể hiện cách ứng dụng có thể tái sử dụng binding configuration.
+Readers/writers are created in setup so configuration-creation cost is excluded from each operation. They also demonstrate how an application can reuse binding configuration.
 
-Nếu production gọi `mapper.readValue()` trực tiếp, có thể benchmark đường đó ở một benchmark khác. Quan trọng là mỗi biến thể phải dùng cùng một API và cùng cách tái sử dụng.
+If production calls `mapper.readValue()` directly, benchmark that path in a separate benchmark. What matters is that every variant uses the same API and reuse pattern.
 
-## 9. Đo throughput, latency và allocation
+## 9. Measure Throughput, Latency, and Allocation
 
-Không chỉ xem một chỉ số:
+Do not look at only one metric:
 
-| Chỉ số | Ý nghĩa | Cách đọc |
+| Metric | Meaning | How to Read |
 |---|---|---|
-| Throughput (ops/s) | Số lần chuyển đổi mỗi giây | Cao hơn thường tốt hơn nếu workload giống nhau |
-| Average time | Thời gian trung bình mỗi operation | Thấp hơn thường tốt hơn, nhưng dễ che tail latency |
-| Sample time | Phân phối thời gian đo được | Quan sát p50/p90/p99 trong benchmark phù hợp |
-| Allocation bytes/op | Số byte cấp phát cho mỗi operation | Thấp hơn có thể giảm GC pressure |
-| GC count/time | Tần suất và thời gian GC | Xem ảnh hưởng đến tail latency và CPU |
-| Startup/cold time | Chi phí tạo mapper và khởi tạo serializer | Quan trọng với serverless/CLI hoặc process ngắn hạn |
+| Throughput (ops/s) | Conversions per second | Higher is generally better for identical workloads |
+| Average time | Mean duration per operation | Lower is generally better, though it hides tail latency |
+| Sample time | Distribution of sampled durations | Inspect p50/p90/p99 in suitable benchmarks |
+| Allocation bytes/op | Bytes allocated per operation | Lower can reduce GC pressure |
+| GC count/time | GC frequency and duration | Check impact on tail latency and CPU |
+| Startup/cold time | Cost to create mapper and initialize serializers | Critical for serverless/CLI or short-lived processes |
 
-Chạy JMH có profiler GC:
+Run JMH with the GC profiler:
 
 ```bash
 java -jar target/benchmarks.jar JacksonReadBenchmark -prof gc
 ```
 
-Đo throughput và average time ở các mode khác nhau:
+Measure throughput and average time in separate modes:
 
 ```java
 @BenchmarkMode({Mode.Throughput, Mode.AverageTime})
 ```
 
-Nên chạy các mode riêng khi cần báo cáo rõ ràng. Đối với latency tail của hệ thống thực, JMH microbenchmark không thay thế load test end-to-end với server, network và concurrency thực tế.
+Run modes separately when clear reporting is needed. For real-system tail latency, JMH microbenchmarks do not replace end-to-end load tests with real servers, networks, and concurrency.
 
-## 10. Tách cold start khỏi steady state
+## 10. Separate Cold Start from Steady State
 
-Jackson có thể cache serializer/deserializer sau khi sử dụng. JIT cũng cần thời gian để tối ưu hot code. Do đó, kết quả sau warmup khác với lần gọi đầu.
+Jackson caches serializers/deserializers after use. The JIT also needs time to optimize hot code. Hence results after warmup differ from the first call.
 
-Đo riêng hai mục tiêu:
+Measure the two goals separately:
 
 **Cold start:**
 
-- Tạo factory và mapper.
-- Đăng ký module.
-- Đọc/ghi lần đầu để xây dựng serializer/deserializer.
-- Đo thời gian khởi tạo và bộ nhớ ban đầu.
+- Create factory and mapper.
+- Register modules.
+- Perform first read/write to build serializers/deserializers.
+- Measure initialization time and initial memory.
 
 **Steady state:**
 
-- Mapper đã được cấu hình và cache đã warm.
-- Chạy nhiều operation trên payload đại diện.
-- Đo throughput, latency và allocation.
+- Mapper configured and caches warmed.
+- Run many operations over representative payloads.
+- Measure throughput, latency, and allocation.
 
-Module tăng tốc có thể thêm chi phí khởi tạo nhưng cải thiện steady state. Với service chạy liên tục, trade-off có thể chấp nhận được; với command-line tool chạy một lần hoặc serverless có cold start quan trọng, lợi ích cần được cân nhắc khác.
+An accelerator module may add startup cost while improving steady state. For long-running services, this trade-off can be acceptable; for one-off CLI tools or cold-start-sensitive serverless workloads, the trade-off must be weighed differently.
 
-Không trộn thời gian khởi tạo mapper vào benchmark steady-state nếu production không tạo mapper mỗi request. Cũng không bỏ qua cold-start nếu process của ứng dụng thường xuyên bị tạo mới.
+Do not mix mapper initialization time into steady-state benchmarks if production does not recreate mappers per request. Nor ignore cold start if application processes are frequently spawned anew.
 
-## 11. Benchmark nhiều loại model và payload
+## 11. Benchmark Diverse Models and Payloads
 
-Một benchmark POJO nhỏ chỉ đại diện cho một lát workload. Nên xây dựng bộ dữ liệu có tính đại diện:
+A small POJO benchmark covers only one slice of a workload. Build a representative dataset:
 
-| Workload | Điều cần quan sát |
+| Workload | What to Observe |
 |---|---|
-| Bean nhỏ, nhiều getter/setter | Property access có thể là phần đáng kể |
-| Bean lớn với nhiều property | Số lần accessor và serializer lookup |
-| Nested object | Chi phí đệ quy và nhiều type khác nhau |
-| Collection lớn | Parser, allocation và collection growth |
-| Immutable constructor/record | Creator path có được module tối ưu không |
-| Enum/date/number | Chi phí custom scalar deserializer/formatter |
-| Polymorphic type | Type resolution và subtype deserializer |
-| Custom serializer/deserializer | Phần việc do code riêng đảm nhiệm |
-| Payload nhỏ, tần suất cao | Overhead cố định và throughput |
-| Payload lớn | Parser, memory bandwidth và allocation |
+| Small bean, many getters/setters | Property access may be a major portion |
+| Large bean with many properties | Number of accessor calls and serializer lookups |
+| Nested objects | Recursion cost and multiple types |
+| Large collections | Parser, allocation, and collection growth |
+| Immutable constructors/records | Whether creator paths are optimized by the module |
+| Enums/dates/numbers | Custom scalar deserializer/formatter cost |
+| Polymorphic types | Type resolution and subtype deserializers |
+| Custom serializers/deserializers | Work handled by custom code |
+| Small payloads, high frequency | Fixed overhead and throughput |
+| Large payloads | Parser, memory bandwidth, and allocation |
 
-Giữ payload bytes giống nhau giữa các mapper. Nếu một module tạo JSON khác về whitespace hoặc property order nhưng vẫn hợp lệ, không dùng output bytes đó làm input benchmark của mapper khác trừ khi đây là chủ đích.
+Keep payload bytes identical across mappers. If a module produces JSON with different whitespace or property order yet remains valid, do not feed that output as input to another mapper's benchmark unless intentional.
 
-## 12. Kiểm tra correctness trước khi tin benchmark
+## 12. Verify Correctness Before Trusting Benchmarks
 
-Một module chỉ có ý nghĩa khi cải thiện hiệu năng mà không làm sai dữ liệu. Trước khi chạy benchmark, chạy cùng một bộ test trên baseline và từng mapper có module.
+A module only matters if it improves performance without corrupting data. Before benchmarking, run the same test suite against the baseline and each module-enabled mapper.
 
-Các trường hợp cần kiểm tra:
+Cases to check:
 
-- Field public, protected, package-private và private theo visibility policy.
-- Getter/setter thông thường và accessor có annotation.
-- Constructor creator, immutable class và record.
+- Public, protected, package-private, and private fields per visibility policy.
+- Standard getters/setters and annotated accessors.
+- Constructor creators, immutable classes, and records.
 - `@JsonProperty`, `@JsonIgnore`, `@JsonAlias`, `@JsonFormat`.
-- Mix-in và naming strategy.
-- Custom serializer/deserializer và contextual deserializer.
-- Polymorphic typing với subtype allowlist.
-- Object identity, forward reference và graph lồng nhau nếu ứng dụng dùng.
-- Java Time, enum và numeric precision.
-- Null, missing property, unknown property và coercion.
+- Mix-ins and naming strategies.
+- Custom serializers/deserializers and contextual deserializers.
+- Polymorphic typing with subtype allowlists.
+- Object identity, forward references, and nested graphs if used by the application.
+- Java Time, enums, and numeric precision.
+- Nulls, missing properties, unknown properties, and coercion.
 
-Đặc biệt kiểm tra các model nằm trong named module hoặc package có visibility hạn chế. Một module tăng tốc có thể bỏ qua accessor hoặc không hoạt động với một số member tùy runtime; cần xác nhận object sau deserialize và JSON output thực tế.
+Pay special attention to models in named modules or packages with restricted visibility. An accelerator module might skip an accessor or fail on certain members depending on runtime; verify actual deserialized objects and JSON outputs.
 
-Không chỉ so sánh `toString()` hoặc `equals()` nếu equality không bao phủ mọi field. Dùng assertions theo JSON tree và property quan trọng; với object identity thì dùng `assertSame()` khi cần.
+Do not rely solely on `toString()` or `equals()` if equality omits fields. Use assertions on the JSON tree and key properties; for object identity, use `assertSame()` where appropriate.
 
-## 13. Kiểm tra module trên JPMS và class loader
+## 13. Check Modules on JPMS and Class Loaders
 
-Ứng dụng Java hiện đại có thể chạy trên classpath hoặc module path. Quy tắc truy cập member và package khác nhau giữa unnamed module và named module.
+Modern Java applications may run on the classpath or the module path. Member and package access rules differ between unnamed modules and named modules.
 
-Khi thử Afterburner/Blackbird trong JPMS:
+When evaluating Afterburner/Blackbird in JPMS:
 
-- Kiểm tra package chứa model có được export/open phù hợp với nhu cầu thực tế không.
-- Đọc warning hoặc exception về reflective access và MethodHandle access.
-- Kiểm tra cả model public lẫn model package-private.
-- Không thêm `--add-opens` cho toàn bộ module hệ thống nếu không cần.
-- Kiểm tra ứng dụng chạy với class loader production, không chỉ test runner.
-- Kiểm tra redeploy/hot reload nếu container hoặc plugin framework dùng class loader riêng.
+- Check whether packages containing models are exported/opened as actually required.
+- Read warnings or exceptions regarding reflective access and `MethodHandle` access.
+- Test both public models and package-private models.
+- Avoid adding `--add-opens` for whole system modules unnecessarily.
+- Test the application with the production class loader, not only the test runner.
+- Test redeploy/hot reload if containers or plugin frameworks use separate class loaders.
 
-Module tối ưu có thể cần tạo accessor/class liên kết với class loader. Ứng dụng plugin, application server hoặc môi trường hot reload có thể có lifecycle khác một executable đơn giản. Đo memory/class count và kiểm tra classloader leak nếu process liên tục load/unload module.
+Optimization modules may generate accessors/classes bound to class loaders. Plugin apps, application servers, or hot-reload environments have different lifecycles from a standalone executable. Measure memory/class counts and check for classloader leaks if processes repeatedly load/unload modules.
 
-## 14. Kiểm tra tương thích với Java records và immutable model
+## 14. Check Compatibility with Java Records and Immutable Models
 
-Các model hiện đại thường dùng record hoặc immutable class thay cho bean mutable. Đường deserialize của chúng dựa vào constructor/creator và metadata parameter thay vì setter.
+Modern models frequently use `record`s or immutable classes instead of mutable beans. Their deserialization paths rely on constructors/creators and parameter metadata rather than setters.
 
-Không giả định module tối ưu accessor getter cũng tối ưu constructor creator theo cùng mức. Benchmark riêng:
+Do not assume a module that optimizes getter accessors optimizes constructor creators to the same degree. Benchmark separately:
 
-- Serialize record.
-- Deserialize record.
-- Serialize bean getter/setter.
-- Deserialize bean mutable.
-- Deserialize constructor-based immutable class.
+- Serializing records.
+- Deserializing records.
+- Serializing getter/setter beans.
+- Deserializing mutable beans.
+- Deserializing constructor-based immutable classes.
 
-Nếu module không tạo khác biệt cho record, điều đó không có nghĩa nó không có lợi cho bean; ngược lại, kết quả tốt trên bean không chứng minh immutable model cũng nhanh hơn.
+If a module makes no difference for records, that does not mean it fails to help beans; conversely, good results on beans do not prove immutable models speed up too.
 
-## 15. Ảnh hưởng của các module Jackson khác
+## 15. Impact of Other Jackson Modules
 
-Ứng dụng thường đăng ký nhiều module cùng lúc:
+Applications commonly register multiple modules together:
 
-- `jackson-datatype-jsr310` cho Java Time.
-- `jackson-module-parameter-names` cho parameter names.
-- `jackson-module-kotlin` cho Kotlin.
-- `jackson-dataformat-*` cho XML, CBOR, Smile, YAML, BSON, Avro.
-- Custom modules của ứng dụng.
+- `jackson-datatype-jsr310` for Java Time.
+- `jackson-module-parameter-names` for parameter names.
+- `jackson-module-kotlin` for Kotlin.
+- `jackson-dataformat-*` for XML, CBOR, Smile, YAML, BSON, Avro.
+- Application custom modules.
 
-Benchmark phải giữ các module nghiệp vụ này giống nhau giữa baseline và biến thể tăng tốc. Nếu baseline thiếu Java Time module còn Blackbird mapper có module đó, kết quả không còn là phép so sánh công bằng.
+Benchmarks must keep these business modules identical between baseline and accelerated variants. If the baseline lacks `JavaTimeModule` while the Blackbird mapper includes it, the comparison is invalid.
 
-Thứ tự đăng ký module và cách Jackson introspect annotation có thể ảnh hưởng một số extension point. Hãy dùng cùng thứ tự đăng ký cho cả biến thể, chỉ thêm đúng module đang đánh giá. Không thay naming strategy, feature hoặc serializer giữa các mapper.
+Module registration order and how Jackson introspects annotations can influence certain extension points. Use the exact same registration order across variants, adding only the module under evaluation. Do not change naming strategies, features, or serializers between mappers.
 
-## 16. Không phải mọi ứng dụng đều hưởng lợi
+## 16. Not Every Application Benefits
 
-Module tăng tốc có thể không cải thiện đáng kể khi:
+An accelerator module may bring no noticeable improvement when:
 
-- Payload chủ yếu là scalar hoặc custom serializer.
-- Thời gian network/database lớn hơn nhiều thời gian Databind.
-- Mapper chỉ chạy một vài lần nên startup cost chiếm ưu thế.
-- Model dùng constructor/record hoặc visibility path mà module không tối ưu.
-- JIT của JVM đã inline các accessor đơn giản hiệu quả.
-- Workload bị giới hạn bởi allocation/GC hoặc parsing chứ không phải method access.
-- Module tạo thêm chi phí class generation, linkage hoặc memory.
+- Payloads consist mostly of scalars or custom serializers.
+- Network/database time far exceeds Databind time.
+- The mapper runs only a few times so startup cost dominates.
+- Models rely on constructors/records or visibility paths the module does not optimize.
+- The JVM JIT already effectively inlines simple accessors.
+- Workloads are bound by allocation/GC or parsing rather than method access.
+- The module adds class generation, linkage, or memory overhead.
 
-Một benchmark chỉ ra throughput tăng nhưng allocation và tail latency xấu hơn có thể không phù hợp production. Đánh giá phải dựa trên mục tiêu vận hành chứ không chỉ một cột ops/s.
+A benchmark showing higher throughput alongside worse allocation and tail latency may be unsuitable for production. Decisions must rest on operational goals, not a single `ops/s` column.
 
-## 17. Đọc kết quả benchmark mà không kết luận quá mức
+## 17. Reading Benchmark Results Without Over-Interpreting
 
-Ví dụ bảng báo cáo (không phải số liệu đo thật):
+Example report table (not real measurements):
 
-| Biến thể | JDK | Jackson line | Deserialize ops/s | Serialize ops/s | Allocation/op | Ghi chú |
+| Variant | JDK | Jackson line | Deserialize ops/s | Serialize ops/s | Allocation/op | Notes |
 |---|---|---|---:|---:|---:|---|
-| Baseline | 17 | 2.x | — | — | — | Mapper không có module tăng tốc |
-| Afterburner | 17 | 2.x | — | — | — | Chỉ đăng ký Afterburner |
-| Blackbird | 17 | 2.x | — | — | — | Chỉ đăng ký Blackbird |
+| Baseline | 17 | 2.x | — | — | — | Mapper without accelerator module |
+| Afterburner | 17 | 2.x | — | — | — | Afterburner registered only |
+| Blackbird | 17 | 2.x | — | — | — | Blackbird registered only |
 
-Điền số liệu từ JMH của chính ứng dụng. Không dùng dấu phần trăm cải thiện từ một bài viết khác làm kỳ vọng bắt buộc.
+Fill in numbers from your application's own JMH runs. Do not treat improvement percentages from another article as a guaranteed expectation.
 
-Khi đọc kết quả:
+When reading results:
 
-- So sánh cùng workload và cùng môi trường.
-- Xem độ lệch giữa fork/iteration; kết quả dao động lớn cần điều tra.
-- Kiểm tra confidence interval hoặc error do JMH báo.
-- Xem allocation và GC, không chỉ throughput.
-- Chạy đủ lâu để tránh kết luận từ warmup hoặc CPU boost ngắn hạn.
-- Chạy nhiều fork và lặp lại trên máy/runner ổn định.
-- Phân biệt microbenchmark với end-to-end load test.
+- Compare identical workloads and environments.
+- Inspect variance across forks/iterations; large swings warrant investigation.
+- Check confidence intervals or JMH-reported errors.
+- Inspect allocation and GC, not only throughput.
+- Run long enough to avoid conclusions from warmup or brief CPU boosts.
+- Run multiple forks and repeat on stable machines/runners.
+- Distinguish microbenchmarks from end-to-end load tests.
 
-Nếu mức cải thiện nhỏ hơn nhiễu đo hoặc không tạo khác biệt ở p95/p99 production, chi phí vận hành module có thể không đáng.
+If gains are smaller than measurement noise or fail to move production p95/p99, the module's operational cost may not be justified.
 
-## 18. Tái hiện môi trường benchmark
+## 18. Reproducing the Benchmark Environment
 
-Mỗi báo cáo nên ghi lại:
+Every report should record:
 
-| Thành phần | Thông tin cần lưu |
+| Component | Information to Record |
 |---|---|
 | JDK | Vendor, full version, build number |
 | JVM flags | Heap, GC, module opens, compiler flags |
 | Jackson | Core, Databind, annotations, module versions |
-| Module tăng tốc | Artifact và version chính xác |
-| OS/CPU | Hệ điều hành, architecture, CPU model/core count |
+| Accelerator module | Exact artifact and version |
+| OS/CPU | OS, architecture, CPU model/core count |
 | Container | CPU quota, memory limit, throttling |
-| Workload | Payload size, model, read/write ratio, concurrency |
-| JMH | Version, warmup, measurement, fork, mode, profiler |
+| Workload | Payload size, models, read/write ratio, concurrency |
+| JMH | Version, warmup, measurement, forks, mode, profilers |
 | Result | Throughput, latency, allocation, GC, error |
 
-Có thể lưu output JMH dạng JSON:
+You can save JMH output in JSON:
 
 ```bash
 java -jar target/benchmarks.jar -rf json -rff results-jdk17-blackbird.json
 ```
 
-Tên file nên thể hiện JDK, Jackson line và module để có thể so sánh qua lần nâng cấp. Không ghi đè kết quả cũ; giữ lại commit hash hoặc build identifier của source benchmark.
+Filenames should reflect JDK, Jackson line, and module for comparison across upgrades. Never overwrite old results; keep the commit hash or build identifier of the benchmark source.
 
-## 19. Đánh giá trong container và production-like environment
+## 19. Evaluating in Containers and Production-Like Environments
 
-Máy developer thường có CPU không bị giới hạn giống container production. Trong Kubernetes/container:
+Developer machines usually have uncapped CPUs unlike production containers. In Kubernetes/containers:
 
-- CPU quota có thể gây throttling.
-- Memory limit ảnh hưởng GC và heap sizing.
-- CPU architecture có thể khác máy local.
-- Concurrency và request mix ảnh hưởng cache/JIT.
-- Logging, compression và network có thể làm thay đổi bottleneck.
+- CPU quotas can trigger throttling.
+- Memory limits affect GC and heap sizing.
+- CPU architecture may differ from local machines.
+- Concurrency and request mix affect caches/JIT.
+- Logging, compression, and networking can shift bottlenecks.
 
-Chạy benchmark trên runner/container có cấu hình gần production. Ghi nhận CPU throttling và heap. Nếu module chỉ cải thiện trên máy không giới hạn nhưng không cải thiện trong container, không nên dùng số liệu local để quyết định triển khai.
+Run benchmarks on runners/containers configured close to production. Record CPU throttling and heap. If a module helps only on uncapped local machines and yields no gain inside containers, do not rely on local numbers for deployment decisions.
 
-Sau microbenchmark, chạy load test với endpoint hoặc message consumer thực tế. So sánh p50/p95/p99, CPU per request, allocation rate, GC pause và error rate. Đảm bảo load test dùng cùng payload distribution và concurrency.
+After microbenchmarking, run load tests against real endpoints or message consumers. Compare p50/p95/p99, CPU per request, allocation rate, GC pauses, and error rate. Ensure load tests mirror production payload distributions and concurrency.
 
-## 20. Đánh giá module theo chi phí vận hành
+## 20. Evaluating Modules by Operational Cost
 
-Module tăng tốc là dependency bổ sung. Ngoài tốc độ, cần cân nhắc:
+An accelerator module is an additional dependency. Beyond speed, consider:
 
-- Tương thích Jackson/JDK và lịch nâng cấp.
-- Cảnh báo hoặc giới hạn truy cập member.
-- Hành vi với class loader và JPMS.
-- Hỗ trợ native image/AOT nếu ứng dụng dùng.
-- Thời gian startup và số class được tạo.
-- Memory footprint và class metadata.
-- Khả năng debug stack trace và profiler.
-- Tình trạng duy trì, issue và release cadence của module.
-- Chi phí test trên nhiều runtime.
+- Jackson/JDK compatibility and upgrade cadence.
+- Warnings or restrictions on member access.
+- Class loader and JPMS behavior.
+- Native image/AOT support if used.
+- Startup time and generated class count.
+- Memory footprint and class metadata.
+- Readability of stack traces and profiler output.
+- Maintenance status, open issues, and module release cadence.
+- Cost of testing across multiple runtimes.
 
-Nếu lợi ích chỉ vài phần trăm trong microbenchmark nhưng không cải thiện service-level objective, có thể không đáng thêm dependency và ma trận tương thích. Nếu workload Databind rất lớn và cải thiện được xác nhận trong production-like test, module có thể đáng dùng.
+If gains are just a few percent in microbenchmarks without improving service-level objectives, adding a dependency and compatibility matrix may not be worth it. If Databind workloads are heavy and gains are verified in production-like tests, the module can be worthwhile.
 
-## 21. Cách tạo mapper baseline và mapper tăng tốc nhất quán
+## 21. Creating Baseline and Accelerated Mappers Consistently
 
-Một factory method giúp bảo đảm các mapper có cùng cấu hình ngoài module:
+A factory method ensures mappers share identical settings aside from the module:
 
 ```java
 public final class MapperVariants {
@@ -684,86 +684,86 @@ public final class MapperVariants {
 
     private static ObjectMapper commonMapper() {
         ObjectMapper mapper = new ObjectMapper();
-        // Đăng ký cùng JavaTimeModule, custom module và feature ở đây.
+        // Register identical JavaTimeModule, custom modules, and features here.
         return mapper;
     }
 }
 ```
 
-Đối với runtime không hỗ trợ Blackbird, không tạo class benchmark tham chiếu trực tiếp đến module nếu dependency không thể nạp trên JDK đó. Có thể tách benchmark source set/profile hoặc chỉ chạy biến thể phù hợp với JDK. Không bắt lỗi `NoClassDefFoundError` rồi tiếp tục báo cáo rằng Blackbird đã được benchmark.
+For runtimes that do not support Blackbird, do not create benchmark classes referencing the module directly if the dependency cannot load on that JDK. Separate benchmark source sets/profiles or run only variants matching the JDK. Never catch `NoClassDefFoundError` and continue reporting that Blackbird was benchmarked.
 
-Mapper phải được tạo một lần, cấu hình xong rồi tái sử dụng. Không thay module sau khi serializer/deserializer cache đã được sử dụng.
+Mappers must be created once, configured completely, and reused. Do not swap modules after serializer/deserializer caches are populated.
 
-## 22. Kiểm tra hiệu năng trong ứng dụng thật
+## 22. Checking Performance in Real Applications
 
-Microbenchmark giúp so sánh một thao tác nhỏ. Để đánh giá lợi ích production, cần xác định phần trăm tổng thời gian request nằm trong Jackson.
+Microbenchmarks compare isolated operations. To assess production benefit, determine what percentage of total request time sits inside Jackson.
 
-Ví dụ, nếu profiler cho thấy JSON binding chỉ chiếm 8% CPU của request, ngay cả một module làm phần binding nhanh gấp đôi cũng chỉ giảm tối đa một phần nhỏ tổng CPU theo định luật Amdahl. Nếu binding chiếm 60%, module có tiềm năng tác động lớn hơn.
+For example, if a profiler shows JSON binding accounts for 8% of request CPU, even a module doubling binding speed reduces total CPU by at most a small fraction per Amdahl's law. If binding accounts for 60%, the module has much greater potential impact.
 
-Đo:
+Measure:
 
-- CPU time trong parser/databind/accessor.
+- CPU time in parser/databind/accessors.
 - Request latency p50/p95/p99.
-- Throughput tại cùng CPU quota.
-- Allocation rate và GC pause.
-- Error rate và correctness.
-- Startup/cold start nếu liên quan.
+- Throughput at identical CPU quota.
+- Allocation rate and GC pauses.
+- Error rate and correctness.
+- Startup/cold start if relevant.
 
-Không bật module chỉ dựa trên benchmark tổng hợp của một model. Hãy xác nhận endpoint hoặc consumer đang có bottleneck phù hợp.
+Do not enable a module solely from synthetic benchmarks of a single model. Confirm the endpoint or consumer actually has a matching bottleneck.
 
-## 23. Quy trình nâng cấp Jackson và đánh giá lại module
+## 23. Jackson Upgrade and Module Re-Evaluation Process
 
-Mỗi lần nâng Jackson major/minor hoặc JDK, nên thực hiện:
+Whenever upgrading Jackson major/minor versions or the JDK:
 
-1. Ghi lại baseline hiệu năng trên version đang chạy.
-2. Nâng các artifact Jackson theo BOM/release train nhất quán.
-3. Kiểm tra release notes, migration notes và module compatibility.
-4. Build và chạy correctness tests trước khi benchmark.
-5. Benchmark baseline mới không có module tăng tốc.
-6. Benchmark từng module phù hợp trên JDK đích.
-7. So sánh cold start, steady state, throughput, latency, allocation và GC.
-8. Chạy load test production-like.
-9. Kiểm tra warning, JPMS, class loader và native-image behavior nếu liên quan.
-10. Chỉ giữ module khi lợi ích đo được đủ lớn và không làm tăng rủi ro vận hành quá mức.
+1. Record baseline performance on the currently running version.
+2. Upgrade Jackson artifacts consistently via the BOM/release train.
+3. Check release notes, migration notes, and module compatibility.
+4. Build and run correctness tests before benchmarking.
+5. Benchmark the new baseline without accelerator modules.
+6. Benchmark each applicable module on the target JDK.
+7. Compare cold start, steady state, throughput, latency, allocation, and GC.
+8. Run production-like load tests.
+9. Check warnings, JPMS, class loaders, and native-image behavior if relevant.
+10. Keep the module only when measured gains are substantial enough without disproportionately raising operational risk.
 
-Điểm quan trọng là baseline cũng phải được benchmark lại sau khi nâng Jackson/JDK. Bản Jackson mới hoặc JIT mới có thể đã cải thiện đường binding cơ bản; module từng có lợi ở version cũ có thể không còn tạo khác biệt.
+Crucially, re-benchmark the baseline after every Jackson/JDK upgrade. Newer Jackson versions or newer JIT compilers may have already sped up standard binding paths; a module that helped on an older version may no longer make a difference.
 
-## 24. Triển khai an toàn và khả năng quay lui
+## 24. Safe Rollout and Rollback Capability
 
-Khi quyết định thêm module vào service:
+When deciding to deploy a module to a service:
 
-- Thêm dependency theo BOM và pin release train.
-- Tạo mapper đã cấu hình ở startup.
-- Chạy regression suite trên toàn bộ model quan trọng.
-- Chạy canary hoặc rollout theo nhóm instance nếu hệ thống cho phép.
-- Theo dõi CPU, latency, GC, startup và lỗi mapping.
-- Giữ cách quay về baseline bằng cấu hình/build rõ ràng.
+- Add the dependency via BOM and pin the release train.
+- Build the configured mapper at startup.
+- Run the regression suite across all critical models.
+- Run a canary or phased rollout across instance groups if supported.
+- Monitor CPU, latency, GC, startup, and mapping errors.
+- Keep a clear configuration/build path back to the baseline.
 
-Không đổi module động trên mapper đang dùng chung theo từng request. Nếu cần thử nghiệm production, có thể triển khai hai nhóm instance với hai build/config khác nhau rồi so sánh metric trên cùng traffic profile.
+Do not dynamically swap modules on a shared mapper per request. If production A/B testing is needed, deploy two instance groups with two builds/configs and compare metrics on equivalent traffic profiles.
 
-Khi rollback, phải bảo đảm mapper baseline có cùng JSON contract và dependency set tương thích. Module tăng tốc không nên là nơi duy nhất chứa custom behavior hoặc policy nghiệp vụ.
+On rollback, ensure the baseline mapper keeps the same JSON contract and compatible dependency set. An accelerator module must never be the sole carrier of custom behavior or business policy.
 
-## 25. Những lỗi thường gặp khi đánh giá module tăng tốc
+## 25. Common Mistakes When Evaluating Accelerator Modules
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Chọn module theo bài benchmark cũ | Khác JDK, Jackson version và model | Đo trên runtime và payload thực tế |
-| So sánh module trên các Jackson version khác nhau | Không cô lập được yếu tố module | Dùng cùng release train cho mọi biến thể |
-| Đăng ký Afterburner và Blackbird cùng lúc | Không biết module nào tạo tác động | Benchmark từng module độc lập |
-| Tạo mapper trong mỗi benchmark operation | Đo startup/cache creation thay vì steady state | Tạo mapper trong `@Setup` |
-| Không có JMH warmup/fork | JIT và noise làm kết quả thiếu ổn định | Dùng warmup, measurement và nhiều fork |
-| Chỉ đo một POJO nhỏ | Không đại diện workload | Dùng nhiều model/payload thật |
-| Chỉ đo throughput | Bỏ qua allocation, GC và tail latency | Đo nhiều chỉ số và load test |
-| Bỏ qua correctness | Có thể nhanh hơn nhưng mapping sai | Chạy cùng regression suite trên từng mapper |
-| Giả định Blackbird dùng được trên Java 8 | Lỗi runtime/build hoặc không tương thích | Chọn module theo JDK baseline |
-| Giả định Afterburner luôn hoạt động trên JPMS | Access warning hoặc lỗi ở package kín | Test class/module access trên runtime đích |
-| Dùng kết quả HotSpot cho Native Image | Kết luận sai về runtime AOT | Benchmark native executable riêng |
-| Không kiểm tra dependency tree | Module/core/databind lệch version | Dùng BOM và xác nhận runtime classpath |
-| Giữ module dù không cải thiện production | Thêm dependency và ma trận bảo trì không cần thiết | Đặt ngưỡng lợi ích và quyết định có bằng chứng |
+| Choosing a module from old benchmarks | Different JDK, Jackson version, and models | Measure on actual runtime and payloads |
+| Comparing modules across different Jackson versions | Fails to isolate module impact | Use the same release train for all variants |
+| Registering Afterburner and Blackbird together | Unclear which module drove the effect | Benchmark each module independently |
+| Creating mapper inside each benchmark op | Measures startup/cache creation instead of steady state | Create mapper in `@Setup` |
+| Omitting JMH warmup/forks | JIT and noise make results unstable | Use warmup, measurement, and multiple forks |
+| Measuring only one small POJO | Unrepresentative of workload | Use multiple realistic models/payloads |
+| Measuring only throughput | Ignores allocation, GC, and tail latency | Measure multiple metrics and run load tests |
+| Skipping correctness checks | Faster yet wrong mapping | Run the same regression suite on every mapper |
+| Assuming Blackbird works on Java 8 | Runtime/build failures or incompatibility | Pick modules matching the JDK baseline |
+| Assuming Afterburner always works on JPMS | Access warnings or errors on closed packages | Test class/module access on target runtime |
+| Applying HotSpot results to Native Image | Wrong conclusions for AOT runtime | Benchmark the native executable separately |
+| Failing to check dependency tree | Module/core/databind version mismatch | Use BOM and verify runtime classpath |
+| Keeping a module despite zero production gain | Unnecessary dependency and maintenance matrix | Set a clear benefit threshold and decide with evidence |
 
-## 26. Mẫu báo cáo đánh giá
+## 26. Evaluation Report Template
 
-Một báo cáo ngắn nên ghi đủ thông tin để nhóm khác tái hiện:
+A concise report should capture enough detail for another team to reproduce:
 
 ```text
 Workload:
@@ -812,28 +812,28 @@ Decision:
   - Rollback path:
 ```
 
-Không điền số liệu dự đoán. Báo cáo chỉ nên đưa con số đã đo và ghi rõ môi trường, workload cùng mức dao động.
+Do not fill in guessed numbers. Reports must state only measured numbers alongside environment, workload, and variance.
 
-## 27. Checklist trước khi chọn module
+## 27. Pre-Selection Checklist
 
-- [ ] Jackson Core, Databind, Annotations và module dùng cùng release train.
-- [ ] Version module được hỗ trợ bởi dòng Jackson đang triển khai.
-- [ ] JDK vendor/version production nằm trong phạm vi module hỗ trợ.
-- [ ] Blackbird chỉ được thử trên Java 9+.
-- [ ] Afterburner được kiểm tra về bytecode/access behavior trên runtime đích.
-- [ ] JPMS/class loader/native image đã được kiểm tra nếu ứng dụng sử dụng.
-- [ ] Baseline, Afterburner và Blackbird dùng cùng mapper configuration ngoài module.
-- [ ] Mỗi biến thể chạy bằng mapper riêng, không đăng ký chồng module.
-- [ ] JMH có warmup, measurement và nhiều fork.
-- [ ] Benchmark tách serialize, deserialize và cold start.
-- [ ] Payload và model đại diện cho production.
-- [ ] Đo throughput, latency, allocation và GC.
-- [ ] Regression tests xác nhận JSON contract và object values.
-- [ ] Load test xác nhận lợi ích end-to-end.
-- [ ] Có quyết định giữ/bỏ module dựa trên ngưỡng lợi ích rõ ràng.
+- [ ] Jackson Core, Databind, Annotations, and module use the same release train.
+- [ ] Module version is supported by the deployed Jackson line.
+- [ ] Production JDK vendor/version falls within the module's supported range.
+- [ ] Blackbird is tested only on Java 9+.
+- [ ] Afterburner bytecode/access behavior is verified on the target runtime.
+- [ ] JPMS/class loader/native image checks are done if applicable.
+- [ ] Baseline, Afterburner, and Blackbird share identical mapper configuration aside from the module.
+- [ ] Each variant runs on a dedicated mapper without stacking modules.
+- [ ] JMH includes warmup, measurement, and multiple forks.
+- [ ] Benchmarks separate serialize, deserialize, and cold start.
+- [ ] Payloads and models represent production.
+- [ ] Throughput, latency, allocation, and GC are all measured.
+- [ ] Regression tests confirm JSON contracts and object values.
+- [ ] Load tests confirm end-to-end gains.
+- [ ] Keep/drop decision rests on a clear benefit threshold.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-Afterburner và Blackbird là các lựa chọn tối ưu một số đường truy cập property trong Jackson Databind. Afterburner dùng bytecode generation; Blackbird dùng MethodHandle và được thiết kế cho Java 9 trở lên. Khả năng tương thích và hiệu quả thay đổi theo Jackson release train, JDK, JPMS, class loader, model và môi trường chạy. Không có module nào mặc định nhanh nhất cho mọi ứng dụng.
+Afterburner and Blackbird are options for optimizing certain property-access paths in Jackson Databind. Afterburner uses bytecode generation; Blackbird uses `MethodHandle` and is designed for Java 9 and later. Compatibility and effectiveness vary by Jackson release train, JDK, JPMS, class loader, model, and runtime environment. No module is automatically fastest for every application.
 
-Hãy đồng bộ Jackson artifacts bằng BOM, kiểm tra đúng module version, tạo mapper baseline và từng mapper tăng tốc độc lập, rồi benchmark bằng JMH trên JDK và payload đại diện. Đo cả serialize/deserialze, cold start, throughput, latency, allocation và GC; chạy correctness suite trước khi tin số liệu. Với Native Image, container hoặc runtime có module system, kiểm tra trực tiếp trên môi trường triển khai. Chỉ giữ module khi lợi ích được đo lường trong workload thật đủ lớn để bù chi phí dependency, tương thích và vận hành.
+Align Jackson artifacts via BOM, check exact module versions, construct baseline and individual accelerator mappers independently, and benchmark with JMH on representative JDKs and payloads. Measure serialize/deserialize, cold start, throughput, latency, allocation, and GC; run a correctness suite before trusting numbers. For Native Image, containers, or runtimes with the module system, verify directly on the deployment environment. Retain an accelerator module only when measured gains in real workloads are large enough to justify dependency, compatibility, and operational costs.

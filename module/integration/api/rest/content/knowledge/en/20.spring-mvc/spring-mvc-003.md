@@ -1,8 +1,8 @@
-# @RestController, @RequestMapping và ánh xạ theo phương thức
+# @RestController, @RequestMapping, and Method-Based Mapping
 
-## 1. Một URI không đồng nghĩa một hàm xử lý
+## 1. One URI Does Not Mean One Handler Function
 
-REST API đơn hàng có thể cùng dùng `/api/orders` nhưng khác phương thức:
+An orders REST API can share `/api/orders` while differing by HTTP method:
 
 ```http
 GET    /api/orders?status=PAID
@@ -13,13 +13,13 @@ PATCH  /api/orders/o-123
 DELETE /api/orders/o-123
 ```
 
-Trong Spring MVC, **`@RestController`** biểu thị controller trả HTTP response body; **`@RequestMapping`** và các annotation chuyên biệt chọn handler theo **method, path và điều kiện request**. Spring **không suy HTTP method từ tên Java** như `createOrder`.
+In Spring MVC, **`@RestController`** indicates a controller that returns an HTTP response body; **`@RequestMapping`** and its specialized annotations select a handler by **method, path, and request conditions**. Spring **does not infer the HTTP method from the Java method name** such as `createOrder`.
 
-Bài thuộc chương **Spring MVC**, module **INTEGRATION_API_REST**, vận dụng tài nguyên/URI, HTTP methods/status, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, bảo mật, lỗi và kiểm thử Java/Spring; trọng tâm là **cơ chế routing thực tế**, không lặp lại lý thuyết REST.
+This lesson belongs to the **Spring MVC** chapter of the **INTEGRATION_API_REST** module, applying resources/URIs, HTTP methods/statuses, data contracts, pagination, caching, idempotency, OpenAPI, security, errors, and Java/Spring testing; the focus is on **actual routing mechanics**, rather than repeating REST theory.
 
-**Sau bài này:** phân biệt mapping với binding, thiết kế các `@Get/Post/Put/Patch/DeleteMapping` rõ ràng, xử lý `params/headers/consumes/produces`, status/header/validation, security và viết MockMvc tests cho cả lỗi 400/404/405/406/415.
+**After this lesson:** distinguish mapping from binding, design clear `@Get/Post/Put/Patch/DeleteMapping` handlers, handle `params/headers/consumes/produces`, status/headers/validation, security, and write MockMvc tests covering 400/404/405/406/415 errors.
 
-## 2. Request được xử lý ở đâu?
+## 2. Where Is a Request Handled?
 
 ```mermaid
 sequenceDiagram
@@ -30,22 +30,22 @@ sequenceDiagram
   participant H as RestController
   participant S as Service
   C->>F: GET /api/orders/{id}
-  F->>D: Request được cho qua
+  F->>D: Request allowed through
   D->>M: Match method/path/conditions
   M->>H: Bind arguments, invoke
   H->>S: Read with tenant authorization
   S-->>H: OrderView
   H-->>D: ResponseEntity
-  D-->>C: 200 + JSON qua message converter
+  D-->>C: 200 + JSON via message converter
 ```
 
-`DispatcherServlet` điều phối, `RequestMappingHandlerMapping` thường chọn annotated handler, `RequestMappingHandlerAdapter` chuẩn bị/gọi method, còn `HttpMessageConverter` chuyển JSON ↔ Java DTO theo media type. Đây là sơ đồ khái niệm; trường hợp cụ thể còn có filters, exception handlers và các lớp framework.
+`DispatcherServlet` coordinates dispatch, `RequestMappingHandlerMapping` typically selects the annotated handler, `RequestMappingHandlerAdapter` prepares and invokes the method, and `HttpMessageConverter` converts JSON ↔ Java DTOs by media type. This is a conceptual diagram; specific cases also involve filters, exception handlers, and framework layers.
 
-**Security filters** có thể từ chối trước controller; mapping thành công **không** bảo đảm caller có quyền. Khi debug cần tách: route không khớp, bind/convert lỗi, validation lỗi, security từ chối hay service lỗi.
+**Security filters** can reject requests before the controller; a successful mapping **does not** guarantee the caller has permission. When debugging, separate: unmatched route, bind/conversion failure, validation error, security rejection, or service error.
 
-## 3. @RestController và @Controller
+## 3. @RestController and @Controller
 
-`@RestController` kết hợp `@Controller` và `@ResponseBody`: return value của handler được xử lý như **HTTP response body** thay vì mặc định coi `String` là tên view.
+`@RestController` combines `@Controller` and `@ResponseBody`: the handler return value is treated as the **HTTP response body** rather than treating a `String` as a view name by default.
 
 ```java
 @RestController
@@ -58,21 +58,21 @@ class HealthController {
 }
 ```
 
-Với Jackson/converter JSON thích hợp, GET có thể trả `200`, `Content-Type: application/json` và `{"status":"UP"}`. **Không phải mọi return value đều thành JSON**: `String`, `byte[]`, `Resource` và `Accept`/`produces` có thể dẫn tới converter khác.
+With Jackson/a suitable JSON converter, GET can return `200`, `Content-Type: application/json`, and `{"status":"UP"}`. **Not every return value becomes JSON**: `String`, `byte[]`, `Resource`, and `Accept`/`produces` can lead to other converters.
 
-`@Controller` thường dùng cho view MVC, hoặc gắn `@ResponseBody` riêng khi cần trả body. Với REST API, ưu tiên DTO thay vì trả JPA entity trực tiếp để tránh lazy-loading, vòng tham chiếu và lộ trường nội bộ.
+`@Controller` is typically used for MVC views, or paired with `@ResponseBody` selectively when returning a body. For REST APIs, prefer DTOs rather than returning JPA entities directly to avoid lazy-loading issues, circular references, and exposing internal fields.
 
-## 4. @RequestMapping kết hợp cấp lớp và method
+## 4. Combining Class-Level and Method-Level @RequestMapping
 
-`@RequestMapping` có các điều kiện:
+`@RequestMapping` provides the following matching conditions:
 
-| Thuộc tính | Match theo |
+| Attribute | Matches On |
 |---|---|
 | `path`/`value` | URI pattern |
-| `method` | HTTP method (`RequestMethod.GET`, v.v.) |
-| `params` | Query param hiện diện, vắng hoặc bằng giá trị |
-| `headers` | Header request |
-| `consumes` | `Content-Type` của request body |
+| `method` | HTTP method (`RequestMethod.GET`, etc.) |
+| `params` | Query param present, absent, or matching a value |
+| `headers` | Request header |
+| `consumes` | Request body `Content-Type` |
 | `produces` | `Accept`/response media type |
 
 ```java
@@ -91,19 +91,19 @@ class OrderController {
 }
 ```
 
-Cấp lớp đặt prefix `/api/orders`; cấp method thêm `/{orderId}` và giới hạn GET. **Không dùng `@RequestMapping("/api/orders")` ở method tên `createOrder` rồi nghĩ nó tự chọn POST**: khi thiếu `method`, mapping có thể match nhiều phương thức.
+The class level sets the `/api/orders` prefix; the method level appends `/{orderId}` and restricts to GET. **Do not place `@RequestMapping("/api/orders")` on a method named `createOrder` expecting it to pick POST automatically**: without `method`, the mapping can match multiple methods.
 
-Các điều kiện ở hai cấp có quy tắc kết hợp/ghi đè riêng, không giả định mọi thuộc tính đều cộng dồn như path; test request thực tế.
+Attributes at the two levels have distinct combination/override rules; do not assume every attribute merges additively like paths—test actual requests.
 
-## 5. Annotation chuyên biệt theo HTTP method
+## 5. Method-Specific Mapping Annotations
 
-| Annotation | HTTP method | Mục đích resource thường gặp |
+| Annotation | HTTP Method | Common Resource Purpose |
 |---|---|---|
-| `@GetMapping` | GET | Đọc resource/collection |
-| `@PostMapping` | POST | Tạo resource/submit operation |
-| `@PutMapping` | PUT | Đặt/thay thế state |
-| `@PatchMapping` | PATCH | Cập nhật từng phần |
-| `@DeleteMapping` | DELETE | Xóa/revoke theo hợp đồng |
+| `@GetMapping` | GET | Read resource/collection |
+| `@PostMapping` | POST | Create resource/submit operation |
+| `@PutMapping` | PUT | Set/replace state |
+| `@PatchMapping` | PATCH | Partial update |
+| `@DeleteMapping` | DELETE | Delete/revoke per contract |
 
 ```java
 @GetMapping("/{id}")     // read
@@ -113,13 +113,13 @@ Các điều kiện ở hai cấp có quy tắc kết hợp/ghi đè riêng, kh�
 @DeleteMapping("/{id}")  // remove
 ```
 
-Các dòng trên **chỉ là ví dụ annotation** đứng trước chữ ký handler tương ứng, không phải code độc lập để biên dịch. Có thể dùng `@RequestMapping(method = RequestMethod.GET)`, nhưng shortcut dễ đọc và giảm nguy cơ quên method.
+The lines above are **only annotation examples** placed before the corresponding handler signatures, not standalone compilable code. You can use `@RequestMapping(method = RequestMethod.GET)`, though shortcuts are easier to read and reduce the chance of omitting the method.
 
-Chọn annotation đúng **không tự tạo** idempotency, authorization hay status chuẩn: service và tests vẫn chịu trách nhiệm giữ ngữ nghĩa HTTP.
+Picking the right annotation **does not automatically provide** idempotency, authorization, or proper statuses: the service and tests remain responsible for enforcing HTTP semantics.
 
-## 6. Ví dụ Spring MVC có đầy đủ HTTP status và body
+## 6. Spring MVC Example with Complete HTTP Status and Body
 
-Ví dụ sau minh họa hai operation: **đọc một đơn** và **tạo đơn**. Dùng Java 17+ với Spring MVC, Jakarta Validation và các kiểu business do ứng dụng định nghĩa.
+The following example illustrates two operations: **reading an order** and **creating an order**. Uses Java 17+ with Spring MVC, Jakarta Validation, and application-defined business types.
 
 ```java
 import java.net.URI;
@@ -172,9 +172,9 @@ class OrderController {
 }
 ```
 
-`OrderService` cần được định nghĩa riêng: hàm đọc phải kiểm tra quyền với `principal`; hàm tạo phải xác thực khách hàng thuộc phạm vi quyền và bảo vệ request lặp theo key. `UUID` của resource ID an toàn để ghép path theo cách đơn giản này; với ID đến từ dữ liệu tùy ý, phải **encode URI segment** đúng cách, tránh tự ghép chuỗi chứa `/`, `?` hoặc `#`.
+`OrderService` must be defined separately: the read method must check permissions against `principal`; the create method must validate the customer is within scope and guard repeated requests by key. A `UUID` resource ID is safe to concatenate into a path in this simple manner; for IDs derived from arbitrary data, properly **encode URI segments** instead of raw string concatenation that might contain `/`, `?`, or `#`.
 
-**Kết quả HTTP mong đợi:**
+**Expected HTTP output:**
 
 ```http
 POST /api/orders HTTP/1.1
@@ -194,13 +194,13 @@ Content-Type: application/json
  "status":"PENDING","totalMinor":850000,"currency":"VND"}
 ```
 
-**Chú ý:** response ví dụ giả định identity đã được xác thực, có quyền tạo đơn và key hợp lệ. Trong project thật, những trường hợp không được phép phải nhận 401/403 theo chính sách, không được tạo đơn.
+**Note:** the example response assumes the identity is authenticated, authorized to create orders, and using a valid key. In a real project, unauthorized attempts must receive 401/403 per policy and must not create an order.
 
-### Location tương đối có được không?
+### Is a Relative Location Allowed?
 
-Header `Location` theo HTTP có thể chứa một URI reference, bao gồm relative reference. Trong môi trường phía sau gateway/reverse proxy, đường dẫn tương đối như `/api/orders/{uuid}` tránh việc ghép host sai từ proxy không tin cậy. Nếu trả absolute URL, phải xây từ base URL cấu hình/tin cậy và kiểm tra forwarded headers; không tin mù `Host` hoặc `X-Forwarded-Host` do client giả mạo.
+In HTTP, the `Location` header can hold a URI reference, including a relative reference. Behind a gateway/reverse proxy, a relative path like `/api/orders/{uuid}` avoids assembling an incorrect host from untrusted proxies. When returning an absolute URL, build it from a configured/trusted base URL and validate forwarded headers; never blindly trust client-spoofed `Host` or `X-Forwarded-Host`.
 
-## 7. Điều kiện chọn handler khác binding tham số
+## 7. Handler Selection Conditions vs. Parameter Binding
 
 ```java
 @GetMapping("/api/products")
@@ -211,7 +211,7 @@ List<ProductView> search(
 }
 ```
 
-`@RequestParam` **bind** query string vào Java parameter; nó không tự hạn chế routing vào request có `category`.
+`@RequestParam` **binds** the query string into a Java parameter; it does not restrict routing to requests containing `category`.
 
 ```java
 @GetMapping(path = "/api/products", params = "category")
@@ -220,19 +220,19 @@ List<ProductView> byCategory(@RequestParam String category) {
 }
 ```
 
-`params = "category"` là điều kiện **match** request. Các dạng `params = "!q"` hoặc `params = "mode=full"` phân biệt request không có q hoặc có giá trị cụ thể. Tương tự, `@RequestHeader` để bind header, còn `headers = "X-Api-Mode=preview"` là điều kiện routing.
+`params = "category"` is a request **matching** condition. Forms such as `params = "!q"` or `params = "mode=full"` distinguish requests missing `q` or matching a specific value. Similarly, `@RequestHeader` binds a header, whereas `headers = "X-Api-Mode=preview"` is a routing condition.
 
-**Ưu tiên ít handlers rõ ràng** cho một resource+method, xử lý filter qua service; tách handlers theo params/headers khi contract thật sự có nhiều biến thể khác nhau.
+**Prefer fewer, clearer handlers** per resource+method and handle filtering in the service; split handlers by `params`/`headers` only when the contract genuinely has distinct variants.
 
-## 8. PathVariable, RequestParam, RequestHeader và RequestBody
+## 8. PathVariable, RequestParam, RequestHeader, and RequestBody
 
-| Thành phần request | Annotation | Ví dụ |
+| Request Part | Annotation | Example |
 |---|---|---|
-| Đoạn URI | `@PathVariable` | `/{orderId}` → `UUID orderId` |
+| URI segment | `@PathVariable` | `/{orderId}` → `UUID orderId` |
 | Query | `@RequestParam` | `?page=0&size=20` |
 | Header | `@RequestHeader` | `Idempotency-Key` |
 | JSON body | `@RequestBody` | JSON → `CreateOrderRequest` |
-| Form hoặc query object | `@ModelAttribute` | Form fields → object |
+| Form or query object | `@ModelAttribute` | Form fields → object |
 
 ```java
 @GetMapping(path = "/api/orders", produces = "application/json")
@@ -245,18 +245,18 @@ PageView<OrderView> list(
 }
 ```
 
-`@Min`/`@Max` trên method parameters cần **method validation được hỗ trợ/kích hoạt đúng với phiên bản Spring và Jakarta Validation**; kiểm tra bằng HTTP tests, không chỉ nhìn annotations. `@RequestBody` cần converter JSON. Body sai cú pháp/thiếu field bắt buộc thường là **400**, media type không hỗ trợ thường là **415**.
+`@Min`/`@Max` on method parameters require **method validation to be supported/enabled properly for your Spring and Jakarta Validation versions**; verify with HTTP tests rather than relying on annotations by sight. `@RequestBody` requires a JSON converter. Malformed bodies or missing required fields usually yield **400**, while unsupported media types usually yield **415**.
 
-`@ModelAttribute` thường bind form/query, **không thay `@RequestBody` cho JSON**. Nên khai báo annotation tường minh để người đọc biết dữ liệu đến từ đâu.
+`@ModelAttribute` typically binds form/query data and **does not replace `@RequestBody` for JSON**. Declare annotations explicitly so readers know where each value comes from.
 
-## 9. consumes và produces: Content-Type khác Accept
+## 9. consumes and produces: Content-Type vs. Accept
 
-Hai header dễ bị nhầm:
+Two easily confused headers:
 
-- **`Content-Type` của request:** mô tả **dữ liệu client gửi tới server**.
-- **`Accept` của request:** diễn tả **dạng response client chấp nhận**.
+- **Request `Content-Type`:** describes **what data the client is sending to the server**.
+- **Request `Accept`:** expresses **which response representations the client accepts**.
 
-Ví dụ handler:
+Example handler:
 
 ```java
 @PostMapping(
@@ -268,19 +268,19 @@ ResponseEntity<OrderView> create(@RequestBody CreateOrderRequest body) {
 }
 ```
 
-| Request | Kết quả thường gặp |
+| Request | Typical Result |
 |---|---|
-| `Content-Type: application/json` và `Accept: application/json` | Có thể khớp handler |
-| Body XML và `Content-Type: application/xml`, handler chỉ consumes JSON | **415** khi media type request không được hỗ trợ |
-| `Accept: application/xml`, handler chỉ produces JSON | **406** nếu không có representation phù hợp |
-| `Accept: */*` | JSON có thể được chấp nhận |
-| JSON sai cú pháp nhưng media type đúng | Thường **400** do message conversion |
+| `Content-Type: application/json` and `Accept: application/json` | May match handler |
+| XML body and `Content-Type: application/xml`, handler only consumes JSON | **415** when request media type is unsupported |
+| `Accept: application/xml`, handler only produces JSON | **406** if no matching representation exists |
+| `Accept: */*` | JSON can be accepted |
+| Invalid JSON syntax with valid media type | Usually **400** from message conversion |
 
-**`consumes` và `produces` là điều kiện mapping**, có ảnh hưởng chọn handler; nhưng message converters và error handling vẫn quyết định có thể đọc/ghi body thực tế hay không. Nếu cần hỗ trợ `application/hal+json` hay dạng khác, phải công bố đúng representation và kiểm thử negotiation, không tự dùng JSON chung cho mọi media type.
+**`consumes` and `produces` are mapping conditions** affecting handler selection; message converters and error handling still govern whether a body can actually be read or written. If supporting `application/hal+json` or other formats, publish the exact representation and test negotiation rather than treating all media types as generic JSON.
 
-## 10. Trùng mapping và chọn handler cụ thể
+## 10. Ambiguous Mappings and Specific Handler Selection
 
-Spring so khớp method/path/conditions rồi chọn mapping phù hợp theo luật framework, **không theo thứ tự khai báo method Java**.
+Spring matches method/path/conditions and selects the most specific mapping per framework rules, **not by Java method declaration order**.
 
 ```java
 @GetMapping("/api/orders")
@@ -293,38 +293,38 @@ OrderView read(@PathVariable UUID id) { /* ... */ }
 List<OrderView> search(@RequestParam String q) { /* ... */ }
 ```
 
-Đây là **đoạn minh họa routing**, các body chưa có return thực. Pattern literal `/search` thường cụ thể hơn `/{id}`; vẫn cần test các path đặc biệt.
+This is a **routing illustration**; method bodies lack real return statements. The literal pattern `/search` is typically more specific than `/{id}`; still test edge-case paths.
 
-**Lỗi:** hai `@GetMapping("/api/orders/{id}")` và `@GetMapping("/api/orders/{orderId}")` có cùng hình dạng mặc dù tên path variable khác; có thể gây **ambiguous mapping**. Kiểu `UUID` của Java parameter không tự phân biệt handler trong bước routing.
+**Error:** two handlers `@GetMapping("/api/orders/{id}")` and `@GetMapping("/api/orders/{orderId}")` have the same shape even though path variable names differ; this can cause an **ambiguous mapping**. The `UUID` Java parameter type does not disambiguate handlers during routing.
 
-Đừng gắn nhiều shortcut mapping annotations lên cùng một method rồi kỳ vọng nhiều route hợp lệ. Nếu cần nhiều HTTP methods, khai báo `@RequestMapping(method = {...})` rõ ràng; thường vẫn nên tách handler theo ý định.
+Do not stack multiple shortcut mapping annotations on a single method expecting multiple valid routes. When multiple HTTP methods are needed, declare `@RequestMapping(method = {...})` explicitly; usually it is still better to separate handlers by intent.
 
-## 11. 404, 405, 406, 415 và 400 khác nhau
+## 11. Differences Among 404, 405, 406, 415, and 400
 
-| Status | Tình huống |
+| Status | Situation |
 |---|---|
-| `404 Not Found` | Không có route hoặc resource không tìm thấy/không được tiết lộ |
-| `405 Method Not Allowed` | URI pattern có mapping nhưng HTTP method không được hỗ trợ |
-| `406 Not Acceptable` | Không thể trả representation hợp `Accept` |
-| `415 Unsupported Media Type` | `Content-Type` request không được `consumes`/converter chấp nhận |
-| `400 Bad Request` | Sai path/query conversion, JSON syntax hoặc validation |
+| `404 Not Found` | No route matches, or resource not found/not disclosed |
+| `405 Method Not Allowed` | URI pattern has a mapping, but HTTP method is unsupported |
+| `406 Not Acceptable` | Cannot produce a representation matching `Accept` |
+| `415 Unsupported Media Type` | Request `Content-Type` is not accepted by `consumes`/converters |
+| `400 Bad Request` | Path/query conversion failure, JSON syntax error, or validation failure |
 
-Ví dụ `GET /api/orders/not-a-uuid` có thể match route `/{orderId}` rồi **400 do convert UUID**, chứ không phải 404 vì path không tồn tại. `GET /api/unknown` không có mapping sẽ thường là 404; `GET /api/orders/{valid-uuid}` có thể match nhưng service trả business 404.
+For instance, `GET /api/orders/not-a-uuid` can match `/{orderId}` and fail with **400 due to UUID conversion**, rather than 404 for a non-existent path. `GET /api/unknown` with no mapping usually gives 404; `GET /api/orders/{valid-uuid}` may match yet return a business 404 from the service.
 
-Filter/security/gateway có thể từ chối trước MVC, nên **không suy toàn bộ đường xử lý chỉ từ status**. Test mapping ở MVC và test end-to-end qua security stack để phân biệt nguyên nhân.
+Filters/security/gateways can reject requests before MVC, so **do not deduce the whole execution path from status alone**. Test mapping in MVC and end-to-end through the security stack to distinguish root causes.
 
-## 12. HEAD và OPTIONS
+## 12. HEAD and OPTIONS
 
-Với `@GetMapping`, Spring MVC có cơ chế hỗ trợ **HEAD** theo ngữ nghĩa GET mà không gửi body. Spring cũng có thể xử lý **OPTIONS/Allow** từ thông tin mapping; browser CORS preflight còn chịu CORS/security policy.
+For `@GetMapping`, Spring MVC provides built-in support for **HEAD** with GET semantics without writing a body. Spring can also handle **OPTIONS/Allow** from mapping metadata; browser CORS preflight is additionally governed by CORS/security policies.
 
-- **HEAD** trả metadata tương đương GET khi phù hợp, nhưng không body.
-- **OPTIONS** giúp khám phá phương thức/tiền kiểm; `Allow` không mô tả quyền cụ thể của từng người dùng.
-- Security filters, gateway và CDN có thể thay đổi kết quả; test theo đường request thật.
-- Không dùng GET gây side effect nghiệp vụ rồi trông chờ chặn HEAD/crawler/prefetch để an toàn.
+- **HEAD** returns metadata equivalent to GET when applicable, without a body.
+- **OPTIONS** supports method discovery/preflight; `Allow` does not describe a specific user's permissions.
+- Security filters, gateways, and CDNs can alter results; test along the real request path.
+- Never put business side effects on GET expecting to block HEAD/crawlers/prefetches for safety.
 
-## 13. Trả status/header/body bằng ResponseEntity
+## 13. Returning Status/Headers/Body with ResponseEntity
 
-`@RestController` trả DTO thành công thường cho `200`, nhưng POST resource thường cần `201 + Location`, DELETE thành công có thể `204`:
+A `@RestController` returning a DTO on success defaults to `200`, whereas POST creation typically needs `201 + Location`, and successful DELETE can return `204`:
 
 ```java
 @PostMapping("/api/orders")
@@ -342,18 +342,18 @@ ResponseEntity<Void> delete(@PathVariable UUID id) {
 }
 ```
 
-| Cách trả | Sử dụng |
+| Return Style | Usage |
 |---|---|
-| `ResponseEntity<T>` | Kiểm soát status/header/body theo kết quả |
-| `@ResponseStatus` | Status cố định |
-| `ResponseStatusException` | HTTP error đơn giản |
-| `@ExceptionHandler`/`@RestControllerAdvice` | Chuẩn hóa lỗi chung |
+| `ResponseEntity<T>` | Control status/headers/body dynamically by result |
+| `@ResponseStatus` | Fixed status |
+| `ResponseStatusException` | Simple HTTP errors |
+| `@ExceptionHandler`/`@RestControllerAdvice` | Centralized error standardization |
 
-`204 No Content` **không có body**. `202 Accepted` khác `201`: mới tiếp nhận xử lý chứ chưa bảo đảm xong. Đừng dùng 200 cho mọi lỗi vì client/gateway cần status thật.
+`204 No Content` **has no body**. `202 Accepted` differs from `201`: it indicates processing has been accepted, not completed. Do not return 200 for all errors, as clients and gateways rely on accurate statuses.
 
-## 14. Validation và lỗi HTTP thống nhất
+## 14. Validation and Consistent HTTP Errors
 
-`@Valid @RequestBody` kích hoạt Bean Validation với dependency/cấu hình phù hợp. Request sai có thể gây `MethodArgumentNotValidException`; API nên trả **400** và error response an toàn.
+`@Valid @RequestBody` triggers Bean Validation when the dependency and configuration are present. Invalid requests can raise `MethodArgumentNotValidException`; the API should return **400** and a safe error response.
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -368,20 +368,20 @@ class ApiErrors {
     ProblemDetail badRequest(MethodArgumentNotValidException ex) {
         ProblemDetail p = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
         p.setTitle("Invalid request");
-        p.setDetail("Một hoặc nhiều trường không hợp lệ.");
+        p.setDetail("One or more fields are invalid.");
         p.setProperty("code", "VALIDATION_FAILED");
         return p;
     }
 }
 ```
 
-`ProblemDetail` trong Spring 6+/Boot 3.x hỗ trợ Problem Details; **`application/problem+json` phải được kiểm tra bằng integration test** với converter/config thực tế. `code` là extension ứng dụng. Không trả stack trace, SQL hay PII.
+`ProblemDetail` in Spring 6+/Boot 3.x supports Problem Details; **`application/problem+json` must be verified with integration tests** using real converters/configuration. `code` is an application extension. Never expose stack traces, SQL, or PII.
 
-`@RestControllerAdvice` không thay cơ chế entry point/access denied của **security filter chain**; lỗi 401/403 có thể đến trước controller.
+`@RestControllerAdvice` does not replace the entry point/access denied handlers of the **security filter chain**; 401/403 errors may occur before the controller.
 
-## 15. Bảo mật: routing không phải authorization
+## 15. Security: Routing Is Not Authorization
 
-Ví dụ:
+Example:
 
 ```java
 @GetMapping("/api/orders/{id}")
@@ -390,17 +390,17 @@ OrderView get(@PathVariable UUID id) {
 }
 ```
 
-Mapping đúng vẫn có thể gây **IDOR/BOLA** (broken object-level authorization): người dùng A đoán `id` của đơn B rồi đọc được dữ liệu.
+A valid mapping can still expose **IDOR/BOLA** (broken object-level authorization): user A guesses user B's order `id` and reads their data.
 
-Cách thiết kế:
+Design approach:
 
-1. Dùng Spring Security để xác thực request theo policy.
-2. Service xác định tenant/principal **từ identity đã xác thực**, không tin `tenantId` do client tùy ý gửi.
-3. Truy vấn resource với ràng buộc ownership/tenant, không chỉ `findById`.
-4. Phân biệt `401`, `403`, `404` theo chính sách bảo mật và hợp đồng.
-5. Kiểm soát scope/role ở operation và ownership ở resource; không cho phép một quyền rộng bỏ qua kiểm tra tenant.
+1. Use Spring Security to authenticate requests per policy.
+2. Have the service resolve tenant/principal **from the authenticated identity**, never trusting a `tenantId` arbitrarily sent by the client.
+3. Query resources with ownership/tenant constraints, not bare `findById`.
+4. Distinguish `401`, `403`, and `404` per security policy and contract.
+5. Enforce scopes/roles at the operation level and ownership at the resource level; never let a broad permission skip tenant checks.
 
-Ví dụ authorization method nếu đã bật method security:
+Example method authorization if method security is enabled:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_orders:read')")
@@ -414,22 +414,22 @@ ResponseEntity<OrderView> get(
 }
 ```
 
-**`@PreAuthorize` chỉ được enforce khi method security được cấu hình**, ví dụ `@EnableMethodSecurity` và những thành phần liên quan. Có scope đọc **chưa** đồng nghĩa có quyền xem một `orderId` bất kỳ; `findVisible` vẫn phải kiểm tra ownership/tenant.
+**`@PreAuthorize` is enforced only when method security is configured**, e.g., via `@EnableMethodSecurity` and supporting setup. Having a read scope **does not** grant access to any arbitrary `orderId`; `findVisible` must still verify ownership/tenant.
 
-### CORS/CSRF/rate limiting không phải request mapping
+### CORS/CSRF/Rate Limiting Are Not Request Mapping
 
-- **CORS**: `@CrossOrigin` hoặc CORS configuration là chính sách browser cross-origin; **không phải** cơ chế phân quyền resource. Với Spring Security, cấu hình CORS cần phối hợp security filter chain đúng cách để preflight không bị từ chối sai.
-- **CSRF**: khi trình duyệt dùng session/cookie tự động gửi, cần xem chính sách CSRF phù hợp; không tắt chỉ vì API là REST. Với stateless bearer authentication, thiết kế CSRF khác nhưng vẫn cần phân tích bề mặt tấn công thực tế.
-- **Rate limiting**: bảo vệ số request của client/quota; mapping không tự giới hạn tốc độ.
-- **Input validation**: ngăn dữ liệu không hợp lệ, nhưng không thay authentication/authorization.
-- **Host và forwarded headers**: khi sinh `Location` hoặc redirect, chỉ tin proxy/header đã được cấu hình đáng tin cậy.
+- **CORS**: `@CrossOrigin` or CORS configuration is a browser cross-origin policy; it is **not** resource authorization. With Spring Security, CORS must be wired properly into the security filter chain so preflights are not wrongly rejected.
+- **CSRF**: when browsers automatically send session/cookies, evaluate appropriate CSRF protections; do not disable it merely because the API is REST. With stateless bearer authentication, CSRF considerations differ, though the actual attack surface must still be analyzed.
+- **Rate limiting**: protects request quotas; mapping does not throttle traffic on its own.
+- **Input validation**: blocks malformed data, but does not replace authentication/authorization.
+- **Host and forwarded headers**: when generating `Location` or redirects, trust only explicitly configured proxies/headers.
 
-## 16. OpenAPI mô tả mapping, không thay thế runtime
+## 16. OpenAPI Describes Mapping; It Does Not Replace Runtime
 
-Với springdoc-openapi hoặc công cụ tương đương, `@Operation`/`@ApiResponse` giúp mô tả controller:
+With `springdoc-openapi` or equivalent, `@Operation`/`@ApiResponse` document controllers:
 
 ```java
-@Operation(summary = "Lấy chi tiết đơn hàng", operationId = "getOrder")
+@Operation(summary = "Get order details", operationId = "getOrder")
 @ApiResponse(responseCode = "200", description = "Order found")
 @ApiResponse(responseCode = "404", description = "Order not visible")
 @GetMapping("/{orderId}")
@@ -438,15 +438,15 @@ ResponseEntity<OrderView> get(@PathVariable UUID orderId, Authentication user) {
 }
 ```
 
-Đây là fragment cần imports và controller class/service. `@ApiResponse(404)` **không tạo 404 thật**; `@SecurityRequirement` không kích hoạt Spring Security.
+This fragment requires imports and controller/service definitions. `@ApiResponse(404)` **does not produce a real 404**; `@SecurityRequirement` does not activate Spring Security.
 
-Khi review spec, so method/path, `params`/`headers`/`consumes`/`produces`, required/default/validation, status/header và security với **HTTP response thật**. Endpoint tài liệu `/v3/api-docs` trả 200 không chứng minh controller đã tuân contract.
+When reviewing specs, compare method/path, `params`/`headers`/`consumes`/`produces`, required/default/validation, status/headers, and security against **actual HTTP responses**. `/v3/api-docs` returning 200 does not prove the controller obeys the contract.
 
-## 17. Test mapping bằng MockMvc: không chỉ happy path
+## 17. Testing Mappings with MockMvc: Beyond Happy Paths
 
-`MockMvc` gọi vào Spring MVC test infrastructure để kiểm tra routing, binding, validation và response. Tùy cách dựng test, Spring Security filter chain có thể được gắn hoặc không. Với API bảo mật, phải **bật/kiểm thử đúng filter chain** hoặc chạy integration test gần production.
+`MockMvc` exercises Spring MVC test infrastructure to check routing, binding, validation, and responses. Depending on setup, the Spring Security filter chain may or may not be attached. For secured APIs, **enable/test the real filter chain** or run production-like integration tests.
 
-Các ví dụ dưới giả định có `mockMvc`, controller/service fixture, Security test support và ID hợp lệ:
+The examples below assume `mockMvc`, controller/service fixtures, Security test support, and a valid ID:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -478,47 +478,47 @@ mockMvc.perform(post("/api/orders")
     .andExpect(header().exists("Location"));
 ```
 
-`SimpleGrantedAuthority` cần import `org.springframework.security.core.authority.SimpleGrantedAuthority`. Với ứng dụng JWT resource server, fixture JWT/claims nên phù hợp security configuration; `user("alice")` không tự mô phỏng một token JWT thật. `.with(csrf())` chỉ minh họa khi policy CSRF cần thiết, không bảo đảm mọi hệ thống có cấu hình giống nhau.
+`SimpleGrantedAuthority` requires importing `org.springframework.security.core.authority.SimpleGrantedAuthority`. In a JWT resource server application, JWT/claim fixtures should match security config; `user("alice")` does not simulate a real JWT token. `.with(csrf())` only illustrates cases where CSRF policy applies and does not guarantee every system shares the same configuration.
 
-### Những test mapping âm tính tối thiểu
+### Minimum Negative Mapping Tests
 
-| Request | Kỳ vọng khi cấu hình như ví dụ |
+| Request | Expected Under Example Config |
 |---|---|
-| `GET /api/orders/{uuid}` | `200` hoặc 404 khi không có quyền/thực thể |
-| `POST /api/orders` JSON hợp lệ, đủ quyền | `201 + Location` |
-| `POST` body thiếu `items` | Thường `400` do validation |
-| `POST` với `Content-Type: text/plain` | `415` nếu consumes chỉ JSON |
-| `GET /api/orders/{uuid}` với `Accept: application/xml` | `406` nếu chỉ produces JSON |
-| `PUT /api/orders/{uuid}` khi controller chưa khai báo PUT | `405` trên path tương ứng |
-| `GET /api/orders/not-a-uuid` | Thường `400` do convert path |
-| GET user B với order của user A | Không bao giờ trả body của A |
-| Không authentication khi required | `401` theo security configuration |
-| `OPTIONS` preflight hợp lệ | CORS headers đúng nếu route/policy cho phép |
+| `GET /api/orders/{uuid}` | `200`, or `404` when unauthorized/missing |
+| `POST /api/orders` valid JSON, authorized | `201 + Location` |
+| `POST` body missing `items` | Usually `400` from validation |
+| `POST` with `Content-Type: text/plain` | `415` if consumes is JSON only |
+| `GET /api/orders/{uuid}` with `Accept: application/xml` | `406` if produces is JSON only |
+| `PUT /api/orders/{uuid}` when controller has no PUT | `405` on the matching path |
+| `GET /api/orders/not-a-uuid` | Usually `400` from path conversion |
+| GET user B requesting user A's order | Must never return A's body |
+| Missing authentication when required | `401` per security configuration |
+| Valid `OPTIONS` preflight | Expected CORS headers if route/policy permits |
 
-Khi viết test, đừng hardcode “405 luôn luôn” nếu security/gateway cố ý từ chối request trước MVC hoặc route khác cùng path xử lý method đó. **Tách unit MVC mapping tests và full-chain security/integration tests** cho kết luận đáng tin cậy.
+When writing tests, do not hardcode "always 405" if security/gateway intentionally rejects requests before MVC or another route on the same path handles that method. **Separate MVC mapping unit tests from full-chain security/integration tests** for reliable conclusions.
 
-## 18. Phản mẫu Spring MVC thường gặp
+## 18. Common Spring MVC Anti-Patterns
 
-| Phản mẫu | Sửa bằng |
+| Anti-Pattern | Fix With |
 |---|---|
-| `@RequestMapping` thiếu method, dựa vào tên Java | `@GetMapping`/`@PostMapping` rõ ràng |
-| URI theo tên hàm `/getOrder`/`/createOrder` | Resource URI + HTTP method |
-| Nhầm `@RequestParam` là mapping condition | `params` nếu cần chọn handler |
-| Serialize JPA entity | DTO/representation riêng |
-| Dùng POST cho mọi thao tác | Chọn method theo HTTP semantics |
-| GET có side effect | Chuyển operation gây thay đổi sang method đúng |
-| Quên `@Valid` hoặc kiểm tra tenant | Validation + authorization ở service |
-| Mappings trùng path/method | Kiểm tra ambiguous routes, MockMvc tests |
-| Không giới hạn `consumes`/`produces` khi hỗ trợ nhiều kiểu | Test Content-Type và Accept |
-| Trả 200 cho mọi lỗi | Dùng status và Problem Details |
-| Chỉ khai báo OpenAPI security | Enforce Spring Security thật |
-| Ghép Location từ host không tin cậy | Trusted proxy/base URL hoặc relative Location |
+| `@RequestMapping` omitting method, relying on Java method name | Explicit `@GetMapping`/`@PostMapping` |
+| Function-name URIs `/getOrder`/`/createOrder` | Resource URI + HTTP method |
+| Confusing `@RequestParam` with a mapping condition | `params` when selecting handlers |
+| Serializing JPA entities | Dedicated DTOs/representations |
+| Using POST for every action | Choose methods per HTTP semantics |
+| Side-effecting GET | Move mutating operations to appropriate methods |
+| Forgetting `@Valid` or tenant checks | Validation + authorization in service |
+| Overlapping path/method mappings | Check ambiguous routes, MockMvc tests |
+| Leaving `consumes`/`produces` unconstrained with multiple types | Test `Content-Type` and `Accept` |
+| Returning 200 for every error | Use proper statuses and Problem Details |
+| Declaring OpenAPI security only | Enforce real Spring Security |
+| Building `Location` from untrusted host | Trusted proxy/base URL or relative `Location` |
 
-**Kiểm tra mapping + security + body thật**, không kết luận từ annotations đơn lẻ.
+**Verify mapping + security + actual body**, do not draw conclusions from annotations alone.
 
-## 19. Bài thực hành: sửa một controller REST sai mapping
+## 19. Lab: Fixing a Mis-Mapped REST Controller
 
-### Mã nguồn cần cải tiến
+### Source Code to Improve
 
 ```java
 @RestController
@@ -532,19 +532,19 @@ class BadOrderController {
 }
 ```
 
-Mã trên cố ý có nhiều vấn đề: path theo tên hàm, method không được chỉ định, không binding rõ, trả JPA entity, không validation, authentication/authorization, status và Location không rõ.
+The code intentionally has several flaws: function-named paths, unspecified methods, unclear binding, returning JPA entities, no validation, missing authentication/authorization, and unclear statuses and Location.
 
-### Nhiệm vụ
+### Tasks
 
-1. Thiết kế lại endpoint `GET /api/orders/{orderId}` và `POST /api/orders`, bổ sung `@RestController`, `@RequestMapping` cấp lớp, `@GetMapping`/`@PostMapping`.
-2. Đổi entity sang `OrderView` và `CreateOrderRequest` có `@Valid`. POST phải trả `201 Created` với `Location`; GET trả 200 hoặc 404 theo policy.
-3. Thêm một query API `GET /api/orders?status=PAID&page=0&size=20`; phân biệt `@RequestParam` với `params` condition.
-4. Viết hai ví dụ request HTTP: JSON đúng và sai `Content-Type`. Dự đoán 201/415 và lý do.
-5. Thiết kế 401/403/404 theo nguyên tắc **owner/tenant**; test user A không đọc được đơn B.
-6. Viết ít nhất **sáu MockMvc tests**, trong đó có method mismatch, JSON validation, Accept/Content-Type, Location và phân quyền.
-7. Cân nhắc yêu cầu chống tạo đơn trùng sau client retry: `Idempotency-Key` cần xử lý ở **service**, không chỉ bind một header.
+1. Redesign endpoints `GET /api/orders/{orderId}` and `POST /api/orders`, adding `@RestController`, class-level `@RequestMapping`, and `@GetMapping`/`@PostMapping`.
+2. Switch entities to `OrderView` and validated `@Valid CreateOrderRequest`. POST must return `201 Created` with `Location`; GET returns 200 or 404 per policy.
+3. Add a query endpoint `GET /api/orders?status=PAID&page=0&size=20`; distinguish `@RequestParam` from the `params` condition.
+4. Write two HTTP request examples: valid JSON and wrong `Content-Type`. Predict 201/415 and explain why.
+5. Design 401/403/404 per **owner/tenant** rules; test that user A cannot read user B's order.
+6. Write at least **six MockMvc tests**, including method mismatch, JSON validation, `Accept`/`Content-Type`, `Location`, and authorization.
+7. Address duplicate order prevention on client retries: `Idempotency-Key` must be handled in the **service**, not merely bound as a header.
 
-### Gợi ý lời giải
+### Suggested Solution
 
 ```java
 @RestController
@@ -568,25 +568,24 @@ class OrderResource {
 }
 ```
 
-Đây là khung code để luyện tập; bổ sung imports, DTO, service, exception handling và security configuration theo project. Mục tiêu không chỉ làm request “vào được controller” mà phải giữ đúng **HTTP contract + quyền truy cập + khả năng kiểm thử**.
+This is a practice skeleton; add imports, DTOs, service, exception handling, and security configuration per project. The goal is not merely making requests "reach the controller," but upholding the **HTTP contract + access control + testability**.
 
-## 20. Checklist trước khi phát hành
+## 20. Pre-Release Checklist
 
-- [ ] `@RestController` trả DTO/body theo media type mong đợi.
-- [ ] `@RequestMapping` cấp lớp và mapping method tạo URI đúng, không trùng.
-- [ ] `@Get/Post/Put/Patch/DeleteMapping` thể hiện đúng HTTP semantics.
-- [ ] Binding `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@RequestBody` rõ ràng và được validate.
-- [ ] `params`/`headers` conditions khác với parameter binding; đã test nhánh đặc biệt.
-- [ ] `consumes`, `produces`, converter và content negotiation đúng.
-- [ ] Status/header/body đúng 200/201+Location/204, lỗi 400/404/405/406/415.
-- [ ] Không trả entity nội bộ, không dùng GET gây side effect.
-- [ ] Spring Security thực sự enforce auth/scope/tenant ownership; test A/B.
-- [ ] MockMvc và integration tests chạy cả security filters/CORS/CSRF khi có.
-- [ ] OpenAPI và runtime khớp, Location/forwarded headers được test qua gateway.
+- [ ] `@RestController` returns DTO/body in expected media types.
+- [ ] Class-level `@RequestMapping` and method mappings form clean, non-overlapping URIs.
+- [ ] `@Get/Post/Put/Patch/DeleteMapping` reflect proper HTTP semantics.
+- [ ] `@PathVariable`, `@RequestParam`, `@RequestHeader`, `@RequestBody` bindings are explicit and validated.
+- [ ] `params`/`headers` conditions are distinguished from parameter binding; special branches tested.
+- [ ] `consumes`, `produces`, converters, and content negotiation are accurate.
+- [ ] Status/headers/body match 200/201+Location/204, errors 400/404/405/406/415.
+- [ ] Internal entities are never returned; GET never causes side effects.
+- [ ] Spring Security enforces auth/scopes/tenant ownership; A/B isolation tested.
+- [ ] MockMvc and integration tests exercise security filters/CORS/CSRF where applicable.
+- [ ] OpenAPI matches runtime; `Location`/forwarded headers tested behind gateway.
 
-## 21. Kết luận
+## 21. Conclusion
 
-**`@RestController`** định hướng một lớp Spring MVC trả HTTP response body; **`@RequestMapping`** và các annotation chuyên biệt mô tả **request nào được ánh xạ tới handler nào**. Cơ chế chọn handler dựa vào method, path và các điều kiện `params`, `headers`, `consumes`, `produces` — **không** dựa vào tên hàm Java, và **không** tự bảo đảm quyền truy cập.
+**`@RestController`** configures a Spring MVC class to return HTTP response bodies; **`@RequestMapping`** and its specialized annotations specify **which requests map to which handler**. Handler selection relies on method, path, and `params`, `headers`, `consumes`, `produces` conditions—**not** Java method names, and it **does not** automatically secure access.
 
-Muốn một REST API có thể vận hành an toàn, hãy kết hợp routing rõ ràng với DTO/validation, `ResponseEntity` cho status/header, Spring Security và authorization theo resource, error handling nhất quán, OpenAPI contract và **MockMvc/integration tests**. Khi đó code Spring không chỉ “nhận được HTTP request”, mà còn thể hiện đúng hợp đồng tài nguyên và phản hồi mà consumer có thể tin cậy.
-
+To build a safely operable REST API, combine clean routing with DTOs/validation, `ResponseEntity` for status/headers, Spring Security and per-resource authorization, consistent error handling, OpenAPI contracts, and **MockMvc/integration tests**. Then Spring code does more than just "receive HTTP requests"—it expresses a trustworthy resource contract and response behavior for consumers.

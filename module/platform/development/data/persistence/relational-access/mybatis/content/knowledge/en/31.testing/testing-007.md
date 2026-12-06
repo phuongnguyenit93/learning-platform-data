@@ -1,33 +1,33 @@
-# Kiểm thử mọi nhánh SQL động và collection rỗng
+# Testing All Dynamic SQL Branches and Empty Collections
 
-Một mapper SQL động không tương ứng với một câu SQL duy nhất. Các thẻ `if`, `choose`, `where`, `set`, `foreach` và `bind` tạo ra nhiều hình dạng câu lệnh từ cùng một statement ID.
+A dynamic SQL mapper does not correspond to a single SQL statement. `<if>`, `<choose>`, `<where>`, `<set>`, `<foreach>`, and `<bind>` tags generate multiple statement shapes from the same statement ID.
 
-Vì vậy, test một bộ tham số phổ biến chỉ chứng minh một đường chạy. Những lỗi như thiếu WHERE, dấu phẩy thừa, mất điều kiện khi list rỗng hoặc sai additional parameters thường chỉ xuất hiện ở nhánh ít được dùng.
+Therefore, testing one common set of parameters only proves one execution path. Bugs like missing WHERE clauses, trailing commas, dropped filters on empty lists, or broken additional parameters often show up only on less common branches.
 
-Cách kiểm thử hiệu quả là xác định hợp đồng cho từng đầu vào, lập ma trận nhánh và kết hợp kiểm tra SQL/binding với mapper thật trên database phù hợp. Đặc biệt, `null`, collection rỗng và collection có phần tử phải được xem là các trường hợp riêng.
+An effective testing approach defines the contract for every input, builds a branch matrix, and combines SQL/binding inspection with running the real mapper against an appropriate database. In particular, `null`, empty collections, and non-empty collections must be treated as distinct cases.
 
-## 1. Bắt đầu từ nghĩa của từng giá trị đầu vào
+## 1. Start from the meaning of each input value
 
-Ví dụ một API tìm đơn có hợp đồng:
+Example order-search API contract:
 
-| Tham số | Giá trị | Nghĩa |
+| Parameter | Value | Meaning |
 |---|---|---|
-| `tenantId` | Bắt buộc và đã xác nhận | Luôn giới hạn tenant |
-| `state` | Null | Không lọc trạng thái |
-| `state` | Trạng thái hợp lệ | Chỉ lấy trạng thái đó |
-| `ids` | Null | Không thêm bộ lọc ID trong use case tìm kiếm này |
-| `ids` | Collection rỗng | Không có ID nào phù hợp, trả rỗng |
-| `ids` | Có ID | Giao với tập ID đó |
-| `sort` | Lựa chọn được hỗ trợ | Chọn một thứ tự tĩnh |
-| `limit` | Trong miền cho phép | Giới hạn kích thước kết quả |
+| `tenantId` | Mandatory and validated | Always scopes to tenant |
+| `state` | Null | Do not filter by state |
+| `state` | Valid state | Return only that state |
+| `ids` | Null | No ID filter applied in this search use case |
+| `ids` | Empty collection | No ID can match; return empty |
+| `ids` | Non-empty IDs | Intersect with that set of IDs |
+| `sort` | Supported choice | Pick one static ordering |
+| `limit` | Within allowed range | Cap result size |
 
-Quy tắc `ids=null` ở đây chỉ dành cho bộ lọc tùy chọn của một API tìm kiếm. Nếu list biểu diễn các ID mà người dùng được quyền thấy, null hoặc rỗng có thể phải bị từ chối hoặc cho kết quả rỗng. Không sao chép ngữ nghĩa bộ lọc tìm kiếm sang dữ liệu quyền.
+The rule `ids=null` here applies only to an optional filter in a search API. If a list represents IDs the user is authorized to see, null or empty may have to be rejected or return empty. Never copy search-filter semantics blindly onto authorization data.
 
-Cần quyết định thêm cách xử lý chuỗi rỗng, khoảng trắng, phần tử null, ID trùng và giá trị không hợp lệ. Khi chưa có hợp đồng, test rất dễ khóa chặt một hành vi tình cờ thay vì yêu cầu đúng.
+Also decide how empty strings, whitespace, null elements, duplicate IDs, and invalid values are handled. Without a defined contract, tests easily lock in accidental behavior instead of real requirements.
 
-## 2. Ví dụ mapper có các nhánh cần kiểm tra
+## 2. Example mapper with branches to test
 
-Với Java 17 trở lên, projection có thể là:
+With Java 17 or later, the projection can be:
 
 ```java
 public record OrderRow(
@@ -52,7 +52,7 @@ public interface OrderQueryMapper {
 }
 ```
 
-Ví dụ XML dùng cú pháp phân trang phù hợp với PostgreSQL:
+Example XML using PostgreSQL-compatible pagination syntax:
 
 ```xml
 <resultMap id="orderRowMap"
@@ -100,20 +100,20 @@ Ví dụ XML dùng cú pháp phân trang phù hợp với PostgreSQL:
 </select>
 ```
 
-Đặc điểm đáng chú ý:
+Notable characteristics:
 
-- Điều kiện tenant không tùy chọn.
-- State null và state có giá trị tạo hai nhánh.
-- IDs null, rỗng và có phần tử tạo ba hành vi khác nhau.
-- List rỗng không làm mất bộ lọc; nó tạo điều kiện luôn không khớp.
-- Sort chọn chuỗi SQL tĩnh, không chèn một biểu thức request bằng `${...}`.
-- Mỗi sort có ID làm khóa phá hòa.
+- The tenant predicate is non-optional.
+- Null state vs. non-null state creates two branches.
+- Null, empty, and non-empty IDs create three distinct behaviors.
+- An empty list does not drop the filter; it emits a condition that never matches.
+- Sort selects static SQL clauses rather than interpolating a request expression via `${...}`.
+- Every sort includes ID as a tie-breaker.
 
-Validation của service vẫn cần từ chối state/sort không hỗ trợ và limit ngoài miền. Nhánh mặc định trong mapper là hành vi có chủ đích cho những đường gọi được phép, không phải giấy phép nhận mọi giá trị request.
+Service validation must still reject unsupported states/sorts and out-of-range limits. The default branch in the mapper is intentional behavior for permitted call paths, not a license to accept arbitrary request values.
 
-## 3. Tạo fixture có khả năng phân biệt các nhánh
+## 3. Build fixtures capable of distinguishing branches
 
-Giả sử migration kiểm thử đã tạo bảng với các cột tương ứng. Có thể dùng fixture:
+Assume test migrations created the table with the matching columns. A fixture can include:
 
 ```sql
 INSERT INTO purchase_order (id, tenant_id, state, created_at) VALUES
@@ -124,43 +124,43 @@ INSERT INTO purchase_order (id, tenant_id, state, created_at) VALUES
     (201, 20, 'DRAFT', TIMESTAMP '2025-01-04 09:00:00');
 ```
 
-Nếu schema thật có các cột bắt buộc khác, fixture cần cung cấp chúng theo migration của dự án, thay vì tạo một bảng khác nghĩa chỉ cho test này.
+If the real schema has additional required columns, the fixture must supply them per the project's migrations rather than creating a differently shaped table just for this test.
 
-Dữ liệu trên giúp kiểm tra:
+This data tests:
 
-- Tenant 20 không xuất hiện trong kết quả tenant 10.
-- Hai trạng thái DRAFT/PAID có tập hàng khác nhau.
-- Hai đơn cùng thời điểm cần khóa phá hòa.
-- Một tập ID có cả ID cùng tenant và tenant khác không được mở rộng phạm vi.
+- Tenant 20 never appears in tenant 10 results.
+- States DRAFT/PAID produce distinct row sets.
+- Two orders sharing a timestamp require the tie-breaker.
+- An ID set containing both same-tenant and cross-tenant IDs does not widen scope.
 
-Không dùng fixture trong đó mọi hàng đều có cùng trạng thái; khi mất nhánh state, test có thể vẫn xanh.
+Avoid fixtures where every row shares the same state; if the state branch breaks, tests can still pass.
 
-## 4. Lập ma trận nhánh trước khi viết assertion
+## 4. Build a branch matrix before writing assertions
 
-Với hai trạng thái bật/tắt filter state, ba trạng thái của list và hai sort, có 12 tổ hợp hình dạng cơ bản:
+With two state-filter states, three list states, and two sorts, there are 12 basic shape combinations:
 
-| State | IDs | Sort | ID kỳ vọng cho tenant 10 |
+| State | IDs | Sort | Expected IDs for tenant 10 |
 |---|---|---|---|
-| Null | Null | Mới trước | 104, 103, 102, 101 |
-| Null | Null | Cũ trước | 101, 102, 103, 104 |
-| DRAFT | Null | Mới trước | 103, 101 |
-| DRAFT | Null | Cũ trước | 101, 103 |
-| Null | Rỗng | Mới trước | Rỗng |
-| Null | Rỗng | Cũ trước | Rỗng |
-| DRAFT | Rỗng | Mới trước | Rỗng |
-| DRAFT | Rỗng | Cũ trước | Rỗng |
-| Null | 101, 102, 201 | Mới trước | 102, 101 |
-| Null | 101, 102, 201 | Cũ trước | 101, 102 |
-| DRAFT | 101, 102, 201 | Mới trước | 101 |
-| DRAFT | 101, 102, 201 | Cũ trước | 101 |
+| Null | Null | Newest first | 104, 103, 102, 101 |
+| Null | Null | Oldest first | 101, 102, 103, 104 |
+| DRAFT | Null | Newest first | 103, 101 |
+| DRAFT | Null | Oldest first | 101, 103 |
+| Null | Empty | Newest first | Empty |
+| Null | Empty | Oldest first | Empty |
+| DRAFT | Empty | Newest first | Empty |
+| DRAFT | Empty | Oldest first | Empty |
+| Null | 101, 102, 201 | Newest first | 102, 101 |
+| Null | 101, 102, 201 | Oldest first | 101, 102 |
+| DRAFT | 101, 102, 201 | Newest first | 101 |
+| DRAFT | 101, 102, 201 | Oldest first | 101 |
 
-Đây là toàn bộ tổ hợp của những nhánh trong ví dụ, không phải toàn bộ miền giá trị. Cần bổ sung giá trị biên như ID không tồn tại, list một phần tử và state hợp lệ khác.
+This covers all combinations of the example's branches, not the entire value domain. Add boundary values like non-existent IDs, single-element lists, and other valid states.
 
-Với mapper nhiều nhánh hơn, vẫn phải bao phủ từng nhánh và các tương tác có rủi ro. Không nhất thiết duyệt mọi tổ hợp của mọi giá trị, nhưng không dùng “đã test từng if riêng” để bỏ qua tình huống nhiều điều kiện cùng tạo cú pháp hoặc ngữ nghĩa khác.
+For mappers with more branches, still cover every branch and risky interaction. You do not always need every combination of every value, but never use "tested each `if` separately" to skip cases where multiple conditions combine to produce different syntax or semantics.
 
-## 5. Dùng parameterized test cho ma trận
+## 5. Use parameterized tests for the matrix
 
-Ví dụ sau minh họa JUnit Jupiter. `mapper`, migration, fixture và vòng đời session được test harness cấu hình trước mỗi tình huống theo chiến lược cô lập của dự án.
+The following example illustrates JUnit Jupiter. `mapper`, migrations, fixtures, and session lifecycle are configured by the test harness per the project's isolation strategy.
 
 ```java
 static Stream<Arguments> searchCases() {
@@ -197,13 +197,13 @@ void returnsExpectedRows(
 }
 ```
 
-Không tính expected bằng chính logic filter của ứng dụng đang được kiểm tra. Danh sách kỳ vọng phải xuất phát từ fixture và hợp đồng độc lập; nếu hai phía cùng có một lỗi, test sẽ không phát hiện được.
+Never compute expected results using the application's own filter logic under test. Expected lists must derive independently from the fixture and contract; if both sides share a bug, the test will miss it.
 
-Ngoài ID, các test mapping riêng vẫn cần đối chiếu state và thời gian. Việc ID đúng không tự chứng minh mọi thuộc tính được ánh xạ đúng.
+Beyond IDs, dedicated mapping tests still need to check state and timestamps. Correct IDs alone do not prove every attribute mapped properly.
 
-## 6. Kiểm tra BoundSql để khoanh vùng lỗi dựng câu lệnh
+## 6. Inspect BoundSql to localize SQL-generation errors
 
-Có thể kiểm tra SQL và metadata trước khi chạy database:
+You can inspect generated SQL and metadata before hitting the database:
 
 ```java
 MappedStatement statement = configuration.getMappedStatement(
@@ -222,41 +222,41 @@ BoundSql boundSql = statement.getBoundSql(parameters);
 assertEquals(5, boundSql.getParameterMappings().size());
 ```
 
-Năm mapping ở đây gồm tenant, state, hai ID và limit. Nhánh IDs rỗng không có mapping ID nhưng vẫn có tenant, state nếu hiện diện, và limit.
+The five mappings here cover tenant, state, two IDs, and limit. The empty-IDs branch has no ID mappings, yet still has tenant, state if present, and limit.
 
-Những assertion hữu ích có thể gồm:
+Useful assertions include:
 
-- Điều kiện tenant luôn hiện diện trong mọi hình dạng.
-- Nhánh rỗng có điều kiện không khớp theo thiết kế.
-- Không có `IN ()`, dấu phẩy sai hoặc mảnh cú pháp treo.
-- Tham số có số lượng và kiểu phù hợp.
-- Giá trị người dùng không bị chèn trực tiếp vào cấu trúc SQL.
+- Tenant predicate is always present in every shape.
+- Empty branch emits a non-matching condition per design.
+- No `IN ()`, stray commas, or dangling syntax fragments.
+- Parameter counts and types match.
+- User values are never interpolated directly into SQL structure.
 
-Tránh so sánh nguyên chuỗi SQL chỉ để khóa khoảng trắng hoặc cách xuống dòng. Cũng không dùng một bộ chuẩn hóa tùy tiện làm đổi literal SQL. Tập trung vào những đặc điểm cấu trúc thuộc contract và dùng database để xác nhận cú pháp/ngữ nghĩa cuối.
+Avoid full-string SQL comparisons that lock down whitespace or line breaks. Also avoid arbitrary normalization that alters SQL literals. Focus on structural properties belonging to the contract and let the database verify final syntax and semantics.
 
-## 7. foreach và bind có additional parameters
+## 7. foreach and bind produce additional parameters
 
-SQL động có thể tạo tham số bổ sung trong `BoundSql`. Tên phần tử sinh từ `foreach` không nhất thiết là một field trực tiếp trên object request.
+Dynamic SQL can generate additional parameters inside `BoundSql`. Item names generated from `foreach` are not necessarily direct fields on the request object.
 
-Khi kiểm tra metadata, có thể nhận diện những giá trị đó bằng API:
+When inspecting metadata, you can check those values via the API:
 
 ```java
 for (ParameterMapping mapping : boundSql.getParameterMappings()) {
     String property = mapping.getProperty();
     if (boundSql.hasAdditionalParameter(property)) {
         Object value = boundSql.getAdditionalParameter(property);
-        // Đối chiếu giá trị theo tình huống kiểm thử.
+        // Compare value against the test scenario.
     }
 }
 ```
 
-Không hard-code mọi tên nội bộ sinh tự động nếu tên đó không phải hợp đồng mà ứng dụng cần dựa vào. Mục tiêu là chứng minh các giá trị được giữ đúng và bind đúng, không khóa chi tiết triển khai không cần thiết.
+Do not hardcode every auto-generated internal parameter name unless that name is part of a contract the application relies on. The goal is to prove values are retained and bound properly, not to lock down unnecessary implementation details.
 
-Một plugin tạo `BoundSql` mới có thể làm mất additional parameters. Vì thế, cần có kiểm thử tích hợp SQL động khi ứng dụng dùng plugin biến đổi query; test mapper không plugin chỉ chứng minh một đường khác.
+A plugin constructing a new `BoundSql` can accidentally drop additional parameters. Therefore, integration tests for dynamic SQL are essential when the application uses query-rewriting plugins; mapper tests without plugins prove only a different path.
 
-## 8. Collection null và rỗng không tự được xử lý an toàn
+## 8. Null and empty collections are not automatically handled safely
 
-Xét đoạn dễ sai:
+Consider this error-prone snippet:
 
 ```xml
 <if test="ids != null and ids.size() > 0">
@@ -268,73 +268,73 @@ Xét đoạn dễ sai:
 </if>
 ```
 
-Khi IDs rỗng, cả điều kiện biến mất. Điều đó đúng nếu hợp đồng thật sự định nghĩa rỗng là không lọc, nhưng sai nếu rỗng nghĩa không có ID nào được chọn hoặc được phép.
+When `ids` is empty, the entire predicate disappears. That is right only if the contract genuinely defines empty as no filter, and wrong if empty means no IDs are selected or permitted.
 
-Một biến thể khác đặt `IN` ở ngoài vòng lặp có thể để lại cú pháp không đầy đủ khi không có phần tử.
+Another variant placing `IN` outside the loop can leave incomplete syntax when there are zero elements.
 
-Tùy chọn như `nullable` của `foreach`, trong những phiên bản hỗ trợ, điều khiển hành vi duyệt collection null. Nó không tự quyết định nghiệp vụ “trả rỗng”, không tự thêm điều kiện từ chối và không bảo đảm toàn query có nghĩa mong muốn.
+Options like `nullable` on `foreach`, in versions that support it, control iteration behavior over null collections. It does not implement "return empty", add rejection logic, or guarantee the overall query has the intended meaning.
 
-Test phải đối chiếu tác động thực tế, không chỉ xác nhận MyBatis không ném lỗi khi dựng SQL.
+Tests must verify the actual effect rather than merely confirming MyBatis does not throw when building SQL.
 
-## 9. Các trường hợp collection cần kiểm tra riêng
+## 9. Specific collection cases to verify
 
-| Collection | Điều cần kiểm tra |
+| Collection | What to verify |
 |---|---|
-| Null | Theo đúng contract: bỏ filter, từ chối hoặc trả rỗng |
-| Rỗng | Không vô tình mở rộng đọc/ghi |
-| Một phần tử | Cú pháp và binding tối thiểu đúng |
-| Nhiều phần tử | Separator và thứ tự mapping đúng |
-| Có ID không tồn tại | Không làm rộng tập kết quả |
-| Có ID tenant khác | Không vượt điều kiện tenant |
-| Có phần tử trùng | Ngữ nghĩa kết quả và chuẩn hóa theo contract |
-| Có phần tử null | Từ chối hoặc xử lý theo nghĩa SQL đã xác định |
-| Vượt giới hạn kích thước | Từ chối trước query hoặc dùng chiến lược đã thiết kế |
+| Null | Follows contract: skip filter, reject, or return empty |
+| Empty | Does not accidentally widen reads/writes |
+| Single element | Minimal syntax and binding are valid |
+| Multiple elements | Separator and mapping order are right |
+| Non-existent IDs | Does not widen result set |
+| Other-tenant IDs | Cannot bypass tenant predicate |
+| Duplicate elements | Result semantics and normalization follow contract |
+| Null elements | Rejected or handled per defined SQL semantics |
+| Exceeds size limit | Rejected before query or handled by designed strategy |
 
-Đối với `NOT IN`, collection rỗng có nghĩa khác `IN`: nếu loại bỏ một tập rỗng được cho phép, điều kiện loại trừ có thể không cần thêm. Nhưng tenant và các điều kiện quyền vẫn bắt buộc.
+For `NOT IN`, an empty collection means something different from `IN`: if excluding an empty set is allowed, the exclusion clause may be omitted. Tenant and authorization predicates remain mandatory.
 
-Phần tử null trong `NOT IN` đặc biệt cần chú ý vì logic ba giá trị của SQL có thể làm kết quả khác trực giác. Một hợp đồng đơn giản thường là không cho phép null trong danh sách ID và kiểm thử việc từ chối ở lớp validation.
+Null elements inside `NOT IN` need extra attention because SQL three-valued logic can produce counter-intuitive results. A clean contract usually forbids nulls in ID lists and tests rejection at validation.
 
-Nếu service loại trùng trước khi mapper chạy, kiểm tra cả số phần tử đầu vào và đầu ra chuẩn hóa khi giới hạn tài nguyên có liên quan. Không chỉ nhìn số ID duy nhất rồi bỏ qua một request ban đầu quá lớn.
+If the service deduplicates before calling the mapper, check both input element count and normalized output count when resource limits apply. Do not look only at unique ID counts and overlook an oversized raw request.
 
-## 10. choose cần kiểm tra thứ tự ưu tiên
+## 10. choose requires testing priority order
 
-`choose` chọn nhánh `when` phù hợp đầu tiên, không cộng tất cả những nhánh đúng như nhiều `if` độc lập.
+`choose` picks the first matching `when` branch rather than combining all true branches like independent `if` blocks.
 
-Nếu query cho phép ưu tiên ID, sau đó mã đơn, rồi tìm tổng quát, cần kiểm tra:
+If a query prioritizes ID first, then order code, then general search, test:
 
 ```text
-Chỉ có ID.
-Chỉ có mã.
-Không có cả hai.
-Có đồng thời ID và mã.
-ID có mặt nhưng giá trị không khớp dữ liệu.
+Only ID present.
+Only code present.
+Neither present.
+Both ID and code present.
+ID present with value matching no data.
 ```
 
-Trường hợp nhiều điều kiện cùng đúng chứng minh thứ tự ưu tiên, chứ không chỉ từng nhánh riêng.
+The case with multiple conditions simultaneously true proves priority order, not just each branch in isolation.
 
-Nếu API không cho phép ID và mã cùng hiện diện, test validation cần xác nhận từ chối trước mapper. Khi đó vẫn cần xác định contract nội bộ để không có một đường gọi khác vô tình phụ thuộc ưu tiên chưa được thiết kế.
+If the API forbids supplying both ID and code together, validation tests must verify rejection before the mapper runs. Even then, define the internal contract so no other caller accidentally relies on untested precedence.
 
-Trong ví dụ sort, cần kiểm tra cả `OLDEST_FIRST` và nhánh mặc định. Nếu sort null được phép, kiểm tra nó theo quy tắc mặc định; sort không hỗ trợ bị từ chối ở lớp đã quy định.
+In the sort example, test both `OLDEST_FIRST` and the default branch. If null sort is allowed, verify it follows the default rule; unsupported sort values must be rejected at the designated layer.
 
-## 11. where và trim không thay thế điều kiện bắt buộc
+## 11. where and trim do not substitute for mandatory predicates
 
-`where` giúp thêm từ khóa WHERE và xử lý những tiền tố điều kiện phù hợp. Nó không tự tạo một điều kiện an toàn khi mọi nhánh đều bị bỏ.
+`where` adds the WHERE keyword and strips matching leading operators. It does not invent a safe predicate when every inner branch is skipped.
 
-Vì vậy, các mapper có điều kiện tùy chọn cần kiểm tra:
+Thus, mappers with optional filters should be tested for:
 
-- Không có filter tùy chọn nào.
-- Chỉ filter đầu/cuối xuất hiện.
-- Nhiều filter cùng xuất hiện.
-- Nhánh có AND/OR và dấu ngoặc.
-- Điều kiện tenant/quyền vẫn tồn tại trong mọi trường hợp.
+- No optional filters supplied.
+- Only the first or last filter supplied.
+- Multiple filters supplied together.
+- Branches with AND/OR and parentheses.
+- Tenant/authorization predicates present in every case.
 
-Với `trim`, `prefixOverrides` và `suffixOverrides`, cần kiểm tra token thực tế của những nhánh được ghép. Đừng chỉ kiểm tra hình thức của XML mà không xem SQL sau khi dựng.
+With `trim`, `prefixOverrides`, and `suffixOverrides`, check the actual tokens produced by combined branches. Do not inspect XML syntax visually without checking generated SQL.
 
-Một query có cú pháp hợp lệ nhưng thiếu tenant vẫn là lỗi. Assertion cần bao gồm tập dữ liệu trả về, không chỉ “SQL chạy không lỗi”.
+A syntactically valid query missing the tenant predicate is still a bug. Assertions must verify the returned dataset, not just "SQL ran without error".
 
-## 12. set và patch rỗng cần hợp đồng riêng
+## 12. set and empty patches need an explicit contract
 
-Một update động có thể cho phép sửa state hoặc note:
+A dynamic update might allow editing state or note:
 
 ```xml
 <update id="updateFields">
@@ -352,146 +352,146 @@ Một update động có thể cho phép sửa state hoặc note:
 </update>
 ```
 
-`set` xử lý dấu phẩy thừa phù hợp ở cuối phần gán, nhưng khi không có phép gán nào, nó không tự biến patch rỗng thành một UPDATE hợp lệ có nghĩa đúng.
+`set` handles trailing commas among assignments, yet when no assignment emits, it does not turn an empty patch into a meaningful valid UPDATE.
 
-Một hợp đồng rõ là service từ chối patch không có trường cập nhật và không gọi mapper. Nếu mapper được dùng trực tiếp như một boundary cho nhiều nơi, cần có cơ chế bảo đảm contract đó tại boundary tương ứng.
+A clean contract has the service reject patches with no updated fields and never call the mapper. If the mapper acts as a direct boundary for multiple callers, enforce that contract at the relevant boundary.
 
-Không thêm một phép gán vô nghĩa chỉ để che patch rỗng rồi báo thành công ngoài ý định.
+Do not add a dummy no-op assignment just to mask an empty patch and report unexpected success.
 
-## 13. Null để xóa giá trị khác với không gửi trường
+## 13. Null to clear a value differs from omitting the field
 
-Với note nullable, hai trường hợp khác nhau:
+For a nullable note, two cases differ:
 
 ```text
 notePresent = false
-  -> giữ nguyên note.
+  -> keep existing note.
 
 notePresent = true, note = null
-  -> đặt note về SQL NULL.
+  -> set note to SQL NULL.
 ```
 
-Nếu chỉ dùng `<if test="note != null">`, không thể biểu diễn thao tác xóa note bằng null.
+Using only `<if test="note != null">` cannot express clearing `note` to null.
 
-Ma trận update cần có:
+An update matrix should cover:
 
-| Patch | Kỳ vọng |
+| Patch | Expectation |
 |---|---|
-| Chỉ state | State đổi, note giữ nguyên |
-| Chỉ note có giá trị | Note đổi, state giữ nguyên |
-| Note hiện diện và null | Note được xóa theo contract |
-| Cả state và note | Cả hai thay đổi đúng |
-| Không có trường nào | Bị từ chối, không gọi mapper |
-| Giá trị state không hỗ trợ | Bị từ chối ở validation hoặc constraint theo thiết kế |
+| State only | State changes, note stays intact |
+| Non-null note only | Note changes, state stays intact |
+| Note present and null | Note is cleared per contract |
+| Both state and note | Both update properly |
+| No fields supplied | Rejected, mapper not called |
+| Unsupported state value | Rejected by validation or constraint per design |
 
-Sau update, đọc lại các cột liên quan và ít nhất một hàng ngoài phạm vi để xác nhận không cập nhật rộng. Với test commit/batch, kiểm tra ở giai đoạn thực thi/giao dịch phù hợp.
+After updating, read back the relevant columns plus at least one out-of-scope row to confirm no broad overwrite occurred. For commit/batch tests, check at the appropriate execution/transaction phase.
 
-## 14. bind và LIKE cần kiểm tra nghĩa tìm kiếm
+## 14. bind and LIKE require verifying search semantics
 
-Ví dụ:
+Example:
 
 ```xml
 <bind name="pattern" value="'%' + keyword + '%'"/>
 AND display_name LIKE #{pattern}
 ```
 
-Cần kiểm tra keyword bình thường, Unicode, dấu nháy và các ký tự wildcard `%`/`_`. Nếu API cần tìm literal, phải kiểm tra cả cơ chế escape và cú pháp ESCAPE của vendor.
+Test ordinary keywords, Unicode, quotes, and wildcard characters `%`/`_`. If the API requires literal substring matching, also verify escaping and the vendor's ESCAPE clause.
 
-Keyword null, rỗng và chỉ có khoảng trắng cần có quy tắc rõ trước khi dựng pattern. Không để một phép chuẩn hóa chưa được test biến một bộ lọc dự định thu hẹp thành pattern khớp gần như mọi hàng.
+Null, empty, and whitespace-only keywords need explicit rules before building patterns. Never let untested normalization turn a narrowing filter into a pattern matching almost every row.
 
-`bind` tạo một giá trị dùng trong query; nó không phải lý do để thay `#{pattern}` bằng `${pattern}`.
+`bind` computes a value used in the query; it is never a reason to replace `#{pattern}` with `${pattern}`.
 
-## 15. Thao tác ghi với collection rỗng phải được kiểm tra tác động
+## 15. Write operations with empty collections must have their impact verified
 
-Đối với update/delete theo danh sách ID, test chỉ xác nhận “không ném lỗi” là không đủ. Có thể query đã mất điều kiện ID và cập nhật nhiều hàng.
+For updates or deletes over a list of IDs, testing merely "no exception thrown" is insufficient. The query could have dropped the ID predicate and modified many rows.
 
-Một test quan trọng:
+An essential test:
 
 ```text
-Ghi nhận trạng thái ban đầu của các hàng trong và ngoài tenant.
-Gọi đường thao tác với list rỗng theo contract.
-Xác nhận kết quả báo đúng.
-Đọc lại và xác nhận không có hàng ngoài ý định bị đổi/xóa.
+Record initial state of rows inside and outside the tenant.
+Invoke the operation path with an empty list per contract.
+Verify the reported result matches expectations.
+Read back and verify no unintended rows were modified/deleted.
 ```
 
-Nếu service trả sớm cho list rỗng, kiểm tra mapper không được gọi. Đồng thời, nếu mapper được dùng trực tiếp ở nơi khác, cần có test và guard tương ứng cho đường đó.
+If the service returns early on an empty list, verify the mapper is never called. Likewise, if the mapper is called directly elsewhere, provide tests and guards for that path.
 
-Với danh sách có cả ID được phép và không được phép, xác định hợp đồng toàn bộ thành công hay cho phép kết quả từng phần. Kiểm tra rollback và số hàng theo semantics của database/driver, không mặc định mọi thao tác trả count theo cùng cách.
+For a list mixing allowed and disallowed IDs, define whether the contract is all-or-nothing or permits partial results. Check rollback and row counts per database/driver semantics rather than assuming all operations report counts identically.
 
-## 16. Phân biệt test validation, test dựng SQL và test tích hợp
+## 16. Distinguish validation tests, SQL-building tests, and integration tests
 
-| Mức | Chứng minh điều gì? |
+| Level | What does it prove? |
 |---|---|
-| Validation/service | Đầu vào không hợp lệ bị chặn, không phát sinh query ngoài contract |
-| BoundSql | Nhánh SQL và metadata được dựng theo tham số đã cung cấp |
-| Mapper với database thật | Binding, cú pháp vendor, TypeHandler và dữ liệu kết quả đúng |
-| Toàn luồng với plugin/integration | SQL cuối, cache, transaction và cách đăng ký thực tế phối hợp đúng |
+| Validation/service | Invalid inputs are blocked, no out-of-contract query runs |
+| BoundSql | SQL branches and metadata match supplied parameters |
+| Mapper with real database | Binding, vendor syntax, TypeHandlers, and result data are right |
+| Full flow with plugins/integration | Final SQL, cache, transactions, and wiring cooperate properly |
 
-Một map tham số tự tạo trong test `BoundSql` có thể khớp XML dù mapper interface đặt `@Param` sai. Test gọi mapper thật sẽ bao phủ sự liên kết mà test map thủ công không chứng minh được.
+A hand-built parameter map in a `BoundSql` test can match XML even when the mapper interface has the wrong `@Param`. Calling the real mapper covers interface-to-XML wiring that manual maps do not prove.
 
-Ngược lại, một test tích hợp lỗi cú pháp khó khoanh vùng có thể được giải thích nhanh bằng SQL và mappings từ đúng bộ tham số đó.
+Conversely, a syntax failure in an integration test that is hard to pinpoint can be diagnosed quickly by inspecting SQL and mappings from that exact parameter set.
 
-Không cần viết nhiều test chỉ lặp lại cùng assertion ở mọi tầng. Chọn mỗi tầng để chứng minh một phần contract riêng.
+There is no need to write redundant tests repeating the exact same assertions at every layer. Choose each layer to prove a distinct part of the contract.
 
-## 17. Kiểm soát cache và trạng thái giữa các case
+## 17. Control cache and state across cases
 
-Khi muốn chứng minh SQL của mỗi nhánh thật sự chạy, cần biết một cache hit có thể bỏ qua bước thực thi JDBC hay không.
+When you want to prove every branch's SQL actually executed, check whether a cache hit could skip JDBC execution.
 
-Có thể dùng session/phạm vi dữ liệu cô lập và cấu hình cache phù hợp cho nhóm kiểm tra cú pháp/binding. Các test cache riêng vẫn cần dùng cấu hình gần với ứng dụng thật để kiểm tra hành vi cache hit/miss.
+You can use isolated sessions/data scopes and appropriate cache settings for syntax/binding test groups. Dedicated cache tests still need configurations close to the real application to check hit/miss behavior.
 
-`useCache="false"` không có nghĩa mọi local cache và cache tầng ứng dụng đều đã tắt. Không dựa vào một thiết lập duy nhất mà bỏ qua đường thực tế.
+`useCache="false"` does not mean all local caches and application-level caches are disabled. Do not rely on a single flag and overlook the real execution path.
 
-Fixture cần được reset hoặc transaction được quản lý để case update trước không làm đổi kỳ vọng của case sau. Nếu chạy song song, tránh cùng truncate hoặc thay dữ liệu ở một schema không được cô lập.
+Fixtures must be reset or transactions managed so an earlier update case does not alter a later case's expectations. Under parallel runs, avoid truncating or mutating data in an unisolated schema.
 
-Với test rollback, nhớ rằng nó không thay thế test commit và không tự reset mọi sequence hoặc trạng thái ngoài transaction.
+For rollback tests, remember they do not replace commit tests and do not automatically reset sequences or out-of-transaction state.
 
-## 18. Dùng các tính chất để bổ sung ma trận
+## 18. Use invariants to supplement the matrix
 
-Ngoài các expected cụ thể, có thể kiểm tra những tính chất theo contract:
+Beyond concrete expected outputs, you can verify contract properties:
 
-- Thêm một filter thu hẹp không tạo thêm hàng ngoài tập trước đó.
-- Đổi thứ tự các ID trong list không đổi tập kết quả khi query có sort riêng.
-- ID trùng không làm một hàng xuất hiện nhiều lần chỉ vì điều kiện IN.
-- List rỗng luôn cho tập rỗng trong hợp đồng ví dụ.
-- Đổi sort chỉ đổi thứ tự, không đổi tập hàng khi chưa bị cắt khác bởi phân trang.
-- Dù bộ lọc tùy chọn nào hiện diện, tenant khác không xuất hiện.
+- Adding a narrowing filter never produces rows outside the prior result set.
+- Reordering IDs in the list does not change the result set when the query defines sorting.
+- Duplicate IDs never cause a row to appear multiple times merely from an `IN` predicate.
+- An empty list always yields an empty set in the example contract.
+- Changing sort only changes order, not the row set, when pagination does not truncate differently.
+- Regardless of which optional filters appear, rows from other tenants never appear.
 
-Cần xét điều kiện áp dụng. Chẳng hạn đổi sort khi có LIMIT có thể chọn một trang khác, nên không thể khẳng định tập ID luôn giống nhau nếu chỉ so sánh một trang.
+Mind the preconditions for each property. For instance, changing sort with `LIMIT` can pick a different page, so you cannot assert identical ID sets across sorts if comparing only one page.
 
-Các tính chất giúp phát hiện những biến thể chưa được liệt kê, nhưng không thay thế các case có expected rõ cho nhánh rỗng, nhánh ưu tiên và thao tác ghi.
+Properties help catch unlisted variations, yet do not replace explicit expected-output cases for empty branches, precedence rules, and writes.
 
-## 19. Đánh giá độ bao phủ theo nhánh SQL, không chỉ Java coverage
+## 19. Measure coverage by SQL branches, not just Java coverage
 
-Coverage Java có thể cao trong khi XML chỉ được chạy với một bộ tham số. Duy trì một danh sách các nhánh và tình huống biên gắn với statement quan trọng:
+Java line coverage can be high while XML ran with only one parameter combination. Maintain a checklist of branches and edge cases per critical statement:
 
 ```text
 Statement search:
-  state: null / có giá trị
-  ids: null / rỗng / một / nhiều
+  state: null / non-null
+  ids: null / empty / single / multiple
   choose sort: when / otherwise
-  tenant: đúng phạm vi / ID tenant khác
-  validation: state sai / list null element / limit sai
+  tenant: in-scope / other-tenant ID
+  validation: invalid state / null element in list / invalid limit
 ```
 
-Khi thêm một nhánh XML, cập nhật ma trận và fixture nếu cần. Khi xóa hoặc đổi nghĩa nhánh, cập nhật expected theo hợp đồng mới thay vì chỉ sửa assertion để hết đỏ.
+Whenever you add an XML branch, update the matrix and fixtures if needed. When you remove or change a branch's meaning, update expectations to the new contract rather than tweaking assertions just to turn them green.
 
-Một cách tự đánh giá giá trị của test là hỏi: nếu bỏ `AND 1 = 0` ở nhánh list rỗng, test nào sẽ phát hiện query bị rộng? Nếu không có test cụ thể trả lời được, độ bao phủ quan trọng vẫn còn thiếu.
+A good way to judge test value is to ask: if `AND 1 = 0` were removed from the empty-list branch, which test would catch the widened query? If no specific test answers that, critical coverage is still missing.
 
-## 20. Chẩn đoán lỗi thường gặp
+## 20. Diagnosing common failures
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | Where to check |
 |---|---|
-| Chỉ lỗi khi list rỗng | IN nằm ngoài foreach, nhánh skip làm mất điều kiện hoặc contract rỗng chưa rõ |
-| List có phần tử vẫn không bind được | Tên collection/@Param và additional parameters |
-| Một filter chạy, nhiều filter cùng chạy thì lỗi | Dấu nối AND/OR, ngoặc và trim |
-| Update một trường được, patch rỗng lỗi | Không có phép gán trong set và thiếu validation |
-| Không thể đặt cột về null | Đang dùng null vừa biểu diễn không gửi vừa biểu diễn xóa |
-| Count đúng nhưng danh sách sai hoặc ngược lại | Hai query không giữ cùng nhánh điều kiện |
-| Test xanh nhưng tenant khác lọt dữ liệu | Fixture không phân biệt tenant hoặc assertion chỉ đếm chung |
-| SQL log đúng nhưng runtime lỗi | Binding, kiểu JDBC, plugin hoặc overload/đường thực thi khác |
-| Các case ảnh hưởng nhau | Fixture, transaction, session hoặc cache dùng chung |
+| Fails only on empty list | `IN` outside `foreach`, skipped branch dropping predicate, or unclear empty contract |
+| Non-empty list fails to bind | `collection`/`@Param` names and additional parameters |
+| Single filter works, multiple filters fail | `AND`/`OR` connectors, parentheses, and `trim` |
+| Single-field update works, empty patch fails | No assignments inside `set` and missing validation |
+| Cannot set column to null | Using `null` for both omitted field and clear field |
+| Count right but list wrong, or vice versa | Two queries not sharing identical filter branches |
+| Tests pass yet cross-tenant data leaks | Fixture lacks cross-tenant rows or assertion only checks count |
+| Logged SQL looks right yet runtime fails | Binding, JDBC types, plugins, or different overload/execution path |
+| Cases affect each other | Shared fixture, transaction, session, or cache |
 
-## 21. Nguyên tắc áp dụng
+## 21. Principles to apply
 
-Viết rõ nghĩa của null, rỗng và giá trị không hợp lệ trước khi kiểm tra SQL. Bao phủ từng nhánh, các tương tác tạo cấu trúc khác và các trường hợp có thể làm rộng phạm vi đọc/ghi.
+Spell out the meaning of null, empty, and invalid inputs before testing SQL. Cover every branch, interactions that alter SQL structure, and cases that could widen reads or writes.
 
-Dùng BoundSql để xem hình dạng và metadata, rồi dùng mapper thật để chứng minh binding và kết quả trên database. Giữ fixture đủ phân biệt lỗi, kiểm tra tác động của thao tác ghi và bảo đảm collection rỗng có hành vi an toàn đúng với contract của từng use case.
+Use `BoundSql` to inspect shape and metadata, then run the real mapper to prove binding and results against the database. Keep fixtures discriminative enough to catch bugs, verify write side effects, and ensure empty collections behave safely under each use case's contract.

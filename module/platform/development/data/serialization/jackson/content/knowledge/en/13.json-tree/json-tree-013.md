@@ -1,12 +1,12 @@
-# Kiểm tra chi phí bộ nhớ của cây theo kích thước tài liệu
+# Measuring Tree Memory Cost by Document Size
 
-Khi dùng Jackson để đọc JSON thành `JsonNode`, ứng dụng tạo một cây object trong heap. Cây này giữ lại cấu trúc object/array, tên field và các giá trị để code có thể truy cập ngẫu nhiên, duyệt nhiều lần hoặc sửa dữ liệu. Đổi lại, bộ nhớ cần dùng thường lớn hơn đáng kể so với số byte của file JSON ban đầu.
+When using Jackson to read JSON into a `JsonNode`, an application creates an object tree on the heap. This tree preserves object/array structures, field names, and values so code can perform random access, traverse multiple times, or mutate data. In return, the required memory is usually significantly larger than the byte size of the original JSON file.
 
-Muốn đánh giá chi phí bộ nhớ chính xác, không thể chỉ lấy kích thước file rồi nhân với một hệ số cố định. Hai tài liệu JSON có cùng số byte nhưng hình dạng rất khác nhau có thể tạo ra số lượng object Java và cấu trúc collection khác nhau. Cần xem xét số node, độ dài chuỗi, số field trong object, số phần tử array, kiểu số, phiên bản JDK/Jackson và cách đo.
+To accurately assess memory cost, you cannot simply take the file size and multiply by a fixed factor. Two JSON documents with the same byte count but very different shapes can create different numbers of Java objects and collection structures. You need to consider node count, string length, number of fields in objects, number of array elements, numeric types, JDK/Jackson version, and measurement method.
 
-## 1. Kích thước JSON và kích thước cây trong heap là hai đại lượng khác nhau
+## 1. JSON size and in-heap tree size are two different quantities
 
-Ví dụ file JSON:
+Example JSON file:
 
 ```json
 {
@@ -16,38 +16,38 @@ Ví dụ file JSON:
 }
 ```
 
-File trên chỉ chứa các ký tự UTF-8 và dấu phân cách JSON. Khi Jackson tạo cây, dữ liệu được biểu diễn bằng nhiều object Java:
+The file above only contains UTF-8 characters and JSON delimiters. When Jackson builds the tree, the data is represented by multiple Java objects:
 
 ```text
 ObjectNode
   |
-  +-- Map<String, JsonNode> chứa các field
+  +-- Map<String, JsonNode> containing fields
         |
         +-- String "id"      -> IntNode(101)
         +-- String "name"    -> TextNode("An")
         +-- String "active"  -> BooleanNode(true)
 ```
 
-Sơ đồ mô tả ý tưởng về cấu trúc object tree; chi tiết lưu trữ nội bộ có thể thay đổi theo phiên bản Jackson.
+The diagram illustrates the conceptual object tree structure; internal storage details can vary across Jackson versions.
 
-Kích thước file JSON đo số byte được lưu hoặc truyền. Kích thước cây đo bộ nhớ heap của các object Java được tạo ra và còn được giữ tham chiếu. Cây cần thêm chi phí cho object header, reference, collection, entry, array nội bộ, `String` và các node giá trị.
+JSON file size measures stored or transmitted bytes. Tree size measures heap memory of Java objects created and kept reachable. The tree incurs additional overhead for object headers, references, collections, entries, internal arrays, `String` instances, and value nodes.
 
-Vì vậy:
+Therefore:
 
-- File JSON 1 MB không có nghĩa cây `JsonNode` chỉ chiếm 1 MB heap.
-- Hai file cùng kích thước có thể tạo cây có dung lượng khác nhau.
-- Nếu đầu vào đang nằm trong một `String`, chuỗi đầu vào có thể cùng tồn tại với cây trong lúc xử lý, làm tăng peak memory.
-- Sau khi bỏ tham chiếu đến chuỗi nguồn, bộ nhớ của chuỗi có thể được thu hồi khi GC chạy; cây vẫn còn nếu ứng dụng giữ root node.
+- A 1 MB JSON file does not mean the `JsonNode` tree occupies only 1 MB of heap.
+- Two files of the same size can produce trees of different memory footprints.
+- If the input is currently in a `String`, the input string may coexist with the tree during processing, increasing peak memory.
+- After dropping references to the source string, the string's memory can be reclaimed when GC runs; the tree remains if the application holds the root node.
 
-## 2. Những thành phần tạo nên chi phí bộ nhớ của cây
+## 2. Components that make up the tree's memory cost
 
-Một cây JSON gồm nhiều loại node. Mỗi loại có cấu trúc và chi phí khác nhau.
+A JSON tree consists of several node types. Each type has its own structure and cost.
 
-### 2.1. ObjectNode và các thuộc tính
+### 2.1. ObjectNode and properties
 
-`ObjectNode` biểu diễn một JSON object. Trong các phiên bản Jackson Databind phổ biến, object node giữ các thuộc tính bằng một map nội bộ có khả năng bảo toàn thứ tự. Map cần lưu key, value, entry/bucket và mảng tham chiếu bên trong.
+`ObjectNode` represents a JSON object. In common Jackson Databind versions, an object node holds properties in an internal map capable of preserving insertion order. The map must store keys, values, entries/buckets, and an internal array of references.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -61,13 +61,13 @@ Ví dụ:
 }
 ```
 
-JSON object này tạo một `ObjectNode` gốc, một `ObjectNode` lồng nhau và nhiều entry cho các thuộc tính. Mỗi tên field là một chuỗi được map sử dụng làm key. Vì thế, object có rất nhiều field có thể tốn bộ nhớ đáng kể ngay cả khi value của chúng ngắn.
+This JSON object creates a root `ObjectNode`, a nested `ObjectNode`, and multiple entries for the properties. Each field name is a string used by the map as a key. Thus, an object with many fields can consume substantial memory even when its values are short.
 
-Chi phí của object còn phụ thuộc số lượng field và cách map mở rộng dung lượng. Map thường cấp phát mảng có sức chứa theo ngưỡng tăng trưởng, nên dung lượng cấp phát không nhất thiết đúng bằng số entry đang có.
+Object cost also depends on field count and how the map grows capacity. Maps typically allocate backing arrays with capacity determined by growth thresholds, so allocated capacity does not necessarily equal the current entry count.
 
-### 2.2. ArrayNode và phần tử
+### 2.2. ArrayNode and elements
 
-`ArrayNode` biểu diễn JSON array. Nó giữ các node con theo thứ tự, thường thông qua một danh sách dựa trên mảng tham chiếu.
+`ArrayNode` represents a JSON array. It holds child nodes in order, typically through a list backed by an array of references.
 
 ```json
 [
@@ -78,104 +78,104 @@ Chi phí của object còn phụ thuộc số lượng field và cách map mở 
 ]
 ```
 
-Array cần một node cho cấu trúc array và vùng lưu reference đến các phần tử. Các phần tử có thể là scalar node hoặc object/array node lồng nhau. Một array chứa hàng triệu giá trị nhỏ vẫn có thể tốn nhiều bộ nhớ do số lượng node và reference, dù văn bản JSON khá gọn.
+An array needs a node for the array structure and storage for references to its elements. Elements can be scalar nodes or nested object/array nodes. An array containing millions of small values can still consume a lot of memory due to node and reference counts, even though the JSON text is compact.
 
-### 2.3. TextNode và String
+### 2.3. TextNode and String
 
-Giá trị JSON string thường được biểu diễn bằng `TextNode`, giữ một `String` Java. Bộ nhớ phụ thuộc độ dài chuỗi, encoding nội bộ của JDK và object overhead.
+JSON string values are typically represented by `TextNode`, holding a Java `String`. Memory depends on string length, internal JDK encoding, and object overhead.
 
-Trên JDK 8, `String` thường sử dụng `char[]`; từ JDK 9, Compact Strings có thể lưu nội dung Latin-1 bằng `byte[]` khi phù hợp. Vì vậy, cùng một JSON text có thể có footprint khác nhau giữa các phiên bản JDK.
+On JDK 8, `String` typically uses `char[]`; starting with JDK 9, Compact Strings can store Latin-1 content using `byte[]` when applicable. Therefore, the same JSON text can have different footprints across JDK versions.
 
-Chuỗi dài làm tăng bộ nhớ nội dung. Rất nhiều chuỗi ngắn lại làm tăng số lượng object header và reference. Một tài liệu chứa nhiều field name và string value có thể tốn bộ nhớ lớn hơn tài liệu chứa các giá trị số đơn giản với cùng số byte.
+Long strings increase content memory. Very many short strings increase object header and reference counts. A document containing many field names and string values can consume more memory than a document containing simple numeric values of the same byte size.
 
-### 2.4. Các node số và boolean/null
+### 2.4. Numeric and boolean/null nodes
 
-Jackson có các lớp node chuyên biệt như `IntNode`, `LongNode`, `DoubleNode`, `DecimalNode`, `BooleanNode` và `NullNode`. Kiểu node phụ thuộc token và cách Jackson biểu diễn giá trị.
+Jackson has specialized node classes such as `IntNode`, `LongNode`, `DoubleNode`, `DecimalNode`, `BooleanNode`, and `NullNode`. Node type depends on the token and how Jackson represents the value.
 
-- Số nguyên nhỏ có thể được biểu diễn bằng node chứa primitive `int` hoặc `long`.
-- Số thập phân chính xác có thể cần `BigDecimal`, với chi phí object và phần dữ liệu số riêng.
-- Boolean và null có thể dùng instance dùng chung trong một số lớp node của Jackson.
-- Một số node số có thể có cơ chế cache tùy loại và phiên bản.
+- Small integers may be represented by nodes holding primitive `int` or `long`.
+- Exact decimal numbers may require `BigDecimal`, with separate object and numeric data overhead.
+- Booleans and null may use shared instances in certain Jackson node classes.
+- Certain numeric nodes may have caching mechanisms depending on type and version.
 
-Không nên giả định mọi scalar đều luôn tạo đúng một object mới, cũng không nên giả định tất cả scalar đều dùng chung một instance. Khi ước lượng thực tế, hãy đo trên đúng phiên bản Jackson mà ứng dụng sử dụng.
+Do not assume every scalar always allocates a brand-new object, nor assume all scalars share a single instance. For realistic estimates, measure on the exact Jackson version your application uses.
 
-### 2.5. Độ sâu và cấu trúc lồng nhau
+### 2.5. Depth and nested structures
 
-JSON lồng nhiều tầng tạo thêm node object/array và các reference nối chúng. Ví dụ một object có một array gồm các object con có chi phí khác với một object phẳng chứa cùng số lượng scalar.
+Deeply nested JSON creates extra object/array nodes and references linking them. For instance, an object containing an array of child objects has a different cost from a flat object containing the same number of scalars.
 
-Độ sâu lớn không nhất thiết luôn chiếm nhiều heap hơn số lượng node lớn, nhưng có thể làm tăng chi phí traversal, stack hoặc nguy cơ vượt giới hạn nesting. Cần theo dõi cả số node tổng, độ sâu lớn nhất và kích thước dữ liệu scalar.
+Greater depth does not always consume more heap than a large node count, though it can increase traversal overhead, stack usage, or the risk of exceeding nesting limits. Monitor total node count, maximum depth, and scalar data size together.
 
-## 3. Mô hình ước lượng bộ nhớ
+## 3. Memory estimation model
 
-Có thể mô tả gần đúng chi phí cây như sau:
+Tree cost can be approximated as:
 
 ```text
-Heap của cây ≈
-    kích thước các JsonNode
-  + kích thước các container object/array
-  + key String của object
-  + String và object giá trị
-  + mảng reference, map entry và dung lượng dự phòng
+Tree heap ≈
+    size of JsonNodes
+  + size of object/array containers
+  + object key Strings
+  + value Strings and value objects
+  + reference arrays, map entries, and spare capacity
 ```
 
-Đây là mô hình để nhận diện nguồn chi phí, không phải công thức cho ra một số byte chính xác. Mỗi object Java còn có object header, alignment và reference; các yếu tố này phụ thuộc JVM, kiến trúc, compressed oops, object alignment và JDK.
+This is a model for identifying cost sources, not a formula yielding an exact byte count. Every Java object also has an object header, alignment, and references; these factors depend on the JVM, architecture, compressed oops, object alignment, and JDK.
 
-Một cách nhìn khác là phân rã theo hình dạng tài liệu:
+Another way to view it is breaking down by document shape:
 
-| Đặc điểm JSON | Thành phần thường làm tăng chi phí |
+| JSON characteristic | Components that typically increase cost |
 |---|---|
-| Nhiều object với nhiều field | ObjectNode, map, entry, key String |
-| Array rất lớn | ArrayNode, danh sách và reference cho từng phần tử |
-| Nhiều string dài | TextNode, String và vùng lưu nội dung |
-| Nhiều số thập phân | DecimalNode và BigDecimal |
-| Cấu trúc lồng nhau sâu/rộng | Nhiều node container và reference |
-| Input đang là String | Chuỗi nguồn có thể tồn tại song song với cây |
+| Many objects with many fields | ObjectNode, map, entries, key Strings |
+| Very large arrays | ArrayNode, backing list, and references for each element |
+| Many long strings | TextNode, String, and backing character/byte storage |
+| Many decimal numbers | DecimalNode and BigDecimal |
+| Deep/wide nested structures | Many container nodes and references |
+| Input already in a String | Source string may coexist with the tree |
 
-Không có một tỷ lệ cố định như “cây luôn lớn gấp 3 lần JSON”. Tỷ lệ thực tế thay đổi theo dữ liệu và runtime. Với object nhiều field ngắn, overhead collection có thể chiếm phần đáng kể. Với payload có nhiều string dài, phần nội dung chuỗi có thể chiếm ưu thế.
+There is no fixed ratio such as "the tree is always 3x larger than the JSON". The actual ratio varies by data and runtime. For objects with many short fields, collection overhead can dominate. For payloads with many long strings, string content can dominate.
 
-## 4. Phân biệt shallow size, retained size và allocation
+## 4. Distinguishing shallow size, retained size, and allocation
 
-Khi đọc kết quả profiler, cần hiểu ba khái niệm khác nhau:
+When reading profiler results, understand three distinct concepts:
 
-- **Shallow size:** dung lượng của chính một object, không tính các object mà nó tham chiếu.
-- **Retained size:** dung lượng có thể được thu hồi nếu object đó và các object chỉ còn được giữ bởi nó không còn reachable. Đây là chỉ số hữu ích để đánh giá cây đang giữ lại bao nhiêu heap.
-- **Allocation size/rate:** số byte được cấp phát trong một thao tác hoặc trong một đơn vị thời gian. Một thao tác parse có thể cấp phát nhiều object tạm thời dù không giữ tất cả chúng sau khi hoàn tất.
+- **Shallow size:** the size of a single object itself, excluding objects it references.
+- **Retained size:** the memory that can be reclaimed if that object and the objects kept alive solely by it become unreachable. This is the useful metric for evaluating how much heap a tree is holding.
+- **Allocation size/rate:** the number of bytes allocated during an operation or per unit time. A parse operation may allocate many temporary objects even if it does not retain all of them once finished.
 
-Ví dụ, shallow size của `ObjectNode` không bao gồm map nội bộ và toàn bộ node con. Nếu chỉ đo shallow size của root, kết quả sẽ đánh giá thấp rất nhiều bộ nhớ của cây.
+For example, the shallow size of `ObjectNode` excludes its internal map and all child nodes. Measuring only the shallow size of the root would drastically underestimate the tree's memory.
 
-Ngược lại, tổng allocation trong lúc parse không đồng nghĩa với retained heap sau parse. Parser, buffer hoặc object tạm có thể được thu hồi sau khi thao tác hoàn tất. Nếu cần biết ứng dụng đang giữ cây lớn đến đâu, hãy đo retained size hoặc heap sau khi các tham chiếu không cần thiết đã được giải phóng.
+Conversely, total allocation during parsing does not equal retained heap after parsing. Parsers, buffers, or temporary objects can be reclaimed once the operation finishes. If you need to know how large a tree the application is holding, measure retained size or heap after unnecessary references have been released.
 
-## 5. Đo kích thước tài liệu đầu vào
+## 5. Measuring input document size
 
-Trước khi đo cây, ghi lại kích thước JSON nguồn bằng byte. Với file:
+Before measuring the tree, record the source JSON size in bytes. For a file:
 
 ```java
 long inputBytes = Files.size(Path.of("large-document.json"));
 ```
 
-Nếu dữ liệu đang là `String`, `String.length()` trả về số UTF-16 code unit, không phải số byte UTF-8 trên wire. Muốn biết kích thước UTF-8:
+If data is already in a `String`, `String.length()` returns the number of UTF-16 code units, not the UTF-8 byte count on the wire. To find the UTF-8 size:
 
 ```java
 byte[] utf8 = json.getBytes(StandardCharsets.UTF_8);
 int utf8Bytes = utf8.length;
 ```
 
-Không nên tạo thêm một bản sao byte array lớn chỉ để đo trong đường chạy production nếu không cần thiết. Với benchmark, có thể tính trước kích thước input trong setup để không đưa chi phí mã hóa vào phép đo parse.
+Avoid allocating an extra large byte array copy just to measure in a production code path if unnecessary. For benchmarks, precompute the input size during setup so encoding cost is excluded from parse measurements.
 
-Hãy ghi rõ số byte đang đo là:
+Clearly document whether the measured byte count is:
 
-- Kích thước file trên đĩa.
-- Kích thước byte payload nhận qua network.
-- Kích thước UTF-8 của chuỗi JSON.
-- Hay số ký tự/code unit trong `String` Java.
+- File size on disk.
+- Byte payload received over the network.
+- UTF-8 byte length of the JSON string.
+- Or character/code-unit count in a Java `String`.
 
-Các con số này không thể dùng thay thế nhau.
+These numbers are not interchangeable.
 
-## 6. Đo object graph bằng Java Object Layout (JOL)
+## 6. Measuring the object graph with Java Object Layout (JOL)
 
-JOL là công cụ của OpenJDK giúp xem layout object trên JVM. `ClassLayout` đo shallow layout của một object; `GraphLayout` duyệt object graph reachable từ root và tổng hợp footprint của các object trong graph.
+JOL is an OpenJDK tool for inspecting object layouts on the JVM. `ClassLayout` measures the shallow layout of an object; `GraphLayout` traverses the object graph reachable from a root and summarizes the footprint of objects in the graph.
 
-Thêm dependency `jol-core` vào project đo đạc (không nhất thiết đưa vào dependency production):
+Add the `jol-core` dependency to a measurement project (it does not need to go into production dependencies):
 
 ```groovy
 dependencies {
@@ -183,7 +183,7 @@ dependencies {
 }
 ```
 
-Ví dụ đo cây Jackson:
+Example measuring a Jackson tree:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -199,77 +199,77 @@ System.out.println(graph.toFootprint());
 System.out.println("Graph bytes: " + graph.totalSize());
 ```
 
-`toFootprint()` cho biết phân bố object theo class, ví dụ có bao nhiêu `ObjectNode`, `ArrayNode`, `TextNode`, `String`, map entry hoặc array. `totalSize()` cung cấp tổng footprint của graph được duyệt.
+`toFootprint()` shows object distribution by class—such as how many `ObjectNode`, `ArrayNode`, `TextNode`, `String`, map entry, or array instances exist. `totalSize()` provides the total footprint of the traversed graph.
 
-Để thấy khác biệt giữa shallow và graph size:
+To see the difference between shallow and graph size:
 
 ```java
 System.out.println(ClassLayout.parseInstance(root).toPrintable());
 System.out.println(GraphLayout.parseInstance(root).toFootprint());
 ```
 
-Đoạn đầu chỉ xem layout của root node; đoạn sau xem graph reachable. Đừng dùng `ClassLayout` của root như tổng bộ nhớ cây.
+The first inspects only the layout of the root node; the second inspects the reachable graph. Do not treat `ClassLayout` of the root as the total tree memory.
 
-### 6.1. Những giới hạn khi dùng JOL
+### 6.1. Limitations when using JOL
 
-JOL hữu ích cho phân tích cấu trúc nhưng kết quả không phải toàn bộ chi phí bộ nhớ của process:
+JOL is helpful for structural analysis, but its result is not the total memory cost of the process:
 
-- Nó đo object graph reachable từ root được truyền vào, không tính mọi buffer và object tạm của parser nếu chúng không còn reachable từ root.
-- Object dùng chung có thể được tính trong graph theo cách duyệt của JOL; cần hiểu root nào đang được đo và các tham chiếu dùng chung.
-- Kết quả phụ thuộc JDK, JVM flags, compressed references và alignment.
-- Nó không đại diện cho fragmentation, vùng heap đã reserve, metaspace, native memory hoặc chi phí toàn bộ runtime.
+- It measures the object graph reachable from the passed root, excluding parser buffers and temporary objects that are no longer reachable from the root.
+- Shared objects may be counted in the graph according to JOL's traversal; understand which root is being measured and which references are shared.
+- Results depend on JDK, JVM flags, compressed references, and alignment.
+- It does not represent fragmentation, reserved heap regions, metaspace, native memory, or overall runtime overhead.
 
-Hãy dùng JOL để hiểu thành phần nào tạo footprint, rồi đối chiếu với heap profiler khi cần biết tác động ở cấp ứng dụng.
+Use JOL to understand which components drive the footprint, and cross-check with a heap profiler when you need application-level impact.
 
-## 7. Dùng heap histogram và heap dump
+## 7. Using heap histograms and heap dumps
 
-Khi ứng dụng đang chạy, có thể dùng công cụ của JDK để xem lớp nào chiếm nhiều heap.
+When an application is running, JDK tools can inspect which classes occupy the most heap.
 
 ### 7.1. GC class histogram
 
-Với process Java có PID là `<pid>`:
+For a Java process with PID `<pid>`:
 
 ```bash
 jcmd <pid> GC.class_histogram
 ```
 
-Histogram liệt kê số instance và tổng shallow bytes theo class. Nếu cây JSON chiếm nhiều bộ nhớ, có thể thấy số lượng lớn các lớp như `ObjectNode`, `ArrayNode`, `TextNode`, `String`, `LinkedHashMap$Entry`, `ArrayList` hoặc array reference.
+The histogram lists instance counts and total shallow bytes per class. If JSON trees consume substantial memory, you may see large numbers of classes like `ObjectNode`, `ArrayNode`, `TextNode`, `String`, `LinkedHashMap$Entry`, `ArrayList`, or reference arrays.
 
-Histogram hữu ích để biết class nào có số lượng lớn, nhưng không tự trả lời object nào đang giữ chúng. Một số class như `String` có thể được nhiều thành phần khác nhau sử dụng.
+The histogram helps identify which classes have high counts, though it does not by itself answer which objects are retaining them. Some classes such as `String` may be used by many different components.
 
-### 7.2. Heap dump và dominator tree
+### 7.2. Heap dump and dominator tree
 
-Có thể tạo heap dump:
+You can capture a heap dump:
 
 ```bash
 jcmd <pid> GC.heap_dump heap.hprof
 ```
 
-Mở file trong Eclipse Memory Analyzer (MAT), VisualVM hoặc công cụ tương đương. Dùng histogram để tìm các node Jackson, sau đó xem dominator tree và retained size để xác định root hoặc thành phần ứng dụng nào đang giữ cây lớn.
+Open the file in Eclipse Memory Analyzer (MAT), VisualVM, or an equivalent tool. Use the histogram to locate Jackson nodes, then inspect the dominator tree and retained size to identify which root or application component is holding the large tree.
 
-Ví dụ, nếu một cache giữ `JsonNode` của nhiều tài liệu và không có giới hạn dung lượng, retained heap có thể tăng theo số tài liệu được lưu. Trong trường hợp đó, chi phí không chỉ đến từ một cây lớn mà còn từ số lượng cây sống đồng thời.
+For example, if a cache retains `JsonNode` instances for many documents without a capacity bound, retained heap can grow with the number of stored documents. In that case, cost comes not only from one large tree, but also from the number of simultaneously live trees.
 
-Heap dump có thể chứa nội dung JSON, chuỗi, token hoặc dữ liệu nghiệp vụ nhạy cảm. Hãy lưu và chia sẻ file dump theo quy trình bảo vệ dữ liệu của tổ chức.
+Heap dumps can contain JSON content, strings, tokens, or sensitive business data. Store and share dump files according to your organization's data protection policies.
 
-## 8. Dùng JFR để quan sát allocation trong lúc parse
+## 8. Using JFR to observe allocation during parsing
 
-Java Flight Recorder (JFR) ghi nhận sự kiện runtime, bao gồm allocation của object. Có thể dùng JFR để xem thao tác parse tạo ra những loại object nào và tốc độ cấp phát ra sao.
+Java Flight Recorder (JFR) records runtime events, including object allocations. You can use JFR to see which object types a parse operation creates and at what allocation rate.
 
-Ví dụ khởi động ứng dụng với recording:
+Example starting the application with recording enabled:
 
 ```bash
 java -XX:StartFlightRecording=filename=json-tree.jfr,settings=profile -jar app.jar
 ```
 
-Mở recording bằng Java Mission Control và xem allocation events hoặc allocation profile. Tập trung vào giai đoạn parse JSON lớn; các class Jackson, collection, String và array có thể xuất hiện trong profile.
+Open the recording in Java Mission Control and inspect allocation events or the allocation profile. Focus on phases parsing large JSON; Jackson classes, collections, Strings, and arrays may show up in the profile.
 
-JFR trả lời câu hỏi về allocation trong quá trình chạy. Nó không thay thế retained-size analysis: object được cấp phát rồi thu hồi nhanh vẫn có thể tạo allocation rate cao nhưng không còn chiếm heap sau đó.
+JFR answers questions about allocation during execution. It does not replace retained-size analysis: objects allocated and quickly reclaimed can still cause a high allocation rate without continuing to occupy heap afterward.
 
-## 9. Đo allocation bằng JMH
+## 9. Measuring allocation with JMH
 
-Nếu cần so sánh parse thành cây với một cách xử lý khác, hãy dùng JMH thay vì đo bằng `System.nanoTime()` trong một vòng lặp tùy ý. JMH xử lý warmup, measurement iteration và fork để giảm ảnh hưởng của JIT cũng như trạng thái JVM.
+If you need to compare parsing into a tree against another processing approach, use JMH rather than timing with `System.nanoTime()` in an arbitrary loop. JMH handles warmup, measurement iterations, and forks to reduce JIT and JVM state interference.
 
-Ví dụ benchmark đơn giản:
+Example simple benchmark:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -292,32 +292,32 @@ public class JsonTreeBenchmark {
 }
 ```
 
-Chuỗi JSON và fixture được tạo ở setup hoặc trước benchmark để thời gian tạo input không bị tính chung với thời gian parse. `Blackhole` ngăn kết quả bị loại bỏ như một phép tính không có tác dụng.
+The JSON string and fixture are prepared during setup or before the benchmark so input creation time is not counted alongside parse time. `Blackhole` prevents the result from being eliminated as dead code.
 
-Chạy benchmark với GC profiler:
+Running the benchmark with the GC profiler:
 
 ```bash
 java -jar benchmarks.jar JsonTreeBenchmark -prof gc
 ```
 
-Các chỉ số allocation/op và GC rate giúp so sánh chi phí cấp phát giữa các cách xử lý. Đây vẫn là allocation của thao tác benchmark, không phải retained size của một cây được lưu lâu dài.
+Allocation/op and GC rate metrics help compare allocation costs between processing strategies. This is still the allocation of the benchmark operation, not the retained size of a long-lived tree.
 
-Nếu mục tiêu là đo retained heap của nhiều cây cùng tồn tại, cần một thí nghiệm riêng: parse một số lượng tài liệu xác định, giữ root node trong collection có chủ đích, bỏ tham chiếu đến input khi không cần, rồi chụp heap dump và đo retained size. Không dùng kết quả allocation/op để kết luận trực tiếp rằng một cây đơn lẻ giữ lại đúng từng ấy byte.
+If the goal is measuring retained heap of multiple coexisting trees, run a separate experiment: parse a defined number of documents, intentionally retain root nodes in a collection, drop references to inputs when no longer needed, and then capture a heap dump to measure retained size. Do not use allocation/op results to directly conclude that a single tree retains that exact byte count.
 
-## 10. Thiết kế thí nghiệm theo kích thước và hình dạng JSON
+## 10. Designing experiments by JSON size and shape
 
-Để hiểu bộ nhớ tăng thế nào theo kích thước tài liệu, hãy chuẩn bị nhiều fixture có quy mô khác nhau và nhiều hình dạng dữ liệu.
+To understand how memory scales with document size, prepare multiple fixtures of varying scales and shapes.
 
-| Bộ fixture | Đặc điểm cần cô lập |
+| Fixture set | Characteristic to isolate |
 |---|---|
-| Object phẳng | Tăng số field nhưng giữ value ngắn |
-| Array số | Tăng số phần tử scalar |
-| Array object | Tăng số object node và map entry |
-| String dài | Tăng độ dài nội dung string |
-| Object lồng nhau | Tăng số container và độ sâu |
-| Số thập phân | Tăng số `DecimalNode`/`BigDecimal` |
+| Flat object | Increase field count while keeping values short |
+| Number array | Increase scalar element count |
+| Object array | Increase object node and map entry counts |
+| Long strings | Increase string content length |
+| Nested objects | Increase container count and depth |
+| Decimal numbers | Increase `DecimalNode`/`BigDecimal` count |
 
-Ví dụ ma trận kích thước:
+Example size matrix:
 
 ```text
 Fixture A: 100 KB JSON
@@ -327,116 +327,116 @@ Fixture D:   5 MB JSON
 Fixture E:  10 MB JSON
 ```
 
-Đây chỉ là các mức mẫu để thiết kế phép đo; hãy chọn kích thước phù hợp với tải thật. Với mỗi fixture, ghi lại:
+These are sample levels for designing measurements; choose sizes reflecting real workloads. For each fixture, record:
 
-1. Kích thước byte của JSON nguồn.
-2. Số lượng object, array, field, phần tử và string.
-3. Độ sâu tối đa.
-4. Số node và phân bố node theo class nếu có thể đo.
-5. Graph footprint hoặc retained size của root.
-6. Allocation/op, thời gian parse và GC activity nếu dùng benchmark.
+1. Source JSON size in bytes.
+2. Counts of objects, arrays, fields, elements, and strings.
+3. Maximum depth.
+4. Node count and class distribution if measurable.
+5. Graph footprint or retained size of the root.
+6. Allocation/op, parse time, and GC activity if using benchmarks.
 
-Giữ cố định JDK, Jackson version, JVM flags, cấu hình mapper và cách tạo input. Chạy nhiều lần sau warmup. Không so sánh số đo lấy từ hai máy có heap layout hoặc JDK khác nhau mà không ghi rõ môi trường.
+Keep the JDK, Jackson version, JVM flags, mapper configuration, and input construction fixed. Run multiple iterations after warmup. Do not compare measurements taken from two machines with different heap layouts or JDKs without explicitly noting the environment.
 
-## 11. Tách peak memory khỏi retained memory
+## 11. Separating peak memory from retained memory
 
-Khi parse một JSON lớn, peak memory có thể cao hơn nhiều so với retained size của cây sau khi parse xong.
+When parsing a large JSON document, peak memory can be much higher than the retained size of the tree once parsing finishes.
 
-Ví dụ luồng đọc từ `String`:
+Example flow reading from a `String`:
 
 ```text
-JSON String trong heap
+JSON String in heap
        |
        v
-JsonParser + buffer tạm
+JsonParser + temporary buffers
        |
        v
-JsonNode tree được tạo dần
+JsonNode tree built incrementally
        |
        v
-Ứng dụng giữ root node
+Application holds root node
 ```
 
-Trong giai đoạn tạo cây, chuỗi JSON nguồn, parser buffer, object tạm và cây mới có thể cùng tồn tại. Sau khi parse xong và không còn tham chiếu đến input, parser hoặc buffer, GC có thể thu hồi một phần bộ nhớ. Nếu ứng dụng giữ cả chuỗi JSON và cây, cả hai tiếp tục chiếm heap.
+While the tree is being constructed, the source JSON string, parser buffers, temporary objects, and the new tree may coexist. Once parsing finishes and no references remain to the input, parser, or buffers, GC can reclaim part of that memory. If the application retains both the JSON string and the tree, both continue occupying heap.
 
-Vì vậy cần phân biệt:
+Therefore, distinguish:
 
-- **Peak heap:** lượng heap lớn nhất cần trong lúc đọc và xử lý.
-- **Retained tree heap:** lượng heap cây tiếp tục giữ sau parse.
-- **Allocation volume:** tổng object/byte được cấp phát trong quá trình parse, bao gồm cả object tạm.
+- **Peak heap:** maximum heap required during reading and processing.
+- **Retained tree heap:** heap the tree continues to hold after parsing.
+- **Allocation volume:** total objects/bytes allocated during parsing, including temporary objects.
 
-Đối với service có giới hạn bộ nhớ, peak heap và số cây sống đồng thời thường quan trọng không kém kích thước một cây riêng lẻ.
+For memory-constrained services, peak heap and the number of concurrently live trees are often just as critical as the size of an individual tree.
 
-## 12. Ước lượng tác động khi xử lý nhiều tài liệu
+## 12. Estimating impact when processing multiple documents
 
-Giả sử một worker giữ đồng thời `N` cây JSON. Nếu trung bình mỗi cây có retained size `T`, phần heap dành cho các cây có thể ước lượng ban đầu là:
+Suppose a worker holds `N` JSON trees concurrently. If each tree has an average retained size `T`, the heap portion dedicated to the trees can be initially estimated as:
 
 \[
 H_{trees} \approx N \times T
 \]
 
-Đây chỉ là phép ước lượng tuyến tính để lập ngân sách. Trong ứng dụng thật còn có object wrapper, cache, queue, request context, input buffer, thread stack, framework và dữ liệu nghiệp vụ khác.
+This is only a linear estimate for budgeting. In a real application, there are also wrapper objects, caches, queues, request contexts, input buffers, thread stacks, frameworks, and other business data.
 
-Ví dụ, nếu phép đo trên dữ liệu đại diện cho thấy một cây giữ khoảng 8 MB và một batch giữ 20 cây, phần cây có thể chiếm khoảng 160 MB trước khi tính các thành phần khác. Con số này chỉ có ý nghĩa khi 8 MB được đo trên đúng JDK, Jackson version và cấu trúc dữ liệu tương ứng.
+For example, if measurements on representative data show a tree retains around 8 MB and a batch holds 20 trees, the trees alone can occupy about 160 MB before accounting for other components. This number is only meaningful when 8 MB was measured on the exact corresponding JDK, Jackson version, and data structure.
 
-Khi hệ thống xử lý theo batch, hãy giới hạn số tài liệu giữ cùng lúc, giải phóng tham chiếu sau khi xử lý, và tránh cache cây không giới hạn. Nếu tài liệu lớn hơn nhiều so với ngân sách heap, cần cân nhắc streaming thay cho tree model.
+When a system processes in batches, cap the number of simultaneously retained documents, release references after processing, and avoid unbounded tree caches. If documents are much larger than the heap budget, consider streaming instead of the tree model.
 
-## 13. So sánh tree model với streaming model
+## 13. Comparing the tree model with the streaming model
 
-Tree model thuận tiện khi cần truy cập field bất kỳ, thay đổi node hoặc duyệt dữ liệu nhiều lần. Nhưng nó phải giữ toàn bộ cấu trúc đã parse trong heap.
+The tree model is convenient when you need random field access, node modification, or repeated traversal. However, it must hold the entire parsed structure in heap.
 
-Streaming API (`JsonParser`/`JsonGenerator`) xử lý từng token. Nếu ứng dụng chỉ cần đọc một số field hoặc xử lý từng record trong array rồi bỏ qua, có thể không cần giữ toàn bộ tài liệu.
+The Streaming API (`JsonParser`/`JsonGenerator`) processes token by token. If an application only needs to read certain fields or process each record in an array and discard it, holding the entire document may be unnecessary.
 
-| Tiêu chí | Tree model (`JsonNode`) | Streaming API |
+| Criterion | Tree model (`JsonNode`) | Streaming API |
 |---|---|---|
-| Truy cập ngẫu nhiên | Thuận tiện | Không trực tiếp; phải tiến parser đến token cần đọc |
-| Sửa cấu trúc JSON | Có thể thao tác node | Thường phải ghi lại luồng hoặc xây dựng cấu trúc riêng |
-| Bộ nhớ giữ dữ liệu | Tăng theo toàn bộ cây | Có thể gần với buffer và trạng thái xử lý hiện tại nếu xử lý tuần tự |
-| Xử lý tài liệu rất lớn | Có thể gây áp lực heap | Phù hợp hơn nếu không cần giữ toàn bộ tài liệu |
-| Code xử lý | Thường ngắn và trực quan | Chi tiết hơn, phải quản lý trạng thái token |
+| Random access | Convenient | Not direct; must advance parser to target token |
+| Modifying JSON structure | Can manipulate nodes | Usually requires re-writing stream or building separate structure |
+| Data retention memory | Grows with entire tree | Can stay close to buffers and current processing state if handled sequentially |
+| Processing very large documents | Can cause heap pressure | More suitable if full document does not need to be retained |
+| Processing code | Usually concise and intuitive | More verbose, must manage token state |
 
-Streaming không tự động bảo đảm bộ nhớ hằng số. Nếu ứng dụng đọc token rồi lưu mọi record vào một `List`, bộ nhớ vẫn tăng theo tổng dữ liệu được giữ. Lợi ích xuất hiện khi code xử lý xong từng phần và giải phóng dữ liệu tương ứng.
+Streaming does not automatically guarantee constant memory. If an application reads tokens and stores every record into a `List`, memory still grows with total retained data. The benefit appears when code finishes processing each piece and releases its data.
 
-## 14. Một số nguyên tắc giảm chi phí bộ nhớ
+## 14. Principles for reducing memory cost
 
-### 14.1. Chỉ tạo cây khi cần thao tác trên toàn cấu trúc
+### 14.1. Build a tree only when operating on the whole structure
 
-Nếu chỉ cần lấy `id`, `status` và một vài giá trị khác, streaming parser hoặc deserialize thẳng vào DTO có thể tiết kiệm bộ nhớ hơn tạo `JsonNode` cho toàn bộ tài liệu.
+If you only need to extract `id`, `status`, and a few other values, a streaming parser or deserializing directly into a DTO can save memory compared to building a `JsonNode` for the entire document.
 
-### 14.2. Giới hạn kích thước đầu vào và độ sâu
+### 14.2. Limit input size and depth
 
-Đặt giới hạn kích thước request, độ sâu lồng nhau và số phần tử phù hợp với nghiệp vụ. Jackson có `StreamReadConstraints` trong các phiên bản hỗ trợ để giới hạn một số đặc điểm của input, như độ dài string/number và nesting depth. Cần chọn giới hạn phù hợp với phiên bản Jackson và hợp đồng dữ liệu.
+Set request size limits, nesting depth limits, and element count limits appropriate for business needs. Jackson offers `StreamReadConstraints` in supported versions to restrict input characteristics such as string/number lengths and nesting depth. Choose limits suited to your Jackson version and data contract.
 
-### 14.3. Tránh giữ cây trong cache không giới hạn
+### 14.3. Avoid retaining trees in unbounded caches
 
-Nếu cần cache `JsonNode`, hãy đặt giới hạn số entry hoặc dung lượng, TTL và chính sách eviction. Cây JSON thường giữ nhiều object nhỏ; cache hàng nghìn cây có thể làm heap tăng nhanh.
+If `JsonNode` must be cached, set entry or capacity bounds, TTL, and eviction policies. JSON trees often hold many small objects; caching thousands of trees can grow heap rapidly.
 
-### 14.4. Giải phóng tham chiếu đúng vòng đời
+### 14.4. Release references with proper lifecycle
 
-Khi xử lý xong, không giữ root node trong static field, collection dài hạn hoặc callback không cần thiết. Java GC thu hồi object khi không còn reachable; không cần và không nên cố gọi `System.gc()` sau mỗi tài liệu.
+Once processing is complete, do not keep the root node in static fields, long-lived collections, or unnecessary callbacks. Java GC reclaims objects when they are no longer reachable; you should not and do not need to try calling `System.gc()` after every document.
 
-### 14.5. Đo trên dữ liệu có hình dạng giống production
+### 14.5. Measure on data shaped like production
 
-Fixture chỉ gồm số nhỏ không đại diện cho payload chứa nhiều text hoặc object lồng nhau. Hãy đo trên dữ liệu đã ẩn danh nhưng giữ phân bố kích thước và cấu trúc tương tự tải thật.
+A fixture containing only small numbers does not represent payloads containing heavy text or nested objects. Measure on anonymized data that preserves size and structural distributions similar to real traffic.
 
-## 15. Quy trình đo thực tế
+## 15. Practical measurement workflow
 
-Một quy trình có thể áp dụng trong project:
+A workflow you can apply in a project:
 
-1. Chọn các JSON fixture đại diện cho tài liệu nhỏ, trung bình và lớn.
-2. Ghi kích thước nguồn theo byte UTF-8 hoặc byte file.
-3. Parse bằng đúng `ObjectMapper` và cấu hình đang chạy production.
-4. Dùng JOL để xem footprint của graph root và phân bố class.
-5. Nếu cần xác định cây nào đang giữ heap, chụp heap dump và xem retained size/dominator tree bằng MAT.
-6. Nếu cần đo allocation hoặc so sánh tốc độ, tạo benchmark JMH và dùng GC profiler.
-7. Lặp lại với object phẳng, array lớn, string dài và object lồng nhau.
-8. Ước lượng số cây có thể sống đồng thời, rồi so với ngân sách heap và headroom cho peak memory.
-9. Nếu tree model vượt ngân sách hoặc tạo GC pressure lớn, chuyển luồng xử lý phù hợp sang DTO hoặc streaming API.
+1. Select JSON fixtures representing small, medium, and large documents.
+2. Record source sizes in UTF-8 bytes or file bytes.
+3. Parse with the exact `ObjectMapper` and configuration running in production.
+4. Use JOL to inspect root graph footprint and class distribution.
+5. If you need to pinpoint which trees retain heap, take a heap dump and check retained size/dominator tree with MAT.
+6. If you need to measure allocation or compare speed, write a JMH benchmark and use the GC profiler.
+7. Repeat with flat objects, large arrays, long strings, and nested objects.
+8. Estimate how many trees can live concurrently, then compare against the heap budget and headroom for peak memory.
+9. If the tree model exceeds budget or creates heavy GC pressure, move appropriate flows to DTOs or the streaming API.
 
-Không kết luận chỉ từ một lần chạy hoặc một tỷ lệ giữa file size và heap size. Kết quả phải gắn với fixture, JDK, Jackson version, JVM flags và cách đo cụ thể.
+Do not draw conclusions from a single run or a single ratio between file size and heap size. Results must be tied to specific fixtures, JDK, Jackson version, JVM flags, and measurement methods.
 
-## 16. Ghi nhớ
+## 16. Summary
 
-Chi phí bộ nhớ của `JsonNode` phụ thuộc vào số lượng node, số field, số phần tử array, độ dài string, kiểu số, cấu trúc lồng nhau và overhead của collection/object trên JVM. Kích thước JSON trên đĩa hoặc trên network chỉ là kích thước đầu vào, không dự đoán chính xác retained heap của cây.
+The memory cost of `JsonNode` depends on node count, field count, array element count, string length, numeric types, nested structure, and collection/object overhead on the JVM. JSON size on disk or over the network is only the input size and does not accurately predict the tree's retained heap.
 
-Hãy phân biệt shallow size, retained size, allocation và peak memory. Dùng JOL để xem object graph, heap histogram/dump để tìm object đang giữ heap, JFR để quan sát allocation khi chạy và JMH để so sánh các cách parse. Đo bằng dữ liệu đại diện trên đúng runtime, sau đó tính số cây có thể sống đồng thời. Khi ứng dụng không cần truy cập toàn bộ cấu trúc, streaming hoặc deserialize trực tiếp vào DTO thường giúp giảm lượng dữ liệu phải giữ trong heap.
+Distinguish shallow size, retained size, allocation, and peak memory. Use JOL to examine object graphs, heap histograms/dumps to find objects retaining heap, JFR to observe allocations at runtime, and JMH to compare parsing strategies. Measure with representative data on the actual runtime, then estimate how many trees can coexist concurrently. When an application does not need full-structure access, streaming or deserializing directly into DTOs generally reduces the amount of data kept in heap.

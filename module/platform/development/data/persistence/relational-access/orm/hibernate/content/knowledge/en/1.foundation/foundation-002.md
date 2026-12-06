@@ -1,70 +1,70 @@
-# Phân biệt JDBC, ORM, Jakarta Persistence và Hibernate
+# Distinguishing JDBC, ORM, Jakarta Persistence, and Hibernate
 
-Khi ứng dụng Java làm việc với cơ sở dữ liệu quan hệ (RDBMS), bốn thuật ngữ **JDBC**, **ORM**, **Jakarta Persistence** và **Hibernate** thường xuất hiện cùng nhau. Chúng liên quan chặt chẽ nhưng **không cùng loại khái niệm**: JDBC là API truy cập cơ sở dữ liệu, ORM là kỹ thuật ánh xạ dữ liệu, Jakarta Persistence là đặc tả chuẩn cho persistence/ORM trong Java, còn Hibernate ORM là một framework triển khai khả năng ORM và có thể đóng vai trò nhà cung cấp Jakarta Persistence.
+When a Java application works with a relational database (RDBMS), the four terms **JDBC**, **ORM**, **Jakarta Persistence**, and **Hibernate** often appear together. They are closely related, yet **they are not the same kind of concept**: JDBC is a database access API, ORM is a data-mapping technique, Jakarta Persistence is the standard specification for persistence/ORM in Java, and Hibernate ORM is a framework that implements ORM capabilities and can serve as a Jakarta Persistence provider.
 
-Hiểu đúng ranh giới này giúp chọn công cụ, đọc tài liệu, thiết kế tầng truy cập dữ liệu và xử lý lỗi khi SQL thực tế không như mong đợi.
+Understanding these boundaries properly helps you choose tools, read documentation, design the data-access layer, and troubleshoot when actual SQL does not behave as expected.
 
-## 1. Nhìn nhanh: mỗi thuật ngữ trả lời câu hỏi nào?
+## 1. Quick overview: what question does each term answer?
 
-| Thuật ngữ | Bản chất | Câu hỏi nó giải quyết |
+| Term | Nature | Question it addresses |
 | --- | --- | --- |
-| **JDBC** (*Java Database Connectivity*) | Bộ API tiêu chuẩn của Java để tương tác với nguồn dữ liệu quan hệ qua driver | “Làm sao mở kết nối, gửi SQL, nhận kết quả và quản lý giao dịch?” |
-| **ORM** (*Object–Relational Mapping*) | Kỹ thuật/kiểu giải pháp ánh xạ dữ liệu giữa mô hình đối tượng và mô hình quan hệ | “Làm sao biểu diễn và thao tác bản ghi, quan hệ bằng đối tượng Java?” |
-| **Jakarta Persistence** (trước đây thường gọi **JPA**) | Đặc tả và API chuẩn cho quản lý entity, persistence context, truy vấn và ánh xạ quan hệ | “Các ORM provider cần tuân theo giao diện và hành vi chuẩn nào?” |
-| **Hibernate ORM** | Framework ORM cụ thể, đồng thời là một Jakarta Persistence provider phổ biến | “Phần mềm nào thực hiện mapping, theo dõi entity và phát sinh/thực thi SQL?” |
+| **JDBC** (*Java Database Connectivity*) | Java's standard API suite for interacting with relational data sources via drivers | "How do I open a connection, send SQL, receive results, and manage transactions?" |
+| **ORM** (*Object–Relational Mapping*) | A technique/solution style for mapping data between the object model and the relational model | "How do I represent and manipulate records and relationships using Java objects?" |
+| **Jakarta Persistence** (formerly called **JPA**) | Standard specification and API for entity management, persistence context, queries, and relationship mapping | "What standard interfaces and behaviors must ORM providers adhere to?" |
+| **Hibernate ORM** | A concrete ORM framework that is also a popular Jakarta Persistence provider | "Which software performs the mapping, tracks entities, and generates/executes SQL?" |
 
-Điểm cần nhớ: **JDBC không phải một ORM**; **ORM không phải tên một thư viện**; **Jakarta Persistence không tự là một công cụ thực thi đầy đủ**; **Hibernate không phải tên khác của Jakarta Persistence**.
+Points to remember: **JDBC is not an ORM**; **ORM is not the name of a library**; **Jakarta Persistence is not a complete execution engine on its own**; **Hibernate is not another name for Jakarta Persistence**.
 
-## 2. Quan hệ giữa bốn khái niệm trong kiến trúc Java
+## 2. Relationship among the four concepts in Java architecture
 
-Ứng dụng có thể truy cập cơ sở dữ liệu theo hai hướng tiêu biểu:
+An application can access a database along typical paths:
 
 ```text
-Hướng A — trực tiếp qua JDBC
+Path A — directly via JDBC
 
-Ứng dụng Java
+Java Application
     └── JDBC API (java.sql / javax.sql)
-            └── JDBC driver của hệ quản trị CSDL
+            └── DBMS JDBC driver
                     └── PostgreSQL / MySQL / Oracle / ...
 
-Hướng B — dùng ORM với API chuẩn Jakarta Persistence
+Path B — using ORM with the standard Jakarta Persistence API
 
-Ứng dụng Java
+Java Application
     └── Jakarta Persistence API (jakarta.persistence)
-            └── Hibernate ORM (một provider triển khai API)
+            └── Hibernate ORM (an implementing provider)
                     └── JDBC + driver
-                            └── Cơ sở dữ liệu quan hệ
+                            └── Relational database
 
-Hướng C — dùng API riêng của Hibernate
+Path C — using Hibernate's native API
 
-Ứng dụng Java
-    └── Hibernate API (ví dụ: org.hibernate.Session)
+Java Application
+    └── Hibernate API (e.g., org.hibernate.Session)
             └── Hibernate ORM
                     └── JDBC + driver
-                            └── Cơ sở dữ liệu quan hệ
+                            └── Relational database
 ```
 
-Sơ đồ thể hiện các đường đi thường gặp, không phải mọi cơ chế tích hợp đều có cùng cấu hình. **ORM là kỹ thuật được Hibernate áp dụng**, không phải một tầng thư viện độc lập bắt buộc phải lắp giữa Jakarta Persistence và Hibernate. Hibernate có thể được gọi thông qua API chuẩn Jakarta Persistence hoặc API riêng; trong cấu hình RDBMS thông thường, cuối cùng nó vẫn dùng JDBC để giao tiếp với database.
+The diagram illustrates common paths; not every integration mechanism has the exact same configuration. **ORM is the technique applied by Hibernate**, not a separate library layer that must be inserted between Jakarta Persistence and Hibernate. Hibernate can be invoked through the standard Jakarta Persistence API or its own API; in typical RDBMS configurations, it ultimately still uses JDBC to communicate with the database.
 
-Ví dụ, câu lệnh “dự án dùng JPA với Hibernate” nghĩa là mã ứng dụng chủ yếu gọi `EntityManager` từ Jakarta Persistence, còn Hibernate là provider thực hiện việc lưu và truy vấn. Câu “dự án dùng Hibernate” có thể nói đến chính cấu hình đó, hoặc mã sử dụng trực tiếp `Session` và các tiện ích riêng của Hibernate.
+For example, the statement "the project uses JPA with Hibernate" means the application code primarily calls `EntityManager` from Jakarta Persistence, while Hibernate is the provider carrying out storage and queries. The statement "the project uses Hibernate" may refer to that exact setup, or to code directly using `Session` and Hibernate-specific utilities.
 
-## 3. JDBC: làm việc trực tiếp với SQL và dữ liệu dạng bảng
+## 3. JDBC: working directly with SQL and tabular data
 
-### 3.1. JDBC cung cấp gì?
+### 3.1. What does JDBC provide?
 
-Các thành phần thường gặp:
+Common components:
 
-- `DataSource` (`javax.sql`) cung cấp kết nối, thường thông qua connection pool.
-- `Connection` (`java.sql`) đại diện cho kết nối với nguồn dữ liệu; có thể điều khiển `commit()` và `rollback()`.
-- `PreparedStatement` gửi câu SQL đã được chuẩn bị và gắn tham số an toàn.
-- `ResultSet` cho phép đọc từng hàng của kết quả truy vấn.
-- JDBC driver chuyển các lời gọi JDBC thành giao tiếp phù hợp với hệ quản trị cơ sở dữ liệu.
+- `DataSource` (`javax.sql`) provides connections, usually through a connection pool.
+- `Connection` (`java.sql`) represents a connection to the data source; it can control `commit()` and `rollback()`.
+- `PreparedStatement` sends a prepared SQL statement and binds parameters safely.
+- `ResultSet` lets you read each row of a query result.
+- The JDBC driver translates JDBC calls into communication suitable for the database management system.
 
-JDBC **không tự biết** một hàng trong bảng `customers` tương ứng với đối tượng `Customer` nào, hoặc khi trường `fullName` trên đối tượng đổi thì phải cập nhật cột `full_name` ra sao. Ứng dụng tự viết SQL, chuyển kiểu, dựng đối tượng và quyết định thời điểm thực hiện các lệnh ghi.
+JDBC **does not automatically know** which row in the `customers` table corresponds to which `Customer` object, or how changing the `fullName` field on an object should update the `full_name` column. The application writes SQL manually, converts types, builds objects, and decides when write statements run.
 
-### 3.2. Ví dụ đọc dữ liệu bằng JDBC
+### 3.2. Example of reading data with JDBC
 
-Giả sử cơ sở dữ liệu có bảng `customers(id, full_name)`. Ví dụ sau dùng kiểu dữ liệu bất biến để nhận kết quả:
+Suppose the database has a `customers(id, full_name)` table. The following example uses an immutable type to hold the result:
 
 ```java
 import javax.sql.DataSource;
@@ -103,55 +103,55 @@ class CustomerJdbcDao {
 }
 ```
 
-Ở đây người lập trình kiểm soát hoàn toàn SQL, tự đọc `ResultSet` và tự tạo `CustomerView`. Dấu `?` cùng `setLong()` dùng **bind parameter**; không nên ghép trực tiếp dữ liệu người dùng vào chuỗi SQL vì có nguy cơ SQL injection.
+Here the programmer has full control over the SQL, reads the `ResultSet` manually, and constructs `CustomerView` directly. The `?` placeholder together with `setLong()` uses **bind parameters**; you should not concatenate user input directly into SQL strings because of SQL injection risk.
 
-Khi cần nhiều lệnh ghi phải thành công hoặc thất bại cùng nhau, JDBC cho phép tắt auto-commit bằng `connection.setAutoCommit(false)`, sau đó `commit()` khi thành công và `rollback()` khi lỗi. Cần trả kết nối về pool và bảo đảm trạng thái kết nối được quản lý đúng bởi hạ tầng đang dùng.
+When multiple write statements must succeed or fail together, JDBC allows disabling auto-commit with `connection.setAutoCommit(false)`, then calling `commit()` on success and `rollback()` on error. Connections must be returned to the pool and connection state must be properly managed by the underlying infrastructure.
 
-### 3.3. Điểm mạnh và chi phí của JDBC
+### 3.3. Strengths and costs of JDBC
 
-JDBC phù hợp khi cần kiểm soát SQL cụ thể, tận dụng tính năng đặc thù của database, thực hiện báo cáo/truy vấn phức tạp hoặc xây dựng luồng xử lý ít entity. Đổi lại, nếu domain có nhiều bảng và quan hệ, phần SQL lặp lại và mã chuyển đổi giữa hàng dữ liệu với object có thể tăng đáng kể. JDBC không mặc định cung cấp persistence context, dirty checking hay lazy loading của một ORM.
+JDBC fits well when you need exact SQL control, want to leverage database-specific features, run complex reports/queries, or build flows with few entities. On the flip side, if the domain has many tables and relationships, repetitive SQL and conversion code between rows and objects can grow substantially. JDBC does not by default provide an ORM's persistence context, dirty checking, or lazy loading.
 
-## 4. ORM: kỹ thuật nối hai mô hình dữ liệu
+## 4. ORM: the technique bridging two data models
 
-Trong Java, domain thường được biểu diễn bằng **object**: một `Customer` có trường `id`, `fullName`, các method và có thể tham chiếu đến danh sách `Order`. Trong database quan hệ, dữ liệu nằm ở **bảng, hàng, cột, khóa chính và khóa ngoại**. ORM đặt ra các quy tắc để kết nối hai thế giới này.
+In Java, the domain is commonly modeled with **objects**: a `Customer` has fields `id`, `fullName`, methods, and possibly a reference to a list of `Order` objects. In a relational database, data resides in **tables, rows, columns, primary keys, and foreign keys**. ORM establishes rules to connect these two worlds.
 
-Một bản ánh xạ điển hình:
+A typical mapping:
 
-| Mô hình đối tượng | Mô hình quan hệ |
+| Object model | Relational model |
 | --- | --- |
-| Lớp `Customer` | Bảng `customers` |
-| Thuộc tính `id` | Cột `id` / khóa chính |
-| Thuộc tính `fullName` | Cột `full_name` |
-| `Customer.orders` | Quan hệ một-nhiều qua khóa ngoại |
-| Tham chiếu `Order.customer` | Quan hệ nhiều-một qua khóa ngoại |
+| Class `Customer` | Table `customers` |
+| Attribute `id` | Column `id` / primary key |
+| Attribute `fullName` | Column `full_name` |
+| `Customer.orders` | One-to-many relationship via foreign key |
+| Reference `Order.customer` | Many-to-one relationship via foreign key |
 
-Framework ORM thường hỗ trợ việc ánh xạ này bằng annotation, XML hoặc cấu hình tương đương. Một ORM như Hibernate còn cung cấp nhiều cơ chế quan trọng:
+ORM frameworks typically support this mapping via annotations, XML, or equivalent configuration. An ORM like Hibernate also provides several key mechanisms:
 
-1. **Identity và persistence context:** theo dõi entity đang được quản lý trong phạm vi làm việc; tránh tạo nhiều object được quản lý khác nhau cho cùng một khóa định danh trong cùng context.
-2. **Dirty checking:** phát hiện thay đổi ở entity được quản lý và đồng bộ chúng thành câu lệnh SQL khi flush.
-3. **Quan hệ và chiến lược fetch:** quản lý `@ManyToOne`, `@OneToMany`, `LAZY`, `EAGER`... tùy mapping và khả năng provider.
-4. **Truy vấn theo mô hình entity:** JPQL/HQL dùng tên entity và thuộc tính Java thay vì luôn viết SQL theo tên bảng và cột.
-5. **Unit of work và đồng bộ:** gom các thay đổi của những entity được quản lý để đồng bộ với cơ sở dữ liệu trong ranh giới giao dịch thích hợp.
+1. **Identity and persistence context:** tracks managed entities within a unit of work; avoids creating multiple distinct managed objects for the same identifier within the same context.
+2. **Dirty checking:** detects changes on managed entities and synchronizes them into SQL statements upon flush.
+3. **Relationships and fetch strategies:** manages `@ManyToOne`, `@OneToMany`, `LAZY`, `EAGER`, etc., depending on mapping and provider capabilities.
+4. **Entity-model querying:** JPQL/HQL use Java entity and attribute names instead of always writing SQL against table and column names.
+5. **Unit of work and synchronization:** batches changes on managed entities to synchronize with the database within appropriate transaction boundaries.
 
-ORM **không xóa bỏ SQL hoặc schema quan hệ**. Hibernate vẫn phát ra SQL thật, cần kết nối JDBC, chịu ảnh hưởng của index, khóa, transaction isolation và execution plan. ORM cũng không bảo đảm truy vấn sẽ tự động tối ưu: tải quá nhiều quan hệ, N+1 query hoặc batch không phù hợp vẫn có thể làm ứng dụng chậm.
+ORM **does not eliminate SQL or relational schemas**. Hibernate still emits real SQL, needs a JDBC connection, and is affected by indexes, locks, transaction isolation, and execution plans. ORM also does not guarantee automatically optimal queries: loading too many relationships, N+1 queries, or improper batching can still make an application slow.
 
-## 5. Jakarta Persistence: hợp đồng chuẩn cho persistence trong Java
+## 5. Jakarta Persistence: the standard contract for persistence in Java
 
-### 5.1. Đặc tả, API và provider
+### 5.1. Specification, API, and provider
 
-**Jakarta Persistence** là một đặc tả thuộc hệ sinh thái Jakarta EE, mô tả API và các quy tắc quản lý entity, mapping, persistence context, vòng đời entity, query và giao dịch. Tên cũ **Java Persistence API (JPA)** vẫn được sử dụng rộng rãi trong tài liệu và tên sản phẩm như Spring Data JPA.
+**Jakarta Persistence** is a specification in the Jakarta EE ecosystem describing the API and rules for entity management, mapping, persistence context, entity lifecycle, queries, and transactions. The older name **Java Persistence API (JPA)** is still widely used in documentation and product names such as Spring Data JPA.
 
-Phân biệt ba vai trò:
+Distinguish three roles:
 
-- **Đặc tả:** quy định hành vi và API cần tuân thủ.
-- **API:** các kiểu Java được ứng dụng import, ví dụ `jakarta.persistence.Entity`, `EntityManager`, `EntityManagerFactory`, `Query`.
-- **Provider:** phần mềm triển khai đặc tả, ví dụ **Hibernate ORM** hoặc **EclipseLink**.
+- **Specification:** defines the required behavior and API to follow.
+- **API:** the Java types imported by the application, such as `jakarta.persistence.Entity`, `EntityManager`, `EntityManagerFactory`, `Query`.
+- **Provider:** the software implementing the specification, such as **Hibernate ORM** or **EclipseLink**.
 
-Chỉ thêm Jakarta Persistence API vào classpath **không đủ** để có một hệ ORM chạy được: cần provider, driver và cấu hình kết nối/datasource phù hợp. Khi chuyển provider, mã phụ thuộc vào API chuẩn thường dễ giữ lại hơn mã dựa trên phần mở rộng riêng; mức độ portable thực tế còn tùy mapping, dialect SQL và các tính năng được sử dụng.
+Simply adding the Jakarta Persistence API to the classpath **is not enough** to have a working ORM system: you also need a provider, a driver, and appropriate connection/datasource configuration. When switching providers, code relying on the standard API is generally easier to preserve than code tied to proprietary extensions; actual portability also depends on mappings, SQL dialects, and the features used.
 
-> **Lưu ý tên package:** trong ứng dụng Jakarta Persistence hiện đại, annotation và interface thường thuộc `jakarta.persistence.*`. Những hệ thống JPA cũ trước giai đoạn chuyển đổi namespace dùng `javax.persistence.*`. Riêng JDBC vẫn ở `java.sql.*` và `javax.sql.*`; không đổi thành `jakarta.sql.*`.
+> **Package name note:** in modern Jakarta Persistence applications, annotations and interfaces typically belong to `jakarta.persistence.*`. Legacy JPA systems from before the namespace transition use `javax.persistence.*`. JDBC itself remains in `java.sql.*` and `javax.sql.*`; it did not change to `jakarta.sql.*`.
 
-### 5.2. Mapping một entity bằng annotation chuẩn
+### 5.2. Mapping an entity with standard annotations
 
 ```java
 import jakarta.persistence.Column;
@@ -171,7 +171,7 @@ public class Customer {
     @Column(name = "full_name", nullable = false)
     private String fullName;
 
-    protected Customer() { } // Constructor không tham số cho JPA
+    protected Customer() { } // No-arg constructor for JPA
 
     public Customer(String fullName) {
         this.fullName = fullName;
@@ -191,11 +191,11 @@ public class Customer {
 }
 ```
 
-Mapping trên yêu cầu bảng `customers` có cột `id` và `full_name`, với cách sinh khóa chính tương thích chiến lược `IDENTITY` của database đang sử dụng. Annotation mô tả cách ánh xạ; việc phát sinh SQL và đọc/ghi database do provider đảm nhiệm.
+The mapping above requires the `customers` table to have `id` and `full_name` columns, with primary key generation compatible with the `IDENTITY` strategy of the database in use. Annotations describe the mapping; SQL generation and database reads/writes are handled by the provider.
 
-### 5.3. EntityManager và thay đổi được quản lý
+### 5.3. EntityManager and managed changes
 
-Giả sử đã cấu hình một `EntityManagerFactory` tên `emf`, ví dụ thay đổi tên khách hàng trong ứng dụng Java SE với **resource-local transaction**:
+Assuming an `EntityManagerFactory` named `emf` has already been configured, an example of renaming a customer in a Java SE application with a **resource-local transaction**:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -213,7 +213,7 @@ try {
     }
     customer.rename("Nguyen An");
 
-    tx.commit(); // Provider đồng bộ thay đổi (flush) trước/khi commit
+    tx.commit(); // Provider synchronizes changes (flush) before/during commit
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -224,25 +224,25 @@ try {
 }
 ```
 
-Không có `UPDATE` viết tay: đối tượng trả về bởi `em.find()` đang **managed** trong persistence context và provider có thể phát hiện thay đổi của `fullName`. Trong môi trường container quản lý giao dịch hoặc Spring `@Transactional`, giao dịch thường do hạ tầng quản lý; không dùng mẫu `getTransaction()` để tự mở transaction trong bối cảnh JTA/container-managed.
+There is no hand-written `UPDATE`: the object returned by `em.find()` is **managed** in the persistence context, and the provider can detect changes to `fullName`. In container-managed transaction environments or Spring `@Transactional`, transactions are usually managed by the infrastructure; do not use the `getTransaction()` pattern to manually open transactions in a JTA/container-managed context.
 
-Các phương thức cần phân biệt:
+Methods to distinguish:
 
-| API Jakarta Persistence | Ý nghĩa cơ bản |
+| Jakarta Persistence API | Basic meaning |
 | --- | --- |
-| `persist(entity)` | Đưa entity mới vào trạng thái managed để được chèn vào database khi đồng bộ |
-| `find(Entity.class, id)` | Tìm entity theo khóa chính; trả `null` nếu không có |
-| `merge(entity)` | Sao chép trạng thái từ đối tượng được truyền vào sang một bản managed và **trả về bản managed** |
-| `remove(entity)` | Đánh dấu entity managed để xóa khi đồng bộ |
-| `flush()` | Đồng bộ các thay đổi đang chờ với database, **không đồng nghĩa commit** |
-| `clear()` / `detach(entity)` | Ngừng quản lý entity trong persistence context hiện tại |
+| `persist(entity)` | Puts a new entity into the managed state to be inserted into the database upon synchronization |
+| `find(Entity.class, id)` | Finds an entity by primary key; returns `null` if not found |
+| `merge(entity)` | Copies state from the passed object into a managed copy and **returns the managed copy** |
+| `remove(entity)` | Marks a managed entity for deletion upon synchronization |
+| `flush()` | Synchronizes pending changes with the database; **does not mean commit** |
+| `clear()` / `detach(entity)` | Stops managing entities in the current persistence context |
 
-Một entity có thể ở trạng thái mới (*new/transient*), managed, detached hoặc removed. Điểm dễ nhầm là **đổi thuộc tính trên detached entity không tự động được theo dõi**; `merge()` không biến chính instance được truyền vào thành managed mà trả về instance managed tương ứng. `EntityManager` thông thường gắn với một đơn vị công việc và không an toàn để chia sẻ tùy ý giữa các luồng; `EntityManagerFactory` được thiết kế để chia sẻ và dùng tạo các `EntityManager`.
+An entity can be in the *new/transient*, managed, detached, or removed state. A common pitfall is that **modifying properties on a detached entity is not automatically tracked**; `merge()` does not turn the passed-in instance itself into a managed one, but returns the corresponding managed instance. An `EntityManager` is typically tied to a single unit of work and is not safe to share arbitrarily across threads; `EntityManagerFactory` is designed to be shared and used to create `EntityManager` instances.
 
-### 5.4. JPQL khác SQL như thế nào?
+### 5.4. How does JPQL differ from SQL?
 
 ```java
-// JPQL: Customer là tên entity; fullName là thuộc tính Java.
+// JPQL: Customer is the entity name; fullName is the Java property.
 var customers = em.createQuery(
         "SELECT c FROM Customer c WHERE c.fullName = :name",
         Customer.class
@@ -251,7 +251,7 @@ var customers = em.createQuery(
     .getResultList();
 ```
 
-So với SQL tương ứng:
+Compared to the corresponding SQL:
 
 ```sql
 SELECT id, full_name
@@ -259,18 +259,18 @@ FROM customers
 WHERE full_name = ?;
 ```
 
-JPQL được diễn giải theo mapping entity và provider dịch sang SQL cho database cụ thể. Jakarta Persistence cũng có Criteria API và native SQL query khi cần. Tham số trong JPQL nên được bind bằng `setParameter()` tương tự `PreparedStatement` của JDBC.
+JPQL is interpreted according to the entity mapping, and the provider translates it into SQL for the specific database. Jakarta Persistence also includes the Criteria API and native SQL queries when needed. Parameters in JPQL should be bound via `setParameter()`, similar to JDBC's `PreparedStatement`.
 
-## 6. Hibernate ORM: framework thực thi ORM và provider của Jakarta Persistence
+## 6. Hibernate ORM: ORM execution framework and Jakarta Persistence provider
 
-Hibernate ORM làm các việc cụ thể như phân tích mapping, tạo kế hoạch truy vấn, quản lý persistence context, theo dõi entity, phát sinh SQL, kết hợp với JDBC driver và đồng bộ thay đổi trong transaction. Hibernate **triển khai chuẩn Jakarta Persistence** nhưng còn cung cấp nhiều khả năng riêng: API `Session`/`SessionFactory`, HQL, hỗ trợ batching, các tính năng mapping mở rộng, bộ nhớ đệm tùy cấu hình và các cơ chế tối ưu khác.
+Hibernate ORM performs concrete tasks such as parsing mappings, building query plans, managing the persistence context, tracking entities, generating SQL, working with the JDBC driver, and synchronizing changes within transactions. Hibernate **implements the Jakarta Persistence standard** while also offering many proprietary capabilities: the `Session`/`SessionFactory` API, HQL, batching support, extended mapping features, configurable caching, and other optimization mechanisms.
 
-Một ứng dụng sử dụng Jakarta Persistence với Hibernate provider có thể chỉ import `jakarta.persistence.*` trong tầng nghiệp vụ. Nhưng cũng có thể dùng trực tiếp Hibernate API:
+An application using Jakarta Persistence with Hibernate as its provider may import only `jakarta.persistence.*` in the business layer. However, it can also use the Hibernate API directly:
 
 ```java
 import org.hibernate.Session;
 
-// sessionFactory đã được cấu hình cho cùng mô hình entity và database.
+// sessionFactory has been configured for the same entity model and database.
 try (Session session = sessionFactory.openSession()) {
     Customer customer = session.get(Customer.class, 10L);
     if (customer != null) {
@@ -279,30 +279,30 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Ở đây `Session` đóng vai trò tương tự một phiên làm việc ORM/persistence context. `SessionFactory` thường được tạo một lần và tái sử dụng, còn `Session` gắn với từng đơn vị công việc và không dùng đồng thời từ nhiều luồng. Trong nhiều phiên bản Hibernate hiện đại, `Session` cũng có các phương thức quen thuộc với `EntityManager`; khi cần tính portable, nên ưu tiên API Jakarta Persistence chuẩn.
+Here `Session` plays a role similar to an ORM session/persistence context. `SessionFactory` is typically created once and reused, while `Session` is tied to a single unit of work and must not be used concurrently from multiple threads. In many modern Hibernate versions, `Session` also exposes methods familiar from `EntityManager`; when portability is desired, prefer the standard Jakarta Persistence API.
 
-**HQL** (*Hibernate Query Language*) là ngôn ngữ truy vấn theo entity của Hibernate, có quan hệ gần với JPQL nhưng có các phần mở rộng riêng. Không nên giả định tất cả cú pháp HQL đều được mọi Jakarta Persistence provider hỗ trợ. Tương tự, annotation hoặc API của `org.hibernate.*` có thể tạo sự phụ thuộc vào Hibernate.
+**HQL** (*Hibernate Query Language*) is Hibernate's entity-oriented query language, closely related to JPQL but with its own extensions. You should not assume all HQL syntax is supported by every Jakarta Persistence provider. Similarly, annotations or APIs from `org.hibernate.*` can introduce coupling to Hibernate.
 
-## 7. So sánh theo các tiêu chí thường gặp
+## 7. Comparison across common criteria
 
-| Tiêu chí | JDBC | ORM (khái niệm) | Jakarta Persistence | Hibernate ORM |
+| Criterion | JDBC | ORM (concept) | Jakarta Persistence | Hibernate ORM |
 | --- | --- | --- | --- | --- |
-| Loại | API truy cập dữ liệu | Kỹ thuật/kiến trúc | Đặc tả + API | Framework/implementation |
-| Độ trừu tượng | SQL, hàng/cột, connection | Entity/quan hệ đối tượng | Entity, `EntityManager`, JPQL | Entity, `Session` hoặc `EntityManager`, HQL/JPQL |
-| SQL do ai viết? | Chủ yếu do lập trình viên | Tùy công cụ ORM | API cho phép provider sinh SQL hoặc chạy native SQL | Thường sinh SQL từ mapping/query; vẫn cho viết SQL gốc |
-| Mapping object–table | Tự lập trình | Là mục đích chính | Có metadata/annotation chuẩn | Thực thi mapping và có extension |
-| Dirty checking | Không mặc định | Tùy công cụ | Hành vi đồng bộ managed entity theo đặc tả | Cơ chế thực thi do Hibernate cung cấp |
-| Quản lý transaction | `Connection`, hoặc hạ tầng bên ngoài | Tùy giải pháp | Resource-local hoặc JTA/container | Tích hợp transaction, hỗ trợ API chuẩn và riêng |
-| Tính portable | API JDBC chung; SQL có thể phụ thuộc DB | Không đánh giá độc lập được | Có hợp đồng chuẩn giữa các provider | Dùng API riêng sẽ gắn chặt với Hibernate hơn |
-| Mức kiểm soát SQL | Rất trực tiếp | Tùy ORM | Có JPQL và native SQL | Có HQL/JPQL, native SQL, cấu hình fetch và batching |
+| Category | Data access API | Technique/architecture | Specification + API | Framework/implementation |
+| Abstraction level | SQL, rows/columns, connection | Entities/object relationships | Entities, `EntityManager`, JPQL | Entities, `Session` or `EntityManager`, HQL/JPQL |
+| Who writes the SQL? | Primarily the developer | Depends on the ORM tool | API lets provider generate SQL or run native SQL | Usually generates SQL from mappings/queries; still allows raw SQL |
+| Object–table mapping | Hand-coded | Primary purpose | Standard metadata/annotations | Executes mappings and provides extensions |
+| Dirty checking | Not built-in | Depends on the tool | Managed entity sync behavior per spec | Execution mechanism provided by Hibernate |
+| Transaction management | `Connection`, or external infrastructure | Depends on the solution | Resource-local or JTA/container | Integrates with transactions, supports standard and native APIs |
+| Portability | Common JDBC API; SQL can be DB-dependent | Cannot be evaluated independently | Standard contract across providers | Using native APIs couples more tightly to Hibernate |
+| SQL control | Very direct | Depends on the ORM | Has JPQL and native SQL | Has HQL/JPQL, native SQL, fetch/batching configuration |
 
-Không thể khẳng định “JDBC luôn nhanh hơn Hibernate” hoặc “ORM luôn tốt hơn JDBC”. Hiệu năng phụ thuộc câu SQL thực thi, index, số lần truy cập mạng, cách fetch, kích thước batch, cache, mô hình dữ liệu và chất lượng thiết kế giao dịch.
+One cannot claim "JDBC is always faster than Hibernate" or "ORM is always better than JDBC." Performance depends on the executed SQL, indexes, network round-trips, fetch strategies, batch sizes, caching, data model, and transaction design quality.
 
-## 8. Một thao tác, ba cách lập trình
+## 8. One operation, three coding styles
 
-Với nghiệp vụ “tìm khách hàng theo ID”, cách viết cho thấy mức trừu tượng thay đổi:
+For the operation "find a customer by ID," the code illustrates how the abstraction level changes:
 
-**JDBC** — viết SQL và tự chuyển `ResultSet` thành object:
+**JDBC** — write SQL and manually map `ResultSet` to an object:
 
 ```java
 String sql = "SELECT id, full_name FROM customers WHERE id = ?";
@@ -317,80 +317,80 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-**Jakarta Persistence** — làm việc với entity và API chuẩn; provider được cấu hình sẽ triển khai truy vấn:
+**Jakarta Persistence** — work with entities and the standard API; the configured provider executes the query:
 
 ```java
 Customer customer = entityManager.find(Customer.class, id);
 ```
 
-**Hibernate native API** — làm việc với cùng entity thông qua `Session`:
+**Hibernate native API** — work with the same entity through `Session`:
 
 ```java
 Customer customer = session.get(Customer.class, id);
 ```
 
-Ba đoạn mã thể hiện cùng mục tiêu đọc dữ liệu, nhưng giả định `connection`, `entityManager` hoặc `session` đã được khởi tạo và quản lý vòng đời phù hợp. Trong hai cách ORM, SQL thật vẫn phải được database thực thi.
+These three snippets express the same data-retrieval goal, assuming `connection`, `entityManager`, or `session` has already been initialized with proper lifecycle management. In both ORM approaches, actual SQL must still be executed by the database.
 
-## 9. Transaction, persistence context và kết nối: ba thứ không nên đánh đồng
+## 9. Transaction, persistence context, and connection: three things not to conflate
 
-- **Database transaction** quyết định tập thao tác nào cùng commit/rollback theo khả năng của database. Transaction có thể được điều khiển trực tiếp qua JDBC, hoặc qua Jakarta Persistence/Hibernate/hạ tầng quản lý transaction.
-- **Persistence context** là phạm vi theo dõi các entity được quản lý. Nó biết trạng thái object và quyết định các thay đổi cần đồng bộ. `flush()` gửi các thay đổi tới database nhưng transaction vẫn có thể rollback; `commit()` là ranh giới xác nhận transaction.
-- **JDBC connection** là kênh giao tiếp với database. Một `EntityManager` hoặc `Session` **không đồng nghĩa** với một kết nối vật lý cố định trong toàn bộ vòng đời; cách lấy và trả connection phụ thuộc provider và cấu hình.
+- **Database transaction** determines which set of operations commits or rolls back together according to database capabilities. Transactions can be controlled directly via JDBC, or via Jakarta Persistence/Hibernate/transaction management infrastructure.
+- **Persistence context** is the scope that tracks managed entities. It knows object state and decides which changes need synchronization. `flush()` sends changes to the database, though the transaction can still roll back; `commit()` is the transaction confirmation boundary.
+- **JDBC connection** is the communication channel to the database. An `EntityManager` or `Session` **is not equivalent** to a single fixed physical connection for its entire lifetime; how connections are acquired and released depends on the provider and configuration.
 
-Mối quan hệ này giải thích vì sao sửa field trên entity managed có thể dẫn đến `UPDATE` khi commit, trong khi sửa field trên object Java bình thường do JDBC tạo ra không làm database tự thay đổi.
+This relationship explains why modifying a field on a managed entity can lead to an `UPDATE` on commit, whereas modifying a field on a plain Java object created by JDBC does not automatically update the database.
 
-## 10. Những hiểu nhầm thường gặp khi học Hibernate
+## 10. Common misconceptions when learning Hibernate
 
-### “Dùng Hibernate là không cần học SQL”
+### "Using Hibernate means no need to learn SQL"
 
-Sai. Hibernate che bớt mã SQL lặp lại, nhưng người phát triển vẫn phải hiểu `JOIN`, index, foreign key, locking, transaction isolation, execution plan và biết đọc log SQL. Một vòng lặp qua các association `LAZY` có thể gây **N+1 query**: một truy vấn lấy danh sách chính và thêm nhiều truy vấn riêng để lấy dữ liệu liên quan. Có thể xử lý bằng `JOIN FETCH`, entity graph, batch fetching hoặc projection tùy tình huống, sau khi đo SQL thực tế.
+False. Hibernate hides repetitive SQL boilerplate, but developers still need to understand `JOIN`, indexes, foreign keys, locking, transaction isolation, execution plans, and how to read SQL logs. Looping over `LAZY` associations can cause **N+1 queries**: one query fetching the main list and many separate queries fetching related data. This can be addressed with `JOIN FETCH`, entity graphs, batch fetching, or projections depending on the case, after measuring the actual SQL.
 
-### “Có annotation `@Entity` là đã kết nối được database”
+### "Having `@Entity` means the database is already connected"
 
-Sai. `@Entity` chỉ khai báo metadata ánh xạ. Ứng dụng vẫn cần provider, cấu hình datasource/connection, JDBC driver và ranh giới transaction đúng. Schema cũng phải tồn tại hoặc được tạo/quản lý bằng quy trình phù hợp, thường qua migration tool ở môi trường vận hành.
+False. `@Entity` only declares mapping metadata. The application still needs a provider, datasource/connection configuration, JDBC driver, and proper transaction boundaries. The schema must also exist or be created/managed through an appropriate process, typically a migration tool in production environments.
 
-### “JPA và Hibernate là hai framework độc lập phải chọn một”
+### "JPA and Hibernate are two independent frameworks and you must pick one"
 
-Sai ở mức phân loại: Jakarta Persistence là chuẩn; Hibernate là một implementation của chuẩn đó. Một dự án hoàn toàn có thể sử dụng **đồng thời Jakarta Persistence API và Hibernate provider**. Lựa chọn kỹ thuật chính là muốn lập trình theo API chuẩn hay cần thêm các tính năng đặc thù của Hibernate, cùng với việc chọn provider phù hợp.
+Wrong at the classification level: Jakarta Persistence is a specification; Hibernate is an implementation of that specification. A project can certainly use **both the Jakarta Persistence API and the Hibernate provider together**. The main technical decision is whether to code against the standard API or also use Hibernate-specific features, alongside choosing an appropriate provider.
 
-### “Spring Data JPA chính là JPA hoặc Hibernate”
+### "Spring Data JPA is JPA or Hibernate"
 
-Không đúng. **Spring Data JPA** cung cấp abstraction repository như `JpaRepository` để giảm mã truy cập dữ liệu trong ứng dụng Spring. Nó xây trên Jakarta Persistence; bên dưới vẫn cần một provider như Hibernate. Một đường đi phổ biến là `Service → Spring Data JPA repository → EntityManager → Hibernate → JDBC → database`.
+Incorrect. **Spring Data JPA** provides repository abstractions like `JpaRepository` to reduce data-access code in Spring applications. It builds on top of Jakarta Persistence; underneath, it still needs a provider such as Hibernate. A common call stack is `Service → Spring Data JPA repository → EntityManager → Hibernate → JDBC → database`.
 
-### “Đọc thuộc tính LAZY lúc nào cũng được”
+### "LAZY attributes can be read anytime"
 
-Không phải lúc nào cũng được. Nếu association chưa được tải và persistence context/session đã đóng, Hibernate có thể ném `LazyInitializationException`. Thiết kế ranh giới transaction và kế hoạch fetch theo nhu cầu use case; tránh bật `EAGER` cho mọi quan hệ để chữa tạm vì có thể làm tăng lượng dữ liệu và truy vấn.
+Not always. If an association has not been loaded and the persistence context/session is already closed, Hibernate may throw `LazyInitializationException`. Design transaction boundaries and fetch plans according to use-case needs; avoid setting `EAGER` on every relationship as a quick fix, as it can increase fetched data and query count.
 
-### “`flush()` cũng giống `commit()`”
+### "`flush()` is the same as `commit()`"
 
-Không. `flush()` đồng bộ thay đổi vào database trong ngữ cảnh transaction; transaction có thể vẫn chưa commit và có thể rollback. Việc phát sinh SQL cũng có thể diễn ra trước `flush()` tường minh, tùy operation, chiến lược sinh ID và flush mode. Hãy phân biệt **thời điểm gửi SQL** với **thời điểm transaction được commit**.
+No. `flush()` synchronizes changes to the database within the transaction context; the transaction may still be uncommitted and can roll back. SQL emission can also happen before an explicit `flush()`, depending on the operation, ID generation strategy, and flush mode. Distinguish **when SQL is sent** from **when the transaction is committed**.
 
-## 11. Chọn hướng tiếp cận trong dự án thực tế
+## 11. Choosing an approach in real-world projects
 
-| Tình huống | Hướng phù hợp để cân nhắc | Vì sao |
+| Situation | Suitable approach to consider | Why |
 | --- | --- | --- |
-| Công cụ nhỏ, truy vấn SQL cố định, ít entity | JDBC hoặc một thư viện JDBC mỏng | SQL rõ ràng, ít chi phí mapping và lifecycle |
-| Dịch vụ có nhiều entity, association và nghiệp vụ cập nhật theo object | Jakarta Persistence với Hibernate provider | Giảm mã CRUD lặp lại, hỗ trợ quản lý trạng thái entity |
-| Muốn tránh phụ thuộc API riêng của một provider | Viết phần lớn tầng persistence bằng Jakarta Persistence | Dễ thay provider hơn trong giới hạn tính năng chuẩn |
-| Cần tính năng ORM đặc biệt mà chuẩn chưa cung cấp | Dùng Hibernate extension có chủ đích | Tận dụng tính năng riêng, đồng thời chấp nhận coupling |
-| Báo cáo hoặc truy vấn tổng hợp rất phức tạp | SQL/native query, JDBC hoặc projection phù hợp | Dễ kiểm soát SQL và hình dạng kết quả |
-| Dùng Spring Boot với repository cho domain thông thường | Spring Data JPA + Jakarta Persistence + Hibernate (nếu chọn provider này) | Repository đơn giản hóa API ứng dụng; provider vẫn xử lý ORM |
+| Small tool, fixed SQL queries, few entities | JDBC or a thin JDBC library | Explicit SQL, minimal mapping and lifecycle overhead |
+| Service with many entities, associations, and object-based update logic | Jakarta Persistence with Hibernate provider | Reduces repetitive CRUD code, supports entity state management |
+| Want to avoid coupling to a single provider's proprietary API | Write most of the persistence layer with Jakarta Persistence | Easier to switch providers within standard feature limits |
+| Need special ORM features not offered by the standard | Intentionally use Hibernate extensions | Leverages specific features while accepting coupling |
+| Very complex reports or aggregation queries | SQL/native queries, JDBC, or suitable projections | Easier to control SQL and result shape |
+| Using Spring Boot with repositories for a typical domain | Spring Data JPA + Jakarta Persistence + Hibernate (if chosen as provider) | Repositories simplify application APIs; provider still handles ORM |
 
-Các lựa chọn có thể **kết hợp trong cùng ứng dụng**: dùng JPA/Hibernate cho phần ghi và domain entity, đồng thời dùng JDBC hoặc native SQL cho một số truy vấn báo cáo. Khi kết hợp, cần quản lý nhất quán transaction, cache/persistence context và thứ tự ghi/đọc để tránh dữ liệu trong bộ nhớ không đồng bộ với thay đổi thực hiện ngoài ORM.
+These approaches can be **combined within the same application**: use JPA/Hibernate for writes and domain entities while using JDBC or native SQL for certain reporting queries. When combining them, consistently manage transactions, caches/persistence contexts, and write/read ordering to avoid in-memory data drifting out of sync with changes made outside the ORM.
 
-## 12. Cách nhận diện công nghệ khi xem mã nguồn
+## 12. How to identify technologies when reading source code
 
-| Dấu hiệu trong code | Khả năng cao đang sử dụng |
+| Signal in code | Likely in use |
 | --- | --- |
-| `Connection`, `PreparedStatement`, `ResultSet`, `DataSource` | JDBC trực tiếp hoặc hạ tầng truy cập dữ liệu dựa trên JDBC |
-| `@Entity`, `@Id`, `@OneToMany` từ `jakarta.persistence` | Entity mapping theo Jakarta Persistence |
-| `EntityManager`, `EntityManagerFactory`, JPQL | API Jakarta Persistence |
-| `Session`, `SessionFactory`, `org.hibernate.*`, HQL extension | API hoặc tính năng riêng của Hibernate |
-| `JpaRepository`, `@EnableJpaRepositories` | Spring Data JPA (vẫn cần Jakarta Persistence provider) |
-| Log SQL do Hibernate phát ra dù không thấy SQL trong service | ORM đang tự chuyển thao tác entity/truy vấn thành SQL |
+| `Connection`, `PreparedStatement`, `ResultSet`, `DataSource` | Direct JDBC or JDBC-based data-access infrastructure |
+| `@Entity`, `@Id`, `@OneToMany` from `jakarta.persistence` | Entity mapping per Jakarta Persistence |
+| `EntityManager`, `EntityManagerFactory`, JPQL | Jakarta Persistence API |
+| `Session`, `SessionFactory`, `org.hibernate.*`, HQL extensions | Hibernate-specific API or features |
+| `JpaRepository`, `@EnableJpaRepositories` | Spring Data JPA (still requires a Jakarta Persistence provider) |
+| SQL logs emitted by Hibernate despite no SQL in services | ORM automatically translating entity operations/queries into SQL |
 
-**Tự kiểm tra kiến thức:** Nếu đoạn code gọi `entityManager.persist(new Customer("An"))` nhưng ứng dụng cấu hình Hibernate làm provider, thư viện nào định nghĩa lời gọi `persist` và thành phần nào thực hiện thao tác ghi? Đáp án: `EntityManager.persist` thuộc **Jakarta Persistence API**; **Hibernate ORM** là provider xử lý mapping, đồng bộ dữ liệu và thực thi SQL qua JDBC/driver. Nếu thay `EntityManager` bằng `Connection`/`PreparedStatement`, lập trình viên phải tự viết SQL và mapping tương ứng.
+**Self-check:** If code calls `entityManager.persist(new Customer("An"))` while the application configures Hibernate as its provider, which library defines the `persist` call and which component performs the write? Answer: `EntityManager.persist` belongs to the **Jakarta Persistence API**; **Hibernate ORM** is the provider handling mapping, data synchronization, and SQL execution via JDBC/driver. If `EntityManager` were replaced with `Connection`/`PreparedStatement`, the developer would have to write the corresponding SQL and mapping manually.
 
-## Kết luận
+## Conclusion
 
-Để phân biệt chính xác, hãy nhớ **bốn tầng ý nghĩa**: **JDBC = cách Java giao tiếp với database bằng SQL**; **ORM = kỹ thuật ánh xạ object–relation**; **Jakarta Persistence = hợp đồng API/behavior chuẩn cho persistence**; **Hibernate ORM = phần mềm hiện thực ORM và có thể thực thi hợp đồng Jakarta Persistence**. Nhìn thấy Hibernate trong một hệ thống không có nghĩa JDBC biến mất; thông thường ORM chỉ nằm ở tầng cao hơn và vẫn dựa vào JDBC để tiếp cận database quan hệ.
+To distinguish them accurately, keep **four layers of meaning** in mind: **JDBC = how Java communicates with a database using SQL**; **ORM = the object–relational mapping technique**; **Jakarta Persistence = the standard API/behavior contract for persistence**; **Hibernate ORM = the software implementing ORM and capable of fulfilling the Jakarta Persistence contract**. Seeing Hibernate in a system does not mean JDBC has disappeared; ORM simply sits at a higher layer and still relies on JDBC to reach the relational database.

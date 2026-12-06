@@ -1,58 +1,58 @@
-# Mô phỏng lỗi rollout, thu thập bằng chứng và xác nhận phục hồi
+# Simulating Rollout Failures, Collecting Evidence, and Verifying Recovery
 
-## 1. Mục tiêu capstone
+## 1. Capstone Objectives
 
-Capstone này đặt người học vào vai đội on-call khi một release bắt đầu gây lỗi trong lúc rollout. Nhiệm vụ là tạo một sự cố có kiểm soát trong môi trường lab, phát hiện dấu hiệu bất thường, dừng việc mở rộng release, thu thập bằng chứng, xác định nguyên nhân, khôi phục phiên bản an toàn và chứng minh dịch vụ đã phục hồi.
+This capstone places learners in the on-call role when a release begins failing mid-rollout. The mission is to trigger a controlled incident in a lab environment, detect abnormal signals, halt release expansion, collect evidence, pinpoint root cause, restore a safe version, and prove the service has recovered.
 
-Trọng tâm của bài là quy trình điều tra và bằng chứng. Người học cần trả lời được ba câu hỏi:
+The exercise focuses on investigation workflow and evidence. Learners must answer three questions:
 
-1. **Điều gì đã xảy ra?** Dựng timeline từ change, deployment, traffic, health, logs, metrics và audit events.
-2. **Vì sao xảy ra?** Phân biệt symptom, trigger, root cause và contributing factors; kiểm tra giả thuyết bằng evidence.
-3. **Đã phục hồi thật chưa?** Xác minh workload, routing, SLO, business flow, database và queue sau khi rollback hoặc sửa lỗi.
+1. **What happened?** Reconstruct a timeline from changes, deployments, traffic, health, logs, metrics, and audit events.
+2. **Why did it happen?** Separate symptoms, triggers, root causes, and contributing factors; test hypotheses with evidence.
+3. **Has it truly recovered?** Verify workloads, routing, SLOs, business flows, databases, and queues after rollback or remediation.
 
-Sau capstone, người học có thể:
+After this capstone, learners can:
 
-- Tổ chức một incident simulation an toàn và có phạm vi giới hạn.
-- Thu thập trạng thái trước/sau rollout, logs, events, metrics, traces và audit records.
-- Dùng release ID, artifact digest, Pod UID, request ID và correlation ID để liên kết bằng chứng.
-- Phân biệt readiness failure với business failure mà health check không phát hiện.
-- Pause rollout, quyết định rollback và kiểm tra tính tương thích dữ liệu.
-- Xác nhận recovery bằng nhiều lớp kiểm tra thay vì chỉ nhìn Pod Ready.
-- Viết incident report có timeline, nguyên nhân, impact và corrective actions.
+- Organize a safe, tightly scoped incident simulation.
+- Gather pre/post-rollout state, logs, events, metrics, traces, and audit records.
+- Correlate evidence using release IDs, artifact digests, Pod UIDs, request IDs, and correlation IDs.
+- Distinguish readiness failures from business failures undetected by health checks.
+- Pause a rollout, decide to roll back, and verify data compatibility.
+- Verify recovery across multiple layers instead of checking Pod Ready status alone.
+- Write an incident report with timeline, root cause, impact, and corrective actions.
 
-## 2. Bối cảnh sự cố mô phỏng
+## 2. Simulated Incident Context
 
-Một service Orders API chạy ba replicas trên Kubernetes. Đội phát hành một phiên bản mới bằng Rolling Update. Pod candidate vượt qua readiness probe, nhưng endpoint nghiệp vụ trả lỗi vì dependency giả lập không sẵn sàng. Một phần request bắt đầu tới candidate và nhận HTTP 503.
+An Orders API service runs three replicas on Kubernetes. The team releases a new version via Rolling Update. Candidate Pods pass their readiness probe, yet the business endpoint returns errors because a simulated dependency is unavailable. A slice of requests hits the candidate and receives HTTP 503.
 
-| Thuộc tính | Giá trị lab |
+| Attribute | Lab Value |
 | --- | --- |
 | Service | orders-api |
 | Namespace | rollout-lab |
 | Stable release | v1.0.0 |
 | Candidate release | v2.0.0 |
-| Replicas mong muốn | 3 |
+| Desired replicas | 3 |
 | Deployment strategy | RollingUpdate |
 | maxSurge | 1 |
 | maxUnavailable | 0 |
-| minReadySeconds | 60 giây |
-| progressDeadlineSeconds | 600 giây |
-| Fault injection | Business endpoint trả 503; readiness vẫn trả 200 |
-| Traffic | Synthetic requests trong namespace lab |
-| Recovery target | Quay lại v1.0.0 và xác minh business endpoint trả 200 |
+| minReadySeconds | 60 seconds |
+| progressDeadlineSeconds | 600 seconds |
+| Fault injection | Business endpoint returns 503; readiness still returns 200 |
+| Traffic | Synthetic requests inside lab namespace |
+| Recovery target | Revert to v1.0.0 and confirm business endpoint returns 200 |
 
-Các giá trị này chỉ dùng trong lab. Không áp dụng manifest hoặc fault injection lên production. Nếu tổ chức có cluster dùng chung, tạo namespace và service account riêng, giới hạn network policy và chỉ gửi synthetic traffic.
+These values are for lab use only. Never apply lab manifests or fault injections to production. On shared clusters, create an isolated namespace and service account, restrict network policies, and send only synthetic traffic.
 
-### 2.1. Vì sao chọn lỗi business nhưng readiness vẫn pass?
+### 2.1. Why Simulate Business Failure While Readiness Passes?
 
-Readiness probe thường kiểm tra process có thể nhận traffic hay không. Nó không nhất thiết xác minh mọi nghiệp vụ hoặc dependency. Trong bài này:
+Readiness probes typically check whether a process can accept traffic, without necessarily validating every business path or dependency. Here:
 
-- Liveness trả 200 vì process vẫn hoạt động.
-- Readiness trả 200 vì HTTP server đã sẵn sàng.
-- Endpoint /orders trả 503 vì fault flag mô phỏng dependency lỗi.
+- Liveness returns 200 because the process is alive.
+- Readiness returns 200 because the HTTP server is up.
+- Endpoint `/orders` returns 503 because the fault flag simulates a failed dependency.
 
-Khi đó candidate có thể được đưa vào Service endpoints và nhận traffic dù nghiệp vụ không thành công. Đây là tình huống giúp người học thấy giới hạn của health check và vai trò của synthetic/business verification.
+Thus, the candidate enters Service endpoints and serves live traffic even though business operations fail. This scenario demonstrates health-check limits and the value of synthetic/business verification.
 
-## 3. Kiến trúc lab và luồng sự cố
+## 3. Lab Architecture and Incident Flow
 
 ~~~mermaid
 flowchart TD
@@ -71,31 +71,31 @@ flowchart TD
     R --> V[Recovery verification]
 ~~~
 
-Rolling Update được cấu hình maxUnavailable bằng 0 để giữ các Pod stable trong lúc candidate chưa được Deployment controller xem là Available. minReadySeconds tạo một khoảng quan sát trước khi controller tiếp tục thay Pod cũ. Trong thời gian này, candidate đã Ready nên Service có thể gửi synthetic traffic tới candidate.
+Rolling Update sets `maxUnavailable` to 0 to keep stable Pods running before the Deployment controller counts the candidate as Available. `minReadySeconds` creates an observation window before the controller replaces more old Pods. Meanwhile, the candidate is already Ready, so the Service can route synthetic requests to it.
 
-Đây là lab có chủ đích để quan sát mixed-version traffic. Kết quả phụ thuộc phiên bản Kubernetes, controller timing và cấu hình cụ thể; hãy kiểm tra trạng thái thực tế bằng Pod conditions, EndpointSlice và Deployment status.
+This lab intentionally demonstrates mixed-version traffic. Exact timing depends on Kubernetes version, controller loops, and configuration; inspect live state via Pod conditions, EndpointSlices, and Deployment status.
 
-## 4. Quy tắc an toàn và phạm vi
+## 4. Safety Rules and Scope
 
-Trước khi bắt đầu:
+Before starting:
 
-- Chỉ chạy trong kind, minikube hoặc namespace lab được cấp riêng.
-- Không trỏ load generator tới endpoint production.
-- Không dùng dữ liệu khách hàng hoặc credential thật.
-- Dùng image lab tự build hoặc registry test được phép.
-- Fault flag chỉ bật trong namespace lab và phải được gỡ sau bài tập.
-- Không chạy lệnh delete namespace/cluster nếu môi trường có workload khác.
-- Ghi lại context và namespace trước mọi lệnh thay đổi.
-- Có stable manifest và cách rollback trước khi inject lỗi.
+- Run only in `kind`, `minikube`, or a dedicated lab namespace.
+- Never point load generators at production endpoints.
+- Never use real customer data or real credentials.
+- Use self-built lab images or an authorized test registry.
+- Keep fault flags scoped to the lab namespace and remove them afterward.
+- Never delete namespaces/clusters if the environment hosts other workloads.
+- Verify context and namespace before every mutating command.
+- Keep the stable manifest and rollback path ready before injecting faults.
 
-Nếu không có quyền tạo cluster, có thể dùng namespace lab trong cluster đào tạo với quota và RBAC giới hạn. Người học phải xác minh target trước khi chạy lệnh.
+If you lack permission to create a cluster, use an assigned lab namespace in a training cluster with bounded quotas and RBAC. Always verify targets before running commands.
 
-## 5. Chuẩn bị ứng dụng lab có thể tạo lỗi
+## 5. Preparing an Injectable Lab Application
 
-Ứng dụng mẫu dùng Node.js HTTP server và không gọi dependency thật. Hai biến môi trường điều khiển fault:
+The sample app uses a Node.js HTTP server with no real dependencies. Two environment variables control faults:
 
-- SIMULATE_BUSINESS_FAILURE=true: /orders trả 503 nhưng readiness vẫn pass.
-- SIMULATE_READINESS_FAILURE=true: readiness trả 503 để mô phỏng candidate không được đưa vào endpoint bình thường.
+- `SIMULATE_BUSINESS_FAILURE=true`: `/orders` returns 503 while readiness still passes.
+- `SIMULATE_READINESS_FAILURE=true`: readiness returns 503 to simulate a candidate kept out of normal endpoints.
 
 ~~~javascript
 const http = require("node:http");
@@ -185,17 +185,17 @@ USER node
 CMD ["node", "/app/server.js"]
 ~~~
 
-Ứng dụng chỉ mô phỏng lỗi nghiệp vụ; nó không thực hiện order, payment hoặc ghi dữ liệu. Trong hệ thống thật, chỉ chạy fault injection qua công cụ chaos đã được phê duyệt và có blast-radius guardrail.
+The app only simulates business errors; it executes no real orders, payments, or writes. In real systems, run fault injection solely via approved chaos tools with blast-radius guardrails.
 
-## 6. Build image và chuẩn bị cluster
+## 6. Building the Image and Preparing the Cluster
 
-Tạo thư mục lab chứa server.js và Dockerfile, sau đó build:
+Create a lab directory with `server.js` and `Dockerfile`, then build:
 
 ~~~bash
 docker build -t orders-lab:1.0.0 .
 ~~~
 
-Với kind:
+With `kind`:
 
 ~~~bash
 kind create cluster --name rollout-lab
@@ -203,7 +203,7 @@ kind load docker-image orders-lab:1.0.0 --name rollout-lab
 kubectl config use-context kind-rollout-lab
 ~~~
 
-Với minikube:
+With `minikube`:
 
 ~~~bash
 minikube start
@@ -211,9 +211,9 @@ minikube image load orders-lab:1.0.0
 kubectl config use-context minikube
 ~~~
 
-Nếu dùng registry test, push image và thay image reference trong manifest. Không dùng image tag có thể thay đổi mà không ghi digest.
+If using a test registry, push the image and update the image reference in the manifest. Never rely on mutable tags without recording digests.
 
-Tạo namespace:
+Create the namespace:
 
 ~~~bash
 kubectl create namespace rollout-lab
@@ -221,11 +221,11 @@ kubectl config current-context
 kubectl get namespace rollout-lab
 ~~~
 
-Trước khi tiếp tục, xác nhận context đúng cluster lab. Ghi context, Kubernetes version và thời điểm bắt đầu vào evidence record.
+Before proceeding, verify context matches the lab cluster. Record context, Kubernetes version, and start timestamp in the evidence record.
 
-## 7. Deploy baseline stable release
+## 7. Deploying the Baseline Stable Release
 
-Tạo file orders-api.yaml:
+Create `orders-api.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -310,7 +310,7 @@ spec:
   type: ClusterIP
 ~~~
 
-Áp dụng và chờ baseline:
+Apply and wait for baseline:
 
 ~~~bash
 kubectl apply -f orders-api.yaml
@@ -319,11 +319,11 @@ kubectl get deployment,replicaset,pods -n rollout-lab -o wide
 kubectl get service,endpointslice -n rollout-lab
 ~~~
 
-Xác nhận 3/3 replicas Available, tất cả Pod dùng release v1-0-0 và Service có endpoints Ready. Nếu baseline chưa ổn định, không inject fault.
+Confirm 3/3 replicas Available, all Pods carry `release=v1-0-0`, and the Service has Ready endpoints. If baseline is unstable, do not inject faults.
 
-## 8. Kiểm tra baseline và lưu evidence trước rollout
+## 8. Verifying Baseline and Saving Pre-Rollout Evidence
 
-Thu thập snapshot trước thay đổi:
+Capture pre-change snapshot:
 
 ~~~bash
 kubectl get deployment orders-api -n rollout-lab -o yaml
@@ -334,49 +334,49 @@ kubectl rollout history deployment/orders-api -n rollout-lab
 kubectl get events -n rollout-lab --sort-by=.metadata.creationTimestamp
 ~~~
 
-Chạy baseline request từ một Pod test:
+Send baseline requests from a test Pod:
 
 ~~~bash
 kubectl run baseline-check -n rollout-lab --image=curlimages/curl:8.12.1 --restart=Never --rm -i -- sh -c 'for i in 1 2 3 4 5; do curl -sS http://orders-api/orders; done'
 ~~~
 
-Baseline cần cho thấy HTTP 200 và version v1.0.0. Lưu kết quả, thời gian UTC, request ID và Pod/Deployment revision. Ghi rõ đây là synthetic traffic.
+Baseline must show HTTP 200 and version `v1.0.0`. Save results, UTC timestamp, request IDs, and Pod/Deployment revisions. Explicitly label this as synthetic traffic.
 
-## 9. Ghi nhận release metadata và change record
+## 9. Recording Release Metadata and Change Record
 
-Trước khi inject fault, lập một change record:
+Before injecting faults, create a change record:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 | --- | --- |
-| Incident/Exercise ID | ID duy nhất của bài lab |
-| Change ID | ID thay đổi mô phỏng |
+| Incident/Exercise ID | Unique lab exercise ID |
+| Change ID | Simulated change ID |
 | Service/namespace | orders-api / rollout-lab |
 | Stable release | v1.0.0 |
 | Candidate release | v2.0.0 |
-| Image digest | Digest của image lab |
-| Config revision | Revision có fault flag |
-| Deployment revision | Revision number của Deployment |
-| Actor | Người thực hiện lệnh lab |
+| Image digest | Lab image digest |
+| Config revision | Revision with fault flag |
+| Deployment revision | Deployment revision number |
+| Actor | Operator executing lab commands |
 | Started at | UTC timestamp |
-| Rollback target | Deployment revision stable |
+| Rollback target | Stable Deployment revision |
 
-Trong môi trường thực tế, release identity phải gồm artifact digest và config revision. Chỉ ghi tag v2.0.0 là chưa đủ để tái tạo chính xác release.
+In real environments, release identity must include artifact digest and config revision. Recording only tag `v2.0.0` is insufficient to reproduce the exact release.
 
-## 10. Inject business failure và dừng promotion
+## 10. Injecting Business Failure and Pausing Promotion
 
-Candidate sẽ pass readiness nhưng làm endpoint /orders trả 503. Cập nhật Pod template:
+The candidate will pass readiness while `/orders` returns 503. Update the Pod template:
 
 ~~~bash
 kubectl patch deployment orders-api -n rollout-lab --type=strategic -p '{"spec":{"template":{"metadata":{"labels":{"release":"v2-0-0"}},"spec":{"containers":[{"name":"orders-api","env":[{"name":"APP_VERSION","value":"v2.0.0"},{"name":"SIMULATE_BUSINESS_FAILURE","value":"true"},{"name":"SIMULATE_READINESS_FAILURE","value":"false"}]}]}}}}'
 ~~~
 
-Chờ Pod candidate Ready:
+Wait for the candidate Pod to become Ready:
 
 ~~~bash
 kubectl wait --for=condition=Ready pod -l app=orders-api,release=v2-0-0 -n rollout-lab --timeout=120s
 ~~~
 
-Ngay khi candidate Ready, pause rollout:
+As soon as the candidate is Ready, pause the rollout:
 
 ~~~bash
 kubectl rollout pause deployment/orders-api -n rollout-lab
@@ -384,45 +384,45 @@ kubectl get deployment orders-api -n rollout-lab -o wide
 kubectl get pods -n rollout-lab -l app=orders-api --show-labels -o wide
 ~~~
 
-Pause là containment để ngăn controller tiếp tục mở rộng rollout trong lúc điều tra. Nó không ngắt traffic tới Pod candidate đang Ready; Service vẫn có thể gửi request tới candidate. Ghi thời điểm pause và actor.
+Pausing is containment to prevent the controller from advancing the rollout during investigation. It does not cut traffic to the Ready candidate Pod; the Service can still send requests to it. Record pause timestamp and actor.
 
-minReadySeconds của lab là 60 giây. Hãy pause ngay sau khi lệnh wait xác nhận candidate Ready để giữ cửa sổ quan sát trước khi controller xem Pod là Available và tiếp tục scale down stable. Nếu stable replicas đã giảm, ghi nhận trạng thái đó và khôi phục baseline trước khi chạy lại bài.
+Lab `minReadySeconds` is 60 seconds. Pause immediately after `wait` confirms the candidate is Ready to preserve the observation window before the controller marks it Available and scales down stable. If stable replicas already dropped, record that state and restore baseline before re-running.
 
-Nếu không tìm thấy candidate Pod hoặc Pod không Ready, không tiếp tục giả định sự cố business đã được tạo. Thu thập Pod events/logs và phân loại đây là readiness/startup failure.
+If no candidate Pod appears or it never becomes Ready, do not proceed assuming a business incident was simulated. Collect Pod events/logs and classify it as a readiness/startup failure.
 
-## 11. Quan sát mixed-version traffic và tái hiện lỗi
+## 11. Observing Mixed-Version Traffic and Reproducing the Error
 
-### 11.1. Xác nhận candidate nằm trong EndpointSlice
+### 11.1. Confirming Candidate Presence in EndpointSlice
 
 ~~~bash
 kubectl get endpointslice -n rollout-lab -l kubernetes.io/service-name=orders-api -o yaml
 ~~~
 
-Đối chiếu địa chỉ Pod với danh sách Pod v1 và v2. Kiểm tra condition Ready của từng endpoint. Không kết luận traffic có thể tới candidate chỉ từ trạng thái Deployment; phải xem endpoint thực tế.
+Match Pod IPs against the v1 and v2 Pod lists. Inspect Ready conditions for each endpoint. Do not conclude traffic can reach the candidate solely from Deployment status; verify actual endpoints.
 
-### 11.2. Gửi synthetic requests qua Service
+### 11.2. Sending Synthetic Requests Through the Service
 
 ~~~bash
 kubectl run traffic-generator -n rollout-lab --image=curlimages/curl:8.12.1 --restart=Never --rm -i -- sh -c 'i=0; while [ "$i" -lt 100 ]; do curl -sS -o /dev/null -w "%{http_code} " http://orders-api/orders; i=$((i+1)); sleep 0.1; done'
 ~~~
 
-Lưu response code và thời gian chạy. Vì Service phân phối request giữa nhiều Pod, kết quả có thể trộn 200 từ stable và 503 từ candidate. Tỷ lệ quan sát không nhất thiết đúng bằng tỷ lệ Pod; connection reuse, kube-proxy và số lượng request ảnh hưởng phân phối.
+Save status codes and runtime. Because the Service distributes requests across multiple Pods, results mix 200 from stable and 503 from candidate. Observed ratios need not match Pod counts; connection reuse, kube-proxy, and sample count affect distribution.
 
-### 11.3. Kiểm tra trực tiếp candidate
+### 11.3. Checking the Candidate Directly
 
-Lấy tên Pod candidate:
+Fetch the candidate Pod name:
 
 ~~~bash
 kubectl get pods -n rollout-lab -l app=orders-api,release=v2-0-0 -o wide
 ~~~
 
-Mở port-forward trong một terminal:
+Open a port-forward in one terminal:
 
 ~~~bash
 kubectl port-forward -n rollout-lab pod/<candidate-pod> 18080:8080
 ~~~
 
-Ở terminal khác:
+In another terminal:
 
 ~~~bash
 curl -i http://127.0.0.1:18080/health/ready
@@ -431,13 +431,13 @@ curl -i http://127.0.0.1:18080/orders
 curl -sS http://127.0.0.1:18080/metrics
 ~~~
 
-Evidence mong đợi: readiness 200, version v2.0.0 và /orders 503. Điều này chứng minh health probe đã pass trong khi business endpoint lỗi.
+Expected evidence: readiness 200, version `v2.0.0`, and `/orders` 503. This proves the health probe passed while the business endpoint failed.
 
-## 12. Thu thập evidence trong incident
+## 12. Collecting Evidence During an Incident
 
-Thu thập bằng chứng trước khi rollback nếu điều đó không làm tăng impact. Trong production, containment luôn được ưu tiên; không trì hoãn rollback chỉ để hoàn tất một snapshot.
+Collect evidence before rolling back if doing so does not worsen impact. In production, containment takes priority; never delay rollback solely to finish a snapshot.
 
-### 12.1. Kubernetes state và events
+### 12.1. Kubernetes State and Events
 
 ~~~bash
 kubectl describe deployment orders-api -n rollout-lab
@@ -448,94 +448,94 @@ kubectl get events -n rollout-lab --sort-by=.metadata.creationTimestamp
 kubectl get endpointslice -n rollout-lab -l kubernetes.io/service-name=orders-api -o yaml
 ~~~
 
-Ghi desired/updated/ready/available replicas, revision, Pod UID, restart count, image, env/config revision và endpoint addresses. Chú ý các event FailedScheduling, Unhealthy, BackOff, Killing và ScalingReplicaSet.
+Record desired/updated/ready/available replicas, revisions, Pod UIDs, restart counts, images, env/config revisions, and endpoint addresses. Watch for `FailedScheduling`, `Unhealthy`, `BackOff`, `Killing`, and `ScalingReplicaSet` events.
 
-### 12.2. Application logs
+### 12.2. Application Logs
 
 ~~~bash
 kubectl logs -n rollout-lab -l app=orders-api --all-containers=true --prefix=true --since=15m
 ~~~
 
-Tìm version, request ID, route, status và simulatedDependencyFailure. Nếu Pod đã restart, dùng previous logs khi có:
+Look for version, request ID, route, status, and `simulatedDependencyFailure`. If a Pod restarted, fetch previous logs when available:
 
 ~~~bash
 kubectl logs -n rollout-lab <candidate-pod> --previous
 ~~~
 
-Không đưa token, secret hoặc payload khách hàng vào evidence bundle.
+Never put tokens, secrets, or customer payloads into the evidence bundle.
 
-### 12.3. Metrics và traffic
+### 12.3. Metrics and Traffic
 
-Ghi:
+Record:
 
-- Request count theo release.
-- 5xx count và error ratio.
+- Request counts by release.
+- 5xx counts and error ratios.
 - p50/p95/p99 latency.
-- Readiness, restart và available replicas.
+- Readiness, restarts, and available replicas.
 - Candidate/stable traffic exposure.
-- Dependency timeout, connection pool wait hoặc saturation nếu có.
+- Dependency timeouts, connection pool waits, or saturation if applicable.
 
-Trong lab, endpoint /metrics trả counters theo version. Trong production, truy vấn Prometheus hoặc monitoring system với label release/version. Tránh chỉ dùng service-wide aggregate vì lỗi candidate có thể bị stable traffic che khuất.
+In the lab, `/metrics` returns per-version counters. In production, query Prometheus or your monitoring system by release/version labels. Avoid relying solely on service-wide aggregates because stable traffic can mask candidate errors.
 
-### 12.4. Audit và deployment evidence
+### 12.4. Audit and Deployment Evidence
 
-Liên kết:
+Link:
 
-- Change ID, actor và thời điểm update Pod template.
-- Deployment revision và ReplicaSet UID.
-- Lệnh pause/resume/undo và kết quả.
-- Kubernetes API audit request ID nếu audit backend bật.
-- CI/CD job, artifact digest và config revision.
-- Incident ID, alert ID và decision record.
+- Change ID, actor, and timestamp of Pod template update.
+- Deployment revision and ReplicaSet UID.
+- Pause/resume/undo commands and outcomes.
+- Kubernetes API audit request IDs if audit logging is enabled.
+- CI/CD jobs, artifact digests, and config revisions.
+- Incident ID, alert IDs, and decision records.
 
-Nếu lab không có central audit backend, lưu command transcript và output kèm timestamp, đồng thời ghi rõ đây là giới hạn của môi trường lab.
+If the lab lacks a central audit backend, save command transcripts and outputs with timestamps, and note that as a lab environment limitation.
 
-## 13. Dựng timeline incident
+## 13. Building the Incident Timeline
 
-Mỗi mốc cần UTC timestamp, event source, actor và reference tới evidence:
+Every entry requires a UTC timestamp, event source, actor, and evidence reference:
 
-| UTC | Sự kiện | Nguồn | Bằng chứng |
+| UTC | Event | Source | Evidence |
 | --- | --- | --- | --- |
-| T0 | Baseline v1.0.0 có 3/3 replicas Ready | Deployment/Pod | Snapshot trước |
-| T1 | Candidate v2.0.0 được áp dụng | API audit/command | Change ID, revision |
+| T0 | Baseline v1.0.0 has 3/3 Ready replicas | Deployment/Pod | Pre-change snapshot |
+| T1 | Candidate v2.0.0 applied | API audit/command | Change ID, revision |
 | T2 | Candidate Pod Ready | Pod conditions | Pod UID, readiness |
-| T3 | Rollout được pause | Deployment | Pause command, actor |
-| T4 | EndpointSlice có candidate | EndpointSlice | Endpoint address/condition |
-| T5 | Synthetic request bắt đầu nhận 503 | Load generator | Request ID, status |
-| T6 | Candidate logs xác nhận simulated failure | Application logs | Version, route, status |
-| T7 | Incident được phân loại và rollback quyết định | Incident record | Decision owner/reason |
-| T8 | Rollback hoàn tất | Deployment/ReplicaSet | Revision, image, replicas |
-| T9 | Synthetic/business verification pass | Test report | Request ID, version, status |
+| T3 | Rollout paused | Deployment | Pause command, actor |
+| T4 | EndpointSlice includes candidate | EndpointSlice | Endpoint address/condition |
+| T5 | Synthetic requests start receiving 503 | Load generator | Request IDs, status |
+| T6 | Candidate logs confirm simulated failure | Application logs | Version, route, status |
+| T7 | Incident triaged and rollback decided | Incident record | Decision owner/reason |
+| T8 | Rollback completed | Deployment/ReplicaSet | Revision, image, replicas |
+| T9 | Synthetic/business verification passed | Test report | Request IDs, version, status |
 
-T0–T9 là nhãn thứ tự, không phải timestamp thực tế. Điền thời gian từ nguồn đã thu thập; không suy diễn giờ/phút nếu log không có.
+`T0–T9` are sequence labels, not actual timestamps. Fill in real times from collected sources; never fabricate hours/minutes if logs lack them.
 
-## 14. Phân tích giả thuyết và xác định nguyên nhân
+## 14. Testing Hypotheses and Determining Root Cause
 
-Không kết luận ngay rằng “readiness probe sai” chỉ vì candidate lỗi. Lập giả thuyết cạnh tranh:
+Do not jump immediately to "the readiness probe is broken" simply because the candidate failed. Test competing hypotheses:
 
-| Giả thuyết | Evidence ủng hộ | Evidence bác bỏ hoặc phân biệt |
+| Hypothesis | Supporting Evidence | Refuting or Distinguishing Evidence |
 | --- | --- | --- |
-| Candidate business handler lỗi | Pod v2 trả 503; log có simulated failure | Pod v1 cùng Service vẫn trả 200 |
-| Readiness probe quá nông | /health/ready 200 trong khi /orders 503 | Probe được thiết kế chỉ kiểm tra process, không phải business dependency |
-| Service route tới Pod chưa Ready | EndpointSlice cho thấy candidate Ready=false nhưng vẫn nhận traffic | EndpointSlice condition Ready=true chứng minh route hợp lệ theo readiness |
-| Database/dependency thật bị lỗi | Dependency metrics hoặc trace cho thấy timeout | Lab fault flag chủ động tạo lỗi, không có dependency thật |
-| Controller đã xóa stable quá sớm | Stable replicas giảm trong rollout | Snapshot cho thấy maxUnavailable=0 và stable vẫn còn đủ |
+| Candidate business handler failed | v2 Pod returns 503; logs show simulated failure | v1 Pods on the same Service still return 200 |
+| Readiness probe too shallow | `/health/ready` returns 200 while `/orders` returns 503 | Probe is designed to check process readiness, not business dependencies |
+| Service routed to an unready Pod | EndpointSlice shows candidate Ready=false yet serving | EndpointSlice `Ready=true` confirms routing honored readiness |
+| Real database/dependency failed | Dependency metrics or traces show timeouts | Lab fault flag intentionally injects error; no real dependency exists |
+| Controller terminated stable too early | Stable replicas dropped during rollout | Snapshot confirms `maxUnavailable=0` and stable remained full |
 
-Trong lab, root cause được cài đặt chủ đích: business fault flag bật trong candidate, trong khi readiness endpoint không kiểm tra business dependency. Contributing factor là rollout gate không có synthetic/business check theo release trước khi tiếp tục promotion.
+In the lab, the root cause is intentionally planted: the business fault flag is enabled on the candidate while the readiness endpoint does not check business dependencies. A contributing factor is that the rollout gate lacks a per-release synthetic/business check before advancing promotion.
 
-Trong production, phải kiểm chứng bằng trace, metrics, logs và config thực tế. Không dùng kết luận của lab để gán nguyên nhân cho một incident thật.
+In production, verify using live traces, metrics, logs, and actual configs. Never carry lab conclusions over as the assumed root cause of a real incident.
 
-## 15. Containment và quyết định rollback
+## 15. Containment and Rollback Decision
 
-Containment nhằm ngăn blast radius tăng:
+Containment prevents blast radius from growing:
 
-1. Pause promotion hoặc dừng bước traffic shift.
-2. Giữ stable capacity và không scale down nhóm đang phục vụ tốt.
-3. Nếu routing hỗ trợ, đưa traffic candidate về 0.
-4. Ghi lại state trước khi thay đổi tiếp.
-5. Kiểm tra schema, event và side effects trước rollback.
+1. Pause promotion or stop traffic-shift steps.
+2. Preserve stable capacity and avoid scaling down healthy serving pools.
+3. If routing supports it, drop candidate traffic to 0.
+4. Capture state before making further changes.
+5. Check schemas, events, and side effects before rolling back.
 
-Với lab Rolling Update, candidate không ghi dữ liệu và chỉ trả lỗi synthetic. Có thể rollback về revision stable:
+In the Rolling Update lab, the candidate writes no data and returns only synthetic errors. Roll back to the stable revision:
 
 ~~~bash
 kubectl rollout resume deployment/orders-api -n rollout-lab
@@ -543,22 +543,22 @@ kubectl rollout undo deployment/orders-api -n rollout-lab
 kubectl rollout status deployment/orders-api -n rollout-lab --timeout=180s
 ~~~
 
-Resume trước khi undo vì Deployment rollout đang paused. Undo tạo Pod template theo revision trước đó. Chờ controller hoàn tất và xác minh image/config, không chỉ dựa vào thông báo command.
+Resume before undoing because the Deployment rollout is paused. Undo restores the Pod template from the prior revision. Wait for the controller to finish and verify image/config, rather than trusting command exit status alone.
 
-Nếu cần chọn revision cụ thể, lấy revision từ rollout history rồi dùng tham số --to-revision sau khi xác minh đó là stable revision:
+To target a specific revision, inspect rollout history and pass `--to-revision` after confirming it is the stable revision:
 
 ~~~bash
 kubectl rollout history deployment/orders-api -n rollout-lab
 kubectl rollout undo deployment/orders-api -n rollout-lab --to-revision=<stable-revision>
 ~~~
 
-Không dùng lệnh này ngoài namespace lab trong bài tập. Trong production, rollback phải tuân theo approval/runbook và kiểm tra tương thích dữ liệu.
+Never run these commands outside the lab namespace in this exercise. In production, rollback must follow approvals/runbooks and data compatibility checks.
 
-## 16. Xác nhận phục hồi sau rollback
+## 16. Verifying Post-Rollback Recovery
 
-Recovery không chỉ là rollout status báo success. Kiểm tra nhiều lớp:
+Recovery is more than `rollout status` reporting success. Verify multiple layers:
 
-### 16.1. Workload state
+### 16.1. Workload State
 
 ~~~bash
 kubectl get deployment orders-api -n rollout-lab -o wide
@@ -567,53 +567,53 @@ kubectl get pods -n rollout-lab -l app=orders-api --show-labels -o wide
 kubectl get endpointslice -n rollout-lab -l kubernetes.io/service-name=orders-api -o yaml
 ~~~
 
-Điều kiện đạt:
+Passing conditions:
 
-- Deployment desired/updated/available replicas bằng 3.
-- Tất cả Pod Ready và ổn định.
-- Image/config revision trở về stable.
-- Không còn candidate Pod trong EndpointSlice.
-- Không có restart loop hoặc warning event mới.
+- Deployment desired/updated/available replicas equal 3.
+- All Pods are Ready and stable.
+- Image/config revision returned to stable.
+- Zero candidate Pods remain in EndpointSlice.
+- No restart loops or new warning events.
 
-### 16.2. Application và synthetic checks
+### 16.2. Application and Synthetic Checks
 
 ~~~bash
 kubectl run recovery-check -n rollout-lab --image=curlimages/curl:8.12.1 --restart=Never --rm -i -- sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do curl -sS http://orders-api/orders; done'
 ~~~
 
-Điều kiện đạt: tất cả request synthetic trả 200, response version là v1.0.0 và request ID được ghi nhận. Gọi /version và /health/ready để xác nhận target thực tế.
+Passing conditions: all synthetic requests return 200, response version is `v1.0.0`, and request IDs are logged. Query `/version` and `/health/ready` to confirm the live target.
 
-### 16.3. Metrics và SLO
+### 16.3. Metrics and SLOs
 
-So sánh với baseline:
+Compare against baseline:
 
-- Error ratio quay về ngưỡng bình thường.
-- p95/p99 trở lại khoảng baseline.
-- Candidate không còn nhận traffic.
-- Không có retry storm hoặc tăng restart.
-- Service duy trì ổn định trong bake window đã định.
+- Error ratio returned to normal bounds.
+- p95/p99 returned to baseline range.
+- Candidate receives zero traffic.
+- No retry storms or elevated restarts.
+- Service stays stable across the defined bake window.
 
-### 16.4. Business và dữ liệu
+### 16.4. Business and Data
 
-Trong lab app stateless, xác nhận không có dữ liệu business bị ghi. Với service thật:
+In this stateless lab app, confirm no business data was written. For real services:
 
-- Đối soát transaction/order tạo trong incident window.
-- Kiểm tra event đã publish, queue backlog, retry và DLQ.
-- Kiểm tra idempotency và duplicate side effects.
-- Kiểm tra database migration/schema có tương thích với stable không.
-- Chạy business smoke test bằng tenant/test data và idempotency key riêng.
+- Reconcile transactions/orders created during the incident window.
+- Inspect published events, queue backlog, retries, and DLQ.
+- Check idempotency and duplicate side effects.
+- Verify database migrations/schemas remain compatible with stable.
+- Run business smoke tests using test tenant/data and dedicated idempotency keys.
 
-Chỉ đóng incident khi service và business flow đã phục hồi, backlog được kiểm soát và data integrity được xác nhận.
+Close the incident only once services and business flows have recovered, backlogs are under control, and data integrity is confirmed.
 
-## 17. Fault scenario phụ: candidate không đạt readiness
+## 17. Secondary Fault Scenario: Candidate Fails Readiness
 
-Chạy scenario này sau khi baseline đã phục hồi. Bật readiness failure:
+Run this scenario after baseline has recovered. Enable readiness failure:
 
 ~~~bash
 kubectl patch deployment orders-api -n rollout-lab --type=strategic -p '{"spec":{"template":{"metadata":{"labels":{"release":"v2-1-0"}},"spec":{"containers":[{"name":"orders-api","env":[{"name":"APP_VERSION","value":"v2.1.0"},{"name":"SIMULATE_BUSINESS_FAILURE","value":"false"},{"name":"SIMULATE_READINESS_FAILURE","value":"true"}]}]}}}}'
 ~~~
 
-Quan sát Pod:
+Observe Pods:
 
 ~~~bash
 kubectl get pods -n rollout-lab -l app=orders-api -w
@@ -622,51 +622,51 @@ kubectl get endpointslice -n rollout-lab -l kubernetes.io/service-name=orders-ap
 kubectl describe deployment orders-api -n rollout-lab
 ~~~
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- Candidate Pod không đạt Ready.
-- Candidate không được Service đưa vào endpoint Ready.
-- Với maxUnavailable=0, stable replicas tiếp tục phục vụ trong khi rollout bị chặn.
-- Deployment có thể báo rollout chưa hoàn tất hoặc tiến tới ProgressDeadlineExceeded nếu lỗi kéo dài.
+- Candidate Pod never reaches Ready.
+- Service never adds the candidate to Ready endpoints.
+- With `maxUnavailable=0`, stable replicas keep serving while rollout is blocked.
+- Deployment reports rollout incomplete or reaches `ProgressDeadlineExceeded` if failure persists.
 
-Phân biệt scenario này với business failure: readiness failure chặn candidate khỏi traffic bình thường; business failure trong scenario chính vẫn có thể nhận traffic vì probe trả 200.
+Contrast this with the business failure scenario: readiness failure keeps the candidate out of normal traffic; the primary scenario's business failure still received traffic because the probe returned 200.
 
-Rollback scenario phụ về stable trước khi cleanup:
+Roll back the secondary scenario to stable before cleanup:
 
 ~~~bash
 kubectl rollout undo deployment/orders-api -n rollout-lab
 kubectl rollout status deployment/orders-api -n rollout-lab --timeout=180s
 ~~~
 
-## 18. Phân biệt failure và recovery theo bốn chiến lược
+## 18. Distinguishing Failures and Recovery Across the Four Strategies
 
-| Chiến lược | Dấu hiệu rollout lỗi | Evidence cần giữ | Recovery thường dùng |
+| Strategy | Rollout Failure Signals | Evidence to Preserve | Common Recovery |
 | --- | --- | --- | --- |
-| Recreate | Không có target phục vụ, startup/migration kéo dài | Maintenance start/end, old/new Pod, migration, readiness | Tạo lại release cũ hoặc roll-forward; downtime có thể lặp lại |
-| Rolling Update | Mixed-version errors, rollout stalled, replica availability giảm | ReplicaSet, Pod version, EndpointSlice, per-version metrics | Pause, giữ stable replicas, rollback revision |
-| Blue-Green | Lỗi sau cutover, traffic vào Green không đạt | Blue/Green identity, target group/weight, data/session writes | Chuyển traffic về Blue nếu data compatibility cho phép |
-| Canary | Candidate error tăng theo cohort/weight | Actual exposure, sample size, candidate/stable metrics | Đưa candidate weight về 0, giữ stable và điều tra |
+| Recreate | Zero serving targets, prolonged startup/migration | Maintenance start/end, old/new Pods, migration, readiness | Recreate old release or roll forward; downtime may repeat |
+| Rolling Update | Mixed-version errors, stalled rollout, lower replica availability | ReplicaSets, Pod versions, EndpointSlice, per-version metrics | Pause, keep stable replicas, roll back revision |
+| Blue-Green | Post-cutover errors, Green traffic failing | Blue/Green identities, target groups/weights, data/session writes | Route back to Blue if data compatibility permits |
+| Canary | Candidate errors rising per cohort/weight | Actual exposure, sample sizes, candidate/stable metrics | Set candidate weight to 0, retain stable, investigate |
 
-Ở mọi chiến lược, phải kiểm tra database, cache, session, event và side effects. Chuyển traffic không tự hoàn tác dữ liệu đã ghi.
+Across all strategies, inspect databases, caches, sessions, events, and side effects. Switching traffic never automatically reverts written data.
 
-## 19. Những lỗi điều tra thường gặp
+## 19. Common Investigation Mistakes
 
-| Lỗi | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Practice |
 | --- | --- | --- |
-| Chỉ xem Deployment status | Bỏ qua lỗi business của Pod Ready | Kết hợp endpoint, synthetic và business checks |
-| Chỉ xem service-wide error rate | Stable traffic che lỗi candidate | Gắn release/version label |
-| Rollback trước khi lưu evidence tối thiểu | Mất Pod/log/state để điều tra | Capture nhanh resource state và log, nhưng ưu tiên containment |
-| Giữ traffic candidate khi đang điều tra | Blast radius tiếp tục tăng | Pause promotion và route về stable nếu có thể |
-| Nhầm Pod Running với Ready | Route tới target chưa sẵn sàng | Kiểm tra conditions và EndpointSlice |
-| Nhầm Ready với business healthy | Lỗi nghiệp vụ lọt qua | Synthetic test và business invariant |
-| Bỏ qua queue và event | Backlog, retry hoặc side effect trùng | Ghi checkpoint, retry, DLQ và idempotency |
-| Dùng log không có correlation ID | Không nối được request với release | Truyền request ID, trace ID và release ID |
-| Đóng incident ngay sau rollback command | Chưa xác minh recovery | Chạy workload, routing, SLO và business gates |
-| Không lưu timestamp UTC | Timeline sai thứ tự | Đồng bộ clock và ghi source timestamp |
+| Checking only Deployment status | Misses business bugs on Ready Pods | Combine endpoint, synthetic, and business checks |
+| Checking only service-wide error rate | Stable traffic hides candidate failures | Attach release/version labels |
+| Rolling back before saving minimal evidence | Loses Pods/logs/state needed for root cause | Capture quick resource state and logs while prioritizing containment |
+| Leaving candidate traffic on during investigation | Blast radius keeps growing | Pause promotion and route to stable if possible |
+| Confusing Pod Running with Ready | Routes to unready targets | Inspect conditions and EndpointSlices |
+| Confusing Ready with business healthy | Business bugs slip through | Synthetic tests and business invariants |
+| Ignoring queues and events | Backlog, retries, or duplicate side effects | Track checkpoints, retries, DLQs, and idempotency |
+| Using logs lacking correlation IDs | Cannot tie requests to releases | Propagate request IDs, trace IDs, and release IDs |
+| Closing incident right after rollback command | Recovery remains unverified | Run workload, routing, SLO, and business gates |
+| Not recording UTC timestamps | Timeline sequence breaks | Synchronize clocks and log source timestamps |
 
-## 20. Mẫu evidence bundle và incident report
+## 20. Evidence Bundle and Incident Report Templates
 
-Tạo một thư mục evidence theo Incident ID. Gợi ý:
+Create an evidence directory per Incident ID. Suggested layout:
 
 ~~~text
 INC-ROLLOUT-001/
@@ -686,13 +686,13 @@ INC-ROLLOUT-001/
   recovery-verification.md
 ~~~
 
-Mẫu timeline:
+Timeline template:
 
 | UTC timestamp | Event | Source | Actor | Correlation/Release ID | Evidence link |
 | --- | --- | --- | --- | --- | --- |
 |  |  |  |  |  |  |
 
-Mẫu incident summary:
+Incident summary template:
 
 ~~~markdown
 # Rollout incident report
@@ -737,43 +737,43 @@ Mẫu incident summary:
 | --- | --- | --- | --- | --- |
 ~~~
 
-Evidence reference phải trỏ tới raw logs/metrics/audit trong hệ thống có phân quyền. Không copy secret hoặc payload nhạy cảm vào report.
+Evidence references must point to raw logs/metrics/audits in an access-controlled system. Never copy secrets or sensitive payloads into reports.
 
-## 21. Root cause và corrective actions
+## 21. Root Cause and Corrective Actions
 
-Root cause phải mô tả cơ chế có thể kiểm chứng. Với scenario chính:
+Root causes must describe a verifiable mechanism. For the primary scenario:
 
-- **Symptom:** một phần request Orders nhận HTTP 503.
-- **Trigger:** candidate v2.0.0 được đưa vào Service endpoints.
-- **Root cause trong lab:** business failure flag bật trong candidate; readiness endpoint không kiểm tra business dependency.
-- **Contributing factor:** promotion gate thiếu synthetic/business verification theo release.
-- **Detection gap:** nếu chỉ xem Pod Ready hoặc aggregate service health, lỗi candidate có thể không được phát hiện đủ sớm.
+- **Symptom:** a slice of Orders requests received HTTP 503.
+- **Trigger:** candidate v2.0.0 entered Service endpoints.
+- **Root cause in lab:** the business failure flag was enabled on the candidate while the readiness endpoint did not verify business dependencies.
+- **Contributing factor:** the promotion gate lacked per-release synthetic/business verification before advancing.
+- **Detection gap:** relying solely on Pod Ready or aggregate service health delays catching candidate-specific failures.
 
-Action items cần có owner, deadline và verification:
+Action items require owners, deadlines, and verification methods:
 
-| Finding | Corrective action | Cách xác minh |
+| Finding | Corrective Action | Verification Method |
 | --- | --- | --- |
-| Readiness quá nông | Giữ readiness probe tập trung vào khả năng nhận traffic, bổ sung synthetic dependency/business check riêng | Candidate business failure khiến promotion gate HOLD |
-| Metric không phân biệt release | Thêm release/version labels vào error, latency và request metrics | Dashboard hiển thị candidate lỗi riêng |
-| Thiếu pause/rollback drill | Diễn tập pause, capture evidence và rollback theo runbook | Bài diễn tập hoàn tất trong RTO mục tiêu |
-| Recovery chỉ kiểm tra Pod Ready | Thêm business smoke và data reconciliation gates | Incident chỉ đóng khi tất cả recovery gates PASS |
-| Không có timeline chuẩn | Chuẩn hóa event time, source, actor và correlation ID | Report dựng lại được thứ tự từ raw evidence |
+| Shallow readiness | Keep readiness focused on traffic readiness; add separate synthetic dependency/business checks | Candidate business failure puts promotion gate on HOLD |
+| Metrics lack release distinction | Add release/version labels to error, latency, and request metrics | Dashboard isolates candidate errors |
+| Missing pause/rollback drills | Rehearse pause, evidence capture, and rollback per runbook | Drill finishes within target RTO |
+| Recovery checked only Pod Ready | Add business smoke and data reconciliation gates | Incident closes only when all recovery gates PASS |
+| Unstandardized timelines | Standardize event timestamps, sources, actors, and correlation IDs | Report sequence reconstructs cleanly from raw evidence |
 
-Không dùng action chung chung như “cẩn thận hơn” hoặc “monitor nhiều hơn”. Mỗi action phải thay đổi guardrail, khả năng quan sát hoặc quy trình phục hồi và có cách kiểm chứng.
+Never write vague actions like "be more careful" or "monitor more." Every action must improve a guardrail, observability signal, or recovery procedure with a concrete verification test.
 
-## 22. Đo thời gian phát hiện, giảm thiểu và phục hồi
+## 22. Measuring Time to Detect, Contain, and Recover
 
-Ghi các mốc:
+Record these milestones:
 
-- T_first_bad: request hoặc signal đầu tiên có bằng chứng bị lỗi.
-- T_detected: alert hoặc người vận hành nhận biết.
-- T_ack: incident được xác nhận và có owner.
-- T_contained: promotion/traffic đã dừng mở rộng.
-- T_rollback_start: bắt đầu rollback.
-- T_recovered: business verification đạt.
-- T_closed: incident được đóng sau khi data/retry/backlog được kiểm tra.
+- `T_first_bad`: first request or signal showing error evidence.
+- `T_detected`: alert fires or operator detects issue.
+- `T_ack`: incident acknowledged with an assigned owner.
+- `T_contained`: promotion/candidate traffic expansion halted.
+- `T_rollback_start`: rollback begins.
+- `T_recovered`: business verification passes.
+- `T_closed`: incident closed after checking data/retries/backlog.
 
-Tính:
+Calculate:
 
 ~~~text
 Time to Detect = T_detected - T_first_bad
@@ -784,126 +784,126 @@ Time to Recover = T_recovered - T_first_bad
 Incident Duration = T_closed - T_first_bad
 ~~~
 
-Không lấy Pod Ready làm T_recovered. Recovery được tính khi service, routing, synthetic/business checks và dữ liệu liên quan đã đạt điều kiện đã thống nhất.
+Never treat Pod Ready as `T_recovered`. Recovery counts from when service, routing, synthetic/business checks, and related data meet agreed criteria.
 
-## 23. Cleanup lab và khôi phục môi trường
+## 23. Lab Cleanup and Environment Restoration
 
-Sau khi đã lưu evidence:
+After saving evidence:
 
-1. Xác minh Deployment đang chạy stable v1.0.0.
-2. Gỡ fault environment variables bằng cách xác nhận template stable đã được rollback.
-3. Xóa traffic generator/test Pod còn tồn tại.
-4. Xóa port-forward process.
-5. Xác nhận namespace chỉ còn tài nguyên lab cần thiết.
-6. Nếu cluster được tạo riêng cho bài tập và không có workload khác, có thể xóa cluster theo quy trình của môi trường lab.
-7. Giữ evidence bundle theo thời hạn của khóa học.
+1. Confirm Deployment runs stable `v1.0.0`.
+2. Remove fault environment variables by confirming the stable template rolled back.
+3. Delete remaining traffic generator/test Pods.
+4. Terminate port-forward processes.
+5. Confirm the namespace contains only required lab resources.
+6. If the cluster was created solely for this exercise with no other workloads, delete it per lab procedure.
+7. Retain the evidence bundle per course retention policy.
 
-Không xóa namespace trước khi đã export evidence cần thiết. Không xóa cluster dùng chung hoặc cluster có workload ngoài bài tập.
+Never delete namespaces before exporting required evidence. Never delete shared clusters or clusters running workloads outside the exercise.
 
-## 24. Bài thực hành theo từng giai đoạn và rubric
+## 24. Phased Exercise and Rubric
 
-### Giai đoạn A – Baseline và chuẩn bị
+### Phase A – Baseline and Preparation
 
-1. Tạo cluster/namespace lab.
-2. Build image và deploy stable release.
-3. Xác nhận 3/3 replicas Ready.
-4. Chạy baseline synthetic requests.
-5. Lưu release metadata, resource snapshot và metrics.
+1. Create lab cluster/namespace.
+2. Build image and deploy stable release.
+3. Confirm 3/3 Ready replicas.
+4. Run baseline synthetic requests.
+5. Save release metadata, resource snapshots, and metrics.
 
 **Deliverable:** baseline evidence bundle.
 
-### Giai đoạn B – Fault injection
+### Phase B – Fault Injection
 
-1. Đổi APP_VERSION sang v2.0.0 và bật business failure flag.
-2. Chờ candidate Ready.
-3. Pause rollout trước khi controller tiếp tục scale down stable.
-4. Kiểm tra EndpointSlice và mixed-version traffic.
-5. Gửi synthetic requests và tái hiện 503.
+1. Change `APP_VERSION` to `v2.0.0` and enable the business failure flag.
+2. Wait for candidate Ready.
+3. Pause rollout before the controller scales down stable.
+4. Inspect EndpointSlice and mixed-version traffic.
+5. Send synthetic requests and reproduce 503s.
 
-**Deliverable:** fault injection record, candidate logs và request results.
+**Deliverable:** fault injection record, candidate logs, and request results.
 
-### Giai đoạn C – Incident diagnosis
+### Phase C – Incident Diagnosis
 
-1. Ghi incident ID và timeline.
-2. Thu thập Deployment, ReplicaSet, Pod, EndpointSlice và events.
-3. Thu thập logs, metrics, audit references và request IDs.
-4. Viết tối thiểu ba giả thuyết.
-5. Dùng evidence để xác nhận/bác bỏ từng giả thuyết.
+1. Record incident ID and timeline.
+2. Collect Deployment, ReplicaSets, Pods, EndpointSlice, and events.
+3. Collect logs, metrics, audit references, and request IDs.
+4. Write at least three hypotheses.
+5. Use evidence to confirm/refute each hypothesis.
 
-**Deliverable:** evidence bundle và root cause statement.
+**Deliverable:** evidence bundle and root cause statement.
 
-### Giai đoạn D – Containment và recovery
+### Phase D – Containment and Recovery
 
-1. Xác nhận rollout đã pause.
-2. Kiểm tra data/queue side effects.
-3. Resume rồi undo về stable revision.
-4. Chờ Deployment hoàn tất.
-5. Chạy workload, routing, synthetic và business checks.
-6. Xác nhận candidate không còn nhận traffic.
+1. Confirm rollout is paused.
+2. Check data/queue side effects.
+3. Resume and undo to stable revision.
+4. Wait for Deployment completion.
+5. Run workload, routing, synthetic, and business checks.
+6. Confirm candidate receives zero traffic.
 
-**Deliverable:** rollback record và recovery verification.
+**Deliverable:** rollback record and recovery verification.
 
-### Giai đoạn E – Báo cáo và phòng ngừa
+### Phase E – Reporting and Prevention
 
-1. Hoàn thiện timeline UTC.
-2. Tính Time to Detect, Time to Contain và Time to Recover.
-3. Viết post-incident summary blameless.
-4. Tạo corrective actions có owner, due date và verification.
-5. Đề xuất cải thiện readiness, canary gate, metrics hoặc rollback runbook.
+1. Finalize the UTC timeline.
+2. Compute Time to Detect, Time to Contain, and Time to Recover.
+3. Write a blameless post-incident summary.
+4. Create corrective actions with owners, due dates, and verification.
+5. Propose improvements to readiness, canary gates, metrics, or rollback runbooks.
 
-**Deliverable:** incident report và action register.
+**Deliverable:** incident report and action register.
 
-### Rubric đánh giá
+### Evaluation Rubric
 
-| Tiêu chí | Điểm |
+| Criterion | Points |
 | --- | ---: |
-| Lab isolation và baseline evidence | 10 |
-| Fault injection có kiểm soát và tái hiện được | 10 |
-| Thu thập workload, routing, logs, metrics và audit evidence | 20 |
-| Timeline có UTC, source, actor và correlation | 10 |
-| Phân tích giả thuyết/root cause có bằng chứng | 15 |
-| Rollback đúng trình tự và kiểm tra data safety | 10 |
-| Recovery verification qua workload, routing, SLO và business | 15 |
-| Incident report và corrective actions có owner/verification | 10 |
-| **Tổng** | **100** |
+| Lab isolation and baseline evidence | 10 |
+| Controlled, reproducible fault injection | 10 |
+| Collection of workload, routing, logs, metrics, and audit evidence | 20 |
+| Timeline with UTC, sources, actors, and correlation | 10 |
+| Evidence-backed hypothesis/root cause analysis | 15 |
+| Proper rollback sequence and data safety verification | 10 |
+| Recovery verification across workload, routing, SLO, and business | 15 |
+| Incident report and corrective actions with owners/verification | 10 |
+| **Total** | **100** |
 
-**Điều kiện không đạt:** fault injection chạy ngoài lab; không có stable rollback target; xóa evidence trước khi thu thập; mở rộng candidate dù có lỗi mà không có quyết định; hoặc tuyên bố phục hồi chỉ dựa trên Pod Running/Ready.
+**Failing conditions:** running fault injection outside the lab; lacking a stable rollback target; deleting evidence before collection; expanding a failing candidate without justification; or declaring recovery based solely on Pod Running/Ready.
 
-## 25. Checklist cuối capstone
+## 25. End-of-Capstone Checklist
 
-### Trước fault injection
+### Before Fault Injection
 
-- [ ] Đúng cluster/context và namespace lab.
-- [ ] Không có traffic production.
-- [ ] Stable release 3/3 replicas Ready.
-- [ ] Có baseline synthetic result và resource snapshot.
-- [ ] Có release ID, image digest, config revision và rollback target.
+- [ ] Correct lab cluster/context and namespace.
+- [ ] Zero production traffic.
+- [ ] Stable release has 3/3 Ready replicas.
+- [ ] Baseline synthetic results and resource snapshots captured.
+- [ ] Release ID, image digest, config revision, and rollback target recorded.
 
-### Khi rollout lỗi
+### During Rollout Failure
 
-- [ ] Candidate release được nhận diện rõ.
-- [ ] Readiness và business endpoint được kiểm tra riêng.
-- [ ] Rollout được pause hoặc traffic candidate được chặn.
-- [ ] EndpointSlice và mixed-version traffic được ghi lại.
-- [ ] Logs, metrics, events, audit và request IDs được thu thập.
-- [ ] Timeline dùng UTC và có source/actor.
+- [ ] Candidate release clearly identified.
+- [ ] Readiness and business endpoints inspected separately.
+- [ ] Rollout paused or candidate traffic blocked.
+- [ ] EndpointSlice and mixed-version traffic recorded.
+- [ ] Logs, metrics, events, audits, and request IDs collected.
+- [ ] Timeline uses UTC with sources and actors.
 
-### Khi rollback và xác nhận phục hồi
+### During Rollback and Recovery Verification
 
-- [ ] Kiểm tra database/event/queue side effects trước rollback.
-- [ ] Rollback về đúng stable revision/artifact.
-- [ ] Deployment và ReplicaSet đạt trạng thái mong muốn.
-- [ ] Candidate không còn trong endpoint phục vụ.
+- [ ] Database/event/queue side effects checked prior to rollback.
+- [ ] Rolled back to exact stable revision/artifact.
+- [ ] Deployment and ReplicaSets reach desired state.
+- [ ] Candidate removed from serving endpoints.
 - [ ] Synthetic/business checks pass.
-- [ ] Error rate/latency trở về baseline.
-- [ ] Backlog/retry/DLQ và data integrity được xác minh.
+- [ ] Error rate/latency return to baseline.
+- [ ] Backlog/retries/DLQ and data integrity verified.
 
-### Sau incident
+### Post-Incident
 
-- [ ] Có root cause và contributing factors dựa trên evidence.
-- [ ] Có incident report và evidence bundle.
-- [ ] Có metrics Time to Detect/Contain/Recover.
-- [ ] Corrective actions có owner, due date và verification.
-- [ ] Lab được cleanup an toàn.
+- [ ] Evidence-backed root cause and contributing factors documented.
+- [ ] Incident report and evidence bundle completed.
+- [ ] Time to Detect/Contain/Recover metrics calculated.
+- [ ] Corrective actions have owners, due dates, and verification.
+- [ ] Lab cleaned up safely.
 
-**Ghi nhớ:** một rollout chỉ được coi là phục hồi khi phiên bản ổn định đã nhận đúng traffic, business checks thành công, SLO trở lại ngưỡng và dữ liệu liên quan nhất quán. Thu thập bằng chứng theo timeline, kiểm tra giả thuyết và ghi lại cách xác minh recovery để lần xử lý tiếp theo nhanh và đáng tin cậy hơn.
+**Remember:** a rollout is considered recovered only when the stable version receives proper traffic, business checks succeed, SLOs return within thresholds, and related data is consistent. Collect timeline-ordered evidence, test hypotheses, and document recovery verification so future incidents resolve faster and more reliably.

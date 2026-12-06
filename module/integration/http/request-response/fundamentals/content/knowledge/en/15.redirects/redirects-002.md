@@ -1,6 +1,6 @@
-# URL tương đối trong Location và cách xác định URL đích
+# Relative URLs in Location and How to Determine the Target URL
 
-Một client gọi:
+A client calls:
 
 ~~~http
 GET /docs/http/intro HTTP/1.1
@@ -8,7 +8,7 @@ Host: learn.example.com
 Accept: text/html
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 302 Found
@@ -16,34 +16,34 @@ Location: ../advanced
 Content-Length: 0
 ~~~
 
-Địa chỉ sau chuyển hướng là gì? **Không phải** https://learn.example.com/advanced và cũng **không phải** https://learn.example.com/docs/http/intro/../advanced. Client phải dùng **target URI của request ban đầu** làm *base*, giải tham chiếu tương đối theo quy tắc URI và loại bỏ dot segments:
+What is the address after the redirect? **Not** https://learn.example.com/advanced and **not** https://learn.example.com/docs/http/intro/../advanced. The client must use the **target URI of the original request** as the *base*, resolve the relative reference according to URI rules, and remove dot segments:
 
 ~~~text
 Base URI:      https://learn.example.com/docs/http/intro
 Location:      ../advanced
-URL đích:      https://learn.example.com/docs/advanced
+Target URL:    https://learn.example.com/docs/advanced
 ~~~
 
-Một ký tự **/** cuối, một dấu **?** hoặc hai dấu **/** ở đầu Location có thể làm thay đổi hoàn toàn URL đích. Những thay đổi này ảnh hưởng đến path/router, hostname và origin, HTTP method, redirect chain, cache, xác thực và cả bảo mật.
+A trailing **/** character, a **?** sign, or two leading **/** characters in Location can completely change the target URL. Those changes affect paths/routers, hostnames and origins, HTTP methods, redirect chains, caching, authentication, and security.
 
-Bài học thuộc chương **Chuyển hướng**, module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP request-response qua URL, method, status, header, body, phiên bản giao thức và kết nối, **Location** là một điểm nối quan trọng: server trả một HTTP response, còn client quyết định có tạo request mới và phải xác định chính xác target URI mới.
+This lesson belongs to the **Redirects** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Across the HTTP request-response journey—URL, method, status, headers, body, protocol version, and connection—**Location** is a crucial junction: the server returns an HTTP response, while the client decides whether to issue a new request and must determine the exact new target URI.
 
-**Mục tiêu sau bài học:**
+**Learning objectives:**
 
-- Hiểu trường **Location** có thể chứa một **URI reference tương đối**, chứ không bắt buộc là URL đầy đủ.
-- Xác định đúng **base URI** và giải các dạng **/path**, **path**, **../path**, **?query**, **#fragment**, **//authority**.
-- Giải thích ảnh hưởng của **dấu slash cuối**, dot segments, path rỗng, query và percent-encoding.
-- Phân biệt **quy tắc URI resolution** với **quy tắc kế thừa fragment đặc thù của HTTP 3xx**.
-- Theo dõi nhiều redirect liên tiếp mà không dùng sai URL ban đầu hoặc URL upstream làm base.
-- Không nhầm **Location trong 201 Created** hay **Content-Location** với redirect.
-- Vận dụng Java **URI**, **HttpClient**, JavaScript **URL**, Spring và curl để tạo/kiểm tra redirect.
-- Tránh sai URL nội bộ, redirect loop, lộ credentials, open redirect và SSRF.
+- Understand that the **Location** field can contain a **relative URI reference**, rather than necessarily a full URL.
+- Identify the right **base URI** and resolve **/path**, **path**, **../path**, **?query**, **#fragment**, and **//authority** forms.
+- Explain the impact of **trailing slashes**, dot segments, empty paths, queries, and percent-encoding.
+- Distinguish **URI resolution rules** from **HTTP 3xx-specific fragment inheritance rules**.
+- Follow multiple consecutive redirects without mistakenly using the initial URL or an upstream URL as the base.
+- Avoid confusing **Location in 201 Created** or **Content-Location** with redirects.
+- Use Java **URI**, **HttpClient**, JavaScript **URL**, Spring, and curl to create and inspect redirects.
+- Prevent internal URL leaks, redirect loops, credential exposure, open redirects, and SSRF.
 
-## 1. Location là URI reference: phải đọc cùng status HTTP
+## 1. Location Is a URI Reference: Must Be Read Together with HTTP Status
 
-Trường phản hồi **Location** được HTTP Semantics định nghĩa là một **URI reference**: nó có thể chỉ định URI đích đầy đủ, hoặc chỉ đưa ra những thành phần cần kết hợp với base URI.
+The **Location** response field is defined by HTTP Semantics as a **URI reference**: it can specify a full target URI, or only provide components to combine with a base URI.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
@@ -52,9 +52,9 @@ Cache-Control: max-age=3600
 Content-Length: 0
 ~~~
 
-**Status 301** cho biết server đang chuyển tài nguyên sang địa chỉ lâu dài; **Location: /guides/http** là tham chiếu đến đích; **Cache-Control** có thể điều khiển cache response chuyển hướng. Đây vẫn là một **response HTTP hoàn chỉnh**.
+**Status 301** indicates the server is moving the resource to a permanent address; **Location: /guides/http** is a reference to the target; **Cache-Control** can govern caching of the redirect response. This is still a **complete HTTP response**.
 
-Nếu client chọn theo chuyển hướng, nó tạo **request mới**. Không phải server đã âm thầm sửa URL ở trong request trước đó.
+If the client chooses to follow the redirect, it creates a **new request**. It is not the case that the server silently rewrote the URL inside the previous request.
 
 ~~~text
 Request A -> Server
@@ -63,56 +63,56 @@ Request A -> Server
          Response A (301 + Location)
                |
                v
-      Client tính URL đích từ Location
+      Client computes target URL from Location
                |
                v
-         Request B -> Server đích
+         Request B -> Target server
                          |
                          v
                    Response B (200, 3xx, 4xx...)
 ~~~
 
-### Không phải mọi 3xx đều là redirect đến URI khác
+### Not every 3xx is a redirect to another URI
 
-| Status | Ý nghĩa chủ yếu | Khi xem Location |
+| Status | Primary Meaning | When Reading Location |
 |---|---|---|
-| **301 Moved Permanently** | Chuyển hướng lâu dài | Đọc URI reference đích |
-| **302 Found** | Chuyển hướng tạm thời | Đọc URI reference đích |
-| **303 See Other** | Xem tài nguyên khác để lấy kết quả | Đọc URI reference đích, chú ý method mới |
-| **307 Temporary Redirect** | Tạm thời, giữ method khi theo | Đọc URI reference đích |
-| **308 Permanent Redirect** | Lâu dài, giữ method khi theo | Đọc URI reference đích |
-| **300 Multiple Choices** | Có nhiều lựa chọn | Có thể có Location gợi ý một lựa chọn |
-| **304 Not Modified** | Xác thực representation trong cache | **Không phải** một redirect sang URL mới |
+| **301 Moved Permanently** | Permanent redirect | Read target URI reference |
+| **302 Found** | Temporary redirect | Read target URI reference |
+| **303 See Other** | See another resource to get the result | Read target URI reference, watch the new method |
+| **307 Temporary Redirect** | Temporary, preserves method when followed | Read target URI reference |
+| **308 Permanent Redirect** | Permanent, preserves method when followed | Read target URI reference |
+| **300 Multiple Choices** | Multiple choices available | May have Location suggesting one choice |
+| **304 Not Modified** | Validate cached representation | **Not** a redirect to a new URL |
 
-**201 Created** cũng có thể có **Location**, nhưng dùng để chỉ tài nguyên chính vừa tạo, **không mặc nhiên tạo redirect**. Vì thế đừng viết logic “thấy Location thì luôn GET đến đó”, và cũng đừng xem tất cả status 3xx như một loại chuyển hướng giống nhau.
+**201 Created** can also include **Location**, but it identifies the primary newly created resource and **does not automatically trigger a redirect**. So never write logic like "whenever Location appears, always GET it", and do not treat all 3xx statuses as the same kind of redirect.
 
-## 2. Base URI là gì và lấy từ đâu?
+## 2. What Is the Base URI and Where Does It Come From?
 
-Để resolve một tham chiếu tương đối, cần hai dữ liệu:
+To resolve a relative reference, two pieces of data are needed:
 
-1. **Base URI** — URI đầy đủ làm nền.
-2. **Reference** — giá trị URI reference lấy từ Location.
+1. **Base URI** — the full URI serving as the foundation.
+2. **Reference** — the URI reference value taken from Location.
 
-Trong response chuyển hướng HTTP, base là **target URI của request đã dẫn tới response**. Client phải biết URL mà chính nó đã gửi, thay vì chỉ biết chuỗi request target cục bộ như **/docs/http/intro**.
+In an HTTP redirect response, the base is the **target URI of the request that led to the response**. The client must know the full URL it sent, rather than only knowing a local request-target string like **/docs/http/intro**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Client vừa yêu cầu:
+Client just requested:
 https://learn.example.com/docs/http/intro?lang=vi
 
-Server trả:
+Server returns:
 Location: ../advanced
 
-Client resolve:
+Client resolves:
 https://learn.example.com/docs/advanced
 ~~~
 
-URI base bao gồm scheme, authority, path và query. **Không phải mọi thành phần đều được kế thừa**: cách Location bắt đầu quyết định thành phần nào bị thay, được giữ hoặc được loại bỏ.
+The base URI consists of scheme, authority, path, and query. **Not every component is inherited**: how Location begins determines which components are replaced, preserved, or removed.
 
-### Phân biệt public URL và địa chỉ upstream
+### Distinguishing the public URL from the upstream address
 
-Một hệ thống có thể triển khai:
+A system may be deployed as:
 
 ~~~text
 Public URL:   https://api.example.com/v1/orders/42
@@ -120,15 +120,15 @@ Gateway ->:   http://orders-service:8080/orders/42
 Response:     Location: /orders/43
 ~~~
 
-Client ngoài Internet sẽ resolve:
+An external Internet client will resolve:
 
 ~~~text
 https://api.example.com/orders/43
 ~~~
 
-**Không phải** http://orders-service:8080/orders/43. Dù URI upstream có path **/orders/42**, nó không phải base của client. Tuy nhiên, Location trên có thể **sai contract** nếu gateway chỉ phục vụ API bên dưới **/v1/**. Khi đó server/proxy cần trả **Location: /v1/orders/43** hoặc một tham chiếu thích hợp.
+**Not** http://orders-service:8080/orders/43. Even though the upstream URI has the path **/orders/42**, it is not the client's base. However, the Location above may **violate the contract** if the gateway only serves the API under **/v1/**. In that case, the server/proxy needs to return **Location: /v1/orders/43** or an appropriate reference.
 
-### Base thay đổi theo mỗi hop
+### The base changes at every hop
 
 ~~~text
 Request A: https://site.example.com/old
@@ -140,23 +140,23 @@ Response B: Location: next
 Request C: https://site.example.com/v2/next
 ~~~
 
-Ở **Response B**, base để resolve **next** là URI của **Request B**, không phải URI /old của Request A. Đây là một lỗi phổ biến khi tự cài đặt redirect client.
+In **Response B**, the base for resolving **next** is the URI of **Request B**, not the /old URI of Request A. This is a common mistake when implementing a redirect client manually.
 
-### Base không phải HTML base hay Content-Location
+### The base is neither HTML `<base>` nor Content-Location
 
-Một tài liệu HTML có thể chứa phần tử **base** dùng cho cách trình duyệt resolve liên kết trong HTML. Trường **Content-Location** có thể chỉ URI liên quan representation. **Không dùng hai giá trị đó để thay thế target URI của request** khi xử lý Location của response chuyển hướng HTTP.
+An HTML document can contain a **base** element used by browsers to resolve links within HTML. The **Content-Location** field can indicate a URI associated with the representation. **Do not use those two values to replace the request's target URI** when processing Location in an HTTP redirect response.
 
-## 3. Các loại Location: chỉ nhìn ký tự đầu đã có nhiều khác biệt
+## 3. Types of Location: Just Looking at the First Character Reveals Major Differences
 
-Giả sử request gốc:
+Suppose the original request is:
 
 ~~~text
 https://api.example.com/v1/orders/42?view=full
 ~~~
 
-Những reference dưới đây tạo ra **URL khác nhau**:
+These references produce **different URLs**:
 
-| Location | Loại | URL đích sau resolve |
+| Location | Type | Target URL after resolution |
 |---|---|---|
 | **https://other.example.net/items/42** | Absolute URI | https://other.example.net/items/42 |
 | **//cdn.example.net/files/42** | Network-path reference | https://cdn.example.net/files/42 |
@@ -169,7 +169,7 @@ Những reference dưới đây tạo ra **URL khác nhau**:
 | **#details** | Fragment-only reference | https://api.example.com/v1/orders/42?view=full#details |
 | **/** | Root path | https://api.example.com/ |
 
-Các kết quả là **URI được xác định bằng resolution theo cú pháp**. Việc client có thực sự gửi tiếp HTTP request hay không vẫn phụ thuộc status code, chính sách redirect, scheme được hỗ trợ và các ràng buộc khác.
+The results are **URIs determined by syntactic resolution**. Whether the client actually sends the next HTTP request still depends on the status code, redirect policy, supported schemes, and other constraints.
 
 ### 3.1. Absolute URI
 
@@ -178,104 +178,104 @@ HTTP/1.1 302 Found
 Location: https://accounts.example.net/login
 ~~~
 
-Reference đã cung cấp scheme **https**, authority **accounts.example.net** và path **/login**. Client không ghép vào hostname base. Nếu hostname/port thay đổi, đây có thể là redirect **khác origin** và cần áp chính sách credentials/TLS phù hợp.
+The reference supplies the **https** scheme, **accounts.example.net** authority, and **/login** path. The client does not combine it with the base hostname. If the hostname/port changes, this may be a **cross-origin** redirect and requires applying appropriate credentials/TLS policies.
 
-### 3.2. Network-path reference: bắt đầu bằng //
+### 3.2. Network-path reference: starts with //
 
 ~~~http
 HTTP/1.1 302 Found
 Location: //cdn.example.net/media/42
 ~~~
 
-Hai dấu slash đầu đánh dấu reference **có authority nhưng không ghi scheme**. Với base dùng HTTPS, URL đích là:
+Two leading slashes mark a reference that **has an authority without specifying a scheme**. With an HTTPS base, the target URL is:
 
 ~~~text
 https://cdn.example.net/media/42
 ~~~
 
-Nếu base dùng HTTP, URI đích sẽ dùng **http** theo quy tắc resolution. **//cdn.example.net** không phải path có hai slash ở cùng hostname.
+If the base uses HTTP, the target URI will use **http** per resolution rules. **//cdn.example.net** is not a path with two slashes on the same hostname.
 
-### 3.3. Absolute-path reference: bắt đầu bằng một dấu /
+### 3.3. Absolute-path reference: starts with a single /
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
 Location: /guides/http
 ~~~
 
-Với base **https://learn.example.com/docs/old**, URL đích là **https://learn.example.com/guides/http**. Một dấu **/** đầu làm path bắt đầu từ **gốc authority**, không phải từ thư mục **/docs/**.
+With base **https://learn.example.com/docs/old**, the target URL is **https://learn.example.com/guides/http**. A leading **/** starts the path from the **authority root**, not from the **/docs/** directory.
 
-### 3.4. Relative-path reference: không có dấu slash đầu
+### 3.4. Relative-path reference: no leading slash
 
 ~~~http
 HTTP/1.1 302 Found
 Location: advanced
 ~~~
 
-Với base **https://learn.example.com/docs/intro**, đích là **https://learn.example.com/docs/advanced**. Path segment cuối **intro** bị thay, trừ trường hợp base đã kết thúc bằng dấu slash.
+With base **https://learn.example.com/docs/intro**, the target is **https://learn.example.com/docs/advanced**. The final path segment **intro** is replaced, unless the base already ends with a slash.
 
-### 3.5. Query-only reference: bắt đầu bằng ?
+### 3.5. Query-only reference: starts with ?
 
 ~~~http
 HTTP/1.1 302 Found
 Location: ?page=2
 ~~~
 
-Với base **https://api.example.com/books?tag=java&page=1**, đích là:
+With base **https://api.example.com/books?tag=java&page=1**, the target is:
 
 ~~~text
 https://api.example.com/books?page=2
 ~~~
 
-Path được giữ, **query mới thay query cũ**. Không tự merge **tag=java** chỉ vì server không nhắc đến nó.
+The path is preserved, and **the new query replaces the old query**. Do not automatically merge **tag=java** just because the server did not mention it.
 
-### 3.6. Fragment-only reference: bắt đầu bằng #
+### 3.6. Fragment-only reference: starts with #
 
 ~~~http
 HTTP/1.1 302 Found
 Location: #examples
 ~~~
 
-Với base **https://learn.example.com/guide?lang=vi**, URI reference sau resolve là:
+With base **https://learn.example.com/guide?lang=vi**, the resolved URI reference is:
 
 ~~~text
 https://learn.example.com/guide?lang=vi#examples
 ~~~
 
-Fragment được xử lý ở client, **không tự nằm trong HTTP request target**. Một chuyển hướng chỉ thay fragment có thể được user agent xử lý như điều hướng fragment và không nhất thiết cần tải lại cùng tài nguyên; tránh tạo các vòng lặp tự tham chiếu không cần thiết.
+Fragments are handled on the client and **are not automatically placed in the HTTP request target**. A redirect changing only the fragment may be handled by a user agent as fragment navigation without necessarily reloading the same resource; avoid creating unnecessary self-referential loops.
 
-## 4. Thuật toán resolution theo RFC 3986: hiểu trước khi dùng thư viện
+## 4. The RFC 3986 Resolution Algorithm: Understand Before Using Libraries
 
-RFC 3986 (mục 5) mô tả cách biến một **URI reference** thành **target URI** khi có base. Có thể hiểu theo thứ tự quyết định dưới đây:
+RFC 3986 (Section 5) describes how to transform a **URI reference** into a **target URI** given a base. It can be understood via the decision order below:
 
 ~~~text
-Location có scheme riêng?
+Does Location have its own scheme?
   |
-  +-- Có -> dùng scheme/authority/path/query từ Location,
-  |         chuẩn hóa dot segments của path
+  +-- Yes -> use scheme/authority/path/query from Location,
+  |          normalize path dot segments
   |
-  +-- Không -> Location có authority riêng (bắt đầu //)?
+  +-- No -> Does Location have its own authority (starts with //)?
               |
-              +-- Có -> kế thừa scheme của base,
-              |         dùng authority/path/query của Location
+              +-- Yes -> inherit base scheme,
+              |          use Location's authority/path/query
               |
-              +-- Không -> Location có path rỗng?
+              +-- No -> Does Location have an empty path?
                           |
-                          +-- Có -> giữ path của base;
-                          |         nếu Location có query thì thay query,
-                          |         nếu không thì giữ query của base
+                          +-- Yes -> keep base path;
+                          |          if Location has query, replace query,
+                          |          otherwise keep base query
                           |
-                          +-- Không -> path bắt đầu bằng /?
+                          +-- No -> Does path start with /?
                                       |
-                                      +-- Có -> dùng path từ root rồi
-                                      |         loại dot segments
+                                      +-- Yes -> use path from root then
+                                      |          remove dot segments
                                       |
-                                      +-- Không -> merge path tương đối với
-                                                base path, rồi loại dot segments
+                                      +-- No -> merge relative path with
+                                                base path, then remove dot segments
 ~~~
 
-Cuối cùng, **fragment được lấy từ reference nếu có** theo phép resolution URI. Riêng HTTP redirect 3xx còn có **quy tắc fragment inheritance** khi Location không chứa fragment; bài sẽ trình bày riêng ở phần sau.
+Finally, the **fragment is taken from the reference if present** per URI resolution. Specifically for HTTP 3xx redirects, there is also a **fragment inheritance rule** when Location contains no fragment; this lesson covers it separately in a later section.
 
-### 4.1. Có scheme: không kế thừa host của base
+### 4.1. With a scheme: does not inherit the base host
 
 ~~~text
 Base:     https://api.example.com/v1/items/42
@@ -283,9 +283,9 @@ Location: http://legacy.example.net/a
 Resolved: http://legacy.example.net/a
 ~~~
 
-Không tự đổi **http** thành **https** chỉ vì base là HTTPS. Nếu đích là downgrade không được cho phép, client có thể **từ chối redirect**; đó là một **quyết định chính sách**, không phải phép resolution URI.
+Do not automatically change **http** to **https** just because the base is HTTPS. If the target is a disallowed downgrade, the client can **reject the redirect**; that is a **policy decision**, not URI resolution.
 
-### 4.2. Có authority, không có scheme: chỉ kế thừa scheme
+### 4.2. With an authority, no scheme: inherits only the scheme
 
 ~~~text
 Base:     https://api.example.com/v1/items/42
@@ -293,9 +293,9 @@ Location: //media.example.net:8443/files/42
 Resolved: https://media.example.net:8443/files/42
 ~~~
 
-Hostname, port và path của URI đích đến từ Location, không phải base. Việc đổi effective port 443 thành 8443 làm thay đổi origin.
+Hostname, port, and path of the target URI come from Location, not the base. Changing the effective port from 443 to 8443 changes the origin.
 
-### 4.3. Path rỗng: lưu ý query có/không có
+### 4.3. Empty path: pay attention to presence/absence of query
 
 ~~~text
 Base:      https://example.com/docs/intro?lang=vi
@@ -303,11 +303,11 @@ Location:  ?lang=en
 Resolved:  https://example.com/docs/intro?lang=en
 ~~~
 
-Không có path mới, nên giữ path **/docs/intro**. Vì reference có query **lang=en**, nó thay query **lang=vi**.
+There is no new path, so **/docs/intro** is kept. Because the reference has query **lang=en**, it replaces query **lang=vi**.
 
-Nếu Location chỉ là **#chapter**, query **lang=vi** vẫn giữ nguyên vì reference không cung cấp query mới.
+If Location is only **#chapter**, query **lang=vi** remains intact because the reference provides no new query.
 
-### 4.4. Path bắt đầu bằng /: bỏ thư mục cũ
+### 4.4. Path starting with /: discards old directories
 
 ~~~text
 Base:      https://example.com/docs/http/intro
@@ -315,9 +315,9 @@ Location:  /guides/new
 Resolved:  https://example.com/guides/new
 ~~~
 
-Path mới bắt đầu tại root của authority, không ghép **/docs/http/**.
+The new path starts at the root of the authority, without prepending **/docs/http/**.
 
-### 4.5. Relative path: merge rồi xử lý dot segments
+### 4.5. Relative path: merge then process dot segments
 
 ~~~text
 Base:      https://example.com/docs/http/intro
@@ -326,31 +326,31 @@ Merged:    /docs/http/../advanced
 Resolved:  https://example.com/docs/advanced
 ~~~
 
-**Bước merge** và **bước loại dot segments** đều quan trọng. Không dùng phép nối chuỗi đơn giản giữa base URL và Location.
+Both the **merge step** and the **dot-segment removal step** matter. Do not use simple string concatenation between the base URL and Location.
 
-## 5. Dấu slash cuối: một ký tự có thể đổi toàn bộ URL đích
+## 5. Trailing Slash: A Single Character Can Change the Entire Target URL
 
-So sánh hai URI base:
+Compare two base URIs:
 
 ~~~text
 Base A: https://example.com/manual
 Base B: https://example.com/manual/
 ~~~
 
-Với cùng **Location: next.html**:
+With the same **Location: next.html**:
 
 ~~~text
 Base A + next.html -> https://example.com/next.html
 Base B + next.html -> https://example.com/manual/next.html
 ~~~
 
-Ở Base A, **manual** là segment cuối bị thay. Ở Base B, **manual/** biểu thị cấu trúc path kết thúc bằng separator, nên relative path được ghép vào sau nó.
+In Base A, **manual** is the final segment and gets replaced. In Base B, **manual/** indicates a path structure ending with a separator, so the relative path is appended after it.
 
-Đây là quy tắc **URI reference resolution**, **không phải** suy đoán URL nào ứng với thư mục thật trên ổ đĩa của server.
+This is a rule of **URI reference resolution**, **not** guessing which URL corresponds to an actual directory on the server's disk.
 
-### 5.1. Bảng thực hành với các dạng path
+### 5.1. Practice table with path forms
 
-| Base URI | Location | URL đích |
+| Base URI | Location | Target URL |
 |---|---|---|
 | https://x.example/a/b | **c** | https://x.example/a/c |
 | https://x.example/a/b/ | **c** | https://x.example/a/b/c |
@@ -363,9 +363,9 @@ Base B + next.html -> https://example.com/manual/next.html
 | https://x.example/a/b | **/c** | https://x.example/c |
 | https://x.example/a/b/ | **/c** | https://x.example/c |
 
-**Một dấu slash đầu trong Location loại bỏ phụ thuộc vào base path**; một dấu slash cuối trong base lại rất quan trọng với reference không bắt đầu bằng slash.
+**A leading slash in Location eliminates dependence on the base path**; conversely, a trailing slash in the base is crucial for references not starting with a slash.
 
-### 5.2. Trường hợp path base rỗng
+### 5.2. Empty base path case
 
 ~~~text
 Base:      https://example.com
@@ -373,31 +373,31 @@ Location:  login
 Resolved:  https://example.com/login
 ~~~
 
-Nếu base có authority nhưng path rỗng, thuật toán merge của RFC 3986 sẽ tạo path bắt đầu bằng **/** cho relative reference thích hợp.
+If the base has an authority but an empty path, RFC 3986's merge algorithm produces a path starting with **/** for an appropriate relative reference.
 
-Đây **không** có nghĩa mọi path rỗng hoặc dấu slash cuối có thể tùy tiện xóa khi ký URI hay so sánh byte.
+This does **not** mean any empty path or trailing slash can be arbitrarily stripped when signing URIs or doing byte comparisons.
 
-### 5.3. Đừng tự chuẩn hóa slash cuối trước khi resolve
+### 5.3. Do not automatically normalize trailing slashes before resolving
 
-Giả sử hệ thống có:
+Suppose a system has:
 
 ~~~text
 https://example.com/api/v1
 https://example.com/api/v1/
 ~~~
 
-Client dùng **Location: orders/42**. Nếu một helper “chuẩn hóa URL” tự thêm slash trước khi resolve thì kết quả có thể đổi từ **/api/orders/42** sang **/api/v1/orders/42**.
+The client uses **Location: orders/42**. If a "normalize URL" helper automatically adds a slash before resolving, the result can change from **/api/orders/42** to **/api/v1/orders/42**.
 
-Đó là lỗi đáng kể khi xây HTTP client có base URL cấu hình hoặc xử lý redirect sau gateway. Nếu ứng dụng muốn dùng URL như một thư mục base, phải **thiết kế và ghi rõ dấu slash cuối** thay vì sửa mọi URL bất kể ngữ cảnh.
+That is a major bug when building an HTTP client with a configurable base URL or handling redirects behind a gateway. If an application intends to use a URL as a base directory, it must **design and explicitly specify the trailing slash** rather than altering every URL regardless of context.
 
-## 6. Dot segments, path normalization và ranh giới segment
+## 6. Dot Segments, Path Normalization, and Segment Boundaries
 
-Hai path segment đặc biệt:
+Two special path segments:
 
-- **.** biểu thị vị trí hiện tại trong phép resolution.
-- **..** biểu thị đi lên một cấp logic trong path structure.
+- **.** represents the current position in resolution.
+- **..** represents moving up one logical level in the path structure.
 
-Ví dụ:
+Example:
 
 ~~~text
 Base:      https://example.com/a/b/c
@@ -406,9 +406,9 @@ Merged:    /a/b/../d
 Resolved:  https://example.com/a/d
 ~~~
 
-### 6.1. Loại dot segments theo thuật toán, không bằng replace tùy ý
+### 6.1. Remove dot segments algorithmically, not via arbitrary replace
 
-| Path sau merge hoặc path của reference | Path sau loại dot segments |
+| Path after merge or reference path | Path after dot-segment removal |
 |---|---|
 | **/a/./b** | **/a/b** |
 | **/a/b/../c** | **/a/c** |
@@ -416,15 +416,15 @@ Resolved:  https://example.com/a/d
 | **/a/b/.** | **/a/b/** |
 | **/a/b/../../c** | **/c** |
 
-Không được viết thuật toán kiểu “xóa mọi dấu chấm và mọi chuỗi hai dấu chấm”, vì:
+Never write an algorithm like "delete every dot and every double-dot sequence", because:
 
 ~~~text
 /docs/v1.2/guide.md
 ~~~
 
-không chứa dot segment **.** hay **..** riêng biệt. **v1.2** và **guide.md** là path segment bình thường.
+contains no standalone **.** or **..** dot segments. **v1.2** and **guide.md** are normal path segments.
 
-### 6.2. Relative reference có dấu chấm cần chú ý slash cuối
+### 6.2. Relative references with dots require watching trailing slashes
 
 ~~~text
 Base:      https://example.com/a/b/c
@@ -436,20 +436,20 @@ Location:  ..
 Resolved:  https://example.com/a/b/
 ~~~
 
-Dấu slash cuối ở URL đích trong các trường hợp này là một phần kết quả resolution, không nên tự bỏ.
+The trailing slash in the target URL in these cases is part of the resolution result and should not be stripped automatically.
 
-### 6.3. Encoded slash không giống slash cấu trúc
+### 6.3. An encoded slash is not the same as a structural slash
 
-So sánh:
+Compare:
 
 ~~~text
 Location: /files/a%2Fb
 Location: /files/a/b
 ~~~
 
-Chuỗi **%2F** biểu diễn byte của dấu **/** trong phần percent-encoded. Không thể mặc định thay nó bằng dấu slash thô mà vẫn giữ cùng cấu trúc path. Router, proxy hoặc framework có thể coi encoded slash là dữ liệu, giải mã ở một tầng khác hoặc từ chối nó.
+The sequence **%2F** represents the byte of a **/** character in percent-encoded form. You cannot assume replacing it with a raw slash preserves the same path structure. Routers, proxies, or frameworks may treat an encoded slash as data, decode it at another layer, or reject it.
 
-### 6.4. Encoded dot segments và multiple decoding
+### 6.4. Encoded dot segments and multiple decoding
 
 ~~~text
 /public/../admin
@@ -457,24 +457,24 @@ Chuỗi **%2F** biểu diễn byte của dấu **/** trong phần percent-encode
 /public/%252E%252E/admin
 ~~~
 
-Ba raw path trên có thể được các tầng khác nhau xử lý khác nhau tùy parser/normalizer và chính sách decode. Đây là một lý do không được viết bộ xác thực bằng kiểm tra tiền tố raw **/public/** rồi để lớp khác resolve/normalize một cách không nhất quán.
+These three raw paths may be handled differently by different layers depending on parsers/normalizers and decoding policies. This is one reason not to write a validator that checks a raw **/public/** prefix while letting another layer resolve/normalize inconsistently.
 
-Với redirect tự động từ URL bên ngoài, phải kiểm tra **URI đích thực sự** sau các bước parse và normalization hợp lệ; không decode lặp vô hạn để “biến chuỗi thành đẹp”.
+For automatic redirects from external URLs, you must inspect the **actual target URI** after valid parsing and normalization steps; do not decode repeatedly in a loop to "make the string look clean".
 
-### 6.5. Nhiều dấu slash liên tiếp
+### 6.5. Consecutive slashes
 
 ~~~text
 /a//b
 /a/b
 ~~~
 
-là các path raw khác nhau. Không tự gộp **//** trong path như thể đó là cùng tài nguyên. Đặc biệt **Location: //host.example/a** lại là **network-path reference có authority**, hoàn toàn khác **Location: /a//b**.
+are different raw paths. Do not automatically collapse **//** inside a path as if they were the same resource. Notably, **Location: //host.example/a** is a **network-path reference with an authority**, completely different from **Location: /a//b**.
 
-## 7. Query-only Location, dấu ? rỗng và dữ liệu đã encode
+## 7. Query-Only Location, Empty ? Sign, and Encoded Data
 
-Phần query không bị “thừa kế từng tham số”. Resolution làm việc trên **toàn bộ query component**, chứ không có thuật toán merge mặc định cho key/value.
+The query part is not "inherited parameter by parameter". Resolution operates on the **entire query component**, with no default key/value merge algorithm.
 
-### 7.1. Query mới thay query cũ
+### 7.1. New query replaces old query
 
 ~~~text
 Base:      https://api.example.com/search?q=java&page=1
@@ -482,14 +482,14 @@ Location:  ?page=2
 Resolved:  https://api.example.com/search?page=2
 ~~~
 
-Không có **q=java** trong URL đích. Nếu ứng dụng muốn giữ bộ lọc, server cần trả một reference có đầy đủ query mong muốn:
+**q=java** is absent from the target URL. If the application wants to keep the filter, the server needs to return a reference containing the full desired query:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: ?q=java&page=2
 ~~~
 
-### 7.2. Dấu ? cuối có thể biểu thị query rỗng
+### 7.2. A trailing ? can represent an empty query
 
 ~~~text
 Base:      https://example.com/search?q=java
@@ -497,9 +497,9 @@ Location:  ?
 Resolved:  https://example.com/search?
 ~~~
 
-Reference **?** có query **rỗng nhưng hiện diện**; query cũ không còn. Chuỗi URI **/search?** có thể khác **/search** ở mức biểu diễn, chữ ký hoặc chính sách của ứng dụng dù nhiều server xử lý chúng giống nhau.
+The **?** reference has an **empty but present** query; the old query is gone. The URI string **/search?** may differ from **/search** at the representation, signature, or application-policy level even if many servers treat them similarly.
 
-### 7.3. Một dấu = hoặc & có thể là dữ liệu
+### 7.3. An = or & character can be data
 
 ~~~text
 Location: ?q=C%23
@@ -507,20 +507,20 @@ Location: ?q=a%26b
 Location: ?q=C%2B%2B
 ~~~
 
-Trong các API dùng form-style query parsing, những value trên có thể lần lượt được hiểu là **C#**, **a&b**, **C++**. Nếu server tạo **?q=a&b** trong khi muốn một value **a&b**, parser có thể tách thành hai cặp vì dấu **&** thô.
+In APIs using form-style query parsing, these values can be interpreted respectively as **C#**, **a&b**, **C++**. If a server generates **?q=a&b** when intending a single value **a&b**, the parser can split it into two pairs because of the raw **&**.
 
-**URI resolution không có trách nhiệm decode query hay hiểu key=value.** Nó giữ cấu trúc URI reference. Các bước percent-decoding/form-decoding và diễn giải tham số xảy ra theo hợp đồng của ứng dụng sau đó.
+**URI resolution is not responsible for decoding queries or understanding key=value.** It preserves the URI reference structure. Percent-decoding/form-decoding and parameter interpretation happen subsequently according to the application's contract.
 
-### 7.4. Dấu cộng và dấu cách
+### 7.4. Plus signs and spaces
 
 ~~~text
 ?q=java%20http
 ?q=java+http
 ~~~
 
-Hai raw query khác nhau. Trong **application/x-www-form-urlencoded**, **+** thường biểu diễn dấu cách; trong URI nói chung, dấu cộng là một ký tự có ngữ nghĩa phụ thuộc ngữ cảnh. Redirect client không nên tự đổi **%20** thành **+** trong Location đã được ký hoặc cần giữ raw URI.
+These are two different raw queries. In **application/x-www-form-urlencoded**, **+** commonly represents a space; in URIs generally, the plus sign is a character with context-dependent semantics. Redirect clients should not automatically convert **%20** to **+** in signed Locations or where raw URIs must be preserved.
 
-### 7.5. Tham số lặp không tự được hợp nhất
+### 7.5. Repeated parameters are not automatically merged
 
 ~~~text
 Base:      https://example.com/filter?tag=java&tag=http
@@ -528,9 +528,9 @@ Location:  ?tag=network
 Resolved:  https://example.com/filter?tag=network
 ~~~
 
-Hai **tag** cũ đã bị thay bởi **query mới**, không phải được cộng thêm thành ba tags. Nếu cần hợp nhất danh sách, đó là công việc của code nghiệp vụ ở server trước khi sinh Location.
+The two old **tag** parameters were replaced by the **new query**, not appended to become three tags. If list merging is needed, that is the job of server-side business logic before generating Location.
 
-### 7.6. Relative Location có thể giữ nguyên query cũ
+### 7.6. A relative Location can preserve the old query
 
 ~~~text
 Base:      https://example.com/filter?tag=java
@@ -538,35 +538,35 @@ Location:  #results
 Resolved:  https://example.com/filter?tag=java#results
 ~~~
 
-Vì Location không cung cấp query mới và không cung cấp path mới, query cũ được giữ trong phép resolution. **Không được diễn giải rằng mọi Location luôn xóa query**; hành vi tùy vào loại reference.
+Because Location provides neither a new query nor a new path, the old query is preserved during resolution. **Do not interpret every Location as always wiping out the query**; behavior depends on the reference type.
 
-## 8. Fragment của Location và quy tắc đặc biệt với HTTP redirect 3xx
+## 8. Location Fragments and Special Rules for HTTP 3xx Redirects
 
-Fragment là phần sau ký tự **#**, thường dùng để chỉ vị trí hoặc trạng thái điều hướng ở phía client:
+The fragment is the part after the **#** character, often used to indicate a client-side position or navigation state:
 
 ~~~text
 https://docs.example.com/old#install
                             ^^^^^^^ fragment
 ~~~
 
-**Fragment không nằm trong HTTP request target.** Client gửi:
+**Fragments are not included in the HTTP request target.** The client sends:
 
 ~~~http
 GET /old HTTP/1.1
 Host: docs.example.com
 ~~~
 
-Server không biết người dùng đang ở **#install** chỉ nhờ request HTTP này.
+The server does not know the user is at **#install** from this HTTP request alone.
 
-### 8.1. Location không chứa fragment: kế thừa fragment cũ
+### 8.1. Location without a fragment: inherits the old fragment
 
-Giả sử người dùng mở:
+Suppose the user opens:
 
 ~~~text
 https://docs.example.com/old#install
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
@@ -574,85 +574,85 @@ Location: /new
 Content-Length: 0
 ~~~
 
-Theo quy tắc HTTP redirect, nếu Location **không có fragment component**, user agent xử lý chuyển hướng như thể Location **kế thừa fragment** của URI reference dùng để tạo request target, nếu có.
+According to HTTP redirect rules, if Location **has no fragment component**, the user agent handles the redirect as if Location **inherited the fragment** of the URI reference used to construct the request target, if any.
 
 ~~~text
-URL đích tại client: https://docs.example.com/new#install
-HTTP request tiếp:  GET /new
+Target URL on client: https://docs.example.com/new#install
+Next HTTP request:    GET /new
 ~~~
 
-Kế thừa fragment là hành vi của client, không phải server đọc được **#install**.
+Fragment inheritance is client behavior, not the server reading **#install**.
 
-### 8.2. Location có fragment mới: thay fragment cũ
+### 8.2. Location with a new fragment: replaces the old fragment
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /new#examples
 ~~~
 
-Với URL gốc **/old#install**, URL đích là **/new#examples**. Fragment đã được chỉ định tường minh trong Location nên không kế thừa fragment cũ.
+With original URL **/old#install**, the target URL is **/new#examples**. The fragment was explicitly specified in Location, so the old fragment is not inherited.
 
-### 8.3. Location có dấu # cuối: fragment rỗng tường minh
+### 8.3. Location with a trailing #: explicit empty fragment
 
 ~~~text
-Location: /new            -> không có fragment; có thể kế thừa #install
-Location: /new#           -> có fragment rỗng; không kế thừa #install
-Location: /new#examples   -> có fragment "examples"
+Location: /new            -> no fragment; can inherit #install
+Location: /new#           -> has empty fragment; does not inherit #install
+Location: /new#examples   -> has fragment "examples"
 ~~~
 
-Phân biệt **fragment vắng mặt** và **fragment rỗng hiện diện** rất quan trọng khi server muốn đặt lại vị trí điều hướng.
+Distinguishing an **absent fragment** from a **present empty fragment** is important when the server wants to reset the navigation position.
 
-### 8.4. Query-only Location và fragment cũ
+### 8.4. Query-only Location and old fragment
 
-Nếu URL được dùng để điều hướng là **https://example.com/search?q=java#result**, server trả **Location: ?q=http**, thì:
+If the URL used for navigation is **https://example.com/search?q=java#result** and the server returns **Location: ?q=http**, then:
 
-1. URI resolution thay query thành **q=http**, giữ path **/search**.
-2. Vì Location không có fragment, quy tắc redirect kế thừa **#result**.
+1. URI resolution replaces the query with **q=http**, keeping the path **/search**.
+2. Because Location has no fragment, the redirect rule inherits **#result**.
 
-URL điều hướng cuối cùng ở client:
+Final navigation URL on the client:
 
 ~~~text
 https://example.com/search?q=http#result
 ~~~
 
-Trong HTTP request tiếp theo, client chỉ gửi path/query, không gửi **#result**.
+In the subsequent HTTP request, the client sends only the path/query, not **#result**.
 
-### 8.5. Kế thừa fragment có thể xảy ra cả khi đổi origin
+### 8.5. Fragment inheritance can occur even across origins
 
-Giả sử:
+Suppose:
 
 ~~~text
-URL ban đầu: https://docs.example.com/old#section
-Location:   https://other.example.net/new
+Initial URL: https://docs.example.com/old#section
+Location:    https://other.example.net/new
 ~~~
 
-Location không có fragment, nên user agent có thể đi đến:
+Location has no fragment, so the user agent can go to:
 
 ~~~text
 https://other.example.net/new#section
 ~~~
 
-Đây là lý do **fragment không nên chứa bí mật** chỉ với giả định server ban đầu không nhận được nó. JavaScript của trang đích có thể đọc fragment tại origin mới theo các quy tắc của trình duyệt.
+This is why **fragments should not hold secrets** under the assumption that the initial server never receives them. JavaScript on the target page can read the fragment at the new origin according to browser rules.
 
-### 8.6. Tránh nhầm fragment với path và response status
+### 8.6. Avoid confusing fragments with paths and response statuses
 
-Nếu **/new#missing** không trỏ đến phần tử HTML nào, server vẫn có thể trả **200 OK** cho **/new**. Việc định vị fragment xảy ra phía client, không tạo ra một status **404** riêng cho phần tử HTML không tồn tại.
+If **/new#missing** points to no HTML element, the server can still return **200 OK** for **/new**. Locating the fragment happens client-side and does not generate a separate **404** status for a nonexistent HTML element.
 
-## 9. URL đích đúng chưa đủ: status redirect quyết định method mới
+## 9. A Correct Target URL Is Not Enough: Redirect Status Decides the New Method
 
-Một Location tương đối cần được resolve theo URI, nhưng **request mới còn phụ thuộc vào status**.
+A relative Location needs URI resolution, but **the new request also depends on the status**.
 
-| Status | Ý nghĩa | Hành vi khi chuyển hướng từ POST |
+| Status | Meaning | Behavior when redirecting from POST |
 |---|---|---|
-| **301 Moved Permanently** | Chuyển hướng lâu dài | User agent có thể chuyển **POST → GET** theo tương thích lịch sử |
-| **302 Found** | Chuyển hướng tạm thời | User agent có thể chuyển **POST → GET** theo tương thích lịch sử |
-| **303 See Other** | Xem tài nguyên khác để nhận kết quả | Thường tạo **GET**, hoặc HEAD trong trường hợp phù hợp |
-| **307 Temporary Redirect** | Chuyển hướng tạm thời, không đổi method | **Giữ POST** nếu client theo |
-| **308 Permanent Redirect** | Chuyển hướng lâu dài, không đổi method | **Giữ POST** nếu client theo |
+| **301 Moved Permanently** | Permanent redirect | User agent may convert **POST → GET** for historical compatibility |
+| **302 Found** | Temporary redirect | User agent may convert **POST → GET** for historical compatibility |
+| **303 See Other** | See another resource to get the result | Usually produces **GET**, or HEAD when appropriate |
+| **307 Temporary Redirect** | Temporary redirect, no method change | **Keeps POST** if client follows |
+| **308 Permanent Redirect** | Permanent redirect, no method change | **Keeps POST** if client follows |
 
-Các hành vi trên áp dụng khi client **chấp nhận theo redirect**; client có thể dừng do chính sách an toàn, giới hạn số hops, loại body hoặc vấn đề phát lại stream.
+These behaviors apply when the client **agrees to follow the redirect**; the client may stop due to safety policies, hop limits, body types, or stream replay issues.
 
-### 9.1. POST → 303 → GET với Location tương đối
+### 9.1. POST → 303 → GET with a relative Location
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -662,7 +662,7 @@ Content-Type: application/json
 {"sku":"BK-42","quantity":1}
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 303 See Other
@@ -676,13 +676,13 @@ Base target URI:
 https://shop.example.com/checkout
 ~~~
 
-Client resolve Location:
+Client resolves Location:
 
 ~~~text
 https://shop.example.com/orders/123/receipt
 ~~~
 
-Khi theo 303, client có thể gửi:
+When following 303, the client can send:
 
 ~~~http
 GET /orders/123/receipt HTTP/1.1
@@ -690,9 +690,9 @@ Host: shop.example.com
 Accept: text/html
 ~~~
 
-Đây là mô hình **Post/Redirect/Get**. Không có quy tắc rằng response sau GET chắc chắn là **200**: đích có thể trả 2xx, 3xx, 4xx hoặc 5xx tùy tài nguyên và trạng thái hệ thống.
+This is the **Post/Redirect/Get** pattern. There is no rule that the response after GET must be **200**: the target can return 2xx, 3xx, 4xx, or 5xx depending on the resource and system state.
 
-### 9.2. PUT/POST qua 307 hoặc 308
+### 9.2. PUT/POST via 307 or 308
 
 ~~~http
 PUT /uploads/42 HTTP/1.1
@@ -711,17 +711,17 @@ Location: /storage/uploads/42
 Content-Length: 0
 ~~~
 
-Nếu theo redirect, client cần giữ **PUT** khi tạo request mới tới **/storage/uploads/42**. Nhưng nếu body là một stream không thể đọc lại, client có thể **không tự động phát lại**. Việc giữ method **không bảo đảm** một thao tác ghi dữ liệu là an toàn để gửi trùng.
+If following the redirect, the client must keep **PUT** when making the new request to **/storage/uploads/42**. However, if the body is a one-shot unreadable stream, the client may **not automatically replay**. Preserving the method **does not guarantee** that a write operation is safe to send twice.
 
-Đối với thanh toán, tạo đơn hoặc các thao tác không idempotent, API có thể cần idempotency key hoặc cơ chế chống duplicate requests.
+For payments, order creation, or non-idempotent operations, the API may require an idempotency key or duplicate-request prevention.
 
-### 9.3. Không tự tạo GET khi đọc được Location
+### 9.3. Do not automatically issue GET upon reading Location
 
-Nếu nhận **308 Location: /new-endpoint** sau một PUT, việc tự tạo **GET /new-endpoint** là sai với ý nghĩa giữ method của 308. Nếu nhận 201 Location thì đó **không phải redirect**. Luôn xem **status + Location + method gốc + chính sách client** cùng nhau.
+If you receive **308 Location: /new-endpoint** after a PUT, automatically issuing **GET /new-endpoint** violates 308's method-preservation semantics. If you receive 201 Location, that is **not a redirect**. Always evaluate **status + Location + original method + client policy** together.
 
-## 10. Redirect chain: dùng URI của hop hiện tại, không dùng URL đầu tiên
+## 10. Redirect Chains: Use the Current Hop's URI, Not the First URL
 
-Một chuỗi thực tế có thể:
+A real-world chain can look like:
 
 ~~~text
 1. GET https://api.example.com/v1/legacy
@@ -740,54 +740,54 @@ Một chuỗi thực tế có thể:
     |
     | 200 OK
     v
-Response cuối
+Final response
 ~~~
 
-Phép giải ở từng bước:
+Step-by-step resolution:
 
-| Hop | Base dùng để resolve | Location | URI tiếp theo |
+| Hop | Base used for resolution | Location | Next URI |
 |---|---|---|---|
 | 1 | https://api.example.com/v1/legacy | **/v2/catalog/** | https://api.example.com/v2/catalog/ |
 | 2 | https://api.example.com/v2/catalog/ | **item/42?view=summary** | https://api.example.com/v2/catalog/item/42?view=summary |
 | 3 | https://api.example.com/v2/catalog/item/42?view=summary | **//cdn.example.net/items/42** | https://cdn.example.net/items/42 |
 
-Nếu dùng URI của hop 1 để resolve **item/42**, bạn sẽ tính sai đường dẫn. Nếu dùng authority ở hop 2 để resolve reference của hop 3, bạn sẽ không nhận ra redirect đã **đổi hostname sang cdn.example.net**.
+If you used hop 1's URI to resolve **item/42**, you would compute the wrong path. If you used hop 2's authority to resolve hop 3's reference, you would miss that the redirect **changed the hostname to cdn.example.net**.
 
-### Giới hạn redirect và vòng lặp
+### Redirect limits and loops
 
-Ví dụ lỗi:
+Example errors:
 
 ~~~text
 /a  --302 Location: /b--> /b
 /b  --302 Location: /a--> /a
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 /docs/ --301 Location: /docs--> /docs
 /docs  --301 Location: /docs/--> /docs/
 ~~~
 
-Mỗi reference riêng lẻ đều có thể resolve hợp lệ nhưng cả chain tạo **vòng lặp**. Client cần giới hạn số redirect, tổng thời gian, kiểm tra URL đã truy cập và tuân thủ chính sách phát lại request.
+Each individual reference can resolve validly, yet the chain forms a **loop**. Clients need to limit the number of redirects, total duration, check visited URLs, and enforce request replay policies.
 
-**Không phải mọi chuỗi quay lại cùng path là cùng một vòng lặp:** nếu method hoặc query thay đổi có chủ đích, cần đánh giá theo ngữ nghĩa của request. Nhưng một HTTP client an toàn phải ngăn việc theo vô hạn.
+**Not every chain returning to the same path is a loop:** if the method or query changes intentionally, it must be evaluated by request semantics. Still, a safe HTTP client must prevent infinite following.
 
-### Gặp Location không hợp lệ hoặc thiếu
+### Encountering an invalid or missing Location
 
-Nếu response thuộc loại redirect mà **không có Location hợp lệ**, client không thể đoán đích từ status code. Một thư viện có thể trả response 3xx cho ứng dụng, báo lỗi hoặc không theo redirect; kiểm tra chính sách/phiên bản cụ thể thay vì giả định luôn có request mới.
+If a redirect-type response **has no valid Location**, the client cannot guess the target from the status code. A library might return the 3xx response to the application, raise an error, or not follow the redirect; check the specific policy/version rather than assuming a new request always occurs.
 
-## 11. Khác origin, scheme và port: Location có thể đổi kết nối
+## 11. Cross-Origin, Scheme, and Port: Location Can Change the Connection
 
-**Origin** của URL HTTP(S) xét theo bộ:
+The **origin** of an HTTP(S) URL is evaluated by the tuple:
 
 ~~~text
 (scheme, hostname, effective port)
 ~~~
 
-Path và query không phải thành phần xác định origin. Các loại Location khác nhau có thể giữ hoặc thay bộ ba này:
+Path and query do not determine origin. Different types of Location can keep or change this triple:
 
-| Base | Location | Origin đích |
+| Base | Location | Target origin |
 |---|---|---|
 | https://api.example.com/a | **/b** | (https, api.example.com, 443) |
 | https://api.example.com/a | **../b** | (https, api.example.com, 443) |
@@ -795,35 +795,35 @@ Path và query không phải thành phần xác định origin. Các loại Loca
 | https://api.example.com/a | **//login.example.com/b** | (https, login.example.com, 443) |
 | https://api.example.com/a | **http://api.example.com/b** | (http, api.example.com, 80) |
 
-### 11.1. Network-path reference có thể đổi origin mà không ghi scheme
+### 11.1. A network-path reference can change origin without stating a scheme
 
 ~~~http
 Location: //login.example.com/session
 ~~~
 
-Vì có **//** đầu, reference cung cấp authority mới. Với base HTTPS, đích là **https://login.example.com/session**, không phải path tương đối **/login.example.com/session** trên hostname cũ.
+Because of the leading **//**, the reference provides a new authority. With an HTTPS base, the target is **https://login.example.com/session**, not a relative path **/login.example.com/session** on the old hostname.
 
-### 11.2. HTTP → HTTPS và HTTPS → HTTP
+### 11.2. HTTP → HTTPS and HTTPS → HTTP
 
 ~~~text
-Location: https://api.example.com/new   (từ request HTTP)
-Location: http://api.example.com/new    (từ request HTTPS)
+Location: https://api.example.com/new   (from HTTP request)
+Location: http://api.example.com/new    (from HTTPS request)
 ~~~
 
-Phép URI resolution chấp nhận scheme tường minh của reference; **điều đó không có nghĩa client phải theo**. Redirect sang HTTP từ trang HTTPS là nguy cơ **downgrade**. Java/browser có những chính sách khác nhau về việc từ chối hoặc nâng cấp kết nối theo HSTS, Fetch và cấu hình client.
+URI resolution accepts the reference's explicit scheme; **that does not mean the client must follow it**. Redirecting to HTTP from an HTTPS page poses a **downgrade** risk. Java and browsers have different policies on rejecting or upgrading connections per HSTS, Fetch, and client settings.
 
-### 11.3. Authorization, Cookie và credentials
+### 11.3. Authorization, Cookie, and credentials
 
-Nếu request đầu có:
+If the first request has:
 
 ~~~http
 Authorization: Bearer <token>
 Cookie: session=<value>
 ~~~
 
-thì redirect sang hostname khác **không đồng nghĩa** các credentials ấy được phép gửi tiếp. Browser quyết định cookie theo Domain/Path/Secure/SameSite và chính sách tương ứng. HTTP client cần không sao chép Authorization hoặc API key sang origin không được phép.
+then redirecting to a different hostname **does not mean** those credentials are allowed to be forwarded. Browsers decide cookies according to Domain/Path/Secure/SameSite and corresponding policies. HTTP clients must not copy Authorization or API keys to unauthorized origins.
 
-Một cách tự cài đặt redirect không an toàn:
+An unsafe custom redirect implementation:
 
 ~~~text
 for each Location:
@@ -831,66 +831,66 @@ for each Location:
     send(next, allPreviousHeaders, allPreviousBody)
 ~~~
 
-Thiết kế này bỏ qua thay đổi origin, trạng thái xác thực, method mới, replay body và khả năng SSRF. Hãy sử dụng HTTP client có chính sách thích hợp hoặc triển khai kiểm soát rõ ràng từng bước.
+This design ignores origin changes, authentication state, new methods, body replay, and SSRF risks. Use an HTTP client with proper policies or implement explicit checks at every step.
 
-### 11.4. CORS trong trình duyệt
+### 11.4. CORS in the browser
 
-JavaScript gọi một API cross-origin còn chịu **Fetch redirect mode** và **CORS**. HTTP Location hợp lệ không đảm bảo trang JavaScript được phép đọc response sau redirect. Các lỗi CORS có thể xuất hiện ở hop mới hoặc preflight; cần đối chiếu origin public, response headers và chính sách browser.
+JavaScript calling a cross-origin API is also subject to **Fetch redirect mode** and **CORS**. A valid HTTP Location does not guarantee JavaScript is permitted to read the post-redirect response. CORS errors can appear at the new hop or during preflight; cross-check the public origin, response headers, and browser policies.
 
-## 12. Reverse proxy: vì sao Location tương đối vẫn có thể sai?
+## 12. Reverse Proxies: Why Relative Locations Can Still Be Wrong
 
-Giả sử API công khai:
+Suppose the public API is:
 
 ~~~text
 https://api.example.com/v1/orders/42
 ~~~
 
-Gateway chuyển upstream:
+The gateway forwards upstream:
 
 ~~~text
 http://orders-service:8080/orders/42
 ~~~
 
-Ứng dụng Java tạo:
+The Java application produces:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: /orders/43
 ~~~
 
-Client public resolve thành:
+The public client resolves to:
 
 ~~~text
 https://api.example.com/orders/43
 ~~~
 
-Đây là URL trên **hostname public**, nhưng có thể **sai public path** vì thiếu **/v1/**. Một relative Location không tự khôi phục prefix đã bị gateway bỏ.
+This URL is on the **public hostname**, but may have the **wrong public path** because **/v1/** is missing. A relative Location does not automatically restore a prefix stripped by the gateway.
 
-### 12.1. Cách sửa theo contract
+### 12.1. Fixing according to the contract
 
-Nếu gateway chỉ phục vụ route bên dưới **/v1**, Location phù hợp có thể là:
+If the gateway only serves routes under **/v1**, an appropriate Location could be:
 
 ~~~http
 Location: /v1/orders/43
 ~~~
 
-Hoặc ứng dụng/proxy tái dựng URL đích chính xác bằng **public base URL** đã cấu hình và kiểm tra:
+Or the application/proxy reconstructs the exact target URL using a configured and validated **public base URL**:
 
 ~~~text
 https://api.example.com/v1/orders/43
 ~~~
 
-Không nên trả:
+Do not return:
 
 ~~~http
 Location: http://orders-service:8080/orders/43
 ~~~
 
-cho browser ngoài Internet. Host nội bộ có thể không được DNS ngoài phân giải, không truy cập được và làm lộ chi tiết triển khai.
+to browsers on the Internet. The internal host may not be resolvable by external DNS, may be unreachable, and exposes deployment details.
 
-### 12.2. Forwarded metadata và ranh giới tin cậy
+### 12.2. Forwarded metadata and trust boundaries
 
-Reverse proxy có thể truyền:
+A reverse proxy can pass:
 
 ~~~http
 Forwarded: proto=https;host=api.example.com
@@ -899,30 +899,30 @@ X-Forwarded-Host: api.example.com
 X-Forwarded-Prefix: /v1
 ~~~
 
-Ứng dụng/framework có thể dùng metadata từ **proxy đáng tin cậy** để tái dựng scheme/authority/prefix public. Tuy nhiên **X-Forwarded-Prefix** không được mọi framework xử lý giống nhau, và forwarded headers từ client có thể bị giả mạo nếu proxy không lọc hoặc ghi đè.
+Applications/frameworks can use metadata from a **trusted proxy** to reconstruct the public scheme/authority/prefix. However, **X-Forwarded-Prefix** is not handled identically by all frameworks, and client-sent forwarded headers can be spoofed if the proxy does not filter or overwrite them.
 
-**Không được coi Host, Forwarded hoặc X-Forwarded-Host bất kỳ là nguồn sự thật tuyệt đối** để xây link reset password/callback. Những link nhạy cảm thường cần public base URL cấu hình hoặc allowlist hostname.
+**Never treat an arbitrary Host, Forwarded, or X-Forwarded-Host header as an absolute source of truth** for building password-reset or callback links. Sensitive links typically require a configured public base URL or a hostname allowlist.
 
-### 12.3. Redirect loop vì scheme bên trong khác bên ngoài
+### 12.3. Redirect loop due to differing internal and external schemes
 
 ~~~text
 Browser: HTTPS /account
        |
        v
-Gateway kết thúc TLS, gọi backend qua HTTP
+Gateway terminates TLS, calls backend over HTTP
        |
        v
-Backend thấy HTTP -> Location: https://api.example.com/account
+Backend sees HTTP -> Location: https://api.example.com/account
        |
        v
-Browser gọi HTTPS lần nữa -> gateway lại dùng HTTP -> ...
+Browser calls HTTPS again -> gateway uses HTTP again -> ...
 ~~~
 
-Vòng lặp này xảy ra dù Location **đúng cú pháp**. Cần phân biệt **scheme public** và **scheme của chặng upstream**, quy định tầng chịu trách nhiệm nâng cấp HTTP→HTTPS và dùng forwarded metadata tin cậy.
+This loop occurs even when Location is **syntactically valid**. You need to distinguish the **public scheme** from the **upstream leg scheme**, designate the layer responsible for HTTP→HTTPS upgrades, and use trusted forwarded metadata.
 
-## 13. Cache của response redirect và Location tương đối
+## 13. Caching Redirect Responses and Relative Locations
 
-HTTP cache có thể lưu lại **chính response chuyển hướng**, không chỉ representation cuối cùng.
+HTTP caches can store **the redirect response itself**, not just the final representation.
 
 ~~~text
 GET /old
@@ -934,14 +934,14 @@ GET /new
    |
    | 200 OK + body
    v
-Hiển thị nội dung
+Display content
 ~~~
 
-Response **301 của /old** và response **200 của /new** là **hai response khác nhau** với target URI, headers và chính sách cache riêng.
+The **301 response for /old** and the **200 response for /new** are **two distinct responses** with separate target URIs, headers, and caching policies.
 
-### 13.1. Redirect được cache vẫn cần base URI đúng
+### 13.1. Cached redirects still need the right base URI
 
-Giả sử cache lưu:
+Suppose a cache stores:
 
 ~~~http
 HTTP/1.1 301 Moved Permanently
@@ -949,46 +949,46 @@ Location: ../guide
 Cache-Control: max-age=300
 ~~~
 
-cho target:
+for target:
 
 ~~~text
 https://example.com/docs/http/old
 ~~~
 
-Khi response được tái sử dụng hợp lệ, client vẫn phải resolve **../guide** theo target URI được đáp ứng, dẫn tới:
+When the response is validly reused, the client still must resolve **../guide** against the satisfied target URI, leading to:
 
 ~~~text
 https://example.com/docs/guide
 ~~~
 
-Cache không thể đơn giản lấy raw Location **../guide** làm URL tuyệt đối. **Response 3xx và target URI của nó** cùng tạo ra ngữ cảnh resolution.
+The cache cannot simply treat raw Location **../guide** as an absolute URL. **The 3xx response and its target URI** together form the resolution context.
 
-### 13.2. 301/308 và 302/307 không đồng nhất về cache
+### 13.2. 301/308 and 302/307 differ in caching behavior
 
-Các mã 301/308 có thể được cache theo ngữ nghĩa HTTP, trong những điều kiện thích hợp kể cả với cách xác định freshness heuristic. 302/307 có thể được cache khi metadata freshness và các điều kiện áp dụng cho phép.
+301/308 codes are cacheable under HTTP semantics, including with heuristic freshness under suitable conditions. 302/307 can be cached when freshness metadata and applicable conditions permit.
 
-**Không phải mọi redirect lâu dài được cache mãi mãi**, cũng không phải mọi redirect tạm thời đều không cache được. Khi thấy Location cũ sau khi sửa server, hãy kiểm tra browser/proxy/CDN cache, **Cache-Control**, **Expires** và cách invalidation của hệ thống.
+**Not every permanent redirect is cached forever**, nor is every temporary redirect uncacheable. When seeing an old Location after fixing the server, check browser/proxy/CDN caches, **Cache-Control**, **Expires**, and the system's invalidation mechanism.
 
-### 13.3. Query ảnh hưởng cache key
+### 13.3. Queries affect the cache key
 
 ~~~text
 https://example.com/docs?lang=vi
 https://example.com/docs?lang=en
 ~~~
 
-Đây là hai target URI khác nhau. Server có thể trả Location **/vi/docs** và **/en/docs** tương ứng. Cache không được bỏ query nếu điều đó khiến các response vốn khác nhau bị gộp.
+These are two different target URIs. The server can return Location **/vi/docs** and **/en/docs** respectively. A cache must not drop the query if doing so would conflate distinct responses.
 
-Header **Vary** còn có thể tham gia lựa chọn response dựa trên request headers, ví dụ server chọn Location theo **Accept-Language**. Cần kiểm tra cả query, method, cache directives và Vary, không chỉ path.
+The **Vary** header can also participate in response selection based on request headers, such as the server selecting Location by **Accept-Language**. Check query, method, cache directives, and Vary—not just the path.
 
-### 13.4. Fragment không nằm trong HTTP cache key
+### 13.4. Fragments are not part of the HTTP cache key
 
-Nếu hai điều hướng khác nhau chỉ ở **#intro** và **#advanced**, chúng có thể chia sẻ response HTTP cho cùng target URI vì fragment không được gửi. Khi Location không chỉ định fragment, user agent áp dụng **fragment inheritance riêng** trong từng điều hướng.
+If two navigations differ only in **#intro** and **#advanced**, they can share the HTTP response for the same target URI because fragments are not sent. When Location specifies no fragment, the user agent applies **fragment inheritance separately** in each navigation.
 
-## 14. Location trong 201 Created và Content-Location không phải URI redirect
+## 14. Location in 201 Created and Content-Location Are Not Redirect URIs
 
-Trường Location cũng có thể có mặt ở response không thuộc nhóm 3xx.
+The Location field can also appear in responses outside the 3xx group.
 
-### 14.1. 201 Created dùng Location để chỉ tài nguyên mới
+### 14.1. 201 Created uses Location to point to the new resource
 
 ~~~http
 POST /orders HTTP/1.1
@@ -998,7 +998,7 @@ Content-Type: application/json
 {"sku":"BK-42"}
 ~~~
 
-Server có thể trả:
+The server can return:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -1008,19 +1008,19 @@ Content-Type: application/json
 {"id":123,"status":"created"}
 ~~~
 
-Ở đây **/orders/123** là URI reference nhận diện **tài nguyên chính vừa tạo** theo ngữ nghĩa 201. Client có thể resolve nó bằng cách dùng target URI của request, nhưng **201 không yêu cầu client tự động GET sang URL mới**.
+Here **/orders/123** is a URI reference identifying the **primary newly created resource** under 201 semantics. The client can resolve it using the request's target URI, but **201 does not ask the client to automatically GET the new URL**.
 
-### 14.2. So sánh cùng Location nhưng khác status
+### 14.2. Comparing the same Location with different statuses
 
-| Response | Ý nghĩa |
+| Response | Meaning |
 |---|---|
-| **201 Created + Location: /orders/123** | Một tài nguyên đã được tạo; Location chỉ tài nguyên chính vừa tạo |
-| **303 See Other + Location: /orders/123** | Có thể thực hiện retrieval request tới URI khác để xem kết quả |
-| **307 Temporary Redirect + Location: /orders/123** | Tạm thời chuyển request; giữ method khi theo |
+| **201 Created + Location: /orders/123** | A resource was created; Location points to the primary newly created resource |
+| **303 See Other + Location: /orders/123** | Can perform a retrieval request to another URI to view the result |
+| **307 Temporary Redirect + Location: /orders/123** | Temporarily redirects the request; preserves method when followed |
 
-Vì vậy, **không thể quyết định method mới chỉ từ chuỗi Location**.
+Therefore, **you cannot decide the new method from the Location string alone**.
 
-### 14.3. Content-Location có mục đích khác
+### 14.3. Content-Location serves a different purpose
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1030,9 +1030,9 @@ Content-Location: /orders/123?view=summary
 {"id":123,"status":"created"}
 ~~~
 
-**Content-Location** liên hệ URI với **representation chứa trong response** theo quy tắc HTTP. Nó **không phải một lệnh chuyển hướng** và không nên được đưa qua redirect engine chỉ vì có hình thức URI reference.
+**Content-Location** associates a URI with the **representation enclosed in the response** per HTTP rules. It is **not a redirect directive** and should not be fed through a redirect engine merely because it looks like a URI reference.
 
-### 14.4. 304 Not Modified không dùng Location để đi đến URL khác
+### 14.4. 304 Not Modified does not use Location to go to another URL
 
 ~~~http
 GET /docs/guide HTTP/1.1
@@ -1048,49 +1048,49 @@ ETag: "guide-v3"
 Cache-Control: max-age=60
 ~~~
 
-Client/cache dùng thông tin này để cập nhật hoặc tái sử dụng representation đã lưu theo điều kiện HTTP. Nó **không** có nghĩa “request tiếp theo là GET tới Location”, kể cả vì 304 thuộc nhóm mã 3xx.
+The client/cache uses this information to update or reuse a stored representation per HTTP conditions. It does **not** mean "the next request is GET to Location", even though 304 is in the 3xx range.
 
-## 15. Bảo mật khi một URI reference có thể thay đổi đích
+## 15. Security When a URI Reference Can Change the Target
 
-### 15.1. Một Location trông tương đối vẫn có thể đổi hostname
+### 15.1. A seemingly relative Location can still change the hostname
 
 ~~~http
 Location: //untrusted.example.net/login
 ~~~
 
-Nếu chỉ kiểm tra rằng Location **không bắt đầu bằng https://**, hệ thống có thể bỏ qua dạng network-path reference. Sau resolution, đích vẫn có **hostname khác** và có thể là cross-origin.
+If you only check that Location **does not start with https://**, the system can miss network-path references. After resolution, the target still has a **different hostname** and may be cross-origin.
 
-**Luôn parse + resolve trước khi áp chính sách an toàn**, không dựa vào dấu slash đầu theo cảm giác.
+**Always parse + resolve before applying security policies**, rather than relying on an intuitive check of the leading slash.
 
-### 15.2. Open redirect trong tham số next
+### 15.2. Open redirect in the next parameter
 
-Một ứng dụng có thể nhận:
+An application may receive:
 
 ~~~text
 /login?next=/dashboard
 ~~~
 
-rồi redirect sau đăng nhập. Nếu cho phép **next** từ dữ liệu người dùng mà không kiểm tra, một giá trị **//other.example.net/** có thể thoát ra khỏi origin.
+and redirect after login. If **next** is accepted from user input without validation, a value like **//other.example.net/** can escape the origin.
 
-Các bước phòng tránh:
+Prevention steps:
 
-1. Xác định app có chỉ cho phép **relative paths trên cùng origin** hay có cho phép host ngoài.
-2. Parse và resolve next theo **base URI tin cậy**.
-3. Kiểm tra scheme, hostname, effective port và path đã normalize theo chính sách.
-4. Không dùng phép so chuỗi như **contains("trusted.example")** để quyết định hostname.
-5. Chỉ tạo Location khi đích thực sự được phép; không chỉ encode tham số rồi coi nó là an toàn.
+1. Decide whether the app only allows **relative paths on the same origin** or also permits external hosts.
+2. Parse and resolve `next` against a **trusted base URI**.
+3. Check the normalized scheme, hostname, effective port, and path against policy.
+4. Do not use string matching like **contains("trusted.example")** to validate the hostname.
+5. Only emit Location when the target is genuinely permitted; do not merely encode the parameter and assume it is safe.
 
-### 15.3. Userinfo có thể đánh lừa kiểm tra hostname
+### 15.3. Userinfo can fool hostname checks
 
 ~~~text
 https://trusted.example@other.example/path
 ~~~
 
-Đây là URI có **userinfo** trước dấu @; host thực là **other.example**. Kiểm tra kiểu **startsWith("https://trusted.example")** có thể chấp nhận nhầm.
+This URI has **userinfo** before the `@` sign; the actual host is **other.example**. Checks like **startsWith("https://trusted.example")** can mistakenly allow it.
 
-### 15.4. SSRF qua redirect chain
+### 15.4. SSRF via redirect chains
 
-Backend tự tải một URL do người dùng gửi:
+A backend fetches a user-submitted URL itself:
 
 ~~~text
 GET https://public.example.net/feed
@@ -1100,13 +1100,13 @@ GET https://public.example.net/feed
 GET http://internal-service.local/admin
 ~~~
 
-Nếu HTTP client tự theo Location mà không kiểm tra lại đích, có thể truy cập mạng nội bộ trái chính sách (**SSRF**). Cần validate **mỗi hop**, bao gồm scheme, host, port và **địa chỉ kết nối thực tế** theo chính sách mạng; hạn chế redirects, timeout và xử lý DNS thay đổi phù hợp.
+If the HTTP client follows Location automatically without re-validating the target, it can access private network resources outside policy (**SSRF**). You must validate **every hop**, including scheme, host, port, and the **actual connection IP address** per network policy; limit redirects, timeouts, and handle DNS changes appropriately.
 
-### 15.5. Không chuyển credentials sang origin khác tùy tiện
+### 15.5. Do not forward credentials across origins arbitrarily
 
-Nếu request ban đầu có Authorization hoặc các API keys, client không được sao chép tất cả headers sang URI sau Location mà không xét origin. Các thư viện HTTP có chính sách khác nhau về việc giữ/bỏ credentials; khi viết code redirect thủ công, đây là bước bắt buộc kiểm tra.
+If the original request has Authorization or API keys, the client must not copy all headers to the post-Location URI without checking the origin. HTTP libraries have different policies on keeping/dropping credentials; when writing manual redirect code, this is a mandatory check.
 
-### 15.6. Percent-encoding không tự tạo ranh giới tin cậy
+### 15.6. Percent-encoding does not create a trust boundary
 
 ~~~text
 Location: /files/a%2Fb
@@ -1114,15 +1114,15 @@ Location: /files/a/b
 Location: /files/a%252Fb
 ~~~
 
-Những URI này có thể được backend/router phân tích khác nhau. Đừng decode toàn URL nhiều lần trước khi kiểm tra route hoặc quyền truy cập. Khi proxy, gateway và backend không đồng nhất về decoding/normalization, một đường dẫn trông an toàn ở một lớp có thể được lớp khác xử lý như tài nguyên khác.
+These URIs can be parsed differently by backends/routers. Do not decode the full URL multiple times before checking routes or access permissions. When proxies, gateways, and backends disagree on decoding/normalization, a path that looks safe at one layer can be treated as a different resource by another.
 
-### 15.7. URI nhạy cảm và dữ liệu trong fragment
+### 15.7. Sensitive URIs and data in fragments
 
-Fragment có thể được kế thừa qua redirect tới origin khác nếu Location không chỉ định fragment. Mặc dù fragment không được gửi trong HTTP request target, JavaScript ở trang đích có thể đọc fragment. Không dùng fragment để chứa bí mật chỉ vì “server ban đầu không nhìn thấy”.
+A fragment can be inherited across a redirect to another origin if Location does not specify a fragment. Although fragments are not sent in the HTTP request target, JavaScript on the target page can read the fragment. Do not use fragments to hold secrets just because "the initial server doesn't see it".
 
-### 15.8. Chọn chính sách scheme an toàn
+### 15.8. Choose a safe scheme policy
 
-Không cho phép tự động theo bất kỳ scheme nào chỉ vì chuỗi là URI reference parse được:
+Do not allow automatically following arbitrary schemes just because the string parses as a URI reference:
 
 ~~~text
 Location: file:///...
@@ -1130,18 +1130,18 @@ Location: data:...
 Location: javascript:...
 ~~~
 
-Một HTTP client tải tài nguyên thường chỉ nên cho phép scheme **http/https** trong phạm vi được phép. Browser và client libraries có thể từ chối một số scheme khác, nhưng thiết kế an toàn cần xác định chính sách rõ ràng.
+An HTTP client fetching resources should normally only allow **http/https** schemes within permitted scope. Browsers and client libraries may reject other schemes, but a secure design requires an explicit policy.
 
-## 16. Java: java.net.URI.resolve() và cách đọc Location
+## 16. Java: java.net.URI.resolve() and Reading Location
 
-Java có hai API thường gặp:
+Java has two common APIs:
 
-- **java.net.URI** xử lý cú pháp URI/URI reference, bao gồm resolve và normalize.
-- **java.net.http.HttpClient** gửi request và có thể theo redirect theo chính sách.
+- **java.net.URI** handles URI/URI-reference syntax, including resolve and normalize.
+- **java.net.http.HttpClient** sends requests and can follow redirects according to policy.
 
-Đây là **hai trách nhiệm khác nhau**. Một URI reference có thể resolve hợp lệ nhưng client vẫn không được phép gửi HTTP request tới đích.
+These are **two distinct responsibilities**. A URI reference may resolve validly while the client is still forbidden from sending an HTTP request to the target.
 
-### 16.1. Resolve path-absolute và path-relative
+### 16.1. Resolving path-absolute and path-relative references
 
 ~~~java
 import java.net.URI;
@@ -1172,9 +1172,9 @@ public class ResolveLocationDemo {
 }
 ~~~
 
-Các phép trên là **xử lý trong bộ nhớ**, không gọi mạng. Chúng minh họa vì sao không được nối **base.toString() + location**.
+These operations are **in-memory processing**, making no network calls. They show why you must not concatenate **base.toString() + location**.
 
-### 16.2. Tại sao cần phân biệt raw path, query và fragment?
+### 16.2. Why distinguish raw path, query, and fragment?
 
 ~~~java
 import java.net.URI;
@@ -1200,9 +1200,9 @@ public class UriComponentsDemo {
 }
 ~~~
 
-**getRawPath()** giữ percent escapes, còn **getPath()** trả đường dẫn đã decode theo API Java. Không dùng path đã decode để tự xác định ranh giới raw segments khi proxy hoặc router cần phân biệt **%2F** và dấu slash thô.
+**getRawPath()** preserves percent escapes, whereas **getPath()** returns the decoded path per the Java API. Do not use the decoded path to determine raw segment boundaries when proxies or routers need to distinguish **%2F** from a raw slash.
 
-### 16.3. Dấu slash cuối trong URI.resolve()
+### 16.3. Trailing slash in URI.resolve()
 
 ~~~java
 import java.net.URI;
@@ -1221,11 +1221,11 @@ public class TrailingSlashDemo {
 }
 ~~~
 
-Hãy dùng ví dụ này để xác định ngay từ thiết kế liệu base URL cấu hình đóng vai trò một *thư mục URI* hay một tài nguyên cuối.
+Use this example to decide right from the design phase whether a configured base URL acts as a *URI directory* or a terminal resource.
 
-### 16.4. Query-only và fragment-only là trường hợp biên cần test
+### 16.4. Query-only and fragment-only are edge cases to test
 
-Theo RFC 3986:
+According to RFC 3986:
 
 ~~~text
 Base:      https://example.com/search?q=java
@@ -1237,11 +1237,11 @@ Location:  #results
 Expected:  https://example.com/search?q=java#results
 ~~~
 
-Các thư viện URI/URL có thể có những khác biệt ở một số trường hợp biên của URI resolution. Khi xây một redirect engine phục vụ nhiều loại client, hãy kiểm thử **query-only, fragment-only, empty query, trailing slash và escaped characters** với phiên bản runtime cụ thể, đối chiếu quy tắc RFC và hành vi user agent mục tiêu.
+URI/URL libraries can differ on some edge cases of URI resolution. When building a redirect engine serving diverse clients, test **query-only, fragment-only, empty query, trailing slash, and escaped characters** on your specific runtime version against RFC rules and target user-agent behavior.
 
-Đặc biệt, quy tắc **fragment inheritance của HTTP 3xx** là bước riêng trên ngữ nghĩa redirect; không nên nhầm nó với phép gọi URI.resolve() đơn thuần.
+In particular, the **HTTP 3xx fragment inheritance** rule is a separate step in redirect semantics; do not confuse it with a plain URI.resolve() call.
 
-### 16.5. HttpClient không tự theo redirect
+### 16.5. HttpClient without automatic redirect following
 
 ~~~java
 import java.net.URI;
@@ -1284,11 +1284,11 @@ public class InspectRedirectDemo {
 }
 ~~~
 
-Đoạn code **gửi request thật nếu được chạy**; hostname trong ví dụ là tên minh họa, không bảo đảm tồn tại hoặc trả redirect. Cấu hình **Redirect.NEVER** cho phép code quan sát status/Location của response đầu thay vì tự theo Location.
+This code **sends a real request if executed**; the hostname in the example is illustrative and is not guaranteed to exist or return a redirect. Configuring **Redirect.NEVER** allows the code to inspect the first response's status/Location instead of following Location automatically.
 
-**Lưu ý:** Đoạn code in URI đã resolve **không tự xác minh URL đó an toàn**. Không gọi URI mới trước khi áp chính sách scheme/host/port/redirect phù hợp. Với Location thiếu, không có URI đích để tự suy đoán.
+**Note:** Printing the resolved URI **does not verify that the URL is safe**. Do not call the new URI before applying appropriate scheme/host/port/redirect policies. When Location is missing, there is no target URI to guess.
 
-### 16.6. Cho HttpClient theo redirect có kiểm soát
+### 16.6. Allowing HttpClient to follow redirects under control
 
 ~~~java
 import java.net.URI;
@@ -1323,19 +1323,19 @@ public class FollowRedirectDemo {
 }
 ~~~
 
-Chính sách của Java HttpClient:
+Java HttpClient policies:
 
-| Chế độ | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| **Redirect.NEVER** | Không tự động theo redirect |
-| **Redirect.NORMAL** | Theo redirect được phép, nhưng không tự chuyển từ HTTPS sang HTTP |
-| **Redirect.ALWAYS** | Cho phép chính sách rộng hơn, vẫn chịu các quy tắc của client/giao thức |
+| **Redirect.NEVER** | Do not follow redirects automatically |
+| **Redirect.NORMAL** | Follow permitted redirects, but do not switch from HTTPS to HTTP automatically |
+| **Redirect.ALWAYS** | Allows a broader policy, still subject to client/protocol rules |
 
-**response.uri()** cho biết URI liên quan response nhận được; khi client đã theo redirect, nó có thể là URL cuối. **previousResponse()** giúp truy vết response trước nếu có redirect đã được theo.
+**response.uri()** indicates the URI associated with the received response; when the client followed redirects, it can be the final URL. **previousResponse()** helps trace the prior response if a redirect was followed.
 
-Không suy rằng **ALWAYS** là an toàn cho backend tải URL bất kỳ, và không suy rằng thư viện có thể phát lại mọi POST body stream. Với các request chứa credentials, upload hoặc thực hiện thao tác ghi, cần nghiên cứu cụ thể hành vi của phiên bản client và kiểm thử.
+Do not assume **ALWAYS** is safe for a backend fetching arbitrary URLs, and do not assume the library can replay every POST body stream. For requests carrying credentials, uploads, or write operations, study your specific client version's behavior and test it.
 
-### 16.7. Java URI không thay thế redirect policy
+### 16.7. Java URI does not replace redirect policy
 
 ~~~java
 URI current = URI.create(
@@ -1345,11 +1345,11 @@ URI reference = URI.create("//untrusted.example.net/admin");
 URI next = current.resolve(reference);
 ~~~
 
-**next** resolve thành **https://untrusted.example.net/admin**. Đây là kết quả cú pháp hợp lệ nhưng có thể **không được phép** theo chính sách bảo mật của ứng dụng. URI.resolve không tự kiểm tra open redirect, SSRF, certificate pinning, Authorization hay CORS.
+**next** resolves to **https://untrusted.example.net/admin**. This is a syntactically valid result, yet it may be **disallowed** under the application's security policy. URI.resolve does not check open redirects, SSRF, certificate pinning, Authorization, or CORS.
 
-## 17. JavaScript: new URL(location, base) trong môi trường web
+## 17. JavaScript: new URL(location, base) in the Web Environment
 
-Trình duyệt có **WHATWG URL API**, cho phép parse/resolve tương đối theo một base URL:
+Browsers provide the **WHATWG URL API**, allowing relative parsing/resolution against a base URL:
 
 ~~~javascript
 const base = "https://api.example.com/v1/orders/42?view=full";
@@ -1373,14 +1373,14 @@ console.log(new URL("//cdn.example.net/files", base).href);
 // https://cdn.example.net/files
 ~~~
 
-**new URL(relative, base)** xử lý cả dấu slash cuối, query-only và network-path reference theo quy tắc URL của môi trường web. Không thay bằng phép nối:
+**new URL(relative, base)** handles trailing slashes, query-only references, and network-path references according to web platform URL rules. Do not replace it with concatenation:
 
 ~~~javascript
-// Sai tư duy:
+// Wrong mindset:
 const wrong = base + "../43";
 ~~~
 
-### 17.1. Phân biệt resolution và redirect của fetch()
+### 17.1. Distinguishing resolution and fetch() redirects
 
 ~~~javascript
 const response = await fetch(
@@ -1392,9 +1392,9 @@ console.log(response.url);
 console.log(response.redirected);
 ~~~
 
-**fetch()** có chính sách xử lý redirect riêng. **response.url** cho biết URL liên quan response cuối nếu request hoàn tất thành công theo policy; **response.redirected** cho biết response có đến qua redirect đã được theo hay không. Trong trình duyệt, Fetch và CORS có thể hạn chế request hoặc khả năng đọc response.
+**fetch()** has its own redirect handling policy. **response.url** reports the URL associated with the final response if the request completes successfully per policy; **response.redirected** indicates whether the response arrived via a followed redirect. In browsers, Fetch and CORS can restrict the request or the ability to read the response.
 
-### 17.2. redirect: "manual" không bảo đảm đọc được Location
+### 17.2. redirect: "manual" does not guarantee reading Location
 
 ~~~javascript
 const response = await fetch(
@@ -1403,17 +1403,17 @@ const response = await fetch(
 );
 ~~~
 
-Trong browser, một manual redirect có thể được biểu diễn dưới dạng **opaqueredirect**; code JavaScript **không thể mặc định đọc Location** để tự xử lý. Điều này khác với việc backend dùng Java HttpClient với Redirect.NEVER và trực tiếp đọc response header.
+In a browser, a manual redirect can be represented as an **opaqueredirect**; JavaScript code **cannot assume it can read Location** to handle it manually. This differs from a backend using Java HttpClient with Redirect.NEVER and reading response headers directly.
 
-### 17.3. Không lấy response.redirected làm kiểm tra bảo mật ban đầu
+### 17.3. Do not rely on response.redirected as an initial security check
 
-Khi fetch đã tự theo redirect và **response.redirected** là true, request tới đích mới có thể **đã được gửi**. Nếu yêu cầu là ngăn credentials/dữ liệu gửi tới origin không được phép, phải dùng chính sách redirect và phương thức kiểm soát **trước khi request rời client**, không chỉ kiểm tra sau khi nhận response cuối.
+When fetch has automatically followed a redirect and **response.redirected** is true, the request to the new target may **already have been sent**. If the requirement is to prevent credentials/data from being sent to an unauthorized origin, you must use redirect policies and controls **before the request leaves the client**, not just check after receiving the final response.
 
-## 18. Spring MVC: tạo Location tương đối đúng chủ đích
+## 18. Spring MVC: Generating Relative Location Intentionally
 
-Ở phía server Java/Spring, **ResponseEntity** có thể đặt status và Location rõ ràng.
+On the Java/Spring server side, **ResponseEntity** can set the status and Location explicitly.
 
-### 18.1. Trả Location là path tuyệt đối từ root
+### 18.1. Returning Location as an absolute path from the root
 
 ~~~java
 import java.net.URI;
@@ -1434,9 +1434,9 @@ public class GuideRedirectController {
 }
 ~~~
 
-Khi client public gọi **https://docs.example.com/old-guide**, response 301 Location **/guides/http** sẽ được resolve thành **https://docs.example.com/guides/http**.
+When a public client calls **https://docs.example.com/old-guide**, the 301 Location **/guides/http** resolves to **https://docs.example.com/guides/http**.
 
-### 18.2. Trả Location là relative path
+### 18.2. Returning Location as a relative path
 
 ~~~java
 import java.net.URI;
@@ -1457,7 +1457,7 @@ public class RelativeGuideController {
 }
 ~~~
 
-Nếu client gọi **https://docs.example.com/docs/http/intro**, URL đích là **https://docs.example.com/docs/advanced**. Nếu đường dẫn public khác do proxy rewrite, kết quả cũng phải tính theo **public request target**, không theo route nội bộ của controller.
+If the client calls **https://docs.example.com/docs/http/intro**, the target URL is **https://docs.example.com/docs/advanced**. If the public path differs due to proxy rewriting, the result must also be calculated against the **public request target**, not the controller's internal route.
 
 ### 18.3. POST → 303 See Other
 
@@ -1472,7 +1472,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class CheckoutController {
     @PostMapping("/checkout")
     public ResponseEntity<Void> checkout() {
-        // Minh họa: giả sử nghiệp vụ tạo thành công đơn số 123.
+        // Illustrative: assume business logic succeeded in creating order #123.
         return ResponseEntity
             .status(HttpStatus.SEE_OTHER)
             .location(URI.create("/orders/123/receipt"))
@@ -1481,11 +1481,11 @@ public class CheckoutController {
 }
 ~~~
 
-Đây chỉ là code minh họa **tạo redirect**, không bao gồm validation, authorization hoặc xử lý giao dịch thực tế. Client theo 303 có thể dùng GET để xem biên nhận; nó **không** giữ nguyên POST như 307/308.
+This is merely illustrative code for **generating a redirect**, excluding validation, authorization, or real transaction handling. A client following 303 can use GET to view the receipt; it does **not** preserve POST like 307/308.
 
-### 18.4. Nếu cần URL tuyệt đối
+### 18.4. If an absolute URL is needed
 
-Với một callback URL hoặc link email cần hostname công khai cố định:
+For a callback URL or email link requiring a fixed public hostname:
 
 ~~~java
 import java.net.URI;
@@ -1499,43 +1499,43 @@ System.out.println(publicOrder);
 // https://api.example.com/v1/orders/123
 ~~~
 
-**Không tạo absolute Location bằng hostname/cổng nội bộ** hoặc bằng giá trị Host/X-Forwarded-Host chưa được xác minh. Khi app phục vụ nhiều public domains, cần chọn base URL theo contract/allowlist thay vì suy từ máy chủ backend.
+**Do not generate an absolute Location using an internal hostname/port** or an unverified Host/X-Forwarded-Host value. When an app serves multiple public domains, select the base URL by contract/allowlist rather than inferring from the backend server.
 
-### 18.5. Không tự encode lại URI đã có percent escapes
+### 18.5. Do not re-encode a URI that already contains percent escapes
 
 ~~~text
 Location: /docs/c%C3%A0-ph%C3%AA
 ~~~
 
-Nếu code đã tạo raw URI đúng, nhưng tiếp tục đưa nó vào một encoder vốn mong dữ liệu path chưa encode, dấu **%** có thể bị biến thành **%25**. Redirect mới trỏ sang path khác. Hãy xác định rõ API builder đang nhận **raw value** hay **already encoded URI reference**.
+If code has already produced a valid raw URI, but passes it into an encoder expecting an unencoded path value, the **%** sign can turn into **%25**. The new redirect then points to a different path. Be explicit about whether a builder API expects a **raw value** or an **already encoded URI reference**.
 
-## 19. Quan sát Location và URL đích bằng curl
+## 19. Observing Location and Target URLs with curl
 
-### 19.1. Xem redirect đầu tiên, chưa theo redirect
+### 19.1. View the first redirect without following it
 
 ~~~bash
 curl -v 'https://example.com/old'
 ~~~
 
-Khi server trả 3xx, output verbose có thể thể hiện status và Location. Đây là cách tốt để xem **giá trị Location nguyên gốc** trước khi client theo redirect. URL minh họa không được bảo đảm thực sự trả 3xx; hãy chạy trên API/test server bạn quản lý.
+When the server returns 3xx, verbose output can show the status and Location. This is a good way to see the **original raw Location value** before the client follows the redirect. Illustrative URLs are not guaranteed to actually return 3xx; run against an API/test server you manage.
 
-### 19.2. Theo redirect và quan sát từng hop
+### 19.2. Follow redirects and observe each hop
 
 ~~~bash
 curl -L -v --max-redirs 5 'https://example.com/old'
 ~~~
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| **-L**, **--location** | Theo Location khi curl cho phép |
-| **-v**, **--verbose** | Hiển thị thông tin kết nối, request và response |
-| **--max-redirs 5** | Giới hạn số redirect được theo |
-| **-I** | Thường gửi HEAD để lấy headers, khác với GET |
-| **-i** | Kèm response headers vào output |
+| **-L**, **--location** | Follow Location when curl permits |
+| **-v**, **--verbose** | Display connection info, requests, and responses |
+| **--max-redirs 5** | Limit number of redirects followed |
+| **-I** | Usually sends HEAD to fetch headers, different from GET |
+| **-i** | Include response headers in output |
 
-**Không dùng -I như bằng chứng duy nhất** cho redirect của GET/POST. HEAD có thể được server xử lý khác. Với PowerShell, có thể gọi **curl.exe** để tránh nhầm với lệnh/alias khác tên.
+**Do not use -I as the sole evidence** for GET/POST redirects. HEAD can be handled differently by the server. With PowerShell, you can call **curl.exe** to avoid confusion with another command/alias of the same name.
 
-### 19.3. Cẩn thận khi kiểm tra POST
+### 19.3. Be careful when testing POST
 
 ~~~bash
 curl -v -H 'Content-Type: application/json' \
@@ -1543,257 +1543,257 @@ curl -v -H 'Content-Type: application/json' \
   'https://example.com/checkout'
 ~~~
 
-Thêm **-L** có thể làm curl theo các redirect theo chính sách của công cụ. Hành vi chuyển method tùy status và tùy chọn curl. Không dùng **-X POST** một cách tùy tiện để “đảm bảo luôn là POST”: nó có thể tạo kết quả khó hiểu khi một redirect theo ngữ nghĩa cần chuyển sang GET.
+Adding **-L** can make curl follow redirects according to the tool's policy. Method-switching behavior depends on the status and curl flags. Do not arbitrarily use **-X POST** to "ensure it's always POST": it can produce confusing results when a redirect semantically requires converting to GET.
 
-Hãy xem **method thực của từng request** trong trace thay vì chỉ dựa vào lệnh ban đầu.
+Inspect the **actual method of each request** in the trace rather than relying solely on the initial command.
 
-### 19.4. Giữ nguyên raw path khi điều tra normalization
+### 19.4. Preserve raw paths when investigating normalization
 
-Một số HTTP client/tool có thể tự chuẩn hóa dot segments trước khi gửi. Trong curl, tùy chọn **--path-as-is** có thể được dùng khi cần quan sát cách server/proxy xử lý path chứa **.** và **..** mà curl bình thường có thể rút gọn. Chỉ thử trên hệ thống có quyền kiểm tra; đây là công cụ chẩn đoán, không phải cách vượt qua chính sách server.
+Some HTTP clients/tools normalize dot segments automatically before sending. In curl, the **--path-as-is** option can be used when observing how a server/proxy handles paths containing **.** and **..** that curl would normally collapse. Test only on systems you are authorized to test; this is a diagnostic tool, not a way to bypass server policies.
 
-### 19.5. Log theo từng hop
+### 19.5. Logging per hop
 
-Một bảng trace mẫu, đã loại dữ liệu nhạy cảm:
+A sample trace table, with sensitive data removed:
 
-| Hop | Method | URL request | Status | Raw Location | URL sau resolve |
+| Hop | Method | Request URL | Status | Raw Location | Resolved URL |
 |---|---|---|---|---|---|
 | 1 | GET | https://example.com/old | 301 | **/docs/** | https://example.com/docs/ |
 | 2 | GET | https://example.com/docs/ | 302 | **next** | https://example.com/docs/next |
 | 3 | GET | https://example.com/docs/next | 200 | — | — |
 
-Nên log thời gian, request ID/correlation ID, upstream status và response headers được phép ghi. **Không ghi Authorization, Cookie, token hoặc full query bí mật** vào log không được kiểm soát.
+Log timestamps, request/correlation IDs, upstream status, and permitted response headers. **Do not log Authorization, Cookie, tokens, or full sensitive queries** into uncontrolled logs.
 
-## 20. Bảng chẩn đoán các lỗi Location tương đối
+## 20. Diagnostic Table for Relative Location Errors
 
-| Triệu chứng | Giả thuyết cần xem | Cách xác minh |
+| Symptom | Hypothesis to Check | How to Verify |
 |---|---|---|
-| Redirect đến sai thư mục | Dấu slash cuối của base khác dự kiến | So sánh **/docs** và **/docs/** trước khi resolve |
-| Location **next** cho đích không đúng | Đã nhầm relative-path với root-path | Kiểm tra base directory và URI resolution |
-| Location **/next** mất prefix **/v1** | Gateway rewrite path nhưng backend tạo root path nội bộ | Xem public path, upstream path và X-Forwarded-Prefix/config |
-| Location **?page=2** mất bộ lọc cũ | Query mới thay toàn bộ query cũ | Kiểm tra Location có đủ các tham số cần giữ không |
-| Location **//cdn...** đổi hostname | Nhầm network-path reference thành path thường | Resolve để xác định authority mới |
-| URL sau redirect giữ **#fragment** | HTTP 3xx fragment inheritance | Kiểm tra Location có fragment hay không |
-| Location **/new#** không giữ fragment | Fragment rỗng tường minh | Phân biệt thiếu dấu **#** với **#** cuối |
-| 404 sau redirect dù 302 hợp lệ | URL đích hoặc route không tồn tại | Gọi trực tiếp URI sau resolve, xem status và path |
-| Too many redirects | Loop do slash/scheme/prefix/proxy | Ghi status và Location từng hop |
-| POST thành GET ngoài ý định | Dùng 301/302/303 hoặc chính sách client khác dự kiến | So status và method thật của request mới |
-| POST body không phát lại được | Stream không replayable qua 307/308 | Kiểm tra body publisher/client behavior |
-| Redirect bị cache quá lâu | 301/308 và cache policy | Kiểm tra browser/CDN/proxy cache, Cache-Control |
-| Lỗi TLS sau redirect | Host/port/scheme đích khác | Kiểm tra chứng chỉ, DNS và kết nối của hop mới |
-| Lỗi CORS sau redirect | Origin đích và Fetch policy | Kiểm tra preflight, Origin, response headers |
-| Token bị lộ sang host khác | Copy Authorization/headers khi cross-origin | Kiểm tra logic follow redirect và credential policy |
-| Backend URL nội bộ xuất hiện | App xây Location từ upstream host | Kiểm tra public base URL và forwarded metadata tin cậy |
+| Redirects to wrong directory | Base trailing slash differs from expected | Compare **/docs** and **/docs/** before resolving |
+| Location **next** gives wrong target | Confused relative-path with root-path | Check base directory and URI resolution |
+| Location **/next** loses **/v1** prefix | Gateway rewrites path but backend emits internal root path | Inspect public path, upstream path, and X-Forwarded-Prefix/config |
+| Location **?page=2** loses old filters | New query replaces entire old query | Check whether Location includes all parameters to keep |
+| Location **//cdn...** switches hostname | Confused network-path reference with normal path | Resolve to determine new authority |
+| Post-redirect URL retains **#fragment** | HTTP 3xx fragment inheritance | Check whether Location has a fragment |
+| Location **/new#** does not keep fragment | Explicit empty fragment | Distinguish missing **#** from trailing **#** |
+| 404 after redirect despite valid 302 | Target URL or route does not exist | Call the resolved URI directly, check status and path |
+| Too many redirects | Loop due to slash/scheme/prefix/proxy | Log status and Location at each hop |
+| POST turns into GET unexpectedly | Used 301/302/303 or client policy differs from expectation | Compare status and actual method of the new request |
+| POST body fails to replay | Non-replayable stream over 307/308 | Check body publisher/client behavior |
+| Redirect cached too long | 301/308 and cache policy | Check browser/CDN/proxy cache and Cache-Control |
+| TLS error after redirect | Target host/port/scheme differs | Check certificate, DNS, and connection of the new hop |
+| CORS error after redirect | Target origin and Fetch policy | Check preflight, Origin, response headers |
+| Token leaked to another host | Copied Authorization/headers cross-origin | Inspect redirect-following logic and credential policy |
+| Internal backend URL appears | App constructs Location from upstream host | Check public base URL and trusted forwarded metadata |
 
-### Quy trình kiểm tra 8 bước
+### 8-step inspection checklist
 
-1. **Đọc status đầu tiên:** 301, 302, 303, 307, 308 hay không phải redirect như 304/201?
-2. **Lấy target URI public của chính request đó:** scheme, host, port, raw path/query, không lấy URI upstream làm base.
-3. **Đọc Location nguyên văn:** absolute URI, **//authority**, **/path**, **path**, **?query**, **#fragment** hay một trường hợp biên khác?
-4. **Resolve URI theo đúng thuật toán:** merge path, xử lý slash cuối/dot segments, giữ/thay query theo reference.
-5. **Áp fragment inheritance của HTTP 3xx** nếu Location không có fragment và URI reference ban đầu có fragment.
-6. **Kiểm tra chính sách:** scheme/host/port, credentials, CORS, body replay, SSRF, giới hạn redirect.
-7. **Theo từng hop nếu được phép:** ghi method, status, raw Location và resolved URL cho từng response.
-8. **Kiểm tra response cuối và cache:** không dừng ở việc URL trông đúng; kiểm tra headers/body, redirect loop và caching.
+1. **Read the status first:** is it 301, 302, 303, 307, 308, or a non-redirect like 304/201?
+2. **Take the public target URI of that exact request:** scheme, host, port, raw path/query—do not use the upstream URI as the base.
+3. **Read Location verbatim:** absolute URI, **//authority**, **/path**, **path**, **?query**, **#fragment**, or another edge case?
+4. **Resolve the URI using the proper algorithm:** merge paths, handle trailing slashes/dot segments, preserve/replace query per reference.
+5. **Apply HTTP 3xx fragment inheritance** if Location lacks a fragment and the original URI reference had one.
+6. **Check policies:** scheme/host/port, credentials, CORS, body replay, SSRF, redirect limit.
+7. **Follow hop by hop if permitted:** record method, status, raw Location, and resolved URL for each response.
+8. **Inspect the final response and cache:** do not stop just because the URL looks right; check headers/body, redirect loops, and caching.
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practice Exercises with Answers
 
-Các bài sau chủ yếu yêu cầu **tính URL đích** trước khi nghĩ đến request mới. Với những bài có status 3xx, giả sử client theo redirect khi được phép. Những domain ví dụ đều là tên minh họa.
+The following exercises primarily ask you to **compute the target URL** before thinking about the new request. For those with 3xx statuses, assume the client follows the redirect when permitted. Example domains are illustrative names.
 
-### Bài 1 — Location bắt đầu bằng /
+### Exercise 1 — Location starting with /
 
-Base URI là **https://docs.example.com/old/guide**. Server trả **Location: /new/guide**. URL đích là gì?
+The base URI is **https://docs.example.com/old/guide**. The server returns **Location: /new/guide**. What is the target URL?
 
-**Đáp án:** **https://docs.example.com/new/guide**. Dấu **/** đầu làm path bắt đầu từ root của cùng scheme/authority.
+**Answer:** **https://docs.example.com/new/guide**. The leading **/** starts the path from the root of the same scheme/authority.
 
-### Bài 2 — Location không có slash đầu
+### Exercise 2 — Location without a leading slash
 
-Base URI là **https://docs.example.com/old/guide**. Server trả **Location: new**. URL đích là gì?
+The base URI is **https://docs.example.com/old/guide**. The server returns **Location: new**. What is the target URL?
 
-**Đáp án:** **https://docs.example.com/old/new**. Reference **new** thay segment cuối **guide** trong path của base.
+**Answer:** **https://docs.example.com/old/new**. Reference **new** replaces the final segment **guide** in the base path.
 
-### Bài 3 — Dấu slash cuối của base
+### Exercise 3 — Base trailing slash
 
-So sánh hai trường hợp cùng **Location: next**:
+Compare two cases with the same **Location: next**:
 
 ~~~text
 A. https://example.com/docs
 B. https://example.com/docs/
 ~~~
 
-**Đáp án:** A → **https://example.com/next**. B → **https://example.com/docs/next**. Dấu slash cuối làm thay đổi thư mục base.
+**Answer:** A → **https://example.com/next**. B → **https://example.com/docs/next**. The trailing slash changes the base directory.
 
-### Bài 4 — Một cấp ..
+### Exercise 4 — One level of ..
 
-Base **https://example.com/a/b/c**, Location **../d**. URL đích?
+Base **https://example.com/a/b/c**, Location **../d**. Target URL?
 
-**Đáp án:** **https://example.com/a/d**. Merge **/a/b/../d**, sau đó loại dot segments.
+**Answer:** **https://example.com/a/d**. Merge **/a/b/../d**, then remove dot segments.
 
-### Bài 5 — Hai cấp ..
+### Exercise 5 — Two levels of ..
 
-Base **https://example.com/a/b/c**, Location **../../d**. URL đích?
+Base **https://example.com/a/b/c**, Location **../../d**. Target URL?
 
-**Đáp án:** **https://example.com/d**. Merge **/a/b/../../d**, rồi loại hai cấp logic **b** và **a**.
+**Answer:** **https://example.com/d**. Merge **/a/b/../../d**, then remove two logical levels **b** and **a**.
 
-### Bài 6 — Dấu chấm đơn
+### Exercise 6 — Single dot
 
-Base **https://example.com/a/b/c**, Location **.**. URL đích sau URI resolution?
+Base **https://example.com/a/b/c**, Location **.**. Target URL after URI resolution?
 
-**Đáp án:** **https://example.com/a/b/**. Reference **.** chỉ thư mục logic của base, path kết thúc bằng slash.
+**Answer:** **https://example.com/a/b/**. Reference **.** denotes the logical directory of the base, with the path ending in a slash.
 
-### Bài 7 — Dot segment không phải mọi dấu chấm
+### Exercise 7 — Dot segments are not every dot
 
-Base **https://example.com/docs/v1.2/guide.md**, Location **../intro.md**. Có được xóa đoạn **v1.2** chỉ vì nó chứa dấu chấm không?
+Base **https://example.com/docs/v1.2/guide.md**, Location **../intro.md**. Should the **v1.2** segment be deleted just because it contains a dot?
 
-**Đáp án:** **Không.** **v1.2** là một path segment bình thường. URL đích sau merge/dot-segment removal là **https://example.com/docs/intro.md** vì reference **..** đi lên một cấp, không phải vì dấu chấm trong v1.2.
+**Answer:** **No.** **v1.2** is a normal path segment. The target URL after merging/dot-segment removal is **https://example.com/docs/intro.md** because the **..** reference moves up one level, not because of the dot in v1.2.
 
-### Bài 8 — Tham chiếu network-path
+### Exercise 8 — Network-path reference
 
-Base **https://api.example.com/a**, Location **//cdn.example.net/files/42**. URL đích?
+Base **https://api.example.com/a**, Location **//cdn.example.net/files/42**. Target URL?
 
-**Đáp án:** **https://cdn.example.net/files/42**. Scheme HTTPS được kế thừa, còn authority/host đổi sang **cdn.example.net**.
+**Answer:** **https://cdn.example.net/files/42**. The HTTPS scheme is inherited, while the authority/host switches to **cdn.example.net**.
 
-### Bài 9 — Network-path có port
+### Exercise 9 — Network-path with port
 
-Base **https://api.example.com/a**, Location **//api.example.com:8443/b**. URL đích có cùng origin không?
+Base **https://api.example.com/a**, Location **//api.example.com:8443/b**. Does the target URL share the same origin?
 
-**Đáp án:** Đích là **https://api.example.com:8443/b**. **Không cùng origin** với base vì effective port đổi từ 443 sang 8443.
+**Answer:** Target is **https://api.example.com:8443/b**. **Not same-origin** with the base because the effective port changes from 443 to 8443.
 
-### Bài 10 — Query mới thay query cũ
+### Exercise 10 — New query replaces old query
 
-Base **https://api.example.com/books?tag=java&page=1**, Location **?page=2**. URL đích?
+Base **https://api.example.com/books?tag=java&page=1**, Location **?page=2**. Target URL?
 
-**Đáp án:** **https://api.example.com/books?page=2**. Query mới thay toàn query cũ; **tag=java** không được tự giữ.
+**Answer:** **https://api.example.com/books?page=2**. The new query replaces the entire old query; **tag=java** is not kept automatically.
 
-### Bài 11 — Query rỗng
+### Exercise 11 — Empty query
 
-Base **https://api.example.com/books?tag=java**, Location chỉ là **?**. Kết quả?
+Base **https://api.example.com/books?tag=java**, Location is just **?**. Result?
 
-**Đáp án:** **https://api.example.com/books?**. Query rỗng nhưng có mặt đã thay query cũ; không được mặc định giữ **tag=java**.
+**Answer:** **https://api.example.com/books?**. An empty yet present query replaced the old query; do not assume **tag=java** is kept.
 
-### Bài 12 — Chỉ có fragment
+### Exercise 12 — Fragment only
 
-Base **https://docs.example.com/guide?lang=vi**, Location **#examples**. URI sau resolution?
+Base **https://docs.example.com/guide?lang=vi**, Location **#examples**. Resolved URI?
 
-**Đáp án:** **https://docs.example.com/guide?lang=vi#examples**. Path/query giữ nguyên, fragment được đặt thành **examples**.
+**Answer:** **https://docs.example.com/guide?lang=vi#examples**. Path/query are preserved, and the fragment is set to **examples**.
 
-### Bài 13 — Kế thừa fragment khi Location không có #
+### Exercise 13 — Fragment inheritance when Location has no #
 
-Người dùng mở **https://docs.example.com/old#install**, server trả **301 Location: /new**. URL điều hướng ở user agent?
+The user opens **https://docs.example.com/old#install**, and the server returns **301 Location: /new**. What is the navigation URL on the user agent?
 
-**Đáp án:** **https://docs.example.com/new#install** theo fragment inheritance của HTTP 3xx. HTTP request mới không gửi **#install**.
+**Answer:** **https://docs.example.com/new#install** per HTTP 3xx fragment inheritance. The new HTTP request does not send **#install**.
 
-### Bài 14 — Fragment mới ghi đè
+### Exercise 14 — New fragment overrides
 
-Cùng URL gốc của Bài 13, nhưng server trả **Location: /new#overview**. URL điều hướng?
+Same original URL as Exercise 13, but the server returns **Location: /new#overview**. Navigation URL?
 
-**Đáp án:** **https://docs.example.com/new#overview**. Location có fragment tường minh, không kế thừa **#install**.
+**Answer:** **https://docs.example.com/new#overview**. Location has an explicit fragment, so **#install** is not inherited.
 
-### Bài 15 — Fragment rỗng
+### Exercise 15 — Empty fragment
 
-Cùng URL gốc **/old#install**, server trả **Location: /new#**. Có kế thừa **install** không?
+Same original URL **/old#install**, server returns **Location: /new#**. Is **install** inherited?
 
-**Đáp án:** **Không.** Location có fragment rỗng tường minh; khác với Location **/new** không có fragment.
+**Answer:** **No.** Location has an explicit empty fragment; unlike Location **/new** which has no fragment.
 
-### Bài 16 — Query và fragment cùng lúc
+### Exercise 16 — Query and fragment together
 
-Người dùng mở **https://example.com/search?q=java#results**. Server trả **302 Location: ?q=http**. URL điều hướng?
+The user opens **https://example.com/search?q=java#results**. The server returns **302 Location: ?q=http**. Navigation URL?
 
-**Đáp án:** **https://example.com/search?q=http#results**. Query mới thay query cũ; vì Location không chứa fragment, 3xx kế thừa **#results**.
+**Answer:** **https://example.com/search?q=http#results**. The new query replaces the old query; because Location contains no fragment, 3xx inherits **#results**.
 
-### Bài 17 — Fragment qua origin khác
+### Exercise 17 — Fragment across origins
 
-Người dùng mở **https://a.example/old#section**, server trả **Location: https://b.example/new**. Có thể mất fragment không?
+The user opens **https://a.example/old#section**, and the server returns **Location: https://b.example/new**. Can the fragment be dropped?
 
-**Đáp án:** Theo HTTP 3xx fragment inheritance, vì Location thiếu fragment, user agent xử lý như **https://b.example/new#section**. Cần chú ý fragment có thể được trang ở origin mới đọc bằng JavaScript.
+**Answer:** Under HTTP 3xx fragment inheritance, because Location lacks a fragment, the user agent treats it as **https://b.example/new#section**. Note that the fragment can be read on the new origin by JavaScript.
 
-### Bài 18 — Location có ký tự percent-encoded
+### Exercise 18 — Location with percent-encoded characters
 
-So sánh **Location: /files/a%2Fb** với **Location: /files/a/b**. Có thể tự coi chúng giống nhau không?
+Compare **Location: /files/a%2Fb** with **Location: /files/a/b**. Can they automatically be treated as identical?
 
-**Đáp án:** **Không.** Dấu **%2F** có thể biểu diễn slash như dữ liệu, còn slash thô phân tách segments. Router và proxy có thể xử lý chúng khác nhau.
+**Answer:** **No.** **%2F** can represent a slash as data, whereas raw slashes separate segments. Routers and proxies can process them differently.
 
-### Bài 19 — Dấu & là dữ liệu query
+### Exercise 19 — & as query data
 
-Server muốn Location chỉ một tham số **q** có giá trị **a&b** theo form-style query. Nên dùng **?q=a&b** hay **?q=a%26b**?
+A server wants Location to specify a single parameter **q** with value **a&b** in a form-style query. Should it use **?q=a&b** or **?q=a%26b**?
 
-**Đáp án:** **?q=a%26b**. **%26** giữ dấu ampersand như dữ liệu thay vì dấu phân cách cặp ở parser dùng **&**.
+**Answer:** **?q=a%26b**. **%26** preserves the ampersand as data rather than a pair separator in parsers using **&**.
 
-### Bài 20 — Method của 303
+### Exercise 20 — Method of 303
 
-Client gửi POST tới **/checkout**, nhận **303 Location: /orders/123**. Request theo redirect thường dùng method nào?
+The client sends POST to **/checkout**, receiving **303 Location: /orders/123**. Which method does the redirect-following request usually use?
 
-**Đáp án:** Thông thường **GET** để xem kết quả ở URI mới (hoặc HEAD trong tình huống phù hợp), thay vì phát lại POST. Đây là một phần của mô hình Post/Redirect/Get.
+**Answer:** Typically **GET** to view the result at the new URI (or HEAD in appropriate situations), instead of replaying POST. This is part of the Post/Redirect/Get pattern.
 
-### Bài 21 — Method của 307
+### Exercise 21 — Method of 307
 
-Client gửi PUT có body rồi nhận **307 Location: ../new-target**. Có được tự đổi PUT thành GET không?
+The client sends PUT with a body and receives **307 Location: ../new-target**. Can it automatically change PUT to GET?
 
-**Đáp án:** **Không.** 307 yêu cầu giữ method khi theo. Tuy nhiên client có thể không tự theo nếu không phát lại được body hoặc chính sách không cho phép.
+**Answer:** **No.** 307 requires preserving the method when followed. However, the client may decline to follow automatically if the body cannot be replayed or policy disallows it.
 
-### Bài 22 — 301 so với 308
+### Exercise 22 — 301 vs 308
 
-API muốn redirect lâu dài một POST và bảo đảm không đổi method. Status nào phù hợp hơn?
+An API wants to permanently redirect a POST and ensure the method does not change. Which status is more appropriate?
 
-**Đáp án:** **308 Permanent Redirect**; 301 có thể dẫn tới chuyển POST thành GET ở một số user agent vì hành vi tương thích lịch sử. Vẫn cần xử lý replay body và idempotency.
+**Answer:** **308 Permanent Redirect**; 301 can result in converting POST to GET in some user agents due to historical compatibility behavior. Body replay and idempotency still need to be handled.
 
-### Bài 23 — 201 Location khác redirect
+### Exercise 23 — 201 Location is not a redirect
 
-Server trả **201 Created** cùng **Location: /orders/123**. Client có phải coi đó là lệnh GET tới **/orders/123**?
+The server returns **201 Created** with **Location: /orders/123**. Should the client treat that as a command to GET **/orders/123**?
 
-**Đáp án:** **Không.** 201 cho biết tài nguyên đã được tạo, Location chỉ tài nguyên chính vừa tạo; client có thể quyết định GET riêng, không phải một redirect 3xx.
+**Answer:** **No.** 201 indicates a resource was created, and Location identifies the primary newly created resource; the client may decide to GET separately, not as a 3xx redirect.
 
-### Bài 24 — 304 Not Modified
+### Exercise 24 — 304 Not Modified
 
-Response có status **304 Not Modified**. Vì sao không thể cứ lấy Location rồi chuyển hướng?
+A response has status **304 Not Modified**. Why can't you just take Location and redirect?
 
-**Đáp án:** 304 thuộc cơ chế conditional request/cache validation, không phải redirect sang URI khác. Cần đọc status cụ thể thay vì gộp mọi 3xx.
+**Answer:** 304 belongs to conditional request/cache validation mechanisms, not redirecting to another URI. You must read the specific status instead of lumping all 3xx together.
 
-### Bài 25 — Hop mới phải dùng base nào?
+### Exercise 25 — Which base should the next hop use?
 
-Request đầu **https://example.com/old** nhận **Location: /docs/**. Request thứ hai **https://example.com/docs/** nhận **Location: next**. URI thứ ba là gì?
+The first request **https://example.com/old** receives **Location: /docs/**. The second request **https://example.com/docs/** receives **Location: next**. What is the third URI?
 
-**Đáp án:** **https://example.com/docs/next**. Location **next** được resolve theo URI của **request thứ hai**, không phải URL **/old** của request đầu.
+**Answer:** **https://example.com/docs/next**. Location **next** is resolved against the URI of the **second request**, not the **/old** URL of the first request.
 
-### Bài 26 — Public prefix và upstream
+### Exercise 26 — Public prefix and upstream
 
-Client gọi **https://api.example.com/v1/orders/42**, gateway gửi upstream **http://orders-service:8080/orders/42**. Backend trả **Location: /orders/43**. Client tính URI nào?
+The client calls **https://api.example.com/v1/orders/42**; the gateway sends upstream **http://orders-service:8080/orders/42**. The backend returns **Location: /orders/43**. What URI does the client compute?
 
-**Đáp án:** **https://api.example.com/orders/43**. URI đó có thể thiếu public prefix **/v1**, nhưng client không tự dùng tên service nội bộ để resolve. Cần sửa Location ở server/proxy.
+**Answer:** **https://api.example.com/orders/43**. That URI may lack the public prefix **/v1**, yet the client does not use the internal service name to resolve. Location must be fixed at the server/proxy.
 
-### Bài 27 — Open redirect qua //
+### Exercise 27 — Open redirect via //
 
-Ứng dụng chỉ cấm Location bắt đầu bằng **http://** hoặc **https://** nhưng cho phép **//untrusted.example.net/**. Vì sao chưa an toàn?
+An application only blocks Locations starting with **http://** or **https://**, but allows **//untrusted.example.net/**. Why is this still unsafe?
 
-**Đáp án:** **//untrusted.example.net/** là network-path reference; nó đổi hostname sau URI resolution dù không ghi scheme. Phải parse/resolve rồi kiểm tra origin/host thực.
+**Answer:** **//untrusted.example.net/** is a network-path reference; it changes the hostname after URI resolution even without stating a scheme. You must parse/resolve and then verify the actual origin/host.
 
-### Bài 28 — Không copy credentials qua origin mới
+### Exercise 28 — Do not copy credentials across new origins
 
-Request đầu có **Authorization: Bearer ...**. Server trả **302 Location: //other.example.net/next**. Có nên copy nguyên Authorization sang request mới không?
+The first request has **Authorization: Bearer ...**. The server returns **302 Location: //other.example.net/next**. Should Authorization be copied verbatim to the new request?
 
-**Đáp án:** **Không.** Redirect sang origin khác phải tuân chính sách credentials của client. Tự copy header nhạy cảm có thể làm lộ token.
+**Answer:** **No.** Redirects to another origin must obey the client's credentials policy. Blindly copying sensitive headers can leak tokens.
 
-### Bài 29 — Browser manual redirect
+### Exercise 29 — Browser manual redirect
 
-Code JavaScript dùng **fetch(..., {redirect:"manual"})**. Có được mặc định **response.headers.get("Location")** luôn trả giá trị không?
+JavaScript code uses **fetch(..., {redirect:"manual"})**. Can we assume **response.headers.get("Location")** always returns a value?
 
-**Đáp án:** **Không.** Trong browser, manual redirect có thể tạo **opaqueredirect**, khiến code không đọc được Location. Đây không phải hành vi giống hệt backend Java HttpClient với Redirect.NEVER.
+**Answer:** **No.** In browsers, manual redirects can produce an **opaqueredirect**, preventing code from reading Location. This does not behave identically to backend Java HttpClient with Redirect.NEVER.
 
-### Bài 30 — Trường hợp cache và vòng lặp
+### Exercise 30 — Cache and loop scenario
 
-Browser vẫn chuyển **/old → /new** dù server đã sửa, sau đó **/new → /old** và gặp vòng lặp. Cần kiểm tra gì?
+The browser still redirects **/old → /new** even though the server was fixed, then **/new → /old** and hits a loop. What needs to be checked?
 
-**Đáp án:** Truy vết cả chain và các response 301/308 có thể đã được cache ở browser/CDN/proxy; kiểm tra Location/status/cache headers của từng hop, URL sau resolution và cơ chế invalidation. Không chỉ xem response hiện tại của một endpoint.
+**Answer:** Trace the entire chain and any 301/308 responses that may have been cached by the browser/CDN/proxy; inspect Location/status/cache headers at each hop, resolved URLs, and invalidation mechanisms. Do not inspect only the current response of a single endpoint.
 
-## 22. Tổng kết
+## 22. Summary
 
 ~~~text
-HTTP request tới TARGET URI A
+HTTP request to TARGET URI A
             |
             v
 Response 301/302/303/307/308 + Location
             |
             v
-Phân loại Location:
+Classify Location:
   - Absolute URI          https://other.example/path
   - Network-path          //cdn.example/path
   - Root path             /new
@@ -1802,51 +1802,45 @@ Phân loại Location:
   - Fragment-only         #details
             |
             v
-Resolve theo URI của request ở HOP HIỆN TẠI:
+Resolve against the request URI at the CURRENT HOP:
   scheme / authority / path merge / dot segments / query
             |
             v
-Nếu Location thiếu fragment:
-  áp fragment inheritance của HTTP 3xx khi thích hợp
+If Location lacks a fragment:
+  apply HTTP 3xx fragment inheritance when appropriate
             |
             v
-Kiểm tra method/body, origin, scheme, port,
-credentials, cookies, cache, CORS và redirect policy
+Check method/body, origin, scheme, port,
+credentials, cookies, cache, CORS, and redirect policy
             |
             v
-HTTP request kế tiếp (nếu client chấp nhận theo)
+Next HTTP request (if client agrees to follow)
             |
             v
-Response mới -> tiếp tục redirect hoặc kết thúc
+New response -> continue redirecting or finish
 ~~~
 
-**Năm nguyên tắc quan trọng nhất:**
+**Five key principles:**
 
-1. **Location là URI reference**, không phải luôn là URL đầy đủ. Một ký tự **/**, **?** hay **#** đầu chuỗi có thể thay đổi cách giải ra URL đích.
-2. **Base URI là target URI của request vừa nhận response**, không phải URI của hop đầu tiên trong cả chain, và cũng không phải địa chỉ upstream nội bộ của reverse proxy.
-3. **Path resolution không phải phép nối chuỗi:** dấu slash cuối, **.**, **..**, authority, query rỗng và percent-encoding đều có quy tắc cụ thể.
-4. **URI resolution và HTTP redirect là hai bước liên quan nhưng không giống nhau:** status quyết định method mới, và 3xx còn có **fragment inheritance** khi Location không chứa fragment. 201 Location và 304 không phải lệnh redirect.
-5. **Chỉ theo URL đích nếu chính sách cho phép:** kiểm tra scheme, origin, port, credentials, body replay, cache, mạng nội bộ và giới hạn redirect. Một Location đúng cú pháp vẫn có thể nguy hiểm hoặc dẫn đến sai route.
+1. **Location is a URI reference**, not always a full URL. A leading **/**, **?**, or **#** character can alter how the target URL is resolved.
+2. **The base URI is the target URI of the request that just received the response**, not the URI of the first hop in the entire chain, and not the reverse proxy's internal upstream address.
+3. **Path resolution is not string concatenation:** trailing slashes, **.**, **..**, authority, empty queries, and percent-encoding all have specific rules.
+4. **URI resolution and HTTP redirects are two related but distinct steps:** status determines the new method, and 3xx also has **fragment inheritance** when Location contains no fragment. 201 Location and 304 are not redirect directives.
+5. **Follow the target URL only if policy permits:** inspect scheme, origin, port, credentials, body replay, cache, internal networks, and redirect limits. A syntactically valid Location can still be dangerous or lead to the wrong route.
 
-Hiểu chính xác hai dữ liệu **base URI + Location**, rồi đặt chúng trong đúng **status/method và bối cảnh HTTP**, là chìa khóa để phân tích redirect chain, giữ đúng resource target, tránh redirect loop và bảo vệ giao tiếp client-server.
+Accurately understanding the two inputs **base URI + Location**, and placing them in the right **status/method and HTTP context**, is the key to analyzing redirect chains, targeting the right resources, avoiding redirect loops, and protecting client-server communication.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): trường **Location**, ý nghĩa response 3xx, method changes, fragment inheritance và **201 Created**.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): mục 4 (URI reference) và mục 5 (reference resolution/dot segments).
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): caching của redirect response, cache key và freshness.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target và Host trong HTTP/1.1.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-header và target URI trong HTTP/2.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): scheme/host qua reverse proxy.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): parsing và resolution URL trong môi trường web.
-- [Fetch Standard](https://fetch.spec.whatwg.org/): chế độ và chính sách chuyển hướng trong browser fetch.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): **Location** field, meaning of 3xx responses, method changes, fragment inheritance, and **201 Created**.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): Section 4 (URI reference) and Section 5 (reference resolution/dot segments).
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): caching of redirect responses, cache keys, and freshness.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): request target and Host in HTTP/1.1.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113): pseudo-headers and target URI in HTTP/2.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239): scheme/host through reverse proxies.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): URL parsing and resolution in web environments.
+- [Fetch Standard](https://fetch.spec.whatwg.org/): redirect modes and policies in browser fetch.
 - [Java SE API — java.net.URI](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/URI.html): **resolve()**, **normalize()**, raw components.
 - [Java SE API — java.net.http.HttpClient](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html): **Redirect.NEVER/NORMAL/ALWAYS**.
-- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): tạo response với status và Location.
-- [curl manual](https://curl.se/docs/manpage.html): **--location**, **--max-redirs**, **--path-as-is** và **--verbose**.
-
-
-
-
-
-
+- [Spring Framework — ResponseEntity](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/ResponseEntity.html): creating responses with status and Location.
+- [curl manual](https://curl.se/docs/manpage.html): **--location**, **--max-redirs**, **--path-as-is**, and **--verbose**.

@@ -1,59 +1,59 @@
-# Phân biệt xử lý phản ứng với xử lý song song
+# Distinguishing Reactive Processing from Parallel Processing
 
-## 1. Vì sao hai khái niệm thường bị nhầm lẫn?
+## 1. Why Are the Two Concepts Often Confused?
 
-Trong chương **Công cụ xử lý** của module **DATA_PROCESSING**, một pipeline thường phải đọc dữ liệu, chuẩn hóa, lọc, biến đổi, gom nhóm, join, tổng hợp và lưu kết quả. Với Java Collections và Stream API, có thể dùng `parallelStream()` để chia phép tính cho nhiều luồng. Với các luồng sự kiện hoặc I/O bất đồng bộ, có thể dùng mô hình xử lý phản ứng (*reactive processing*) nhằm phối hợp dữ liệu đến theo thời gian và tốc độ tiêu thụ.
+In the **Processing Tools** chapter of the **DATA_PROCESSING** module, a pipeline typically reads data, normalizes, filters, transforms, groups, joins, aggregates, and persists results. With Java Collections and the Stream API, `parallelStream()` can split computation across multiple threads. For event streams or asynchronous I/O, *reactive processing* models can coordinate data arriving over time against consumption speed.
 
-Hai hướng giải quyết những vấn đề khác nhau:
+The two approaches solve different problems:
 
-- **Xử lý song song (parallel processing):** nhiều phần công việc được thực hiện **đồng thời** trên nhiều luồng, lõi CPU hoặc máy xử lý, chủ yếu để tăng thông lượng tính toán hoặc rút ngắn thời gian chạy.
-- **Xử lý phản ứng (reactive processing):** mô tả luồng dữ liệu như một chuỗi sự kiện/tín hiệu bất đồng bộ, với cơ chế gửi–nhận và thường có **điều tiết theo nhu cầu (backpressure)** để nguồn phát không áp đảo bên tiêu thụ.
+- **Parallel processing:** multiple parts of a workload execute **simultaneously** across multiple threads, CPU cores, or machines, primarily to increase computational throughput or shorten runtime.
+- **Reactive processing:** models data flow as a sequence of asynchronous events/signals, with send–receive mechanics and typically **demand-based throttling (backpressure)** so a fast producer does not overwhelm a consumer.
 
-**Reactive không đồng nghĩa với chạy nhiều luồng. Parallel không tự động có backpressure.** Một pipeline reactive có thể chạy hoàn toàn trên một luồng; một phép tính song song có thể đọc tập dữ liệu hữu hạn và chặn đến khi mọi nhánh hoàn tất. Hai kỹ thuật có thể kết hợp trong cùng hệ thống khi có lý do rõ ràng.
+**Reactive does not imply multi-threaded. Parallel does not automatically provide backpressure.** A reactive pipeline can run entirely on one thread; a parallel computation can read a bounded dataset and block until every branch finishes. The two techniques can be combined in the same system when there is a clear reason.
 
-Ví dụ:
+Examples:
 
-- Tổng hợp doanh thu 10 triệu giao dịch đã nằm trong bộ nhớ: cân nhắc xử lý song song để sử dụng CPU.
-- Tiêu thụ luồng sự kiện liên tục từ mạng và gửi sang dịch vụ ghi chậm hơn: cần quan tâm backpressure, giới hạn số yêu cầu đang xử lý và bảo vệ tài nguyên; reactive có thể phù hợp.
-- Vừa nhận sự kiện liên tục vừa giải mã/nén dữ liệu nặng: có thể dùng pipeline reactive để điều tiết dòng vào, rồi phân công một số phép biến đổi CPU cho executor song song với mức đồng thời giới hạn.
+- Aggregating revenue across 10 million transactions already in memory: consider parallel processing to utilize CPU cores.
+- Consuming a continuous network event stream and writing to a slower service: worry about backpressure, bounding in-flight requests, and protecting resources; reactive may fit well.
+- Receiving continuous events while performing heavy decryption/compression: use a reactive pipeline to regulate intake, then dispatch CPU-heavy transformations to a bounded parallel executor.
 
-## 2. So sánh theo mục tiêu và cơ chế
+## 2. Comparison by Goal and Mechanism
 
-| Khía cạnh | Xử lý phản ứng (reactive) | Xử lý song song (parallel) |
+| Aspect | Reactive Processing | Parallel Processing |
 | --- | --- | --- |
-| Câu hỏi chính | Dữ liệu được phát, yêu cầu, tiêu thụ và xử lý lỗi thế nào theo thời gian? | Công việc được chia thành các phần để thực hiện đồng thời ra sao? |
-| Đầu vào thường gặp | Luồng sự kiện hoặc dữ liệu bất đồng bộ, có thể không có điểm kết thúc tự nhiên | Tập phần tử hữu hạn hoặc công việc có thể phân chia |
-| Thành phần điển hình | Publisher, Subscriber, Subscription, Processor; toán tử trên stream | Task, worker, thread pool, phân hoạch, kết hợp kết quả |
-| Backpressure | Có trong giao thức Reactive Streams/`java.util.concurrent.Flow`, qua `request(n)` | Không được `parallelStream()` tự cung cấp như giao thức nhu cầu đầu cuối |
-| Số luồng | Có thể một luồng, nhiều luồng, hoặc thay đổi theo scheduler | Thường sử dụng nhiều luồng/worker để tạo tính đồng thời |
-| Tính bất đồng bộ | Là nét quan trọng của mô hình phát–nhận; API cụ thể có thể thực thi đồng bộ nếu không đổi scheduler | Không nhất thiết bất đồng bộ với caller; terminal operation của `parallelStream()` thường đợi kết quả |
-| Thứ tự | Phụ thuộc toán tử, nguồn và mức đồng thời; có thể cần toán tử giữ thứ tự | Phụ thuộc stream có thứ tự, loại terminal operation và cách phân chia |
-| Lỗi | Truyền qua tín hiệu lỗi hoặc stage bất đồng bộ; thường kết thúc subscription liên quan | Ngoại lệ từ tác vụ có thể khiến phép toán tổng thể thất bại; quản lý theo framework |
-| Rủi ro nổi bật | Buffer đầy, downstream chậm, callback blocking, thiếu tiêu thụ/cancel | Chia tác vụ quá nhỏ, contention, race condition, phép gộp không kết hợp được |
-| API Java tiêu biểu | `Flow.Publisher`, `Flow.Subscriber`, `SubmissionPublisher`; thư viện Reactor/RxJava | `Stream.parallel()`, `parallelStream()`, `ForkJoinPool`, `ExecutorService` |
-| Điểm mạnh | Luồng I/O liên tục, composition bất đồng bộ, điều tiết sức chịu tải | Phép biến đổi/tổng hợp CPU độc lập trên tập dữ liệu đủ lớn |
+| Core question | How are data items emitted, requested, consumed, and handled on error over time? | How is work partitioned into pieces to execute simultaneously? |
+| Typical input | Event streams or asynchronous data, potentially unbounded | Bounded collection of elements or divisible workload |
+| Typical components | Publisher, Subscriber, Subscription, Processor; stream operators | Tasks, workers, thread pools, partitioning, result combiners |
+| Backpressure | Built into Reactive Streams/`java.util.concurrent.Flow` via `request(n)` | Not provided by `parallelStream()` as an end-to-end demand protocol |
+| Thread count | Can be single-threaded, multi-threaded, or vary by scheduler | Typically uses multiple threads/workers for concurrency |
+| Asynchrony | Central to the emit–consume model; specific APIs may run synchronously if scheduler is unchanged | Not necessarily asynchronous to the caller; `parallelStream()` terminal operations usually block for results |
+| Ordering | Depends on operators, source, and concurrency; may require order-preserving operators | Depends on stream orderedness, terminal operation, and splitting |
+| Errors | Propagated as error signals or async stages; typically terminates the subscription | Task exceptions can fail the overall operation; managed by the framework |
+| Notable risks | Full buffers, slow downstream, blocking callbacks, missing consumption/cancellation | Over-splitting tasks, contention, race conditions, non-associative reductions |
+| Typical Java APIs | `Flow.Publisher`, `Flow.Subscriber`, `SubmissionPublisher`; Reactor/RxJava libraries | `Stream.parallel()`, `parallelStream()`, `ForkJoinPool`, `ExecutorService` |
+| Strengths | Continuous I/O streams, async composition, load throttling | Independent CPU transformations/aggregations on sufficiently large datasets |
 
-Bảng mô tả **mô hình**; hiệu quả thực tế phụ thuộc ứng dụng, nguồn dữ liệu, thư viện, scheduler, cách sử dụng thread và tài nguyên hệ thống. Ví dụ, lập trình reactive không bảo đảm mọi I/O đều không chặn; nếu callback gọi JDBC đồng bộ, luồng thực thi vẫn có thể bị chặn.
+The table describes **models**; real-world effectiveness depends on the application, data sources, libraries, schedulers, thread usage, and system resources. For instance, reactive programming does not guarantee all I/O is non-blocking; if a callback invokes synchronous JDBC, the execution thread will still block.
 
-## 3. Xử lý song song trong Java Stream API
+## 3. Parallel Processing in the Java Stream API
 
-### 3.1. Ý tưởng chia và gộp dữ liệu
+### 3.1. The Split-and-Combine Idea
 
-Một phép tổng hợp song song có thể chia collection thành các phần, tính kết quả riêng và kết hợp kết quả lại:
+A parallel aggregation can split a collection into parts, compute partial results, and combine them:
 
 ```mermaid
 flowchart LR
-    A["Collection đầu vào"] --> B["Phân chia phần tử"]
-    B --> C1["Worker 1: lọc, biến đổi"]
-    B --> C2["Worker 2: lọc, biến đổi"]
-    B --> C3["Worker 3: lọc, biến đổi"]
+    A["Input Collection"] --> B["Split elements"]
+    B --> C1["Worker 1: filter, transform"]
+    B --> C2["Worker 2: filter, transform"]
+    B --> C3["Worker 3: filter, transform"]
     C1 --> D["Collector / Reduction"]
     C2 --> D
     C3 --> D
-    D --> E["Kết quả tổng hợp"]
+    D --> E["Aggregated Result"]
 ```
 
-Với Java Stream API, `parallelStream()` tạo một stream ở chế độ song song; các thao tác trung gian như `filter` và `map` vẫn mô tả pipeline, còn terminal operation như `collect` thực sự kích hoạt xử lý. Java có thể sử dụng nhiều worker để xử lý các phần tử, thường thông qua cơ chế fork/join.
+In the Java Stream API, `parallelStream()` creates a stream in parallel mode; intermediate operations like `filter` and `map` describe the pipeline, while a terminal operation like `collect` triggers execution. Java may employ multiple workers to process elements, usually via fork/join.
 
 ```java
 import java.util.List;
@@ -89,26 +89,26 @@ public class ParallelSalesSummary {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 {FOOD=30, TECH=8}
 ```
 
-Lưu ý cách ví dụ hoạt động:
+Notes on how the example works:
 
-1. `parallelStream()` cho phép chia tác vụ xử lý các phần tử của `sales`.
-2. `filter` loại doanh thu không hợp lệ theo quy tắc minh họa `amount > 0`; `map` chuẩn hóa nhóm sản phẩm.
-3. `Collectors.groupingBy(..., summingLong(...))` hỗ trợ cách tích lũy và kết hợp kết quả hợp lệ khi collect song song. Không cần tự cập nhật một `HashMap` dùng chung từ nhiều luồng.
-4. `TreeMap` chỉ giúp **in kết quả ổn định theo thứ tự khóa**; `Map` từ `groupingBy` không bảo đảm thứ tự lặp như vậy.
-5. `collect` trả kết quả sau khi phép xử lý hoàn tất. Đối với collection rất nhỏ như ví dụ, chạy song song thường không nhanh hơn tuần tự vì chi phí chia và phối hợp.
+1. `parallelStream()` allows splitting processing across elements of `sales`.
+2. `filter` removes invalid revenue under the illustrative rule `amount > 0`; `map` normalizes product categories.
+3. `Collectors.groupingBy(..., summingLong(...))` supports valid accumulation and combining during parallel collection. No manual multi-threaded updates to a shared `HashMap` are needed.
+4. `TreeMap` is only for **printing output deterministically in key order**; the `Map` returned by `groupingBy` does not guarantee that iteration order.
+5. `collect` returns once processing finishes. For tiny collections like this example, parallel execution is usually no faster than sequential due to splitting and coordination overhead.
 
-**Điều kiện để song song hóa an toàn:** phép xử lý phần tử nên không có trạng thái mutable dùng chung (*stateless*), không phụ thuộc thứ tự thực thi, và phép gộp/reduce phải có tính kết hợp phù hợp. Ví dụ cộng các `long` thường dễ chia–gộp; phép trừ tuần tự hoặc logic cập nhật biến trạng thái toàn cục thường không phù hợp. Cộng `long` vẫn có thể tràn số nếu miền dữ liệu quá lớn, nên nghiệp vụ cần kiểm soát kích thước và kiểu số.
+**Conditions for safe parallelization:** element operations should have no shared mutable state (*stateless*), should not depend on execution order, and the combine/reduce operation must be properly associative. For example, summing `long` values splits and merges cleanly; sequential subtraction or mutating global state does not. `long` addition can still overflow if data values are large enough, so business logic must control bounds and numeric types.
 
-### 3.2. Chống mẫu: sửa shared state trong `forEach`
+### 3.2. Anti-Pattern: Mutating Shared State in `forEach`
 
 ```java
-// KHÔNG AN TOÀN: HashMap không bảo đảm cập nhật đồng thời.
+// UNSAFE: HashMap does not support concurrent updates.
 Map<String, Long> totals = new java.util.HashMap<>();
 
 sales.parallelStream().forEach(sale ->
@@ -116,20 +116,20 @@ sales.parallelStream().forEach(sale ->
 );
 ```
 
-Nhiều worker có thể sửa `HashMap` cùng lúc, dẫn tới race condition và kết quả sai. Thay bằng collector thích hợp, hoặc một cấu trúc đồng thời với chiến lược gộp đúng khi thực sự cần cập nhật chung. `synchronized` toàn bộ thân `forEach` có thể làm mất phần lớn lợi ích chạy song song.
+Multiple workers can modify `HashMap` simultaneously, causing race conditions and corrupted results. Replace with an appropriate collector, or a concurrent structure with a proper merge strategy when shared updates are truly necessary. Wrapping the entire `forEach` body in `synchronized` usually negates most benefits of parallel execution.
 
-Tương tự, các thao tác blocking I/O lâu dài trong `parallelStream` có thể chiếm worker và làm chậm những công việc khác. Xử lý song song trên Stream API phát huy hiệu quả rõ nhất khi mỗi phần có đủ khối lượng tính toán, độc lập và không phải đợi dịch vụ ngoài.
+Similarly, long-running blocking I/O inside `parallelStream` can occupy worker threads and starve other tasks. Parallelism in the Stream API shines when each item involves substantial independent CPU work without waiting on external services.
 
-## 4. Xử lý phản ứng: dòng tín hiệu và nhu cầu tiêu thụ
+## 4. Reactive Processing: Signal Streams and Consumer Demand
 
-### 4.1. Mô hình Publisher–Subscriber
+### 4.1. The Publisher–Subscriber Model
 
-Trong Java 9+, `java.util.concurrent.Flow` định nghĩa bốn giao diện chính:
+In Java 9+, `java.util.concurrent.Flow` defines four core interfaces:
 
-- `Publisher<T>`: nguồn dữ liệu cho phép subscriber đăng ký.
-- `Subscriber<T>`: nhận lần lượt `onSubscribe`, các lần `onNext`, và cuối cùng là `onComplete` hoặc `onError` theo giao thức hợp lệ.
-- `Subscription`: quan hệ giữa publisher và subscriber; subscriber gọi `request(n)` để thông báo số phần tử muốn nhận thêm, hoặc `cancel()` để ngừng nhận.
-- `Processor<T, R>`: vừa là subscriber nhận `T`, vừa là publisher phát `R`, có thể dùng để xây dựng các công đoạn biến đổi.
+- `Publisher<T>`: data source allowing subscribers to register.
+- `Subscriber<T>`: receives `onSubscribe`, zero or more `onNext` calls, and finally `onComplete` or `onError` per the protocol.
+- `Subscription`: link between a publisher and subscriber; the subscriber calls `request(n)` to signal how many more elements it is ready to receive, or `cancel()` to stop receiving.
+- `Processor<T, R>`: acts as both a subscriber receiving `T` and a publisher emitting `R`, used to build transformation stages.
 
 ```mermaid
 sequenceDiagram
@@ -145,13 +145,13 @@ sequenceDiagram
     P->>S: onComplete()
 ```
 
-Số `request(n)` là **nhu cầu chưa được đáp ứng**. Subscriber yêu cầu thêm khi sẵn sàng. Publisher tuân thủ giao thức không phát `onNext` vượt quá nhu cầu đã cấp cho một subscription. Điều này giúp xây dựng các luồng điều tiết dữ liệu, nhưng việc chống quá tải thực tế còn phụ thuộc nguồn phát có thể làm chậm hay không, độ lớn buffer, chính sách khi hàng đợi đầy và các công đoạn trung gian.
+The `request(n)` count represents **unfulfilled demand**. Subscribers request more when ready. Compliant publishers will not emit more `onNext` signals than total granted demand for a subscription. This helps build throttled flows, though actual overload protection also depends on whether the upstream source can slow down, buffer sizes, queue-full policies, and intermediate stages.
 
-**Reactive không bắt buộc chạy song song:** một publisher có thể gọi các tín hiệu tuần tự trên một luồng. Chỉ khi chọn scheduler/executor và toán tử phù hợp mới có khả năng phân phối công đoạn trên nhiều luồng.
+**Reactive does not require parallel execution:** a publisher can emit signals sequentially on a single thread. Only when choosing appropriate schedulers/executors and operators can stages be distributed across multiple threads.
 
-### 4.2. Ví dụ Java 17 với `SubmissionPublisher`
+### 4.2. Java 17 Example with `SubmissionPublisher`
 
-Ví dụ độc lập dưới đây dùng `SubmissionPublisher` làm nguồn sự kiện, một subscriber tổng hợp những giá trị dương. Subscriber cấp **một đơn vị nhu cầu mỗi lần**, rồi xin phần tử kế tiếp sau khi xử lý xong.
+The standalone example below uses `SubmissionPublisher` as an event source and a subscriber that sums positive values. The subscriber grants **one unit of demand at a time**, requesting the next element only after finishing the current one.
 
 ```java
 import java.util.List;
@@ -188,7 +188,7 @@ public class ReactiveDemandDemo {
                         if (event.amount() > 0) {
                             sum += event.amount();
                         }
-                        // Xin thêm phần tử sau khi xử lý phần tử hiện tại.
+                        // Request another item after processing the current one.
                         subscription.request(1);
                     }
 
@@ -212,7 +212,7 @@ public class ReactiveDemandDemo {
                         new Event(4, 15))) {
                     publisher.submit(event);
                 }
-            } // close() phát tín hiệu kết thúc nguồn.
+            } // close() emits the source completion signal.
 
             if (!finished.await(5, TimeUnit.SECONDS)) {
                 throw new IllegalStateException("Subscriber did not finish");
@@ -227,68 +227,68 @@ public class ReactiveDemandDemo {
 }
 ```
 
-Kết quả khi chạy thành công:
+Output when successful:
 
 ```text
 Total = 45
 ```
 
-Ý nghĩa của ví dụ:
+Meaning of the example:
 
-- `publisher.subscribe(...)` tạo liên kết nguồn–bên tiêu thụ; `onSubscribe` nhận `Subscription`.
-- `request(1)` giới hạn số tín hiệu `onNext` subscriber đã cho phép nhận trước khi cấp thêm nhu cầu. Đây là backpressure ở cấp giao thức.
-- `SubmissionPublisher` có vùng đệm nội bộ. `submit` **có thể chặn luồng phát** khi buffer dành cho subscriber bị đầy, nên không được xem `submit` là I/O không blocking tuyệt đối.
-- `close()` đóng nguồn và gửi tín hiệu hoàn tất đến subscriber; `CountDownLatch` giữ `main` sống đến khi subscriber nhận tín hiệu kết thúc trong ví dụ.
-- `SubmissionPublisher` hữu ích để học `Flow`, nhưng bản thân nó **không cung cấp sẵn bộ toán tử `map`, `filter`, `flatMap`, `groupBy`** giống Stream API. Muốn có pipeline reactive phong phú, cần tự viết `Processor` thích hợp hoặc dùng thư viện như Project Reactor hay RxJava.
+- `publisher.subscribe(...)` links source and consumer; `onSubscribe` receives the `Subscription`.
+- `request(1)` caps the `onNext` signals the subscriber allows before granting more demand. This is protocol-level backpressure.
+- `SubmissionPublisher` maintains an internal buffer. `submit` **can block the publishing thread** when the subscriber's buffer fills up, so `submit` must not be assumed to be strictly non-blocking I/O.
+- `close()` closes the source and signals completion to the subscriber; `CountDownLatch` keeps `main` alive until the subscriber receives the terminal signal.
+- `SubmissionPublisher` is useful for learning `Flow`, but by itself **does not provide operators like `map`, `filter`, `flatMap`, `groupBy`** as in the Stream API. Building rich reactive pipelines requires writing custom `Processor`s or using libraries like Project Reactor or RxJava.
 
-Một hệ thống thật cần thêm cơ chế phân loại lỗi từ subscriber, hủy công việc, đóng tài nguyên nguồn và đo độ đầy hàng đợi. Nếu nguồn đầu vào là broker không thể dừng ngay, chính sách buffer, retry, dead-letter và giới hạn nhận tiếp phải được thiết kế ở biên tích hợp.
+A production system also needs subscriber error classification, cancellation, source resource cleanup, and queue occupancy metrics. If the input source is a broker that cannot pause immediately, buffering, retry, dead-letter, and intake limit policies must be designed at the integration boundary.
 
-## 5. Có backpressure chưa chắc đã không blocking
+## 5. Having Backpressure Does Not Guarantee Non-Blocking
 
-Dễ có ba hiểu nhầm:
+Three common misconceptions:
 
-1. **Dùng `Flow` hoặc `Flux` thì mọi thao tác đều non-blocking.** Sai: nếu `onNext` gọi `Thread.sleep`, JDBC đồng bộ hoặc HTTP client đồng bộ, luồng chạy callback vẫn bị chặn. Cần dùng I/O client thực sự bất đồng bộ hoặc tách blocking I/O sang executor phù hợp có giới hạn.
-2. **Có `request(n)` thì bộ nhớ sẽ không bao giờ tăng.** Sai: operator có thể buffer/prefetch; nguồn có thể tạo dữ liệu nhanh hơn trước khi gửi; adapter hoặc broker có vùng đệm riêng. Phải đo hàng đợi, giới hạn số phần tử trong bộ nhớ và xác định chính sách khi quá tải.
-3. **Tăng số worker sẽ tự giải quyết downstream chậm.** Sai: nếu cơ sở dữ liệu chỉ ghi được một thông lượng nhất định, thêm worker có thể làm connection bão hòa, tăng độ trễ và tỉ lệ timeout.
+1. **Using `Flow` or `Flux` makes every operation non-blocking.** False: if `onNext` calls `Thread.sleep`, synchronous JDBC, or a blocking HTTP client, the callback thread still blocks. Use truly asynchronous I/O clients or isolate blocking I/O onto a dedicated bounded executor.
+2. **Having `request(n)` means memory will never grow.** False: operators may buffer/prefetch; sources may generate items faster before dispatching; adapters or brokers have separate buffers. Measure queue depth, bound in-memory items, and define overload policies.
+3. **Adding more workers automatically fixes a slow downstream.** False: if a database can only sustain a fixed write throughput, adding workers can saturate connections, increase latency, and spike timeouts.
 
-Phân biệt rõ ba thứ:
+Distinguish three concepts clearly:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Concurrency** (mức đồng thời) | Có nhiều việc đang được thực hiện hoặc chờ tiến triển | Có 16 yêu cầu HTTP đang chờ phản hồi |
-| **Parallelism** (song song thực thi) | Nhiều phần công việc thực sự chạy cùng lúc | 4 lõi CPU tính tổng trên các phân vùng |
-| **Backpressure** | Bên tiêu thụ báo khả năng/nhu cầu nhận tiếp để nguồn phát điều tiết | `Subscription.request(1)` rồi nhận phần tử kế tiếp |
+| **Concurrency** | Multiple tasks are in progress or awaiting progress | 16 HTTP requests awaiting responses |
+| **Parallelism** | Multiple pieces of work genuinely execute at the same instant | 4 CPU cores computing sums across partitions |
+| **Backpressure** | Consumer signals intake capacity/demand so producer throttles | `Subscription.request(1)` then receiving the next item |
 
-Một chương trình có thể concurrent mà không chạy parallel, và có thể chạy parallel mà không có cơ chế backpressure đầu cuối.
+A program can be concurrent without executing in parallel, and can run in parallel without an end-to-end backpressure mechanism.
 
-## 6. Đặt hai mô hình vào cùng một pipeline dữ liệu
+## 6. Placing Both Models in the Same Data Pipeline
 
-Giả sử cần xử lý dòng sự kiện giao dịch:
+Suppose we need to process a transaction event stream:
 
 ```mermaid
 flowchart LR
-    A["Nguồn sự kiện liên tục"] --> B["Giới hạn nhu cầu / buffer"]
-    B --> C["Chuẩn hóa, kiểm tra, lọc"]
-    C --> D["Join bất đồng bộ với dữ liệu tham chiếu"]
-    D --> E["Tổng hợp theo cửa sổ / khóa"]
-    E --> F["Ghi xuống hệ thống đích"]
-    G["Nhóm CPU worker có giới hạn"] -. "Chỉ cho đoạn CPU nặng" .-> C
-    H["Giới hạn số yêu cầu I/O"] -. "Bảo vệ dịch vụ đích" .-> D
+    A["Continuous event source"] --> B["Demand limit / buffer"]
+    B --> C["Normalize, validate, filter"]
+    C --> D["Async join with reference data"]
+    D --> E["Aggregate by window / key"]
+    E --> F["Write to target system"]
+    G["Bounded CPU worker pool"] -. "Only for CPU-heavy stages" .-> C
+    H["I/O request limit"] -. "Protect target service" .-> D
 ```
 
-Bước đọc và ghi phản ứng theo tốc độ nguồn và downstream; các phép biến đổi CPU có thể được thực hiện song song **nếu đủ nặng và độc lập**. Cần quy định cụ thể:
+Reading and writing adapt reactively to source and downstream speeds; CPU transformations can execute in parallel **if sufficiently heavy and independent**. Explicitly specify:
 
-- Khi nào bắt đầu công đoạn tiếp theo: nhận phần tử, đủ điều kiện lọc, hoàn thành đọc dữ liệu tham chiếu, hay đóng cửa sổ tổng hợp.
-- Mức đồng thời tối đa của join/I/O và công đoạn CPU, cùng chính sách hàng đợi.
-- Đơn vị trạng thái: mỗi sự kiện, mỗi khóa, mỗi partition hay mỗi cửa sổ thời gian.
-- Thứ tự bắt buộc: theo toàn dòng, theo từng khóa hay không yêu cầu thứ tự.
-- Quy tắc xử lý lỗi, retry, trùng lặp và checkpoint.
+- When the next stage begins: on item receipt, after passing filters, on reference lookup completion, or on window close.
+- Maximum concurrency for join/I/O and CPU stages, plus queue policies.
+- State unit: per event, per key, per partition, or per time window.
+- Required ordering: global stream order, per-key order, or unordered.
+- Error handling, retry, duplicate, and checkpoint rules.
 
-Đối với xử lý batch hữu hạn, một `parallelStream` cộng các giá trị có thể là giải pháp dễ hiểu nhất. Đối với luồng streaming không có điểm kết thúc, `collectList()` toàn bộ stream thường làm tăng bộ nhớ hoặc không bao giờ hoàn thành; nên dùng cửa sổ theo số lượng/thời gian hoặc công đoạn gộp có trạng thái và giới hạn.
+For bounded batch processing, a `parallelStream` summing values can be the clearest solution. For an unbounded stream, calling `collectList()` on the whole stream will either grow memory without bound or never complete; use count/time windows or bounded stateful aggregation stages instead.
 
-### 6.1. Khi có thư viện Reactive Streams
+### 6.1. With a Reactive Streams Library
 
-Các thư viện như Project Reactor cung cấp những toán tử diễn đạt pipeline ở mức cao. Ví dụ dưới đây **minh họa ý tưởng, không phải chương trình Java độc lập**; giả định có dependency Reactor, kiểu `Event`, `Receipt` và hàm `saveAsync(Event)` trả về `Mono<Receipt>` từ client I/O bất đồng bộ:
+Libraries like Project Reactor provide high-level pipeline operators. The snippet below **illustrates the concept, not a standalone Java program**; it assumes Reactor dependencies, `Event` and `Receipt` types, and `saveAsync(Event)` returning `Mono<Receipt>` via an async I/O client:
 
 ```java
 Flux<Receipt> receipts =
@@ -298,82 +298,81 @@ Flux<Receipt> receipts =
         .flatMap(event -> saveAsync(event), 8);
 ```
 
-`flatMap(..., 8)` chỉ cho phép tối đa một số luồng xử lý nội bộ/tác vụ inner publisher đang hoạt động đồng thời theo tham số concurrency; thứ tự kết quả có thể khác thứ tự đầu vào. Các toán tử trên định nghĩa pipeline; việc thực thi bắt đầu khi có subscription.
+`flatMap(..., 8)` allows at most the specified concurrency of active inner publishers; output order may differ from input order. These operators define the pipeline; execution starts upon subscription.
 
-Nếu cần giữ thứ tự xuất kết quả, cân nhắc `concatMap` hoặc các toán tử giữ thứ tự phù hợp, nhưng điều đó có thể giảm mức đồng thời. Nếu cần chạy phép chuẩn hóa **CPU nặng** trên nhiều worker, phải cấu hình scheduler/toán tử tương ứng; chỉ có `Flux` và `flatMap` không chứng minh rằng `normalize` đã được phân phối song song.
+If output order must be preserved, consider `concatMap` or order-preserving operators, though this may reduce concurrency. If **CPU-heavy** normalization must run across multiple workers, configure appropriate schedulers/operators; simply having `Flux` and `flatMap` does not prove `normalize` is distributed in parallel.
 
-Thực tế các thư viện có thể đặt prefetch, scheduler và chiến lược tràn buffer khác nhau; cần xem hợp đồng phiên bản sử dụng thay vì suy ra từ tên “reactive”.
+In practice, libraries differ in prefetch defaults, schedulers, and buffer overflow strategies; check the contract of the exact library version rather than guessing from the word "reactive".
 
-### 6.2. Cửa sổ và trạng thái không do parallelism tự giải quyết
+### 6.2. Windows and State Are Not Solved by Parallelism Alone
 
-Ví dụ tổng hợp số sự kiện theo `customerId` mỗi 5 phút đòi hỏi:
+For example, counting events per `customerId` every 5 minutes requires:
 
-- quy tắc thời gian: processing time hay event time;
-- định nghĩa cửa sổ, cách xử lý sự kiện đến muộn;
-- key và nơi lưu trạng thái tạm;
-- điểm chốt để xuất kết quả;
-- retry/checkpoint để không mất hoặc tính lặp dữ liệu.
+- time semantics: processing time vs. event time;
+- window definitions and late-event handling;
+- keys and temporary state storage location;
+- finalization points for emitting outputs;
+- retries/checkpoints to avoid losing or double-counting data.
 
-Có thể xử lý nhiều khóa song song hoặc xây dựng luồng reactive để nhận sự kiện, nhưng **cả hai đặc tính đó không tự cung cấp windowing, checkpoint, exactly-once hay quản lý trạng thái phân tán**. Những yêu cầu này cần thiết kế riêng hoặc dùng hệ thống stream processing chuyên dụng.
+Multiple keys can be processed in parallel or events received via a reactive stream, but **neither characteristic automatically provides windowing, checkpoints, exactly-once, or distributed state management**. Those requirements need explicit design or a dedicated stream processing system.
 
-## 7. Chọn giải pháp theo loại công việc
+## 7. Choosing a Solution by Workload Type
 
-| Tình huống | Khởi điểm nên cân nhắc | Lý do |
+| Scenario | Starting Consideration | Reason |
 | --- | --- | --- |
-| Chuẩn hóa 2 triệu bản ghi đã đọc vào bộ nhớ, mỗi bản ghi dùng nhiều CPU | Java Stream song song hoặc pool tính toán có giới hạn | Có thể chia dữ liệu hữu hạn và gộp kết quả |
-| Đọc luồng sự kiện mạng liên tục, downstream xử lý thay đổi tốc độ | Mô hình reactive/backpressure, kết hợp cơ chế nhận dữ liệu của broker | Điều tiết nguồn và giới hạn buffer/tác vụ đang xử lý |
-| Gọi dịch vụ HTTP bất đồng bộ cho từng bản ghi | Reactive hoặc `CompletableFuture` với giới hạn concurrency | Tránh chặn một luồng cho mỗi lời gọi nếu client thực sự bất đồng bộ |
-| 1.000 bản ghi, công đoạn `map` chỉ `trim` chuỗi nhỏ | Stream tuần tự | Chi phí điều phối song song có thể lớn hơn lợi ích |
-| Lưu vào DB dùng JDBC đồng bộ | Executor/worker dành cho blocking I/O, pool/connection giới hạn | Reactive wrapper đơn thuần không làm JDBC non-blocking |
-| Tính toán theo nhiều partition ở nhiều máy | Hệ thống xử lý phân tán và cơ chế điều phối, kết hợp backpressure nếu cần | `parallelStream()` chỉ chạy trong JVM hiện tại |
-| Cần thứ tự tuyệt đối cho mỗi tài khoản | Xử lý tuần tự theo khóa hoặc partition với đồng thời giữa các khóa | Tránh đảo thứ tự cập nhật trạng thái cùng khóa |
+| Normalize 2M records already in memory, CPU-heavy per record | Parallel Java Stream or bounded compute pool | Bounded dataset can be split and results merged |
+| Read continuous network events, downstream speed varies | Reactive/backpressure model combined with broker intake control | Throttles source and bounds buffers/in-flight work |
+| Call async HTTP service per record | Reactive or `CompletableFuture` with concurrency limit | Avoids blocking one thread per call if client is genuinely async |
+| 1,000 records, `map` only trims short strings | Sequential Stream | Parallel coordination cost likely exceeds benefit |
+| Write to DB via synchronous JDBC | Executor/workers for blocking I/O, bounded connection pool | A reactive wrapper alone does not make JDBC non-blocking |
+| Compute across partitions on multiple machines | Distributed processing engine with coordination and backpressure as needed | `parallelStream()` only runs inside the current JVM |
+| Strict per-account ordering required | Sequential processing per key or partitioned with cross-key concurrency | Prevents reordering state updates for the same key |
 
-Không có ngưỡng kích thước đầu vào cố định nào bảo đảm song song luôn nhanh hơn. Phải đo thời gian xử lý với dữ liệu thật, số lõi CPU, kích thước collection, chi phí tạo task, contention và tải đồng thời từ các dịch vụ khác.
+No fixed input size threshold guarantees parallel is always faster. Benchmark runtime with real data, core counts, collection sizes, task overhead, contention, and concurrent load from other services.
 
-## 8. Điều gì xảy ra khi lỗi hoặc một nhánh xử lý chậm?
+## 8. What Happens on Errors or Slow Branches?
 
-### Lỗi với `parallelStream`
+### Errors in `parallelStream`
 
-Một ngoại lệ phát sinh trong phép `map` hoặc `collect` có thể khiến terminal operation thất bại. Đừng đặt tác dụng phụ không thể đảo ngược vào `forEach` rồi giả định ngoại lệ sẽ tự “rollback” những phần tử đã xử lý thành công. Với thao tác ghi dữ liệu, cần idempotency key, cơ chế giao dịch phù hợp và xử lý kết quả từng phần.
+An exception thrown during `map` or `collect` can fail the terminal operation. Never place irreversible side effects inside `forEach` assuming an exception will automatically "roll back" already-processed elements. For data writes, design idempotency keys, appropriate transactions, and partial-outcome handling.
 
-### Lỗi với reactive stream
+### Errors in Reactive Streams
 
-Theo giao thức `Flow`, `onError` là tín hiệu kết thúc subscription; `onComplete` là tín hiệu kết thúc bình thường. Một luồng có `onError` thường không tiếp tục phát `onNext` trên cùng subscription. Thư viện reactive có thể cung cấp retry, fallback, skip hoặc tiếp tục ở mức toán tử, nhưng phải định nghĩa chính xác lỗi nào được bỏ qua và trạng thái nào cần khôi phục.
+Per the `Flow` protocol, `onError` terminates the subscription; `onComplete` signals normal completion. A stream that emits `onError` normally will not emit further `onNext` signals on the same subscription. Reactive libraries offer operator-level retry, fallback, skip, or resume, but you must specify which errors are bypassed and what state must be restored.
 
-Một tác vụ `flatMap` bất đồng bộ đã được khởi chạy có thể có tác dụng phụ kể cả khi downstream hủy subscription. Cancellation không bảo đảm dịch vụ bên ngoài đã hoàn tác; deadline tại HTTP/JDBC client và quy tắc idempotency vẫn cần thiết.
+An asynchronous `flatMap` task already started may still produce side effects even after downstream cancels the subscription. Cancellation does not guarantee external services rolled back; HTTP/JDBC client deadlines and idempotency rules remain essential.
 
-### Downstream chậm
+### Slow Downstream
 
-Khi tốc độ phát lớn hơn tốc độ tiêu thụ bền vững, phải chọn giải pháp hữu hạn:
+When emission rate exceeds sustainable consumption rate, pick a bounded solution:
 
-1. Điều tiết/pause nguồn khi giao thức cho phép, hoặc giảm nhu cầu `request(n)`.
-2. Giới hạn buffer và mức concurrency phù hợp; cân nhắc reject/drop/đưa vào dead-letter nếu nghiệp vụ cho phép.
-3. Chuyển sang queue bền vững khi cần hấp thụ đỉnh tải, đồng thời theo dõi độ trễ tích lũy.
-4. Tối ưu bottleneck thật sự như DB connection, truy vấn join, kích thước batch hoặc phép tổng hợp.
+1. Throttle/pause the source when supported by the protocol, or lower `request(n)` demand.
+2. Bound buffers and concurrency appropriately; consider reject/drop/dead-letter routing if business rules permit.
+3. Offload to a durable queue to absorb spikes while monitoring accumulated lag.
+4. Optimize the real bottleneck such as DB connections, join queries, batch size, or aggregation logic.
 
-Không nên tăng buffer không giới hạn để che giấu downstream chậm; khi đó hệ thống chỉ chuyển lỗi từ nghẽn sang hết bộ nhớ.
+Never expand buffers unboundedly to mask a slow downstream; doing so merely trades congestion errors for out-of-memory crashes.
 
-## 9. Kiểm chứng kết quả, độ đúng và hiệu năng
+## 9. Verifying Results, Correctness, and Performance
 
-Cả reactive lẫn parallel đều cần kiểm chứng **ngữ nghĩa kết quả** trước khi so sánh tốc độ:
+Both reactive and parallel pipelines must verify **result semantics** before comparing speed:
 
-1. **Baseline tuần tự:** với cùng dữ liệu và cùng quy tắc nghiệp vụ, kết quả lọc/nhóm/tổng hợp phải tương đương khi chuyển sang chạy song song.
-2. **Giới hạn đồng thời:** đo số tác vụ I/O và CPU cùng hoạt động; xác nhận không vượt trần cấu hình khi tải tăng.
-3. **Cô lập trạng thái:** kiểm tra các khóa/partition chạy xen kẽ không sửa nhầm trạng thái; không dùng `HashMap` mutable chung thiếu bảo vệ.
-4. **Backpressure:** cố ý làm downstream chậm; đo độ dài buffer, tốc độ nhận, độ trễ và chính sách tràn có đúng hay không.
-5. **Lỗi và cancellation:** gây timeout/lỗi ở từng stage, kiểm tra retry, số bản ghi thành công và dữ liệu trùng.
-6. **Thứ tự và cửa sổ:** kiểm tra kết quả khi sự kiện đến sai thứ tự, đến muộn hoặc nằm ở ranh giới cửa sổ.
-7. **Benchmark:** dùng nhiều cỡ dữ liệu và mức tải, warm-up JVM, đo throughput, p95/p99 latency, CPU, GC, số luồng và tài nguyên downstream.
+1. **Sequential baseline:** on identical data and business rules, filter/group/aggregate outputs must match when switching to parallel execution.
+2. **Concurrency bounds:** measure active I/O and CPU tasks; verify configured ceilings are respected under load spikes.
+3. **State isolation:** verify interleaved keys/partitions never corrupt shared state; never use an unprotected shared mutable `HashMap`.
+4. **Backpressure:** intentionally slow down downstream; measure buffer depth, intake rate, latency, and verify overflow policies.
+5. **Errors and cancellation:** inject timeouts/errors at each stage; check retries, succeeded counts, and duplicates.
+6. **Ordering and windows:** verify outcomes when events arrive out of order, late, or on window boundaries.
+7. **Benchmarking:** test multiple data sizes and load levels, warm up the JVM, measure throughput, p95/p99 latency, CPU, GC, thread counts, and downstream resources.
 
-Với kết quả số thực dấu phẩy động, thứ tự gộp khác nhau khi chạy song song có thể dẫn tới sai khác nhỏ do tính chất làm tròn; cần đặt sai số cho phép hoặc chọn kiểu số phù hợp nghiệp vụ. Với dữ liệu tiền tệ, cần thiết kế chính xác kiểu biểu diễn và quy tắc làm tròn trước khi song song hóa.
+With floating-point numbers, different parallel combine orders can cause minor rounding discrepancies; set allowed tolerances or choose business-appropriate numeric types. For currency data, establish exact numeric representations and rounding rules before parallelizing.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercises
 
-**Bài tập A — Parallel CPU:** Tạo 100.000 giao dịch, lọc số tiền dương, chuẩn hóa danh mục và tổng hợp bằng `groupingBy(..., summingLong(...))`. So sánh stream tuần tự và `parallelStream`. Xác nhận hai bản tổng hợp bằng nhau; đo hiệu năng với dữ liệu nhỏ, trung bình và lớn.
+**Exercise A — Parallel CPU:** Generate 100,000 transactions, filter positive amounts, normalize categories, and aggregate with `groupingBy(..., summingLong(...))`. Compare sequential stream and `parallelStream`. Verify identical summaries; measure performance on small, medium, and large inputs.
 
-**Bài tập B — Reactive demand:** Từ ví dụ `ReactiveDemandDemo`, tăng số lượng sự kiện và làm `onNext` xử lý chậm có kiểm soát. Quan sát việc `submit` có thể phải đợi khi buffer đầy. Giải thích vì sao `request(1)` không có nghĩa hệ thống chỉ lưu một phần tử tại mọi thời điểm.
+**Exercise B — Reactive demand:** Starting from `ReactiveDemandDemo`, increase event counts and add controlled delays inside `onNext`. Observe how `submit` can block when the buffer fills. Explain why `request(1)` does not mean the system holds only one element at any moment.
 
-**Bài tập C — Kết hợp:** Thiết kế một pipeline nhận sự kiện theo luồng, giới hạn 8 yêu cầu join dữ liệu tham chiếu đang chạy, sau đó chạy một phép chuẩn hóa CPU nặng trên pool chuyên dụng. Ghi lại thiết kế buffer, cách xử lý lỗi, tiêu chí giữ thứ tự, cơ chế chống ghi trùng và cách đối chiếu kết quả với bản tuần tự.
+**Exercise C — Hybrid:** Design a pipeline receiving streaming events, capping concurrent reference-data join requests at 8, then running CPU-heavy normalization on a dedicated pool. Document buffer design, error handling, ordering criteria, duplicate prevention, and reconciliation against a sequential baseline.
 
-**Ghi nhớ:** Xử lý **song song** tối ưu cách phân chia và thực thi công việc. Xử lý **phản ứng** tối ưu cách phối hợp dòng tín hiệu, nhu cầu nhận và xử lý bất đồng bộ. Muốn pipeline DATA_PROCESSING bền vững, cần chọn mô hình dựa trên loại tải, thứ tự, trạng thái, điều tiết tốc độ và độ đúng của kết quả; có thể kết hợp hai mô hình với giới hạn tài nguyên rõ ràng.
-
+**Remember:** **Parallel** processing optimizes splitting and executing work concurrently. **Reactive** processing optimizes coordinating signal streams, consumption demand, and asynchronous execution. A resilient DATA_PROCESSING pipeline chooses models based on workload profile, ordering, state, rate throttling, and result correctness — combining both models with explicit resource bounds when appropriate.

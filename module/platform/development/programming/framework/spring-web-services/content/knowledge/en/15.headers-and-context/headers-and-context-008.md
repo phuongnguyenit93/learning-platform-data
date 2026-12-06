@@ -1,18 +1,18 @@
-# Định danh yêu cầu, thông tin tương quan và truyền qua nhiều hệ thống
+# Request Identifiers, Correlation Data, and Cross-System Context Propagation
 
-Trong hệ thống doanh nghiệp, một SOAP request hiếm khi chỉ đi từ client đến một server rồi kết thúc. Dịch vụ nhận đơn hàng có thể gọi dịch vụ kho, thanh toán, vận chuyển, sau đó phát sự kiện vào hàng đợi để xử lý bất đồng bộ. Khi một bước thất bại, câu hỏi quan trọng không chỉ là **“SOAP Fault nào đã xảy ra?”** mà còn là **“Những bản tin, log và thao tác ở các hệ thống khác nhau có thuộc cùng một yêu cầu nghiệp vụ không?”**
+In enterprise systems, a SOAP request rarely travels from one client to one server and stops. An order intake service may call inventory, payment, and shipping services, then publish an event to a queue for asynchronous processing. When a step fails, the critical question is not just **"Which SOAP Fault occurred?"**, but also **"Do these messages, logs, and actions across different systems belong to the same business request?"**
 
-Đó là mục đích của **định danh yêu cầu** (*request identification*), **thông tin tương quan** (*correlation context*) và **truyền ngữ cảnh qua nhiều hệ thống** (*context propagation*). Trong **Spring Web Services (Spring-WS)**, thông tin này có thể xuất hiện ở SOAP Header, HTTP headers, WS-Addressing, distributed tracing context và log metadata; **không nên đưa tất cả thành một trường trong SOAP Body**.
+That is the purpose of **request identification**, **correlation context**, and **context propagation**. In **Spring Web Services (Spring-WS)**, this information can appear in SOAP Headers, HTTP headers, WS-Addressing, distributed tracing contexts, and log metadata; **never cram all of it into a field inside the SOAP Body**.
 
-Bài học thuộc chương **Header và ngữ cảnh**, đặt trong quy trình **contract-first** với XSD/WSDL, JAXB, SOAP endpoint/client, interceptor, SOAP Fault, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Ví dụ dùng SOAP 1.1, namespace nghiệp vụ `urn:example:orders:v1` và namespace header `urn:example:context:v1`. Các địa chỉ, ID và tên công ty đều là dữ liệu minh họa.
+This lesson belongs to the **Headers and Context** chapter, set in a **contract-first** workflow covering XSD/WSDL, JAXB, SOAP endpoints/clients, interceptors, SOAP Faults, XML security, WS-Security, certificates, and interoperability testing. Examples use SOAP 1.1, business namespace `urn:example:orders:v1`, and header namespace `urn:example:context:v1`. All addresses, IDs, and company names are illustrative data.
 
-## 1. Bài toán: một yêu cầu đi qua nhiều dịch vụ
+## 1. Problem Statement: A Request Spanning Multiple Services
 
-Giả sử bên mua gửi yêu cầu tạo đơn qua Spring-WS. Service đơn hàng gọi kho và thanh toán; một worker bất đồng bộ gửi thông báo khi giao dịch hoàn tất.
+Suppose a buyer submits an order creation request via Spring-WS. The order service calls inventory and payment; an async worker sends a notification once the transaction completes.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client đối tác
+    participant C as Partner Client
     participant G as API Gateway
     participant O as Orders SOAP
     participant I as Inventory SOAP
@@ -31,46 +31,46 @@ sequenceDiagram
     O-->>G: CreateOrderResponse + correlationId
     G-->>C: SOAP response
     Q-->>N: Event carries correlationId
-    N->>N: Ghi log và gửi thông báo
+    N->>N: Log and send notification
 ~~~
 
-Nếu mỗi service tự sinh một ID rồi không lưu quan hệ, việc lần ngược lỗi từ worker về request của client sẽ rất khó. Ngược lại, nếu mọi thao tác chỉ dùng **một ID duy nhất**, hệ thống lại không phân biệt được đâu là một HTTP request cụ thể, một SOAP message, một lần retry, một span trace hay một nghiệp vụ có tính idempotent.
+If each service generates its own ID without recording relationships, tracing a worker failure back to the client request becomes extremely difficult. Conversely, if every action uses **one single ID**, the system cannot tell apart an individual HTTP request, a SOAP message, a retry attempt, a trace span, or an idempotent business operation.
 
-Thiết kế hợp lý thường có **nhiều ID với phạm vi và vòng đời riêng**.
+A sound design typically defines **multiple IDs with distinct scopes and lifecycles**.
 
-## 2. Phân biệt các định danh quan trọng
+## 2. Distinguishing Key Identifiers
 
-| Định danh | Phạm vi | Có thay khi gọi dịch vụ khác? | Công dụng chính |
+| Identifier | Scope | Changes When Calling Another Service? | Primary Purpose |
 | --- | --- | --- | --- |
-| **Correlation ID** | Toàn bộ luồng nghiệp vụ hoặc chuỗi tác vụ cần theo dõi. | **Thường giữ nguyên** xuyên các hop cùng luồng. | Tìm log, SOAP request/response và sự kiện liên quan. |
-| **Request ID** | Một lần xử lý HTTP/SOAP inbound tại một service. | **Thường tạo mới** ở mỗi hop inbound. | Phân biệt từng request cụ thể, kể cả cùng correlation. |
-| **Message ID** | Một thông điệp SOAP/event riêng lẻ. | **Thường mới** cho từng message; theo quy tắc chuẩn đang áp dụng. | Nhận diện bản tin, liên kết request với response, chống xử lý lặp ở tầng messaging khi có thiết kế bổ sung. |
-| **Trace ID** | Một distributed trace. | Giữ nguyên trong các span thuộc cùng trace. | Phân tích đường đi/latency bằng tracing backend. |
-| **Span ID** | Một đơn vị công việc trong trace. | **Thay đổi** theo span. | Xác định quan hệ parent/child, timing từng thao tác. |
-| **Idempotency key** | Một ý định thực hiện tác vụ nghiệp vụ có thể bị gửi lặp. | **Giữ nguyên khi retry cùng ý định**, thay khi là tác vụ mới. | Ngăn tạo đơn/thanh toán lặp khi request được gửi lại. |
-| **Business ID** | Thực thể nghiệp vụ, ví dụ `orderId`. | Ổn định theo vòng đời thực thể. | Truy vấn trạng thái nghiệp vụ; không nhất thiết tồn tại trước xử lý. |
-| **Attempt ID** | Một lần thử network/processing cụ thể. | **Mới ở mỗi lần retry**. | Phân biệt lỗi lần 1, lần 2, backoff và diagnostic. |
+| **Correlation ID** | Entire business flow or tracked chain of tasks. | **Normally preserved** across hops in the same flow. | Searching related logs, SOAP requests/responses, and events. |
+| **Request ID** | One inbound HTTP/SOAP invocation at a service. | **Normally generated anew** at each inbound hop. | Distinguishing individual requests even under the same correlation. |
+| **Message ID** | One individual SOAP message or event. | **Normally new** per message per applicable standard rules. | Identifying a message, linking responses to requests, and supporting messaging-layer deduplication when designed. |
+| **Trace ID** | One distributed trace. | Preserved across spans in the same trace. | Path/latency analysis in a tracing backend. |
+| **Span ID** | One unit of work inside a trace. | **Changes** per span. | Establishing parent/child relationships and per-operation timing. |
+| **Idempotency key** | One potentially retried business intent. | **Preserved on retries of the same intent**; changed for new actions. | Preventing duplicate order/payment creation when requests are resent. |
+| **Business ID** | A business entity, e.g., `orderId`. | Stable across the entity lifecycle. | Querying business state; may not exist before processing. |
+| **Attempt ID** | One concrete network/processing attempt. | **New on every retry**. | Distinguishing attempt 1 vs attempt 2 failures, backoff, and diagnostics. |
 
-Không có quy định phổ quát rằng một trường tên `requestId` phải mang cùng ý nghĩa trong mọi công ty. Cần **định nghĩa contract nội bộ/đối tác**: ai cấp phát ID, phạm vi duy nhất, giới hạn độ dài, thời gian sống, chính sách retry và mức độ tin cậy.
+There is no universal rule that a field named `requestId` means the exact same thing in every organization. Define an **internal/partner contract**: who allocates the ID, uniqueness scope, length limits, lifetime, retry policy, and trust level.
 
-### 2.1. Ví dụ với một lần retry
+### 2.1. Example with a Retry
 
-Client gửi `CreateOrder` lần thứ nhất và không nhận được response vì kết nối bị ngắt sau khi server có thể đã tạo đơn.
+A client sends `CreateOrder` the first time and receives no response because the connection drops after the server may already have created the order.
 
-| Giá trị | Lần gửi thứ nhất | Retry cùng ý định |
+| Value | First Attempt | Retry of Same Intent |
 | --- | --- | --- |
 | `correlationId` | `corr-27a` | `corr-27a` |
 | `idempotencyKey` | `create-order-9b2` | `create-order-9b2` |
-| `requestId` ở gateway | `req-01` | `req-02` |
+| `requestId` at gateway | `req-01` | `req-02` |
 | `attemptId` | `try-01` | `try-02` |
-| HTTP connection | Kết nối A | Kết nối B |
-| `orderId` | Có thể đã được tạo | Phải tra cứu kết quả trước khi tạo mới |
+| HTTP connection | Connection A | Connection B |
+| `orderId` | May already be created | Must look up existing result before creating anew |
 
-**Correlation ID không phải idempotency key**. Giữ correlation ID chỉ giúp truy vết, không tự ngăn hệ thống tạo hai đơn hàng. Nếu cần idempotency, server phải lưu/kiểm tra khóa trong phạm vi thích hợp, xử lý atomicity và định nghĩa cách trả kết quả khi yêu cầu trùng.
+**Correlation ID is not an idempotency key.** Preserving the correlation ID only aids tracing; it does not stop the system from creating two orders. When idempotency is required, the server must store/check the key in an appropriate scope, ensure atomicity, and define consistent duplicate responses.
 
-### 2.2. Sinh ID và tránh đưa dữ liệu nhạy cảm vào ID
+### 2.2. Generating IDs and Keeping Sensitive Data Out of IDs
 
-Ở lớp tích hợp, có thể dùng UUID ngẫu nhiên hoặc định dạng ID được tổ chức chuẩn hóa, ví dụ:
+At the integration layer, you can use random UUIDs or an organization-standardized ID format, for example:
 
 ~~~java
 import java.util.UUID;
@@ -79,26 +79,26 @@ String correlationId = UUID.randomUUID().toString();
 String requestId = UUID.randomUUID().toString();
 ~~~
 
-Một UUID ngẫu nhiên phù hợp mục tiêu xác suất va chạm thấp trong nhiều hệ thống, nhưng **không tự tạo xác thực, ủy quyền hay sự đảm bảo tính duy nhất mang tính giao dịch**. Để đảm bảo uniqueness ở nghiệp vụ, cần constraint/storage theo thiết kế.
+A random UUID gives low collision probability in many systems, yet **does not confer authentication, authorization, or transactional uniqueness guarantees**. Business uniqueness requires appropriate constraints/storage by design.
 
-Không tạo correlation ID bằng email, số điện thoại, số tài khoản, access token hoặc nội dung SOAP Body. Những chuỗi này dễ lọt vào log, header, trace export và hệ thống monitoring; chúng còn có thể làm lộ dữ liệu khi chuyển tiếp qua đối tác.
+Never build correlation IDs from emails, phone numbers, account numbers, access tokens, or SOAP Body contents. Those strings easily leak into logs, headers, trace exports, and monitoring tools; they can also expose data when forwarded across partners.
 
-## 3. Correlation context nên đặt ở đâu?
+## 3. Where Should Correlation Context Live?
 
-Trong một tích hợp Spring-WS, có bốn vị trí chính:
+In a Spring-WS integration, there are four main locations:
 
-| Vị trí | Ví dụ | Đặc điểm |
+| Location | Example | Characteristics |
 | --- | --- | --- |
-| **SOAP Header** | `<ctx:CorrelationId>...</ctx:CorrelationId>` | Thông tin ở tầng SOAP, có namespace; có thể khai báo trong WSDL/XSD và bảo vệ bằng WS-Security. |
-| **HTTP Header** | `X-Request-ID` hoặc `traceparent` | Tầng transport; gateway, proxy và tracing middleware có thể đọc trước SOAP parser. |
-| **WS-Addressing Header** | `wsa:MessageID`, `wsa:RelatesTo`, `wsa:Action` | Ngữ nghĩa chuẩn hóa cho message identity và quan hệ giữa các SOAP message khi stack hỗ trợ. |
-| **Nội bộ ứng dụng** | MDC, `MessageContext`, tracing `Context` | Sử dụng trong phạm vi xử lý để log/metrics/tracing; không tự đi qua mạng. |
+| **SOAP Header** | `<ctx:CorrelationId>...</ctx:CorrelationId>` | SOAP-layer metadata with a namespace; declarable in WSDL/XSD and protectable by WS-Security. |
+| **HTTP Header** | `X-Request-ID` or `traceparent` | Transport layer; gateways, proxies, and tracing middleware can read it before SOAP parsing. |
+| **WS-Addressing Header** | `wsa:MessageID`, `wsa:RelatesTo`, `wsa:Action` | Standardized semantics for message identity and relationships between SOAP messages when supported by the stack. |
+| **Application Internal** | MDC, `MessageContext`, tracing `Context` | Used within processing scope for logs/metrics/traces; does not cross the network automatically. |
 
-Chọn nơi truyền dựa vào hợp đồng và kiến trúc. **Không đồng nhất** các kênh: thêm `traceparent` vào HTTP header không làm Spring-WS `@SoapHeader` tự nhận được nó, và đặt `CorrelationId` vào SOAP Header không tự đưa nó vào MDC hay hàng đợi sự kiện.
+Choose the transmission channel based on contract and architecture. **Never conflate** channels: adding `traceparent` to HTTP headers does not make Spring-WS `@SoapHeader` read it automatically, and putting `CorrelationId` in the SOAP Header does not automatically copy it into MDC or event queues.
 
-### 3.1. SOAP Header chứa correlation và request ID
+### 3.1. SOAP Header Carrying Correlation and Request IDs
 
-Một SOAP 1.1 request minh họa:
+An illustrative SOAP 1.1 request:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -119,19 +119,19 @@ Một SOAP 1.1 request minh họa:
 </soap:Envelope>
 ~~~
 
-Trong SOAP, **Header và Body có trách nhiệm khác nhau**:
+In SOAP, **Header and Body have separate responsibilities**:
 
-- Header mô tả metadata về xử lý/định tuyến/điều phối thông điệp; ví dụ `CorrelationId` và `RequestId`.
-- Body chứa yêu cầu nghiệp vụ `CreateOrderRequest` theo XSD; Spring-WS có thể dùng `@PayloadRoot` để chọn method dựa trên QName này.
-- HTTP header chứa metadata vận chuyển, ví dụ `Content-Type`, `SOAPAction` (SOAP 1.1) hoặc `traceparent` khi đã thỏa thuận.
+- Header describes processing/routing/coordination metadata, such as `CorrelationId` and `RequestId`.
+- Body holds the `CreateOrderRequest` business request per XSD; Spring-WS can use `@PayloadRoot` to select the method from this QName.
+- HTTP headers carry transport metadata, such as `Content-Type`, `SOAPAction` (SOAP 1.1), or `traceparent` when agreed.
 
-Namespace URI `urn:example:context:v1` là định danh logic của các phần tử header. Prefix `ctx` chỉ là bí danh XML, có thể đổi mà QName vẫn giữ nguyên. **Không parse SOAP Header bằng cách tìm chuỗi `"<ctx:CorrelationId>"`**, vì prefix, whitespace và serialization có thể khác.
+Namespace URI `urn:example:context:v1` is the logical identifier for header elements. Prefix `ctx` is merely an XML alias and can change while preserving the QName. **Never parse SOAP Headers by searching for the literal string `"<ctx:CorrelationId>"`**, as prefixes, whitespace, and serialization vary.
 
-### 3.2. SOAP Header không tự có nghĩa bắt buộc
+### 3.2. SOAP Headers Are Not Mandatory by Default
 
-Trong SOAP 1.1, thuộc tính `soap:mustUnderstand="1"` yêu cầu recipient phù hợp phải hiểu và xử lý header đó; nếu không, có thể phát SOAP `MustUnderstand` Fault. Với SOAP 1.2, giá trị/định nghĩa và role có khác biệt về namespace và diễn giải.
+In SOAP 1.1, `soap:mustUnderstand="1"` requires an appropriate recipient to understand and process that header; otherwise it may emit a SOAP `MustUnderstand` Fault. In SOAP 1.2, values/definitions and roles differ in namespace and interpretation.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <ctx:CorrelationId
@@ -140,17 +140,17 @@ Ví dụ:
     soap:mustUnderstand="1">corr-27a</ctx:CorrelationId>
 ~~~
 
-Không bật `mustUnderstand` chỉ vì “header quan trọng”. Nếu đối tác hoặc message processor chưa đăng ký xử lý header theo SOAP semantics, bản tin hợp lệ về XML vẫn có thể bị từ chối. Khi hợp đồng bắt buộc header correlation, cần thiết kế rõ SOAP processor sẽ xử lý gì, bên nào là recipient, hành vi thiếu/sai header và Fault tương ứng.
+Do not enable `mustUnderstand` merely because a "header is important". If partners or message processors have not registered SOAP-semantic handling for it, XML-valid messages will still be rejected. When a contract mandates a correlation header, specify what the SOAP processor must do, which node is the recipient, behavior on missing/invalid headers, and the corresponding Fault.
 
-**Correlation ID chưa được xác thực chỉ là metadata không đáng tin**. Không dùng nó để xác định tenant, user, scope hoặc quyền giao dịch; các quyết định đó thuộc authentication/authorization và WS-Security/TLS.
+**An unauthenticated correlation ID is untrusted metadata.** Never use it to determine tenant, user, scope, or transaction rights; those decisions belong to authentication/authorization and WS-Security/TLS.
 
-## 4. Thiết kế XSD và WSDL cho custom correlation header
+## 4. Designing XSD and WSDL for Custom Correlation Headers
 
-Trong mô hình **contract-first**, nếu đối tác buộc phải gửi correlation header, việc tài liệu hóa mỗi “gửi một header nhé” là chưa đủ. Cần chỉ rõ namespace, element name, kiểu, giới hạn và các SOAP binding sử dụng header.
+In a **contract-first** model, if partners must send a correlation header, documenting "just send a header" is insufficient. Specify exact namespaces, element names, types, limits, and which SOAP bindings use the header.
 
-### 4.1. XSD cho header metadata
+### 4.1. XSD for Header Metadata
 
-File `context.xsd` minh họa, XSD 1.0 tự chứa:
+Illustrative `context.xsd`, self-contained XSD 1.0:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,13 +172,13 @@ File `context.xsd` minh họa, XSD 1.0 tự chứa:
 </xs:schema>
 ~~~
 
-Quy tắc này chấp nhận những ID minh họa như `corr-27a` hoặc UUID, từ chối chuỗi trắng/không hợp mẫu và giảm rủi ro log injection. Nó **không thay thế** việc giới hạn kích thước HTTP, kiểm tra Unicode/encoding ở ranh giới ứng dụng, xác thực nguồn gửi hoặc loại bỏ dữ liệu nhạy cảm.
+This rule accepts illustrative IDs like `corr-27a` or UUIDs, rejects blank/non-matching strings, and lowers log-injection risk. It **does not replace** HTTP size limits, Unicode/encoding checks at application boundaries, sender authentication, or sensitive-data filtering.
 
-Nếu muốn định dạng UUID nghiêm ngặt, phải thống nhất chuẩn, cách viết hoa/thường, có/không có prefix `urn:uuid:` và triển khai validator tương ứng. Không tự khẳng định mọi trace ID đều là UUID: W3C trace ID có định dạng riêng.
+If strict UUID formatting is desired, agree on the standard, casing, presence/absence of `urn:uuid:`, and implement a matching validator. Never assume every trace ID is a UUID: W3C trace IDs have their own format.
 
-### 4.2. WSDL 1.1 khai báo Header message và SOAP binding
+### 4.2. WSDL 1.1 Declaring Header Message and SOAP Binding
 
-WSDL 1.1 có thể khai báo `wsdl:message` cho header, rồi tham chiếu từ `soap:header` trong `wsdl:binding`. Ví dụ **trích đoạn**, giả định tài liệu đầy đủ đã khai báo namespace `tns` cho service và `ctx` cho header, và đã import/include schema cần thiết:
+WSDL 1.1 can declare a `wsdl:message` for the header and reference it from `soap:header` in `wsdl:binding`. An **excerpt** assuming the full document declares `tns` for service, `ctx` for header, and imports/includes the required schemas:
 
 ~~~xml
 <wsdl:message name="CorrelationHeaderMessage">
@@ -210,29 +210,29 @@ WSDL 1.1 có thể khai báo `wsdl:message` cho header, rồi tham chiếu từ 
 </wsdl:binding>
 ~~~
 
-Đoạn này không phải WSDL độc lập: thiếu `definitions`, `types`, request/response messages, `portType`, `service` và các khai báo namespace. Nó minh họa **vị trí khai báo header trong binding**. Header `RequestId` có thể được bổ sung bằng một `wsdl:message/part` và `soap:header` riêng nếu hợp đồng yêu cầu.
+This snippet is not a standalone WSDL: it omits `definitions`, `types`, request/response messages, `portType`, `service`, and namespace declarations. It illustrates **where headers are declared in the binding**. A `RequestId` header can be added with its own `wsdl:message/part` and `soap:header` if required by contract.
 
-Khi dùng `DefaultWsdl11Definition` để tạo WSDL từ XSD, đừng mặc định generator tự suy mọi custom SOAP Header và WS-Policy từ schema request/response. Nếu hợp đồng có các header/binding/policy phức tạp hoặc đã được đối tác ký duyệt, có thể cần WSDL tĩnh được quản lý phiên bản và kiểm thử generate client.
+When using `DefaultWsdl11Definition` to generate WSDL from XSDs, do not assume the generator infers every custom SOAP Header and WS-Policy from request/response schemas. When contracts have complex headers/bindings/policies or partner sign-off, use a version-controlled static WSDL and test client code generation.
 
-### 4.3. Request và response không nhất thiết dùng cùng Request ID
+### 4.3. Requests and Responses Do Not Necessarily Use Different Request IDs
 
-Thiết kế thường là:
+A common design is:
 
-- `CorrelationId` giữ ổn định trong cặp request/response, kể cả khi backend gọi nhiều dịch vụ.
-- `RequestId` thể hiện **một request inbound** do gateway/service tạo, có thể được echo trong response để người gửi truy vấn log.
-- Khi service gọi downstream, nó tạo request ID **mới** cho downstream, và có thể mang `ParentRequestId` nếu contract định nghĩa.
+- `CorrelationId` stays stable across request/response pairs, even when the backend calls multiple services.
+- `RequestId` identifies **an inbound request** issued by a gateway/service and can be echoed in the response so callers can look up logs.
+- When a service calls downstream, it mints a **new** request ID for downstream, optionally carrying `ParentRequestId` if defined by contract.
 
-Vì vậy, không có quy tắc SOAP rằng phải đổi Request ID trong response. Điều đó do hợp đồng và ý nghĩa field quyết định; tránh trộn `responseMessageId` của WS-Addressing với request ID ở tầng log.
+Thus, there is no SOAP rule requiring Request ID to change in the response. Contract and field semantics dictate it; avoid mixing WS-Addressing `responseMessageId` with log-layer request IDs.
 
-## 5. WS-Addressing: MessageID, RelatesTo và Action
+## 5. WS-Addressing: MessageID, RelatesTo, and Action
 
-**WS-Addressing** là đặc tả dùng các SOAP Header chuẩn hóa để mô tả định danh thông điệp, đích, action và quan hệ giữa các SOAP message. Những phần tử thường gặp sử dụng namespace:
+**WS-Addressing** is a specification using standardized SOAP Headers to describe message identity, destination, action, and message relationships. Common elements use namespace:
 
 ~~~text
 http://www.w3.org/2005/08/addressing
 ~~~
 
-Một đoạn SOAP Header minh họa:
+An illustrative SOAP Header:
 
 ~~~xml
 <soap:Header
@@ -246,20 +246,20 @@ Một đoạn SOAP Header minh họa:
 </soap:Header>
 ~~~
 
-Đoạn này chỉ minh họa các header. Việc sử dụng WS-Addressing phải phù hợp **WSDL, policy, binding và khả năng hỗ trợ SOAP client/server**; không mặc định thêm `wsa:MessageID` thì Spring-WS và đối tác tự động xử lý đầy đủ WS-Addressing.
+This snippet only illustrates the headers. Using WS-Addressing must match **WSDL, policy, binding, and SOAP client/server capabilities**; do not assume adding `wsa:MessageID` makes Spring-WS and partners automatically handle full WS-Addressing.
 
-| WS-Addressing element | Ý nghĩa | Có đồng nghĩa Correlation ID không? |
+| WS-Addressing Element | Meaning | Equivalent to Correlation ID? |
 | --- | --- | --- |
-| `wsa:MessageID` | Định danh một thông điệp cụ thể. | **Không**; các SOAP message khác nhau thường có ID riêng. |
-| `wsa:RelatesTo` | Liên kết một message với message khác, điển hình response với request. | **Không**; quan hệ cấp message, không nhất thiết toàn workflow. |
-| `wsa:Action` | URI xác định ngữ nghĩa action/message. | **Không**; có thể tham gia dispatch/binding. |
-| `wsa:To` | Đích của thông điệp theo WS-Addressing. | **Không**; phải khớp routing và transport. |
-| `wsa:ReplyTo` | Địa chỉ nhận phản hồi trong mô hình phù hợp. | **Không**; phục vụ định tuyến response. |
-| `wsa:FaultTo` | Đích nhận SOAP Fault khi được hỗ trợ. | **Không**; phục vụ luồng lỗi. |
+| `wsa:MessageID` | Identifies a specific message. | **No**; distinct SOAP messages normally get their own IDs. |
+| `wsa:RelatesTo` | Links a message to another, typically response to request. | **No**; message-level relation, not necessarily a whole workflow. |
+| `wsa:Action` | URI identifying action/message semantics. | **No**; may participate in dispatch/binding. |
+| `wsa:To` | Message destination per WS-Addressing. | **No**; must align with routing and transport. |
+| `wsa:ReplyTo` | Destination for replies in applicable patterns. | **No**; used for response routing. |
+| `wsa:FaultTo` | Destination for SOAP Faults when supported. | **No**; used for error routing. |
 
-### 5.1. Response có MessageID riêng và RelatesTo trỏ về request
+### 5.1. Response Has Its Own MessageID and RelatesTo Pointing to Request
 
-Request có `MessageID`:
+Request carries `MessageID`:
 
 ~~~xml
 <wsa:MessageID xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -267,7 +267,7 @@ Request có `MessageID`:
 </wsa:MessageID>
 ~~~
 
-Response có thể mang:
+Response may carry:
 
 ~~~xml
 <wsa:MessageID xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -278,29 +278,29 @@ Response có thể mang:
 </wsa:RelatesTo>
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Response có **MessageID khác** request.
-- `RelatesTo` cho biết response liên hệ với request có `MessageID` nào.
-- Custom `CorrelationId` có thể vẫn là `corr-27a` qua request, response, các downstream calls và event.
+- Response has a **different MessageID** from the request.
+- `RelatesTo` indicates which request `MessageID` the response correlates with.
+- Custom `CorrelationId` can remain `corr-27a` across request, response, downstream calls, and events.
 
-Nếu đối tác đã dùng WS-Addressing chính thức, hãy tận dụng các trường chuẩn theo ngữ nghĩa của chúng. Tuy nhiên, **WS-Addressing không thay thế distributed tracing, idempotency hay authorization**.
+If partners already use official WS-Addressing, leverage standard fields per their semantics. However, **WS-Addressing does not replace distributed tracing, idempotency, or authorization**.
 
-### 5.2. Khi nào không cần custom MessageID?
+### 5.2. When Is a Custom MessageID Unnecessary?
 
-Nếu mục tiêu chỉ là ghép cặp SOAP response với request và đối tác đã dùng WS-Addressing, `MessageID`/`RelatesTo` có thể đáp ứng nhu cầu đó. Nhưng nếu cần nối **nhiều request nối tiếp hoặc song song qua nhiều hệ thống**, correlation ID ổn định theo workflow hoặc trace context vẫn hữu ích.
+If the only goal is pairing a SOAP response with its request and partners already use WS-Addressing, `MessageID`/`RelatesTo` can fulfill that need. When linking **multiple sequential or parallel requests across systems**, a workflow-scoped correlation ID or trace context remains valuable.
 
-Không nên đưa cùng một UUID vào `MessageID`, `CorrelationId`, `RequestId` và `trace-id` chỉ để đơn giản hóa. Cách này làm mất khả năng phân biệt **bản tin, lời gọi, workflow và distributed trace**.
+Never put the exact same UUID into `MessageID`, `CorrelationId`, `RequestId`, and `trace-id` just for simplicity. Doing so destroys the ability to distinguish **messages, invocations, workflows, and distributed traces**.
 
-## 6. W3C Trace Context và HTTP header: không phải SOAP Header
+## 6. W3C Trace Context and HTTP Headers: Not SOAP Headers
 
-Nhiều hệ thống observability dùng **distributed tracing context** qua HTTP. Header `traceparent` của W3C Trace Context có dạng khái quát:
+Many observability platforms carry **distributed tracing context** over HTTP. W3C Trace Context's `traceparent` header has the general format:
 
 ~~~text
 version-traceid-parentid-flags
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /ws HTTP/1.1
@@ -311,44 +311,44 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 X-Request-ID: req-01
 ~~~
 
-Ở ví dụ định dạng version `00`:
+In version `00`:
 
-- `00` là version; `4bf92f3577b34da6a3ce929d0e0e4736` là trace ID gồm 32 ký tự hex.
-- `00f067aa0ba902b7` là parent/span ID gồm 16 ký tự hex.
-- `01` là trace flags (có bit sampled theo quy tắc W3C).
-- Trace ID và parent ID không được là toàn số 0 theo quy tắc hợp lệ của `traceparent`.
+- `00` is the version; `4bf92f3577b34da6a3ce929d0e0e4736` is a 32-hex-character trace ID.
+- `00f067aa0ba902b7` is a 16-hex-character parent/span ID.
+- `01` is trace flags (including the sampled bit per W3C spec).
+- Neither trace ID nor parent ID may be all zeros per `traceparent` validity rules.
 
-`tracestate` là header tùy chọn mô tả thông tin tracing vendor theo chuẩn; `baggage` có thể mang metadata được chủ động cho phép qua nhiều hop. Không đưa PII, token, mật khẩu, chứng chỉ hoặc giá trị có độ dài không kiểm soát vào baggage/tracestate.
+`tracestate` is an optional header conveying vendor-specific tracing data per spec; `baggage` can carry explicitly permitted cross-hop metadata. Never put PII, tokens, passwords, certificates, or unbounded values into `baggage`/`tracestate`.
 
-### 6.1. Một trace có thể có nhiều request và span
+### 6.1. One Trace Can Span Many Requests and Spans
 
 ~~~text
-Gateway nhận HTTP traceparent
-  → OpenTelemetry/instrumentation tạo server span
-  → Orders SOAP gọi Inventory SOAP: tạo client span mới
-  → Inject traceparent vào HTTP outbound
-  → Inventory trích context, tạo server span
-  → Trace backend liên kết các span cùng trace
+Gateway receives HTTP traceparent
+  → OpenTelemetry/instrumentation creates server span
+  → Orders SOAP calls Inventory SOAP: creates new client span
+  → Injects traceparent into outbound HTTP
+  → Inventory extracts context, creates server span
+  → Trace backend links spans sharing the trace
 ~~~
 
-Trong các span cùng trace, **trace ID thường giữ nguyên**, còn **span ID thay đổi**. Điều này khác với request ID ứng dụng và correlation ID nghiệp vụ.
+Across spans in the same trace, **trace ID normally stays constant**, while **span ID changes**. This differs from application request IDs and business correlation IDs.
 
-Không mặc định `WebServiceTemplate` tự copy HTTP `traceparent` từ inbound request sang outbound SOAP. Nên dùng instrumentation/propagator được hỗ trợ cho Spring-WS message sender/transport và phiên bản ứng dụng. Nếu triển khai tự viết, phải hiểu quy tắc format, sampling và trust boundary, tránh chỉ copy nguyên chuỗi từ client ngoài mà không validate.
+Never assume `WebServiceTemplate` automatically copies HTTP `traceparent` from inbound requests to outbound SOAP calls. Use supported instrumentation/propagators for your Spring-WS message sender/transport and application version. If implementing manually, follow format rules, sampling, and trust boundaries rather than blindly echoing raw external client strings without validation.
 
-### 6.2. Các kênh có thể cùng tồn tại
+### 6.2. Channels Can Coexist
 
 ~~~text
 HTTP traceparent       = distributed trace-id / parent-id
-HTTP X-Request-ID      = request-id dùng bởi gateway (theo quy ước)
-SOAP ctx:CorrelationId = correlation-id cho workflow
-SOAP wsa:MessageID     = message-id của WS-Addressing
+HTTP X-Request-ID      = request-id used by gateway (by convention)
+SOAP ctx:CorrelationId = workflow correlation-id
+SOAP wsa:MessageID     = WS-Addressing message-id
 ~~~
 
-Chúng phục vụ các mục đích khác nhau, không cần ép vào một field. Khi chuyển sang message broker (không dùng HTTP), metadata cần đi qua event headers hoặc event envelope; HTTP headers không tự tồn tại trong queue. Khi tracing chuyển từ synchronous sang asynchronous processing, việc tiếp tục trace hay tạo trace mới có **span link** cần theo chính sách và khả năng hỗ trợ của hệ thống tracing thực tế.
+They serve distinct goals and do not need to be forced into one field. When crossing to a message broker (non-HTTP), metadata must travel in event headers or event envelopes; HTTP headers do not survive into queues automatically. When tracing shifts from synchronous to asynchronous processing, continuing the trace vs starting a linked trace with **span links** depends on policy and your tracing backend's support.
 
-## 7. Spring-WS đọc correlation header ở endpoint
+## 7. Reading Correlation Headers in a Spring-WS Endpoint
 
-Trong Spring-WS, `@RequestPayload` ánh xạ **SOAP Body**, còn `@SoapHeader` có thể lấy một element trong SOAP Header theo QName. Với endpoint annotation-based, một chữ ký minh họa:
+In Spring-WS, `@RequestPayload` maps the **SOAP Body**, while `@SoapHeader` can extract an element from the SOAP Header by QName. For annotation-based endpoints, an illustrative signature:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -392,43 +392,43 @@ public class OrdersEndpoint {
 }
 ~~~
 
-**Phạm vi:** `CreateOrderRequest` và `CreateOrderResponse` là JAXB DTO giả định đã sinh từ XSD, `OrderApplicationService` và `InvalidCorrelationContextException` do ứng dụng tự tạo. Đoạn này mô tả chữ ký, không phải ứng dụng Spring Boot độc lập. Kiểm tra `@SoapHeader`, argument resolver, trường hợp thiếu header và JAXB adapter theo **phiên bản Spring-WS thực tế**.
+**Scope:** `CreateOrderRequest` and `CreateOrderResponse` are hypothetical JAXB DTOs generated from XSD; `OrderApplicationService` and `InvalidCorrelationContextException` are application-defined. This snippet shows the signature, not a standalone Spring Boot app. Verify `@SoapHeader`, argument resolvers, missing-header behavior, and JAXB adapters for your **actual Spring-WS version**.
 
-Ba annotation có vai trò khác nhau:
+The three annotations have distinct roles:
 
-1. `@PayloadRoot` chọn method theo QName `{urn:example:orders:v1}CreateOrderRequest` ở SOAP Body.
-2. `@RequestPayload` đưa dữ liệu nghiệp vụ từ Body sang đối tượng JAXB.
-3. `@SoapHeader` lấy header `{urn:example:context:v1}CorrelationId`.
+1. `@PayloadRoot` selects the method by QName `{urn:example:orders:v1}CreateOrderRequest` in the SOAP Body.
+2. `@RequestPayload` binds Body business data to a JAXB object.
+3. `@SoapHeader` extracts the `{urn:example:context:v1}CorrelationId` header.
 
-`@SoapHeader` **không phải** `@RequestHeader` của Spring MVC và không đọc trực tiếp HTTP `X-Request-ID`/`traceparent`. Nếu header optional và phải tự sinh ID lúc thiếu, một **interceptor** xử lý trước method thường linh hoạt hơn so với tham số bắt buộc.
+`@SoapHeader` is **not** Spring MVC's `@RequestHeader` and never reads HTTP `X-Request-ID`/`traceparent`. When a header is optional and an ID must be generated if missing, an **interceptor** running before the method is usually more flexible than a mandatory method parameter.
 
-### 7.1. QName khác prefix XML
+### 7.1. QName Is Independent of XML Prefix
 
-Hai header sau có cùng QName:
+These two headers share the same QName:
 
 ~~~xml
 <ctx:CorrelationId xmlns:ctx="urn:example:context:v1">corr-27a</ctx:CorrelationId>
 ~~~
 
 ~~~xml
-<c:CorrelationId xmlns:c="urn:example:context:v1">corr-27a</c:CorrelationId>
+<c:CorrelationId xmlns:c="urn:example:context:v1">corr-27a</ctx:CorrelationId>
 ~~~
 
-Một header có cùng local name nhưng namespace khác, chẳng hạn `urn:untrusted:context`, **không phải** header tương quan của hợp đồng. Đừng tìm `CorrelationId` bằng string hoặc chỉ theo `localName`: luôn so QName đầy đủ (namespace URI và local name).
+A header with the same local name yet a different namespace, such as `urn:untrusted:context`, is **not** the contract correlation header. Never look up `CorrelationId` by raw string or `localName` alone: always compare full QNames (namespace URI and local name).
 
-### 7.2. Thiếu header, header trùng và giá trị không hợp lệ
+### 7.2. Missing, Duplicate, and Invalid Headers
 
-Nếu client gửi hai `CorrelationId` cùng QName, hệ thống cần chính sách rõ: **từ chối vì mơ hồ** hoặc phương án đã được hợp đồng quy định; không lấy tùy tiện header đầu/cuối.
+If a client sends two `CorrelationId` headers with the same QName, the system needs a clear policy: **reject ambiguity** or follow an explicit contract rule; never pick first/last arbitrarily.
 
-Nếu header bị thiếu, có thể để gateway hoặc service tin cậy sinh correlation ID rồi echo; nếu header có ký tự điều khiển, xuống dòng, quá dài hoặc không đúng pattern, cần từ chối hoặc thay thế theo policy đã công bố. **Không tin ID do client gửi để quyết định tenant, user hoặc quyền giao dịch**.
+If the header is missing, a trusted gateway or service may generate a correlation ID and echo it; if it contains control characters, newlines, exceeds max length, or violates the pattern, reject or replace it per published policy. **Never trust a client-sent ID to decide tenant, user, or transaction rights.**
 
-## 8. Interceptor và MessageContext: duy trì ID trong một request
+## 8. Interceptors and MessageContext: Preserving IDs Within One Request
 
-Spring-WS có `MessageContext` để truy cập request/response SOAP và lưu property trong **phạm vi một lần xử lý**. Một `EndpointInterceptor` thích hợp cho logic dùng chung như đọc/sinh correlation ID, đưa vào log context và thêm vào response.
+Spring-WS provides `MessageContext` to access SOAP request/response messages and store properties within the **scope of one processing cycle**. An `EndpointInterceptor` fits shared cross-cutting logic like reading/generating correlation IDs, populating logging context, and echoing into responses.
 
-### 8.1. Ví dụ interceptor tạo/echo CorrelationId
+### 8.1. Example Interceptor Generating/Echoing CorrelationId
 
-Đoạn code sau minh họa interceptor xử lý scalar SOAP header:
+The code below illustrates an interceptor handling a scalar SOAP header:
 
 ~~~java
 import java.util.Iterator;
@@ -534,26 +534,26 @@ public final class CorrelationInterceptor
 }
 ~~~
 
-**Giới hạn của ví dụ:** cần đăng ký interceptor trong Spring-WS configuration (ví dụ qua `WsConfigurer#addInterceptors`), xác định thứ tự với security/validation interceptors, và cấu hình exception resolver cho trường hợp header sai. Đoạn code giả định cả request và response là `SoapMessage`, chính interceptor này là thành phần duy nhất echo `CorrelationId`, runtime và JDK hỗ trợ cú pháp Java được dùng. Nếu code khác đã thêm header, cần xử lý duplicate thay vì thêm lần nữa.
+**Limitations of this example:** register the interceptor in Spring-WS config (e.g., via `WsConfigurer#addInterceptors`), define ordering relative to security/validation interceptors, and configure an exception resolver for malformed headers. The code assumes both request and response are `SoapMessage`, this interceptor is the sole component echoing `CorrelationId`, and the JDK/runtime supports the syntax used. If other code already added the header, handle duplicates instead of appending another.
 
-`handleResponse` và `handleFault` giúp trả correlation ID trên cả phản hồi thành công lẫn Fault **khi framework đã tạo SOAP response và interceptor được gọi**. Không bảo đảm interceptor có thể thêm header cho lỗi HTTP xảy ra **trước** khi Spring-WS tạo SOAP message (ví dụ TLS handshake, proxy reject request, malformed transport).
+`handleResponse` and `handleFault` allow returning correlation IDs on both successful replies and Faults **when the framework has created a SOAP response and invoked the interceptor**. There is no guarantee the interceptor can add headers to HTTP errors occurring **before** Spring-WS creates a SOAP message (e.g., TLS handshakes, proxy rejections, malformed transport).
 
-Nếu trong `handleRequest` ném exception, chuỗi interceptor có thể không hoàn tất như request thành công. Thiết kế production phải kiểm tra việc dọn MDC trên cả đường lỗi, có thể dùng filter ở ranh giới HTTP với `try/finally` hoặc cơ chế context scope có quản lý, nhất là khi thread được tái sử dụng.
+If `handleRequest` throws an exception, the interceptor chain may not complete as on a happy path. Production designs must verify MDC cleanup on error paths as well, potentially via an HTTP-boundary filter with `try/finally` or managed context scoping, especially with thread reuse.
 
-### 8.2. Không lưu ID vào field mutable của interceptor
+### 8.2. Do Not Store IDs in Mutable Interceptor Fields
 
-Interceptor Spring bean thường được dùng cho **nhiều request đồng thời**. Không tạo field kiểu:
+Spring interceptor beans are typically shared across **multiple concurrent requests**. Never declare fields like:
 
 ~~~java
-// Sai: request khác có thể ghi đè dữ liệu.
+// Wrong: another request can overwrite this data.
 private String currentCorrelationId;
 ~~~
 
-`MessageContext#setProperty(...)` giữ giá trị theo message context; `MDC` giữ metadata theo execution context/thread; các biến cục bộ trong method không chia sẻ giữa request. Khi cần truyền sang service nghiệp vụ, có thể đọc property trong endpoint hoặc chuyển ID qua tham số method. Không giữ `MessageContext` sống trong field hoặc truyền sang worker sau khi HTTP request đã kết thúc.
+`MessageContext#setProperty(...)` scopes values to the message context; `MDC` scopes metadata to the execution context/thread; local method variables are isolated per call. To pass into business services, read the property in the endpoint or pass the ID as a method argument. Never retain `MessageContext` in fields or pass it to workers after the HTTP request ends.
 
-### 8.3. Đăng ký interceptor và thứ tự xử lý
+### 8.3. Registering the Interceptor and Processing Order
 
-Ví dụ định hướng với Spring-WS configuration:
+Sample Spring-WS configuration:
 
 ~~~java
 import java.util.List;
@@ -574,15 +574,15 @@ public class WsConfig implements WsConfigurer {
 }
 ~~~
 
-Đây là cấu hình tối giản cho bài học. Một ứng dụng thật có thể inject interceptor như bean thay vì `new` trực tiếp, và đã có các interceptors khác (security, validation, logging). Thứ tự đăng ký ảnh hưởng thời điểm dữ liệu được đọc/xác minh và giá trị nào có thể dùng trong log. **Không đặt logic tin tưởng user/tenant vào một correlation interceptor chạy trước bước xác thực**.
+This is a minimal instructional config. A real application may inject the interceptor as a bean rather than calling `new`, alongside other interceptors (security, validation, logging). Registration order determines when data is read/verified and which values are safe for logs. **Never place user/tenant trust logic inside a correlation interceptor running before authentication.**
 
-## 9. Client Spring-WS: thêm correlation header khi gọi downstream
+## 9. Spring-WS Client: Adding Correlation Headers When Calling Downstream
 
-Khi Orders service gọi Inventory hoặc Payment qua `WebServiceTemplate`, phải **inject** correlation ID đã được xác minh vào SOAP message mới. Đồng thời mỗi lời gọi downstream nên có request ID mới theo quy ước đã thống nhất.
+When the Orders service calls Inventory or Payment via `WebServiceTemplate`, it must **inject** the verified correlation ID into the new SOAP message. Meanwhile, each downstream call should receive a fresh request ID per agreed convention.
 
-### 9.1. WebServiceMessageCallback để ghi SOAP Header
+### 9.1. WebServiceMessageCallback to Write SOAP Headers
 
-Một lời gọi minh họa với JAXB request object:
+Illustrative call with a JAXB request object:
 
 ~~~java
 import java.util.UUID;
@@ -623,21 +623,21 @@ Object result = template.marshalSendAndReceive(
 );
 ~~~
 
-**Giả định:** `inventoryTemplate` đã cấu hình SOAP message factory, marshaller/unmarshaller, HTTP sender và security thích hợp; `inventoryRequest` có JAXB root metadata tương thích WSDL/XSD; `trustedCorrelationId` được tạo hoặc xác minh trước đó. URI và SOAPAction chỉ là ví dụ, không phải endpoint hoạt động thật.
+**Assumptions:** `inventoryTemplate` is configured with the SOAP message factory, marshaller/unmarshaller, HTTP sender, and security; `inventoryRequest` has JAXB root metadata compatible with WSDL/XSD; `trustedCorrelationId` was previously created or validated. The URI and SOAPAction are illustrative, not live endpoints.
 
-Callback thao tác **SOAP Header** và `SOAPAction`; không được thêm các metadata ấy như field trong JAXB SOAP Body nếu hợp đồng chưa định nghĩa. Giá trị SOAPAction phải theo binding WSDL, không được tự suy một chuỗi bất kỳ chỉ từ tên method Java.
+The callback modifies the **SOAP Header** and `SOAPAction`; never add such metadata as fields in the JAXB SOAP Body unless specified by the contract. `SOAPAction` must match the WSDL binding, never guessed from a Java method name.
 
-### 9.2. Cần thêm gì ngoài callback?
+### 9.2. What Else Is Needed Beyond the Callback?
 
-Khi client phải truyền distributed tracing qua HTTP, callback thêm SOAP Header **không tự chèn** `traceparent` vào HTTP request. Phần đó thuộc instrumentation hoặc transport connection phù hợp với `WebServiceTemplate`/message sender đang dùng.
+When the client must propagate distributed tracing over HTTP, a callback adding SOAP Headers **does not automatically inject** `traceparent` into the HTTP request. That belongs to instrumentation or transport connections compatible with your `WebServiceTemplate`/message sender.
 
-Khi client phải gửi WS-Security UsernameToken/chữ ký/chứng chỉ, dùng **security interceptor/runtime** phù hợp. Correlation header không thay thế security policy. Nếu một header cần được ký, metadata cần được đưa vào message **trước bước ký** và nằm trong phạm vi reference/policy được hai phía thỏa thuận; thêm/sửa header sau ký có thể làm chữ ký không còn phù hợp.
+When the client must send WS-Security UsernameToken/signatures/certificates, use an appropriate **security interceptor/runtime**. Correlation headers do not replace security policies. If a header must be signed, insert the metadata **before the signing step** and include it within the agreed signed-parts policy/references; adding or editing headers post-signing can invalidate signatures.
 
-Đối với nhiều lời gọi, có thể triển khai client interceptor chung để inject correlation context, thay vì lặp callback ở mỗi operation. Tuy nhiên interceptor phía client là `ClientInterceptor`, khác `EndpointInterceptor` trên server: cần kiểm tra các callback `handleRequest`, `handleResponse`, `handleFault` và `afterCompletion` theo API version.
+Across many calls, implement a shared client interceptor to inject correlation context instead of repeating callbacks on every operation. However, client-side `ClientInterceptor` differs from server-side `EndpointInterceptor`: verify `handleRequest`, `handleResponse`, `handleFault`, and `afterCompletion` semantics for your API version.
 
-## 10. Truyền ngữ cảnh qua nhiều hệ thống và tác vụ bất đồng bộ
+## 10. Context Propagation Across Systems and Asynchronous Tasks
 
-Một correlation ID chỉ hữu ích khi **mỗi bước tiếp nhận và chuyển tiếp đều có quy tắc rõ ràng**. Thiết kế propagation nên tách lớp:
+A correlation ID is useful only when **every receiving and forwarding step follows explicit rules**. Propagation design should separate layers:
 
 ~~~mermaid
 flowchart LR
@@ -656,32 +656,32 @@ flowchart LR
     F -. "corr-27a" .-> G
 ~~~
 
-Mỗi hop nên làm việc này theo thứ tự:
+Each hop should execute these steps in order:
 
-1. **Extract**: lấy metadata từ SOAP/HTTP/event envelope ở ranh giới inbound.
-2. **Validate**: kiểm tra QName, độ dài, ký tự, số lượng header và trust boundary; không tin thông tin bảo mật chỉ vì có ID.
-3. **Resolve**: dùng correlation ID đáng tin theo policy, hoặc sinh mới khi thiếu; tạo request ID riêng cho hop đang xử lý.
-4. **Store locally**: lưu trong `MessageContext`, request-scoped metadata/tracing context, hoặc tham số rõ ràng.
-5. **Use**: gắn vào log/metrics/traces theo chính sách bảo vệ dữ liệu.
-6. **Inject**: chuyển correlation ID vào outgoing SOAP Header/HTTP/event metadata; sinh request/message ID thích hợp cho outgoing hop.
-7. **Clean up**: xóa MDC/thread-local context sau khi request kết thúc, không giữ tham chiếu stream hoặc context sống quá vòng đời.
+1. **Extract**: read metadata from SOAP/HTTP/event envelopes at the inbound boundary.
+2. **Validate**: check QName, length, characters, cardinality, and trust boundaries; never trust security claims just because an ID exists.
+3. **Resolve**: adopt a trusted correlation ID per policy, or mint a new one if absent; generate a separate request ID for the current hop.
+4. **Store locally**: keep in `MessageContext`, request-scoped metadata/tracing context, or explicit parameters.
+5. **Use**: attach to logs/metrics/traces per data-protection policies.
+6. **Inject**: forward correlation ID into outgoing SOAP Headers/HTTP/event metadata; generate appropriate request/message IDs for outgoing hops.
+7. **Clean up**: clear MDC/thread-local context once the request completes; never retain stream references or contexts past their lifecycle.
 
-### 10.1. Bảng các giá trị theo hop
+### 10.1. Per-Hop Value Table
 
-| Hop | Correlation ID | Request ID | Message ID/attempt | Chú thích |
+| Hop | Correlation ID | Request ID | Message ID/Attempt | Notes |
 | --- | --- | --- | --- | --- |
-| Client → Gateway | `corr-27a` | `req-client-1` | `msg-client-1` | Giá trị ngoài biên tin cậy; gateway kiểm tra. |
-| Gateway → Orders | `corr-27a` | `req-gw-1` | `msg-gw-1` | Gateway có thể tạo request/message mới. |
-| Orders → Inventory | `corr-27a` | `req-inv-1` | `msg-inv-1` | Span tracing cho call Inventory riêng. |
-| Orders → Payment | `corr-27a` | `req-pay-1` | `msg-pay-1` | Không dùng lại ID của Inventory request. |
-| Orders → event broker | `corr-27a` | `req-pub-1` | `event-1` | Định danh event có thể cần dedup riêng. |
-| Broker → Notification | `corr-27a` | `req-worker-1` | delivery attempt riêng | Worker có execution context mới. |
+| Client → Gateway | `corr-27a` | `req-client-1` | `msg-client-1` | External untrusted boundary; gateway validates. |
+| Gateway → Orders | `corr-27a` | `req-gw-1` | `msg-gw-1` | Gateway may issue new request/message IDs. |
+| Orders → Inventory | `corr-27a` | `req-inv-1` | `msg-inv-1` | Separate trace span for the Inventory call. |
+| Orders → Payment | `corr-27a` | `req-pay-1` | `msg-pay-1` | Never reuse the Inventory request's ID. |
+| Orders → event broker | `corr-27a` | `req-pub-1` | `event-1` | Event identifier may require separate deduplication. |
+| Broker → Notification | `corr-27a` | `req-worker-1` | separate delivery attempt | Worker creates a new execution context. |
 
-Các chuỗi ở bảng là tên minh họa dễ đọc, không phải một định dạng bắt buộc. Hệ thống thực nên chọn ID format/version rõ ràng. `requestId` có thể được gateway cấp và giữ trong cặp request-response; khi service tạo downstream request, nên có ID mới để truy vết cụ thể từng hop.
+The strings in this table are readable illustrative labels, not a mandatory format. Real systems should define explicit ID formats and versioning. `requestId` may be issued by a gateway and preserved in the request-response pair; when a service initiates downstream requests, give each hop a new ID for precise tracing.
 
-### 10.2. Propagation qua message broker
+### 10.2. Propagation via Message Brokers
 
-Nếu xử lý `OrderCreated` bằng queue/topic, metadata correlation có thể đi qua **message headers của broker** hoặc event envelope rõ ràng, ví dụ:
+When processing `OrderCreated` via queues/topics, correlation metadata can travel in **broker message headers** or an explicit event envelope, e.g.:
 
 ~~~json
 {
@@ -697,29 +697,29 @@ Nếu xử lý `OrderCreated` bằng queue/topic, metadata correlation có thể
 }
 ~~~
 
-Đây là **schema minh họa** của event, không phải định dạng mặc định của JMS/Kafka/RabbitMQ. `causationId`, nếu tổ chức sử dụng, thường trỏ đến message/event/command tạo ra event hiện tại; cần mô tả rõ đối tượng được tham chiếu. `eventId` thường duy nhất cho event, giúp dedup và điều tra giao hàng lặp.
+This is an **illustrative event schema**, not a default format of JMS/Kafka/RabbitMQ. `causationId`, if adopted by an organization, typically points to the message/event/command that directly caused the current event; document the referenced entity clearly. `eventId` is usually unique per event to aid deduplication and duplicate-delivery investigations.
 
-Khi worker nhận event, nó có thể:
+When the worker consumes the event, it can:
 
-- Đọc `correlationId` và `eventId`, validate và đưa vào log context.
-- Tạo execution/request ID mới cho lần xử lý.
-- Tiếp tục tracing context nếu được truyền hợp lệ và propagator hỗ trợ; nếu không, có thể tạo trace mới và liên kết theo dữ liệu có sẵn.
-- Xử lý idempotent nếu broker có at-least-once delivery hoặc handler có thể bị retry.
-- Dọn metadata khi xử lý xong; không tái sử dụng ThreadLocal/MDC của event trước.
+- Read `correlationId` and `eventId`, validate them, and populate the logging context.
+- Generate a fresh execution/request ID for this processing run.
+- Continue tracing context if validly propagated and supported by propagators; otherwise start a new trace linked via available metadata.
+- Handle processing idempotently if the broker provides at-least-once delivery or handlers may retry.
+- Clean up metadata upon completion; never inherit ThreadLocal/MDC from a previous event.
 
-**Không copy nguyên `MessageContext` hoặc đối tượng `SoapMessage` qua broker**: đó là object của Spring-WS request gốc, có thể chứa stream, XML tree, metadata nhạy cảm và vòng đời không phù hợp. Chỉ truyền những field được phép theo schema event/contract.
+**Never serialize raw `MessageContext` or `SoapMessage` objects onto a broker**: those belong to the original Spring-WS request and can hold streams, XML trees, sensitive metadata, and incompatible lifecycles. Forward only fields permitted by the event schema/contract.
 
-### 10.3. Khi có fan-out và nhiều nhánh song song
+### 10.3. Fan-Out and Parallel Branches
 
-Orders gọi Inventory và Payment đồng thời. Cả hai có thể giữ `correlationId=corr-27a`, nhưng mỗi nhánh nên có request ID riêng. Nếu sử dụng distributed tracing, hai nhánh có thể tạo các span con cùng trace ID, với parent/span relationship phù hợp.
+Orders calls Inventory and Payment concurrently. Both keep `correlationId=corr-27a`, yet each branch gets its own request ID. Under distributed tracing, the two branches spawn child spans under the same trace ID with proper parent/span links.
 
-Nếu chỉ tìm log theo correlation ID, bạn thấy cả hai nhánh trong cùng kết quả. Muốn phân tích **thứ tự và nguyên nhân**, cần thêm timestamp, service name, operation, request/message ID, span ID, outcome và relation parent/causation; correlation ID một mình chưa đủ mô tả đồ thị phụ thuộc.
+Searching logs solely by correlation ID returns both branches mixed together. Analyzing **ordering and root cause** requires timestamps, service names, operations, request/message IDs, span IDs, outcomes, and parent/causation relationships; correlation ID alone cannot express dependency graphs.
 
-## 11. Retry, timeout và idempotency: giữ ID nào, đổi ID nào?
+## 11. Retries, Timeouts, and Idempotency: Which IDs Stay, Which Change?
 
-Đây là tình huống rất dễ sai khi client SOAP bị timeout: **timeout không chứng minh server chưa xử lý yêu cầu**. Client có thể ngắt kết nối sau khi payment service đã ghi nhận giao dịch nhưng trước khi gửi response.
+This is a common pitfall when a SOAP client times out: **a timeout does not prove the server never processed the request**. The client might drop the connection after the payment service committed the transaction yet before the response arrived.
 
-### 11.1. Ví dụ retry tạo đơn
+### 11.1. Order Creation Retry Example
 
 ~~~mermaid
 sequenceDiagram
@@ -728,65 +728,65 @@ sequenceDiagram
     participant DB as Database
 
     C->>O: CreateOrder, key=op-9b2, corr=corr-27a, attempt=1
-    O->>DB: Ghi đơn có key=op-9b2
+    O->>DB: Persist order with key=op-9b2
     DB-->>O: ORD-000184
-    Note over C,O: Network timeout, client không thấy response
-    C->>O: Retry, cùng key=op-9b2, corr=corr-27a, attempt=2
-    O->>DB: Tra idempotency key
-    DB-->>O: ORD-000184 đã có
-    O-->>C: Kết quả phù hợp contract, không tạo đơn mới
+    Note over C,O: Network timeout, client misses response
+    C->>O: Retry, same key=op-9b2, corr=corr-27a, attempt=2
+    O->>DB: Look up idempotency key
+    DB-->>O: ORD-000184 already exists
+    O-->>C: Contract-compliant result, no duplicate order created
 ~~~
 
-Một quy tắc thường dùng:
+A common rule:
 
-| Dữ liệu | Khi retry cùng tác vụ | Vì sao |
+| Data | On Retry of Same Action | Why |
 | --- | --- | --- |
-| `correlationId` | Thường giữ nguyên | Liên kết mọi lần thử thuộc cùng workflow. |
-| `idempotencyKey` | **Giữ nguyên** | Server nhận ra cùng ý định nghiệp vụ. |
-| `requestId`/attempt ID | Tạo mới | Phân biệt từng lần gửi và lỗi transport. |
-| `wsa:MessageID` | Theo quy tắc addressing/retransmission đã thỏa thuận | Phải xác định là gửi lại cùng message hay tạo thông điệp mới. |
-| `traceId` | Có thể tiếp tục trace hiện có hoặc dùng trace mới có liên kết | Phụ thuộc thời gian, sampling và mô hình tracing. |
-| `orderId` | Không sinh mới nếu idempotency đã xác nhận tồn tại | Bảo toàn trạng thái nghiệp vụ. |
+| `correlationId` | Usually preserved | Links all attempts belonging to the same workflow. |
+| `idempotencyKey` | **Preserved** | Lets the server recognize the same business intent. |
+| `requestId`/attempt ID | Generated anew | Distinguishes individual transmissions and transport errors. |
+| `wsa:MessageID` | Per agreed addressing/retransmission rules | Clarifies whether resending the exact message or creating a new message. |
+| `traceId` | May continue existing trace or start a linked trace | Depends on timing, sampling, and tracing model. |
+| `orderId` | Not regenerated if idempotency finds an existing record | Preserves business state. |
 
-Đừng dùng `CorrelationId` như khóa duy nhất để chống thanh toán lặp: một workflow có thể chứa nhiều thao tác hợp lệ khác nhau. **Idempotency key phải được scope đúng**, ví dụ theo tenant + operation + hành động nghiệp vụ, có thời hạn lưu, tính nguyên tử, xử lý request body không tương thích và chính sách trả response nhất quán.
+Never use `CorrelationId` as the sole deduplication key to prevent duplicate payments: one workflow can legitimately contain multiple distinct operations. **Idempotency keys must be properly scoped**, e.g., by tenant + operation + business action, with retention windows, atomicity, mismatch handling for changed payloads, and consistent replay responses.
 
-### 11.2. Idempotency khác chống replay WS-Security
+### 11.2. Idempotency vs WS-Security Replay Protection
 
-WS-Security timestamp, nonce và chữ ký có thể hỗ trợ chính sách phát hiện replay ở tầng thông điệp/credential. Nhưng một request retry hợp lệ theo nghiệp vụ vẫn có thể dùng SOAP message mới, header security mới và cùng idempotency key.
+WS-Security timestamps, nonces, and signatures support replay detection at the message/credential layer. However, a legitimate business retry may use a new SOAP message, fresh security headers, and the same idempotency key.
 
-Ngược lại, một chữ ký WS-Security hợp lệ **không bảo đảm** không tạo đơn trùng nếu client gọi `CreateOrder` nhiều lần. Cần xử lý cả hai tầng theo thiết kế.
+Conversely, a valid WS-Security signature **does not prevent** duplicate orders if the client invokes `CreateOrder` multiple times. Both layers must be addressed by design.
 
-## 12. Bảo mật và quyền tin cậy đối với correlation metadata
+## 12. Security and Trust for Correlation Metadata
 
-Correlation header có vẻ vô hại vì chỉ là chuỗi ID, nhưng nó đi qua log, API gateway, tracing backend và có thể được echo cho client. Do đó phải coi nó là **dữ liệu không tin cậy ở biên hệ thống**.
+A correlation header looks harmless because it is just an ID string, yet it flows into logs, API gateways, tracing backends, and may be echoed back to clients. Treat it as **untrusted boundary input**.
 
-### 12.1. Các nguyên tắc vận hành
+### 12.1. Operational Principles
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Header injection / log forging bằng newline | Hạn chế charset và độ dài; không log raw unescaped header. |
-| Khách ngoài cố tình dùng correlation ID của người khác | Không cho phép dùng correlation ID để quyết định quyền; bảo vệ truy vấn log bằng authorization. |
-| Gửi hàng nghìn header trùng lặp | Giới hạn tổng kích thước header/message; từ chối duplicate theo contract. |
-| ID chứa PII, token hoặc secrets | Không tạo ID từ dữ liệu nhạy cảm; masking/redaction khi log. |
-| ID do client tự chọn gây collision | Quy định nguồn cấp phát/trust boundary, tạo ID server nếu cần; không dùng làm database key bảo mật. |
-| SOAP Header bị sửa bởi trung gian | TLS bảo vệ kênh; WS-Security signature/policy khi cần bảo vệ end-to-end. |
-| Baggage quá lớn theo nhiều hop | Allowlist key/value, giới hạn kích thước/độ sâu, không truyền secrets. |
-| Dùng correlation để bypass kiểm tra tenant | Tenant/user/scope phải lấy từ identity đã được xác minh. |
+| Header injection / log forging via newlines | Restrict charset and length; never log raw unescaped headers. |
+| External caller intentionally sends another customer's correlation ID | Never use correlation ID for access decisions; protect log queries with authorization. |
+| Flooding thousands of duplicate headers | Bound total header/message size; reject duplicates per contract. |
+| ID contains PII, tokens, or secrets | Never derive IDs from sensitive data; mask/redact in logs. |
+| Client-chosen ID causes collisions | Define allocation/trust boundaries, mint server IDs when needed; never use as a secure DB key. |
+| SOAP Header altered by intermediaries | TLS protects transport hops; WS-Security signatures/policies when end-to-end protection is needed. |
+| Oversized baggage across hops | Allowlist keys/values, cap size/depth, never carry secrets. |
+| Using correlation to bypass tenant checks | Derive tenant/user/scope strictly from verified identity. |
 
-Nếu CorrelationId header được yêu cầu ký bằng WS-Security, phải đưa header vào signature reference theo policy thật. **Không giả định cứ có XML Signature trong SOAP Header thì mọi sibling header đều được ký**. Bên nhận cần xác định chính xác phần XML nào đã được xác minh và thông tin nào được tin cậy.
+If the `CorrelationId` header must be signed via WS-Security, include it in signature references per the real policy. **Never assume an XML Signature in the SOAP Header automatically signs all sibling headers.** Receivers must verify exactly which XML parts were verified and which data is trusted.
 
-### 12.2. TLS, client certificate và WS-Security có vai trò khác nhau
+### 12.2. TLS, Client Certificates, and WS-Security Have Separate Roles
 
-- **TLS** bảo vệ kết nối từ client đến endpoint/proxy liên quan.
-- **mTLS/client certificate** giúp xác thực peer ở tầng TLS khi được cấu hình và kiểm tra trust.
-- **WS-Security** giúp xác thực/bảo vệ nội dung SOAP theo message policy, có thể quan trọng khi qua nhiều trung gian.
-- **Correlation ID** hỗ trợ truy vết; nó **không phải** credential, bearer token hoặc chữ ký số.
+- **TLS** protects the link between client and the adjacent endpoint/proxy.
+- **mTLS/client certificates** authenticate the peer at the TLS layer when configured with proper trust checks.
+- **WS-Security** authenticates/protects SOAP content per message policy, vital across multi-hop intermediaries.
+- **Correlation ID** supports tracing; it is **not** a credential, bearer token, or digital signature.
 
-Một SOAP request có correlation ID hợp lệ nhưng sai chứng chỉ/chữ ký vẫn phải bị từ chối theo chính sách bảo mật. Một SOAP request có chứng thực hợp lệ nhưng thiếu correlation ID có thể được server bổ sung ID nếu contract cho phép.
+A SOAP request with a valid correlation ID yet an invalid certificate/signature must still be rejected per security policy. A validly authenticated SOAP request lacking a correlation ID can have an ID supplied by the server if the contract permits.
 
-### 12.3. Không làm lộ nội dung SOAP khi logging
+### 12.3. Avoid Exposing SOAP Content in Logs
 
-Một log phù hợp để tìm lỗi thường cần:
+A useful troubleshooting log entry typically needs:
 
 ~~~text
 timestamp=2026-11-27T02:00:00Z
@@ -800,19 +800,19 @@ faultCategory=VALIDATION
 durationMs=42
 ~~~
 
-Các số liệu trong ví dụ là giả lập; không phải kết quả đo của hệ thống thật. Khi ghi log, ưu tiên **metadata đã lọc** thay vì in toàn bộ SOAP Envelope có thông tin cá nhân, token hoặc private key. Nếu bắt buộc lưu raw SOAP để kiểm tra, phải có cơ chế phân quyền, redaction, mã hóa, thời gian lưu và phê duyệt tương ứng.
+Figures in this example are simulated, not measurements from a live system. When logging, favor **filtered metadata** over printing full SOAP Envelopes containing personal info, tokens, or private keys. If capturing raw SOAP is strictly necessary for debugging, enforce access controls, redaction, encryption, retention limits, and approvals.
 
-### 12.4. XML parser vẫn cần bảo vệ
+### 12.4. XML Parsers Still Need Hardening
 
-Một correlation header XML có thể chứa DTD/entity hoặc dữ liệu phức tạp nếu parser chấp nhận input không tin cậy. Cần bảo vệ SOAP parser/transformer trước XXE, external entity, quá sâu cây XML và request size. Việc chỉ áp dụng regex cho `getText()` **sau khi parse** không thay thế cấu hình XML parser an toàn và giới hạn kích thước ở gateway/server.
+A correlation XML header can contain DTDs/entities or complex XML if the parser accepts untrusted input. Protect SOAP parsers/transformers against XXE, external entities, excessive XML depth, and oversized payloads. Running regex on `getText()` **after parsing** does not substitute for secure XML parser configuration and gateway/server size limits.
 
-## 13. Correlation ID trong SOAP response, SOAP Fault và lỗi transport
+## 13. Correlation IDs in SOAP Responses, SOAP Faults, and Transport Errors
 
-Một hệ thống tích hợp tốt phải hỗ trợ điều tra lỗi, không chỉ ở đường thành công.
+A resilient integration supports debugging failures, not just happy paths.
 
-### 13.1. Echo correlation trong response thành công
+### 13.1. Echoing Correlation in Successful Responses
 
-Ví dụ response SOAP 1.1 giữ `CorrelationId` từ request:
+Example SOAP 1.1 response preserving `CorrelationId` from the request:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -832,11 +832,11 @@ Ví dụ response SOAP 1.1 giữ `CorrelationId` từ request:
 </soap:Envelope>
 ~~~
 
-Ở cấu hình này, client đọc header để đối chiếu log của mình với server. Nếu response cũng có `RequestId`, hợp đồng cần mô tả nó là **request ID của inbound request nào** (ví dụ request ID do gateway cấp), không tự suy đó là một HTTP request mới.
+In this setup, the client reads the header to reconcile its logs with the server's. If the response also includes `RequestId`, the contract must clarify **which inbound request's ID** it represents (e.g., the gateway-issued request ID), rather than implying a new HTTP request.
 
-### 13.2. SOAP Fault vẫn có thể mang CorrelationId
+### 13.2. SOAP Faults Can Also Carry CorrelationId
 
-Ví dụ server trả SOAP 1.1 Fault về input sai:
+Example server returning a SOAP 1.1 Fault for invalid input:
 
 ~~~xml
 <soap:Envelope
@@ -848,7 +848,7 @@ Ví dụ server trả SOAP 1.1 Fault về input sai:
   <soap:Body>
     <soap:Fault>
       <faultcode>soap:Client</faultcode>
-      <faultstring>Request không hợp lệ</faultstring>
+      <faultstring>Invalid request</faultstring>
       <detail>
         <errorCode>INVALID_ORDER_REQUEST</errorCode>
       </detail>
@@ -857,40 +857,40 @@ Ví dụ server trả SOAP 1.1 Fault về input sai:
 </soap:Envelope>
 ~~~
 
-Đây là **ví dụ minh họa**, không tự suy ra từ một exception cụ thể. Trong Spring-WS, SOAP Fault thường được tạo qua exception resolver/message processor, chẳng hạn `SoapFaultMappingExceptionResolver`. Interceptor phải được đăng ký và tham gia xử lý ở đường Fault thì mới có thể thêm header như thiết kế. SOAP 1.2 có cấu trúc Fault khác SOAP 1.1.
+This is an **illustrative example**, not automatically emitted from an arbitrary exception. In Spring-WS, SOAP Faults are typically produced by exception resolvers/message processors such as `SoapFaultMappingExceptionResolver`. The interceptor must be registered and participate on the Fault path to attach headers as designed. SOAP 1.2 uses a different Fault structure than SOAP 1.1.
 
-**Không nhét correlation header vào Fault detail tùy tiện** nếu hợp đồng yêu cầu header riêng hoặc đã có XSD cho Fault detail. Có thể cung cấp mã hỗ trợ điều tra trong `detail` theo thỏa thuận, nhưng không đưa stack trace, token, đường dẫn máy chủ hoặc bí mật vào Fault.
+**Never cram correlation headers arbitrarily into Fault details** if the contract expects a dedicated header or defines an XSD for Fault details. You may include an agreed diagnostic code in `detail`, but never expose stack traces, tokens, server file paths, or secrets in Faults.
 
-### 13.3. Không phải lỗi nào cũng có SOAP Fault
+### 13.3. Not Every Error Produces a SOAP Fault
 
-Có những lỗi xảy ra trước khi Spring-WS xử lý request:
+Failures can happen before Spring-WS processes the request:
 
-- DNS/TLS handshake thất bại hoặc chứng chỉ không được tin.
-- Gateway từ chối vì request quá lớn, authentication, rate limit.
-- Proxy timeout, circuit breaker mở hoặc kết nối bị reset.
-- Dữ liệu HTTP không đủ điều kiện để tạo SOAP message.
+- DNS/TLS handshake failure or untrusted certificates.
+- Gateway rejections due to payload size, authentication, or rate limits.
+- Proxy timeouts, open circuit breakers, or connection resets.
+- Malformed HTTP data unable to construct a SOAP message.
 
-Trong các trường hợp đó, **không bảo đảm có SOAP Envelope hay correlation SOAP Header trong response**. Gateway có thể trả HTTP request ID riêng để hỗ trợ truy vấn log. Vì thế người vận hành cần có khả năng tìm bằng **gateway request ID, trace ID và correlation ID** tùy lỗi ở tầng nào.
+In those cases, **neither a SOAP Envelope nor a correlation SOAP Header is guaranteed in the response**. The gateway may return its own HTTP request ID to aid log lookup. Operators must therefore be able to search by **gateway request ID, trace ID, and correlation ID** depending on which layer failed.
 
-Nếu WS-Security interceptor phát hiện chữ ký sai, request có thể bị từ chối trước endpoint. **Không echo vô điều kiện header chưa được xác minh** nếu chính sách tin cậy yêu cầu metadata đáng tin; có thể dùng ID do server tự tạo cho Fault và lưu quan hệ nội bộ phù hợp.
+If a WS-Security interceptor detects an invalid signature, the request may be rejected before the endpoint. **Do not echo unverified headers unconditionally** when trust policy demands trusted metadata; emit a server-generated ID on the Fault and record internal linkage safely.
 
-## 14. Thiết kế logging và observability
+## 14. Designing Logging and Observability
 
-Một bản ghi log hữu ích cần trả lời **chuyện gì xảy ra, ở service nào, trong request nào và thuộc workflow/trace nào**.
+A useful log record answers **what happened, in which service, during which request, and for which workflow/trace**.
 
-| Field | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `timestamp` | Thời điểm sự kiện. | Dùng chuẩn thời gian nhất quán, ví dụ UTC. |
-| `service`, `environment` | Dịch vụ và môi trường. | Field chuẩn, không diễn giải bằng text mơ hồ. |
-| `operation` | SOAP operation hoặc QName payload. | Nhiều operation có thể dùng chung URL `/ws`. |
-| `correlationId` | ID workflow. | Chỉ dùng ID đã validate hoặc do server sinh. |
-| `requestId` | Một lần xử lý ở service. | Thường riêng cho inbound hop. |
-| `messageId` | WS-Addressing/event message ID nếu có. | Khác request ID và correlation ID. |
-| `traceId`, `spanId` | Distributed tracing context. | Không tự invent span IDs nếu đã có instrumentation. |
-| `durationMs`, `outcome` | Thời gian, kết quả/loại lỗi. | Không lộ secret. |
-| `faultCode` | SOAP Fault code nếu có. | Có thể map thành category/enum ổn định. |
+| `timestamp` | Event timestamp. | Use consistent time standard, e.g., UTC. |
+| `service`, `environment` | Service and environment. | Standardized fields, not ambiguous free text. |
+| `operation` | SOAP operation or payload QName. | Multiple operations often share `/ws`. |
+| `correlationId` | Workflow ID. | Use only validated or server-minted IDs. |
+| `requestId` | Single invocation at a service. | Usually unique to the inbound hop. |
+| `messageId` | WS-Addressing/event message ID if present. | Distinct from request ID and correlation ID. |
+| `traceId`, `spanId` | Distributed tracing context. | Do not invent span IDs when instrumentation exists. |
+| `durationMs`, `outcome` | Elapsed time, outcome/error class. | Leak no secrets. |
+| `faultCode` | SOAP Fault code if applicable. | Map to stable category/enum. |
 
-Ví dụ log metadata:
+Example log metadata:
 
 ~~~text
 timestamp=2026-11-27T02:00:00Z
@@ -904,21 +904,21 @@ faultCategory=VALIDATION
 durationMs=42
 ~~~
 
-Các số liệu trong ví dụ là dữ liệu giả lập. Khi lưu log, ưu tiên **metadata đã lọc** thay vì toàn bộ SOAP Envelope có PII, token, password hoặc private key. Nếu raw SOAP thật sự cần thiết để điều tra, phải có phân quyền, redaction, mã hóa và thời gian lưu phù hợp.
+Values in this example are simulated. When storing logs, prefer **filtered metadata** rather than entire SOAP Envelopes holding PII, tokens, passwords, or private keys. If raw SOAP is genuinely needed for investigation, enforce authorization, redaction, encryption, and retention limits.
 
-### 14.1. Sampling làm trace có thể thiếu, correlation giúp bổ trợ
+### 14.1. Sampling Causes Missing Traces; Correlation Bridges the Gap
 
-Distributed trace có thể bị sampling hoặc mất span do exporter/network. Correlation ID hỗ trợ tìm log khác, nhưng cũng không có bảo đảm log tồn tại vô thời hạn hoặc không bị lọc. Cần xác định retention, quota, sampling, privacy controls và quyền truy cập.
+Distributed traces can be sampled or lose spans due to exporters/networks. Correlation IDs help locate complementary logs, though logs also have finite retention and filtering. Define retention, quotas, sampling, privacy controls, and access permissions.
 
-Không biến correlation ID thành một truy vấn công khai cho phép người dùng xem log của workflow khác. ID **không phải credential**; quyền truy cập log phải được kiểm soát riêng.
+Never turn correlation ID into a public lookup parameter allowing users to read another workflow's logs. The ID is **not a credential**; log access must be authorized independently.
 
-### 14.2. MDC không tự chạy theo CompletableFuture
+### 14.2. MDC Does Not Follow `CompletableFuture` Automatically
 
 ~~~java
 MDC.put("correlationId", correlationId);
 try {
     CompletableFuture.runAsync(() -> {
-        // Thread khác không mặc định có cùng MDC.
+        // Another thread does not inherit MDC by default.
         notificationService.send();
     }, executor);
 } finally {
@@ -926,82 +926,82 @@ try {
 }
 ~~~
 
-Để truyền context vào task, cần một cơ chế có chủ đích: chụp metadata đã kiểm tra rồi thiết lập/khôi phục MDC ở task, dùng `TaskDecorator` phù hợp hoặc thư viện context propagation hỗ trợ. Với trace, không chỉ copy `traceId` dạng String; cần xử lý parent/span hoặc span link semantics bằng tracing API.
+To propagate context into async tasks, use an explicit mechanism: capture validated metadata and set/restore MDC inside the task, use a `TaskDecorator`, or adopt a supported context-propagation library. For traces, never just copy `traceId` as a raw `String`; manage parent/span or span-link semantics via tracing APIs.
 
-Trong thread pool, luôn dọn log context trong `finally` và không lưu correlation vào static/global mutable state: một thread có thể phục vụ nhiều request khác nhau.
+In thread pools, always clear logging context in `finally` and never store correlation in static/global mutable state: a single thread serves many different requests.
 
-## 15. Kiểm thử propagation xuyên biên hệ thống
+## 15. Testing Cross-Boundary Propagation
 
-Một unit test gọi thẳng `OrdersEndpoint#createOrder(...)` không chứng minh SOAP Header được parse, interceptor lưu ID hoặc client gửi đúng downstream header. Cần kiểm tra **các biên**.
+A unit test calling `OrdersEndpoint#createOrder(...)` directly does not prove SOAP Headers are parsed, interceptors store IDs, or clients send downstream headers properly. You must test **the boundaries**.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Ca thử | Input | Kỳ vọng |
+| Test Case | Input | Expected Outcome |
 | --- | --- | --- |
-| Header đúng QName | `ctx:CorrelationId=corr-27a` | Server xử lý/echo ID theo contract. |
-| Prefix đổi | `x:CorrelationId` cùng namespace | Xử lý như cùng QName. |
-| Sai namespace | `CorrelationId` thuộc namespace khác | Không tin như metadata của contract. |
-| Thiếu header | SOAP request chỉ có Body | Sinh ID hoặc Fault theo policy. |
-| Header trùng | Hai `ctx:CorrelationId` | Từ chối hoặc xử lý theo quy tắc rõ, không chọn ngẫu nhiên. |
-| Có newline/quá dài | ID ngoài pattern | Từ chối/thay thế an toàn; không log forging. |
-| Response thành công | Input hợp lệ | Echo ID, JAXB response đúng XSD. |
-| SOAP Fault | Validation/business fail | Fault đúng SOAP version, echo khi pipeline cho phép. |
-| Lỗi TLS/proxy | Request không vào Spring-WS | Có gateway ID để truy vết; không giả định SOAP Fault. |
-| Orders → Inventory | Outbound SOAP | Cùng correlation, request ID mới, SOAPAction theo WSDL. |
-| Orders → Payment fan-out | Hai outbound calls | Correlation giống nhau, request IDs khác nhau. |
-| Retry | Hai lần gửi cùng ý định | Idempotency key giữ, attempt ID đổi, không side effect trùng. |
-| Queue redelivery | Một event được phát lại | Event ID ổn định, worker attempt mới, xử lý idempotent. |
-| Thread pool | Hai request trên một thread | MDC không rò dữ liệu từ request trước. |
-| W3C traceparent | Header hợp lệ và malformed | Propagation an toàn, không crash, span đúng. |
-| WS-Security | Header được yêu cầu ký | Xác minh đúng signed references/policy. |
+| Valid Header QName | `ctx:CorrelationId=corr-27a` | Server handles/echoes ID per contract. |
+| Prefix changed | `x:CorrelationId` with same namespace | Handled as the exact same QName. |
+| Wrong namespace | `CorrelationId` in another namespace | Not trusted as contract metadata. |
+| Missing header | SOAP request with Body only | Generates ID or emits Fault per policy. |
+| Duplicate header | Two `ctx:CorrelationId` elements | Rejects or handles per explicit rule; never picks randomly. |
+| Newlines / oversized | ID outside pattern | Safely rejected/replaced; no log forging. |
+| Successful response | Valid input | Echoes ID; JAXB response matches XSD. |
+| SOAP Fault | Validation/business failure | Fault matches SOAP version; echoes when pipeline allows. |
+| TLS/proxy error | Request never reaches Spring-WS | Gateway ID available for tracing; do not expect SOAP Fault. |
+| Orders → Inventory | Outbound SOAP | Same correlation, new request ID, WSDL-compliant SOAPAction. |
+| Orders → Payment fan-out | Two outbound calls | Same correlation, distinct request IDs. |
+| Retry | Two sends of same intent | Idempotency key preserved, attempt ID changed, no duplicate side effects. |
+| Queue redelivery | Re-delivered event | Stable event ID, new worker attempt, idempotent processing. |
+| Thread pool | Two requests on one thread | MDC does not leak data from previous request. |
+| W3C traceparent | Valid and malformed headers | Safe propagation, no crash, proper spans. |
+| WS-Security | Header required to be signed | Verified properly against signed references/policy. |
 
-### 15.2. Gửi HTTP request với SOAP Header thật
+### 15.2. Sending HTTP Requests with Real SOAP Headers
 
-Giả sử ứng dụng test có SOAP endpoint `http://localhost:8080/ws`. Lưu SOAP Envelope ở mục 3 vào file `create-order.xml` mã hóa UTF-8 rồi thử:
+Suppose the test application exposes SOAP endpoint `http://localhost:8080/ws`. Save the SOAP Envelope from section 3 into UTF-8 file `create-order.xml` and run:
 
 ~~~powershell
 curl.exe --include --request POST --header 'Content-Type: text/xml; charset=utf-8' --header 'SOAPAction: "urn:example:orders:v1/CreateOrder"' --header 'X-Request-ID: req-01' --header 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' --data-binary '@create-order.xml' 'http://localhost:8080/ws'
 ~~~
 
-`SOAPAction` và URL đều là ví dụ, phải dùng giá trị thật từ WSDL `soap:operation`/`soap:address`. HTTP headers trong lệnh **không tạo SOAP Header**: `<ctx:CorrelationId>` phải nằm bên trong XML request đã lưu trong file. Gateway/instrumentation chịu trách nhiệm đọc `traceparent`/`X-Request-ID` ở HTTP layer khi được cấu hình.
+Both `SOAPAction` and URL are illustrative; substitute real values from WSDL `soap:operation`/`soap:address`. HTTP headers in the command **do not create SOAP Headers**: `<ctx:CorrelationId>` must reside inside the XML request file. Gateways/instrumentation read `traceparent`/`X-Request-ID` at the HTTP layer when configured.
 
-Sau khi gửi, kiểm tra SOAP Header/Body, response QName, SOAP Fault nếu có, log của Orders và từng downstream service, rồi đối chiếu correlation ID và request/message IDs. HTTP status 200 **không tự chứng minh** SOAP Body hay header đúng contract.
+After sending, inspect SOAP Header/Body, response QNames, any SOAP Faults, and logs across Orders and each downstream service, then reconcile correlation IDs and request/message IDs. HTTP 200 **does not by itself prove** SOAP Body or headers match the contract.
 
-Có thể dùng `MockWebServiceClient` để kiểm thử Spring-WS server endpoint/interceptor trong ApplicationContext, và `MockWebServiceServer` hoặc test transport tương ứng để xác minh `WebServiceTemplate` outbound. Những test đó chưa thay thế end-to-end HTTP/TLS/proxy thực tế.
+Use `MockWebServiceClient` to test Spring-WS server endpoints/interceptors inside `ApplicationContext`, and `MockWebServiceServer` or matching test transports to verify `WebServiceTemplate` outbound calls. Those tests do not replace real end-to-end HTTP/TLS/proxy verification.
 
-### 15.3. Kiểm tra tương thích client công nghệ khác
+### 15.3. Interoperability Testing with Other Client Stacks
 
-Nếu WSDL khai báo custom SOAP Header trong `soap:header`, hãy sinh thử client JAX-WS/.NET từ **WSDL public** để xác định công cụ tạo client có API gửi/nhận header như mong đợi không. Tùy generator/runtime, header có thể được ánh xạ thành tham số method, handler, interceptor hoặc context riêng.
+If the WSDL declares custom SOAP Headers via `soap:header`, generate test clients in JAX-WS/.NET from the **published WSDL** to verify client tooling exposes expected APIs to send/receive headers. Depending on the generator/runtime, headers may map to method parameters, handlers, interceptors, or dedicated contexts.
 
-Nếu header **không được khai báo trong WSDL**, client generator không bắt buộc biết header đó. Có thể cần SOAP handler/callback bổ sung. Không thêm correlation vào XSD Body chỉ để né thiếu WSDL header vì đó là thay đổi hợp đồng ở sai tầng.
+If a header is **omitted from the WSDL**, client generators are not obligated to know about it. Additional SOAP handlers/callbacks may be required. Never add correlation fields to the Body XSD just to dodge missing WSDL headers, as that changes the contract at the wrong layer.
 
-## 16. Lỗi thường gặp và cách khoanh vùng
+## 16. Common Issues and Isolation Techniques
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng kiểm tra |
+| Symptom | Typical Cause | Where to Check |
 | --- | --- | --- |
-| Correlation ID biến mất sau khi gọi service khác | `WebServiceTemplate`/callback không inject, metadata không đi qua transport. | Capture outgoing SOAP Header ở môi trường test. |
-| `@SoapHeader` không đọc được `X-Request-ID` | Nhầm SOAP Header với HTTP Header. | Đọc ở transport/gateway hoặc mapping rõ sang SOAP Header. |
-| Header cùng local name nhưng không match | Namespace URI khác; code chỉ so prefix hoặc local name. | So QName đầy đủ và kiểm tra XML namespace. |
-| Client nhận `MustUnderstand` Fault | Header có `mustUnderstand` nhưng recipient không có processor phù hợp. | Kiểm tra hợp đồng, SOAP role/actor và registered handlers. |
-| Response không echo correlation | Interceptor chưa đăng ký, bị bỏ qua trong Fault hoặc response chưa được tạo. | Kiểm tra interceptor chain và lifecycle. |
-| Retry dùng cùng request ID cho mọi attempt | Copy nguyên toàn bộ metadata outbound từ lần đầu. | Giữ correlation/idempotency, tạo request/attempt ID mới theo policy. |
-| Cùng correlation nhưng tạo hai đơn hàng | Nhầm correlation với idempotency. | Áp dụng idempotency store/atomic check. |
-| Log của request A chứa ID request B | MDC hoặc ThreadLocal không cleanup ở thread pool. | `finally`, `afterCompletion`, context propagation và test concurrency. |
-| Trace ID đổi ở một hop không chủ đích | Propagator hoặc HTTP sender không được instrument. | So `traceparent` inbound/outbound, tracing SDK và export. |
-| WS-Security fail sau khi thêm header | Sửa thông tin đã ký hoặc signed references/policy không phù hợp. | Inject trước khi ký, xác minh policy và reference. |
-| ID từ khách hàng chứa token/PII | Nối ID từ dữ liệu nhạy cảm, log header không kiểm soát. | Random opaque IDs, validation, redaction, access control. |
-| Client nhận 502/504 thay vì SOAP Fault | Lỗi proxy/transport trước hoặc ngoài xử lý SOAP. | Tìm gateway request ID và logs transport. |
-| Event broker làm mất correlation | Chỉ giữ trong request-scoped `MessageContext`/MDC. | Đưa metadata vào event headers/envelope. |
-| Client đoán ID để xem log của người khác | Không tách correlation khỏi authorization. | Đừng dùng ID làm credential; kiểm soát quyền truy vấn. |
-| Hai header CorrelationId có giá trị khác nhau | Parser code chọn header đầu/cuối tùy tình cờ. | Kiểm tra duplicate theo QName; từ chối khi hợp đồng yêu cầu một. |
+| Correlation ID vanishes after calling another service | `WebServiceTemplate`/callback omits injection; metadata lost across transport. | Capture outgoing SOAP Headers in test environment. |
+| `@SoapHeader` fails to read `X-Request-ID` | Confusing SOAP Header with HTTP Header. | Read at transport/gateway or map explicitly to SOAP Header. |
+| Header shares local name yet fails to match | Different namespace URI; code checks prefix or local name only. | Compare full QNames and inspect XML namespaces. |
+| Client receives `MustUnderstand` Fault | Header has `mustUnderstand` yet recipient lacks matching processor. | Check contract, SOAP role/actor, and registered handlers. |
+| Response does not echo correlation | Interceptor unregistered, skipped on Fault, or response absent. | Inspect interceptor chain and lifecycle. |
+| Retries reuse the same request ID across attempts | Copied entire outbound metadata from first attempt. | Preserve correlation/idempotency; mint new request/attempt IDs per policy. |
+| Same correlation yet two orders created | Confusing correlation with idempotency. | Implement idempotency store and atomic checks. |
+| Request A's log shows Request B's ID | MDC or ThreadLocal not cleaned up in thread pool. | `finally`, `afterCompletion`, context propagation, and concurrency tests. |
+| Trace ID changes at an unintended hop | Uninstrumented propagator or HTTP sender. | Compare inbound/outbound `traceparent`, tracing SDK, and exports. |
+| WS-Security fails after adding header | Altered signed data or mismatched signed references/policy. | Inject before signing; verify policy and references. |
+| Customer-supplied ID contains tokens/PII | Building IDs from sensitive data, unredacted header logs. | Random opaque IDs, validation, redaction, access controls. |
+| Client gets 502/504 instead of SOAP Fault | Proxy/transport error before or outside SOAP processing. | Check gateway request ID and transport logs. |
+| Event broker loses correlation | Kept only in request-scoped `MessageContext`/MDC. | Put metadata into event headers/envelopes. |
+| Client guesses IDs to view others' logs | Failing to separate correlation from authorization. | Never use IDs as credentials; enforce query permissions. |
+| Two CorrelationId headers have different values | Parser arbitrarily picks first/last header. | Check duplicates by QName; reject when contract mandates one. |
 
-**Quy trình debug gợi ý:** bắt đầu với HTTP/SOAP request gốc và gateway ID → kiểm tra SOAP Header QName → xác định ID đã được validate/generate → kiểm tra `MessageContext`/MDC → capture outgoing SOAP/HTTP → kiểm tra log/tracing downstream → kiểm tra queue event metadata → so response hoặc Fault. Ghi rõ tầng cuối cùng còn giá trị đúng, thay vì đổi nhiều interceptor cùng lúc.
+**Recommended debugging sequence:** start from raw HTTP/SOAP request and gateway ID → check SOAP Header QName → verify ID validation/generation → inspect `MessageContext`/MDC → capture outgoing SOAP/HTTP → check downstream logs/traces → check queue event metadata → compare response or Fault. Pinpoint the last layer holding the right value rather than changing multiple interceptors at once.
 
-## 17. Bài thực hành và câu hỏi tình huống
+## 17. Practice Scenarios and Case Questions
 
-### Tình huống A — Một correlation ID nhưng ba request riêng
+### Scenario A — One Correlation ID, Three Distinct Requests
 
-Orders gọi Inventory và Payment sau khi nhận SOAP request gốc:
+Orders calls Inventory and Payment after receiving an initial SOAP request:
 
 ~~~text
 Inbound Orders:   correlation=corr-27a, request=req-order-1
@@ -1009,80 +1009,74 @@ Outbound Stock:   correlation=?,       request=?
 Outbound Payment: correlation=?,       request=?
 ~~~
 
-**Đáp án:** giữ `corr-27a` cho hai downstream calls, tạo hai request ID mới riêng biệt, ví dụ `req-stock-1` và `req-payment-1`. Nếu có tracing, dùng các client spans riêng và đúng parent/span relationships.
+**Answer:** keep `corr-27a` for both downstream calls, and generate two separate new request IDs, e.g., `req-stock-1` and `req-payment-1`. With tracing, create distinct client spans with proper parent/span links.
 
-### Tình huống B — SOAP response chứa RelatesTo
+### Scenario B — SOAP Response Contains RelatesTo
 
-Request có `wsa:MessageID=urn:uuid:A`; response có `wsa:MessageID=urn:uuid:B` và `wsa:RelatesTo=urn:uuid:A`.
+Request carries `wsa:MessageID=urn:uuid:A`; response carries `wsa:MessageID=urn:uuid:B` and `wsa:RelatesTo=urn:uuid:A`.
 
-**Đáp án:** `B` định danh response message, `RelatesTo=A` liên kết với request message. Cặp này không thay thế correlation ID cho cả workflow khi có nhiều SOAP messages liên tiếp.
+**Answer:** `B` identifies the response message, while `RelatesTo=A` links it to the request message. This pair does not replace a workflow-wide correlation ID across multiple sequential SOAP messages.
 
-### Tình huống C — Client cũ chưa gửi correlation header
+### Scenario C — Legacy Client Has Not Implemented Correlation Headers
 
-Một đối tác chưa gửi `ctx:CorrelationId`, trong khi contract hiện tại cho phép header optional.
+A partner does not yet send `ctx:CorrelationId`, while the current contract keeps the header optional.
 
-**Đáp án:** gateway hoặc server có thể tạo ID mới, đưa vào log/response theo chính sách. Nếu hợp đồng mới yêu cầu bắt buộc, cần kế hoạch tương thích client cũ; không bật `mustUnderstand` rồi tự coi mọi đối tác đã hỗ trợ.
+**Answer:** the gateway or server can generate a new ID and include it in logs/responses per policy. If a future contract makes it mandatory, plan backward-compatible rollout with legacy clients; never turn on `mustUnderstand` assuming all partners already support it.
 
-### Tình huống D — Timeout làm thanh toán bị lặp
+### Scenario D — Timeout Causes Duplicate Payment
 
-Client gọi `ReservePayment` hai lần sau timeout. Hai request có cùng correlation ID nhưng không có idempotency key.
+A client invokes `ReservePayment` twice after a timeout. Both requests share a correlation ID but lack an idempotency key.
 
-**Đáp án:** correlation chỉ hỗ trợ truy vết, **không ngăn side effect lặp**. Cần idempotency key scoped đúng, lưu kết quả/transaction atomically và trả kết quả tương thích cho retry cùng ý định. Attempt/request ID vẫn thay ở lần thử mới.
+**Answer:** correlation only assists tracing; **it does not prevent duplicate side effects**. Introduce a properly scoped idempotency key, persist outcomes/transactions atomically, and return consistent results for retries of the same intent. Attempt/request IDs still change on each retry.
 
-### Tình huống E — Log trộn dữ liệu giữa các khách hàng
+### Scenario E — Logs Mix Data Between Customers
 
-Endpoint lưu correlation ID vào field mutable của một singleton interceptor và dùng khi thêm response header.
+An endpoint stores the correlation ID in a mutable field on a singleton interceptor and reads it when writing response headers.
 
-**Đáp án:** field có thể bị ghi đè bởi request khác. Chuyển sang `MessageContext` property hoặc request-scoped metadata, dọn MDC sau request và test concurrency.
+**Answer:** concurrent requests can overwrite that field. Move it to a `MessageContext` property or request-scoped metadata, clean up MDC after every request, and run concurrency tests.
 
-### Tình huống F — Header tenant không được ký
+### Scenario F — Unsigned Tenant Header
 
-WS-Security xác minh chữ ký hợp lệ trên SOAP Body, nhưng SOAP Header `<ctx:Tenant>other-company</ctx:Tenant>` không thuộc signed references. Endpoint tin ngay giá trị này để truy cập database.
+WS-Security verifies a valid signature on the SOAP Body, yet SOAP Header `<ctx:Tenant>other-company</ctx:Tenant>` is not covered by signed references. The endpoint immediately trusts it to query the database.
 
-**Đáp án:** lỗi **trust boundary/authorization**. Một phần SOAP được ký không bảo đảm tất cả sibling headers đã xác minh. Phải kiểm tra identity đáng tin, phạm vi chữ ký phù hợp và quyền truy cập tenant trước thao tác dữ liệu.
+**Answer:** **trust boundary / authorization** flaw. A partially signed SOAP message does not prove sibling headers are verified. Verify trusted identity, adequate signature coverage, and tenant authorization before accessing data.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi nào nên giữ nguyên correlation ID qua nhiều lời gọi? Khi nào request ID phải đổi?
-2. `wsa:MessageID` và `wsa:RelatesTo` khác gì với custom `CorrelationId`?
-3. Tại sao `@SoapHeader` không đọc được HTTP `traceparent`?
-4. `MessageContext` và MDC có tự truyền qua HTTP hoặc message broker không?
-5. Retry cùng idempotency key khác replay cùng WS-Security nonce/timestamp như thế nào?
-6. Khi `mustUnderstand="1"` gây SOAP Fault, cần kiểm tra gì ở recipient?
-7. Vì sao correlation ID được echo không tự chứng minh server đã xác thực client?
-8. Cần theo dõi gì để metadata vẫn còn qua fan-out, queue redelivery và thread handoff?
+1. When should correlation ID stay unchanged across multiple calls? When must request ID change?
+2. How do `wsa:MessageID` and `wsa:RelatesTo` differ from a custom `CorrelationId`?
+3. Why can `@SoapHeader` not read HTTP `traceparent`?
+4. Do `MessageContext` and MDC propagate automatically across HTTP or message brokers?
+5. How does a retry sharing an idempotency key differ from replaying the same WS-Security nonce/timestamp?
+6. When `mustUnderstand="1"` triggers a SOAP Fault, what must be checked at the recipient?
+7. Why does an echoed correlation ID not prove the server authenticated the client?
+8. What must be tracked so metadata survives fan-out, queue redelivery, and thread handoffs?
 
-## 18. Checklist triển khai và ghi nhớ
+## 18. Implementation Checklist and Takeaways
 
-| Nội dung | Điều kiện đạt |
+| Item | Acceptance Criteria |
 | --- | --- |
-| Định nghĩa ID | Correlation, request, message, trace/span, idempotency và business IDs có phạm vi rõ. |
-| Quy tắc sinh ID | Ai sinh, khi nào giữ/đổi, collision/format/length policies được thống nhất. |
-| XSD/WSDL headers | QName, kiểu, `soap:header` và WS-Addressing policy được công bố nếu cần. |
-| SOAP Header inbound | So QName, kiểm tra missing/duplicate/length/charset và trust boundary. |
-| Context nội bộ | `MessageContext`/MDC dùng theo request, không chia sẻ mutable state. |
-| Client outbound | `WebServiceTemplate` hoặc JAX-WS client inject metadata vào đúng tầng. |
-| HTTP tracing | Instrumentation truyền `traceparent`/`tracestate` khi cần. |
-| Async propagation | Event envelope/headers mang correlation/event ID, worker có context riêng. |
-| Retry/idempotency | ID giữ/đổi đúng ngữ nghĩa, side effect được chống lặp. |
-| SOAP response/Fault | Echo ID đúng policy, không rò nội dung nhạy cảm. |
-| Trust/security | TLS, WS-Security và authorization; signed references bao phủ field cần tin. |
-| Observability | Log/trace có service, operation, correlation/request/message/trace IDs, outcome. |
-| Boundary limits | Giới hạn header/message size, XML parser, timeout và concurrency. |
-| Interoperability | Client khác ngôn ngữ gửi/đọc header đúng WSDL và SOAP binding. |
-| Test | Missing/duplicate/spoofed headers, fan-out, retry, queue, Fault, TLS/proxy. |
+| ID definitions | Correlation, request, message, trace/span, idempotency, and business IDs have clear scopes. |
+| ID generation rules | Ownership, preserve-vs-rotate semantics, collision/format/length policies are agreed. |
+| XSD/WSDL headers | QNames, types, `soap:header`, and WS-Addressing policies are published as needed. |
+| Inbound SOAP Headers | Matched by QName; checked for missing/duplicate/length/charset and trust boundaries. |
+| Internal context | `MessageContext`/MDC used per request; zero shared mutable state. |
+| Client outbound | `WebServiceTemplate` or JAX-WS client injects metadata at the proper layer. |
+| HTTP tracing | Instrumentation propagates `traceparent`/`tracestate` when required. |
+| Async propagation | Event envelopes/headers carry correlation/event IDs; workers initialize clean contexts. |
+| Retries/idempotency | IDs preserved/rotated per semantics; side effects deduplicated. |
+| SOAP response/Fault | IDs echoed per policy without leaking sensitive content. |
+| Trust/security | TLS, WS-Security, and authorization; signed references cover trusted fields. |
+| Observability | Logs/traces capture service, operation, correlation/request/message/trace IDs, and outcome. |
+| Boundary limits | Limits on header/message size, XML parsers, timeouts, and concurrency. |
+| Interoperability | Multi-language clients send/read headers per WSDL and SOAP binding. |
+| Tests | Missing/duplicate/spoofed headers, fan-out, retries, queues, Faults, TLS/proxy. |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Correlation ID liên kết các bước cùng workflow**; **request ID** nhận diện một lần xử lý; **MessageID** nhận diện SOAP message; **trace ID/span ID** phục vụ distributed tracing; **idempotency key** hỗ trợ chống lặp side effect.
-- **SOAP Header, HTTP Header và WS-Addressing là các kênh khác nhau**. Truyền qua nhiều hệ thống cần extract, validate, lưu context nội bộ rồi inject sang outgoing message/transport với đúng ngữ nghĩa.
-- Trong Spring-WS, `@SoapHeader` có thể đọc SOAP Header, `MessageContext` chứa metadata trong request, `EndpointInterceptor` áp dụng logic chung, `WebServiceMessageCallback` hoặc `ClientInterceptor` bổ sung header outbound, còn MDC phục vụ log trong execution context.
-- **WS-Security, TLS và authorization** quyết định mức độ tin cậy; correlation ID không phải chứng chỉ hoặc bằng chứng phân quyền.
-- **Retry không đồng nghĩa một tác vụ nghiệp vụ mới**: giữ idempotency key cho cùng ý định, nhưng phân biệt các lần thử bằng request/attempt ID.
-- Một tích hợp contract-first ổn định phải truy vết được luồng **SOAP client → gateway → endpoint → downstream SOAP → queue/worker → response/Fault**, đồng thời bảo vệ dữ liệu nhạy cảm và kiểm thử tương thích client/server.
-
-
-
-
-
-
+- **Correlation ID links steps across a workflow**; **request ID** identifies one invocation; **MessageID** identifies one SOAP message; **trace ID/span ID** serve distributed tracing; **idempotency keys** prevent duplicate side effects.
+- **SOAP Headers, HTTP Headers, and WS-Addressing are distinct channels.** Propagating across systems requires extracting, validating, storing in local context, and injecting into outgoing messages/transports with matching semantics.
+- In Spring-WS, `@SoapHeader` reads SOAP Headers, `MessageContext` holds per-request metadata, `EndpointInterceptor` applies cross-cutting rules, `WebServiceMessageCallback` or `ClientInterceptor` adds outbound headers, and MDC supports logging within an execution context.
+- **WS-Security, TLS, and authorization** determine trustworthiness; correlation IDs are never certificates or authorization proof.
+- **A retry is not a new business action**: keep the idempotency key for the same intent while distinguishing individual attempts with request/attempt IDs.
+- A resilient contract-first integration traces the full path **SOAP client → gateway → endpoint → downstream SOAP → queue/worker → response/Fault**, while protecting sensitive data and verifying client/server interoperability.

@@ -1,42 +1,42 @@
-# Quản lý lịch chạy, công việc chồng lấn và dữ liệu đến muộn
+# Managing Schedules, Overlapping Runs, and Late Data
 
-## 1. Một batch chạy đúng giờ chưa chắc tạo ra kết quả đúng
+## 1. Running on Time Does Not Guarantee Correct Output
 
-Trong module **DATA_PROCESSING**, pipeline thường đọc dữ liệu, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc một hệ thống batch/phân tán. Khi vận hành theo lô, ngoài thuật toán tính toán, cần thiết kế **khi nào job được kích hoạt**, **điều gì xảy ra khi lần chạy cũ chưa kết thúc**, và **dữ liệu đến sau thời điểm dự kiến có được đưa vào kết quả hay không**.
+In the **DATA_PROCESSING** module, pipelines typically read data, normalize, filter, transform, join, group, and aggregate using Java Collections, the Stream API, or a batch/distributed engine. When operating batch jobs, beyond compute logic you must design **when jobs trigger**, **what happens if the previous run has not finished**, and **whether data arriving past expected deadlines enters the result**.
 
-Giả sử báo cáo doanh thu theo vùng được lên lịch lúc **00:30 mỗi ngày**, cho dữ liệu của ngày trước đó theo múi giờ `Asia/Ho_Chi_Minh`. Ngày 30/11/2026, job bắt đầu tính ngày 29/11:
+Suppose a regional revenue report is scheduled at **00:30 daily** for the previous day in timezone `Asia/Ho_Chi_Minh`. On November 30, 2026, the job begins computing November 29:
 
-- Đến **00:30**, dữ liệu đơn hàng của ngày 29/11 chưa chắc đã nhận đủ.
-- Lúc **01:15**, một đơn phát sinh lúc **23:55 ngày 29/11** mới được đẩy đến nguồn tổng hợp.
-- Lúc **02:00**, job của lần chạy trước còn đang làm dở do kho đích chậm.
-- Lúc **03:15**, một bản ghi khác của ngày 29/11 tiếp tục đến muộn.
-- Nếu job được chạy lại sau lỗi hoặc được scheduler kích hoạt trùng, hai worker có thể cùng ghi đè một bảng báo cáo.
+- At **00:30**, November 29 order data may not all have arrived yet.
+- At **01:15**, an order created at **23:55 on Nov 29** finally reaches the analytics source.
+- At **02:00**, the previous run is still incomplete due to a slow target store.
+- At **03:15**, another Nov 29 record arrives late.
+- If the job reruns after failure or receives a duplicate scheduler trigger, two workers might overwrite the same report table concurrently.
 
-Chỉ đặt cron thành `30 0 * * *` không giải quyết được các tình huống trên. Thiết kế phải trả lời rõ:
+Merely setting cron to `30 0 * * *` solves none of these cases. Your design must explicitly answer:
 
-1. **Lịch chạy** tính theo múi giờ nào, có quan hệ gì với ngày nghiệp vụ?
-2. Mỗi lần kích hoạt ứng với **logical run** và **input snapshot/source cut** nào?
-3. Nếu một run còn chạy, scheduler **bỏ qua, xếp hàng, chờ, hay cho chạy song song** theo điều kiện gì?
-4. Nếu scheduler bị dừng trong giờ cần kích hoạt, có **chạy bù (catch-up)** không?
-5. Dữ liệu có `eventTime` thuộc kỳ cũ nhưng `ingestionTime` đến sau cut được xử lý bằng **grace period, bản điều chỉnh hay backfill**?
-6. Nếu hai attempt cùng chạy, ai được quyền **commit/publish** kết quả và làm sao ngăn kết quả cũ ghi đè mới?
+1. Which timezone governs the **schedule**, and how does it relate to the business date?
+2. Each trigger maps to which **logical run** and **input snapshot/source cut**?
+3. If an earlier run is still active, does the scheduler **skip, queue, wait, or run in parallel**, and under what conditions?
+4. If the scheduler was down during trigger time, does it **catch up**?
+5. Data whose `eventTime` belongs to an old period yet `ingestionTime` lands after the cut is handled via **grace periods, revisions, or backfills**?
+6. If two attempts execute concurrently, who holds authority to **commit/publish** results and how are old results stopped from overwriting newer ones?
 
-Mục tiêu bài học là xây được **hợp đồng vận hành và tính đúng** cho lịch batch, không chỉ biết cú pháp cron.
+The goal of this lesson is designing an **operational and correctness contract** for batch schedules, not just cron syntax.
 
-## 2. Bốn khái niệm cần tách biệt
+## 2. Four Concepts to Separate
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Schedule/trigger** | Khi nào thử khởi động công việc? | 00:30 hằng ngày theo múi giờ Việt Nam |
-| **Business interval** | Kỳ nghiệp vụ nào được tính? | `[29/11 00:00, 30/11 00:00)` giờ Việt Nam |
-| **Logical run và attempt** | Công việc logic nào, có bao nhiêu lần thử? | `daily-sales/2026-11-29/cut-A`; attempt 1 và 2 |
-| **Input snapshot/source cut** | Tập dữ liệu nào đã được chốt để chạy? | Snapshot sự kiện quan sát được đến `30/11 00:30` |
+| **Schedule/trigger** | When to attempt starting work? | 00:30 daily in Vietnam timezone |
+| **Business interval** | Which business period is computed? | `[Nov 29 00:00, Nov 30 00:00)` Vietnam time |
+| **Logical run and attempt** | Which logical job, and how many tries? | `daily-sales/2026-11-29/cut-A`; attempts 1 and 2 |
+| **Input snapshot/source cut** | Which dataset was frozen for execution? | Snapshot of events observed up to `Nov 30 00:30` |
 
-**Schedule time không phải event time**. Một job bắt đầu ngày 30/11 có thể báo cáo ngày 29/11. **Trigger time cũng không phải input cut**, trừ khi hợp đồng chọn cut bằng thời điểm đó và nguồn thật sự hỗ trợ một lát cắt nhất quán tương ứng.
+**Schedule time is not event time.** A job starting on Nov 30 can report on Nov 29. **Trigger time is not automatically the input cut either**, unless the contract picks that timestamp and the source genuinely supports an aligned consistent snapshot.
 
-**Logical run khác attempt:** retry kỹ thuật cùng snapshot và rule version có thể là attempt mới của cùng run. Đọc thêm dữ liệu đến muộn bằng snapshot mới thường tạo **kết quả phiên bản mới hoặc run điều chỉnh**, không âm thầm thay input của attempt trước.
+**Logical run differs from attempt:** a technical retry using the same snapshot and rule version can be a new attempt of the same run. Incorporating late-arriving data via a new snapshot usually creates a **new result version or correction run**, never silently swapping inputs under a prior attempt.
 
-Ví dụ bộ metadata:
+Example metadata bundle:
 
 ~~~yaml
 job: daily-sales-by-region
@@ -54,25 +54,25 @@ attempt_id: attempt-1
 publication_status: PRELIMINARY
 ~~~
 
-Đây là metadata **minh họa**, không phải cấu hình chuẩn của một scheduler cụ thể. Những giá trị có thể dùng để đối soát chỉ khi nguồn thật sự tạo/giữ được snapshot tại `source_cut`; đặt timestamp vào YAML không biến một truy vấn nguồn thay đổi liên tục thành snapshot bất biến.
+This is **illustrative** metadata, not standard config for a specific scheduler. These fields support reconciliation only if the source actually creates/retains a snapshot at `source_cut`; typing a timestamp into YAML does not turn a continuously mutating query into an immutable snapshot.
 
-## 3. Lịch chạy: xác định chính xác thời điểm kích hoạt
+## 3. Scheduling: Pinning Exact Trigger Moments
 
-### 3.1. Cron, khoảng thời gian và sự kiện kích hoạt
+### 3.1. Cron, Intervals, and Event Triggers
 
-Có ít nhất ba kiểu lịch:
+There are at least three scheduling styles:
 
-- **Theo lịch tường (wall-clock):** mỗi ngày lúc 00:30 trong một `ZoneId`, phù hợp báo cáo ngày nghiệp vụ.
-- **Theo chu kỳ thời lượng:** chạy mỗi 15 phút kể từ mốc đã chốt; có thể khác “mỗi giờ ở phút 00” khi xử lý lâu hoặc đổi giờ.
-- **Theo sự kiện/điều kiện:** chạy khi manifest ngày trước đã sẵn sàng, khi source cut được công bố, hoặc khi upstream hoàn thành.
+- **Wall-clock schedule:** daily at 00:30 in a `ZoneId`, fitting business-day reports.
+- **Periodic duration:** every 15 minutes from a fixed anchor; may drift from "every hour at :00" when runs run long or clocks shift.
+- **Event/condition-driven:** triggers when the prior day's manifest is ready, a source cut is published, or upstream completes.
 
-Một số hệ thống phân biệt `fixed rate` và `fixed delay`. Với **fixed rate**, lịch dựa trên một chuỗi thời điểm dự kiến; với **fixed delay**, lịch tiếp theo thường tính từ lúc lần trước hoàn tất. Hai cách tạo hành vi khác nhau khi job kéo dài 50 phút nhưng chu kỳ mong muốn là 30 phút.
+Some systems distinguish `fixed rate` from `fixed delay`. Under **fixed rate**, triggers follow an expected timeline; under **fixed delay**, the next schedule usually measures from when the prior run finished. They behave differently when a 30-minute periodic job takes 50 minutes to execute.
 
-**Không thể dùng cron để chứng minh dữ liệu đã đủ.** Nếu upstream chậm, job vẫn được kích hoạt đúng giờ mà nguồn chưa hoàn tất. Một thiết kế thường kết hợp **lịch dự kiến** với **readiness check** của manifest/snapshot, hoặc tạo kết quả tạm nếu chính sách cho phép.
+**Cron cannot prove data completeness.** If upstream lags, cron still fires on time while the source is incomplete. Designs often combine **scheduled triggers** with manifest/snapshot **readiness checks**, or emit provisional results when policy permits.
 
-### 3.2. Múi giờ, ngày nghiệp vụ và ranh giới nửa mở
+### 3.2. Timezones, Business Dates, and Half-Open Bounds
 
-Với `businessDate = 2026-11-29`, `ZoneId = Asia/Ho_Chi_Minh`:
+For `businessDate = 2026-11-29`, `ZoneId = Asia/Ho_Chi_Minh`:
 
 ~~~text
 business start: 2026-11-29T00:00:00+07:00
@@ -82,264 +82,264 @@ UTC interval:   [2026-11-28T17:00:00Z,
                  2026-11-29T17:00:00Z)
 ~~~
 
-Dùng khoảng **nửa mở** `[start, end)`: sự kiện đúng `end` thuộc ngày kế tiếp, không được tính vào cả hai ngày. Trong Java, có thể dùng `LocalDate.atStartOfDay(zone).toInstant()` để lấy đầu ngày của vùng, rồi lấy đầu ngày tiếp theo làm end.
+Use **half-open** intervals `[start, end)`: an event exactly at `end` belongs to the next day, never counted in both days. In Java, use `LocalDate.atStartOfDay(zone).toInstant()` for the zone's day start and the next day's start as `end`.
 
-Không nên mặc định một ngày ở mọi vùng luôn dài chính xác **24 giờ**. Với múi giờ có đổi giờ mùa hè (DST), có ngày dài 23 hoặc 25 giờ; **lấy ngày theo lịch ở ZoneId**, không chỉ cộng `Duration.ofHours(24)` vào đầu ngày. Ví dụ `Asia/Ho_Chi_Minh` hiện không có cơ chế DST thông thường như nhiều vùng khác, nhưng thiết kế tổng quát vẫn phải xác định múi giờ.
+Never assume a day in every zone is always **24 hours** long. In zones with daylight saving time (DST), days can be 23 or 25 hours; **derive calendar days in `ZoneId`**, rather than adding `Duration.ofHours(24)` to start. While `Asia/Ho_Chi_Minh` does not observe standard DST transitions, general designs must still anchor explicit timezones.
 
-### 3.3. Giờ địa phương không tồn tại hoặc xuất hiện hai lần
+### 3.3. Non-Existent or Ambiguous Local Times
 
-Với vùng có DST, một giờ địa phương có thể:
+In DST-observing zones, a local wall-clock time can:
 
-- **Không tồn tại** khi đồng hồ chuyển tiến.
-- **Lặp lại hai lần** khi đồng hồ chuyển lùi.
+- **Not exist** when clocks spring forward.
+- **Occur twice** when clocks fall back.
 
-Nếu lịch chạy đặt lúc 02:30 địa phương, phải biết scheduler giải quyết khoảng trống/trùng giờ ra sao: bỏ, dời sang thời điểm hợp lệ, hay kích hoạt một hoặc hai lần. Không suy đoán mọi scheduler có cùng hành vi cron/DST. Việc bắt **logical run ID theo ngày nghiệp vụ và nguồn** thay vì chỉ theo timestamp kích hoạt giúp phát hiện trigger trùng.
+If a schedule is set at 02:30 local time, check how your scheduler handles gaps/overlaps: skip, shift to a valid instant, or fire once or twice. Never guess cron/DST semantics across schedulers. Keying **logical run IDs by business date and source** instead of trigger timestamps catches duplicate triggers.
 
-### 3.4. Kế hoạch lịch và thời điểm thực tế
+### 3.4. Scheduled Time vs. Actual Execution Time
 
-Lưu ít nhất ba thời điểm:
+Persist at least three timestamps:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `scheduledFor` | Thời điểm job **được lên lịch** chạy |
-| `startedAt` | Thời điểm attempt **thực sự bắt đầu** |
-| `finishedAt` | Thời điểm attempt hoàn thành/không thành công |
+| `scheduledFor` | Time the job was **scheduled** to run |
+| `startedAt` | Time the attempt **actually began** |
+| `finishedAt` | Time the attempt completed or failed |
 
-Nếu scheduler quá tải, job được lên lịch 00:30 có thể chỉ bắt đầu 00:47. **Kỳ nghiệp vụ và source cut không được mặc nhiên trôi theo thời điểm khởi chạy**. Nếu cut cần chính xác 00:30, nguồn phải hỗ trợ snapshot/cursor tương ứng; nếu chỉ có thể chốt lúc 00:47, logical run phải ghi cut thực tế và đánh giá tác động đến báo cáo.
+If the scheduler is overloaded, a job scheduled for 00:30 might start at 00:47. **Business period and source cut must not silently drift to match start time.** If the cut must be 00:30 sharp, the source must support an aligned snapshot/cursor; if cutting only happens at 00:47, the logical run must record the actual cut and assess report impact.
 
-## 4. Định nghĩa một lịch batch có thể kiểm chứng
+## 4. Defining a Verifiable Batch Schedule
 
-Một hợp đồng lịch chạy nên quy định:
+A schedule contract should specify:
 
-| Thành phần | Ví dụ | Mục đích |
+| Component | Example | Purpose |
 | --- | --- | --- |
-| Tên công việc | `daily-sales-by-region` | Định danh lịch và logic |
-| Trigger | 00:30 mỗi ngày | Thời điểm yêu cầu chạy |
-| Business zone | `Asia/Ho_Chi_Minh` | Xác định ngày và ranh giới |
-| Business interval | Ngày trước, `[start,end)` | Xác định đối tượng thống kê |
-| Source readiness | Manifest/nguyên liệu sẵn sàng, có checksum | Không đọc dữ liệu nửa chừng |
-| Input cut | Snapshot/cursor có thể truy lại | Tái lập kết quả khi retry |
-| Overlap policy | `QUEUE` theo kỳ hoặc `SERIALIZE` | Tránh hai run va chạm |
-| Timeout/lease | Thời gian thuê quyền ghi và heartbeat | Phát hiện worker chết |
-| Retry | Số lần, backoff, phân loại lỗi | Không retry vô hạn |
-| Missed triggers | Giới hạn chạy bù | Tránh bỏ kỳ hoặc tạo bão công việc |
-| Late-data policy | Tạm → chốt → đính chính theo version | Xử lý dữ liệu đến sau cut |
-| Publication | Staging và atomic commit/pointer | Không phơi bày báo cáo dở |
-| Observability | Lag, lateness, attempt, missed runs | Theo dõi chất lượng và tiến độ |
+| Job name | `daily-sales-by-region` | Identifies schedule and logic |
+| Trigger | 00:30 daily | Requested run cadence |
+| Business zone | `Asia/Ho_Chi_Minh` | Defines days and boundaries |
+| Business interval | Prior day, `[start,end)` | Defines statistical scope |
+| Source readiness | Manifest/inputs ready with checksums | Prevents reading half-written data |
+| Input cut | Retrievable snapshot/cursor | Reproduces results on retry |
+| Overlap policy | `QUEUE` per period or `SERIALIZE` | Prevents run collisions |
+| Timeout/lease | Write-lock lease and heartbeats | Detects dead workers |
+| Retry | Max tries, backoff, error taxonomy | Prevents infinite retries |
+| Missed triggers | Bounded catch-up limits | Avoids skipped periods or task storms |
+| Late-data policy | Preliminary → final → versioned correction | Handles arrivals past cut |
+| Publication | Staging and atomic commit/pointer | Never exposes partial reports |
+| Observability | Lag, lateness, attempts, missed runs | Tracks quality and progress |
 
-Đây là **hợp đồng cấp hệ thống**, không thể thay thế bằng một câu lệnh `scheduleAtFixedRate` đơn lẻ trong JVM. Scheduler có thể đảm nhiệm phát trigger, nhưng ứng dụng phải bảo vệ tính duy nhất run, tính đúng input và tính an toàn của sink.
+This is a **system-level contract**, irreproducible by a standalone `scheduleAtFixedRate` call inside one JVM. A scheduler may emit triggers, while the application must still guard run uniqueness, input integrity, and sink safety.
 
-## 5. Công việc chồng lấn: xác định phạm vi tranh chấp
+## 5. Overlapping Jobs: Defining Contention Scope
 
-**Overlap** xảy ra khi một lần chạy chưa kết thúc mà một trigger mới hoặc retry đã đến. Không phải mọi overlap đều nguy hiểm như nhau:
+**Overlap** occurs when a new trigger or retry arrives while a prior run is still active. Not every overlap carries equal risk:
 
-1. **Cùng logical run, cùng input/rule:** ví dụ scheduler gửi lặp trigger hoặc retry đồng thời. Rủi ro ghi trùng và attempt cũ ghi đè.
-2. **Hai logical run khác kỳ:** ví dụ kỳ 29/11 vẫn chạy khi đến lịch kỳ 30/11. Có thể chạy song song nếu không tranh chấp tài nguyên hoặc bảng công bố.
-3. **Hai run cùng kỳ nhưng khác snapshot/rule:** ví dụ backfill v2 chạy trong khi preliminary v1 chưa xong. Cần quy tắc công bố phiên bản, không để kết quả cũ thành “mới nhất” trở lại.
-4. **Cùng nguồn nhưng khác job:** hai job nặng cùng quét database có thể không sửa chung kết quả, nhưng vẫn tranh CPU, I/O, snapshot retention và rate limit.
+1. **Same logical run, same input/rule:** e.g., duplicate scheduler trigger or concurrent retry. Risks double-writes and stale overwrites.
+2. **Two logical runs for different periods:** e.g., Nov 29 still running when Nov 30 becomes due. Can run concurrently if not contending on resources or target tables.
+3. **Two runs for the same period with different snapshots/rules:** e.g., backfill v2 runs while preliminary v1 isn't done. Needs versioned publication rules so old output never reverts to "latest."
+4. **Same source across different jobs:** two heavy jobs scanning the same DB don't overwrite each other's output, yet contend on CPU, I/O, snapshot retention, and rate limits.
 
-**Phạm vi khóa điều phối** có thể là `jobName`, `(jobName,businessDate)`, `logicalRunId`, một partition, hay một tài nguyên chung như `targetTable`. Chọn phạm vi **quá rộng** làm nghẽn các kỳ độc lập; chọn phạm vi **quá hẹp** cho phép hai run sửa cùng vùng dữ liệu.
+**Coordination lock scope** can be `jobName`, `(jobName,businessDate)`, `logicalRunId`, a partition, or a shared resource like `targetTable`. Locking **too broadly** stalls independent periods; locking **too narrowly** lets two runs corrupt shared targets.
 
-### 5.1. Các chính sách overlap
+### 5.1. Overlap Policies
 
-| Chính sách | Khi trigger mới đến lúc run cũ đang chạy | Ưu điểm | Rủi ro/điều kiện |
+| Policy | When New Trigger Arrives Mid-Run | Pros | Risks / Conditions |
 | --- | --- | --- | --- |
-| **SKIP** | Bỏ trigger mới | Không sinh backlog | Có thể **mất kỳ báo cáo** nếu trigger khác kỳ |
-| **QUEUE** | Ghi run vào hàng chờ bền vững | Không bỏ kỳ, dễ giới hạn concurrency | Backlog tăng, có thể tính dữ liệu đã lỗi thời |
-| **SERIALIZE/WAIT** | Chỉ cho một run trong phạm vi khóa chạy | Giảm tranh chấp công bố/state | Độ trễ tăng khi job kéo dài |
-| **COALESCE** | Hợp nhất nhiều trigger tương đương thành một | Hữu ích cho tác vụ chỉ cần trạng thái mới nhất | Không được gộp các kỳ lịch sử cần xuất riêng |
-| **REPLACE/CANCEL** | Yêu cầu hủy run cũ để chạy mới | Có ích với bản tính tạm không cần giữ | Hủy phải có fencing/rollback; không tự “undo” sink |
-| **PARALLEL** | Cho các run cùng tồn tại | Tăng throughput khi độc lập | Cần cô lập input, output, resource và quyền publish |
+| **SKIP** | Drop new trigger | No backlog buildup | Can **lose reporting periods** if triggers cover distinct periods |
+| **QUEUE** | Persist run in durable queue | Drops no periods; caps concurrency | Backlog grows; may compute stale data |
+| **SERIALIZE/WAIT** | Allow one active run per lock scope | Reduces publish/state contention | Latency rises when jobs run long |
+| **COALESCE** | Merge equivalent pending triggers into one | Useful when only latest state matters | Never collapse historical periods needing separate outputs |
+| **REPLACE/CANCEL** | Cancel old run to run newer one | Useful for disposable previews | Cancellation needs fencing/rollback; doesn't auto-undo sinks |
+| **PARALLEL** | Let runs coexist | Higher throughput when independent | Requires isolated inputs, outputs, resources, and publish rights |
 
-**Không có chính sách tốt nhất cho mọi tác vụ.** Với báo cáo doanh thu **mỗi ngày phải có một kết quả**, `SKIP` vô điều kiện khi kỳ trước chưa xong là không phù hợp: nó có thể bỏ mất ngày sau. `QUEUE` hoặc chạy song song theo businessDate cùng giới hạn tài nguyên thường hợp lý hơn.
+**No single policy fits every job.** For daily revenue reports where **every day needs output**, blindly using `SKIP` when the prior day runs long is wrong: it drops the next day. `QUEUE` or per-`businessDate` parallelism with resource caps usually fits better.
 
-Với công việc làm mới **một cache toàn cục mà chỉ giá trị mới nhất có ý nghĩa**, coalesce các trigger liên tiếp có thể hợp lệ, nếu không làm mất sự kiện hoặc nghĩa vụ xử lý.
+For refreshing a **global cache where only the latest value matters**, coalescing consecutive triggers can be valid if no mandatory events or obligations get dropped.
 
-### 5.2. Xếp hàng bền vững và giới hạn song song
+### 5.2. Durable Queuing and Concurrency Caps
 
-Một queue trong RAM của scheduler không bảo đảm giữ lịch chờ sau restart. Với công việc quan trọng, cần lưu **run registry** hoặc hàng công việc bền vững, gồm định danh logical run và trạng thái. Có thể đặt:
+An in-RAM scheduler queue cannot preserve pending runs across restarts. Critical jobs need a **durable run registry** or job queue holding logical run IDs and statuses. You can configure:
 
-- `maxConcurrentRunsPerJob = 1` cho batch dùng một vùng staging chung.
-- `maxConcurrentRunsGlobal = 4` để không ép database xử lý 20 job nặng cùng lúc.
-- `maxQueuedRuns` và chính sách cảnh báo khi backlog vượt giới hạn.
-- Trần số retry và backoff có jitter để tránh mọi worker cùng khởi động lại ngay.
+- `maxConcurrentRunsPerJob = 1` for batches sharing one staging area.
+- `maxConcurrentRunsGlobal = 4` to avoid slamming the DB with 20 heavy jobs at once.
+- `maxQueuedRuns` and alerts when backlog breaches thresholds.
+- Retry caps and jittered backoff to avoid thundering herds on restart.
 
-Đừng dùng `attemptId` làm khóa độc nhất của công việc cần chạy: retry sẽ sinh một entry mới và có thể cùng commit. Định danh tương đương phải dựa trên **logical job, kỳ, snapshot/cut và rule version**.
+Never use `attemptId` as the unique key of queued work: retries spawn new entries that could commit concurrently. Deduplication must key off **logical job, period, snapshot/cut, and rule version**.
 
-## 6. Không thể chỉ dùng boolean “đang chạy”
+## 6. A Boolean "Is Running" Flag Is Insufficient
 
-Một bảng đơn giản `job_running = true/false` có thể bị kẹt khi worker chết trước khi reset. Tệ hơn, khi lock hết hạn hoặc scheduler khởi động lại, **hai worker có thể cùng nghĩ mình sở hữu run**.
+A naive `job_running = true/false` column gets wedged when a worker dies before resetting it. Worse, if a lock expires or the scheduler restarts, **two workers can both think they own the run**.
 
-### 6.1. Lease và heartbeat
+### 6.1. Leases and Heartbeats
 
-Một cơ chế thường dùng:
+A common pattern:
 
-1. Worker **claim** logical run bằng phép cập nhật nguyên tử trong kho bền vững.
-2. Kho cấp **lease** có thời hạn và **fencing token** tăng dần.
-3. Worker gia hạn lease khi còn xử lý; nếu mất quyền/timeout, phải dừng phát side effect.
-4. Khi commit, sink kiểm tra token vẫn hợp lệ và quy tắc output version, từ chối attempt cũ.
-5. Scheduler có thể cấp lease mới cho worker khác sau khi lease cũ hết hạn và xử lý an toàn những công việc còn dang dở.
+1. Worker **claims** the logical run via an atomic update in a durable store.
+2. The store grants a timed **lease** and a monotonically increasing **fencing token**.
+3. Worker renews the lease while working; if ownership is lost/timed out, it must stop emitting side effects.
+4. On commit, the sink validates that the token is still current and checks output version rules, rejecting stale attempts.
+5. Scheduler may grant a new lease to another worker after expiry and safely recover unfinished work.
 
-**Lease expiration không tự ngăn worker cũ tiếp tục chạy.** Một tiến trình có thể bị dừng lâu do GC pause, sau đó tiếp tục dù lease đã được trao cho worker khác. Vì thế cần **fencing** ở điểm có side effect (state store, commit/publish, resource liên quan), không chỉ kiểm tra lock trước khi đọc nguồn.
+**Lease expiration alone does not stop an old worker from executing.** A process can freeze during a long GC pause and wake up after its lease passed to another worker. Hence **fencing** must be enforced at side-effect boundaries (state stores, commit/publish, shared resources), not merely checked before reading inputs.
 
 ~~~text
-T0: Worker A nhận lease cho logical run, token=41
-T1: Worker A bị dừng rất lâu (pause/network partition)
-T2: Lease A hết hạn; Worker B nhận token=42
-T3: Worker B hoàn thành và publish kết quả
-T4: Worker A tiếp tục, cố ghi bằng token=41
-T5: Sink từ chối token=41 -> không ghi đè token=42
+T0: Worker A acquires lease for logical run, token=41
+T1: Worker A freezes long (GC pause / network partition)
+T2: Lease A expires; Worker B receives token=42
+T3: Worker B finishes and publishes result
+T4: Worker A wakes up, tries writing with token=41
+T5: Sink rejects token=41 -> protects token=42 from overwrite
 ~~~
 
-Nếu sink không thể thực thi fencing token, phải xây lớp commit có kiểm tra phiên bản/conditional write phù hợp hoặc bảo đảm các attempt ghi vào staging riêng và chỉ một attempt được quyền cập nhật **con trỏ bản công bố**.
+If the sink cannot check fencing tokens directly, build a commit layer with version checks/conditional writes, or write attempts to isolated staging where only one winner updates the **published version pointer**.
 
-### 6.2. Trạng thái và khóa đồng thời
+### 6.2. State and Concurrency Columns
 
-Một mô hình run registry:
+A run registry schema:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `logicalRunId` | Định danh mục tiêu xử lý duy nhất |
-| `attemptId` | Lần thực thi cụ thể |
+| `logicalRunId` | Unique processing target identity |
+| `attemptId` | Specific execution try |
 | `state` | PLANNED, QUEUED, RUNNING, VALIDATING, COMMITTED, FAILED... |
-| `ownerId` | Worker đang giữ quyền |
-| `leaseUntil` | Hết hạn thuê |
-| `fencingToken` | Số hiệu sở hữu tăng dần |
-| `snapshotId` / `ruleVersion` | Input và logic không được đổi trong retry |
-| `outputCommitId` | Đầu ra đã chốt |
-| `startedAt` / `heartbeatAt` | Theo dõi và phát hiện kẹt |
-| `retryCount` / `nextRetryAt` | Điều khiển lịch retry |
+| `ownerId` | Worker currently holding lease |
+| `leaseUntil` | Lease expiration instant |
+| `fencingToken` | Monotonically increasing ownership counter |
+| `snapshotId` / `ruleVersion` | Immutable input and logic across retries |
+| `outputCommitId` | Finalized output reference |
+| `startedAt` / `heartbeatAt` | Monitoring and stuck-run detection |
+| `retryCount` / `nextRetryAt` | Controls retry scheduling |
 
-Nếu hai worker cùng thử claim, cơ chế giao dịch hoặc **compare-and-set** phải làm cho **tối đa một claim thành công** trong cùng thời điểm sở hữu. Một `HashMap` cục bộ hoặc biến `boolean` đơn giản không đủ trong hệ thống nhiều JVM.
+When two workers race to claim, transactions or **compare-and-set** must ensure **at most one claim wins** per ownership period. A local `HashMap` or simple `boolean` fails across multi-JVM setups.
 
-### 6.3. Idempotency khác điều phối
+### 6.3. Idempotency Differs from Coordination
 
-**Điều phối không chồng lấn** giảm khả năng hai worker cùng làm, nhưng không loại bỏ hoàn toàn retry sau crash. Ví dụ sink đã ghi xong nhưng worker chết trước khi cập nhật trạng thái COMMITTED; scheduler sẽ thử lại.
+**Non-overlapping coordination** lowers the chance of two workers running together, yet does not eliminate crash retries. For example, the sink finishes writing and the worker dies before setting COMMITTED; the scheduler retries.
 
-Do đó vẫn cần:
+Hence you still need:
 
-- **Input snapshot và rule version cố định** cho một logical run.
-- **Staging theo attempt** để tránh trộn đầu ra dở dang.
-- **Khóa output idempotent** như `(jobName, businessDate, resultVersion, region)` hoặc `(logicalRunId, region)` theo hợp đồng.
-- **Commit/publish có điều kiện** để một lần chạy cũ không ghi đè bản mới.
-- Khả năng xác minh lần commit trước đã hoàn thành hay chưa.
+- **Fixed input snapshot and rule version** per logical run.
+- **Per-attempt staging** to isolate incomplete writes.
+- **Idempotent output keys** like `(jobName, businessDate, resultVersion, region)` or `(logicalRunId, region)` per contract.
+- **Conditional commit/publish** so stale runs cannot overwrite newer ones.
+- Ability to verify whether a prior commit succeeded.
 
-Không suy ra exactly-once end-to-end chỉ vì scheduler chạy tối đa một attempt tại một thời điểm.
+Never assume end-to-end exactly-once solely because the scheduler allows at most one active attempt at a time.
 
-## 7. Missed trigger, misfire và chạy bù
+## 7. Missed Triggers, Misfires, and Catch-Up
 
-Một scheduler có thể không phát trigger khi đang tắt, bị lỗi mạng, bị overload hoặc chưa giữ vai trò leader. Khi khởi động lại, phải định nghĩa **misfire/catch-up policy**.
+A scheduler can miss triggers during downtime, network outages, overload, or leader transitions. Upon recovery, define a **misfire/catch-up policy**.
 
-Ví dụ hệ thống tắt ba ngày, lịch 00:30 mỗi ngày. Có ba kỳ đáng lẽ được tạo nhưng chưa có run:
+Suppose the system was down for three days on a 00:30 daily schedule. Three periods should exist with no runs yet:
 
-| Chính sách | Hành vi | Khi phù hợp |
+| Policy | Behavior | When Appropriate |
 | --- | --- | --- |
-| **Catch up all** | Tạo từng logical run bị lỡ | Mỗi kỳ phải được công bố, nguồn còn giữ lịch sử |
-| **Catch up bounded** | Tạo tối đa N run/đợt, phần còn lại tiếp tục xếp hàng | Tránh quá tải, vẫn không bỏ nghĩa vụ |
-| **Catch up latest** | Chỉ làm kỳ gần nhất | Chỉ hợp lệ nếu các kỳ cũ không cần kết quả |
-| **Manual approval** | Đưa run quá hạn vào hàng cần duyệt | Kỳ cũ có rủi ro thay đổi luật/nguồn |
-| **Skip and alert** | Ghi nhận trigger bị bỏ và cảnh báo | Chỉ khi bỏ kỳ được nghiệp vụ cho phép |
+| **Catch up all** | Create every missed logical run | Every period must be published and source retains history |
+| **Catch up bounded** | Trigger up to N runs per wave; queue remainder | Avoid overload while still honoring obligations |
+| **Catch up latest** | Run only the most recent period | Valid only if older periods need no output |
+| **Manual approval** | Queue overdue runs for operator review | Old periods carry rule/source-drift risks |
+| **Skip and alert** | Log skipped triggers and alert | Only when skipping periods is business-approved |
 
-Không được âm thầm chọn “chạy kỳ gần nhất” cho báo cáo tài chính theo ngày: làm vậy có thể mất dữ liệu nhiều ngày. Ngay cả với catch-up all, nếu **source retention không còn giữ snapshot/khoảng log** của các kỳ cũ, phải báo không thể tái lập và kích hoạt quy trình phục hồi/backfill, thay vì giả vờ xử lý đủ.
+Never silently pick "run latest only" for daily financial reports: that drops days of data. Even with catch-up all, if **source retention already purged snapshots/log ranges** for old periods, report non-reproducibility and initiate recovery/backfill rather than pretending completeness.
 
-### 7.1. Lịch tạo run khác hàng đợi thực thi
+### 7.1. Decoupling Run Creation Schedule from Execution Queue
 
-Có thể cho scheduler **tạo mọi logical run đúng kỳ** rồi worker pool xử lý theo giới hạn tài nguyên. Khi hệ thống tắt, một quá trình reconciliation so **các kỳ phải có** với run registry để bổ sung run thiếu. Điều này tốt hơn chỉ dựa vào số lần callback cron đã được kích hoạt, bởi callback có thể bị bỏ lỡ hoặc gửi hai lần.
+A scheduler can **create all due logical runs** while a worker pool drains them within resource limits. After outages, reconciliation compares **expected periods** against the run registry to backfill missing runs. This beats counting raw cron callbacks, which can be dropped or fired twice.
 
-Một run nên có khóa độc nhất như `(jobName, businessDate, sourceCutId, ruleVersion, runPurpose)` để hệ thống idempotent khi chạy lại quá trình reconciliation.
+Each run should carry a unique key like `(jobName, businessDate, sourceCutId, ruleVersion, runPurpose)` so reconciliation stays idempotent across reruns.
 
-## 8. Dữ liệu đến muộn: ba thời gian khác nhau
+## 8. Late Data: Three Different Timestamps
 
-**Late data** là dữ liệu được hệ thống quan sát hoặc xử lý sau một mốc dự kiến, trong khi **thời gian nghiệp vụ của dữ liệu** thuộc khoảng đã qua. Cần phân biệt:
+**Late data** is data observed or processed after an expected deadline while its **business time** belongs to an earlier interval. Distinguish:
 
-| Thời gian | Ý nghĩa | Ví dụ |
+| Time | Meaning | Example |
 | --- | --- | --- |
-| **Event time** | Sự kiện thực sự xảy ra | Đơn tạo lúc 29/11 23:55 |
-| **Ingestion time** | Nguồn phân tích nhận được sự kiện | Đơn đến lúc 30/11 01:15 |
-| **Processing time** | Job đang xử lý sự kiện | Job tổng hợp lúc 30/11 02:20 |
+| **Event time** | When the event actually occurred | Order created Nov 29 23:55 |
+| **Ingestion time** | When the analytics source received it | Order arrived Nov 30 01:15 |
+| **Processing time** | When the batch job processes it | Job aggregates Nov 30 02:20 |
 
-**Thời điểm job bắt đầu** không định nghĩa event time và cũng không bảo đảm data đã hoàn chỉnh. Khi đọc một nguồn có watermark hoặc CDC, phải hiểu mốc nào là **source progress** và mốc nào là **event-time completeness estimate**.
+**When a job starts** neither defines event time nor proves data completeness. When reading sources with watermarks or CDC, know which mark measures **source progress** and which estimates **event-time completeness**.
 
-### 8.1. Kỳ nghiệp vụ, source cut và grace period
+### 8.1. Business Period, Source Cut, and Grace Period
 
-Giả sử ngày nghiệp vụ 29/11 kết thúc lúc **30/11 00:00** theo giờ Việt Nam. Chọn lịch:
+Suppose business day Nov 29 ends at **Nov 30 00:00** Vietnam time. Schedule:
 
-- **00:30 ngày 30/11:** chạy báo cáo **PRELIMINARY** với input cut `00:30`.
-- **02:15 ngày 30/11:** chạy **FINAL theo chính sách chờ 2 giờ** sau cuối ngày; input cut `02:15`.
-- **Sau 02:15:** dữ liệu vẫn có thể đến; phát **CORRECTION/BACKFILL** nếu nghiệp vụ cho phép.
+- **00:30 Nov 30:** run **PRELIMINARY** report with input cut `00:30`.
+- **02:15 Nov 30:** run **FINAL under a 2-hour grace policy** past midnight; input cut `02:15`.
+- **After 02:15:** arrivals remain possible; trigger **CORRECTION/BACKFILL** if business policy permits.
 
-Ở đây “grace period 2 giờ” là **quy định thời gian chờ/chấp nhận**, không phải bằng chứng vật lý rằng mọi sự kiện đã tới sau 2 giờ. Có hệ thống chọn độ trễ chốt dựa trên số liệu thực nghiệm và SLA upstream; hệ thống tài chính có thể cần cửa sổ đính chính dài hơn nhiều.
+Here "2-hour grace period" is an **acceptance/waiting policy**, not physical proof that all events arrive within 2 hours. Some systems size cutoff lag from empirical metrics and upstream SLAs; financial systems may need far longer correction windows.
 
 ~~~mermaid
 flowchart TD
-    A["Event time thuộc ngày 29/11"] --> B{"Ingest trước cut 00:30?"}
-    B -- "Có" --> C["PRELIMINARY cut-0030"]
-    B -- "Không" --> D{"Ingest trước cut 02:15?"}
-    D -- "Có" --> E["FINAL cut-0215"]
-    D -- "Không" --> F["Late beyond grace -> correction/backfill"]
-    C --> G["Công bố có version"]
+    A["Event time in Nov 29"] --> B{"Ingested before 00:30 cut?"}
+    B -- "Yes" --> C["PRELIMINARY cut-0030"]
+    B -- "No" --> D{"Ingested before 02:15 cut?"}
+    D -- "Yes" --> E["FINAL cut-0215"]
+    D -- "No" --> F["Late beyond grace -> correction/backfill"]
+    C --> G["Versioned publication"]
     E --> G
     F --> G
 ~~~
 
-Điều kiện này là **chính sách minh họa theo ingestion cut**, không thay thế quy tắc watermark của một streaming engine. Với source có commit timestamp/offset, phải có khả năng chốt một lát cắt nguồn nhất quán đúng với phiên bản input tương ứng.
+This condition illustrates an **ingestion-cut policy**; it does not replace watermarks in a streaming engine. For sources with commit timestamps/offsets, freeze a consistent source cut aligned with the corresponding input version.
 
-### 8.2. Ví dụ mốc thời gian
+### 8.2. Timestamp Examples
 
-| Sự kiện | Event time theo giờ VN | Ingestion time theo giờ VN | PRELIMINARY 00:30 | FINAL 02:15 |
+| Event | Event Time (VN) | Ingestion Time (VN) | PRELIMINARY 00:30 | FINAL 02:15 |
 | --- | --- | --- | --- | --- |
-| `E01` | 29/11 10:00 | 29/11 10:01 | Có | Có |
-| `E02` | 29/11 23:55 | 30/11 01:15 | Không | Có |
-| `E03` | 29/11 22:20 | 30/11 03:15 | Không | Không; cần correction |
-| `E04` | 30/11 00:10 | 30/11 00:11 | Không | Không; thuộc ngày 30/11 |
+| `E01` | Nov 29 10:00 | Nov 29 10:01 | Yes | Yes |
+| `E02` | Nov 29 23:55 | Nov 30 01:15 | No | Yes |
+| `E03` | Nov 29 22:20 | Nov 30 03:15 | No | No; needs correction |
+| `E04` | Nov 30 00:10 | Nov 30 00:11 | No | No; belongs to Nov 30 |
 
-Có thể có sự kiện đến đúng mốc 00:30 hoặc 02:15. Hợp đồng **phải xác định cận bao gồm hay loại trừ** của source cut. Ví dụ chọn `ingestedAt <= sourceCut` cho snapshot mô phỏng; hệ thống log thực nên dựa vào **vị trí commit cao nhất đã chốt** và định nghĩa tương ứng của reader, thay vì so timestamp thiếu bảo đảm về thứ tự commit.
+Events may arrive right at 00:30 or 02:15. The contract **must specify inclusive vs. exclusive bounds** for the source cut. For instance, the simulation chooses `ingestedAt <= sourceCut`; real log-based systems should rely on the **highest frozen commit position** and reader semantics rather than comparing timestamps lacking commit-order guarantees.
 
-### 8.3. Không trộn thời gian nhận với thời gian sự kiện
+### 8.3. Never Mix Ingestion Time with Event Time
 
-Nếu lọc `WHERE ingestion_date = '2026-11-29'` cho báo cáo **đơn phát sinh ngày 29/11**, đơn E02 và E03 sẽ bị bỏ vì chúng đến ngày 30/11. Ngược lại, nếu lọc `eventDate = 29/11` trên toàn nguồn **đang thay đổi** mà không chốt cut, lần retry có thể thêm E02/E03 vào đầu vào ban đầu, khiến kết quả đổi dù vẫn cùng logical run.
+Filtering `WHERE ingestion_date = '2026-11-29'` for **orders occurring on Nov 29** drops E02 and E03 because they arrived on Nov 30. Conversely, filtering `eventDate = Nov 29` over a **live mutating** source without a frozen cut allows retries to pull E02/E03 into the original input, altering results under the same logical run.
 
-Cần phối hợp hai điều kiện riêng:
+Combine two distinct conditions:
 
-1. **Thuộc kỳ:** `eventTime ∈ [businessStart, businessEnd)`.
-2. **Được quan sát trước cut:** `source position/cut` của snapshot cho phép bản ghi xuất hiện trong đợt tính.
+1. **Belongs to period:** `eventTime ∈ [businessStart, businessEnd)`.
+2. **Observed before cut:** snapshot `source position/cut` permits the record in this wave.
 
-Một event có event time cũ nhưng source position mới có thể cần **công bố bản đính chính**, chứ không âm thầm được đưa vào attempt kỹ thuật của bản báo cáo cũ.
+An event with an old event time and a newer source position warrants a **published correction**, not sneaking into a technical retry of an earlier report.
 
-## 9. Late data khác thay đổi trạng thái và duplicate
+## 9. Late Data Differs from State Amendments and Duplicates
 
-Không phải mọi bản ghi đến sau là “một đơn mới”:
+Not every late-arriving record is "a brand-new order":
 
-- **Bản mới có event time thuộc kỳ cũ:** bổ sung một đơn đã xảy ra nhưng chưa được biết tại cut trước.
-- **Sự kiện sửa đổi:** phiên bản mới của một đơn đã tính, có thể thay giá trị tiền, vùng hoặc trạng thái.
-- **Tombstone/hủy:** yêu cầu loại hoặc rút đóng góp cũ theo chỉ số.
-- **Bản gửi lại:** cùng `eventId`, payload và version, do retry; không được cộng thêm.
-- **Xung đột:** cùng khóa/version nhưng payload khác, cần quarantine hoặc phân xử.
+- **New record with old event time:** adds an order that occurred earlier yet was unseen at the prior cut.
+- **Amendment event:** new revision of an already-counted order, possibly changing amount, region, or status.
+- **Tombstone/cancellation:** requires removing or retracting prior metric contributions.
+- **Redelivery:** identical `eventId`, payload, and version from retries; must not add again.
+- **Conflict:** identical key/version with differing payload; requires quarantine or resolution.
 
-Ví dụ báo cáo trạng thái hiện hành đã tính DH01 số tiền 100.00 VND ở HCM. Một cập nhật có thẩm quyền sửa thành 130.00 VND đến sau cut:
+Suppose a current-state report already counted DH01 at 100.00 VND in HCM. An authoritative amendment arriving after cut updates it to 130.00 VND:
 
 \[
 S_{\mathrm{HCM,new}}=S_{\mathrm{HCM,old}}-100.00+130.00
 \]
 
-Nếu đơn được chuyển từ HCM sang HN, cần **rút đóng góp từ HCM** và **áp vào HN**; nếu hủy thì giảm cả tổng và số lượng theo điều kiện chỉ số. Nếu đây là log sự kiện bất biến và câu hỏi là “số sự kiện”, cách xử lý khác: giữ từng event hợp lệ, chỉ chống bản gửi lại. **Mốc đến muộn chỉ nói về thời gian quan sát, không quyết định grain hay chiến lược cập nhật.**
+If the order moved from HCM to HN, **retract from HCM** and **apply to HN**; if canceled, decrement both sum and count per metric rules. If the source is an immutable event log asking for "event count," handling differs: retain each valid event and drop only redeliveries. **Arrival lateness describes observation timing, not record grain or update strategy.**
 
-Một quy trình backfill đáng tin phải chốt cùng **rule version, schema, phiên bản tham chiếu và phạm vi nguồn**, rồi đối soát các chênh lệch thay vì cộng output v2 vào output v1. Nếu hai bản công bố cùng đại diện ngày 29/11, consumer phải biết **bản nào thay thế bản nào**.
+A reliable backfill freezes the **rule version, schema, reference version, and source scope**, then reconciles differences rather than adding v2 output onto v1 output. When two publications both represent Nov 29, consumers must know **which supersedes which**.
 
-## 10. PRELIMINARY, FINAL và CORRECTION phải có ý nghĩa công bố
+## 10. PRELIMINARY, FINAL, and CORRECTION Must Carry Publication Semantics
 
-Một chính sách có thể định nghĩa:
+A policy might define:
 
-| Trạng thái bản báo cáo | Khi công bố | Cách dùng |
+| Report Status | When Published | Usage |
 | --- | --- | --- |
-| **PRELIMINARY** | Đã xử lý đủ input đến một cut ban đầu | Cho phép hiển thị sớm; ghi rõ chưa chốt |
-| **FINAL** | Đã đến cut/snapshot và quality gates theo SLA | Bản chính thức tại thời điểm cut, có thể bị đính chính theo chính sách |
-| **CORRECTION/REVISED** | Có backfill, late data hoặc thay đổi rule được chấp thuận | Bản mới thay bản cũ, có lineage và delta |
-| **FAILED/BLOCKED** | Input thiếu hoặc kiểm tra chất lượng thất bại | Không công bố như kết quả hợp lệ |
+| **PRELIMINARY** | Processed all inputs up to initial cut | Early visibility; clearly marked unfinalized |
+| **FINAL** | Reached SLA cutoff/snapshot and quality gates | Official cut-time version; amendable per policy |
+| **CORRECTION/REVISED** | Approved backfill, late data, or rule update | Replaces prior version with lineage and delta |
+| **FAILED/BLOCKED** | Missing inputs or failed quality checks | Never published as valid output |
 
-Không sử dụng từ `FINAL` để tuyên bố nguồn không bao giờ thay đổi nữa nếu doanh nghiệp vẫn cho phép điều chỉnh. **FINAL** ở đây nghĩa là **đã chốt theo chính sách và version tại cut**, không phải chân lý vĩnh viễn.
+Never use `FINAL` to promise the source will never change again if the business permits adjustments. **FINAL** means **frozen by policy and version at the cutoff**, not eternal truth.
 
-Có thể lưu:
+You can store:
 
 ~~~yaml
 report:
@@ -354,34 +354,34 @@ report:
   published_at: "2026-11-30T04:10:00+07:00"
 ~~~
 
-Giá trị là ví dụ. Khi cần báo cáo tổng số tiền, **chỉ lấy version chính thức**, hoặc hiển thị version cũ và phần chênh lệch có chủ đích. Không cộng v1 + v2 + v3 cho cùng một ngày.
+Values are illustrative. When reporting total revenue, **read only the official active version**, or intentionally display old version plus delta. Never sum `v1 + v2 + v3` for the same day.
 
-### 10.1. Thứ tự publish khi run chồng lấn
+### 10.1. Publish Ordering Under Overlapping Runs
 
-Giả sử run tính FINAL v2 bắt đầu trước, nhưng chạy lâu; run CORRECTION v3 bắt đầu sau và xong trước. Nếu v2 publish muộn và **ghi đè con trỏ latest**, người dùng sẽ thấy kết quả cũ.
+Suppose FINAL v2 starts first yet runs slowly; CORRECTION v3 starts later and finishes first. If v2 publishes late and **overwrites the latest pointer**, users see stale results.
 
-Một hợp đồng an toàn có thể:
+A safe contract can:
 
-1. Mọi attempt ghi vào **staging theo logicalRunId/attemptId**.
-2. Khi PASS, tạo bản output **bất biến theo resultVersion**.
-3. Chỉ cập nhật `latestPublishedVersion` bằng phép ghi có điều kiện, **không cho giảm version**.
-4. Dùng fencing token để ngăn một attempt đã mất quyền commit.
-5. Lưu quan hệ `supersedes` và metadata nguồn/rule.
+1. Write all attempts to **staging per `logicalRunId/attemptId`**.
+2. Upon PASS, produce an **immutable output per `resultVersion`**.
+3. Update `latestPublishedVersion` via conditional write, **never allowing version regression**.
+4. Use fencing tokens to block attempts that lost commit authority.
+5. Persist `supersedes` links and source/rule metadata.
 
-Version phải được cấp bởi hệ thống có thẩm quyền; không dùng thời điểm hoàn tất attempt làm tiêu chí duy nhất để xác định dữ liệu “mới hơn”.
+Versions must be assigned by an authoritative coordinator; never use attempt completion wall-clock time alone to decide which data is "newer."
 
-## 11. Ví dụ Java 17: chốt kỳ, cut và chạy lại xác định
+## 11. Java 17 Example: Freezing Period, Cut, and Deterministic Reruns
 
-Ví dụ mô phỏng một nguồn sự kiện **bán hàng bất biến**, mỗi `eventId` duy nhất theo ý nghĩa nghiệp vụ. Một `SaleEvent` có:
+This example simulates an **immutable sales event source** where each `eventId` is unique in business semantics. A `SaleEvent` carries:
 
-- `occurredAt`: thời gian nghiệp vụ.
-- `ingestedAt`: thời gian đã được ghi nhận bởi nguồn phân tích trong mô hình.
-- `region`, `amountCents`: dữ liệu đã chuẩn hóa và hợp lệ.
-- `eventId`: chống trùng bản gửi lại.
+- `occurredAt`: business occurrence time.
+- `ingestedAt`: time recorded by the analytics source in this model.
+- `region`, `amountCents`: normalized, valid data.
+- `eventId`: guards against redelivery duplicates.
 
-Mỗi báo cáo chọn sự kiện **thuộc đúng ngày nghiệp vụ** và đã được quan sát đến `sourceCut`. Ví dụ dùng `List` cố định làm **mô phỏng nguồn versioned/snapshot**, không phải cơ chế chụp ảnh một database thật.
+Each report selects events **belonging to the business date** and observed up to `sourceCut`. The example uses a fixed `List` as a **simulation of versioned/snapshot sources**, not a real database snapshot mechanism.
 
-Một **logical run** được phân biệt bằng `businessDate`, `snapshotId` và `ruleVersion`. Attempt mới của cùng run trả kết quả tương đương; thay snapshot cut tạo một bản kết quả khác để đính chính dữ liệu đến muộn.
+A **logical run** is distinguished by `businessDate`, `snapshotId`, and `ruleVersion`. New attempts of the same run yield identical results; changing snapshot cuts produces a distinct result version correcting late data.
 
 ~~~java
 import java.time.*;
@@ -436,8 +436,8 @@ public final class ScheduledBatchLateDataExample {
         }
     }
 
-    // Không chứa attemptNumber: retry cùng snapshot/rule
-    // phải tạo cùng giá trị báo cáo nghiệp vụ.
+    // Excludes attemptNumber: retrying same snapshot/rule
+    // must produce identical business report values.
     public record Report(
             LocalDate businessDate,
             String ruleVersion,
@@ -459,8 +459,8 @@ public final class ScheduledBatchLateDataExample {
                 .plusDays(1)
                 .atStartOfDay(run.businessZone()).toInstant();
 
-        // Tập đủ điều kiện: thuộc kỳ và nằm trong source cut.
-        // HashMap chỉ chống trùng eventId trong snapshot mô phỏng.
+        // Eligible set: inside business day and within source cut.
+        // HashMap deduplicates eventId only within this simulated snapshot.
         Map<String, SaleEvent> accepted = new HashMap<>();
         for (SaleEvent e : snapshot.source()) {
             Objects.requireNonNull(e, "event");
@@ -504,8 +504,8 @@ public final class ScheduledBatchLateDataExample {
                 Collections.unmodifiableSortedMap(groups));
     }
 
-    // Giờ VN trong ví dụ; thực tế dùng ZonedDateTime/ZoneId
-    // của hợp đồng nguồn, không giả định timezone máy chủ.
+    // VN timezone in example; production uses source contract's
+    // ZonedDateTime/ZoneId, never assuming host machine timezone.
     private static Instant vn(int day, int hour, int minute) {
         return LocalDateTime.of(2026, 11, day, hour, minute)
                 .atZone(ZoneId.of("Asia/Ho_Chi_Minh"))
@@ -530,7 +530,7 @@ public final class ScheduledBatchLateDataExample {
                 new SaleEvent(
                         "E04", vn(30, 0, 10),
                         vn(30, 0, 11), "HN", 5_000),
-                // Bản gửi lại E01 có cùng eventId và nội dung.
+                // Redelivery of E01 with identical eventId and payload.
                 new SaleEvent(
                         "E01", vn(29, 10, 0),
                         vn(29, 10, 1), "HCM", 10_000));
@@ -565,31 +565,31 @@ public final class ScheduledBatchLateDataExample {
 }
 ~~~
 
-### 11.1. Cách đọc kết quả
+### 11.1. Interpreting the Results
 
-- **PRELIMINARY cut-0030:** có E01; E02/E03 chưa được quan sát, E04 thuộc ngày kế tiếp. Tổng HCM = 10.000 cents, count = 1.
-- **FINAL cut-0215:** thêm E02 (event time vẫn thuộc ngày 29/11); HCM = 30.000 cents, count = 2.
-- **CORRECTION cut-0400:** thêm E03; HN = 7.000 cents, count = 1.
-- Bản gửi lại E01 không làm tăng tổng và số lượng vì `eventId`, `occurredAt`, `ingestedAt` và payload trùng trong mô hình.
-- Cùng `snapshotId` và `ruleVersion`, attempt 1 và attempt 2 cho `Report.equals` là `true`; `attemptNumber` không được đưa vào giá trị báo cáo nghiệp vụ.
+- **PRELIMINARY cut-0030:** includes E01; E02/E03 are not yet observed, E04 belongs to the next day. HCM = 10,000 cents, count = 1.
+- **FINAL cut-0215:** adds E02 (event time still Nov 29); HCM = 30,000 cents, count = 2.
+- **CORRECTION cut-0400:** adds E03; HN = 7,000 cents, count = 1.
+- Redelivery of E01 leaves sum and count unchanged because `eventId`, `occurredAt`, `ingestedAt`, and payload match in the model.
+- With the same `snapshotId` and `ruleVersion`, attempt 1 and attempt 2 return `true` for `Report.equals`; `attemptNumber` is excluded from business values.
 
-**Giới hạn của ví dụ:** một `List` chứa cả sự kiện “tương lai” rồi lọc theo `ingestedAt` chỉ là cách **mô phỏng dữ liệu đã hiện diện tại cut**. Trong hệ thống thực, không được dựa vào đồng hồ `ingestedAt` do nhiều nguồn tự gán nếu timestamp có thể đến sai thứ tự. Cần một **snapshot/version hoặc source position** mà nguồn bảo đảm tính nhất quán. Nếu snapshot không thể truy lại, `calculate` không thể chứng minh retry thấy cùng input chỉ bằng tên `snapshotId`.
+**Limitations of the example:** holding "future" events in a `List` and filtering by `ingestedAt` merely **simulates what was present at the cut**. Production systems must never rely on `ingestedAt` clocks stamped by multiple sources if timestamps arrive out of order. You need a **snapshot/version or source position** whose consistency the source guarantees. If old snapshots cannot be retrieved, `calculate` cannot prove retries see identical inputs merely from a `snapshotId` string.
 
-Code minh họa xử lý **các giao dịch bất biến**; nó không cài đặt trạng thái đơn hàng nhiều revision, xóa, CDC, sink transaction, scheduler thực, lock/lease hay checkpoint. Những trường hợp đó cần hợp đồng bổ sung như các phần trước và sau.
+The sample handles **immutable transactions**; it does not implement multi-revision order state, deletes, CDC, sink transactions, real schedulers, locks/leases, or checkpoints. Those require additional contracts as covered before and below.
 
-## 12. Quản lý overlap trong Java: điều gì thuộc scheduler, điều gì thuộc sink?
+## 12. Managing Overlap in Java: Scheduler's Job vs. Sink's Job
 
-Trong Java có thể dùng `ScheduledExecutorService` cho một dịch vụ nhỏ, nhưng lịch trình thật của hệ thống thường do orchestrator có lưu trạng thái bền vững quản lý. Phải hiểu:
+In Java, `ScheduledExecutorService` suits small services, while production schedules are usually managed by an orchestrator with durable state. Keep in mind:
 
-- `ScheduledExecutorService` trong một JVM **không tự tạo distributed lock**.
-- Scheduler chỉ bảo đảm gì trong tiến trình của nó; nếu triển khai hai instance, hai instance có thể cùng phát trigger.
-- Callback `scheduleAtFixedRate` không có nghĩa nguồn đã sẵn sàng và output đã commit.
-- Không được dùng thời gian callback thực tế làm duy nhất khóa của một logical run.
-- Thay số thread trong pool không tự đảm bảo hai kỳ cập nhật cùng bảng kết quả một cách nhất quán.
+- `ScheduledExecutorService` in one JVM **does not provide a distributed lock**.
+- A scheduler governs only its own process; deploying two instances causes both to fire triggers.
+- A `scheduleAtFixedRate` callback does not mean sources are ready or outputs committed.
+- Never use actual callback timestamp as the sole key of a logical run.
+- Tuning thread pool sizes does not make two periods update a shared output table consistently.
 
-### 12.1. Ví dụ bộ quyết định overlap dạng thuần
+### 12.1. Pure Overlap Decision Example
 
-Một mô hình nhỏ giúp xác định **quy tắc**, chưa phải cài đặt scheduler phân tán:
+A small model expressing **policy rules**, not a distributed scheduler implementation:
 
 ~~~java
 import java.time.LocalDate;
@@ -629,147 +629,147 @@ static boolean mayStart(
 }
 ~~~
 
-Trong ví dụ, `mayStart` chỉ **ra quyết định cục bộ trên ảnh `running`**; `false` nghĩa là “không bắt đầu lúc này”, **không** tự xác định run phải bị bỏ hay được xếp hàng. Với `QUEUE_SAME_JOB`, scheduler phải lưu yêu cầu ở queue bền vững và thử lại khi slot trống. Với `SKIP_SAME_LOGICAL_RUN`, chỉ nên coalesce trigger trùng logical run, không bỏ mọi kỳ mới.
+Here `mayStart` makes only a **local decision against a snapshot of `running`**; `false` means "do not start now," **not** whether to drop or queue the run. Under `QUEUE_SAME_JOB`, the scheduler persists the request in a durable queue and retries once a slot frees. Under `SKIP_SAME_LOGICAL_RUN`, only duplicate triggers of the same logical run should coalesce—never skip new periods.
 
-**Không dùng `Set<RunIdentity>` trong RAM làm lock production**. Hai tiến trình cùng đọc `running` có thể đồng thời nhận `true`. Cần cơ chế claim nguyên tử có lease/fencing và giới hạn tài nguyên như đã phân tích ở phần 6.
+**Never use an in-RAM `Set<RunIdentity>` as a production lock.** Two processes reading `running` concurrently can both see `true`. You need atomic claims with leases/fencing and resource bounds as covered in Section 6.
 
-### 12.2. Tách hai tầng điều khiển
+### 12.2. Separating Two Control Layers
 
-**Scheduler/run registry** quyết định kỳ nào đến hạn, có xếp hàng hay không, attempt nào được phép chạy, worker nào sở hữu lease. **Sink/publication layer** bảo vệ dữ liệu khỏi commit trùng hoặc ghi đè cũ ngay cả khi điều phối gặp lỗi. Khi cần bảo đảm kết quả, phải kiểm thử **cả hai tầng**, không chỉ kiểm tra scheduler đang chạy một thread.
+The **scheduler/run registry** decides which periods are due, whether to queue, which attempt runs, and which worker holds a lease. The **sink/publication layer** guards data against duplicate commits or stale overwrites even when coordination fails. To guarantee results, test **both layers**, not just a single-threaded scheduler.
 
-## 13. Batch, streaming và phân tán liên quan thế nào?
+## 13. How Batch, Streaming, and Distributed Execution Relate
 
-### 13.1. Batch truyền thống
+### 13.1. Traditional Batch
 
-Batch có thể chạy theo ngày/giờ, mỗi đợt có **manifest bất biến**, kỳ nghiệp vụ và source cut đã chốt. Mỗi part được xử lý trong một attempt, có thể ghi staging rồi tổng hợp khi đủ part. Khi chạy chồng, cần tách staging theo run/attempt; nếu yêu cầu báo cáo một phiên bản, chỉ publish khi mọi part hoàn thành và quality gates PASS.
+Batches may run daily/hourly, each wave carrying an **immutable manifest**, business period, and frozen source cut. Each part runs inside an attempt, writing staging and merging once all parts arrive. Under overlap, isolate staging per run/attempt; when single-version reports are required, publish only after all parts and quality gates PASS.
 
-Nếu job chưa xong trước lịch hôm sau, không nên ngầm bỏ kỳ hôm sau; cần **queue, tăng tài nguyên có kiểm soát hoặc thay đổi lịch**. Nếu nguồn không còn snapshot của kỳ cũ, phải ghi blocker và kích hoạt backfill từ nguồn đáng tin cậy.
+If today's job hasn't finished before tomorrow's schedule, do not silently drop tomorrow; **queue, scale resources cautiously, or adjust schedules**. If the source already purged old snapshots, log a blocker and backfill from a reliable archive.
 
-### 13.2. Micro-batch và streaming
+### 13.2. Micro-Batch and Streaming
 
-Streaming có thể được triển khai dưới dạng **micro-batch**: xử lý khoảng nguồn mới theo offset mỗi vài giây/phút. Nhưng `micro-batch execution time` khác `event time`, và checkpoint nguồn khác **watermark**.
+Streaming can execute as **micro-batches**: processing new source offset ranges every few seconds/minutes. Yet `micro-batch execution time` differs from `event time`, and source checkpoints differ from **watermarks**.
 
-- **Offset/commit sequence:** cho biết vị trí nguồn sẽ đọc tiếp và khả năng replay.
-- **Watermark:** biểu diễn tiến độ ước lượng theo event time để quyết định đóng cửa sổ/nhận late event.
-- **Checkpoint state:** liên kết vị trí nguồn và trạng thái aggregate/join/dedup theo phạm vi engine hỗ trợ.
+- **Offset/commit sequence:** tracks where the source reads next and replay capability.
+- **Watermark:** represents estimated event-time progress deciding window closure/late-event admission.
+- **Checkpoint state:** binds source positions to aggregate/join/dedup state as supported by the engine.
 
-Một watermark không thay thế source offset; một offset lớn không chứng minh mọi sự kiện có event time cũ đã tới. Late event có thể có offset mới nhưng event time thuộc cửa sổ trước. Nếu policy cho phép, pipeline phải cập nhật state và phát bản điều chỉnh; nếu không, phải ghi nhận loại trừ một cách kiểm toán được.
+A watermark does not replace a source offset; a high offset does not prove all old-event-time records arrived. Late events can carry fresh offsets yet old event times. When policy allows, update state and emit corrections; otherwise record auditable exclusions.
 
-### 13.3. Xử lý phân tán
+### 13.3. Distributed Processing
 
-Khi chạy nhiều worker/partition, overlap có ít nhất hai phạm vi:
+Across multiple workers/partitions, overlap arises at two levels:
 
-1. **Overlap của run:** hai attempt cùng tính một logical result.
-2. **Overlap của task/partition:** hai worker cùng nghĩ mình sở hữu cùng partition hoặc key sau rebalance.
+1. **Run overlap:** two attempts computing the same logical result.
+2. **Task/partition overlap:** two workers believing they own the same partition or key after a rebalance.
 
-Cần ownership/fencing cho **cả kết quả công bố và state/partition**, checkpoint nhất quán khi tái phân chia công việc, và cắt đầu vào đúng mỗi partition. Mỗi partition có thể xử lý xong ở thời điểm khác nhau; một run toàn cục chỉ COMMITTED khi tập part bắt buộc đã hoàn tất và được kiểm chứng.
+Enforce ownership/fencing on **both published outputs and partition state**, consistent checkpoints across rescaling, and exact input slicing per partition. Partitions finish at varying times; a global run is COMMITTED only once all mandatory parts finish and verify.
 
-Nếu partition A đã xử lý đến offset 120, partition B đến 75, không được gộp hai offset thành một số duy nhất để skip dữ liệu. Với tổng hợp event time giữa nhiều nguồn, watermark có thể bị chi phối bởi nguồn/partition chậm theo cấu hình engine, nhưng đó **không** là lý do tự nâng checkpoint cho nguồn chậm.
+If partition A reached offset 120 and partition B reached 75, never collapse both into one scalar to skip data. In multi-source event-time joins, watermarks may be governed by the slowest source/partition per engine settings, yet that is **no** reason to advance checkpoints past unread data on slow sources.
 
-### 13.4. Tài nguyên và backpressure
+### 13.4. Resources and Backpressure
 
-Khi run bị dồn sau downtime, catch-up all có thể tạo nhiều tác vụ chờ. Không nên mở vô hạn worker để “đuổi kịp” nếu database hoặc sink chỉ có throughput hữu hạn. Cần bounded concurrency, queue có giới hạn, retry backoff, đánh giá source retention và thứ tự ưu tiên.
+When runs pile up after downtime, catch-up all creates a burst of pending runs. Never spin up unbounded workers to "catch up" when DBs or sinks have finite throughput. Enforce bounded concurrency, bounded queues, retry backoff, source retention checks, and priority ordering.
 
-Chọn thứ tự chạy bù phải bám nghiệp vụ: một số báo cáo yêu cầu **ngày cũ trước ngày mới** để tính số dư lũy kế; báo cáo độc lập theo ngày có thể chạy song song nếu tài nguyên và versioned publication cho phép.
+Pick catch-up order based on business semantics: some reports require **older days before newer days** for running balances; independent daily reports can run concurrently if resources and versioned publishing allow.
 
-## 14. Những tình huống lỗi cần thiết kế trước
+## 14. Failure Scenarios to Design For Upfront
 
-### 14.1. Trigger bị gửi hai lần
+### 14.1. Duplicate Trigger Fired Twice
 
-Hai scheduler instance cùng kích hoạt ngày 29/11. Nếu cả hai tạo logical run với ID ngẫu nhiên khác nhau, chúng có thể cùng ghi báo cáo. Cần một **khóa idempotency ổn định** theo kỳ/snapshot/rule, run registry có ràng buộc duy nhất và một cơ chế claim.
+Two scheduler instances both fire Nov 29. If both create logical runs with random IDs, both can write reports concurrently. Use a **stable idempotency key** over period/snapshot/rule, a uniquely constrained run registry, and atomic claim.
 
-### 14.2. Attempt cũ sống lại sau timeout
+### 14.2. Stale Attempt Resumes After Timeout
 
-Worker A mất lease, worker B nhận token mới và commit. Worker A tiếp tục sau pause. Nếu sink không có fencing hoặc điều kiện version, A có thể ghi đè bản B. **Không chỉ xóa lock ở scheduler rồi coi là xong.**
+Worker A loses its lease; Worker B acquires a new token and commits. Worker A wakes up after a pause. Without sink fencing or version checks, A overwrites B. **Simply deleting a scheduler lock is never enough.**
 
-### 14.3. Job chạy xong nhưng chưa publish
+### 14.3. Job Finished Processing Yet Unpublished
 
-Nếu worker xử lý 100% dòng nhưng lỗi trong bước kiểm tra đầu ra, logical run phải ở trạng thái chưa COMMITTED. Staging không được đưa cho consumer như báo cáo chính thức. Retry có thể dùng lại các part đã commit nếu checkpoint/manifest cho phép và không trộn kết quả từ nhiều snapshot.
+If workers processed 100% of rows yet output verification failed, the logical run must stay uncommitted. Staging must never be served as official output. Retries can reuse committed parts if checkpoints/manifests permit without mixing snapshots.
 
-### 14.4. Late event vượt grace
+### 14.4. Late Event Beyond Grace Window
 
-Một sự kiện thuộc kỳ cũ xuất hiện sau FINAL cut. Không nhét vào attempt retry của FINAL với input đã chốt. Phát yêu cầu **recompute/correction** theo version, hoặc ghi loại trừ theo chính sách có kiểm toán. Nếu dữ liệu quan trọng cho chỉ số tài chính, cần kênh đối soát đầy đủ.
+An old-period event arrives after FINAL cut. Never inject it into an attempt retry of FINAL with frozen inputs. Issue a versioned **recompute/correction**, or log an audited exclusion per policy. For critical financial metrics, maintain complete reconciliation channels.
 
-### 14.5. Lịch chạy bị bỏ khi dịch vụ tắt
+### 14.5. Missed Schedules During Outage
 
-Nếu đã bỏ lỡ hai ngày, không chạy chỉ ngày mới nhất trừ khi được nghiệp vụ cho phép. Một quá trình reconciliation cần tạo lại **những logical run còn thiếu**, kiểm tra source retention và giới hạn tài nguyên catch-up.
+If two days were missed, never run only the latest unless business-approved. Reconciliation must recreate **missing logical runs**, verify source retention, and throttle catch-up resources.
 
-### 14.6. Giờ chạy thay đổi vì DST hoặc clock skew
+### 14.6. Schedule Shifts Due to DST or Clock Skew
 
-Nếu scheduler, database và upstream dùng múi giờ/đồng hồ khác nhau, cut/interval có thể sai. Lưu `Instant` cho mốc tuyệt đối, `ZoneId` cho lịch ngày nghiệp vụ, định nghĩa cách xử lý DST và không dùng đồng hồ worker để suy ra “mọi dữ liệu đã commit đến đây”.
+If scheduler, DB, and upstream use different timezones/clocks, cuts and intervals misalign. Store `Instant` for absolute instants, `ZoneId` for business calendars, specify DST rules, and never use worker wall clocks to assume "all data committed up to here."
 
-## 15. Quan sát vận hành: metric và lineage
+## 15. Operational Observability: Metrics and Lineage
 
-Những metric nên được gắn với `jobName`, `logicalRunId`, `attemptId`, `businessDate`, `snapshotId`, `ruleVersion` và `resultVersion` khi phù hợp.
+Tag metrics with `jobName`, `logicalRunId`, `attemptId`, `businessDate`, `snapshotId`, `ruleVersion`, and `resultVersion` where appropriate.
 
-| Metric hoặc trường | Ý nghĩa |
+| Metric or Field | Meaning |
 | --- | --- |
-| `scheduled_for` / `started_at` | Độ trễ kích hoạt so với lịch |
-| `run_duration` | Thời gian từ bắt đầu đến kết thúc |
-| `active_runs` / `queued_runs` | Mức chồng lấn và backlog |
-| `misfire_count` / `catch_up_count` | Số trigger lỡ và đã chạy bù |
-| `lease_expiration_count` | Số lần mất quyền sở hữu |
-| `fencing_reject_count` | Attempt cũ bị từ chối commit |
-| `retry_count` / `failure_stage` | Lỗi và tái thử ở bước nào |
-| `source_cut_age` / `source_lag` | Độ cũ của nguồn và tiến độ thật |
-| `late_event_count` | Số sự kiện có event time thuộc kỳ cũ nhưng ingest trễ |
-| `late_beyond_grace_count` | Dữ liệu đến sau cut chốt theo chính sách |
-| `snapshot_id` / `input_record_count` | Tập và quy mô đầu vào đã xử lý |
-| `eligible_count` / `duplicate_count` | Grain và chất lượng dữ liệu |
-| `output_sum` / `output_count` | Bất biến tổng hợp |
-| `publication_version` / `supersedes` | Bản kết quả chính thức và lineage |
-| `checkpoint_age` / `committed_parts` | Khả năng phục hồi và mức hoàn tất |
+| `scheduled_for` / `started_at` | Trigger scheduling lag |
+| `run_duration` | Start-to-finish duration |
+| `active_runs` / `queued_runs` | Overlap and backlog depth |
+| `misfire_count` / `catch_up_count` | Missed triggers and backfilled runs |
+| `lease_expiration_count` | Lost ownership events |
+| `fencing_reject_count` | Stale attempts blocked on commit |
+| `retry_count` / `failure_stage` | Where errors and retries occur |
+| `source_cut_age` / `source_lag` | Source staleness and real progress |
+| `late_event_count` | Events with old event time ingested late |
+| `late_beyond_grace_count` | Arrivals past grace cutoff per policy |
+| `snapshot_id` / `input_record_count` | Dataset identity and volume processed |
+| `eligible_count` / `duplicate_count` | Grain and data quality |
+| `output_sum` / `output_count` | Aggregation invariants |
+| `publication_version` / `supersedes` | Official published version and lineage |
+| `checkpoint_age` / `committed_parts` | Recoverability and completeness |
 
-Đừng chỉ nhìn trạng thái scheduler **SUCCESS**. Một run có thể SUCCESS về mặt kỹ thuật nhưng dùng **sai ngày nghiệp vụ**, bỏ sót late event trong SLA, gộp hai tenant, hoặc bị backfill cũ ghi đè. Phải đối soát **đúng input, đúng kết quả và đúng version công bố**.
+Never watch only scheduler **SUCCESS**. A run can technically succeed using the **wrong business day**, missing in-SLA late events, mixing tenants, or getting overwritten by an old backfill. Reconcile **exact input, exact output, and exact published version**.
 
-## 16. Kiểm thử lịch chạy, overlap và late data
+## 16. Testing Schedules, Overlap, and Late Data
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Trigger 00:30, job bắt đầu 00:47 | Business interval/cut theo hợp đồng, không tự trôi theo start |
-| Ngày nghiệp vụ qua múi giờ | Dùng `ZoneId` và `[start,end)`; không double-count tại biên |
-| Scheduler gửi trigger lặp | Chỉ một logical run theo khóa tương đương |
-| Attempt kỹ thuật retry cùng snapshot | Không đổi kết quả nghiệp vụ, không ghi trùng |
-| Hai kỳ khác nhau overlap | Theo policy QUEUE/SERIALIZE/PARALLEL có kiểm soát |
-| Dùng SKIP khi kỳ sau vẫn cần báo cáo | Được coi là lỗi chính sách, không bỏ kỳ im lặng |
-| Scheduler tắt ba ngày | Reconciliation tạo kỳ thiếu theo catch-up policy |
-| Run cũ hết lease và tiếp tục chạy | Fencing từ chối commit token cũ |
-| Hai attempt cùng ghi staging | Không trộn dữ liệu/manifest giữa attempts |
-| FINAL v2 chạy chậm hơn CORRECTION v3 | Latest pointer không bị v2 ghi đè |
-| Event time ngày 29/11, ingestion 30/11 01:15 | Không thuộc cut-0030, có thể thuộc cut-0215 |
-| Event time ngày 29/11, ingestion 03:15 | Không thuộc FINAL cut-0215; cần correction/policy |
-| Event đúng 30/11 00:00 | Thuộc ngày 30/11, không thuộc 29/11 |
-| Bản gửi lại cùng event ID/payload | Không tăng `sum`/`count` |
-| Cùng event ID nhưng payload khác | Phát hiện conflict theo chính sách |
-| Sửa số tiền, tombstone, đổi region | Retract/upsert phù hợp grain, không cộng đè |
-| Đổi rule/dimension giữa retry | Từ chối hoặc tạo version/run mới, không sửa input ngầm |
-| Downstream chậm, queue đầy | Backpressure hoặc retry an toàn, không mất dữ liệu |
-| Source snapshot không còn do retention | Báo blocker phục hồi, không giả vờ replay thành công |
-| Nhiều partition chuyển owner | State/offset/fencing nhất quán |
-| DST gap/overlap tại vùng có DST | Kích hoạt theo chính sách cụ thể, logical run không bị nhân đôi |
-| Dữ liệu được công bố dở dang | Consumer chỉ thấy phiên bản COMMITTED |
-| Đổi batch size/worker count | Cùng snapshot/rule cho giá trị tổng hợp tương đương |
+| Trigger 00:30, job starts 00:47 | Business interval/cut matches contract, never drifts to start |
+| Business day across timezones | Uses `ZoneId` and `[start,end)`; no boundary double-counting |
+| Scheduler emits duplicate trigger | Only one logical run per equivalence key |
+| Technical retry on same snapshot | Business output unchanged, no duplicate writes |
+| Two different periods overlap | Follows controlled QUEUE/SERIALIZE/PARALLEL policy |
+| Using SKIP when next period needs output | Treated as policy violation, no silent dropped period |
+| Scheduler down three days | Reconciliation spawns missing periods per catch-up policy |
+| Old run loses lease and keeps running | Fencing rejects stale token commit |
+| Two attempts write staging | Data/manifests isolated between attempts |
+| FINAL v2 finishes slower than CORRECTION v3 | Latest pointer not overwritten by v2 |
+| Event time Nov 29, ingested Nov 30 01:15 | Excluded from cut-0030, included in cut-0215 |
+| Event time Nov 29, ingested 03:15 | Excluded from FINAL cut-0215; handled via correction/policy |
+| Event exactly at Nov 30 00:00 | Belongs to Nov 30, not Nov 29 |
+| Redelivery with same event ID/payload | Does not inflate `sum`/`count` |
+| Same event ID with differing payload | Conflict flagged per policy |
+| Amount edit, tombstone, region change | Retract/upsert per grain, no additive overwrite |
+| Rule/dimension changes mid-retry | Rejected or spawns new version/run, never mutates input quietly |
+| Slow downstream, full queue | Backpressure or safe retry, zero lost data |
+| Source snapshot purged by retention | Report recovery blocker, never fake successful replay |
+| Multiple partitions change owners | Consistent state/offsets/fencing |
+| DST gap/overlap in DST zone | Fires per explicit policy, logical run not duplicated |
+| Partially published data | Consumers see only COMMITTED versions |
+| Change batch size/worker count | Equivalent aggregates under same snapshot/rules |
 
-### 16.2. Bất biến nên đối soát
+### 16.2. Invariants to Reconcile
 
-1. **Một logical run có thể có nhiều attempt, nhưng chỉ một bản công bố hợp lệ cho một result version** tại một thời điểm.
-2. **Input của retry giữ nguyên snapshot/cut, rule version và reference version**; khác những giá trị đó phải xem là tính lại có chủ đích.
-3. **Đầu ra của một kỳ gồm đủ các part bắt buộc**; staging chưa hoàn thành không được consumer coi là bản chính thức.
-4. **Kỳ nghiệp vụ bao phủ đúng các event theo `[start,end)`**; cut/manifest quyết định subset đã được quan sát.
-5. **Late event không tự biến thành duplicate**, và duplicate không tự làm tăng tổng hợp.
-6. **Bản công bố cũ không được ghi đè bản có version mới hơn** do attempt chồng lấn.
-7. **Không mất logical run bắt buộc** khi scheduler mất kết nối hoặc tắt; run registry và catch-up cho phép đối soát kỳ còn thiếu.
-8. **Checkpoint không đi trước phần output/state đã được commit**, kể cả khi queue và worker đã nhận đủ input.
-9. Với tổng hợp **không chồng lặp**, sum/count của các nhóm cộng lại bằng sum/count của tập đủ điều kiện, theo cùng grain và quy tắc.
-10. Khi có bản sửa hoặc hủy, dữ liệu mới phải **thay thế/rút đóng góp cũ** nếu báo cáo đo trạng thái hiện hành.
+1. **A logical run can have many attempts, yet only one valid publication per result version** at a time.
+2. **Retry inputs preserve snapshot/cut, rule version, and reference version**; changing them counts as intentional recomputation.
+3. **Period outputs include all mandatory parts**; unfinished staging is never official for consumers.
+4. **Business period covers exact events in `[start,end)`**; cut/manifest defines the observed subset.
+5. **Late events never turn into duplicates**, and duplicates never inflate aggregates.
+6. **Older published versions never overwrite newer versions** across overlapping attempts.
+7. **No mandatory logical run is lost** during scheduler disconnects or downtime; run registry and catch-up reconcile missing periods.
+8. **Checkpoints never advance past committed outputs/state**, even if queues and workers read full inputs.
+9. With **non-overlapping** aggregates, group sums/counts equal eligible set sum/count under consistent grain and rules.
+10. On amendments or cancellations, new data must **replace/retract old contributions** when reporting current state.
 
-### 16.3. Kiểm thử Java cho ví dụ
+### 16.3. Java Test for the Example
 
 ~~~java
-// Đặt trong phương thức test có Snapshot preliminary/finalCut,
-// List<SaleEvent> source và JobRun như ví dụ ở phần 11.
+// Placed inside a test method with Snapshot preliminary/finalCut,
+// List<SaleEvent> source, and JobRun from the Section 11 example.
 
 var day = java.time.LocalDate.of(2026, 11, 29);
 var zone = java.time.ZoneId.of("Asia/Ho_Chi_Minh");
@@ -797,39 +797,39 @@ if (first.byRegion().get("HCM").sumCents() != 10_000
 }
 ~~~
 
-Trong dự án thật, còn phải kiểm thử **giành quyền claim đồng thời, lease hết hạn, cố tình pause worker, crash ngay trước/sau sink commit, scheduler downtime/misfire, snapshot nguồn không còn, backfill chồng nhau và late event ngoài SLA**. Unit test của hàm `calculate` không chứng minh bộ điều phối phân tán có exactly-once hoặc publish atomic.
+Real projects must also test **concurrent claim races, lease expirations, artificially paused workers, crashes right before/after sink commit, scheduler downtime/misfires, missing source snapshots, overlapping backfills, and late events past SLA**. Unit-testing `calculate` does not prove a distributed coordinator has exactly-once or atomic publication.
 
-## 17. Bài thực hành: lịch chạy nào có thể công bố an toàn?
+## 17. Practical Exercise: Which Schedule Can Publish Safely?
 
-Một báo cáo ngày có lịch lúc **01:00**, giới hạn chờ dữ liệu đến muộn tới **03:00**, và mọi ngày đều phải có kết quả. Ngày 02/12, job của ngày 30/11 vẫn chạy, job ngày 01/12 đến hạn, một sự kiện ngày 30/11 vừa xuất hiện thêm và scheduler vừa được restart.
+A daily report is scheduled at **01:00**, waits for late data until **03:00**, and every day requires an output. On Dec 2, the Nov 30 job is still running, the Dec 1 job is due, another Nov 30 event just arrived, and the scheduler just restarted.
 
-**Câu hỏi 1.** Có nên `SKIP` vô điều kiện job ngày 01/12 chỉ vì job ngày 30/11 chưa xong? — **Không** nếu cả hai kỳ bắt buộc có kết quả. Nên **QUEUE** hoặc chạy song song theo ngày với cô lập output và giới hạn tài nguyên.
+**Question 1.** Should the Dec 1 job be unconditionally `SKIP`ped because Nov 30 isn't finished? — **No** if both periods require output. Use **QUEUE** or run concurrently per date with output isolation and resource limits.
 
-**Câu hỏi 2.** Sự kiện ngày 30/11 đến sau cut của run cũ có được thêm vào attempt retry của run cũ không? — **Không** nếu attempt retry phải dùng cùng snapshot. Cần một **cut mới** và run/phiên bản backfill/correction riêng.
+**Question 2.** Should the late Nov 30 event arriving past the old run's cut be injected into an attempt retry of the old run? — **No** if retries must keep the same snapshot. Create a **new cut** and a separate backfill/correction run/version.
 
-**Câu hỏi 3.** Scheduler restart, không biết callback lịch 01:00 đã phát hay chưa. Có nên tạo ngẫu nhiên run mới? — **Không**. Đối chiếu **run registry** bằng khóa logic ổn định, tạo run nếu chưa có, rồi claim atomically.
+**Question 3.** The scheduler restarted and doesn't know whether the 01:00 trigger fired. Should it generate a random new run? — **No**. Check the **run registry** using the stable logical key, insert if missing, and claim atomically.
 
-**Câu hỏi 4.** Worker A mất lease nhưng vẫn ghi kết quả; worker B đã có lease mới. Điều gì phải chặn A? — **Fencing token hoặc conditional commit** được thực thi ở lớp ghi state/publication.
+**Question 4.** Worker A lost its lease yet still tries to write; Worker B holds the new lease. What must block A? — A **fencing token or conditional commit** enforced at the state/publication store.
 
-**Câu hỏi 5.** Một event xảy ra lúc 30/11 23:59 nhưng đến 01/12 02:40. Theo chính sách grace đến 03:00, nó thuộc ngày nào và có được tính vào bản chốt không? — Nó thuộc **ngày nghiệp vụ 30/11** và **có thể** được nhận ở bản chốt với cut sau 02:40, nếu snapshot nguồn chốt đúng và mọi điều kiện hợp lệ được đáp ứng.
+**Question 5.** An event occurred at Nov 30 23:59 and arrived Dec 1 02:40. Under the 03:00 grace policy, which day does it belong to and can it enter the final cut? — It belongs to **business date Nov 30** and **can** enter the finalized cut after 02:40 if the source snapshot captures it accurately and validity rules pass.
 
-**Câu hỏi 6.** Nếu bản correction v3 xong trước bản final v2, có được cho v2 ghi `latest` sau đó không? — **Không**. Cần quy tắc version/publish không giảm và quyền ghi có điều kiện.
+**Question 6.** If correction v3 finishes before final v2, may v2 update `latest` afterward? — **No**. Enforce monotonic non-decreasing version rules and conditional writes.
 
-**Câu hỏi 7.** Nếu ba ngày bị bỏ lỡ và nguồn đã xóa lịch sử của ngày đầu, có thể chỉ chạy catch-up rồi đánh dấu SUCCESS không? — **Không**. Phải xác nhận nguồn có thể tái lập, hoặc dùng snapshot/lịch sử dự phòng và ghi rõ khoảng không thể khôi phục nếu thiếu.
+**Question 7.** If three days were missed and the source purged day 1's history, can catch-up simply run and mark SUCCESS? — **No**. Confirm source reproducibility, use backup snapshots/history, or explicitly report unrecoverable gaps.
 
-**Câu hỏi 8.** Vì sao chỉ theo dõi `job_duration` chưa đủ? — Vì cần biết **scheduler lag, run backlog, cut và late-event lag, lease/fencing, input lineage, checksum và version công bố**; job nhanh nhưng dùng sai input vẫn tạo báo cáo sai.
+**Question 8.** Why is monitoring `job_duration` alone insufficient? — You also need **scheduler lag, run backlog, cut and late-event lag, leases/fencing, input lineage, checksums, and publication versions**; a fast job reading the wrong input still produces a wrong report.
 
-## 18. Checklist thiết kế trước khi vận hành
+## 18. Pre-Production Design Checklist
 
-- **Lịch:** Có timezone, cách hiểu cron/chu kỳ, policy DST, missed trigger và catch-up?
-- **Kỳ:** Có businessDate/event-time interval nửa mở và nguồn thời gian có thẩm quyền?
-- **Input:** Có snapshot/manifest hoặc source cut truy lại được, rule và reference version?
-- **Concurrency:** Có overlap policy theo phạm vi khóa đúng, giới hạn số run và hàng chờ bền vững?
-- **Ownership:** Có claim nguyên tử, lease/heartbeat, fencing và cơ chế thoát khi mất quyền?
-- **Retry:** Attempt mới có giữ nguyên logical input, không trộn staging hoặc output?
-- **Late data:** Có grace, PRELIMINARY/FINAL/CORRECTION, chỉ số late beyond grace và backfill?
-- **Publication:** Có output version, chỉ công bố bản PASS, latest pointer không giảm version?
-- **Resources:** Có giới hạn queue/worker, backoff, source retention và backpressure?
-- **Verification:** Có bất biến input–output, test crash/restart, misfire, DST, trùng/sửa/xóa và quy trình đối soát?
+- **Schedule:** Are timezone, cron/interval semantics, DST policy, missed triggers, and catch-up defined?
+- **Period:** Are `businessDate`/half-open event-time intervals and authoritative time sources fixed?
+- **Input:** Are retrievable snapshots/manifests/source cuts, rule versions, and reference versions recorded?
+- **Concurrency:** Are overlap policies properly scoped, concurrent runs capped, and queues durable?
+- **Ownership:** Are atomic claims, leases/heartbeats, fencing, and loss-of-lease exits enforced?
+- **Retries:** Do new attempts preserve identical logical input without mixing staging or outputs?
+- **Late data:** Are grace windows, PRELIMINARY/FINAL/CORRECTION, late-beyond-grace metrics, and backfills specified?
+- **Publication:** Are outputs versioned, gated on PASS, and protected against `latest` pointer regression?
+- **Resources:** Are queues/workers bounded with backoff, source retention checks, and backpressure?
+- **Verification:** Are input–output invariants, crash/restart tests, misfires, DST, duplicates/edits/deletes, and reconciliation covered?
 
-**Kết luận:** **Quản lý lịch chạy** xác định đúng lúc kích hoạt và đúng kỳ dữ liệu; **quản lý chồng lấn** bảo vệ quyền thực thi, tài nguyên và tính nhất quán công bố; còn **xử lý dữ liệu đến muộn** xác định khi nào một kỳ cần bản tạm, bản chốt hoặc bản đính chính. Khi phân biệt trigger, business time, source cut, logical run và attempt, đồng thời triển khai idempotency, lease/fencing và versioned publication phù hợp, pipeline batch trong DATA_PROCESSING mới có thể chạy lại và đối soát mà không âm thầm bỏ sót, cộng trùng hoặc ghi đè kết quả mới.
+**Conclusion:** **Schedule management** defines the right trigger moment and right data period; **overlap management** protects execution ownership, resources, and publication consistency; **late-data handling** defines when a period needs preliminary, final, or correction versions. Only by separating triggers, business time, source cuts, logical runs, and attempts—backed by idempotency, leases/fencing, and versioned publication—can a batch pipeline in DATA_PROCESSING rerun and reconcile without silently dropping, double-adding, or overwriting newer results.

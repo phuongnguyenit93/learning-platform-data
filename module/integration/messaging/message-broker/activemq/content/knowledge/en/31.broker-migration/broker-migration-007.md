@@ -1,91 +1,91 @@
-# Lập kế hoạch chuyển backlog, durable subscription và thông điệp đang giao
+# Planning Migration of Backlogs, Durable Subscriptions, and In-Flight Messages
 
-> **Chương:** Di chuyển broker  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS. Thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Phạm vi:** Lập kế hoạch và thực hiện chuyển **message đang chờ**, **từng durable topic subscription** và **delivery chưa ACK** khi thay broker, đổi persistence store hoặc chuyển từ ActiveMQ Classic sang Artemis. Trọng tâm là tính toàn vẹn dữ liệu và cutover có thể kiểm chứng; không giả định hai message store có định dạng tương thích.
+> **Chapter:** Broker Migration  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Exploring Apache ActiveMQ Classic and Artemis in asynchronous communication with queues, topics, routing, and JMS. Hands-on Java producers/consumers, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Scope:** Planning and executing the migration of **pending messages**, **individual durable topic subscriptions**, and **unacknowledged deliveries** when replacing brokers, changing persistence stores, or migrating from ActiveMQ Classic to Artemis. The focus is data integrity and verifiable cutovers; never assume two message stores share a compatible format.
 
-## 1. Vì sao backlog và delivery state là phần khó nhất của migration?
+## 1. Why Backlogs and Delivery State Are the Hardest Part of Migration
 
-Một broker đang chạy có nhiều loại message state khác nhau:
+A running broker holds messages in several distinct states:
 
-- Message đã được nhận vào queue nhưng chưa dispatch.
-- Message đã dispatch tới consumer, đang nằm trong prefetch/client buffer hoặc callback đang xử lý.
-- Message đã được consumer xử lý nhưng ACK/transaction commit chưa hoàn tất.
-- Message đã lên lịch giao sau, message sắp hết hạn, message đang paging hoặc lưu thành large message.
-- Message được giữ riêng cho một durable topic subscription đang offline.
-- Message đã chuyển sang DLQ hoặc expiry queue và cần retention/replay theo chính sách.
+- Messages accepted into a queue but not yet dispatched.
+- Messages dispatched to a consumer, sitting in prefetch/client buffers or actively running in a callback.
+- Messages processed by a consumer whose ACK/transaction commit has not yet completed.
+- Scheduled messages awaiting delivery time, messages nearing expiration, paged messages, or large messages.
+- Messages retained specifically for an offline durable topic subscription.
+- Messages moved to a DLQ or expiry queue requiring retention/replay per policy.
 
-Một phép copy thư mục dữ liệu hoặc một lần đếm queue depth không thể tự chứng minh rằng tất cả các nhóm này đã được chuyển đầy đủ. Migration phải trả lời ba câu hỏi:
+Copying a data directory or checking queue depth once cannot prove all of these categories moved intact. Migration must answer three questions:
 
-1. **Nguồn nào đang sở hữu mỗi message tại thời điểm cutover?**
-2. **Message nào đã được ACK/commit, message nào còn có thể redeliver?**
-3. **Từng durable subscriber sẽ nhận đúng phần backlog của chính subscription đó hay không?**
+1. **Which side owns each message at cutover time?**
+2. **Which messages are already ACKed/committed, and which can still redeliver?**
+3. **Will each durable subscriber receive the exact backlog belonging to its own subscription?**
 
-Mục tiêu không chỉ là target broker khởi động được. Sau cutover, ứng dụng phải tiếp tục xử lý đúng các event chưa hoàn tất, không bỏ sót message và có thể phát hiện/khử duplicate.
+The goal is not merely getting the target broker to start. Post-cutover, applications must finish incomplete events accurately, drop zero messages, and detect/deduplicate any duplicates.
 
 ~~~mermaid
 flowchart TD
-    Q["Ready messages trong queue"] --> X["Inventory + snapshot"]
-    D["Delivering / prefetch / callback"] --> I["Quiesce và giải quyết in-flight"]
+    Q["Ready messages in queue"] --> X["Inventory + snapshot"]
+    D["Delivering / prefetch / callback"] --> I["Quiesce and resolve in-flight"]
     T["Transacted / unacked"] --> I
-    S["Durable subscription backlog"] --> M["Mapping theo từng subscription"]
+    S["Durable subscription backlog"] --> M["Map per individual subscription"]
     I --> X
     M --> X
-    X --> P["Export/import hoặc wire transfer"]
+    X --> P["Export/import or wire transfer"]
     P --> V["Reconcile IDs, counts, order, TTL"]
-    V --> C["Fence broker cũ và cutover"]
-    C --> R["Theo dõi redelivery, duplicates, DLQ"]
+    V --> C["Fence old broker and cutover"]
+    C --> R["Monitor redelivery, duplicates, DLQ"]
 ~~~
 
-## 2. Chốt loại migration trước khi chọn công cụ
+## 2. Lock Down the Migration Type Before Picking Tools
 
-Từ “migration” có thể chỉ nhiều công việc khác nhau. Cần tách chúng trước khi lập kế hoạch.
+The word "migration" can refer to very different tasks. Separate them before planning.
 
-| Loại | Ví dụ | Phạm vi dữ liệu |
+| Type | Example | Data Scope |
 |---|---|---|
-| **Broker upgrade** | Artemis 2.x lên phiên bản Artemis mới | Cùng họ broker, tuân thủ upgrade guide và journal compatibility |
-| **Store migration** | Classic KahaDB sang Artemis journal | Phải export/import hoặc chuyển message qua protocol |
-| **Broker replacement cùng họ** | Classic node A sang Classic node B | Có thể dùng store migration phù hợp hoặc wire transfer |
-| **Topology migration** | Một broker thành nhiều broker/cluster | Phải phân chia destination, subscription ownership và routing |
-| **Client/protocol migration** | OpenWire client sang Artemis Core/AMQP | Ngoài message backlog còn có API, header và semantics thay đổi |
+| **Broker upgrade** | Artemis 2.x to a newer Artemis release | Same broker family; follow upgrade guide and journal compatibility |
+| **Store migration** | Classic KahaDB to Artemis journal | Must export/import or transfer messages over protocol |
+| **Same-family broker replacement** | Classic node A to Classic node B | Can use compatible store migration or wire transfer |
+| **Topology migration** | One broker split into multiple brokers/clusters | Must partition destinations, subscription ownership, and routing |
+| **Client/protocol migration** | OpenWire client to Artemis Core/AMQP | Beyond backlog, APIs, headers, and semantics change |
 
-**Không copy KahaDB journal vào thư mục journal của Artemis.** Hai broker có cách tổ chức store và paging khác nhau; message store không phải định dạng thay thế trực tiếp. KahaDB giữ journal và index riêng, trong khi Artemis có append-only journal và mô hình paging khác. Chuyển store phải qua công cụ export/import tương thích hoặc đọc message từ broker nguồn rồi gửi sang broker đích.
+**Do not copy a KahaDB journal into an Artemis journal directory.** The two brokers organize stores and paging differently; message stores are not drop-in interchangeable formats. KahaDB maintains its own journal and index, whereas Artemis uses an append-only journal and a different paging model. Moving store data requires a compatible export/import utility or reading messages from the source broker and sending them to the target broker.
 
-Cũng không nhầm `artemis upgrade` với migration Classic → Artemis. Lệnh `artemis upgrade` dùng để làm mới cấu hình/script của **một Artemis instance cũ** khi chuyển phiên bản Artemis; nó không chuyển KahaDB của Classic thành Artemis store.
+Similarly, do not confuse `artemis upgrade` with Classic → Artemis migration. `artemis upgrade` refreshes configuration/scripts for **an existing Artemis instance** when moving between Artemis versions; it does not convert Classic KahaDB into an Artemis store.
 
-### 2.1. Hai phương thức chuyển dữ liệu chính
+### 2.1. Two Primary Data Transfer Methods
 
-**Offline store export/import** phù hợp khi nguồn là KahaDB/mKahaDB được công cụ hỗ trợ và có thể dừng broker để chụp store nhất quán. Ưu điểm là chuyển được backlog lớn mà không cần chạy consumer pump lâu. Hạn chế là phụ thuộc store backend, version công cụ, mapping destination và khả năng export các subscription đặc thù.
+**Offline store export/import** fits when the source uses a tool-supported KahaDB/mKahaDB store and the broker can be stopped for a consistent store snapshot. Its strength is moving large backlogs without running a long consumer pump. Its limits are backend support, tool versions, destination mapping, and coverage of specialized subscriptions.
 
-**Online wire transfer** phù hợp khi store nguồn không được hỗ trợ trực tiếp, cần chọn lọc destination hoặc cần chuyển từng luồng. Một consumer đọc nguồn và producer ghi đích; phải thiết kế transaction, retry, idempotency và checkpoint. Phương thức này có thể chạy theo từng queue/subscription, nhưng cần bảo vệ cửa sổ duplicate và bảo toàn thứ tự nếu nghiệp vụ yêu cầu.
+**Online wire transfer** fits when the source store has no direct export tool, destinations must be filtered selectively, or streams move gradually. A consumer reads the source and a producer writes the target; transactions, retries, idempotency, and checkpointing must be designed. This approach can migrate queue by queue or subscription by subscription, but requires handling duplicate windows and preserving order where required by business logic.
 
-Không có lựa chọn chung cho mọi hệ thống. Hãy chọn theo backend, số lượng message, downtime cho phép, khả năng tạo snapshot và semantics của durable subscription.
+No single choice fits every system. Decide based on backend, message volume, allowed downtime, snapshot capability, and durable subscription semantics.
 
-## 3. Lập inventory trước khi đụng tới dữ liệu
+## 3. Build an Inventory Before Touching Data
 
-### 3.1. Inventory theo destination
+### 3.1. Per-Destination Inventory
 
-Tạo danh sách đầy đủ từ management API/JMX/console của broker nguồn, không chỉ từ cấu hình ứng dụng:
+Build the full list from the source broker's management API/JMX/console rather than application configs alone:
 
-| Thuộc tính | Ghi nhận | Vì sao quan trọng |
+| Attribute | What to Record | Why It Matters |
 |---|---|---|
-| Destination name và type | Queue, topic, virtual topic, composite | Xác định routing và mapping đích |
-| Ready/message count | Số message đang chờ | Baseline backlog |
-| Delivering/in-flight count | Đã dispatch, chưa ACK | Phải drain/rollback trước export |
-| Scheduled count | Chờ thời điểm giao | Không được bỏ quên delayed messages |
-| Expired/DLQ count | Retention và replay policy | Thường cần mapping riêng |
-| Durable subscriptions | clientID, subscriptionName, selector | Mỗi subscription có backlog riêng |
-| Message size distribution | p50/p95/max, large message | Dự trù thời gian và storage |
-| Priority, expiry, group | Headers và policy | Có thể ảnh hưởng thứ tự/TTL |
-| Producer/consumer count | Client ID, app version, protocol | Lập kế hoạch quiesce/fence |
+| Destination name and type | Queue, topic, virtual topic, composite | Determines routing and target mapping |
+| Ready/message count | Waiting messages | Baseline backlog |
+| Delivering/in-flight count | Dispatched, not yet ACKed | Must drain/rollback before export |
+| Scheduled count | Awaiting delivery time | Delayed messages must not be missed |
+| Expired/DLQ count | Retention and replay policy | Often needs separate mapping |
+| Durable subscriptions | `clientID`, `subscriptionName`, selector | Each subscription owns a distinct backlog |
+| Message size distribution | p50/p95/max, large messages | Plans transfer time and storage |
+| Priority, expiry, group | Headers and policies | Can affect ordering/TTL |
+| Producer/consumer counts | Client IDs, app versions, protocols | Plans quiesce/fencing |
 
-Với Artemis có thể quan sát các cột `MESSAGE_COUNT`, `DELIVERING_COUNT`, `SCHEDULED_COUNT`, `MESSAGES_ACKED` qua CLI/management. Với Classic, dùng JMX/management console để ghi queue size, dispatched, inflight và durable subscriber details. Tên metric có thể khác giữa các phiên bản; lưu cả raw export và timestamp chụp.
+In Artemis, you can inspect `MESSAGE_COUNT`, `DELIVERING_COUNT`, `SCHEDULED_COUNT`, and `MESSAGES_ACKED` via CLI/management. In Classic, use JMX/management console to capture queue size, dispatched, inflight, and durable subscriber details. Metric names vary across versions; save raw exports and capture timestamps.
 
-### 3.2. Inventory theo từng message stream
+### 3.2. Per-Message-Stream Inventory
 
-Nếu ứng dụng có `eventId`, `aggregateId`, `sequence`, `correlationId`, hãy xác định trường nào là định danh ổn định qua migration. `JMSMessageID` thường do broker/provider tạo; khi gửi lại sang broker đích, ID có thể được sinh mới. Không dùng `JMSMessageID` làm khóa dedup xuyên broker trừ khi hệ thống đã định nghĩa và bảo toàn nó một cách rõ ràng.
+If applications carry `eventId`, `aggregateId`, `sequence`, or `correlationId`, identify which field serves as the stable cross-migration identifier. `JMSMessageID` is typically generated by the broker/provider; when re-sent to the target broker, a new ID may be generated. Never use `JMSMessageID` as a cross-broker deduplication key unless your system explicitly defines and preserves it.
 
-Nên có một khóa nghiệp vụ ổn định như:
+Use a stable business key such as:
 
 ~~~text
 eventId = order-7842:shipment-created:v3
@@ -94,112 +94,113 @@ sequence = 3
 sourceDestination = shipment.events
 ~~~
 
-Dùng `eventId` để reconcile nguồn/đích và deduplicate side effect. `JMSCorrelationID` phục vụ tương quan request/reply, không nhất thiết là unique ID của event.
+Use `eventId` to reconcile source/target and deduplicate side effects. `JMSCorrelationID` correlates request/reply pairs and is not necessarily a unique event ID.
 
-### 3.3. Snapshot có thời điểm và phạm vi rõ ràng
+### 3.3. Snapshots with Clear Timestamps and Scope
 
-Mỗi bản inventory cần ghi:
+Every inventory capture should record:
 
-- Broker name, broker version, store backend, protocol và timezone.
-- Timestamp UTC, trạng thái producer/consumer tại lúc chụp.
-- Queue ready, delivering, scheduled; durable subscription backlog theo từng identity.
-- DLQ/expiry queue và policy redelivery/expiration.
-- Count theo destination và, nếu có, count theo `eventId`/partition.
-- File snapshot/export checksum và người chịu trách nhiệm phê duyệt.
+- Broker name, broker version, store backend, protocol, and timezone.
+- UTC timestamp, producer/consumer status at capture time.
+- Queue ready, delivering, scheduled counts; durable subscription backlogs per identity.
+- DLQ/expiry queues and redelivery/expiration policies.
+- Counts per destination and, if available, per `eventId`/partition.
+- Snapshot/export file checksums and the approver responsible.
 
-Một snapshot chụp khi producer vẫn hoạt động chỉ là **ảnh quan sát tại một thời điểm**, không phải ranh giới cutover. Nếu không freeze traffic, phải có cơ chế watermark/checkpoint hoặc incremental delta để biết message nào phát sinh sau snapshot.
-## 4. Hiểu đúng queue backlog, durable subscription và in-flight delivery
+A snapshot taken while producers are active is merely an **observation at a point in time**, not a cutover boundary. Without freezing traffic, you need watermarks/checkpoints or incremental deltas to track messages produced after the snapshot.
 
-### 4.1. Queue backlog là một luồng chia sẻ
+## 4. Understanding Queue Backlogs, Durable Subscriptions, and In-Flight Deliveries
 
-Với JMS queue, một message thường được giao cho một consumer trong nhóm cạnh tranh. Message ready chưa dispatch có thể được browse hoặc export theo cơ chế của broker. Khi consumer nhận message nhưng chưa ACK, message đang ở trạng thái delivering/in-flight và có thể được giữ trong buffer của client.
+### 4.1. A Queue Backlog Is a Shared Stream
 
-`prefetch` của Classic có thể khiến nhiều message rời trạng thái ready trước khi application xử lý xong. Vì vậy queue `messageCount` có thể giảm trong khi tổng công việc chưa hoàn tất không giảm tương ứng. Phải kiểm tra cả `dispatch/inflight/delivering` và ACK/transaction state.
+For a JMS queue, each message goes to one consumer in a competing group. Ready, undispatched messages can be browsed or exported using broker mechanisms. Once a consumer receives a message without yet ACKing it, the message is in delivering/in-flight state and may sit in client buffers.
 
-### 4.2. Durable topic subscription có backlog riêng cho từng subscriber
+Classic `prefetch` can pull many messages out of the ready state before the application finishes processing them. Thus a queue's `messageCount` can drop even though unfinished work has not decreased proportionally. Always inspect `dispatch/inflight/delivering` and ACK/transaction states too.
 
-Đây là khác biệt cốt lõi so với queue. Với durable topic, mỗi durable subscriber đủ điều kiện nhận **một bản sao logic** của message. Subscription được nhận diện bằng cặp:
+### 4.2. Durable Topic Subscriptions Have Independent Backlogs per Subscriber
+
+This is the fundamental difference from queues. On a durable topic, every eligible durable subscriber receives **its own logical copy** of each message. Subscriptions are identified by the pair:
 
 - `clientID`
 - `subscriptionName` (durable subscriber name)
 
-Classic giữ message persistent cho durable subscriber trong lúc subscriber offline; khi subscriber quay lại, nó tiếp tục nhận các message đã tích lũy. Một topic có ba durable subscriptions có thể giữ ba backlog khác nhau, tùy thời điểm đăng ký, selector, expiration và ACK của từng subscriber.
+Classic retains persistent messages for durable subscribers while offline; when a subscriber reconnects, it resumes consuming accumulated messages. A topic with three durable subscriptions can hold three completely different backlogs depending on registration time, selectors, expiration, and individual ACKs.
 
-Ví dụ:
+Example:
 
-| Subscription | clientID | subscriptionName | Selector | Backlog |
+| Subscription | `clientID` | `subscriptionName` | Selector | Backlog |
 |---|---|---|---|---:|
 | Billing | `billing-v1` | `billing-orders` | `eventType = 'OrderCreated'` | 120 |
-| Search | `search-v2` | `search-orders` | Không selector | 310 |
+| Search | `search-v2` | `search-orders` | No selector | 310 |
 | Audit | `audit-v1` | `audit-all` | `priority >= 4` | 48 |
 
-Không thể lấy 310 message của Search rồi publish lại một lần lên topic đích với hy vọng Billing và Audit tự có backlog đúng. Nếu publish lại vào multicast topic khi cả ba subscription đích đã hoạt động, mỗi message sẽ được nhân bản cho tất cả các subscriber đích; nếu chuyển từng backlog một bằng cách publish lại topic, có thể tạo duplicate hoặc làm sai selector. Phải chuyển **luồng backlog của từng subscription** vào đúng queue đích của subscription đó, hoặc dùng store exporter có mapping đã được xác minh.
+You cannot take Search's 310 messages and republish them once to the target topic hoping Billing and Audit will magically get the right backlogs. Republishing onto a multicast topic with all three target subscriptions active multiplies each message across every active target subscriber; migrating one backlog at a time by publishing to the topic can create duplicates or violate selectors. You must transfer **each individual subscription's backlog stream** into that specific subscription's target queue, or use a store exporter with verified mappings.
 
-Classic không hỗ trợ browse trực tiếp một topic như queue; cần dùng durable subscription/management view hoặc truy cập queue nội bộ của subscription theo cách broker hỗ trợ. Đừng giả định một lệnh queue browser trên tên topic sẽ liệt kê mọi bản sao durable.
+Classic does not support browsing a topic directly the way you browse a queue; use durable subscription/management views or access subscription-backed internal queues via broker-supported mechanisms. Do not assume a queue browser on a topic name lists durable copies.
 
-### 4.3. In-flight delivery không phải một message stream độc lập để copy
+### 4.3. In-Flight Deliveries Are Not Independent Streams You Can Copy
 
-Message đã dispatch nhưng chưa ACK vẫn thuộc trách nhiệm của broker nguồn. Nó có thể:
+A dispatched, unacknowledged message remains the source broker's responsibility. It might be:
 
-- Đang nằm trong prefetch/client buffer, chưa được application gọi xử lý.
-- Đang chạy callback và side effect nghiệp vụ.
-- Đang ở transacted session nhưng chưa commit.
-- Đã xử lý side effect nhưng ACK chưa gửi hoặc commit response bị mất.
-- Đã ACK ở broker nhưng management snapshot chưa phản ánh kịp thời.
+- Sitting in a prefetch/client buffer, not yet handed to application code.
+- Inside a running callback executing business side effects.
+- Inside a transacted session awaiting commit.
+- Already processed with side effects committed, yet ACK was not sent or commit response was lost.
+- Already ACKed on the broker, though the management snapshot hasn't updated yet.
 
-Không thể chuyển một “delivery lock” đang gắn với connection/session của broker nguồn sang broker đích như cùng một lần giao. Khi migration, cần để delivery đó hoàn tất commit, hoặc rollback/đóng session có kiểm soát để broker nguồn đưa message về trạng thái có thể redeliver. Sau đó message mới được export/transfer như backlog thông thường.
+You cannot lift an active "delivery lock" bound to a source broker connection/session and drop it onto the target broker as the same delivery attempt. During migration, either let those deliveries commit or perform a controlled rollback/session close so the source broker returns messages to redeliverable state. Only then should they be exported/transferred like normal backlog.
 
-**Không đếm message đang delivering ở nguồn rồi cộng với ready count ở đích mà không xác định trạng thái ACK.** Đây là nguyên nhân phổ biến của double-count hoặc mất message khi cutover.
+**Never take delivering counts on the source and add them to ready counts on the target without determining ACK status.** This is a common source of double-counting or lost messages at cutover.
 
-## 5. ACK, transaction và cửa sổ in-flight trước cutover
+## 5. ACKs, Transactions, and the In-Flight Window Before Cutover
 
-### 5.1. Xử lý theo acknowledgment mode
+### 5.1. Handling by Acknowledgment Mode
 
-| Mode | Ranh giới ACK | Hành động trước migration |
+| Mode | ACK Boundary | Action Before Migration |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | Với synchronous receive, provider ACK theo lần receive trả về; với listener, ACK theo completion semantics của provider | Dừng producer, chờ callback hoàn tất, sau đó đóng consumer sạch và kiểm tra delivering count |
-| `CLIENT_ACKNOWLEDGE` | `Message.acknowledge()` có thể ACK cộng dồn các message đã nhận trong session | Chỉ ACK sau khi side effect đã commit; với message chưa ACK, dừng consumer và để provider xử lý redelivery theo semantics đã kiểm chứng; không gọi rollback trừ transacted session |
-| `DUPS_OK_ACKNOWLEDGE` | ACK có thể được trì hoãn; duplicate được phép | Tính cả message chưa ACK trong inventory; downstream phải idempotent |
-| `SESSION_TRANSACTED` | `Session.commit()` hoàn tất send/receive transaction; `rollback()` trả deliveries về để redeliver | Commit những công việc đã hoàn tất; rollback batch còn dở trước khi dừng |
+| `AUTO_ACKNOWLEDGE` | On synchronous `receive`, provider ACKs upon return; on listeners, ACKs per provider completion semantics | Stop producers, wait for active callbacks to finish, then cleanly close consumers and check delivering count |
+| `CLIENT_ACKNOWLEDGE` | `Message.acknowledge()` can cumulatively ACK all received messages in the session | ACK only after side effects commit; for unACKed messages, stop consumers and let provider redeliver per verified semantics; never call rollback outside transacted sessions |
+| `DUPS_OK_ACKNOWLEDGE` | ACKs may be delayed; duplicates are allowed | Include unACKed messages in inventory; downstream must be idempotent |
+| `SESSION_TRANSACTED` | `Session.commit()` completes send/receive transactions; `rollback()` returns deliveries for redelivery | Commit completed work; roll back partial batches before stopping |
 
-Nếu ứng dụng sử dụng Spring listener container, transaction có thể do container sở hữu. Không gọi `Session.commit()` từ thread khác hoặc từ migration controller lên session mà listener đang dùng. Dừng listener container theo API framework, đợi callback đang chạy kết thúc, rồi mới đóng connection.
+If the app uses a Spring listener container, the container owns the transaction. Never call `Session.commit()` from another thread or migration controller on a session managed by a listener. Stop the listener container via framework APIs, wait for active callbacks to complete, and then close connections.
 
-### 5.2. Prefetch và client buffer
+### 5.2. Prefetch and Client Buffers
 
-Classic prefetch cao có thể làm queue ready count giảm dù consumer chưa xử lý hết. Artemis Core consumer window cũng có thể buffer message tại client. Khi lập cutover:
+High Classic prefetch can drop ready queue counts even while consumers haven't finished processing. Artemis Core consumer windows can likewise buffer messages client-side. When planning cutover:
 
-1. Ngừng tạo message mới ở producer.
-2. Cho consumer xử lý hết các callback hiện tại trong một khoảng timeout có giới hạn.
-3. Commit transaction đã hoàn tất.
-4. Rollback transaction đang dở; đóng consumer/session theo thứ tự của framework.
-5. Xác nhận `delivering/inflight` trở về 0 hoặc ghi lại chính xác các message còn được broker giữ.
-6. Chỉ export store sau khi broker nguồn dừng sạch nếu công cụ yêu cầu offline access.
+1. Stop producers from generating new messages.
+2. Allow consumers to finish current callbacks within a bounded timeout.
+3. Commit completed transactions.
+4. Roll back incomplete transactions; close consumers/sessions in framework order.
+5. Confirm `delivering/inflight` drops to 0 or document every remaining broker-held message.
+6. Export the store only after cleanly stopping the source broker when tools require offline access.
 
-Không chỉ đặt concurrency về 0 rồi giả định buffer đã rỗng. Phải theo dõi số delivery chưa ACK và kết quả rollback.
+Do not merely set concurrency to 0 and assume client buffers are empty. Track unACKed delivery counts and rollback outcomes.
 
-### 5.3. Cửa sổ commit bất định
+### 5.3. The Uncertain Commit Window
 
-Nếu consumer đã commit DB nhưng broker chưa nhận ACK, broker có thể redeliver. Nếu producer gọi `commit()` nhưng connection rớt đúng lúc response, client không biết broker đã commit hay chưa. Migration không thể suy ra outcome chỉ từ exception của client.
+If a consumer commits its DB update before the broker receives the ACK, the broker may redeliver. If a producer calls `commit()` and the connection drops right as the response returns, the client does not know whether the broker committed. Migration cannot infer commit outcomes from client exceptions alone.
 
-Giữ `eventId` ổn định và có unique constraint/idempotency record ở downstream. Nếu phải retry batch có outcome không chắc chắn, gửi lại cùng `eventId`, không tạo ID mới cho cùng một nghiệp vụ.
+Maintain a stable `eventId` and a downstream unique constraint/idempotency record. When retrying a batch with an uncertain outcome, resend with the same `eventId`; never mint a new ID for the same business event.
 
-## 6. Mapping Classic → Artemis: destination và durable subscription
+## 6. Classic → Artemis Mapping: Destinations and Durable Subscriptions
 
-### 6.1. Queue, topic và address routing
+### 6.1. Queues, Topics, and Address Routing
 
-Artemis dùng address và queue với routing type:
+Artemis uses addresses and queues with routing types:
 
-| Nguồn Classic | Mô hình đích Artemis | Điểm cần kiểm tra |
+| Classic Source | Artemis Target Model | Items to Check |
 |---|---|---|
-| JMS Queue `orders.in` | Address + queue kiểu **ANYCAST** | Tên queue, routing, filters, consumers |
-| JMS Topic `orders.events` | Address kiểu **MULTICAST** | Mỗi subscription có queue riêng |
-| Durable topic subscription | Queue bound vào multicast address | Giữ clientID/name/selector và backlog của đúng subscription |
-| Classic Virtual Topic `VirtualTopic.Orders` | Multicast address + consumer queue | Ánh xạ `Consumer.*` sang FQQN |
-| DLQ/expiry queue | Address/queue riêng | Không nhập nhầm thành live business queue |
+| JMS Queue `orders.in` | Address + **ANYCAST** queue | Queue name, routing, filters, consumers |
+| JMS Topic `orders.events` | **MULTICAST** address | Each subscription has its own queue |
+| Durable topic subscription | Queue bound to multicast address | Preserve `clientID`/name/selector and the right subscription's backlog |
+| Classic Virtual Topic `VirtualTopic.Orders` | Multicast address + consumer queues | Map `Consumer.*` to FQQN |
+| DLQ/expiry queue | Dedicated addresses/queues | Never mix into live business queues |
 
-Trong Artemis, topic publish-subscribe được thực hiện bằng multicast address; mỗi subscription có queue riêng. Queue point-to-point thường dùng anycast. Vì vậy việc đổi tên destination không chỉ là đổi string; phải tạo đúng routing type và queue bindings.
+In Artemis, topic pub/sub uses a multicast address where each subscription gets its own queue. Point-to-point queues typically use anycast. Thus renaming destinations is not just swapping strings; you must create the right routing types and queue bindings.
 
-Ví dụ fragment cấu hình queue và topic address ở target Artemis:
+Example configuration fragment for target Artemis queue and topic addresses:
 
 ~~~xml
 <addresses>
@@ -214,78 +215,79 @@ Ví dụ fragment cấu hình queue và topic address ở target Artemis:
 </addresses>
 ~~~
 
-Đây là mảnh cấu hình trong phần `<addresses>` hiện có. Queue durable cho topic sẽ được tạo/đăng ký theo subscriber identity và policy của broker; không tự đặt tên queue nội bộ khi chưa đối chiếu management metadata.
+This fragment belongs inside your existing `<addresses>` section. Durable topic queues are created/registered by subscriber identity and broker policy; do not invent internal queue names manually without checking management metadata.
 
-### 6.2. Durable subscription: bảo toàn identity và selector
+### 6.2. Durable Subscriptions: Preserving Identity and Selectors
 
-Với mỗi durable subscription, lưu nguyên văn:
+For each durable subscription, record verbatim:
 
-- Topic name và `clientID`.
+- Topic name and `clientID`.
 - Durable subscription name.
-- Selector chính xác (kể cả khoảng trắng/kiểu dữ liệu nếu tooling lưu).
-- `noLocal` nếu ứng dụng sử dụng.
-- Durable/shared subscription type và protocol/client API.
-- Queue nội bộ tương ứng trên broker nguồn và queue đích trên Artemis.
-- Số message ready, delivering và scheduled của subscription.
-- Expiry/redelivery/DLQ policy tương ứng.
+- Exact selector (including whitespace/data types if tooling stores them).
+- `noLocal` if used by the application.
+- Durable/shared subscription type and protocol/client API.
+- Corresponding internal queue on the source broker and target queue on Artemis.
+- Ready, delivering, and scheduled counts for the subscription.
+- Corresponding expiry/redelivery/DLQ policies.
 
-Một durable subscription đang được target consumer sử dụng có thể khóa subscription identity hoặc khiến message bị tiêu thụ trước khi reconcile. Trong giai đoạn import, nên tạo destination/subscription đích nhưng **chưa mở business consumers** cho đến khi dữ liệu được kiểm tra xong.
+An active target consumer holding a durable subscription can lock the subscription identity or consume messages before reconciliation finishes. During import, provision target destinations/subscriptions while **keeping business consumers stopped** until data verification succeeds.
 
-Đừng xóa durable subscription cũ để “dọn broker” trước khi xác nhận backlog đã được chuyển và subscriber đích đã hoạt động. Unsubscribe thường xóa queue/backlog của subscription đó.
+Never delete old durable subscriptions to "clean up the broker" before confirming backlog transfer and target subscriber operation. Unsubscribing usually destroys the subscription's queue and backlog.
 
-### 6.3. Virtual topics và FQQN
+### 6.3. Virtual Topics and FQQNs
 
-Classic Virtual Topics thường dùng topic như `VirtualTopic.Orders` và consumer queue như `Consumer.A.VirtualTopic.Orders`. Artemis có thể map consumer destination thành Fully Qualified Queue Name (FQQN):
+Classic Virtual Topics typically use a topic like `VirtualTopic.Orders` and consumer queues like `Consumer.A.VirtualTopic.Orders`. Artemis can map consumer destinations to a Fully Qualified Queue Name (FQQN):
 
 ~~~xml
-<!-- Mảnh acceptor trong ARTEMIS_INSTANCE/etc/broker.xml -->
+<!-- Acceptor fragment in ARTEMIS_INSTANCE/etc/broker.xml -->
 <acceptor name="openwire">
     tcp://0.0.0.0:61616?protocols=OPENWIRE;virtualTopicConsumerWildcards=Consumer.*.%3E%3B2
 </acceptor>
 ~~~
 
-Mapping trên chuyển `Consumer.A.VirtualTopic.Orders` thành FQQN:
+This mapping translates `Consumer.A.VirtualTopic.Orders` into the FQQN:
 
 ~~~text
 VirtualTopic.Orders::Consumer.A.VirtualTopic.Orders
 ~~~
 
-Đây là ví dụ theo convention mặc định `Consumer.*.`; nếu hệ thống dùng prefix/suffix hoặc wildcard khác, phải điều chỉnh mapping và test bằng đúng tên queue hiện tại. Với selector của virtual-topic consumer, kiểm tra `selectorAware` và queue filter trên Artemis. Không áp dụng mapping virtual topic cho mọi durable topic subscription tiêu chuẩn; hai mô hình có cách định danh và queue khác nhau.
+This example follows the default `Consumer.*.` convention; if your system uses custom prefixes/suffixes or wildcards, adjust the mapping and test with exact queue names. For virtual-topic consumer selectors, check `selectorAware` and Artemis queue filters. Do not apply virtual topic mappings to standard durable topic subscriptions; the two models use different identities and queues.
 
-### 6.4. Các thuộc tính message cần bảo toàn hoặc ánh xạ
+### 6.4. Message Attributes to Preserve or Map
 
-| Thuộc tính | Xử lý |
+| Attribute | Handling |
 |---|---|
-| Body/type | Bảo toàn bytes/text/map; kiểm thử `ObjectMessage` và custom serialization riêng |
-| Application properties | Copy các property được hỗ trợ, giữ kiểu dữ liệu |
-| `JMSCorrelationID` | Bảo toàn nếu dùng request/reply hoặc trace |
-| `JMSReplyTo` | Ánh xạ sang destination đích, không copy mù tên nguồn |
-| `JMSType` | Bảo toàn khi ứng dụng dùng |
-| `JMSPriority` | Giữ hoặc chuẩn hóa theo policy đích |
-| `JMSExpiration` | Tính TTL còn lại; không hồi sinh message đã hết hạn |
-| `JMSDeliveryMode` | Quyết định policy persistence khi chuyển; ghi lại mode nguồn nếu target gửi persistent để bảo vệ transfer |
-| `JMSMessageID` | Thường được broker đích sinh lại; dùng `eventId` ổn định để đối chiếu |
-| `JMSRedelivered` / delivery count | Không thể xem như trạng thái delivery gốc sau khi tạo message mới; lưu số lần nguồn vào audit property nếu cần |
-| `JMSXGroupID` / sequence | Bảo toàn nếu dùng message grouping/ordering |
+| Body/type | Preserve bytes/text/map; test `ObjectMessage` and custom serialization separately |
+| Application properties | Copy supported properties, preserving data types |
+| `JMSCorrelationID` | Preserve when used for request/reply or tracing |
+| `JMSReplyTo` | Map to target destination; never blindly copy source destination object |
+| `JMSType` | Preserve when used by applications |
+| `JMSPriority` | Preserve or normalize per target policy |
+| `JMSExpiration` | Compute remaining TTL; never resurrect already-expired messages |
+| `JMSDeliveryMode` | Follow persistence transfer policy; log source mode if forcing persistent during transfer |
+| `JMSMessageID` | Typically regenerated by target broker; reconcile via stable `eventId` |
+| `JMSRedelivered` / delivery count | Cannot represent original delivery state on a fresh message; store source count in an audit property if needed |
+| `JMSXGroupID` / sequence | Preserve when message grouping/ordering is used |
 
-Không copy toàn bộ header/property provider-specific mà không kiểm tra. Một số property là read-only hoặc do broker đích quản lý. Với `ObjectMessage`, cần cùng class/serialVersionUID và policy deserialization an toàn; cân nhắc chuyển sang schema-based payload trước migration.
-## 7. Chọn export/import hay wire transfer
+Do not copy all provider-specific headers/properties without inspection. Some properties are read-only or managed by the target broker. For `ObjectMessage`, verify identical classes/`serialVersionUID` and safe deserialization policies; consider migrating to schema-based payloads before migration.
 
-### 7.1. Classic KahaDB/mKahaDB sang Artemis
+## 7. Choosing Export/Import vs. Wire Transfer
 
-Với Classic dùng KahaDB hoặc mKahaDB, dự án Apache ActiveMQ CLI Tools cung cấp công cụ export message store sang định dạng XML exchange mà Artemis có thể import. Công cụ có bộ lọc chọn destination; từ phiên bản 0.2.0 có hỗ trợ mapping virtual-topic consumer queues. Hãy đối chiếu phiên bản tool với store backend và convention virtual topic đang chạy.
+### 7.1. Classic KahaDB/mKahaDB to Artemis
 
-Quy trình offline tổng quát:
+For Classic on KahaDB or mKahaDB, Apache ActiveMQ CLI Tools provides a utility to export the message store to the XML exchange format that Artemis can import. The tool supports destination filters and, from version 0.2.0 onward, virtual-topic consumer queue mapping. Match your tool version to your store backend and virtual topic conventions.
 
-1. Freeze producer và xử lý consumer/in-flight theo mục 5.
-2. Dừng Classic broker sạch; sao lưu nguyên trạng data directory trước khi export.
-3. Chạy KahaDB exporter trên **bản store đã dừng**, chọn đúng queue/subscription cần chuyển.
-4. Lưu XML export, checksum, log và manifest destination mapping.
-5. Chuẩn bị Artemis target với address/queue, routing type, security và policy đã tạo sẵn.
-6. Khởi động Artemis; import XML vào broker đang chạy bằng CLI data import.
-7. Reconcile số lượng và message IDs trước khi cho consumer target hoạt động.
+General offline workflow:
 
-Ví dụ import file XML vào Artemis:
+1. Freeze producers and resolve consumers/in-flight deliveries per section 5.
+2. Cleanly stop the Classic broker; take an intact backup of the data directory before exporting.
+3. Run the KahaDB exporter against **the stopped store copy**, selecting exact queues/subscriptions.
+4. Save the XML export, checksums, logs, and destination mapping manifest.
+5. Prepare target Artemis with pre-created addresses/queues, routing types, security, and policies.
+6. Start Artemis; import XML into the running broker via CLI data import.
+7. Reconcile counts and message IDs before enabling target consumers.
+
+Example importing an XML file into Artemis:
 
 ~~~bash
 cd /opt/artemis-instance
@@ -297,52 +299,52 @@ cd /opt/artemis-instance
   --verbose
 ~~~
 
-CLI sẽ yêu cầu password nếu không truyền qua tham số. Trong production, ưu tiên cơ chế prompt/secret injection của môi trường, không ghi password rõ vào shell history hoặc script. `artemis data imp` import message data XML vào **broker đích đang chạy**. Tùy chọn `--transaction` gom toàn bộ import vào một transaction commit cuối; chỉ dùng sau khi đã thử với kích thước store tương tự vì một transaction rất lớn có thể tăng thời gian commit và tài nguyên cần thiết.
+The CLI prompts for a password if omitted from arguments. In production, prefer interactive prompts or environment secret injection; never write plaintext passwords into shell history or scripts. `artemis data imp` imports message data XML into a **running target broker**. `--transaction` wraps the entire import into a single final commit; use it only after testing on a comparable store size because huge transactions increase commit latency and resource usage.
 
-Công cụ `artemis data exp` là công cụ export message data từ **Artemis store** ra XML exchange; nó không tự đọc KahaDB. Với backend Classic không được exporter hỗ trợ hoặc cần xử lý selector/subscription đặc thù, dùng wire transfer có kiểm soát hoặc công cụ migration được xác minh riêng.
+`artemis data exp` exports message data from an **Artemis store** into exchange XML; it cannot read KahaDB natively. For Classic backends unsupported by the exporter or requiring custom selector/subscription handling, use a controlled wire transfer or a separately verified migration tool.
 
-### 7.2. Kiểm tra exporter có thực sự bao phủ durable subscriptions
+### 7.2. Verify Whether the Exporter Actually Covers Durable Subscriptions
 
-Đừng mặc định rằng “export all queues” có nghĩa là mọi durable topic subscription đã được xuất. Hãy xác minh manifest và output cho từng subscription:
+Do not assume "export all queues" automatically exported every durable topic subscription. Verify the manifest and output for each subscription:
 
-- Subscription có được biểu diễn như một queue trong export không?
-- Selector và mapping destination có được giữ không?
-- Queue đó là backlog riêng của subscriber nào?
-- Message có selector không match bị loại đúng như kỳ vọng không?
-- Virtual topic consumer queue có giữ đúng tên/prefix không?
-- Standard durable subscription có được exporter phiên bản đang dùng hỗ trợ hay cần xử lý riêng?
+- Is the subscription represented as a queue in the export?
+- Are selectors and destination mappings preserved?
+- Which subscriber owns that backlog queue?
+- Were non-matching messages filtered out as expected?
+- Did virtual topic consumer queues keep their exact names/prefixes?
+- Are standard durable subscriptions supported by your exporter version, or do they require dedicated handling?
 
-Tài liệu Artemis nêu rõ KahaDB exporter có hỗ trợ mapping **virtual topic consumer queue**. Đây không phải cam kết rằng mọi kiểu durable subscriber, shared subscription, custom destination hay plugin đều tự động được ánh xạ chính xác. Với loại không được xác minh, lập một luồng wire transfer riêng cho subscription đó.
+Artemis documentation notes KahaDB exporter support for mapping **virtual topic consumer queues**. That is not a guarantee that every durable subscriber type, shared subscription, custom destination, or plugin maps automatically. For unverified subscription types, run a dedicated wire transfer stream.
 
-### 7.3. Wire transfer: quy tắc commit để tránh mất message
+### 7.3. Wire Transfer: Commit Ordering to Prevent Message Loss
 
-Một pump chuyển queue có thể dùng hai transacted sessions: source nhận message trong transaction, target gửi message trong transaction. Thứ tự an toàn hơn cho at-least-once là:
+A queue-transfer pump can use two transacted sessions: source receives in a transaction, target sends in a transaction. The safer order for at-least-once delivery is:
 
-1. Receive từ source transaction.
-2. Send các bản sao sang target transaction.
-3. `targetSession.commit()` để target xác nhận lô.
-4. Chỉ sau đó `sourceSession.commit()` để ACK source.
+1. Receive from the source transaction.
+2. Send copies into the target transaction.
+3. Call `targetSession.commit()` so the target durably confirms the batch.
+4. Only then call `sourceSession.commit()` to ACK the source.
 
-Nếu target commit thành công nhưng source commit thất bại hoặc response bị mất, source có thể redeliver và target có duplicate. Nếu ACK source trước rồi target send/commit thất bại, message có thể mất. Vì vậy không đảo thứ tự commit chỉ để tránh duplicate; hãy giữ `eventId` ổn định và deduplicate tại consumer/target theo contract nghiệp vụ.
+If the target commit succeeds but the source commit fails or its response is lost, the source may redeliver and the target receives a duplicate. If you ACK source first and target send/commit fails, messages are lost. Never reverse commit order just to avoid duplicates; maintain a stable `eventId` and deduplicate on the consumer/target per business contract.
 
-Không có bảo đảm exactly-once xuyên hai broker chỉ vì cả hai session đều transacted. Muốn có atomic transaction qua hai resource managers cần XA/transaction manager và hỗ trợ tương ứng của cả hai provider; ngay cả khi dùng XA, phải kiểm thử recovery log và in-doubt transactions. Với phần lớn migration, at-least-once + idempotency là mô hình dễ kiểm soát hơn.
+Having two transacted JMS sessions does not provide cross-broker exactly-once guarantees. Atomic two-resource commits require XA/a transaction manager and support from both providers; even with XA, you must test recovery logs and in-doubt transactions. For most migrations, at-least-once + idempotency is far easier to control.
 
-## 8. Ví dụ Java/JMS: chuyển một queue theo lô
+## 8. Java/JMS Example: Migrating a Queue in Batches
 
-Artemis hỗ trợ OpenWire để ActiveMQ Classic JMS client có thể kết nối trực tiếp tới Artemis. Vì vậy một ví dụ dùng `javax.jms` và Classic client có thể nhận từ Classic nguồn rồi gửi tới Artemis target qua OpenWire, miễn là acceptor/protocol và client version đã được kiểm tra. Ví dụ dưới đây chỉ chuyển **một queue**, không thay thế quy trình riêng cho durable topic subscription.
+Artemis supports OpenWire so ActiveMQ Classic JMS clients can connect directly to Artemis. Thus an example using `javax.jms` and the Classic client can consume from source Classic and send to target Artemis over OpenWire, provided acceptors/protocols and client versions are verified. The snippet below migrates **a single queue** and does not replace dedicated handling for durable topic subscriptions.
 
-Acceptor OpenWire mặc định của Artemis thường lắng nghe cổng 61616; nếu target đã giới hạn protocols, xác nhận có `OPENWIRE`:
+Artemis's default OpenWire acceptor typically listens on port 61616; if the target restricts protocols, confirm `OPENWIRE` is enabled:
 
 ~~~xml
-<!-- Mảnh acceptor trong ARTEMIS_INSTANCE/etc/broker.xml -->
+<!-- Acceptor fragment in ARTEMIS_INSTANCE/etc/broker.xml -->
 <acceptor name="openwire">
     tcp://0.0.0.0:61616?protocols=OPENWIRE
 </acceptor>
 ~~~
 
-### 8.1. Cấu hình kết nối và transaction
+### 8.1. Connection and Transaction Setup
 
-Ví dụ Maven dùng ActiveMQ Classic client hỗ trợ JMS `javax.jms`:
+Maven example using the ActiveMQ Classic client supporting `javax.jms`:
 
 ~~~xml
 <dependency>
@@ -352,7 +354,7 @@ Ví dụ Maven dùng ActiveMQ Classic client hỗ trợ JMS `javax.jms`:
 </dependency>
 ~~~
 
-Chọn client version tương thích với JDK và broker thực tế. Dùng biến môi trường/secret store cho URL và credentials; không hardcode mật khẩu.
+Choose a client version compatible with your actual JDK and brokers. Supply URLs and credentials via environment variables/secret stores; never hardcode passwords.
 
 ~~~java
 import javax.jms.*;
@@ -386,13 +388,13 @@ MessageConsumer consumer = sourceSession.createConsumer(sourceQueue);
 MessageProducer producer = targetSession.createProducer(targetQueue);
 ~~~
 
-Target queue/address phải được tạo đúng kiểu **ANYCAST** trước khi chạy pump. Nếu dùng Artemis auto-create, vẫn phải xác nhận routing type và security policy thực tế; không để một lỗi chính tả vô tình tạo address khác.
+The target queue/address must be pre-created with **ANYCAST** routing before running the pump. Even if using Artemis auto-create, verify actual routing types and security policies; do not let a typo silently spin up a stray address.
 
-### 8.2. Copy body và application properties
+### 8.2. Copying Body and Application Properties
 
-Mỗi provider có thể có header riêng. Không thể đặt lại một số header do broker quản lý như `JMSMessageID`, `JMSDestination`, `JMSRedelivered` hoặc delivery count. Tạo message mới theo body type đã hỗ trợ, copy application properties được phép, rồi để target sinh ID mới.
+Each provider can have proprietary headers. Broker-managed headers such as `JMSMessageID`, `JMSDestination`, `JMSRedelivered`, or delivery counts cannot simply be forced onto a new send. Create a new message for supported body types, copy allowlisted application properties, and let the target mint a new ID.
 
-Ví dụ helper chỉ chấp nhận `TextMessage` và `BytesMessage`; loại khác dừng pump để không âm thầm làm hỏng payload:
+Helper example accepting only `TextMessage` and `BytesMessage`, halting the pump on other types instead of silently corrupting payloads:
 
 ~~~java
 static Message copyBody(Message source, Session target)
@@ -429,7 +431,7 @@ static void copyProperties(Message source, Message target)
     while (names.hasMoreElements()) {
         String name = (String) names.nextElement();
 
-        // Delivery metadata thuộc broker đích phải được tạo lại.
+        // Target-broker delivery metadata must be generated fresh.
         if ("JMSXDeliveryCount".equals(name)
                 || "JMSXUserID".equals(name)) {
             continue;
@@ -453,11 +455,11 @@ static void copyProperties(Message source, Message target)
 }
 ~~~
 
-Nếu hệ thống dùng `JMSXGroupID`/`JMSXGroupSeq`, `JMSReplyTo`, MapMessage, ObjectMessage hoặc custom headers, bổ sung mapping cụ thể và test bằng consumer thật. `JMSReplyTo` cần map sang queue/topic đích, không copy destination object từ broker nguồn. Với `ObjectMessage`, kiểm tra classpath, serialization compatibility và deserialization allowlist.
+If your system uses `JMSXGroupID`/`JMSXGroupSeq`, `JMSReplyTo`, `MapMessage`, `ObjectMessage`, or custom headers, add explicit mapping and test with real consumers. `JMSReplyTo` must be mapped to the target queue/topic rather than copying the source destination object directly. For `ObjectMessage`, verify classpath, serialization compatibility, and deserialization allowlists.
 
-### 8.3. Chuyển theo batch và bảo toàn TTL
+### 8.3. Batch Transfer and TTL Preservation
 
-Đoạn vòng lặp sau minh họa thứ tự commit target trước source. `eventId` phải là property ổn định do ứng dụng sinh. Lưu `migrationSourceMessageId` để audit; nó không thay thế eventId.
+The loop below illustrates committing target before source. `eventId` must be a stable application-generated property. Save `migrationSourceMessageId` for audit trails; it does not replace `eventId`.
 
 ~~~java
 int batchSize = 100;
@@ -499,8 +501,8 @@ while (true) {
         copy.setIntProperty("migrationSourceDeliveryMode",
             source.getJMSDeliveryMode());
 
-        // Persistent trong lúc chuyển để bảo vệ dữ liệu target.
-        // Ghi lại mode nguồn ở property để audit/đối chiếu.
+        // Persistent during transfer to protect target data.
+        // Record source mode in a property for audit/reconciliation.
         producer.send(copy, DeliveryMode.PERSISTENT,
             source.getJMSPriority(), ttl);
 
@@ -511,8 +513,8 @@ while (true) {
         break;
     }
 
-    targetSession.commit();  // Target phải commit trước.
-    sourceSession.commit();  // Sau đó mới ACK nguồn.
+    targetSession.commit();  // Target must commit first.
+    sourceSession.commit();  // Only then ACK source.
     migrated += inBatch;
 
     System.out.printf("Committed batch=%d total=%d%n",
@@ -520,25 +522,26 @@ while (true) {
 }
 ~~~
 
-Nếu TTL đã hết trong lúc migration, ví dụ dừng và đưa message vào quy trình expiry/reconciliation đã phê duyệt; không tự gia hạn bằng cách gửi TTL mới. Nếu target luôn gửi persistent để bảo vệ quá trình chuyển, property `migrationSourceDeliveryMode` giữ lại mode gốc cho audit. Quyết định có tiếp tục giữ persistent sau cutover phải theo delivery contract của ứng dụng.
+If TTL has already expired during migration, stop and route the message into an approved expiry/reconciliation workflow rather than reviving it with a fresh TTL. Even if the target sends persistently during migration to safeguard transit, `migrationSourceDeliveryMode` retains the original mode for audit. Whether to remain persistent post-cutover follows the application's delivery contract.
 
-Trong code production cần đóng consumer/session/connection trong `finally`, ghi checkpoint cho từng batch, lưu tập eventId đã target commit, xử lý `JMSException` bằng rollback có kiểm soát và dừng khi outcome commit không rõ. Không ghi log toàn bộ payload nhạy cảm.
+Production code must close consumer/session/connection in `finally`, persist per-batch checkpoints, record target-committed `eventId` sets, handle `JMSException` via controlled rollback, and halt on unknown commit outcomes. Never log full sensitive payloads.
 
-### 8.4. Cửa sổ duplicate của pump
+### 8.4. Pump Duplicate Window
 
-Giả sử `targetSession.commit()` trả thành công, nhưng process chết trước `sourceSession.commit()`. Khi restart, source redeliver batch; target nhận thêm bản sao. Đây là expected at-least-once behavior, không phải lỗi ngẫu nhiên của broker.
+Suppose `targetSession.commit()` succeeds, yet the process crashes before `sourceSession.commit()`. Upon restart, the source redelivers the batch and the target receives a duplicate copy. This is expected at-least-once behavior, not a random broker bug.
 
-Cách xử lý:
+How to handle it:
 
-- Target/consumer ghi unique `eventId` hoặc `(consumerName,eventId)` trong cùng transaction với side effect.
-- Checkpoint batch chỉ được đánh dấu complete sau khi target commit và source commit đã xác nhận.
-- Nếu source commit outcome không rõ, đối chiếu eventId giữa hai broker rồi quyết định replay/skip.
-- Nếu cần giữ order theo `aggregateId`, chỉ chạy một pump trên partition đó hoặc giữ grouping/sequence và kiểm tra sequence ở consumer đích.
+- Target/consumers record unique `eventId` or `(consumerName, eventId)` in the same transaction as business side effects.
+- Batch checkpoints are marked complete only after both target commit and source commit are confirmed.
+- If a source commit outcome is unknown, reconcile `eventId` sets across both brokers before deciding to replay or skip.
+- If ordering by `aggregateId` is required, run a single pump per partition or preserve grouping/sequence checks on target consumers.
 
-Không tăng số pump đồng thời trên cùng queue khi yêu cầu FIFO chưa được chứng minh; nhiều worker có thể làm đảo thứ tự commit dù message được receive theo thứ tự.
-### 8.5. Rollback khi batch lỗi
+Do not scale up parallel pumps on the same queue unless FIFO is confirmed unnecessary; concurrent workers can invert commit order even when messages are received in order.
 
-Đặt vòng lặp pump trong `try/catch` của method điều phối. Khi receive/send thất bại trước khi target commit được xác nhận, rollback cả hai session để source trả delivery về và target bỏ lô chưa commit:
+### 8.5. Batch Failure Rollback
+
+Wrap the pump loop in the orchestrating method's `try/catch`. When receive/send fails before target commit is confirmed, roll back both sessions so the source returns deliveries and the target discards the uncommitted batch:
 
 ~~~java
 catch (JMSException failure) {
@@ -558,56 +561,57 @@ catch (JMSException failure) {
 }
 ~~~
 
-Nếu lỗi xảy ra **sau khi target commit đã thành công** nhưng trước khi source commit được xác nhận, rollback source sẽ làm message có thể redeliver; rollback target không thể đảo một transaction đã commit. Khi restart, pump có thể gửi lại message đã có ở target. Reconcile bằng `eventId` và idempotency record trước khi tiếp tục. Nếu kết quả `targetSession.commit()` không rõ vì connection bị mất đúng lúc trả response, coi batch là **in-doubt**, giữ checkpoint ở trạng thái cần đối chiếu; không đánh dấu thất bại rồi tự tạo eventId mới.
-## 9. Runbook cutover có điểm dừng kiểm soát
+If an error occurs **after target commit succeeded** but before source commit is confirmed, rolling back the source makes messages redeliverable while target rollback cannot undo an already-committed transaction. On restart, the pump may re-send messages already present on the target. Reconcile via `eventId` and idempotency records before resuming. If `targetSession.commit()` outcome is unknown due to connection loss during the response, mark the batch **in-doubt** and hold the checkpoint for reconciliation; never mark it failed and mint new `eventId`s.
 
-Một cutover an toàn phải có **một nguồn có thẩm quyền tại mỗi thời điểm**. Đừng để producer gửi đồng thời vào cả hai broker rồi hy vọng backlog tự hội tụ; nếu cần dual-write, phải thiết kế transactional outbox và reconciliation như một kiến trúc riêng.
+## 9. Controlled-Stop Cutover Runbook
 
-### 9.1. Chuẩn bị target trước ngày chuyển
+A safe cutover has **a single authoritative writer at any moment**. Never let producers write simultaneously to both brokers hoping backlogs converge; if dual-write is unavoidable, design a transactional outbox and reconciliation architecture explicitly.
 
-- Tạo addresses/queues theo mapping, đúng ANYCAST/MULTICAST và tên destination.
-- Tạo durable subscriptions/virtual-topic queues, giữ đúng selector, client identity và queue filters.
-- Port security roles, user, TLS/acceptor, quotas, DLQ, expiry, redelivery, paging, max delivery attempts và message expiry.
-- Cấu hình consumer chưa chạy business handler hoặc khóa quyền consume cho tới khi import/reconciliation hoàn tất.
-- Kiểm tra target có đủ dung lượng cho backlog, large messages, scheduled messages và DLQ retention.
-- Chạy rehearsal với snapshot copy có kích thước gần production; đo thời gian export, import, validation và rollback.
-- Chuẩn bị endpoint switch, DNS/config/secret, firewall/ACL và cơ chế fence broker nguồn.
+### 9.1. Preparing the Target Before Cutover Day
 
-### 9.2. Trình tự cutover theo thời gian
+- Create addresses/queues per mapping with exact `ANYCAST`/`MULTICAST` types and destination names.
+- Create durable subscriptions/virtual-topic queues preserving selectors, client identities, and queue filters.
+- Port security roles, users, TLS/acceptors, quotas, DLQ, expiry, redelivery, paging, max delivery attempts, and message expiry.
+- Keep target consumers paused or revoke consume permissions until import/reconciliation completes.
+- Verify target storage capacity for backlogs, large messages, scheduled messages, and DLQ retention.
+- Rehearse on a production-sized snapshot copy; measure export, import, validation, and rollback durations.
+- Prepare endpoint switches, DNS/config/secrets, firewall/ACLs, and source-fencing mechanisms.
 
-| Bước | Hành động | Điều kiện để sang bước kế |
+### 9.2. Chronological Cutover Sequence
+
+| Step | Action | Gate to Proceed |
 |---|---|---|
-| 1. Freeze ingress | Dừng producer, scheduler, retry job và service có thể publish | Producer count bằng 0; xác nhận không còn outbox drain |
-| 2. Drain consumers | Cho consumer xử lý callback đang chạy; commit các transaction thành công | Không còn business work đang xử lý |
-| 3. Resolve in-flight | Rollback batch dở, đóng sessions/connections sạch | Delivering/inflight = 0 hoặc đã ghi rõ ngoại lệ |
-| 4. Stop source | Dừng broker nguồn sạch nếu export offline | Process đã dừng; store snapshot nhất quán |
-| 5. Export/transfer | Chạy store exporter hoặc wire pump theo manifest | Export log/checksum hoàn tất; số lượng source khớp manifest |
-| 6. Import target | Import vào broker đích; chưa mở business consumers | Import exit code thành công, target queue/subscription tồn tại |
-| 7. Reconcile | Đối chiếu counts, IDs, headers, TTL, ordering, DLQ | Không còn chênh lệch không giải thích |
-| 8. Fence source | Chặn client reconnect, disable acceptor/credentials hoặc isolate network | Không thể có producer/consumer ghi/đọc nhầm broker cũ |
-| 9. Switch endpoint | Chuyển producer và consumer sang target | Health check, auth, send/receive smoke test PASS |
-| 10. Resume | Mở producers trước/consumer theo runbook đã định | Backlog drain đúng, không phát sinh duplicate/loss bất thường |
+| 1. Freeze ingress | Stop producers, schedulers, retry jobs, and publishing services | Producer count is 0; no outbox drain remaining |
+| 2. Drain consumers | Let consumers finish active callbacks; commit succeeded transactions | No active business work in progress |
+| 3. Resolve in-flight | Roll back partial batches, cleanly close sessions/connections | Delivering/inflight = 0 or exceptions explicitly logged |
+| 4. Stop source | Cleanly stop source broker if exporting offline | Process stopped; store snapshot consistent |
+| 5. Export/transfer | Run store exporter or wire pump per manifest | Export logs/checksums complete; source counts match manifest |
+| 6. Import target | Import to target broker; keep business consumers stopped | Import exits cleanly; target queues/subscriptions exist |
+| 7. Reconcile | Compare counts, IDs, headers, TTL, ordering, DLQ | Zero unexplained discrepancies |
+| 8. Fence source | Block client reconnects, disable acceptors/credentials, or isolate network | No producer/consumer can mistakenly read/write old broker |
+| 9. Switch endpoints | Point producers and consumers to target | Health checks, auth, send/receive smoke tests PASS |
+| 10. Resume | Start producers/consumers per runbook | Backlog drains cleanly; no abnormal duplicates/loss |
 
-Một số hệ thống có thể bật consumers đích trước producers để drain backlog cũ, sau đó mới mở ingress; hệ thống khác cần bật producers trước để test routing. Chọn thứ tự theo dependency, nhưng giữ nguyên nguyên tắc **không có hai broker cùng xử lý một logical subscription**.
+Some systems start target consumers before producers to drain legacy backlogs before opening ingress; others start producers first to verify routing. Choose order by dependency, keeping the invariant that **two brokers never process the same logical subscription simultaneously**.
 
-### 9.3. Watermark khi không thể dừng producer lâu
+### 9.3. Watermarks When Producers Cannot Pause Long
 
-Nếu downtime ngắn hơn thời gian export/import, có thể dùng hai pha:
+If allowable downtime is shorter than export/import duration, use a two-phase approach:
 
-1. Chụp/export backlog ban đầu tại watermark W0.
-2. Chuyển producers sang cơ chế ghi outbox/checkpoint hoặc bridge có thể xác định chính xác message mới sau W0.
-3. Chuyển backlog snapshot sang target.
-4. Chuyển delta sau W0 theo sequence/eventId, bảo đảm không có khoảng trống và có dedup.
-5. Dừng ingress ngắn, chốt watermark cuối W1, chuyển phần delta còn lại.
-6. Reconcile source/target tới W1 rồi mới mở hoàn toàn.
+1. Capture/export the initial backlog at watermark `W0`.
+2. Switch producers to an outbox/checkpoint mechanism or bridge that precisely identifies messages after `W0`.
+3. Transfer the snapshot backlog to the target.
+4. Transfer the post-`W0` delta by sequence/`eventId`, ensuring zero gaps and proper deduplication.
+5. Briefly pause ingress, lock final watermark `W1`, and transfer the remaining delta.
+6. Reconcile source/target up to `W1` before fully opening traffic.
 
-Chỉ dùng phương án này khi có **watermark có thể kiểm chứng** (sequence/offset/outbox ID) và cơ chế chống dual processing. Timestamp message không phải watermark an toàn nếu clock lệch, message đến trễ hoặc producer retry sau thời điểm snapshot.
+Only use this method when you have a **verifiable watermark** (sequence/offset/outbox ID) and dual-processing protection. Message timestamps are not safe watermarks under clock skew, delayed arrivals, or producer retries after snapshot time.
 
-## 10. Chuyển durable subscription đúng cách
+## 10. Migrating Durable Subscriptions Properly
 
-### 10.1. Một subscription là một luồng dữ liệu độc lập
+### 10.1. Each Subscription Is an Independent Data Stream
 
-Tạo manifest riêng cho từng durable subscription:
+Create an individual manifest per durable subscription:
 
 ~~~yaml
 topic: orders.events
@@ -623,69 +627,68 @@ deliveringCount: 0
 scheduledCount: 0
 ~~~
 
-Các placeholder trong manifest phải được thay bằng queue/subscription thật do management API của broker trả về. Không đoán tên internal queue của Classic hoặc Artemis dựa trên một subscription khác.
+Replace placeholders in the manifest with real queue/subscription names returned by the broker management API. Never guess internal queue names on Classic or Artemis based on another subscription.
 
-### 10.2. Dừng và chuyển từng subscription
+### 10.2. Stopping and Migrating Each Subscription
 
-1. Ghi `clientID`, subscription name, selector, topic, durable/shared type và queue nội bộ.
-2. Ngừng subscriber ứng dụng trên source; chờ callback hoàn tất.
-3. Commit transaction đã xong; rollback transaction đang dở; xác nhận không còn delivery đang hoạt động.
-4. Dùng exporter có mapping đã test, hoặc wire-consume đúng **subscription đó**.
-5. Tạo/kiểm tra target subscription với identity/selector tương ứng; giữ consumer target ở trạng thái dừng.
-6. Nạp backlog vào đúng target subscription queue (FQQN/queue mapping) theo manifest.
-7. So sánh count và eventId của subscription nguồn với queue đích.
-8. Sau khi endpoint chuyển, chỉ subscriber target được mở lại với identity đã thống nhất.
+1. Record `clientID`, subscription name, selector, topic, durable/shared type, and internal queue.
+2. Stop the application subscriber on the source; wait for callbacks to finish.
+3. Commit completed transactions; roll back partial ones; confirm zero active deliveries remain.
+4. Run an exporter with tested mappings, or wire-consume that **exact subscription**.
+5. Create/verify the target subscription with matching identity/selector; keep the target consumer stopped.
+6. Load the backlog into the exact target subscription queue (FQQN/queue mapping) per manifest.
+7. Compare counts and `eventId`s between source subscription and target queue.
+8. After switching endpoints, enable only the target subscriber using the agreed identity.
 
-Không đọc durable backlog bằng cách subscribe tạm thời vào topic chung rồi publish lại từng message lên target topic khi nhiều durable subscriptions đang tồn tại. Cách đó có thể nhân mỗi message cho tất cả subscriptions, kể cả subscriber không có bản sao message ấy ở nguồn.
+Never read a durable backlog by temporarily subscribing to the shared topic and republishing each message to the target topic when multiple durable subscriptions exist. That can multiply every message into all subscriptions, even subscribers that never owned a copy on the source.
 
-### 10.3. Virtual topic khác durable topic subscription tiêu chuẩn
+### 10.3. Virtual Topics Differ from Standard Durable Topic Subscriptions
 
-Classic Virtual Topic thường tạo một consumer queue riêng theo tên như `Consumer.A.VirtualTopic.Orders`. Mỗi queue consumer là backlog chia sẻ cho nhóm consumer của queue đó. Với Artemis, queue này có thể được biểu diễn bằng FQQN `VirtualTopic.Orders::Consumer.A.VirtualTopic.Orders` và OpenWire acceptor có thể map convention bằng `virtualTopicConsumerWildcards`.
+Classic Virtual Topics typically create dedicated consumer queues named like `Consumer.A.VirtualTopic.Orders`. Each consumer queue holds a shared backlog for that queue's consumer group. On Artemis, that queue can be addressed by FQQN `VirtualTopic.Orders::Consumer.A.VirtualTopic.Orders`, and the OpenWire acceptor can map the convention via `virtualTopicConsumerWildcards`.
 
-Với durable subscription JMS tiêu chuẩn, identity dựa vào cặp `clientID + subscriptionName`; không áp dụng tên queue virtual topic vào mọi subscription. Nếu hệ thống đang dùng JMS 2 shared subscription, ghi rõ shared/unshared semantics và test cách Artemis tạo queue. Nếu ứng dụng thay đổi `clientID` hoặc subscription name sau migration, broker có thể tạo một subscription mới và backlog cũ sẽ không tự xuất hiện.
+For standard JMS durable subscriptions, identity rests on `clientID + subscriptionName`; do not apply virtual-topic queue naming across every subscription. If using JMS 2 shared subscriptions, document shared/unshared semantics and test how Artemis creates queues. If an application changes `clientID` or subscription name post-migration, the broker may create a fresh subscription and old backlogs will not appear automatically.
 
-### 10.4. Persistent và non-persistent publications
+### 10.4. Persistent and Non-Persistent Publications
 
-Classic durable topic subscription giữ lại các publication **persistent** khi subscriber offline. Non-persistent message không có bảo đảm lưu backlog cho subscriber offline. Vì vậy:
+Classic durable topic subscriptions retain **persistent** publications while a subscriber is offline. Non-persistent messages carry no guarantee of offline backlog retention. Therefore:
 
-- Inventory durable backlog phải phân biệt delivery mode.
-- Không dựa vào số message producer đã gửi để suy ra số message subscriber phải nhận.
-- Nếu migration gửi persistent tất cả message để bảo vệ transfer, lưu mode nguồn vào audit và thống nhất contract target.
-- Không “khôi phục” non-persistent publication đã mất trước migration bằng cách replay từ log ứng dụng nếu nghiệp vụ không cho phép tạo event mới.
+- Durable backlog inventories must separate delivery modes.
+- Never infer subscriber expected counts solely from total producer send counts.
+- If migration forces all transferred messages to persistent to protect transit, log the source mode for audit and align target contracts.
+- Never "recover" lost pre-migration non-persistent publications by replaying from app logs unless business rules explicitly permit regenerating events.
 
+## 11. Reconciliation: Proving All Data Arrived Intact
 
-## 11. Reconciliation: chứng minh dữ liệu đã chuyển đủ
+### 11.1. Cross-Checking per Destination and Subscription
 
-### 11.1. Đối chiếu theo destination và subscription
-
-| Kiểm tra | Nguồn | Đích | Điều kiện |
+| Check | Source | Target | Condition |
 |---|---:|---:|---|
-| Queue ready count | Snapshot/final export | Imported queue count | Chênh lệch phải giải thích |
-| Delivering count | Final source | Target trước resume | Không mang delivery lock qua broker |
-| Durable backlog | Từng source subscription | Từng target subscription queue | So riêng từng identity |
-| Scheduled count | Scheduled source | Scheduled/translated target | Không mất due time |
-| DLQ/expiry count | DLQ/expiry source | DLQ/expiry target | Không nhập nhầm vào live queue |
-| Event ID set | Stable IDs | Stable IDs | Không thiếu ID; duplicate được định lượng |
-| Payload checksum | Body hash theo codec | Body hash theo codec | Hash khớp trên mẫu/toàn bộ nếu khả thi |
+| Queue ready count | Snapshot/final export | Imported queue count | Any difference must be explained |
+| Delivering count | Final source | Target before resume | Delivery locks do not cross brokers |
+| Durable backlog | Each source subscription | Each target subscription queue | Compare per identity individually |
+| Scheduled count | Source scheduled | Target scheduled/translated | No lost due times |
+| DLQ/expiry count | Source DLQ/expiry | Target DLQ/expiry | Never mixed into live queues |
+| Event ID set | Stable IDs | Stable IDs | Zero missing IDs; duplicates quantified |
+| Payload checksum | Codec body hash | Codec body hash | Hashes match on samples or full set where feasible |
 
-Không so tổng count của topic với tổng count của mọi durable subscriptions rồi gọi đó là số message gốc. Một publication có thể tạo nhiều bản sao logic trên nhiều durable subscriptions. Hãy so **từng queue/subscription**.
+Never compare a topic's total publish count against the sum of all durable subscription queues and call that the original message count. One publication can spawn multiple logical copies across multiple durable subscriptions. Always compare **per individual queue/subscription**.
 
-### 11.2. Kiểm tra thứ tự và thời hạn
+### 11.2. Checking Order and Deadlines
 
-Nếu nghiệp vụ yêu cầu thứ tự theo `aggregateId`, đối chiếu sequence liên tiếp trên từng partition/key. Message priority, redelivery và concurrent consumers có thể khiến thứ tự quan sát khác với thứ tự publish. Nếu không có sequence do ứng dụng cấp, không thể chứng minh strict business order chỉ bằng `JMSMessageID`.
+If business rules require per-`aggregateId` ordering, verify contiguous sequences per partition/key. Message priority, redelivery, and concurrent consumers can make observed order differ from publish order. Without application-assigned sequences, strict business ordering cannot be proved from `JMSMessageID` alone.
 
-Kiểm tra:
+Verify:
 
-- Message đã hết hạn không bị hồi sinh do TTL được tính lại từ đầu.
-- `JMSPriority`, group ID và group sequence được bảo toàn theo mapping.
-- Scheduled/delayed messages không bị chuyển thành ready ngay lập tức.
-- DLQ, expiry queue và redelivery policy không bị nhập nhầm destination.
-- Body bytes/text, application properties, correlation ID và reply-to mapping đúng.
-- `ObjectMessage`/custom codec được deserialize ở consumer target.
+- Expired messages were not resurrected by resetting TTL from zero.
+- `JMSPriority`, group IDs, and group sequences are preserved per mapping.
+- Scheduled/delayed messages were not prematurely converted to immediately ready.
+- DLQs, expiry queues, and redelivery policies did not swap destinations.
+- Bytes/text bodies, application properties, correlation IDs, and reply-to mappings match.
+- `ObjectMessage`/custom codecs deserialize cleanly on target consumers.
 
-### 11.3. Bộ đếm và digest theo eventId
+### 11.3. Counters and Digests by eventId
 
-Nếu mỗi message có eventId, tạo manifest đã sort theo destination và ID, sau đó so sánh count và digest. Pseudocode:
+When every message carries `eventId`, produce manifests sorted by destination and ID, then compare counts and digests. Pseudocode:
 
 ~~~text
 for each logical stream:
@@ -697,124 +700,124 @@ for each logical stream:
     assert hash(sourceIds) == hash(targetIds)
 ~~~
 
-Nếu duplicate là kết quả at-least-once đã được chấp nhận, so sánh tập ID duy nhất và số lần xuất hiện riêng. Không xóa duplicate trước khi lưu audit. Nếu không có eventId, tạo checksum trên tuple destination + body hash + correlation + application properties; nhưng hai message nghiệp vụ giống hệt payload có thể hợp lệ, nên checksum không thay thế unique business identity.
+If duplicates are an accepted result of at-least-once transfer, compare distinct ID sets and occurrence counts separately. Do not delete duplicates before saving the audit trail. If `eventId` is absent, compute checksums over `(destination, body hash, correlation, application properties)`, bearing in mind two distinct valid business messages can share identical payloads—so checksums do not replace unique business identities.
 
-## 12. Rollback và tiêu chí dừng migration
+## 12. Rollback and Migration Abort Criteria
 
-### 12.1. Trước khi mở ingress trên target
+### 12.1. Before Opening Ingress on Target
 
-Nếu validation thất bại trước khi producers/consumers chuyển sang target:
+If validation fails before producers/consumers shift to target:
 
-1. Giữ source broker nguyên trạng và không cho ghi mới.
-2. Dừng target consumers và pump.
-3. Lưu log, import manifest, counts và eventId đã chuyển.
-4. Nếu source vẫn còn dữ liệu đầy đủ, đưa endpoint về source theo quyết định cutover owner.
-5. Xóa/reset target chỉ trong môi trường migration đã được xác nhận không có business writes; không purge destination mù.
-6. Điều tra mapping, selector, unsupported message type hoặc store export trước lần thử lại.
+1. Keep the source broker intact and fenced from new writes.
+2. Stop target consumers and pumps.
+3. Preserve logs, import manifests, counts, and transferred `eventId`s.
+4. While the source still holds complete data, revert endpoints to source per cutover owner decision.
+5. Reset/clean target only inside a migration environment confirmed free of business writes; never blindly purge destinations.
+6. Investigate mappings, selectors, unsupported message types, or store exports before retrying.
 
-### 12.2. Sau khi target đã nhận business writes
+### 12.2. After Target Has Received Business Writes
 
-Không chỉ đổi DNS về source. Target có thể đã nhận message mới và consumers có thể đã commit side effects; source đã lỗi thời. Rollback lúc này là **một migration ngược**:
+You cannot simply flip DNS back to the source. The target may have received new messages and consumers may have committed side effects, making the source stale. Rollback now becomes **a reverse migration**:
 
-- Freeze ingress/consumer ở target.
-- Chốt watermark cuối, eventId và các transaction chưa ACK.
-- Chuyển message mới/đang chờ từ target về source theo cùng at-least-once + dedup.
-- Reconcile source/target và side effects của downstream.
-- Chỉ bật source sau khi chứng minh không còn consumer target xử lý cùng logical stream.
+- Freeze ingress/consumers on the target.
+- Lock final watermarks, `eventId`s, and unACKed transactions.
+- Transfer new/pending messages from target back to source using the same at-least-once + dedup rules.
+- Reconcile source/target and downstream side effects.
+- Re-enable the source only after proving zero target consumers remain on the same logical stream.
 
-Nếu không có reverse-transfer plan và business idempotency, đặt rollback window trước cutover; sau khi target nhận dữ liệu mới, có thể phải chọn forward-fix thay vì rollback.
+Without a reverse-transfer plan and business idempotency, enforce a strict rollback window before cutover; once target receives new data, forward-fix may be safer than rollback.
 
-### 12.3. Các điều kiện phải dừng cutover
+### 12.3. Mandatory Stop-Cutover Conditions
 
-- Source vẫn còn producer hoặc consumer không thể fence.
-- Delivering/in-flight không giải thích được.
-- Durable subscription không xác định được identity hoặc queue backlog.
-- Exporter bỏ sót virtual topic/subscription hoặc selector mapping.
-- Message body type không hỗ trợ, TTL/priority/scheduled delivery bị thay đổi ngoài dự kiến.
-- Count/eventId digest có chênh lệch không giải thích.
-- Target disk capacity/security/authorization chưa sẵn sàng.
-- Không có phương án xử lý commit outcome bất định và duplicate.
+- Source still has producers or consumers that cannot be fenced.
+- Unexplained delivering/in-flight counts remain.
+- Durable subscriptions lack clear identity or queue backlog mapping.
+- Exporter omitted virtual topics/subscriptions or selector mappings.
+- Unsupported message body types, or unexpected shifts in TTL/priority/scheduled delivery.
+- Unexplained discrepancies in counts/`eventId` digests.
+- Target disk capacity, security, or authorization is not ready.
+- No handling plan for uncertain commit outcomes and duplicates.
 
-## 13. Lịch thực hành migration cho một hệ thống mẫu
+## 13. Sample Migration Timeline for a Reference System
 
-Giả sử Classic có queue `orders.pending`, topic `orders.events`, ba durable subscriptions Billing/Search/Audit và DLQ `ActiveMQ.DLQ`. Artemis target có address/queue đã cấu hình.
+Suppose Classic has queue `orders.pending`, topic `orders.events`, three durable subscriptions Billing/Search/Audit, and DLQ `ActiveMQ.DLQ`. Target Artemis has configured addresses/queues.
 
-| Pha | Việc thực hiện | Bằng chứng lưu lại |
+| Phase | Tasks | Recorded Evidence |
 |---|---|---|
-| T-7 ngày | Inventory, rehearsal, destination mapping, test message types | Manifest, thời gian export/import, checklist |
-| T-1 ngày | Freeze config, backup store, kiểm tra disk và credentials | Backup ID, checksums, broker versions |
-| T0-30 phút | Dừng producers, drain consumers, rollback transaction dở | Producer=0, delivering=0, session status |
-| T0 | Stop Classic sạch; export KahaDB hoặc bắt đầu wire transfer | Export file/checksum, export log |
-| T+ | Import target; nạp từng durable backlog đúng queue | Import log, queue/subscription counts |
-| T+ validation | So eventId, payload, TTL, priority, scheduled, DLQ | Reconciliation report |
-| T+ cutover | Fence Classic, đổi endpoint, mở target consumers/producers | Connection audit, smoke tests |
-| T+1 giờ | Theo dõi redelivery, duplicate, queue age, throughput | Metrics và incident log |
-| T+rollback window | Giữ source snapshot read-only, chưa purge | Sign-off của owner |
+| T-7 days | Inventory, rehearsal, destination mapping, message type tests | Manifest, export/import timings, checklist |
+| T-1 day | Freeze configs, back up store, check disk and credentials | Backup IDs, checksums, broker versions |
+| T0-30 min | Stop producers, drain consumers, roll back partial transactions | Producer=0, delivering=0, session statuses |
+| T0 | Cleanly stop Classic; export KahaDB or start wire transfer | Export file/checksum, export logs |
+| T+ | Import target; load each durable backlog into the right queue | Import logs, queue/subscription counts |
+| T+ validation | Compare `eventId`s, payloads, TTL, priority, scheduled, DLQ | Reconciliation report |
+| T+ cutover | Fence Classic, switch endpoints, start target consumers/producers | Connection audits, smoke tests |
+| T+1 hour | Monitor redeliveries, duplicates, queue age, throughput | Metrics and incident logs |
+| T+rollback window | Keep source snapshot read-only, do not purge | Owner sign-off |
 
-### 13.1. Smoke test sau cutover
+### 13.1. Post-Cutover Smoke Tests
 
-- Gửi một event mới vào queue đích; xác nhận đúng một consumer xử lý.
-- Publish một event vào topic; xác nhận từng durable subscription đủ điều kiện nhận một bản.
-- Tắt một durable subscriber, publish persistent event, bật lại và xác nhận subscriber nhận backlog offline.
-- Gửi message có TTL ngắn và scheduled delay; xác nhận expiry/delivery time.
-- Rollback một transacted receive trong target lab; xác nhận redelivery và delivery count.
-- Gửi message lỗi vượt max delivery attempts; xác nhận DLQ routing.
-- Kiểm tra `eventId`, correlation, group ID và payload codec ở consumer target.
+- Send a new event to the target queue; verify exactly one consumer processes it.
+- Publish an event to the topic; verify each eligible durable subscription receives one copy.
+- Disconnect one durable subscriber, publish a persistent event, reconnect it, and verify it receives the offline backlog.
+- Send short-TTL and scheduled-delay messages; verify expiry/delivery timing.
+- Roll back a transacted receive in a target lab; verify redelivery and delivery counts.
+- Send a failing message past max delivery attempts; verify DLQ routing.
+- Verify `eventId`, correlation, group ID, and payload codec on target consumers.
 
-## 14. Checklist trước khi ký nghiệm thu
+## 14. Pre-Sign-Off Checklist
 
-### Data inventory và mapping
+### Data Inventory and Mapping
 
-- [ ] Mọi queue/topic/virtual topic/DLQ/expiry destination đã có manifest.
-- [ ] Queue ready, delivering, scheduled và in-flight được ghi riêng.
-- [ ] Mỗi durable subscription có clientID, name, selector, noLocal, type và backlog riêng.
-- [ ] Target address/queue routing type ANYCAST/MULTICAST đã xác minh.
-- [ ] Large messages, custom codecs, ObjectMessage, scheduled và TTL có test riêng.
+- [ ] Every queue/topic/virtual topic/DLQ/expiry destination has a manifest entry.
+- [ ] Ready, delivering, scheduled, and in-flight counts recorded separately.
+- [ ] Each durable subscription has its own `clientID`, name, selector, `noLocal`, type, and backlog.
+- [ ] Target address/queue routing types (`ANYCAST`/`MULTICAST`) verified.
+- [ ] Large messages, custom codecs, `ObjectMessage`, scheduled, and TTL tested separately.
 
-### Cutover và transaction
+### Cutover and Transactions
 
-- [ ] Producer ingress được freeze hoặc có watermark/delta đáng tin cậy.
-- [ ] Consumer callback đã drain; transacted batch dở đã rollback.
-- [ ] Delivering count bằng 0 hoặc có danh sách ngoại lệ được xử lý.
-- [ ] Export chỉ chạy trên store snapshot/stopped broker khi công cụ yêu cầu.
-- [ ] Wire pump commit target trước source và ghi checkpoint/eventId.
-- [ ] Source được fence trước khi target nhận toàn bộ traffic.
+- [ ] Producer ingress frozen or tracked via reliable watermarks/deltas.
+- [ ] Consumer callbacks drained; partial transacted batches rolled back.
+- [ ] Delivering count equals 0 or exceptions tracked and resolved.
+- [ ] Export run strictly against stopped broker/store snapshots when required by tools.
+- [ ] Wire pump commits target before source and records checkpoints/`eventId`s.
+- [ ] Source fenced before target takes full traffic.
 
-### Reconciliation và rollback
+### Reconciliation and Rollback
 
-- [ ] Count theo từng queue/subscription khớp.
-- [ ] EventId set/digest, payload, TTL, priority, ordering đã kiểm tra.
-- [ ] Duplicate window và idempotency downstream đã được test.
-- [ ] DLQ/expiry/scheduled messages không bị bỏ sót.
-- [ ] Có rollback/reverse-transfer plan sau khi target bắt đầu nhận writes.
-- [ ] Source snapshot được giữ read-only trong rollback window; chưa purge khi chưa ký nghiệm thu.
+- [ ] Counts match per individual queue/subscription.
+- [ ] `eventId` sets/digests, payloads, TTL, priority, and ordering verified.
+- [ ] Duplicate window and downstream idempotency tested.
+- [ ] DLQ/expiry/scheduled messages accounted for.
+- [ ] Rollback/reverse-transfer plan ready for post-write target state.
+- [ ] Source snapshot kept read-only through rollback window; never purged prior to sign-off.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao không thể copy trực tiếp KahaDB journal sang Artemis journal?
-2. Vì sao ba durable subscriptions trên cùng topic có thể có ba backlog khác nhau?
-3. Vì sao một topic browse không đủ để chứng minh durable subscription backlog đã chuyển?
-4. Prefetch lớn có thể làm queue ready count giảm dù application chưa xử lý xong như thế nào?
-5. Nếu target commit thành công nhưng source commit thất bại, rủi ro nào xuất hiện?
-6. Vì sao `JMSMessageID` không nên là idempotency key xuyên broker?
-7. Vì sao phải giữ `clientID`, subscription name và selector?
-8. Tại sao publish lại backlog của từng durable subscription lên multicast topic có thể tạo duplicate?
-9. Nếu producer không thể dừng, watermark phải dựa vào thông tin nào?
-10. Sau khi target đã nhận business writes, vì sao không thể chỉ đổi DNS quay về source?
-11. Message hết hạn trong lúc migration cần xử lý ra sao?
-12. Điều kiện nào chứng minh một cutover đã an toàn: queue count tổng hay reconciliation theo từng logical stream?
+1. Why can't you copy a KahaDB journal directly into an Artemis journal?
+2. Why can three durable subscriptions on the same topic hold three different backlogs?
+3. Why is browsing a topic insufficient to prove durable subscription backlogs migrated?
+4. How can a large prefetch reduce queue ready counts even though the application hasn't finished processing?
+5. If target commit succeeds while source commit fails, what risk arises?
+6. Why shouldn't `JMSMessageID` serve as a cross-broker idempotency key?
+7. Why must `clientID`, subscription name, and selector be preserved?
+8. Why can republishing each durable subscription's backlog onto a multicast topic create duplicates?
+9. If producers cannot stop, what must watermarks rely on?
+10. Once the target has accepted business writes, why can't you just point DNS back to the source?
+11. How should messages that expire during migration be handled?
+12. What proves a safe cutover: total queue count or per-logical-stream reconciliation?
 
-**Gợi ý đáp án:** (1) Store format/paging khác; (2) mỗi subscriber giữ bản sao theo thời điểm, selector và ACK; (3) topic không browse như queue, cần kiểm tra subscription queue; (4) dispatch/prefetch đưa message vào client buffer; (5) source redeliver tạo duplicate target; (6) target có thể sinh ID mới; (7) broker dùng chúng để nhận diện durable subscription; (8) multicast nhân message tới mọi subscription đang hoạt động; (9) sequence/outbox/offset ổn định; (10) target đã có message mới và side effects; (11) giữ TTL còn lại hoặc đưa vào expiry workflow; (12) đối chiếu count, IDs, payload và state của từng queue/subscription.
+**Answer Hints:** (1) Store formats/paging differ; (2) each subscriber holds copies based on subscription time, selectors, and ACKs; (3) topics aren't browsed like queues—check subscription queues; (4) dispatch/prefetch pulls messages into client buffers; (5) source redelivery creates target duplicates; (6) target may mint new IDs; (7) brokers use them to identify durable subscriptions; (8) multicast copies messages to all active subscriptions; (9) stable sequences/outboxes/offsets; (10) target already holds new messages and side effects; (11) preserve remaining TTL or route to expiry workflows; (12) reconciling counts, IDs, payloads, and states per queue/subscription.
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
-- [Apache ActiveMQ Artemis — Message Store Migration](https://artemis.apache.org/components/artemis/migration-documentation/message-store.html): KahaDB/mKahaDB export, XML exchange và virtual-topic consumer mapping.
-- [Apache ActiveMQ Artemis — Data Tools](https://artemis.apache.org/components/artemis/documentation/latest/data-tools.html): `artemis data exp`, `artemis data imp`, các tùy chọn import và lưu ý broker đang chạy.
-- [Apache ActiveMQ Artemis — OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html): Classic JMS client kết nối Artemis, acceptor và virtual topic consumer mapping.
-- [Apache ActiveMQ Artemis — Key Differences](https://artemis.apache.org/components/artemis/migration-documentation/key-differences.html): KahaDB vs Artemis journal, paging và address/routing model.
-- [Apache ActiveMQ Artemis — Virtual Topics](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): FQQN và ánh xạ virtual-topic consumer queue.
-- [ActiveMQ Classic — Durable Queues and Topics](https://activemq.apache.org/components/classic/documentation/how-do-durable-queues-and-topics-work): durable queue, durable topic, clientID và subscription name.
-- [ActiveMQ Classic — Durable Topic Subscription Persistence](https://activemq.apache.org/components/classic/documentation/why-do-i-not-receive-messages-on-my-durable-topic-subscription): persistent delivery mode cho subscriber offline.
-- [Apache ActiveMQ CLI Tools](https://github.com/apache/activemq-cli-tools): công cụ export KahaDB/mKahaDB sang Artemis XML format.
+- [Apache ActiveMQ Artemis — Message Store Migration](https://artemis.apache.org/components/artemis/migration-documentation/message-store.html): KahaDB/mKahaDB export, XML exchange, and virtual-topic consumer mapping.
+- [Apache ActiveMQ Artemis — Data Tools](https://artemis.apache.org/components/artemis/documentation/latest/data-tools.html): `artemis data exp`, `artemis data imp`, import flags, and live-broker notes.
+- [Apache ActiveMQ Artemis — OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html): Classic JMS clients connecting to Artemis, acceptors, and virtual topic consumer mapping.
+- [Apache ActiveMQ Artemis — Key Differences](https://artemis.apache.org/components/artemis/migration-documentation/key-differences.html): KahaDB vs. Artemis journal, paging, and address/routing model.
+- [Apache ActiveMQ Artemis — Virtual Topics](https://artemis.apache.org/components/artemis/migration-documentation/VirtualTopics.html): FQQN and virtual-topic consumer queue mapping.
+- [ActiveMQ Classic — Durable Queues and Topics](https://activemq.apache.org/components/classic/documentation/how-do-durable-queues-and-topics-work): durable queues, durable topics, `clientID`, and subscription names.
+- [ActiveMQ Classic — Durable Topic Subscription Persistence](https://activemq.apache.org/components/classic/documentation/why-do-i-not-receive-messages-on-my-durable-topic-subscription): persistent delivery mode for offline subscribers.
+- [Apache ActiveMQ CLI Tools](https://github.com/apache/activemq-cli-tools): utility exporting KahaDB/mKahaDB into Artemis XML format.
 
-**Kết luận:** Migration backlog đáng tin cậy phải giữ được **quyền sở hữu message, ranh giới ACK/transaction và backlog riêng của từng durable subscription**. Freeze ingress, giải quyết in-flight, export/import hoặc wire-transfer theo manifest, giữ eventId ổn định, reconcile từng logical stream và fence broker cũ trước khi mở target. Chấp nhận at-least-once với idempotency có kiểm chứng; không coi hai transaction JMS độc lập là exactly-once xuyên broker.
+**Conclusion:** Reliable backlog migration must preserve **message ownership, ACK/transaction boundaries, and individual durable subscription backlogs**. Freeze ingress, resolve in-flight deliveries, export/import or wire-transfer by manifest, keep stable `eventId`s, reconcile each logical stream, and fence the old broker before opening the target. Embrace at-least-once delivery with verified idempotency; never treat two independent JMS transactions as cross-broker exactly-once.

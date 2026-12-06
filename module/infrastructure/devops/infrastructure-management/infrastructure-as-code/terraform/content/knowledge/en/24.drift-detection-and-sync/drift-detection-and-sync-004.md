@@ -1,44 +1,44 @@
-# Hiểu ảnh hưởng của -refresh=false tới độ tin cậy của kế hoạch
+# Understanding the Impact of -refresh=false on Plan Reliability
 
-Terraform lập kế hoạch dựa trên cấu hình HCL, state hiện có và thông tin mà provider đọc được từ hệ thống đích. Theo mặc định, `terraform plan` refresh các resource đang được quản lý trước khi tính toán thay đổi. Bước refresh giúp Terraform phát hiện những khác biệt do người vận hành, controller hoặc hệ thống khác tạo ra bên ngoài Terraform.
+Terraform plans based on HCL configuration, existing state, and information the provider reads from the target system. By default, `terraform plan` refreshes managed resources before computing changes. The refresh step helps Terraform detect discrepancies caused by operators, controllers, or other systems outside Terraform.
 
-Tùy chọn `-refresh=false` bỏ qua bước refresh các resource đã được quản lý trong state khi lập kế hoạch. Khi đó Terraform phải dựa nhiều hơn vào dữ liệu state đã ghi nhận từ lần chạy trước. Nếu hạ tầng thực tế đã thay đổi, plan có thể không phản ánh đúng tình trạng hiện tại và có thể bỏ sót drift. Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, hiểu giới hạn này là điều cần thiết để đánh giá độ tin cậy của plan, nhất là trước khi review hoặc triển khai production.
+The `-refresh=false` option skips refreshing resources already managed in state during planning. Terraform must then rely more heavily on state data recorded from the previous run. If real infrastructure has changed, the plan may not reflect the current situation and may miss drift. In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, understanding this limitation is essential for evaluating plan reliability, especially before review or production deployment.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vai trò của refresh trong quy trình `terraform plan`.
-- Mô tả `-refresh=false` thay đổi nguồn dữ liệu đầu vào của plan như thế nào.
-- Nhận diện drift có thể bị bỏ sót khi dùng state cũ.
-- Phân biệt `-refresh=false` với refresh-only mode và `ignore_changes`.
-- Đánh giá tác động tới plan, saved plan, apply và quy trình CI/CD.
-- Xác định trường hợp chẩn đoán hạn chế có thể dùng `-refresh=false`.
-- Chọn quy trình refresh và reconcile phù hợp khi phát hiện drift.
+- Explain the role of refresh in the `terraform plan` workflow.
+- Describe how `-refresh=false` alters the plan's input data sources.
+- Identify drift that can be missed when using stale state.
+- Distinguish `-refresh=false` from refresh-only mode and `ignore_changes`.
+- Evaluate impacts on plans, saved plans, applies, and CI/CD pipelines.
+- Identify limited diagnostic scenarios where `-refresh=false` may be used.
+- Choose the appropriate refresh and reconciliation workflow when drift is detected.
 
-## 1. Ba nguồn dữ liệu Terraform dùng để lập kế hoạch
+## 1. Three data sources Terraform uses for planning
 
-Terraform cần kết hợp ba nguồn thông tin:
+Terraform needs to combine three sources of information:
 
-1. **Cấu hình (configuration):** HCL mô tả trạng thái mong muốn, bao gồm resource, module, biến, lifecycle và dependency.
-2. **State:** dữ liệu Terraform đã ghi nhận về resource address, định danh từ provider và các thuộc tính của resource.
-3. **Trạng thái thực tế (remote objects):** các resource đang tồn tại trên cloud hoặc hệ thống đích tại thời điểm provider đọc chúng.
+1. **Configuration:** HCL describing the desired state, including resources, modules, variables, lifecycles, and dependencies.
+2. **State:** data Terraform has recorded about resource addresses, provider identifiers, and resource attributes.
+3. **Actual state (remote objects):** resources existing in the cloud or target system at the time the provider reads them.
 
-Một plan đáng tin cậy cần đối chiếu cấu hình với state đã được cập nhật bằng thông tin thực tế mới nhất có thể lấy được từ provider.
+A reliable plan needs to compare the configuration against state updated with the latest actual information obtainable from the provider.
 
-| Nguồn | Ví dụ | Vai trò trong plan |
+| Source | Example | Role in plan |
 | --- | --- | --- |
-| HCL configuration | `instance_type = "t3.small"` | Mô tả giá trị mong muốn. |
-| Terraform state | `instance_type = "t3.small"` được ghi ở lần apply trước | Cho biết Terraform đang ghi nhận điều gì. |
-| Remote object | Instance hiện đang là `t3.large` sau khi sửa ngoài Terraform | Cho biết tình trạng thực tế mà provider đọc được khi refresh. |
+| HCL configuration | `instance_type = "t3.small"` | Describes the desired value. |
+| Terraform state | `instance_type = "t3.small"` recorded in the last apply | Shows what Terraform currently records. |
+| Remote object | Instance is currently `t3.large` after an edit outside Terraform | Shows the actual status the provider reads during refresh. |
 
-Nếu state và cấu hình giống nhau nhưng remote object đã đổi, chỉ nhìn hai nguồn đầu sẽ không phát hiện được khác biệt đó. Đây là tình huống `-refresh=false` có thể che khuất.
+If state and configuration match but the remote object changed, looking only at the first two sources will miss that difference. This is the scenario `-refresh=false` can obscure.
 
-## 2. Refresh mặc định diễn ra như thế nào?
+## 2. How does default refresh work?
 
-Khi chạy `terraform plan` thông thường, Terraform gọi provider để đọc trạng thái hiện tại của các resource đang được quản lý. Terraform dùng kết quả đọc này để cập nhật bản state làm việc trong quá trình lập kế hoạch, sau đó so sánh với cấu hình mong muốn để tính ra các hành động.
+When running a normal `terraform plan`, Terraform calls the provider to read the current state of managed resources. Terraform uses that read result to update the working state during planning, then compares it with the desired configuration to compute actions.
 
-Quy trình khái quát:
+Overview workflow:
 
 ```mermaid
 flowchart TD
@@ -51,38 +51,38 @@ flowchart TD
     G --> H[Review plan]
 ```
 
-Refresh giúp phát hiện:
+Refresh helps detect:
 
-- Resource bị thay đổi thuộc tính ngoài Terraform.
-- Resource bị xóa thủ công hoặc không còn tồn tại.
-- Thuộc tính được provider đọc lại có giá trị khác state.
-- Một số thay đổi về định danh hoặc metadata mà provider có thể quan sát.
+- Resources with attributes modified outside Terraform.
+- Resources manually deleted or no longer existing.
+- Attributes re-read by the provider whose values differ from state.
+- Some changes to identifiers or metadata observable by the provider.
 
-`terraform plan` thông thường không đồng nghĩa với việc áp dụng thay đổi lên remote infrastructure. Plan đọc dữ liệu và tính toán hành động; state mới được ghi bền vững theo quy trình apply phù hợp. Vì vậy, refresh trong plan giúp đánh giá hiện trạng mà không tự ý sửa hạ tầng.
+A normal `terraform plan` does not mean applying changes to remote infrastructure. Plan reads data and computes actions; new state is persisted by the appropriate apply workflow. Therefore, refresh during plan helps assess the current state without prematurely modifying infrastructure.
 
-## 3. -refresh=false bỏ qua điều gì?
+## 3. What does -refresh=false skip?
 
-Ví dụ:
+Example:
 
 ```bash
 terraform plan -refresh=false
 ```
 
-Tùy chọn này yêu cầu Terraform bỏ qua bước refresh các resource đang được quản lý trong state trước khi tính toán plan. Terraform sử dụng các giá trị đã ghi trong state làm cơ sở cho những resource đó.
+This option instructs Terraform to skip refreshing resources currently managed in state before computing the plan. Terraform uses the values recorded in state as the baseline for those resources.
 
-Điều này có nghĩa:
+This means:
 
-- Terraform không kiểm tra đầy đủ các managed resource xem chúng đã bị thay đổi bên ngoài hay chưa.
-- State cũ có thể không còn phản ánh remote object.
-- Plan có thể báo không có thay đổi dù hạ tầng thực tế đã drift.
-- Các giá trị computed hoặc dependency dựa trên state cũ có thể làm plan thiếu thông tin mới.
-- Kết quả không phù hợp để kết luận rằng môi trường đang đồng bộ với HCL.
+- Terraform does not fully check managed resources to see if they have changed externally.
+- Stale state may no longer reflect remote objects.
+- The plan may report no changes even though real infrastructure has drifted.
+- Computed values or dependencies relying on stale state may leave the plan missing current data.
+- The result is unsuitable for concluding that the environment is in sync with HCL.
 
-`-refresh=false` không phải chế độ offline tuyệt đối. Terraform vẫn có thể cần tương tác với provider cho các hoạt động lập kế hoạch khác, chẳng hạn đọc data source khi cần và có đủ đầu vào. Tùy chọn này tập trung vào việc bỏ refresh các managed resource, không có nghĩa mọi lệnh gọi API hoặc mọi truy vấn provider đều bị tắt.
+`-refresh=false` is not a strict offline mode. Terraform may still need to interact with providers for other planning activities, such as reading data sources when needed and inputs are known. This option focuses on skipping refresh of managed resources; it does not mean all API calls or provider queries are disabled.
 
-## 4. Ví dụ: thay đổi instance bên ngoài Terraform
+## 4. Example: instance modified outside Terraform
 
-Giả sử HCL khai báo:
+Suppose HCL declares:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -91,94 +91,94 @@ resource "aws_instance" "application" {
 }
 ```
 
-State cũng ghi nhận `instance_type = "t3.small"`. Sau đó, một operator đổi instance type trực tiếp trong cloud console thành `t3.large`.
+State also records `instance_type = "t3.small"`. Later, an operator changes the instance type directly in the cloud console to `t3.large`.
 
 <table>
   <thead>
-    <tr><th>Nguồn</th><th>Giá trị</th></tr>
+    <tr><th>Source</th><th>Value</th></tr>
   </thead>
   <tbody>
     <tr><td>HCL</td><td>`t3.small`</td></tr>
-    <tr><td>State cũ</td><td>`t3.small`</td></tr>
+    <tr><td>Old state</td><td>`t3.small`</td></tr>
     <tr><td>Remote object</td><td>`t3.large`</td></tr>
   </tbody>
 </table>
 
-Với plan mặc định, provider refresh instance và đọc được `t3.large`. Terraform có thể đề xuất đưa thuộc tính trở lại `t3.small` theo HCL (hành động cụ thể còn phụ thuộc schema và khả năng update/replace của resource).
+With a default plan, the provider refreshes the instance and reads `t3.large`. Terraform can propose bringing the attribute back to `t3.small` per HCL (the exact action depends on the resource schema and update/replace behavior).
 
-Với `terraform plan -refresh=false`, Terraform không đọc lại managed instance trong bước refresh. State vẫn ghi `t3.small`, giống HCL, nên plan có thể báo không có thay đổi. Plan này đã bỏ qua drift `t3.large` đang tồn tại trên cloud.
+With `terraform plan -refresh=false`, Terraform does not re-read the managed instance during the refresh step. State still records `t3.small`, matching HCL, so the plan can report no changes. This plan missed the `t3.large` drift existing in the cloud.
 
-Đây là một false negative: kết quả plan trông có vẻ sạch nhưng không phản ánh đúng hạ tầng.
+This is a false negative: the plan output looks clean but does not accurately reflect infrastructure.
 
-## 5. Ví dụ: resource bị xóa bên ngoài Terraform
+## 5. Example: resource deleted outside Terraform
 
-Giả sử state ghi nhận một bucket hoặc instance đang tồn tại, HCL vẫn khai báo resource đó. Một operator xóa resource trực tiếp trên cloud.
+Suppose state records that a bucket or instance exists, and HCL still declares that resource. An operator deletes the resource directly in the cloud.
 
-Khi refresh mặc định, provider có thể xác nhận resource không còn tồn tại. Terraform sẽ tính toán hành động để đưa môi trường về cấu hình, thường là đề xuất tạo lại resource nếu cấu hình vẫn còn.
+With default refresh, the provider can confirm the resource no longer exists. Terraform calculates actions to align the environment with the configuration, typically proposing to recreate the resource if the configuration remains.
 
-Khi dùng `-refresh=false`, state vẫn cho Terraform biết resource từng tồn tại. Nếu HCL không thay đổi, plan có thể không phát hiện resource đã bị xóa và có thể bỏ qua việc cần tạo lại.
+When using `-refresh=false`, state still tells Terraform the resource existed. If HCL did not change, the plan may fail to detect that the resource was deleted and may omit the need to recreate it.
 
-Nếu resource bị xóa là dependency của resource khác, dữ liệu state cũ cũng có thể khiến các tham chiếu và kế hoạch liên quan không phản ánh đầy đủ hiện trạng.
+If the deleted resource is a dependency of other resources, stale state data can also cause related references and plans to inadequately reflect reality.
 
-## 6. Những loại drift có thể bị bỏ sót
+## 6. Types of drift that can be missed
 
-`-refresh=false` làm giảm khả năng phát hiện mọi thay đổi mà provider chỉ có thể biết bằng cách đọc remote object.
+`-refresh=false` reduces the ability to detect any change that the provider can only learn by reading the remote object.
 
-| Tình huống drift | Refresh mặc định | Với `-refresh=false` |
+| Drift scenario | Default refresh | With `-refresh=false` |
 | --- | --- | --- |
-| Operator đổi thuộc tính resource | Provider có cơ hội đọc giá trị mới | Có thể tiếp tục dùng giá trị cũ trong state |
-| Resource bị xóa ngoài Terraform | Provider có thể phát hiện không còn resource | Có thể vẫn xem resource như còn tồn tại |
-| Resource bị thay đổi metadata/tag | Có thể phát hiện nếu provider đọc thuộc tính đó | Có thể bỏ qua thay đổi mới |
-| Resource bị thay đổi cấu hình bảo mật | Có thể phát hiện nếu schema/provider đọc được | Có thể không nhận ra drift bảo mật |
-| Resource được thay đổi bởi controller/autoscaler | Có thể quan sát giá trị hiện tại | Có thể dựa trên giá trị cũ và đưa ra plan không đầy đủ |
-| Thuộc tính computed thay đổi | Có thể cập nhật dữ liệu đọc từ provider | Có thể tiếp tục dùng computed value cũ |
+| Operator changes resource attribute | Provider has a chance to read the new value | May continue using the old value in state |
+| Resource deleted outside Terraform | Provider can detect resource absence | May still treat the resource as existing |
+| Resource metadata/tags changed | Detectable if the provider reads that attribute | May ignore the new change |
+| Resource security configuration changed | Detectable if schema/provider reads it | May miss security drift |
+| Resource modified by controller/autoscaler | Can observe current value | May rely on stale value and produce an incomplete plan |
+| Computed attribute changed | Can update data read from provider | May continue using stale computed value |
 
-Khả năng phát hiện drift vẫn phụ thuộc provider và API. Ngay cả khi refresh bật, Terraform chỉ phát hiện những thuộc tính mà provider đọc và biểu diễn được. `-refresh=false` còn loại bỏ bước kiểm tra đó đối với managed resource.
+Drift detection capability still depends on providers and APIs. Even with refresh enabled, Terraform only detects attributes that the provider reads and models. `-refresh=false` removes that check altogether for managed resources.
 
-## 7. Tác động tới độ tin cậy của plan
+## 7. Impact on plan reliability
 
-Plan với refresh bị tắt có thể không phản ánh trạng thái thực tế theo nhiều cách:
+A plan with refresh disabled can fail to reflect actual state in several ways:
 
-- **Bỏ sót drift:** không hiển thị thay đổi đã xảy ra ngoài Terraform.
-- **Đề xuất thay đổi không còn cần thiết:** state cũ khác remote object, khiến hành động được tính từ dữ liệu lỗi thời.
-- **Thiếu thông tin để đánh giá dependency:** thuộc tính từ resource khác có thể không còn đúng.
-- **Sai đánh giá rủi ro:** reviewer không nhìn thấy thay đổi thực tế về network, IAM, encryption, sizing hoặc availability.
-- **Tăng nguy cơ thay đổi ngoài ý muốn:** apply một plan dựa trên giả định không còn đúng có thể gây lỗi vận hành hoặc replacement.
+- **Missed drift:** fails to show changes that occurred outside Terraform.
+- **Unnecessary proposed changes:** stale state differs from the remote object, causing actions to be computed from outdated data.
+- **Incomplete dependency context:** attributes from other resources may no longer be accurate.
+- **Skewed risk assessment:** reviewers cannot see actual changes in networking, IAM, encryption, sizing, or availability.
+- **Increased risk of unintended changes:** applying a plan based on invalid assumptions can cause operational errors or replacements.
 
-Vì vậy, “No changes” từ một plan có `-refresh=false` chỉ cho biết Terraform không tìm thấy thay đổi dựa trên cấu hình và state hiện có theo chế độ đó. Nó không chứng minh remote infrastructure đang đồng bộ.
+Therefore, "No changes" from a plan with `-refresh=false` only means Terraform found no changes based on the configuration and existing state under that mode. It does not prove remote infrastructure is in sync.
 
-## 8. So sánh plan mặc định và plan với -refresh=false
+## 8. Comparing default plan and plan with -refresh=false
 
-| Tiêu chí | `terraform plan` | `terraform plan -refresh=false` |
+| Criterion | `terraform plan` | `terraform plan -refresh=false` |
 | --- | --- | --- |
-| Refresh managed resource | Có, theo mặc định | Bỏ qua |
-| Phát hiện drift từ remote object | Có thể phát hiện theo dữ liệu provider đọc được | Có thể bỏ sót |
-| Dữ liệu làm cơ sở | HCL, state và kết quả refresh | HCL và state hiện có cho managed resource |
-| Độ tin cậy để review thay đổi môi trường | Cao hơn khi provider/API đọc được đầy đủ | Thấp hơn nếu có khả năng state đã cũ |
-| Phù hợp cho drift detection | Có | Không |
-| Dùng làm plan cuối trước production | Thông thường là lựa chọn cần thiết | Không nên |
+| Refresh managed resources | Yes, by default | Skipped |
+| Detect drift from remote objects | Can detect based on provider-readable data | May miss drift |
+| Baseline data | HCL, state, and refresh results | HCL and existing state for managed resources |
+| Reliability for reviewing environment changes | Higher when provider/API reads completely | Lower if state may be stale |
+| Suitable for drift detection | Yes | No |
+| Use as final plan before production | Normally the required choice | Should not be used |
 
-Refresh mặc định không bảo đảm phát hiện mọi vấn đề, nhưng nó là cơ chế cần thiết để plan có cơ hội đối chiếu state với remote infrastructure.
+Default refresh does not guarantee catching every issue, but it is a necessary mechanism for giving a plan the opportunity to reconcile state against remote infrastructure.
 
-## 9. -refresh=false không phải công cụ sửa drift
+## 9. -refresh=false is not a tool to fix drift
 
-Một hiểu lầm phổ biến là dùng `-refresh=false` để “giữ nguyên hạ tầng” hoặc tránh Terraform thay đổi resource. Thực tế, tùy chọn này chỉ bỏ qua bước refresh khi lập kế hoạch; nó không phải chính sách bảo vệ resource khỏi thay đổi.
+A common misconception is using `-refresh=false` to "leave infrastructure untouched" or prevent Terraform from altering resources. In reality, this option only skips the refresh step during planning; it is not a policy protecting resources from changes.
 
-Nếu HCL khác state, Terraform vẫn có thể đề xuất thay đổi dựa trên state cũ. Nếu remote object đã drift, plan có thể không phát hiện và vẫn đề xuất hành động không phù hợp với hiện trạng.
+If HCL differs from state, Terraform can still propose changes based on stale state. If the remote object has drifted, the plan may fail to detect it and still propose actions unsuited to current conditions.
 
-Không dùng `-refresh=false` để thay thế:
+Do not use `-refresh=false` to replace:
 
-- `lifecycle.ignore_changes` khi có thuộc tính được chủ đích giao cho hệ thống khác quản lý.
-- `terraform plan -refresh-only` khi cần xem state sẽ được cập nhật thế nào theo remote object.
-- Quy trình drift detection định kỳ.
-- Quy trình review/approval trước apply.
-- Cơ chế state backup và locking.
+- `lifecycle.ignore_changes` when an attribute is intentionally delegated to another system.
+- `terraform plan -refresh-only` when viewing how state would update to match remote objects.
+- Periodic drift detection workflows.
+- Pre-apply review/approval workflows.
+- State backup and locking mechanisms.
 
-## 10. Phân biệt -refresh=false với ignore_changes
+## 10. Distinguishing -refresh=false from ignore_changes
 
-`-refresh=false` tác động tới quá trình đọc managed resource trước khi plan. `ignore_changes` là lifecycle rule khai báo trong resource block để Terraform bỏ qua một số thuộc tính khi so sánh thay đổi theo cấu hình trong các lần update phù hợp.
+`-refresh=false` affects reading managed resources prior to planning. `ignore_changes` is a lifecycle rule declared inside a resource block telling Terraform to ignore certain attributes when comparing changes against configuration in applicable updates.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_autoscaling_group" "application" {
@@ -192,52 +192,52 @@ resource "aws_autoscaling_group" "application" {
 }
 ```
 
-Trong ví dụ, nhóm chủ đích giao quyền điều chỉnh `desired_capacity` cho autoscaler. Terraform vẫn có thể refresh resource và quan sát giá trị hiện tại; lifecycle rule xác định thuộc tính nào không nên bị Terraform điều chỉnh theo cấu hình trong những lần update tương ứng.
+In this example, the team intentionally delegates adjusting `desired_capacity` to the autoscaler. Terraform can still refresh the resource and observe the current value; the lifecycle rule specifies which attribute Terraform should not adjust to match configuration during corresponding updates.
 
-| Tiêu chí | `-refresh=false` | `ignore_changes` |
+| Criterion | `-refresh=false` | `ignore_changes` |
 | --- | --- | --- |
-| Phạm vi | Một lần chạy plan/apply có tùy chọn | Một resource block và các thuộc tính được khai báo |
-| Refresh remote resource | Bỏ qua bước refresh managed resource | Vẫn có thể refresh bình thường |
-| Ý định | Dùng state hiện có mà không refresh resource | Giao quyền quản lý một số thuộc tính cho hệ thống khác |
-| Drift detection | Có thể bỏ sót drift rộng hơn | Vẫn có thể quan sát remote state, nhưng bỏ qua thay đổi thuộc tính được chỉ định trong diff quản lý |
-| Tính lâu dài | Tùy chọn của lần chạy | Chính sách trong cấu hình |
+| Scope | A single plan/apply invocation with the flag | A resource block and declared attributes |
+| Refresh remote resource | Skips refreshing managed resources | Can still refresh normally |
+| Intent | Use existing state without refreshing resources | Delegate management of specific attributes to another system |
+| Drift detection | May miss drift more broadly | Can still observe remote state, but ignores specified attribute changes in management diffs |
+| Persistence | Per-invocation option | Policy in configuration |
 
-Không dùng `ignore_changes` quá rộng để che giấu drift bảo mật hoặc thay đổi ngoài dự kiến. Chỉ ignore thuộc tính có owner rõ ràng và có cơ chế kiểm soát riêng.
+Do not use `ignore_changes` too broadly to hide security drift or unexpected changes. Only ignore attributes with a clear owner and separate oversight mechanisms.
 
-## 11. Phân biệt -refresh=false với refresh-only mode
+## 11. Distinguishing -refresh=false from refresh-only mode
 
-Refresh-only mode dùng để đánh giá hoặc cập nhật state theo trạng thái hiện tại của remote object mà không yêu cầu Terraform thay đổi remote infrastructure để khớp HCL.
+Refresh-only mode evaluates or updates state according to the current state of remote objects without requiring Terraform to alter remote infrastructure to match HCL.
 
-Tạo refresh-only plan:
+Create a refresh-only plan:
 
 ```bash
 terraform plan -refresh-only -out=refresh.tfplan
 ```
 
-Review plan rồi apply để ghi nhận các giá trị đã refresh vào state:
+Review the plan, then apply to record refreshed values in state:
 
 ```bash
 terraform show refresh.tfplan
 terraform apply refresh.tfplan
 ```
 
-Refresh-only mode hữu ích khi nhóm chấp nhận một số thay đổi bên ngoài và muốn state ghi nhận tình trạng thực tế. Sau đó cần quyết định có cập nhật HCL để phản ánh trạng thái mới hay không.
+Refresh-only mode is useful when the team accepts certain external changes and wants state to record the actual situation. Afterward, decide whether to update HCL to reflect the new state.
 
-| Tiêu chí | `-refresh=false` | `-refresh-only` |
+| Criterion | `-refresh=false` | `-refresh-only` |
 | --- | --- | --- |
-| Refresh remote managed resource | Bỏ qua | Thực hiện |
-| Mục tiêu | Lập plan dựa trên state đã có | Lập kế hoạch cập nhật state theo remote object |
-| Thay đổi remote infrastructure | Không phải mục tiêu của refresh | Không đề xuất thay đổi remote resource để khớp HCL |
-| State sau apply | Không tự đồng bộ drift đã bỏ qua | Ghi nhận các thay đổi được refresh vào state |
-| Dùng khi | Chẩn đoán hạn chế với state đã biết là đủ mới | Đồng bộ state sau thay đổi ngoài Terraform được chấp nhận |
+| Refresh remote managed resources | Skipped | Executed |
+| Goal | Plan based on existing state | Plan state updates to match remote objects |
+| Remote infrastructure changes | Not the purpose of refresh | Proposes no remote resource changes to match HCL |
+| State after apply | Does not sync skipped drift | Records refreshed changes in state |
+| Used when | Limited diagnostics with state known to be fresh enough | Syncing state after accepted out-of-band changes |
 
-`terraform refresh` là lệnh cũ có thể thay đổi state trực tiếp; quy trình refresh-only plan/apply cho phép review trước và là cách nên dùng trong workflow hiện đại.
+`terraform refresh` is a legacy command that can modify state directly; the refresh-only plan/apply workflow enables prior review and is the recommended approach in modern workflows.
 
-## 12. Data source vẫn có thể được đọc
+## 12. Data sources can still be read
 
-Không nên hiểu `-refresh=false` là Terraform sẽ không gọi provider hoặc không truy cập API. Data source có quy tắc đọc riêng trong quá trình plan.
+Do not interpret `-refresh=false` as meaning Terraform will not call providers or access APIs. Data sources have their own reading rules during planning.
 
-Ví dụ:
+Example:
 
 ```hcl
 data "aws_ami" "application" {
@@ -252,162 +252,162 @@ data "aws_ami" "application" {
 }
 ```
 
-Terraform có thể cần đọc data source để lấy AMI phù hợp trong quá trình lập kế hoạch nếu các đầu vào đã biết. Vì vậy, một plan dùng `-refresh=false` vẫn có thể tương tác với provider và hệ thống đích.
+Terraform may need to read the data source to retrieve the appropriate AMI during planning if inputs are known. Therefore, a plan using `-refresh=false` can still interact with providers and target systems.
 
-Nếu data source phụ thuộc vào giá trị chưa biết cho tới apply, việc đọc có thể bị trì hoãn. Cần đọc output plan và hiểu nguồn dữ liệu nào đã được đọc, nguồn nào chưa.
+If a data source depends on values unknown until apply, reading may be deferred. Inspect plan output to understand which data sources were read and which were not.
 
-Tùy chọn này không phải chế độ offline, không bảo đảm tránh API rate limit và không bảo đảm plan chạy được khi provider/backend gặp sự cố.
+This option is not an offline mode, does not guarantee avoiding API rate limits, and does not guarantee plans will run when providers/backends experience outages.
 
-## 13. Khi nào có thể cân nhắc -refresh=false?
+## 13. When might -refresh=false be considered?
 
-Một số tình huống hạn chế có thể cân nhắc:
+Limited situations where it may be considered:
 
-- Chẩn đoán nhanh một khác biệt cấu hình trong môi trường lab mà người vận hành biết state vừa được xác nhận.
-- So sánh hành vi của plan có refresh và không refresh để hiểu nguồn gốc một thay đổi.
-- Điều tra vấn đề provider read trong một môi trường thử nghiệm, với mục tiêu tạo thông tin chẩn đoán chứ không phê duyệt triển khai.
-- Giảm các lần đọc managed resource trong một thao tác tạm thời đã có đánh giá rõ ràng về tính đầy đủ của state.
+- Quick diagnostics of a configuration difference in a lab environment where the operator knows state was just confirmed.
+- Comparing behavior between a refreshed plan and an unrefreshed plan to understand the source of a change.
+- Investigating a provider read issue in a test environment, aiming to produce diagnostic information rather than approve a deployment.
+- Reducing managed resource reads in a temporary operation with a clear assessment of state completeness.
 
-Ngay cả trong những trường hợp này, cần ghi rõ plan được tạo với refresh disabled và không dùng nó như bằng chứng rằng môi trường đã đồng bộ.
+Even in these cases, clearly note that the plan was generated with refresh disabled and do not use it as proof that the environment is synchronized.
 
-Không nên dùng `-refresh=false` khi:
+Do not use `-refresh=false` when:
 
-- Chuẩn bị apply production.
-- Thực hiện drift detection hoặc audit định kỳ.
-- Có thay đổi ngoài Terraform kể từ lần apply/refresh gần nhất.
-- Vừa khôi phục state hoặc chuyển backend.
-- Resource có rủi ro cao về IAM, network, encryption, database hoặc availability.
-- Nhiều hệ thống cùng có quyền thay đổi resource.
-- Reviewer cần xác nhận chính xác tác động lên hạ tầng thực tế.
+- Preparing a production apply.
+- Performing periodic drift detection or audits.
+- Changes occurred outside Terraform since the last apply/refresh.
+- State was just restored or backend was just migrated.
+- Resources carry high risk in IAM, networking, encryption, databases, or availability.
+- Multiple systems have permission to modify resources.
+- Reviewers need to confirm exact impact on real infrastructure.
 
-## 14. Tác động tới saved plan và apply
+## 14. Impact on saved plans and apply
 
-Saved plan chứa kết quả tính toán tại thời điểm plan được tạo, cùng thông tin state và các quyết định liên quan. Nếu plan được tạo với `-refresh=false`, các managed resource chưa được refresh trước khi tính toán. Khi apply saved plan đó, Terraform thực hiện những hành động đã được ghi trong plan; nó không tự chạy lại một vòng refresh và lập kế hoạch mới để bù cho dữ liệu đã bị bỏ qua.
+A saved plan contains the computed outcome at the time the plan was created, along with state information and related decisions. If a plan was created with `-refresh=false`, managed resources were not refreshed before computation. When applying that saved plan, Terraform executes the actions recorded in the plan; it does not automatically run another refresh and re-plan cycle to compensate for skipped data.
 
-Ví dụ:
+Example:
 
 ```bash
-# Plan này không refresh managed resources
+# This plan does not refresh managed resources
 terraform plan -refresh=false -out=fast.tfplan
 
-# Hiển thị plan đã lưu
+# Inspect the saved plan
 terraform show fast.tfplan
 
-# Apply đúng nội dung plan đã lưu
+# Apply the exact saved plan contents
 terraform apply fast.tfplan
 ```
 
-Ví dụ trên minh họa hành vi, không phải khuyến nghị dùng trong production. Nếu remote object thay đổi sau khi plan được tạo, saved plan có thể không còn phản ánh hiện trạng. Terraform có một số kiểm tra tính hợp lệ của state/plan, nhưng các kiểm tra đó không thay thế việc refresh remote resource ngay trước khi review và triển khai.
+The example above illustrates behavior, not a recommendation for production. If remote objects change after the plan is created, the saved plan may no longer reflect current reality. Terraform performs some validity checks on state/plan, but those checks do not replace refreshing remote resources right before review and deployment.
 
-Với production:
+For production:
 
-1. Tạo plan mới với refresh mặc định.
-2. Review plan và xác minh backend/workspace/account.
-3. Lưu saved plan nếu cần approval.
-4. Apply đúng saved plan đã review trong cùng context.
-5. Nếu có thay đổi ngoài Terraform hoặc plan đã cũ, tạo plan mới và review lại.
+1. Create a fresh plan with default refresh.
+2. Review the plan and verify backend/workspace/account.
+3. Save the plan if approval is required.
+4. Apply the exact reviewed saved plan in the same context.
+5. If out-of-band changes occur or the plan becomes stale, generate a new plan and re-review.
 
-Không dùng saved plan tạo bằng `-refresh=false` làm artifact phê duyệt production chỉ vì plan hiển thị ít thay đổi.
+Do not use a saved plan created with `-refresh=false` as a production approval artifact just because the plan shows fewer changes.
 
-## 15. Quan hệ với -target và các tùy chọn khác
+## 15. Relationship with -target and other options
 
-`-target` giới hạn một phần graph được xử lý, còn `-refresh=false` bỏ qua refresh managed resource. Hai tùy chọn có mục đích khác nhau và có thể làm plan thiếu góc nhìn nếu dùng không cẩn thận.
+`-target` restricts the portion of the graph processed, while `-refresh=false` skips refreshing managed resources. These options have different purposes and can leave a plan with an incomplete view if used carelessly.
 
-| Tùy chọn | Mục đích | Rủi ro cần hiểu |
+| Option | Purpose | Risks to understand |
 | --- | --- | --- |
-| `-refresh=false` | Không refresh managed resource trước plan | Có thể bỏ sót drift và dùng state cũ. |
-| `-target=ADDRESS` | Tập trung plan vào một địa chỉ và dependency liên quan | Kết quả không phản ánh toàn bộ cấu hình. |
-| `-replace=ADDRESS` | Yêu cầu thay thế resource cụ thể | Có thể tạo downtime hoặc chi phí mới. |
-| `-refresh-only` | Lập plan cập nhật state theo remote object | Cần review và quyết định có chấp nhận drift không. |
+| `-refresh=false` | Skip refreshing managed resources before plan | May miss drift and rely on stale state. |
+| `-target=ADDRESS` | Focus plan on an address and related dependencies | Output does not reflect the full configuration. |
+| `-replace=ADDRESS` | Force replacement of a specific resource | May cause downtime or extra cost. |
+| `-refresh-only` | Plan state updates to match remote objects | Requires review and deciding whether to accept drift. |
 
-Không kết hợp các tùy chọn chỉ để làm plan ngắn hơn mà bỏ qua ý nghĩa của từng chế độ. Với một thay đổi bình thường, ưu tiên plan đầy đủ, có refresh và không giới hạn target.
+Do not combine options just to make plans shorter while ignoring what each mode means. For a normal change, prefer a full plan with refresh enabled and no target restrictions.
 
-## 16. Quy trình phát hiện và xử lý drift
+## 16. Drift detection and handling workflow
 
-Khi nghi ngờ drift, thực hiện quy trình:
+When drift is suspected, follow this workflow:
 
-1. Xác nhận đúng root module, backend, workspace và cloud identity.
-2. Chạy `terraform plan` với refresh mặc định.
-3. Xác định resource và thuộc tính bị thay đổi.
-4. Kiểm tra audit log, cloud activity log, controller hoặc người vận hành tạo thay đổi.
-5. Xác định thay đổi đó được chấp nhận hay cần hoàn nguyên.
-6. Nếu chấp nhận remote state, tạo refresh-only plan và review.
-7. Apply refresh-only plan để cập nhật state khi được phê duyệt.
-8. Cập nhật HCL để phản ánh trạng thái mong muốn mới nếu thay đổi được chấp nhận lâu dài.
-9. Nếu không chấp nhận drift, dùng plan mặc định để đánh giá cách đưa remote resource về HCL.
-10. Apply plan đã review và chạy plan mới để xác nhận hội tụ.
+1. Confirm the right root module, backend, workspace, and cloud identity.
+2. Run `terraform plan` with default refresh.
+3. Identify modified resources and attributes.
+4. Check audit logs, cloud activity logs, controllers, or operators behind the change.
+5. Determine whether the change should be accepted or reverted.
+6. If accepting remote state, create a refresh-only plan and review it.
+7. Apply the refresh-only plan to update state once approved.
+8. Update HCL to reflect the new desired state if accepted long term.
+9. If not accepting drift, use a default plan to evaluate bringing remote resources back to HCL.
+10. Apply the reviewed plan and run a fresh plan to confirm convergence.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện thay đổi ngoài Terraform] --> B[Plan mặc định có refresh]
-    B --> C{Thay đổi có được chấp nhận?}
-    C -->|Có| D[Refresh-only plan]
-    D --> E[Review và apply refresh-only]
-    E --> F[Cập nhật HCL nếu cần]
-    C -->|Không| G[Plan đưa remote về cấu hình]
-    G --> H[Review tác động]
-    H --> I[Apply có kiểm soát]
-    F --> J[Plan mặc định xác nhận hội tụ]
+    A[Out-of-band change detected] --> B[Default plan with refresh]
+    B --> C{Is the change accepted?}
+    C -->|Yes| D[Refresh-only plan]
+    D --> E[Review and apply refresh-only]
+    E --> F[Update HCL if needed]
+    C -->|No| G[Plan to bring remote to configuration]
+    G --> H[Review impact]
+    H --> I[Controlled apply]
+    F --> J[Default plan confirms convergence]
     I --> J
 ```
 
-Không dùng `-refresh=false` làm bước đầu tiên trong quy trình drift detection vì nó có thể che giấu chính khác biệt cần tìm.
+Do not use `-refresh=false` as the first step in a drift detection workflow because it can conceal the very discrepancies you need to find.
 
-## 17. Quy trình CI/CD để giữ plan đáng tin cậy
+## 17. CI/CD practices to keep plans reliable
 
-Pipeline triển khai nên giữ refresh mặc định ở bước tạo plan. Có thể đặt chính sách rõ ràng để ngăn biến môi trường hoặc cấu hình CLI vô tình thêm `-refresh=false`.
+Deployment pipelines should keep default refresh enabled at the planning stage. Explicit policies can be put in place to prevent environment variables or CLI configurations from inadvertently adding `-refresh=false`.
 
-Checklist pipeline:
+Pipeline checklist:
 
-- Xác định đúng commit, root module và môi trường.
-- Khởi tạo đúng backend và workspace.
-- Xác thực cloud identity và quyền provider.
-- Dùng state locking/concurrency phù hợp.
-- Chạy plan với refresh mặc định.
-- Lưu plan và log an toàn; plan có thể chứa dữ liệu nhạy cảm.
-- Review create/update/destroy/replace và drift.
-- Apply đúng saved plan đã phê duyệt.
-- Tạo plan mới nếu có thay đổi ngoài Terraform giữa lúc review và apply.
-- Ghi lại phiên bản Terraform/provider, commit, workspace, thời gian và người phê duyệt.
+- Identify the exact commit, root module, and environment.
+- Initialize the right backend and workspace.
+- Authenticate cloud identity and provider permissions.
+- Use appropriate state locking/concurrency.
+- Run `plan` with default refresh.
+- Store plans and logs securely; plans may contain sensitive data.
+- Review create/update/destroy/replace actions and drift.
+- Apply the exact approved saved plan.
+- Generate a new plan if out-of-band changes occur between review and apply.
+- Record Terraform/provider versions, commit, workspace, timestamp, and approvers.
 
-Kiểm tra các thiết lập như `TF_CLI_ARGS` hoặc `TF_CLI_ARGS_plan` trong môi trường chạy. Các biến này có thể tự thêm tùy chọn vào lệnh Terraform. Nếu một pipeline vô tình có `-refresh=false`, reviewer có thể không nhận ra plan được tạo từ state cũ.
+Check settings such as `TF_CLI_ARGS` or `TF_CLI_ARGS_plan` in the runtime environment. These variables can automatically inject options into Terraform commands. If a pipeline inadvertently has `-refresh=false`, reviewers might not realize the plan was built from stale state.
 
-Không đặt `-refresh=false` làm default trong alias hoặc wrapper dùng chung cho toàn nhóm. Nếu cần một thao tác chẩn đoán đặc biệt, hãy đặt tùy chọn ngay tại lệnh, ghi nhận lý do và không dùng artifact đó cho approval/apply production.
+Do not make `-refresh=false` the default in shared team aliases or wrappers. If a special diagnostic operation is needed, pass the option explicitly in that command, document the reason, and do not use that artifact for production approval/apply.
 
-## 18. Hiệu năng và chi phí của refresh
+## 18. Performance and cost of refresh
 
-Refresh có thể làm plan lâu hơn vì Terraform cần gọi provider để đọc nhiều resource. Với môi trường lớn, API có rate limit hoặc provider đọc chậm, thời gian plan có thể tăng đáng kể.
+Refresh can slow down plans because Terraform must call providers to read many resources. In large environments, APIs with rate limits, or slow-reading providers, plan time can increase substantially.
 
-Tuy nhiên, bỏ refresh đánh đổi độ đầy đủ của thông tin để lấy tốc độ. Nếu dùng kết quả thiếu dữ liệu để review hoặc apply, chi phí của một thay đổi sai có thể lớn hơn nhiều so với thời gian đọc API.
+However, skipping refresh trades information completeness for speed. If incomplete data is used for review or apply, the cost of an erroneous change can far exceed API read time.
 
-Trước khi cân nhắc `-refresh=false`, hãy xem các cách cải thiện an toàn hơn:
+Before considering `-refresh=false`, consider safer improvements:
 
-- Tách state theo ranh giới quản lý và vòng đời phù hợp.
-- Giảm số resource không cần thiết trong root module.
-- Tối ưu provider/API và giới hạn concurrency hợp lý.
-- Dùng cache hoặc data source phù hợp nếu provider hỗ trợ và semantics cho phép.
-- Xử lý lỗi API, timeout và rate limit ở nguyên nhân gốc.
-- Chạy drift detection theo lịch và quy trình review riêng.
+- Split state along appropriate management and lifecycle boundaries.
+- Reduce unnecessary resources in a root module.
+- Optimize providers/APIs and set reasonable concurrency limits.
+- Use caching or appropriate data sources if the provider supports them and semantics allow.
+- Address API errors, timeouts, and rate limits at the root cause.
+- Run drift detection on a dedicated schedule and review process.
 
-Không dùng `-target` hoặc `-refresh=false` thường xuyên như cách thay thế thiết kế state tốt.
+Do not frequently rely on `-target` or `-refresh=false` as a substitute for sound state design.
 
-## 19. Lỗi thường gặp và cách xử lý
+## 19. Common issues and troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remedy |
 | --- | --- | --- |
-| Plan báo `No changes` nhưng cloud console khác HCL | Plan được chạy với `-refresh=false` hoặc provider không đọc được thuộc tính | Chạy plan mặc định và kiểm tra provider read. |
-| Drift không xuất hiện trong plan | Managed resource không được refresh | Tạo plan mới với refresh mặc định. |
-| Apply theo saved plan tạo kết quả bất ngờ | Saved plan được tạo từ state cũ hoặc remote đã thay đổi sau plan | Dừng promotion, tạo plan mới và review lại. |
-| Plan chậm do refresh | Nhiều resource hoặc API/provider chậm | Điều tra API, state boundary và concurrency trước khi tắt refresh. |
-| Data source vẫn gọi API khi dùng `-refresh=false` | Tùy chọn không tắt toàn bộ provider interaction | Đọc log và phân biệt data source read với managed resource refresh. |
-| Dùng `ignore_changes` nhưng drift vẫn được thấy ở thuộc tính khác | Ignore chỉ áp dụng các thuộc tính được liệt kê | Xác minh ownership và phạm vi ignore cụ thể. |
-| State cũ sau thay đổi ngoài Terraform | Chưa refresh/apply refresh-only hoặc chưa reconcile | Chạy plan mặc định; chọn refresh-only nếu chấp nhận remote change. |
-| CI luôn tạo plan không refresh | `TF_CLI_ARGS_plan`, wrapper hoặc alias tự thêm flag | Kiểm tra pipeline environment và loại bỏ flag khỏi luồng production. |
+| Plan reports `No changes` but cloud console differs from HCL | Plan ran with `-refresh=false` or provider cannot read attribute | Run default plan and check provider read behavior. |
+| Drift does not appear in plan | Managed resources were not refreshed | Create a new plan with default refresh. |
+| Applying a saved plan yields unexpected results | Saved plan was created from stale state or remote changed after plan | Stop promotion, generate a new plan, and re-review. |
+| Plan is slow due to refresh | Many resources or slow API/provider | Investigate APIs, state boundaries, and concurrency before disabling refresh. |
+| Data sources still call APIs with `-refresh=false` | Option does not disable all provider interaction | Read logs and distinguish data source reads from managed resource refreshes. |
+| `ignore_changes` used, yet drift still appears on other attributes | Ignore applies only to listed attributes | Verify ownership and exact ignore scope. |
+| Stale state after out-of-band change | Not refreshed/refresh-only applied or reconciled | Run default plan; choose refresh-only if accepting remote change. |
+| CI always produces unrefreshed plans | `TF_CLI_ARGS_plan`, wrapper, or alias injects flag | Check pipeline environment and remove flag from production flows. |
 
-## 20. Bài thực hành
+## 20. Lab exercise
 
-Mục tiêu là quan sát sự khác biệt giữa plan mặc định và plan với `-refresh=false` khi một thuộc tính resource bị thay đổi ngoài Terraform. Thực hành trong tài khoản lab có quyền giới hạn; không làm trên production.
+The goal is to observe the difference between a default plan and a plan with `-refresh=false` when a resource attribute is modified outside Terraform. Practice in a limited-privilege lab account; do not test on production.
 
-Ví dụ cấu hình AWS S3 bucket:
+Example AWS S3 bucket configuration:
 
 ```hcl
 terraform {
@@ -433,30 +433,30 @@ resource "aws_s3_bucket" "lab" {
 }
 ```
 
-Thực hiện:
+Steps:
 
-1. Khởi tạo backend/state riêng cho lab và chạy `terraform init`.
-2. Chạy `terraform plan` rồi apply để tạo bucket thử nghiệm.
-3. Thay đổi tag `Owner` trực tiếp trong cloud console từ `terraform` thành `console`.
-4. Chạy `terraform plan` mặc định và quan sát drift được phát hiện.
-5. Chạy `terraform plan -refresh=false` và so sánh kết quả; ghi rõ vì sao plan có thể không hiển thị thay đổi tag ngoài Terraform.
-6. Không apply plan tạo bằng `-refresh=false`; đây chỉ là phép so sánh chẩn đoán.
-7. Chạy `terraform plan -refresh-only` để xem state sẽ được cập nhật theo remote object như thế nào.
-8. Nếu muốn chấp nhận thay đổi tag, apply refresh-only plan rồi cập nhật HCL cho phù hợp; nếu không, dùng plan mặc định để đưa tag về cấu hình mong muốn.
-9. Chạy plan mặc định lần nữa để xác nhận HCL, state và remote object đã hội tụ.
-10. Dùng `terraform destroy` trong state lab để dọn bucket thử nghiệm theo chính sách dữ liệu.
+1. Initialize a separate backend/state for the lab and run `terraform init`.
+2. Run `terraform plan` and then apply to create the test bucket.
+3. Change the `Owner` tag directly in the cloud console from `terraform` to `console`.
+4. Run a default `terraform plan` and observe the detected drift.
+5. Run `terraform plan -refresh=false` and compare the output; explain why the plan may fail to show the out-of-band tag change.
+6. Do not apply the plan generated with `-refresh=false`; this is only a diagnostic comparison.
+7. Run `terraform plan -refresh-only` to see how state would be updated to match the remote object.
+8. If accepting the tag change, apply the refresh-only plan and update HCL accordingly; otherwise, use a default plan to bring the tag back to the desired configuration.
+9. Run a default plan again to confirm HCL, state, and the remote object have converged.
+10. Use `terraform destroy` in the lab state to clean up the test bucket per data policies.
 
-Nếu không có tài khoản cloud lab, có thể hoàn thành bài bằng cách phân tích tình huống giả định và lập bảng kết quả mong đợi của ba lệnh plan. Không dùng production để thử nghiệm.
+If you do not have a cloud lab account, complete the exercise by analyzing the hypothetical scenario and tabulating expected outputs for the three plan commands. Never use production for experimentation.
 
-## Tự kiểm tra
+## Self-check
 
-- Refresh mặc định giúp Terraform phát hiện điều gì trước khi lập plan?
-- `-refresh=false` bỏ qua bước nào và vẫn có thể thực hiện loại truy vấn provider nào?
-- Vì sao plan có thể báo `No changes` dù remote infrastructure đã drift?
-- Điều gì có thể xảy ra nếu resource bị xóa ngoài Terraform nhưng plan dùng state cũ?
-- `-refresh=false` khác `ignore_changes` như thế nào?
-- `-refresh=false` khác refresh-only mode như thế nào?
-- Vì sao saved plan tạo khi không refresh không nên dùng để phê duyệt production?
-- Khi nào có thể cân nhắc `-refresh=false` cho mục đích chẩn đoán?
-- Làm thế nào để xử lý drift được chấp nhận bằng refresh-only plan?
-- Pipeline nên kiểm tra những thiết lập nào để tránh vô tình tắt refresh?
+- What does default refresh help Terraform detect before planning?
+- Which step does `-refresh=false` skip, and what type of provider queries can it still execute?
+- Why can a plan report `No changes` even when remote infrastructure has drifted?
+- What can happen if a resource is deleted outside Terraform while a plan uses stale state?
+- How does `-refresh=false` differ from `ignore_changes`?
+- How does `-refresh=false` differ from refresh-only mode?
+- Why should a saved plan created without refresh not be used for production approval?
+- When can `-refresh=false` be considered for diagnostic purposes?
+- How should accepted drift be handled using a refresh-only plan?
+- Which settings should a pipeline check to avoid accidentally disabling refresh?

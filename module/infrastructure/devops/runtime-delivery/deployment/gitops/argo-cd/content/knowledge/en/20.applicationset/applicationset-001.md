@@ -1,81 +1,81 @@
-# Bài toán sinh nhiều Application từ một khai báo
+# The Problem of Generating Multiple Applications from a Single Declaration
 
-## Mục tiêu và tình huống mở đầu
+## Objectives and Opening Scenario
 
-Một Application của Argo CD mô tả nguồn triển khai, project, cluster đích và namespace cho một đơn vị quản lý. Khi cần triển khai cùng một thành phần tới nhiều môi trường hoặc nhiều cluster, người vận hành thường bắt đầu bằng cách sao chép Application rồi đổi tên, destination và một vài tham số.
+An Argo CD Application describes the deployment source, project, destination cluster, and namespace for a unit of management. When the same component needs to be deployed to multiple environments or multiple clusters, operators often start by copying an Application and changing its name, destination, and a few parameters.
 
-Cách này dễ hiểu khi chỉ có hai bản. Khi số lượng tăng lên, những bản sao bắt đầu khác nhau ngoài ý định: một bản dùng revision cũ, một bản thiếu nhãn, một bản còn bật tự động sync trong khi các bản khác đã thay đổi. Công việc lặp lại nằm ở việc quản lý **tập Application**, trước cả việc quản lý Deployment hay Service.
+This approach is easy to understand when there are only two copies. As the count grows, the copies begin to drift unintentionally: one uses an old revision, one is missing a label, and one still has auto-sync enabled while the others have changed. The repetitive work lies in managing the **set of Applications**, even before managing Deployments or Services.
 
-ApplicationSet giải quyết bài toán này bằng cách kết hợp dữ liệu đầu vào với một template để tạo và duy trì nhiều Application. Nó phù hợp với phạm vi DEVOPS_ARGO_CD: dùng Git làm nguồn trạng thái mong muốn, triển khai Kubernetes theo GitOps và đối soát liên tục với cluster.
+ApplicationSet solves this problem by combining input data with a template to create and maintain multiple Applications. It fits the DEVOPS_ARGO_CD scope: using Git as the source of desired state, deploying to Kubernetes with GitOps, and continuously reconciling against the cluster.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận biết khi nào cần ApplicationSet thay vì tiếp tục sao chép Application.
-- Giải thích vai trò của generator, template và ApplicationSet controller.
-- Phân biệt việc sinh Application với việc sync workload của từng Application.
-- Viết một ApplicationSet đơn giản sinh hai Application.
-- Theo dõi thay đổi của tập Application khi thêm, sửa hoặc bỏ dữ liệu đầu vào.
-- Nhận diện rủi ro về định danh, số lượng, quyền và vòng đời.
+- Recognize when ApplicationSet is needed instead of continuing to copy Applications.
+- Explain the roles of the generator, template, and ApplicationSet controller.
+- Distinguish between generating Applications and syncing each Application's workload.
+- Write a simple ApplicationSet that generates two Applications.
+- Track changes to the Application set when adding, editing, or removing input data.
+- Identify risks around identity, count, permissions, and lifecycle.
 
-Các kết quả trong phần lab là kỳ vọng để kiểm chứng trên môi trường của người học. Bài không khẳng định đã chạy các lệnh trên một cluster cụ thể.
+The results in the lab section are expectations to be verified in the learner's own environment. This lesson does not claim that the commands were executed on a specific cluster.
 
-## 1. Từ sao chép Application đến quản lý một tập
+## 1. From Copying Applications to Managing a Set
 
-### 1.1. Phần giống nhau và phần thay đổi
+### 1.1. What Is Shared and What Changes
 
-Giả sử cần triển khai một cấu hình dùng chung tới môi trường dev và test:
+Suppose a shared configuration needs to be deployed to the dev and test environments:
 
-| Thuộc tính | Dev | Test |
+| Attribute | Dev | Test |
 |---|---|---|
 | Application name | `settings-dev` | `settings-test` |
 | Project | `settings-lab` | `settings-lab` |
-| Repository | Cùng repository | Cùng repository |
+| Repository | Same repository | Same repository |
 | Source path | `demo/config` | `demo/config` |
 | Revision | `main` | `main` |
-| Cluster | Cluster lab | Cluster lab |
+| Cluster | Lab cluster | Lab cluster |
 | Namespace | `settings-dev` | `settings-test` |
 
-Hai Application có nhiều trường giống nhau. Nếu sao chép YAML, người vận hành phải duy trì những trường chung ở nhiều nơi.
+The two Applications have many identical fields. If copying YAML, operators must maintain those shared fields in multiple places.
 
-Với ApplicationSet:
+With ApplicationSet:
 
-- Phần chung trở thành template.
-- Phần thay đổi trở thành các bộ tham số.
-- Controller tính tập Application mong muốn và đối chiếu với các Application đang quản lý.
+- The shared part becomes the template.
+- The varying parts become parameter sets.
+- The controller computes the desired set of Applications and reconciles it against the managed Applications.
 
-Đây không chỉ là cách rút ngắn YAML. Tập dữ liệu đầu vào còn định nghĩa **những Application nào cần tồn tại**.
+This is not just a way to shorten YAML. The input dataset also defines **which Applications should exist**.
 
-### 1.2. Khi số lượng tăng
+### 1.2. When the Count Grows
 
-Nếu có 12 dịch vụ, 3 môi trường và 4 cluster, phép nhân lý thuyết tạo ra 144 tổ hợp. Trong thực tế, không phải tổ hợp nào cũng hợp lệ: có dịch vụ không chạy ở production hoặc cluster chỉ dành cho một nhóm.
+If there are 12 services, 3 environments, and 4 clusters, the theoretical product creates 144 combinations. In practice, not every combination is valid: some services do not run in production, or a cluster is dedicated to a single team.
 
-ApplicationSet giúp mô tả quy tắc sinh tập này, nhưng quy tắc vẫn phải phản ánh đúng nhu cầu. Một generator lấy quá nhiều đầu vào có thể tạo ra nhiều Application hơn dự kiến.
+ApplicationSet helps describe the rule for generating this set, but the rule must still reflect actual requirements. A generator that pulls in too much input can create more Applications than intended.
 
-Vì vậy, khi thiết kế cần trả lời trước:
+Therefore, when designing, answer these questions first:
 
 ~~~text
-Đơn vị nào được lặp lại?
-Mỗi Application đại diện cho dịch vụ, môi trường hay cluster nào?
-Tổ hợp nào được phép?
-Ai sở hữu danh sách đầu vào?
-Điều gì xảy ra khi một phần tử biến mất?
+Which unit is being repeated?
+Which service, environment, or cluster does each Application represent?
+Which combinations are allowed?
+Who owns the input list?
+What happens when an element disappears?
 ~~~
 
-Nếu chưa trả lời được, việc chuyển mọi thứ sang một template phức tạp có thể chỉ che đi sự khác biệt cần được quản lý rõ ràng.
+If these cannot be answered yet, moving everything into a complex template may only hide differences that need to be managed explicitly.
 
-### 1.3. Khi Application riêng vẫn phù hợp
+### 1.3. When Individual Applications Are Still Appropriate
 
-Một số Application có vòng đời, nguồn và chính sách hoàn toàn khác nhau. Chúng có thể được quản lý độc lập nếu không có một quy tắc tập hợp hữu ích.
+Some Applications have completely different lifecycles, sources, and policies. They can be managed independently if there is no useful grouping rule.
 
-ApplicationSet phù hợp khi có phần chung đủ rõ và một nguồn dữ liệu đáng tin để xác định các thành viên. Không cần dùng nó cho mọi Application chỉ để tạo cấu trúc nhiều tầng.
+ApplicationSet is suitable when there is a clear shared core and a reliable data source to determine the members. There is no need to use it for every Application just to create a multi-layered structure.
 
-Tài liệu giới thiệu ApplicationSet mô tả các trường hợp quản lý nhiều Application, nhiều repository hoặc nhiều cluster theo mẫu chung. [Giới thiệu ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/).
+The ApplicationSet introduction documentation describes use cases for managing multiple Applications, multiple repositories, or multiple clusters from a common pattern. [ApplicationSet Introduction](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/).
 
-## 2. Mô hình generator, template và tập kết quả
+## 2. The Generator, Template, and Resulting Set Model
 
-### 2.1. Generator tạo bộ tham số
+### 2.1. The Generator Produces Parameter Sets
 
-Generator xác định dữ liệu để điền vào template. Với List generator, dữ liệu được ghi trực tiếp:
+A generator determines the data used to populate the template. With the List generator, data is written directly:
 
 ~~~yaml
 generators:
@@ -87,20 +87,20 @@ generators:
           namespace: settings-test
 ~~~
 
-Có hai bộ tham số:
+There are two parameter sets:
 
 ~~~text
-Bộ 1: env=dev, namespace=settings-dev
-Bộ 2: env=test, namespace=settings-test
+Set 1: env=dev, namespace=settings-dev
+Set 2: env=test, namespace=settings-test
 ~~~
 
-Tên `env` và `namespace` trong ví dụ do người thiết kế chọn. Chúng không tự tạo môi trường hay namespace. Chỉ khi template sử dụng các giá trị đó thì chúng mới ảnh hưởng Application đầu ra.
+The names `env` and `namespace` in the example are chosen by the designer. They do not automatically create environments or namespaces. Only when the template uses those values do they affect the output Application.
 
-List generator hỗ trợ các key/value phù hợp làm tham số; các cluster đích vẫn cần được Argo CD nhận biết và có kết nối trước. ApplicationSet không đăng ký cluster chỉ vì một URL có trong list. [List generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/).
+The List generator supports key/value pairs suitable as parameters; destination clusters still need to be known to and connected in Argo CD beforehand. ApplicationSet does not register a cluster just because a URL appears in a list. [List generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/).
 
-### 2.2. Template mô tả một Application
+### 2.2. The Template Describes an Application
 
-Phần template gần giống metadata và spec của một Application:
+The template section closely resembles the metadata and spec of an Application:
 
 ~~~yaml
 template:
@@ -117,118 +117,118 @@ template:
       namespace: '{{.namespace}}'
 ~~~
 
-Với bộ tham số dev, template sinh Application `settings-dev` có destination namespace `settings-dev`. Với bộ test, nó sinh `settings-test`.
+With the dev parameter set, the template generates Application `settings-dev` with destination namespace `settings-dev`. With the test set, it generates `settings-test`.
 
-Đường dẫn source, cluster và project đang được giữ cố định. Đây là một lựa chọn có chủ đích: người sửa dữ liệu môi trường chưa được trao quyền chọn project hoặc cluster khác.
+The source path, cluster, and project are kept fixed. This is an intentional choice: someone editing environment data has not been granted the authority to choose a different project or cluster.
 
-### 2.3. Controller đối soát tập Application
+### 2.3. The Controller Reconciles the Set of Applications
 
-Có thể mô tả ngắn gọn:
+This can be summarized briefly:
 
 ~~~text
-Dữ liệu generator
+Generator data
         +
-Template Application
+Application template
         ↓
-Tập Application mong muốn
+Desired set of Applications
         ↓
-Đối chiếu với Application hiện có
+Reconcile against existing Applications
         ↓
-Tạo, cập nhật hoặc loại bỏ theo policy hiệu lực
+Create, update, or remove according to the effective policy
 ~~~
 
-Việc tạo, cập nhật và xóa phụ thuộc policy của controller và ApplicationSet. Không nên luôn diễn giải phép tính trên thành “mọi khác biệt đều bị xóa ngay”.
+Creation, updates, and deletion depend on the policy of the controller and the ApplicationSet. The computation above should not always be interpreted as "every difference is deleted immediately".
 
-Dữ liệu được đọc lại khi nào còn phụ thuộc loại generator và cấu hình. List thay đổi cùng ApplicationSet; Git hoặc SCM có cơ chế đọc nguồn riêng. Không giả định mọi loại generator được cập nhật tức thì sau mỗi thay đổi bên ngoài.
+When data is re-read also depends on the generator type and configuration. List changes along with the ApplicationSet; Git or SCM has its own source polling/reading mechanism. Do not assume every generator type updates instantaneously after every external change.
 
-### 2.4. Tên là định danh quan trọng
+### 2.4. Name Is a Critical Identifier
 
-Một template tên tốt cần ổn định và đủ phân biệt các thành viên:
+A good name template needs to be stable and distinguish members sufficiently:
 
 ~~~text
-<dịch vụ>-<môi trường>-<cluster>
+<service>-<environment>-<cluster>
 ~~~
 
-Không phải ứng dụng nào cũng cần đủ ba phần, nhưng phải tránh trùng trong namespace chứa Application.
+Not every application needs all three parts, but collisions must be avoided within the namespace containing the Applications.
 
-Hai đầu vào khác nhau tạo cùng tên không có nghĩa controller sẽ quản lý hai Application độc lập. Ngược lại, đổi thuật toán đặt tên có thể khiến tập mới có tên khác tập cũ, dẫn tới tạo mới và loại bỏ thay vì cập nhật tại chỗ.
+Two different inputs producing the same name does not mean the controller will manage two independent Applications. Conversely, changing the naming algorithm can cause the new set to have different names from the old set, leading to new creations and removals instead of in-place updates.
 
-Các hàm chuẩn hóa tên có ích khi dữ liệu nguồn không phù hợp quy tắc tên Kubernetes, nhưng chuẩn hóa có thể làm hai giá trị khác nhau thành cùng tên. Cần kiểm tra tính duy nhất sau khi render.
+Name normalization functions are useful when source data does not conform to Kubernetes naming rules, but normalization can turn two different values into the same name. Uniqueness must be verified after rendering.
 
-## 3. Hai vòng đối soát khác nhau
+## 3. Two Different Reconciliation Loops
 
-### 3.1. ApplicationSet controller quản lý Application
+### 3.1. The ApplicationSet Controller Manages Applications
 
-ApplicationSet controller chủ yếu duy trì các Application phù hợp với khai báo. Nó không trực tiếp thay thế application controller để áp dụng Deployment, Service hay ConfigMap vào cluster đích. [Cách ApplicationSet tương tác với Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/).
+The ApplicationSet controller primarily maintains Applications matching the declaration. It does not directly replace the application controller to apply Deployments, Services, or ConfigMaps into destination clusters. [How ApplicationSet interacts with Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/).
 
-### 3.2. Argo CD xử lý source và workload của từng Application
+### 3.2. Argo CD Processes Each Application's Source and Workload
 
-Sau khi Application tồn tại, Argo CD đọc source của nó, render manifest bằng công cụ phù hợp rồi so sánh với tài nguyên live. Workload được áp dụng khi có sync theo cấu hình và quyền tương ứng.
+After an Application exists, Argo CD reads its source, renders manifests with the appropriate tool, and compares them against live resources. Workloads are applied when synced according to the corresponding configuration and permissions.
 
 ~~~mermaid
 flowchart TB
-    A[ApplicationSet và dữ liệu generator] --> B[ApplicationSet controller]
+    A[ApplicationSet and generator data] --> B[ApplicationSet controller]
     B --> C[Application dev]
     B --> D[Application test]
-    C --> E[Argo CD đọc source và so sánh]
-    D --> F[Argo CD đọc source và so sánh]
-    E --> G[Sync vào namespace dev]
-    F --> H[Sync vào namespace test]
+    C --> E[Argo CD reads source and compares]
+    D --> F[Argo CD reads source and compares]
+    E --> G[Sync into namespace dev]
+    F --> H[Sync into namespace test]
 ~~~
 
-Một ApplicationSet có thể sinh Application thành công trong khi Application đó lỗi repository, bị project chặn hoặc chưa được sync.
+An ApplicationSet can generate an Application successfully while that Application has a repository error, is blocked by a project, or has not been synced yet.
 
-### 3.3. Ba trạng thái cần quan sát
+### 3.3. Three States to Observe
 
-| Câu hỏi | Đối tượng hoặc dữ liệu cần xem |
+| Question | Object or data to inspect |
 |---|---|
-| Generator/template có tạo được tập mong muốn không? | ApplicationSet, conditions, events, controller log |
-| Application đầu ra có cấu hình đúng không? | Spec, nhãn, owner reference của từng Application |
-| Workload đã đồng bộ và hoạt động chưa? | Sync status, health, operation result và tài nguyên cluster |
+| Did the generator/template produce the desired set? | ApplicationSet, conditions, events, controller logs |
+| Is the output Application configured correctly? | Spec, labels, owner references of each Application |
+| Has the workload synced and become active? | Sync status, health, operation result, and cluster resources |
 
-Không dùng một trạng thái chung “ApplicationSet đã có” để kết luận mọi môi trường đã triển khai thành công.
+Do not use a single overall status like "ApplicationSet exists" to conclude that every environment has been deployed successfully.
 
-ApplicationSet cũng không tự tạo một giao dịch nguyên tử trên tất cả Application. Một ứng dụng thành công không bắt buộc ứng dụng khác phải thành công hoặc cùng rollback. Những chiến lược triển khai theo nhóm cần cơ chế và cấu hình riêng.
+ApplicationSet also does not automatically create an atomic transaction across all Applications. One application succeeding does not require another application to succeed or roll back together. Coordinated group deployment strategies require separate mechanisms and configurations.
 
-## 4. Phân biệt các công cụ liên quan
+## 4. Distinguishing Related Tools
 
-| Khái niệm | Quản lý hoặc tạo ra gì? | Vai trò trong bài toán |
+| Concept | What does it manage or produce? | Role in the problem |
 |---|---|---|
-| Application | Một cấu hình nguồn và đích triển khai | Đơn vị so sánh và sync workload |
-| ApplicationSet | Một tập Application | Quản lý các thành viên theo dữ liệu và template |
-| AppProject | Ràng buộc nguồn, đích, tài nguyên và quyền project | Giới hạn phạm vi Application được làm |
-| Helm | Render chart thành manifest | Tạo Deployment, Service hoặc tài nguyên khác từ chart |
-| Kustomize | Kết hợp và biến đổi manifest | Quản lý base/overlay ở tầng workload |
-| App of Apps | Application triển khai các Application con từ source | Một mô hình khai báo quản lý cấu trúc Application |
+| Application | A source and deployment destination configuration | Unit of comparison and workload sync |
+| ApplicationSet | A set of Applications | Manages members according to data and template |
+| AppProject | Constraints on sources, destinations, resources, and project permissions | Limits what an Application is allowed to do |
+| Helm | Renders charts into manifests | Creates Deployments, Services, or other resources from a chart |
+| Kustomize | Combines and transforms manifests | Manages base/overlay at the workload layer |
+| App of Apps | An Application deploying child Applications from a source | A declarative pattern for managing Application structure |
 
-ApplicationSet không thay Helm hoặc Kustomize. Mỗi Application sinh ra có thể dùng Helm, Kustomize hoặc YAML thuần như một Application bình thường.
+ApplicationSet does not replace Helm or Kustomize. Each generated Application can use Helm, Kustomize, or plain YAML just like a normal Application.
 
-Một chart cũng có thể render Application CR. Khi đó cần hiểu rõ ai quản lý từng tầng, tránh để hai cơ chế cùng duy trì một Application.
+A chart can also render Application CRs. In that case, you must clearly understand who manages each layer and avoid having two mechanisms maintain the same Application simultaneously.
 
-AppProject cũng không được ApplicationSet tự tạo chỉ vì template ghi tên project. Project phải tồn tại và cho phép cấu hình nguồn, đích cùng tài nguyên cần thiết.
+An AppProject is also not automatically created by ApplicationSet just because the template specifies a project name. The project must exist and permit the required sources, destinations, and resources.
 
-## 5. Chọn nguồn dữ liệu generator
+## 5. Choosing a Generator Data Source
 
-Ở mức nhập môn, có thể phân loại nhu cầu như sau:
+At an introductory level, requirements can be categorized as follows:
 
-| Nhu cầu | Loại đầu vào thường phù hợp |
+| Requirement | Commonly suitable input type |
 |---|---|
-| Danh sách môi trường nhỏ, rõ ràng | List |
-| Cluster đã đăng ký và được chọn theo metadata | Cluster generator |
-| Thư mục hoặc file trong Git xác định ứng dụng | Git generator |
-| Kết hợp các chiều dữ liệu | Matrix hoặc cơ chế kết hợp phù hợp |
-| Môi trường preview theo PR | Pull Request generator |
-| Phát hiện repository từ SCM | SCM Provider generator |
+| Small, explicit list of environments | List |
+| Registered clusters selected by metadata | Cluster generator |
+| Directories or files in Git identifying applications | Git generator |
+| Combining multiple data dimensions | Matrix or an appropriate combining mechanism |
+| Preview environments per PR | Pull Request generator |
+| Discovering repositories from an SCM | SCM Provider generator |
 
-Các generator có khả năng và giới hạn riêng; không cần học tất cả trước khi làm được bài toán cơ bản. Bắt đầu bằng List giúp nhìn rõ mối quan hệ giữa mỗi bộ tham số và một Application đầu ra. [Danh mục generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators/).
+Each generator has its own capabilities and limitations; you do not need to learn all of them before solving the basic problem. Starting with List makes it easy to see the relationship between each parameter set and an output Application. [Generator catalog](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators/).
 
-Khi chuyển sang nguồn động, phải bổ sung câu hỏi về lỗi truy cập, số lượng đầu vào, dữ liệu không hợp lệ và quyền sửa nguồn. Một selector quá rộng có thể có tác động tương tự việc thêm nhiều dòng List cùng lúc.
+When moving to dynamic sources, you must add questions about access errors, input counts, invalid data, and permissions to modify the source. An overly broad selector can have the same impact as adding many List rows at once.
 
-## 6. Go template và hợp đồng dữ liệu
+## 6. Go Template and the Data Contract
 
-### 6.1. Bật cách template một cách rõ ràng
+### 6.1. Enable Templating Explicitly
 
-Bài dùng:
+This lesson uses:
 
 ~~~yaml
 goTemplate: true
@@ -236,54 +236,54 @@ goTemplateOptions:
   - missingkey=error
 ~~~
 
-Cú pháp tham chiếu key có dấu chấm, như `{{.env}}`. Không trộn cú pháp ví dụ cũ với Go template mà không đối chiếu cấu hình.
+The key reference syntax uses a dot, such as `{{.env}}`. Do not mix old example syntax with Go template without verifying the configuration.
 
-`missingkey=error` giúp phát hiện việc template truy cập key không tồn tại thay vì âm thầm sinh một giá trị không như mong muốn. Đây là một kiểm tra hợp đồng dữ liệu hữu ích; nó không thay toàn bộ việc validate giá trị hay kiểm tra quyền.
+`missingkey=error` helps detect when a template accesses a non-existent key instead of silently generating an unintended value. This is a useful data contract check; it does not replace full value validation or permission checks.
 
-### 6.2. Không phải mọi field đều được template như nhau
+### 6.2. Not Every Field Is Templated the Same Way
 
-Go template của ApplicationSet được áp dụng theo cơ chế của tính năng, đặc biệt có giới hạn với kiểu field và phạm vi biểu thức. Không nên nghĩ rằng có thể đặt một chuỗi template vào mọi boolean, object hay cấu trúc rồi YAML sẽ tự đổi kiểu.
+ApplicationSet's Go template is applied according to the feature's mechanism, with particular limitations on field types and expression scope. Do not assume you can put a template string into any boolean, object, or structure and have YAML convert types automatically.
 
-Ở bài nhập môn, giữ các trường boolean và chính sách chung dưới dạng giá trị YAML cố định; chỉ template các trường chuỗi đơn giản. Khi cần template nâng cao hoặc patch, đọc giới hạn theo phiên bản. [Go template của ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
+In this introductory lesson, keep boolean fields and general policies as fixed YAML values; only template simple string fields. When advanced templating or patching is needed, read the version-specific limitations. [ApplicationSet Go template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/).
 
-### 6.3. Dữ liệu cần có ý nghĩa rõ ràng
+### 6.3. Data Must Have Clear Semantics
 
-Hợp đồng đầu vào của lab:
+Input contract for the lab:
 
 ~~~text
 env:
-  Chuỗi ổn định để tạo tên Application và nhãn.
-  Không trùng giữa các phần tử.
+  Stable string for generating the Application name and labels.
+  No duplicates across elements.
 
 namespace:
-  Namespace đích đã được chuẩn bị.
-  Phải thuộc destination của project settings-lab.
+  Prepared destination namespace.
+  Must belong to the destinations of project settings-lab.
 ~~~
 
-Giữ project và repository cố định giúp người đọc thấy phần nào là tham số nghiệp vụ, phần nào là ranh giới do nền tảng kiểm soát.
+Keeping the project and repository fixed helps readers see which parts are business/environment parameters and which parts are platform-controlled boundaries.
 
-Nếu sau này thêm `revision` vào dữ liệu, phải xác định ai được chọn revision và quy tắc phát hành. Thêm key vào generator là một quyết định thiết kế, không chỉ thao tác giảm lặp.
+If `revision` is added to the data later, it must be decided who is allowed to choose the revision and what the release rules are. Adding a key to a generator is a design decision, not just a deduplication step.
 
-## 7. Lab: một khai báo sinh hai Application
+## 7. Lab: One Declaration Generating Two Applications
 
-### 7.1. Điều kiện trước khi bắt đầu
+### 7.1. Prerequisites
 
-Chuẩn bị một cluster lab, Argo CD có ApplicationSet controller hoạt động và quyền quản trị lab phù hợp. Ví dụ đặt các CR trong namespace `argocd` theo cài đặt thông thường; nếu hệ thống đổi namespace hoặc bật tính năng khác, điều chỉnh có chủ đích.
+Prepare a lab cluster, Argo CD with a running ApplicationSet controller, and appropriate lab administrative permissions. The examples place CRs in the `argocd` namespace as in standard installations; if your system uses a different namespace or has different features enabled, adjust intentionally.
 
-Cần:
+Requirements:
 
-- Kubernetes context `platform-lab` chỉ tới cluster lab.
-- Argo CD context `lab` đã đăng nhập đúng server.
-- Repository mà Argo CD đọc được.
-- Nhánh `main` và path `demo/config` chứa YAML mẫu.
-- Hai namespace `settings-dev` và `settings-test` chưa chứa tài nguyên trùng tên của bài.
-- Không dùng dữ liệu thật hoặc tự động hóa production trong lab.
+- Kubernetes context `platform-lab` pointing to the lab cluster.
+- Argo CD context `lab` logged in to the correct server.
+- A repository readable by Argo CD.
+- Branch `main` and path `demo/config` containing the sample YAML.
+- Two namespaces `settings-dev` and `settings-test` that do not yet contain resources with conflicting lesson names.
+- Do not use real data or production automation in the lab.
 
-URL `https://github.com/example/argocd-appset-lab.git` là placeholder. Thay bằng repository thật ở cả AppProject và ApplicationSet trước khi chạy. Nếu repository riêng tư, đăng ký credential đọc theo cơ chế của môi trường; không đưa token vào YAML.
+The URL `https://github.com/example/argocd-appset-lab.git` is a placeholder. Replace it with a real repository in both the AppProject and ApplicationSet before running. If the repository is private, register read credentials using your environment's mechanism; do not put tokens in YAML.
 
-### 7.2. Chuẩn bị manifest workload trong Git
+### 7.2. Prepare the Workload Manifest in Git
 
-Đặt file `demo/config/configmap.yaml` trong repository:
+Place the file `demo/config/configmap.yaml` in the repository:
 
 ~~~yaml
 apiVersion: v1
@@ -295,15 +295,15 @@ data:
   lesson: "one-template-many-applications"
 ~~~
 
-File cố ý không ghi namespace. Trong lab này, mỗi Application dùng destination namespace của nó để áp dụng ConfigMap.
+The file intentionally omits a namespace. In this lab, each Application uses its destination namespace to apply the ConfigMap.
 
-Cùng một tên `demo-settings` có thể tồn tại ở hai namespace khác nhau. Nếu cả hai Application cùng chỉ tới một namespace, chúng có thể tranh quyền quản lý cùng một tài nguyên; ApplicationSet không tự tách workload chỉ vì tên Application khác nhau.
+The same name `demo-settings` can exist in two different namespaces. If both Applications point to the same namespace, they can contend over managing the same resource; ApplicationSet does not automatically isolate workloads just because the Application names differ.
 
-Commit nội dung vào revision mà template sẽ theo dõi. Kiểm tra repository/path đọc được trước khi điều tra ApplicationSet nếu có lỗi source.
+Commit the content to the revision that the template will track. Verify that the repository/path is readable before investigating ApplicationSet if a source error occurs.
 
-### 7.3. Chuẩn bị namespace và project
+### 7.3. Prepare Namespaces and Project
 
-Tạo hai namespace dùng một lần cho lab:
+Create two disposable namespaces for the lab:
 
 ~~~bash
 kubectl --context platform-lab create namespace settings-dev
@@ -311,9 +311,9 @@ kubectl --context platform-lab create namespace settings-dev
 kubectl --context platform-lab create namespace settings-test
 ~~~
 
-Nếu namespace đã tồn tại, xác minh nó thuộc lab và không có tài nguyên trùng thay vì xóa để chạy lại.
+If a namespace already exists, verify that it belongs to the lab and has no conflicting resources rather than deleting it to rerun.
 
-Lưu `settings-project.yaml`:
+Save `settings-project.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -336,19 +336,19 @@ spec:
       kind: ConfigMap
 ~~~
 
-Sau khi thay URL, áp dụng trên lab:
+After replacing the URL, apply it in the lab:
 
 ~~~bash
 kubectl --context platform-lab apply -f settings-project.yaml
 ~~~
 
-Project chỉ cho phép ConfigMap ở hai namespace cụ thể. Nó không cho phép tạo namespace hoặc các tài nguyên cluster-scoped. Đây là lý do namespace được chuẩn bị riêng.
+The project only allows ConfigMaps in two specific namespaces. It does not allow creating namespaces or cluster-scoped resources. This is why the namespaces are prepared separately.
 
-Nếu Argo CD không thể quản lý cluster nội bộ trong cấu hình hiện có, phải đăng ký hoặc sửa kết nối lab phù hợp trước. Việc ghi server URL không tạo credential mới.
+If Argo CD cannot manage the in-cluster target in its current configuration, register or fix the appropriate lab connection first. Writing a server URL does not create new credentials.
 
-### 7.4. Khai báo ApplicationSet
+### 7.4. Declare the ApplicationSet
 
-Lưu `settings-fleet.yaml`:
+Save `settings-fleet.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -386,41 +386,41 @@ spec:
         namespace: '{{.namespace}}'
 ~~~
 
-Điểm cần đọc kỹ:
+Points to read carefully:
 
-- `generators` có hai phần tử List.
-- `template.metadata.name` tạo hai định danh Application.
-- Các Application được controller tạo trong phạm vi namespace quản lý của lab.
-- `template.spec.destination.namespace` chọn namespace workload.
-- Chưa có child automatic sync nên có thể quan sát Application trước khi tạo ConfigMap.
-- `spec.syncPolicy.preserveResourcesOnDeletion` ở tầng ApplicationSet phục vụ lựa chọn vòng đời của lab; nó không có nghĩa tắt mọi kiểu xóa hoặc prune.
+- `generators` has two List elements.
+- `template.metadata.name` produces two Application identifiers.
+- The Applications are created by the controller within the lab's management namespace.
+- `template.spec.destination.namespace` selects the workload namespace.
+- There is no child automatic sync yet, so the Applications can be observed before creating the ConfigMaps.
+- `spec.syncPolicy.preserveResourcesOnDeletion` at the ApplicationSet level serves the lab's lifecycle choice; it does not mean disabling every kind of deletion or pruning.
 
-Tài liệu đặc tả liệt kê cấu trúc và các trường ApplicationSet. [ApplicationSet specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/).
+The specification documentation lists the structure and fields of an ApplicationSet. [ApplicationSet specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/).
 
-### 7.5. Xem trước tập Application
+### 7.5. Preview the Application Set
 
-Nếu phiên bản hỗ trợ, dùng lệnh generate:
+If supported by your version, use the generate command:
 
 ~~~bash
 argocd appset generate settings-fleet.yaml --argocd-context lab -o yaml
 ~~~
 
-Đọc đầu ra trước khi áp dụng, chú ý:
+Inspect the output before applying, paying attention to:
 
 ~~~text
-Số lượng: 2
-Tên: settings-dev, settings-test
+Count: 2
+Names: settings-dev, settings-test
 Project: settings-lab
-Repository và revision: đúng nguồn lab
-Namespace đích: settings-dev, settings-test
-Không có đích quản trị hoặc Application ngoài dự kiến
+Repository and revision: matching lab source
+Destination namespaces: settings-dev, settings-test
+No administrative destinations or unexpected Applications
 ~~~
 
-Không gọi đây là một renderer offline thuần túy; lệnh có thể sử dụng kết nối, quyền và dịch vụ Argo CD theo cách triển khai của phiên bản. Nếu lỗi kết nối hoặc quyền, chưa thể kết luận template sai. [Tham chiếu appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
+Do not call this a purely offline renderer; the command may use Argo CD connections, permissions, and services depending on the version's implementation. If a connection or permission error occurs, you cannot conclude the template is wrong. [appset generate reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/).
 
-Preview không triển khai workload và không chứng minh namespace/project/cluster sẽ cho phép toàn bộ thao tác thực tế. Nó là bước kiểm tra hình dạng đầu ra.
+Preview does not deploy workloads and does not prove that the namespace, project, or cluster will allow all actual operations. It is a step to check the output shape.
 
-### 7.6. Áp dụng và quan sát Application
+### 7.6. Apply and Observe the Applications
 
 ~~~bash
 kubectl --context platform-lab apply -f settings-fleet.yaml
@@ -434,11 +434,11 @@ kubectl --context platform-lab -n argocd get application settings-dev -o yaml
 kubectl --context platform-lab -n argocd get application settings-test -o yaml
 ~~~
 
-Không cần áp dụng riêng hai Application đầu ra. Controller mới là chủ thể duy trì chúng từ ApplicationSet.
+There is no need to apply the two output Applications separately. The controller is what maintains them from the ApplicationSet.
 
-Đối chiếu owner reference, tên, nhãn và spec. Kỳ vọng có hai Application, mỗi ứng dụng giữ đúng destination. Những field như status và metadata do hệ thống quản lý không cần giống nguyên văn preview.
+Compare owner references, names, labels, and specs. Expect two Applications, each holding the right destination. Fields like status and system-managed metadata do not need to match the preview verbatim.
 
-Tại thời điểm này, ConfigMap có thể chưa tồn tại vì bài chưa bật auto-sync:
+At this point, the ConfigMaps may not exist yet because the lesson has not enabled auto-sync:
 
 ~~~bash
 kubectl --context platform-lab -n settings-dev get configmap demo-settings
@@ -446,11 +446,11 @@ kubectl --context platform-lab -n settings-dev get configmap demo-settings
 kubectl --context platform-lab -n settings-test get configmap demo-settings
 ~~~
 
-Nếu chưa có, điều đó không tự nói ApplicationSet thất bại. Cần xem các Application đã được sinh và nguồn có được so sánh thành công chưa.
+If they do not exist yet, that alone does not mean ApplicationSet failed. Check whether the Applications have been generated and whether the source was compared successfully.
 
-### 7.7. Sync từng Application
+### 7.7. Sync Each Application
 
-Đối chiếu diff và trạng thái trước khi sync:
+Check diff and status before syncing:
 
 ~~~bash
 argocd app get settings-dev --argocd-context lab
@@ -462,7 +462,7 @@ argocd app sync settings-dev --argocd-context lab
 argocd app sync settings-test --argocd-context lab
 ~~~
 
-Sau đó xác minh hai ConfigMap:
+Then verify the two ConfigMaps:
 
 ~~~bash
 kubectl --context platform-lab -n settings-dev get configmap demo-settings -o yaml
@@ -470,56 +470,56 @@ kubectl --context platform-lab -n settings-dev get configmap demo-settings -o ya
 kubectl --context platform-lab -n settings-test get configmap demo-settings -o yaml
 ~~~
 
-Kỳ vọng mỗi namespace có một ConfigMap mang dữ liệu mẫu. Source giống nhau không buộc tài nguyên live trở thành một đối tượng dùng chung; namespace tách chúng thành hai định danh Kubernetes khác nhau.
+Expect each namespace to have one ConfigMap containing the sample data. Having the same source does not force live resources to become a shared object; namespaces separate them into two distinct Kubernetes identities.
 
-Với ConfigMap, trạng thái health có thể không giống một workload cần rollout. Trong bài này, kiểm tra nội dung và sync status là bằng chứng chính, không chờ một Deployment Ready vốn không có trong source.
+For a ConfigMap, health status may not look like a workload requiring a rollout. In this lesson, checking the content and sync status is the primary evidence, rather than waiting for a Ready Deployment that does not exist in the source.
 
-## 8. Thử thay đổi để hiểu quyền sở hữu
+## 8. Trying Changes to Understand Ownership
 
-### 8.1. Thay template chung
+### 8.1. Changing the Shared Template
 
-Thêm một nhãn trong `template.metadata.labels`:
+Add a label in `template.metadata.labels`:
 
 ~~~yaml
 lab.example.com/cohort: introductory
 ~~~
 
-Áp dụng lại ApplicationSet và quan sát cả hai Application được cập nhật nếu policy hiệu lực cho phép update.
+Re-apply the ApplicationSet and observe both Applications getting updated if the effective policy allows updates.
 
-Nhãn nằm ở metadata của Application. Nó không tự được chép vào ConfigMap workload. Muốn đổi nhãn ConfigMap phải sửa source workload hoặc cơ chế render của Application.
+The label lives in the Application's metadata. It is not automatically copied onto the ConfigMap workload. To change the ConfigMap's labels, you must edit the workload source or the Application's rendering mechanism.
 
-Đây là một cách phân biệt thay đổi tầng quản lý ứng dụng và thay đổi tầng tài nguyên triển khai.
+This is a way to distinguish changes at the application management layer from changes at the deployed resource layer.
 
-### 8.2. Thay nội dung workload trong Git
+### 8.2. Changing Workload Content in Git
 
-Sửa `data.message` của ConfigMap ở source rồi commit vào `main`. Spec Application có thể không thay đổi vì nó vẫn trỏ tới cùng repo, revision và path, nhưng Argo CD có thể phát hiện trạng thái mong muốn mới.
+Edit `data.message` of the ConfigMap in the source and commit to `main`. The Application spec may remain unchanged because it still points to the same repo, revision, and path, yet Argo CD can detect the new desired state.
 
-Khi chưa bật auto-sync, cần sync theo chính sách để áp dụng giá trị mới. ApplicationSet không cần thêm một phần tử generator chỉ vì nội dung source được cập nhật.
+Without auto-sync enabled, syncing according to policy is required to apply the new value. ApplicationSet does not need an added generator element just because source content was updated.
 
-### 8.3. Sửa trực tiếp Application con
+### 8.3. Editing a Child Application Directly
 
-Trong lab, nếu sửa một field do template quản lý trên `settings-dev`, ApplicationSet controller thường sẽ đưa nó trở lại cấu hình mong muốn khi reconciliation và update được phép.
+In the lab, if you edit a template-managed field on `settings-dev`, the ApplicationSet controller will generally restore it to the desired configuration when reconciliation and updates are permitted.
 
-Do đó, nơi sửa lâu dài là template hoặc dữ liệu generator, không phải output. Các tính năng cho phép bỏ qua một số khác biệt hoặc hạn chế update có thể thay hành vi này, nhưng phải được thiết kế rõ. [Kiểm soát sửa đổi Application được quản lý](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Therefore, the durable place to edit is the template or generator data, not the output. Features that allow ignoring certain differences or restricting updates can alter this behavior, but they must be explicitly designed. [Controlling modification of managed Applications](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Không biến việc sửa con rồi thấy bị ghi lại thành lý do tắt controller. Trước hết xác định nguồn sở hữu field đó.
+Do not turn "editing a child and seeing it overwritten" into a reason to disable the controller. First identify which source owns that field.
 
-### 8.4. Thêm một môi trường
+### 8.4. Adding an Environment
 
-Để thêm `stage`, không chỉ thêm một dòng List. Trong lab này còn phải:
+To add `stage`, you do not just add a List row. In this lab you must also:
 
-1. Chuẩn bị namespace `settings-stage`.
-2. Review và mở rộng AppProject cho destination mới.
-3. Thêm phần tử `env: stage` với namespace tương ứng.
-4. Preview số lượng và tên Application.
-5. Áp dụng rồi quan sát Application mới.
-6. Sync workload theo policy.
+1. Prepare namespace `settings-stage`.
+2. Review and expand the AppProject for the new destination.
+3. Add element `env: stage` with the corresponding namespace.
+4. Preview the Application count and names.
+5. Apply and observe the new Application.
+6. Sync the workload according to policy.
 
-Nếu chỉ thêm phần tử mà project chưa cho destination, Application có thể được sinh nhưng việc triển khai không hợp lệ. Kết quả đó minh họa hai vòng kiểm soát, không phải generator tự quản lý quyền project.
+If you only add the element while the project does not yet permit the destination, the Application may be generated, but deployment will be invalid. That outcome illustrates the two control loops, not that a generator automatically manages project permissions.
 
-## 9. Tách hai loại syncPolicy
+## 9. Separating Two Kinds of syncPolicy
 
-Có hai vị trí dễ bị nhầm:
+There are two easily confused locations:
 
 ~~~yaml
 spec:
@@ -533,60 +533,60 @@ spec:
           selfHeal: false
 ~~~
 
-| Vị trí | Phạm vi |
+| Location | Scope |
 |---|---|
-| `ApplicationSet.spec.syncPolicy` | Hành vi quản lý Application và lựa chọn vòng đời liên quan |
-| `ApplicationSet.spec.template.spec.syncPolicy` | Policy được đưa vào từng Application con để quản lý workload |
+| `ApplicationSet.spec.syncPolicy` | Application management behavior and related lifecycle options |
+| `ApplicationSet.spec.template.spec.syncPolicy` | Policy placed into each child Application to manage workloads |
 
-Trong manifest lab chính, phần auto-sync của child được bỏ trống. Nếu bổ sung, phải hiểu việc tạo hoặc thay Application có thể dẫn tới workload tự thay đổi.
+In the main lab manifest, child auto-sync is omitted. If added, you must understand that creating or changing an Application can cause the workload to change automatically.
 
-Tương tự, `applicationsSync: create-update` ở tầng ApplicationSet nói về quyền controller xóa Application do tập đầu ra thay đổi. Nó không đồng nghĩa `prune: false` của một Application con và không tự bảo vệ khỏi mọi đường xóa thông qua owner reference.
+Similarly, `applicationsSync: create-update` at the ApplicationSet level governs the controller's permission to delete Applications when the generated set changes. It is not synonymous with `prune: false` on a child Application and does not automatically protect against every deletion path via owner references.
 
-Controller có policy cấp toàn cục và cơ chế cho phép override theo từng ApplicationSet. Khi một field không có tác dụng như mong đợi, kiểm tra policy hiệu lực thay vì chỉ đọc YAML của một object.
+The controller has a global policy and mechanisms for allowing overrides per ApplicationSet. When a field does not behave as expected, check the effective policy rather than only reading a single object's YAML.
 
-Auto-sync, self-heal và prune của child là quyết định riêng cần review trước khi mở rộng quy mô. [Automated sync policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Child auto-sync, self-heal, and prune are separate decisions that need review before scaling up. [Automated sync policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-## 10. Vòng đời: bỏ một dòng có thể là xóa một Application
+## 10. Lifecycle: Removing a Row Can Delete an Application
 
-### 10.1. Tập kết quả thay đổi
+### 10.1. When the Resulting Set Changes
 
-Nếu xóa phần tử test khỏi List, tập mong muốn chỉ còn `settings-dev`. Với policy cho phép delete, controller có thể xóa `settings-test` vì nó không còn thuộc tập được sinh.
+If you remove the test element from List, the desired set contains only `settings-dev`. With a policy allowing deletion, the controller can delete `settings-test` because it no longer belongs to the generated set.
 
-Nếu đổi `env: test` thành `env: qa`, template tên tạo ra `settings-qa`. Đây có thể là thay thành viên, không phải đổi tên tại chỗ của cùng một tài nguyên Kubernetes.
+If you change `env: test` to `env: qa`, the name template produces `settings-qa`. This can be a member replacement, not an in-place rename of the same Kubernetes resource.
 
-Trước khi merge thay đổi, xem danh sách:
+Before merging changes, review this checklist:
 
 ~~~text
-Application mới được tạo:
-Application được cập nhật:
-Application không còn được sinh:
-Destination mới:
-Tài nguyên workload có thể bị ảnh hưởng:
+Newly created Applications:
+Updated Applications:
+Applications no longer generated:
+New destinations:
+Workload resources that may be affected:
 ~~~
 
-Không coi việc xóa một dòng inventory là thay đổi dữ liệu vô hại.
+Do not treat deleting an inventory row as a harmless data edit.
 
-### 10.2. Owner reference và finalizer có vai trò khác
+### 10.2. Owner References and Finalizers Have Different Roles
 
-Application do ApplicationSet tạo thường có owner reference tới parent. Khi parent bị xóa, cơ chế garbage collection có thể tác động tới các Application con.
+Applications created by an ApplicationSet typically have an owner reference to the parent. When the parent is deleted, garbage collection can affect the child Applications.
 
-Application lại có thể mang resources finalizer để Argo CD dọn workload khi Application bị xóa. Đây là bước khác với việc ApplicationSet tính tập đầu ra. [Application pruning và resource deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+An Application can in turn carry a resources finalizer so Argo CD cleans up workloads when the Application is deleted. This is a different step from ApplicationSet computing the output set. [Application pruning and resource deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-Lab chọn `preserveResourcesOnDeletion: true` từ lúc tạo mới để không thêm resources finalizer theo cơ chế đó cho các Application mới. Cần đọc finalizer live để xác minh; không giả định đổi field này về sau luôn tự loại bỏ mọi finalizer đã tồn tại.
+The lab chooses `preserveResourcesOnDeletion: true` from initial creation so that a resources finalizer is not added via that mechanism for new Applications. Read live finalizers to verify; do not assume changing this field later always removes all existing finalizers automatically.
 
-Giữ workload khi xóa Application không phải backup. Nó cũng không bảo vệ dữ liệu khỏi namespace deletion, storage policy hoặc một thao tác xóa khác.
+Preserving workloads when deleting an Application is not a backup. Nor does it protect data from namespace deletion, storage policies, or another deletion operation.
 
-### 10.3. Kết thúc lab có kiểm soát
+### 10.3. Ending the Lab in a Controlled Way
 
-Một cách giữ lại Application để quan sát là xóa parent không cascade:
+One way to keep the Applications for observation is to delete the parent non-cascadingly:
 
 ~~~bash
 kubectl --context platform-lab -n argocd delete applicationset settings-fleet --cascade=orphan
 ~~~
 
-Chỉ dùng với đúng parent lab đã kiểm kê. Sau đó đọc lại Application, owner reference và finalizer. Các Application còn tồn tại vẫn có thể được Argo CD quản lý; orphan parent không có nghĩa workload ngừng mọi hoạt động sync.
+Use this only on the exact inventoried lab parent. Afterward, re-read the Applications, owner references, and finalizers. Remaining Applications can still be managed by Argo CD; orphaning the parent does not mean workloads stop all sync activity.
 
-Khi muốn dọn hoàn toàn lab, kiểm kê các Application thực tế đã tạo, các ConfigMap và namespace dùng một lần. Với hai Application gốc của ví dụ, có thể xóa Application và giữ workload bằng lựa chọn không cascade:
+When you want to clean up the lab completely, inventory the actual Applications created, the ConfigMaps, and the disposable namespaces. For the original two Applications in the example, you can delete the Applications while preserving workloads using the non-cascading option:
 
 ~~~bash
 argocd app delete settings-dev --cascade=false --argocd-context lab
@@ -594,55 +594,55 @@ argocd app delete settings-dev --cascade=false --argocd-context lab
 argocd app delete settings-test --cascade=false --argocd-context lab
 ~~~
 
-Xác nhận đúng mục tiêu trong prompt. Nếu đã thêm stage hoặc đổi tên trong bài tập, xử lý các Application đó theo cùng kiểm kê, không chỉ chạy hai lệnh cố định rồi kết luận đã sạch.
+Confirm the exact target in the prompt. If you added stage or renamed things during the exercise, handle those Applications using the same inventory rather than just running two fixed commands and concluding everything is clean.
 
-Sau khi chắc chắn đây là tài nguyên lab của mình, xóa ConfigMap hoặc namespace lab theo quy trình môi trường. Không xóa namespace dùng chung chỉ để dọn ví dụ. Project chỉ được xóa khi không còn Application tham chiếu.
+Once certain these are your lab resources, delete the lab ConfigMaps or namespaces according to your environment's procedure. Do not delete shared namespaces just to clean up an example. A project should only be deleted when no Applications reference it.
 
-## 11. Rủi ro khi nhân rộng cấu hình
+## 11. Risks When Scaling Configuration
 
-### 11.1. Một template sai có phạm vi tác động lớn
+### 11.1. One Bad Template Has a Wide Blast Radius
 
-Sửa sai repo, revision, destination hoặc auto-sync ở template có thể ảnh hưởng cả tập Application. Tác động tăng theo số thành viên, không giảm chỉ vì YAML ngắn hơn.
+A wrong edit to repo, revision, destination, or auto-sync in a template can affect the entire set of Applications. The impact grows with the number of members—it does not shrink just because the YAML is shorter.
 
-Biện pháp vận hành nên gồm preview, kiểm tra các ranh giới, danh sách thay đổi trước/sau và triển khai thử trên phạm vi nhỏ. Một thay đổi template chung cần reviewer hiểu toàn bộ tập ứng dụng chịu ảnh hưởng.
+Operational safeguards should include preview, boundary checks, before/after change lists, and small-scope trials. A shared template change needs reviewers who understand the entire affected set of applications.
 
-### 11.2. Một ApplicationSet không bảo đảm thứ tự triển khai toàn cục
+### 11.2. One ApplicationSet Does Not Guarantee Global Deployment Order
 
-Sinh hai Application không tự tạo quan hệ “dev phải thành công rồi test mới chạy”. Mỗi Application có quá trình so sánh và sync riêng.
+Generating two Applications does not automatically create a "dev must succeed before test runs" relationship. Each Application has its own comparison and sync process.
 
-Khi cần triển khai tuần tự hoặc theo nhóm sức khỏe, xem cơ chế chuyên biệt như Progressive Syncs cùng trạng thái tính năng và điều kiện cấu hình của phiên bản. Không suy ra quan hệ phụ thuộc chỉ từ thứ tự phần tử List. [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/).
+When sequential deployment or health-grouped rollout is needed, look into dedicated mechanisms such as Progressive Syncs along with your version's feature status and configuration requirements. Do not infer dependencies solely from the order of List elements. [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/).
 
-### 11.3. Hai Application có thể cùng nhắm một tài nguyên
+### 11.3. Two Applications Can Target the Same Resource
 
-Tên Application khác nhau không đủ tránh trùng workload. Định danh tài nguyên còn gồm cluster, group/kind, namespace và tên.
+Different Application names are not enough to avoid workload collisions. Resource identity also includes cluster, group/kind, namespace, and name.
 
-Nếu hai phần tử cùng tạo ConfigMap `demo-settings` trong cùng namespace, có thể xảy ra tranh chấp quản lý. Kiểm tra tính duy nhất của cả Application lẫn tài nguyên đích theo thiết kế, nhất là khi triển khai chart có tên tài nguyên cố định.
+If two elements both create ConfigMap `demo-settings` in the same namespace, management contention can occur. Check the uniqueness of both Applications and destination resources by design, especially when deploying charts with fixed resource names.
 
-### 11.4. Dữ liệu generator là đầu vào có quyền
+### 11.4. Generator Data Is Privileged Input
 
-Nếu template cho phép dữ liệu chọn project, cluster hoặc source tùy ý, người sửa dữ liệu được trao ảnh hưởng tương ứng.
+If a template allows data to choose arbitrary projects, clusters, or sources, anyone editing the data is granted corresponding influence.
 
-Tài liệu bảo mật cảnh báo nguồn của ApplicationSet cần được kiểm soát, đặc biệt khi project được template. Giữ project cố định trong ví dụ nhập môn là một cách làm rõ ranh giới trước khi học các thiết kế linh hoạt hơn. [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+Security documentation warns that ApplicationSet sources must be controlled, especially when the project is templated. Keeping the project fixed in the introductory example is a way to make boundaries clear before learning more flexible designs. [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-AppProject không tự bảo vệ credential generator hoặc mọi hành vi của nguồn ngoài. Cần review quyền repository, dữ liệu SCM, secret và các cấu hình controller theo generator sử dụng.
+AppProject does not automatically protect generator credentials or all behavior of external sources. You must review repository permissions, SCM data, secrets, and controller settings according to the generator used.
 
-## 12. Chẩn đoán theo từng tầng
+## 12. Layer-by-Layer Diagnosis
 
-| Triệu chứng | Kiểm tra đầu tiên |
+| Symptom | First check |
 |---|---|
-| Không thấy ApplicationSet được xử lý | CRD/controller, namespace theo dõi, quyền và conditions |
-| Có parent nhưng không có Application | Generator có phần tử không, template lỗi, key thiếu, tên trùng |
-| Preview lỗi | Kết nối/quyền CLI, phiên bản, cú pháp template và dữ liệu |
-| Chỉ có một Application thay vì hai | Đầu ra thực tế, tên duy nhất, conditions và event |
-| Application có nhưng source lỗi | Repo URL, credential, revision, path và render |
-| Application bị project chặn | Project tồn tại, source/destination/tài nguyên được phép |
-| Application OutOfSync nhưng chưa có workload | Child auto-sync hoặc thao tác manual sync |
-| Sửa child bị ghi lại | Template/generator đang sở hữu field và update được phép |
-| Bỏ phần tử nhưng Application còn | Policy delete hiệu lực, controller và trạng thái ownership |
-| Xóa parent làm mất child | Owner reference và cách cascade |
-| Child bị xóa nhưng workload còn | Preserve setting, finalizer và kết quả thao tác xóa |
+| ApplicationSet is not being processed | CRD/controller, watched namespaces, permissions, and conditions |
+| Parent exists but no Applications | Does the generator have elements, template errors, missing keys, duplicate names |
+| Preview fails | CLI connection/permissions, version, template syntax, and data |
+| Only one Application instead of two | Actual output, name uniqueness, conditions, and events |
+| Application exists but source errors | Repo URL, credentials, revision, path, and rendering |
+| Application blocked by project | Project existence, allowed sources/destinations/resources |
+| Application OutOfSync but no workload yet | Child auto-sync or manual sync action |
+| Child edit gets reverted | Template/generator owns the field and updates are permitted |
+| Element removed but Application remains | Effective delete policy, controller, and ownership state |
+| Deleting parent removes children | Owner references and cascade method |
+| Child deleted but workload remains | Preserve setting, finalizer, and deletion operation result |
 
-Một số lệnh quan sát:
+Some inspection commands:
 
 ~~~bash
 kubectl --context platform-lab -n argocd describe applicationset settings-fleet
@@ -652,65 +652,65 @@ kubectl --context platform-lab -n argocd get applications -l app.kubernetes.io/p
 argocd app get settings-dev --argocd-context lab
 ~~~
 
-Khi cần log, chọn đúng pod/deployment ApplicationSet controller của cài đặt. Tên có thể khác theo Helm chart hoặc cách triển khai. Không mặc định lỗi ở application controller nếu Application còn chưa được sinh ra.
+When logs are needed, select the right ApplicationSet controller pod/deployment for your installation. Names may vary by Helm chart or deployment method. Do not assume the error is in the application controller if the Application has not even been generated yet.
 
-Chỉ sử dụng log và cấu hình cần thiết; không đưa token hoặc nội dung Secret vào báo cáo lỗi.
+Use only necessary logs and configurations; do not put tokens or Secret contents into bug reports.
 
-## 13. Bộ bằng chứng cho một lần thay đổi
+## 13. Evidence Bundle for a Change
 
-Một bản ghi ngắn có thể gồm:
+A short record can include:
 
 ~~~text
 ApplicationSet:
-Source revision của manifest parent:
-Generator và nguồn dữ liệu:
-Số bộ tham số:
-Tên Application dự kiến:
-Danh sách tạo / cập nhật / loại bỏ:
-Project và destination:
-Policy quản lý Application hiệu lực:
+Source revision of parent manifest:
+Generator and data source:
+Number of parameter sets:
+Expected Application names:
+Created / updated / removed list:
+Project and destinations:
+Effective Application management policy:
 Child sync policy:
-Owner reference và finalizer đã kiểm tra:
-Kết quả preview:
-Kết quả ApplicationSet reconcile:
-Kết quả từng Application:
-Kết quả workload:
-Phần chưa kiểm chứng:
+Inspected owner references and finalizers:
+Preview result:
+ApplicationSet reconcile result:
+Per-Application result:
+Workload result:
+Unverified parts:
 ~~~
 
-Bộ bằng chứng cần giữ hai loại thay đổi riêng:
+The evidence bundle must keep two kinds of changes separate:
 
-- Thay đổi tập hoặc spec Application do ApplicationSet.
-- Thay đổi manifest workload được từng Application đọc từ source.
+- Changes to the Application set or spec via ApplicationSet.
+- Changes to workload manifests read by each Application from its source.
 
-Một revision của parent không nhất thiết là cùng revision mà mọi workload đang sử dụng. Khi audit hoặc rollback, phải biết cần khôi phục tầng nào.
+A parent revision is not necessarily the same revision every workload is using. When auditing or rolling back, you must know which layer needs to be restored.
 
-Revert template hay dữ liệu generator tạo một trạng thái mong muốn mới; nó không tự phục hồi dữ liệu đã mất hoặc bảo đảm mọi workload có thể quay ngược an toàn.
+Reverting a template or generator data creates a new desired state; it does not automatically restore lost data or guarantee that every workload can roll back safely.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. ApplicationSet giải quyết phần lặp nào mà Application riêng chưa giải quyết?
-2. List generator có tự tạo namespace hoặc đăng ký cluster không?
-3. Vì sao Application được sinh thành công nhưng workload vẫn có thể chưa tồn tại?
-4. Khác biệt giữa `ApplicationSet.spec.syncPolicy` và `template.spec.syncPolicy` là gì?
-5. Nếu sửa nhãn ở template metadata, ConfigMap workload có tự nhận nhãn đó không?
-6. Vì sao đổi quy tắc tên Application có thể dẫn đến tạo mới và xóa cũ?
-7. Tên Application khác nhau có bảo đảm không trùng tài nguyên đích không?
-8. Khi thêm môi trường mới, ngoài một phần tử List cần kiểm tra những điều kiện nào?
-9. `preserveResourcesOnDeletion` có thay thế backup và mọi chính sách xóa không?
-10. Vì sao không nên duy trì thay đổi lâu dài bằng cách sửa trực tiếp Application con?
-11. Thứ tự phần tử trong List có tạo thứ tự rollout không?
-12. Người có quyền sửa dữ liệu generator có thể ảnh hưởng ranh giới quyền theo cách nào?
+1. What repetition does ApplicationSet solve that standalone Applications do not?
+2. Does the List generator automatically create namespaces or register clusters?
+3. Why can an Application be generated successfully while its workload still does not exist?
+4. What is the difference between `ApplicationSet.spec.syncPolicy` and `template.spec.syncPolicy`?
+5. If you edit a label in template metadata, does the ConfigMap workload automatically receive that label?
+6. Why can changing an Application naming rule lead to new creations and old deletions?
+7. Do different Application names guarantee no destination resource collisions?
+8. When adding a new environment, besides adding a List element, what conditions must be checked?
+9. Does `preserveResourcesOnDeletion` replace backups and all deletion policies?
+10. Why should durable changes not be maintained by editing child Applications directly?
+11. Does the order of elements in a List create a rollout order?
+12. How can someone with permission to edit generator data affect permission boundaries?
 
-Bài thực hành đạt mục tiêu khi người học tạo được hai Application từ một khai báo, chỉ ra nguồn của mỗi field quan trọng và giải thích riêng kết quả sinh Application, kết quả sync workload cùng tác động vòng đời.
+The hands-on lab achieves its goal when the learner creates two Applications from one declaration, points out the source of every important field, and separately explains the Application generation result, workload sync result, and lifecycle impact.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-Khi thực hiện trên môi trường thật, chọn tài liệu đúng release Argo CD và kiểm tra các policy controller đang bật. Các liên kết `stable` có thể cập nhật theo phiên bản ổn định.
+When practicing in a real environment, select documentation matching your Argo CD release and check which controller policies are enabled. `stable` links may update with stable releases.
 
-- [Introduction](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/) và [controller integration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/)
-- [List generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/) và [danh mục generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators/)
-- [Go template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/) và [ApplicationSet specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/)
+- [Introduction](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/) and [controller integration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/)
+- [List generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-List/) and [generator catalog](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators/)
+- [Go template](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/) and [ApplicationSet specification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/applicationset-specification/)
 - [CLI appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/)
-- [Controlling resource modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/) và [application deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/)
-- [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/) và [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/)
+- [Controlling resource modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/) and [application deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/)
+- [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/) and [Progressive Syncs](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Progressive-Syncs/)

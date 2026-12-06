@@ -1,35 +1,35 @@
-# Phân biệt đường gọi đồng bộ với xử lý sự kiện bất đồng bộ
+# Distinguishing Synchronous Invocation Paths from Asynchronous Event Processing
 
-Trong kiến trúc serverless, một function có thể được gọi trực tiếp qua HTTP/API và trả kết quả ngay cho caller, hoặc được kích hoạt bởi một event/message rồi xử lý độc lập ở phía sau. Hai cách này khác nhau về thời gian phản hồi, mức độ ghép nối, cơ chế retry, cách xử lý lỗi, khả năng mở rộng và trải nghiệm người dùng. Chọn sai mô hình có thể khiến request giữ kết nối quá lâu, function timeout, message bị xử lý lặp, queue backlog tăng hoặc caller tưởng công việc đã hoàn tất trong khi thực tế mới chỉ được tiếp nhận.
+In serverless architectures, a function can be invoked directly over HTTP/API and return a result immediately to the caller, or triggered by an event/message and processed independently in the background. These two approaches differ in response time, coupling, retry mechanisms, error handling, scalability, and user experience. Choosing the wrong model can leave connections open too long, cause function timeouts, trigger duplicate message processing, build queue backlogs, or mislead callers into thinking work is finished when it was only accepted.
 
-Đường gọi **đồng bộ (synchronous)** phù hợp khi caller cần kết quả ngay để tiếp tục một bước tương tác. Đường xử lý **bất đồng bộ (asynchronous)** phù hợp khi công việc có thể hoàn thành sau, cần tách tải, chịu được thời gian xử lý dài hoặc cần retry độc lập. Trong nhiều hệ thống, hai mô hình kết hợp với nhau: API đồng bộ xác thực và ghi nhận yêu cầu, sau đó phát event để worker xử lý; caller nhận mã theo dõi và truy vấn trạng thái hoặc nhận callback khi hoàn tất.
+**Synchronous** invocation suits cases where the caller needs an immediate result to proceed with an interactive step. **Asynchronous** processing suits cases where work can complete later, requires load decoupling, tolerates longer execution times, or needs independent retries. Many systems combine both: a synchronous API validates and records the request, then emits an event for a worker to process; the caller receives a tracking ID and queries status or receives a callback upon completion.
 
-Bài học này giải thích cách chọn và triển khai hai đường xử lý trong môi trường serverless, nơi function có thể được kích hoạt bởi API Gateway, queue, event bus, object storage, scheduler hoặc workflow orchestrator. Nội dung cũng liên hệ tới phát hành phiên bản mới, tương thích event schema, quan sát release và rollback an toàn.
+This lesson explains how to choose and implement both processing paths in serverless environments, where functions can be triggered by API Gateway, queues, event buses, object storage, schedulers, or workflow orchestrators. It also connects to releasing new versions, event schema compatibility, release observation, and safe rollbacks.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt request-response đồng bộ với event-driven bất đồng bộ.
-2. Chọn mô hình theo yêu cầu latency, thời lượng công việc, coupling và trải nghiệm người dùng.
-3. Thiết kế API tiếp nhận công việc bất đồng bộ và trả operation ID.
-4. Xử lý timeout, retry, idempotency, duplicate delivery và partial failure.
-5. Phân biệt queue, event bus, pub/sub và workflow orchestration.
-6. Thiết kế backpressure, concurrency limit, DLQ và cơ chế replay.
-7. Theo dõi correlation ID, trace context và trạng thái xử lý xuyên các function.
-8. Quản lý event schema và tương thích phiên bản khi triển khai serverless.
-9. Kết hợp sync và async để đáp ứng SLO, kiểm soát chi phí và rollback.
+1. Distinguish synchronous request–response from asynchronous event-driven processing.
+2. Select a model based on latency requirements, task duration, coupling, and user experience.
+3. Design an API that accepts asynchronous jobs and returns an operation ID.
+4. Handle timeouts, retries, idempotency, duplicate delivery, and partial failures.
+5. Distinguish queues, event buses, pub/sub, and workflow orchestration.
+6. Design backpressure, concurrency limits, DLQs, and replay mechanisms.
+7. Trace correlation IDs, trace context, and processing state across functions.
+8. Manage event schemas and version compatibility during serverless deployments.
+9. Combine sync and async to meet SLOs, control costs, and roll back safely.
 
-## 1. Hai mô hình xử lý chính
+## 1. Two Primary Processing Models
 
-### 1.1. Đường gọi đồng bộ: caller chờ kết quả
+### 1.1. Synchronous Invocation Path: Caller Waits for the Result
 
-Trong mô hình đồng bộ, caller gửi request tới API/function, chờ function thực thi và nhận response trong cùng một luồng tương tác. Ví dụ:
+In the synchronous model, the caller sends a request to an API/function, waits for the function to execute, and receives a response within the same interactive flow. Examples:
 
-- Frontend gọi API để lấy hồ sơ người dùng.
-- Service gọi function tính phí vận chuyển và cần kết quả để báo giá.
-- API kiểm tra quyền truy cập hoặc validate dữ liệu trước khi chấp nhận giao dịch.
-- Một service gọi function nội bộ để tính toán ngắn, có giới hạn thời gian rõ ràng.
+- Frontend calls an API to fetch a user profile.
+- A service calls a shipping-fee calculation function and needs the result for a quote.
+- An API checks access permissions or validates data before accepting a transaction.
+- A service calls an internal function for a short computation with a strict time bound.
 
 ```mermaid
 sequenceDiagram
@@ -38,18 +38,18 @@ sequenceDiagram
     participant F as Serverless Function
     participant D as Database / Service
     C->>G: HTTP request
-    G->>F: Invoke đồng bộ
-    F->>D: Đọc / ghi / tính toán
-    D-->>F: Kết quả
+    G->>F: Synchronous invoke
+    F->>D: Read / write / compute
+    D-->>F: Result
     F-->>G: HTTP response
     G-->>C: 2xx / 4xx / 5xx
 ```
 
-Caller nhận kết quả cuối của operation hoặc lỗi trong cùng request. Vì caller giữ kết nối chờ, thời gian thực thi, thời gian chờ dependency và thời gian truyền response đều ảnh hưởng latency đầu cuối.
+The caller receives the final outcome or error of the operation within the same request. Because the caller holds the connection open, execution time, dependency waits, and response transmission all contribute to end-to-end latency.
 
-### 1.2. Xử lý sự kiện bất đồng bộ: caller không chờ công việc hoàn tất
+### 1.2. Asynchronous Event Processing: Caller Does Not Wait for Completion
 
-Trong mô hình bất đồng bộ, producer gửi event/message tới queue hoặc event bus. Hệ thống tiếp nhận và lưu/định tuyến thông điệp; worker/function xử lý sau đó. Producer thường chỉ nhận xác nhận rằng thông điệp đã được tiếp nhận, không phải kết quả nghiệp vụ cuối cùng.
+In the asynchronous model, a producer sends an event/message to a queue or event bus. The system accepts and stores/routes the message; a worker/function processes it afterward. The producer typically receives only an acknowledgment that the message was accepted, not the final business outcome.
 
 ```mermaid
 sequenceDiagram
@@ -68,129 +68,129 @@ sequenceDiagram
     W->>D: Persist status/result
 ```
 
-Caller kết thúc request sớm; công việc tiếp tục độc lập. Kết quả được lưu để caller truy vấn, hoặc hệ thống gửi callback/webhook/notification khi hoàn tất.
+The caller completes the request early; work proceeds independently. Results are stored for the caller to query, or the system sends a callback/webhook/notification upon completion.
 
-### 1.3. So sánh nhanh
+### 1.3. Quick Comparison
 
-| Tiêu chí | Đồng bộ (sync) | Bất đồng bộ (async) |
+| Criterion | Synchronous (Sync) | Asynchronous (Async) |
 | --- | --- | --- |
-| Quan hệ thời gian | Caller chờ operation | Producer và consumer tách thời gian |
-| Response ban đầu | Kết quả hoặc lỗi của operation | Xác nhận đã nhận/đưa vào xử lý |
-| Latency người dùng | Phải nằm trong budget của request | Có thể trả nhanh, kết quả đến sau |
-| Thời lượng công việc | Thường ngắn, có giới hạn | Có thể dài, chia bước hoặc retry |
-| Coupling | Caller phụ thuộc availability/latency của downstream | Giảm coupling thời gian; vẫn phụ thuộc contract và broker |
-| Retry | Caller/gateway/service retry; dễ tạo duplicate nếu không idempotent | Broker/event source có thể retry delivery; consumer phải idempotent |
-| Backpressure | Thường biểu hiện thành latency, timeout hoặc reject | Queue backlog, throttling và concurrency control |
-| Quan sát | Một request/trace thường có response cuối | Cần theo dõi message, operation và các bước xử lý riêng |
-| Phù hợp | Đọc dữ liệu, validate, thao tác nhanh cần kết quả ngay | Email, export, media processing, batch, workflow dài |
+| Time relationship | Caller waits for operation | Producer and consumer are decoupled in time |
+| Initial response | Result or error of the operation | Acknowledgment of acceptance/queuing |
+| User latency | Must fit within request budget | Can return fast; result arrives later |
+| Work duration | Typically short and bounded | Can be long, multi-step, or retried |
+| Coupling | Caller depends on downstream availability/latency | Reduces temporal coupling; still depends on contract and broker |
+| Retries | Caller/gateway/service retries; risks duplicates if non-idempotent | Broker/event source can retry delivery; consumer must be idempotent |
+| Backpressure | Usually manifests as latency, timeouts, or rejections | Queue backlog, throttling, and concurrency control |
+| Observability | One request/trace typically has the final response | Requires tracking messages, operations, and separate steps |
+| Best suited for | Data reads, validation, fast operations needing immediate results | Email, exports, media processing, batches, long workflows |
 
-Không có mô hình nào luôn tốt hơn. Một API có thể dùng sync cho bước xác thực/ghi nhận và async cho công việc tốn thời gian.
+Neither model is universally better. An API can use sync for validation/acceptance and async for time-consuming work.
 
-## 2. Chọn mô hình theo yêu cầu của hệ thống
+## 2. Selecting a Model Based on System Requirements
 
-### 2.1. Khi nào nên dùng đồng bộ?
+### 2.1. When to Use Synchronous?
 
-Dùng sync khi:
+Use sync when:
 
-- Caller thực sự cần kết quả để quyết định bước tiếp theo.
-- Công việc ngắn và thời gian thực thi có thể dự đoán.
-- Dependency cần thiết có SLO latency phù hợp.
-- Request có thể hoàn tất trong timeout của client, gateway, runtime và downstream.
-- Việc trả lỗi ngay có giá trị hơn việc xếp hàng chờ xử lý.
+- The caller genuinely needs the result to decide the next step.
+- The task is short with predictable execution duration.
+- Required dependencies have suitable latency SLOs.
+- The request can complete within client, gateway, runtime, and downstream timeouts.
+- Returning an error immediately is more valuable than queuing work.
 
-Ví dụ: tra cứu số dư, kiểm tra quyền, tính giá đơn giản, validate coupon hoặc lấy cấu hình. Với thao tác ghi có side effect, cần idempotency nếu client retry sau timeout vì server có thể đã commit nhưng response bị mất.
+Examples: checking balance, verifying permissions, simple price calculations, validating coupons, or fetching configuration. For write operations with side effects, idempotency is needed if clients retry after timeouts because the server may have committed while the response was lost.
 
-### 2.2. Khi nào nên dùng bất đồng bộ?
+### 2.2. When to Use Asynchronous?
 
-Dùng async khi:
+Use async when:
 
-- Công việc dài hơn request timeout hoặc có thời lượng khó dự đoán.
-- Có thể chấp nhận kết quả tới sau.
-- Muốn hấp thụ traffic burst bằng queue buffer.
-- Cần retry độc lập khi dependency tạm thời lỗi.
-- Một event cần kích hoạt nhiều consumer độc lập.
-- Có thể chia workflow thành các bước có trạng thái bền vững.
-- Người dùng có thể nhận operation ID và kiểm tra trạng thái sau.
+- The task exceeds request timeouts or has unpredictable duration.
+- Delayed results are acceptable.
+- Traffic bursts should be absorbed using a queue buffer.
+- Independent retries are needed for transient dependency failures.
+- One event must trigger multiple independent consumers.
+- Workflows can be split into steps with durable state.
+- Users can receive an operation ID and check status later.
 
-Ví dụ: tạo báo cáo lớn, gửi email, xử lý ảnh/video, đồng bộ dữ liệu, xử lý webhook, tạo hóa đơn PDF hoặc chạy tác vụ hậu giao dịch.
+Examples: generating large reports, sending emails, processing images/videos, syncing data, handling webhooks, generating PDF invoices, or running post-transaction tasks.
 
-### 2.3. Không dùng async để che giấu một API không có thiết kế trạng thái
+### 2.3. Do Not Use Async to Hide an API Lacking State Design
 
-Trả `202 Accepted` chỉ có ý nghĩa khi hệ thống đã tiếp nhận công việc một cách đáng tin cậy và caller có cách biết trạng thái. Nếu API trả 202 trước khi message được ghi bền vững, sự cố process có thể làm mất yêu cầu. Nếu không có operation ID, status endpoint hoặc callback contract, caller không biết công việc thành công hay thất bại.
+Returning `202 Accepted` is meaningful only when the system has durably accepted the work and the caller has a way to learn its status. If an API returns 202 before the message is durably persisted, a process crash can lose the request. Without an operation ID, status endpoint, or callback contract, the caller cannot tell whether the job succeeded or failed.
 
-### 2.4. Ma trận quyết định
+### 2.4. Decision Matrix
 
-| Nhu cầu | Mô hình gợi ý | Lý do |
+| Need | Suggested Model | Reason |
 | --- | --- | --- |
-| Đọc dữ liệu nhỏ, cần ngay | Sync | Kết quả nhanh, luồng đơn giản |
-| Validate trước khi nhận yêu cầu | Sync | Caller cần biết có thể tiếp tục hay không |
-| Tạo report mất vài phút | Async | Không giữ HTTP request trong thời gian dài |
-| Gửi email/SMS sau giao dịch | Async | Có thể retry độc lập và không chặn response chính |
-| Gọi nhiều service để tạo một kết quả cần ngay | Sync hoặc workflow có timeout | Cần quyết định có trả kết quả tổng hợp trong request không |
-| Xử lý file sau khi upload | Event-driven async | Object event kích hoạt worker |
-| Nhiều consumer phản ứng với cùng sự kiện | Event bus/pub-sub | Tách producer khỏi từng consumer |
-| Chuỗi bước dài, có trạng thái và bù trừ | Workflow orchestration | Quản lý retry, timeout và compensation theo bước |
+| Small data read needed immediately | Sync | Fast result, simple flow |
+| Validation before accepting a request | Sync | Caller needs to know whether to proceed |
+| Report generation taking minutes | Async | Avoid holding HTTP requests open for long |
+| Sending email/SMS after a transaction | Async | Can retry independently without blocking main response |
+| Calling multiple services for an immediate aggregate result | Sync or bounded workflow | Must decide if combined result belongs in the request |
+| Processing files after upload | Event-driven async | Object event triggers worker |
+| Multiple consumers reacting to the same event | Event bus/pub-sub | Decouples producer from individual consumers |
+| Long multi-step flow with state and compensation | Workflow orchestration | Manages per-step retries, timeouts, and compensation |
 
-## 3. Đường gọi đồng bộ trong serverless
+## 3. Synchronous Invocation Paths in Serverless
 
-### 3.1. Request lifecycle
+### 3.1. Request Lifecycle
 
-Một request sync thường trải qua:
+A sync request typically flows through:
 
-1. Client gửi request và có thể truyền idempotency/correlation key.
-2. API Gateway xác thực, áp dụng quota/rate limit và chuyển request.
-3. Runtime khởi tạo hoặc tái sử dụng execution environment.
-4. Function validate input, gọi dependency và thực hiện logic.
-5. Function trả response; gateway ánh xạ thành HTTP response.
-6. Client nhận kết quả hoặc timeout/connection error.
+1. Client sends a request, optionally passing an idempotency/correlation key.
+2. API Gateway authenticates, applies quotas/rate limits, and forwards the request.
+3. Runtime initializes or reuses an execution environment.
+4. Function validates input, calls dependencies, and executes logic.
+5. Function returns a response; gateway maps it to an HTTP response.
+6. Client receives the result or encounters a timeout/connection error.
 
-Cold start, queueing nội bộ của nền tảng, network, dependency latency và serialization đều có thể nằm trong latency tổng. Cần đo p50/p95/p99 chứ không chỉ đo thời gian code chạy bên trong function.
+Cold starts, internal platform queueing, networking, dependency latency, and serialization all contribute to total latency. Measure p50/p95/p99 rather than only time spent inside function code.
 
-### 3.2. Timeout là ngân sách đầu cuối
+### 3.2. Timeouts Are an End-to-End Budget
 
-Timeout của client, API Gateway, function runtime và dependency cần được cấu hình nhất quán. Ví dụ, nếu client timeout sau 5 giây nhưng function tiếp tục chạy 20 giây, client có thể retry trong khi operation đầu vẫn đang xử lý. Nếu gateway timeout ngắn hơn runtime, caller nhận lỗi dù function có thể hoàn tất side effect sau đó.
+Client, API Gateway, function runtime, and dependency timeouts must be configured consistently. For instance, if a client times out after 5 seconds while the function keeps running for 20 seconds, the client may retry while the first operation is still executing. If the gateway timeout is shorter than the runtime timeout, callers receive errors even though the function may complete side effects afterward.
 
-Một quy tắc thiết kế:
+Design rules:
 
-- Timeout dependency phải thấp hơn deadline còn lại của request.
-- Function cần kiểm tra deadline/cancellation trước khi bắt đầu bước mới.
-- Tổng timeout downstream không được vượt budget đầu cuối.
-- Response cần có error code phân biệt timeout, validation và dependency failure.
-- Operation ghi dữ liệu cần idempotency hoặc trạng thái để xử lý retry sau timeout.
+- Dependency timeouts must be lower than the remaining request deadline.
+- Functions should check deadline/cancellation before starting new steps.
+- Total downstream timeouts must not exceed the end-to-end budget.
+- Responses should include error codes distinguishing timeouts, validation errors, and dependency failures.
+- Write operations need idempotency or state tracking to handle post-timeout retries.
 
-Không tăng timeout vô hạn để xử lý tác vụ dài. Nếu công việc không thể hoàn tất trong budget tương tác, chuyển sang async.
+Do not raise timeouts indefinitely to accommodate long tasks. If work cannot complete within interactive budgets, switch to async.
 
-### 3.3. Giới hạn đồng bộ của nền tảng
+### 3.3. Platform Synchronous Limits
 
-Serverless platform thường có giới hạn về:
+Serverless platforms typically enforce limits on:
 
-- Thời gian chạy tối đa của invocation.
-- Kích thước request/response.
-- Số connection đồng thời.
-- Memory/CPU và ephemeral storage.
-- Concurrency theo function/account/region.
-- Thời gian giữ kết nối qua API Gateway hoặc load balancer.
+- Maximum invocation duration.
+- Request/response sizes.
+- Concurrent connections.
+- Memory/CPU and ephemeral storage.
+- Function/account/region concurrency.
+- Connection lifetime through API Gateway or load balancers.
 
-Giới hạn cụ thể khác nhau theo nhà cung cấp và loại trigger. Cần kiểm tra cấu hình runtime đang dùng thay vì giả định một con số chung. Dù function runtime cho phép chạy lâu, client/gateway có thể có timeout ngắn hơn nhiều.
+Exact limits vary by provider and trigger type. Check your active runtime configuration rather than assuming a universal number. Even if a function runtime permits long runs, clients/gateways may enforce much shorter timeouts.
 
-### 3.4. Lỗi một phần trong chuỗi gọi sync
+### 3.4. Partial Failures in Synchronous Call Chains
 
-Giả sử API gọi inventory, payment và shipping tuần tự. Nếu payment thành công nhưng shipping timeout, caller nhận lỗi nhưng payment side effect đã xảy ra. Không thể coi HTTP 500 là toàn bộ workflow chưa làm gì.
+Suppose an API calls inventory, payment, and shipping sequentially. If payment succeeds yet shipping times out, the caller receives an error even though the payment side effect already occurred. An HTTP 500 cannot be assumed to mean the entire workflow did nothing.
 
-Các lựa chọn:
+Options:
 
-- Thiết kế transaction/idempotency ở mức nghiệp vụ.
-- Dùng saga/workflow orchestration cho nhiều bước có compensation.
-- Trả trạng thái `pending` và tiếp tục xử lý async.
-- Ghi operation state bền vững trước khi gọi side effect.
+- Design business-level transactions/idempotency.
+- Use saga/workflow orchestration for multi-step compensation.
+- Return `pending` status and continue processing asynchronously.
+- Persist durable operation state before triggering side effects.
 
-Không dùng một request sync dài làm transaction phân tán giữa nhiều hệ thống.
+Do not treat a long synchronous request as a distributed transaction across multiple systems.
 
-## 4. Thiết kế API tiếp nhận công việc bất đồng bộ
+## 4. Designing APIs to Accept Asynchronous Work
 
-### 4.1. Mẫu `202 Accepted` và operation ID
+### 4.1. `202 Accepted` Pattern and Operation IDs
 
-Một API async có thể trả:
+An async API can accept:
 
 ```http
 POST /v1/reports
@@ -218,17 +218,17 @@ Content-Type: application/json
 }
 ```
 
-`202` xác nhận request đã được chấp nhận xử lý, không khẳng định report đã hoàn thành. API cần chỉ trả 202 sau khi operation/message được lưu bền vững hoặc có cơ chế đảm bảo không mất việc giữa lúc commit trạng thái và publish event.
+`202` confirms the request was accepted for processing, not that the report is finished. The API should return 202 only after the operation/message is durably stored or protected by a mechanism ensuring work is not lost between committing state and publishing the event.
 
-### 4.2. Status resource
+### 4.2. Status Resource
 
-Caller có thể truy vấn:
+Callers can query:
 
 ```http
 GET /v1/operations/op_8f3c1
 ```
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -243,121 +243,121 @@ Ví dụ response:
 }
 ```
 
-Các trạng thái thường dùng:
+Common statuses:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `queued` | Đã tiếp nhận, đang chờ worker |
-| `running` | Worker đang xử lý |
-| `succeeded` | Công việc hoàn tất thành công |
-| `failed` | Công việc thất bại và không còn retry tự động |
-| `cancel_requested` | Đã yêu cầu hủy, chưa chắc dừng ngay |
-| `cancelled` | Đã dừng an toàn theo policy |
-| `expired` | Quá thời hạn xử lý hoặc operation không còn hợp lệ |
+| `queued` | Accepted and waiting for a worker |
+| `running` | Worker is actively processing |
+| `succeeded` | Work completed successfully |
+| `failed` | Work failed with no remaining automatic retries |
+| `cancel_requested` | Cancellation requested; may not stop immediately |
+| `cancelled` | Safely stopped per policy |
+| `expired` | Processing deadline passed or operation no longer valid |
 
-Status transition cần được kiểm soát để không ghi đè `succeeded` thành `failed` do một retry cũ tới muộn. Dùng conditional update/version hoặc state machine phù hợp.
+Status transitions must be controlled so a late retry cannot overwrite `succeeded` with `failed`. Use conditional updates/versioning or a suitable state machine.
 
-### 4.3. Callback và webhook
+### 4.3. Callbacks and Webhooks
 
-Thay vì polling liên tục, hệ thống có thể gửi callback khi operation hoàn tất. Callback cần:
+Instead of continuous polling, the system can send a callback upon completion. Callbacks need:
 
-- Xác thực người gửi và chữ ký/timestamp nếu phù hợp.
-- Retry có giới hạn khi receiver tạm thời lỗi.
-- Event ID để deduplicate callback trùng.
-- Timeout ngắn và không chờ receiver xử lý toàn bộ công việc.
-- Quy tắc retry/backoff và DLQ cho callback delivery.
-- Không gửi dữ liệu nhạy cảm vượt phạm vi hợp đồng.
+- Sender authentication and signatures/timestamps where appropriate.
+- Bounded retries when receivers encounter transient errors.
+- Event IDs to deduplicate repeated callbacks.
+- Short timeouts without waiting for the receiver to perform full downstream work.
+- Retry/backoff rules and a DLQ for callback delivery.
+- No sensitive data beyond the agreed contract.
 
-Callback cũng là một lần giao thông điệp bất đồng bộ; receiver phải chấp nhận duplicate và thứ tự có thể thay đổi nếu contract không bảo đảm.
+A callback is itself an asynchronous message delivery; receivers must tolerate duplicates and out-of-order arrival unless the contract guarantees otherwise.
 
-### 4.4. Polling có backoff
+### 4.4. Polling with Backoff
 
-Nếu client polling status, dùng `Retry-After`, exponential backoff và jitter. Tránh polling mỗi 100 ms cho hàng nghìn operation vì tạo tải lên API/status database lớn hơn tải công việc thực tế. Có thể cung cấp webhook, server-sent events hoặc WebSocket khi cần cập nhật gần thời gian thực, nhưng các kênh đó vẫn cần reconnect và cơ chế resume.
+If clients poll status, use `Retry-After`, exponential backoff, and jitter. Avoid polling every 100 ms across thousands of operations, which loads the API/status database more than the actual work. Webhooks, server-sent events, or WebSockets can provide near-real-time updates, though those channels still need reconnect and resume mechanisms.
 
-## 5. Queue, event bus và pub/sub
+## 5. Queues, Event Buses, and Pub/Sub
 
-### 5.1. Queue
+### 5.1. Queues
 
-Queue thường phân phối message tới một consumer trong nhóm xử lý. Mục tiêu chính là buffer công việc và điều tiết tốc độ xử lý.
+Queues typically distribute each message to one consumer within a worker pool. The primary goal is buffering work and regulating processing speed.
 
-Đặc điểm:
+Characteristics:
 
-- Producer không cần biết worker cụ thể.
-- Message được giữ tới khi được xử lý/ack hoặc hết retention.
-- Có thể cấu hình visibility timeout/lease, retry và DLQ.
-- Consumer scale theo queue depth/age hoặc policy.
-- Một message có thể được giao lại nếu ack không hoàn tất đúng hạn.
+- Producers do not need to know specific workers.
+- Messages are retained until processed/acked or retention expires.
+- Visibility timeouts/leases, retries, and DLQs can be configured.
+- Consumers scale based on queue depth/age or policy.
+- Messages can be redelivered if acks do not complete on time.
 
-Queue phù hợp cho task processing, email, export, resize ảnh, import dữ liệu và workload cần backpressure.
+Queues fit task processing, emails, exports, image resizing, data imports, and workloads needing backpressure.
 
-### 5.2. Event bus
+### 5.2. Event Buses
 
-Event bus định tuyến event tới một hoặc nhiều subscriber theo rule/filter. Một event như `OrderCreated` có thể kích hoạt inventory analytics, email, fraud detection và data warehouse consumer độc lập.
+Event buses route events to one or more subscribers based on rules/filters. An event such as `OrderCreated` can independently trigger inventory analytics, email, fraud detection, and data warehouse consumers.
 
-Đặc điểm:
+Characteristics:
 
-- Producer phát event mô tả sự kiện đã xảy ra.
-- Subscriber nhận bản phân phối theo rule.
-- Các consumer có thể có retry/retention riêng tùy nền tảng.
-- Một event có thể fan-out tới nhiều hệ thống.
-- Cần schema governance và quản lý consumer version.
+- Producers emit events describing something that happened.
+- Subscribers receive deliveries matching rules.
+- Consumers can have separate retries/retention depending on the platform.
+- One event can fan out to multiple systems.
+- Requires schema governance and consumer version management.
 
-Event bus phù hợp tích hợp nhiều bounded context hoặc phản ứng theo domain event. Không nên dùng event bus như một RPC sync trá hình; producer không nên giả định mọi consumer đã hoàn tất khi publish thành công.
+Event buses fit integrating multiple bounded contexts or reacting to domain events. Do not treat an event bus as disguised synchronous RPC; producers must not assume all consumers finished when publish succeeds.
 
-### 5.3. So sánh queue và event bus
+### 5.3. Comparing Queues and Event Buses
 
-| Đặc điểm | Queue | Event bus |
+| Characteristic | Queue | Event Bus |
 | --- | --- | --- |
-| Mục tiêu | Phân phối công việc | Phát tán sự kiện tới subscriber |
-| Consumer | Thường một consumer trong nhóm xử lý mỗi message | Có thể nhiều subscriber độc lập |
-| Backlog | Thể hiện lượng task đang chờ | Tùy bus/subscription và retention |
-| Retry | Thường gắn với message/consumer group | Thường có policy theo target/subscription |
-| Ví dụ | `GenerateInvoiceJob` | `InvoiceGenerated` |
-| Câu hỏi chính | Ai sẽ thực hiện task này? | Thành phần nào cần biết sự kiện này đã xảy ra? |
+| Goal | Distribute tasks | Broadcast events to subscribers |
+| Consumer | Usually one consumer in a pool handles each message | Potentially multiple independent subscribers |
+| Backlog | Represents pending tasks | Depends on bus/subscriptions and retention |
+| Retries | Typically tied to message/consumer group | Typically policy per target/subscription |
+| Example | `GenerateInvoiceJob` | `InvoiceGenerated` |
+| Core question | Who will execute this task? | Who needs to know this event occurred? |
 
-Tên gọi và semantics khác nhau giữa dịch vụ cloud. Một số hệ thống có thể kết hợp topic, subscription, queue và bus; cần đọc rõ delivery guarantee và retry model.
+Terminology and semantics differ across cloud services. Some platforms combine topics, subscriptions, queues, and buses; carefully read delivery guarantees and retry models.
 
-### 5.4. Event không đồng nghĩa command
+### 5.4. Events Are Not Commands
 
-- **Command:** yêu cầu một thành phần thực hiện hành động, ví dụ `GenerateInvoice`.
-- **Event:** thông báo điều gì đã xảy ra, ví dụ `InvoiceGenerated`.
+- **Command:** requests a component to perform an action, e.g., `GenerateInvoice`.
+- **Event:** notifies what happened, e.g., `InvoiceGenerated`.
 
-Command thường có một owner chịu trách nhiệm thực thi; event có thể có nhiều subscriber. Đặt tên và contract rõ giúp consumer hiểu semantics và tránh thực hiện side effect ngoài ý định.
+Commands typically have one owner responsible for execution; events may have many subscribers. Clear naming and contracts help consumers understand semantics and avoid unintended side effects.
 
-## 6. Delivery semantics, retry và idempotency
+## 6. Delivery Semantics, Retries, and Idempotency
 
-### 6.1. At-most-once, at-least-once và effectively-once
+### 6.1. At-Most-Once, At-Least-Once, and Effectively-Once
 
-Các hệ thống messaging thường cung cấp một trong các kiểu giao nhận:
+Messaging systems generally provide one of these delivery models:
 
-- **At-most-once:** message có thể mất nhưng không được giao lại; phù hợp khi mất một event chấp nhận được.
-- **At-least-once:** message được retry cho tới khi ack/đạt policy; có thể giao trùng.
-- **Exactly-once:** semantics được giới hạn trong một phạm vi cụ thể của broker/transaction; không tự động bảo đảm side effect ở database/API bên ngoài chỉ xảy ra một lần.
+- **At-most-once:** messages may be lost but are never redelivered; suitable when dropping an occasional event is acceptable.
+- **At-least-once:** messages are retried until acked or policy expires; duplicates can occur.
+- **Exactly-once:** semantics scoped within a specific broker/transaction boundary; does not automatically guarantee external database/API side effects happen only once.
 
-Trong nhiều kiến trúc serverless, nên thiết kế consumer theo at-least-once và idempotency. “Exactly once” toàn bộ workflow qua nhiều hệ thống là cam kết rất khó; thường đạt hiệu quả bằng deduplication, transactional outbox/inbox và idempotent operation.
+In many serverless architectures, design consumers for at-least-once delivery with idempotency. End-to-end "exactly once" across disparate systems is very hard to guarantee directly; it is normally achieved effectively via deduplication, transactional outbox/inbox, and idempotent operations.
 
-### 6.2. Vì sao message có thể được xử lý trùng?
+### 6.2. Why Can Messages Be Processed Twice?
 
-Ví dụ worker:
+Worker example:
 
-1. Nhận message `m-123`.
-2. Ghi payment record thành công.
-3. Process bị timeout trước khi ack message.
-4. Broker hết visibility timeout và giao lại message.
-5. Worker khác nhận lại `m-123` và có nguy cơ charge lần hai.
+1. Receives message `m-123`.
+2. Writes payment record successfully.
+3. Process times out before acking the message.
+4. Broker visibility timeout expires and redelivers the message.
+5. Another worker receives `m-123` again and risks charging a second time.
 
-Vì thế, consumer cần kiểm tra event/message ID hoặc idempotency key và ghi nhận kết quả xử lý bền vững.
+Therefore, consumers must check event/message IDs or idempotency keys and persist completion state durably.
 
-### 6.3. Idempotency key
+### 6.3. Idempotency Keys
 
-Một operation idempotent có thể được thực hiện nhiều lần nhưng tạo cùng kết quả nghiệp vụ như một lần. Có thể dùng:
+An idempotent operation can execute multiple times while producing the same business result as a single run. You can use:
 
-- Message ID do broker cấp nếu ổn định qua retry.
-- Event ID do producer tạo.
-- Business operation ID.
-- Idempotency key được caller gửi.
+- Broker-assigned message IDs if stable across retries.
+- Producer-generated event IDs.
+- Business operation IDs.
+- Caller-supplied idempotency keys.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```python
 def handle_payment(event):
@@ -368,7 +368,7 @@ def handle_payment(event):
         return existing.result
 
     with db.transaction():
-        # Unique constraint trên operation_id ngăn hai worker commit trùng.
+        # A unique constraint on operation_id prevents two workers committing duplicates.
         result = payment_service.capture(
             amount=event["amount"],
             provider_key=key,
@@ -377,84 +377,84 @@ def handle_payment(event):
         return result
 ```
 
-Đây là pseudocode. Trong thực tế, external payment provider không nằm trong transaction database; cần dùng provider idempotency key, state machine, outbox/inbox hoặc reconciliation để xử lý trường hợp provider thành công nhưng database commit thất bại.
+This is pseudocode. In reality, an external payment provider sits outside the database transaction; use provider idempotency keys, state machines, outbox/inbox, or reconciliation to handle cases where the provider succeeds yet the database commit fails.
 
-### 6.4. Retry có backoff và jitter
+### 6.4. Retries with Backoff and Jitter
 
-Retry hữu ích với lỗi tạm thời như rate limit, network timeout hoặc dependency unavailable. Một policy thường gồm:
+Retries help for transient errors such as rate limits, network timeouts, or temporary unavailability. A typical policy includes:
 
 - Exponential backoff.
-- Jitter để tránh nhiều worker retry cùng lúc.
-- Maximum attempts hoặc maximum age.
-- Phân loại retryable và non-retryable error.
-- Deadline tổng của operation.
-- DLQ hoặc failure destination sau khi hết retry.
+- Jitter to prevent many workers retrying simultaneously.
+- Maximum attempts or maximum age.
+- Distinguishing retryable vs. non-retryable errors.
+- Overall operation deadline.
+- DLQ or failure destination after retries are exhausted.
 
-Không retry lỗi validation, permission hoặc schema incompatibility mãi mãi. Không đặt retry ở mọi tầng mà không có budget; caller retry 3 lần, gateway retry 3 lần và worker retry 5 lần có thể tạo 45 attempt cho một operation.
+Never retry validation, permission, or schema incompatibility errors endlessly. Do not stack retries across every tier without a budget; caller retrying 3 times, gateway 3 times, and worker 5 times can produce 45 attempts for one operation.
 
-### 6.5. Visibility timeout và processing timeout
+### 6.5. Visibility Timeouts and Processing Timeouts
 
-Với queue có visibility timeout, message tạm thời không được giao cho consumer khác trong lúc xử lý. Nếu worker chạy lâu hơn visibility timeout, message có thể được giao lại trong khi worker đầu vẫn đang làm. Cấu hình timeout/lease cần dựa trên processing duration, heartbeat/extension và shutdown behavior.
+With visibility-timeout queues, messages are temporarily hidden from other consumers while being processed. If a worker runs longer than the visibility timeout, the message can become visible and be redelivered while the first worker is still running. Configure timeouts/leases based on processing duration, heartbeat/extension support, and shutdown behavior.
 
-Nếu worker bị terminate, message chưa ack có thể xuất hiện lại. Điều đó là bình thường trong at-least-once delivery; idempotency và checkpoint giúp xử lý an toàn.
+If a worker terminates, unacked messages can reappear. That is normal under at-least-once delivery; idempotency and checkpoints keep handling safe.
 
-## 7. Ordering, partitioning và concurrency
+## 7. Ordering, Partitioning, and Concurrency
 
-### 7.1. Không giả định event tới đúng thứ tự
+### 7.1. Do Not Assume Events Arrive in Order
 
-Event bus/queue phân tán có thể giao message trễ, trùng hoặc ngoài thứ tự tùy dịch vụ. Nếu thứ tự nghiệp vụ quan trọng:
+Distributed event buses/queues can deliver messages late, duplicated, or out of order depending on the service. If business ordering matters:
 
-- Dùng partition/message group key theo entity cần giữ thứ tự.
-- Gắn aggregate version hoặc sequence number.
-- Consumer kiểm tra version trước khi apply event.
-- Xử lý event đến muộn bằng ignore, buffer hoặc reconciliation theo domain rule.
-- Không dựa vào timestamp client làm thứ tự tuyệt đối.
+- Use partition/message group keys by the entity requiring order.
+- Include aggregate versions or sequence numbers.
+- Have consumers check versions before applying events.
+- Handle late arrivals by ignoring, buffering, or reconciling per domain rules.
+- Never rely on client timestamps for strict ordering.
 
-### 7.2. Concurrency limit
+### 7.2. Concurrency Limits
 
-Serverless có thể scale nhanh theo queue backlog hoặc request rate. Nếu concurrency vượt capacity database/API downstream, latency và error tăng. Cần đặt:
+Serverless can scale rapidly with queue backlogs or request rates. If concurrency exceeds downstream database/API capacity, latency and errors spike. Set:
 
-- Reserved/provisioned concurrency hoặc giới hạn instance theo nền tảng.
-- Maximum concurrency của event source mapping/subscription.
-- Queue consumer batch size.
-- Connection pool và rate limit downstream.
-- Per-tenant quota nếu cần fairness.
+- Reserved/provisioned concurrency or platform instance limits.
+- Maximum concurrency on event source mappings/subscriptions.
+- Queue consumer batch sizes.
+- Downstream connection pool and rate limits.
+- Per-tenant quotas if fairness is needed.
 
-Concurrency limit là cơ chế bảo vệ dependency, không chỉ là tối ưu chi phí. Đặt quá thấp làm backlog tăng; đặt quá cao gây overload.
+Concurrency limits protect dependencies, not just costs. Setting them too low grows backlogs; setting them too high causes overload.
 
-### 7.3. Batch processing
+### 7.3. Batch Processing
 
-Worker có thể nhận một batch message mỗi invocation để giảm overhead. Cần xác định:
+Workers may receive batches of messages per invocation to reduce overhead. Determine:
 
-- Batch size tối đa và batch window.
-- Partial batch failure có thể báo message nào thất bại không.
-- Retry toàn batch hay chỉ message lỗi.
-- Message nào đã xử lý thành công trước khi function timeout?
-- Có idempotency ở từng message không?
+- Maximum batch size and batch window.
+- Whether partial batch failure can report only failed messages.
+- Whether retries re-run the whole batch or only failed items.
+- Which messages already succeeded before a function timeout.
+- Whether per-message idempotency is implemented.
 
-Nếu một message lỗi khiến cả batch được retry, các message đã xử lý thành công có thể chạy lại. Dùng partial batch response khi nền tảng hỗ trợ và consumer idempotent.
+If one failing message forces the entire batch to retry, previously succeeded messages can run again. Use partial batch responses when supported by the platform and keep consumers idempotent.
 
 ### 7.4. Backpressure
 
-Queue hấp thụ burst nhưng không làm biến mất tải. Nếu tốc độ producer lâu dài cao hơn consumer throughput, backlog sẽ tăng.
+Queues absorb bursts but do not eliminate load. If sustained producer rates exceed consumer throughput, backlogs grow.
 
-Theo dõi:
+Monitor:
 
-- Queue depth và age của message cũ nhất.
-- Publish rate và consume/complete rate.
-- Retry/redelivery/DLQ rate.
-- Worker concurrency và duration.
+- Queue depth and age of oldest message.
+- Publish rates and consume/completion rates.
+- Retry/redelivery/DLQ rates.
+- Worker concurrency and duration.
 - Dependency throttling/latency.
 
-Giải pháp gồm giới hạn producer, rate limit, tăng consumer capacity trong giới hạn dependency, giảm batch, ưu tiên queue, hoặc từ chối sớm công việc không còn giá trị. Đừng chỉ scale worker vô hạn khi bottleneck là database.
+Solutions include throttling producers, rate limiting, scaling consumer capacity within dependency limits, reducing batch sizes, prioritizing queues, or shedding stale low-value work early. Never scale workers infinitely when the database is the bottleneck.
 
-## 8. Workflow orchestration cho xử lý nhiều bước
+## 8. Workflow Orchestration for Multi-Step Processing
 
-### 8.1. Khi nào cần orchestrator?
+### 8.1. When Do You Need an Orchestrator?
 
-Nếu công việc gồm nhiều bước, mỗi bước có retry/timeout và cần lưu trạng thái, có thể dùng workflow engine thay vì một function dài hoặc nhiều queue rời rạc.
+If work involves multiple steps, each with its own retries/timeouts and state persistence requirements, a workflow engine can be preferable to a single long function or scattered queues.
 
-Ví dụ tạo đơn hàng:
+Order creation example:
 
 1. Validate order.
 2. Reserve inventory.
@@ -462,30 +462,30 @@ Ví dụ tạo đơn hàng:
 4. Create shipment.
 5. Confirm order.
 
-Nếu bước 4 thất bại sau khi bước 3 thành công, workflow có thể chạy compensation như release inventory hoặc void authorization theo business rule.
+If step 4 fails after step 3 succeeds, the workflow can run compensations such as releasing inventory or voiding authorization per business rules.
 
-### 8.2. Orchestration và choreography
+### 8.2. Orchestration vs. Choreography
 
-| Mô hình | Đặc điểm | Khi phù hợp |
+| Model | Characteristics | When Appropriate |
 | --- | --- | --- |
-| Orchestration | Một workflow coordinator quản lý thứ tự, trạng thái và retry | Quy trình nhiều bước, cần theo dõi end-to-end và compensation |
-| Choreography | Các service phản ứng với event của nhau, không có coordinator trung tâm | Domain event đơn giản, consumer độc lập, coupling thấp |
+| Orchestration | A central workflow coordinator manages ordering, state, and retries | Multi-step processes needing end-to-end tracking and compensation |
+| Choreography | Services react to each other's events without a central coordinator | Simple domain events, independent consumers, loose coupling |
 
-Choreography có thể tạo chuỗi event khó theo dõi nếu không có correlation/causation ID. Orchestration giúp thấy trạng thái tổng nhưng coordinator có thể trở thành thành phần cần quản lý availability và versioning.
+Choreography can create hard-to-trace event chains without correlation/causation IDs. Orchestration clarifies overall state, though the coordinator becomes a component whose availability and versioning must be managed.
 
-### 8.3. Timeout và compensation
+### 8.3. Timeouts and Compensation
 
-Timeout của một step không chứng minh side effect chưa xảy ra. Trước khi chạy compensation, kiểm tra trạng thái thực tế của bước trước và dùng idempotency key. Compensation là hành động nghiệp vụ bù trừ, không phải rollback database tự động.
+A step timing out does not prove its side effect did not occur. Before running compensation, check the actual state of the previous step and use idempotency keys. Compensation is an explicit business-level counter-action, not automatic database rollback.
 
-### 8.4. Durable workflow
+### 8.4. Durable Workflows
 
-Workflow dài nên lưu state bền vững ngoài execution memory của function. Không giữ một invocation mở nhiều giờ chỉ để chờ callback. Dùng task token/callback pattern, timer hoặc persisted workflow state theo khả năng của orchestrator.
+Long-running workflows should persist state durably outside function execution memory. Do not hold an invocation open for hours waiting for a callback. Use task tokens/callback patterns, timers, or persisted workflow state provided by the orchestrator.
 
-## 9. Kết hợp sync và async
+## 9. Combining Sync and Async
 
-### 9.1. Mẫu tiếp nhận nhanh, xử lý phía sau
+### 9.1. Fast Acceptance, Background Processing Pattern
 
-Một thiết kế thường gặp:
+A common architecture:
 
 ```mermaid
 flowchart LR
@@ -500,80 +500,80 @@ flowchart LR
     S --> O
 ```
 
-API xác thực và ghi operation state, sau đó enqueue công việc. Worker cập nhật trạng thái `running`, `succeeded` hoặc `failed`. Client dùng operation ID để polling hoặc nhận callback.
+The API validates and records operation state, then enqueues the work. Workers update status to `running`, `succeeded`, or `failed`. Clients use the operation ID to poll or receive callbacks.
 
-### 9.2. Tránh dual-write giữa database và queue
+### 9.2. Avoiding Dual-Write Issues Between Database and Queue
 
-Nếu API ghi operation vào database rồi publish message, có thể xảy ra:
+If an API writes the operation to a database and then publishes a message, failures can occur:
 
-- Database commit thành công nhưng publish thất bại: operation bị kẹt không có worker.
-- Publish thành công nhưng database commit thất bại: worker nhận message không tìm thấy operation.
+- Database commit succeeds but publish fails: the operation stalls with no worker.
+- Publish succeeds but database commit fails: the worker receives a message for a missing operation.
 
-Transactional outbox là một giải pháp phổ biến: ghi business state và outbox record trong cùng transaction; một publisher riêng đọc outbox và phát message, đánh dấu đã gửi. Consumer có inbox/deduplication để xử lý event lặp.
+Transactional outbox is a common solution: write business state and an outbox record inside the same transaction; a separate publisher reads the outbox, emits messages, and marks them sent. Consumers use inbox/deduplication to handle repeated events.
 
-Không giả định database transaction có thể bao trùm queue/service bên ngoài nếu nền tảng không hỗ trợ distributed transaction.
+Do not assume a database transaction spans external queues/services unless the platform supports distributed transactions.
 
-### 9.3. API sync chỉ chờ tới bước an toàn
+### 9.3. Sync API Waits Only Through Safe Steps
 
-Một số bước nên hoàn tất đồng bộ trước khi trả 202:
+Certain steps should finish synchronously before returning 202:
 
 - Authentication/authorization.
-- Input validation và quota check.
-- Kiểm tra idempotency key.
-- Ghi operation request/outbox bền vững.
-- Xác nhận request đã được tiếp nhận.
+- Input validation and quota checks.
+- Idempotency key checks.
+- Durable persistence of the operation request/outbox.
+- Confirming the request was accepted.
 
-Các bước nặng như render report, xử lý video hoặc gọi nhiều external service có thể chạy async. Không trả 202 trước khi đã có bằng chứng durable acceptance.
+Heavy steps like rendering reports, processing video, or calling multiple external services can run asynchronously. Never return 202 before durable acceptance is proven.
 
-### 9.4. Khi nào cần trả kết quả sync dù có queue?
+### 9.4. When Must a Sync Result Return Despite Using a Queue?
 
-Có thể dùng async nội bộ nhưng vẫn chờ kết quả trong một budget ngắn nếu operation thường hoàn tất nhanh. Tuy nhiên, khi hết deadline, API phải có semantics rõ: trả operation ID/status hoặc timeout có khả năng operation tiếp tục. Không được để client hiểu nhầm rằng timeout đồng nghĩa công việc đã bị hủy.
+You can use async internally while still waiting for a result within a short budget if operations usually finish fast. However, once the deadline expires, the API must have clear semantics: return an operation ID/status or a timeout indicating the operation may still continue. Never let clients assume a timeout means work was cancelled.
 
-## 10. Error handling và Dead-Letter Queue
+## 10. Error Handling and Dead-Letter Queues
 
-### 10.1. Phân loại lỗi
+### 10.1. Classifying Errors
 
-| Loại lỗi | Ví dụ | Hành động |
+| Error Type | Examples | Action |
 | --- | --- | --- |
-| Transient | Network reset, 429, dependency tạm unavailable | Retry có backoff/jitter |
-| Permanent/business | Input invalid, account closed, unsupported operation | Đánh dấu failed, không retry tự động |
-| Compatibility | Event schema/enum không được hỗ trợ | Quarantine/DLQ, sửa consumer hoặc schema |
-| Poison message | Payload luôn làm worker crash | Giới hạn retry, DLQ và điều tra |
-| Infrastructure | Runtime outage, permission/service outage | Retry theo policy và alert |
-| Unknown | Không phân loại được | Giới hạn retry, log/trace và chuyển DLQ để tránh retry storm |
+| Transient | Network reset, 429, temporary dependency outage | Retry with backoff/jitter |
+| Permanent/business | Invalid input, closed account, unsupported operation | Mark failed; do not auto-retry |
+| Compatibility | Unsupported event schema/enum | Quarantine/DLQ; fix consumer or schema |
+| Poison message | Payload consistently crashes workers | Cap retries, move to DLQ, investigate |
+| Infrastructure | Runtime outage, permission/service outage | Retry per policy and alert |
+| Unknown | Unclassified error | Cap retries, log/trace, move to DLQ to prevent retry storms |
 
-### 10.2. DLQ dùng để làm gì?
+### 10.2. What Is a DLQ For?
 
-Dead-Letter Queue lưu message không xử lý thành công sau policy retry. DLQ giúp:
+A Dead-Letter Queue stores messages that fail processing after retry policies exhaust. A DLQ helps:
 
-- Cách ly poison message khỏi luồng chính.
-- Giữ payload/metadata để điều tra theo retention policy.
-- Theo dõi số lượng và tuổi message lỗi.
-- Replay sau khi sửa consumer hoặc dữ liệu.
-- Đối soát các operation bị ảnh hưởng.
+- Isolate poison messages from the main stream.
+- Retain payloads/metadata for investigation per retention policy.
+- Monitor failed message counts and ages.
+- Replay after fixing consumers or data.
+- Reconcile affected operations.
 
-DLQ không phải nơi để bỏ quên lỗi. Cần owner, alert, retention, quy trình phân loại và điều kiện replay. Replay phải kiểm tra idempotency và tương thích schema.
+A DLQ is not a place to forget errors. It needs an owner, alerts, retention, triage rules, and replay criteria. Replays must verify idempotency and schema compatibility.
 
-### 10.3. Replay an toàn
+### 10.3. Safe Replay
 
-Trước khi replay:
+Before replaying:
 
-1. Xác định nguyên nhân message thất bại đã được xử lý.
-2. Kiểm tra consumer version/schema tương thích.
-3. Xác minh operation chưa hoàn tất ở hệ thống ngoài.
-4. Dùng cùng event ID/idempotency key để deduplicate.
-5. Replay theo batch nhỏ và theo dõi kết quả.
-6. Ghi audit ai replay, số message và thời điểm.
+1. Confirm the root cause of failure is resolved.
+2. Verify target consumer version/schema compatibility.
+3. Verify the operation has not already completed in external systems.
+4. Use the same event ID/idempotency key for deduplication.
+5. Replay in small batches and monitor outcomes.
+6. Audit who replayed, message counts, and timestamps.
 
-Không replay toàn bộ DLQ trực tiếp vào production nếu chưa phân loại message và đánh giá side effect.
+Never replay an entire DLQ straight to production without triaging messages and evaluating side effects.
 
-## 11. Event schema và tương thích phiên bản
+## 11. Event Schemas and Version Compatibility
 
-### 11.1. Event contract là API bất đồng bộ
+### 11.1. Event Contracts Are Asynchronous APIs
 
-Event được producer phát ra và consumer đọc sau đó; producer và consumer có thể được deploy ở thời điểm khác nhau. Vì vậy schema event cần được version hóa và quản lý như public API.
+Events are emitted by producers and read later by consumers; producers and consumers may deploy on different schedules. Thus, event schemas must be versioned and governed like public APIs.
 
-Ví dụ event:
+Example event:
 
 ```json
 {
@@ -593,343 +593,343 @@ Ví dụ event:
 }
 ```
 
-Đây là ví dụ minh họa; không đưa dữ liệu cá nhân hoặc payment secret vào event. Dùng minor unit/decimal representation có quy ước rõ để tránh lỗi floating-point khi biểu diễn tiền.
+This is an illustrative example; never put personal data or payment secrets in events. Use clear conventions for minor units/decimal representations to avoid floating-point money errors.
 
-### 11.2. Thay đổi schema tương thích
+### 11.2. Compatible Schema Changes
 
-Thường an toàn hơn khi:
+Usually safer when:
 
-- Thêm field optional có default rõ ràng.
-- Consumer bỏ qua field không biết nếu contract cho phép.
-- Giữ semantics của field hiện có.
-- Thêm event type mới thay vì đổi nghĩa event cũ.
-- Duy trì consumer đọc được event cũ trong retention/replay window.
+- Adding optional fields with explicit defaults.
+- Consumers ignore unknown fields when allowed by contract.
+- Existing field semantics remain intact.
+- Introducing a new event type instead of changing the meaning of an old one.
+- Maintaining consumers able to read old events across the retention/replay window.
 
-Rủi ro cao khi:
+High-risk when:
 
-- Đổi tên/xóa field đang dùng.
-- Đổi kiểu dữ liệu hoặc đơn vị.
-- Thêm enum value mà consumer cũ xử lý exhaustive.
-- Đổi semantics hoặc thứ tự event.
-- Đưa field bắt buộc mới vào event producer trong khi consumer cũ chưa hỗ trợ.
+- Renaming/removing active fields.
+- Changing data types or units.
+- Adding enum values when old consumers switch exhaustively.
+- Changing event semantics or ordering.
+- Producers emitting new required fields before old consumers support them.
 
-### 11.3. Expand-migrate-contract cho event
+### 11.3. Expand–Migrate–Contract for Events
 
-Một rollout tương thích có thể:
+A compatible rollout can proceed as:
 
-1. Deploy consumer có thể đọc schema cũ và mới.
-2. Kiểm thử consumer với message cũ, mới và message không đúng thứ tự.
-3. Deploy producer bắt đầu phát schema mới hoặc cả hai field trong giai đoạn chuyển tiếp.
-4. Theo dõi tỷ lệ consumer version, parse failure và DLQ.
-5. Chờ hết retention/replay window của event cũ.
-6. Chỉ loại bỏ field/format cũ ở release sau khi mọi consumer đã chuyển đổi.
+1. Deploy consumers capable of reading old and new schemas.
+2. Test consumers against old, new, and out-of-order messages.
+3. Deploy producers emitting the new schema or both fields during transition.
+4. Monitor consumer version shares, parse failures, and DLQs.
+5. Wait out old event retention/replay windows.
+6. Remove old fields/formats only in a later release after all consumers have migrated.
 
-Đừng xóa field cũ ngay khi producer mới được deploy; queue có thể còn message cũ và DLQ có thể được replay nhiều ngày sau.
+Do not delete old fields as soon as the new producer deploys; queues may hold older messages and DLQs may be replayed days later.
 
-### 11.4. Deploy producer và consumer theo thứ tự
+### 11.4. Ordering Producer and Consumer Deployments
 
-Trong nhiều thay đổi schema additive, deploy consumer đọc được cả hai format trước, sau đó mới deploy producer phát format mới. Nếu producer phát message mới trước khi consumer hỗ trợ, message có thể vào DLQ. Với event fan-out, kiểm tra mọi subscriber, không chỉ consumer chính.
+For most additive schema changes, deploy consumers able to read both formats first, then deploy producers emitting the new format. If producers emit new messages before consumers support them, messages can land in DLQs. With event fan-out, verify every subscriber, not just the primary consumer.
 
-### 11.5. Rollback consumer
+### 11.5. Rolling Back Consumers
 
-Nếu consumer v2 lỗi sau khi đã nhận event schema mới, rollback về v1 chỉ an toàn nếu v1 đọc được các message đã phát. Nếu không, giữ queue và deploy hotfix/adapter hoặc forward-fix. Không xóa message để “làm sạch backlog” nếu chưa có quyết định nghiệp vụ.
+If consumer v2 fails after receiving new-schema events, rolling back to v1 is safe only if v1 can read already emitted messages. Otherwise, keep the queue intact and deploy a hotfix/adapter or forward fix. Never delete messages to "clear the backlog" without a business decision.
 
-## 12. Bảo mật và quyền truy cập
+## 12. Security and Access Control
 
-### 12.1. Xác thực producer và consumer
+### 12.1. Authenticating Producers and Consumers
 
-- Producer chỉ được publish vào queue/topic/event bus được phép.
-- Consumer chỉ được consume đúng subscription/queue cần thiết.
-- Dùng IAM/workload identity hoặc service identity ngắn hạn khi có thể.
-- Mã hóa in-transit và at-rest theo policy.
-- Hạn chế quyền replay/purge queue và đọc DLQ.
-- Tách quyền vận hành và quyền xem payload nhạy cảm.
+- Producers may publish only to authorized queues/topics/event buses.
+- Consumers may consume only from required subscriptions/queues.
+- Use IAM/workload identities or short-lived service identities whenever possible.
+- Encrypt in transit and at rest per policy.
+- Restrict permissions to replay/purge queues and read DLQs.
+- Separate operational permissions from access to sensitive payloads.
 
-### 12.2. Validate event như input không đáng tin
+### 12.2. Validate Events Like Untrusted Input
 
-Event có thể đến từ service cũ, retry, partner hoặc nguồn bị xâm nhập. Consumer cần:
+Events can come from old services, retries, partners, or compromised sources. Consumers should:
 
-- Validate schema và kích thước payload.
-- Xác minh tenant/owner và quyền thao tác.
-- Không tin dữ liệu producer chỉ vì message nằm trong queue nội bộ.
-- Chống injection và kiểm tra URL/resource nếu worker fetch nội dung.
-- Không log token, PII hoặc payload đầy đủ nếu không cần.
+- Validate schemas and payload sizes.
+- Verify tenant/owner and operation permissions.
+- Never trust producer data merely because a message arrived via an internal queue.
+- Guard against injection and validate URLs/resources if workers fetch content.
+- Avoid logging tokens, PII, or full payloads unnecessarily.
 
-### 12.3. Poison message và resource exhaustion
+### 12.3. Poison Messages and Resource Exhaustion
 
-Giới hạn payload size, processing time, memory và concurrency. Một message chứa file rất lớn hoặc cấu trúc lồng sâu có thể làm function tốn tài nguyên hoặc crash liên tục. Đặt quota, validation và quarantine path.
+Cap payload sizes, processing times, memory, and concurrency. A message pointing to a huge file or deeply nested structure can exhaust function resources or crash workers repeatedly. Enforce quotas, validation, and quarantine paths.
 
-## 13. Observability cho sync và async
+## 13. Observability for Sync and Async
 
-### 13.1. Metrics của đường sync
+### 13.1. Sync Path Metrics
 
-- Request rate, success/error rate và timeout rate.
+- Request rate, success/error rate, and timeout rate.
 - p50/p95/p99 end-to-end latency.
-- Cold start/init duration và function duration.
-- Throttle/concurrency saturation.
-- Dependency call count, latency và retry.
-- Client disconnect và response status.
+- Cold start/init duration and function duration.
+- Throttles/concurrency saturation.
+- Dependency call counts, latency, and retries.
+- Client disconnects and response statuses.
 
-### 13.2. Metrics của đường async
+### 13.2. Async Path Metrics
 
 - Message publish/accept rate.
-- Queue depth và age of oldest message.
-- Consumer invocation rate và processing duration.
-- Success/failure/retry/redelivery count.
+- Queue depth and age of oldest message.
+- Consumer invocation rate and processing duration.
+- Success/failure/retry/redelivery counts.
 - DLQ depth/age.
-- Operation completion latency từ accepted tới terminal state.
-- Concurrency/throttle và dependency saturation.
-- Duplicate/deduplication count.
+- Operation completion latency from accepted to terminal state.
+- Concurrency/throttles and dependency saturation.
+- Duplicate/deduplication counts.
 
-Queue depth thấp không nhất thiết có nghĩa hệ thống khỏe nếu message bị reject trước khi enqueue hoặc consumer lỗi trước khi ack. Kết hợp publish rate, accepted count và operation status.
+Low queue depth does not guarantee system health if messages are rejected before enqueueing or consumers fail before acking. Combine publish rates, accepted counts, and operation statuses.
 
-### 13.3. Correlation và distributed tracing
+### 13.3. Correlation and Distributed Tracing
 
-Mỗi operation nên có:
+Every operation should carry:
 
-- `operationId`: định danh công việc nghiệp vụ.
-- `eventId`/`messageId`: định danh một event/message.
-- `correlationId`: nối các bước của một workflow.
-- `causationId`: event/request gây ra event hiện tại.
-- `traceId`/`spanId`: nối distributed trace.
-- `service.version`/release ID: xác định phiên bản producer và consumer.
+- `operationId`: identifies the business job.
+- `eventId`/`messageId`: identifies a single event/message.
+- `correlationId`: links steps of a workflow.
+- `causationId`: the event/request that caused the current event.
+- `traceId`/`spanId`: links distributed traces.
+- `service.version`/release ID: identifies producer and consumer versions.
 
-Truyền trace context qua message headers/attributes theo chuẩn như W3C Trace Context nếu SDK/broker hỗ trợ. Khi một event được fan-out, các nhánh có thể có trace/span relationship riêng nhưng vẫn giữ correlation/causation. Không dùng ID có cardinality cao làm metric label; giữ chúng trong log/trace.
+Propagate trace context via message headers/attributes using standards like W3C Trace Context when supported by SDKs/brokers. When an event fans out, branches can have separate trace/span relationships while preserving correlation/causation. Never put high-cardinality IDs in metric labels; keep them in logs/traces.
 
-### 13.4. Theo dõi end-to-end latency
+### 13.4. Tracking End-to-End Latency
 
-Với async, đo ít nhất hai loại thời gian:
+For async, measure at least these intervals:
 
-- **Queue wait:** từ lúc message được publish/accepted tới lúc consumer bắt đầu.
-- **Processing duration:** từ lúc consumer bắt đầu tới khi hoàn tất.
-- **Operation latency:** từ lúc API chấp nhận tới terminal state.
+- **Queue wait:** from message publish/accept until consumer starts.
+- **Processing duration:** from consumer start until completion.
+- **Operation latency:** from API acceptance until terminal state.
 
-Nếu chỉ đo function duration, backlog có thể tăng hàng giờ mà dashboard vẫn cho thấy worker xử lý nhanh. Alert nên dựa vào age của message và SLO hoàn tất operation.
+Measuring only function duration lets backlogs grow for hours while dashboards still show fast workers. Alerts should fire on message age and operation completion SLOs.
 
-## 14. Triển khai phiên bản mới cho function và event consumer
+## 14. Deploying New Versions of Functions and Event Consumers
 
-### 14.1. Sync API deployment
+### 14.1. Sync API Deployment
 
-Với API đồng bộ, có thể dùng weighted alias/routing, canary hoặc blue-green nếu nền tảng hỗ trợ. Theo dõi error rate, latency, throttle, cold start và dependency behavior theo version. Client có thể giữ connection tới version cũ trong một khoảng ngắn; schema/API contract phải tương thích.
+For synchronous APIs, weighted aliases/routing, canary, or blue-green can be used if supported by the platform. Monitor error rate, latency, throttles, cold starts, and dependency behavior by version. Clients may maintain connections to the old version briefly; schemas/API contracts must remain compatible.
 
-### 14.2. Async consumer deployment
+### 14.2. Async Consumer Deployment
 
-Với queue consumer, trong lúc rollout có thể tồn tại v1 và v2 cùng đọc message. Cần xác định:
+For queue consumers, during rollout both v1 and v2 may read messages concurrently. Determine:
 
-- Consumer nào nhận message và event source mapping có chia traffic hay không.
-- Message đã nhận bởi v1 có được v1 xử lý đến hết không.
-- v2 có đọc được message cũ đang backlog không.
-- v1 có đọc được message mới do producer phát ra không.
-- Retry/DLQ có thể giao lại message cho version khác không.
-- Schema migration và replay window có tương thích không.
+- Which consumer receives messages and whether the event source mapping splits traffic.
+- Whether messages already received by v1 finish on v1.
+- Whether v2 can read old backlogged messages.
+- Whether v1 can read new messages emitted by producers.
+- Whether retries/DLQs can redeliver messages to a different version.
+- Whether schema migrations and replay windows are compatible.
 
-Không giả định việc đổi function version sẽ chuyển toàn bộ message đang xử lý một cách nguyên tử. Kiểm tra semantics của event source mapping, concurrency và deployment controller.
+Do not assume changing a function version atomically migrates in-flight messages. Verify semantics of event source mappings, concurrency, and deployment controllers.
 
-### 14.3. Canary cho consumer
+### 14.3. Canary for Consumers
 
-Có thể triển khai candidate consumer với một queue/subscription thử nghiệm, traffic mirror hoặc routing có kiểm soát nếu broker hỗ trợ. Không để hai consumer cùng thực hiện side effect cho một message chỉ để “so sánh output”. Nếu dùng shadow processing, candidate cần read-only/sandbox hoặc tách side effect hoàn toàn.
+Candidate consumers can be tested with a dedicated test queue/subscription, traffic mirroring, or controlled routing if supported by the broker. Never let two consumers execute side effects for the same message just to "compare outputs." With shadow processing, the candidate must be read-only/sandboxed or completely isolated from side effects.
 
-### 14.4. Rollback function
+### 14.4. Rolling Back Functions
 
-Rollback function code không hoàn tác event đã publish hoặc side effect đã thực hiện. Trước khi quay về version cũ:
+Rolling back function code does not undo published events or executed side effects. Before reverting to an old version:
 
-- Xác minh event schema tương thích.
-- Dừng/giảm concurrency nếu cần để tránh backlog tăng.
-- Giữ operation state và idempotency records.
-- Kiểm tra message đang in-flight và retry/DLQ.
-- Đối soát payment, email, webhook hoặc dữ liệu đã ghi.
-- Xác minh function version/alias và event source mapping sau rollback.
+- Verify event schema compatibility.
+- Stop/reduce concurrency if needed to avoid growing backlogs.
+- Preserve operation state and idempotency records.
+- Inspect in-flight messages and retries/DLQs.
+- Reconcile payments, emails, webhooks, or written data.
+- Verify function version/alias and event source mappings after rollback.
 
-Nếu version cũ không đọc được message mới, roll-forward consumer hoặc dùng adapter là lựa chọn an toàn hơn.
+If the old version cannot read new messages, rolling forward the consumer or deploying an adapter is safer.
 
-### 14.5. Feature flag và event version
+### 14.5. Feature Flags and Event Versions
 
-Feature flag có thể điều khiển nhánh logic, nhưng event schema đã phát ra tồn tại lâu hơn flag. Tắt flag không thể thu hồi message cũ. Quản lý event schema, producer version và consumer compatibility độc lập với flag state.
+Feature flags can toggle code branches, yet emitted event schemas outlive flags. Turning off a flag does not recall old messages. Manage event schemas, producer versions, and consumer compatibility independently of flag state.
 
-### 14.6. Áp dụng Recreate, Rolling Update, Blue-Green và Canary
+### 14.6. Applying Recreate, Rolling Update, Blue-Green, and Canary
 
-Các tên chiến lược mô tả cách chuyển phiên bản và traffic. Serverless platform thường quản lý execution environment thay cho người vận hành, nên cách hiện thực có thể là function version/alias, revision, traffic split hoặc event source mapping; không nhất thiết có Pod/instance để thao tác trực tiếp.
+Strategy names describe how versions and traffic transition. Serverless platforms typically manage execution environments for operators, so implementations use function versions/aliases, revisions, traffic splits, or event source mappings rather than directly manipulating Pods/instances.
 
-| Chiến lược | Với HTTP/function đồng bộ | Với queue/event consumer bất đồng bộ | Điểm cần kiểm soát |
+| Strategy | For HTTP / Sync Functions | For Async Queue / Event Consumers | Control Points |
 | --- | --- | --- | --- |
-| **Recreate** | Thay implementation hiện tại bằng revision mới; nếu nền tảng không giữ revision cũ sẵn sàng, có thể có khoảng gián đoạn hoặc cold start tăng | Dừng consumer cũ rồi bật consumer mới; cần xử lý invocation/message đang chạy và backlog | Availability trong lúc thay, in-flight request, message chưa ack và khả năng quay lại artifact cũ |
-| **Rolling Update** | Chuyển dần execution capacity/traffic sang revision mới; hai version có thể cùng phục vụ | Thay worker theo batch/concurrency; v1 và v2 có thể cùng đọc queue | Tương thích API/event schema, idempotency và quan sát error/latency theo version |
-| **Blue-Green** | Chuẩn bị revision Green, test rồi chuyển alias/route từ Blue sang Green; giữ Blue cho rollback | Chuẩn bị consumer Green riêng hoặc mapping mới, kiểm tra trước khi chuyển nguồn message; tránh hai bên cùng side effect | Cutover, in-flight invocation, queue ownership, schema và side effect đã phát sinh |
-| **Canary** | Chia một tỷ lệ request nhỏ cho candidate bằng weighted alias/traffic routing nếu nền tảng hỗ trợ | Chỉ chuyển một phần message/cohort khi broker/mapping hỗ trợ; nếu không, dùng queue/subscription riêng với routing có kiểm soát | Traffic share thực tế, sample floor, observation window, duplicate side effect và DLQ |
+| **Recreate** | Replace current implementation with new revision; if platform does not keep old revision ready, brief outage or cold-start spike may occur | Stop old consumer then start new consumer; must handle in-flight invocations/messages and backlogs | Availability during swap, in-flight requests, unacked messages, and ability to revert to old artifact |
+| **Rolling Update** | Gradually shift execution capacity/traffic to new revision; both versions may serve concurrently | Replace workers in batches/concurrency; v1 and v2 may read the queue concurrently | API/event schema compatibility, idempotency, and per-version error/latency observation |
+| **Blue-Green** | Prepare Green revision, test, then switch alias/route from Blue to Green; keep Blue for rollback | Prepare separate Green consumer or new mapping, test before switching message source; avoid dual side effects | Cutover, in-flight invocations, queue ownership, schemas, and generated side effects |
+| **Canary** | Route a small share of requests to candidate via weighted alias/traffic routing if platform supports it | Shift a subset of messages/cohorts when broker/mapping supports it; otherwise use a dedicated queue/subscription with controlled routing | Actual traffic share, sample floor, observation window, duplicate side effects, and DLQ |
 
-Không phải mọi queue trigger đều hỗ trợ chia traffic theo phần trăm giữa hai function version. Với consumer async, cách an toàn có thể là một subscription/queue thử nghiệm hoặc routing theo message attribute; cần xác minh semantics của broker. Không chạy Blue và Green cùng consume một queue nếu điều đó làm một message bị xử lý hai lần hoặc phá ownership.
+Not every queue trigger supports percentage traffic splitting between two function versions. For async consumers, a safe approach may be a test subscription/queue or message-attribute routing; verify broker semantics. Never let Blue and Green consume the same queue if doing so processes a message twice or breaks ownership.
 
-### 14.7. Quality gate cho hai đường xử lý
+### 14.7. Quality Gates for Both Processing Paths
 
-Trước khi tăng traffic hoặc concurrency cho candidate, dùng guardrail phù hợp với từng loại invocation:
+Before raising traffic or concurrency for a candidate, apply guardrails suited to each invocation type:
 
-| Gate | Sync API | Async consumer |
+| Gate | Sync API | Async Consumer |
 | --- | --- | --- |
-| Correctness | Status/response contract và business invariant | Event schema, operation state và side effect đúng |
-| Reliability | 5xx, timeout, throttle và dependency error | Retry/redelivery, processing failure và DLQ rate |
-| Latency | p95/p99 end-to-end response | Queue age và operation completion latency |
-| Capacity | Concurrency, cold start, downstream pool | Backlog, consumer concurrency và dependency saturation |
-| Compatibility | Client/API version | Producer/consumer version và event replay window |
+| Correctness | Status/response contract and business invariants | Event schema, operation state, and side effects accurate |
+| Reliability | 5xx, timeouts, throttles, and dependency errors | Retries/redeliveries, processing failures, and DLQ rate |
+| Latency | p95/p99 end-to-end response | Queue age and operation completion latency |
+| Capacity | Concurrency, cold starts, downstream pools | Backlog, consumer concurrency, and dependency saturation |
+| Compatibility | Client/API versions | Producer/consumer versions and event replay windows |
 
-Chỉ promote khi đủ request/message sample và telemetry mới. Nếu candidate sync trả response nhanh nhưng async backlog tăng, release chưa đạt; nếu consumer xử lý nhanh nhưng business invariant sai hoặc duplicate payment tăng, phải dừng theo safety policy. Khi rollback, xác minh cả version đang nhận invocation lẫn event/message đã được phát trước đó.
+Promote only when request/message samples are sufficient and telemetry is fresh. If a sync candidate responds quickly while async backlogs rise, the release has not passed; if a consumer processes quickly while business invariants fail or duplicate payments climb, stop immediately per safety policy. When rolling back, verify both the version receiving invocations and previously emitted events/messages.
 
-## 15. Chi phí và hiệu năng
+## 15. Cost and Performance
 
 ### 15.1. Sync
 
-Sync có thể đơn giản và tiết kiệm thành phần trung gian, nhưng invocation duration dài giữ concurrency và có thể làm caller retry khi timeout. Một dependency chậm có thể kéo dài toàn bộ request và gây cascading latency.
+Sync can be simple and eliminate intermediaries, yet long invocation durations hold concurrency and can prompt callers to retry on timeouts. A slow dependency can stall entire requests and cause cascading latency.
 
 ### 15.2. Async
 
-Async thêm chi phí queue/event bus, storage trạng thái, callback/status endpoint và observability. Đổi lại, worker có thể scale theo backlog, retry độc lập và không giữ client connection. Nếu queue backlog lớn, chi phí lưu trữ/retention và invocation retry có thể tăng.
+Async adds queue/event bus, state storage, callback/status endpoint, and observability costs. In return, workers scale with backlogs, retry independently, and avoid holding client connections open. If queue backlogs grow large, storage/retention and invocation retry costs can rise.
 
-### 15.3. Cold start và provisioned concurrency
+### 15.3. Cold Starts and Provisioned Concurrency
 
-Đường sync tương tác nhạy với cold start vì người dùng chờ response. Provisioned/warm concurrency có thể giảm latency khởi động nhưng tăng chi phí nền. Async worker thường có thể chấp nhận latency khởi động cao hơn, nhưng workload realtime hoặc queue age SLO thấp vẫn cần warm capacity.
+Interactive sync paths are sensitive to cold starts because users wait on responses. Provisioned/warm concurrency reduces startup latency at the expense of baseline cost. Async workers can usually tolerate higher startup latency, though real-time workloads or strict queue-age SLOs still require warm capacity.
 
-### 15.4. Batch và concurrency tối ưu
+### 15.4. Optimal Batching and Concurrency
 
-Batch lớn có thể giảm invocation overhead nhưng tăng thời gian một invocation, memory và phạm vi retry. Concurrency cao tăng throughput nhưng có thể làm downstream quá tải. Chọn batch/concurrency dựa trên benchmark, dependency capacity, message age SLO và retry behavior.
+Large batches reduce invocation overhead but increase single-invocation duration, memory use, and retry blast radius. High concurrency raises throughput yet can overload downstream systems. Choose batching and concurrency based on benchmarks, dependency capacity, message-age SLOs, and retry behavior.
 
-## 16. Tình huống thực tế
+## 16. Real-World Scenarios
 
-### Tình huống A — API tạo báo cáo timeout
+### Scenario A — Report Generation API Times Out
 
-API gọi function tạo báo cáo PDF mất 90 giây. Gateway timeout sau 29 giây; client nhận lỗi nhưng function vẫn có thể tiếp tục và tạo file.
+An API calls a PDF report generator taking 90 seconds. The gateway times out after 29 seconds; the client gets an error while the function may continue and create the file.
 
-**Cách xử lý:** chuyển sang async. API xác thực, tạo operation ID, ghi request bền vững và trả 202. Worker tạo báo cáo, lưu kết quả và cập nhật trạng thái. Client polling hoặc nhận callback.
+**Resolution:** move to async. The API authenticates, generates an operation ID, durably writes the request, and returns 202. A worker generates the report, stores the result, and updates status. The client polls or receives a callback.
 
-### Tình huống B — Queue message được giao hai lần
+### Scenario B — Queue Message Delivered Twice
 
-Worker capture payment thành công nhưng timeout trước khi ack. Message được giao lại và worker mới capture lần nữa.
+A worker captures a payment successfully yet times out before acking. The message is redelivered and a new worker captures it again.
 
-**Cách xử lý:** dùng idempotency key ở payment provider, processed-operation store có unique constraint và reconciliation. Không dựa vào việc tăng visibility timeout như biện pháp duy nhất.
+**Resolution:** use idempotency keys at the payment provider, a processed-operations store with a unique constraint, and reconciliation. Do not rely on increasing visibility timeout as the sole defense.
 
-### Tình huống C — Consumer v1 không hiểu event mới
+### Scenario C — Consumer v1 Does Not Understand New Event
 
-Producer v2 thêm enum `PARTIALLY_FULFILLED`. Consumer v1 dùng switch exhaustive và đưa message vào DLQ.
+Producer v2 adds enum `PARTIALLY_FULFILLED`. Consumer v1 uses an exhaustive switch and sends messages to the DLQ.
 
-**Cách xử lý:** deploy consumer tương thích trước producer, định nghĩa fallback cho enum chưa biết hoặc version event riêng; kiểm thử backlog/replay và theo dõi DLQ.
+**Resolution:** deploy compatible consumers before producers, define fallbacks for unknown enums or version events separately; test backlog/replay and monitor the DLQ.
 
-### Tình huống D — Queue backlog tăng liên tục
+### Scenario D — Queue Backlog Grows Continuously
 
-Producer publish 2.000 message/phút, consumer xử lý 1.200 message/phút. Queue age tăng dù function không có lỗi.
+Producers publish 2,000 messages/minute while consumers process 1,200 messages/minute. Queue age climbs even though the function throws no errors.
 
-**Cách xử lý:** đánh giá throughput, batch, concurrency và dependency capacity. Tăng worker có giới hạn, tối ưu processing hoặc rate limit producer; theo dõi oldest message age và downstream saturation.
+**Resolution:** evaluate throughput, batching, concurrency, and dependency capacity. Scale workers within bounds, optimize processing, or rate-limit producers; monitor oldest message age and downstream saturation.
 
-### Tình huống E — API trả 202 nhưng message bị mất
+### Scenario E — API Returns 202 Yet Message Is Lost
 
-API ghi operation vào database, trả 202 rồi mới publish queue. Process crash giữa hai bước khiến operation không bao giờ được worker xử lý.
+An API writes the operation to the database, returns 202, and then tries to publish to the queue. The process crashes between the two steps, leaving the operation permanently unprocessed by workers.
 
-**Cách xử lý:** dùng transactional outbox hoặc cơ chế durable acceptance tương đương. Publisher retry outbox record; worker idempotent và cập nhật trạng thái operation.
+**Resolution:** use a transactional outbox or equivalent durable acceptance mechanism. A publisher retries outbox records; workers are idempotent and update operation status.
 
-### Tình huống F — Rollback consumer làm backlog lỗi
+### Scenario F — Consumer Rollback Breaks Backlog
 
-Consumer v2 đã nhận message schema v2. Sau rollback về v1, queue redeliver các message v2 và v1 không parse được.
+Consumer v2 already received schema v2 messages. After rolling back to v1, the queue redelivers v2 messages that v1 cannot parse.
 
-**Cách xử lý:** giữ queue, không purge; triển khai adapter/hotfix đọc cả schema hoặc roll-forward consumer. Đối soát message trong DLQ và replay sau khi đã xác minh.
+**Resolution:** preserve the queue without purging; deploy an adapter/hotfix reading both schemas or roll forward the consumer. Reconcile DLQ messages and replay after verification.
 
-## 17. Runbook xử lý sync và async
+## 17. Runbook for Sync and Async Issues
 
-| Bước | Đường sync | Đường async |
+| Step | Sync Path | Async Path |
 | --- | --- | --- |
-| 1. Xác định | Request ID, route, status, caller deadline | Operation ID, event/message ID, queue/subscription |
-| 2. Phạm vi | Request rate, latency, error và dependency | Publish rate, queue age/depth, consumer throughput, DLQ |
-| 3. Tìm nguyên nhân | Trace từ gateway qua function/dependency | Trace/event correlation qua producer, broker, consumer |
-| 4. Containment | Rate limit, circuit breaker, pause rollout hoặc fallback | Giới hạn producer/concurrency, pause consumer/replay, quarantine poison message |
-| 5. Recovery | Retry có idempotency hoặc trả lỗi rõ | Retry/backoff, DLQ, replay có kiểm soát hoặc roll-forward consumer |
-| 6. Verify | Response latency/error và business result | Operation terminal state, backlog age, duplicate và side effect |
-| 7. Close | Ghi request/trace và release version | Ghi event schema, consumer version, message IDs và reconciliation |
+| 1. Identify | Request ID, route, status, caller deadline | Operation ID, event/message ID, queue/subscription |
+| 2. Scope | Request rate, latency, errors, and dependencies | Publish rate, queue age/depth, consumer throughput, DLQ |
+| 3. Root cause | Trace from gateway through function/dependencies | Trace/event correlation across producer, broker, consumer |
+| 4. Containment | Rate limits, circuit breakers, pause rollout, or fallback | Throttle producers/concurrency, pause consumer/replay, quarantine poison messages |
+| 5. Recovery | Idempotent retries or explicit errors | Retry/backoff, DLQ, controlled replay, or consumer roll-forward |
+| 6. Verify | Response latency/errors and business results | Terminal operation state, backlog age, duplicates, and side effects |
+| 7. Close | Record request/trace and release version | Record event schema, consumer version, message IDs, and reconciliation |
 
-### 17.1. Khi sync timeout
+### 17.1. When Sync Times Out
 
-1. Xác định server đã nhận request và commit side effect chưa.
-2. Tìm request/trace ID và operation state.
-3. Không retry thao tác ghi nếu chưa có idempotency key hoặc cách tra trạng thái.
-4. Giảm timeout dependency/circuit breaker nếu downstream đang lỗi.
-5. Nếu công việc dài, chuyển sang async với durable acceptance.
+1. Determine whether the server received the request and committed side effects.
+2. Look up request/trace IDs and operation state.
+3. Do not retry writes without an idempotency key or status lookup.
+4. Lower dependency timeouts / trip circuit breakers if downstream is failing.
+5. If work is long-running, migrate to async with durable acceptance.
 
-### 17.2. Khi async backlog/DLQ tăng
+### 17.2. When Async Backlog/DLQ Grows
 
-1. Kiểm tra publish/accepted rate và consumer completion rate.
-2. Xem oldest message age và concurrency/throttle.
-3. Phân loại transient, permanent, compatibility và poison message.
-4. Giới hạn producer hoặc điều chỉnh worker trong capacity dependency.
-5. Giữ DLQ, xác minh idempotency và schema trước replay.
-6. Kiểm tra version rollout và consumer compatibility.
+1. Check publish/accepted rates vs. consumer completion rates.
+2. Inspect oldest message age and concurrency/throttling.
+3. Classify transient, permanent, compatibility, and poison messages.
+4. Throttle producers or adjust workers within dependency capacity.
+5. Preserve the DLQ; verify idempotency and schemas before replaying.
+6. Inspect version rollouts and consumer compatibility.
 
-## 18. Checklist thiết kế
+## 18. Design Checklist
 
-### Sync path
+### Sync Path
 
-- [ ] Công việc có thể hoàn tất trong end-to-end timeout budget.
-- [ ] Timeout của client, gateway, function và dependency nhất quán.
-- [ ] Có request/correlation ID và trace.
-- [ ] Thao tác ghi có idempotency hoặc cơ chế tra trạng thái sau timeout.
-- [ ] Dependency có timeout, retry budget và circuit breaker phù hợp.
-- [ ] Response phân biệt accepted, completed và failed.
+- [ ] Work can complete within the end-to-end timeout budget.
+- [ ] Client, gateway, function, and dependency timeouts are consistent.
+- [ ] Request/correlation IDs and traces are present.
+- [ ] Writes have idempotency or post-timeout status lookup.
+- [ ] Dependencies have appropriate timeouts, retry budgets, and circuit breakers.
+- [ ] Responses clearly separate accepted, completed, and failed.
 
-### Async path
+### Async Path
 
-- [ ] Durable acceptance trước khi trả 202.
-- [ ] Có operation ID/status resource hoặc callback contract.
-- [ ] Consumer idempotent và chịu được duplicate/out-of-order delivery.
-- [ ] Retry có backoff/jitter, maximum attempts/age và phân loại lỗi.
-- [ ] Có DLQ, owner, alert, retention và replay procedure.
-- [ ] Concurrency/batch được giới hạn theo capacity dependency.
-- [ ] Theo dõi queue age, completion latency và operation state.
-- [ ] Event schema version hóa và tương thích producer/consumer.
+- [ ] Durable acceptance before returning 202.
+- [ ] Operation ID/status resource or callback contract exists.
+- [ ] Consumers are idempotent and tolerate duplicate/out-of-order delivery.
+- [ ] Retries have backoff/jitter, max attempts/age, and error classification.
+- [ ] DLQ exists with an owner, alerts, retention, and replay procedure.
+- [ ] Concurrency/batching are capped per dependency capacity.
+- [ ] Queue age, completion latency, and operation state are monitored.
+- [ ] Event schemas are versioned and compatible between producers/consumers.
 
-### Deployment và vận hành
+### Deployment and Operations
 
-- [ ] Test producer và consumer theo contract trước rollout.
-- [ ] Deploy consumer hỗ trợ schema mới trước producer khi cần.
-- [ ] Canary/shadow không tạo side effect trùng.
-- [ ] Rollback kiểm tra message đã phát, in-flight, DLQ và schema compatibility.
-- [ ] Logs/traces/metrics có release version và correlation IDs.
-- [ ] Có reconciliation cho payment, notification và side effect ngoài hệ thống.
+- [ ] Producers and consumers pass contract tests pre-rollout.
+- [ ] Consumers supporting new schemas deploy before producers when needed.
+- [ ] Canary/shadow runs create no duplicate side effects.
+- [ ] Rollback checks emitted messages, in-flight work, DLQs, and schema compatibility.
+- [ ] Logs/traces/metrics include release version and correlation IDs.
+- [ ] Reconciliation exists for payments, notifications, and external side effects.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập 1 — Chọn sync hay async
+### Exercise 1 — Choosing Sync or Async
 
-Một API nhận yêu cầu xuất báo cáo có thể mất từ 5 giây tới 4 phút. Client hiện timeout sau 20 giây. Hãy đề xuất API contract và luồng xử lý phù hợp.
+An API accepts report-export requests that can take 5 seconds to 4 minutes. Clients currently time out after 20 seconds. Propose an appropriate API contract and processing flow.
 
-**Gợi ý:** sync chỉ nên xác thực, tạo operation và durable enqueue; trả 202 + operation ID/status URL. Worker xử lý async, cập nhật trạng thái, client polling có backoff hoặc nhận callback.
+**Hint:** sync should only authenticate, create an operation, and durably enqueue; return 202 + operation ID/status URL. Workers process async and update status; clients poll with backoff or receive callbacks.
 
-### Bài tập 2 — Timeout nhưng payment có thể đã thành công
+### Exercise 2 — Timeout Yet Payment May Have Succeeded
 
-Client gọi API capture payment, chờ 5 giây rồi timeout. Không biết provider đã capture hay chưa. Client muốn retry.
+A client calls a capture-payment API, waits 5 seconds, and times out. It is unknown whether the provider captured payment. The client wants to retry.
 
-**Gợi ý:** dùng idempotency key ổn định, truy vấn trạng thái operation/provider trước retry và lưu transaction state. Không tạo key mới cho mỗi lần retry cùng một nghiệp vụ.
+**Hint:** use a stable idempotency key, query operation/provider status before retrying, and persist transaction state. Never generate a new key for each retry of the same business operation.
 
-### Bài tập 3 — Tính backlog
+### Exercise 3 — Calculating Backlog
 
-Producer phát 1.500 message/phút; consumer xử lý 1.000 message/phút trong 30 phút. Ước tính backlog tăng thêm nếu không có message nào được loại bỏ. Nêu hai cách xử lý và một rủi ro khi chỉ tăng concurrency.
+A producer emits 1,500 messages/minute; a consumer processes 1,000 messages/minute for 30 minutes. Estimate backlog growth assuming no messages are dropped. Name two mitigations and one risk of solely raising concurrency.
 
-**Gợi ý:** chênh lệch 500 message/phút, backlog tăng khoảng 15.000 message. Có thể tăng worker có giới hạn hoặc giảm/rate-limit producer, tối ưu xử lý. Tăng concurrency không giới hạn có thể làm database/dependency quá tải.
+**Hint:** a 500 messages/minute deficit adds roughly 15,000 messages to the backlog. You can scale workers within bounds, rate-limit producers, or optimize processing. Raising concurrency without limits can overload databases/dependencies.
 
-### Bài tập 4 — Event schema khi rollout
+### Exercise 4 — Event Schema During Rollout
 
-Producer v2 thêm field bắt buộc `currency` và enum mới. Consumer v1 vẫn đang chạy và queue có message cũ. Hãy lập thứ tự deploy tương thích.
+Producer v2 adds a required `currency` field and a new enum value. Consumer v1 is still running and the queue contains old messages. Plan a compatible deployment sequence.
 
-**Gợi ý:** mở rộng consumer trước để đọc event cũ/mới và xử lý enum chưa biết; phát event mới sau khi consumer đủ khả năng; giữ field/format cũ qua retention/replay window; chỉ contract ở release sau.
+**Hint:** expand consumers first to read old/new events and handle unknown enums; emit new events only once consumers are ready; keep old fields/formats through retention/replay windows; contract only in a later release.
 
-### Bài tập 5 — Replay DLQ an toàn
+### Exercise 5 — Safe DLQ Replay
 
-DLQ có 4.000 message do consumer timeout. Một số message có thể đã ghi database trước khi timeout. Hãy đề xuất quy trình replay.
+A DLQ holds 4,000 messages from consumer timeouts. Some messages may have written to the database before timing out. Propose a replay procedure.
 
-**Gợi ý:** phân loại lỗi, kiểm tra operation/event ID và side effect, xác minh consumer đã sửa, dùng idempotency/deduplication, replay theo batch nhỏ và theo dõi duplicate/DLQ/operation status. Lưu audit và không purge DLQ trước đối soát.
+**Hint:** classify failures, check operation/event IDs and side effects, confirm the consumer fix is deployed, use idempotency/deduplication, replay in small batches, and monitor duplicates/DLQ/operation statuses. Audit everything and never purge the DLQ before reconciliation.
 
-## Ghi nhớ
+## Remember
 
-- Sync phù hợp khi caller cần kết quả ngay và operation nằm trong timeout/latency budget.
-- Async tách thời gian producer-consumer, hấp thụ burst và hỗ trợ retry nhưng cần operation state, queue monitoring và DLQ.
-- `202 Accepted` chỉ xác nhận đã tiếp nhận bền vững; không có nghĩa công việc đã hoàn tất.
-- Timeout không chứng minh side effect chưa xảy ra; thao tác ghi cần idempotency và cơ chế tra trạng thái.
-- Queue thường phân phối task; event bus phát event tới nhiều subscriber. Event không phải RPC.
-- At-least-once có thể giao trùng; consumer phải idempotent và replay phải có kiểm soát.
-- Backpressure cần giới hạn producer/concurrency theo capacity downstream; queue chỉ hấp thụ tải chứ không xóa tải.
-- Workflow dài cần state bền vững, timeout từng bước và compensation theo nghiệp vụ.
-- Event schema là API bất đồng bộ; consumer/producer cần tương thích trong rollout và replay window.
-- Rollback function không thu hồi event hoặc side effect đã phát; cần đối soát và kiểm tra message cũ/mới.
+- Sync fits when callers need immediate results and operations fit within timeout/latency budgets.
+- Async decouples producers and consumers in time, absorbs bursts, and supports retries, yet requires operation state, queue monitoring, and DLQs.
+- `202 Accepted` confirms durable acceptance only; it does not mean the work is done.
+- A timeout does not prove side effects did not occur; write operations need idempotency and status lookup.
+- Queues typically distribute tasks; event buses broadcast events to multiple subscribers. Events are not RPC.
+- At-least-once delivery can duplicate messages; consumers must be idempotent and replays controlled.
+- Backpressure must throttle producers/concurrency to dependency capacity; queues buffer load rather than erasing it.
+- Long workflows need durable state, per-step timeouts, and business-level compensation.
+- Event schemas are asynchronous APIs; consumers and producers must stay compatible across rollouts and replay windows.
+- Rolling back a function does not recall emitted events or side effects; reconcile and verify old/new messages.

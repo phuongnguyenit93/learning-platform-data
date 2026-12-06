@@ -1,42 +1,42 @@
-# Kết nối được lấy hoặc trả vào thời điểm nào theo cấu hình
+# When Connections Are Acquired or Released by Configuration
 
-Một `Session` Hibernate **không nhất thiết chiếm giữ một JDBC `Connection` ngay khi được mở**. Hibernate quản lý một *logical connection* gắn với phiên làm việc, còn JDBC connection thực tế có thể được lấy từ `DataSource` hoặc `ConnectionProvider` khi cần và được trả ở thời điểm được xác định bởi cấu hình.
+A Hibernate `Session` **does not necessarily occupy a JDBC `Connection` the moment it is opened**. Hibernate manages a *logical connection* tied to the working session, while the actual JDBC connection can be acquired from the `DataSource` or `ConnectionProvider` when needed and released at a time determined by configuration.
 
-Để trả lời chính xác câu hỏi “connection được lấy lúc nào và trả lúc nào?”, cần xem **connection handling mode**, loại transaction (`RESOURCE_LOCAL` hay `JTA`), cấu hình autocommit của pool, connection provider, các tài nguyên JDBC còn đang mở và việc ứng dụng có tự đưa connection cho `Session` hay không.
+To answer accurately "when is a connection acquired and when is it released?", one must examine the **connection handling mode**, transaction type (`RESOURCE_LOCAL` vs. `JTA`), pool autocommit configuration, connection provider, open JDBC resources, and whether the application supplies its own connection to `Session`.
 
-> **Kết luận thực hành:** Với một ứng dụng **resource-local** dùng cấu hình Hibernate thông thường, mode mặc định là `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION`: connection được lấy khi Hibernate cần nó và trả sau khi transaction hoàn tất. Nhưng `beginTransaction()` thường **đã làm Hibernate lấy connection** để kiểm tra/tắt autocommit, trước cả câu SQL đầu tiên. Chỉ khi cấu hình đúng cam kết pool đã tắt autocommit, Hibernate mới có thể trì hoãn thao tác lấy connection đến lúc thực sự cần truy cập JDBC.
+> **Practical conclusion:** For a **resource-local** application using standard Hibernate configuration, the default mode is `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION`: the connection is acquired when Hibernate needs it and released after the transaction completes. However, `beginTransaction()` often **already triggers Hibernate to acquire a connection** to check/disable autocommit, even before the first SQL statement. Only when configured properly to assert that the pool already disables autocommit can Hibernate delay connection acquisition until actual JDBC access is needed.
 
-## 1. Bốn thứ cần phân biệt
+## 1. Four Things to Distinguish
 
-| Đối tượng | Ý nghĩa | Vòng đời thường gặp |
+| Object | Meaning | Typical Lifecycle |
 | --- | --- | --- |
-| `SessionFactory` | Factory dùng chung để tạo `Session`, nắm cấu hình và nhiều service | Khởi tạo lúc ứng dụng bắt đầu; đóng khi ứng dụng dừng |
-| `Session` / `EntityManager` | Phiên ORM, chứa *persistence context* và theo dõi entity | Mở/đóng theo đơn vị công việc hoặc request/transaction |
-| JDBC `Connection` | Handle dùng để thực hiện các thao tác JDBC với database | Được lấy từ provider/pool và được Hibernate trả theo handling mode |
-| Connection pool | Nơi quản lý các kết nối để tái sử dụng | Sống lâu hơn nhiều session; cấp phát và thu hồi connection theo nhu cầu |
+| `SessionFactory` | Shared factory creating `Session`s, holding configuration and services | Initialized at application startup; closed at application shutdown |
+| `Session` / `EntityManager` | ORM session containing the *persistence context* and tracking entities | Opened/closed per unit of work or request/transaction |
+| JDBC `Connection` | Handle used to perform JDBC operations against the database | Acquired from provider/pool and released by Hibernate per handling mode |
+| Connection pool | Component managing connections for reuse | Lives longer than many sessions; allocates and reclaims connections on demand |
 
-Các khái niệm **logical connection**, **connection handle** và **physical database connection** cũng không đồng nhất:
+The concepts **logical connection**, **connection handle**, and **physical database connection** are also not identical:
 
-- **Logical connection** là abstraction Hibernate dùng để giữ trạng thái truy cập JDBC. Nó có thể tồn tại khi chưa giữ một JDBC connection cụ thể.
-- **JDBC connection handle** là đối tượng ứng dụng nhận được từ pool/provider. Với pool, `close()` trên handle thường có nghĩa trả quyền sử dụng về pool.
-- **Physical database connection** là kết nối thực với server. Trả handle vào pool **không có nghĩa đóng socket TCP hoặc hủy session trên database**; pool có thể giữ kết nối vật lý đang rảnh để dùng lại.
+- **Logical connection** is Hibernate's abstraction holding JDBC access state. It can exist without holding a specific JDBC connection yet.
+- **JDBC connection handle** is the object obtained from the pool/provider. With pools, calling `close()` on the handle usually means returning usage rights to the pool.
+- **Physical database connection** is the actual connection to the server. Returning a handle to the pool **does not mean closing the TCP socket or terminating the database session**; the pool may keep idle physical connections for reuse.
 
-Vì vậy, phát biểu “đóng `Session` là đóng kết nối database” thường không chính xác trong ứng dụng có pool. `Session.close()` giải phóng phiên làm việc và những tài nguyên mà phiên còn nắm; pool mới quyết định thời điểm thật sự đóng kết nối vật lý.
+Therefore, stating "closing a `Session` closes the database connection" is usually inaccurate in pooled applications. `Session.close()` releases the working session and any resources it still holds; the pool decides when to truly close physical connections.
 
-### 1.1. Sơ đồ vòng đời
+### 1.1. Lifecycle Diagram
 
 ```text
-Ứng dụng
+Application
    |
    | SessionFactory.openSession()
    v
 [Session / persistence context] --------------------+
    |                                                |
-   | Khi cần thao tác JDBC                          | Theo dõi entity,
-   v                                                | thay đổi, lazy load
+   | When JDBC operation is needed                  | Tracks entities,
+   v                                                | changes, lazy loading
 [Logical JDBC connection]                           |
    |                                                |
-   | acquire (tùy cấu hình)                         |
+   | acquire (depends on config)                    |
    v                                                |
 [ConnectionProvider / DataSource / pool]            |
    |                                                |
@@ -44,102 +44,102 @@ Vì vậy, phát biểu “đóng `Session` là đóng kết nối database” t
    v                                                |
 [JDBC Connection handle] ---> [Database server]     |
    |                                                |
-   | release theo handling mode                     |
+   | release per handling mode                      |
    v                                                |
-[Trả handle về provider/pool]                        |
+[Return handle to provider/pool]                    |
                                                     |
-                  Session.close() -------------------+
+                  Session.close() ------------------+
 ```
 
-Có hai điểm độc lập: **thời điểm nhận connection** (*acquisition*) và **thời điểm trả connection** (*release*). Hibernate ghép chúng thành `PhysicalConnectionHandlingMode`.
+There are two independent points: **connection acquisition timing** (*acquisition*) and **connection release timing** (*release*). Hibernate combines them into `PhysicalConnectionHandlingMode`.
 
-## 2. Các connection handling mode
+## 2. Connection Handling Modes
 
-Trong các phiên bản Hibernate ORM hiện đại, cấu hình trọng tâm là:
+In modern Hibernate ORM versions, the central configuration property is:
 
 ```properties
 hibernate.connection.handling_mode=DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION
 ```
 
-Giá trị tương ứng với các chế độ của `org.hibernate.resource.jdbc.spi.PhysicalConnectionHandlingMode`. Bảng sau trình bày ý nghĩa; việc áp dụng thực tế còn phụ thuộc provider, transaction và tài nguyên JDBC đang hoạt động.
+Values correspond to modes in `org.hibernate.resource.jdbc.spi.PhysicalConnectionHandlingMode`. The table below summarizes their meaning; actual behavior also depends on the provider, transaction, and active JDBC resources.
 
-| Handling mode | Lúc lấy connection | Lúc trả connection | Hệ quả chính |
+| Handling mode | When connection is acquired | When connection is released | Key Consequence |
 | --- | --- | --- | --- |
-| `IMMEDIATE_ACQUISITION_AND_HOLD` | Ngay lúc mở `Session` | Khi đóng `Session` | Session rảnh vẫn có thể giữ một connection |
-| `DELAYED_ACQUISITION_AND_HOLD` | Khi JDBC thực sự cần connection | Khi đóng `Session` | Tránh lấy sớm, nhưng sau lần lấy đầu giữ qua các transaction |
-| `DELAYED_ACQUISITION_AND_RELEASE_AFTER_STATEMENT` | Khi JDBC cần connection | Sau statement, nếu có thể giải phóng an toàn | Phù hợp một số môi trường JTA/container; phụ thuộc khả năng *aggressive release* |
-| `DELAYED_ACQUISITION_AND_RELEASE_BEFORE_TRANSACTION_COMPLETION` | Khi JDBC cần connection | Trong pha xử lý trước khi transaction hoàn tất bình thường; có dọn dẹp khi transaction kết thúc bất thường | Mode ít dùng, cần hiểu rõ transaction coordinator và phiên bản Hibernate |
-| `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION` | Khi JDBC cần connection | Sau `commit`/`rollback` hoặc transaction completion | Thường phù hợp resource-local; session còn mở vẫn có thể không giữ connection |
+| `IMMEDIATE_ACQUISITION_AND_HOLD` | Immediately when opening `Session` | When closing `Session` | An idle Session can still hold a connection |
+| `DELAYED_ACQUISITION_AND_HOLD` | When JDBC truly needs a connection | When closing `Session` | Avoids early acquisition, yet after first acquisition holds across transactions |
+| `DELAYED_ACQUISITION_AND_RELEASE_AFTER_STATEMENT` | When JDBC needs a connection | After each statement, if safely releasable | Suits certain JTA/container environments; depends on *aggressive release* support |
+| `DELAYED_ACQUISITION_AND_RELEASE_BEFORE_TRANSACTION_COMPLETION` | When JDBC needs a connection | During processing phase prior to normal transaction completion; cleaned up on abnormal transaction end | Rarely used mode; requires thorough understanding of transaction coordinator and Hibernate version |
+| `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION` | When JDBC needs a connection | After `commit`/`rollback` or transaction completion | Typically fits resource-local; an open session may hold no connection |
 
-> Không phải mọi dòng Hibernate đều trình bày đầy đủ cùng một tập giá trị trong user guide. Hãy tra **Javadoc và user guide của đúng phiên bản đang dùng**, đặc biệt khi muốn sử dụng `BEFORE_TRANSACTION_COMPLETION`.
+> Not every Hibernate release series lists the exact same set of values in its user guide. Consult the **Javadoc and user guide for the exact version in use**, especially before choosing `BEFORE_TRANSACTION_COMPLETION`.
 
 ### 2.1. `IMMEDIATE_ACQUISITION_AND_HOLD`
 
 ```text
 openSession()          → checkout connection
-beginTransaction()     → dùng connection đã có
-query / flush          → dùng connection đã có
-commit()               → vẫn giữ connection
-... xử lý Java khác ...→ vẫn giữ connection
+beginTransaction()     → use already-held connection
+query / flush          → use already-held connection
+commit()               → still holds connection
+... other Java work ...→ still holds connection
 session.close()        → release connection
 ```
 
-Mode này dễ lý giải nhưng có thể giữ connection lâu không cần thiết nếu session tồn tại qua những khoảng xử lý không sử dụng database. Trong hệ thống nhiều request đồng thời, giữ connection qua “thời gian nghĩ” của người dùng hoặc gọi API ngoài có thể khiến pool nhanh cạn.
+This mode is easy to reason about, yet can hold connections unnecessarily long if a session persists across phases not using the database. In systems with many concurrent requests, holding connections through user "think time" or external API calls can quickly exhaust the pool.
 
 ### 2.2. `DELAYED_ACQUISITION_AND_HOLD`
 
 ```text
-openSession()          → chưa checkout
-công việc Java thuần   → chưa checkout
-thao tác JDBC đầu tiên → checkout connection
-query / commit         → dùng connection đang giữ
+openSession()          → no checkout yet
+pure Java work         → no checkout yet
+first JDBC operation   → checkout connection
+query / commit         → use held connection
 session.close()        → release connection
 ```
 
-Từ lúc đã lấy, session có thể giữ connection qua nhiều transaction cho tới khi đóng. Đây là **giữ sau lần sử dụng đầu**; khác với mode `AFTER_TRANSACTION`, vốn có khả năng trả connection giữa các transaction trong cùng session.
+Once acquired, the session can hold the connection across multiple transactions until closed. This is **hold after first use**; it differs from `AFTER_TRANSACTION`, which can release connections between transactions within the same session.
 
 ### 2.3. `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION`
 
 ```text
-openSession()             → chưa nhất thiết checkout
-beginTransaction()        → có thể checkout vì cần xử lý autocommit
-query / flush             → dùng connection
-transaction.commit()      → hoàn tất transaction; release connection
-session còn mở            → không nhất thiết giữ connection
-transaction tiếp theo     → có thể checkout lại
-session.close()           → dọn tài nguyên ORM còn lại
+openSession()             → not necessarily checked out
+beginTransaction()        → may check out to handle autocommit
+query / flush             → use connection
+transaction.commit()      → complete transaction; release connection
+session remains open      → does not necessarily hold connection
+next transaction          → may check out again
+session.close()           → clean up remaining ORM resources
 ```
 
-Đây là **mặc định cho resource-local transaction** trong tài liệu Hibernate. `rollback()` cũng là một kết thúc transaction và sẽ kích hoạt quy trình trả connection theo mode này.
+This is the **default for resource-local transactions** in Hibernate documentation. `rollback()` is also a transaction completion and triggers connection release under this mode.
 
-Điểm dễ bỏ sót: tên mode có chữ `DELAYED` nhưng không đảm bảo lần checkout đầu chỉ xảy ra khi `SELECT`/`INSERT` đầu tiên. Việc chuẩn bị transaction, đọc metadata hoặc chạy callback JDBC cũng có thể cần connection.
+An easily missed detail: the mode name contains `DELAYED`, yet that does not guarantee the first checkout waits until the first `SELECT`/`INSERT`. Transaction preparation, metadata reading, or JDBC callbacks may also require a connection.
 
 ### 2.4. `DELAYED_ACQUISITION_AND_RELEASE_AFTER_STATEMENT`
 
 ```text
-Session cần statement A → acquire → thực thi A → release nếu an toàn
-Session cần statement B → acquire → thực thi B → release nếu an toàn
-Session cần statement C → acquire → thực thi C → release nếu an toàn
+Session needs statement A → acquire → execute A → release if safe
+Session needs statement B → acquire → execute B → release if safe
+Session needs statement C → acquire → execute C → release if safe
 ```
 
-Đây là *aggressive release*, thường được dùng trong một số môi trường **JTA**. Nhưng câu “trả sau mỗi statement” chỉ là **chính sách yêu cầu**, không phải lời hứa rằng sau mọi `execute()` connection vật lý đều trở lại trạng thái rảnh.
+This is *aggressive release*, commonly used in some **JTA** environments. However, "release after every statement" is a **requested policy**, not a promise that after every `execute()` the physical connection returns to an idle pool state.
 
-Các hạn chế quan trọng:
+Important constraints:
 
-- `ConnectionProvider` phải hỗ trợ *aggressive release* và tái nhận một connection thích hợp, đặc biệt khi phải duy trì ngữ nghĩa của cùng một transaction.
-- Nếu provider **không** hỗ trợ, Hibernate có thể chuyển cách xử lý thực tế về **release after transaction**.
-- Nếu còn tài nguyên JDBC phụ thuộc connection, như `ResultSet`/cursor/stream đang mở, việc release có thể được trì hoãn cho đến khi tài nguyên đó đóng.
-- Trong container JTA, “Hibernate release handle” vẫn có thể giữ connection được liên kết với transaction/thread ở tầng container. Có thể checkout lại đúng connection underlying khi truy vấn kế tiếp.
+- The `ConnectionProvider` must support *aggressive release* and re-acquiring an appropriate connection, especially when semantics of the same transaction must be preserved.
+- If the provider does **not** support it, Hibernate may fall back to **release after transaction**.
+- If connection-dependent JDBC resources remain open, such as open `ResultSet`s/cursors/streams, release may be deferred until those resources close.
+- In a JTA container, "Hibernate releasing the handle" may still leave the underlying connection associated with the transaction/thread at the container level. The next query may re-check out the exact same underlying connection.
 
 ### 2.5. `DELAYED_ACQUISITION_AND_RELEASE_BEFORE_TRANSACTION_COMPLETION`
 
-Mode này đặt một mốc trả connection trong chu trình xử lý completion của transaction thay vì đơn giản giữ đến lúc session đóng. Nó chỉ thích hợp khi người phát triển hiểu chính xác thứ tự **flush → transaction synchronization → before-completion → after-completion** của transaction coordinator và phiên bản Hibernate. Trường hợp rollback hoặc completion không đi qua đường bình thường vẫn cần cơ chế cleanup sau transaction.
+This mode places the connection release point within the transaction completion cycle rather than holding until session close. It is only appropriate when developers understand the exact **flush → transaction synchronization → before-completion → after-completion** ordering of their transaction coordinator and Hibernate version. Rollbacks or abnormal completion paths still need post-transaction cleanup.
 
-Đây **không phải** lựa chọn khởi đầu để khắc phục pool starvation; trước tiên nên kiểm tra thời gian transaction, rò rỉ JDBC resource và mode mặc định.
+This is **not** a starting fix for pool starvation; investigate transaction durations, JDBC resource leaks, and the default mode first.
 
-## 3. Vì sao mặc định resource-local có thể lấy connection ngay khi `beginTransaction()`?
+## 3. Why Can the Resource-Local Default Acquire a Connection Right at `beginTransaction()`?
 
-Xét một ứng dụng Java SE dùng Hibernate với JDBC transaction, không qua JTA:
+Consider a Java SE application using Hibernate with JDBC transactions, without JTA:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -161,185 +161,185 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Ở đây, `Session` quản lý các entity; database transaction được điều khiển bằng transaction resource-local. Với default mode:
+Here, `Session` manages entities; the database transaction is controlled via a resource-local transaction. With the default mode:
 
 ```properties
 hibernate.connection.handling_mode=DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION
 ```
 
-Hibernate cần bảo đảm các thao tác JDBC trong transaction **không chạy với autocommit bật**. Nếu không biết trước trạng thái `Connection.getAutoCommit()`, Hibernate thường phải lấy connection khi bắt đầu transaction để kiểm tra và chuyển nó sang `false`.
+Hibernate needs to guarantee JDBC operations inside the transaction **do not execute with autocommit enabled**. Without knowing `Connection.getAutoCommit()` state upfront, Hibernate often must acquire a connection when starting the transaction to inspect and set it to `false`.
 
-Điều này cho ra một dòng thời gian có thể quan sát:
+This produces an observable timeline:
 
 ```text
-T0  sessionFactory.openSession()    : Session được tạo, chưa lấy Connection
-T1  session.beginTransaction()      : checkout Connection để xử lý autocommit
-T2  tính toán / kiểm tra nghiệp vụ  : connection có thể đang được giữ
-T3  session.find(Book.class, 42L)   : thực thi SQL SELECT nếu cần database
-T4  tx.commit()                     : flush (nếu có), commit
-T5  transaction completion          : release về pool
-T6  session.close()                 : kết thúc Session (không phải mốc trả đầu tiên)
+T0  sessionFactory.openSession()    : Session created, Connection not yet acquired
+T1  session.beginTransaction()      : checks out Connection to handle autocommit
+T2  computation / business checks   : connection may already be held
+T3  session.find(Book.class, 42L)   : executes SQL SELECT if database is needed
+T4  tx.commit()                     : flush (if any), commit
+T5  transaction completion          : released back to pool
+T6  session.close()                 : ends Session (not the first release point)
 ```
 
-T1–T5 là thời gian pool coi connection đang được mượn, **ngay cả khi T2 không thực thi SQL**. Ví dụ một phương thức `@Transactional` mở transaction sớm rồi gọi dịch vụ bên ngoài trong vài giây có thể giữ connection dài hơn dự kiến.
+T1–T5 is the window during which the pool considers the connection borrowed, **even if T2 executes zero SQL**. For example, a `@Transactional` method opening a transaction early and then calling an external service for several seconds can hold a connection longer than anticipated.
 
-### 3.1. Cấu hình để thực sự trì hoãn checkout sau khi bắt đầu transaction
+### 3.1. Configuring to Truly Delay Checkout Past Transaction Start
 
-Hibernate có property:
+Hibernate provides the property:
 
 ```properties
 hibernate.connection.provider_disables_autocommit=true
 ```
 
-Ý nghĩa của nó là **cam kết với Hibernate rằng `ConnectionProvider` luôn trả về connection đã có `autoCommit=false`**. Khi bảo đảm này đúng, Hibernate có thể bỏ qua thao tác checkout sớm chỉ để chỉnh autocommit:
+Its meaning is **a contract telling Hibernate that `ConnectionProvider` always returns connections already set to `autoCommit=false`**. When this guarantee holds true, Hibernate can skip early checkout just to adjust autocommit:
 
 ```text
-T0  openSession()                   : chưa checkout
-T1  beginTransaction()              : chưa nhất thiết checkout
-T2  logic không truy cập database  : vẫn chưa checkout
-T3  find()/flush()/JDBC callback   : checkout nếu thực sự cần JDBC
+T0  openSession()                   : no checkout
+T1  beginTransaction()              : not necessarily checked out
+T2  non-database logic              : still no checkout
+T3  find()/flush()/JDBC callback    : checks out if JDBC is truly needed
 T4  commit()                        : transaction completion
-T5  release                         : trả handle về pool
+T5  release                         : returns handle to pool
 ```
 
-**Điều kiện bắt buộc:** pool/provider thực tế phải cấu hình `autoCommit=false` cho **mọi** connection mà Hibernate có thể nhận. Đặt `provider_disables_autocommit=true` mà pool vẫn phát connection ở `autoCommit=true` có thể khiến lệnh SQL được thực hiện **ngoài transaction dự kiến**, làm hỏng tính nguyên tử và khả năng rollback.
+**Mandatory condition:** the pool/provider must actually configure `autoCommit=false` on **every** connection Hibernate can receive. Setting `provider_disables_autocommit=true` while the pool still hands out connections with `autoCommit=true` can cause SQL statements to execute **outside the intended transaction**, breaking atomicity and rollback capability.
 
-Không nhầm hai property:
+Do not confuse two properties:
 
-| Thuộc tính | Bản chất |
+| Property | Nature |
 | --- | --- |
-| `hibernate.connection.provider_disables_autocommit=true` | Lời xác nhận để Hibernate **tin** provider trả connection có autocommit đã tắt |
-| `hibernate.connection.autocommit=false` | Yêu cầu xử lý autocommit đối với **một số** loại connection provider Hibernate cung cấp; không thay thế cấu hình pool bên ngoài |
-| Cấu hình `autoCommit=false` trực tiếp trên pool | Thiết lập trạng thái các connection do chính pool phát ra; phụ thuộc khả năng hỗ trợ của pool |
+| `hibernate.connection.provider_disables_autocommit=true` | An assertion telling Hibernate to **trust** that the provider returns connections with autocommit disabled |
+| `hibernate.connection.autocommit=false` | Autocommit handling setting for **certain** Hibernate-supplied connection providers; does not replace external pool configuration |
+| Setting `autoCommit=false` directly on the pool | Configures the state of connections handed out by the pool itself; depends on pool support |
 
-Nếu dùng một `DataSource` bên ngoài, **đừng mặc định** cho rằng `hibernate.connection.autocommit=false` đủ để ép trạng thái connection của datasource. Hibernate documentation ghi nhận provider dựa trên datasource có quy tắc riêng.
+When using an external `DataSource`, **do not assume** `hibernate.connection.autocommit=false` is sufficient to enforce the datasource's connection state. Hibernate documentation notes that datasource-based providers follow distinct rules.
 
-### 3.2. Ví dụ với HikariCP và Hibernate
+### 3.2. Example with HikariCP and Hibernate
 
-Giả sử ứng dụng sử dụng HikariCP làm pool và đã kiểm chứng pool cấp connection với autocommit tắt:
+Suppose an application uses HikariCP as its pool and has verified the pool supplies connections with autocommit disabled:
 
 ```java
 HikariConfig hikari = new HikariConfig();
 hikari.setJdbcUrl(System.getenv("JDBC_URL"));
 hikari.setUsername(System.getenv("DB_USER"));
 hikari.setPassword(System.getenv("DB_PASSWORD"));
-hikari.setAutoCommit(false); // Quan trọng: pool phải thực sự bảo đảm trạng thái này
+hikari.setAutoCommit(false); // Crucial: pool must actually enforce this state
 
 HikariDataSource dataSource = new HikariDataSource(hikari);
 ```
 
-Khi đưa `dataSource` vào cấu hình Hibernate, có thể dùng:
+When supplying `dataSource` to Hibernate configuration, you can use:
 
 ```properties
 hibernate.connection.handling_mode=DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION
 hibernate.connection.provider_disables_autocommit=true
 ```
 
-Đoạn mã chỉ minh họa **phần cấu hình connection pool**, chưa bao gồm khởi tạo `SessionFactory`, mapping entity và đóng datasource khi ứng dụng dừng. Với Spring Boot, việc điều chỉnh pool và giao dịch do framework quản lý cần được xác nhận cùng `JpaTransactionManager`/JTA đang dùng.
+The snippet illustrates only **the connection pool configuration**, omitting `SessionFactory` initialization, entity mappings, and closing the datasource on shutdown. With Spring Boot, tuning pool and framework-managed transactions must be verified alongside the active `JpaTransactionManager`/JTA setup.
 
-## 4. Mặc định trong JTA khác resource-local như thế nào?
+## 4. How Does the JTA Default Differ from Resource-Local?
 
-**JTA (Jakarta Transactions)** có thể phối hợp nhiều resource và thường được quản lý bởi container/transaction manager. Theo tài liệu Hibernate, default connection handling cho JTA là:
+**JTA (Jakarta Transactions)** can coordinate multiple resources and is typically managed by a container/transaction manager. Per Hibernate documentation, the default connection handling mode for JTA is:
 
 ```text
 DELAYED_ACQUISITION_AND_RELEASE_AFTER_STATEMENT
 ```
 
-Trong môi trường JTA được quản lý phù hợp:
+In a properly managed JTA environment:
 
 ```text
-JTA transaction bắt đầu
+JTA transaction begins
   ├─ SQL A : Hibernate checkout → execute → release handle
-  ├─ xử lý khác / gọi service khác
+  ├─ other logic / calling another service
   ├─ SQL B : Hibernate checkout → execute → release handle
   └─ JTA commit / rollback
 ```
 
-Lợi ích của cách xử lý này bao gồm giảm việc Hibernate giữ handle qua các bước chuyển giữa component, ví dụ khi transaction đi qua nhiều EJB; một số application server xem việc nắm giữ connection qua boundary đó là “leak” dù thực tế là giao dịch vẫn đang hoạt động.
+Benefits of this handling include reducing Hibernate's hold on handles across component transitions, such as when a transaction traverses multiple EJBs; some application servers flag holding a connection across those boundaries as a "leak" even though the transaction is still active.
 
-Tuy nhiên, container/transaction manager có thể vẫn **giữ liên kết connection với transaction hoặc thread**, để lần checkout tiếp theo trả đúng tài nguyên cần thiết. Điều kiện để `AFTER_STATEMENT` hoạt động đúng là nhà cung cấp connection bảo đảm ngữ nghĩa transaction.
+However, the container/transaction manager may still **keep the connection associated with the transaction or thread**, so the next checkout returns the exact required resource. The prerequisite for `AFTER_STATEMENT` to work safely is that the connection provider preserves transaction semantics.
 
-**Không áp dụng máy móc `AFTER_STATEMENT` vào resource-local** chỉ để tăng lượng connection rảnh: một JDBC transaction không thể được ghép tùy tiện từ các physical connection khác nhau nếu provider không bảo đảm đúng semantics. Với provider không hỗ trợ aggressive release, Hibernate có thể chuyển về after-transaction.
+**Do not mechanically apply `AFTER_STATEMENT` to resource-local** solely to increase idle connection counts: a single JDBC transaction cannot arbitrarily span different physical connections if the provider does not guarantee proper semantics. With providers not supporting aggressive release, Hibernate may fall back to after-transaction.
 
-### 4.1. Bảng so sánh hai transaction coordinator
+### 4.1. Comparison Table of the Two Transaction Coordinators
 
-| Tiêu chí | Resource-local | JTA |
+| Criterion | Resource-Local | JTA |
 | --- | --- | --- |
-| Điều khiển transaction điển hình | Hibernate/JDBC connection commit/rollback hoặc framework resource-local transaction manager | JTA transaction manager/container |
-| Default handling mode theo Hibernate user guide | `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION` | `DELAYED_ACQUISITION_AND_RELEASE_AFTER_STATEMENT` |
-| Lấy connection khi bắt đầu transaction | Có thể lấy sớm để kiểm tra/tắt autocommit | Tùy transaction manager/provider và nhu cầu JDBC |
-| Trả connection | Sau transaction completion | Sau statement khi có thể release an toàn |
-| Điều kiện cần chú ý | Pool autocommit, transaction duration | Aggressive release, JTA enlistment, provider/container |
-| Điểm dễ hiểu sai | Chữ `DELAYED` không bảo đảm chờ tới SQL đầu tiên | “Release” không nhất thiết giải phóng kết nối vật lý khỏi transaction |
+| Typical transaction control | Hibernate/JDBC connection commit/rollback or framework resource-local transaction manager | JTA transaction manager/container |
+| Default handling mode per Hibernate user guide | `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION` | `DELAYED_ACQUISITION_AND_RELEASE_AFTER_STATEMENT` |
+| Acquiring connection on transaction begin | May acquire early to inspect/disable autocommit | Depends on transaction manager/provider and JDBC need |
+| Releasing connection | After transaction completion | After statement when safely releasable |
+| Conditions to watch | Pool autocommit, transaction duration | Aggressive release, JTA enlistment, provider/container |
+| Common misunderstanding | The word `DELAYED` does not guarantee waiting until the first SQL | "Release" does not necessarily detach the physical connection from the transaction |
 
-Trong dự án Spring dùng Spring Data JPA, không phải cứ có `@Transactional` là đang dùng JTA. Một ứng dụng Spring Boot đơn giản với `JpaTransactionManager` và datasource thông thường thường dùng transaction **resource-local**. Cần xem **transaction manager thực tế**, thay vì suy đoán từ tên annotation.
+In Spring projects using Spring Data JPA, having `@Transactional` does not automatically mean JTA is active. A standard Spring Boot application with `JpaTransactionManager` and a normal datasource normally uses **resource-local** transactions. Inspect the **actual transaction manager**, rather than guessing from annotation names.
 
-## 5. Vòng đời `Session` không giống vòng đời `Connection`
+## 5. `Session` Lifecycle Is Not the Same as `Connection` Lifecycle
 
-Cùng một `Session`, hai transaction liên tiếp có thể sử dụng hai lần checkout khác nhau:
+Within the same `Session`, two consecutive transactions can use two separate checkouts:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
     Transaction first = session.beginTransaction();
     session.find(Book.class, 1L);
-    first.commit(); // AFTER_TRANSACTION: trả Connection
+    first.commit(); // AFTER_TRANSACTION: releases Connection
 
-    // Session còn mở, persistence context vẫn tồn tại.
-    // Chưa thể kết luận Connection vẫn đang được giữ.
+    // Session remains open, persistence context still exists.
+    // Cannot conclude the Connection is still held.
 
     Transaction second = session.beginTransaction();
     session.find(Book.class, 2L);
-    second.commit(); // Trả Connection của transaction thứ hai
+    second.commit(); // Releases Connection of the second transaction
 }
 ```
 
-Ví dụ trên nhằm minh họa **mốc release**, không khuyến nghị giữ cùng một `Session` lâu dài. Với ứng dụng nghiệp vụ thông thường, nên giới hạn session/persistence context theo đơn vị công việc. Persistence context giữa hai transaction vẫn có thể giữ entity trong bộ nhớ và đưa tới dữ liệu cũ nếu không được quản lý cẩn thận.
+This example illustrates **release points**, not a recommendation to keep a `Session` open long term. For normal business applications, keep sessions/persistence contexts scoped per unit of work. A persistence context surviving across two transactions can retain entities in memory and lead to stale data if not managed carefully.
 
-### 5.1. Các thao tác nào có thể buộc Hibernate lấy connection?
+### 5.1. Which Operations Can Force Hibernate to Acquire a Connection?
 
-Không phải mọi lệnh trên `Session` đều phát sinh SQL. Một vài tình huống:
+Not every command on `Session` generates SQL. Some cases:
 
-| Hoạt động | Có nhất thiết checkout connection? | Giải thích |
+| Operation | Always checks out a connection? | Explanation |
 | --- | --- | --- |
-| `sessionFactory.openSession()` với delayed mode | Không | Mở abstraction và context |
-| `session.beginTransaction()` resource-local | Thường có, nếu phải xử lý autocommit | Có thể checkout trước SQL |
-| `session.persist(entity)` | Không phải luôn ngay lúc gọi | SQL `INSERT` có thể được trì hoãn đến flush; một số chiến lược sinh ID cần insert sớm |
-| `session.find(...)` | Không chắc chắn | Có thể trả từ first-level cache, second-level cache nếu được cấu hình, hoặc phải SELECT |
-| `session.getReference(...)` | Không chắc chắn | Có thể tạo proxy/reference trước khi cần SQL; truy cập thuộc tính có thể phát SELECT |
-| `session.flush()` | Có khi cần thực thi SQL | Nếu có DML cần đồng bộ; flush không đồng nghĩa commit |
-| `session.doWork(connection -> ...)` | Có | Callback cần một JDBC connection |
-| Đọc database metadata | Có | Một số thao tác metadata/config/runtime có thể cần connection |
-| `session.clear()` | Không phải mốc release | Chỉ clear các entity managed khỏi persistence context |
-| `tx.commit()` | Có thể flush/commit; sau đó release theo mode | Thời điểm trả không thể suy ra từ `flush()` |
-| `session.close()` | Giải phóng tài nguyên còn giữ | Không nhất thiết là lần đầu tiên connection được trả |
+| `sessionFactory.openSession()` in delayed mode | No | Opens the abstraction and context |
+| `session.beginTransaction()` resource-local | Often yes, if autocommit must be handled | May check out before SQL |
+| `session.persist(entity)` | Not always immediately on call | SQL `INSERT` may be deferred until flush; some ID generation strategies require early insert |
+| `session.find(...)` | Uncertain | May return from first-level cache, second-level cache if configured, or require SELECT |
+| `session.getReference(...)` | Uncertain | May create a proxy/reference before SQL is needed; accessing attributes can trigger SELECT |
+| `session.flush()` | Yes when SQL execution is needed | If DML needs syncing; flush is not commit |
+| `session.doWork(connection -> ...)` | Yes | Callback requires a JDBC connection |
+| Reading database metadata | Yes | Some metadata/config/runtime operations may need a connection |
+| `session.clear()` | Not a release point | Only clears managed entities from persistence context |
+| `tx.commit()` | May flush/commit; then releases per mode | Release timing cannot be inferred solely from `flush()` |
+| `session.close()` | Releases any remaining resources | Not necessarily the first time the connection was returned |
 
-**First-level cache** và metadata có thể làm một đoạn code không đụng tới database dù tên hàm là `find`. Vì vậy, khi minh họa thời điểm checkout bằng truy vấn, phải xác nhận truy vấn đó thực sự thực thi SQL.
+**First-level cache** and metadata can cause a snippet to never touch the database even though the method is named `find`. Therefore, when demonstrating checkout timing with a query, verify that the query actually executes SQL.
 
-### 5.2. `flush()` không tương đương `commit()` hoặc `close()`
+### 5.2. `flush()` Is Not Equivalent to `commit()` or `close()`
 
-Giả sử:
+Suppose:
 
 ```java
 Transaction tx = session.beginTransaction();
 session.persist(new Book("Hibernate"));
-session.flush();   // Gửi SQL INSERT nếu cần
-// Transaction vẫn đang hoạt động.
-// Với AFTER_TRANSACTION, Connection có thể vẫn đang được giữ.
-tx.commit();       // Hoàn tất transaction, sau đó Hibernate có thể release.
+session.flush();   // Sends SQL INSERT if needed
+// Transaction is still active.
+// With AFTER_TRANSACTION, Connection may still be held.
+tx.commit();       // Completes transaction, after which Hibernate may release.
 ```
 
-`flush()` làm Hibernate đồng bộ các thay đổi của persistence context với database. Sau `flush()`, các thao tác đó vẫn có thể bị rollback; không mặc định trả connection vào pool. Mode `AFTER_STATEMENT` có thể release handle giữa các statement nếu môi trường cho phép, nhưng transaction vẫn chưa kết thúc.
+`flush()` tells Hibernate to synchronize persistence context changes with the database. After `flush()`, those operations can still be rolled back; it does not implicitly return the connection to the pool. `AFTER_STATEMENT` may release the handle between statements if the environment permits, yet the transaction has not ended.
 
-## 6. Tài nguyên JDBC đang mở có thể trì hoãn việc release
+## 6. Open JDBC Resources Can Delay Release
 
-Connection không thể được release một cách an toàn nếu một số tài nguyên đang sử dụng nó chưa kết thúc. Các tình huống quan trọng:
+A connection cannot be safely released while certain resources using it remain open. Important scenarios:
 
-- **Scrollable results/cursor:** kết quả đang duyệt tiếp từ database nên thường cần connection tiếp tục sống.
-- **Streaming result:** với API stream truy vấn, phải đóng stream để giải phóng các tài nguyên mà Hibernate đang giữ.
-- **JDBC callback:** không lấy `Connection` trong `doWork()` rồi giữ nó sau khi callback kết thúc; callback phải hoàn tất trước khi Hibernate quyết định release.
-- **PreparedStatement/ResultSet thủ công:** đóng bằng `try-with-resources` ngay trong cùng phạm vi làm việc.
+- **Scrollable results/cursors:** results being streamed progressively from the database normally require the connection to stay alive.
+- **Streaming results:** with query stream APIs, the stream must be closed to release Hibernate-held resources.
+- **JDBC callbacks:** do not extract `Connection` inside `doWork()` and retain it after the callback ends; the callback must finish before Hibernate decides on release.
+- **Manual PreparedStatement/ResultSet:** close with `try-with-resources` within the same working scope.
 
-Ví dụ với Hibernate Query stream:
+Example with Hibernate Query stream:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -365,29 +365,29 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Đoạn code giả định `process(book)` là phương thức của ứng dụng. **Đóng stream trước khi kết thúc transaction/session** giúp tránh giữ result resources. Khi dùng stream để xử lý lượng dữ liệu lớn, còn cần kiểm soát batch/fetch, bộ nhớ persistence context và phương thức đọc của driver.
+The snippet assumes `process(book)` is an application method. **Closing the stream before ending the transaction/session** avoids holding result resources. When streaming large datasets, also manage batching/fetching, persistence context memory, and driver fetch mechanics.
 
-### 6.1. JDBC thủ công trong session
+### 6.1. Manual JDBC Inside a Session
 
 ```java
 session.doWork(connection -> {
-    // Hibernate cấp connection phù hợp với Session/transaction hiện tại.
+    // Hibernate supplies a connection appropriate for the current Session/transaction.
     try (java.sql.PreparedStatement ps = connection.prepareStatement(
              "update books set last_viewed_at = current_timestamp where id = ?")) {
         ps.setLong(1, 10L);
         ps.executeUpdate();
     }
 
-    // KHÔNG gọi connection.close() tại đây.
-    // Hibernate/provider quyết định khi nào release connection.
+    // DO NOT call connection.close() here.
+    // Hibernate/provider decides when to release the connection.
 });
 ```
 
-Nếu trực tiếp dùng JDBC để thay đổi hàng đã được map thành entity đang managed, trạng thái trong persistence context có thể không còn đồng bộ với database; cần cân nhắc flush/refresh/clear và thứ tự xử lý. Đó là vấn đề **tính nhất quán dữ liệu**, khác với chính sách checkout/release connection.
+If directly using JDBC to mutate rows mapped as managed entities, persistence context state may become out of sync with the database; consider flush/refresh/clear and operation ordering. That is a **data consistency** issue, distinct from connection checkout/release policy.
 
-## 7. Trường hợp ứng dụng tự cung cấp JDBC connection
+## 7. When the Application Supplies Its Own JDBC Connection
 
-Hibernate cho phép mở session với `Connection` có sẵn:
+Hibernate allows opening a session with an existing `Connection`:
 
 ```java
 java.sql.Connection external = dataSource.getConnection();
@@ -398,33 +398,33 @@ try {
             .connection(external)
             .openSession()) {
 
-        // Sử dụng session với connection do ứng dụng cung cấp.
+        // Use session with the application-supplied connection.
         Book book = session.find(Book.class, 10L);
     }
 } finally {
-    external.close(); // Ứng dụng trả connection do mình đã tự mượn.
+    external.close(); // Application returns the connection it borrowed itself.
 }
 ```
 
-Ở đây, **ứng dụng mượn connection trước**, rồi cung cấp cho Hibernate. Theo Hibernate user guide, cách mở này chọn semantics **`IMMEDIATE_ACQUISITION_AND_HOLD`**: session sử dụng connection từ lúc khởi tạo đến lúc đóng. Ứng dụng chịu trách nhiệm quản lý kết nối ngoài session, bao gồm trả về pool khi đã hoàn tất. Mẫu này có thể làm phức tạp quản lý transaction; trong ứng dụng thông thường nên ưu tiên để Hibernate/framework dùng `DataSource`/`ConnectionProvider` trực tiếp.
+Here, **the application borrows the connection first**, then passes it to Hibernate. According to the Hibernate user guide, this opening approach selects **`IMMEDIATE_ACQUISITION_AND_HOLD`** semantics: the session uses the connection from creation until close. The application owns connection management outside the session, including returning it to the pool when finished. This pattern can complicate transaction management; in typical applications, prefer letting Hibernate/the framework use `DataSource`/`ConnectionProvider` directly.
 
-> Ví dụ chỉ tập trung vào quyền sở hữu connection. Khi làm việc thật, còn phải quản lý transaction/rollback và trạng thái autocommit của `external` phù hợp với datasource; không coi `session.close()` là lời gọi thay thế cho việc đóng handle do ứng dụng tự mượn.
+> This example focuses solely on connection ownership. In real code, you must also manage transactions/rollbacks and ensure `external`'s autocommit state matches the datasource; never treat `session.close()` as a substitute for closing a handle the application borrowed itself.
 
-## 8. Cấu hình trong ứng dụng và hệ quả
+## 8. Application Configuration and Consequences
 
-### 8.1. Cấu hình Hibernate thuần
+### 8.1. Plain Hibernate Configuration
 
-Ví dụ `hibernate.properties`:
+Example `hibernate.properties`:
 
 ```properties
-# Resource-local: acquire theo nhu cầu, release khi transaction kết thúc.
+# Resource-local: acquire on demand, release when transaction completes.
 hibernate.connection.handling_mode=DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION
 
-# Chỉ bật nếu provider/pool chắc chắn trả Connection với autoCommit=false.
+# Only enable if provider/pool definitely returns Connections with autoCommit=false.
 # hibernate.connection.provider_disables_autocommit=true
 ```
 
-Với cấu hình qua `Map`, dùng cùng property:
+When configuring via a `Map`, use the same property:
 
 ```java
 Map<String, Object> settings = new HashMap<>();
@@ -434,29 +434,29 @@ settings.put(
 );
 ```
 
-Đoạn `Map` là một phần cấu hình; để sử dụng phải truyền nó vào quy trình bootstrap Hibernate. Nếu không có nhu cầu thay đổi hành vi, việc giữ **mặc định của transaction coordinator** thường đơn giản và an toàn hơn.
+The `Map` snippet is part of configuration; to take effect it must be passed into the Hibernate bootstrap process. If there is no specific reason to alter behavior, keeping the **transaction coordinator's default** is usually simpler and safer.
 
-### 8.2. Cấu hình qua Spring Boot
+### 8.2. Configuration via Spring Boot
 
-Ví dụ `application.properties` khi thực sự có lý do chọn handling mode:
+Example `application.properties` when there is a valid reason to pick a handling mode:
 
 ```properties
 spring.jpa.properties.hibernate.connection.handling_mode=DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION
 ```
 
-Nếu muốn Hibernate trì hoãn checkout qua bước `beginTransaction()` và dùng **HikariCP** do Spring Boot quản lý, một cách phối cấu hình có điều kiện là:
+To let Hibernate defer checkout past `beginTransaction()` when using Spring Boot-managed **HikariCP**, one conditional configuration pairing is:
 
 ```properties
-# Chỉ áp dụng khi đã kiểm chứng HikariCP thực sự cấp connection autoCommit=false.
+# Only apply after verifying HikariCP actually supplies autoCommit=false connections.
 spring.datasource.hikari.auto-commit=false
 spring.jpa.properties.hibernate.connection.provider_disables_autocommit=true
 ```
 
-Không bật property thứ hai nếu không chắc toàn bộ connection Hibernate nhận được đều đã `autoCommit=false`. Trong ứng dụng có JTA, datasource do container quản lý hoặc routing/multitenancy datasource, cần xét riêng lifecycle và người sở hữu connection. Các tên cấu hình bên trên **không khẳng định** mọi phiên bản Boot và mọi transaction manager đều có timing giống hệt nhau.
+Do not enable the second property unless certain that every connection Hibernate receives already has `autoCommit=false`. In applications using JTA, container-managed datasources, or routing/multi-tenancy datasources, evaluate lifecycles and connection ownership separately. These property names **do not assert** that every Boot version and every transaction manager exhibit identical timing.
 
-### 8.3. Đặt handling mode bằng `SessionBuilder`
+### 8.3. Setting Handling Mode via `SessionBuilder`
 
-Một số bản Hibernate hỗ trợ API đặt mode ở mức session, ví dụ:
+Some Hibernate versions support setting the mode at session level via API, for example:
 
 ```java
 Session session = sessionFactory.withOptions()
@@ -467,199 +467,199 @@ Session session = sessionFactory.withOptions()
     .openSession();
 ```
 
-API này có thể phụ thuộc phiên bản Hibernate; hãy tra Javadoc của bản đang dùng. Quy tắc hợp lệ là **acquisition `IMMEDIATELY` chỉ đi với release `ON_CLOSE`**. Nếu chọn release sau statement, vẫn phải thỏa điều kiện provider hỗ trợ aggressive release.
+This API may depend on the Hibernate version; consult the Javadoc of your target version. A validity rule is that **`IMMEDIATELY` acquisition only pairs with `ON_CLOSE` release**. If choosing release after statement, the provider must still support aggressive release.
 
-## 9. Quan sát checkout/release đúng cách
+## 9. Observing Checkout/Release Properly
 
-Chỉ bật log SQL không đủ. Log:
+Enabling SQL logs alone is insufficient. Logs like:
 
 ```text
 Hibernate:
   select b1_0.id, b1_0.title from books b1_0 where b1_0.id=?
 ```
 
-chỉ chứng minh một statement được gửi; nó **không nói** Hibernate checkout connection trước đó bao lâu và lúc nào đã trả connection.
+only prove a statement was issued; they **do not show** how long before that Hibernate checked out the connection or when it returned the connection.
 
-Một số công cụ thích hợp:
+Useful observation tools:
 
-| Nguồn quan sát | Thấy được | Lưu ý |
+| Observation Source | What It Shows | Notes |
 | --- | --- | --- |
-| Pool metrics (`active`, `idle`, `pending`) | Số connection đang mượn, rảnh, chờ theo thời điểm | Là trạng thái pool, không đồng nghĩa số transaction hoặc số SQL |
-| HikariCP DEBUG/TRACE hoặc pool-specific logging | Những sự kiện pool liên quan tới borrow/return và cấu hình | Tùy phiên bản, logging level và loại pool |
-| `ConnectionProvider`/DataSource proxy | Lúc gọi `getConnection()` và `close()` trên handle | Dùng wrapper an toàn, không log password/JDBC URL nhạy cảm |
-| Hibernate JDBC/connection logs | Một số sự kiện bên trong Hibernate | Tên logger và nội dung thay đổi giữa các phiên bản |
-| Metrics database/server | Session/kết nối thật đang mở, transaction đang chạy | Pool có thể giữ nhiều physical connections đang idle |
-| Transaction tracing | Bắt đầu, kết thúc, thời gian giữ transaction | Cần kết hợp với pool metrics để định vị checkout sớm |
+| Pool metrics (`active`, `idle`, `pending`) | Counts of borrowed, idle, and waiting connections over time | Reflects pool state, not synonymous with transaction count or SQL count |
+| HikariCP DEBUG/TRACE or pool-specific logging | Pool events related to borrow/return and configuration | Varies by version, logging level, and pool type |
+| `ConnectionProvider`/DataSource proxy | Exact calls to `getConnection()` and `close()` on handles | Use safe wrappers; do not log passwords or sensitive JDBC URLs |
+| Hibernate JDBC/connection logs | Internal Hibernate connection events | Logger names and messages vary across versions |
+| Database/server metrics | Real open sessions/connections, running transactions | Pools may hold many idle physical connections |
+| Transaction tracing | Start, end, transaction hold durations | Combine with pool metrics to pinpoint early checkouts |
 
-### 9.1. Thí nghiệm lý thuyết để so sánh
+### 9.1. Theoretical Experiment for Comparison
 
-Với một `DataSource` có pool, một entity đã được mapping và một database đã sẵn sàng, có thể so sánh 3 tình huống:
+With a pooled `DataSource`, a mapped entity, and a ready database, three scenarios can be compared:
 
-**A. Mặc định resource-local, pool autocommit chưa được cam kết tắt**
+**A. Resource-local default, pool autocommit not asserted disabled**
 
 ```text
 openSession()
-beginTransaction()    ← dự kiến có thể thấy active connection tăng
-chờ/thực hiện logic Java
+beginTransaction()    ← expected to possibly show active connection increasing
+wait / execute Java logic
 find()                ← SELECT
-commit()              ← active connection giảm sau transaction completion
+commit()              ← active connection drops after transaction completion
 closeSession()
 ```
 
-**B. Resource-local, pool autoCommit=false và provider flag=true**
+**B. Resource-local, pool autoCommit=false and provider flag=true**
 
 ```text
 openSession()
-beginTransaction()    ← chưa nhất thiết mượn connection
-logic Java thuần
-find()                ← mượn connection nếu thật sự có SELECT
-commit()              ← trả sau transaction completion
+beginTransaction()    ← does not necessarily borrow a connection
+pure Java logic
+find()                ← borrows connection if SELECT actually runs
+commit()              ← releases after transaction completion
 closeSession()
 ```
 
 **C. Immediate-and-hold**
 
 ```text
-openSession()         ← mượn connection ngay
-logic Java thuần
+openSession()         ← borrows connection immediately
+pure Java logic
 beginTransaction()
 find()
 commit()
-closeSession()        ← trả connection
+closeSession()        ← releases connection
 ```
 
-Đây là **kỳ vọng cần đối chiếu với metrics/log**, không phải kết quả kiểm thử đã thực hiện. Metadata, ID generation, SQL tự động và hạ tầng transaction có thể làm thời điểm checkout thực tế khác timeline tối giản.
+These are **expectations to compare against metrics/logs**, not executed benchmark results. Metadata, ID generation, automatic SQL, and transaction infrastructure can shift actual checkout points relative to a minimal timeline.
 
-### 9.2. Một thao tác đo có thể làm sai kết quả
+### 9.2. A Measurement Action That Skews Results
 
-Để “kiểm tra có connection chưa”, nhiều người gọi:
+To "check whether a connection is acquired," people sometimes call:
 
 ```java
 session.doReturningWork(java.sql.Connection::getAutoCommit);
 ```
 
-Nhưng lời gọi này **tự nó buộc Hibernate cung cấp JDBC connection**. Nếu được chèn trước truy vấn để đo delayed acquisition, kết quả sẽ bị thay đổi bởi chính phép đo. Nên quan sát ở **pool/provider**, hoặc ghi log các lần checkout/return, thay vì lấy connection trong code chỉ để kiểm tra.
+However, this call **itself forces Hibernate to supply a JDBC connection**. Inserting it before a query to measure delayed acquisition distorts the result via the measurement itself. Observe at the **pool/provider** level, or log checkout/return events there, instead of pulling a connection in code just to inspect.
 
-## 10. Tác động tới pool, hiệu năng và độ ổn định
+## 10. Impact on Pool, Performance, and Stability
 
-### 10.1. Khoảng chờ trong transaction vẫn tiêu tốn connection
+### 10.1. Waiting Inside a Transaction Still Consumes a Connection
 
-Giả sử 30 request đồng thời đều:
+Suppose 30 concurrent requests all perform:
 
 1. `beginTransaction()`.
-2. Chờ API bên ngoài 3 giây.
-3. Thực hiện một `SELECT`.
+2. Wait 3 seconds for an external API.
+3. Execute one `SELECT`.
 4. `commit()`.
 
-Với resource-local mặc định và checkout tại bước 1, các request có thể giữ 30 connection trong phần lớn thời gian chờ. Nếu pool chỉ có 10 connection, những request sau có thể phải đợi và hết thời gian chờ (`connectionTimeout`).
+With the resource-local default and checkout at step 1, requests may hold 30 connections for most of the wait. If the pool only has 10 connections, subsequent requests may wait and fail with `connectionTimeout`.
 
-Trì hoãn checkout có thể giúp **giảm thời gian giữ connection** trong tình huống này, nhưng không thay thế thiết kế transaction hợp lý: tốt hơn là thực hiện call bên ngoài **trước hoặc sau transaction database** nếu nghiệp vụ cho phép, và giữ transaction càng ngắn càng tốt.
+Delaying checkout can help **reduce connection hold time** in this scenario, yet does not replace sound transaction design: it is better to perform external calls **before or after the database transaction** when business logic allows, keeping transactions as short as possible.
 
-### 10.2. `AFTER_STATEMENT` không tự động tốt hơn
+### 10.2. `AFTER_STATEMENT` Is Not Automatically Better
 
-Trả handle sau mỗi statement có thể làm tăng số lần tương tác với pool/provider và chỉ an toàn khi provider bảo đảm ngữ nghĩa transaction. Với JTA container có connection gắn theo transaction, việc release/re-acquire có thể vẫn dùng physical connection cũ. Vì vậy không nên coi mode này là “luôn giảm số connection đang dùng” hoặc “luôn tăng throughput”.
+Releasing handles after every statement can increase interaction frequency with the pool/provider and is only safe when the provider preserves transaction semantics. In a JTA container pinning connections to transactions, release/re-acquire may still reuse the same physical connection. Thus, do not assume this mode "always lowers active connections" or "always increases throughput."
 
-### 10.3. `HOLD` dễ gây pool starvation
+### 10.3. `HOLD` Easily Causes Pool Starvation
 
-Nếu session sống lâu, kể cả qua nhiều bước xử lý không dùng database, mode `IMMEDIATE_ACQUISITION_AND_HOLD` hoặc `DELAYED_ACQUISITION_AND_HOLD` có thể kéo dài thời gian chiếm connection. Hạn chế scope session, đóng session chắc chắn, tránh *session-per-application* và không chia sẻ `Session` giữa các thread.
+If sessions live long, including across non-database processing steps, `IMMEDIATE_ACQUISITION_AND_HOLD` or `DELAYED_ACQUISITION_AND_HOLD` can prolong connection occupation. Bound session scope, close sessions reliably, avoid *session-per-application*, and never share `Session` across threads.
 
-### 10.4. Một số truy vấn khóa làm transaction cần giữ lâu hơn
+### 10.4. Locking Queries Require Holding Transactions Longer
 
-SQL như `SELECT ... FOR UPDATE` hoặc transaction với nhiều thay đổi cần giữ cùng transaction tới commit/rollback. Việc trả một handle cho pool không có nghĩa transaction DB đã kết thúc hoặc lock đã được giải phóng; lock phụ thuộc transaction completion. **Đừng thay connection handling mode để chữa lock contention**; cần kiểm tra thời gian transaction, câu SQL, index, isolation và chiến lược khóa.
+SQL such as `SELECT ... FOR UPDATE` or multi-change transactions must retain the same transaction until commit/rollback. Returning a handle to the pool does not mean the DB transaction ended or locks were released; locks depend on transaction completion. **Do not change connection handling mode to fix lock contention**; examine transaction duration, SQL queries, indexes, isolation, and locking strategy.
 
-## 11. Các ngộ nhận và cách giải thích
+## 11. Misconceptions and Explanations
 
-### “`openSession()` lúc nào cũng gọi `DataSource.getConnection()`”
+### "`openSession()` always calls `DataSource.getConnection()`"
 
-Không. Với delayed mode, `Session` có thể được tạo trước khi lấy JDBC connection. Nhưng tạo `SessionFactory`, khởi tạo pool hoặc đọc database metadata trong lúc bootstrapping có thể mở connection **ngoài vòng đời của session**. Đừng quy mọi connection quan sát lúc startup cho `openSession()`.
+No. In delayed modes, a `Session` can be created before acquiring a JDBC connection. However, building `SessionFactory`, initializing the pool, or reading database metadata during bootstrapping can open connections **outside any session's lifecycle**. Do not attribute every connection observed at startup to `openSession()`.
 
-### “`beginTransaction()` không thực hiện SQL nên không mượn connection”
+### "`beginTransaction()` executes no SQL, so it borrows no connection"
 
-Sai trong nhiều cấu hình resource-local. Hibernate có thể phải nhận connection để bảo đảm autocommit tắt. Muốn trì hoãn hơn phải có **bảo đảm từ pool/provider** và cấu hình tương ứng.
+False in many resource-local setups. Hibernate may need to obtain a connection to ensure autocommit is disabled. Further deferral requires **a guarantee from the pool/provider** and matching configuration.
 
-### “`releaseAfterTransaction` nghĩa là `closeSession()`”
+### "`releaseAfterTransaction` means `closeSession()`"
 
-Không. Với `AFTER_TRANSACTION`, connection có thể được trả ngay sau `commit()` hoặc `rollback()` khi session vẫn còn mở. `Session.close()` vẫn phải được gọi để giải phóng các tài nguyên và trạng thái của session.
+No. With `AFTER_TRANSACTION`, the connection can be returned right after `commit()` or `rollback()` while the session stays open. `Session.close()` must still be called to release session resources and state.
 
-### “`AFTER_STATEMENT` luôn trả connection sau từng `SELECT`”
+### "`AFTER_STATEMENT` always returns the connection after every `SELECT`"
 
-Không hoàn toàn. Open cursor/stream/`ResultSet`, khả năng aggressive release của provider và transaction manager có thể ngăn hoặc trì hoãn release. Provider không hỗ trợ có thể dẫn tới chiến lược after-transaction.
+Not completely. Open cursors/streams/`ResultSet`s, provider aggressive-release capability, and the transaction manager can prevent or delay release. Unsupported providers can revert to after-transaction strategies.
 
-### “Connection được `close()` là kết nối database vật lý bị hủy”
+### "Calling `close()` on a Connection destroys the physical database connection"
 
-Không nhất thiết. Với pool, `Connection.close()` thường là **trả về pool**. Physical connection có thể tồn tại cho request tiếp theo; việc đóng socket là quyết định của pool khi idle timeout, max lifetime, shutdown hoặc xảy ra lỗi.
+Not necessarily. With a pool, `Connection.close()` normally means **returning to the pool**. The physical connection can remain alive for the next request; closing the underlying socket is the pool's decision upon idle timeout, max lifetime, shutdown, or errors.
 
-### “Sau `flush()` là đã trả connection”
+### "After `flush()`, the connection has been returned"
 
-Sai. `flush()` gửi SQL nhưng không hoàn tất transaction. Connection release phụ thuộc handling mode và trạng thái transaction/tài nguyên đang mở.
+False. `flush()` sends SQL without completing the transaction. Connection release depends on the handling mode and open transaction/resource state.
 
-### “Đổi sang `provider_disables_autocommit=true` lúc nào cũng tăng hiệu năng”
+### "Switching to `provider_disables_autocommit=true` always boosts performance"
 
-Không. Đây là **khai báo một sự thật về provider**, không phải công tắc tối ưu độc lập. Cấu hình sai là lỗi về giao dịch và dữ liệu, nghiêm trọng hơn độ trễ hoặc pool exhaustion.
+No. This is **declaring a fact about the provider**, not a standalone optimization switch. Misconfiguring it causes transaction and data integrity bugs far worse than latency or pool exhaustion.
 
-## 12. Tình huống thực tế và lựa chọn cấu hình
+## 12. Real-World Scenarios and Configuration Choices
 
-| Tình huống | Cách tiếp cận hợp lý | Điều cần xác minh |
+| Scenario | Reasonable Approach | What to Verify |
 | --- | --- | --- |
-| Dịch vụ CRUD resource-local thông thường | Giữ mặc định `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION` | Thời điểm begin có mượn connection, thời lượng transaction |
-| Resource-local, nhiều xử lý Java trước SQL | Xem xét pool autocommit=false + `provider_disables_autocommit=true` | Pool thực sự bảo đảm autocommit=false; không có provider phụ trả trạng thái khác |
-| Container JTA với provider hỗ trợ aggressive release | Theo mặc định JTA, thường `AFTER_STATEMENT` | JTA enlistment, resource vẫn mở, khả năng tái nhận connection |
-| Session dài do công cụ/framework đặc thù | Tránh các mode HOLD nếu không cần | Scope session, số active connections, cleanup |
-| Ứng dụng tự cấp connection cho Hibernate | Quản lý connection tại ứng dụng; semantics immediate/hold | Ai mượn, ai commit/rollback và ai đóng connection |
-| Thấy pool hết connection khi lưu lượng cao | Đo active/pending và transaction duration trước khi đổi mode | Leak thực, SQL lâu, call ngoài trong transaction, open stream/cursor |
+| Typical resource-local CRUD service | Keep default `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION` | Whether `begin` borrows a connection, transaction duration |
+| Resource-local, heavy Java work before SQL | Consider pool `autocommit=false` + `provider_disables_autocommit=true` | Pool truly guarantees `autocommit=false`; no secondary provider returns a different state |
+| JTA container with aggressive-release provider | Follow JTA default, typically `AFTER_STATEMENT` | JTA enlistment, open resources, connection re-acquisition support |
+| Long sessions due to specialized tool/framework | Avoid HOLD modes unless needed | Session scope, active connection count, cleanup |
+| Application supplies connections to Hibernate | Manage connections in app; immediate/hold semantics | Who borrows, who commits/rolls back, and who closes connections |
+| Pool exhaustion under high traffic | Measure active/pending counts and transaction duration before changing modes | Real leaks, slow SQL, external calls inside transactions, open streams/cursors |
 
-Không có mode “tốt nhất cho mọi hệ thống”. Có những ràng buộc do transaction coordinator, provider và framework quyết định; một thay đổi tối ưu trên máy thử nghiệm cũng có thể không phù hợp môi trường JTA hoặc database sản xuất.
+There is no single mode "best for every system." Constraints are dictated by the transaction coordinator, provider, and framework; an optimization on a test machine may also be unsuitable for JTA environments or production databases.
 
-## 13. Bài tập tự giải thích vòng đời
+## 13. Self-Explanation Exercises on Lifecycle
 
-**Tình huống 1**
+**Scenario 1**
 
-Ứng dụng dùng resource-local mặc định, `Session` còn mở sau khi `commit()` thành công. Connection được trả khi nào?
+An application uses the resource-local default, and `Session` remains open after `commit()` succeeds. When is the connection returned?
 
-**Giải thích:** Theo mode mặc định `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION`, Hibernate trả connection sau **transaction completion**; session vẫn mở không có nghĩa connection vẫn bị giữ. Cần tiếp tục đóng `Session` để dọn các tài nguyên ORM.
+**Explanation:** Under the default `DELAYED_ACQUISITION_AND_RELEASE_AFTER_TRANSACTION` mode, Hibernate releases the connection upon **transaction completion**; the session remaining open does not mean the connection stays held. `Session` still needs to be closed to clean up ORM resources.
 
-**Tình huống 2**
+**Scenario 2**
 
-Dự án dùng HikariCP với `autoCommit=true` nhưng cấu hình:
+A project uses HikariCP with `autoCommit=true` while configuring:
 
 ```properties
 hibernate.connection.provider_disables_autocommit=true
 ```
 
-Kết quả nào đáng lo?
+What outcome is concerning?
 
-**Giải thích:** Hibernate được báo sai rằng mọi connection nhận về đã tắt autocommit. SQL có thể chạy auto-commit ngay khi được gửi, dẫn tới dữ liệu không rollback như transaction mong đợi. Phải sửa lại cấu hình cho nhất quán và kiểm tra cả môi trường triển khai.
+**Explanation:** Hibernate is falsely told that every received connection already has autocommit disabled. SQL may execute with auto-commit immediately upon dispatch, resulting in data failing to roll back as the transaction expects. Fix the configuration to be consistent and verify deployment environments as well.
 
-**Tình huống 3**
+**Scenario 3**
 
-Một truy vấn trả stream để ứng dụng duyệt trong 2 phút. Hibernate được cấu hình release-after-statement. Có thể khẳng định connection đã trở lại pool sau `executeQuery()` không?
+A query returns a stream that the application iterates over for 2 minutes. Hibernate is configured for release-after-statement. Can we assert the connection returned to the pool after `executeQuery()`?
 
-**Giải thích:** Không. Stream/cursor đang mở có thể giữ tài nguyên JDBC và làm trì hoãn release. Cần đóng stream/cursor và xem provider có hỗ trợ aggressive release.
+**Explanation:** No. An open stream/cursor can hold JDBC resources and delay release. Close the stream/cursor and check whether the provider supports aggressive release.
 
-**Tình huống 4**
+**Scenario 4**
 
-JTA container hiển thị nhiều “release” trong log Hibernate, nhưng metrics database không giảm số connection. Có mâu thuẫn không?
+A JTA container logs many "releases" in Hibernate logs, yet database metrics show no drop in connection counts. Is there a contradiction?
 
-**Giải thích:** Không. Hibernate có thể release logical handle trong khi transaction manager/pool giữ physical connection để tái sử dụng hoặc bảo đảm JTA semantics. Cần phân biệt metrics borrowed/idle ở pool với connection vật lý trên server.
+**Explanation:** No. Hibernate may release logical handles while the transaction manager/pool retains physical connections for reuse or JTA semantics. Distinguish pool borrowed/idle metrics from physical connections on the database server.
 
-**Tình huống 5**
+**Scenario 5**
 
-Dùng delayed acquisition, nhưng ngay khi bật ứng dụng đã thấy database có 5 connection. Hibernate có trái cấu hình không?
+Delayed acquisition is configured, yet right upon starting the application, 5 connections appear on the database. Is Hibernate violating the configuration?
 
-**Giải thích:** Không nhất thiết. Pool có thể tạo sẵn connection tối thiểu; quá trình bootstrap/metadata/schema validation cũng có thể cần JDBC. Delayed acquisition nói về thời điểm session lấy connection để làm việc, không cấm mọi connection ở mức toàn ứng dụng.
+**Explanation:** Not necessarily. The pool may pre-populate minimum idle connections; bootstrapping/metadata/schema validation may also need JDBC. Delayed acquisition governs when a session acquires connections for its work, not forbidding all application-level connections.
 
-## 14. Nguồn tham khảo và cách tra đúng phiên bản
+## 14. Reference Sources and Checking the Exact Version
 
-Các chế độ có thể thay đổi về tài liệu mô tả hoặc khả năng API giữa các dòng Hibernate. Khi dự án dùng phiên bản cụ thể, ưu tiên documentation tương ứng:
+Modes may vary in documented behavior or API capabilities across Hibernate series. When a project uses a specific version, prioritize its corresponding documentation:
 
-- [Hibernate ORM User Guide 7.2 — Connection handling](https://docs.hibernate.org/orm/7.2/userguide/html_single/#database-connection-handling): acquisition/release mode, resource-local và JTA, connection do ứng dụng cung cấp.
-- [Hibernate ORM User Guide 6.4 — Connection handling](https://docs.hibernate.org/orm/6.4/userguide/html_single/#database-connection-handling): cùng mô hình với hệ thống Hibernate 6.x.
-- [Hibernate ORM User Guide 8.0 — Database access](https://docs.hibernate.org/orm/8.0/userguide/html_single/): mô tả connection acquisition/release, ownership và những lưu ý về tài nguyên JDBC còn mở.
-- [Hibernate Javadoc — `PhysicalConnectionHandlingMode`](https://docs.hibernate.org/orm/7.0/javadocs/org/hibernate/resource/jdbc/spi/PhysicalConnectionHandlingMode.html): ý nghĩa enum và những tổ hợp acquisition/release hợp lệ.
-- [Hibernate Javadoc — `ConnectionProvider`](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/engine/jdbc/connections/spi/ConnectionProvider.html): điều kiện hỗ trợ `supportsAggressiveRelease()`.
-- [Hibernate Javadoc — JDBC settings](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/cfg/JdbcSettings.html): ý nghĩa và rủi ro của `hibernate.connection.provider_disables_autocommit`.
-- [Hibernate Javadoc — `SessionBuilder`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/SessionBuilder.html): connection do ứng dụng cung cấp và cấu hình handling mode ở mức session.
+- [Hibernate ORM User Guide 7.2 — Connection handling](https://docs.hibernate.org/orm/7.2/userguide/html_single/#database-connection-handling): acquisition/release modes, resource-local vs. JTA, application-supplied connections.
+- [Hibernate ORM User Guide 6.4 — Connection handling](https://docs.hibernate.org/orm/6.4/userguide/html_single/#database-connection-handling): same model for Hibernate 6.x systems.
+- [Hibernate ORM User Guide 8.0 — Database access](https://docs.hibernate.org/orm/8.0/userguide/html_single/): describes connection acquisition/release, ownership, and notes on open JDBC resources.
+- [Hibernate Javadoc — `PhysicalConnectionHandlingMode`](https://docs.hibernate.org/orm/7.0/javadocs/org/hibernate/resource/jdbc/spi/PhysicalConnectionHandlingMode.html): enum semantics and valid acquisition/release combinations.
+- [Hibernate Javadoc — `ConnectionProvider`](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/engine/jdbc/connections/spi/ConnectionProvider.html): conditions for supporting `supportsAggressiveRelease()`.
+- [Hibernate Javadoc — JDBC settings](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/cfg/JdbcSettings.html): meaning and risks of `hibernate.connection.provider_disables_autocommit`.
+- [Hibernate Javadoc — `SessionBuilder`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/SessionBuilder.html): application-supplied connections and session-level handling mode configuration.
 
-## Kết luận
+## Conclusion
 
-Muốn biết connection được lấy và trả khi nào, hãy xác định **ai sở hữu connection, transaction coordinator nào đang chạy, handling mode nào có hiệu lực, provider có thể aggressive release hay không và autocommit của pool thực tế là gì**. Với resource-local mặc định, mốc trả thường là transaction completion; mốc lấy có thể là `beginTransaction()` do autocommit. Với JTA mặc định, Hibernate có thể release handle sau từng statement nhưng container vẫn quản lý connection liên kết với transaction. Quan sát pool/provider và transaction cùng lúc mới phản ánh đúng vòng đời kết nối, thay vì suy từ mỗi lệnh mở/đóng `Session` hoặc log SQL.
+To know when a connection is acquired and released, determine **who owns the connection, which transaction coordinator is active, which handling mode is in effect, whether the provider supports aggressive release, and what the pool's actual autocommit setting is**. Under the resource-local default, release typically occurs at transaction completion; acquisition may occur at `beginTransaction()` due to autocommit. Under the JTA default, Hibernate may release handles after each statement while the container still manages the transaction-associated connection. Observing the pool/provider and transactions together accurately reflects connection lifecycles, rather than inferring from `Session` open/close calls or SQL logs alone.

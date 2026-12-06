@@ -1,71 +1,71 @@
-# Phân biệt tái sử dụng câu lệnh và lưu kế hoạch thực thi trong JDBC
+# Distinguishing Statement Reuse and Execution Plan Caching in JDBC
 
-## 1. Cùng là “prepare” nhưng không phải cùng một tối ưu
+## 1. Both Say "Prepare", Yet They Are Not the Same Optimization
 
-Khi dùng **JDBC** để ứng dụng Java truy cập cơ sở dữ liệu quan hệ, lập trình viên thường dùng `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Một lời khuyên phổ biến là **tái sử dụng câu lệnh đã chuẩn bị để tăng hiệu năng**. Lời khuyên này đúng trong một số tình huống, nhưng dễ dẫn đến kết luận sai rằng **cứ tạo `PreparedStatement` là DBMS đã lưu một kế hoạch thực thi và luôn dùng lại kế hoạch đó**.
+When using **JDBC** in a Java application to access a relational database, developers routinely work with `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. Common advice says to **reuse prepared statements to improve performance**. While valid in some cases, this easily leads to the wrong assumption that **creating a `PreparedStatement` means the DBMS caches one execution plan and always reuses that exact plan**.
 
-Trên thực tế phải phân biệt ít nhất hai câu hỏi:
+In reality, at least two distinct questions must be separated:
 
-1. **Tái sử dụng câu lệnh ở phía ứng dụng:** Có giữ và dùng lại cùng đối tượng `PreparedStatement` trong vòng đời một `Connection`, hay mỗi lần truy vấn lại tạo đối tượng mới?
-2. **Lưu kế hoạch thực thi ở phía DBMS:** DBMS có giữ lại kết quả phân tích/biên dịch câu SQL hoặc kế hoạch truy cập dữ liệu để dùng ở lần sau không? Nó có thể chọn kế hoạch khác dựa trên dữ liệu thống kê, kiểu tham số và chi phí thực thi không?
+1. **Application-side statement reuse:** Does the code keep and reuse the same `PreparedStatement` instance within a `Connection` lifecycle, or allocate a new one on every query?
+2. **DBMS-side execution plan caching:** Does the DBMS retain the parsed/compiled SQL or data-access plan for subsequent runs? Can it choose a different plan based on statistics, parameter types, or execution cost?
 
-Hai cơ chế có liên quan nhưng **không đồng nhất**. Một driver có thể gửi truy vấn theo giao thức tham số hóa mà chưa tạo server-side prepared statement. Ngược lại, DBMS có thể tái sử dụng kế hoạch cho các câu SQL giống nhau ngay cả khi ứng dụng đã đóng và tạo một đối tượng JDBC mới, tùy engine và chính sách cache.
+The two mechanisms are related but **not identical**. A driver can submit parameterized queries over the wire without creating a server-side prepared statement. Conversely, a DBMS may reuse a plan for identical SQL text even when the application closed and recreated the JDBC object, depending on the engine and caching policy.
 
-Ví dụ nghiệp vụ cần đọc 100 lần danh sách đơn hàng của các khách hàng khác nhau. Có hai mục tiêu riêng:
+Suppose a business operation must load orders 100 times for different customers. There are two separate goals:
 
-- Tránh lặp lại công việc tạo/chuẩn bị statement phía Java và driver nếu nhiều lần gọi nằm trên **cùng connection**.
-- Giảm công việc parse/plan phía DBMS nếu nó có cơ chế **server prepare** hoặc **plan cache** phù hợp.
+- Avoid repeatedly allocating/preparing statements in Java and the driver when multiple calls run on the **same connection**.
+- Reduce parse/plan work on the DBMS if it supports **server prepare** or a suitable **plan cache**.
 
-Đo thời gian truy vấn thành công không đủ để biết cơ chế nào đang hoạt động. Bài học tập trung vào ranh giới giữa những tầng này, cách viết JDBC an toàn và cách **kiểm chứng tối ưu bằng bằng chứng thực tế** thay vì suy đoán.
+Measuring query completion time alone cannot tell you which mechanism is active. This lesson clarifies the boundaries between these layers, safe JDBC usage, and how to **verify optimizations with real evidence** instead of assumptions.
 
-## 2. Bốn tầng dễ bị gộp nhầm vào một “cache”
+## 2. Four Layers Frequently Lumped Together as One "Cache"
 
-| Tầng | Đối tượng hoặc cơ chế | Phạm vi điển hình | Có phải cache kế hoạch thực thi? |
+| Layer | Object or Mechanism | Typical Scope | Is It an Execution Plan Cache? |
 | --- | --- | --- | --- |
-| **1. Ứng dụng Java** | Dùng lại cùng `PreparedStatement` sau khi đổi tham số. | Trong vòng đời `Connection` đang mở, thường một đơn vị công việc. | **Không nhất thiết.** Đây là tái sử dụng API JDBC và trạng thái statement. |
-| **2. Driver/pool phía client** | Driver có thể cache thông tin statement hoặc handle khi statement được đóng. | Theo driver, connection vật lý, cấu hình và giới hạn cache. | **Không nhất thiết.** Cache client khác bộ nhớ kế hoạch phía server. |
-| **3. Prepared statement phía server** | DBMS nhận lệnh/giao thức prepare, giữ thông tin câu SQL và tham số. | Thường theo session/kết nối phía server; có ngoại lệ theo DBMS. | Có thể hỗ trợ reuse parse/plan, nhưng không bảo đảm **một plan cố định**. |
-| **4. Bộ nhớ kế hoạch của DBMS** | Cached/compiled execution plan, plan cache hoặc lựa chọn lại plan. | Theo cơ chế riêng của engine, workload và trạng thái cache. | **Đúng là cơ chế liên quan kế hoạch**, nhưng có thể bị loại, biên dịch lại hoặc thay đổi. |
+| **1. Java application** | Reusing one `PreparedStatement` after changing parameters. | Within an open `Connection` lifecycle, usually one unit of work. | **Not necessarily.** This reuses the JDBC API object and statement state. |
+| **2. Client-side driver/pool** | Driver may cache statement metadata or handles after close. | Per driver, physical connection, config, and cache capacity. | **Not necessarily.** Client cache differs from server plan memory. |
+| **3. Server-side prepared statement** | DBMS receives prepare protocol command, holding SQL and parameter types. | Typically scoped to server session/connection; varies by DBMS. | May help reuse parse/plan, yet does not guarantee **one fixed plan**. |
+| **4. DBMS plan memory** | Cached/compiled execution plan, plan cache, or re-planning. | Governed by engine rules, workload, and cache state. | **Yes, this relates to plans**, though plans can still be evicted, recompiled, or switched. |
 
-Một **plan** mô tả cách DBMS dự định đọc dữ liệu: index scan, sequential scan, join algorithm, sort, ước lượng số hàng và chi phí. Một **câu SQL đã được prepare** không đồng nghĩa luôn có một plan duy nhất tồn tại vĩnh viễn; một số DBMS có thể chọn **custom plan** theo giá trị tham số hoặc **generic plan** để tái sử dụng.
+A **plan** describes how the DBMS intends to read data: index scan, sequential scan, join algorithm, sort, row estimates, and cost. A **prepared SQL statement** does not imply one permanent plan forever; some DBMSs pick between a **custom plan** for specific parameter values and a reusable **generic plan**.
 
 ```mermaid
 flowchart TD
-    A[Java service] --> B[PreparedStatement Java]
+    A[Java service] --> B[Java PreparedStatement]
     B --> C[JDBC driver]
-    C --> D{Driver dùng cơ chế gì?}
-    D --> E[Truy vấn tham số hóa / unnamed statement]
+    C --> D{Which mechanism does driver use?}
+    D --> E[Parameterized query / unnamed statement]
     D --> F[Server-side prepared statement]
-    E --> G[DBMS parser và optimizer]
+    E --> G[DBMS parser and optimizer]
     F --> G
-    G --> H[Execution plan: chọn hoặc tái sử dụng]
-    H --> I[Thực thi, trả ResultSet]
+    G --> H[Execution plan: select or reuse]
+    H --> I[Execute, return ResultSet]
     I --> A
 ```
 
-**Điều gì là chuẩn JDBC?** `Connection.prepareStatement(sql)` tạo một đối tượng `PreparedStatement` để gửi SQL có placeholder. JDBC **không bắt buộc tất cả driver và DBMS phải có cùng thuật toán cache kế hoạch**, cùng ngưỡng server prepare hay cùng cách invalidation cache. Cần phân biệt hợp đồng API với tối ưu nội bộ.
+**What is standard JDBC?** `Connection.prepareStatement(sql)` creates a `PreparedStatement` to send SQL with placeholders. JDBC **does not require all drivers and DBMSs to share the same plan-caching algorithm**, server-prepare threshold, or cache-invalidation rules. Separate API contracts from internal optimizations.
 
-## 3. Tách chi phí prepare, execute và fetch
+## 3. Separating Prepare, Execute, and Fetch Costs
 
-Một truy vấn JDBC có thể phát sinh nhiều khoản chi phí. Bảng sau là mô hình để đo, **không phải cam kết rằng driver nào cũng làm đúng theo thứ tự này**:
+A JDBC query incurs several cost stages. The table below is a measurement model, **not a guarantee that every driver executes steps strictly in this order**:
 
-| Giai đoạn | Ví dụ thao tác | Chi phí có thể phát sinh |
+| Stage | Example Operations | Possible Costs |
 | --- | --- | --- |
-| **Mượn kết nối** | `dataSource.getConnection()` | Chờ pool, validation, có thể tạo physical connection mới. |
-| **Tạo statement** | `connection.prepareStatement(sql)` | Tạo đối tượng Java; một số driver có thể trao đổi với server ngay hoặc trì hoãn. |
-| **Bind tham số** | `setLong()`, `setString()`, `setObject()` | Chuyển đổi kiểu, serialize dữ liệu, cập nhật trạng thái binding. |
-| **Execute** | `executeQuery()` hoặc `executeUpdate()` | Round-trip, parse, lập/chọn plan, thực thi và chờ lock. |
-| **Fetch và mapping** | `ResultSet.next()` và getter | Đọc kết quả qua mạng, giải mã kiểu, tạo đối tượng Java. |
-| **Dọn tài nguyên** | `ResultSet.close()`, `PreparedStatement.close()` | Giải phóng tài nguyên statement; driver/pool có thể cache một phần. |
-| **Trả kết nối** | `Connection.close()` khi dùng pool | Trả logical handle; physical connection có thể ở lại pool. |
+| **Borrow connection** | `dataSource.getConnection()` | Pool waiting, validation, possibly creating a new physical connection. |
+| **Create statement** | `connection.prepareStatement(sql)` | Java allocation; some drivers contact the server immediately or defer. |
+| **Bind parameters** | `setLong()`, `setString()`, `setObject()` | Type conversion, serialization, updating binding state. |
+| **Execute** | `executeQuery()` or `executeUpdate()` | Round-trip, parse, plan selection/creation, execution, and lock waits. |
+| **Fetch and map** | `ResultSet.next()` and getters | Reading rows over network, decoding types, creating Java objects. |
+| **Cleanup** | `ResultSet.close()`, `PreparedStatement.close()` | Releasing statement resources; driver/pool may cache part of it. |
+| **Return connection** | `Connection.close()` with pooling | Returning logical handle; physical connection may remain in pool. |
 
-Nếu thực thi SQL mất 500 ms vì quét nhiều hàng, tiết kiệm vài microsecond cho việc tạo statement thường không giải quyết vấn đề chính. Ngược lại, với truy vấn rất ngắn được gọi cực nhiều lần, chi phí parse, round-trip và driver có thể đáng quan tâm.
+If SQL execution takes 500 ms scanning millions of rows, shaving a few microseconds off statement allocation will not fix the main bottleneck. Conversely, for ultra-short queries invoked at very high frequency, parse overhead, round-trips, and driver work can become significant.
 
-**Phân biệt thời gian đo:** Nếu đo từ `getConnection()` tới sau `ResultSet` được đọc hết, đó là **độ trễ đầu-cuối phía ứng dụng**, không phải riêng thời gian compile execution plan. Muốn biết DBMS có đang dùng cache hoặc lập kế hoạch lại hay không, cần công cụ/metadata riêng của DBMS và phép đo có kiểm soát.
+**Distinguish what you time:** measuring from `getConnection()` until `ResultSet` is exhausted yields **client end-to-end latency**, not execution-plan compile time alone. Determining whether the DBMS reuses plans or replans requires DBMS-specific tools/metadata and controlled experiments.
 
-## 4. SQL ví dụ: một cấu trúc truy vấn, nhiều bộ tham số
+## 4. Example SQL: One Query Shape, Multiple Parameter Sets
 
-Giả sử ứng dụng có bảng PostgreSQL:
+Suppose the application uses this PostgreSQL table:
 
 ```sql
 CREATE TABLE sales_orders (
@@ -82,7 +82,7 @@ CREATE INDEX idx_orders_customer_status_time
     );
 ```
 
-Service cần đọc các đơn mới nhất với cùng hình dạng SQL nhưng khác giá trị `customer_id`:
+A service loads recent orders using the same SQL shape with varying `customer_id` values:
 
 ```sql
 SELECT order_id, created_at, total_amount
@@ -93,19 +93,19 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT ?;
 ```
 
-Ba dấu `?` là **tham số dữ liệu**, không phải chỗ để ghép tên bảng, tên cột hoặc mã SQL. Với cùng cấu trúc câu SQL, có thể gán:
+The three `?` markers are **data parameters**, not slots for table names, column names, or SQL keywords. With the same query shape, you can bind:
 
-| Lần thực thi | `customer_id` | `status` | `LIMIT` |
+| Execution | `customer_id` | `status` | `LIMIT` |
 | --- | ---: | --- | ---: |
 | 1 | 42 | `PAID` | 10 |
 | 2 | 57 | `PAID` | 10 |
 | 3 | 99 | `CANCELLED` | 10 |
 
-Việc tham số hóa là kỹ thuật **đúng đắn và bảo mật** (tránh đưa dữ liệu đầu vào thành cú pháp SQL). Nó cũng tạo cơ hội sử dụng lại SQL đã phân tích hoặc kế hoạch trong một số engine. Nhưng **tham số hóa không bảo đảm** chi phí thực thi luôn thấp hoặc tất cả lần chạy dùng cùng index: độ chọn lọc của `customer_id` và `status` có thể rất khác nhau.
+Parameterization is essential for **correctness and security** (preventing user data from turning into SQL syntax). It also enables engines to reuse parsed SQL or plans where supported. However, **parameterization does not guarantee** low execution cost or identical index usage across runs: selectivity for `customer_id` and `status` can differ drastically.
 
-## 5. Dùng lại một `PreparedStatement` trên cùng `Connection`
+## 5. Reusing One `PreparedStatement` on the Same `Connection`
 
-Đây là cách **tái sử dụng câu lệnh theo đúng nghĩa ở tầng Java**. Một phương thức mượn connection từ `DataSource`, tạo `PreparedStatement` một lần, thay tham số rồi thực thi nhiều lần:
+This is **statement reuse in the literal Java-layer sense**. A method borrows a connection from `DataSource`, prepares `PreparedStatement` once, rebinds parameters, and executes multiple times:
 
 ```java
 import javax.sql.DataSource;
@@ -138,17 +138,17 @@ public final class OrderReadService {
             throws SQLException {
         Objects.requireNonNull(customerIds, "customerIds");
         if (status == null || status.isBlank()) {
-            throw new IllegalArgumentException("status không hợp lệ");
+            throw new IllegalArgumentException("Invalid status");
         }
         if (maxPerCustomer < 1 || maxPerCustomer > 100) {
             throw new IllegalArgumentException(
-                "maxPerCustomer phải trong khoảng 1..100");
+                "maxPerCustomer must be in range 1..100");
         }
 
         List<Long> ids = List.copyOf(customerIds);
         for (long id : ids) {
             if (id <= 0) {
-                throw new IllegalArgumentException("customerId không hợp lệ");
+                throw new IllegalArgumentException("Invalid customerId");
             }
         }
 
@@ -165,9 +165,9 @@ public final class OrderReadService {
              PreparedStatement statement =
                  connection.prepareStatement(sql)) {
 
-            // Một PreparedStatement, nhiều bộ binding/execute.
+            // One PreparedStatement, multiple bind/execute cycles.
             for (long customerId : ids) {
-                statement.clearParameters(); // Phòng quên binding cũ.
+                statement.clearParameters(); // Guard against stale bindings.
                 statement.setLong(1, customerId);
                 statement.setString(2, status);
                 statement.setInt(3, maxPerCustomer);
@@ -191,7 +191,7 @@ public final class OrderReadService {
 }
 ```
 
-Cách gọi khi đã cấu hình `DataSource`:
+Usage with a configured `DataSource`:
 
 ```java
 OrderReadService service = new OrderReadService(dataSource);
@@ -202,21 +202,21 @@ byCustomer.forEach((customerId, orders) ->
     System.out.println(customerId + " -> " + orders.size() + " orders"));
 ```
 
-**Ý nghĩa về hiệu năng và an toàn:**
+**Performance and safety notes:**
 
-- `connection.prepareStatement(sql)` được gọi **một lần**; đối tượng đó thực thi nhiều lần trên **cùng connection** với các bộ tham số khác nhau.
-- Mỗi vòng lặp gán **đầy đủ ba dấu `?`**. `clearParameters()` là hàng rào phòng lỗi, không phải `clearBatch()`. Trong ví dụ này **không dùng batch**: mỗi `executeQuery()` trả một `ResultSet` riêng.
-- `ResultSet` được **đóng trước lần execute tiếp theo**. Không giữ `ResultSet` của một lần chạy rồi đổi tham số để chạy lại cùng statement.
-- `PreparedStatement` và `Connection` được đóng trong `try-with-resources`; nếu dùng pool, `close()` thường trả logical handle về pool.
-- Service không giữ `PreparedStatement` ở field hoặc singleton và không cho nhiều thread cùng sử dụng một instance. Một statement gắn với connection và trạng thái execution cụ thể.
-- Phần mapping tạo `List` nhỏ cho từng khách hàng nhờ giới hạn `LIMIT`; nếu không giới hạn, chi phí dữ liệu về Java có thể áp đảo lợi ích statement reuse.
-- SQL có index minh họa nhưng hiệu năng thật còn phụ thuộc thống kê và phân bố dữ liệu.
+- `connection.prepareStatement(sql)` is called **once**; the same object executes repeatedly on the **same connection** with different parameter sets.
+- Every iteration binds **all three `?` placeholders**. `clearParameters()` is a defensive guard, not `clearBatch()`. This example **does not use batching**: each `executeQuery()` produces its own `ResultSet`.
+- `ResultSet` is **closed before the next execution**. Never leave a `ResultSet` open while changing parameters and re-executing the same statement.
+- `PreparedStatement` and `Connection` close via `try-with-resources`; with a pool, `close()` normally returns the logical handle to the pool.
+- The service does not store `PreparedStatement` in a field or singleton, nor share one instance across threads. A statement belongs to a specific connection and execution state.
+- Mapping builds a small `List` per customer due to `LIMIT`; without a limit, data transfer back to Java could outweigh any statement reuse gain.
+- The SQL has an illustrative index, though real performance still depends on statistics and data distribution.
 
-**Cần chú ý:** Đoạn mã thực thi **N câu SELECT cho N khách hàng**. Tái sử dụng statement không xóa chi phí **N lần round-trip/execute**. Nếu `customerIds` có hàng nghìn phần tử, có thể tốt hơn khi viết một query theo tập, join, window function hoặc cách đọc khác phù hợp nghiệp vụ, thay vì mặc định lặp N lần. Đây là khác biệt giữa **tối ưu vi mô của JDBC** và **thiết kế truy vấn tổng thể**.
+**Pay attention:** this code runs **N `SELECT` statements for N customers**. Reusing the statement does not eliminate **N round-trips and executions**. If `customerIds` holds thousands of entries, writing a set-based query, join, window function, or another business-appropriate read pattern may outperform looping N times. That is the difference between **JDBC micro-optimization** and **overall query design**.
 
-## 6. Khi nào cần tạo `PreparedStatement` mới?
+## 6. When Should You Create a Fresh `PreparedStatement`?
 
-Việc sử dụng lại object chỉ phù hợp khi có **nhiều lần thực thi trên một connection còn mở** và các lời gọi thuộc cùng phạm vi nghiệp vụ. Trong một API request chỉ cần chạy một SELECT, mẫu sau hoàn toàn đúng:
+Object reuse makes sense only across **multiple executions on an open connection** within the same unit of work. In an API request running just one `SELECT`, this pattern is completely appropriate:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -227,72 +227,72 @@ try (Connection connection = dataSource.getConnection();
     try (ResultSet rows = statement.executeQuery()) {
         if (rows.next()) {
             BigDecimal amount = rows.getBigDecimal(1);
-            // Xử lý kết quả; không giữ rows sau try block.
+            // Process result; do not retain rows beyond try block.
         }
     }
 }
 ```
 
-Mỗi request có thể tạo `PreparedStatement` mới, nhưng driver có thể **cache metadata/statement hoặc thực hiện server prepare theo chính sách của nó**, và DBMS có thể có plan cache. Không cần phá ranh giới transaction và cố chia sẻ một statement toàn cục chỉ để “tránh prepare”.
+Each request may construct a new `PreparedStatement`, while the driver can **cache statement metadata or perform server preparation according to its policy**, and the DBMS may maintain a plan cache. Never break transaction boundaries or share a global statement object just to "avoid preparing".
 
-**Không nên** lưu `PreparedStatement` trong biến `static` hoặc singleton khi nhiều request dùng pool: nó gắn với một connection cụ thể, có các tham số mutable, trạng thái thực thi/`ResultSet` và vòng đời không phù hợp dùng chung đa luồng. Nếu connection được trả về pool, statement cũ cũng không còn là handle an toàn để tiếp tục cho một request khác.
+**Do not** store a `PreparedStatement` in a `static` field or singleton shared across pooled requests: it is tied to one connection, holds mutable parameters and execution/`ResultSet` state, and is unsafe for concurrent sharing. Once a connection returns to the pool, an old statement handle is no longer safe for another request.
 
-## 7. Driver-side statement cache và connection pool
+## 7. Driver-Side Statement Caches and Connection Pools
 
-Một số JDBC driver hỗ trợ **statement caching** hoặc **prepared statement caching**. Tùy driver, thao tác `PreparedStatement.close()` có thể trả một phần đối tượng/trạng thái statement vào cache để sử dụng lại khi `prepareStatement(sql)` sau này được gọi với những điều kiện tương thích.
+Some JDBC drivers support **statement caching** or **prepared statement caching**. Depending on the driver, `PreparedStatement.close()` may place internal statement state/handles into a cache for reuse when a subsequent compatible `prepareStatement(sql)` call arrives.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Connection pool** giữ/tái sử dụng *kết nối vật lý*. Có pool **không tự cache PreparedStatement** vì việc đó đã được driver đảm nhiệm hiệu quả hơn; không được giả định pool nào cũng có cache statement.
-- **Statement cache phía driver** có thể gắn với **connection vật lý**. Hai connection trong cùng pool không nhất thiết chia sẻ cùng handle statement đã chuẩn bị.
-- **Server-side prepared statement** có thể được tạo sau một số lần dùng câu SQL, hoặc khi driver quyết định theo cơ chế/cấu hình. Driver có thể không tạo server-side statement cho mọi `PreparedStatement`.
-- **Server plan cache** là cơ chế của engine, có thể có phạm vi, tuổi thọ và chính sách riêng, không đồng nhất với cache của driver.
+- **Connection pool** holds and reuses *physical connections*. Some pools **do not cache `PreparedStatement`s themselves** because drivers handle it better; never assume every pool has a statement cache.
+- **Driver-side statement cache** is often scoped per **physical connection**. Two connections in the same pool do not necessarily share the same prepared statement handle.
+- **Server-side prepared statements** may be created only after a SQL shape runs a threshold number of times, or according to driver configuration. Drivers may not create server-side statements for every `PreparedStatement`.
+- **Server plan cache** is an engine mechanism with its own scope, lifetime, and eviction rules, distinct from the driver's cache.
 
-Giả sử pool có 10 physical connections, mỗi connection dùng một query 10 lần. Một cache gắn theo connection có thể có tới **10 entry cho cùng một hình dạng SQL**, hoặc các entry tồn tại ở những thời điểm khác nhau. Không nên tính “ứng dụng gọi SQL 100 lần” rồi kết luận “server đã lập kế hoạch đúng một lần”.
+Suppose a pool has 10 physical connections and each runs a query 10 times. A per-connection cache can hold up to **10 entries for the same SQL shape**, or entries created at different times. Never divide "app ran SQL 100 times" into concluding "the server planned it exactly once".
 
-### Khóa nhận dạng cache có thể khác nhau
+### Cache Keys Can Differ
 
-Không phải chỉ văn bản SQL là đủ cho mọi engine. Một cơ chế cache có thể còn xét:
+SQL text alone is not always the whole cache key. Caches and optimizers may also consider:
 
-| Yếu tố | Vì sao có thể ảnh hưởng cache hoặc plan? |
+| Factor | Why It Affects Caching or Plans |
 | --- | --- |
-| SQL text và chuẩn hóa SQL | Dấu cách, cấu trúc câu, literal, alias hoặc cách driver rewrite SQL có thể ảnh hưởng key. |
-| Kiểu tham số | `BIGINT` khác `VARCHAR`, kiểu JSON/UUID riêng có thể đòi hỏi kế hoạch/ép kiểu khác. |
-| Database/schema hiện hành | Cùng tên bảng nhưng ở schema khác có thể trỏ tới đối tượng khác. |
-| Session settings | Search path, quyền, cấu hình optimizer, timezone hoặc thuộc tính môi trường theo engine. |
-| Thay đổi DDL/thống kê | Index mới, đổi cấu trúc bảng hoặc cập nhật thống kê có thể làm plan cũ không còn phù hợp. |
-| Trạng thái connection/session | Đóng session thật, transaction pooling hoặc failover có thể làm mất server prepared statement. |
+| SQL text and normalization | Whitespace, structure, literals, aliases, or driver SQL rewriting can alter the key. |
+| Parameter types | `BIGINT` differs from `VARCHAR`; JSON/UUID types may need different casts or plans. |
+| Current database/schema | Identical table names in different schemas resolve to different objects. |
+| Session settings | Search path, privileges, optimizer knobs, timezone, or engine session properties. |
+| DDL or statistics changes | New indexes, table alterations, or updated statistics can invalidate old plans. |
+| Connection/session state | Closing physical sessions, transaction pooling, or failover drops server prepared statements. |
 
-Một lưu ý thực tế là **cache không miễn phí**: mỗi entry có thể chiếm bộ nhớ và tài nguyên phía client/server. Cache quá lớn trên nhiều connection có thể gây áp lực tài nguyên; cache quá nhỏ thì dễ *churn* và mất lợi ích reuse. Đừng tăng mọi giới hạn cache chỉ vì một truy vấn chậm.
+Practically, **caches are not free**: each entry consumes client/server memory and handles. Overly large caches across many connections strain resources; tiny caches suffer *churn* and lose reuse benefits. Do not blindly raise all cache limits just because one query is slow.
 
-### Dùng pool khác với giữ statement sống
+### Using a Pool Differs from Keeping Statements Alive
 
-Trong ứng dụng web, cách thường nên áp dụng là:
+In web applications, the standard pattern is:
 
 ```text
 Request A:
-  lấy Connection từ DataSource
-    -> tạo PreparedStatement
-    -> bind / execute / đọc ResultSet
+  acquire Connection from DataSource
+    -> create PreparedStatement
+    -> bind / execute / read ResultSet
     -> close statement
-  -> close logical Connection (trả về pool)
+  -> close logical Connection (return to pool)
 
 Request B:
-  lấy Connection từ DataSource
-    -> tạo PreparedStatement mới ở API JDBC
-       (driver có thể reuse phần nào nếu trúng cache)
+  acquire Connection from DataSource
+    -> create new PreparedStatement at JDBC API
+       (driver may reuse internals on cache hit)
     -> execute / close
-  -> trả connection về pool
+  -> return connection to pool
 ```
 
-Không lấy statement đã đóng ở Request A đem sang Request B. Nếu muốn kiểm tra cache có thực sự hoạt động, cần quan sát cơ chế/metrics của **driver và DBMS** chứ không căn cứ vào số lần `new` của Java hoặc identity của proxy connection.
+Never carry a closed statement from Request A into Request B. To verify whether caching actually works, inspect **driver and DBMS mechanisms/metrics**, rather than counting Java `new` calls or proxy connection identities.
 
-## 8. Server-side prepare: ví dụ PostgreSQL
+## 8. Server-Side Prepare: PostgreSQL Example
 
-PostgreSQL cho phép tạo prepared statement theo session bằng lệnh SQL `PREPARE`. Đây là **ví dụ dùng để quan sát khái niệm ở DBMS**, không phải thao tác JDBC bắt buộc khi sử dụng `PreparedStatement`:
+PostgreSQL lets you create a session-scoped prepared statement via the SQL `PREPARE` command. This is an **example for observing the DBMS concept**, not a manual SQL step required when using JDBC `PreparedStatement`:
 
 ```sql
--- Chạy các lệnh trong CÙNG MỘT session PostgreSQL.
+-- Run these statements in the SAME PostgreSQL session.
 PREPARE recent_orders(bigint, varchar, integer) AS
 SELECT order_id, created_at, total_amount
 FROM sales_orders
@@ -304,7 +304,7 @@ EXECUTE recent_orders(42, 'PAID', 10);
 EXECUTE recent_orders(57, 'PAID', 10);
 EXECUTE recent_orders(99, 'CANCELLED', 10);
 
--- Quan sát thông tin statement trong session hiện tại.
+-- Inspect statements in the current session.
 SELECT name, statement, parameter_types, from_sql
 FROM pg_prepared_statements
 WHERE name = 'recent_orders';
@@ -312,22 +312,22 @@ WHERE name = 'recent_orders';
 DEALLOCATE recent_orders;
 ```
 
-Giải thích:
+Explanation:
 
-- `PREPARE` đăng ký một câu SQL có tên và kiểu tham số trong **session PostgreSQL hiện tại**.
-- `EXECUTE` truyền các giá trị tham số cho prepared statement đó.
-- `pg_prepared_statements` hỗ trợ quan sát những prepared statement **còn tồn tại trong session mà câu lệnh đang chạy nhìn thấy**, không phải danh sách tổng quát của mọi session trên cả cluster.
-- `DEALLOCATE` giải phóng prepared statement có tên. Nếu tạo lại `recent_orders` cùng tên trong một session mà chưa giải phóng, DBMS có thể báo lỗi trùng tên.
+- `PREPARE` registers a named SQL statement and parameter types in the **current PostgreSQL session**.
+- `EXECUTE` supplies parameter values for that prepared statement.
+- `pg_prepared_statements` shows prepared statements **still active in the session visible to the running query**, not a cluster-wide inventory across all sessions.
+- `DEALLOCATE` releases the named prepared statement. Recreating `recent_orders` in the same session without deallocating first can raise a duplicate-name error.
 
-**Phân biệt hai cú pháp:** Trong Java, `connection.prepareStatement("... WHERE customer_id = ?")` nhận dấu hỏi JDBC `?`. Trong lệnh `PREPARE` SQL PostgreSQL ở trên, tham số xuất hiện dưới dạng `$1`, `$2`, `$3`. **Không tự thay dấu `?` của JDBC thành `$1` trong mã Java** chỉ vì đang dùng PostgreSQL; driver chịu trách nhiệm giao thức và cách biểu diễn tham số phía server.
+**Keep the two syntaxes separate:** in Java, `connection.prepareStatement("... WHERE customer_id = ?")` uses JDBC `?` markers. In the PostgreSQL SQL `PREPARE` statement above, parameters appear as `$1`, `$2`, `$3`. **Do not replace JDBC `?` with `$1` in Java code** just because you target PostgreSQL; the driver handles the wire protocol and server-side parameter representation.
 
-Driver pgJDBC có thể sử dụng các bước prepare/bind/execute của giao thức PostgreSQL và có cấu hình về lúc chuyển sang server-side prepare. Việc gọi `Connection.prepareStatement()` **một lần** không bắt buộc có ngay một named prepared statement như ví dụ SQL `PREPARE`; chi tiết tùy **phiên bản driver, ngưỡng prepare, loại câu SQL và connection**.
+The pgJDBC driver can use PostgreSQL's protocol-level prepare/bind/execute flow and has settings controlling when it switches to server-side prepares. Calling `Connection.prepareStatement()` **once** does not guarantee an immediate named prepared statement like SQL `PREPARE`; details depend on **driver version, prepare threshold, SQL kind, and connection config**.
 
-### Server prepared statement không đồng nghĩa plan cố định
+### Server Prepared Statement Does Not Mean a Fixed Plan
 
-PostgreSQL có thể chọn một **custom plan** dựa trên giá trị tham số hoặc một **generic plan** có thể tái sử dụng giữa nhiều lần thực thi. Việc chọn cách nào phụ thuộc chính sách lập kế hoạch và điều kiện thực tế của hệ thống. Câu `PREPARE` xác định câu lệnh và kiểu tham số, **không bảo đảm rằng optimizer sẽ không lập plan lại**.
+PostgreSQL may choose a **custom plan** for specific bind values or a reusable **generic plan** across executions. Which one is chosen depends on planning policies and runtime conditions. `PREPARE` fixes the statement and parameter types, **not that the optimizer will never re-plan**.
 
-Để quan sát kế hoạch thực thi cho một lần `EXECUTE` trong môi trường thử nghiệm:
+To inspect the execution plan for an `EXECUTE` call in a test environment:
 
 ```sql
 PREPARE recent_orders(bigint, varchar, integer) AS
@@ -346,54 +346,54 @@ EXECUTE recent_orders(57, 'PAID', 10);
 DEALLOCATE recent_orders;
 ```
 
-`EXPLAIN ANALYZE` **thực thi câu SELECT** để đo nên phải dùng dữ liệu/quyền phù hợp. Nó cho thấy kế hoạch và thống kê thực thi; **hai plan trông giống nhau không tự chứng minh cache hit**, và hai plan khác nhau có thể là optimizer lựa chọn hợp lý theo tham số. Các phiên bản PostgreSQL khác nhau cung cấp những trường thống kê về plan khác nhau; không phụ thuộc vào một cột hệ thống chưa xác nhận trên phiên bản triển khai.
+`EXPLAIN ANALYZE` **executes the `SELECT`** to measure it, so use appropriate data and permissions. It reveals the plan and execution stats; **two identical-looking plans do not prove a plan cache hit**, and two different plans may reflect smart parameter-based choices by the optimizer. Different PostgreSQL versions expose different plan statistics fields; avoid depending on unverified system columns.
 
-Với DBMS khác, cú pháp `PREPARE`/`EXECUTE`, thời gian sống của plan và công cụ quan sát sẽ khác. Không copy `pg_prepared_statements` sang SQL Server, Oracle hoặc MySQL rồi cho rằng đó là API chung của JDBC.
+On other DBMSs, `PREPARE`/`EXECUTE` syntax, plan lifetimes, and diagnostic views differ. Never copy `pg_prepared_statements` to SQL Server, Oracle, or MySQL assuming it is a portable JDBC feature.
 
-## 9. “Parameter sniffing” và trường hợp cache plan làm truy vấn chậm
+## 9. "Parameter Sniffing" and Cases Where Plan Caching Slows Queries Down
 
-Không phải **tái sử dụng một kế hoạch** lúc nào cũng tốt. Giả sử `sales_orders` có hai khách hàng:
+**Reusing a single plan** is not always beneficial. Suppose `sales_orders` has two customers:
 
-| Khách hàng | Hàng thỏa filter `status = 'PAID'` | Đặc điểm |
+| Customer | Rows matching `status = 'PAID'` | Characteristic |
 | --- | ---: | --- |
-| A | 5 | Truy vấn rất chọn lọc. |
-| B | 5.000.000 | Truy vấn có thể phải đọc nhiều dữ liệu. |
+| A | 5 | Highly selective query. |
+| B | 5,000,000 | Query may need to read huge volumes. |
 
-Một kế hoạch được tối ưu cho một tập tham số có thể không tối ưu cho tập khác. Các DBMS có cơ chế thống kê và lựa chọn kế hoạch khác nhau. Thuật ngữ **parameter sniffing** thường được dùng khi optimizer sử dụng giá trị tham số tại một thời điểm để lựa chọn kế hoạch, và kế hoạch được dùng lại có thể không phù hợp với các giá trị về sau.
+A plan optimized for one parameter set can be poor for another. DBMSs differ in statistics and plan-selection rules. The term **parameter sniffing** is commonly used when an optimizer inspects initial parameter values to compile a plan that later gets reused for very different values.
 
-Với PostgreSQL, nên nói chính xác hơn về **generic plan** so với **custom plan**; một generic plan đôi khi tốt cho hầu hết giá trị, đôi khi không phù hợp với phân bố dữ liệu lệch. Với DBMS khác, tên thuật ngữ và cách điều chỉnh có thể khác.
+In PostgreSQL, it is more accurate to speak of **generic plans** vs. **custom plans**; a generic plan can work well for typical values while struggling on skewed distributions. In other DBMSs, terminology and tuning knobs differ.
 
-Biểu hiện thường gặp khi khảo sát hiệu năng:
+Common symptoms during performance investigation:
 
-- Cùng một SQL nhưng độ trễ biến thiên rất mạnh theo bộ tham số.
-- Index scan, sequential scan, join strategy hoặc cardinality estimate khác nhau.
-- Sau cập nhật thống kê, thêm index hoặc biên dịch lại, kế hoạch và độ trễ thay đổi.
-- “Warm-up” làm câu SQL nhanh hơn nhưng không chứng minh nguyên nhân chỉ đến từ plan cache; data cache của DBMS/OS cũng có thể đã nóng.
+- Identical SQL shows huge latency variance across parameter sets.
+- Index scan, sequential scan, join strategy, or cardinality estimates differ.
+- After updating statistics, adding indexes, or recompiling, plans and latencies shift.
+- "Warm-up" speeds up SQL without proving the cause was plan caching; DBMS/OS data caches may also have warmed up.
 
-**Hướng xử lý:** xem query plan và thống kê thực tế theo **nhiều nhóm tham số đại diện**, xác nhận index và phân bố dữ liệu, rồi mới cân nhắc điều chỉnh query, thống kê hoặc chính sách plan theo DBMS mục tiêu. Đừng ép mọi query dùng một kế hoạch cố định hay bật một tùy chọn driver trên toàn hệ thống mà chưa đo.
+**How to handle it:** inspect plans and runtime stats across **multiple representative parameter groups**, verify indexes and data distribution, and only then tune queries, statistics, or DBMS plan policies. Never pin every query to a fixed plan or flip a global driver flag without measuring.
 
-## 10. Tái sử dụng statement không thay thế thiết kế truy vấn tốt
+## 10. Statement Reuse Does Not Replace Good Query Design
 
-Hai nhóm tối ưu khác nhau có thể cùng cần thiết:
+Two distinct optimization tracks may both be necessary:
 
-| Vấn đề thực tế | Tái sử dụng `PreparedStatement` có giúp? | Biện pháp hiệu quả hơn có thể là |
+| Real Problem | Does Reusing `PreparedStatement` Help? | Often More Effective Action |
 | --- | --- | --- |
-| Nhiều lần gọi câu SQL giống nhau trên một connection | Có thể giảm chi phí tạo/prepare ở client/driver. | Reuse theo phạm vi công việc, xem cache driver nếu cần. |
-| SQL thiếu index, phải quét hàng triệu bản ghi | Thường không giải quyết nguyên nhân chính. | Index phù hợp, thay filter, `EXPLAIN`, tránh `SELECT *`. |
-| Một request thực hiện N+1 queries | Không xóa N lần round-trip. | Thiết kế câu query theo tập, join, batch retrieval. |
-| Kết quả quá lớn, tạo `List` hàng triệu phần tử | Không giảm kích thước dữ liệu về. | Pagination, streaming/fetch size phù hợp, giới hạn cột. |
-| INSERT/UPDATE nhiều hàng | Reuse giúp bind nhiều lần nhưng vẫn có nhiều lệnh. | `addBatch()`/`executeBatch()` nếu driver hỗ trợ, transaction rõ ràng. |
-| Pool thiếu kết nối, nhiều request chờ mượn | Không trực tiếp khắc phục. | Rút ngắn thời gian giữ connection, tối ưu query, cân đối pool và DBMS. |
-| Plan được reuse nhưng không phù hợp một nhóm tham số | Có thể còn làm chậm nếu engine giữ plan kém phù hợp. | Xem plan theo phân bố tham số, thống kê và tùy chọn DBMS. |
-| Phân tích SQL/plan tốn đáng kể ở truy vấn rất ngắn | Có thể có lợi gián tiếp qua server prepare/plan cache. | Kiểm chứng driver/server behavior và đo CPU/planning time. |
+| Many calls to identical SQL on one connection | Can cut client/driver allocation/prepare cost. | Scope reuse to unit of work; review driver cache if needed. |
+| SQL lacks index, scans millions of rows | Usually does not fix the main cause. | Add right index, refine filters, `EXPLAIN`, avoid `SELECT *`. |
+| Single request executes N+1 queries | Does not remove N round-trips. | Redesign as set-based query, join, or batch fetch. |
+| Huge result builds million-element `List` | Does not shrink returned payload. | Paginate, use streaming/suitable fetch size, limit columns. |
+| Multi-row `INSERT`/`UPDATE` | Reuse eases repeated binding, yet still sends many commands. | `addBatch()`/`executeBatch()` if driver helps, clear transactions. |
+| Pool starved, many requests waiting to borrow | Does not address directly. | Shorten connection hold time, optimize queries, balance pool/DBMS. |
+| Reused plan fits one parameter group poorly | Can actually slow down if engine keeps an ill-fitting plan. | Inspect plans across parameter distribution, stats, DBMS options. |
+| SQL parsing/planning costly for tiny queries | Can help indirectly via server prepare / plan cache. | Verify driver/server behavior and measure CPU/planning time. |
 
-Với `PreparedStatement`, **đừng nhầm reuse SELECT với batching**. `addBatch()` thường dành cho các lệnh DML, và không nên suy rằng ghép nhiều `executeQuery()` vào một batch là cách JDBC chuẩn để nhận nhiều `ResultSet` tương ứng. Muốn đọc nhiều khách hàng một lượt, hãy cân nhắc query theo tập hoặc truy vấn trả kết quả gộp khi schema/DBMS cho phép.
+With `PreparedStatement`, **never confuse `SELECT` reuse with batching**. `addBatch()` is intended for DML statements, and you should not assume bundling multiple `executeQuery()` calls into a batch is standard JDBC for collecting multiple `ResultSet`s. To load many customers at once, use set-based queries or grouped reads when schema/DBMS allow.
 
-## 11. Thí nghiệm Java: tạo statement mỗi lần so với dùng lại một object
+## 11. Java Experiment: Creating a Statement Every Time vs. Reusing One Object
 
-Để phân biệt chi phí tạo statement ở tầng Java/driver, hãy giữ tương đối giống nhau những yếu tố khác: **cùng SQL, cùng connection vật lý, cùng dãy giá trị tham số, cùng cách đọc hết kết quả**, chỉ đổi cách cấp phát và đóng `PreparedStatement`.
+To isolate Java/driver statement creation cost, keep everything else equal: **same SQL, same physical connection, same parameter sequence, same full `ResultSet` consumption**, varying only whether `PreparedStatement` is allocated and closed per call.
 
-Đây là một mẫu Java 17+ phục vụ kiểm tra trong môi trường thử nghiệm:
+Java 17+ test-environment sample:
 
 ```java
 import java.sql.Connection;
@@ -453,13 +453,13 @@ public final class StatementReuseExperiment {
 }
 ```
 
-Để chạy một vòng đo, caller tạo `long[] ids` và mượn một connection:
+To execute one trial, the caller creates `long[] ids` and borrows a connection:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     long[] ids = {42L, 57L, 99L, 42L, 57L, 99L};
 
-    // Chạy warm-up riêng trước khi lấy số đo chính thức.
+    // Run dedicated warm-up before taking official measurements.
     StatementReuseExperiment.reuseOneStatement(connection, ids);
     StatementReuseExperiment.newStatementForEveryCall(connection, ids);
 
@@ -474,7 +474,7 @@ try (Connection connection = dataSource.getConnection()) {
     long createNanos = System.nanoTime() - t1;
 
     if (reused != created) {
-        throw new IllegalStateException("Hai cách trả kết quả không khớp");
+        throw new IllegalStateException("Both approaches returned mismatched results");
     }
     System.out.printf(
         "reuse=%d ns, create-each-time=%d ns%n",
@@ -482,82 +482,82 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-**Không coi một lượt đo như trên là benchmark đáng tin cậy.** Thứ tự đo có thể tạo lợi thế cho đường chạy sau vì JIT, cache dữ liệu, connection warm-up, prepared statement cache và hiệu ứng mạng. Dãy sáu ID còn quá nhỏ để kết luận hiệu năng production. Khi kiểm thử nghiêm túc, hãy:
+**Do not treat a single measurement like this as a reliable benchmark.** Run order can favor whichever runs second due to JIT, data caches, connection warm-up, prepared statement caches, and network effects. Six IDs are also far too few for production conclusions. For serious testing:
 
-1. Sử dụng dataset và phân bố tham số đại diện, ở môi trường không có workload lạ.
-2. Giữ nguyên SQL, transaction, connection, isolation và cách tiêu thụ `ResultSet`.
-3. Warm-up đủ lâu, chạy nhiều vòng; **đảo thứ tự** hai phương án giữa các vòng.
-4. Đo trung vị và tail latency; quan sát cả CPU, network, DB planning/execution time.
-5. Chạy thêm một cấu hình có **statement cache của driver tắt/bật nếu được hỗ trợ**, rồi so sánh. Đừng đồng nhất mọi khác biệt với server plan cache.
-6. Xác nhận checksum hoặc dữ liệu trả về giống nhau để tránh tối ưu “nhanh” nhờ vô tình không đọc hết kết quả.
+1. Use representative datasets and parameter distributions in an isolated environment.
+2. Keep SQL, transaction, connection, isolation, and `ResultSet` consumption identical.
+3. Warm up thoroughly, run many rounds, and **alternate order** between rounds.
+4. Measure median and tail latencies; monitor CPU, network, and DB planning/execution time.
+5. Also benchmark with **driver statement cache toggled on/off if supported**, and compare. Never equate every difference with server plan caching.
+6. Verify identical checksums or outputs so you never mistake accidentally skipping results for an optimization.
 
-Ví dụ đơn giản ở trên đo **độ trễ toàn chuỗi thao tác phía client**, gồm cả các câu SQL và round-trip. Nó **không tách riêng** thời gian DBMS lập plan. Để đánh giá plan cache, cần thêm quan sát phía database (mục 12).
+The simple snippet above measures **client-side end-to-end operation latency**, including SQL and round-trips. It **does not isolate** DBMS planning time. Evaluating plan caching requires database-side visibility (section 12).
 
-## 12. Đo thế nào để biết điều gì thực sự được tái sử dụng?
+## 12. How to Measure What Is Actually Being Reused
 
-Một quy trình đo hiệu năng thực dụng nên kết hợp ít nhất ba góc nhìn:
+A practical performance workflow combines at least three vantage points:
 
-| Góc nhìn | Điều cần ghi nhận | Không thể kết luận chỉ từ số liệu đó |
+| Vantage Point | What to Record | What Cannot Be Concluded Alone |
 | --- | --- | --- |
-| **Ứng dụng Java** | Số lần `prepareStatement()`, `executeQuery()`, thời gian mượn pool, độ trễ đầu-cuối, số hàng đọc. | DBMS chắc chắn đã reuse một execution plan. |
-| **JDBC driver/pool** | Bật/tắt statement cache nếu hỗ trợ, số lần chuẩn bị ở server, cache hit/miss hoặc log protocol nếu có. | Một cache hit client nhất định là cache hit plan của DBMS. |
-| **DBMS** | Plan/parse metrics, kế hoạch `EXPLAIN`, số lần thực thi, planning time, số liệu theo câu SQL và session. | Giảm planning time là nguyên nhân duy nhất giảm độ trễ toàn request. |
+| **Java application** | Counts of `prepareStatement()`, `executeQuery()`, pool borrow time, end-to-end latency, rows read. | That the DBMS definitely reused an execution plan. |
+| **JDBC driver/pool** | Statement cache enabled/disabled if supported, server prepare counts, cache hits/misses, or protocol logs. | That a client cache hit guarantees a DBMS plan cache hit. |
+| **DBMS** | Plan/parse metrics, `EXPLAIN` plans, execution counts, planning time, per-SQL/session stats. | That lower planning time is the sole cause of lower request latency. |
 
-Với PostgreSQL có thể dùng:
+In PostgreSQL you can use:
 
-- `EXPLAIN (ANALYZE, BUFFERS)` trên truy vấn đại diện, quan sát loại scan, estimated/actual rows, buffer usage và thời gian thực thi.
-- `EXPLAIN ... EXECUTE prepared_name(...)` khi đang kiểm tra một SQL prepared statement trong **cùng session**.
-- `pg_prepared_statements` để xem các statement còn tồn tại ở session kiểm tra. Nó không phải bảng tổng hợp plan của mọi connection.
-- Các extension thống kê như `pg_stat_statements` **nếu đã được cài và cấu hình phù hợp**, để theo dõi workload theo hình dạng SQL; khả năng thống kê thời gian planning phụ thuộc phiên bản và cấu hình.
+- `EXPLAIN (ANALYZE, BUFFERS)` on representative queries, checking scan type, estimated/actual rows, buffer usage, and execution time.
+- `EXPLAIN ... EXECUTE prepared_name(...)` when testing a SQL prepared statement in the **same session**.
+- `pg_prepared_statements` to list active statements in the test session. It is not a cluster-wide plan summary across all connections.
+- Statistics extensions like `pg_stat_statements` **when installed and properly configured**, to track workload by SQL shape; planning-time tracking depends on version and settings.
 
-Với DBMS khác, tìm các thống kê về parse count, plan compilation, execution count, buffer reads, recompile/invalidation và query latency của chính engine đó. Không khẳng định cùng một metric có tên hoặc cách tính giống nhau ở mọi nhà cung cấp.
+On other DBMSs, inspect vendor-specific stats for parse count, plan compilation, execution count, buffer reads, recompiles/invalidations, and query latency. Never assume metrics share identical names or semantics across vendors.
 
-### Cần phân biệt cache dữ liệu và cache kế hoạch
+### Distinguish Data Caching from Plan Caching
 
-Độ trễ thường giảm sau lần đầu vì **data pages đã vào buffer pool**, OS page cache đã nóng, JIT đã warm-up hoặc connection đã tồn tại. Đây không nhất thiết là bằng chứng plan cache hoạt động. Khi so sánh “lần 1 chậm, lần 2 nhanh”, hãy xem:
+Latency often drops after the first call because **data pages entered the buffer pool**, OS page cache warmed, JIT compiled hot paths, or a connection already existed. That does not prove plan caching kicked in. When comparing "slow 1st run, fast 2nd run", check:
 
-- Lần đầu có tạo connection vật lý mới hay không?
-- Số buffer read từ đĩa đã giảm ở các lần sau không?
-- Server có thực sự lập lại kế hoạch hay dùng generic/custom plan?
-- SQL text, tham số, thống kê và trạng thái transaction có giống nhau không?
-- Có đồng thời thay đổi số hàng trả về, lock contention hoặc tải DBMS không?
+- Did the first call open a new physical connection?
+- Did disk buffer reads drop on subsequent runs?
+- Did the server actually re-plan or switch between generic/custom plans?
+- Were SQL text, parameters, statistics, and transaction states identical?
+- Did returned row counts, lock contention, or background DBMS load change?
 
-Một phép đo chỉ có ích khi xác định rõ **giả thuyết**, phương pháp đo và các yếu tố gây nhiễu.
+A measurement is useful only when **hypothesis**, methodology, and confounding variables are clear.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Nhầm lẫn | Hệ quả | Cách xử lý |
+| Misconception | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `prepareStatement()` là DBMS chắc chắn lưu một plan mãi mãi. | Suy đoán sai nguồn chi phí, cấu hình cache không có tác dụng như kỳ vọng. | Kiểm chứng driver/server prepare và plan metrics riêng. |
-| Chuyển `PreparedStatement` thành `static` để dùng mọi request. | Chia sẻ trạng thái binding và connection không an toàn. | Tái sử dụng trong phạm vi một connection/work unit; dùng pool hợp lý. |
-| Giữ `ResultSet` mở trong lúc `executeQuery()` lại cùng statement. | ResultSet trước có thể bị đóng/vô hiệu hóa, sai vòng đời. | Đọc hết và đóng ResultSet trước lần execute sau. |
-| Không gán lại đủ tham số khi reuse. | Giá trị của lần trước có thể bị dùng nhầm. | Bind tất cả vị trí, xử lý SQL `NULL` tường minh. |
-| Cho rằng connection pool tự có statement cache. | Điều chỉnh sai chỗ, tốn bộ nhớ hoặc bỏ qua tính năng driver. | Xem tài liệu đúng pool/driver và thông số kiểm chứng. |
-| Tạo query bằng cách nối literal thay vì placeholder. | Rủi ro SQL injection và thay đổi hình dạng SQL liên tục. | Dùng `PreparedStatement` và bind giá trị với kiểu ổn định. |
-| Tối ưu prepare trước khi nhìn `EXPLAIN`. | Bỏ sót nguyên nhân quét nhiều dữ liệu hoặc thiếu index. | Đo phần tốn thời gian nhất và tối ưu query trước. |
-| Chỉ đo lần chạy thứ hai và gọi là “plan cache hit”. | Nhầm với data cache/JIT/connection warm-up. | Đo đa vòng, phân tách planning/execution/fetch. |
-| Tắt/bật server prepare trên toàn ứng dụng không đo. | Có thể cải thiện query này nhưng làm xấu query khác. | Test nhiều loại SQL và phân bố tham số; so sánh trước/sau. |
-| Ép reuse một generic plan cho dữ liệu lệch. | Plan có thể kém cho nhóm tham số khác. | Xem custom/generic plan và thống kê thực tế. |
-| Dùng nhiều lần SELECT trong vòng lặp N+1 và cho rằng đã tối ưu. | N round-trip vẫn tồn tại. | Thiết kế query theo tập hoặc cách đọc phù hợp. |
-| Quên đóng `PreparedStatement` vì muốn cache lâu hơn. | Rò rỉ tài nguyên statement/result set, giữ connection. | Đóng đúng hạn; để driver/pool quản lý cache. |
-| Tin mọi cached plan có thể sống qua reconnect/failover. | Lỗi statement không tồn tại hoặc kế hoạch bị reset. | Hiểu phạm vi session, xử lý reconnect và invalidation. |
+| Calling `prepareStatement()` guarantees DBMS caches one plan forever. | Misidentifies cost sources; cache tuning falls short. | Verify driver/server prepare and plan metrics separately. |
+| Making `PreparedStatement` `static` across all requests. | Unsafe sharing of binding state and connections. | Scope reuse to one connection/unit of work; rely on pooling properly. |
+| Leaving a `ResultSet` open while calling `executeQuery()` again on the same statement. | Previous `ResultSet` may close/invalidate; broken lifecycle. | Finish reading and close `ResultSet` before next execution. |
+| Failing to rebind all parameters on reuse. | Stale values from prior execution leak into next query. | Bind every position, handle SQL `NULL` explicitly. |
+| Assuming the connection pool automatically caches statements. | Tunes the wrong layer, wastes memory, or misses driver features. | Check exact pool/driver docs and verify metrics. |
+| Building SQL by concatenating literals instead of placeholders. | SQL injection risk and ever-changing SQL text shapes. | Use `PreparedStatement` and bind values with consistent types. |
+| Optimizing prepare before reading `EXPLAIN`. | Misses full table scans or missing indexes. | Measure the biggest bottleneck and optimize queries first. |
+| Measuring only the second run and calling it a "plan cache hit". | Confuses data cache/JIT/connection warm-up with plan reuse. | Measure across multiple rounds, separating planning/execution/fetch. |
+| Globally toggling server prepare without measuring. | May speed up one query while hurting others. | Test diverse SQL and parameter distributions before/after. |
+| Forcing reuse of one generic plan for skewed data. | Plan can perform poorly for other parameter groups. | Inspect custom/generic plans and real statistics. |
+| Running N+1 `SELECT`s in a loop and assuming reuse makes it optimal. | N round-trips still remain. | Redesign as set-based or grouped queries. |
+| Leaving `PreparedStatement` unclosed to "keep it cached longer". | Leaks statement/result-set handles and pins connections. | Close promptly; let driver/pool manage internal caching. |
+| Believing cached plans survive reconnect/failover. | Missing-statement errors or reset plans. | Understand session scope; handle reconnects and invalidation. |
 
-## 14. Checklist trước khi bật tối ưu statement/plan cache
+## 14. Checklist Before Tuning Statement/Plan Caching
 
-1. **Xác định mục tiêu.** Muốn giảm CPU parse/plan, giảm độ trễ round-trip, tăng throughput hay giảm thời gian đọc dữ liệu?
-2. **Đo đường cơ sở.** P50/P95/P99 latency, thời gian chờ pool, thời gian execute/fetch, số hàng trả về và query plan.
-3. **Kiểm tra SQL.** Dùng tham số hóa, kiểu tham số ổn định, index phù hợp; không tối ưu cache khi query đang quét bảng ngoài ý muốn.
-4. **Xác định phạm vi reuse.** Có nhiều lần chạy trên cùng connection không? Hay mỗi request thực hiện một SQL và trả connection ngay?
-5. **Kiểm tra driver.** Có statement cache, server prepare, ngưỡng kích hoạt hoặc yêu cầu đặc biệt về transaction/session không?
-6. **Kiểm tra pool/proxy DB.** Physical connection có được tái sử dụng không? Có transaction pooling/proxy làm thay đổi hợp đồng session và server prepare không?
-7. **Xem cơ chế DBMS.** Plan cache nằm ở đâu, khi nào bị evict/replan, có generic/custom plan hay hành vi tương tự?
-8. **Thử nhiều tham số.** Có tập giá trị rất chọn lọc và ít chọn lọc không? Một kế hoạch chung có làm chậm một nhóm?
-9. **Thử tải thật.** Chạy warm-up và nhiều vòng, đảo thứ tự thí nghiệm, quan sát CPU, memory, connection và plan metrics.
-10. **Kiểm tra vòng đời và an toàn.** Không chia sẻ statement qua thread, đóng ResultSet/statement, không giữ handle sau khi trả connection về pool.
-11. **Theo dõi sau triển khai.** Giám sát plan regression, cache churn, lỗi sau reconnect, thay đổi thống kê và nâng cấp driver/DBMS.
+1. **Define the goal.** Are you reducing parse/plan CPU, cutting round-trip latency, boosting throughput, or speeding up row reads?
+2. **Establish a baseline.** Capture p50/p95/p99 latency, pool wait, execute/fetch durations, row counts, and query plans.
+3. **Audit SQL first.** Parameterized SQL, consistent bind types, right indexes; never tune caching for a query doing unintended table scans.
+4. **Check reuse scope.** Do multiple executions share one connection, or does each request run one SQL and return its connection immediately?
+5. **Check the driver.** Does it offer statement caching, server prepare, activation thresholds, or special transaction/session rules?
+6. **Check the pool/DB proxy.** Are physical connections reused? Does transaction pooling/proxying affect session state and server prepares?
+7. **Inspect DBMS behavior.** Where does the plan cache live, when are plans evicted/replanned, and are generic/custom plans involved?
+8. **Test multiple parameter profiles.** Are there highly selective and low-selectivity inputs? Does one shared plan hurt one group?
+9. **Test under realistic load.** Warm up, run multiple rounds, alternate order, and monitor CPU, memory, connections, and plan metrics.
+10. **Verify lifecycle and thread safety.** Never share statements across threads, close `ResultSet`/statement, never keep handles past connection return.
+11. **Monitor post-deploy.** Watch for plan regressions, cache churn, post-reconnect errors, statistics shifts, and driver/DBMS upgrades.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Tái sử dụng câu lệnh** nghĩa là có thể dùng lại cùng `PreparedStatement` để bind và thực thi nhiều bộ tham số trong phạm vi một `Connection`, hoặc để driver quản lý cache khi ta đóng/tạo lại statement. **Lưu kế hoạch thực thi** là chuyện khác: DBMS có thể chuẩn bị, tái sử dụng, thay đổi hoặc loại plan theo session, tham số, thống kê và chính sách optimizer. Không có quan hệ một-một bắt buộc giữa một đối tượng Java và một plan phía server.
+**Statement reuse** means reusing the same `PreparedStatement` to bind and run multiple parameter sets within a `Connection` scope, or letting the driver cache internals across close/create calls. **Execution plan caching** is separate: the DBMS may prepare, reuse, switch, or evict plans according to session state, parameters, statistics, and optimizer policy. There is no mandatory one-to-one mapping between a Java object and a server-side plan.
 
-Trong ứng dụng **JDBC**, hãy ưu tiên SQL tham số hóa, vòng đời tài nguyên đúng, transaction rõ ràng và kế hoạch truy vấn phù hợp. Chỉ triển khai hoặc điều chỉnh statement/plan caching sau khi đã phân biệt được **chi phí tạo statement**, **chi phí lập kế hoạch**, **chi phí thực thi** và **chi phí đọc ResultSet** trên đúng driver, pool và DBMS đang sử dụng. Một tối ưu đo được, có thể lặp lại và giữ đúng dữ liệu quan trọng hơn giả định rằng “prepare một lần là plan được cache mãi mãi”.
+In **JDBC** applications, prioritize parameterized SQL, clean resource lifecycles, clear transactions, and sound query plans. Only introduce or tune statement/plan caching after separating **statement creation cost**, **planning cost**, **execution cost**, and **`ResultSet` reading cost** on your exact driver, pool, and DBMS. A repeatable, verified optimization that preserves correctness always beats assuming "prepare once caches the plan forever".

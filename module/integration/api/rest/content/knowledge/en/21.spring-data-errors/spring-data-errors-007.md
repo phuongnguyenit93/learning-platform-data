@@ -1,88 +1,88 @@
-# `@ExceptionHandler` và `@RestControllerAdvice`
+# `@ExceptionHandler` and `@RestControllerAdvice`
 
-> **Module:** `INTEGRATION_API_REST` — chương **Dữ liệu và lỗi Spring**. Bài học xây dựng hợp đồng lỗi cho REST API bằng **Spring MVC, Java 17+, `@ExceptionHandler`, `@RestControllerAdvice`, `ResponseEntityExceptionHandler` và `ProblemDetail`**. Người học phân biệt lỗi từ HTTP, validation, nghiệp vụ, truy cập dữ liệu và bảo mật; viết API có mã trạng thái, dữ liệu lỗi ổn định, kiểm thử MockMvc và tài liệu OpenAPI rõ ràng.
+> **Module:** `INTEGRATION_API_REST` — **Spring Data and Errors** chapter. This lesson builds an error contract for REST APIs using **Spring MVC, Java 17+, `@ExceptionHandler`, `@RestControllerAdvice`, `ResponseEntityExceptionHandler`, and `ProblemDetail`**. Learners distinguish errors from HTTP, validation, business logic, data access, and security; write APIs with stable status codes, error payloads, MockMvc tests, and clear OpenAPI documentation.
 
-## 1. Khi REST API trả lỗi thiếu nhất quán
+## 1. When a REST API Returns Inconsistent Errors
 
-Ví dụ `GET /v1/orders/ord_missing` không tìm thấy đơn, `POST /v1/orders` với `{"quantity":0}` sai validation, còn `POST /v1/orders/ord_916/cancellations` muốn hủy đơn đã giao. Nếu tất cả đều thành `500 Internal Server Error` hoặc `200 {"success":false}`, client không biết nên **sửa input**, **đọc lại trạng thái**, hay **báo sự cố hạ tầng**.
+For example, `GET /v1/orders/ord_missing` cannot find an order, `POST /v1/orders` with `{"quantity":0}` fails validation, and `POST /v1/orders/ord_916/cancellations` tries to cancel a delivered order. If all of these become `500 Internal Server Error` or `200 {"success":false}`, clients cannot tell whether to **fix input**, **re-read state**, or **report an infrastructure outage**.
 
-Một hợp đồng tốt cần đồng thời:
+A solid contract simultaneously ensures:
 
-1. **Status HTTP phản ánh nguyên nhân** — 400, 404, 409… thay vì 500 cho mọi thứ.
-2. **Body lỗi ổn định, máy đọc được**, ví dụ `application/problem+json` với `type` và `code`.
-3. **Không tiết lộ dữ liệu nhạy cảm** — không trả stack trace, SQL, token hoặc bản ghi của tenant khác.
-4. **Tách nơi phát hiện lỗi và nơi chuyển lỗi** — service nêu ý nghĩa nghiệp vụ; HTTP boundary ánh xạ sang response.
+1. **HTTP statuses reflect root causes** — 400, 404, 409… instead of 500 for everything.
+2. **Stable, machine-readable error bodies**, e.g., `application/problem+json` with `type` and `code`.
+3. **No sensitive data leaks** — never return stack traces, SQL, tokens, or another tenant's records.
+4. **Separation between where errors are detected and where they are translated** — services express business meaning; the HTTP boundary maps them to responses.
 
-**Mục tiêu:** triển khai handler cục bộ/toàn cục, `ProblemDetail`, bảo mật, xử lý lỗi JPA và kiểm thử hợp đồng.
+**Objective:** implement local/global handlers, `ProblemDetail`, security, JPA error handling, and contract testing.
 
-## 2. `@ExceptionHandler` và `@RestControllerAdvice` giải quyết gì?
+## 2. What Do `@ExceptionHandler` and `@RestControllerAdvice` Solve?
 
-`@ExceptionHandler` xử lý một hoặc nhiều exception tại **controller cụ thể** hoặc **advice toàn cục**. `@RestControllerAdvice` kết hợp `@ControllerAdvice` và hành vi `@ResponseBody`, cho phép handler trả JSON/`ProblemDetail` không cần chú thích `@ResponseBody` riêng. Ví dụ đầy đủ ở mục 6; tránh sao chép một handler vào từng controller.
+`@ExceptionHandler` handles one or more exceptions on a **specific controller** or a **global advice**. `@RestControllerAdvice` combines `@ControllerAdvice` and `@ResponseBody` behavior, allowing handlers to return JSON/`ProblemDetail` without adding `@ResponseBody` per method. See Section 6 for a complete example; avoid copying the same handler into every controller.
 
-| Cách xử lý | Phạm vi | Thường dùng khi |
+| Approach | Scope | Typically Used When |
 |---|---|---|
-| `@ExceptionHandler` trong controller | Controller đó | Exception đặc thù chỉ có nghĩa tại endpoint này |
-| `@RestControllerAdvice` | Nhiều controller, có thể giới hạn phạm vi | Chuẩn hóa lỗi domain, validation, input và kỹ thuật |
-| `ResponseEntityExceptionHandler` | Lớp cơ sở cho advice MVC | Tùy biến xử lý những exception Spring MVC đã hỗ trợ |
-| Spring Security entry point / access denied handler | Security filter chain | Lỗi authentication/authorization xảy ra **trước MVC** |
-| Spring Boot error dispatch (`/error`) | Đường xử lý lỗi còn lại tùy cấu hình | Fallback không được MVC exception resolver xử lý |
+| `@ExceptionHandler` inside a controller | That controller only | A specialized exception meaningful only on that endpoint |
+| `@RestControllerAdvice` | Multiple controllers, optionally scoped | Standardizing domain, validation, input, and technical errors |
+| `ResponseEntityExceptionHandler` | Base class for MVC advice | Customizing handling for exceptions Spring MVC already supports |
+| Spring Security entry point / access denied handler | Security filter chain | Authentication/authorization errors occurring **before MVC** |
+| Spring Boot error dispatch (`/error`) | Remaining error path depending on config | Fallback not handled by MVC exception resolvers |
 
-Không ép mọi nguồn lỗi vào một `@RestControllerAdvice`. **Lỗi xác thực trước controller** hoặc một số lỗi ở servlet filter thường không đi theo đường exception handling của MVC.
+Do not force every error source into a single `@RestControllerAdvice`. **Pre-controller authentication failures** and certain servlet filter errors generally do not go through MVC exception handling.
 
-### 2.1. Luồng xử lý exception
+### 2.1. Exception Handling Flow
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> S{"Security filter chain"}
     S -- "401/403" --> SE["AuthenticationEntryPoint / AccessDeniedHandler"]
-    S -- "Được qua" --> M["DispatcherServlet, handler mapping, MVC"]
+    S -- "Allowed" --> M["DispatcherServlet, handler mapping, MVC"]
     M --> C["Controller -> Service -> Repository"]
     C --> X{"Exception?"}
-    X -- "Không" --> OK["2xx response"]
-    X -- "Có" --> R["HandlerExceptionResolver chain"]
-    R --> H{"@ExceptionHandler phù hợp?"}
-    H -- "Có" --> PD["Status + ProblemDetail"]
-    H -- "Không" --> F["Resolver mặc định hoặc fallback /error"]
+    X -- "No" --> OK["2xx response"]
+    X -- "Yes" --> R["HandlerExceptionResolver chain"]
+    R --> H{"Matching @ExceptionHandler?"}
+    H -- "Yes" --> PD["Status + ProblemDetail"]
+    H -- "No" --> F["Default resolver or /error fallback"]
 ~~~
 
-Trong Spring MVC, các exception resolver liên quan gồm `ExceptionHandlerExceptionResolver` (hỗ trợ `@ExceptionHandler`), `ResponseStatusExceptionResolver` (ví dụ `@ResponseStatus`, `ResponseStatusException`) và `DefaultHandlerExceptionResolver` (nhiều lỗi MVC chuẩn). Cấu hình ứng dụng có thể bổ sung/tùy chỉnh resolver. **Không khẳng định mọi exception đều đi qua một phương thức duy nhất.**
+In Spring MVC, relevant exception resolvers include `ExceptionHandlerExceptionResolver` (supporting `@ExceptionHandler`), `ResponseStatusExceptionResolver` (e.g., `@ResponseStatus`, `ResponseStatusException`), and `DefaultHandlerExceptionResolver` (many standard MVC errors). Application configuration may add or customize resolvers. **Never claim every exception passes through one single method.**
 
-### 2.2. Local handler, global advice và thứ tự ưu tiên
+### 2.2. Local Handlers, Global Advice, and Precedence
 
-Trong các handler MVC phù hợp, `@ExceptionHandler` **cục bộ trên controller** thường được ưu tiên trước global advice. Khi có nhiều `@ControllerAdvice`, `@Order`/`Ordered` ảnh hưởng mức ưu tiên; exception type cụ thể và cause chain cũng tham gia chọn handler.
+Among matching MVC handlers, a **controller-local `@ExceptionHandler`** normally takes precedence over global advice. With multiple `@ControllerAdvice` beans, `@Order`/`Ordered` influences precedence; specific exception types and cause chains also participate in handler selection.
 
-Thiết kế tránh tranh chấp:
+Design to avoid conflicts:
 
-- Chỉ có **một nơi** chịu trách nhiệm cho mỗi nhóm lỗi framework (validation, JSON parsing, media type) trong phạm vi phù hợp.
-- Dùng một global advice chung cho lỗi domain phổ biến; local handler chỉ dùng khi khác biệt có lý do nghiệp vụ.
-- Tránh nhiều advice có catch-all `Exception.class` ở ưu tiên cao, vì nó dễ che handler chuyên biệt ở advice khác.
-- Không dựa vào tên phương thức Java để quyết định handler; **loại exception và phạm vi** mới là điều quan trọng.
+- Have **one single place** responsible for each framework error group (validation, JSON parsing, media type) within a given scope.
+- Use one shared global advice for common domain errors; use local handlers only when a difference has a business reason.
+- Avoid multiple advices defining high-priority catch-all `Exception.class` handlers, which can shadow specialized handlers in other advices.
+- Never rely on Java method names to choose a handler; **exception type and scope** are what matter.
 
-`@RestControllerAdvice(basePackages = "com.example.orders.api")` có thể giới hạn controller được áp dụng. Các bộ lọc như `assignableTypes` và `annotations` cũng khả dụng; cần thử trên cấu trúc package thực. Đừng đặt advice quá rộng rồi vô tình đổi hợp đồng lỗi của các endpoint quản trị/actuator hoặc controller phục vụ HTML.
+`@RestControllerAdvice(basePackages = "com.example.orders.api")` can restrict which controllers it applies to. Filters like `assignableTypes` and `annotations` are also available; test against your actual package layout. Avoid overly broad advice that accidentally alters the error contract of admin/actuator endpoints or HTML-serving controllers.
 
-## 3. Chọn mã HTTP trước khi viết exception handler
+## 3. Pick HTTP Statuses Before Writing Exception Handlers
 
-Exception là công cụ chuyển điều khiển trong Java; **mã HTTP phải dựa vào ý nghĩa của thất bại**.
+Exceptions are a Java control-flow mechanism; **HTTP statuses must be driven by the meaning of the failure**.
 
-| Điều kiện | Status thường phù hợp | Gợi ý xử lý phía client |
+| Condition | Typically Suitable Status | Client Handling Hint |
 |---|---|---|
-| JSON malformed, thiếu body hoặc query/path không parse được | **400 Bad Request** | Sửa request |
-| DTO vi phạm Bean Validation (ví dụ `quantity=0`) | **400** (hoặc 422 theo contract) | Hiển thị lỗi field |
-| Đã xác thực nhưng tài nguyên ngoài quyền | **403** hoặc **404** theo chính sách che tồn tại | Không suy đoán resource khác |
-| Không có token hợp lệ | **401 Unauthorized** | Xác thực lại theo flow phù hợp |
-| Không tìm thấy resource được phép biết | **404 Not Found** | Ngừng dùng ID hoặc kiểm tra URI |
-| Trạng thái nghiệp vụ không cho hành động | **409 Conflict** | GET lại resource hoặc đổi thao tác |
-| `If-Match` được gửi nhưng không khớp | **412 Precondition Failed** | Tải bản mới và giải quyết xung đột |
-| Endpoint bắt buộc điều kiện nhưng request thiếu | **428 Precondition Required** | Gửi strong ETag/If-Match theo contract |
-| Request hợp cú pháp nhưng vi phạm quy tắc nội dung được định nghĩa | **422 Unprocessable Content** nếu contract chọn | Sửa dữ liệu |
-| Vượt rate/quota | **429 Too Many Requests** | Backoff, xem `Retry-After` |
-| Lỗi DB/network/bug không dự đoán được | **500/503** tùy loại | Không retry vô hạn; quan sát server |
+| Malformed JSON, missing body, or unparseable query/path | **400 Bad Request** | Fix request |
+| DTO violates Bean Validation (e.g., `quantity=0`) | **400** (or 422 per contract) | Display field errors |
+| Authenticated, but resource is outside permissions | **403**, or **404** per existence-hiding policy | Do not probe other resources |
+| No valid token | **401 Unauthorized** | Re-authenticate per appropriate flow |
+| Visible resource not found | **404 Not Found** | Stop using ID or check URI |
+| Business state disallows action | **409 Conflict** | Re-GET resource or change action |
+| `If-Match` sent but mismatched | **412 Precondition Failed** | Fetch latest version and resolve conflict |
+| Endpoint mandates precondition but request omits it | **428 Precondition Required** | Send strong ETag/If-Match per contract |
+| Syntactically valid request violating a defined content rule | **422 Unprocessable Content** if chosen by contract | Fix data |
+| Exceeded rate/quota | **429 Too Many Requests** | Back off, inspect `Retry-After` |
+| Unexpected DB/network error or bug | **500/503** depending on type | Do not retry indefinitely; inspect server |
 
-Không mặc định mọi `DataIntegrityViolationException` là 409: unique constraint nghiệp vụ có thể là conflict, lỗi FK/schema do bug có thể là 5xx. Service cần phân loại theo constraint và domain.
+Do not default every `DataIntegrityViolationException` to 409: business unique constraints may be conflicts, whereas FK/schema bugs can be 5xx. Services must classify by constraint and domain.
 
-### 3.1. Lỗi là một phần của API contract
+### 3.1. Errors Are Part of the API Contract
 
-REST API công bố tài nguyên, URI, phương thức và status thành công, nhưng cũng phải công bố **những thất bại client có thể dự đoán**. Ví dụ:
+A REST API publishes resources, URIs, methods, and success statuses, and must also publish **predictable client failures**. For example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -98,24 +98,24 @@ Cache-Control: no-store
 }
 ~~~
 
-`code` là **extension member** do ứng dụng định nghĩa; Spring không tự cấp một bộ mã nghiệp vụ chuẩn. Client nên dựa vào HTTP status, `type` và/hoặc `code` ổn định, **không so sánh nguyên văn `detail`** vì detail có thể đổi ngôn ngữ hoặc cách diễn đạt.
+`code` is an application-defined **extension member**; Spring does not automatically supply a standard business code set. Clients should rely on HTTP status, `type`, and/or a stable `code`, **never matching `detail` verbatim** because `detail` wording or language may change.
 
-## 4. Dùng `ProblemDetail` thay cho JSON lỗi tùy hứng
+## 4. Use `ProblemDetail` Instead of Ad-Hoc Error JSON
 
-Spring Framework 6 hỗ trợ `ProblemDetail` và `ErrorResponse` để biểu diễn **Problem Details for HTTP APIs (RFC 9457)**. Với các hệ cũ, RFC 7807 là tiền thân; API mới có thể theo RFC 9457.
+Spring Framework 6 supports `ProblemDetail` and `ErrorResponse` to represent **Problem Details for HTTP APIs (RFC 9457)**. For older systems, RFC 7807 was its predecessor; new APIs can follow RFC 9457.
 
-| Thuộc tính | Ý nghĩa | Quy tắc khuyến nghị |
+| Property | Meaning | Recommended Rule |
 |---|---|---|
-| `type` | URI xác định loại vấn đề | Ổn định, có thể dẫn tới tài liệu |
-| `title` | Mô tả ngắn, hướng người đọc | Không chứa dữ liệu nhạy cảm |
-| `status` | Mã HTTP của lần trả lỗi | Đồng nhất với status line |
-| `detail` | Giải thích lỗi cụ thể | An toàn, không lộ SQL/stack trace |
-| `instance` | URI tham chiếu occurrence nếu có | Không chứa token, secret hoặc path nhạy cảm |
-| `code` | Mã nghiệp vụ mở rộng của API | Dành cho hành vi client, version ổn định |
-| `errors` | Danh sách field lỗi mở rộng | Giới hạn số phần tử, chỉ trả field/code an toàn |
-| `traceId` | ID truy vết mở rộng | Dùng giá trị do hệ thống cấp, không tin raw header tùy ý |
+| `type` | URI identifying the problem category | Stable, optionally linking to docs |
+| `title` | Short, human-readable summary | Contains no sensitive data |
+| `status` | HTTP status code of this error response | Matches the status line |
+| `detail` | Specific error explanation | Safe, leaks no SQL/stack trace |
+| `instance` | URI referencing this occurrence if applicable | Contains no tokens, secrets, or sensitive paths |
+| `code` | API extension business code | For client branching, version-stable |
+| `errors` | Extension list of field errors | Cap element count, return only safe field/code |
+| `traceId` | Extension tracing ID | Use system-issued value, never trust arbitrary raw headers |
 
-Ví dụ validation:
+Validation example:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -134,15 +134,15 @@ Cache-Control: no-store
 }
 ~~~
 
-Không nhất thiết trả lại `rejectedValue`: các input như mật khẩu, thẻ, số định danh hoặc nội dung tự do có thể xuất hiện trong validation errors. Với field lỗi lồng nhau, chuẩn hóa tên/đường dẫn field và giới hạn độ dài để tránh response quá lớn.
+Avoid echoing `rejectedValue`: inputs such as passwords, cards, identifiers, or free-form text can appear in validation errors. For nested field errors, normalize field names/paths and limit length to avoid oversized responses.
 
-`ResponseStatusException` hữu ích với lỗi HTTP đơn giản ở controller. Không nên để service/repository phụ thuộc trực tiếp vào HTTP; dùng domain exception và advice để cùng service còn phục vụ được batch/job consumer.
+`ResponseStatusException` is handy for simple HTTP errors in controllers. Services and repositories should not depend directly on HTTP; use domain exceptions and advice so the same service can also serve batch/job consumers.
 
-## 5. Ví dụ Java/Spring: controller, service và domain exception
+## 5. Java/Spring Example: Controller, Service, and Domain Exceptions
 
-Ví dụ dùng Java 17, Spring Boot 3.x, Spring MVC 6.x, Bean Validation và Spring Security. Đây là các lát cắt để học cách phân công trách nhiệm; muốn chạy thật phải thêm dependency, cấu hình xác thực, entity/repository và transaction.
+Examples use Java 17, Spring Boot 3.x, Spring MVC 6.x, Bean Validation, and Spring Security. These are slices illustrating separation of responsibilities; running them in production requires dependencies, authentication configuration, entities/repositories, and transactions.
 
-### 5.1. Request DTO không nhận field nội bộ
+### 5.1. Request DTO Accepts No Internal Fields
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -162,9 +162,9 @@ public record OrderView(
 ) {}
 ~~~
 
-Không cho client tự gán `ownerId`, `tenantId`, `status=PAID` hoặc `totalAmount` bằng cách bind thẳng request JSON vào entity. Server phải xác minh identity, kiểm tra product và tính toán nghiệp vụ.
+Do not let clients supply `ownerId`, `tenantId`, `status=PAID`, or `totalAmount` by binding request JSON directly to an entity. The server must verify identity, look up the product, and run business calculations.
 
-### 5.2. Controller mô tả happy path, không tự xây JSON lỗi
+### 5.2. Controller Expresses the Happy Path Without Building Error JSON
 
 ~~~java
 import jakarta.validation.Valid;
@@ -220,17 +220,17 @@ public interface OrderService {
 }
 ~~~
 
-Endpoint `GET` thành công trả `200`, `POST` tạo resource trả `201 Location`, yêu cầu hủy được xử lý đồng bộ trả `204` theo hợp đồng ví dụ. Nếu hủy chạy bất đồng bộ, contract có thể dùng `202 Accepted` và operation monitor. `@Valid` khiến Spring kiểm tra DTO; các lỗi có thể được chuyển thành `MethodArgumentNotValidException` rồi xử lý ở advice.
+In this example contract, successful `GET` returns `200`, `POST` creating a resource returns `201 Location`, and synchronous cancellation returns `204`. If cancellation runs asynchronously, the contract can use `202 Accepted` and an operation monitor. `@Valid` makes Spring validate the DTO; errors can become `MethodArgumentNotValidException` and be handled in advice.
 
-**Lưu ý bảo mật:** `jwt.getSubject()` chỉ đáng tin khi OAuth2 Resource Server đã kiểm tra token. Service cần thêm tenant/project scope từ nguồn đáng tin và **object-level authorization**. Nếu đơn ngoài quyền, có thể ném `OrderNotFoundException` theo chính sách che sự tồn tại. `@PreAuthorize` yêu cầu method security đã bật; nó không thay quyền trên từng đơn.
+**Security note:** `jwt.getSubject()` is only trustworthy once the OAuth2 Resource Server has validated the token. The service must add tenant/project scope from a trusted source and **object-level authorization**. If an order is outside permissions, it can throw `OrderNotFoundException` per an existence-hiding policy. `@PreAuthorize` requires method security to be enabled; it does not replace per-order authorization.
 
-### 5.3. Domain exception không phụ thuộc HTTP
+### 5.3. Domain Exceptions Are HTTP-Independent
 
-Service có thể ném các lớp `RuntimeException` chuyên biệt như `OrderNotFoundException`, `OrderNotCancellableException`, `InvalidOrderRuleException` hoặc `StaleOrderVersionException`. Mỗi lớp cần được định nghĩa riêng trong ứng dụng; chúng **không chứa HTTP status hoặc message công khai**. Advice chuyển nguyên nhân domain sang HTTP, không tự lấy `exception.getMessage()` làm `detail`.
+Services can throw dedicated `RuntimeException` classes such as `OrderNotFoundException`, `OrderNotCancellableException`, `InvalidOrderRuleException`, or `StaleOrderVersionException`. Each class is application-defined; they **carry neither HTTP statuses nor public messages**. Advice translates the domain cause to HTTP instead of exposing `exception.getMessage()` directly as `detail`.
 
-## 6. `@RestControllerAdvice` chuẩn hóa lỗi domain
+## 6. `@RestControllerAdvice` Standardizes Domain Errors
 
-Spring Framework 6 hỗ trợ `ProblemDetail.forStatusAndDetail(...)`. Advice dưới đây vừa xử lý các exception domain vừa kế thừa `ResponseEntityExceptionHandler` để tùy biến một số lỗi MVC.
+Spring Framework 6 provides `ProblemDetail.forStatusAndDetail(...)`. The advice below handles domain exceptions while extending `ResponseEntityExceptionHandler` to customize certain MVC errors.
 
 ~~~java
 import java.net.URI;
@@ -256,7 +256,7 @@ public class OrderErrorAdvice
         return response(HttpStatus.NOT_FOUND,
             "order-not-found", "ORDER_NOT_FOUND",
             "Order not found",
-            "Không tìm thấy đơn hàng được phép truy cập.");
+            "No accessible order was found.");
     }
 
     @ExceptionHandler(OrderNotCancellableException.class)
@@ -265,7 +265,7 @@ public class OrderErrorAdvice
         return response(HttpStatus.CONFLICT,
             "order-not-cancellable", "ORDER_NOT_CANCELLABLE",
             "Order cannot be cancelled",
-            "Trạng thái hiện tại không cho phép hủy đơn.");
+            "Current state does not allow cancelling this order.");
     }
 
     private ResponseEntity<ProblemDetail> response(
@@ -287,27 +287,27 @@ public class OrderErrorAdvice
 }
 ~~~
 
-Mẫu code thực thi hai mapping `OrderNotFoundException → 404` và `OrderNotCancellableException → 409`. Trong API thật, thêm `@ExceptionHandler(InvalidOrderRuleException.class)` trả **422** theo contract và `@ExceptionHandler(StaleOrderVersionException.class)` trả **412** khi `If-Match` thực sự không khớp; thiếu precondition bắt buộc là **428**.
+This snippet implements two mappings: `OrderNotFoundException → 404` and `OrderNotCancellableException → 409`. In a real API, add `@ExceptionHandler(InvalidOrderRuleException.class)` returning **422** per contract and `@ExceptionHandler(StaleOrderVersionException.class)` returning **412** when `If-Match` actually fails to match; missing a required precondition is **428**.
 
-Đừng ném `StaleOrderVersionException` cho mọi `OptimisticLockingFailureException` ở mọi endpoint: chỉ dùng `412` khi có điều kiện HTTP tương ứng. Với một command không dùng `If-Match`, cần xét contract và nguyên nhân xung đột trước khi chọn `409` hoặc cơ chế retry riêng.
+Do not throw `StaleOrderVersionException` for every `OptimisticLockingFailureException` on every endpoint: only use `412` when a corresponding HTTP precondition was evaluated. For commands without `If-Match`, examine the contract and conflict cause before choosing `409` or a retry strategy.
 
-`@Order(Ordered.HIGHEST_PRECEDENCE)` chỉ minh họa thứ tự advice; handler quá rộng ở ưu tiên cao có thể che handler khác.
+`@Order(Ordered.HIGHEST_PRECEDENCE)` merely illustrates advice ordering; an overly broad handler at high precedence can shadow other handlers.
 
-### 6.1. Field validation khác domain validation
+### 6.1. Field Validation Differs from Domain Validation
 
-`@Valid @RequestBody` kiểm tra DTO (ví dụ `quantity < 1`) → **400 VALIDATION_FAILED** trong hợp đồng này. Product ngừng kinh doanh là lỗi domain → **422 ORDER_RULE_VIOLATION**. API khác có thể dùng 422 cho cả hai; cần tài liệu và test nhất quán.
+`@Valid @RequestBody` validates the DTO (e.g., `quantity < 1`) → **400 VALIDATION_FAILED** in this contract. A discontinued product is a domain error → **422 ORDER_RULE_VIOLATION**. Other APIs might use 422 for both; keep docs and tests consistent.
 
-## 7. Tùy biến lỗi Spring MVC bằng `ResponseEntityExceptionHandler`
+## 7. Customizing Spring MVC Errors via `ResponseEntityExceptionHandler`
 
-Spring MVC có sẵn exception cho việc đọc body, validation, media type, argument conversion và nhiều trường hợp khác. Nếu advice **đã kế thừa `ResponseEntityExceptionHandler`**, cách phù hợp là **override các phương thức `handle...` được hỗ trợ** thay vì thêm một `@ExceptionHandler(MethodArgumentNotValidException.class)` khác cho loại exception mà lớp cha đã đăng ký. Thêm cả hai có thể khiến handler bị trùng hoặc mơ hồ.
+Spring MVC includes built-in exceptions for body reading, validation, media types, argument conversion, and more. If an advice **already extends `ResponseEntityExceptionHandler`**, the right approach is to **override the supported `handle...` methods** rather than adding another `@ExceptionHandler(MethodArgumentNotValidException.class)` for an exception type already registered by the superclass. Adding both can create duplicate or ambiguous handlers.
 
-### 7.1. Override validation và JSON parsing
+### 7.1. Overriding Validation and JSON Parsing
 
-Thêm các phương thức sau **vào `OrderErrorAdvice` ở mục 6**, không khai báo một advice thứ hai có các handler trùng:
+Add these methods **inside `OrderErrorAdvice` in Section 6** rather than declaring a second advice with overlapping handlers:
 
 ~~~java
-// Các import cho URI, List, Map, HTTP types, WebRequest
-// và MVC exceptions cần bổ sung vào class OrderErrorAdvice.
+// Imports for URI, List, Map, HTTP types, WebRequest,
+// and MVC exceptions should be added to OrderErrorAdvice.
 @Override
 protected ResponseEntity<Object> handleMethodArgumentNotValid(
         MethodArgumentNotValidException ex,
@@ -316,7 +316,7 @@ protected ResponseEntity<Object> handleMethodArgumentNotValid(
         WebRequest request) {
 
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-        HttpStatus.BAD_REQUEST, "Dữ liệu đầu vào không hợp lệ.");
+        HttpStatus.BAD_REQUEST, "Input data is invalid.");
     problem.setType(URI.create(
         "https://api.example.test/problems/validation-failed"));
     problem.setTitle("Invalid request");
@@ -341,7 +341,7 @@ protected ResponseEntity<Object> handleHttpMessageNotReadable(
         HttpStatusCode status,
         WebRequest request) {
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
-        HttpStatus.BAD_REQUEST, "Body không đọc được hoặc sai kiểu.");
+        HttpStatus.BAD_REQUEST, "Body is unreadable or has invalid types.");
     problem.setType(URI.create(
         "https://api.example.test/problems/malformed-body"));
     problem.setTitle("Invalid request body");
@@ -362,61 +362,61 @@ private ResponseEntity<Object> mvcProblem(
 }
 ~~~
 
-Chữ ký override dùng `HttpStatusCode` của Spring Framework 6; bổ sung import phù hợp version. Đây là **các phương thức thêm vào advice**, không phải file độc lập. Parse/validation có thể xảy ra trước khi controller chạy.
+The override signatures use Spring Framework 6's `HttpStatusCode`; add imports matching your version. These are **methods added to the advice**, not a standalone file. Parsing/validation can happen before the controller runs.
 
-Đối với validation trên `@RequestParam`/`@PathVariable` hay method-level constraints, Spring có thể phát sinh exception **khác `MethodArgumentNotValidException`** (ví dụ `HandlerMethodValidationException` ở các phiên bản hỗ trợ). Cần test đúng version và loại validation thực dùng; đừng giả định một override trên bao hết mọi trường hợp.
+For validation on `@RequestParam`/`@PathVariable` or method-level constraints, Spring can throw an exception **other than `MethodArgumentNotValidException`** (e.g., `HandlerMethodValidationException` in supported versions). Test your exact version and validation usage rather than assuming one override covers every case.
 
-### 7.2. Điều gì xảy ra với 405, 406, 415?
+### 7.2. What Happens with 405, 406, and 415?
 
-`ResponseEntityExceptionHandler` đã có xử lý framework cho **405** (method không hỗ trợ), **406** (`Accept` không phù hợp) và **415** (`Content-Type` request không hỗ trợ). Không cần đăng ký lại chỉ để trả status mặc định. Khi tùy biến body, test content negotiation: client chỉ chấp nhận XML có thể không đọc được `application/problem+json`; `406` không body có thể phù hợp hơn ép JSON.
+`ResponseEntityExceptionHandler` already provides framework handling for **405** (method not allowed), **406** (unacceptable `Accept`), and **415** (unsupported request `Content-Type`). No need to re-register them just to return default statuses. When customizing bodies, test content negotiation: a client accepting only XML might not read `application/problem+json`; an empty-body `406` may be more appropriate than forcing JSON.
 
-## 8. Bảo mật: `@RestControllerAdvice` không thay Spring Security
+## 8. Security: `@RestControllerAdvice` Does Not Replace Spring Security
 
-Spring Security thường kiểm tra request trong **filter chain trước khi vào controller**. Vì vậy:
+Spring Security typically inspects requests in the **filter chain before reaching controllers**. Thus:
 
-- Không có token hoặc token không hợp lệ → **401** qua `AuthenticationEntryPoint`.
-- Caller đã được xác thực nhưng thiếu quyền → **403** qua `AccessDeniedHandler` hoặc cơ chế security phù hợp.
-- Caller biết ID đơn của tenant khác → kiểm tra **object-level authorization** tại service/repository; có thể trả **404** nếu policy chọn che sự tồn tại.
+- Missing or invalid token → **401** via `AuthenticationEntryPoint`.
+- Authenticated caller lacking permission → **403** via `AccessDeniedHandler` or the appropriate security mechanism.
+- Caller knows an order ID from another tenant → enforce **object-level authorization** in service/repository; may return **404** if policy hides existence.
 
-Một handler MVC chung `@ExceptionHandler(SecurityException.class)` **không bảo đảm** xử lý được các lỗi do security filter phát ra trước `DispatcherServlet`. Cần cấu hình entry point và denied handler cho JSON API.
+A generic MVC `@ExceptionHandler(SecurityException.class)` **does not guarantee** handling errors emitted by security filters before `DispatcherServlet`. Configure entry point and denied handler for JSON APIs.
 
-### 8.1. Gắn error handlers vào filter chain
+### 8.1. Wiring Error Handlers into the Filter Chain
 
-Ví dụ **một phần cấu hình `HttpSecurity`** (các bean entry point/denied handler và rules xác thực phải được định nghĩa riêng):
+Example **partial `HttpSecurity` configuration** (entry point/denied handler beans and authorization rules must be defined separately):
 
 ~~~java
 http.exceptionHandling(errors -> errors
     .authenticationEntryPoint(apiAuthenticationEntryPoint)
     .accessDeniedHandler(apiAccessDeniedHandler));
-// Sau đó cấu hình authorizeHttpRequests, OAuth2 Resource Server/JWT
-// và gọi http.build() trong bean SecurityFilterChain.
+// Then configure authorizeHttpRequests, OAuth2 Resource Server/JWT,
+// and call http.build() in the SecurityFilterChain bean.
 ~~~
 
-`apiAuthenticationEntryPoint` viết status **401**, header `WWW-Authenticate` đúng Bearer contract và một `ProblemDetail` công khai; `apiAccessDeniedHandler` viết **403**. Có thể dùng Jackson `ObjectMapper` để serialize `ProblemDetail` sau khi đặt `Content-Type: application/problem+json` và `Cache-Control: no-store`. Tách factory tạo problem dùng chung nếu muốn cùng format với MVC. **Không** đưa `exception.getMessage()`, token hoặc stack trace vào body; xử lý các quy tắc `WWW-Authenticate` chi tiết theo OAuth2 Bearer.
+`apiAuthenticationEntryPoint` writes status **401**, a `WWW-Authenticate` header matching the Bearer contract, and a public `ProblemDetail`; `apiAccessDeniedHandler` writes **403**. You can use Jackson `ObjectMapper` to serialize `ProblemDetail` after setting `Content-Type: application/problem+json` and `Cache-Control: no-store`. Extract a shared problem factory if you want the exact same format as MVC. **Never** put `exception.getMessage()`, tokens, or stack traces into the body; handle detailed `WWW-Authenticate` rules per OAuth2 Bearer specs.
 
-### 8.2. Che thông tin nhưng vẫn quan sát được
+### 8.2. Hiding Information While Staying Observable
 
-Một `404` có thể che cả resource không tồn tại và resource ngoài quyền. Audit nội bộ phân biệt nguyên nhân nếu cần, nhưng không lộ owner/tenant. Với `traceId`, dùng ID đã được gateway/server xác minh, không dùng nguyên raw header, URL hoặc query chứa token.
+A `404` can mask both non-existent resources and unauthorized resources. Internal audits distinguish causes if needed without leaking owner/tenant. For `traceId`, use an ID verified by the gateway/server rather than raw headers, URLs, or queries containing tokens.
 
-## 9. Dữ liệu Spring: phân loại exception từ persistence
+## 9. Spring Data: Classifying Persistence Exceptions
 
-Spring Data/JPA có các exception kỹ thuật. Chúng **không tự quyết định** mã HTTP:
+Spring Data/JPA provides technical exceptions. They **do not decide** HTTP statuses on their own:
 
-| Exception/cơ chế | Nguyên nhân thường gặp | Quyết định tại service/boundary |
+| Exception/Mechanism | Common Cause | Decision at Service/Boundary |
 |---|---|---|
-| `EmptyResultDataAccessException` / Optional rỗng | Không có row phù hợp | Chuyển thành `OrderNotFoundException` nếu đúng policy |
-| `DataIntegrityViolationException` | Unique/FK/constraint | Kiểm tra constraint cụ thể; conflict domain có thể là 409, bug khác là 5xx |
-| `OptimisticLockingFailureException` | Version cũ hoặc update cạnh tranh | `412` cho failed `If-Match` đúng hợp đồng, ngược lại xét 409/retry |
-| `DataAccessResourceFailureException` | DB kết nối/hạ tầng | 503/500 theo tình trạng; log và alert, không tiết lộ JDBC URL |
-| Lỗi rollback/commit transaction | Transaction không hoàn tất | Không gửi thành công trước khi commit; xác định trạng thái và idempotency |
+| `EmptyResultDataAccessException` / empty Optional | No matching row | Translate to `OrderNotFoundException` if appropriate per policy |
+| `DataIntegrityViolationException` | Unique/FK/constraint | Inspect specific constraint; domain conflict may be 409, other bugs 5xx |
+| `OptimisticLockingFailureException` | Stale version or concurrent update | `412` for failed `If-Match` per contract, otherwise consider 409/retry |
+| `DataAccessResourceFailureException` | DB connection/infrastructure | 503/500 depending on state; log and alert, never expose JDBC URL |
+| Transaction rollback/commit failure | Transaction did not complete | Never emit success before commit; verify state and idempotency |
 
-Ví dụ service có `@Transactional`: kiểm tra quyền theo tenant, đọc entity, kiểm tra trạng thái, cập nhật và commit. Nếu optimistic locking ném exception khi flush/commit, **transaction đã thất bại**; không chỉ bắt exception rồi trả `200` như thể đã ghi xong. Với conditional write có `If-Match`, adapter/service cần phân biệt precondition không thỏa để map đúng `412`.
+For example, a `@Transactional` service checks tenant permission, loads the entity, verifies state, updates, and commits. If optimistic locking throws on flush/commit, **the transaction has failed**; never catch the exception and return `200` as if the write succeeded. For conditional writes with `If-Match`, the adapter/service must identify the failed precondition to map `412` accurately.
 
-**Không map mọi `RuntimeException` thành 400**, vì bug, cấu hình sai, lỗi SQL hoặc lỗi serialize response sẽ bị ngụy trang thành lỗi phía client. Các lỗi bất ngờ nên được xử lý ở đường fallback 5xx, log có correlation ID, che chi tiết và đo metric; đừng bắt rộng rồi nuốt lỗi mà không báo vận hành.
+**Never map every `RuntimeException` to 400**, because bugs, misconfigurations, SQL errors, or response serialization failures would be disguised as client errors. Unexpected errors should hit a 5xx fallback path, log with a correlation ID, hide details, and increment metrics; never catch broadly and swallow errors without alerting operations.
 
-## 10. OpenAPI 3.1: mô tả lỗi như một phần hợp đồng
+## 10. OpenAPI 3.1: Documenting Errors as Part of the Contract
 
-Mô tả các status có ý nghĩa cho client, không chỉ `200` và `500`. Một đoạn OpenAPI rút gọn:
+Document meaningful statuses for clients, not just `200` and `500`. A concise OpenAPI snippet:
 
 ~~~yaml
 openapi: 3.1.0
@@ -438,20 +438,20 @@ paths:
                 quantity: {type: integer, minimum: 1}
       responses:
         '201':
-          description: Tạo đơn thành công
+          description: Order created successfully
           headers:
             Location:
               schema: {type: string, format: uri-reference}
         '400': {$ref: '#/components/responses/ProblemResponse'}
-        '401': {description: Chưa xác thực}
-        '403': {description: Không có quyền}
+        '401': {description: Unauthenticated}
+        '403': {description: Forbidden}
         '422': {$ref: '#/components/responses/ProblemResponse'}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
   responses:
     ProblemResponse:
-      description: Lỗi theo Problem Details
+      description: Error following Problem Details
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
@@ -467,31 +467,31 @@ components:
         code: {type: string}
 ~~~
 
-Trong bản đầy đủ, mô tả thêm `GET /orders/{id}` (404), cancellation (409), conditional update (412/428) và 429/503 cùng `Retry-After` khi có. `errors` là extension không bắt buộc của `ProblemDetail`. **OpenAPI không tự ánh xạ exception**; runtime và tests phải thực thi hợp đồng.
+In a full spec, also document `GET /orders/{id}` (404), cancellation (409), conditional updates (412/428), and 429/503 with `Retry-After` where applicable. `errors` is an optional `ProblemDetail` extension. **OpenAPI does not map exceptions by itself**; runtime code and tests must enforce the contract.
 
-## 11. Kiểm thử với MockMvc và test persistence
+## 11. Testing with MockMvc and Persistence Tests
 
-Ma trận cần đủ **HTTP status, body an toàn và dữ liệu không đổi khi thất bại**:
+The matrix must cover **HTTP status, safe body, and unchanged data on failure**:
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 |---|---|
-| GET ID được phép nhưng không tồn tại | `404` + `ORDER_NOT_FOUND` |
-| GET ID ngoài tenant | `404` theo policy; không lộ owner/tenant |
-| POST body malformed | `400` + `MALFORMED_BODY` |
-| POST thiếu productId/quantity=0 | `400` + `VALIDATION_FAILED`, danh sách field giới hạn |
-| POST vi phạm quy tắc domain | `422` + `ORDER_RULE_VIOLATION` |
-| POST cancellation khi đơn đã giao | `409` + `ORDER_NOT_CANCELLABLE` |
-| Cập nhật có `If-Match` stale | `412` và không ghi đè |
-| Token thiếu/không hợp lệ | `401` do security filter, không gọi service |
-| Thiếu scope | `403`, không gọi service |
-| Exception DB bất ngờ | 5xx che chi tiết SQL/stack; có log nội bộ |
-| `Accept: application/xml` khi chỉ có JSON | Lỗi negotiation phù hợp; không ép JSON |
-| Có hai advice trùng handler | Test context khởi động, không bị ambiguous mapping |
+| GET authorized ID that does not exist | `404` + `ORDER_NOT_FOUND` |
+| GET ID outside tenant | `404` per policy; no owner/tenant leaked |
+| POST malformed body | `400` + `MALFORMED_BODY` |
+| POST missing productId/quantity=0 | `400` + `VALIDATION_FAILED`, bounded field list |
+| POST violating domain rule | `422` + `ORDER_RULE_VIOLATION` |
+| POST cancellation when order already shipped | `409` + `ORDER_NOT_CANCELLABLE` |
+| Update with stale `If-Match` | `412` and no overwrite |
+| Missing/invalid token | `401` from security filter, service not called |
+| Missing scope | `403`, service not called |
+| Unexpected DB exception | 5xx hiding SQL/stack; logged internally |
+| `Accept: application/xml` when only JSON supported | Appropriate negotiation error; do not force JSON |
+| Two advices with overlapping handlers | Context startup test catches ambiguous mapping |
 
-Ví dụ assertion (giả định có `@WebMvcTest`, Spring Security Test, `OrderErrorAdvice` và mock `OrderService`):
+Example assertions (assuming `@WebMvcTest`, Spring Security Test, `OrderErrorAdvice`, and mocked `OrderService`):
 
 ~~~java
-// Static imports MockMvc, Mockito BDD, SecurityMockMvc,
+// Static imports for MockMvc, Mockito BDD, SecurityMockMvc,
 // jsonPath, status, content...
 given(service.getVisible("user_A", "ord_missing"))
     .willThrow(new OrderNotFoundException());
@@ -517,23 +517,23 @@ mockMvc.perform(post("/v1/orders")
     .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 ~~~
 
-MockMvc kiểm tra HTTP boundary, **không chứng minh DB rollback hoặc ACL đúng**. Dùng integration test cho constraint, version, tenant và commit; xác minh `errors` không lộ input nhạy cảm. Test 401/403 phải chạy security filter thật.
+MockMvc checks the HTTP boundary, **not DB rollbacks or real ACLs**. Use integration tests for constraints, versions, tenants, and commits; verify `errors` does not leak sensitive inputs. 401/403 tests must traverse real security filters.
 
-## 12. Bài thực hành: chuẩn hóa lỗi API đặt hàng
+## 12. Hands-On Exercise: Standardizing Order API Errors
 
-**Bối cảnh:** API có `GET /v1/orders/{id}`, `POST /v1/orders` và `POST /v1/orders/{id}/cancellations`. Hiện nay controller bắt mọi `Exception` trả `200 {"error": "..."}`. Hãy sửa để:
+**Context:** An API has `GET /v1/orders/{id}`, `POST /v1/orders`, and `POST /v1/orders/{id}/cancellations`. Currently, controllers catch every `Exception` and return `200 {"error": "..."}`. Refactor it to:
 
-1. Tách request DTO, entity và response DTO; dùng Bean Validation cho `productId` và `quantity`.
-2. Định nghĩa exception `OrderNotFound`, `OrderNotCancellable` và một lỗi domain validation; chọn `404/409/422` có lý do.
-3. Viết `@RestControllerAdvice` trả `ProblemDetail` với `type`, `status`, `code`, `detail` an toàn.
-4. Kế thừa `ResponseEntityExceptionHandler` và override lỗi malformed JSON/`@Valid`; không đăng ký handler trùng.
-5. Thiết kế `AuthenticationEntryPoint`/`AccessDeniedHandler` để 401/403 thống nhất với policy; không tin ID đoán được.
-6. Viết OpenAPI cho các mã lỗi; dùng MockMvc kiểm tra ít nhất tám tình huống, trong đó có lỗi DB và người dùng khác tenant.
+1. Separate request DTO, entity, and response DTO; apply Bean Validation to `productId` and `quantity`.
+2. Define exceptions `OrderNotFound`, `OrderNotCancellable`, and a domain validation error; justify choosing `404/409/422`.
+3. Write `@RestControllerAdvice` returning `ProblemDetail` with safe `type`, `status`, `code`, and `detail`.
+4. Extend `ResponseEntityExceptionHandler` and override malformed JSON/`@Valid` handling; avoid duplicate handler registrations.
+5. Design `AuthenticationEntryPoint`/`AccessDeniedHandler` so 401/403 align with policy; never trust guessable IDs.
+6. Document error codes in OpenAPI; use MockMvc to test at least eight scenarios, including DB errors and cross-tenant users.
 
-**Gợi ý:** với `POST` thiếu field, controller chưa được gọi mà advice vẫn xử lý được. Với đơn đã giao, service ném domain exception, advice trả 409. Nếu DB tạm mất kết nối, không được biến thành 400 hoặc trả lỗi SQL. **Khóa bảo mật không nằm ở cấu trúc JSON lỗi**: mọi GET/POST vẫn phải kiểm tra quyền và tenant ở server.
+**Hints:** for a `POST` with a missing field, the controller is not even called, yet the advice still handles it. For a shipped order, the service throws a domain exception and the advice returns 409. If the DB temporarily drops connection, never turn it into 400 or return SQL errors. **Security does not live in the error JSON structure**: every GET/POST must still verify permissions and tenant on the server.
 
-## 13. Ghi nhớ
+## 13. Remember
 
-`@ExceptionHandler` xử lý exception **có ý nghĩa trong phạm vi controller**, còn `@RestControllerAdvice` chuẩn hóa việc ánh xạ lỗi giữa các controller. Với Spring 6, `ProblemDetail` và `ResponseEntityExceptionHandler` giúp sử dụng HTTP status và Problem Details nhất quán; các exception MVC đã có handler kế thừa thì nên **override**, không đăng ký trùng.
+`@ExceptionHandler` handles exceptions **meaningful within a controller's scope**, while `@RestControllerAdvice` standardizes error mapping across controllers. With Spring 6, `ProblemDetail` and `ResponseEntityExceptionHandler` enforce consistent HTTP statuses and Problem Details; for MVC exceptions already handled by the superclass, **override** rather than registering duplicates.
 
-Phân loại lỗi theo nguyên nhân, **không theo tên exception Java đơn thuần**. Dùng 400 cho request không hợp lệ, 404/409/412 cho tình huống tài nguyên/trạng thái phù hợp, 401/403 qua bảo mật và 5xx cho sự cố không mong đợi. Luôn xác minh **status, body không lộ dữ liệu, quyền truy cập và tính nguyên vẹn của cập nhật** bằng kiểm thử.
+Classify errors by root cause, **not merely by Java exception class name**. Use 400 for invalid requests, 404/409/412 for appropriate resource/state situations, 401/403 via security, and 5xx for unexpected failures. Always verify **status, leak-free body, access control, and update integrity** with tests.

@@ -1,65 +1,65 @@
-# Security header, TLS và cấu hình môi trường
+# Security Headers, TLS, and Environment Configuration
 
-Một REST API có xác thực và phân quyền chính xác vẫn có thể lộ thông tin nếu truyền token qua HTTP, dùng chứng chỉ TLS sai, tin tưởng header do client tự đặt, cache phản hồi nhạy cảm hoặc công khai công cụ quản trị ở môi trường production. Vì thế, an toàn API phải được thiết kế xuyên suốt từ **kết nối, HTTP response, reverse proxy đến cấu hình triển khai**.
+A REST API with accurate authentication and authorization can still leak data if tokens travel over HTTP, TLS certificates are misconfigured, client-set headers are trusted, sensitive responses are cached, or admin tools are exposed in production. Security must therefore be designed end-to-end across **connections, HTTP responses, reverse proxies, and deployment configuration**.
 
-Trong mô-đun **INTEGRATION_API_REST**, các resource, URI, phương thức và mã trạng thái HTTP tạo thành hợp đồng giao tiếp. Header bảo mật, chính sách TLS và cấu hình vận hành bổ sung những điều kiện bảo vệ hợp đồng ấy. Bài học thuộc chương **Phân quyền và an toàn**, minh họa cách áp dụng cho Java/Spring Boot và các hệ thống REST API dùng gateway hoặc reverse proxy.
+In the **INTEGRATION_API_REST** module, resources, URIs, HTTP methods, and status codes form the communication contract. Security headers, TLS policies, and operational configuration supply the conditions protecting that contract. This lesson belongs to the **Authorization and Security** chapter and illustrates how to apply these practices in Java/Spring Boot and REST APIs behind gateways or reverse proxies.
 
-## 1. Mục tiêu và mô hình đe dọa
+## 1. Objectives and Threat Model
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích TLS bảo vệ điều gì, cách xác thực danh tính server và khi nào cần mTLS.
-2. Chọn các HTTP security header phù hợp với JSON API, trang tài liệu HTML và phản hồi chứa dữ liệu nhạy cảm.
-3. Cấu hình Spring Security, HTTPS termination và forwarded headers mà không cho client giả mạo thông tin kết nối.
-4. Phân biệt cấu hình local, test, staging và production; quản lý secret, điểm giám sát và quyền của endpoint vận hành.
-5. Kiểm tra TLS, header, CORS, cache và cấu hình môi trường bằng công cụ HTTP, kiểm thử Spring và kiểm tra bản triển khai thực tế.
+1. Explain what TLS protects, how server identity is verified, and when mTLS is needed.
+2. Select appropriate HTTP security headers for JSON APIs, HTML documentation pages, and responses carrying sensitive data.
+3. Configure Spring Security, HTTPS termination, and forwarded headers without letting clients spoof connection metadata.
+4. Distinguish local, test, staging, and production configurations; manage secrets, observability endpoints, and operational endpoint permissions.
+5. Verify TLS, headers, CORS, caching, and environment settings using HTTP tools, Spring tests, and live deployment checks.
 
-Hãy xét một kiến trúc thông dụng:
+Consider a typical architecture:
 
 ~~~mermaid
 flowchart LR
     U["Browser / Java client"] -->|"HTTPS, TLS 1.2/1.3"| E["Gateway / Reverse proxy"]
-    E -->|"HTTPS/mTLS hoặc kênh nội bộ được bảo vệ"| A["Spring REST API"]
-    A -->|"TLS, xác thực dịch vụ"| B["Database / Service khác"]
-    C["Secret manager / CI-CD"] -->|"Cấp chứng chỉ và secret"| E
-    C -->|"Cấp cấu hình runtime"| A
+    E -->|"HTTPS/mTLS or protected internal channel"| A["Spring REST API"]
+    A -->|"TLS, service authentication"| B["Database / Other service"]
+    C["Secret manager / CI-CD"] -->|"Provides certificates and secrets"| E
+    C -->|"Provides runtime config"| A
 ~~~
 
-| Điểm yếu | Hệ quả có thể xảy ra | Biện pháp trọng tâm |
+| Weakness | Potential impact | Primary countermeasure |
 | --- | --- | --- |
-| Client gọi HTTP không mã hóa | Token, cookie hoặc dữ liệu bị nghe lén/sửa đổi | HTTPS bắt buộc, HSTS cho browser, không gửi credential qua HTTP |
-| Java client bỏ qua kiểm tra chứng chỉ | Kết nối bị giả mạo dù URI bắt đầu bằng `https://` | Tin CA phù hợp, kiểm tra hostname/SAN, không dùng trust-all |
-| Proxy tin `X-Forwarded-*` từ Internet | Giả mạo scheme/IP/host, sai redirect, bypass kiểm soát dựa IP | Chỉ tin proxy xác định; loại bỏ/ghi đè forwarded headers từ client |
-| JSON chứa PII bị lưu cache ngoài ý muốn | Lộ dữ liệu qua cache trình duyệt hoặc proxy | `Cache-Control: no-store` cho phản hồi phù hợp |
-| Swagger UI hoặc actuator công khai ở production | Lộ cấu trúc API, metric hoặc thao tác vận hành | Hạn chế exposure, áp dụng xác thực/phân quyền và hạn chế mạng |
-| Khóa riêng TLS và secret nằm trong repository | Rò bí mật kéo dài, khó thu hồi | Secret manager, cấp quyền tối thiểu, xoay vòng và giám sát |
+| Client calls unencrypted HTTP | Tokens, cookies, or data intercepted/altered | Mandatory HTTPS, HSTS for browsers, never send credentials over HTTP |
+| Java client skips certificate checks | Connections spoofed despite `https://` URI | Trust appropriate CAs, verify hostname/SAN, never use trust-all |
+| Proxy trusts `X-Forwarded-*` from Internet | Spoofed scheme/IP/host, broken redirects, IP-control bypass | Trust only known proxies; strip/overwrite client-sent forwarded headers |
+| JSON containing PII cached unintentionally | Data exposed via browser or proxy caches | `Cache-Control: no-store` on applicable responses |
+| Swagger UI or actuator public in production | Exposes API structure, metrics, or operational actions | Restrict exposure, enforce authn/authz, and restrict network access |
+| TLS private keys and secrets stored in repository | Prolonged secret leak, hard to revoke | Secret manager, least privilege, rotation, and monitoring |
 
-**Không có một header nào thay thế TLS, xác thực hay phân quyền.** Ngược lại, TLS tốt cũng không tự động ngăn Broken Function Level Authorization (BFLA), Broken Object Level Authorization (BOLA), SQL injection hoặc phản hồi lộ dữ liệu.
+**No single header replaces TLS, authentication, or authorization.** Conversely, solid TLS does not automatically stop Broken Function Level Authorization (BFLA), Broken Object Level Authorization (BOLA), SQL injection, or excessive data exposure.
 
-## 2. TLS: bảo vệ kênh truyền và danh tính server
+## 2. TLS: Protecting the Channel and Server Identity
 
-### 2.1. HTTPS giải quyết vấn đề gì?
+### 2.1. What Does HTTPS Solve?
 
-HTTPS là HTTP chạy trên TLS. Khi thiết lập kết nối, TLS giúp client xác thực danh tính đầu bên kia bằng chứng chỉ, thỏa thuận khóa phiên và bảo vệ tính bí mật, toàn vẹn dữ liệu trong khi truyền. Với kết nối tới `https://api.example.test`, client cần kiểm tra:
+HTTPS is HTTP over TLS. When establishing a connection, TLS lets the client authenticate the peer via certificates, negotiate session keys, and protect confidentiality and integrity in transit. When connecting to `https://api.example.test`, the client must verify:
 
-- Chứng chỉ nằm trong chuỗi tin cậy dẫn đến CA mà client tin; chuỗi chứng chỉ được cấu hình đầy đủ.
-- Tên server trong URI phù hợp với **Subject Alternative Name (SAN)** của chứng chỉ; không dựa vào việc có chuỗi tên miền ở trường CN.
-- Chứng chỉ còn hiệu lực và các ràng buộc sử dụng khóa phù hợp; khóa riêng được giữ an toàn tại server hoặc bộ chấm dứt TLS.
-- Phiên bắt tay dùng phiên bản/gói mật mã được phép; không tự hạ xuống giao thức hoặc thuật toán yếu.
+- The certificate chains to a CA trusted by the client; the full certificate chain is configured.
+- The server name in the URI matches the certificate's **Subject Alternative Name (SAN)**; do not rely on a domain string in the CN field.
+- The certificate is within its validity period with proper key-usage constraints; the private key is kept secure on the server or TLS terminator.
+- The handshake negotiates an allowed protocol version/cipher suite; never silently downgrade to weak protocols or algorithms.
 
-Với hệ thống mới, ưu tiên TLS 1.3; cho phép TLS 1.2 khi phải hỗ trợ client hợp lệ và đã áp dụng cấu hình mật mã an toàn. Không bật TLS 1.0/1.1, cipher yếu hoặc thuật toán cũ chỉ để một client lỗi thời có thể kết nối. TLS bảo vệ từng **chặng kết nối**: nếu gateway giải mã HTTPS rồi chuyển HTTP tới backend, đoạn giữa gateway và backend vẫn cần được đặt trong ranh giới mạng tin cậy và đánh giá rủi ro; qua mạng không tin cậy nên tiếp tục dùng TLS, thường là mTLS khi cần xác thực dịch vụ.
+For new systems, prefer TLS 1.3; allow TLS 1.2 when legitimate clients require it and safe cipher configurations are enforced. Never enable TLS 1.0/1.1, weak ciphers, or legacy algorithms solely to accommodate an outdated client. TLS protects each **connection hop**: if a gateway terminates HTTPS and forwards HTTP to the backend, that gateway-to-backend segment must sit inside a trusted network boundary with assessed risk; across untrusted networks, continue using TLS, often mTLS for service authentication.
 
-**mTLS (mutual TLS)** buộc cả server và client xuất trình chứng chỉ. Nó hữu ích cho giao tiếp service-to-service, nhưng chứng chỉ dịch vụ chỉ chứng minh danh tính của bên gọi ở tầng kết nối. Endpoint nhạy cảm vẫn phải phân quyền theo hành động, đối tượng và tenant. Khi sử dụng mTLS tại gateway, backend chỉ được tin danh tính client nếu gateway truyền thông tin đó qua kênh được bảo vệ và tự loại bỏ header giả mạo từ client ngoài.
+**mTLS (mutual TLS)** requires both server and client to present certificates. It helps authenticate service-to-service traffic, yet a service certificate only proves the caller's transport-layer identity. Sensitive endpoints still require action, object, and tenant authorization. When terminating mTLS at a gateway, the backend may trust forwarded client identity only if the gateway passes it over a protected channel and strips spoofed headers from external clients.
 
-### 2.2. Những sai lầm TLS thường thấy
+### 2.2. Common TLS Mistakes
 
-- Bật tùy chọn “bỏ qua certificate verification”, `curl -k` hay bộ `TrustManager` chấp nhận mọi chứng chỉ để xử lý lỗi môi trường: kết quả kiểm thử có thể trông thành công dù kết nối không xác thực đúng server.
-- Chỉ kiểm tra một request từ trình duyệt mà không thử Java client, mobile client, worker và webhook; mỗi nhóm có trust store và thời gian cập nhật riêng.
-- Gia hạn chứng chỉ tại gateway nhưng quên chứng chỉ dùng cho một hostname phụ, gRPC endpoint, management endpoint hoặc kết nối nội bộ.
-- Sao chép private key vào container image, log hoặc ticket; đưa mật khẩu keystore vào file `application.yml` đã commit.
-- Chỉ kiểm tra ngày hết hạn lúc triển khai, không giám sát cảnh báo trước hạn và không thử quy trình xoay vòng chứng chỉ.
+- Enabling "ignore certificate verification", `curl -k`, or a trust-all `TrustManager` to bypass environment errors: tests appear to pass while connections fail to verify the real server.
+- Testing only a browser request while skipping Java clients, mobile apps, workers, and webhooks; each has its own trust store and update cycle.
+- Renewing the gateway certificate while forgetting certificates on secondary hostnames, gRPC endpoints, management ports, or internal links.
+- Copying private keys into container images, logs, or tickets; committing keystore passwords in `application.yml`.
+- Checking expiration dates only at deployment without pre-expiry alerts or testing certificate rotation procedures.
 
-Nếu Java gọi dịch vụ HTTPS, thư viện HTTP hiện đại thường dùng xác thực TLS mặc định. Ví dụ:
+When Java calls an HTTPS service, modern HTTP libraries validate TLS by default. Example:
 
 ~~~java
 HttpClient client = HttpClient.newHttpClient();
@@ -72,43 +72,43 @@ HttpResponse<String> response = client.send(
     request, HttpResponse.BodyHandlers.ofString());
 ~~~
 
-`HttpClient.newHttpClient()` dùng cấu hình TLS/trust store mặc định của JVM. Với CA riêng của tổ chức, cung cấp trust store được quản lý phù hợp thay vì tắt hostname verification. Không viết custom `HostnameVerifier` luôn trả `true`, custom `X509TrustManager` bỏ qua xác thực hoặc can thiệp SSL để “fix” môi trường.
+`HttpClient.newHttpClient()` uses the JVM's default TLS/trust store configuration. For private organizational CAs, configure a properly managed trust store instead of disabling hostname verification. Never write a custom `HostnameVerifier` returning `true`, a custom `X509TrustManager` skipping validation, or SSL hacks to "fix" an environment.
 
-### 2.3. HTTPS redirection và HSTS
+### 2.3. HTTPS Redirection and HSTS
 
-HTTP có thể được cấu hình chuyển hướng sang HTTPS, chẳng hạn trả `308 Permanent Redirect`. Tuy nhiên, lần kết nối HTTP đầu tiên vẫn chưa được mã hóa; client **không được gửi Bearer token, cookie nhạy cảm hoặc mật khẩu qua HTTP để chờ redirect**. Hãy dùng URL HTTPS từ đầu, đặc biệt cho SDK, webhook và service-to-service.
+HTTP can be configured to redirect to HTTPS, such as returning `308 Permanent Redirect`. However, the initial HTTP request is unencrypted; clients **must never send Bearer tokens, sensitive cookies, or passwords over HTTP waiting for a redirect**. Always use HTTPS URLs from the start, especially in SDKs, webhooks, and service-to-service calls.
 
-HSTS (`Strict-Transport-Security`) hướng dẫn **trình duyệt** dùng HTTPS cho host trong một khoảng thời gian sau khi trình duyệt nhận header qua kết nối HTTPS hợp lệ:
+HSTS (`Strict-Transport-Security`) instructs **browsers** to use HTTPS for a host for a specified duration after receiving the header over a valid HTTPS connection:
 
 ~~~http
 HTTP/1.1 200 OK
 Strict-Transport-Security: max-age=31536000
 ~~~
 
-`max-age` tính bằng giây. `includeSubDomains` chỉ nên bật khi **mọi** subdomain liên quan đã hỗ trợ HTTPS và có kế hoạch chuyển đổi; `preload` đòi hỏi đánh giá thêm vì thu hồi chính sách có thể khó và chậm. Bắt đầu với chính sách phù hợp thực trạng, tăng thời gian sau khi đã kiểm chứng, rồi mới cân nhắc preload. Header HSTS phát qua HTTP bị trình duyệt bỏ qua; HSTS cũng không thay thế kiểm tra chứng chỉ của Java/CLI client.
+`max-age` is in seconds. Enable `includeSubDomains` only when **every** relevant subdomain supports HTTPS and a migration plan exists; `preload` requires extra caution because revoking it is slow and difficult. Start with a policy matching reality, raise `max-age` after verification, and only then consider preload. Browsers ignore HSTS headers sent over plain HTTP; HSTS also does not replace certificate checks in Java/CLI clients.
 
-## 3. Các HTTP security header theo ngữ cảnh
+## 3. HTTP Security Headers by Context
 
-Không nên sao chép nguyên bộ header dành cho ứng dụng HTML sang JSON API mà thiếu phân tích. Header nào hữu ích phụ thuộc vào việc browser có **render** nội dung hay chỉ đọc JSON, response có dữ liệu nhạy cảm không và endpoint có hỗ trợ cookie hay không.
+Do not blindly copy an HTML application's header set onto a JSON API without analysis. Useful headers depend on whether a browser **renders** content or reads JSON, whether responses carry sensitive data, and whether endpoints use cookies.
 
-| Header hoặc nhóm header | Vai trò | Hướng dẫn cho REST API |
+| Header or group | Role | Guidance for REST APIs |
 | --- | --- | --- |
-| `Strict-Transport-Security` | Yêu cầu browser ưu tiên HTTPS trên host | Dùng trên HTTPS ở ingress/gateway hoặc app, chọn `max-age` có chủ đích |
-| `X-Content-Type-Options: nosniff` | Hạn chế browser đoán MIME type | Nên có; kết hợp `Content-Type` chính xác |
-| `Cache-Control` | Kiểm soát cách lưu cache | `no-store` cho token, PII hoặc dữ liệu không được phép lưu; chọn riêng cho API công khai |
-| `Content-Security-Policy` (CSP) | Hạn chế nguồn script, style, frame của tài liệu được render | Quan trọng cho HTML như Swagger UI/admin console; ít ý nghĩa với JSON thuần |
-| `X-Frame-Options` / CSP `frame-ancestors` | Kiểm soát nhúng trang trong frame | Hữu ích cho HTML; `frame-ancestors` cho chính sách hiện đại |
-| `Referrer-Policy` | Hạn chế dữ liệu được gửi qua `Referer` khi điều hướng | Dùng `no-referrer` hoặc chính sách phù hợp cho trang web nhạy cảm |
-| `Permissions-Policy` | Hạn chế một số browser features | Chọn theo nhu cầu trang HTML; không phải biện pháp phân quyền REST |
-| `Access-Control-Allow-*` | Cho browser biết origin nào được phép đọc cross-origin | Cấu hình CORS theo allowlist; không thay thế xác thực/phân quyền |
-| `Set-Cookie` với `Secure`, `HttpOnly`, `SameSite` | Giảm rủi ro với cookie xác thực | Chỉ áp dụng khi hệ thống dùng cookie; phải xét CSRF |
-| `Content-Disposition` | Quy định trình duyệt xử lý nội dung download | Dùng phù hợp với file export, tránh tên file do client kiểm soát gây lỗi |
+| `Strict-Transport-Security` | Instructs browsers to prefer HTTPS on the host | Use on HTTPS at ingress/gateway or app, choosing `max-age` deliberately |
+| `X-Content-Type-Options: nosniff` | Prevents browsers from sniffing MIME types | Recommended; pair with accurate `Content-Type` |
+| `Cache-Control` | Controls caching behavior | `no-store` for tokens, PII, or non-storable data; configure separately for public APIs |
+| `Content-Security-Policy` (CSP) | Restricts script, style, and frame sources for rendered documents | Critical for HTML like Swagger UI/admin consoles; minor relevance to pure JSON |
+| `X-Frame-Options` / CSP `frame-ancestors` | Controls framing/embedding pages | Useful for HTML; `frame-ancestors` for modern policies |
+| `Referrer-Policy` | Limits data sent in `Referer` during navigation | Use `no-referrer` or fitting policy on sensitive web pages |
+| `Permissions-Policy` | Restricts certain browser features | Choose per HTML page needs; not a REST authorization control |
+| `Access-Control-Allow-*` | Tells browsers which origins may read cross-origin responses | Configure CORS via allowlist; does not replace authn/authz |
+| `Set-Cookie` with `Secure`, `HttpOnly`, `SameSite` | Mitigates auth cookie risks | Applies only when using cookies; must also address CSRF |
+| `Content-Disposition` | Directs browser download handling | Use appropriately for file exports, avoiding client-controlled filename exploits |
 
-### 3.1. Content-Type, nosniff và dữ liệu phản hồi
+### 3.1. Content-Type, nosniff, and Response Payloads
 
-Với JSON API, hãy trả `Content-Type: application/json` hoặc `application/problem+json` cho lỗi theo Problem Details. Với tài liệu HTML, trả `text/html; charset=UTF-8`. Với tệp tải xuống, chỉ định đúng media type và `Content-Disposition` phù hợp. Header `X-Content-Type-Options: nosniff` giúp tránh một số trường hợp browser giải thích kiểu dữ liệu sai, nhưng không thay thế encode/escape output khi đưa dữ liệu lên trang HTML.
+For JSON APIs, return `Content-Type: application/json` or `application/problem+json` for Problem Details errors. For HTML docs, return `text/html; charset=UTF-8`. For downloads, specify exact media types and `Content-Disposition`. `X-Content-Type-Options: nosniff` prevents certain browser MIME-sniffing misinterpretations, though it does not replace output encoding/escaping when inserting data into HTML pages.
 
-Ví dụ phản hồi chứa thông tin tài khoản:
+Example response containing account data:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -119,11 +119,11 @@ Cache-Control: no-store
 {"id":"u-42","email":"user@example.test"}
 ~~~
 
-`Cache-Control: no-store` yêu cầu cache không lưu request/response ở các cache tuân thủ chuẩn; nó không xóa dữ liệu đã lưu trước đó, không ngăn client lưu dữ liệu cố ý và không bảo vệ dữ liệu khỏi logging. `no-cache` **không đồng nghĩa** “không lưu”: cache có thể lưu nhưng phải tái xác nhận trước khi sử dụng. `private` cho phép browser cache và chặn shared cache; chỉ dùng khi chính sách dữ liệu cho phép. API công khai có thể chủ động dùng `public, max-age=...` hoặc ETag, nhưng phải xác định rõ resource và tránh cache nhầm dữ liệu người dùng/tenant khác.
+`Cache-Control: no-store` instructs compliant caches not to store the request or response; it does not purge previously cached entries, stop intentional client storage, or protect against logging. `no-cache` **does not mean** "do not store": caches may store responses but must revalidate before reuse. `private` permits browser caching while blocking shared caches; use only when data policy permits. Public APIs can intentionally use `public, max-age=...` or ETags, provided resources are clearly scoped and never mix user/tenant data.
 
-### 3.2. CSP, frame và trang tài liệu API
+### 3.2. CSP, Framing, and API Documentation Pages
 
-Nếu triển khai Swagger UI, Redoc hoặc admin console trong cùng hệ thống, đó là **trang HTML chạy JavaScript** nên cần CSP phù hợp. Ví dụ chính sách khởi đầu cho trang HTML hoàn toàn do ứng dụng kiểm soát:
+When hosting Swagger UI, Redoc, or an admin console in the same system, those are **HTML pages executing JavaScript** and need tailored CSPs. Example starter policy for fully app-controlled HTML:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'
@@ -131,23 +131,23 @@ X-Frame-Options: DENY
 Referrer-Policy: no-referrer
 ~~~
 
-Đây là ví dụ chính sách nghiêm ngặt, không bảo đảm chạy nguyên vẹn với mọi Swagger UI: một số build cần script/style được cấp bằng nonce hoặc hash, và `connect-src` phải đúng API origin. Nên kiểm tra CSP ở chế độ `Content-Security-Policy-Report-Only` trước khi bật thực thi trên trang đang hoạt động; tuyệt đối không mở `unsafe-inline` rộng rãi chỉ để bỏ qua lỗi mà chưa hiểu nguyên nhân.
+This is a strict example and is not guaranteed to work unmodified with every Swagger UI build: some bundles need nonced or hashed scripts/styles, and `connect-src` must match the API origin. Test CSP in `Content-Security-Policy-Report-Only` mode before enforcing on live pages; never open broad `unsafe-inline` just to silence errors without understanding why.
 
-`frame-ancestors` điều khiển nguồn được phép nhúng trang và **không thể đặt bằng thẻ HTML meta**. `X-Frame-Options: DENY` là lớp tương thích cho browser cũ. Nếu có trang thực sự cần nhúng hợp lệ, hãy thiết kế chính sách riêng cho trang đó. Các header như COOP/COEP/CORP có thể cần trong ứng dụng browser đặc thù, nhưng có thể làm hỏng tích hợp nhúng hoặc tải tài nguyên; không nên áp đặt như checklist chung cho mọi JSON endpoint.
+`frame-ancestors` governs allowed embedders and **cannot be set via an HTML meta tag**. `X-Frame-Options: DENY` provides compatibility for older browsers. If a page legitimately needs framing, define a targeted policy for that page. Headers like COOP/COEP/CORP may be needed for specialized browser apps, but can break embeds or asset loading; do not apply them blindly across every JSON endpoint.
 
-Không tiếp tục khuyên dùng `X-XSS-Protection` làm biện pháp chính: cơ chế cũ không còn là kiểm soát đáng tin cậy. CSP, escaping đúng ngữ cảnh, template an toàn và tránh DOM XSS mới là trọng tâm với HTML.
+Stop recommending `X-XSS-Protection` as a primary control: that legacy mechanism is no longer reliable. CSP, context-aware escaping, safe templating, and avoiding DOM XSS are what matter for HTML.
 
-### 3.3. Cookie, CSRF và CORS
+### 3.3. Cookies, CSRF, and CORS
 
-REST API dùng `Authorization: Bearer ...` do client gửi rõ ràng thường có đặc tính trình duyệt khác với API dùng session cookie tự động đính kèm. Nếu dùng cookie:
+REST APIs using explicit `Authorization: Bearer ...` headers behave differently in browsers from APIs using auto-attached session cookies. When using cookies:
 
 ~~~http
 Set-Cookie: __Host-session=<opaque-value>; Path=/; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-`Secure` chỉ gửi cookie qua kết nối an toàn; `HttpOnly` chặn truy cập bằng JavaScript trong browser; `SameSite` hỗ trợ giảm một số tình huống CSRF nhưng **không thay thế** CSRF token và chính sách origin khi nghiệp vụ cần. Tiền tố `__Host-` đòi hỏi `Secure`, `Path=/` và không có thuộc tính `Domain` trên browser hỗ trợ. `SameSite=None` phải đi cùng `Secure`, chỉ dùng khi thực sự cần cross-site. Hạn chế dùng cookie dài hạn cho token có quyền cao và xác định rõ quy trình logout/revoke.
+`Secure` sends cookies only over encrypted links; `HttpOnly` blocks browser JavaScript access; `SameSite` helps curb some CSRF vectors **without replacing** CSRF tokens and origin checks when required. The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` attribute in supporting browsers. `SameSite=None` requires `Secure` and should only be used when cross-site behavior is genuinely needed. Avoid long-lived cookies for high-privilege tokens and define clear logout/revocation flows.
 
-CORS chỉ là chính sách browser đọc phản hồi cross-origin, **không phải lớp xác thực**. Một chương trình Java, cURL hoặc server khác không bị ngăn chỉ vì response thiếu `Access-Control-Allow-Origin`. Không coi preflight `OPTIONS` thành công là bằng chứng request thật có quyền truy cập. Với API cho phép một frontend quản trị:
+CORS is purely a browser policy for reading cross-origin responses, **not an authentication layer**. A Java client, cURL, or another server is unaffected by a missing `Access-Control-Allow-Origin` header. Never treat a passing `OPTIONS` preflight as proof an actual request is authorized. For an API permitting an admin frontend:
 
 ~~~http
 OPTIONS /api/v1/reports HTTP/1.1
@@ -162,13 +162,13 @@ Access-Control-Allow-Headers: authorization,content-type
 Vary: Origin
 ~~~
 
-Chính sách CORS chỉ cho phép origin đã duyệt; đừng phản chiếu bừa giá trị `Origin` từ client. Khi response thay đổi theo origin, cache phải có `Vary: Origin`; nhiều framework cũng thêm `Vary: Access-Control-Request-Method` và `Vary: Access-Control-Request-Headers`. Không dùng `Access-Control-Allow-Origin: *` cùng credential; với cookie cross-origin cần allowlist cụ thể, `Access-Control-Allow-Credentials: true` và biện pháp CSRF phù hợp.
+CORS policies must permit only approved origins; never blindly reflect client `Origin` headers. When responses vary by origin, caches need `Vary: Origin`; many frameworks also add `Vary: Access-Control-Request-Method` and `Vary: Access-Control-Request-Headers`. Never combine `Access-Control-Allow-Origin: *` with credentials; cross-origin cookies require explicit allowlists, `Access-Control-Allow-Credentials: true`, and proper CSRF defenses.
 
-## 4. TLS termination và forwarded headers
+## 4. TLS Termination and Forwarded Headers
 
-Khi trình duyệt dùng HTTPS tới gateway nhưng gateway chuyển tiếp HTTP tới ứng dụng, Spring có thể thấy `request.isSecure() == false` và sinh redirect sai scheme hoặc bỏ qua HSTS nếu không có cấu hình proxy đáng tin cậy. Các header như `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host` và `X-Forwarded-For` chỉ đáng tin khi được đặt bởi **proxy do tổ chức quản lý**, sau khi loại bỏ giá trị client tự gửi.
+When browsers connect over HTTPS to a gateway that forwards plain HTTP to the app, Spring may observe `request.isSecure() == false` and emit wrong-scheme redirects or omit HSTS unless trusted proxy handling is configured. Headers like `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-For` are trustworthy only when set by an **organization-managed proxy** after stripping client-supplied values.
 
-Ví dụ Nginx minh họa một ingress duy nhất trước backend trong mạng riêng:
+Illustrative Nginx config for a single ingress in front of a private-network backend:
 
 ~~~nginx
 server {
@@ -192,20 +192,20 @@ server {
 }
 ~~~
 
-Trong ví dụ, `api_backend` được giả định chỉ truy cập được từ mạng private của gateway; khi đường truyền qua vùng không tin cậy hãy dùng HTTPS hoặc mTLS giữa proxy và backend. Việc đặt `X-Forwarded-For` bằng `$remote_addr` minh họa thao tác **ghi đè đầu vào** tại ingress; trong kiến trúc nhiều proxy phải thiết lập chính sách tin cậy/real IP cụ thể cho từng hop, không tự động tin phần tử đầu tiên của chuỗi do client gửi. Với Nginx, `add_header` có quy tắc kế thừa theo location: nếu cấu hình lại `add_header` ở location con, cần kiểm tra các header cấp trên có còn được gửi không. Từ khóa `always` giúp gửi header kể cả nhiều phản hồi lỗi.
+In this example, `api_backend` is assumed reachable only from the gateway's private network; across untrusted hops, use HTTPS or mTLS between proxy and backend. Setting `X-Forwarded-For` to `$remote_addr` illustrates **overwriting client input** at ingress; multi-proxy setups must configure explicit hop trust/real-IP rules rather than blindly trusting the first element of a client-sent chain. In Nginx, `add_header` follows location inheritance: redefining `add_header` inside a nested location can drop parent headers unless repeated. The `always` keyword ensures headers are sent on error responses as well.
 
-Hai hướng triển khai hợp lệ:
+Two valid deployment patterns:
 
-1. **TLS kết thúc ở gateway:** gateway quản lý chứng chỉ, giao thức và HSTS; backend dùng forwarded headers đã được gateway chuẩn hóa. Chỉ gateway được kết nối tới backend, và lớp mạng giữa các thành phần được bảo vệ.
-2. **TLS kết thúc trực tiếp ở Spring:** Spring sở hữu keystore và trả HTTPS trực tiếp. Nếu có proxy phía trước, vẫn phải định nghĩa rõ scheme, trusted hop và trách nhiệm phát HSTS.
+1. **TLS terminated at gateway:** the gateway owns certificates, protocols, and HSTS; the backend consumes gateway-normalized forwarded headers. Only the gateway can reach the backend, and inter-component links are protected.
+2. **TLS terminated directly in Spring:** Spring owns the keystore and serves HTTPS directly. If a proxy sits in front, still define scheme, trusted hops, and HSTS ownership explicitly.
 
-Nên chỉ định **một nơi chịu trách nhiệm chuẩn** cho mỗi security header để tránh giá trị trùng nhau hoặc mâu thuẫn giữa gateway và ứng dụng. Đồng thời không dùng forwarded IP do client tự khai để quyết định quyền quản trị hoặc miễn trừ rate limit.
+Designate **one authoritative owner** for each security header to avoid duplicated or conflicting values between gateway and app. Likewise, never use client-declared forwarded IPs to grant admin privileges or bypass rate limits.
 
-## 5. Cấu hình Spring Boot và Spring Security
+## 5. Spring Boot and Spring Security Configuration
 
-Ví dụ sử dụng Spring Boot 3 và Spring Security 6. Phần mã minh họa một JSON API stateless với JWT trong header, không dùng session cookie làm thông tin xác thực. Spring Security mặc định đã có một số header an toàn, nhưng ứng dụng vẫn cần cấu hình phù hợp với route, mức nhạy cảm và vị trí TLS termination.
+Example using Spring Boot 3 and Spring Security 6, illustrating a stateless JSON API with JWTs in headers and no session cookies for authentication. Spring Security enables several safe headers by default, yet applications still need settings matched to routes, sensitivity, and TLS termination placement.
 
-### 5.1. Filter chain cho API
+### 5.1. Filter Chain for the API
 
 ~~~java
 @Configuration
@@ -236,15 +236,15 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-Cần các import Spring Security tương ứng (`HttpSecurity`, `SecurityFilterChain`, `SessionCreationPolicy`, `AbstractHttpConfigurer`, `Customizer`, `HttpMethod` và `ReferrerPolicyHeaderWriter`). Đây là filter chain cho `/api/**`; các URL tài liệu, health, actuator hoặc trang HTML cần filter chain/chính sách riêng và phải được đối chiếu thứ tự, `securityMatcher`, cũng như quy tắc fallback. Quy tắc `.anyRequest().authenticated()` chỉ yêu cầu đăng nhập; **hành động nhạy cảm phải có thêm permission/role và kiểm tra quyền đối tượng tại service**.
+Requires matching Spring Security imports (`HttpSecurity`, `SecurityFilterChain`, `SessionCreationPolicy`, `AbstractHttpConfigurer`, `Customizer`, `HttpMethod`, and `ReferrerPolicyHeaderWriter`). This chain covers `/api/**`; documentation URLs, health, actuator, or HTML pages need separate filter chains/policies with carefully verified order, `securityMatcher`, and fallback rules. `.anyRequest().authenticated()` requires only login; **sensitive actions still need explicit permissions/roles and service-level object authorization**.
 
-Spring Security thường chỉ thêm HSTS khi request được xem là **secure**. Vì thế cấu hình `.httpStrictTransportSecurity(...)` không có nghĩa backend sau proxy HTTP sẽ phát HSTS nếu nó không nhận biết đúng scheme. Nếu gateway đã sở hữu HSTS, có thể bỏ cấu hình HSTS khỏi chain và kiểm tra header ở ingress; nếu Spring sở hữu, kiểm tra HTTPS nhận diện đúng qua proxy đã được tin cậy.
+Spring Security normally emits HSTS only when the request is deemed **secure**. Thus `.httpStrictTransportSecurity(...)` does not guarantee an HTTP-proxied backend sends HSTS unless it recognizes the scheme accurately. If the gateway already owns HSTS, omit HSTS here and verify at ingress; if Spring owns it, verify HTTPS detection through the trusted proxy.
 
-`csrf(AbstractHttpConfigurer::disable)` chỉ phù hợp với API không sử dụng browser cookie để tự động gửi thông tin xác thực. Với API dùng session/cookie, cần bảo vệ CSRF cho thao tác đổi trạng thái; tắt CSRF một cách máy móc có thể tạo lỗ hổng.
+`csrf(AbstractHttpConfigurer::disable)` fits only APIs that do not use auto-sent browser cookies for authentication. For session/cookie APIs, protect state-changing operations against CSRF; disabling CSRF mechanically creates vulnerabilities.
 
-### 5.2. Cache-Control cho dữ liệu nhạy cảm
+### 5.2. Cache-Control for Sensitive Data
 
-Không nhất thiết phải ép `no-store` cho mọi resource: một API catalog công khai có thể được cache chủ động nhằm giảm tải, trong khi token, thông tin hồ sơ, dữ liệu sức khỏe hoặc bí mật phải có chính sách hạn chế phù hợp.
+Not every resource needs `no-store`: a public catalog API can be intentionally cached to cut load, whereas tokens, profile details, health records, or secrets need strict limits.
 
 ~~~java
 @RestController
@@ -266,9 +266,9 @@ class ProfileController {
 }
 ~~~
 
-`ProfileService` và `ProfileDto` là thành phần ứng dụng giả định. Tầng nghiệp vụ vẫn phải phân quyền dữ liệu hồ sơ; cache header không thay thế kiểm tra quyền. Nếu hệ thống dùng CDN, hãy rà soát cả cache key, `Authorization`, `Cookie`, `Vary` và chính sách caching tại gateway để dữ liệu của người dùng/tenant này không được trả cho người khác.
+`ProfileService` and `ProfileDto` are assumed application types. Business layers must still authorize profile data; cache headers do not replace permission checks. When using a CDN, audit cache keys, `Authorization`, `Cookie`, `Vary`, and gateway caching policies so one user's/tenant's data is never served to another.
 
-### 5.3. CORS có allowlist
+### 5.3. Allowlisted CORS
 
 ~~~java
 @Bean
@@ -277,7 +277,7 @@ CorsConfigurationSource corsConfigurationSource() {
     cors.setAllowedOrigins(List.of("https://console.example.test"));
     cors.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE"));
     cors.setAllowedHeaders(List.of("Authorization", "Content-Type"));
-    cors.setAllowCredentials(false); // Ví dụ dùng Bearer, không dùng cookie.
+    cors.setAllowCredentials(false); // Example uses Bearer, not cookies.
     cors.setMaxAge(3600L);
 
     UrlBasedCorsConfigurationSource source =
@@ -287,11 +287,11 @@ CorsConfigurationSource corsConfigurationSource() {
 }
 ~~~
 
-Filter chain ở mục 5.1 đã bật `.cors(Customizer.withDefaults())` để Spring Security xử lý preflight trước bước xác thực cần thiết. Đưa tập origin vào cấu hình môi trường được quản lý và kiểm tra giá trị hợp lệ khi khởi động; tránh wildcard và phản chiếu origin một cách tự động. Đừng hiểu `setAllowCredentials(false)` là cấm header Bearer: nó quy định chế độ credential của CORS trong browser, còn bearer token do ứng dụng gửi được xét theo chính sách và cách gọi frontend.
+The filter chain in Section 5.1 enables `.cors(Customizer.withDefaults())` so Spring Security processes preflights before auth enforcement. Put allowed origins in managed environment config and validate values at startup; avoid wildcards and automatic origin reflection. Do not confuse `setAllowCredentials(false)` with blocking Bearer headers: it governs browser CORS credentials mode, while app-sent bearer tokens follow policy and frontend call patterns.
 
-### 5.4. TLS trực tiếp tại Spring
+### 5.4. Direct TLS in Spring
 
-Khi ứng dụng tự kết thúc HTTPS, có thể cấu hình keystore PKCS#12 bên ngoài repository:
+When the application terminates HTTPS itself, configure a PKCS#12 keystore outside the repository:
 
 ~~~yaml
 server:
@@ -304,25 +304,25 @@ server:
     key-alias: api-server
 ~~~
 
-Tên alias và đường dẫn phải khớp keystore thực tế; giá trị `TLS_KEYSTORE_PASSWORD` được tiêm từ cơ chế secret của runtime, không commit trong mã nguồn. Môi trường production cần cơ chế quản lý/gia hạn/reload chứng chỉ thích hợp; một số cách thay chứng chỉ đòi hỏi restart hay reload dịch vụ. Nếu TLS kết thúc ở ingress, cấu hình HTTPS nên đặt ở ingress, đồng thời chặn backend khỏi Internet.
+Alias and path must match the real keystore; `TLS_KEYSTORE_PASSWORD` is injected via runtime secret management and never committed to source control. Production needs proper certificate lifecycle/renewal/reloading; some replacement flows require restarting or reloading the service. When TLS terminates at ingress, configure HTTPS at ingress and block direct Internet access to the backend.
 
-Đằng sau trusted reverse proxy, Spring Boot hỗ trợ `server.forward-headers-strategy`, ví dụ `framework` để xử lý forwarded headers. **Chỉ bật khi** backend nằm sau proxy tin cậy đã lọc header đầu vào và kết nối trực tiếp từ Internet tới backend bị chặn. Nếu proxy gửi header không được chuẩn hóa, thiết lập này có thể biến dữ liệu client gửi thành nguồn xác định host, scheme, URL redirect và IP.
+Behind a trusted reverse proxy, Spring Boot supports `server.forward-headers-strategy`, e.g. `framework`, to handle forwarded headers. **Enable this only when** the backend sits behind a trusted proxy that sanitizes incoming headers and direct Internet connections to the backend are blocked. If an untrusted proxy forwards unsanitized headers, this setting lets clients spoof host, scheme, redirect URLs, and IP addresses.
 
-## 6. Cấu hình môi trường và bảo vệ vận hành
+## 6. Environment Configuration and Operational Hardening
 
-Cùng một artifact ứng dụng nên nhận cấu hình theo môi trường, qua deployment configuration và secret manager; tránh tạo các bản build riêng với bí mật nhúng trong code. Tuy nhiên, “đọc giá trị từ biến môi trường” không tự động bảo đảm an toàn: biến môi trường có thể bị lộ qua công cụ quản trị, log, process dump hoặc quyền truy cập host.
+A single application artifact should receive per-environment settings via deployment config and secret managers rather than creating custom builds with embedded secrets. Still, "reading from environment variables" does not automatically ensure safety: env vars can leak via admin tools, logs, process dumps, or host access.
 
-| Hạng mục | Local / Test | Staging | Production |
+| Item | Local / Test | Staging | Production |
 | --- | --- | --- | --- |
-| TLS | Có thể dùng CA phát triển, chỉ trong môi trường cách ly | Chứng chỉ hợp lệ, mô phỏng ingress thực tế | Chứng chỉ tin cậy, giám sát hết hạn, xoay vòng |
-| Secret | Dữ liệu giả, không đưa secret production vào máy dev | Secret riêng, phạm vi hạn chế | Secret manager, rotation, quyền tối thiểu |
-| CORS | Origin dev được chỉ định rõ | Origin staging chính xác | Chỉ frontend tin cậy, không wildcard credential |
-| Logging | Có thể tăng độ chi tiết có kiểm soát | Phục vụ kiểm chứng | Không log token/PII, không bật debug kéo dài |
-| Swagger/OpenAPI UI | Có thể bật cho học và phát triển | Được kiểm soát truy cập | Chỉ công khai nếu chủ đích; hạn chế/đóng UI quản trị |
-| Actuator | Health và các endpoint cần để phát triển | Giống production | Exposure tối thiểu, bảo vệ endpoint nhạy cảm |
-| Cấu hình lỗi | Có thể xem trace trong môi trường cô lập | Trả lỗi tương tự production | Không lộ stack trace, secret, chi tiết nội bộ |
+| TLS | Dev CA acceptable, isolated environments only | Valid certificates, mirroring real ingress | Trusted certificates, expiry alerts, rotation |
+| Secrets | Synthetic data, never put prod secrets on dev machines | Dedicated scoped secrets | Secret manager, rotation, least privilege |
+| CORS | Explicit dev origins | Exact staging origins | Trusted frontends only, no wildcard credentials |
+| Logging | Controlled verbosity allowed | Used for verification | Never log tokens/PII, no prolonged debug logging |
+| Swagger/OpenAPI UI | Can be enabled for learning/dev | Access-controlled | Public only if intentional; restrict/disable admin UI |
+| Actuator | Health and needed dev endpoints | Matches production | Minimal exposure, protect sensitive endpoints |
+| Error details | Traces visible in isolated environments | Production-like error responses | Never expose stack traces, secrets, internal details |
 
-Ví dụ cấu hình production thiên về giới hạn exposure:
+Example production configuration minimizing exposure:
 
 ~~~yaml
 server:
@@ -344,42 +344,42 @@ logging:
     org.springframework.security: INFO
 ~~~
 
-Việc bảo vệ management port, metrics, health details và API tài liệu còn phụ thuộc network policy và filter chain thực tế. Chỉ giới hạn exposure trong cấu hình không thay thế biện pháp chặn truy cập ở ingress. `health` public có thể hợp lý cho probe nhưng không nên tiết lộ cấu hình, danh sách phụ thuộc hoặc phiên bản thư viện; `env`, `configprops`, `heapdump` và endpoint thao tác vận hành cần được khóa chặt hoặc không exposure.
+Securing management ports, metrics, health details, and API docs also depends on network policies and real filter chains. Limiting config exposure alone does not replace ingress access blocks. Public `health` may suit probes, but should not reveal configs, dependency lists, or library versions; `env`, `configprops`, `heapdump`, and operational mutation endpoints must be locked down or unexposed.
 
-Nên đặt chính sách cấu hình tối thiểu cho từng môi trường:
+Establish baseline config policies per environment:
 
-1. **Bí mật và chứng chỉ:** private key, keystore password, DB credential, OAuth client secret và API key nằm ngoài repository/container image; cấp quyền đọc tối thiểu, thay định kỳ hoặc ngay khi nghi lộ. Không in secret ra console khi lỗi khởi động.
-2. **Nguồn cấu hình:** xác định rõ thứ tự ưu tiên của property từ YAML, profile, biến môi trường và tham số dòng lệnh. Tránh cấu hình cũ còn sót trong file profile khiến production bật debug hoặc cho phép origin quá rộng.
-3. **Fail closed:** nếu thiếu issuer, audience, CORS allowlist bắt buộc, khóa hoặc secret, ứng dụng nên từ chối khởi động hoặc từ chối chức năng tương ứng thay vì âm thầm dùng giá trị development.
-4. **Ranh giới mạng:** chỉ mở những port công khai cần thiết; backend, database và management port không thể bị gọi trực tiếp từ Internet. Giao tiếp liên vùng tin cậy cần TLS và danh tính dịch vụ.
-5. **Vận hành:** thiết lập cảnh báo hết hạn chứng chỉ, lỗi bắt tay TLS, tăng đột biến 401/403, thay đổi cấu hình hoặc phát sinh bất thường ở endpoint nhạy cảm; giới hạn dữ liệu nhạy cảm trong audit log.
-6. **Triển khai và rollback:** cấu hình được version hóa như chính sách (không kèm bí mật), review thay đổi gateway/HSTS/TLS/CORS, có smoke test trên môi trường thật và kế hoạch khôi phục nếu policy gây gián đoạn.
+1. **Secrets and certificates:** private keys, keystore passwords, DB credentials, OAuth client secrets, and API keys stay outside repositories/container images; grant minimal read access and rotate regularly or on suspected compromise. Never print secrets to console on startup failures.
+2. **Configuration precedence:** clarify property priority across YAML, profiles, environment variables, and CLI arguments. Avoid leftover profile overrides that accidentally leave debug mode or broad CORS origins enabled in production.
+3. **Fail closed:** if issuer, audience, required CORS allowlists, keys, or secrets are missing, fail startup or disable the feature rather than silently falling back to development defaults.
+4. **Network boundaries:** expose only required public ports; backend, database, and management ports must not be directly reachable from the Internet. Cross-zone trusted links need TLS and service identities.
+5. **Operations:** alert on certificate expiry, TLS handshake failures, 401/403 spikes, config changes, and anomalies on sensitive endpoints; minimize sensitive data in audit logs.
+6. **Deployment and rollback:** version configuration as policy (without secrets), review gateway/HSTS/TLS/CORS changes, run live smoke tests, and keep rollback plans if a policy change causes outages.
 
-Một lỗi đáng chú ý là để `server.forward-headers-strategy: framework` cùng rule dựa `X-Forwarded-For` trong môi trường mà backend có thể bị truy cập thẳng. Người gọi có thể tự đặt header và đánh lừa logic gắn với địa chỉ IP. Nếu cần kiểm soát truy cập quản trị, dùng xác thực dịch vụ và quyền người dùng; giới hạn IP tại proxy/firewall chỉ là một lớp hỗ trợ.
+A notable pitfall is enabling `server.forward-headers-strategy: framework` alongside rules using `X-Forwarded-For` when the backend is directly reachable. Callers can forge headers to spoof IP-based logic. Use service auth and user permissions for admin controls; proxy/firewall IP rules are only an auxiliary layer.
 
-## 7. Kiểm thử và xác minh cấu hình thực tế
+## 7. Testing and Verifying Real Configurations
 
-Kiểm thử đơn vị của Spring không kiểm tra được toàn bộ đường đi TLS ngoài thực tế. Cần kết hợp **kiểm thử response ở ứng dụng**, kiểm tra từ bên ngoài ingress và quan sát secret/certificate trong deployment.
+Spring unit tests cannot validate the full real-world TLS path. Combine **application response tests**, external ingress probes, and deployment secret/certificate checks.
 
-### 7.1. Smoke test từ máy client
+### 7.1. Client-Side Smoke Tests
 
-Thử với hostname thực và không tắt kiểm tra chứng chỉ:
+Test against real hostnames without disabling certificate validation:
 
 ~~~bash
-# Kiểm tra certificate chain, tên host và kết nối HTTPS.
+# Check certificate chain, hostname, and HTTPS connection.
 curl -vI https://api.example.test/api/v1/public/status
 
-# Xem status/header, kể cả khi API trả 401/403.
+# Inspect status/headers, even when API returns 401/403.
 curl -sS -D - -o /dev/null https://api.example.test/api/v1/me
 
-# Xem quá trình bắt tay TLS và chứng chỉ phía server.
+# Inspect TLS handshake and server certificate.
 openssl s_client -connect api.example.test:443 \
     -servername api.example.test -verify_return_error
 ~~~
 
-Đọc kết quả để xác nhận chứng chỉ phù hợp với hostname, còn hiệu lực, chuỗi tin cậy đầy đủ, chính sách TLS được áp dụng và header xuất hiện đúng trên **cả response thành công lẫn lỗi**. `openssl s_client` giúp khảo sát chain và xác thực CA tùy trust store cấu hình; cần kết hợp với client kiểm tra hostname như `curl`, không coi một thông báo “connected” là đủ. Nếu dùng wildcard certificate hoặc SNI, thử từng hostname thực; nếu TLS terminated ở CDN/gateway, kết quả bên ngoài phản ánh lớp đó thay vì cấu hình Spring.
+Verify from the output that the certificate matches the hostname, is unexpired, has a complete trust chain, enforces TLS policy, and emits expected headers on **both success and error responses**. `openssl s_client` inspects chains and CA trust per configured trust store; pair it with hostname-verifying clients like `curl` rather than treating "connected" as sufficient. For wildcard certs or SNI, test every real hostname; if TLS terminates at a CDN/gateway, external checks reflect that layer rather than Spring config.
 
-Kiểm tra CORS với cả origin được phép và bị từ chối:
+Test CORS with both allowed and rejected origins:
 
 ~~~bash
 curl -i -X OPTIONS https://api.example.test/api/v1/reports \
@@ -392,11 +392,11 @@ curl -i -X OPTIONS https://api.example.test/api/v1/reports \
   -H "Access-Control-Request-Method: POST"
 ~~~
 
-Kỳ vọng origin hợp lệ được nhận header tương ứng; origin không hợp lệ không được cấp quyền CORS. Phản hồi preflight có thể mang mã khác nhau tùy framework, nhưng điều quan trọng là chính sách không cho browser đọc/truy cập cross-origin ngoài danh sách. **Tiếp tục thử request thật** với token thiếu quyền để chắc chắn backend trả `401`/`403`; CORS không phải security test cho chức năng quản trị.
+Allowed origins should receive matching CORS headers; disallowed origins must not be granted CORS access. Preflight status codes vary by framework, but what matters is denying cross-origin browser access outside the allowlist. **Follow up with actual requests** using under-privileged tokens to prove the backend still returns `401`/`403`; CORS is not an authorization test for admin actions.
 
-### 7.2. Spring MockMvc test header
+### 7.2. Spring MockMvc Header Tests
 
-Giả định API có `GET /api/v1/me` trả dữ liệu riêng tư và filter chain ở mục 5.1 chịu trách nhiệm đặt HSTS:
+Assuming `GET /api/v1/me` returns private data and the filter chain in Section 5.1 owns HSTS:
 
 ~~~java
 @SpringBootTest
@@ -420,56 +420,56 @@ class SecurityHeadersIT {
 }
 ~~~
 
-Ví dụ cần import JUnit, MockMvc, `spring-security-test`, các matcher và Hamcrest tương ứng; dữ liệu profile kiểm thử phải khớp principal giả lập. `.secure(true)` giả lập HTTPS để kiểm tra cơ chế phát HSTS của Spring. Nếu hệ thống phát HSTS tại gateway, đừng ép MockMvc kiểm tra header của gateway; kiểm tra **deployed response** qua HTTPS từ ngoài thay thế. `jwt()` của Spring Security Test tạo authentication giả, không xác minh chữ ký hay chứng chỉ: viết integration test riêng với `JwtDecoder` và TLS thật.
+Example requires JUnit, MockMvc, `spring-security-test`, matchers, and Hamcrest imports; test profile fixtures must match the mocked principal. `.secure(true)` simulates HTTPS to trigger Spring's HSTS emission. If a gateway emits HSTS instead, do not force MockMvc to check gateway headers; verify **deployed HTTPS responses** externally. Spring Security Test's `jwt()` mocks authentication without checking signatures or certificates: add dedicated integration tests with real `JwtDecoder` and TLS.
 
-Một ma trận kiểm tra tối thiểu:
+Minimum verification matrix:
 
-| Trường hợp | Bằng chứng cần có |
+| Case | Required evidence |
 | --- | --- |
-| HTTPS đúng host và chứng chỉ hợp lệ | Client kết nối thành công mà không bật insecure mode |
-| Chứng chỉ sai hostname, hết hạn, CA lạ | Client từ chối kết nối; test negative với hạ tầng thử nghiệm |
-| HSTS trên HTTPS, kể cả response lỗi | Header có từ ingress hoặc app theo phân công |
-| JSON nhạy cảm | `Content-Type` đúng, `nosniff`, `Cache-Control: no-store` |
-| JSON công khai được cache | TTL và cache key có chủ đích; không trộn dữ liệu tenant |
-| CORS allowed/disallowed origin | Preflight đúng allowlist; actual request vẫn cần quyền |
-| Trang Swagger/admin HTML | CSP/frame policy hiệu lực, không chặn asset hợp lệ |
-| Cookie xác thực | `Secure`, `HttpOnly`, `SameSite` và kiểm thử CSRF |
-| API truy cập trực tiếp backend | Bị chặn bởi network policy hoặc nhận TLS và auth phù hợp |
-| Actuator/config production | Chỉ endpoint dự kiến được exposure; không lộ môi trường/secret |
+| Valid HTTPS host and certificate | Client connects cleanly without insecure mode |
+| Wrong hostname, expired cert, unknown CA | Client rejects connection; negative test against test infra |
+| HSTS over HTTPS, including errors | Header present from ingress or app per ownership |
+| Sensitive JSON | Proper `Content-Type`, `nosniff`, `Cache-Control: no-store` |
+| Cacheable public JSON | Intentional TTL and cache key; zero tenant mixing |
+| CORS allowed/disallowed origins | Preflight honors allowlist; actual requests still require authz |
+| Swagger/admin HTML pages | Effective CSP/frame policies without breaking legitimate assets |
+| Auth cookies | `Secure`, `HttpOnly`, `SameSite`, plus CSRF tests |
+| Direct backend API access | Blocked by network policy or protected by TLS and auth |
+| Production actuator/config | Only intended endpoints exposed; zero env/secret leaks |
 
-### 7.3. Các lỗi dễ gây kết luận sai
+### 7.3. Pitfalls Leading to False Conclusions
 
-- Đo security headers trên HTTP redirect rồi kết luận HTTPS response đã đúng; cần đo **URL cuối và từng status**.
-- Chỉ đo response `200` trong khi `401`, `403`, `404`, `500` từ gateway lại thiếu header bắt buộc.
-- Kiểm tra HSTS qua MockMvc với request không được đánh dấu secure rồi tưởng Spring không hỗ trợ HSTS.
-- Sử dụng `curl -k` trong bài smoke test làm mất bằng chứng xác minh certificate.
-- Thấy `Access-Control-Allow-Origin` đúng rồi kết luận endpoint có phân quyền; yêu cầu từ Java/cURL không bị giới hạn bởi CORS.
-- Thấy `no-cache` rồi tin rằng không cache lưu thông tin nhạy cảm; cần phân biệt với `no-store` và chính sách tại CDN.
-- Thử certificate chỉ ở một ingress trong khi có nhiều hostname, cluster, region và endpoint quản trị phụ.
+- Measuring security headers on an HTTP redirect and assuming the HTTPS response is set; verify **the final URL and every status code**.
+- Checking only `200` responses while gateway `401`, `403`, `404`, and `500` responses drop required headers.
+- Testing HSTS in MockMvc without marking the request secure and concluding Spring lacks HSTS support.
+- Using `curl -k` in smoke tests, discarding certificate verification evidence.
+- Seeing `Access-Control-Allow-Origin` and concluding the endpoint enforces authorization; Java/cURL callers ignore browser CORS.
+- Seeing `no-cache` and assuming sensitive data is never stored; distinguish it from `no-store` and CDN policies.
+- Testing certificates on only one ingress across multi-hostname, multi-cluster, multi-region, or secondary admin endpoints.
 
-## 8. Bài tập thực hành
+## 8. Practice Exercises
 
-**Bài tập 1 — Chọn header theo loại response.** Thiết kế header cho ba endpoint: `GET /api/v1/catalog` trả dữ liệu công khai có thể cache, `GET /api/v1/me` trả email cá nhân, và `GET /docs` phục vụ Swagger UI. Giải thích sự khác nhau về `Cache-Control`, `Content-Type`, CSP, frame policy và HSTS. Nêu lý do vì sao CSP nghiêm ngặt có thể ảnh hưởng Swagger UI nhưng ít tác dụng với JSON thuần.
+**Exercise 1 — Choosing headers per response type.** Design headers for three endpoints: `GET /api/v1/catalog` returning cacheable public data, `GET /api/v1/me` returning personal email, and `GET /docs` serving Swagger UI. Explain differences across `Cache-Control`, `Content-Type`, CSP, framing policies, and HSTS. Explain why strict CSP impacts Swagger UI yet does little for pure JSON.
 
-**Bài tập 2 — Sửa cấu hình proxy.** Gateway nhận kết nối HTTPS nhưng backend có thể truy cập trực tiếp qua port public. Ứng dụng bật `server.forward-headers-strategy=framework`, ghi log IP từ `X-Forwarded-For` và dựa vào IP đó để miễn xác thực. Hãy lập sơ đồ tấn công, đề xuất cấu hình network/proxy, sửa chính sách xác thực, và viết test chứng minh client không thể tự khai báo forwarded header để nhận quyền cao hơn.
+**Exercise 2 — Fixing proxy configuration.** A gateway terminates HTTPS while the backend is directly reachable on a public port. The app enables `server.forward-headers-strategy=framework`, logs `X-Forwarded-For`, and exempts that IP from authentication. Diagram the attack, propose network/proxy fixes, fix the auth policy, and write a test proving clients cannot spoof forwarded headers for higher privileges.
 
-**Bài tập 3 — Chuẩn hóa staging và production.** Một hệ thống lưu private key trong container image, bật actuator `env` công khai, trả stack trace cho client, và cho phép mọi CORS origin. Lập bảng gồm rủi ro, thay đổi cấu hình, chủ thể chịu trách nhiệm và kiểm thử xác nhận sau triển khai. Bổ sung phương án xoay vòng chứng chỉ không làm lộ khóa và phương án rollback khi thay đổi CORS/HSTS gây gián đoạn.
+**Exercise 3 — Hardening staging and production.** A system bakes private keys into container images, exposes actuator `env` publicly, returns stack traces to clients, and allows all CORS origins. Build a table of risks, config changes, owners, and post-deploy verification tests. Add a key-safe certificate rotation plan and a rollback plan if CORS/HSTS changes break clients.
 
-**Bài tập 4 — Kiểm thử Java/Spring.** Tạo endpoint `GET /api/v1/me` và dùng Spring Security/MockMvc kiểm tra `nosniff`, `no-store`, response lỗi 401/403 và HSTS theo thiết kế TLS termination. Viết một smoke test cURL chạy sau triển khai kiểm tra hostname/certificate và cùng bộ header. Đánh dấu rõ điều gì MockMvc kiểm được và điều gì phải đo ngoài ingress.
+**Exercise 4 — Java/Spring testing.** Build `GET /api/v1/me` and use Spring Security/MockMvc to verify `nosniff`, `no-store`, 401/403 error responses, and HSTS per TLS termination design. Write a post-deploy cURL smoke test verifying hostname/certificate and the same header set. Clearly mark what MockMvc proves versus what must be measured outside ingress.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-Một lời giải đạt yêu cầu phải chứng minh: (1) mọi đường công khai dùng HTTPS với xác thực certificate đúng; (2) gateway/backend có ranh giới tin cậy forwarded headers; (3) header phù hợp với dữ liệu JSON, HTML và cookie; (4) secret, actuator và chế độ debug được bảo vệ theo môi trường; (5) kiểm thử bao phủ response thành công, lỗi, origin không hợp lệ và cấu hình thực tế tại điểm truy cập công khai.
+A satisfactory solution proves: (1) all public paths use HTTPS with proper certificate verification; (2) gateway/backend enforce a forwarded-header trust boundary; (3) headers fit JSON, HTML, and cookie contexts; (4) secrets, actuators, and debug modes are hardened per environment; (5) tests cover success, error, disallowed origins, and live public entry-point configuration.
 
-## 9. Checklist trước khi phát hành
+## 9. Pre-Release Checklist
 
-- [ ] TLS 1.2/1.3 được cấu hình đúng; chứng chỉ hợp lệ cho mọi hostname, private key và việc gia hạn được quản lý.
-- [ ] Không có Java client hoặc health check production bỏ qua certificate/hostname verification.
-- [ ] HTTPS termination, HSTS và forwarded headers có chủ sở hữu, trusted proxy và kiểm thử từ bên ngoài.
-- [ ] JSON nhạy cảm có `no-store`; resource cache công khai có TTL/cache key phù hợp; media type đi kèm `nosniff`.
-- [ ] Swagger UI/trang HTML có CSP và frame policy được thử trên giao diện thật; API JSON không bị áp chính sách vô nghĩa.
-- [ ] CORS chỉ cho phép origin cần thiết; session cookie có `Secure`/`HttpOnly`/`SameSite` và cơ chế CSRF phù hợp.
-- [ ] Không có secret trong repo, image, log hoặc body lỗi; actuator và management endpoint chỉ exposure đúng nhu cầu.
-- [ ] Kiểm thử tự động và smoke test kiểm tra cả response lỗi, CORS, TLS, health và các đường truy cập khác nhau.
+- [ ] TLS 1.2/1.3 configured properly; valid certificates across all hostnames, private keys and renewals managed.
+- [ ] No production Java client or health check disables certificate/hostname verification.
+- [ ] HTTPS termination, HSTS, and forwarded headers have clear owners, trusted proxies, and external tests.
+- [ ] Sensitive JSON has `no-store`; public cached resources have intentional TTLs/cache keys; media types pair with `nosniff`.
+- [ ] Swagger UI/HTML pages have CSP and frame policies tested in real UI; JSON APIs avoid meaningless policies.
+- [ ] CORS allows only required origins; session cookies have `Secure`/`HttpOnly`/`SameSite` and proper CSRF defense.
+- [ ] No secrets in repos, images, logs, or error bodies; actuators and management endpoints expose only what is needed.
+- [ ] Automated and smoke tests verify error responses, CORS, TLS, health, and alternate access paths.
 
-**Kết luận:** TLS bảo vệ kết nối, HTTP security header giảm rủi ro khi client xử lý phản hồi, còn cấu hình môi trường bảo vệ ranh giới vận hành. Với REST API, cả ba phải được xác minh trên **đường request thực tế qua gateway đến service**, đồng thời duy trì xác thực, phân quyền và kiểm soát dữ liệu ở tầng nghiệp vụ.
+**Conclusion:** TLS protects the connection, HTTP security headers reduce client-side response risks, and environment configuration protects operational boundaries. For REST APIs, all three must be verified along the **actual request path from gateway to service**, while maintaining authentication, authorization, and data controls in the business layer.

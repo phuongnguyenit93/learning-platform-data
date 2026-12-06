@@ -1,121 +1,121 @@
-# transactional.id, producer epoch và cơ chế fencing
+# transactional.id, producer epoch, and fencing mechanism
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka transaction cho phép producer ghi nhiều record vào một hoặc nhiều partition theo một đơn vị nguyên tử. Để khôi phục transaction khi producer restart và ngăn một process cũ tiếp tục ghi sau khi quyền sở hữu đã chuyển sang process mới, Kafka dùng transactional ID, producer ID, producer epoch và cơ chế fencing.
+Kafka transactions allow a producer to write multiple records to one or more partitions as an atomic unit. To recover transactions when a producer restarts and prevent an old process from continuing to write after ownership has moved to a new process, Kafka uses a transactional ID, producer ID, producer epoch, and a fencing mechanism.
 
-Trọng tâm của bài học là cách Kafka nhận diện một logical producer qua transactional ID, cách transaction coordinator cấp hoặc khôi phục producer identity, cách epoch phân biệt producer hiện tại với producer cũ, và vì sao một producer bị fencing phải dừng hoạt động. Người học sẽ cấu hình KafkaProducer và Spring Kafka, triển khai transaction, xử lý ProducerFencedException và áp dụng đúng transactional ID khi chạy nhiều instance.
+The focus of this lesson is how Kafka identifies a logical producer via its transactional ID, how the transaction coordinator assigns or recovers producer identity, how the epoch distinguishes the current producer from an old producer, and why a fenced producer must stop operating. You will configure `KafkaProducer` and Spring Kafka, implement transactions, handle `ProducerFencedException`, and apply transactional IDs properly when running multiple instances.
 
-Sau bài học, người học có thể:
+After this lesson, you can:
 
-- Phân biệt transactional.id, producer ID, producer epoch và client.id.
-- Giải thích vai trò của transaction coordinator và internal topic __transaction_state.
-- Mô tả cách initTransactions đăng ký producer và tăng epoch.
-- Giải thích fencing và vì sao producer cũ bị từ chối.
-- Chọn transactional ID ổn định, duy nhất cho từng logical producer đang hoạt động.
-- Phân biệt idempotent producer với transactional producer.
-- Dùng KafkaProducer transaction để ghi nhiều record và commit/abort.
-- Dùng transaction cho consume-transform-produce và commit input offset nguyên tử với output.
-- Cấu hình transaction trong Spring Kafka và xử lý lỗi fencing.
+- Distinguish between `transactional.id`, producer ID, producer epoch, and `client.id`.
+- Explain the role of the transaction coordinator and the internal topic `__transaction_state`.
+- Describe how `initTransactions` registers a producer and increments the epoch.
+- Explain fencing and why old producers are rejected.
+- Choose a stable, unique transactional ID for each active logical producer.
+- Distinguish between an idempotent producer and a transactional producer.
+- Use `KafkaProducer` transactions to write multiple records and commit/abort.
+- Use transactions for consume-transform-produce and atomically commit input offsets with output.
+- Configure transactions in Spring Kafka and handle fencing errors.
 
-## 1. Vấn đề mà producer fencing giải quyết
+## 1. The problem that producer fencing solves
 
-Hãy hình dung một ứng dụng xử lý đơn hàng có logical worker tên order-transformer-0. Worker này đang ghi kết quả vào Kafka. Process bị treo hoặc mất kết nối, hệ thống orchestration khởi động một process mới để tiếp quản cùng công việc. Process cũ có thể hồi phục sau một khoảng pause và tiếp tục gửi request.
+Imagine an order-processing application with a logical worker named `order-transformer-0`. This worker is writing results to Kafka. The process hangs or loses connection, and the orchestration system starts a new process to take over the same work. The old process may recover after a pause and continue sending requests.
 
-Nếu Kafka không phân biệt được process cũ và process mới, cả hai có thể cùng ghi transaction cho một logical worker. Điều này có thể tạo output trùng, transaction chồng lấn hoặc làm sai thứ tự xử lý.
+If Kafka cannot distinguish the old process from the new process, both could write transactions for the same logical worker. This could produce duplicate output, overlapping transactions, or incorrect processing order.
 
-Kafka giải quyết bằng fencing:
+Kafka solves this with fencing:
 
-1. Logical producer được định danh bằng transactional ID ổn định.
-2. Khi producer mới khởi tạo với cùng transactional ID, transaction coordinator cấp producer epoch mới.
-3. Producer cũ vẫn giữ epoch cũ.
-4. Request từ producer cũ bị broker/coordinator từ chối vì epoch đã lỗi thời.
-5. Chỉ producer sở hữu epoch mới tiếp tục điều khiển transaction của logical producer đó.
+1. A logical producer is identified by a stable transactional ID.
+2. When a new producer initializes with the same transactional ID, the transaction coordinator assigns a new producer epoch.
+3. The old producer still holds the old epoch.
+4. Requests from the old producer are rejected by the broker/coordinator because the epoch is stale.
+5. Only the producer holding the new epoch continues controlling transactions for that logical producer.
 
 ~~~mermaid
 sequenceDiagram
-    participant Old as Producer cũ
+    participant Old as Old producer
     participant TC as Transaction coordinator
-    participant New as Producer mới
+    participant New as New producer
     Old->>TC: initTransactions(transactional.id)
     TC-->>Old: PID=700, epoch=4
-    Note over Old: Process cũ bị treo/mất kết nối
+    Note over Old: Old process hangs/disconnects
     New->>TC: initTransactions(same transactional.id)
-    TC->>TC: Tăng producer epoch
+    TC->>TC: Increment producer epoch
     TC-->>New: PID=700, epoch=5
-    Old->>TC: Gửi request với epoch=4
+    Old->>TC: Send request with epoch=4
     TC-->>Old: Producer fenced
-    New->>TC: Gửi transaction với epoch=5
-    TC-->>New: Request được chấp nhận
+    New->>TC: Send transaction with epoch=5
+    TC-->>New: Request accepted
 ~~~
 
-Fencing bảo vệ quyền sở hữu của một logical producer. Nó không phải cơ chế phân quyền người dùng và cũng không thay thế ACL/SASL/TLS. Một producer có credential hợp lệ vẫn có thể bị fencing nếu dùng transactional ID đã được producer mới tiếp quản.
+Fencing protects ownership of a logical producer. It is not a user authorization mechanism and does not replace ACL/SASL/TLS. A producer with valid credentials can still be fenced if it uses a transactional ID that a new producer has already taken over.
 
-## 2. Bốn khái niệm cần phân biệt
+## 2. Four concepts to distinguish
 
-| Khái niệm | Ý nghĩa | Vòng đời |
+| Concept | Meaning | Lifecycle |
 |---|---|---|
-| client.id | Tên client dùng cho log, metric và quan sát kết nối | Do ứng dụng cấu hình; không xác định quyền sở hữu transaction |
-| transactional.id | Định danh ổn định của logical transactional producer | Được dùng để tìm transaction coordinator và khôi phục quyền sở hữu qua restart |
-| producer ID (PID) | Định danh producer do Kafka cấp | Được dùng trong giao thức producer, idempotence và transaction |
-| producer epoch | Thế hệ hiện tại của producer ID/transactional producer | Tăng khi producer mới tiếp quản cùng transactional ID để fencing epoch cũ |
+| `client.id` | Client name used for logs, metrics, and connection observability | Configured by the application; does not determine transaction ownership |
+| `transactional.id` | Stable identifier of a logical transactional producer | Used to locate the transaction coordinator and recover ownership across restarts |
+| producer ID (PID) | Producer identifier assigned by Kafka | Used in the producer protocol, idempotence, and transactions |
+| producer epoch | Current generation of the producer ID/transactional producer | Incremented when a new producer takes over the same transactional ID to fence the old epoch |
 
-Không dùng client.id thay cho transactional.id. Hai producer có thể dùng client ID giống nhau mà không có fencing theo transaction identity. Ngược lại, hai producer dùng cùng transactional ID sẽ cạnh tranh cùng một quyền sở hữu dù client.id khác nhau.
+Do not use `client.id` in place of `transactional.id`. Two producers can share the same client ID without fencing based on transaction identity. Conversely, two producers using the same transactional ID compete for the same ownership even if their `client.id` values differ.
 
 ### 2.1. transactional.id
 
-transactional.id là tên logical producer do ứng dụng chọn. Kafka dùng ID này để xác định transaction coordinator quản lý producer và transaction state tương ứng.
+`transactional.id` is a logical producer name chosen by the application. Kafka uses this ID to determine the transaction coordinator managing the producer and its corresponding transaction state.
 
-Các yêu cầu thiết kế:
+Design requirements:
 
-- Ổn định qua lần restart của cùng một logical producer để Kafka nhận ra lần tiếp quản.
-- Duy nhất giữa các logical producer đang hoạt động đồng thời trong cùng cluster.
-- Có thể suy ra từ service, môi trường và shard/instance identity.
-- Không tạo ngẫu nhiên một ID mới ở mỗi lần restart nếu muốn fencing producer cũ.
-- Không để nhiều instance độc lập cùng dùng một ID nếu chúng phải hoạt động song song.
+- Stable across restarts of the same logical producer so Kafka recognizes the takeover.
+- Unique among concurrently active logical producers in the same cluster.
+- Can be derived from service, environment, and shard/instance identity.
+- Do not generate a random new ID on each restart if you want to fence the old producer.
+- Do not let multiple independent instances share one ID if they must operate in parallel.
 
-Ví dụ:
+Examples:
 
-| Logical worker | transactional.id gợi ý |
+| Logical worker | Suggested transactional.id |
 |---|---|
-| Worker 0 của order transformer production | prod-order-transformer-0 |
-| Worker 1 của order transformer production | prod-order-transformer-1 |
-| Worker 0 của môi trường staging | staging-order-transformer-0 |
-| Worker 0 của billing projection | prod-billing-projection-0 |
+| Worker 0 of production order transformer | prod-order-transformer-0 |
+| Worker 1 of production order transformer | prod-order-transformer-1 |
+| Worker 0 of staging environment | staging-order-transformer-0 |
+| Worker 0 of billing projection | prod-billing-projection-0 |
 
-Đưa môi trường vào ID giúp tránh hai ứng dụng staging và production vô tình dùng chung transactional ID khi cùng kết nối một Kafka cluster.
+Including the environment in the ID helps prevent staging and production applications from accidentally sharing a transactional ID when connected to the same Kafka cluster.
 
 ### 2.2. Producer ID
 
-Producer ID là định danh số do Kafka cấp khi producer khởi tạo. Producer ID cùng sequence number giúp broker nhận diện các batch và retry từ cùng producer, hỗ trợ idempotence.
+A Producer ID is a numeric identifier assigned by Kafka when the producer initializes. The Producer ID together with the sequence number helps the broker identify batches and retries from the same producer, supporting idempotence.
 
-Ứng dụng không tự chọn PID và không nên lưu PID như một định danh nghiệp vụ. Khi dùng transactional ID, producer nhận PID/epoch từ transaction coordinator trong quá trình initTransactions.
+Applications do not choose the PID themselves and should not store the PID as a business identifier. When using a transactional ID, the producer receives the PID/epoch from the transaction coordinator during `initTransactions`.
 
 ### 2.3. Producer epoch
 
-Epoch là số thế hệ của producer. Khi một producer mới khởi tạo với cùng transactional ID, coordinator tăng epoch để phân biệt producer mới với producer cũ. Các request mang epoch cũ không còn quyền thực hiện thao tác transaction.
+The epoch is the producer's generation number. When a new producer initializes with the same transactional ID, the coordinator increments the epoch to distinguish the new producer from the old one. Requests carrying an old epoch no longer have permission to perform transaction operations.
 
-Có thể xem epoch như một token về quyền sở hữu theo thời gian:
+You can think of the epoch as a time-ordered ownership token:
 
-- Epoch mới hơn đại diện owner hiện tại.
-- Epoch cũ đại diện process đã bị thay thế.
-- Broker từ chối request của owner cũ sau khi epoch mới được đăng ký.
+- A newer epoch represents the current owner.
+- An older epoch represents a replaced process.
+- Brokers reject requests from the old owner after the new epoch is registered.
 
-Epoch không phải timestamp và không biểu thị số lượng record đã gửi. Nó là một phần của giao thức để Kafka phát hiện producer stale.
+The epoch is not a timestamp and does not indicate the number of records sent. It is part of the protocol so Kafka can detect stale producers.
 
-## 3. Transaction coordinator và __transaction_state
+## 3. Transaction coordinator and __transaction_state
 
-Kafka có transaction coordinator để quản lý trạng thái transaction và producer identity gắn với transactional ID. Coordinator được xác định dựa trên partition của internal topic __transaction_state tương ứng với transactional ID.
+Kafka has a transaction coordinator to manage transaction state and the producer identity tied to a transactional ID. The coordinator is determined based on the partition of the internal topic `__transaction_state` corresponding to the transactional ID.
 
-Internal topic __transaction_state lưu metadata trạng thái transaction cần cho việc khôi phục sau lỗi coordinator hoặc producer restart. Topic này do Kafka quản lý bằng cơ chế lưu trạng thái nội bộ và compaction; ứng dụng không ghi record nghiệp vụ vào đây và không được sửa file log trực tiếp.
+The internal topic `__transaction_state` stores transaction state metadata needed for recovery after a coordinator failure or producer restart. This topic is managed by Kafka via internal state storage and compaction; applications do not write business records to it and must not edit log files directly.
 
-Quy trình khái quát:
+General flow:
 
-1. Producer gửi InitProducerId thông qua initTransactions.
-2. Kafka tìm transaction coordinator cho transactional ID.
-3. Coordinator cấp hoặc khôi phục producer ID và epoch.
-4. Coordinator quản lý trạng thái transaction, participant partition và kết quả commit/abort.
-5. Khi producer restart với cùng transactional ID, coordinator tăng epoch và fencing owner cũ.
+1. Producer sends `InitProducerId` via `initTransactions`.
+2. Kafka locates the transaction coordinator for the transactional ID.
+3. The coordinator assigns or recovers the producer ID and epoch.
+4. The coordinator manages transaction state, participant partitions, and commit/abort outcomes.
+5. When the producer restarts with the same transactional ID, the coordinator increments the epoch and fences the old owner.
 
 ~~~mermaid
 flowchart TB
@@ -128,116 +128,116 @@ flowchart TB
     TC -->|Prepare and marker coordination| B[Partition leaders]
 ~~~
 
-Sơ đồ mô tả quan hệ logic. Trong cluster thực tế, nhiều transaction coordinator được phân bố trên các broker; mỗi transactional ID được ánh xạ tới một partition của __transaction_state.
+The diagram illustrates logical relationships. In a real cluster, multiple transaction coordinators are distributed across brokers; each transactional ID is mapped to a partition of `__transaction_state`.
 
-### 3.1. Vì sao transaction state cần replication?
+### 3.1. Why does transaction state need replication?
 
-Nếu broker đang làm transaction coordinator dừng, Kafka cần có thể khôi phục trạng thái transaction từ internal topic đã replicate. Replication của __transaction_state giúp coordinator mới tiếp quản sau khi leader partition thay đổi.
+If the broker acting as the transaction coordinator stops, Kafka must be able to recover transaction state from the replicated internal topic. Replication of `__transaction_state` allows a new coordinator to take over after partition leadership changes.
 
-Nếu internal transaction topic không có đủ replica hoặc gặp lỗi storage, producer có thể không khởi tạo/commit transaction thành công. Vì vậy, production cần thiết kế replication factor, min ISR và health của broker cho internal topic.
+If the internal transaction topic lacks sufficient replicas or encounters storage errors, producers may fail to initialize or commit transactions. Therefore, production needs properly designed replication factor, min ISR, and broker health for the internal topic.
 
-### 3.2. Quan sát internal topic
+### 3.2. Observing the internal topic
 
-Có thể kiểm tra partition, leader, replica và ISR của internal topic:
+You can inspect partitions, leaders, replicas, and ISR of the internal topic:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic __transaction_state
 ~~~
 
-Đây là thao tác quan sát metadata topic. Không dùng console producer/consumer để ghi trực tiếp vào __transaction_state và không tự sửa key/value nội bộ.
+This is a topic metadata observation command. Do not use a console producer/consumer to write directly to `__transaction_state` and do not manually modify internal keys/values.
 
-## 4. initTransactions và quy trình cấp epoch
+## 4. initTransactions and epoch assignment flow
 
-Với KafkaProducer, khi cấu hình transactional.id, ứng dụng phải gọi initTransactions trước khi bắt đầu transaction. Lời gọi này đăng ký producer với transaction coordinator, lấy producer identity và hoàn tất việc xử lý trạng thái transaction còn lại từ instance trước theo giao thức Kafka.
+With `KafkaProducer`, when `transactional.id` is configured, the application must call `initTransactions` before starting a transaction. This call registers the producer with the transaction coordinator, retrieves the producer identity, and completes handling of any remaining transaction state from the previous instance according to the Kafka protocol.
 
-Vòng đời cơ bản:
+Basic lifecycle:
 
-1. Tạo KafkaProducer với transactional.id.
-2. Gọi initTransactions một lần trước transaction đầu tiên.
-3. Gọi beginTransaction để bắt đầu transaction.
-4. Gửi các record thuộc transaction.
-5. Gọi commitTransaction nếu toàn bộ công việc thành công.
-6. Gọi abortTransaction nếu cần hủy transaction.
-7. Tiếp tục transaction tiếp theo trên producer đó.
+1. Create `KafkaProducer` with `transactional.id`.
+2. Call `initTransactions` once before the first transaction.
+3. Call `beginTransaction` to start a transaction.
+4. Send the records belonging to the transaction.
+5. Call `commitTransaction` if all work succeeds.
+6. Call `abortTransaction` if the transaction needs to be canceled.
+7. Continue to the next transaction on that producer.
 
 ~~~mermaid
 flowchart TD
     A[Create KafkaProducer] --> B[initTransactions]
-    B --> C[Nhận PID và epoch hiện tại]
+    B --> C[Receive current PID and epoch]
     C --> D[beginTransaction]
     D --> E[Send records]
-    E --> F{Xử lý thành công?}
-    F -->|Có| G[commitTransaction]
-    F -->|Không| H[abortTransaction]
-    G --> I[Transaction tiếp theo]
+    E --> F{Processing succeeded?}
+    F -->|Yes| G[commitTransaction]
+    F -->|No| H[abortTransaction]
+    G --> I[Next transaction]
     H --> I
     I --> D
 ~~~
 
-Không gọi initTransactions trước mỗi transaction. Hàm này là bước khởi tạo/đăng ký producer instance; beginTransaction và commit/abort mới là các thao tác lặp theo từng transaction.
+Do not call `initTransactions` before every transaction. This method is the producer instance initialization/registration step; `beginTransaction` and commit/abort are the operations repeated per transaction.
 
-### 4.1. Điều gì xảy ra khi producer mới khởi động?
+### 4.1. What happens when a new producer starts?
 
-Giả sử producer cũ đang dùng:
+Suppose the old producer was using:
 
 ~~~properties
 transactional.id=prod-order-transformer-0
 ~~~
 
-Process mới tiếp quản cùng logical worker và khởi tạo producer với cùng ID. Coordinator tăng epoch, xử lý trạng thái transaction trước đó theo quy tắc khôi phục, sau đó trả producer identity mới. Producer cũ không thể tiếp tục commit transaction bằng epoch cũ.
+A new process takes over the same logical worker and initializes a producer with the same ID. The coordinator increments the epoch, handles previous transaction state according to recovery rules, and then returns the new producer identity. The old producer can no longer commit transactions using the old epoch.
 
-Điều này đặc biệt quan trọng khi process cũ không chết hẳn mà chỉ bị pause dài, mất network tạm thời hoặc bị tách khỏi hệ thống điều phối. Fencing ngăn zombie process tiếp tục ghi sau khi owner mới đã tiếp quản.
+This is especially important when the old process has not completely died but only experienced a long pause, temporary network loss, or disconnection from the coordination system. Fencing prevents a zombie process from continuing to write after the new owner has taken over.
 
-### 4.2. Init producer có thể phải chờ
+### 4.2. Producer initialization may have to wait
 
-initTransactions có thể cần liên lạc coordinator, khôi phục transaction state và hoàn tất xử lý transaction cũ. Do đó, không nên gọi nó trong request path cho từng record. Khởi tạo producer ở lifecycle của worker/service và xử lý lỗi startup rõ ràng.
+`initTransactions` may need to contact the coordinator, recover transaction state, and finish processing old transactions. Therefore, it should not be called on the per-record request path. Initialize the producer in the worker/service lifecycle and handle startup errors explicitly.
 
-## 5. Cơ chế fencing hoạt động ra sao?
+## 5. How does fencing work?
 
-Khi coordinator cấp epoch mới cho transactional ID, producer cũ trở thành stale producer. Broker và coordinator kiểm tra epoch trong các request liên quan. Request dùng epoch cũ bị từ chối.
+When the coordinator issues a new epoch for a transactional ID, the old producer becomes a stale producer. Brokers and coordinators check the epoch in relevant requests. Requests using an old epoch are rejected.
 
-Các tình huống điển hình:
+Typical scenarios:
 
-- Process mới khởi động lại cùng transactional ID trong khi process cũ vẫn còn sống.
-- Orchestrator chuyển logical shard sang node khác nhưng node cũ chưa dừng hoàn toàn.
-- Hai process vô tình cấu hình cùng transactional ID.
-- Một producer cũ tiếp tục gửi hoặc commit sau khi owner mới đã đăng ký.
+- A new process starts with the same transactional ID while the old process is still alive.
+- An orchestrator moves a logical shard to another node, but the old node has not fully stopped.
+- Two processes accidentally configure the same transactional ID.
+- An old producer continues sending or committing after the new owner has registered.
 
 ### 5.1. ProducerFencedException
 
-Java client có thể báo ProducerFencedException khi producer đã mất quyền sở hữu transactional ID. Đây là lỗi fatal đối với producer instance bị fencing.
+The Java client can throw `ProducerFencedException` when the producer has lost ownership of the transactional ID. This is a fatal error for the fenced producer instance.
 
-Khi gặp fencing:
+When encountering fencing:
 
-- Dừng sử dụng producer instance cũ.
-- Không retry transaction bằng chính instance đã bị fencing.
-- Đóng producer và kết thúc worker cũ.
-- Kiểm tra cấu hình để tránh hai instance đồng thời dùng cùng ID ngoài chủ đích.
-- Để logical owner hiện tại tiếp tục công việc.
+- Stop using the old producer instance.
+- Do not retry the transaction with the fenced instance itself.
+- Close the producer and terminate the old worker.
+- Check configuration to avoid two instances concurrently using the same ID unintentionally.
+- Let the current logical owner continue the work.
 
-Không bắt ProducerFencedException rồi lặp lại beginTransaction/commitTransaction trên cùng producer. Epoch của instance đó đã lỗi thời; retry không thể khôi phục quyền sở hữu.
+Do not catch `ProducerFencedException` and then repeat `beginTransaction`/`commitTransaction` on the same producer. That instance's epoch is stale; retrying cannot restore ownership.
 
-### 5.2. Fencing khác lỗi network
+### 5.2. Fencing vs. network errors
 
-| Tình huống | Ý nghĩa | Hướng xử lý |
+| Situation | Meaning | How to handle |
 |---|---|---|
-| Network timeout tạm thời | Chưa nhận được response; kết quả một request có thể chưa rõ | Để producer retry theo giao thức hoặc xử lý trạng thái transaction theo exception |
-| Coordinator unavailable | Chưa liên lạc được coordinator hiện tại | Chờ coordinator phục hồi theo timeout/retry phù hợp |
-| ProducerFencedException | Producer đã mất quyền sở hữu epoch/transactional ID | Dừng và đóng producer cũ |
-| Transaction timeout | Transaction vượt giới hạn thời gian | Abort hoặc xử lý theo trạng thái producer/error semantics |
-| Authorization failure | Principal không có quyền cần thiết | Sửa ACL/credential; không đổi transactional ID để né quyền |
+| Transient network timeout | Response not received yet; outcome of a request may be unknown | Let the producer retry per protocol or handle transaction state according to the exception |
+| Coordinator unavailable | Unable to reach the current coordinator | Wait for coordinator recovery with appropriate timeout/retry |
+| ProducerFencedException | Producer has lost epoch/transactional ID ownership | Stop and close the old producer |
+| Transaction timeout | Transaction exceeded time limit | Abort or handle according to producer state/error semantics |
+| Authorization failure | Principal lacks required permissions | Fix ACL/credentials; do not change transactional ID to bypass permissions |
 
-Không phân loại mọi exception thành fencing. Chỉ kết luận producer bị fencing khi exception/response chỉ rõ quyền sở hữu đã bị thay thế.
+Do not classify every exception as fencing. Only conclude a producer was fenced when the exception/response explicitly indicates ownership was replaced.
 
-## 6. Chọn transactional.id cho nhiều instance
+## 6. Choosing transactional.id for multiple instances
 
-Thiết kế transactional ID là quyết định vận hành quan trọng. Cần cân bằng hai yêu cầu:
+Designing the transactional ID is an important operational decision. Two requirements must be balanced:
 
-- Cùng một logical worker phải dùng lại ID qua restart để producer mới fencing process cũ.
-- Hai logical worker hoạt động song song phải dùng ID khác nhau để không fencing lẫn nhau.
+- The same logical worker must reuse its ID across restarts so the new producer fences the old process.
+- Two logical workers operating in parallel must use different IDs so they do not fence each other.
 
-Ví dụ deployment có ba shard:
+Example deployment with three shards:
 
 ~~~text
 prod-inventory-projector-0
@@ -245,27 +245,27 @@ prod-inventory-projector-1
 prod-inventory-projector-2
 ~~~
 
-Mỗi shard giữ ID ổn định. Nếu shard 1 restart, instance mới của shard 1 dùng lại ID kết thúc bằng -1. Shard 0 và shard 2 không bị ảnh hưởng.
+Each shard keeps a stable ID. If shard 1 restarts, the new instance of shard 1 reuses the ID ending in `-1`. Shard 0 and shard 2 are unaffected.
 
-### 6.1. Những cách đặt ID dễ gây lỗi
+### 6.1. Error-prone ID naming patterns
 
-| Cách đặt | Vấn đề |
+| Pattern | Problem |
 |---|---|
-| Tất cả pod dùng orders-producer | Pod mới fencing pod khác dù chúng cần chạy song song |
-| Tạo UUID mới mỗi lần process start | Không nhận diện được logical producer cũ qua restart |
-| Dùng hostname ngẫu nhiên của pod | Restart có thể tạo ID mới và không fencing đúng owner cũ |
-| Dùng cùng ID cho staging và production trên cùng cluster | Hai môi trường có thể fencing lẫn nhau |
-| Dùng ID cố định nhưng scale nhiều replica không phân biệt ordinal | Các replica tranh chấp cùng một transactional ID |
+| All pods use orders-producer | A new pod fences other pods even though they need to run in parallel |
+| Generating a new UUID on every process start | Fails to recognize the old logical producer across restarts |
+| Using random pod hostnames | Restarts may generate a new ID and fail to fence the right old owner |
+| Using the same ID for staging and production on the same cluster | Two environments can fence each other |
+| Using a fixed ID while scaling multiple replicas without ordinal distinction | Replicas contend for the same transactional ID |
 
-### 6.2. Quy tắc đặt ID
+### 6.2. ID naming rules
 
-Một mẫu có thể dùng:
+A pattern you can use:
 
 ~~~text
 <environment>-<service>-<logical-shard>
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 prod-payment-projector-0
@@ -273,28 +273,28 @@ prod-payment-projector-1
 staging-payment-projector-0
 ~~~
 
-Với StatefulSet, ordinal có thể là một phần của logical shard. Với hệ thống partition workload động, cần một cơ chế cấp lease/ownership để đảm bảo một logical shard chỉ có một owner đang hoạt động; transactional ID là lớp fencing phía Kafka, không thay thế hoàn toàn cơ chế điều phối công việc.
+With a StatefulSet, the ordinal can be part of the logical shard. With dynamic workload partitioning systems, a lease/ownership mechanism is needed to ensure a logical shard has only one active owner; the transactional ID is the Kafka-side fencing layer and does not completely replace work coordination mechanisms.
 
-## 7. Idempotent producer và transactional producer
+## 7. Idempotent producer vs. transactional producer
 
-Idempotence và transaction có liên quan nhưng không giống nhau.
+Idempotence and transactions are related but not identical.
 
-| Đặc tính | Idempotent producer | Transactional producer |
+| Characteristic | Idempotent producer | Transactional producer |
 |---|---|---|
-| Mục tiêu | Tránh duplicate do retry của producer protocol | Ghi nhiều record/partition theo một transaction nguyên tử |
-| Định danh | Producer ID và sequence number | transactional.id, producer ID và epoch |
-| Phạm vi | Các batch của producer session | Nhiều record và partition trong transaction |
-| Commit/abort | Không có transaction nghiệp vụ | Có commitTransaction/abortTransaction |
-| Fencing logical producer qua restart | Không phải mục tiêu chính | Có qua transactional ID và epoch |
-| Consume-transform-produce cùng offset | Không tự thực hiện | Có thể commit output và input offset trong cùng transaction |
+| Goal | Avoid duplicates caused by producer protocol retries | Write multiple records/partitions as an atomic transaction |
+| Identity | Producer ID and sequence number | `transactional.id`, producer ID, and epoch |
+| Scope | Batches of a producer session | Multiple records and partitions in a transaction |
+| Commit/abort | No business transaction | Has `commitTransaction`/`abortTransaction` |
+| Fencing logical producer across restarts | Not the primary goal | Yes, via transactional ID and epoch |
+| Consume-transform-produce with offsets | Does not perform automatically | Can commit output and input offsets in the same transaction |
 
-Khi cấu hình transactional.id, Kafka bật các điều kiện idempotence cần thiết cho transactional producer. Có thể khai báo enable.idempotence=true tường minh để làm rõ ý định.
+When `transactional.id` is configured, Kafka enables the idempotence conditions required for a transactional producer. You can explicitly declare `enable.idempotence=true` to clarify intent.
 
-Idempotent producer giúp retry request an toàn trong phạm vi producer identity/sequence. Transaction giúp nhiều output được nhìn thấy cùng nhau hoặc không được nhìn thấy bởi consumer dùng read_committed. Cả hai vẫn không biến side effect bên ngoài Kafka thành transaction phân tán.
+An idempotent producer makes request retries safe within the scope of producer identity/sequence. Transactions allow multiple outputs to become visible together or not be visible to `read_committed` consumers. Neither turns side effects outside Kafka into a distributed transaction.
 
-## 8. Cấu hình KafkaProducer với transactional.id
+## 8. Configuring KafkaProducer with transactional.id
 
-Ví dụ cấu hình Java:
+Java configuration example:
 
 ~~~java
 import java.util.Properties;
@@ -313,7 +313,7 @@ public class TransactionalProducerFactory {
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG,
             StringSerializer.class.getName());
 
-        // Ổn định qua restart của cùng logical worker, duy nhất giữa worker song song.
+        // Stable across restarts of the same logical worker, unique across parallel workers.
         props.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG,
             "prod-order-transformer-" + instanceId);
 
@@ -326,31 +326,31 @@ public class TransactionalProducerFactory {
 }
 ~~~
 
-Trong ví dụ, instanceId phải là logical shard identity ổn định, không phải UUID ngẫu nhiên tạo mới mỗi lần restart. Hai worker song song phải có instanceId khác nhau.
+In the example, `instanceId` must be a stable logical shard identity, not a random UUID generated on each restart. Two parallel workers must have different `instanceId` values.
 
 ### 8.1. transaction.timeout.ms
 
-transaction.timeout.ms đặt giới hạn thời gian transaction có thể mở trước khi coordinator xem transaction quá hạn và xử lý abort. Giá trị client phải nằm trong giới hạn broker, thường được kiểm soát bởi transaction.max.timeout.ms.
+`transaction.timeout.ms` sets the time limit a transaction can remain open before the coordinator considers it expired and aborts it. The client value must stay within the broker limit, typically controlled by `transaction.max.timeout.ms`.
 
-Transaction timeout quá ngắn có thể làm transaction bị abort khi batch xử lý chậm. Timeout quá dài khiến transaction mở lâu, giữ Last Stable Offset (LSO) lùi lại và làm consumer read_committed bị chặn không đọc vượt qua transaction chưa kết thúc trên partition liên quan.
+A transaction timeout that is too short can cause transactions to abort when batches process slowly. A timeout that is too long leaves transactions open longer, holding back the Last Stable Offset (LSO) and blocking `read_committed` consumers from reading past unfinished transactions on affected partitions.
 
-Hãy giữ transaction ngắn:
+Keep transactions short:
 
-- Poll một batch vừa phải.
-- Thực hiện xử lý nhanh và có giới hạn.
-- Gửi output và offset trong cùng transaction.
-- Commit hoặc abort ngay khi hoàn tất.
-- Không chờ thao tác HTTP/database dài bên trong transaction Kafka nếu có thể thiết kế lại.
+- Poll a moderate batch.
+- Perform fast, bounded processing.
+- Send output and offsets in the same transaction.
+- Commit or abort immediately upon completion.
+- Avoid waiting on long HTTP/database operations inside a Kafka transaction if you can redesign the flow.
 
 ### 8.2. transaction.max.timeout.ms
 
-transaction.max.timeout.ms là giới hạn broker cho transaction timeout mà client yêu cầu. Nếu client cấu hình transaction.timeout.ms vượt giới hạn broker, producer có thể bị từ chối khi khởi tạo transaction.
+`transaction.max.timeout.ms` is the broker limit for the transaction timeout requested by clients. If a client configures `transaction.timeout.ms` beyond the broker limit, the producer may be rejected when initializing transactions.
 
-Không tăng timeout chỉ để che giấu transaction bị treo. Trước tiên hãy xác định thời gian xử lý batch, thời gian chờ downstream và nguyên nhân transaction kéo dài.
+Do not increase timeouts just to mask hanging transactions. First identify batch processing time, downstream wait time, and why transactions take long.
 
-## 9. Ví dụ transaction cơ bản bằng KafkaProducer
+## 9. Basic transaction example with KafkaProducer
 
-Producer cần gọi initTransactions một lần, sau đó bao các record liên quan trong begin/commit hoặc abort:
+The producer needs to call `initTransactions` once, then wrap related records in begin/commit or abort:
 
 ~~~java
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -372,12 +372,12 @@ public class OrderTransactionExample {
             producer.send(new ProducerRecord<>("orders-audit", orderId, auditEvent));
             producer.commitTransaction();
         } catch (ProducerFencedException ex) {
-            // Producer đã mất ownership. Không tiếp tục dùng instance này.
+            // Producer has lost ownership. Do not continue using this instance.
             producer.close();
             throw ex;
         } catch (KafkaException ex) {
-            // Hàm phân loại dưới đây là logic ứng dụng, dựa trên exception
-            // semantics của phiên bản Kafka client đang sử dụng.
+            // The classification helper below is application logic, based on exception
+            // semantics of the Kafka client version in use.
             if (isAbortableTransactionError(ex)) {
                 producer.abortTransaction();
             } else {
@@ -389,7 +389,7 @@ public class OrderTransactionExample {
 }
 ~~~
 
-Khởi tạo:
+Initialization:
 
 ~~~java
 KafkaProducer<String, String> producer =
@@ -409,20 +409,20 @@ try {
 }
 ~~~
 
-Đây là skeleton minh họa; isAbortableTransactionError là helper do ứng dụng định nghĩa, không phải API Kafka. Trong ứng dụng production, cần phân loại lỗi abortable và fatal theo Kafka client version. Nếu abortTransaction cũng lỗi vì producer đã bị fencing hoặc gặp lỗi fatal, phải đóng producer và để logical owner hiện tại khởi tạo instance mới. Không gọi abort mù quáng sau mọi exception.
+This is an illustrative skeleton; `isAbortableTransactionError` is an application-defined helper, not a Kafka API. In production applications, classify abortable and fatal errors according to the Kafka client version. If `abortTransaction` also fails because the producer was fenced or encountered a fatal error, close the producer and let the current logical owner initialize a new instance. Do not call abort blindly after every exception.
 
-## 10. Consume-transform-produce và fencing
+## 10. Consume-transform-produce and fencing
 
-Một pattern phổ biến là consumer đọc record từ topic input, transform rồi producer ghi output. Nếu output được commit nhưng input offset chưa commit, consumer có thể đọc lại input và ghi output lần nữa. Kafka transaction cho phép commit output record và input offset trong cùng transaction.
+A common pattern is a consumer reading records from an input topic, transforming them, and a producer writing output. If output is committed but the input offset is not committed, the consumer may re-read the input and write output again. Kafka transactions allow committing output records and input offsets in the same transaction.
 
-Luồng:
+Flow:
 
-1. Consumer poll input record.
-2. Producer beginTransaction.
-3. Producer gửi output record.
-4. Producer gửi input offset vào transaction bằng sendOffsetsToTransaction.
-5. Producer commitTransaction.
-6. Consumer downstream dùng read_committed để chỉ nhìn thấy output đã commit.
+1. Consumer polls input records.
+2. Producer calls `beginTransaction`.
+3. Producer sends output records.
+4. Producer sends input offsets into the transaction using `sendOffsetsToTransaction`.
+5. Producer calls `commitTransaction`.
+6. Downstream consumers use `read_committed` to see only committed output.
 
 ~~~mermaid
 sequenceDiagram
@@ -436,10 +436,10 @@ sequenceDiagram
     P->>TC: sendOffsetsToTransaction
     TC->>K: Prepare/commit transaction markers
     TC-->>P: Commit result
-    Note over K: Output và input offset cùng transaction
+    Note over K: Output and input offset in same transaction
 ~~~
 
-### 10.1. Cấu hình consumer input
+### 10.1. Input consumer configuration
 
 ~~~java
 props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
@@ -447,9 +447,9 @@ props.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed");
 props.put(ConsumerConfig.GROUP_ID_CONFIG, "order-transformer");
 ~~~
 
-read_committed phù hợp khi input topic có thể chứa transactional records và ứng dụng chỉ muốn xử lý dữ liệu đã commit. Với input topic không dùng transaction, isolation level này vẫn hoạt động nhưng có thể có chi phí/giới hạn đọc theo LSO.
+`read_committed` is suitable when the input topic may contain transactional records and the application only wants to process committed data. For non-transactional input topics, this isolation level still works but may carry LSO-based read overhead/constraints.
 
-### 10.2. Gửi offset vào transaction
+### 10.2. Sending offsets to the transaction
 
 ~~~java
 producer.beginTransaction();
@@ -479,42 +479,42 @@ try {
 }
 ~~~
 
-isAbortableTransactionError cũng là helper ứng dụng; chỉ abort khi client còn cho phép tiếp tục sau khi hủy transaction. Với lỗi fatal hoặc fencing, đóng producer và dừng logical worker.
+`isAbortableTransactionError` is also an application helper; only abort when the client still allows continuing after canceling the transaction. For fatal or fencing errors, close the producer and stop the logical worker.
 
-currentNextOffsets là hàm ứng dụng cần tính offset tiếp theo đã xử lý an toàn theo từng partition. Không lấy offset lớn nhất của batch một cách tùy tiện nếu xử lý song song hoặc có record thất bại ở giữa; chỉ commit qua phần liên tục đã xử lý thành công.
+`currentNextOffsets` is an application function that must safely compute the next processed offset per partition. Do not arbitrarily take the maximum offset of the batch if processing in parallel or if a record in the middle fails; only commit through the contiguous range that has succeeded.
 
-Trong mô hình này, consumer không commit offset độc lập bằng commitSync. Offset input được đưa vào Kafka transaction của producer.
+In this model, the consumer does not commit offsets independently using `commitSync`. Input offsets are included in the producer's Kafka transaction.
 
-## 11. Producer bị fencing thì xử lý thế nào?
+## 11. How to handle a fenced producer
 
-Khi nhận ProducerFencedException, producer instance không còn là owner. Đây không phải lỗi transient để retry trên cùng object.
+When receiving `ProducerFencedException`, the producer instance is no longer the owner. This is not a transient error to retry on the same object.
 
-Quy trình:
+Procedure:
 
-1. Dừng nhận công việc mới trên worker bị fencing.
-2. Đánh dấu producer instance không còn sử dụng được.
-3. Đóng producer cũ.
-4. Kiểm tra transactional ID có bị trùng giữa các instance không.
-5. Chỉ logical owner hiện tại được phép khởi tạo producer mới với ID đó.
-6. Nếu worker cũ vẫn được hệ thống điều phối xem là hoạt động, xử lý ownership/lease ở tầng ứng dụng trước khi khởi động lại.
+1. Stop accepting new work on the fenced worker.
+2. Mark the producer instance as no longer usable.
+3. Close the old producer.
+4. Check whether the transactional ID is duplicated across instances.
+5. Only the current logical owner is allowed to initialize a new producer with that ID.
+6. If the old worker is still considered active by the orchestration system, resolve ownership/lease at the application layer before restarting.
 
-Không tự động tạo một transactional ID ngẫu nhiên mới khi gặp fencing để né lỗi. Làm vậy có thể khiến hai logical producer cùng xử lý một công việc dưới hai ID khác nhau và làm mất ý nghĩa fencing.
+Do not automatically generate a new random transactional ID when encountering fencing to bypass the error. Doing so can cause two logical producers to process the same work under two different IDs and defeat the purpose of fencing.
 
-### 11.1. Phân biệt producer fencing với consumer group fencing
+### 11.1. Producer fencing vs. consumer group fencing
 
-Kafka có các cơ chế fencing khác nhau:
+Kafka has different fencing mechanisms:
 
-- Producer fencing dựa trên transactional ID và producer epoch.
-- Static consumer membership có group.instance.id và có thể phát hiện member ID trùng/fenced.
-- Consumer group generation/epoch bảo vệ quyền commit offset của member theo trạng thái group.
+- Producer fencing is based on `transactional.id` and producer epoch.
+- Static consumer membership uses `group.instance.id` and can detect duplicate/fenced member IDs.
+- Consumer group generation/epoch protects a member's right to commit offsets according to group state.
 
-Các cơ chế này phục vụ đối tượng khác nhau. ProducerFencedException không phải lỗi group membership và không nên xử lý bằng cách đổi group ID.
+These mechanisms serve different subjects. `ProducerFencedException` is not a group membership error and should not be handled by changing the group ID.
 
-## 12. Spring Kafka và transactional.id prefix
+## 12. Spring Kafka and transactional.id prefix
 
-Spring Kafka hỗ trợ transaction thông qua DefaultKafkaProducerFactory, KafkaTemplate và KafkaTransactionManager. Khi cấu hình transaction ID prefix, producer factory tạo transactional ID cụ thể bằng cách ghép prefix với suffix do factory quản lý.
+Spring Kafka supports transactions through `DefaultKafkaProducerFactory`, `KafkaTemplate`, and `KafkaTransactionManager`. When configuring a transaction ID prefix, the producer factory creates concrete transactional IDs by combining the prefix with a factory-managed suffix.
 
-Ví dụ application.yml:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -530,11 +530,11 @@ spring:
         isolation.level: read_committed
 ~~~
 
-Prefix phải duy nhất giữa các application instance đang chạy đồng thời, đồng thời ổn định cho cùng logical instance qua restart để fencing có ý nghĩa. Ví dụ prod-order-transformer-0- dành cho shard 0; shard 1 cần prefix khác.
+The prefix must be unique across concurrently running application instances, while remaining stable for the same logical instance across restarts so fencing remains meaningful. For example, `prod-order-transformer-0-` is for shard 0; shard 1 needs a different prefix.
 
 ### 12.1. KafkaTemplate.executeInTransaction
 
-Ví dụ gửi hai record trong cùng transaction:
+Example sending two records in the same transaction:
 
 ~~~java
 String result = kafkaTemplate.executeInTransaction(operations -> {
@@ -544,11 +544,11 @@ String result = kafkaTemplate.executeInTransaction(operations -> {
 });
 ~~~
 
-Nếu callback hoàn tất bình thường, transaction được commit. Nếu callback ném exception, transaction được abort theo cơ chế của Spring Kafka. Ứng dụng cần xử lý exception ở tầng gọi và không coi việc gọi send() là bằng chứng transaction đã commit; kết quả cuối cùng phụ thuộc việc transaction hoàn tất.
+If the callback completes normally, the transaction is committed. If the callback throws an exception, the transaction is aborted according to Spring Kafka's mechanism. The application must handle exceptions at the caller layer and not treat calling `send()` as proof the transaction committed; the final outcome depends on transaction completion.
 
 ### 12.2. KafkaTransactionManager
 
-Có thể cấu hình KafkaTransactionManager từ ProducerFactory để tích hợp transaction với listener container hoặc Spring transaction infrastructure:
+You can configure `KafkaTransactionManager` from `ProducerFactory` to integrate transactions with a listener container or Spring transaction infrastructure:
 
 ~~~java
 @Bean
@@ -558,102 +558,102 @@ KafkaTransactionManager<String, String> kafkaTransactionManager(
 }
 ~~~
 
-Với listener container được cấu hình Kafka transaction manager, container có thể bắt đầu transaction trước khi gọi listener và commit khi listener thành công. Nếu listener ném exception, transaction được rollback/abort theo cấu hình error handler.
+With a listener container configured with a Kafka transaction manager, the container can start a transaction before invoking the listener and commit when the listener succeeds. If the listener throws an exception, the transaction is rolled back/aborted according to the error handler configuration.
 
-Spring transaction synchronization giữa Kafka và database không tự biến chúng thành một distributed atomic transaction. Nếu cần đồng bộ database và Kafka bền vững, dùng transactional outbox/inbox hoặc giải pháp phù hợp với hệ thống dữ liệu.
+Spring transaction synchronization between Kafka and a database does not automatically turn them into a distributed atomic transaction. If durable synchronization between a database and Kafka is required, use transactional outbox/inbox or a solution appropriate for the data system.
 
-## 13. Theo dõi transaction và fencing
+## 13. Monitoring transactions and fencing
 
-Các dấu hiệu nên giám sát:
+Signals to monitor:
 
-- Số lần ProducerFencedException theo service/instance.
-- Tỷ lệ transaction commit và abort.
-- Thời gian transaction mở và thời gian commit.
-- Transaction timeout và coordinator unavailable.
-- Lỗi khi khởi tạo producer hoặc gọi initTransactions.
-- Sức khỏe leader/ISR của __transaction_state.
-- Producer restart, container restart và deployment overlap.
-- Số lượng logical worker cùng tranh chấp một transactional ID.
+- Count of `ProducerFencedException` per service/instance.
+- Transaction commit and abort rates.
+- Transaction open duration and commit time.
+- Transaction timeouts and coordinator unavailable errors.
+- Errors when initializing the producer or calling `initTransactions`.
+- Leader/ISR health of `__transaction_state`.
+- Producer restarts, container restarts, and deployment overlaps.
+- Number of logical workers contending for one transactional ID.
 
-Nếu fencing tăng đột biến sau deployment, kiểm tra transaction-id-prefix có bị dùng chung giữa các replica không. Nếu transaction timeout tăng, đo thời gian xử lý batch và downstream latency trước khi tăng timeout.
+If fencing spikes after a deployment, check whether `transaction-id-prefix` is shared across replicas. If transaction timeouts increase, measure batch processing time and downstream latency before raising the timeout.
 
-### 13.1. Kiểm tra internal topic và broker log
+### 13.1. Checking the internal topic and broker logs
 
 ~~~bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic __transaction_state
 ~~~
 
-Kiểm tra broker log để tìm transaction coordinator movement, transaction timeout, producer fencing và lỗi replication của internal topic. Không đọc hoặc ghi trực tiếp dữ liệu nhị phân trong __transaction_state để sửa transaction.
+Check broker logs for transaction coordinator movement, transaction timeouts, producer fencing, and internal topic replication errors. Do not read or write binary data directly in `__transaction_state` to fix transactions.
 
-## 14. Chẩn đoán lỗi thường gặp
+## 14. Common troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| ProducerFencedException ngay sau startup | Một producer khác đang dùng cùng transactional.id | Tìm instance trùng ID, bảo đảm prefix/ID duy nhất |
-| Producer cũ tiếp tục ghi rồi bị fencing | Instance mới đã tiếp quản logical producer | Dừng worker cũ, kiểm tra orchestrator/lease và lifecycle |
-| initTransactions timeout | Coordinator unavailable, internal topic lỗi hoặc network | Kiểm tra coordinator, __transaction_state, broker và network |
-| Transaction timeout | Transaction mở quá lâu hoặc batch xử lý chậm | Giảm batch, tối ưu xử lý, kiểm tra transaction.timeout.ms |
-| Transaction bị abort liên tục | Exception trong xử lý, producer fencing hoặc timeout | Phân loại nguyên nhân, kiểm tra producer epoch và log coordinator |
-| Consumer read_committed bị đứng ở một partition | Có transaction đang mở khiến LSO chưa tiến lên | Tìm producer transaction chưa commit/abort và transaction timeout |
-| Spring Kafka các instance fencing lẫn nhau | transaction-id-prefix bị dùng chung | Tạo prefix duy nhất theo logical instance |
-| Output xuất hiện thiếu một phần | Consumer dùng read_uncommitted hoặc transaction bị abort | Kiểm tra isolation.level và trạng thái transaction |
-| Internal transaction topic thiếu ISR | Broker down hoặc replica lag | Khôi phục broker/replica và kiểm tra replication factor |
+| ProducerFencedException right after startup | Another producer is using the same transactional.id | Find the duplicate ID instance, ensure unique prefix/ID |
+| Old producer keeps writing and gets fenced | A new instance has taken over the logical producer | Stop the old worker, check orchestrator/lease and lifecycle |
+| initTransactions timeout | Coordinator unavailable, internal topic error, or network | Check coordinator, `__transaction_state`, broker, and network |
+| Transaction timeout | Transaction open too long or slow batch processing | Reduce batch, optimize processing, check `transaction.timeout.ms` |
+| Transactions repeatedly aborted | Processing exception, producer fencing, or timeout | Classify the root cause, check producer epoch and coordinator logs |
+| Consumer read_committed stuck on a partition | An open transaction keeps LSO from advancing | Find the uncommitted/unaborted producer transaction and check transaction timeout |
+| Spring Kafka instances fencing each other | `transaction-id-prefix` is shared | Create a unique prefix per logical instance |
+| Partial output appears | Consumer uses `read_uncommitted` or transaction aborted | Check `isolation.level` and transaction state |
+| Internal transaction topic under-replicated ISR | Broker down or replica lag | Recover broker/replica and check replication factor |
 
-## 15. Bài tập thực hành
+## 15. Hands-on exercises
 
-### Bài tập 1: Quan sát producer epoch và fencing
+### Exercise 1: Observe producer epoch and fencing
 
-1. Tạo một producer với transactional.id ổn định lab-transformer-0.
-2. Gọi initTransactions và gửi một transaction.
-3. Khởi chạy producer thứ hai với cùng transactional.id trong một process khác.
-4. Gọi initTransactions trên producer thứ hai.
-5. Thử gửi/commit bằng producer cũ và quan sát ProducerFencedException.
-6. Giải thích vì sao producer cũ không thể tiếp tục sử dụng instance hiện tại.
+1. Create a producer with a stable `transactional.id` `lab-transformer-0`.
+2. Call `initTransactions` and send a transaction.
+3. Start a second producer with the same `transactional.id` in another process.
+4. Call `initTransactions` on the second producer.
+5. Attempt to send/commit using the old producer and observe `ProducerFencedException`.
+6. Explain why the old producer cannot continue using its current instance.
 
-Chỉ thực hiện bài tập trên cluster lab. Không dùng transactional ID của ứng dụng production.
+Only perform this exercise on a lab cluster. Do not use a production application's transactional ID.
 
-### Bài tập 2: Chọn transactional ID cho nhiều replica
+### Exercise 2: Choose transactional IDs for multiple replicas
 
-Thiết kế transactional ID cho service có bốn logical shard. Yêu cầu:
+Design transactional IDs for a service with four logical shards. Requirements:
 
-- Mỗi shard có thể restart mà vẫn fencing process cũ.
-- Các shard chạy song song không fencing lẫn nhau.
-- Staging và production không đụng ID khi dùng chung cluster.
+- Each shard can restart and still fence the old process.
+- Parallel shards do not fence each other.
+- Staging and production do not collide on IDs when sharing a cluster.
 
-Viết quy tắc tạo ID và mô phỏng một lần rolling restart.
+Write the ID generation rule and simulate a rolling restart.
 
-### Bài tập 3: Consume-transform-produce
+### Exercise 3: Consume-transform-produce
 
-1. Tạo input topic và output topic.
-2. Cấu hình consumer tắt auto commit.
-3. Cấu hình producer có transactional.id.
-4. Poll một batch, transform record, gửi output và gửi input offset vào transaction.
-5. Commit transaction.
-6. Dùng consumer read_committed kiểm tra output.
-7. Thử abort transaction và xác nhận output của transaction bị abort không được consumer read_committed nhìn thấy.
+1. Create an input topic and an output topic.
+2. Configure the consumer with auto commit disabled.
+3. Configure a producer with `transactional.id`.
+4. Poll a batch, transform records, send output, and send input offsets into the transaction.
+5. Commit the transaction.
+6. Use a `read_committed` consumer to verify the output.
+7. Try aborting a transaction and confirm that output from the aborted transaction is not seen by the `read_committed` consumer.
 
-### Bài tập 4: Spring Kafka transaction
+### Exercise 4: Spring Kafka transactions
 
-1. Cấu hình transaction-id-prefix duy nhất cho instance.
-2. Dùng KafkaTemplate.executeInTransaction gửi hai record.
-3. Ném exception giữa callback để quan sát abort.
-4. Dùng consumer read_committed kiểm tra kết quả.
-5. Khởi chạy hai instance dùng cùng prefix trong lab để quan sát fencing.
+1. Configure a unique `transaction-id-prefix` for the instance.
+2. Use `KafkaTemplate.executeInTransaction` to send two records.
+3. Throw an exception mid-callback to observe abort.
+4. Use a `read_committed` consumer to verify the result.
+5. Start two instances using the same prefix in the lab to observe fencing.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. transactional.id khác client.id ở điểm nào?
-2. Producer ID và producer epoch được Kafka dùng để làm gì?
-3. Transaction coordinator lưu trạng thái transaction ở internal topic nào?
-4. Vì sao producer mới dùng cùng transactional.id có thể fencing producer cũ?
-5. Khi nào transactional.id cần ổn định qua restart?
-6. Vì sao các replica chạy song song phải có transactional ID khác nhau?
-7. ProducerFencedException có nên retry trên cùng producer instance không?
-8. Idempotent producer khác transactional producer như thế nào?
-9. transaction.timeout.ms và transaction.max.timeout.ms liên quan ra sao?
-10. Vì sao consumer read_committed có thể bị chặn bởi transaction chưa kết thúc?
-11. Kafka transaction có tự bảo đảm atomicity với database ngoài Kafka không?
-12. Spring Kafka dùng transaction-id-prefix để tạo transactional ID cho producer như thế nào?
+1. How does `transactional.id` differ from `client.id`?
+2. What are Producer ID and producer epoch used for by Kafka?
+3. Which internal topic does the transaction coordinator store transaction state in?
+4. Why can a new producer using the same `transactional.id` fence an old producer?
+5. When does `transactional.id` need to be stable across restarts?
+6. Why must replicas running in parallel have different transactional IDs?
+7. Should `ProducerFencedException` be retried on the same producer instance?
+8. How does an idempotent producer differ from a transactional producer?
+9. How are `transaction.timeout.ms` and `transaction.max.timeout.ms` related?
+10. Why can a `read_committed` consumer be blocked by an unfinished transaction?
+11. Does a Kafka transaction automatically guarantee atomicity with an external database?
+12. How does Spring Kafka use `transaction-id-prefix` to generate transactional IDs for producers?
 
-Khi thiết kế transactional ID đúng theo logical producer, Kafka có thể dùng producer epoch để loại bỏ process cũ, bảo vệ quyền điều khiển transaction và hỗ trợ khôi phục an toàn sau restart hoặc failover.
+When `transactional.id` is designed accurately around the logical producer, Kafka can use the producer epoch to eliminate stale processes, protect transaction control, and support safe recovery after restarts or failovers.

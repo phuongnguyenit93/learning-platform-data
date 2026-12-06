@@ -1,360 +1,360 @@
-# Load test, soak test và kiểm thử phục hồi sau backlog
+# Load Testing, Soak Testing, and Backlog Recovery Testing
 
-Kafka có thể hoạt động ổn định ở tải bình thường nhưng vẫn gặp sự cố khi traffic tăng đột ngột, consumer dừng lâu hoặc downstream xử lý chậm. Load test, soak test và backlog recovery test kiểm tra ba năng lực khác nhau: chịu tải, duy trì ổn định dài hạn và bắt kịp dữ liệu sau gián đoạn.
+Kafka may operate smoothly under normal load yet run into incidents when traffic spikes suddenly, consumers stop for an extended period, or downstream processing slows down. Load tests, soak tests, and backlog recovery tests verify three different capabilities: handling peak load, sustaining long-term stability, and catching up after disruptions.
 
-Trong hệ thống KAFKA, producer ghi record vào topic-partition, broker lưu log và replication giữ replica, còn consumer group chia partition để xử lý. Khi producer tiếp tục ghi trong lúc consumer ngừng hoặc xử lý chậm, backlog tăng. Khi consumer hoạt động trở lại, hệ thống phải xử lý cả dữ liệu tồn đọng lẫn event mới. Chỉ đo messages per second trong một khoảng ngắn không chứng minh được khả năng phục hồi đó.
+In a KAFKA system, producers append records to topic-partitions, brokers store logs and maintain replicas, and consumer groups split partitions for processing. When producers keep writing while consumers stop or slow down, a backlog accumulates. When consumers resume, the system must process both the accumulated backlog and incoming events. Measuring messages per second over a short window does not prove that recovery capability.
 
-Bài này hướng dẫn thiết kế workload, chuẩn bị môi trường, đo throughput và latency, chạy load/soak test, tạo backlog có kiểm soát, tính tốc độ drain, đưa lỗi vào hệ thống và xác định tiêu chí nghiệm thu. Các ví dụ dùng Kafka CLI và metric phổ biến; hãy điều chỉnh theo phiên bản Kafka, client và nền tảng triển khai thực tế.
+This lesson explains how to design workloads, prepare test environments, measure throughput and latency, execute load/soak tests, build controlled backlogs, calculate drain rates, inject faults, and define acceptance criteria. Examples use Kafka CLI tools and standard metrics; adapt them to your actual Kafka version, clients, and deployment platform.
 
-## 1. Mục tiêu của ba loại kiểm thử
+## 1. Goals of the Three Test Types
 
-### 1.1. Load test
+### 1.1. Load Testing
 
-Load test đo hành vi của Kafka và ứng dụng khi tải tăng từ mức thấp đến tải mục tiêu hoặc vượt ngưỡng thiết kế. Câu hỏi chính:
+Load testing measures how Kafka and the application behave as traffic ramps from low volume to target load or beyond design limits. Key questions:
 
-- Cluster đạt throughput bao nhiêu với message size và replication policy cụ thể?
-- p95/p99 produce latency và end-to-end latency thay đổi ra sao?
-- CPU, disk, network, heap, GC và request handler còn headroom không?
-- Consumer group có xử lý kịp tốc độ producer không?
-- Khi tăng partition hoặc consumer instance, throughput có tăng tương ứng không?
-- Điểm bão hòa nằm ở producer, broker, network, disk hay downstream?
+- What throughput does the cluster achieve for a specific message size and replication policy?
+- How do p95/p99 produce latency and end-to-end latency change?
+- Do CPU, disk, network, heap, GC, and request handlers still have headroom?
+- Does the consumer group keep pace with producer ingress?
+- When adding partitions or consumer instances, does throughput scale proportionally?
+- Where is the saturation point: producer, broker, network, disk, or downstream?
 
-Load test cần có ramp-up, steady load, peak/burst và đôi khi overload có kiểm soát. Không chỉ chạy một mức tải cố định rồi ghi throughput trung bình.
+A load test needs ramp-up, steady load, peak/burst, and occasionally controlled overload phases. Do not run a single fixed load level and report only average throughput.
 
-### 1.2. Soak test
+### 1.2. Soak Testing
 
-Soak test giữ workload ổn định trong thời gian dài để phát hiện vấn đề chỉ xuất hiện sau nhiều giờ hoặc nhiều chu kỳ vận hành:
+Soak testing sustains a steady workload for an extended period to uncover issues that surface only after hours or multiple operational cycles:
 
-- Memory leak, heap growth hoặc direct memory tăng dần.
-- GC pause tăng theo thời gian.
-- File descriptor, connection hoặc thread bị rò rỉ.
-- Disk tăng đến ngưỡng retention hoặc log segment không được xóa như dự kiến.
-- Compaction, index, page cache và filesystem làm latency thay đổi.
-- Consumer lag tích lũy chậm nhưng liên tục.
-- Connector task restart, Streams state restore hoặc rebalance lặp lại.
-- Certificate, credential hoặc token hết hạn.
-- Metric, log và alert bị mất dữ liệu do retention của hệ thống giám sát.
+- Memory leaks, rising heap baselines, or growing direct memory.
+- Increasing GC pause times over time.
+- Leaked file descriptors, connections, or threads.
+- Disk filling up toward retention limits or log segments failing to delete as expected.
+- Compaction, indexes, page cache, and filesystem behavior altering latency.
+- Consumer lag creeping upward slowly yet continuously.
+- Repeated connector task restarts, Streams state restorations, or rebalances.
+- Expiring certificates, credentials, or tokens.
+- Monitoring metrics, logs, and alerts dropping data due to observability retention.
 
-Soak test thường chạy nhiều giờ đến vài ngày tùy mục tiêu. Thời lượng cần đủ để quan sát chu kỳ retention, compaction, backup, batch job và peak traffic đại diện.
+Soak tests typically run from several hours to several days depending on objectives. Duration must be long enough to span retention, compaction, backups, batch jobs, and representative traffic peaks.
 
-### 1.3. Kiểm thử phục hồi sau backlog
+### 1.3. Backlog Recovery Testing
 
-Backlog recovery test chủ động làm consumer chậm hoặc dừng trong một khoảng thời gian, để record tích lũy trong topic. Sau đó khôi phục consumer và đo khả năng xử lý backlog trong khi producer vẫn tiếp tục ghi.
+Backlog recovery testing intentionally slows or stops consumers for a set period so records accumulate in topics. Consumers are then restored and drain capability is measured while producers continue writing.
 
-Cần trả lời:
-- Backlog tăng bao nhiêu record và bao nhiêu byte?
-- Consumer cần bao lâu để bắt kịp?
-- Trong lúc drain, consumer có làm tăng latency hoặc lỗi producer không?
-- Hệ thống có duy trì tốc độ xử lý lớn hơn tốc độ ingest không?
-- Record cũ nhất còn tồn đọng có tuổi bao nhiêu?
-- Có duplicate, mất record, sai ordering hoặc side effect lặp không?
-- Nếu consumer bị restart giữa lúc drain, tiến trình có tiếp tục an toàn không?
+Questions to answer:
+- How many records and bytes accumulated in the backlog?
+- How long does it take consumers to catch up?
+- During drain, do consumers elevate latency or cause producer errors?
+- Does the system sustain a processing rate higher than the ingest rate?
+- How old is the oldest remaining record?
+- Are there duplicates, missing records, ordering violations, or repeated side effects?
+- If a consumer restarts mid-drain, does progress resume safely?
 
-Ba loại test bổ sung cho nhau. Load test tìm giới hạn tải; soak test tìm suy giảm dài hạn; backlog recovery test chứng minh hệ thống trở lại trạng thái bình thường sau gián đoạn.
+These three test types complement each other. Load tests find capacity ceilings; soak tests uncover long-term degradation; backlog recovery tests prove the system returns to normal after disruptions.
 
-## 2. Xác định SLO và tiêu chí nghiệm thu
+## 2. Defining SLOs and Acceptance Criteria
 
-Trước khi chạy test, chuyển yêu cầu kinh doanh thành chỉ số đo được. Không nên chọn ngưỡng sau khi đã thấy kết quả vì dễ điều chỉnh tiêu chí để hợp thức hóa một bài test không đạt.
+Before running tests, translate business requirements into measurable metrics. Never pick thresholds after seeing results, as it is tempting to adjust criteria to rationalize a failing test.
 
-Một bộ SLO mẫu:
+Sample SLO set:
 
-| Chỉ số | Ví dụ mục tiêu | Ý nghĩa |
+| Metric | Example Target | Meaning |
 |---|---:|---|
-| Ingress throughput | 50.000 records/s | Tốc độ producer ghi vào cluster |
-| Produce p99 latency | dưới 100 ms | Độ trễ xác nhận ghi ở producer |
-| End-to-end p99 | dưới 2 s ở steady state | Thời gian từ lúc tạo event đến lúc xử lý xong |
-| Consumer lag | ổn định, không tăng liên tục | Consumer theo kịp producer |
-| Recovery drain rate | tối thiểu 1,5 lần ingress | Có dư năng lực xử lý backlog |
-| Backlog recovery time | dưới 20 phút | Thời gian trở về ngưỡng lag mục tiêu |
-| Error rate | dưới 0,1% | Tỷ lệ lỗi theo định nghĩa test |
-| Data integrity | 100% event ID đối soát được | Không mất hoặc tạo sai record |
+| Ingress throughput | 50,000 records/s | Rate at which producers write to the cluster |
+| Produce p99 latency | Under 100 ms | Producer write-acknowledgement latency |
+| End-to-end p99 | Under 2 s in steady state | Time from event creation to processing completion |
+| Consumer lag | Stable, not rising continuously | Consumers keep up with producers |
+| Recovery drain rate | At least 1.5x ingress | Headroom available to burn down backlog |
+| Backlog recovery time | Under 20 minutes | Time to return to target lag threshold |
+| Error rate | Under 0.1% | Error ratio as defined by the test |
+| Data integrity | 100% of event IDs reconciled | Zero lost or corrupted records |
 
-Các con số trên chỉ là ví dụ để xây dựng bài test. SLO thật phải dựa vào workload, RPO/RTO, business latency và chi phí vận hành.
+These numbers are examples for building a test plan. Real SLOs must reflect actual workloads, RPO/RTO, business latency, and operating costs.
 
-### 2.1. Định nghĩa rõ latency
+### 2.1. Defining Latency Precisely
 
-Cần phân biệt:
-- **Produce latency:** thời gian producer gửi request đến khi nhận acknowledgement.
-- **Broker request latency:** thời gian broker xử lý request theo metric.
-- **Consumer processing latency:** thời gian ứng dụng xử lý record sau khi poll.
-- **End-to-end latency:** thời gian từ timestamp tạo event đến khi side effect hoặc kết quả downstream hoàn tất.
-- **Backlog age:** tuổi của record cũ nhất chưa được xử lý.
+Distinguish:
+- **Produce latency:** time from producer request submission to receiving acknowledgement.
+- **Broker request latency:** time the broker spends processing requests per broker metrics.
+- **Consumer processing latency:** time the application takes to process a record after polling.
+- **End-to-end latency:** time from event creation timestamp to downstream side-effect or sink completion.
+- **Backlog age:** age of the oldest unprocessed record.
 
-Không lấy broker request latency thay cho end-to-end latency. Consumer có thể poll nhanh nhưng xử lý database chậm; producer có thể ghi nhanh trong khi downstream bị tồn đọng.
+Do not substitute broker request latency for end-to-end latency. Consumers might poll rapidly while database writes stall; producers might write fast while downstream backs up.
 
-### 2.2. Đặt ngưỡng theo percentile
+### 2.2. Setting Percentile Thresholds
 
-Latency trung bình che giấu tail latency. Ghi tối thiểu p50, p95, p99 và max theo cửa sổ thời gian phù hợp.
+Average latency hides tail latency. Record at least p50, p95, p99, and max over consistent time windows.
 
-Không gộp mọi partition vào một histogram duy nhất nếu một partition nóng có thể bị che khuất bởi các partition khỏe. Nên có phân tích theo topic, partition hoặc key range khi công cụ hỗ trợ.
+Do not merge all partitions into one histogram if a single hot partition could be masked by healthy partitions. Break down analysis by topic, partition, or key range when tooling supports it.
 
-### 2.3. Xác định phạm vi hệ thống
+### 2.3. Defining System Scope
 
-Ghi rõ test đang đo thành phần nào:
-- Producer và serializer.
-- Network từ load generator đến broker.
-- Broker, replication và storage.
-- Consumer group và application processing.
-- Database hoặc HTTP service downstream.
-- Kafka Connect hoặc Kafka Streams.
-- Monitoring và alerting pipeline.
+Document which components the test measures:
+- Producer and serializer.
+- Network from load generators to brokers.
+- Brokers, replication, and storage.
+- Consumer group and application processing.
+- Downstream database or HTTP service.
+- Kafka Connect or Kafka Streams.
+- Monitoring and alerting pipeline.
 
-Nếu database là bottleneck thì không thể kết luận Kafka không đạt năng lực chỉ dựa trên end-to-end throughput. Ngược lại, không thể tuyên bố toàn hệ thống đạt SLO chỉ vì broker đạt benchmark tốt.
+If the database is the bottleneck, you cannot conclude Kafka lacks capacity based solely on end-to-end throughput. Conversely, you cannot claim the whole system meets SLOs just because brokers benchmark well.
 
-## 3. Thiết kế workload đại diện
+## 3. Designing Representative Workloads
 
-### 3.1. Message size và phân bố dữ liệu
+### 3.1. Message Size and Data Distribution
 
-Ghi lại:
-- Kích thước trung bình, p95 và tối đa của key/value/header.
-- Tỷ lệ message nhỏ, vừa và lớn.
-- Compression codec và compression level.
-- Tỷ lệ null key, key lặp và key phân bố lệch.
-- Header count và kích thước header.
-- Timestamp type và cách tạo event time.
+Record:
+- Average, p95, and maximum sizes of keys, values, and headers.
+- Mix of small, medium, and large messages.
+- Compression codec and compression level.
+- Ratio of null keys, repeated keys, and skewed keys.
+- Header count and header sizes.
+- Timestamp type and how event time is generated.
 
-Message size ảnh hưởng trực tiếp đến bytes/s, batch size, network, disk và CPU nén/giải nén. Một test chỉ dùng record 100 byte không đại diện cho workload thực tế nếu production có payload JSON vài KB.
+Message size directly drives bytes/s, batching, network, disk, and compression CPU. A test using only 100-byte records misrepresents production if real payloads are multi-kilobyte JSON objects.
 
-### 3.2. Key distribution và partition skew
+### 3.2. Key Distribution and Partition Skew
 
-Kafka chọn partition dựa trên key/partitioner. Nếu một số key chiếm phần lớn traffic, một partition có thể nóng dù tổng partition count lớn.
+Kafka chooses partitions using keys and the partitioner. If a few keys carry most traffic, a single partition can run hot even when total partition count is high.
 
-Workload nên có ít nhất ba profile:
-1. **Uniform keys:** key phân bố đều, dùng để đo khả năng scale tổng thể.
-2. **Skewed keys:** một nhóm key chiếm tỷ lệ traffic cao, dùng để phát hiện hot partition.
-3. **Null/custom partitioning:** mô phỏng ứng dụng thực tế nếu không dùng key mặc định.
+Workloads should include at least three profiles:
+1. **Uniform keys:** evenly distributed keys to measure overall scalability.
+2. **Skewed keys:** a subset of keys carrying heavy traffic to uncover hot partitions.
+3. **Null/custom partitioning:** mirrors actual application behavior if default keying is not used.
 
-Đo record rate và byte rate theo partition. Tổng throughput cao nhưng một partition có lag tăng liên tục vẫn là dấu hiệu thiết kế không đạt.
+Measure record rate and byte rate per partition. High aggregate throughput with one partition's lag steadily climbing still signals an unacceptable design.
 
-### 3.3. Producer concurrency
+### 3.3. Producer Concurrency
 
-Mô phỏng số producer instance, thread, connection và batch behavior gần production. Ghi lại:
-- acks, idempotence và retry.
-- batch.size và linger.ms.
-- compression.type.
-- max.in.flight.requests.per.connection.
-- buffer.memory và max.block.ms.
-- Delivery timeout và request timeout.
-- Transactional ID nếu dùng transaction.
+Simulate production-like producer instances, threads, connections, and batching behavior. Record:
+- `acks`, idempotence, and retries.
+- `batch.size` and `linger.ms`.
+- `compression.type`.
+- `max.in.flight.requests.per.connection`.
+- `buffer.memory` and `max.block.ms`.
+- Delivery timeout and request timeout.
+- Transactional ID if using transactions.
 
-Không tối ưu benchmark bằng cách tắt durability hoặc retry nếu production yêu cầu các tính năng đó. So sánh cấu hình phải giữ cùng semantics để kết quả có ý nghĩa.
+Do not optimize a benchmark by disabling durability or retries if production requires them. Comparing configurations must preserve identical semantics so results stay meaningful.
 
-### 3.4. Consumer concurrency
+### 3.4. Consumer Concurrency
 
-Consumer group chỉ có thể gán một partition cho tối đa một consumer member tại một thời điểm trong group. Vì vậy, tăng consumer instance vượt quá partition count không nhất thiết tăng throughput.
+A consumer group can assign each partition to at most one consumer member in that group at a time. Therefore, scaling consumer instances past the partition count will not necessarily raise throughput.
 
-Ghi lại:
-- Partition count và consumer member count.
-- max.poll.records, fetch.min.bytes, fetch.max.bytes.
-- max.poll.interval.ms và session.timeout.ms.
-- Số thread xử lý song song bên trong mỗi consumer.
-- Batch size và thời gian xử lý mỗi record.
-- Commit mode và commit interval.
-- Retry, pause/resume và dead-letter behavior.
+Record:
+- Partition count and consumer member count.
+- `max.poll.records`, `fetch.min.bytes`, `fetch.max.bytes`.
+- `max.poll.interval.ms` and `session.timeout.ms`.
+- Internal worker threads inside each consumer.
+- Batch sizes and processing duration per record.
+- Commit mode and commit interval.
+- Retries, pause/resume, and dead-letter behavior.
 
-Consumer xử lý song song trong application có thể tạo reorder nếu nhiều worker hoàn thành không theo thứ tự poll. Nếu ordering là yêu cầu, test phải kiểm tra theo key/partition và cách commit offset.
+Parallel in-application consumer processing can reorder completion across workers compared to poll order. If ordering is required, tests must verify per-key/partition order and offset commits.
 
-### 3.5. Workload matrix
+### 3.5. Workload Matrix
 
-Ví dụ workload matrix cho một hệ thống đặt hàng:
+Example workload matrix for an order system:
 
-| Profile | Message size | Ingress | Consumer | Mục tiêu |
+| Profile | Message Size | Ingress | Consumer | Objective |
 |---|---:|---:|---:|---|
-| Baseline | 1 KB | 5.000 records/s | 5.000 records/s | Xác minh môi trường và metric |
-| Normal | 1 KB | 20.000 records/s | 20.000 records/s | Đo steady state |
-| Peak | 1 KB | 50.000 records/s | 50.000 records/s | Kiểm tra SLO tải cao |
-| Burst | 1 KB | 80.000 records/s trong 5 phút | 50.000 records/s | Quan sát lag tăng |
-| Large payload | 32 KB | 5.000 records/s | 5.000 records/s | Kiểm tra byte throughput |
-| Skewed | 1 KB | 20.000 records/s | 20.000 records/s | Tìm hot partition |
-| Recovery | 1 KB | 20.000 records/s | Dừng 10 phút rồi drain | Đo backlog recovery |
+| Baseline | 1 KB | 5,000 records/s | 5,000 records/s | Verify environment and metrics |
+| Normal | 1 KB | 20,000 records/s | 20,000 records/s | Measure steady state |
+| Peak | 1 KB | 50,000 records/s | 50,000 records/s | Validate high-load SLOs |
+| Burst | 1 KB | 80,000 records/s for 5 min | 50,000 records/s | Observe lag growth |
+| Large payload | 32 KB | 5,000 records/s | 5,000 records/s | Verify byte throughput |
+| Skewed | 1 KB | 20,000 records/s | 20,000 records/s | Detect hot partitions |
+| Recovery | 1 KB | 20,000 records/s | Stopped 10 min then drain | Measure backlog recovery |
 
-Đây là ma trận minh họa. Thay giá trị bằng traffic forecast, peak factor, message distribution và SLO thực tế.
+This matrix is illustrative. Substitute real traffic forecasts, peak factors, message distributions, and SLOs.
 
-## 4. Chuẩn bị môi trường kiểm thử
+## 4. Preparing the Test Environment
 
-### 4.1. Môi trường gần production
+### 4.1. Production-Like Environment
 
-Cố gắng giữ tương đồng về:
-- Kafka version và KRaft topology.
-- Broker count, CPU, RAM và JVM.
-- Disk type, IOPS, throughput và filesystem.
-- Network bandwidth và latency.
-- Topic partition count, replication factor và min ISR.
-- Retention, cleanup policy và compression.
-- Security protocol, TLS/SASL và ACL.
-- Producer/consumer client version.
-- Connector, Streams application và downstream database.
+Keep parity in:
+- Kafka version and KRaft topology.
+- Broker count, CPU, RAM, and JVM settings.
+- Disk type, IOPS, throughput, and filesystem.
+- Network bandwidth and latency.
+- Topic partition count, replication factor, and min ISR.
+- Retention, cleanup policy, and compression.
+- Security protocols, TLS/SASL, and ACLs.
+- Producer/consumer client versions.
+- Connectors, Streams apps, and downstream databases.
 
-Nếu test trên một broker đơn lẻ nhưng production có ba broker và replication factor 3, kết quả không đại diện cho chi phí replication và network thực tế.
+Testing on a single broker when production runs three brokers with RF=3 fails to capture real replication and networking costs.
 
-### 4.2. Tách load generator khỏi cluster
+### 4.2. Isolating Load Generators from the Cluster
 
-Không chạy tất cả producer/consumer benchmark trên chính broker host. CPU hoặc network của generator có thể cạnh tranh với Kafka và làm sai kết quả.
-Dùng nhiều generator host khi cần throughput cao. Theo dõi CPU, NIC, file descriptor và process saturation của generator. Nếu generator đạt 100% CPU trước broker, đó là giới hạn của công cụ tạo tải, không phải giới hạn Kafka.
+Never run all producer/consumer benchmarks on the broker hosts themselves. Generator CPU or network usage competes with Kafka and skews results.
+Use multiple generator hosts when high throughput is needed. Monitor generator CPU, NICs, file descriptors, and process saturation. If generators hit 100% CPU before brokers do, you hit a load-generator ceiling rather than a Kafka limit.
 
-### 4.3. Cô lập dữ liệu test
+### 4.3. Isolating Test Data
 
-- Dùng topic có tên riêng và policy retention rõ ràng.
-- Không ghi test event vào topic production nếu chưa có phê duyệt và fencing.
-- Đặt event ID duy nhất để đối soát.
-- Xác định cách xóa topic hoặc dữ liệu test sau khi hoàn tất.
-- Không dùng payload chứa thông tin cá nhân hoặc bí mật thật.
-- Đảm bảo test không làm cạn disk hoặc quota của cluster dùng chung.
+- Use dedicated topic names and explicit retention policies.
+- Never write test events to production topics without approval and fencing.
+- Assign unique event IDs for reconciliation.
+- Define how test topics or data will be deleted afterward.
+- Never use payloads containing real personal data or secrets.
+- Ensure tests do not exhaust disk space or quotas on a shared cluster.
 
-Nếu test trên production-like cluster, cần change window, owner, giới hạn tốc độ và tiêu chí dừng tự động.
+If testing on a production-like cluster, enforce a change window, owner, rate caps, and automated stop criteria.
 
-### 4.4. Đồng bộ thời gian
+### 4.4. Time Synchronization
 
-Producer, broker, consumer và monitoring host cần đồng bộ NTP/chrony. Nếu đồng hồ lệch, end-to-end latency tính từ event timestamp có thể âm hoặc sai lệch.
+Producers, brokers, consumers, and monitoring hosts must sync via NTP/chrony. Clock drift can make event-timestamp-based end-to-end latency negative or inaccurate.
 
-Ghi rõ timestamp nguồn, timestamp broker và timestamp xử lý. Với test đo thời gian ở mức mili giây, clock skew phải nhỏ hơn sai số chấp nhận được.
+Record source timestamps, broker timestamps, and processing timestamps. For millisecond-level timing tests, clock skew must stay smaller than acceptable error margins.
 
-### 4.5. Xác nhận observability trước khi tạo tải
+### 4.5. Verifying Observability Before Generating Load
 
-Trước test, kiểm tra:
-- Kafka broker metrics được scrape.
-- Consumer lag và per-partition lag có sẵn.
-- Producer metrics được thu thập.
-- Host metrics gồm CPU, memory, disk và network.
-- Application metrics có processing duration và error count.
-- Dashboard có cùng time range và timezone.
-- Alert phát hiện offline partition, ISR shrink, disk pressure và consumer lag.
+Before starting, verify:
+- Kafka broker metrics are being scraped.
+- Consumer lag and per-partition lag are visible.
+- Producer metrics are collected.
+- Host metrics cover CPU, memory, disk, and network.
+- Application metrics expose processing duration and error counts.
+- Dashboards share consistent time ranges and timezones.
+- Alerts detect offline partitions, ISR shrinks, disk pressure, and consumer lag.
 
-Không thể phân tích một test nếu metric pipeline bị thiếu hoặc chỉ scrape mỗi phút trong khi cần phát hiện burst kéo dài 30 giây.
+You cannot analyze a test if the metric pipeline is incomplete or scrapes only once per minute while you are trying to inspect a 30-second burst.
 
-## 5. Các metric cần đo
+## 5. Metrics to Measure
 
 ### 5.1. Producer
 
-| Nhóm | Chỉ số |
+| Category | Metrics |
 |---|---|
 | Throughput | records/s, bytes/s |
 | Latency | request latency p50/p95/p99, record queue time |
-| Reliability | error rate, retries, record errors, timeout |
+| Reliability | error rate, retries, record errors, timeouts |
 | Buffer | buffer available bytes, waiting threads |
 | Batch | batch size, compression rate, requests in flight |
 | Delivery | record send rate, acknowledgement rate |
 
-Producer có thể báo throughput cao do record đang nằm trong buffer. Chỉ tính record đã được broker acknowledge khi đo throughput thành công.
+A producer can report high send rates simply while records sit in its buffer. Count only broker-acknowledged records when measuring successful throughput.
 
 ### 5.2. Broker
 
-Theo dõi:
+Monitor:
 - Bytes in/out per second.
 - Messages in per second.
-- Produce/Fetch request rate và latency.
-- Request queue time và request handler idle.
-- Network processor idle.
-- Active connections và connection creation rate.
-- CPU, heap, GC pause và thread count.
-- Disk utilization, disk latency, queue depth và log flush.
-- Page cache và memory pressure.
-- Under-replicated partitions, offline partitions và ISR shrink/expand.
-- Leader election và controller/quorum health.
-- Replication fetcher lag và replica catch-up.
+- Produce/Fetch request rates and latency.
+- Request queue time and request handler idle ratio.
+- Network processor idle ratio.
+- Active connections and connection creation rate.
+- CPU, heap, GC pauses, and thread counts.
+- Disk utilization, disk latency, queue depth, and log flushes.
+- Page cache and memory pressure.
+- Under-replicated partitions, offline partitions, and ISR shrink/expand events.
+- Leader elections and controller/quorum health.
+- Replication fetcher lag and replica catch-up.
 
 ### 5.3. Consumer
 
-| Nhóm | Chỉ số |
+| Category | Metrics |
 |---|---|
 | Throughput | records/s, bytes/s |
 | Lag | records behind, lag per partition |
-| Age | tuổi record cũ nhất chưa xử lý |
+| Age | age of the oldest unprocessed record |
 | Processing | processing time p50/p95/p99 |
 | Poll | records per poll, poll interval |
 | Commit | commit latency, commit failures |
-| Group | member count, rebalance count, assignment |
-| Reliability | deserialization errors, retry, DLT rate |
+| Group | member count, rebalance count, assignments |
+| Reliability | deserialization errors, retries, DLT rate |
 
-Consumer lag là khoảng cách offset giữa log end và committed position theo cách công cụ tính. Lag bằng 0 không chứng minh end-to-end processing hoàn tất nếu ứng dụng commit offset trước khi side effect hoàn tất. Phải đối chiếu với application processing metric và event ID.
+Consumer lag is the offset distance between log end and committed position as computed by tooling. Zero lag does not prove end-to-end processing completed if the application commits offsets before side effects finish. Cross-check against application processing metrics and event IDs.
 
 ### 5.4. Downstream
 
-Nếu consumer ghi database hoặc gọi service:
+If consumers write to a database or call services:
 - Connection pool usage.
-- Query latency và lock wait.
-- HTTP request latency và error rate.
-- Thread pool queue.
-- Retry count và circuit breaker state.
+- Query latency and lock waits.
+- HTTP request latency and error rates.
+- Thread pool queues.
+- Retry counts and circuit breaker states.
 - Database write throughput.
-- Deadlock, timeout và saturation.
+- Deadlocks, timeouts, and saturation.
 
-Một consumer group có thể đọc Kafka nhanh nhưng tạo backlog ở database queue. Đo riêng từng tầng để tìm bottleneck.
+A consumer group can read Kafka rapidly while piling up a backlog in database queues. Measure each layer separately to locate the bottleneck.
 
-## 6. Chạy load test theo từng giai đoạn
+## 6. Running Load Tests in Stages
 
-Một bài load test nên có các phase rõ ràng và được ghi timestamp.
+A load test should follow clear phases with recorded timestamps.
 
 ### 6.1. Baseline
 
-Chạy tải thấp để xác nhận:
-- Generator gửi đủ tốc độ yêu cầu.
-- Record count ở source và sink khớp.
-- Producer acknowledgement thành công.
-- Consumer group nhận đúng partition.
-- Metric và dashboard hiển thị.
-- Không có lỗi serializer, ACL hoặc network.
+Run a low load to verify:
+- Generators achieve the requested rate.
+- Record counts at source and sink match.
+- Producer acknowledgements succeed.
+- Consumer group receives the expected partitions.
+- Metrics and dashboards populate.
+- No serializer, ACL, or network errors occur.
 
-Nếu baseline chưa ổn, không tăng tải.
+If the baseline is unhealthy, do not ramp up load.
 
-### 6.2. Ramp-up
+### 6.2. Ramp-Up
 
-Tăng tải theo bậc, ví dụ 10%, 25%, 50%, 75%, 100% mục tiêu. Giữ mỗi bậc đủ lâu để hệ thống ổn định và metric có ý nghĩa.
+Increase load in steps, e.g., 10%, 25%, 50%, 75%, 100% of target. Hold each step long enough for the system to stabilize and metrics to settle.
 
-Quan sát điểm mà:
-- Latency bắt đầu tăng nhanh.
-- Consumer lag chuyển từ ổn định sang tăng.
-- CPU hoặc disk gần bão hòa.
-- Request queue tăng.
-- ISR bắt đầu shrink.
-- Producer buffer chờ hoặc retry tăng.
+Observe where:
+- Latency starts climbing sharply.
+- Consumer lag flips from steady to rising.
+- CPU or disk nears saturation.
+- Request queues grow.
+- ISR begins shrinking.
+- Producer buffer waits or retries rise.
 
-Không tăng bậc tiếp theo khi hệ thống chưa đạt steady state ở bậc hiện tại.
+Do not advance to the next step until the current step reaches steady state.
 
-### 6.3. Steady load
+### 6.3. Steady Load
 
-Giữ tải mục tiêu trong khoảng thời gian đủ dài để có baseline ổn định. So sánh:
-- Ingress và egress records/s.
-- Produce và end-to-end latency.
-- Consumer lag theo partition.
-- CPU, disk, network và GC.
-- Error/retry rate.
+Hold target load long enough to capture a stable baseline. Compare:
+- Ingress vs. egress records/s.
+- Produce and end-to-end latency.
+- Consumer lag per partition.
+- CPU, disk, network, and GC.
+- Error/retry rates.
 - Resource headroom.
 
-Một steady state tốt có lag dao động quanh mức thấp và không tăng dần. Nếu lag tăng đều, consumer capacity đang thấp hơn ingest dù producer throughput có thể vẫn đạt mục tiêu.
+A healthy steady state shows lag hovering low without drifting upward. If lag grows steadily, consumer capacity trails ingest even if producer throughput hits target.
 
-### 6.4. Peak và burst
+### 6.4. Peak and Burst
 
-Tạo tải cao hơn bình thường trong khoảng ngắn, sau đó trở lại normal. Mục tiêu là đo khả năng hấp thụ burst và thời gian lag quay về baseline.
+Apply higher-than-normal load briefly, then return to normal. The goal is measuring burst absorption and how fast lag returns to baseline.
 
-Không chỉ ghi peak throughput. Ghi cả:
+Do not record only peak throughput. Also record:
 - Maximum lag.
 - Maximum record age.
 - Time to recover.
-- Error rate trong burst.
-- Producer throttling và backpressure.
-- CPU/disk/network sau khi burst kết thúc.
+- Error rate during the burst.
+- Producer throttling and backpressure.
+- CPU/disk/network after the burst ends.
 
-### 6.5. Overload có kiểm soát
+### 6.5. Controlled Overload
 
-Nếu mục tiêu là tìm saturation point, tăng tải vượt capacity theo từng bước nhỏ. Đặt giới hạn tự dừng:
-- Disk free space thấp hơn ngưỡng.
-- Broker CPU duy trì quá cao.
-- Offline partition xuất hiện.
-- ISR mất an toàn.
-- Error rate vượt ngưỡng.
-- Producer retry storm.
-- Consumer lag vượt giới hạn retention hoặc business RTO.
+If the goal is finding the saturation point, step load beyond capacity in small increments. Set automated stop limits:
+- Free disk space drops below threshold.
+- Broker CPU stays pinned too high.
+- Offline partitions appear.
+- ISR falls below safe thresholds.
+- Error rate exceeds limit.
+- Producer retry storm occurs.
+- Consumer lag exceeds retention limits or business RTO.
 
-Overload test không cần phá cluster. Khi đã xác định saturation point, dừng tăng tải và phục hồi hệ thống về baseline.
+Overload tests need not break the cluster. Once the saturation point is identified, stop increasing load and restore the system to baseline.
 
-## 7. Sử dụng Kafka performance tools
+## 7. Using Kafka Performance Tools
 
-Kafka cung cấp công cụ benchmark cơ bản. Chúng hữu ích để kiểm tra broker và đường truyền, nhưng không thay thế workload của ứng dụng thực tế.
+Kafka ships basic benchmarking utilities. They are helpful for testing brokers and network paths, though they do not replace real application workloads.
 
-### 7.1. Producer performance test
+### 7.1. Producer Performance Test
 
-Ví dụ chạy producer perf test với 1 KB record, 100.000 record:
+Example running producer perf test with 1 KB records, 100,000 records:
 
 ~~~bash
 bin/kafka-producer-perf-test.sh \
@@ -368,13 +368,13 @@ bin/kafka-producer-perf-test.sh \
     compression.type=snappy
 ~~~
 
-Công cụ tạo record có kích thước cố định và báo throughput/latency theo khả năng của phiên bản. Kiểm tra help của đúng Kafka release để biết đầy đủ option.
+This tool generates fixed-size records and reports throughput and latency per the version's capabilities. Check `--help` on your exact Kafka release for full options.
 
-Để mô phỏng throughput giới hạn, có thể đặt --throughput thành số record mỗi giây thay vì -1. Chạy nhiều generator process nếu cần tăng concurrency, nhưng ghi lại tổng số process và tốc độ mỗi process.
+To simulate capped throughput, set `--throughput` to a records-per-second target instead of `-1`. Run multiple generator processes when higher concurrency is needed, recording process counts and per-process rates.
 
-### 7.2. Consumer performance test
+### 7.2. Consumer Performance Test
 
-Ví dụ đo consumer từ topic:
+Example measuring consumer reads from a topic:
 
 ~~~bash
 bin/kafka-consumer-perf-test.sh \
@@ -384,199 +384,199 @@ bin/kafka-consumer-perf-test.sh \
   --group perf-consumer-group
 ~~~
 
-Cú pháp option có thể thay đổi giữa các release. Hãy dùng --help của binary đang chạy và kiểm tra consumer group/offset sau test.
+Option syntax can vary across releases. Check `--help` on the running binary and verify consumer groups/offsets afterward.
 
-### 7.3. Kafka Streams hoặc application benchmark
+### 7.3. Kafka Streams or Application Benchmarks
 
-Để đo end-to-end, dùng ứng dụng gần production:
-- Producer tạo event với ID, key và timestamp.
-- Consumer xử lý event và ghi kết quả hoặc xác nhận vào sink.
-- Ứng dụng xuất metric processing rate, processing duration và error.
-- Có thể đối soát event ID ở source và sink.
+To measure end-to-end, use a production-like application:
+- Producers generate events with IDs, keys, and timestamps.
+- Consumers process events and persist outcomes or confirm at the sink.
+- The app exports processing rates, processing durations, and error metrics.
+- Event IDs can be reconciled between source and sink.
 
-Perf tool không mô phỏng transaction, custom serializer, database write, retry topic hoặc business logic nếu các tính năng đó không được cấu hình.
+Perf tools do not simulate transactions, custom serializers, database writes, retry topics, or business logic unless explicitly built into a benchmark harness.
 
-### 7.4. Ghi lại cấu hình chính xác
+### 7.4. Recording Exact Configurations
 
-Mỗi lần chạy cần lưu:
-- Kafka version và JDK.
-- Client library version.
+Every test run must archive:
+- Kafka version and JDK.
+- Client library versions.
 - Producer/consumer properties.
-- Topic configs và partition count.
-- Replication factor/min ISR.
-- Message size/compression.
-- Generator count/host.
-- Test duration và target rate.
-- Kết quả metric và thời gian bắt đầu/kết thúc.
+- Topic configs and partition counts.
+- Replication factor and min ISR.
+- Message sizes and compression.
+- Generator count and host specs.
+- Test duration and target rates.
+- Metric outputs and start/end timestamps.
 
-Không so sánh hai benchmark nếu workload hoặc durability semantics khác nhau.
+Never compare two benchmarks if their workloads or durability semantics differ.
 
-## 8. Soak test: kiểm tra độ ổn định dài hạn
+## 8. Soak Testing: Long-Term Stability Checks
 
-### 8.1. Thiết kế thời lượng
+### 8.1. Choosing Duration
 
-Chọn thời lượng dựa vào chu kỳ cần quan sát. Ví dụ:
-- 2–4 giờ để kiểm tra ổn định cơ bản.
-- 12–24 giờ để quan sát daily peak và batch job.
-- 48–72 giờ hoặc lâu hơn nếu cần kiểm tra retention, compaction, credential rotation hoặc memory trend.
+Pick duration based on the cycles you need to observe. For example:
+- 2–4 hours for basic stability checks.
+- 12–24 hours to cover daily peaks and batch jobs.
+- 48–72 hours or longer to observe retention, compaction, credential rotation, or memory trends.
 
-Thời lượng phải phù hợp mục tiêu; không có một con số bắt buộc cho mọi hệ thống.
+Duration must fit the objective; no single number fits every system.
 
-### 8.2. Giữ workload thực tế
+### 8.2. Maintaining a Realistic Workload
 
-Trong soak test, giữ throughput và key distribution gần steady production. Có thể lặp chu kỳ:
+During soak tests, keep throughput and key distribution close to steady production. You can cycle through:
 - Normal load.
-- Peak window.
-- Low traffic.
-- Batch ingest.
-- Consumer restart hoặc rolling broker maintenance nếu test scope cho phép.
+- Peak windows.
+- Low-traffic periods.
+- Batch ingests.
+- Consumer restarts or rolling broker maintenance if within test scope.
 
-Đảm bảo test không vô tình thay đổi message size hoặc producer count giữa chừng.
+Ensure the test does not accidentally alter message sizes or producer counts mid-run.
 
-### 8.3. Tìm resource leak và degradation
+### 8.3. Detecting Resource Leaks and Degradation
 
-Theo dõi trend theo thời gian:
-- Heap sau GC có tăng dần không?
-- Direct buffer hoặc native memory có tăng không?
-- GC pause p99 có xấu dần không?
-- File descriptor và connection count có tăng không?
-- Thread count có tăng bất thường không?
-- Disk usage có tăng đúng theo retention không?
-- Consumer lag có drift tăng dù throughput trung bình cân bằng không?
-- Connector task có restart lặp lại không?
-- Streams state store/changelog có tăng vượt dự báo không?
+Track trends over time:
+- Does post-GC heap trend upward?
+- Does direct buffer or native memory grow?
+- Does p99 GC pause worsen over time?
+- Do file descriptor and connection counts climb?
+- Do thread counts grow abnormally?
+- Does disk usage grow in line with retention?
+- Does consumer lag drift upward despite balanced average throughput?
+- Do connector tasks restart repeatedly?
+- Do Streams state stores/changelogs grow beyond projections?
 
-Một snapshot tại cuối test không đủ. Vẽ time series với cùng cửa sổ thời gian và đánh dấu event như restart, rebalance, compaction hoặc backup.
+A single snapshot at the end is insufficient. Plot time series over uniform windows and annotate events such as restarts, rebalances, compactions, or backups.
 
-### 8.4. Retention và disk growth
+### 8.4. Retention and Disk Growth
 
-Ước lượng dung lượng log theo byte ingress và retention:
+Estimate log storage from byte ingress and retention:
 
 \[
 Storage \approx IngressBytesPerSecond \times RetentionSeconds \times ReplicationFactor
 \]
 
-Công thức này là ước lượng sơ bộ, chưa tính compression, index, segment overhead, compaction, replication traffic và free-space reserve.
+This formula is a rough estimate excluding compression, indexes, segment overhead, compaction, replication traffic, and free-space reserves.
 
-Ví dụ ingress 20 MiB/s, retention 24 giờ và replication factor 3:
+For example, with 20 MiB/s ingress, 24-hour retention, and replication factor 3:
 
 \[
 20 \times 86{,}400 \times 3 = 5{,}184{,}000\ MiB
 \]
 
-Tương đương khoảng 4.94 TiB trước overhead và compression. Dùng số liệu disk thực tế trong test để hiệu chỉnh capacity plan.
+Roughly 4.94 TiB before overhead and compression. Use real disk figures observed during tests to calibrate capacity plans.
 
-### 8.5. Soak test có fault injection
+### 8.5. Soak Tests with Fault Injection
 
-Nếu scope cho phép, đưa một số lỗi nhỏ và có kiểm soát:
-- Restart một consumer instance.
-- Restart một broker theo rolling procedure.
-- Tạm ngắt một downstream dependency.
-- Giảm tốc độ xử lý của một consumer.
-- Làm một connector task restart.
-- Thực hiện credential rotation theo lịch.
+When scope allows, introduce small, controlled faults:
+- Restart a consumer instance.
+- Rolling-restart a broker per runbook.
+- Briefly interrupt a downstream dependency.
+- Slow down processing on one consumer.
+- Trigger a connector task restart.
+- Perform a scheduled credential rotation.
 
-Sau mỗi fault, ghi thời gian phục hồi và xác nhận không có lỗi dữ liệu. Không đồng thời inject nhiều lỗi nếu mục tiêu là xác định tác động của từng lỗi riêng.
+After each fault, measure recovery time and confirm zero data errors. Do not inject multiple faults simultaneously if isolating each fault's impact is the goal.
 
-## 9. Tạo backlog có kiểm soát
+## 9. Building a Controlled Backlog
 
-Backlog được tạo khi tốc độ producer lớn hơn tốc độ consumer hoặc consumer tạm ngừng trong khi producer vẫn ghi.
+A backlog builds whenever producer rate exceeds consumer rate or consumers pause while producers keep writing.
 
-### 9.1. Ba cách tạo backlog
+### 9.1. Three Ways to Build a Backlog
 
-**Cách A — Dừng consumer group**
+**Method A — Stop the consumer group**
 
-Dừng các consumer instance trong một khoảng thời gian đã định, giữ producer tiếp tục ghi. Đây là cách đơn giản để mô phỏng consumer outage.
+Stop consumer instances for a set period while keeping producers running. This simply simulates a consumer outage.
 
-**Cách B — Giảm processing rate**
+**Method B — Throttle the processing rate**
 
-Giữ consumer chạy nhưng thêm delay hoặc giảm worker concurrency để throughput consumer thấp hơn ingress. Cách này mô phỏng downstream chậm và tránh tạo outage hoàn toàn.
+Keep consumers running while adding delay or lowering worker concurrency so consumer throughput falls below ingress. This simulates slow downstream dependencies without a complete outage.
 
-**Cách C — Tạo burst ingest**
+**Method C — Inject an ingest burst**
 
-Tăng producer rate vượt consumer capacity trong thời gian ngắn. Sau burst, đưa producer về normal và đo drain.
+Raise producer rate above consumer capacity briefly. Afterward, return producers to normal and measure drain.
 
-Mỗi cách tạo ra profile backlog khác nhau. Ghi rõ cách nào được sử dụng và thời điểm bắt đầu/kết thúc.
+Each method yields a distinct backlog profile. Record which method was used along with start and stop timestamps.
 
-### 9.2. Kiểm soát kích thước backlog
+### 9.2. Controlling Backlog Size
 
-Ước lượng số record backlog:
+Estimate backlog record count:
 
 \[
 B_{records} = (\lambda_{in} - \mu_{out}) \times T
 \]
 
-Trong đó lambda in là tốc độ ingest records/s, mu out là tốc độ xử lý records/s trong thời gian tạo backlog, và T là thời gian tạo backlog tính bằng giây.
+Where \(\lambda_{in}\) is ingest rate in records/s, \(\mu_{out}\) is processing rate in records/s while building the backlog, and \(T\) is backlog-accumulation duration in seconds.
 
-Nếu consumer dừng hoàn toàn, mu out bằng 0, do đó backlog xấp xỉ ingress rate nhân thời gian dừng.
+If consumers stop completely, \(\mu_{out} = 0\), so backlog approximates ingress rate times downtime.
 
-Ví dụ producer ghi 20.000 records/s và consumer dừng 10 phút:
+For example, if producers write 20,000 records/s and consumers stop for 10 minutes:
 
 \[
 B = 20{,}000 \times 600 = 12{,}000{,}000\ records
 \]
 
-Đây là ước lượng ban đầu. Phải đối chiếu log end offset, committed offset và record thực tế theo partition.
+This is an initial estimate. Reconcile against log end offsets, committed offsets, and actual per-partition records.
 
-### 9.3. Ước lượng byte backlog
+### 9.3. Estimating Backlog Bytes
 
 \[
 B_{bytes} \approx B_{records} \times AverageRecordBytes
 \]
 
-Nếu có 12 triệu record, kích thước trung bình 1.5 KiB:
+With 12 million records averaging 1.5 KiB:
 
 \[
 B_{bytes} \approx 17.2\ GiB
 \]
 
-Con số thực trên disk còn phụ thuộc compression, replication factor, index và segment overhead. Cần bảo đảm retention và disk đủ chứa backlog cộng với traffic tiếp tục đến.
+Actual disk footprint also depends on compression, replication factor, indexes, and segment overhead. Ensure retention and disk capacity hold the backlog plus ongoing traffic.
 
-### 9.4. Phân bố backlog theo partition
+### 9.4. Backlog Distribution Across Partitions
 
-Tổng lag có thể che giấu một partition nóng. Thu thập lag theo từng partition và tính:
-- Partition lag lớn nhất.
-- Median và p95 lag giữa các partition.
-- Partition có record age cao nhất.
-- Partition có leader hoặc replica bất thường.
-- Consumer member đang sở hữu partition nào.
+Aggregate lag can hide a hot partition. Collect per-partition lag and compute:
+- Maximum partition lag.
+- Median and p95 lag across partitions.
+- Partition with the highest record age.
+- Partitions with unhealthy leaders or replicas.
+- Which consumer member owns which partition.
 
-Nếu một key chiếm nhiều traffic, backlog có thể tập trung vào một partition. Thêm consumer instance không giải quyết được nếu partition count và key distribution không thay đổi.
+If one key dominates traffic, the backlog can pile up in a single partition. Adding consumer instances will not help if partition count and key distribution stay unchanged.
 
-## 10. Tính tốc độ drain và thời gian phục hồi
+## 10. Calculating Drain Rate and Recovery Time
 
-Đây là phần cốt lõi của backlog recovery test.
+This is the core of backlog recovery testing.
 
-Gọi lambda là ingress rate hiện tại, mu là consumer processing rate trong giai đoạn drain và B là backlog tại thời điểm bắt đầu drain.
+Let \(\lambda\) be the current ingress rate, \(\mu\) be the consumer processing rate during drain, and \(B\) be the backlog when drain begins.
 
-Để backlog giảm, phải có:
+For the backlog to shrink, we must have:
 
 \[
 \mu > \lambda
 \]
 
-Tốc độ drain thực là:
+The net drain rate is:
 
 \[
 DrainRate = \mu - \lambda
 \]
 
-Thời gian drain gần đúng:
+Approximate drain time:
 
 \[
 T_{drain} = \frac{B}{\mu - \lambda}
 \]
 
-Nếu mu nhỏ hơn hoặc bằng lambda, backlog không thể giảm trong khi producer tiếp tục ghi. Tăng consumer capacity hoặc giảm ingress là bắt buộc.
+If \(\mu \le \lambda\), the backlog cannot shrink while producers keep writing. Increasing consumer capacity or reducing ingress is mandatory.
 
-### 10.1. Ví dụ tính toán
+### 10.1. Calculation Example
 
-Giả sử:
-- Producer tiếp tục ghi 20.000 records/s.
-- Consumer có thể xử lý 50.000 records/s.
-- Backlog ban đầu là 12 triệu records.
+Suppose:
+- Producers continue writing 20,000 records/s.
+- Consumers can process 50,000 records/s.
+- Initial backlog is 12 million records.
 
-Khi đó:
+Then:
 
 \[
 DrainRate = 50{,}000 - 20{,}000 = 30{,}000\ records/s
@@ -586,11 +586,11 @@ DrainRate = 50{,}000 - 20{,}000 = 30{,}000\ records/s
 T_{drain} = \frac{12{,}000{,}000}{30{,}000} = 400\ seconds
 \]
 
-Tức khoảng 6 phút 40 giây, chưa tính thời gian warm-up, rebalance, database throttling hoặc dao động throughput.
+Roughly 6 minutes 40 seconds, excluding warm-up, rebalances, database throttling, or throughput variance.
 
-### 10.2. Công thức theo byte
+### 10.2. Byte-Based Formula
 
-Khi message size biến động, tính thêm theo byte:
+When message sizes vary, calculate in bytes as well:
 
 \[
 DrainBytesPerSecond = ConsumerBytesPerSecond - IngressBytesPerSecond
@@ -600,313 +600,313 @@ DrainBytesPerSecond = ConsumerBytesPerSecond - IngressBytesPerSecond
 T_{drain} \approx \frac{BacklogBytes}{DrainBytesPerSecond}
 \]
 
-Sử dụng cả record rate và byte rate. Consumer có thể đạt records/s cao với message nhỏ nhưng không đạt khi payload lớn.
+Track both record rate and byte rate. Consumers may hit high records/s with small messages yet fail with large payloads.
 
-### 10.3. Ví dụ backlog không thể drain
+### 10.3. Example of an Undrainable Backlog
 
-Producer ghi 30.000 records/s, consumer xử lý 28.000 records/s:
+Producers write 30,000 records/s while consumers process 28,000 records/s:
 
 \[
 DrainRate = 28{,}000 - 30{,}000 = -2{,}000
 \]
 
-Backlog tiếp tục tăng 2.000 records mỗi giây. Dù consumer đã hoạt động trở lại, hệ thống chưa phục hồi.
+The backlog keeps growing by 2,000 records every second. Even though consumers are back online, the system has not recovered.
 
-Cần tăng processing capacity, giảm ingress có kiểm soát hoặc áp dụng backpressure ở producer. Không đánh dấu recovery thành công chỉ vì consumer group đã online.
+You must increase processing capacity, apply controlled ingress throttling, or enforce producer backpressure. Never mark recovery successful merely because the consumer group came back online.
 
-### 10.4. Thời gian phục hồi end-to-end
+### 10.4. End-to-End Recovery Time
 
-Recovery time thực tế nên gồm:
-1. Detection time: phát hiện consumer outage hoặc lag.
-2. Decision time: xác định nguyên nhân và chọn hành động.
-3. Restore time: khởi động consumer/dependency và hoàn tất rebalance.
-4. Warm-up time: cache, connection pool và state store sẵn sàng.
-5. Drain time: xử lý backlog.
-6. Stabilization time: lag và record age trở về ngưỡng SLO.
+Realistic recovery time should include:
+1. Detection time: detecting the consumer outage or rising lag.
+2. Decision time: identifying the cause and choosing an action.
+3. Restore time: starting consumers/dependencies and completing rebalances.
+4. Warm-up time: warming caches, connection pools, and state stores.
+5. Drain time: burning down the backlog.
+6. Stabilization time: lag and record age returning within SLO bounds.
 
-Đo từng thành phần giúp biết cải thiện ở đâu. Chỉ đo từ lúc consumer process start sẽ bỏ qua thời gian phát hiện và xử lý incident.
+Measuring each component reveals where to optimize. Measuring only from consumer process startup ignores incident detection and triage time.
 
-## 11. Thực hiện backlog recovery test
+## 11. Executing a Backlog Recovery Test
 
-### 11.1. Trạng thái ban đầu
+### 11.1. Initial State
 
-Trước khi tạo backlog:
-- Producer và consumer ở steady state.
-- Lag gần baseline.
-- Broker, ISR và KRaft quorum khỏe.
-- Disk còn đủ dung lượng.
-- Downstream database/service không có saturation.
-- Event ID và sink reconciliation hoạt động.
-- Đã ghi ingress rate và processing rate baseline.
+Before creating a backlog:
+- Producers and consumers are in steady state.
+- Lag is near baseline.
+- Brokers, ISR, and KRaft quorum are healthy.
+- Disk has ample free space.
+- Downstream databases/services are unsaturated.
+- Event IDs and sink reconciliation are working.
+- Baseline ingress and processing rates are recorded.
 
-### 11.2. Tạo backlog
+### 11.2. Building the Backlog
 
-1. Chọn topic và consumer group dành riêng cho test.
-2. Ghi nhận committed offset và log end offset theo partition.
-3. Dừng consumer hoặc giảm processing rate.
-4. Tiếp tục producer ở tốc độ đã định.
-5. Giữ thời gian tạo backlog theo test plan.
-6. Theo dõi disk, retention, partition lag và oldest record age.
-7. Dừng tạo backlog khi đạt mục tiêu hoặc chạm stop condition.
+1. Select a dedicated test topic and consumer group.
+2. Record committed offsets and log end offsets per partition.
+3. Stop consumers or throttle their processing rate.
+4. Keep producers running at the target rate.
+5. Hold backlog accumulation per the test plan.
+6. Watch disk, retention, partition lag, and oldest record age.
+7. Stop building the backlog upon hitting the target or a stop condition.
 
-Không tạo backlog lớn hơn khả năng lưu trữ và retention. Nếu record hết retention trước khi consumer đọc, test có thể tạo data loss ngoài mục tiêu.
+Never build a backlog larger than storage and retention can retain. If records expire past retention before consumers read them, the test induces unintended data loss.
 
-### 11.3. Khôi phục consumer
+### 11.3. Restoring Consumers
 
-1. Khởi động consumer với cấu hình đã chọn.
-2. Chờ group join và partition assignment hoàn tất.
-3. Xác nhận consumer processing rate cao hơn ingress.
-4. Theo dõi lag giảm theo từng partition.
-5. Theo dõi processing latency và downstream saturation.
-6. Kiểm tra retry/DLT rate và duplicate event.
-7. Duy trì producer ở normal rate trong suốt quá trình drain.
-8. Ghi thời điểm lag và record age trở về ngưỡng mục tiêu.
+1. Start consumers with the chosen configuration.
+2. Wait for group join and partition assignment to complete.
+3. Verify consumer processing rate exceeds ingress.
+4. Watch lag drop across each partition.
+5. Watch processing latency and downstream saturation.
+6. Check retry/DLT rates and duplicate events.
+7. Keep producers at normal rate throughout the entire drain.
+8. Record when lag and record age return to target thresholds.
 
-### 11.4. Kiểm tra ổn định sau drain
+### 11.4. Verifying Post-Drain Stability
 
-Sau khi backlog đã giảm:
-- Giữ workload steady thêm một khoảng thời gian.
-- Xác nhận lag không tăng trở lại.
-- Xác nhận consumer group không rebalance liên tục.
-- Kiểm tra sink count và event ID.
-- Kiểm tra database connection pool và queue.
-- Kiểm tra retry topic/DLT.
-- Kiểm tra broker disk, ISR và request latency trở lại baseline.
-- Ghi lại tài nguyên còn lại sau khi giảm consumer scale-up.
+Once the backlog is drained:
+- Hold steady workload for an additional window.
+- Verify lag does not climb again.
+- Verify the consumer group is not rebalancing repeatedly.
+- Reconcile sink counts and event IDs.
+- Check database connection pools and queues.
+- Check retry topics and DLTs.
+- Verify broker disk, ISR, and request latency returned to baseline.
+- Verify remaining capacity if temporary consumer scale-up is scaled back down.
 
-Recovery chỉ hoàn tất khi hệ thống trở lại steady state và dữ liệu được đối soát.
+Recovery is complete only once the system returns to steady state and data is reconciled.
 
-## 12. Kiểm thử failure và recovery
+## 12. Testing Failure and Recovery
 
-### 12.1. Consumer process failure
+### 12.1. Consumer Process Failure
 
-Kịch bản:
-- Dừng một consumer instance khi group đang xử lý.
-- Quan sát rebalance và thời gian partition được gán lại.
-- Khởi động instance lại.
-- Kiểm tra offset commit và duplicate handling.
-- Đo lag và time to recover.
+Scenario:
+- Stop one consumer instance while the group is processing.
+- Observe the rebalance and partition reassignment time.
+- Restart the instance.
+- Verify offset commits and duplicate handling.
+- Measure lag and time to recover.
 
-Nếu consumer commit offset trước khi side effect hoàn tất, crash có thể gây mất xử lý. Nếu commit sau side effect, crash có thể tạo duplicate. Ứng dụng cần idempotency hoặc transaction strategy phù hợp.
+If consumers commit offsets before side effects finish, a crash can lose processing. If they commit after side effects, a crash can produce duplicates. Applications need appropriate idempotency or transaction strategies.
 
-### 12.2. Broker rolling restart
+### 12.2. Broker Rolling Restart
 
-Kịch bản:
-- Chọn một broker có partition replica.
-- Thực hiện rolling restart theo runbook.
-- Theo dõi leader election, ISR và producer retry.
-- Kiểm tra consumer fetch latency và lag.
-- Chờ replica catch-up trước bước tiếp theo.
+Scenario:
+- Pick a broker hosting partition replicas.
+- Perform a rolling restart per runbook.
+- Monitor leader election, ISR, and producer retries.
+- Check consumer fetch latency and lag.
+- Wait for replicas to catch up before proceeding.
 
-Không restart nhiều broker cùng lúc trong bài test cơ bản. Đảm bảo topic replication factor và min ISR đủ chịu lỗi dự kiến.
+Do not restart multiple brokers simultaneously in a basic test. Ensure topic replication factor and min ISR tolerate the planned outage.
 
-### 12.3. Network degradation
+### 12.3. Network Degradation
 
-Có thể mô phỏng latency hoặc packet loss trong môi trường test riêng:
+In a dedicated test environment, you can simulate latency or packet loss across:
 - Producer-to-broker.
 - Broker-to-broker replication.
 - Consumer-to-broker.
 - Consumer-to-database.
 
-Đo request timeout, retry, reconnect và lag. Chỉ áp dụng fault injection khi có cách giới hạn phạm vi và khôi phục network ngay lập tức.
+Measure request timeouts, retries, reconnects, and lag. Inject network faults only when scope is bounded and networking can be restored immediately.
 
-### 12.4. Downstream outage
+### 12.4. Downstream Outage
 
-Tạm dừng hoặc giới hạn database/service mà consumer phụ thuộc:
-- Kiểm tra consumer có pause hoặc retry theo thiết kế không.
-- Kiểm tra retry có tạo retry storm không.
-- Kiểm tra thread pool và connection pool có bị cạn không.
-- Kiểm tra DLQ có nhận đúng event lỗi không.
-- Khi downstream hồi phục, đo drain rate và duplicate behavior.
+Pause or throttle the database/service consumers depend on:
+- Verify whether consumers pause or retry as designed.
+- Verify retries do not cause a retry storm.
+- Verify thread pools and connection pools do not exhaust.
+- Verify DLQs receive failing events properly.
+- Once downstream recovers, measure drain rate and duplicate behavior.
 
-### 12.5. Connect và Streams
+### 12.5. Connect and Streams
 
-Nếu hệ thống dùng Kafka Connect:
-- Dừng một worker.
-- Quan sát task rebalance.
-- Khôi phục worker.
-- Kiểm tra connector offsets và sink/source behavior.
-- Đo thời gian task trở lại RUNNING.
+If using Kafka Connect:
+- Stop one worker.
+- Observe task rebalancing.
+- Restore the worker.
+- Check connector offsets and sink/source behavior.
+- Measure time until tasks return to `RUNNING`.
 
-Nếu dùng Kafka Streams:
-- Dừng một instance.
-- Theo dõi rebalance và state restore từ changelog.
-- Kiểm tra local state, standby replica nếu có và processing lag.
-- Xác nhận output không thiếu hoặc lặp ngoài semantics đã thiết kế.
+If using Kafka Streams:
+- Stop one instance.
+- Watch rebalancing and state restoration from changelogs.
+- Inspect local state, standby replicas if enabled, and processing lag.
+- Confirm outputs are neither missing nor duplicated beyond designed semantics.
 
-## 13. Backpressure và giới hạn recovery
+## 13. Backpressure and Recovery Bottlenecks
 
-Tăng consumer concurrency không phải lúc nào cũng giúp. Consumer có thể bị giới hạn bởi:
+Raising consumer concurrency does not always help. Consumers can be bottlenecked by:
 - Partition count.
 - Key skew.
-- CPU và serialization.
+- CPU and serialization.
 - Database throughput.
-- External API rate limit.
-- Thread pool và connection pool.
+- External API rate limits.
+- Thread pools and connection pools.
 - Network bandwidth.
 - Broker fetch capacity.
 - Garbage collection.
 - Retry/DLT handling.
 
-### 13.1. Khi nào tăng consumer instance?
+### 13.1. When to Scale Consumer Instances?
 
-Có thể tăng member khi:
-- Có đủ partition để phân công.
-- Consumer xử lý độc lập theo partition/key.
-- Broker và downstream còn capacity.
-- Rebalance overhead không vượt lợi ích.
-- Mỗi instance có tài nguyên đủ để xử lý workload.
+Add members when:
+- Enough partitions exist to assign.
+- Consumers process independently per partition/key.
+- Brokers and downstream still have headroom.
+- Rebalance overhead does not outweigh gains.
+- Each instance has sufficient resources for its workload.
 
-Không scale member vượt partition count với kỳ vọng mọi instance đều xử lý song song. Các member thừa có thể không được gán partition.
+Do not scale members past the partition count expecting all instances to process concurrently. Excess members receive no partition assignments.
 
-### 13.2. Khi nào tăng partition?
+### 13.2. When to Increase Partitions?
 
-Tăng partition có thể tăng parallelism nhưng ảnh hưởng:
-- Key-to-partition mapping nếu dùng default partitioner.
-- Ordering theo key.
-- Consumer group assignment.
-- File descriptor, metadata và broker overhead.
-- Rebalance và storage distribution.
+Adding partitions can raise parallelism yet impacts:
+- Key-to-partition mapping when using the default partitioner.
+- Per-key ordering.
+- Consumer group assignments.
+- File descriptors, metadata, and broker overhead.
+- Rebalances and storage distribution.
 
-Không tăng partition giữa một recovery incident nếu chưa đánh giá tác động. Đây có thể là thay đổi kiến trúc cần migration và kiểm thử riêng.
+Never increase partitions mid-recovery during an incident without assessing impact. It can be an architectural change requiring separate migration and testing.
 
-### 13.3. Giảm ingress hoặc áp dụng backpressure
+### 13.3. Throttling Ingress or Applying Backpressure
 
-Nếu consumer capacity không thể tăng đủ nhanh:
-- Giảm producer rate hoặc điều tiết upstream.
-- Dùng quota/rate limit theo client.
-- Ưu tiên event quan trọng theo business policy.
-- Tạm dừng batch job không thiết yếu.
-- Tăng capacity downstream trước khi scale consumer.
-- Đặt giới hạn retry để tránh retry storm.
+If consumer capacity cannot grow fast enough:
+- Reduce producer rates or throttle upstream.
+- Enforce per-client quotas/rate limits.
+- Prioritize critical events per business policy.
+- Pause non-essential batch jobs.
+- Increase downstream capacity before scaling consumers.
+- Cap retries to prevent retry storms.
 
-Backpressure giúp hệ thống ổn định nhưng có thể làm upstream latency tăng. Cần định nghĩa rõ hành vi khi producer bị throttled.
+Backpressure stabilizes the system yet can raise upstream latency. Clearly define application behavior when producers are throttled.
 
-## 14. Data integrity và ordering trong test
+## 14. Data Integrity and Ordering During Tests
 
-Throughput cao không có ý nghĩa nếu record bị mất hoặc xử lý sai.
+High throughput is meaningless if records are lost or processed incorrectly.
 
-### 14.1. Event ID và reconciliation
+### 14.1. Event IDs and Reconciliation
 
-Mỗi event test nên có:
-- Event ID duy nhất.
+Every test event should carry:
+- Unique event ID.
 - Business key.
-- Sequence number theo key nếu cần kiểm tra ordering.
+- Per-key sequence number if verifying ordering.
 - Producer timestamp.
-- Payload checksum hoặc deterministic value.
+- Payload checksum or deterministic value.
 - Test run ID.
 
-Sau test, đối chiếu:
-- Số event producer đã được broker acknowledge.
-- Số event consumer đã xử lý thành công.
-- Số event đang tồn tại trong retry/DLT.
-- Số event duplicate.
-- Số event thiếu.
-- Event ID có sai thứ tự theo key không.
+After the test, reconcile:
+- Count of events broker-acknowledged to producers.
+- Count of events successfully processed by consumers.
+- Count of events in retry topics/DLT.
+- Count of duplicate events.
+- Count of missing events.
+- Whether event IDs are out of order for any key.
 
-Không so sánh đơn giản tổng số record trong topic với số row database nếu sink có deduplication hoặc business filtering. Định nghĩa rõ expected transformation.
+Never naively compare raw topic record count against database row count if the sink performs deduplication or business filtering. Define expected transformations explicitly.
 
-### 14.2. At-least-once và duplicate
+### 14.2. At-Least-Once and Duplicates
 
-Với at-least-once processing, consumer có thể xử lý lại record sau crash hoặc khi commit offset không đồng bộ với side effect. Test phải xác nhận downstream idempotency.
+Under at-least-once processing, consumers can reprocess records after crashes or when offset commits are not atomic with side effects. Tests must verify downstream idempotency.
 
-Có thể dùng unique constraint trên event ID, idempotency key hoặc inbox table tùy kiến trúc. Ghi nhận duplicate count và xác minh không tạo side effect lặp.
+Use unique constraints on event IDs, idempotency keys, or inbox tables depending on architecture. Record duplicate counts and confirm no repeated side effects occur.
 
 ### 14.3. Ordering
 
-Kafka bảo đảm thứ tự trong một partition. Test ordering cần:
-- Dùng key cố định để event cùng key đi cùng partition.
-- Gắn sequence number tăng dần theo key.
-- Kiểm tra thứ tự ở consumer và sink.
-- Kiểm tra retry/DLT có làm thay đổi thứ tự xử lý không.
-- Kiểm tra parallel processing trong consumer application.
+Kafka guarantees ordering within a partition. Ordering tests must:
+- Use fixed keys so events with the same key land in the same partition.
+- Attach monotonically increasing sequence numbers per key.
+- Verify ordering at both consumers and sinks.
+- Verify whether retries/DLTs alter processing order.
+- Test parallel processing inside consumer applications.
 
-Không yêu cầu total ordering giữa các partition nếu kiến trúc không cung cấp guarantee đó.
+Do not require total ordering across partitions unless the architecture provides that guarantee.
 
-## 15. Phân tích kết quả và tìm bottleneck
+## 15. Analyzing Results and Finding Bottlenecks
 
-### 15.1. Producer bottleneck
+### 15.1. Producer Bottleneck
 
-Dấu hiệu:
-- Producer CPU cao.
-- Serialization hoặc compression tốn CPU.
-- Buffer pool đầy, waiting threads tăng.
-- Request queue time tăng ở producer.
-- Network không bão hòa nhưng throughput thấp.
+Symptoms:
+- High producer CPU.
+- CPU-heavy serialization or compression.
+- Full buffer pool, rising waiting threads.
+- Growing producer record queue times.
+- Network unsaturated yet low throughput.
 
-Kiểm tra serializer, batch, compression, thread count và generator capacity.
+Inspect serializers, batching, compression, thread counts, and generator capacity.
 
-### 15.2. Broker/network bottleneck
+### 15.2. Broker/Network Bottleneck
 
-Dấu hiệu:
-- Broker CPU/network/disk gần saturation.
-- Produce/Fetch request latency tăng.
-- Request handler idle thấp.
-- Replication fetcher lag hoặc ISR shrink.
-- Cross-AZ traffic tăng.
-- Producer retry và timeout tăng.
+Symptoms:
+- Broker CPU/network/disk near saturation.
+- Elevated Produce/Fetch request latency.
+- Low request handler idle ratio.
+- Replication fetcher lag or ISR shrinks.
+- High cross-AZ traffic.
+- Increasing producer retries and timeouts.
 
-Kiểm tra partition distribution, broker capacity, disk IOPS/throughput, network path và replication traffic.
+Inspect partition distribution, broker capacity, disk IOPS/throughput, network paths, and replication traffic.
 
-### 15.3. Consumer bottleneck
+### 15.3. Consumer Bottleneck
 
-Dấu hiệu:
-- Producer ổn định nhưng lag tăng.
-- Consumer processing duration tăng.
-- Poll rate thấp hoặc batch nhỏ.
-- Consumer CPU hoặc downstream wait cao.
-- Một partition lag lớn hơn phần còn lại.
-- Rebalance thường xuyên.
+Symptoms:
+- Producer steady yet lag climbing.
+- Growing consumer processing duration.
+- Low poll rates or small batches.
+- High consumer CPU or downstream wait time.
+- One partition lagging far behind the rest.
+- Frequent rebalances.
 
-Kiểm tra partition assignment, key skew, application thread pool, database và commit strategy.
+Inspect partition assignments, key skew, application thread pools, database performance, and commit strategies.
 
-### 15.4. Backlog không giảm
+### 15.4. Backlog Not Shrinking
 
-Nếu lag không giảm, đo riêng ingress và processing rate theo cùng đơn vị. Xác nhận consumer có thực sự xử lý record thành công hay chỉ poll rồi retry.
+If lag refuses to drop, measure ingress and processing rates in the same units. Verify whether consumers are actually completing records or merely polling and retrying.
 
-Kiểm tra:
-- Consumer throughput có lớn hơn ingress không?
-- Có partition bị stuck do poison message không?
-- Retry policy có delay quá dài không?
-- Downstream có rate limit không?
-- Consumer có bị rebalance liên tục không?
-- Commit offset có tiến triển không?
-- Retention có xóa record trước khi xử lý không?
+Check:
+- Is consumer throughput truly higher than ingress?
+- Is a partition stuck on a poison message?
+- Is retry delay too long?
+- Is downstream rate-limiting?
+- Is the consumer rebalancing continuously?
+- Are committed offsets advancing?
+- Is retention deleting records before processing?
 
-Không chỉ scale consumer khi poison message hoặc downstream failure là nguyên nhân.
+Do not blindly scale consumers when a poison message or downstream failure is the root cause.
 
-## 16. Stop conditions và an toàn test
+## 16. Stop Conditions and Test Safety
 
-Đặt stop condition trước khi chạy:
-- Offline partition xuất hiện.
-- Controller quorum không khỏe.
-- ISR xuống dưới durability threshold.
-- Disk free space chạm ngưỡng an toàn.
-- Broker CPU hoặc network duy trì saturation quá lâu.
-- Producer error rate vượt giới hạn.
-- Consumer lag vượt dung lượng/retention budget.
-- Downstream database có nguy cơ ảnh hưởng workload khác.
-- Test generator không còn kiểm soát được rate.
-- Có dấu hiệu dữ liệu test đi vào topic production ngoài phạm vi.
+Define stop conditions before running:
+- Offline partitions appear.
+- Controller quorum becomes unhealthy.
+- ISR drops below durability threshold.
+- Free disk space crosses safety margin.
+- Broker CPU or network stays saturated too long.
+- Producer error rate exceeds threshold.
+- Consumer lag exceeds storage/retention budget.
+- Downstream database risks impacting other workloads.
+- Load generators lose rate control.
+- Signs of test data entering out-of-scope production topics.
 
-Khi stop:
-1. Dừng tăng tải.
-2. Giảm producer về baseline hoặc ngừng theo runbook.
-3. Khôi phục consumer/downstream.
-4. Xác nhận broker và controller quorum.
-5. Theo dõi backlog drain.
-6. Đối soát event ID và dữ liệu.
-7. Ghi lại thời điểm và nguyên nhân dừng.
+On stop:
+1. Stop ramping load.
+2. Drop producers to baseline or halt per runbook.
+3. Restore consumers/downstream.
+4. Verify broker and controller quorum health.
+5. Monitor backlog drain.
+6. Reconcile event IDs and data.
+7. Document timestamp and stop reason.
 
-Không xóa topic hoặc reset offset trong lúc điều tra nếu chưa lưu evidence cần thiết.
+Never delete topics or reset offsets during investigation before preserving needed evidence.
 
-## 17. Báo cáo kết quả test
+## 17. Test Result Reporting
 
-Một báo cáo hữu ích phải cho người đọc biết workload nào được chạy, điều kiện nào thay đổi và kết quả có đáp ứng SLO không.
+A useful report tells readers what workload ran, what conditions changed, and whether results met SLOs.
 
-### 17.1. Thông tin test
+### 17.1. Test Metadata
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Test run ID | |
 | Kafka version | |
@@ -918,12 +918,12 @@ Một báo cáo hữu ích phải cho người đọc biết workload nào đư�
 | Consumer client/version | |
 | JDK / Spring Kafka | |
 | Message size distribution | |
-| Compression / acks | |
+| Compression / `acks` | |
 | Generator count | |
 | Test duration | |
-| Downstream dependency | |
+| Downstream dependencies | |
 
-### 17.2. Kết quả theo phase
+### 17.2. Phase-by-Phase Results
 
 | Phase | Ingress records/s | Consumer records/s | p99 latency | Max lag | Error rate |
 |---|---:|---:|---:|---:|---:|
@@ -936,150 +936,150 @@ Một báo cáo hữu ích phải cho người đọc biết workload nào đư�
 | Backlog drain | | | | | |
 | Stabilization | | | | | |
 
-### 17.3. Kết quả backlog recovery
+### 17.3. Backlog Recovery Results
 
-Ghi rõ:
-- Backlog records/bytes tại thời điểm bắt đầu drain.
-- Ingress rate trong lúc drain.
-- Consumer processing rate trong lúc drain.
-- Drain rate ròng.
-- Thời gian rebalance/warm-up.
-- Thời gian lag về ngưỡng mục tiêu.
-- Tuổi record cũ nhất.
-- Duplicate/missing event count.
-- Error/retry/DLT count.
-- Resource usage trong lúc drain.
-- Recovery time tổng thể.
+Specify:
+- Backlog records/bytes when drain started.
+- Ingress rate during drain.
+- Consumer processing rate during drain.
+- Net drain rate.
+- Rebalance/warm-up duration.
+- Time until lag reached target threshold.
+- Age of oldest record.
+- Duplicate/missing event counts.
+- Error/retry/DLT counts.
+- Resource utilization during drain.
+- Overall recovery time.
 
-### 17.4. Kết luận và hành động
+### 17.4. Findings and Actions
 
-Mỗi finding nên có:
-- Triệu chứng và metric evidence.
-- Nguyên nhân đã xác nhận hoặc giả thuyết cần kiểm tra.
-- Ảnh hưởng tới SLO.
-- Hành động khắc phục.
-- Owner và deadline.
-- Test lại cần chạy để xác nhận.
+Each finding should include:
+- Symptom and metric evidence.
+- Confirmed root cause or hypothesis to test.
+- Impact on SLOs.
+- Remediation action.
+- Owner and deadline.
+- Retest required for verification.
 
-Không ghi “Kafka chậm” nếu chưa chỉ ra topic/partition, metric, thời điểm và workload tương ứng.
+Never write "Kafka is slow" without specifying the topic/partition, metric, timestamp, and workload.
 
-## 18. Lab thực hành
+## 18. Hands-On Labs
 
-### Lab 1 — Baseline và ramp load
+### Lab 1 — Baseline and Load Ramp
 
-1. Tạo topic test với partition và replication factor phù hợp.
-2. Chạy producer perf test ở mức thấp.
-3. Chạy consumer perf test và kiểm tra lag.
-4. Tăng throughput theo bậc.
-5. Ghi p95/p99 latency, broker CPU/disk/network và consumer lag.
-6. Xác định điểm bắt đầu saturation.
+1. Create a test topic with appropriate partitions and replication factor.
+2. Run producer perf test at low volume.
+3. Run consumer perf test and inspect lag.
+4. Step up throughput incrementally.
+5. Record p95/p99 latency, broker CPU/disk/network, and consumer lag.
+6. Identify where saturation begins.
 
-Kết quả cần nộp: bảng workload, dashboard và nhận xét bottleneck.
+Deliverables: workload table, dashboards, and bottleneck analysis.
 
-### Lab 2 — Soak test
+### Lab 2 — Soak Test
 
-1. Chọn workload steady đại diện.
-2. Chạy liên tục ít nhất một chu kỳ test đã định.
-3. Thu thập heap, GC, disk usage, file descriptor, connection và lag.
-4. Đánh dấu thời điểm restart/rebalance/compaction.
-5. So sánh metric đầu, giữa và cuối test.
-6. Xác định trend tăng bất thường.
+1. Select a representative steady workload.
+2. Run continuously for at least one defined test cycle.
+3. Collect heap, GC, disk usage, file descriptors, connections, and lag.
+4. Annotate restarts, rebalances, and compactions.
+5. Compare metrics at start, middle, and end of the run.
+6. Identify abnormal upward trends.
 
-Kết quả cần nộp: time-series chart và danh sách degradation/leak được phát hiện.
+Deliverables: time-series charts and list of detected degradations/leaks.
 
-### Lab 3 — Backlog recovery
+### Lab 3 — Backlog Recovery
 
-1. Ghi ingress và consumer rate baseline.
-2. Dừng consumer trong khoảng thời gian có kiểm soát.
-3. Giữ producer tiếp tục ghi.
-4. Ghi backlog records/bytes theo partition.
-5. Khởi động consumer với concurrency ban đầu.
-6. Đo drain rate và recovery time.
-7. Tăng concurrency hoặc xử lý downstream nếu drain không đạt SLO.
-8. Đối soát event ID, duplicate và ordering.
+1. Record baseline ingress and consumer rates.
+2. Stop consumers for a controlled window.
+3. Keep producers writing.
+4. Record backlog records/bytes per partition.
+5. Start consumers at initial concurrency.
+6. Measure drain rate and recovery time.
+7. Scale concurrency or tune downstream if drain misses SLO.
+8. Reconcile event IDs, duplicates, and ordering.
 
-Kết quả cần nộp: phép tính dự báo và recovery time thực tế.
+Deliverables: drain forecast calculation vs. actual recovery time.
 
-### Lab 4 — Consumer/downstream failure
+### Lab 4 — Consumer/Downstream Failure
 
-1. Giữ producer ở normal rate.
-2. Tạm dừng downstream hoặc giới hạn tốc độ database.
-3. Quan sát consumer retry, pause, lag và DLT.
-4. Khôi phục downstream.
-5. Đo thời gian drain và kiểm tra duplicate.
-6. Viết runbook xử lý poison message.
+1. Keep producers at normal rate.
+2. Pause downstream or throttle database speed.
+3. Observe consumer retries, pauses, lag, and DLT.
+4. Restore downstream.
+5. Measure drain time and check for duplicates.
+6. Write a runbook for handling poison messages.
 
-Kết quả cần nộp: timeline failure/recovery và đề xuất backpressure.
+Deliverables: failure/recovery timeline and backpressure recommendations.
 
-## 19. Anti-pattern thường gặp
+## 19. Common Anti-Patterns
 
-- **Chỉ đo records/s:** bỏ qua message size, latency, error và data integrity.
-- **Chạy benchmark trên broker host:** generator cạnh tranh tài nguyên với broker.
-- **Tắt replication hoặc acks để tăng số đẹp:** kết quả không đại diện production semantics.
-- **Chỉ dùng message nhỏ:** không mô phỏng network và disk pressure thực tế.
-- **Dùng key phân bố đều trong khi production bị skew:** bỏ sót hot partition.
-- **Tăng consumer vô hạn:** partition count hoặc downstream vẫn là bottleneck.
-- **Đo lag tổng:** không thấy một partition bị stuck.
-- **Chỉ kiểm tra consumer process online:** không chứng minh offset đang tiến triển.
-- **Dừng producer khi drain backlog:** đánh giá thấp khả năng phục hồi khi traffic vẫn tiếp tục.
-- **Không đối soát event ID:** có thể bỏ sót mất record hoặc duplicate.
-- **Chạy soak test quá ngắn:** không quan sát retention, compaction hoặc leak.
-- **Không có stop condition:** test gây ảnh hưởng đến cluster hoặc workload khác.
-- **Không lưu cấu hình test:** không thể tái lập và so sánh kết quả.
-- **Coi throughput trung bình là SLO:** tail latency và recovery time vẫn có thể thất bại.
+- **Measuring only records/s:** ignores message size, latency, errors, and data integrity.
+- **Running benchmarks on broker hosts:** generators compete with brokers for resources.
+- **Disabling replication or acks for pretty numbers:** results fail to represent production semantics.
+- **Using only tiny messages:** understates real network and disk pressure.
+- **Using uniform keys when production is skewed:** misses hot partitions.
+- **Scaling consumers indefinitely:** partition counts or downstream remain the bottleneck.
+- **Tracking aggregate lag only:** hides a single stuck partition.
+- **Checking only that consumer processes are online:** does not prove offsets advance.
+- **Stopping producers during backlog drain:** underestimates recovery difficulty under live traffic.
+- **Skipping event-ID reconciliation:** risks missing dropped records or duplicates.
+- **Running soak tests too briefly:** misses retention, compaction, or slow leaks.
+- **Lacking stop conditions:** risks impacting shared clusters or other workloads.
+- **Not saving test configurations:** prevents reproducing and comparing runs.
+- **Treating average throughput as the SLO:** tail latency and recovery times can still fail.
 
-## 20. Production checklist
+## 20. Production Checklist
 
-### Trước test
-- [ ] SLO và acceptance criteria được định nghĩa trước.
-- [ ] Workload có message size, key distribution và peak profile đại diện.
-- [ ] Cluster version, topology và topic config được ghi lại.
-- [ ] Generator được tách khỏi broker host.
-- [ ] Topic và dữ liệu test được cô lập.
-- [ ] Clock và monitoring được xác minh.
-- [ ] Stop condition và người điều phối được chỉ định.
+### Before the Test
+- [ ] SLOs and acceptance criteria are defined upfront.
+- [ ] Workloads cover representative message sizes, key distributions, and peak profiles.
+- [ ] Cluster versions, topology, and topic configs are documented.
+- [ ] Generators are isolated from broker hosts.
+- [ ] Test topics and data are isolated.
+- [ ] Clocks and monitoring are verified.
+- [ ] Stop conditions and test coordinators are assigned.
 
-### Load test
-- [ ] Baseline thành công.
-- [ ] Ramp-up theo bậc và có steady window.
-- [ ] Peak/burst được đo.
-- [ ] Producer acknowledged throughput và p99 latency được ghi lại.
-- [ ] Consumer lag theo partition được theo dõi.
-- [ ] Broker CPU, disk, network, GC và ISR được theo dõi.
+### Load Testing
+- [ ] Baseline succeeded.
+- [ ] Ramp-up uses steps with steady windows.
+- [ ] Peaks/bursts are measured.
+- [ ] Producer acknowledged throughput and p99 latency are recorded.
+- [ ] Consumer lag is tracked per partition.
+- [ ] Broker CPU, disk, network, GC, and ISR are tracked.
 
-### Soak test
-- [ ] Workload ổn định trong thời lượng đã định.
-- [ ] Heap sau GC và native memory được theo dõi.
-- [ ] Disk growth và retention được kiểm tra.
-- [ ] Connection/thread/file descriptor được theo dõi.
-- [ ] Compaction, backup, batch và maintenance được quan sát nếu thuộc scope.
-- [ ] Lag không drift tăng liên tục.
+### Soak Testing
+- [ ] Workload remains steady for the planned duration.
+- [ ] Post-GC heap and native memory are monitored.
+- [ ] Disk growth and retention are verified.
+- [ ] Connections, threads, and file descriptors are tracked.
+- [ ] Compaction, backups, batches, and maintenance are observed if in scope.
+- [ ] Lag does not drift continuously upward.
 
-### Backlog recovery
-- [ ] Backlog tạo ra có kiểm soát và nằm trong retention/capacity.
-- [ ] Ingress rate và processing rate được đo cùng đơn vị.
-- [ ] Drain rate lớn hơn 0 và đáp ứng mục tiêu.
-- [ ] Lag và oldest record age trở về ngưỡng SLO.
-- [ ] Consumer rebalance và downstream saturation được theo dõi.
-- [ ] Duplicate, missing event và ordering được đối soát.
-- [ ] Steady state được xác nhận sau drain.
+### Backlog Recovery
+- [ ] Backlog is built under control within retention/capacity limits.
+- [ ] Ingress and processing rates are measured in matching units.
+- [ ] Drain rate exceeds zero and meets target.
+- [ ] Lag and oldest record age return within SLO bounds.
+- [ ] Consumer rebalances and downstream saturation are monitored.
+- [ ] Duplicates, missing events, and ordering are reconciled.
+- [ ] Steady state is confirmed after drain.
 
-### Sau test
-- [ ] Kết quả, config và metric evidence được lưu.
-- [ ] Topic/test data được xử lý theo cleanup plan.
-- [ ] Cluster trở về baseline.
-- [ ] Finding có owner và action.
-- [ ] Test có thể tái lập từ báo cáo.
+### After the Test
+- [ ] Results, configs, and metric evidence are archived.
+- [ ] Topics/test data are handled per cleanup plan.
+- [ ] Cluster returns to baseline.
+- [ ] Findings have owners and action items.
+- [ ] Tests are reproducible from the report.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Load test cho biết Kafka chịu được tải đến đâu; soak test cho biết hệ thống có duy trì ổn định lâu dài hay không; backlog recovery test chứng minh consumer group có thể bắt kịp dữ liệu sau gián đoạn trong khi producer tiếp tục hoạt động.
+Load testing reveals how much load Kafka can sustain; soak testing reveals whether stability holds over time; backlog recovery testing proves a consumer group can catch up after disruptions while producers keep running.
 
-Điều kiện quan trọng nhất của backlog drain là processing rate phải lớn hơn ingress rate. Hãy tính trước drain time, đo theo từng partition, theo dõi tuổi record cũ nhất và đối soát dữ liệu bằng event ID. Nếu consumer chỉ vừa bằng hoặc thấp hơn tốc độ ingest, backlog sẽ không biến mất dù consumer process đã chạy.
+The essential condition for backlog draining is that processing rate must exceed ingress rate. Calculate drain time beforehand, measure per partition, watch the age of the oldest record, and reconcile data via event IDs. If consumers merely match or trail ingest speed, the backlog will never clear even with consumer processes running.
 
-Một bài test đạt yêu cầu cần chứng minh đồng thời throughput, tail latency, durability, data integrity, recovery time và resource headroom. Ghi lại workload và cấu hình đầy đủ để có thể lặp lại sau mỗi thay đổi Kafka, client, partition, broker hoặc downstream service.
+A passing test suite must simultaneously prove throughput, tail latency, durability, data integrity, recovery time, and resource headroom. Document workloads and configurations thoroughly so tests remain repeatable after every change to Kafka, clients, partitions, brokers, or downstream services.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka Documentation — Monitoring: https://kafka.apache.org/documentation/#monitoring
 - Apache Kafka Operations — Basic Kafka Operations: https://kafka.apache.org/documentation/#basic_ops

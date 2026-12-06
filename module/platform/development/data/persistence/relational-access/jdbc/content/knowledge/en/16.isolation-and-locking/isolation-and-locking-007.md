@@ -1,76 +1,76 @@
-# Khóa bi quan qua câu SQL phù hợp với hệ quản trị
+# Pessimistic Locking via DBMS-Appropriate SQL Statements
 
-## 1. Khóa bi quan giải quyết vấn đề gì?
+## 1. What Problem Does Pessimistic Locking Solve?
 
-Trong ứng dụng Java sử dụng **JDBC**, nhiều transaction có thể cùng đọc và thay đổi một hàng dữ liệu. Nếu nghiệp vụ quyết định dựa trên giá trị vừa đọc, một transaction khác có thể cập nhật giá trị đó trước khi transaction thứ nhất ghi lại. **Khóa bi quan** (*pessimistic locking*) chủ động yêu cầu hệ quản trị cơ sở dữ liệu (DBMS) giữ khóa thích hợp trong khi thực hiện một chuỗi thao tác cần tính nhất quán.
+In a Java application using **JDBC**, multiple transactions may read and modify the same row concurrently. If business logic makes a decision based on a value just read, another transaction can update that value before the first transaction writes back. **Pessimistic locking** proactively asks the database management system (DBMS) to hold an appropriate lock while executing a sequence of operations that requires consistency.
 
-Ví dụ hệ thống bán hàng có một sản phẩm còn **5** đơn vị. Hai yêu cầu đặt trước đồng thời:
+For example, an e-commerce system has a product with **5** units remaining. Two concurrent reservation requests arrive:
 
-- Giao dịch A muốn giữ **4** đơn vị.
-- Giao dịch B muốn giữ **3** đơn vị.
+- Transaction A wants to reserve **4** units.
+- Transaction B wants to reserve **3** units.
 
-Nếu cả hai cùng đọc được số lượng `5` mà không phối hợp, chúng có thể cùng cho rằng còn đủ hàng. Kết quả có nguy cơ bán vượt tồn kho (*overselling*).
+If both read quantity `5` without coordination, both may assume sufficient stock is available. The result risks **overselling**.
 
 ```text
-Không có phối hợp:
-  A đọc available_qty = 5
-  B đọc available_qty = 5
-  A quyết định giữ 4
-  B quyết định giữ 3
-  => Hai quyết định cộng lại vượt tồn kho 5.
+Without coordination:
+  A reads available_qty = 5
+  B reads available_qty = 5
+  A decides to reserve 4
+  B decides to reserve 3
+  => Both decisions combined exceed stock of 5.
 
-Khóa bi quan trên cùng hàng:
-  A lấy khóa, đọc 5, giữ 4, cập nhật còn 1, COMMIT
-  B chờ khóa; sau khi A hoàn tất, B đọc lại 1
-  B từ chối giữ 3 vì không đủ hàng.
+Pessimistic locking on the same row:
+  A acquires lock, reads 5, reserves 4, updates to 1, COMMIT
+  B waits for lock; after A finishes, B reads 1
+  B refuses to reserve 3 due to insufficient stock.
 ```
 
-Với DBMS hỗ trợ khóa hàng, câu SQL phổ biến để khóa một hàng trước khi sửa là `SELECT ... FOR UPDATE`. Tuy nhiên **không phải DBMS nào cũng hỗ trợ cú pháp đó**, và một câu lệnh giống nhau có thể có phạm vi khóa, thời gian chờ và hành vi đồng thời khác nhau tùy hệ quản trị.
+For DBMSs that support row locking, the common SQL statement to lock a row before modifying it is `SELECT ... FOR UPDATE`. However, **not every DBMS supports that syntax**, and an identical statement can have different lock scopes, wait times, and concurrency behaviors depending on the DBMS.
 
-**Ý chính:** JDBC cung cấp `Connection`, `PreparedStatement` và cơ chế transaction; còn việc **đề nghị khóa cụ thể** được thể hiện qua cú pháp SQL phù hợp với DBMS và phụ thuộc cơ chế khóa của DBMS.
+**Main idea:** JDBC provides `Connection`, `PreparedStatement`, and transaction control; **requesting a specific lock** is expressed through SQL syntax suited to the DBMS and depends on the DBMS's locking mechanism.
 
-## 2. Khóa bi quan hoạt động trong ranh giới transaction
+## 2. Pessimistic Locking Operates Within Transaction Boundaries
 
-Đối với PostgreSQL và các DBMS hỗ trợ `SELECT ... FOR UPDATE`, quy trình thường là:
+For PostgreSQL and DBMSs supporting `SELECT ... FOR UPDATE`, the typical flow is:
 
 ```mermaid
 sequenceDiagram
     participant A as Transaction A
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
     participant B as Transaction B
     A->>DB: SELECT ... FOR UPDATE (sku = A)
-    DB-->>A: Cấp khóa hàng; available_qty = 5
+    DB-->>A: Grant row lock; available_qty = 5
     B->>DB: SELECT ... FOR UPDATE (sku = A)
-    Note over B,DB: B chờ A nhả khóa
+    Note over B,DB: B waits for A to release lock
     A->>DB: UPDATE available_qty = 1
     A->>DB: INSERT reservation
     A->>DB: COMMIT
-    DB-->>B: Cấp khóa; available_qty = 1
-    B->>B: Không đủ hàng để giữ 3
+    DB-->>B: Grant lock; available_qty = 1
+    B->>B: Insufficient stock to reserve 3
     B->>DB: ROLLBACK
 ```
 
-Các điểm quan trọng:
+Key points:
 
-1. **Bắt đầu transaction trước khi đọc để khóa.** Trong JDBC thuần, cần gọi `connection.setAutoCommit(false)` trước câu SQL khóa. Nếu `autoCommit=true` và câu lệnh tự commit khi kết thúc, khóa có thể được giải phóng trước khi các bước nghiệp vụ kế tiếp chạy.
-2. **Dùng cùng một `Connection`** để đọc có khóa, kiểm tra, cập nhật và ghi dữ liệu liên quan. Mở kết nối mới cho câu `UPDATE` sẽ làm mất phạm vi bảo vệ của transaction ban đầu.
-3. **Đóng `ResultSet` không nhả khóa transaction.** Với khóa hàng của `SELECT ... FOR UPDATE` trên PostgreSQL, khóa vẫn được DBMS giữ đến khi transaction `COMMIT` hoặc `ROLLBACK`.
-4. **Khóa chỉ bảo vệ phạm vi thực sự bị khóa.** Khóa hàng sản phẩm không tự bảo vệ mọi hàng trong các bảng khác, những predicate không có bản ghi, hay tác động bên ngoài DBMS.
-5. **Transaction đồng thời có thể chờ hoặc bị lỗi.** Chờ khóa, timeout, deadlock và lỗi serialization đều là tình huống bình thường phải dự kiến khi vận hành.
+1. **Start the transaction before the locking read.** In plain JDBC, call `connection.setAutoCommit(false)` before the locking SQL. If `autoCommit=true` and the statement auto-commits upon completion, the lock may be released before subsequent business steps run.
+2. **Use the same `Connection`** to perform the locking read, validation, update, and related writes. Opening a new connection for the `UPDATE` loses the protection scope of the initial transaction.
+3. **Closing `ResultSet` does not release transaction locks.** With row locks from `SELECT ... FOR UPDATE` in PostgreSQL, the lock remains held by the DBMS until the transaction `COMMIT`s or `ROLLBACK`s.
+4. **Locks only protect the scope actually locked.** Locking a product row does not automatically protect rows in other tables, predicates without existing rows, or external effects outside the DBMS.
+5. **Concurrent transactions may wait or fail.** Lock waits, timeouts, deadlocks, and serialization errors are normal operational scenarios to anticipate.
 
-Khóa bi quan khác với **khóa lạc quan**: khóa lạc quan thường đọc mà không giữ khóa trong suốt quá trình xử lý, rồi khi cập nhật kiểm tra một cột phiên bản (`version`) hoặc giá trị cũ. Hai cách có thể cùng đúng; lựa chọn phụ thuộc tần suất xung đột, thời gian xử lý và yêu cầu nghiệp vụ.
+Pessimistic locking differs from **optimistic locking**: optimistic locking typically reads without holding a lock during processing, and then checks a version column (`version`) or old value when updating. Both approaches can be valid; the choice depends on conflict frequency, processing duration, and business requirements.
 
-## 3. Cú pháp khóa phụ thuộc hệ quản trị
+## 3. Locking Syntax Depends on the DBMS
 
-Không nên viết một chuỗi SQL cố định rồi giả định chạy được trên mọi driver JDBC.
+Do not hardcode a single SQL string and assume it works across every JDBC driver.
 
-| Hệ quản trị | Ví dụ khóa dữ liệu để cập nhật | Lưu ý |
+| DBMS | Example of locking data for update | Notes |
 | --- | --- | --- |
-| **PostgreSQL** | `SELECT ... FOR UPDATE` | Khóa hàng được chọn đến khi transaction kết thúc; hỗ trợ `NOWAIT` và `SKIP LOCKED` |
-| **MySQL (InnoDB)** | `SELECT ... FOR UPDATE` | Phải dùng transaction; chỉ mục, điều kiện tìm kiếm và mức cô lập có thể ảnh hưởng số hàng/khoảng khóa |
-| **Oracle Database** | `SELECT ... FOR UPDATE` | Có `NOWAIT`, `WAIT n`, `SKIP LOCKED`; có thể chỉ định bảng qua `FOR UPDATE OF ...` |
-| **SQL Server** | `SELECT ... FROM ... WITH (UPDLOCK, ROWLOCK)` | Dùng *table hints* thay cho `FOR UPDATE`; `ROWLOCK` là gợi ý, không bảo đảm khóa luôn ở cấp hàng |
-| **SQLite** | Không có `SELECT ... FOR UPDATE` | Có thể chủ động bắt đầu transaction ghi kiểu `BEGIN IMMEDIATE`; SQLite không cung cấp khóa hàng theo cách trên |
+| **PostgreSQL** | `SELECT ... FOR UPDATE` | Locks selected rows until transaction end; supports `NOWAIT` and `SKIP LOCKED` |
+| **MySQL (InnoDB)** | `SELECT ... FOR UPDATE` | Must be inside a transaction; indexes, search predicates, and isolation level affect locked rows/ranges |
+| **Oracle Database** | `SELECT ... FOR UPDATE` | Supports `NOWAIT`, `WAIT n`, `SKIP LOCKED`; can specify tables via `FOR UPDATE OF ...` |
+| **SQL Server** | `SELECT ... FROM ... WITH (UPDLOCK, ROWLOCK)` | Uses *table hints* instead of `FOR UPDATE`; `ROWLOCK` is a hint and does not guarantee row-level locking always |
+| **SQLite** | No `SELECT ... FOR UPDATE` | Can proactively start a write transaction such as `BEGIN IMMEDIATE`; SQLite does not provide row-level locking in that manner |
 
 ### 3.1. PostgreSQL
 
@@ -81,16 +81,16 @@ WHERE sku = ?
 FOR UPDATE;
 ```
 
-Với một khóa chính `sku`, câu này yêu cầu khóa hàng đang được đọc để một transaction khác không đồng thời cập nhật/xóa hàng đó mà không đợi hoặc gặp lỗi. Có thể dùng `FOR UPDATE OF s` khi truy vấn ghép nhiều bảng và chỉ muốn khóa những hàng thuộc một bảng/alias cụ thể.
+With a primary key `sku`, this requests a lock on the row being read so another transaction cannot concurrently update/delete that row without waiting or encountering an error. You can use `FOR UPDATE OF s` when joining multiple tables and only wanting to lock rows from a specific table/alias.
 
 ```sql
--- Lỗi ngay nếu không lấy được khóa:
+-- Fail immediately if the lock cannot be acquired:
 SELECT available_qty
 FROM stock_items
 WHERE sku = ?
 FOR UPDATE NOWAIT;
 
--- Bỏ qua hàng đang bị khóa (chủ yếu hữu ích khi lấy việc từ queue):
+-- Skip rows currently locked (mainly useful for pulling jobs from a queue):
 SELECT sku
 FROM stock_items
 WHERE available_qty > 0
@@ -98,17 +98,17 @@ ORDER BY sku
 FOR UPDATE SKIP LOCKED;
 ```
 
-`SKIP LOCKED` trả về tập kết quả **không đầy đủ** theo thời điểm khóa. Nếu hàng `SKU-A` không xuất hiện trong truy vấn có `SKIP LOCKED`, không thể kết luận sản phẩm đó không tồn tại hoặc đã hết hàng. Đối với quyết định giữ tồn kho theo mã cụ thể, mặc định chờ hoặc xử lý `NOWAIT` thường dễ diễn giải hơn.
+`SKIP LOCKED` returns an **incomplete** result set depending on lock timing. If row `SKU-A` does not appear in a query with `SKIP LOCKED`, you cannot conclude the product does not exist or is out of stock. For reserving stock by a specific code, waiting by default or handling `NOWAIT` is usually easier to reason about.
 
-PostgreSQL có thể đặt giới hạn đợi khóa trong một transaction:
+PostgreSQL can set a lock wait limit within a transaction:
 
 ```sql
 SET LOCAL lock_timeout = '2s';
 ```
 
-Thực thi câu này trên **chính kết nối đang dùng cho transaction**, trước câu lệnh khóa. `SET LOCAL` có hiệu lực trong transaction hiện hành; sau transaction, giá trị cấu hình được khôi phục. Đây là cú pháp PostgreSQL, không phải lệnh JDBC chung.
+Execute this statement on the **exact connection used for the transaction**, before the locking statement. `SET LOCAL` applies within the current transaction; afterward, the setting is restored. This is PostgreSQL syntax, not a universal JDBC command.
 
-### 3.2. MySQL dùng InnoDB
+### 3.2. MySQL Using InnoDB
 
 ```sql
 SELECT available_qty
@@ -117,9 +117,9 @@ WHERE sku = ?
 FOR UPDATE;
 ```
 
-MySQL InnoDB hỗ trợ locking read trong transaction. Với điều kiện bằng khóa duy nhất có chỉ mục, phạm vi khóa thường được thu hẹp hơn so với truy vấn theo khoảng hoặc không có chỉ mục phù hợp. Ở mức cô lập mặc định `REPEATABLE READ` của InnoDB, *next-key/gap locks* có thể xuất hiện trong những truy vấn nhất định. Vì vậy, ngoài câu SQL, phải xem cả **chỉ mục và kế hoạch truy vấn**.
+MySQL InnoDB supports locking reads inside transactions. With an equality predicate on a unique indexed key, the lock scope is generally narrower than for range queries or queries lacking a suitable index. At InnoDB's default `REPEATABLE READ` isolation level, *next-key/gap locks* may appear in certain queries. Therefore, beyond the SQL itself, inspect **indexes and query plans**.
 
-Các phiên bản MySQL 8.0 hỗ trợ biến thể `NOWAIT` và `SKIP LOCKED` trên locking read. Hành vi chính xác cũng phụ thuộc phiên bản và storage engine; ví dụ dùng bảng **InnoDB** hỗ trợ transaction.
+MySQL 8.0 versions support `NOWAIT` and `SKIP LOCKED` variants on locking reads. Exact behavior also depends on the version and storage engine; examples use transactional **InnoDB** tables.
 
 ### 3.3. Oracle Database
 
@@ -130,11 +130,11 @@ WHERE sku = ?
 FOR UPDATE WAIT 3;
 ```
 
-`WAIT 3` yêu cầu chờ khóa trong khoảng tối đa ba giây; `NOWAIT` từ chối chờ, còn `SKIP LOCKED` bỏ qua hàng đã bị khóa. Với truy vấn join, Oracle cho phép `FOR UPDATE OF alias.column` để xác định bảng chứa cột cần khóa. Cú pháp `WAIT 3` ở đây là của Oracle, không dùng nguyên xi trên PostgreSQL hay SQL Server.
+`WAIT 3` requests waiting up to roughly three seconds for the lock; `NOWAIT` refuses to wait, and `SKIP LOCKED` skips already locked rows. For join queries, Oracle allows `FOR UPDATE OF alias.column` to identify which table contains the column to lock. The `WAIT 3` syntax here is Oracle-specific and is not used verbatim on PostgreSQL or SQL Server.
 
 ### 3.4. SQL Server
 
-SQL Server không dùng `SELECT ... FOR UPDATE` theo cách của PostgreSQL. Một mẫu thường gặp:
+SQL Server does not use `SELECT ... FOR UPDATE` in the PostgreSQL style. A common pattern is:
 
 ```sql
 SELECT available_qty
@@ -142,29 +142,29 @@ FROM stock_items WITH (UPDLOCK, ROWLOCK)
 WHERE sku = ?;
 ```
 
-`UPDLOCK` yêu cầu khóa cập nhật phục vụ ý định sửa dữ liệu và giữ khóa thích hợp đến cuối transaction. `ROWLOCK` gợi ý ưu tiên khóa hàng, nhưng bộ tối ưu và cơ chế khóa SQL Server có thể chọn hoặc leo thang khóa theo hoàn cảnh; không nên xem nó như bảo đảm tuyệt đối.
+`UPDLOCK` requests an update lock indicating intent to modify data and holds appropriate locks until transaction end. `ROWLOCK` hints a preference for row locks, though SQL Server's optimizer and lock manager can choose or escalate locks depending on circumstances; do not treat it as an absolute guarantee.
 
-Nếu cần chống hiện tượng **phantom** trên một khoảng giá trị, một số thiết kế dùng `UPDLOCK, HOLDLOCK` và chỉ mục phù hợp để đạt ngữ nghĩa khóa phạm vi tương ứng với `SERIALIZABLE` cho truy vấn đó. Việc khóa một **hàng theo khóa chính đã tồn tại** và việc khóa **khoảng chứa cả những giá trị chưa tồn tại** là hai yêu cầu khác nhau.
+To prevent **phantoms** over a value range, some designs use `UPDLOCK, HOLDLOCK` and suitable indexes to achieve range-locking semantics equivalent to `SERIALIZABLE` for that query. Locking an **existing row by primary key** and locking a **range containing nonexistent values** are two distinct requirements.
 
-SQL Server hỗ trợ cấu hình thời gian đợi khóa theo phiên với `SET LOCK_TIMEOUT`. Tùy thiết lập collation, row-versioning và isolation (chẳng hạn `READ_COMMITTED_SNAPSHOT`), hành vi đọc và khóa cũng khác; cần thử trên môi trường sử dụng thực tế.
+SQL Server supports per-session lock wait configuration with `SET LOCK_TIMEOUT`. Depending on collation, row-versioning, and isolation settings (such as `READ_COMMITTED_SNAPSHOT`), read and locking behavior also differs; test in the actual target environment.
 
 ### 3.5. SQLite
 
-SQLite không có locking read cấp hàng thông qua `SELECT ... FOR UPDATE`. Với những tác vụ cần giành quyền ghi trước khi thực hiện chuỗi đọc rồi ghi, SQLite có dạng:
+SQLite has no row-level locking read via `SELECT ... FOR UPDATE`. For tasks that need to claim write access before performing a read-then-write sequence, SQLite offers:
 
 ```sql
 BEGIN IMMEDIATE;
--- Đọc và cập nhật trên cùng kết nối.
+-- Read and update on the same connection.
 COMMIT;
 ```
 
-`BEGIN IMMEDIATE` lấy quyền bắt đầu transaction ghi sớm hơn `BEGIN DEFERRED`; nó **không tạo khóa riêng cho từng hàng**. SQLite về cơ bản chỉ cho một writer thực thi tại một thời điểm; cách các reader cùng tồn tại với writer còn phụ thuộc journal mode, chẳng hạn WAL.
+`BEGIN IMMEDIATE` acquires write-transaction permission earlier than `BEGIN DEFERRED`; it **does not create per-row locks**. SQLite essentially allows only one writer at a time; how readers coexist with a writer depends on the journal mode, such as WAL.
 
-**Chú ý với JDBC:** Khi dùng driver SQLite, `connection.setAutoCommit(false)` có thể đã mở transaction theo cấu hình của driver. Không tùy ý chạy thêm `BEGIN IMMEDIATE` sau đó nếu transaction đã hoạt động; phải chọn chế độ transaction phù hợp qua cấu hình driver hoặc cách khởi tạo transaction được driver hỗ trợ.
+**Note for JDBC:** When using the SQLite driver, `connection.setAutoCommit(false)` may already open a transaction according to driver configuration. Do not arbitrarily execute `BEGIN IMMEDIATE` afterward if a transaction is already active; choose the appropriate transaction mode via driver configuration or driver-supported transaction initialization.
 
-## 4. Thiết lập schema và quy tắc giữ hàng
+## 4. Schema Setup and Reservation Rules
 
-Ví dụ thực hành sau chọn **PostgreSQL**, dùng `VARCHAR` để lưu mã sản phẩm và các ràng buộc đơn giản cho tồn kho:
+The following hands-on example chooses **PostgreSQL**, using `VARCHAR` for product SKUs and simple stock constraints:
 
 ```sql
 CREATE TABLE stock_items (
@@ -185,16 +185,16 @@ INSERT INTO stock_items (sku, available_qty)
 VALUES ('SKU-A', 5);
 ```
 
-Nghiệp vụ **giữ `4` đơn vị của `SKU-A`** cần thỏa cả hai điều kiện:
+The operation to **reserve `4` units of `SKU-A`** must satisfy both conditions:
 
-1. `stock_items.available_qty` giảm từ `5` còn `1`.
-2. `stock_reservations` có đúng một hàng lưu mã yêu cầu và số lượng đã giữ.
+1. `stock_items.available_qty` decreases from `5` to `1`.
+2. `stock_reservations` has exactly one row storing the request ID and reserved quantity.
 
-Nếu câu `INSERT` thất bại vì trùng mã yêu cầu hoặc lỗi ràng buộc, câu `UPDATE` giảm tồn kho cũng phải rollback. Mã `reservation_id` duy nhất hỗ trợ kiểm tra yêu cầu lặp, nhưng **không tự biến các lần thử lại thành thành công idempotent**; ứng dụng phải đối chiếu kết quả đã lưu.
+If the `INSERT` fails due to a duplicate request ID or constraint error, the `UPDATE` reducing stock must also roll back. A unique `reservation_id` helps detect duplicate requests, but **does not automatically make retries succeed idempotently**; the application must reconcile stored outcomes.
 
-## 5. Code JDBC: giữ khóa rồi mới cập nhật và ghi lịch sử
+## 5. JDBC Code: Acquire Lock Before Updating and Recording History
 
-Lớp sau dùng `DataSource` do ứng dụng cấu hình với **driver PostgreSQL** và các bảng ở mục 4. Ví dụ yêu cầu **Java 17 trở lên** để sử dụng SQL text block và `String.isBlank()`. Nó chủ động mở transaction, khóa đúng hàng sản phẩm theo `sku`, xác nhận còn đủ hàng rồi thực hiện các câu SQL trong cùng `Connection`.
+The class below uses a `DataSource` configured by the application with the **PostgreSQL driver** and the tables from section 4. The example requires **Java 17 or later** for SQL text blocks and `String.isBlank()`. It explicitly opens a transaction, locks the exact product row by `sku`, verifies sufficient stock, and executes the SQL statements on the same `Connection`.
 
 ```java
 import java.sql.Connection;
@@ -214,20 +214,20 @@ public final class StockReservationService {
             throws SQLException {
         if (reservationId == null || reservationId.isBlank()
                 || reservationId.length() > 64) {
-            throw new IllegalArgumentException("Mã yêu cầu không hợp lệ");
+            throw new IllegalArgumentException("Invalid reservation ID");
         }
         if (sku == null || sku.isBlank() || sku.length() > 64) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
         try (Connection connection = dataSource.getConnection()) {
             boolean oldAutoCommit = connection.getAutoCommit();
             if (!oldAutoCommit) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu Connection chưa có transaction");
+                        "Example expects Connection without an active transaction");
             }
 
             connection.setAutoCommit(false);
@@ -238,13 +238,13 @@ public final class StockReservationService {
                 int available = readAndLockStock(connection, sku);
                 if (available < quantity) {
                     throw new IllegalStateException(
-                            "Không đủ tồn kho để giữ hàng");
+                            "Insufficient stock for reservation");
                 }
 
                 int changed = decrementStock(connection, sku, quantity);
                 if (changed != 1) {
                     throw new IllegalStateException(
-                            "Không cập nhật được đúng một sản phẩm");
+                            "Failed to update exactly one product");
                 }
 
                 insertReservation(
@@ -262,8 +262,8 @@ public final class StockReservationService {
                 }
                 throw failure;
             } finally {
-                // Tránh setAutoCommit(true) khi rollback chưa thành công:
-                // thao tác đó có thể kết thúc transaction theo cách không muốn.
+                // Avoid setAutoCommit(true) if rollback did not succeed:
+                // that operation could end the transaction unexpectedly.
                 if (transactionEnded) {
                     try {
                         connection.setAutoCommit(oldAutoCommit);
@@ -294,7 +294,7 @@ public final class StockReservationService {
             try (ResultSet rs = statement.executeQuery()) {
                 if (!rs.next()) {
                     throw new IllegalArgumentException(
-                            "Không tìm thấy sản phẩm: " + sku);
+                            "Product not found: " + sku);
                 }
                 return rs.getInt("available_qty");
             }
@@ -335,48 +335,48 @@ public final class StockReservationService {
             statement.setInt(3, quantity);
 
             if (statement.executeUpdate() != 1) {
-                throw new SQLException("Không ghi được yêu cầu giữ hàng");
+                throw new SQLException("Failed to insert reservation");
             }
         }
     }
 }
 ```
 
-Sử dụng khi đã khởi tạo `dataSource`:
+Usage once `dataSource` is initialized:
 
 ```java
 StockReservationService service = new StockReservationService(dataSource);
 service.reserve("RES-001", "SKU-A", 4);
-// Khi commit thành công: available_qty = 1 và có reservation RES-001.
+// Upon successful commit: available_qty = 1 and reservation RES-001 exists.
 ```
 
-Giải thích từng API JDBC:
+Explanation of each JDBC API:
 
-| API / đoạn mã | Vai trò |
+| API / code snippet | Role |
 | --- | --- |
-| `DataSource.getConnection()` | Mượn một kết nối dùng xuyên suốt transaction |
-| `setAutoCommit(false)` | Giữ câu `SELECT FOR UPDATE` và các thao tác tiếp theo trong cùng transaction |
-| `PreparedStatement.setString(1, sku)` | Truyền SKU như tham số, tránh nối SQL |
-| `executeQuery()` + `ResultSet.getInt(...)` | Lấy số lượng **sau khi đã yêu cầu khóa hàng** |
-| `executeUpdate()` | Kiểm tra số hàng bị thay đổi; không nhầm `0` hàng với thành công |
-| `commit()` / `rollback()` | Kết thúc transaction và giải phóng khóa theo DBMS |
-| `try-with-resources` | Đóng `ResultSet`, `PreparedStatement`, `Connection` khi hoàn tất hoặc có lỗi |
+| `DataSource.getConnection()` | Borrows one connection used throughout the transaction |
+| `setAutoCommit(false)` | Keeps `SELECT FOR UPDATE` and subsequent operations in the same transaction |
+| `PreparedStatement.setString(1, sku)` | Passes SKU as a parameter, avoiding SQL concatenation |
+| `executeQuery()` + `ResultSet.getInt(...)` | Retrieves the quantity **after requesting the row lock** |
+| `executeUpdate()` | Checks modified row count; prevents mistaking `0` rows for success |
+| `commit()` / `rollback()` | Ends the transaction and releases locks per DBMS rules |
+| `try-with-resources` | Closes `ResultSet`, `PreparedStatement`, and `Connection` on completion or error |
 
-Điều kiện `AND available_qty >= ?` trong `UPDATE` là một lớp bảo vệ bổ sung, dù đã khóa hàng. Nó giúp giữ quy tắc không xuất kho âm sát nơi ghi dữ liệu. Ràng buộc `CHECK` trong bảng cũng bảo vệ các đường ghi khác không đi qua service này.
+The `AND available_qty >= ?` condition in `UPDATE` is an additional layer of protection, even with the row locked. It enforces the non-negative stock rule right at the write site. The table's `CHECK` constraint also protects against other write paths that bypass this service.
 
-**Lưu ý về xử lý lỗi kết thúc transaction:** Nếu `commit()` báo lỗi do đứt kết nối đúng thời điểm DBMS đã nhận commit, trạng thái cuối cùng có thể **chưa xác định**. Một lời gọi `rollback()` sau lỗi commit không bảo đảm đảo ngược commit đã xảy ra. Nếu `setAutoCommit(true)` thất bại sau commit thành công, service cũng có thể ném lỗi dù dữ liệu đã được lưu. Khi thử lại, cần tra cứu `reservation_id` và đối chiếu nội dung yêu cầu, tránh trừ tồn kho hai lần.
+**Note on handling transaction-ending errors:** If `commit()` reports an error due to a connection drop right when the DBMS already received the commit, the final state may be **undetermined**. A `rollback()` call after a commit error is not guaranteed to undo a commit that already happened. If `setAutoCommit(true)` fails after a successful commit, the service may also throw an error even though the data was saved. Before retrying, look up `reservation_id` and reconcile request details to avoid deducting stock twice.
 
-## 6. Khóa chờ, từ chối chờ và bỏ qua hàng bị khóa
+## 6. Waiting for Locks, Refusing to Wait, and Skipping Locked Rows
 
-Có ba chính sách khác nhau; không nên dùng chúng thay thế nhau mà không xét hành vi sản phẩm:
+These are three distinct policies; do not swap them interchangeably without considering product behavior:
 
-| Chính sách | Cách thực hiện ví dụ trên PostgreSQL | Khi nên dùng |
+| Policy | Example implementation in PostgreSQL | When to use |
 | --- | --- | --- |
-| **Chờ khóa** | `FOR UPDATE` | Đơn hàng giữ một SKU cụ thể; chờ transaction trước hoàn tất rồi đánh giá tồn kho mới |
-| **Không chờ** | `FOR UPDATE NOWAIT` | Giao diện muốn báo nhanh “dữ liệu đang bận”; ứng dụng tự quyết định thử lại |
-| **Bỏ qua hàng khóa** | `FOR UPDATE SKIP LOCKED` | Nhiều worker lấy các công việc chưa bị worker khác giữ |
+| **Wait for lock** | `FOR UPDATE` | An order reserves a specific SKU; wait for the prior transaction to finish and then evaluate fresh stock |
+| **Do not wait** | `FOR UPDATE NOWAIT` | UI wants to quickly report "data is busy"; application decides whether to retry |
+| **Skip locked rows** | `FOR UPDATE SKIP LOCKED` | Multiple workers pull jobs not currently held by another worker |
 
-Một ví dụ hàng đợi xử lý ở PostgreSQL:
+A processing queue example in PostgreSQL:
 
 ```sql
 SELECT job_id
@@ -387,15 +387,15 @@ FOR UPDATE SKIP LOCKED
 LIMIT 10;
 ```
 
-`jobs` là bảng giả định khác, không thuộc schema tồn kho ở mục 4. Mỗi worker có thể lấy một nhóm hàng chưa bị khóa, sau đó **cập nhật trạng thái hoặc quyền sở hữu công việc trong cùng transaction trước commit**. Nếu chỉ SELECT rồi commit mà không ghi trạng thái, worker khác sẽ lại chọn cùng job sau khi khóa được nhả.
+`jobs` is a separate hypothetical table, not part of the stock schema in section 4. Each worker can claim a batch of unlocked rows, then **update job status or ownership within the same transaction before committing**. If it only SELECTs and commits without updating status, another worker will pick up the same jobs once the locks are released.
 
-`SKIP LOCKED` không bảo đảm tính công bằng hoặc thứ tự xử lý tuyệt đối: một công việc bị khóa lâu có thể bị bỏ qua qua nhiều lượt. Với quyết định “SKU này có còn hàng không?”, bỏ qua hàng đang bị khóa thường trả về một kết luận dễ gây hiểu nhầm.
+`SKIP LOCKED` does not guarantee fairness or strict processing order: a long-locked job may be skipped over multiple rounds. For deciding "is this SKU in stock?", skipping locked rows often yields a misleading conclusion.
 
-## 7. Khóa trên hàng hiện có khác khóa trên tập giá trị chưa tồn tại
+## 7. Locking Existing Rows Differs from Locking Nonexistent Values
 
-Một bẫy thiết kế là suy nghĩ: “Tôi đã chạy `SELECT ... FOR UPDATE`, nên không ai có thể thêm dữ liệu làm thay đổi kết quả truy vấn của tôi.”
+A common design trap is thinking: "I ran `SELECT ... FOR UPDATE`, so nobody can insert data that changes my query result."
 
-Ví dụ một hệ thống đặt chỗ truy vấn xem **có bản ghi đang giữ một ghế hay không**:
+For example, a booking system queries whether **a record currently holds a seat**:
 
 ```sql
 SELECT reservation_id
@@ -405,71 +405,71 @@ WHERE seat_id = ?
 FOR UPDATE;
 ```
 
-Nếu **chưa có bản ghi** thỏa điều kiện, PostgreSQL không có hàng kết quả để khóa bằng `FOR UPDATE`. Hai transaction có thể đều thấy “chưa đặt” rồi cùng chèn một bản ghi, trừ khi có cơ chế khác.
+If **no record exists yet** matching the condition, PostgreSQL has no result row to lock with `FOR UPDATE`. Two transactions can both see "not booked" and both insert a record unless another mechanism exists.
 
-Các giải pháp thường gặp:
+Common solutions:
 
-- Tạo **ràng buộc duy nhất** thích hợp cho quyền đặt chỗ đang hoạt động. Trên PostgreSQL có thể dùng unique index có điều kiện theo nghiệp vụ; trên DBMS khác phải chọn thiết kế tương đương.
-- Khóa một **hàng cha ổn định** đại diện cho ghế trước khi kiểm tra và chèn; hàng cha phải thực sự tồn tại.
-- Dùng isolation `SERIALIZABLE` hoặc cơ chế khóa khoảng khi được DBMS hỗ trợ, kèm xử lý lỗi retry và kiểm thử phù hợp.
+- Create an appropriate **unique constraint** for active reservations. On PostgreSQL a conditional unique index can match the business rule; on other DBMSs choose an equivalent design.
+- Lock a **stable parent row** representing the seat before checking and inserting; the parent row must actually exist.
+- Use `SERIALIZABLE` isolation or range locking where supported by the DBMS, along with retry error handling and appropriate tests.
 
-Ràng buộc duy nhất là chốt chặn cuối cùng khi nhiều đường ghi truy cập DBMS, ngay cả khi service đã khóa một hàng cha. Đừng xem `FOR UPDATE` trên **tập rỗng** là một mutex toàn cục.
+A unique constraint is the final backstop when multiple write paths access the DBMS, even if a service already locks a parent row. Do not treat `FOR UPDATE` on an **empty set** as a global mutex.
 
-Ngoài ra, truy vấn join có thể khóa nhiều bảng hơn dự kiến nếu dùng cú pháp chung. Với PostgreSQL hoặc Oracle, `FOR UPDATE OF ...` giúp thể hiện rõ bảng muốn khóa; cần xem tài liệu đúng phiên bản để biết khóa nào thực sự được lấy. Cũng cần lưu ý một số DBMS không cho dùng `FOR UPDATE` trực tiếp với các dạng truy vấn `GROUP BY`, tổng hợp hay `DISTINCT`; hãy xác định hàng gốc cần khóa.
+Additionally, join queries may lock more tables than intended if using generic syntax. With PostgreSQL or Oracle, `FOR UPDATE OF ...` helps specify which table to lock; check version-specific documentation to see which locks are actually acquired. Also note that some DBMSs prohibit using `FOR UPDATE` directly with `GROUP BY`, aggregates, or `DISTINCT`; identify the underlying base rows to lock.
 
-## 8. Khóa bi quan và mức cô lập transaction
+## 8. Pessimistic Locking and Transaction Isolation Levels
 
-Mức cô lập (*isolation level*) quyết định cách transaction nhìn dữ liệu và những hiện tượng đồng thời được phép. Khóa bi quan là một lựa chọn SQL **bổ sung** để bảo vệ một tập hàng cụ thể.
+The *isolation level* governs how a transaction sees data and which concurrency phenomena are allowed. Pessimistic locking is a **complementary** SQL option to protect a specific set of rows.
 
-| Mức JDBC | Điều cần biết khi dùng khóa |
+| JDBC Level | What to know when using locks |
 | --- | --- |
-| `TRANSACTION_READ_COMMITTED` | Có thể thấy dữ liệu mới được commit ở những lần đọc sau; `SELECT FOR UPDATE` trên PostgreSQL sẽ chờ hàng đang bị sửa và đọc trạng thái phù hợp khi giành được khóa |
-| `TRANSACTION_REPEATABLE_READ` | Cách triển khai khác nhau; PostgreSQL có thể báo lỗi khi khóa hàng đã đổi kể từ snapshot của transaction, còn InnoDB có ngữ nghĩa locking read riêng |
-| `TRANSACTION_SERIALIZABLE` | Hướng tới kết quả tương đương thực thi tuần tự; có thể buộc một transaction hủy và thử lại khi phát hiện xung đột |
+| `TRANSACTION_READ_COMMITTED` | Subsequent reads can see newly committed data; `SELECT FOR UPDATE` in PostgreSQL waits for rows being modified and reads the updated state once the lock is acquired |
+| `TRANSACTION_REPEATABLE_READ` | Implementations vary; PostgreSQL may error when locking a row modified since the transaction's snapshot, whereas InnoDB has its own locking-read semantics |
+| `TRANSACTION_SERIALIZABLE` | Aims for results equivalent to serial execution; may force a transaction to abort and retry when conflicts are detected |
 
-Trong JDBC:
+In JDBC:
 
 ```java
 int original = connection.getTransactionIsolation();
 
-// Chỉ minh họa. Nên đặt trước khi bắt đầu công việc transaction.
+// Illustrative only. Should be set before transaction work begins.
 connection.setTransactionIsolation(
         Connection.TRANSACTION_READ_COMMITTED);
 
-// Sau transaction, khôi phục khi phù hợp với chủ sở hữu Connection/pool.
+// After the transaction, restore as appropriate for the Connection/pool owner.
 connection.setTransactionIsolation(original);
 ```
 
-Đừng đổi isolation giữa transaction đang chạy mà không hiểu hành vi của DBMS/driver. Với PostgreSQL, nếu phải chọn mức cô lập, hãy đặt khi bắt đầu transaction trước các truy vấn nghiệp vụ. Một số DBMS có mặc định và mức hỗ trợ khác; `DatabaseMetaData.supportsTransactionIsolationLevel(...)` có thể hỗ trợ kiểm tra nhưng không thay được thử nghiệm concurrency thực tế.
+Do not change isolation mid-transaction without understanding DBMS/driver behavior. With PostgreSQL, if an isolation level must be chosen, set it when starting the transaction before business queries. Other DBMSs have different defaults and supported levels; `DatabaseMetaData.supportsTransactionIsolationLevel(...)` helps check support, though it does not replace real concurrency tests.
 
-Khóa bi quan còn có giới hạn: nó không tự xử lý sự nhất quán với API ngoài DBMS, không bảo đảm khóa được ưu tiên theo thứ tự gọi, và không ngăn mọi bất thường nếu nghiệp vụ phụ thuộc nhiều hàng hoặc tập giá trị chưa tồn tại.
+Pessimistic locking also has limits: it does not automatically ensure consistency with external APIs outside the DBMS, does not guarantee lock acquisition in FIFO call order, and does not prevent all anomalies if business logic depends on multiple rows or nonexistent value sets.
 
-## 9. Giảm deadlock và thời gian giữ khóa
+## 9. Reducing Deadlocks and Lock Hold Time
 
-Khóa khiến transaction cần chờ nhau. **Deadlock** xảy ra khi các transaction tạo thành vòng chờ khóa; DBMS thường chọn một bên để hủy, trả lỗi cho ứng dụng.
+Locks force transactions to wait for one another. A **deadlock** occurs when transactions form a lock wait cycle; the DBMS typically chooses one party to abort and returns an error to the application.
 
 ```text
-Transaction A: khóa SKU-A, sau đó chờ SKU-B.
-Transaction B: khóa SKU-B, sau đó chờ SKU-A.
-                         => vòng chờ (deadlock)
+Transaction A: locks SKU-A, then waits for SKU-B.
+Transaction B: locks SKU-B, then waits for SKU-A.
+                         => wait cycle (deadlock)
 ```
 
-Một số thực hành hữu ích:
+Useful practices:
 
-1. **Giữ thứ tự khóa nhất quán.** Khi cần khóa nhiều SKU, sắp thứ tự mã (ví dụ theo `sku` tăng dần) rồi khóa lần lượt cùng một thứ tự ở mọi luồng nghiệp vụ. Cách này giảm nguy cơ deadlock nhưng không loại bỏ mọi trường hợp.
-2. **Giữ transaction ngắn.** Không chờ thao tác HTTP, gửi email hay tương tác người dùng khi đang giữ khóa. Chuẩn bị dữ liệu trước, khóa gần thời điểm cập nhật và commit/rollback sớm.
-3. **Dùng predicate và chỉ mục phù hợp.** Truy vấn khóa theo khóa chính giúp xác định chính xác hàng cần xử lý; truy vấn quét nhiều hàng có thể làm tăng phạm vi khóa hoặc lượng công việc.
-4. **Đặt timeout phù hợp với trải nghiệm sản phẩm.** Phân biệt timeout đợi khóa, timeout thực thi statement và timeout mạng. JDBC `Statement.setQueryTimeout(...)` không bảo đảm cùng ngữ nghĩa với `lock_timeout` trên mọi driver.
-5. **Retry có kiểm soát.** Với deadlock hoặc serialization failure có thể thử lại **toàn bộ transaction**, không chỉ chạy lại lệnh SQL cuối cùng. Có giới hạn số lần, khoảng nghỉ ngắn có thay đổi và sử dụng mã yêu cầu ổn định.
-6. **Phân biệt lỗi chờ khóa với lỗi nghiệp vụ.** Timeout không có nghĩa sản phẩm đã hết hàng; DBMS chỉ cho biết chưa lấy được khóa trong giới hạn thời gian.
+1. **Maintain a consistent locking order.** When locking multiple SKUs, sort the keys (for example, ascending `sku`) and lock them in that same order across all business flows. This reduces deadlock risk, though it does not eliminate every case.
+2. **Keep transactions short.** Do not wait on HTTP calls, email sending, or user interaction while holding locks. Prepare data beforehand, lock close to the update point, and commit/roll back promptly.
+3. **Use suitable predicates and indexes.** Locking queries by primary key pinpoint the exact row needed; queries scanning many rows can widen lock scope or workload.
+4. **Set timeouts suited to the product experience.** Distinguish lock wait timeout, statement execution timeout, and network timeout. JDBC `Statement.setQueryTimeout(...)` does not guarantee the same semantics as `lock_timeout` across all drivers.
+5. **Retry in a controlled manner.** For deadlocks or serialization failures, retry the **entire transaction**, not just the final SQL statement. Enforce a retry limit, jittered short backoff, and stable request IDs.
+6. **Distinguish lock wait errors from business errors.** A timeout does not mean the product is out of stock; the DBMS is only reporting that the lock was not acquired within the time limit.
 
-Trong PostgreSQL, mã SQLSTATE phổ biến gồm `55P03` (không lấy được khóa, ví dụ `NOWAIT` hoặc lock timeout), `40P01` (deadlock) và `40001` (serialization failure). Ở các DBMS khác mã lỗi và cách chẩn đoán có thể khác; nên kiểm tra `SQLException.getSQLState()`, `getErrorCode()` và log của DBMS thay vì so khớp mù quáng thông điệp lỗi.
+In PostgreSQL, common SQLSTATE codes include `55P03` (lock not available, e.g. `NOWAIT` or lock timeout), `40P01` (deadlock), and `40001` (serialization failure). In other DBMSs, error codes and diagnostics differ; inspect `SQLException.getSQLState()`, `getErrorCode()`, and DBMS logs instead of blindly matching error message strings.
 
-Khi lỗi xảy ra trong transaction PostgreSQL, transaction có thể rơi vào trạng thái *aborted*. Trước khi thử một lệnh nghiệp vụ khác trên cùng connection, phải rollback transaction thất bại (hoặc rollback về savepoint hợp lệ khi thật sự có thiết kế sử dụng savepoint).
+When an error occurs inside a PostgreSQL transaction, the transaction may enter an *aborted* state. Before trying another business statement on the same connection, roll back the failed transaction (or roll back to a valid savepoint if savepoints are genuinely part of the design).
 
-## 10. Có khi không cần `SELECT ... FOR UPDATE` riêng
+## 10. Sometimes a Separate `SELECT ... FOR UPDATE` Is Unnecessary
 
-Với quy tắc đơn giản “giảm số lượng nếu còn đủ”, một câu `UPDATE` có điều kiện cũng có thể bảo vệ thao tác **đọc điều kiện và ghi** mà không cần khóa trước:
+For the simple rule "decrement quantity if sufficient", a conditional `UPDATE` can also protect the **conditional check and write** without locking beforehand:
 
 ```sql
 UPDATE stock_items
@@ -478,46 +478,46 @@ WHERE sku = ?
   AND available_qty >= ?;
 ```
 
-Sau đó JDBC kiểm tra `executeUpdate() == 1`. DBMS phải lấy khóa ghi để thực hiện `UPDATE`; với engine hỗ trợ transaction và xử lý đồng thời thích hợp, cách này thường gọn và giảm một lượt trao đổi mạng so với `SELECT FOR UPDATE` rồi `UPDATE`.
+Then JDBC checks `executeUpdate() == 1`. The DBMS must acquire a write lock to execute the `UPDATE`; on engines supporting transactions and appropriate concurrency handling, this approach is often concise and saves a network round-trip compared to `SELECT FOR UPDATE` followed by `UPDATE`.
 
-Tuy nhiên, nếu nghiệp vụ cần đọc thêm nhiều thuộc tính của cùng hàng để quyết định, phối hợp nhiều câu lệnh hoặc khóa trước một quá trình tính toán ngắn, `SELECT ... FOR UPDATE` có thể giúp diễn đạt ý định rõ ràng. Ngay cả khi dùng `UPDATE` có điều kiện, phải đặt **INSERT reservation** vào cùng transaction để bảo đảm hai thay đổi commit/rollback cùng nhau.
+However, if business logic needs to read multiple attributes of the same row to decide, coordinate several statements, or pre-lock before a brief calculation, `SELECT ... FOR UPDATE` can express intent clearly. Even when using a conditional `UPDATE`, place the **INSERT reservation** in the same transaction so both changes commit or roll back together.
 
-Không có lựa chọn nào thay thế việc xác định đúng invariant nghiệp vụ và kiểm tra concurrency thực tế.
+No option replaces properly defining business invariants and testing real concurrency.
 
-## 11. Kiểm thử với hai kết nối độc lập
+## 11. Testing with Two Independent Connections
 
-Kiểm thử khóa bi quan không thể chỉ gọi service tuần tự. Cần **hai transaction trên hai kết nối vật lý/phiên DB khác nhau**, cùng tác động một SKU:
+Testing pessimistic locking cannot simply invoke the service sequentially. It requires **two transactions on two separate physical connections/DB sessions**, targeting the same SKU:
 
-| Bước | Transaction A | Transaction B | Kỳ vọng |
+| Step | Transaction A | Transaction B | Expectation |
 | --- | --- | --- | --- |
-| 1 | Bắt đầu transaction; khóa `SKU-A` với `FOR UPDATE` | — | A lấy khóa, đọc `5` |
-| 2 | Giữ khóa, chưa commit | Bắt đầu transaction; thực thi `FOR UPDATE` cùng SKU | B phải chờ hoặc nhận lỗi theo `NOWAIT`/timeout |
-| 3 | Giảm `5 → 1`, thêm `RES-A`, commit | Tiếp tục sau khi lấy khóa | B đọc trạng thái mới `1` ở `READ COMMITTED` PostgreSQL |
-| 4 | — | Muốn giữ `3`; từ chối và rollback | Không có `RES-B`; số lượng còn `1` |
+| 1 | Start transaction; lock `SKU-A` with `FOR UPDATE` | — | A acquires lock, reads `5` |
+| 2 | Hold lock, uncommitted | Start transaction; execute `FOR UPDATE` on same SKU | B waits or receives error per `NOWAIT`/timeout |
+| 3 | Decrement `5 → 1`, insert `RES-A`, commit | Proceeds after acquiring lock | B reads fresh state `1` under PostgreSQL `READ COMMITTED` |
+| 4 | — | Wants to reserve `3`; rejects and rolls back | No `RES-B`; quantity remains `1` |
 
-Các trường hợp khác cũng cần kiểm thử:
+Other cases to test as well:
 
-- **Rollback của A:** B được tiếp tục và đọc lại giá trị chưa bị trừ (`5`); B có thể giữ hàng nếu thỏa điều kiện.
-- **`NOWAIT`:** B nhận lỗi nhanh thay vì chờ; xác định đúng SQLSTATE/error code của DBMS.
-- **`SKIP LOCKED`:** B không nhận hàng đang khóa; không diễn giải đó là “không còn hàng”.
-- **Hai SKU:** hai transaction giữ khóa theo thứ tự trái ngược để kiểm tra deadlock và quy trình retry.
-- **Không có SKU:** `FOR UPDATE` không khóa được hàng không tồn tại; xử lý kết quả rỗng đúng với nghiệp vụ.
-- **Lỗi `INSERT reservation`:** nếu mã `reservation_id` trùng, cả thay đổi tồn kho phải rollback.
-- **Mất kết nối quanh `commit`:** trạng thái commit có thể chưa xác định; tra cứu mã yêu cầu duy nhất trước khi retry.
+- **A rolls back:** B proceeds and re-reads the un-decremented value (`5`); B can reserve if conditions hold.
+- **`NOWAIT`:** B fails fast instead of waiting; verify exact DBMS SQLSTATE/error code.
+- **`SKIP LOCKED`:** B does not receive locked rows; do not interpret this as "no stock left".
+- **Two SKUs:** two transactions acquire locks in opposite orders to verify deadlock handling and retry logic.
+- **Missing SKU:** `FOR UPDATE` cannot lock nonexistent rows; handle empty results per business logic.
+- **`INSERT reservation` error:** if `reservation_id` duplicates, stock changes must also roll back.
+- **Connection drop around `commit`:** commit status may be undetermined; look up the unique request ID before retrying.
 
-Trong kiểm thử, dùng cơ chế phối hợp có kiểm soát (ví dụ latch hoặc barrier ở lớp kiểm thử) để chắc chắn A đã lấy khóa trước khi B cố lấy khóa; không dựa vào `Thread.sleep` rồi suy đoán thứ tự. Cấu hình timeout ngắn để kiểm thử không treo vô hạn và kiểm tra dữ liệu đã commit bằng một kết nối riêng.
+In tests, use controlled coordination (such as latches or barriers in the test layer) to ensure A acquires the lock before B attempts to acquire it; do not rely on `Thread.sleep` and guess timing. Configure short timeouts so tests never hang indefinitely, and inspect committed state using a separate connection.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-Trước khi sử dụng khóa bi quan trong JDBC, hãy xác nhận:
+Before using pessimistic locking in JDBC, confirm:
 
-1. **DBMS và storage engine** có hỗ trợ transaction/loại khóa cần dùng.
-2. **Câu SQL đúng dialect:** `FOR UPDATE` ở PostgreSQL/MySQL/Oracle; locking hints ở SQL Server; cách mở transaction ghi riêng ở SQLite.
-3. **Transaction rõ ràng:** `autoCommit=false` trước câu khóa, cùng `Connection` cho mọi thao tác nghiệp vụ, `commit` hoặc `rollback` ở điểm kết thúc.
-4. **Khóa đúng đối tượng:** predicate theo khóa/chỉ mục; xem xét join, phạm vi và tình huống tập kết quả rỗng.
-5. **Chính sách chờ rõ ràng:** chờ, `NOWAIT` hay `SKIP LOCKED` phù hợp ý nghĩa nghiệp vụ.
-6. **Các đường ghi khác được bảo vệ:** ràng buộc DB, `UPDATE` có điều kiện và kiểm tra số hàng giúp đảm bảo invariant khi có code không dùng cùng câu khóa.
-7. **Chịu được lỗi đồng thời:** timeout, deadlock, serialization failure, lỗi commit chưa rõ và retry có giới hạn.
-8. **Kiểm thử trên DBMS thật:** concurrency, khóa được nhả sau `COMMIT/ROLLBACK`, chính sách timeout và tính nhất quán sau lỗi.
+1. **DBMS and storage engine** support transactions and the required lock type.
+2. **Dialect-correct SQL:** `FOR UPDATE` on PostgreSQL/MySQL/Oracle; locking hints on SQL Server; appropriate write-transaction initialization on SQLite.
+3. **Explicit transaction:** `autoCommit=false` before the locking query, the same `Connection` for all business operations, `commit` or `rollback` at the boundary.
+4. **Locking the right target:** predicate on key/index; consider joins, ranges, and empty-result cases.
+5. **Clear wait policy:** wait, `NOWAIT`, or `SKIP LOCKED` matching business meaning.
+6. **Other write paths protected:** DB constraints, conditional `UPDATE`s, and row-count checks safeguard invariants if other code does not use the same locking query.
+7. **Resilient to concurrency errors:** timeouts, deadlocks, serialization failures, unknown commit outcomes, and bounded retries.
+8. **Tested on the real DBMS:** concurrency, lock release after `COMMIT/ROLLBACK`, timeout policy, and post-error consistency.
 
-**Ghi nhớ:** Khóa bi quan trong JDBC là sự kết hợp giữa **SQL khóa theo dialect của DBMS**, **một transaction bao trọn nhiều bước trên cùng `Connection`** và **quy tắc xử lý khi tranh chấp**. `SELECT ... FOR UPDATE` rất hữu ích trên PostgreSQL, MySQL và Oracle, nhưng SQL Server và SQLite cần cách tiếp cận khác. Sử dụng đúng cú pháp, khóa đúng phạm vi và kiểm thử hai kết nối đồng thời mới giúp quyết định nghiệp vụ dựa trên dữ liệu đáng tin cậy.
+**Key Takeaway:** Pessimistic locking in JDBC combines **DBMS-dialect locking SQL**, **a single transaction spanning multiple steps on the same `Connection`**, and **contention-handling rules**. `SELECT ... FOR UPDATE` is very useful on PostgreSQL, MySQL, and Oracle, whereas SQL Server and SQLite require different approaches. Using the right syntax, locking the proper scope, and testing with two concurrent connections are essential for making business decisions based on reliable data.

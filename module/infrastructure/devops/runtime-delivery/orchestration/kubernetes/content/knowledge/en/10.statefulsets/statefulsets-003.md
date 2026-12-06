@@ -1,55 +1,55 @@
-# VolumeClaimTemplate cùng dữ liệu bền vững theo từng Pod
+# VolumeClaimTemplate and Per-Pod Persistent Data
 
-Một Deployment tạo ba Pod có thể thay chúng bằng những Pod mang tên khác khi cập nhật hoặc khi node hỏng. Với ứng dụng stateless, điều đó thường không quan trọng; nhưng database, hàng đợi hoặc dịch vụ lưu trạng thái cần biết **mỗi replica sở hữu dữ liệu nào**, và dữ liệu ấy có còn khi container hoặc Pod bị thay thế hay không. Đây là bài toán mà **StatefulSet** kết hợp với **`volumeClaimTemplates`**, PersistentVolumeClaim (PVC), PersistentVolume (PV) và CSI/storage backend giúp giải quyết.
+A Deployment creating three Pods may replace them with differently named Pods during updates or node failures. For stateless applications, that rarely matters; however, databases, queues, or stateful services need to know **which data each replica owns**, and whether that data survives container or Pod replacement. This is the problem **StatefulSet** helps solve when combined with **`volumeClaimTemplates`**, PersistentVolumeClaims (PVCs), PersistentVolumes (PVs), and CSI/storage backends.
 
-Bài học thuộc chương **StatefulSet**, trong module vận hành Kubernetes từ Pod, Deployment, Service tới networking, lưu trữ, scheduling và khắc phục sự cố. Mục tiêu không chỉ là làm cho Pod chạy được, mà còn bảo đảm trạng thái mong muốn của workload có thể hội tụ **mà không vô tình xóa, dùng nhầm hoặc ghi đè dữ liệu bền vững**.
+This lesson belongs to the **StatefulSet** chapter within the Kubernetes operations module spanning Pods, Deployments, Services, networking, storage, scheduling, and troubleshooting. The goal is not merely getting Pods running, but ensuring desired workload state converges **without accidentally deleting, misusing, or overwriting persistent data**.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt **danh tính ổn định của Pod**, **PVC riêng theo từng Pod**, PV và nơi dữ liệu thật sự được lưu.
-- Hiểu Kubernetes tạo PVC từ `volumeClaimTemplates` theo **tên template + tên StatefulSet + ordinal**.
-- Nắm tác động của việc xóa Pod, reschedule, rolling update, scale xuống/lên và xóa StatefulSet đối với PVC.
-- Phân biệt `persistentVolumeClaimRetentionPolicy` của StatefulSet với `persistentVolumeReclaimPolicy` của PV/StorageClass.
-- Giải thích được những ràng buộc về `StorageClass`, access mode, CSI, topology, attach/mount, backup và quyền truy cập.
-- Dùng `kubectl` thực hành ghi dữ liệu trên hai Pod, xóa và tái tạo Pod, scale xuống/lên rồi xác minh dữ liệu vẫn ở đúng ordinal.
-- Chẩn đoán PVC `Pending`, Pod `Pending`/`ContainerCreating`, lỗi attach/mount và các thao tác có nguy cơ làm mất dữ liệu.
+- Distinguish **stable Pod identity**, **dedicated per-Pod PVCs**, PVs, and where data is actually stored.
+- Understand how Kubernetes creates PVCs from `volumeClaimTemplates` using **template name + StatefulSet name + ordinal**.
+- Grasp the impact of Pod deletion, rescheduling, rolling updates, scale-down/up, and StatefulSet deletion on PVCs.
+- Distinguish StatefulSet's `persistentVolumeClaimRetentionPolicy` from PV/StorageClass `persistentVolumeReclaimPolicy`.
+- Explain constraints around `StorageClass`, access modes, CSI, topology, attach/mount, backups, and access permissions.
+- Practice with `kubectl` writing data on two Pods, deleting and recreating a Pod, scaling down/up, and verifying data remains at the right ordinal.
+- Diagnose `Pending` PVCs, `Pending`/`ContainerCreating` Pods, attach/mount errors, and operations carrying data-loss risk.
 
-> **Nguyên tắc xuyên suốt:** StatefulSet giúp duy trì **danh tính Pod và ánh xạ tới volume**, không tự cung cấp cơ chế nhân bản database, backup hay bảo đảm không mất dữ liệu. Độ bền dữ liệu thực tế còn phụ thuộc CSI driver, storage backend, chính sách retention, thao tác của người vận hành và kiến trúc ứng dụng.
+> **Guiding principle:** StatefulSet helps maintain **Pod identity and volume mapping**; it does not automatically provide database replication, backups, or zero-data-loss guarantees. Actual data durability also depends on the CSI driver, storage backend, retention policies, operator actions, and application architecture.
 
-## 1. Vì sao StatefulSet cần volume riêng theo từng Pod?
+## 1. Why Does StatefulSet Need a Separate Volume per Pod?
 
-Giả sử một ứng dụng có ba bản sao, mỗi bản sao giữ file trạng thái riêng:
+Suppose an application has three replicas, each maintaining its own state file:
 
 ~~~text
-store-0  →  dữ liệu của replica 0
-store-1  →  dữ liệu của replica 1
-store-2  →  dữ liệu của replica 2
+store-0  →  replica 0's data
+store-1  →  replica 1's data
+store-2  →  replica 2's data
 ~~~
 
-Nếu cả ba Pod dùng chung một đường dẫn ghi mà ứng dụng không được thiết kế để chia sẻ, có thể xảy ra tranh chấp khóa file, hỏng dữ liệu hoặc ghi đè trạng thái của nhau. Nếu chỉ dùng `emptyDir`, dữ liệu tồn tại trong đời sống của Pod nhưng biến mất khi **Pod bị xóa và thay thế**.
+If all three Pods share a single write path when the application is not designed for concurrent sharing, file lock contention, corruption, or mutual state overwrites can occur. If only `emptyDir` is used, data survives container restarts within a Pod's lifetime, but disappears when **the Pod is deleted and replaced**.
 
-StatefulSet cung cấp hai thuộc tính hữu ích:
+StatefulSet provides two useful properties:
 
-1. **Danh tính ổn định:** Pod thường có tên `<statefulset-name>-<ordinal>`, chẳng hạn `store-0`, `store-1`, `store-2`. Ordinal mặc định bắt đầu từ 0; một số phiên bản hỗ trợ cấu hình ordinal bắt đầu khác.
-2. **Storage ổn định:** `volumeClaimTemplates` có thể tạo **PVC riêng cho từng Pod**, và Pod cùng ordinal tái tạo thường tiếp tục tham chiếu cùng PVC khi PVC vẫn tồn tại.
+1. **Stable identity:** Pods typically take names `<statefulset-name>-<ordinal>`, such as `store-0`, `store-1`, `store-2`. Ordinals start at 0 by default; some versions support configuring a different starting ordinal.
+2. **Stable storage:** `volumeClaimTemplates` can create **a dedicated PVC for each Pod**, and a recreated Pod of the same ordinal typically continues referencing the same PVC as long as the PVC exists.
 
-Điểm quan trọng là **Pod name có thể giữ nguyên nhưng Pod UID thay đổi** sau khi Pod bị xóa và tạo lại. PVC tồn tại như một **đối tượng độc lập** trong namespace và được tham chiếu lại thông qua tên xác định. Dữ liệu thực nằm trên volume backend, không nằm trong metadata của Pod.
+Crucially, **Pod name can stay the same while Pod UID changes** after deletion and recreation. The PVC exists as an **independent object** in the namespace and is referenced again via its deterministic name. The actual data resides on the volume backend, not inside Pod metadata.
 
-### So sánh nhanh các kiểu lưu trữ
+### Quick Comparison of Storage Types
 
-| Cách cấp dữ liệu | Khi container trong cùng Pod restart | Khi Pod bị xóa rồi tạo Pod mới | Dùng cho dữ liệu lâu dài? |
+| Storage provisioning method | When a container in the same Pod restarts | When the Pod is deleted and a new Pod is created | Suitable for long-term data? |
 | --- | --- | --- | --- |
-| Filesystem ghi trong lớp writable của container | Không nên dựa vào việc được giữ sau container restart | Không | **Không** |
-| `emptyDir` | Thường còn khi container restart, vì gắn với Pod | **Mất** khi Pod bị xóa | Không dành cho dữ liệu cần bền vững |
-| `hostPath` | Có thể còn trên node cũ | Phụ thuộc node/đường dẫn; không portable, có rủi ro bảo mật | Tránh dùng làm giải pháp stateful chung |
-| PVC gắn với PV | Dữ liệu tồn tại qua container restart nếu storage hoạt động đúng | Có thể gắn lại vào Pod khác theo access mode, topology và lifecycle policy | **Có thể**, nếu backend và quy trình bảo vệ dữ liệu phù hợp |
-| `volumeClaimTemplates` trong StatefulSet | Giữ volume theo PVC tương ứng | PVC theo ordinal thường được tái sử dụng nếu chưa bị xóa | **Mẫu chuẩn** để mỗi Pod có volume bền vững riêng |
+| Writing in the container's writable layer | Should not be relied upon across container restarts | No | **No** |
+| `emptyDir` | Usually preserved across container restarts, as it is bound to the Pod | **Lost** when the Pod is deleted | Not for data requiring persistence |
+| `hostPath` | May remain on the old node | Tied to node/path; non-portable and carries security risks | Avoid as a general stateful solution |
+| PVC bound to a PV | Data persists across container restarts if storage works properly | Can reattach to another Pod subject to access mode, topology, and lifecycle policies | **Possibly**, if backend and data protection processes are adequate |
+| `volumeClaimTemplates` in StatefulSet | Preserves volume via the corresponding PVC | Per-ordinal PVC is normally reused if not deleted | **Standard pattern** for giving each Pod its own persistent volume |
 
-**PVC không phải một ổ đĩa mới được tạo ở mỗi lần restart.** Kubernetes tạo/điều phối tài nguyên claim; backend storage và CSI driver thực hiện các thao tác cần thiết để cấp, gắn và mount volume.
+**A PVC is not a brand-new disk created on every restart.** Kubernetes creates and reconciles claim resources; the storage backend and CSI driver perform the steps required to provision, attach, and mount the volume.
 
-## 2. Kiến trúc: StatefulSet → Pod ordinal → PVC → PV → storage backend
+## 2. Architecture: StatefulSet → Pod Ordinal → PVC → PV → Storage Backend
 
-Luồng điển hình với một template tên `data` và hai replica:
+Typical flow with one template named `data` and two replicas:
 
 ~~~mermaid
 flowchart TD
@@ -65,36 +65,36 @@ flowchart TD
     PV1 --> BACK
 ~~~
 
-Đối với mỗi Pod ordinal và mỗi claim template, StatefulSet controller bảo đảm tồn tại một PVC theo **quy ước tên**:
+For each Pod ordinal and each claim template, the StatefulSet controller ensures a PVC exists according to the **naming convention**:
 
 ~~~text
 <claimTemplateName>-<statefulSetName>-<ordinal>
 ~~~
 
-Ví dụ:
+Example:
 
-| Thành phần | Ordinal 0 | Ordinal 1 |
+| Component | Ordinal 0 | Ordinal 1 |
 | --- | --- | --- |
 | StatefulSet | `store` | `store` |
 | Pod | `store-0` | `store-1` |
-| Tên claim template | `data` | `data` |
-| PVC tạo từ template | `data-store-0` | `data-store-1` |
-| Mount path trong container | `/data` | `/data` |
-| PV/backend | Một volume phù hợp riêng | Một volume phù hợp riêng |
+| Claim template name | `data` | `data` |
+| PVC created from template | `data-store-0` | `data-store-1` |
+| Container mount path | `/data` | `/data` |
+| PV/backend | Dedicated matching volume | Dedicated matching volume |
 
-Nếu khai báo **hai** claim template tên `data` và `logs`, StatefulSet hai replica có thể tạo **bốn PVC**: `data-store-0`, `logs-store-0`, `data-store-1` và `logs-store-1`. Số claim tăng theo **số template nhân số ordinal** khi các đối tượng tương ứng đã được tạo.
+If **two** claim templates named `data` and `logs` are declared, a two-replica StatefulSet can create **four PVCs**: `data-store-0`, `logs-store-0`, `data-store-1`, and `logs-store-1`. The claim count scales by **number of templates times number of ordinals** once created.
 
-### Ba vai trò cần phân biệt
+### Three Distinct Roles
 
-- **PVC** là yêu cầu tài nguyên lưu trữ từ phía workload, thường ghi dung lượng, access mode, StorageClass và volume mode. PVC thuộc namespace.
-- **PV** là tài nguyên cấp cluster mô tả volume đã được cấp hoặc đã có sẵn. PV thường gắn với một PVC qua quá trình binding.
-- **CSI driver / storage backend** chịu trách nhiệm kỹ thuật cấp phát, attach/detach, stage/publish, mount hoặc các bước tương đương theo loại volume.
+- **PVC** is a storage resource request from the workload, typically specifying capacity, access mode, StorageClass, and volume mode. PVCs are namespaced.
+- **PV** is a cluster-scoped resource describing an already provisioned or pre-existing volume. A PV typically binds to one PVC through binding.
+- **CSI driver / storage backend** handles the technical operations of provisioning, attach/detach, stage/publish, mounting, or equivalents depending on volume type.
 
-`volumeClaimTemplates` **không tự bảo đảm storage được provision**: StorageClass, CSI provisioner, quyền backend, topology và nguồn lực lưu trữ phải đáp ứng. Một Pod có PVC `Pending` có thể chưa chạy được dù cấu hình StatefulSet hợp lệ về cú pháp.
+`volumeClaimTemplates` **does not guarantee storage will be provisioned**: the StorageClass, CSI provisioner, backend permissions, topology, and storage capacity must all support it. A Pod whose PVC is `Pending` will not run even if the StatefulSet configuration is syntactically valid.
 
-## 3. Manifest hoàn chỉnh: Headless Service và volumeClaimTemplates
+## 3. Complete Manifest: Headless Service and `volumeClaimTemplates`
 
-Ví dụ tạo một StatefulSet tên `store` với hai Pod. Mỗi Pod dùng riêng một PVC 1 GiB, mount ở `/data`. Thay `REPLACE_WITH_STORAGE_CLASS_NAME` bằng StorageClass phù hợp **trước khi apply**.
+This example creates a StatefulSet named `store` with two Pods. Each Pod uses its own 1 GiB PVC mounted at `/data`. Replace `REPLACE_WITH_STORAGE_CLASS_NAME` with an appropriate StorageClass **before applying**.
 
 ~~~yaml
 apiVersion: v1
@@ -160,52 +160,52 @@ spec:
             storage: 1Gi
 ~~~
 
-Đây là manifest **lab**, không phải cấu hình database production. Container chỉ ngủ để cho phép chạy lệnh ghi/đọc file bằng `kubectl exec`; nó **không lắng nghe cổng 8080**. Headless Service trong ví dụ phục vụ minh họa danh tính mạng, không phải endpoint ứng dụng HTTP có thể gọi được. Với hệ thống thật, cần container chạy ứng dụng, probes, cấu hình bảo mật, backup và cách điều phối replicas theo phần mềm lưu trạng thái.
+This is a **lab** manifest, not a production database configuration. The container simply sleeps so we can run file read/write commands via `kubectl exec`; it **does not listen on port 8080**. The Headless Service in this example illustrates network identity, not a callable HTTP application endpoint. Real systems require application containers, probes, security settings, backups, and replica coordination suited to the stateful software.
 
-### Các trường cần hiểu
+### Key Fields to Understand
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `kind: StatefulSet` | Tạo workload có danh tính Pod ổn định |
-| `spec.serviceName` | Trỏ đến governing Service, thường là Headless Service cho danh tính DNS |
-| `spec.replicas: 2` | Mong muốn hai Pod ordinal |
-| `podManagementPolicy: OrderedReady` | Chế độ tạo Pod theo thứ tự và chờ điều kiện tương ứng |
-| `spec.selector.matchLabels` | Chọn Pod mà StatefulSet quản lý; phải khớp Pod template labels |
-| `spec.template.spec.containers[].volumeMounts` | Gắn volume tên `data` vào `/data` trong container |
-| `spec.volumeClaimTemplates[].metadata.name` | Tên template, dùng trong tên PVC và `volumeMounts[].name` |
-| `accessModes: [ReadWriteOnce]` | Yêu cầu mode truy cập được backend/CSI hỗ trợ |
-| `storageClassName` | Chỉ định StorageClass/provisioner và chính sách cấp phát |
-| `resources.requests.storage` | Dung lượng yêu cầu của **mỗi PVC**, không phải tổng dung lượng toàn StatefulSet |
+| `kind: StatefulSet` | Creates a workload with stable Pod identity |
+| `spec.serviceName` | Points to the governing Service, typically a Headless Service for DNS identity |
+| `spec.replicas: 2` | Desires two Pod ordinals |
+| `podManagementPolicy: OrderedReady` | Ordered Pod creation mode waiting on corresponding conditions |
+| `spec.selector.matchLabels` | Selects Pods managed by the StatefulSet; must match Pod template labels |
+| `spec.template.spec.containers[].volumeMounts` | Mounts the volume named `data` at `/data` inside the container |
+| `spec.volumeClaimTemplates[].metadata.name` | Template name, used in PVC naming and `volumeMounts[].name` |
+| `accessModes: [ReadWriteOnce]` | Requests an access mode supported by the backend/CSI |
+| `storageClassName` | Specifies the StorageClass/provisioner and provisioning policy |
+| `resources.requests.storage` | Storage capacity requested **per PVC**, not total capacity across the whole StatefulSet |
 
-Không cần khai báo `spec.volumes` thủ công để tham chiếu claim template trong Pod template; StatefulSet tạo volume tương ứng cho Pod từ PVC theo ordinal. Nếu có volume khác với cùng tên `data` trong Pod template, cấu hình có thể không đúng ý định; hãy tránh trùng tên.
+Do not manually declare `spec.volumes` to reference the claim template in the Pod template; StatefulSet automatically populates the corresponding volume for the Pod from the ordinal's PVC. If another volume named `data` exists in the Pod template, behavior may not match intent; avoid duplicate names.
 
-### Tại sao cần Headless Service?
+### Why Is a Headless Service Needed?
 
-StatefulSet thường kết hợp Service với `clusterIP: None` để có danh tính mạng ổn định:
+StatefulSet commonly pairs with a Service having `clusterIP: None` for stable network identity:
 
 ~~~text
 store-0.store-headless.sts-volume-lab.svc.cluster.local
 store-1.store-headless.sts-volume-lab.svc.cluster.local
 ~~~
 
-DNS thực tế còn phụ thuộc domain cluster (không phải nơi nào cũng là `cluster.local`), trạng thái endpoint/Pod readiness, cấu hình CoreDNS và Service. DNS theo Pod giúp thành viên của hệ thống phân tán nhận diện replica, nhưng **không làm dữ liệu tự đồng bộ giữa PVC**. Một số hệ thống cần khám phá peer trước khi Pod Ready; khi đó phải thiết kế cẩn thận cơ chế DNS/readiness, có thể sử dụng `publishNotReadyAddresses` nếu phù hợp ứng dụng.
+Actual DNS also depends on the cluster domain (not everywhere uses `cluster.local`), endpoint/Pod readiness, CoreDNS configuration, and the Service. Per-Pod DNS helps distributed system members recognize replicas, but **does not synchronize data across PVCs**. Some systems need peer discovery before Pods become Ready; in those cases, carefully design DNS/readiness mechanisms, potentially using `publishNotReadyAddresses` if appropriate for the application.
 
-## 4. Danh tính ổn định của Pod và cơ chế tái sử dụng PVC
+## 4. Stable Pod Identity and PVC Reuse Mechanism
 
-StatefulSet giữ một quan hệ logic:
+StatefulSet maintains a logical relationship:
 
 ~~~text
 Ordinal 0 → Pod store-0 → PVC data-store-0 → PV/backend volume A
 Ordinal 1 → Pod store-1 → PVC data-store-1 → PV/backend volume B
 ~~~
 
-Nếu `store-0` bị xóa trong khi StatefulSet vẫn muốn hai replicas:
+If `store-0` is deleted while StatefulSet still desires two replicas:
 
-1. Controller quan sát thiếu ordinal 0.
-2. Pod `store-0` mới được tạo khi đáp ứng các điều kiện điều phối.
-3. Pod mới có thể có **cùng tên** nhưng **UID mới**.
-4. StatefulSet tái sử dụng **PVC `data-store-0` đang tồn tại**.
-5. Kubelet/CSI trên node được chọn mount volume tương ứng; file trên backend vẫn có nếu storage còn nguyên và mount thành công.
+1. The controller observes ordinal 0 is missing.
+2. A new Pod `store-0` is created when orchestration conditions are met.
+3. The new Pod retains the **same name** but gets a **new UID**.
+4. StatefulSet reuses the **existing PVC `data-store-0`**.
+5. Kubelet/CSI on the selected node mounts the corresponding volume; files on the backend remain if storage is intact and mounting succeeds.
 
 ~~~mermaid
 sequenceDiagram
@@ -215,46 +215,46 @@ sequenceDiagram
     participant K as Kubelet / CSI
     participant V as PV / backend
     O->>API: DELETE Pod store-0
-    API-->>ST: Pod store-0 không còn
-    ST->>API: Tạo Pod store-0 mới (UID khác)
-    API-->>K: Pod store-0 được schedule
+    API-->>ST: Pod store-0 is gone
+    ST->>API: Create new Pod store-0 (different UID)
+    API-->>K: Pod store-0 scheduled
     K->>V: Attach/mount PVC data-store-0
-    V-->>K: Dữ liệu cũ theo PVC/PV
-    K-->>API: Pod mới chạy và được báo status
+    V-->>K: Existing data via PVC/PV
+    K-->>API: New Pod running and status reported
 ~~~
 
-Sơ đồ là luồng khái niệm. Các bước attach/detach có thể khác theo loại CSI driver, và Pod mới có thể phải chờ Pod cũ ngừng sử dụng volume hoặc chờ node giải phóng attachment.
+The diagram represents the conceptual flow. Attach/detach steps vary by CSI driver, and the new Pod may have to wait for the old Pod to stop using the volume or for the node to release the attachment.
 
-**Ổn định danh tính không đồng nghĩa Pod được di chuyển nguyên vẹn từ node A sang node B.** Pod mới được tạo với UID mới; dữ liệu được gắn lại nhờ PVC/backend. Trên một số hệ thống lưu trữ local hoặc zonal, volume có thể chỉ khả dụng ở một node/vùng nhất định, nên reschedule sang nơi khác không luôn thành công.
+**Identity stability does not mean a Pod is migrated intact from node A to node B.** A new Pod is created with a new UID; data is reattached via the PVC/backend. On local or zonal storage systems, a volume may only be available on a specific node/zone, so rescheduling elsewhere will not always succeed.
 
-## 5. Ba kiểu vòng đời: restart container, thay Pod, scale StatefulSet
+## 5. Three Lifecycle Patterns: Container Restart, Pod Replacement, StatefulSet Scaling
 
-| Hành động | Tên Pod / UID | PVC theo ordinal | Dữ liệu |
+| Action | Pod Name / UID | Ordinal PVC | Data |
 | --- | --- | --- | --- |
-| Container crash và kubelet restart trong Pod | Cùng Pod UID | PVC vẫn mount theo Pod | Thường được giữ nếu volume/backend còn tốt |
-| Xóa riêng Pod `store-0` | Pod mới thường vẫn tên `store-0`, UID khác | `data-store-0` được tái sử dụng nếu còn | Được giữ theo dữ liệu trên volume |
-| Rolling update thay Pod template | Pod cùng ordinal được thay có kiểm soát, UID mới | PVC theo ordinal thường được dùng lại | Không phải migration dữ liệu; ứng dụng phải tương thích |
-| Scale từ 2 xuống 1 (mặc định) | `store-1` bị xóa | PVC `data-store-1` **được giữ** theo chính sách mặc định | Không bị xóa chỉ vì scale xuống |
-| Scale từ 1 lên 2 (PVC cũ còn) | `store-1` mới | Gắn lại `data-store-1` | Dữ liệu cũ của ordinal 1 có thể xuất hiện |
-| Xóa StatefulSet (chính sách mặc định) | Các Pod do StatefulSet quản lý thường bị xóa theo cascade | PVC được giữ theo mặc định | Backend phụ thuộc PV/StorageClass và các thao tác tiếp theo |
-| Xóa PVC | Đối tượng PVC bị xóa, sau các bước bảo vệ/cleanup | Claim không còn | PV/backend có thể được xóa hoặc giữ tùy `reclaimPolicy` |
-| Xóa namespace chứa PVC | Xóa tài nguyên namespaced gồm PVC | Claim bị xóa | Có thể làm mất dữ liệu backend nếu reclaim là `Delete` |
+| Container crashes and kubelet restarts it within Pod | Same Pod UID | PVC stays mounted in Pod | Usually preserved if volume/backend is healthy |
+| Delete only Pod `store-0` | New Pod normally keeps name `store-0`, new UID | `data-store-0` is reused if still present | Preserved per data on the volume |
+| Rolling update changing Pod template | Same-ordinal Pod replaced in controlled order, new UID | Ordinal PVC normally reused | Not a data migration; application must be compatible |
+| Scale from 2 down to 1 (default) | `store-1` is deleted | PVC `data-store-1` **is kept** under default policy | Not deleted merely by scaling down |
+| Scale from 1 back to 2 (old PVC remains) | New `store-1` | Reattaches `data-store-1` | Old data from ordinal 1 may reappear |
+| Delete StatefulSet (default policy) | Pods managed by StatefulSet are normally deleted via cascade | PVCs are kept by default | Backend depends on PV/StorageClass and subsequent actions |
+| Delete PVC | PVC object removed after protection/cleanup steps | Claim no longer exists | PV/backend may be deleted or kept depending on `reclaimPolicy` |
+| Delete namespace containing PVCs | Deletes all namespaced resources including PVCs | Claims deleted | May lose backend data if reclaim is `Delete` |
 
-Những hàng “được giữ” giả định PVC không bị thao tác bởi người quản trị, GitOps, operator hoặc chính sách retention cấu hình khác. Không coi việc dữ liệu có trên backend là bảo đảm không thể bị hỏng: ứng dụng vẫn có thể ghi sai hoặc xóa file.
+The "preserved" rows assume PVCs are not acted on by an administrator, GitOps, operator, or another retention policy. Never treat data existing on the backend as immune to corruption: applications can still write invalid data or delete files.
 
-### OrderedReady và Parallel
+### `OrderedReady` and `Parallel`
 
-Với `podManagementPolicy: OrderedReady` (mặc định), StatefulSet thường tạo Pod theo thứ tự ordinal tăng và chờ Pod trước đạt Ready trước khi tiếp tục; khi scale xuống, nó thường xử lý ordinal cao trước. Điều này có ích khi ứng dụng phụ thuộc vào thứ tự thành viên.
+With `podManagementPolicy: OrderedReady` (default), StatefulSet generally creates Pods in ascending ordinal order and waits for the prior Pod to become Ready before continuing; on scale-down, it handles higher ordinals first. This helps when applications depend on member ordering.
 
-`podManagementPolicy: Parallel` cho phép tạo/xóa Pod ít phụ thuộc thứ tự hơn, hữu ích khi các replica có thể khởi động độc lập. Tuy nhiên, `Parallel` **không biến PVC thành volume dùng chung** và không loại bỏ ràng buộc của StorageClass/CSI. Các thao tác rolling update cũng có cơ chế và quy tắc thứ tự riêng; đừng đồng nhất `podManagementPolicy` với `updateStrategy`.
+`podManagementPolicy: Parallel` allows creating/deleting Pods with less ordering dependency, useful when replicas can start independently. However, `Parallel` **does not turn PVCs into shared volumes** and does not remove StorageClass/CSI constraints. Rolling updates also have their own ordering mechanisms and rules; do not equate `podManagementPolicy` with `updateStrategy`.
 
-## 6. PVC được giữ hay bị xóa? Hai chính sách dễ nhầm
+## 6. Kept or Deleted PVCs? Two Easily Confused Policies
 
-Một trong những lỗi nghiêm trọng nhất khi vận hành StatefulSet là nhầm **StatefulSet PVC retention** với **PV reclaim**.
+One of the most severe operational mistakes with StatefulSet is confusing **StatefulSet PVC retention** with **PV reclaim**.
 
-### 6.1. StatefulSet: persistentVolumeClaimRetentionPolicy
+### 6.1. StatefulSet: `persistentVolumeClaimRetentionPolicy`
 
-Trong các phiên bản Kubernetes hỗ trợ, StatefulSet có thể khai báo:
+In supported Kubernetes versions, StatefulSet can declare:
 
 ~~~yaml
 spec:
@@ -263,64 +263,64 @@ spec:
     whenScaled: Retain
 ~~~
 
-Hai trường quyết định điều gì xảy ra với PVC được **tạo từ `volumeClaimTemplates`**:
+These two fields control what happens to PVCs **created from `volumeClaimTemplates`**:
 
-- `whenDeleted`: hành vi với PVC khi **StatefulSet bị xóa**.
-- `whenScaled`: hành vi với PVC của những ordinal bị loại bỏ khi **StatefulSet scale xuống**.
+- `whenDeleted`: behavior for PVCs when the **StatefulSet is deleted**.
+- `whenScaled`: behavior for PVCs of removed ordinals when the **StatefulSet scales down**.
 
-Các giá trị thông dụng là `Retain` và `Delete`. Mặc định là **`Retain` cho cả hai**, và nếu một cluster cũ chưa hỗ trợ field này thì vẫn phải kiểm tra semantics thực tế của phiên bản đó. Đừng sao chép policy này vào cluster có API chưa hỗ trợ mà không kiểm tra.
+Common values are `Retain` and `Delete`. The default is **`Retain` for both**, and if an older cluster does not support these fields, check that version's actual semantics. Do not copy this policy into a cluster whose API does not support it without checking first.
 
-| `whenDeleted` | `whenScaled` | Xóa StatefulSet | Scale xuống |
+| `whenDeleted` | `whenScaled` | Delete StatefulSet | Scale down |
 | --- | --- | --- | --- |
-| Retain | Retain | Giữ PVC từ claim templates | Giữ PVC của ordinal bị xóa |
-| Delete | Retain | Xóa các PVC thuộc policy sau quá trình dọn phù hợp | Giữ PVC khi scale xuống |
-| Retain | Delete | Giữ PVC khi xóa StatefulSet | Xóa PVC của ordinal bị scale xuống theo controller |
-| Delete | Delete | Xóa PVC theo policy khi StatefulSet bị xóa | Xóa PVC theo policy khi scale xuống |
+| Retain | Retain | Keep PVCs from claim templates | Keep PVCs of deleted ordinals |
+| Delete | Retain | Delete covered PVCs after appropriate cleanup | Keep PVCs on scale-down |
+| Retain | Delete | Keep PVCs when StatefulSet is deleted | Delete PVCs of scaled-down ordinals per controller |
+| Delete | Delete | Delete PVCs per policy when StatefulSet is deleted | Delete PVCs per policy on scale-down |
 
-Kubernetes thực hiện chính sách Delete thông qua cơ chế **owner references** và controller/garbage collection. Khi scale xuống, controller cần gắn owner reference phù hợp cho PVC của các Pod sắp bị loại bỏ, để PVC bị dọn sau khi Pod liên quan hoàn tất. Những tình huống force delete Pod hoặc controller bị gián đoạn có thể làm việc xử lý phức tạp hơn: không xem bảng này như cam kết xóa hoàn toàn tức thời và tuần tự trong mọi sự cố.
+Kubernetes implements the `Delete` policy through **owner references** and controller/garbage collection. On scale-down, the controller sets appropriate owner references on the PVCs of Pods being removed so those PVCs are garbage-collected after the associated Pods terminate. Force-deleting Pods or controller interruptions can complicate processing: do not view this table as a promise of instantaneous, strictly sequential deletion in every failure scenario.
 
-**Cảnh báo quan trọng:** với `whenScaled: Delete`, việc giảm replicas có thể **xóa dữ liệu của replica bị loại bỏ** nếu PV/backend dùng reclaim `Delete`. Tác vụ autoscaler, GitOps hoặc người vận hành thay replicas có thể vô tình kích hoạt điều đó. Chỉ chọn policy Delete nếu đã có quy trình bảo vệ và khôi phục dữ liệu thật sự được kiểm chứng.
+**Important warning:** with `whenScaled: Delete`, reducing replicas can **delete data belonging to removed replicas** if the PV/backend uses reclaim `Delete`. Autoscalers, GitOps, or operators modifying `replicas` can inadvertently trigger this. Only choose `Delete` if verified data protection and recovery processes are in place.
 
-### 6.2. StorageClass/PV: persistentVolumeReclaimPolicy
+### 6.2. StorageClass/PV: `persistentVolumeReclaimPolicy`
 
-Khi **PVC bị xóa**, PV tương ứng chuyển sang bước xử lý theo `persistentVolumeReclaimPolicy` của PV. Những lựa chọn cần biết:
+Once a **PVC is deleted**, the corresponding PV moves to handling according to the PV's `persistentVolumeReclaimPolicy`. Options to know:
 
-- **`Delete`:** hệ thống sẽ cố xóa PV và tài nguyên volume backend theo cơ chế provisioner/CSI. Nhiều StorageClass cấp phát động dùng `Delete` mặc định nếu không cấu hình khác.
-- **`Retain`:** PV và dữ liệu trên backend được giữ để người quản trị xử lý, nhưng PV thường ở trạng thái `Released` và không tự động sẵn sàng cho PVC mới chỉ vì cùng tên.
+- **`Delete`:** the system attempts to delete the PV and backend volume resource per provisioner/CSI mechanics. Many dynamically provisioned StorageClasses default to `Delete` unless configured otherwise.
+- **`Retain`:** the PV and backend data are kept for administrator handling, though the PV typically enters `Released` state and is not automatically available to a new PVC just for having the same name.
 
 ~~~mermaid
 flowchart TD
     STS["StatefulSet: scale/delete"] --> RP{"PVC retention policy"}
-    RP -->|"Retain"| PVC["PVC còn tồn tại"]
-    RP -->|"Delete"| DELPVC["Yêu cầu xóa PVC"]
+    RP -->|"Retain"| PVC["PVC still exists"]
+    RP -->|"Delete"| DELPVC["Request PVC deletion"]
     DELPVC --> PV{"PV reclaimPolicy"}
-    PV -->|"Delete"| D["Provisioner/CSI cố xóa volume backend"]
-    PV -->|"Retain"| R["PV Released; backend được giữ để quản trị thủ công"]
-    PVC --> USE["Pod cùng ordinal có thể tái sử dụng PVC"]
+    PV -->|"Delete"| D["Provisioner/CSI attempts to delete backend volume"]
+    PV -->|"Retain"| R["PV Released; backend kept for manual administration"]
+    PVC --> USE["Same-ordinal Pod can reuse PVC"]
 ~~~
 
-**Hai policy độc lập:** StatefulSet retention quyết định **giữ hay xóa claim**, còn PV reclaim quyết định **xử lý volume khi claim đã bị xóa**. Không đánh đồng `whenDeleted: Retain` với `reclaimPolicy: Retain`.
+**Two independent policies:** StatefulSet retention determines **whether to keep or delete the claim**, whereas PV reclaim determines **how to handle the volume once the claim is deleted**. Do not equate `whenDeleted: Retain` with `reclaimPolicy: Retain`.
 
-### 6.3. Retain không phải backup
+### 6.3. Retain Is Not Backup
 
-Nếu StatefulSet và PVC vẫn còn, ứng dụng có thể xóa file, ghi sai hoặc corruption dữ liệu. Nếu cluster bị mất toàn bộ storage backend, PVC chỉ là metadata còn trỏ tới volume đã không khả dụng. Vì vậy cần chiến lược backup/snapshot, kiểm tra tính nhất quán ứng dụng và **diễn tập restore**, thay vì chỉ bật Retain.
+Even while a StatefulSet and its PVCs exist, an application can delete files, write bad state, or suffer corruption. If the cluster loses the entire storage backend, a PVC is merely metadata pointing to an unavailable volume. Therefore, you need a backup/snapshot strategy, application consistency checks, and **restore drills**, rather than just enabling `Retain`.
 
-### 6.4. Xóa namespace khác với xóa StatefulSet
+### 6.4. Deleting a Namespace Differs from Deleting a StatefulSet
 
-Một namespace chứa PVC có vòng đời riêng. Khi xóa cả namespace, Kubernetes dọn **tất cả tài nguyên namespaced**, bao gồm các PVC đã được giữ sau thao tác xóa StatefulSet; lúc đó reclaim policy có thể dẫn đến xóa volume backend. Vì vậy:
+A namespace containing PVCs has its own lifecycle. When an entire namespace is deleted, Kubernetes cleans up **all namespaced resources**, including PVCs that were retained after StatefulSet deletion; at that point, the reclaim policy can delete backend volumes. Thus:
 
 ~~~bash
-# LỆNH NGUY HIỂM: không chạy trên namespace thật nếu chưa kiểm tra dữ liệu.
+# DANGEROUS COMMAND: never run on a real namespace without checking data.
 # kubectl delete namespace production
 ~~~
 
-Không sử dụng việc “StatefulSet mặc định Retain” để kết luận rằng **xóa namespace vẫn giữ dữ liệu**. Trước mọi thao tác xóa namespace hoặc Helm release cần kiểm tra biểu đồ owner, PVC, PV và phương án sao lưu.
+Do not cite "StatefulSet defaults to Retain" to conclude that **deleting a namespace preserves data**. Before deleting any namespace or Helm release, verify ownership graphs, PVCs, PVs, and backup plans.
 
-## 7. StorageClass, CSI, access mode và topology
+## 7. StorageClass, CSI, Access Mode, and Topology
 
-### 7.1. Chọn StorageClass trước khi triển khai
+### 7.1. Choose a StorageClass Before Deployment
 
-Trước khi áp dụng `volumeClaimTemplates`, kiểm tra StorageClass thực tế:
+Before applying `volumeClaimTemplates`, inspect actual StorageClasses:
 
 ~~~bash
 kubectl get storageclasses
@@ -328,132 +328,132 @@ kubectl get storageclasses \
   -o custom-columns='NAME:.metadata.name,PROVISIONER:.provisioner,BINDING:.volumeBindingMode,ALLOW_EXPANSION:.allowVolumeExpansion,RECLAIM:.reclaimPolicy'
 ~~~
 
-| Thuộc tính | Ý nghĩa với StatefulSet |
+| Property | Significance for StatefulSet |
 | --- | --- |
-| `provisioner` | Driver/provisioner sẽ cấp volume; phải hoạt động và có quyền với backend |
-| `volumeBindingMode` | `Immediate` hoặc `WaitForFirstConsumer`, ảnh hưởng thời điểm binding/topology |
-| `reclaimPolicy` | Chính sách mặc định áp lên PV được cấp phát từ StorageClass |
-| `allowVolumeExpansion` | Cho phép yêu cầu mở rộng PVC khi backend/CSI hỗ trợ |
-| `parameters` | Cấu hình backend, hiệu năng, mã hóa, loại volume… tùy driver |
-| `allowedTopologies` | Giới hạn vùng/node có thể cung cấp volume, nếu cấu hình |
+| `provisioner` | Driver/provisioner that supplies volumes; must be running and authorized against the backend |
+| `volumeBindingMode` | `Immediate` or `WaitForFirstConsumer`, affecting binding/topology timing |
+| `reclaimPolicy` | Default policy applied to PVs provisioned from this StorageClass |
+| `allowVolumeExpansion` | Enables PVC expansion requests when backend/CSI supports it |
+| `parameters` | Backend settings, performance, encryption, volume type, etc., driver-specific |
+| `allowedTopologies` | Restricts zones/nodes capable of supplying volumes, if configured |
 
-Nếu `storageClassName` bị bỏ qua, PVC có thể dùng default StorageClass theo hành vi hệ thống. Nếu ghi `storageClassName: ""`, yêu cầu thường **không dùng** default StorageClass để dynamic provision; lúc đó cần PV tĩnh phù hợp. Trong lab, nên ghi **một StorageClass cụ thể**, tránh kết quả khác nhau giữa các cluster.
+If `storageClassName` is omitted, the PVC may use the cluster's default StorageClass depending on system behavior. Setting `storageClassName: ""` generally opts **out** of dynamic provisioning via the default StorageClass; a matching static PV is then needed. In labs, specify **an explicit StorageClass** to avoid differing outcomes across clusters.
 
-### 7.2. Immediate và WaitForFirstConsumer
+### 7.2. `Immediate` and `WaitForFirstConsumer`
 
-Với `volumeBindingMode: Immediate`, provisioner có thể tạo/bind volume ngay sau khi PVC được tạo, trước khi Pod được scheduler chọn node. Nếu backend chỉ hỗ trợ một vùng, volume có thể không thích hợp với node muốn schedule.
+With `volumeBindingMode: Immediate`, the provisioner may create/bind a volume as soon as the PVC is created, before the scheduler selects a node for the Pod. If the backend only supports one zone, the volume might not match the node where the Pod should be scheduled.
 
-Với `WaitForFirstConsumer`, Kubernetes có thể trì hoãn provision/binding đến khi có **Pod consumer** và thông tin scheduling đủ để chọn topology. Đây là hành vi **đúng thiết kế**, không phải mọi PVC `Pending` đều là lỗi.
+With `WaitForFirstConsumer`, Kubernetes defers provisioning/binding until a **consumer Pod** exists with enough scheduling context to pick topology. This is **by design**; not every `Pending` PVC is an error.
 
 ~~~text
-StatefulSet tạo PVC data-store-0
+StatefulSet creates PVC data-store-0
       ↓
 StorageClass = WaitForFirstConsumer
       ↓
-Scheduler xét Pod store-0 và topology
+Scheduler evaluates Pod store-0 and topology
       ↓
-CSI provision/bind volume phù hợp với node được chọn
+CSI provisions/binds a volume matching the chosen node
       ↓
-Kubelet/CSI mount volume → Pod chạy
+Kubelet/CSI mounts volume → Pod runs
 ~~~
 
-Nếu bạn kiểm tra PVC **trước khi Pod consumer được tạo/schedule**, việc nó chưa `Bound` có thể bình thường. Khi Pod đã chờ lâu, hãy xem `kubectl describe pvc`, events của Pod, thông tin CSI và node/topology.
+If you inspect the PVC **before the consumer Pod is created/scheduled**, seeing it not yet `Bound` can be normal. If the Pod waits too long, check `kubectl describe pvc`, Pod events, CSI details, and node/topology constraints.
 
-### 7.3. ReadWriteOnce, ReadWriteOncePod và ReadWriteMany
+### 7.3. `ReadWriteOnce`, `ReadWriteOncePod`, and `ReadWriteMany`
 
-| Access mode | Ý nghĩa cần hiểu | Lưu ý |
+| Access mode | Operational meaning | Notes |
 | --- | --- | --- |
-| `ReadWriteOnce` (RWO) | Volume có thể được mount read-write bởi **một node** tại một thời điểm theo semantics hỗ trợ | **Không** có nghĩa bảo đảm chỉ một Pod; nhiều Pod trên cùng node vẫn có thể dùng một volume trong một số trường hợp |
-| `ReadWriteOncePod` (RWOP) | Khi driver và hệ thống hỗ trợ, hạn chế volume chỉ có **một Pod** được dùng read-write trong cluster | Phụ thuộc CSI và phiên bản/sidecar tương thích; phù hợp khi cần chặn nhiều Pod cùng sử dụng |
-| `ReadWriteMany` (RWX) | Có thể mount read-write từ nhiều node khi backend hỗ trợ | Không có nghĩa các ứng dụng tự đồng bộ file hay tránh race condition |
-| `ReadOnlyMany` (ROX) | Có thể mount read-only trên nhiều node nếu được hỗ trợ | Không phù hợp cho replica cần ghi dữ liệu riêng |
+| `ReadWriteOnce` (RWO) | Volume can be mounted read-write by **one node** at a time per supported semantics | **Does not** guarantee only one Pod; multiple Pods on the same node can sometimes share a volume |
+| `ReadWriteOncePod` (RWOP) | When supported by the driver and cluster, restricts read-write use to **one Pod** across the cluster | Depends on compatible CSI and version/sidecars; suitable when multiple Pods must be blocked |
+| `ReadWriteMany` (RWX) | Can be mounted read-write from multiple nodes when backend supports it | Does not mean applications synchronize files or avoid race conditions |
+| `ReadOnlyMany` (ROX) | Can be mounted read-only on multiple nodes if supported | Unsuitable for replicas needing to write their own data |
 
-Trong mô hình StatefulSet, **mỗi Pod được cấp một PVC riêng** ngay cả khi access mode cho phép chia sẻ rộng hơn. RWO thường đủ cho disk riêng per replica, nhưng cần giải quyết việc Pod cũ chưa detach và Pod mới có thể đang chờ attach vào node khác. Nếu yêu cầu strict single-Pod-writer, xem khả năng RWOP của driver; không tự suy rằng RWO đã cung cấp khóa ứng dụng.
+In the StatefulSet model, **each Pod receives its own PVC** even if the access mode permits broader sharing. RWO is usually sufficient for per-replica disks, though you must handle cases where an old Pod has not detached yet and a new Pod is waiting to attach on another node. If strict single-Pod-writer enforcement is needed, check driver RWOP support; do not assume RWO provides application-level locking.
 
-### 7.4. Topology và giới hạn di chuyển Pod
+### 7.4. Topology and Pod Mobility Constraints
 
-Một PV có thể là disk theo **availability zone** hoặc local volume có node affinity. Khi node cũ chết:
+A PV may be a disk tied to an **availability zone** or a local volume with node affinity. When the old node dies:
 
-- Controller có thể muốn tạo lại `store-0`.
-- Scheduler không thể chọn node ở vùng không truy cập được volume.
-- CSI có thể cần chờ detach trước khi attach sang node mới.
-- Nếu storage chỉ local trên node cũ, dữ liệu không tự chuyển sang node khác.
+- The controller may try to recreate `store-0`.
+- The scheduler cannot pick a node in a zone lacking access to the volume.
+- CSI may need to wait for detach before attaching to a new node.
+- If storage is purely local to the old node, data does not automatically move to another node.
 
-Điều này lý giải vì sao StatefulSet + PVC **không tự đồng nghĩa high availability**. HA của database còn đòi hỏi replication giữa replica, cơ chế leader election/quorum, recovery và storage phù hợp topology.
+This explains why StatefulSet + PVC **does not automatically equal high availability**. Database HA also demands cross-replica replication, leader election/quorum mechanisms, recovery, and topology-compatible storage.
 
-## 8. Kích thước PVC, mở rộng dung lượng và tính bất biến của template
+## 8. PVC Size, Capacity Expansion, and Template Immutability
 
-`volumeClaimTemplates` là **khuôn mẫu cho các PVC được tạo**, không phải một “nhóm PVC” mà bạn có thể thay đổi đồng loạt qua mọi trường.
+`volumeClaimTemplates` is a **blueprint for created PVCs**, not a "PVC group" whose every field you can mutate in bulk.
 
-### 8.1. Có thể thay đổi template trực tiếp không?
+### 8.1. Can You Modify the Template Directly?
 
-Không nên giả định `kubectl apply` sửa `volumeClaimTemplates[].spec.resources.requests.storage` sẽ khiến PVC của StatefulSet đang chạy tự mở rộng. Với StatefulSet, các trường có thể cập nhật của `spec` bị giới hạn và **`volumeClaimTemplates` nói chung không được sửa trực tiếp** sau khi tạo StatefulSet qua thao tác update thông thường.
+Do not assume `kubectl apply` editing `volumeClaimTemplates[].spec.resources.requests.storage` will automatically expand PVCs of a running StatefulSet. For StatefulSet, updatable fields of `spec` are restricted, and **`volumeClaimTemplates` generally cannot be modified directly** on an existing StatefulSet via normal update operations.
 
-Khi cần mở rộng storage, phải dùng quy trình hỗ trợ của StorageClass/CSI, thường là cập nhật **yêu cầu dung lượng của từng PVC đang tồn tại** nếu `allowVolumeExpansion: true` và driver hỗ trợ.
+When storage expansion is needed, follow the StorageClass/CSI-supported workflow—typically updating **the storage request on each existing PVC** if `allowVolumeExpansion: true` and the driver supports it.
 
 ~~~bash
-# Chỉ kiểm tra thông tin, không thay đổi dữ liệu:
+# Read-only inspection; changes no data:
 kubectl -n <NAMESPACE> get pvc
 kubectl -n <NAMESPACE> get pvc <PVC_NAME> -o yaml
 kubectl get storageclass <STORAGE_CLASS_NAME> -o yaml
 ~~~
 
-Ví dụ tăng **một PVC** từ 1 GiB lên 2 GiB (chỉ áp dụng sau khi kiểm tra support matrix và backup):
+Example expanding **one PVC** from 1 GiB to 2 GiB (apply only after checking support matrix and backups):
 
 ~~~bash
 kubectl -n <NAMESPACE> patch pvc <PVC_NAME> --type=merge \
   -p '{"spec":{"resources":{"requests":{"storage":"2Gi"}}}}'
 ~~~
 
-Kubernetes/CSI có thể xử lý mở rộng volume và filesystem qua nhiều bước; Pod có thể cần thao tác bổ sung tùy backend. Quan sát `PVC.status.capacity`, conditions, events và filesystem thực bên trong container.
+Kubernetes/CSI may process volume and filesystem expansion across multiple steps; Pods may need extra steps depending on the backend. Monitor `PVC.status.capacity`, conditions, events, and actual filesystem size inside the container.
 
-**Cảnh báo:** mở rộng PVC đang tồn tại không tự chỉnh `volumeClaimTemplates` vốn bất biến. Nếu StatefulSet sau đó scale lên ordinal mới, PVC mới có thể tiếp tục nhận **dung lượng từ template cũ**. Cần thiết kế migration hoặc quy trình quản lý dung lượng đồng nhất để tránh các replica có quota khác nhau. Thu nhỏ PVC thường **không được hỗ trợ** bằng thao tác giảm requests thông thường.
+**Warning:** Expanding existing PVCs does not automatically update the immutable `volumeClaimTemplates`. If the StatefulSet later scales up to a new ordinal, the new PVC may still receive **capacity from the old template**. Design a migration or uniform capacity management process so replicas do not end up with mismatched quotas. Shrinking PVCs is generally **not supported** by lowering requests.
 
-### 8.2. Thay StorageClass hoặc kiến trúc storage
+### 8.2. Changing StorageClass or Storage Architecture
 
-Không thể coi đổi một chuỗi `storageClassName` trong template là đủ để chuyển dữ liệu từ disk cũ sang disk mới. PVC đã bind có ràng buộc chặt với PV/backend; migration thường cần:
+Changing a `storageClassName` string in a template does not move data from an old disk to a new disk. A bound PVC is tightly coupled to its PV/backend; migration usually requires:
 
-1. Xác định snapshot/backup nhất quán và khả năng restore thực tế.
-2. Cấp volume/PVC mới với StorageClass phù hợp.
-3. Chuyển dữ liệu bằng cơ chế phù hợp ứng dụng (replication, dump/restore, filesystem copy có quiesce).
-4. Kiểm tra dữ liệu và quyền truy cập.
-5. Chuyển workload sang cấu hình mới có rollback plan.
+1. Taking consistent snapshots/backups and confirming actual restore capability.
+2. Provisioning new volumes/PVCs with the target StorageClass.
+3. Migrating data via an application-appropriate method (replication, dump/restore, quiesced filesystem copy).
+4. Verifying data integrity and permissions.
+5. Cutting the workload over to the new configuration with a rollback plan.
 
-Việc thay đổi tên StatefulSet, claim template hoặc ordinal cũng có thể làm **tên PVC được yêu cầu khác đi**. Không thử “đổi tên StatefulSet rồi apply” với giả định nó sẽ tự gắn các PVC cũ.
+Changing the StatefulSet name, claim template name, or ordinals can also alter **the requested PVC names**. Do not attempt "renaming the StatefulSet and applying" assuming it will automatically attach the old PVCs.
 
-## 9. Rolling update StatefulSet có giữ PVC không?
+## 9. Does StatefulSet Rolling Update Preserve PVCs?
 
-StatefulSet có thể cập nhật Pod template, chẳng hạn image hoặc environment, mà vẫn giữ ánh xạ storage theo ordinal. Với `updateStrategy: RollingUpdate` theo cơ chế mặc định, controller thường thay Pod **theo thứ tự ordinal giảm** và chờ Pod được cập nhật đạt Ready trước khi xử lý Pod tiếp theo (các tùy chọn update/partition và hành vi phiên bản có thể ảnh hưởng chi tiết).
+StatefulSet can update its Pod template, such as image or environment variables, while preserving ordinal storage mappings. Under default `updateStrategy: RollingUpdate`, the controller typically replaces Pods **in descending ordinal order** and waits for an updated Pod to reach Ready before moving to the next Pod (update/partition options and version behavior may affect details).
 
 ~~~text
-Trước update:
+Before update:
   store-0 (image A) → PVC data-store-0
   store-1 (image A) → PVC data-store-1
 
-Trong update:
-  store-1 (image B, Pod UID mới) → PVC data-store-1 cũ
-  store-0 (image A)              → PVC data-store-0 cũ
+During update:
+  store-1 (image B, new Pod UID) → old PVC data-store-1
+  store-0 (image A)              → old PVC data-store-0
 
-Sau update:
-  store-0 (image B) → PVC data-store-0 cũ
-  store-1 (image B) → PVC data-store-1 cũ
+After update:
+  store-0 (image B) → old PVC data-store-0
+  store-1 (image B) → old PVC data-store-1
 ~~~
 
-Thay image **không tự chuyển schema dữ liệu**, không chạy migration an toàn thay ứng dụng và không đảm bảo hai phiên bản có thể đọc chung định dạng data. Cần kiểm chứng tương thích data format, protocol, replication và kế hoạch rollback.
+Changing the image **does not automatically migrate data schemas**, perform safe migrations for the application, or guarantee two versions can read the same data format. Verify data-format compatibility, protocol compatibility, replication, and rollback plans.
 
-### Một số chiến lược liên quan
+### Related Strategies
 
-- **RollingUpdate:** controller chủ động thay Pod theo quy tắc StatefulSet.
-- **OnDelete:** controller không tự thay Pod chỉ vì Pod template đổi; khi người vận hành xóa Pod thích hợp, Pod mới có thể được tạo từ template hiện tại. Cần runbook rõ ràng.
-- **Partitioned rolling update:** giới hạn những ordinal được tự động cập nhật để triển khai theo nhóm/canary. Phải đọc docs đúng phiên bản để hiểu phạm vi ordinal được thay.
+- **RollingUpdate:** controller actively replaces Pods according to StatefulSet rules.
+- **OnDelete:** controller does not automatically replace Pods merely because the Pod template changed; when an operator deletes the appropriate Pod, a new Pod can be created from the current template. Requires a clear runbook.
+- **Partitioned rolling update:** restricts which ordinals are automatically updated for staged/canary rollouts. Consult version-specific docs to understand the exact ordinal range updated.
 
-Với `OrderedReady`, một Pod mới lỗi readiness có thể khiến rollout đứng lại. StatefulSet có thể cần **can thiệp thủ công** để phục hồi sau một Pod template lỗi; không nên mặc định chỉ rollback template là mọi Pod sẽ tự được thay đúng như Deployment. Bảo vệ dữ liệu quan trọng hơn việc ép tiến độ bằng cách xóa Pod hàng loạt.
+With `OrderedReady`, a new Pod failing readiness can stall the rollout. StatefulSet may require **manual intervention** to recover from a broken Pod template; do not assume simply reverting the template will automatically replace all Pods like a Deployment does. Protecting data takes priority over forcing progress by mass-deleting Pods.
 
-## 10. Bài thực hành: chứng minh hai Pod có hai bộ dữ liệu riêng
+## 10. Hands-On Lab: Proving Two Pods Have Two Separate Datasets
 
-Lab này tập trung vào **ghi/đọc file và vòng đời PVC**. Chỉ làm trên cluster thử nghiệm có đủ quyền và **StorageClass hỗ trợ dynamic provisioning** hoặc backend đã được chuẩn bị. Dùng namespace riêng `sts-volume-lab`.
+This lab focuses on **file read/write and PVC lifecycle**. Run only on a test cluster with sufficient permissions and a **StorageClass supporting dynamic provisioning** or pre-prepared backend. Use a dedicated namespace `sts-volume-lab`.
 
-### 10.1. Preflight cluster và StorageClass
+### 10.1. Cluster and StorageClass Preflight
 
 ~~~bash
 kubectl config current-context
@@ -462,17 +462,17 @@ kubectl get storageclasses
 kubectl get csidrivers
 ~~~
 
-Chọn một StorageClass có khả năng cấp volume cho node đang chạy, hỗ trợ `ReadWriteOnce` và còn đủ dung lượng. Kiểm tra `reclaimPolicy` vì phần cuối sẽ dọn namespace lab; trong môi trường nhiều StorageClass, không lấy đại một class chưa được kiểm chứng.
+Pick a StorageClass capable of provisioning volumes for the running nodes, supporting `ReadWriteOnce`, and having adequate capacity. Check `reclaimPolicy` since we will clean up the lab namespace at the end; in multi-StorageClass environments, do not pick an untested class at random.
 
-Tạo namespace:
+Create the namespace:
 
 ~~~bash
 kubectl create namespace sts-volume-lab
 ~~~
 
-Lưu manifest ở mục 3 thành `stateful-volume-lab.yaml`, **thay `REPLACE_WITH_STORAGE_CLASS_NAME` bằng tên thật**. Nếu không có StorageClass/CSI phù hợp, đánh dấu bước storage **BLOCKED**; không nên ép dùng `hostPath` hoặc volume tạm chỉ để lab trông có vẻ thành công.
+Save the manifest from section 3 as `stateful-volume-lab.yaml`, **replacing `REPLACE_WITH_STORAGE_CLASS_NAME` with the actual name**. If no suitable StorageClass/CSI exists, mark the storage step **BLOCKED**; do not force `hostPath` or ephemeral volumes just to make the lab appear to pass.
 
-### 10.2. Tạo StatefulSet và xác minh tên PVC
+### 10.2. Create the StatefulSet and Verify PVC Names
 
 ~~~bash
 kubectl apply -f stateful-volume-lab.yaml
@@ -481,7 +481,7 @@ kubectl -n sts-volume-lab get pvc
 kubectl -n sts-volume-lab rollout status statefulset/store --timeout=300s
 ~~~
 
-Kỳ vọng sau khi hội tụ:
+Expected state after convergence:
 
 ~~~text
 Pod: store-0   PVC: data-store-0   → Bound
@@ -489,9 +489,9 @@ Pod: store-1   PVC: data-store-1   → Bound
 StatefulSet: store                → READY 2/2
 ~~~
 
-Nếu `OrderedReady` và `store-0` chưa Ready, Pod `store-1` có thể chưa được tạo; vì thế PVC `data-store-1` cũng có thể chưa xuất hiện ngay. Nếu dùng StorageClass `WaitForFirstConsumer`, quan sát thời điểm PVC chuyển từ Pending sang Bound theo scheduling là một phần bình thường của quá trình.
+With `OrderedReady`, if `store-0` is not yet Ready, Pod `store-1` may not be created yet; thus PVC `data-store-1` may also not appear immediately. With a `WaitForFirstConsumer` StorageClass, watching PVCs transition from Pending to Bound alongside scheduling is a normal part of the process.
 
-Đọc thông tin thực tế:
+Read actual details:
 
 ~~~bash
 kubectl -n sts-volume-lab get pvc \
@@ -502,18 +502,18 @@ kubectl -n sts-volume-lab get pods -o wide
 kubectl -n sts-volume-lab describe statefulset store
 ~~~
 
-Với StorageClass cấp phát động, mỗi PVC thường được bind tới một PV tương ứng. Tên PV có thể là chuỗi do provisioner tạo, **không cần giống tên PVC**.
+With dynamic provisioning, each PVC typically binds to a corresponding PV. PV names may be provisioner-generated strings and **do not need to match PVC names**.
 
-### 10.3. Ghi file riêng trên mỗi Pod
+### 10.3. Write Distinct Files on Each Pod
 
-Đặt giá trị khác nhau vào cùng đường dẫn trên hai Pod:
+Write different values to the same path on both Pods:
 
 ~~~bash
 kubectl -n sts-volume-lab exec store-0 -- sh -c 'echo replica-zero > /data/identity.txt; sync'
 kubectl -n sts-volume-lab exec store-1 -- sh -c 'echo replica-one > /data/identity.txt; sync'
 ~~~
 
-Đọc lại:
+Read them back:
 
 ~~~bash
 kubectl -n sts-volume-lab exec store-0 -- cat /data/identity.txt
@@ -522,25 +522,25 @@ kubectl -n sts-volume-lab exec store-0 -- hostname
 kubectl -n sts-volume-lab exec store-1 -- hostname
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 store-0 /data/identity.txt → replica-zero
 store-1 /data/identity.txt → replica-one
 ~~~
 
-Đây là bằng chứng hai Pod có **không gian lưu trữ riêng** qua PVC của từng ordinal. Nó chưa chứng minh dữ liệu được nhân bản giữa các replica hoặc volume backend có khả năng phục hồi khỏi hỏng hóc.
+This demonstrates that the two Pods have **separate storage spaces** via per-ordinal PVCs. It does not prove data is replicated across replicas or that the storage backend can recover from failure.
 
-### 10.4. Xóa Pod store-0 và đọc lại dữ liệu
+### 10.4. Delete Pod `store-0` and Read Data Back
 
-Trước khi xóa, ghi lại UID:
+Before deleting, record the UID:
 
 ~~~bash
 kubectl -n sts-volume-lab get pod store-0 -o jsonpath='{.metadata.uid}{"\n"}'
 kubectl -n sts-volume-lab get pvc data-store-0
 ~~~
 
-Xóa đúng Pod trong namespace lab:
+Delete only that Pod inside the lab namespace:
 
 ~~~bash
 kubectl -n sts-volume-lab delete pod store-0 --wait=true
@@ -549,13 +549,13 @@ kubectl -n sts-volume-lab get pod store-0 -o jsonpath='{.metadata.uid}{"\n"}'
 kubectl -n sts-volume-lab exec store-0 -- cat /data/identity.txt
 ~~~
 
-Kỳ vọng: Pod mới lại có tên `store-0`, **UID thay đổi**, nhưng đọc được `replica-zero` vì PVC `data-store-0` vẫn tồn tại và được mount lại.
+Expected: the new Pod again has name `store-0`, **its UID changed**, yet it still reads `replica-zero` because PVC `data-store-0` remained intact and was remounted.
 
-Nếu Pod không trở lại Ready, **không xóa PVC để “tạo lại từ đầu”**. Kiểm tra trạng thái PV/PVC, CSI attach/detach, node affinity, access mode, events và dữ liệu quan trọng trước khi thực hiện bất kỳ thao tác phá hủy nào.
+If the Pod does not return to Ready, **do not delete the PVC to "start over."** Inspect PV/PVC state, CSI attach/detach, node affinity, access modes, events, and critical data before performing any destructive action.
 
-### 10.5. Scale xuống rồi scale lên
+### 10.5. Scale Down Then Scale Up
 
-Với chính sách PVC mặc định **Retain**:
+Under the default **Retain** PVC policy:
 
 ~~~bash
 kubectl -n sts-volume-lab scale statefulset/store --replicas=1
@@ -563,9 +563,9 @@ kubectl -n sts-volume-lab wait --for=delete pod/store-1 --timeout=180s
 kubectl -n sts-volume-lab get pvc data-store-0 data-store-1
 ~~~
 
-Sau scale, `store-1` bị xóa nhưng **PVC `data-store-1` vẫn còn**. Kiểm tra rõ ràng; đừng xem việc Pod biến mất là dữ liệu đã bị xóa.
+After scaling down, `store-1` is deleted, yet **PVC `data-store-1` remains**. Verify explicitly; never treat a Pod disappearing as proof data was deleted.
 
-Scale trở lại:
+Scale back up:
 
 ~~~bash
 kubectl -n sts-volume-lab scale statefulset/store --replicas=2
@@ -574,9 +574,9 @@ kubectl -n sts-volume-lab exec store-1 -- cat /data/identity.txt
 kubectl -n sts-volume-lab get pvc data-store-1
 ~~~
 
-Kỳ vọng: `store-1` lại sử dụng `data-store-1` và đọc được `replica-one`. Bằng chứng này đặc biệt quan trọng vì một số người dùng nhầm `scale down` với việc dọn cả PVC. Nó đúng theo **policy Retain mặc định**; nếu cluster/StatefulSet đã cấu hình `whenScaled: Delete` thì kết quả sẽ khác và **không nên thực hiện thử nghiệm trên dữ liệu quan trọng**.
+Expected: `store-1` reuses `data-store-1` and reads `replica-one`. This evidence is especially important because some users mistake `scale down` for cleaning up PVCs too. This holds under the **default Retain policy**; if the cluster/StatefulSet configured `whenScaled: Delete`, the result will differ, and **you should never run this test on important data**.
 
-### 10.6. Kiểm tra storage backend, reclaim và retention trước khi dọn
+### 10.6. Inspect Storage Backend, Reclaim, and Retention Before Cleanup
 
 ~~~bash
 kubectl -n sts-volume-lab get statefulset store -o yaml
@@ -585,35 +585,35 @@ kubectl -n sts-volume-lab get pvc data-store-0 -o yaml
 kubectl get pv
 ~~~
 
-Trong PV liên kết, xem `spec.persistentVolumeReclaimPolicy`. Với reclaim `Delete`, xóa PVC có thể dẫn đến **xóa luôn volume backend**. Với `Retain`, volume có thể còn trên backend và cần xử lý thủ công để không rò rỉ tài nguyên/chi phí.
+On the bound PV, check `spec.persistentVolumeReclaimPolicy`. With `Delete`, deleting a PVC can trigger **deletion of the backend volume**. With `Retain`, the volume may remain on the backend and require manual cleanup to avoid resource/cost leaks.
 
-Chỉ khi toàn bộ dữ liệu là dữ liệu thử nghiệm **không cần giữ**:
+Only when all data is strictly disposable test data **that does not need to be kept**:
 
 ~~~bash
 kubectl delete namespace sts-volume-lab
 ~~~
 
-**Cảnh báo:** lệnh trên xóa PVC trong namespace lab; việc PV/backend được giữ hay xóa tùy reclaim policy. Không làm điều tương tự trên namespace nhóm, staging hoặc production nếu chưa có phê duyệt và backup.
+**Warning:** this command deletes PVCs in the lab namespace; whether PVs/backends are kept or deleted depends on reclaim policy. Never run something similar on a team, staging, or production namespace without approval and backups.
 
-## 11. Điều tra lỗi provisioning, scheduling và mount
+## 11. Investigating Provisioning, Scheduling, and Mount Errors
 
-Khi StatefulSet không tạo đủ Pod hoặc Pod không vào trạng thái Ready, phân tích theo chuỗi:
+When a StatefulSet fails to create enough Pods or Pods do not become Ready, trace along the chain:
 
 ~~~text
 StatefulSet desired replicas
     ↓
-Pod ordinal và PVC từ volumeClaimTemplates
+Pod ordinal and PVC from volumeClaimTemplates
     ↓
 StorageClass / dynamic provisioner / PV binding
     ↓
-Scheduler chọn node phù hợp topology
+Scheduler picks node matching topology
     ↓
-CSI attach / mount / permission
+CSI attach / mount / permissions
     ↓
-Container chạy, đọc/ghi dữ liệu và readiness
+Container runs, reads/writes data, and reaches readiness
 ~~~
 
-Những lệnh đọc an toàn:
+Safe read-only commands:
 
 ~~~bash
 kubectl -n <NAMESPACE> get statefulset <NAME> -o yaml
@@ -627,159 +627,159 @@ kubectl -n <NAMESPACE> describe pvc <PVC_NAME>
 kubectl -n <NAMESPACE> describe pod <POD_NAME>
 ~~~
 
-| Triệu chứng | Nghi ngờ cần kiểm tra | Cách xử lý có căn cứ |
+| Symptom | Suspects to inspect | Evidence-based resolution |
 | --- | --- | --- |
-| PVC `Pending`, không có PV | StorageClass sai, thiếu default class/provisioner, quota/dung lượng backend | `describe pvc`, kiểm tra `StorageClass.provisioner` và CSI controller logs |
-| PVC `Pending` với `WaitForFirstConsumer` | Đang chờ Pod consumer/scheduler topology | Kiểm tra Pod đã được tạo chưa, node/affinity/topology và Events |
-| `store-1` chưa xuất hiện dù replicas=2 | `OrderedReady` đang chờ `store-0` Ready; PVC đầu hoặc Pod đầu lỗi | Điều tra ordinal thấp trước khi nghĩ controller bỏ sót |
-| Pod `Pending` và `FailedScheduling` | Volume node affinity conflict, zone, capacity, taints, resources | Xem Pod events, PV nodeAffinity và node/zone phù hợp |
-| Pod `ContainerCreating` lâu | CSI attach/mount, volume đang được dùng trên node cũ, CNI hoặc image | Phân biệt `FailedMount`, `FailedAttachVolume`, sandbox và image events |
-| `Multi-Attach error` | Backend/RWO giới hạn attach, Pod cũ chưa detach, reschedule sang node khác | Kiểm tra Pod cũ/node cũ, CSI controller và VolumeAttachment, không force detach thiếu kiểm soát |
-| Pod chạy nhưng `Permission denied` ở `/data` | UID/GID, filesystem permissions, `fsGroup`, SELinux hoặc mount options | Đối chiếu securityContext, CSI support và quyền filesystem |
-| Pod tái tạo nhưng file “mất” | PVC khác tên/UID, claim bị xóa, ứng dụng ghi ngoài `mountPath`, storage backend đổi | Xem `volumeMounts`, tên claim, PV binding, policy và dữ liệu thực |
-| Scale xuống khiến PVC biến mất | `whenScaled: Delete` hoặc automation dọn PVC | Kiểm tra `persistentVolumeClaimRetentionPolicy`, Events và audit trước khi scale tiếp |
-| Xóa StatefulSet nhưng còn PV/PVC | Chính sách retention/reclaim cho phép giữ hoặc GC chưa xử lý xong | Phân biệt claim retention và PV reclaim, kiểm tra `deletionTimestamp`/finalizers |
-| StorageClass không cho resize | `allowVolumeExpansion`, driver không hỗ trợ, PV/backend ràng buộc | Dùng migration/backup thay vì sửa template trái API |
-| Replica cập nhật image nhưng lỗi schema dữ liệu | Phiên bản ứng dụng không tương thích format trên PVC cũ | Dừng rollout, kiểm tra kế hoạch migration/restore, không xóa PVC |
+| PVC `Pending`, no PV | Wrong StorageClass, missing default class/provisioner, quota/backend capacity | `describe pvc`, check `StorageClass.provisioner` and CSI controller logs |
+| PVC `Pending` with `WaitForFirstConsumer` | Waiting for consumer Pod/scheduler topology | Check whether Pod was created, node/affinity/topology, and Events |
+| `store-1` missing even though `replicas=2` | `OrderedReady` waiting on `store-0` Ready; first PVC or Pod failing | Investigate lower ordinal before assuming controller skipped it |
+| Pod `Pending` and `FailedScheduling` | Volume node affinity conflict, zone, capacity, taints, resources | Inspect Pod events, PV `nodeAffinity`, and matching nodes/zones |
+| Pod `ContainerCreating` for a long time | CSI attach/mount, volume still used on old node, CNI, or image | Distinguish `FailedMount`, `FailedAttachVolume`, sandbox, and image events |
+| `Multi-Attach error` | Backend/RWO limits attach, old Pod not detached, rescheduled to another node | Inspect old Pod/node, CSI controller, and `VolumeAttachment`; do not force detach blindly |
+| Pod running but `Permission denied` on `/data` | UID/GID, filesystem permissions, `fsGroup`, SELinux, or mount options | Compare `securityContext`, CSI support, and filesystem permissions |
+| Pod recreated but files "missing" | Different PVC name/UID, claim deleted, app writes outside `mountPath`, storage backend changed | Inspect `volumeMounts`, claim name, PV binding, policy, and actual data |
+| Scaling down made PVC vanish | `whenScaled: Delete` or PVC cleanup automation | Check `persistentVolumeClaimRetentionPolicy`, Events, and audit logs before further scaling |
+| StatefulSet deleted yet PV/PVC remain | Retention/reclaim policy preserves them or GC not finished yet | Distinguish claim retention from PV reclaim; check `deletionTimestamp`/finalizers |
+| StorageClass disallows resize | `allowVolumeExpansion`, unsupported driver, PV/backend constraint | Use migration/backup instead of modifying immutable template fields against the API |
+| Image updated on replica but data schema fails | Application version incompatible with format on old PVC | Halt rollout, check migration/restore plan, do not delete PVC |
 
-### 11.1. Dựa vào Events và condition, không kết luận từ một chữ Pending
+### 11.1. Rely on Events and Conditions, Not One Word "Pending"
 
-PVC Pending khi `WaitForFirstConsumer` có thể là bình thường; nhưng Pod Pending do `FailedScheduling` và `volume node affinity conflict` là vấn đề topology. Với `OrderedReady`, một Pod đầu không Ready khiến Pod tiếp theo không xuất hiện. Điều này có thể tạo cảm giác StatefulSet “chỉ triển khai một replica”, trong khi nguyên nhân nằm ở Pod ordinal trước đó.
+A `Pending` PVC under `WaitForFirstConsumer` can be normal; however, a `Pending` Pod due to `FailedScheduling` and `volume node affinity conflict` is a topology issue. Under `OrderedReady`, an unready first Pod prevents subsequent Pods from appearing. This can make it feel like StatefulSet "only deploys one replica," while the root cause lies in the earlier ordinal Pod.
 
-### 11.2. Đọc CSI driver và dữ liệu cấp volume
+### 11.2. Reading CSI Driver and Volume-Level Information
 
-`kubectl get csidrivers` và `kubectl get csinodes` cho biết một phần thông tin driver/capability đang được đăng ký. Nếu lỗi attach/mount, cần đọc log đúng **CSI controller** và **CSI node plugin** theo bản phân phối. Không tự suy tên DaemonSet/namespace CSI khi plugin khác nhau.
+`kubectl get csidrivers` and `kubectl get csinodes` show part of the registered driver/capability info. For attach/mount failures, read the logs of the appropriate **CSI controller** and **CSI node plugin** for your distribution. Do not guess CSI DaemonSet/namespace names across different plugins.
 
-Đối với lỗi quyền backend, cần kiểm tra cloud IAM/node identity, Secret của CSI driver, quyền trên hệ lưu trữ và mount option. Quyền đọc Kubernetes API của Pod không tự đảm bảo quyền đọc volume backend.
+For backend permission errors, check cloud IAM/node identity, CSI driver Secrets, storage-system permissions, and mount options. Pod Kubernetes API permissions do not automatically grant access to backend volumes.
 
-### 11.3. Không force delete Pod khi volume đang ghi
+### 11.3. Never Force-Delete a Pod While Its Volume Is Actively Written
 
-Một Pod cũ trên node mất kết nối có thể vẫn còn process ghi vào volume dù control plane không nhận được heartbeat. Nếu force delete để tạo Pod mới trên node khác mà backend không có fencing/đảm bảo single writer phù hợp, có nguy cơ split-brain và hỏng dữ liệu. Chỉ làm theo runbook của ứng dụng, storage driver và hạ tầng sau khi xác minh trạng thái node, volume attachment và khả năng fencing.
+An old Pod on a disconnected node may still have a process writing to the volume even though the control plane receives no heartbeats. If you force-delete to create a new Pod on another node while the backend lacks proper fencing/single-writer enforcement, split-brain and data corruption can occur. Only proceed per the application, storage driver, and infrastructure runbooks after verifying node state, volume attachments, and fencing capability.
 
-## 12. Backup, phục hồi, tính nhất quán và bảo mật dữ liệu
+## 12. Backup, Restore, Consistency, and Data Security
 
-### 12.1. StatefulSet không nhân bản dữ liệu giữa PVC
+### 12.1. StatefulSet Does Not Replicate Data Across PVCs
 
-Ba Pod có ba PVC riêng không có nghĩa ba bản dữ liệu giống nhau. Kubernetes không tự sao chép file từ `data-store-0` sang `data-store-1`. Nếu ứng dụng cần HA, nó phải có cơ chế riêng: primary/replica, quorum, log replication, consensus hoặc một hệ thống database phân tán được vận hành đúng.
+Three Pods with three separate PVCs do not mean three identical copies of data. Kubernetes does not copy files from `data-store-0` to `data-store-1`. If an application needs HA, it must implement its own mechanism: primary/replica, quorum, log replication, consensus, or a properly operated distributed database.
 
-### 12.2. Snapshot không tự bảo đảm backup nhất quán ở tầng ứng dụng
+### 12.2. Snapshots Do Not Guarantee Application-Level Consistency
 
-CSI VolumeSnapshot có thể hỗ trợ chụp trạng thái volume khi driver/backend và các CRD/controller liên quan được cài. Tuy nhiên:
+CSI `VolumeSnapshot` can support capturing volume state when the driver/backend and associated CRDs/controllers are installed. However:
 
-- Snapshot cấp volume thường chỉ bảo đảm những ngữ nghĩa mà backend/driver cung cấp; database đang ghi có thể cần checkpoint/quiesce hoặc cơ chế backup riêng để có tính nhất quán ứng dụng.
-- Snapshot của **nhiều PVC** trong một cụm database không mặc nhiên tạo thành một snapshot nhất quán xuyên replicas.
-- Snapshot đặt cùng hệ backend có thể không bảo vệ khỏi sự cố mất toàn backend, lỗi quyền hoặc xóa nhầm cả snapshot.
-- Phải kiểm tra **khôi phục thử** vào namespace/cluster riêng và xác minh ứng dụng đọc được dữ liệu.
+- Volume-level snapshots generally guarantee only the semantics provided by the backend/driver; an actively writing database may require checkpointing/quiescing or dedicated backup mechanisms for application consistency.
+- Snapshots of **multiple PVCs** in a database cluster do not automatically form an atomic cross-replica consistent snapshot.
+- Snapshots stored on the same backend may not protect against total backend failure, permission errors, or accidental deletion of the snapshots themselves.
+- You must perform **test restores** into a separate namespace/cluster and verify the application can read the data.
 
-Chính sách dữ liệu cần chỉ rõ RPO/RTO, mã hóa at rest/in transit, retention, off-site copy, quy trình diễn tập khôi phục và người chịu trách nhiệm.
+Data policies must specify RPO/RTO, encryption at rest/in transit, retention, off-site copies, restore drill procedures, and clear ownership.
 
-### 12.3. SecurityContext và quyền filesystem
+### 12.3. `securityContext` and Filesystem Permissions
 
-Ứng dụng chạy non-root có thể gặp `Permission denied` khi mount PVC do file ownership/GID trên backend không phù hợp. Tùy CSI driver và filesystem, có thể cân nhắc các trường trong `securityContext` như `runAsUser`, `runAsGroup` và `fsGroup`. Nhưng hành vi áp dụng `fsGroup` còn phụ thuộc driver, `CSIDriver.fsGroupPolicy`, mount options và cơ chế volume cụ thể.
+Non-root applications may hit `Permission denied` when mounting a PVC due to mismatched file ownership/GID on the backend. Depending on the CSI driver and filesystem, consider `securityContext` fields such as `runAsUser`, `runAsGroup`, and `fsGroup`. However, how `fsGroup` applies depends on the driver, `CSIDriver.fsGroupPolicy`, mount options, and specific volume mechanisms.
 
-Không giải quyết bằng cách `chmod -R 777` toàn bộ volume production. Điều đó tạo lỗ hổng quyền truy cập và có thể tốn thời gian với filesystem lớn. Ưu tiên đặt quyền sở hữu, group, securityContext và cấu hình CSI đúng theo mô hình ứng dụng.
+Do not solve this by running `chmod -R 777` across an entire production volume. That creates privilege exposure and can be slow on large filesystems. Prefer setting proper ownership, groups, `securityContext`, and CSI configuration per the application model.
 
-### 12.4. Không tiết lộ dữ liệu qua debug
+### 12.4. Do Not Expose Data While Debugging
 
-Các lệnh `kubectl exec`, `kubectl cp`, log và thao tác snapshot có thể làm lộ file database, token hoặc dữ liệu cá nhân. Áp dụng RBAC tối thiểu cho `pods/exec`, `pods/log`, PVC/Secret; kiểm soát quyền cloud/storage backend và tránh đưa nội dung volume vào log công khai.
+Commands like `kubectl exec`, `kubectl cp`, logs, and snapshot operations can expose database files, tokens, or personal data. Enforce least-privilege RBAC for `pods/exec`, `pods/log`, PVCs, and Secrets; restrict cloud/storage backend permissions and avoid printing volume contents into public logs.
 
-## 13. Kịch bản vận hành: yêu cầu, quyết định và rủi ro
+## 13. Operational Scenarios: Requirements, Decisions, and Risks
 
-### Kịch bản A: Pod store-0 bị xóa và tạo lại
+### Scenario A: Pod `store-0` Is Deleted and Recreated
 
-**Quyết định:** không cấp PVC mới nếu `data-store-0` vẫn tồn tại và có thể mount; StatefulSet tái sử dụng claim cũ.  
-**Kiểm tra:** Pod UID thay đổi, tên PVC và PV binding không đổi, nội dung file giữ nguyên.  
-**Rủi ro:** Pod cũ chưa detach, node/zone không truy cập volume hoặc ứng dụng khởi động với format data không tương thích.
+**Decision:** do not provision a new PVC if `data-store-0` still exists and can be mounted; StatefulSet reuses the old claim.  
+**Verification:** Pod UID changes, PVC name and PV binding remain unchanged, file contents remain intact.  
+**Risk:** old Pod has not detached yet, node/zone cannot reach volume, or application boots against an incompatible data format.
 
-### Kịch bản B: Scale từ 3 xuống 1 trong giờ thấp tải
+### Scenario B: Scale from 3 Down to 1 During Low Traffic
 
-**Quyết định:** đọc `whenScaled` trước. Nếu mục đích chỉ tạm giảm replica và có thể scale lên lại, `Retain` là lựa chọn an toàn hơn về mặt giữ dữ liệu.  
-**Kiểm tra:** PVC của ordinal 1 và 2 còn hay không, PV reclaim policy và backup hiện có.  
-**Rủi ro:** `whenScaled: Delete` có thể dẫn đến xóa volume khi giảm replicas; ứng dụng có thể cần thao tác loại thành viên khỏi cluster trước khi scale.
+**Decision:** inspect `whenScaled` first. If the goal is merely a temporary replica reduction with plans to scale back up, `Retain` is safer for preserving data.  
+**Verification:** whether ordinal 1 and 2 PVCs remain, PV reclaim policy, and existing backups.  
+**Risk:** `whenScaled: Delete` can delete volumes upon scaling down; the application may require removing members from the cluster cleanly before scaling.
 
-### Kịch bản C: Muốn tăng dung lượng tất cả các replica
+### Scenario C: Expand Storage Across All Replicas
 
-**Quyết định:** kiểm tra `allowVolumeExpansion`, CSI support và mức sử dụng thực; lập kế hoạch mở rộng từng PVC.  
-**Kiểm tra:** tất cả PVC đã yêu cầu và thực nhận dung lượng mới, filesystem được mở rộng, quy trình thay Pod/scale lên về sau dùng đúng capacity.  
-**Rủi ro:** thay template trực tiếp thường không được hỗ trợ; mở rộng PVC cũ không làm template cho ordinal mới tự tăng.
+**Decision:** verify `allowVolumeExpansion`, CSI support, and actual utilization; plan per-PVC expansion.  
+**Verification:** all PVCs request and actually receive the new capacity, filesystems expand, and future Pod replacements/scale-ups get the right capacity.  
+**Risk:** editing the template directly is usually unsupported; expanding existing PVCs does not automatically raise the template size for new ordinals.
 
-### Kịch bản D: Xóa ứng dụng sau khi kết thúc một môi trường
+### Scenario D: Delete an Application After Decommissioning an Environment
 
-**Quyết định:** xác định môi trường có cần giữ/khôi phục dữ liệu không, kiểm tra `whenDeleted`, PV reclaim, backup và chính sách xóa namespace.  
-**Kiểm tra:** danh sách PVC/PV/backend volume và snapshot được ghi nhận trước khi xóa.  
-**Rủi ro:** xóa namespace sau khi StatefulSet Retain vẫn có thể xóa PVC và backend nếu reclaim `Delete`.
+**Decision:** confirm whether the environment needs data retained/recoverable; check `whenDeleted`, PV reclaim, backups, and namespace deletion policies.  
+**Verification:** inventory PVCs/PVs/backend volumes and snapshots before deleting.  
+**Risk:** deleting the namespace after a StatefulSet `Retain` deletion can still delete PVCs and backends if reclaim is `Delete`.
 
-### Kịch bản E: Replica 1 không thể chạy trên node mới
+### Scenario E: Replica 1 Fails to Run on a New Node
 
-**Quyết định:** điều tra `FailedAttachVolume`, `Multi-Attach`, topology và zone trước khi force-delete Pod cũ.  
-**Kiểm tra:** volume attachment, PV node affinity, CSI node/controller logs, node cũ đã ngừng ghi.  
-**Rủi ro:** double-writer, split-brain hoặc mount không nhất quán gây hỏng dữ liệu.
+**Decision:** investigate `FailedAttachVolume`, `Multi-Attach`, topology, and zones before force-deleting the old Pod.  
+**Verification:** volume attachments, PV node affinity, CSI node/controller logs, and confirmation the old node stopped writing.  
+**Risk:** double-writer, split-brain, or inconsistent mounts causing data corruption.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. StatefulSet tên `store` có claim template `data` và replicas=3. Tên PVC mặc định là gì?**  
-`data-store-0`, `data-store-1` và `data-store-2`. Mỗi PVC phục vụ Pod cùng ordinal tương ứng.
+**1. A StatefulSet named `store` has claim template `data` and `replicas=3`. What are the default PVC names?**  
+`data-store-0`, `data-store-1`, and `data-store-2`. Each PVC serves the Pod of the matching ordinal.
 
-**2. Xóa `store-0` rồi StatefulSet tạo Pod mới. Pod mới có cùng UID không?**  
-Không. Pod mới có thể dùng lại tên `store-0` nhưng có UID mới; PVC `data-store-0` còn tồn tại sẽ được tái sử dụng.
+**2. `store-0` is deleted and StatefulSet creates a new Pod. Does the new Pod have the same UID?**  
+No. The new Pod can reuse the name `store-0` but receives a new UID; existing PVC `data-store-0` will be reused.
 
-**3. Scale từ hai replica xuống một replica có xóa PVC của ordinal 1 không?**  
-Theo chính sách mặc định `whenScaled: Retain` thì **không**. Nếu cấu hình `whenScaled: Delete` ở phiên bản hỗ trợ, controller sẽ xử lý xóa PVC phù hợp.
+**3. Does scaling from two replicas down to one delete ordinal 1's PVC?**  
+Under the default `whenScaled: Retain` policy, **no**. If `whenScaled: Delete` is configured on a supported version, the controller handles PVC deletion accordingly.
 
-**4. Khi StatefulSet `whenDeleted: Retain`, xóa cả namespace có chắc không mất volume không?**  
-Không. Namespace deletion xóa PVC namespaced; PV/backend chịu chính sách reclaim, có thể là `Delete`.
+**4. With StatefulSet `whenDeleted: Retain`, does deleting the entire namespace guarantee volumes will not be lost?**  
+No. Namespace deletion deletes namespaced PVCs; PVs/backends follow the reclaim policy, which may be `Delete`.
 
-**5. ReadWriteOnce có bảo đảm tuyệt đối chỉ một Pod ghi vào volume không?**  
-Không. RWO chủ yếu là giới hạn mount read-write theo node, không phải single-Pod exclusivity. Có thể cân nhắc RWOP nếu CSI/cluster hỗ trợ và ứng dụng yêu cầu.
+**5. Does `ReadWriteOnce` strictly guarantee only one Pod writes to a volume?**  
+No. RWO is primarily a node-level read-write mount restriction, not single-Pod exclusivity. Consider RWOP if supported by CSI/cluster and required by the application.
 
-**6. Vì sao PVC còn Pending khi StorageClass dùng WaitForFirstConsumer?**  
-Nó có thể đang chờ Pod được scheduler chọn node/topology. Cần đọc events của PVC, Pod và thông tin provisioning trước khi kết luận lỗi.
+**6. Why does a PVC remain Pending when its StorageClass uses `WaitForFirstConsumer`?**  
+It may be waiting for a Pod to be assigned a node/topology by the scheduler. Read PVC events, Pod events, and provisioning details before concluding it is broken.
 
-**7. Pod store-1 không xuất hiện, trong khi replicas=2. Kiểm tra gì trước?**  
-Với `OrderedReady`, xem `store-0` đã được tạo và Ready chưa; nếu không, controller có thể chưa chuyển sang ordinal 1.
+**7. Pod `store-1` does not appear while `replicas=2`. What should be checked first?**  
+With `OrderedReady`, check whether `store-0` has been created and reached Ready; if not, the controller may not have moved to ordinal 1 yet.
 
-**8. Có thể sửa `volumeClaimTemplates` từ 1Gi lên 10Gi để mở rộng mọi PVC đang chạy không?**  
-Không nên giả định: template là trường thường bất biến khi update StatefulSet. Cần thực hiện quy trình mở rộng PVC theo StorageClass/CSI; còn phải quản lý template cho các ordinal mới.
+**8. Can you edit `volumeClaimTemplates` from 1Gi to 10Gi to expand all running PVCs?**  
+Do not assume so: the template is generally immutable on StatefulSet updates. Follow the StorageClass/CSI PVC expansion workflow and also manage the template size for future ordinals.
 
-**9. PVC `Bound` có chứng minh Pod đã mount volume và ghi file được không?**  
-Chưa. Cần xem Pod events, CSI attach/mount, trạng thái container và thử ghi/đọc theo quyền thích hợp.
+**9. Does a `Bound` PVC prove the Pod mounted the volume and can write files?**  
+Not yet. Check Pod events, CSI attach/mount, container status, and test reading/writing under appropriate permissions.
 
-**10. StatefulSet có ba PVC có tự tạo ba bản sao của database không?**  
-Không. Mỗi PVC độc lập; replication/quorum là trách nhiệm của database hoặc tầng ứng dụng.
+**10. Does a StatefulSet with three PVCs automatically create three database replicas?**  
+No. Each PVC is independent; replication/quorum is the responsibility of the database or application layer.
 
-**11. Xóa PVC khi PV reclaimPolicy=Retain thì PV tự được PVC mới cùng tên sử dụng không?**  
-Không mặc nhiên. PV thường chuyển trạng thái Released và còn claimRef; quá trình tái sử dụng cần quy trình quản trị và kiểm chứng dữ liệu rõ ràng.
+**11. When a PVC is deleted with PV `reclaimPolicy=Retain`, is the PV automatically usable by a new PVC with the same name?**  
+Not automatically. The PV typically transitions to `Released` and retains its `claimRef`; reuse requires an explicit administrative process and data verification.
 
-**12. Vì sao không nên force-delete Pod lưu dữ liệu trên node mất kết nối?**  
-Node cũ có thể vẫn ghi; Pod mới mount volume từ nơi khác có thể gây double-writer hoặc split-brain nếu backend/app không có fencing an toàn.
+**12. Why should you not force-delete a stateful Pod on a disconnected node?**  
+The old node may still be writing; a new Pod mounting the volume elsewhere can cause double-writers or split-brain if the backend/app lacks safe fencing.
 
-## 15. Bảng ghi nhớ và tài liệu tham khảo
+## 15. Summary Cheat Sheet and References
 
-| Cần nhớ | Quy tắc hoặc lệnh |
+| Item to remember | Rule or command |
 | --- | --- |
-| Tên Pod của StatefulSet | `<statefulSetName>-<ordinal>` |
-| Tên PVC từ claim template | `<templateName>-<statefulSetName>-<ordinal>` |
+| StatefulSet Pod name | `<statefulSetName>-<ordinal>` |
+| PVC name from claim template | `<templateName>-<statefulSetName>-<ordinal>` |
 | Claim template | `StatefulSet.spec.volumeClaimTemplates[]` |
-| Gắn claim vào container | `spec.template.spec.containers[].volumeMounts[]` với tên claim template |
-| Retention khi xóa StatefulSet | `persistentVolumeClaimRetentionPolicy.whenDeleted` |
-| Retention khi scale xuống | `persistentVolumeClaimRetentionPolicy.whenScaled` |
+| Mount claim in container | `spec.template.spec.containers[].volumeMounts[]` matching claim template name |
+| Retention on StatefulSet deletion | `persistentVolumeClaimRetentionPolicy.whenDeleted` |
+| Retention on scale-down | `persistentVolumeClaimRetentionPolicy.whenScaled` |
 | Default retention | `Retain` / `Retain` |
-| Xử lý PV khi PVC bị xóa | `PV.spec.persistentVolumeReclaimPolicy` |
-| StorageClass được chọn | `PVC.spec.storageClassName` |
-| Chế độ bind liên quan topology | `StorageClass.volumeBindingMode` |
-| Xem StatefulSet và Pod | `kubectl get statefulset,pods -n <NAMESPACE>` |
-| Xem PVC và PV | `kubectl get pvc -n <NAMESPACE>` / `kubectl get pv` |
-| Kiểm tra provisioning/mount | `kubectl describe pvc` / `kubectl describe pod` |
-| Kiểm tra CSI | `kubectl get csidrivers,csinodes` |
-| Thử persistence | Ghi file, thay Pod/scale rồi đọc lại qua cùng PVC |
+| PV handling when PVC deleted | `PV.spec.persistentVolumeReclaimPolicy` |
+| Selected StorageClass | `PVC.spec.storageClassName` |
+| Topology-related bind mode | `StorageClass.volumeBindingMode` |
+| Inspect StatefulSet and Pods | `kubectl get statefulset,pods -n <NAMESPACE>` |
+| Inspect PVC and PV | `kubectl get pvc -n <NAMESPACE>` / `kubectl get pv` |
+| Inspect provisioning/mount | `kubectl describe pvc` / `kubectl describe pod` |
+| Inspect CSI | `kubectl get csidrivers,csinodes` |
+| Test persistence | Write file, replace Pod/scale, then read back from same PVC |
 
-Tài liệu chính thức để đối chiếu theo phiên bản Kubernetes và driver đang sử dụng:
+Official documentation for verification against your Kubernetes version and driver:
 
-- [StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — Pod identity, volumeClaimTemplates, lifecycle, update strategy và PVC retention.
-- [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PV/PVC binding, access modes, reclaim, resize và quản lý volume.
-- [Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/) — dynamic provisioning, WaitForFirstConsumer và reclaimPolicy.
-- [CSI Volume Drivers](https://kubernetes-csi.github.io/docs/) — CSI architecture, capabilities, snapshot và các thành phần sidecar.
-- [Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) — VolumeSnapshot CRD/controller và thao tác snapshot.
-- [StatefulSet Basics](https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/) — thực hành nhận diện Pod và storage ổn định.
+- [StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — Pod identity, `volumeClaimTemplates`, lifecycle, update strategies, and PVC retention.
+- [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PV/PVC binding, access modes, reclaim, resizing, and volume management.
+- [Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/) — dynamic provisioning, `WaitForFirstConsumer`, and `reclaimPolicy`.
+- [CSI Volume Drivers](https://kubernetes-csi.github.io/docs/) — CSI architecture, capabilities, snapshots, and sidecar components.
+- [Volume Snapshots](https://kubernetes.io/docs/concepts/storage/volume-snapshots/) — `VolumeSnapshot` CRD/controller and snapshot operations.
+- [StatefulSet Basics](https://kubernetes.io/docs/tutorials/stateful-application/basic-stateful-set/) — hands-on Pod identity and stable storage.
 
-**Kết luận:** `volumeClaimTemplates` là cầu nối giữa **danh tính ổn định theo ordinal của StatefulSet** và **PVC riêng cho từng Pod**. Nó cho phép Pod được thay thế mà tiếp tục truy cập volume trước đó nếu claim/backend còn hợp lệ, nhưng không tự cung cấp backup, replication hay bảo đảm failover xuyên node/zone. Vận hành an toàn đòi hỏi hiểu đồng thời **PVC retention**, **PV reclaim**, **CSI/topology**, **readiness**, **backup/restore** và hậu quả của mọi thao tác scale hoặc delete.
+**Conclusion:** `volumeClaimTemplates` bridges **StatefulSet's stable ordinal identity** and **dedicated per-Pod PVCs**. It enables a replaced Pod to continue accessing its previous volume as long as the claim/backend remains valid, yet does not itself provide backups, replication, or cross-node/zone failover guarantees. Safe operations require understanding **PVC retention**, **PV reclaim**, **CSI/topology**, **readiness**, **backup/restore**, and the consequences of every scale or delete operation.

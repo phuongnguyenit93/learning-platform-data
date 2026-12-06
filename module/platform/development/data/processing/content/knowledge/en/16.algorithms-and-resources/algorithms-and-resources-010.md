@@ -1,95 +1,95 @@
-# Quản lý tài nguyên và dọn dữ liệu tạm khi dừng hoặc lỗi
+# Managing Resources and Cleaning Up Temporary Data on Stop or Failure
 
-> **Chương:** Thuật toán và tài nguyên  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; xem xét batch, streaming và xử lý phân tán, cùng trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và khả năng kiểm chứng kết quả.
+> **Chapter:** Algorithms and Resources  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; addressing batch, streaming, and distributed processing alongside state, time windows, backpressure, failures, and result verification.
 
-Một job nhận hàng triệu giao dịch, chuẩn hóa dữ liệu, ghi các phần đã sort vào thư mục tạm, join với bảng tham chiếu rồi tổng hợp doanh thu. Khi chạy bình thường, job cho ra báo cáo chính xác. Nhưng khi một tệp lỗi, người dùng hủy job hoặc máy mất kết nối, thư mục tạm không được dọn, kết nối cơ sở dữ liệu còn mở và thread pool tiếp tục giữ bộ nhớ. Sau nhiều lần retry, ổ đĩa đầy, số lượng file handle tăng, hoặc kết quả dở dang bị nhầm là kết quả hoàn chỉnh.
+A job ingests millions of transactions, normalizes data, writes sorted chunks to a temporary directory, joins against a reference table, and aggregates revenue. On healthy runs, it outputs an accurate report. Yet when a malformed file arrives, a user cancels the job, or a machine loses connectivity, temporary directories remain uncleaned, database connections stay open, and thread pools continue holding memory. After several retries, disk fills up, open file handles climb, or partial outputs get mistaken for complete reports.
 
-Đây là lỗi **quản lý vòng đời tài nguyên** (*resource lifecycle*), không nhất thiết là lỗi của thuật toán xử lý bản ghi. Một pipeline đáng tin cậy phải thiết kế không chỉ đường thành công (*happy path*) mà cả đường **lỗi, hủy, timeout, restart và dọn dẹp sau sự cố**.
+These are **resource lifecycle** bugs, not necessarily record-processing algorithm bugs. A reliable pipeline must design not only the *happy path*, but also **failures, cancellations, timeouts, restarts, and post-incident cleanup**.
 
-Bài học tập trung vào nguyên tắc: **tài nguyên nào được tạo trong phạm vi nào thì phải có chủ sở hữu chịu trách nhiệm đóng hoặc bàn giao rõ ràng**. Dữ liệu tạm chưa được công bố có thể xóa sau khi dùng; checkpoint, log đối soát và kết quả đã commit lại có vòng đời khác, không được xóa chung chỉ vì một lượt xử lý kết thúc.
+This lesson centers on one principle: **every resource must have an explicit owner responsible for closing or handing it off cleanly within its scope**. Unpublished temporary data can be deleted after use; checkpoints, reconciliation logs, and committed outputs have separate lifecycles and must never be wiped merely because a processing run ended.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại tài nguyên theo phạm vi sở hữu: heap, luồng I/O, file handle, file/thư mục tạm, kết nối DB, executor, cache, state streaming và dữ liệu đầu ra.
-2. Dùng `try-with-resources` và `AutoCloseable` để giải phóng đúng cả khi có exception; hiểu thứ tự đóng và *suppressed exceptions*.
-3. Tạo vùng lưu dữ liệu tạm **riêng cho từng lần chạy**; bảo đảm dọn đúng vùng mà run sở hữu, không xóa dữ liệu của job khác.
-4. Phân biệt **cleanup**, **rollback**, **commit**, **checkpoint** và **retention**; thiết kế đầu ra không bị công bố ở trạng thái nửa chừng.
-5. Xử lý cancellation/interrupt, timeout, retry và lỗi cleanup theo cơ chế quan sát được, không che mất lỗi gốc.
-6. Dự toán chi phí bộ nhớ, file tạm, backpressure và state còn sống khi chạy batch, streaming, phân tán.
-7. Thiết kế kiểm thử dọn tài nguyên khi thành công, khi ném lỗi, khi dừng giữa chừng và khi khởi động lại.
+1. Classify resources by ownership scope: heap, I/O streams, file handles, temp files/directories, DB connections, executors, caches, streaming state, and published outputs.
+2. Use `try-with-resources` and `AutoCloseable` to release resources properly even on exception; understand reverse close order and *suppressed exceptions*.
+3. Isolate temporary storage **per run**; ensure cleanup deletes only storage owned by that run without touching other jobs' data.
+4. Distinguish **cleanup**, **rollback**, **commit**, **checkpoint**, and **retention**; prevent partial outputs from being exposed as final.
+5. Handle cancellation/interruption, timeouts, retries, and cleanup failures observably without masking root-cause exceptions.
+6. Budget memory, temp files, backpressure, and live state across batch, streaming, and distributed jobs.
+7. Design resource-cleanup tests covering success, thrown exceptions, mid-run cancellation, and restarts.
 
-## 2. Tài nguyên nào cần quản lý?
+## 2. Which Resources Must Be Managed?
 
-Không phải mọi đối tượng Java có cùng cách giải phóng hoặc cùng thời gian sống.
+Not all Java objects are freed the same way or live for the same span.
 
-| Tài nguyên | Ví dụ trong DATA_PROCESSING | Cách quản lý chính | Rủi ro nếu bỏ quên |
+| Resource | DATA_PROCESSING Examples | Primary Management | Risk If Forgotten |
 | --- | --- | --- | --- |
-| **Heap memory** | `List<Sale>`, `HashMap<Key, Acc>`, buffer, DTO | Giới hạn giữ tham chiếu; stream/aggregate theo phần; tránh cache không có TTL | GC áp lực cao, OOM, độ trễ tăng |
-| **Stream/file handle** | `BufferedReader`, `BufferedWriter`, `Files.lines`, `FileChannel` | `try-with-resources`, đóng khi ra khỏi scope | Không mở được thêm file, file bị khóa, buffer chưa flush |
-| **Dữ liệu tạm trên đĩa** | Spill file, chunk sort, hash partition, intermediate snapshot | Run sở hữu thư mục riêng; xóa sau khi hoàn tất hoặc abort theo policy | Đầy disk/inode, rò rỉ thông tin, kết quả cũ bị đọc nhầm |
-| **Kết nối DB/transaction** | `Connection`, `PreparedStatement`, `ResultSet` | Đóng resource; commit/rollback rõ ràng | Cạn connection pool, khóa giao dịch, ghi một phần |
-| **Mạng** | HTTP response body, socket, client kết nối | Đóng response/body theo API và lifecycle của client | Connection leak, timeout kéo dài |
-| **Executor/task** | Worker pool, `Future`, hàng đợi xử lý | Quản lý shutdown, cancellation, chờ task kết thúc | Thread còn chạy sau khi job bị hủy |
-| **Keyed/window state** | Dedup ID, tổng theo `(region, windowStart)` | Retention, watermark, TTL, checkpoint, cleanup có version | State tăng vô hạn hoặc xóa quá sớm |
-| **Checkpoint/changelog** | Trạng thái phục hồi từ source offset | Quản lý bởi engine và retention riêng | Mất khả năng restart hoặc tạo double count |
-| **Kết quả chính thức** | Báo cáo đã commit, object-store manifest, DB output | Commit/atomic publish hoặc protocol phù hợp | Người đọc thấy dữ liệu chưa hoàn tất |
+| **Heap memory** | `List<Sale>`, `HashMap<Key, Acc>`, buffers, DTOs | Limit retained references; stream/aggregate incrementally; avoid TTL-less caches | Heavy GC pressure, OOM, latency spikes |
+| **Streams / file handles** | `BufferedReader`, `BufferedWriter`, `Files.lines`, `FileChannel` | `try-with-resources`, close upon leaving scope | File descriptor exhaustion, locked files, unflushed buffers |
+| **Temp disk data** | Spill files, sort chunks, hash partitions, intermediate snapshots | Dedicated per-run directory; delete on completion or abort per policy | Full disk/inodes, data leaks, stale files misread |
+| **DB connections / transactions** | `Connection`, `PreparedStatement`, `ResultSet` | Close resources; explicit commit/rollback | Pool exhaustion, held locks, partial writes |
+| **Network** | HTTP response bodies, sockets, client pools | Close responses/bodies per client lifecycle | Connection leaks, lingering timeouts |
+| **Executors / tasks** | Worker pools, `Future`, task queues | Explicit shutdown, cancellation, await termination | Threads keep running after job cancellation |
+| **Keyed / window state** | Dedup IDs, `(region, windowStart)` totals | Retention, watermarks, TTL, checkpoints, versioned cleanup | Unbounded state growth or premature deletion |
+| **Checkpoints / changelogs** | Recovery state from source offsets | Engine-managed under separate retention | Lost recovery ability or double counting |
+| **Official outputs** | Committed reports, object-store manifests, DB outputs | Atomic commit/publish or proper protocol | Readers observe incomplete data |
 
-**Phân biệt “bộ nhớ được GC” với “tài nguyên đã đóng”.** JVM có garbage collector để thu hồi bộ nhớ heap của object không còn reachable. Nhưng GC không phải cơ chế đóng file descriptor, rollback transaction, hủy network request hay xóa dữ liệu tạm đúng thời điểm. Tài nguyên ngoài heap thường cần lời gọi lifecycle chủ động.
+**Distinguish "garbage-collected memory" from "closed resources."** The JVM GC reclaims heap memory of unreachable objects. It does not close file descriptors, roll back transactions, cancel network requests, or delete temp files on schedule. External resources require active lifecycle calls.
 
-### Sở hữu không đồng nghĩa với “ai cũng có thể close”
+### Ownership Does Not Mean "Anyone Can Call Close"
 
-Nếu một `BufferedReader` được tạo bên trong hàm `readBatch`, hàm ấy thường phải đóng nó. Nhưng nếu hàm chỉ được truyền một `InputStream` do caller quản lý, hai bên phải thỏa thuận ai chịu trách nhiệm đóng. Tự động đóng một stream mượn từ bên ngoài có thể khiến phần còn lại của chương trình không đọc được nữa.
+If `readBatch` creates a `BufferedReader`, that method normally owns closing it. If it merely receives an `InputStream` managed by the caller, both sides must agree who owns closing it. Closing a borrowed stream inside a helper can prevent the caller from reading further.
 
-Một nguyên tắc thực hành:
+Practical rule:
 
-- **Tạo trong scope nào, close trong scope ấy**, trừ khi giao quyền sở hữu tường minh.
-- **Tài nguyên mượn** chỉ dùng trong giới hạn hợp đồng; không tự close nếu caller là owner.
-- **Tài nguyên được bàn giao** phải có bằng chứng bàn giao/commit, không còn bị cleanup như dữ liệu tạm.
-- **Tài nguyên chia sẻ** như pool hay bảng reference có thể sống lâu hơn một request; request chỉ đóng resource con mà nó sở hữu.
+- **Close in the same scope that creates**, unless transferring ownership explicitly.
+- **Borrowed resources** are used strictly within contractual limits; never close them when the caller is owner.
+- **Handed-off resources** require proof of handoff/commit so they are no longer cleaned up as temporary scratch.
+- **Shared resources** such as pools or reference tables outlive single requests; requests close only child resources they own.
 
-## 3. Thiết kế vòng đời trước khi viết thuật toán
+## 3. Design Lifecycle States Before Writing Algorithms
 
-Một run xử lý có thể được mô hình hóa bằng các trạng thái:
+A processing run can be modeled as state transitions:
 
 ```mermaid
 flowchart TD
-    A["NEW: cấp runId và input snapshot"] --> B["ACQUIRE: cấp buffer, kết nối, scratch"]
+    A["NEW: assign runId & input snapshot"] --> B["ACQUIRE: allocate buffers, connections, scratch"]
     B --> C["PROCESS: parse / normalize / sort / join / aggregate"]
-    C --> D["VALIDATE: kiểm tra output và invariant"]
-    D --> E["COMMIT / PUBLISH: công bố kết quả"]
-    E --> F["CLEANUP: đóng resource, xóa scratch"]
+    C --> D["VALIDATE: verify outputs and invariants"]
+    D --> E["COMMIT / PUBLISH: expose results"]
+    E --> F["CLEANUP: close resources, remove scratch"]
     F --> G["COMPLETED"]
-    B -->|Lỗi| H["ABORT / ROLLBACK"]
-    C -->|Lỗi hoặc cancel| H
-    D -->|Kiểm chứng thất bại| H
-    E -->|Commit thất bại| H
-    H --> I["CLEANUP có báo cáo lỗi"]
+    B -->|Error| H["ABORT / ROLLBACK"]
+    C -->|Error or cancel| H
+    D -->|Verification failed| H
+    E -->|Commit failed| H
+    H --> I["CLEANUP with error reporting"]
     I --> J["FAILED / CANCELLED"]
 ```
 
-Sơ đồ trên chỉ là mô hình logic: **cleanup phải chạy cả khi commit thành công và khi fail**. Trên Java, một số resource được close tự động nhờ `try-with-resources`; rollback/commit thường cần điều khiển nghiệp vụ riêng.
+This diagram is a logical model: **cleanup must run both after successful commit and after failure**. In Java, `try-with-resources` closes declared handles automatically, while rollback/commit generally require explicit business orchestration.
 
-| Thời điểm | Điều kiện cần bảo đảm |
+| Phase | Guarantees Required |
 | --- | --- |
-| **Trước xử lý** | Input/rule/reference version, runId, quota và quyền ghi scratch rõ |
-| **Đang xử lý** | File/tạm chỉ có một owner; theo dõi dung lượng, cancellation và nguồn lỗi |
-| **Trước công bố** | Kết quả đạt kiểm chứng; không chứa partial output bị người dùng hiểu nhầm là final |
-| **Sau công bố** | Chỉ xóa artifact tạm; không xóa file đã commit hoặc checkpoint cần phục hồi |
-| **Khi lỗi/hủy** | Đóng stream/connection, hủy task, rollback tác động chưa commit, ghi nhận lỗi cleanup |
-| **Sau crash process** | Có cơ chế quét orphan scratch/checkpoint với chính sách tuổi, owner và trạng thái job |
+| **Pre-processing** | Clear input/rule/reference versions, runId, quotas, and scratch permissions |
+| **In-flight** | Single owner per temp file; track space usage, cancellations, and errors |
+| **Pre-publish** | Outputs pass checks; no partial output exposed as final |
+| **Post-publish** | Delete scratch artifacts only; retain committed files and needed checkpoints |
+| **On error / cancel** | Close streams/connections, cancel tasks, roll back uncommitted work, report cleanup errors |
+| **Post-process crash** | Orphan scratch/checkpoint reaper governed by age, owner, and job status |
 
-### Hai nguyên tắc cần tách biệt
+### Two Concepts to Keep Separate
 
-**Cleanup** trả lại tài nguyên như file handle, kết nối, bộ nhớ tạm. **Rollback** đảo tác động nghiệp vụ chưa được commit, chẳng hạn transaction DB. Gọi `close()` không có nghĩa mọi thay đổi đã ghi trong DB sẽ tự được đảo hoặc mọi thao tác ở remote service sẽ bị thu hồi.
+**Cleanup** releases operational resources like file handles, connections, and temp buffers. **Rollback** reverses uncommitted business side effects, such as DB transactions. Calling `close()` does not automatically undo committed DB writes or recall remote messages.
 
-Tương tự, **xóa file tạm** không phải **rollback output**: nếu pipeline đã gửi một số message ra queue hoặc ghi một số dòng vào hệ thống khác, xóa scratch local không rút các message ấy về. Cần giao thức commit, idempotency key, upsert/retraction hoặc compensation theo khả năng của sink.
+Likewise, **deleting temp files** is not **rolling back output**: if a pipeline pushed messages to a queue or rows to an external system, deleting local scratch does not retract them. Use commit protocols, idempotency keys, upserts/retractions, or compensating actions per sink capability.
 
-## 4. `try-with-resources` và `AutoCloseable` trong Java
+## 4. `try-with-resources` and `AutoCloseable` in Java
 
-Cách tiêu chuẩn để quản lý resource scope là `try-with-resources`:
+The standard construct for scoping resources is `try-with-resources`:
 
 ```java
 import java.io.BufferedReader;
@@ -108,9 +108,9 @@ static long countNonBlankLines(Path input) throws IOException {
 }
 ```
 
-`reader` được đóng khi khối `try` kết thúc bình thường **hoặc ném exception**. Việc đóng được gọi trước khi caller tiếp tục xử lý lỗi hoặc kết quả.
+`reader` closes when the `try` block finishes normally **or throws an exception**, before control returns to the caller.
 
-Trong Java, `AutoCloseable.close()` được gọi theo **thứ tự ngược lại với thứ tự khai báo resource**. Ví dụ:
+In Java, `AutoCloseable.close()` runs in **reverse declaration order**:
 
 ```java
 try (
@@ -118,20 +118,20 @@ try (
     BufferedReader reader = new BufferedReader(
         new InputStreamReader(input, StandardCharsets.UTF_8))
 ) {
-    // Đọc dữ liệu.
+    // Read data.
 }
-// reader.close() chạy trước input.close().
+// reader.close() runs before input.close().
 ```
 
-Trong ví dụ này, `reader.close()` vốn thường đóng cả stream bên dưới; vì vậy khi chỉ sở hữu reader bọc stream, thường chỉ cần đóng reader. Nếu khai báo cả hai, thao tác đóng của stream bên dưới có thể được gọi lại. Thiết kế resource ownership và API quyết định cách viết phù hợp.
+Here, `reader.close()` typically closes its wrapped stream as well; when wrapping a stream you own, closing the outer reader alone is often sufficient. Declaring both can invoke close on the underlying stream twice. Design ownership and APIs cleanly to fit your case.
 
-### Lỗi trong `close()` không được che lỗi xử lý
+### `close()` Exceptions Must Never Mask Processing Errors
 
-Giả sử body ném lỗi `ParseException` và quá trình đóng writer cũng ném `IOException`. Với `try-with-resources`, lỗi chính trong body được giữ làm exception chính; lỗi đóng được đính kèm trong `getSuppressed()`:
+Suppose the `try` body throws `ParseException` and closing the writer also throws `IOException`. With `try-with-resources`, the body exception remains the primary exception, while close failures attach via `getSuppressed()`:
 
 ```java
 try (Resource resource = acquire()) {
-    parseAndProcess(); // Có thể ném lỗi nghiệp vụ.
+    parseAndProcess(); // May throw business exception.
 } catch (Exception primary) {
     System.err.println("Primary: " + primary);
     for (Throwable secondary : primary.getSuppressed()) {
@@ -141,62 +141,62 @@ try (Resource resource = acquire()) {
 }
 ```
 
-Các hàm `Resource`, `acquire` và `parseAndProcess` ở đây đại diện API của ứng dụng, không phải class dựng sẵn. Đây là mẫu giải thích cơ chế exception, không phải chương trình độc lập.
+`Resource`, `acquire`, and `parseAndProcess` represent application APIs, not built-in JDK types. This snippet illustrates exception mechanics, not a standalone program.
 
-**Không nên làm điều này:**
+**Avoid this pattern:**
 
 ```java
 try {
     process();
 } finally {
-    closeResource(); // Nếu ném exception, có thể che lỗi process().
+    closeResource(); // If this throws, it can mask process() failure.
 }
 ```
 
-Trong một `finally` thủ công, exception từ `closeResource()` có thể thay thế exception đang được ném từ `process()`. Nếu phải tự quản lý nhiều bước cleanup, giữ lỗi chính và thêm lỗi cleanup bằng `addSuppressed` khi hợp lý, hoặc dùng `try-with-resources`.
+In a manual `finally`, an exception from `closeResource()` replaces any exception flying out of `process()`. When managing manual cleanup steps, preserve the primary exception and attach cleanup errors via `addSuppressed`, or use `try-with-resources`.
 
-### Tài nguyên không có `AutoCloseable`
+### Resources Without `AutoCloseable`
 
-Không phải mọi loại tài nguyên của Java 17 đều có thể đặt trực tiếp trong `try-with-resources`. Ví dụ, `ExecutorService` trên **Java 17** được quản lý qua `shutdown()/shutdownNow()` và `awaitTermination()` theo lifecycle do ứng dụng thiết kế. Đừng viết code Java 17 giả định có thể dùng `try (ExecutorService pool = ...)`; API lifecycle có thay đổi ở các JDK mới hơn.
+Not every Java 17 resource works directly in `try-with-resources`. For example, `ExecutorService` in **Java 17** requires explicit lifecycle management via `shutdown()/shutdownNow()` and `awaitTermination()`. Never write Java 17 code assuming `try (ExecutorService pool = ...)` compiles; that capability arrived in newer JDK releases.
 
-## 5. Dữ liệu tạm phải có một phạm vi sở hữu rõ ràng
+## 5. Temporary Data Needs Clear Ownership Scope
 
-Trong pipeline lớn, dữ liệu tạm xuất hiện khi sort không đủ RAM, join cần hash partition, ghi trung gian để backfill hoặc tạo báo cáo trước khi publish.
+In large pipelines, temp data arises when sorting exceeds RAM, joins hash-partition, backfills stage intermediate results, or reports write before publishing.
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-Path file = Path.of("tmp/result.csv"); // Tên chung cho mọi job.
+Path file = Path.of("tmp/result.csv"); // Shared hardcoded name across jobs.
 Files.writeString(file, "partial result");
-// Không cleanup; run khác có thể ghi đè hoặc đọc nhầm.
+// No cleanup; another run can overwrite or misread it.
 ```
 
-Nếu hai batch cùng chạy, chúng có thể đụng tên. Nếu run A bị lỗi, run B có thể đọc nhầm file cũ. Nếu cleanup dùng `deleteRecursively("tmp")`, run A thậm chí xóa scratch của B hoặc dữ liệu do người khác quản lý.
+If two batches run concurrently, they collide on the same filename. If run A fails, run B can read stale partial data. If cleanup runs `deleteRecursively("tmp")`, run A can wipe run B's scratch or someone else's data.
 
-Hợp đồng tốt hơn:
+A stronger contract:
 
-1. Mỗi run có một **thư mục riêng được tạo mới**, không reuse tên cố định.
-2. Chỉ ghi các artifact tạm được run sở hữu vào thư mục ấy.
-3. Phân biệt **scratch** (xóa được) với **checkpoint/output đã commit** (phải giữ theo chính sách khác).
-4. Không nhận một đường dẫn tùy ý từ input bên ngoài để xóa đệ quy.
-5. Dùng tên file an toàn do hệ thống sinh, không đưa `customerId` hoặc ký tự path từ nguồn trực tiếp vào tên.
-6. Đặt quota cho disk/number of files và giữ metric về scratch bytes, age, cleanup failures.
-7. Dùng `try-with-resources` để dọn sau khi thành công hoặc lỗi có thể xử lý trong process.
-8. Dùng cơ chế quét orphan riêng cho trường hợp **process chết đột ngột**, vì `finally` không được bảo đảm chạy khi JVM bị kill/crash hoặc máy mất điện.
+1. Every run gets a **fresh, dedicated directory**—never reuse fixed names.
+2. Write only scratch owned by that run inside its directory.
+3. Separate **scratch** (deletable) from **checkpoints/committed outputs** (governed by separate retention).
+4. Never accept an arbitrary external path string for recursive deletion.
+5. Generate safe system-assigned filenames; never embed raw `customerId` or untrusted payload path characters into filenames.
+6. Enforce disk/file-count quotas and track scratch bytes, age, and cleanup failures.
+7. Use `try-with-resources` to clean up on normal return and handled exceptions.
+8. Run a separate orphan reaper for **abrupt process deaths**, since `finally` does not run on `kill -9`, JVM crashes, or power loss.
 
-## 6. Java 17: vùng scratch riêng, đóng file và dọn khi lỗi
+## 6. Java 17: Isolated Scratch, Closed Files, and Failure Cleanup
 
-Ví dụ hoàn chỉnh sau mô phỏng một batch có thể phải ghi dữ liệu trung gian ra đĩa trước khi tổng hợp. Nó có các đặc điểm:
+The complete example below simulates a batch staging intermediate normalized data to disk before summing. Key properties:
 
-- Tạo scratch bằng `Files.createTempDirectory(...)`, mỗi run có đường dẫn mới.
-- File trung gian tạo bằng `Files.createTempFile(root, ...)` trong đúng vùng mà run sở hữu.
-- Writer/reader được đóng bằng `try-with-resources`.
-- `Scratch.close()` xóa mọi file và thư mục **bên trong vùng scratch do chính run tạo**.
-- Việc duyệt dọn dùng `Files.walkFileTree` **không bật tùy chọn đi theo symbolic link**, nên không cố đi qua link tới một cây thư mục ngoài; ví dụ cũng không cho untrusted writer tạo/sửa file trong scratch.
-- Kết quả chỉ gồm `Map` snapshot bất biến, không trả đường dẫn scratch cho consumer.
-- Có kiểm tra ba tình huống: thành công, chạy lại với input khác và exception cố ý khi dữ liệu tạm còn tồn tại.
+- Allocates scratch via `Files.createTempDirectory(...)`, unique per run.
+- Creates spill files via `Files.createTempFile(root, ...)` strictly inside the run's root.
+- Closes writers and readers with `try-with-resources`.
+- `Scratch.close()` deletes every file and subdirectory **inside that run's scratch root**.
+- Traversal uses `Files.walkFileTree` **without following symbolic links**, avoiding traversing out into external trees; untrusted writers are also excluded from the scratch space.
+- Returns only an immutable `Map` snapshot, never exposing scratch paths to callers.
+- Exercises three scenarios: success, sequential re-run isolation, and intentional exception thrown while temp data exists.
 
-Ví dụ dùng số tiền minh họa, không có dedup/revision, xử lý nhiều currency hay checkpoint. Lưu thành `ScratchCleanupDemo.java` và chạy bằng Java 17+:
+The example uses sample monetary data and omits deduplication/revisions, multi-currency, and checkpoints. Save as `ScratchCleanupDemo.java` and run with Java 17+:
 
 ```java
 import java.io.BufferedReader;
@@ -223,8 +223,8 @@ public class ScratchCleanupDemo {
         private boolean closed;
 
         Scratch() throws IOException {
-            // Hệ thống cấp một thư mục RIÊNG, không dùng
-            // đường dẫn do người dùng nhập làm đích xóa.
+            // System assigns an ISOLATED directory; never delete
+            // user-supplied paths.
             root = Files.createTempDirectory("dp-run-");
         }
 
@@ -243,7 +243,7 @@ public class ScratchCleanupDemo {
         public void close() throws IOException {
             if (closed) return;
 
-            // Không bật FOLLOW_LINKS: không đi theo symlink.
+            // FOLLOW_LINKS omitted: never traverse symlinks.
             Files.walkFileTree(
                 root, new SimpleFileVisitor<Path>() {
                     @Override
@@ -265,7 +265,7 @@ public class ScratchCleanupDemo {
                 }
             );
 
-            // Chỉ coi đã đóng khi cleanup thành công.
+            // Mark closed only after cleanup succeeds.
             closed = true;
         }
     }
@@ -293,11 +293,11 @@ public class ScratchCleanupDemo {
     ) throws IOException {
         Objects.requireNonNull(source, "source");
 
-        // Hai run gọi đồng thời vẫn sở hữu hai vùng scratch.
+        // Concurrent calls still own distinct scratch roots.
         try (Scratch scratch = new Scratch()) {
             Path spill = scratch.newSpillFile();
 
-            // Stage 1: parse và ghi dòng trung gian đã chuẩn hóa.
+            // Stage 1: parse and write normalized intermediate rows.
             try (BufferedWriter writer = Files.newBufferedWriter(
                     spill, StandardCharsets.UTF_8)) {
                 for (RawSale raw : source) {
@@ -311,7 +311,7 @@ public class ScratchCleanupDemo {
                 }
             }
 
-            // Stage 2: đọc lại, tính tổng theo region.
+            // Stage 2: re-read and sum by region.
             Map<String, BigDecimal> totals = new HashMap<>();
             try (BufferedReader reader = Files.newBufferedReader(
                     spill, StandardCharsets.UTF_8)) {
@@ -328,7 +328,7 @@ public class ScratchCleanupDemo {
                 }
             }
 
-            // Bản snapshot không tham chiếu file đã dọn.
+            // Snapshot holds no references to deleted files.
             return Map.copyOf(totals);
         }
     }
@@ -359,7 +359,7 @@ public class ScratchCleanupDemo {
                 new BigDecimal("7.00")) == 0,
             "Run B inherited run A data");
 
-        // Kiểm tra vùng scratch biến mất sau khi close.
+        // Verify scratch vanishes after close.
         Path normalRoot;
         try (Scratch scratch = new Scratch()) {
             normalRoot = scratch.root();
@@ -371,7 +371,7 @@ public class ScratchCleanupDemo {
         check(!Files.exists(normalRoot),
             "Scratch was not removed after success");
 
-        // Kiểm tra cleanup khi throw trong try body.
+        // Verify cleanup when an exception is thrown in try body.
         Path failedRoot = null;
         try {
             try (Scratch scratch = new Scratch()) {
@@ -383,17 +383,17 @@ public class ScratchCleanupDemo {
                     "Injected processing failure");
             }
         } catch (IllegalStateException expected) {
-            // Lỗi chính vẫn được truyền ra và bắt tại đây.
+            // Primary error still propagates and is caught here.
         }
         check(failedRoot != null && !Files.exists(failedRoot),
             "Scratch was not removed after failure");
 
-        // Parse lỗi cũng không bỏ qua cleanup của runBatch.
+        // Parse failures also trigger full runBatch cleanup.
         try {
             runBatch(List.of(new RawSale("HN", "invalid")));
             throw new AssertionError("Expected validation failure");
         } catch (IllegalArgumentException expected) {
-            // Trong ứng dụng thật: log lỗi có lý do và metric.
+            // In production: log error with reason code and increment metric.
         }
 
         System.out.println("Batch A HCM: " + a.get("HCM"));
@@ -403,7 +403,7 @@ public class ScratchCleanupDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Batch A HCM: 125.00
@@ -411,25 +411,25 @@ Batch B HCM: 7.00
 Scratch cleanup: PASS
 ```
 
-### Những điều đã được bảo đảm trong phạm vi ví dụ
+### What Is Guaranteed Within This Example
 
-1. `runBatch` dùng `Scratch` mới cho từng lời gọi; không có file `result.csv` dùng chung giữa các run.
-2. Writer và reader được đóng trước khi `Scratch.close()` cố xóa file. Điều này đặc biệt quan trọng trên hệ điều hành có chính sách khóa file khi một handle còn mở.
-3. Nếu parse lỗi trong lúc ghi, `BufferedWriter` vẫn được đóng, sau đó `Scratch` vẫn được dọn trong chuỗi `try-with-resources`.
-4. Nếu một bước phát sinh exception, cleanup vẫn được **thử thực hiện**. Khi cleanup cũng thất bại, lỗi cleanup được giữ trong thông tin exception suppressed; không nên tuyên bố cleanup luôn thành công.
-5. `Files.walkFileTree` ở đây không follow symbolic link. Nhưng ví dụ chỉ phù hợp cho **thư mục riêng do ứng dụng sở hữu, không bị bên không tin cậy thay đổi đồng thời**. Không áp dụng nguyên mẫu này cho đường dẫn do người dùng nhập, shared workspace, hay thư mục chứa checkpoint/output.
-6. `Map.copyOf` bảo vệ kết quả khỏi thay đổi map sau khi run kết thúc. Giá trị `BigDecimal` bất biến; kết quả không phụ thuộc sự tồn tại của scratch.
-7. Kiểm tra lỗi parse minh họa một **fail-fast policy**. Pipeline thực có thể quarantine bản ghi không hợp lệ, nhưng dù chính sách nào thì file handle và scratch vẫn phải theo lifecycle rõ ràng.
+1. `runBatch` allocates a fresh `Scratch` per call; runs never collide on a shared `result.csv`.
+2. Writers and readers close before `Scratch.close()` deletes files—critical on OSes that lock open handles.
+3. If parsing fails mid-write, `BufferedWriter` still closes and `Scratch` still cleans up via `try-with-resources`.
+4. When a step throws, cleanup is **attempted**. If cleanup also fails, the cleanup error attaches as a suppressed exception; never claim cleanup is guaranteed infallible.
+5. `Files.walkFileTree` does not follow symlinks. However, this pattern fits **private directories owned exclusively by the application without concurrent untrusted writers**. Never apply this template blindly to user-supplied paths, shared workspaces, or checkpoint/output directories.
+6. `Map.copyOf` protects outputs from mutation after the run ends. `BigDecimal` is immutable and results do not depend on scratch remaining alive.
+7. Parse validation demonstrates a **fail-fast policy**. Production pipelines may quarantine invalid rows instead, yet file handles and scratch still require explicit lifecycles either way.
 
-### Giới hạn quan trọng
+### Important Limitations
 
-`try-with-resources` và `finally` **không bảo đảm** chạy nếu process bị kill ngay lập tức, JVM crash, OS crash hoặc máy mất điện. Khi đó, file tạm có thể còn trên đĩa; cần cơ chế dọn orphan ở lần khởi động sau hoặc một dịch vụ quản lý tài nguyên riêng.
+`try-with-resources` and `finally` **are not guaranteed** to run if the process is killed abruptly, the JVM/OS crashes, or power fails. Temp files can remain on disk, requiring startup orphan cleanup or an external resource manager.
 
-Ngoài ra, nếu một process khác hoặc code không tin cậy có thể truy cập/thay đổi nội dung vùng scratch, câu chuyện an toàn xóa file trở nên phức tạp hơn: symbolic link, path traversal, mount point và race trên filesystem phải được phân tích theo môi trường. **Không dùng thao tác xóa đệ quy với một đường dẫn lấy từ cấu hình chưa xác minh hoặc payload sự kiện**.
+Furthermore, if another process or untrusted actor can modify the scratch tree, safe deletion becomes far subtler: symlinks, path traversal, mount points, and filesystem races must be analyzed for the host OS. **Never recursively delete paths derived from unverified config or event payloads.**
 
-## 7. Xử lý tài nguyên theo đúng thứ tự đóng
+## 7. Closing Resources in Dependency Order
 
-Tài nguyên thường phụ thuộc nhau:
+Resources frequently depend on one another:
 
 ```text
 source stream
@@ -442,37 +442,37 @@ temporary spill writer
    ↓
 aggregation state / result
    ↓
-sink writer hoặc transaction
+sink writer or transaction
 ```
 
-Một số nguyên tắc:
+Key rules:
 
-- Đóng **wrapper** trước resource bên dưới nếu wrapper sở hữu resource bên dưới.
-- Đóng **writer** để flush/hoàn tất dữ liệu trước khi đọc lại spill; không cho rằng `writer.write` đã đưa mọi byte ra đĩa.
-- Chỉ xóa scratch sau khi mọi reader/writer/file channel sử dụng nó đã dừng và đóng.
-- Không đóng một **connection pool chia sẻ** chỉ vì một request kết thúc; đóng connection/session mượn theo hợp đồng của pool.
-- Không gọi cleanup trước khi task background đã chấm dứt và vẫn còn dùng tài nguyên.
-- Nếu được bàn giao file từ scratch sang output chính thức, loại file ấy khỏi phạm vi sẽ bị xóa và ghi nhận commit/publish.
+- Close **wrappers** before underlying resources when the wrapper owns the underlying stream.
+- Close **writers** to flush/finalize before reading spill files back; never assume `writer.write` flushed bytes to disk.
+- Delete scratch only after all readers, writers, and file channels referencing it have stopped and closed.
+- Never close a **shared connection pool** just because one request ends; return borrowed connections/sessions per pool contract.
+- Never run cleanup while background tasks may still be using the resources.
+- If a scratch file is promoted/handed off to official output, exclude it from scratch deletion and record the commit/publish.
 
-### Flush, close và durability không đồng nghĩa
+### Flush, Close, and Durability Are Not the Same
 
-`BufferedWriter.close()` flush buffer theo API, nhưng **không cam kết dữ liệu đã được đồng bộ bền vững tới thiết bị lưu trữ** theo mọi giả định crash. Khi yêu cầu durability cao, cần phối hợp `FileChannel.force(...)` hoặc giao thức ghi bền của storage và commit phù hợp; ngay cả vậy vẫn cần hiểu semantics của filesystem/thiết bị.
+`BufferedWriter.close()` flushes Java-side buffers per API, yet **does not guarantee durable physical persistence to storage hardware** across power loss. For strict durability, coordinate `FileChannel.force(...)` or storage commit protocols, understanding filesystem/device semantics.
 
-Một file đã close thành công có thể vẫn là **file trung gian chưa kiểm chứng**. Đừng công bố dựa duy nhất vào việc close thành công; phải validate và commit rõ ràng.
+A cleanly closed file may still be **unverified intermediate data**. Never publish solely because `close()` succeeded; explicitly validate and commit.
 
-## 8. Công bố kết quả: staging, kiểm chứng và commit
+## 8. Publishing Outputs: Staging, Verification, and Commit
 
-Một lỗi phổ biến là ghi thẳng vào `report.csv` mà consumer đang đọc. Khi job bị hủy giữa chừng, consumer thấy một file không đầy đủ.
+A common mistake is writing directly to `report.csv` while consumers read it. If the job aborts halfway, consumers read an incomplete file.
 
-Một hợp đồng an toàn hơn cho **file đầu ra đơn lẻ**:
+A safer contract for a **single output file**:
 
-1. Tạo file staging trong vùng **thích hợp với đích xuất bản** và chỉ owner được truy cập.
-2. Ghi đầy đủ dữ liệu, đóng writer và kiểm chứng số dòng/checksum/schema.
-3. Khi điều kiện storage cho phép, chuyển staging thành tên chính thức bằng thao tác publish thích hợp.
-4. Chỉ sau commit thành công mới xem tên chính thức là output của run.
-5. Nếu publish thất bại, giữ/truy vết lỗi và xóa hoặc giữ staging theo chính sách retry.
+1. Create a staging file in a location **compatible with the publish destination**, readable only by the owner.
+2. Write all data, close the writer, and verify row counts, checksums, and schema.
+3. Where storage supports it, promote staging to the final name using an appropriate publish operation.
+4. Only after commit succeeds is the final name considered the run's official output.
+5. If publishing fails, log/preserve error context and either delete or retain staging per retry policy.
 
-Ví dụ minh họa ý tưởng **atomic move** trên filesystem có hỗ trợ:
+Illustrative **atomic move** where supported by the filesystem:
 
 ```java
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -487,8 +487,8 @@ static void publish(Path staging, Path target) throws IOException {
             StandardCopyOption.ATOMIC_MOVE
         );
     } catch (AtomicMoveNotSupportedException unsupported) {
-        // Không tự khẳng định fallback MOVE thông thường
-        // có tính nguyên tử; chuyển sang policy rõ ràng.
+        // Never silently assume plain MOVE fallback is atomic;
+        // enforce an explicit policy instead.
         throw new IOException(
             "Atomic publish unavailable for this storage",
             unsupported
@@ -497,17 +497,17 @@ static void publish(Path staging, Path target) throws IOException {
 }
 ```
 
-Đoạn này giả định `staging` và `target` nằm ở vị trí phù hợp và policy **không tự ghi đè một kết quả hiện có**. Hợp đồng ghi đè, quyền truy cập, đồng bộ dữ liệu trên đĩa và xử lý cạnh tranh giữa nhiều publisher phải được thiết kế riêng.
+This assumes `staging` and `target` sit on a compatible location and policy **forbids silently overwriting an existing output**. Overwrite rules, permissions, disk sync, and concurrent-publisher fencing must be designed explicitly.
 
-**Không thể suy ra mọi object store, DB hay hệ thống phân tán đều hỗ trợ `Files.move(... ATOMIC_MOVE)`.** Trên object store, một pattern thường dùng là ghi object có khóa bất biến rồi **publish manifest/pointer** theo cơ chế nhất quán do storage cung cấp. Với nhiều file đầu ra, di chuyển từng file một không tạo transaction nguyên tử trên **toàn tập**; cần manifest hoặc giao thức commit tương ứng.
+**Do not assume every object store, DB, or distributed filesystem supports `Files.move(... ATOMIC_MOVE)`.** On object stores, write immutable versioned objects and then **publish a manifest/pointer** atomically per storage semantics. For multi-file outputs, moving files one by one is not an atomic transaction across **the entire set**; use a manifest or two-phase commit protocol.
 
-### Xóa staging hay giữ để điều tra?
+### Delete Staging or Keep for Investigation?
 
-Nếu job fail do thiếu disk hoặc dữ liệu sai, staging có thể hữu ích để điều tra. Tuy nhiên việc giữ mọi staging vô hạn cũng gây tràn dung lượng và rò rỉ dữ liệu. Có thể định nghĩa trạng thái `FAILED_RETAINED_FOR_DEBUG` với retention ngắn, giới hạn truy cập và metadata runId/expiry; không nhầm với `COMMITTED`.
+When a job fails due to disk exhaustion or bad data, staging can aid debugging. Yet retaining all failed staging files forever fills disks and leaks data. Define a `FAILED_RETAINED_FOR_DEBUG` state with short retention, restricted access, and `runId`/expiry metadata—never confuse it with `COMMITTED`.
 
-## 9. Transaction và kết nối dữ liệu
+## 9. Transactions and Database Connections
 
-Một job ghi kết quả vào DB thường cần tách **đóng kết nối** với **commit/rollback**:
+A job writing to a database must separate **closing connections** from **commit/rollback**:
 
 ```java
 import java.sql.Connection;
@@ -544,38 +544,38 @@ static void writeTotal(
 }
 ```
 
-Đoạn này **mượn** `Connection` do caller cung cấp nên không đóng connection trong hàm; caller chịu trách nhiệm trả nó cho pool hoặc đóng theo lifecycle. Nó minh họa transaction đơn giản, không phải toàn bộ giao thức ghi báo cáo: code thực tế cần xử lý lỗi runtime, điều kiện cạnh tranh, số dòng được update, retry idempotent và trạng thái transaction không chắc chắn khi mất kết nối lúc commit.
+Here `Connection` is **borrowed** from the caller, so the method does not close it; the caller returns it to the pool or closes it per lifecycle. This demonstrates simple transactions, not a full reporting protocol: production code must also handle runtime errors, concurrency races, affected row counts, idempotent retries, and ambiguous commit status if the network drops during `commit()`.
 
-Khi `commit()` gặp lỗi mạng, không phải lúc nào client cũng biết chắc transaction đã commit hay chưa. **Retry mù** một lệnh cộng dồn có thể double count. Thiết kế key/output version và upsert theo `(runId, region)` hoặc transaction protocol phù hợp sẽ giúp xác định lại trạng thái thay vì ghi cộng thêm lần nữa.
+When `commit()` fails over the network, clients cannot always tell whether the database committed or rolled back. **Blindly retrying** an incremental addition can double-count. Keyed output versions and upserts by `(runId, region)` or transactional idempotency protocols let you reconcile cleanly instead of adding twice.
 
-### Đừng nuốt lỗi rollback/cleanup
+### Never Swallow Rollback or Cleanup Errors
 
-Không nên:
+Avoid:
 
 ```java
 try {
     connection.rollback();
 } catch (SQLException ignored) {
-    // Sai: bỏ qua hoàn toàn lỗi rollback có thể rất nghiêm trọng.
+    // Wrong: completely hiding rollback failures can be catastrophic.
 }
 ```
 
-Hãy ghi nhận với nguồn gốc transaction/runId và giữ lỗi cleanup/rollback như lỗi bổ sung để có thể điều tra. Đừng công bố `SUCCESS` nếu commit chưa được xác minh.
+Log with transaction/`runId` context and preserve secondary rollback/cleanup failures so operators can investigate. Never report `SUCCESS` unless commit verification passed.
 
-## 10. Hủy xử lý: cancellation cần mang tính hợp tác
+## 10. Cancelling Execution: Cancellation Must Be Cooperative
 
-Người dùng có thể dừng job khi thấy kết quả sai, hoặc hệ thống có thể hủy vì timeout, thiếu RAM, thiếu disk hay đổi phiên bản triển khai. “Hủy” nên dẫn đến:
+Users may cancel a run spotting bad inputs, or the system may abort due to timeouts, memory/disk exhaustion, or rolling deploys. Cancellation should:
 
-1. Không nhận thêm công việc mới cho run đang hủy.
-2. Yêu cầu các task đang chạy dừng ở những **điểm kiểm tra an toàn**.
-3. Dừng các producer/consumer liên quan, giải quyết transaction đang mở.
-4. Đóng resource mà run sở hữu.
-5. Dọn scratch hoặc giữ theo policy điều tra; không xóa checkpoint/output đã commit.
-6. Ghi nhận trạng thái `CANCELLED` chỉ sau khi hoàn tất những hành động có thể xác định được, cùng metric lỗi cleanup nếu có.
+1. Stop admitting new work for the cancelled run.
+2. Signal running tasks to stop at **safe checkpoints**.
+3. Halt related producers/consumers and resolve open transactions.
+4. Close resources owned by the run.
+5. Delete scratch or retain per debug policy; preserve committed checkpoints/outputs.
+6. Record `CANCELLED` status only after deterministic cleanup completes, emitting metrics on any cleanup failures.
 
-### Interruption trong Java
+### Interruption in Java
 
-`Thread.interrupt()` là một tín hiệu hợp tác, **không phải lệnh giết thread an toàn**. Task phải tôn trọng tín hiệu đó và truyền nó qua các lời gọi blocking có hỗ trợ interruption:
+`Thread.interrupt()` is a cooperative signal, **not a safe thread-kill command**. Tasks must honor interrupts and propagate them across blocking operations:
 
 ```java
 static long countUntilCancelled(
@@ -586,7 +586,7 @@ static long countUntilCancelled(
         if (Thread.currentThread().isInterrupted()) {
             throw new InterruptedException("Run cancelled");
         }
-        // Xử lý một bản ghi bằng một thao tác giới hạn.
+        // Process one record via a bounded operation.
         if (!record.isBlank()) {
             count++;
         }
@@ -595,7 +595,7 @@ static long countUntilCancelled(
 }
 ```
 
-Với các API ném `InterruptedException`, khi cấp xử lý không thể hoàn tất yêu cầu và muốn truyền trạng thái hủy lên cao, có thể khôi phục interrupt flag trong nhánh catch:
+For APIs throwing `InterruptedException`, when a layer cannot complete and must propagate cancellation upward, restore the interrupt flag in `catch`:
 
 ```java
 try {
@@ -606,11 +606,11 @@ try {
 }
 ```
 
-Hai đoạn dùng `List`, `queue`, `item` theo ngữ cảnh và minh họa pattern, không phải class có thể biên dịch độc lập. Khi có cleanup I/O, chú ý một số API có thể phản ứng với thread interrupt; cần thiết kế thứ tự hủy/đóng phù hợp.
+Both snippets assume surrounding context (`List`, `queue`, `item`) and illustrate patterns rather than standalone classes. During I/O cleanup, beware that certain APIs behave differently under thread interruption; design cancel/close ordering carefully.
 
-### ExecutorService trong Java 17
+### ExecutorService in Java 17
 
-Đối với pool do **run sở hữu**, không được chỉ gọi `shutdown()` rồi trả kết quả ngay khi task vẫn đang ghi scratch. Một mẫu lifecycle:
+For pools **owned by a run**, never call `shutdown()` and immediately return while tasks are still writing to scratch. A lifecycle template:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -619,11 +619,11 @@ import java.util.concurrent.TimeUnit;
 static void stopOwnedPool(ExecutorService pool)
     throws InterruptedException {
 
-    pool.shutdown(); // Ngừng nhận công việc mới.
+    pool.shutdown(); // Stop accepting new tasks.
 
     try {
         if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
-            pool.shutdownNow(); // Yêu cầu interrupt task còn chạy.
+            pool.shutdownNow(); // Interrupt running tasks.
             if (!pool.awaitTermination(10, TimeUnit.SECONDS)) {
                 throw new IllegalStateException(
                     "Worker pool did not terminate");
@@ -637,13 +637,13 @@ static void stopOwnedPool(ExecutorService pool)
 }
 ```
 
-Các mốc 10 giây chỉ là **giá trị minh họa**, phải chọn theo SLA, loại I/O và chính sách hủy của ứng dụng. `shutdownNow()` yêu cầu dừng nhưng **không bảo đảm** mọi task dừng tức thì; task không hợp tác có thể vẫn còn sử dụng scratch. Khi đó đừng xóa thư mục mà task vẫn có thể ghi, và đừng tuyên bố toàn job đã được giải phóng nếu resource chưa thực sự dừng.
+The 10-second timeouts are **illustrative**; tune them to SLAs, I/O types, and cancellation policies. `shutdownNow()` requests interruption yet **does not guarantee** instant termination; uncooperative tasks can keep touching scratch. Do not delete directories still used by live tasks, and never declare resources freed until tasks actually stop.
 
-**Pool dùng chung toàn service** có owner khác với pool tạo riêng cho run; không gọi `shutdown` trên pool dùng chung chỉ vì một request kết thúc. Run cần hủy các `Future`/task của mình và phối hợp lifecycle với owner của pool.
+**Service-wide shared pools** have a different owner than single runs; never call `shutdown` on a shared pool when one request completes. Cancel only your run's `Future` tasks and coordinate lifecycle with the pool owner.
 
-## 11. Resource cleanup trong Java Stream API
+## 11. Resource Cleanup in the Java Stream API
 
-Các pipeline Stream thường nhìn ngắn gọn:
+Stream pipelines look concise:
 
 ```java
 List<Sale> valid = sales.stream()
@@ -652,7 +652,7 @@ List<Sale> valid = sales.stream()
     .toList();
 ```
 
-Nếu nguồn là `List` có sẵn, `sales.stream()` thường không sở hữu file handle. Nhưng một số stream **gắn với tài nguyên I/O**, như `Files.lines(path)`. Stream có `close()` và phải được đóng khi API yêu cầu:
+When backed by an in-memory `List`, `sales.stream()` typically holds no OS file handles. However, streams **backed by I/O resources**, such as `Files.lines(path)`, implement `close()` and must be closed:
 
 ```java
 import java.nio.file.Files;
@@ -668,11 +668,11 @@ static long countErrors(Path path) throws IOException {
 }
 ```
 
-Terminal operation như `count()` không phải hợp đồng thay thế `close()` của stream mở từ file. Dùng `try-with-resources` ở **scope sở hữu stream nguồn**.
+Terminal operations like `count()` do not automatically close file-backed streams. Wrap the stream in `try-with-resources` inside **the owning scope**.
 
-### Lazy pipeline và vòng đời nguồn
+### Lazy Pipelines and Source Lifetimes
 
-Một lỗi thường gặp:
+A common bug:
 
 ```java
 Stream<String> getLines(Path path) throws IOException {
@@ -680,163 +680,163 @@ Stream<String> getLines(Path path) throws IOException {
         return lines.filter(line -> !line.isBlank());
     }
 }
-// Sai: stream đã bị đóng trước khi caller dùng terminal operation.
+// Wrong: stream closes before caller runs a terminal operation.
 ```
 
-Nếu muốn trả stream lazy ra caller, hợp đồng phải **chuyển ownership** và yêu cầu caller đóng; giải pháp đơn giản hơn là thực hiện terminal operation ngay trong scope hoặc trả collection/snapshot đã materialize khi phù hợp.
+Returning a lazy stream to a caller requires **transferring ownership** and obligating the caller to close it; a cleaner alternative is running the terminal operation inside the scope or returning a materialized collection/snapshot when appropriate.
 
-### Collector không thay thế resource lifecycle
+### Collectors Do Not Replace Resource Lifecycles
 
-`Collectors.groupingBy`, `toMap` và `reducing` giúp quản lý accumulator in-memory, nhưng không tự đóng `Connection` hay file handle mà lambda/collector đã mở bên ngoài. Không nhét DB write vào `peek` hoặc `map` rồi dựa vào việc Stream “tự biết rollback” khi downstream thất bại.
+`Collectors.groupingBy`, `toMap`, and `reducing` manage in-memory accumulators, yet never close `Connection` instances or file handles opened inside lambdas. Never hide DB writes inside `peek` or `map` expecting Stream to "roll back automatically" if downstream throws.
 
-Trong parallel stream, side effect vào resource chung còn tạo race và làm việc dừng giữa chừng khó kiểm soát. Nên tách bước tính toán thuần/cục bộ khỏi bước sink có giao thức commit rõ ràng.
+In parallel streams, side effects on shared resources also introduce races and messy mid-run aborts. Separate pure/local computation from sinks governed by explicit commit protocols.
 
-## 12. Batch lớn: spill, phân hoạch và giới hạn tài nguyên
+## 12. Large Batches: Spill, Partitioning, and Resource Limits
 
-Trong batch hữu hạn, một pipeline có thể có thời gian `O(N)` nhưng vẫn cần `O(N)` bộ nhớ nếu giữ mọi dòng trong `List`, hoặc `O(K)` accumulator theo số khóa. Khi RAM không đủ, **external sort** hoặc hash partition có thể ghi dữ liệu tạm ra disk.
+In bounded batches, a pipeline may run in `O(N)` time yet still use `O(N)` memory if holding rows in a `List`, or `O(K)` accumulators by key. When RAM falls short, **external sort** or hash partitioning writes temp data to disk.
 
-| Thao tác | Tài nguyên cần dự toán | Yêu cầu cleanup |
+| Operation | Resources to Budget | Cleanup Requirement |
 | --- | --- | --- |
-| Sắp N dòng lớn | RAM cho chunk, số spill file, dung lượng đĩa, I/O merge | Xóa chunk/merge file sau commit hoặc abort |
-| Hash partition cho join | File phân vùng, buffer, index M reference | Dọn partition trung gian; giữ reference version đúng |
-| Group theo K khóa | RAM/state theo K, có thể spill nếu K lớn | Dọn spill và accumulator không còn dùng |
-| Sort top-T | Heap T ứng viên + nguồn vào | Giải phóng heap theo scope; close nguồn |
-| Đọc file nén | Decompressor, input stream, buffer | Đóng wrapper và nguồn đúng thứ tự |
-| Xuất báo cáo | Staging, checksum, sink transaction | Commit hoặc rollback theo giao thức |
-| Backfill/replay | Input snapshot, checkpoint/reference/rule version | Không xóa checkpoint còn cần cho replay |
+| Sorting N large rows | Chunk RAM, spill file count, disk space, merge I/O | Delete chunk/merge files after commit or abort |
+| Hash partitioning for join | Partition files, buffers, M-row reference index | Clean intermediate partitions; keep right reference version |
+| Grouping by K keys | RAM/state by K, optional spill if K huge | Clean spill files and unused accumulators |
+| Top-T sort | T-candidate heap + source | Free heap by scope; close source |
+| Reading compressed files | Decompressor, input streams, buffers | Close wrappers and sources in proper order |
+| Report publishing | Staging, checksums, sink transactions | Commit or roll back per protocol |
+| Backfill / replay | Input snapshot, checkpoint/reference/rule versions | Never delete checkpoints needed for replay |
 
-### Quota và kiểm soát khi thiếu đĩa
+### Quotas and Disk Exhaustion Controls
 
-Nên có giới hạn như: tối đa bao nhiêu byte scratch/run, bao nhiêu file cùng mở, bao nhiêu run đồng thời, bao nhiêu kết nối DB, bao nhiêu item đang chờ trong queue. Khi vượt quota, hệ thống cần **fail hoặc backpressure có kiểm soát**, không cứ ghi tiếp tới khi ổ đĩa hệ thống đầy.
+Cap metrics such as max scratch/run bytes, max open files, max concurrent runs, max DB connections, and max queued items. When hitting quotas, **fail or backpressure cleanly** instead of filling the entire host disk.
 
-`Files.size` của từng file giúp quan sát kích thước sau khi ghi nhưng không thay thế quota filesystem hoặc kiểm soát ghi đồng thời. Khi nhiều run chia một mount, cần quota/giới hạn **toàn cục** và per-run; một run dọn đúng scratch của nó vẫn có thể gây ảnh hưởng các run khác nếu chiếm hết dung lượng trước khi dọn.
+`Files.size` observes file sizes after writes yet does not replace filesystem quotas or concurrent-write bounds. When multiple runs share one mount, enforce both **global** and per-run limits; a run that cleans up properly at the end can still starve peers by filling disk before finishing.
 
-### Đừng giữ toàn bộ đầu ra nếu chỉ cần tổng
+### Do Not Retain Full Outputs If Only Totals Are Needed
 
-Nếu mục tiêu là tổng tiền theo `region`, collector `groupingBy(key, reducing(...))` có thể tránh giữ list của từng giao dịch. Nếu cần sort toàn bộ dữ liệu thì spill file có thể cần thiết; lựa chọn thuật toán quyết định lượng dữ liệu tạm phải dọn.
+If the goal is total amount by `region`, `groupingBy(key, reducing(...))` avoids retaining per-transaction lists. If full sorting is truly needed, spill files may be unavoidable; algorithmic choice dictates how much temporary state requires cleanup.
 
-Nên đo `input_records`, `distinct_keys`, `temporary_bytes_written`, `peak_temp_bytes`, `open_file_handles`, `cleanup_duration`, `cleanup_failures` và `result_commit_status`.
+Monitor `input_records`, `distinct_keys`, `temporary_bytes_written`, `peak_temp_bytes`, `open_file_handles`, `cleanup_duration`, `cleanup_failures`, and `result_commit_status`.
 
-## 13. Streaming: dọn state khác với xóa file tạm
+## 13. Streaming: State Cleanup Differs from Temp File Deletion
 
-Streaming thường là luồng không giới hạn, nên “job xong thì dọn hết state” không phải mô hình đủ để thiết kế state. Có hai nhóm khác nhau:
+Because streaming is unbounded, "clean up all state when the job finishes" is insufficient. Separate two categories:
 
-- **State nghiệp vụ cần sống qua nhiều event:** dedup `eventId`, accumulator theo `(key, window)`, reference history, checkpoint.
-- **Dữ liệu trung gian có thể tái tạo:** buffer tạm, file spill cục bộ, batch đang flush, cache chưa cam kết.
+- **Business state spanning events:** dedup `eventId` sets, `(key, window)` accumulators, reference history, checkpoints.
+- **Recomputable intermediate data:** transient buffers, local spill files, flushing batches, uncommitted caches.
 
-Cần xử lý riêng thời hạn của từng nhóm.
+Manage retention differently for each category.
 
-### State theo event-time window
+### Event-Time Window State
 
-Ví dụ một cửa sổ 5 phút `[01:00, 01:05)` có thể cần giữ state sau 01:05 nếu allowed lateness cho phép sự kiện đến muộn. Nếu xóa state ngay khi đồng hồ xử lý đến 01:05, sự kiện có event time 01:04 đến lúc 01:07 sẽ bị mất hoặc được tính sai.
+A 5-minute window `[01:00, 01:05)` must keep state past 01:05 if allowed lateness permits late arrivals. Purging state immediately when wall-clock time hits 01:05 drops or miscalculates an event with event time 01:04 arriving at 01:07.
 
-Một workflow khái niệm:
+Conceptual workflow:
 
 ```text
 event -> validate/normalize/dedup
       -> keyBy(region, windowStart)
       -> update keyed state
       -> watermark/trigger -> emit snapshot
-      -> allowed lateness -> update/retraction nếu policy cho phép
-      -> cleanup khi không còn cần state theo hợp đồng
+      -> allowed lateness -> update/retract if policy allows
+      -> cleanup once state is no longer contractually needed
 ```
 
-TTL phải tương thích với event-time watermark, checkpoint, retry và retention. `TTL = 5 phút` không mặc nhiên đủ cho **cửa sổ 5 phút** nếu hệ thống cho phép late events nhiều giờ.
+TTL must align with event-time watermarks, checkpoints, retries, and retention. `TTL = 5 minutes` is not automatically sufficient for a **5-minute window** if late events arrive hours later.
 
-### Backpressure kéo dài vòng đời thực tế
+### Backpressure Extends Effective State Lifetimes
 
-Khi tốc độ sự kiện vào vượt tốc độ xử lý, backlog và state đang giữ có thể tăng. Dù mỗi cửa sổ có chính sách cleanup đúng, watermark tiến chậm và nhiều cửa sổ phải còn sống cùng lúc.
+When input rates exceed processing rates, backlogs and active state expand. Even with sound per-window cleanup, watermarks crawl forward and many windows stay open simultaneously.
 
-Cần giám sát số key-window đang mở, event-time lag, processing lag, bytes state, checkpoint time, queue depth và spilled bytes. Dọn state theo processing time tùy tiện có thể đánh đổi correctness để lấy RAM; điều đó chỉ chấp nhận được khi hợp đồng công bố rõ giới hạn late data.
+Monitor open key-window pairs, event-time lag, processing lag, state bytes, checkpoint duration, queue depth, and spilled bytes. Arbitrarily expiring state by processing time trades correctness for RAM—acceptable only when contracts explicitly publish late-data limits.
 
-### Checkpoint không phải scratch có thể tùy ý xóa
+### Checkpoints Are Not Disposable Scratch
 
-Checkpoint được dùng để khôi phục nguồn, offset và keyed state. Xóa checkpoint chưa hết retention có thể khiến job mất khả năng phục hồi hoặc phải replay từ đầu. Snapshot/changelog có thể có các bản không còn được tham chiếu; engine thường quản lý cleanup theo quan hệ checkpoint đã commit, savepoint và retention.
+Checkpoints preserve source positions, offsets, and keyed state for recovery. Deleting active checkpoints breaks recoverability or forces full replays from scratch. State snapshots/changelogs can contain obsolete versions; engines manage their cleanup around committed checkpoints, savepoints, and retention.
 
-**Không viết một cron job xóa mọi file trong thư mục “temp” nếu cùng thư mục chứa checkpoint hoặc shared state.** Ranh giới ownership/manifest và trạng thái commit phải rõ từ đầu.
+**Never schedule a cron job deleting everything in a "temp" folder if checkpoints or shared state reside there.** Separate ownership/manifest boundaries and commit statuses from day one.
 
-## 14. Xử lý phân tán: cleanup cần gắn với owner và runId
+## 14. Distributed Processing: Cleanup Must Track Owners and RunId
 
-Trong hệ thống nhiều worker, một coordinator có thể phân job thành các task và retry. Task cũ có thể còn file tạm khi task mới bắt đầu. Nếu cả hai dùng chung tên thư mục `task-1`, task mới có thể ghi đè dữ liệu cũ, còn cleanup task cũ có thể xóa file của task mới.
+In multi-worker systems, a coordinator splits jobs into tasks and retries failed ones. A timed-out task attempt might still hold temp files when a retry attempt launches. If both write to `task-1`, the new attempt can overwrite old data while the old task's cleanup deletes the new task's files.
 
-Một thiết kế khả thi:
+A viable structure:
 
 ```text
 jobId / attemptId / workerId / scratchFiles
                ↓
-       task thực hiện stage
+       task executes stage
                ↓
-   output tạm gắn attemptId/version
+   temp output tagged with attemptId/version
                ↓
-  coordinator chọn attempt được commit
+  coordinator selects committed attempt
                ↓
-  chỉ giữ artifact đã commit;
-  cleanup artifact của attempt bị bỏ
+  keep only committed artifacts;
+  clean artifacts of discarded attempts
 ```
 
-Cần phân biệt **logical task ID** với **execution attempt ID**. Hai attempt của cùng task có thể chạy chồng lên nhau trong speculative execution hoặc sau timeout. Không cho cả hai ghi thẳng vào một tên output chính thức nếu chưa có giao thức commit/fencing.
+Distinguish **logical task ID** from **execution attempt ID**. Two attempts of the same logical task can overlap during speculative execution or after timeouts. Never let both write directly to the same official output name without commit/fencing protocols.
 
-### Ownership và fencing
+### Ownership and Fencing
 
-- File tạm cần chứa/ghi nhận runId và attemptId để xác định owner, **không chỉ dựa vào tên file do payload gợi ý**.
-- Khi một attempt cũ bị hủy, nó không được phép ghi đè output đã commit từ attempt mới; dùng version, fencing token hoặc ràng buộc transactional phù hợp.
-- Cleanup của attempt cũ **chỉ được xóa dữ liệu attempt đó sở hữu**. Không xóa folder cấp job đang chứa output của attempt khác.
-- Nếu storage phân tán có eventual consistency hoặc delete không ngay tức thì, phải chấp nhận trạng thái dọn dẹp có độ trễ và theo dõi orphan còn lại.
-- Với reference snapshot broadcast, worker có thể dùng chung artifact bất biến; chỉ người quản lý vòng đời của reference version mới quyết định xóa khi không còn consumer.
+- Tag temp files with `runId` and `attemptId` to identify owners—**never rely on payload-suggested filenames**.
+- When an older attempt is cancelled or superseded, block it from overwriting committed outputs of newer attempts using versions, fencing tokens, or transactional constraints.
+- Cleanup for an old attempt **must delete only artifacts owned by that attempt**. Never wipe job-level directories holding other attempts' outputs.
+- On eventually consistent distributed storage or async deletes, account for cleanup lag and monitor remaining orphans.
+- With broadcast reference snapshots, workers share immutable artifacts; only the reference lifecycle manager deletes a version once zero consumers remain.
 
-### Exactly-once không đến từ việc xóa scratch
+### Exactly-Once Does Not Come from Deleting Scratch
 
-Dọn file đúng cách giúp tránh rò rỉ tài nguyên, nhưng không giải quyết toàn bộ duplicate sau retry. Nếu sink nhận lặp cùng `eventId`, cần cơ chế dedup/upsert/transaction và phối hợp source-state-sink. Một task có thể dọn sạch scratch mà vẫn đã gửi hai lần cùng giao dịch ra queue.
+Proper file cleanup prevents resource leaks, yet does not stop duplicates after retries. If a sink receives duplicate `eventId` deliveries, you need deduplication/upserts/transactions and source-state-sink coordination. A task can clean all scratch cleanly and still have emitted the same transaction twice to a queue.
 
-Khi output có correction (ví dụ đổi amount, region hoặc window), phải biết bản cũ để trừ đóng góp và cộng bản mới. Không được xóa state cần cho correction quá sớm chỉ để tiết kiệm dung lượng.
+When outputs support corrections (e.g., changing amount, region, or window), you must know the old contribution to retract it before adding the new one. Never purge state needed for corrections prematurely just to save space.
 
-## 15. Cleanup sau crash: orphan reaper và chính sách an toàn
+## 15. Post-Crash Cleanup: Orphan Reapers and Safe Policies
 
-`finally` không chạy khi máy tắt đột ngột. Vì vậy một hệ thống lâu dài có thể cần **orphan reaper**: chương trình hoặc tác vụ định kỳ rà soát những scratch directory đã không còn owner hợp lệ.
+`finally` never executes on sudden machine failure. Long-running platforms therefore use an **orphan reaper**: a scheduled process scanning scratch directories whose owners are no longer valid.
 
-Không triển khai bằng cách “xóa toàn bộ thư mục có tuổi hơn 1 giờ” mà không kiểm tra gì thêm. Một run lớn có thể hợp lệ và dùng scratch nhiều giờ.
+Never implement this as "delete any directory older than 1 hour" without further checks. A valid heavy run can legitimately use scratch for hours.
 
-Một chính sách an toàn nên yêu cầu:
+A safe policy requires:
 
-1. Scratch nằm dưới một **root chuyên dụng**, chỉ dành cho tệp có thể tái tạo, không cùng checkpoint hay output chính thức.
-2. Mỗi thư mục có runId/attemptId, dấu hiệu ownership và thời điểm tạo; metadata không chứa dữ liệu nhạy cảm không cần thiết.
-3. Coordinator/registry có trạng thái run: `ACTIVE`, `COMPLETED`, `FAILED`, `CANCELLED`, `UNKNOWN`; không chỉ dựa vào mtime.
-4. Có heartbeat/lease hoặc một cơ chế xác nhận owner đã chết/không còn được phép dùng scratch, kèm khoảng thời gian an toàn.
-5. Reaper kiểm tra đường dẫn thuộc root dự định, không follow symlink ngoài phạm vi, không xử lý đường dẫn do payload người dùng cung cấp.
-6. Thực thi cleanup theo giới hạn tốc độ, ghi log, metric và lỗi; không xóa diện rộng một lúc gây I/O storm.
-7. Với trạng thái `UNKNOWN` hoặc checkpoint cần thiết, chọn **quarantine/giữ để điều tra** thay vì xóa mù.
-8. Có retry cleanup cho các lỗi tạm thời (file còn mở, storage chưa sẵn sàng), nhưng tránh retry vô hạn mà không giám sát.
+1. Scratch resides under a **dedicated root** exclusively for recomputable temp files, isolated from checkpoints and official outputs.
+2. Each directory carries `runId/attemptId`, ownership markers, and creation timestamps; metadata omits unnecessary sensitive payload fields.
+3. A coordinator/registry tracks authoritative run state (`ACTIVE`, `COMPLETED`, `FAILED`, `CANCELLED`, `UNKNOWN`) rather than relying solely on mtime.
+4. Heartbeats/leases confirm an owner is dead or revoked before cleanup, with a safety grace window.
+5. The reaper verifies paths remain within the intended root, never follows external symlinks, and never processes paths supplied by user payloads.
+6. Cleanup is rate-limited with logging, metrics, and error tracking—never triggering an I/O storm with mass deletes.
+7. For `UNKNOWN` states or needed checkpoints, **quarantine/retain for inspection** rather than deleting blindly.
+8. Retry transient cleanup errors (open handles, brief storage unavailability) with capped retries and alerting.
 
-### Xóa an toàn trên filesystem có nhiều bên truy cập
+### Safe Deletion on Shared Filesystems
 
-Ngay cả khi kiểm tra đường dẫn bắt đầu bằng root về mặt chuỗi, vẫn có nguy cơ từ `..`, symbolic link, junction, mount point hoặc việc đường dẫn bị thay đổi giữa check và delete (*time-of-check/time-of-use race*). Các thao tác xóa đệ quy phải tuân thủ security model của filesystem, xác thực root thực và quyền sở hữu; trong môi trường có tác nhân không tin cậy, nên dùng API/OS facility chống race phù hợp thay vì chỉ so sánh chuỗi path.
+Even when checking string prefixes against a root, risks remain from `..`, symlinks, junctions, mount points, or path swaps between check and delete (*TOCTOU races*). Recursive deletion must obey filesystem security models, validate canonical roots and ownership, and in untrusted multi-tenant environments use race-safe OS/API primitives rather than string path checks.
 
-Ví dụ `ScratchCleanupDemo` chỉ xóa một directory **mới tạo riêng**, không cho untrusted writer truy cập, và không follow symlink. Đây là mẫu an toàn theo **giả định môi trường đó**, không phải công cụ xóa thư mục tùy ý.
+`ScratchCleanupDemo` deletes only a **freshly isolated directory** inaccessible to untrusted writers without following symlinks. That pattern is safe under **those explicit assumptions**, not as a generic folder-deletion utility.
 
-### Lưu dữ liệu nhạy cảm trong scratch
+### Sensitive Data Inside Scratch
 
-Spill file có thể chứa số tiền, thông tin giao dịch hoặc ID khách hàng. Dữ liệu tạm cần cùng mức bảo vệ như dữ liệu gốc khi phù hợp: phân quyền, mã hóa khi cần, tránh đưa dữ liệu nhạy cảm vào tên tệp/log, và retention có kiểm soát.
+Spill files can hold amounts, transaction details, or customer IDs. Apply matching data protection: restrictive permissions, encryption at rest where required, no sensitive values in filenames or logs, and bounded retention.
 
-Xóa file logic không nhất thiết là **secure erase vật lý** trên SSD, snapshot hoặc object store. Nếu chính sách yêu cầu khả năng xóa dữ liệu nhạy cảm theo mức bảo đảm cụ thể, cần thiết kế vòng đời khóa mã hóa, storage retention và thủ tục xóa theo nền tảng, không chỉ gọi `Files.delete`.
+Logical deletion is not necessarily **physical secure erasure** on SSDs, snapshots, or object stores. When compliance mandates guaranteed data destruction, design encryption-key lifecycles, storage retention, and platform wipe procedures beyond `Files.delete`.
 
-## 16. Chi phí cleanup và giới hạn tài nguyên
+## 16. Cleanup Costs and Resource Bounds
 
-Quản lý tài nguyên còn là một bài toán độ phức tạp:
+Resource management is also a complexity problem:
 
-| Thao tác | Chi phí tham khảo | Điều cần đo |
+| Operation | Reference Cost | What to Measure |
 | --- | --- | --- |
-| Đọc N bản ghi theo stream | Khoảng O(N) lượt xử lý, tùy chi phí parse/I/O | Throughput, p95 latency, bytes read |
-| Ghi N dòng spill | Ít nhất theo số byte được ghi | Disk bytes, write latency |
-| Cleanup F file trong scratch | Ít nhất O(F) thao tác xét/xóa file | Duration, errors, file count |
-| Aggregate theo K khóa | Trạng thái thường O(K) với accumulator kích thước cố định | Heap/state bytes, key cardinality |
-| Giữ Q cặp key-window | Trạng thái theo Q và payload/accumulator | Active windows, bytes, TTL |
-| Retry A attempt | Có thể tạo A bộ scratch nếu attempt chồng nhau | Peak disk, attempted bytes |
-| Broadcast reference M dòng cho P worker | Có thể cần P bản copy trong hệ thống | RSS/memory từng worker, network |
-| Batch/job song song R lần | Peak scratch/buffer có thể tăng theo R | Global quota, per-run quota |
+| Stream-read N records | Roughly O(N) steps, parse/I/O-dependent | Throughput, p95 latency, bytes read |
+| Write N spill rows | At least proportional to bytes written | Disk bytes, write latency |
+| Clean F scratch files | At least O(F) file stat/delete ops | Duration, error counts, file counts |
+| Aggregate by K keys | Typically O(K) state for fixed accumulators | Heap/state bytes, key cardinality |
+| Retain Q key-window pairs | Scales with Q and payloads/accumulators | Active windows, bytes, TTL |
+| Retry A attempts | Can spawn A overlapping scratch sets | Peak disk, attempted bytes |
+| Broadcast M-row ref to P workers | Can require P copies across cluster | Per-worker RSS/memory, network |
+| R concurrent jobs/batches | Peak scratch/buffers scale with R | Global quota, per-run quota |
 
-O(K) hoặc O(F) không nói chính xác bao nhiêu byte. Một file nhỏ và một file hàng gigabyte đều tính là một mục F, nhưng dung lượng rất khác. Đừng cấp quota chỉ theo số lượng file mà bỏ qua bytes thực tế.
+O(K) or O(F) alone omits byte sizes. One tiny file and one multi-gigabyte file both count as F=1 yet consume vastly different disk space. Never quota solely by file count while ignoring actual bytes.
 
-Một mô hình ngân sách sơ bộ:
+Preliminary budgeting model:
 
 \[
 \text{peakScratchBytes} \approx
@@ -844,65 +844,65 @@ Một mô hình ngân sách sơ bộ:
 + \text{safety margin}.
 \]
 
-Và nếu mỗi run giữ `K_a` accumulator kích thước trung bình `B_a`:
+And if each run holds `K_a` accumulators of average size `B_a`:
 
 \[
 \text{aggregateStateBytes} \approx
 \sum_a K_a B_a + \text{map/JVM overhead}.
 \]
 
-Đây là mô hình dùng để thiết kế đo lường, không phải cam kết tài nguyên thực. Với external sort, một stage có thể giữ đồng thời nhiều merge run; với retry và speculative execution, số attempt thực có thể lớn hơn số logical job.
+This is a measurement planning model, not a hard resource guarantee. With external sorting, a stage can hold multiple merge runs concurrently; with retries and speculative execution, physical attempts can exceed logical jobs.
 
-### Cleanup cũng có thể gây backpressure
+### Cleanup Can Also Trigger Backpressure
 
-Xóa hàng triệu file nhỏ có thể tốn nhiều I/O và metadata operation, ảnh hưởng job đang chạy. Reaper cần hạn chế tốc độ, ưu tiên đúng tài nguyên của run đã kết thúc và tránh cạnh tranh vô hạn với công việc chính. Nếu cleanup luôn chậm hơn tốc độ tạo scratch, tồn đọng sẽ tăng dù mỗi run đều “có gọi cleanup”.
+Deleting millions of tiny files consumes heavy I/O and metadata ops, degrading live jobs. Rate-limit the reaper, prioritize finished-run cleanup cleanly, and avoid starving primary workloads. If cleanup lags behind scratch creation, disk backlog climbs even though every run "calls cleanup."
 
-Theo dõi:
+Monitor:
 - `scratch_bytes_live`, `scratch_files_live`, `oldest_orphan_age`;
 - `cleanup_attempts_total`, `cleanup_failures_total`, `cleanup_duration`;
 - `active_runs`, `active_attempts`, `staging_bytes`;
 - `open_file_descriptors`, `db_connections_in_use`, `executor_active_tasks`;
 - `window_state_bytes`, `checkpoint_bytes`, `event_time_lag`;
-- `commit_success_total` và `partial_output_detected_total`.
+- `commit_success_total` and `partial_output_detected_total`.
 
-## 17. Kiểm thử lifecycle: thành công chưa đủ
+## 17. Lifecycle Testing: Happy Path Is Not Enough
 
-Một bộ kiểm thử tốt chủ động tạo lỗi ở các thời điểm khác nhau. Không chỉ chạy một batch bình thường rồi xem đúng doanh thu.
+Good test suites actively inject failures at multiple points rather than running one clean batch and checking revenue.
 
-| Tình huống | Cách kiểm thử | Kết quả cần có |
+| Scenario | How to Test | Required Outcome |
 | --- | --- | --- |
-| Chạy thành công | Ghi/đọc spill rồi trả summary | Output đúng, đóng stream, scratch không còn |
-| Lỗi parse giữa chừng | Bản ghi thứ N có amount sai | Không phát kết quả thành công; scratch được dọn hoặc giữ theo policy |
-| Lỗi write | Disk đầy/quota vượt hoặc injected I/O failure | Lỗi được báo, file tạm không bị coi là output |
-| Lỗi read spill | File trung gian bị hỏng | Không trả aggregate giả; cleanup được thử |
-| Lỗi cleanup | Chặn xóa file theo tình huống thử phù hợp | Lỗi cleanup quan sát được; lỗi gốc không bị che |
-| Hủy khi worker còn chạy | `Future.cancel(true)` rồi xác nhận dừng | Không xóa scratch đang được task sử dụng; có kết quả dừng có thể kiểm chứng |
-| Timeout sink | Commit không chắc thành công | Có trạng thái chưa xác định và recovery/idempotency key |
-| Retry cùng run | Chạy lại sau failure | Không nhân đôi doanh thu, staging cũ không bị đọc nhầm |
-| Hai run song song | Run A/B ghi spill cùng lúc | Thư mục riêng; cleanup A không xóa dữ liệu B |
-| Crash/restart | Mô phỏng tiến trình dừng giữa chừng | Reaper phát hiện orphan theo owner/lease; checkpoint vẫn nguyên |
-| Checkpoint retention | Dọn run cũ | Không xóa checkpoint còn cần cho replay |
-| Symlink/path traversal | Input cố yêu cầu xóa ngoài root | Từ chối; không chạm dữ liệu bên ngoài |
-| Reference cache/version | Reload lúc batch đang xử lý | Run dùng snapshot/version nhất quán |
-| Window late event | Event đến sau trigger trước khi hết lateness | State còn sống hoặc xử lý theo policy |
-| Lỗi nhiều resource | Body và close cùng ném lỗi | Lỗi chính giữ lại, lỗi close được truy vết suppressed |
-| Backpressure | Dữ liệu đến nhanh hơn throughput | Quota/state không tăng vô hạn không giám sát; chính sách giảm tải được kích hoạt |
+| Clean run | Write/read spill, return summary | Exact output, closed streams, scratch deleted |
+| Mid-run parse error | Record N has invalid amount | Fails without success output; scratch cleaned or kept per policy |
+| Write failure | Disk full / quota hit / injected I/O error | Error reported; temp file never treated as output |
+| Corrupt spill read | Corrupt intermediate file | Fails without bogus totals; cleanup attempted |
+| Cleanup failure | Block file deletion in controlled test | Cleanup error observable; primary error unmasked |
+| Cancel while worker runs | `Future.cancel(true)` and verify stop | Never deletes scratch actively used by task; verifiable cancel state |
+| Sink timeout | Ambiguous commit state | Ambiguous status tracked; recovery via idempotency keys |
+| Run retry | Re-run after failure | No doubled revenue; stale staging never misread |
+| Concurrent runs | Run A/B spill simultaneously | Isolated directories; A's cleanup spares B's files |
+| Crash / restart | Kill mid-run | Reaper detects orphan via owner/lease; checkpoints intact |
+| Checkpoint retention | Purge old runs | Never deletes checkpoints still needed for replay |
+| Symlink / path traversal | Inject deletion target outside root | Rejected; external files untouched |
+| Reference reload | Update ref mid-batch | Run uses consistent snapshot/version |
+| Window late event | Arrival after trigger within lateness | State retained or handled per policy |
+| Multi-resource error | Both try body and close throw | Primary retained; close error in suppressed list |
+| Backpressure | Ingress > throughput | Quotas/state bounded; throttling activates cleanly |
 
-### Bất biến có ích
+### Useful Invariants
 
-1. **Run isolation:** hai run có cùng khóa nghiệp vụ nhưng khác input không được đọc/ghi cùng scratch mutable ngoài hợp đồng.
-2. **No partial publish:** consumer không nhìn thấy một kết quả mang trạng thái `COMPLETED` trước khi validate và commit.
-3. **Cleanup ownership:** chỉ những resource được run sở hữu hoặc đã được ủy quyền giải phóng mới bị close/delete.
-4. **Output immutability:** sau khi commit, kết quả không đổi ngầm do một buffer/accumulator còn được sửa.
-5. **Retry idempotency:** cùng event ID/version không tạo đóng góp mới nếu policy quy định duy nhất.
-6. **Checkpoint safety:** cleanup scratch không làm mất checkpoint/savepoint còn có quyền lưu giữ.
-7. **Error preservation:** lỗi chính và lỗi cleanup có thể truy được riêng rẽ.
-8. **Resource bound:** số task, open file, disk bytes và state có giới hạn vận hành hoặc có metric/cảnh báo rõ.
-9. **No stale artifact reuse:** không có attempt mới lấy nhầm spill/output chưa commit của attempt cũ.
+1. **Run isolation:** concurrent runs with identical business keys never share mutable scratch outside contract.
+2. **No partial publish:** consumers never observe `COMPLETED` output before validation and commit finish.
+3. **Cleanup ownership:** only resources owned by the run or delegated for release are closed/deleted.
+4. **Output immutability:** once committed, outputs never mutate silently via lingering buffers/accumulators.
+5. **Retry idempotency:** identical event IDs/versions never double-count when policy mandates uniqueness.
+6. **Checkpoint safety:** scratch cleanup never deletes active checkpoints/savepoints.
+7. **Error preservation:** primary and cleanup errors remain separately traceable.
+8. **Resource bounds:** task counts, open files, disk bytes, and state stay capped or strictly alerted.
+9. **No stale artifact reuse:** new attempts never consume uncommitted spill/output from prior attempts.
 
-### Kiểm thử lỗi cleanup trong Java
+### Testing Cleanup Errors in Java
 
-Có thể tạo một `AutoCloseable` giả cố tình ném lỗi để hiểu suppressed exception:
+Simulate a failing `AutoCloseable` to verify suppressed exceptions:
 
 ```java
 class FailingClose implements AutoCloseable {
@@ -926,55 +926,54 @@ try {
 }
 ```
 
-Đoạn này minh họa semantics của `try-with-resources`. Không dùng exception giả để thay thế kiểm thử thực tế các lỗi file handle, disk quota, network và DB trong một môi trường test được kiểm soát.
+This illustrates `try-with-resources` mechanics. Never substitute fake exceptions for real controlled tests of open file limits, disk quotas, network drops, and database transactions.
 
-## 18. Checklist khi thiết kế một pipeline mới
+## 18. Design Checklist for Any New Pipeline
 
-Trước khi triển khai hoặc tối ưu, hãy trả lời:
+Before implementing or optimizing, answer:
 
-1. **Tài nguyên nào được cấp phát?** Heap buffers, file handle, scratch, DB connection, thread, keyed state, checkpoint, output.
-2. **Ai sở hữu?** Run, task attempt, stream operator, coordinator, service hoặc framework; ai có quyền close/delete?
-3. **Sống tới khi nào?** Sau một record, cuối run, hết window lateness, sau commit hay theo retention?
-4. **Khi lỗi thì sao?** Body exception, I/O failure, invalid record, timeout, cancellation, crash process, shutdown node.
-5. **Có output nửa chừng không?** Staging/manifest/transaction nào bảo đảm người đọc chỉ nhận kết quả đã commit?
-6. **Có xóa nhầm thứ cần giữ không?** Checkpoint, audit log, current reference, output của attempt khác.
-7. **Có liên kết nguồn-state-sink không?** Retry có double count không; trạng thái commit không chắc được giải quyết thế nào?
-8. **Có giới hạn tài nguyên không?** Disk quota, open-file limit, buffer size, max workers, TTL và retry budget.
-9. **Có metric cleanup và orphan không?** Không nên coi job `SUCCESS` là bằng chứng mọi file handle và scratch đã được giải phóng.
-10. **Có test fail/cancel/restart không?** Chỉ test đường thành công là chưa đủ.
+1. **What resources are allocated?** Heap buffers, file handles, scratch, DB connections, threads, keyed state, checkpoints, outputs.
+2. **Who owns each?** Run, task attempt, stream operator, coordinator, service, or framework; who may close/delete?
+3. **How long does each live?** Single record, end of run, end of window lateness, post-commit, or retention policy?
+4. **What happens on failure?** Body exceptions, I/O errors, invalid records, timeouts, cancellations, process crashes, node shutdowns.
+5. **Can partial outputs leak?** Which staging/manifest/transaction mechanism ensures readers see only committed results?
+6. **Could needed artifacts be wiped?** Checkpoints, audit logs, active references, outputs of other attempts.
+7. **Are source–state–sink coordinated?** Do retries double-count? How are ambiguous commits resolved?
+8. **Are resources capped?** Disk quotas, open-file limits, buffer sizes, max workers, TTL, and retry budgets.
+9. **Do cleanup and orphan metrics exist?** Never treat `SUCCESS` alone as proof all handles and scratch cleared.
+10. **Are failure/cancel/restart tested?** Happy-path tests alone are insufficient.
 
-Nếu chưa mô tả được ownership và vòng đời, thêm một `finally { delete(...) }` thường chỉ che lấp vấn đề thiết kế, không giải quyết được cleanup có thể tin cậy.
+Without defined ownership and lifecycles, tacking on `finally { delete(...) }` merely papers over design flaws rather than ensuring reliable cleanup.
 
-## 19. Bài tập vận dụng
+## 19. Applied Exercise
 
-Một nền tảng xử lý dữ liệu hóa đơn nhận 50 triệu `InvoiceEvent` mỗi đêm, chia 20 partition để chuẩn hóa, dedup, join với bảng tham chiếu, sort theo thời điểm, tính tổng theo `(region, day)` và ghi báo cáo lên object store. Khi thiếu RAM, worker spill dữ liệu thành file. Hệ thống cho phép retry khi worker lỗi, hủy job theo yêu cầu và backfill lịch sử khi reference version thay đổi.
+An invoicing platform processes 50 million `InvoiceEvent` records nightly across 20 partitions: normalizing, deduplicating, joining against a reference table, sorting by timestamp, summing by `(region, day)`, and writing reports to object storage. When RAM runs short, workers spill to files. The system supports worker retries, on-demand job cancellation, and historical backfills when reference versions change.
 
-Các hiện tượng cần giải quyết:
+Incidents to resolve:
 
-- Run A lỗi sau khi tạo 500 file spill; sáng hôm sau run B đọc nhầm một file của A.
-- Worker cũ bị timeout, worker mới retry cùng logical task; cả hai cùng ghi `report-part-03`.
-- Cleanup script xóa nhầm checkpoint cần cho recovery.
-- Một task bị interrupt nhưng vẫn tiếp tục gửi kết quả ra remote sink.
-- Mỗi lần job crash, lượng đĩa còn trống giảm dù báo cáo chưa bao giờ thành công.
+- Run A failed after creating 500 spill files; the next morning Run B misread one of Run A's files.
+- An old worker timed out and a retry launched for the same logical task; both wrote to `report-part-03`.
+- A cleanup script accidentally wiped checkpoints needed for recovery.
+- A cancelled task kept pushing records to a remote sink after interruption.
+- Each job crash shrank free disk space despite the report never succeeding.
 
-Hãy thực hiện:
+Tasks:
 
-1. Vẽ sơ đồ vòng đời `NEW → ACQUIRE → PROCESS → VALIDATE → COMMIT → CLEANUP`, thêm nhánh `FAILED/CANCELLED` và xác định khi nào phải rollback.
-2. Lập bảng ownership cho file input, file spill, buffer, connection, thread pool, checkpoint, reference snapshot và output. Chỉ rõ owner nào được quyền close/delete.
-3. Thiết kế cấu trúc đường dẫn scratch theo `runId/attemptId/workerId` và cách tạo file không đụng tên; giải thích vì sao không được xóa chung root của job.
-4. Viết một class Java `AutoCloseable` quản lý file tạm do chính nó tạo, dùng `try-with-resources` ở scope sử dụng, xử lý cleanup exception theo hợp đồng.
-5. Thiết kế quá trình publish nhiều part với manifest/version để consumer không thấy báo cáo chưa đủ; nêu sự khác nhau với atomic move của **một file**.
-6. Chọn chính sách khi interrupt/timeout: worker dừng ở điểm nào, coordinator xác định attempt nào được commit và ngăn attempt cũ ghi sau retry ra sao?
-7. Đề xuất orphan reaper có lease/heartbeat, trạng thái owner, grace period, quota và cách bảo vệ checkpoint/output chính thức.
-8. Ước lượng peak scratch khi có `R` run đồng thời và `A` attempt của một logical task bị chồng nhau; chỉ rõ các metric giúp xác minh.
-9. Viết tối thiểu mười test gồm thành công, parse lỗi, disk full, close lỗi, interrupted worker, concurrent retry, crash/restart, replay, symlink/path injection và checkpoint retention.
-10. Giải thích vì sao `try-with-resources`, `Files.delete`, `GC`, `rollback` và `exactly-once` không thể dùng thay cho nhau.
+1. Draw the lifecycle diagram `NEW → ACQUIRE → PROCESS → VALIDATE → COMMIT → CLEANUP`, adding `FAILED/CANCELLED` branches and specifying when rollback applies.
+2. Build an ownership table for input files, spill files, buffers, connections, thread pools, checkpoints, reference snapshots, and outputs, stating who may close/delete each.
+3. Design a `runId/attemptId/workerId` scratch path layout and collision-free file naming; explain why wiping the job root is unsafe.
+4. Write a Java `AutoCloseable` class managing its own temp files, scoped with `try-with-resources`, preserving cleanup exceptions per contract.
+5. Design multi-part publishing using manifests/versions so consumers never see incomplete reports; contrast with single-file atomic move.
+6. Specify interrupt/timeout handling: where workers stop, how the coordinator selects the winning attempt to commit, and how stale retries are fenced out.
+7. Design an orphan reaper with leases/heartbeats, owner statuses, grace periods, quotas, and safeguards for checkpoints and official outputs.
+8. Estimate peak scratch across `R` concurrent runs and `A` overlapping attempts of one logical task; list metrics verifying bounds.
+9. Write at least ten test cases covering success, parse error, disk full, close error, interrupted worker, concurrent retry, crash/restart, replay, symlink/path injection, and checkpoint retention.
+10. Explain why `try-with-resources`, `Files.delete`, `GC`, `rollback`, and `exactly-once` are not interchangeable.
 
-**Tiêu chí hoàn thành:** với mỗi resource và artifact, người đọc có thể biết **ai tạo, ai được dùng, ai đóng/xóa, lúc nào kết quả được công bố, và điều gì xảy ra nếu lỗi xuất hiện trước hoặc sau commit**.
+**Completion criteria:** for every resource and artifact, a reader can tell **who creates it, who uses it, who closes/deletes it, when outputs become visible, and what happens on failures before or after commit**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Quản lý tài nguyên là một phần của hợp đồng xử lý dữ liệu, không phải một khối `finally` thêm vào cuối cùng.** Trong Java, dùng `try-with-resources` cho resource có thể đóng, tạo vùng scratch riêng theo run, xuất snapshot bất biến, và công bố kết quả sau validate/commit. Khi lỗi hoặc hủy, giữ lỗi gốc, thử cleanup đúng ownership, không xóa checkpoint hay output đã commit.
+**Resource management is part of the data processing contract, not an afterthought `finally` block.** In Java, use `try-with-resources` for closeable handles, isolate scratch per run, emit immutable snapshots, and publish results only after validation and commit. On error or cancellation, preserve root errors, clean only owned resources, and never delete checkpoints or committed outputs.
 
-Với batch, chú ý file spill, connection và staging; với streaming, chú ý keyed/window state, watermark, TTL, backpressure và checkpoint; với phân tán, cần runId/attemptId, fencing, manifest, retry và orphan reaper. **Cleanup đáng tin cậy phải đúng trên cả đường thành công lẫn đường lỗi, dừng và khởi động lại — đồng thời không làm mất dữ liệu cần để phục hồi hoặc kiểm chứng kết quả.**
-
+In batch, watch spill files, connections, and staging; in streaming, watch keyed/window state, watermarks, TTLs, backpressure, and checkpoints; in distributed systems, enforce `runId/attemptId`, fencing, manifests, safe retries, and orphan reapers. **Reliable cleanup must hold across happy paths, failures, cancellations, and restarts—without destroying data required for recovery or verification.**
